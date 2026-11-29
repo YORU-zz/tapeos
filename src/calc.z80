@@ -1,0 +1,5850 @@
+; calc.z80 - CALC: a VisiCalc-class spreadsheet for TapeOS,
+; X1 target. OUROBO/ROS reproduction (P2), roadmap id 41.
+;
+; In the fiction the spreadsheet was a TinyScheme exercise
+; written by the graduate student (ep.144), later extended
+; by the protagonist (ep.145) and shared between real and
+; protected mode (ep.148) - an XT-class (ROS2 era) program.
+; This native Z80 version is the reproduction side's
+; deliberate down-port to the TapeOS generation (a taste
+; addition, not a reproduction claim; see
+; ../exhibit-provenance.md).
+;
+; CALC is an ordinary TOSD program loaded at 04000h by the
+; shell's R and started with G 4000; quitting returns (RET)
+; to the shell. It follows MDB's conventions: the same
+; TOSD file layer (byte-for-byte the EDAS/WICS scheme, so
+; files interchange with SCED / MCED / EDAS), direct text
+; VRAM rendering (char plane page 030h, attribute plane
+; page 020h, cell = y*40 + x - the TapeOS text screen is
+; 40 x 25), and a verification block at 0e680h.
+;
+; Unlike SCED/MDB, CALC needs no EMM: the cell store lives
+; in main RAM, so it also runs on a stock core.
+;
+; Memory map (main RAM):
+;   04000h..067ffh  this program (code + data, cap 10240)
+;   06800h..068ffh  TOSD directory sector buffer
+;   06900h..069ffh  streaming sector buffer
+;   06a00h..06affh  input line buffer (160)
+;   06b00h..06b7fh  formula work copy (128)
+;   06b80h..06bffh  cell text copy (128)
+;   06c00h..06dffh  variables / FP registers / stacks
+;   08000h..0c7ffh  cell records (1152 x 16 bytes)
+;   0c800h..0dfffh  string pool (6 KB)
+;   stack: own, top at 08000h (set at entry)
+;
+; Grid: columns A..Z (26), rows 1..99. Column display
+; width 9 (8 chars + 1 gap); 4 columns and 22 rows are
+; visible in the 40 x 25 window.
+;
+; Cells: number, label, formula, button. A formula is
+; infix text typed after '=' (A1 refs, + - * /, parens,
+; SUM/AVG/COUNT over A1:B9 ranges) or, when the
+; text starts with '(', an S-expression ((+ A1 A2),
+; (SUM A1:B9), ...) - the fiction's spreadsheet had RPN
+; formulas and S-expression cells (ep.144/145), so the
+; S form is the original-flavoured input mode. A button
+; cell holds an S-expression that runs when ENTER is
+; pressed on it; in button context the extra forms
+; (LOADCSV "NAME" A1), (LOADIF "NAME" REF),
+; (GRAPH A1:B9 ...) and (SEQ ...) are available, which
+; is the socket for the DB-file + condition-cell +
+; one-button workflow (graph drawing itself arrives
+; with the graphics driver, roadmap id 42).
+;
+; Numbers: BCD floating point, 10 significant digits
+; (sign, exponent, 5 packed-BCD mantissa bytes). All
+; arithmetic is decimal, so money sums are exact.
+; Recalculation is a full recalc after every edit, with
+; memoised recursive evaluation (dependency order comes
+; from the recursion; a cycle is an error).
+;
+; Files: native sheet format "CALC1" (streamed, so the
+; sheet size is not limited by a staging buffer) and CSV
+; import/export (also streamed). '/' commands:
+;   S save   L load   E export CSV   I import CSV
+;   C clear  B button D drive        Q quit
+; 'g' goes to a cell. DEL erases the current cell.
+; Typing starts an entry: '=' infix formula, '('
+; S-expression formula, a plain decimal number, or a
+; label (anything else). ENTER confirms, ESC cancels.
+
+; ---- IOCS table (3 bytes per entry), X1 base ----
+IOCS_BASE       equ     0e400h
+C_INKEY         equ     IOCS_BASE + 3 * 0
+C_KEYIN         equ     IOCS_BASE + 3 * 1
+KEYIN           equ     C_KEYIN
+C_CONOUT        equ     IOCS_BASE + 3 * 2
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+C_CRLF          equ     IOCS_BASE + 3 * 4
+C_GETLIN        equ     IOCS_BASE + 3 * 5
+C_CLRSCR        equ     IOCS_BASE + 3 * 6
+C_LOCATE        equ     IOCS_BASE + 3 * 7
+C_DREAD         equ     IOCS_BASE + 3 * 15
+C_DWRITE        equ     IOCS_BASE + 3 * 16
+C_RREAD         equ     IOCS_BASE + 3 * 24
+C_RWRITE        equ     IOCS_BASE + 3 * 25
+C_RINIT         equ     IOCS_BASE + 3 * 26
+
+; ---- fixed work areas ----
+DIRBUF          equ     06800h
+SECBUF          equ     06900h
+LINEBUF         equ     06a00h          ; 160 bytes
+FORMBUF         equ     06b00h          ; 128 bytes
+CELLBUF         equ     06b80h          ; 128 bytes
+FMTBUF          equ     06c00h          ; 48 bytes
+NAMEBUF         equ     06c30h          ; 16 bytes
+FLDBUF          equ     06c20h          ; 9 bytes (inside FMTBUF's tail)
+VARS            equ     06c40h
+CELLPOOL        equ     08000h
+MAXREC          equ     1152
+STRPOOL         equ     0c800h
+STRSZ           equ     01800h          ; 6 KB
+SIGBLK          equ     0e680h          ; verification block
+
+DIRREC          equ     32
+FDMAXREC        equ     1280
+RDDATA0         equ     1
+FDDATA0         equ     48
+
+; cell types
+T_FREE          equ     0
+T_NUM           equ     1
+T_LABEL         equ     2
+T_FORM          equ     3
+T_BUTTON        equ     4
+
+; cell states (formula evaluation)
+S_UNEV          equ     0
+S_BUSY          equ     1
+S_DONE          equ     2
+S_ERR           equ     3
+
+; record fields (16 bytes)
+R_ROW           equ     0
+R_COL           equ     1
+R_TYPE          equ     2
+R_STATE         equ     3
+R_VAL           equ     4               ; 7 bytes BCD float
+R_TXTOFF        equ     11
+R_TXTLEN        equ     13
+
+; key codes (measured on the X1 sub-CPU keyboard)
+K_LEFT          equ     01dh
+K_RIGHT         equ     01ch
+K_UP            equ     01eh
+K_DOWN          equ     01fh
+K_HOME          equ     00bh
+K_ESC           equ     01bh
+K_BS            equ     008h
+K_CR            equ     00dh
+
+MAXROW          equ     99
+MAXCOL          equ     26
+COLW            equ     9               ; incl. 1 gap
+VISCOL          equ     4
+VISROW          equ     22
+MAXTEXT         equ     120
+
+        org     04000h
+
+; ---------------------------------------------------------------
+; Entry. The shell's G command calls here; RET returns.
+; ---------------------------------------------------------------
+calc_start:
+        ld      (save_sp), sp
+        ld      sp, 08000h
+        ; zero the variable area (save_sp itself kept)
+        ld      hl, save_sp + 2
+        ld      de, save_sp + 3
+        ld      bc, VARS_END - save_sp - 3
+        ld      (hl), 0
+        ldir
+        ld      hl, name_noname
+        ld      de, cur_name
+        ld      bc, 10
+        ldir
+        call    pools_clear
+        call    recalc_all
+        call    draw_all
+        jp      main_loop
+
+quit_calc:
+        call    C_CLRSCR
+        ld      sp, (save_sp)
+        ret
+
+name_noname:
+        db      "UNTITLED  "
+
+; ---------------------------------------------------------------
+; Main loop: navigate mode.
+; ---------------------------------------------------------------
+main_loop:
+        call    C_KEYIN
+        ld      hl, 0
+        ld      (msgptr), hl
+        cp      K_LEFT
+        jp      z, mv_left
+        cp      K_RIGHT
+        jp      z, mv_right
+        cp      K_UP
+        jp      z, mv_up
+        cp      K_DOWN
+        jp      z, mv_down
+        cp      K_HOME
+        jp      z, mv_home
+        cp      K_BS
+        jp      z, cell_erase
+        cp      '/'
+        jp      z, cmd_menu
+        cp      'g'
+        jp      z, cmd_goto
+        cp      K_CR
+        jp      z, nav_enter
+        cp      020h
+        jp      c, main_loop            ; other control keys
+        ; printable: start an entry with this character
+        ld      (pend_ch), a
+        call    edit_entry
+        jp      main_loop
+
+mv_left:
+        ld      a, (cur_col)
+        or      a
+        jp      z, main_loop
+        dec     a
+        ld      (cur_col), a
+        call    adjust_view
+        call    draw_all
+        jp      main_loop
+mv_right:
+        ld      a, (cur_col)
+        cp      MAXCOL - 1
+        jp      z, main_loop
+        inc     a
+        ld      (cur_col), a
+        call    adjust_view
+        call    draw_all
+        jp      main_loop
+mv_up:
+        ld      a, (cur_row)
+        or      a
+        jp      z, main_loop
+        dec     a
+        ld      (cur_row), a
+        call    adjust_view
+        call    draw_all
+        jp      main_loop
+mv_down:
+        ld      a, (cur_row)
+        cp      MAXROW - 1
+        jp      z, main_loop
+        inc     a
+        ld      (cur_row), a
+        call    adjust_view
+        call    draw_all
+        jp      main_loop
+mv_home:
+        xor     a
+        ld      (cur_row), a
+        ld      (cur_col), a
+        call    adjust_view
+        call    draw_all
+        jp      main_loop
+
+; ENTER in navigate mode: a button cell fires; any other
+; cell opens the editor prefilled with its text.
+nav_enter:
+        ld      a, (cur_row)
+        ld      (f_row), a
+        ld      a, (cur_col)
+        ld      (f_col), a
+        call    find_cell
+        jp      c, ne_edit              ; empty: edit empty
+        ld      a, (ix + R_TYPE)
+        cp      T_BUTTON
+        jp      z, button_fire
+ne_edit:
+        xor     a
+        ld      (pend_ch), a
+        call    edit_entry
+        jp      main_loop
+
+; erase the current cell (DEL / BS in navigate mode)
+cell_erase:
+        ld      a, (cur_row)
+        ld      (f_row), a
+        ld      a, (cur_col)
+        ld      (f_col), a
+        call    find_cell
+        jp      c, main_loop
+        ld      (ix + R_TYPE), T_FREE
+        ld      hl, (n_cells)
+        dec     hl
+        ld      (n_cells), hl
+        ld      a, 1
+        ld      (dirty), a
+        call    recalc_all
+        call    draw_all
+        jp      main_loop
+
+; keep the cursor inside the visible window
+adjust_view:
+        ld      a, (cur_row)
+        ld      b, a
+        ld      a, (top_row)
+        cp      b
+        jp      c, av_r1
+        jp      z, av_r1
+        ld      a, b
+        ld      (top_row), a
+av_r1:
+        ld      a, (top_row)
+        add     a, VISROW - 1
+        cp      b
+        jp      nc, av_c
+        ld      a, b
+        sub     VISROW - 1
+        ld      (top_row), a
+av_c:
+        ld      a, (cur_col)
+        ld      b, a
+        ld      a, (left_col)
+        cp      b
+        jp      c, av_c1
+        jp      z, av_c1
+        ld      a, b
+        ld      (left_col), a
+        ret
+av_c1:
+        ld      a, (left_col)
+        add     a, VISCOL - 1
+        cp      b
+        ret     nc
+        ld      a, b
+        sub     VISCOL - 1
+        ld      (left_col), a
+        ret
+
+; ---------------------------------------------------------------
+; Cell store. Records are 16 bytes in CELLPOOL; text
+; lives in STRPOOL, addressed by offset from its base.
+; Editing a cell frees the old record and appends a new
+; one; defrag (on pool pressure) compacts both pools.
+; ---------------------------------------------------------------
+
+; pools_clear: empty both pools.
+pools_clear:
+        ld      hl, 0
+        ld      (pool_next), hl
+        ld      (str_next), hl
+        ld      (n_cells), hl
+        ret
+
+; rec_ptr: hl = record index -> hl = record address.
+rec_ptr:
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; *16
+        ld      de, CELLPOOL
+        add     hl, de
+        ret
+
+; find_cell: (f_row)/(f_col) -> ix = record, carry
+; clear; carry set when there is no live cell there.
+find_cell:
+        ld      hl, 0
+        ld      (fc_i), hl
+fc_lp:
+        ld      hl, (fc_i)
+        ld      de, (pool_next)
+        or      a
+        sbc     hl, de
+        jp      nc, fc_no
+        ld      hl, (fc_i)
+        call    rec_ptr
+        push    hl
+        pop     ix
+        ld      a, (ix + R_TYPE)
+        or      a
+        jp      z, fc_nx
+        ld      a, (ix + R_ROW)
+        ld      b, a
+        ld      a, (f_row)
+        cp      b
+        jp      nz, fc_nx
+        ld      a, (ix + R_COL)
+        ld      b, a
+        ld      a, (f_col)
+        cp      b
+        jp      nz, fc_nx
+        or      a
+        ret
+fc_nx:
+        ld      hl, (fc_i)
+        inc     hl
+        ld      (fc_i), hl
+        jp      fc_lp
+fc_no:
+        scf
+        ret
+
+; alloc_rec: -> ix = a fresh record (type FREE), or
+; carry set when the pool stays full after defrag.
+alloc_rec:
+        ld      hl, (pool_next)
+        ld      de, MAXREC
+        or      a
+        sbc     hl, de
+        jp      c, ar_have
+        call    defrag
+        ld      hl, (pool_next)
+        ld      de, MAXREC
+        or      a
+        sbc     hl, de
+        jp      nc, ar_full
+ar_have:
+        ld      hl, (pool_next)
+        call    rec_ptr
+        push    hl
+        pop     ix
+        ld      hl, (pool_next)
+        inc     hl
+        ld      (pool_next), hl
+        ld      b, 16
+        xor     a
+ar_z:
+        ld      (ix + 0), a
+        inc     ix
+        djnz    ar_z
+        ld      de, -16
+        add     ix, de
+        or      a
+        ret
+ar_full:
+        scf
+        ret
+
+; str_alloc: hl = source, a = length -> de = pool
+; offset, or carry set when it does not fit (after a
+; defrag retry). Destroys bc.
+str_alloc:
+        ld      (sa_src), hl
+        ld      (sa_len), a
+        call    sa_try
+        ret     nc
+        call    defrag
+        ; fall through to one more try
+sa_try:
+        ld      a, (sa_len)
+        ld      e, a
+        ld      d, 0
+        ld      hl, (str_next)
+        add     hl, de
+        ld      de, STRSZ
+        or      a
+        sbc     hl, de
+        jp      nc, sa_full
+        ld      hl, (sa_src)
+        ld      de, (str_next)
+        ld      (sa_off), de
+        ld      de, STRPOOL
+        ld      hl, (str_next)
+        add     hl, de
+        ex      de, hl                  ; de = destination
+        ld      hl, (sa_src)
+        ld      a, (sa_len)
+        or      a
+        jp      z, sa_done
+        ld      b, 0
+        ld      c, a
+        ldir
+sa_done:
+        ld      hl, (str_next)
+        ld      a, (sa_len)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      (str_next), hl
+        ld      de, (sa_off)
+        or      a
+        ret
+sa_full:
+        scf
+        ret
+
+; str_ptr: de = offset -> hl = address in STRPOOL.
+str_ptr:
+        ld      hl, STRPOOL
+        add     hl, de
+        ret
+
+; set_cell: (f_row)/(f_col), a = type, hl = text,
+; b = text length. Replaces any existing cell. For
+; T_NUM the value is parsed from the text. Carry set
+; on failure (pool full).
+; set_cell: store the cell described by (sc_type),
+; (sc_src), (sc_len) at (f_row)/(f_col), replacing
+; any existing cell there.
+set_cell:
+        call    find_cell
+        jp      c, sc_new
+        ld      (ix + R_TYPE), T_FREE
+        ld      hl, (n_cells)
+        dec     hl
+        ld      (n_cells), hl
+sc_new:
+        ld      hl, (sc_src)
+        ld      a, (sc_len)
+        call    str_alloc
+        jp      c, sc_fail
+        ld      (sc_off), de
+        call    alloc_rec
+        jp      c, sc_fail
+        ld      a, (f_row)
+        ld      (ix + R_ROW), a
+        ld      a, (f_col)
+        ld      (ix + R_COL), a
+        ld      a, (sc_type)
+        ld      (ix + R_TYPE), a
+        ld      de, (sc_off)
+        ld      (ix + R_TXTOFF), e
+        ld      (ix + R_TXTOFF + 1), d
+        ld      a, (sc_len)
+        ld      (ix + R_TXTLEN), a
+        ld      hl, (n_cells)
+        inc     hl
+        ld      (n_cells), hl
+        ld      a, (sc_type)
+        cp      T_NUM
+        jp      z, sc_num
+        cp      T_LABEL
+        jp      z, sc_done2
+        ld      (ix + R_STATE), S_UNEV
+        or      a
+        ret
+sc_done2:
+        ld      (ix + R_STATE), S_DONE
+        or      a
+        ret
+sc_num:
+        ; parse the text into the record value
+        push    ix
+        pop     hl
+        ld      de, R_VAL
+        add     hl, de
+        ld      (nv_dst), hl
+        ld      hl, (sc_src)
+        ld      a, (sc_len)
+        call    num_parse_str           ; -> fpacc (wide)
+        jp      c, sc_num_bad
+        ld      hl, fpacc
+        ld      de, (nv_dst)
+        call    w2n
+        ld      (ix + R_STATE), S_DONE
+        or      a
+        ret
+sc_num_bad:
+        ; not a number after all: keep as label
+        ld      (ix + R_TYPE), T_LABEL
+        ld      (ix + R_STATE), S_DONE
+        or      a
+        ret
+sc_fail:
+        scf
+        ret
+
+; defrag: compact the record pool (drop FREE records)
+; and the string pool (drop unreferenced strings).
+; Strings move in increasing old-offset order, which
+; keeps every move non-destructive (see analysis in
+; the design notes): the write frontier never passes
+; the read position of a not-yet-moved live string.
+defrag:
+        ; --- records: two-pointer compaction ---
+        ld      hl, 0
+        ld      (df_r), hl              ; read index
+        ld      (df_w), hl              ; write index
+df_rlp:
+        ld      hl, (df_r)
+        ld      de, (pool_next)
+        or      a
+        sbc     hl, de
+        jp      nc, df_rdone
+        ld      hl, (df_r)
+        call    rec_ptr
+        ld      a, (hl)
+        push    hl
+        inc     hl
+        inc     hl
+        ld      a, (hl)                 ; type
+        pop     hl
+        or      a
+        jp      z, df_rnx               ; free: skip
+        push    hl
+        ld      hl, (df_r)
+        ld      de, (df_w)
+        or      a
+        sbc     hl, de
+        pop     hl
+        jp      z, df_rkeep             ; same index: in place
+        push    hl
+        ld      hl, (df_w)
+        call    rec_ptr
+        ex      de, hl
+        pop     hl
+        ld      bc, 16
+        ldir
+df_rkeep:
+        ld      hl, (df_w)
+        inc     hl
+        ld      (df_w), hl
+df_rnx:
+        ld      hl, (df_r)
+        inc     hl
+        ld      (df_r), hl
+        jp      df_rlp
+df_rdone:
+        ld      hl, (df_w)
+        ld      (pool_next), hl
+        ; --- strings: repeated min-offset scan ---
+        ld      hl, 0
+        ld      (df_front), hl
+df_slp:
+        ; find the live record whose string offset is
+        ; the smallest one >= (df_front); mark byte at
+        ; R+14 is the "moved" flag for this pass.
+        ld      hl, 0ffffh
+        ld      (df_best), hl
+        ld      hl, 0
+        ld      (df_r), hl
+df_slp2:
+        ld      hl, (df_r)
+        ld      de, (pool_next)
+        or      a
+        sbc     hl, de
+        jp      nc, df_sgot
+        ld      hl, (df_r)
+        call    rec_ptr
+        push    hl
+        pop     ix
+        ld      a, (ix + R_TYPE)
+        or      a
+        jp      z, df_snx
+        ld      a, (ix + 14)
+        or      a
+        jp      nz, df_snx              ; already moved
+        ld      e, (ix + R_TXTOFF)
+        ld      d, (ix + R_TXTOFF + 1)
+        ld      hl, (df_best)
+        or      a
+        sbc     hl, de
+        jp      c, df_snx               ; best < this
+        jp      z, df_snx
+        ld      (df_best), de
+        ld      hl, (df_r)
+        ld      (df_bi), hl
+df_snx:
+        ld      hl, (df_r)
+        inc     hl
+        ld      (df_r), hl
+        jp      df_slp2
+df_sgot:
+        ld      hl, (df_best)
+        ld      a, h
+        cp      0ffh
+        jp      z, df_sdone             ; none left
+        ld      hl, (df_bi)
+        call    rec_ptr
+        push    hl
+        pop     ix
+        ld      e, (ix + R_TXTOFF)
+        ld      d, (ix + R_TXTOFF + 1)
+        ld      hl, (df_front)
+        or      a
+        sbc     hl, de
+        jp      z, df_smark             ; already in place
+        ; copy via CELLBUF (len <= MAXTEXT)
+        ld      hl, STRPOOL
+        add     hl, de
+        ld      de, CELLBUF
+        ld      a, (ix + R_TXTLEN)
+        or      a
+        jp      z, df_smark
+        ld      b, 0
+        ld      c, a
+        push    bc
+        ldir
+        pop     bc
+        ld      hl, CELLBUF
+        ld      de, (df_front)
+        ld      hl, STRPOOL
+        add     hl, de
+        ex      de, hl
+        ld      hl, CELLBUF
+        ldir
+df_smark:
+        ld      e, (ix + R_TXTOFF)
+        ld      d, (ix + R_TXTOFF + 1)
+        ld      hl, (df_front)
+        ld      (ix + R_TXTOFF), l
+        ld      (ix + R_TXTOFF + 1), h
+        ld      (ix + 14), 1            ; moved flag
+        ld      a, (ix + R_TXTLEN)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      (df_front), hl
+        jp      df_slp
+df_sdone:
+        ld      hl, (df_front)
+        ld      (str_next), hl
+        ; clear the moved flags
+        ld      hl, 0
+        ld      (df_r), hl
+df_clp:
+        ld      hl, (df_r)
+        ld      de, (pool_next)
+        or      a
+        sbc     hl, de
+        ret     nc
+        ld      hl, (df_r)
+        call    rec_ptr
+        ld      de, 14
+        add     hl, de
+        ld      (hl), 0
+        ld      hl, (df_r)
+        inc     hl
+        ld      (df_r), hl
+        jp      df_clp
+
+; ---------------------------------------------------------------
+; BCD floating point. Narrow (stored) form, 7 bytes:
+; [0] sign (0/1), [1] exponent (signed), [2..6] mantissa,
+; 10 packed digits, value = sign * D1.D2..D10 * 10^exp.
+; Zero is all bytes 0. Wide (working) form, 8 bytes:
+; same head, 12 mantissa digits in [2..7].
+; ---------------------------------------------------------------
+
+; mb_add: hl = dest, de = src, b = byte count.
+; dest += src; carry out in cf. Destroys a, b, c.
+mb_add:
+        ld      a, b
+        ld      (mb_n), a
+        dec     b
+        ld      c, b
+        ld      b, 0
+        add     hl, bc                  ; dest last byte
+        ex      de, hl
+        add     hl, bc                  ; src last byte
+        ex      de, hl
+        ld      a, (mb_n)
+        ld      b, a
+        or      a
+mba_lp:
+        ld      a, (de)
+        adc     a, (hl)
+        daa
+        ld      (hl), a
+        dec     hl
+        dec     de
+        djnz    mba_lp
+        ret
+
+; mb_sub: hl = dest, de = src, b = byte count.
+; dest -= src; cf = borrow out. Destroys a, b, c.
+mb_sub:
+        ld      a, b
+        ld      (mb_n), a
+        dec     b
+        ld      c, b
+        ld      b, 0
+        add     hl, bc
+        ex      de, hl
+        add     hl, bc
+        ex      de, hl
+        ld      a, (mb_n)
+        ld      b, a
+        or      a
+mbs_lp:
+        ld      a, (de)
+        ld      c, a
+        ld      a, (hl)
+        sbc     a, c
+        daa
+        ld      (hl), a
+        dec     hl
+        dec     de
+        djnz    mbs_lp
+        ret
+
+; mb_shl: hl = ptr, b = byte count. Shift the packed
+; digits left by one digit; a = digit shifted out.
+; Destroys a, b, c, d.
+mb_shl:
+        ld      a, b
+        ld      (mb_n), a
+        dec     b
+        ld      c, b
+        ld      b, 0
+        add     hl, bc                  ; last byte
+        xor     a
+        ld      (mb_cy), a
+        ld      a, (mb_n)
+        ld      b, a
+mshl_lp:
+        ld      a, (hl)
+        ld      (mb_v), a
+        and     0f0h
+        rrca
+        rrca
+        rrca
+        rrca
+        ld      (mb_out), a
+        ld      a, (mb_v)
+        and     00fh
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        ld      d, a
+        ld      a, (mb_cy)
+        or      d
+        ld      (hl), a
+        ld      a, (mb_out)
+        ld      (mb_cy), a
+        dec     hl
+        djnz    mshl_lp
+        ld      a, (mb_cy)
+        ret
+
+; mb_shr: hl = ptr, b = byte count. Shift right by
+; one digit; a = digit shifted out. Destroys a, b, d.
+mb_shr:
+        ld      a, b
+        ld      (mb_n), a
+        xor     a
+        ld      (mb_cy), a
+mshr_lp:
+        ld      a, (hl)
+        ld      (mb_v), a
+        and     00fh
+        ld      (mb_out), a
+        ld      a, (mb_v)
+        and     0f0h
+        rrca
+        rrca
+        rrca
+        rrca
+        ld      d, a
+        ld      a, (mb_cy)
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        or      d
+        ld      (hl), a
+        ld      a, (mb_out)
+        ld      (mb_cy), a
+        inc     hl
+        ld      a, (mb_n)
+        dec     a
+        ld      (mb_n), a
+        jp      nz, mshr_lp
+        ld      a, (mb_cy)
+        ret
+
+; mb_cmp: hl vs de, b = byte count. Flags as for
+; (hl) - (de): z = equal, c = (hl) < (de).
+mb_cmp:
+        ld      a, (de)
+        ld      c, a
+        ld      a, (hl)
+        cp      c
+        ret     nz
+        inc     hl
+        inc     de
+        djnz    mb_cmp
+        xor     a
+        ret
+
+; mb_iszero: hl = ptr, b = byte count. z if all zero.
+mb_iszero:
+        ld      a, (hl)
+        or      a
+        ret     nz
+        inc     hl
+        djnz    mb_iszero
+        xor     a
+        ret
+
+; --- wide register helpers (fpacc / fpop / fptmp) ---
+
+; w_zero: hl = wide reg -> value zero.
+w_zero:
+        ld      b, 8
+        xor     a
+wz_lp:
+        ld      (hl), a
+        inc     hl
+        djnz    wz_lp
+        ret
+
+; w_iszero: hl = wide reg -> z if zero.
+w_iszero:
+        push    hl
+        inc     hl
+        inc     hl
+        ld      b, 6
+        call    mb_iszero
+        pop     hl
+        ret
+
+; w_copy: hl = src, de = dst (8 bytes).
+w_copy:
+        ld      bc, 8
+        ldir
+        ret
+
+; n2w: hl = narrow src, de = wide dst.
+n2w:
+        ld      a, (hl)
+        ld      (de), a                 ; sign
+        inc     hl
+        inc     de
+        ld      a, (hl)
+        ld      (de), a                 ; exponent
+        inc     hl
+        inc     de
+        ld      bc, 5
+        ldir                            ; 10 digits
+        xor     a
+        ld      (de), a                 ; digits 11-12 = 0
+        ret
+
+; w2n: hl = wide src, de = narrow dst. Rounds to 10
+; digits (half up on digits 11-12).
+w2n:
+        ld      (wn_src), hl
+        ld      (wn_dst), de
+        call    w_iszero
+        jp      z, wn_z
+        ld      hl, (wn_src)
+        ld      de, 7
+        add     hl, de                  ; last mantissa byte
+        ld      a, (hl)
+        cp      050h
+        jp      c, wn_copy              ; < 50: truncate
+        ; round up: add 1 at digit 10 of the narrow
+        ; mantissa (work on a copy in fptmp2)
+        ld      hl, (wn_src)
+        ld      de, fptmp2
+        call    w_copy
+        ld      hl, fptmp2 + 6          ; digit 9-10 byte
+        ld      a, (hl)
+        add     a, 1
+        daa
+        ld      (hl), a
+        jp      nc, wn_rdy
+        ; propagate the carry through the mantissa
+        ld      b, 4
+        ld      hl, fptmp2 + 5
+wn_cy:
+        ld      a, (hl)
+        adc     a, 0
+        daa
+        ld      (hl), a
+        jp      nc, wn_rdy2
+        dec     hl
+        djnz    wn_cy
+        ; mantissa overflowed to 1000..: shift right
+        ld      hl, fptmp2 + 2
+        ld      b, 6
+        call    mb_shr
+        ld      hl, fptmp2 + 2
+        ld      a, (hl)
+        or      010h                    ; leading digit 1
+        ld      (hl), a
+        ld      hl, fptmp2 + 1
+        inc     (hl)                    ; exponent++
+wn_rdy2:
+        ld      hl, fptmp2
+        ld      (wn_src), hl
+        jp      wn_copy
+wn_rdy:
+        ld      hl, fptmp2
+        ld      (wn_src), hl
+wn_copy:
+        ld      hl, (wn_src)
+        ld      de, (wn_dst)
+        ld      a, (hl)
+        ld      (de), a
+        inc     hl
+        inc     de
+        ld      a, (hl)
+        ld      (de), a
+        inc     hl
+        inc     de
+        ld      bc, 5
+        ldir
+        ret
+wn_z:
+        ld      hl, (wn_dst)
+        ld      b, 7
+        xor     a
+wn_zlp:
+        ld      (hl), a
+        inc     hl
+        djnz    wn_zlp
+        ret
+
+; w_norm: hl = wide reg. Normalise: leading mantissa
+; digit nonzero, or the value is zero.
+w_norm:
+        ld      (wnm_p), hl
+        call    w_iszero
+        ret     z
+wnm_lp:
+        ld      hl, (wnm_p)
+        ld      de, 2
+        add     hl, de
+        ld      a, (hl)
+        and     0f0h
+        ret     nz                      ; leading digit ok
+        ld      hl, (wnm_p)
+        ld      de, 2
+        add     hl, de
+        ld      b, 6
+        call    mb_shl
+        ld      hl, (wnm_p)
+        inc     hl
+        dec     (hl)                    ; exponent--
+        jp      wnm_lp
+
+; w_align: shift the mantissa of the wide reg at hl
+; right by a digits (a >= 0). Zero-fill; digits lost.
+w_align:
+        or      a
+        ret     z
+        ld      (wal_n), a
+wal_lp:
+        push    hl
+        ld      de, 2
+        add     hl, de
+        ld      b, 6
+        call    mb_shr
+        pop     hl
+        ld      a, (wal_n)
+        dec     a
+        ld      (wal_n), a
+        jp      nz, wal_lp
+        ret
+
+; ---------------------------------------------------------------
+; w_add: fpacc += fpop (wide). w_sub: fpacc -= fpop.
+; ---------------------------------------------------------------
+w_sub:
+        ld      a, (fpop)
+        or      a
+        jp      z, w_add                ; zero: no flip
+        xor     1
+        ld      (fpop), a
+        call    w_add
+        ld      a, (fpop)
+        xor     1
+        ld      (fpop), a
+        ret
+
+w_add:
+        ld      hl, fpop
+        call    w_iszero
+        ret     z                       ; acc unchanged
+        ld      hl, fpacc
+        call    w_iszero
+        jp      z, wa_copy              ; acc = pop
+        ; align exponents
+        ld      a, (fpacc + 1)
+        ld      b, a
+        ld      a, (fpop + 1)
+        sub     b                       ; pop.exp - acc.exp
+        jp      z, wa_same
+        jp      c, wa_accbig
+        ; pop exponent larger: shift acc right by a
+        cp      13
+        jp      nc, wa_copy             ; acc vanishes
+        ld      hl, fpacc
+        call    w_align
+        ld      a, (fpop + 1)
+        ld      (fpacc + 1), a
+        jp      wa_same
+wa_accbig:
+        neg                             ; acc.exp - pop.exp
+        cp      13
+        ret     nc                      ; pop vanishes
+        ld      hl, fpop
+        call    w_align
+        jp      wa_same
+wa_copy:
+        ld      hl, fpop
+        ld      de, fpacc
+        jp      w_copy
+wa_same:
+        ld      a, (fpacc)
+        ld      b, a
+        ld      a, (fpop)
+        cp      b
+        jp      z, wa_addmag
+        ; different signs: subtract the smaller
+        ; magnitude from the larger
+        ld      hl, fpacc + 2
+        ld      de, fpop + 2
+        ld      b, 6
+        call    mb_cmp
+        jp      z, wa_zero              ; equal: result 0
+        jp      c, wa_popbig
+        ld      hl, fpacc + 2
+        ld      de, fpop + 2
+        ld      b, 6
+        call    mb_sub
+        jp      wa_norm
+wa_popbig:
+        ld      hl, fpop
+        ld      de, fptmp
+        call    w_copy
+        ld      hl, fptmp + 2
+        ld      de, fpacc + 2
+        ld      b, 6
+        call    mb_sub                  ; tmp = pop - acc
+        ld      hl, fptmp
+        ld      de, fpacc
+        call    w_copy                  ; (sign = pop's)
+        jp      wa_norm
+wa_addmag:
+        ld      hl, fpacc + 2
+        ld      de, fpop + 2
+        ld      b, 6
+        call    mb_add
+        jp      nc, wa_norm
+        ; mantissa overflow: shift right, exp++
+        ld      hl, fpacc + 2
+        ld      b, 6
+        call    mb_shr
+        ld      hl, fpacc + 2
+        ld      a, (hl)
+        or      010h
+        ld      (hl), a
+        ld      hl, fpacc + 1
+        inc     (hl)
+wa_norm:
+        ld      hl, fpacc
+        jp      w_norm
+wa_zero:
+        ld      hl, fpacc
+        jp      w_zero
+
+; ---------------------------------------------------------------
+; w_mul: fpacc *= fpop. Uses 24-digit integer products
+; in 12-byte buffers and keeps the top 12 digits.
+; ---------------------------------------------------------------
+w_mul:
+        ld      hl, fpacc
+        call    w_iszero
+        jp      z, wm_zero
+        ld      hl, fpop
+        call    w_iszero
+        jp      z, wm_zero
+        ld      a, (fpacc)
+        ld      b, a
+        ld      a, (fpop)
+        xor     b
+        ld      (wm_sign), a
+        ld      a, (fpacc + 1)
+        ld      b, a
+        ld      a, (fpop + 1)
+        add     a, b
+        inc     a                       ; exp = ea + eb + 1
+        ld      (wm_exp), a
+        ; acc = 0 (12 bytes)
+        ld      hl, mul_acc
+        ld      b, 12
+        xor     a
+wm_z1:
+        ld      (hl), a
+        inc     hl
+        djnz    wm_z1
+        xor     a
+        ld      (wm_k), a               ; digit position
+wm_lp:
+        ; digit k of fpop mantissa (from the LSD side)
+        ld      a, (wm_k)
+        srl     a
+        ld      c, a                    ; k/2
+        ld      a, 5
+        sub     c
+        ld      e, a
+        ld      d, 0
+        ld      hl, fpop + 2
+        add     hl, de
+        ld      a, (wm_k)
+        and     1
+        jp      nz, wm_hi
+        ld      a, (hl)
+        and     00fh
+        jp      wm_dg
+wm_hi:
+        ld      a, (hl)
+        rrca
+        rrca
+        rrca
+        rrca
+        and     00fh
+wm_dg:
+        ld      (wm_d), a
+        or      a
+        jp      z, wm_nx
+        ; tmp = fpacc mantissa as a 24-digit integer
+        ld      hl, mul_tmp
+        ld      b, 6
+        xor     a
+wm_z2:
+        ld      (hl), a
+        inc     hl
+        djnz    wm_z2
+        ld      hl, fpacc + 2
+        ld      de, mul_tmp + 6
+        ld      bc, 6
+        ldir
+        ; shift tmp left by k digits
+        ld      a, (wm_k)
+        or      a
+        jp      z, wm_adds
+        ld      (wm_s), a
+wm_sh:
+        ld      hl, mul_tmp
+        ld      b, 12
+        call    mb_shl
+        ld      a, (wm_s)
+        dec     a
+        ld      (wm_s), a
+        jp      nz, wm_sh
+wm_adds:
+        ld      a, (wm_d)
+        ld      (wm_s), a
+wm_alp:
+        ld      hl, mul_acc
+        ld      de, mul_tmp
+        ld      b, 12
+        call    mb_add
+        ld      a, (wm_s)
+        dec     a
+        ld      (wm_s), a
+        jp      nz, wm_alp
+wm_nx:
+        ld      a, (wm_k)
+        inc     a
+        ld      (wm_k), a
+        cp      12
+        jp      nz, wm_lp
+        ; result mantissa = acc >> 12 digits (low half)
+        ld      b, 12
+        ld      hl, mul_acc
+wm_shr:
+        push    bc
+        ld      hl, mul_acc
+        ld      b, 12
+        call    mb_shr
+        pop     bc
+        djnz    wm_shr
+        ld      hl, mul_acc + 6
+        ld      de, fpacc + 2
+        ld      bc, 6
+        ldir
+        ld      a, (wm_sign)
+        ld      (fpacc), a
+        ld      a, (wm_exp)
+        ld      (fpacc + 1), a
+        ld      hl, fpacc
+        jp      w_norm
+wm_zero:
+        ld      hl, fpacc
+        jp      w_zero
+
+; ---------------------------------------------------------------
+; w_div: fpacc /= fpop. Long division over 24-digit
+; integers: Q = (A << 11) / B digit by digit.
+; Division by zero sets (fp_err) and zeroes fpacc.
+; ---------------------------------------------------------------
+w_div:
+        ld      hl, fpop
+        call    w_iszero
+        jp      z, wd_div0
+        ld      hl, fpacc
+        call    w_iszero
+        ret     z
+        ld      a, (fpacc)
+        ld      b, a
+        ld      a, (fpop)
+        xor     b
+        ld      (wm_sign), a
+        ld      a, (fpacc + 1)
+        ld      b, a
+        ld      a, (fpop + 1)
+        ld      c, a
+        ld      a, b
+        sub     c
+        ld      (wm_exp), a             ; exp = ea - eb
+        ; R = A << 11 digits (12-byte buffer)
+        ld      hl, div_r
+        ld      b, 6
+        xor     a
+wd_z1:
+        ld      (hl), a
+        inc     hl
+        djnz    wd_z1
+        ld      hl, fpacc + 2
+        ld      de, div_r + 6
+        ld      bc, 6
+        ldir
+        ld      b, 11
+wd_sh:
+        push    bc
+        ld      hl, div_r
+        ld      b, 12
+        call    mb_shl
+        pop     bc
+        djnz    wd_sh
+        ; Q = 0
+        ld      hl, qbuf
+        ld      b, 6
+        xor     a
+wd_z2:
+        ld      (hl), a
+        inc     hl
+        djnz    wd_z2
+        ld      a, 11
+        ld      (wm_pos), a             ; digit position
+wd_pos:
+        ; D = B << pos digits
+        ld      hl, div_d
+        ld      b, 6
+        xor     a
+wd_z3:
+        ld      (hl), a
+        inc     hl
+        djnz    wd_z3
+        ld      hl, fpop + 2
+        ld      de, div_d + 6
+        ld      bc, 6
+        ldir
+        ld      a, (wm_pos)
+        or      a
+        jp      z, wd_cnt
+        ld      (wm_s), a
+wd_dsh:
+        ld      hl, div_d
+        ld      b, 12
+        call    mb_shl
+        ld      a, (wm_s)
+        dec     a
+        ld      (wm_s), a
+        jp      nz, wd_dsh
+wd_cnt:
+        xor     a
+        ld      (wm_d), a               ; quotient digit
+wd_sub:
+        ld      hl, div_r
+        ld      de, div_d
+        ld      b, 12
+        call    mb_cmp
+        jp      c, wd_set               ; R < D: done
+        ld      hl, div_r
+        ld      de, div_d
+        ld      b, 12
+        call    mb_sub
+        ld      a, (wm_d)
+        inc     a
+        ld      (wm_d), a
+        jp      wd_sub
+wd_set:
+        ; qbuf digit at position wm_pos = wm_d
+        ld      a, (wm_pos)
+        srl     a
+        ld      c, a
+        ld      a, 5
+        sub     c
+        ld      e, a
+        ld      d, 0
+        ld      hl, qbuf
+        add     hl, de
+        ld      a, (wm_pos)
+        and     1
+        jp      nz, wd_hi
+        ld      a, (wm_d)
+        or      (hl)
+        ld      (hl), a
+        jp      wd_nx
+wd_hi:
+        ld      a, (wm_d)
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        or      (hl)
+        ld      (hl), a
+wd_nx:
+        ld      a, (wm_pos)
+        or      a
+        jp      z, wd_done
+        dec     a
+        ld      (wm_pos), a
+        jp      wd_pos
+wd_done:
+        ld      hl, qbuf
+        ld      de, fpacc + 2
+        ld      bc, 6
+        ldir
+        ld      a, (wm_sign)
+        ld      (fpacc), a
+        ld      a, (wm_exp)
+        ld      (fpacc + 1), a
+        ld      hl, fpacc
+        jp      w_norm
+wd_div0:
+        ld      a, 1
+        ld      (fp_err), a
+        ld      hl, fpacc
+        jp      w_zero
+
+; ---------------------------------------------------------------
+; Number parsing. parse_num reads at (p_ptr) into fpacc
+; (wide): [digits][.digits][(E|e)[+|-]digits]. Advances
+; p_ptr past the number. Carry set if no digit at all.
+; The sign is NOT consumed (callers handle '-').
+; ---------------------------------------------------------------
+parse_num:
+        ld      hl, ndig
+        ld      b, 12
+        xor     a
+pn_z:
+        ld      (hl), a
+        inc     hl
+        djnz    pn_z
+        xor     a
+        ld      (pn_sig), a             ; significant digits kept
+        ld      (pn_all), a             ; all digits read
+        ld      (pn_int), a             ; digits before '.'
+        ld      (pn_drop), a            ; sig digits dropped
+        ld      (pn_frac), a            ; in fraction flag
+        ld      hl, 0
+        ld      (pn_exp), hl            ; explicit exponent
+        ld      hl, (p_ptr)
+pn_lp:
+        ld      a, (hl)
+        cp      '.'
+        jp      z, pn_dot
+        cp      '0'
+        jp      c, pn_end
+        cp      '9' + 1
+        jp      nc, pn_end
+        ; a digit
+        inc     hl
+        ld      (pn_ch), a
+        ld      a, (pn_all)
+        inc     a
+        ld      (pn_all), a
+        ld      a, (pn_frac)
+        or      a
+        jp      nz, pn_d1
+        ld      a, (pn_int)
+        inc     a
+        ld      (pn_int), a
+pn_d1:
+        ld      a, (pn_ch)
+        sub     '0'
+        ld      (pn_d), a
+        ld      a, (pn_sig)
+        or      a
+        jp      nz, pn_keep
+        ld      a, (pn_d)
+        or      a
+        jp      z, pn_lp                ; leading zero: skip
+pn_keep:
+        ld      a, (pn_sig)
+        cp      12
+        jp      nc, pn_drop1
+        ld      e, a
+        ld      d, 0
+        push    hl
+        ld      hl, ndig
+        add     hl, de
+        ld      a, (pn_d)
+        ld      (hl), a
+        pop     hl
+        ld      a, (pn_sig)
+        inc     a
+        ld      (pn_sig), a
+        jp      pn_lp
+pn_drop1:
+        ld      a, (pn_drop)
+        inc     a
+        ld      (pn_drop), a
+        jp      pn_lp
+pn_dot:
+        ld      a, (pn_frac)
+        or      a
+        jp      nz, pn_end              ; second '.': stop
+        ld      a, 1
+        ld      (pn_frac), a
+        inc     hl
+        jp      pn_lp
+pn_end:
+        ld      (p_ptr), hl
+        ; explicit exponent?
+        ld      a, (hl)
+        cp      'E'
+        jp      z, pn_e
+        cp      'e'
+        jp      nz, pn_build
+pn_e:
+        inc     hl
+        xor     a
+        ld      (pn_es), a              ; exponent sign
+        ld      a, (hl)
+        cp      '+'
+        jp      z, pn_e1
+        cp      '-'
+        jp      nz, pn_e2
+        ld      a, 1
+        ld      (pn_es), a
+pn_e1:
+        inc     hl
+pn_e2:
+        ld      (p_ptr), hl
+        xor     a
+        ld      (pn_ev), a
+pn_elp:
+        ld      a, (hl)
+        cp      '0'
+        jp      c, pn_edone
+        cp      '9' + 1
+        jp      nc, pn_edone
+        inc     hl
+        sub     '0'
+        ld      b, a
+        ld      a, (pn_ev)
+        add     a, a
+        ld      c, a
+        add     a, a
+        add     a, a
+        add     a, c                    ; *10
+        add     a, b
+        ld      (pn_ev), a
+        jp      pn_elp
+pn_edone:
+        ld      (p_ptr), hl
+        ld      a, (pn_ev)
+        ld      e, a
+        ld      d, 0
+        ld      a, (pn_es)
+        or      a
+        jp      z, pn_ep
+        ld      hl, 0
+        or      a
+        sbc     hl, de
+        jp      pn_es2
+pn_ep:
+        ld      hl, (pn_exp)
+        add     hl, de
+pn_es2:
+        ld      (pn_exp), hl
+pn_build:
+        ld      a, (pn_sig)
+        or      a
+        jp      z, pn_zero              ; no significant digits
+        ld      a, (pn_all)
+        or      a
+        jp      z, pn_nodigit
+        ; exp = explicit + int - all + drop + sig - 1
+        ld      a, (pn_int)
+        ld      e, a
+        ld      d, 0
+        ld      hl, (pn_exp)
+        add     hl, de
+        ld      a, (pn_all)
+        ld      e, a
+        ld      d, 0
+        or      a
+        sbc     hl, de
+        ld      a, (pn_drop)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, (pn_sig)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        dec     hl                      ; -1: D1 place
+        ld      a, l
+        ld      (fpacc + 1), a          ; exponent (low byte)
+        xor     a
+        ld      (fpacc), a              ; sign +
+        ; pack ndig[0..11] into mantissa bytes
+        ld      hl, ndig
+        ld      de, fpacc + 2
+        ld      b, 6
+pn_pk:
+        ld      a, (hl)
+        inc     hl
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        or      (hl)
+        inc     hl
+        ld      (de), a
+        inc     de
+        djnz    pn_pk
+        or      a
+        ret
+pn_zero:
+        ld      a, (pn_all)
+        or      a
+        jp      z, pn_nodigit
+        ld      hl, fpacc
+        call    w_zero
+        or      a
+        ret
+pn_nodigit:
+        scf
+        ret
+
+; num_parse_str: hl = text, a = length -> wide value
+; in fpacc. Whole text must be one number (optional
+; leading '-'). Carry set when it is not. No store:
+; callers convert with w2n where they need it.
+num_parse_str:
+        ld      (ns_len), a
+        ld      de, FORMBUF
+        ld      a, (ns_len)
+        or      a
+        jp      z, ns_bad
+        ld      b, 0
+        ld      c, a
+        ldir
+        xor     a
+        ld      (de), a                 ; NUL terminate
+        ld      hl, FORMBUF
+        xor     a
+        ld      (ns_neg), a
+        ld      a, (hl)
+        cp      '-'
+        jp      nz, ns_go
+        ld      a, 1
+        ld      (ns_neg), a
+        inc     hl
+ns_go:
+        ld      (p_ptr), hl
+        call    parse_num
+        jp      c, ns_bad
+        ld      hl, (p_ptr)
+        ld      a, (hl)
+        or      a
+        jp      nz, ns_bad              ; trailing junk
+        ld      a, (ns_neg)
+        or      a
+        jp      z, ns_st
+        ld      hl, fpacc
+        call    w_iszero
+        jp      z, ns_st
+        ld      a, 1
+        ld      (fpacc), a
+ns_st:
+        or      a
+        ret
+ns_bad:
+        scf
+        ret
+
+; ---------------------------------------------------------------
+; Number formatting. fmt_num: hl = narrow value ->
+; FMTBUF (NUL-terminated). fmt_fit additionally takes
+; (fmt_w) = max width and reduces precision to fit.
+; ---------------------------------------------------------------
+fmt_num:
+        ld      a, 10
+        ld      (fmt_max), a
+        jp      fmt_core
+fmt_fit:
+        ld      a, 10
+        ld      (fmt_max), a
+ff_lp:
+        call    fmt_core
+        ld      a, (fmt_len)
+        ld      b, a
+        ld      a, (fmt_w)
+        cp      b
+        ret     nc                      ; fits
+        ld      a, (fmt_max)
+        cp      4
+        jp      z, ff_star
+        dec     a
+        ld      (fmt_max), a
+        jp      ff_lp
+ff_star:
+        ld      hl, str_stars
+        ld      de, FMTBUF
+        ld      bc, 9
+        ldir
+        ret
+str_stars:
+        db      "********", 0
+
+; fmt_core: (fmt_src) = narrow value, (fmt_max) =
+; significant digit cap. Builds FMTBUF, (fmt_len).
+fmt_core:
+        ld      hl, (fmt_src)
+        ld      a, (hl)
+        ld      (fs_sign), a
+        inc     hl
+        ld      a, (hl)
+        ld      (fs_exp), a
+        inc     hl
+        ; unpack 10 digits into fdig
+        ld      de, fdig
+        ld      b, 5
+fc_up:
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        ld      h, a
+        rrca
+        rrca
+        rrca
+        rrca
+        and     00fh
+        ld      (de), a
+        inc     de
+        ld      a, h
+        and     00fh
+        ld      (de), a
+        inc     de
+        pop     hl
+        djnz    fc_up
+        ; all zero?
+        ld      hl, fdig
+        ld      b, 10
+        call    mb_iszero
+        jp      z, fc_zero
+        ; trim trailing zeros
+        ld      a, 10
+        ld      (fnd), a
+fc_tr:
+        ld      a, (fnd)
+        dec     a
+        ld      e, a
+        ld      d, 0
+        ld      hl, fdig
+        add     hl, de
+        ld      a, (hl)
+        or      a
+        jp      nz, fc_round
+        ld      a, (fnd)
+        dec     a
+        ld      (fnd), a
+        jp      fc_tr
+fc_round:
+        ; round to fmt_max digits if needed
+        ld      a, (fmt_max)
+        ld      b, a
+        ld      a, (fnd)
+        cp      b
+        jp      c, fc_emit
+        jp      z, fc_emit
+        ; digit at index fmt_max decides
+        ld      e, b
+        ld      d, 0
+        ld      hl, fdig
+        add     hl, de
+        ld      a, (hl)
+        cp      5
+        jp      c, fc_cut
+        ; round up the prefix
+        ld      a, (fmt_max)
+        ld      (fc_i), a
+fc_rup:
+        ld      a, (fc_i)
+        or      a
+        jp      z, fc_rall              ; all nines
+        dec     a
+        ld      (fc_i), a
+        ld      e, a
+        ld      d, 0
+        ld      hl, fdig
+        add     hl, de
+        ld      a, (hl)
+        inc     a
+        ld      (hl), a
+        cp      10
+        jp      nz, fc_cut
+        ld      (hl), 0
+        jp      fc_rup
+fc_rall:
+        ld      a, 1
+        ld      (fdig), a
+        ld      a, (fs_exp)
+        inc     a
+        ld      (fs_exp), a
+        ld      a, 1
+        ld      (fnd), a
+        jp      fc_emit
+fc_cut:
+        ld      a, (fmt_max)
+        ld      (fnd), a
+        ; trim again (rounding may leave zeros)
+        jp      fc_tr2
+fc_tr2:
+        ld      a, (fnd)
+        cp      1
+        jp      z, fc_emit
+        dec     a
+        ld      e, a
+        ld      d, 0
+        ld      hl, fdig
+        add     hl, de
+        ld      a, (hl)
+        or      a
+        jp      nz, fc_emit
+        ld      a, (fnd)
+        dec     a
+        ld      (fnd), a
+        jp      fc_tr2
+fc_emit:
+        ld      hl, FMTBUF
+        ld      (fmt_ptr), hl
+        xor     a
+        ld      (fmt_len), a
+        ld      a, (fs_sign)
+        or      a
+        jp      z, fc_sgn1
+        ld      a, '-'
+        call    fc_ch
+fc_sgn1:
+        ld      a, (fs_exp)
+        ld      b, a
+        or      a
+        jp      m, fc_neg               ; sign bit: negative
+        cp      0f6h
+        jp      nc, fc_neg2             ; treat >= f6 as small
+        cp      11
+        jp      nc, fc_sci
+        jp      fc_plain
+fc_neg2:
+        jp      fc_sci
+fc_neg:
+        cp      0fbh                    ; -5..-1 -> plain
+        jp      nc, fc_plain
+        jp      fc_sci
+fc_zero:
+        ld      hl, FMTBUF
+        ld      (hl), '0'
+        inc     hl
+        ld      (hl), 0
+        ld      a, 1
+        ld      (fmt_len), a
+        ret
+
+; plain notation emit
+fc_plain:
+        ld      a, (fs_exp)
+        or      a
+        jp      m, fc_pneg
+        ; e >= 0: integer part has e+1 digits
+        ld      a, (fs_exp)
+        inc     a
+        ld      (fc_i), a               ; int digits
+        xor     a
+        ld      (fc_j), a               ; emitted count
+fc_pi:
+        ld      a, (fc_j)
+        ld      b, a
+        ld      a, (fc_i)
+        cp      b
+        jp      z, fc_pfrac
+        ld      a, b
+        call    fc_dig                  ; digit or 0
+        ld      a, (fc_j)
+        inc     a
+        ld      (fc_j), a
+        jp      fc_pi
+fc_pfrac:
+        ld      a, (fnd)
+        ld      b, a
+        ld      a, (fc_i)
+        cp      b
+        ret     nc                      ; no fraction digits
+        ld      a, '.'
+        call    fc_ch
+fc_pf:
+        ld      a, (fc_j)
+        ld      b, a
+        ld      a, (fnd)
+        cp      b
+        ret     z
+        ld      a, b
+        call    fc_dig
+        ld      a, (fc_j)
+        inc     a
+        ld      (fc_j), a
+        jp      fc_pf
+fc_pneg:
+        ; e in -5..-1: "0." + (-e-1) zeros + digits
+        ld      a, '0'
+        call    fc_ch
+        ld      a, '.'
+        call    fc_ch
+        ld      a, (fs_exp)
+        neg
+        dec     a
+        ld      (fc_i), a
+fc_pz:
+        ld      a, (fc_i)
+        or      a
+        jp      z, fc_pd
+        ld      a, '0'
+        call    fc_ch
+        ld      a, (fc_i)
+        dec     a
+        ld      (fc_i), a
+        jp      fc_pz
+fc_pd:
+        xor     a
+        ld      (fc_j), a
+fc_pdl:
+        ld      a, (fc_j)
+        ld      b, a
+        ld      a, (fnd)
+        cp      b
+        ret     z
+        ld      a, b
+        call    fc_dig
+        ld      a, (fc_j)
+        inc     a
+        ld      (fc_j), a
+        jp      fc_pdl
+
+; scientific notation emit: D[.ddd]E<exp>
+fc_sci:
+        xor     a
+        call    fc_dig
+        ld      a, (fnd)
+        cp      2
+        jp      c, fc_se
+        ld      a, '.'
+        call    fc_ch
+        ld      a, 1
+        ld      (fc_j), a
+fc_sl:
+        ld      a, (fc_j)
+        ld      b, a
+        ld      a, (fnd)
+        cp      b
+        jp      z, fc_se
+        ld      a, b
+        call    fc_dig
+        ld      a, (fc_j)
+        inc     a
+        ld      (fc_j), a
+        jp      fc_sl
+fc_se:
+        ld      a, 'E'
+        call    fc_ch
+        ld      a, (fs_exp)
+        or      a
+        jp      p, fc_sep
+        ld      a, '-'
+        call    fc_ch
+        ld      a, (fs_exp)
+        neg
+fc_sep:
+        ; a = |exp| (0..127): emit decimal
+        cp      100
+        jp      c, fc_s2
+        ld      b, a
+        ld      a, '1'
+        call    fc_ch
+        ld      a, b
+        sub     100
+fc_s2:
+        ld      b, a
+        ld      a, 0ffh
+        ld      (fc_i), a
+fc_s2l:
+        ld      a, (fc_i)
+        inc     a
+        ld      (fc_i), a
+        ld      a, b
+        sub     10
+        ld      b, a
+        jp      nc, fc_s2l
+        ld      a, b
+        add     a, 10
+        ld      (fc_j), a               ; ones
+        ld      a, (fc_i)
+        or      a
+        jp      z, fc_s1
+        add     a, '0'
+        call    fc_ch
+fc_s1:
+        ld      a, (fc_j)
+        add     a, '0'
+        call    fc_ch
+        ret
+
+; fc_ch: append a to FMTBUF.
+fc_ch:
+        push    hl
+        ld      hl, (fmt_ptr)
+        ld      (hl), a
+        inc     hl
+        ld      (fmt_ptr), hl
+        ld      (hl), 0
+        ld      a, (fmt_len)
+        inc     a
+        ld      (fmt_len), a
+        pop     hl
+        ret
+
+; fc_dig: emit fdig[a] as a character (a = index; an
+; index past fnd emits '0').
+fc_dig:
+        ld      e, a
+        ld      d, 0
+        ld      hl, fdig
+        add     hl, de
+        ld      a, (hl)
+        add     a, '0'
+        jp      fc_ch
+
+; ---------------------------------------------------------------
+; Evaluation. eval_cell_at evaluates the cell at
+; (ev_row)/(ev_col) into fpacc with memoisation via
+; the record state; carry set = error (label/button
+; reference, cycle, bad formula, division by zero).
+; ---------------------------------------------------------------
+
+; chk_err: carry set if (p_err) or (fp_err) is set.
+chk_err:
+        ld      a, (p_err)
+        or      a
+        jp      nz, ce_y
+        ld      a, (fp_err)
+        or      a
+        jp      nz, ce_y
+        or      a
+        ret
+ce_y:
+        scf
+        ret
+
+; vpush: push fpacc onto the value stack.
+vpush:
+        ld      a, (vsp)
+        cp      16
+        jp      nc, vp_full
+        add     a, a
+        add     a, a
+        add     a, a                  ; *8
+        ld      e, a
+        ld      d, 0
+        ld      hl, vstack
+        add     hl, de
+        ex      de, hl
+        ld      hl, fpacc
+        ld      bc, 8
+        ldir
+        ld      a, (vsp)
+        inc     a
+        ld      (vsp), a
+        ret
+vp_full:
+        ld      a, 1
+        ld      (p_err), a
+        ret
+
+; vpop_op: pop the value stack top into fpop.
+vpop_op:
+        ld      a, (vsp)
+        or      a
+        jp      z, vpo_empty
+        dec     a
+        ld      (vsp), a
+        add     a, a
+        add     a, a
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, vstack
+        add     hl, de
+        ld      de, fpop
+        ld      bc, 8
+        ldir
+        ret
+vpo_empty:
+        ld      a, 1
+        ld      (p_err), a
+        ld      hl, fpop
+        call    w_zero
+        ret
+
+; combine_op: (cb_op) in {'+','-','*','/'}; the value
+; stack top is the left operand, fpacc the right one.
+; fpacc = left OP right.
+combine_op:
+        call    vpop_op                 ; fpop = left
+        ld      a, (cb_op)
+        cp      '+'
+        jp      z, w_add
+        cp      '*'
+        jp      z, w_mul
+        ; '-' and '/' need left in fpacc: swap
+        ld      hl, fpacc
+        ld      de, fptmp
+        call    w_copy
+        ld      hl, fpop
+        ld      de, fpacc
+        call    w_copy
+        ld      hl, fptmp
+        ld      de, fpop
+        call    w_copy
+        ld      a, (cb_op)
+        cp      '-'
+        jp      z, w_sub
+        jp      w_div
+
+; skip_sp: advance (p_ptr) over spaces.
+skip_sp:
+        ld      hl, (p_ptr)
+ss_lp:
+        ld      a, (hl)
+        cp      ' '
+        jp      nz, ss_dn
+        inc     hl
+        jp      ss_lp
+ss_dn:
+        ld      (p_ptr), hl
+        ret
+
+; peek_ch: a = current parse character.
+peek_ch:
+        ld      hl, (p_ptr)
+        ld      a, (hl)
+        ret
+
+; fold_a: a = uppercase of a (a-z -> A-Z).
+fold_a:
+        cp      'a'
+        ret     c
+        cp      'z' + 1
+        ret     nc
+        sub     020h
+        ret
+
+; ref_read: parse [A-Z][0-9]+ at (p_ptr) (case
+; folded) -> (t_row)/(t_col), p_ptr advanced.
+; Carry set on bad syntax.
+ref_read:
+        call    skip_sp
+        ld      hl, (p_ptr)
+        ld      a, (hl)
+        call    fold_a
+        cp      'A'
+        jp      c, rr_bad
+        cp      'Z' + 1
+        jp      nc, rr_bad
+        sub     'A'
+        ld      (t_col), a
+        inc     hl
+        xor     a
+        ld      (rr_n), a
+        ld      (rr_f), a
+rr_dl:
+        ld      a, (hl)
+        cp      '0'
+        jp      c, rr_de
+        cp      '9' + 1
+        jp      nc, rr_de
+        inc     hl
+        sub     '0'
+        ld      b, a
+        ld      a, (rr_n)
+        add     a, a
+        ld      c, a
+        add     a, a
+        add     a, a
+        add     a, c                    ; *10
+        add     a, b
+        ld      (rr_n), a
+        ld      a, 1
+        ld      (rr_f), a
+        jp      rr_dl
+rr_de:
+        ld      (p_ptr), hl
+        ld      a, (rr_f)
+        or      a
+        jp      z, rr_bad
+        ld      a, (rr_n)
+        or      a
+        jp      z, rr_bad               ; row 0
+        cp      MAXROW + 1
+        jp      nc, rr_bad
+        dec     a
+        ld      (t_row), a
+        or      a
+        ret
+rr_bad:
+        scf
+        ret
+
+; eval_ref: evaluate (t_row)/(t_col) into fpacc.
+eval_ref:
+        ld      a, (t_row)
+        ld      (ev_row), a
+        ld      a, (t_col)
+        ld      (ev_col), a
+        jp      eval_cell_at
+
+; copy_rec_text: copy the record at ix's text into
+; FORMBUF, NUL-terminated; (eca_len) = length.
+copy_rec_text:
+        ld      e, (ix + R_TXTOFF)
+        ld      d, (ix + R_TXTOFF + 1)
+        call    str_ptr
+        ld      a, (ix + R_TXTLEN)
+        ld      (eca_len), a
+        ld      de, FORMBUF
+        or      a
+        ret     z
+        ld      b, 0
+        ld      c, a
+        ldir
+        xor     a
+        ld      (de), a
+        ret
+
+eval_cell_at:
+        ld      a, (ev_row)
+        ld      (f_row), a
+        ld      a, (ev_col)
+        ld      (f_col), a
+        call    find_cell
+        jp      c, eca_empty
+        ld      a, (ix + R_TYPE)
+        cp      T_NUM
+        jp      z, eca_num
+        cp      T_LABEL
+        jp      z, eca_err
+        cp      T_BUTTON
+        jp      z, eca_err
+        ; formula
+        ld      a, (ix + R_STATE)
+        cp      S_DONE
+        jp      z, eca_num
+        cp      S_BUSY
+        jp      z, eca_err              ; cycle
+        ; evaluate now
+        ld      (ix + R_STATE), S_BUSY
+        push    ix
+        ld      a, (vsp)
+        push    af                      ; saved value-sp
+        call    copy_rec_text
+        ld      hl, FORMBUF
+        ld      (p_ptr), hl
+        xor     a
+        ld      (p_err), a
+        ld      (fp_err), a
+        ld      a, (FORMBUF)
+        cp      '('
+        jp      z, eca_sx
+        call    eval_expr
+        jp      eca_fin
+eca_sx:
+        call    sx_expr
+eca_fin:
+        call    chk_err
+        jp      c, eca_bad
+        call    skip_sp
+        call    peek_ch
+        or      a
+        jp      nz, eca_bad             ; trailing junk
+        pop     af
+        ld      (vsp), a
+        pop     ix
+        ; store value, mark done
+        push    ix
+        pop     hl
+        ld      de, R_VAL
+        add     hl, de
+        ex      de, hl
+        ld      hl, fpacc
+        call    w2n
+        ld      (ix + R_STATE), S_DONE
+        or      a
+        ret
+eca_bad:
+        pop     af
+        ld      (vsp), a
+        pop     ix
+        push    ix
+        pop     hl
+        ld      de, R_VAL
+        add     hl, de
+        ld      b, 7
+        xor     a
+eca_bz:
+        ld      (hl), a
+        inc     hl
+        djnz    eca_bz
+        ld      (ix + R_STATE), S_ERR
+        scf
+        ret
+eca_num:
+        push    ix
+        pop     hl
+        ld      de, R_VAL
+        add     hl, de
+        ld      de, fpacc
+        call    n2w
+        or      a
+        ret
+eca_empty:
+        ld      hl, fpacc
+        call    w_zero
+        or      a
+        ret
+eca_err:
+        scf
+        ret
+
+; recalc_all: reset formula states, then evaluate
+; every formula cell (recursion resolves the order).
+recalc_all:
+        xor     a
+        ld      (vsp), a
+        ld      hl, 0
+        ld      (rc_i), hl
+rc_r1:
+        ld      hl, (rc_i)
+        ld      de, (pool_next)
+        or      a
+        sbc     hl, de
+        jp      nc, rc_p2
+        ld      hl, (rc_i)
+        call    rec_ptr
+        push    hl
+        pop     ix
+        ld      a, (ix + R_TYPE)
+        cp      T_FORM
+        jp      nz, rc_n1
+        ld      (ix + R_STATE), S_UNEV
+rc_n1:
+        ld      hl, (rc_i)
+        inc     hl
+        ld      (rc_i), hl
+        jp      rc_r1
+rc_p2:
+        ld      hl, 0
+        ld      (rc_i), hl
+rc_r2:
+        ld      hl, (rc_i)
+        ld      de, (pool_next)
+        or      a
+        sbc     hl, de
+        ret     nc
+        ld      hl, (rc_i)
+        call    rec_ptr
+        push    hl
+        pop     ix
+        ld      a, (ix + R_TYPE)
+        cp      T_FORM
+        jp      nz, rc_n2
+        ld      a, (ix + R_ROW)
+        ld      (ev_row), a
+        ld      a, (ix + R_COL)
+        ld      (ev_col), a
+        push    ix
+        call    eval_cell_at
+        pop     ix
+rc_n2:
+        ld      hl, (rc_i)
+        inc     hl
+        ld      (rc_i), hl
+        jp      rc_r2
+
+; ---------------------------------------------------------------
+; Aggregates. agg_op: 0 SUM, 1 AVG, 2 COUNT.
+; Accumulator: (agg_sum) wide, (agg_cnt) u16.
+; ---------------------------------------------------------------
+agg_init:
+        ld      hl, agg_sum
+        call    w_zero
+        ld      hl, 0
+        ld      (agg_cnt), hl
+        ret
+
+; agg_add_val: fold fpacc into the aggregate.
+agg_add_val:
+        ; SUM/AVG/COUNT accumulate the sum
+        ld      hl, fpacc
+        ld      de, fptmp
+        call    w_copy                  ; save value
+        ld      hl, agg_sum
+        ld      de, fpacc
+        ld      bc, 8
+        ldir                            ; fpacc = sum
+        ld      hl, fptmp
+        ld      de, fpop
+        ld      bc, 8
+        ldir                            ; fpop = value
+        call    w_add
+        ld      hl, fpacc
+        ld      de, agg_sum
+        ld      bc, 8
+        ldir
+        ld      hl, (agg_cnt)
+        inc     hl
+        ld      (agg_cnt), hl
+        ret
+; agg_add_range: fold every numeric cell in the
+; rectangle (rg_r1,rg_c1)-(rg_r2,rg_c2).
+agg_add_range:
+        ld      a, (rg_r1)
+        ld      (ag_row), a
+ag_rl:
+        ld      a, (rg_c1)
+        ld      (ag_col), a
+ag_cl:
+        ld      a, (ag_row)
+        ld      (f_row), a
+        ld      a, (ag_col)
+        ld      (f_col), a
+        call    find_cell
+        jp      c, ag_nx
+        ld      a, (ix + R_TYPE)
+        cp      T_NUM
+        jp      z, ag_num
+        cp      T_FORM
+        jp      nz, ag_nx
+        ; formula: evaluate it
+        push    ix
+        ld      a, (ag_row)
+        ld      (ev_row), a
+        ld      a, (ag_col)
+        ld      (ev_col), a
+        call    eval_cell_at
+        pop     ix
+        jp      c, ag_nx                ; errored: skip
+        call    agg_add_val
+        jp      ag_nx
+ag_num:
+        push    ix
+        pop     hl
+        ld      de, R_VAL
+        add     hl, de
+        ld      de, fpacc
+        call    n2w
+        call    agg_add_val
+ag_nx:
+        ld      a, (ag_col)
+        inc     a
+        ld      (ag_col), a
+        ld      b, a
+        ld      a, (rg_c2)
+        cp      b
+        jp      nc, ag_cl
+        ld      a, (ag_row)
+        inc     a
+        ld      (ag_row), a
+        ld      b, a
+        ld      a, (rg_r2)
+        cp      b
+        jp      nc, ag_rl
+        ret
+
+; agg_finish: fpacc = the aggregate result. Carry =
+; error (AVG/MIN/MAX over no numeric cells).
+agg_finish:
+        ld      a, (agg_op)
+        cp      2
+        jp      z, agg_cnt_v
+        cp      1
+        jp      z, agg_avg
+        ; SUM
+        ld      hl, agg_sum
+        ld      de, fpacc
+        ld      bc, 8
+        ldir
+        or      a
+        ret
+agg_avg:
+        ld      hl, (agg_cnt)
+        ld      a, h
+        or      l
+        jp      z, agg_err
+        ld      hl, agg_sum
+        ld      de, fpacc
+        ld      bc, 8
+        ldir
+        ld      hl, (agg_cnt)
+        call    u16_to_fpacc
+        ; fpacc currently = count; need sum / count:
+        ld      hl, fpacc
+        ld      de, fpop
+        ld      bc, 8
+        ldir                            ; fpop = count
+        ld      hl, agg_sum
+        ld      de, fpacc
+        ld      bc, 8
+        ldir                            ; fpacc = sum
+        xor     a
+        ld      (fp_err), a
+        call    w_div
+        ld      a, (fp_err)
+        or      a
+        jp      nz, agg_err
+        or      a
+        ret
+agg_cnt_v:
+        ld      hl, (agg_cnt)
+        call    u16_to_fpacc
+        or      a
+        ret
+agg_err:
+        scf
+        ret
+
+; u16_to_fpacc: hl (0..2574ish) -> fpacc, via its
+; decimal string and parse_num.
+u16_to_fpacc:
+        ld      (u8_p), hl              ; reuse: value in hl
+        ld      de, tokbuf + 8
+        ld      a, 0
+        ld      (de), a                 ; NUL at the end
+u16_lp:
+        ld      hl, (u8_p)
+        ld      a, h
+        or      l
+        jp      z, u16_done
+        push    de
+        call    div10hl                 ; hl = hl/10, a = rem
+        pop     de
+        ld      (u8_p), hl
+        add     a, '0'
+        dec     de
+        ld      (de), a
+        jp      u16_lp
+u16_done:
+        ld      a, (de)
+        or      a
+        jp      nz, u16_go
+        dec     de
+        ld      a, '0'
+        ld      (de), a
+u16_go:
+        ex      de, hl
+        ld      (p_ptr), hl
+        jp      parse_num
+
+; div10hl: hl = hl / 10, a = hl mod 10 (as in MDB).
+div10hl:
+        ld      de, 0
+        ld      b, 16
+d10_lp:
+        add     hl, hl
+        ex      de, hl
+        adc     hl, hl
+        ex      de, hl
+        ld      a, e
+        cp      10
+        jp      c, d10_nx
+        sub     10
+        ld      e, a
+        inc     l
+d10_nx:
+        djnz    d10_lp
+        ld      a, e
+        ret
+
+
+; ---------------------------------------------------------------
+; Infix parser. Grammar:
+;   expr   := term {('+'|'-') term}
+;   term   := factor {('*'|'/') factor}
+;   factor := '-' factor | '(' expr ')' | number
+;             | ref | NAME '(' (range | expr) ')'
+; Values ride in fpacc; binary ops go through the
+; value stack (combine_op). Errors set (p_err).
+; ---------------------------------------------------------------
+
+; read_word: copy [A-Za-z0-9] at (p_ptr) into tokbuf,
+; letters folded to uppercase. (tok_len) set.
+read_word:
+        call    skip_sp
+        ld      hl, (p_ptr)
+        ld      de, tokbuf
+        xor     a
+        ld      (tok_len), a
+rw_lp:
+        ld      a, (hl)
+        call    is_alnum
+        jp      c, rw_dn
+        call    fold_a
+        ld      (de), a
+        inc     hl
+        inc     de
+        ld      a, (tok_len)
+        inc     a
+        ld      (tok_len), a
+        cp      31
+        jp      nz, rw_lp
+rw_dn:
+        xor     a
+        ld      (de), a
+        ld      (p_ptr), hl
+        ret
+
+; is_alnum: carry clear if a is [0-9A-Za-z].
+is_alnum:
+        cp      '0'
+        jp      c, ia_no
+        cp      '9' + 1
+        jp      c, ia_yes
+        cp      'A'
+        jp      c, ia_no
+        cp      'Z' + 1
+        jp      c, ia_yes
+        cp      'a'
+        jp      c, ia_no
+        cp      'z' + 1
+        jp      c, ia_yes
+ia_no:
+        scf
+        ret
+ia_yes:
+        or      a
+        ret
+
+; tok_to_ref: tokbuf as [A-Z][0-9]+ -> (t_row)/
+; (t_col), via ref_read with a borrowed (p_ptr).
+; Carry set when not a valid reference.
+tok_to_ref:
+        ld      hl, (p_ptr)
+        push    hl
+        ld      hl, tokbuf
+        ld      (p_ptr), hl
+        call    ref_read
+        pop     hl
+        ld      (p_ptr), hl
+        ret
+
+; try_parse_range: at (p_ptr), try REF ':' REF.
+; Success: rg_* set (normalised), p_ptr past the
+; second ref. Failure: p_ptr restored, carry set.
+try_parse_range:
+        ld      hl, (p_ptr)
+        ld      (pr_save), hl
+        call    ref_read
+        jp      c, tpr_no
+        ld      a, (t_row)
+        ld      (rg_r1), a
+        ld      a, (t_col)
+        ld      (rg_c1), a
+        call    skip_sp
+        call    peek_ch
+        cp      ':'
+        jp      nz, tpr_no
+        ld      hl, (p_ptr)
+        inc     hl
+        ld      (p_ptr), hl
+        call    ref_read
+        jp      c, tpr_no
+        ld      a, (t_row)
+        ld      (rg_r2), a
+        ld      a, (t_col)
+        ld      (rg_c2), a
+        ; normalise
+        ld      a, (rg_r1)
+        ld      b, a
+        ld      a, (rg_r2)
+        cp      b
+        jp      nc, tpr_n1
+        ld      (rg_r1), a
+        ld      a, b
+        ld      (rg_r2), a
+tpr_n1:
+        ld      a, (rg_c1)
+        ld      b, a
+        ld      a, (rg_c2)
+        cp      b
+        jp      nc, tpr_n2
+        ld      (rg_c1), a
+        ld      a, b
+        ld      (rg_c2), a
+tpr_n2:
+        or      a
+        ret
+tpr_no:
+        ld      hl, (pr_save)
+        ld      (p_ptr), hl
+        scf
+        ret
+
+; fn_lookup: tokbuf -> (agg_op); carry = unknown.
+fn_lookup:
+        ld      hl, fn_tab
+fn_l1:
+        ld      a, (hl)
+        cp      0ffh
+        jp      z, fn_bad
+        ld      (fn_code), a
+        inc     hl
+        ld      de, tokbuf
+fn_l2:
+        ld      a, (de)
+        cp      (hl)
+        jp      nz, fn_skip
+        inc     hl
+        inc     de
+        or      a
+        jp      nz, fn_l2
+        ld      a, (fn_code)
+        ld      (agg_op), a
+        or      a
+        ret
+fn_skip:
+        ld      a, (hl)
+        or      a
+        jp      z, fn_l1n
+        inc     hl
+        jp      fn_skip
+fn_l1n:
+        inc     hl
+        jp      fn_l1
+fn_bad:
+        scf
+        ret
+fn_tab:
+        db      0, "SUM", 0
+        db      1, "AVG", 0
+        db      2, "COUNT", 0
+        db      0ffh
+
+; fp_neg: negate fpacc (unless zero).
+fp_neg:
+        ld      hl, fpacc
+        call    w_iszero
+        ret     z
+        ld      a, (fpacc)
+        xor     1
+        ld      (fpacc), a
+        ret
+
+eval_expr:
+        call    parse_term
+ee_lp:
+        call    chk_err
+        ret     c
+        call    skip_sp
+        call    peek_ch
+        cp      '+'
+        jp      z, ee_op
+        cp      '-'
+        jp      z, ee_op
+        ret
+ee_op:
+        ld      (cb_op), a
+        ld      hl, (p_ptr)
+        inc     hl
+        ld      (p_ptr), hl
+        call    vpush
+        call    parse_term
+        call    chk_err
+        ret     c
+        jp      combine_op_and_loop
+combine_op_and_loop:
+        call    combine_op
+        jp      ee_lp
+
+parse_term:
+        call    parse_factor
+pt_lp:
+        call    chk_err
+        ret     c
+        call    skip_sp
+        call    peek_ch
+        cp      '*'
+        jp      z, pt_op
+        cp      '/'
+        jp      z, pt_op
+        ret
+pt_op:
+        ld      (cb_op), a
+        ld      hl, (p_ptr)
+        inc     hl
+        ld      (p_ptr), hl
+        call    vpush
+        call    parse_factor
+        call    chk_err
+        ret     c
+        call    combine_op
+        jp      pt_lp
+
+parse_factor:
+        call    skip_sp
+        call    peek_ch
+        cp      '-'
+        jp      z, pf_neg
+        cp      '+'
+        jp      z, pf_pos
+        cp      '('
+        jp      z, pf_par
+        cp      '.'
+        jp      z, pf_num
+        cp      '0'
+        jp      c, pf_word
+        cp      '9' + 1
+        jp      c, pf_num
+        jp      pf_word
+pf_num:
+        call    parse_num
+        jp      c, pf_err
+        ret
+pf_neg:
+        ld      hl, (p_ptr)
+        inc     hl
+        ld      (p_ptr), hl
+        call    parse_factor
+        call    chk_err
+        ret     c
+        jp      fp_neg
+pf_pos:
+        ld      hl, (p_ptr)
+        inc     hl
+        ld      (p_ptr), hl
+        jp      parse_factor
+pf_par:
+        ld      hl, (p_ptr)
+        inc     hl
+        ld      (p_ptr), hl
+        call    eval_expr
+        call    chk_err
+        ret     c
+        call    skip_sp
+        call    peek_ch
+        cp      ')'
+        jp      nz, pf_err
+        ld      hl, (p_ptr)
+        inc     hl
+        ld      (p_ptr), hl
+        ret
+pf_word:
+        call    read_word
+        ld      a, (tok_len)
+        or      a
+        jp      z, pf_err
+        call    skip_sp
+        call    peek_ch
+        cp      '('
+        jp      z, pf_func
+        ; a plain reference
+        call    tok_to_ref
+        jp      c, pf_err
+        call    eval_ref
+        jp      c, pf_err
+        ret
+pf_func:
+        call    fn_lookup
+        jp      c, pf_err
+        ld      hl, (p_ptr)
+        inc     hl
+        ld      (p_ptr), hl             ; consume '('
+        call    agg_init
+        call    try_parse_range
+        jp      c, pf_fexpr
+        call    agg_add_range
+        jp      pf_fclose
+pf_fexpr:
+        call    eval_expr
+        call    chk_err
+        ret     c
+        call    agg_add_val
+pf_fclose:
+        call    skip_sp
+        call    peek_ch
+        cp      ')'
+        jp      nz, pf_err
+        ld      hl, (p_ptr)
+        inc     hl
+        ld      (p_ptr), hl
+        call    agg_finish
+        jp      c, pf_err
+        ret
+pf_err:
+        ld      a, 1
+        ld      (p_err), a
+        ret
+
+; ---------------------------------------------------------------
+; S-expression evaluator. sx_expr reads one form at
+; (p_ptr) (current char is '(') into fpacc. Special
+; forms (SEQ / LOADCSV / LOADIF / GRAPH) require
+; (in_button) != 0.
+; ---------------------------------------------------------------
+sx_expr:
+        ld      hl, (p_ptr)
+        inc     hl
+        ld      (p_ptr), hl             ; consume '('
+        call    skip_sp
+        call    peek_ch
+        cp      '+'
+        jp      z, sx_optok
+        cp      '-'
+        jp      z, sx_optok
+        cp      '*'
+        jp      z, sx_optok
+        cp      '/'
+        jp      z, sx_optok
+        jp      sx_word
+sx_optok:
+        ; an operator only if followed by space/paren
+        ld      hl, (p_ptr)
+        inc     hl
+        ld      a, (hl)
+        cp      ' '
+        jp      z, sx_op1
+        cp      '('
+        jp      z, sx_op1
+        cp      ')'
+        jp      nz, sx_word
+sx_op1:
+        ld      hl, (p_ptr)
+        ld      a, (hl)
+        ld      (tokbuf), a
+        xor     a
+        ld      (tokbuf + 1), a
+        ld      a, 1
+        ld      (tok_len), a
+        inc     hl
+        ld      (p_ptr), hl
+        jp      sx_arith
+sx_word:
+        call    read_word
+        ld      a, (tok_len)
+        or      a
+        jp      z, pf_err
+        ; special forms?
+        ld      hl, tokbuf
+        ld      de, str_seq
+        call    tok_eq
+        jp      z, sx_seq
+        ld      hl, tokbuf
+        ld      de, str_loadcsv
+        call    tok_eq
+        jp      z, sx_loadcsv
+        ld      hl, tokbuf
+        ld      de, str_loadif
+        call    tok_eq
+        jp      z, sx_loadif
+        ld      hl, tokbuf
+        ld      de, str_graph
+        call    tok_eq
+        jp      z, sx_graph
+        ; aggregate function?
+        call    fn_lookup
+        jp      nc, sx_agg
+        ; arithmetic operator?
+        ld      a, (tok_len)
+        cp      1
+        jp      nz, pf_err
+        ld      a, (tokbuf)
+        cp      '+'
+        jp      z, sx_arith
+        cp      '-'
+        jp      z, sx_arith
+        cp      '*'
+        jp      z, sx_arith
+        cp      '/'
+        jp      z, sx_arith
+        jp      pf_err
+
+; tok_eq: compare tokbuf with the string at de.
+; z set when equal.
+tok_eq:
+        ld      hl, tokbuf
+te_lp:
+        ld      a, (de)
+        cp      (hl)
+        ret     nz
+        inc     hl
+        inc     de
+        or      a
+        jp      nz, te_lp
+        ret
+
+str_seq:
+        db      "SEQ", 0
+str_loadcsv:
+        db      "LOADCSV", 0
+str_loadif:
+        db      "LOADIF", 0
+str_graph:
+        db      "GRAPH", 0
+
+; sx_arith: (tokbuf) holds the operator.
+sx_arith:
+        ld      a, (tokbuf)
+        ld      (cb_op), a
+        xor     a
+        ld      (sx_n), a
+        ld      hl, fpacc
+        call    w_zero
+        ; identity for empty + and *
+        ld      a, (cb_op)
+        cp      '*'
+        jp      nz, sa_lp
+        ld      a, 010h                 ; 1.0: digit 1,
+        ld      (fpacc + 2), a          ; rest is zero
+
+sa_lp:
+        call    skip_sp
+        call    peek_ch
+        cp      ')'
+        jp      z, sa_end
+        or      a
+        jp      z, pf_err
+        ld      a, (sx_n)
+        or      a
+        jp      z, sa_first
+        call    vpush
+        call    sx_operand
+        call    chk_err
+        ret     c
+        call    combine_op
+        jp      sa_cnt
+sa_first:
+        call    sx_operand
+        call    chk_err
+        ret     c
+sa_cnt:
+        ld      a, (sx_n)
+        inc     a
+        ld      (sx_n), a
+        jp      sa_lp
+sa_end:
+        ld      hl, (p_ptr)
+        inc     hl
+        ld      (p_ptr), hl             ; consume ')'
+        ld      a, (sx_n)
+        or      a
+        jp      nz, sa_1
+        ; zero operands: only + and * have identities
+        ld      a, (cb_op)
+        cp      '+'
+        ret     z
+        cp      '*'
+        ret     z
+        jp      pf_err
+sa_1:
+        cp      1
+        ret     nz
+        ; unary: '-' negates, '/' is an error
+        ld      a, (cb_op)
+        cp      '-'
+        jp      z, fp_neg
+        cp      '/'
+        jp      z, pf_err
+        ret
+
+; sx_agg: aggregate form (agg_op already set).
+sx_agg:
+        call    agg_init
+sxa_lp:
+        call    skip_sp
+        call    peek_ch
+        cp      ')'
+        jp      z, sxa_end
+        or      a
+        jp      z, pf_err
+        call    try_parse_range
+        jp      c, sxa_val
+        call    agg_add_range
+        jp      sxa_lp
+sxa_val:
+        call    sx_operand
+        call    chk_err
+        ret     c
+        call    agg_add_val
+        jp      sxa_lp
+sxa_end:
+        ld      hl, (p_ptr)
+        inc     hl
+        ld      (p_ptr), hl
+        call    agg_finish
+        jp      c, pf_err
+        ret
+
+; sx_operand: one S-expression operand -> fpacc.
+sx_operand:
+        call    skip_sp
+        call    peek_ch
+        cp      '('
+        jp      z, sx_expr
+        cp      '.'
+        jp      z, pf_num
+        cp      '0'
+        jp      c, so_neg
+        cp      '9' + 1
+        jp      c, pf_num
+        jp      so_word
+so_neg:
+        cp      '-'
+        jp      nz, so_word
+        ; '-' followed by a digit or '.' is a number
+        ld      hl, (p_ptr)
+        inc     hl
+        ld      a, (hl)
+        cp      '.'
+        jp      z, so_negn
+        cp      '0'
+        jp      c, so_word
+        cp      '9' + 1
+        jp      nc, so_word
+so_negn:
+        ld      hl, (p_ptr)
+        inc     hl
+        ld      (p_ptr), hl             ; consume '-'
+        call    parse_num
+        jp      c, pf_err
+        jp      fp_neg
+so_word:
+        call    read_word
+        ld      a, (tok_len)
+        or      a
+        jp      z, pf_err
+        call    tok_to_ref
+        jp      c, pf_err
+        call    eval_ref
+        jp      c, pf_err
+        ret
+
+; sx_seq: evaluate each sub-form in order.
+sx_seq:
+        ld      a, (in_button)
+        or      a
+        jp      z, pf_err
+        ld      hl, fpacc
+        call    w_zero
+sxq_lp:
+        call    skip_sp
+        call    peek_ch
+        cp      ')'
+        jp      z, sxq_end
+        or      a
+        jp      z, pf_err
+        call    sx_operand
+        call    chk_err
+        ret     c
+        jp      sxq_lp
+sxq_end:
+        ld      hl, (p_ptr)
+        inc     hl
+        ld      (p_ptr), hl
+        ret
+
+; sx_string: read a "..." string into NAMEBUF in
+; TOSD form (uppercase, space padded, 10 chars).
+; Carry set on bad syntax.
+sx_string:
+        call    skip_sp
+        call    peek_ch
+        cp      '"'
+        jp      nz, sxs_bad
+        ld      hl, (p_ptr)
+        inc     hl
+        ld      de, sx_strbuf
+        xor     a
+        ld      (sxs_n), a
+sxs_lp:
+        ld      a, (hl)
+        or      a
+        jp      z, sxs_bad
+        cp      '"'
+        jp      z, sxs_dn
+        inc     hl
+        call    fold_a
+        ld      (de), a
+        inc     de
+        ld      a, (sxs_n)
+        inc     a
+        ld      (sxs_n), a
+        cp      31
+        jp      nz, sxs_lp
+        jp      sxs_bad
+sxs_dn:
+        inc     hl
+        ld      (p_ptr), hl
+        xor     a
+        ld      (de), a
+        ; pad into NAMEBUF (10 chars)
+        ld      hl, NAMEBUF
+        ld      b, 10
+        ld      a, ' '
+sxs_pd:
+        ld      (hl), a
+        inc     hl
+        djnz    sxs_pd
+        ld      hl, sx_strbuf
+        ld      de, NAMEBUF
+        ld      a, (sxs_n)
+        cp      11
+        jp      c, sxs_cp
+        ld      a, 10
+sxs_cp:
+        or      a
+        jp      z, sxs_ok
+        ld      b, 0
+        ld      c, a
+        ldir
+sxs_ok:
+        or      a
+        ret
+sxs_bad:
+        scf
+        ret
+
+; csv_import_pp: csv_import, preserving (p_ptr)
+; (the import's classify parses via (p_ptr)).
+csv_import_pp:
+        ld      hl, (p_ptr)
+        push    hl
+        call    csv_import
+        pop     hl
+        ld      (p_ptr), hl
+        ret
+
+; sx_loadcsv: (LOADCSV "NAME" [REF])
+sx_loadcsv:
+        ld      a, (in_button)
+        or      a
+        jp      z, pf_err
+        call    sx_string
+        jp      c, pf_err
+        xor     a
+        ld      (csv_f_row), a
+        ld      (csv_f_col), a
+        call    skip_sp
+        call    peek_ch
+        cp      ')'
+        jp      z, slc_go
+        call    ref_read
+        jp      c, pf_err
+        ld      a, (t_row)
+        ld      (csv_f_row), a
+        ld      a, (t_col)
+        ld      (csv_f_col), a
+        call    skip_sp
+        call    peek_ch
+        cp      ')'
+        jp      nz, pf_err
+slc_go:
+        ld      hl, (p_ptr)
+        inc     hl
+        ld      (p_ptr), hl
+        xor     a
+        ld      (csv_filter), a
+        call    csv_import_pp           ; NAMEBUF = file
+        jp      c, pf_err
+        jp      sx_zero_ret
+
+; sx_loadif: (LOADIF "NAME" REF) - import only the
+; rows whose first field equals the REF cell value.
+sx_loadif:
+        ld      a, (in_button)
+        or      a
+        jp      z, pf_err
+        call    sx_string
+        jp      c, pf_err
+        call    ref_read
+        jp      c, pf_err
+        call    eval_ref
+        jp      c, pf_err
+        ld      hl, fpacc
+        ld      de, csv_fval
+        call    w2n
+        call    skip_sp
+        call    peek_ch
+        cp      ')'
+        jp      nz, pf_err
+        ld      hl, (p_ptr)
+        inc     hl
+        ld      (p_ptr), hl
+        xor     a
+        ld      (csv_f_row), a
+        ld      (csv_f_col), a
+        ld      a, 1
+        ld      (csv_filter), a
+        call    csv_import_pp
+        jp      c, pf_err
+        jp      sx_zero_ret
+
+; sx_graph: (GRAPH ...) - validate the operands,
+; then raise the graph request flag (the drawing
+; package itself arrives with roadmap id 42).
+sx_graph:
+        ld      a, (in_button)
+        or      a
+        jp      z, pf_err
+sgx_lp:
+        call    skip_sp
+        call    peek_ch
+        cp      ')'
+        jp      z, sg_end
+        or      a
+        jp      z, pf_err
+        call    try_parse_range
+        jp      nc, sgx_lp               ; range: noted
+        call    sx_operand
+        call    chk_err
+        ret     c
+        jp      sgx_lp
+sg_end:
+        ld      hl, (p_ptr)
+        inc     hl
+        ld      (p_ptr), hl
+        ld      a, 1
+        ld      (graph_req), a
+sx_zero_ret:
+        ld      hl, fpacc
+        call    w_zero
+        ret
+
+; ---------------------------------------------------------------
+; Rendering. Direct text VRAM writes, as in SCED/MDB:
+; char plane page 030h, attribute plane page 020h,
+; cell offset = y*40 + x; only the low 3 attribute
+; bits (foreground colour) are displayed safely.
+; ---------------------------------------------------------------
+A_BASE          equ     7               ; white
+A_DIM           equ     1               ; blue
+A_HEAD          equ     5               ; cyan
+A_CUR           equ     2               ; red (cursor)
+A_BTN           equ     3               ; magenta
+A_ERR           equ     2               ; red
+A_OK            equ     6               ; yellow
+
+; putcell: hl = cell offset, a = char, attr in (cattr).
+putcell:
+        push    af
+        ld      c, l
+        ld      a, h
+        add     a, 030h
+        ld      b, a
+        pop     af
+        out     (c), a                  ; char plane
+        ld      c, l
+        ld      a, h
+        add     a, 020h
+        ld      b, a
+        ld      a, (cattr)
+        out     (c), a                  ; attribute plane
+        ret
+
+; set_msg: hl = message (0-terminated), a = attr.
+set_msg:
+        ld      (msgptr), hl
+        ld      (msgattr), a
+        ret
+
+; emit_row: (er_row) = screen row, hl = text (NUL
+; terminated), a = attr. Writes exactly 40 cells.
+emit_row:
+        ld      (cattr), a
+        ex      de, hl                  ; de = text
+        ld      a, (er_row)
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        ld      c, l
+        ld      b, h
+        add     hl, hl
+        add     hl, hl
+        add     hl, bc                  ; row * 40
+        ld      b, 40
+er_lp:
+        ld      a, (de)
+        or      a
+        jp      z, er_pad
+        inc     de
+        push    bc
+        call    putcell
+        pop     bc
+        jp      er_nx
+er_pad:
+        push    bc
+        ld      a, ' '
+        call    putcell
+        pop     bc
+er_nx:
+        inc     hl
+        djnz    er_lp
+        ret
+
+; sig_update: refresh the verification block.
+sig_update:
+        ld      hl, sig_magic
+        ld      de, SIGBLK
+        ld      bc, 4
+        ldir
+        ld      a, (cur_row)
+        ld      (SIGBLK + 4), a
+        ld      a, (cur_col)
+        ld      (SIGBLK + 5), a
+        ld      hl, (n_cells)
+        ld      (SIGBLK + 6), hl
+        ; error count + checksum over live records
+        ld      hl, 0
+        ld      (sg_sum), hl
+        ld      (sg_err), hl
+        ld      (sg_i), hl
+sg_lp:
+        ld      hl, (sg_i)
+        ld      de, (pool_next)
+        or      a
+        sbc     hl, de
+        jp      nc, sg_dn
+        ld      hl, (sg_i)
+        call    rec_ptr
+        push    hl
+        pop     ix
+        ld      a, (ix + R_TYPE)
+        or      a
+        jp      z, sg_nx
+        ld      a, (ix + R_STATE)
+        cp      S_ERR
+        jp      nz, sg_ne
+        ld      hl, (sg_err)
+        inc     hl
+        ld      (sg_err), hl
+sg_ne:
+        ld      b, 11                   ; row..value end
+        push    ix
+        pop     hl
+sg_sb:
+        ld      a, (sg_sum)
+        add     a, (hl)
+        ld      (sg_sum), a
+        ld      a, (sg_sum + 1)
+        adc     a, 0
+        ld      (sg_sum + 1), a
+        inc     hl
+        djnz    sg_sb
+sg_nx:
+        ld      hl, (sg_i)
+        inc     hl
+        ld      (sg_i), hl
+        jp      sg_lp
+sg_dn:
+        ld      hl, (sg_err)
+        ld      (SIGBLK + 8), hl
+        ld      hl, (sg_sum)
+        ld      (SIGBLK + 10), hl
+        ld      a, (top_row)
+        ld      (SIGBLK + 12), a
+        ld      a, (left_col)
+        ld      (SIGBLK + 13), a
+        ld      a, (cur_drv)
+        ld      (SIGBLK + 14), a
+        ld      a, (dirty)
+        ld      (SIGBLK + 15), a
+        ld      hl, cur_name
+        ld      de, SIGBLK + 16
+        ld      bc, 10
+        ldir
+        ld      a, (graph_req)
+        ld      (SIGBLK + 26), a
+        ret
+sig_magic:
+        db      "CAL1"
+
+; draw_all: status row, header row, grid, message row.
+draw_all:
+        call    sig_update
+        call    draw_status
+        call    draw_header
+        call    draw_grid
+        jp      draw_msgrow
+
+; draw_status: row 0 shows the current cell.
+; div10a: a (0..99) -> b = tens, a = ones.
+div10a:
+        ld      b, 0ffh
+d10a_tl:
+        inc     b
+        sub     10
+        jp      nc, d10a_tl
+        add     a, 10
+        ret
+
+; dec2buf: append a (1..99) as two chars (space
+; padded) to the text at (ds_p).
+dec2buf:
+        cp      10
+        jp      c, d2_1
+        call    div10a
+        push    af
+        ld      a, b
+        add     a, '0'
+        call    ds_ch
+        pop     af
+        jp      d2_2
+d2_1:
+        push    af
+        ld      a, ' '
+        call    ds_ch
+        pop     af
+d2_2:
+        add     a, '0'
+        jp      ds_ch
+
+; ds_fmtval: append the record's formatted value.
+ds_fmtval:
+        push    ix
+        pop     hl
+        ld      de, R_VAL
+        add     hl, de
+        ld      (fmt_src), hl
+        call    fmt_num
+        ld      hl, FMTBUF
+        jp      ds_str
+
+draw_status:
+        ld      hl, CELLBUF
+        ld      (ds_p), hl
+        ; address: letter + row number
+        ld      a, (cur_col)
+        add     a, 'A'
+        call    ds_ch
+        ld      a, (cur_row)
+        inc     a
+        call    dec2buf
+        ld      a, ':'
+        call    ds_ch
+        ld      a, ' '
+        call    ds_ch
+        ld      a, (cur_row)
+        ld      (f_row), a
+        ld      a, (cur_col)
+        ld      (f_col), a
+        call    find_cell
+        jp      c, ds_empty
+        ld      a, (ix + R_TYPE)
+        cp      T_NUM
+        jp      z, ds_num
+        cp      T_LABEL
+        jp      z, ds_text
+        cp      T_BUTTON
+        jp      z, ds_btn
+        ; formula: text + " = " + value / #ERR
+        call    ds_copytext
+        ld      a, ' '
+        call    ds_ch
+        ld      a, '='
+        call    ds_ch
+        ld      a, ' '
+        call    ds_ch
+        ld      a, (ix + R_STATE)
+        cp      S_ERR
+        jp      z, ds_err
+        call    ds_fmtval
+        jp      ds_emit
+ds_num:
+        call    ds_fmtval
+        jp      ds_emit
+ds_text:
+        call    ds_copytext
+        jp      ds_emit
+ds_btn:
+        ld      hl, str_btntag
+        call    ds_str
+        call    ds_copytext
+        jp      ds_emit
+ds_err:
+        ld      hl, str_errtag
+        call    ds_str
+        jp      ds_emit
+ds_empty:
+        ld      hl, str_empty
+        call    ds_str
+ds_emit:
+        xor     a
+        ld      hl, (ds_p)
+        ld      (hl), a
+        xor     a
+        ld      (er_row), a
+        ld      hl, CELLBUF
+        ld      a, A_BASE
+        jp      emit_row
+
+str_btntag:
+        db      "[B] ", 0
+str_errtag:
+        db      "#ERR", 0
+str_empty:
+        db      "(empty)", 0
+
+; ds_ch: append a to the CELLBUF text at (ds_p).
+ds_ch:
+        ld      hl, (ds_p)
+        ld      (hl), a
+        inc     hl
+        ld      (ds_p), hl
+        ret
+
+; ds_str: append the string at hl.
+ds_str:
+        ld      a, (hl)
+        or      a
+        ret     z
+        inc     hl
+        push    hl
+        call    ds_ch
+        pop     hl
+        jp      ds_str
+
+; ds_copytext: append the current record's text.
+ds_copytext:
+        ld      e, (ix + R_TXTOFF)
+        ld      d, (ix + R_TXTOFF + 1)
+        call    str_ptr
+        ld      a, (ix + R_TXTLEN)
+        or      a
+        ret     z
+        ld      b, a
+dc_lp:
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        push    bc
+        call    ds_ch
+        pop     bc
+        pop     hl
+        djnz    dc_lp
+        ret
+
+; draw_header: row 1, column letters.
+draw_header:
+        ld      hl, CELLBUF
+        ld      (ds_p), hl
+        ld      b, 40
+        ld      a, ' '
+dh_f:
+        call    ds_ch
+        djnz    dh_f
+        xor     a
+        ld      (ds_p2), a
+dh_c:
+        ld      a, (ds_p2)
+        cp      VISCOL
+        jp      z, dh_emit
+        ; position = 3 + i*9 + 3 (centred in 8)
+        ld      a, (ds_p2)
+        ld      b, a
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, b                    ; i*9
+        add     a, 6
+        ld      e, a
+        ld      d, 0
+        ld      hl, CELLBUF
+        add     hl, de
+        ld      a, (left_col)
+        ld      b, a
+        ld      a, (ds_p2)
+        add     a, b
+        add     a, 'A'
+        ld      (hl), a
+        ld      a, (ds_p2)
+        inc     a
+        ld      (ds_p2), a
+        jp      dh_c
+dh_emit:
+        xor     a
+        ld      hl, CELLBUF + 40
+        ld      (hl), a
+        ld      a, 1
+        ld      (er_row), a
+        ld      hl, CELLBUF
+        ld      a, A_HEAD
+        jp      emit_row
+
+; draw_grid: rows 2..23.
+draw_grid:
+        xor     a
+        ld      (dg_v), a
+        ld      hl, 80                  ; row 2 offset
+        ld      (dg_off), hl
+dg_lp:
+        ld      a, (dg_v)
+        cp      VISROW
+        ret     z
+        call    draw_grow
+        ld      hl, (dg_off)
+        ld      de, 40
+        add     hl, de
+        ld      (dg_off), hl
+        ld      a, (dg_v)
+        inc     a
+        ld      (dg_v), a
+        jp      dg_lp
+
+; draw_grow: one grid row (dg_v = visible index).
+draw_grow:
+        ld      a, (top_row)
+        ld      b, a
+        ld      a, (dg_v)
+        add     a, b
+        ld      (dg_row), a
+        ; gutter: row number (2 digits) + space
+        ld      a, (dg_row)
+        inc     a                       ; display number
+        ld      (dg_n), a
+        ld      a, A_DIM
+        ld      b, a
+        ld      a, (dg_row)
+        ld      hl, cur_row
+        cp      (hl)
+        jp      nz, dg_g1
+        ld      b, A_CUR
+dg_g1:
+        ld      a, b
+        ld      (cattr), a
+        ld      a, (dg_n)
+        cp      10
+        jp      c, dg_g2
+        call    div10a
+        push    af
+        ld      a, b
+        add     a, '0'
+        ld      hl, (dg_off)
+        call    putcell
+        pop     af
+        jp      dg_g3
+dg_g2:
+        push    af
+        ld      a, ' '
+        ld      hl, (dg_off)
+        call    putcell
+        pop     af
+dg_g3:
+        add     a, '0'
+        ld      hl, (dg_off)
+        inc     hl
+        call    putcell
+        ld      a, ' '
+        ld      hl, (dg_off)
+        inc     hl
+        inc     hl
+        call    putcell
+        ; cells
+        xor     a
+        ld      (dg_c), a
+dg_cl:
+        ld      a, (dg_c)
+        cp      VISCOL
+        ret     z
+        call    draw_gcell
+        ld      a, (dg_c)
+        inc     a
+        ld      (dg_c), a
+        jp      dg_cl
+; draw_gcell: the cell at (dg_row, left_col + dg_c),
+; written at (dg_off) + 3 + dg_c*9, 8 chars + gap.
+draw_gcell:
+        ld      a, (left_col)
+        ld      b, a
+        ld      a, (dg_c)
+        add     a, b
+        ld      (dg_col), a
+        ; compute the field offset
+        ld      a, (dg_c)
+        ld      b, a
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, b                    ; c*9
+        add     a, 3
+        ld      e, a
+        ld      d, 0
+        ld      hl, (dg_off)
+        add     hl, de
+        ld      (dg_foff), hl
+        ; attribute
+        ld      a, A_BASE
+        ld      (dg_attr), a
+        ld      a, (dg_row)
+        ld      b, a
+        ld      a, (cur_row)
+        cp      b
+        jp      nz, dg_f1
+        ld      a, (dg_col)
+        ld      b, a
+        ld      a, (cur_col)
+        cp      b
+        jp      nz, dg_f1
+        ld      a, A_CUR
+        ld      (dg_attr), a
+dg_f1:
+        ; default field: spaces
+        ld      hl, FLDBUF
+        ld      b, 8
+        ld      a, ' '
+dg_f2:
+        ld      (hl), a
+        inc     hl
+        djnz    dg_f2
+        ld      a, (dg_row)
+        ld      (f_row), a
+        ld      a, (dg_col)
+        ld      (f_col), a
+        call    find_cell
+        jp      c, dg_out
+        ld      a, (ix + R_TYPE)
+        cp      T_LABEL
+        jp      z, dg_label
+        cp      T_BUTTON
+        jp      z, dg_btn
+        cp      T_NUM
+        jp      z, dg_num
+        ; formula
+        ld      a, (ix + R_STATE)
+        cp      S_ERR
+        jp      z, dg_errf
+dg_num:
+        push    ix
+        pop     hl
+        ld      de, R_VAL
+        add     hl, de
+        ld      (fmt_src), hl
+        ld      a, 8
+        ld      (fmt_w), a
+        call    fmt_fit
+        ; right-align FMTBUF into FLDBUF
+        ld      a, (fmt_len)
+        cp      9
+        jp      nc, dg_out              ; cannot happen
+        ld      b, a
+        ld      a, 8
+        sub     b
+        ld      e, a
+        ld      d, 0
+        ld      hl, FLDBUF
+        add     hl, de
+        ex      de, hl
+        ld      hl, FMTBUF
+        ld      a, (fmt_len)
+        or      a
+        jp      z, dg_out
+        ld      b, 0
+        ld      c, a
+        ldir
+        jp      dg_out
+dg_errf:
+        ld      hl, str_errtag
+        ld      de, FLDBUF + 4
+        ld      bc, 4
+        ldir
+        ld      a, A_ERR
+        ld      (dg_attr2), a
+        jp      dg_outa
+dg_label:
+        call    dg_text
+        jp      dg_out
+dg_btn:
+        ld      a, A_BTN
+        ld      (dg_attr2), a
+        ld      a, '>'
+        ld      (FLDBUF), a
+        ld      a, 1
+        ld      (dg_toff), a
+        call    dg_text1
+        jp      dg_outa
+dg_out:
+        ld      a, (dg_attr)
+        ld      (dg_attr2), a
+dg_outa:
+        ld      a, (dg_attr2)
+        ; cursor overrides the attribute
+        ld      b, a
+        ld      a, (dg_attr)
+        cp      A_CUR
+        jp      nz, dg_o1
+        ld      b, A_CUR
+dg_o1:
+        ld      a, b
+        ld      (cattr), a
+        ld      b, 9                      ; 8 chars + gap
+        ld      hl, FLDBUF - 1
+        ld      (dg_fp), hl
+dg_ol:
+        ld      hl, (dg_fp)
+        inc     hl
+        ld      (dg_fp), hl
+        ld      a, b
+        cp      1
+        jp      z, dg_gap
+        ld      a, (hl)
+        jp      dg_put
+dg_gap:
+        ld      a, ' '
+dg_put:
+        push    bc
+        ld      hl, (dg_foff)
+        call    putcell
+        ld      hl, (dg_foff)
+        inc     hl
+        ld      (dg_foff), hl
+        pop     bc
+        djnz    dg_ol
+        ret
+
+; dg_text: copy the record text into FLDBUF, left
+; aligned, SJIS-safe truncation at 8 bytes.
+dg_text:
+        xor     a
+        ld      (dg_toff), a
+dg_text1:
+        ld      e, (ix + R_TXTOFF)
+        ld      d, (ix + R_TXTOFF + 1)
+        call    str_ptr
+        ld      a, (ix + R_TXTLEN)
+        ld      (dg_tl), a
+        xor     a
+        ld      (dg_ti), a
+dgt_lp:
+        ld      a, (dg_ti)
+        ld      b, a
+        ld      a, (dg_tl)
+        cp      b
+        ret     z
+        ld      a, (dg_toff)
+        cp      8
+        ret     nc
+        ld      a, (hl)
+        cp      081h
+        jp      c, dgt_1
+        cp      0a0h
+        jp      c, dgt_2
+        cp      0e0h
+        jp      c, dgt_1
+        cp      0fdh
+        jp      c, dgt_2
+dgt_1:
+        push    hl
+        ld      hl, FLDBUF
+        ld      a, (dg_toff)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        pop     de
+        ld      a, (de)
+        ld      (hl), a
+        ex      de, hl
+        inc     hl
+        ld      a, (dg_toff)
+        inc     a
+        ld      (dg_toff), a
+        ld      a, (dg_ti)
+        inc     a
+        ld      (dg_ti), a
+        jp      dgt_lp
+dgt_2:
+        ; SJIS lead byte: needs 2 columns
+        ld      a, (dg_toff)
+        cp      7
+        ret     nc                      ; no room for a pair
+        push    hl
+        ld      hl, FLDBUF
+        ld      a, (dg_toff)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        pop     de
+        ld      a, (de)
+        ld      (hl), a
+        inc     hl
+        inc     de
+        ld      a, (de)
+        ld      (hl), a
+        ex      de, hl
+        inc     hl
+        ld      a, (dg_toff)
+        add     a, 2
+        ld      (dg_toff), a
+        ld      a, (dg_ti)
+        add     a, 2
+        ld      (dg_ti), a
+        jp      dgt_lp
+
+; draw_msgrow: row 24 - the pending message, or the
+; default help line.
+draw_msgrow:
+        ld      a, 24
+        ld      (er_row), a
+        ld      hl, (msgptr)
+        ld      a, h
+        or      l
+        jp      nz, dm_m
+        ld      hl, str_help
+        ld      a, A_DIM
+        jp      emit_row
+dm_m:
+        ld      a, (msgattr)
+        jp      emit_row
+str_help:
+        db      "ARROWS G:GOTO /:MENU DEL:ERASE", 0
+
+; ---------------------------------------------------------------
+; Line editing. LINEBUF holds the text, (ed_len) its
+; length. The editor is shown on row 24.
+; ---------------------------------------------------------------
+
+; draw_editline: (ed_prompt) string + LINEBUF + '_'.
+draw_editline:
+        ld      hl, CELLBUF
+        ld      (ds_p), hl
+        ld      hl, (ed_prompt)
+        call    ds_str
+        ld      hl, LINEBUF
+        ld      a, (ed_len)
+        or      a
+        jp      z, de_c
+        ld      b, a
+de_l:
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        push    bc
+        call    ds_ch
+        pop     bc
+        pop     hl
+        djnz    de_l
+de_c:
+        ld      a, '_'
+        call    ds_ch
+        xor     a
+        ld      hl, (ds_p)
+        ld      (hl), a
+        ld      a, 24
+        ld      (er_row), a
+        ld      hl, CELLBUF
+        ld      a, A_BASE
+        jp      emit_row
+
+; line_input: (ed_prompt) set by the caller.
+; (li_pre) = prefill string (NUL-terminated) or 0.
+; Returns LINEBUF/(ed_len); carry set on ESC.
+line_input:
+        ld      hl, LINEBUF
+        ld      (li_p), hl
+        xor     a
+        ld      (ed_len), a
+        ld      hl, (li_pre)
+        ld      a, h
+        or      l
+        jp      z, li_loop
+li_pf:
+        ld      a, (hl)
+        or      a
+        jp      z, li_loop
+        inc     hl
+        push    hl
+        ld      hl, (li_p)
+        ld      (hl), a
+        inc     hl
+        ld      (li_p), hl
+        ld      a, (ed_len)
+        inc     a
+        ld      (ed_len), a
+        pop     hl
+        cp      MAXTEXT
+        jp      nz, li_pf
+li_loop:
+        call    draw_editline
+        call    KEYIN
+        cp      K_ESC
+        jp      z, li_esc
+        cp      K_CR
+        jp      z, li_ok
+        cp      K_BS
+        jp      z, li_bs
+        cp      020h
+        jp      c, li_loop
+        cp      07fh
+        jp      z, li_loop
+        ; printable: append
+        ld      (li_ch), a
+        ld      a, (ed_len)
+        cp      MAXTEXT
+        jp      z, li_loop
+        ld      e, a
+        ld      d, 0
+        ld      hl, LINEBUF
+        add     hl, de
+        ld      a, (li_ch)
+        ld      (hl), a
+        ld      a, (ed_len)
+        inc     a
+        ld      (ed_len), a
+        jp      li_loop
+li_bs:
+        ld      a, (ed_len)
+        or      a
+        jp      z, li_loop
+        dec     a
+        ld      (ed_len), a
+        jp      li_loop
+li_esc:
+        scf
+        ret
+li_ok:
+        or      a
+        ret
+
+; classify_store: (sc_src)/(sc_len) hold the full
+; entry text; (f_row)/(f_col) the target. '=' -> infix
+; formula, '(' -> S-expression formula, '\'' -> label,
+; a full decimal -> number, anything else -> label.
+; Stores the cell via set_cell.
+classify_store:
+        ld      hl, (sc_src)
+        ld      a, (hl)
+        cp      '='
+        jp      z, cls_form
+        cp      '('
+        jp      z, cls_sx
+        cp      027h
+        jp      z, cls_labp
+        ld      a, (sc_len)
+        call    num_parse_str
+        jp      nc, cls_num
+        ld      a, T_LABEL
+        ld      (sc_type), a
+        jp      set_cell
+cls_num:
+        ld      a, T_NUM
+        ld      (sc_type), a
+        jp      set_cell
+cls_form:
+        inc     hl
+        ld      (sc_src), hl
+        ld      a, (sc_len)
+        dec     a
+        ld      (sc_len), a
+        ld      a, T_FORM
+        ld      (sc_type), a
+        jp      set_cell
+cls_sx:
+        ld      a, T_FORM
+        ld      (sc_type), a
+        jp      set_cell
+cls_labp:
+        inc     hl
+        ld      (sc_src), hl
+        ld      a, (sc_len)
+        dec     a
+        ld      (sc_len), a
+        ld      a, T_LABEL
+        ld      (sc_type), a
+        jp      set_cell
+
+; edit_entry: edit the current cell. (pend_ch) is a
+; first character (typing starts a new entry) or 0
+; (ENTER: prefill with the current cell's text).
+edit_entry:
+        ld      a, (cur_row)
+        ld      (f_row), a
+        ld      a, (cur_col)
+        ld      (f_col), a
+        ; prompt: "A1> " (built with the ds machinery)
+        ld      hl, edpr_buf
+        ld      (ds_p), hl
+        ld      a, (cur_col)
+        add     a, 'A'
+        call    ds_ch
+        ld      a, (cur_row)
+        inc     a
+        call    dec2buf
+        ld      a, '>'
+        call    ds_ch
+        ld      a, ' '
+        call    ds_ch
+        xor     a
+        ld      hl, (ds_p)
+        ld      (hl), a
+edp_set:
+        ld      hl, edpr_buf
+        ld      (ed_prompt), hl
+        ; prefill
+        ld      a, (pend_ch)
+        or      a
+        jp      nz, ed_typed
+        ld      hl, 0
+        ld      (li_pre), hl
+        call    find_cell
+        jp      c, ed_go
+        ; prefill with the cell text; a formula gets
+        ; its '=' or '(' back
+        ld      e, (ix + R_TXTOFF)
+        ld      d, (ix + R_TXTOFF + 1)
+        call    str_ptr
+        ld      a, (ix + R_TXTLEN)
+        ld      (ed_tl), a
+        ld      de, CELLBUF
+        ld      a, (ix + R_TYPE)
+        cp      T_FORM
+        jp      nz, ed_cp
+        ; formula: if the text starts with '(' keep
+        ; it, else prefix '='
+        ld      a, (hl)
+        cp      '('
+        jp      z, ed_cp
+        ld      a, '='
+        ld      (de), a
+        inc     de
+ed_cp:
+        ld      a, (ed_tl)
+        or      a
+        jp      z, ed_cpd
+        ld      b, 0
+        ld      c, a
+        ldir
+ed_cpd:
+        xor     a
+        ld      (de), a
+        ld      hl, CELLBUF
+        ld      (li_pre), hl
+        jp      ed_go
+ed_typed:
+        ld      a, (pend_ch)
+        ld      (CELLBUF), a
+        xor     a
+        ld      (CELLBUF + 1), a
+        ld      hl, CELLBUF
+        ld      (li_pre), hl
+ed_go:
+        call    line_input
+        jp      c, ed_cancel
+        ; classify and store
+        ld      a, (ed_len)
+        or      a
+        jp      z, ed_erase
+        ld      hl, LINEBUF
+        ld      (sc_src), hl
+        ld      (sc_len), a
+        ld      a, (cur_row)
+        ld      (f_row), a
+        ld      a, (cur_col)
+        ld      (f_col), a
+        call    classify_store
+        ld      a, 1
+        ld      (dirty), a
+        call    recalc_all
+        jp      draw_all
+ed_erase:
+        call    cell_erase
+        jp      draw_all
+ed_cancel:
+        jp      draw_all
+
+; prompt_name: (ed_prompt) set, (li_pre) set;
+; line_input for a filename; converts LINEBUF into
+; NAMEBUF (TOSD form). Carry set on ESC/empty.
+prompt_name:
+        call    line_input
+        jp      c, pn_bad
+        ld      a, (ed_len)
+        or      a
+        jp      z, pn_bad
+        ld      hl, NAMEBUF
+        ld      b, 10
+        ld      a, ' '
+pn_f:
+        ld      (hl), a
+        inc     hl
+        djnz    pn_f
+        ld      hl, LINEBUF
+        ld      de, NAMEBUF
+        ld      a, (ed_len)
+        cp      11
+        jp      c, pn_n
+        ld      a, 10
+pn_n:
+        ld      b, a
+pn_l:
+        ld      a, (hl)
+        call    fold_a
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    pn_l
+        or      a
+        ret
+pn_bad:
+        scf
+        ret
+
+; name_to_cur: NAMEBUF -> cur_name.
+name_to_cur:
+        ld      hl, NAMEBUF
+        ld      de, cur_name
+        ld      bc, 10
+        ldir
+        ret
+
+; cur_to_pre: cur_name (trailing spaces trimmed)
+; into CELLBUF as a prefill string.
+cur_to_pre:
+        ld      hl, cur_name
+        ld      de, CELLBUF
+        ld      b, 10
+ctp_l:
+        ld      a, (hl)
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    ctp_l
+        ld      hl, CELLBUF + 10
+ctp_t:
+        dec     hl
+        ld      a, (hl)
+        cp      ' '
+        jp      z, ctp_t
+        inc     hl
+        xor     a
+        ld      (hl), a
+        ld      hl, CELLBUF
+        ld      (li_pre), hl
+        ret
+
+; button_fire: run the current cell's S-expression.
+; draw_and_loop: redraw, then back to the key loop.
+; Command handlers are reached by jumps (no return
+; frame), so they must not end in draw_all's RET.
+draw_and_loop:
+        call    draw_all
+        jp      main_loop
+
+button_fire:
+        ld      a, (cur_row)
+        ld      (f_row), a
+        ld      a, (cur_col)
+        ld      (f_col), a
+        call    find_cell
+        ret     c
+        ld      a, (ix + R_TYPE)
+        cp      T_BUTTON
+        ret     nz
+        call    copy_rec_text
+bf_go:
+        ld      hl, FORMBUF
+        ld      (p_ptr), hl
+        xor     a
+        ld      (p_err), a
+        ld      (fp_err), a
+        ld      (graph_req), a
+        ld      a, 1
+        ld      (in_button), a
+        call    skip_sp
+        call    peek_ch
+        cp      '('
+        jp      nz, bf_err
+        call    sx_expr
+        xor     a
+        ld      (in_button), a
+        call    chk_err
+        jp      c, bf_err2
+        call    recalc_all
+        ld      a, (graph_req)
+        or      a
+        jp      z, bf_ok
+        ld      hl, msg_graph
+        ld      a, A_OK
+        call    set_msg
+        jp      draw_and_loop
+bf_ok:
+        ld      hl, msg_ok
+        ld      a, A_OK
+        call    set_msg
+        jp      draw_and_loop
+bf_err:
+        xor     a
+        ld      (in_button), a
+bf_err2:
+        ld      hl, msg_err
+        ld      a, A_ERR
+        call    set_msg
+        jp      draw_and_loop
+
+msg_ok:
+        db      "OK", 0
+msg_err:
+        db      "ERROR", 0
+msg_graph:
+        db      "GRAPH QUEUED", 0
+msg_saved:
+        db      "SAVED", 0
+msg_loaded:
+        db      "LOADED", 0
+msg_nofile:
+        db      "NO FILE", 0
+msg_ioerr:
+        db      "I/O ERROR", 0
+msg_exported:
+        db      "EXPORTED", 0
+msg_imported:
+        db      "IMPORTED", 0
+msg_cleared:
+        db      "CLEARED", 0
+msg_btnset:
+        db      "BUTTON SET", 0
+msg_bye:
+        db      "BYE", 0
+
+; cmd_menu: the '/' command line.
+cmd_menu:
+        ld      a, 24
+        ld      (er_row), a
+        ld      hl, str_menu
+        ld      a, A_BASE
+        call    emit_row
+        call    KEYIN
+        call    fold_a
+        cp      'S'
+        jp      z, cmd_save
+        cp      'L'
+        jp      z, cmd_load
+        cp      'E'
+        jp      z, cmd_export
+        cp      'I'
+        jp      z, cmd_import
+        cp      'C'
+        jp      z, cmd_clear
+        cp      'B'
+        jp      z, cmd_button
+        cp      'D'
+        jp      z, cmd_drive
+        cp      'Q'
+        jp      z, quit_calc
+        jp      draw_and_loop
+str_menu:
+        db      "/ S SAVE L LOAD E EXP I IMP C CLR B BTN D DRV Q", 0
+
+; File commands share one driver. Per-command
+; parameters: (cf_prompt), (cf_action), (cf_okmsg),
+; (cf_failmsg), (cf_flags):
+;   bit0 prefill the current name
+;   bit1 on success: adopt the name, clear dirty
+;   bit2 on success: set dirty, recalc
+;   bit3 on success: recalc
+;   bit4 import setup (anchor A1, no filter)
+cmd_fileop2:
+        ld      de, cf_prompt
+        ld      bc, 9
+        ldir
+        ld      hl, (cf_prompt)
+        ld      (ed_prompt), hl
+        ld      a, (cf_flags)
+        and     1
+        jp      nz, cfo_pre
+        ld      hl, 0
+        ld      (li_pre), hl
+        jp      cfo_ask
+cfo_pre:
+        call    cur_to_pre
+cfo_ask:
+        call    prompt_name
+        jp      c, draw_all
+        ld      a, (cf_flags)
+        and     010h
+        jp      z, cfo_go
+        xor     a
+        ld      (csv_f_row), a
+        ld      (csv_f_col), a
+        ld      (csv_filter), a
+cfo_go:
+        ld      hl, (cf_action)
+        ld      (cfo_vec + 1), hl
+cfo_vec:
+        call    0                       ; patched above
+        jp      c, cfo_fail
+        ld      a, (cf_flags)
+        and     2
+        jp      z, cfo_f2
+        call    name_to_cur
+        xor     a
+        ld      (dirty), a
+cfo_f2:
+        ld      a, (cf_flags)
+        and     4
+        jp      z, cfo_f3
+        ld      a, 1
+        ld      (dirty), a
+cfo_f3:
+        ld      a, (cf_flags)
+        and     0ch
+        jp      z, cfo_msg
+        call    recalc_all
+cfo_msg:
+        ld      hl, (cf_okmsg)
+        ld      a, A_OK
+        call    set_msg
+        jp      draw_and_loop
+cfo_fail:
+        ld      hl, (cf_failmsg)
+        ld      a, A_ERR
+        call    set_msg
+        jp      draw_and_loop
+
+cmd_save:
+        ld      hl, cfblk_save
+        jp      cmd_fileop2
+cmd_load:
+        ld      hl, cfblk_load
+        jp      cmd_fileop2
+cmd_export:
+        ld      hl, cfblk_exp
+        jp      cmd_fileop2
+cmd_import:
+        ld      hl, cfblk_imp
+        jp      cmd_fileop2
+
+; parameter blocks: prompt, action, ok msg, fail
+; msg, flags (see cmd_fileop).
+cfblk_save:
+        dw      str_p_save, sheet_save, msg_saved, msg_ioerr
+        db      3
+cfblk_load:
+        dw      str_p_load, sheet_load, msg_loaded, msg_nofile
+        db      0bh
+cfblk_exp:
+        dw      str_p_exp, csv_export, msg_exported, msg_ioerr
+        db      0
+cfblk_imp:
+        dw      str_p_imp, csv_import, msg_imported, msg_nofile
+        db      014h
+str_p_save:
+        db      "SAVE: ", 0
+str_p_load:
+        db      "LOAD: ", 0
+str_p_exp:
+        db      "EXP CSV: ", 0
+str_p_imp:
+        db      "IMP CSV: ", 0
+
+cmd_clear:
+        ld      a, 24
+        ld      (er_row), a
+        ld      hl, str_clearq
+        ld      a, A_BASE
+        call    emit_row
+        call    KEYIN
+        call    fold_a
+        cp      'Y'
+        jp      nz, draw_all
+        call    pools_clear
+        ld      hl, name_noname
+        ld      de, cur_name
+        ld      bc, 10
+        ldir
+        xor     a
+        ld      (cur_row), a
+        ld      (cur_col), a
+        ld      (top_row), a
+        ld      (left_col), a
+        ld      (dirty), a
+        ld      hl, msg_cleared
+        ld      a, A_OK
+        call    set_msg
+        jp      draw_and_loop
+str_clearq:
+        db      "CLEAR ALL? (Y/N)", 0
+
+cmd_button:
+        ld      hl, str_p_btn
+        ld      (ed_prompt), hl
+        ld      hl, 0
+        ld      (li_pre), hl
+        ; prefill with the existing button text
+        ld      a, (cur_row)
+        ld      (f_row), a
+        ld      a, (cur_col)
+        ld      (f_col), a
+        call    find_cell
+        jp      c, cb_go
+        ld      a, (ix + R_TYPE)
+        cp      T_BUTTON
+        jp      nz, cb_go
+        ld      e, (ix + R_TXTOFF)
+        ld      d, (ix + R_TXTOFF + 1)
+        call    str_ptr
+        ld      a, (ix + R_TXTLEN)
+        or      a
+        jp      z, cb_go
+        ld      de, CELLBUF
+        ld      b, 0
+        ld      c, a
+        ldir
+        xor     a
+        ld      (de), a
+        ld      hl, CELLBUF
+        ld      (li_pre), hl
+cb_go:
+        call    line_input
+        jp      c, draw_all
+        ld      a, (ed_len)
+        or      a
+        jp      z, draw_all
+        ld      hl, LINEBUF
+        ld      (sc_src), hl
+        ld      (sc_len), a
+        ld      a, T_BUTTON
+        ld      (sc_type), a
+        ld      a, (cur_row)
+        ld      (f_row), a
+        ld      a, (cur_col)
+        ld      (f_col), a
+        call    set_cell
+        ld      a, 1
+        ld      (dirty), a
+        ld      hl, msg_btnset
+        ld      a, A_OK
+        call    set_msg
+        jp      draw_and_loop
+str_p_btn:
+        db      "BUTTON: ", 0
+
+cmd_drive:
+        ld      a, (cur_drv)
+        xor     1
+        ld      (cur_drv), a
+        call    setcap
+        jp      draw_and_loop
+
+cmd_goto:
+        ld      hl, str_p_goto
+        ld      (ed_prompt), hl
+        ld      hl, 0
+        ld      (li_pre), hl
+        call    line_input
+        jp      c, draw_all
+        ld      hl, LINEBUF
+        ld      de, FORMBUF
+        ld      a, (ed_len)
+        or      a
+        jp      z, draw_all
+        ld      b, 0
+        ld      c, a
+        ldir
+        xor     a
+        ld      (de), a
+        ld      hl, FORMBUF
+        ld      (p_ptr), hl
+        call    ref_read
+        jp      c, draw_all
+        ld      a, (t_row)
+        ld      (cur_row), a
+        ld      a, (t_col)
+        ld      (cur_col), a
+        call    adjust_view
+        jp      draw_and_loop
+str_p_goto:
+        db      "GOTO: ", 0
+
+cm_nofile:
+        ld      hl, msg_nofile
+        ld      a, A_ERR
+        call    set_msg
+        jp      draw_and_loop
+cm_ioerr:
+        ld      hl, msg_ioerr
+        ld      a, A_ERR
+        call    set_msg
+        jp      draw_and_loop
+
+; ---------------------------------------------------------------
+; TOSD file layer (the EDAS/SCED/MDB scheme, copied):
+; directory sector with "TOSD" magic, 15 entries of
+; 16 bytes (name 10 / start / size / load), data from
+; unit 48 on FD (record 32 is the directory) or unit
+; 1 on RAMDISK (block 0 is the directory).
+; ---------------------------------------------------------------
+blk_read:
+        ld      a, (cur_drv)
+        or      a
+        jp      z, C_DREAD
+        jp      C_RREAD
+blk_write:
+        ld      a, (cur_drv)
+        or      a
+        jp      z, C_DWRITE
+        jp      C_RWRITE
+
+; setcap: (cap_units) = unit capacity of the drive.
+setcap:
+        ld      hl, FDMAXREC
+        ld      a, (cur_drv)
+        or      a
+        jp      z, scap_st
+        ld      hl, 0
+        call    C_RINIT                 ; hl = blocks
+scap_st:
+        ld      (cap_units), hl
+        ret
+
+dir_load:
+        ld      de, DIRREC
+        ld      a, (cur_drv)
+        or      a
+        jp      z, dl_1
+        ld      de, 0
+dl_1:
+        ld      hl, DIRBUF
+        jp      blk_read
+dir_save:
+        ld      de, DIRREC
+        ld      a, (cur_drv)
+        or      a
+        jp      z, dsav_1
+        ld      de, 0
+dsav_1:
+        ld      hl, DIRBUF
+        jp      blk_write
+
+; dir_magic_ok: carry set if DIRBUF lacks "TOSD".
+dir_magic_ok:
+        ld      hl, str_tosd
+        ld      de, DIRBUF
+        ld      b, 4
+dmglp:
+        ld      a, (de)
+        cp      (hl)
+        jp      nz, dmg_bad
+        inc     hl
+        inc     de
+        djnz    dmglp
+        or      a
+        ret
+dmg_bad:
+        scf
+        ret
+str_tosd:
+        db      "TOSD"
+
+; dir_init: format DIRBUF in memory.
+dir_init:
+        ld      hl, DIRBUF
+        xor     a
+        ld      b, 0
+dini_lp:
+        ld      (hl), a
+        inc     hl
+        djnz    dini_lp
+        ld      hl, str_tosd
+        ld      de, DIRBUF
+        ld      bc, 4
+        ldir
+        ld      a, 1
+        ld      (DIRBUF + 4), a
+        ld      hl, FDDATA0
+        ld      a, (cur_drv)
+        or      a
+        jp      z, dini_st
+        ld      hl, RDDATA0
+dini_st:
+        ld      (DIRBUF + 6), hl
+        ret
+
+; find_entry: (fe_name) -> hl = entry, carry clear;
+; carry set when not found.
+find_entry:
+        ld      hl, DIRBUF + 16
+        ld      (fe_ptr), hl
+        ld      b, 15
+fent_lp:
+        ld      hl, (fe_ptr)
+        ld      a, (hl)
+        or      a
+        jp      z, fent_nx
+        ld      de, (fe_name)
+        push    bc
+        ld      b, 10
+fent_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jp      nz, fent_no
+        inc     hl
+        inc     de
+        djnz    fent_cmp
+        pop     bc
+        ld      hl, (fe_ptr)
+        or      a
+        ret
+fent_no:
+        pop     bc
+fent_nx:
+        ld      hl, (fe_ptr)
+        ld      de, 16
+        add     hl, de
+        ld      (fe_ptr), hl
+        djnz    fent_lp
+        scf
+        ret
+
+; find_free: -> hl = first free entry, or carry.
+find_free:
+        ld      hl, DIRBUF + 16
+        ld      (fe_ptr), hl
+        ld      b, 15
+ffr_lp:
+        ld      hl, (fe_ptr)
+        ld      a, (hl)
+        or      a
+        jp      z, ff_hit
+        ld      de, 16
+        add     hl, de
+        ld      (fe_ptr), hl
+        djnz    ffr_lp
+        scf
+        ret
+ff_hit:
+        ld      hl, (fe_ptr)
+        or      a
+        ret
+
+; delete_file: remove the NAMEBUF entry if present.
+delete_file:
+        call    dir_load
+        ret     c
+        call    dir_magic_ok
+        ret     c
+        ld      hl, NAMEBUF
+        ld      (fe_name), hl
+        call    find_entry
+        ret     c
+        ld      (hl), 0
+        call    dir_save
+        ret     c
+        ld      a, (cur_drv)
+        or      a
+        ret     nz
+        ld      de, 0
+        ld      hl, DIRBUF
+        jp      blk_read
+
+
+; ---------------------------------------------------------------
+; Streaming file I/O through SECBUF, so sheets and
+; CSV files are not limited by a staging buffer.
+; Writer allocation is append-only (the old entry is
+; freed, the file goes to the next-free unit) - the
+; directory format stays EDAS-identical.
+; ---------------------------------------------------------------
+
+; stream_open_write: NAMEBUF = file. Carry = fail.
+stream_open_write:
+        call    setcap
+        ld      hl, (cap_units)
+        ld      a, h
+        or      l
+        jp      z, sow_fail
+        call    dir_load
+        jp      c, sow_fail
+        call    dir_magic_ok
+        jp      nc, sow_have
+        call    dir_init
+sow_have:
+        ld      hl, NAMEBUF
+        ld      (fe_name), hl
+        call    find_entry
+        jp      c, sow_nf
+        ld      (hl), 0                 ; free the old one
+sow_nf:
+        call    find_free
+        jp      c, sow_fail
+        ld      (wf_ent), hl
+        ld      hl, (DIRBUF + 6)
+        ld      (wf_start), hl
+        ld      (wf_blk), hl
+        ld      hl, 0
+        ld      (sw_total), hl
+        ld      (wf_sec), hl
+        xor     a
+        ld      (sw_pos), a
+        ld      (sw_err), a
+        or      a
+        ret
+sow_fail:
+        scf
+        ret
+
+; sw_putc: write the byte in a.
+sw_putc:
+        push    hl
+        push    de
+        ld      hl, SECBUF
+        ld      e, a                    ; keep the byte
+        ld      a, (sw_pos)
+        ld      d, 0
+        push    de
+        ld      e, a
+        add     hl, de
+        pop     de
+        ld      (hl), e
+        ld      hl, (sw_total)
+        inc     hl
+        ld      (sw_total), hl
+        ld      a, (sw_pos)
+        inc     a
+        ld      (sw_pos), a
+        or      a
+        jp      nz, swp_ok
+        call    sw_flush
+swp_ok:
+        pop     de
+        pop     hl
+        ret
+
+; sw_flush: write SECBUF at (wf_blk), advance.
+sw_flush:
+        ld      a, (sw_err)
+        or      a
+        ret     nz
+        ld      hl, (wf_blk)
+        ld      de, (cap_units)
+        or      a
+        sbc     hl, de
+        jp      nc, swf_err             ; past capacity
+        ld      de, (wf_blk)
+        ld      hl, SECBUF
+        call    blk_write
+        jp      c, swf_err
+        ld      hl, (wf_blk)
+        inc     hl
+        ld      (wf_blk), hl
+        ld      hl, (wf_sec)
+        inc     hl
+        ld      (wf_sec), hl
+        ret
+swf_err:
+        ld      a, 1
+        ld      (sw_err), a
+        ret
+
+; stream_close_write: flush + commit the directory.
+; Carry set on failure.
+stream_close_write:
+        ld      a, (sw_pos)
+        or      a
+        jp      z, scw_dir
+        ; pad the tail sector with zeros
+        ld      hl, SECBUF
+        ld      a, (sw_pos)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, (sw_pos)
+        ld      b, a
+        xor     a
+scw_pd:
+        ld      (hl), a
+        inc     hl
+        inc     b
+        jp      nz, scw_pd
+        call    sw_flush
+scw_dir:
+        ld      a, (sw_err)
+        or      a
+        jp      nz, sow_fail
+        ld      hl, (wf_start)
+        ld      de, (wf_sec)
+        add     hl, de
+        ld      (DIRBUF + 6), hl        ; new next-free
+        ld      hl, NAMEBUF
+        ld      de, (wf_ent)
+        ld      bc, 10
+        ldir
+        ld      hl, (wf_ent)
+        ld      de, 10
+        add     hl, de
+        ld      de, (wf_start)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (sw_total)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        xor     a
+        ld      (hl), a                 ; load address 0
+        inc     hl
+        ld      (hl), a
+        call    dir_save
+        jp      c, sow_fail
+        ld      a, (cur_drv)
+        or      a
+        jp      nz, scw_ok
+        ld      de, 0                   ; FD flush assist
+        ld      hl, DIRBUF
+        call    blk_read
+scw_ok:
+        or      a
+        ret
+
+; stream_open_read: NAMEBUF = file. Carry = missing.
+stream_open_read:
+        call    dir_load
+        jp      c, sor_fail
+        call    dir_magic_ok
+        jp      c, sor_fail
+        ld      hl, NAMEBUF
+        ld      (fe_name), hl
+        call    find_entry
+        jp      c, sor_fail
+        ld      de, 10
+        add     hl, de
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a
+        ld      (sr_blk), hl
+        ld      hl, (fe_ptr)
+        ld      de, 12
+        add     hl, de
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a
+        ld      (sr_left), hl
+        ld      a, 0ffh
+        ld      (sr_pos), a             ; force a fill
+        or      a
+        ret
+sor_fail:
+        scf
+        ret
+
+; sr_getc: -> a = byte; carry set at EOF / error.
+sr_getc:
+        ld      hl, (sr_left)
+        ld      a, h
+        or      l
+        jp      z, sor_fail
+        ld      a, (sr_pos)
+        cp      0ffh
+        jp      nz, srg_have
+        ld      de, (sr_blk)
+        ld      hl, SECBUF
+        call    blk_read
+        jp      c, sor_fail
+        ld      hl, (sr_blk)
+        inc     hl
+        ld      (sr_blk), hl
+        xor     a
+        ld      (sr_pos), a
+srg_have:
+        ld      hl, SECBUF
+        ld      a, (sr_pos)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, (hl)
+        push    af
+        ld      a, (sr_pos)
+        inc     a
+        ld      (sr_pos), a
+        ld      hl, (sr_left)
+        dec     hl
+        ld      (sr_left), hl
+        pop     af
+        or      a
+        ret
+
+; sw_str: write the NUL-terminated string at hl.
+sw_str:
+        ld      a, (hl)
+        or      a
+        ret     z
+        inc     hl
+        push    hl
+        call    sw_putc
+        pop     hl
+        jp      sw_str
+
+; sw_text_of: write the value/label text of the
+; record at ix for CSV (numbers formatted plainly).
+sw_csv_field:
+        ld      a, (ix + R_TYPE)
+        cp      T_NUM
+        jp      z, scf_num
+        cp      T_FORM
+        jp      z, scf_form
+        ; label / button: raw text, quoted if needed
+        ld      e, (ix + R_TXTOFF)
+        ld      d, (ix + R_TXTOFF + 1)
+        call    str_ptr
+        ld      a, (ix + R_TXTLEN)
+        ld      (scf_len), a
+        ; needs quoting?
+        push    hl
+        ld      b, a
+        xor     a
+        ld      (scf_q), a
+        ld      a, b
+        or      a
+        jp      z, scf_nq
+scf_ql:
+        ld      a, (hl)
+        cp      ','
+        jp      z, scf_yq
+        cp      '"'
+        jp      z, scf_yq
+        cp      13
+        jp      z, scf_yq
+        cp      10
+        jp      z, scf_yq
+        inc     hl
+        djnz    scf_ql
+        jp      scf_nq
+scf_yq:
+        ld      a, 1
+        ld      (scf_q), a
+scf_nq:
+        pop     hl
+        ld      a, (scf_q)
+        or      a
+        jp      z, scf_raw
+        ld      a, '"'
+        call    sw_putc
+        ld      a, (scf_len)
+        or      a
+        jp      z, scf_qe
+        ld      b, a
+scf_qw:
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        push    bc
+        cp      '"'
+        jp      nz, scf_q1
+        call    sw_putc
+scf_q1:
+        call    sw_putc
+        pop     bc
+        pop     hl
+        djnz    scf_qw
+scf_qe:
+        ld      a, '"'
+        jp      sw_putc
+scf_raw:
+        ld      a, (scf_len)
+        or      a
+        ret     z
+        ld      b, a
+scf_rw:
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        push    bc
+        call    sw_putc
+        pop     bc
+        pop     hl
+        djnz    scf_rw
+        ret
+scf_num:
+        push    ix
+        pop     hl
+        ld      de, R_VAL
+        add     hl, de
+        ld      (fmt_src), hl
+        call    fmt_num
+        ld      hl, FMTBUF
+        jp      sw_str
+scf_form:
+        ld      a, (ix + R_STATE)
+        cp      S_ERR
+        jp      nz, scf_num
+        ld      hl, str_errtag
+        jp      sw_str
+
+; ---------------------------------------------------------------
+; Sheet save / load. Format "CALC1": magic, u16 cell
+; count, then per cell row, col, type, text length,
+; text bytes. Every cell keeps its source text, so a
+; save -> load -> save cycle is byte-identical.
+; ---------------------------------------------------------------
+
+; sheet_write_core: stream the sheet out. (st_extra)
+; != 0 appends the resume block. Carry = fail.
+sheet_write_core:
+        call    stream_open_write
+        jp      c, shw_fail
+        ld      hl, str_calc1
+        call    sw_str5
+        ld      hl, (n_cells)
+        ld      a, l
+        call    sw_putc
+        ld      a, h
+        call    sw_putc
+        ld      hl, 0
+        ld      (sh_i), hl
+shw_lp:
+        ld      hl, (sh_i)
+        ld      de, (pool_next)
+        or      a
+        sbc     hl, de
+        jp      nc, shw_tail
+        ld      hl, (sh_i)
+        call    rec_ptr
+        push    hl
+        pop     ix
+        ld      a, (ix + R_TYPE)
+        or      a
+        jp      z, shw_nx
+        ld      a, (ix + R_ROW)
+        call    sw_putc
+        ld      a, (ix + R_COL)
+        call    sw_putc
+        ld      a, (ix + R_TYPE)
+        call    sw_putc
+        ld      a, (ix + R_TXTLEN)
+        call    sw_putc
+        ld      e, (ix + R_TXTOFF)
+        ld      d, (ix + R_TXTOFF + 1)
+        call    str_ptr
+        ld      a, (ix + R_TXTLEN)
+        or      a
+        jp      z, shw_nx
+        ld      b, a
+shw_tl:
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        push    bc
+        call    sw_putc
+        pop     bc
+        pop     hl
+        djnz    shw_tl
+shw_nx:
+        ld      hl, (sh_i)
+        inc     hl
+        ld      (sh_i), hl
+        jp      shw_lp
+shw_tail:
+shw_close:
+        call    stream_close_write
+        ret
+shw_fail:
+        scf
+        ret
+
+; sw_str5: write exactly 5 bytes from hl.
+sw_str5:
+        ld      b, 5
+sw5_lp:
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        push    bc
+        call    sw_putc
+        pop     bc
+        pop     hl
+        djnz    sw5_lp
+        ret
+str_calc1:
+        db      "CALC1"
+
+; sheet_read_core: stream a sheet in (pools are
+; cleared first). If a resume block follows, it is
+; applied. Carry set on failure.
+sheet_read_core:
+        call    stream_open_read
+        jp      c, shw_fail
+        ld      b, 5
+        ld      hl, str_calc1
+shr_mg:
+        push    hl
+        push    bc
+        call    sr_getc
+        pop     bc
+        pop     hl
+        jp      c, shw_fail
+        cp      (hl)
+        jp      nz, shw_fail
+        inc     hl
+        djnz    shr_mg
+        call    sr_getc
+        jp      c, shw_fail
+        ld      (sh_cnt), a
+        call    sr_getc
+        jp      c, shw_fail
+        ld      (sh_cnt + 1), a
+        call    pools_clear
+shr_lp:
+        ld      hl, (sh_cnt)
+        ld      a, h
+        or      l
+        jp      z, shr_tail
+        dec     hl
+        ld      (sh_cnt), hl
+        call    sr_getc
+        jp      c, shw_fail
+        ld      (f_row), a
+        call    sr_getc
+        jp      c, shw_fail
+        ld      (f_col), a
+        call    sr_getc
+        jp      c, shw_fail
+        ld      (sc_type), a
+        call    sr_getc
+        jp      c, shw_fail
+        ld      (sc_len), a
+        ld      hl, CELLBUF
+        ld      (shr_p), hl
+        or      a
+        jp      z, shr_set
+        ld      b, a
+shr_tl:
+        push    bc
+        call    sr_getc
+        pop     bc
+        jp      c, shw_fail
+        ld      hl, (shr_p)
+        ld      (hl), a
+        inc     hl
+        ld      (shr_p), hl
+        djnz    shr_tl
+shr_set:
+        ld      hl, CELLBUF
+        ld      (sc_src), hl
+        call    set_cell
+        jp      shr_lp
+shr_tail:
+        call    adjust_view
+        or      a
+        ret
+
+sheet_save:
+        jp      sheet_write_core
+sheet_load:
+        jp      sheet_read_core
+
+; ---------------------------------------------------------------
+; CSV export: rows 0..max row, cols 0..max col over
+; the used cells. Formulas export their value.
+; ---------------------------------------------------------------
+csv_export:
+        ; find the bounds
+        ld      hl, 0
+        ld      (ce_mr), hl
+        ld      (ce_mc), hl
+        ld      (sh_i), hl
+ce_lp:
+        ld      hl, (sh_i)
+        ld      de, (pool_next)
+        or      a
+        sbc     hl, de
+        jp      nc, ce_have
+        ld      hl, (sh_i)
+        call    rec_ptr
+        push    hl
+        pop     ix
+        ld      a, (ix + R_TYPE)
+        or      a
+        jp      z, ce_nx
+        ld      a, (ix + R_ROW)
+        ld      hl, ce_mr
+        cp      (hl)
+        jp      c, ce_bc
+        ld      (ce_mr), a
+ce_bc:
+        ld      a, (ix + R_COL)
+        ld      hl, ce_mc
+        cp      (hl)
+        jp      c, ce_nx
+        ld      (ce_mc), a
+ce_nx:
+        ld      hl, (sh_i)
+        inc     hl
+        ld      (sh_i), hl
+        jp      ce_lp
+ce_have:
+        call    stream_open_write
+        jp      c, shw_fail
+        ld      hl, (n_cells)
+        ld      a, h
+        or      l
+        jp      z, ce_close             ; empty: 0 bytes
+        xor     a
+        ld      (ce_r), a
+ce_rl:
+        xor     a
+        ld      (ce_c), a
+ce_cl:
+        ld      a, (ce_c)
+        or      a
+        jp      z, ce_f
+        ld      a, ','
+        call    sw_putc
+ce_f:
+        ld      a, (ce_r)
+        ld      (f_row), a
+        ld      a, (ce_c)
+        ld      (f_col), a
+        call    find_cell
+        jp      c, ce_nf
+        call    sw_csv_field
+ce_nf:
+        ld      a, (ce_c)
+        inc     a
+        ld      (ce_c), a
+        ld      b, a
+        ld      a, (ce_mc)
+        cp      b
+        jp      nc, ce_cl
+        ld      a, 13
+        call    sw_putc
+        ld      a, 10
+        call    sw_putc
+        ld      a, (ce_r)
+        inc     a
+        ld      (ce_r), a
+        ld      b, a
+        ld      a, (ce_mr)
+        cp      b
+        jp      nc, ce_rl
+ce_close:
+        call    stream_close_write
+        ret
+
+; ---------------------------------------------------------------
+; CSV import. Anchor (csv_f_row)/(csv_f_col); with
+; (csv_filter) != 0, only rows whose first field is
+; numerically equal to (csv_fval) are imported.
+; ---------------------------------------------------------------
+csv_import:
+        call    stream_open_read
+        jp      c, shw_fail
+        xor     a
+        ld      (ci_row), a
+        ld      (ci_col), a
+        ld      (ci_flen), a
+        ld      (ci_inq), a
+        ld      (ci_qp), a
+        ld      (ci_skip), a
+        ld      (ci_crlf), a
+        ld      (ci_started), a
+        ld      a, 1
+        ld      (ci_first), a
+ci_lp:
+        call    sr_getc
+        jp      c, ci_eof
+        ld      (ci_ch), a
+        ld      a, (ci_crlf)
+        or      a
+        jp      z, ci_p0
+        xor     a
+        ld      (ci_crlf), a
+        ld      a, (ci_ch)
+        cp      10
+        jp      z, ci_lp                ; swallow LF of CRLF
+ci_p0:
+        ld      a, (ci_inq)
+        or      a
+        jp      nz, ci_q
+        ld      a, (ci_ch)
+        cp      ','
+        jp      z, ci_comma
+        cp      13
+        jp      z, ci_cr
+        cp      10
+        jp      z, ci_cr
+        cp      '"'
+        jp      z, ci_quote
+        jp      ci_append
+ci_q:
+        ld      a, (ci_qp)
+        or      a
+        jp      nz, ci_q2
+        ld      a, (ci_ch)
+        cp      '"'
+        jp      z, ci_qset
+        jp      ci_append
+ci_qset:
+        ld      a, 1
+        ld      (ci_qp), a
+        jp      ci_lp
+ci_q2:
+        xor     a
+        ld      (ci_qp), a
+        ld      a, (ci_ch)
+        cp      '"'
+        jp      z, ci_append            ; "" -> literal "
+        xor     a
+        ld      (ci_inq), a
+        jp      ci_p0                   ; reprocess
+ci_quote:
+        ld      a, (ci_started)
+        or      a
+        jp      nz, ci_append           ; stray quote: literal
+        ld      a, 1
+        ld      (ci_inq), a
+        ld      (ci_started), a
+        jp      ci_lp
+ci_append:
+        ld      a, 1
+        ld      (ci_started), a
+        ld      a, (ci_flen)
+        cp      MAXTEXT
+        jp      nc, ci_lp
+        ld      hl, CELLBUF
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, (ci_ch)
+        ld      (hl), a
+        ld      a, (ci_flen)
+        inc     a
+        ld      (ci_flen), a
+        jp      ci_lp
+ci_comma:
+        call    ci_field_done
+        ld      a, (ci_col)
+        inc     a
+        ld      (ci_col), a
+        xor     a
+        ld      (ci_flen), a
+        ld      (ci_started), a
+        jp      ci_lp
+ci_cr:
+        ld      a, (ci_ch)
+        cp      13
+        jp      nz, ci_cr2
+        ld      a, 1
+        ld      (ci_crlf), a
+ci_cr2:
+        call    ci_field_done
+        ld      a, (ci_row)
+        inc     a
+        ld      (ci_row), a
+        xor     a
+        ld      (ci_col), a
+        ld      (ci_flen), a
+        ld      (ci_started), a
+        ld      (ci_skip), a
+        ld      a, 1
+        ld      (ci_first), a
+        jp      ci_lp
+ci_eof:
+        ld      a, (ci_started)
+        or      a
+        jp      nz, ci_eof2
+        ld      a, (ci_col)
+        or      a
+        ret     z
+ci_eof2:
+        call    ci_field_done
+        or      a
+        ret
+
+; ci_field_done: place the field in CELLBUF.
+ci_field_done:
+        ld      a, (ci_first)
+        or      a
+        jp      z, ci_fd1
+        xor     a
+        ld      (ci_first), a
+        ld      a, (csv_filter)
+        or      a
+        jp      z, ci_fd1
+        ; filter: first field must match (csv_fval)
+        call    ci_field_match
+        jp      c, ci_fd_skip
+        jp      ci_fd1
+ci_fd_skip:
+        ld      a, 1
+        ld      (ci_skip), a
+        ret
+ci_fd1:
+        ld      a, (ci_skip)
+        or      a
+        ret     nz
+        ld      a, (ci_flen)
+        or      a
+        ret     z                       ; empty: leave cell
+        ; target position
+        ld      a, (csv_f_row)
+        ld      b, a
+        ld      a, (ci_row)
+        add     a, b
+        cp      MAXROW
+        ret     nc
+        ld      (f_row), a
+        ld      a, (csv_f_col)
+        ld      b, a
+        ld      a, (ci_col)
+        add     a, b
+        cp      MAXCOL
+        ret     nc
+        ld      (f_col), a
+        ; classify
+        ld      hl, CELLBUF
+        ld      (sc_src), hl
+        ld      a, (ci_flen)
+        ld      (sc_len), a
+        jp      classify_store
+
+; ci_field_match: carry set when the field does not
+; numerically equal (csv_fval).
+ci_field_match:
+        ld      a, (ci_flen)
+        or      a
+        jp      z, cfm_no
+        ld      hl, CELLBUF
+        call    num_parse_str
+        jp      c, cfm_no
+        ld      hl, fpacc
+        ld      de, csv_tmp
+        call    w2n
+        ld      hl, csv_tmp
+        ld      de, csv_fval
+        ld      b, 7
+cfm_lp:
+        ld      a, (de)
+        cp      (hl)
+        jp      nz, cfm_no
+        inc     hl
+        inc     de
+        djnz    cfm_lp
+        or      a
+        ret
+cfm_no:
+        scf
+        ret
+
+
+; ---------------------------------------------------------------
+; Variables (counted in the file size, like SCED).
+; ---------------------------------------------------------------
+; ---------------------------------------------------------------
+; Variables: fixed work RAM at 0x6C40 (zeroed at start-up).
+; Kept out of the file image - the 0x6800-0x7FFF work
+; area is this program's scratch, as with DIRBUF & co.
+; ---------------------------------------------------------------
+save_sp          equ     06c40h
+cattr            equ     06c42h
+cur_drv          equ     06c43h
+cur_row          equ     06c44h
+cur_col          equ     06c45h
+top_row          equ     06c46h
+left_col         equ     06c47h
+dirty            equ     06c48h
+msgptr           equ     06c49h
+msgattr          equ     06c4bh
+pool_next        equ     06c4ch
+str_next         equ     06c4eh
+n_cells          equ     06c50h
+cur_name         equ     06c52h
+f_row            equ     06c5ch
+f_col            equ     06c5dh
+pend_ch          equ     06c5eh
+cap_units        equ     06c5fh
+fe_name          equ     06c61h
+fe_ptr           equ     06c63h
+fc_i             equ     06c65h
+sa_src           equ     06c66h
+sa_len           equ     06c68h
+sa_off           equ     06c69h
+sc_type          equ     06c6bh
+sc_src           equ     06c6ch
+sc_len           equ     06c6eh
+sc_off           equ     06c6fh
+nv_dst           equ     06c71h
+df_r             equ     06c73h
+df_w             equ     06c75h
+df_front         equ     06c77h
+df_best          equ     06c79h
+df_bi            equ     06c7bh
+mb_n             equ     06c7dh
+mb_cy            equ     06c7eh
+mb_v             equ     06c7fh
+mb_out           equ     06c80h
+wn_src           equ     06c82h
+wn_dst           equ     06c84h
+wnm_p            equ     06c86h
+wal_n            equ     06c88h
+wm_sign          equ     06c89h
+wm_exp           equ     06c8ah
+wm_k             equ     06c8bh
+wm_d             equ     06c8ch
+wm_s             equ     06c8dh
+wm_pos           equ     06c8eh
+fpacc            equ     06c8fh
+fpop             equ     06c97h
+fptmp            equ     06c9fh
+fptmp2           equ     06ca7h
+fp_err           equ     06cafh
+mul_acc          equ     06cb0h
+mul_tmp          equ     06cbch
+div_r            equ     06cc8h
+div_d            equ     06cd4h
+qbuf             equ     06ce0h
+ndig             equ     06ce6h
+pn_sig           equ     06cf2h
+pn_all           equ     06cf3h
+pn_int           equ     06cf4h
+pn_drop          equ     06cf5h
+pn_frac          equ     06cf6h
+pn_exp           equ     06cf7h
+pn_ch            equ     06cf9h
+pn_d             equ     06cfah
+pn_es            equ     06cfbh
+pn_ev            equ     06cfch
+ns_len           equ     06cfdh
+ns_neg           equ     06cfeh
+p_ptr            equ     06cffh
+pr_save          equ     06d01h
+fmt_src          equ     06d03h
+fmt_max          equ     06d05h
+fmt_w            equ     06d06h
+fmt_len          equ     06d07h
+fmt_ptr          equ     06d08h
+fs_sign          equ     06d0ah
+fs_exp           equ     06d0bh
+fdig             equ     06d0ch
+fnd              equ     06d16h
+fc_j             equ     06d17h
+vsp              equ     06d18h
+vstack           equ     06d19h
+p_err            equ     06d99h
+cb_op            equ     06d9ah
+t_row            equ     06d9bh
+t_col            equ     06d9ch
+rr_n             equ     06d9dh
+rr_f             equ     06d9eh
+ev_row           equ     06d9fh
+ev_col           equ     06da0h
+eca_len          equ     06da1h
+eca_vsp          equ     06da2h
+rc_i             equ     06da3h
+agg_op           equ     06da5h
+agg_sum          equ     06da6h
+agg_best         equ     06daeh
+agg_cnt          equ     06db6h
+agg_have         equ     06db8h
+ag_row           equ     06db9h
+ag_col           equ     06dbah
+rg_r1            equ     06dbbh
+rg_c1            equ     06dbch
+rg_r2            equ     06dbdh
+rg_c2            equ     06dbeh
+cmp_res          equ     06dbfh
+u8_p             equ     06dc0h
+u16s_buf         equ     06dc2h
+tokbuf           equ     06dcah
+tok_len          equ     06df2h
+fn_code          equ     06df3h
+sx_n             equ     06df4h
+sx_strbuf        equ     06df5h
+sxs_n            equ     06e15h
+in_button        equ     06e16h
+graph_req        equ     06e17h
+er_row           equ     06e18h
+er_src           equ     06e19h
+er_off           equ     06e1bh
+sg_i             equ     06e1dh
+sg_err           equ     06e1fh
+sg_sum           equ     06e21h
+ds_p             equ     06e23h
+ds_p2            equ     06e25h
+dg_v             equ     06e26h
+dg_row           equ     06e27h
+dg_n             equ     06e28h
+dg_off           equ     06e29h
+dg_c             equ     06e2bh
+dg_col           equ     06e2ch
+dg_foff          equ     06e2dh
+dg_attr          equ     06e2fh
+dg_attr2         equ     06e30h
+dg_fp            equ     06e31h
+dg_tl            equ     06e33h
+dg_ti            equ     06e34h
+dg_toff          equ     06e35h
+ed_len           equ     06e36h
+ed_prompt        equ     06e37h
+ed_tl            equ     06e39h
+edpr_buf         equ     06e3ah
+li_pre           equ     06e42h
+li_p             equ     06e44h
+li_ch            equ     06e46h
+wf_ent           equ     06e47h
+wf_start         equ     06e49h
+wf_blk           equ     06e4bh
+wf_sec           equ     06e4dh
+sw_pos           equ     06e4fh
+sw_total         equ     06e50h
+sw_err           equ     06e52h
+sr_blk           equ     06e53h
+sr_left          equ     06e55h
+sr_pos           equ     06e57h
+sh_i             equ     06e58h
+sh_cnt           equ     06e5ah
+shr_p            equ     06e5ch
+st_extra         equ     06e5eh
+ce_mr            equ     06e5fh
+ce_mc            equ     06e60h
+ce_r             equ     06e61h
+ce_c             equ     06e62h
+scf_len          equ     06e63h
+scf_q            equ     06e64h
+csv_f_row        equ     06e65h
+csv_f_col        equ     06e66h
+csv_filter       equ     06e67h
+csv_fval         equ     06e68h
+csv_tmp          equ     06e6fh
+ci_row           equ     06e76h
+ci_col           equ     06e77h
+ci_flen          equ     06e78h
+ci_inq           equ     06e79h
+ci_qp            equ     06e7ah
+ci_skip          equ     06e7bh
+ci_first         equ     06e7ch
+ci_crlf          equ     06e7dh
+ci_started       equ     06e7eh
+ci_ch            equ     06e7fh
+run_start        equ     06e80h
+run_cnt          equ     06e82h
+cf_prompt        equ     06e84h
+cf_action        equ     06e86h
+cf_okmsg         equ     06e88h
+cf_failmsg       equ     06e8ah
+cf_flags         equ     06e8ch
+VARS_END         equ     06e8dh
+
+        end
