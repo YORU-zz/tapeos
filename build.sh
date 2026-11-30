@@ -16,6 +16,7 @@
 #   mced.bin          MCED MicroEmacs-style editor (TOSD program)
 #   mdb.bin           MDB Markdown browser (TOSD program)
 #   calc.bin          CALC spreadsheet (TOSD program)
+#   prt.bin           PRT printer driver (TOSD program)
 #   tbc.bin           TBC TinyBASIC compiler (TOSD program)
 #   tbi.bin           TBI TinyBASIC interpreter (JIT, TOSD program)
 #   scc.bin           SCC Small-C compiler (TOSD program)
@@ -41,6 +42,7 @@
 #   mced.d88          bootable shell disk with the MCED program file
 #   mdb.d88           bootable shell disk with MDB, SCED and sample docs
 #   calc.d88          bootable shell disk with CALC and samples
+#   prt.d88           bootable shell disk with PRT and samples
 #   tinybasic.d88     bootable shell disk with TBC/TBI and samples
 #   smallc.d88        bootable shell disk with SCC/SCI and samples
 #   disasm.d88        bootable shell disk with the DISASM program file
@@ -70,6 +72,7 @@ echo "== assemble =="
 "$PASMO" -I src src/mced.z80 build/mced.bin build/mced.lst
 "$PASMO" src/mdb.z80 build/mdb.bin build/mdb.lst
 "$PASMO" src/calc.z80 build/calc.bin build/calc.lst
+"$PASMO" -I src src/prt.z80 build/prt.bin build/prt.lst
 python3 tools/mklibtab.py src/tblib.z80 "$PASMO" build
 python3 tools/genstub.py tools/stub-template.bin build/stub.inc
 "$PASMO" -I src -I build src/tbc.z80 build/tbc.bin build/tbc.lst
@@ -151,6 +154,11 @@ python3 tools/putfiles.py build/calc.d88 \
     build/calc.bin CALC 0x4000 \
     src/SAMPLE SAMPLE 0 \
     src/SAMPLE.CSV SAMPLE.CSV 0
+python3 tools/mkd88.py build/tapeos-shell.bin build/prt.d88 0x2000 0x2000 full
+python3 tools/putfiles.py build/prt.d88 \
+    build/prt.bin PRT 0x4000 \
+    src/PRTSMP.TXT PRTSMP.TXT 0 \
+    src/PRTSMP.BMP PRTSMP.BMP 0
 python3 tools/mkd88.py build/tapeos-shell.bin build/tinybasic.d88 0x2000 0x2000 full
 python3 tools/putfiles.py build/tinybasic.d88 \
     build/tbc.bin TBC 0x4000 \

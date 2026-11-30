@@ -1,0 +1,22 @@
+; prt.z80 - PRT: print a TOSD file on the printer (X1).
+; Roadmap 62, guest-side printer driver; see
+; ../printer-driver.md and src/prt_core.inc for the file
+; formats and the ESC/P stream definition.
+;
+; The X1 has no free IOCS seat for PRTOUT in the shipped
+; EXTIOCS table (entries 17-19 are the main-memory pool),
+; so on this machine the driver lives in this TOSD program
+; and drives the mainboard 8255 Centronics port directly.
+; On the PC-8801 the same program core calls IOCS PRTOUT
+; (entry 19, body in prt_pc88.inc) instead.
+;
+; Assemble from the tapeos/ directory (INCLUDE is
+; CWD-relative). ORG 0x4000 is the TOSD program origin.
+
+TARGET_X1       equ     1
+
+        org     04000h
+
+        include "src/machine_x1.inc"
+        include "src/common.inc"
+        include "src/prt_core.inc"

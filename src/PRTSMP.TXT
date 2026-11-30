@@ -1,0 +1,3 @@
+TapeOS PRT - printer driver sample
+This file is printed as plain text.
+Print PRTSMP.BMP for a bit-image sample.
