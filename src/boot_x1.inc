@@ -28,7 +28,7 @@ clr1:
         ; --- build the IOCS jump table at IOCS_BASE ---
         ld      hl, iocs_template
         ld      de, IOCS_BASE
-        ld      bc, 31 * 3              ; entries 0..30 (roadmap 26)
+        ld      bc, 32 * 3              ; entries 0..31 (roadmap 79)
         ldir
 
         IF      DEFINED DBGSTUB

@@ -116,15 +116,24 @@ di_lp:
         ld      de, DIRBUF
         ld      bc, 4
         ldir
-        ld      a, 1
-        ld      (DIRBUF + 4), a         ; format version
+        ; device descriptor (spec 3.6, roadmap 79): +4 = 2 and
+        ; +8.. hold the conventional constants; +5 (FS1's
+        ; seat) and +12..15 stay zero from the clear above.
+        ; (de = DIRBUF + 4 here, left by the ldir above.)
+        ld      a, 2
+        ld      (de), a                 ; descriptor generation
         ld      hl, DATAREC0            ; FD: first data record
+        ld      de, MAXREC              ; FD: total records
         ld      a, (cur_drv)
         or      a
         jr      z, di_st
         ld      hl, 1                   ; RAMDISK: data from block 1
+        ld      de, (rd_blocks)         ; RAMDISK: total blocks
 di_st:
         ld      (DIRBUF + 6), hl        ; next free record/block
+        ld      (DIRBUF + 8), hl        ; descriptor: data start
+        ex      de, hl
+        ld      (DIRBUF + 10), hl       ; descriptor: total units
         ret
 
 ; find_entry: NAMEBUF vs the directory entries.

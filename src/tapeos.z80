@@ -64,6 +64,7 @@ EXTIOCS         equ     1               ; extended IOCS (ep.31): FAT-style
         include "src/fd_x1.inc"
         include "src/serial_x1.inc"
         include "src/tail.inc"
+        include "src/minfo.inc"
         include "src/template_x1.inc"
         include "src/data_x1.inc"
         include "src/dbgstub.inc"

@@ -12,7 +12,7 @@ that already carries files.
 
 Disk layout (see README / src/tapeos.z80): record =
 ((track * 2 + side) << 4) | (sector - 1), 256 bytes each;
-record 32 = directory ("TOSD", version 1, entries of 16 bytes
+record 32 = directory ("TOSD", descriptor gen. 2, entries of 16 bytes
 from +16: name 10 space-padded / start record LE16 / size
 LE16 / load address LE16); file data starts at record 48.
 
@@ -72,8 +72,11 @@ def main():
     # directory sector
     dsec = bytearray(256)
     dsec[0:4] = b"TOSD"
-    dsec[4] = 1                                   # format version
+    dsec[4] = 2                                   # descriptor gen.
     struct.pack_into("<H", dsec, 6, DATAREC0 + nrec)   # next free
+    # device descriptor (spec 3.6): conventional FD values
+    struct.pack_into("<H", dsec, 8, DATAREC0)          # data start
+    struct.pack_into("<H", dsec, 10, 1280)             # total records
     entry = name.encode().ljust(10, b" ")
     dsec[16:26] = entry
     struct.pack_into("<H", dsec, 26, DATAREC0)         # start record

@@ -64,5 +64,6 @@ TAPE4800        equ     1               ; 4800 bps tape (writer + reader)
         include "src/fd_x1.inc"
         include "src/serial_x1.inc"
         include "src/tail.inc"
+        include "src/minfo.inc"
         include "src/template_x1.inc"
         include "src/data_x1.inc"

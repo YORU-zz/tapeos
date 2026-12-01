@@ -45,4 +45,5 @@ iocs_template:
         jp      i_sin                   ; 28 SIN    (serial) (roadmap 26)
         jp      i_sout                  ; 29 SOUT   (serial) (roadmap 26)
         jp      i_spoll                 ; 30 SPOLL  (serial) (roadmap 26)
+        jp      i_minfo                 ; 31 MINFO  (descriptor) (roadmap 79)
 

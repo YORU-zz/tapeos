@@ -56,7 +56,10 @@ def main():
 
     dsec = bytearray(256)
     dsec[0:4] = b"TOSD"
-    dsec[4] = 1
+    dsec[4] = 2                                   # descriptor gen.
+    # device descriptor (spec 3.6): conventional FD values
+    struct.pack_into("<H", dsec, 8, DATAREC0)          # data start
+    struct.pack_into("<H", dsec, 10, 1280)             # total records
     rec = DATAREC0
     for idx, (path, name, load) in enumerate(specs):
         assert 1 <= len(name) <= 10, f"name {name!r} must be 1..10 chars"
