@@ -9,3 +9,4 @@
 |---|---|---|---|---|
 | 2026-11-26 05:50 JST | B | muse | 1 | SCED/MCED共通核の切り出し（edcore.inc化、ロードマップ73）: SCEDのbuf_resetバグ（b_flcnt未リセット）をMCED側の堅牢版で正本化し、テキストバッファ管理＋表示層を src/edcore.inc へ共通化。SCEDバイナリが+5バイト変化したため build/sced.bin のHASHが変わる。MCEDバイナリはバイト同一でHASH不変。正本（ourobo-ros）側の契約再生成と対。 |
 | 2026-12-02 04:36 JST | B | asa2yoru | 2 | roadmap 79 device descriptor stage 1 (public excerpt): IOCS seat 31 MINFO on all machines, templates 32 entries = 96 bytes, offsets +194; dir_init writes descriptor header (+4=2) |
+| 2026-12-02 JST | B | asa2yoru | 2 | Roadmap 50 (public excerpt): X1 two-stage boot; SIZE build/tapeos-shell.bin 7936 -> 8192 (standard-base placement limit, spec 6) and SIZE build/bootstub.bin 7936 added; no HASH/IOCS/EQU changes (shell body byte-identical) |

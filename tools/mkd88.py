@@ -29,12 +29,20 @@ track 1 / side 0, and so on. Only the (track, side) units that
 hold data are emitted. The size field is LE16, so the program
 limit is 65535 bytes.
 
-usage: mkd88.py program.bin out.d88 [loadaddr] [execaddr] [full]
+usage: mkd88.py program.bin out.d88 [loadaddr] [execaddr] [full] [tp=XX]
 
 With "full" as the 5th argument, all 80 track/side units are
 emitted (sectors beyond the program are zero-filled), giving a
 fully formatted 320 KB image whose every sector the core's
 D88 driver can read and write (M4: the TapeOS FD file area).
+
+With "tp=XX" as the 6th argument (roadmap 50), the program
+is treated as the two-stage boot stub: the byte after the
+'TGT' marker in the program (the boot core's target-page
+configuration, default 0xff = use the TOSR trailer's origin
+page) is patched to page XX (hex) before imaging, so the
+stub will relocate the shell body to page XX when it loads
+it from the TOSD file "TOSBODY" on the disk.
 """
 import struct
 import sys
@@ -70,6 +78,17 @@ def main():
         prog = f.read()
     if len(prog) > 0xFFFF:
         raise SystemExit('program too large (size field is LE16)')
+
+    # ---- optional boot-stub target-page patch (tp=XX) ----
+    if len(sys.argv) > 6 and sys.argv[6].startswith('tp='):
+        page = int(sys.argv[6][3:], 16)
+        hits = [i for i in range(len(prog) - 3)
+                if prog[i:i + 3] == b'TGT' and prog[i + 3] == 0xFF]
+        if len(hits) != 1:
+            raise SystemExit(f'tp=: expected exactly one TGT marker '
+                             f'with a 0xff default, found {len(hits)}')
+        prog = prog[:hits[0] + 3] + bytes([page]) + prog[hits[0] + 4:]
+        print(f'tp=: boot stub target page patched to 0x{page:02x}')    
 
     # ---- header sector (record 0) ----
     header = bytearray(SECTOR_SIZE)

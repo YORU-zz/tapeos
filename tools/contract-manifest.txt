@@ -71,7 +71,8 @@ HASH bd1b915a807d344da921776145fe56e02278125cd8be0ccbd0bd130436d93944 tools/stub
 # --- Component size caps (bytes, must be <=). Shell = FD system
 # area 31 records x 256; EDAS/EDASR gate is 0x4000+n < 0x6400, i.e.
 # n <= 9215; NEWASM/SCED gates are n < 10240, i.e. n <= 10239.
-SIZE build/tapeos-shell.bin 7936
+SIZE build/bootstub.bin 7936
+SIZE build/tapeos-shell.bin 8192
 SIZE build/edas.bin 9215
 SIZE build/edasr.bin 9215
 SIZE build/newasm.bin 10239

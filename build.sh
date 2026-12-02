@@ -8,6 +8,12 @@
 # Outputs (in build/):
 #   tapeos.bin        M1 minimal boot program
 #   tapeos-shell.bin  TapeOS monitor shell (the OS body)
+#   bootstub.bin      two-stage boot stub (roadmap 50): loaded by
+#                     the IPL from the FD system area, it loads the
+#                     shell body (the TOSBODY file, a TOSR image)
+#                     from the TOSD data area and relocates it
+#   tapeos-x1.tosr    the shell body as a TOSR relocatable image
+#                     (made by tools/mkreloc.py)
 #   tapeos-4800.bin   shell variant for 4800 bps tape access
 #   edas.bin          EDAS editor/assembler (TOSD program, load 0x4000)
 #   edasr.bin         EDAS, TOSR relocatable edition
@@ -64,6 +70,12 @@ mkdir -p build
 echo "== assemble =="
 "$PASMO" src/boot.z80 build/tapeos.bin build/tapeos.lst
 "$PASMO" src/tapeos.z80 build/tapeos-shell.bin build/tapeos-shell.lst
+# Two-stage boot (roadmap 50): the stub the IPL loads, and the
+# shell body packaged as a TOSR relocatable image (TOSBODY).
+"$PASMO" src/bootstub_core.z80 build/bootstub-core.bin
+"$PASMO" -I build src/bootstub_x1.z80 build/bootstub.bin build/bootstub.lst
+PASMO="$PASMO" python3 tools/mkreloc.py tapeos.z80 machine_x1.inc \
+    build/tapeos-shell.bin build/tapeos-x1.tosr
 "$PASMO" src/tapeos_4800.z80 build/tapeos-4800.bin build/tapeos-4800.lst
 "$PASMO" src/edas.z80 build/edas.bin build/edas.lst
 "$PASMO" src/edasr.z80 build/edasr.bin build/edasr.lst
@@ -138,29 +150,37 @@ python3 tools/mkscmcore.py src/tscore.inc build/scmcore-gen.inc
 
 echo "== disk / tape images =="
 python3 tools/mkd88.py build/tapeos.bin build/tapeos.d88
-python3 tools/mkd88.py build/tapeos-shell.bin build/shell.d88
-python3 tools/mkd88.py build/tapeos-shell.bin build/mced.d88 0x2000 0x2000 full
-python3 tools/putfile.py build/mced.d88 build/mced.bin MCED 0x4000
-python3 tools/mkd88.py build/tapeos-shell.bin build/mdb.d88 0x2000 0x2000 full
+python3 tools/mkd88.py build/bootstub.bin build/shell.d88 0x2000 0x2000 full
+python3 tools/putfiles.py build/shell.d88 \
+    build/tapeos-x1.tosr TOSBODY 0x2000
+python3 tools/mkd88.py build/bootstub.bin build/mced.d88 0x2000 0x2000 full
+python3 tools/putfiles.py build/mced.d88 \
+    build/tapeos-x1.tosr TOSBODY 0x2000 \
+    build/mced.bin MCED 0x4000
+python3 tools/mkd88.py build/bootstub.bin build/mdb.d88 0x2000 0x2000 full
 python3 tools/putfiles.py build/mdb.d88 \
+    build/tapeos-x1.tosr TOSBODY 0x2000 \
     build/mdb.bin MDB 0x4000 \
     build/sced.bin SCED 0x4000 \
     src/INDEX.MD INDEX.MD 0 \
     src/GUIDE.MD GUIDE.MD 0 \
     src/REF.MD REF.MD 0 \
     src/JIS.MD JIS.MD 0
-python3 tools/mkd88.py build/tapeos-shell.bin build/calc.d88 0x2000 0x2000 full
+python3 tools/mkd88.py build/bootstub.bin build/calc.d88 0x2000 0x2000 full
 python3 tools/putfiles.py build/calc.d88 \
+    build/tapeos-x1.tosr TOSBODY 0x2000 \
     build/calc.bin CALC 0x4000 \
     src/SAMPLE SAMPLE 0 \
     src/SAMPLE.CSV SAMPLE.CSV 0
-python3 tools/mkd88.py build/tapeos-shell.bin build/prt.d88 0x2000 0x2000 full
+python3 tools/mkd88.py build/bootstub.bin build/prt.d88 0x2000 0x2000 full
 python3 tools/putfiles.py build/prt.d88 \
+    build/tapeos-x1.tosr TOSBODY 0x2000 \
     build/prt.bin PRT 0x4000 \
     src/PRTSMP.TXT PRTSMP.TXT 0 \
     src/PRTSMP.BMP PRTSMP.BMP 0
-python3 tools/mkd88.py build/tapeos-shell.bin build/tinybasic.d88 0x2000 0x2000 full
+python3 tools/mkd88.py build/bootstub.bin build/tinybasic.d88 0x2000 0x2000 full
 python3 tools/putfiles.py build/tinybasic.d88 \
+    build/tapeos-x1.tosr TOSBODY 0x2000 \
     build/tbc.bin TBC 0x4000 \
     build/tbi.bin TBI 0x4000 \
     build/scmcore.bin SCMCORE 0x9000 \
@@ -168,8 +188,9 @@ python3 tools/putfiles.py build/tinybasic.d88 \
     src/calc.tb CALC.TB 0x8000 \
     src/game.tb GAME.TB 0x8000 \
     src/scm.tb SCM.TB 0x8000
-python3 tools/mkd88.py build/tapeos-shell.bin build/smallc.d88 0x2000 0x2000 full
+python3 tools/mkd88.py build/bootstub.bin build/smallc.d88 0x2000 0x2000 full
 python3 tools/putfiles.py build/smallc.d88 \
+    build/tapeos-x1.tosr TOSBODY 0x2000 \
     build/scc.bin SCC 0x4000 \
     build/sci.bin SCI 0x4000 \
     build/scmcore.bin SCMCORE 0x9000 \
@@ -177,16 +198,22 @@ python3 tools/putfiles.py build/smallc.d88 \
     src/calc.c CALC.C 0x8000 \
     src/game.c GAME.C 0x8000 \
     src/scm.c SCM.C 0x8000
-python3 tools/mkd88.py build/tapeos-shell.bin build/disasm.d88 0x2000 0x2000 full
-python3 tools/putfile.py build/disasm.d88 build/disasm.bin DISASM 0x4000
-python3 tools/mkd88.py build/tapeos-shell.bin build/rdbg.d88 0x2000 0x2000 full
-python3 tools/putfile.py build/rdbg.d88 build/rdbg.tosr RDBG 0x4000
-python3 tools/mkd88.py build/tapeos-shell.bin build/edas.d88 0x2000 0x2000 full
+python3 tools/mkd88.py build/bootstub.bin build/disasm.d88 0x2000 0x2000 full
+python3 tools/putfiles.py build/disasm.d88 \
+    build/tapeos-x1.tosr TOSBODY 0x2000 \
+    build/disasm.bin DISASM 0x4000
+python3 tools/mkd88.py build/bootstub.bin build/rdbg.d88 0x2000 0x2000 full
+python3 tools/putfiles.py build/rdbg.d88 \
+    build/tapeos-x1.tosr TOSBODY 0x2000 \
+    build/rdbg.tosr RDBG 0x4000
+python3 tools/mkd88.py build/bootstub.bin build/edas.d88 0x2000 0x2000 full
 python3 tools/putfiles.py build/edas.d88 \
+    build/tapeos-x1.tosr TOSBODY 0x2000 \
     build/edas.bin EDAS 0x4000 \
     build/edis.bin EDIS 0x9000
-python3 tools/mkd88.py build/tapeos-shell.bin build/ep56.d88 0x2000 0x2000 full
+python3 tools/mkd88.py build/bootstub.bin build/ep56.d88 0x2000 0x2000 full
 python3 tools/putfiles.py build/ep56.d88 \
+    build/tapeos-x1.tosr TOSBODY 0x2000 \
     build/rstub.bin RSTUB 0x4000 \
     build/tbi.bin TBI 0x4000 \
     build/scmcore.bin SCMCORE 0x9000 \

@@ -1,0 +1,534 @@
+; bootstub_core.z80 - two-stage boot loader core for the
+; X1 TapeOS shell (roadmap 50).
+;
+; The X1 compatible IPL can only load the FD system area
+; (records 1..31, 7,936 bytes), which capped the shell size.
+; The two-stage boot removes that cap: the IPL loads the
+; small stage-1 stub (bootstub_x1.z80) from the system area,
+; the stub copies this core to 0x0100 and jumps here, and
+; this core loads the real shell body -- a TOSR image
+; (interface-spec.md section 5) stored as the ordinary TOSD
+; file "TOSBODY" in the disk's data area -- to its target
+; base, applies the relocation bitmap when the target page
+; differs from the image's origin page, and jumps to it.
+;
+; Target page selection: the byte after the 'TGT' marker
+; below (patched into the disk image by tools/mkd88.py's
+; tp= option).  0xff means "use the origin page recorded
+; in the TOSR trailer" (the standard configuration).
+;
+; The file is first loaded to the scratch area at 0x4000
+; (free RAM at boot), the trailer is parsed there, and the
+; image is then copied to the target base; the copy is a
+; forward LDIR, which is safe for the overlapping case
+; target < scratch.  Errors halt with a code byte at
+; SIGADDR (0xe100): '1' directory read, '2' no TOSD header,
+; '3' TOSBODY not found, '4' bad trailer, '5' checksum
+; mismatch, '6' body read.
+;
+; The FD reader is the read-only half of the shell's
+; fd_xfer (fd_x1.inc), with its variables moved into this
+; core's own data area; the protocol (seek, DRQ-gated
+; programmed I/O, final status mask) is unchanged.
+
+        org     00100h
+
+DIRBUF  equ     0e500h          ; shell work area (spec 2.2)
+SIGADDR equ     0e100h          ; harness signature cell
+SCRATCH equ     04000h          ; provisional load area
+FDCR    equ     0ff8h           ; FDC command/status
+FDTR    equ     0ff9h           ; FDC track register
+FDSR    equ     0ffah           ; FDC sector register
+FDDR    equ     0ffbh           ; FDC data register
+FDNO    equ     0ffch           ; drive/side/motor select
+DIRREC  equ     32              ; TOSD directory record
+
+        jp      core_main
+        db      'T','G','T'     ; config marker (mkd88 tp=)
+cfg_target:
+        db      0ffh            ; target page, 0ffh = origin
+
+core_main:
+        ld      sp, 0e000h
+
+        ; --- read directory block 0 ---
+        ld      de, DIRREC
+        ld      hl, DIRBUF
+        call    dread
+        ld      a, '1'
+        jp      c, fail
+
+        ; --- verify the TOSD header ---
+        ld      hl, DIRBUF
+        ld      de, str_tosd
+        ld      b, 4
+        call    cmp_str
+        ld      a, '2'
+        jp      nz, fail
+
+        ; --- directory block count (FS1-ready): header
+        ; +5 when the descriptor generation (+4) is 2 or
+        ; more and the value is sane; legacy disks -> 1 ---
+        ld      a, 1
+        ld      (v_nblocks), a
+        ld      a, (DIRBUF + 4)
+        cp      2
+        jr      c, nb_done
+        ld      a, (DIRBUF + 5)
+        or      a
+        jr      z, nb_done
+        cp      9
+        jr      nc, nb_done
+        ld      (v_nblocks), a
+nb_done:
+        xor     a
+        ld      (v_block), a
+
+        ; --- scan the directory for TOSBODY ---
+scan_block:
+        ld      a, (v_block)
+        or      a
+        jr      z, scan_have    ; block 0 is already read
+        ld      e, a
+        ld      d, 0
+        ld      hl, DIRREC
+        add     hl, de
+        ex      de, hl          ; de = 32 + block index
+        ld      hl, DIRBUF
+        call    dread
+        ld      a, '1'
+        jp      c, fail
+scan_have:
+        ld      hl, DIRBUF + 16
+        ld      b, 15           ; entries per block
+scan_entry:
+        ld      a, (hl)
+        or      a
+        jr      z, scan_next    ; empty entry
+        push    hl
+        push    bc
+        ld      de, str_bodyname
+        ld      b, 10
+        call    cmp_str
+        pop     bc
+        pop     hl
+        jr      z, found
+scan_next:
+        ld      de, 16
+        add     hl, de
+        djnz    scan_entry
+        ld      a, (v_block)
+        inc     a
+        ld      (v_block), a
+        ld      hl, v_nblocks
+        cp      (hl)
+        jr      c, scan_block
+        ld      a, '3'
+        jp      fail
+
+found:
+        ld      de, 10
+        add     hl, de          ; +10: start record (LE16)
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (v_start), de
+        inc     hl              ; +12: size (LE16)
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (v_size), de
+
+        ; --- load the whole file to the scratch area ---
+        ld      hl, (v_size)
+        ld      de, 255
+        add     hl, de
+        ld      a, h            ; ceil(size / 256)
+        ld      (v_nsec), a
+        ld      hl, (v_start)
+        ld      (v_rec), hl
+        ld      hl, SCRATCH
+        ld      (v_dest), hl
+load_lp:
+        ld      a, (v_nsec)
+        or      a
+        jr      z, load_done
+        dec     a
+        ld      (v_nsec), a
+        ld      de, (v_rec)
+        ld      hl, (v_dest)
+        call    dread
+        ld      a, '6'
+        jp      c, fail
+        ld      hl, (v_rec)
+        inc     hl
+        ld      (v_rec), hl
+        ld      hl, (v_dest)
+        ld      de, 256
+        add     hl, de
+        ld      (v_dest), hl
+        jr      load_lp
+load_done:
+
+        ; --- parse the TOSR trailer (last 16 bytes) ---
+        ld      hl, (v_size)
+        ld      de, -16
+        add     hl, de
+        ld      de, SCRATCH
+        add     hl, de
+        ld      (v_trailer), hl
+        ld      a, (hl)
+        cp      'T'
+        jr      nz, bad_trailer
+        inc     hl
+        ld      a, (hl)
+        cp      'R'
+        jr      nz, bad_trailer
+        inc     hl
+        ld      a, (hl)
+        cp      1               ; format version
+        jr      nz, bad_trailer
+        ld      hl, (v_trailer)
+        ld      de, 4
+        add     hl, de
+        ld      a, (hl)         ; origin page
+        ld      (v_origin), a
+        ld      hl, (v_trailer)
+        ld      de, 5
+        add     hl, de
+        ld      e, (hl)         ; entry offset (LE16)
+        inc     hl
+        ld      d, (hl)
+        ld      (v_entry), de
+        ; body size (+8) and bitmap size (+10) must add
+        ; up with the trailer to the file size
+        ld      hl, (v_trailer)
+        ld      de, 8
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (v_body), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)         ; de = bitmap size
+        ld      hl, (v_body)
+        add     hl, de
+        ld      de, 16
+        add     hl, de
+        ld      de, (v_size)
+        or      a
+        sbc     hl, de
+        jr      nz, bad_trailer
+        jr      trailer_ok
+bad_trailer:
+        ld      a, '4'
+        jp      fail
+trailer_ok:
+
+        ; --- target base ---
+        ld      a, (cfg_target)
+        cp      0ffh
+        jr      nz, tgt_have
+        ld      a, (v_origin)
+tgt_have:
+        ld      (v_tpage), a
+        xor     a
+        ld      (v_target), a
+        ld      a, (v_tpage)
+        ld      (v_target + 1), a
+        ; delta (signed) = target page - origin page
+        ld      a, (v_origin)
+        ld      e, a
+        ld      a, (v_tpage)
+        sub     e
+        ld      (v_delta), a
+
+        ; --- copy the image to the target base ---
+        ld      hl, SCRATCH
+        ld      de, (v_target)
+        ld      bc, (v_size)
+        ldir
+
+        ; --- verify the checksum (byte sum over all but
+        ; the last two bytes, spec 5.3) ---
+        ld      hl, (v_target)
+        ld      bc, (v_size)
+        dec     bc
+        dec     bc
+        ld      de, 0
+ck_lp:
+        ld      a, (hl)
+        inc     hl
+        add     a, e
+        ld      e, a
+        jr      nc, ck_nc
+        inc     d
+ck_nc:
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, ck_lp
+        ld      hl, (v_target)
+        ld      bc, (v_size)
+        add     hl, bc
+        dec     hl
+        ld      b, (hl)         ; stored checksum high
+        dec     hl
+        ld      c, (hl)         ; stored checksum low
+        ld      a, e
+        cp      c
+        jr      nz, bad_cksum
+        ld      a, d
+        cp      b
+        jr      z, cksum_ok
+bad_cksum:
+        ld      a, '5'
+        jp      fail
+cksum_ok:
+
+        ; --- apply the relocation bitmap (delta != 0) ---
+        ld      a, (v_delta)
+        or      a
+        jr      z, jump_in
+        ld      hl, (v_target)
+        ld      (cur_body), hl
+        ld      de, (v_body)
+        add     hl, de          ; bitmap follows the body
+        ld      (cur_bmp), hl
+        ld      hl, (v_body)
+        ld      (cur_rem), hl
+        xor     a
+        ld      (bit_cnt), a
+patch_lp:
+        ld      hl, (cur_rem)
+        ld      a, h
+        or      l
+        jr      z, jump_in
+        dec     hl
+        ld      (cur_rem), hl
+        ld      a, (bit_cnt)
+        or      a
+        jr      nz, patch_have
+        ld      hl, (cur_bmp)
+        ld      a, (hl)
+        inc     hl
+        ld      (cur_bmp), hl
+        ld      (bmp_byte), a
+        ld      a, 8
+        ld      (bit_cnt), a
+patch_have:
+        dec     a
+        ld      (bit_cnt), a
+        ld      a, (bmp_byte)
+        sla     a               ; MSB first (spec 5.2)
+        ld      (bmp_byte), a
+        jr      nc, patch_next
+        ld      hl, (cur_body)
+        ld      a, (v_delta)
+        add     a, (hl)
+        ld      (hl), a
+patch_next:
+        ld      hl, (cur_body)
+        inc     hl
+        ld      (cur_body), hl
+        jr      patch_lp
+
+jump_in:
+        ld      hl, (v_target)
+        ld      de, (v_entry)
+        add     hl, de
+        jp      (hl)
+
+fail:
+        ld      (SIGADDR), a
+        di
+fail_lp:
+        jr      fail_lp
+
+; cmp_str: compare B bytes at HL (RAM) against DE (here).
+; Z set iff all equal.  destroys af, b, de, hl.
+cmp_str:
+        ld      a, (de)
+        cp      (hl)
+        ret     nz
+        inc     hl
+        inc     de
+        djnz    cmp_str
+        ret
+
+; ---------------------------------------------------------------
+; dread: read one 256-byte FD sector.  de = record number,
+; hl = buffer.  carry set on error.  destroys af, bc, de, hl.
+; (Read-only reduction of fd_xfer in fd_x1.inc.)
+; ---------------------------------------------------------------
+dread:
+        ld      (f_rec), de
+        ld      (f_buf), hl
+        ; --- split the record ---
+        ld      hl, (f_rec)
+        ld      a, l
+        and     00fh
+        inc     a
+        ld      (f_sec), a      ; sector (1-origin)
+        ld      hl, (f_rec)
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l               ; hl = record >> 4
+        ld      a, l
+        and     001h
+        ld      (f_side), a     ; side = bit 0
+        srl     l
+        ld      a, l
+        ld      (f_trk), a      ; track = record >> 5
+        ; --- select drive 0 + side, motor on ---
+        ld      a, (f_side)
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a            ; side << 4
+        or      080h            ; motor on
+        ld      bc, FDNO
+        out     (c), a
+        ; --- seek ---
+        ld      bc, FDDR
+        ld      a, (f_trk)
+        out     (c), a          ; data register = track
+        ld      bc, FDCR
+        ld      a, 01eh         ; seek command
+        out     (c), a
+        call    fd_wait
+        ret     c
+        in      a, (c)          ; bc = FDCR (fd_wait keeps it)
+        and     098h            ; NOTREADY / SEEKERR / CRCERR
+        jr      nz, dr_fail
+        ; --- sector register ---
+        ld      bc, FDSR
+        ld      a, (f_sec)
+        out     (c), a
+        call    fd_wait
+        ret     c
+        ; --- read command, DRQ-gated byte loop ---
+        ld      hl, (f_buf)
+        xor     a
+        ld      (f_bcnt), a
+        ld      bc, FDCR
+        ld      a, 080h         ; READ
+        out     (c), a
+dr_byte:
+        ld      de, 0           ; DRQ wait timeout
+dr_poll:
+        dec     de
+        ld      a, d
+        or      e
+        jr      z, dr_fail
+        in      a, (c)          ; status (bc = FDCR)
+        rrca
+        jr      nc, dr_fail     ; BUSY gone mid-sector
+        rrca
+        jr      nc, dr_poll     ; DRQ not set yet
+        ld      c, 0fbh         ; data register (bc = 0ffbh)
+        in      a, (c)          ; DR -> (hl)
+        ld      (hl), a
+        inc     hl
+        ld      c, 0f8h         ; command/status register
+        ld      a, (f_bcnt)
+        inc     a
+        ld      (f_bcnt), a
+        jr      nz, dr_byte     ; 256 bytes -> wraps to 0
+        ; --- final status ---
+        in      a, (c)
+        and     09ch            ; NRDY/LOST/CRC/RNF
+        jr      nz, dr_fail
+        xor     a               ; motor off, carry = 0
+        ld      bc, FDNO
+        out     (c), a
+        ret
+dr_fail:
+        xor     a               ; motor off
+        ld      bc, FDNO
+        out     (c), a
+        scf
+        ret
+
+; fd_wait: wait until (status & 081h) == 0 (bounded).
+; bc = FDCR on exit.  carry set on timeout.
+fd_wait:
+        ld      bc, FDCR
+        ld      de, 0
+fdw_lp:
+        dec     de
+        ld      a, d
+        or      e
+        jr      z, fdw_to
+        in      a, (c)
+        and     081h
+        jr      nz, fdw_lp
+        or      a
+        ret
+fdw_to:
+        scf
+        ret
+
+; ---------------------------------------------------------------
+str_tosd:
+        db      'T','O','S','D'
+str_bodyname:
+        db      'T','O','S','B','O','D','Y',' ',' ',' '
+
+v_nblocks:
+        db      0
+v_block:
+        db      0
+v_start:
+        dw      0
+v_size:
+        dw      0
+v_rec:
+        dw      0
+v_dest:
+        dw      0
+v_nsec:
+        db      0
+v_trailer:
+        dw      0
+v_origin:
+        db      0
+v_entry:
+        dw      0
+v_body:
+        dw      0
+v_tpage:
+        db      0
+v_target:
+        dw      0
+v_delta:
+        db      0
+cur_body:
+        dw      0
+cur_bmp:
+        dw      0
+cur_rem:
+        dw      0
+bit_cnt:
+        db      0
+bmp_byte:
+        db      0
+f_rec:
+        dw      0
+f_buf:
+        dw      0
+f_sec:
+        db      0
+f_side:
+        db      0
+f_trk:
+        db      0
+f_bcnt:
+        db      0
