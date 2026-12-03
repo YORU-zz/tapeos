@@ -29,7 +29,9 @@ shell = os.path.join(ROOT, "build", "tapeos-shell.bin")
 check(os.path.isfile(shell), "build/tapeos-shell.bin missing (run ./build.sh)")
 if os.path.isfile(shell):
     size = os.path.getsize(shell)
-    check(0 < size <= 7936, "tapeos-shell.bin size out of range: %d" % size)
+    # FS1 (roadmap 68): the shell body ships as TOSBODY at
+    # base 0x1C00 (two-stage boot); the cap is 9216 bytes.
+    check(0 < size <= 9216, "tapeos-shell.bin size out of range: %d" % size)
 
 for path in sorted(glob.glob(os.path.join(ROOT, "images", "*.d88"))):
     data = open(path, "rb").read()
