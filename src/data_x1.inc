@@ -68,10 +68,19 @@ cur_drv:
         db      0                       ; 0 = FD, 1 = RAMDISK (M5)
 fs_cap:
         dw      MAXREC
+dirblk:         db      0
+fs_drv:         db      0
+fs_mode:        db      0
+fs_nblk:        db      1
+fs_expblk:      db      8
+fs_dstart:      dw      0
+fs_idxrec:      dw      0
+fw_eblk:        db      0
 ri_savdrv:
         db      0
 dir_magic:
         db      "TOSD"
+idx_magic:      db      "TOSF"
 fw_addr:
         dw      0
 fw_len:

@@ -95,9 +95,8 @@
 ; (tapeos/src/machine_x1.inc) - RDBG depends on them
 ; exactly as the resident stub does.
 ;
-; Assemble from the tree root (the shared
+; Assemble from the rdbg/ directory (the shared
 ; sources are included by relative path).
-; Build with tools/mkrdbg.py (multi-ORG diff).
 
         include "build/rdbgdef.inc"       ; ORGADDR,
                                         ; BODY_SIZE,
@@ -113,6 +112,7 @@ C_PRTMSG        equ     0e409h
 C_CRLF          equ     0e40ch
 C_GETLIN        equ     0e40fh
 C_DREAD         equ     0e42dh
+C_MINFO         equ     0e45dh          ; MINFO (spec 3.6)
 C_DWRITE        equ     0e430h
 
 ; ---- X1 monitor constants (machine_x1.inc) ----
@@ -945,7 +945,9 @@ c_l:
         ld      hl, (txtptr)
         ld      de, sd_name
         call    name_copy               ; util
-        call    dir_load                ; util: DIRBUF
+        call    dir_begin               ; util: MINFO + DIRBUF
+        ld      a, E_FILE
+        jp      c, err
         ld      hl, sd_name
         ld      (find_name), hl         ; core var
         call    find_entry              ; util

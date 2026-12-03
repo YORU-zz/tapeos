@@ -49,6 +49,7 @@ def record_map(img):
 def main():
     img_path, file_path, name = sys.argv[1], sys.argv[2], sys.argv[3]
     load_addr = int(sys.argv[4], 0)
+    fs1 = len(sys.argv) > 5 and sys.argv[5] == "--fs1"
     name = name.upper()
     assert 1 <= len(name) <= 10, "name must be 1..10 chars"
     img = bytearray(open(img_path, "rb").read())
@@ -66,6 +67,11 @@ def main():
     if any(img[diroff:diroff + 256]):
         raise SystemExit("directory sector is not blank; refusing "
                          "to overwrite an existing TOSD directory")
+    if fs1:
+        for rec in range(DIRREC + 1, 41):
+            if rec not in offs or any(img[offs[rec]:offs[rec] + 256]):
+                raise SystemExit(f"record {rec} not blank/materialised; "
+                                 "refusing an FS1 write")
 
     # file data
     for i in range(nrec):
@@ -77,7 +83,15 @@ def main():
     dsec = bytearray(256)
     dsec[0:4] = b"TOSD"
     dsec[4] = 2                                   # descriptor gen.
-    struct.pack_into("<H", dsec, 6, DATAREC0 + nrec)   # next free
+    if fs1:
+        # FS1 form (spec 3.7): 8 directory blocks, +6 pinned
+        # to the medium end, index record at +12, flag at +14
+        dsec[5] = 8
+        struct.pack_into("<H", dsec, 6, 1280)
+        struct.pack_into("<H", dsec, 12, 40)
+        dsec[14] = 1
+    else:
+        struct.pack_into("<H", dsec, 6, DATAREC0 + nrec)   # next free
     # device descriptor (spec 3.6): conventional FD values
     struct.pack_into("<H", dsec, 8, DATAREC0)          # data start
     struct.pack_into("<H", dsec, 10, 1280)             # total records
@@ -87,6 +101,14 @@ def main():
     struct.pack_into("<H", dsec, 28, len(data))        # size
     struct.pack_into("<H", dsec, 30, load_addr)        # load address
     img[diroff:diroff + 256] = dsec
+    if fs1:
+        isec = bytearray(256)
+        isec[0:4] = b"TOSF"
+        if DATAREC0 + nrec < 1280:
+            isec[4] = 1
+            struct.pack_into("<H", isec, 8, DATAREC0 + nrec)
+            struct.pack_into("<H", isec, 10, 1280 - DATAREC0 - nrec)
+        img[offs[40]:offs[40] + 256] = isec
 
     with open(img_path, "wb") as f:
         f.write(img)

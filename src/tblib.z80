@@ -50,6 +50,7 @@ C_GETLIN        equ     0e40fh          ; IOCS 5
 C_CLRSCR        equ     0e412h          ; IOCS 6
 C_LOCATE        equ     0e415h          ; IOCS 7
 C_DREAD         equ     0e42dh          ; IOCS 15
+C_MINFO         equ     0e45dh          ; IOCS 31 (spec 3.6)
 
 X_RT_MUL        equ     0c000h
 X_RT_DIV        equ     0c003h
@@ -631,9 +632,23 @@ RTB_22:
         xor     a
         ld      (09000h), a             ; clear any stale magic
         ld      (09001h), a
-        ld      de, 32                  ; directory record
         ld      hl, 06800h              ; DIRBUF (tbcore map)
+        call    C_MINFO                 ; descriptor first (3.6)
+        ret     c                       ; not TOSD: no core
+        ld      a, (06800h + 5)
+        ld      (xsl_nblk), a           ; directory blocks
+        xor     a
+        ld      (xsl_cur), a
+xsl_blk:
+        ld      a, (xsl_cur)
+        ld      e, a
+        ld      d, 0
+        ld      hl, 32
+        add     hl, de
+        ex      de, hl                  ; de = directory record
+        ld      hl, 06800h
         call    C_DREAD
+        ret     c
         ld      hl, 06800h + 16
         ld      b, 15
 xsl_lp:
@@ -661,6 +676,12 @@ xsl_nx:
         ld      de, 16
         add     hl, de
         djnz    xsl_lp
+        ld      a, (xsl_cur)            ; next directory block
+        inc     a
+        ld      (xsl_cur), a
+        ld      hl, xsl_nblk
+        cp      (hl)
+        jr      c, xsl_blk
         ret                             ; not found
 xsl_fd:
         ld      de, 10
@@ -700,6 +721,10 @@ xsl_rd:
         jp      09004h                  ; gate_init (tail call)
 xsl_name:
         defb    "SCMCORE   "
+xsl_nblk:
+        db      0
+xsl_cur:
+        db      0
 
 ; ---------------------------------------------------------------
 ; 23: x_scmerr -- SCMERR(): the embedded core's last error

@@ -92,9 +92,11 @@ C_CRLF          equ     IOCS_BASE + 3 * 4
 C_GETLIN        equ     IOCS_BASE + 3 * 5
 C_DREAD         equ     IOCS_BASE + 3 * 15
 C_DWRITE        equ     IOCS_BASE + 3 * 16
+C_MINFO         equ     IOCS_BASE + 3 * 31
 
 ; ---- fixed work areas (RAM only, not part of the binary) ----
 NDIRBUF         equ     06800h          ; TOSD directory sector
+NIDXBUF         equ     06a00h          ; FS1 free index sector
 NSECBUF         equ     06900h          ; source sector buffer
 ARENA           equ     06c00h          ; symbol arena base
 ARENA_END       equ     07c00h          ; symbol arena limit
@@ -180,8 +182,8 @@ name_copy:
         ld      b, 10
 nc_lp:
         ld      a, (hl)
-        or      a
-        jr      z, nc_pad
+        cp      021h                    ; NUL..space end the token
+        jr      c, nc_pad               ; (spec 3.4: TAB too)
         cp      'a'
         jr      c, nc_st
         cp      'z' + 1
@@ -277,43 +279,342 @@ pd_out:
 ; record. Data records are contiguous from record 48.
 ; ---------------------------------------------------------------
 
-; dir_load: NDIRBUF <- directory; errors if no TOSD magic.
+; ---------------------------------------------------------------
+; TOSD file layer (FD only). Format per reloc-plan section
+; 2.3: directory sector at record 32, entries of 16 bytes
+; from +16 (name 10 space-padded, +10 start record LE16,
+; +12 size LE16, +14 load address LE16), +6 = next free
+; record. Data records are contiguous from record 48.
+;
+; FS1 (roadmap 68): the layer is descriptor-driven
+; (MINFO, descriptor stage 2). dir_load validates the
+; descriptor and sets (fs_mode): 0 = legacy (append
+; allocation at +6), 1 = FS1 (first-fit allocation over
+; the free index in NIDXBUF; the grow path registers the
+; old extent back, insert-only - DEL merges, REBUILD
+; canonicalises), 2 = FS1 with a damaged index (save_file
+; refuses; run REBUILD). Directory search pages over all
+; directory blocks (FS1 FD: 8 blocks / 127 entries).
+; ---------------------------------------------------------------
+
+; dir_load_n / dir_save_n: NDIRBUF <-> directory block
+; (dirblk) (record DIRREC + dirblk).
+dir_load_n:
+        ld      a, (dirblk)
+        ld      e, a
+        ld      d, 0
+        ld      hl, DIRREC
+        add     hl, de
+        ex      de, hl
+        ld      hl, NDIRBUF
+        jp      C_DREAD
+dir_save_n:
+        ld      a, (dirblk)
+        ld      e, a
+        ld      d, 0
+        ld      hl, DIRREC
+        add     hl, de
+        ex      de, hl
+        ld      hl, NDIRBUF
+        jp      C_DWRITE
+
+; dir_load: establish the layer state (fs_begin): read
+; directory block 0, validate it via MINFO (IOCS #31)
+; and derive the FS1 state (fs_setup). Errors out if
+; there is no TOSD directory (as the pre-FS1 dir_load
+; did on a bad magic).
 dir_load:
-        ld      de, DIRREC
-        ld      hl, NDIRBUF
-        call    C_DREAD
+        xor     a
+        ld      (dirblk), a
+        call    dir_load_n
         jr      c, dl_bad
+        xor     a                       ; MINFO: a = drive (FD)
         ld      hl, NDIRBUF
-        ld      a, (hl)
-        cp      'T'
-        jr      nz, dl_bad
-        inc     hl
-        ld      a, (hl)
-        cp      'O'
-        jr      nz, dl_bad
-        inc     hl
-        ld      a, (hl)
-        cp      'S'
-        jr      nz, dl_bad
-        inc     hl
-        ld      a, (hl)
-        cp      'D'
-        ret     z
+        call    C_MINFO
+        jr      c, dl_bad
+        jr      fs_setup
 dl_bad:
         ld      hl, msg_notosd
         jp      err_exit
 
-; dir_save: NDIRBUF -> directory record.
-dir_save:
-        ld      de, DIRREC
-        ld      hl, NDIRBUF
+; fs_setup: MINFO has validated the descriptor in
+; NDIRBUF. Copies the effective fields into the fs_*
+; variables and determines (fs_mode): 0 = legacy,
+; 1 = FS1, 2 = FS1 read-only (a guard failed). The +5
+; sane-value rule: a generation-2 FD header must say 8;
+; generation 1 has no +5 semantics and counts as 1
+; block. (FD only: the sane value is always 8.)
+fs_setup:
+        ld      hl, (NDIRBUF + 8)
+        ld      (fs_dstart), hl
+        ld      hl, (NDIRBUF + 10)
+        ld      (fs_cap), hl
+        ld      hl, (NDIRBUF + 12)
+        ld      (fs_idxrec), hl
+        ld      a, (NDIRBUF + 5)
+        ld      (fs_nblk), a
+        ld      a, (NDIRBUF + 4)
+        cp      2
+        jr      z, fss_g2
+        ; generation 1: one directory block, legacy layout
+        ld      a, 1
+        ld      (fs_nblk), a
+        ld      hl, FDDATA0
+        ld      (fs_dstart), hl
+        ld      hl, FDMAXREC
+        ld      (fs_cap), hl
+        jr      fss_leg
+fss_g2:
+        ld      a, (NDIRBUF + 14)
+        and     1
+        jr      z, fss_leg              ; flag clear: legacy
+        ; FS1 medium: +5 must be the sane value (8)
+        ld      a, (fs_nblk)
+        cp      8
+        jr      nz, fss_ro
+        call    idx_load
+        jr      c, fss_ro
+        call    idx_check
+        jr      c, fss_ro
+        ld      a, 1
+        ld      (fs_mode), a
+        ret
+fss_leg:
+        xor     a
+        ld      (fs_mode), a
+        ret
+fss_ro:
+        ld      a, 2
+        ld      (fs_mode), a
+        ret
+
+; idx_load / idx_save: NIDXBUF <-> the index sector
+; (fs_idxrec). idx_load also verifies the "TOSF" magic
+; (carry set if absent).
+idx_load:
+        ld      de, (fs_idxrec)
+        ld      hl, NIDXBUF
+        call    C_DREAD
+        ret     c
+        ld      hl, idx_magic
+        ld      de, NIDXBUF
+        ld      b, 4
+ixl_lp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, ixl_bad
+        inc     hl
+        inc     de
+        djnz    ixl_lp
+        or      a
+        ret
+ixl_bad:
+        scf
+        ret
+idx_save:
+        ld      de, (fs_idxrec)
+        ld      hl, NIDXBUF
         jp      C_DWRITE
 
-; find_entry: name at (find_name) vs directory entries.
-;   -> HL = entry address, carry clear; or carry set.
-find_entry:
+; idx_check: NIDXBUF sanity (spec 3.7, both parts:
+; structural sanity of the extent list, then the
+; cross-check that no extent overlaps a live entry).
+; -> carry set if insane.
+idx_check:
+        ld      a, (NIDXBUF + 4)
+        cp      63
+        jr      c, ixc_cnt_ok
+        scf
+        ret
+ixc_cnt_ok:
+        ld      hl, 0
+        ld      (fs_tmp3), hl        ; previous extent end
+        ld      a, (NIDXBUF + 4)
+        or      a
+        jr      z, ixc_entries
+        ld      b, a
+        ld      hl, NIDXBUF + 8
+ixc_lp:
+        push    bc
+        push    hl                      ; extent pointer
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = extent start
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)                 ; bc = extent length
+        ld      a, b
+        or      c
+        jr      z, ixc_bad              ; zero length
+        ld      hl, (fs_dstart)
+        or      a
+        sbc     hl, de                  ; data start - start
+        jr      z, ixc_s1
+        jr      c, ixc_s1               ; start above data start
+        jr      ixc_bad
+ixc_s1:
+        ld      hl, (fs_tmp3)
+        or      a
+        sbc     hl, de                  ; previous end - start
+        jr      z, ixc_s2
+        jr      c, ixc_s2               ; start above previous end
+        jr      ixc_bad
+ixc_s2:
+        ex      de, hl                  ; hl = start
+        add     hl, bc                  ; hl = extent end
+        jr      c, ixc_bad
+        ld      (fs_tmp3), hl
+        ld      de, (fs_cap)
+        or      a
+        sbc     hl, de                  ; end - total
+        jr      z, ixc_s3
+        jr      c, ixc_s3               ; end below total
+        jr      ixc_bad
+ixc_s3:
+        pop     hl
+        ld      de, 4
+        add     hl, de
+        pop     bc
+        djnz    ixc_lp
+        jr      ixc_entries
+ixc_bad:
+        pop     hl
+        pop     bc
+        scf
+        ret
+ixc_entries:
+        xor     a
+        ld      (dirblk), a
+ixc_blk:
+        call    dir_load_n
+        ret     c
+        call    fe_ptrs                 ; hl = entries, b = count
+ixc_elp:
+        ld      a, (hl)
+        or      a
+        jr      z, ixc_enx
+        push    hl
+        push    bc
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = entry start
+        ld      (fs_tmp1), de
+        inc     hl
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a                    ; hl = entry size
+        ld      a, h
+        or      l
+        jr      z, ixc_enx2             ; zero size: no extent
+        dec     hl
+        ld      l, h
+        ld      h, 0
+        inc     hl                      ; hl = entry units
+        add     hl, de                  ; hl = entry end
+        ld      (fs_tmp2), hl
+        ld      a, (NIDXBUF + 4)
+        or      a
+        jr      z, ixc_enx2
+        ld      b, a
+        ld      hl, NIDXBUF + 8
+ixc_xlp:
+        push    bc
+        push    hl                      ; extent pointer
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = extent start
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)                 ; bc = extent length
+        ex      de, hl                  ; hl = extent start
+        add     hl, bc                  ; hl = extent end
+        ld      de, (fs_tmp1)
+        or      a
+        sbc     hl, de                  ; extent end - entry start
+        jr      z, ixc_xnx              ; touching: no overlap
+        jr      c, ixc_xnx              ; extent ends first
+        pop     hl                      ; extent pointer
+        push    hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = extent start
+        ld      hl, (fs_tmp2)
+        or      a
+        sbc     hl, de                  ; entry end - extent start
+        jr      z, ixc_xnx
+        jr      c, ixc_xnx
+        pop     hl                      ; overlap: discard 4
+        pop     bc
+        pop     bc
+        pop     hl
+        scf
+        ret
+ixc_xnx:
+        pop     hl
+        ld      de, 4
+        add     hl, de
+        pop     bc
+        djnz    ixc_xlp
+ixc_enx2:
+        pop     bc
+        pop     hl
+ixc_enx:
+        ld      de, 16
+        add     hl, de
+        djnz    ixc_elp
+        ld      a, (dirblk)
+        inc     a
+        ld      (dirblk), a
+        ld      a, (fs_nblk)
+        ld      b, a
+        ld      a, (dirblk)
+        cp      b
+        jp      c, ixc_blk
+        or      a
+        ret
+
+
+; fe_ptrs: hl = first entry of the block in NDIRBUF,
+; b = entry count (block 0 has the 16-byte header).
+fe_ptrs:
+        ld      a, (dirblk)
+        or      a
+        jr      nz, fe_p2
         ld      hl, NDIRBUF + 16
         ld      b, 15
+        ret
+fe_p2:
+        ld      hl, NDIRBUF
+        ld      b, 16
+        ret
+
+; fe_adv: advance (dirblk) to the next directory block.
+; -> carry set when no block remains.
+fe_adv:
+        ld      a, (dirblk)
+        inc     a
+        ld      (dirblk), a
+        ld      hl, fs_nblk
+        cp      (hl)                    ; dirblk - fs_nblk
+        ccf                             ; carry iff no block remains
+        ret
+
+; find_entry: name at (find_name) vs the directory
+; entries, all blocks. -> HL = entry address (in
+; NDIRBUF, (dirblk) = its block), carry clear; or
+; carry set.
+find_entry:
+        xor     a
+        ld      (dirblk), a
+fe_blk:
+        call    dir_load_n
+        ret     c
+        call    fe_ptrs
 fe_lp:
         ld      a, (hl)
         or      a
@@ -340,13 +641,22 @@ fe_next:
         ld      de, 16
         add     hl, de
         djnz    fe_lp
+        call    fe_adv
+        jr      c, fe_fail
+        jr      fe_blk
+fe_fail:
         scf
         ret
 
-; find_free: -> HL = first free entry, or carry set.
+; find_free: -> HL = first free entry over all blocks
+; ((dirblk) = its block), or carry set.
 find_free:
-        ld      hl, NDIRBUF + 16
-        ld      b, 15
+        xor     a
+        ld      (dirblk), a
+ff_blk:
+        call    dir_load_n
+        ret     c
+        call    fe_ptrs
 ff_lp:
         ld      a, (hl)
         or      a
@@ -354,19 +664,106 @@ ff_lp:
         ld      de, 16
         add     hl, de
         djnz    ff_lp
+        call    fe_adv
+        jr      c, ff_fail
+        jr      ff_blk
+ff_fail:
         scf
         ret
 ff_ok:
         or      a
         ret
 
+; fs_free_extent: register the free extent [hl, hl+de)
+; in the index (insert-only form, no neighbour merging:
+; DEL merges on delete, REBUILD canonicalises). Keeps
+; the index sorted and non-overlapping. Called only in
+; FS1 mode with de > 0. carry = index full (the extent
+; then leaks until a REBUILD). NDIRBUF is preserved.
+; Scratch: (fs_tmp1) = start, (fs_tmp2) = end.
+fs_free_extent:
+        ld      (fs_tmp1), hl           ; new start
+        add     hl, de
+        ld      (fs_tmp2), hl           ; new end
+        ld      a, (NIDXBUF + 4)
+        ld      b, a
+        ld      hl, NIDXBUF + 8
+        or      a
+        jr      z, ffe_ins
+ffe_scan:
+        push    hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = extent start
+        ld      hl, (fs_tmp1)
+        or      a
+        sbc     hl, de                  ; new - extent start
+        pop     hl
+        jr      c, ffe_ins              ; extent starts higher
+        ld      de, 4
+        add     hl, de
+        djnz    ffe_scan
+ffe_ins:
+        ; hl = insertion pointer, b = extents at/after it
+        ld      a, (NIDXBUF + 4)
+        cp      62
+        jr      nc, ffe_full
+        inc     a
+        ld      (NIDXBUF + 4), a
+        ld      a, b
+        or      a
+        jr      z, ffe_put
+        push    hl                      ; insertion pointer
+        ld      l, b
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl                  ; hl = bytes to move
+        ld      b, h
+        ld      c, l                    ; bc = byte count
+        pop     hl
+        push    hl
+        add     hl, bc                  ; hl = past last source
+        ld      d, h
+        ld      e, l
+        inc     de
+        inc     de
+        inc     de                      ; de = last dest byte
+        dec     hl                      ; hl = last source byte
+        lddr
+        pop     hl
+ffe_put:
+        ld      de, (fs_tmp1)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        push    hl
+        ld      hl, (fs_tmp2)
+        ld      de, (fs_tmp1)
+        or      a
+        sbc     hl, de                  ; hl = extent length
+        ex      de, hl
+        pop     hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        jp      idx_save
+ffe_full:
+        scf
+        ret
+
 ; save_file: write (sv_len) bytes from (sv_addr) to the
-; file named (find_name), recording load address (sv_load).
-; Reuses an existing entry when the new image fits the old
-; record count, else frees it and appends at next-free
-; (the shell/EDAS allocation policy).
+; file named (find_name), recording load address
+; (sv_load). Reuses an existing entry when the new image
+; fits the old record count, else frees it and allocates
+; fresh (the shell/EDAS allocation policy): legacy media
+; append at next-free, FS1 media first-fit over the free
+; index (the freed extent is registered back first).
 save_file:
         call    dir_load
+        ld      a, (fs_mode)
+        cp      2
+        jp      z, sv_fsro              ; FS1 read-only
         ; records needed = ceil(len / 256)
         ld      hl, (sv_len)
         ld      de, 255
@@ -380,6 +777,8 @@ save_file:
         jr      c, sv_new
         ; existing entry: HL = entry; reuse if it fits
         ld      (sv_entry), hl
+        ld      a, (dirblk)
+        ld      (sv_eblk), a
         ld      de, 12
         add     hl, de
         ld      e, (hl)
@@ -389,10 +788,11 @@ save_file:
         add     hl, de
         ld      l, h
         ld      h, 0                    ; HL = old record count
+        ld      (sv_old), hl
         ld      de, (sv_need)
         or      a
         sbc     hl, de
-        jr      c, sv_grow              ; old < needed: append
+        jr      c, sv_grow              ; old < needed: allocate
         ld      hl, (sv_entry)
         ld      de, 10
         add     hl, de
@@ -400,19 +800,48 @@ save_file:
         inc     hl
         ld      d, (hl)
         ld      (sv_rec), de            ; reuse old start
-        jr      sv_write
+        jp      sv_write
 sv_grow:
+        ; FS1: register the old extent back first
+        ld      a, (fs_mode)
+        or      a
+        jr      z, sv_gfree
+        ld      hl, (sv_entry)
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = old start
+        ex      de, hl                  ; hl = old start
+        ld      de, (sv_old)            ; de = old count
+        call    fs_free_extent          ; may fail: leak
+sv_gfree:
         ld      hl, (sv_entry)
         ld      (hl), 0                 ; free the old entry
+        call    dir_save_n              ; (dirblk) = its block
+        jp      c, sv_ioerr
         call    find_free
         jp      c, sv_dirfull
         ld      (sv_entry), hl
+        ld      a, (dirblk)
+        ld      (sv_eblk), a
         jp      sv_alloc
 sv_new:
         call    find_free
         jp      c, sv_dirfull
         ld      (sv_entry), hl
+        ld      a, (dirblk)
+        ld      (sv_eblk), a
 sv_alloc:
+        ld      a, (fs_mode)
+        or      a
+        jp      nz, sv_falloc           ; FS1: first-fit
+        ; legacy: append at the next-free pointer (+6 in
+        ; directory block 0)
+        xor     a
+        ld      (dirblk), a
+        call    dir_load_n
+        jp      c, sv_ioerr
         ld      hl, (NDIRBUF + 6)       ; next free record
         ld      (sv_rec), hl
         ld      de, (sv_need)
@@ -425,7 +854,107 @@ sv_alloc:
         ld      de, (sv_need)
         add     hl, de
         ld      (NDIRBUF + 6), hl       ; advance next-free
+        call    dir_save_n              ; block 0
+        jp      c, sv_ioerr
+        jp      sv_write
+sv_falloc:
+        ; first-fit over the free index in NIDXBUF
+        call    idx_load
+        jp      c, sv_ioerr
+        ld      a, (NIDXBUF + 4)
+        or      a
+        jp      z, sv_diskfull          ; no extents: full
+        ld      b, a
+        ld      hl, NIDXBUF + 8
+sv_ff:
+        push    bc
+        push    hl                      ; extent pointer
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = extent start
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)                 ; bc = extent length
+        ld      hl, (sv_need)
+        or      a
+        sbc     hl, bc                  ; needed - length
+        jr      c, sv_fit               ; needed < length
+        jr      z, sv_fitx              ; exact fit
+        pop     hl
+        ld      de, 4
+        add     hl, de
+        pop     bc
+        djnz    sv_ff
+        jp      sv_diskfull             ; no fitting extent
+sv_fit:
+        pop     hl                      ; extent pointer
+        pop     bc
+        ld      (sv_rec), de            ; de = extent start
+        push    hl
+        ld      hl, (sv_need)
+        add     hl, de                  ; new extent start
+        pop     de                      ; extent pointer
+        ex      de, hl                  ; hl = ptr, de = new start
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        push    hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = extent length
+        ld      hl, (sv_need)
+        ex      de, hl
+        or      a
+        sbc     hl, de                  ; length - needed
+        ex      de, hl
+        pop     hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        call    idx_save
+        jp      c, sv_ioerr
+        jr      sv_write
+sv_fitx:
+        pop     hl                      ; extent pointer
+        pop     bc                      ; b = extents from here
+        ld      (sv_rec), de
+        dec     b
+        ld      a, b
+        or      a
+        jr      z, sv_fx1
+        push    hl
+        ld      l, b
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl                  ; hl = bytes to move
+        ld      b, h
+        ld      c, l
+        pop     hl
+        push    hl
+        ld      d, h
+        ld      e, l
+        inc     de
+        inc     de
+        inc     de
+        inc     de                      ; de = source
+        ldir
+        pop     hl
+sv_fx1:
+        ld      a, (NIDXBUF + 4)
+        dec     a
+        ld      (NIDXBUF + 4), a
+        call    idx_save
+        jp      c, sv_ioerr
+        jr      sv_write
 sv_write:
+        ; the entry block back in NDIRBUF (the allocation
+        ; paths may have loaded other blocks)
+        ld      a, (sv_eblk)
+        ld      (dirblk), a
+        call    dir_load_n
+        jp      c, sv_ioerr
         ; write the data records from memory
         ld      hl, (sv_addr)
         ld      (sv_ptr), hl
@@ -480,7 +1009,7 @@ sv_nm:
         inc     hl
         ld      (hl), d
         pop     hl
-        call    dir_save
+        call    dir_save_n              ; (dirblk) = entry block
         jp      c, sv_ioerr
         ; force the D88 driver to flush the directory track
         ; (same trick as the shell's W: read record 0)
@@ -496,6 +1025,9 @@ sv_diskfull:
         jp      err_exit
 sv_ioerr:
         ld      hl, msg_ioerr
+        jp      err_exit
+sv_fsro:
+        ld      hl, msg_fsro
         jp      err_exit
 
 ; ---------------------------------------------------------------
@@ -3713,6 +4245,7 @@ msg_jrrange:    db      "JR OUT OF RANGE", 0
 msg_longline:   db      "LINE TOO LONG", 0
 msg_nosrc:      db      "SRC NOT FOUND", 0
 msg_notosd:     db      "NO TOSD DISK", 0
+msg_fsro:       db      "FS1 INDEX DAMAGED - RUN REBUILD", 0
 msg_diskfull:   db      "DISK FULL", 0
 msg_ioerr:      db      "DISK I/O ERROR", 0
 msg_symfull:    db      "SYMBOL TABLE FULL", 0
@@ -3760,6 +4293,18 @@ sv_load:        ds      2
 sv_need:        ds      2
 sv_entry:       ds      2
 sv_rec:         ds      2
+sv_eblk:        ds      1
+sv_old:         ds      2
+dirblk:         db      0
+fs_mode:        db      0
+fs_nblk:        db      1
+fs_dstart:      dw      0
+fs_cap:         dw      0
+fs_idxrec:      dw      0
+fs_tmp1:        dw      0
+fs_tmp2:        dw      0
+fs_tmp3:        dw      0
+idx_magic:      db      "TOSF"
 sv_ptr:         ds      2
 sv_cur:         ds      2
 sv_left:        ds      2

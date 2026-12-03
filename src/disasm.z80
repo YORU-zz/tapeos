@@ -60,6 +60,7 @@ C_CRLF          equ     0e40ch
 C_GETLIN        equ     0e40fh
 C_DREAD         equ     0e42dh
 C_DWRITE        equ     0e430h
+C_MINFO         equ     0e45dh
 
 ; ---- constants ----
 DIRREC          equ     32              ; directory record
@@ -126,7 +127,9 @@ start:
         ld      de, name_src
         call    name_copy
         ; find the file
-        call    dir_load
+        call    dir_begin
+        ld      a, E_FILE
+        jp      c, err
         ld      hl, name_src
         ld      (find_name), hl
         call    find_entry
@@ -320,7 +323,7 @@ err:
 ; Shared layers (roadmap item 60): the utility layer and the
 ; decode core live in tapeos/src/ and are shared verbatim
 ; with the EDAS disassembler module EDIS (tapeos/src/edis.z80).
-; Assemble from the tree root (INCLUDE is CWD-relative).
+; Assemble from the disasm/ directory (INCLUDE is CWD-relative).
 ; ---------------------------------------------------------------
         include "src/disasm_util.inc"
         include "src/disasm_core.inc"

@@ -48,7 +48,9 @@ driver_start:
         ld      de, name_src
         call    name_copy
         ; find the source file
-        call    dir_load
+        call    dir_begin
+        ld      a, E_FILE
+        jp      c, err                  ; not a TOSD disk
         ld      hl, name_src
         ld      (find_name), hl
         call    find_entry

@@ -56,7 +56,9 @@ driver_start:
         ld      de, name_out
         call    name_copy
         ; find the source file
-        call    dir_load
+        call    dir_begin
+        ld      a, E_FILE
+        jp      c, err                  ; not a TOSD disk
         ld      hl, name_src
         ld      (find_name), hl
         call    find_entry
@@ -146,11 +148,29 @@ ff_ok:
 
 ; save_file: write (sv_len) bytes from (sv_addr) to the
 ; file named (find_name), recording load address (sv_load).
+; Legacy media only (FS1 media are refused at the gate
+; below - see the note there).
 ; Reuses an existing entry when the new image fits the old
 ; record count, else frees it and appends at next-free
 ; (the shell/EDAS allocation policy, as in NEWASM).
 save_file:
-        call    dir_load
+        call    dir_begin
+        ld      a, E_FILE
+        jp      c, err
+        ld      hl, fs_mode
+        bit     0, (hl)
+        jr      z, sv_legacy
+        ; FS1 medium: this compiler's binary is at its
+        ; size cap and cannot carry the FS1 write layer
+        ; (index allocation) - output to an FS1 disk is
+        ; refused cleanly rather than written legacy-
+        ; style over the protected layout. Reading and
+        ; compiling FROM an FS1 disk works (paged find).
+        ; See dosfs-ver0.md for the TOSW chain-helper
+        ; option that would lift this.
+        ld      a, E_FILE
+        jp      err
+sv_legacy:
         ld      hl, (sv_len)
         ld      de, 255
         add     hl, de

@@ -1,0 +1,838 @@
+; fs1prog.inc - FS1 file layer for standalone TOSD programs
+; (the DEL / REBUILD maintenance programs). The shell's
+; resident layer (cmd_media.inc) cannot be called from a
+; disk program, so - like every other TOSD tool - these
+; programs embed their own copy; this include is that copy,
+; shared by the two maintenance programs only.
+;
+; The including program defines, before the include:
+;   IOCS_BASE   IOCS table address (0xE400 / 0xC400)
+;   DIRBUF      directory sector buffer (256 bytes)
+;   IDXBUF      free-index sector buffer (256 bytes)
+; and provides its own print / input code. Layer state and
+; the find contract mirror cmd_media.inc: fs_begin sets
+; fs_mode (0 = legacy, 1 = FS1, 2 = FS1 read-only), and
+; find_entry / find_free leave the found block in DIRBUF
+; with (dirblk) naming it.
+;
+; Unlike the resident layer, this copy DOES carry
+; fs_migrate (a legacy FD is migrated in place by the
+; maintenance programs; the resident W keeps the legacy
+; append rule - see cmd_media.inc) and a merging
+; fs_free_extent (the resident one only inserts).
+
+C_CONOUT        equ     IOCS_BASE + 3 * 2
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+C_CRLF          equ     IOCS_BASE + 3 * 4
+C_GETLIN        equ     IOCS_BASE + 3 * 5
+C_HEX16         equ     IOCS_BASE + 3 * 9
+C_DREAD         equ     IOCS_BASE + 3 * 15
+C_DWRITE        equ     IOCS_BASE + 3 * 16
+C_RREAD         equ     IOCS_BASE + 3 * 24
+C_RWRITE        equ     IOCS_BASE + 3 * 25
+C_MINFO         equ     IOCS_BASE + 3 * 31
+DIRREC          equ     32
+DATAREC0        equ     48
+MAXREC          equ     1280
+
+; dir_load_n: DIRBUF <- directory block (dirblk) of (fs_drv)
+dir_load_n:
+        ld      a, (dirblk)
+        ld      e, a
+        ld      d, 0
+        ld      a, (fs_drv)
+        or      a
+        jr      nz, dln_rd
+        ld      hl, DIRREC
+        add     hl, de
+        ex      de, hl
+        ld      hl, DIRBUF
+        jp      C_DREAD
+dln_rd:
+        ld      hl, DIRBUF
+        jp      C_RREAD
+
+; dir_load0: DIRBUF <- directory block 0 of (fs_drv)
+dir_load0:
+        xor     a
+        ld      (dirblk), a
+        jr      dir_load_n
+
+; dir_save_n: DIRBUF -> directory block (dirblk) of (fs_drv)
+dir_save_n:
+        ld      a, (dirblk)
+        ld      e, a
+        ld      d, 0
+        ld      a, (fs_drv)
+        or      a
+        jr      nz, dsn_rd
+        ld      hl, DIRREC
+        add     hl, de
+        ex      de, hl
+        ld      hl, DIRBUF
+        jp      C_DWRITE
+dsn_rd:
+        ld      hl, DIRBUF
+        jp      C_RWRITE
+
+; idx_load / idx_save: IDXBUF <-> free index sector
+idx_load:
+        ld      de, (fs_idxrec)
+        ld      hl, IDXBUF
+        ld      a, (fs_drv)
+        or      a
+        jp      z, C_DREAD
+        jp      C_RREAD
+
+idx_save:
+        ld      de, (fs_idxrec)
+        ld      hl, IDXBUF
+        ld      a, (fs_drv)
+        or      a
+        jp      z, C_DWRITE
+        jp      C_RWRITE
+
+; fs_begin: establish the layer state for (fs_drv).
+; DIRBUF <- effective header via MINFO (spec 3.6); the FS1
+; index (if any) is loaded into IDXBUF and checked.
+; carry = unreadable / no "TOSD" / broken descriptor.
+fs_begin:
+        ld      a, (fs_drv)
+        ld      hl, DIRBUF
+        call    C_MINFO
+        ret     c
+; fs_setup: DIRBUF holds the effective header (MINFO output)
+fs_setup:
+        ld      hl, (DIRBUF + 8)
+        ld      (fs_dstart), hl
+        ld      hl, (DIRBUF + 10)
+        ld      (fs_cap), hl
+        ld      hl, (DIRBUF + 12)
+        ld      (fs_idxrec), hl
+        ld      a, (fs_drv)
+        or      a
+        ld      a, 8                    ; FD: FS1 dir blocks
+        jr      z, fss_exp
+        ld      a, 2                    ; RAMDISK: FS1 blocks
+fss_exp:
+        ld      (fs_expblk), a
+        ld      a, (DIRBUF + 5)
+        or      a
+        jr      nz, fss_nb
+        ld      a, 1
+fss_nb:
+        ld      (fs_nblk), a
+        cp      1
+        jr      z, fss_nb_ok
+        ld      a, (fs_expblk)
+        ld      b, a
+        ld      a, (fs_nblk)
+        cp      b
+        jr      z, fss_nb_ok
+        ; +5 is neither 1 nor the FS1 value: do not write.
+        ld      a, (DIRBUF + 14)
+        and     1
+        jr      nz, fss_ro
+        ld      a, 1                    ; legacy: read as 1 block
+        ld      (fs_nblk), a
+fss_nb_ok:
+        ld      a, (DIRBUF + 14)
+        and     1
+        jr      z, fss_legacy
+        ; FS1 candidate: +5 must be the FS1 value (guard 2)
+        ld      a, (fs_nblk)
+        ld      b, a
+        ld      a, (fs_expblk)
+        cp      b
+        jr      nz, fss_ro
+        call    idx_load
+        jr      c, fss_ro
+        ld      hl, idx_magic           ; guard 1: "TOSF"
+        ld      de, IDXBUF
+        ld      b, 4
+fss_mg:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, fss_ro
+        inc     hl
+        inc     de
+        djnz    fss_mg
+        call    idx_check               ; guard 3: sanity
+        jr      c, fss_ro
+        ld      a, 1
+        ld      (fs_mode), a
+        ret
+fss_legacy:
+        xor     a
+        ld      (fs_mode), a
+        ld      (fs_expblk), a          ; legacy = block 0 only
+        inc     a
+        ld      (fs_nblk), a
+        ret
+fss_ro:
+        ld      a, 2
+        ld      (fs_mode), a
+        or      a
+        ret
+
+; idx_check: IDXBUF sanity (spec 3.7): count <= 62, every
+; extent has len > 0, lies inside [fs_dstart, fs_cap), is
+; ascending and non-overlapping, and no extent overlaps a
+; live directory entry (paged scan). carry = insane.
+; Clobbers DIRBUF. (Same code as the resident layer.)
+idx_check:
+        ld      a, (IDXBUF + 4)
+        cp      63
+        jr      c, ixc_cnt_ok
+        scf
+        ret
+ixc_cnt_ok:
+        ld      hl, 0
+        ld      (fw_newfree), hl        ; previous extent end
+        ld      a, (IDXBUF + 4)
+        or      a
+        jr      z, ixc_entries
+        ld      b, a
+        ld      hl, IDXBUF + 8
+ixc_lp:
+        push    bc
+        push    hl                      ; extent pointer
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = extent start
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)                 ; bc = extent length
+        ld      a, b
+        or      c
+        jr      z, ixc_bad              ; zero length
+        ld      hl, (fs_dstart)
+        or      a
+        sbc     hl, de                  ; data start - start
+        jr      z, ixc_s1
+        jr      c, ixc_s1               ; start above data start
+        jr      ixc_bad
+ixc_s1:
+        ld      hl, (fw_newfree)
+        or      a
+        sbc     hl, de                  ; previous end - start
+        jr      z, ixc_s2
+        jr      c, ixc_s2               ; start above previous end
+        jr      ixc_bad
+ixc_s2:
+        ex      de, hl                  ; hl = start
+        add     hl, bc                  ; hl = extent end
+        jr      c, ixc_bad
+        ld      (fw_newfree), hl
+        ld      de, (fs_cap)
+        or      a
+        sbc     hl, de                  ; end - total
+        jr      z, ixc_s3
+        jr      c, ixc_s3               ; end below total
+        jr      ixc_bad
+ixc_s3:
+        pop     hl
+        ld      de, 4
+        add     hl, de
+        pop     bc
+        djnz    ixc_lp
+        jr      ixc_entries
+ixc_bad:
+        pop     hl
+        pop     bc
+        scf
+        ret
+ixc_entries:
+        xor     a
+        ld      (dirblk), a
+ixc_blk:
+        call    dir_load_n
+        ret     c
+        call    fe_ptrs                 ; hl = entries, b = count
+ixc_elp:
+        ld      a, (hl)
+        or      a
+        jr      z, ixc_enx
+        push    hl
+        push    bc
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = entry start
+        ld      (fw_start), de
+        inc     hl
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a                    ; hl = entry size
+        ld      a, h
+        or      l
+        jr      z, ixc_enx2             ; zero size: no extent
+        dec     hl
+        ld      l, h
+        ld      h, 0
+        inc     hl                      ; hl = entry units
+        add     hl, de                  ; hl = entry end
+        ld      (fw_rec), hl
+        ld      a, (IDXBUF + 4)
+        or      a
+        jr      z, ixc_enx2
+        ld      b, a
+        ld      hl, IDXBUF + 8
+ixc_xlp:
+        push    bc
+        push    hl                      ; extent pointer
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = extent start
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)                 ; bc = extent length
+        ex      de, hl                  ; hl = extent start
+        add     hl, bc                  ; hl = extent end
+        ld      de, (fw_start)
+        or      a
+        sbc     hl, de                  ; extent end - entry start
+        jr      z, ixc_xnx              ; touching: no overlap
+        jr      c, ixc_xnx              ; extent ends first
+        pop     hl                      ; extent pointer
+        push    hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = extent start
+        ld      hl, (fw_rec)
+        or      a
+        sbc     hl, de                  ; entry end - extent start
+        jr      z, ixc_xnx
+        jr      c, ixc_xnx
+        pop     hl                      ; overlap: discard 4
+        pop     bc
+        pop     bc
+        pop     hl
+        scf
+        ret
+ixc_xnx:
+        pop     hl
+        ld      de, 4
+        add     hl, de
+        pop     bc
+        djnz    ixc_xlp
+ixc_enx2:
+        pop     bc
+        pop     hl
+ixc_enx:
+        ld      de, 16
+        add     hl, de
+        djnz    ixc_elp
+        ld      a, (dirblk)
+        inc     a
+        ld      (dirblk), a
+        ld      a, (fs_nblk)
+        ld      b, a
+        ld      a, (dirblk)
+        cp      b
+        jp      c, ixc_blk
+        or      a
+        ret
+
+; flush_fd: FD flush assist - the established workaround
+; for the emulator core's deferred disk write-back (the
+; same read-record-0 trick SCED/MDB/CALC use): after a
+; batch of saves, read record 0 into IDXBUF so pending
+; writes reach the image. No-op on RAMDISK.
+flush_fd:
+        ld      a, (fs_drv)
+        or      a
+        ret     nz
+        ld      de, 0
+        ld      hl, IDXBUF
+        jp      C_DREAD
+
+; fs_migrate: legacy FD -> FS1 in place (spec 3.7).
+; (fs_drv) must be 0. Zeroes directory blocks 1..7, builds
+; the index at record 40 with the single extent
+; [old +6, MAXREC), rewrites the header (+4=2, +5=8,
+; descriptor, +6 pinned). FS1 state set. carry = error.
+; (Same code as the 2026-12-02 spike's resident version;
+; the resident layer no longer carries it - see the file
+; header of cmd_media.inc for why it lives here.)
+fs_migrate:
+        xor     a
+        ld      (dirblk), a
+        call    dir_load_n
+        ret     c
+        ld      hl, (DIRBUF + 6)
+        ld      (fw_start), hl          ; old next-free
+        ld      hl, IDXBUF              ; scratch: zero sector
+        xor     a
+        ld      b, 0
+fm_z:
+        ld      (hl), a
+        inc     hl
+        djnz    fm_z
+        ld      a, 1
+fm_zl:
+        push    af
+        ld      e, a
+        ld      d, 0
+        ld      hl, DIRREC
+        add     hl, de
+        ex      de, hl                  ; de = DIRREC + block
+        ld      hl, IDXBUF
+        call    C_DWRITE
+        jr      c, fm_zerr              ; carry BEFORE pop af
+        pop     af
+        inc     a
+        cp      8
+        jr      c, fm_zl
+        jr      fm_built
+fm_zerr:
+        pop     af
+        scf
+        ret
+fm_built:
+        ld      hl, idx_magic
+        ld      de, IDXBUF
+        ld      bc, 4
+        ldir
+        ld      a, 1
+        ld      (IDXBUF + 4), a
+        ld      hl, (fw_start)
+        ld      (IDXBUF + 8), hl
+        ld      hl, MAXREC
+        ld      de, (fw_start)
+        or      a
+        sbc     hl, de
+        ld      (IDXBUF + 10), hl
+        ld      de, 40
+        ld      hl, IDXBUF
+        call    C_DWRITE
+        ret     c
+        ; header (DIRBUF still holds block 0)
+        ld      a, 2
+        ld      (DIRBUF + 4), a
+        ld      a, 8
+        ld      (DIRBUF + 5), a
+        ld      hl, DATAREC0
+        ld      (DIRBUF + 8), hl
+        ld      hl, MAXREC
+        ld      (DIRBUF + 10), hl
+        ld      (DIRBUF + 6), hl        ; +6 pinned to the end
+        ld      hl, 40
+        ld      (DIRBUF + 12), hl
+        ld      a, (DIRBUF + 14)
+        or      1
+        ld      (DIRBUF + 14), a
+        xor     a
+        ld      (dirblk), a
+        call    dir_save_n
+        ret     c
+        ld      a, 1
+        ld      (fs_mode), a
+        ld      a, 8
+        ld      (fs_nblk), a
+        ld      hl, DATAREC0
+        ld      (fs_dstart), hl
+        ld      hl, MAXREC
+        ld      (fs_cap), hl
+        ld      hl, 40
+        ld      (fs_idxrec), hl
+        or      a
+        ret
+
+; fe_ptrs: hl = first entry of block (dirblk), b = its count
+fe_ptrs:
+        ld      a, (dirblk)
+        or      a
+        jr      nz, fe_p2
+        ld      hl, DIRBUF + 16
+        ld      b, 15
+        ret
+fe_p2:
+        ld      hl, DIRBUF
+        ld      b, 16
+        ret
+
+; find_entry: NAMEBUF vs the directory entries, all blocks.
+; Requires fs_begin. -> hl = entry address (in DIRBUF) and
+; (dirblk) = its block, carry clear; or carry set.
+find_entry:
+        xor     a
+        ld      (dirblk), a
+fe_blk:
+        call    dir_load_n
+        jr      c, fe_fail
+        call    fe_ptrs
+fe_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, fe_next              ; free slot
+        push    hl
+        push    bc
+        ld      de, NAMEBUF
+        ld      b, 10
+fe_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, fe_dif
+        inc     hl
+        inc     de
+        djnz    fe_cmp
+        pop     bc
+        pop     hl
+        or      a
+        ret                             ; found
+fe_dif:
+        pop     bc
+        pop     hl
+fe_next:
+        ld      de, 16
+        add     hl, de
+        djnz    fe_lp
+        ld      a, (dirblk)
+        inc     a
+        ld      (dirblk), a
+        ld      a, (fs_nblk)
+        ld      b, a
+        ld      a, (dirblk)
+        cp      b
+        jp      c, fe_blk
+fe_fail:
+        scf
+        ret
+
+; find_free: -> hl = first free entry (in DIRBUF) and
+; (dirblk) = its block, or carry set.
+find_free:
+        xor     a
+        ld      (dirblk), a
+ff_blk:
+        call    dir_load_n
+        jr      c, ff_fail
+        call    fe_ptrs
+ff_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, ff_ok
+        ld      de, 16
+        add     hl, de
+        djnz    ff_lp
+        ld      a, (dirblk)
+        inc     a
+        ld      (dirblk), a
+        ld      a, (fs_nblk)
+        ld      b, a
+        ld      a, (dirblk)
+        cp      b
+        jp      c, ff_blk
+ff_fail:
+        scf
+        ret
+ff_ok:
+        or      a
+        ret
+
+; fs_free_extent: register the free extent [hl, hl+de)
+; with the FS1 free index in IDXBUF, MERGING with touching
+; neighbours (spec 3.7) and keeping the sorted order; the
+; index is saved. No-op unless fs_mode = 1 and de > 0.
+; carry = index full and no merge possible (the extent
+; then leaks until REBUILD). Uses (fw_start) / (fw_rec)
+; as scratch; touches IDXBUF only, DIRBUF is preserved.
+fs_free_extent:
+        ld      a, (fs_mode)
+        cp      1
+        ret     nz
+        ld      a, d
+        or      e
+        ret     z
+        ld      (fw_start), hl          ; new start
+        add     hl, de
+        ld      (fw_rec), hl            ; new end
+        xor     a
+        ld      (fw_next), a            ; next-merge flag
+        ; scan for the insertion point: the first extent
+        ; whose start is above the new start. b = extents
+        ; from that one on (including it); hl = its pointer.
+        ld      a, (IDXBUF + 4)
+        ld      b, a
+        ld      hl, IDXBUF + 8
+        or      a
+        jp      z, ffe_ins
+ffe_scan:
+        push    hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = extent start
+        ld      hl, (fw_start)
+        or      a
+        sbc     hl, de                  ; new - extent start
+        pop     hl
+        jr      c, ffe_here             ; extent starts higher
+        ld      de, 4
+        add     hl, de
+        djnz    ffe_scan
+ffe_here:
+        ; merge with the NEXT extent (at hl) if it touches:
+        ; new end == next start -> next grows downward.
+        ld      a, b
+        or      a
+        jr      z, ffe_prev             ; no next extent
+        push    hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = next start
+        ld      hl, (fw_rec)
+        or      a
+        sbc     hl, de                  ; new end - next start
+        pop     hl
+        jr      nz, ffe_prev
+        ; next merges: remember it in (fw_next) = 1 and let
+        ; the combined extent end at next's end.
+        push    hl
+        inc     hl
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = next length
+        ld      hl, (fw_rec)
+        add     hl, de                  ; combined end
+        ld      (fw_rec), hl
+        pop     hl
+        ld      a, 1
+        ld      (fw_next), a
+ffe_prev:
+        ; merge with the PREVIOUS extent (at hl-4) if it
+        ; touches: prev end == new start -> prev grows to
+        ; the combined end; a merged next is then removed.
+        ld      de, IDXBUF + 8
+        push    hl
+        or      a
+        sbc     hl, de
+        pop     hl
+        jr      z, ffe_none             ; no previous extent
+        push    hl                      ; insertion pointer
+        dec     hl
+        dec     hl
+        dec     hl
+        dec     hl                      ; hl -> previous extent
+        push    bc                      ; save remaining count
+        push    hl                      ; previous pointer
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = prev start
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)                 ; bc = prev length
+        ex      de, hl                  ; hl = prev start
+        add     hl, bc                  ; hl = prev end
+        ld      de, (fw_start)
+        or      a
+        sbc     hl, de                  ; prev end - new start
+        pop     hl                      ; hl -> previous extent
+        pop     bc                      ; remaining count back
+        jr      nz, ffe_pnomerge
+        ; prev merges: prev length = combined end - prev
+        ; start; drop the next extent if it merged too.
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = prev start
+        inc     hl                      ; hl -> prev length
+        push    hl
+        ld      hl, (fw_rec)
+        or      a
+        sbc     hl, de                  ; hl = combined length
+        ex      de, hl
+        pop     hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d                 ; prev length updated
+        pop     hl                      ; insertion pointer
+        ld      a, (fw_next)
+        or      a
+        jp      z, idx_save             ; done (index saved)
+        ; remove the next extent at hl (shift tail up)
+        call    ffe_remove
+        jp      idx_save
+ffe_pnomerge:
+        pop     hl                      ; insertion pointer
+ffe_none:
+        ; no merge with prev. If next merged, rewrite it in
+        ; place: start = new start, end = combined end.
+        ld      a, (fw_next)
+        or      a
+        jr      z, ffe_ins
+        ld      de, (fw_start)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        push    hl
+        ld      hl, (fw_rec)
+        ld      de, (fw_start)
+        or      a
+        sbc     hl, de                  ; combined length
+        ex      de, hl
+        pop     hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        jp      idx_save
+ffe_ins:
+        ; insert at hl (b = extents at/after hl)
+        ld      a, (IDXBUF + 4)
+        cp      62
+        jr      nc, ffe_full
+        inc     a
+        ld      (IDXBUF + 4), a
+        ld      a, b
+        or      a
+        jr      z, ffe_put
+        push    hl                      ; insertion pointer
+        ld      l, b
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl                  ; hl = bytes to move
+        ld      b, h
+        ld      c, l                    ; bc = byte count
+        pop     hl
+        push    hl
+        add     hl, bc                  ; hl = past last source
+        ld      d, h
+        ld      e, l
+        inc     de
+        inc     de
+        inc     de                      ; de = last dest byte
+        dec     hl                      ; hl = last source byte
+        lddr
+        pop     hl
+ffe_put:
+        ld      de, (fw_start)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        push    hl
+        ld      hl, (fw_rec)
+        ld      de, (fw_start)
+        or      a
+        sbc     hl, de                  ; hl = extent length
+        ex      de, hl
+        pop     hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        jp      idx_save
+ffe_full:
+        scf
+        ret
+
+; ffe_remove: remove the extent at hl from IDXBUF (shift
+; the tail up by 4, count - 1). b = extents from hl on
+; (including the removed one). Clobbers the count only;
+; the caller saves the index.
+ffe_remove:
+        dec     b
+        ld      a, b
+        or      a
+        jr      z, ffr_done
+        push    hl
+        ld      l, b
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl                  ; hl = bytes to move
+        ld      b, h
+        ld      c, l                    ; bc = byte count
+        pop     hl
+        push    hl
+        ld      d, h
+        ld      e, l                    ; de = destination
+        inc     hl
+        inc     hl
+        inc     hl
+        inc     hl                      ; hl = source
+        ldir
+        pop     hl
+ffr_done:
+        ld      a, (IDXBUF + 4)
+        dec     a
+        ld      (IDXBUF + 4), a
+        ret
+
+; parse_name: hl = line text -> NAMEBUF (10 bytes, space
+; padded, uppercased). Token ends at space, TAB or NUL
+; (spec 3.4: TAB terminates, as in EDAS); control bytes
+; and DEL inside the token are an error, as is an empty
+; or over-long token. carry = error. hl ends past the
+; token. (The shell's parse_name with the same rules.)
+parse_name:
+        push    hl
+        ld      hl, NAMEBUF
+        ld      b, 10
+        ld      a, ' '
+pn_sp:
+        ld      (hl), a
+        inc     hl
+        djnz    pn_sp
+        pop     hl
+        ld      de, NAMEBUF
+        ld      c, 0                    ; c = char count
+pn_lp:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, pn_end
+        or      a
+        jr      z, pn_end
+        cp      09h                     ; TAB ends the token too
+        jr      z, pn_end
+        cp      20h
+        jr      c, pn_bad               ; control bytes banned
+        cp      7fh
+        jr      z, pn_bad               ; DEL banned
+        ld      a, c
+        cp      10
+        jr      nc, pn_bad              ; token too long
+        ld      a, (hl)
+        call    upcase
+        ld      (de), a
+        inc     hl
+        inc     de
+        inc     c
+        jr      pn_lp
+pn_end:
+        ld      a, c
+        or      a
+        jr      z, pn_bad
+        or      a                       ; carry = 0
+        ret
+pn_bad:
+        scf
+        ret
+
+upcase:
+        cp      'a'
+        ret     c
+        cp      'z' + 1
+        ret     nc
+        and     0dfh
+        ret
+
+; --- layer variables ---
+dirblk:         db      0
+fs_drv:         db      0
+fs_mode:        db      0
+fs_nblk:        db      1
+fs_expblk:      db      8
+fs_dstart:      dw      0
+fs_cap:         dw      0
+fs_idxrec:      dw      0
+fw_start:       dw      0
+fw_rec:         dw      0
+fw_newfree:     dw      0
+fw_next:        db      0
+NAMEBUF:        ds      10
+idx_magic:      db      "TOSF"

@@ -72,6 +72,7 @@ C_PRTMSG        equ     IOCS_BASE + 9
 C_CRLF          equ     IOCS_BASE + 0ch
 C_GETLIN        equ     IOCS_BASE + 0fh
 C_DREAD         equ     IOCS_BASE + 02dh
+C_MINFO         equ     IOCS_BASE + 05dh
 C_DWRITE        equ     IOCS_BASE + 030h
 
 ; ---- constants ----
@@ -139,7 +140,9 @@ zmod_start:
         ld      de, name_src
         call    name_copy
         ; find the file (FD, via the shared dir layer)
-        call    dir_load
+        call    dir_begin
+        ld      a, E_FILE
+        jp      c, err
         ld      hl, name_src
         ld      (find_name), hl
         call    find_entry

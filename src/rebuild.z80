@@ -1,0 +1,541 @@
+; rebuild.z80 - REBUILD: the FS1 free-index rebuild /
+; repair utility (TOSD program, load 0x4000). Roadmap 68
+; (OUROBO/DOS Filesystem ver.0).
+;
+; The free index is derived data (spec 3.7): the free
+; extents are always "the data area minus every live
+; entry's range", so a damaged or leaked index is rebuilt
+; from the directory entries. REBUILD also performs the
+; in-place migration of a legacy FD (and then rebuilds,
+; which reclaims even the holes the legacy append rule
+; leaked below the old next-free pointer). A legacy
+; RAMDISK cannot be migrated - re-initialise it with the
+; shell's I command instead. The directory header is
+; normalised to the canonical FS1 form on the way out.
+;
+; Run: R REBUILD, then G 4000. REBUILD asks for the drive
+; (0 = FD, 1 = RAMDISK; empty = FD) and prints a summary:
+; FILES (live entries), FREE units and EXTENTS written.
+; If the free space is shattered into more than 62
+; extents, only the first 62 (in address order) are
+; registered and the rest leaks until files are deleted -
+; REBUILD says so. Entries whose recorded range falls
+; outside the data area are skipped (and reported); their
+; space is not handed out.
+;
+; Assemble from the tapeos/ directory (INCLUDE is
+; CWD-relative). Machine variants (rebuild_mz80b.z80
+; etc.) define DEL_MZ to switch the IOCS table to 0xC400.
+
+        IF      DEFINED DEL_MZ
+IOCS_BASE       equ     0c400h
+        ELSE
+IOCS_BASE       equ     0e400h
+        ENDIF
+DIRBUF          equ     06800h
+IDXBUF          equ     06900h
+RB_TBL          equ     06a00h          ; (start, units) x 127
+
+        org     04000h
+        jp      rb_main
+
+        include "src/fs1prog.inc"
+
+rb_main:
+        ld      hl, msg_banner
+        call    C_PRTMSG
+        call    ask_drive               ; -> (fs_drv)
+        jp      c, rb_exit
+        call    fs_begin
+        jp      c, rb_notosd
+        ld      a, (fs_mode)
+        or      a
+        jr      nz, rb_have             ; FS1 (1) or damaged (2)
+        ; legacy medium
+        ld      a, (fs_drv)
+        or      a
+        jp      nz, rb_legrd            ; legacy RAMDISK
+        call    fs_migrate              ; legacy FD: migrate
+        jp      c, rb_ioerr
+        ld      hl, msg_migrated
+        call    C_PRTMSG
+rb_have:
+        ; canonical directory size for this medium (the
+        ; repair also covers an insane +5)
+        ld      a, (fs_drv)
+        or      a
+        ld      a, 8
+        jr      z, rb_nb
+        ld      a, 2
+rb_nb:
+        ld      (fs_nblk), a
+        call    rb_collect              ; ranges -> RB_TBL
+        jr      c, rb_ioerr
+        call    rb_sort
+        call    rb_build                ; gaps -> IDXBUF
+        jr      c, rb_ioerr
+        call    idx_save
+        jr      c, rb_ioerr
+        call    rb_header               ; normalise block 0
+        jr      c, rb_ioerr
+        call    flush_fd
+        ; summary
+        ld      hl, msg_files
+        call    C_PRTMSG
+        ld      hl, (rb_files)
+        call    C_HEX16
+        call    C_CRLF
+        ld      hl, msg_free
+        call    C_PRTMSG
+        ld      hl, (rb_free)
+        call    C_HEX16
+        ld      hl, msg_extents
+        call    C_PRTMSG
+        ld      a, (rb_ext)
+        ld      l, a
+        ld      h, 0
+        call    C_HEX16
+        call    C_CRLF
+        ld      a, (rb_bad)
+        or      a
+        jr      z, rb_w2
+        ld      hl, msg_bad
+        call    C_PRTMSG
+        ld      a, (rb_bad)
+        ld      l, a
+        ld      h, 0
+        call    C_HEX16
+        call    C_CRLF
+rb_w2:
+        ld      a, (rb_trunc)
+        or      a
+        jr      z, rb_exit
+        ld      hl, msg_trunc
+        call    C_PRTMSG
+rb_exit:
+        ret
+rb_notosd:
+        ld      hl, msg_notosd
+        call    C_PRTMSG
+        jr      rb_exit
+rb_legrd:
+        ld      hl, msg_legrd
+        call    C_PRTMSG
+        jr      rb_exit
+rb_ioerr:
+        ld      hl, msg_ioerr
+        call    C_PRTMSG
+        jr      rb_exit
+
+; ask_drive: (same as DEL's) -> (fs_drv); carry = invalid.
+ask_drive:
+        ld      hl, msg_driveq
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 4
+        call    C_GETLIN
+        ld      a, (linebuf)
+        or      a
+        jr      z, ad_fd                ; empty: FD
+        cp      '0'
+        jr      z, ad_fd
+        cp      '1'
+        jr      z, ad_rd
+        scf
+        ret
+ad_fd:
+        xor     a
+        ld      (fs_drv), a
+        ret
+ad_rd:
+        ld      a, 1
+        ld      (fs_drv), a
+        ret
+
+; rb_collect: scan every directory block; live entries
+; with size > 0 and a range inside [fs_dstart, fs_cap)
+; are stored at RB_TBL as (start, units). (rb_files) =
+; all live entries, (rb_n) = stored ranges, (rb_bad) =
+; live entries skipped for an out-of-area range.
+rb_collect:
+        xor     a
+        ld      (dirblk), a
+        ld      (rb_n), a
+        ld      (rb_bad), a
+        ld      hl, 0
+        ld      (rb_files), hl
+rc_blk:
+        call    dir_load_n
+        ret     c
+        call    fe_ptrs                 ; hl = entries, b = count
+rc_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, rc_next
+        push    hl
+        push    bc
+        ld      hl, (rb_files)
+        inc     hl
+        ld      (rb_files), hl
+        pop     bc
+        pop     hl
+        push    hl
+        push    bc
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = start
+        ld      (rc_start), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = size
+        ld      a, d
+        or      e
+        jr      z, rc_done              ; zero size: no range
+        ex      de, hl                  ; hl = size
+        dec     hl
+        ld      l, h
+        ld      h, 0
+        inc     hl                      ; hl = units
+        ld      (rc_units), hl
+        ld      de, (rc_start)
+        ld      hl, (fs_dstart)
+        or      a
+        sbc     hl, de                  ; dstart - start
+        jr      z, rc_in
+        jr      c, rc_in                ; start at/above dstart
+        jr      rc_bad
+rc_in:
+        ld      hl, (rc_start)
+        ld      de, (rc_units)
+        add     hl, de                  ; hl = end
+        ld      de, (fs_cap)
+        or      a
+        sbc     hl, de                  ; end - cap
+        jr      z, rc_store
+        jr      c, rc_store             ; end at/below cap
+rc_bad:
+        ld      a, (rb_bad)
+        inc     a
+        ld      (rb_bad), a
+        jr      rc_done
+rc_store:
+        ld      a, (rb_n)
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        ld      de, RB_TBL
+        add     hl, de                  ; hl = record address
+        ld      de, (rc_start)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (rc_units)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      a, (rb_n)
+        inc     a
+        ld      (rb_n), a
+rc_done:
+        pop     bc
+        pop     hl
+rc_next:
+        ld      de, 16
+        add     hl, de
+        dec     b
+        jp      nz, rc_lp
+        ld      a, (dirblk)
+        inc     a
+        ld      (dirblk), a
+        ld      a, (fs_nblk)
+        ld      b, a
+        ld      a, (dirblk)
+        cp      b
+        jp      c, rc_blk
+        or      a
+        ret
+
+; rb_sort: insertion sort of RB_TBL by start (ascending).
+rb_sort:
+        ld      a, (rb_n)
+        cp      2
+        ret     c                       ; 0 or 1 records
+        ld      a, 1
+        ld      (rb_i), a
+rs_i:
+        ; copy record i to rb_tmp
+        call    rb_ptri                 ; hl = record i
+        ld      de, rb_tmp
+        ld      bc, 4
+        ldir
+        ld      a, (rb_i)
+        ld      (rb_j), a
+rs_j:
+        ld      a, (rb_j)
+        or      a
+        jr      z, rs_put               ; j = 0: insert here
+        dec     a
+        call    rb_ptra                 ; hl = record j-1
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = start of j-1
+        ld      hl, (rb_tmp)            ; hl = tmp start
+        or      a
+        sbc     hl, de                  ; tmp - prev
+        jr      nc, rs_put              ; tmp >= prev: done
+        ; shift record j-1 up to j
+        ld      a, (rb_j)
+        call    rb_ptra2                ; hl = record j
+        ld      d, h
+        ld      e, l                    ; de = dest (record j)
+        dec     hl
+        dec     hl
+        dec     hl
+        dec     hl                      ; hl = source (record j-1)
+        ld      bc, 4
+        ldir
+        ld      a, (rb_j)
+        dec     a
+        ld      (rb_j), a
+        jr      rs_j
+rs_put:
+        ld      a, (rb_j)
+        call    rb_ptra2                ; hl = record j
+        ld      d, h
+        ld      e, l
+        ld      hl, rb_tmp
+        ld      bc, 4
+        ldir
+        ld      a, (rb_i)
+        inc     a
+        ld      (rb_i), a
+        ld      a, (rb_n)
+        ld      b, a
+        ld      a, (rb_i)
+        cp      b
+        jr      c, rs_i
+        ret
+
+; rb_ptri: hl = RB_TBL + (rb_i) * 4
+rb_ptri:
+        ld      a, (rb_i)
+        jr      rb_ptra2
+; rb_ptra: hl = RB_TBL + a * 4 (a preserved)
+rb_ptra:
+        push    af
+        call    rb_ptra2
+        pop     af
+        ret
+rb_ptra2:
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        ld      de, RB_TBL
+        add     hl, de
+        ret
+
+; rb_build: walk the sorted ranges and emit the gaps
+; into IDXBUF as the new free index. (rb_free) = emitted
+; free units, (rb_ext) = extents written, (rb_trunc) =
+; 1 if more gaps existed than the 62-extent capacity.
+rb_build:
+        ld      hl, IDXBUF
+        xor     a
+        ld      b, 0
+rbb_z:
+        ld      (hl), a
+        inc     hl
+        djnz    rbb_z
+        ld      hl, idx_magic
+        ld      de, IDXBUF
+        ld      bc, 4
+        ldir
+        xor     a
+        ld      (rb_ext), a
+        ld      (rb_trunc), a
+        ld      hl, 0
+        ld      (rb_free), hl
+        ld      hl, (fs_dstart)
+        ld      (rb_cur), hl            ; cursor
+        xor     a
+        ld      (rb_i), a
+rbb_lp:
+        ld      a, (rb_n)
+        ld      b, a
+        ld      a, (rb_i)
+        cp      b
+        jr      nc, rbb_tail
+        call    rb_ptri                 ; hl = record i
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = range start
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)                 ; bc = range units
+        push    bc
+        push    de
+        ld      hl, (rb_cur)
+        or      a
+        sbc     hl, de                  ; cursor - start
+        jr      z, rbb_nogap
+        jr      c, rbb_gap              ; cursor below start
+        jr      rbb_nogap               ; range starts behind
+rbb_gap:
+        ; gap = [cursor, start): de still holds the range
+        ; start, the cursor is in (rb_cur)
+        ld      hl, (rb_cur)            ; hl = gap start
+        push    hl
+        ex      de, hl                  ; hl = range start
+        or      a
+        sbc     hl, de                  ; hl = gap length
+        ex      de, hl                  ; de = length, hl = cursor
+        call    rb_emit                 ; emit (hl=start, de=len)
+        pop     hl                      ; discard saved cursor
+rbb_nogap:
+        pop     de                      ; range start
+        pop     bc                      ; range units
+        ex      de, hl                  ; hl = range start
+        add     hl, bc                  ; hl = range end
+        ld      de, (rb_cur)
+        or      a
+        sbc     hl, de                  ; end - cursor
+        jr      z, rbb_adv
+        jr      c, rbb_adv              ; end behind cursor
+        add     hl, de                  ; hl = range end
+        ld      (rb_cur), hl
+rbb_adv:
+        ld      a, (rb_i)
+        inc     a
+        ld      (rb_i), a
+        jr      rbb_lp
+rbb_tail:
+        ld      hl, (rb_cur)
+        ld      de, (fs_cap)
+        or      a
+        sbc     hl, de                  ; cursor - cap
+        jr      z, rbb_done
+        jr      nc, rbb_done            ; cursor at/past cap
+        ex      de, hl                  ; hl = cap
+        ld      de, (rb_cur)
+        or      a
+        sbc     hl, de                  ; hl = tail length
+        ex      de, hl                  ; de = length
+        ld      hl, (rb_cur)
+        call    rb_emit
+        ret     c
+rbb_done:
+        ld      a, (rb_ext)
+        ld      (IDXBUF + 4), a
+        or      a
+        ret
+
+; rb_emit: append the extent (hl = start, de = length)
+; to IDXBUF. If 62 extents are already written, sets
+; (rb_trunc) and emits nothing (the space leaks until a
+; later REBUILD can use it). Adds the length to (rb_free)
+; when emitted. carry = never (kept for symmetry).
+rb_emit:
+        ld      a, d
+        or      e
+        ret     z                       ; empty gap
+        push    hl
+        push    de
+        ld      a, (rb_ext)
+        cp      62
+        jr      nc, rbe_trunc
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl                  ; hl = ext * 4
+        ld      de, IDXBUF + 8
+        add     hl, de                  ; hl = extent address
+        pop     de                      ; length
+        pop     bc                      ; start (pushed hl)
+        ld      (hl), c
+        inc     hl
+        ld      (hl), b
+        inc     hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      hl, (rb_free)
+        add     hl, de
+        ld      (rb_free), hl
+        ld      a, (rb_ext)
+        inc     a
+        ld      (rb_ext), a
+        or      a
+        ret
+rbe_trunc:
+        pop     de
+        pop     hl
+        ld      a, 1
+        ld      (rb_trunc), a
+        or      a
+        ret
+
+; rb_header: normalise directory block 0 to the
+; canonical FS1 header (spec 3.6/3.7).
+rb_header:
+        call    dir_load0
+        ret     c
+        ld      a, 2
+        ld      (DIRBUF + 4), a         ; descriptor generation
+        ld      a, (fs_nblk)
+        ld      (DIRBUF + 5), a
+        ld      hl, (fs_cap)
+        ld      (DIRBUF + 6), hl        ; +6 pinned to the end
+        ld      hl, (fs_dstart)
+        ld      (DIRBUF + 8), hl
+        ld      hl, (fs_cap)
+        ld      (DIRBUF + 10), hl
+        ld      hl, (fs_idxrec)
+        ld      (DIRBUF + 12), hl
+        ld      a, (DIRBUF + 14)
+        or      1                       ; flag bit0: FS1 index
+        ld      (DIRBUF + 14), a
+        jp      dir_save_n
+
+msg_banner:
+        db      "REBUILD - FS1 INDEX REBUILD", 13, 10, 0
+msg_driveq:
+        db      "DRIVE (0=FD, 1=RAMDISK)? ", 0
+msg_files:
+        db      "FILES ", 0
+msg_free:
+        db      "FREE ", 0
+msg_extents:
+        db      " UNITS IN ", 0
+msg_bad:
+        db      "BAD ENTRIES SKIPPED ", 0
+msg_trunc:
+        db      "WARNING: OVER 62 EXTENTS - TAIL LEAKED", 13, 10, 0
+msg_migrated:
+        db      "DISK MIGRATED TO FS1", 13, 10, 0
+msg_notosd:
+        db      "NO TOSD DISK", 13, 10, 0
+msg_legrd:
+        db      "LEGACY RAMDISK CANNOT MIGRATE - USE I", 13, 10, 0
+msg_ioerr:
+        db      "DISK ERROR", 13, 10, 0
+
+rb_n:           db      0
+rb_bad:         db      0
+rb_ext:         db      0
+rb_trunc:       db      0
+rb_i:           db      0
+rb_j:           db      0
+rb_files:       dw      0
+rb_free:        dw      0
+rb_cur:         dw      0
+rb_tmp:         ds      4
+rc_start:       dw      0
+rc_units:       dw      0
+linebuf:        ds      40

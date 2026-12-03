@@ -54,10 +54,16 @@ C_CRLF          equ     0e40ch          ; IOCS 4
 C_GETLIN        equ     0e40fh          ; IOCS 5
 C_DREAD         equ     0e42dh          ; IOCS 15
 C_DWRITE        equ     0e430h          ; IOCS 16
+C_MINFO         equ     0e45dh          ; IOCS 31 (spec 3.6)
 
 DIRBUF          equ     06800h
 SECBUF          equ     06900h
 BITMAP          equ     06a00h
+TIDXBUF         equ     BITMAP          ; FS1 index sector:
+                                        ; borrows the bitmap page
+                                        ; (dead once emit is done;
+                                        ; TBC consults it only
+                                        ; inside save_file)
 ; symbol tables live in the tool scratch area (as in
 ; NEWASM), not in the binary: 07600h..07effh
 gtab            equ     07600h          ; GMAX * 32
@@ -223,8 +229,8 @@ name_copy:
         ld      b, 10
 nc_lp:
         ld      a, (hl)
-        or      a
-        jr      z, nc_pad
+        cp      021h                    ; NUL..space end the token
+        jr      c, nc_pad               ; (spec 3.4: TAB too)
         cp      'a'
         jr      c, nc_st
         cp      'z' + 1
@@ -247,15 +253,54 @@ nc_dn:
         ld      (de), a
         ret
 
-; dir_load: read the directory sector into DIRBUF.
-dir_load:
-        ld      de, DIRREC
+; ---------------------------------------------------------------
+; FS1 directory layer (spec 3.6/3.7): dir_load_n loads
+; directory block (dirblk); dir_begin queries MINFO
+; (the descriptor is the authority - record 32 is never
+; trusted directly) and loads block 0. find_entry pages
+; through all directory blocks. fs_mode bit 0 = FS1
+; flag; the writing consumer (TBC's save_file) refines
+; it with the index check before writing.
+; ---------------------------------------------------------------
+
+; dir_load_n: read directory block (dirblk) into DIRBUF.
+dir_load_n:
+        ld      a, (dirblk)
+        ld      e, a
+        ld      d, 0
+        ld      hl, DIRREC
+        add     hl, de
+        ex      de, hl
         ld      hl, DIRBUF
         jp      C_DREAD
 
+; dir_begin: MINFO + block 0 -> fs_* state. carry = the
+; medium is not a valid TOSD disk.
+dir_begin:
+        xor     a                       ; MINFO: a = drive (FD)
+        ld      hl, DIRBUF
+        call    C_MINFO
+        ret     c
+        ld      a, (DIRBUF + 5)
+        ld      (fs_nblk), a
+        ld      a, (DIRBUF + 14)
+        and     1
+        ld      (fs_mode), a
+        xor     a
+        ld      (dirblk), a
+        jp      dir_load_n
+
 ; find_entry: (find_name) -> 10-byte name. Returns HL =
-; entry pointer in DIRBUF and carry clear, or carry set.
+; entry pointer in DIRBUF (its block stays loaded) and
+; carry clear, or carry set. Pages all directory blocks
+; (fs_nblk, set by dir_begin; 1 = block 0 only until
+; dir_begin has run).
 find_entry:
+        xor     a
+        ld      (dirblk), a
+        call    dir_load_n
+        ret     c
+fe_blk:
         ld      hl, DIRBUF + 16
         ld      b, 15
 fe_lp:
@@ -284,9 +329,19 @@ fe_nx:
         ld      de, 16
         add     hl, de
         djnz    fe_lp
+        ld      a, (dirblk)
+        inc     a
+        ld      (dirblk), a
+        ld      hl, fs_nblk
+        cp      (hl)
+        jr      nc, fe_nf
+        call    dir_load_n
+        ret     c
+        jr      fe_blk
 fe_nf:
         scf
         ret
+
 
 ; ---------------------------------------------------------------
 ; Streaming source reader. The source file is read record
@@ -4122,6 +4177,9 @@ pd_val: dw      0
 pd_ptr: dw      0
 pd_buf: defs    8
 find_name: dw   0
+dirblk: db      0
+fs_mode: db     0
+fs_nblk: db     1
 name_src: defs  11
 name_out: defs  11
 linebuf: defs   82

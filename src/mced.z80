@@ -95,9 +95,11 @@ C_DWRITE        equ     IOCS_BASE + 3 * 16
 C_RREAD         equ     IOCS_BASE + 3 * 24
 C_RWRITE        equ     IOCS_BASE + 3 * 25
 C_RINIT         equ     IOCS_BASE + 3 * 26
+C_MINFO         equ     IOCS_BASE + 3 * 31
 
 ; ---- fixed work areas ----
 DIRBUF          equ     06800h
+SIDXBUF         equ     06b00h          ; FS1 free index sector
 FL1             equ     06900h          ; free list buffer 1
 FL2             equ     06a00h          ; free list buffer 2
 LA1             equ     06c00h          ; line array buffer 1
@@ -3412,6 +3414,12 @@ pn_lp:
         ld      a, (hl)
         cp      ' '
         jp      z, pn_done
+        cp      09h                     ; TAB ends the token (3.4)
+        jp      z, pn_done
+        cp      020h
+        jp      c, pn_empty             ; control bytes banned
+        cp      07fh
+        jp      z, pn_empty             ; DEL banned
         cp      'a'
         jp      c, pn_st
         cp      'z' + 1
@@ -3642,6 +3650,16 @@ ps_store_c:
         ret
 
 ; ---------------------------------------------------------------
+; MCED splice block: the PRE-FS1 (legacy) TOSD file layer,
+; extracted verbatim from the published SCED source
+; (tapeos-publish/src/sced.z80, pre-roadmap-68). MCED's
+; binary is at the 10240-byte program cap and cannot
+; carry the FS1 layer, so the splice substitutes this
+; legacy layer for it: on an FS1 disk MCED behaves as a
+; legacy tool (see dosfs-ver0.md section 9.3). Five local
+; jp were shortened to jr (assembler-verified) to hold
+; the cap alongside the spec-3.4 parse_name growth.
+; ---------------------------------------------------------------
 ; TOSD file layer: byte-for-byte the EDAS/WICS scheme, so
 ; files round-trip between MCED, SCED and EDAS unchanged. One
 ; IOCS unit is 256 bytes: on FD a unit is one record
@@ -3707,7 +3725,7 @@ dir_magic_ok:
 dm_lp:
         ld      a, (de)
         cp      (hl)
-        jp      nz, dm_bad
+        jr      nz, dm_bad
         inc     hl
         inc     de
         djnz    dm_lp
@@ -3754,14 +3772,14 @@ fe_lp:
         ld      hl, (fe_ptr)
         ld      a, (hl)
         or      a
-        jp      z, fe_nx                ; free slot
+        jr      z, fe_nx                ; free slot
         ld      de, (fe_name)
         push    bc
         ld      b, 10
 fe_cmp:
         ld      a, (de)
         cp      (hl)
-        jp      nz, fe_cmp_no
+        jr      nz, fe_cmp_no
         inc     hl
         inc     de
         djnz    fe_cmp
@@ -3789,7 +3807,7 @@ ffind_lp:
         ld      hl, (fe_ptr)
         ld      a, (hl)
         or      a
-        jp      z, ffind_hit
+        jr      z, ffind_hit
         ld      de, 16
         add     hl, de
         ld      (fe_ptr), hl
@@ -3805,7 +3823,7 @@ ffind_hit:
 ; a message) if missing or larger than one text area.
 read_file:
         call    dir_load
-        jp      c, rf_notfound
+        jr      c, rf_notfound
         call    dir_magic_ok
         jp      c, rf_notfound
         ld      hl, NAMEBUF

@@ -29,7 +29,7 @@
    string arena / stack. RHFMT's seat at 12396 is
    positive-reachable.
    RHIO's frame buffer is the shell's resident
-   Scheme seat (scratch use; 12523 from the shell
+   Scheme seat (scratch use; @BUF@ from the shell
    listing). The demo binary sits in host RAM at
    0x8F00 (shell-loaded from the RHDEMO file).
 
@@ -45,9 +45,9 @@
 int stops, lastrsn, pcval, spval, linkerr
 int mpval, dcount
 
-/* reply payload byte i (frame buffer at 12523) */
+/* reply payload byte i (frame buffer at @BUF@) */
 func int rb(int i)
-    return peek(12523 + i)
+    return peek(@BUF@ + i)
 endfunc
 
 /* one RHIO transaction: cmd with cnt payload bytes
@@ -58,19 +58,19 @@ func int xact(int cmd, int cnt)
     int dummy
     poke(0xD0E3, cnt)
     poke(0xD0E0, cmd)
-    dummy = SEVAL("(call -12288)")
+    dummy = SEVAL("(call @SEND@)")
     return peek(0xD0E1)
 endfunc
 
-/* print the text RHFMT rendered at 12523 + 32 */
+/* print the text RHFMT rendered at @BUF@ + 32 */
 func void printbuf()
     int i, c
     i = 0
-    c = peek(12523 + 32)
+    c = peek(@BUF@ + 32)
     while c != 0
         putc(c)
         i = i + 1
-        c = peek(12523 + 32 + i)
+        c = peek(@BUF@ + 32 + i)
     endwhile
 endfunc
 
@@ -81,7 +81,7 @@ func void showregs(int off)
     int dummy
     poke(0xD0E4, off)
     poke(0xD0E5, 26)
-    dummy = SEVAL("(call 12398)")
+    dummy = SEVAL("(call @FMT@)")
     printbuf()
 endfunc
 
@@ -99,15 +99,15 @@ func void cmd_load()
         return
     endif
     base = 0
-    while base < 97
-        n = 97 - base
+    while base < @DEMOLEN@
+        n = @DEMOLEN@ - base
         if n > 90 then
             n = 90
         endif
-        poke(12523, base)
-        poke(12523 + 1, 128)
+        poke(@BUF@, base)
+        poke(@BUF@ + 1, 128)
         for i = 0 to n - 1
-            poke(12523 + 2 + i, peek(0x8F00 + base + i))
+            poke(@BUF@ + 2 + i, peek(0x8F00 + base + i))
         next
         r = xact(3, n + 2)
         if r != 0 then
@@ -125,15 +125,15 @@ endfunc
    continue, BP cleared (runs to the end). */
 func void cmd_run(int cont)
     int r
-    poke(12523, (cont != 2) * 21)
-    poke(12523 + 1, (cont != 2) * 128)
+    poke(@BUF@, (cont != 2) * @SMEXECLO@)
+    poke(@BUF@ + 1, (cont != 2) * @SMEXECHI@)
     r = xact(4, 2)
     if r != 0 then
         print("SETBP NG")
         return
     endif
-    poke(12523, (cont != 0) * 255)
-    poke(12523 + 1, (cont == 0) * 128 + (cont != 0) * 255)
+    poke(@BUF@, (cont != 0) * 255)
+    poke(@BUF@ + 1, (cont == 0) * 128 + (cont != 0) * 255)
     r = xact(5, 2)
     print("RUN")
     r = xact(133, 0)
@@ -159,9 +159,9 @@ endfunc
 
 /* READ transaction: n bytes at addr -> frame buffer */
 func int dread(int addr, int n)
-    poke(12523, addr & 255)
-    poke(12523 + 1, (addr >> 8) & 255)
-    poke(12523 + 2, n)
+    poke(@BUF@, addr & 255)
+    poke(@BUF@ + 1, (addr >> 8) & 255)
+    poke(@BUF@ + 2, n)
     return xact(2, 3)
 endfunc
 
@@ -174,15 +174,15 @@ func void cmd_read(int addr, int n)
     endif
     poke(0xD0E4, 0)
     poke(0xD0E5, n)
-    dummy = SEVAL("(call 12398)")
+    dummy = SEVAL("(call @FMT@)")
     printbuf()
 endfunc
 
 func void cmd_write()
     int r
-    poke(12523, 61)
-    poke(12523 + 1, 128)
-    poke(12523 + 2, 9)
+    poke(@BUF@, @MAXPLO@)
+    poke(@BUF@ + 1, @MAXPHI@)
+    poke(@BUF@ + 2, 9)
     poke(0xE686, 9)
     r = xact(3, 3)
     if r != 0 then

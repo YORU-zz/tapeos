@@ -198,6 +198,13 @@ hv_bad:
 ; bytes from offset 16: name (10, space padded), start
 ; record (+10), size (+12), load address (+14); next
 ; free record at +6.
+;
+; FS1 (roadmap 68): directory search is descriptor-
+; driven (MINFO, descriptor stage 2) and pages over all
+; directory blocks (FS1 FD: 8 blocks / 127 entries).
+; Consumers call dir_begin once, then find_entry /
+; find_free. The includer provides C_MINFO as well as
+; the other C_* entries.
 ; ---------------------------------------------------------------
 
 ; name_copy: copy the GETLIN input at HL into the
@@ -207,8 +214,8 @@ name_copy:
         ld      b, 10
 nc_lp:
         ld      a, (hl)
-        or      a
-        jr      z, nc_pad
+        cp      021h                    ; NUL..space end the token
+        jr      c, nc_pad               ; (spec 3.4: TAB too)
         cp      'a'
         jr      c, nc_st
         cp      'z' + 1
@@ -231,18 +238,92 @@ nc_dn:
         ld      (de), a
         ret
 
-; dir_load: read the directory sector into DIRBUF.
+; dir_load: read directory block 0 into DIRBUF.
 dir_load:
         ld      de, DIRREC
         ld      hl, DIRBUF
         jp      C_DREAD
 
-; find_entry: (find_name) -> 10-byte name. Returns
-; HL = entry pointer in DIRBUF, carry clear; or
-; carry set when not found.
-find_entry:
+; dir_load_n: read directory block (dirblk) into DIRBUF.
+dir_load_n:
+        ld      a, (dirblk)
+        ld      e, a
+        ld      d, 0
+        ld      hl, DIRREC
+        add     hl, de
+        ex      de, hl
+        ld      hl, DIRBUF
+        jp      C_DREAD
+
+; dir_begin: dir_load + MINFO (IOCS #31, descriptor
+; stage 2). Sets (fs_nblk) (generation 1 counts as 1),
+; (fs_dstart), (fs_cap), (fs_idxrec) and (fs_mode) =
+; the descriptor's FS1 flag (0 legacy / 1 FS1; the
+; read-only refinement is the writing consumer's
+; business - DISASM checks the index itself, EDIS only
+; reads). -> carry set: no readable TOSD directory.
+dir_begin:
+        call    dir_load
+        ret     c
+        xor     a                       ; MINFO: a = drive (FD)
+        ld      hl, DIRBUF
+        call    C_MINFO
+        ret     c
+        ld      hl, (DIRBUF + 8)
+        ld      (fs_dstart), hl
+        ld      hl, (DIRBUF + 10)
+        ld      (fs_cap), hl
+        ld      hl, (DIRBUF + 12)
+        ld      (fs_idxrec), hl
+        ld      a, (DIRBUF + 5)
+        ld      (fs_nblk), a
+        ld      a, (DIRBUF + 4)
+        cp      2
+        jr      z, db_g2
+        ld      a, 1
+        ld      (fs_nblk), a
+db_g2:
+        ld      a, (DIRBUF + 14)
+        and     1
+        ld      (fs_mode), a
+        ret
+
+; fe_ptrs: hl = first entry of the block in DIRBUF,
+; b = entry count (block 0 has the 16-byte header).
+fe_ptrs:
+        ld      a, (dirblk)
+        or      a
+        jr      nz, fe_p2
         ld      hl, DIRBUF + 16
         ld      b, 15
+        ret
+fe_p2:
+        ld      hl, DIRBUF
+        ld      b, 16
+        ret
+
+; fe_adv: advance (dirblk) to the next directory block.
+; -> carry set when no block remains.
+fe_adv:
+        ld      a, (dirblk)
+        inc     a
+        ld      (dirblk), a
+        ld      hl, fs_nblk
+        cp      (hl)                    ; dirblk - fs_nblk
+        ccf                             ; carry iff no block remains
+        ret
+
+; find_entry: (find_name) -> 10-byte name, all directory
+; blocks. Returns HL = entry pointer in DIRBUF and
+; (dirblk) = its block, carry clear; or carry set when
+; not found.
+find_entry:
+        xor     a
+        ld      (dirblk), a
+fe_blk:
+        call    dir_load_n
+        ret     c
+        call    fe_ptrs
 fe_lp:
         ld      a, (hl)
         or      a
@@ -269,14 +350,23 @@ fe_nx:
         ld      de, 16
         add     hl, de
         djnz    fe_lp
+        call    fe_adv
+        jr      c, fe_fail
+        jr      fe_blk
+fe_fail:
         scf
         ret
 
-; find_free: first empty directory entry -> HL,
-; or carry set when the directory is full.
+; find_free: first empty directory entry over all
+; blocks -> HL (and (dirblk) = its block), or carry set
+; when the directory is full.
 find_free:
-        ld      hl, DIRBUF + 16
-        ld      b, 15
+        xor     a
+        ld      (dirblk), a
+ff_blk:
+        call    dir_load_n
+        ret     c
+        call    fe_ptrs
 ff_lp:
         ld      a, (hl)
         or      a
@@ -284,9 +374,20 @@ ff_lp:
         ld      de, 16
         add     hl, de
         djnz    ff_lp
+        call    fe_adv
+        jr      c, ff_fail
+        jr      ff_blk
+ff_fail:
         scf
         ret
 ff_ok:
         or      a
         ret
 
+; --- layer variables ---
+dirblk:         db      0
+fs_nblk:        db      1
+fs_mode:        db      0
+fs_dstart:      dw      0
+fs_cap:         dw      0
+fs_idxrec:      dw      0

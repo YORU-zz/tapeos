@@ -76,10 +76,8 @@ pn_go:
         ld      b, 10
 pn_lp:
         ld      a, (hl)
-        or      a
-        jr      z, pn_pad
-        cp      ' '
-        jr      z, pn_pad
+        cp      021h                    ; NUL..space end the token
+        jr      c, pn_pad               ; (spec 3.4: TAB too)
         cp      'a'
         jr      c, pn_st
         cp      'z' + 1
@@ -99,17 +97,13 @@ pn_pad:
         ret
 
 ; ---------------------------------------------------------------
-; Read-only TOSD file layer (the EDAS/SCED/MDB scheme,
-; copied; FD only): directory at record 32 in DIRBUF,
-; 15 entries of 16 bytes (name 10 / start / size / load),
-; data from record 48.
+; Read-only TOSD file layer (FD only): the directory is
+; reached through MINFO (spec 3.6) and paged (spec 3.7),
+; so FS1 disks are read in full. Entries are 16 bytes
+; (name 10 / start / size / load), data from record 48.
 ; ---------------------------------------------------------------
 fopen:
-        ld      de, DIRREC
-        ld      hl, DIRBUF
-        call    C_DREAD
-        jp      c, prt_diskerr
-        call    dir_magic_ok
+        call    dir_begin
         jp      c, prt_nofile
         ld      hl, PRTNAME
         ld      (fe_name), hl
@@ -134,58 +128,80 @@ fopen:
         ret     z                       ; empty file: no fill
         jp      sr_fill
 
-dir_magic_ok:
-        ld      hl, str_tosd
-        ld      de, DIRBUF
-        ld      b, 4
-dmg_lp:
-        ld      a, (de)
-        cp      (hl)
-        jr      nz, dmg_bad
-        inc     hl
-        inc     de
-        djnz    dmg_lp
-        or      a
-        ret
-dmg_bad:
-        scf
-        ret
-str_tosd:
-        db      "TOSD"
+; ---------------------------------------------------------------
+; FS1 directory layer (spec 3.6/3.7), read-only: dir_begin
+; queries MINFO (the descriptor is the authority - record
+; 32 is never trusted directly) and loads block 0;
+; find_entry pages all directory blocks, so files past
+; entry 15 are found on FS1 disks.
+; ---------------------------------------------------------------
+dir_load_n:
+        ld      a, (dirblk)
+        ld      e, a
+        ld      d, 0
+        ld      hl, DIRREC
+        add     hl, de
+        ex      de, hl
+        ld      hl, DIRBUF
+        jp      C_DREAD
+
+dir_begin:
+        xor     a                       ; MINFO: a = drive (FD)
+        ld      hl, DIRBUF
+        call    C_MINFO
+        ret     c
+        ld      a, (DIRBUF + 5)
+        ld      (fs_nblk), a
+        xor     a
+        ld      (dirblk), a
+        jp      dir_load_n
 
 ; find_entry: (fe_name) -> hl = entry, carry clear;
-; carry set when not found. (CALC's copy, verbatim scheme.)
+; carry set when not found. Pages all directory blocks.
 find_entry:
+        xor     a
+        ld      (dirblk), a
+        call    dir_load_n
+        ret     c
+fe_blk:
         ld      hl, DIRBUF + 16
-        ld      (fe_ptr), hl
         ld      b, 15
-fent_lp:
-        ld      hl, (fe_ptr)
+fe_lp:
         ld      a, (hl)
         or      a
-        jr      z, fent_nx
-        ld      de, (fe_name)
+        jr      z, fe_nx                ; skip empty entries
+        push    hl
         push    bc
+        ld      de, (fe_name)
         ld      b, 10
-fent_cmp:
+fe_cmp:
         ld      a, (de)
         cp      (hl)
-        jr      nz, fent_no
+        jr      nz, fe_dif
         inc     hl
         inc     de
-        djnz    fent_cmp
+        djnz    fe_cmp
         pop     bc
-        ld      hl, (fe_ptr)
+        pop     hl
         or      a
         ret
-fent_no:
+fe_dif:
         pop     bc
-fent_nx:
-        ld      hl, (fe_ptr)
+        pop     hl
+fe_nx:
         ld      de, 16
         add     hl, de
-        ld      (fe_ptr), hl
-        djnz    fent_lp
+        djnz    fe_lp
+        ld      a, (dirblk)
+        inc     a
+        ld      (dirblk), a
+        ld      hl, fs_nblk
+        cp      (hl)
+        jr      nc, fe_nf
+        call    dir_load_n
+        ret     c
+        jr      fe_blk
+fe_nf:
         scf
         ret
 
@@ -673,6 +689,10 @@ prt_st:
         db      0
 tx_prev:
         db      0
+dirblk:
+        db      0
+fs_nblk:
+        db      1
 fe_name:
         dw      0
 fe_ptr:

@@ -96,6 +96,12 @@ pn_lp:
         jr      z, pn_end
         or      a
         jr      z, pn_end
+        cp      09h                     ; TAB ends the token too
+        jr      z, pn_end
+        cp      20h
+        jr      c, pn_bad               ; control bytes banned
+        cp      7fh
+        jr      z, pn_bad               ; DEL banned
         ld      a, c
         cp      10
         jr      nc, pn_bad              ; token too long

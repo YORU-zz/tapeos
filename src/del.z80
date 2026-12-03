@@ -1,0 +1,262 @@
+; del.z80 - DEL: the FS1 delete utility (TOSD program,
+; load 0x4000). Roadmap 68 (OUROBO/DOS Filesystem ver.0).
+;
+; Deleting a file is too big for the resident shell, so -
+; like KANJI and HELP before it - it lives in a disk
+; program: the shell keeps only the allocation side, DEL
+; owns the free side (entry release + free-index
+; registration with neighbour merging, spec 3.7).
+;
+; Run: R DEL, then G 4000. DEL asks for the drive
+; (0 = FD, 1 = RAMDISK; empty = FD), then loops on
+; "FILE?" prompts (empty line quits). Each file is shown
+; and confirmed before it is deleted.
+;
+; A legacy FD is migrated to FS1 first (the in-place
+; migration of spec 3.7 lives in this program family, not
+; in the resident layer). A legacy RAMDISK cannot be
+; migrated: files are deleted there too, but the space is
+; not reclaimed (the append-only rule) and DEL says so.
+; A disk whose FS1 index fails the guards (fs_mode 2) is
+; refused: run REBUILD first.
+;
+; Assemble from the tapeos/ directory (INCLUDE is
+; CWD-relative). Machine variants (del_mz80b.z80 etc.)
+; define DEL_MZ to switch the IOCS table to 0xC400.
+
+        IF      DEFINED DEL_MZ
+IOCS_BASE       equ     0c400h
+        ELSE
+IOCS_BASE       equ     0e400h
+        ENDIF
+DIRBUF          equ     06800h
+IDXBUF          equ     06900h
+
+        org     04000h
+        jp      del_main
+
+        include "src/fs1prog.inc"
+
+del_main:
+        ld      hl, msg_banner
+        call    C_PRTMSG
+        call    ask_drive               ; -> (fs_drv)
+        jp      c, del_exit
+        call    fs_begin
+        jp      c, del_notosd
+        ld      a, (fs_mode)
+        cp      2
+        jp      z, del_damaged
+        or      a
+        jp      nz, del_loop            ; FS1: ready
+        ; legacy medium
+        ld      a, (fs_drv)
+        or      a
+        jr      nz, del_leg_rd          ; legacy RAMDISK
+        call    fs_migrate              ; legacy FD: migrate
+        jp      c, del_ioerr
+        call    flush_fd
+        ld      hl, msg_migrated
+        call    C_PRTMSG
+        jp      del_loop
+del_leg_rd:
+        ld      hl, msg_legrd
+        call    C_PRTMSG
+del_loop:
+        ld      hl, msg_fileq
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 32
+        call    C_GETLIN
+        or      a
+        jp      z, del_exit             ; empty line: quit
+        ld      hl, linebuf
+        call    parse_name
+        jp      c, del_badname
+        call    find_entry
+        jp      c, del_notfound
+        ld      (dl_entry), hl
+        ; show the entry: name, size, load address
+        call    prt_entry
+        ld      hl, msg_confirm
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 4
+        call    C_GETLIN
+        ld      a, (linebuf)
+        cp      'Y'
+        jr      z, del_do
+        cp      'y'
+        jr      z, del_do
+        ld      hl, msg_skipped
+        call    C_PRTMSG
+        jp      del_loop
+del_do:
+        ; entry fields: start (de) and units (bc)
+        ld      hl, (dl_entry)
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = start
+        inc     hl
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a                    ; hl = size
+        ld      a, h
+        or      l
+        jr      z, del_units0
+        dec     hl
+        ld      l, h
+        ld      h, 0
+        inc     hl                      ; hl = units
+        jr      del_units
+del_units0:
+        ld      hl, 0
+del_units:
+        ex      de, hl                  ; hl = start, de = units
+        xor     a
+        ld      (dl_warn), a
+        ld      a, (fs_mode)
+        cp      1
+        jr      nz, del_free            ; legacy: entry only
+        call    fs_free_extent          ; FS1: register (merge)
+        jr      nc, del_free
+        ld      a, 1                    ; index full: warn
+        ld      (dl_warn), a
+del_free:
+        ld      hl, (dl_entry)
+        ld      (hl), 0                 ; release the entry
+        call    dir_save_n              ; (dirblk) = its block
+        jp      c, del_ioerr
+        call    flush_fd
+        ld      hl, msg_deleted
+        call    C_PRTMSG
+        ld      a, (dl_warn)
+        or      a
+        jp      z, del_loop
+        ld      hl, msg_warnfull
+        call    C_PRTMSG
+        jp      del_loop
+del_badname:
+        ld      hl, msg_badname
+        call    C_PRTMSG
+        jp      del_loop
+del_notfound:
+        ld      hl, msg_notfound
+        call    C_PRTMSG
+        jp      del_loop
+del_notosd:
+        ld      hl, msg_notosd
+        call    C_PRTMSG
+        jr      del_exit
+del_damaged:
+        ld      hl, msg_damaged
+        call    C_PRTMSG
+        jr      del_exit
+del_ioerr:
+        ld      hl, msg_ioerr
+        call    C_PRTMSG
+del_exit:
+        ret
+
+; ask_drive: print the prompt, read a line; (fs_drv) = 0
+; for FD (also on an empty line) or 1 for RAMDISK.
+; carry = an invalid answer.
+ask_drive:
+        ld      hl, msg_driveq
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 4
+        call    C_GETLIN
+        ld      a, (linebuf)
+        or      a
+        jr      z, ad_fd                ; empty: FD
+        cp      '0'
+        jr      z, ad_fd
+        cp      '1'
+        jr      z, ad_rd
+        scf
+        ret
+ad_fd:
+        xor     a
+        ld      (fs_drv), a
+        ret
+ad_rd:
+        ld      a, 1
+        ld      (fs_drv), a
+        ret
+
+; prt_entry: print the entry at (dl_entry) (in DIRBUF):
+; name (trimmed), size and load address as hex.
+prt_entry:
+        ld      hl, (dl_entry)
+        ld      b, 10
+pe_nm:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, pe_done
+        inc     hl
+        push    hl
+        push    bc
+        call    C_CONOUT
+        pop     bc
+        pop     hl
+        djnz    pe_nm
+pe_done:
+        ld      a, ' '
+        call    C_CONOUT
+        ld      hl, (dl_entry)
+        ld      de, 12
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        call    C_HEX16
+        ld      a, ' '
+        call    C_CONOUT
+        ld      hl, (dl_entry)
+        ld      de, 14
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        call    C_HEX16
+        jp      C_CRLF
+
+msg_banner:
+        db      "DEL - FS1 DELETE UTILITY", 13, 10, 0
+msg_driveq:
+        db      "DRIVE (0=FD, 1=RAMDISK)? ", 0
+msg_fileq:
+        db      "FILE? ", 0
+msg_confirm:
+        db      "DELETE? (Y/N) ", 0
+msg_deleted:
+        db      "DELETED", 13, 10, 0
+msg_skipped:
+        db      "SKIPPED", 13, 10, 0
+msg_badname:
+        db      "BAD NAME", 13, 10, 0
+msg_notfound:
+        db      "NOT FOUND", 13, 10, 0
+msg_notosd:
+        db      "NO TOSD DISK", 13, 10, 0
+msg_damaged:
+        db      "INDEX DAMAGED - RUN REBUILD", 13, 10, 0
+msg_ioerr:
+        db      "DISK ERROR", 13, 10, 0
+msg_migrated:
+        db      "DISK MIGRATED TO FS1", 13, 10, 0
+msg_legrd:
+        db      "LEGACY RAMDISK: SPACE NOT RECLAIMED", 13, 10, 0
+msg_warnfull:
+        db      "WARNING: INDEX FULL - SPACE LEAKED", 13, 10
+        db      "UNTIL REBUILD", 13, 10, 0
+
+dl_entry:       dw      0
+dl_warn:        db      0
+linebuf:        ds      40

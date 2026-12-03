@@ -9,7 +9,7 @@
 ; entries, the work-area EQUs (SECBUF / OUTBUF / LINEBUF /
 ; LABTAB / LABMAX / FDBITS / DRTAB / DRMAX / FDMAXREC /
 ; DIRREC) and the E_* error codes, and to provide: err,
-; dir_load, find_entry, find_free (the last three via
+; dir_begin, find_entry, find_free (the last three via
 ; disasm_util.inc).
 ;
 ; When EDISMOD is defined (the EDIS build), two seams
@@ -213,7 +213,7 @@ ec_file:
         ret     nz                      ; pos < 256
         ; sector full: write it out
         ld      hl, (out_rec)
-        ld      de, FDMAXREC
+        ld      de, (out_limit)
         or      a
         sbc     hl, de
         jp      nc, err_disk
@@ -231,36 +231,439 @@ err_disk:
         ld      a, E_BIG
         jp      err
 
-; out_open_file: prepare the OUT file: free an old
-; entry of the same name, reserve a free entry, and
-; start writing at the next-free record. DIRBUF is
-; written back only by out_close_file, so an aborted
-; run leaves the disk directory untouched.
+        IF      !DEFINED EDISMOD
+; ---------------------------------------------------------------
+; FS1 write support (DISASM only; EDIS never calls this:
+; its OUTBUF alias makes the equates resolve and the code
+; simply never runs). The free index is handled in
+; DIDXBUF, which borrows OUTBUF: the index is consulted
+; at out_open_file (before any output exists) and again
+; at out_close_file (after the tail sector is flushed),
+; never held while streaming.
+; ---------------------------------------------------------------
+DIDXBUF         equ     OUTBUF
+
+; dir_save_n: DIRBUF -> directory block (dirblk).
+dir_save_n:
+        ld      a, (dirblk)
+        ld      e, a
+        ld      d, 0
+        ld      hl, DIRREC
+        add     hl, de
+        ex      de, hl
+        ld      hl, DIRBUF
+        jp      C_DWRITE
+
+; idx_load / idx_save: DIDXBUF <-> the index sector
+; (fs_idxrec). idx_load also verifies the "TOSF" magic
+; (carry set if absent).
+idx_load:
+        ld      de, (fs_idxrec)
+        ld      hl, DIDXBUF
+        call    C_DREAD
+        ret     c
+        ld      hl, idx_magic
+        ld      de, DIDXBUF
+        ld      b, 4
+ixl_lp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, ixl_bad
+        inc     hl
+        inc     de
+        djnz    ixl_lp
+        or      a
+        ret
+ixl_bad:
+        scf
+        ret
+idx_save:
+        ld      de, (fs_idxrec)
+        ld      hl, DIDXBUF
+        jp      C_DWRITE
+
+; fs_free_extent: register the free extent [hl, hl+de)
+; in the in-memory index (insert-only form, no neighbour
+; merging: DEL merges, REBUILD canonicalises). Keeps the
+; index sorted and non-overlapping. The caller saves the
+; index. Called only in FS1 mode with de > 0. carry =
+; index full. DIRBUF is preserved. Scratch: (fs_t1) =
+; start, (fs_t2) = end.
+fs_free_extent:
+        ld      (fs_t1), hl             ; new start
+        add     hl, de
+        ld      (fs_t2), hl             ; new end
+        ld      a, (DIDXBUF + 4)
+        ld      b, a
+        ld      hl, DIDXBUF + 8
+        or      a
+        jr      z, ffe_ins
+ffe_scan:
+        push    hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = extent start
+        ld      hl, (fs_t1)
+        or      a
+        sbc     hl, de                  ; new - extent start
+        pop     hl
+        jr      c, ffe_ins              ; extent starts higher
+        ld      de, 4
+        add     hl, de
+        djnz    ffe_scan
+ffe_ins:
+        ; hl = insertion pointer, b = extents at/after it
+        ld      a, (DIDXBUF + 4)
+        cp      62
+        jr      nc, ffe_full
+        inc     a
+        ld      (DIDXBUF + 4), a
+        ld      a, b
+        or      a
+        jr      z, ffe_put
+        push    hl                      ; insertion pointer
+        ld      l, b
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl                  ; hl = bytes to move
+        ld      b, h
+        ld      c, l                    ; bc = byte count
+        pop     hl
+        push    hl
+        add     hl, bc                  ; hl = past last source
+        ld      d, h
+        ld      e, l
+        inc     de
+        inc     de
+        inc     de                      ; de = last dest byte
+        dec     hl                      ; hl = last source byte
+        lddr
+        pop     hl
+ffe_put:
+        ld      de, (fs_t1)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        push    hl
+        ld      hl, (fs_t2)
+        ld      de, (fs_t1)
+        or      a
+        sbc     hl, de                  ; hl = extent length
+        ex      de, hl
+        pop     hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        or      a
+        ret
+ffe_full:
+        scf
+        ret
+
+; idx_check: DIDXBUF sanity (spec 3.7, both parts:
+; structural sanity of the extent list, then the
+; cross-check that no extent overlaps a live entry).
+; -> carry set if insane.
+idx_check:
+        ld      a, (DIDXBUF + 4)
+        cp      63
+        jr      c, ixc_cnt_ok
+        scf
+        ret
+ixc_cnt_ok:
+        ld      hl, 0
+        ld      (fs_t3), hl        ; previous extent end
+        ld      a, (DIDXBUF + 4)
+        or      a
+        jr      z, ixc_entries
+        ld      b, a
+        ld      hl, DIDXBUF + 8
+ixc_lp:
+        push    bc
+        push    hl                      ; extent pointer
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = extent start
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)                 ; bc = extent length
+        ld      a, b
+        or      c
+        jr      z, ixc_bad              ; zero length
+        ld      hl, (fs_dstart)
+        or      a
+        sbc     hl, de                  ; data start - start
+        jr      z, ixc_s1
+        jr      c, ixc_s1               ; start above data start
+        jr      ixc_bad
+ixc_s1:
+        ld      hl, (fs_t3)
+        or      a
+        sbc     hl, de                  ; previous end - start
+        jr      z, ixc_s2
+        jr      c, ixc_s2               ; start above previous end
+        jr      ixc_bad
+ixc_s2:
+        ex      de, hl                  ; hl = start
+        add     hl, bc                  ; hl = extent end
+        jr      c, ixc_bad
+        ld      (fs_t3), hl
+        ld      de, (fs_cap)
+        or      a
+        sbc     hl, de                  ; end - total
+        jr      z, ixc_s3
+        jr      c, ixc_s3               ; end below total
+        jr      ixc_bad
+ixc_s3:
+        pop     hl
+        ld      de, 4
+        add     hl, de
+        pop     bc
+        djnz    ixc_lp
+        jr      ixc_entries
+ixc_bad:
+        pop     hl
+        pop     bc
+        scf
+        ret
+ixc_entries:
+        xor     a
+        ld      (dirblk), a
+ixc_blk:
+        call    dir_load_n
+        ret     c
+        call    fe_ptrs                 ; hl = entries, b = count
+ixc_elp:
+        ld      a, (hl)
+        or      a
+        jr      z, ixc_enx
+        push    hl
+        push    bc
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = entry start
+        ld      (fs_t1), de
+        inc     hl
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a                    ; hl = entry size
+        ld      a, h
+        or      l
+        jr      z, ixc_enx2             ; zero size: no extent
+        dec     hl
+        ld      l, h
+        ld      h, 0
+        inc     hl                      ; hl = entry units
+        add     hl, de                  ; hl = entry end
+        ld      (fs_t2), hl
+        ld      a, (DIDXBUF + 4)
+        or      a
+        jr      z, ixc_enx2
+        ld      b, a
+        ld      hl, DIDXBUF + 8
+ixc_xlp:
+        push    bc
+        push    hl                      ; extent pointer
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = extent start
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)                 ; bc = extent length
+        ex      de, hl                  ; hl = extent start
+        add     hl, bc                  ; hl = extent end
+        ld      de, (fs_t1)
+        or      a
+        sbc     hl, de                  ; extent end - entry start
+        jr      z, ixc_xnx              ; touching: no overlap
+        jr      c, ixc_xnx              ; extent ends first
+        pop     hl                      ; extent pointer
+        push    hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = extent start
+        ld      hl, (fs_t2)
+        or      a
+        sbc     hl, de                  ; entry end - extent start
+        jr      z, ixc_xnx
+        jr      c, ixc_xnx
+        pop     hl                      ; overlap: discard 4
+        pop     bc
+        pop     bc
+        pop     hl
+        scf
+        ret
+ixc_xnx:
+        pop     hl
+        ld      de, 4
+        add     hl, de
+        pop     bc
+        djnz    ixc_xlp
+ixc_enx2:
+        pop     bc
+        pop     hl
+ixc_enx:
+        ld      de, 16
+        add     hl, de
+        djnz    ixc_elp
+        ld      a, (dirblk)
+        inc     a
+        ld      (dirblk), a
+        ld      a, (fs_nblk)
+        ld      b, a
+        ld      a, (dirblk)
+        cp      b
+        jp      c, ixc_blk
+        or      a
+        ret
+
+
+; out_open_file: prepare the OUT file. Directory edits
+; are bookmarked, not applied: (out_entry)/(out_eblk)
+; name the reserved free slot, (out_oldent)/
+; (out_oldblk)/(out_oldflag) the previous entry of the
+; same name; out_close_file applies them, so an aborted
+; run leaves the disk directory untouched (as before).
+; Legacy media: data starts at the +6 next-free record
+; and (out_limit) is the medium end. FS1 media: the old
+; extent is registered in the in-memory index, the
+; largest free extent becomes the write area
+; ((out_rec0) = its start, (out_limit) = its end,
+; (out_extptr) = its pointer in the index image) and
+; out_close_file consumes the used part at the end.
 out_open_file:
-        call    dir_load
+        call    dir_begin
+        jp      c, err_file
+        xor     a
+        ld      (out_oldflag), a
         ld      hl, name_out
         ld      (find_name), hl
         call    find_entry
         jr      c, oo_nf
-        ld      (hl), 0                 ; free the old entry
+        ld      (out_oldent), hl
+        ld      a, (dirblk)
+        ld      (out_oldblk), a
+        ld      a, 1
+        ld      (out_oldflag), a
 oo_nf:
         call    find_free
-        jr      nc, oo_ok
+        jr      nc, oo_slot
         ld      a, E_DIR
         jp      err
-oo_ok:
+oo_slot:
         ld      (out_entry), hl
+        ld      a, (dirblk)
+        ld      (out_eblk), a
+        ld      a, (fs_mode)
+        or      a
+        jr      nz, oo_fs1
+        ; legacy: data at the +6 pointer of block 0
+        xor     a
+        ld      (dirblk), a
+        call    dir_load_n
+        jp      c, err_file
         ld      hl, (DIRBUF + 6)
         ld      (out_rec), hl
         ld      (out_rec0), hl
+        ld      hl, FDMAXREC
+        ld      (out_limit), hl
+        jp      oo_init
+oo_fs1:
+        call    idx_load
+        jp      c, err_file
+        call    idx_check
+        jp      c, err_file             ; damaged index: refuse
+        ; register the old entry's extent (memory only;
+        ; an abort leaves the disk untouched)
+        ld      a, (out_oldflag)
+        or      a
+        jr      z, oo_pick
+        ld      a, (out_oldblk)
+        ld      (dirblk), a
+        call    dir_load_n
+        jp      c, err_file
+        ld      hl, (out_oldent)
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = old start
+        inc     hl
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a                    ; hl = old size
+        ld      a, h
+        or      l
+        jr      z, oo_pick
+        dec     hl
+        ld      l, h
+        ld      h, 0
+        inc     hl                      ; hl = old units
+        ex      de, hl                  ; hl = start, de = units
+        call    fs_free_extent
+        jp      c, err_file             ; index full: abort
+oo_pick:
+        ; pick the largest extent in DIDXBUF
+        ld      a, (DIDXBUF + 4)
+        or      a
+        jp      z, err_disk             ; no free extent
+        ld      b, a
+        ld      hl, 0
+        ld      (fs_t1), hl             ; best length
+        ld      hl, DIDXBUF + 8
+oo_pk_lp:
+        push    bc
+        push    hl                      ; extent pointer
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = extent start
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = extent length
+        ld      hl, (fs_t1)
+        or      a
+        sbc     hl, de                  ; best - this
+        jr      nc, oo_pk_nx            ; best >= this: keep
+        ld      (fs_t1), de             ; new best length
+        pop     hl
+        push    hl
+        ld      (out_extptr), hl        ; new best pointer
+oo_pk_nx:
+        pop     hl
+        ld      de, 4
+        add     hl, de
+        pop     bc
+        djnz    oo_pk_lp
+        ld      hl, (out_extptr)
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = extent start
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)                 ; bc = extent length
+        ld      (out_rec), de
+        ld      (out_rec0), de
+        ex      de, hl                  ; hl = start
+        add     hl, bc                  ; hl = extent end
+        ld      (out_limit), hl
+oo_init:
         ld      hl, 0
         ld      (out_pos), hl
         ld      (out_len), hl
         ld      (out_len + 2), hl
         ret
 
-; out_close_file: flush the tail sector, fill the
-; directory entry, advance next-free, write DIRBUF.
+; out_close_file: flush the tail sector, then apply the
+; bookmarked directory edits (see out_open_file).
 out_close_file:
         ld      hl, (out_pos)
         ld      a, h
@@ -281,15 +684,122 @@ oc_nf:
         ld      a, E_BIG                ; > 64 KiB of source
         jp      err
 oc_szok:
+        ld      a, (fs_mode)
+        or      a
+        jr      nz, oc_fs1
+        ; legacy: fill the entry, free the old entry,
+        ; advance +6 in block 0
+        call    oc_fillent
+        jp      c, err_file
+        call    oc_freeold
+        jp      c, err_file
+        xor     a
+        ld      (dirblk), a
+        call    dir_load_n
+        jp      c, err_file
+        ld      hl, (out_rec)
+        ld      (DIRBUF + 6), hl        ; advance next-free
+        call    dir_save_n
+        jp      c, err_file
+        ret
+oc_fs1:
+        ; consume the used part of the chosen extent:
+        ; used = out_rec - out_rec0
+        ld      hl, (out_rec)
+        ld      de, (out_rec0)
+        or      a
+        sbc     hl, de
+        ld      (fs_t1), hl             ; used
+        call    idx_load                ; DIDXBUF = OUTBUF
+        jp      c, err_file             ; (free again now)
+        ld      hl, (out_extptr)
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = extent start
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)                 ; bc = extent length
+        ld      hl, (fs_t1)
+        or      a
+        sbc     hl, bc                  ; used - length
+        jr      z, oc_rmext             ; exact: remove it
+        ; shrink from the front: start = out_rec (the
+        ; first unwritten record), length -= used
+        ld      hl, (out_extptr)
+        ld      de, (out_rec)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (fs_t1)
+        ld      a, c
+        sub     e
+        ld      e, a
+        ld      a, b
+        sbc     a, d
+        ld      d, a                    ; de = length - used
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        jr      oc_idxdone
+oc_rmext:
+        ; remove the extent at (out_extptr): shift the
+        ; tail up by 4 and decrement the count
+        ld      a, (DIDXBUF + 4)
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        ld      de, DIDXBUF + 8
+        add     hl, de                  ; hl = end of extents
+        ld      de, (out_extptr)
+        ex      de, hl                  ; hl = ptr, de = end
+        inc     hl
+        inc     hl
+        inc     hl
+        inc     hl                      ; hl = source = ptr + 4
+        or      a
+        ex      de, hl                  ; hl = end, de = source
+        sbc     hl, de                  ; hl = bytes to move
+        ld      b, h
+        ld      c, l
+        ex      de, hl                  ; hl = source
+        ld      de, (out_extptr)        ; de = destination
+        ld      a, b
+        or      c
+        jr      z, oc_rmdone
+        ldir
+oc_rmdone:
+        ld      a, (DIDXBUF + 4)
+        dec     a
+        ld      (DIDXBUF + 4), a
+oc_idxdone:
+        call    idx_save
+        jp      c, err_file
+        call    oc_fillent
+        jp      c, err_file
+        call    oc_freeold
+        jp      c, err_file
+        ret
+
+; oc_fillent: load the reserved slot's block, fill the
+; entry (name from name_out, start (out_rec0), size
+; (out_len), load address 0x8000), save the block.
+oc_fillent:
+        ld      a, (out_eblk)
+        ld      (dirblk), a
+        call    dir_load_n
+        ret     c
         ld      hl, (out_entry)
         ld      de, name_out
         ld      b, 10
-oc_nm:
+ocf_nm:
         ld      a, (de)
         ld      (hl), a
         inc     hl
         inc     de
-        djnz    oc_nm
+        djnz    ocf_nm
         ld      de, (out_rec0)
         ld      (hl), e
         inc     hl
@@ -304,11 +814,24 @@ oc_nm:
         ld      (hl), e
         inc     hl
         ld      (hl), d
-        ld      hl, (out_rec)
-        ld      (DIRBUF + 6), hl        ; advance next-free
-        ld      de, DIRREC
-        ld      hl, DIRBUF
-        jp      C_DWRITE
+        jp      dir_save_n
+
+; oc_freeold: if a previous entry existed, load its
+; block, zero its first byte, save the block.
+oc_freeold:
+        ld      a, (out_oldflag)
+        or      a
+        ret     z
+        ld      a, (out_oldblk)
+        ld      (dirblk), a
+        call    dir_load_n
+        ret     c
+        ld      hl, (out_oldent)
+        ld      (hl), 0
+        jp      dir_save_n
+
+
+        ENDIF
 
 ; ---------------------------------------------------------------
 ; Label table: LABTAB holds the sorted, deduplicated
@@ -2443,6 +2966,16 @@ src_size:       dw      0
 src_base:       dw      0
 out_mode:       db      0               ; 0 = screen, 1 = file
 out_entry:      dw      0
+out_eblk:       db      0
+out_oldent:     dw      0
+out_oldblk:     db      0
+out_oldflag:    db      0
+out_extptr:     dw      0
+out_limit:      dw      0
+fs_t1:          dw      0
+fs_t2:          dw      0
+fs_t3:          dw      0
+idx_magic:      db      "TOSF"
 out_rec:        dw      0
 out_rec0:       dw      0
 out_pos:        dw      0
