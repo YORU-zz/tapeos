@@ -1,0 +1,495 @@
+; fdir.z80 - FDIR: list a foreign-format FD (roadmap
+; 55). Load 0x4000 (R FDIR, G 4000). Detects the format
+; of the inserted FD (fmtprog.inc) and lists it:
+;   TOSD     - reported only (the shell F command lists)
+;   FAT12/16 - files with byte-exact sizes, subdir
+;              paths, free space
+;   CP/M     - files by user number, sizes in bytes
+;              (records x 128), free blocks
+;   Hu-BASIC - reported via the signature interface
+;              (roadmap 56 owns the driver)
+; FDIR never writes to the disk.
+;
+; Assemble from the tapeos/ directory. Machine
+; variants define FMT_MZ to switch IOCS to 0xC400.
+
+        IF      DEFINED FMT_MZ
+IOCS_BASE       equ     0c400h
+        ELSE
+IOCS_BASE       equ     0e400h
+        ENDIF
+DIRBUF          equ     06800h
+IDXBUF          equ     06900h
+SECBUF          equ     06a00h
+SECBUF2         equ     06b00h
+FATBUF          equ     06c00h
+CPMDIR          equ     07000h
+STAGE           equ     08000h
+
+        org     04000h
+        jp      fdir_main
+
+        include "src/fs1prog.inc"
+        include "src/hubsig.inc"
+        include "src/fmtprog.inc"
+
+fdir_main:
+        ld      hl, msg_banner
+        call    C_PRTMSG
+        call    fmt_detect
+        jp      c, fd_err
+        ld      a, (fmt_kind)
+        or      a
+        jr      z, fd_unknown
+        cp      1
+        jr      z, fd_tosd
+        cp      2
+        jr      z, fd_tosd1
+        cp      3
+        jr      z, fd_fat
+        cp      4
+        jr      z, fd_und
+        cp      5
+        jp      z, fd_cpm
+        ; 6: Hu-BASIC matched
+        ld      hl, msg_hub
+        call    C_PRTMSG
+        ret
+fd_unknown:
+        ld      hl, msg_unknown
+        call    C_PRTMSG
+        ret
+fd_und:
+        ld      hl, msg_und
+        call    C_PRTMSG
+        ret
+fd_tosd:
+        ld      hl, msg_tosd
+        call    C_PRTMSG
+        ret
+fd_tosd1:
+        ld      hl, msg_tosdf
+        call    C_PRTMSG
+        ret
+fd_err:
+        ld      hl, msg_ioerr
+        call    C_PRTMSG
+        ret
+
+; ---- FAT listing (breadth-first over directories) ----
+; Queue entry (50 bytes): cluster (2; 0 = root) +
+; path prefix (48, NUL-terminated, ends with '/').
+fd_fat:
+        ld      hl, msg_fat
+        call    C_PRTMSG
+        ld      a, (fmt_fattyp)
+        ld      l, a
+        ld      h, 0
+        call    prt_dec16
+        call    C_CRLF
+        call    fat_begin
+        jp      c, fd_fatno
+        ld      hl, 0
+        ld      (FQBUF), hl             ; root cluster
+        ld      (FQBUF + 2), hl         ; empty path
+        ld      a, 1
+        ld      (fq_n), a
+        xor     a
+        ld      (fq_i), a
+fq_dir:
+        call    fq_ptr                  ; hl = queue entry
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = cluster
+        ld      a, d
+        or      e
+        jr      z, fq_root
+        ex      de, hl
+        call    dir_open_clus
+        jp      c, fq_next
+        jr      fq_scan
+fq_root:
+        call    dir_open_root
+        jp      c, fq_next
+fq_scan:
+        call    dir_next
+        jp      c, fq_next
+        ; "." and ".." are links, not listings: skip
+        ld      a, (hl)
+        cp      '.'
+        jr      nz, fq_notdot
+        push    hl
+        inc     hl
+        ld      a, (hl)
+        cp      ' '
+        jr      z, fq_dotskip
+        cp      '.'
+        jr      nz, fq_notdot2
+        inc     hl
+        ld      a, (hl)
+        cp      ' '
+        jr      z, fq_dotskip
+fq_notdot2:
+        pop     hl
+        jr      fq_notdot
+fq_dotskip:
+        pop     hl
+        jr      fq_adv
+fq_notdot:
+        push    hl                      ; entry in SECBUF
+        ld      de, 11
+        add     hl, de
+        ld      a, (hl)
+        and     10h
+        jr      nz, fq_isdir
+        ; file: path + name + size
+        call    fq_prtpath
+        pop     hl
+        push    hl
+        call    prt_83
+        ld      a, ' '
+        call    C_CONOUT
+        pop     hl
+        ld      de, 28
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a                    ; hl:de = size
+        call    prt_dec32
+        call    C_CRLF
+        jr      fq_adv
+fq_isdir:
+        call    fq_prtpath
+        pop     hl
+        push    hl
+        call    prt_83
+        ld      hl, msg_dir
+        call    C_PRTMSG
+        pop     hl                      ; entry in SECBUF
+        ; build FQNAME: trimmed 8.3 text of this entry
+        push    hl
+        ld      de, FQNAME
+        ld      b, 8
+fqi_n:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, fqi_nd
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    fqi_n
+fqi_nd:
+        pop     hl
+        push    hl
+        ld      bc, 8
+        add     hl, bc                  ; entry + 8 (ext)
+        ld      a, (hl)
+        cp      ' '
+        jr      z, fqi_end
+        ld      a, '.'
+        ld      (de), a
+        inc     de
+        ld      b, 3
+fqi_x:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, fqi_end
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    fqi_x
+fqi_end:
+        xor     a
+        ld      (de), a
+        pop     hl                      ; entry
+        ld      de, 26
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = cluster
+        call    fq_enq
+fq_adv:
+        call    dir_adv
+        jp      fq_scan
+fq_next:
+        ld      a, (fq_i)
+        inc     a
+        ld      (fq_i), a
+        ld      b, a
+        ld      a, (fq_n)
+        cp      b
+        jp      nz, fq_dir
+        ; free space: count zero FAT entries
+        ld      hl, 0
+        ld      (fd_free), hl
+        ld      hl, 2
+        ld      (fd_fc), hl
+fq_fl:
+        ld      hl, (fd_fc)
+        push    hl
+        call    fat_get
+        ld      a, h
+        or      l
+        pop     hl
+        jr      nz, fq_fnz
+        ld      hl, (fd_free)
+        inc     hl
+        ld      (fd_free), hl
+fq_fnz:
+        ld      hl, (fd_fc)
+        inc     hl
+        ld      (fd_fc), hl
+        ld      de, (fmt_nclust)
+        inc     de
+        inc     de                      ; max cluster + 1
+        or      a
+        sbc     hl, de
+        jr      c, fq_fl
+        ld      hl, msg_free
+        call    C_PRTMSG
+        ; bytes = (free * spc) << 8
+        ld      hl, (fd_free)
+        ld      a, (fmt_spc)
+fq_fb:
+        cp      1
+        jr      z, fq_fd
+        srl     a
+        add     hl, hl
+        jr      fq_fb
+fq_fd:
+        ld      a, l
+        ld      d, a                    ; low word = l << 8
+        ld      e, 0
+        ld      l, h                    ; high word = h
+        ld      h, 0
+        call    prt_dec32
+        ld      hl, msg_bytes
+        call    C_PRTMSG
+        ret
+fd_fatno:
+        ld      hl, msg_fatno
+        call    C_PRTMSG
+        ret
+
+; fq_ptr: -> hl = queue entry (fq_i). Entry size 50.
+fq_ptr:
+        ld      a, (fq_i)
+        ld      l, a
+        ld      h, 0
+        ld      e, l
+        ld      d, h
+        add     hl, hl                  ; *2
+        add     hl, hl                  ; *4
+        add     hl, de                  ; *5
+        add     hl, hl                  ; *10
+        add     hl, hl                  ; *20
+        add     hl, de                  ; *25
+        add     hl, hl                  ; *50
+        ld      de, FQBUF
+        add     hl, de
+        ret
+
+; fq_prtpath: print the current queue dir's path.
+fq_prtpath:
+        call    fq_ptr
+        inc     hl
+        inc     hl                      ; hl = path text
+fqp_l:
+        ld      a, (hl)
+        or      a
+        ret     z
+        push    hl
+        call    C_CONOUT
+        pop     hl
+        inc     hl
+        jr      fqp_l
+
+; fq_enq: de = cluster of the subdir named by FQNAME.
+; Enqueue (cluster, current path + FQNAME + '/').
+; Queue full: skip silently.
+fq_enq:
+        ld      a, (fq_n)
+        cp      12
+        ret     nc
+        ld      (fq_ec), de
+        ld      a, (fq_i)
+        ld      (fq_si), a
+        ld      a, (fq_n)
+        ld      (fq_i), a
+        call    fq_ptr                  ; destination entry
+        ld      de, (fq_ec)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      (fq_dst), hl
+        ld      a, (fq_si)
+        ld      (fq_i), a
+        call    fq_ptr
+        inc     hl
+        inc     hl                      ; source path text
+        ld      de, (fq_dst)
+        ld      b, 44                   ; path budget
+fqe_cp:
+        ld      a, (hl)
+        or      a
+        jr      z, fqe_nm
+        ld      (de), a
+        inc     hl
+        inc     de
+        dec     b
+        jr      nz, fqe_cp
+        jr      fqe_trm
+fqe_nm:
+        ld      hl, FQNAME
+fqe_nl:
+        ld      a, (hl)
+        or      a
+        jr      z, fqe_sl
+        ld      (de), a
+        inc     hl
+        inc     de
+        dec     b
+        jr      nz, fqe_nl
+        jr      fqe_trm
+fqe_sl:
+        ld      a, '/'
+        ld      (de), a
+        inc     de
+fqe_trm:
+        xor     a
+        ld      (de), a
+        ld      a, (fq_n)
+        inc     a
+        ld      (fq_n), a
+        ret
+
+; ---- CP/M listing ----
+fd_cpm:
+        ld      hl, msg_cpm
+        call    C_PRTMSG
+        call    cpm_build_bm
+        ld      hl, CPMDIR
+        ld      (fd_ep), hl
+        ld      b, CPM_NENT
+fd_cl:
+        push    bc
+        ld      hl, (fd_ep)
+        ld      a, (hl)
+        cp      0e5h
+        jr      z, fd_cn
+        ld      (cpm_user), a
+        push    hl
+        inc     hl
+        ld      de, FNAME8
+        ld      bc, 11
+        ldir
+        pop     hl
+        ; first extent of its file? ext_list's first
+        ; extent pointer must be this entry.
+        push    hl
+        call    cpm_ext_list
+        pop     hl
+        jr      c, fd_cn
+        ld      de, (CPMEXT)
+        ld      a, (fd_ep)
+        cp      e
+        jr      nz, fd_cn
+        ld      a, (fd_ep + 1)
+        cp      d
+        jr      nz, fd_cn
+        ld      a, (cpm_user)
+        ld      l, a
+        ld      h, 0
+        call    prt_dec16
+        ld      a, ':'
+        call    C_CONOUT
+        ld      hl, FNAME8
+        call    prt_83
+        ld      a, ' '
+        call    C_CONOUT
+        call    fd_cpm_sz               ; frecs * 128
+        call    C_CRLF
+fd_cn:
+        ld      hl, (fd_ep)
+        ld      de, 32
+        add     hl, de
+        ld      (fd_ep), hl
+        pop     bc
+        djnz    fd_cl
+        ld      hl, msg_freeb
+        call    C_PRTMSG
+        ld      hl, (cpm_free)
+        call    prt_dec16
+        ld      hl, msg_blocks
+        call    C_PRTMSG
+        ret
+
+; fd_cpm_sz: print (cpm_frecs) * 128 in decimal.
+fd_cpm_sz:
+        ld      hl, (cpm_frecs)
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l                       ; hl = frecs >> 9
+        push    hl
+        ld      hl, (cpm_frecs)
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; hl = frecs << 7
+        ex      de, hl                  ; de = low word
+        pop     hl                      ; hl = high word
+        jp      prt_dec32
+
+msg_banner:     db      "FDIR - FOREIGN DISK LIST", 13, 10, 0
+msg_unknown:    db      "FORMAT: UNKNOWN", 13, 10, 0
+msg_und:        db      "FORMAT: UNDECIDED (POSSIBLY HU-BASIC;", 13, 10
+                db      "NO SIGNATURE REGISTERED)", 13, 10, 0
+msg_tosd:       db      "FORMAT: TOSD (LEGACY) - USE F", 13, 10, 0
+msg_tosdf:      db      "FORMAT: TOSD (FS1) - USE F", 13, 10, 0
+msg_hub:        db      "FORMAT: HU-BASIC (NO DRIVER YET)", 13, 10, 0
+msg_fat:        db      "FORMAT: FAT", 0
+msg_fatno:      db      "CANNOT READ THIS FAT (SECTOR/FAT SIZE)", 13, 10, 0
+msg_cpm:        db      "FORMAT: CP/M (X1-2D)", 13, 10
+                db      "(DETECTION IS HEURISTIC)", 13, 10, 0
+msg_dir:        db      "/ <DIR>", 13, 10, 0
+msg_free:       db      "FREE: ", 0
+msg_bytes:      db      " BYTES", 13, 10, 0
+msg_freeb:      db      "FREE: ", 0
+msg_blocks:     db      " BLOCKS (2 KB EACH)", 13, 10, 0
+msg_ioerr:      db      "DISK ERROR", 13, 10, 0
+
+fd_ep:          dw      0
+fd_free:        dw      0
+fd_fc:          dw      0
+fq_i:           db      0
+fq_n:           db      0
+fq_si:          db      0
+fq_ec:          dw      0
+fq_dst:         dw      0
+FQNAME:         ds      13
+FQBUF:          ds      12 * 50
+linebuf:        ds      40

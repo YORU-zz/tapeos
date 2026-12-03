@@ -33,6 +33,9 @@
 #   edis.bin          EDIS disassembler module for EDAS (load 0x9000)
 #   del.bin           DEL FS1 delete utility (TOSD program, load 0x4000)
 #   rebuild.bin       REBUILD FS1 index rebuild (TOSD program, 0x4000)
+#   fdir.bin          FDIR foreign-disk list (CP/M / FAT, TOSD program, 0x4000)
+#   fcopy.bin         FCOPY TOSD <-> foreign copy (TOSD program, 0x4000)
+#   fnew.bin          FNEW foreign format init (TOSD program, 0x4000)
 #   tsload.bin        Tiny Scheme stage-1 tape loader (IPL loadable)
 #   scmcore.bin       SCMCORE embedded Tiny Scheme core (TOSD file,
 #                     loaded by TinyBASIC/SmallC programs at start)
@@ -84,6 +87,9 @@ PASMO="$PASMO" python3 tools/mkreloc.py tapeos.z80 machine_x1.inc \
 "$PASMO" src/edasr.z80 build/edasr.bin build/edasr.lst
 "$PASMO" src/del.z80 build/del.bin build/del.lst
 "$PASMO" src/rebuild.z80 build/rebuild.bin build/rebuild.lst
+"$PASMO" src/fdir.z80 build/fdir.bin build/fdir.lst
+"$PASMO" src/fcopy.z80 build/fcopy.bin build/fcopy.lst
+"$PASMO" src/fnew.z80 build/fnew.bin build/fnew.lst
 "$PASMO" src/newasm.z80 build/newasm.bin build/newasm.lst
 "$PASMO" -I src src/sced.z80 build/sced.bin build/sced.lst
 "$PASMO" -I src src/mced.z80 build/mced.bin build/mced.lst
@@ -162,7 +168,10 @@ python3 tools/mkd88.py build/bootstub.bin build/fd.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles.py build/fd.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
     build/del.bin DEL 0x4000 \
-    build/rebuild.bin REBUILD 0x4000
+    build/rebuild.bin REBUILD 0x4000 \
+    build/fdir.bin FDIR 0x4000 \
+    build/fcopy.bin FCOPY 0x4000 \
+    build/fnew.bin FNEW 0x4000
 python3 tools/mkd88.py build/bootstub.bin build/mced.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles.py build/mced.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \

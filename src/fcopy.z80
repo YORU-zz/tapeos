@@ -1,0 +1,1149 @@
+; fcopy.z80 - FCOPY: copy files between a foreign
+; FD (CP/M or FAT) and a TOSD disk (roadmap 55).
+; Load 0x4000 (R FCOPY, G 4000).
+;
+; Direction F: foreign FD -> TOSD. Start with the
+; foreign disk inserted. The TOSD side is the
+; RAMDISK (no disk swaps) or the FD (the program
+; prompts for disk swaps; the copy stages through
+; 16 KB of RAM). TOSD files are at most 65535 bytes,
+; so larger foreign files are refused.
+; Direction T: TOSD -> foreign FD. CP/M writes are
+; gated by a confirmation (the format detection is
+; heuristic); FAT writes are not (BPB-confirmed).
+; CP/M byte counts follow the 128 B record rule:
+; the final record is padded with 0x1A on write and
+; trailing 0x1A of the final record is trimmed on
+; read (spec 3.8).
+;
+; Assemble from the tapeos/ directory. Machine
+; variants define FMT_MZ to switch IOCS to 0xC400.
+
+        IF      DEFINED FMT_MZ
+IOCS_BASE       equ     0c400h
+        ELSE
+IOCS_BASE       equ     0e400h
+        ENDIF
+DIRBUF          equ     06800h
+IDXBUF          equ     06900h
+SECBUF          equ     06a00h
+SECBUF2         equ     06b00h
+FATBUF          equ     06c00h
+CPMDIR          equ     07000h
+STAGE           equ     08000h
+
+        org     04000h
+        jp      fcopy_main
+
+        include "src/fs1prog.inc"
+        include "src/hubsig.inc"
+        include "src/fmtprog.inc"
+
+fcopy_main:
+        xor     a
+        ld      (fc_why), a
+        ld      (fc_fkind), a
+        ld      hl, msg_banner
+        call    C_PRTMSG
+        ld      hl, msg_dirq
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 4
+        call    get_line
+        ld      a, (linebuf)
+        cp      'F'
+        jr      z, fc_f2t
+        cp      'f'
+        jr      z, fc_f2t
+        cp      'T'
+        jp      z, fc_t2f
+        cp      't'
+        jp      z, fc_t2f
+        jp      fc_abort
+
+; ---------- direction F: foreign -> TOSD ----------
+fc_f2t:
+        xor     a
+        ld      (fc_dir), a
+        ld      hl, msg_fsrc
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 40
+        call    get_line
+        call    save_srcnam
+        call    open_fread              ; detect + open
+        jp      c, fc_err
+        ; size must fit a TOSD file (<= 65535)
+        ld      hl, (fc_size32 + 2)
+        ld      a, h
+        or      l
+        jp      nz, fc_toobig
+        ld      hl, (fc_size32)
+        ld      (fc_size), hl
+        ld      hl, msg_tdst
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 16
+        call    get_line
+        ld      hl, linebuf
+        call    parse_name
+        jp      c, fc_badname
+        ld      hl, msg_loadq
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 8
+        call    get_line
+        call    parse_hex16
+        ld      (tsd_load), de
+        call    ask_drv                 ; -> (fc_drv)
+        jp      c, fc_abort
+        ld      a, (fc_drv)
+        ld      (fs_drv), a
+        ; copy loop
+        ld      a, 1
+        ld      (fc_first), a
+        ld      hl, 0
+        ld      (fc_done), hl
+f2t_loop:
+        ld      hl, (fc_done)
+        ld      de, (fc_size)
+        or      a
+        sbc     hl, de
+        jr      nc, f2t_fin             ; done >= size
+        call    read_chunk_f            ; foreign in
+        jp      c, fc_err
+        ld      a, (fc_drv)
+        or      a
+        jr      z, f2t_swap
+        jr      f2t_have_t              ; RAMDISK: no swap
+f2t_swap:
+        ld      hl, msg_inst
+        call    C_PRTMSG
+        call    wait_enter
+f2t_have_t:
+        ld      a, (fc_first)
+        or      a
+        jr      z, f2t_res
+        ld      de, (fc_size)
+        call    tsd_write_begin
+        jp      c, fc_err
+        jr      f2t_wr
+f2t_res:
+        ld      hl, (fc_size)
+        ld      (t_size), hl
+        ld      hl, (fc_done)
+        ld      (twr_done), hl
+        call    tsd_write_resume
+        jp      c, fc_err
+f2t_wr:
+        call    write_chunk_t
+        jp      c, fc_err
+        ld      hl, (fc_done)
+        ld      de, (fc_chunk)
+        add     hl, de
+        ld      (fc_done), hl
+        xor     a
+        ld      (fc_first), a
+        ld      a, (fc_drv)
+        or      a
+        jr      nz, f2t_loop            ; RAMDISK: continue
+        ld      hl, (fc_done)
+        ld      de, (fc_size)
+        or      a
+        sbc     hl, de
+        jr      nc, f2t_fin
+        ld      hl, msg_insf
+        call    C_PRTMSG
+        call    wait_enter
+        call    open_fread_r            ; reopen + seek
+        jp      c, fc_err
+        jr      f2t_loop
+f2t_fin:
+        ld      a, (fc_size)
+        or      a
+        jr      nz, f2t_fin2
+        ld      a, (fc_size + 1)
+        or      a
+        jr      nz, f2t_fin2
+        ; empty file: still create the TOSD entry
+        ld      a, (fc_drv)
+        or      a
+        jr      nz, f2t_e1
+        ld      hl, msg_inst
+        call    C_PRTMSG
+        call    wait_enter
+f2t_e1:
+        ld      de, 0
+        call    tsd_write_begin
+        jp      c, fc_err
+        call    tsd_write_end
+        jp      c, fc_err
+        jp      fc_copied
+f2t_fin2:
+        ld      a, (fc_first)
+        or      a
+        jr      nz, f2t_nwr               ; nothing written
+        call    tsd_write_end
+        jp      c, fc_err
+f2t_nwr:
+        jp      fc_copied
+
+; ---------- direction T: TOSD -> foreign ----------
+fc_t2f:
+        ld      a, 1
+        ld      (fc_dir), a
+        call    ask_drv
+        jp      c, fc_abort
+        ld      a, (fc_drv)
+        ld      (fs_drv), a
+        ld      hl, msg_tsrc
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 16
+        call    get_line
+        ld      hl, linebuf
+        call    parse_name
+        jp      c, fc_badname
+        call    tsd_read_open
+        jp      c, fc_notfound
+        ld      hl, (t_size)
+        ld      (fc_size), hl
+        ld      hl, 0
+        ld      (fc_size32 + 2), hl
+        ld      hl, (fc_size)
+        ld      (fc_size32), hl
+        ld      hl, msg_fdst
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 40
+        call    get_line
+        call    save_srcnam
+        ; copy loop
+        ld      a, 1
+        ld      (fc_first), a
+        ld      hl, 0
+        ld      (fc_done), hl
+        ld      a, (fc_drv)
+        or      a
+        jr      nz, t2f_loop            ; RAMDISK source:
+                                        ; foreign stays in
+        jr      t2f_loop
+t2f_loop:
+        ld      hl, (fc_done)
+        ld      de, (fc_size)
+        or      a
+        sbc     hl, de
+        jr      nc, t2f_fin
+        call    read_chunk_t            ; TOSD side in
+        jp      c, fc_err
+        ld      a, (fc_drv)
+        or      a
+        jr      nz, t2f_have_f
+        ld      hl, msg_insf
+        call    C_PRTMSG
+        call    wait_enter
+t2f_have_f:
+        ld      a, (fc_first)
+        or      a
+        jr      z, t2f_res
+        call    open_fwrite             ; detect+gate+new
+        jp      c, fc_err
+        jr      t2f_wr
+t2f_res:
+        call    open_fwrite_r           ; reopen for append
+        jp      c, fc_err
+t2f_wr:
+        call    write_chunk_f
+        jp      c, fc_err
+        call    close_fwrite
+        jp      c, fc_err
+        ld      hl, (fc_done)
+        ld      de, (fc_chunk)
+        add     hl, de
+        ld      (fc_done), hl
+        xor     a
+        ld      (fc_first), a
+        ld      a, (fc_drv)
+        or      a
+        jr      nz, t2f_loop            ; RAMDISK: continue
+        ld      hl, (fc_done)
+        ld      de, (fc_size)
+        or      a
+        sbc     hl, de
+        jr      nc, t2f_fin
+        ld      hl, msg_inst
+        call    C_PRTMSG
+        call    wait_enter
+        call    open_tread_r            ; reopen + skip
+        jp      c, fc_err
+        jr      t2f_loop
+t2f_fin:
+        ld      a, (fc_size)
+        or      a
+        jr      nz, fc_copied
+        ld      a, (fc_size + 1)
+        or      a
+        jr      nz, fc_copied
+        ; empty file: create it on the foreign disk
+        ld      a, (fc_drv)
+        or      a
+        jr      nz, t2f_e1
+        ld      hl, msg_insf
+        call    C_PRTMSG
+        call    wait_enter
+t2f_e1:
+        call    open_fwrite
+        jp      c, fc_err
+        call    close_fwrite
+        jp      c, fc_err
+        jr      fc_copied
+
+fc_copied:
+        ld      hl, msg_copied
+        call    C_PRTMSG
+        ld      hl, (fc_size32 + 2)
+        ld      de, (fc_size32)
+        call    prt_dec32
+        ld      hl, msg_bytes
+        call    C_PRTMSG
+        ret
+
+fc_err:
+        call    print_why
+        ret
+fc_notfound:
+        ld      hl, msg_notfound
+        call    C_PRTMSG
+        ret
+fc_badname:
+        ld      hl, msg_badname
+        call    C_PRTMSG
+        ret
+fc_toobig:
+        ld      hl, msg_toobig
+        call    C_PRTMSG
+        ret
+fc_abort:
+        ld      hl, msg_abort
+        call    C_PRTMSG
+        ret
+
+; ask_drv: TOSD drive prompt -> (fc_drv); carry =
+; invalid answer.
+ask_drv:
+        ld      hl, msg_drvq
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 4
+        call    get_line
+        ld      a, (linebuf)
+        or      a
+        jr      z, ad_0
+        cp      '0'
+        jr      z, ad_0
+        cp      '1'
+        jr      z, ad_1
+        scf
+        ret
+ad_0:
+        xor     a
+        ld      (fc_drv), a
+        ret
+ad_1:
+        ld      a, 1
+        ld      (fc_drv), a
+        ret
+
+; wait_enter: prompt is already printed; wait for an
+; (empty) line.
+wait_enter:
+        ld      hl, linebuf
+        ld      b, 4
+        jp      get_line
+
+; save_srcnam: linebuf -> SRCNAM (64 bytes).
+save_srcnam:
+        ld      hl, linebuf
+        ld      de, SRCNAM
+        ld      bc, 64
+        ldir
+        ret
+
+; parse_hex16: linebuf -> de (empty = 0; stops at the
+; first non-hex character).
+parse_hex16:
+        ld      de, 0
+        ld      hl, linebuf
+ph_l:
+        ld      a, (hl)
+        or      a
+        ret     z
+        call    ph_dig
+        ret     c
+        ex      de, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        or      l
+        ld      l, a
+        ex      de, hl
+        inc     hl
+        jr      ph_l
+ph_dig:
+        cp      '0'
+        jr      c, ph_bad
+        cp      '9' + 1
+        jr      c, ph_num
+        cp      'A'
+        jr      c, ph_bad
+        cp      'F' + 1
+        jr      c, ph_up
+        cp      'a'
+        jr      c, ph_bad
+        cp      'f' + 1
+        jr      nc, ph_bad
+        sub     'a' - 10
+        ret
+ph_up:
+        sub     'A' - 10
+        ret
+ph_num:
+        sub     '0'
+        ret
+ph_bad:
+        scf
+        ret
+
+; ---------- foreign open/read/write helpers ----------
+; (fc_why): 0 = I/O error, 1 = FD is TOSD, 2 = format
+; unknown / undecided, 3 = file not found, 4 = bad
+; name, 5 = aborted at the gate.
+print_why:
+        ld      a, (fc_why)
+        or      a
+        jr      z, pw_io
+        cp      1
+        jr      z, pw_tosd
+        cp      2
+        jr      z, pw_unk
+        cp      3
+        jr      z, pw_nf
+        cp      4
+        jr      z, pw_bn
+        ld      hl, msg_abort
+        jr      pw_p
+pw_io:
+        ld      hl, msg_ioerr
+        jr      pw_p
+pw_tosd:
+        ld      hl, msg_istosd
+        jr      pw_p
+pw_unk:
+        ld      hl, msg_unk
+        jr      pw_p
+pw_nf:
+        ld      hl, msg_notfound
+        jr      pw_p
+pw_bn:
+        ld      hl, msg_badname
+pw_p:
+        jp      C_PRTMSG
+
+; detect_foreign: fmt_detect + kind dispatch.
+; -> a = kind (3 or 5); carry + (fc_why) on refusal.
+detect_foreign:
+        call    fmt_detect
+        jr      c, df_io
+        ld      a, (fmt_kind)
+        cp      3
+        jr      z, df_ok
+        cp      5
+        jr      z, df_ok
+        cp      1
+        jr      z, df_tosd
+        cp      2
+        jr      z, df_tosd
+        ld      a, 2
+        ld      (fc_why), a
+        scf
+        ret
+df_tosd:
+        ld      a, 1
+        ld      (fc_why), a
+        scf
+        ret
+df_io:
+        xor     a
+        ld      (fc_why), a
+        scf
+        ret
+df_ok:
+        or      a
+        ret
+
+; parse_cpm_name: SRCNAM -> (cpm_user) + FNAME8/FEXT3.
+; "[user:]NAME.EXT". carry = bad name.
+parse_cpm_name:
+        ld      hl, SRCNAM
+        ld      a, (hl)
+        cp      '0'
+        jr      c, pcn_plain
+        cp      '9' + 1
+        jr      nc, pcn_plain
+        ; a digit: user number if ':' follows in time
+        ld      (pcn_ptr), hl
+        ld      b, 0                    ; user value
+pcn_dig:
+        ld      a, (hl)
+        cp      ':'
+        jr      z, pcn_colon
+        cp      '0'
+        jr      c, pcn_plain
+        cp      '9' + 1
+        jr      nc, pcn_plain
+        sub     '0'
+        ld      c, a
+        ld      a, b
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, b
+        add     a, b                    ; b * 10
+        add     a, c
+        ld      b, a
+        inc     hl
+        jr      pcn_dig
+pcn_colon:
+        ld      a, b
+        cp      32
+        jr      nc, pcn_bad
+        ld      (cpm_user), a
+        inc     hl                      ; past ':'
+        jp      parse83
+pcn_plain:
+        xor     a
+        ld      (cpm_user), a
+        ld      hl, SRCNAM
+        jp      parse83
+pcn_bad:
+        scf
+        ret
+
+pcn_ptr:        dw      0
+
+; open_fread: detect + open the foreign source named
+; by SRCNAM; (fc_size32) set. carry + (fc_why).
+open_fread:
+        call    detect_foreign
+        ret     c
+        cp      3
+        jp      z, of_fat
+        ; CP/M
+        call    parse_cpm_name
+        jp      c, of_bn
+        call    cpm_load_dir
+        jp      c, of_io
+        call    cpm_build_bm
+        call    cpm_ext_list
+        jp      c, of_nf
+        ld      hl, 0
+        ld      (fc_r128), hl
+        ; size = frecs * 128 - trailing 1A of last rec
+        ld      hl, (cpm_frecs)
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; frecs << 7 (low)
+        ld      (fc_size32), hl
+        ld      hl, (cpm_frecs)
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l                       ; frecs >> 9 (high)
+        ld      (fc_size32 + 2), hl
+        ld      hl, (cpm_frecs)
+        ld      a, h
+        or      l
+        jr      z, of_cpm0              ; empty: size 0
+        ; read the last record, count trailing 0x1A
+        dec     hl
+        ex      de, hl
+        ld      hl, STAGE
+        call    cpm_read_128
+        jp      c, of_io
+        ld      hl, STAGE + 128
+        ld      b, 128
+        ld      c, 0
+of_trim:
+        dec     hl
+        ld      a, (hl)
+        cp      1ah
+        jr      nz, of_trimd
+        inc     c
+        djnz    of_trim
+of_trimd:
+        ld      a, c
+        ld      (fc_trim), a
+        ld      hl, (fc_size32)
+        ld      a, (fc_trim)
+        ld      e, a
+        ld      d, 0
+        or      a
+        sbc     hl, de
+        ld      (fc_size32), hl
+        ld      hl, (fc_size32 + 2)
+        ld      de, 0
+        sbc     hl, de
+        ld      (fc_size32 + 2), hl
+of_cpm0:
+        ; total 128 B records for chunk reads
+        ld      hl, (fc_size32)
+        ld      de, (fc_size32 + 2)
+        ; records = ceil(size / 128): use frecs (the
+        ; untrimmed count covers the staged bytes)
+        ld      hl, (cpm_frecs)
+        ld      (fc_trecs), hl
+        or      a
+        ret
+of_fat:
+        call    fat_begin
+        jp      c, of_io
+        ld      hl, SRCNAM
+        call    fat_open_read
+        jp      c, of_nf
+        ld      hl, (fr_left)
+        ld      (fc_size32), hl
+        ld      hl, (fr_left + 2)
+        ld      (fc_size32 + 2), hl
+        or      a
+        ret
+of_io:
+        xor     a
+        ld      (fc_why), a
+        scf
+        ret
+of_nf:
+        ld      a, 3
+        ld      (fc_why), a
+        scf
+        ret
+of_bn:
+        ld      a, 4
+        ld      (fc_why), a
+        scf
+        ret
+
+; open_fread_r: reopen the foreign source after a
+; swap and restore the read position (fc_done).
+open_fread_r:
+        call    detect_foreign
+        ret     c
+        cp      3
+        jr      z, ofr_fat
+        call    parse_cpm_name
+        jp      c, of_bn
+        call    cpm_load_dir
+        jp      c, of_io
+        call    cpm_build_bm
+        call    cpm_ext_list
+        jp      c, of_nf
+        or      a                       ; fc_r128 kept
+        ret
+ofr_fat:
+        call    fat_begin
+        jp      c, of_io
+        ld      hl, SRCNAM
+        call    fat_open_read
+        jp      c, of_nf
+        ; skip (fc_done >> 8) sectors
+        ld      hl, (fc_done)
+        ld      a, h
+        or      a
+        ret     z
+        ld      b, a
+ofr_skip:
+        push    bc
+        ld      hl, SECBUF
+        call    fat_read_rec
+        pop     bc
+        jp      c, of_io
+        djnz    ofr_skip
+        or      a
+        ret
+
+; open_fwrite: detect + gate + create the foreign
+; destination named by SRCNAM. (fc_fkind) set.
+open_fwrite:
+        call    detect_foreign
+        ret     c
+        ld      (fc_fkind), a
+        cp      3
+        jr      z, ow_fat
+        ; CP/M: the write gate comes first
+        ld      hl, msg_gate
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 4
+        call    get_line
+        ld      a, (linebuf)
+        cp      'Y'
+        jr      z, ow_cpm
+        cp      'y'
+        jr      z, ow_cpm
+        ld      a, 5
+        ld      (fc_why), a
+        scf
+        ret
+ow_cpm:
+        call    parse_cpm_name
+        jp      c, of_bn
+        call    cpm_load_dir
+        jp      c, of_io
+        call    cpm_create              ; erases + bitmap
+        or      a
+        ret
+ow_fat:
+        call    fat_begin
+        jp      c, of_io
+        ld      hl, SRCNAM
+        call    fat_create_path
+        jp      c, of_io
+        or      a
+        ret
+
+; open_fwrite_r: reopen the foreign destination for
+; append after a swap.
+open_fwrite_r:
+        call    detect_foreign
+        ret     c
+        ld      b, a
+        ld      a, (fc_fkind)
+        cp      b
+        jr      nz, of_unk
+        cp      3
+        jr      z, owr_fat
+        call    parse_cpm_name
+        jp      c, of_bn
+        call    cpm_load_dir
+        jp      c, of_io
+        call    cpm_build_bm
+        call    cpm_ext_list
+        jp      c, of_nf
+        jp      cpm_write_resume
+owr_fat:
+        call    fat_begin
+        jp      c, of_io
+        ld      hl, SRCNAM
+        jp      fat_open_append
+of_unk:
+        ld      a, 2
+        ld      (fc_why), a
+        scf
+        ret
+
+; close_fwrite: finalize the foreign destination.
+close_fwrite:
+        ld      a, (fc_fkind)
+        cp      3
+        jr      z, cw_fat
+        jp      cpm_close
+cw_fat:
+        jp      fat_close
+
+; open_tread_r: reopen the TOSD source and skip to
+; (fc_done).
+open_tread_r:
+        call    tsd_read_open
+        ret     c
+        ld      hl, (fc_done)
+        ld      a, h
+        or      a
+        ret     z
+        ld      b, a
+otr_skip:
+        push    bc
+        ld      hl, SECBUF
+        call    tsd_read_rec
+        pop     bc
+        ret     c
+        djnz    otr_skip
+        or      a
+        ret
+
+; read_chunk_f: stage the next chunk from the foreign
+; source. (fc_chunk) = exact bytes staged.
+read_chunk_f:
+        ld      hl, (fc_size)
+        ld      de, (fc_done)
+        or      a
+        sbc     hl, de                  ; remaining
+        ld      de, 16384
+        or      a
+        sbc     hl, de
+        jr      nc, rcf_full
+        ld      hl, (fc_size)
+        ld      de, (fc_done)
+        or      a
+        sbc     hl, de
+        jr      rcf_set
+rcf_full:
+        ld      hl, 16384
+rcf_set:
+        ld      (fc_chunk), hl
+        ld      hl, STAGE
+        ld      (fc_sp), hl
+        ld      a, (fmt_kind)
+        cp      3
+        jr      z, rcf_fat
+        ; CP/M: read 128 B records; the count is
+        ; ceil(chunk / 128) = (chunk + 127) >> 7.
+        ld      hl, (fc_chunk)
+        ld      de, 127
+        add     hl, de
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l                       ; hl = records
+        ld      a, l
+        or      a
+        ret     z                       ; nothing to read
+        ld      b, a
+rcf_cl:
+        push    bc
+        ld      de, (fc_r128)
+        ld      hl, (fc_sp)
+        call    cpm_read_128
+        jr      c, rcf_e
+        ld      hl, (fc_r128)
+        inc     hl
+        ld      (fc_r128), hl
+        ld      hl, (fc_sp)
+        ld      de, 128
+        add     hl, de
+        ld      (fc_sp), hl
+        pop     bc
+        djnz    rcf_cl
+        or      a
+        ret
+rcf_e:
+        pop     bc
+        scf
+        ret
+rcf_fat:
+        ld      hl, 0
+        ld      (fc_acc), hl
+rcf_fl:
+        ld      hl, (fc_acc)
+        ld      de, (fc_chunk)
+        or      a
+        sbc     hl, de
+        jr      nc, rcf_fd              ; staged enough
+        ld      hl, (fc_sp)
+        call    fat_read_rec
+        jr      c, rcf_e2
+        ld      hl, (fc_acc)
+        add     hl, bc
+        ld      (fc_acc), hl
+        ld      hl, (fc_sp)
+        ld      de, 256
+        add     hl, de
+        ld      (fc_sp), hl
+        jr      rcf_fl
+rcf_fd:
+        or      a
+        ret
+rcf_e2:
+        scf
+        ret
+
+; read_chunk_t: stage the next chunk from the TOSD
+; source. (fc_chunk) = exact bytes staged.
+read_chunk_t:
+        ld      hl, (fc_size)
+        ld      de, (fc_done)
+        or      a
+        sbc     hl, de
+        ld      de, 16384
+        or      a
+        sbc     hl, de
+        jr      nc, rct_full
+        ld      hl, (fc_size)
+        ld      de, (fc_done)
+        or      a
+        sbc     hl, de
+        jr      rct_set
+rct_full:
+        ld      hl, 16384
+rct_set:
+        ld      (fc_chunk), hl
+        ld      hl, STAGE
+        ld      (fc_sp), hl
+        ld      hl, 0
+        ld      (fc_acc), hl
+rct_l:
+        ld      hl, (fc_acc)
+        ld      de, (fc_chunk)
+        or      a
+        sbc     hl, de
+        jr      nc, rct_d
+        ld      hl, (fc_sp)
+        call    tsd_read_rec
+        jr      c, rcf_e2
+        ld      hl, (fc_acc)
+        add     hl, bc
+        ld      (fc_acc), hl
+        ld      hl, (fc_sp)
+        ld      de, 256
+        add     hl, de
+        ld      (fc_sp), hl
+        jr      rct_l
+rct_d:
+        or      a
+        ret
+
+; pad_stage: on the final chunk, pad the STAGE tail
+; for the foreign destination's record granularity
+; (CP/M: 0x1A to a 128 boundary; FAT: 0 to a 256
+; boundary). No-op on non-final chunks.
+pad_stage:
+        ld      hl, (fc_done)
+        ld      de, (fc_chunk)
+        add     hl, de
+        ld      de, (fc_size)
+        or      a
+        sbc     hl, de
+        ret     nz                      ; not final
+        ld      a, (fc_fkind)
+        cp      5
+        jr      z, ps_cpm
+        cp      3
+        ret     nz
+        ; FAT: pad with 0 to 256
+        ld      a, (fc_chunk)
+        or      a
+        ret     z                       ; already aligned
+        ld      hl, STAGE
+        ld      de, (fc_chunk)
+        add     hl, de
+        ld      a, (fc_chunk)
+        ld      b, a
+        ld      a, 0
+        jr      ps_fill
+ps_cpm:
+        ld      a, (fc_chunk)
+        and     7fh
+        ret     z
+        ld      hl, STAGE
+        ld      de, (fc_chunk)
+        add     hl, de
+        ld      a, (fc_chunk)
+        and     7fh
+        ld      b, a
+        ld      a, 128
+        sub     b
+        ld      b, a
+        ld      a, 1ah
+ps_fill:
+        ld      (hl), a
+        inc     hl
+        djnz    ps_fill
+        ret
+
+; write_chunk_t: write the staged chunk to the TOSD
+; destination.
+write_chunk_t:
+        ld      hl, STAGE
+        ld      (fc_sp), hl
+        ld      hl, 0
+        ld      (fc_acc), hl
+wct_l:
+        ld      hl, (fc_acc)
+        ld      de, (fc_chunk)
+        or      a
+        sbc     hl, de
+        ret     nc                      ; all written
+        ; bc = min(256, chunk - acc)
+        ld      hl, (fc_chunk)
+        ld      de, (fc_acc)
+        or      a
+        sbc     hl, de
+        ld      de, 256
+        or      a
+        sbc     hl, de
+        jr      c, wct_part
+        ld      bc, 256
+        jr      wct_w
+wct_part:
+        ld      hl, (fc_chunk)
+        ld      de, (fc_acc)
+        or      a
+        sbc     hl, de
+        ld      b, h
+        ld      c, l
+wct_w:
+        ld      hl, (fc_sp)
+        call    tsd_write_rec
+        ret     c
+        ld      hl, (fc_acc)
+        add     hl, bc
+        ld      (fc_acc), hl
+        ld      hl, (fc_sp)
+        ld      de, 256
+        add     hl, de
+        ld      (fc_sp), hl
+        jr      wct_l
+
+; write_chunk_f: write the staged chunk to the
+; foreign destination.
+write_chunk_f:
+        call    pad_stage
+        ld      a, (fc_fkind)
+        cp      3
+        jr      z, wcf_fat
+        ; CP/M: 128 B units
+        ld      hl, (fc_chunk)
+        ld      de, 127
+        add     hl, de
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l                       ; records count
+        ld      a, l
+        or      a
+        ret     z
+        ld      b, a
+        ld      hl, STAGE
+        ld      (fc_sp), hl
+wcf_cl:
+        push    bc
+        ld      hl, (fc_sp)
+        call    cpm_write_128
+        jr      c, wcf_e
+        ld      hl, (fc_sp)
+        ld      de, 128
+        add     hl, de
+        ld      (fc_sp), hl
+        pop     bc
+        djnz    wcf_cl
+        or      a
+        ret
+wcf_e:
+        pop     bc
+        scf
+        ret
+wcf_fat:
+        ld      hl, STAGE
+        ld      (fc_sp), hl
+        ld      hl, 0
+        ld      (fc_acc), hl
+wcf_fl:
+        ld      hl, (fc_acc)
+        ld      de, (fc_chunk)
+        or      a
+        sbc     hl, de
+        ret     nc
+        ld      hl, (fc_chunk)
+        ld      de, (fc_acc)
+        or      a
+        sbc     hl, de
+        ld      de, 256
+        or      a
+        sbc     hl, de
+        jr      c, wcf_part
+        ld      bc, 256
+        jr      wcf_w
+wcf_part:
+        ld      hl, (fc_chunk)
+        ld      de, (fc_acc)
+        or      a
+        sbc     hl, de
+        ld      b, h
+        ld      c, l
+wcf_w:
+        ld      hl, (fc_sp)
+        call    fat_write_rec
+        ret     c
+        ld      hl, (fc_acc)
+        add     hl, bc
+        ld      (fc_acc), hl
+        ld      hl, (fc_sp)
+        ld      de, 256
+        add     hl, de
+        ld      (fc_sp), hl
+        jr      wcf_fl
+
+msg_banner:     db      "FCOPY - FOREIGN <-> TOSD COPY", 13, 10, 0
+msg_dirq:       db      "DIRECTION (F=FD->TOSD, T=TOSD->FD)? ", 0
+msg_fsrc:       db      "FOREIGN FILE? ", 0
+msg_fdst:       db      "FOREIGN FILE? ", 0
+msg_tsrc:       db      "TOSD FILE? ", 0
+msg_tdst:       db      "TOSD FILE? ", 0
+msg_loadq:      db      "LOAD ADDR (HEX, EMPTY=0)? ", 0
+msg_drvq:       db      "TOSD DRIVE (0=FD, 1=RAMDISK)? ", 0
+msg_insf:       db      "INSERT FOREIGN DISK, THEN ENTER", 13, 10, 0
+msg_inst:       db      "INSERT TOSD DISK, THEN ENTER", 13, 10, 0
+msg_gate:       db      "CP/M FORMAT IS HEURISTIC. WRITE (Y/N)? ", 0
+msg_copied:     db      "COPIED ", 0
+msg_bytes:      db      " BYTES", 13, 10, 0
+msg_ioerr:      db      "DISK ERROR", 13, 10, 0
+msg_notfound:   db      "NOT FOUND", 13, 10, 0
+msg_badname:    db      "BAD NAME", 13, 10, 0
+msg_istosd:     db      "FD IS TOSD - NOT FOREIGN", 13, 10, 0
+msg_unk:        db      "FORMAT UNKNOWN - REFUSED", 13, 10, 0
+msg_toobig:     db      "TOO BIG FOR TOSD (>65535)", 13, 10, 0
+msg_abort:      db      "ABORTED", 13, 10, 0
+
+fc_dir:         db      0
+fc_drv:         db      0
+fc_fkind:       db      0
+fc_why:         db      0
+fc_first:       db      0
+fc_trim:        db      0
+fc_size:        dw      0
+fc_size32:      ds      4
+fc_done:        dw      0
+fc_chunk:       dw      0
+fc_acc:         dw      0
+fc_sp:          dw      0
+fc_r128:        dw      0
+fc_trecs:       dw      0
+SRCNAM:         ds      64
+linebuf:        ds      72

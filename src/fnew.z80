@@ -1,0 +1,351 @@
+; fnew.z80 - FNEW: initialize a blank or unknown FD
+; as CP/M (X1-2D) or FAT12 (roadmap 55). Load 0x4000
+; (R FNEW, G 4000).
+;
+; The format layer never writes to a disk whose
+; format was only guessed; FNEW is the user's
+; explicit determination, so it may format. TOSD
+; disks (legacy or FS1) are refused - they are
+; initialized by the TOSD tools, not here. After
+; formatting, detection is run again and its result
+; printed as proof.
+;
+; Assemble from the tapeos/ directory. Machine
+; variants define FMT_MZ to switch IOCS to 0xC400.
+
+        IF      DEFINED FMT_MZ
+IOCS_BASE       equ     0c400h
+        ELSE
+IOCS_BASE       equ     0e400h
+        ENDIF
+DIRBUF          equ     06800h
+IDXBUF          equ     06900h
+SECBUF          equ     06a00h
+SECBUF2         equ     06b00h
+FATBUF          equ     06c00h
+CPMDIR          equ     07000h
+STAGE           equ     08000h
+
+        org     04000h
+        jp      fnew_main
+
+        include "src/fs1prog.inc"
+        include "src/hubsig.inc"
+        include "src/fmtprog.inc"
+
+fnew_main:
+        ld      hl, msg_banner
+        call    C_PRTMSG
+        call    fmt_detect
+        jp      c, fn_ioerr
+        ld      a, (fmt_kind)
+        cp      1
+        jp      z, fn_tosd
+        cp      2
+        jp      z, fn_tosd
+        ld      hl, msg_fmtq
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 4
+        call    get_line
+        ld      a, (linebuf)
+        ld      (fn_choice), a
+        cp      'C'
+        jr      z, fn_ask
+        cp      'c'
+        jr      z, fn_ask
+        cp      'F'
+        jr      z, fn_ask
+        cp      'f'
+        jr      z, fn_ask
+        jr      fn_abort
+fn_ask:
+        ld      hl, msg_sure
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 4
+        call    get_line
+        ld      a, (linebuf)
+        cp      'Y'
+        jr      z, fn_go
+        cp      'y'
+        jr      z, fn_go
+        jr      fn_abort
+fn_go:
+        ld      a, (fn_choice)
+        cp      'C'
+        jr      z, fn_cpm
+        cp      'c'
+        jr      z, fn_cpm
+        call    fmt_fat
+        jp      c, fn_ioerr
+        ld      hl, msg_done_f
+        call    C_PRTMSG
+        jr      fn_proof
+fn_cpm:
+        call    fmt_cpm
+        jp      c, fn_ioerr
+        ld      hl, msg_done_c
+        call    C_PRTMSG
+fn_proof:
+        call    flush0
+        call    fmt_detect
+        jp      c, fn_ioerr
+        ld      hl, msg_now
+        call    C_PRTMSG
+        ld      a, (fmt_kind)
+        cp      3
+        jr      z, fn_pf
+        cp      5
+        jr      z, fn_pc
+        ld      hl, msg_other
+        call    C_PRTMSG
+        ret
+fn_pf:
+        ld      hl, msg_fat
+        call    C_PRTMSG
+        ret
+fn_pc:
+        ld      hl, msg_cpm
+        call    C_PRTMSG
+        ret
+fn_tosd:
+        ld      hl, msg_tosd
+        call    C_PRTMSG
+        ret
+fn_abort:
+        ld      hl, msg_abort
+        call    C_PRTMSG
+        ret
+fn_ioerr:
+        ld      hl, msg_ioerr
+        call    C_PRTMSG
+        ret
+
+; fmt_cpm: system tracks zeroed; directory records
+; 64..71 filled with empty (0xE5) entries.
+fmt_cpm:
+        ; zero records 0..63
+        ld      hl, SECBUF
+        ld      bc, 256
+fn_z1:
+        ld      (hl), 0
+        inc     hl
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, fn_z1
+        ld      b, 64
+        ld      de, 0
+fn_zl:
+        push    bc
+        push    de
+        ld      hl, SECBUF
+        call    sec_write
+        pop     de
+        pop     bc
+        ret     c
+        inc     de
+        djnz    fn_zl
+        ; directory: 0xE5 at every entry start
+        ld      hl, SECBUF
+        ld      bc, 256
+fn_z2:
+        ld      (hl), 0
+        inc     hl
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, fn_z2
+        ld      hl, SECBUF
+        ld      b, 8
+fn_z3:
+        ld      (hl), 0e5h
+        ld      de, 32
+        add     hl, de
+        djnz    fn_z3
+        ld      b, 8
+        ld      de, CPM_DIRREC
+fn_zl2:
+        push    bc
+        push    de
+        ld      hl, SECBUF
+        call    sec_write
+        pop     de
+        pop     bc
+        ret     c
+        inc     de
+        djnz    fn_zl2
+        or      a
+        ret
+
+; fmt_fat: write the TOSFAT boot sector, both FATs
+; and the root directory (volume label entry).
+fmt_fat:
+        call    ff_boot
+        ld      de, 0
+        ld      hl, SECBUF
+        call    sec_write
+        ret     c
+        call    ff_fatimg
+        ld      b, 4
+        ld      de, 1
+ff_fl1:
+        push    bc
+        push    de
+        ld      hl, SECBUF
+        call    sec_write
+        pop     de
+        pop     bc
+        ret     c
+        inc     de
+        djnz    ff_fl1
+        ld      b, 4
+        ld      de, 5
+ff_fl2:
+        push    bc
+        push    de
+        ld      hl, SECBUF
+        call    sec_write
+        pop     de
+        pop     bc
+        ret     c
+        inc     de
+        djnz    ff_fl2
+        ; root directory: records 9..22 zeroed, with
+        ; the volume label in the first slot of 9
+        ld      hl, SECBUF
+        ld      bc, 256
+ff_z1:
+        ld      (hl), 0
+        inc     hl
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, ff_z1
+        ld      b, 13                   ; records 10..22
+        ld      de, 10
+ff_rl:
+        push    bc
+        push    de
+        ld      hl, SECBUF
+        call    sec_write
+        pop     de
+        pop     bc
+        ret     c
+        inc     de
+        djnz    ff_rl
+        ; record 9: label entry + zeros
+        ld      hl, lbl_bytes
+        ld      de, SECBUF
+        ld      bc, 11
+        ldir
+        ld      a, 08h
+        ld      (SECBUF + 11), a
+        ld      de, 9
+        ld      hl, SECBUF
+        call    sec_write
+        ret     c
+        or      a
+        ret
+
+; ff_boot: build the TOSFAT boot sector in SECBUF.
+; Mirrors fddfmt/tools/fatfs.py format().
+ff_boot:
+        ld      hl, SECBUF
+        ld      bc, 256
+ff_bz:
+        ld      (hl), 0
+        inc     hl
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, ff_bz
+        ld      hl, SECBUF
+        ld      (hl), 0ebh
+        inc     hl
+        ld      (hl), 03ch
+        inc     hl
+        ld      (hl), 090h
+        ld      hl, oem_bytes
+        ld      de, SECBUF + 3
+        ld      bc, 8
+        ldir
+        ld      hl, 256
+        ld      (SECBUF + 11), hl       ; bytes/sector
+        ld      a, 2
+        ld      (SECBUF + 13), a        ; sectors/cluster
+        ld      hl, 1
+        ld      (SECBUF + 14), hl       ; reserved
+        ld      a, 2
+        ld      (SECBUF + 16), a        ; FATs
+        ld      hl, 112
+        ld      (SECBUF + 17), hl       ; root entries
+        ld      hl, 1280
+        ld      (SECBUF + 19), hl       ; total sectors
+        ld      a, 0ffh
+        ld      (SECBUF + 21), a        ; media
+        ld      hl, 4
+        ld      (SECBUF + 22), hl       ; sectors/FAT
+        ld      hl, 16
+        ld      (SECBUF + 24), hl       ; sectors/track
+        ld      hl, 2
+        ld      (SECBUF + 26), hl       ; heads
+        ld      a, 029h
+        ld      (SECBUF + 38), a        ; boot signature
+        ld      hl, volid_bytes
+        ld      de, SECBUF + 39
+        ld      bc, 4
+        ldir
+        ld      hl, lbl_bytes
+        ld      de, SECBUF + 43
+        ld      bc, 11
+        ldir
+        ld      hl, typ_bytes
+        ld      de, SECBUF + 54
+        ld      bc, 8
+        ldir
+        ld      a, 055h
+        ld      (SECBUF + 254), a
+        ld      a, 0aah
+        ld      (SECBUF + 255), a
+        ret
+
+; ff_fatimg: an empty FAT image in SECBUF (media
+; descriptor + reserved entries, rest zero).
+ff_fatimg:
+        ld      hl, SECBUF
+        ld      bc, 256
+ff_fz:
+        ld      (hl), 0
+        inc     hl
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, ff_fz
+        ld      a, 0ffh
+        ld      (SECBUF), a
+        ld      (SECBUF + 1), a
+        ld      (SECBUF + 2), a
+        ret
+
+oem_bytes:      db      "TOSFAT  "
+volid_bytes:    db      031h, 053h, 05fh, 054h
+lbl_bytes:      db      "TOS FAT12  "
+typ_bytes:      db      "FAT12   "
+
+msg_banner:     db      "FNEW - FORMAT A FOREIGN DISK", 13, 10, 0
+msg_fmtq:       db      "FORMAT (C=CP/M, F=FAT12)? ", 0
+msg_sure:       db      "ERASES THE DISK. SURE (Y/N)? ", 0
+msg_done_c:     db      "FORMATTED: CP/M (X1-2D)", 13, 10, 0
+msg_done_f:     db      "FORMATTED: FAT12", 13, 10, 0
+msg_now:        db      "DETECTED NOW: ", 0
+msg_fat:        db      "FAT", 13, 10, 0
+msg_cpm:        db      "CP/M", 13, 10, 0
+msg_other:      db      "OTHER", 13, 10, 0
+msg_tosd:       db      "TOSD DISK - REFUSED", 13, 10, 0
+msg_abort:      db      "ABORTED", 13, 10, 0
+msg_ioerr:      db      "DISK ERROR", 13, 10, 0
+
+fn_choice:      db      0
+linebuf:        ds      72

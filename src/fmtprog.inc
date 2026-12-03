@@ -1,0 +1,3380 @@
+; fmtprog.inc - foreign disk format layer for TOSD disk
+; programs (roadmap 55): format detection, the CP/M
+; (X1-2D DPB) driver and the FAT12 (256 B sector) driver,
+; the name mapping of spec 3.4/3.8, and TOSD streaming
+; read/write built on fs1prog.inc.
+;
+; The including program defines, before fs1prog.inc:
+;   IOCS_BASE   IOCS table address (0xE400 / 0xC400)
+;   DIRBUF      0x6800 by convention
+;   IDXBUF      0x6900 by convention
+; and, before this file:
+;   SECBUF      256 B sector buffer
+;   SECBUF2     256 B sector buffer
+;   FATBUF      1024 B FAT cache
+;   CPMDIR      2048 B CP/M directory cache
+;   STAGE       16 KB staging buffer (FCOPY swap copies)
+; and provides print/input via the IOCS calls below.
+; include order: fs1prog.inc, hubsig.inc, fmtprog.inc.
+;
+; Format kinds (fmt_kind):
+;   0 unknown / 1 TOSD legacy / 2 TOSD FS1 / 3 FAT /
+;   4 undecided (possibly Hu-BASIC, no signature) /
+;   5 CP/M / 6 Hu-BASIC (signature matched)
+;
+; Write discipline (brief, roadmap 55): detection never
+; writes. FAT writes need no extra confirmation (the
+; BPB is self-describing); CP/M writes are gated by the
+; CALLER (the format is heuristic) - FNEW's explicit
+; format choice and FCOPY's confirmation prompt are the
+; two gates. Unknown / undecided disks are never
+; written by the drivers.
+
+C_RTGET         equ     IOCS_BASE + 3 * 23
+
+; --- CP/M X1-2D DPB (spec 3.8) ---
+CPM_SPT         equ     32
+CPM_OFF         equ     4
+CPM_DIRREC      equ     CPM_OFF * CPM_SPT       ; 64
+CPM_NENT        equ     64
+CPM_DSM         equ     151
+CPM_DATAREC     equ     CPM_DIRREC + 8          ; 72
+CPM_BLKRECS     equ     8                       ; 2048 B / 256
+
+; --- physical layer (FD, drive 0) ---
+sec_read:       equ     C_DREAD                 ; de=rec, hl=buf
+sec_write:      equ     C_DWRITE
+
+; flush0: read a high record into SECBUF2 (FD flush
+; assist, see fs1prog.inc flush_fd). Record 0 itself
+; is NOT used: reading track 0 back makes the
+; emulator core drop pending track-0 writes (the
+; FAT area and root directory live there), while a
+; high record triggers the same write-back safely.
+; Destroys SECBUF2.
+flush0:
+        ld      de, 1000
+        ld      hl, SECBUF2
+        jp      C_DREAD
+
+; --- decimal printing ---
+; dv32 (4 bytes LE) /= 10 in place; a = remainder.
+div32_10:
+        ld      de, 0                   ; remainder (< 10 at
+        ld      b, 32                   ;  every step start,
+dv_l:                                   ;  <= 19 after the
+        or      a                       ;  shift, so d = 0)
+        ld      hl, dv32
+        rl      (hl)
+        inc     hl
+        rl      (hl)
+        inc     hl
+        rl      (hl)
+        inc     hl
+        rl      (hl)                    ; carry = old bit 31
+        rl      e
+        rl      d                       ; remainder = rem*2+bit
+        ld      a, e
+        sub     10
+        jr      c, dv_skip              ; remainder < 10
+        ld      e, a                    ; remainder -= 10
+        ld      a, (dv32)
+        or      1
+        ld      (dv32), a               ; quotient bit = 1
+dv_skip:
+        djnz    dv_l
+        ld      a, e
+        ret
+
+; prt_dec32: print hl:de (hl = high word) in decimal.
+prt_dec32:
+        ld      a, e
+        ld      (dv32), a
+        ld      a, d
+        ld      (dv32 + 1), a
+        ld      a, l
+        ld      (dv32 + 2), a
+        ld      a, h
+        ld      (dv32 + 3), a
+        ld      c, 0                    ; digit count
+pd_lp:
+        call    div32_10
+        add     a, '0'
+        push    af
+        inc     c
+        ld      a, (dv32)
+        ld      hl, dv32 + 1
+        or      (hl)
+        inc     hl
+        or      (hl)
+        inc     hl
+        or      (hl)
+        jr      nz, pd_lp
+pd_out:
+        pop     af
+        call    C_CONOUT
+        dec     c
+        jr      nz, pd_out
+        ret
+
+; prt_dec16: print hl in decimal.
+prt_dec16:
+        ld      e, l
+        ld      d, h
+        ld      hl, 0
+        jr      prt_dec32
+
+; prt_hex8: print a as two hex digits.
+prt_hex8:
+        push    af
+        rrca
+        rrca
+        rrca
+        rrca
+        call    ph_nib
+        pop     af
+ph_nib:
+        and     0fh
+        add     a, '0'
+        cp      '9' + 1
+        jr      c, ph_out
+        add     a, 'A' - '9' - 1
+ph_out:
+        jp      C_CONOUT
+
+; --- format detection ---
+; fmt_detect: classify the FD in drive 0. Reads only;
+; never writes. Sets (fmt_kind) and, for FAT, the BPB
+; fields. Uses DIRBUF, SECBUF, SECBUF2, CPMDIR.
+fmt_detect:
+        ; TOSD? record 32 starts with "TOSD"
+        ld      de, 32
+        ld      hl, SECBUF
+        call    C_DREAD
+        jr      c, fd_ioerr
+        ld      hl, SECBUF
+        call    chk_tosd
+        jr      nz, fd_not_tosd
+        ld      de, 40
+        ld      hl, SECBUF
+        call    C_DREAD
+        jr      c, fd_ioerr
+        ld      hl, SECBUF
+        ld      de, str_tosf
+        ld      b, 4
+        call    memcmp4
+        ld      a, 1
+        jr      nz, fd_set                ; legacy
+        ld      a, 2                      ; FS1
+        jr      fd_set
+fd_not_tosd:
+        ; FAT? record 0 = boot sector with a sane BPB
+        ld      de, 0
+        ld      hl, SECBUF
+        call    C_DREAD
+        jr      c, fd_ioerr
+        ld      de, 1
+        ld      hl, SECBUF2
+        call    C_DREAD
+        jr      c, fd_ioerr
+        call    bpb_check
+        jr      c, fd_not_fat
+        ld      a, 3
+        jr      fd_set
+fd_not_fat:
+        ; Hu-BASIC branch (signature interface)
+        call    hub_check
+        cp      1
+        jr      z, fd_hub
+        ld      (hub_res), a
+        ; CP/M? directory heuristic over records 64..71
+        call    cpm_load_dir
+        jr      c, fd_ioerr
+        call    cpm_heu
+        jr      c, fd_not_cpm
+        ld      a, 5
+        jr      fd_set
+fd_not_cpm:
+        ; blank (uniform fill) -> unknown; anything
+        ; else with no registered signature -> undecided
+        call    blank_check
+        jr      c, fd_unk
+        ld      a, (hub_res)
+        or      a
+        jr      nz, fd_unk              ; sigs exist, no match
+        ld      a, 4
+        jr      fd_set
+fd_unk:
+        xor     a
+        jr      fd_set
+fd_hub:
+        ld      a, 6
+fd_set:
+        ld      (fmt_kind), a
+        or      a                       ; carry clear
+        ret
+fd_ioerr:
+        scf
+        ret
+
+; chk_tosd: hl = buffer; z if it starts with "TOSD".
+chk_tosd:
+        ld      de, str_tosd
+        ld      b, 4
+        ; fall into memcmp4
+; memcmp4: compare b bytes at hl vs de; z = equal.
+memcmp4:
+        ld      a, (de)
+        cp      (hl)
+        ret     nz
+        inc     hl
+        inc     de
+        djnz    memcmp4
+        ret
+
+str_tosd:       db      "TOSD"
+str_tosf:       db      "TOSF"
+
+; bpb_check: SECBUF = boot sector. carry = not a sane
+; FAT BPB. On success the fmt_* fields are filled and
+; the FAT type (12/16/32) is in (fmt_fattyp).
+bpb_check:
+        ld      a, (SECBUF)             ; jump opcode
+        cp      0ebh
+        jr      z, bc_jmp
+        cp      0e9h
+        jr      nz, bc_badj
+bc_jmp:
+        jr      bc_jm2
+bc_badj:
+        jp      bc_bad
+bc_jm2:
+        ld      hl, (SECBUF + 11)       ; bytes/sector
+        ld      a, h
+        or      a
+        jr      nz, bc_bps_hi
+        ld      a, l
+        cp      128
+        jr      nz, bc_badj
+        ld      hl, 128
+        jr      bc_bps_ok
+bc_bps_hi:
+        ld      a, l
+        or      a
+        jr      nz, bc_badj              ; low byte must be 0
+        ld      a, h
+        cp      17
+        jr      nc, bc_badj              ; at most 4096
+        ld      b, a
+        dec     a
+        and     b
+        jr      nz, bc_badj              ; not a power of two
+        ld      h, b
+        ld      l, 0
+bc_bps_ok:
+        ld      (fmt_bps), hl
+        ld      a, (SECBUF + 13)        ; sectors/cluster
+        or      a
+        jr      z, bc_badj
+        ld      b, a
+        dec     a
+        and     b
+        jr      nz, bc_badj              ; not a power of two
+        ld      a, b
+        ld      (fmt_spc), a
+        ld      hl, (SECBUF + 14)       ; reserved sectors
+        ld      a, h
+        or      l
+        jr      z, bc_badj
+        ld      (fmt_res), hl
+        ld      a, (SECBUF + 16)        ; number of FATs
+        or      a
+        jr      z, bc_badj
+        cp      5
+        jr      nc, bc_badj
+        ld      (fmt_nfats), a
+        ld      hl, (SECBUF + 17)       ; root entries
+        ld      a, h
+        and     0f8h
+        jr      nz, bc_badj              ; rootent > 2047: no
+        ld      a, h
+        or      l
+        jr      z, bc_badj
+        ld      (fmt_rootent), hl
+        ld      hl, (SECBUF + 19)       ; total sectors 16
+        ld      a, h
+        or      l
+        jr      nz, bc_tot
+        ld      hl, (SECBUF + 32)       ; total sectors 32
+        ld      a, h
+        or      a
+        jr      nz, bc_badj              ; > 64K sectors: no
+        ld      hl, (SECBUF + 32)
+bc_tot:
+        ld      (fmt_total), hl
+        ld      a, (SECBUF + 21)        ; media byte
+        cp      0f0h
+        jr      c, bc_bad
+        ld      (fmt_media), a
+        ld      hl, (SECBUF + 22)       ; FAT size 16
+        ld      a, h
+        or      l
+        jr      z, bc_bad               ; FAT32 not handled
+        ld      (fmt_fatsz), hl
+        ; rootsec = res + nfats * fatsz
+        ld      de, (fmt_fatsz)
+        ld      hl, 0
+        ld      a, (fmt_nfats)
+bc_mul:
+        add     hl, de
+        dec     a
+        jr      nz, bc_mul
+        ld      de, (fmt_res)
+        add     hl, de
+        ld      (fmt_rootsec), hl
+        ; rootsecs = rootent * 32 / bps, must be exact
+        ld      hl, (fmt_rootent)
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; hl = rootent * 32
+        ld      de, (fmt_bps)
+        call    div16
+        ld      de, (dv_rem)
+        ld      a, d
+        or      e
+        jr      nz, bc_bad              ; not divisible
+        ld      (fmt_rootsecs), hl
+        ; datasec = rootsec + rootsecs
+        ld      de, (fmt_rootsec)
+        add     hl, de
+        ld      (fmt_datasec), hl
+        ; nclust = (total - datasec) / spc
+        ld      de, (fmt_total)
+        ex      de, hl
+        or      a
+        sbc     hl, de                  ; total - datasec
+        jr      c, bc_bad
+        ld      a, h
+        or      l
+        jr      z, bc_bad
+        ld      a, (fmt_spc)
+        ld      e, a
+        ld      d, 0
+        call    div16                   ; hl = nclust
+        ld      (fmt_nclust), hl
+        ; FAT type by cluster count
+        ld      de, 4085
+        or      a
+        sbc     hl, de
+        ld      a, 12
+        jr      c, bc_typ
+        ld      hl, (fmt_nclust)
+        ld      de, 65525
+        or      a
+        sbc     hl, de
+        ld      a, 16
+        jr      c, bc_typ
+        ld      a, 32
+bc_typ:
+        ld      (fmt_fattyp), a
+        or      a                       ; carry clear
+        ret
+bc_bad:
+        scf
+        ret
+
+; div16: hl = hl / de (unsigned 16/16). Quotient in
+; hl, remainder in (dv_rem). de is preserved.
+div16:
+        ld      (dv_div), de
+        ld      de, 0                   ; remainder
+        ld      a, 16
+        ld      (dv_cnt), a
+dv16_l:
+        add     hl, hl                  ; carry = next bit
+        rl      e
+        rl      d                       ; remainder <<= 1 + bit
+        push    hl
+        ld      h, d
+        ld      l, e
+        or      a
+        ld      bc, (dv_div)
+        sbc     hl, bc                  ; rem - divisor
+        jr      c, dv16_no              ; rem < divisor
+        ld      d, h
+        ld      e, l                    ; remainder = diff
+        pop     hl
+        inc     hl                      ; quotient bit = 1
+        jr      dv16_nx
+dv16_no:
+        pop     hl
+dv16_nx:
+        ld      a, (dv_cnt)
+        dec     a
+        ld      (dv_cnt), a
+        jr      nz, dv16_l
+        ld      (dv_rem), de
+        ld      de, (dv_div)
+        ret
+
+dv_div:         dw      0
+dv_rem:         dw      0
+dv_cnt:         db      0
+
+; blank_check: carry = the sampled records (record 0
+; in SECBUF, record 64 = CPMDIR[0..255]) are one uniform
+; fill byte (00/E5/FF/1A) - a blank or erased medium.
+blank_check:
+        ld      a, (SECBUF)
+        ld      hl, SECBUF
+        ld      b, 0
+bl_lp1:
+        cp      (hl)
+        jr      nz, bl_no
+        inc     hl
+        djnz    bl_lp1
+        ld      hl, CPMDIR
+        ld      b, 0
+bl_lp2:
+        cp      (hl)
+        jr      nz, bl_no
+        inc     hl
+        djnz    bl_lp2
+        ; a is the fill byte: accept the common fills
+        cp      0
+        jr      z, bl_yes
+        cp      0e5h
+        jr      z, bl_yes
+        cp      0ffh
+        jr      z, bl_yes
+        cp      1ah
+        jr      z, bl_yes
+        jr      bl_no
+bl_yes:
+        scf
+        ret
+bl_no:
+        or      a
+        ret
+
+; cpm_heu: validate the cached directory (CPMDIR)
+; against the X1-2D DPB. Every entry must be either
+; 0xE5 (free) or a plausible file extent: user <= 31,
+; name/ext bytes printable with the attribute bit
+; masked, EX <= 31, RC <= 128, block pointers <= DSM
+; (with zeros only after the blocks the RC needs).
+; An all-0xE5 directory passes (empty CP/M disk).
+; carry = the heuristic fails.
+cpm_heu:
+        ld      hl, CPMDIR
+        ld      (heu_ptr), hl
+        ld      b, CPM_NENT
+heu_ent:
+        push    bc
+        ld      hl, (heu_ptr)
+        ld      a, (hl)
+        cp      0e5h
+        jr      z, heu_next
+        cp      32
+        jr      nc, heu_bad             ; user number > 31
+        inc     hl
+        ld      c, 11                   ; name + ext bytes
+heu_nm:
+        ld      a, (hl)
+        and     7fh
+        cp      20h
+        jr      c, heu_bad
+        cp      7fh
+        jr      z, heu_bad
+        inc     hl
+        dec     c
+        jr      nz, heu_nm
+        ld      a, (hl)                 ; EX
+        cp      32
+        jr      nc, heu_bad
+        inc     hl
+        inc     hl                      ; skip S1
+        ld      a, (hl)                 ; S2
+        cp      32
+        jr      nc, heu_bad             ; implausible here
+        inc     hl
+        ld      a, (hl)                 ; RC
+        cp      129
+        jr      nc, heu_bad
+        ld      (heu_rc), a
+        inc     hl                      ; block pointers
+        ; needed pointers = ceil(RC*128 / 2048)
+        ld      a, (heu_rc)
+        add     a, 15
+        rrca
+        rrca
+        rrca
+        rrca
+        and     0fh                     ; a = needed (0..8)
+        ld      c, a
+        ld      b, 16
+heu_bp:
+        ld      a, (hl)
+        inc     hl
+        ld      d, a
+        ld      a, c
+        or      a
+        jr      z, heu_bz               ; beyond needed
+        dec     c
+        ld      a, d
+        or      a
+        jr      z, heu_bad              ; hole in the map
+        cp      CPM_DSM + 1
+        jr      nc, heu_bad
+        jr      heu_bn
+heu_bz:
+        ld      a, d
+        or      a
+        jr      nz, heu_bad             ; stray pointer
+heu_bn:
+        djnz    heu_bp
+heu_next:
+        ld      hl, (heu_ptr)
+        ld      de, 32
+        add     hl, de
+        ld      (heu_ptr), hl
+        pop     bc
+        djnz    heu_ent
+        or      a
+        ret
+heu_bad:
+        pop     bc
+        scf
+        ret
+
+heu_ptr:        dw      0
+heu_rc:         db      0
+
+; --- name mapping (spec 3.4 / 3.8) ---
+; Foreign 8.3 (FNAME8/FEXT3, space padded) <-> TOSD
+; NAMEBUF (10 bytes, space padded). Foreign -> TOSD:
+; name chars then ext chars, concatenated, truncated
+; to 10 bytes (ABCDEFGH.XYZ -> ABCDEFGHXY). TOSD ->
+; foreign: split at a well-placed '.', else positional
+; (first 8 = name, rest = ext); characters outside the
+; foreign-legal set make the name unmappable (carry).
+
+; map_to_tosd: FNAME8/FEXT3 -> NAMEBUF.
+map_to_tosd:
+        ld      hl, NAMEBUF
+        ld      b, 10
+        ld      a, ' '
+mt_pad:
+        ld      (hl), a
+        inc     hl
+        djnz    mt_pad
+        ld      de, NAMEBUF
+        ld      a, 10
+        ld      (mt_left), a
+        ld      hl, FNAME8
+        ld      b, 8
+        call    mt_cp
+        ld      hl, FEXT3
+        ld      b, 3
+mt_cp:
+        ld      a, (mt_left)
+        or      a
+        ret     z                       ; NAMEBUF full
+        ld      a, (hl)
+        cp      ' '
+        ret     z                       ; source exhausted
+        call    upcase
+        ld      (de), a
+        inc     hl
+        inc     de
+        ld      a, (mt_left)
+        dec     a
+        ld      (mt_left), a
+        djnz    mt_cp
+        ret
+
+mt_left:        db      0
+
+; map_from_tosd: NAMEBUF -> FNAME8/FEXT3.
+; carry = unmappable name.
+map_from_tosd:
+        ; find the token length (to the first space)
+        ld      hl, NAMEBUF
+        ld      b, 10
+        ld      c, 0
+mf_len:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, mf_lenok
+        inc     hl
+        inc     c
+        djnz    mf_len
+mf_lenok:
+        ld      a, c
+        ld      (mf_n), a
+        or      a
+        scf
+        ret     z                       ; empty: unmappable
+        ; look for '.': position 1..8, with 1..3 chars
+        ; after it and nothing else (a second dot or a
+        ; trailing dot makes it unmappable).
+        ld      hl, NAMEBUF
+        ld      b, c
+        ld      d, 0                    ; d = dot position
+        xor     a
+        ld      (mf_dotpos), a
+mf_dot:
+        ld      a, (hl)
+        cp      '.'
+        jr      z, mf_dotf
+        inc     hl
+        inc     d
+        djnz    mf_dot
+        jr      mf_pos                  ; no dot: positional
+mf_dotf:
+        ld      a, d
+        ld      (mf_dotpos), a
+        or      a
+        jr      z, mf_bad               ; leading dot
+        cp      9
+        jr      nc, mf_bad              ; dot past name part
+        ld      a, (mf_n)
+        sub     d
+        dec     a                       ; chars after dot
+        jr      z, mf_bad               ; trailing dot
+        cp      4
+        jr      nc, mf_bad              ; ext too long
+        ld      (mf_ext), a
+        ld      a, d
+        ld      (mf_nam), a
+        jr      mf_split
+mf_pos:
+        ld      a, (mf_n)
+        cp      9
+        jr      c, mf_pos1
+        ld      a, 8
+        ld      (mf_nam), a
+        ld      a, (mf_n)
+        sub     8
+        ld      (mf_ext), a
+        jr      mf_split
+mf_pos1:
+        ld      a, (mf_n)
+        ld      (mf_nam), a
+        xor     a
+        ld      (mf_ext), a
+mf_split:
+        ; fill FNAME8 with spaces, copy (mf_nam) chars
+        ld      hl, FNAME8
+        ld      b, 11
+        ld      a, ' '
+mf_fill:
+        ld      (hl), a
+        inc     hl
+        djnz    mf_fill
+        ld      hl, NAMEBUF
+        ld      de, FNAME8
+        ld      a, (mf_nam)
+        or      a
+        jr      z, mf_extcp
+        ld      b, a
+        call    mf_cpchk
+        ret     c
+mf_extcp:
+        ld      a, (mf_ext)
+        or      a
+        ret     z
+        ld      b, a
+        ; ext source offset: dotpos+1 with a dot, else
+        ; the positional cut at (mf_nam)
+        ld      a, (mf_dotpos)
+        or      a
+        jr      z, mf_expos
+        inc     a
+        jr      mf_exsrc
+mf_expos:
+        ld      a, (mf_nam)
+mf_exsrc:
+        ld      e, a
+        ld      d, 0
+        ld      hl, NAMEBUF
+        add     hl, de
+        ld      de, FEXT3
+        call    mf_cpchk
+        ret
+mf_bad:
+        scf
+        ret
+
+; mf_cpchk: copy b chars hl -> de, validating each
+; against the foreign-legal set. carry = illegal char.
+mf_cpchk:
+        ld      a, (hl)
+        call    mf_legal
+        ret     c
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    mf_cpchk
+        or      a
+        ret
+
+; mf_legal: a = char; returns it uppercased, carry if
+; not legal in a CP/M / FAT name: printable 0x21..0x7E
+; except " * + , / : ; < = > ? [ ] and '.'.
+mf_legal:
+        cp      21h
+        jr      c, mfl_bad
+        cp      7fh
+        jr      nc, mfl_bad
+        push    hl
+        push    bc
+        ld      hl, mf_illeg
+        ld      b, 16
+mfl_lp:
+        cp      (hl)
+        jr      z, mfl_popbad
+        inc     hl
+        djnz    mfl_lp
+        pop     bc
+        pop     hl
+        call    upcase
+        or      a
+        ret
+mfl_popbad:
+        pop     bc
+        pop     hl
+mfl_bad:
+        scf
+        ret
+
+mf_illeg:       db      '"*+,/:;<=>?[].'
+mf_n:           db      0
+mf_nam:         db      0
+mf_ext:         db      0
+mf_dotpos:      db      0
+
+; parse83: hl = text -> FNAME8/FEXT3 (token ends at
+; space, NUL or '/'; one optional '.'). Upper-cases.
+; carry = bad name. hl ends past the token.
+parse83:
+        push    hl
+        ld      hl, FNAME8
+        ld      b, 11
+        ld      a, ' '
+p83_fill:
+        ld      (hl), a
+        inc     hl
+        djnz    p83_fill
+        pop     hl
+        ld      de, FNAME8
+        ld      c, 8                    ; name capacity
+p83_nm:
+        ld      a, (hl)
+        or      a
+        jr      z, p83_ok
+        cp      ' '
+        jr      z, p83_ok
+        cp      '/'
+        jr      z, p83_ok
+        cp      '.'
+        jr      z, p83_ext
+        ld      a, c
+        or      a
+        jr      z, p83_bad              ; name too long
+        ld      a, (hl)
+        call    mf_legal
+        jr      c, p83_bad
+        ld      (de), a
+        inc     hl
+        inc     de
+        dec     c
+        jr      p83_nm
+p83_ext:
+        inc     hl                      ; skip the dot
+        ld      de, FEXT3
+        ld      c, 3
+p83_xl:
+        ld      a, (hl)
+        or      a
+        jr      z, p83_ok
+        cp      ' '
+        jr      z, p83_ok
+        cp      '/'
+        jr      z, p83_ok
+        cp      '.'
+        jr      z, p83_bad              ; second dot
+        ld      a, c
+        or      a
+        jr      z, p83_bad
+        ld      a, (hl)
+        call    mf_legal
+        jr      c, p83_bad
+        ld      (de), a
+        inc     hl
+        inc     de
+        dec     c
+        jr      p83_xl
+p83_ok:
+        ; empty name is an error
+        ld      a, (FNAME8)
+        cp      ' '
+        jr      z, p83_bad
+        or      a
+        ret
+p83_bad:
+        scf
+        ret
+
+; prt_83: print the 8.3 name at hl (name 8 bytes then
+; ext 3 bytes, the FAT layout; for CP/M entries call
+; with hl = entry + 1).
+prt_83:
+        push    hl
+        ld      b, 8
+        call    p83_p                   ; trimmed name
+        pop     hl
+        ld      de, 8
+        add     hl, de                  ; hl = ext
+        ld      a, (hl)
+        cp      ' '
+        ret     z
+        push    hl
+        ld      a, '.'
+        call    C_CONOUT
+        pop     hl
+        ld      b, 3
+        jr      p83_p                   ; trimmed ext
+p83_p:
+        ld      a, (hl)
+        cp      ' '
+        ret     z
+        push    hl
+        push    bc
+        and     7fh
+        call    C_CONOUT
+        pop     bc
+        pop     hl
+        inc     hl
+        djnz    p83_p
+        ret
+
+; --- CP/M driver (X1-2D DPB) ---
+; The 2 KB directory is cached in CPMDIR; writes go
+; through the cache and cpm_save_dir. The allocation
+; bitmap CPMBM (152 bits) is rebuilt by cpm_build_bm.
+
+; cpm_load_dir: CPMDIR <- records 64..71.
+cpm_load_dir:
+        ld      hl, CPMDIR
+        ld      (cd_ptr), hl
+        ld      de, CPM_DIRREC
+        ld      a, CPM_NENT * 32 / 256  ; 8 records
+cd_ld_l:
+        push    af
+        push    de
+        ld      hl, (cd_ptr)
+        call    C_DREAD
+        jr      c, cd_ld_e
+        pop     de
+        inc     de
+        ld      hl, (cd_ptr)
+        ld      bc, 256
+        add     hl, bc
+        ld      (cd_ptr), hl
+        pop     af
+        dec     a
+        jr      nz, cd_ld_l
+        or      a
+        ret
+cd_ld_e:
+        pop     de
+        pop     af
+        scf
+        ret
+
+; cpm_save_dir: CPMDIR -> records 64..71 + flush.
+cpm_save_dir:
+        ld      hl, CPMDIR
+        ld      (cd_ptr), hl
+        ld      de, CPM_DIRREC
+        ld      a, CPM_NENT * 32 / 256
+cd_sv_l:
+        push    af
+        push    de
+        ld      hl, (cd_ptr)
+        call    C_DWRITE
+        jr      c, cd_ld_e
+        pop     de
+        inc     de
+        ld      hl, (cd_ptr)
+        ld      bc, 256
+        add     hl, bc
+        ld      (cd_ptr), hl
+        pop     af
+        dec     a
+        jr      nz, cd_sv_l
+        jp      flush0
+
+cd_ptr:         dw      0
+
+; cpm_build_bm: rebuild CPMBM from CPMDIR; block 0 is
+; always allocated (directory). Also (cpm_free) =
+; number of free blocks.
+cpm_build_bm:
+        ld      hl, CPMBM
+        ld      b, 20
+        xor     a
+cb_z:
+        ld      (hl), a
+        inc     hl
+        djnz    cb_z
+        ld      a, 80h
+        ld      (CPMBM), a              ; block 0
+        ld      hl, CPMDIR
+        ld      (cd_ptr), hl
+        ld      b, CPM_NENT
+cb_ent:
+        push    bc
+        ld      hl, (cd_ptr)
+        ld      a, (hl)
+        cp      0e5h
+        jr      z, cb_nx
+        ld      de, 16
+        add     hl, de                  ; block pointers
+        ld      b, 16
+cb_bp:
+        ld      a, (hl)
+        inc     hl
+        or      a
+        jr      z, cb_bn
+        push    hl
+        call    bm_set
+        pop     hl
+cb_bn:
+        djnz    cb_bp
+cb_nx:
+        ld      hl, (cd_ptr)
+        ld      de, 32
+        add     hl, de
+        ld      (cd_ptr), hl
+        pop     bc
+        djnz    cb_ent
+        ; count free blocks 1..DSM
+        ld      hl, 0
+        ld      (cpm_free), hl
+        ld      a, 1
+cb_cnt:
+        push    af
+        call    bm_test
+        jr      nz, cb_used
+        ld      hl, (cpm_free)
+        inc     hl
+        ld      (cpm_free), hl
+cb_used:
+        pop     af
+        inc     a
+        cp      CPM_DSM + 1
+        jr      c, cb_cnt
+        ret
+
+; bm_set: mark block a in CPMBM. bm_test: z = free.
+bm_set:
+        push    hl
+        push    bc
+        ld      c, a
+        rrca
+        rrca
+        rrca
+        and     1fh                     ; byte index
+        ld      hl, CPMBM
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, c
+        and     07h
+        ld      b, a
+        ld      a, 80h
+        jr      z, bm_s2
+bm_s1:
+        rrca
+        djnz    bm_s1
+bm_s2:
+        or      (hl)
+        ld      (hl), a
+        pop     bc
+        pop     hl
+        ret
+
+bm_test:
+        push    hl
+        push    bc
+        ld      c, a
+        rrca
+        rrca
+        rrca
+        and     1fh
+        ld      hl, CPMBM
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, c
+        and     07h
+        ld      b, a
+        ld      a, 80h
+        jr      z, bm_t2
+bm_t1:
+        rrca
+        djnz    bm_t1
+bm_t2:
+        and     (hl)
+        pop     bc
+        pop     hl
+        ret                             ; z = free
+
+; cpm_alloc: -> a = a free block (marked), or carry.
+cpm_alloc:
+        ld      a, 1
+ca_l:
+        push    af
+        call    bm_test
+        jr      nz, ca_used
+        pop     af
+        push    af
+        call    bm_set
+        pop     af
+        or      a
+        ret
+ca_used:
+        pop     af
+        inc     a
+        cp      CPM_DSM + 1
+        jr      c, ca_l
+        scf
+        ret
+
+; cpm_find1: find the first entry of (cpm_user,
+; FNAME8/FEXT3). -> hl = entry, or carry.
+cpm_find1:
+        ld      hl, CPMDIR
+        ld      b, CPM_NENT
+cf_l:
+        push    hl
+        push    bc
+        ld      a, (hl)
+        ld      c, a
+        ld      a, (cpm_user)
+        cp      c
+        jr      nz, cf_no
+        inc     hl
+        ld      de, FNAME8
+        ld      b, 11
+cf_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, cf_no
+        inc     hl
+        inc     de
+        djnz    cf_cmp
+        pop     bc
+        pop     hl
+        or      a
+        ret
+cf_no:
+        pop     bc
+        pop     hl
+        ld      de, 32
+        add     hl, de
+        djnz    cf_l
+        scf
+        ret
+
+; cpm_ext_list: build CPMEXT (sorted extent pointers)
+; for (cpm_user, FNAME8/FEXT3); (cpm_next) = count,
+; (cpm_frecs) = total 128 B records. carry = absent.
+cpm_ext_list:
+        ld      a, 0
+        ld      (cpm_next), a
+        ld      hl, 0
+        ld      (cpm_frecs), hl
+        call    cpm_find1
+        ret     c
+        ; repeatedly pick the smallest unpicked key
+        xor     a
+        ld      (cpm_havep), a          ; no previous pick
+ce_pick:
+        ld      hl, CPMDIR
+        ld      (cd_ptr), hl
+        ld      b, CPM_NENT
+        ld      hl, 0
+        ld      (cpm_best), hl
+        ld      a, 255
+        ld      (cpm_bkey), a
+        ld      a, 255
+        ld      (cpm_bkey2), a
+ce_scan:
+        push    bc
+        ld      hl, (cd_ptr)
+        ld      a, (hl)
+        ld      c, a
+        ld      a, (cpm_user)
+        cp      c
+        jr      nz, ce_nx
+        push    hl
+        inc     hl
+        ld      de, FNAME8
+        ld      b, 11
+ce_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, ce_cmpn
+        inc     hl
+        inc     de
+        djnz    ce_cmp
+        pop     hl                      ; hl = entry
+        ; key = (S2 << 5) | (EX & 31): compare with the
+        ; previous pick; skip if <= previous
+        ld      de, 12
+        add     hl, de                  ; hl -> EX
+        ld      a, (hl)
+        and     1fh
+        ld      c, a                    ; c = key low
+        inc     hl
+        inc     hl                      ; hl -> S2
+        ld      a, (hl)
+        ld      (ce_s2), a
+        ld      a, (cpm_havep)
+        or      a
+        jr      z, ce_cand              ; first pick: all
+        ; full key as (S2, low) pair compare
+        ld      a, (cpm_pkey2)
+        ld      b, a
+        ld      a, (ce_s2)
+        cp      b
+        jr      c, ce_nx2               ; s2 < prev: used
+        jr      nz, ce_cand             ; s2 > prev: cand
+        ld      a, c
+        ld      b, a
+        ld      a, (cpm_pkey)
+        cp      b
+        jr      nc, ce_nx2              ; low <= prev: used
+ce_cand:
+        ; candidate if key < best key
+        ld      a, (cpm_bkey2)
+        ld      b, a
+        ld      a, (ce_s2)
+        cp      b
+        jr      nc, ce_nx2
+        jr      nz, ce_take
+        ld      a, c
+        ld      b, a
+        ld      a, (cpm_bkey)
+        cp      b
+        jr      nc, ce_nx2
+ce_take:
+        ld      a, (ce_s2)
+        ld      (cpm_bkey2), a
+        ld      a, c
+        ld      (cpm_bkey), a
+        ld      hl, (cd_ptr)
+        ld      (cpm_best), hl
+        jr      ce_nx2
+ce_cmpn:
+        pop     hl
+ce_nx:
+        pop     bc
+        ld      hl, (cd_ptr)
+        ld      de, 32
+        add     hl, de
+        ld      (cd_ptr), hl
+        dec     b
+        jp      nz, ce_scan
+        jr      ce_got
+ce_nx2:
+        pop     bc
+        ld      hl, (cd_ptr)
+        ld      de, 32
+        add     hl, de
+        ld      (cd_ptr), hl
+        dec     b
+        jp      nz, ce_scan
+ce_got:
+        ld      hl, (cpm_best)
+        ld      a, h
+        or      l
+        jr      z, ce_done              ; no more extents
+        ; append to CPMEXT, add RC to total
+        ld      a, (cpm_bkey)
+        ld      (cpm_pkey), a
+        ld      a, (cpm_bkey2)
+        ld      (cpm_pkey2), a
+        ld      a, 1
+        ld      (cpm_havep), a
+        ld      de, (cpm_best)
+        ld      hl, CPMEXT
+        ld      a, (cpm_next)
+        add     a, a
+        ld      c, a
+        ld      b, 0
+        add     hl, bc
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      hl, (cpm_best)
+        ld      de, 15
+        add     hl, de
+        ld      a, (hl)                 ; RC
+        ld      e, a
+        ld      d, 0
+        ld      hl, (cpm_frecs)
+        add     hl, de
+        ld      (cpm_frecs), hl
+        ld      a, (cpm_next)
+        inc     a
+        ld      (cpm_next), a
+        cp      40
+        jp      c, ce_pick
+ce_done:
+        ld      a, (cpm_next)
+        or      a
+        jr      z, ce_none
+        or      a
+        ret
+ce_none:
+        scf
+        ret
+
+ce_s2:          db      0
+
+; cpm_read_128: de = 128 B record index in the file
+; (cpm_ext_list must have run), hl = 128 B buffer.
+; Reads through SECBUF2 (256 B record granularity).
+; carry = index out of range / I/O error.
+cpm_read_128:
+        ld      (cr_idx), de
+        ld      (cr_ptr), hl
+        ld      hl, 0
+        ld      (cr_base), hl           ; records before ext
+        ld      hl, CPMEXT
+        ld      (cr_ep), hl
+        ld      a, (cpm_next)
+        or      a
+        jr      nz, cr_ext
+        jp      cr_bad
+cr_ext:
+        ld      hl, (cr_ep)
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (cr_ent), de
+        ld      hl, 15
+        add     hl, de
+        ld      a, (hl)                 ; RC of this extent
+        ld      (cr_rc), a
+        ld      e, a
+        ld      d, 0
+        ld      hl, (cr_base)
+        add     hl, de                  ; hl = base + RC
+        ex      de, hl
+        ld      hl, (cr_idx)
+        or      a
+        sbc     hl, de                  ; idx - (base+RC)
+        jr      c, cr_found             ; idx < base+RC
+        ld      hl, (cr_base)
+        ld      a, (cr_rc)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      (cr_base), hl
+        ld      hl, (cr_ep)
+        inc     hl
+        inc     hl
+        ld      (cr_ep), hl
+        jr      cr_ext
+cr_found:
+        ; offset within extent = idx - base (128 B units)
+        ld      hl, (cr_idx)
+        ld      de, (cr_base)
+        or      a
+        sbc     hl, de                  ; records into extent
+        ld      (cr_rec), hl
+        ld      a, l
+        and     0fh
+        ld      (cr_r16), a             ; records mod 16
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l                       ; hl = block index
+        ld      de, (cr_ent)
+        ld      bc, 16
+        ex      de, hl
+        add     hl, bc                  ; hl = entry + 16
+        add     hl, de                  ; hl = &pointer[blk]
+        ld      a, (hl)                 ; block number
+        or      a
+        jr      z, cr_bad
+        dec     a
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; (blk-1) * 8
+        ld      de, CPM_DATAREC
+        add     hl, de
+        ld      a, (cr_r16)
+        rrca
+        and     07h                     ; sector in block
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ex      de, hl                  ; de = record number
+        ld      hl, SECBUF2
+        call    C_DREAD
+        jr      c, cr_bad2
+        ; copy the right 128 B half
+        ld      hl, SECBUF2
+        ld      a, (cr_r16)
+        and     01h
+        jr      z, cr_cp
+        ld      de, 128
+        add     hl, de
+cr_cp:
+        ld      de, (cr_ptr)
+        ld      bc, 128
+        ldir
+        or      a
+        ret
+cr_bad:
+        scf
+        ret
+cr_bad2:
+        scf
+        ret
+
+cr_idx:         dw      0
+cr_base:        dw      0
+cr_ep:          dw      0
+cr_ptr:         dw      0
+cr_ent:         dw      0
+cr_rec:         dw      0
+cr_blk:         dw      0
+cr_srec:        dw      0
+cr_rc:          db      0
+cr_r16:         db      0
+
+; cpm_create: erase any existing entries of (cpm_user,
+; FNAME8/FEXT3) in the cache and reset the write state.
+; The bitmap is rebuilt afterwards (erased blocks are
+; free again). Directory is NOT saved yet.
+cpm_create:
+        ld      hl, CPMDIR
+        ld      (cd_ptr), hl
+        ld      b, CPM_NENT
+cc_l:
+        push    hl
+        push    bc
+        ld      a, (hl)
+        ld      c, a
+        ld      a, (cpm_user)
+        cp      c
+        jr      nz, cc_nx
+        inc     hl
+        ld      de, FNAME8
+        ld      b, 11
+cc_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, cc_nx
+        inc     hl
+        inc     de
+        djnz    cc_cmp
+        pop     bc
+        pop     hl
+        ld      (hl), 0e5h              ; erase the entry
+        push    hl
+        push    bc
+cc_nx:
+        pop     bc
+        pop     hl
+        ld      de, 32
+        add     hl, de
+        djnz    cc_l
+        xor     a
+        ld      (cpm_w_ent), a
+        ld      (cpm_w_ent + 1), a
+        ld      (cpm_w_exno), a
+        ld      (cpm_w_rc), a
+        ld      (cpm_w_blk), a
+        ld      (cpm_w_nptr), a
+        ld      a, 0
+        ld      (cpm_w_boff), a
+        ld      (cpm_w_boff + 1), a
+        jp      cpm_build_bm
+
+; cpm_new_entry: start a fresh extent entry in the
+; cache. -> (cpm_w_ent) set; carry = directory full.
+cpm_new_entry:
+        ld      hl, CPMDIR
+        ld      b, CPM_NENT
+cn_l:
+        ld      a, (hl)
+        cp      0e5h
+        jr      z, cn_found
+        ld      de, 32
+        add     hl, de
+        djnz    cn_l
+        scf
+        ret
+cn_found:
+        ld      (cpm_w_ent), hl
+        push    hl
+        ld      b, 32
+        xor     a
+cn_z:
+        ld      (hl), a
+        inc     hl
+        djnz    cn_z
+        pop     hl
+        ld      a, (cpm_user)
+        ld      (hl), a
+        inc     hl
+        ld      de, FNAME8
+        ld      bc, 11
+        ex      de, hl
+        ldir
+        ex      de, hl                  ; hl = entry + 12
+        ld      a, (cpm_w_exno)
+        and     1fh
+        ld      (hl), a                 ; EX
+        inc     hl
+        inc     hl                      ; S1 = 0 already
+        ld      a, (cpm_w_exno)
+        rrca
+        rrca
+        rrca
+        rrca
+        rrca
+        and     07h
+        ld      (hl), a                 ; S2
+        ld      a, (cpm_w_exno)
+        inc     a
+        ld      (cpm_w_exno), a
+        xor     a
+        ld      (cpm_w_rc), a
+        ld      (cpm_w_nptr), a
+        or      a
+        ret
+
+; cpm_write_128: append the 128 B at hl to the file
+; being written (cpm_create or cpm_write_resume first).
+; carry = disk full / directory full / I/O error.
+cpm_write_128:
+        ld      (cw_src), hl
+        ld      a, (cpm_w_blk)
+        or      a
+        jr      nz, cw_have
+        ; need a block: need an entry first if the
+        ; current one is absent or full (RC = 128)
+        ld      hl, (cpm_w_ent)
+        ld      a, h
+        or      l
+        jr      z, cw_new
+        ld      a, (cpm_w_rc)
+        cp      128
+        jr      nz, cw_alloc
+cw_new:
+        call    cpm_new_entry
+        ret     c
+cw_alloc:
+        call    cpm_alloc
+        ret     c
+        ld      (cpm_w_blk), a
+        ; store the pointer in the entry
+        ld      hl, (cpm_w_ent)
+        ld      de, 16
+        add     hl, de
+        ld      a, (cpm_w_nptr)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, (cpm_w_blk)
+        ld      (hl), a
+        ld      a, (cpm_w_nptr)
+        inc     a
+        ld      (cpm_w_nptr), a
+        ld      hl, 0
+        ld      (cpm_w_boff), hl
+cw_have:
+        ; record = DATAREC + (blk-1)*8 + boff/256
+        ld      a, (cpm_w_blk)
+        dec     a
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        ld      de, CPM_DATAREC
+        add     hl, de
+        ld      de, (cpm_w_boff)
+        ld      a, d                    ; boff / 256 = d
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      (cw_rec), hl
+        ; read-modify-write through SECBUF2
+        ex      de, hl
+        ld      hl, SECBUF2
+        call    C_DREAD
+        ret     c
+        ld      hl, SECBUF2
+        ld      a, (cpm_w_boff)
+        and     80h                     ; half select
+        jr      z, cw_cp
+        ld      de, 128
+        add     hl, de
+cw_cp:
+        ex      de, hl
+        ld      hl, (cw_src)
+        ld      bc, 128
+        ldir
+        ld      de, (cw_rec)
+        ld      hl, SECBUF2
+        call    C_DWRITE
+        ret     c
+        ; advance state
+        ld      hl, (cpm_w_boff)
+        ld      de, 128
+        add     hl, de
+        ld      (cpm_w_boff), hl
+        ld      a, h
+        cp      08h                     ; 2048 reached?
+        jr      nz, cw_rc
+        xor     a
+        ld      (cpm_w_blk), a          ; block full
+cw_rc:
+        ld      a, (cpm_w_rc)
+        inc     a
+        ld      (cpm_w_rc), a
+        ld      hl, (cpm_w_ent)
+        ld      de, 15
+        add     hl, de
+        ld      (hl), a                 ; entry RC
+        or      a
+        ret
+
+cw_src:         dw      0
+cw_rec:         dw      0
+
+; cpm_write_resume: set the write state to append to
+; the existing file (cpm_ext_list must have run).
+; carry = file absent.
+cpm_write_resume:
+        ld      a, (cpm_next)
+        or      a
+        jr      z, crs_bad
+        ; last extent = CPMEXT[next - 1]
+        dec     a
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, CPMEXT
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (cpm_w_ent), de
+        ld      hl, 15
+        add     hl, de
+        ld      a, (hl)                 ; RC of last extent
+        ld      (cpm_w_rc), a
+        ld      a, (cpm_next)
+        ld      (cpm_w_exno), a         ; next entry index
+        ; pointers used = ceil(RC / 16)
+        ld      a, (cpm_w_rc)
+        add     a, 15
+        rrca
+        rrca
+        rrca
+        rrca
+        and     0fh
+        ld      (cpm_w_nptr), a
+        ; position in the last block: (RC mod 16) * 128
+        ld      a, (cpm_w_rc)
+        and     0fh
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; * 128
+        ld      (cpm_w_boff), hl
+        ld      a, h
+        or      l
+        jr      z, crs_nb               ; block boundary
+        ; current block = pointer[nptr - 1]
+        ld      hl, (cpm_w_ent)
+        ld      de, 16
+        add     hl, de
+        ld      a, (cpm_w_nptr)
+        dec     a
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, (hl)
+        ld      (cpm_w_blk), a
+        or      a
+        ret
+crs_nb:
+        xor     a
+        ld      (cpm_w_blk), a          ; allocate on write
+        ret
+crs_bad:
+        scf
+        ret
+
+; cpm_close: finish a write: an empty file still gets
+; its (RC = 0) entry; then save the directory + flush.
+cpm_close:
+        ld      hl, (cpm_w_ent)
+        ld      a, h
+        or      l
+        jr      nz, ccl_save
+        call    cpm_new_entry
+        ret     c
+ccl_save:
+        jp      cpm_save_dir
+
+; --- FAT driver ---
+; Works on the BPB captured by fmt_detect. Only the
+; 256 B/sector geometry is driven (the TapeOS medium);
+; other geometries are reported by detection and
+; refused here. The FAT (<= 4 sectors) is cached in
+; FATBUF; fat_flush writes both FAT copies.
+
+; fat_begin: load FAT #0 into FATBUF. carry = the
+; format cannot be driven (bps != 256, FAT too big,
+; total beyond the medium).
+fat_begin:
+        ld      hl, (fmt_bps)
+        ld      de, 256
+        or      a
+        sbc     hl, de
+        jr      nz, fb_bad
+        ld      hl, (fmt_fatsz)
+        ld      a, h
+        or      a
+        jr      nz, fb_bad
+        ld      a, l
+        cp      5
+        jr      nc, fb_bad              ; FAT > 4 sectors
+        ld      hl, (fmt_total)
+        ld      de, 1281
+        or      a
+        sbc     hl, de
+        jr      nc, fb_bad              ; beyond the medium
+        ; clear FATBUF, load fatsz records from fmt_res
+        ld      hl, FATBUF
+        ld      bc, 1024
+fb_cl:
+        ld      (hl), 0
+        inc     hl
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, fb_cl
+        ld      de, (fmt_res)
+        ld      hl, FATBUF
+        ld      (cd_ptr), hl
+        ld      a, (fmt_fatsz)
+fb_ld:
+        push    af
+        push    de
+        ld      hl, (cd_ptr)
+        call    C_DREAD
+        jr      c, fb_e
+        pop     de
+        inc     de
+        ld      hl, (cd_ptr)
+        ld      bc, 256
+        add     hl, bc
+        ld      (cd_ptr), hl
+        pop     af
+        dec     a
+        jr      nz, fb_ld
+        or      a
+        ret
+fb_e:
+        pop     de
+        pop     af
+fb_bad:
+        scf
+        ret
+
+; clus_sec: hl = cluster -> hl = its first record.
+clus_sec:
+        dec     hl
+        dec     hl                      ; hl = cluster - 2
+        ld      a, (fmt_spc)
+cs_l:
+        cp      1
+        jr      z, cs_d
+        srl     a                       ; spc is a power of
+        add     hl, hl                  ; two: multiply by
+        jr      cs_l                    ; shifting
+cs_d:
+        ld      de, (fmt_datasec)
+        add     hl, de
+        ret
+
+; fat_get: hl = cluster -> hl = its FAT12 value.
+fat_get:
+        ld      (fg_c), hl
+        ld      e, l
+        ld      d, h
+        srl     h
+        rr      l                       ; hl = c / 2
+        add     hl, de                  ; hl = c + c/2
+        ld      de, FATBUF
+        add     hl, de                  ; hl = &pair
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = pair
+        ld      a, (fg_c)
+        and     01h
+        jr      nz, fg_odd
+        ld      a, d
+        and     0fh
+        ld      h, a
+        ld      l, e
+        ret
+fg_odd:
+        ; value = pair >> 4
+        ld      a, e
+        rrca
+        rrca
+        rrca
+        rrca
+        and     0fh                     ; a = low byte >> 4
+        ld      l, a
+        ld      a, d
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a                    ; a = high byte << 4
+        or      l
+        ld      l, a                    ; l = value low
+        ld      a, d
+        rrca
+        rrca
+        rrca
+        rrca
+        and     0fh                     ; a = high byte >> 4
+        ld      h, a
+        ret
+
+fg_c:           dw      0
+
+; fat_set: hl = cluster, de = value (12-bit).
+fat_set:
+        ld      (fg_c), hl
+        ld      (fs_v), de
+        ld      e, l
+        ld      d, h
+        srl     h
+        rr      l
+        add     hl, de
+        ld      de, FATBUF
+        add     hl, de
+        ld      (fs_p), hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = old pair
+        ld      a, (fg_c)
+        and     01h
+        jr      nz, fs_odd
+        ; even: pair = (old & 0xF000) | value
+        ld      a, d
+        and     0f0h
+        ld      d, a
+        ld      hl, (fs_v)
+        ld      a, h
+        and     0fh
+        or      d
+        ld      d, a
+        ld      e, l
+        jr      fs_st
+fs_odd:
+        ; odd: pair = (old & 0x000F) | (value << 4)
+        ld      a, e
+        and     0fh
+        ld      e, a
+        ld      hl, (fs_v)
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; value << 4
+        ld      d, h                    ; high byte replaced
+        ld      a, l
+        or      e
+        ld      e, a
+fs_st:
+        ld      hl, (fs_p)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ret
+
+fs_v:           dw      0
+fs_p:           dw      0
+
+; fat_flush: write FATBUF to every FAT copy + flush.
+fat_flush:
+        ld      a, (fmt_nfats)
+        ld      (ff_n), a
+        ld      de, (fmt_res)
+        ld      (ff_sec), de
+ffl_lp:
+        ld      hl, FATBUF
+        ld      (cd_ptr), hl
+        ld      a, (fmt_fatsz)
+        ld      de, (ff_sec)
+ff_wr:
+        push    af
+        push    de
+        ld      hl, (cd_ptr)
+        call    C_DWRITE
+        jr      c, ff_e
+        pop     de
+        inc     de
+        ld      hl, (cd_ptr)
+        ld      bc, 256
+        add     hl, bc
+        ld      (cd_ptr), hl
+        pop     af
+        dec     a
+        jr      nz, ff_wr
+        ld      hl, (ff_sec)
+        ld      de, (fmt_fatsz)
+        add     hl, de
+        ld      (ff_sec), hl
+        ld      a, (ff_n)
+        dec     a
+        ld      (ff_n), a
+        jr      nz, ffl_lp
+        jp      flush0
+ff_e:
+        pop     de
+        pop     af
+        scf
+        ret
+
+ff_n:           db      0
+ff_sec:         dw      0
+
+; fat_alloc: -> hl = a fresh cluster (marked 0xFFF in
+; FATBUF), or carry when the disk is full.
+fat_alloc:
+        ld      hl, 2
+        ld      (fa_c), hl
+fa_l:
+        ld      hl, (fa_c)
+        push    hl
+        call    fat_get
+        ld      a, h
+        or      l
+        pop     hl
+        jr      z, fa_found
+        ld      hl, (fa_c)
+        inc     hl
+        ld      (fa_c), hl
+        ld      de, (fmt_nclust)
+        inc     de
+        inc     de                      ; max cluster + 1
+        or      a
+        sbc     hl, de
+        jr      c, fa_l
+        scf
+        ret
+fa_found:
+        ld      hl, (fa_c)
+        push    hl
+        ld      de, 0fffh
+        call    fat_set
+        pop     hl
+        or      a
+        ret
+
+fa_c:           dw      0
+
+; fat_free_chain: hl = first cluster; zero its chain
+; in FATBUF.
+fat_free_chain:
+        ld      a, h
+        or      l
+        ret     z
+        ld      (fa_c), hl
+ffc_l:
+        ld      hl, (fa_c)
+        ld      de, 2
+        or      a
+        sbc     hl, de
+        ret     c                       ; below 2: done
+        ld      hl, (fa_c)
+        push    hl
+        call    fat_get
+        ld      (fa_c), hl              ; next
+        pop     hl
+        ld      de, 0
+        call    fat_set
+        ld      hl, (fa_c)
+        ld      de, 0ff8h
+        or      a
+        sbc     hl, de
+        jr      c, ffc_l
+        ret
+
+; --- directory iteration ---
+; (d_mode) 0 = root, 1 = subdirectory chain. (d_sec)
+; is the current sector, (d_off) the slot index 0..7,
+; (d_end) set at the end. SECBUF holds (d_sec).
+
+dir_open_root:
+        xor     a
+        ld      (d_mode), a
+        ld      hl, 0
+        ld      (pd_clus), hl
+        ld      hl, (fmt_rootsec)
+        ld      (d_sec), hl
+        jr      dir_load
+
+dir_open_clus:
+        ld      a, 1
+        ld      (d_mode), a
+        ld      (pd_clus), hl
+        ld      (d_clus), hl
+        xor     a
+        ld      (d_sidx), a
+        call    clus_sec
+        ld      (d_sec), hl
+        jr      dir_load
+
+dir_load:
+        xor     a
+        ld      (d_off), a
+        ld      (d_end), a
+        ld      de, (d_sec)
+        ld      hl, SECBUF
+        jp      C_DREAD
+
+; dir_slot: -> hl = the current slot in SECBUF, or
+; carry at the end.
+dir_slot:
+        ld      a, (d_end)
+        or      a
+        jr      nz, ds_end
+        ld      a, (d_off)
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a                    ; * 32
+        ld      e, a
+        ld      d, 0
+        ld      hl, SECBUF
+        add     hl, de
+        or      a
+        ret
+ds_end:
+        scf
+        ret
+
+; dir_adv: move to the next slot (loads the next
+; sector when needed). Sets (d_end) at the end.
+dir_adv:
+        ld      a, (d_off)
+        inc     a
+        ld      (d_off), a
+        cp      8
+        jr      nc, da_advsec           ; sector full:
+                                        ; advance
+        or      a                       ; same sector:
+        ret                             ; carry clear
+da_advsec:
+        xor     a
+        ld      (d_off), a
+        ld      a, (d_mode)
+        or      a
+        jr      nz, da_sub
+        ld      hl, (d_sec)
+        inc     hl
+        ld      (d_sec), hl
+        ld      de, (fmt_rootsec)
+        ld      de, (fmt_rootsecs)
+        ld      hl, (fmt_rootsec)
+        add     hl, de                  ; end sector
+        ex      de, hl
+        ld      hl, (d_sec)
+        or      a
+        sbc     hl, de
+        jr      nc, da_end
+        jr      dir_load_sec
+da_sub:
+        ld      a, (d_sidx)
+        inc     a
+        ld      (d_sidx), a
+        ld      e, a
+        ld      a, (fmt_spc)
+        cp      e
+        jr      nz, da_ssec
+        ; next cluster
+        ld      hl, (d_clus)
+        call    fat_get
+        ld      de, 0ff8h
+        or      a
+        sbc     hl, de
+        jr      nc, da_end
+        add     hl, de
+        ld      (d_clus), hl
+        xor     a
+        ld      (d_sidx), a
+        call    clus_sec
+        ld      (d_sec), hl
+        jr      dir_load_sec
+da_ssec:
+        ld      hl, (d_sec)
+        inc     hl
+        ld      (d_sec), hl
+dir_load_sec:
+        ld      de, (d_sec)
+        ld      hl, SECBUF
+        jp      C_DREAD
+da_end:
+        ld      a, 1
+        ld      (d_end), a
+        or      a
+        ret
+
+; dir_save_sec: write SECBUF back to (d_sec).
+dir_save_sec:
+        ld      de, (d_sec)
+        ld      hl, SECBUF
+        jp      C_DWRITE
+
+; dir_next: cooked iteration - skip deleted, LFN and
+; volume-label slots; stop at the 0x00 terminator.
+; -> hl = entry in SECBUF; carry = no more entries.
+dir_next:
+        call    dir_slot
+        ret     c
+        ld      a, (hl)
+        or      a
+        jr      z, dn_end               ; terminator
+        cp      0e5h
+        jr      z, dn_skip
+        ld      de, 11
+        add     hl, de
+        ld      a, (hl)
+        cp      0fh                     ; LFN
+        jr      z, dn_skip
+        and     08h                     ; volume label
+        jr      nz, dn_skip
+        call    dir_slot                ; hl = entry again
+        or      a
+        ret
+dn_skip:
+        call    dir_adv
+        ret     c
+        jr      dir_next
+dn_end:
+        scf
+        ret
+
+d_mode:         db      0
+d_clus:         dw      0
+d_sec:          dw      0
+d_sidx:         db      0
+d_off:          db      0
+d_end:          db      0
+
+; --- FAT paths, create, read, write ---
+
+; find_in_dir: FNAME8/FEXT3 vs the open directory
+; (cooked scan). -> hl = entry in SECBUF, (f_esec) /
+; (f_eoff) set; carry = not found.
+find_in_dir:
+        call    dir_next
+        ret     c
+        push    hl
+        ld      de, FNAME8
+        ld      b, 11
+fid_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, fid_no
+        inc     hl
+        inc     de
+        djnz    fid_cmp
+        pop     hl
+        ld      de, (d_sec)
+        ld      (f_esec), de
+        ld      a, (d_off)
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      (f_eoff), de
+        or      a
+        ret
+fid_no:
+        pop     hl
+        call    dir_adv
+        ret     c
+        jr      find_in_dir
+
+; fat_walk_dirs: hl = directory path text ('/'-split,
+; NUL-terminated, may be empty for root). Opens the
+; named directory. carry = a component is missing or
+; not a directory.
+fat_walk_dirs:
+        push    hl                      ; dir_open_root
+        call    dir_open_root         ; clobbers hl
+        pop     hl
+        ret     c
+        ld      a, (hl)
+        or      a
+        ret     z                       ; root itself
+fwd_l:
+        call    parse83                 ; -> FNAME8/FEXT3
+        ret     c
+        push    hl                      ; rest of the path
+        call    find_in_dir
+        jr      c, fwd_e
+        ld      de, 11
+        add     hl, de
+        ld      a, (hl)
+        and     10h
+        jr      z, fwd_e                ; not a directory
+        ld      de, 26 - 11
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl                  ; hl = cluster
+        call    dir_open_clus
+        jr      c, fwd_e
+        pop     hl
+        ld      a, (hl)
+        or      a
+        ret     z                       ; path exhausted
+        cp      '/'
+        ret     nz                      ; (parse83 stops
+        inc     hl                      ;  at '/' or NUL)
+        jr      fwd_l
+fwd_e:
+        pop     hl
+        scf
+        ret
+
+; fat_parent_of: hl = full path. Copies it to
+; PATHBUF, opens the parent directory, and parses
+; the final component into FNAME8/FEXT3.
+; carry = bad path / parent missing.
+fat_parent_of:
+        ld      de, PATHBUF
+        ld      b, 63
+fpo_cp:
+        ld      a, (hl)
+        ld      (de), a
+        or      a
+        jr      z, fpo_cpd
+        inc     hl
+        inc     de
+        djnz    fpo_cp
+        xor     a
+        ld      (de), a
+fpo_cpd:
+        ; find the last '/'
+        ld      hl, PATHBUF
+        ld      de, 0                   ; last slash ptr
+fpo_sl:
+        ld      a, (hl)
+        or      a
+        jr      z, fpo_sd
+        cp      '/'
+        jr      nz, fpo_sn
+        ld      d, h
+        ld      e, l
+fpo_sn:
+        inc     hl
+        jr      fpo_sl
+fpo_sd:
+        ld      a, d
+        or      e
+        jr      z, fpo_root             ; no slash: root
+        ex      de, hl                  ; hl = last slash
+        ld      (hl), 0                 ; parent | final
+        inc     hl
+        ld      (fpo_fin), hl
+        ld      hl, PATHBUF
+        call    fat_walk_dirs
+        ret     c
+        ld      hl, (fpo_fin)
+        jp      parse83
+fpo_root:
+        call    dir_open_root
+        ret     c
+        ld      hl, PATHBUF
+        jp      parse83
+
+fpo_fin:        dw      0
+
+; fat_find_path: hl = full path -> the entry copied
+; to FENTBUF, (f_esec)/(f_eoff) set. carry = absent.
+fat_find_path:
+        call    fat_parent_of
+        ret     c
+        call    find_in_dir
+        ret     c
+        ld      de, FENTBUF
+        ld      bc, 32
+        ldir
+        or      a
+        ret
+
+; fat_create_path: hl = full path. Prepares a write:
+; an existing file of the same name is truncated
+; (chain freed, slot kept, entry zeroed on disk);
+; otherwise the first free slot is claimed (the entry
+; itself is written by fat_close). Write state reset.
+; carry = error (directory in the way, dir full...).
+fat_create_path:
+        call    fat_parent_of
+        ret     c
+        ; pass 1: existing entry?
+        call    dir_load_sec0
+        jr      fc_scan
+fc_restart:
+        call    dir_open_again
+fc_scan:
+        call    dir_slot
+        jr      c, fc_free
+        ld      a, (hl)
+        or      a
+        jr      z, fc_term              ; terminator slot
+        cp      0e5h
+        jr      z, fc_del               ; deleted slot
+        jr      fc_live
+fc_term:
+        ld      a, (fc_pass2)
+        or      a
+        jr      nz, fc_claim            ; pass 2: claim it
+        jr      fc_free                 ; pass 1: absent
+fc_del:
+        ld      a, (fc_pass2)
+        or      a
+        jr      nz, fc_claim            ; pass 2: claim it
+        jr      fc_sadv                 ; pass 1: skip
+fc_live:
+        push    hl
+        ld      de, 11
+        add     hl, de
+        ld      a, (hl)
+        cp      0fh
+        pop     hl
+        jr      z, fc_sadv              ; LFN: not a match
+        push    hl
+        ld      de, FNAME8
+        ld      b, 11
+fc_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, fc_cmpn
+        inc     hl
+        inc     de
+        djnz    fc_cmp
+        pop     hl                      ; hl = the entry
+        ld      de, 11
+        add     hl, de
+        ld      a, (hl)
+        and     10h
+        jr      nz, fc_dirbad           ; a directory
+        ld      de, 26 - 11
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl                  ; old first cluster
+        push    hl
+        call    fat_free_chain
+        pop     hl
+        ; zero cluster + size in the on-disk entry
+        call    dir_slot
+        ld      de, 26
+        add     hl, de
+        ld      b, 6
+fc_z:
+        ld      (hl), 0
+        inc     hl
+        djnz    fc_z
+        call    dir_save_sec
+        ret     c
+        jr      fc_claim
+fc_cmpn:
+        pop     hl
+fc_sadv:
+        call    dir_adv
+        jr      nc, fc_scan
+fc_free:
+        ; pass 2: first free slot (restart the scan)
+        ld      a, (fc_pass2)
+        or      a
+        jr      nz, fc_full
+        ld      a, 1
+        ld      (fc_pass2), a
+        jr      fc_restart
+fc_claim:
+        ld      de, (d_sec)
+        ld      (fw_esec), de
+        ld      a, (d_off)
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      (fw_eoff), de
+        jr      fc_state
+fc_dirbad:
+        scf
+        ret
+fc_full:
+        scf
+        ret
+fc_state:
+        xor     a
+        ld      (fc_pass2), a
+        ld      hl, 0
+        ld      (fw_first), hl
+        ld      (fw_last), hl
+        ld      (fw_clus), hl
+        ld      (fw_size), hl
+        ld      (fw_size + 2), hl
+        ld      a, (fmt_spc)
+        ld      h, a
+        ld      l, 0                    ; csize = spc * 256
+        ld      (fw_csize), hl
+        ld      (fw_coff), hl           ; force allocation
+        ld      hl, FNAME8
+        ld      de, fw_name
+        ld      bc, 11
+        ldir
+        or      a
+        ret
+
+fc_pass2:       db      0
+
+; dir_load_sec0 / dir_open_again: restart the current
+; directory scan from its first sector. For the root
+; that is dir_open_root; for a subdirectory the chain
+; head is in (fc_dirclus), saved by fat_create_path's
+; caller-visible state... the parent dir was opened by
+; fat_parent_of; its first cluster is kept in
+; (pd_clus) by dir_open_clus (root: 0).
+dir_load_sec0:
+        ret                             ; scan already at
+                                        ; the start (pass 1
+                                        ; follows the open)
+dir_open_again:
+        ld      hl, (pd_clus)
+        ld      a, h
+        or      l
+        jp      z, dir_open_root
+        jp      dir_open_clus
+
+; fat_write_rec: hl = buffer, bc = valid bytes.
+; Appends one 256 B sector (the caller pads the tail
+; of the final sector). carry = full / I/O error.
+fat_write_rec:
+        ld      (fw_buf), hl
+        ld      hl, (fw_coff)
+        ld      de, (fw_csize)
+        or      a
+        sbc     hl, de
+        jr      nz, fw_wr
+        ; allocate a new cluster
+        call    fat_alloc
+        ret     c
+        ld      (fw_clus), hl
+        ld      de, (fw_first)
+        ld      a, d
+        or      e
+        jr      z, fw_first1
+        ld      hl, (fw_last)
+        ex      de, hl
+        ld      hl, (fw_clus)
+        ex      de, hl                  ; hl = last, de = new
+        call    fat_set
+        jr      fw_link
+fw_first1:
+        ld      hl, (fw_clus)
+        ld      (fw_first), hl
+fw_link:
+        ld      hl, (fw_clus)
+        ld      (fw_last), hl
+        ld      hl, 0
+        ld      (fw_coff), hl
+fw_wr:
+        ld      hl, (fw_clus)
+        call    clus_sec
+        ld      a, (fw_coff + 1)        ; coff / 256
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ex      de, hl                  ; de = record
+        ld      hl, (fw_buf)
+        call    C_DWRITE
+        ret     c
+        ld      hl, (fw_coff)
+        ld      de, 256
+        add     hl, de
+        ld      (fw_coff), hl
+        ; fw_size += bc
+        ld      hl, (fw_size)
+        add     hl, bc
+        ld      (fw_size), hl
+        ld      hl, (fw_size + 2)
+        ld      de, 0
+        adc     hl, de
+        ld      (fw_size + 2), hl
+        or      a
+        ret
+
+fw_buf:         dw      0
+
+; fat_close: write the entry (name, attr, timestamps,
+; first cluster, size) at (fw_esec)/(fw_eoff), then
+; flush the FATs. carry = I/O error.
+fat_close:
+        ld      de, (fw_esec)
+        ld      hl, SECBUF
+        call    C_DREAD
+        ret     c
+        ld      hl, SECBUF
+        ld      de, (fw_eoff)
+        add     hl, de
+        ld      (fcl_ent), hl
+        ld      de, fw_name
+        ex      de, hl
+        ld      bc, 11
+        ldir                            ; name -> entry+0
+        ld      hl, (fcl_ent)
+        ld      de, 11
+        add     hl, de
+        ld      (hl), 20h               ; attr: archive
+        inc     hl
+        ld      b, 14                   ; +12..+25 zero
+fcl_z:
+        ld      (hl), 0
+        inc     hl
+        djnz    fcl_z
+        call    fat_dostime             ; de = time,
+                                        ; hl = date
+        ld      (fcl_date), hl
+        ld      h, d
+        ld      l, e
+        ld      (fcl_time), hl
+        ld      hl, (fcl_ent)
+        ld      de, 14
+        add     hl, de
+        ld      de, (fcl_time)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d                 ; +14 create time
+        inc     hl
+        ld      de, (fcl_date)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d                 ; +16 create date
+        inc     hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d                 ; +18 access date
+        inc     hl                      ; +20 (EA index)
+        inc     hl                      ; +21
+        inc     hl                      ; -> +22
+        ld      de, (fcl_time)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d                 ; +22 write time
+        inc     hl
+        ld      de, (fcl_date)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d                 ; +24 write date
+        inc     hl
+        ld      de, (fw_first)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d                 ; +26 first cluster
+        inc     hl
+        ld      de, (fw_size)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d                 ; +28 size low
+        inc     hl
+        ld      de, (fw_size + 2)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d                 ; +30 size high
+        ld      de, (fw_esec)
+        ld      hl, SECBUF
+        call    C_DWRITE
+        ret     c
+        jp      fat_flush
+
+fcl_ent:        dw      0
+fcl_time:       dw      0
+fcl_date:       dw      0
+
+; fat_dostime: -> de = DOS time, hl = DOS date from
+; RTGET; on clock error de = 0, hl = 0x21 (1980-01-01).
+fat_dostime:
+        ld      hl, RTBUF
+        call    C_RTGET
+        jr      c, fdt_def
+        ld      a, (RTBUF)              ; year (2-digit)
+        cp      80
+        jr      nc, fdt_y                 ; 1980..1999
+        add     a, 20                     ; 2000..2079
+        jr      fdt_y2
+fdt_y:
+        sub     80
+fdt_y2:
+        ld      (fdt_yr), a
+        ; date = (yr << 9) | (month << 5) | day
+        ld      a, (RTBUF + 1)
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        ld      e, a
+        ld      a, (RTBUF + 2)
+        or      e
+        ld      e, a
+        ld      a, (fdt_yr)
+        add     a, a
+        ld      d, a                    ; yr << 1
+        ld      a, (RTBUF + 1)
+        rrca
+        rrca
+        rrca
+        and     01h                     ; month >> 3
+        or      d
+        ld      d, a                    ; date high byte
+        ld      h, d
+        ld      l, e
+        push    hl
+        ; time = (hour << 11) | (min << 5) | (sec >> 1)
+        ld      a, (RTBUF + 3)
+        add     a, a
+        add     a, a
+        add     a, a
+        ld      d, a                    ; hour << 3 (hi)
+        ld      a, (RTBUF + 4)
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        ld      e, a
+        ld      a, (RTBUF + 4)
+        rrca
+        rrca
+        rrca
+        and     07h
+        or      d
+        ld      d, a                    ; time high
+        ld      a, (RTBUF + 5)
+        rrca
+        and     1fh
+        or      e
+        ld      e, a                    ; time low
+        pop     hl
+        ret
+fdt_def:
+        ld      de, 0
+        ld      hl, 21h
+        ret
+
+fdt_yr:         db      0
+
+; fat_open_read: hl = full path. Sets the read state
+; from FENTBUF. carry = absent / a directory.
+fat_open_read:
+        call    fat_find_path
+        ret     c
+        ld      a, (FENTBUF + 11)
+        and     10h
+        jr      nz, fr_dir
+        ld      hl, (FENTBUF + 26)
+        ld      (fr_first), hl
+        ld      (fr_clus), hl
+        ld      hl, (FENTBUF + 28)
+        ld      (fr_left), hl
+        ld      hl, (FENTBUF + 30)
+        ld      (fr_left + 2), hl
+        ld      hl, 0
+        ld      (fr_coff), hl
+        ld      a, (fmt_spc)
+        ld      h, a
+        ld      l, 0
+        ld      (fr_csize), hl
+        ; empty file: no cluster needed
+        ld      hl, (fr_left)
+        ld      a, h
+        or      l
+        ret     nz
+        ld      hl, (fr_left + 2)
+        ld      a, h
+        or      l
+        ret     nz
+        ld      hl, 0
+        ld      (fr_clus), hl
+        ret
+fr_dir:
+        scf
+        ret
+
+; fat_read_rec: hl = buffer -> bc = bytes read (the
+; final partial sector is short). carry = EOF / error.
+fat_read_rec:
+        ld      (fr_buf), hl
+        ld      hl, (fr_left)
+        ld      a, h
+        or      l
+        jr      nz, fr_go
+        ld      hl, (fr_left + 2)
+        ld      a, h
+        or      l
+        jr      z, fr_eof
+fr_go:
+        ld      hl, (fr_clus)
+        ld      a, h
+        or      l
+        jr      z, fr_err               ; no cluster
+        ld      de, 0ff8h
+        or      a
+        sbc     hl, de
+        jr      nc, fr_err              ; chain ended early
+        ld      hl, (fr_clus)
+        call    clus_sec
+        ld      a, (fr_coff + 1)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ex      de, hl                  ; de = record
+        ld      hl, (fr_buf)
+        call    C_DREAD
+        jr      c, fr_err
+        ; bc = min(256, fr_left)
+        ld      bc, 256
+        ld      hl, (fr_left + 2)
+        ld      a, h
+        or      l
+        jr      nz, fr_sub              ; > 64 KB left
+        ld      hl, (fr_left)
+        ld      de, 257
+        or      a
+        sbc     hl, de
+        jr      nc, fr_sub              ; > 256 left
+        ld      hl, (fr_left)
+        ld      b, h
+        ld      c, l                    ; bc = fr_left
+fr_sub:
+        ; fr_left -= bc
+        ld      hl, (fr_left)
+        or      a
+        sbc     hl, bc
+        ld      (fr_left), hl
+        ld      hl, (fr_left + 2)
+        ld      de, 0
+        sbc     hl, de
+        ld      (fr_left + 2), hl
+        ; advance within / across clusters
+        ld      hl, (fr_coff)
+        ld      de, 256
+        add     hl, de
+        ld      (fr_coff), hl
+        ld      de, (fr_csize)
+        or      a
+        sbc     hl, de
+        jr      nz, fr_incl             ; still in cluster
+        ld      hl, (fr_clus)
+        call    fat_get
+        ld      (fr_clus), hl
+        ld      hl, 0
+        ld      (fr_coff), hl
+        or      a
+        ret
+fr_incl:
+        or      a
+        ret
+fr_eof:
+        scf
+        ret
+fr_err:
+        scf
+        ret
+
+fr_buf:         dw      0
+
+; --- TOSD streaming (on fs1prog.inc) ---
+; fs_read2 / fs_write2: de = record, hl = buffer, the
+; drive taken from (fs_drv).
+fs_read2:
+        ld      a, (fs_drv)
+        or      a
+        jp      z, C_DREAD
+        jp      C_RREAD
+
+fs_write2:
+        ld      a, (fs_drv)
+        or      a
+        jp      z, C_DWRITE
+        jp      C_RWRITE
+
+; tsd_read_open: NAMEBUF + (fs_drv) set by the caller.
+; -> (t_start)/(t_size)/(tsd_load) loaded, position 0.
+; carry = error / not TOSD / file absent.
+tsd_read_open:
+        call    fs_begin
+        ret     c
+        call    find_entry
+        ret     c
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ld      (t_start), de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ld      (t_size), de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (tsd_load), de
+        ld      hl, (t_start)
+        ld      (t_rec), hl
+        ld      hl, (t_size)
+        ld      (t_left), hl
+        or      a
+        ret
+
+; tsd_read_rec: hl = buffer -> bc = bytes (the final
+; sector may be short). carry = EOF / I/O error.
+tsd_read_rec:
+        ld      (tr_buf), hl
+        ld      hl, (t_left)
+        ld      a, h
+        or      l
+        jr      z, tr_eof
+        ld      bc, 256
+        ld      de, 256
+        or      a
+        sbc     hl, de
+        jr      nc, tr_full             ; >= 256 left
+        ld      hl, (t_left)
+        ld      b, h
+        ld      c, l
+        jr      tr_part
+tr_full:
+        ld      de, (t_rec)
+        ld      hl, (tr_buf)
+        call    fs_read2
+        jr      c, tr_err
+        ld      bc, 256
+        jr      tr_adv
+tr_part:
+        ld      de, (t_rec)
+        ld      hl, SECBUF2
+        call    fs_read2
+        jr      c, tr_err
+        ld      hl, SECBUF2
+        ld      de, (tr_buf)
+        push    bc
+        ldir
+        pop     bc
+tr_adv:
+        ld      hl, (t_rec)
+        inc     hl
+        ld      (t_rec), hl
+        ld      hl, (t_left)
+        or      a
+        sbc     hl, bc
+        ld      (t_left), hl
+        or      a
+        ret
+tr_eof:
+        scf
+        ret
+tr_err:
+        scf
+        ret
+
+tr_buf:         dw      0
+
+; tsd_write_begin: NAMEBUF + (fs_drv) set, de = size,
+; (tsd_load) set. Allocates (resident W rules: reuse
+; when it fits, else free + allocate; FS1 first-fit,
+; legacy append) and sets the write position.
+; carry = error / read-only / full / absent medium.
+tsd_write_begin:
+        ld      (t_size), de
+        ; sectors = ceil(size / 256)
+        ld      a, d
+        or      e
+        jr      z, tw_s0
+        dec     de
+        ld      a, d                    ; (size-1) >> 8
+        inc     a
+        ld      e, a
+        ld      d, 0
+        jr      tw_s1
+tw_s0:
+        ld      de, 0
+tw_s1:
+        ld      (t_sec), de
+        call    fs_begin
+        ret     c
+        ld      a, (fs_mode)
+        cp      2
+        jp      z, tw_ro
+        call    find_entry
+        jp      c, tw_alloc
+        ; existing: reuse if the new data fits
+        ld      (t_entry), hl
+        ld      a, (dirblk)
+        ld      (t_eblk), a
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ld      (t_start), de           ; old start
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = old size
+        ld      a, d
+        or      e
+        jr      z, tw_old0
+        dec     de
+        ld      a, d
+        inc     a
+        ld      e, a
+        ld      d, 0                    ; de = old sectors
+        jr      tw_cmp
+tw_old0:
+        ld      de, 0
+tw_cmp:
+        ld      hl, (t_sec)
+        or      a
+        sbc     hl, de                  ; new - old
+        jp      c, tw_state             ; fits: reuse
+        jp      z, tw_state
+        ; does not fit: free the old extent (FS1) and
+        ; the entry, then allocate afresh
+        ld      a, (fs_mode)
+        or      a
+        jr      z, tw_free1             ; legacy: no index
+        push    de                      ; old sectors
+        ld      hl, (t_start)
+        pop     de
+        call    fs_free_extent
+tw_free1:
+        ld      hl, (t_entry)
+        ld      (hl), 0
+        ld      a, (t_eblk)
+        ld      (dirblk), a
+        call    dir_save_n
+        ret     c
+tw_alloc:
+        ld      a, (fs_mode)
+        or      a
+        jp      nz, tw_ff               ; FS1: first-fit
+        ; legacy: append at the header next-free
+        call    find_free
+        ret     c
+        ld      (t_entry), hl
+        ld      a, (dirblk)
+        ld      (t_eblk), a
+        xor     a
+        ld      (dirblk), a
+        call    dir_load_n
+        ret     c
+        ld      hl, (DIRBUF + 6)
+        ld      (t_start), hl
+        ld      de, (t_sec)
+        add     hl, de
+        ld      de, (fs_cap)
+        inc     de
+        or      a
+        sbc     hl, de
+        jp      nc, tw_full             ; beyond capacity
+        ld      hl, (DIRBUF + 6)
+        ld      de, (t_sec)
+        add     hl, de
+        ld      (DIRBUF + 6), hl
+        call    dir_save_n
+        ret     c
+        ld      a, (t_eblk)
+        ld      (dirblk), a
+        call    dir_load_n
+        ret     c
+        jp      tw_state
+tw_ff:
+        ; first-fit over the FS1 free index in IDXBUF
+        ld      a, (IDXBUF + 4)
+        or      a
+        jp      z, tw_full              ; no extents
+        ld      b, a
+        ld      hl, IDXBUF + 8
+tw_ff_l:
+        push    bc
+        push    hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = ext start
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)                 ; bc = ext length
+        ld      hl, (t_sec)
+        or      a
+        sbc     hl, bc                  ; needed - length
+        jr      c, tw_fit               ; needed < length
+        jr      z, tw_fitx              ; exact fit
+        pop     hl
+        ld      de, 4
+        add     hl, de
+        pop     bc
+        djnz    tw_ff_l
+        jr      tw_full
+tw_fit:
+        pop     hl
+        pop     bc
+        ld      (t_start), de
+        push    hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = ext start
+        ld      hl, (t_sec)
+        add     hl, de                  ; new ext start
+        pop     de
+        ex      de, hl                  ; hl = ptr
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d                 ; start += needed
+        inc     hl
+        push    hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = ext length
+        ld      hl, (t_sec)
+        ex      de, hl
+        or      a
+        sbc     hl, de                  ; length - needed
+        ex      de, hl
+        pop     hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d                 ; length -= needed
+        call    idx_save
+        ret     c
+        jr      tw_newent
+tw_fitx:
+        pop     hl
+        pop     bc                      ; b = extents left
+        ld      (t_start), de
+        dec     b
+        ld      a, b
+        or      a
+        jr      z, tw_fx1
+        push    hl
+        ld      l, b
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl                  ; bytes to move
+        ld      b, h
+        ld      c, l
+        pop     hl
+        push    hl
+        ld      d, h
+        ld      e, l
+        inc     de
+        inc     de
+        inc     de
+        inc     de
+        ex      de, hl
+        ldir
+        pop     hl
+tw_fx1:
+        ld      a, (IDXBUF + 4)
+        dec     a
+        ld      (IDXBUF + 4), a
+        call    idx_save
+        ret     c
+tw_newent:
+        call    find_free
+        ret     c
+        ld      (t_entry), hl
+        ld      a, (dirblk)
+        ld      (t_eblk), a
+tw_state:
+        ; write the entry already now: a multi-chunk
+        ; copy re-opens it via tsd_write_resume, and a
+        ; partial copy stays coherent. tsd_write_end
+        ; rewrites the same values.
+        call    tw_fillent
+        ret     c
+        ld      hl, (t_start)
+        ld      (t_rec), hl
+        ld      hl, (t_size)
+        ld      (t_left), hl
+        or      a
+        ret
+tw_ro:
+        scf
+        ret
+tw_full:
+        scf
+        ret
+
+; tsd_write_rec: hl = buffer, bc = valid bytes.
+; Writes one sector (the final one may be partial).
+tsd_write_rec:
+        ld      (tw_buf), hl
+        ld      hl, (t_left)
+        ld      a, h
+        or      l
+        ret     z                       ; nothing to write
+        ld      de, 256
+        or      a
+        sbc     hl, de
+        jr      c, tw_part              ; < 256 left: bc ok
+        ld      de, (t_rec)
+        ld      hl, (tw_buf)
+        call    fs_write2
+        ret     c
+        ld      bc, 256
+        jr      tw_adv
+tw_part:
+        ; copy bc bytes into SECBUF2 (zero-filled) and
+        ; write that
+        push    bc
+        ld      hl, SECBUF2
+        ld      b, 0
+        xor     a
+tw_z:
+        ld      (hl), a
+        inc     hl
+        djnz    tw_z
+        ld      hl, (tw_buf)
+        ld      de, SECBUF2
+        pop     bc
+        push    bc
+        ldir
+        ld      de, (t_rec)
+        ld      hl, SECBUF2
+        call    fs_write2
+        pop     bc
+        ret     c
+tw_adv:
+        ld      hl, (t_rec)
+        inc     hl
+        ld      (t_rec), hl
+        ld      hl, (t_left)
+        or      a
+        sbc     hl, bc
+        ld      (t_left), hl
+        or      a
+        ret
+
+tw_buf:         dw      0
+
+; tw_fillent: write NAMEBUF/start/size/load into the
+; entry at (t_entry) in block (t_eblk) and save that
+; directory block.
+tw_fillent:
+        ld      a, (t_eblk)
+        ld      (dirblk), a
+        call    dir_load_n
+        ret     c
+        ld      hl, NAMEBUF
+        ld      de, (t_entry)
+        ld      bc, 10
+        ldir
+        ld      hl, (t_entry)
+        ld      de, 10
+        add     hl, de
+        ld      de, (t_start)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (t_size)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (tsd_load)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        jp      dir_save_n
+
+; tsd_write_end: fill in the directory entry and save
+; it (+ FD flush assist).
+tsd_write_end:
+        call    tw_fillent
+        ret     c
+        jp      flush_fd
+
+; tsd_write_resume: NAMEBUF + (fs_drv) + (t_size)
+; set by the caller, (twr_done) = bytes already
+; written (a multiple of 256). Re-establishes the
+; write position on the existing entry (the
+; allocation from the first tsd_write_begin stands).
+tsd_write_resume:
+        call    fs_begin
+        ret     c
+        call    find_entry
+        ret     c
+        ld      (t_entry), hl
+        ld      a, (dirblk)
+        ld      (t_eblk), a
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (t_start), de
+        ld      hl, (twr_done)
+        ld      a, h                    ; done >> 8
+        ld      e, a
+        ld      d, 0
+        ld      hl, (t_start)
+        add     hl, de
+        ld      (t_rec), hl
+        ld      hl, (t_size)
+        ld      de, (twr_done)
+        or      a
+        sbc     hl, de
+        ld      (t_left), hl
+        or      a
+        ret
+
+twr_done:       dw      0
+
+; --- layer variables ---
+fmt_kind:       db      0
+fmt_bps:        dw      0
+fmt_spc:        db      0
+fmt_res:        dw      0
+fmt_nfats:      db      0
+fmt_rootent:    dw      0
+fmt_total:      dw      0
+fmt_fatsz:      dw      0
+fmt_media:      db      0
+fmt_rootsec:    dw      0
+fmt_rootsecs:   dw      0
+fmt_datasec:    dw      0
+fmt_nclust:     dw      0
+fmt_fattyp:     db      0
+hub_res:        db      0
+dv32:           ds      4
+FNAME8:         ds      8
+FEXT3:          ds      3
+cpm_user:       db      0
+cpm_free:       dw      0
+cpm_next:       db      0
+cpm_frecs:      dw      0
+cpm_pkey:       db      0
+cpm_pkey2:      db      0
+cpm_bkey:       db      0
+cpm_bkey2:      db      0
+cpm_best:       dw      0
+cpm_havep:      db      0
+CPMBM:          ds      20
+CPMEXT:         ds      80
+cpm_w_ent:      dw      0
+cpm_w_exno:     db      0
+cpm_w_rc:       db      0
+cpm_w_blk:      db      0
+cpm_w_boff:     dw      0
+cpm_w_nptr:     db      0
+pd_clus:        dw      0
+f_esec:         dw      0
+f_eoff:         dw      0
+FENTBUF:        ds      32
+PATHBUF:        ds      64
+RTBUF:          ds      6
+fw_first:       dw      0
+fw_last:        dw      0
+fw_clus:        dw      0
+fw_coff:        dw      0
+fw_csize:       dw      0
+fw_size:        ds      4
+fw_esec:        dw      0
+fw_eoff:        dw      0
+fw_name:        ds      11
+fr_first:       dw      0
+fr_clus:        dw      0
+fr_coff:        dw      0
+fr_csize:       dw      0
+fr_left:        ds      4
+t_start:        dw      0
+t_size:         dw      0
+t_sec:          dw      0
+t_entry:        dw      0
+t_eblk:         db      0
+t_rec:          dw      0
+t_left:         dw      0
+tsd_load:       dw      0
+
+; get_line: hl = buffer, b = max chars. Reads a line
+; via GETLIN and NUL-terminates it at the entered
+; length. a = length.
+get_line:
+        call    C_GETLIN
+        push    hl
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      (hl), 0
+        pop     hl
+        ret
+
+; fat_open_append: hl = full path of an existing FAT
+; file. Sets the write state (fw_*) to append at its
+; current size; the entry slot is (fw_esec)/(fw_eoff)
+; so fat_close can finalize it. carry = absent / a
+; directory.
+fat_open_append:
+        call    fat_find_path
+        ret     c
+        ld      a, (FENTBUF + 11)
+        and     10h
+        jp      nz, foa_dir
+        ld      de, (f_esec)
+        ld      (fw_esec), de
+        ld      de, (f_eoff)
+        ld      (fw_eoff), de
+        ld      hl, FNAME8
+        ld      de, fw_name
+        ld      bc, 11
+        ldir
+        ld      hl, (FENTBUF + 26)
+        ld      (fw_first), hl
+        ld      hl, (FENTBUF + 28)
+        ld      (fw_size), hl
+        ld      hl, (FENTBUF + 30)
+        ld      (fw_size + 2), hl
+        ld      a, (fmt_spc)
+        ld      h, a
+        ld      l, 0
+        ld      (fw_csize), hl          ; cluster bytes
+        ; position: k = size / csize clusters in,
+        ; offset = size % csize. Compute by walking:
+        ; count full clusters in (fw_size).
+        ld      hl, (fw_size)
+        ld      de, (fw_size + 2)
+        ld      (foa_sz), hl
+        ld      (foa_sz + 2), de
+        ld      hl, (fw_first)
+        ld      (fw_last), hl
+        ld      (fw_clus), hl
+        ld      hl, 0
+        ld      (fw_coff), hl
+        ; if size == 0: force allocation on write, but
+        ; keep fw_first as-is (it is 0 for empty files)
+        ld      hl, (foa_sz)
+        ld      a, h
+        or      l
+        jr      nz, foa_walk
+        ld      hl, (foa_sz + 2)
+        ld      a, h
+        or      l
+        jr      nz, foa_walk
+        ld      hl, (fw_csize)
+        ld      (fw_coff), hl           ; allocate on write
+        or      a
+        ret
+foa_walk:
+        ; while (foa_sz) >= csize: subtract and advance
+        ; one cluster. Invariant: (fw_clus) holds the
+        ; cluster at byte offset (size - foa_sz).
+        ld      hl, (foa_sz + 2)
+        ld      a, h
+        or      l
+        jr      nz, foa_sub             ; high word: >=
+        ld      hl, (foa_sz)
+        ld      de, (fw_csize)
+        or      a
+        sbc     hl, de
+        jr      c, foa_pos              ; size < csize
+        jr      z, foa_exact            ; size == csize
+        ld      (foa_sz), hl            ; low -= csize
+        jr      foa_adv
+foa_sub:
+        ld      hl, (foa_sz)
+        ld      de, (fw_csize)
+        or      a
+        sbc     hl, de
+        ld      (foa_sz), hl
+        ld      hl, (foa_sz + 2)
+        ld      de, 0
+        sbc     hl, de
+        ld      (foa_sz + 2), hl
+foa_adv:
+        ld      hl, (fw_clus)
+        call    fat_get
+        ld      (fw_clus), hl
+        ld      (fw_last), hl
+        jr      foa_walk
+foa_exact:
+        ; the current cluster is exactly full; the
+        ; next write allocates a fresh one after it.
+        ld      hl, (fw_csize)
+        ld      (fw_coff), hl
+        jr      foa_done
+foa_pos:
+        ; fw_coff = remaining size (< csize)
+        ld      hl, (foa_sz)
+        ld      (fw_coff), hl
+foa_done:
+        or      a
+        ret
+foa_dir:
+        scf
+        ret
+
+foa_sz:         ds      4
