@@ -1,10 +1,18 @@
 ; hubsig.inc - Hu-BASIC disk signature interface for the
 ; format-detection layer (roadmap 55). The detection
 ; layer (fmtprog.inc) asks this unit whether the inserted
-; FD is a Hu-BASIC disk (S-OS disks included). The actual
-; signature bytes are the property of the Hu-BASIC format
-; work (roadmap 56): that job REPLACES the table below
-; with the real signature(s) once its survey fixes them.
+; FD is a Hu-BASIC disk (S-OS disks included). The
+; signature bytes were fixed by the Hu-BASIC format work
+; (roadmap 56) from the published format documentation
+; (HuDisk format notes; L3DiskEx DiskBasicSpec): every
+; Hu-BASIC-family disk carries the 32-byte boot header
+; in record 0 whose extension field (+14..+16) is the
+; fixed string "Sys" (the documented boot condition,
+; together with the boot flag 0x01 at +0). S-OS disks
+; boot through the same header (their system file is
+; named SWORD, extension "Sys"), so they match too, as
+; the brief requires. The header layout is also the
+; reproduction's own boot contract (spec 3.5).
 ;
 ; Interface contract (fixed by roadmap 55, spec 3.8):
 ;   hub_check: SECBUF holds FD record 0, SECBUF2 holds
@@ -19,11 +27,9 @@
 ;   start of record 0; bit 7 set = the bytes live in
 ;   record 1 instead), a length (1 byte, 1..14), then
 ;   the signature bytes. The table ends with an entry
-;   whose length byte is 0.
-;
-; This file ships with an EMPTY table: hub_check can
-; only answer 0. Roadmap 56 fills the table; no other
-; code changes are needed.
+;   whose length byte is 0. Entries are ALTERNATIVES:
+;   the first entry that matches decides (hub_check
+;   returns 1 at the first full match).
 
 hub_check:
         ld      hl, hub_sigtab
@@ -86,7 +92,15 @@ hub_off:        db      0
 hub_len:        db      0
 hub_ent:        dw      0
 
-; The signature table. Roadmap 56 registers the Hu-BASIC
-; signature here. Entry format: offset, length, bytes.
+; The signature table (roadmap 56). One entry: the
+; boot header's extension field, record 0 offset 14,
+; length 3, the bytes "Sys". A single contiguous field
+; is used because table entries are alternatives (any
+; one match decides), so a weaker second entry (e.g.
+; the boot flag alone) would only widen the match.
+; Disks formatted without the boot header (some host
+; tools write none) do not match and stay "unknown" -
+; a documented limitation (see hubasic-format.md).
 hub_sigtab:
-        db      0, 0                    ; empty: end of table
+        db      14, 3, "Sys"
+        db      0, 0                    ; end of table

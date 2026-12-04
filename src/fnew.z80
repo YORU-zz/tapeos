@@ -6,9 +6,12 @@
 ; format was only guessed; FNEW is the user's
 ; explicit determination, so it may format. TOSD
 ; disks (legacy or FS1) are refused - they are
-; initialized by the TOSD tools, not here. After
-; formatting, detection is run again and its result
-; printed as proof.
+; initialized by the TOSD tools, not here. Hu-BASIC
+; disks are refused too (roadmap 56): the signature
+; identifies them positively, so they are data
+; disks, not blank/unknown ones. After formatting,
+; detection is run again and its result printed as
+; proof.
 ;
 ; Assemble from the tapeos/ directory. Machine
 ; variants define FMT_MZ to switch IOCS to 0xC400.
@@ -18,12 +21,14 @@ IOCS_BASE       equ     0c400h
         ELSE
 IOCS_BASE       equ     0e400h
         ENDIF
-DIRBUF          equ     06800h
-IDXBUF          equ     06900h
-SECBUF          equ     06a00h
-SECBUF2         equ     06b00h
-FATBUF          equ     06c00h
-CPMDIR          equ     07000h
+; Buffer block 0x7000..0x8000 (roadmap 56: moved up
+; from 0x6800 - the binary must end below 0x7000).
+DIRBUF          equ     07000h
+IDXBUF          equ     07100h
+SECBUF          equ     07200h
+SECBUF2         equ     07300h
+FATBUF          equ     07400h
+CPMDIR          equ     07800h
 STAGE           equ     08000h
 
         org     04000h
@@ -43,6 +48,10 @@ fnew_main:
         jp      z, fn_tosd
         cp      2
         jp      z, fn_tosd
+        cp      6
+        jp      z, fn_hub               ; a positively
+        ; identified Hu-BASIC disk is a data disk, not
+        ; a blank/unknown one (roadmap 56)
         ld      hl, msg_fmtq
         call    C_PRTMSG
         ld      hl, linebuf
@@ -111,6 +120,10 @@ fn_pc:
         ret
 fn_tosd:
         ld      hl, msg_tosd
+        call    C_PRTMSG
+        ret
+fn_hub:
+        ld      hl, msg_hub
         call    C_PRTMSG
         ret
 fn_abort:
@@ -344,6 +357,7 @@ msg_fat:        db      "FAT", 13, 10, 0
 msg_cpm:        db      "CP/M", 13, 10, 0
 msg_other:      db      "OTHER", 13, 10, 0
 msg_tosd:       db      "TOSD DISK - REFUSED", 13, 10, 0
+msg_hub:        db      "HU-BASIC DISK - REFUSED", 13, 10, 0
 msg_abort:      db      "ABORTED", 13, 10, 0
 msg_ioerr:      db      "DISK ERROR", 13, 10, 0
 

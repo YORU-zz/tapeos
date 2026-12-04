@@ -2,20 +2,25 @@
 ; programs (roadmap 55): format detection, the CP/M
 ; (X1-2D DPB) driver and the FAT12 (256 B sector) driver,
 ; the name mapping of spec 3.4/3.8, and TOSD streaming
-; read/write built on fs1prog.inc.
+; read/write built on fs1prog.inc. The Hu-BASIC (X1 2D)
+; driver was added by roadmap 56 (see its section).
 ;
 ; The including program defines, before fs1prog.inc:
 ;   IOCS_BASE   IOCS table address (0xE400 / 0xC400)
-;   DIRBUF      0x6800 by convention
-;   IDXBUF      0x6900 by convention
+;   DIRBUF      0x7000 by convention
+;   IDXBUF      0x7100 by convention
 ; and, before this file:
-;   SECBUF      256 B sector buffer
-;   SECBUF2     256 B sector buffer
-;   FATBUF      1024 B FAT cache
-;   CPMDIR      2048 B CP/M directory cache
+;   SECBUF      256 B sector buffer (0x7200)
+;   SECBUF2     256 B sector buffer (0x7300)
+;   FATBUF      1024 B FAT cache (0x7400)
+;   CPMDIR      2048 B CP/M directory cache (0x7800)
 ;   STAGE       16 KB staging buffer (FCOPY swap copies)
 ; and provides print/input via the IOCS calls below.
 ; include order: fs1prog.inc, hubsig.inc, fmtprog.inc.
+; (The buffer block sat at 0x6800..0x7800 in roadmap 55;
+; roadmap 56 moved it to 0x7000..0x8000 because the
+; tools outgrew the 0x4000..0x6800 code area - a tool's
+; own variables must never reach the buffer block.)
 ;
 ; Format kinds (fmt_kind):
 ;   0 unknown / 1 TOSD legacy / 2 TOSD FS1 / 3 FAT /
@@ -3194,6 +3199,1217 @@ tsd_write_resume:
 
 twr_done:       dw      0
 
+; --- Hu-BASIC driver (X1 2D, roadmap 56) ---
+; The third foreign format, on the layout documented
+; from public sources (HuDisk format notes by
+; BouKiCHi; the L3DiskEx DiskBasicSpec and the two
+; open-source implementations - see the survey in
+; hubasic-format.md). A group (cluster) is 16 records
+; (4 KB); 80 groups (0..79). Group 0 is the
+; management track (boot header at record 0, group
+; table at record 14), group 1 holds the directory
+; (records 16..31). The group table (one byte per
+; group: 00h = free, 01h..7Fh = next group,
+; 80h..FFh = final group with code-80h+1 used
+; sectors) is cached in FATBUF (the FAT cache is
+; idle on a Hu-BASIC disk). The directory (128
+; entries of 32 bytes) is iterated sector-at-a-time
+; through SECBUF, like the FAT directory; a found
+; entry is copied to FENTBUF (likewise shared).
+; Entry layout: +0 type (01h Bin / 02h Bas / 04h
+; Asc / 80h directory; attribute bits 10h hidden,
+; 20h verify, 40h read-only; 00h = deleted, FFh =
+; end of directory), +1..13 name, +14..16 ext,
+; +17 password (20h = none), +18 size LE16 (0 for
+; Asc - not recorded), +20 load LE16, +22 exec
+; LE16, +24..28 date/time (BCD year, (month<<4)|
+; weekday, BCD day / hour / minute), +29..31 start
+; group in the 7-bit split encoding (+30 bits
+; 0..6, +31 bits 7..13, +29 bits 14..).
+; Asc data ends at the first 1Ah (Hu-BASIC) or 00h
+; (S-OS) byte of the chain; the size field is not
+; used for Asc files. Subdirectories are listed and
+; refused as copy sources/targets, never entered.
+
+HUB_FATREC      equ     14
+HUB_DIRREC      equ     16
+HUB_NGROUPS     equ     80
+
+; hub_load_fat: group table (record 14) -> FATBUF.
+; The system chain head (table[0] = 01h) is required
+; by both reference implementations, so it is
+; validated here. carry = I/O error / not a
+; Hu-BASIC structure.
+hub_load_fat:
+        ld      de, HUB_FATREC
+        ld      hl, FATBUF
+        call    C_DREAD
+        ret     c
+        ld      a, (FATBUF)
+        cp      01h
+        ret     z                       ; carry clear
+        scf
+        ret
+
+; hub_save_fat: FATBUF -> record 14 + flush.
+hub_save_fat:
+        ld      de, HUB_FATREC
+        ld      hl, FATBUF
+        call    C_DWRITE
+        ret     c
+        jp      flush0
+
+; hub_dir_open: start a directory scan (SECBUF =
+; record 16, slot offset 0). carry = I/O error.
+hub_dir_open:
+        ld      de, HUB_DIRREC
+        ld      (hd_sec), de
+        xor     a
+        ld      (hd_off), a
+        ld      (hd_end), a
+        ld      hl, SECBUF
+        jp      C_DREAD
+
+; hub_dir_slot: -> hl = the current entry in SECBUF;
+; carry at the end of the directory.
+hub_dir_slot:
+        ld      a, (hd_end)
+        or      a
+        jr      nz, hdsl_end
+        ld      a, (hd_off)
+        ld      e, a
+        ld      d, 0
+        ld      hl, SECBUF
+        add     hl, de
+        or      a
+        ret
+hdsl_end:
+        scf
+        ret
+
+; hub_dir_adv: move to the next slot (loads the
+; next record when needed); sets (hd_end) past the
+; last directory record. carry = I/O error.
+hub_dir_adv:
+        ld      a, (hd_off)
+        add     a, 32
+        ld      (hd_off), a
+        ret     nc                      ; same record
+        ld      hl, (hd_sec)
+        inc     hl
+        ld      (hd_sec), hl
+        ld      a, l
+        cp      HUB_DIRREC + 16
+        jr      c, hda_ld
+        ld      a, 1
+        ld      (hd_end), a
+        or      a
+        ret
+hda_ld:
+        ex      de, hl
+        ld      hl, SECBUF
+        jp      C_DREAD
+
+; hub_dir_next: cooked iteration - skip deleted
+; entries, stop at the FFh terminator. -> hl =
+; entry in SECBUF, (hub_esec)/(hub_eoff) = its
+; position; carry = no more entries / I/O error.
+hub_dir_next:
+        call    hub_dir_slot
+        ret     c
+        ld      a, (hl)
+        cp      0ffh
+        jr      z, hdn_end
+        or      a
+        jr      z, hdn_skip             ; deleted
+        ld      de, (hd_sec)
+        ld      (hub_esec), de
+        ld      a, (hd_off)
+        ld      (hub_eoff), a
+        or      a
+        ret
+hdn_skip:
+        call    hub_dir_adv
+        ret     c
+        jr      hub_dir_next
+hdn_end:
+        ld      a, 1
+        ld      (hd_end), a
+        scf
+        ret
+
+; hub_cmpname: hl = entry in SECBUF vs HUBNAME /
+; HUBEXT (the 16 bytes are contiguous in both),
+; case-insensitive (both sides folded). z = match.
+; hl is preserved.
+hub_cmpname:
+        push    hl
+        inc     hl                      ; entry + 1
+        ld      de, HUBNAME
+        ld      b, 16
+hcn_l:
+        ld      a, (de)
+        call    upcase
+        ld      c, a
+        ld      a, (hl)
+        call    upcase
+        cp      c
+        jr      nz, hcn_no
+        inc     hl
+        inc     de
+        djnz    hcn_l
+        pop     hl
+        xor     a                       ; z
+        ret
+hcn_no:
+        pop     hl
+        ld      a, 1
+        or      a                       ; nz
+        ret
+
+; hub_find: HUBNAME/HUBEXT -> the first matching
+; entry (first-seen wins, spec 3.8) copied to
+; FENTBUF, (hub_esec)/(hub_eoff) set. carry =
+; absent / I/O error.
+hub_find:
+        call    hub_dir_open
+        ret     c
+hf_l:
+        call    hub_dir_next
+        ret     c
+        call    hub_cmpname
+        jr      nz, hf_nx
+        ld      de, FENTBUF
+        ld      bc, 32
+        ldir
+        or      a
+        ret
+hf_nx:
+        call    hub_dir_adv
+        ret     c
+        jr      hf_l
+
+; hub_find_slot: -> (hub_esec)/(hub_eoff) = the
+; first reusable slot (deleted 00h or the FFh
+; terminator) in scan order. carry = directory
+; full / I/O error.
+hub_find_slot:
+        call    hub_dir_open
+        ret     c
+hfs_l:
+        call    hub_dir_slot
+        ret     c
+        ld      a, (hl)
+        or      a
+        jr      z, hfs_got
+        cp      0ffh
+        jr      z, hfs_got
+        call    hub_dir_adv
+        ret     c
+        jr      hfs_l
+hfs_got:
+        ld      de, (hd_sec)
+        ld      (hub_esec), de
+        ld      a, (hd_off)
+        ld      (hub_eoff), a
+        or      a
+        ret
+
+; hub_gget: a = group -> a = its group-table byte.
+hub_gget:
+        ld      e, a
+        ld      d, 0
+        ld      hl, FATBUF
+        add     hl, de
+        ld      a, (hl)
+        ret
+
+; hub_gset: a = group, b = value.
+hub_gset:
+        ld      e, a
+        ld      d, 0
+        ld      hl, FATBUF
+        add     hl, de
+        ld      (hl), b
+        ret
+
+; hub_galloc: -> a = a fresh group (searched from
+; group 2), provisionally marked 8Fh. carry = full.
+hub_galloc:
+        ld      a, 2
+hga_l:
+        push    af
+        call    hub_gget
+        or      a
+        jr      z, hga_got
+        pop     af
+        inc     a
+        cp      HUB_NGROUPS
+        jr      c, hga_l
+        scf
+        ret
+hga_got:
+        pop     af
+        push    af
+        ld      b, 08fh
+        call    hub_gset
+        pop     af
+        or      a
+        ret
+
+; hub_gfree: a = start group; free its chain in
+; the table (at most 80 steps, so a corrupt chain
+; cannot loop forever).
+hub_gfree:
+        ld      (hgf_g), a
+        ld      b, HUB_NGROUPS
+hgf_l:
+        push    bc
+        ld      a, (hgf_g)
+        call    hub_gget
+        ld      (hgf_v), a
+        ld      a, (hgf_g)
+        ld      b, 0
+        call    hub_gset
+        pop     bc
+        ld      a, (hgf_v)
+        cp      080h
+        ret     nc                      ; final group
+        or      a
+        ret     z                       ; was free
+        ld      (hgf_g), a
+        djnz    hgf_l
+        ret
+
+; hub_gused: a = group -> a = used sectors in it
+; (16 for a linked group, code-80h+1 for a final
+; one, 0 for a free group).
+hub_gused:
+        call    hub_gget
+        or      a
+        ret     z
+        cp      080h
+        jr      c, hgu_16
+        sub     07fh                    ; code-80h+1
+        ret
+hgu_16:
+        ld      a, 16
+        ret
+
+; hub_free_count: -> hl = the number of free
+; groups (table byte 00h) among groups 0..79.
+; The group table must be loaded.
+hub_free_count:
+        ld      hl, 0
+        ld      b, HUB_NGROUPS
+        ld      de, FATBUF
+hfc_l:
+        ld      a, (de)
+        or      a
+        jr      nz, hfc_n
+        inc     hl
+hfc_n:
+        inc     de
+        djnz    hfc_l
+        ret
+
+; hub_ent_start: -> a = the start group decoded
+; from FENTBUF (+29..31, 7-bit split). carry =
+; the value cannot be a data group (2..79).
+hub_ent_start:
+        ld      a, (FENTBUF + 31)
+        and     07fh
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; << 7
+        ld      a, (FENTBUF + 30)
+        and     07fh
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, h
+        or      a
+        jr      nz, hes_bad
+        ld      a, l
+        cp      2
+        jr      c, hes_bad
+        cp      HUB_NGROUPS
+        jr      nc, hes_bad
+        or      a
+        ret
+hes_bad:
+        scf
+        ret
+
+; hub_classify: a = a type byte -> a = 0 (Bin),
+; 1 (Bas), 2 (Asc), or carry for a directory.
+hub_classify:
+        bit     7, a
+        jr      nz, hcl_dir
+        bit     1, a
+        jr      nz, hcl_bas
+        and     00ch                    ; 04h (Asc) or
+        jr      nz, hcl_asc             ; 08h (ditto)
+        xor     a
+        ret
+hcl_bas:
+        ld      a, 1
+        ret
+hcl_asc:
+        ld      a, 2
+        ret
+hcl_dir:
+        scf
+        ret
+
+; hub_scan_asc: a = start group -> hl = the Asc
+; data size: the offset of the first 1Ah or 00h
+; byte in the chain, or the chain capacity when
+; there is none. Uses SECBUF2. carry = I/O error /
+; bad chain.
+hub_scan_asc:
+        ld      (hsa_g), a
+        ld      hl, 0
+        ld      (hsa_pos), hl
+hsa_gl:
+        ld      a, (hsa_g)
+        call    hub_gused
+        or      a
+        scf
+        ret     z                       ; free in chain
+        ld      (hsa_n), a
+        xor     a
+        ld      (hsa_s), a
+hsa_sl:
+        ld      a, (hsa_g)
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; group * 16
+        ld      a, (hsa_s)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ex      de, hl                  ; de = record
+        ld      hl, SECBUF2
+        call    C_DREAD
+        ret     c
+        ld      hl, SECBUF2
+        xor     a
+        ld      (hsa_i), a
+hsa_bl:
+        ld      a, (hl)
+        or      a
+        jr      z, hsa_hit              ; 00h
+        cp      01ah
+        jr      z, hsa_hit              ; 1Ah
+        inc     hl
+        ld      a, (hsa_i)
+        inc     a
+        ld      (hsa_i), a
+        jr      nz, hsa_bl
+        ; sector done: pos += 256, advance
+        ld      hl, (hsa_pos)
+        ld      de, 256
+        add     hl, de
+        ld      (hsa_pos), hl
+        ld      a, (hsa_s)
+        inc     a
+        ld      (hsa_s), a
+        ld      hl, hsa_n
+        cp      (hl)
+        jr      c, hsa_sl
+        ; group done: follow the link
+        ld      a, (hsa_g)
+        call    hub_gget
+        cp      080h
+        jr      nc, hsa_cap             ; final group
+        or      a
+        scf
+        ret     z                       ; free: bad
+        ld      (hsa_g), a
+        jr      hsa_gl
+hsa_hit:
+        ld      hl, (hsa_pos)
+        ld      a, (hsa_i)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        or      a
+        ret
+hsa_cap:
+        ld      hl, (hsa_pos)
+        or      a
+        ret
+
+; hub_open_read: HUBNAME/HUBEXT -> the read state
+; (hr_*) set, (hr_size) = the effective size,
+; position 0. carry = absent / a directory / bad
+; structure / I/O error.
+hub_open_read:
+        call    hub_load_fat
+        ret     c
+        call    hub_find
+        ret     c
+        ld      a, (FENTBUF)
+        call    hub_classify
+        jr      c, hor_bad
+        ld      (hr_type), a
+        call    hub_ent_start
+        jr      c, hor_bad
+        ld      (hr_first), a
+        ld      (hr_clus), a
+        xor     a
+        ld      (hr_secin), a
+        ld      a, (hr_clus)
+        call    hub_gused
+        or      a
+        jr      z, hor_bad              ; empty chain
+        ld      (hr_gsec), a
+        ld      a, (hr_type)
+        cp      2
+        jr      z, hor_asc
+        ld      hl, (FENTBUF + 18)
+        ld      (hr_size), hl
+        ld      (hr_left), hl
+        or      a
+        ret
+hor_asc:
+        ld      a, (hr_first)
+        call    hub_scan_asc
+        ret     c
+        ld      (hr_size), hl
+        ld      (hr_left), hl
+        or      a
+        ret
+hor_bad:
+        scf
+        ret
+
+; hub_read_rec: hl = buffer -> bc = bytes
+; delivered (the final sector may be short).
+; carry = EOF / I/O error. Mirrors fat_read_rec.
+hub_read_rec:
+        ld      (hr_buf), hl
+        ld      hl, (hr_left)
+        ld      a, h
+        or      l
+        jr      z, hrr_eof
+        ld      a, (hr_clus)
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; group * 16
+        ld      a, (hr_secin)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ex      de, hl                  ; de = record
+        ld      hl, (hr_buf)
+        call    C_DREAD
+        jr      c, hrr_err
+        ; bc = min(256, hr_left); hr_left -= bc
+        ld      hl, (hr_left)
+        ld      bc, 256
+        or      a
+        sbc     hl, bc
+        jr      nc, hrr_set             ; left >= 256
+        ld      hl, (hr_left)
+        ld      b, h
+        ld      c, l                    ; bc = left
+        ld      hl, 0
+hrr_set:
+        ld      (hr_left), hl
+        ; advance within / across groups, but only
+        ; when more data is expected (at an exact
+        ; end the position is moot and the final
+        ; group's end code must not be followed)
+        ld      a, h
+        or      l
+        jr      z, hrr_ok
+        ld      a, (hr_secin)
+        inc     a
+        ld      (hr_secin), a
+        ld      hl, hr_gsec
+        cp      (hl)
+        jr      c, hrr_ok
+        ld      a, (hr_clus)
+        call    hub_gget
+        or      a
+        jr      z, hrr_bad              ; free group
+        cp      080h
+        jr      nc, hrr_bad             ; final, but
+        ld      (hr_clus), a            ; data remains
+        xor     a
+        ld      (hr_secin), a
+        ld      a, (hr_clus)
+        call    hub_gused
+        ld      (hr_gsec), a
+hrr_ok:
+        or      a
+        ret
+hrr_eof:
+        ld      bc, 0
+        scf
+        ret
+hrr_err:
+        ret                             ; carry from
+hrr_bad:                                ; C_DREAD
+        scf
+        ret
+
+; hub_create: HUBNAME/HUBEXT + (hw_type) /
+; (hw_load) / (hw_exec) set by the caller.
+; Prepares a write: an existing file of the same
+; name loses its chain and keeps its slot (the
+; entry itself is rewritten by hub_close);
+; otherwise the first free slot is claimed.
+; carry = directory full / a directory of that
+; name exists / bad structure / I/O error.
+hub_create:
+        call    hub_load_fat
+        ret     c
+        call    hub_find
+        jr      c, hc_new
+        ld      a, (FENTBUF)
+        and     080h
+        jr      nz, hc_bad
+        call    hub_ent_start
+        jr      c, hc_bad
+        call    hub_gfree
+        ld      de, (hub_esec)
+        ld      (hw_esec), de
+        ld      a, (hub_eoff)
+        ld      (hw_eoff), a
+        jr      hc_state
+hc_new:
+        call    hub_find_slot
+        ret     c
+        ld      de, (hub_esec)
+        ld      (hw_esec), de
+        ld      a, (hub_eoff)
+        ld      (hw_eoff), a
+hc_state:
+        xor     a
+        ld      (hw_first), a
+        ld      (hw_clus), a
+        ld      (hw_secin), a
+        ld      hl, 0
+        ld      (hw_size), hl
+        or      a
+        ret
+hc_bad:
+        scf
+        ret
+
+; hub_write_rec: hl = buffer, bc = valid bytes.
+; Writes the full 256 B record at hl (the caller
+; pads the tail of the final record); bc counts
+; toward (hw_size). Same contract as fat_write_rec.
+; carry = disk full / I/O error.
+hub_write_rec:
+        ld      (hw_buf), hl
+        ld      (hw_bc), bc
+        ld      a, (hw_clus)
+        or      a
+        jr      z, hwr_alloc            ; no group yet
+        ld      a, (hw_secin)
+        cp      16
+        jr      c, hwr_have
+hwr_alloc:
+        call    hub_galloc
+        ret     c
+        ld      (hw_newg), a
+        ld      a, (hw_first)
+        or      a
+        jr      z, hwr_first
+        ld      a, (hw_newg)
+        ld      b, a
+        ld      a, (hw_clus)
+        call    hub_gset                ; link old->new
+        jr      hwr_setg
+hwr_first:
+        ld      a, (hw_newg)
+        ld      (hw_first), a
+hwr_setg:
+        ld      a, (hw_newg)
+        ld      (hw_clus), a
+        xor     a
+        ld      (hw_secin), a
+hwr_have:
+        ld      a, (hw_clus)
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; group * 16
+        ld      a, (hw_secin)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ex      de, hl                  ; de = record
+        ld      hl, (hw_buf)
+        call    C_DWRITE
+        ret     c
+        ld      a, (hw_secin)
+        inc     a
+        ld      (hw_secin), a
+        add     a, 07fh                 ; end code =
+        ld      b, a                    ; 80h+secin-1
+        ld      a, (hw_clus)
+        call    hub_gset
+        ld      hl, (hw_size)
+        ld      bc, (hw_bc)
+        add     hl, bc
+        ld      (hw_size), hl
+        or      a
+        ret
+
+; hub_close: finalize a write. For Asc files the
+; 1Ah terminator is ensured first (hub_term); a
+; file that got no data still receives its single
+; group. The entry is then written at
+; (hw_esec)/(hw_eoff) and the group table saved.
+; carry = I/O error / disk full.
+hub_close:
+        ld      a, (hw_type)
+        cp      2
+        jr      nz, hcl_noterm
+        call    hub_term
+        ret     c
+hcl_noterm:
+        ld      a, (hw_first)
+        or      a
+        jr      nz, hcl_ent
+        call    hub_galloc
+        ret     c
+        ld      (hw_first), a
+        ld      b, 080h                 ; 1 sector used
+        call    hub_gset
+hcl_ent:
+        ld      hl, FENTBUF
+        ld      b, 32
+        xor     a
+hcl_z:
+        ld      (hl), a
+        inc     hl
+        djnz    hcl_z
+        ld      a, (hw_type)
+        or      a
+        jr      z, hcl_t0
+        cp      1
+        jr      z, hcl_t1
+        ld      a, 004h                 ; Asc
+        jr      hcl_tm
+hcl_t0:
+        ld      a, 001h                 ; Bin
+        jr      hcl_tm
+hcl_t1:
+        ld      a, 002h                 ; Bas
+hcl_tm:
+        ld      (FENTBUF), a
+        ld      hl, HUBNAME
+        ld      de, FENTBUF + 1
+        ld      bc, 16
+        ldir                            ; name + ext
+        ld      a, 020h
+        ld      (FENTBUF + 17), a       ; no password
+        ld      a, (hw_type)
+        cp      2
+        jr      z, hcl_sz               ; Asc: size 0
+        ld      hl, (hw_size)
+        ld      (FENTBUF + 18), hl
+hcl_sz:
+        ld      hl, (hw_load)
+        ld      (FENTBUF + 20), hl
+        ld      hl, (hw_exec)
+        ld      (FENTBUF + 22), hl
+        call    hub_datetime
+        ld      hl, HUBDATE
+        ld      de, FENTBUF + 24
+        ld      bc, 5
+        ldir
+        ld      a, (hw_first)
+        ld      (FENTBUF + 30), a       ; +29/+31 stay 0
+        ld      de, (hw_esec)
+        ld      hl, SECBUF
+        call    C_DREAD
+        ret     c
+        ld      a, (hw_eoff)
+        ld      e, a
+        ld      d, 0
+        ld      hl, SECBUF
+        add     hl, de
+        ex      de, hl
+        ld      hl, FENTBUF
+        ld      bc, 32
+        ldir
+        ld      de, (hw_esec)
+        ld      hl, SECBUF
+        call    C_DWRITE
+        ret     c
+        jp      hub_save_fat
+
+; hub_term: ensure the Asc data ends with 1Ah.
+; The last data byte is peeked: if it is already
+; 1Ah, nothing happens. Otherwise the terminator
+; is appended in place when the last sector has
+; room, or in a fresh sector (written through
+; hub_write_rec with bc = 0: the byte is format,
+; not data, so (hw_size) does not grow) when it
+; does not. A terminator appended by an earlier
+; chunk's hub_close sits at a sector start and is
+; simply overwritten by the next chunk's data
+; after hub_open_append, so only the final close
+; leaves one standing.
+hub_term:
+        ld      hl, (hw_size)
+        ld      a, h
+        or      l
+        jr      z, hct_fresh            ; empty file
+        dec     hl                      ; size - 1
+        ld      a, l
+        ld      (hct_off), a            ; offset in its
+        ; the last written sector is (hw_clus, hw_secin-1)
+        ld      a, (hw_clus)            ; sector
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        ld      a, (hw_secin)
+        dec     a
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      (hct_rec), hl
+        ex      de, hl
+        ld      hl, SECBUF2
+        call    C_DREAD
+        ret     c
+        ld      a, (hct_off)
+        ld      e, a
+        ld      d, 0
+        ld      hl, SECBUF2
+        add     hl, de
+        ld      a, (hl)
+        cp      01ah
+        ret     z                       ; terminated
+        ld      a, (hct_off)
+        cp      0ffh
+        jr      z, hct_fresh            ; sector full
+        inc     a
+        ld      e, a                    ; d is still 0
+        ld      hl, SECBUF2
+        add     hl, de
+        ld      (hl), 01ah
+        inc     hl
+        ; zero-fill the rest of the sector
+        ld      a, (hct_off)
+        ld      b, a
+        ld      a, 0feh
+        sub     b                       ; 254 - off
+        jr      z, hct_wr
+        ld      b, a
+hct_z:
+        ld      (hl), 0
+        inc     hl
+        djnz    hct_z
+hct_wr:
+        ld      de, (hct_rec)
+        ld      hl, SECBUF2
+        jp      C_DWRITE
+hct_fresh:
+        ld      hl, SECBUF2
+        ld      bc, 256
+hct_fz:
+        ld      (hl), 0
+        inc     hl
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, hct_fz
+        ld      a, 01ah
+        ld      (SECBUF2), a
+        ld      hl, SECBUF2
+        ld      bc, 0
+        jp      hub_write_rec
+
+; hub_open_append: HUBNAME/HUBEXT -> the write
+; state set to append at the file's current size
+; (the entry written by hub_close carries it: the
+; size field for Bin/Bas, the terminator scan for
+; Asc). Type / load / exec are preserved from the
+; entry. The append position is sector-aligned in
+; every state hub_close can leave. carry = absent
+; / a directory / bad structure / I/O error.
+hub_open_append:
+        call    hub_load_fat
+        ret     c
+        call    hub_find
+        ret     c
+        ld      a, (FENTBUF)
+        call    hub_classify
+        jp      c, hoa_bad
+        ld      (hw_type), a
+        ld      hl, (FENTBUF + 20)
+        ld      (hw_load), hl
+        ld      hl, (FENTBUF + 22)
+        ld      (hw_exec), hl
+        ld      de, (hub_esec)
+        ld      (hw_esec), de
+        ld      a, (hub_eoff)
+        ld      (hw_eoff), a
+        call    hub_ent_start
+        jp      c, hoa_bad
+        ld      (hw_first), a
+        ld      (hw_clus), a
+        ld      a, (hw_type)
+        cp      2
+        jr      z, hoa_asc
+        ld      hl, (FENTBUF + 18)
+        jr      hoa_sz
+hoa_asc:
+        ld      a, (hw_first)
+        call    hub_scan_asc
+        ret     c
+hoa_sz:
+        ld      (hw_size), hl
+        ld      (hoa_pos), hl
+hoa_w:
+        ld      hl, (hoa_pos)
+        ld      de, 4096
+        or      a
+        sbc     hl, de
+        jr      c, hoa_pos2             ; pos < 4096
+        jr      z, hoa_eq               ; pos == 4096
+        ld      (hoa_pos), hl           ; pos -= 4096
+        ld      a, (hw_clus)
+        call    hub_gget
+        or      a
+        jr      z, hoa_bad
+        cp      080h
+        jr      nc, hoa_bad             ; chain short
+        ld      (hw_clus), a
+        jr      hoa_w
+hoa_eq:
+        ; exactly one full group here: step into the
+        ; linked group if there is one, else this
+        ; group is the full last one (secin = 16)
+        ld      a, (hw_clus)
+        call    hub_gget
+        or      a
+        jr      z, hoa_full
+        cp      080h
+        jr      nc, hoa_full
+        ld      (hw_clus), a
+        ld      hl, 0
+        ld      (hoa_pos), hl
+        jr      hoa_pos2
+hoa_full:
+        ld      a, 16
+        ld      (hw_secin), a
+        or      a
+        ret
+hoa_pos2:
+        ld      a, (hoa_pos + 1)        ; pos / 256
+        ld      (hw_secin), a
+        or      a
+        ret
+hoa_bad:
+        scf
+        ret
+
+; hub_delete: HUBNAME/HUBEXT -> free the chain in
+; the table and mark the entry deleted (type byte
+; 00h), then save the table. carry = absent / a
+; directory / I/O error.
+hub_delete:
+        call    hub_load_fat
+        ret     c
+        call    hub_find
+        ret     c
+        ld      a, (FENTBUF)
+        and     080h
+        jr      nz, hdel_bad
+        call    hub_ent_start
+        jr      c, hdel_bad
+        call    hub_gfree
+        ld      de, (hub_esec)
+        ld      hl, SECBUF
+        call    C_DREAD
+        ret     c
+        ld      a, (hub_eoff)
+        ld      e, a
+        ld      d, 0
+        ld      hl, SECBUF
+        add     hl, de
+        ld      (hl), 0
+        ld      de, (hub_esec)
+        ld      hl, SECBUF
+        call    C_DWRITE
+        ret     c
+        jp      hub_save_fat
+hdel_bad:
+        scf
+        ret
+
+; hub_datetime: -> HUBDATE (5 bytes: year BCD,
+; (month<<4)|weekday, day BCD, hour BCD, minute
+; BCD) from RTGET; on a clock error or an implaus-
+; ible date, the 1980-01-01 (Tuesday) default.
+; The weekday is computed from the date: days
+; since 1980-01-01 (a Tuesday) mod 7. Within
+; 1980..2079 the only century year is 2000, which
+; is a leap year, so leap years are exactly the
+; years divisible by 4.
+hub_datetime:
+        ld      hl, RTBUF
+        call    C_RTGET
+        jp      c, hdt_def
+        ld      a, (RTBUF + 1)          ; month 1..12
+        or      a
+        jp      z, hdt_def
+        cp      13
+        jp      nc, hdt_def
+        ld      a, (RTBUF + 2)          ; day 1..31
+        or      a
+        jp      z, hdt_def
+        cp      32
+        jp      nc, hdt_def
+        ld      a, (RTBUF)
+        call    hub_bcd
+        ld      (HUBDATE), a
+        ld      a, (RTBUF + 2)
+        call    hub_bcd
+        ld      (HUBDATE + 2), a
+        ld      a, (RTBUF + 3)
+        call    hub_bcd
+        ld      (HUBDATE + 3), a
+        ld      a, (RTBUF + 4)
+        call    hub_bcd
+        ld      (HUBDATE + 4), a
+        ; n = years since 1980 (0..99)
+        ld      a, (RTBUF)
+        cp      80
+        jr      nc, hdt_19
+        add     a, 20                   ; 2000+yy-1980
+        jr      hdt_n
+hdt_19:
+        sub     80                      ; 1900+yy-1980
+hdt_n:
+        ld      (hdt_nv), a
+        ; days = n * 365
+        ld      b, a
+        ld      hl, 0
+        ld      de, 365
+        or      a
+        jr      z, hdt_m0
+hdt_m1:
+        add     hl, de
+        djnz    hdt_m1
+hdt_m0:
+        ; days += (n + 3) / 4 (leap days before Y)
+        ld      a, (hdt_nv)
+        add     a, 3
+        rrca
+        rrca
+        and     03fh
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ; days += cum[month - 1]
+        ld      a, (RTBUF + 1)
+        dec     a
+        ld      e, a
+        push    hl
+        ld      hl, hdt_cum
+        add     hl, de                  ; d is 0
+        ld      e, (hl)
+        pop     hl
+        add     hl, de
+        ; days += day - 1
+        ld      a, (RTBUF + 2)
+        dec     a
+        ld      e, a
+        add     hl, de                  ; d is 0
+        ; leap adjust: Y leap (n mod 4 = 0) and
+        ; month >= 3 -> +1
+        ld      a, (RTBUF + 1)
+        cp      3
+        jr      c, hdt_wk
+        ld      a, (hdt_nv)
+        and     003h
+        jr      nz, hdt_wk
+        inc     hl
+hdt_wk:
+        inc     hl
+        inc     hl                      ; +2: 1980-01-01
+        ld      de, 7                   ; was a Tuesday
+        call    div16
+        ld      a, (dv_rem)
+        ld      (hdt_wv), a
+        ld      a, (RTBUF + 1)
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a                    ; month << 4
+        ld      hl, hdt_wv
+        or      (hl)
+        ld      (HUBDATE + 1), a
+        ret
+hdt_def:
+        ld      hl, hdt_defb
+        ld      de, HUBDATE
+        ld      bc, 5
+        ldir
+        ret
+
+hdt_cum:        db      0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334
+hdt_defb:       db      080h, 012h, 001h, 0, 0
+hdt_nv:         db      0
+hdt_wv:         db      0
+
+; hub_bcd: a (0..99 binary) -> a = BCD.
+hub_bcd:
+        ld      b, 0
+hb_l:
+        cp      10
+        jr      c, hb_d
+        sub     10
+        inc     b
+        jr      hb_l
+hb_d:
+        ld      c, a
+        ld      a, b
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        or      c
+        ret
+
+; parse_hub_name: hl = text -> HUBNAME (13 B) /
+; HUBEXT (3 B), space padded, upper-cased. The
+; token ends at space, NUL or '/'; one optional
+; '.' splits name and extension. Name 1..13 chars,
+; ext 0..3. Characters illegal in a Hu-BASIC name
+; (control codes, DEL, and " \ / : ; plus a second
+; '.') make it a bad name. carry = bad name.
+; hl ends past the token.
+parse_hub_name:
+        push    hl
+        ld      hl, HUBNAME
+        ld      b, 16
+        ld      a, ' '
+phn_fill:
+        ld      (hl), a
+        inc     hl
+        djnz    phn_fill
+        pop     hl
+        ld      de, HUBNAME
+        ld      c, 13
+phn_nm:
+        ld      a, (hl)
+        or      a
+        jr      z, phn_ok
+        cp      ' '
+        jr      z, phn_ok
+        cp      '/'
+        jr      z, phn_ok
+        cp      '.'
+        jr      z, phn_ext
+        ld      a, c
+        or      a
+        jr      z, phn_bad              ; too long
+        ld      a, (hl)
+        call    hub_legal
+        jr      c, phn_bad
+        ld      (de), a
+        inc     hl
+        inc     de
+        dec     c
+        jr      phn_nm
+phn_ext:
+        inc     hl                      ; skip the dot
+        ld      de, HUBEXT
+        ld      c, 3
+phn_xl:
+        ld      a, (hl)
+        or      a
+        jr      z, phn_ok
+        cp      ' '
+        jr      z, phn_ok
+        cp      '/'
+        jr      z, phn_ok
+        cp      '.'
+        jr      z, phn_bad              ; second dot
+        ld      a, c
+        or      a
+        jr      z, phn_bad
+        ld      a, (hl)
+        call    hub_legal
+        jr      c, phn_bad
+        ld      (de), a
+        inc     hl
+        inc     de
+        dec     c
+        jr      phn_xl
+phn_ok:
+        ld      a, (HUBNAME)
+        cp      ' '
+        jr      z, phn_bad              ; empty name
+        or      a
+        ret
+phn_bad:
+        scf
+        ret
+
+; hub_legal: a = char; returns it uppercased,
+; carry if not legal in a Hu-BASIC name (the
+; documented set: control codes 00h..1Fh, 7Fh,
+; and " \ / : ; are illegal; '.' is the separator
+; and is handled by the parser).
+hub_legal:
+        cp      021h
+        jr      c, hlg_bad
+        cp      07fh
+        jr      nc, hlg_bad
+        push    hl
+        push    bc
+        ld      hl, hub_illeg
+        ld      b, 6
+hlg_lp:
+        cp      (hl)
+        jr      z, hlg_popbad
+        inc     hl
+        djnz    hlg_lp
+        pop     bc
+        pop     hl
+        call    upcase
+        or      a
+        ret
+hlg_popbad:
+        pop     bc
+        pop     hl
+hlg_bad:
+        scf
+        ret
+
+hub_illeg:      db      '"\/:;.'
+
 ; --- layer variables ---
 fmt_kind:       db      0
 fmt_bps:        dw      0
@@ -3259,6 +4475,44 @@ t_eblk:         db      0
 t_rec:          dw      0
 t_left:         dw      0
 tsd_load:       dw      0
+HUBNAME:        ds      13
+HUBEXT:         ds      3
+HUBDATE:        ds      6
+hd_sec:         dw      0
+hd_off:         db      0
+hd_end:         db      0
+hub_esec:       dw      0
+hub_eoff:       db      0
+hgf_g:          db      0
+hgf_v:          db      0
+hsa_g:          db      0
+hsa_s:          db      0
+hsa_n:          db      0
+hsa_i:          db      0
+hsa_pos:        dw      0
+hr_type:        db      0
+hr_first:       db      0
+hr_clus:        db      0
+hr_secin:       db      0
+hr_gsec:        db      0
+hr_size:        dw      0
+hr_left:        dw      0
+hr_buf:         dw      0
+hw_type:        db      0
+hw_first:       db      0
+hw_clus:        db      0
+hw_newg:        db      0
+hw_secin:       db      0
+hw_size:        dw      0
+hw_load:        dw      0
+hw_exec:        dw      0
+hw_esec:        dw      0
+hw_eoff:        db      0
+hw_buf:         dw      0
+hw_bc:          dw      0
+hct_off:        db      0
+hct_rec:        dw      0
+hoa_pos:        dw      0
 
 ; get_line: hl = buffer, b = max chars. Reads a line
 ; via GETLIN and NUL-terminates it at the entered

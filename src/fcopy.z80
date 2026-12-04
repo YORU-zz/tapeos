@@ -1,5 +1,6 @@
 ; fcopy.z80 - FCOPY: copy files between a foreign
-; FD (CP/M or FAT) and a TOSD disk (roadmap 55).
+; FD (CP/M, FAT or Hu-BASIC) and a TOSD disk
+; (roadmap 55; Hu-BASIC added by roadmap 56).
 ; Load 0x4000 (R FCOPY, G 4000).
 ;
 ; Direction F: foreign FD -> TOSD. Start with the
@@ -10,7 +11,12 @@
 ; so larger foreign files are refused.
 ; Direction T: TOSD -> foreign FD. CP/M writes are
 ; gated by a confirmation (the format detection is
-; heuristic); FAT writes are not (BPB-confirmed).
+; heuristic); FAT and Hu-BASIC writes are not (BPB-
+; resp. signature-confirmed). Hu-BASIC destinations
+; take their type from the extension (spec 3.8) and
+; their load/exec addresses from the TOSD file.
+; Direction D: delete a file on a Hu-BASIC FD (the
+; other formats have no delete here).
 ; CP/M byte counts follow the 128 B record rule:
 ; the final record is padded with 0x1A on write and
 ; trailing 0x1A of the final record is trimmed on
@@ -24,12 +30,14 @@ IOCS_BASE       equ     0c400h
         ELSE
 IOCS_BASE       equ     0e400h
         ENDIF
-DIRBUF          equ     06800h
-IDXBUF          equ     06900h
-SECBUF          equ     06a00h
-SECBUF2         equ     06b00h
-FATBUF          equ     06c00h
-CPMDIR          equ     07000h
+; Buffer block 0x7000..0x8000 (roadmap 56: moved up
+; from 0x6800 - the binary must end below 0x7000).
+DIRBUF          equ     07000h
+IDXBUF          equ     07100h
+SECBUF          equ     07200h
+SECBUF2         equ     07300h
+FATBUF          equ     07400h
+CPMDIR          equ     07800h
 STAGE           equ     08000h
 
         org     04000h
@@ -59,6 +67,10 @@ fcopy_main:
         jp      z, fc_t2f
         cp      't'
         jp      z, fc_t2f
+        cp      'D'
+        jp      z, fc_ddel
+        cp      'd'
+        jp      z, fc_ddel
         jp      fc_abort
 
 ; ---------- direction F: foreign -> TOSD ----------
@@ -298,6 +310,38 @@ t2f_e1:
         jp      c, fc_err
         jr      fc_copied
 
+; ---------- direction D: delete on the FD ----------
+; Only Hu-BASIC disks are deleted from (the driver
+; roadmap 56 delivered); CP/M and FAT disks are
+; refused here, TOSD disks never reach this point.
+fc_ddel:
+        ld      hl, msg_fsrc
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 40
+        call    get_line
+        call    save_srcnam
+        call    detect_foreign
+        jp      c, fc_err
+        cp      6
+        jr      nz, fcd_not6
+        ld      hl, SRCNAM
+        call    parse_hub_name
+        jp      c, fc_badname
+        call    hub_delete
+        jr      c, fcd_nf
+        ld      hl, msg_deleted
+        call    C_PRTMSG
+        ret
+fcd_nf:
+        ld      hl, msg_notfound
+        call    C_PRTMSG
+        ret
+fcd_not6:
+        ld      hl, msg_delhub
+        call    C_PRTMSG
+        ret
+
 fc_copied:
         ld      hl, msg_copied
         call    C_PRTMSG
@@ -451,7 +495,7 @@ pw_p:
         jp      C_PRTMSG
 
 ; detect_foreign: fmt_detect + kind dispatch.
-; -> a = kind (3 or 5); carry + (fc_why) on refusal.
+; -> a = kind (3, 5 or 6); carry + (fc_why) on refusal.
 detect_foreign:
         call    fmt_detect
         jr      c, df_io
@@ -459,6 +503,8 @@ detect_foreign:
         cp      3
         jr      z, df_ok
         cp      5
+        jr      z, df_ok
+        cp      6
         jr      z, df_ok
         cp      1
         jr      z, df_tosd
@@ -539,6 +585,8 @@ open_fread:
         ret     c
         cp      3
         jp      z, of_fat
+        cp      6
+        jp      z, of_hub
         ; CP/M
         call    parse_cpm_name
         jp      c, of_bn
@@ -635,6 +683,18 @@ of_fat:
         ld      (fc_size32 + 2), hl
         or      a
         ret
+of_hub:
+        ld      hl, SRCNAM
+        call    parse_hub_name
+        jp      c, of_bn
+        call    hub_open_read
+        jp      c, of_nf
+        ld      hl, (hr_size)
+        ld      (fc_size32), hl
+        ld      hl, 0
+        ld      (fc_size32 + 2), hl
+        or      a
+        ret
 of_io:
         xor     a
         ld      (fc_why), a
@@ -658,6 +718,8 @@ open_fread_r:
         ret     c
         cp      3
         jr      z, ofr_fat
+        cp      6
+        jr      z, ofr_hub
         call    parse_cpm_name
         jp      c, of_bn
         call    cpm_load_dir
@@ -688,6 +750,27 @@ ofr_skip:
         djnz    ofr_skip
         or      a
         ret
+ofr_hub:
+        ld      hl, SRCNAM
+        call    parse_hub_name
+        jp      c, of_bn
+        call    hub_open_read
+        jp      c, of_nf
+        ; skip (fc_done >> 8) sectors
+        ld      hl, (fc_done)
+        ld      a, h
+        or      a
+        ret     z
+        ld      b, a
+ofr_hskip:
+        push    bc
+        ld      hl, SECBUF
+        call    hub_read_rec
+        pop     bc
+        jp      c, of_io
+        djnz    ofr_hskip
+        or      a
+        ret
 
 ; open_fwrite: detect + gate + create the foreign
 ; destination named by SRCNAM. (fc_fkind) set.
@@ -697,6 +780,8 @@ open_fwrite:
         ld      (fc_fkind), a
         cp      3
         jr      z, ow_fat
+        cp      6
+        jr      z, ow_hub
         ; CP/M: the write gate comes first
         ld      hl, msg_gate
         call    C_PRTMSG
@@ -728,6 +813,64 @@ ow_fat:
         jp      c, of_io
         or      a
         ret
+ow_hub:
+        ; no gate: the signature detection is
+        ; deterministic (like FAT's BPB check)
+        ld      hl, SRCNAM
+        call    parse_hub_name
+        jp      c, of_bn
+        call    hub_ext_type            ; -> (hw_type)
+        ld      hl, (tsd_load)
+        ld      (hw_load), hl
+        ld      (hw_exec), hl
+        call    hub_create
+        jp      c, of_io
+        or      a
+        ret
+
+; hub_ext_type: HUBEXT -> (hw_type) by the spec
+; 3.8 TOSD -> Hu-BASIC type mapping: BAS = Bas
+; (1), TXT/ASC/BAT/ASM/RND = Asc (2), everything
+; else (including no extension) = Bin (0).
+hub_ext_type:
+        ld      b, 6
+        ld      hl, het_tab
+het_l:
+        push    bc
+        push    hl
+        ld      de, HUBEXT
+        ld      b, 3
+het_c:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, het_nx
+        inc     hl
+        inc     de
+        djnz    het_c
+        pop     hl
+        pop     bc
+        ld      a, 6
+        sub     b                       ; 0 = BAS entry
+        or      a
+        jr      z, het_bas
+        ld      a, 2
+        jr      het_set
+het_bas:
+        ld      a, 1
+het_set:
+        ld      (hw_type), a
+        ret
+het_nx:
+        pop     hl
+        ld      de, 3
+        add     hl, de
+        pop     bc
+        djnz    het_l
+        xor     a
+        ld      (hw_type), a
+        ret
+
+het_tab:        db      "BAS", "TXT", "ASC", "BAT", "ASM", "RND"
 
 ; open_fwrite_r: reopen the foreign destination for
 ; append after a swap.
@@ -740,6 +883,8 @@ open_fwrite_r:
         jr      nz, of_unk
         cp      3
         jr      z, owr_fat
+        cp      6
+        jr      z, owr_hub
         call    parse_cpm_name
         jp      c, of_bn
         call    cpm_load_dir
@@ -753,6 +898,14 @@ owr_fat:
         jp      c, of_io
         ld      hl, SRCNAM
         jp      fat_open_append
+owr_hub:
+        ld      hl, SRCNAM
+        call    parse_hub_name
+        jp      c, of_bn
+        call    hub_open_append
+        jp      c, of_nf
+        or      a
+        ret
 of_unk:
         ld      a, 2
         ld      (fc_why), a
@@ -764,9 +917,13 @@ close_fwrite:
         ld      a, (fc_fkind)
         cp      3
         jr      z, cw_fat
+        cp      6
+        jr      z, cw_hub
         jp      cpm_close
 cw_fat:
         jp      fat_close
+cw_hub:
+        jp      hub_close
 
 ; open_tread_r: reopen the TOSD source and skip to
 ; (fc_done).
@@ -813,6 +970,8 @@ rcf_set:
         ld      a, (fmt_kind)
         cp      3
         jr      z, rcf_fat
+        cp      6
+        jr      z, rcf_hub
         ; CP/M: read 128 B records; the count is
         ; ceil(chunk / 128) = (chunk + 127) >> 7.
         ld      hl, (fc_chunk)
@@ -883,6 +1042,26 @@ rcf_fd:
 rcf_e2:
         scf
         ret
+rcf_hub:
+        ld      hl, 0
+        ld      (fc_acc), hl
+rcf_hl:
+        ld      hl, (fc_acc)
+        ld      de, (fc_chunk)
+        or      a
+        sbc     hl, de
+        jr      nc, rcf_fd              ; staged enough
+        ld      hl, (fc_sp)
+        call    hub_read_rec
+        jr      c, rcf_e2
+        ld      hl, (fc_acc)
+        add     hl, bc
+        ld      (fc_acc), hl
+        ld      hl, (fc_sp)
+        ld      de, 256
+        add     hl, de
+        ld      (fc_sp), hl
+        jr      rcf_hl
 
 ; read_chunk_t: stage the next chunk from the TOSD
 ; source. (fc_chunk) = exact bytes staged.
@@ -945,8 +1124,11 @@ pad_stage:
         cp      5
         jr      z, ps_cpm
         cp      3
+        jr      z, ps_pad0
+        cp      6
         ret     nz
-        ; FAT: pad with 0 to 256
+ps_pad0:
+        ; FAT / Hu-BASIC: pad with 0 to 256
         ld      a, (fc_chunk)
         or      a
         ret     z                       ; already aligned
@@ -1028,6 +1210,8 @@ write_chunk_f:
         ld      a, (fc_fkind)
         cp      3
         jr      z, wcf_fat
+        cp      6
+        jp      z, wcf_hub
         ; CP/M: 128 B units
         ld      hl, (fc_chunk)
         ld      de, 127
@@ -1109,9 +1293,49 @@ wcf_w:
         add     hl, de
         ld      (fc_sp), hl
         jr      wcf_fl
+wcf_hub:
+        ld      hl, STAGE
+        ld      (fc_sp), hl
+        ld      hl, 0
+        ld      (fc_acc), hl
+wcf_hl:
+        ld      hl, (fc_acc)
+        ld      de, (fc_chunk)
+        or      a
+        sbc     hl, de
+        ret     nc
+        ld      hl, (fc_chunk)
+        ld      de, (fc_acc)
+        or      a
+        sbc     hl, de
+        ld      de, 256
+        or      a
+        sbc     hl, de
+        jr      c, wcf_hpart
+        ld      bc, 256
+        jr      wcf_hw
+wcf_hpart:
+        ld      hl, (fc_chunk)
+        ld      de, (fc_acc)
+        or      a
+        sbc     hl, de
+        ld      b, h
+        ld      c, l
+wcf_hw:
+        ld      hl, (fc_sp)
+        call    hub_write_rec
+        ret     c
+        ld      hl, (fc_acc)
+        add     hl, bc
+        ld      (fc_acc), hl
+        ld      hl, (fc_sp)
+        ld      de, 256
+        add     hl, de
+        ld      (fc_sp), hl
+        jr      wcf_hl
 
 msg_banner:     db      "FCOPY - FOREIGN <-> TOSD COPY", 13, 10, 0
-msg_dirq:       db      "DIRECTION (F=FD->TOSD, T=TOSD->FD)? ", 0
+msg_dirq:       db      "DIRECTION (F=FD->TOSD, T=TOSD->FD, D=DELETE ON FD)? ", 0
 msg_fsrc:       db      "FOREIGN FILE? ", 0
 msg_fdst:       db      "FOREIGN FILE? ", 0
 msg_tsrc:       db      "TOSD FILE? ", 0
@@ -1130,6 +1354,8 @@ msg_istosd:     db      "FD IS TOSD - NOT FOREIGN", 13, 10, 0
 msg_unk:        db      "FORMAT UNKNOWN - REFUSED", 13, 10, 0
 msg_toobig:     db      "TOO BIG FOR TOSD (>65535)", 13, 10, 0
 msg_abort:      db      "ABORTED", 13, 10, 0
+msg_deleted:    db      "DELETED", 13, 10, 0
+msg_delhub:     db      "DELETE IS HU-BASIC ONLY", 13, 10, 0
 
 fc_dir:         db      0
 fc_drv:         db      0

@@ -6,8 +6,9 @@
 ;              paths, free space
 ;   CP/M     - files by user number, sizes in bytes
 ;              (records x 128), free blocks
-;   Hu-BASIC - reported via the signature interface
-;              (roadmap 56 owns the driver)
+;   Hu-BASIC - files with type tags and sizes (Asc
+;              sizes measured by the terminator scan),
+;              free space (roadmap 56)
 ; FDIR never writes to the disk.
 ;
 ; Assemble from the tapeos/ directory. Machine
@@ -18,12 +19,14 @@ IOCS_BASE       equ     0c400h
         ELSE
 IOCS_BASE       equ     0e400h
         ENDIF
-DIRBUF          equ     06800h
-IDXBUF          equ     06900h
-SECBUF          equ     06a00h
-SECBUF2         equ     06b00h
-FATBUF          equ     06c00h
-CPMDIR          equ     07000h
+; Buffer block 0x7000..0x8000 (roadmap 56: moved up
+; from 0x6800 - the binary must end below 0x7000).
+DIRBUF          equ     07000h
+IDXBUF          equ     07100h
+SECBUF          equ     07200h
+SECBUF2         equ     07300h
+FATBUF          equ     07400h
+CPMDIR          equ     07800h
 STAGE           equ     08000h
 
         org     04000h
@@ -52,9 +55,7 @@ fdir_main:
         cp      5
         jp      z, fd_cpm
         ; 6: Hu-BASIC matched
-        ld      hl, msg_hub
-        call    C_PRTMSG
-        ret
+        jp      fd_hubl
 fd_unknown:
         ld      hl, msg_unknown
         call    C_PRTMSG
@@ -431,8 +432,7 @@ fd_cn:
         ret
 
 ; fd_cpm_sz: print (cpm_frecs) * 128 in decimal.
-fd_cpm_sz:
-        ld      hl, (cpm_frecs)
+fd_cpm_sz:        ld      hl, (cpm_frecs)
         srl     h
         rr      l
         srl     h
@@ -464,13 +464,157 @@ fd_cpm_sz:
         pop     hl                      ; hl = high word
         jp      prt_dec32
 
+; ---- Hu-BASIC listing ----
+fd_hubl:
+        ld      hl, msg_hub
+        call    C_PRTMSG
+        call    hub_load_fat
+        jp      c, fd_hubno
+        call    hub_dir_open
+        jp      c, fd_hubno
+fhu_l:
+        call    hub_dir_next
+        jp      c, fhu_done
+        ld      (fhu_ep), hl
+        ld      a, (hl)
+        and     080h
+        jr      nz, fhu_dir
+        ld      hl, (fhu_ep)
+        inc     hl
+        call    fhu_prtname
+        ld      a, ' '
+        call    C_CONOUT
+        ; type tag from the type byte
+        ld      hl, (fhu_ep)
+        ld      a, (hl)
+        call    hub_classify            ; a = 0/1/2
+        or      a
+        jr      z, fhu_bin
+        cp      1
+        jr      z, fhu_bas
+        ld      hl, msg_tasc
+        jr      fhu_tag
+fhu_bin:
+        ld      hl, msg_tbin
+        jr      fhu_tag
+fhu_bas:
+        ld      hl, msg_tbas
+fhu_tag:
+        call    C_PRTMSG
+        ; size: Asc files are measured by the scan,
+        ; Bin/Bas carry it in the entry
+        ld      hl, (fhu_ep)
+        ld      a, (hl)
+        call    hub_classify
+        cp      2
+        jr      z, fhu_ascsz
+        ld      hl, (fhu_ep)
+        ld      de, 18
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        call    prt_dec16
+        jr      fhu_eol
+fhu_ascsz:
+        ld      hl, (fhu_ep)
+        ld      de, FENTBUF
+        ld      bc, 32
+        ldir
+        call    hub_ent_start
+        jr      c, fhu_szerr
+        call    hub_scan_asc
+        jr      c, fhu_szerr
+        call    prt_dec16
+        jr      fhu_eol
+fhu_szerr:
+        ld      a, '?'
+        call    C_CONOUT
+fhu_eol:
+        call    C_CRLF
+        jr      fhu_adv
+fhu_dir:
+        ld      hl, (fhu_ep)
+        inc     hl
+        call    fhu_prtname
+        ld      hl, msg_dir
+        call    C_PRTMSG
+fhu_adv:
+        call    hub_dir_adv
+        jp      c, fd_hubno
+        jp      fhu_l
+fhu_done:
+        ld      hl, msg_free
+        call    C_PRTMSG
+        call    hub_free_count          ; hl = groups
+        ld      (fhu_fg), hl
+        ; bytes = groups * 4096 (32-bit hl:de)
+        ld      a, l
+        and     00fh
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        ld      d, a                    ; low word hi
+        ld      e, 0                    ; low word lo
+        ld      a, (fhu_fg)
+        rrca
+        rrca
+        rrca
+        rrca
+        and     00fh
+        ld      l, a
+        ld      h, 0                    ; high word
+        call    prt_dec32
+        ld      hl, msg_bytes
+        call    C_PRTMSG
+        ret
+fd_hubno:
+        ld      hl, msg_hubno
+        call    C_PRTMSG
+        ret
+
+; fhu_prtname: hl = the entry's name field (13 B);
+; print the name (to the first space), then '.' +
+; ext (3 B, trimmed) when the ext is non-blank.
+fhu_prtname:
+        ld      b, 13
+        call    fhu_pn
+        ld      hl, (fhu_ep)
+        ld      de, 14
+        add     hl, de                  ; ext field
+        ld      a, (hl)
+        cp      ' '
+        ret     z
+        push    hl
+        ld      a, '.'
+        call    C_CONOUT
+        pop     hl
+        ld      b, 3
+fhu_pn:
+        ld      a, (hl)
+        cp      ' '
+        ret     z
+        push    hl
+        push    bc
+        call    C_CONOUT
+        pop     bc
+        pop     hl
+        inc     hl
+        djnz    fhu_pn
+        ret
+
 msg_banner:     db      "FDIR - FOREIGN DISK LIST", 13, 10, 0
 msg_unknown:    db      "FORMAT: UNKNOWN", 13, 10, 0
-msg_und:        db      "FORMAT: UNDECIDED (POSSIBLY HU-BASIC;", 13, 10
-                db      "NO SIGNATURE REGISTERED)", 13, 10, 0
+msg_und:        db      "FORMAT: UNDECIDED (POSSIBLY HU-BASIC)", 13, 10, 0
 msg_tosd:       db      "FORMAT: TOSD (LEGACY) - USE F", 13, 10, 0
 msg_tosdf:      db      "FORMAT: TOSD (FS1) - USE F", 13, 10, 0
-msg_hub:        db      "FORMAT: HU-BASIC (NO DRIVER YET)", 13, 10, 0
+msg_hub:        db      "FORMAT: HU-BASIC (X1 2D)", 13, 10, 0
+msg_hubno:      db      "CANNOT READ THIS HU-BASIC DISK", 13, 10, 0
+msg_tbin:       db      "BIN ", 0
+msg_tbas:       db      "BAS ", 0
+msg_tasc:       db      "ASC ", 0
 msg_fat:        db      "FORMAT: FAT", 0
 msg_fatno:      db      "CANNOT READ THIS FAT (SECTOR/FAT SIZE)", 13, 10, 0
 msg_cpm:        db      "FORMAT: CP/M (X1-2D)", 13, 10
@@ -485,6 +629,8 @@ msg_ioerr:      db      "DISK ERROR", 13, 10, 0
 fd_ep:          dw      0
 fd_free:        dw      0
 fd_fc:          dw      0
+fhu_ep:         dw      0
+fhu_fg:         dw      0
 fq_i:           db      0
 fq_n:           db      0
 fq_si:          db      0
