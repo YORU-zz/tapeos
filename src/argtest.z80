@@ -1,0 +1,92 @@
+; argtest.z80 - verification program for roadmap 82
+; (command-line arguments). Loaded at 0x4000 and launched
+; with `g 4000 [args...]`. Prints argc and each argv to the
+; screen (via arglib.inc) and writes a result block to
+; ARGRES (0xE640) for the harness to dump:
+;   +0..4  "ARGOK"
+;   +5     argc
+;   +6..   argv[0], argv[1], ... (NUL-terminated, packed)
+; Returns to the shell with RET.
+;
+; Assemble from the tapeos/ directory:
+;   pasmo src/argtest.z80 build/argtest.bin
+
+        org     04000h
+
+IOCS_BASE       equ     0e400h
+ARGRES          equ     0e640h
+
+C_CONOUT        equ     IOCS_BASE + 3 * 2
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+C_CRLF          equ     IOCS_BASE + 3 * 4
+C_HEXOUT        equ     IOCS_BASE + 3 * 8
+
+; Entry: the library include must not sit at the entry
+; point (the shell jumps to 0x4000), so jump over it.
+        jp      argtest
+
+        include "src/arglib.inc"
+
+argtest:
+        call    get_argc                ; hl = argc
+        ld      a, l
+        ld      (arg_n), a
+        ld      (ARGRES + 5), a
+        ld      hl, msg_argc
+        call    C_PRTMSG
+        ld      a, (arg_n)
+        call    C_HEXOUT
+        call    C_CRLF
+        ; copy the "ARGOK" signature
+        ld      hl, sig_argok
+        ld      de, ARGRES
+        ld      bc, 5
+        ldir                            ; de = ARGRES + 5
+        inc     de                      ; de = ARGRES + 6
+        ld      (arg_dst), de
+        ld      b, 0                    ; index = 0
+at_loop:
+        ld      a, (arg_n)
+        cp      b
+        jr      z, at_done              ; i >= argc
+        ld      a, b
+        push    bc
+        call    arg_nth                 ; hl = argv[i] (bc kept)
+        push    hl                      ; save argv[i]
+        ld      a, b
+        add     a, '0'
+        call    C_CONOUT                ; print index digit
+        ld      a, '='
+        call    C_CONOUT
+        pop     hl
+        push    hl                      ; keep a copy: PRTMSG moves hl
+        call    C_PRTMSG
+        call    C_CRLF
+        pop     hl                      ; hl = argv[i] again
+        ld      de, (arg_dst)
+at_copy:
+        ld      a, (hl)
+        ld      (de), a
+        or      a
+        jr      z, at_copied
+        inc     hl
+        inc     de
+        jr      at_copy
+at_copied:
+        inc     de
+        ld      (arg_dst), de
+        pop     bc
+        inc     b
+        jr      at_loop
+at_done:
+        ret
+
+sig_argok:
+        db      "ARGOK"
+msg_argc:
+        db      "ARGC=", 0
+
+arg_n:
+        db      0
+arg_dst:
+        dw      0

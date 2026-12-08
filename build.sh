@@ -44,6 +44,8 @@
 #                     the shell's K command, demoted in roadmap 26)
 #   help.bin          HELP full help text program (TOSD, load 0x4000)
 #   ep56test.bin      EP56TEST IOCS body checks (TOSD, load 0x4000)
+#   argtest.bin       ARGTEST command-line argument checks (TOSD, load
+#                     0x4000; roadmap 82, on the FD tools disk)
 #   rstub.bin         RSTUB remote-debug target stub (TOSD, 0x4000)
 #   rhdemo.bin        RHDEMO self-modifying debug demo (load 0x8000)
 #   rhio.bin          RHIO host serial frame layer (load 0xD000)
@@ -110,6 +112,7 @@ PASMO="$PASMO" python3 tools/mkrdbg.py
 "$PASMO" -I src src/kanji.z80 build/kanji.bin build/kanji.lst
 "$PASMO" -I src src/help.z80 build/help.bin build/help.lst
 "$PASMO" -I src src/ep56test.z80 build/ep56test.bin build/ep56test.lst
+"$PASMO" -I src src/argtest.z80 build/argtest.bin build/argtest.lst
 "$PASMO" -I src src/rstub.z80 build/rstub.bin build/rstub.lst
 "$PASMO" -I src src/rhdemo.z80 build/rhdemo.bin build/rhdemo.lst
 # RHIO's frame buffer is the shell's resident Scheme seat and
@@ -171,7 +174,8 @@ python3 tools/putfiles.py build/fd.d88 --fs1 \
     build/rebuild.bin REBUILD 0x4000 \
     build/fdir.bin FDIR 0x4000 \
     build/fcopy.bin FCOPY 0x4000 \
-    build/fnew.bin FNEW 0x4000
+    build/fnew.bin FNEW 0x4000 \
+    build/argtest.bin ARGTEST 0x4000
 python3 tools/mkd88.py build/bootstub.bin build/mced.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles.py build/mced.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \

@@ -675,6 +675,9 @@ cmnr_cp:
         ld      (mm_b), a
         jr      cmnr_lp
 cmnr_go:
+        xor     a                       ; n r: no arguments
+        ld      (ARGBUF), a             ; (roadmap 82: clear the
+                                        ;  buffer, like the G demo)
         ld      hl, (mm_tgt)
         ld      bc, shell_loop
         push    bc

@@ -30,6 +30,9 @@ I_RINIT         equ     26
 I_MFREE         equ     27              ; extended IOCS (ep.31), X1
 I_MINFO         equ     31              ; descriptor query (all
                                         ; machines, roadmap 79)
+I_ARGADR        equ     32              ; argument buffer address
+                                        ; (all machines, roadmap 82)
+ARG_MAX         equ     8               ; max argv tokens (roadmap 82)
         IF      DEFINED TARGET_X1
 I_SIN           equ     28              ; serial in  (X1 only, roadmap 26)
 I_SOUT          equ     29              ; serial out (X1 only, roadmap 26)
@@ -62,6 +65,7 @@ C_RWRITE        equ     IOCS_BASE + 3 * I_RWRITE
 C_RINIT         equ     IOCS_BASE + 3 * I_RINIT
 C_MFREE         equ     IOCS_BASE + 3 * I_MFREE
 C_MINFO         equ     IOCS_BASE + 3 * I_MINFO
+C_ARGADR        equ     IOCS_BASE + 3 * I_ARGADR
 C_BEEP          equ     IOCS_BASE + 3 * I_BEEP
 C_RTGET         equ     IOCS_BASE + 3 * I_RTGET
 C_BREAK         equ     IOCS_BASE + 3 * I_BREAK

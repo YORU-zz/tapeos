@@ -46,4 +46,5 @@ iocs_template:
         jp      i_sout                  ; 29 SOUT   (serial) (roadmap 26)
         jp      i_spoll                 ; 30 SPOLL  (serial) (roadmap 26)
         jp      i_minfo                 ; 31 MINFO  (descriptor) (roadmap 79)
+        jp      i_argadr                ; 32 ARGADR (argument buffer) (roadmap 82)
 

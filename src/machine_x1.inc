@@ -20,6 +20,7 @@ KBPREV          equ     0e352h          ; last code seen by any poller
 NAMEBUF         equ     0e358h          ; FD file name (10 chars, padded)
 TNAMEBUF        equ     0e368h          ; tape program name (13, padded)
 DIRBUF          equ     0e500h          ; FD directory sector (256 bytes)
+ARGBUF          equ     0e600h          ; command-line argument buffer (64 bytes, roadmap 82)
 FNTBUF          equ     0e800h          ; Misaki font sector cache (256 bytes)
 KFSIG           equ     0e6d0h          ; K writes "MSK8-OK" here on success
 EMM_L           equ     00d00h          ; EMM address bits 0..7 (M5)
