@@ -1,0 +1,430 @@
+# TapeOS コマンドリファレンス（完全版）
+
+TapeOS のシェル組み込みコマンドと、ディスク上の全プログラムを網羅したリファレンスです。
+各項目の詳細は `programs/` 配下の個別文書にあります。本書は全体像と早見のための一冊です。
+
+- 対象：X1 を第一対象とし、PC-8801／MZ-80B／MZ-80K の差も記します。特に断りがない限り X1 標準ビルドの話です。
+- 内容はソースコードとインターフェース仕様（`interface-spec.md`）で裏取りしています。古い文書の転記ではありません。
+- 記述は 2026-12-08 時点の現行実装の実態です。
+
+## 読み方・共通の約束
+
+- シェルのコマンドは1文字で、大文字・小文字を区別しません。
+- 数値はすべて16進数です（アドレス、長さ、ブロック数）。`0x` や `$` の接頭辞はありません。
+- ディスクプログラムの起動は、シェルで `r 名前` と打って読み込み、続けて `g 4000` と打って実行するのが基本形です。ほとんどのプログラムは 0x4000 配置です（interface-spec §2.3）。
+- **コマンドライン引数はありません。** プログラムの起動時に引数を渡す仕組み（ロードマップ82）は未実装です。必要な入力はすべて、起動後の対話プロンプトで行います。本書の「引数」は、シェルコマンドの引数と、プログラム起動後の対話での入力を指します。
+- 空行（Enter のみ）では何も起きず、プロンプトに戻ります。
+- 存在しないコマンドや引数の解釈に失敗した場合は `?` が出てプロンプトに戻ります。ただし `d zz`（継続ダンプ）や `g zz`（内蔵デモ）のように、失敗してもエラーにならないコマンドもあります。
+- 数値の読み取りは先頭の16進数字列だけを見て、後ろのゴミは無視されます（例：`d 4000xy` は `d 4000` と同じ）。5桁以上の数値は下位16ビットへ折り返ります。
+- ファイル名はディスク上の名前（例：`TBI`、`FIB.TB`）で指定します。TOSD 名は最大10文字です。
+- 各コマンドの詳細は、見出しのリンク先の個別文書にあります。
+
+## シェル組み込みコマンド一覧
+
+| コマンド | 用途 | 詳細 |
+|---|---|---|
+| H | 簡易ヘルプ | [programs/shell-h.md](programs/shell-h.md) |
+| V | バージョン表示 | [programs/shell-v.md](programs/shell-v.md) |
+| C | 日時表示（X1のみ） | [programs/shell-c.md](programs/shell-c.md) |
+| F | ファイル一覧 | [programs/shell-f.md](programs/shell-f.md) |
+| R | ファイルの読み込み | [programs/shell-r.md](programs/shell-r.md) |
+| W | ファイルの保存 | [programs/shell-w.md](programs/shell-w.md) |
+| U | ドライブ選択 | [programs/shell-u.md](programs/shell-u.md) |
+| I | RAMDISK の初期化 | [programs/shell-i.md](programs/shell-i.md) |
+| T | テープからの読み込み（X1・MZのみ） | [programs/shell-t.md](programs/shell-t.md) |
+| S | テープへの保存・新規（X1・MZのみ） | [programs/shell-s.md](programs/shell-s.md) |
+| A | テープへの追加保存（X1・MZのみ） | [programs/shell-a.md](programs/shell-a.md) |
+| D | メモリダンプ | [programs/shell-d.md](programs/shell-d.md) |
+| E | バイトの検査・変更 | [programs/shell-e.md](programs/shell-e.md) |
+| M | バイト列の書き込み | [programs/shell-m.md](programs/shell-m.md) |
+| G | 実行 | [programs/shell-g.md](programs/shell-g.md) |
+| J | G の別名 | [programs/shell-j.md](programs/shell-j.md) |
+| N | 常駐イメージ（X1標準ビルドのみ） | [programs/shell-n.md](programs/shell-n.md) |
+| X | 常駐デバッグスタブ（X1標準ビルドのみ） | [programs/shell-x.md](programs/shell-x.md) |
+| K | 漢字デモ（MZ・PC-8801のみ。X1ではディスクプログラム KANJI） | [programs/shell-k.md](programs/shell-k.md) |
+
+### 機種・ビルド別対応表
+
+| コマンド | X1 標準 | X1 4800版 | MZ-80B／MZ-80K | PC-8801 |
+|---|:---:|:---:|:---:|:---:|
+| H, D, E, M, G, J, V, F, W, R, U, I | ○ | ○ | ○ | ○ |
+| T, S, A（テープ） | ○ | ○ | ○ | — |
+| C（日時） | ○ | ○ | — | — |
+| X（デバッグスタブ） | ○ | — | — | — |
+| N（常駐イメージ） | ○ | — | — | — |
+| K（漢字デモ） | —（※） | —（※） | ○ | ○ |
+
+（※）X1 では `K` はディスクプログラム `KANJI`（`r kanji` → `g 4000`）に移行済みです。
+
+## 第1部：シェル組み込みコマンド
+
+### H：ヘルプ
+
+- 形式：`h`
+- シェル常駐の簡易ヘルプを表示します。X1 は3行の簡易版、MZ／PC-8801 は12行の全一覧です。詳細なヘルプはディスクプログラムの HELP（`r help` → `g 4000`）にあります。
+- 詳細：[programs/shell-h.md](programs/shell-h.md)
+
+### V：バージョン
+
+- 形式：`v`
+- シェルのバージョン表示です。機種で表示文字列が違います（X1 は `TAPEOS M5 - OUROBO/ROS REPRO PROJECT`）。
+- 詳細：[programs/shell-v.md](programs/shell-v.md)
+
+### C：日時
+
+- 形式：`c`（X1のみ）
+- RTC から現在の日時を読み取って `20YY-MM-DD HH:MM:SS` の形式で表示します。
+- 詳細：[programs/shell-c.md](programs/shell-c.md)
+
+### F：ファイル一覧
+
+- 形式：`f`
+- 現在のドライブ（`u` で選択中）のファイル一覧を表示します。各行に、名前・サイズ・ロードアドレスが出ます。媒体が読めない／目録が無いときは `NO FILES`、ファイルが0件のときは何も表示しません。
+- 詳細：[programs/shell-f.md](programs/shell-f.md)
+
+### R：ファイルの読み込み
+
+- 形式：`r 名前`
+- 現在のドライブからファイルを読み込みます。読み込み先は、そのファイルに記録されたロードアドレスです（`w` で保存した時に決まります）。
+- 例：`r tbi`（TinyBASIC の読み込み。実行は続けて `g 4000`）
+- 詳細：[programs/shell-r.md](programs/shell-r.md)
+
+### W：ファイルの保存
+
+- 形式：`w 名前 アドレス 長さ`
+- メモリのアドレスから長さバイトを、名前を付けて現在のドライブへ保存します。開始アドレスが、そのファイルのロードアドレスとして記録されます。長さ 0 はエラーです。
+- 空き媒体への `W` は、自動的に FS1 形式でフォーマットしてから保存します。
+- 詳細：[programs/shell-w.md](programs/shell-w.md)
+
+### U：ドライブ選択
+
+- 形式：`u [ドライブ]`
+- `f`／`r`／`w` の対象ドライブを切り替えます。`0`＝FD（起動時の既定）、`1`＝RAMDISK。引数を省略すると現在の選択を表示します。RAMDISK が未設定の状態で `u 1` を選ぶとエラーになります。
+- 詳細：[programs/shell-u.md](programs/shell-u.md)
+
+### I：RAMDISK の初期化
+
+- 形式：`i [ブロック数]`
+- RAMDISK を初期化（再設定）します。ブロック数は16進で、1ブロック＝256バイトです。上限は機種で違います（X1＝256／MZ-80B＝96／MZ-80K＝80／PC-8801＝68）。EMM が必要なのは X1 のみです。初期化すると以前の内容は失われます。引数を省略すると現在の設定を表示します。`i 0` はエラーです。
+- 詳細：[programs/shell-i.md](programs/shell-i.md)
+
+### T：テープからの読み込み
+
+- 形式：`t [名前]`（X1・MZのみ。PC-8801 にはありません）
+- テープからプログラムを読み込みます。読み込み先は、テープの情報ブロックに記録されたロードアドレスです。名前を省略するとテープの先頭のプログラムを読み込みます。
+- 詳細：[programs/shell-t.md](programs/shell-t.md)
+
+### S：テープへの保存（新規）
+
+- 形式：`s アドレス 長さ [名前]`（X1・MZのみ）
+- メモリのアドレスから長さバイトをテープへ保存します。新規作成で、テープの内容は置き換わります。名前を省略すると `TAPEOS` になります。長さ 0 は拒否されません（情報ブロックだけが書かれます）。
+- 詳細：[programs/shell-s.md](programs/shell-s.md)
+
+### A：テープへの追加保存
+
+- 形式：`a アドレス 長さ [名前]`（X1・MZのみ）
+- 現在のテープ位置へ、プログラムを追加で保存します（EJECT はしません）。`S`／`A` の直後に続けて記録した場合のみ追加として扱われます。
+- 詳細：[programs/shell-a.md](programs/shell-a.md)
+
+### D：メモリダンプ
+
+- 形式：`d [アドレス]`
+- 128バイトを表示します（1行＝16バイトの16進表示＋文字表示）。アドレスを省略すると、前回の続きから表示します。`d zz` のように16進数字が無い引数は、エラーにならず継続ダンプになります。
+- 詳細：[programs/shell-d.md](programs/shell-d.md)
+
+### E：バイトの検査・変更
+
+- 形式：`e アドレス`
+- 対話式に1バイトずつ検査・変更します。各バイトで `アドレス: 現在の値` と表示されるので、16進のバイト値を入力すると書き換えて次へ進みます。空行では書き換えずに次へ進み、`.` を入力すると終了します。
+- 詳細：[programs/shell-e.md](programs/shell-e.md)
+
+### M：バイト列の書き込み
+
+- 形式：`m アドレス バイト [バイト ...]`
+- アドレスから、指定したバイト列を順に書き込みます。
+- 例：`m 8000 3e 01 c9`（0x8000 から 3E 01 C9 を書く）
+- 詳細：[programs/shell-m.md](programs/shell-m.md)
+
+### G／J：実行
+
+- 形式：`g [アドレス]`／`j [アドレス]`（`J` は `G` の別名です）
+- 指定アドレスのルーチンを呼び出します。ルーチンが `RET` で戻ると、シェルに帰ってきます。アドレスを省略すると、内蔵のデモ（案内文の表示）が動きます。
+- 詳細：[programs/shell-g.md](programs/shell-g.md)、[programs/shell-j.md](programs/shell-j.md)
+
+### N：常駐イメージ
+
+- 形式：`n`／`n i [ブロック数]`／`n s 名前 アドレス 長さ`／`n r 名前`／`n f 名前`（X1標準ビルドのみ）
+- メモリ上のプール（0x9000–0xCFFF、最大64ブロック）に、プログラムを「イメージ」として名前付きで保持・再利用するための仕組みです。一覧・初期化・格納・実行・解放の5機能を持ちます。
+- 注意：`n i 0` は照会（再フォーマットしません）。`n i zz` のように16進数字の無い引数は、最大値での再フォーマットになります。
+- 詳細：[programs/shell-n.md](programs/shell-n.md)
+
+### X：常駐デバッグスタブ
+
+- 形式：`x`（X1標準ビルドのみ）
+- 常駐デバッグスタブ（リモートデバッガの下層）に入ります。スタブのコマンドは `D`／`M`／`R`／`B`／`G`／`C`／`Q`／`?` です。使い方の詳細は [remote-debug-protocol.md](remote-debug-protocol.md) を参照してください。ディスク版のデバッガは RDBG（`r rdbg` → `g 4000`）です。
+- 詳細：[programs/shell-x.md](programs/shell-x.md)
+
+### K：漢字デモ
+
+- 形式：`k`（MZ-80B／MZ-80K／PC-8801のみ。X1 にはありません）
+- 美咲フォントのグリフを FD 上のファイル `MISAKI8` から読み、2倍で描きます。X1 ではディスクプログラム `KANJI` に移行済みです。
+- 詳細：[programs/shell-k.md](programs/shell-k.md)、[programs/kanji.md](programs/kanji.md)
+
+## 第2部：ディスクプログラム（ファイル・メディア系）
+
+いずれも TOSD プログラムで、起動は `r 名前` → `g 4000`（0x4000 配置）です。コマンドライン引数はありません。
+
+| プログラム | 用途 | 収録 | 詳細 |
+|---|---|---|---|
+| DEL | ファイルの削除 | fd.d88 | [programs/del.md](programs/del.md) |
+| REBUILD | 空き目次の再構築 | fd.d88 | [programs/rebuild.md](programs/rebuild.md) |
+| FDIR | 外来形式ディスクの一覧（FAT／CP/M／Hu-BASIC） | fd.d88 | [programs/fdir.md](programs/fdir.md) |
+| FCOPY | 外来形式⇔TOSD のファイル複写 | fd.d88 | [programs/fcopy.md](programs/fcopy.md) |
+| FNEW | 外来ディスクの新規フォーマット（CP/M／FAT12） | fd.d88 | [programs/fnew.md](programs/fnew.md) |
+| HELP | 詳細ヘルプ（X1専用） | ep56.d88 | [programs/help.md](programs/help.md) |
+| KANJI | 漢字表示デモ（X1専用） | font.d88、ep56.d88 | [programs/kanji.md](programs/kanji.md) |
+| EP56TEST | IOCS 診断テスト（X1専用） | ep56.d88 | [programs/ep56test.md](programs/ep56test.md) |
+| EMMDIAG | EMM 診断（IPLロード型。シェルからは起動できません） | emmdiag.d88（ブートイメージ） | [programs/emmdiag.md](programs/emmdiag.md) |
+| FDDIAG | FDD 診断（IPLロード型。シェルからは起動できません） | 実行方法は未確認 | [programs/fddiag.md](programs/fddiag.md) |
+
+### DEL：ファイルの削除
+
+- シェルに削除コマンドはなく、削除は DEL が担います。ドライブを選び、ファイル名を入力すると、削除前に名前・サイズ・ロードアドレスを表示して確認（`Y`/`y` のみ実行）します。空行で終了し、複数ファイルを連続して削除できます。
+- 旧形式 FD を開くと、その場で FS1 形式へ自動移行します。FS1 の空き目次が壊れているディスクでは削除せず、REBUILD の実行を促します。旧形式 RAMDISK では削除しても空きは回収されません。
+- 詳細：[programs/del.md](programs/del.md)
+
+### REBUILD：空き目次の再構築
+
+- FS1 空き目次を、ディレクトリエントリから作り直します。空き目次が壊れて読み出し専用になった FS1 ディスクの修復手段です。旧形式の FD は FS1 へ移行してから再構築します。要約の数値はすべて16進です。空き区間の上限は62件です。確認プロンプトはありません。
+- 詳細：[programs/rebuild.md](programs/rebuild.md)
+
+### FDIR：外来形式ディスクの一覧
+
+- 挿入された FD の形式を自動判定し、外来形式（FAT／CP/M／Hu-BASIC）のファイル一覧を表示します。TOSD ディスクの一覧はシェルの `F` コマンドの仕事で、FDIR は TOSD に対して一覧を出しません。ディスクへは一切書き込みません。
+- 注意：名前から TOSD の一覧と誤読されやすいですが、FDIR は外来形式専用です。
+- 詳細：[programs/fdir.md](programs/fdir.md)
+
+### FCOPY：外来形式⇔TOSD のファイル複写
+
+- 方向は3つ：`F`＝外来→TOSD、`T`＝TOSD→外来、`D`＝外来 FD 上のファイル削除（Hu-BASIC のみ）。16KB ずつステージングして複写します。TOSD 側が FD の場合、チャンクごとにディスク交換を求められます。TOSD ファイルは最大 65535 バイトです。CP/M への書き込みだけは確認ゲートがあります。
+- 詳細：[programs/fcopy.md](programs/fcopy.md)
+
+### FNEW：外来ディスクの新規フォーマット
+
+- 空（ブランク）または形式不明の FD を、CP/M（X1-2D）または FAT12 として新規フォーマットします。**TOSD ファイルを作るプログラムではありません。** TOSD ディスクと Hu-BASIC ディスクは拒否されます。ディスク全体を消去するので、確認（`Y`/`y`）があります。
+- 詳細：[programs/fnew.md](programs/fnew.md)
+
+### HELP：詳細ヘルプ
+
+- シェルの全コマンドの詳細ヘルプ文（16行）を表示するだけのプログラムです。X1専用です。
+- 詳細：[programs/help.md](programs/help.md)
+
+### KANJI：漢字表示
+
+- 美咲フォント（8×8ドット、JIS X 0208）を使った日本語表示のデモです。固定の2行（「王将」「こんにちは、王将の世界へようこそ」）を2倍で描きます。フォントファイル `MISAKI8` が FD（ドライブ0）に必要です。X1専用です。
+- 詳細：[programs/kanji.md](programs/kanji.md)
+
+### EP56TEST：IOCS 診断テスト
+
+- ロードマップ26で追加された IOCS 本体（シリアル入出力・BEEP・RTGET・BREAK）の自動検証プログラムです。結果はメモリ上の結果ブロック（0xE620）に書き込みます。画面に合否は出ません。ドット表示中に ESC キーを押す操作が必須です。X1専用です。
+- 詳細：[programs/ep56test.md](programs/ep56test.md)
+
+### EMMDIAG：EMM 診断
+
+- EMM ポート（0xD00〜0xD03）とバンクレジスタ（0xB00）が本当に使えるかを調べるプローブです。`org 02000h` の IPL ロード型で、シェルからは起動できません。`emmdiag.d88` をブートして実行します。X1専用です。
+- 詳細：[programs/emmdiag.md](programs/emmdiag.md)
+
+### FDDIAG：FDD 診断
+
+- 互換 IPL の FDC 読み取りシーケンスを再現し、ステータスバイトと読み取りバイト数を RAM に記録する低水準診断です。`org 02000h` の IPL ロード型で、シェルからは起動できません。X1専用です。実行方法（`.d88` への焼き方）は未確認です。
+- 詳細：[programs/fddiag.md](programs/fddiag.md)
+
+## 第3部：ディスクプログラム（開発ツール系）
+
+いずれも TOSD プログラムで、起動は `r 名前` → `g 4000`（0x4000 配置）が基本です。EDIS だけは例外で、単体起動を想定しないモジュールです。
+
+| プログラム | 用途 | 収録 | 詳細 |
+|---|---|---|---|
+| EDAS | 行エディタ＋アセンブラ | dev.d88、edas.d88 | [programs/edas.md](programs/edas.md) |
+| EDASR | EDAS の TOSR 版（自己再配置版） | —（公開イメージは未確認） | [programs/edasr.md](programs/edasr.md) |
+| NEWASM | アセンブラ単体 | —（公開イメージは未確認） | [programs/newasm.md](programs/newasm.md) |
+| DISASM | 逆アセンブラ | disasm.d88 | [programs/disasm.md](programs/disasm.md) |
+| EDIS | EDAS 内蔵の逆アセンブラ（モジュール） | EDAS に内蔵 | [programs/edis.md](programs/edis.md) |
+| MCED | モードレス Emacs 風エディタ | mced.d88 | [programs/mced.md](programs/mced.md) |
+| SCED | モーダル tiny-vim 風エディタ（X1のみ） | —（公開イメージは未確認） | [programs/sced.md](programs/sced.md) |
+| PRT | 印刷（テキスト／ビットマップ） | prt.d88 | [programs/prt.md](programs/prt.md) |
+| MDB | Markdown ビューワー（MDV へ改名決定済み・未実施） | mdb.d88 | [programs/mdb.md](programs/mdb.md) |
+| RDBG | 単独デバッガ（リロケータブル） | rdbg.d88 | [programs/rdbg.md](programs/rdbg.md) |
+
+### EDAS：行エディタ＋アセンブラ
+
+- 機上でソースを打ち込み、アセンブルしてバイナリを保存する、編集とアセンブルの一体型ツールです。エディタコマンドは `H`（ヘルプ）／`N`（新規）／`P`（表示）／`A`（追加）／`I`（挿入）／`D`（削除）／`E`（編集）／`R`（読込）／`W`（保存）／`F`（ドライブ選択）／`U`（ドライブ選択の別系）／`B`（アセンブル）／`Z`（逆アセンブル）／`Q`（終了）です。
+- 制限：現行 9,134 バイトで、上限 9,216 バイトまで残り 82 バイトです。未修正の既知バグが3件あります（EQU 式のシンボル参照破壊、IM 命令の第2バイト化け、`LD (nn),HL` の ED 63 形式）。
+- 詳細：[programs/edas.md](programs/edas.md)
+
+### EDASR：EDAS の TOSR 版
+
+- EDAS を自己再配置（TOSR）出力にしたもので、「常駐版」ではありません。`Z` コマンドがありません。ファイル層は旧形式のままです。
+- 詳細：[programs/edasr.md](programs/edasr.md)
+
+### NEWASM：アセンブラ単体
+
+- エディタを持たないアセンブラ単体です。`SRC:`（ソースファイル）／`OUT:`（出力ファイル。空欄＝保存なし）の2項目だけを聞いてアセンブルします。EDAS とは別実装で、EDAS に無い RLD／RRD、ブロック IN／OUT、IM 命令も実装しています。
+- 詳細：[programs/newasm.md](programs/newasm.md)
+
+### DISASM：逆アセンブラ
+
+- バイナリを逆アセンブルして表示・保存します。既知の弱点として、データ参照をラベル化しません（ラベラのデータラベル欠落＝ロードマップ119、登録のみ・未着手）。ソースは `disasm/src/disasm.z80` にあります。
+- 詳細：[programs/disasm.md](programs/disasm.md)
+
+### EDIS：EDAS 内蔵の逆アセンブラ
+
+- EDAS の `Z` コマンドから呼ばれる逆アセンブラモジュールです。単体での起動は想定していません。
+- 詳細：[programs/edis.md](programs/edis.md)
+
+### MCED：モードレス Emacs 風エディタ
+
+- モードレスの Emacs 風スクリーンエディタです。現行 10,239 バイトで、上限の目安 10,240 バイトまで残り 1 バイトです。
+- 詳細：[programs/mced.md](programs/mced.md)
+
+### SCED：モーダル tiny-vim 風エディタ
+
+- モーダル（3モード）の tiny-vim 風スクリーンエディタです。X1のみで、EMM が必須です。行長は80文字で、EDAS の72文字切り詰めとは違います。
+- 詳細：[programs/sced.md](programs/sced.md)
+
+### PRT：印刷
+
+- テキストとビットマップ（`'B'` タグ付き）を自動判別して印刷します。FD専用です。X1 は 8255 を直接叩き、PC-8801 は IOCS の PRTOUT を使います。
+- 詳細：[programs/prt.md](programs/prt.md)
+
+### MDB：Markdown ビューワー
+
+- TapeOS 上で Markdown 文書を読み、リンクを辿るビューワーです。起動直後に `INDEX.MD` を開きます。`o` で別ファイルを開き、`q` で終了します。
+- **改名について：** 2026-11-25 に MDB → **MDV（Markdown Viewer）** への改名がユーザー決定され、ロードマップ74に登録されましたが、2026-12-08 現在、未実施です。起動コマンドは `r mdb` のままです。改名ジョブ完了後は `r mdv` に変わるため、本書も追随します。日本語表記は「Markdownビューワー」に統一されています。
+- 詳細：[programs/mdb.md](programs/mdb.md)
+
+### RDBG：単独デバッガ
+
+- リロケータブルな単独デバッガです。コマンドは `D`／`M`／`R`／`B`／`G`／`C`／`L`／`U`／`Q`／`?` です。
+- **注意：** RDP/1（[remote-debug-protocol.md](remote-debug-protocol.md)）は RDBG の仕様書ではなく、ロードマップ26の二層デバッガのものです。RDBG は RDP/1 を実装していません。シェルの `X` スタブとも別物です。
+- 詳細：[programs/rdbg.md](programs/rdbg.md)
+
+## 第4部：言語系プログラム＋CALC
+
+| プログラム | 用途 | 収録 | 詳細 |
+|---|---|---|---|
+| TinyBASIC（TBI／TBC） | 関数定義型・行番号なし BASIC | tinybasic.d88 | [programs/tinybasic.md](programs/tinybasic.md)、[lang-tinybasic.md](lang-tinybasic.md) |
+| SmallC（SCC／SCI） | C サブセット | smallc.d88 | [programs/smallc.md](programs/smallc.md)、[lang-smallc.md](lang-smallc.md) |
+| Tiny Scheme（TSCM） | Scheme（計画中・未実施） | tsboot.cmt（計画中のもの） | [programs/tiny-scheme.md](programs/tiny-scheme.md)、[lang-tiny-scheme.md](lang-tiny-scheme.md) |
+| YAHBI | Hu-BASIC 互換インタープリタ | 公開は監査完了後 | [programs/yahbi.md](programs/yahbi.md) |
+| CALC | 表計算 | calc.d88 | [programs/calc.md](programs/calc.md) |
+
+### TinyBASIC（TBI／TBC）
+
+- 関数定義型・行番号なしの BASIC です。`r tbi` → `g 4000` で起動し、`SRC:` プロンプトでソースファイル名を聞きます。`&&`／`||` は非短絡評価で、ゼロ除算は 0 を返します。TBC（コンパイラ版）は FS1 ディスクへ書き込みできません。引数対応はロードマップ124（未実施）です。
+- 詳細：[programs/tinybasic.md](programs/tinybasic.md)、言語仕様は [lang-tinybasic.md](lang-tinybasic.md)
+
+### SmallC（SCC／SCI）
+
+- C 言語のサブセットです。`r scc` → `g 4000` で起動し、`SRC:`／`OUT:` を聞きます。`&&`／`||` は短絡評価（TinyBASIC と異なります）。ポインタは1段まで、プリプロセッサは `#include`／`#define` を使えます。SCC も FS1 ディスクへ書き込みできません。引数対応はロードマップ123（未実施）です。
+- 詳細：[programs/smallc.md](programs/smallc.md)、言語仕様は [lang-smallc.md](lang-smallc.md)
+
+### Tiny Scheme（TSCM）
+
+- **計画中で、未実施です。** 単体版（テープブート、`TS>` セレクタシェル）と組み込み版 SCMCORE（0x9000）の2形態が設計されています。ロードマップ89・キュー投入済み・未実施です。本書では計画中のものとして扱います。`tsboot.cmt` は計画中の単体版のブートテープです。
+- 詳細：[programs/tiny-scheme.md](programs/tiny-scheme.md)、言語仕様は [lang-tiny-scheme.md](lang-tiny-scheme.md)
+
+### YAHBI（Yet Another Hu-BASIC Interpreter）
+
+- Hu-BASIC 互換の行番号 BASIC インタープリタです。プロンプトは `Ready` です。JIT はなく、トークン列を毎回読み直す逐次解釈です。受入は 17/17 PASS です。**公開は監査（全スイート回帰）完了後**です（2026-12-08 時点で監査実施中）。
+- 詳細：[programs/yahbi.md](programs/yahbi.md)
+
+### CALC：表計算
+
+- `r calc` → `g 4000` で起動します。40×25画面、A〜Z×1〜99、1,152セル、BCD 10桁です。数式は `=` で始める中置式と、`(` で始める S 式（内蔵の専用評価器。SCMCORE ではありません）があります。**空セルへの参照は 0 として扱います。**
+- **FS1 ディスクへの保存はできません。** 旧形式 TOSD 層が FS1 を判別できず `I/O ERROR` で安全に失敗します。修正は TOSW（ロードマップ110）です。引数対応はロードマップ125（未実施）です。
+- 詳細：[programs/calc.md](programs/calc.md)
+
+### Hu-BASIC 形式層（ロードマップ56）
+
+- プログラムではなく、X1 Hu-BASIC 2D 形式の読み書き層です。FDIR／FCOPY／FNEW から使われます。YAHBI（言語の実行側）とは別層です。
+- 詳細は [programs/tinybasic.md](programs/tinybasic.md) ではなく、仕様書の該当節と [programs/yahbi.md](programs/yahbi.md) の関連節を参照してください。
+
+## 第5部：デモ・診断・ブート系
+
+| 項目 | 用途 | 起動 | 詳細 |
+|---|---|---|---|
+| TAPEDMO | テープデモ | テープから 0x8000 へ | [programs/diagnostics.md](programs/diagnostics.md) |
+| FDDEMO | FD デモ（保存・読込の往復用） | テープから持ち込み、`w` で FD 保存→`r`→`g 8000` | [programs/diagnostics.md](programs/diagnostics.md) |
+| DEMO1 | EDAS 用サンプルソース | EDAS に打ち込み→`B DEMO1` でアセンブル→`r demo1`→`g 8000` | [programs/diagnostics.md](programs/diagnostics.md) |
+| EXTDEMO | 拡張 IOCS デモ | `r extdemo` → `n i` → `n s extdemo 8000 29` → `n r extdemo` | [programs/diagnostics.md](programs/diagnostics.md) |
+| EXTTEST | 拡張 IOCS テスト | `r exttest` → `g 4000` | [programs/diagnostics.md](programs/diagnostics.md) |
+| FNTTST／GRAMTST | フォント／GRAM の切り分け診断 | IPLロード型（起動手順は未確認） | [programs/diagnostics.md](programs/diagnostics.md) |
+| TPDIAG／TPDIAG2 | テープ診断 | IPLロード型（起動手順は未確認） | [programs/diagnostics.md](programs/diagnostics.md) |
+| DBGDEMO | デバッグスタブ検証用ターゲット | 0x8000 ロード | [programs/diagnostics.md](programs/diagnostics.md) |
+| BOOT／BOOTSTUB | ブートと2段階ブートのスタブ | ブートイメージ | [programs/diagnostics.md](programs/diagnostics.md) |
+| TOSBODY | シェル本体イメージ（ディスク上の名前） | 直接実行しません | [programs/diagnostics.md](programs/diagnostics.md) |
+
+- EXTDEMO について、ユーザーから「動かない」との報告があります。ゲートでは動作が証明されており、最有力の仮説は「EXTDEMO の入っていないディスクで試した」ことです。EXTDEMO／EXTTEST は `ext-iocs/build/dev.d88` にしか収録されておらず、tapeos の build.sh のディスクや公開イメージには入っていません。原因の確定には実行手順の確認が必要です。
+- DBGDMEO と綴る資料がありますが、実名は **DBGDEMO** です。
+
+## 付録A：ホストツール
+
+ディスクイメージを作る側の道具です。TapeOS 上で動くものではありません。詳しくは [make-your-own-disk.md](make-your-own-disk.md) と [tech/tech-08-tools.md](tech/tech-08-tools.md) を参照してください。
+
+| ツール | 用途 |
+|---|---|
+| putfiles.py | ディスクイメージへファイルを入れる（`--fs1` で FS1 形式。`--append` で後から追加） |
+| mkd88.py | 空の .d88 イメージを作る |
+| mkcmt.py | .cmt テープイメージを作る |
+| mkfont.py | 美咲フォント BDF から MISAKI8 フォントファイルを作る |
+| putfont.py | フォントファイルをディスクイメージへ入れる |
+| mkreloc.py | シェル本体から TOSR（自己再配置）イメージを作る |
+| harness | ヘッドレスでエミュレータを動かす検証用ハーネス |
+| wavclean.py | テープ音声の整形 |
+| ppm2png.py | ハーネスの画面出力（PPM）を PNG に変換する |
+
+## 付録B：収録ディスク一覧
+
+| ディスク | 収録物 |
+|---|---|
+| fd.d88 | TOSBODY、DEL、REBUILD、FDIR、FCOPY、FNEW |
+| font.d88 | TOSBODY、MISAKI8（フォントファイル）、KANJI |
+| ep56.d88 | TOSBODY、EP56TEST、HELP、KANJI |
+| dev.d88 | TOSBODY、EDAS |
+| emmdiag.d88 | EMMDIAG（ブートイメージ） |
+| shell.d88 | TOSBODY（シェル起動ディスク） |
+| tapeos.cmt | シェル本体（テープ） |
+| tsboot.cmt | Tiny Scheme 単体版（計画中）のブートテープ |
+| calc.d88 | CALC（＋SAMPLE／SAMPLE.CSV） |
+| disasm.d88 | DISASM |
+| edas.d88 | EDAS |
+| mced.d88 | MCED |
+| mdb.d88 | MDB（MDV へ改名決定済み・未実施） |
+| prt.d88 | PRT |
+| rdbg.d88 | RDBG |
+| smallc.d88 | SmallC（SCC） |
+| tinybasic.d88 | TinyBASIC（TBI） |
+
+## 付録C：検証メモ（既知の食い違い・未確認事項）
+
+本書の執筆過程で見つかった、既存文書や仕様書との食い違いと、未確認の事項です。コードは直していません。
+
+1. **K コマンドの扱い：** 既存文書は X1 前提で「`K` は KANJI プログラムへ移行」と書いていますが、MZ-80B／MZ-80K／PC-8801 では `K` は今もシェル組み込みです。
+2. **C・N・X・T／S／A の機種限定：** `C` は X1 のみ、`N`・`X` は X1 標準ビルドのみ（4800版にはありません）、`T`／`S`／`A` は PC-8801 にはありません。既存文書は全機種で使える書き方になっていました。
+3. **I コマンドの上限：** 「最大 100h ブロック（64KB）」は X1 のみです。MZ-80B＝96、MZ-80K＝80、PC-8801＝68が上限です。「EMM が必要」は X1 のみ正しく、MZ／PC-8801 の RAMDISK は実 RAM 裏付けです。
+4. **CALC の空セル参照：** 仕様書側の文書に「空セルの参照も #ERR」とありますが誤りで、ソースでは BCD 0 を返して正常復帰します。本書と CALC ガイドの「0扱い」が正しいです。
+5. **X1 のバージョン文字列：** X1 の `V` 表示は `TAPEOS M5` のままで、MZ の `M7S5` と食い違って見えます。意図的なものか、更新漏れかは未確認です。
+6. **EDAS の B サフィックス2進数：** 対応していると書く文書がありますが、実装では `BAD NUMBER` になります。
+7. **PRT のサイズ：** 文書値（1,845／1,764バイト）と現行ビルド（1,863／1,780バイト）に差があります。
+8. **MDB→MDV の改名：** 決定済みですが未実施で、起動コマンドは `r mdb` のままです。
+9. **RDBG と RDP/1：** RDP/1 は RDBG の仕様書ではありません。混同に注意してください。
+10. **FDDIAG の実行方法：** `.d88` への焼き方・実行手順の記述が見つかっていません。未確認です。
+11. **HELP 文面の照合：** HELP の16行と現行シェルの行単位の照合は未実施です。
+12. **EXTDEMO「動かない」報告：** 原因は未確定です（第5部参照）。
+13. **EDAS の未修正バグ3件：** EQU 式のシンボル参照破壊、IM 命令の第2バイト化け、`LD (nn),HL` の ED 63 形式。
+14. **DISASM のラベラ弱点：** データ参照をラベル化しません（ロードマップ119）。
+15. **MCED の残り容量：** 上限の目安まで残り1バイトです。
+16. **SCC 出力の起動手順：** 仕様書の未確認事項として残っています。
+17. **孤立ファイル `cmd_media_x1.inc`：** どのターゲットからもインクルードされておらず、現行の実態と食い違う旧版の残骸です。参照する側が誤読する恐れがあります。
+18. **TSCM の扱い：** 未実施・計画中です。`tsboot.cmt` の存在と混同しないでください。

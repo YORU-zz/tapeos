@@ -1,0 +1,73 @@
+# 個別文書の一覧
+
+各コマンド／プログラムの利用者向け個別文書です。全体像は [コマンドリファレンス（完全版）](../command-reference.md)、早見表は [クイックリファレンス](../quick-reference.md) にあります。
+
+## シェル組み込みコマンド
+
+| ファイル | コマンド |
+|---|---|
+| [shell-h.md](shell-h.md) | H：ヘルプ |
+| [shell-v.md](shell-v.md) | V：バージョン |
+| [shell-c.md](shell-c.md) | C：日時（X1のみ） |
+| [shell-f.md](shell-f.md) | F：ファイル一覧 |
+| [shell-r.md](shell-r.md) | R：ファイルの読み込み |
+| [shell-w.md](shell-w.md) | W：ファイルの保存 |
+| [shell-u.md](shell-u.md) | U：ドライブ選択 |
+| [shell-i.md](shell-i.md) | I：RAMDISK の初期化 |
+| [shell-t.md](shell-t.md) | T：テープからの読み込み |
+| [shell-s.md](shell-s.md) | S：テープへの保存（新規） |
+| [shell-a.md](shell-a.md) | A：テープへの追加保存 |
+| [shell-d.md](shell-d.md) | D：メモリダンプ |
+| [shell-e.md](shell-e.md) | E：バイトの検査・変更 |
+| [shell-m.md](shell-m.md) | M：バイト列の書き込み |
+| [shell-g.md](shell-g.md) | G：実行 |
+| [shell-j.md](shell-j.md) | J：G の別名 |
+| [shell-n.md](shell-n.md) | N：常駐イメージ |
+| [shell-x.md](shell-x.md) | X：常駐デバッグスタブ |
+| [shell-k.md](shell-k.md) | K：漢字デモ |
+
+## ファイル・メディア系
+
+| ファイル | プログラム |
+|---|---|
+| [del.md](del.md) | DEL：ファイルの削除 |
+| [rebuild.md](rebuild.md) | REBUILD：空き目次の再構築 |
+| [fdir.md](fdir.md) | FDIR：外来形式ディスクの一覧 |
+| [fcopy.md](fcopy.md) | FCOPY：外来形式⇔TOSD のファイル複写 |
+| [fnew.md](fnew.md) | FNEW：外来ディスクの新規フォーマット |
+| [help.md](help.md) | HELP：詳細ヘルプ |
+| [kanji.md](kanji.md) | KANJI：漢字表示 |
+| [ep56test.md](ep56test.md) | EP56TEST：IOCS 診断テスト |
+| [emmdiag.md](emmdiag.md) | EMMDIAG：EMM 診断 |
+| [fddiag.md](fddiag.md) | FDDIAG：FDD 診断 |
+
+## 開発ツール系
+
+| ファイル | プログラム |
+|---|---|
+| [edas.md](edas.md) | EDAS：行エディタ＋アセンブラ |
+| [edasr.md](edasr.md) | EDASR：EDAS の TOSR 版 |
+| [newasm.md](newasm.md) | NEWASM：アセンブラ単体 |
+| [disasm.md](disasm.md) | DISASM：逆アセンブラ |
+| [edis.md](edis.md) | EDIS：EDAS 内蔵の逆アセンブラ |
+| [mced.md](mced.md) | MCED：モードレス Emacs 風エディタ |
+| [sced.md](sced.md) | SCED：モーダル tiny-vim 風エディタ |
+| [prt.md](prt.md) | PRT：印刷 |
+| [mdb.md](mdb.md) | MDB：Markdown ビューワー |
+| [rdbg.md](rdbg.md) | RDBG：単独デバッガ |
+
+## 言語系＋CALC
+
+| ファイル | プログラム |
+|---|---|
+| [tinybasic.md](tinybasic.md) | TinyBASIC（TBI／TBC） |
+| [smallc.md](smallc.md) | SmallC（SCC／SCI） |
+| [tiny-scheme.md](tiny-scheme.md) | Tiny Scheme（TSCM。計画中） |
+| [yahbi.md](yahbi.md) | YAHBI：Hu-BASIC 互換インタープリタ |
+| [calc.md](calc.md) | CALC：表計算 |
+
+## デモ・診断・ブート系
+
+| ファイル | 内容 |
+|---|---|
+| [diagnostics.md](diagnostics.md) | TAPEDMO／FDDEMO／DEMO1／EXTDEMO／EXTTEST／FNTTST／GRAMTST／TPDIAG／TPDIAG2／DBGDEMO／BOOT／BOOTSTUB／TOSBODY |
