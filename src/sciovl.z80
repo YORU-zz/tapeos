@@ -1,0 +1,1169 @@
+; ---------------------------------------------------------------
+; SCIOVL - the SCI interactive overlay (roadmap 141).
+;
+; The interactive half of SCI, kept out of the base
+; binary (which sits at the tool-map cap): the SCI
+; driver loads this file at OVLBASE (0cc00h, the dead
+; bitmap page) when an interactive session starts and
+; calls ovl_init. The first six entries are a fixed
+; jump table the base calls; the rest serves the REPL
+; and the Scheme vector table at VECTAB.
+;
+; Contents:
+;   - the source range table hooks (called from pass 1
+;     in the base when (rng_on) is set)
+;   - the minimal REPL (the full front end is roadmap
+;     142): fragment execution, /g run, /c recompile,
+;     /p print, /q quit
+;   - fragment execution on the expansion-segment
+;     reader, into the FRAGCODE/FRAGLIT scratch
+;   - in-place recompilation (slot-fit rule)
+;   - the Scheme vector operations (VECTAB): short ops
+;     run on the caller's stack; long ops switch to a
+;     private stack under an error trap and report
+;     failure as carry (the (call) convention: HL =
+;     argument and result, carry = #f)
+;
+; The base's addresses come from ovlbase.inc, generated
+; by tools/mkovlbase.py from the base's symbol table.
+; The same overlay mechanism is intended for TBI
+; (roadmap 143).
+;
+; Error traps: two shapes, one idea. err unwinds by
+; loading (saved_sp) and returning through it.
+;   - invoke_hl (REPL side): swaps (saved_sp) for the
+;     caller's own frame; an error lands back inside
+;     invoke_hl, which restores state and reports
+;     (ovl_err). The message is printed by err itself,
+;     exactly as in batch mode.
+;   - w_enter (vector side): the caller is Scheme code
+;     on a foreign stack, so the op body runs on a
+;     private stack (OVL_STKTOP) with a trap frame
+;     pointing at the failure exit; registers and the
+;     host stack are restored before returning.
+; Both funnels restore the module compile state
+; (outbase_v / litbase) on every exit, so a failed
+; fragment can never poison a later JIT compile.
+; ---------------------------------------------------------------
+
+        include "ovlbase.inc"
+
+K_INT           equ     081h
+K_CHAR          equ     082h
+K_VOID          equ     083h
+K_IF            equ     084h
+K_WHILE         equ     086h
+K_DO            equ     087h
+K_FOR           equ     088h
+K_BREAK         equ     089h
+K_CONTINUE      equ     08ah
+K_RETURN        equ     08bh
+E_BIG           equ     6
+E_FILE          equ     7
+OVL_STKTOP      equ     0da40h          ; private stack top
+
+        org     OVLBASE
+
+        jp      ovl_init                ; +0
+        jp      ovl_repl                ; +3
+        jp      rng_item                ; +6
+        jp      rng_frec                ; +9
+        jp      rng_frec                ; +12 (prototype: the
+                                        ; definition, when it
+                                        ; comes, overwrites)
+        jp      rng_grec                ; +15
+
+; ---------------------------------------------------------------
+; ovl_init: build the Scheme vector table, clear the
+; range table, arm the pass-1 hooks. Called by the
+; driver's loader before registration.
+; ---------------------------------------------------------------
+ovl_init:
+        ld      hl, vt_src
+        ld      de, VECTAB
+        ld      b, 16
+vt_lp:
+        ld      a, 0c3h                 ; JP
+        ld      (de), a
+        inc     de
+        ld      a, (hl)
+        ld      (de), a
+        inc     hl
+        inc     de
+        ld      a, (hl)
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    vt_lp
+        call    rng_clear
+        ld      hl, (litbase)
+        ld      (fe_litbase), hl
+        ld      a, 1
+        ld      (rng_on), a
+        ret
+
+vt_src:
+        dw      op0w, op1w, op_rstart, op_rlen
+        dw      op4w, op_globget, op6w, op_srcline
+        dw      op_stub, op_stub, op_stub, op_stub
+        dw      op_stub, op_stub, op_stub, op_stub
+
+; rng_clear: every slot back to "no range".
+rng_clear:
+        ld      hl, RANGETAB
+        ld      de, RANGETAB + 1
+        ld      bc, 159
+        ld      (hl), 0ffh
+        ldir
+        ret
+
+; ---------------------------------------------------------------
+; Source range hooks (base pass 1 calls these when
+; (rng_on) is set). All registers preserved.
+; (rng_start) is the current item's first token offset;
+; the helpers close ranges with (tok_start).
+; ---------------------------------------------------------------
+rng_item:
+        push    af
+        push    hl
+        ld      hl, (tok_start)
+        ld      (rng_start), hl
+        ld      a, (gcount)
+        ld      (rng_g0), a
+        ; items fed by an expansion or an include do not
+        ; map onto this file's offsets
+        ld      a, (exp_depth)
+        or      a
+        jr      nz, ri_inv
+        ld      a, (inc_depth)
+        or      a
+        jr      z, ri_done
+ri_inv:
+        ld      hl, 0ffffh
+        ld      (rng_start), hl
+ri_done:
+        pop     hl
+        pop     af
+        ret
+
+rng_frec:
+        push    af
+        ld      a, (gk_fidx)
+        call    rng_put
+        pop     af
+        ret
+
+rng_grec:
+        push    af
+        push    bc
+        ld      a, (rng_g0)
+        ld      b, a
+rg_lp:
+        ld      a, (gcount)
+        cp      b
+        jr      z, rg_done
+        jr      c, rg_done
+        ld      a, b
+        add     a, 16
+        call    rng_put
+        inc     b
+        jr      rg_lp
+rg_done:
+        pop     bc
+        pop     af
+        ret
+
+; slotp: A = slot index -> HL = &RANGETAB[index].
+slotp:
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        ld      de, RANGETAB
+        add     hl, de
+        ret
+
+; rng_put: A = slot index. Stores (rng_start) and the
+; length (tok_start + 1 - rng_start) into the slot; an
+; invalid start (0ffffh) stores length 0.
+rng_put:
+        push    af
+        push    hl
+        push    de
+        push    bc
+        call    slotp                   ; HL = &slot
+        push    hl
+        ld      hl, (tok_start)
+        inc     hl                      ; end (exclusive)
+        ld      de, (rng_start)
+        or      a
+        sbc     hl, de                  ; HL = length
+        ld      b, h
+        ld      c, l
+        pop     hl
+        ld      a, d
+        cp      0ffh
+        jr      nz, rp_st
+        ld      a, e
+        cp      0ffh
+        jr      nz, rp_st
+        ld      bc, 0
+rp_st:
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      (hl), c
+        inc     hl
+        ld      (hl), b
+        pop     bc
+        pop     de
+        pop     hl
+        pop     af
+        ret
+
+; ---------------------------------------------------------------
+; Error traps and shared state handling.
+; ---------------------------------------------------------------
+
+; state_restore: back to the module compile state.
+; Called on every trapped exit, success or failure.
+state_restore:
+        ld      hl, ORIGIN
+        ld      (outbase_v), hl
+        ld      hl, (fe_litbase)
+        ld      (litbase), hl
+        ret
+
+; invoke_hl: HL = routine. Calls it under the error
+; trap: a frame holding ih_out is pushed and (saved_sp)
+; pointed at it, so an error unwinds into ih_out (err
+; returns through the swapped (saved_sp)) on both the
+; success and failure paths. Returns with
+; (ovl_err) != 0 on error; the message is err's own.
+invoke_hl:
+        ld      (ovl_tgt), hl
+        ld      hl, (saved_sp)
+        ld      (ovl_ssp), hl
+        ld      a, 1
+        ld      (ovl_err), a
+        ld      hl, ih_out
+        push    hl                      ; the trap frame
+        ld      hl, 0
+        add     hl, sp
+        ld      (saved_sp), hl
+        ld      hl, (ovl_tgt)
+        call    ih_call
+        pop     hl                      ; success: drop frame
+        xor     a
+        ld      (ovl_err), a
+ih_out:
+        ld      hl, (ovl_ssp)
+        ld      (saved_sp), hl
+        call    state_restore
+        ld      a, (ovl_err)
+        or      a
+        ret
+ih_call:
+        jp      (hl)
+
+; heap_clear: zero the module heap, as rtentry does
+; when the module is run.
+heap_clear:
+        ld      hl, (gtotal)
+        ld      a, h
+        or      l
+        ret     z
+        ld      b, h
+        ld      c, l
+        ld      hl, (total_padded)
+        ld      de, ORIGIN
+        add     hl, de
+hc_lp:
+        ld      (hl), 0
+        inc     hl
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, hc_lp
+        ret
+
+; ---------------------------------------------------------------
+; The REPL (minimal; the full front end is roadmap 142).
+; Entered by JP from the driver with A = have_src.
+; ---------------------------------------------------------------
+ovl_repl:
+        ld      (have_src), a
+        ld      hl, (litbase)
+        ld      (fe_litbase), hl
+        or      a
+        jr      z, rp_loop
+        call    heap_clear
+rp_loop:
+        ld      hl, msg_prompt
+        call    C_PRTMSG
+        ld      hl, FRAGBUF
+        ld      b, 80
+        call    C_GETLIN
+        ld      (frag_len), a
+        ld      l, a
+        ld      h, 0
+        ld      de, FRAGBUF
+        add     hl, de
+        ld      (hl), 0                 ; NUL-terminate
+        or      a
+        jr      z, rp_loop              ; empty line
+        ld      a, (FRAGBUF)
+        cp      '/'
+        jr      z, rp_cmd
+        ld      a, (have_src)
+        or      a
+        jr      z, rp_nosrc
+        ld      hl, frag_body
+        call    invoke_hl
+        jr      nz, rp_loop             ; error (printed)
+        ld      a, (frag_hasval)
+        or      a
+        jr      z, rp_loop
+        ld      hl, msg_eq
+        call    C_PRTMSG
+        ld      hl, (frag_val)
+        call    print_dec
+        call    C_CRLF
+        jr      rp_loop
+rp_nosrc:
+        ld      hl, msg_nosrc
+        call    C_PRTMSG
+        call    C_CRLF
+        jr      rp_loop
+rp_cmd:
+        ld      a, (FRAGBUF + 1)
+        cp      'q'
+        jr      z, rp_quit
+        cp      'g'
+        jr      z, rp_go
+        cp      'c'
+        jr      z, rp_recomp
+        cp      'p'
+        jr      z, rp_print
+rp_what:
+        ld      a, '?'
+        call    C_CONOUT
+        call    C_CRLF
+        jr      rp_loop
+rp_quit:
+        ld      sp, (saved_sp)
+        ret
+rp_go:
+        ld      a, (have_src)
+        or      a
+        jr      z, rp_nosrc
+        ld      hl, (main_addr)
+        ld      a, h
+        or      l
+        jr      z, rp_nomain
+        ld      hl, run_body
+        call    invoke_hl
+        jp      nz, rp_loop
+        ld      hl, msg_eq
+        call    C_PRTMSG
+        ld      hl, (frag_val)
+        call    print_dec
+        call    C_CRLF
+        jp      rp_loop
+rp_nomain:
+        ld      hl, msg_nomain
+        call    C_PRTMSG
+        call    C_CRLF
+        jp      rp_loop
+rp_recomp:
+        ld      a, (have_src)
+        or      a
+        jp      z, rp_nosrc
+        call    cmd_name
+        jr      c, rp_what
+        call    find_func
+        jr      c, rp_what
+        ld      a, (find_i)             ; find_func leaves the
+        ld      (rc_idx), a             ; index in find_i (its
+        ld      hl, rc_body             ; A is not the index)
+        call    invoke_hl
+        jp      nz, rp_loop
+        ld      hl, msg_ok
+        call    C_PRTMSG
+        call    C_CRLF
+        jp      rp_loop
+rc_body:
+        ld      a, (rc_idx)
+        jp      recompile_fn
+rp_print:
+        ld      a, (have_src)
+        or      a
+        jp      z, rp_nosrc
+        call    cmd_name
+        jp      c, rp_what
+        call    find_func
+        jr      nc, rp_pf
+        call    find_global
+        jp      c, rp_what
+        ; (rp_pf takes the function index from find_i)
+        ; global: index from the entry pointer
+        ld      de, gtab
+        or      a
+        sbc     hl, de
+        ; divide by 32
+        ld      b, 5
+rp_gsh:
+        srl     h
+        rr      l
+        djnz    rp_gsh
+        ld      a, l
+        add     a, 16                   ; range slot
+        ld      (pr_slot), a
+        call    print_slot
+        jp      rp_loop
+rp_pf:
+        ld      a, (find_i)
+        ld      (pr_slot), a
+        call    print_slot
+        jp      rp_loop
+
+; cmd_name: copy the command argument (FRAGBUF+3) to
+; namebuf in the lexer's format (case preserved, NUL
+; padded). Carry set when there is none. (The base's
+; name_copy is the file-name form -- it uppercases --
+; so symbol lookup needs this separate copy.)
+cmd_name:
+        ld      a, (FRAGBUF + 2)
+        cp      ' '
+        scf
+        ret     nz
+        ld      a, (FRAGBUF + 3)
+        or      a
+        scf
+        ret     z
+        ld      hl, namebuf
+        ld      b, 16
+        xor     a
+cn_z:
+        ld      (hl), a
+        inc     hl
+        djnz    cn_z
+        ld      hl, FRAGBUF + 3
+        ld      de, namebuf
+        ld      b, 15
+cn_lp:
+        ld      a, (hl)
+        cp      021h
+        jr      c, cn_dn                ; NUL..space end it
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    cn_lp
+cn_dn:
+        or      a
+        ret
+
+; print_slot: print the source text of the range in
+; slot (pr_slot); "NO RANGE" when unrecorded.
+print_slot:
+        ld      a, (pr_slot)
+        call    slotp
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ld      a, d
+        cp      0ffh
+        jr      nz, ps_go
+        ld      a, e
+        cp      0ffh
+        jr      nz, ps_go
+        ld      hl, msg_norange
+        call    C_PRTMSG
+        jp      C_CRLF
+ps_go:
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)                 ; BC = length
+        ld      (pr_len), bc
+        ex      de, hl                  ; HL = start
+        call    sr_seek
+ps_lp:
+        ld      hl, (pr_len)
+        ld      a, h
+        or      l
+        jr      z, ps_done
+        dec     hl
+        ld      (pr_len), hl
+        call    sr_get
+        ret     c
+        call    C_CONOUT
+        jr      ps_lp
+ps_done:
+        jp      C_CRLF
+
+; frag_body: run one fragment (under invoke_hl).
+frag_body:
+        call    frag_exec
+        ld      (frag_val), hl
+        ret
+
+; run_body: run main (under invoke_hl), keeping the
+; return value in (frag_val).
+run_body:
+        call    runall_body
+        ld      (frag_val), hl
+        ret
+
+; runall_body: run main (under invoke_hl / w_enter).
+; HL = main's return value.
+runall_body:
+        ld      hl, (total_padded)
+        ld      de, ORIGIN
+        add     hl, de
+        push    hl
+        pop     ix                      ; heap base
+        call    ORIGIN
+        ret
+
+msg_prompt: db  "SCI> ", 0
+msg_eq: db      "= ", 0
+msg_ok: db      "OK", 0
+msg_nosrc: db   "NO SOURCE", 0
+msg_nomain: db  "NO MAIN", 0
+msg_norange: db "NO RANGE", 0
+
+; ---------------------------------------------------------------
+; Fragment execution. The text (FRAGBUF, (frag_len)
+; bytes) is fed to the lexer through the macro
+; expansion machinery (exp_push), compiled twice
+; (measure, emit) into FRAGCODE with its literals at
+; FRAGLIT, and called with IX = the module heap base.
+; Only statements the module's own frame discipline
+; allows: no local declarations (there is no frame).
+; Library routines are callable only when the
+; registered program already links them.
+; ---------------------------------------------------------------
+frag_exec:
+        ld      hl, (litbase)
+        ld      (fe_litbase), hl
+        call    toksave
+        ; ---- measure pass ----
+        call    fe_preset
+        ld      a, 1
+        ld      (pass), a
+        call    fe_parse
+        ; size gates: the old module is untouched; the
+        ; fragment areas are scratch
+        ld      hl, (epc)
+        ld      de, FRAGLIT - FRAGCODE + 1
+        or      a
+        sbc     hl, de
+        jr      nc, fe_big
+        ld      hl, (litcur)
+        ld      de, 257
+        or      a
+        sbc     hl, de
+        jr      nc, fe_big
+        ; ---- emit pass ----
+        call    fe_preset
+        ld      a, 2
+        ld      (pass), a
+        call    fe_parse
+        ; ---- run ----
+        call    state_restore
+        call    tokrestore
+        ld      hl, (total_padded)
+        ld      de, ORIGIN
+        add     hl, de
+        push    hl
+        pop     ix                      ; heap base
+        call    FRAGCODE
+        ret
+fe_big:
+        ld      a, E_BIG
+        jp      err
+
+; fe_preset: per-pass fragment compile state.
+fe_preset:
+        xor     a
+        ld      (exp_depth), a
+        ld      hl, 0
+        ld      (exp_sp), hl
+        ld      (label_cnt), hl
+        ld      (litcur), hl
+        ld      (epc), hl
+        ld      hl, FRAGCODE
+        ld      (outbase_v), hl
+        ld      hl, FRAGLIT - FRAGCODE
+        ld      (litbase), hl
+        xor     a
+        ld      (loopdep), a
+        ld      (blkdep), a
+        ld      (cur_bdepth), a
+        ld      (lcount), a
+        ld      (cfun_ret), a           ; int return
+        ld      hl, 1
+        ld      (curline), hl
+        ld      hl, 0
+        ld      (src_left), hl          ; file side = EOF
+        ld      hl, FRAGBUF
+        ld      (pp_ptr), hl
+        ld      a, (frag_len)
+        ld      l, a
+        ld      h, 0
+        ld      (pp_len), hl
+        call    exp_push
+        call    lex                     ; first token
+        ret
+
+; fe_parse: one statement + the return epilogue.
+; Sets (frag_hasval) from the first token's kind.
+fe_parse:
+        xor     a
+        ld      (frag_hasval), a
+        ld      a, (tok)
+        cp      K_RETURN
+        jr      z, fp_val
+        cp      '{'
+        jr      z, fp_go
+        cp      K_INT
+        jr      z, fp_go
+        cp      K_CHAR
+        jr      z, fp_go
+        cp      K_VOID
+        jr      z, fp_go
+        cp      K_IF
+        jr      z, fp_go
+        cp      K_WHILE
+        jr      z, fp_go
+        cp      K_DO
+        jr      z, fp_go
+        cp      K_FOR
+        jr      z, fp_go
+        cp      K_BREAK
+        jr      z, fp_go
+        cp      K_CONTINUE
+        jr      z, fp_go
+        cp      ';'
+        jr      z, fp_go
+fp_val:
+        ld      a, 1
+        ld      (frag_hasval), a
+fp_go:
+        call    new_label
+        ld      (retlab), hl
+        call    parse_stmt
+        ld      hl, (retlab)
+        call    def_label
+        ld      a, 0c9h                 ; RET
+        call    e_b
+        ret
+
+; ---------------------------------------------------------------
+; recompile_fn: A = function index. Recompiles the
+; function in place (the /c command and vector op 4).
+; The new body must fit the old slot -- code up to the
+; next function (or the literal pool), literals up to
+; the next function's pool offset (or the pool end) --
+; otherwise E_BIG and the old body stays untouched.
+; ---------------------------------------------------------------
+recompile_fn:
+        ld      (rc_idx), a
+        ld      (jit_idx), a            ; jit_preset seeks and
+        call    jit_preset              ; presets by jit_idx
+        ld      a, 1
+        ld      (pass), a
+        call    parse_function          ; measure
+        ; new code size = epc - own offset
+        call    rc_thisoff                  ; HL = own offset
+        ld      (rc_off), hl
+        ld      de, (epc)
+        ex      de, hl
+        or      a
+        sbc     hl, de                  ; HL = new size
+        ld      (rc_size), hl
+        call    rc_cap                  ; HL = code capacity
+        ld      de, (rc_size)
+        or      a
+        sbc     hl, de
+        jp      c, fe_big               ; does not fit
+        ; literal capacity
+        call    rc_litcap               ; HL = lit end cap
+        ld      de, (litcur)
+        or      a
+        sbc     hl, de
+        jp      c, fe_big
+        ; emit pass: reproduces the measured layout
+        call    jit_preset
+        ld      a, 2
+        ld      (pass), a
+        call    parse_function
+        ret
+
+; rc_thisoff: HL = this function's body offset.
+rc_thisoff:
+        ld      a, (rc_idx)
+        call    ftab_ptr
+        ld      de, 16
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      hl, ORIGIN
+        ex      de, hl
+        or      a
+        sbc     hl, de
+        ret
+
+; rc_next: A = index -> HL = its ftab entry (helper
+; for the capacity walks). Carry set when index is
+; out of range.
+rc_cap:
+        ld      a, (rc_idx)
+        inc     a
+        ld      hl, fcount
+        cp      (hl)
+        jr      nc, rc_caplast
+        call    ftab_ptr
+        ld      de, 16
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      hl, ORIGIN
+        ex      de, hl
+        or      a
+        sbc     hl, de                  ; next offset
+        ld      de, (rc_off)
+        or      a
+        sbc     hl, de
+        ret
+rc_caplast:
+        ld      hl, (litbase)           ; pool offset
+        ld      de, (rc_off)
+        or      a
+        sbc     hl, de
+        ret
+
+rc_litcap:
+        ld      a, (rc_idx)
+        inc     a
+        ld      hl, fcount
+        cp      (hl)
+        jr      nc, rc_litlast
+        call    ftab_ptr
+        ld      de, 30
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        ret
+rc_litlast:
+        ld      hl, (libbase)
+        ld      de, (litbase)
+        or      a
+        sbc     hl, de                  ; pool size
+        ret
+
+; ---------------------------------------------------------------
+; Source byte reader over the source file (for /p and
+; vector op 7). One record cached in SECBUF.
+; ---------------------------------------------------------------
+
+; sr_seek: HL = file offset.
+sr_seek:
+        ld      (sr_off), hl
+        ld      de, (main_size)
+        ex      de, hl
+        or      a
+        sbc     hl, de                  ; remaining bytes
+        ld      (sr_rem), hl
+        ld      a, (sr_off + 1)         ; record = off / 256
+        ld      e, a
+        ld      d, 0
+        ld      hl, (main_rec)
+        add     hl, de
+        ld      (sr_rec), hl
+        ex      de, hl
+        ld      hl, SECBUF
+        call    C_DREAD
+        ld      a, (sr_off)             ; byte in record
+        ld      l, a
+        ld      h, 0
+        ld      de, SECBUF
+        add     hl, de
+        ld      (sr_ptr), hl
+        ret
+
+; sr_get: A = next byte (also in (sr_byte)), carry
+; set at end of file.
+sr_get:
+        ld      hl, (sr_rem)
+        ld      a, h
+        or      l
+        scf
+        ret     z
+        dec     hl
+        ld      (sr_rem), hl
+        ld      hl, (sr_ptr)
+        ld      a, (hl)
+        ld      (sr_byte), a
+        inc     hl
+        ld      (sr_ptr), hl
+        ld      hl, (sr_off)
+        inc     hl
+        ld      (sr_off), hl
+        ld      a, l
+        or      a
+        jr      nz, sg_ret
+        ; crossed a record boundary: load the next one
+        push    bc
+        ld      hl, (sr_rec)
+        inc     hl
+        ld      (sr_rec), hl
+        ex      de, hl
+        ld      hl, SECBUF
+        call    C_DREAD
+        ld      hl, SECBUF
+        ld      (sr_ptr), hl
+        pop     bc
+sg_ret:
+        ld      a, (sr_byte)
+        or      a                       ; carry clear
+        ret
+
+; ---------------------------------------------------------------
+; Scheme vector operations. HL = argument on entry;
+; HL = result, carry = #f on exit.
+; ---------------------------------------------------------------
+
+op_stub:
+        scf
+        ret
+
+; slot_ok: HL = &slot -> carry set when the slot has
+; no range (start = 0ffffh). Preserves HL.
+slot_ok:
+        ld      a, (hl)
+        inc     hl
+        and     (hl)
+        dec     hl
+        cp      0ffh
+        scf
+        ret     z
+        or      a
+        ret
+
+; op 2: range start of slot HL.
+op_rstart:
+        call    vec_slot
+        ret     c
+        call    slot_ok
+        ret     c
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        or      a
+        ret
+
+; op 3: range length of slot HL.
+op_rlen:
+        call    vec_slot
+        ret     c
+        call    slot_ok
+        ret     c
+        inc     hl
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        or      a
+        ret
+
+; vec_slot: HL = slot index (0..39) -> HL = &slot,
+; carry set when out of range.
+vec_slot:
+        ld      a, h
+        or      a
+        scf
+        ret     nz
+        ld      a, l
+        cp      40
+        jr      c, vs_ok
+        scf
+        ret
+vs_ok:
+        call    slotp
+        or      a
+        ret
+
+; op 5: value of global HL (index into gtab).
+op_globget:
+        ld      a, h
+        or      a
+        scf
+        ret     nz
+        ld      a, l
+        ld      hl, gcount
+        cp      (hl)
+        jr      c, og_ok
+        scf
+        ret
+og_ok:
+        call    gtab_ptr
+        ld      de, 16
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; offset
+        inc     hl
+        ld      b, (hl)                 ; type
+        inc     hl
+        ld      a, (hl)                 ; array flag
+        ld      hl, (total_padded)
+        add     hl, de
+        ld      de, ORIGIN
+        add     hl, de                  ; HL = its address
+        or      a
+        ret     nz                      ; array: the address
+        ld      a, b
+        cp      K_CHAR
+        jr      z, og_byte
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        or      a
+        ret
+og_byte:
+        ld      l, (hl)
+        ld      h, 0
+        or      a
+        ret
+
+; op 7: copy source line HL (1-based) into FRAGBUF;
+; returns its length.
+op_srcline:
+        ld      (sl_line), hl
+        ld      hl, 0
+        call    sr_seek
+        ld      hl, 1
+        ld      (sl_cur), hl
+sl_find:
+        ld      hl, (sl_cur)
+        ld      de, (sl_line)
+        or      a
+        sbc     hl, de
+        jr      z, sl_copy
+        call    sr_get
+        ret     c
+        cp      10
+        jr      nz, sl_find
+        ld      hl, (sl_cur)
+        inc     hl
+        ld      (sl_cur), hl
+        jr      sl_find
+sl_copy:
+        ld      hl, FRAGBUF
+        ld      (sl_dst), hl
+        ld      bc, 0
+sl_cl:
+        call    sr_get
+        jr      c, sl_done
+        cp      10
+        jr      z, sl_done
+        cp      13
+        jr      z, sl_cl
+        ld      a, c
+        cp      255
+        jr      z, sl_done
+        ld      hl, (sl_dst)
+        ld      a, (sr_byte)
+        ld      (hl), a
+        inc     hl
+        ld      (sl_dst), hl
+        inc     bc
+        jr      sl_cl
+sl_done:
+        ld      hl, (sl_dst)
+        ld      (hl), 0
+        ld      h, b
+        ld      l, c
+        or      a
+        ret
+
+; ---------------------------------------------------------------
+; Long vector ops: wrappers that switch to the private
+; stack and run a body under the error trap.
+; ---------------------------------------------------------------
+op0w:
+        ld      de, body_register
+        jr      opw
+op1w:
+        ld      de, body_fragment
+        jr      opw
+op4w:
+        ld      de, body_recompile
+        jr      opw
+op6w:
+        ld      de, body_runall
+opw:
+        ld      (w_body), de
+        jp      w_enter
+
+; w_enter: HL = the op argument. Runs (w_body) on the
+; private stack; an error unwinds to w_fail. Exits
+; through w_leave with the host stack restored.
+w_enter:
+        ld      (w_arg), hl
+        pop     hl                      ; caller's return address
+        ld      (w_ret), hl
+        ld      (w_hostsp), sp
+        ld      hl, (saved_sp)
+        ld      (w_ssp), hl
+        ld      sp, OVL_STKTOP
+        ld      hl, w_fail
+        push    hl
+        ld      hl, 0
+        add     hl, sp
+        ld      (saved_sp), hl          ; err unwinds to w_fail
+        ld      hl, (w_arg)
+        ld      de, (w_body)
+        call    we_call
+        jr      w_leave
+we_call:
+        ex      de, hl
+        jp      (hl)
+w_fail:
+        ld      hl, 0
+        scf
+w_leave:
+        ld      (w_val), hl
+        jr      c, w_setcy
+        xor     a
+        jr      w_st
+w_setcy:
+        ld      a, 1
+w_st:
+        ld      (w_cy), a
+        ld      hl, (w_ssp)
+        ld      (saved_sp), hl
+        call    state_restore
+        ld      sp, (w_hostsp)
+        ld      hl, (w_ret)
+        push    hl
+        ld      a, (w_cy)
+        or      a
+        ld      hl, (w_val)
+        ret     z
+        scf
+        ret
+
+; op 0 body: register the program named in FRAGBUF.
+; The find itself is the driver's (drv_find_src);
+; its errors land in err, which the trap turns into
+; the op's failure return.
+body_register:
+        call    rng_clear
+        ld      a, 1
+        ld      (int_mode), a
+        ld      hl, FRAGBUF
+        ld      de, name_src
+        call    name_copy
+        call    drv_find_src
+        call    sci_register
+        call    heap_clear
+        ld      hl, (litbase)
+        ld      (fe_litbase), hl
+        ld      a, 1
+        ld      (have_src), a
+        ld      hl, 0
+        ld      (w_val), hl
+        ret
+
+; op 1 body: run the FRAGBUF text as a fragment.
+; The argument is the text length (the text itself is
+; NUL-terminated in FRAGBUF either way).
+body_fragment:
+        ld      a, (w_arg)
+        ld      (frag_len), a
+        call    frag_exec
+        ld      (w_val), hl
+        ld      a, (frag_hasval)
+        or      a
+        ret     nz
+        ld      hl, 0
+        ld      (w_val), hl
+        ret
+
+; op 4 body: recompile the function whose index is
+; the argument. Failure (bad index) is a plain carry
+; return; compile errors unwind through the trap.
+body_recompile:
+        ld      a, (w_arg + 1)
+        or      a
+        scf
+        ret     nz
+        ld      a, (w_arg)
+        ld      hl, fcount
+        cp      (hl)
+        jr      c, brc_go
+        scf
+        ret
+brc_go:
+        call    recompile_fn
+        ld      hl, 0
+        ld      (w_val), hl
+        ret
+
+; op 6 body: run main; #f when there is none.
+body_runall:
+        ld      hl, (main_addr)
+        ld      a, h
+        or      l
+        scf
+        ret     z
+        call    runall_body
+        ld      (w_val), hl
+        ret
+
+; ---------------------------------------------------------------
+; Overlay variables (in the loaded image).
+; ---------------------------------------------------------------
+have_src: db    0
+frag_len: db    0
+frag_hasval: db 0
+frag_val: dw    0
+fe_litbase: dw  0
+rng_start: dw   0
+rng_g0: db      0
+ovl_tgt: dw     0
+ovl_ssp: dw     0
+ovl_err: db     0
+rc_idx: db      0
+rc_off: dw      0
+rc_size: dw     0
+pr_slot: db     0
+pr_len: dw      0
+sr_off: dw      0
+sr_rem: dw      0
+sr_rec: dw      0
+sr_ptr: dw      0
+sr_byte: db     0
+sl_line: dw     0
+sl_cur: dw      0
+sl_dst: dw      0
+w_body: dw      0
+w_arg: dw       0
+w_ret: dw       0
+w_hostsp: dw    0
+w_ssp: dw       0
+w_val: dw       0
+w_cy: db        0
+
+        end

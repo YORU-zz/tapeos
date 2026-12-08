@@ -108,6 +108,15 @@ SIDXBUF         equ     BITMAP          ; FS1 index sector:
 forbuf          equ     07e00h          ; for-increment capture (192)
 pnames          equ     07ec0h          ; pass-1 K&R names (8 x 16)
 toksav          equ     07f40h          ; pending-token save (104)
+IF DEFINED SCI_BUILD
+; roadmap 141: two compiler buffers move into the free
+; scratch span behind toksav, the same arrangement the
+; symbol tables already use, so the SCI image stays
+; inside the tool cap (SCC keeps them in the image).
+exp_seg         equ     07fa8h          ; 24 bytes
+libaddr         equ     07fc0h          ; 48 bytes (to 07ff0h)
+fdef            equ     07ff0h          ; 16 bytes (to 08000h)
+ENDIF
 capstk          equ     0d000h          ; for-capture save stack (512)
 gtab            equ     07600h          ; GMAX * 32
 ftab            equ     07900h          ; FMAX * 32
@@ -115,6 +124,37 @@ ltab            equ     07b00h          ; LMAX * 32
 labtab          equ     07d00h          ; LABMAX * 2
 ORIGIN          equ     08000h
 STUB_LEN        equ     109
+IF DEFINED SCI_BUILD
+; ---- SCI interactive overlay ABI (roadmap 141) ----
+; The interactive half of SCI lives in a separate TOSD
+; file (SCIOVL), loaded by the SCI driver into the dead
+; bitmap page at OVLBASE when an interactive session
+; starts. The overlay's first bytes are a fixed entry
+; table; the core calls three of its entries from pass 1
+; (gated by (rng_on), which the overlay's init sets).
+; The same ABI is intended for TBI (roadmap 143).
+; The whole bitmap page (0c800h..0cfffh) is dead in
+; SCI (bm_set is a no-op here and SIDXBUF is consulted
+; only by SCC's save_file), so the interactive scratch
+; lives there: the overlay image first, then the
+; fragment areas below the capstk page at 0d000h.
+OVLBASE         equ     0c800h          ; overlay load address
+OVLSIZE         equ     00700h          ; overlay image cap
+OVL_INIT        equ     OVLBASE         ; +0: JP ovl_init
+OVL_REPL        equ     OVLBASE + 3     ; +3: JP ovl_repl
+OVL_RNG_ITEM    equ     OVLBASE + 6     ; +6: JP rng_item
+OVL_RNG_FREC    equ     OVLBASE + 9     ; +9: JP rng_frec
+OVL_RNG_FREC_IF equ     OVLBASE + 12    ; +12: JP rng_frec_if
+OVL_RNG_GREC    equ     OVLBASE + 15    ; +15: JP rng_grec
+FRAGCODE        equ     0cf00h          ; fragment code (128)
+FRAGLIT         equ     0cf80h          ; fragment literals (128)
+VECTAB          equ     0d600h          ; Scheme vector table
+FRAGBUF         equ     0d640h          ; fragment text / file name
+RANGETAB        equ     0d740h          ; (FMAX+GMAX) x (start,len)
+STUBS_RAM       equ     0d7e0h          ; generated JIT stubs (80)
+LINEBUF         equ     0da40h          ; /e line buffer (142)
+OVL_STKTOP      equ     0da40h          ; vector-op private stack
+ENDIF
 DIRREC          equ     32              ; FD directory record
 FDMAXREC        equ     1280            ; FD records (320 KB)
 STBLK           equ     0e640h          ; status block
@@ -1127,6 +1167,25 @@ lx_tok:
         xor     a
         ld      (lx_bol), a
         pop     af
+IF DEFINED SCI_BUILD
+        ; roadmap 141: record the file offset of this
+        ; token's first byte for the source range table.
+        ; The byte was just served by rd_raw, so its
+        ; offset is src_size - src_left - 1 on both the
+        ; file path and the pushback path (pushback does
+        ; not re-count). Expansion bytes leave src_left
+        ; unrelated; pass 1 marks such items invalid.
+        push    hl
+        push    de
+        ld      hl, (src_size)
+        ld      de, (src_left)
+        or      a
+        sbc     hl, de
+        dec     hl
+        ld      (tok_start), hl
+        pop     de
+        pop     hl
+ENDIF
         ; letter or '_' -> identifier / keyword
         cp      '_'
         jp      z, lx_ident
@@ -1744,6 +1803,15 @@ e_bm:
 ; included -- mktosr.py / relocdemo.z80 convention; the
 ; stub's own bytes simply never get marked).
 bm_set:
+IF DEFINED SCI_BUILD
+        ; roadmap 141: the bitmap is read only by SCC's
+        ; TOSR composition. In SCI it is a dead write --
+        ; and a dangerous one: a JIT compile writes at
+        ; BITMAP + epc/8, up to 0cfc0h, across the
+        ; interactive overlay and fragment scratch that
+        ; now share the page. Drop it in SCI.
+        ret
+ELSE
         push    af
         push    bc
         push    de
@@ -1779,6 +1847,7 @@ bm_done:
         pop     bc
         pop     af
         ret
+ENDIF
 
 ; e_seq: emit B bytes from HL.
 e_seq:
@@ -1825,6 +1894,9 @@ def_label:
         ret
 
 ; label_addr: HL = label id -> HL = ORIGIN + its offset.
+; (SCI fragments: outbase_v + its offset; outbase_v is
+; ORIGIN outside fragment compiles, so module code is
+; unaffected. The swap is the same length in both forms.)
 label_addr:
         add     hl, hl
         ld      de, labtab
@@ -1832,7 +1904,11 @@ label_addr:
         ld      e, (hl)
         inc     hl
         ld      d, (hl)
+IF DEFINED SCI_BUILD
+        ld      hl, (outbase_v)
+ELSE
         ld      hl, ORIGIN
+ENDIF
         add     hl, de
         ret
 
@@ -2130,6 +2206,14 @@ p1_lp:
 ; p1_item: one top-level item. The current token is a
 ; type keyword or an identifier (implicit-int function).
 p1_item:
+IF DEFINED SCI_BUILD
+        ; roadmap 141: the overlay records this item's
+        ; source range (helpers live in the overlay; the
+        ; gate keeps them out of -s runs and SCC).
+        ld      a, (rng_on)
+        or      a
+        call    nz, OVL_RNG_ITEM
+ENDIF
         ; optional base type
         ld      a, (tok)
         cp      K_INT
@@ -2225,6 +2309,14 @@ p1_greg:
 p1_gend:
         cp      ';'
         jp      nz, p1_syn
+IF DEFINED SCI_BUILD
+        ; roadmap 141: (tok_start) is the ';' token's
+        ; start; the overlay closes the range(s) of the
+        ; global(s) this statement registered.
+        ld      a, (rng_on)
+        or      a
+        call    nz, OVL_RNG_GREC
+ENDIF
         call    lex
         ret
 p1_syn:
@@ -2501,6 +2593,14 @@ p1f_kend:
         jr      z, p1f_body
         jr      p1f_kr
 p1f_proto:
+IF DEFINED SCI_BUILD
+        ; roadmap 141: a prototype records its range
+        ; too; the definition, when it comes later in
+        ; the file, overwrites it (last writer wins).
+        ld      a, (rng_on)
+        or      a
+        call    nz, OVL_RNG_FREC_IF
+ENDIF
         call    lex
         ret
 p1f_body:
@@ -2538,6 +2638,13 @@ p1f_skd:
         dec     a
         ld      (p1_depth), a
         jr      nz, p1f_sk
+IF DEFINED SCI_BUILD
+        ; roadmap 141: (tok_start) is the closing '}'
+        ; token's start; the overlay closes the range.
+        ld      a, (rng_on)
+        or      a
+        call    nz, OVL_RNG_FREC
+ENDIF
         call    lex                     ; past '}'
         ret
 
@@ -2642,6 +2749,18 @@ lay_sizes:
         or      a
         sbc     hl, de                  ; body size excl. stub
         ld      (bodysize), hl
+IF DEFINED SCI_BUILD
+        ; roadmap 141: no TOSR file is composed in SCI,
+        ; so bitmap_size / total_file / heap_blocks (the
+        ; SCC driver's values) are never computed here.
+        ; (total_padded) is the module size rounded up
+        ; to a page: the heap follows the module in RAM.
+        ld      de, 255
+        add     hl, de
+        xor     a
+        ld      l, a
+        ld      (total_padded), hl
+ELSE
         ; bitmap_size = (stub + bodysize + 7) / 8
         ld      de, (rt_stub)
         add     hl, de
@@ -2674,6 +2793,7 @@ lay_sizes:
         ld      l, h
         ld      h, 0
         ld      (heap_blocks), hl
+ENDIF
         ; the heap must fit behind the module at origin:
         ; total_padded + gtotal <= (heap_limit), a driver
         ; supplied cap (SCC 06000h as in TinyBASIC; SCI
@@ -2726,6 +2846,16 @@ lay_big:
         ld      a, E_BIG
         jp      err
 lay_nomain:
+IF DEFINED SCI_BUILD
+        ; roadmap 141: in interactive mode a program
+        ; without main is still registerable (fragments
+        ; and function calls are the point); (main_addr)
+        ; stays 0 and the run operations refuse. The
+        ; -s run form keeps E_NOMAIN, as does SCC.
+        ld      a, (int_mode)
+        or      a
+        ret     nz
+ENDIF
         ld      a, E_NOMAIN
         jp      err
 
@@ -5704,8 +5834,19 @@ lit_addr_hl:
         ld      hl, (litbase)
         ld      de, (litcur)
         add     hl, de
+IF DEFINED SCI_BUILD
+        ; roadmap 141: lit_register writes the pool at
+        ; outbase_v + litbase + litcur; the address given
+        ; to the code must agree (fragments compile with
+        ; outbase_v = FRAGCODE). Costs one byte over the
+        ; ORIGIN form in the SCI build only.
+        ex      de, hl
+        ld      hl, (outbase_v)
+        add     hl, de
+ELSE
         ld      de, ORIGIN
         add     hl, de
+ENDIF
         ret
 
 ; lit_register: in the emit pass, copy strbuf (with its
@@ -5836,7 +5977,10 @@ pp_word: defs   8
 pp_ptr: dw      0
 pp_len: dw      0
 mcount: db      0
+IF DEFINED SCI_BUILD
+ELSE
 exp_seg: defs   24
+ENDIF
 exp_depth: db   0
 exp_sp: dw      0
 exp_byte: db    0
@@ -5855,6 +5999,14 @@ lx_want: db     0
 lx_two: db      0
 lx_one: db      0
 lx_kwcode: db   0
+IF DEFINED SCI_BUILD
+; roadmap 141 state. These live outside the toksave
+; block above (pb_valid .. strbuf, 88 bytes): they are
+; session state, not token state.
+tok_start: dw   0               ; current token's file offset
+rng_on: db      0               ; overlay present: record ranges
+int_mode: db    0               ; interactive: main is optional
+ENDIF
 pass: db        0
 outbase_v: dw   0
 rt_stub: dw     0
@@ -5863,7 +6015,10 @@ label_cnt: dw   0
 gcount: db      0
 gtotal: dw      0
 fcount: db      0
+IF DEFINED SCI_BUILD
+ELSE
 fdef: defs      16
+ENDIF
 lcount: db      0
 gk_base: db     0
 gk_type: db     0
@@ -5877,7 +6032,10 @@ gk_kbase: db    0
 pn_ptr: dw      0
 p1_depth: db    0
 used_mask: defs 3
+IF DEFINED SCI_BUILD
+ELSE
 libaddr: defs   48              ; LIB_NROUT words (24 routines)
+ENDIF
 litbase: dw     0
 litcur: dw      0
 libbase: dw     0

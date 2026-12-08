@@ -326,7 +326,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 
 ### SmallC（SCC／SCI）
 
-- C 言語のサブセットです。`r scc` → `g 4000` で起動し、`SRC:`／`OUT:` を聞きます。`&&`／`||` は短絡評価（TinyBASIC と異なります）。ポインタは1段まで、プリプロセッサは `#include`／`#define` を使えます。SCC も FS1 ディスクへ書き込みできません。引数対応はロードマップ123で実施済みです（`main(argc, argv)`、`g 8000 引数…`）。
+- C 言語のサブセットです。`r scc` → `g 4000` で起動し、`SRC:`／`OUT:` を聞きます。`&&`／`||` は短絡評価（TinyBASIC と異なります）。ポインタは1段まで、プリプロセッサは `#include`／`#define` を使えます。SCC も FS1 ディスクへ書き込みできません。引数対応はロードマップ123で実施済みです（`main(argc, argv)`、`g 8000 引数…`）。SCI はロードマップ141で対話モードが付きました（`g 4000 ファイル名` で登録のみ→REPL。断片実行・`/g`・`/c`・`/p`・`/q`。要 `SCIOVL`）。
 - 詳細：[programs/smallc.md](programs/smallc.md)、言語仕様は [lang-smallc.md](lang-smallc.md)
 
 ### Tiny Scheme（TSCM）

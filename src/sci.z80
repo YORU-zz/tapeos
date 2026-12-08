@@ -14,8 +14,30 @@
 ; with the caller's stack untouched. The design follows
 ; TinyBASIC's TBI (see tinybasic.md section 4).
 ;
+; Roadmap 141 adds the interactive session. The launch
+; form (read through the ARGADR service, roadmap 82):
+;   SCI -s file   register, run main, exit (the classic
+;                 non-interactive form; "-s" is SCI's own
+;                 option and is stripped from ARGBUF, so
+;                 the module sees the source name as
+;                 argv[0], as in roadmap 123)
+;   SCI file      register only, then the interactive
+;                 prompt (the SCIOVL overlay)
+;   SCI           the SRC: prompt as before; a name
+;                 registers it and enters the prompt,
+;                 an empty line enters the prompt with
+;                 no source registered
+; The interactive half (REPL, fragment executor, source
+; range table, Scheme vector table) lives in the
+; overlay file SCIOVL, loaded at OVLBASE when an
+; interactive session starts; the base binary stays
+; inside the tool-map cap. See sci-interactive-design-
+; 20261208.md and the overlay source (sciovl.z80).
+;
 ; Load address 04000h like every TapeOS tool.
 ; ---------------------------------------------------------------
+
+SCI_BUILD       equ     1               ; sccore.inc seams
 
         org     04000h
 
@@ -38,17 +60,125 @@ driver_start:
         ld      (hl), 0ffh              ; running
         ld      hl, drv_banner
         call    C_PRTMSG
+        call    gen_stubs               ; JIT stubs -> RAM
+        ; ---- launch arguments (ARGADR, roadmap 82) ----
+        call    C_ARGADR                ; HL = ARGBUF
+        ld      a, (hl)                 ; argc
+        or      a
+        jr      z, drv_prompt           ; none: SRC prompt
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; DE = argv[0]
+        push    de                      ; (str_eq clobbers DE)
+        ld      hl, str_ss              ; "-s" ?
+        call    str_eq
+        jr      nz, drv_arg_int
+        pop     de                      ; "-s": drop the save
+        ; "-s": the run form; argv[1] is the source.
+        call    C_ARGADR
+        ld      a, (hl)
+        cp      2
+        ld      a, E_FILE
+        jp      c, err                  ; "-s" without a name
+        call    C_ARGADR
+        inc     hl
+        inc     hl
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; DE = argv[1]
+        ex      de, hl
+        ld      de, name_src
+        call    name_copy
+        call    arg_strip               ; module sees the rest
+        jr      drv_run
+drv_arg_int:
+        ; argv[0] is the source; interactive session.
+        pop     hl
+        ld      de, name_src
+        call    name_copy
+        ld      a, 1
+        ld      (int_mode), a
+        jr      drv_int
+drv_prompt:
+        ld      a, 1
+        ld      (int_mode), a
         ld      hl, msg_srcp
         call    C_PRTMSG
         ld      hl, linebuf
         ld      b, 80
         call    C_GETLIN
         or      a
-        ret     z                       ; empty: back to shell
+        jr      z, drv_nosrc            ; empty: no source
         ld      hl, linebuf
         ld      de, name_src
         call    name_copy
-        ; find the source file
+        jr      drv_int
+drv_nosrc:
+        ; a session with no registered source: the
+        ; overlay guards its operations; SCIOVL still
+        ; has to come from a disk.
+        call    dir_begin
+        ld      a, E_FILE
+        jp      c, err
+        call    load_ovl
+        ld      a, E_FILE
+        jp      c, err
+        xor     a                       ; A = 0: no source
+        jp      OVL_REPL
+drv_run:
+        call    drv_find_src
+        call    sci_register
+        call    drv_okprint
+        call    ORIGIN                  ; run the module
+        ret
+drv_int:
+        call    drv_find_src
+        call    load_ovl
+        ld      a, E_FILE
+        jp      c, err                  ; SCIOVL missing
+        call    sci_register
+        call    drv_okprint
+        ld      a, 1                    ; A = 1: registered
+        jp      OVL_REPL
+
+drv_banner: db  "SCI - Small-C INTERPRETER", 13, 10, 0
+str_ss: db      "-s", 0
+
+; str_eq: compare the NUL-terminated strings at DE and
+; HL. Z set iff equal. Clobbers A, DE, HL.
+str_eq:
+        ld      a, (de)
+        cp      (hl)
+        ret     nz
+        inc     de
+        inc     hl
+        or      a
+        jr      nz, str_eq
+        ret
+
+; arg_strip: drop argv[0] from ARGBUF (argc-- and the
+; pointer table shifted down one slot). SCI consumes
+; its own "-s" option; the module's main receives the
+; remaining arguments (roadmap 123 contract).
+arg_strip:
+        call    C_ARGADR                ; HL = ARGBUF
+        ld      a, (hl)
+        dec     a
+        ld      (hl), a                 ; argc--
+        inc     hl                      ; HL = &argv[0]
+        ld      d, h
+        ld      e, l
+        inc     hl
+        inc     hl                      ; HL = &argv[1]
+        ld      bc, 14                  ; 7 remaining words
+        ldir
+        ret
+
+; drv_find_src: locate (name_src) on the current disk
+; and set the module parameters. Errors land in err.
+drv_find_src:
         call    dir_begin
         ld      a, E_FILE
         jp      c, err                  ; not a TOSD disk
@@ -76,20 +206,33 @@ driver_start:
         ld      (rt_stub), hl
         ld      hl, 04800h
         ld      (heap_limit), hl
-        ; ---- pass 1 + measure + layout (as in SCC) ----
+        ret
+
+; drv_okprint: the classic "OK <bodysize>" line.
+drv_okprint:
+        ld      hl, msg_ok
+        call    C_PRTMSG
+        ld      hl, (bodysize)
+        call    print_dec
+        jp      C_CRLF
+
+; ---------------------------------------------------------------
+; sci_register: pass 1 + measure + layout + skeleton +
+; library, without running main. Shared by the run form,
+; the interactive session and vector op 0. Errors land
+; in err (interactive callers trap them). On return the
+; status block holds OK + bodysize, as before.
+; ---------------------------------------------------------------
+sci_register:
         call    pass1
         ld      a, 1
         ld      (pass), a
         call    parse_program           ; measure
-        call    layout
-        ; rtentry expects (total_padded) = the module size
-        ; rounded up to a page: the heap follows the module
-        ld      hl, (bodysize)
-        ld      de, 255
-        add     hl, de
-        xor     a
-        ld      l, a
-        ld      (total_padded), hl
+        call    layout                  ; SCI layout leaves
+                                        ; (total_padded) =
+                                        ; bodysize rounded up:
+                                        ; the heap follows the
+                                        ; module in RAM
         ; ---- skeleton: entry + JP stubs + library ----
         ld      a, 2
         ld      (pass), a
@@ -103,16 +246,7 @@ sk_lp:
         ld      hl, fcount
         cp      (hl)
         jr      nc, sk_lib
-        call    ftab_ptr                ; HL = entry
-        ld      de, 16
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)                 ; DE = function address
-        ld      hl, ORIGIN
-        ex      de, hl
-        or      a
-        sbc     hl, de                  ; HL = body offset
+        call    faddr_off               ; HL = body offset
         ld      (epc), hl
         ld      a, 0c3h                 ; JP stub_i
         call    e_b
@@ -125,7 +259,7 @@ sk_lp:
         ld      e, a
         ld      d, 0
         add     hl, de                  ; *5 (stub size)
-        ld      de, stubs
+        ld      de, STUBS_RAM
         add     hl, de
         call    e_w                     ; stub address (absolute)
         ld      a, (jit_i)
@@ -134,7 +268,7 @@ sk_lp:
         jr      sk_lp
 sk_lib:
         call    emit_library
-        ; ---- status: OK, then run ----
+        ; ---- status block: OK ----
         ld      hl, STBLK + 3
         ld      (hl), 0
         inc     hl
@@ -146,55 +280,106 @@ sk_lib:
         ld      (hl), e
         inc     hl
         ld      (hl), d
-        ld      hl, msg_ok
-        call    C_PRTMSG
-        ld      hl, (bodysize)
-        call    print_dec
-        call    C_CRLF
-        call    ORIGIN                  ; run the module
         ret
 
-drv_banner: db  "SCI - Small-C INTERPRETER", 13, 10, 0
+; ---------------------------------------------------------------
+; gen_stubs: materialise the 16 JIT stubs at STUBS_RAM.
+; Each stub is LD A,i / JP jit_go (5 bytes) -- the shape
+; the skeleton's slot arithmetic (base + i*5) assumes.
+; Generating them costs some 25 bytes of code against
+; the 80 the resident table took; the interactive work
+; needs the room (roadmap 141).
+; ---------------------------------------------------------------
+gen_stubs:
+        ld      de, jit_go
+        ld      hl, STUBS_RAM
+        xor     a
+gs_lp:
+        ld      (hl), 03eh              ; LD A, i
+        inc     hl
+        ld      (hl), a
+        inc     hl
+        ld      (hl), 0c3h              ; JP jit_go
+        inc     hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        inc     a
+        cp      16
+        jr      nz, gs_lp
+        ret
 
 ; ---------------------------------------------------------------
-; JIT stubs: one per function (FMAX = 16). Each loads its
-; function index and jumps to jit_go. After the function is
-; compiled, its slot no longer contains the JP that led
-; here, so a stub runs at most once per function.
+; load_ovl: find SCIOVL on the current disk (dir_begin
+; has run) and read it into OVLBASE, then call its init
+; entry. The final partial record goes through DIRBUF
+; so exactly <size> bytes land (the shell R command's
+; semantics): the image must never overshoot into the
+; capstk page at 0d000h. Carry set = not found, read
+; error, or image larger than OVLSIZE.
 ; ---------------------------------------------------------------
-stubs:
-        ld      a, 0
-        jp      jit_go
-        ld      a, 1
-        jp      jit_go
-        ld      a, 2
-        jp      jit_go
-        ld      a, 3
-        jp      jit_go
-        ld      a, 4
-        jp      jit_go
-        ld      a, 5
-        jp      jit_go
-        ld      a, 6
-        jp      jit_go
-        ld      a, 7
-        jp      jit_go
-        ld      a, 8
-        jp      jit_go
-        ld      a, 9
-        jp      jit_go
-        ld      a, 10
-        jp      jit_go
-        ld      a, 11
-        jp      jit_go
-        ld      a, 12
-        jp      jit_go
-        ld      a, 13
-        jp      jit_go
-        ld      a, 14
-        jp      jit_go
-        ld      a, 15
-        jp      jit_go
+load_ovl:
+        ld      hl, name_ovl
+        ld      (find_name), hl
+        call    find_entry
+        ret     c
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (ovl_rec), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (ovl_size), de
+        ld      hl, OVLBASE
+        ld      (ovl_ptr), hl
+        ld      hl, (ovl_size)
+        ld      de, OVLSIZE + 1
+        or      a
+        sbc     hl, de                  ; carry iff size <= cap
+        ccf                             ; carry iff too big
+        ret     c
+lo_lp:
+        ld      hl, (ovl_size)
+        ld      a, h
+        or      l
+        jr      z, lo_init              ; done
+        ld      de, 256
+        or      a
+        sbc     hl, de
+        jr      c, lo_tail
+        ld      (ovl_size), hl
+        ld      de, (ovl_rec)
+        ld      hl, (ovl_ptr)
+        call    C_DREAD
+        ret     c
+        ld      hl, (ovl_rec)
+        inc     hl
+        ld      (ovl_rec), hl
+        ld      hl, (ovl_ptr)
+        ld      de, 256
+        add     hl, de
+        ld      (ovl_ptr), hl
+        jr      lo_lp
+lo_tail:
+        ld      de, (ovl_rec)
+        ld      hl, DIRBUF
+        call    C_DREAD
+        ret     c
+        ld      hl, DIRBUF
+        ld      de, (ovl_ptr)
+        ld      bc, (ovl_size)
+        ldir
+lo_init:
+        call    OVL_INIT
+        or      a                       ; carry clear
+        ret
+
+name_ovl: db    "SCIOVL    "            ; 10 bytes, padded
 
 ; ---------------------------------------------------------------
 ; jit_go: A = function index. Entered by a JP from the
@@ -211,6 +396,12 @@ jit_go:
         ld      hl, (jit_ret)
         push    hl
         ld      a, (jit_idx)
+        call    faddr
+        jp      (hl)
+
+; faddr: A = function index -> HL = its absolute
+; address (the ftab entry's address field).
+faddr:
         call    ftab_ptr
         ld      de, 16
         add     hl, de
@@ -218,19 +409,27 @@ jit_go:
         inc     hl
         ld      d, (hl)
         ex      de, hl
-        jp      (hl)
+        ret
+
+; faddr_off: A = function index -> HL = its body
+; offset (address - ORIGIN).
+faddr_off:
+        call    faddr
+        ld      de, ORIGIN
+        or      a
+        sbc     hl, de
+        ret
 
 ; jit_compile: measure + emit sub-passes for (jit_idx).
 jit_compile:
         ld      a, 1
         ld      (pass), a
-        call    jit_preset
-        call    parse_function
+        call    jc_sub
         ld      a, 2
         ld      (pass), a
+jc_sub:
         call    jit_preset
-        call    parse_function
-        ret
+        jp      parse_function
 
 ; jit_preset: rewind and skip to (jit_idx)'s function
 ; definition, then preset epc / litcur / label state so
@@ -243,15 +442,8 @@ jit_preset:
         ld      a, (jit_idx)
         call    ftab_ptr                ; HL = entry
         push    hl
-        ld      de, 16
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)                 ; DE = address
-        ld      hl, ORIGIN
-        ex      de, hl
-        or      a
-        sbc     hl, de                  ; HL = body offset
+        ld      a, (jit_idx)
+        call    faddr_off
         ld      (epc), hl
         pop     hl
         ld      de, 30
@@ -290,6 +482,8 @@ jit_seek:
         ret
 
 js_walk:
+        xor     a
+        ld      (js_att), a
         call    src_rewind
         call    lex
         xor     a
@@ -298,14 +492,17 @@ js_lp:
         ld      a, (tok)
         or      a
         jp      z, syn_err              ; EOF: no definition
-        ; stop check (second walk only)
+        ; stop check (second walk only): at the target
+        ; item, mark it and consume only its head below
         ld      a, (js_stop)
         or      a
         jr      z, js_head
         ld      a, (js_item)
         ld      hl, js_target
         cp      (hl)
-        jp      z, js_at_target
+        jr      nz, js_head
+        ld      a, 1
+        ld      (js_att), a
 js_head:
         ; head: optional type, stars, name
         ld      a, (tok)
@@ -341,6 +538,10 @@ js_nm:
         ld      (js_match), a
 js_af:
         call    lex                     ; token after the name
+        ld      a, (js_att)
+        or      a
+        ret     nz                      ; target head: '(' current
+        ld      a, (tok)
         cp      '('
         jr      z, js_func
         ; a global declaration: consume through ';'
@@ -381,31 +582,12 @@ js_kr:
         jp      z, syn_err
         jr      js_kr
 js_body:
-        ; skip the body by brace counting (tok = '{');
-        ; the depth lives in memory (lex clobbers all)
-        ld      a, 1
-        ld      (js_depth), a
-js_blp:
-        call    lex
-        ld      a, (tok)
-        or      a
-        jp      z, syn_err
-        cp      '{'
-        jr      z, js_bi
-        cp      '}'
-        jr      z, js_bd
-        jr      js_blp
-js_bi:
-        ld      a, (js_depth)
-        inc     a
-        ld      (js_depth), a
-        jr      js_blp
-js_bd:
-        ld      a, (js_depth)
-        dec     a
-        ld      (js_depth), a
-        jr      nz, js_blp
-        call    lex                     ; past '}'
+        ; skip the body by brace counting (tok = '{')
+        ld      a, '{'
+        ld      (js_open), a
+        ld      a, '}'
+        ld      (js_close), a
+        call    js_skip
         jr      js_next
 js_pdone:
         call    lex                     ; past ';'
@@ -414,53 +596,47 @@ js_next:
         inc     a
         ld      (js_item), a
         jp      js_lp
-js_at_target:
-        ; consume only the head; return with '(' current
-        ld      a, (tok)
-        cp      K_INT
-        jr      z, js_aty
-        cp      K_CHAR
-        jr      z, js_aty
-        cp      K_VOID
-        jr      z, js_aty
-        jr      js_astars
-js_aty:
-        call    lex
-js_astars:
-        ld      a, (tok)
-        cp      '*'
-        jr      nz, js_aname
-        call    lex
-        jr      js_astars
-js_aname:
-        call    lex                     ; past the name
-        ret                             ; tok = '('
 
 ; js_params: the current token is '('; consume through
 ; the matching ')' and lex once more (token after ')').
 js_params:
+        ld      a, '('
+        ld      (js_open), a
+        ld      a, ')'
+        ld      (js_close), a
+        jp      js_skip
+
+; js_skip: the current token is the opening token held
+; in (js_open); consume tokens through the matching
+; (js_close), counting nesting, then lex once more (the
+; token after the closer is current). The depth and the
+; bracket pair live in memory: lex clobbers all regs.
+; Shared by the parameter walk and the body walk.
+js_skip:
         ld      a, 1
         ld      (js_depth), a
-js_plp:
+js_sklp:
         call    lex
         ld      a, (tok)
         or      a
         jp      z, syn_err
-        cp      '('
-        jr      z, js_pi
-        cp      ')'
-        jr      z, js_pd
-        jr      js_plp
-js_pi:
+        ld      hl, js_open
+        cp      (hl)
+        jr      z, js_ski
+        inc     hl                      ; (js_close) follows
+        cp      (hl)
+        jr      z, js_skd
+        jr      js_sklp
+js_ski:
         ld      a, (js_depth)
         inc     a
         ld      (js_depth), a
-        jr      js_plp
-js_pd:
+        jr      js_sklp
+js_skd:
         ld      a, (js_depth)
         dec     a
         ld      (js_depth), a
-        jr      nz, js_plp
+        jr      nz, js_sklp
         call    lex
         ret
 
@@ -473,5 +649,11 @@ js_item: db     0
 js_target: db   0
 js_match: db    0
 js_depth: db    0
+js_att: db      0
+js_open: db     0
+js_close: db    0
+ovl_rec: dw     0
+ovl_size: dw    0
+ovl_ptr: dw     0
 
         end

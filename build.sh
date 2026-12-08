@@ -105,6 +105,8 @@ python3 tools/genstub.py tools/stub-template.bin build/stub.inc
 python3 tools/mkclibtab.py src/clib.z80 "$PASMO" build
 "$PASMO" -I src -I build src/scc.z80 build/scc.bin build/scc.lst
 "$PASMO" -I src -I build src/sci.z80 build/sci.bin build/sci.lst
+python3 tools/mkovlbase.py build/sci.lst build/ovlbase.inc
+"$PASMO" -I src -I build src/sciovl.z80 build/sciovl.bin build/sciovl.lst
 "$PASMO" src/disasm.z80 build/disasm.bin build/disasm.lst
 "$PASMO" src/edis.z80 build/edis.bin build/edis.lst
 PASMO="$PASMO" python3 tools/mkrdbg.py
@@ -216,6 +218,7 @@ python3 tools/putfiles.py build/smallc.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
     build/scc.bin SCC 0x4000 \
     build/sci.bin SCI 0x4000 \
+    build/sciovl.bin SCIOVL 0xC800 \
     build/scmcore.bin SCMCORE 0x9000 \
     src/fib.c FIB.C 0x8000 \
     src/calc.c CALC.C 0x8000 \
