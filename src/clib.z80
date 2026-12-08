@@ -197,6 +197,12 @@ RTB_05:
 ; arg1 (fmt) at (IX + 4 + 2*A). Conversions: %d (signed),
 ; %u (unsigned), %c, %s, %%. Any other %-sequence prints
 ; the character after '%' as-is. Returns 0. IX/IY kept.
+; (Roadmap 123 fixed two old defects here: the arg2 slot
+; was one byte high, so the first conversion read a mix
+; of the value and the fmt pointer; and %d/%u destroyed
+; DE, the format pointer, so the rest of the format was
+; lost. Both showed only on screen -- the signature
+; checks never look at printed output.)
 ; ---------------------------------------------------------------
 RTB_06:
         push    ix
@@ -214,6 +220,7 @@ RTB_06:
         ld      e, (hl)
         inc     hl
         ld      d, (hl)                 ; DE = fmt pointer
+        dec     hl
         dec     hl
         dec     hl                      ; HL = &arg2 slot
         ld      (xpf_vp), hl            ; self-ref (diff)
@@ -293,6 +300,12 @@ xpf_mag:
         ; least-significant first into xpf_buf via udiv_core
         ; (BC = divisor 10, DE = dividend -> DE quot, HL rem;
         ; udiv_core preserves BC, so BC is reloaded anyway).
+        ; DE is the format pointer: save it -- the dividend
+        ; work below destroys DE, and the format loop
+        ; resumes from DE. (Roadmap 123: without this, a
+        ; %d swallowed the rest of the format, including
+        ; a trailing newline.)
+        push    de
         ld      e, c
         ld      d, b                    ; DE = value
         ld      hl, xpf_buf             ; self-ref (diff)
@@ -326,6 +339,7 @@ xpf_olp:
         ld      hl, (xpf_bp)            ; self-ref (diff)
         jr      xpf_olp
 xpf_odn:
+        pop     de                      ; restore fmt pointer
         jp      xpf_lp
 xpf_done:
         ld      hl, 0

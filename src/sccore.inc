@@ -91,6 +91,7 @@ C_GETLIN        equ     0e40fh          ; IOCS 5
 C_DREAD         equ     0e42dh          ; IOCS 15
 C_DWRITE        equ     0e430h          ; IOCS 16
 C_MINFO         equ     0e45dh          ; IOCS 31 (spec 3.6)
+C_ARGADR        equ     0e460h          ; IOCS 32 ARGADR (spec 1.6, roadmap 82)
 
 MACEXP          equ     0d200h
 MACTAB          equ     0d300h
@@ -1714,24 +1715,22 @@ e_big:
         jp      err
 
 ; e_w: emit HL as a word (low, high). Not relocated.
+; (No push/pop af here: e_b preserves AF, so the pair
+; was dead -- roadmap 123.)
 e_w:
-        push    af
         ld      a, l
         call    e_b
         ld      a, h
         call    e_b
-        pop     af
         ret
 
 ; e_wm: emit HL as a word and mark the high byte as a
-; relocation target.
+; relocation target. (Same: e_bm/e_b preserve AF.)
 e_wm:
-        push    af
         ld      a, l
         call    e_b
         ld      a, h
         call    e_bm
-        pop     af
         ret
 
 ; e_bm: emit the byte in A, marking its position.
@@ -2025,14 +2024,7 @@ mu_1:
         sub     8
 mu_2:
 mu_0:
-        ld      e, a
-        ld      a, 1
-        inc     e
-mu_rot:
-        dec     e
-        jr      z, mu_set
-        add     a, a
-        jr      mu_rot
+        call    bit_rot                 ; A = 1 << index
 mu_set:
         or      (hl)
         ld      (hl), a
@@ -2058,19 +2050,27 @@ ut_1:
         sub     8
 ut_2:
 ut_0:
-        ld      e, a
-        ld      a, 1
-        inc     e
-ut_rot:
-        dec     e
-        jr      z, ut_and
-        add     a, a
-        jr      ut_rot
+        call    bit_rot                 ; A = 1 << index
 ut_and:
         and     (hl)
         pop     de
         pop     hl
         ret
+
+; bit_rot: A = bit index (0..7) -> A = 1 << index.
+; Shared by mark_used / used_test (roadmap 123: the
+; two copies of this loop were identical). Clobbers
+; A, E; preserves HL, BC, D. The callers' flag
+; contracts still come from their own or/and.
+bit_rot:
+        ld      e, a
+        ld      a, 1
+        inc     e
+br_rot:
+        dec     e
+        ret     z
+        add     a, a
+        jr      br_rot
 
 ; ---------------------------------------------------------------
 ; Type helpers.
@@ -3018,7 +3018,8 @@ er_zchk:
         jr      z, er_main
         ld      a, 001h
         call    e_b
-        ld      hl, (gtotal)
+        ; (HL is still gtotal here: e_b preserves
+        ; registers, so the second load is gone.)
         call    e_w                     ; LD BC, gtotal
         ; zero loop: LD (HL),0 / INC HL / DEC BC /
         ; LD A,B / OR C / JR NZ, -8
@@ -3026,15 +3027,50 @@ er_zchk:
         ld      b, 8
         call    e_seq
 er_main:
+        ; ---- arguments (roadmap 123): push argc and
+        ; the argv table for main, in source order.
+        ; er_argseq fetches both from the shell's
+        ; ARGBUF through the ARGADR service (IOCS 32);
+        ; a bare launch leaves argc = 0. The sequence
+        ; holds no relocatable address (ARGADR is an
+        ; IOCS address), so it is emitted raw.
+        ld      hl, er_argseq
+        ld      b, 11
+        call    e_seq
         ld      a, 0cdh
         call    e_b
         ld      hl, (main_addr)
         call    e_wm                    ; CALL main
+        ; drop the two argument slots (POP DE, as in
+        ; pc_clean: HL keeps main's return value)
+        ld      b, 2
+er_pop:
+        ld      a, 0d1h
+        call    e_b                     ; POP DE
+        djnz    er_pop
         ld      a, 0c9h
         call    e_b                     ; RET
         ret
 er_zloop:
         db      036h, 0, 023h, 00bh, 078h, 0b1h, 020h, 0f8h
+; er_argseq: the argument fetch for the runtime entry
+; (roadmap 123). 11 bytes, no relocatable operand:
+;   CALL C_ARGADR       ; HL = ARGBUF
+;   PUSH HL             ; keep ARGBUF on the stack
+;   LD A,(HL) / LD L,A / LD H,0   ; HL = argc
+;   EX (SP),HL          ; stack top = argc, HL = ARGBUF
+;   INC HL              ; HL = argv table (ARGBUF + 1)
+;   PUSH HL             ; stack top = argv
+; The entry then CALLs main(argc, argv) and drops both
+; slots. (A second CALL ARGADR would read clearer but
+; costs 2 bytes more; the binary sits at its size cap.)
+er_argseq:
+        db      0cdh
+        dw      C_ARGADR                ; CALL ARGADR
+        db      0e5h                    ; PUSH HL (ARGBUF)
+        db      07eh, 06fh, 026h, 0     ; LD A,(HL) / LD L,A / LD H,0
+        db      0e3h                    ; EX (SP),HL
+        db      023h, 0e5h              ; INC HL / PUSH HL (argv)
 
 ; ---------------------------------------------------------------
 ; parse_program (measure and emit passes): the same
@@ -4156,14 +4192,16 @@ fsv_pop:
 ; toksave / tokrestore: copy the pending-token state
 ; to / from the save area at 07f40h (free scratch after
 ; pnames). The state is the contiguous BSS span from
-; pb_valid through strbuf (pb_valid, pb_ch, lx_bol, tok,
-; tokval, tokslen, namebuf, savname, strbuf = 103
-; bytes); lx_bol and savname ride along harmlessly.
+; pb_valid through strbuf (pb_valid, pb_ch, pb_depth,
+; lx_bol, tok, tokval, tokslen, namebuf, strbuf = 88
+; bytes); lx_bol rides along harmlessly. (savname, a
+; dead 16-byte slot in the middle of the span, was
+; removed in roadmap 123; the count fell 104 -> 88.)
 ; Used by st_for around the increment re-parse.
 toksave:
         ld      hl, pb_valid
         ld      de, toksav
-        ld      bc, 104
+        ld      bc, 88
         ldir
         ; the saved pushback belongs to the token stream
         ; after the re-parse; the segment parse must
@@ -4174,7 +4212,7 @@ toksave:
 tokrestore:
         ld      hl, toksav
         ld      de, pb_valid
-        ld      bc, 104
+        ld      bc, 88
         ldir
         ret
 
@@ -5655,7 +5693,10 @@ emit_call_lib:
         ld      d, (hl)
         ex      de, hl
         jp      e_wm
-sq_spadj: db    039h, 0f9h              ; ADD HL,SP / LD SP,HL
+; (sq_spadj, the old ADD HL,SP / LD SP,HL pair, was
+; dead data from the superseded stack cleanup -- the
+; POP DE form in pc_clean replaced it. Removed in
+; roadmap 123.)
 
 ; lit_addr_hl: HL = the runtime address of the literal
 ; at the current pool cursor.
@@ -5756,7 +5797,7 @@ saved_sp: dw    0
 err_code: db    0
 pd_val: dw      0
 pd_ptr: dw      0
-pd_buf: defs    8
+pd_buf: defs    7               ; 5 digits + NUL (was 8; +7 never used)
 find_name: dw   0
 dirblk: db      0
 fs_mode: db     0
@@ -5809,14 +5850,12 @@ tok: db         0
 tokval: dw      0
 tokslen: db     0
 namebuf: defs   16
-savname: defs   16
 strbuf: defs    64
 lx_want: db     0
 lx_two: db      0
 lx_one: db      0
 lx_kwcode: db   0
 pass: db        0
-sv_pass: db     0
 outbase_v: dw   0
 rt_stub: dw     0
 epc: dw         0
