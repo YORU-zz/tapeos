@@ -1,0 +1,931 @@
+; sciovl3.z80 -- SCI overlay 3 (roadmap 142, plan A)
+;
+; The browsing half of the front end: /e (the line
+; editor), /p (source print) and /f (directory).  Loaded
+; on demand over SCIOVL at OVLBASE by the same swap
+; stub SCIOVL2 uses; the stub reloads whichever overlay
+; called it (the caller name at SWB+56), so the editor
+; can itself swap to SCIOVL2's op8 (srcline-put) for
+; each write-back and resume here.
+;
+; The range-table hooks and the vector entries in the
+; jump table are plain returns: while SCIOVL3 is
+; resident no registration runs (that is SCIOVL's and
+; SCIOVL2's business) and vector ops always target
+; SCIOVL2.  RANGETAB discipline matches SCIOVL2's:
+; the live table is authoritative, every exit syncs
+; it back to the stub's save area (sync_ret).
+
+        include "ovlbase.inc"
+        include "sciovl.inc"
+
+        org     OVLBASE
+
+E_FILE  equ     7
+
+SWB     equ     0dae0h                  ; swap block (sciovl.z80)
+RNGSAVE equ     LINEBUF                 ; stub's RANGETAB save area
+CMPBUF  equ     capstk + 256            ; editor line compose area
+; The editor's op8 write-back is a swap nested inside
+; the command swap that loaded this overlay, and the
+; stub keeps a single swap context (the caller name
+; and saved variables at SWB+56.. and its own sw_csp
+; cell).  ovl3_exec therefore snapshots that outer
+; context at entry and restores it at exit; the
+; snapshot lives in FRAGCODE/FRAGLIT, which are dead
+; while a front-end command runs (no fragment can
+; execute), and is consumed before SCIOVL recompiles.
+CTXSAVE equ     FRAGCODE                ; 172 bytes: name +
+                                        ; VARSAVE + sw_csp
+SWCSP   equ     0d0b1h                  ; the stub's sw_csp
+                                        ; cell (its last word;
+                                        ; see swstub.sym)
+
+        jp      ovl3_init               ; +0
+        jp      ovl3_exec               ; +3
+        jp      ovl3_ret                ; +6  rng mirror (unused)
+        jp      ovl3_ret                ; +9
+        jp      ovl3_ret                ; +12
+        jp      ovl3_ret                ; +15
+        jp      ovl3_ret                ; +18.. op entries
+        jp      ovl3_ret                ;     (vector ops live
+        jp      ovl3_ret                ;     in SCIOVL2)
+        jp      ovl3_ret
+        jp      ovl3_ret
+        jp      ovl3_ret
+        jp      ovl3_ret
+
+ovl3_init:
+ovl3_ret:
+        ret
+
+; --- sync_ret: copy the live RANGETAB back to the
+; stub's save area.  (Its only callers are the
+; ovl3_exec exits, which need neither HL nor flags.)
+sync_ret:
+        ld      hl, RANGETAB
+        ld      de, RNGSAVE
+        ld      bc, 160
+        ldir
+        ret
+
+; --- invoke2: SCIOVL2's error trap, same shape.
+invoke2:
+        ld      (i2_tgt), hl
+        ld      hl, (saved_sp)
+        ld      (i2_ssp), hl
+        ld      a, 1
+        ld      (i2_err), a
+        ld      hl, i2_out
+        push    hl
+        ld      (saved_sp), sp
+        ld      hl, (i2_tgt)
+        call    i2_call
+        pop     hl
+        xor     a
+        ld      (i2_err), a
+i2_out:
+        ld      hl, (i2_ssp)
+        ld      (saved_sp), hl
+        ld      a, (i2_err)
+        or      a
+        ret
+i2_call:
+        jp      (hl)
+
+slotp2:
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        ld      de, RANGETAB
+        add     hl, de
+        ret
+
+slot_ok2:                               ; HL = &slot
+        ld      a, (hl)
+        inc     hl
+        and     (hl)
+        dec     hl
+        cp      0ffh
+        scf
+        ret     z
+        or      a
+        ret
+
+; ============================================================
+; Source reader (private copy; SECBUF cache shared)
+; ============================================================
+
+sr_seek2:                               ; HL = offset
+        ld      (sr_off2), hl
+        ld      de, (main_size)
+        ex      de, hl
+        or      a
+        sbc     hl, de                  ; remaining bytes
+        ld      (sr_rem2), hl
+        ld      a, (sr_off2 + 1)        ; record = off / 256
+        ld      e, a
+        ld      d, 0
+        ld      hl, (main_rec)
+        add     hl, de
+        ld      (sr_rec2), hl
+        ex      de, hl
+        ld      hl, SECBUF
+        call    C_DREAD
+        ld      a, (sr_off2)            ; byte in record
+        ld      l, a
+        ld      h, 0
+        ld      de, SECBUF
+        add     hl, de
+        ld      (sr_ptr2), hl
+        ret
+
+sr_get2:                                ; -> A = byte / carry
+        ld      hl, (sr_rem2)
+        ld      a, h
+        or      l
+        scf
+        ret     z
+        dec     hl
+        ld      (sr_rem2), hl
+        ld      hl, (sr_ptr2)
+        ld      a, (hl)
+        ld      (sr_byte2), a
+        inc     hl
+        ld      (sr_ptr2), hl
+        ld      hl, (sr_off2)
+        inc     hl
+        ld      (sr_off2), hl
+        ld      a, l
+        or      a
+        jr      nz, sg2_ret
+        push    bc                      ; crossed a record
+        ld      hl, (sr_rec2)           ; boundary: load
+        inc     hl                      ; the next one
+        ld      (sr_rec2), hl
+        ex      de, hl
+        ld      hl, SECBUF
+        call    C_DREAD
+        ld      hl, SECBUF
+        ld      (sr_ptr2), hl
+        pop     bc
+sg2_ret:
+        ld      a, (sr_byte2)
+        or      a                       ; carry clear
+        ret
+
+; get_line2: HL = line number (1-based) -> the line's
+; text in FRAGBUF (NUL-terminated, CR stripped), HL =
+; its length; carry set when there is no such line.
+get_line2:
+        ld      (sl_line2), hl
+        ld      hl, 0
+        call    sr_seek2
+        ld      hl, 1
+        ld      (sl_cur2), hl
+gl_find:
+        ld      hl, (sl_cur2)
+        ld      de, (sl_line2)
+        or      a
+        sbc     hl, de
+        jr      z, gl_copy
+        call    sr_get2
+        ret     c
+        cp      10
+        jr      nz, gl_find
+        ld      hl, (sl_cur2)
+        inc     hl
+        ld      (sl_cur2), hl
+        jr      gl_find
+gl_copy:
+        ld      hl, FRAGBUF
+        ld      (sl_dst2), hl
+        ld      bc, 0
+gl_cl:
+        call    sr_get2
+        jr      c, gl_done
+        cp      10
+        jr      z, gl_done
+        cp      13
+        jr      z, gl_cl
+        ld      a, c
+        cp      255
+        jr      z, gl_done
+        ld      hl, (sl_dst2)
+        ld      a, (sr_byte2)
+        ld      (hl), a
+        inc     hl
+        ld      (sl_dst2), hl
+        inc     bc
+        jr      gl_cl
+gl_done:
+        ld      hl, (sl_dst2)
+        ld      (hl), 0
+        ld      h, b
+        ld      l, c
+        or      a
+        ret
+
+; ============================================================
+; Command mode
+; ============================================================
+
+ovl3_exec:
+        ld      hl, SWB + 56            ; snapshot the outer
+        ld      de, CTXSAVE             ; swap context (the
+        ld      bc, 170                 ; caller name and
+        ldir                            ; saved variables)
+        ld      hl, (SWCSP)
+        ld      (CTXSAVE + 170), hl     ; and the stub's SP
+        ld      hl, 0
+        ld      (SWB + 21), hl          ; the recompile mask
+        ld      a, (FRAGBUF + 1)        ; latch the letter
+        cp      'e'
+        jr      z, ex_edit
+        cp      'p'
+        jr      z, ex_print
+        cp      'f'
+        jr      z, ex_files
+        ld      a, '?'
+        call    C_CONOUT
+        call    C_CRLF
+        jp      ex_out
+ex_edit:
+        ld      hl, cmd_edit
+        jr      ex_invoke
+ex_print:
+        ld      hl, cmd_print
+        jr      ex_invoke
+ex_files:
+        ld      hl, cmd_files
+ex_invoke:
+        call    invoke2
+ex_out:
+        ld      hl, CTXSAVE             ; restore the outer
+        ld      de, SWB + 56            ; swap context: the
+        ld      bc, 170                 ; nested op8 swap
+        ldir                            ; overwrote it all
+        ld      hl, (CTXSAVE + 170)
+        ld      (SWCSP), hl
+        ld      a, 1                    ; command mode again
+        ld      (SWB), a
+        jp      sync_ret
+
+; arg_name2: copy the SWB+32 argument to namebuf in
+; the lexer's format (like SCIOVL's cmd_name).
+arg_name2:
+        ld      hl, namebuf
+        ld      b, 16
+        xor     a
+an_z:
+        ld      (hl), a
+        inc     hl
+        djnz    an_z
+        ld      hl, SWB + 32
+        ld      de, namebuf
+        ld      b, 15
+an_lp:
+        ld      a, (hl)
+        cp      021h
+        jr      c, an_dn
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    an_lp
+an_dn:
+        ret
+
+print_nosrc:
+        ld      hl, msg_nosrc
+        call    C_PRTMSG
+        jp      C_CRLF
+
+what3:
+        ld      a, '?'
+        call    C_CONOUT
+        jp      C_CRLF
+
+; print_slot2: print the source text of slot (pr_slot2).
+print_slot2:
+        ld      a, (pr_slot2)
+        call    slotp2
+        call    slot_ok2
+        jr      c, ps2_norange
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)
+        ld      (pr_len2), bc
+        ex      de, hl
+        call    sr_seek2
+ps2_lp:
+        ld      hl, (pr_len2)
+        ld      a, h
+        or      l
+        jr      z, ps2_done
+        dec     hl
+        ld      (pr_len2), hl
+        call    sr_get2
+        ret     c
+        call    C_CONOUT
+        jr      ps2_lp
+ps2_done:
+        jp      C_CRLF
+ps2_norange:
+        ld      hl, msg_norange
+        call    C_PRTMSG
+        jp      C_CRLF
+
+; --- /p [name]: with no argument, the whole source;
+; with a name, that function's (or global's declared)
+; source text.
+cmd_print:
+        ld      a, (hs_save)
+        or      a
+        jr      z, print_nosrc
+        ld      a, (SWB + 32)
+        or      a
+        jr      z, cp_all
+        call    arg_name2
+        call    find_func
+        jr      nc, cp_fn
+        call    find_global
+        jr      c, what3
+        ld      de, gtab                ; index from the
+        or      a                       ; entry pointer
+        sbc     hl, de
+        ld      b, 5                    ; divide by 32
+cp_gsh:
+        srl     h
+        rr      l
+        djnz    cp_gsh
+        ld      a, l
+        add     a, 16                   ; the range slot
+        ld      (pr_slot2), a
+        jp      print_slot2
+cp_fn:
+        ld      a, (find_i)
+        ld      (pr_slot2), a
+        jp      print_slot2
+cp_all:
+        ld      hl, 0
+        call    sr_seek2
+cp_alp:
+        call    sr_get2
+        ret     c
+        call    C_CONOUT
+        jr      cp_alp
+
+; --- /f: the directory, names in three columns.
+cmd_files:
+        call    dir_begin
+        ld      a, E_FILE
+        jp      c, err
+        xor     a
+        ld      (fl_blk), a
+        ld      (fl_col), a
+cf_blk:
+        ld      a, (fl_blk)
+        ld      (dirblk), a
+        call    dir_load_n
+        ld      a, E_FILE
+        jp      c, err
+        ld      hl, DIRBUF + 16
+        ld      b, 15
+cf_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, cf_nx
+        push    hl
+        push    bc
+        call    print_name2
+        pop     bc
+        pop     hl
+cf_nx:
+        ld      de, 16
+        add     hl, de
+        djnz    cf_lp
+        ld      a, (fl_blk)
+        inc     a
+        ld      (fl_blk), a
+        ld      hl, fs_nblk
+        cp      (hl)
+        jr      c, cf_blk
+        ld      a, (fl_col)
+        or      a
+        ret     z
+        jp      C_CRLF
+
+print_name2:                            ; HL = entry
+        ld      b, 10
+pn_lp:
+        ld      a, (hl)
+        call    C_CONOUT
+        inc     hl
+        djnz    pn_lp
+        ld      a, ' '
+        call    C_CONOUT
+        call    C_CONOUT
+        ld      a, (fl_col)
+        inc     a
+        cp      3
+        jr      c, pn_k
+        xor     a
+        ld      (fl_col), a
+        jp      C_CRLF
+pn_k:
+        ld      (fl_col), a
+        ret
+
+; ============================================================
+; /e name: the minimal line editor.  The target is one
+; function's line span.  Commands (one letter + Enter):
+; a number moves, c replaces the current line, i
+; inserts before it, a appends after it, d deletes it,
+; q ends.  Every change is written back at once through
+; SCIOVL2's op8 (srcline-put; line | 8000h deletes),
+; and the edited function's bit accumulates in the
+; recompile mask at SWB+21, which SCIOVL runs when the
+; editor ends.
+; ============================================================
+
+; swap_call3: like SCIOVL's swap_call (the caller
+; name at SWB+56 is this overlay's, from name_ovl).
+; swap_call3: HL = the forward overlay's name.
+; Snapshot the resident name at SWB+56 (the way
+; back), write the forward name into the loader's
+; name_ovl, copy the stub and jump to it.
+swap_call3:
+        push    hl
+        ld      hl, name_ovl
+        ld      de, SWB + 56
+        ld      bc, 10
+        ldir
+        pop     hl
+        ld      de, name_ovl
+        ld      bc, 10
+        ldir
+        ld      hl, swstub3_img
+        ld      de, capstk
+        ld      bc, swstub3_end - swstub3_img
+        ldir
+        jp      capstk
+
+swstub3_img:
+        include "swstub.inc"
+swstub3_end:
+
+nm_ovl2b:
+        db      "SCIOVL2   "
+
+; ed_op8: HL = line number (bit 15 set = delete the
+; line), FRAGBUF = the replacement text.  Swaps to
+; SCIOVL2's op8 and captures its result: (ed_res) =
+; the containing function index or 0ffffh, (ed_cy) =
+; 0 on success.
+ed_op8:
+        ld      (SWB + 13), hl
+        ld      hl, OVLBASE + 18
+        ld      (SWB + 1), hl
+        xor     a
+        ld      (SWB), a                ; vector mode
+        ld      hl, nm_ovl2b
+        call    swap_call3
+        ld      (ed_res), hl
+        ld      a, 0
+        adc     a, a                    ; A = the carry
+        ld      (ed_cy), a
+        ret
+
+; lines_of_range: (lr_start)/(lr_len) -> (ed_first),
+; (ed_last): the lines holding the first and last byte.
+lines_of_range:
+        ld      hl, (lr_start)
+        ld      de, (lr_len)
+        add     hl, de
+        ld      a, d
+        or      e
+        jr      z, lr_e0
+        dec     hl
+lr_e0:
+        ld      (lr_end), hl
+        ld      hl, 0
+        call    sr_seek2
+        ld      hl, 1
+        ld      (lr_line), hl
+lr_lp:
+        ld      hl, (sr_off2)
+        ld      de, (lr_start)
+        or      a
+        sbc     hl, de
+        jr      nz, lr_nf
+        ld      hl, (lr_line)
+        ld      (ed_first), hl
+lr_nf:
+        ld      hl, (sr_off2)
+        ld      de, (lr_end)
+        or      a
+        sbc     hl, de
+        jr      z, lr_done
+        call    sr_get2
+        jr      c, lr_done
+        cp      10
+        jr      nz, lr_lp
+        ld      hl, (lr_line)
+        inc     hl
+        ld      (lr_line), hl
+        jr      lr_lp
+lr_done:
+        ld      hl, (lr_line)
+        ld      (ed_last), hl
+        ret
+
+; ed_fspan: derive (ed_first)/(ed_last) from function
+; (ed_fn)'s range; carry set when it has none.
+ed_fspan:
+        ld      a, (ed_fn)
+        call    slotp2
+        call    slot_ok2
+        ret     c
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)
+        ld      (lr_start), de
+        ld      (lr_len), bc
+        call    lines_of_range
+        or      a
+        ret
+
+print_line:                             ; HL = line number
+        ld      (pln_n), hl
+        call    print_dec
+        ld      a, ':'
+        call    C_CONOUT
+        ld      a, ' '
+        call    C_CONOUT
+        ld      hl, (pln_n)
+        call    get_line2
+        jr      c, pln_nf
+        ld      hl, FRAGBUF
+pln_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, pln_dn
+        call    C_CONOUT
+        inc     hl
+        jr      pln_lp
+pln_nf:
+        ld      hl, msg_norange
+        call    C_PRTMSG
+pln_dn:
+        jp      C_CRLF
+
+ed_showline:
+        ld      hl, (ed_cur)
+        jp      print_line
+
+ed_show:
+        ld      hl, (ed_first)
+        ld      (ed_sh), hl
+es_lp:
+        ld      hl, (ed_last)
+        ld      de, (ed_sh)
+        or      a
+        sbc     hl, de
+        ret     c
+        ld      hl, (ed_sh)
+        call    print_line
+        ld      hl, (ed_sh)
+        inc     hl
+        ld      (ed_sh), hl
+        jr      es_lp
+
+; ed_gettext: prompt for a line into inbuf;
+; (ed_len) = its length.
+ed_gettext:
+        ld      a, '>'
+        call    C_CONOUT
+        ld      hl, inbuf
+        ld      b, 80
+        call    C_GETLIN
+        ld      l, a
+        ld      h, 0
+        ld      (ed_len), hl            ; GETLIN already
+        ret                             ; NUL-terminated it
+
+; copy_frag: HL = source, BC = length -> FRAGBUF,
+; NUL-terminated.
+copy_frag:
+        ld      de, FRAGBUF
+        ld      a, b
+        or      c
+        jr      z, cf2_dn
+        ldir
+cf2_dn:
+        xor     a
+        ld      (de), a
+        ret
+
+; ed_after: after a write-back, accumulate the mask,
+; refresh the span, clamp and show the current line.
+ed_after:
+        ld      a, (ed_cy)
+        or      a
+        jr      nz, ed_a_refr
+        ld      hl, (ed_res)
+        ld      a, h
+        and     l
+        cp      0ffh
+        jr      z, ed_a_refr            ; no function
+        ld      b, l
+        ld      hl, 1
+        inc     b
+ed_a_sh:
+        dec     b
+        jr      z, ed_a_or
+        add     hl, hl
+        jr      ed_a_sh
+ed_a_or:
+        ld      a, (SWB + 21)
+        or      l
+        ld      (SWB + 21), a
+        ld      a, (SWB + 22)
+        or      h
+        ld      (SWB + 22), a
+ed_a_refr:
+        call    ed_fspan
+        jr      nc, ed_a_clamp
+        ld      hl, (ed_first)          ; range lost: pin
+        ld      (ed_last), hl
+ed_a_clamp:
+        call    ed_clamp_show           ; clamp + show (the
+        jp      ed_loop                 ; same code cmd_edit
+                                        ; uses for moves)
+
+ed_change:
+        call    ed_gettext
+        ld      hl, inbuf
+        ld      bc, (ed_len)
+        call    copy_frag
+        ld      hl, (ed_cur)
+        call    ed_op8
+        jp      ed_after
+
+ed_ins_before:
+        ld      hl, (ed_cur)
+        call    get_line2
+        jp      c, ed_loop
+        ld      (ed_oldlen), hl
+        call    ed_gettext
+        ; CMPBUF = the new text, LF, the old line
+        ld      hl, inbuf
+        ld      de, CMPBUF
+        ld      bc, (ed_len)
+        ld      a, b
+        or      c
+        jr      z, cib_lf
+        ldir
+cib_lf:
+        ld      a, 10
+        ld      (de), a
+        inc     de
+        ld      hl, FRAGBUF
+        ld      bc, (ed_oldlen)
+        ld      a, b
+        or      c
+        jr      z, cib_cp
+        ldir
+cib_cp:
+        ld      hl, (ed_len)
+        ld      de, (ed_oldlen)
+        add     hl, de
+        inc     hl
+        ld      b, h
+        ld      c, l
+        ld      hl, CMPBUF
+        call    copy_frag
+        ld      hl, (ed_cur)
+        call    ed_op8
+        jp      ed_after
+
+ed_ins_after:
+        ld      hl, (ed_cur)
+        call    get_line2
+        jp      c, ed_loop
+        ld      (ed_oldlen), hl
+        call    ed_gettext
+        ; CMPBUF = the old line, LF, the new text
+        ld      hl, FRAGBUF
+        ld      de, CMPBUF
+        ld      bc, (ed_oldlen)
+        ld      a, b
+        or      c
+        jr      z, cia_lf
+        ldir
+cia_lf:
+        ld      a, 10
+        ld      (de), a
+        inc     de
+        ld      hl, inbuf
+        ld      bc, (ed_len)
+        ld      a, b
+        or      c
+        jr      z, cia_cp
+        ldir
+cia_cp:
+        ld      hl, (ed_oldlen)
+        ld      de, (ed_len)
+        add     hl, de
+        inc     hl
+        ld      b, h
+        ld      c, l
+        ld      hl, CMPBUF
+        call    copy_frag
+        ld      hl, (ed_cur)
+        call    ed_op8
+        ld      hl, (ed_cur)            ; the new line is
+        inc     hl                      ; after this one
+        ld      (ed_cur), hl
+        jp      ed_after
+
+ed_delete:
+        ld      hl, (ed_cur)
+        set     7, h                    ; the delete flag
+        call    ed_op8
+        jp      ed_after
+
+; parse_num: inbuf holds digits -> HL = value, carry
+; clear; carry set when it is not a plain number.
+parse_num:
+        ld      hl, inbuf
+        ld      a, (hl)
+        cp      '0'
+        ret     c
+        cp      '9' + 1
+        jr      c, pn_go
+        scf
+        ret
+pn_go:
+        ld      de, 0
+pnm_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, pn_dn
+        cp      '0'
+        jr      c, pn_bad
+        cp      '9' + 1
+        jr      nc, pn_bad
+        sub     '0'
+        push    hl
+        push    af
+        ld      h, d
+        ld      l, e
+        add     hl, hl
+        add     hl, hl
+        add     hl, de
+        add     hl, hl                  ; value * 10
+        pop     af
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ex      de, hl
+        pop     hl
+        inc     hl
+        jr      pnm_lp
+pn_dn:
+        ex      de, hl
+        or      a
+        ret
+pn_bad:
+        scf
+        ret
+
+cmd_edit:
+        ld      a, (hs_save)
+        or      a
+        jp      z, print_nosrc
+        ld      a, (SWB + 32)
+        or      a
+        jp      z, what3                  ; a name is required
+        call    arg_name2
+        call    find_func
+        jp      c, what3
+        ld      a, (find_i)
+        ld      (ed_fn), a
+        call    ed_fspan
+        jp      c, what3                  ; no range
+        ld      hl, (ed_first)
+        ld      (ed_cur), hl
+        call    ed_show
+ed_loop:
+        ld      hl, msg_edp
+        call    C_PRTMSG
+        ld      hl, inbuf
+        ld      b, 80
+        call    C_GETLIN
+        or      a
+        jr      z, ed_loop
+        ld      hl, inbuf
+        ld      a, (hl)
+        cp      'q'
+        jr      z, ed_quit
+        cp      'c'
+        jp      z, ed_change
+        cp      'i'
+        jp      z, ed_ins_before
+        cp      'a'
+        jp      z, ed_ins_after
+        cp      'd'
+        jp      z, ed_delete
+        call    parse_num
+        jr      c, ed_loop
+        ld      (ed_cur), hl
+        call    ed_clamp_show
+        jr      ed_loop
+ed_quit:
+        ret
+
+; ed_clamp_show: clamp (ed_cur) to the span and show it.
+ed_clamp_show:
+        ld      hl, (ed_cur)
+        ld      de, (ed_first)
+        or      a
+        sbc     hl, de
+        jr      nc, ed_cs_hi
+        ld      hl, (ed_first)
+        ld      (ed_cur), hl
+ed_cs_hi:
+        ld      hl, (ed_cur)
+        ld      de, (ed_last)
+        or      a
+        sbc     hl, de
+        jr      c, ed_cs_show
+        jr      z, ed_cs_show
+        ld      hl, (ed_last)
+        ld      (ed_cur), hl
+ed_cs_show:
+        jp      ed_showline
+
+; ============================================================
+
+msg_nosrc:
+        db      "NO SOURCE", 0
+msg_norange:
+        db      "NO RANGE", 0
+msg_edp:
+        db      "E> ", 0
+
+i2_tgt: dw      0
+i2_ssp: dw      0
+i2_err: db      0
+sr_off2:
+        dw      0
+sr_rem2:
+        dw      0
+sr_rec2:
+        dw      0
+sr_ptr2:
+        dw      0
+sr_byte2:
+        db      0
+sl_line2:
+        dw      0
+sl_cur2:
+        dw      0
+sl_dst2:
+        dw      0
+pr_slot2:
+        db      0
+pr_len2:
+        dw      0
+fl_blk: db      0
+fl_col: db      0
+ed_fn:  db      0
+ed_first:
+        dw      0
+ed_last:
+        dw      0
+ed_cur: dw      0
+ed_sh:  dw      0
+ed_oldlen:
+        dw      0
+ed_len: dw      0
+ed_res: dw      0
+ed_cy:  db      0
+lr_start:
+        dw      0
+lr_len: dw      0
+lr_end: dw      0
+lr_line:
+        dw      0
+pln_n:  dw      0
+inbuf:  ds      82
+

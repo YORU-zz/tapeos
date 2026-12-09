@@ -1,0 +1,1113 @@
+; sciovl2.z80 -- SCI overlay 2 (roadmap 142, plan A)
+;
+; Loaded on demand over SCIOVL at OVLBASE (0xC800) by the
+; swap stub (swstub.z80, resident inside SCIOVL): the long
+; vector operations (op2/3/5/7/8/9/10) and the /w /r
+; commands live here; the browsing half of the front end
+; (/e /p /f) sits in SCIOVL3, swapped in the same way, so
+; the whole interactive surface fits the 1,792-byte
+; overlay window.
+;
+; Contract with the swap stub (see sciovl.z80):
+;   - RANGETAB has been saved to RNGSAVE (LINEBUF) by the
+;     stub; the live RANGETAB is authoritative while this
+;     overlay is resident, and every exit path copies it
+;     back to RNGSAVE (sync_ret).
+;   - Vector mode: entered through the jump table; the
+;     operation argument is in HL, results return in HL /
+;     carry exactly like SCIOVL's in-line operations.
+;   - Command mode: entered at OVLBASE+3 with the command
+;     line in FRAGBUF and the argument string at SWB+32.
+;
+; Jump table (offsets fixed, mirroring SCIOVL's):
+;   +0  init (a no-op: RANGETAB is already managed)
+;   +3  exec (command mode)
+;   +6  rng_item  (mirror -- pass 1 hooks call these while
+;   +9  rng_frec   SCIOVL2 is resident, e.g. during /r)
+;   +12 rng_frec
+;   +15 rng_grec
+;   +18 op8  srcline-put
+;   +21 op9  srcsave
+;   +24 op10 srcload
+;   +27 op2  range start
+;   +30 op3  range length
+;   +33 op5  global read
+;   +36 op7  source line fetch
+
+        include "ovlbase.inc"
+        include "sciovl.inc"
+
+        org     OVLBASE
+
+K_CHAR  equ     082h                    ; symbol kind: char
+E_BIG   equ     6
+E_FILE  equ     7
+
+SWB     equ     0dae0h                  ; swap block (sciovl.z80)
+RNGSAVE equ     LINEBUF                 ; stub's RANGETAB save area
+OUTBUF  equ     MACEXP                  ; 256-byte write staging
+CMPBUF  equ     capstk + 256            ; editor line compose area
+
+        jp      ovl2_init               ; +0
+        jp      ovl2_exec               ; +3
+        jp      rng_item                ; +6
+        jp      rng_frec                ; +9
+        jp      rng_frec                ; +12
+        jp      rng_grec                ; +15
+        jp      op8_body                ; +18
+        jp      op9_body                ; +21
+        jp      op10_body               ; +24
+        jp      op2_body                ; +27
+        jp      op3_body                ; +30
+        jp      op5_body                ; +33
+        jp      op7_body                ; +36
+
+ovl2_init:
+        ret
+
+; --- sync_ret: copy the live RANGETAB back to the stub's
+; save area, preserving HL and the flags.  Every exit
+; from this overlay funnels through here.
+sync_ret:
+        push    af
+        push    hl
+        ld      hl, RANGETAB
+        ld      de, RNGSAVE
+        ld      bc, 160
+        ldir
+        pop     hl
+        pop     af
+        ret
+
+; --- invoke2: like SCIOVL's invoke_hl but with no state
+; to restore on error (the overlay's state is rebuilt by
+; each command).  HL = routine; returns A = (i2_err),
+; NZ on error.
+invoke2:
+        ld      (i2_tgt), hl
+        ld      hl, (saved_sp)
+        ld      (i2_ssp), hl
+        ld      a, 1
+        ld      (i2_err), a
+        ld      hl, i2_out
+        push    hl
+        ld      (saved_sp), sp
+        ld      hl, (i2_tgt)
+        call    i2_call
+        pop     hl
+        xor     a
+        ld      (i2_err), a
+i2_out:
+        ld      hl, (i2_ssp)
+        ld      (saved_sp), hl
+        ld      a, (i2_err)
+        or      a
+        ret
+i2_call:
+        jp      (hl)
+
+; ============================================================
+; Range table (mirrors of SCIOVL's hooks; pass 1 calls
+; these while SCIOVL2 is resident)
+; ============================================================
+
+slotp2:
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        ld      de, RANGETAB
+        add     hl, de
+        ret
+
+slot_ok2:                               ; HL = &slot
+        ld      a, (hl)
+        inc     hl
+        and     (hl)
+        dec     hl
+        cp      0ffh
+        scf
+        ret     z
+        or      a
+        ret
+
+rng_put2:                               ; A = slot index
+        push    af
+        push    hl
+        push    de
+        push    bc
+        call    slotp2                  ; HL = &slot
+        push    hl
+        ld      hl, (tok_start)
+        inc     hl                      ; end (exclusive)
+        ld      de, (rng_start2)
+        or      a
+        sbc     hl, de                  ; HL = length
+        ld      b, h
+        ld      c, l
+        pop     hl
+        ld      a, d
+        cp      0ffh
+        jr      nz, rp2_st
+        ld      a, e
+        cp      0ffh
+        jr      nz, rp2_st
+        ld      bc, 0
+rp2_st:
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      (hl), c
+        inc     hl
+        ld      (hl), b
+        pop     bc
+        pop     de
+        pop     hl
+        pop     af
+        ret
+
+rng_item:
+        push    af
+        push    hl
+        ld      hl, (tok_start)
+        ld      (rng_start2), hl
+        ld      a, (gcount)
+        ld      (rng_g02), a
+        ; items fed by an expansion or an include do not
+        ; map onto this file's offsets
+        ld      a, (exp_depth)
+        or      a
+        jr      nz, ri2_inv
+        ld      a, (inc_depth)
+        or      a
+        jr      z, ri2_done
+ri2_inv:
+        ld      hl, 0ffffh
+        ld      (rng_start2), hl
+ri2_done:
+        pop     hl
+        pop     af
+        ret
+
+rng_frec:
+        push    af
+        ld      a, (gk_fidx)
+        call    rng_put2
+        pop     af
+        ret
+
+rng_grec:
+        push    af
+        push    bc
+        ld      a, (rng_g02)
+        ld      b, a
+rg2_lp:
+        ld      a, (gcount)
+        cp      b
+        jr      z, rg2_done
+        jr      c, rg2_done
+        ld      a, b
+        add     a, 16
+        call    rng_put2
+        inc     b
+        jr      rg2_lp
+rg2_done:
+        pop     bc
+        pop     af
+        ret
+
+rng_clear2:
+        ld      hl, RANGETAB
+        ld      de, RANGETAB + 1
+        ld      bc, 159
+        ld      (hl), 0ffh
+        ldir
+        ret
+
+vec_slot2:                              ; HL = index (0..39)
+        ld      a, h
+        or      a
+        scf
+        ret     nz
+        ld      a, l
+        cp      40
+        jr      c, vs2_ok
+        scf
+        ret
+vs2_ok:
+        call    slotp2
+        or      a
+        ret
+
+; ============================================================
+; Source reader (a private copy of SCIOVL's sr_*: the
+; cache in SECBUF is shared, the state is not)
+; ============================================================
+
+sr_seek2:                               ; HL = offset
+        ld      (sr_off2), hl
+        ld      de, (main_size)
+        ex      de, hl
+        or      a
+        sbc     hl, de                  ; remaining bytes
+        ld      (sr_rem2), hl
+        ld      a, (sr_off2 + 1)        ; record = off / 256
+        ld      e, a
+        ld      d, 0
+        ld      hl, (main_rec)
+        add     hl, de
+        ld      (sr_rec2), hl
+        ex      de, hl
+        ld      hl, SECBUF
+        call    C_DREAD
+        ld      a, (sr_off2)            ; byte in record
+        ld      l, a
+        ld      h, 0
+        ld      de, SECBUF
+        add     hl, de
+        ld      (sr_ptr2), hl
+        ret
+
+sr_get2:                                ; -> A = byte / carry
+        ld      hl, (sr_rem2)
+        ld      a, h
+        or      l
+        scf
+        ret     z
+        dec     hl
+        ld      (sr_rem2), hl
+        ld      hl, (sr_ptr2)
+        ld      a, (hl)
+        ld      (sr_byte2), a
+        inc     hl
+        ld      (sr_ptr2), hl
+        ld      hl, (sr_off2)
+        inc     hl
+        ld      (sr_off2), hl
+        ld      a, l
+        or      a
+        jr      nz, sg2_ret
+        push    bc                      ; crossed a record
+        ld      hl, (sr_rec2)           ; boundary: load
+        inc     hl                      ; the next one
+        ld      (sr_rec2), hl
+        ex      de, hl
+        ld      hl, SECBUF
+        call    C_DREAD
+        ld      hl, SECBUF
+        ld      (sr_ptr2), hl
+        pop     bc
+sg2_ret:
+        ld      a, (sr_byte2)
+        or      a                       ; carry clear
+        ret
+
+; get_line2: HL = line number (1-based) -> the line's
+; text in FRAGBUF (NUL-terminated, CR stripped), HL =
+; its length; carry set when there is no such line.
+get_line2:
+        ld      (sl_line2), hl
+        ld      hl, 0
+        call    sr_seek2
+        ld      hl, 1
+        ld      (sl_cur2), hl
+gl_find:
+        ld      hl, (sl_cur2)
+        ld      de, (sl_line2)
+        or      a
+        sbc     hl, de
+        jr      z, gl_copy
+        call    sr_get2
+        ret     c
+        cp      10
+        jr      nz, gl_find
+        ld      hl, (sl_cur2)
+        inc     hl
+        ld      (sl_cur2), hl
+        jr      gl_find
+gl_copy:
+        ld      hl, FRAGBUF
+        ld      (sl_dst2), hl
+        ld      bc, 0
+gl_cl:
+        call    sr_get2
+        jr      c, gl_done
+        cp      10
+        jr      z, gl_done
+        cp      13
+        jr      z, gl_cl
+        ld      a, c
+        cp      255
+        jr      z, gl_done
+        ld      hl, (sl_dst2)
+        ld      a, (sr_byte2)
+        ld      (hl), a
+        inc     hl
+        ld      (sl_dst2), hl
+        inc     bc
+        jr      gl_cl
+gl_done:
+        ld      hl, (sl_dst2)
+        ld      (hl), 0
+        ld      h, b
+        ld      l, c
+        or      a
+        ret
+
+; ============================================================
+; Vector operation bodies
+; ============================================================
+
+op2_body:
+        xor     a
+        jr      op23
+op3_body:
+        ld      a, 2
+op23:
+        ld      (o23_sk), a
+        call    vec_slot2
+        jr      c, op_fail
+        call    slot_ok2
+        jr      c, op_fail
+        ld      a, (o23_sk)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        or      a
+        jp      sync_ret
+
+op_fail:
+        scf
+        jp      sync_ret
+
+; globget2: HL = global index -> HL = value / carry
+; (a faithful copy of SCIOVL's op_globget).
+globget2:
+        ld      a, h
+        or      a
+        scf
+        ret     nz
+        ld      a, l
+        ld      hl, gcount
+        cp      (hl)
+        jr      c, gg2_ok
+        scf
+        ret
+gg2_ok:
+        call    gtab_ptr
+        ld      de, 16
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; offset
+        inc     hl
+        ld      b, (hl)                 ; type
+        inc     hl
+        ld      a, (hl)                 ; array flag
+        ld      hl, (total_padded)
+        add     hl, de
+        ld      de, ORIGIN
+        add     hl, de                  ; HL = its address
+        or      a
+        ret     nz                      ; array: the address
+        ld      a, b
+        cp      K_CHAR
+        jr      z, gg2_byte
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        or      a
+        ret
+gg2_byte:
+        ld      l, (hl)
+        ld      h, 0
+        or      a
+        ret
+
+op5_body:
+        call    globget2
+        jp      sync_ret
+
+op7_body:
+        call    get_line2
+        jp      sync_ret
+
+; ============================================================
+; File writing.  Legacy media only (FS1 writes are
+; refused with E_FILE, like SCC's save_file); an
+; existing entry is freed and the new content always
+; appends at the directory's next-free record (the
+; rewrite producer reads the old image while writing,
+; so in-place reuse is impossible there, and one
+; policy serves both).  Content comes from a producer
+; (prod_get): mode 0 streams the current source
+; through the reader (a copy), mode 1 streams a
+; line-replaced image (rewrite_line).  Output is
+; staged through OUTBUF (the base's MACEXP buffer:
+; macro expansion is a parse-time activity, so the
+; buffer is dead whenever a write can run -- unlike
+; capstk, which holds the live swap stub while a
+; swap is in flight).
+; ============================================================
+
+find_free2:                             ; -> HL = entry / carry
+        ld      hl, DIRBUF + 16
+        ld      b, 15
+ff2_lp:
+        ld      a, (hl)
+        or      a
+        ret     z
+        ld      de, 16
+        add     hl, de
+        djnz    ff2_lp
+        scf
+        ret
+
+out_flush:
+        ld      de, (wf_rec)
+        ld      hl, OUTBUF
+        call    C_DWRITE
+        ld      hl, (wf_rec)
+        inc     hl
+        ld      (wf_rec), hl
+        ld      hl, OUTBUF
+        ld      (wf_ptr), hl
+        ret
+
+out_put:                                ; A = byte
+        ld      hl, (wf_ptr)
+        ld      (hl), a
+        inc     hl
+        ld      (wf_ptr), hl
+        ld      a, l
+        or      a
+        ret     nz
+        ld      a, h
+        cp      (OUTBUF + 256) / 256
+        ret     nz                      ; 256 bytes staged
+        jr      out_flush
+
+prod_get:                               ; -> A = byte / carry
+        ld      a, (wf_mode)
+        or      a
+        jp      z, sr_get2              ; mode 0: plain copy
+        ld      a, (rw_phase)
+        or      a
+        jr      z, pg_0
+        cp      1
+        jr      z, pg_1
+        jp      sr_get2                 ; phase 2: the tail
+pg_0:
+        ld      hl, (rw_cnt)
+        ld      a, h
+        or      l
+        jr      z, pg_0adv
+        dec     hl
+        ld      (rw_cnt), hl
+        jp      sr_get2
+pg_0adv:
+        ld      a, 1
+        ld      (rw_phase), a
+        jr      prod_get
+pg_1:
+        ld      hl, (rw_len)
+        ld      a, h
+        or      l
+        jr      z, pg_1lf
+        dec     hl
+        ld      (rw_len), hl
+        ld      hl, (rw_ptr)
+        ld      a, (hl)
+        inc     hl
+        ld      (rw_ptr), hl
+        or      a
+        ret
+pg_1lf:
+        ld      a, (rw_keep)
+        or      a
+        jr      z, pg_1adv
+        xor     a
+        ld      (rw_keep), a
+        ld      a, 10                   ; the replaced line's LF
+        or      a
+        ret
+pg_1adv:
+        ld      a, 2
+        ld      (rw_phase), a
+        ld      hl, (rw_oe)
+        call    sr_seek2
+        jr      prod_get
+
+; wf_write: write (wf_size) producer bytes to the file
+; named by the 10-byte field at wf_name, always
+; appending at next-free.  Errors land in err;
+; (wf_rec0) = the start record written.
+wf_write:
+        call    dir_begin
+        ld      a, E_FILE
+        jp      c, err
+        ld      a, (fs_mode)
+        and     1
+        ld      a, E_FILE
+        jp      nz, err                 ; FS1: refused
+        ld      hl, (wf_size)           ; records needed
+        ld      de, 255
+        add     hl, de
+        ld      l, h
+        ld      h, 0
+        ld      (wf_need), hl
+        ld      hl, wf_name
+        ld      (find_name), hl
+        call    find_entry
+        jr      c, wf_new
+        ld      (wf_entry), hl
+        ld      (hl), 0                 ; free the old entry;
+wf_new:                                 ; the new image always
+        call    find_free2              ; appends at next-free
+        ld      a, E_FILE
+        jp      c, err                  ; directory full
+        ld      (wf_entry), hl
+wf_alloc:
+        ld      hl, (DIRBUF + 6)        ; next free record
+        ld      (wf_rec), hl
+        ld      de, (wf_need)
+        add     hl, de
+        ld      de, FDMAXREC
+        or      a
+        sbc     hl, de
+        ld      a, E_BIG
+        jp      nc, err                 ; disk full
+        ld      hl, (wf_rec)
+        ld      de, (wf_need)
+        add     hl, de
+        ld      (DIRBUF + 6), hl        ; advance next-free
+wf_stream:
+        ld      hl, (wf_rec)
+        ld      (wf_rec0), hl
+        ld      hl, OUTBUF
+        ld      (wf_ptr), hl
+ws_lp:
+        call    prod_get
+        jr      c, ws_flush
+        call    out_put
+        jr      ws_lp
+ws_flush:
+        ld      hl, (wf_ptr)
+        ld      de, OUTBUF
+        or      a
+        sbc     hl, de
+        jr      z, ws_dir
+        call    out_flush               ; the partial record
+ws_dir:
+        ld      hl, (wf_entry)
+        ld      de, wf_name
+        ld      b, 10
+ws_nm:
+        ld      a, (de)
+        ld      (hl), a
+        inc     hl
+        inc     de
+        djnz    ws_nm
+        ld      de, (wf_rec0)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (wf_size)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, 08000h              ; sources load at ORIGIN
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      de, DIRREC
+        ld      hl, DIRBUF
+        jp      C_DWRITE
+
+; ============================================================
+; rewrite_line: replace source line (rw_line) with the
+; (rw_len0) bytes at (rw_ptr0) -- (rw_keep) != 0 keeps
+; the line's trailing LF -- writing the whole image to
+; fresh records, adopting it as the current source and
+; repairing RANGETAB.  Returns A = the containing
+; function's slot index, or 0xff when the line is in
+; global territory.  Errors land in err.
+; ============================================================
+
+; line_span: (rw_line) -> (rw_ol), (rw_oe); carry when
+; there is no such line.
+line_span:
+        ld      hl, 0
+        call    sr_seek2
+        ld      hl, 1
+        ld      (ls_cur), hl
+        ld      hl, 0
+        ld      (rw_ol), hl             ; line 1 starts at 0
+ls_lp:
+        ld      hl, (ls_cur)
+        ld      de, (rw_line)
+        or      a
+        sbc     hl, de
+        jr      z, ls_found
+        call    sr_get2
+        ret     c
+        cp      10
+        jr      nz, ls_lp
+        ld      hl, (ls_cur)
+        inc     hl
+        ld      (ls_cur), hl
+        ld      hl, (sr_off2)
+        ld      (rw_ol), hl
+        jr      ls_lp
+ls_found:
+        call    sr_get2
+        jr      c, ls_eof
+        cp      10
+        jr      nz, ls_found
+        ld      hl, (sr_off2)
+        ld      (rw_oe), hl
+        or      a
+        ret
+ls_eof:
+        ld      hl, (main_size)
+        ld      (rw_oe), hl
+        or      a
+        ret
+
+rewrite_line:
+        call    line_span
+        ld      a, E_FILE
+        jp      c, err                  ; no such line
+        ld      hl, (rw_oe)
+        ld      de, (rw_ol)
+        or      a
+        sbc     hl, de
+        ld      de, (main_size)
+        ex      de, hl
+        or      a
+        sbc     hl, de                  ; size - old span
+        ld      de, (rw_len0)
+        add     hl, de
+        ld      a, (rw_keep)
+        or      a
+        jr      z, rw_nk
+        inc     hl
+rw_nk:
+        ld      (wf_size), hl
+        ld      de, (main_size)
+        or      a
+        sbc     hl, de
+        ld      (rw_delta), hl
+        ld      hl, name_src            ; the entry keeps
+        ld      de, wf_name             ; the source's name
+        ld      bc, 11
+        ldir
+        xor     a
+        ld      (wf_reuse), a           ; always append
+        ld      a, 1
+        ld      (wf_mode), a
+        ld      hl, (rw_ol)
+        ld      (rw_cnt), hl            ; producer phase 0
+        xor     a
+        ld      (rw_phase), a
+        ld      hl, (rw_ptr0)
+        ld      (rw_ptr), hl
+        ld      hl, (rw_len0)
+        ld      (rw_len), hl
+        ld      hl, 0
+        call    sr_seek2
+        call    wf_write
+        ld      hl, (wf_rec0)           ; adopt the new image
+        ld      (main_rec), hl
+        ld      hl, (wf_size)
+        ld      (main_size), hl
+        call    range_surgery
+        ld      a, (rw_fn)
+        ret
+
+; range_surgery: repair RANGETAB for a span replaced at
+; [rw_ol, rw_oe) with a size change of (rw_delta).
+; Slots starting at or after rw_oe shift by delta; a
+; slot containing rw_ol grows by delta; a slot starting
+; inside the span (a first-line edit) is re-anchored to
+; the replacement's first token.  (rw_fn) receives the
+; containing function slot, 0xff when none.
+range_surgery:
+        ld      a, 0ffh
+        ld      (rw_fn), a
+        xor     a
+        ld      (rs_i), a
+rs_lp:
+        ld      a, (rs_i)
+        call    slotp2
+        call    slot_ok2
+        jp      c, rs_nx
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)
+        ld      (rs_start), de
+        ld      (rs_len), bc
+        ld      hl, (rs_start)          ; start >= OE?
+        ld      de, (rw_oe)
+        or      a
+        sbc     hl, de
+        jr      c, rs_lt_oe
+        ld      hl, (rs_start)          ; shift the slot
+        ld      de, (rw_delta)
+        add     hl, de
+        ld      (rs_start), hl
+        jr      rs_wr
+rs_lt_oe:
+        ld      hl, (rs_start)          ; start >= OL?
+        ld      de, (rw_ol)
+        or      a
+        sbc     hl, de
+        jr      c, rs_before
+        ; the slot starts inside the span (its first
+        ; line was edited): re-anchor it to the line
+        ; start -- pass 1 re-tokenizes from there, so
+        ; the slice may as well begin at the line's
+        ; first byte
+        ld      hl, (rs_start)
+        ld      de, (rs_len)
+        add     hl, de
+        ld      de, (rw_delta)
+        add     hl, de                  ; new end
+        ld      de, (rw_ol)
+        or      a
+        sbc     hl, de                  ; new length
+        ld      (rs_len), hl
+        ld      hl, (rw_ol)
+        ld      (rs_start), hl
+        jr      rs_mark
+rs_before:
+        ld      hl, (rs_start)          ; the slot's end
+        ld      de, (rs_len)
+        add     hl, de
+        ld      de, (rw_ol)
+        or      a
+        sbc     hl, de
+        jr      c, rs_nx                ; ends before OL
+        jr      z, rs_nx                ; ends at OL
+        ld      hl, (rs_len)            ; it contains OL:
+        ld      de, (rw_delta)          ; grow by delta
+        add     hl, de
+        ld      (rs_len), hl
+rs_mark:
+        ld      a, (rs_i)
+        cp      16
+        jr      nc, rs_wr               ; globals: no report
+        ld      (rw_fn), a
+rs_wr:
+        ld      a, (rs_i)
+        call    slotp2
+        ld      de, (rs_start)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (rs_len)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+rs_nx:
+        ld      a, (rs_i)
+        inc     a
+        ld      (rs_i), a
+        cp      40
+        jp      c, rs_lp
+        ret
+
+; ============================================================
+; Source load / save (shared by op9/op10 and /w //r)
+; ============================================================
+
+heap_clear2:
+        ld      hl, (gtotal)
+        ld      a, h
+        or      l
+        ret     z
+        ld      b, h
+        ld      c, l
+        ld      hl, (total_padded)
+        ld      de, ORIGIN
+        add     hl, de
+hc2_lp:
+        ld      (hl), 0
+        inc     hl
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, hc2_lp
+        ret
+
+; srcload2: HL = a raw file name -> register that source
+; (find first, so a bad name leaves the old module
+; alone), clear the ranges, clear the code heap, set
+; have_src.  Returns HL = 0; errors land in err.
+srcload2:
+        ld      de, name_src
+        call    name_copy
+        call    drv_find_src
+        call    rng_clear2
+        call    sci_register
+        call    heap_clear2
+        ld      a, 1
+        ld      (hs_save), a            ; the stub's restore
+        jp      ret_zero                ; installs it in SCIOVL
+
+ret_zero:
+        ld      hl, 0
+        or      a
+        ret
+
+op10_body:
+        ld      hl, FRAGBUF
+        call    srcload2
+        jp      sync_ret
+
+; srcsave2: HL = a raw file name -> write the current
+; source there (the save_file policy).  Saving under the
+; source's own name is a no-op success.  Returns HL = 0,
+; carry set when there is no source; errors land in err.
+srcsave2:
+        ld      a, (hs_save)
+        or      a
+        scf
+        ret     z
+        ld      de, wf_name
+        call    name_copy
+        ld      hl, wf_name             ; the same name?
+        ld      de, name_src
+        ld      b, 10
+ss_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, ss_go
+        inc     hl
+        inc     de
+        djnz    ss_cmp
+        jp      ret_zero
+ss_go:
+        ld      hl, (main_size)
+        ld      (wf_size), hl
+        ld      a, 1
+        ld      (wf_reuse), a
+        xor     a
+        ld      (wf_mode), a
+        ld      hl, 0
+        call    sr_seek2
+        call    wf_write
+        jp      ret_zero
+
+op9_body:
+        ld      hl, FRAGBUF
+        call    srcsave2
+        jp      sync_ret
+
+op8_body:
+        ld      a, h                    ; line | 8000h is a
+        and     080h                    ; delete: the line is
+        jr      z, o8_put               ; replaced by nothing
+        res     7, h                    ; and its LF goes too
+        ld      (rw_line), hl
+        ld      hl, FRAGBUF
+        ld      (rw_ptr0), hl
+        ld      hl, 0
+        ld      (rw_len0), hl
+        xor     a
+        ld      (rw_keep), a
+        jr      o8_rw
+o8_put:
+        ld      (rw_line), hl
+        ld      hl, FRAGBUF             ; measure the text
+        ld      bc, 0
+o8_len:
+        ld      a, (hl)
+        or      a
+        jr      z, o8_go
+        inc     hl
+        inc     bc
+        ld      a, b
+        or      a
+        jr      z, o8_len
+        ld      a, E_BIG
+        jp      err
+o8_go:
+        ld      (rw_len0), bc
+        ld      hl, FRAGBUF
+        ld      (rw_ptr0), hl
+        ld      a, 1
+        ld      (rw_keep), a
+o8_rw:
+        call    rewrite_line
+        ld      a, (rw_fn)
+        cp      0ffh
+        jr      z, o8_none
+        ld      l, a
+        ld      h, 0
+        or      a
+        jp      sync_ret
+o8_none:
+        ld      hl, 0ffffh
+        or      a
+        jp      sync_ret
+
+; ============================================================
+; Command mode.  ovl2_exec is entered with the command
+; line in FRAGBUF and the argument string at SWB+32.
+; Each command runs under invoke2, so an error prints its
+; message and returns here instead of leaving SCI.
+; ============================================================
+
+ovl2_exec:
+        ld      hl, 0
+        ld      (SWB + 21), hl          ; the recompile mask
+        ld      a, (FRAGBUF + 1)        ; latch the letter
+        cp      'w'
+        jr      z, ex_save
+        cp      'r'
+        jr      z, ex_load
+        ld      a, '?'
+        call    C_CONOUT
+        call    C_CRLF
+        jp      sync_ret
+ex_save:
+        ld      hl, cmd_save
+        jr      ex_invoke
+ex_load:
+        ld      hl, cmd_load
+ex_invoke:
+        call    invoke2
+        jp      sync_ret
+
+print_nosrc:
+        ld      hl, msg_nosrc
+        call    C_PRTMSG
+        jp      C_CRLF
+
+what2:
+        ld      a, '?'
+        call    C_CONOUT
+        jp      C_CRLF
+
+; --- /w name: save the current source.
+cmd_save:
+        ld      a, (hs_save)
+        or      a
+        jp      z, print_nosrc
+        ld      a, (SWB + 32)
+        or      a
+        jp      z, what2
+        ld      hl, cs_body
+        call    invoke2
+        ret     nz
+        jp      ok_print
+cs_body:
+        ld      hl, SWB + 32
+        jp      srcsave2
+
+; --- /r name: load and register a source.
+cmd_load:
+        ld      a, (SWB + 32)
+        or      a
+        jp      z, what2
+        ld      hl, cl_body
+        call    invoke2
+        ret     nz
+        ld      hl, msg_ok
+        call    C_PRTMSG
+        ld      hl, (bodysize)
+        call    print_dec
+        jp      C_CRLF
+cl_body:
+        ld      hl, SWB + 32
+        jp      srcload2
+
+; ============================================================
+
+ok_print:
+        ld      hl, msg_ok
+        call    C_PRTMSG
+        jp      C_CRLF
+
+msg_ok:
+        db      "OK", 0
+msg_nosrc:
+        db      "NO SOURCE", 0
+
+i2_tgt: dw      0
+i2_ssp: dw      0
+i2_err: db      0
+rng_start2:
+        dw      0
+rng_g02:
+        db      0
+sr_off2:
+        dw      0
+sr_rem2:
+        dw      0
+sr_rec2:
+        dw      0
+sr_ptr2:
+        dw      0
+sr_byte2:
+        db      0
+sl_line2:
+        dw      0
+sl_cur2:
+        dw      0
+sl_dst2:
+        dw      0
+wf_name:
+        ds      11
+wf_entry:
+        dw      0
+wf_rec: dw      0
+wf_rec0:
+        dw      0
+wf_size:
+        dw      0
+wf_need:
+        dw      0
+wf_ptr: dw      0
+o23_sk: db      0
+wf_mode:
+        db      0
+wf_reuse:
+        db      0
+rw_line:
+        dw      0
+rw_ol:  dw      0
+rw_oe:  dw      0
+rw_delta:
+        dw      0
+rw_ptr0:
+        dw      0
+rw_len0:
+        dw      0
+rw_keep:
+        db      0
+rw_phase:
+        db      0
+rw_cnt: dw      0
+rw_ptr: dw      0
+rw_len: dw      0
+rw_fn:  db      0
+rs_i:   db      0
+rs_start:
+        dw      0
+rs_len: dw      0
+ls_cur: dw      0

@@ -1,0 +1,178 @@
+; ---------------------------------------------------------------
+; SWSTUB - the SCI overlay swap stub (roadmap 142).
+;
+; SCIOVL and SCIOVL2 share the one overlay page at
+; OVLBASE. To swap, a small stub is copied into the
+; capture stack page (capstk, 0d000h; the capture
+; stack serves the parser, so it is dead whenever a
+; swap can run -- notably while a fragment executes,
+; which is why the fragment scratch at FRAGCODE is
+; NOT a safe home: a swapped vector op called from
+; inside a fragment would overwrite the very code
+; that called it) and executed there: it
+; patches the base loader's file name (name_ovl), calls
+; the base's load_ovl, and dispatches to the freshly
+; loaded overlay. On the way back it reloads the caller
+; overlay (named at SWB+56) and restores RANGETAB from
+; its save area: the base loader
+; always calls OVL_INIT, and SCIOVL's init clears the
+; range table, so the stub saves the table before the
+; swap and restores it here. SCIOVL2 keeps the save
+; area current while it is resident (it works on the
+; live table and syncs the save area at every exit),
+; so the restore installs whatever state SCIOVL2
+; leaves behind (edited ranges, a freshly registered
+; program's ranges).
+;
+; The work block SWB lives at 0dae0h (the tail of the
+; LINEBUF reservation; the range save area occupies
+; 0da40h..0dae0h, exactly the 160-byte table).  The
+; stub also saves the resident overlay's mutable
+; variable block (0ce60h..0cf00h, 160 bytes: every
+; overlay keeps its variables there) at VARSAVE
+; (0db22h, right after the swap block) before the
+; forward load and restores it after the reload:
+; load_ovl installs the file image, whose variable
+; bytes are the pristine ones, so live state -- the
+; invoke_hl trap frame, the REPL's have_src and
+; fragment state, the /e editor's position -- would
+; otherwise be reset by the round trip.
+;
+; The work block SWB:
+;   +0  mode: 0 = vector op, 1 = REPL command
+;   +1  entry (word): the target overlay entry to call
+;   +3  (unused; the forward overlay name is written
+;       directly into the loader's name_ovl by the
+;       caller -- swb_name in SCIOVL, swap_call3 in
+;       SCIOVL3 -- before the stub is entered)
+;   +13 argument (word, vector mode)
+;   +15 saved (saved_sp) (word, vector mode)
+;   +17 result (word, vector mode)
+;   +19 result carry (byte, vector mode)
+;   +20 command letter (byte, command mode)
+;   +21 recompile mask (word, command mode; set by
+;       the /e editor in SCIOVL2)
+;   +23 status (byte: 0 = ok, 1 = forward load failed)
+;   +32 argument string (24 bytes, NUL-terminated,
+;       command mode)
+;   +56 caller name (10 bytes): the overlay to reload
+;       on the way back ("SCIOVL    " from SCIOVL,
+;       "SCIOVL3   " from SCIOVL3); swap_call copies
+;       it from name_ovl, which names the resident
+;       overlay at rest
+;
+; Entry: called (via swap_call in SCIOVL) with the SWB
+; prepared. Vector mode: returns HL = result, carry =
+; failure, to the vector op body. Command mode: plain
+; return to the REPL dispatch site. A failure to reload
+; SCIOVL on the way back ends the session (the shell's
+; saved stack is restored, exactly like /q): with the
+; overlay file unreadable there is no honest way to
+; continue.
+; ---------------------------------------------------------------
+
+        include "ovlbase.inc"
+
+SWB             equ     0dae0h
+RNGSAVE         equ     LINEBUF         ; 0da40h, 160 bytes
+OVL_VARS        equ     0ce60h          ; overlays' var block
+VARSAVE         equ     0db22h          ; SWB + 66, 160 bytes
+
+        org     capstk
+
+sw_go:
+        ld      (sw_csp), sp
+        ld      hl, RANGETAB
+        ld      de, RNGSAVE
+        ld      bc, 160
+        ldir                            ; save the ranges
+        ld      hl, OVL_VARS
+        ld      de, VARSAVE
+        ld      c, 160                  ; (b is 0 after ldir)
+        ldir                            ; save the variables
+        xor     a
+        ld      (SWB + 23), a           ; status = ok
+        call    load_ovl
+        jr      c, sw_fwd_fail
+        ld      a, (SWB)
+        or      a
+        jr      z, sw_vec
+        ; ---- command mode: call the exec entry; its
+        ; return lands in sw_back ----
+        ld      hl, sw_back
+        push    hl
+        ld      hl, (SWB + 1)
+        jp      (hl)
+sw_vec:
+        ; ---- vector mode: run the op body under a
+        ; trap frame of our own (the resident w_enter
+        ; frame points into SCIOVL, which is about to
+        ; be -- and stay -- swapped out while the body
+        ; runs; err must unwind here, not there) ----
+        ld      hl, (saved_sp)
+        ld      (SWB + 15), hl
+        ld      hl, sw_vfail
+        push    hl
+        ld      (saved_sp), sp          ; the trap slot
+        ld      hl, sw_vback
+        push    hl
+        ld      hl, (SWB + 1)
+        ld      (sw_jp + 1), hl         ; patch the jump
+        ld      hl, (SWB + 13)          ; the op argument
+sw_jp:
+        jp      0                       ; patched above
+sw_vback:
+        pop     de                      ; drop the trap slot
+        jr      sw_vfin
+sw_vfail:
+        ld      hl, 0
+        scf
+sw_vfin:
+        ld      (SWB + 17), hl
+        ld      a, 0
+        adc     a, a                    ; A = the carry
+        ld      (SWB + 19), a
+        ld      hl, (SWB + 15)
+        ld      (saved_sp), hl
+        jr      sw_back
+sw_fwd_fail:
+        ; the forward load failed (no SCIOVL2 on the
+        ; disk, or a read error): report failure and
+        ; restore SCIOVL below.
+        ld      hl, 0
+        ld      (SWB + 17), hl
+        ld      a, 1
+        ld      (SWB + 19), a
+        ld      (SWB + 23), a
+sw_back:
+        ld      hl, SWB + 56            ; the caller's name,
+        ld      de, name_ovl            ; set by swap_call
+        ld      bc, 10
+        ldir
+        call    load_ovl
+        jr      c, sw_dead
+        ld      hl, RNGSAVE
+        ld      de, RANGETAB
+        ld      bc, 160
+        ldir
+        ld      hl, VARSAVE
+        ld      de, OVL_VARS
+        ld      c, 160                  ; (b is 0 after ldir)
+        ldir                            ; restore the variables
+        ld      sp, (sw_csp)
+        ld      a, (SWB)
+        or      a
+        ret     nz                      ; command mode (1)
+        ld      hl, (SWB + 17)
+        ld      a, (SWB + 19)
+        or      a
+        ret     z
+        scf
+        ret
+sw_dead:
+        ld      sp, (saved_sp)
+        ret
+sw_csp:
+        dw      0
+
+        end

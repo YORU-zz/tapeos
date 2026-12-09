@@ -12,9 +12,13 @@
 ; Contents:
 ;   - the source range table hooks (called from pass 1
 ;     in the base when (rng_on) is set)
-;   - the minimal REPL (the full front end is roadmap
-;     142): fragment execution, /g run, /c recompile,
-;     /p print, /q quit
+;   - the minimal REPL: fragment execution, /g run,
+;     /c recompile, /q quit. The full front end
+;     (roadmap 142) lives in two further overlays
+;     swapped in on demand through the swap stub
+;     (swstub.z80, copied to capstk): SCIOVL2 holds
+;     the long vector ops and /w /r, SCIOVL3 holds
+;     /e /p /f.
 ;   - fragment execution on the expansion-segment
 ;     reader, into the FRAGCODE/FRAGLIT scratch
 ;   - in-place recompilation (slot-fit rule)
@@ -22,7 +26,10 @@
 ;     run on the caller's stack; long ops switch to a
 ;     private stack under an error trap and report
 ;     failure as carry (the (call) convention: HL =
-;     argument and result, carry = #f)
+;     argument and result, carry = #f). Ops 8..10
+;     (srcline-put / srcsave / srcload, roadmap 142)
+;     are long ops whose bodies run in SCIOVL2 under
+;     the swap; op 8's recompile half stays here.
 ;
 ; The base's addresses come from ovlbase.inc, generated
 ; by tools/mkovlbase.py from the base's symbol table.
@@ -61,6 +68,8 @@ K_RETURN        equ     08bh
 E_BIG           equ     6
 E_FILE          equ     7
 OVL_STKTOP      equ     0da40h          ; private stack top
+SWB             equ     0dae0h          ; swap work block
+                                        ; (see swstub.z80)
 
         org     OVLBASE
 
@@ -96,16 +105,15 @@ vt_lp:
         inc     de
         djnz    vt_lp
         call    rng_clear
-        ld      hl, (litbase)
-        ld      (fe_litbase), hl
+        call    set_felit
         ld      a, 1
         ld      (rng_on), a
         ret
 
 vt_src:
-        dw      op0w, op1w, op_rstart, op_rlen
-        dw      op4w, op_globget, op6w, op_srcline
-        dw      op_stub, op_stub, op_stub, op_stub
+        dw      op0w, op1w, op2w, op3w
+        dw      op4w, op5w, op6w, op7w
+        dw      op8w, op9w, op10w, op_stub
         dw      op_stub, op_stub, op_stub, op_stub
 
 ; rng_clear: every slot back to "no range".
@@ -228,6 +236,12 @@ rp_st:
 
 ; state_restore: back to the module compile state.
 ; Called on every trapped exit, success or failure.
+; set_felit: (fe_litbase) := the module literal base.
+set_felit:
+        ld      hl, (litbase)
+        ld      (fe_litbase), hl
+        ret
+
 state_restore:
         ld      hl, ORIGIN
         ld      (outbase_v), hl
@@ -249,9 +263,7 @@ invoke_hl:
         ld      (ovl_err), a
         ld      hl, ih_out
         push    hl                      ; the trap frame
-        ld      hl, 0
-        add     hl, sp
-        ld      (saved_sp), hl
+        ld      (saved_sp), sp
         ld      hl, (ovl_tgt)
         call    ih_call
         pop     hl                      ; success: drop frame
@@ -294,8 +306,7 @@ hc_lp:
 ; ---------------------------------------------------------------
 ovl_repl:
         ld      (have_src), a
-        ld      hl, (litbase)
-        ld      (fe_litbase), hl
+        call    set_felit
         or      a
         jr      z, rp_loop
         call    heap_clear
@@ -325,11 +336,7 @@ rp_loop:
         ld      a, (frag_hasval)
         or      a
         jr      z, rp_loop
-        ld      hl, msg_eq
-        call    C_PRTMSG
-        ld      hl, (frag_val)
-        call    print_dec
-        call    C_CRLF
+        call    print_result
         jr      rp_loop
 rp_nosrc:
         ld      hl, msg_nosrc
@@ -344,16 +351,25 @@ rp_cmd:
         jr      z, rp_go
         cp      'c'
         jr      z, rp_recomp
+        cp      'e'
+        jp      z, rp_front3
+        cp      'w'
+        jp      z, rp_front
+        cp      'r'
+        jp      z, rp_front
+        cp      'f'
+        jp      z, rp_front3
         cp      'p'
-        jr      z, rp_print
+        jp      z, rp_front3
 rp_what:
         ld      a, '?'
         call    C_CONOUT
         call    C_CRLF
-        jr      rp_loop
+        jp      rp_loop
 rp_quit:
         ld      sp, (saved_sp)
         ret
+
 rp_go:
         ld      a, (have_src)
         or      a
@@ -365,12 +381,16 @@ rp_go:
         ld      hl, run_body
         call    invoke_hl
         jp      nz, rp_loop
+        call    print_result
+        jp      rp_loop
+
+; print_result: "= <frag_val>" and a newline.
+print_result:
         ld      hl, msg_eq
         call    C_PRTMSG
         ld      hl, (frag_val)
         call    print_dec
-        call    C_CRLF
-        jp      rp_loop
+        jp      C_CRLF
 rp_nomain:
         ld      hl, msg_nomain
         call    C_PRTMSG
@@ -396,37 +416,95 @@ rp_recomp:
 rc_body:
         ld      a, (rc_idx)
         jp      recompile_fn
-rp_print:
-        ld      a, (have_src)
+
+; rp_front: the roadmap-142 front-end commands run in
+; a second overlay: /w /r in SCIOVL2, /e /f /p in
+; SCIOVL3 (rp_front3). Prepare the swap work block,
+; swap, and on return run the editor's recompile mask
+; (only /e sets bits in it): each edited function is
+; recompiled in place, exactly as /c does, so an edit
+; that no longer fits its slot reports E_BIG and
+; leaves the old body untouched.
+rp_front:
+        xor     a
+        jr      rpf_go
+rp_front3:
+        ld      a, 1
+rpf_go:
+        ld      (SWB + 20), a           ; overlay selector
+        ld      a, 1
+        ld      (SWB), a                ; mode 1 = command
+        ld      hl, OVLBASE + 3
+        ld      (SWB + 1), hl           ; the exec entry
+        call    swb_name
+        call    arg_copy                ; FRAGBUF+3 -> SWB+32
+        call    swap_call               ; (the overlays'
+                                        ; exec clears the
+                                        ; recompile mask)
+        ld      a, (SWB + 23)
         or      a
-        jp      z, rp_nosrc
-        call    cmd_name
-        jp      c, rp_what
-        call    find_func
-        jr      nc, rp_pf
-        call    find_global
-        jp      c, rp_what
-        ; (rp_pf takes the function index from find_i)
-        ; global: index from the entry pointer
-        ld      de, gtab
-        or      a
-        sbc     hl, de
-        ; divide by 32
-        ld      b, 5
-rp_gsh:
+        jp      nz, rp_what             ; the swap failed
+        xor     a
+        ld      (SWB + 23), a           ; now the mask index
+rpm_lp:
+        ld      hl, (SWB + 21)
+        ld      a, h
+        or      l
+        jp      z, rp_loop
         srl     h
         rr      l
-        djnz    rp_gsh
-        ld      a, l
-        add     a, 16                   ; range slot
-        ld      (pr_slot), a
-        call    print_slot
-        jp      rp_loop
-rp_pf:
-        ld      a, (find_i)
-        ld      (pr_slot), a
-        call    print_slot
-        jp      rp_loop
+        ld      (SWB + 21), hl
+        jr      nc, rpm_sk
+        ld      a, (SWB + 23)
+        ld      (rc_idx), a
+        ld      hl, rc_body
+        call    invoke_hl               ; errors print
+rpm_sk:
+        ld      a, (SWB + 23)
+        inc     a
+        ld      (SWB + 23), a
+        jr      rpm_lp
+
+; arg_copy: copy the command argument (FRAGBUF+3, when
+; FRAGBUF+2 is a space) to the swap block's argument
+; string, NUL-terminated, at most 23 characters. With
+; no argument the string is empty.
+arg_copy:
+        xor     a
+        ld      (SWB + 32), a
+        ld      a, (FRAGBUF + 2)
+        cp      ' '
+        ret     nz
+        ld      hl, FRAGBUF + 3
+        ld      de, SWB + 32
+        ld      b, 23
+ac_lp:
+        ld      a, (hl)
+        cp      021h
+        jr      c, ac_dn
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    ac_lp
+ac_dn:
+        xor     a
+        ld      (de), a
+        ret
+
+; swap_call: copy the swap stub into the capture
+; stack page and jump to it; the stub returns to
+; our caller.  The caller-name snapshot and the
+; forward name are swb_name's work (it runs before
+; every swap_call).
+swap_call:
+        ld      hl, swstub_img
+        ld      de, capstk
+        ld      bc, swstub_end - swstub_img
+        ldir
+        jp      capstk
+
+nm_ovl2:
+        db      "SCIOVL2   "
 
 ; cmd_name: copy the command argument (FRAGBUF+3) to
 ; namebuf in the lexer's format (case preserved, NUL
@@ -464,45 +542,6 @@ cn_dn:
         or      a
         ret
 
-; print_slot: print the source text of the range in
-; slot (pr_slot); "NO RANGE" when unrecorded.
-print_slot:
-        ld      a, (pr_slot)
-        call    slotp
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
-        inc     hl
-        ld      a, d
-        cp      0ffh
-        jr      nz, ps_go
-        ld      a, e
-        cp      0ffh
-        jr      nz, ps_go
-        ld      hl, msg_norange
-        call    C_PRTMSG
-        jp      C_CRLF
-ps_go:
-        ld      c, (hl)
-        inc     hl
-        ld      b, (hl)                 ; BC = length
-        ld      (pr_len), bc
-        ex      de, hl                  ; HL = start
-        call    sr_seek
-ps_lp:
-        ld      hl, (pr_len)
-        ld      a, h
-        or      l
-        jr      z, ps_done
-        dec     hl
-        ld      (pr_len), hl
-        call    sr_get
-        ret     c
-        call    C_CONOUT
-        jr      ps_lp
-ps_done:
-        jp      C_CRLF
-
 ; frag_body: run one fragment (under invoke_hl).
 frag_body:
         call    frag_exec
@@ -532,7 +571,12 @@ msg_eq: db      "= ", 0
 msg_ok: db      "OK", 0
 msg_nosrc: db   "NO SOURCE", 0
 msg_nomain: db  "NO MAIN", 0
-msg_norange: db "NO RANGE", 0
+
+; The swap stub image (generated by build.sh from
+; src/swstub.z80; copied to capstk by swap_call).
+swstub_img:
+        include "swstub.inc"
+swstub_end:
 
 ; ---------------------------------------------------------------
 ; Fragment execution. The text (FRAGBUF, (frag_len)
@@ -546,8 +590,7 @@ msg_norange: db "NO RANGE", 0
 ; registered program already links them.
 ; ---------------------------------------------------------------
 frag_exec:
-        ld      hl, (litbase)
-        ld      (fe_litbase), hl
+        call    set_felit
         call    toksave
         ; ---- measure pass ----
         call    fe_preset
@@ -591,7 +634,7 @@ fe_preset:
         ld      (exp_depth), a
         ld      hl, 0
         ld      (exp_sp), hl
-        ld      (label_cnt), hl
+        ld      (label_cnt), hl         ; HL stays 0
         ld      (litcur), hl
         ld      (epc), hl
         ld      hl, FRAGCODE
@@ -769,232 +812,12 @@ rc_litlast:
         ret
 
 ; ---------------------------------------------------------------
-; Source byte reader over the source file (for /p and
-; vector op 7). One record cached in SECBUF.
-; ---------------------------------------------------------------
-
-; sr_seek: HL = file offset.
-sr_seek:
-        ld      (sr_off), hl
-        ld      de, (main_size)
-        ex      de, hl
-        or      a
-        sbc     hl, de                  ; remaining bytes
-        ld      (sr_rem), hl
-        ld      a, (sr_off + 1)         ; record = off / 256
-        ld      e, a
-        ld      d, 0
-        ld      hl, (main_rec)
-        add     hl, de
-        ld      (sr_rec), hl
-        ex      de, hl
-        ld      hl, SECBUF
-        call    C_DREAD
-        ld      a, (sr_off)             ; byte in record
-        ld      l, a
-        ld      h, 0
-        ld      de, SECBUF
-        add     hl, de
-        ld      (sr_ptr), hl
-        ret
-
-; sr_get: A = next byte (also in (sr_byte)), carry
-; set at end of file.
-sr_get:
-        ld      hl, (sr_rem)
-        ld      a, h
-        or      l
-        scf
-        ret     z
-        dec     hl
-        ld      (sr_rem), hl
-        ld      hl, (sr_ptr)
-        ld      a, (hl)
-        ld      (sr_byte), a
-        inc     hl
-        ld      (sr_ptr), hl
-        ld      hl, (sr_off)
-        inc     hl
-        ld      (sr_off), hl
-        ld      a, l
-        or      a
-        jr      nz, sg_ret
-        ; crossed a record boundary: load the next one
-        push    bc
-        ld      hl, (sr_rec)
-        inc     hl
-        ld      (sr_rec), hl
-        ex      de, hl
-        ld      hl, SECBUF
-        call    C_DREAD
-        ld      hl, SECBUF
-        ld      (sr_ptr), hl
-        pop     bc
-sg_ret:
-        ld      a, (sr_byte)
-        or      a                       ; carry clear
-        ret
-
-; ---------------------------------------------------------------
 ; Scheme vector operations. HL = argument on entry;
 ; HL = result, carry = #f on exit.
 ; ---------------------------------------------------------------
 
 op_stub:
         scf
-        ret
-
-; slot_ok: HL = &slot -> carry set when the slot has
-; no range (start = 0ffffh). Preserves HL.
-slot_ok:
-        ld      a, (hl)
-        inc     hl
-        and     (hl)
-        dec     hl
-        cp      0ffh
-        scf
-        ret     z
-        or      a
-        ret
-
-; op 2: range start of slot HL.
-op_rstart:
-        call    vec_slot
-        ret     c
-        call    slot_ok
-        ret     c
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
-        ex      de, hl
-        or      a
-        ret
-
-; op 3: range length of slot HL.
-op_rlen:
-        call    vec_slot
-        ret     c
-        call    slot_ok
-        ret     c
-        inc     hl
-        inc     hl
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
-        ex      de, hl
-        or      a
-        ret
-
-; vec_slot: HL = slot index (0..39) -> HL = &slot,
-; carry set when out of range.
-vec_slot:
-        ld      a, h
-        or      a
-        scf
-        ret     nz
-        ld      a, l
-        cp      40
-        jr      c, vs_ok
-        scf
-        ret
-vs_ok:
-        call    slotp
-        or      a
-        ret
-
-; op 5: value of global HL (index into gtab).
-op_globget:
-        ld      a, h
-        or      a
-        scf
-        ret     nz
-        ld      a, l
-        ld      hl, gcount
-        cp      (hl)
-        jr      c, og_ok
-        scf
-        ret
-og_ok:
-        call    gtab_ptr
-        ld      de, 16
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)                 ; offset
-        inc     hl
-        ld      b, (hl)                 ; type
-        inc     hl
-        ld      a, (hl)                 ; array flag
-        ld      hl, (total_padded)
-        add     hl, de
-        ld      de, ORIGIN
-        add     hl, de                  ; HL = its address
-        or      a
-        ret     nz                      ; array: the address
-        ld      a, b
-        cp      K_CHAR
-        jr      z, og_byte
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
-        ex      de, hl
-        or      a
-        ret
-og_byte:
-        ld      l, (hl)
-        ld      h, 0
-        or      a
-        ret
-
-; op 7: copy source line HL (1-based) into FRAGBUF;
-; returns its length.
-op_srcline:
-        ld      (sl_line), hl
-        ld      hl, 0
-        call    sr_seek
-        ld      hl, 1
-        ld      (sl_cur), hl
-sl_find:
-        ld      hl, (sl_cur)
-        ld      de, (sl_line)
-        or      a
-        sbc     hl, de
-        jr      z, sl_copy
-        call    sr_get
-        ret     c
-        cp      10
-        jr      nz, sl_find
-        ld      hl, (sl_cur)
-        inc     hl
-        ld      (sl_cur), hl
-        jr      sl_find
-sl_copy:
-        ld      hl, FRAGBUF
-        ld      (sl_dst), hl
-        ld      bc, 0
-sl_cl:
-        call    sr_get
-        jr      c, sl_done
-        cp      10
-        jr      z, sl_done
-        cp      13
-        jr      z, sl_cl
-        ld      a, c
-        cp      255
-        jr      z, sl_done
-        ld      hl, (sl_dst)
-        ld      a, (sr_byte)
-        ld      (hl), a
-        inc     hl
-        ld      (sl_dst), hl
-        inc     bc
-        jr      sl_cl
-sl_done:
-        ld      hl, (sl_dst)
-        ld      (hl), 0
-        ld      h, b
-        ld      l, c
-        or      a
         ret
 
 ; ---------------------------------------------------------------
@@ -1007,11 +830,32 @@ op0w:
 op1w:
         ld      de, body_fragment
         jr      opw
+op2w:
+        ld      de, body2
+        jr      opw
+op3w:
+        ld      de, body3
+        jr      opw
 op4w:
         ld      de, body_recompile
         jr      opw
+op5w:
+        ld      de, body5
+        jr      opw
 op6w:
         ld      de, body_runall
+        jr      opw
+op7w:
+        ld      de, body7
+        jr      opw
+op8w:
+        ld      de, body8
+        jr      opw
+op9w:
+        ld      de, body9
+        jr      opw
+op10w:
+        ld      de, body10
 opw:
         ld      (w_body), de
         jp      w_enter
@@ -1029,9 +873,7 @@ w_enter:
         ld      sp, OVL_STKTOP
         ld      hl, w_fail
         push    hl
-        ld      hl, 0
-        add     hl, sp
-        ld      (saved_sp), hl          ; err unwinds to w_fail
+        ld      (saved_sp), sp          ; err unwinds to w_fail
         ld      hl, (w_arg)
         ld      de, (w_body)
         call    we_call
@@ -1078,8 +920,7 @@ body_register:
         call    drv_find_src
         call    sci_register
         call    heap_clear
-        ld      hl, (litbase)
-        ld      (fe_litbase), hl
+        call    set_felit
         ld      a, 1
         ld      (have_src), a
         ld      hl, 0
@@ -1133,8 +974,103 @@ body_runall:
         ret
 
 ; ---------------------------------------------------------------
-; Overlay variables (in the loaded image).
+; Swapped vector ops (roadmap 142): ops 2, 3, 5, 7
+; (moved out of this overlay for space) and the new
+; ops 8..10 run their bodies in SCIOVL2 under the
+; swap stub. The stub returns the body's result in
+; HL with carry = failure.
 ; ---------------------------------------------------------------
+
+; op 8 body: srcline-put. The argument is the file
+; line number; the replacement text is in FRAGBUF.
+; SCIOVL2 rewrites the source file and repairs the
+; range table, and returns the index of the function
+; containing the line (0ffffh when the line is in no
+; function); the recompile half runs here, in place,
+; exactly like op 4.
+body8:
+        ld      hl, OVLBASE + 18        ; op8 body (SCIOVL2)
+        ld      (SWB + 1), hl
+        ld      hl, (w_arg)
+        ld      (SWB + 13), hl
+        call    vs_prep
+        ret     c
+        ld      a, h
+        and     l
+        cp      0ffh
+        jr      z, b8_done              ; no function: done
+        ld      a, l
+        call    recompile_fn            ; errors unwind
+        ld      hl, 0
+b8_done:
+        or      a
+        ret
+
+; ops with a word argument (the value in (w_arg)
+; goes to the swap block) and no local half:
+body2:
+        ld      hl, OVLBASE + 27        ; op2 body (SCIOVL2)
+        jr      body_a
+body3:
+        ld      hl, OVLBASE + 30        ; op3 body (SCIOVL2)
+        jr      body_a
+body5:
+        ld      hl, OVLBASE + 33        ; op5 body (SCIOVL2)
+        jr      body_a
+body7:
+        ld      hl, OVLBASE + 36        ; op7 body (SCIOVL2)
+body_a:
+        ld      (SWB + 1), hl
+        ld      hl, (w_arg)
+        ld      (SWB + 13), hl
+        jr      vs_prep
+
+; op 9 body: srcsave. The file name is in FRAGBUF.
+body9:
+        ld      hl, OVLBASE + 21        ; op9 body (SCIOVL2)
+        jr      vs_go
+
+; op 10 body: srcload. The file name is in FRAGBUF.
+body10:
+        ld      hl, OVLBASE + 24        ; op10 body (SCIOVL2)
+vs_go:
+        ld      (SWB + 1), hl
+vs_prep:
+        xor     a
+        ld      (SWB), a                ; mode 0 = vector
+        ld      (SWB + 20), a           ; vector ops always
+        call    swb_name                ; target SCIOVL2
+        jp      swap_call
+
+; swb_name: snapshot the resident overlay's name at
+; SWB+56 (the way back), then write the forward name
+; directly into the loader's name_ovl: SCIOVL2, or
+; SCIOVL3 when the selector (SWB+20) is set (the
+; /e /f /p front-end path).
+swb_name:
+        ld      hl, name_ovl
+        ld      de, SWB + 56
+        ld      bc, 10
+        ldir
+        ld      hl, nm_ovl2
+        ld      de, name_ovl
+        ld      bc, 10
+        ldir
+        ld      a, (SWB + 20)
+        or      a
+        ret     z
+        ld      a, '3'
+        ld      (name_ovl + 6), a       ; the name's digit
+        ret
+
+; ---------------------------------------------------------------
+; Overlay variables (in the loaded image).  The whole
+; mutable block of every overlay lives at
+; 0ce60h..0cf00h; the swap stub saves and restores it
+; around a swap (see swstub.z80).  Keep every variable
+; at or above 0ce60h -- the build checks have_src.
+; ---------------------------------------------------------------
+ovl_vars:
 have_src: db    0
 frag_len: db    0
 frag_hasval: db 0
@@ -1148,16 +1084,6 @@ ovl_err: db     0
 rc_idx: db      0
 rc_off: dw      0
 rc_size: dw     0
-pr_slot: db     0
-pr_len: dw      0
-sr_off: dw      0
-sr_rem: dw      0
-sr_rec: dw      0
-sr_ptr: dw      0
-sr_byte: db     0
-sl_line: dw     0
-sl_cur: dw      0
-sl_dst: dw      0
 w_body: dw      0
 w_arg: dw       0
 w_ret: dw       0
