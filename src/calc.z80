@@ -1065,16 +1065,19 @@ wal_lp:
 ; w_add: fpacc += fpop (wide). w_sub: fpacc -= fpop.
 ; ---------------------------------------------------------------
 w_sub:
+        ; fpacc -= fpop, computed as fpacc += (-fpop):
+        ; flip the right operand's sign and add. No
+        ; zero special case: w_add spots the zero
+        ; mantissa (w_iszero) and returns before the
+        ; flipped sign is read, so no negative zero
+        ; takes effect. (The old code branched on
+        ; the SIGN byte here, so a positive
+        ; subtrahend - the common case - was added,
+        ; not subtracted.)
         ld      a, (fpop)
-        or      a
-        jp      z, w_add                ; zero: no flip
         xor     1
         ld      (fpop), a
-        call    w_add
-        ld      a, (fpop)
-        xor     1
-        ld      (fpop), a
-        ret
+        jp      w_add
 
 w_add:
         ld      hl, fpop
@@ -3116,7 +3119,7 @@ sx_operand:
         call    skip_sp
         call    peek_ch
         cp      '('
-        jp      z, sx_expr
+        jp      z, so_form
         cp      '.'
         jp      z, pf_num
         cp      '0'
@@ -3127,22 +3130,27 @@ sx_operand:
 so_neg:
         cp      '-'
         jp      nz, so_word
-        ; '-' followed by a digit or '.' is a number
+        ; '-' is a sign on what follows: a digit or
+        ; '.' starts a negative number; anything else
+        ; negates the operand after it (a reference
+        ; or a sub-form), as in the infix grammar's
+        ; factor rule. Consume the '-' first.
         ld      hl, (p_ptr)
         inc     hl
+        ld      (p_ptr), hl             ; consume '-'
         ld      a, (hl)
         cp      '.'
         jp      z, so_negn
         cp      '0'
-        jp      c, so_word
+        jp      c, so_negop
         cp      '9' + 1
-        jp      nc, so_word
+        jp      nc, so_negop
 so_negn:
-        ld      hl, (p_ptr)
-        inc     hl
-        ld      (p_ptr), hl             ; consume '-'
         call    parse_num
         jp      c, pf_err
+        jp      fp_neg
+so_negop:
+        call    sx_operand
         jp      fp_neg
 so_word:
         call    read_word
@@ -3153,6 +3161,23 @@ so_word:
         jp      c, pf_err
         call    eval_ref
         jp      c, pf_err
+        ret
+
+; so_form: a nested form. Its evaluation runs its
+; own sx_arith, which owns (cb_op)/(sx_n); save and
+; restore the caller's pair, or the enclosing form
+; would combine its remaining operands with the
+; nested form's operator and operand count.
+so_form:
+        ld      a, (cb_op)
+        push    af
+        ld      a, (sx_n)
+        push    af
+        call    sx_expr
+        pop     af
+        ld      (sx_n), a
+        pop     af
+        ld      (cb_op), a
         ret
 
 ; sx_seq: evaluate each sub-form in order.
@@ -4508,7 +4533,7 @@ cfo_pre:
         call    cur_to_pre
 cfo_ask:
         call    prompt_name
-        jp      c, draw_all
+        jp      c, draw_and_loop
         ld      a, (cf_flags)
         and     010h
         jp      z, cfo_go
@@ -4592,7 +4617,7 @@ cmd_clear:
         call    KEYIN
         call    fold_a
         cp      'Y'
-        jp      nz, draw_all
+        jp      nz, draw_and_loop
         call    pools_clear
         call    reset_name
         xor     a
@@ -4633,10 +4658,10 @@ cmd_button:
         ld      (li_pre), hl
 cb_go:
         call    line_input
-        jp      c, draw_all
+        jp      c, draw_and_loop
         ld      a, (ed_len)
         or      a
-        jp      z, draw_all
+        jp      z, draw_and_loop
         ld      hl, LINEBUF
         ld      (sc_src), hl
         ld      (sc_len), a
@@ -4653,12 +4678,21 @@ cb_go:
 str_p_btn:
         db      "BUTTON: ", 0
 
-cmd_drive:
+; drv_toggle: flip (cur_drv) and refresh (cap_units).
+drv_toggle:
         ld      a, (cur_drv)
         xor     1
         ld      (cur_drv), a
-        call    setcap
-        jp      draw_and_loop
+        jp      setcap
+
+cmd_drive:
+        call    drv_toggle              ; setcap leaves z set iff no capacity
+        jp      nz, draw_and_loop
+        ; the new drive has no capacity (the RAMDISK
+        ; is not initialised): switch back and say so,
+        ; instead of failing every file op afterwards.
+        call    drv_toggle
+        jp      bf_err
 
 ; cmd_move: '/' M - set the direction the cursor
 ; moves after a cell entry is confirmed. The prompt
@@ -4754,12 +4788,12 @@ cmd_goto:
         ld      (ed_prompt), hl
         call    clr_pre
         call    line_input
-        jp      c, draw_all
+        jp      c, draw_and_loop
         ld      hl, LINEBUF
         ld      de, FORMBUF
         ld      a, (ed_len)
         or      a
-        jp      z, draw_all
+        jp      z, draw_and_loop
         ld      b, 0
         ld      c, a
         ldir
@@ -4768,7 +4802,7 @@ cmd_goto:
         ld      hl, FORMBUF
         ld      (p_ptr), hl
         call    ref_read
-        jp      c, draw_all
+        jp      c, draw_and_loop
         ld      a, (t_row)
         ld      (cur_row), a
         ld      a, (t_col)
@@ -4807,6 +4841,8 @@ setcap:
         call    C_RINIT                 ; hl = blocks
 scap_st:
         ld      (cap_units), hl
+        ld      a, h
+        or      l                       ; z set iff no capacity
         ret
 
 dir_load:
