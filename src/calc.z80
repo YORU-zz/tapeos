@@ -64,7 +64,8 @@
 ; sheet size is not limited by a staging buffer) and CSV
 ; import/export (also streamed). '/' commands:
 ;   S save   L load   E export CSV   I import CSV
-;   C clear  B button D drive        Q quit
+;   C clear  B button D drive        M move-after-entry
+;   Q quit
 ; 'g' goes to a cell. DEL erases the current cell.
 ; Typing starts an entry: '=' infix formula, '('
 ; S-expression formula, a plain decimal number, or a
@@ -161,10 +162,9 @@ calc_start:
         ld      bc, VARS_END - save_sp - 3
         ld      (hl), 0
         ldir
-        ld      hl, name_noname
-        ld      de, cur_name
-        ld      bc, 10
-        ldir
+        call    reset_name
+        ld      a, 'R'
+        ld      (mv_mode), a
         call    pools_clear
         call    recalc_all
         call    draw_all
@@ -177,6 +177,15 @@ quit_calc:
 
 name_noname:
         db      "UNTITLED  "
+
+; reset_name: the current sheet name back to
+; UNTITLED.
+reset_name:
+        ld      hl, name_noname
+        ld      de, cur_name
+        ld      bc, 10
+        ldir
+        ret
 
 ; ---------------------------------------------------------------
 ; Main loop: navigate mode.
@@ -257,10 +266,7 @@ mv_home:
 ; ENTER in navigate mode: a button cell fires; any other
 ; cell opens the editor prefilled with its text.
 nav_enter:
-        ld      a, (cur_row)
-        ld      (f_row), a
-        ld      a, (cur_col)
-        ld      (f_col), a
+        call    cur_to_f
         call    find_cell
         jp      c, ne_edit              ; empty: edit empty
         ld      a, (ix + R_TYPE)
@@ -272,12 +278,18 @@ ne_edit:
         call    edit_entry
         jp      main_loop
 
-; erase the current cell (DEL / BS in navigate mode)
-cell_erase:
+; cur_to_f: point the find key (f_row)/(f_col) at
+; the cursor cell.
+cur_to_f:
         ld      a, (cur_row)
         ld      (f_row), a
         ld      a, (cur_col)
         ld      (f_col), a
+        ret
+
+; erase the current cell (DEL / BS in navigate mode)
+cell_erase:
+        call    cur_to_f
         call    find_cell
         jp      c, main_loop
         ld      (ix + R_TYPE), T_FREE
@@ -477,6 +489,12 @@ sa_full:
         ret
 
 ; str_ptr: de = offset -> hl = address in STRPOOL.
+; ix_text_ptr: hl = the text of the record at ix.
+ix_text_ptr:
+        ld      e, (ix + R_TXTOFF)
+        ld      d, (ix + R_TXTOFF + 1)
+        jp      str_ptr
+
 str_ptr:
         ld      hl, STRPOOL
         add     hl, de
@@ -2219,9 +2237,7 @@ eval_ref:
 ; copy_rec_text: copy the record at ix's text into
 ; FORMBUF, NUL-terminated; (eca_len) = length.
 copy_rec_text:
-        ld      e, (ix + R_TXTOFF)
-        ld      d, (ix + R_TXTOFF + 1)
-        call    str_ptr
+        call    ix_text_ptr
         ld      a, (ix + R_TXTLEN)
         ld      (eca_len), a
         ld      de, FORMBUF
@@ -3520,13 +3536,19 @@ d2_2:
         add     a, '0'
         jp      ds_ch
 
-; ds_fmtval: append the record's formatted value.
-ds_fmtval:
+; ix_val_src: point (fmt_src) at the record's
+; value (record at ix).
+ix_val_src:
         push    ix
         pop     hl
         ld      de, R_VAL
         add     hl, de
         ld      (fmt_src), hl
+        ret
+
+; ds_fmtval: append the record's formatted value.
+ds_fmtval:
+        call    ix_val_src
         call    fmt_num
         ld      hl, FMTBUF
         jp      ds_str
@@ -3545,10 +3567,7 @@ draw_status:
         call    ds_ch
         ld      a, ' '
         call    ds_ch
-        ld      a, (cur_row)
-        ld      (f_row), a
-        ld      a, (cur_col)
-        ld      (f_col), a
+        call    cur_to_f
         call    find_cell
         jp      c, ds_empty
         ld      a, (ix + R_TYPE)
@@ -3627,9 +3646,7 @@ ds_str:
 
 ; ds_copytext: append the current record's text.
 ds_copytext:
-        ld      e, (ix + R_TXTOFF)
-        ld      d, (ix + R_TXTOFF + 1)
-        call    str_ptr
+        call    ix_text_ptr
         ld      a, (ix + R_TXTLEN)
         or      a
         ret     z
@@ -3690,7 +3707,28 @@ dh_emit:
         ld      (er_row), a
         ld      hl, CELLBUF
         ld      a, A_HEAD
-        jp      emit_row
+        call    emit_row
+        ; highlight the current column's letter (the
+        ; cursor is always inside the visible window:
+        ; adjust_view runs after every cursor move)
+        ld      a, (left_col)
+        ld      b, a
+        ld      a, (cur_col)
+        push    af
+        sub     b
+        ld      b, a
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, b
+        add     a, 46
+        ld      l, a
+        ld      h, 0
+        ld      a, A_CUR
+        ld      (cattr), a
+        pop     af
+        add     a, 'A'
+        jp      putcell
 
 ; draw_grid: rows 2..23.
 draw_grid:
@@ -3835,11 +3873,7 @@ dg_f2:
         cp      S_ERR
         jp      z, dg_errf
 dg_num:
-        push    ix
-        pop     hl
-        ld      de, R_VAL
-        add     hl, de
-        ld      (fmt_src), hl
+        call    ix_val_src
         ld      a, 8
         ld      (fmt_w), a
         call    fmt_fit
@@ -3928,9 +3962,7 @@ dg_text:
         xor     a
         ld      (dg_toff), a
 dg_text1:
-        ld      e, (ix + R_TXTOFF)
-        ld      d, (ix + R_TXTOFF + 1)
-        call    str_ptr
+        call    ix_text_ptr
         ld      a, (ix + R_TXTLEN)
         ld      (dg_tl), a
         xor     a
@@ -4176,10 +4208,7 @@ cls_labp:
 ; first character (typing starts a new entry) or 0
 ; (ENTER: prefill with the current cell's text).
 edit_entry:
-        ld      a, (cur_row)
-        ld      (f_row), a
-        ld      a, (cur_col)
-        ld      (f_col), a
+        call    cur_to_f
         ; prompt: "A1> " (built with the ds machinery)
         ld      hl, edpr_buf
         ld      (ds_p), hl
@@ -4203,15 +4232,12 @@ edp_set:
         ld      a, (pend_ch)
         or      a
         jp      nz, ed_typed
-        ld      hl, 0
-        ld      (li_pre), hl
+        call    clr_pre
         call    find_cell
         jp      c, ed_go
         ; prefill with the cell text; a formula gets
         ; its '=' or '(' back
-        ld      e, (ix + R_TXTOFF)
-        ld      d, (ix + R_TXTOFF + 1)
-        call    str_ptr
+        call    ix_text_ptr
         ld      a, (ix + R_TXTLEN)
         ld      (ed_tl), a
         ld      de, CELLBUF
@@ -4256,20 +4282,23 @@ ed_go:
         ld      hl, LINEBUF
         ld      (sc_src), hl
         ld      (sc_len), a
-        ld      a, (cur_row)
-        ld      (f_row), a
-        ld      a, (cur_col)
-        ld      (f_col), a
+        call    cur_to_f
         call    classify_store
         ld      a, 1
         ld      (dirty), a
         call    recalc_all
+        call    apply_mv
         jp      draw_all
 ed_erase:
-        call    cell_erase
-        jp      draw_all
+        jp      cell_erase
 ed_cancel:
         jp      draw_all
+
+; clr_pre: no prefill for the next line_input.
+clr_pre:
+        ld      hl, 0
+        ld      (li_pre), hl
+        ret
 
 ; prompt_name: (ed_prompt) set, (li_pre) set;
 ; line_input for a filename; converts LINEBUF into
@@ -4350,10 +4379,7 @@ draw_and_loop:
         jp      main_loop
 
 button_fire:
-        ld      a, (cur_row)
-        ld      (f_row), a
-        ld      a, (cur_col)
-        ld      (f_col), a
+        call    cur_to_f
         call    find_cell
         ret     c
         ld      a, (ix + R_TYPE)
@@ -4422,16 +4448,19 @@ msg_cleared:
         db      "CLEARED", 0
 msg_btnset:
         db      "BUTTON SET", 0
-msg_bye:
-        db      "BYE", 0
+
+; row24_msg: show the string at hl on the message
+; row (24) in the base attribute.
+row24_msg:
+        ld      a, 24
+        ld      (er_row), a
+        ld      a, A_BASE
+        jp      emit_row
 
 ; cmd_menu: the '/' command line.
 cmd_menu:
-        ld      a, 24
-        ld      (er_row), a
         ld      hl, str_menu
-        ld      a, A_BASE
-        call    emit_row
+        call    row24_msg
         call    KEYIN
         call    fold_a
         cp      'S'
@@ -4448,11 +4477,13 @@ cmd_menu:
         jp      z, cmd_button
         cp      'D'
         jp      z, cmd_drive
+        cp      'M'
+        jp      z, cmd_move
         cp      'Q'
         jp      z, quit_calc
         jp      draw_and_loop
 str_menu:
-        db      "/ S SAVE L LOAD E EXP I IMP C CLR B BTN D DRV Q", 0
+        db      "/ S SAVE L LOAD E EXP I IMP C CLR B BTN D DRV M MOV Q", 0
 
 ; File commands share one driver. Per-command
 ; parameters: (cf_prompt), (cf_action), (cf_okmsg),
@@ -4471,8 +4502,7 @@ cmd_fileop2:
         ld      a, (cf_flags)
         and     1
         jp      nz, cfo_pre
-        ld      hl, 0
-        ld      (li_pre), hl
+        call    clr_pre
         jp      cfo_ask
 cfo_pre:
         call    cur_to_pre
@@ -4557,20 +4587,14 @@ str_p_imp:
         db      "IMP CSV: ", 0
 
 cmd_clear:
-        ld      a, 24
-        ld      (er_row), a
         ld      hl, str_clearq
-        ld      a, A_BASE
-        call    emit_row
+        call    row24_msg
         call    KEYIN
         call    fold_a
         cp      'Y'
         jp      nz, draw_all
         call    pools_clear
-        ld      hl, name_noname
-        ld      de, cur_name
-        ld      bc, 10
-        ldir
+        call    reset_name
         xor     a
         ld      (cur_row), a
         ld      (cur_col), a
@@ -4587,21 +4611,15 @@ str_clearq:
 cmd_button:
         ld      hl, str_p_btn
         ld      (ed_prompt), hl
-        ld      hl, 0
-        ld      (li_pre), hl
+        call    clr_pre
         ; prefill with the existing button text
-        ld      a, (cur_row)
-        ld      (f_row), a
-        ld      a, (cur_col)
-        ld      (f_col), a
+        call    cur_to_f
         call    find_cell
         jp      c, cb_go
         ld      a, (ix + R_TYPE)
         cp      T_BUTTON
         jp      nz, cb_go
-        ld      e, (ix + R_TXTOFF)
-        ld      d, (ix + R_TXTOFF + 1)
-        call    str_ptr
+        call    ix_text_ptr
         ld      a, (ix + R_TXTLEN)
         or      a
         jp      z, cb_go
@@ -4624,10 +4642,7 @@ cb_go:
         ld      (sc_len), a
         ld      a, T_BUTTON
         ld      (sc_type), a
-        ld      a, (cur_row)
-        ld      (f_row), a
-        ld      a, (cur_col)
-        ld      (f_col), a
+        call    cur_to_f
         call    set_cell
         ld      a, 1
         ld      (dirty), a
@@ -4645,11 +4660,99 @@ cmd_drive:
         call    setcap
         jp      draw_and_loop
 
+; cmd_move: '/' M - set the direction the cursor
+; moves after a cell entry is confirmed. The prompt
+; shows the current setting (patched into the
+; string); one key picks N/U/D/L/R (case folded),
+; anything else keeps the current setting. The
+; setting lives in (mv_mode) as the letter itself
+; and is kept for the session only.
+cmd_move:
+        ld      a, (mv_mode)
+        ld      (str_mv_cur), a
+        ld      hl, str_p_move
+        call    row24_msg
+        call    KEYIN
+        call    fold_a
+        call    mv_index
+        jp      c, draw_and_loop
+        ld      a, b
+        ld      (mv_mode), a
+        jp      draw_and_loop
+str_p_move:
+        db      "MOVE: "
+str_mv_cur:
+        db      'R'
+        db      " (N/U/D/L/R)", 0
+
+; mv_index: a = direction letter -> a = index into
+; mv_letters (0..4), letter preserved in b; carry
+; set when the letter is not a direction.
+mv_index:
+        ld      b, a
+        ld      hl, mv_letters
+        ld      c, 5
+mi_l:
+        ld      a, (hl)
+        cp      b
+        jp      z, mi_f
+        inc     hl
+        dec     c
+        jp      nz, mi_l
+        scf
+        ret
+mi_f:
+        ld      a, 5
+        sub     c
+        ret
+mv_letters:
+        db      "NUDLR"
+mv_deltas:
+        db      0, 0
+        db      0ffh, 0
+        db      1, 0
+        db      0, 0ffh
+        db      0, 1
+
+; apply_mv: after a confirmed entry, step the
+; cursor by the (mv_mode) delta, clamped at the
+; sheet edges (a +-1 step that leaves the range
+; wraps past the limit and is dropped). Ends in
+; adjust_view so the window follows.
+apply_mv:
+        ld      a, (mv_mode)
+        call    mv_index
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, mv_deltas
+        add     hl, de
+        ld      a, (hl)
+        or      a
+        jp      z, am_col
+        ld      b, a
+        ld      a, (cur_row)
+        add     a, b
+        cp      MAXROW
+        jp      nc, am_col
+        ld      (cur_row), a
+am_col:
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jp      z, adjust_view
+        ld      b, a
+        ld      a, (cur_col)
+        add     a, b
+        cp      MAXCOL
+        jp      nc, adjust_view
+        ld      (cur_col), a
+        jp      adjust_view
+
 cmd_goto:
         ld      hl, str_p_goto
         ld      (ed_prompt), hl
-        ld      hl, 0
-        ld      (li_pre), hl
+        call    clr_pre
         call    line_input
         jp      c, draw_all
         ld      hl, LINEBUF
@@ -4675,16 +4778,6 @@ cmd_goto:
 str_p_goto:
         db      "GOTO: ", 0
 
-cm_nofile:
-        ld      hl, msg_nofile
-        ld      a, A_ERR
-        call    set_msg
-        jp      draw_and_loop
-cm_ioerr:
-        ld      hl, msg_ioerr
-        ld      a, A_ERR
-        call    set_msg
-        jp      draw_and_loop
 
 ; ---------------------------------------------------------------
 ; TOSD file layer (the EDAS/SCED/MDB scheme, copied):
@@ -5105,41 +5198,11 @@ sw_csv_field:
         jp      z, scf_num
         cp      T_FORM
         jp      z, scf_form
-        ; label / button: raw text, quoted if needed
-        ld      e, (ix + R_TXTOFF)
-        ld      d, (ix + R_TXTOFF + 1)
-        call    str_ptr
+        ; label / button: raw text, always quoted
+        ; (a '"' inside is doubled, below)
+        call    ix_text_ptr
         ld      a, (ix + R_TXTLEN)
         ld      (scf_len), a
-        ; needs quoting?
-        push    hl
-        ld      b, a
-        xor     a
-        ld      (scf_q), a
-        ld      a, b
-        or      a
-        jp      z, scf_nq
-scf_ql:
-        ld      a, (hl)
-        cp      ','
-        jp      z, scf_yq
-        cp      '"'
-        jp      z, scf_yq
-        cp      13
-        jp      z, scf_yq
-        cp      10
-        jp      z, scf_yq
-        inc     hl
-        djnz    scf_ql
-        jp      scf_nq
-scf_yq:
-        ld      a, 1
-        ld      (scf_q), a
-scf_nq:
-        pop     hl
-        ld      a, (scf_q)
-        or      a
-        jp      z, scf_raw
         ld      a, '"'
         call    sw_putc
         ld      a, (scf_len)
@@ -5153,7 +5216,9 @@ scf_qw:
         push    bc
         cp      '"'
         jp      nz, scf_q1
+        push    af
         call    sw_putc
+        pop     af
 scf_q1:
         call    sw_putc
         pop     bc
@@ -5162,27 +5227,8 @@ scf_q1:
 scf_qe:
         ld      a, '"'
         jp      sw_putc
-scf_raw:
-        ld      a, (scf_len)
-        or      a
-        ret     z
-        ld      b, a
-scf_rw:
-        ld      a, (hl)
-        inc     hl
-        push    hl
-        push    bc
-        call    sw_putc
-        pop     bc
-        pop     hl
-        djnz    scf_rw
-        ret
 scf_num:
-        push    ix
-        pop     hl
-        ld      de, R_VAL
-        add     hl, de
-        ld      (fmt_src), hl
+        call    ix_val_src
         call    fmt_num
         ld      hl, FMTBUF
         jp      sw_str
@@ -5235,9 +5281,7 @@ shw_lp:
         call    sw_putc
         ld      a, (ix + R_TXTLEN)
         call    sw_putc
-        ld      e, (ix + R_TXTOFF)
-        ld      d, (ix + R_TXTOFF + 1)
-        call    str_ptr
+        call    ix_text_ptr
         ld      a, (ix + R_TXTLEN)
         or      a
         jp      z, shw_nx
@@ -5675,6 +5719,7 @@ f_row            equ     06c5ch
 f_col            equ     06c5dh
 pend_ch          equ     06c5eh
 cap_units        equ     06c5fh
+mv_mode          equ     06c60h
 fe_name          equ     06c61h
 fe_ptr           equ     06c63h
 fc_i             equ     06c65h
