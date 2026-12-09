@@ -1,0 +1,23 @@
+; ---------------------------------------------------------------
+; extprobe.z80 - HL-convention probe for the shell N command
+; (roadmap 147). Loaded at 0x6000 from FD (R EXTPROBE),
+; stored into the memory pool with N S, written back with
+; N W and run by name with N R. The N R convention says the
+; image is called with HL = the address it was loaded to;
+; the probe stores the HL it was called with at 0xE620 and
+; a signature at 0xE622 so the gate can verify the value,
+; then RETs to the shell. Under one pool block (256 bytes).
+; ---------------------------------------------------------------
+
+        org     06000h
+
+start:
+        ld      (0e620h), hl            ; the HL we were called with
+        ld      hl, sig
+        ld      de, 0e622h
+        ld      bc, 8
+        ldir
+        ret
+
+sig:
+        db      "HL-PROBE"

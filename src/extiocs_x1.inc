@@ -488,7 +488,14 @@ mfr_fail:
 ;                default = MEMMAXB). Reformats.
 ;   N S name a l store memory a..a+l-1 under name
 ;   N R name     load the image to its recorded address
-;                and call it (RET returns, as with G)
+;                and call it (RET returns, as with G).
+;                HL convention (roadmap 147): the image is
+;                called with HL = the address it was loaded
+;                to (its entry point), so a module can
+;                locate itself without stack tricks.
+;   N W name a   write the image back to address a
+;                without running it (roadmap 147). The
+;                recorded load address is not changed.
 ;   N F name     free the image
 ; ---------------------------------------------------------------
 cmd_mem:
@@ -509,6 +516,8 @@ cmd_mem:
         jp      z, cmn_store
         cp      'R'
         jp      z, cmn_run
+        cp      'W'
+        jp      z, cmn_write
         cp      'F'
         jp      z, cmn_free
         jp      err_exit
@@ -617,6 +626,17 @@ cmn_free:                               ; name in NAMEBUF
         jp      c, err_exit
         jp      shell_loop
 
+cmn_write:                              ; name in NAMEBUF
+        call    skip_sp
+        call    parse_hex               ; de = address
+        jp      c, err_exit
+        ld      (mm_src), de            ; write-back target
+                                        ; (scratch; the copy
+                                        ; path does not use it)
+        ; fall through to the shared find + copy in cmn_run;
+        ; mm_sub = 'W' reroutes the destination there and
+        ; stops the copy path before the call.
+
 cmn_run:                                ; name in NAMEBUF
         call    C_MDIR                  ; initialised?
         jp      c, err_exit
@@ -641,6 +661,13 @@ cmn_run:                                ; name in NAMEBUF
         ld      d, (hl)
         ld      (mm_ptr), de            ; destination pointer
         ld      (mm_tgt), de            ; and the jump target
+        ld      a, (mm_sub)             ; N W: the destination
+        cp      'W'                     ; is the given address,
+        jr      nz, cmnr_dst            ; not the recorded one
+        ld      de, (mm_src)
+        ld      (mm_ptr), de
+        ld      (mm_tgt), de
+cmnr_dst:
 cmnr_lp:
         ld      hl, (mm_rem)
         ld      a, h
@@ -675,10 +702,17 @@ cmnr_cp:
         ld      (mm_b), a
         jr      cmnr_lp
 cmnr_go:
+        ld      a, (mm_sub)             ; N W stops here: the
+        cp      'W'                     ; image is written back,
+        jp      z, shell_loop           ; not run
         xor     a                       ; n r: no arguments
         ld      (ARGBUF), a             ; (roadmap 82: clear the
                                         ;  buffer, like the G demo)
-        ld      hl, (mm_tgt)
+        ld      hl, (mm_tgt)            ; HL = the entry address
+                                        ; (the N R convention,
+                                        ; roadmap 147: the module
+                                        ; reads its own load
+                                        ; address from HL)
         ld      bc, shell_loop
         push    bc
         jp      (hl)
