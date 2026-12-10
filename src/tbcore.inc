@@ -55,6 +55,8 @@ C_GETLIN        equ     0e40fh          ; IOCS 5
 C_DREAD         equ     0e42dh          ; IOCS 15
 C_DWRITE        equ     0e430h          ; IOCS 16
 C_MINFO         equ     0e45dh          ; IOCS 31 (spec 3.6)
+C_RREAD         equ     0e448h          ; IOCS 24 (RAMDISK read)
+C_RWRITE        equ     0e44bh          ; IOCS 25 (RAMDISK write)
 C_ARGADR        equ     0e460h          ; IOCS 32 (spec 1.6)
 
 DIRBUF          equ     06800h
@@ -293,20 +295,40 @@ ag_out:
 ; ---------------------------------------------------------------
 
 ; dir_load_n: read directory block (dirblk) into DIRBUF.
+; The directory's address differs by medium (the shell's
+; dir_load_n in cmd_media.inc has the same split): FD
+; record DIRREC + dirblk, RAMDISK block dirblk. File
+; data, in contrast, is medium-native in both cases -
+; the entry's start field is used as recorded.
 dir_load_n:
         ld      a, (dirblk)
         ld      e, a
         ld      d, 0
         ld      hl, DIRREC
+IF DEFINED TBI_BUILD
+        ld      a, (drv_cur)
+        or      a
+        jr      z, dln_add              ; FD: DIRREC base
+        ld      hl, 0                   ; RAMDISK: block 0
+dln_add:
+ENDIF
         add     hl, de
         ex      de, hl
         ld      hl, DIRBUF
+IF DEFINED TBI_BUILD
+        jp      d_read                  ; session drive (roadmap 144)
+ELSE
         jp      C_DREAD
+ENDIF
 
 ; dir_begin: MINFO + block 0 -> fs_* state. carry = the
 ; medium is not a valid TOSD disk.
 dir_begin:
+IF DEFINED TBI_BUILD
+        ld      a, (drv_cur)            ; session drive (roadmap 144)
+ELSE
         xor     a                       ; MINFO: a = drive (FD)
+ENDIF
         ld      hl, DIRBUF
         call    C_MINFO
         ret     c
@@ -441,7 +463,11 @@ ENDIF
         add     hl, de
         ex      de, hl
         ld      hl, SECBUF
+IF DEFINED TBI_BUILD
+        call    d_read                  ; session drive (roadmap 144)
+ELSE
         call    C_DREAD
+ENDIF
         ld      hl, (src_recno)
         inc     hl
         ld      (src_recno), hl
@@ -1485,7 +1511,11 @@ p1_skip:
         call    lex
         ld      a, (tok)
         or      a
+IF DEFINED TBI_BUILD
+        jr      z, p1_eofok             ; EOF ends the body (144)
+ELSE
         jp      z, p1_syn               ; EOF inside function
+ENDIF
         cp      K_ENDFUNC
         jr      nz, p1_skip
 IF DEFINED TBI_BUILD
@@ -1493,6 +1523,16 @@ IF DEFINED TBI_BUILD
 ENDIF
         call    lex
         jp      p1_lp
+IF DEFINED TBI_BUILD
+; interactive model (roadmap 144): EOF inside a function body
+; ends the body, so a source can be built line by line in a
+; session. File registration still rejects an unterminated
+; function, one stage later in the measure pass (E_SYN).
+p1_eofok:
+        call    frng_end
+        call    lex
+        jp      p1_lp
+ENDIF
 p1_dup:
         ld      a, E_DUP
         jp      err

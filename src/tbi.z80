@@ -21,7 +21,12 @@
 ;                 RAM, then the interactive prompt in
 ;                 the TBIOVL overlay ("-i" and the
 ;                 source name are consumed; the rest of
-;                 the arguments are the program's)
+;                 the arguments are the program's).
+;                 Roadmap 144: with no file name the
+;                 session starts empty (no SRC: prompt);
+;                 the full frontend (direct mode, /p,
+;                 editor, /w /r /f /u) lives in TBIOVL
+;                 plus the fixed-home TBIOVL2 at 07000h.
 ;   TBI             the SRC: prompt, then run (classic)
 ; The interactive half (source residency, line table,
 ; fragment execution, line editing, the Scheme vector
@@ -38,6 +43,8 @@ TBI_BUILD       equ     1               ; tbcore.inc seams
 ; ---- interactive scratch map (roadmap 143) ----
 OVLBASE         equ     0c800h          ; TBIOVL image
 OVLSIZE         equ     3328            ; ..0d4ffh (DIRBUF)
+OVL2BASE        equ     07000h          ; TBIOVL2 image (144)
+OVL2SIZE        equ     1536            ; ..075ffh (old BITMAP)
 FRAGCODE        equ     0d740h          ; fragment code (128)
 FRAGLIT         equ     0d7c0h          ; fragment literals (128)
 VECTAB          equ     0d600h          ; Scheme vector table
@@ -84,25 +91,26 @@ driver_start:
         call    arg_consume0            ; drop "-i"
         xor     a
         call    arg_get
-        jr      c, drv_iprompt          ; no source name
+        jr      c, drv_null             ; no source name
         ld      de, name_src
         call    name_copy
         call    arg_consume0            ; drop the name:
                                         ; the program sees
                                         ; only the rest
         jr      drv_int
-drv_iprompt:
-        ld      hl, msg_srcp
-        call    C_PRTMSG
-        ld      hl, linebuf
-        ld      b, 80
-        call    C_GETLIN
-        or      a
-        ret     z                       ; empty: back to shell
-        ld      hl, linebuf
-        ld      de, name_src
-        call    name_copy
-        jr      drv_int
+drv_null:
+        ; no source name: the session starts empty
+        ; (roadmap 144) - no registration, an empty
+        ; resident source; the user builds one with
+        ; numbered input, or loads one with /r.
+        call    dir_begin
+        ld      a, E_FILE
+        jp      c, err                  ; not a TOSD disk
+        call    load_ovl
+        ld      a, E_FILE
+        jp      c, err                  ; TBIOVL missing
+        call    OVLBASE + 9             ; ovl_nullsetup
+        jp      OVLBASE + 3             ; ovl_repl
 drv_argname:
         ; classic form: argv[0] is the source name
         ; (roadmap 124), consumed so the program sees
@@ -374,6 +382,29 @@ lo_init:
         ret
 
 name_ovl: db    "TBIOVL    "            ; 10 bytes, padded
+
+; ---------------------------------------------------------------
+; Session drive dispatch (roadmap 144). drv_cur is the
+; interactive session's current drive (0 = FD, 1 =
+; RAMDISK); the shared file layer's record reads/writes
+; route through d_read / d_write in the TBI build only
+; (tbcore.inc seams), so /u can point the session's file
+; operations at the RAMDISK. The classic form always runs
+; with drv_cur = 0 (the image value), as before. Overlay
+; loading stays on the FD: load_ovl reads via C_DREAD
+; directly, and TBIOVL2's loader forces drive 0 itself.
+; ---------------------------------------------------------------
+d_read:
+        ld      a, (drv_cur)
+        or      a
+        jp      z, C_DREAD
+        jp      C_RREAD
+d_write:
+        ld      a, (drv_cur)
+        or      a
+        jp      z, C_DWRITE
+        jp      C_RWRITE
+drv_cur: db     0
 
 ; arg_consume0: drop argv[0] from the shell's argument
 ; buffer (roadmap 124): argc is decremented and the

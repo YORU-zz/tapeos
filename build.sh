@@ -26,6 +26,7 @@
 #   tbc.bin           TBC TinyBASIC compiler (TOSD program)
 #   tbi.bin           TBI TinyBASIC interpreter (JIT, TOSD program)
 #   tbiovl.bin        TBIOVL interactive overlay for TBI (load 0xC800)
+#   tbiovl2.bin       TBIOVL2 front-end overlay for TBI (load 0x7000)
 #   scc.bin           SCC Small-C compiler (TOSD program)
 #   sci.bin           SCI Small-C interpreter (JIT, TOSD program)
 #   disasm.bin        DISASM Z80 disassembler (TOSD program)
@@ -105,6 +106,8 @@ python3 tools/genstub.py tools/stub-template.bin build/stub.inc
 "$PASMO" -I src -I build src/tbi.z80 build/tbi.bin build/tbi.lst
 python3 tools/mkovlbase.py --tbi build/tbi.lst build/ovlbase.inc
 "$PASMO" -I src -I build src/tbiovl.z80 build/tbiovl.bin build/tbiovl.lst
+python3 tools/mkovlbase.py --ovl2 build/tbiovl.lst build/ovl2base.inc
+"$PASMO" -I src -I build src/tbiovl2.z80 build/tbiovl2.bin build/tbiovl2.lst
 python3 tools/mkclibtab.py src/clib.z80 "$PASMO" build
 "$PASMO" -I src -I build src/scc.z80 build/scc.bin build/scc.lst
 "$PASMO" -I src -I build src/sci.z80 build/sci.bin build/sci.lst
@@ -231,6 +234,7 @@ python3 tools/putfiles.py build/tinybasic.d88 --fs1 \
     build/tbc.bin TBC 0x4000 \
     build/tbi.bin TBI 0x4000 \
     build/tbiovl.bin TBIOVL 0xC800 \
+    build/tbiovl2.bin TBIOVL2 0x7000 \
     build/scmcore.bin SCMCORE 0x9000 \
     src/fib.tb FIB.TB 0x8000 \
     src/calc.tb CALC.TB 0x8000 \

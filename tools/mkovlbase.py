@@ -14,6 +14,7 @@ with. The same mechanism is intended for TBI
 Usage: mkovlbase.py <sci.sym> <out.inc>
        mkovlbase.py --tbi <tbi.sym> <out.inc>
        mkovlbase.py --sciovl <sciovl.sym> <out.inc>
+       mkovlbase.py --ovl2 <tbiovl.sym> <out.inc>
 """
 import re
 import sys
@@ -68,8 +69,10 @@ WHITELIST_OVL = [
 WHITELIST_TB = [
     # IOCS entries
     "C_CONOUT", "C_PRTMSG", "C_CRLF", "C_GETLIN", "C_DREAD",
+    "C_DWRITE", "C_MINFO",
     # scratch / ABI equates
-    "ORIGIN", "DIRBUF", "OVLBASE", "OVLSIZE", "FRAGCODE",
+    "ORIGIN", "DIRBUF", "DIRREC", "FDMAXREC", "OVLBASE",
+    "OVLSIZE", "OVL2BASE", "OVL2SIZE", "FRAGCODE",
     "FRAGLIT", "VECTAB", "FRAGBUF", "STUBS_RAM", "LINETAB",
     "LINEMAX", "FRANGE", "EDITSAVE",
     # base routines
@@ -77,6 +80,10 @@ WHITELIST_TB = [
     "parse_function", "parse_stmts", "lex", "src_rewind",
     "ftab_ptr", "gtab_ptr", "name_copy", "print_dec",
     "err", "e_b", "new_label", "def_label", "frng_ptr",
+    # the session drive dispatch and directory layer
+    # (roadmap 144)
+    "d_read", "d_write", "dir_begin", "dir_load_n",
+    "find_entry",
     # base variables
     "saved_sp", "err_code", "curline", "pass", "epc",
     "outbase_v", "litbase", "litcur", "label_cnt",
@@ -86,6 +93,22 @@ WHITELIST_TB = [
     "srcbase", "src_rec", "src_size", "name_src",
     "used_mask", "pb_valid", "jit_idx", "libbase",
     "frame_user",
+    # the session drive state and directory state
+    # (roadmap 144)
+    "drv_cur", "find_name", "fs_mode", "fs_nblk", "dirblk",
+]
+
+# Symbols the second TBI overlay (TBIOVL2, roadmap 144)
+# may reference in the resident overlay (TBIOVL): the
+# edit engine, line access and the REPL's small helpers,
+# plus the edit state block it fills in before calling
+# ed_apply. Generated as ovl2base.inc from tbiovl.sym
+# (mkovlbase.py --ovl2).
+WHITELIST_OVL2 = [
+    "ed_apply", "la_info", "skip_sp", "parse_num",
+    "frag_strlen",
+    "line_cnt", "ed_kind", "ed_line", "ed_text", "ed_tlen",
+    "fe_arg",
 ]
 
 SYM_RE = re.compile(r"^(\S+)\s+EQU 0([0-9A-Fa-f]+)H")
@@ -102,6 +125,11 @@ def main():
         whitelist = WHITELIST_TB
         header = "ovlbase.inc"
         src_desc = "the TBI base binary's symbol table"
+    elif sys.argv[1] == "--ovl2":
+        sym_path, out_path = sys.argv[2], sys.argv[3]
+        whitelist = WHITELIST_OVL2
+        header = "ovl2base.inc"
+        src_desc = "the resident overlay's symbol table"
     else:
         sym_path, out_path = sys.argv[1], sys.argv[2]
         whitelist = WHITELIST

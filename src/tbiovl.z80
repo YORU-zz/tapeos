@@ -74,6 +74,7 @@ FRAGFRAME       equ     0d840h          ; fragment FOR frame
         jp      ovl_init                ; +0
         jp      ovl_repl                ; +3
         jp      ovl_srcsetup            ; +6
+        jp      ovl_nullsetup           ; +9 (roadmap 144)
 
 ; ---------------------------------------------------------------
 ; ovl_init: build the Scheme vector table.
@@ -149,7 +150,7 @@ os_lp:
         ld      (os_left), hl
         ld      de, (os_rec)
         ld      hl, (os_ptr)
-        call    C_DREAD
+        call    d_read                  ; session drive (144)
         jr      c, os_ioerr
         ld      hl, (os_rec)
         inc     hl
@@ -162,7 +163,7 @@ os_lp:
 os_tail:
         ld      de, (os_rec)
         ld      hl, DIRBUF
-        call    C_DREAD
+        call    d_read                  ; session drive (144)
         jr      c, os_ioerr
         ld      hl, DIRBUF
         ld      de, (os_ptr)
@@ -178,10 +179,53 @@ os_loaded:
         ld      bc, 4
         ldir
         call    set_felit
+        ld      a, 1
+        ld      (fe_haveprog), a        ; registered (144)
         ret
 os_ioerr:
         ld      a, E_FILE
         jp      err
+
+; ---------------------------------------------------------------
+; ovl_nullsetup (+9): the no-source session (roadmap
+; 144). The resident source is empty and nothing is
+; registered: total_padded / gtotal stay 0, so the
+; (empty) source buffer sits at ORIGIN and the compile
+; state is the image's initial state. Fragments then
+; meet the same gates as out-of-environment fragments
+; in a registered session (E_BIG for library needs,
+; E_UNDEF for program names). Numbered input builds a
+; source line by line - pass 1 tolerates an
+; unterminated function at EOF in the TBI build - and
+; /w + /r turn the result into a registered program.
+; ---------------------------------------------------------------
+ovl_nullsetup:
+        ld      hl, 0
+        ld      (total_padded), hl
+        ld      (gtotal), hl
+        ld      (bodysize), hl
+        ld      hl, used_mask
+        ld      b, 4
+ons_z:
+        ld      (hl), 0
+        inc     hl
+        djnz    ons_z
+        ld      hl, ORIGIN
+        ld      (srcbase), hl
+        ld      (src_end), hl
+        ld      hl, 0
+        ld      (src_size), hl
+        ld      a, 1
+        ld      (src_mode), a
+        call    build_linetab           ; 0 lines
+        ld      hl, used_mask
+        ld      de, reg_mask
+        ld      bc, 4
+        ldir
+        call    set_felit
+        xor     a
+        ld      (fe_haveprog), a
+        ret
 
 ; build_linetab: LINETAB[n] = the source offset of
 ; line n+1; (line_cnt) = the number of lines. A final
@@ -935,6 +979,33 @@ ed_inval:
 ; the source, the tables and the module are exactly
 ; as before the call.
 ed_apply:
+        ; The line cores read (src_end) directly, and
+        ; fragment execution borrows the reader (it is
+        ; left pointing at FRAGBUF): rewind first, so
+        ; the bounds are the resident source's again.
+        ; (Roadmap 144, found by the null session: a
+        ; store after a plain fragment silently failed,
+        ; and a delete could have moved the wrong tail.)
+        call    src_rewind
+        ; ---- range guard (roadmap 144): the line must
+        ; be 1..count+1, so la_info never reads outside
+        ; the line table however the number was typed
+        ; (the editor and numbered input pass raw user
+        ; numbers here).
+        ld      hl, (ed_line)
+        ld      a, h
+        or      l
+        scf
+        ret     z                       ; line 0
+        ld      de, (line_cnt)
+        inc     de                      ; count + 1
+        or      a
+        sbc     hl, de
+        jr      z, ea_rgok              ; = count + 1
+        jr      c, ea_rgok              ; < count + 1
+        scf
+        ret                             ; beyond the end
+ea_rgok:
         ; ---- classify ----
         ld      a, (ed_kind)
         cp      1
@@ -972,8 +1043,18 @@ ea_ins2:
 ea_cls:
         ld      (ed_class), a
         cp      2
+        jr      nz, ea_cls8             ; not forbidden
+        ld      a, (fe_haveprog)
+        or      a
+        jr      z, ea_cls8              ; unregistered:
+                                        ; the forbidden
+                                        ; classes do not
+                                        ; apply yet -
+                                        ; the source is
+                                        ; text only
         scf
-        ret     z                       ; forbidden
+        ret                             ; forbidden
+ea_cls8:
         ; ---- save the old line (put / delete) ----
         ld      a, (ed_kind)
         cp      1
@@ -1031,6 +1112,14 @@ ea_doin:
 ea_applied:
         jr      c, ea_abort             ; overflow: unmoved
         call    build_linetab
+        ld      a, (fe_haveprog)
+        or      a
+        jr      z, ea_done              ; unregistered:
+                                        ; no module to
+                                        ; validate or
+                                        ; invalidate -
+                                        ; pass1 runs at
+                                        ; registration
         call    pass1                   ; rebuild FRANGE
         ld      a, (ed_class)
         or      a
@@ -1272,6 +1361,10 @@ fs_dn:
 
 ; op 6 body: run the whole program (call ORIGIN).
 body_runall:
+        ld      a, (fe_haveprog)
+        or      a
+        scf
+        ret     z                       ; no program (144)
         call    ORIGIN
         ret                             ; HL = main's value
 
@@ -1368,14 +1461,25 @@ bf_ret:
         ret
 
 ; ---------------------------------------------------------------
-; The REPL (minimal; the full front end is roadmap
-; 144). Entered by JP from the driver.
-;   <line>          run the line as a fragment
+; The REPL. Entered by JP from the driver. Roadmap 143
+; brought the minimal form; roadmap 144 completes the
+; front end (direct mode, /p, the /e editor mode,
+; /w /r /f /u, TBIOVL2 for the heavy commands).
+;   <statement>     run it as a fragment (direct mode)
+;   <n> <text>      store: replace line n (append when
+;                   n = count + 1)
+;   <n>             delete line n
 ;   /g              run the whole program
 ;   /l [a [b]]      list source lines
+;   /p [a [b]|name] list, or one function's lines
 ;   /e n <text>     replace line n
+;   /e [n]          the editor mode (in TBIOVL2)
 ;   /i n <text>     insert <text> before line n
 ;   /d n            delete line n
+;   /w [name]       save the source (TBIOVL2)
+;   /r [name]       load + re-register the source
+;   /f              list the medium's files (TBIOVL2)
+;   /u [0|1]        show / set the session drive
 ;   /q              back to the shell
 ; ---------------------------------------------------------------
 ovl_repl:
@@ -1394,9 +1498,17 @@ rp_loop:
         ld      (hl), 0                 ; NUL-terminate
         or      a
         jr      z, rp_loop              ; empty line
-        ld      a, (FRAGBUF)
+        ld      hl, FRAGBUF
+        call    skip_sp
+        ld      a, (hl)
         cp      '/'
         jr      z, rp_cmd
+        cp      '0'
+        jr      c, rp_frag
+        cp      '9' + 1
+        jr      nc, rp_frag
+        jp      rp_store                ; numbered input
+rp_frag:
         ld      hl, frag_body
         call    invoke_hl
         jr      nz, rp_loop             ; error (printed)
@@ -1413,26 +1525,39 @@ rp_cmd:
         jr      z, rp_go
         cp      'l'
         jp      z, rp_list
+        cp      'p'
+        jp      z, rp_print
         cp      'e'
         jp      z, rp_edit
         cp      'i'
         jp      z, rp_ins
         cp      'd'
         jp      z, rp_del
+        cp      'w'
+        jp      z, rp_write
+        cp      'r'
+        jp      z, rp_read
+        cp      'f'
+        jp      z, rp_files
+        cp      'u'
+        jp      z, rp_unit
 rp_what:
         ld      a, '?'
         call    C_CONOUT
         call    C_CRLF
-        jr      rp_loop
+        jp      rp_loop
 rp_quit:
         ld      sp, (saved_sp)
         ret
 rp_go:
+        ld      a, (fe_haveprog)
+        or      a
+        jp      z, rp_ng                ; no program yet
         ld      hl, run_body
         call    invoke_hl
-        jr      nz, rp_loop
+        jp      nz, rp_loop
         call    print_result
-        jr      rp_loop
+        jp      rp_loop
 
 ; frag_body: run one fragment (under invoke_hl).
 frag_body:
@@ -1456,12 +1581,29 @@ print_result:
 
 rp_edit:
         xor     a
-        ld      (ed_kind), a
-        jr      rp_doedit
+        ld      (ed_kind), a            ; put
+        ld      hl, FRAGBUF + 2
+        call    rp_editparse
+        jr      c, rpe_noarg            ; "/e" alone
+        ld      hl, (ed_tlen)
+        ld      a, h
+        or      l
+        jr      z, rp_eedit             ; "/e n": editor
+        call    ed_apply
+        jp      nc, rp_loop
+        jr      rp_ng
+rpe_noarg:
+        ld      hl, 1
+        ld      (ed_line), hl
+rp_eedit:
+        xor     a                       ; TBIOVL2 entry 0
+        call    call_ovl2
+        jp      nc, rp_loop
+        jr      rp_ng
 rp_ins:
         ld      a, 1
         ld      (ed_kind), a
-rp_doedit:
+        ld      hl, FRAGBUF + 2
         call    rp_editparse
         jr      c, rp_what
         call    ed_apply
@@ -1473,7 +1615,7 @@ rp_del:
         ld      hl, FRAGBUF + 2
         call    skip_sp
         call    parse_num
-        jr      c, rp_what
+        jp      c, rp_what
         ld      (ed_line), hl
         call    ed_apply
         jp      nc, rp_loop
@@ -1483,11 +1625,301 @@ rp_ng:
         call    C_CRLF
         jp      rp_loop
 
-; rp_editparse: parse "n <text>" from FRAGBUF+2 into
-; (ed_line) / (ed_text) / (ed_tlen). Carry when
-; there is no number.
-rp_editparse:
+; ---------------------------------------------------------------
+; rp_store: numbered input (direct mode, roadmap 144).
+; "N text" replaces line N, or appends when N = count
+; + 1; "N" alone deletes line N. Every mutation goes
+; through ed_apply, so the classification, fit check
+; and rollback rules of 143 apply unchanged.
+; ---------------------------------------------------------------
+rp_store:
+        ld      hl, FRAGBUF
+        call    rp_editparse            ; (ed_line),
+                                        ; (ed_text),
+                                        ; (ed_tlen) - the
+                                        ; dispatch saw a
+                                        ; digit, so the
+                                        ; number is there
+        ld      hl, (ed_tlen)
+        ld      a, h
+        or      l
+        jr      z, rs_del               ; no text: delete
+        ld      hl, (ed_line)
+        ld      de, (line_cnt)
+        inc     de                      ; count + 1
+        or      a
+        sbc     hl, de                  ; N - (count + 1)
+        jr      z, rs_ins               ; append
+        jp      nc, rp_what             ; beyond the end
+        xor     a                       ; put
+        jr      rs_kind
+rs_ins:
+        ld      a, 1                    ; insert (append)
+rs_kind:
+        ld      (ed_kind), a
+        jr      rs_go
+rs_del:
+        ld      a, 2
+        ld      (ed_kind), a
+rs_go:
+        call    ed_apply
+        jp      nc, rp_loop
+        jp      rp_ng
+
+; ---------------------------------------------------------------
+; rp_print: /p [a [b] | name] (roadmap 144). The
+; numeric forms share /l's parser; a function name
+; prints that function's lines via TBIOVL2 (+9),
+; which owns the ftab scan and the range print.
+; ---------------------------------------------------------------
+rp_print:
         ld      hl, FRAGBUF + 2
+        call    skip_sp
+        ld      a, (hl)
+        or      a
+        jp      z, rp_list              ; no arg: all
+        cp      '0'
+        jr      c, rp_pname
+        cp      '9' + 1
+        jp      c, rp_list              ; numeric: /l
+rp_pname:
+        ld      (fe_arg), hl            ; the name token
+        ld      a, 3                    ; TBIOVL2 +9
+        call    call_ovl2
+        jp      nc, rp_loop
+        jp      rp_ng
+
+; ---------------------------------------------------------------
+; rp_write / rp_files: /w and /f, in TBIOVL2 (+3 / +6).
+; ---------------------------------------------------------------
+rp_write:
+        ld      hl, FRAGBUF + 2
+        call    skip_sp
+        ld      (fe_arg), hl            ; name text (may
+                                        ; be empty)
+        ld      a, 1                    ; TBIOVL2 +3
+        call    call_ovl2
+        jp      nc, rp_loop
+        jp      rp_ng
+rp_files:
+        ld      a, 2                    ; TBIOVL2 +6
+        call    call_ovl2
+        jp      nc, rp_loop
+        jp      rp_ng
+
+; ---------------------------------------------------------------
+; rp_read: /r [name] (roadmap 144) - reload the source
+; and re-register it (the op 0 sequence). A missing
+; file fails inside drv_find_src before any state
+; changes, so the session survives; a file that fails
+; registration can leave the compile tables
+; half-rebuilt, so the resident source is switched
+; back to RAM mode here - but the documented recovery
+; is a valid /r or a restart (a successful /r
+; re-initializes the globals, as in SCI).
+; ---------------------------------------------------------------
+rp_read:
+        ld      hl, FRAGBUF + 2
+        call    skip_sp
+        ld      a, (hl)
+        or      a
+        jr      z, rr_go                ; keep (name_src)
+        ld      de, name_src
+        call    name_copy
+rr_go:
+        ld      hl, rr_body
+        call    invoke_hl
+        jp      z, rp_loop              ; registered
+        ld      a, 1
+        ld      (src_mode), a           ; restore RAM mode
+        jp      rp_loop
+; rr_body: body_register without its name copy - the
+; op 0 body takes the name from FRAGBUF (the Scheme
+; convention), but /r has already placed the chosen
+; name in (name_src).
+rr_body:
+        xor     a
+        ld      (src_mode), a           ; the source is
+                                        ; on the medium
+        call    drv_find_src
+        call    tbi_register
+        call    ovl_srcsetup
+        ret
+
+; ---------------------------------------------------------------
+; rp_unit: /u [0|1] (roadmap 144) - show or set the
+; session drive. Drive 1 is probed with MINFO first:
+; an uninitialized RAMDISK is refused and the drive
+; stays, like the shell's U command.
+; ---------------------------------------------------------------
+rp_unit:
+        ld      hl, FRAGBUF + 2
+        call    skip_sp
+        ld      a, (hl)
+        or      a
+        jr      z, ru_show
+        call    parse_num
+        jp      c, rp_what
+        ld      a, h
+        or      a
+        jp      nz, rp_what             ; > 255
+        ld      a, l
+        or      a
+        jr      z, ru_set               ; drive 0
+        dec     a
+        jp      nz, rp_what             ; only 0 / 1
+        ld      a, 1
+        ld      hl, DIRBUF
+        call    C_MINFO
+        jp      c, rp_what              ; not initialized
+        ld      a, 1
+ru_set:
+        ld      (drv_cur), a
+        jp      rp_loop
+ru_show:
+        ld      hl, msg_drv
+        call    C_PRTMSG
+        ld      a, (drv_cur)
+        add     a, '0'
+        call    C_CONOUT
+        call    C_CRLF
+        jp      rp_loop
+msg_drv: db     "DRIVE ", 0
+
+; ---------------------------------------------------------------
+; call_ovl2: run a TBIOVL2 command. A = the entry
+; index (0 editor, 1 save, 2 list, 3 function print).
+; TBIOVL2 is loaded on first use; when it is not on
+; the boot disk the command fails (carry) and the
+; session continues at the 143 feature level. The
+; entry runs under invoke_hl; its own carry is folded
+; in through (fe2_cy).
+; ---------------------------------------------------------------
+call_ovl2:
+        ld      (fe2_idx), a
+        call    load_ovl2
+        ret     c                       ; not available
+        ld      hl, fe2_body
+        call    invoke_hl
+        jr      nz, co2_fail            ; an err unwind
+        ld      a, (fe2_cy)
+        or      a
+        ret     z                       ; success
+co2_fail:
+        scf
+        ret
+fe2_body:
+        ld      a, (fe2_idx)
+        ld      b, a
+        add     a, a
+        add     a, b                    ; idx * 3
+        ld      l, a
+        ld      h, 0
+        ld      de, OVL2BASE
+        add     hl, de
+        call    fe2_jp                  ; call (HL)
+        jr      fe2_st
+fe2_jp:
+        jp      (hl)
+fe2_st:
+        ld      a, 0
+        jr      nc, fe2_ok
+        inc     a
+fe2_ok:
+        ld      (fe2_cy), a
+        ret
+
+; ---------------------------------------------------------------
+; load_ovl2: read TBIOVL2 from the boot disk (drive 0,
+; whatever the session drive is) into OVL2BASE, once.
+; The shape mirrors the base's load_ovl: the final
+; partial record goes through DIRBUF so exactly
+; <size> bytes land. Carry set = not available.
+; ---------------------------------------------------------------
+load_ovl2:
+        ld      a, (ovl2_ok)
+        or      a
+        ret     nz                      ; loaded already
+        ld      a, (drv_cur)
+        ld      (ovl2_drv), a
+        xor     a
+        ld      (drv_cur), a            ; the boot disk
+        call    dir_begin
+        jr      c, lo2_fail
+        ld      hl, name_ovl2
+        ld      (find_name), hl
+        call    find_entry
+        jr      c, lo2_fail
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (lo2_rec), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (lo2_left), de
+        ld      hl, OVL2SIZE
+        or      a
+        sbc     hl, de                  ; carry iff size
+                                        ; > cap
+        jr      c, lo2_fail             ; too big
+        ld      hl, OVL2BASE
+        ld      (lo2_ptr), hl
+lo2_lp:
+        ld      hl, (lo2_left)
+        ld      a, h
+        or      l
+        jr      z, lo2_done
+        ld      de, 256
+        or      a
+        sbc     hl, de
+        jr      c, lo2_tail
+        ld      (lo2_left), hl
+        ld      de, (lo2_rec)
+        ld      hl, (lo2_ptr)
+        call    C_DREAD
+        jr      c, lo2_fail
+        ld      hl, (lo2_rec)
+        inc     hl
+        ld      (lo2_rec), hl
+        ld      hl, (lo2_ptr)
+        ld      de, 256
+        add     hl, de
+        ld      (lo2_ptr), hl
+        jr      lo2_lp
+lo2_tail:
+        ld      de, (lo2_rec)
+        ld      hl, DIRBUF
+        call    C_DREAD
+        jr      c, lo2_fail
+        ld      hl, DIRBUF
+        ld      de, (lo2_ptr)
+        ld      bc, (lo2_left)
+        ldir
+lo2_done:
+        ld      a, 1
+        ld      (ovl2_ok), a
+        or      a                       ; carry clear
+        jr      lo2_out
+lo2_fail:
+        scf
+lo2_out:
+        push    af
+        ld      a, (ovl2_drv)
+        ld      (drv_cur), a
+        pop     af
+        ret
+name_ovl2: db   "TBIOVL2   "            ; 10 bytes, padded
+
+; rp_editparse: parse "n <text>" starting at HL into
+; (ed_line) / (ed_text) / (ed_tlen). Carry when
+; there is no number. (Roadmap 144: the start pointer
+; is the caller's, so numbered input can share this
+; with /e and /i.)
+rp_editparse:
         call    skip_sp
         call    parse_num
         ret     c
@@ -1682,5 +2114,14 @@ rp_ptr: dw      0
 pn_seen: db     0
 rl_first: dw    0
 rl_last: dw     0
+fe_haveprog: db 0                       ; roadmap 144
+fe_arg: dw      0
+fe2_idx: db     0
+fe2_cy: db      0
+ovl2_ok: db     0
+ovl2_drv: db    0
+lo2_rec: dw     0
+lo2_left: dw    0
+lo2_ptr: dw     0
 
         end

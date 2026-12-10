@@ -1,0 +1,658 @@
+; ---------------------------------------------------------------
+; TBIOVL2 - the heavy half of the TBI interactive front
+; end (roadmap 144).
+;
+; The resident overlay (TBIOVL, 0c800h) has no room for
+; the editor mode, the source save and the medium
+; listing, so they live here, in a second overlay with
+; its own fixed home at OVL2BASE (07000h). That region
+; is the old relocation BITMAP: in the TBI build bm_set
+; is a no-op and the FS1 index borrow (TIDXBUF) exists
+; only in TBC's save path, so 07000h-075ffh is dead
+; space in a TBI session (the 143 scratch ends at
+; 06f9fh, the global table starts at 07600h). A fixed
+; home - unlike SCI's shared 0c800h window - means no
+; swap stub and no state save/restore: the resident is
+; never overwritten.
+;
+; The resident loads this image lazily from the boot
+; disk on the first heavy command; when the file is
+; absent the command answers NG and the session
+; continues at the 143 feature level.
+;
+; Jump table (called under the resident's invoke_hl;
+; return carry set = failure; jp err is also allowed
+; and unwinds to the REPL with the message printed):
+;   +0  the /e editor mode (start line in (ed_line))
+;   +3  /w save (name text at (fe_arg), may be empty)
+;   +6  /f list the current medium's files
+;   +9  /p <name>: print one function's lines (the
+;       name token is at (fe_arg))
+;
+; Everything here works through the resident's public
+; surface (ovl2base.inc: the edit engine and line
+; access) and the base's (ovlbase.inc) - no private
+; state of either is touched.
+; ---------------------------------------------------------------
+
+        include "ovlbase.inc"
+        include "ovl2base.inc"
+
+E_BIG           equ     6
+E_FILE          equ     7
+
+        org     OVL2BASE
+
+        jp      w2_editor               ; +0
+        jp      w2_save                 ; +3
+        jp      w2_list                 ; +6
+        jp      w2_pfunc                ; +9
+
+; ===============================================================
+; The editor mode (+0). One-letter subcommands at the
+; ":" prompt:
+;   <n>   move to line n and print it
+;   p     print the current line
+;   c     change the current line (asks for the text)
+;   i     insert a line before the current one
+;   a     append a line after the current one
+;   d     delete the current line
+;   q     leave the editor
+; Every mutation goes through the resident's ed_apply,
+; so the classification, fit check and rollback rules
+; of 143 govern the editor too; a refused edit prints
+; NG and the current line does not move.
+; ===============================================================
+w2_editor:
+        ld      hl, (ed_line)
+        ld      (ed2_cur), hl
+        call    ed2_show
+ed2_loop:
+        ld      hl, msg_edp
+        call    C_PRTMSG
+        call    ed2_getline             ; FRAGBUF = input
+        or      a
+        jp      z, ed2_loop             ; empty: re-prompt
+        ld      hl, FRAGBUF
+        call    skip_sp
+        ld      a, (hl)
+        or      a
+        jp      z, ed2_loop
+        cp      'q'
+        ret     z                       ; leave (carry
+                                        ; clear from or a)
+        cp      'p'
+        jp      z, ed2_p
+        cp      'c'
+        jp      z, ed2_c
+        cp      'i'
+        jp      z, ed2_i
+        cp      'a'
+        jp      z, ed2_a
+        cp      'd'
+        jp      z, ed2_d
+        cp      '0'
+        jp      c, ed2_what
+        cp      '9' + 1
+        jp      nc, ed2_what
+        ; a number: move
+        call    parse_num               ; HL = the line
+        ld      a, h
+        or      l
+        jp      z, ed2_ng               ; line 0
+        ld      de, (line_cnt)
+        push    hl
+        or      a
+        sbc     hl, de
+        pop     hl                      ; flags survive
+        jp      c, ed2_mvok             ; n < count
+        jp      z, ed2_mvok             ; n = count
+        jp      ed2_ng                  ; beyond
+ed2_mvok:
+        ld      (ed2_cur), hl
+ed2_p:
+        call    ed2_show
+        jp      ed2_loop
+ed2_what:
+        ld      a, '?'
+        call    C_CONOUT
+        call    C_CRLF
+        jp      ed2_loop
+ed2_ng:
+        ld      hl, msg_ng2
+        call    C_PRTMSG
+        call    C_CRLF
+        jp      ed2_loop
+ed2_c:
+        xor     a                       ; put
+        ld      (ed_kind), a
+        ld      hl, (ed2_cur)
+        ld      (ed_line), hl
+        call    ed2_asktext
+        jp      c, ed2_loop             ; empty text:
+                                        ; no change
+        call    ed_apply
+        jp      c, ed2_ng
+        jp      ed2_p
+ed2_i:
+        ld      a, 1                    ; insert before
+        ld      (ed_kind), a
+        ld      hl, (ed2_cur)
+        ld      (ed_line), hl
+        call    ed2_asktext
+        jp      c, ed2_loop
+        call    ed_apply
+        jp      c, ed2_ng
+        jp      ed2_p                   ; the new line is
+                                        ; the current one
+ed2_a:
+        ld      a, 1                    ; insert after =
+                                        ; insert at cur+1
+        ld      (ed_kind), a
+        ld      hl, (ed2_cur)
+        inc     hl
+        ld      (ed_line), hl
+        call    ed2_asktext
+        jp      c, ed2_loop
+        call    ed_apply
+        jp      c, ed2_ng
+        ld      hl, (ed2_cur)
+        inc     hl
+        ld      (ed2_cur), hl           ; the new line
+        jp      ed2_p
+ed2_d:
+        ld      a, 2                    ; delete
+        ld      (ed_kind), a
+        ld      hl, (ed2_cur)
+        ld      (ed_line), hl
+        call    ed_apply
+        jp      c, ed2_ng
+        ; current := min(cur, count)
+        ld      hl, (ed2_cur)
+        ld      de, (line_cnt)
+        or      a
+        sbc     hl, de
+        jp      c, ed2_p
+        jp      z, ed2_p
+        ld      hl, (line_cnt)
+        ld      a, h
+        or      l
+        jp      z, ed2_set1
+        ld      (ed2_cur), hl
+        jp      ed2_p
+ed2_set1:
+        ld      hl, 1
+        ld      (ed2_cur), hl
+        jp      ed2_loop                ; empty source:
+                                        ; nothing to show
+
+; ed2_show: print the current line, if it exists.
+ed2_show:
+        ld      hl, (line_cnt)
+        ld      a, h
+        or      l
+        ret     z                       ; no lines
+        ld      hl, (ed2_cur)
+        ld      a, h
+        or      l
+        ret     z                       ; cur = 0
+        ld      de, (line_cnt)
+        or      a
+        sbc     hl, de
+        jp      z, ed2_sh2              ; cur = count
+        ret     nc                      ; cur > count
+ed2_sh2:
+        ld      hl, (ed2_cur)
+        jp      w2_pline
+
+; ed2_getline: GETLIN into FRAGBUF, NUL-terminated;
+; A = the length (also (w2_len)).
+ed2_getline:
+        ld      hl, FRAGBUF
+        ld      b, 80
+        call    C_GETLIN
+        ld      (w2_len), a
+        ld      l, a
+        ld      h, 0
+        ld      de, FRAGBUF
+        add     hl, de
+        ld      (hl), 0
+        or      a
+        ret
+
+; ed2_asktext: prompt for a line text; on return
+; (ed_text) / (ed_tlen) are set and carry is clear,
+; or carry is set when the text is empty (no change).
+ed2_asktext:
+        ld      hl, msg_edt
+        call    C_PRTMSG
+        call    ed2_getline
+        or      a
+        scf
+        ret     z                       ; empty: no change
+        ld      hl, FRAGBUF
+        ld      (ed_text), hl
+        ld      a, (w2_len)
+        ld      l, a
+        ld      h, 0
+        ld      (ed_tlen), hl
+        or      a
+        ret
+
+; ===============================================================
+; /w save (+3): write the resident source to a file.
+; The allocation policy is TBC save_file's (roadmap
+; 144 design section 8): reuse the entry when the
+; record count fits, else free it and append at
+; next-free. Legacy media only - an FS1 medium is
+; refused with E_FILE at the gate, exactly as in TBC
+; (the FS1 write layer is roadmap 110's TOSW). The
+; load address recorded is ORIGIN (the .TB convention:
+; TBI loads the file back from the directory entry).
+; Failures go through err, as in TBC.
+; ===============================================================
+w2_save:
+        ld      hl, (fe_arg)
+        ld      a, (hl)
+        or      a
+        jr      z, w2s_cur              ; no name: the
+                                        ; session's file
+        ld      de, w2_name
+        call    name_copy               ; HL = the text
+        jr      w2s_go
+w2s_cur:
+        ld      hl, name_src
+        ld      de, w2_name
+        ld      bc, 11
+        ldir
+w2s_go:
+        ld      hl, (srcbase)
+        ld      (w2sv_addr), hl
+        ld      hl, (src_size)
+        ld      (w2sv_len), hl
+        call    dir_begin
+        ld      a, E_FILE
+        jp      c, err                  ; not a TOSD disk
+        ld      hl, fs_mode
+        bit     0, (hl)
+        jr      z, w2s_legacy
+        ld      a, E_FILE
+        jp      err                     ; FS1: refused
+w2s_legacy:
+        ld      hl, (w2sv_len)
+        ld      de, 255
+        add     hl, de
+        ld      l, h
+        ld      h, 0                    ; records needed
+        ld      (w2sv_need), hl
+        ld      hl, w2_name
+        ld      (find_name), hl
+        call    find_entry
+        jr      c, w2s_new
+        ld      (w2sv_entry), hl
+        ld      a, (dirblk)             ; the entry's
+        ld      (w2sv_blk), a           ; block (for the
+                                        ; write-back)
+        ld      de, 12
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; old size
+        ld      hl, 255
+        add     hl, de
+        ld      l, h
+        ld      h, 0                    ; old record count
+        ld      de, (w2sv_need)
+        or      a
+        sbc     hl, de
+        jr      c, w2s_grow             ; old < needed
+        ld      hl, (w2sv_entry)
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (w2sv_rec), de          ; reuse old start
+        jr      w2s_write
+w2s_grow:
+        ld      hl, (w2sv_entry)
+        ld      (hl), 0                 ; free the entry
+        call    w2_findfree
+        jp      c, w2s_dirfull
+        ld      (w2sv_entry), hl
+        jp      w2s_alloc
+w2s_new:
+        call    w2_findfree
+        jp      c, w2s_dirfull
+        ld      (w2sv_entry), hl
+        ; find_entry's failure exit leaves (dirblk) one
+        ; past the block DIRBUF actually holds
+        ld      a, (dirblk)
+        dec     a
+        ld      (w2sv_blk), a
+w2s_alloc:
+        ld      hl, (DIRBUF + 6)        ; next free record
+        ld      (w2sv_rec), hl
+        ld      de, (w2sv_need)
+        add     hl, de
+        ld      de, FDMAXREC
+        or      a
+        sbc     hl, de
+        jp      nc, w2s_diskfull
+        ld      hl, (w2sv_rec)
+        ld      de, (w2sv_need)
+        add     hl, de
+        ld      (DIRBUF + 6), hl        ; advance next-free
+w2s_write:
+        ld      hl, (w2sv_rec)
+        ld      (w2sv_cur), hl
+        ld      hl, (w2sv_addr)
+        ld      (w2sv_ptr), hl
+        ld      hl, (w2sv_need)
+        ld      (w2sv_left), hl
+w2s_wlp:
+        ld      hl, (w2sv_left)
+        ld      a, h
+        or      l
+        jr      z, w2s_done
+        dec     hl
+        ld      (w2sv_left), hl
+        ld      de, (w2sv_cur)
+        ld      hl, (w2sv_ptr)
+        call    d_write                 ; session drive
+        ld      hl, (w2sv_cur)
+        inc     hl
+        ld      (w2sv_cur), hl
+        ld      hl, (w2sv_ptr)
+        ld      de, 256
+        add     hl, de
+        ld      (w2sv_ptr), hl
+        jr      w2s_wlp
+w2s_done:
+        ; fill the entry: name, start, size, load addr
+        ld      hl, (w2sv_entry)
+        ld      de, w2_name
+        ld      b, 10
+w2s_nm:
+        ld      a, (de)
+        ld      (hl), a
+        inc     hl
+        inc     de
+        djnz    w2s_nm
+        ld      de, (w2sv_rec)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (w2sv_len)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, ORIGIN              ; load address
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ; the session's file name follows the save
+        ld      hl, w2_name
+        ld      de, name_src
+        ld      bc, 11
+        ldir
+        ; write the directory block back (the block
+        ; the entry was filled in, (w2sv_blk)): FD
+        ; record DIRREC + block, RAMDISK block - the
+        ; split the base's dir_load_n makes
+        ld      a, (w2sv_blk)
+        ld      e, a
+        ld      d, 0
+        ld      hl, DIRREC
+        ld      a, (drv_cur)
+        or      a
+        jr      z, w2s_wb               ; FD: DIRREC base
+        ld      hl, 0                   ; RAMDISK: block 0
+w2s_wb:
+        add     hl, de
+        ex      de, hl
+        ld      hl, DIRBUF
+        jp      d_write
+w2s_dirfull:
+        ld      a, E_FILE
+        jp      err
+w2s_diskfull:
+        ld      a, E_BIG
+        jp      err
+
+; w2_findfree: HL = first free directory entry (in
+; the DIRBUF block find_entry left loaded), or carry.
+; TBC's find_free, verbatim in shape.
+w2_findfree:
+        ld      hl, DIRBUF + 16
+        ld      b, 15
+w2f_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, w2f_ok
+        ld      de, 16
+        add     hl, de
+        djnz    w2f_lp
+        scf
+        ret
+w2f_ok:
+        or      a
+        ret
+
+; ===============================================================
+; /f list (+6): the current medium's file names, three
+; columns, padded - the SCI /f shape. All directory
+; blocks are walked (FS1 media included: listing is
+; read-only).
+; ===============================================================
+w2_list:
+        call    dir_begin
+        ret     c                       ; not a TOSD disk
+        xor     a
+        ld      (w2_blk), a
+        ld      (w2_col), a
+w2l_blk:
+        ld      a, (w2_blk)
+        ld      (dirblk), a
+        call    dir_load_n
+        ld      hl, DIRBUF + 16
+        ld      (w2_ep), hl
+        ld      b, 15
+w2l_ent:
+        push    bc
+        ld      hl, (w2_ep)
+        ld      a, (hl)
+        or      a
+        jr      z, w2l_next             ; free entry
+        ld      a, (w2_col)
+        cp      3
+        jr      c, w2l_pr
+        call    C_CRLF
+        xor     a
+        ld      (w2_col), a
+w2l_pr:
+        ld      hl, (w2_ep)
+        ld      c, 10
+w2l_ch:
+        ld      a, (hl)
+        push    hl
+        push    bc
+        call    C_CONOUT
+        pop     bc
+        pop     hl
+        inc     hl
+        dec     c
+        jr      nz, w2l_ch
+        ld      a, ' '
+        call    C_CONOUT
+        call    C_CONOUT
+        call    C_CONOUT
+        ld      a, (w2_col)
+        inc     a
+        ld      (w2_col), a
+w2l_next:
+        ld      hl, (w2_ep)
+        ld      de, 16
+        add     hl, de
+        ld      (w2_ep), hl
+        pop     bc
+        djnz    w2l_ent
+        ld      a, (w2_blk)
+        inc     a
+        ld      (w2_blk), a
+        ld      hl, fs_nblk
+        cp      (hl)
+        jr      c, w2l_blk
+        call    C_CRLF
+        or      a                       ; carry clear
+        ret
+
+; ===============================================================
+; /p <name> (+9): print the named function's lines.
+; The range comes from FRANGE (via the base's
+; frng_ptr, exposed in ovlbase.inc); the lines print
+; through the resident's la_info.
+; ===============================================================
+w2_pfunc:
+        ld      a, (fcount)
+        or      a
+        scf
+        ret     z                       ; no functions
+        xor     a
+        ld      (w2_i), a
+w2p_lp:
+        ld      a, (w2_i)
+        call    ftab_ptr                ; HL = the entry
+        ld      d, h
+        ld      e, l                    ; DE = name field
+        ld      hl, (fe_arg)
+        call    w2_match
+        jr      z, w2p_found
+        ld      a, (w2_i)
+        inc     a
+        ld      (w2_i), a
+        ld      hl, fcount
+        cp      (hl)
+        jr      c, w2p_lp
+        scf
+        ret                             ; no such function
+w2p_found:
+        ld      a, (w2_i)
+        call    frng_ptr                ; HL = range entry
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (w2_first), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; end (exclusive)
+        dec     de
+        ld      (w2_last), de
+w2p_pl:
+        ld      hl, (w2_first)
+        ld      de, (w2_last)
+        or      a
+        sbc     hl, de
+        jr      z, w2p_one              ; first == last
+        jr      nc, w2p_done            ; first > last
+w2p_one:
+        ld      hl, (w2_first)
+        call    w2_pline
+        ld      hl, (w2_first)
+        inc     hl
+        ld      (w2_first), hl
+        jr      w2p_pl
+w2p_done:
+        or      a                       ; carry clear
+        ret
+
+; w2_match: HL = the token, DE = an ftab name field.
+; Z set iff the token (uppercased here) equals the
+; entry name, which is NUL padded.
+w2_match:
+        ld      a, (hl)
+        or      a
+        jr      z, w2m_tend
+        cp      ' '
+        jr      z, w2m_tend
+        cp      'a'
+        jr      c, w2m_ch
+        cp      'z' + 1
+        jr      nc, w2m_ch
+        sub     32                      ; uppercase
+w2m_ch:
+        ex      de, hl
+        cp      (hl)
+        ex      de, hl
+        ret     nz
+        inc     hl
+        inc     de
+        jr      w2_match
+w2m_tend:
+        ex      de, hl
+        ld      a, (hl)
+        ex      de, hl
+        or      a
+        ret     z                       ; NUL: match
+        cp      ' '
+        ret                             ; space: match
+
+; w2_pline: print "HL: <the line's text>" for line
+; HL, through the resident's la_info (the /l shape).
+w2_pline:
+        ld      (w2_pl), hl
+        call    print_dec
+        ld      a, ':'
+        call    C_CONOUT
+        ld      a, ' '
+        call    C_CONOUT
+        ld      hl, (w2_pl)
+        call    la_info                 ; HL/BC = text
+        jr      c, w2p_eol
+w2p_pr:
+        ld      a, b
+        or      c
+        jr      z, w2p_eol
+        ld      a, (hl)
+        push    hl
+        push    bc
+        call    C_CONOUT
+        pop     bc
+        pop     hl
+        inc     hl
+        dec     bc
+        jr      w2p_pr
+w2p_eol:
+        jp      C_CRLF
+
+msg_edp: db     ": ", 0
+msg_edt: db     "> ", 0
+msg_ng2: db     "NG", 0
+
+; ---------------------------------------------------------------
+; TBIOVL2 variables (in the loaded image).
+; ---------------------------------------------------------------
+w2_name: defs   16
+w2_i: db        0
+w2_first: dw    0
+w2_last: dw     0
+w2_pl: dw       0
+w2_blk: db      0
+w2_col: db      0
+w2_ep: dw       0
+w2_len: db      0
+ed2_cur: dw     0
+w2sv_addr: dw   0
+w2sv_blk: db    0
+w2sv_len: dw    0
+w2sv_need: dw   0
+w2sv_entry: dw  0
+w2sv_rec: dw    0
+w2sv_cur: dw    0
+w2sv_ptr: dw    0
+w2sv_left: dw   0
+
+        end
