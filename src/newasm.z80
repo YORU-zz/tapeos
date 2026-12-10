@@ -148,6 +148,36 @@ na_start:
         ld      (na_sp), sp             ; for error recovery
         ld      hl, msg_banner
         call    C_PRTMSG
+        ; --- command-line arguments (roadmap 82 / 126) ---
+        ; With arguments the prompts are skipped and the
+        ; assemble runs unattended: argv[0] is SRC, argv[1]
+        ; (when present) is OUT; SRC alone means assemble
+        ; only, exactly like an empty OUT: answer. Errors
+        ; take the usual err_exit path (message, then back
+        ; to the shell). argc = 0 falls through to the
+        ; interactive prompts, unchanged.
+        call    get_argc
+        or      a
+        jr      z, na_prompt
+        xor     a
+        call    arg_nth                 ; hl = argv[0]
+        ld      de, name_src
+        call    name_copy
+        call    get_argc
+        cp      2
+        jr      c, na_aonly
+        ld      a, 1
+        call    arg_nth                 ; hl = argv[1]
+        ld      de, name_out
+        call    name_copy
+        ld      a, 1
+        ld      (out_flag), a
+        jr      na_go
+na_aonly:
+        xor     a
+        ld      (out_flag), a
+        jr      na_go
+na_prompt:
         ld      hl, msg_srcp
         call    C_PRTMSG
         ld      hl, linebuf
@@ -4225,6 +4255,14 @@ ct_big:
 
 bitmasks:
         db      080h, 040h, 020h, 010h, 008h, 004h, 002h, 001h
+
+; ---------------------------------------------------------------
+; Command-line argument library (roadmap 82): get_argc /
+; arg_nth over the ARGBUF the shell fills at launch,
+; reached through the ARGADR service (never addressed
+; directly). Used by the argument path in na_start.
+; ---------------------------------------------------------------
+        include "src/arglib.inc"
 
 ; ---------------------------------------------------------------
 ; Messages
