@@ -3,6 +3,12 @@
 ; commands F/W/R/U/I are common since M7 stage 4; K exists
 ; only on targets that define HAS_KANJI).
 ; ---------------------------------------------------------------
+; Roadmap 175: one-time GTLEDIT engine load (gl_boot, at the
+; end of this file). Boot falls in here; the command handlers
+; return to shell_loop below, not to this call.
+        call    gl_boot
+
+; ---------------------------------------------------------------
 ; Shell main loop
 ; ---------------------------------------------------------------
 shell_loop:
@@ -108,3 +114,36 @@ err_exit:
         call    C_PRTMSG
         jp      shell_loop
 
+
+; ---------------------------------------------------------------
+; gl_boot (roadmap 175): load the GTLEDIT line-editing engine
+; into its work-page seat (GTLED_SEAT) from the current drive,
+; once, before the first prompt. Silent on failure - GETLIN
+; then stays the classic append + backspace input (it gates
+; engine calls on the seat magic). The engine file carries
+; its machine's seat address as its load address; the magic
+; is verified against the name string and the cur_x pointer
+; is patched here, because the position-fixed engine cannot
+; name the (relocatable) image's variables itself (cur_y is
+; cur_x + 1 in every machine's data block).
+; ---------------------------------------------------------------
+gl_boot:
+        ld      hl, gl_name
+        call    parse_name              ; NAMEBUF = "GTLEDIT"
+        call    fr_load_byname
+        ret     c                       ; no engine: classic input
+        ld      hl, GTLED_SEAT
+        ld      de, gl_name             ; "GTLE" is the name's head
+        ld      b, 4
+glb_vlp:
+        ld      a, (de)
+        cp      (hl)
+        ret     nz                      ; not the engine: ignore it
+        inc     hl
+        inc     de
+        djnz    glb_vlp
+        ld      hl, cur_x
+        ld      (GTLED_SEAT + 8), hl    ; engine's cur_x pointer
+        ret
+gl_name:
+        db      "GTLEDIT", 0

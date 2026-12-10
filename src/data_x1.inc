@@ -2,6 +2,8 @@
 ; ---------------------------------------------------------------
 ; Data
 ; ---------------------------------------------------------------
+; NOTE: cur_y must stay at cur_x + 1 - the GTLEDIT engine
+; (roadmap 175) reads cur_y through the cur_x pointer.
 cur_x:
         db      0
 cur_y:
@@ -107,9 +109,9 @@ fr_ptr:
         dw      0
 fr_rec:
         dw      0
-fr_full:
-        db      0
 fr_rem:
+        db      0
+fr_full:
         db      0
 ; The kf_* kanji work area and font data used to live here;
 ; they moved into the KANJI TOSD program (roadmap 26 -

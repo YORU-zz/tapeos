@@ -1,0 +1,307 @@
+; gtledit.z80 - GTLEDIT: the resident GETLIN line-editing engine
+; (roadmap 175). Assembled per machine with --equ IOCS_BASE and
+; --equ GTLED_SEAT; the shell loads the file "GTLEDIT" from the
+; boot disk into the work-page seat GTLED_SEAT at startup and
+; patches the cursor pointer. Without the engine (file
+; absent, load failed), GETLIN is exactly the classic
+; append + backspace line input.
+;
+; Seat layout (the file image IS the seat image):
+;   +0  'G','T','L','E'   magic
+;   +4  base (dw)         GETLIN's line buffer (set per call)
+;   +6  pos  (db)         cursor offset in the line
+;   +7  len  (db)         current length
+;   +8  curx (dw)         patched at boot: address of cur_x.
+;                         cur_y is cur_x + 1 in every machine's
+;                         data block, and ge_step_l relies on
+;                         that adjacency.
+;   +10 engine entry: a = key/char, b = max length.
+;       Preserves b. Clobbers a, c, de, hl.
+;
+; Keys: 1dh left, 1ch right, 0bh home, 05h (^E) end of line,
+; 15h (^U) kill to end of line, 04h (^D) / 7fh delete at
+; cursor, 08h backspace (mid-line; GETLIN handles the
+; end-of-line cases itself). Printable characters arrive
+; here only mid-line and are inserted. Entry contract
+; (guaranteed by GETLIN, the only caller): a is a printable
+; character 20h..7eh or one of the control codes above.
+; 1eh / 1fh (up / down) are reserved for a future shell-side
+; history and are ignored, as are all other control codes.
+;
+; Repainting is by relative cursor steps (BS via CONOUT, a
+; LOCATE to the previous row's end at a row wrap), so it is
+; immune to screen scrolling while a line is edited. A line is
+; at most 255 characters = 7 rows, so its start can never
+; scroll off the 25-row screen during an edit.
+;
+; Internal convention: ge_shl / ge_rep take the line index in d.
+
+; IOCS table entries are 3 bytes each (see common.inc):
+; CONOUT is entry 2, LOCATE is entry 7.
+C_CONOUT        equ     IOCS_BASE + 6
+C_LOCATE        equ     IOCS_BASE + 21
+
+        org     GTLED_SEAT
+
+        db      'G', 'T', 'L', 'E'
+g_base: ds      2
+g_pos:  ds      1
+g_len:  ds      1
+g_curx: ds      2
+
+; ---- entry / dispatch ----
+ge_main:
+        cp      07fh
+        jr      z, ge_delat             ; DEL: delete at cursor
+        cp      020h
+        jr      c, ge_ctrl
+        jp      ge_ins                  ; printable: insert
+ge_ctrl:
+        cp      01dh
+        jr      z, ge_left
+        cp      01ch
+        jr      z, ge_right
+        cp      00bh
+        jr      z, ge_home
+        cp      005h
+        jr      z, ge_endk
+        cp      008h
+        jr      z, ge_bsmid
+        cp      004h
+        jr      z, ge_delat
+        cp      015h
+        jr      z, ge_kill
+        ret                             ; 1eh/1fh and others: ignore
+
+; ---- cursor left (1dh) ----
+ge_left:
+        ld      a, (g_pos)
+        or      a
+        ret     z
+        dec     a
+        ld      (g_pos), a
+        jp      ge_step_l
+
+; ---- cursor right (1ch): echo the char stepped over ----
+ge_right:
+        ld      a, (g_pos)
+        ld      e, a
+        ld      a, (g_len)
+        cp      e
+        ret     z                       ; pos == len
+        ld      a, e
+        call    ge_ptr                  ; hl = base + pos
+        ld      a, (hl)
+        call    C_CONOUT
+        ld      hl, g_pos
+        inc     (hl)
+        ret
+
+; ---- home (0bh): step left to the line start ----
+ge_home:
+        ld      a, (g_pos)
+        or      a
+        ret     z
+        call    ge_left
+        jr      ge_home
+
+; ---- end (05h ^E): echo through to the line end ----
+ge_endk:
+        ld      a, (g_pos)
+        ld      e, a
+        ld      a, (g_len)
+        cp      e
+        ret     z
+        call    ge_right
+        jr      ge_endk
+
+; ---- backspace mid-line (08h with pos < len) ----
+ge_bsmid:
+        ld      a, (g_pos)
+        or      a
+        ret     z                       ; pos == 0: nothing
+        dec     a
+        ld      (g_pos), a              ; pos--
+        call    ge_step_l               ; cursor onto the index
+        ; fall into ge_delat with index = pos (already stepped)
+
+; ---- delete the char at the cursor (04h) ----
+ge_delat:
+        ld      a, (g_pos)
+        ld      d, a                    ; d = index = pos
+        ld      a, (g_len)
+        cp      d
+        ret     z                       ; pos == len: nothing
+        call    ge_shl                  ; delete char at d, len--
+        ld      a, 1                    ; repaint mode: trailing space
+        jp      ge_rep
+
+; ---- kill to end of line (15h ^U) ----
+ge_kill:
+        ld      a, (g_pos)
+        ld      e, a
+        ld      a, (g_len)
+        cp      e
+        ret     z                       ; pos == len: nothing
+        sub     e                       ; count = len - pos
+        ld      c, a
+        ld      (g_s2), a
+        ld      a, e
+        ld      (g_len), a              ; len = pos
+        ld      hl, 0                   ; 0 = print spaces
+        call    ge_puts
+        ld      a, (g_s2)
+        ld      c, a
+        jp      ge_steps_l
+
+; ---- delete the char at index d: shift the tail down, len-- ----
+; Preserves d and bc (GETLIN's max length lives in b: the
+; ldir below needs bc as its counter, so save it first).
+ge_shl:
+        push    bc                      ; save max length
+        push    de                      ; save the index
+        ld      a, (g_len)
+        sub     d
+        dec     a                       ; count = len - index - 1
+        ld      c, a
+        ld      b, 0
+        ld      a, d
+        call    ge_ptr                  ; hl = base + index (dst)
+        push    hl
+        pop     de
+        inc     hl                      ; hl = src
+        ld      a, c
+        or      a
+        jr      z, gshl_n               ; last char: nothing to move
+        ldir
+gshl_n:
+        ld      hl, g_len
+        dec     (hl)
+        pop     de                      ; restore the index
+        pop     bc                      ; restore max length
+        ret
+
+; ---- insert the char in a at pos (mid-line) ----
+ge_ins:
+        ld      (g_s1), a               ; the char
+        ld      a, (g_pos)
+        ld      d, a                    ; d = pos (repaint index)
+        ld      a, (g_len)
+        cp      d
+        ret     z                       ; pos == len: not mid-line
+        ret     c                       ; pos > len: defensive
+        cp      b
+        ret     nc                      ; buffer full: drop
+        push    bc                      ; save max (b)
+        sub     d                       ; a = len - pos (tail count)
+        ld      c, a
+        ld      b, 0
+        ld      a, (g_len)
+        call    ge_ptr                  ; hl = base + len
+        push    hl
+        pop     de                      ; de = base + len (dst)
+        dec     hl                      ; hl = base + len - 1 (src)
+        lddr                            ; tail one byte up
+        pop     bc                      ; b = max
+        ld      a, (g_pos)
+        ld      d, a                    ; d = index (for ge_rep)
+        call    ge_ptr                  ; hl = base + pos
+        ld      a, (g_s1)
+        ld      (hl), a                 ; store the char
+        ld      hl, g_pos
+        inc     (hl)                    ; pos++
+        inc     hl                      ; (g_len is g_pos + 1)
+        inc     (hl)                    ; len++
+        xor     a                       ; repaint mode: no space
+        ; fall into ge_rep with d = index, a = mode
+
+; ---- repaint from index d, the cursor already there ----
+; a = mode: 0 after an insert, 1 after a deletion. Prints
+; (len - index) chars; in mode 1 also one blank (the stale last
+; cell) and steps back over it. The cursor ends on the index:
+; steps back = count - 1 (mode 0) / count + 1 (mode 1).
+ge_rep:
+        ld      (g_s3), a               ; mode
+        ld      a, (g_len)
+        sub     d                       ; count = len - index
+        ld      c, a
+        ld      (g_s2), a
+        ld      a, d
+        call    ge_ptr                  ; hl = base + index
+        call    ge_puts                 ; print count chars
+        ld      a, (g_s2)
+        dec     a
+        ld      c, a                    ; steps = count - 1
+        ld      a, (g_s3)
+        or      a
+        jr      z, grep_st
+        ld      a, ' '
+        call    C_CONOUT                ; erase the stale cell
+        inc     c
+        inc     c                       ; steps = count + 1
+grep_st:
+        jp      ge_steps_l
+
+; ---- print c chars from hl; hl = 0 prints spaces ----
+ge_puts:
+        ld      a, c
+        or      a
+        ret     z
+        ld      a, h
+        or      l
+        jr      z, gput_sp
+        ld      a, (hl)
+        inc     hl
+        jr      gput_out
+gput_sp:
+        ld      a, ' '
+gput_out:
+        call    C_CONOUT
+        dec     c
+        jr      ge_puts
+
+; ---- step the cursor left c cells ----
+; (ge_step_l and the IOCS calls it makes preserve bc.)
+ge_steps_l:
+        ld      a, c
+        or      a
+        ret     z
+        call    ge_step_l
+        dec     c
+        jr      ge_steps_l
+
+; ---- step the cursor left one cell (wrap-aware) ----
+ge_step_l:
+        ld      hl, (g_curx)
+        ld      a, (hl)                 ; cur_x
+        or      a
+        jr      nz, gsl_bs
+        ld      hl, (g_curx)
+        inc     hl                      ; cur_y is cur_x + 1
+        ld      a, (hl)                 ; cur_y
+        dec     a
+        ld      l, a                    ; l = y - 1
+        ld      h, 39                   ; h = x (LOCATE: h = x, l = y)
+        jp      C_LOCATE
+gsl_bs:
+        ld      a, 008h
+        jp      C_CONOUT
+
+; ---- hl = base + a (preserves d, e) ----
+ge_ptr:
+        ld      hl, (g_base)
+        add     a, l
+        ld      l, a
+        ret     nc
+        inc     h
+        ret
+
+g_s1:   ds      1                       ; inserted-char scratch
+g_s2:   ds      1                       ; repaint count scratch
+g_s3:   ds      1                       ; repaint mode scratch
+
+GTLED_END:
+        ; size guard: the smallest seat (PC-8801 / MZ) is 352
+        ; bytes, 0e1a0h..0e2ffh / 0c1a0h..0c2ffh. A negative ds
+        ; count fails the assembly if the engine outgrows it.
+        ds      GTLED_SEAT + 352 - $

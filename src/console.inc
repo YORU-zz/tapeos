@@ -222,16 +222,24 @@ i_crlf:
         pop     af
         ret
 
-; GETLIN (5): line input with echo and backspace editing.
+; GETLIN (5): line input with echo. Roadmap 175: when the
+; GTLEDIT engine is resident (loaded at boot into the work-page
+; seat GTLED_SEAT; its 'G' magic is the gate), full in-line
+; editing is available - cursor left/right, insert, DEL/^D
+; delete-at, HOME/^E line ends, ^U kill-to-end; the editing
+; state (base/pos/len) lives in the seat, see gtledit.z80.
+; Without the engine this is exactly the classic append +
+; backspace input (pos never leaves the line end). At the
+; line end 7fh acts as backspace, as does 08h.
 ;   hl = buffer, b = max chars -> a = length, buffer
 ;   0-terminated, hl = buffer on return.
 i_getlin:
         push    bc
         push    de
         push    hl
-        ld      d, h
-        ld      e, l                    ; de = write pointer
-        ld      c, 0                    ; c = length
+        ld      (GTLED_SEAT + 4), hl    ; seat state: base
+        ld      hl, 0
+        ld      (GTLED_SEAT + 6), hl    ; pos = 0, len = 0
 gl_loop:
         IF      DEFINED HAS_BLINK
         call    blink_show              ; roadmap 173: cursor on
@@ -243,44 +251,77 @@ gl_loop:
         cp      00dh
         jr      z, gl_enter
         cp      008h
-        jr      z, gl_bs
+        jr      z, gl_bsdel
         cp      07fh
-        jr      z, gl_bs
+        jr      z, gl_bsdel
         cp      020h
-        jr      c, gl_loop              ; ignore control codes
+        jr      c, gl_edit              ; control codes: engine
         cp      07fh
         jr      nc, gl_loop             ; ignore >= 07fh
-        push    af
+        ; printable: mid-line goes to the engine, at the end
+        ; the character is appended (classic path)
+        ld      c, a                    ; c = char
+        ld      hl, (GTLED_SEAT + 6)    ; l = pos, h = len
+        ld      a, l
+        cp      h
         ld      a, c
+        jr      nz, gl_edit             ; pos != len: engine
+        ld      a, h                    ; len
         cp      b
-        jr      nc, gl_full             ; buffer full: drop char
-        pop     af
-        ld      (de), a
-        inc     de
-        inc     c
+        jr      nc, gl_loop             ; buffer full: drop char
+        ld      hl, (GTLED_SEAT + 4)    ; base
+        ld      e, a
+        ld      d, 0
+        add     hl, de                  ; hl = base + len
+        ld      (hl), c                 ; store the char
+        ld      hl, GTLED_SEAT + 6
+        inc     (hl)                    ; pos++
+        inc     hl
+        inc     (hl)                    ; len++
+        ld      a, c
         call    C_CONOUT                ; echo
         jr      gl_loop
-gl_full:
-        pop     af
-        jr      gl_loop
-gl_bs:
+gl_bsdel:
+        ld      c, a                    ; c = key (08h or 7fh)
+        ld      hl, (GTLED_SEAT + 6)    ; l = pos, h = len
+        ld      a, l
+        cp      h
+        jr      z, gl_bsend             ; at the end: both = BS
         ld      a, c
+        jr      gl_edit                 ; mid-line: engine
+gl_bsend:
+        ld      a, (GTLED_SEAT + 7)     ; len
         or      a
         jr      z, gl_loop
-        dec     c
-        dec     de
-        ld      a, 008h
-        call    C_CONOUT
-        ld      a, ' '
-        call    C_CONOUT
-        ld      a, 008h
-        call    C_CONOUT
+        dec     a
+        ld      l, a
+        ld      h, a
+        ld      (GTLED_SEAT + 6), hl    ; pos = len - 1, len--
+        ld      hl, gl_bsseq
+        call    C_PRTMSG                ; BS, space, BS
         jr      gl_loop
+gl_edit:
+        push    af                      ; save the key code: the
+        ld      a, (GTLED_SEAT)         ; magic test clobbers a
+        cp      'G'
+        jr      nz, gl_eno              ; no engine: ignore
+        pop     af                      ; restore the key code
+        call    GTLED_SEAT + 10         ; engine entry (a = code)
+        jr      gl_loop
+gl_eno:
+        pop     af
+        jr      gl_loop
+gl_bsseq:
+        db      008h, ' ', 008h, 0
 gl_enter:
-        xor     a
-        ld      (de), a
+        ld      hl, (GTLED_SEAT + 4)    ; base
+        ld      a, (GTLED_SEAT + 7)     ; len
+        ld      e, a
+        ld      d, 0
+        add     hl, de                  ; hl = base + len
+        ld      (hl), 0                 ; terminate
         call    C_CRLF
-        ld      a, c
+        ld      a, e                    ; a = length
         pop     hl
         pop     de
         pop     bc

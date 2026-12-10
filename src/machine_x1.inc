@@ -6,6 +6,7 @@ SIGADDR         equ     0e100h          ; harness signature
 LASTCMD         equ     0e110h          ; 32 bytes: last command line
 KEYLOGN         equ     0e13fh          ; 1 byte: logged key count
 KEYLOG          equ     0e140h          ; 64 bytes: accepted key codes
+GTLED_SEAT      equ     0e180h          ; GTLEDIT engine seat (roadmap 175): 0e180h..0e2ffh
 LINEBUF         equ     0e300h          ; shell line input buffer
 SUBBUF          equ     0e380h          ; E-command input buffer
 STACKTOP        equ     0e000h

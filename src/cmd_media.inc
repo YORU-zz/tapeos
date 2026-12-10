@@ -1109,33 +1109,36 @@ cmd_fdread:
         call    skip_sp
         call    parse_name
         jp      c, err_exit
+        call    fr_load_byname
+        jp      c, err_exit
+        call    prt_name
+        ld      hl, msg_tload           ; " LOADED"
+        call    C_PRTMSG
+        jp      shell_loop
+
+; fr_load_byname: load the file named in NAMEBUF to its
+; recorded load address, silently. carry set on any failure
+; (unreadable disk, no such file, read error). Shared by the
+; R command and the boot-time GTLEDIT load (roadmap 175).
+fr_load_byname:
         call    fs_begin
-        jp      c, err_exit
+        ret     c
         call    find_entry
-        jp      c, err_exit
+        ret     c
+        ; the entry's start / size / load address land on the
+        ; consecutive fr_start / fr_size / fr_ptr block, and
+        ; fr_rec / fr_full / fr_rem derive from them by word
+        ; copies (fr_rem and fr_full are declared in that order
+        ; so (fr_size) copies low -> rem, high -> full).
         ld      de, 10
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
-        inc     hl
-        ld      (fr_start), de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
-        inc     hl
-        ld      (fr_size), de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
-        ld      (fr_ptr), de            ; destination = load addr
+        add     hl, de                  ; hl = entry + 10
+        ld      de, fr_start
+        ld      bc, 6
+        ldir
         ld      hl, (fr_start)
         ld      (fr_rec), hl
         ld      hl, (fr_size)
-        ld      a, h
-        ld      (fr_full), a            ; whole sectors
-        ld      a, l
-        ld      (fr_rem), a             ; trailing bytes
+        ld      (fr_rem), hl            ; rem = low, full = high
 fr_flp:
         ld      a, (fr_full)
         or      a
@@ -1143,7 +1146,7 @@ fr_flp:
         ld      de, (fr_rec)
         ld      hl, (fr_ptr)
         call    fs_read
-        jp      c, err_exit
+        ret     c
         ld      hl, (fr_rec)
         inc     hl
         ld      (fr_rec), hl
@@ -1158,22 +1161,18 @@ fr_flp:
 fr_remain:
         ld      a, (fr_rem)
         or      a
-        jr      z, fr_done
+        ret     z
         ld      de, (fr_rec)
         ld      hl, DIRBUF
         call    fs_read
-        jp      c, err_exit
+        ret     c
         ld      hl, DIRBUF
         ld      de, (fr_ptr)
         ld      a, (fr_rem)
         ld      c, a
         ld      b, 0
         ldir
-fr_done:
-        call    prt_name
-        ld      hl, msg_tload           ; " LOADED"
-        call    C_PRTMSG
-        jp      shell_loop
+        ret
 
 ; ---------------------------------------------------------------
 ; U [drv] - select the current drive for F / W / R (M5).
