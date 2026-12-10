@@ -1,0 +1,1686 @@
+; ---------------------------------------------------------------
+; TBIOVL - the TBI interactive overlay (roadmap 143).
+;
+; The interactive half of TBI, kept out of the base
+; binary (which sits at the tool-map cap): the TBI
+; driver loads this file at OVLBASE (0c800h) when an
+; interactive session starts and calls ovl_init. The
+; first three entries are a fixed jump table the base
+; calls; the rest serves the proof REPL and the Scheme
+; vector table at VECTAB.
+;
+; Contents:
+;   - source residency: ovl_srcsetup streams the
+;     source from FD into RAM (right behind the module
+;     and its heap) and builds the line table; from
+;     then on the base lexer's RAM reader serves every
+;     pass (registration re-runs, JIT compiles,
+;     fragments, edit fit checks).
+;   - fragment execution into FRAGCODE / FRAGLIT,
+;     against the registered program's variable
+;     environment (the direct mode core for 144).
+;   - line operations and line editing with the
+;     slot-fit rule: an edit inside a function body is
+;     measured before it is committed; a function that
+;     outgrows its slot (or its literal frame, or pulls
+;     in a new library routine) rejects the edit and
+;     the source is rolled back byte for byte. A
+;     committed edit rewrites the function's slot head
+;     with its JP stub, so the next call recompiles it
+;     from the resident source. The heap is never
+;     touched by an edit.
+;   - the Scheme vector operations (VECTAB): the
+;     (call) convention -- HL = argument and result,
+;     carry = failure. Long operations switch to a
+;     private stack under an error trap.
+;
+; The design mirrors SCI's overlay (roadmap 141) on
+; purpose: same addresses, same trap shapes. The
+; base's addresses come from ovlbase.inc, generated
+; by tools/mkovlbase.py from the base's symbol table.
+; See tbi-interactive-design-20261210.md.
+;
+; Error traps: two shapes, one idea (err unwinds by
+; loading (saved_sp) and returning through it).
+;   - invoke_hl (REPL side): swaps (saved_sp) for the
+;     caller's own frame; an error lands back inside
+;     invoke_hl, which restores state and reports
+;     (ovl_err). The message is printed by err itself.
+;   - w_enter (vector side): the caller is Scheme code
+;     on a foreign stack, so the op body runs on a
+;     private stack (OVL_STKTOP) with a trap frame
+;     pointing at the failure exit.
+;   - ed_apply arms a third, inner trap around the
+;     edit rebuild so a bad edit rolls back instead of
+;     unwinding out of the session.
+; Both outer funnels restore the module compile state
+; (outbase_v / litbase) on every exit.
+; ---------------------------------------------------------------
+
+        include "ovlbase.inc"
+
+; The scratch layout constants (STUBS_RAM, LINETAB,
+; FRANGE, EDITSAVE, FRAGCODE, FRAGLIT) come from
+; ovlbase.inc: they are equs in the shared core.
+
+E_BIG           equ     6
+E_FILE          equ     7
+K_RETURN        equ     094h
+OVL_STKTOP      equ     0da40h          ; private stack top
+FRAGFRAME       equ     0d840h          ; fragment FOR frame
+
+        org     OVLBASE
+
+        jp      ovl_init                ; +0
+        jp      ovl_repl                ; +3
+        jp      ovl_srcsetup            ; +6
+
+; ---------------------------------------------------------------
+; ovl_init: build the Scheme vector table.
+; ---------------------------------------------------------------
+ovl_init:
+        ld      hl, vt_src
+        ld      de, VECTAB
+        ld      b, 16
+vt_lp:
+        ld      a, 0c3h                 ; JP
+        ld      (de), a
+        inc     de
+        ld      a, (hl)
+        ld      (de), a
+        inc     hl
+        inc     de
+        ld      a, (hl)
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    vt_lp
+        ret
+
+vt_src:
+        dw      op0w, op1w, op2w, op3w
+        dw      op4w, op5w, op6w, op7w
+        dw      op8w, op9w, op10w, op_stub
+        dw      op_stub, op_stub, op_stub, op_stub
+
+op_stub:
+        scf
+        ret
+
+; ---------------------------------------------------------------
+; ovl_srcsetup: stream the source (src_rec / src_size,
+; set by drv_find_src) into RAM behind the module and
+; its heap, build the line table, zero the heap (the
+; rtentry pass a session skips) and snapshot the
+; closed library mask. Errors land in err.
+; ---------------------------------------------------------------
+ovl_srcsetup:
+        ld      hl, (total_padded)
+        ld      de, ORIGIN
+        add     hl, de
+        ld      de, (gtotal)
+        add     hl, de                  ; HL = buffer base
+        ld      (srcbase), hl
+        ld      de, (src_size)
+        add     hl, de
+        ld      (src_end), hl
+        ld      de, OVLBASE + 1
+        or      a
+        sbc     hl, de
+        jr      c, os_size_ok
+        ld      a, E_BIG
+        jp      err                     ; source too large
+os_size_ok:
+        ld      hl, (src_size)
+        ld      (os_left), hl
+        ld      hl, (src_rec)
+        ld      (os_rec), hl
+        ld      hl, (srcbase)
+        ld      (os_ptr), hl
+os_lp:
+        ld      hl, (os_left)
+        ld      a, h
+        or      l
+        jr      z, os_loaded
+        ld      de, 256
+        or      a
+        sbc     hl, de
+        jr      c, os_tail
+        ld      (os_left), hl
+        ld      de, (os_rec)
+        ld      hl, (os_ptr)
+        call    C_DREAD
+        jr      c, os_ioerr
+        ld      hl, (os_rec)
+        inc     hl
+        ld      (os_rec), hl
+        ld      hl, (os_ptr)
+        ld      de, 256
+        add     hl, de
+        ld      (os_ptr), hl
+        jr      os_lp
+os_tail:
+        ld      de, (os_rec)
+        ld      hl, DIRBUF
+        call    C_DREAD
+        jr      c, os_ioerr
+        ld      hl, DIRBUF
+        ld      de, (os_ptr)
+        ld      bc, (os_left)
+        ldir
+os_loaded:
+        ld      a, 1
+        ld      (src_mode), a
+        call    build_linetab
+        call    heap_clear
+        ld      hl, used_mask
+        ld      de, reg_mask
+        ld      bc, 4
+        ldir
+        call    set_felit
+        ret
+os_ioerr:
+        ld      a, E_FILE
+        jp      err
+
+; build_linetab: LINETAB[n] = the source offset of
+; line n+1; (line_cnt) = the number of lines. A final
+; line without an LF counts; a trailing LF does not
+; create a phantom line. More than LINEMAX lines is
+; E_BIG (via err).
+build_linetab:
+        ld      hl, 0
+        ld      (line_cnt), hl
+        ld      (bl_off), hl
+        ld      hl, (srcbase)
+        ld      (bl_ptr), hl
+bl_lp:
+        ld      hl, (bl_ptr)
+        ld      de, (src_end)
+        or      a
+        sbc     hl, de
+        ret     nc                      ; ptr >= end: done
+        ld      hl, (line_cnt)
+        ld      de, LINEMAX
+        or      a
+        sbc     hl, de
+        jr      c, bl_store
+        ld      a, E_BIG
+        jp      err
+bl_store:
+        ld      hl, (line_cnt)
+        add     hl, hl
+        ld      de, LINETAB
+        add     hl, de
+        ld      de, (bl_off)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      hl, (line_cnt)
+        inc     hl
+        ld      (line_cnt), hl
+bl_scan:
+        ld      hl, (bl_ptr)
+        ld      de, (src_end)
+        or      a
+        sbc     hl, de
+        ret     nc
+        ld      hl, (bl_ptr)
+        ld      a, (hl)
+        inc     hl
+        ld      (bl_ptr), hl
+        ld      hl, (bl_off)
+        inc     hl
+        ld      (bl_off), hl
+        cp      00ah
+        jr      z, bl_lp
+        jr      bl_scan
+
+; heap_clear: zero the module heap, as rtentry does
+; when the module is run.
+heap_clear:
+        ld      hl, (gtotal)
+        ld      a, h
+        or      l
+        ret     z
+        ld      b, h
+        ld      c, l
+        ld      hl, (total_padded)
+        ld      de, ORIGIN
+        add     hl, de
+hc_lp:
+        ld      (hl), 0
+        inc     hl
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, hc_lp
+        ret
+
+; ---------------------------------------------------------------
+; Shared state handling and the REPL-side trap.
+; ---------------------------------------------------------------
+
+; set_felit: (fe_litbase) := the module literal base.
+set_felit:
+        ld      hl, (litbase)
+        ld      (fe_litbase), hl
+        ret
+
+; state_restore: back to the module compile state.
+; Called on every trapped exit, success or failure.
+state_restore:
+        ld      hl, ORIGIN
+        ld      (outbase_v), hl
+        ld      hl, (fe_litbase)
+        ld      (litbase), hl
+        ret
+
+; invoke_hl: HL = routine. Calls it under the error
+; trap: a frame holding ih_out is pushed and
+; (saved_sp) pointed at it, so an error unwinds into
+; ih_out on both the success and failure paths.
+; Returns with (ovl_err) != 0 on error; the message
+; is err's own.
+invoke_hl:
+        ld      (ovl_tgt), hl
+        ld      hl, (saved_sp)
+        ld      (ovl_ssp), hl
+        ld      a, 1
+        ld      (ovl_err), a
+        ld      hl, ih_out
+        push    hl                      ; the trap frame
+        ld      (saved_sp), sp
+        ld      hl, (ovl_tgt)
+        call    ih_call
+        pop     hl                      ; success: drop frame
+        xor     a
+        ld      (ovl_err), a
+ih_out:
+        ld      hl, (ovl_ssp)
+        ld      (saved_sp), hl
+        call    state_restore
+        ld      a, (ovl_err)
+        or      a
+        ret
+ih_call:
+        jp      (hl)
+
+; ---------------------------------------------------------------
+; Fragment execution. The text (FRAGBUF, (frag_len)
+; bytes) is fed to the lexer through the base's RAM
+; reader, compiled twice (measure, emit) into
+; FRAGCODE with its literals at FRAGLIT, and called
+; with IX = the module heap base and IY = a small
+; scratch frame (for FOR loop slots; fragments have
+; no locals). The emit machinery's ORIGIN-based
+; addressing is reused by counting epc from
+; FRAGCODE - ORIGIN and the literal cursor from
+; FRAGLIT - ORIGIN. Library routines are callable
+; only when the registered program already links
+; them (a new used bit after the measure pass is
+; E_BIG, not a call into the void).
+; ---------------------------------------------------------------
+frag_exec:
+        call    set_felit
+        ld      hl, used_mask
+        ld      de, fe_mask
+        ld      bc, 4
+        ldir
+        call    fe_preset
+        ld      a, 1
+        ld      (pass), a
+        call    fe_parse
+        ; size gates: the module is untouched
+        ld      hl, (epc)
+        ld      de, FRAGCODE - ORIGIN + 129
+        or      a
+        sbc     hl, de
+        jr      nc, fe_big
+        ld      hl, (litcur)
+        ld      de, 129
+        or      a
+        sbc     hl, de
+        jr      nc, fe_big
+        ; library gate: no new bits over the closed set
+        ld      b, 4
+        ld      hl, used_mask
+        ld      de, reg_mask
+fe_mlp:
+        ld      a, (de)
+        cpl
+        and     (hl)
+        jr      nz, fe_big
+        inc     hl
+        inc     de
+        djnz    fe_mlp
+        ; emit pass
+        call    fe_preset
+        ld      a, 2
+        ld      (pass), a
+        call    fe_parse
+        call    fe_mrestore
+        call    state_restore
+        ; run it
+        ld      hl, (total_padded)
+        ld      de, ORIGIN
+        add     hl, de
+        push    hl
+        pop     ix                      ; heap base
+        ld      iy, FRAGFRAME
+        call    FRAGCODE
+        ret
+fe_big:
+        call    fe_mrestore
+        ld      a, E_BIG
+        jp      err
+fe_mrestore:
+        ld      hl, fe_mask
+        ld      de, used_mask
+        ld      bc, 4
+        ldir
+        ret
+
+; fe_preset: per-pass fragment compile state. The
+; reader is pointed at FRAGBUF directly (a rewind
+; would land back on the program source).
+fe_preset:
+        ld      hl, FRAGBUF
+        ld      (src_ptr), hl
+        ld      a, (frag_len)
+        ld      l, a
+        ld      h, 0
+        ld      de, FRAGBUF
+        add     hl, de
+        ld      (src_end), hl
+        ld      hl, 1
+        ld      (curline), hl
+        xor     a
+        ld      (pb_valid), a
+        ld      (lcount), a
+        ld      (loopdep), a
+        ld      (fordep), a
+        ld      hl, FRAGCODE - ORIGIN
+        ld      (epc), hl
+        ld      hl, ORIGIN
+        ld      (outbase_v), hl
+        ld      hl, FRAGLIT - ORIGIN
+        ld      (litbase), hl
+        ld      hl, 0
+        ld      (litcur), hl
+        ld      (label_cnt), hl
+        ld      (frame_user), hl
+        ld      a, 1
+        ld      (cfun_ret), a           ; int: RETURN expr ok
+        call    lex                     ; first token
+        ret
+
+; fe_parse: the fragment's statements + the return
+; epilogue. (frag_hasval) is set when the fragment
+; starts with RETURN (its value is the result).
+fe_parse:
+        xor     a
+        ld      (frag_hasval), a
+        ld      a, (tok)
+        cp      K_RETURN
+        jr      nz, fp_go
+        ld      a, 1
+        ld      (frag_hasval), a
+fp_go:
+        call    new_label
+        ld      (retlab), hl
+        call    parse_stmts
+        ld      hl, (retlab)
+        call    def_label
+        ld      a, 0c9h                 ; RET
+        call    e_b
+        ret
+
+; ---------------------------------------------------------------
+; Line addressing.
+; ---------------------------------------------------------------
+
+; la_info: HL = line number (1-based) -> HL = start
+; address of the line, BC = its length in bytes (the
+; LF not included). Carry set when the line does not
+; exist. Clobbers DE.
+la_info:
+        ld      (la_n), hl
+        ld      a, h
+        or      l
+        scf
+        ret     z                       ; line 0
+        ld      de, (line_cnt)
+        ld      a, h
+        cp      d
+        jr      c, la_ok
+        jr      nz, la_bad              ; above the count
+        ld      a, l
+        cp      e
+        jr      c, la_ok
+        jr      z, la_ok
+la_bad:
+        scf
+        ret
+la_ok:
+        ld      hl, (la_n)
+        dec     hl
+        add     hl, hl
+        ld      de, LINETAB
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; DE = start offset
+        ld      (la_soff), de
+        ; end offset: the next line's start minus its
+        ; LF; for the last line, the source end (minus
+        ; a trailing LF when there is one)
+        ld      hl, (la_n)
+        ld      de, (line_cnt)
+        or      a
+        sbc     hl, de
+        jr      z, la_last
+        ld      hl, (la_n)              ; = index + 1
+        add     hl, hl
+        ld      de, LINETAB
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        dec     de                      ; back over the LF
+        jr      la_len
+la_last:
+        ld      de, (src_size)
+        ld      a, d
+        or      e
+        jr      z, la_len               ; empty source
+        ld      hl, (srcbase)
+        add     hl, de
+        dec     hl
+        ld      a, (hl)
+        cp      00ah
+        jr      nz, la_len
+        dec     de                      ; trailing LF
+la_len:
+        ld      hl, (la_soff)
+        ex      de, hl
+        or      a
+        sbc     hl, de                  ; HL = length
+        ld      b, h
+        ld      c, l
+        ld      hl, (srcbase)
+        add     hl, de                  ; HL = start address
+        or      a
+        ret
+
+; ---------------------------------------------------------------
+; Line editing. The core ops move bytes in the
+; resident source and keep (src_end) / (src_size) in
+; step; they pre-check overflow before moving
+; anything, so a carry return leaves the source
+; untouched. ed_apply wraps a core op with the
+; classification, the rebuild (line table + pass 1)
+; and, for a function body, the slot-fit check and
+; the invalidation, all under an inner trap: any
+; failure rolls the source back byte for byte.
+; ---------------------------------------------------------------
+
+; lr_core: replace line (ed_line) with the text at
+; (ed_text), length (ed_tlen).
+lr_core:
+        ld      hl, (ed_line)
+        call    la_info
+        ret     c
+        ld      (lr_start), hl
+        ld      (lr_oldlen), bc
+        ld      hl, (ed_tlen)
+        or      a
+        sbc     hl, bc                  ; HL = delta
+        ld      (lr_delta), hl
+        ld      de, (src_end)
+        add     hl, de                  ; HL = new end
+        ld      (lr_newend), hl
+        ld      de, OVLBASE + 1
+        or      a
+        sbc     hl, de
+        jr      c, lr_go                ; new end <= OVLBASE
+        scf
+        ret
+lr_go:
+        ; the tail (from the old line's LF on) moves by
+        ; delta: backwards when growing, forwards when
+        ; shrinking
+        ld      hl, (lr_start)
+        ld      de, (lr_oldlen)
+        add     hl, de                  ; HL = tail source
+        ld      (lr_tsrc), hl
+        ld      de, (src_end)
+        ex      de, hl
+        or      a
+        sbc     hl, de                  ; HL = tail length
+        ld      (lr_tlen), hl
+        ld      a, h
+        or      l
+        jr      z, lr_copy
+        ld      hl, (lr_delta)
+        ld      a, h
+        or      l
+        jr      z, lr_copy
+        bit     7, h
+        jr      nz, lr_neg
+        ; grow: copy backwards
+        ld      hl, (lr_tsrc)
+        ld      de, (lr_tlen)
+        add     hl, de
+        dec     hl                      ; last tail byte
+        push    hl
+        ld      de, (lr_delta)
+        add     hl, de
+        ex      de, hl                  ; DE = dest last
+        pop     hl
+        ld      bc, (lr_tlen)
+        lddr
+        jr      lr_copy
+lr_neg:
+        ; shrink: copy forwards; dest = tsrc + delta
+        ld      hl, (lr_tsrc)
+        ld      de, (lr_delta)
+        add     hl, de
+        ex      de, hl                  ; DE = dest
+        ld      hl, (lr_tsrc)
+        ld      bc, (lr_tlen)
+        ldir
+lr_copy:
+        ld      hl, (ed_text)
+        ld      de, (lr_start)
+        ld      bc, (ed_tlen)
+        ld      a, b
+        or      c
+        jr      z, lr_upd
+        ldir
+lr_upd:
+        ld      hl, (lr_newend)
+        ld      (src_end), hl
+        ld      hl, (src_size)
+        ld      de, (lr_delta)
+        add     hl, de
+        ld      (src_size), hl
+        or      a
+        ret
+
+; li_core: insert the text at (ed_text), length
+; (ed_tlen), as a new line before line (ed_line);
+; (ed_line) = line count + 1 appends at the end.
+li_core:
+        ld      hl, (ed_line)
+        call    la_info
+        jr      c, li_app
+        ld      (lr_start), hl          ; insertion point
+        xor     a
+        ld      (li_lead), a
+        jr      li_move
+li_app:
+        ld      hl, (src_end)
+        ld      (lr_start), hl
+        ld      hl, (src_size)
+        ld      a, h
+        or      l
+        jr      z, li_lead0             ; empty source
+        ld      hl, (src_end)
+        dec     hl
+        ld      a, (hl)
+        cp      00ah
+        jr      z, li_lead0
+        ld      a, 1                    ; LF goes first
+        ld      (li_lead), a
+        jr      li_move
+li_lead0:
+        xor     a
+        ld      (li_lead), a
+li_move:
+        ld      hl, (ed_tlen)
+        inc     hl                      ; + 1 for the LF
+        ld      (li_inslen), hl
+        ld      de, (src_end)
+        add     hl, de
+        ld      (lr_newend), hl
+        ld      de, OVLBASE + 1
+        or      a
+        sbc     hl, de
+        jr      c, li_go
+        scf
+        ret
+li_go:
+        ; move the tail up by inslen (backwards copy)
+        ld      hl, (src_end)
+        ld      de, (lr_start)
+        or      a
+        sbc     hl, de                  ; HL = tail length
+        ld      (lr_tlen), hl
+        ld      a, h
+        or      l
+        jr      z, li_fill
+        ld      hl, (src_end)
+        dec     hl                      ; last tail byte
+        push    hl
+        ld      de, (li_inslen)
+        add     hl, de
+        ex      de, hl                  ; DE = dest last
+        pop     hl
+        ld      bc, (lr_tlen)
+        lddr
+li_fill:
+        ld      hl, (lr_start)
+        ld      a, (li_lead)
+        or      a
+        jr      z, li_txt
+        ld      (hl), 00ah
+        inc     hl
+li_txt:
+        ex      de, hl                  ; DE = write cursor
+        ld      hl, (ed_text)
+        ld      bc, (ed_tlen)
+        ld      a, b
+        or      c
+        jr      z, li_lf
+        ldir
+li_lf:
+        ld      a, (li_lead)
+        or      a
+        jr      nz, li_upd              ; LF already first
+        ld      a, 00ah
+        ld      (de), a
+li_upd:
+        ld      hl, (lr_newend)
+        ld      (src_end), hl
+        ld      hl, (src_size)
+        ld      de, (li_inslen)
+        add     hl, de
+        ld      (src_size), hl
+        or      a
+        ret
+
+; ld_core: delete line (ed_line).
+ld_core:
+        ld      hl, (ed_line)
+        call    la_info
+        ret     c
+        ld      (lr_start), hl
+        ld      (lr_oldlen), bc
+        ; removal = old length + 1 when an LF follows
+        ld      hl, (lr_start)
+        add     hl, bc                  ; at the LF / end
+        ld      de, (src_end)
+        or      a
+        sbc     hl, de
+        jr      nc, ld_nolf             ; at end: no LF
+        ld      hl, (lr_oldlen)
+        inc     hl
+        ld      (ld_rlen), hl
+        jr      ld_go
+ld_nolf:
+        ld      hl, (lr_oldlen)
+        ld      (ld_rlen), hl
+ld_go:
+        ld      hl, (lr_start)
+        ld      de, (ld_rlen)
+        add     hl, de                  ; HL = tail source
+        ld      (ld_tsrc), hl
+        ld      de, (src_end)
+        ex      de, hl
+        or      a
+        sbc     hl, de                  ; HL = tail length
+        ld      b, h
+        ld      c, l
+        ld      a, b
+        or      c
+        jr      z, ld_upd
+        ld      hl, (ld_tsrc)
+        ld      de, (lr_start)
+        ldir
+ld_upd:
+        ld      hl, (src_end)
+        ld      de, (ld_rlen)
+        or      a
+        sbc     hl, de
+        ld      (src_end), hl
+        ld      hl, (src_size)
+        or      a
+        sbc     hl, de
+        ld      (src_size), hl
+        or      a
+        ret
+
+
+; ed_classify: HL = line number -> A = 0 trailing
+; (free) / 1 function body (index in (ed_idx)) /
+; 2 forbidden (global section, a FUNC header line,
+; or the gap between functions). Carry set when the
+; line does not exist.
+ed_classify:
+        ld      (ed_line), hl
+        call    la_info
+        ret     c
+        ld      a, (fcount)
+        or      a
+        jr      z, ec_forbid            ; no functions
+        xor     a
+        ld      (ec_i), a
+ec_lp:
+        ld      a, (ec_i)
+        add     a, a
+        add     a, a
+        ld      l, a
+        ld      h, 0
+        ld      de, FRANGE
+        add     hl, de                  ; HL = &FRANGE[i]
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; DE = start line
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)                 ; BC = end line
+        ld      hl, (ed_line)
+        or      a
+        push    hl
+        sbc     hl, de                  ; line - start
+        pop     hl
+        jr      c, ec_forbid            ; before the FUNC
+        jr      z, ec_forbid            ; the header line
+        push    hl
+        or      a
+        sbc     hl, bc                  ; line - end
+        pop     hl
+        jr      c, ec_body              ; line < end: body
+        ; line >= end (the FRANGE end is the line
+        ; after ENDFUNC): try the next function
+        ld      a, (ec_i)
+        inc     a
+        ld      (ec_i), a
+        ld      hl, fcount
+        cp      (hl)
+        jr      c, ec_lp
+        xor     a                       ; trailing
+        ret
+ec_body:
+        ld      a, (ec_i)
+        ld      (ed_idx), a
+        ld      a, 1
+        or      a                       ; carry clear: line exists
+        ret
+ec_forbid:
+        ld      a, 2
+        or      a                       ; carry clear: line exists
+        ret
+
+; ed_fit: measure function (ed_idx) from the edited
+; source (the caller has rebuilt the tables). Carry
+; set when the new body outgrows its code slot or
+; its literal frame, or pulls in a library routine
+; the registration did not link. Errors in the
+; measure parse land in err (the caller's trap
+; turns them into a rollback).
+ed_fit:
+        ld      hl, used_mask
+        ld      de, fit_mask
+        ld      bc, 4
+        ldir
+        ld      a, (ed_idx)
+        ld      (jit_idx), a
+        call    jit_preset
+        ld      a, 1
+        ld      (pass), a
+        call    parse_function          ; measure
+        ; code capacity: next function's offset, or
+        ; the literal pool base for the last one
+        ld      a, (ed_idx)
+        inc     a
+        ld      hl, fcount
+        cp      (hl)
+        jr      nc, ef_last
+        call    ftab_ptr
+        ld      de, 16
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; DE = next addr
+        ld      hl, ORIGIN
+        ex      de, hl
+        or      a
+        sbc     hl, de                  ; HL = cap offset
+        jr      ef_cmp
+ef_last:
+        ld      hl, (litbase)
+ef_cmp:
+        ld      de, (epc)
+        or      a
+        sbc     hl, de                  ; carry = over
+        ret     c
+        ; literal capacity: next function's litstart,
+        ; or the pool size for the last one
+        ld      a, (ed_idx)
+        inc     a
+        ld      hl, fcount
+        cp      (hl)
+        jr      nc, ef_llast
+        call    ftab_ptr
+        ld      de, 30
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; DE = next litstart
+        ex      de, hl
+        jr      ef_lcmp
+ef_llast:
+        ld      hl, (libbase)
+        ld      de, (litbase)
+        or      a
+        sbc     hl, de                  ; HL = pool size
+ef_lcmp:
+        ld      de, (litcur)
+        or      a
+        sbc     hl, de                  ; carry = over
+        ret     c
+        ; library growth over the pre-measure mask
+        ld      b, 4
+        ld      hl, used_mask
+        ld      de, fit_mask
+ef_mlp:
+        ld      a, (de)
+        cpl
+        and     (hl)
+        jr      nz, ef_grow
+        inc     hl
+        inc     de
+        djnz    ef_mlp
+        or      a
+        ret
+ef_grow:
+        scf
+        ret
+
+; ed_inval: rewrite function (ed_idx)'s slot head
+; with JP stub_i, so the next call recompiles it
+; from the resident source.
+ed_inval:
+        ld      a, (ed_idx)
+        call    ftab_ptr
+        ld      de, 16
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; DE = slot address
+        ld      a, (ed_idx)
+        ld      c, a
+        ld      b, 0
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl                  ; *4
+        add     hl, bc                  ; *5
+        ld      bc, STUBS_RAM
+        add     hl, bc                  ; HL = stub address
+        ex      de, hl                  ; DE = stub, HL = slot
+        ld      (hl), 0c3h              ; JP stub_i
+        inc     hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ret
+
+; ed_apply: perform the edit in (ed_kind) (0 put /
+; 1 insert / 2 delete), (ed_line), (ed_text),
+; (ed_tlen). Carry set on any failure; on failure
+; the source, the tables and the module are exactly
+; as before the call.
+ed_apply:
+        ; ---- classify ----
+        ld      a, (ed_kind)
+        cp      1
+        jr      z, ea_ins
+        ld      hl, (ed_line)
+        call    ed_classify
+        ret     c
+        jr      ea_cls
+ea_ins:
+        ld      hl, (ed_line)
+        ld      a, h
+        or      l
+        scf
+        ret     z                       ; line 0
+        ld      de, (line_cnt)
+        inc     de                      ; count + 1
+        ld      a, h
+        cp      d
+        jr      c, ea_ins2              ; below append
+        jr      nz, ea_bad              ; beyond append
+        ld      a, l
+        cp      e
+        jr      c, ea_ins2
+        jr      z, ea_trail             ; append
+ea_bad:
+        scf
+        ret
+ea_trail:
+        xor     a
+        jr      ea_cls
+ea_ins2:
+        ld      hl, (ed_line)
+        call    ed_classify
+        ret     c
+ea_cls:
+        ld      (ed_class), a
+        cp      2
+        scf
+        ret     z                       ; forbidden
+        ; ---- save the old line (put / delete) ----
+        ld      a, (ed_kind)
+        cp      1
+        jr      z, ea_arm
+        ld      hl, (ed_line)
+        call    la_info
+        ret     c
+        ld      a, b
+        or      a
+        scf
+        ret     nz                      ; line > 255 bytes
+        ld      (ed_savelen), bc
+        ld      de, EDITSAVE
+        ld      a, b
+        or      c
+        jr      z, ea_arm
+        ldir
+ea_arm:
+        ; snapshot the library mask for the rollback
+        ld      hl, used_mask
+        ld      de, ed_mask
+        ld      bc, 4
+        ldir
+        ; insert: the line count must stay in range
+        ld      a, (ed_kind)
+        cp      1
+        jr      nz, ea_trap
+        ld      hl, (line_cnt)
+        ld      de, LINEMAX
+        or      a
+        sbc     hl, de
+        jr      c, ea_trap              ; count < LINEMAX
+        scf
+        ret
+ea_trap:
+        ; ---- arm the inner trap ----
+        ld      hl, (saved_sp)
+        ld      (ed_ssp), hl
+        ld      hl, ed_fail
+        push    hl
+        ld      (saved_sp), sp
+        ; ---- apply the core op ----
+        ld      a, (ed_kind)
+        or      a
+        jr      z, ea_put
+        cp      1
+        jr      z, ea_doin
+        call    ld_core
+        jr      ea_applied
+ea_put:
+        call    lr_core
+        jr      ea_applied
+ea_doin:
+        call    li_core
+ea_applied:
+        jr      c, ea_abort             ; overflow: unmoved
+        call    build_linetab
+        call    pass1                   ; rebuild FRANGE
+        ld      a, (ed_class)
+        or      a
+        jr      z, ea_done              ; trailing
+        call    ed_fit
+        jr      c, ea_fail2
+        call    ed_inval
+ea_done:
+        pop     hl                      ; drop the trap frame
+        ld      hl, (ed_ssp)
+        ld      (saved_sp), hl
+        or      a
+        ret
+ea_abort:
+        pop     hl
+        ld      hl, (ed_ssp)
+        ld      (saved_sp), hl
+        scf
+        ret
+ea_fail2:
+        pop     hl                      ; discard the frame
+        jr      ed_fail_body
+ed_fail:
+        ; err unwound into here (frame already used)
+ed_fail_body:
+        ld      hl, (ed_ssp)
+        ld      (saved_sp), hl
+        call    ed_rollback
+        call    build_linetab
+        call    pass1
+        ld      hl, ed_mask
+        ld      de, used_mask
+        ld      bc, 4
+        ldir
+        scf
+        ret
+
+; ed_rollback: undo the core op with its inverse.
+; Cannot overflow (it restores a state that fit).
+ed_rollback:
+        ld      a, (ed_kind)
+        or      a
+        jr      z, er_put
+        cp      1
+        jr      z, er_ins
+        ; delete -> re-insert the saved line
+        ld      hl, EDITSAVE
+        ld      (ed_text), hl
+        ld      hl, (ed_savelen)
+        ld      (ed_tlen), hl
+        jp      li_core
+er_ins:
+        ; insert -> delete the inserted line
+        jp      ld_core
+er_put:
+        ld      hl, EDITSAVE
+        ld      (ed_text), hl
+        ld      hl, (ed_savelen)
+        ld      (ed_tlen), hl
+        jp      lr_core
+
+; ---------------------------------------------------------------
+; Scheme vector operations. HL = argument on entry;
+; HL = result, carry = failure on exit. Every op
+; runs its body on the private stack under the
+; error trap (w_enter), like SCI's long ops.
+; ---------------------------------------------------------------
+op0w:
+        ld      de, body_register
+        jr      opw
+op1w:
+        ld      de, body_fragment
+        jr      opw
+op2w:
+        ld      de, body_lineget
+        jr      opw
+op3w:
+        xor     a
+        ld      (ed_kind), a
+        ld      de, body_lineedit
+        jr      opw
+op4w:
+        ld      a, 1
+        ld      (ed_kind), a
+        ld      de, body_lineedit
+        jr      opw
+op5w:
+        ld      a, 2
+        ld      (ed_kind), a
+        ld      de, body_lineedit
+        jr      opw
+op6w:
+        ld      de, body_runall
+        jr      opw
+op7w:
+        ld      de, body_globget
+        jr      opw
+op8w:
+        ld      de, body_linecount
+        jr      opw
+op9w:
+        ld      de, body_funcstart
+        jr      opw
+op10w:
+        ld      de, body_funcend
+opw:
+        ld      (w_body), de
+        jp      w_enter
+
+; w_enter: HL = the op argument. Runs (w_body) on
+; the private stack; an error unwinds to w_fail.
+; Exits through w_leave with the host stack restored.
+w_enter:
+        ld      (w_arg), hl
+        pop     hl                      ; caller's return addr
+        ld      (w_ret), hl
+        ld      (w_hostsp), sp
+        ld      hl, (saved_sp)
+        ld      (w_ssp), hl
+        ld      sp, OVL_STKTOP
+        ld      hl, w_fail
+        push    hl
+        ld      (saved_sp), sp          ; err unwinds to w_fail
+        ld      hl, (w_arg)
+        ld      de, (w_body)
+        call    we_call
+        jr      w_leave
+we_call:
+        ex      de, hl
+        jp      (hl)
+w_fail:
+        ld      hl, 0
+        scf
+w_leave:
+        ld      (w_val), hl
+        jr      c, w_setcy
+        xor     a
+        jr      w_st
+w_setcy:
+        ld      a, 1
+w_st:
+        ld      (w_cy), a
+        ld      hl, (w_ssp)
+        ld      (saved_sp), hl
+        call    state_restore
+        ld      sp, (w_hostsp)
+        ld      hl, (w_ret)
+        push    hl
+        ld      a, (w_cy)
+        or      a
+        ld      hl, (w_val)
+        ret     z
+        scf
+        ret
+
+; op 0 body: register the program named in FRAGBUF,
+; then set up the resident source.
+body_register:
+        xor     a
+        ld      (src_mode), a           ; the source is on FD
+        ld      hl, FRAGBUF
+        ld      de, name_src
+        call    name_copy
+        call    drv_find_src
+        call    tbi_register
+        call    ovl_srcsetup
+        ld      hl, 0
+        ret
+
+; op 1 body: run the FRAGBUF text as a fragment.
+; The argument is the text length.
+body_fragment:
+        ld      a, (w_arg)
+        ld      (frag_len), a
+        call    frag_exec
+        ret                             ; HL = the value
+
+; op 2 body: copy line (w_arg) into FRAGBUF; the
+; result is its length.
+body_lineget:
+        ld      hl, (w_arg)
+        call    la_info
+        ret     c
+        ld      a, b
+        or      a
+        scf
+        ret     nz                      ; longer than 255
+        push    bc
+        ld      de, FRAGBUF
+        ld      a, b
+        or      c
+        jr      z, blg_nul
+        ldir
+blg_nul:
+        xor     a
+        ld      (de), a
+        pop     hl                      ; HL = length
+        or      a
+        ret
+
+; ops 3-5 body: line edit; the line number is the
+; argument, the text is in FRAGBUF (put / insert).
+body_lineedit:
+        ld      hl, (w_arg)
+        ld      (ed_line), hl
+        ld      hl, FRAGBUF
+        ld      (ed_text), hl
+        call    frag_strlen
+        ret     c                       ; text over 255
+        ld      (ed_tlen), hl
+        call    ed_apply
+        ret     c
+        ld      hl, 0
+        ret
+
+; frag_strlen: HL = length of the FRAGBUF text (up
+; to a NUL or LF); carry when over 255 bytes.
+frag_strlen:
+        ld      hl, FRAGBUF
+        ld      bc, 0
+fs_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, fs_dn
+        cp      00ah
+        jr      z, fs_dn
+        inc     hl
+        inc     bc
+        ld      a, b
+        or      a
+        jr      z, fs_lp
+        scf
+        ret
+fs_dn:
+        ld      h, b
+        ld      l, c
+        or      a
+        ret
+
+; op 6 body: run the whole program (call ORIGIN).
+body_runall:
+        call    ORIGIN
+        ret                             ; HL = main's value
+
+; op 7 body: the value of scalar global (w_arg).
+body_globget:
+        ld      a, (w_arg + 1)
+        or      a
+        scf
+        ret     nz
+        ld      a, (w_arg)
+        ld      hl, gcount
+        cp      (hl)
+        jr      c, bg_go
+        scf
+        ret
+bg_go:
+        call    gtab_ptr                ; HL = entry
+        ld      de, 18
+        add     hl, de
+        ld      a, (hl)                 ; kind
+        cp      2
+        jr      c, bg_scalar
+        scf                             ; an array
+        ret
+bg_scalar:
+        ld      (bg_kind), a
+        ld      de, -2
+        add     hl, de                  ; &off (+16)
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; DE = offset
+        ld      hl, (total_padded)
+        add     hl, de
+        ld      de, ORIGIN
+        add     hl, de                  ; HL = heap address
+        ld      a, (bg_kind)
+        or      a
+        jr      nz, bg_char
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        or      a
+        ret
+bg_char:
+        ld      a, (hl)
+        ld      l, a
+        ld      h, 0
+        or      a
+        ret
+
+; op 8 body: the source line count.
+body_linecount:
+        ld      hl, (line_cnt)
+        ret
+
+; ops 9 / 10 bodies: a function's start / end line.
+body_funcstart:
+        ld      de, 0
+        jr      bf_go
+body_funcend:
+        ld      de, 2
+bf_go:
+        ld      (bf_off), de
+        ld      a, (w_arg + 1)
+        or      a
+        scf
+        ret     nz
+        ld      a, (w_arg)
+        ld      hl, fcount
+        cp      (hl)
+        jr      c, bf_ok
+        scf
+        ret
+bf_ok:
+        add     a, a
+        add     a, a                    ; *4
+        ld      l, a
+        ld      h, 0
+        ld      de, (bf_off)
+        add     hl, de
+        ld      de, FRANGE
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        ld      a, (bf_off)
+        or      a
+        jr      z, bf_ret               ; start line
+        dec     hl                      ; end: ENDFUNC line
+bf_ret:
+        or      a
+        ret
+
+; ---------------------------------------------------------------
+; The REPL (minimal; the full front end is roadmap
+; 144). Entered by JP from the driver.
+;   <line>          run the line as a fragment
+;   /g              run the whole program
+;   /l [a [b]]      list source lines
+;   /e n <text>     replace line n
+;   /i n <text>     insert <text> before line n
+;   /d n            delete line n
+;   /q              back to the shell
+; ---------------------------------------------------------------
+ovl_repl:
+        call    set_felit
+rp_loop:
+        ld      hl, msg_prompt
+        call    C_PRTMSG
+        ld      hl, FRAGBUF
+        ld      b, 80
+        call    C_GETLIN
+        ld      (frag_len), a
+        ld      l, a
+        ld      h, 0
+        ld      de, FRAGBUF
+        add     hl, de
+        ld      (hl), 0                 ; NUL-terminate
+        or      a
+        jr      z, rp_loop              ; empty line
+        ld      a, (FRAGBUF)
+        cp      '/'
+        jr      z, rp_cmd
+        ld      hl, frag_body
+        call    invoke_hl
+        jr      nz, rp_loop             ; error (printed)
+        ld      a, (frag_hasval)
+        or      a
+        jr      z, rp_loop
+        call    print_result
+        jr      rp_loop
+rp_cmd:
+        ld      a, (FRAGBUF + 1)
+        cp      'q'
+        jr      z, rp_quit
+        cp      'g'
+        jr      z, rp_go
+        cp      'l'
+        jp      z, rp_list
+        cp      'e'
+        jp      z, rp_edit
+        cp      'i'
+        jp      z, rp_ins
+        cp      'd'
+        jp      z, rp_del
+rp_what:
+        ld      a, '?'
+        call    C_CONOUT
+        call    C_CRLF
+        jr      rp_loop
+rp_quit:
+        ld      sp, (saved_sp)
+        ret
+rp_go:
+        ld      hl, run_body
+        call    invoke_hl
+        jr      nz, rp_loop
+        call    print_result
+        jr      rp_loop
+
+; frag_body: run one fragment (under invoke_hl).
+frag_body:
+        call    frag_exec
+        ld      (frag_val), hl
+        ret
+
+; run_body: run the program (under invoke_hl).
+run_body:
+        call    ORIGIN
+        ld      (frag_val), hl
+        ret
+
+; print_result: "= <frag_val>" and a newline.
+print_result:
+        ld      hl, msg_eq
+        call    C_PRTMSG
+        ld      hl, (frag_val)
+        call    print_dec
+        jp      C_CRLF
+
+rp_edit:
+        xor     a
+        ld      (ed_kind), a
+        jr      rp_doedit
+rp_ins:
+        ld      a, 1
+        ld      (ed_kind), a
+rp_doedit:
+        call    rp_editparse
+        jr      c, rp_what
+        call    ed_apply
+        jp      nc, rp_loop
+        jr      rp_ng
+rp_del:
+        ld      a, 2
+        ld      (ed_kind), a
+        ld      hl, FRAGBUF + 2
+        call    skip_sp
+        call    parse_num
+        jr      c, rp_what
+        ld      (ed_line), hl
+        call    ed_apply
+        jp      nc, rp_loop
+rp_ng:
+        ld      hl, msg_ng
+        call    C_PRTMSG
+        call    C_CRLF
+        jp      rp_loop
+
+; rp_editparse: parse "n <text>" from FRAGBUF+2 into
+; (ed_line) / (ed_text) / (ed_tlen). Carry when
+; there is no number.
+rp_editparse:
+        ld      hl, FRAGBUF + 2
+        call    skip_sp
+        call    parse_num
+        ret     c
+        ld      (ed_line), hl           ; HL = the value
+        ld      hl, (rp_ptr)
+        ld      a, (hl)
+        cp      ' '
+        jr      nz, rep_notext
+        inc     hl
+rep_notext:
+        ld      (ed_text), hl
+        ld      de, FRAGBUF
+        ld      a, (frag_len)
+        ld      l, a
+        ld      h, 0
+        add     hl, de                  ; HL = input end
+        ld      de, (ed_text)
+        or      a
+        sbc     hl, de
+        ld      (ed_tlen), hl
+        or      a
+        ret
+
+rp_list:
+        ld      hl, 1
+        ld      (rl_first), hl
+        ld      hl, (line_cnt)
+        ld      (rl_last), hl
+        ld      hl, FRAGBUF + 2
+        call    skip_sp
+        call    parse_num
+        jr      c, rl_go                ; no numbers: all
+        ld      (rl_first), hl
+        ld      (rl_last), hl
+        ld      hl, (rp_ptr)
+        call    skip_sp
+        call    parse_num
+        jr      c, rl_go
+        ld      (rl_last), hl
+rl_go:
+        ; clamp the last line to the line count
+        ld      hl, (rl_last)
+        ld      de, (line_cnt)
+        or      a
+        sbc     hl, de
+        jr      c, rl_lp
+        jr      z, rl_lp
+        ld      hl, (line_cnt)
+        ld      (rl_last), hl
+rl_lp:
+        ld      hl, (rl_first)
+        ld      de, (rl_last)
+        or      a
+        sbc     hl, de
+        jr      z, rl_one               ; first == last: do it
+        jp      nc, rp_loop             ; first > last: done
+rl_one:
+        ld      hl, (rl_first)
+        call    print_dec
+        ld      a, ':'
+        call    C_CONOUT
+        ld      a, ' '
+        call    C_CONOUT
+        ld      hl, (rl_first)
+        call    la_info
+        jr      c, rl_next
+rl_pr:
+        ld      a, b
+        or      c
+        jr      z, rl_eol
+        ld      a, (hl)
+        push    hl
+        push    bc
+        call    C_CONOUT
+        pop     bc
+        pop     hl
+        inc     hl
+        dec     bc
+        jr      rl_pr
+rl_eol:
+        call    C_CRLF
+rl_next:
+        ld      hl, (rl_first)
+        inc     hl
+        ld      (rl_first), hl
+        jr      rl_lp
+
+; skip_sp: advance HL past spaces.
+skip_sp:
+        ld      a, (hl)
+        cp      ' '
+        ret     nz
+        inc     hl
+        jr      skip_sp
+
+; parse_num: HL = text -> HL = value, (rp_ptr) past
+; the digits; carry set when there are no digits.
+parse_num:
+        ld      de, 0
+        xor     a
+        ld      (pn_seen), a
+pn_lp:
+        ld      a, (hl)
+        cp      '0'
+        jr      c, pn_dn
+        cp      '9' + 1
+        jr      nc, pn_dn
+        ld      a, 1
+        ld      (pn_seen), a
+        ld      a, (hl)
+        sub     '0'
+        push    hl
+        ld      h, d
+        ld      l, e
+        add     hl, hl
+        ld      b, h
+        ld      c, l
+        add     hl, hl
+        add     hl, hl
+        add     hl, bc                  ; value * 10
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ex      de, hl
+        pop     hl
+        inc     hl
+        jr      pn_lp
+pn_dn:
+        ld      (rp_ptr), hl
+        ex      de, hl
+        ld      a, (pn_seen)
+        or      a
+        ret     nz                      ; digits: carry clear
+        scf
+        ret
+
+msg_prompt: db  "TBI> ", 0
+msg_eq: db      "= ", 0
+msg_ng: db      "NG", 0
+
+; ---------------------------------------------------------------
+; Overlay variables (in the loaded image).
+; ---------------------------------------------------------------
+frag_len: db    0
+frag_hasval: db 0
+frag_val: dw    0
+fe_litbase: dw  0
+reg_mask: defs  4
+fe_mask: defs   4
+line_cnt: dw    0
+bl_ptr: dw      0
+bl_off: dw      0
+os_left: dw     0
+os_rec: dw      0
+os_ptr: dw      0
+ovl_tgt: dw     0
+ovl_ssp: dw     0
+ovl_err: db     0
+la_n: dw        0
+la_soff: dw     0
+lr_start: dw    0
+lr_oldlen: dw   0
+lr_delta: dw    0
+lr_newend: dw   0
+lr_tsrc: dw     0
+lr_tlen: dw     0
+li_lead: db     0
+li_inslen: dw   0
+ld_rlen: dw     0
+ld_tsrc: dw     0
+ec_i: db        0
+ed_kind: db     0
+ed_class: db    0
+ed_idx: db      0
+ed_line: dw     0
+ed_text: dw     0
+ed_tlen: dw     0
+ed_savelen: dw  0
+ed_mask: defs   4
+ed_ssp: dw      0
+fit_mask: defs  4
+bg_kind: db     0
+bf_off: dw      0
+w_body: dw      0
+w_arg: dw       0
+w_ret: dw       0
+w_hostsp: dw    0
+w_ssp: dw       0
+w_val: dw       0
+w_cy: db        0
+rp_ptr: dw      0
+pn_seen: db     0
+rl_first: dw    0
+rl_last: dw     0
+
+        end

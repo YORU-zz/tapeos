@@ -13,8 +13,40 @@
 ; the freshly compiled code with the caller's stack
 ; untouched. See ourobo-ros/tinybasic.md for the design.
 ;
+; Roadmap 143 adds the interactive session (the SCI 141
+; pattern, shared by design): the launch forms are
+;   TBI file [args...]  register and run (the classic
+;                 form; roadmap 124 argument handling)
+;   TBI -i [file] register only, load the source into
+;                 RAM, then the interactive prompt in
+;                 the TBIOVL overlay ("-i" and the
+;                 source name are consumed; the rest of
+;                 the arguments are the program's)
+;   TBI             the SRC: prompt, then run (classic)
+; The interactive half (source residency, line table,
+; fragment execution, line editing, the Scheme vector
+; table) lives in the overlay file TBIOVL, loaded at
+; OVLBASE when an interactive session starts; the base
+; binary stays inside the tool-map cap. See
+; tbi-interactive-design-20261210.md and tbiovl.z80.
+;
 ; Load address 04000h like every TapeOS tool.
 ; ---------------------------------------------------------------
+
+TBI_BUILD       equ     1               ; tbcore.inc seams
+
+; ---- interactive scratch map (roadmap 143) ----
+OVLBASE         equ     0c800h          ; TBIOVL image
+OVLSIZE         equ     3328            ; ..0d4ffh (DIRBUF)
+FRAGCODE        equ     0d740h          ; fragment code (128)
+FRAGLIT         equ     0d7c0h          ; fragment literals (128)
+VECTAB          equ     0d600h          ; Scheme vector table
+FRAGBUF         equ     0d640h          ; fragment / line text
+STUBS_RAM       equ     06a00h          ; JIT stubs (RAM-made)
+LINETAB         equ     06a60h          ; line offset table
+LINEMAX         equ     512             ; lines (LINETAB 1 KB)
+FRANGE          equ     06e60h          ; function line ranges
+EDITSAVE        equ     06ea0h          ; edit rollback line
 
         org     04000h
 
@@ -37,20 +69,29 @@ driver_start:
         ld      (hl), 0ffh              ; running
         ld      hl, drv_banner
         call    C_PRTMSG
-        ; SRC: argv[0] when the shell passed one on the
-        ; G line (roadmap 124), else the SRC: prompt as
-        ; before.  An argument taken as the source name
-        ; is then consumed (arg_consume0): the program
-        ; sees only the arguments after it, the same view
-        ; a compiled program gets from its own G line.
-        xor     a                       ; argument 0
+        call    gen_stubs               ; JIT stubs -> RAM
+        ; ---- launch arguments (ARGADR, roadmap 82) ----
+        ; argv[0] = "-i" selects the interactive form
+        ; (roadmap 143); anything else is the source
+        ; name of the classic form (roadmap 124).
+        xor     a
         call    arg_get
-        jr      c, drv_srcp
+        jr      c, drv_prompt           ; no arguments
+        ld      de, str_dashi
+        call    str_eq                  ; Z iff argv[0]="-i"
+        jr      nz, drv_argname
+        ; ---- interactive form ----
+        call    arg_consume0            ; drop "-i"
+        xor     a
+        call    arg_get
+        jr      c, drv_iprompt          ; no source name
         ld      de, name_src
         call    name_copy
-        call    arg_consume0
-        jr      drv_have
-drv_srcp:
+        call    arg_consume0            ; drop the name:
+                                        ; the program sees
+                                        ; only the rest
+        jr      drv_int
+drv_iprompt:
         ld      hl, msg_srcp
         call    C_PRTMSG
         ld      hl, linebuf
@@ -61,8 +102,65 @@ drv_srcp:
         ld      hl, linebuf
         ld      de, name_src
         call    name_copy
-drv_have:
-        ; find the source file
+        jr      drv_int
+drv_argname:
+        ; classic form: argv[0] is the source name
+        ; (roadmap 124), consumed so the program sees
+        ; only the arguments after it.
+        xor     a
+        call    arg_get
+        ld      de, name_src
+        call    name_copy
+        call    arg_consume0
+        jr      drv_run
+drv_prompt:
+        ld      hl, msg_srcp
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 80
+        call    C_GETLIN
+        or      a
+        ret     z                       ; empty: back to shell
+        ld      hl, linebuf
+        ld      de, name_src
+        call    name_copy
+drv_run:
+        call    drv_find_src
+        call    tbi_register
+        call    drv_okprint
+        call    ORIGIN                  ; run the module
+        ret
+drv_int:
+        call    drv_find_src
+        call    load_ovl
+        ld      a, E_FILE
+        jp      c, err                  ; TBIOVL missing
+        call    tbi_register
+        call    drv_okprint
+        call    OVLBASE + 6             ; ovl_srcsetup:
+                                        ; source -> RAM,
+                                        ; line table,
+                                        ; heap cleared
+        jp      OVLBASE + 3             ; ovl_repl
+
+drv_banner: db  "TBI - TinyBASIC INTERPRETER", 13, 10, 0
+str_dashi: db   "-i", 0
+
+; str_eq: compare the NUL-terminated strings at HL and
+; DE. Z set iff equal. Clobbers A, DE, HL.
+str_eq:
+        ld      a, (de)
+        cp      (hl)
+        ret     nz
+        inc     de
+        inc     hl
+        or      a
+        jr      nz, str_eq
+        ret
+
+; drv_find_src: locate (name_src) on the current disk
+; and set the module parameters. Errors land in err.
+drv_find_src:
         call    dir_begin
         ld      a, E_FILE
         jp      c, err                  ; not a TOSD disk
@@ -88,7 +186,25 @@ drv_have:
         ld      (outbase_v), hl
         ld      hl, 0
         ld      (rt_stub), hl
-        ; ---- pass 1 + measure + layout (as in TBC) ----
+        ret
+
+; drv_okprint: the classic "OK <bodysize>" line.
+drv_okprint:
+        ld      hl, msg_ok
+        call    C_PRTMSG
+        ld      hl, (bodysize)
+        call    print_dec
+        jp      C_CRLF
+
+; ---------------------------------------------------------------
+; tbi_register: pass 1 + measure + layout + skeleton +
+; library, without running the module. Shared by the
+; classic form, the interactive session and vector
+; op 0. Errors land in err (interactive callers trap
+; them). On return the status block holds OK +
+; bodysize, as before.
+; ---------------------------------------------------------------
+tbi_register:
         call    pass1
         ld      a, 1
         ld      (pass), a
@@ -136,12 +252,8 @@ sk_lp:
         ld      a, (jit_i)
         ld      e, a
         ld      d, 0
-        add     hl, de                  ; *5 (stub size; was
-                                        ; *4, which misdispatched
-                                        ; function index >= 3 --
-                                        ; bug fix, roadmap id 63;
-                                        ; same fix as sci.z80)
-        ld      de, stubs
+        add     hl, de                  ; *5 (stub size)
+        ld      de, STUBS_RAM
         add     hl, de
         call    e_w                     ; stub address (absolute)
         ld      a, (jit_i)
@@ -150,7 +262,7 @@ sk_lp:
         jr      sk_lp
 sk_lib:
         call    emit_library
-        ; ---- status: OK, then run ----
+        ; ---- status: OK ----
         ld      hl, STBLK + 3
         ld      (hl), 0
         inc     hl
@@ -162,13 +274,106 @@ sk_lib:
         ld      (hl), e
         inc     hl
         ld      (hl), d
-        ld      hl, msg_ok
-        call    C_PRTMSG
-        ld      hl, (bodysize)
-        call    print_dec
-        call    C_CRLF
-        call    ORIGIN                  ; run the module
         ret
+
+; ---------------------------------------------------------------
+; gen_stubs: materialise the 16 JIT stubs at STUBS_RAM.
+; Each stub is LD A,i / JP jit_go (5 bytes) -- the shape
+; the skeleton's slot arithmetic (base + i*5) assumes.
+; Generating them costs some 25 bytes of code against
+; the 80 the resident table took; the interactive work
+; needs the room (roadmap 143, the SCI 141 trick).
+; ---------------------------------------------------------------
+gen_stubs:
+        ld      de, jit_go
+        ld      hl, STUBS_RAM
+        xor     a
+gs_lp:
+        ld      (hl), 03eh              ; LD A, i
+        inc     hl
+        ld      (hl), a
+        inc     hl
+        ld      (hl), 0c3h              ; JP jit_go
+        inc     hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        inc     a
+        cp      16
+        jr      nz, gs_lp
+        ret
+
+; ---------------------------------------------------------------
+; load_ovl: find TBIOVL on the current disk (dir_begin
+; has run) and read it into OVLBASE, then call its init
+; entry. The final partial record goes through DIRBUF
+; so exactly <size> bytes land (the shell R command's
+; semantics): the image must never overshoot into
+; DIRBUF at 0d500h. Carry set = not found, read
+; error, or image larger than OVLSIZE.
+; ---------------------------------------------------------------
+load_ovl:
+        ld      hl, name_ovl
+        ld      (find_name), hl
+        call    find_entry
+        ret     c
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (ovl_rec), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (ovl_size), de
+        ld      hl, OVLBASE
+        ld      (ovl_ptr), hl
+        ld      hl, (ovl_size)
+        ld      de, OVLSIZE + 1
+        or      a
+        sbc     hl, de                  ; carry iff size <= cap
+        ccf                             ; carry iff too big
+        ret     c
+lo_lp:
+        ld      hl, (ovl_size)
+        ld      a, h
+        or      l
+        jr      z, lo_init              ; done
+        ld      de, 256
+        or      a
+        sbc     hl, de
+        jr      c, lo_tail
+        ld      (ovl_size), hl
+        ld      de, (ovl_rec)
+        ld      hl, (ovl_ptr)
+        call    C_DREAD
+        ret     c
+        ld      hl, (ovl_rec)
+        inc     hl
+        ld      (ovl_rec), hl
+        ld      hl, (ovl_ptr)
+        ld      de, 256
+        add     hl, de
+        ld      (ovl_ptr), hl
+        jr      lo_lp
+lo_tail:
+        ld      de, (ovl_rec)
+        ld      hl, DIRBUF
+        call    C_DREAD
+        ret     c
+        ld      hl, DIRBUF
+        ld      de, (ovl_ptr)
+        ld      bc, (ovl_size)
+        ldir
+lo_init:
+        call    OVLBASE                 ; ovl_init
+        or      a                       ; carry clear
+        ret
+
+name_ovl: db    "TBIOVL    "            ; 10 bytes, padded
 
 ; arg_consume0: drop argv[0] from the shell's argument
 ; buffer (roadmap 124): argc is decremented and the
@@ -195,47 +400,54 @@ arg_consume0:
         ldir
         ret
 
-drv_banner: db  "TBI - TinyBASIC INTERPRETER", 13, 10, 0
-
 ; ---------------------------------------------------------------
-; JIT stubs: one per function (FMAX = 16). Each loads its
-; function index and jumps to jit_go. After the function is
-; compiled, its slot no longer contains the JP that led
-; here, so a stub runs at most once per function.
+; Function line-range hooks (roadmap 143). tbcore's
+; pass 1 calls these in the TBI build only: frng_func
+; at the FUNC token (curline = its line), frng_end at
+; the matching ENDFUNC. FRANGE holds, per function,
+; (start line, end line) as words. All registers
+; preserved.
 ; ---------------------------------------------------------------
-stubs:
-        ld      a, 0
-        jp      jit_go
-        ld      a, 1
-        jp      jit_go
-        ld      a, 2
-        jp      jit_go
-        ld      a, 3
-        jp      jit_go
-        ld      a, 4
-        jp      jit_go
-        ld      a, 5
-        jp      jit_go
-        ld      a, 6
-        jp      jit_go
-        ld      a, 7
-        jp      jit_go
-        ld      a, 8
-        jp      jit_go
-        ld      a, 9
-        jp      jit_go
-        ld      a, 10
-        jp      jit_go
-        ld      a, 11
-        jp      jit_go
-        ld      a, 12
-        jp      jit_go
-        ld      a, 13
-        jp      jit_go
-        ld      a, 14
-        jp      jit_go
-        ld      a, 15
-        jp      jit_go
+frng_func:
+        push    af
+        push    hl
+        push    de
+        ld      a, (fcount)
+        call    frng_ptr
+        ld      de, (curline)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        pop     de
+        pop     hl
+        pop     af
+        ret
+frng_end:
+        push    af
+        push    hl
+        push    de
+        ld      a, (fcount)
+        dec     a                       ; just registered
+        call    frng_ptr
+        inc     hl
+        inc     hl                      ; &end line
+        ld      de, (curline)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        pop     de
+        pop     hl
+        pop     af
+        ret
+; frng_ptr: A = function index -> HL = &FRANGE[index].
+frng_ptr:
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl                  ; *4
+        ld      de, FRANGE
+        add     hl, de
+        ret
 
 ; ---------------------------------------------------------------
 ; jit_go: A = function index. Entered by a JP from the
@@ -348,5 +560,8 @@ js_glob:
 jit_idx: db     0
 jit_i: db       0
 jit_ret: dw     0
+ovl_rec: dw     0
+ovl_size: dw    0
+ovl_ptr: dw     0
 
         end

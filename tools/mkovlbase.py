@@ -12,6 +12,8 @@ with. The same mechanism is intended for TBI
 (roadmap 143).
 
 Usage: mkovlbase.py <sci.sym> <out.inc>
+       mkovlbase.py --tbi <tbi.sym> <out.inc>
+       mkovlbase.py --sciovl <sciovl.sym> <out.inc>
 """
 import re
 import sys
@@ -58,6 +60,34 @@ WHITELIST_OVL = [
     "have_src",
 ]
 
+# Symbols the TBI interactive overlay (TBIOVL, roadmap
+# 143) may reference in the TBI base binary: generated
+# as ovlbase.inc from tbi.sym (mkovlbase.py --tbi).
+# Kept in step with tinybasic/tools/mkovlbase.py in
+# the canonical tree.
+WHITELIST_TB = [
+    # IOCS entries
+    "C_CONOUT", "C_PRTMSG", "C_CRLF", "C_GETLIN", "C_DREAD",
+    # scratch / ABI equates
+    "ORIGIN", "DIRBUF", "OVLBASE", "OVLSIZE", "FRAGCODE",
+    "FRAGLIT", "VECTAB", "FRAGBUF", "STUBS_RAM", "LINETAB",
+    "LINEMAX", "FRANGE", "EDITSAVE",
+    # base routines
+    "tbi_register", "drv_find_src", "jit_preset", "pass1",
+    "parse_function", "parse_stmts", "lex", "src_rewind",
+    "ftab_ptr", "gtab_ptr", "name_copy", "print_dec",
+    "err", "e_b", "new_label", "def_label", "frng_ptr",
+    # base variables
+    "saved_sp", "err_code", "curline", "pass", "epc",
+    "outbase_v", "litbase", "litcur", "label_cnt",
+    "loopdep", "fordep", "lcount", "cfun_ret", "retlab",
+    "gcount", "gtotal", "fcount", "total_padded",
+    "bodysize", "tok", "src_mode", "src_ptr", "src_end",
+    "srcbase", "src_rec", "src_size", "name_src",
+    "used_mask", "pb_valid", "jit_idx", "libbase",
+    "frame_user",
+]
+
 SYM_RE = re.compile(r"^(\S+)\s+EQU 0([0-9A-Fa-f]+)H")
 
 
@@ -67,6 +97,11 @@ def main():
         whitelist = WHITELIST_OVL
         header = "sciovl.inc"
         src_desc = "the SCIOVL overlay's symbol table"
+    elif sys.argv[1] == "--tbi":
+        sym_path, out_path = sys.argv[2], sys.argv[3]
+        whitelist = WHITELIST_TB
+        header = "ovlbase.inc"
+        src_desc = "the TBI base binary's symbol table"
     else:
         sym_path, out_path = sys.argv[1], sys.argv[2]
         whitelist = WHITELIST

@@ -377,6 +377,11 @@ fe_nf:
 ; by record into SECBUF; passes rewind and re-read.
 ; ---------------------------------------------------------------
 src_rewind:
+IF DEFINED TBI_BUILD
+        ld      a, (src_mode)
+        or      a
+        jr      nz, srw_ram
+ENDIF
         ld      hl, 0
         ld      (src_recno), hl
         ld      hl, (src_size)
@@ -388,6 +393,23 @@ src_rewind:
         ld      hl, 1
         ld      (curline), hl
         ret
+IF DEFINED TBI_BUILD
+; srw_ram: rewind the RAM source reader (roadmap 143).
+; The end is recomputed from (srcbase) + (src_size), so
+; a rewind always lands back on the program source even
+; after the reader was borrowed (fragment execution).
+srw_ram:
+        ld      hl, (srcbase)
+        ld      (src_ptr), hl
+        ld      de, (src_size)
+        add     hl, de
+        ld      (src_end), hl
+        xor     a
+        ld      (pb_valid), a
+        ld      hl, 1
+        ld      (curline), hl
+        ret
+ENDIF
 
 ; rd_raw: next raw byte in A (01ah at EOF). Counts lines.
 rd_raw:
@@ -399,6 +421,11 @@ rd_raw:
         ld      a, (pb_ch)
         ret
 rr_fresh:
+IF DEFINED TBI_BUILD
+        ld      a, (src_mode)
+        or      a
+        jr      nz, rr_ram
+ENDIF
         ld      hl, (src_left)
         ld      a, h
         or      l
@@ -441,6 +468,33 @@ rr_have:
 rr_eof:
         ld      a, 01ah
         ret
+IF DEFINED TBI_BUILD
+; rr_ram: the RAM source reader (roadmap 143). The
+; resident source runs from (srcbase) to (src_end);
+; (src_ptr) is the cursor. Counts lines like the FD
+; reader (curline advances on 0ah).
+rr_ram:
+        ld      hl, (src_ptr)
+        ld      de, (src_end)
+        or      a
+        sbc     hl, de
+        jr      nc, rr_ram_eof
+        ld      hl, (src_ptr)
+        ld      a, (hl)
+        inc     hl
+        ld      (src_ptr), hl
+        cp      00ah
+        ret     nz
+        push    af
+        ld      hl, (curline)
+        inc     hl
+        ld      (curline), hl
+        pop     af
+        ret
+rr_ram_eof:
+        ld      a, 01ah
+        ret
+ENDIF
 
 ; rd_unget: push back the byte in A (one level).
 rd_unget:
@@ -882,6 +936,14 @@ e_bm:
 ; included -- mktosr.py / relocdemo.z80 convention; the
 ; stub's own bytes simply never get marked).
 bm_set:
+IF DEFINED TBI_BUILD
+        ; TBI never reads the bitmap (no file output):
+        ; the writes are dead, and the BITMAP page is
+        ; the interactive scratch (roadmap 143; the
+        ; same call SCI 141 made). A bare ret keeps
+        ; the register-preservation contract.
+        ret
+ELSE
         push    af
         push    bc
         push    de
@@ -917,6 +979,7 @@ bm_done:
         pop     bc
         pop     af
         ret
+ENDIF
 
 ; ---------------------------------------------------------------
 ; Labels. def_label records the current epc in the measure
@@ -1318,6 +1381,9 @@ p1_gdlp:
         jr      z, p1_gdlp
         jp      p1_lp
 p1_func:
+IF DEFINED TBI_BUILD
+        call    frng_func               ; record start line
+ENDIF
         call    lex                     ; return type
         ld      a, (tok)
         cp      K_INT
@@ -1422,6 +1488,9 @@ p1_skip:
         jp      z, p1_syn               ; EOF inside function
         cp      K_ENDFUNC
         jr      nz, p1_skip
+IF DEFINED TBI_BUILD
+        call    frng_end                ; record end line
+ENDIF
         call    lex
         jp      p1_lp
 p1_dup:
@@ -4322,3 +4391,10 @@ asv_disp: dw    0
 asv_type: db    0
 emit_op_tok: db 0
 exprt: db       0
+IF DEFINED TBI_BUILD
+; ---- interactive source residency (roadmap 143) ----
+src_mode: db    0               ; 0 = FD stream, 1 = RAM
+src_ptr: dw     0               ; RAM reader cursor
+src_end: dw     0               ; RAM source end
+srcbase: dw     0               ; RAM source base
+ENDIF
