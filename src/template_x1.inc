@@ -49,6 +49,11 @@ iocs_template:
         jp      i_argadr                ; 32 ARGADR (argument buffer) (roadmap 82)
         jp      i_shlsvc                ; 33 SHLSVC (shell service table
                                         ;    registration) (roadmap 163)
+        IF      DEFINED EMMPOOL
+        jp      i_epadr                 ; 34 EPADR  (EMM pool)
+                                        ;    (roadmap 121)
+        ELSE
         jp      i_stub                  ; 34 (reserved, roadmap 163)
+        ENDIF
         jp      i_stub                  ; 35 (reserved, roadmap 163)
 

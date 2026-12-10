@@ -201,6 +201,29 @@ cmd_raminit:
         ld      a, (hl)
         or      a
         jr      z, ri_show              ; no argument: report
+        IF      DEFINED EMMPOOL
+        ; Roadmap 121: a token of hex digits only is the
+        ; classic size form; anything else is a pool name
+        ; (a name made only of hex digits, e.g. FACE, is
+        ; therefore read as a size - see spec 2.4).
+        push    hl
+ri_scan:
+        ld      a, (hl)
+        or      a
+        jr      z, ri_scnum
+        cp      ' '
+        jr      z, ri_scnum
+        call    hexval
+        jr      c, ri_scname
+        inc     hl
+        jr      ri_scan
+ri_scnum:
+        pop     hl
+        push    hl
+        ld      hl, 0                   ; classic form: the
+        ld      (rd_base), hl           ; base returns to 0
+        pop     hl
+        ENDIF
         call    parse_hex               ; de = blocks
         jp      c, err_exit
         ld      a, d
@@ -210,6 +233,7 @@ cmd_raminit:
         ld      l, e
         call    C_RINIT                 ; hl = granted blocks
         jp      c, err_exit             ; no EMM / bad size
+ri_format:
         ; format: dir_init follows (cur_drv), so select the
         ; RAMDISK temporarily, then restore.
         ld      a, (cur_drv)
@@ -248,3 +272,43 @@ ri_initfail:
         ld      a, (ri_savdrv)
         ld      (cur_drv), a
         jp      err_exit
+
+        IF      DEFINED EMMPOOL
+; I name form (roadmap 121): resolve the name in the EMM
+; pool ledger, move the RAMDISK base onto the extent, and
+; configure exactly the extent's size. Any failure leaves
+; rd_base as it was.
+ri_scname:
+        pop     hl                      ; token start
+        ld      de, (rd_base)
+        ld      (zp_oldbase), de
+        call    parse_name              ; -> NAMEBUF
+        jp      c, err_exit
+        call    ep_lfindf               ; name layer (front):
+        jr      c, ri_nfail             ; HL = ledger entry
+        ld      de, 14
+        add     hl, de                  ; +14 head page
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl                      ; +16 size (blocks)
+        ld      a, (hl)
+        ld      (zp_tmp), a
+        inc     hl
+        ld      a, (hl)
+        ld      (zp_tmp + 1), a
+        ex      de, hl                  ; hl = head page
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; page * 16 = base block
+        ld      (rd_base), hl
+        ld      hl, (zp_tmp)
+        call    C_RINIT                 ; hl = granted blocks
+        jr      c, ri_nfail
+        jp      ri_format               ; shared format + report
+ri_nfail:
+        ld      hl, (zp_oldbase)
+        ld      (rd_base), hl
+        jp      err_exit
+        ENDIF

@@ -41,6 +41,12 @@ EMM_EV_BLK      equ     01c0h           ; EMM eviction block (01C000h)
 ; On any failure, fall back to the minimal monitor.
 ; ---------------------------------------------------------------
 kern_boot_front:
+        IF      DEFINED EMMPOOL
+        call    epool_load              ; EMM pool driver
+                                        ; (failure tolerated:
+                                        ; EPADR then reports
+                                        ; the pool absent)
+        ENDIF
         call    front_load
         jp      c, kern_monitor
         call    front_evict_emm         ; golden copy (failure is
@@ -610,6 +616,41 @@ fe_cnt:
         db      0                       ; EMM block-copy byte counter
 fe_name:
         db      "SHELL     "
+        IF      DEFINED EMMPOOL
+; ---------------------------------------------------------------
+; epool_load: load the TOSD file "EPOOL" (the EMM pool
+; driver, roadmap 121) to its recorded address
+; (EP_DRVBASE) and register its service table in
+; (ep_drvtab) for IOCS 34 EPADR. Failure leaves
+; (ep_drvtab) = 0 and is tolerated by the caller.
+; ---------------------------------------------------------------
+epool_load:
+        ld      hl, fe_epname
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        call    fr_load_byname
+        ret     c
+        ld      hl, (fr_ptr)
+        ld      de, EP_DRVBASE
+        or      a
+        sbc     hl, de
+        jr      nz, epl_bad             ; wrong load address
+        ld      a, (EP_DRVBASE)         ; table version byte
+        cp      EP_VERSION
+        jr      nz, epl_bad
+        ld      hl, EP_DRVBASE
+        ld      (ep_drvtab), hl
+        or      a
+        ret
+epl_bad:
+        scf
+        ret
+ep_drvtab:
+        dw      0                       ; EPOOL service table
+fe_epname:
+        db      "EPOOL     "
+        ENDIF
 msg_frontfail:
         db      "SVC MISMATCH", 13, 10, 0
 msg_mon:

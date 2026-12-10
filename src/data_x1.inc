@@ -64,6 +64,11 @@ fd_bcnt:
         IF      NOT DEFINED FRONT_SEPARATE
 rd_blocks:
         dw      0                       ; configured RAMDISK blocks
+        IF      DEFINED EMMPOOL
+rd_base:
+        dw      0                       ; RAMDISK base block in
+                                        ; EMM (roadmap 121)
+        ENDIF
         ENDIF
 rd_req:
         dw      0
@@ -155,7 +160,11 @@ msg_err:
 msg_ver:
         db      "TAPEOS M5 - OUROBO/ROS REPRO PROJECT", 0
 msg_help:
+        IF      DEFINED EMMPOOL
+        db      "H D E M G T S A F W R U I C X V N Z", 13, 10
+        ELSE
         db      "H D E M G T S A F W R U I C X V N", 13, 10
+        ENDIF
         db      "FULL HELP IS THE 'HELP' PROGRAM ON DISK", 13, 10
         db      "KANJI IS THE 'KANJI' PROGRAM ON DISK", 0
 msg_tload:

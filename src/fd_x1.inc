@@ -96,6 +96,17 @@ emm_setblk:
         out     (c), d                  ; high = block high byte
         ret
 
+        IF      DEFINED EMMPOOL
+; rd_setbase: point the EMM address at the RAMDISK base
+; block (rd_base, roadmap 121). The I command's name form
+; moves the RAMDISK onto a pool extent; every access
+; below adds the base, so the classic base (rd_base = 0)
+; behaves exactly as before.
+rd_setbase:
+        ld      de, (rd_base)
+        jp      emm_setblk
+        ENDIF
+
 ; rd_check: carry set if block de is not usable (RAMDISK
 ; unconfigured, or de >= configured blocks). destroys hl.
 rd_check:
@@ -122,6 +133,11 @@ i_rread:
         call    rd_check
         jr      c, rr_exit
         ld      de, (rd_blk)
+        IF      DEFINED EMMPOOL
+        ld      hl, (rd_base)
+        add     hl, de
+        ex      de, hl                  ; block += base
+        ENDIF
         call    emm_setblk
         ld      hl, (rd_buf)
         ld      bc, EMM_D
@@ -153,6 +169,11 @@ i_rwrite:
         call    rd_check
         jr      c, rw_exit
         ld      de, (rd_blk)
+        IF      DEFINED EMMPOOL
+        ld      hl, (rd_base)
+        add     hl, de
+        ex      de, hl                  ; block += base
+        ENDIF
         call    emm_setblk
         ld      hl, (rd_buf)
         ld      bc, EMM_D
@@ -201,8 +222,12 @@ ri2_clamp:
         ld      hl, RDMAX
 ri2_probe:
         ld      (rd_req), hl
+        IF      DEFINED EMMPOOL
+        call    rd_setbase              ; probe at the base
+        ELSE
         ld      de, 0
         call    emm_setblk
+        ENDIF
         ld      bc, EMM_D
         ld      a, 0a5h
         out     (c), a
@@ -212,8 +237,12 @@ ri2_probe:
         out     (c), a
         ld      a, 03ch
         out     (c), a
+        IF      DEFINED EMMPOOL
+        call    rd_setbase
+        ELSE
         ld      de, 0
         call    emm_setblk
+        ENDIF
         ld      bc, EMM_D
         in      a, (c)
         cp      0a5h

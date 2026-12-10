@@ -113,6 +113,10 @@ cp_done:
         jp      z, cmd_usedrv
         cp      'I'
         jp      z, cmd_raminit
+        IF      DEFINED EMMPOOL
+        cp      'Z'
+        jp      z, cmd_pool
+        ENDIF
         IF      DEFINED HAS_KANJI
         cp      'K'
         jp      z, cmd_kanji

@@ -37,11 +37,14 @@ I_SHLSVC        equ     33              ; shell service table
                                         ; HL = table address,
                                         ; A = offered version,
                                         ; B = entry capacity.
-                                        ; Seats 34-35 are reserved
-                                        ; (order/40); they are
-                                        ; stubs returning the
-                                        ; defined failure
-                                        ; (carry + error).
+I_EPADR         equ     34              ; EMM pool service table
+                                        ; address (roadmap 121,
+                                        ; order/40 seat): X1
+                                        ; classic only; other
+                                        ; builds keep the stub
+                                        ; (defined failure).
+                                        ; Seat 35 stays reserved
+                                        ; (order/40).
 ARG_MAX         equ     8               ; max argv tokens (roadmap 82)
         IF      DEFINED TARGET_X1
 I_SIN           equ     28              ; serial in  (X1 only, roadmap 26)
@@ -77,6 +80,7 @@ C_MFREE         equ     IOCS_BASE + 3 * I_MFREE
 C_MINFO         equ     IOCS_BASE + 3 * I_MINFO
 C_ARGADR        equ     IOCS_BASE + 3 * I_ARGADR
 C_SHLSVC        equ     IOCS_BASE + 3 * I_SHLSVC
+C_EPADR         equ     IOCS_BASE + 3 * I_EPADR
 C_BEEP          equ     IOCS_BASE + 3 * I_BEEP
 C_RTGET         equ     IOCS_BASE + 3 * I_RTGET
 C_BREAK         equ     IOCS_BASE + 3 * I_BREAK

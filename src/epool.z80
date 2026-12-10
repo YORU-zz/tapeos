@@ -1,0 +1,19 @@
+; epool.z80 - EMM pool driver resident module (roadmap 121).
+; ---------------------------------------------------------------
+; Standalone image, shipped as the TOSD file "EPOOL" with
+; recorded load address 0D000h. The nucleus loads it at
+; boot (frontload.inc, kern_boot_front) into the driver
+; resident area 0D000h-0DFFFh and IOCS 34 EPADR returns
+; its service table address (the table heads the image).
+; The driver body is src/emmpool.inc; see that file for
+; the design (two layers, service contract, work area).
+; ---------------------------------------------------------------
+
+TARGET_X1       equ     1
+EMMPOOL         equ     1
+
+        include "src/machine_x1.inc"
+        include "src/common.inc"
+
+        org     0d000h
+        include "src/emmpool.inc"

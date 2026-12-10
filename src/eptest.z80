@@ -1,0 +1,636 @@
+; eptest.z80 - verification program for roadmap 121
+; (EMM pool driver). Loaded at 0x4000 and launched with
+; `g 4000`. Exercises the driver through IOCS 34 EPADR
+; and writes a result block to 0xE640 for the harness:
+;   +0..3  "EPOK"
+;   +4..15 T1..T12 result bytes (0 = pass, else stage)
+;   0xE650: T13 result, then captured values:
+;     cap(2), head of T4(2), id of T4(2), head of the
+;     second T9 extent(2), reap total(2)
+; Returns to the shell with RET.
+;
+; Tests:
+;  T1 EPADR: version 1, 13 services
+;  T2 query: capacity = 4096 pages (16 MB, roadmap 176)
+;  T3 user start "TEST"
+;  T4 alloc 3 pages -> head 29, id 1
+;  T5 write/read 100 bytes at offset 4070 (crosses the
+;     head page's payload end at 4080), compare
+;  T6 write/read at offset 0; resolve page->id, id->page
+;  T7 over-alloc (5000 pages) fails with 3 and the free
+;     count is unchanged (no-change guarantee)
+;  T8 free by id; re-alloc 3 -> head 29 again (coalesce)
+;  T9 alloc 2 -> head 32; free the first; alloc 1 -> 29
+;  T10 reap the owner -> 3 pages back, used = 29
+;  T11 free of reservation page 0 refused (error 7)
+;  T12 info on page 28: owner 0FFh (FRONT reservation)
+;  T13 rescan: wipe the state magic, init mode 1 via the
+;     cached table, extent + payload survive
+
+        org     04000h
+
+IOCS_BASE       equ     0e400h
+C_EPADR         equ     IOCS_BASE + 3 * 34
+EPRES           equ     0e640h
+EPRES2          equ     0e650h
+EP_STATE        equ     0ec40h
+
+        jp      eptest
+
+eptest:
+        ld      hl, sig_epok
+        ld      de, EPRES
+        ld      bc, 4
+        ldir
+        ; clear result bytes
+        ld      hl, EPRES + 4
+        ld      de, EPRES + 5
+        ld      bc, 27
+        ld      (hl), 0
+        ldir
+        ; ---- T1: EPADR ----
+        call    C_EPADR
+        jr      c, f1
+        ld      (tbl), hl
+        ld      a, (hl)
+        cp      1
+        jr      nz, f1
+        inc     hl
+        ld      a, (hl)
+        cp      13
+        jr      nz, f1
+        jr      t2
+f1:
+        ld      a, 0e1h
+        ld      (EPRES + 4), a
+        jp      done
+        ; ---- T2: query ----
+t2:
+        ld      a, 0
+        call    svc
+        jr      c, f2
+        ld      (cap), hl
+        ld      a, h
+        cp      010h                    ; 4096 = 1000h
+        jr      nz, f2
+        ld      a, l
+        or      a
+        jr      nz, f2
+        jr      t3
+f2:
+        ld      a, 0e2h
+        ld      (EPRES + 5), a
+        jp      done
+        ; ---- T3: user start ----
+t3:
+        ld      a, 4
+        call    svcaddr
+        ld      hl, key_test
+        call    docall
+        jr      c, f3
+        cp      16
+        jr      nc, f3
+        inc     a
+        ld      (own), a
+        jr      t4
+f3:
+        ld      a, 0e3h
+        ld      (EPRES + 6), a
+        jp      done
+        ; ---- T4: alloc 3 pages ----
+t4:
+        ld      a, 6
+        call    svcaddr
+        ld      hl, 3
+        ld      a, (own)
+        ld      c, 0
+        call    docall
+        jr      c, f4
+        ld      (head4), hl
+        ld      (id4), de
+        ld      a, h
+        or      a
+        jr      nz, f4
+        ld      a, l
+        cp      29
+        jr      nz, f4
+        ld      a, d
+        or      a
+        jr      nz, f4
+        ld      a, e
+        cp      1
+        jr      nz, f4
+        jr      t5
+f4:
+        ld      a, 0e4h
+        ld      (EPRES + 7), a
+        jp      done
+        ; ---- T5: transfer across the payload seam ----
+t5:
+        ; build pattern 1 (100 bytes) at pat1
+        ld      hl, pat1
+        ld      b, 100
+        ld      a, 3
+p1:
+        ld      (hl), a
+        add     a, 7
+        inc     hl
+        djnz    p1
+        ; descriptor: page mode, start 29, len 100,
+        ; mem pat1, offset 4070
+        ld      hl, desc
+        ld      (hl), 29
+        inc     hl
+        ld      (hl), 0
+        inc     hl
+        ld      (hl), 100
+        inc     hl
+        ld      (hl), 0
+        inc     hl
+        ld      de, pat1
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, 4070
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        xor     a
+        ld      b, 8
+p2:
+        ld      (hl), a
+        inc     hl
+        djnz    p2
+        ld      a, 9                    ; write
+        call    svcaddr
+        ld      hl, desc
+        call    docall
+        jr      c, f5
+        ld      a, h
+        or      a
+        jr      nz, f5
+        ld      a, l
+        cp      100
+        jr      nz, f5
+        ; read back into pat2 (zeroed first)
+        ld      hl, pat2
+        ld      de, pat2 + 1
+        ld      bc, 99
+        ld      (hl), 0
+        ldir
+        ld      hl, desc + 4
+        ld      de, pat2
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      a, 8                    ; read
+        call    svcaddr
+        ld      hl, desc
+        call    docall
+        jr      c, f5
+        ld      a, l
+        cp      100
+        jr      nz, f5
+        ld      hl, pat1
+        ld      de, pat2
+        ld      b, 100
+p3:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, f5
+        inc     hl
+        inc     de
+        djnz    p3
+        jr      t6
+f5:
+        ld      a, 0e5h
+        ld      (EPRES + 8), a
+        jp      done
+        ; ---- T6: offset 0 + resolve both ways ----
+t6:
+        ld      hl, desc + 2
+        ld      (hl), 32                ; len 32
+        inc     hl
+        ld      (hl), 0
+        inc     hl
+        ld      de, patd
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        xor     a                       ; offset 0
+        ld      (hl), a
+        inc     hl
+        ld      (hl), a
+        ld      a, 9
+        call    svcaddr
+        ld      hl, desc
+        call    docall
+        jr      c, f6
+        ld      a, l
+        cp      32
+        jr      nz, f6
+        ld      hl, desc + 4
+        ld      de, pat2
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      hl, pat2
+        ld      de, pat2 + 1
+        ld      bc, 31
+        ld      (hl), 0
+        ldir
+        ld      a, 8
+        call    svcaddr
+        ld      hl, desc
+        call    docall
+        jr      c, f6
+        ld      hl, patd
+        ld      de, pat2
+        ld      b, 32
+p6:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, f6
+        inc     hl
+        inc     de
+        djnz    p6
+        ; resolve page 30 -> id 1
+        ld      a, 10
+        call    svcaddr
+        xor     a
+        ld      hl, 30
+        call    docall
+        jr      c, f6
+        ld      a, h
+        or      a
+        jr      nz, f6
+        ld      a, l
+        cp      1
+        jr      nz, f6
+        ; resolve id 1 -> page 29
+        ld      a, 10
+        call    svcaddr
+        ld      a, 1
+        ld      hl, 1
+        call    docall
+        jr      c, f6
+        ld      a, l
+        cp      29
+        jr      nz, f6
+        jr      t7
+f6:
+        ld      a, 0e6h
+        ld      (EPRES + 9), a
+        jp      done
+        ; ---- T7: over-alloc is refused unchanged ----
+t7:
+        ld      a, 2
+        call    svcaddr
+        call    docall                  ; report
+        jr      c, f7
+        ld      (free1), hl
+        ld      a, 6
+        call    svcaddr
+        ld      hl, 5000
+        ld      a, (own)
+        ld      c, 0
+        call    docall
+        jr      nc, f7                  ; must fail
+        cp      3
+        jr      nz, f7
+        ld      a, 2
+        call    svcaddr
+        call    docall
+        jr      c, f7
+        ld      de, (free1)
+        or      a
+        sbc     hl, de
+        jr      nz, f7
+        jr      t8
+f7:
+        ld      a, 0e7h
+        ld      (EPRES + 10), a
+        jp      done
+        ; ---- T8: free by id, re-alloc lands at 29 ----
+t8:
+        ld      a, 7
+        call    svcaddr
+        ld      a, 1                    ; by id
+        ld      hl, 1
+        call    docall
+        jr      c, f8
+        ld      a, 6
+        call    svcaddr
+        ld      hl, 3
+        ld      a, (own)
+        ld      c, 0
+        call    docall
+        jr      c, f8
+        ld      (id8), de
+        ld      a, l
+        cp      29
+        jr      nz, f8
+        jr      t9
+f8:
+        ld      a, 0e8h
+        ld      (EPRES + 11), a
+        jp      done
+        ; ---- T9: second extent, hole reuse ----
+t9:
+        ld      a, 6
+        call    svcaddr
+        ld      hl, 2
+        ld      a, (own)
+        ld      c, 0
+        call    docall
+        jr      c, f9
+        ld      (head9), hl
+        ld      (id9), de
+        ld      a, l
+        cp      32
+        jr      nz, f9
+        ; free the 3-page extent (id8)
+        ld      a, 7
+        call    svcaddr
+        ld      a, 1
+        ld      hl, (id8)
+        call    docall
+        jr      c, f9
+        ; alloc 1 -> head 29 (the hole)
+        ld      a, 6
+        call    svcaddr
+        ld      hl, 1
+        ld      a, (own)
+        ld      c, 0
+        call    docall
+        jr      c, f9
+        ld      (id9b), de
+        ld      a, l
+        cp      29
+        jr      nz, f9
+        jr      t10
+f9:
+        ld      a, 0e9h
+        ld      (EPRES + 12), a
+        jp      done
+        ; ---- T10: reap ----
+t10:
+        ld      a, 12
+        call    svcaddr
+        ld      a, (own)
+        call    docall
+        jr      c, f10
+        ld      (reapn), hl
+        ld      a, h
+        or      a
+        jr      nz, f10
+        ld      a, l
+        cp      3                       ; 2 + 1 pages
+        jr      nz, f10
+        ld      a, 2
+        call    svcaddr
+        call    docall                  ; report: DE = used
+        jr      c, f10
+        ld      a, d
+        or      a
+        jr      nz, f10
+        ld      a, e
+        cp      29
+        jr      nz, f10
+        jr      t11
+f10:
+        ld      a, 0eah
+        ld      (EPRES + 13), a
+        jp      done
+        ; ---- T11: reservation free refused ----
+t11:
+        ld      a, 7
+        call    svcaddr
+        xor     a                       ; by page
+        ld      hl, 0                   ; RAMDISK reservation
+        call    docall
+        jr      nc, f11
+        cp      7
+        jr      nz, f11
+        jr      t12
+f11:
+        ld      a, 0ebh
+        ld      (EPRES + 14), a
+        jp      done
+        ; ---- T12: info on the FRONT reservation ----
+t12:
+        ld      a, 11
+        call    svcaddr
+        xor     a
+        ld      hl, 28
+        call    docall
+        jr      c, f12
+        ld      a, c
+        cp      0ffh                    ; owner = system
+        jr      nz, f12
+        ld      a, d
+        or      a
+        jr      nz, f12
+        ld      a, e
+        cp      1                       ; 1 page
+        jr      nz, f12
+        jr      t13
+f12:
+        ld      a, 0ech
+        ld      (EPRES + 15), a
+        jp      done
+        ; ---- T13: rescan ----
+t13:
+        ; the reap emptied the user slot: re-register
+        ld      a, 4
+        call    svcaddr
+        ld      hl, key_test
+        call    docall
+        jp      c, f13
+        inc     a
+        ld      (own), a
+        ld      a, 6
+        call    svcaddr
+        ld      hl, 2
+        ld      a, (own)
+        ld      c, 0
+        call    docall
+        jp      c, f13
+        ld      (id13), de
+        ld      a, l
+        cp      29
+        jp      nz, f13
+        ; write the pattern at offset 0
+        ld      hl, desc
+        ld      (hl), 29
+        inc     hl
+        ld      (hl), 0
+        inc     hl
+        ld      (hl), 16
+        inc     hl
+        ld      (hl), 0
+        inc     hl
+        ld      de, patd
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        xor     a
+        ld      (hl), a
+        inc     hl
+        ld      (hl), a
+        inc     hl
+        ld      b, 8
+p13:
+        ld      (hl), a
+        inc     hl
+        djnz    p13
+        ld      a, 9
+        call    svcaddr
+        ld      hl, desc
+        call    docall
+        jr      c, f13
+        ; wipe the state magic, then rescan through the
+        ; cached table (EPADR would cold-initialise)
+        xor     a
+        ld      (EP_STATE), a
+        ld      a, 1
+        call    svcaddr
+        ld      a, 1                    ; mode 1: rescan
+        call    docall
+        jr      c, f13
+        ; resolve page 29 -> the extent id survived
+        ld      a, 10
+        call    svcaddr
+        xor     a
+        ld      hl, 29
+        call    docall
+        jr      c, f13
+        ld      de, (id13)
+        or      a
+        sbc     hl, de
+        jr      nz, f13
+        ; read the pattern back
+        ld      hl, desc + 4
+        ld      de, pat2
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      hl, pat2
+        ld      de, pat2 + 1
+        ld      bc, 15
+        ld      (hl), 0
+        ldir
+        ld      a, 8
+        call    svcaddr
+        ld      hl, desc
+        call    docall
+        jr      c, f13
+        ld      hl, patd
+        ld      de, pat2
+        ld      b, 16
+p13b:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, f13
+        inc     hl
+        inc     de
+        djnz    p13b
+        ; cleanup: free by id
+        ld      a, 7
+        call    svcaddr
+        ld      a, 1
+        ld      hl, (id13)
+        call    docall
+        jr      done
+f13:
+        ld      a, 0edh
+        ld      (EPRES2), a
+        ; fall through
+done:
+        ; copy captured values to block 2
+        ld      hl, cap
+        ld      de, EPRES2 + 1
+        ld      bc, 2
+        ldir
+        ld      hl, head4
+        ld      bc, 2
+        ldir
+        ld      hl, id4
+        ld      bc, 2
+        ldir
+        ld      hl, head9
+        ld      bc, 2
+        ldir
+        ld      hl, reapn
+        ld      bc, 2
+        ldir
+        ret
+
+; svcaddr: A = service index -> (fn) = entry address.
+svcaddr:
+        ld      hl, (tbl)
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        inc     hl
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        ld      (fn), hl
+        ret
+; svc: A = index, no arguments (report) via docall.
+svc:
+        call    svcaddr
+        ; fall into docall
+docall:
+        push    hl                      ; save the argument
+        ld      hl, (fn)
+        ex      (sp), hl                ; entry on the stack,
+        ret                             ; argument HL restored
+
+sig_epok:
+        db      "EPOK"
+key_test:
+        db      "TEST"
+patd:
+        db      "RESCAN-OK-123456"
+        db      "0123456789ABCDEF"
+tbl:
+        dw      0
+fn:
+        dw      0
+own:
+        db      0
+cap:
+        dw      0
+head4:
+        dw      0
+id4:
+        dw      0
+free1:
+        dw      0
+id8:
+        dw      0
+head9:
+        dw      0
+id9:
+        dw      0
+id9b:
+        dw      0
+reapn:
+        dw      0
+id13:
+        dw      0
+desc:
+        ds      16
+pat1:
+        ds      100
+pat2:
+        ds      100

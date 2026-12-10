@@ -26,6 +26,10 @@ BRKFLAG         equ     1               ; BREAK flag in kb_poll (roadmap 26)
 HAS_CURSOR_SEAT equ     1               ; CONOUT cursor hook (roadmap 26)
 HAS_BLINK       equ     1               ; blinking GETLIN cursor (roadmap 173)
 EXTIOCS         equ     1               ; extended IOCS (ep.31): N command
+EMMPOOL         equ     1               ; EMM named pool (roadmap 121):
+                                        ; Z command + I name form; the
+                                        ; driver lives in the nucleus
+                                        ; (IOCS 34 EPADR)
 DBGSTUB         equ     1               ; resident debug stub (X command):
                                         ; the stub lives in the nucleus;
                                         ; the front only dispatches X
@@ -47,6 +51,7 @@ front_svctbl:
         include "src/cmd_core.inc"
         include "src/cmd_media.inc"
         include "src/cmd_mem.inc"
+        include "src/cmd_pool.inc"
         include "src/cmd_date.inc"
         include "src/helpers.inc"
         include "src/data_x1.inc"

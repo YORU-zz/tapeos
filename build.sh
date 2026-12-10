@@ -88,6 +88,11 @@ echo "== assemble =="
 # above loads it at boot.  Packed on every bootable shell
 # disk below (disks without it boot to the minimal monitor).
 "$PASMO" src/front_x1.z80 build/shell-front.bin build/shell-front.lst
+# EMM pool driver (roadmap 121): independent TOSD file EPOOL,
+# loaded by the nucleus to the 0xD000 driver area at boot;
+# packed on the shell disk below (canonical build.sh packs it
+# on shell.d88 only; other bootable disks boot with no pool).
+"$PASMO" src/epool.z80 build/epool.bin build/epool.lst
 # Two-stage boot (roadmap 50): the stub the IPL loads, and the
 # shell body packaged as a TOSR relocatable image (TOSBODY).
 "$PASMO" src/bootstub_core.z80 build/bootstub-core.bin
@@ -223,6 +228,7 @@ python3 tools/mkd88.py build/bootstub.bin build/shell.d88 0x2000 0x2000 full tp=
 python3 tools/putfiles.py build/shell.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
     build/shell-front.bin SHELL 0x4000 \
+    build/epool.bin EPOOL 0xd000 \
     build/gtledit-x1.bin GTLEDIT 0xe180
 python3 tools/mkd88.py build/bootstub.bin build/fd.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles.py build/fd.d88 --fs1 \

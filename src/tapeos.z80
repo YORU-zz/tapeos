@@ -62,6 +62,11 @@ EXTIOCS         equ     1               ; extended IOCS (ep.31): FAT-style
                                         ; command N; X1 first - see
                                         ; extiocs_x1.inc and
                                         ; ../extended-iocs.md
+EMMPOOL         equ     1               ; EMM named pool (roadmap 121):
+                                        ; IOCS 34 EPADR + driver in
+                                        ; emmpool.inc (nucleus), Z
+                                        ; command + I name form in
+                                        ; the front (cmd_pool.inc)
 
         include "src/machine_x1.inc"
         include "src/common.inc"
@@ -76,6 +81,7 @@ EXTIOCS         equ     1               ; extended IOCS (ep.31): FAT-style
         include "src/console.inc"
         include "src/tape_x1.inc"
         include "src/fd_x1.inc"
+        include "src/epadr.inc"
         include "src/serial_x1.inc"
         include "src/tail.inc"
         include "src/minfo.inc"

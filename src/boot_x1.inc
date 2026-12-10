@@ -31,7 +31,11 @@ clr1:
         ; 163-S2) have no image initial values; work RAM is
         ; undefined at boot. Clear all, then fs_nblk = 1.
         ld      hl, FRONT_CELL
+        IF      DEFINED EMMPOOL
+        ld      b, 29                   ; + rd_base (roadmap 121)
+        ELSE
         ld      b, 27
+        ENDIF
         xor     a
 clrc:
         ld      (hl), a

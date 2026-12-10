@@ -73,7 +73,30 @@ mm_rem          equ     FRONT_CELL + 20     ; pool scratch (2B)
 mm_ptr          equ     FRONT_CELL + 22     ; pool scratch (2B)
 mm_tgt          equ     FRONT_CELL + 24     ; pool scratch (2B)
 mm_sub          equ     FRONT_CELL + 26     ; pool scratch (1B)
+        IF      DEFINED EMMPOOL
+rd_base         equ     FRONT_CELL + 27     ; RAMDISK base block
+                                        ; in EMM (2B, roadmap
+                                        ; 121): 0 = the classic
+                                        ; base at EMM 0; the I
+                                        ; command's name form
+                                        ; sets it from the pool
         ENDIF
+        ENDIF
+; Roadmap 121: EMM pool. The driver body is a boot-loaded
+; resident module at EP_DRVBASE (see epadr.inc / epool.z80);
+; its tables live in the free work-page span
+; 0EC40h..0EF9Fh, 864 bytes (spec 2.4 documents the layout).
+EP_DRVBASE      equ     0d000h          ; driver resident area
+EPWORK          equ     0ec40h
+EP_STATE        equ     EPWORK              ; state block (32 B)
+EP_UTAB         equ     EPWORK + 32         ; users (16 x 8 B)
+EP_XTAB         equ     EPWORK + 160        ; extents (32 x 12 B)
+EP_NTAB         equ     EPWORK + 544        ; name ledger (16 x 20 B)
+EP_MAXUSER      equ     16
+EP_MAXEXT       equ     32
+EP_MAXLED       equ     16
+EP_UTAB_LEN     equ     128
+EP_NTAB_LEN     equ     320
 RHIOBUF         equ     0e933h              ; RHIO frame buffer
                                         ; (128 bytes, 0E933h..0E9B2h):
                                         ; the ep56 remote debugger's
