@@ -2,7 +2,22 @@
 ; (common layer. Tape commands are X1-only; the TOSD file
 ; commands F/W/R/U/I are common since M7 stage 4; K exists
 ; only on targets that define HAS_KANJI).
+; Roadmap 163-S1: this file is the CLI front. It registers
+; its service table at startup (C_SHLSVC) and reaches the
+; service nucleus only through that table (spec 11); it
+; never calls a nucleus routine directly. The front's own
+; helpers (parse_*, skip_sp, upcase) live in helpers.inc.
 ; ---------------------------------------------------------------
+; Roadmap 163: register the front's service table before
+; anything uses it (the core fills the entries; see
+; shellsvc.inc and spec 11). A version/capacity mismatch
+; is a fatal, explicit error (svc_bad): the front cannot
+; run against a core whose services it does not know.
+        ld      hl, SVCTBL
+        ld      a, SVC_VERSION
+        ld      b, SVC_NENT
+        call    C_SHLSVC
+        jp      c, svc_bad
 ; Roadmap 175: one-time GTLEDIT engine load (gl_boot, at the
 ; end of this file). Boot falls in here; the command handlers
 ; return to shell_loop below, not to this call.
@@ -130,7 +145,7 @@ err_exit:
 gl_boot:
         ld      hl, gl_name
         call    parse_name              ; NAMEBUF = "GTLEDIT"
-        call    fr_load_byname
+        call    SVC_FS_LOAD
         ret     c                       ; no engine: classic input
         ld      hl, GTLED_SEAT
         ld      de, gl_name             ; "GTLE" is the name's head

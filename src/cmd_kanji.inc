@@ -23,9 +23,9 @@ cmd_kanji:
         ld      de, NAMEBUF
         ld      bc, 10
         ldir
-        call    fs_begin_fd             ; the font lives on FD
+        call    SVC_FS_BEGINFD          ; the font lives on FD
         jp      c, kf_nofont
-        call    find_entry
+        call    SVC_FS_FIND
         jp      c, kf_nofont
         ld      de, 10
         add     hl, de

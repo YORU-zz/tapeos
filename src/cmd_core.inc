@@ -136,99 +136,30 @@ cm_loop:
 ; (RET returns to the shell). With no address, calls the
 ; built-in demo routine.
 ; The text after the address is the launched program's
-; command-line arguments (roadmap 82): arg_build copies the
-; tokens into ARGBUF before the jump, so the program can
-; read them with the ARGADR service (IOCS 32) and the
-; arglib.inc library. The demo launch clears the buffer
-; (argc = 0) so no stale arguments survive.
+; command-line arguments (roadmap 82): the launch service
+; (SVC_EXEC_ADDR, shellsvc.inc) builds ARGBUF before the
+; jump, so the program can read them with the ARGADR
+; service (IOCS 32) and the arglib.inc library. The demo
+; launch clears the buffer (argc = 0) so no stale arguments
+; survive. The front never calls arg_build directly; the
+; service owns the argument buffer.
 ; ---------------------------------------------------------------
 cmd_go:
         call    skip_sp
         call    parse_hex
         jr      c, cg_demo
         ex      de, hl                  ; hl = target, de = args text
-        push    hl
-        ex      de, hl                  ; hl = args text
-        call    arg_build
-        pop     hl
-        jr      cg_call
+        call    SVC_EXEC_ADDR           ; launches; the program's
+        jp      shell_loop              ; RET returns here
+
 cg_demo:
         xor     a                       ; demo: no arguments
         ld      (ARGBUF), a
-        ld      hl, demo_g
-cg_call:
-        ld      bc, shell_loop
-        push    bc
-        jp      (hl)
+        call    demo_g
+        jp      shell_loop
 
 demo_g:
         ld      hl, msg_demo
         call    C_PRTMSG
-        ret
-
-; ---------------------------------------------------------------
-; arg_build: hl = args text (NUL-terminated, the remainder of
-; the shell line after the G/J address) -> build ARGBUF.
-; Format: +0 argc, +1.. argv pointer table (ARG_MAX x 2),
-; then NUL-terminated token strings. Tokens are split on
-; spaces (runs collapsed) and copied verbatim. At most
-; ARG_MAX tokens; further tokens are dropped. The 64-byte
-; buffer cannot overflow from a shell line: the line is at
-; most 40 characters, so the argument text is at most 33
-; characters (8 tokens need at most 33 + 8 NUL bytes, plus
-; the 17-byte header = 58 bytes). Destroys af/bc/de/hl.
-; ---------------------------------------------------------------
-arg_build:
-        ld      de, ARGBUF + 1 + 2 * ARG_MAX   ; string area
-        ld      bc, ARGBUF + 1          ; argv table pointer
-ab_skip:
-        ld      a, (hl)
-        or      a
-        jr      z, ab_done              ; end of line
-        cp      ' '
-        jr      z, ab_next              ; skip spaces
-        ld      a, c                    ; table full? (bc advances
-        cp      (ARGBUF + 1 + 2 * ARG_MAX) & 0FFh
-        jr      z, ab_done              ;  by 2 per token; the low
-                                        ;  byte alone decides: the
-                                        ;  table never wraps)
-        ld      a, e                    ; record argv pointer
-        ld      (bc), a
-        inc     bc
-        ld      a, d
-        ld      (bc), a
-        inc     bc
-ab_copy:
-        ld      a, (hl)
-        or      a
-        jr      z, ab_tok_end
-        cp      ' '
-        jr      z, ab_tok_end
-        ld      (de), a
-        inc     de
-        inc     hl
-        jr      ab_copy
-ab_tok_end:
-        xor     a
-        ld      (de), a                 ; NUL-terminate the token
-        inc     de
-        jr      ab_skip
-ab_next:
-        inc     hl
-        jr      ab_skip
-ab_done:
-        ld      a, c                    ; argc = (bc - table) / 2
-        sub     (ARGBUF + 1) & 0FFh     ; (b is unchanged, c never
-        srl     a                       ;  wraps within ARG_MAX)
-        ld      (ARGBUF), a
-        ret
-
-; ---------------------------------------------------------------
-; i_argadr: IOCS 32 ARGADR - return the argument buffer address.
-; CALL C_ARGADR -> HL = ARGBUF, carry clear. BC/DE preserved.
-; ---------------------------------------------------------------
-i_argadr:
-        ld      hl, ARGBUF
-        and     a                       ; carry clear (success)
         ret
 

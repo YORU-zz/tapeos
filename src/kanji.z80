@@ -149,6 +149,16 @@ shell_loop:
 err_exit:
         ret
 
+; Roadmap 163-S1: cmd_kanji.inc reaches the FS1 layer
+; through the shell service table (SVC_FS_BEGINFD /
+; SVC_FS_FIND). This standalone program has no shell
+; service table, so the two names alias its own local
+; FS1 routines (defined above) - the same code the shell
+; builds reach through the table. The include stays
+; verbatim (one copy of the K command).
+SVC_FS_BEGINFD  equ     fs_begin_fd
+SVC_FS_FIND     equ     find_entry
+
         include "src/cmd_kanji.inc"
         include "src/kanji_x1.inc"
 

@@ -57,6 +57,7 @@ EXTIOCS         equ     1               ; extended IOCS (ep.31): FAT-style
         include "src/cmd_tape.inc"
         include "src/cmd_core.inc"
         include "src/cmd_media.inc"
+        include "src/fs_core.inc"
         include "src/helpers.inc"
         include "src/vram_x1.inc"
         include "src/scroll.inc"
@@ -72,3 +73,5 @@ EXTIOCS         equ     1               ; extended IOCS (ep.31): FAT-style
         include "src/data_x1.inc"
         include "src/dbgstub.inc"
         include "src/extiocs_x1.inc"
+        include "src/cmd_mem.inc"
+        include "src/shellsvc.inc"

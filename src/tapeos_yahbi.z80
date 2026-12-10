@@ -103,6 +103,7 @@ ar_target: dw 0
         include "src/cmd_tape.inc"
         include "src/cmd_core.inc"
         include "src/cmd_media.inc"
+        include "src/fs_core.inc"
         include "src/helpers.inc"
         include "src/vram_x1.inc"
         include "src/scroll.inc"
@@ -118,3 +119,5 @@ ar_target: dw 0
         include "src/data_x1.inc"
         include "src/dbgstub.inc"
         include "src/extiocs_x1.inc"
+        include "src/cmd_mem.inc"
+        include "src/shellsvc.inc"

@@ -489,13 +489,17 @@ blk_chr:        db      0               ; saved char under cursor
         ds      cursor_hook + 126 - $   ; rest of the cursor seat
 
 ; ---------------------------------------------------------------
-; Resident Scheme seat (wishes 22/24): room for the entry
-; stub of a shell-resident Tiny Scheme core. The gate
-; convention of roadmap 61 (init/eval/call) is what will
-; sit here; until then the seat is zeros.
+; Resident Scheme seat (wishes 22/24) was here: 128 bytes of
+; zeros reserved for the entry stub of a shell-resident
+; Tiny Scheme core (roadmap 61, init/eval/call gate).
+; Removed in roadmap 163-S1: the X1 shell body had 4 bytes
+; of headroom left, and the service-table interface needs
+; about 120 bytes. The seat held no code (it was zeros)
+; and nothing referenced it. When roadmap 61 lands, its
+; gate registers through the shell service table (spec 11)
+; instead of a fixed seat - the fixed reservation predates
+; the service-layer design and is superseded by it.
 ; ---------------------------------------------------------------
-scheme_seat:
-        ds      128                     ; Scheme seat (reserved)
 
 ; ---------------------------------------------------------------
 ; Work area (inside the shell body, like the other X1 vars)

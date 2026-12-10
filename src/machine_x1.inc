@@ -30,6 +30,28 @@ EMM_H           equ     00d02h          ; EMM address bits 16..23
 EMM_D           equ     00d03h          ; EMM data (auto-increment)
 RDSIG           equ     0e6e0h          ; "RD-OK" + blocks (harness)
 IDXBUF          equ     0e700h              ; FS1 free index buffer (spec 2.2)
+SVCTBL          equ     0e900h              ; shell service table
+                                        ; (roadmap 163, spec 11):
+                                        ; work-page RAM 0E900h..0E929h
+                                        ; (42 bytes); the debug
+                                        ; stub RAM starts at
+                                        ; 0EA00h, so this hole is
+                                        ; free. S1 placement: the
+                                        ; table moves into the
+                                        ; front image when the
+                                        ; front separates (S2).
+RHIOBUF         equ     SVCTBL + 42         ; RHIO frame buffer
+                                        ; (128 bytes, 0E92Ah..0E9A9h):
+                                        ; the ep56 remote debugger's
+                                        ; frame buffer (roadmap 26).
+                                        ; Was the shell's resident
+                                        ; Scheme seat (128 zero bytes
+                                        ; in serial_x1.inc), removed
+                                        ; in roadmap 163-S1; the
+                                        ; buffer now follows the
+                                        ; service table (3B header +
+                                        ; 13 entries x 3B = 42B).
+                                        ; X1 only.
 RDMAX           equ     256             ; RAMDISK max blocks (64 KB)
 FDCR            equ     00ff8h          ; FDC command/status register
 FDTR            equ     00ff9h          ; FDC track register

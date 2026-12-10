@@ -32,6 +32,16 @@ I_MINFO         equ     31              ; descriptor query (all
                                         ; machines, roadmap 79)
 I_ARGADR        equ     32              ; argument buffer address
                                         ; (all machines, roadmap 82)
+I_SHLSVC        equ     33              ; shell service table
+                                        ; registration (roadmap 163):
+                                        ; HL = table address,
+                                        ; A = offered version,
+                                        ; B = entry capacity.
+                                        ; Seats 34-35 are reserved
+                                        ; (order/40); they are
+                                        ; stubs returning the
+                                        ; defined failure
+                                        ; (carry + error).
 ARG_MAX         equ     8               ; max argv tokens (roadmap 82)
         IF      DEFINED TARGET_X1
 I_SIN           equ     28              ; serial in  (X1 only, roadmap 26)
@@ -66,6 +76,7 @@ C_RINIT         equ     IOCS_BASE + 3 * I_RINIT
 C_MFREE         equ     IOCS_BASE + 3 * I_MFREE
 C_MINFO         equ     IOCS_BASE + 3 * I_MINFO
 C_ARGADR        equ     IOCS_BASE + 3 * I_ARGADR
+C_SHLSVC        equ     IOCS_BASE + 3 * I_SHLSVC
 C_BEEP          equ     IOCS_BASE + 3 * I_BEEP
 C_RTGET         equ     IOCS_BASE + 3 * I_RTGET
 C_BREAK         equ     IOCS_BASE + 3 * I_BREAK
@@ -74,4 +85,30 @@ C_SIN           equ     IOCS_BASE + 3 * I_SIN
 C_SOUT          equ     IOCS_BASE + 3 * I_SOUT
 C_SPOLL         equ     IOCS_BASE + 3 * I_SPOLL
         ENDIF
+
+; ---------------------------------------------------------------
+; Shell service table (roadmap 163, spec section 11).
+; The front registers its table with C_SHLSVC at startup;
+; the core fills the entries. The table header is 3 bytes
+; ("SS", version), then one JP entry per service (3 bytes
+; each). The front calls an entry exactly like an IOCS
+; call: CALL SVC_xxx. SVCTBL is the table address, fixed
+; per machine in machine_*.inc (X1: work-page RAM 0E900h,
+; MZ: work-page RAM 0CC00h, PC-8801: image storage).
+; ---------------------------------------------------------------
+SVC_VERSION     equ     1               ; table version 1
+SVC_NENT        equ     13              ; entries in version 1
+SVC_EXEC_ADDR   equ     SVCTBL + 3 + 3 * 0
+SVC_FS_LOAD     equ     SVCTBL + 3 + 3 * 1
+SVC_FS_BEGIN    equ     SVCTBL + 3 + 3 * 2
+SVC_FS_DIR      equ     SVCTBL + 3 + 3 * 3
+SVC_FS_WRITE    equ     SVCTBL + 3 + 3 * 4
+SVC_FS_INIT     equ     SVCTBL + 3 + 3 * 5
+SVC_FS_BEGINFD  equ     SVCTBL + 3 + 3 * 6
+SVC_FS_FIND     equ     SVCTBL + 3 + 3 * 7
+SVC_FS_PTRS     equ     SVCTBL + 3 + 3 * 8
+SVC_MM_FREE     equ     SVCTBL + 3 + 3 * 9
+SVC_MM_FIND     equ     SVCTBL + 3 + 3 * 10
+SVC_MM_BLK      equ     SVCTBL + 3 + 3 * 11
+SVC_MM_FAT      equ     SVCTBL + 3 + 3 * 12
 

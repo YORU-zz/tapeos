@@ -29,11 +29,12 @@
 ;   0xD0E3  CNT:    payload length for the send
 ;   BUF:    the frame buffer (payload out before
 ;           the call, reply payload after), in the
-;           shell's resident Scheme seat (128 bytes
-;           of reserved zeros, roadmap 26 Phase 1) -
-;           scratch use until the resident core
-;           arrives; the address comes from the
-;           shell listing at build time
+;           128 bytes after the shell service table
+;           (RHIOBUF, machine_x1.inc; the seat was
+;           the shell's resident Scheme seat, removed
+;           in roadmap 163-S1) - scratch use until
+;           the resident core arrives; the address
+;           comes from the shell listing at build time
 ;           (src/bufaddr.inc, generated).
 ; Behaviour by IOCMD:
 ;   0x05 (RUN): send only, IOSTAT = 0.
