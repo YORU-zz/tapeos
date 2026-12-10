@@ -35,9 +35,12 @@
 ;  15 x_poke   16 x_putc   17 neg_hl   18 rtd_setup
 ;  19 udiv_core
 ;  20 x_seval  21 x_scall  22 x_scmload 23 x_scmerr
+;  24 x_argc   25 x_argptr 26 x_argval
 ; (20-23: the embedded Tiny Scheme gate, roadmap id 61;
 ; see scheme-call.md.  The language functions are SEVAL /
-; SCALL / SCMERR in the compiler's external table.)
+; SCALL / SCMERR in the compiler's external table.
+; 24-26: the command-line argument readers, roadmap 124;
+; the language functions are ARGC / ARGPTR / ARGVAL.)
 ; Every routine is self-contained: cross-routine references
 ; go through the X_ dummies only, never by label or by a
 ; relative branch into another routine.
@@ -51,6 +54,7 @@ C_CLRSCR        equ     0e412h          ; IOCS 6
 C_LOCATE        equ     0e415h          ; IOCS 7
 C_DREAD         equ     0e42dh          ; IOCS 15
 C_MINFO         equ     0e45dh          ; IOCS 31 (spec 3.6)
+C_ARGADR        equ     0e460h          ; IOCS 32 (spec 1.6)
 
 X_RT_MUL        equ     0c000h
 X_RT_DIV        equ     0c003h
@@ -76,6 +80,9 @@ X_SCMEVAL       equ     0c03ch
 X_SCMC          equ     0c03fh
 X_SCMLOAD       equ     0c042h
 X_SCMERR        equ     0c045h
+X_ARGC          equ     0c048h
+X_ARGPTR        equ     0c04bh
+X_ARGVAL        equ     0c04eh
 
         org     __ORG__
 
@@ -746,6 +753,103 @@ RTB_23:
 xsr_none:
         ld      hl, 0fbh
         ret
+
+; ---------------------------------------------------------------
+; 24: x_argc -- ARGC(): the number of command-line
+; arguments the program was launched with (roadmap 124).
+; The shell's argument buffer is reached through IOCS
+; ARGADR, never by its raw address (spec 1.6).
+; ---------------------------------------------------------------
+RTB_24:
+        call    C_ARGADR                ; HL = ARGBUF
+        ld      a, (hl)                 ; +0: argc
+        ld      l, a
+        ld      h, 0
+        ret
+
+; ---------------------------------------------------------------
+; 25: x_argptr -- ARGPTR(n): the address of the nth
+; argument's NUL-terminated string, or 0 when n is out of
+; range.  Read the characters with PEEK.  The argument
+; slots are peeked off the stack and pushed back: the
+; caller cleans up, as for every external routine.
+; ---------------------------------------------------------------
+RTB_25:
+        pop     hl                      ; return address
+        pop     de                      ; n
+        push    de
+        push    hl                      ; stack restored
+        ld      a, d
+        or      a
+        jr      nz, xap_none            ; n < 0 or > 255
+        call    C_ARGADR                ; HL = ARGBUF
+                                        ; (BC/DE preserved)
+        ld      a, (hl)                 ; argc
+        cp      e
+        jr      z, xap_none             ; n == argc
+        jr      c, xap_none             ; n > argc
+        inc     hl                      ; &argv[0]
+        add     hl, de
+        add     hl, de                  ; &argv[n]
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl                  ; HL = string address
+        ret
+xap_none:
+        ld      hl, 0
+        ret
+
+; ---------------------------------------------------------------
+; 26: x_argval -- ARGVAL(n): the nth argument parsed as a
+; signed decimal (the INPUT rules: optional '-', then
+; digits; anything else ends the number).  0 when n is
+; out of range or the text has no digits.
+; ---------------------------------------------------------------
+RTB_26:
+        pop     hl                      ; return address
+        pop     de                      ; n
+        push    de
+        push    hl                      ; stack restored
+        push    de
+        call    X_ARGPTR                ; HL = string or 0
+        pop     de                      ; drop the pushed n
+        ld      a, h
+        or      l
+        ret     z                       ; no such argument
+        ld      c, 0                    ; sign flag
+        ld      a, (hl)
+        cp      '-'
+        jr      nz, xav_num
+        ld      c, 1
+        inc     hl
+xav_num:
+        ld      de, 0                   ; value
+xav_lp:
+        ld      a, (hl)
+        sub     '0'
+        jr      c, xav_dn
+        cp      10
+        jr      nc, xav_dn
+        inc     hl
+        push    hl                      ; text pointer
+        ld      l, a
+        ld      h, 0                    ; digit
+        push    hl
+        ex      de, hl                  ; HL = value
+        ld      de, 10
+        call    X_RT_MUL                ; HL = value * 10
+        pop     de                      ; digit
+        add     hl, de
+        ex      de, hl                  ; DE = new value
+        pop     hl                      ; text pointer
+        jr      xav_lp
+xav_dn:
+        ex      de, hl                  ; HL = value
+        ld      a, c
+        or      a
+        ret     z
+        jp      X_NEGHL
 
 RTB_END:
         end

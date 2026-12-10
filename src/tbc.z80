@@ -44,6 +44,17 @@ driver_start:
         ld      (hl), 0ffh              ; running
         ld      hl, drv_banner
         call    C_PRTMSG
+        ; SRC: argv[0] when the shell passed one on the
+        ; G line (roadmap 124), else the SRC: prompt as
+        ; before.  OUT: argv[1] likewise.  With both
+        ; given, the compile runs unattended (spec 1.6).
+        xor     a                       ; argument 0
+        call    arg_get
+        jr      c, drv_srcp
+        ld      de, name_src
+        call    name_copy
+        jr      drv_out
+drv_srcp:
         ld      hl, msg_srcp
         call    C_PRTMSG
         ld      hl, linebuf
@@ -54,6 +65,14 @@ driver_start:
         ld      hl, linebuf
         ld      de, name_src
         call    name_copy
+drv_out:
+        ld      a, 1                    ; argument 1
+        call    arg_get
+        jr      c, drv_outp
+        ld      de, name_out
+        call    name_copy
+        jr      drv_have
+drv_outp:
         ld      hl, msg_outp
         call    C_PRTMSG
         ld      hl, linebuf
@@ -64,6 +83,7 @@ driver_start:
         ld      hl, linebuf
         ld      de, name_out
         call    name_copy
+drv_have:
         ; find the source file
         call    dir_begin
         ld      a, E_FILE

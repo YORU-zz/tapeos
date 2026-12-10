@@ -37,6 +37,20 @@ driver_start:
         ld      (hl), 0ffh              ; running
         ld      hl, drv_banner
         call    C_PRTMSG
+        ; SRC: argv[0] when the shell passed one on the
+        ; G line (roadmap 124), else the SRC: prompt as
+        ; before.  An argument taken as the source name
+        ; is then consumed (arg_consume0): the program
+        ; sees only the arguments after it, the same view
+        ; a compiled program gets from its own G line.
+        xor     a                       ; argument 0
+        call    arg_get
+        jr      c, drv_srcp
+        ld      de, name_src
+        call    name_copy
+        call    arg_consume0
+        jr      drv_have
+drv_srcp:
         ld      hl, msg_srcp
         call    C_PRTMSG
         ld      hl, linebuf
@@ -47,6 +61,7 @@ driver_start:
         ld      hl, linebuf
         ld      de, name_src
         call    name_copy
+drv_have:
         ; find the source file
         call    dir_begin
         ld      a, E_FILE
@@ -153,6 +168,31 @@ sk_lib:
         call    print_dec
         call    C_CRLF
         call    ORIGIN                  ; run the module
+        ret
+
+; arg_consume0: drop argv[0] from the shell's argument
+; buffer (roadmap 124): argc is decremented and the
+; pointer table shifts down one slot.  The strings stay
+; where they are; the table entries are absolute
+; addresses, so the remaining arguments keep pointing at
+; their text.
+arg_consume0:
+        call    C_ARGADR                ; HL = ARGBUF
+        ld      a, (hl)                 ; argc (>= 1 here)
+        dec     a
+        ld      (hl), a                 ; argc - 1
+        ret     z                       ; nothing to shift
+        ld      b, 0
+        ld      c, a
+        sla     c
+        rl      b                       ; BC = 2 * (argc - 1)
+        ld      d, h
+        ld      e, l
+        inc     de                      ; DE = &argv[0]
+        inc     hl
+        inc     hl
+        inc     hl                      ; HL = &argv[1]
+        ldir
         ret
 
 drv_banner: db  "TBI - TinyBASIC INTERPRETER", 13, 10, 0

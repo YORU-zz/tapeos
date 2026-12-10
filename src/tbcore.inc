@@ -55,6 +55,7 @@ C_GETLIN        equ     0e40fh          ; IOCS 5
 C_DREAD         equ     0e42dh          ; IOCS 15
 C_DWRITE        equ     0e430h          ; IOCS 16
 C_MINFO         equ     0e45dh          ; IOCS 31 (spec 3.6)
+C_ARGADR        equ     0e460h          ; IOCS 32 (spec 1.6)
 
 DIRBUF          equ     06800h
 SECBUF          equ     06900h
@@ -251,6 +252,34 @@ nc_pl:
 nc_dn:
         xor     a
         ld      (de), a
+        ret
+
+; arg_get: A = argument index -> HL = the argument's
+; NUL-terminated string in the shell's argument buffer,
+; carry set when the index is out of range.  The buffer
+; is reached through IOCS ARGADR (spec 1.6); its raw
+; address is never used.  Used by the drivers to pick up
+; the file names the shell passed on the G line
+; (roadmap 124).  Clobbers DE.
+arg_get:
+        ld      e, a
+        ld      d, 0
+        call    C_ARGADR                ; HL = ARGBUF
+        ld      a, (hl)                 ; argc
+        cp      e
+        jr      c, ag_out               ; index > argc
+        jr      z, ag_out               ; index == argc
+        inc     hl                      ; &argv[0]
+        add     hl, de
+        add     hl, de                  ; &argv[index]
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl                  ; HL = string
+        or      a                       ; carry clear
+        ret
+ag_out:
+        scf
         ret
 
 ; ---------------------------------------------------------------
@@ -1122,11 +1151,16 @@ mark_used:
         cp      16
         jr      c, mu_1
         inc     hl
-        sub     16
-        jr      mu_2
+        cp      24
+        jr      c, mu_2
+        inc     hl
+        sub     24
+        jr      mu_0
 mu_1:
         sub     8
+        jr      mu_0
 mu_2:
+        sub     16
 mu_0:
         ld      e, a
         ld      a, 1
@@ -1155,11 +1189,16 @@ used_test:
         cp      16
         jr      c, ut_1
         inc     hl
-        sub     16
-        jr      ut_2
+        cp      24
+        jr      c, ut_2
+        inc     hl
+        sub     24
+        jr      ut_0
 ut_1:
         sub     8
+        jr      ut_0
 ut_2:
+        sub     16
 ut_0:
         ld      e, a
         ld      a, 1
@@ -1606,9 +1645,11 @@ lsw_lp:
         inc     hl
         ld      d, (hl)
         inc     hl
-        ld      a, (hl)                 ; dep_hi low byte
         ld      (lsw_lo), de
-        ld      (lsw_hi), a
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (lsw_hi), de
         ld      hl, used_mask
         ld      a, (lsw_lo)
         or      (hl)
@@ -1619,6 +1660,10 @@ lsw_lp:
         ld      (hl), a
         inc     hl
         ld      a, (lsw_hi)
+        or      (hl)
+        ld      (hl), a
+        inc     hl
+        ld      a, (lsw_hi + 1)
         or      (hl)
         ld      (hl), a
 lsw_nx:
@@ -1827,6 +1872,7 @@ parse_program:
         ld      (used_mask), a
         ld      (used_mask + 1), a
         ld      (used_mask + 2), a
+        ld      (used_mask + 3), a
 pp_nrs:
         xor     a
         ld      (loopdep), a
@@ -3521,14 +3567,11 @@ pc_args:
         ld      a, E_ARGS
         jp      err
 
-; emit_call_lib: A = library routine id -> emit a marked
-; CALL libaddr[id].  Shared by the extern call sites and
-; the runtime-entry Scheme hook (roadmap id 61).
-emit_call_lib:
-        push    af
-        ld      a, 0cdh
-        call    e_b
-        pop     af
+; lib_wm: A = library routine id -> emit the word
+; libaddr[id] (via e_wm).  Shared tail of the four
+; CALL-emitting sites below (roadmap 124 size golf: the
+; id -> address walk used to be inlined four times).
+lib_wm:
         add     a, a
         ld      l, a
         ld      h, 0
@@ -3539,7 +3582,16 @@ emit_call_lib:
         ld      d, (hl)
         ex      de, hl
         jp      e_wm
-sq_spadj: db    039h, 0f9h              ; ADD HL,SP / LD SP,HL
+
+; emit_call_lib: A = library routine id -> emit a marked
+; CALL libaddr[id].  Shared by the extern call sites and
+; the runtime-entry Scheme hook (roadmap id 61).
+emit_call_lib:
+        push    af
+        ld      a, 0cdh
+        call    e_b
+        pop     af
+        jp      lib_wm
 
 ; ---------------------------------------------------------------
 ; stmt_print: print(...) - variadic. Each argument is
@@ -3596,16 +3648,7 @@ sp_call:
         ld      a, 0cdh
         call    e_b
         pop     af
-        add     a, a
-        ld      l, a
-        ld      h, 0
-        ld      de, libaddr
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
-        ex      de, hl
-        call    e_wm
+        call    lib_wm
         ld      a, 0d1h                 ; POP DE
         jp      e_b
 
@@ -3616,16 +3659,7 @@ sp_call0:
         ld      a, 0cdh
         call    e_b
         pop     af
-        add     a, a
-        ld      l, a
-        ld      h, 0
-        ld      de, libaddr
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
-        ex      de, hl
-        jp      e_wm
+        jp      lib_wm
 
 ; lit_addr_hl: HL = the runtime address of the literal
 ; at the current pool cursor.
@@ -3842,16 +3876,7 @@ eo_lib:
         ld      a, 0cdh
         call    e_b
         pop     af
-        add     a, a
-        ld      l, a
-        ld      h, 0
-        ld      de, libaddr
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
-        ex      de, hl
-        jp      e_wm
+        jp      lib_wm
 eo_and:
         ld      hl, sq_b_and
         ld      b, 6
@@ -4165,6 +4190,9 @@ exttab:
         db      0feh, 1, 1, "SEVAL", 0
         db      0fdh, 0ffh, 1, "SCALL", 0
         db      23, 0, 1, "SCMERR", 0
+        db      24, 0, 1, "ARGC", 0
+        db      25, 1, 1, "ARGPTR", 0
+        db      26, 1, 1, "ARGVAL", 0
         db      0eeh
 
 ; the library tables (generated by tools/mklibtab.py)
@@ -4225,8 +4253,8 @@ gk_elems: dw    0
 gk_ret: db      0
 gk_fptr: dw     0
 gk_nargs: db    0
-used_mask: defs 3
-libaddr: defs   48              ; LIB_NROUT words (24 routines)
+used_mask: defs 4
+libaddr: defs   54              ; LIB_NROUT words (27 routines)
 litbase: dw     0
 litcur: dw      0
 libbase: dw     0
@@ -4234,7 +4262,7 @@ lay_cur: dw     0
 lay_id: db      0
 lay_val: dw     0
 lsw_lo: dw      0
-lsw_hi: db      0
+lsw_hi: dw      0
 bodysize: dw    0
 bitmap_size: dw 0
 total_file: dw  0
@@ -4288,7 +4316,7 @@ pc_nargs: db    0
 pc_ret: db      0
 pc_expr: db     0
 pc_n: db        0
-pc_n2: dw       0
+pc_n2: db       0
 asv_kind: db    0
 asv_disp: dw    0
 asv_type: db    0
