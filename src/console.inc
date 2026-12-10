@@ -111,6 +111,9 @@ i_keyin:
 ; the wait continues, and a release (0) re-arms the edge.
 ki_wait:
         call    kb_raw                  ; a = code now down (or 0)
+        IF      DEFINED HAS_BLINK
+        call    blink_tick              ; roadmap 173: blink the
+        ENDIF                           ; GETLIN cursor while waiting
         ld      hl, KBPREV
         ld      c, (hl)                 ; c = last seen code
         ld      (hl), a                 ; last seen = current
@@ -230,7 +233,13 @@ i_getlin:
         ld      e, l                    ; de = write pointer
         ld      c, 0                    ; c = length
 gl_loop:
+        IF      DEFINED HAS_BLINK
+        call    blink_show              ; roadmap 173: cursor on
+        ENDIF
         call    C_KEYIN
+        IF      DEFINED HAS_BLINK
+        call    blink_hide              ; restore the cell under it
+        ENDIF
         cp      00dh
         jr      z, gl_enter
         cp      008h

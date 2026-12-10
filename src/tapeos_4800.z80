@@ -45,6 +45,9 @@ TARGET_X1       equ     1
 HAS_DATE        equ     1               ; C command (roadmap 26)
 BRKFLAG         equ     1               ; BREAK flag in kb_poll (roadmap 26)
 HAS_CURSOR_SEAT equ     1               ; CONOUT cursor hook (roadmap 26)
+HAS_BLINK       equ     1               ; blinking GETLIN cursor
+                                        ; (roadmap 173, provisional:
+                                        ; unit lives in the cursor seat)
 TAPE4800        equ     1               ; 4800 bps tape (writer + reader)
 
         include "src/machine_x1.inc"

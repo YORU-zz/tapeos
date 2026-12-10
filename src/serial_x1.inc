@@ -371,10 +371,122 @@ msg_cent:
 ; registers, return quickly; a = the character about to be
 ; printed. The seat behind it is where the cursor drawing
 ; implementation will live.
+;
+; Roadmap 173 (provisional form): the seat now holds the
+; blinking-cursor unit for GETLIN line input. It is a small
+; self-contained unit (blink_show / blink_hide / blink_tick
+; plus its three state bytes) so that it can move onto the
+; RMM polling hook (roadmap 104) when that lands; the move
+; is a hand-off note on 104's side. The blink is done by
+; repainting the cell (the hardware attribute blink bits
+; are not used: measured behaviour makes cells vanish).
+; GETLIN brackets its KEYIN wait with blink_show/blink_hide,
+; and KEYIN's wait loop calls blink_tick per poll. Only the
+; character code is repainted; the cell attribute is never
+; touched, and the original character is restored on hide.
 ; ---------------------------------------------------------------
 cursor_hook:
         ret
-        ds      125                     ; cursor seat (reserved)
+
+BLINK_PERIOD    equ     3000            ; polls per half period
+                                        ; (measured in xmil with a
+                                        ; probe build: the KEYIN
+                                        ; wait loop polls ~105
+                                        ; times per frame, so 3000
+                                        ; polls is about 0.5 s - a
+                                        ; ~1 Hz blink. On real
+                                        ; hardware the rate follows
+                                        ; the sub-CPU poll speed.)
+CURSOR_GLYPH    equ     087h            ; solid block (FNT0808)
+
+; blink_show: save the char under the cursor and draw the
+; glyph. Called by GETLIN before its KEYIN wait.
+; Preserves all registers.
+blink_show:
+        push    af
+        push    bc
+        push    de
+        push    hl
+        call    cur_offset              ; hl = cursor cell offset
+        call    rd_chr                  ; a = char under cursor
+        ld      (blk_chr), a
+        ld      hl, BLINK_PERIOD
+        ld      (blk_cnt), hl
+        call    blk_draw
+        ld      a, 2                    ; phase = shown
+        ld      (blk_ph), a
+        jr      blk_pops
+
+; blink_hide: restore the saved char. Called by GETLIN
+; after its KEYIN wait. Preserves all registers.
+blink_hide:
+        push    af
+        push    bc
+        push    de
+        push    hl
+        ld      a, (blk_ph)
+        or      a
+        jr      z, blk_pops             ; not active: nothing shown
+        call    blk_restore
+        xor     a                       ; phase = off
+        ld      (blk_ph), a
+        jr      blk_pops
+
+; blink_tick: advance the blink while KEYIN waits. Called
+; once per poll from KEYIN's wait loop; a no-op unless a
+; blink_show bracket is active. Preserves all registers.
+blink_tick:
+        push    af
+        push    bc
+        push    de
+        push    hl
+        ld      a, (blk_ph)
+        or      a
+        jr      z, blk_pops             ; blink not active
+        ld      hl, (blk_cnt)
+        dec     hl
+        ld      (blk_cnt), hl
+        ld      a, h
+        or      l
+        jr      nz, blk_pops
+        ld      hl, BLINK_PERIOD
+        ld      (blk_cnt), hl
+        ld      a, (blk_ph)
+        xor     003h                    ; toggle phase 1 <-> 2
+        ld      (blk_ph), a
+        cp      2
+        jr      z, bt_draw
+        call    blk_restore
+        jr      blk_pops
+bt_draw:
+        call    blk_draw
+        jr      blk_pops
+
+; blk_draw: paint the glyph at the cursor cell.
+blk_draw:
+        call    cur_offset
+        ld      a, CURSOR_GLYPH
+        call    wr_chr2
+        ret
+
+; blk_restore: repaint the saved char at the cursor cell.
+blk_restore:
+        call    cur_offset
+        ld      a, (blk_chr)
+        call    wr_chr2
+        ret
+
+blk_pops:
+        pop     hl
+        pop     de
+        pop     bc
+        pop     af
+        ret
+
+blk_ph:         db      0               ; 0=off, 1=hidden, 2=shown
+blk_cnt:        dw      0               ; polls to next toggle
+blk_chr:        db      0               ; saved char under cursor
+        ds      cursor_hook + 126 - $   ; rest of the cursor seat
 
 ; ---------------------------------------------------------------
 ; Resident Scheme seat (wishes 22/24): room for the entry

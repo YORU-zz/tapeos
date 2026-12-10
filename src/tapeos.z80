@@ -36,6 +36,9 @@ TARGET_X1       equ     1
 HAS_DATE        equ     1               ; C command (roadmap 26)
 BRKFLAG         equ     1               ; BREAK flag in kb_poll (roadmap 26)
 HAS_CURSOR_SEAT equ     1               ; CONOUT cursor hook (roadmap 26)
+HAS_BLINK       equ     1               ; blinking GETLIN cursor
+                                        ; (roadmap 173, provisional:
+                                        ; unit lives in the cursor seat)
 DBGSTUB         equ     1               ; resident debug stub (X command);
                                         ; X1 first - see dbgstub.inc and
                                         ; ../dbg-stub.md (deliberate
