@@ -1,0 +1,858 @@
+; yahbi.z80 - YAHBI (Yet Another Hu-BASIC Interpreter)
+; ---------------------------------------------------------------
+; A clean-room Hu-BASIC (X1 dialect core) compatible
+; interpreter for TapeOS, written from published language
+; references only.  Sequential interpretation: the token
+; stream is re-read on every execution (no JIT, no address
+; caching of line numbers), so self-modifying programs
+; behave as written.
+;
+; Two build forms from this one source (STANDALONE equate):
+;   0 = TOSD program "YAHBI" (R YAHBI, G 4000; BYE returns)
+;   1 = standalone package body, loaded by the Hu-BASIC
+;       boot header of yahbi.d88 to 0x4000 and entered
+;       directly (BYE re-initialises the interpreter).
+;
+; Memory map:
+;   0x4000..        this binary (code + static data)
+;   prog_base..     BASIC program text, variables, arrays
+;   ..HIMEM         string heap grows down from HIMEM
+;   HIMEM = 0xE000, or 0x9000 while SCMCORE is resident
+;                   (loaded lazily on first Scheme call)
+; ---------------------------------------------------------------
+
+IOCS_BASE       equ     0e400h
+C_INKEY         equ     IOCS_BASE + 3 * 0
+C_KEYIN         equ     IOCS_BASE + 3 * 1
+C_CLRSCR        equ     IOCS_BASE + 3 * 6
+C_LOCATE        equ     IOCS_BASE + 3 * 7
+C_TINF          equ     IOCS_BASE + 3 * 10
+C_TDAT          equ     IOCS_BASE + 3 * 11
+C_TCTRL         equ     IOCS_BASE + 3 * 14
+C_TWINF         equ     IOCS_BASE + 3 * 12
+C_TWDAT         equ     IOCS_BASE + 3 * 13
+C_BEEP          equ     IOCS_BASE + 3 * 21
+C_BREAK         equ     IOCS_BASE + 3 * 23
+; C_CONOUT/C_PRTMSG/C_CRLF/C_GETLIN/C_HEX16/C_DREAD/
+; C_DWRITE/C_RREAD/C_RWRITE/C_MINFO come from fs1prog.inc.
+
+DIRBUF          equ     dirbuf_area
+IDXBUF          equ     idxbuf_area
+
+SCMBASE         equ     09000h
+
+; ---- tokens ----
+T_END     equ 080h
+T_REM     equ 081h
+T_LET     equ 082h
+T_PRINT   equ 083h
+T_INPUT   equ 084h
+T_GOTO    equ 085h
+T_GOSUB   equ 086h
+T_RETURN  equ 087h
+T_IF      equ 088h
+T_FOR     equ 089h
+T_NEXT    equ 08ah
+T_WHILE   equ 08bh
+T_WEND    equ 08ch
+T_DATA    equ 08dh
+T_READ    equ 08eh
+T_RESTORE equ 08fh
+T_DIM     equ 090h
+T_DEF     equ 091h
+T_ON      equ 092h
+T_STOP    equ 093h
+T_CONT    equ 094h
+T_NEW     equ 095h
+T_LIST    equ 096h
+T_RUN     equ 097h
+T_DELETE  equ 098h
+T_CLEAR   equ 099h
+T_LOAD    equ 09ah
+T_SAVE    equ 09bh
+T_FILES   equ 09ch
+T_CLOAD   equ 09dh
+T_CSAVE   equ 09eh
+T_LOCATE  equ 09fh
+T_CLS     equ 0a0h
+T_COLOR   equ 0a1h
+T_BEEP    equ 0a2h
+T_POKE    equ 0a3h
+T_CALL    equ 0a4h
+T_SWAP    equ 0a5h
+T_LINPUT  equ 0a6h
+T_BYE     equ 0a7h
+T_ELSE    equ 0a8h
+T_THEN    equ 0a9h
+T_TO      equ 0aah
+T_STEP    equ 0abh
+T_FN      equ 0ach
+T_LE      equ 0adh      ; <=
+T_GE      equ 0aeh      ; >=
+T_NE      equ 0afh      ; <>
+T_AND     equ 0b0h
+T_OR      equ 0b1h
+T_NOT     equ 0b2h
+T_MOD     equ 0b3h
+T_XOR     equ 0b4h
+; functions (0xc0..)
+F_ABS     equ 0c0h
+F_SGN     equ 0c1h
+F_INT     equ 0c2h
+F_SQR     equ 0c3h
+F_SIN     equ 0c4h
+F_COS     equ 0c5h
+F_TAN     equ 0c6h
+F_ATN     equ 0c7h
+F_EXP     equ 0c8h
+F_LOG     equ 0c9h
+F_RND     equ 0cah
+F_PEEK    equ 0cbh
+F_LEN     equ 0cch
+F_ASC     equ 0cdh
+F_CHR     equ 0ceh
+F_STR     equ 0cfh
+F_VAL     equ 0d0h
+F_LEFT    equ 0d1h
+F_RIGHT   equ 0d2h
+F_MID     equ 0d3h
+F_STRING  equ 0d4h
+F_HEX     equ 0d5h
+F_INKEY   equ 0d6h
+F_FRE     equ 0d7h
+F_PAI     equ 0d8h
+F_TAB     equ 0d9h
+F_SPC     equ 0dah
+F_SEVAL   equ 0dbh
+F_SCALL   equ 0dch
+F_INPUTS  equ 0ddh      ; INPUT$
+F_SCMERR  equ 0deh
+
+; variable types (entry +8): low bits = base type,
+; 080h = array flag
+VT_NUM    equ 0
+VT_INT    equ 1
+VT_STR    equ 2
+
+        org     04000h
+        jp      yahbi_start
+
+        include "ybfp.inc"
+        include "ybfp2.inc"
+        include "src/fs1prog.inc"
+
+; ===============================================================
+; start / REPL
+; ===============================================================
+yahbi_start:
+        ld      (save_sp), sp
+        ld      (err_sp), sp
+        ld      hl, end_of_binary
+        ld      (prog_base), hl
+        ld      hl, 0d000h
+        ld      (himem), hl
+        xor     a
+        ld      (scm_state), a
+        ld      (scm_err), a
+        ld      (cont_ok), a
+        ld      (prt_col), a
+        call    prog_new
+        call    scm_probe
+        ld      hl, msg_banner
+        call    C_PRTMSG
+        call    print_ready
+repl:
+        ld      sp, 0e800h
+        ld      (err_sp), sp
+        xor     a
+        ld      (imm_mode), a
+        ld      (run_flag), a
+        ld      hl, linebuf
+        ld      b, 250
+        call    C_GETLIN
+        ld      hl, linebuf
+        call    skip_sp
+        ld      a, (hl)
+        or      a
+        jr      z, repl_empty
+        cp      '0'
+        jr      c, repl_cmd
+        cp      '9' + 1
+        jr      nc, repl_cmd
+        call    parse_u16           ; DE = line number
+        jp      c, repl_cmd
+        ld      (edit_no), de
+        call    skip_sp
+        ld      a, (hl)
+        or      a
+        jr      z, repl_del_line
+        call    tokenize
+        ld      de, (edit_no)
+        call    store_line
+        call    clear_vars          ; editing clears variables
+        xor     a
+        ld      (cont_ok), a
+        jr      repl
+repl_del_line:
+        ld      de, (edit_no)
+        call    delete_line
+        call    clear_vars
+        xor     a
+        ld      (cont_ok), a
+        jr      repl
+repl_cmd:
+        ld      hl, linebuf
+        call    tokenize
+        ld      a, 1
+        ld      (imm_mode), a
+        ld      hl, tokbuf
+        ld      (exec_ptr), hl
+        ld      hl, 0
+        ld      (cur_line), hl
+        ld      hl, 0e800h
+        ld      (err_sp), hl
+        call    exec_statements
+repl_prompt:
+        call    print_ready
+        jp      repl
+repl_empty:
+        call    print_ready
+        jp      repl
+print_ready:
+        ld      hl, msg_ready
+        call    C_PRTMSG
+        ret
+msg_banner:
+        db      "YAHBI - Yet Another Hu-BASIC Interpreter", 13, 10, 0
+msg_ready:
+        db      "Ready", 13, 10, 0
+
+; ===============================================================
+; console helpers
+; ===============================================================
+prt_a:                          ; print A, track (prt_col)
+        push    af
+        push    hl
+        ld      hl, prt_col
+        cp      13
+        jr      z, pa_cr
+        cp      10
+        jr      z, pa_out
+        cp      8
+        jr      z, pa_bs
+        inc     (hl)
+pa_out: pop     hl
+        pop     af
+        call    C_CONOUT
+        ret
+pa_cr:  xor     a
+        ld      (hl), a
+        jr      pa_out
+pa_bs:  ld      a, (hl)
+        or      a
+        jr      z, pa_out
+        dec     (hl)
+        jr      pa_out
+prt_str:                        ; HL -> 0-terminated
+        ld      a, (hl)
+        or      a
+        ret     z
+        call    prt_a
+        inc     hl
+        jr      prt_str
+prt_crlf:
+        ld      a, 13
+        call    prt_a
+        ld      a, 10
+        call    prt_a
+        ret
+skip_sp:
+        ld      a, (hl)
+        cp      ' '
+        ret     nz
+        inc     hl
+        jr      skip_sp
+upcase_a:
+        cp      'a'
+        ret     c
+        cp      'z' + 1
+        ret     nc
+        sub     020h
+        ret
+; parse_u16: decimal at HL -> DE, HL advanced.
+; carry if no digits.
+parse_u16:
+        ld      a, (hl)
+        cp      ' '
+        jr      nz, pu_sp
+        inc     hl
+        jr      parse_u16
+pu_sp:  ld      de, 0
+        ld      (pu_seen), a        ; dummy (A clobbered)
+        xor     a
+        ld      (pu_seen), a
+pu_l:   ld      a, (hl)
+        sub     '0'
+        jr      c, pu_done
+        cp      10
+        jr      nc, pu_done
+        push    af
+        ld      a, 1
+        ld      (pu_seen), a
+        pop     af
+        push    hl
+        ld      h, d
+        ld      l, e
+        add     hl, hl
+        add     hl, hl
+        add     hl, de
+        add     hl, hl              ; *10
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ex      de, hl
+        pop     hl
+        inc     hl
+        jr      pu_l
+pu_done:
+        ld      a, (pu_seen)
+        or      a
+        ret     nz
+        scf
+        ret
+pu_seen: db 0
+
+; ===============================================================
+; tokenizer
+; ===============================================================
+; tokenize: HL -> source (0-terminated).  Output: tokbuf,
+; 0-terminated; (tok_len) includes the terminator.
+tokenize:
+        ld      de, (tok_base)
+        ld      (tok_out), de
+tk_loop:
+        ld      a, (hl)
+        or      a
+        jp      z, tk_end
+        cp      '"'
+        jr      z, tk_string
+        push    hl
+        call    kw_match            ; A=token C=len, carry=none
+        pop     hl
+        jr      c, tk_char
+        ld      de, (tok_out)
+        ld      (de), a
+        inc     de
+        ld      (tok_out), de
+        ld      b, 0
+        add     hl, bc
+        ld      a, (tok_last)
+        cp      T_REM
+        jr      z, tk_remcopy
+        cp      T_DATA
+        jr      z, tk_datacopy
+        jr      tk_loop
+tk_char:
+        ld      a, (hl)
+        call    upcase_a
+        ld      de, (tok_out)
+        ld      (de), a
+        inc     de
+        ld      (tok_out), de
+        inc     hl
+        jr      tk_loop
+tk_string:
+        ld      de, (tok_out)
+        ld      a, (hl)             ; opening quote
+        ld      (de), a
+        inc     de
+        inc     hl
+tk_s1:  ld      a, (hl)
+        or      a
+        jr      z, tk_s_end
+        ld      (de), a
+        inc     de
+        inc     hl
+        cp      '"'
+        jr      nz, tk_s1
+        ld      (tok_out), de
+        jr      tk_loop
+tk_s_end:
+        ld      (tok_out), de
+        jr      tk_end
+tk_remcopy:
+        ld      a, (hl)
+        ld      de, (tok_out)
+        ld      (de), a
+        inc     de
+        ld      (tok_out), de
+        or      a
+        jr      z, tk_end
+        inc     hl
+        jr      tk_remcopy
+tk_datacopy:
+        ld      a, (hl)
+        or      a
+        jr      z, tk_end
+        cp      '"'
+        jr      z, tk_dq
+        cp      ':'
+        jr      z, tk_dcolon
+        ld      de, (tok_out)
+        ld      (de), a
+        inc     de
+        ld      (tok_out), de
+        inc     hl
+        jr      tk_datacopy
+tk_dq:  ld      de, (tok_out)
+        ld      a, (hl)             ; opening quote
+        ld      (de), a
+        inc     de
+        inc     hl
+tk_dq1: ld      a, (hl)
+        or      a
+        jr      z, tk_s_end
+        ld      (de), a
+        inc     de
+        inc     hl
+        cp      '"'
+        jr      nz, tk_dq1
+        ld      (tok_out), de
+        jr      tk_datacopy
+tk_dcolon:
+        ld      de, (tok_out)
+        ld      a, ':'
+        ld      (de), a
+        inc     de
+        ld      (tok_out), de
+        inc     hl
+        jp      tk_loop
+tk_end:
+        ld      de, (tok_out)
+        xor     a
+        ld      (de), a
+        inc     de
+        ld      hl, (tok_base)
+        ex      de, hl
+        or      a
+        sbc     hl, de
+        ld      (tok_len), hl
+        ret
+; kw_match: HL -> text.  -> A = token, C = length,
+; (tok_last) = token; carry set if no match.
+kw_match:
+        ld      ix, kw_table
+kw_next:
+        ld      a, (ix + 0)
+        or      a
+        jr      z, kw_none
+        ld      (kw_tok), a
+        push    hl
+        ld      c, 0
+        inc     ix
+kw_cmp: ld      a, (ix + 0)
+        or      a
+        jr      z, kw_eok
+        ld      b, a
+        ld      a, (hl)
+        call    upcase_a
+        cp      b
+        jr      nz, kw_skip
+        inc     hl
+        inc     ix
+        inc     c
+        jr      kw_cmp
+kw_eok: ld      a, c
+        or      a
+        jr      z, kw_skip2
+        ; Greedy match, no trailing-boundary check: the
+        ; period tokenizer accepts glued forms (IFMC,
+        ; GOTO40, PRINTC$) that real Hu-BASIC programs use.
+kw_found:
+        pop     hl
+        ld      a, (kw_tok)
+        ld      (tok_last), a
+        or      a
+        ret
+kw_skip:
+        ld      a, (ix + 0)
+        or      a
+        jr      z, kw_skip2
+        inc     ix
+        jr      kw_skip
+kw_skip2:
+        inc     ix
+        pop     hl
+        jr      kw_next
+kw_none:
+        scf
+        ret
+kw_isalnum:                     ; carry if A in [0-9A-Z]
+        cp      '0'
+        jr      c, kw_n1
+        cp      '9' + 1
+        jr      c, kw_yes
+kw_n1:  cp      'A'
+        jr      c, kw_no
+        cp      'Z' + 1
+        jr      c, kw_yes
+kw_no:  or      a
+        ret
+kw_yes: scf
+        ret
+kw_tok: db 0
+tok_last: db 0
+
+kw_table:
+        db T_PRINT, "PRINT", 0
+        db F_INPUTS, "INPUT$", 0
+        db T_INPUT, "INPUT", 0
+        db T_LINPUT, "LINPUT", 0
+        db T_GOSUB, "GOSUB", 0
+        db T_GOTO, "GOTO", 0
+        db T_RETURN, "RETURN", 0
+        db T_RESTORE, "RESTORE", 0
+        db T_WHILE, "WHILE", 0
+        db T_WEND, "WEND", 0
+        db T_DATA, "DATA", 0
+        db T_READ, "READ", 0
+        db T_NEXT, "NEXT", 0
+        db T_FOR, "FOR", 0
+        db T_IF, "IF", 0
+        db T_THEN, "THEN", 0
+        db T_ELSE, "ELSE", 0
+        db T_TO, "TO", 0
+        db T_STEP, "STEP", 0
+        db T_ON, "ON", 0
+        db T_END, "END", 0
+        db T_STOP, "STOP", 0
+        db T_CONT, "CONT", 0
+        db T_NEW, "NEW", 0
+        db T_LIST, "LIST", 0
+        db T_RUN, "RUN", 0
+        db T_DELETE, "DELETE", 0
+        db T_CLEAR, "CLEAR", 0
+        db T_LOAD, "LOAD", 0
+        db T_SAVE, "SAVE", 0
+        db T_FILES, "FILES", 0
+        db T_CLOAD, "CLOAD", 0
+        db T_CSAVE, "CSAVE", 0
+        db T_LOCATE, "LOCATE", 0
+        db T_CLS, "CLS", 0
+        db T_COLOR, "COLOR", 0
+        db T_BEEP, "BEEP", 0
+        db T_POKE, "POKE", 0
+        db T_CALL, "CALL", 0
+        db T_SWAP, "SWAP", 0
+        db T_BYE, "BYE", 0
+        db T_DIM, "DIM", 0
+        db T_DEF, "DEF", 0
+        db T_FN, "FN", 0
+        db T_LET, "LET", 0
+        db T_REM, "REM", 0
+        db T_AND, "AND", 0
+        db T_OR, "OR", 0
+        db T_NOT, "NOT", 0
+        db T_MOD, "MOD", 0
+        db T_XOR, "XOR", 0
+        db F_ABS, "ABS", 0
+        db F_SGN, "SGN", 0
+        db F_INT, "INT", 0
+        db F_SQR, "SQR", 0
+        db F_SIN, "SIN", 0
+        db F_COS, "COS", 0
+        db F_TAN, "TAN", 0
+        db F_ATN, "ATN", 0
+        db F_EXP, "EXP", 0
+        db F_LOG, "LOG", 0
+        db F_RND, "RND", 0
+        db F_PEEK, "PEEK", 0
+        db F_LEN, "LEN", 0
+        db F_ASC, "ASC", 0
+        db F_CHR, "CHR$", 0
+        db F_STR, "STR$", 0
+        db F_VAL, "VAL", 0
+        db F_LEFT, "LEFT$", 0
+        db F_RIGHT, "RIGHT$", 0
+        db F_MID, "MID$", 0
+        db F_STRING, "STRING$", 0
+        db F_HEX, "HEX$", 0
+        db F_INKEY, "INKEY$", 0
+        db F_FRE, "FRE", 0
+        db F_PAI, "PAI", 0
+        db F_TAB, "TAB(", 0
+        db F_SPC, "SPC(", 0
+        db F_SEVAL, "SEVAL", 0
+        db F_SCALL, "SCALL", 0
+        db F_SCMERR, "SCMERR", 0
+        db 0
+
+; ===============================================================
+; program line store
+; ===============================================================
+; line: [len_lo len_hi no_lo no_hi tokens... 00]
+; end of program: len word = 0 at (txt_top).
+prog_new:
+        ld      hl, (prog_base)
+        xor     a
+        ld      (hl), a
+        inc     hl
+        ld      (hl), a
+        dec     hl
+        ld      (txt_top), hl
+        jp      clear_vars
+; find_line: DE = number -> HL = line start, carry clear if
+; found; carry set if not found (HL = insertion point).
+find_line:
+        ld      (find_no), de
+        ld      hl, (prog_base)
+fl_loop:
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        dec     hl
+        ld      a, d
+        or      e
+        jr      z, fl_carry         ; end marker
+        push    hl                  ; line start
+        inc     hl
+        inc     hl
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a                ; HL = line number
+        ld      bc, (find_no)
+        ld      a, l
+        sub     c
+        ld      a, h
+        sbc     a, b
+        jr      c, fl_less
+        jr      nz, fl_gtr
+        ld      a, l
+        cp      c
+        jr      nz, fl_gtr
+        pop     hl
+        or      a
+        ret
+fl_gtr: pop     hl
+        scf
+        ret
+fl_less:
+        pop     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        dec     hl
+        add     hl, de
+        jr      fl_loop
+fl_carry:
+        scf
+        ret
+find_no: dw 0
+; delete_line_impl: HL = line start.  Removes the line.
+delete_line_impl:
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        dec     hl                  ; DE = len, HL = start
+        ld      (del_len), de
+        ex      de, hl              ; DE = start, HL = len
+        add     hl, de              ; HL = src = start + len
+        ld      (dl_src), hl
+        ld      hl, (txt_top)
+        inc     hl
+        inc     hl                  ; end (past end marker)
+        or      a
+        ld      bc, (dl_src)
+        sbc     hl, bc              ; HL = byte count
+        ld      b, h
+        ld      c, l
+        ld      hl, (dl_src)
+        ld      a, b
+        or      c
+        jr      z, dl_skip
+        ldir                        ; DE = dest (line start)
+dl_skip:
+        ld      hl, (txt_top)
+        ld      de, (del_len)
+        or      a
+        sbc     hl, de
+        ld      (txt_top), hl
+        ret
+del_len: dw 0
+dl_src: dw 0
+; delete_line: DE = number
+delete_line:
+        call    find_line
+        ret     c
+        jp      delete_line_impl
+; store_line: DE = number; tokens in tokbuf.
+store_line:
+        call    find_line
+        jr      c, sl_ins
+        call    delete_line_impl    ; HL = line start
+        ld      de, (find_no)
+        call    find_line           ; insertion point
+sl_ins: push    hl                  ; insertion point
+        ld      hl, (tok_len)
+        ld      bc, 4
+        add     hl, bc
+        ld      (new_len), hl
+        ; memory check: txt_top + new_len + 512 < himem
+        ld      hl, (txt_top)
+        add     hl, bc
+        ld      bc, (new_len)
+        add     hl, bc
+        ld      bc, 512
+        add     hl, bc
+        ld      de, (himem)
+        or      a
+        sbc     hl, de
+        jr      nc, sl_oom
+        ; shift tail up
+        ld      hl, (txt_top)
+        inc     hl
+        inc     hl                  ; src end (exclusive)
+        ld      (mv_end), hl
+        pop     de                  ; insertion point
+        push    de
+        or      a
+        sbc     hl, de
+        ld      (mv_cnt), hl
+        ld      hl, (txt_top)
+        ld      de, (new_len)
+        add     hl, de
+        ld      (txt_top), hl
+        inc     hl
+        ld      d, h
+        ld      e, l                ; dest end-1 = mv_end + new_len - 1
+        ld      hl, (mv_end)
+        dec     hl                  ; src end-1
+        ld      bc, (mv_cnt)
+        ld      a, b
+        or      c
+        jr      z, sl_write
+        lddr
+sl_write:
+        pop     hl                  ; insertion point
+        ld      de, (new_len)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (find_no)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ex      de, hl
+        ld      hl, (tok_base)
+        ld      bc, (tok_len)
+        ldir
+        ret
+sl_oom: pop     hl
+        jp      err_mem
+new_len: dw 0
+mv_end: dw 0
+mv_cnt: dw 0
+
+        include "ybcore.inc"
+        include "ybstmt.inc"
+        include "ybfile.inc"
+
+; ===============================================================
+; data
+; ===============================================================
+save_sp: dw 0
+err_sp: dw 0
+prog_base: dw 0
+txt_top: dw 0
+himem: dw 0e000h
+var_limit: dw 0ffffh
+heap_floor: dw 0
+var_base: dw 0
+var_top: dw 0
+str_top: dw 0
+exec_ptr: dw 0
+cur_line: dw 0
+imm_mode: db 0
+prt_col: db 0
+edit_no: dw 0
+tok_len: dw 0
+tok_base: dw tokbuf
+tok_out: dw 0
+vname: ds 8
+vsp: dw vstack
+vstack_end      equ     vstack + 24 * 7
+fn_depth: db 0
+; FP work areas
+fac: ds 5
+farg: ds 5
+fsign: db 0
+fexp: db 0
+fman: ds 5
+asign: db 0
+aexp: db 0
+aman: ds 5
+rsign: db 0
+rexp: db 0
+prod: ds 8
+mb_x: db 0
+mb_y: db 0
+mb_p: db 0
+mb_i: db 0
+mb_j: db 0
+rman: ds 5
+qman: ds 5
+trunc_lost: db 0
+op_tmp: ds 5
+ntmp: ds 5
+ntmp2: ds 5
+sqg: ds 5
+argx: ds 5
+exr: ds 5
+loz: ds 5
+pwb: ds 5
+pwe: ds 5
+pow_neg: db 0
+cos_neg: db 0
+atn_rec: db 0
+atn_sign: db 0
+exp_n: db 0
+log_e: db 0
+p10_n: db 0
+num_sign: db 0
+num_frac: db 0
+num_seen: db 0
+num_dot: db 0
+num_d: db 0
+num_e: db 0
+num_esign: db 0
+num_x: db 0
+ts_out: dw 0
+ts_e: db 0
+ts_d: db 0
+digbuf: ds 8
+digptr: dw 0
+hor_ptr: dw 0
+hor_n: db 0
+hor_i: db 0
+hor_x: ds 5
+hor_tmp: ds 5
+rnd_state: db 1, 2, 3, 4
+end_of_binary:
+
+; scratch buffers live in the fixed zone 0D000h-0DBFFh (above
+; the string heap ceiling, below the shell stack guard band)
+linebuf         equ     0d000h
+tokbuf          equ     0d100h
+inbuf           equ     0d300h
+iobuf           equ     0d400h
+dirbuf_area     equ     0d500h
+idxbuf_area     equ     0d600h
+strbuf          equ     0d700h
+valbuf          equ     0d82ch
+inpbuf          equ     0d92ch
+fnamebuf        equ     0da2ch
+vstack          equ     0da54h
+fn_table        equ     0db00h

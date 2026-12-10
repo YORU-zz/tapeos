@@ -20,6 +20,9 @@
 > - TinyBASIC／SmallC／Tiny Scheme、エディタ
 >   （SCED／MCED）、アセンブラ（EDAS／NEWASM）、
 >   表計算（CALC）ほかのツール群。
+> - Hu-BASIC 互換インタープリタ **YAHBI**（ヤービくん）:
+>   起動ディスク1枚で BASIC の Ready プロンプトから
+>   当時のプログラムが書けます（`images/yahbi.d88`）。
 >
 > 「暫定版」とする理由: リアルタイムカーネル（ROS
 > 世代）は未着手であり、S-OS／CP/M のプログラム実行
@@ -94,10 +97,11 @@ TapeOS は「機械語モニタ＋α」（原作作中の自己評）――モ�
   - SCC / SCI ― Small-C コンパイラ／インタープリタ（`src/scc.z80`、`src/sci.z80`、共有コア `src/sccore.inc`、X1 ライブラリ `src/clib.z80`）。Small-C サブセット（int/char、1段ポインタ、配列、再帰、構造化制御、#include/#define、printf/getchar など）。SCC は TOSR 実行ファイルを出力し、SCI は関数単位の遅延 JIT で即実行する（コンパイラと実行結果は完全一致）。TinyBASIC との双方向変換ツール `tools/bascvt.py` 付き（共通サブセット外は変換不可として報告される）。サンプルは `src/fib.c` / `src/calc.c` / `src/game.c` など、変換 corpus は `src/cvsum.tb`＋`src/cvsum.c` ほかの対照ペア
   - DISASM ― Z80 逆アセンブラ（`src/disasm.z80`、デコード部は EDIS と共有の `src/disasm_core.inc`／`src/disasm_util.inc`）。TOSD ファイルまたはメモリ範囲を、NEWASM／EDAS で再アセンブル可能なソースへ変換します。全命令（CB／ED／DD／FD プレフィックス含む）に対応し、範囲内の制御フロー飛び先には自動でラベルを生成します。コード／データの区別は DATA 範囲の指定によります。再アセンブルでバイト一致しない非正規エンコーディングは DB として出力する方針で、出力は常に対象とバイト一致します
   - RDBG ― 単独デバッガ（`src/rdbg.z80`、ビルドは `tools/mkrdbg.py`）。TOSR 形式の自己再配置プログラムで、ディレクトリのロードアドレスを変えれば任意のページ境界アドレスで動作します。メモリ表示／変更、全レジスタ表示、RST 方式のワンショットブレークポイント（元バイトの退避・復元つき）、対象プログラムのロードと実行／継続、実行中の ESC キーによる捕獲停止を備えます。逆アセンブル表示（`U` コマンド）は DISASM／EDIS と共有のデコード部を使います。モニタ埋め込みのデバッグスタブとはページ0ベクタの受け渡しで共存し、終了後はスタブもそのまま使えます
-  - 二層リモートデバッガ（第56話）― ターゲット側の最小スタブ RSTUB（`src/rstub.z80`）と、ホスト側の TinyBASIC プログラム RHDBG（`src/rhdbg.tb`）を、RS-232C（i8251）越しのプロトコル RDP/1 でつなぐ二層構成です。プロトコル仕様は `remote-debug-protocol.md` にあります。バイナリ転送、実行、ブレークポイント停止、レジスタ／スタック表示、リンク越しのメモリ書き換え、再開ができます。フレーム処理は機械語ヘルパ RHIO（`src/rhio.z80`、0xD000 配置）が、16進ダンプの整形は RHFMT（`src/rhfmt.z80`、シェルのカーソル表示用予約領域に配置）が担い、RHDBG からは Scheme ゲートの `(call)` で呼びます。自己書き換えを行う検証用デモは `src/rhdemo.z80`、SmallC による代替実装の試作は `src/rhdbg.c` です。キット一式は `images/ep56.d88` に入っています
+  - 二層リモートデバッガ（第56話）― ターゲット側の最小スタブ RSTUB（`src/rstub.z80`）と、ホスト側の TinyBASIC プログラム RHDBG（`src/rhdbg.tb`）を、RS-232C（i8251）越しのプロトコル RDP/1 でつなぐ二層構成です。プロトコル仕様は `docs/remote-debug-protocol.md` にあります。バイナリ転送、実行、ブレークポイント停止、レジスタ／スタック表示、リンク越しのメモリ書き換え、再開ができます。フレーム処理は機械語ヘルパ RHIO（`src/rhio.z80`、0xD000 配置）が、16進ダンプの整形は RHFMT（`src/rhfmt.z80`、シェルのカーソル表示用予約領域に配置）が担い、RHDBG からは Scheme ゲートの `(call)` で呼びます。自己書き換えを行う検証用デモは `src/rhdemo.z80`、SmallC による代替実装の試作は `src/rhdbg.c` です。キット一式は `images/ep56.d88` に入っています
   - KANJI / HELP ― シェルの K コマンド（漢字表示）と詳細ヘルプを、シェルの世代交代で TOSD プログラムへ移したものです（`src/kanji.z80` / `src/help.z80`）。シェル本体の H は簡約版になりました
   - Tiny Scheme 2段階ブートローダー ― テープ先頭ローダー（`src/tsload.z80`、最終ロード用チャンク `src/ldfin.z80`）が Tiny Scheme（Z80 アセンブラ製コア、原始手続き 66 個、うち `(random n)`、IOCS RTGET 受け口の `(date)`／`(time)`、機械語ブリッジ `(call addr [hl])` を含む）を内蔵し、直後の固定長スクリプトブロックを検証して評価する。第2段スクリプト（`src/stage2.scm`）が Scheme 自身によるセレクタ／シェルで、スクリプトの保存（テープ全体の再生成）でブート手順が自己進化する。検証用プローブは `src/probe-rand.scm`、テープ作成／解析は `tools/mktape.py` / `tools/lstape.py`
   - SCMCORE ― TinyBASIC／SmallC から Tiny Scheme を呼ぶための組み込みコア（`src/scmcore.z80`、コア本体は単体版と共有の `src/tscore.inc`、組み込み変種の生成は `tools/mkscmcore.py`）。TOSD ファイルとしてディスクに置かれ、言語側のプログラム開始時に自動で読み込まれます。TinyBASIC では `seval("式")`／`scall("名前", 引数...)`／`scmerr()`、SmallC では `scmeval`／`scmcall`／`scmerr` で Scheme の手続きを呼び、整数の結果を受け取ります。サンプルは `src/scm.tb` / `src/scm.c` です
+  - YAHBI ― Hu-BASIC 互換インタープリタ（Yet Another Hu-BASIC Interpreter、愛称ヤービくん。`src/yahbi.z80`、言語コア `src/ybcore.inc`／`src/ybstmt.inc`、ファイル層 `src/ybfile.inc`、浮動小数点 `src/ybfp.inc`／`src/ybfp2.inc`）。公開仕様のみからクリーンルームで実装した逐次解釈インタープリタで、JIT は行いません。X1 Hu-BASIC の共通言語コア（5バイト浮動小数点、文字列、配列、FOR／WHILE／GOSUB／ON、DATA／READ、DEF FN、PRINT USING を除く書式なし印刷、INPUT$／INKEY$）を備え、ディスク命令は TOSD（旧形式／FS1）／RAMDISK／Hu-BASIC 形式（仕様 §3.8）に、テープは CSAVE／CLOAD に対応します。Scheme 連携は任意拡張で、`SEVAL("式")`／`SCALL("名前", 引数...)`／`SCMERR` が SCMCORE を遅延ロードして使います（SCMCORE が無いディスクでも単体で完全に動作します）。形態は2つ：TOSD プログラム版（`r yahbi` / `g 4000`）と、シェル同梱で1回のロードで BASIC プロンプトに到達する単体パッケージ版（`images/yahbi.d88`）。グラフィック描画命令、MUSIC／PLAY、漢字命令、逐次ファイル（OPEN／PRINT#／INPUT#）、トークン形式 Bas の LOAD／SAVE は未対応です。サンプルは `src/fib.bas` / `src/guess.bas`
 
 ### 設計：機種依存部と共通部の分離
 
@@ -140,6 +144,7 @@ newasm.bin、sced.bin、mced.bin など）とディスク／テープイメー�
 - `images/prt.d88` ― シェル起動ディスク＋ PRT プログラムファイルとサンプル（PRTSMP.TXT / PRTSMP.BMP）入り。起動後に `r prt` / `g 4000` で起動し、ファイル名を聞かれるので印刷したいファイル名を入力します
 - `images/tinybasic.d88` ― シェル起動ディスク＋ TBC / TBI とサンプル（FIB.TB / CALC.TB / GAME.TB / SCM.TB）、Scheme 組み込みコア SCMCORE 入り。起動後に `r tbc` / `g 4000` でコンパイル（SRC/OUT を聞かれます）、`r tbi` / `g 4000` で即実行できます
 - `images/smallc.d88` ― シェル起動ディスク＋ SCC / SCI とサンプル（FIB.C / CALC.C / GAME.C / SCM.C）、Scheme 組み込みコア SCMCORE 入り。起動後に `r scc` / `g 4000` でコンパイル（SRC/OUT を聞かれます）、`r sci` / `g 4000` で即実行できます
+- `images/yahbi.d88` ― YAHBI（Hu-BASIC 互換インタープリタ）の単体パッケージ。起動するとシェルを経ずにそのまま BASIC プロンプト（Ready）になります。SCMCORE とサンプル（FIB / GUESS）入り。`BYE` で YAHBI を再初期化します
 - `images/disasm.d88` ― シェル起動ディスク＋ DISASM プログラムファイル入り。起動後に `r disasm` / `g 4000` で逆アセンブルできます（SRC/BASE、またはメモリ範囲 FROM/TO、DATA 範囲、OUT を聞かれます）
 - `images/rdbg.d88` ― シェル起動ディスク＋ RDBG プログラムファイル入り。起動後に `r rdbg` / `g 4000` でデバッガが使えます（`L ファイル名` で対象を読み、`B`／`G`／`C`／`U`／`D`／`M`／`R`、`Q` でシェルへ戻ります）
 - `images/edas.d88` ― シェル起動ディスク＋ EDAS と EDIS モジュール入り。起動後に `r edas` / `g 4000` で EDAS が使え、`Z` コマンドで逆アセンブルできます（SRC にファイル名、空ならメモリ範囲 FROM/TO、続いて DATA 範囲を聞かれます）

@@ -60,6 +60,9 @@
 #   prt.d88           bootable shell disk with PRT and samples
 #   tinybasic.d88     bootable shell disk with TBC/TBI and samples
 #   smallc.d88        bootable shell disk with SCC/SCI and samples
+#   yahbi.d88         one-load YAHBI (Hu-BASIC interpreter) package:
+#                     boots straight to the BASIC prompt, with
+#                     SCMCORE and the FIB / GUESS samples
 #   disasm.d88        bootable shell disk with the DISASM program file
 #   rdbg.d88          bootable shell disk with the RDBG program file
 #   edas.d88          bootable shell disk with EDAS and the EDIS module
@@ -192,6 +195,20 @@ PYEOF
 # generator emits the reduced embedded variant.
 python3 tools/mkscmcore.py src/tscore.inc build/scmcore-gen.inc
 "$PASMO" -I src -I build src/scmcore.z80 build/scmcore.bin build/scmcore.lst
+# YAHBI: the Hu-BASIC compatible interpreter (roadmap 57).
+# One source, two forms: the TOSD program (STANDALONE=0) and
+# the interpreter for the one-load package (STANDALONE=1,
+# BYE re-enters instead of returning to the shell).
+printf 'STANDALONE equ 0\n        include "src/yahbi.z80"\n' > build/yahbi-tosd.z80
+"$PASMO" -I src build/yahbi-tosd.z80 build/yahbi.bin build/yahbi.lst
+printf 'STANDALONE equ 1\n        include "src/yahbi.z80"\n' > build/yahbi-sa.z80
+"$PASMO" -I src build/yahbi-sa.z80 build/yahbi_sa.bin
+# The package's shell variant: the canonical shell sources
+# with an autorun block (src/tapeos_yahbi.z80) that loads
+# YAHBI at boot, so one disk load reaches the BASIC prompt.
+"$PASMO" src/tapeos_yahbi.z80 build/yahbi-shell.bin
+PASMO="$PASMO" python3 tools/mkreloc.py tapeos_yahbi.z80 machine_x1.inc \
+    build/yahbi-shell.bin build/yahbi-x1.tosr
 
 echo "== disk / tape images =="
 python3 tools/mkd88.py build/tapeos.bin build/tapeos.d88
@@ -265,6 +282,13 @@ python3 tools/putfiles.py build/smallc.d88 --fs1 \
     src/calc.c CALC.C 0x8000 \
     src/game.c GAME.C 0x8000 \
     src/scm.c SCM.C 0x8000
+python3 tools/mkd88.py build/bootstub.bin build/yahbi.d88 0x2000 0x2000 full tp=1c
+python3 tools/putfiles.py build/yahbi.d88 --fs1 \
+    build/yahbi-x1.tosr TOSBODY 0x2000 \
+    build/yahbi_sa.bin YAHBI 0x4000 \
+    build/scmcore.bin SCMCORE 0x9000 \
+    src/fib.bas FIB 0x8000 \
+    src/guess.bas GUESS 0x8000
 python3 tools/mkd88.py build/bootstub.bin build/disasm.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles.py build/disasm.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \

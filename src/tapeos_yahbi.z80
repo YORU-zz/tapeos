@@ -1,0 +1,120 @@
+; tapeos_yahbi.z80 - YAHBI standalone-package TOSR body.
+;
+; This is the TapeOS X1 shell body (src/tapeos.z80) with ONE
+; addition: an autorun block between the boot code and the
+; shell loop that loads the TOSD file "YAHBI" and jumps to it,
+; so the standalone package boots straight into the BASIC
+; prompt (brief addendum 5: one-shot load + auto-run; the
+; package may include the shell).  On any failure the shell's
+; own error handling lands in shell_loop, so the disk still
+; boots to a usable shell.
+;
+; The canonical TapeOS build is untouched: this file lives in
+; the YAHBI tree and is assembled in a scratch copy of the
+; TapeOS sources by tools/mkstandalone.py.  Include paths are
+; relative to the (scratch) tapeos/ directory, like tapeos.z80.
+
+TARGET_X1       equ     1
+HAS_DATE        equ     1               ; C command (roadmap 26)
+BRKFLAG         equ     1               ; BREAK flag in kb_poll (roadmap 26)
+HAS_CURSOR_SEAT equ     1               ; CONOUT cursor hook (roadmap 26)
+DBGSTUB         equ     1               ; resident debug stub (X command)
+EXTIOCS         equ     1               ; extended IOCS (ep.31)
+
+        include "src/machine_x1.inc"
+        include "src/common.inc"
+        include "src/boot_x1.inc"
+
+        ; --- YAHBI autorun (standalone package only) ---
+        ; boot_x1.inc falls through to here after printing the
+        ; TapeOS banner.  Load the TOSD file "YAHBI" to its
+        ; recorded load address and jump to it.  (cmd_fdread
+        ; cannot be called: it ends in jp shell_loop.)  Any
+        ; failure falls into shell_loop.
+        ld      hl, ar_name
+        call    parse_name
+        jp      c, shell_loop
+        call    fs_begin
+        jp      c, shell_loop
+        call    find_entry
+        jp      c, shell_loop
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ld      (fr_start), de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ld      (fr_size), de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (fr_ptr), de
+        ld      (ar_target), de
+        ld      hl, (fr_start)
+        ld      (fr_rec), hl
+        ld      hl, (fr_size)
+        ld      a, h
+        ld      (fr_full), a
+        ld      a, l
+        ld      (fr_rem), a
+ar_flp: ld      a, (fr_full)
+        or      a
+        jr      z, ar_remain
+        ld      de, (fr_rec)
+        ld      hl, (fr_ptr)
+        call    fs_read
+        jp      c, shell_loop
+        ld      hl, (fr_rec)
+        inc     hl
+        ld      (fr_rec), hl
+        ld      hl, (fr_ptr)
+        ld      de, 256
+        add     hl, de
+        ld      (fr_ptr), hl
+        ld      a, (fr_full)
+        dec     a
+        ld      (fr_full), a
+        jr      ar_flp
+ar_remain:
+        ld      a, (fr_rem)
+        or      a
+        jr      z, ar_go
+        ld      de, (fr_rec)
+        ld      hl, DIRBUF
+        call    fs_read
+        jp      c, shell_loop
+        ld      hl, DIRBUF
+        ld      de, (fr_ptr)
+        ld      a, (fr_rem)
+        ld      c, a
+        ld      b, 0
+        ldir
+ar_go:  ld      hl, (ar_target)
+        jp      (hl)
+ar_name: db "YAHBI", 0
+ar_target: dw 0
+
+        include "src/shell.inc"
+        include "src/cmd_tape.inc"
+        include "src/cmd_core.inc"
+        include "src/cmd_media.inc"
+        include "src/helpers.inc"
+        include "src/vram_x1.inc"
+        include "src/scroll.inc"
+        include "src/gram_x1.inc"
+        include "src/kb_x1.inc"
+        include "src/console.inc"
+        include "src/tape_x1.inc"
+        include "src/fd_x1.inc"
+        include "src/serial_x1.inc"
+        include "src/tail.inc"
+        include "src/minfo.inc"
+        include "src/template_x1.inc"
+        include "src/data_x1.inc"
+        include "src/dbgstub.inc"
+        include "src/extiocs_x1.inc"
