@@ -61,6 +61,7 @@ C_GETLIN        equ     0e40fh
 C_DREAD         equ     0e42dh
 C_DWRITE        equ     0e430h
 C_MINFO         equ     0e45dh
+IOCS_BASE       equ     0e400h          ; for arglib (item 82)
 
 ; ---- constants ----
 DIRREC          equ     32              ; directory record
@@ -117,6 +118,10 @@ start:
         ld      (cache_rec), hl
         ld      hl, msg_banner
         call    C_PRTMSG
+        ; ---- argument mode (item 127): argc > 0 -> no prompts ----
+        call    get_argc
+        or      a
+        jp      nz, args_start
         ; ---- SRC prompt ----
         ld      hl, msg_srcp
         call    C_PRTMSG
@@ -246,6 +251,7 @@ data_done:
         ld      hl, INBUF
         ld      de, name_out
         call    name_copy
+out_named:
         ; OUT must differ from SRC (file mode)
         ld      a, (src_mode)
         or      a
@@ -318,6 +324,214 @@ err:
         ld      sp, (saved_sp)
         ret
 
+; ---------------------------------------------------------------
+; Argument mode (roadmap 82 consumer side, item 127).
+; Entered from start when argc > 0; no prompt is printed
+; and no key is read. The grammar mirrors the prompts,
+; in order:
+;   file mode:    SRC BASE [DATA ...] [OUT]
+;   memory mode:  -   FROM TO [DATA ...] [OUT]
+; A DATA token contains '-'; the OUT token is the only
+; token without one and must come last. In argument mode
+; a DATA range therefore needs the LO-HI form (a bare
+; token would be ambiguous with OUT); the prompts keep
+; accepting a single address. Hex and range tokens are
+; copied into INBUF and parsed by the very routines the
+; prompts use, and every failure takes the same error
+; exit as the equivalent prompt answer (E_NUM for a
+; missing or malformed value, E_FILE, E_RANGE, E_BIG,
+; E_DR). Names go through name_copy, as at the prompts.
+; ---------------------------------------------------------------
+args_start:
+        ; ---- argv[0]: SRC name, or "-" for memory mode ----
+        xor     a
+        call    arg_nth                 ; HL = argv[0]
+        ld      a, (hl)
+        cp      '-'
+        jr      nz, args_file
+        inc     hl
+        ld      a, (hl)
+        dec     hl
+        or      a
+        jr      z, args_mem             ; exactly "-"
+args_file:
+        ld      de, name_src
+        call    name_copy
+        call    dir_begin
+        ld      a, E_FILE
+        jp      c, err
+        ld      hl, name_src
+        ld      (find_name), hl
+        call    find_entry
+        ld      a, E_FILE
+        jp      c, err                  ; not found
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; start record
+        ld      (src_rec0), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; size
+        ld      (src_size), de
+        xor     a
+        ld      (src_mode), a           ; file mode
+        ; ---- argv[1]: BASE (required) ----
+        ld      a, 1
+        call    arg_tok                 ; -> INBUF
+        call    parse_hex_line
+        ld      (src_base), hl
+        ld      a, 2
+        ld      (arg_idx), a
+        jr      args_cap
+args_mem:
+        ld      a, 1
+        ld      (src_mode), a           ; memory mode
+        ; ---- argv[1]: FROM, argv[2]: TO (both required) ----
+        ld      a, 1
+        call    arg_tok
+        call    parse_hex_line
+        ld      (src_base), hl
+        ld      a, 2
+        call    arg_tok
+        call    parse_hex_line          ; HL = TO (inclusive)
+        ld      de, (src_base)
+        or      a
+        sbc     hl, de                  ; TO - FROM
+        ld      a, E_RANGE
+        jp      c, err                  ; TO < FROM
+        inc     hl                      ; size = TO-FROM+1
+        ld      (src_size), hl
+        ; memory range must not overlap the work zone
+        ld      hl, (src_base)
+        ld      de, WORKTOP
+        or      a
+        sbc     hl, de
+        jr      nc, args_mem_ok         ; base >= WORKTOP: fine
+        ld      hl, (src_base)
+        ld      de, (src_size)
+        add     hl, de                  ; end (exclusive)
+        ld      de, 04000h
+        or      a
+        sbc     hl, de
+        ld      a, E_RANGE
+        jp      nc, err                 ; end > 0x4000: overlap
+args_mem_ok:
+        ld      a, 3
+        ld      (arg_idx), a
+args_cap:
+        ; range size cap (16 KiB), as at src_range_ok
+        ld      hl, (src_size)
+        ld      de, RANGEMAX + 1
+        or      a
+        sbc     hl, de
+        ld      a, E_BIG
+        jp      nc, err
+        ; ---- remaining tokens: DATA ranges, then OUT ----
+        xor     a
+        ld      (arg_out), a            ; OUT not seen yet
+args_lp:
+        ld      a, (arg_idx)
+        call    arg_nth
+        jr      c, args_done            ; no more tokens
+        call    tok_has_dash            ; HL = token (preserved)
+        jr      c, args_range
+        ; OUT name token: only once, and nothing follows it
+        ld      a, (arg_out)
+        or      a
+        jr      nz, args_bad
+        ld      a, 1
+        ld      (arg_out), a
+        ld      de, name_out
+        call    name_copy
+        jr      args_next
+args_range:
+        ld      a, (arg_out)
+        or      a
+        jr      nz, args_bad            ; range after OUT
+        call    arg_copy                ; token -> INBUF
+        call    parse_range_line        ; -> dr_lo, dr_hi
+        ld      a, (dr_cnt)
+        cp      DRMAX
+        ld      a, E_DR
+        jp      nc, err
+        ld      a, (dr_cnt)
+        add     a, a
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, DRTAB
+        add     hl, de
+        ld      de, (dr_lo)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (dr_hi)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      hl, dr_cnt
+        inc     (hl)
+args_next:
+        ld      hl, arg_idx
+        inc     (hl)
+        jr      args_lp
+args_bad:
+        ld      a, E_NUM
+        jp      err
+args_done:
+        ld      a, (arg_out)
+        or      a
+        jp      z, out_screen           ; no OUT: screen
+        jp      out_named               ; OUT: same tail as prompts
+
+; arg_tok: A = argv index -> the token copied into INBUF.
+; A missing index is E_NUM (a required value was not
+; given), the same error as an empty prompt answer.
+arg_tok:
+        call    arg_nth
+        jr      nc, arg_copy
+        ld      a, E_NUM
+        jp      err
+; arg_copy: copy the NUL-terminated string at HL into
+; INBUF, so the prompt parsers see identical input.
+arg_copy:
+        ld      de, INBUF
+ac_lp:
+        ld      a, (hl)
+        ld      (de), a
+        inc     hl
+        inc     de
+        or      a
+        jr      nz, ac_lp
+        ret
+; tok_has_dash: HL = token -> carry set if it contains
+; a '-'. HL is preserved.
+tok_has_dash:
+        push    hl
+th_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, th_no
+        cp      '-'
+        jr      z, th_yes
+        inc     hl
+        jr      th_lp
+th_yes:
+        pop     hl
+        scf
+        ret
+th_no:
+        pop     hl
+        or      a                       ; A = 0: carry clear
+        ret
+
+arg_idx:        db      0
+arg_out:        db      0
+
 ; read_line: GETLIN into INBUF; returns A = length.
 ; ---------------------------------------------------------------
 ; Shared layers (roadmap item 60): the utility layer and the
@@ -325,6 +539,7 @@ err:
 ; with the EDAS disassembler module EDIS (tapeos/src/edis.z80).
 ; Assemble from the disasm/ directory (INCLUDE is CWD-relative).
 ; ---------------------------------------------------------------
+        include "src/arglib.inc"
         include "src/disasm_util.inc"
         include "src/disasm_core.inc"
 
