@@ -243,9 +243,13 @@ cmnr_go:
                                         ; roadmap 147: the module
                                         ; reads its own load
                                         ; address from HL)
-        ld      bc, shell_loop
-        push    bc
-        jp      (hl)
+        ld      de, ARGBUF              ; empty argument text
+        call    SVC_EXEC_ADDR           ; launch; the target's
+                                        ; RET returns to the front
+                                        ; (single image) or to the
+                                        ; nucleus restore entry
+                                        ; (separated, roadmap 163-S2)
+        jp      shell_loop
 
 ; front messages (moved here with the N command)
 msg_mmpre:

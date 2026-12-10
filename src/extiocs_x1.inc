@@ -78,10 +78,9 @@
 ; managed space here is the main-memory pool only.
 ; ---------------------------------------------------------------
 
-MEMBASE         equ     09000h          ; pool base (main RAM)
-MEMMAXB         equ     64              ; pool blocks (16 KB)
-MEMDIR          equ     MEMBASE         ; block 0: directory
-MEMFAT          equ     MEMBASE + 256   ; block 1: FAT
+; (MEMBASE / MEMMAXB / MEMDIR / MEMFAT live in machine_x1.inc
+; since roadmap 163-S2: the front's N command reads the pool
+; directory directly, so the equates must exist in both images.)
 
 ext_start:
 ; ---------------------------------------------------------------
@@ -494,12 +493,20 @@ mm_magic:
         db      "TMEM"
 mm_blocks:
         dw      0                       ; granted blocks (0 = none)
+; Roadmap 163-S2: the mm_* scratch cells shared with the
+; front (cmd_mem.inc) are work-RAM equates (machine_x1.inc)
+; in the separated build; the labels live here only for the
+; single-image builds. mm_magic/mm_blocks/mm_len/mm_need/
+; mm_prev/mm_first stay image labels (nucleus-private).
+        IF      NOT DEFINED FRONT_SEPARATE
 mm_nptr:
         dw      0
 mm_src:
         dw      0
+        ENDIF
 mm_len:
         dw      0
+        IF      NOT DEFINED FRONT_SEPARATE
 mm_ent:
         dw      0
 mm_ptr:
@@ -512,6 +519,7 @@ mm_b:
         db      0
 mm_sub:
         db      0
+        ENDIF
 mm_need:
         db      0
 mm_prev:

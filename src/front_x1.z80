@@ -1,0 +1,65 @@
+; front_x1.z80 - X1 classic CLI front image (roadmap 163-S2).
+;
+; The separated CLI front: a standalone TOSD file "SHELL"
+; (recorded load address 04000h), assembled here from the
+; front files (shell.inc, cmd_*.inc, helpers.inc, data_x1.inc).
+; The nucleus (tapeos.z80) loads this image at boot and
+; restores it after every program return (frontload.inc).
+;
+; Layout: 04000h jp front_start (boot entry), 04003h jp
+; front_reentry (restore entry), 04006h the service table
+; (51 bytes: 3B header + 16 JP entries, version 2), then the
+; front code. The front holds no state of its own: the cells
+; it shares with the nucleus live in work-page RAM
+; (machine_x1.inc, 0E900h..0E91Ah), and its data file
+; (data_x1.inc) is included here only for the front-private
+; cells and messages.
+;
+; Assemble from the tapeos/ directory, like tapeos.z80:
+;   pasmo src/front_x1.z80 build/shell-front.bin
+; ---------------------------------------------------------------
+FRONT_SEPARATE  equ     1               ; separated front build
+FRONT_IMAGE     equ     1               ; (machine_x1.inc skips its SVCTBL)
+TARGET_X1       equ     1
+HAS_DATE        equ     1               ; C command (roadmap 26)
+BRKFLAG         equ     1               ; BREAK flag in kb_poll (roadmap 26)
+HAS_CURSOR_SEAT equ     1               ; CONOUT cursor hook (roadmap 26)
+HAS_BLINK       equ     1               ; blinking GETLIN cursor (roadmap 173)
+EXTIOCS         equ     1               ; extended IOCS (ep.31): N command
+DBGSTUB         equ     1               ; resident debug stub (X command):
+                                        ; the stub lives in the nucleus;
+                                        ; the front only dispatches X
+                                        ; to it through SVC_DBG
+FRONT_BASE      equ     04000h
+SVCTBL          equ     FRONT_BASE + 6  ; the table below (04006h)
+
+        include "src/machine_x1.inc"
+        include "src/common.inc"
+
+        org     FRONT_BASE
+        jp      front_start
+        jp      front_reentry
+front_svctbl:
+        ds      3 + 3 * SVC_NENT        ; (SVCTBL = 04006h, by construction)
+
+        include "src/shell.inc"
+        include "src/cmd_tape.inc"
+        include "src/cmd_core.inc"
+        include "src/cmd_media.inc"
+        include "src/cmd_mem.inc"
+        include "src/cmd_date.inc"
+        include "src/helpers.inc"
+        include "src/data_x1.inc"
+
+; front_reentry: restore entry (the nucleus jumps here at
+; 04003h after a program returns). Re-register the table
+; (gl_boot is NOT re-run: the GTLEDIT engine stays resident)
+; and return to the shell loop. A registration failure
+; returns to the nucleus (its kern_front_failed handler).
+front_reentry:
+        ld      hl, SVCTBL
+        ld      a, SVC_VERSION
+        ld      b, SVC_NENT
+        call    C_SHLSVC
+        jp      nc, shell_loop
+        ret

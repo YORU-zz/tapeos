@@ -7,7 +7,7 @@
 ;
 ; The front registers its table at startup (shell.inc):
 ; HL = table address, A = offered version, B = capacity.
-; The core validates (version 1, capacity >= SVC_NENT)
+; The core validates (version 2, capacity >= SVC_NENT)
 ; and fills the table: header "SS" + version, then one JP
 ; entry per service, in the order of the SVC_* equates
 ; (common.inc). A mismatch returns carry set and leaves
@@ -16,11 +16,16 @@
 ; The pool entries (9-12) exist only on X1 classic
 ; (EXTIOCS); elsewhere they point at i_stub, the defined
 ; failure (carry set), like the reserved seats.
+; Roadmap 163-S2: version 2 adds entries 13-15 (debug stub
+; entry, tape skip, tape-data load into the front). Entry 1
+; is a veneer (svc_fs_load): a file loaded into the front
+; image overwrites the front, so the veneer restores it
+; through the nucleus instead of returning to it.
 ; ---------------------------------------------------------------
 
 ; ---------------------------------------------------------------
 ; i_shlsvc: IOCS 33 SHLSVC - register the front's table.
-;   HL = table address (>= 42 bytes), A = offered version,
+;   HL = table address (>= 51 bytes), A = offered version,
 ;   B = entry capacity. -> carry clear: filled. carry set:
 ;   version/capacity mismatch (table untouched).
 ; ---------------------------------------------------------------
@@ -61,7 +66,7 @@ shl_bad:
 ; Service entry targets, in SVC_* order (common.inc).
 svc_addr_list:
         dw      svc_exec_addr           ; 0: launch with args
-        dw      fr_load_byname          ; 1: load file by name
+        dw      svc_fs_load             ; 1: load file by name
         dw      fs_begin                ; 2: establish layer state
         dw      dir_load_n              ; 3: load directory block
         dw      fw_write_core           ; 4: allocation-inclusive write
@@ -80,21 +85,137 @@ svc_addr_list:
         dw      i_stub                  ; failure (carry set)
         dw      i_stub
         ENDIF
+        IF      DEFINED DBGSTUB
+        dw      dbg_main                ; 13: debug stub entry
+        ELSE
+        dw      i_stub                  ; 13: no stub on this target
+        ENDIF
+        IF      DEFINED TARGET_X1
+        dw      tp_skipdat              ; 14: tape skip (X1)
+        ELSE
+        IF      DEFINED HAS_TAPE
+        dw      tp_skipdat              ; 14: tape skip (MZ)
+        ELSE
+        dw      i_stub                  ; 14: no tape on this target
+        ENDIF
+        ENDIF
+        IF      DEFINED FRONT_SEPARATE
+        dw      svc_tp_load             ; 15: tape-data load (front)
+        ELSE
+        dw      i_stub                  ; 15: single image: the front
+                                        ; calls C_TDAT directly
+        ENDIF
 
 ; ---------------------------------------------------------------
 ; svc_exec_addr: launch a routine with arguments (entry 0).
 ;   HL = target address, DE = args text (NUL-terminated).
-;   Builds ARGBUF from the text, then jumps to the target;
-;   the target's RET returns to the front (the return address
-;   the front's CALL pushed is left on the stack, so the
-;   stack depth at the jump matches the old G/J launch).
+;   Builds ARGBUF from the text, then jumps to the target.
+;   Single image: the target's RET returns to the front (the
+;   return address the front's CALL pushed is left on the
+;   stack, so the stack depth at the jump matches the old
+;   G/J launch). Separated (roadmap 163-S2): the target's RET
+;   returns to the nucleus restore entry (kern_return) instead,
+;   because the target may have overwritten the front image;
+;   the nucleus restores the front and re-enters it. The
+;   front's return address is discarded (the front is
+;   restored, not returned to).
 ; ---------------------------------------------------------------
 svc_exec_addr:
         push    hl
         ex      de, hl
         call    arg_build
         pop     hl
+        IF      DEFINED FRONT_SEPARATE
+        call    front_evict             ; save the front first
+                                        ; (RAMDISK tier, if intact)
+        xor     a
+        ld      (fe_prog), a            ; the program's return
+                                        ; restores the front (even
+                                        ; when launched from the
+                                        ; monitor after an overlapping
+                                        ; R load, where the front is
+                                        ; not resident yet)
+        ld      de, kern_return
+        ex      (sp), hl                ; hl = front ret, (sp) = target
+        ex      de, hl                  ; hl = kern_return, de = front ret
+        ex      (sp), hl                ; (sp) = kern_return, hl = target
+        jp      (hl)                    ; launch; RET -> kern_return
+        ELSE
         jp      (hl)
+        ENDIF
+
+; ---------------------------------------------------------------
+; svc_fs_load: load the file named in NAMEBUF to its recorded
+; load address (entry 1). Carry = failure (as fr_load_byname).
+; Separated (roadmap 163-S2): a file loading into the front
+; image (04000h..04000h+front_len) overwrites the front code
+; that called this service, so returning to the front would
+; run the loaded file's bytes as shell code. The veneer
+; detects the overlap and jumps to the nucleus restore entry
+; (kern_return) instead - but with fe_prog set, so the
+; nucleus does NOT restore the front yet (that would erase
+; the program just loaded). The user is left at the minimal
+; monitor's prompt, runs the program with G, and the launch
+; clears fe_prog so the front is restored when the program
+; returns. (A load ending exactly at 04000h takes the
+; nucleus path too, harmlessly.)
+; ---------------------------------------------------------------
+svc_fs_load:
+        call    fr_load_byname
+        ret     c
+        IF      DEFINED FRONT_SEPARATE
+        ; Overlap with [FRONT_BASE, FRONT_BASE + front_len)?
+        ; Overlap iff target < front_end AND end > FRONT_BASE.
+        ld      hl, (front_len)
+        ld      de, FRONT_BASE
+        add     hl, de                  ; hl = front end
+        ex      de, hl                  ; de = front end
+        ld      hl, (fr_ptr)            ; hl = target
+        or      a
+        sbc     hl, de                  ; target - front end
+        jr      nc, sfl_done            ; target >= front end: safe
+        ; target < front end: overlap iff end > FRONT_BASE
+        ld      hl, (fr_ptr)
+        ld      de, (fr_size)
+        add     hl, de                  ; hl = end (target + size)
+        jr      c, sfl_ovl              ; wrapped past FFFFh: overlaps
+        ld      a, h
+        cp      040h
+        jr      c, sfl_done             ; end < 04000h: safe
+        ; end >= 04000h: overlaps (end == 04000h included, harmless)
+sfl_ovl:
+        ld      a, 1
+        ld      (fe_prog), a            ; program resident at
+                                        ; FRONT_BASE: hold the
+                                        ; front restore until it runs
+        jp      kern_return             ; monitor (quiet), no restore
+sfl_done:
+        ENDIF
+        ret
+
+; ---------------------------------------------------------------
+; svc_tp_load: tape-data read for the front (entry 15).
+;   HL = target, DE = length. The tape is positioned after
+;   the info block by the front's scan. The front calls this
+;   only when the target overlaps the front image (it checked
+;   first): the read overwrites the front, so the routine
+;   jumps to the nucleus restore entry (kern_return) instead
+;   of returning - with fe_prog set, so the nucleus does NOT
+;   restore the front yet (that would erase the program just
+;   loaded). Carry from i_tdat (read error) is ignored here:
+;   the user is left at the monitor's prompt either way and
+;   runs the program with G (or retries the front with F).
+;   Separated build only.
+; ---------------------------------------------------------------
+        IF      DEFINED FRONT_SEPARATE
+svc_tp_load:
+        call    i_tdat
+        ld      a, 1
+        ld      (fe_prog), a            ; program resident at
+                                        ; FRONT_BASE: hold the
+                                        ; front restore until it runs
+        jp      kern_return
+        ENDIF
 
 ; ---------------------------------------------------------------
 ; svc_mm_find: find a pool image by name (entry 10, X1 only).
@@ -193,9 +314,9 @@ i_argadr:
 
 ; ---------------------------------------------------------------
 ; PC-8801 service-table storage (roadmap 163). The PC-8801
-; work page has no free 42-byte hole (0E900h+ is the stack),
-; so the front's table lives in the image here (42 bytes:
-; 3-byte header + 13 JP entries). SVCTBL (machine_pc88.inc)
+; work page has no free 51-byte hole (0E900h+ is the stack),
+; so the front's table lives in the image here (51 bytes:
+; 3-byte header + 16 JP entries). SVCTBL (machine_pc88.inc)
 ; is this label. X1/MZ put the table in work-page RAM.
 ; ---------------------------------------------------------------
         IF      DEFINED TARGET_PC88

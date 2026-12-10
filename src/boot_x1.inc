@@ -25,6 +25,22 @@ clr1:
         ld      (KBTAIL), a
         ld      (KBPREV), a
 
+        IF      DEFINED FRONT_SEPARATE
+        ; --- initialise the shared cells (work RAM, 0E900h) ---
+        ; The 27 shared cells moved out of the image (roadmap
+        ; 163-S2) have no image initial values; work RAM is
+        ; undefined at boot. Clear all, then fs_nblk = 1.
+        ld      hl, FRONT_CELL
+        ld      b, 27
+        xor     a
+clrc:
+        ld      (hl), a
+        inc     hl
+        djnz    clrc
+        ld      a, 1
+        ld      (fs_nblk), a
+        ENDIF
+
         ; --- build the IOCS jump table at IOCS_BASE ---
         ld      hl, iocs_template
         ld      de, IOCS_BASE

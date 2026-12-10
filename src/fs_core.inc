@@ -1061,7 +1061,7 @@ fr_flp:
 fr_remain:
         ld      a, (fr_rem)
         or      a
-        ret     z
+        jr      z, fr_done
         ld      de, (fr_rec)
         ld      hl, DIRBUF
         call    fs_read
@@ -1072,4 +1072,19 @@ fr_remain:
         ld      c, a
         ld      b, 0
         ldir
+fr_done:
+        ; Restore fr_ptr to the load address (roadmap 163-S2).
+        ; The read advanced it by (full records x 256), so a
+        ; caller comparing it with the recorded load address
+        ; (front_load) or launching from it (the minimal
+        ; monitor's R) would use the wrong address. The load
+        ; address is fr_ptr minus (high byte of fr_size)<<8.
+        ld      hl, (fr_ptr)
+        ld      a, (fr_size + 1)
+        ld      b, a
+        ld      a, h
+        sub     b
+        ld      h, a
+        ld      (fr_ptr), hl
+        or      a                       ; carry clear: success
         ret

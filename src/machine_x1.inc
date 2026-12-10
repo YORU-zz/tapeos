@@ -30,27 +30,65 @@ EMM_H           equ     00d02h          ; EMM address bits 16..23
 EMM_D           equ     00d03h          ; EMM data (auto-increment)
 RDSIG           equ     0e6e0h          ; "RD-OK" + blocks (harness)
 IDXBUF          equ     0e700h              ; FS1 free index buffer (spec 2.2)
+MEMBASE         equ     09000h              ; main-memory pool base (spec 2.5)
+MEMMAXB         equ     64                  ; pool blocks (16 KB)
+MEMDIR          equ     MEMBASE             ; block 0: directory
+MEMFAT          equ     MEMBASE + 256       ; block 1: FAT
+        IF      NOT DEFINED FRONT_IMAGE
 SVCTBL          equ     0e900h              ; shell service table
                                         ; (roadmap 163, spec 11):
-                                        ; work-page RAM 0E900h..0E929h
-                                        ; (42 bytes); the debug
-                                        ; stub RAM starts at
-                                        ; 0EA00h, so this hole is
-                                        ; free. S1 placement: the
-                                        ; table moves into the
-                                        ; front image when the
-                                        ; front separates (S2).
-RHIOBUF         equ     SVCTBL + 42         ; RHIO frame buffer
-                                        ; (128 bytes, 0E92Ah..0E9A9h):
+                                        ; work-page RAM 0E900h..0E932h
+                                        ; (51 bytes: 3B header +
+                                        ; 16 entries x 3B, version 2).
+                                        ; S1 placement (single-image
+                                        ; builds and the YAHBI
+                                        ; variant). The separated
+                                        ; front image carries its own
+                                        ; table in-image (front_x1.z80)
+                                        ; and does not use this equate.
+        ENDIF
+; Roadmap 163-S2: cells shared by the service nucleus and
+; the CLI front live in work-page RAM (the front image holds
+; no state of its own, so a program that overwrites the
+; front cannot lose them). They occupy 0E900h..0E91Ah
+; (27 bytes) in the separated build only; the single-image
+; builds keep the same cells as image labels (data_x1.inc /
+; extiocs_x1.inc). The table hole 0E91Bh..0E932h stays free.
+        IF      DEFINED FRONT_SEPARATE
+FRONT_CELL      equ     0e900h
+cur_x           equ     FRONT_CELL + 0      ; cursor column
+cur_y           equ     FRONT_CELL + 1      ; cursor row (cur_x + 1)
+rd_blocks       equ     FRONT_CELL + 2      ; configured RAMDISK blocks (2B)
+cur_drv         equ     FRONT_CELL + 4      ; current drive (0 = FD, 1 = RAMDISK)
+dirblk          equ     FRONT_CELL + 5      ; current directory block
+fs_nblk         equ     FRONT_CELL + 6      ; directory blocks on this volume
+fw_addr         equ     FRONT_CELL + 7      ; FS_WRITE source (2B)
+fw_len          equ     FRONT_CELL + 9      ; FS_WRITE length (2B)
+fw_sec          equ     FRONT_CELL + 11     ; FS_WRITE sector count (2B)
+mm_nptr         equ     FRONT_CELL + 13     ; pool scratch (2B)
+mm_src          equ     FRONT_CELL + 15     ; pool scratch (2B)
+mm_ent          equ     FRONT_CELL + 17     ; pool scratch (2B)
+mm_b            equ     FRONT_CELL + 19     ; pool scratch (1B)
+mm_rem          equ     FRONT_CELL + 20     ; pool scratch (2B)
+mm_ptr          equ     FRONT_CELL + 22     ; pool scratch (2B)
+mm_tgt          equ     FRONT_CELL + 24     ; pool scratch (2B)
+mm_sub          equ     FRONT_CELL + 26     ; pool scratch (1B)
+        ENDIF
+RHIOBUF         equ     0e933h              ; RHIO frame buffer
+                                        ; (128 bytes, 0E933h..0E9B2h):
                                         ; the ep56 remote debugger's
                                         ; frame buffer (roadmap 26).
                                         ; Was the shell's resident
                                         ; Scheme seat (128 zero bytes
                                         ; in serial_x1.inc), removed
                                         ; in roadmap 163-S1; the
-                                        ; buffer now follows the
-                                        ; service table (3B header +
-                                        ; 13 entries x 3B = 42B).
+                                        ; buffer followed the service
+                                        ; table (S1: 0E92Ah, 42-byte
+                                        ; table). S2 moves it past
+                                        ; the 51-byte version-2 table
+                                        ; (0E900h..0E932h) so the
+                                        ; single-image variant's RAM
+                                        ; table never overlaps it.
                                         ; X1 only.
 RDMAX           equ     256             ; RAMDISK max blocks (64 KB)
 FDCR            equ     00ff8h          ; FDC command/status register

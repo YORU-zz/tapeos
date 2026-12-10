@@ -83,6 +83,11 @@ mkdir -p build
 echo "== assemble =="
 "$PASMO" src/boot.z80 build/tapeos.bin build/tapeos.lst
 "$PASMO" src/tapeos.z80 build/tapeos-shell.bin build/tapeos-shell.lst
+# Shell front (roadmap 163-S2): the CLI front as a separate
+# plain binary (the TOSD file SHELL at 0x4000); the nucleus
+# above loads it at boot.  Packed on every bootable shell
+# disk below (disks without it boot to the minimal monitor).
+"$PASMO" src/front_x1.z80 build/shell-front.bin build/shell-front.lst
 # Two-stage boot (roadmap 50): the stub the IPL loads, and the
 # shell body packaged as a TOSR relocatable image (TOSBODY).
 "$PASMO" src/bootstub_core.z80 build/bootstub-core.bin
@@ -217,10 +222,12 @@ python3 tools/mkd88.py build/tapeos.bin build/tapeos.d88
 python3 tools/mkd88.py build/bootstub.bin build/shell.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles.py build/shell.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
+    build/shell-front.bin SHELL 0x4000 \
     build/gtledit-x1.bin GTLEDIT 0xe180
 python3 tools/mkd88.py build/bootstub.bin build/fd.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles.py build/fd.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
+    build/shell-front.bin SHELL 0x4000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
     build/del.bin DEL 0x4000 \
     build/rebuild.bin REBUILD 0x4000 \
@@ -231,11 +238,13 @@ python3 tools/putfiles.py build/fd.d88 --fs1 \
 python3 tools/mkd88.py build/bootstub.bin build/mced.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles.py build/mced.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
+    build/shell-front.bin SHELL 0x4000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
     build/mced.bin MCED 0x4000
 python3 tools/mkd88.py build/bootstub.bin build/mdb.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles.py build/mdb.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
+    build/shell-front.bin SHELL 0x4000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
     build/mdb.bin MDB 0x4000 \
     build/sced.bin SCED 0x4000 \
@@ -246,6 +255,7 @@ python3 tools/putfiles.py build/mdb.d88 --fs1 \
 python3 tools/mkd88.py build/bootstub.bin build/calc.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles.py build/calc.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
+    build/shell-front.bin SHELL 0x4000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
     build/calc.bin CALC 0x4000 \
     src/SAMPLE SAMPLE 0 \
@@ -253,6 +263,7 @@ python3 tools/putfiles.py build/calc.d88 --fs1 \
 python3 tools/mkd88.py build/bootstub.bin build/prt.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles.py build/prt.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
+    build/shell-front.bin SHELL 0x4000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
     build/prt.bin PRT 0x4000 \
     src/PRTSMP.TXT PRTSMP.TXT 0 \
@@ -260,6 +271,7 @@ python3 tools/putfiles.py build/prt.d88 --fs1 \
 python3 tools/mkd88.py build/bootstub.bin build/tinybasic.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles.py build/tinybasic.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
+    build/shell-front.bin SHELL 0x4000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
     build/tbc.bin TBC 0x4000 \
     build/tbi.bin TBI 0x4000 \
@@ -273,6 +285,7 @@ python3 tools/putfiles.py build/tinybasic.d88 --fs1 \
 python3 tools/mkd88.py build/bootstub.bin build/smallc.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles.py build/smallc.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
+    build/shell-front.bin SHELL 0x4000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
     build/scc.bin SCC 0x4000 \
     build/sci.bin SCI 0x4000 \
@@ -294,22 +307,26 @@ python3 tools/putfiles.py build/yahbi.d88 --fs1 \
 python3 tools/mkd88.py build/bootstub.bin build/disasm.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles.py build/disasm.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
+    build/shell-front.bin SHELL 0x4000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
     build/disasm.bin DISASM 0x4000
 python3 tools/mkd88.py build/bootstub.bin build/rdbg.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles.py build/rdbg.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
+    build/shell-front.bin SHELL 0x4000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
     build/rdbg.tosr RDBG 0x4000
 python3 tools/mkd88.py build/bootstub.bin build/edas.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles.py build/edas.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
+    build/shell-front.bin SHELL 0x4000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
     build/edas.bin EDAS 0x4000 \
     build/edis.bin EDIS 0x9000
 python3 tools/mkd88.py build/bootstub.bin build/ep56.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles.py build/ep56.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
+    build/shell-front.bin SHELL 0x4000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
     build/rstub.bin RSTUB 0x4000 \
     build/tbi.bin TBI 0x4000 \

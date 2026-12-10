@@ -792,6 +792,10 @@ dbg_c_g:
         ld      hl, (DBG_SV+12)
         call    dbg_hex16
         call    dbg_crlf
+        IF      DEFINED FRONT_SEPARATE
+        call    front_evict             ; save the front (RAMDISK tier,
+                                        ; if intact) before the target runs
+        ENDIF
         jp      dbg_resume
 ; C: continue from the captured PC.
 dbg_c_c:
@@ -881,7 +885,11 @@ dbg_c_q:
 dq_loc: xor     a
         ld      (DBG_MB_STATE), a
         ld      (DBG_RUNF), a
+        IF      DEFINED FRONT_SEPARATE
+        jp      kern_return             ; restore the front, re-enter
+        ELSE
         jp      shell_loop
+        ENDIF
 
 ; ?: help.
 dbg_c_help:

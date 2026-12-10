@@ -1,8 +1,11 @@
 ; cmd_tape.inc - shell commands T/S/A (tape), common layer.
 ; (Was cmd_tape_x1.inc until M7 stage 5. The commands only
 ; ever spoke IOCS - C_TINF / C_TDAT / C_TWINF / C_TWDAT /
-; C_TCTRL, plus the machine layer's tp_skipdat - so once
-; the MZ targets grew real tape IOCS entries in stage 5,
+; C_TCTRL - plus the tape skip, which reached the machine
+; layer's tp_skipdat directly until roadmap 163-S2 moved it
+; behind service entry 14 (SVC_TP_SKIP); the tape-data load
+; into the front image goes through entry 15 (SVC_TP_LOAD).
+; Once the MZ targets grew real tape IOCS entries in stage 5,
 ; the file became common unchanged. The X1 binary is
 ; byte-identical for the move; the suite checks it.)
 ; ---------------------------------------------------------------
@@ -45,6 +48,29 @@ ct_cmp:
 ct_load:
         ld      hl, (TAPEBUF + 014h)    ; load address
         ld      de, (TAPEBUF + 012h)    ; size
+        IF      DEFINED FRONT_SEPARATE
+        ; A tape program loading into the front image (04000h..
+        ; 04FFFh, the reserved front area) would overwrite this
+        ; code mid-read: hand the read to the nucleus (entry 15
+        ; SVC_TP_LOAD reads, then restores the front and
+        ; re-enters it; it never returns here).
+        ld      a, h
+        cp      050h
+        jr      nc, ct_tdat             ; target >= 05000h: safe
+        push    hl
+        push    de
+        add     hl, de                  ; hl = target + size
+        ld      a, h                    ; a = end high byte
+        pop     de
+        pop     hl                      ; hl = target, de = size
+        jr      c, ct_ovl               ; wrapped past FFFFh: overlaps
+        cp      040h
+        jr      c, ct_tdat              ; end < 04000h: safe
+ct_ovl:
+        call    SVC_TP_LOAD             ; overlap (never returns)
+        jp      shell_loop              ; (never reached)
+ct_tdat:
+        ENDIF
         call    C_TDAT
         jp      c, err_exit
         xor     a
@@ -56,7 +82,10 @@ ct_load:
         jp      shell_loop
 ct_skip:
         ld      de, (TAPEBUF + 012h)    ; size of the skipped program
-        call    tp_skipdat
+        call    SVC_TP_SKIP             ; roadmap 163-S2: the tape
+                                        ; skip lives in the nucleus
+                                        ; (was a direct call to the
+                                        ; machine layer's tp_skipdat)
         jp      c, err_exit
         jr      ct_scan
 

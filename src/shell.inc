@@ -13,11 +13,22 @@
 ; shellsvc.inc and spec 11). A version/capacity mismatch
 ; is a fatal, explicit error (svc_bad): the front cannot
 ; run against a core whose services it does not know.
+; Roadmap 163-S2: in the separated build the front returns
+; to the nucleus on a mismatch (the nucleus prints the
+; error and falls back to its minimal monitor); the
+; single-image builds keep the halt (svc_bad).
+front_start:
         ld      hl, SVCTBL
         ld      a, SVC_VERSION
         ld      b, SVC_NENT
         call    C_SHLSVC
+        IF      DEFINED FRONT_SEPARATE
+        jr      nc, front_ok
+        ret
+front_ok:
+        ELSE
         jp      c, svc_bad
+        ENDIF
 ; Roadmap 175: one-time GTLEDIT engine load (gl_boot, at the
 ; end of this file). Boot falls in here; the command handlers
 ; return to shell_loop below, not to this call.
@@ -70,7 +81,7 @@ cp_done:
         jp      z, cmd_ver
         IF      DEFINED DBGSTUB
         cp      'X'
-        jp      z, dbg_main
+        call    z, SVC_DBG
         ENDIF
         IF      DEFINED EXTIOCS
         cp      'N'

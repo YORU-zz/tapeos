@@ -33,7 +33,20 @@
 ; table.
 
 TARGET_X1       equ     1
-HAS_DATE        equ     1               ; C command (roadmap 26)
+NUCLEUS         equ     1               ; nucleus-only build (roadmap
+                                        ; 163-S2): the front-only
+                                        ; messages in data_x1.inc are
+                                        ; omitted, so this image ends
+                                        ; before 04000h (the front's
+                                        ; load address)
+FRONT_SEPARATE  equ     1               ; roadmap 163-S2: the CLI front
+                                        ; is a separate image (SHELL);
+                                        ; this build is the service
+                                        ; nucleus only (frontload.inc
+                                        ; loads/restores the front)
+HAS_DATE        equ     1               ; C command (roadmap 26; the
+                                        ; command itself lives in the
+                                        ; front image, cmd_date.inc)
 BRKFLAG         equ     1               ; BREAK flag in kb_poll (roadmap 26)
 HAS_CURSOR_SEAT equ     1               ; CONOUT cursor hook (roadmap 26)
 HAS_BLINK       equ     1               ; blinking GETLIN cursor
@@ -53,10 +66,7 @@ EXTIOCS         equ     1               ; extended IOCS (ep.31): FAT-style
         include "src/machine_x1.inc"
         include "src/common.inc"
         include "src/boot_x1.inc"
-        include "src/shell.inc"
-        include "src/cmd_tape.inc"
-        include "src/cmd_core.inc"
-        include "src/cmd_media.inc"
+        include "src/frontload.inc"
         include "src/fs_core.inc"
         include "src/helpers.inc"
         include "src/vram_x1.inc"
@@ -71,7 +81,8 @@ EXTIOCS         equ     1               ; extended IOCS (ep.31): FAT-style
         include "src/minfo.inc"
         include "src/template_x1.inc"
         include "src/data_x1.inc"
+        IF      DEFINED DBGSTUB
         include "src/dbgstub.inc"
+        ENDIF
         include "src/extiocs_x1.inc"
-        include "src/cmd_mem.inc"
         include "src/shellsvc.inc"
