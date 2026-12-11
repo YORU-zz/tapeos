@@ -23,13 +23,29 @@
 ; in main RAM, so it also runs on a stock core.
 ;
 ; Memory map (main RAM):
-;   04000h..067ffh  this program (code + data, cap 10240)
-;   06800h..068ffh  TOSD directory sector buffer
-;   06900h..069ffh  streaming sector buffer
-;   06a00h..06affh  input line buffer (160)
-;   06b00h..06b7fh  formula work copy (128)
-;   06b80h..06bffh  cell text copy (128)
-;   06c00h..06dffh  variables / FP registers / stacks
+;   04000h..06fffh  this program (code + data, cap 12288;
+;                   roadmap 186 frame expansion - the data
+;                   area moved 06800h->07000h to make room.
+;                   Placement was chosen by measurement:
+;                   the deepest real stack use is ~722
+;                   bytes (a 60-cell dependency chain in
+;                   recalc), which the 07800h placement's
+;                   ~371-byte stack room could not hold;
+;                   see calc-frame-report in ourobo-ros.
+;                   Side effect: while CALC runs, its
+;                   data area occupies the low half of
+;                   the 07000h-07bffh band once eyed for
+;                   resident ABI modules)
+;   07000h..070ffh  TOSD directory sector buffer
+;   07100h..071ffh  streaming sector buffer
+;   07200h..072ffh  input line buffer (160)
+;   07300h..0737fh  formula work copy (128)
+;   07380h..073ffh  cell text copy (128)
+;   07400h..076ffh  variables / FP registers / stacks
+;   07700h..07fffh  stack guard band (stack descends
+;                   from 08000h; deepest measured reach
+;                   07d2eh leaves ~1.7 KB above the data
+;                   area)
 ;   08000h..0c7ffh  cell records (1152 x 16 bytes)
 ;   0c800h..0dfffh  string pool (6 KB)
 ;   stack: own, top at 08000h (set at entry)
@@ -87,17 +103,18 @@ C_DWRITE        equ     IOCS_BASE + 3 * 16
 C_RREAD         equ     IOCS_BASE + 3 * 24
 C_RWRITE        equ     IOCS_BASE + 3 * 25
 C_RINIT         equ     IOCS_BASE + 3 * 26
+C_ARGADR        equ     IOCS_BASE + 3 * 32
 
 ; ---- fixed work areas ----
-DIRBUF          equ     06800h
-SECBUF          equ     06900h
-LINEBUF         equ     06a00h          ; 160 bytes
-FORMBUF         equ     06b00h          ; 128 bytes
-CELLBUF         equ     06b80h          ; 128 bytes
-FMTBUF          equ     06c00h          ; 48 bytes
-NAMEBUF         equ     06c30h          ; 16 bytes
-FLDBUF          equ     06c20h          ; 9 bytes (inside FMTBUF's tail)
-VARS            equ     06c40h
+DIRBUF          equ     07000h
+SECBUF          equ     07100h
+LINEBUF         equ     07200h          ; 160 bytes
+FORMBUF         equ     07300h          ; 128 bytes
+CELLBUF         equ     07380h          ; 128 bytes
+FMTBUF          equ     07400h          ; 48 bytes
+NAMEBUF         equ     07430h          ; 16 bytes
+FLDBUF          equ     07420h          ; 9 bytes (inside FMTBUF's tail)
+VARS            equ     07440h
 CELLPOOL        equ     08000h
 MAXREC          equ     1152
 STRPOOL         equ     0c800h
@@ -166,6 +183,7 @@ calc_start:
         ld      a, 'R'
         ld      (mv_mode), a
         call    pools_clear
+        call    arg_startup
         call    recalc_all
         call    draw_all
         jp      main_loop
@@ -4325,12 +4343,62 @@ clr_pre:
         ld      (li_pre), hl
         ret
 
+; arg_startup (roadmap 125): when the shell's G/J
+; launch carried an argument (82's ARGBUF, read via
+; the ARGADR service - the address is never
+; hardcoded), argv[0] names a sheet: load it exactly
+; as '/L name' would (same conversion, same success
+; bookkeeping; the caller's recalc_all/draw_all
+; finish the job). No argument: return at once and
+; the start is the traditional one. A missing file
+; reports NO FILE and leaves the fresh sheet up.
+arg_startup:
+        call    C_ARGADR                ; hl = ARGBUF
+        ld      a, (hl)                 ; argc
+        or      a
+        ret     z                       ; no args
+        inc     hl                      ; argv table
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = argv[0]
+        ld      hl, LINEBUF
+        ld      b, 0
+as_lp:
+        ld      a, (de)
+        or      a
+        jr      z, as_cp
+        ld      (hl), a
+        inc     hl
+        inc     de
+        inc     b
+        ld      a, b
+        cp      MAXTEXT
+        jr      nz, as_lp
+as_cp:
+        ld      a, b
+        ld      (ed_len), a
+        call    name_from_line          ; LINEBUF -> NAMEBUF
+        ret     c                       ; empty name: fresh sheet
+        call    sheet_load
+        jr      c, as_fail
+        call    name_to_cur
+        xor     a
+        ld      (dirty), a
+        ld      hl, msg_loaded
+        ld      a, A_OK
+        jp      set_msg
+as_fail:
+        ld      hl, msg_nofile
+        ld      a, A_ERR
+        jp      set_msg
+
 ; prompt_name: (ed_prompt) set, (li_pre) set;
 ; line_input for a filename; converts LINEBUF into
 ; NAMEBUF (TOSD form). Carry set on ESC/empty.
 prompt_name:
         call    line_input
         jp      c, pn_bad
+name_from_line:
         ld      a, (ed_len)
         or      a
         jp      z, pn_bad
@@ -5737,195 +5805,195 @@ cfm_no:
 ; Kept out of the file image - the 0x6800-0x7FFF work
 ; area is this program's scratch, as with DIRBUF & co.
 ; ---------------------------------------------------------------
-save_sp          equ     06c40h
-cattr            equ     06c42h
-cur_drv          equ     06c43h
-cur_row          equ     06c44h
-cur_col          equ     06c45h
-top_row          equ     06c46h
-left_col         equ     06c47h
-dirty            equ     06c48h
-msgptr           equ     06c49h
-msgattr          equ     06c4bh
-pool_next        equ     06c4ch
-str_next         equ     06c4eh
-n_cells          equ     06c50h
-cur_name         equ     06c52h
-f_row            equ     06c5ch
-f_col            equ     06c5dh
-pend_ch          equ     06c5eh
-cap_units        equ     06c5fh
-mv_mode          equ     06c60h
-fe_name          equ     06c61h
-fe_ptr           equ     06c63h
-fc_i             equ     06c65h
-sa_src           equ     06c66h
-sa_len           equ     06c68h
-sa_off           equ     06c69h
-sc_type          equ     06c6bh
-sc_src           equ     06c6ch
-sc_len           equ     06c6eh
-sc_off           equ     06c6fh
-nv_dst           equ     06c71h
-df_r             equ     06c73h
-df_w             equ     06c75h
-df_front         equ     06c77h
-df_best          equ     06c79h
-df_bi            equ     06c7bh
-mb_n             equ     06c7dh
-mb_cy            equ     06c7eh
-mb_v             equ     06c7fh
-mb_out           equ     06c80h
-wn_src           equ     06c82h
-wn_dst           equ     06c84h
-wnm_p            equ     06c86h
-wal_n            equ     06c88h
-wm_sign          equ     06c89h
-wm_exp           equ     06c8ah
-wm_k             equ     06c8bh
-wm_d             equ     06c8ch
-wm_s             equ     06c8dh
-wm_pos           equ     06c8eh
-fpacc            equ     06c8fh
-fpop             equ     06c97h
-fptmp            equ     06c9fh
-fptmp2           equ     06ca7h
-fp_err           equ     06cafh
-mul_acc          equ     06cb0h
-mul_tmp          equ     06cbch
-div_r            equ     06cc8h
-div_d            equ     06cd4h
-qbuf             equ     06ce0h
-ndig             equ     06ce6h
-pn_sig           equ     06cf2h
-pn_all           equ     06cf3h
-pn_int           equ     06cf4h
-pn_drop          equ     06cf5h
-pn_frac          equ     06cf6h
-pn_exp           equ     06cf7h
-pn_ch            equ     06cf9h
-pn_d             equ     06cfah
-pn_es            equ     06cfbh
-pn_ev            equ     06cfch
-ns_len           equ     06cfdh
-ns_neg           equ     06cfeh
-p_ptr            equ     06cffh
-pr_save          equ     06d01h
-fmt_src          equ     06d03h
-fmt_max          equ     06d05h
-fmt_w            equ     06d06h
-fmt_len          equ     06d07h
-fmt_ptr          equ     06d08h
-fs_sign          equ     06d0ah
-fs_exp           equ     06d0bh
-fdig             equ     06d0ch
-fnd              equ     06d16h
-fc_j             equ     06d17h
-vsp              equ     06d18h
-vstack           equ     06d19h
-p_err            equ     06d99h
-cb_op            equ     06d9ah
-t_row            equ     06d9bh
-t_col            equ     06d9ch
-rr_n             equ     06d9dh
-rr_f             equ     06d9eh
-ev_row           equ     06d9fh
-ev_col           equ     06da0h
-eca_len          equ     06da1h
-eca_vsp          equ     06da2h
-rc_i             equ     06da3h
-agg_op           equ     06da5h
-agg_sum          equ     06da6h
-agg_best         equ     06daeh
-agg_cnt          equ     06db6h
-agg_have         equ     06db8h
-ag_row           equ     06db9h
-ag_col           equ     06dbah
-rg_r1            equ     06dbbh
-rg_c1            equ     06dbch
-rg_r2            equ     06dbdh
-rg_c2            equ     06dbeh
-cmp_res          equ     06dbfh
-u8_p             equ     06dc0h
-u16s_buf         equ     06dc2h
-tokbuf           equ     06dcah
-tok_len          equ     06df2h
-fn_code          equ     06df3h
-sx_n             equ     06df4h
-sx_strbuf        equ     06df5h
-sxs_n            equ     06e15h
-in_button        equ     06e16h
-graph_req        equ     06e17h
-er_row           equ     06e18h
-er_src           equ     06e19h
-er_off           equ     06e1bh
-sg_i             equ     06e1dh
-sg_err           equ     06e1fh
-sg_sum           equ     06e21h
-ds_p             equ     06e23h
-ds_p2            equ     06e25h
-dg_v             equ     06e26h
-dg_row           equ     06e27h
-dg_n             equ     06e28h
-dg_off           equ     06e29h
-dg_c             equ     06e2bh
-dg_col           equ     06e2ch
-dg_foff          equ     06e2dh
-dg_attr          equ     06e2fh
-dg_attr2         equ     06e30h
-dg_fp            equ     06e31h
-dg_tl            equ     06e33h
-dg_ti            equ     06e34h
-dg_toff          equ     06e35h
-ed_len           equ     06e36h
-ed_prompt        equ     06e37h
-ed_tl            equ     06e39h
-edpr_buf         equ     06e3ah
-li_pre           equ     06e42h
-li_p             equ     06e44h
-li_ch            equ     06e46h
-wf_ent           equ     06e47h
-wf_start         equ     06e49h
-wf_blk           equ     06e4bh
-wf_sec           equ     06e4dh
-sw_pos           equ     06e4fh
-sw_total         equ     06e50h
-sw_err           equ     06e52h
-sr_blk           equ     06e53h
-sr_left          equ     06e55h
-sr_pos           equ     06e57h
-sh_i             equ     06e58h
-sh_cnt           equ     06e5ah
-shr_p            equ     06e5ch
-st_extra         equ     06e5eh
-ce_mr            equ     06e5fh
-ce_mc            equ     06e60h
-ce_r             equ     06e61h
-ce_c             equ     06e62h
-scf_len          equ     06e63h
-scf_q            equ     06e64h
-csv_f_row        equ     06e65h
-csv_f_col        equ     06e66h
-csv_filter       equ     06e67h
-csv_fval         equ     06e68h
-csv_tmp          equ     06e6fh
-ci_row           equ     06e76h
-ci_col           equ     06e77h
-ci_flen          equ     06e78h
-ci_inq           equ     06e79h
-ci_qp            equ     06e7ah
-ci_skip          equ     06e7bh
-ci_first         equ     06e7ch
-ci_crlf          equ     06e7dh
-ci_started       equ     06e7eh
-ci_ch            equ     06e7fh
-run_start        equ     06e80h
-run_cnt          equ     06e82h
-cf_prompt        equ     06e84h
-cf_action        equ     06e86h
-cf_okmsg         equ     06e88h
-cf_failmsg       equ     06e8ah
-cf_flags         equ     06e8ch
-VARS_END         equ     06e8dh
+save_sp          equ     07440h
+cattr            equ     07442h
+cur_drv          equ     07443h
+cur_row          equ     07444h
+cur_col          equ     07445h
+top_row          equ     07446h
+left_col         equ     07447h
+dirty            equ     07448h
+msgptr           equ     07449h
+msgattr          equ     0744bh
+pool_next        equ     0744ch
+str_next         equ     0744eh
+n_cells          equ     07450h
+cur_name         equ     07452h
+f_row            equ     0745ch
+f_col            equ     0745dh
+pend_ch          equ     0745eh
+cap_units        equ     0745fh
+mv_mode          equ     07460h
+fe_name          equ     07461h
+fe_ptr           equ     07463h
+fc_i             equ     07465h
+sa_src           equ     07466h
+sa_len           equ     07468h
+sa_off           equ     07469h
+sc_type          equ     0746bh
+sc_src           equ     0746ch
+sc_len           equ     0746eh
+sc_off           equ     0746fh
+nv_dst           equ     07471h
+df_r             equ     07473h
+df_w             equ     07475h
+df_front         equ     07477h
+df_best          equ     07479h
+df_bi            equ     0747bh
+mb_n             equ     0747dh
+mb_cy            equ     0747eh
+mb_v             equ     0747fh
+mb_out           equ     07480h
+wn_src           equ     07482h
+wn_dst           equ     07484h
+wnm_p            equ     07486h
+wal_n            equ     07488h
+wm_sign          equ     07489h
+wm_exp           equ     0748ah
+wm_k             equ     0748bh
+wm_d             equ     0748ch
+wm_s             equ     0748dh
+wm_pos           equ     0748eh
+fpacc            equ     0748fh
+fpop             equ     07497h
+fptmp            equ     0749fh
+fptmp2           equ     074a7h
+fp_err           equ     074afh
+mul_acc          equ     074b0h
+mul_tmp          equ     074bch
+div_r            equ     074c8h
+div_d            equ     074d4h
+qbuf             equ     074e0h
+ndig             equ     074e6h
+pn_sig           equ     074f2h
+pn_all           equ     074f3h
+pn_int           equ     074f4h
+pn_drop          equ     074f5h
+pn_frac          equ     074f6h
+pn_exp           equ     074f7h
+pn_ch            equ     074f9h
+pn_d             equ     074fah
+pn_es            equ     074fbh
+pn_ev            equ     074fch
+ns_len           equ     074fdh
+ns_neg           equ     074feh
+p_ptr            equ     074ffh
+pr_save          equ     07501h
+fmt_src          equ     07503h
+fmt_max          equ     07505h
+fmt_w            equ     07506h
+fmt_len          equ     07507h
+fmt_ptr          equ     07508h
+fs_sign          equ     0750ah
+fs_exp           equ     0750bh
+fdig             equ     0750ch
+fnd              equ     07516h
+fc_j             equ     07517h
+vsp              equ     07518h
+vstack           equ     07519h
+p_err            equ     07599h
+cb_op            equ     0759ah
+t_row            equ     0759bh
+t_col            equ     0759ch
+rr_n             equ     0759dh
+rr_f             equ     0759eh
+ev_row           equ     0759fh
+ev_col           equ     075a0h
+eca_len          equ     075a1h
+eca_vsp          equ     075a2h
+rc_i             equ     075a3h
+agg_op           equ     075a5h
+agg_sum          equ     075a6h
+agg_best         equ     075aeh
+agg_cnt          equ     075b6h
+agg_have         equ     075b8h
+ag_row           equ     075b9h
+ag_col           equ     075bah
+rg_r1            equ     075bbh
+rg_c1            equ     075bch
+rg_r2            equ     075bdh
+rg_c2            equ     075beh
+cmp_res          equ     075bfh
+u8_p             equ     075c0h
+u16s_buf         equ     075c2h
+tokbuf           equ     075cah
+tok_len          equ     075f2h
+fn_code          equ     075f3h
+sx_n             equ     075f4h
+sx_strbuf        equ     075f5h
+sxs_n            equ     07615h
+in_button        equ     07616h
+graph_req        equ     07617h
+er_row           equ     07618h
+er_src           equ     07619h
+er_off           equ     0761bh
+sg_i             equ     0761dh
+sg_err           equ     0761fh
+sg_sum           equ     07621h
+ds_p             equ     07623h
+ds_p2            equ     07625h
+dg_v             equ     07626h
+dg_row           equ     07627h
+dg_n             equ     07628h
+dg_off           equ     07629h
+dg_c             equ     0762bh
+dg_col           equ     0762ch
+dg_foff          equ     0762dh
+dg_attr          equ     0762fh
+dg_attr2         equ     07630h
+dg_fp            equ     07631h
+dg_tl            equ     07633h
+dg_ti            equ     07634h
+dg_toff          equ     07635h
+ed_len           equ     07636h
+ed_prompt        equ     07637h
+ed_tl            equ     07639h
+edpr_buf         equ     0763ah
+li_pre           equ     07642h
+li_p             equ     07644h
+li_ch            equ     07646h
+wf_ent           equ     07647h
+wf_start         equ     07649h
+wf_blk           equ     0764bh
+wf_sec           equ     0764dh
+sw_pos           equ     0764fh
+sw_total         equ     07650h
+sw_err           equ     07652h
+sr_blk           equ     07653h
+sr_left          equ     07655h
+sr_pos           equ     07657h
+sh_i             equ     07658h
+sh_cnt           equ     0765ah
+shr_p            equ     0765ch
+st_extra         equ     0765eh
+ce_mr            equ     0765fh
+ce_mc            equ     07660h
+ce_r             equ     07661h
+ce_c             equ     07662h
+scf_len          equ     07663h
+scf_q            equ     07664h
+csv_f_row        equ     07665h
+csv_f_col        equ     07666h
+csv_filter       equ     07667h
+csv_fval         equ     07668h
+csv_tmp          equ     0766fh
+ci_row           equ     07676h
+ci_col           equ     07677h
+ci_flen          equ     07678h
+ci_inq           equ     07679h
+ci_qp            equ     0767ah
+ci_skip          equ     0767bh
+ci_first         equ     0767ch
+ci_crlf          equ     0767dh
+ci_started       equ     0767eh
+ci_ch            equ     0767fh
+run_start        equ     07680h
+run_cnt          equ     07682h
+cf_prompt        equ     07684h
+cf_action        equ     07686h
+cf_okmsg         equ     07688h
+cf_failmsg       equ     0768ah
+cf_flags         equ     0768ch
+VARS_END         equ     0768dh
 
         end
