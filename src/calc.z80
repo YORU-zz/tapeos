@@ -4487,6 +4487,31 @@ dg_btn:
         ld      (FLDBUF), a
         ld      a, 1
         ld      (dg_toff), a
+        ; (206) a labelled button shows its label
+        ; only: cap the text copy at the 01h
+        ; separator (dg_cap = 0ffh when there is
+        ; none, so plain buttons draw as before).
+        call    ix_text_ptr
+        ld      a, (ix + R_TXTLEN)
+        ld      b, a
+        ld      c, 0ffh
+        ld      e, 0
+dg_b1:
+        ld      a, b
+        or      a
+        jp      z, dg_b2
+        ld      a, (hl)
+        cp      1
+        jp      z, dg_bf
+        inc     hl
+        inc     e
+        dec     b
+        jp      dg_b1
+dg_bf:
+        ld      c, e
+dg_b2:
+        ld      a, c
+        ld      (dg_cap), a
         call    dg_text1
         jp      dg_outa
 dg_out:
@@ -4532,12 +4557,22 @@ dg_put:
 ; dg_text: copy the record text into FLDBUF, left
 ; aligned, SJIS-safe truncation at (cfg_fldw) bytes.
 dg_text:
+        ld      a, 0ffh                 ; (206) no cap
+        ld      (dg_cap), a
         xor     a
         ld      (dg_toff), a
 dg_text1:
         call    ix_text_ptr
         ld      a, (ix + R_TXTLEN)
         ld      (dg_tl), a
+        ld      a, (dg_cap)             ; (206) label cap
+        ld      b, a
+        ld      a, (dg_tl)
+        cp      b
+        jp      c, dg_t1n               ; tl < cap: keep
+        ld      a, b
+        ld      (dg_tl), a
+dg_t1n:
         xor     a
         ld      (dg_ti), a
 dgt_lp:
@@ -4768,6 +4803,8 @@ classify_store:
         jp      z, cls_form
         cp      '('
         jp      z, cls_sx
+        cp      '>'
+        jp      z, cls_btn
         cp      027h
         jp      z, cls_labp
         ld      a, (sc_len)
@@ -4802,6 +4839,82 @@ cls_labp:
         ld      a, T_LABEL
         ld      (sc_type), a
         jp      set_cell
+cls_btn:
+        call    btn_norm
+        ld      a, T_BUTTON
+        ld      (sc_type), a
+        jp      set_cell
+
+; btn_norm (roadmap 206): normalise a '>' entry in
+; place. (sc_src)/(sc_len) hold the text, whose
+; first byte is '>'. The '>' is dropped and a 01h
+; separator is planted between the label and the
+; S-expression: when the byte before the first '('
+; is a space (the written form ">LABEL (EXPR)") it
+; is replaced; when the label runs straight into
+; the '(' the separator is inserted (the source
+; buffers are LINEBUF 160 / CELLBUF 128 and text
+; is at most MAXTEXT 120, so it always fits).
+; No '(' at all: the text stays label-only, and
+; firing it reports ERROR like any malformed
+; button. The stored text is then "LABEL<01h>
+; (EXPR)"; with no label part it is the plain
+; S-expression, exactly the pre-206 button form.
+; The record and CALC1 formats carry text
+; opaquely, so the separator survives save/load.
+btn_norm:
+        ld      hl, (sc_src)
+        inc     hl
+        ld      (sc_src), hl            ; drop the '>'
+        ld      a, (sc_len)
+        dec     a
+        ld      (sc_len), a
+        ret     z                       ; just ">": empty
+        ld      b, a                    ; b = length
+        ld      c, 0                    ; c = '(' offset
+bn_lp:
+        ld      a, (hl)
+        cp      '('
+        jp      z, bn_have
+        inc     hl
+        inc     c
+        djnz    bn_lp
+        ret                             ; no '(': label only
+bn_have:
+        ld      a, c
+        or      a
+        ret     z                       ; no label part
+        dec     hl                      ; byte before '('
+        ld      a, (hl)
+        cp      ' '
+        jp      nz, bn_ins
+        ld      (hl), 1                 ; plant separator
+        ret
+bn_ins:
+        ; shift the tail (from '(' to the end) one
+        ; byte right and plant the separator at c.
+        ld      hl, (sc_src)
+        ld      a, (sc_len)
+        ld      e, a
+        ld      d, 0
+        add     hl, de                  ; hl = one past end
+        ld      d, h
+        ld      e, l
+        inc     de                      ; de = one further
+        ld      a, (sc_len)
+        sub     c                       ; a = tail length
+        ld      b, a
+bn_ilp:
+        dec     hl
+        dec     de
+        ld      a, (hl)
+        ld      (de), a
+        djnz    bn_ilp
+        ld      (hl), 1                 ; hl = the '(' slot
+        ld      a, (sc_len)
+        inc     a
+        ld      (sc_len), a
+        ret
 
 ; edit_entry: edit the current cell. (pend_ch) is a
 ; first character (typing starts a new entry) or 0
@@ -5062,7 +5175,31 @@ button_fire:
         ld      a, (eca_len)            ; context for eval_ref
         ld      (cur_tlen), a
 bf_go:
+        ; (206) a labelled button parses from just
+        ; past the 01h separator; without one the
+        ; whole text is the S-expression (as before).
+        ; The offset form stays consistent with the
+        ; 223 parse-context restore, which re-copies
+        ; the full text and resumes by offset.
         ld      hl, FORMBUF
+        ld      a, (eca_len)
+        or      a
+        jp      nz, bf_scn
+        ld      (hl), a                 ; empty text: the
+        jp      bf_p0                   ; NUL fails '(' below
+bf_scn:
+        ld      b, a
+bf_sl:
+        ld      a, (hl)
+        cp      1
+        jp      z, bf_sep
+        inc     hl
+        djnz    bf_sl
+        ld      hl, FORMBUF
+        jp      bf_p0
+bf_sep:
+        inc     hl                      ; past the separator
+bf_p0:
         ld      (p_ptr), hl
         xor     a
         ld      (p_err), a
@@ -5324,6 +5461,9 @@ cb_go:
         ld      hl, LINEBUF
         ld      (sc_src), hl
         ld      (sc_len), a
+        ld      a, (LINEBUF)            ; (206) the '>'
+        cp      '>'                     ; label form is
+        call    z, btn_norm             ; normalised too
         ld      a, T_BUTTON
         ld      (sc_type), a
         call    cur_to_f
@@ -6613,6 +6753,10 @@ AGGSAVE          equ     076c0h
 ; tail past AGGSAVE (band ends 076ffh).
 tab_ok           equ     076f3h
 ed_endk          equ     076f4h
-VARS_END         equ     076f5h
+; button label cap (roadmap 206): dg_text1 copies
+; at most (dg_cap) bytes of a button's text; 0ffh
+; means no cap (label cells, plain buttons).
+dg_cap           equ     076f5h
+VARS_END         equ     076f6h
 
         end
