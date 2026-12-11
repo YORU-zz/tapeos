@@ -8,13 +8,249 @@
 ; BREAK and the reserved seats.
 ;
 ; Run: R HELP, then G 4000.
+;
+; Roadmap 174 (82 consumer): G 4000 <topic> prints only
+; the help line(s) that define <topic> (for example "d"
+; prints the D line). A topic is defined at a key
+; position in the line's key zone (the first 24 bytes):
+; the start of the line, or right after a run of 3+
+; spaces (the packed second segment of lines 1 and 13),
+; or right after " / " (the KANJI / HELP line). The
+; token at that position must equal the topic
+; (case-insensitive) and be followed by ':' / space /
+; ']' / '/'. Operand placeholders such as [A] or [D]
+; are not key positions, so they never match. No match
+; prints "NO SUCH TOPIC: <topic as typed>". With no
+; argument the full text prints, byte for byte as
+; before. Only argv[0] is consumed; further arguments
+; are ignored (the SCED / MCED / MDB convention).
 
         org     04000h
+IOCS_BASE       equ     0e400h
 PRTMSG          equ     0e409h
+CONOUT          equ     0e406h
 
+        call    get_argc                ; hl = argc
+        ld      a, l
+        or      a
+        jr      z, print_all
+        xor     a                       ; argv[0]
+        call    arg_nth                 ; hl = topic string
+        jr      c, print_all
+        ld      (topic_ptr), hl
+        ld      a, (hl)
+        or      a
+        jr      z, print_all            ; empty topic: full text
+        ; fold the topic to upper case in topic_buf
+        ld      de, topic_buf
+        ld      c, 0
+fold_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, fold_done
+        cp      'a'
+        jr      c, fold_st
+        cp      'z' + 1
+        jr      nc, fold_st
+        sub     020h
+fold_st:
+        ld      (de), a
+        inc     hl
+        inc     de
+        inc     c
+        ld      a, c
+        cp      9
+        jr      c, fold_lp
+        ; 9+ chars: no key is that long, so no line can
+        ; match; go straight to the no-match report.
+        jr      no_match
+fold_done:
+        xor     a
+        ld      (de), a
+        ld      a, c
+        ld      (topic_len), a
+        ; walk the text line by line
+        xor     a
+        ld      (any_hit), a
+        ld      hl, msg_help_full
+line_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, lines_done
+        push    hl
+        call    lm_line                 ; carry = topic on this line
+        pop     hl
+        jr      nc, skip_line
+        push    hl
+        call    print_line
+        pop     hl
+        ld      a, 1
+        ld      (any_hit), a
+skip_line:
+        ld      a, (hl)
+        or      a
+        jr      z, lines_done
+        inc     hl
+        cp      13
+        jr      nz, skip_line
+        inc     hl                      ; skip the LF
+        jr      line_lp
+lines_done:
+        ld      a, (any_hit)
+        or      a
+        ret     nz
+no_match:
+        ld      hl, msg_notopic
+        call    PRTMSG
+        ld      hl, (topic_ptr)
+        call    PRTMSG
+        ld      hl, msg_crlf
+        call    PRTMSG
+        ret
+
+print_all:
         ld      hl, msg_help_full
         call    PRTMSG
         ret
+
+; print_line: print the line at hl (up to CR or NUL).
+; A trailing CRLF is printed only when the line ends
+; with CR, so the last line stays exactly as the full
+; text has it (no trailing CRLF there).
+print_line:
+        ld      a, (hl)
+        or      a
+        ret     z
+        cp      13
+        jr      z, pl_crlf
+        call    CONOUT
+        inc     hl
+        jr      print_line
+pl_crlf:
+        ld      a, 13
+        call    CONOUT
+        ld      a, 10
+        call    CONOUT
+        ret
+
+; lm_line: hl = line start -> carry set when the topic
+; is defined on this line. Key positions in the first
+; 24 bytes: offset 0, a position preceded by 3 spaces,
+; or a position preceded by " / " (tracked with the
+; lp1..lp3 shift register of preceding bytes). hl is
+; preserved (the caller relies on it; the scan restores
+; it). Clobbers a, b, de and lp1..lp3.
+lm_line:
+        push    hl
+        xor     a
+        ld      (lp1), a
+        ld      (lp2), a
+        ld      (lp3), a
+        ld      b, 24
+lm_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, lm_no
+        cp      13
+        jr      z, lm_no
+        ld      a, b
+        cp      24
+        jr      z, lm_try               ; offset 0
+        ld      a, (lp1)
+        cp      ' '
+        jr      nz, lm_adv
+        ld      a, (lp2)
+        cp      ' '
+        jr      z, lm_chk3
+        cp      '/'
+        jr      nz, lm_adv
+        ld      a, (lp3)                ; " / " needs a space
+        cp      ' '                     ; before the slash too
+        jr      nz, lm_adv
+        jr      lm_try
+lm_chk3:
+        ld      a, (lp3)
+        cp      ' '
+        jr      nz, lm_adv
+lm_try:
+        push    hl
+        push    bc
+        ld      de, topic_buf
+        call    lm_tok                  ; carry = token matches here
+        pop     bc
+        pop     hl
+        jr      c, lm_yes
+lm_adv:
+        ld      a, (lp2)
+        ld      (lp3), a
+        ld      a, (lp1)
+        ld      (lp2), a
+        ld      a, (hl)
+        ld      (lp1), a
+        inc     hl
+        djnz    lm_lp
+lm_no:
+        pop     hl
+        or      a                       ; carry clear
+        ret
+lm_yes:
+        pop     hl
+        scf
+        ret
+
+; lm_tok: hl = candidate position, de = topic_buf ->
+; carry set when the topic matches here and the byte
+; right after it is a right delimiter (':' / space /
+; ']' / '/' / CR).
+lm_tok:
+        ld      a, (topic_len)
+        ld      c, a
+lt_lp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, lt_no
+        inc     de
+        inc     hl
+        dec     c
+        jr      nz, lt_lp
+        ld      a, (hl)
+        cp      ':'
+        jr      z, lt_yes
+        cp      ' '
+        jr      z, lt_yes
+        cp      ']'
+        jr      z, lt_yes
+        cp      '/'
+        jr      z, lt_yes
+        cp      13
+        jr      z, lt_yes
+lt_no:
+        or      a
+        ret
+lt_yes:
+        scf
+        ret
+
+        include "src/arglib.inc"
+
+msg_notopic:
+        db      "NO SUCH TOPIC: ", 0
+msg_crlf:
+        db      13, 10, 0
+topic_ptr:
+        dw      0
+topic_len:
+        db      0
+any_hit:
+        db      0
+lp1:
+        db      0
+lp2:
+        db      0
+lp3:
+        db      0
+topic_buf:
+        ds      9
 
 msg_help_full:
         db      "H: HELP   D [A]: DUMP 128 BYTES", 13, 10

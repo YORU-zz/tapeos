@@ -11,13 +11,27 @@
 ; Run: R KANJI, then G 4000. Needs the MISAKI8 font file on
 ; the current FD (drive 0), like the old K command. Writes
 ; "MSK8-OK" at 0xE6D0 on success (the old K harness marker).
+;
+; Roadmap 174 (82 consumer): G 4000 <name> loads the font
+; from the FD file <name> instead of MISAKI8. The name is
+; folded to upper case and truncated at 10 bytes (the TOSD
+; name field width); the file must be a font file in the
+; MISAKI8 format (MSK8 header). The not-found message
+; names the file that was looked for; with no argument it
+; is byte for byte the historical "MISAKI8 FONT NOT FOUND
+; ON DISK". Only argv[0] is consumed; further arguments
+; are ignored (the SCED / MCED / MDB convention). All of
+; this lives in this standalone program: cmd_kanji.inc is
+; shared with the MZ / PC-8801 shell K commands and is
+; not touched.
 
 KF_ADV2         equ     1               ; kanji glyphs are 2 cells wide
 
         org     04000h
-        jp      cmd_kanji               ; entry
+        jp      kanji_main              ; entry (roadmap 174)
 
 ; --- IOCS / work-area equates (X1) ---
+IOCS_BASE       equ     0e400h
 C_PRTMSG        equ     0e409h
 C_DREAD         equ     0e42dh
 C_MINFO         equ     0e45dh
@@ -26,6 +40,79 @@ DIRBUF          equ     0e500h
 FNTBUF          equ     0e800h
 KFSIG           equ     0e6d0h
 DIRREC          equ     32
+
+; kanji_main (roadmap 174): compose the not-found
+; message from the current font name, then let an
+; argument replace the font name before cmd_kanji runs.
+kanji_main:
+        call    compose_err
+        call    get_argc                ; hl = argc
+        ld      a, l
+        or      a
+        jp      z, cmd_kanji
+        xor     a                       ; argv[0]
+        call    arg_nth                 ; hl = font name
+        jp      c, cmd_kanji
+        ld      a, (hl)
+        or      a
+        jp      z, cmd_kanji            ; empty: keep MISAKI8
+        ld      de, kf_name
+        ld      b, 10                   ; TOSD name field width
+kn_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, kn_pad
+        cp      'a'
+        jr      c, kn_st
+        cp      'z' + 1
+        jr      nc, kn_st
+        sub     020h                    ; fold to upper case
+kn_st:
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    kn_lp
+        jr      kn_done
+kn_pad:
+        ld      a, ' '
+        ld      (de), a
+        inc     de
+        djnz    kn_pad
+kn_done:
+        call    compose_err
+        jp      cmd_kanji
+
+; compose_err: msg_kferr <- kf_name (trailing spaces
+; stripped) + " FONT NOT FOUND ON DISK" + CRLF. With the
+; default name this reproduces the historical fixed
+; message byte for byte.
+compose_err:
+        ld      hl, kf_name
+        ld      de, msg_kferr
+        ld      b, 10
+ce_cp:
+        ld      a, (hl)
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    ce_cp
+ce_strip:                               ; de is past the name;
+        dec     de                      ; kf_name never starts
+        ld      a, (de)                 ; with a space, so this
+        cp      ' '                     ; stops inside the name
+        jr      z, ce_strip
+        inc     de
+        ld      hl, msg_kferr_sfx
+ce_sfx:
+        ld      a, (hl)
+        ld      (de), a
+        inc     hl
+        inc     de
+        or      a
+        jr      nz, ce_sfx
+        ret
+
+        include "src/arglib.inc"
 
 ; --- minimal FD directory layer (FS1, spec 3.6/3.7) ---
 ; Read-only and paged: the font file may sit past entry 15
@@ -165,8 +252,10 @@ SVC_FS_FIND     equ     find_entry
 ; --- data (moved out of the shell's data_x1.inc) ---
 msg_kanji:
         db      "JAPANESE BY MISAKI FONT (ON FD)", 13, 10, 0
-msg_kferr:
-        db      "MISAKI8 FONT NOT FOUND ON DISK", 13, 10, 0
+msg_kferr:                              ; composed by compose_err
+        ds      40                      ; name (<=10) + suffix + CRLF + NUL
+msg_kferr_sfx:
+        db      " FONT NOT FOUND ON DISK", 13, 10, 0
 dirblk:
         db      0
 kf_nblk:
