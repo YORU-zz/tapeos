@@ -253,7 +253,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 | DISASM | 逆アセンブラ | disasm.d88 | [programs/disasm.md](programs/disasm.md) |
 | EDIS | EDAS 内蔵の逆アセンブラ（モジュール） | EDAS に内蔵 | [programs/edis.md](programs/edis.md) |
 | MCED | モードレス Emacs 風エディタ | mced.d88 | [programs/mced.md](programs/mced.md) |
-| SCED | モーダル tiny-vim 風エディタ（X1のみ） | —（公開イメージは未確認） | [programs/sced.md](programs/sced.md) |
+| SCED | モーダル tiny-vim 風エディタ（X1のみ） | mdb.d88（MDB と同梱） | [programs/sced.md](programs/sced.md) |
 | PRT | 印刷（テキスト／ビットマップ） | prt.d88 | [programs/prt.md](programs/prt.md) |
 | MDB | Markdown ビューワー（MDV へ改名決定済み・未実施） | mdb.d88 | [programs/mdb.md](programs/mdb.md) |
 | RDBG | 単独デバッガ（リロケータブル） | rdbg.d88 | [programs/rdbg.md](programs/rdbg.md) |
@@ -290,12 +290,14 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 
 ### MCED：モードレス Emacs 風エディタ
 
-- モードレスの Emacs 風スクリーンエディタです。現行 10,239 バイトで、上限の目安 10,240 バイトまで残り 1 バイトです。
+- モードレスの Emacs 風スクリーンエディタです。現行 10,227 バイトで、上限の目安 10,240 バイトまで残り 13 バイトです。
+- 起動引数 `g 4000 NAME` で、そのファイルを開いた状態で起動します（ロードマップ170。意味論は `C-x C-f` と同一。存在しないファイルは `NOT FOUND` 表示で空バッファのまま。2 つ目以降の引数は無視）。
 - 詳細：[programs/mced.md](programs/mced.md)
 
 ### SCED：モーダル tiny-vim 風エディタ
 
-- モーダル（3モード）の tiny-vim 風スクリーンエディタです。X1のみで、EMM が必須です。行長は80文字で、EDAS の72文字切り詰めとは違います。
+- モーダル（3モード）の tiny-vim 風スクリーンエディタです。X1のみで、EMM が必須です。行長は80文字で、EDAS の72文字切り詰めとは違います。現行 9,482 バイトです。
+- 起動引数 `g 4000 NAME` で、そのファイルを開いた状態で起動します（ロードマップ170。意味論は `:e NAME` と同一。存在しないファイルは `NOT FOUND` 表示で空バッファのまま。2 つ目以降の引数は無視）。
 - 詳細：[programs/sced.md](programs/sced.md)
 
 ### PRT：印刷

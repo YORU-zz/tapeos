@@ -812,8 +812,7 @@ commit_cur_line:
         call    line_set
         ret     nc
         ld      hl, msg_full
-        ld      a, 004h
-        call    set_msg
+        call    msg4
         call    load_cur_line
         or      a
         ret
@@ -826,6 +825,17 @@ commit_cur_line:
 ; higher bits hide or blink the cell on this hardware, as
 ; verified by a probe program - see ../sced.md).
 ; ---------------------------------------------------------------
+
+; set_msg shortcuts (the message is in hl): the common
+; attribute loads, factored out so call sites stay small
+; (moved here from the MCED splice blocks in roadmap 170;
+; both editors use them).
+msg4:
+        ld      a, 004h
+        jp      set_msg
+msg6:
+        ld      a, 006h
+        jp      set_msg
 
 ; set_msg: hl = message (0-terminated), a = attribute.
 ; The message replaces the status line for one redraw.

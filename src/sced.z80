@@ -186,9 +186,9 @@ st_emm_ok:
         ld      a, 1
         ld      (curbuf), a
         ld      hl, msg_hello
-        ld      a, 006h
-        call    set_msg
+        call    msg6
         call    load_cur_line
+        call    arg_open                ; (170) g 4000 NAME
         jp      main_loop
 
 ; quit path (from :q): clear the screen via IOCS, return
@@ -264,6 +264,26 @@ buf_reset:
         inc     hl
         xor     a
         ld      (hl), a
+        ret
+
+; buf_fresh: buf_reset plus the fresh-buffer state counters
+; (the reset set shared by do_edit and MCED's kill-buffer;
+; factored out in roadmap 170 to keep MCED under its size
+; cap). Clears ukind/pend_len as well. Out: a = 0.
+buf_fresh:
+        call    buf_reset               ; storage structures
+        ld      hl, 1                   ; state counters
+        ld      (b_nlines), hl
+        xor     a
+        ld      (b_mod), a
+        ld      (b_col), a
+        ld      (b_left), a
+        ld      (ukind), a
+        ld      (pend_len), a
+        ld      hl, 0
+        ld      (b_line), hl
+        ld      (b_top), hl
+        ld      (b_chk), hl
         ret
 
 ; state_swap: exchange current state <-> ostate (27 bytes)
@@ -494,8 +514,7 @@ jla_set:
         ret
 jla_long:
         ld      hl, msg_long
-        ld      a, 004h
-        call    set_msg
+        call    msg4
 jla_fail:
         scf
         ret
@@ -515,8 +534,7 @@ split_line_at:
         or      a
         jp      nz, sla_go
         ld      hl, msg_lines
-        ld      a, 004h
-        call    set_msg
+        call    msg4
         scf
         ret
 sla_go:
@@ -562,8 +580,7 @@ sla_tl:
         ret     nc
 sla_full:
         ld      hl, msg_full
-        ld      a, 004h
-        call    set_msg
+        call    msg4
         scf
 sla_fail:
         ret
@@ -596,9 +613,7 @@ do_undo:
         or      a
         jp      nz, du_go
         ld      hl, msg_oldest
-        ld      a, 006h
-        call    set_msg
-        ret
+        jp      msg6
 du_go:
         cp      U_RESTORE
         jp      z, du_restore
@@ -668,9 +683,7 @@ du_insert:
         call    del_desc
 du_ins_fail:
         ld      hl, msg_full
-        ld      a, 004h
-        call    set_msg
-        ret
+        jp      msg4
 du_ins_ok:
         ld      a, U_DELETE
         ld      (ukind), a
@@ -1028,9 +1041,7 @@ nk_O:
         ret
 nk_lines_msg:
         ld      hl, msg_lines
-        ld      a, 004h
-        call    set_msg
-        ret
+        jp      msg4
 
 ; --- editing ops ---
 nk_x:
@@ -1147,9 +1158,7 @@ nk_put_fail:
         ld      hl, (put_i)
         call    del_desc
         ld      hl, msg_full
-        ld      a, 004h
-        call    set_msg
-        ret
+        jp      msg4
 
 nk_J:
         ld      hl, (b_line)
@@ -1209,9 +1218,7 @@ nk_K:
 nk_Koff:
         ld      hl, msg_skkoff
 nk_Kmsg:
-        ld      a, 006h
-        call    set_msg
-        ret
+        jp      msg6
 
 nk_colon:
         xor     a
@@ -1618,9 +1625,7 @@ ic_clamp:
         ret
 ic_full:
         ld      hl, msg_linefull
-        ld      a, 004h
-        call    set_msg
-        ret
+        jp      msg4
 
 ; ---------------------------------------------------------------
 ; SKK-style romaji -> halfwidth katakana conversion.
@@ -2157,9 +2162,7 @@ ce_argdone:
         call    ce_match
         jp      z, nk_K
         ld      hl, msg_nocmd
-        ld      a, 004h
-        call    set_msg
-        ret
+        jp      msg4
 ce_q:
         xor     a
         jp      do_quit
@@ -2175,9 +2178,7 @@ ce_wq:
         jp      quit_editor
 ce_wq_uns:
         ld      hl, msg_unsaved
-        ld      a, 004h
-        call    set_msg
-        ret
+        jp      msg4
 ce_e:
         xor     a
         ld      (ce_force), a
@@ -2253,9 +2254,7 @@ dq_force:
         jp      quit_editor
 dq_unsaved:
         ld      hl, msg_unsaved
-        ld      a, 004h
-        call    set_msg
-        ret
+        jp      msg4
 
 ; do_drive: :u 0|1.
 do_drive:
@@ -2270,9 +2269,7 @@ do_drive:
         jp      z, dd_1
 dd_bad:
         ld      hl, msg_baddrv
-        ld      a, 004h
-        call    set_msg
-        ret
+        jp      msg4
 dd_0:
         xor     a
         ld      (cur_drv), a
@@ -2283,9 +2280,7 @@ dd_1:
         ld      (cur_drv), a
         ld      hl, msg_drv1
 dd_msg:
-        ld      a, 006h
-        call    set_msg
-        ret
+        jp      msg6
 
 ; parse_name: the command argument -> NAMEBUF (upper
 ; case, space padded, max 10 chars). Carry if empty.
@@ -2353,71 +2348,79 @@ dw_noname:
         jp      nz, dw_go
 dw_badname:
         ld      hl, msg_noname
-        ld      a, 004h
-        call    set_msg
+        call    msg4
         scf
         ret
 dw_go:
         jp      write_file
 
+; ---------------------------------------------------------------
+; Command-line argument (roadmap 170, consuming the
+; roadmap 82 argument service): `g 4000 NAME` opens
+; NAME at once, through do_edit - exactly :e's
+; semantics (a missing file reports NOT FOUND and the
+; empty buffer stays). Further arguments are ignored.
+; No argument: startup is unchanged.
+; ---------------------------------------------------------------
+        include "arglib.inc"
+arg_open:
+        call    get_argc
+        or      a                       ; a = argc too
+        ret     z                       ; no argument
+        xor     a
+        call    arg_nth                 ; hl = argv[0]
+        ld      (ce_arg), hl
+        ld      c, 0                    ; length of the
+ao_len: ld      a, (hl)                 ; NUL-terminated
+        or      a                       ; argument string
+        jr      z, ao_go
+        inc     hl
+        inc     c
+        jr      ao_len
+ao_go:  ld      a, c
+        ld      (ce_arglen), a
+        xor     a
+        ld      (ce_force), a           ; refuse if modified
+        jp      do_edit                 ; (fresh buffer: never)
+
 ; do_edit: :e name / :e! name.
 do_edit:
         ld      a, (ce_arglen)
         or      a
-        jp      z, de_noname
+        jr      z, de_noname
         call    parse_name
-        jp      c, de_noname
+        jr      c, de_noname
         ld      a, (ce_force)
         or      a
-        jp      nz, de_go
+        jr      nz, de_go
         ld      a, (b_mod)
         or      a
-        jp      z, de_go
+        jr      z, de_go
         ld      hl, msg_unsaved
-        ld      a, 004h
-        call    set_msg
-        ret
+        jp      msg4
 de_noname:
         ld      hl, msg_noname
-        ld      a, 004h
-        call    set_msg
-        ret
+        jp      msg4
 de_go:
         call    read_file
         ret     c                       ; message already set
-        call    buf_reset               ; storage structures
-        ld      hl, 1                   ; state counters
-        ld      (b_nlines), hl
-        xor     a
-        ld      (b_mod), a
-        ld      (b_col), a
-        ld      (b_left), a
-        ld      hl, 0
-        ld      (b_line), hl
-        ld      (b_top), hl
-        ld      (b_chk), hl
+        call    buf_fresh               ; storage + counters
         ld      hl, NAMEBUF
         ld      de, b_name
         ld      bc, 10
         ldir
         xor     a
-        ld      (ukind), a
         ld      (pendop), a
-        ld      (pend_len), a
         call    parse_stage
         call    load_cur_line
         ld      a, (ld_trunc)
         or      a
-        jp      nz, de_trunc
+        jr      nz, de_trunc
         ld      hl, msg_loaded
-        ld      a, 006h
-        call    set_msg
-        ret
+        jp      msg6
 de_trunc:
         ld      hl, msg_lines
-        ld      a, 004h
-        call    set_msg
-        ret
+        jp      msg4
 
 ; parse_stage: split the staged file (fs_size bytes at
 ; STAGE) into lines of the current (freshly reset)
@@ -2537,8 +2540,7 @@ ps_set:
         call    line_set
         ret     nc
         ld      hl, msg_full
-        ld      a, 004h
-        call    set_msg
+        call    msg4
 ps_store_c:
         scf
         ret
@@ -3214,14 +3216,12 @@ rf_done:
         ret
 rf_notfound:
         ld      hl, msg_notfound
-        ld      a, 004h
-        call    set_msg
+        call    msg4
         scf
         ret
 rf_toobig:
         ld      hl, msg_toobig
-        ld      a, 004h
-        call    set_msg
+        call    msg4
         scf
         ret
 
@@ -3281,8 +3281,7 @@ wf_ser_crlf:
         jp      wf_ser_lp
 wf_toobig:
         ld      hl, msg_full
-        ld      a, 004h
-        call    set_msg
+        call    msg4
         scf
         ret
 wf_ser_done:
@@ -3306,8 +3305,7 @@ wf_sec_ok:
         or      l
         jp      nz, wf_capok
         ld      hl, msg_notready        ; drive not ready
-        ld      a, 004h
-        call    set_msg
+        call    msg4
         scf
         ret
 wf_capok:
@@ -3423,8 +3421,7 @@ wf_alloc:
         call    find_free
         jp      nc, wf_alloc2
         ld      hl, msg_dirfull
-        ld      a, 004h
-        call    set_msg
+        call    msg4
         scf
         ret
 wf_alloc2:
@@ -3546,8 +3543,7 @@ wf_fx1:
         jr      wf_write
 wf_diskfull:
         ld      hl, msg_full
-        ld      a, 004h
-        call    set_msg
+        call    msg4
         scf
         ret
 wf_write:
@@ -3617,20 +3613,17 @@ wf_ok:
         xor     a
         ld      (b_mod), a
         ld      hl, msg_wrote
-        ld      a, 006h
-        call    set_msg
+        call    msg6
         or      a
         ret
 wf_fsro:
         ld      hl, msg_fsro
-        ld      a, 004h
-        call    set_msg
+        call    msg4
         scf
         ret
 wf_ioerr:
         ld      hl, msg_ioerr
-        ld      a, 004h
-        call    set_msg
+        call    msg4
         scf
         ret
 
