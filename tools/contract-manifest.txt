@@ -13,7 +13,7 @@
 # layout (tapeos/src/... -> src/..., stage build dirs -> build/...).
 # Run ./build.sh first: HASH/IOCS/SIZE entries refer to build outputs.
 
-# --- IOCS jump-table templates (33 entries x JP = 99 bytes) in the
+# --- IOCS jump-table templates (36 entries x JP = 108 bytes) in the
 # canonical X1 monitor builds. Offset = iocs_template address -
 # LOADADDR, taken from each build's pasmo listing.
 IOCS build/tapeos-shell.bin 5913 d97633b170e74460eef908f2245344f5d091f873bda74bf9b455703342ce6b58 108
