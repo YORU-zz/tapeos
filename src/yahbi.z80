@@ -160,6 +160,9 @@ yahbi_start:
         call    scm_probe
         ld      hl, msg_banner
         call    C_PRTMSG
+        IF      STANDALONE = 0
+        call    start_args_run          ; roadmap 166 (82 consumer)
+        ENDIF
         call    print_ready
 repl:
         ld      sp, 0e800h
@@ -226,6 +229,51 @@ msg_banner:
         db      "YAHBI - Yet Another Hu-BASIC Interpreter", 13, 10, 0
 msg_ready:
         db      "Ready", 13, 10, 0
+
+        IF      STANDALONE = 0
+; ---------------------------------------------------------------
+; Command-line argument (roadmap 166, consuming roadmap 82).
+; The shell's G command fills ARGBUF when it launches a
+; program; with an argument (g 4000 NAME) the named BASIC
+; program is loaded and run at startup, exactly like an
+; interactive RUN "NAME".  The standalone form has no shell
+; to fill ARGBUF, so the hook is TOSD-only.
+; ---------------------------------------------------------------
+        include "src/arglib.inc"
+
+; start_args_run: argv[0] -> load_program_str -> run_go.
+; No argument (or an empty one): return at once and the
+; caller shows the usual Ready prompt.  A missing file goes
+; through err_disk like an interactive LOAD failure: the
+; error lands on the Ready prompt and never returns here.
+start_args_run:
+        call    get_argc
+        ld      a, l
+        or      a
+        ret     z
+        xor     a
+        call    arg_nth                 ; hl = argv[0]
+        ret     c
+        ld      a, (hl)
+        or      a
+        ret     z                       ; empty argument
+        push    hl
+        ld      bc, 0
+sar_len:
+        ld      a, (hl)
+        or      a
+        jr      z, sar_go
+        inc     hl
+        inc     bc
+        jr      sar_len
+sar_go:
+        pop     hl
+        xor     a
+        ld      (run_no), a
+        ld      (run_no + 1), a
+        call    load_program_str        ; in ybfile.inc
+        jp      run_go                  ; in ybstmt.inc
+        ENDIF
 
 ; ===============================================================
 ; console helpers
