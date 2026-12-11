@@ -134,6 +134,16 @@ CELLPOOL        equ     08000h
 MAXREC          equ     1152
 STRPOOL         equ     0c800h
 STRSZ           equ     01800h          ; 6 KB
+; (208) the clipboard lives in a block reserved at
+; the head of STRPOOL: pools_clear starts
+; (str_next) at CLIPRES and defrag starts its
+; string pass at CLIPRES, so no record text ever
+; lands there. Layout: +0 type (0 = empty),
+; +1 source row, +2 source col, +3 text length,
+; +4.. text (at most MAXTEXT bytes).
+CLIPRES         equ     128
+CLIPBUF         equ     STRPOOL
+CLIPTEXT        equ     STRPOOL + 4
 SIGBLK          equ     0e680h          ; verification block
 
 DIRREC          equ     32
@@ -197,6 +207,8 @@ calc_start:
         call    reset_name
         call    cfg_init                ; pre-204 defaults
         call    pools_clear
+        xor     a
+        ld      (CLIPBUF), a            ; (208) clipboard empty
         call    cfg_load                ; .CALC.CFG, if any
         call    arg_startup
         call    adjust_view             ; config start cell
@@ -711,12 +723,16 @@ av_c1:
 ; one; defrag (on pool pressure) compacts both pools.
 ; ---------------------------------------------------------------
 
-; pools_clear: empty both pools.
+; pools_clear: empty both pools. The string pool
+; restarts at CLIPRES so the clipboard block at
+; its head (208) is never handed out as cell text;
+; the clipboard itself survives the clear.
 pools_clear:
         ld      hl, 0
         ld      (pool_next), hl
-        ld      (str_next), hl
         ld      (n_cells), hl
+        ld      hl, CLIPRES
+        ld      (str_next), hl
         ret
 
 ; rec_ptr: hl = record index -> hl = record address.
@@ -993,7 +1009,10 @@ df_rdone:
         ld      hl, (df_w)
         ld      (pool_next), hl
         ; --- strings: repeated min-offset scan ---
-        ld      hl, 0
+        ; (208) the pass starts at CLIPRES: the
+        ; clipboard block at the pool head is not a
+        ; record text and is never compacted into.
+        ld      hl, CLIPRES
         ld      (df_front), hl
 df_slp:
         ; find the live record whose string offset is
@@ -2541,9 +2560,9 @@ fold_a:
 ; (case folded) -> (t_row)/(t_col), p_ptr
 ; advanced. The '$' absolute markers are accepted
 ; and skipped (roadmap 207): they carry no meaning
-; of their own yet - the reference reads exactly
-; like the plain form; 208's paste transform is
-; what will use them.
+; for evaluation - the reference reads exactly
+; like the plain form; the paste transform (208)
+; is what gives them their fixing effect.
 ; Carry set on bad syntax.
 ref_read:
         call    skip_sp
@@ -5280,6 +5299,10 @@ msg_cleared:
         db      "CLEARED", 0
 msg_btnset:
         db      "BUTTON SET", 0
+msg_copied:
+        db      "COPIED", 0
+msg_pasted:
+        db      "PASTED", 0
 
 ; row24_msg: show the string at hl on the message
 ; row (24) in the menu attribute (cfg_menu, 204).
@@ -5313,11 +5336,13 @@ cmd_menu:
         jp      z, cmd_move
         cp      'G'
         jp      z, cmd_grab
+        cp      'P'
+        jp      z, cmd_paste
         cp      'Q'
         jp      z, cmd_quit
         jp      draw_and_loop
 str_menu:
-        db      "/ S SAVE L LOAD E EXP I IMP C CLR B BTN G CPY D DRV M MOV Q", 0
+        db      "/ S SAVE L LOAD E EXP I IMP C CLR B BTN G CPY P PUT D DRV M MOV Q", 0
 
 ; File commands share one driver. Per-command
 ; parameters: (cf_prompt), (cf_action), (cf_okmsg),
@@ -5442,12 +5467,417 @@ cmd_clear:
 str_clearq:
         db      "CLEAR ALL? (Y/N)", 0
 
-; cmd_grab: '/' G - copy the current cell (the
-; paste side is '/' P). Framework only in 205:
-; the menu entry and the dispatch exist, the copy
-; itself lands with roadmap 208.
+; ---------------------------------------------------------------
+; Copy / paste (roadmap 208; the '/G' menu entry
+; and dispatch are 205's framework). '/G' grabs
+; the current cell into the clipboard block at the
+; head of STRPOOL; '/P' pastes it at the cursor.
+; A formula's relative references shift by the
+; grab -> paste delta; a '$' axis stays fixed.
+; The rules (also in docs/programs/calc.md):
+;   - numbers, labels and buttons paste verbatim
+;     (buttons are never transformed);
+;   - "..." string literals are never transformed;
+;   - a word that is not exactly [$]A[$]99 in
+;     shape is copied verbatim;
+;   - a reference the shift would push off the
+;     sheet is copied verbatim, never #ERR;
+;   - a reference the shift changes is written
+;     in canonical form ('$' kept, uppercase
+;     letter); one it leaves unchanged is copied
+;     byte for byte;
+;   - if the transformed text would exceed
+;     MAXTEXT the paste fails with ERROR and the
+;     target cell is left unchanged.
+; The transform's reference parse reuses
+; ref_read's work bytes (t_col)/(t_row)/(rr_f)/
+; (rr_n) as (px_rcol)/(px_rrow)/(px_rfl)/(px_rn):
+; no evaluation is running while it works.
+; ---------------------------------------------------------------
+
+; cmd_grab: '/' G - copy the current cell.
 cmd_grab:
+        call    cur_to_f
+        call    find_cell
+        jp      c, cp_err               ; no cell here
+        ld      a, (ix + R_TYPE)
+        ld      (CLIPBUF), a
+        ld      a, (cur_row)
+        ld      (CLIPBUF + 1), a
+        ld      a, (cur_col)
+        ld      (CLIPBUF + 2), a
+        ld      a, (ix + R_TXTLEN)
+        ld      (CLIPBUF + 3), a
+        or      a
+        jp      z, cg_ok
+        ld      b, 0
+        ld      c, a
+        call    ix_text_ptr             ; hl = text
+        ld      de, CLIPTEXT
+        ldir
+cg_ok:
+        ld      hl, msg_copied
+        ld      a, A_OK
+        call    set_msg
         jp      draw_and_loop
+
+cp_err:
+        ld      hl, msg_err
+        ld      a, A_ERR
+        call    set_msg
+        jp      draw_and_loop
+
+; cmd_paste: '/' P - paste the clipboard cell at
+; the cursor, replacing any cell there.
+cmd_paste:
+        ld      a, (CLIPBUF)
+        or      a
+        jp      z, cp_err               ; clipboard empty
+        ld      (sc_type), a
+        ld      a, (cur_row)
+        ld      hl, CLIPBUF + 1
+        sub     (hl)
+        ld      (pt_dr), a              ; row delta (signed)
+        ld      a, (cur_col)
+        ld      hl, CLIPBUF + 2
+        sub     (hl)
+        ld      (pt_dc), a              ; col delta (signed)
+        ld      a, (sc_type)
+        cp      T_FORM
+        jp      z, cp_form
+        ; verbatim: number / label / button
+        ld      hl, CLIPTEXT
+        ld      (sc_src), hl
+        ld      a, (CLIPBUF + 3)
+        ld      (sc_len), a
+        jp      cp_store
+cp_form:
+        call    paste_xform
+        jp      c, cp_err               ; would exceed MAXTEXT
+        ld      hl, LINEBUF
+        ld      (sc_src), hl
+        ld      a, (px_len)
+        ld      (sc_len), a
+cp_store:
+        call    cur_to_f
+        call    set_cell
+        jp      c, cp_err               ; pool full
+        ld      a, 1
+        ld      (dirty), a
+        call    recalc_all
+        ld      hl, msg_pasted
+        ld      a, A_OK
+        call    set_msg
+        jp      draw_and_loop
+
+; paste_xform: CLIPTEXT -> LINEBUF, shifting
+; relative references by (pt_dr)/(pt_dc). Sets
+; (px_len); carry set when the result would
+; exceed MAXTEXT (the output is then incomplete
+; and the caller abandons the paste).
+paste_xform:
+        ld      hl, CLIPTEXT
+        ld      (px_sp), hl
+        ld      hl, LINEBUF
+        ld      (px_dp), hl
+        ld      a, (CLIPBUF + 3)
+        ld      (px_rem), a
+        xor     a
+        ld      (px_len), a
+px_lp:
+        ld      a, (px_rem)
+        or      a
+        ret     z
+        ld      hl, (px_sp)
+        ld      a, (hl)
+        cp      '"'
+        jp      z, px_str
+        cp      '$'
+        jp      z, px_word
+        call    is_alnum                ; carry clear = word char
+        jp      nc, px_word
+        call    px_take                 ; any other byte
+        ret     c
+        jp      px_lp
+
+; px_putc: emit a at (px_dp); carry set when the
+; output is already MAXTEXT long.
+px_putc:
+        push    af
+        ld      a, (px_len)
+        cp      MAXTEXT
+        jp      z, px_ovf
+        inc     a
+        ld      (px_len), a
+        ld      hl, (px_dp)
+        pop     af
+        ld      (hl), a
+        inc     hl
+        ld      (px_dp), hl
+        or      a
+        ret
+px_ovf:
+        pop     af
+        scf
+        ret
+
+; px_take: copy the byte at (px_sp) to the
+; output, advancing the input.
+px_take:
+        ld      hl, (px_sp)
+        ld      a, (hl)
+        inc     hl
+        ld      (px_sp), hl
+        ld      hl, px_rem
+        dec     (hl)
+        jp      px_putc
+
+; px_str: a "..." string literal, copied
+; verbatim (an unterminated one runs to the end
+; of the text, as sx_string would reject it at
+; evaluation time anyway).
+px_str:
+        call    px_take                 ; opening quote
+        ret     c
+px_str_lp:
+        ld      a, (px_rem)
+        or      a
+        ret     z
+        ld      hl, (px_sp)
+        ld      a, (hl)
+        cp      '"'
+        jp      z, px_str_dn
+        call    px_take
+        ret     c
+        jp      px_str_lp
+px_str_dn:
+        call    px_take                 ; closing quote
+        ret     c
+        jp      px_lp
+
+; px_word: a maximal run of word characters
+; ([0-9A-Za-z$], the same run read_word reads).
+; Runs of at most 5 bytes get the reference
+; check ([$]A[$]99 is the longest reference);
+; anything else is copied verbatim.
+px_word:
+        ld      hl, (px_sp)
+        ld      b, 0                    ; b = run length
+        ld      a, (px_rem)
+        ld      c, a                    ; c = input left
+pxw_ml:
+        ld      a, c
+        or      a
+        jp      z, pxw_md
+        ld      a, (hl)
+        cp      '$'
+        jp      z, pxw_mc
+        call    is_alnum
+        jp      c, pxw_md               ; run ends here
+pxw_mc:
+        inc     hl
+        inc     b
+        dec     c
+        jp      pxw_ml
+pxw_md:
+        ld      a, b
+        ld      (rr_n), a               ; (px_rn) run length
+        cp      6
+        jp      nc, px_cpy              ; too long for a reference
+        call    px_tryref
+        jp      c, px_cpy               ; not a reference
+        jp      px_refout
+
+; px_cpy: copy the (px_rn)-byte run verbatim.
+px_cpy:
+        ld      a, (rr_n)
+        ld      b, a
+pxc_lp:
+        call    px_take
+        ret     c
+        djnz    pxc_lp
+        jp      px_lp
+
+; px_tryref: does the (px_rn)-byte run at (px_sp)
+; match [$] letter [$] digits exactly, with the
+; row in 1..99 (the ref_read grammar, 8-bit
+; accumulation included)? Yes: (t_col) = column
+; 0..25, (t_row) = row 0..98, (rr_f) bit0/bit1 =
+; the column/row '$' flags; carry clear.
+px_tryref:
+        ld      hl, (px_sp)
+        ld      a, (rr_n)
+        ld      c, a                    ; c = run bytes left
+        xor     a
+        ld      (rr_f), a
+        ld      a, (hl)
+        cp      '$'
+        jp      nz, pxt_l
+        ld      a, 1
+        ld      (rr_f), a
+        inc     hl
+        dec     c
+        jp      z, pxt_no
+pxt_l:
+        ld      a, (hl)
+        call    fold_a
+        cp      'A'
+        jp      c, pxt_no
+        cp      'Z' + 1
+        jp      nc, pxt_no
+        sub     'A'
+        ld      (t_col), a
+        inc     hl
+        dec     c
+        jp      z, pxt_no               ; no digits
+        ld      a, (hl)
+        cp      '$'
+        jp      nz, pxt_d
+        ld      a, (rr_f)
+        or      2
+        ld      (rr_f), a
+        inc     hl
+        dec     c
+        jp      z, pxt_no               ; no digits
+pxt_d:
+        xor     a
+        ld      (t_row), a              ; value so far
+        ld      d, 0                    ; d = digit count
+pxt_dl:
+        ld      a, c
+        or      a
+        jp      z, pxt_fin
+        ld      a, (hl)
+        cp      '0'
+        jp      c, pxt_no               ; junk inside the run
+        cp      '9' + 1
+        jp      nc, pxt_no
+        inc     hl
+        dec     c
+        sub     '0'
+        ld      b, a
+        ld      a, (t_row)
+        add     a, a
+        ld      e, a
+        add     a, a
+        add     a, a
+        add     a, e                    ; *10
+        add     a, b
+        ld      (t_row), a
+        inc     d
+        jp      pxt_dl
+pxt_fin:
+        ld      a, d
+        or      a
+        jp      z, pxt_no               ; no digits
+        ld      a, (t_row)
+        or      a
+        jp      z, pxt_no               ; row 0
+        cp      MAXROW + 1
+        jp      nc, pxt_no              ; row over 99
+        dec     a
+        ld      (t_row), a              ; 0-based
+        or      a
+        ret
+pxt_no:
+        scf
+        ret
+
+; px_refout: the run is a reference. Shift the
+; axes that carry no '$'; an unchanged or
+; off-sheet result keeps the original bytes.
+px_refout:
+        ld      a, (rr_f)
+        and     1
+        jp      nz, pxr_cf              ; column fixed
+        ld      a, (t_col)
+        ld      hl, pt_dc
+        add     a, (hl)
+        jp      pxr_cs
+pxr_cf:
+        ld      a, (t_col)
+pxr_cs:
+        ld      (px_ncol), a
+        ld      a, (rr_f)
+        and     2
+        jp      nz, pxr_rf              ; row fixed
+        ld      a, (t_row)
+        ld      hl, pt_dr
+        add     a, (hl)
+        jp      pxr_rs
+pxr_rf:
+        ld      a, (t_row)
+pxr_rs:
+        ld      (px_nrow), a
+        ; unchanged? keep the original bytes
+        ld      a, (px_ncol)
+        ld      hl, t_col
+        cp      (hl)
+        jp      nz, pxr_ch
+        ld      a, (px_nrow)
+        ld      hl, t_row
+        cp      (hl)
+        jp      z, px_cpy
+pxr_ch:
+        ld      a, (px_ncol)
+        cp      MAXCOL
+        jp      nc, px_cpy              ; off sheet: verbatim
+        ld      a, (px_nrow)
+        cp      MAXROW
+        jp      nc, px_cpy
+        ; consume the run from the input
+        ld      hl, (px_sp)
+        ld      a, (rr_n)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      (px_sp), hl
+        ld      a, (px_rem)
+        sub     e
+        ld      (px_rem), a
+        ; emit the canonical form: ['$'] L ['$'] rr
+        ld      a, (rr_f)
+        and     1
+        jp      z, pxr_l
+        ld      a, '$'
+        call    px_putc
+        ret     c
+pxr_l:
+        ld      a, (px_ncol)
+        add     a, 'A'
+        call    px_putc
+        ret     c
+        ld      a, (rr_f)
+        and     2
+        jp      z, pxr_d
+        ld      a, '$'
+        call    px_putc
+        ret     c
+pxr_d:
+        ld      a, (px_nrow)
+        inc     a                       ; 1..99
+        cp      10
+        jp      c, pxr_1
+        ld      b, '0' - 1
+pxr_tl:
+        inc     b
+        sub     10
+        jp      nc, pxr_tl
+        add     a, 10                   ; a = ones
+        ld      c, a
+        ld      a, b
+        call    px_putc
+        ret     c
+        ld      a, c
+        add     a, '0'
+        call    px_putc
+        ret     c
+        jp      px_lp
+pxr_1:
+        add     a, '0'
+        call    px_putc
+        ret     c
+        jp      px_lp
 
 cmd_button:
         ld      hl, str_p_btn
@@ -6777,6 +7207,17 @@ ed_endk          equ     076f4h
 ; at most (dg_cap) bytes of a button's text; 0ffh
 ; means no cap (label cells, plain buttons).
 dg_cap           equ     076f5h
-VARS_END         equ     076f6h
+; copy/paste state (roadmap 208): the paste
+; transform's pointers, counters and shift.
+; Fills the variables band to its end (076ffh).
+px_sp            equ     076f6h
+px_dp            equ     076f8h
+px_rem           equ     076fah
+px_len           equ     076fbh
+pt_dr            equ     076fch
+pt_dc            equ     076fdh
+px_ncol          equ     076feh
+px_nrow          equ     076ffh
+VARS_END         equ     07700h
 
         end
