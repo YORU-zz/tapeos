@@ -21,6 +21,7 @@
 #   sced.bin          SCED screen editor (TOSD program)
 #   mced.bin          MCED MicroEmacs-style editor (TOSD program)
 #   mdb.bin           MDB Markdown browser (TOSD program)
+#   mdbovl.bin        MDBOVL kanji display overlay for MDB (roadmap 203)
 #   calc.bin          CALC spreadsheet (TOSD program)
 #   prt.bin           PRT printer driver (TOSD program)
 #   tbc.bin           TBC TinyBASIC compiler (TOSD program)
@@ -56,6 +57,7 @@
 #   shell.d88         bootable disk image of the shell
 #   mced.d88          bootable shell disk with the MCED program file
 #   mdb.d88           bootable shell disk with MDB, SCED and sample docs
+#                     (plus EPOOL / MDBOVL / MISAKI8 for kanji display)
 #   calc.d88          bootable shell disk with CALC and samples
 #   prt.d88           bootable shell disk with PRT and samples
 #   tinybasic.d88     bootable shell disk with TBC/TBI and samples
@@ -92,6 +94,9 @@ echo "== assemble =="
 # loaded by the nucleus to the 0xD000 driver area at boot;
 # packed on the shell disk below (canonical build.sh packs it
 # on shell.d88 only; other bootable disks boot with no pool).
+# Exception since roadmap 203: mdb.d88 also packs EPOOL,
+# because MDB's kanji overlay takes its font allocation
+# through the pool.
 "$PASMO" src/epool.z80 build/epool.bin build/epool.lst
 # Two-stage boot (roadmap 50): the stub the IPL loads, and the
 # shell body packaged as a TOSR relocatable image (TOSBODY).
@@ -115,6 +120,7 @@ PASMO="$PASMO" python3 tools/mkreloc.py tapeos.z80 machine_x1.inc \
 "$PASMO" -I src src/sced.z80 build/sced.bin build/sced.lst
 "$PASMO" -I src src/mced.z80 build/mced.bin build/mced.lst
 "$PASMO" -I src src/mdb.z80 build/mdb.bin build/mdb.lst
+"$PASMO" src/mdbovl.z80 build/mdbovl.bin build/mdbovl.lst
 "$PASMO" src/calc.z80 build/calc.bin build/calc.lst
 "$PASMO" -I src src/prt.z80 build/prt.bin build/prt.lst
 python3 tools/mklibtab.py src/tblib.z80 "$PASMO" build
@@ -251,13 +257,17 @@ python3 tools/mkd88.py build/bootstub.bin build/mdb.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles.py build/mdb.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
     build/shell-front.bin SHELL 0x4000 \
+    build/epool.bin EPOOL 0xd000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
     build/mdb.bin MDB 0x4000 \
+    build/mdbovl.bin MDBOVL 0x8000 \
     build/sced.bin SCED 0x4000 \
+    src/misaki8.fnt MISAKI8 0 \
     src/INDEX.MD INDEX.MD 0 \
     src/GUIDE.MD GUIDE.MD 0 \
     src/REF.MD REF.MD 0 \
-    src/JIS.MD JIS.MD 0
+    src/JIS.MD JIS.MD 0 \
+    src/KANJI.MD KANJI.MD 0
 python3 tools/mkd88.py build/bootstub.bin build/calc.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles.py build/calc.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \

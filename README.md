@@ -114,7 +114,7 @@ TapeOS は「機械語モニタ＋α」（原作作中の自己評）――モ�
   - NEWASM ― オンマシンアセンブラ（`src/newasm.z80`）
   - SCED ― スクリーンエディタ（`src/sced.z80`）。テキストバッファ管理と表示層は MCED と共有のコア（`src/edcore.inc`）を使っており、モード付きのコマンドライン操作（`:e` / `:w` / `:q` など）が特徴です
   - MCED ― MicroEmacs 風エディタ（`src/mced.z80`）。モードレスな Emacs 系操作（C-k キル／C-y ヤンク、リージョン、検索、C-x プレフィクス）で、SCED とは別プログラム。テキストバッファ管理と表示層は SCED と共有のコア（`src/edcore.inc`）で、相違点は条件分岐で切り替えます。ファイル形式は SCED と互換
-  - MDB ― Markdown ブラウザ（`src/mdb.z80`）。実用サブセット（ATX 見出し、リスト、引用、コードフェンス、水平線、強調・コード・リンクのインライン装飾）を属性色で描画します。リンクはファイル間ジャンプ、`#アンカー`、履歴で戻る、参照スタイルリンクに対応し、`e` キーで SCED に渡して編集・保存してから閲覧へ復帰できます。サンプル文書は `src/INDEX.MD` / `src/GUIDE.MD` / `src/REF.MD` / `src/JIS.MD`
+  - MDB ― Markdown ブラウザ（`src/mdb.z80`）。実用サブセット（ATX 見出し、リスト、引用、コードフェンス、水平線、強調・コード・リンクのインライン装飾）を属性色で描画します。リンクはファイル間ジャンプ、`#アンカー`、履歴で戻る、参照スタイルリンクに対応し、`e` キーで SCED に渡して編集・保存してから閲覧へ復帰できます。漢字表示（ロードマップ203）はオーバーレイ `MDBOVL`（`src/mdbovl.z80`）が担い、フォントは EMM プールの名前付き割当てに常駐します。サンプル文書は `src/INDEX.MD` / `src/GUIDE.MD` / `src/REF.MD` / `src/JIS.MD` / `src/KANJI.MD`
   - CALC ― 表計算（`src/calc.z80`）。VisiCalc 級の最小集合：数値／ラベル／式（A1 参照・四則・括弧・SUM/AVG/COUNT）、S 式モードと S 式割付けボタン、十進 BCD 演算（有効数字 10 桁）、TOSD 保存／読込、CSV 入出力。サンプルは `src/SAMPLE`（シート）/ `src/SAMPLE.CSV`
   - PRT ― プリンタドライバ（`src/prt.z80`、共有コア `src/prt_core.inc`）。TOSD ファイルを ESC/P 互換プリンタへ印刷します。テキストはそのまま（単独 LF は CR LF に展開）、先頭バイトがタグ `B` のファイルはタグ付きビットマップ（幅・高さ各 LE16＋行優先ビット列）としてビットイメージ印刷します。X1 では 8255 PPI（1A00h–1A03h、BUSY はポート B bit3、ストローブはポート C bit7 の BSR 制御）を直接駆動します。サンプルは `src/PRTSMP.TXT` / `src/PRTSMP.BMP`
   - TBC / TBI ― TinyBASIC コンパイラ／インタープリタ（`src/tbc.z80`、`src/tbi.z80`、共有コア `src/tbcore.inc`、X1 ライブラリ `src/tblib.z80`）。X-BASIC 風方言（関数定義の集合、int/char、再帰、配列、print/input/stick/vsync など）。TBC は TOSR 実行ファイルを出力し、TBI は関数単位の遅延 JIT で即実行する。サンプルは `src/fib.tb` / `src/calc.tb` / `src/game.tb` など
@@ -163,7 +163,7 @@ newasm.bin、sced.bin、mced.bin など）とディスク／テープイメー�
 
 - `images/shell.d88` ― TapeOS シェルの起動ディスクイメージ
 - `images/mced.d88` ― シェル起動ディスク＋ MCED プログラムファイル入り。起動後に `r mced` / `g 4000` で MCED が使えます
-- `images/mdb.d88` ― シェル起動ディスク＋ MDB / SCED プログラムファイルとサンプル文書（INDEX.MD / GUIDE.MD / REF.MD / JIS.MD）入り。起動後に `r mdb` / `g 4000` で INDEX.MD が開きます
+- `images/mdb.d88` ― シェル起動ディスク＋ MDB / SCED プログラムファイルとサンプル文書（INDEX.MD / GUIDE.MD / REF.MD / JIS.MD / KANJI.MD）入り。漢字表示用の EPOOL / MDBOVL / MISAKI8 も収録。起動後に `r mdb` / `g 4000` で INDEX.MD が開きます
 - `images/calc.d88` ― シェル起動ディスク＋ CALC プログラムファイルとサンプル（SAMPLE シート / SAMPLE.CSV）入り。起動後に `r calc` / `g 4000` で起動します
 - `images/prt.d88` ― シェル起動ディスク＋ PRT プログラムファイルとサンプル（PRTSMP.TXT / PRTSMP.BMP）入り。起動後に `r prt` / `g 4000` で起動し、ファイル名を聞かれるので印刷したいファイル名を入力します
 - `images/tinybasic.d88` ― シェル起動ディスク＋ TBC / TBI とサンプル（FIB.TB / CALC.TB / GAME.TB / SCM.TB）、Scheme 組み込みコア SCMCORE 入り。起動後に `r tbc` / `g 4000` でコンパイル（SRC/OUT を聞かれます）、`r tbi` / `g 4000` で即実行できます

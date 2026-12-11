@@ -1,0 +1,1240 @@
+; mdbovl.z80 - MDBOVL: the kanji display overlay for MDB
+; (roadmap 203). Loaded by MDB into the staging area at
+; 08000h (OVLBASE) on every document open; the staging
+; area is dead while viewing, and MDB's stack (top at
+; 08000h, growing down) never reaches it.
+;
+; Why an overlay: mdb.bin sits within a few hundred bytes
+; of the 10240-byte TOSD cap, and the kanji block (pool
+; setup, font loader, glyph fetch, SJIS conversion, GVRAM
+; drawing) is about twice what remains. The study
+; (digests/mdv-kanji-display-study-20261210.md, section
+; 6.2) prescribed isolating the block for exactly this
+; move; the SCI overlays (SCIOVL, roadmap 141/142) are
+; the standing precedent for the shape.
+;
+; Entry table (fixed offsets from OVLBASE):
+;   +0  OVL_SETUP   font setup: pool allocation + font
+;                   load (or reuse). carry = unavailable.
+;   +3  OVL_DRAW    draw one glyph. A = SJIS lead byte,
+;                   B = the pair's ordinal in the line
+;                   (the trail byte is read from
+;                   RTRAIL), C = attribute, HL = cell.
+;   +6  OVL_CLRROW  clear one screen row's GVRAM.
+;                   HL = the row's first cell.
+;   +9  OVL_CLRALL  clear all 24 rows' GVRAM.
+;   +12 OVL_ROWPRE  per-row redraw preparation. A = row
+;                   (0..23), HL = first cell: clears the
+;                   row's GVRAM when its dirty flag says
+;                   a previous frame left glyph residue.
+;   +15 OVL_ROWPOST per-row redraw wrap-up. A = row,
+;                   B = 1 when this frame drew a glyph
+;                   into the row: records the dirty flag.
+;   +18 OVL_COPYROW pair-aware raw-line row draw (the
+;                   code / fence / refdef rows). A =
+;                   leftcol, B = line length, C = attr,
+;                   HL = first cell. The raw line is
+;                   read from RLINE (fixed at 07c80h).
+;                   Returns A = 1 when a glyph was drawn.
+;   +21 OVL_ORDPRE  count the SJIS pair ordinals in
+;                   REND[0 .. min(A, B)) - A = leftcol,
+;                   B = rendered length (sc_out) ->
+;                   A = the pair ordinal at the window's
+;                   left edge.
+;   +24 OVL_EMITKJ  the scanner's pair emit (the main
+;                   body is within a few hundred bytes
+;                   of the TOSD cap, so the emit lives
+;                   here). A = lead, B = trail (0 =
+;                   dangling), C = attribute, D =
+;                   sc_out, E = sc_collect (nonzero =
+;                   collect only). Writes REND / RATTR
+;                   / RTRAIL (all fixed areas) unless
+;                   collecting or sc_out is at the cap;
+;                   returns D = the new sc_out.
+;   +27 OVL_EMITINIT reset the emit ordinal (called at
+;                   each scan start).
+;
+; Display model (from the KANJI demo, roadmap 26): a
+; kanji cell's text cell is blanked and the glyph is
+; drawn into GVRAM underneath it; the X1 composites the
+; graphics plane below the text plane, so the glyph
+; shows through the blank cell at 1x (8x8 dots, the
+; Misaki font's native size). The attribute's low 3 bits
+; select the GVRAM planes (bit0 = B, bit1 = R, bit2 =
+; G), so kanji take the same colours as text.
+;
+; Font placement (roadmap 203 decision 1): the whole
+; MISAKI8 font (63184 bytes) is held in EMM in a formal
+; named allocation taken through the EMM pool (IOCS 34
+; EPADR, roadmap 121): ledger name "MDVFONT", user key
+; "MDVF", 16 pages. The extent survives MDB exits, so a
+; later run finds the ledger entry, verifies the "MSK8"
+; magic at the payload head and reuses the font without
+; touching the disk; a bad magic reloads it. The font
+; file is searched on the current drive first, then on
+; drive 0 (decision 6), and the load happens on the
+; first document open (decision 7, via MDB's hook).
+;
+; SJIS pairs outside JIS X 0208 as held by the font
+; (ku 1..84, ten 1..94) draw the alternative glyph
+; (ku 2, ten 14 - the geta mark) instead of vanishing
+; (decision 4). Halfwidth katakana never reach this
+; overlay: MDB's cell path passes them to the text CG
+; as single cells (decision 3).
+;
+; Callbacks into MDB (fixed addresses at the head of
+; the MDB image; MDB is always resident while the
+; overlay runs):
+CB_FS           equ     04003h          ; -> fs_begin
+CB_BLK          equ     04006h          ; -> blk_read
+CB_FIND         equ     04009h          ; HL = name -> find_entry
+CB_GETD         equ     0400fh          ; -> A = cur_drv
+CB_SETD         equ     04013h          ; A = cur_drv
+
+C_EPADR         equ     0e466h          ; IOCS 34 (EPADR)
+DIRBUF          equ     06800h          ; bounce / directory
+RLINE           equ     07c80h          ; MDB's raw line
+RTRAIL          equ     07c00h          ; MDB's trail table
+REND            equ     07d00h          ; MDB's rendered text
+RATTR           equ     07d60h          ; MDB's rendered attrs
+MAXLEN          equ     80              ; MDB's line cap
+EP_XTAB         equ     0ece0h          ; pool extent table
+EP_NTAB         equ     0ee60h          ; pool name ledger
+EP_MAXEXT       equ     32
+EP_MAXLED       equ     16
+
+FNT_PAGES       equ     16              ; 16 * 4096 >= 63184 + 16
+FNT_SIZE        equ     63184
+FNT_BLOCKS      equ     247             ; ledger size (256B blocks)
+
+        org     08000h
+
+        jp      ovl_setup
+        jp      ovl_draw
+        jp      ovl_clrrow
+        jp      ovl_clrall
+        jp      ovl_rowpre
+        jp      ovl_rowpost
+        jp      ovl_copyrow
+        jp      ovl_ordpre
+        jp      ovl_emitkj
+        jp      ovl_emitinit
+
+; ---------------------------------------------------------------
+; EMM pool access (driver services via EPADR).
+; ---------------------------------------------------------------
+
+; ov_svc: A = service index -> (ov_fn) = entry address.
+; Caches the table from EPADR on first use. carry = no
+; pool (EPADR itself cold-initialises the pool).
+ov_svc:
+        ld      (ov_svix), a
+        ld      hl, (ov_tab)
+        ld      a, h
+        or      l
+        jr      nz, ov_sv2
+        call    C_EPADR
+        ret     c
+        ld      (ov_tab), hl
+ov_sv2:
+        ld      hl, (ov_tab)
+        inc     hl
+        inc     hl                      ; skip version/count
+        ld      a, (ov_svix)
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (ov_fn), de
+        or      a
+        ret
+
+; ov_call: call the service whose address is in (ov_fn),
+; preserving the argument registers (the shell front's
+; zp_call pattern: the entry rides the stack).
+ov_call:
+        push    hl
+        ld      hl, (ov_fn)
+        ex      (sp), hl
+        ret
+
+; ov_nptr: A = ledger slot -> HL = ledger entry (20 B).
+ov_nptr:
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl                  ; *4
+        ld      e, l
+        ld      d, h
+        add     hl, hl
+        add     hl, hl                  ; *16
+        add     hl, de                  ; *20
+        ld      de, EP_NTAB
+        add     hl, de
+        ret
+
+; ov_xptr: A = extent slot -> HL = extent entry (12 B).
+ov_xptr:
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl                  ; *4
+        ld      e, l
+        ld      d, h
+        add     hl, hl                  ; *8
+        add     hl, de                  ; *12
+        ld      de, EP_XTAB
+        add     hl, de
+        ret
+
+; ov_lfind: find "MDVFONT" in the ledger. -> carry
+; clear: HL = entry, A = slot. carry set: not found,
+; (ov_lempty) = first empty slot or 0FFh. The pool must
+; be initialised first (ov_svc does that via EPADR):
+; before init the ledger area is all zero and slot 0
+; would look empty (the front's documented trap).
+ov_lfind:
+        ld      a, 0ffh
+        ld      (ov_lempty), a
+        xor     a
+        ld      (ov_lcur), a
+        ld      b, EP_MAXLED
+ovlf_w:
+        push    bc
+        ld      a, (ov_lcur)
+        call    ov_nptr
+        ld      a, (hl)
+        or      a
+        jr      z, ovlf_e
+        push    hl
+        ld      de, ov_lname
+        ld      b, 10
+ovlf_c:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, ovlf_n
+        inc     hl
+        inc     de
+        djnz    ovlf_c
+        pop     hl
+        pop     bc
+        ld      a, (ov_lcur)
+        or      a
+        ret
+ovlf_n:
+        pop     hl
+ovlf_e:
+        ld      a, (ov_lempty)
+        cp      0ffh
+        jr      nz, ovlf_x
+        ld      a, (ov_lcur)
+        ld      (ov_lempty), a
+ovlf_x:
+        pop     bc
+        ld      a, (ov_lcur)
+        inc     a
+        ld      (ov_lcur), a
+        djnz    ovlf_w
+        scf
+        ret
+
+; ov_xfind: extent slot whose start == (ov_head).
+; -> A = slot (0FFh if none, which cannot happen for a
+; head page this overlay just allocated).
+ov_xfind:
+        xor     a
+        ld      b, EP_MAXEXT
+ovxf_w:
+        push    af
+        push    bc
+        call    ov_xptr
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      hl, (ov_head)
+        or      a
+        sbc     hl, de
+        jr      z, ovxf_hit
+        pop     bc
+        pop     af
+        inc     a
+        djnz    ovxf_w
+        ld      a, 0ffh
+        ret
+ovxf_hit:
+        pop     bc
+        pop     af
+        ret
+
+; ---------------------------------------------------------------
+; Font EMM addressing. The payload base (ov_base) is the
+; 3-byte EMM address of the extent payload head (head
+; page * 4096 + 16, the pool's extent header size); the
+; font file image sits there byte for byte.
+; ---------------------------------------------------------------
+
+; ov_setbase: (ov_base) <- payload base of (ov_head);
+; the EMM address ports are left at the base.
+ov_setbase:
+        ld      hl, (ov_head)
+        ld      a, 010h
+        ld      (ov_base), a            ; bits 0..7 = 16
+        ld      a, l
+        and     00fh
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        ld      (ov_base + 1), a        ; bits 8..15
+        ld      a, l
+        srl     a
+        srl     a
+        srl     a
+        srl     a
+        ld      (ov_tmp), a
+        ld      a, h
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        ld      e, a
+        ld      a, (ov_tmp)
+        or      e
+        ld      (ov_base + 2), a        ; bits 16..23
+        ld      hl, 0
+        ld      (ov_off), hl
+        ; fall through into ov_setoff
+
+; ov_setoff: EMM address ports <- (ov_base) + (ov_off).
+ov_setoff:
+        ld      hl, (ov_off)
+        ld      a, (ov_base)
+        add     a, l
+        ld      (ov_a0), a
+        ld      a, (ov_base + 1)
+        adc     a, h
+        ld      (ov_a1), a
+        ld      a, (ov_base + 2)
+        adc     a, 0
+        ld      bc, 00d00h
+        push    af
+        ld      a, (ov_a0)
+        out     (c), a
+        inc     c
+        ld      a, (ov_a1)
+        out     (c), a
+        inc     c
+        pop     af
+        out     (c), a
+        ret
+
+; ov_magic: Z if the payload head reads "MSK8".
+ov_magic:
+        ld      hl, 0
+        ld      (ov_off), hl
+        call    ov_setoff
+        ld      bc, 00d03h
+        ld      hl, ov_mbuf
+        ld      e, 4
+ovmg_l:
+        in      a, (c)
+        ld      (hl), a
+        inc     hl
+        dec     e
+        jr      nz, ovmg_l
+        ld      hl, ov_mbuf
+        ld      de, ov_magicstr
+        ld      b, 4
+ovmg_c:
+        ld      a, (de)
+        cp      (hl)
+        ret     nz
+        inc     hl
+        inc     de
+        djnz    ovmg_c
+        xor     a
+        ret
+
+; ---------------------------------------------------------------
+; Font file search and load.
+; ---------------------------------------------------------------
+
+; ov_ffind1: search the CURRENT drive for MISAKI8.
+; -> carry set: not found / not a font file. On success
+; (ov_fstart) = start unit, (ov_fsize) = size.
+ov_ffind1:
+        call    CB_FS
+        ret     c
+        ld      hl, ov_fname
+        call    CB_FIND
+        ret     c
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (ov_fstart), de         ; start unit
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (ov_fsize), de          ; size in bytes
+        ld      hl, (ov_fsize)
+        ld      de, FNT_SIZE
+        or      a
+        sbc     hl, de
+        ret     nc                      ; size >= font size
+        scf                             ; too small: no font
+        ret
+
+; ov_ffind: current drive first, then drive 0
+; (decision 6). On return the current drive is restored
+; to (ov_sdrv); (ov_fdrv) = the drive holding the font.
+ov_ffind:
+        call    ov_ffind1
+        jr      nc, ovff_cur
+        ld      a, (ov_sdrv)
+        or      a
+        scf
+        ret     z                       ; already drive 0
+        xor     a
+        call    CB_SETD
+        call    ov_ffind1
+        jr      nc, ovff_zero
+        ld      a, (ov_sdrv)
+        call    CB_SETD
+        scf
+        ret
+ovff_cur:
+        ld      a, (ov_sdrv)
+        ld      (ov_fdrv), a
+        or      a
+        ret
+ovff_zero:
+        ld      a, (ov_sdrv)
+        call    CB_SETD
+        xor     a
+        ld      (ov_fdrv), a
+        or      a
+        ret
+
+; ov_stream: copy the font file into the extent payload.
+; Streams record by record through DIRBUF with the EMM
+; data port's auto-increment carrying the address, so
+; the address is set exactly once.
+ov_stream:
+        call    ov_setbase
+        ld      a, (ov_fdrv)
+        call    CB_SETD
+        ld      hl, FNT_SIZE
+        ld      (ov_rem), hl
+        ld      hl, (ov_fstart)
+        ld      (ov_unit), hl
+ovst_lp:
+        ld      hl, (ov_rem)
+        ld      a, h
+        or      l
+        jr      z, ovst_ok
+        ld      de, 256
+        or      a
+        sbc     hl, de
+        jr      nc, ovst_256
+        add     hl, de                  ; hl = remainder (1..255)
+        ld      (ov_sent), hl
+        jr      ovst_rd
+ovst_256:
+        ld      hl, 256
+        ld      (ov_sent), hl
+ovst_rd:
+        ld      de, (ov_unit)
+        ld      hl, DIRBUF
+        call    CB_BLK
+        jr      c, ovst_fail
+        ld      hl, (ov_sent)
+        ld      (ov_ocnt), hl
+        ld      hl, DIRBUF
+        ld      bc, 00d03h
+ovst_ol:
+        ld      a, (hl)
+        out     (c), a
+        inc     hl
+        ld      de, (ov_ocnt)
+        dec     de
+        ld      (ov_ocnt), de
+        ld      a, d
+        or      e
+        jr      nz, ovst_ol
+        ld      hl, (ov_rem)
+        ld      de, (ov_sent)
+        or      a
+        sbc     hl, de
+        ld      (ov_rem), hl
+        ld      hl, (ov_unit)
+        inc     hl
+        ld      (ov_unit), hl
+        jr      ovst_lp
+ovst_ok:
+        ld      a, (ov_sdrv)
+        call    CB_SETD
+        or      a
+        ret
+ovst_fail:
+        ld      a, (ov_sdrv)
+        call    CB_SETD
+        scf
+        ret
+
+; ---------------------------------------------------------------
+; OVL_SETUP. -> carry set: font unavailable (MDB falls
+; back to the legacy rendering for the whole run).
+; ---------------------------------------------------------------
+ovl_setup:
+        xor     a
+        ld      (ov_tab), a
+        ld      (ov_tab + 1), a
+        call    CB_GETD
+        ld      (ov_sdrv), a
+        ld      a, 0                    ; any service: forces
+        call    ov_svc                  ; EPADR + cold init
+        jp      c, ovs_fail
+        call    ov_lfind
+        jr      c, ovs_new
+        ; ledger hit: reuse the extent if the font is
+        ; still there (magic at the payload head)
+        ld      de, 14
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (ov_head), de
+        call    ov_setbase
+        call    ov_magic
+        jp      z, ovs_ready
+        ; content lost or stale: reload into the extent
+        call    ov_ffind
+        jp      c, ovs_fail
+        jp      ovs_load2
+ovs_new:
+        ; the font file must exist before anything is
+        ; allocated (a fontless disk leaves the pool
+        ; exactly as it was)
+        call    ov_ffind
+        jp      c, ovs_fail
+        ld      a, (ov_lempty)
+        cp      0ffh
+        jp      z, ovs_fail             ; ledger full
+        ld      (ov_lslot), a
+        ld      a, 4                    ; service 4: user start
+        call    ov_svc
+        jp      c, ovs_fail
+        ld      hl, ov_key
+        call    ov_call                 ; -> A = user slot
+        jp      c, ovs_fail
+        inc     a                       ; owner = slot + 1
+        ld      (ov_own), a
+        ld      a, 6                    ; service 6: allocate
+        call    ov_svc
+        jp      c, ovs_fail
+        ld      hl, FNT_PAGES
+        ld      a, (ov_own)
+        ld      c, 0
+        call    ov_call                 ; -> HL = head page
+        jp      c, ovs_fail
+        ld      (ov_head), hl
+        ; ledger entry: name, key, head, size, flags, slot
+        ld      a, (ov_lslot)
+        call    ov_nptr
+        ex      de, hl
+        ld      hl, ov_lname
+        ld      bc, 10
+        ldir
+        ld      hl, ov_key
+        ld      bc, 4
+        ldir
+        ex      de, hl                  ; hl = entry + 14
+        ld      de, (ov_head)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      (hl), FNT_BLOCKS & 0ffh
+        inc     hl
+        ld      (hl), FNT_BLOCKS >> 8
+        inc     hl
+        ld      (hl), 0                 ; +18 flags: not reserved
+        inc     hl                      ; +19 extent slot
+        push    hl
+        call    ov_xfind
+        pop     hl
+        ld      (hl), a
+        ld      (ov_xslot), a
+        ; patch the extent entry: NAMED flag + ledger index
+        call    ov_xptr
+        ld      de, 5
+        add     hl, de                  ; +5 flags
+        ld      a, (hl)
+        or      004h                    ; EPF_NAMED
+        ld      (hl), a
+        ld      de, 3
+        add     hl, de                  ; +8 ledger index
+        ld      a, (ov_lslot)
+        ld      (hl), a
+        call    ov_setbase
+ovs_load2:
+        call    ov_stream
+        jp      c, ovs_fail
+        call    ov_magic
+        jr      nz, ovs_fail
+ovs_ready:
+        call    ovl_clrall
+        or      a
+        ret
+ovs_fail:
+        scf
+        ret
+
+; ---------------------------------------------------------------
+; SJIS -> JIS X 0208 (ku, ten) conversion and glyph fetch.
+; ---------------------------------------------------------------
+
+; ov_conv: A = lead, B = trail -> (kf_ku), (kf_ten).
+; carry set: not a font glyph (trail 0 / 07Fh / < 040h,
+; or ku > 84, or ten outside 1..94). The caller (MDB)
+; only passes bytes its is_sjis_lead accepted.
+ov_conv:
+        ld      (ov_lead), a
+        ld      a, b
+        ld      (ov_trail), a
+        or      a
+        jr      z, ovc_bad
+        cp      07fh
+        jr      z, ovc_bad
+        cp      040h
+        jr      c, ovc_bad
+        ld      a, (ov_lead)
+        cp      0a0h
+        jr      c, ovc_r1
+        sub     0e0h                    ; 0E0h..0FCh range
+        add     a, a
+        add     a, 62
+        jr      ovc_bs
+ovc_r1:
+        sub     081h                    ; 081h..09Fh range
+        add     a, a
+ovc_bs:
+        ld      (ov_kbase), a
+        ld      a, (ov_trail)
+        cp      09fh
+        jr      nc, ovc_even
+        cp      080h
+        jr      nc, ovc_odd2
+        sub     03fh                    ; 040h..07Eh: ten 1..63
+        ld      (kf_ten), a
+        ld      a, (ov_kbase)
+        inc     a
+        jr      ovc_ku
+ovc_odd2:
+        sub     040h                    ; 080h..09Eh: ten 64..94
+        ld      (kf_ten), a
+        ld      a, (ov_kbase)
+        inc     a
+        jr      ovc_ku
+ovc_even:
+        sub     09eh                    ; 09Fh..0FCh: ten 1..94
+        ld      (kf_ten), a
+        ld      a, (ov_kbase)
+        add     a, 2
+ovc_ku:
+        ld      (kf_ku), a
+        or      a
+        jr      z, ovc_bad
+        cp      85
+        jr      nc, ovc_bad             ; font holds ku 1..84
+        ld      a, (kf_ten)
+        or      a
+        jr      z, ovc_bad
+        cp      95
+        jr      nc, ovc_bad
+        or      a
+        ret
+ovc_bad:
+        scf
+        ret
+
+; ov_fetch: glyph for (kf_ku), (kf_ten) -> ov_gbuf.
+; File offset = 16 + ((ku-1)*94 + (ten-1)) * 8.
+ov_fetch:
+        ld      a, (kf_ku)
+        dec     a
+        ld      e, a
+        ld      d, 0
+        ld      hl, 0
+        ld      b, 94
+ovf_m94:
+        add     hl, de
+        djnz    ovf_m94                 ; hl = (ku-1) * 94
+        ld      a, (kf_ten)
+        dec     a
+        ld      e, a
+        ld      d, 0
+        add     hl, de                  ; glyph index
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; index * 8
+        ld      de, 16
+        add     hl, de                  ; + header size
+        ld      (ov_off), hl
+        call    ov_setoff
+        ld      bc, 00d03h
+        ld      hl, ov_gbuf
+        ld      e, 8
+ovf_l:
+        in      a, (c)
+        ld      (hl), a
+        inc     hl
+        dec     e
+        jr      nz, ovf_l
+        ret
+
+; ---------------------------------------------------------------
+; OVL_DRAW: A = lead, B = pair ordinal, C = attribute,
+; HL = cell. Blanks the text cell (with the attribute),
+; then writes the glyph's 8 rows into the three GVRAM
+; planes selected by the attribute's low 3 bits; planes
+; outside the colour are written 0 so no residue of a
+; previous glyph survives in this cell.
+; ---------------------------------------------------------------
+ovl_draw:
+        ld      (ov_lead), a
+        ld      a, b                    ; trail = RTRAIL[ord]
+        ld      e, a
+        ld      d, 0
+        push    hl
+        ld      hl, RTRAIL
+        add     hl, de
+        ld      b, (hl)
+        pop     hl
+        ld      a, (ov_lead)
+        ; fall into the shared draw core
+ov_draw_core:
+        call    ov_conv                 ; A = lead, B = trail
+        jr      nc, ovd_f
+        ld      a, 2                    ; alternative glyph:
+        ld      (kf_ku), a              ; ku 2, ten 14 (geta)
+        ld      a, 14
+        ld      (kf_ten), a
+ovd_f:
+        ld      (ov_cell), hl
+        ld      a, c
+        ld      (ov_atr), a
+        call    ov_fetch                ; glyph -> ov_gbuf
+        ld      hl, (ov_cell)
+        ld      a, ' '
+        call    ov_putc                 ; blank text cell
+        xor     a
+        ld      (ov_pj), a              ; plane 0..2
+ovd_pl:
+        ld      a, (ov_pj)
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, 8
+        ld      (ov_j0), a              ; j0 = 8 + plane * 8
+        ld      a, (ov_pj)              ; mask = 1 << plane
+        ld      b, a
+        ld      a, 1
+        inc     b
+ovd_sh:
+        dec     b
+        jr      z, ovd_mk
+        add     a, a
+        jr      ovd_sh
+ovd_mk:
+        ld      hl, ov_atr
+        and     (hl)                    ; colour bit present?
+        ld      (ov_m), a
+        xor     a
+        ld      (ov_r), a               ; glyph row 0..7
+ovd_rl:
+        ld      a, (ov_m)
+        or      a
+        jr      z, ovd_z
+        ld      a, (ov_r)
+        ld      e, a
+        ld      d, 0
+        ld      hl, ov_gbuf
+        add     hl, de
+        ld      a, (hl)
+        jr      ovd_o
+ovd_z:
+        xor     a
+ovd_o:
+        ld      (ov_by), a
+        ld      a, (ov_j0)              ; port = ((j0 + r)
+        ld      hl, ov_r                ;   << 11) + cell
+        add     a, (hl)
+        add     a, a
+        add     a, a
+        add     a, a                    ; (j0 + r) << 3
+        ld      hl, (ov_cell)
+        or      h                       ; | cell >> 8
+        ld      b, a
+        ld      c, l
+        ld      a, (ov_by)
+        out     (c), a
+        ld      a, (ov_r)
+        inc     a
+        ld      (ov_r), a
+        cp      8
+        jr      nz, ovd_rl
+        ld      a, (ov_pj)
+        inc     a
+        ld      (ov_pj), a
+        cp      3
+        jr      nz, ovd_pl
+        ret
+
+; ---------------------------------------------------------------
+; OVL_CLRROW / OVL_CLRALL: zero a row's (or all rows')
+; GVRAM. Port for block offset j of cell c is
+; (j << 11) + c, j = 8..31 (the KANJI demo's scheme).
+; ---------------------------------------------------------------
+ovl_clrrow:
+        ld      (ov_cc), hl
+        ld      a, 8
+        ld      (ov_j), a
+ocr_j:
+        ld      a, (ov_j)
+        add     a, a
+        add     a, a
+        add     a, a                    ; j << 3
+        ld      hl, (ov_cc)
+        or      h
+        ld      b, a
+        ld      c, l
+        ld      e, 40
+        xor     a
+ocr_x:
+        out     (c), a
+        inc     bc
+        dec     e
+        jr      nz, ocr_x
+        ld      a, (ov_j)
+        inc     a
+        ld      (ov_j), a
+        cp      32
+        jr      nz, ocr_j
+        ret
+
+ovl_clrall:
+        xor     a
+        ld      (ov_rc), a
+        ld      hl, 0
+        ld      (ov_rw), hl
+oca_lp:
+        ld      hl, (ov_rw)
+        call    ovl_clrrow
+        ld      hl, (ov_rw)
+        ld      de, 40
+        add     hl, de
+        ld      (ov_rw), hl
+        ld      a, (ov_rc)
+        inc     a
+        ld      (ov_rc), a
+        cp      24
+        jr      nz, oca_lp
+        ret
+
+; ---------------------------------------------------------------
+; OVL_ROWPRE / OVL_ROWPOST: the per-row GVRAM dirty
+; flags (24 bits in ov_flags). A row's GVRAM may hold
+; residue only if a previous frame drew a glyph into
+; it; ROWPRE clears such a row before it is redrawn,
+; ROWPOST records whether this frame drew one.
+; ---------------------------------------------------------------
+ovl_rowpre:
+        ld      (ov_cell), hl           ; row's first cell
+        call    ov_flagptr              ; A = row -> HL, A
+        and     (hl)
+        ret     z
+        ld      hl, (ov_cell)
+        jp      ovl_clrrow
+
+ovl_rowpost:
+        ld      a, b
+        ld      (ov_hit), a             ; B = hit flag
+        call    ov_flagptr
+        ld      c, a                    ; C = mask
+        ld      a, (ov_hit)
+        or      a
+        jr      z, ovrp_clr
+        ld      a, (hl)
+        or      c
+        ld      (hl), a
+        ret
+ovrp_clr:
+        ld      a, c
+        cpl
+        and     (hl)
+        ld      (hl), a
+        ret
+
+; ov_flagptr: row in A -> HL = its flag byte in
+; ov_flags, A = its bit mask. Preserves B, C, DE.
+ov_flagptr:
+        ld      (ov_row), a
+        and     007h
+        ld      b, a
+        ld      a, 1
+        inc     b
+ovfp_sh:
+        dec     b
+        jr      z, ovfp_mk
+        add     a, a
+        jr      ovfp_sh
+ovfp_mk:
+        push    af
+        ld      a, (ov_row)
+        srl     a
+        srl     a
+        srl     a
+        ld      e, a
+        ld      d, 0
+        ld      hl, ov_flags
+        add     hl, de
+        pop     af
+        ret
+
+; ---------------------------------------------------------------
+; OVL_COPYROW: pair-aware draw of the raw line in RLINE.
+; A = leftcol, B = line length, C = attribute, HL =
+; first cell. Walks the line in display cells (an SJIS
+; pair is one cell), draws the window [leftcol,
+; leftcol+40), and returns A = 1 when any glyph was
+; drawn. Control bytes (< 020h, 07Fh) draw blank, as in
+; MDB's legacy copy path; halfwidth katakana go to the
+; text CG unchanged.
+; ---------------------------------------------------------------
+ovl_copyrow:
+        ld      (ov_cc), hl             ; window cell cursor
+        ld      (ov_win0), a            ; leftcol
+        ld      a, b
+        ld      (ov_len), a
+        ld      a, c
+        ld      (ov_atr), a
+        xor     a
+        ld      (ov_src), a
+        ld      (ov_cx), a
+        ld      (ov_hit), a
+ovcp_lp:
+        ld      a, (ov_cx)
+        ld      hl, ov_win0
+        sub     (hl)
+        cp      40
+        jp      nc, ovcp_done           ; window filled
+        ld      a, (ov_src)
+        ld      hl, ov_len
+        cp      (hl)
+        jp      nc, ovcp_tail           ; past the line end
+        call    ov_rat                  ; A = RLINE[src]
+        ld      (ov_b), a
+        call    ov_islead
+        jr      c, ovcp_kj
+        ld      a, (ov_b)
+        cp      020h
+        jr      c, ovcp_ctl
+        cp      07fh
+        jr      z, ovcp_ctl
+        ; plain single-byte cell (incl. halfwidth kana)
+        call    ov_inwin
+        jr      c, ovcp_adv1
+        ld      a, (ov_b)
+        ld      hl, (ov_cc)
+        call    ov_putc
+        call    ov_ccadv
+        jr      ovcp_adv1
+ovcp_ctl:
+        call    ov_inwin
+        jr      c, ovcp_adv1
+        ld      a, ' '
+        ld      hl, (ov_cc)
+        call    ov_putc
+        call    ov_ccadv
+ovcp_adv1:
+        ld      a, (ov_src)
+        inc     a
+        ld      (ov_src), a
+        ld      a, (ov_cx)
+        inc     a
+        ld      (ov_cx), a
+        jp      ovcp_lp
+ovcp_kj:
+        ld      a, (ov_src)
+        inc     a                       ; trail index
+        ld      hl, ov_len
+        cp      (hl)
+        jr      nc, ovcp_kjl
+        ld      e, a
+        ld      d, 0
+        ld      hl, RLINE
+        add     hl, de
+        ld      a, (hl)
+        jr      ovcp_kjg
+ovcp_kjl:
+        xor     a                       ; dangling lead
+ovcp_kjg:
+        ld      (ov_tr2), a
+        call    ov_inwin
+        jr      c, ovcp_adv2
+        ld      a, 1
+        ld      (ov_hit), a
+        ld      a, (ov_tr2)
+        ld      b, a                    ; B = trail
+        ld      a, (ov_atr)
+        ld      c, a                    ; C = attribute
+        ld      a, (ov_b)               ; A = lead
+        ld      hl, (ov_cc)
+        call    ov_draw_core
+        call    ov_ccadv
+ovcp_adv2:
+        ld      a, (ov_src)
+        inc     a
+        inc     a
+        ld      (ov_src), a
+        ld      a, (ov_cx)
+        inc     a
+        ld      (ov_cx), a
+        jp      ovcp_lp
+ovcp_tail:
+        ; past the line end: blank-fill the rest of the
+        ; window (GVRAM residue was ROWPRE's business)
+        call    ov_inwin
+        jr      c, ovcp_tadv
+        ld      a, ' '
+        ld      hl, (ov_cc)
+        call    ov_putc
+        call    ov_ccadv
+ovcp_tadv:
+        ld      a, (ov_cx)
+        inc     a
+        ld      (ov_cx), a
+        jp      ovcp_lp
+ovcp_done:
+        ld      a, (ov_hit)
+        ret
+
+; ov_inwin: carry set when (ov_cx) is inside the window.
+ov_inwin:
+        ld      a, (ov_cx)
+        ld      hl, ov_win0
+        cp      (hl)
+        ret
+
+; ov_ccadv: advance the window cell cursor.
+ov_ccadv:
+        ld      hl, (ov_cc)
+        inc     hl
+        ld      (ov_cc), hl
+        ret
+
+; ov_rat: A = RLINE[(ov_src)].
+ov_rat:
+        ld      a, (ov_src)
+        ld      e, a
+        ld      d, 0
+        ld      hl, RLINE
+        add     hl, de
+        ld      a, (hl)
+        ret
+
+; ov_islead: A = byte -> carry set if an SJIS lead byte
+; (081h..09Fh, 0E0h..0FCh). Same rule as MDB's.
+ov_islead:
+        cp      081h
+        jr      c, ovil_no
+        cp      0a0h
+        jr      c, ovil_yes
+        cp      0e0h
+        jr      c, ovil_no
+        cp      0fdh
+        jr      c, ovil_yes
+ovil_no:
+        or      a
+        ret
+ovil_yes:
+        scf
+        ret
+
+; ov_putc: A = char, HL = cell: write the text cell
+; with (ov_atr) - the same port scheme as MDB's putcell
+; (char plane page 030h, attribute plane page 020h).
+ov_putc:
+        push    af
+        ld      c, l
+        ld      a, h
+        add     a, 030h
+        ld      b, a
+        pop     af
+        out     (c), a
+        ld      c, l
+        ld      a, h
+        add     a, 020h
+        ld      b, a
+        ld      a, (ov_atr)
+        out     (c), a
+        ret
+
+; ---------------------------------------------------------------
+; OVL_ORDPRE: A = leftcol, B = rendered length ->
+; A = the number of SJIS lead bytes in REND[0..min(A,B)),
+; i.e. the pair ordinal of the first window cell.
+; ---------------------------------------------------------------
+ovl_ordpre:
+        cp      b
+        jr      c, ovop_n               ; A = min(A, B)
+        ld      a, b
+ovop_n:
+        ld      (ov_pn), a
+        xor     a
+        ld      (ov_pi), a
+        ld      (ov_pc), a
+ovop_lp:
+        ld      a, (ov_pi)
+        ld      hl, ov_pn
+        cp      (hl)
+        jr      nc, ovop_done
+        ld      hl, REND
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, (hl)
+        call    ov_islead
+        jr      nc, ovop_nx
+        ld      a, (ov_pc)
+        inc     a
+        ld      (ov_pc), a
+ovop_nx:
+        ld      a, (ov_pi)
+        inc     a
+        ld      (ov_pi), a
+        jr      ovop_lp
+ovop_done:
+        ld      a, (ov_pc)
+        ret
+
+; ---------------------------------------------------------------
+; OVL_EMITINIT / OVL_EMITKJ: the scanner's pair emit.
+; ---------------------------------------------------------------
+ovl_emitinit:
+        xor     a
+        ld      (ov_rord), a
+        ret
+
+; A = lead, B = trail, C = attribute, D = sc_out,
+; E = sc_collect (nonzero = collect only) -> D = the
+; new sc_out. At the line cap nothing is emitted and
+; sc_out does not advance (MDB's emit_ch rule).
+ovl_emitkj:
+        ld      (ov_elead), a
+        ld      a, d
+        ld      (ov_esc), a             ; saved sc_out
+        cp      MAXLEN
+        ret     nc                      ; full: D unchanged
+        ld      a, e
+        or      a
+        jr      nz, ovem_adv            ; collect: count only
+        ld      e, d
+        ld      d, 0                    ; DE = sc_out
+        ld      hl, REND
+        add     hl, de
+        ld      a, (ov_elead)
+        ld      (hl), a                 ; REND[out] = lead
+        ld      hl, RATTR
+        add     hl, de
+        ld      (hl), c                 ; RATTR[out] = attr
+        ld      a, (ov_rord)
+        ld      e, a
+        ld      d, 0
+        ld      hl, RTRAIL
+        add     hl, de
+        ld      (hl), b                 ; RTRAIL[ord] = trail
+        ld      a, (ov_rord)
+        inc     a
+        ld      (ov_rord), a
+ovem_adv:
+        ld      a, (ov_esc)
+        inc     a
+        ld      d, a
+        ret
+
+; ---------------------------------------------------------------
+; Data and work area.
+; ---------------------------------------------------------------
+ov_lname:
+        db      "MDVFONT   "
+ov_key:
+        db      "MDVF"
+ov_fname:
+        db      "MISAKI8   "
+ov_magicstr:
+        db      "MSK8"
+
+ov_tab:         dw      0
+ov_fn:          dw      0
+ov_svix:        db      0
+ov_sdrv:        db      0
+ov_fdrv:        db      0
+ov_own:         db      0
+ov_lslot:       db      0
+ov_xslot:       db      0
+ov_lempty:      db      0
+ov_lcur:        db      0
+ov_head:        dw      0
+ov_fstart:      dw      0
+ov_fsize:       dw      0
+ov_rem:         dw      0
+ov_unit:        dw      0
+ov_sent:        dw      0
+ov_ocnt:        dw      0
+ov_base:        ds      3
+ov_off:         dw      0
+ov_a0:          db      0
+ov_a1:          db      0
+ov_tmp:         db      0
+ov_mbuf:        ds      4
+ov_lead:        db      0
+ov_trail:       db      0
+ov_kbase:       db      0
+kf_ku:          db      0
+kf_ten:         db      0
+ov_gbuf:        ds      8
+ov_cell:        dw      0
+ov_atr:         db      0
+ov_pj:          db      0
+ov_j0:          db      0
+ov_m:           db      0
+ov_r:           db      0
+ov_by:          db      0
+ov_cc:          dw      0
+ov_j:           db      0
+ov_rc:          db      0
+ov_rw:          dw      0
+ov_flags:       ds      3
+ov_row:         db      0
+ov_len:         db      0
+ov_src:         db      0
+ov_cx:          db      0
+ov_hit:         db      0
+ov_win0:        db      0
+ov_b:           db      0
+ov_tr2:         db      0
+ov_ridx:        db      0
+ov_rord:        db      0
+ov_elead:       db      0
+ov_esc:         db      0
+ov_pn:          db      0
+ov_pi:          db      0
+ov_pc:          db      0

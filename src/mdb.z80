@@ -100,6 +100,11 @@ LA              equ     06c00h          ; 256 descriptors x 8
 ANCHTAB         equ     07400h          ; 40 x 28 bytes
 REFTAB          equ     07900h          ; 24 x 20 bytes
 TMPBUF          equ     07c00h          ; parse line (96)
+RTRAIL          equ     TMPBUF          ; (203) SJIS trail bytes,
+                                        ; indexed by the pair's
+                                        ; ordinal in the line;
+                                        ; TMPBUF is dead once
+                                        ; parsing has finished
 RLINE           equ     07c80h          ; raw line (96)
 REND            equ     07d00h          ; rendered text (88)
 RATTR           equ     07d60h          ; rendered attrs (88)
@@ -176,7 +181,34 @@ A_MARK          equ     6               ; yellow
 A_MSGOK         equ     6
 A_MSGERR        equ     2
 
+; ---- the kanji overlay (roadmap 203): MDBOVL is loaded
+; into the staging area at 08000h on every document open
+; (see kj_font_init). Fixed entry offsets from OVLBASE.
+OVLBASE         equ     08000h
+OVL_SETUP       equ     OVLBASE + 0     ; font setup
+OVL_DRAW        equ     OVLBASE + 3     ; draw one glyph
+OVL_CLRROW      equ     OVLBASE + 6     ; clear a row's GVRAM
+OVL_CLRALL      equ     OVLBASE + 9     ; clear all GVRAM
+OVL_ROWPRE      equ     OVLBASE + 12    ; per-row redraw prep
+OVL_ROWPOST     equ     OVLBASE + 15    ; per-row redraw wrap
+OVL_COPYROW     equ     OVLBASE + 18    ; pair-aware raw draw
+OVL_ORDPRE      equ     OVLBASE + 21    ; pair ordinal count
+OVL_EMITKJ      equ     OVLBASE + 24    ; scanner pair emit
+OVL_EMITINIT    equ     OVLBASE + 27    ; reset emit ordinal
+
         org     04000h
+
+        jp      mdb_start
+; --- callbacks for the overlay (fixed addresses; the
+; overlay calls back into the resident file layer) ---
+        jp      fs_begin                ; 04003h CB_FS
+        jp      blk_read                ; 04006h CB_BLK
+        ld      (fe_name), hl           ; 04009h CB_FIND:
+        jp      find_entry              ;   HL = name
+        ld      a, (cur_drv)            ; 0400fh CB_GETD
+        ret
+        ld      (cur_drv), a            ; 04013h CB_SETD
+        ret
 
 ; ---------------------------------------------------------------
 ; Entry. The shell's G command calls here; RET returns.
@@ -232,7 +264,17 @@ st_prompt:
 
 ; quit path: drop the state file so the next start is
 ; fresh, clear the screen via IOCS, return to the shell.
+; kj_clrall (203): clear all GVRAM glyph residue when
+; the kanji overlay is live. Shared by the exit paths.
+kj_clrall:
+        ld      a, (kj_state)
+        or      a
+        ret     z
+        jp      OVL_CLRALL
+
 quit_mdb:
+        ; (203) leave no glyph residue for the shell
+        call    kj_clrall
         call    state_delete
         call    C_CLRSCR
         ld      sp, (save_sp)
@@ -1743,9 +1785,12 @@ pr_lp:
 
 ; ---------------------------------------------------------------
 ; Parser helpers. Lines are handled in RLINE with (ln_len)
-; bytes; offsets are bytes (one byte = one display cell,
-; as in SCED - SJIS pairs occupy two cells of halfwidth
-; glyphs on this text screen).
+; bytes; offsets are bytes. Display columns are cells:
+; since roadmap 203 an SJIS pair is ONE cell when the
+; kanji overlay is live (its glyph is drawn into GVRAM),
+; and two cells of halfwidth glyphs in the legacy
+; fallback, as in SCED. Both scanner modes share the
+; same emit path, so the columns agree either way.
 ; ---------------------------------------------------------------
 
 ; is_sjis_lead: a = byte -> carry set if a SJIS lead byte
@@ -2936,6 +2981,63 @@ ec_adv:
         ld      (sc_out), a
         ret
 
+; emit_kj: a = SJIS lead byte, (kj_trail) = its trail
+; byte (0 for a dangling lead), c = attribute. Emits
+; ONE display cell (roadmap 203). The emit itself lives
+; in the overlay (OVL_EMITKJ): this body is within a
+; few hundred bytes of the TOSD cap, and the overlay
+; writes the same fixed areas (REND / RATTR / RTRAIL)
+; with the same cap and collect rules as emit_ch, so
+; link ordinals and columns agree between the modes.
+emit_kj:
+        ld      (kj_lead), a
+        ld      a, (sc_out)
+        ld      d, a                    ; d = sc_out
+        ld      a, (sc_collect)
+        ld      e, a                    ; e = collect flag
+        ld      a, (kj_trail)
+        ld      b, a                    ; b = trail byte
+        ld      a, (kj_lead)
+        call    OVL_EMITKJ
+        ld      a, d
+        ld      (sc_out), a
+        ret
+
+; kj_pair: emit the SJIS pair whose lead byte is in a,
+; with the attribute in c. hl = address of the position
+; cell, de = address of the limit cell (both bytes in
+; RLINE terms); the position advances past the pair
+; (or past the lead alone when it dangles at the
+; limit). Shared by the body scanner and emit_range.
+kj_pair:
+        ld      (kj_lead), a
+        ld      (kp_posp), hl
+        ld      a, (hl)                 ; position
+        inc     a
+        ld      (kp_tpos), a           ; trail position
+        ex      de, hl
+        cp      (hl)                    ; against the limit
+        ex      de, hl
+        jp      nc, kp_lone
+        call    rline_at                ; a = trail byte
+        ld      (kj_trail), a
+        ld      a, (kj_lead)
+        call    emit_kj
+        ld      hl, (kp_posp)
+        ld      a, (kp_tpos)
+        inc     a
+        ld      (hl), a                 ; past the pair
+        ret
+kp_lone:
+        xor     a
+        ld      (kj_trail), a           ; dangling lead
+        ld      a, (kj_lead)
+        call    emit_kj
+        ld      hl, (kp_posp)
+        ld      a, (kp_tpos)
+        ld      (hl), a                 ; past the lead
+        ret
+
 ; emit_range: RLINE[(er_from) .. (er_to)) with (er_attr).
 emit_range:
         ld      a, (er_from)
@@ -2947,6 +3049,20 @@ egr_lp:
         ret     nc
         call    rline_at
         ld      (er_b), a
+        call    is_sjis_lead
+        jp      nc, egr_single
+        ld      a, (kj_state)
+        or      a
+        jp      z, egr_single
+        ; (203) an SJIS pair inside the range is one cell
+        ld      a, (er_attr)
+        ld      c, a
+        ld      a, (er_b)
+        ld      hl, er_i
+        ld      de, er_to
+        call    kj_pair
+        jp      egr_lp
+egr_single:
         ld      a, (er_attr)
         ld      c, a
         ld      a, (er_b)
@@ -3070,6 +3186,10 @@ scan_inline:
         xor     a
         ld      (sc_out), a
         ld      (sc_ord), a
+        ; (203) reset the overlay's pair-emit ordinal
+        ld      a, (kj_state)
+        or      a
+        call    nz, OVL_EMITINIT
         ld      a, (blk_end)
         ld      (ff_end), a             ; searches stay in range
         ; block prefix (identical in both modes, so link
@@ -3131,6 +3251,19 @@ si_next1:
         ld      (sc_pos), a
         jp      si_lp
 si_sjis:
+        ld      a, (kj_state)
+        or      a
+        jp      z, si_sjis_legacy
+        ; (203) the pair is one display cell; the trail
+        ; byte rides to the renderer through RTRAIL
+        ld      a, (sc_base)
+        ld      c, a
+        ld      a, (si_b)
+        ld      hl, sc_pos
+        ld      de, blk_end
+        call    kj_pair
+        jp      si_lp
+si_sjis_legacy:
         ld      a, (sc_base)
         ld      c, a
         ld      a, (si_b)
@@ -3712,6 +3845,19 @@ rd_lp:
         ld      de, (rd_off)
         add     hl, de                  ; row * 40
         ld      (rd_off), hl
+        ; (203) kanji: clear this row's stale GVRAM
+        ; glyphs when the overlay's dirty flags say the
+        ; previous frame left some, and start the row's
+        ; hit flag afresh
+        ld      a, (kj_state)
+        or      a
+        jp      z, rd_kjskip
+        xor     a
+        ld      (kj_rowhit), a
+        ld      a, (rd_row)
+        ld      hl, (rd_off)
+        call    OVL_ROWPRE
+rd_kjskip:
         ld      hl, (rd_idx)
         ld      de, (d_nlines)
         or      a
@@ -3742,6 +3888,15 @@ rd_tl_lp:
         pop     bc
         djnz    rd_tl_lp
 rd_next:
+        ; (203) record whether this row drew a glyph
+        ld      a, (kj_state)
+        or      a
+        jp      z, rd_kjskip2
+        ld      a, (kj_rowhit)
+        ld      b, a
+        ld      a, (rd_row)
+        call    OVL_ROWPOST
+rd_kjskip2:
         ld      hl, (rd_idx)
         inc     hl
         ld      (rd_idx), hl
@@ -3771,6 +3926,21 @@ draw_row_cells:
         ld      (sc_collect), a
         call    blk_base_attr
         call    scan_inline
+        ; (203) the pair ordinal counts from the start
+        ; of the rendered line, including any part that
+        ; is scrolled off to the left of the window; the
+        ; overlay counts the lead bytes in REND for us
+        xor     a
+        ld      (kj_ord), a
+        ld      a, (kj_state)
+        or      a
+        jp      z, drc_win0
+        ld      a, (sc_out)
+        ld      b, a                    ; b = rendered length
+        ld      a, (leftcol)
+        call    OVL_ORDPRE
+        ld      (kj_ord), a
+drc_win0:
         xor     a
         ld      (rd_x), a
 drc_win:
@@ -3794,6 +3964,27 @@ drc_win:
         add     hl, de
         ld      a, (hl)
         ld      (cattr), a
+        ld      a, (kj_state)
+        or      a
+        jp      z, drc_putc
+        ld      a, (rd_ch)
+        call    is_sjis_lead
+        jp      nc, drc_putc
+        ; (203) kanji cell: the overlay blanks the text
+        ; cell and draws the glyph into GVRAM under it
+        ld      a, 1
+        ld      (kj_rowhit), a
+        ld      a, (kj_ord)
+        ld      b, a                    ; b = pair ordinal
+        inc     a
+        ld      (kj_ord), a
+        ld      a, (cattr)
+        ld      c, a                    ; c = attribute
+        ld      a, (rd_ch)              ; a = lead byte
+        ld      hl, (rd_off)
+        call    OVL_DRAW
+        jp      drc_adv
+drc_putc:
         ld      a, (rd_ch)
         jp      drc_put
 drc_wblank:
@@ -3803,6 +3994,7 @@ drc_wblank:
 drc_put:
         ld      hl, (rd_off)
         call    putcell
+drc_adv:
         ld      hl, (rd_off)
         inc     hl
         ld      (rd_off), hl
@@ -3854,6 +4046,25 @@ drc_fl_lp:
         ld      (rd_x), a
         jp      drc_fl_lp
 drc_copy:
+        ld      a, (kj_state)
+        or      a
+        jp      z, drc_cp_legacy
+        ; (203) pair-aware raw draw by the overlay: a
+        ; pair is one cell here too, as in the inline
+        ; path, so columns agree across row types
+        ld      a, (cp_attr)
+        ld      c, a                    ; c = attribute
+        ld      a, (ln_len)
+        ld      b, a                    ; b = line length
+        ld      a, (leftcol)            ; a = left column
+        ld      hl, (rd_off)
+        call    OVL_COPYROW
+        or      a
+        ret     z
+        ld      a, 1
+        ld      (kj_rowhit), a
+        ret
+drc_cp_legacy:
         xor     a
         ld      (rd_x), a
 drc_cp_lp:
@@ -4091,6 +4302,7 @@ open_doc:
         ld      (sel_idx), hl
         call    sel_sync
         call    parse_stage             ; carry = truncated
+        call    kj_font_init            ; (203) overlay + font
         call    relink
         call    collect_all
         ld      a, (d_trunc)
@@ -4108,6 +4320,61 @@ od_fail:
         call    set_msg
         scf
         ret
+
+; kj_font_init (roadmap 203): (re)load the MDBOVL
+; overlay into the staging area and run its SETUP,
+; which takes the named EMM pool allocation for the
+; font and loads MISAKI8 on first use. Runs on every
+; document open, after the parse: the document read
+; has consumed the staging area, but the parse has
+; already moved the text into EMM, so reloading the
+; overlay here is safe, and (kj_state) is settled
+; before collect_all counts columns. SETUP itself is
+; idempotent: a live allocation whose font magic
+; checks out is reused without disk access. The
+; overlay file is searched on the current drive
+; first, then on drive 0. On any failure (kj_state)
+; stays 0 and the viewer keeps the legacy rendering.
+kj_font_init:
+        xor     a
+        ld      (kj_state), a
+        ; NAMEBUF is parked in STATBUF (dead mid-open:
+        ; the status line is rebuilt at the next redraw)
+        ld      hl, NAMEBUF
+        ld      de, STATBUF
+        ld      bc, 10
+        ldir
+        ld      hl, name_ovl
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        call    read_file
+        jp      nc, kjf_setup
+        ld      a, (cur_drv)
+        or      a
+        jp      z, kjf_done             ; already drive 0
+        ld      (kjf_drv), a
+        xor     a
+        ld      (cur_drv), a
+        call    read_file
+        push    af                      ; keep the carry
+        ld      a, (kjf_drv)
+        ld      (cur_drv), a
+        pop     af
+        jp      c, kjf_done
+kjf_setup:
+        call    OVL_SETUP
+        jp      c, kjf_done
+        ld      a, 1
+        ld      (kj_state), a
+kjf_done:
+        ld      hl, STATBUF
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        ret
+name_ovl:
+        db      "MDBOVL    "
 
 ; clamp_top: hl = desired top line -> hl clamped to
 ; [0, nlines-1] (0 for an empty document).
@@ -4902,6 +5169,9 @@ sr_sel_set:
         ; consume the flag so a later plain start is fresh
         xor     a
         call    state_save
+        ; (203) state_save built its block in the staging
+        ; area, over the overlay: load the overlay again
+        call    kj_font_init
         or      a
         ret
 sr_no:
@@ -4913,6 +5183,8 @@ sr_no:
 ; runs from a small stub at STUBHOME (the program area
 ; is overwritten while the stub works).
 chain_sced:
+        ; (203) leave no glyph residue for SCED
+        call    kj_clrall
         call    fs_begin
         jp      c, cs_nosced
         ld      hl, name_sced
@@ -5371,6 +5643,14 @@ st_left: ds     1
 st_sel: ds      2
 st_flag: ds     1
 st_name: ds     10
+kj_state: ds    1                       ; (203) kanji available
+kj_rowhit: ds   1                       ; row drew a glyph
+kj_ord: ds      1                       ; pair ordinal (draw)
+kj_trail: ds    1                       ; pair trail byte
+kj_lead: ds     1                       ; pair lead byte
+kp_posp: ds     2                       ; kj_pair position cell
+kp_tpos: ds     1                       ; kj_pair trail position
+kjf_drv: ds     1                       ; saved drive (init)
 fw_i:   ds      1
 fw_hp:  ds      1
 fw_flen: ds     1
