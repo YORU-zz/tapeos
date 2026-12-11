@@ -2537,13 +2537,23 @@ fold_a:
         sub     020h
         ret
 
-; ref_read: parse [A-Z][0-9]+ at (p_ptr) (case
-; folded) -> (t_row)/(t_col), p_ptr advanced.
+; ref_read: parse [$][A-Z][$][0-9]+ at (p_ptr)
+; (case folded) -> (t_row)/(t_col), p_ptr
+; advanced. The '$' absolute markers are accepted
+; and skipped (roadmap 207): they carry no meaning
+; of their own yet - the reference reads exactly
+; like the plain form; 208's paste transform is
+; what will use them.
 ; Carry set on bad syntax.
 ref_read:
         call    skip_sp
         ld      hl, (p_ptr)
         ld      a, (hl)
+        cp      '$'
+        jp      nz, rr_nd1
+        inc     hl
+        ld      a, (hl)
+rr_nd1:
         call    fold_a
         cp      'A'
         jp      c, rr_bad
@@ -2552,6 +2562,11 @@ ref_read:
         sub     'A'
         ld      (t_col), a
         inc     hl
+        ld      a, (hl)
+        cp      '$'
+        jp      nz, rr_nd2
+        inc     hl
+rr_nd2:
         xor     a
         ld      (rr_n), a
         ld      (rr_f), a
@@ -3124,8 +3139,10 @@ d10_nx:
 ; value stack (combine_op). Errors set (p_err).
 ; ---------------------------------------------------------------
 
-; read_word: copy [A-Za-z0-9] at (p_ptr) into tokbuf,
-; letters folded to uppercase. (tok_len) set.
+; read_word: copy [A-Za-z0-9$] at (p_ptr) into
+; tokbuf, letters folded to uppercase. (tok_len)
+; set. '$' is a word character so that a reference
+; token reaches ref_read intact (roadmap 207).
 read_word:
         call    skip_sp
         ld      hl, (p_ptr)
@@ -3134,8 +3151,11 @@ read_word:
         ld      (tok_len), a
 rw_lp:
         ld      a, (hl)
+        cp      '$'
+        jp      z, rw_ch
         call    is_alnum
         jp      c, rw_dn
+rw_ch:
         call    fold_a
         ld      (de), a
         inc     hl
