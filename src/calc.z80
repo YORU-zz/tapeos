@@ -479,6 +479,14 @@ main_loop:
         jp      z, mv_home
         cp      K_BS
         jp      z, cell_erase
+        cp      001h                    ; Ctrl+A (205)
+        jp      z, mv_rowhead
+        cp      007h                    ; Ctrl+G (205)
+        jp      z, mv_lastrow
+        cp      006h                    ; ROLL UP (205)
+        jp      z, mv_pgup
+        cp      002h                    ; ROLL DOWN (205)
+        jp      z, mv_pgdn
         cp      '/'
         jp      z, cmd_menu
         cp      'g'
@@ -536,6 +544,79 @@ mv_home:
         call    draw_all
         jp      main_loop
 
+; Ctrl+A (205): to the head of the row (column A).
+; The key codes xmil delivers cannot tell Ctrl+
+; arrows from plain arrows, so Ctrl+A stands in
+; for Ctrl+LEFT (see docs/programs/calc.md).
+mv_rowhead:
+        xor     a
+        ld      (cur_col), a
+        call    adjust_view
+        call    draw_all
+        jp      main_loop
+
+; ROLL UP (006h, the same code as Ctrl+F) and
+; ROLL DOWN (002h, Ctrl+B) (205): move one screen
+; (VISROW rows), clamped at the sheet edges.
+mv_pgup:
+        ld      a, (cur_row)
+        sub     VISROW
+        jp      nc, mv_pg_st
+        xor     a
+        jp      mv_pg_st
+mv_pgdn:
+        ld      a, (cur_row)
+        add     a, VISROW
+        cp      MAXROW
+        jp      c, mv_pg_st
+        ld      a, MAXROW - 1
+mv_pg_st:
+        ld      (cur_row), a
+        call    adjust_view
+        call    draw_all
+        jp      main_loop
+
+; Ctrl+G (205): jump to the last row that holds a
+; cell (any column); on an empty sheet the cursor
+; stays where it is. The pool scan follows
+; find_cell's idiom and reuses its index cell.
+mv_lastrow:
+        ld      hl, 0
+        ld      (fc_i), hl
+        ld      bc, 0                   ; b = found, c = max row
+mvl_lp:
+        ld      hl, (fc_i)
+        ld      de, (pool_next)
+        or      a
+        sbc     hl, de
+        jp      nc, mvl_dn
+        ld      hl, (fc_i)
+        call    rec_ptr
+        push    hl
+        pop     ix
+        ld      a, (ix + R_TYPE)
+        or      a
+        jp      z, mvl_nx
+        ld      b, 1
+        ld      a, (ix + R_ROW)
+        cp      c
+        jp      c, mvl_nx
+        ld      c, a
+mvl_nx:
+        ld      hl, (fc_i)
+        inc     hl
+        ld      (fc_i), hl
+        jp      mvl_lp
+mvl_dn:
+        ld      a, b
+        or      a
+        jp      z, main_loop            ; empty sheet: stay
+        ld      a, c
+        ld      (cur_row), a
+        call    adjust_view
+        call    draw_all
+        jp      main_loop
+
 ; ENTER in navigate mode: a button cell fires; any other
 ; cell opens the editor prefilled with its text.
 nav_enter:
@@ -562,9 +643,17 @@ cur_to_f:
 
 ; erase the current cell (DEL / BS in navigate mode)
 cell_erase:
+        call    erase_cur
+        jp      main_loop
+
+; erase_cur: erase the current cell if it has one
+; (recalc + redraw); carry set when there was none.
+; (Split out in 205 so edit_entry's Tab path can
+; erase and then move.)
+erase_cur:
         call    cur_to_f
         call    find_cell
-        jp      c, main_loop
+        ret     c
         ld      (ix + R_TYPE), T_FREE
         ld      hl, (n_cells)
         dec     hl
@@ -572,8 +661,7 @@ cell_erase:
         ld      a, 1
         ld      (dirty), a
         call    recalc_all
-        call    draw_all
-        jp      main_loop
+        jp      draw_all
 
 ; keep the cursor inside the visible window
 adjust_view:
@@ -4612,6 +4700,8 @@ li_loop:
         jp      z, li_esc
         cp      K_CR
         jp      z, li_ok
+        cp      009h                    ; Tab (205)
+        jp      z, li_tab
         cp      K_BS
         jp      z, li_bs
         cp      020h
@@ -4640,10 +4730,29 @@ li_bs:
         dec     a
         ld      (ed_len), a
         jp      li_loop
+; Tab (205): confirms only where the caller armed
+; it (edit_entry sets (tab_ok)); everywhere else it
+; is ignored like any other control key. Returns
+; through li_ok with a = 009h so the caller can
+; tell Tab from RETURN. Both exits clear (tab_ok),
+; so the permission can never leak into a later
+; prompt.
+li_tab:
+        ld      a, (tab_ok)
+        or      a
+        jp      z, li_loop
+        ld      a, 009h
+        jp      li_ok
 li_esc:
+        xor     a
+        ld      (tab_ok), a
         scf
         ret
 li_ok:
+        push    af
+        xor     a
+        ld      (tab_ok), a
+        pop     af
         or      a
         ret
 
@@ -4763,8 +4872,11 @@ ed_typed:
         ld      hl, CELLBUF
         ld      (li_pre), hl
 ed_go:
+        ld      a, 1
+        ld      (tab_ok), a             ; Tab confirms (205)
         call    line_input
         jp      c, ed_cancel
+        ld      (ed_endk), a            ; the ending key: CR or Tab
         ; classify and store
         ld      a, (ed_len)
         or      a
@@ -4777,10 +4889,29 @@ ed_go:
         ld      a, 1
         ld      (dirty), a
         call    recalc_all
+        ld      a, (ed_endk)
+        cp      009h
+        jp      z, ed_tabmv             ; Tab: always right (205)
         call    apply_mv
         jp      draw_all
+; ed_tabmv (205): the post-entry move for a Tab
+; confirm: one step right, clamped, whatever /M
+; says. (RETURN follows /M; Tab always goes right.)
+ed_tabmv:
+        ld      a, (cur_col)
+        cp      MAXCOL - 1
+        jp      z, ed_tm_dn
+        inc     a
+        ld      (cur_col), a
+ed_tm_dn:
+        call    adjust_view
+        jp      draw_all
 ed_erase:
-        jp      cell_erase
+        ld      a, (ed_endk)
+        cp      009h
+        jp      nz, cell_erase          ; RETURN: as before
+        call    erase_cur               ; Tab: erase, then right
+        jp      ed_tabmv
 ed_cancel:
         jp      draw_all
 
@@ -5023,11 +5154,13 @@ cmd_menu:
         jp      z, cmd_drive
         cp      'M'
         jp      z, cmd_move
+        cp      'G'
+        jp      z, cmd_grab
         cp      'Q'
         jp      z, cmd_quit
         jp      draw_and_loop
 str_menu:
-        db      "/ S SAVE L LOAD E EXP I IMP C CLR B BTN D DRV M MOV Q", 0
+        db      "/ S SAVE L LOAD E EXP I IMP C CLR B BTN G CPY D DRV M MOV Q", 0
 
 ; File commands share one driver. Per-command
 ; parameters: (cf_prompt), (cf_action), (cf_okmsg),
@@ -5151,6 +5284,13 @@ cmd_clear:
         jp      draw_and_loop
 str_clearq:
         db      "CLEAR ALL? (Y/N)", 0
+
+; cmd_grab: '/' G - copy the current cell (the
+; paste side is '/' P). Framework only in 205:
+; the menu entry and the dispatch exist, the copy
+; itself lands with roadmap 208.
+cmd_grab:
+        jp      draw_and_loop
 
 cmd_button:
         ld      hl, str_p_btn
@@ -6469,6 +6609,10 @@ cur_tlen         equ     076bbh
 ; and three 17-byte context slots.
 agg_svp          equ     076bch
 AGGSAVE          equ     076c0h
-VARS_END         equ     076f3h
+; key-ops state (roadmap 205): in the band's free
+; tail past AGGSAVE (band ends 076ffh).
+tab_ok           equ     076f3h
+ed_endk          equ     076f4h
+VARS_END         equ     076f5h
 
         end
