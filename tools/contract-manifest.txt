@@ -66,8 +66,8 @@ HASH f3a5a2cff5d32a61c7d5ee8a6fcd48caf6e11b6e0bd4fe5e185d416d87a2dd08 build/edas
 HASH d96b436d12a76a15717d56870bd608026f3188d0bfa20f5f1863544a53a56ae5 build/edasr.bin
 HASH 3e53a225bda43b59eaa301b1606aa97a70026d3fb6fa02a042f49622c83fe2db build/newasm.bin
 HASH 6fb104e16b369838ab979452a5b29a72a2dd41cf745b8bd92ad73472ea74b99f build/sced.bin
-HASH 6b6b93d49c5914d780b18c7c5576d59357aec9bf90c48f60f0b5c6a703e703ef build/del.bin
-HASH 63f41a4ef85bf7ae6add66310dc42b31e0eb0ebe0fa5cccaec3c636c931f5cf5 build/rebuild.bin
+HASH 61771cc6498d4d8591a26958e55d61c787f2e8f73f86ddbf6502054a380548a0 build/del.bin
+HASH 75d6f76ff6b808e55c2e183dff61715cced3bc285e7ec7b89bd91f1d7efd3e89 build/rebuild.bin
 HASH bd1b915a807d344da921776145fe56e02278125cd8be0ccbd0bd130436d93944 tools/stub-template.bin
 
 # --- Component size caps (bytes, must be <=). Shell = FD system
@@ -79,6 +79,6 @@ SIZE build/edas.bin 9215
 SIZE build/edasr.bin 9215
 SIZE build/newasm.bin 10239
 SIZE build/sced.bin 10239
-HASH d04e3ca76a52f5b6163b3cce98ec921dd1fe6bb63ab16758bab93a6ea5e86495 build/fdir.bin
-HASH 3eb02b917119efc0b1c5b022aa051b1af7cf6afb8496d5ba01c805c76384adb6 build/fcopy.bin
-HASH 1e04c75fe206e5a2005916e3868ad4fb435a1b4001071e28afb7e04198a86c34 build/fnew.bin
+HASH ecb8f28f9206269fb465736e3436e8ea41d40ff68e8cad41848bf07e7562adda build/fdir.bin
+HASH 5033071a514e31363ceed58eb9e506eaf4ac0806bcbe0b38053d82ab075c69f0 build/fcopy.bin
+HASH 46a1c6ec5e1561d00af38d7937ed9387e500a9eae3aea5bc3299022fdf6c8fb0 build/fnew.bin
