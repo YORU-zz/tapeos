@@ -205,11 +205,15 @@ sfl_done:
 ;   loaded). Carry from i_tdat (read error) is ignored here:
 ;   the user is left at the monitor's prompt either way and
 ;   runs the program with G (or retries the front with F).
-;   Separated build only.
+;   Separated build only. The read goes through the IOCS
+;   table (C_TDAT) rather than the raw i_tdat label: the
+;   PC-8801 has no tape layer and no i_tdat label (its TDAT
+;   entry is i_stub), and the table call keeps this routine
+;   assemblable on every target (roadmap 163-S3).
 ; ---------------------------------------------------------------
         IF      DEFINED FRONT_SEPARATE
 svc_tp_load:
-        call    i_tdat
+        call    C_TDAT
         ld      a, 1
         ld      (fe_prog), a            ; program resident at
                                         ; FRONT_BASE: hold the
