@@ -2506,12 +2506,66 @@ rr_bad:
         ret
 
 ; eval_ref: evaluate (t_row)/(t_col) into fpacc.
+; The evaluation can recurse into another formula
+; cell, whose parse replaces FORMBUF wholesale and
+; rewrites the operator state (cb_op)/(sx_n); save
+; the parse context and restore it on the way out
+; (roadmap 223). The error exit aborts the enclosing
+; parse, so it only needs the stack balanced.
 eval_ref:
+        ld      a, (p_ptr)
+        push    af                      ; parse offset in FORMBUF
+        ld      a, (cb_op)
+        push    af
+        ld      a, (sx_n)
+        push    af
         ld      a, (t_row)
         ld      (ev_row), a
         ld      a, (t_col)
         ld      (ev_col), a
-        jp      eval_cell_at
+        call    eval_cell_at
+        jp      c, er_err
+        pop     af
+        ld      (sx_n), a
+        pop     af
+        ld      (cb_op), a
+        call    text_ctx_restore        ; FORMBUF + p_ptr back
+        or      a
+        ret
+er_err:
+        pop     af
+        pop     af
+        pop     af
+        scf
+        ret
+
+; text_ctx_restore: re-copy the current parse text
+; (cur_tptr)/(cur_tlen) into FORMBUF (a recursive
+; evaluation replaced its contents) and restore
+; p_ptr from the offset the caller pushed (it sits
+; below this call's return address).
+text_ctx_restore:
+        pop     hl                      ; return address
+        pop     af                      ; saved offset
+        push    hl
+        push    af
+        ld      hl, (cur_tptr)
+        ld      a, (cur_tlen)
+        ld      de, FORMBUF
+        or      a
+        jp      z, tcr_setp
+        ld      b, 0
+        ld      c, a
+        ldir
+        xor     a
+        ld      (de), a
+tcr_setp:
+        pop     af                      ; offset
+        ld      hl, FORMBUF
+        add     a, l                    ; FORMBUF is page-aligned
+        ld      l, a
+        ld      (p_ptr), hl
+        ret
 
 ; copy_rec_text: copy the record at ix's text into
 ; FORMBUF, NUL-terminated; (eca_len) = length.
@@ -2554,7 +2608,19 @@ eval_cell_at:
         push    ix
         ld      a, (vsp)
         push    af                      ; saved value-sp
+        ; (223) save the caller's parse-text context;
+        ; the parse below claims FORMBUF for this cell,
+        ; and a caller mid-parse re-copies its own text
+        ; from (cur_tptr)/(cur_tlen) on the way back.
+        ld      hl, (cur_tptr)
+        push    hl
+        ld      a, (cur_tlen)
+        push    af
         call    copy_rec_text
+        call    ix_text_ptr
+        ld      (cur_tptr), hl
+        ld      a, (eca_len)
+        ld      (cur_tlen), a
         ld      hl, FORMBUF
         ld      (p_ptr), hl
         xor     a
@@ -2575,6 +2641,10 @@ eca_fin:
         or      a
         jp      nz, eca_bad             ; trailing junk
         pop     af
+        ld      (cur_tlen), a
+        pop     hl
+        ld      (cur_tptr), hl
+        pop     af
         ld      (vsp), a
         pop     ix
         ; store value, mark done
@@ -2589,6 +2659,10 @@ eca_fin:
         or      a
         ret
 eca_bad:
+        pop     af
+        ld      (cur_tlen), a
+        pop     hl
+        ld      (cur_tptr), hl
         pop     af
         ld      (vsp), a
         pop     ix
@@ -2712,9 +2786,83 @@ agg_add_val:
         inc     hl
         ld      (agg_cnt), hl
         ret
+; agg_ctx_save / agg_ctx_restore: park / revive the
+; aggregate context (agg_op, agg_sum, agg_cnt, the
+; range bounds and the loop position) so that a
+; recursive evaluation cannot disturb an aggregate
+; already in progress (roadmap 223). The context is
+; kept in a small static save stack in the variables
+; band, NOT on the CPU stack: holding extra words on
+; the CPU stack across agg_add_range makes the X1
+; core take a wild jump to 0FFFFh in this build
+; (measured 2026-12-11: reproducible with as little
+; as 12 extra bytes held, independent of the stack
+; base address; the static form is unaffected).
+; Three slots cover three levels of aggregate
+; nesting; a deeper save only counts the depth and
+; its restore is a no-op (the level-3 snapshot is
+; what the outer levels get back, so nothing below
+; the cap is disturbed).
+agg_ctx_save:
+        ld      a, (agg_svp)
+        cp      3
+        jp      nc, acs_inc             ; full: count only
+        call    acs_addr                ; hl = slot
+        ex      de, hl                  ; de = slot
+        ld      hl, agg_op
+        ld      bc, 9
+        ldir
+        ld      hl, agg_cnt
+        ld      bc, 2
+        ldir
+        ld      hl, ag_row
+        ld      bc, 6
+        ldir
+acs_inc:
+        ld      a, (agg_svp)
+        inc     a
+        ld      (agg_svp), a
+        ret
+agg_ctx_restore:
+        ld      a, (agg_svp)
+        dec     a
+        ld      (agg_svp), a
+        cp      3
+        ret     nc                      ; was never stored
+        call    acs_addr                ; hl = slot
+        ld      de, agg_op
+        ld      bc, 9
+        ldir
+        ld      de, agg_cnt
+        ld      bc, 2
+        ldir
+        ld      de, ag_row
+        ld      bc, 6
+        ldir
+        ret
+; acs_addr: a = slot index -> hl = its address
+; (17 bytes per slot: 9 + 2 + 6 as saved above).
+acs_addr:
+        ld      l, a
+        ld      h, 0
+        ld      e, l
+        ld      d, h
+        add     hl, hl                  ; *2
+        add     hl, hl                  ; *4
+        add     hl, hl                  ; *8
+        add     hl, hl                  ; *16
+        add     hl, de                  ; *17
+        ld      de, AGGSAVE
+        add     hl, de
+        ret
+
 ; agg_add_range: fold every numeric cell in the
 ; rectangle (rg_r1,rg_c1)-(rg_r2,rg_c2).
 agg_add_range:
+        ld      a, (p_ptr)
+        push    af                      ; (223) parse offset:
+        ; evaluating a cell in the range replaces
+        ; FORMBUF; it is restored at the exit below.
         ld      a, (rg_r1)
         ld      (ag_row), a
 ag_rl:
@@ -2738,7 +2886,11 @@ ag_cl:
         ld      (ev_row), a
         ld      a, (ag_col)
         ld      (ev_col), a
+        call    agg_ctx_save
         call    eval_cell_at
+        push    af                      ; keep the error flag
+        call    agg_ctx_restore
+        pop     af
         pop     ix
         jp      c, ag_nx                ; errored: skip
         call    agg_add_val
@@ -2766,6 +2918,7 @@ ag_nx:
         ld      a, (rg_r2)
         cp      b
         jp      nc, ag_rl
+        call    text_ctx_restore        ; (223) FORMBUF back
         ret
 
 ; agg_finish: fpacc = the aggregate result. Carry =
@@ -3165,7 +3318,8 @@ pf_func:
         ld      hl, (p_ptr)
         inc     hl
         ld      (p_ptr), hl             ; consume '('
-        call    agg_init
+        call    agg_ctx_save            ; (223) an enclosing
+        call    agg_init                ; aggregate may be live
         call    try_parse_range
         jp      c, pf_fexpr
         call    agg_add_range
@@ -3173,19 +3327,28 @@ pf_func:
 pf_fexpr:
         call    eval_expr
         call    chk_err
-        ret     c
+        jp      c, pf_ferr
         call    agg_add_val
 pf_fclose:
         call    skip_sp
         call    peek_ch
         cp      ')'
-        jp      nz, pf_err
+        jp      nz, pf_ferr2
         ld      hl, (p_ptr)
         inc     hl
         ld      (p_ptr), hl
         call    agg_finish
+        push    af
+        call    agg_ctx_restore
+        pop     af
         jp      c, pf_err
         ret
+pf_ferr:
+        call    agg_ctx_restore
+        ret                             ; carry still set
+pf_ferr2:
+        call    agg_ctx_restore
+        jp      pf_err
 pf_err:
         ld      a, 1
         ld      (p_err), a
@@ -3364,6 +3527,7 @@ sa_1:
 
 ; sx_agg: aggregate form (agg_op already set).
 sx_agg:
+        call    agg_ctx_save            ; (223) as pf_func
         call    agg_init
 sxa_lp:
         call    skip_sp
@@ -3371,7 +3535,7 @@ sxa_lp:
         cp      ')'
         jp      z, sxa_end
         or      a
-        jp      z, pf_err
+        jp      z, sxa_err
         call    try_parse_range
         jp      c, sxa_val
         call    agg_add_range
@@ -3379,7 +3543,7 @@ sxa_lp:
 sxa_val:
         call    sx_operand
         call    chk_err
-        ret     c
+        jp      c, sxa_errc
         call    agg_add_val
         jp      sxa_lp
 sxa_end:
@@ -3387,8 +3551,17 @@ sxa_end:
         inc     hl
         ld      (p_ptr), hl
         call    agg_finish
+        push    af
+        call    agg_ctx_restore
+        pop     af
         jp      c, pf_err
         ret
+sxa_err:
+        call    agg_ctx_restore
+        jp      pf_err
+sxa_errc:
+        call    agg_ctx_restore
+        ret                             ; carry still set
 
 ; sx_operand: one S-expression operand -> fpacc.
 sx_operand:
@@ -4753,6 +4926,10 @@ button_fire:
         cp      T_BUTTON
         ret     nz
         call    copy_rec_text
+        call    ix_text_ptr             ; (223) the button
+        ld      (cur_tptr), hl          ; text is the parse
+        ld      a, (eca_len)            ; context for eval_ref
+        ld      (cur_tlen), a
 bf_go:
         ld      hl, FORMBUF
         ld      (p_ptr), hl
@@ -6282,6 +6459,16 @@ cfg_quitcf       equ     07695h
 cfg_nkeys        equ     07696h
 cfg_keys         equ     07697h          ; 16 pairs = 32
 cfg_p            equ     076b7h
-VARS_END         equ     076b9h
+; parse-text context (roadmap 223): the STRPOOL
+; text currently loaded in FORMBUF, so a parse can
+; re-copy its own text after a recursive evaluation
+; replaced the buffer. In the band's free tail.
+cur_tptr         equ     076b9h
+cur_tlen         equ     076bbh
+; aggregate save stack (roadmap 223): depth byte
+; and three 17-byte context slots.
+agg_svp          equ     076bch
+AGGSAVE          equ     076c0h
+VARS_END         equ     076f3h
 
         end
