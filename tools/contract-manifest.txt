@@ -62,8 +62,8 @@ TEXT src/sced.z80 org     04000h
 # the same values the development tree's full manifest records for
 # the corresponding X1 deliverables.
 HASH c5e839c0f270a36007a5445c539983835630745f292a9d7445cd3cdbd3d27e22 build/tapeos.bin
-HASH f3a5a2cff5d32a61c7d5ee8a6fcd48caf6e11b6e0bd4fe5e185d416d87a2dd08 build/edas.bin
-HASH d96b436d12a76a15717d56870bd608026f3188d0bfa20f5f1863544a53a56ae5 build/edasr.bin
+HASH 884f744c7ab532ce773d17351e9d51d7e31d4f9b219455f2d963b39b1fde6ecd build/edas.bin
+HASH 32c956c2f117b5524c05e51237be354dbda58dd0d012d7d1c4620d3f1eadb110 build/edasr.bin
 HASH 3e53a225bda43b59eaa301b1606aa97a70026d3fb6fa02a042f49622c83fe2db build/newasm.bin
 HASH 6fb104e16b369838ab979452a5b29a72a2dd41cf745b8bd92ad73472ea74b99f build/sced.bin
 HASH 61771cc6498d4d8591a26958e55d61c787f2e8f73f86ddbf6502054a380548a0 build/del.bin

@@ -143,11 +143,39 @@ edas_start:
         ld      (ed_sp), sp             ; for error recovery
         xor     a
         ld      (ed_drv), a             ; default drive: FD
+        ld      (arg_state), a          ; interactive unless args
         call    txt_clear
         ld      hl, msg_banner
         call    C_PRTMSG
+        ; ---- command-line arguments (roadmap 171) ----
+        ; g 4000 SRC [OUT] = R SRC, B [OUT], back to the shell.
+        ; g 4000 -z ...    = Z at once (std EDAS only; EDIS
+        ; reads the remaining tokens as its prompt answers).
+        ; No arguments: the interactive loop, unchanged.
+        call    get_argc
+        or      a
+        jr      z, ed_loop              ; no args: interactive
+        xor     a
+        call    arg_nth                 ; hl = argv[0]
+        ld      a, (hl)
+        IF      !DEFINED EDAS_TOSR
+        cp      '-'
+        jr      z, eda_zarg
+        ENDIF
+        ld      a, 1
+        ld      (arg_state), a          ; step 1: R
+        jr      ed_loop
+        IF      !DEFINED EDAS_TOSR
+eda_zarg:
+        ld      a, 3
+        ld      (arg_state), a          ; Z runs, then exit
+        jp      ec_disasm
+        ENDIF
 ed_loop:
         ld      sp, (ed_sp)             ; keep the stack shallow
+        ld      a, (arg_state)
+        or      a
+        jr      nz, ed_arg              ; argument steps (171)
         ld      hl, msg_prompt
         call    C_PRTMSG
         ld      hl, ed_linebuf
@@ -196,6 +224,48 @@ ed_loop:
 
 ec_quit:
         ret                             ; back to the shell
+
+; ---------------------------------------------------------------
+; Argument mode (roadmap 171). arg_state: 0 = interactive,
+; 1 = next step R (token 0), 2 = next step B (token 1),
+; 3 = done. Steps run through the ordinary command entries
+; with ed_argp aimed at the token itself (a 0-terminated
+; string, so parse_name_a reads it exactly as typed text);
+; a missing token aims at a known 0 byte, which the name
+; parsers read as "no name".
+; ---------------------------------------------------------------
+ed_arg:
+        ld      a, (arg_state)
+        cp      3
+        jr      nc, ea_ret              ; done: back to shell
+        inc     a
+        ld      (arg_state), a
+        dec     a                       ; old state (1 or 2)
+        dec     a                       ; token index (0 or 1)
+        push    af                      ; z set = step R
+        call    arg_nth
+        jr      c, ea_nt
+        ld      (ed_argp), hl
+ea_join:
+        pop     af
+        jp      z, ec_read
+        jp      ec_build
+ea_nt:
+        ld      hl, msg_err + 1         ; the 0 after "?"
+        ld      (ed_argp), hl
+        jr      ea_join
+ea_ret:
+        ret
+
+; arg_exit: the error paths land here. Interactive mode
+; continues the loop as before; argument mode returns to
+; the shell (the error was already reported).
+arg_exit:
+        ld      a, (arg_state)
+        or      a
+        jp      z, ed_loop
+        ld      sp, (ed_sp)
+        ret
 
 ec_help:
         ld      hl, msg_help
@@ -406,10 +476,11 @@ prtn_lp:
         ret
 
 ; err_exit: print "?" and return to the EDAS loop
+; (in argument mode: return to the shell - see arg_exit)
 err_exit:
         ld      hl, msg_err
         call    prt
-        jp      ed_loop
+        jp      arg_exit
 
 ; ---------------------------------------------------------------
 ; Text buffer manager.
@@ -2351,7 +2422,8 @@ ec_build:
         ld      (have_name), a
 eb_asm:
         call    assemble
-        jp      c, ed_loop              ; error already printed
+        jp      c, arg_exit             ; error already printed
+                                        ; (arg mode: to shell)
         IF      DEFINED EDAS_TOSR
         ld      a, (ts_mode)
         or      a
@@ -5483,6 +5555,9 @@ str_equ:
 dir_magic:
         db      "TOSD"
 
+; ---- shell argument access (roadmap 171; shared reader) ----
+        include "src/arglib.inc"
+
 ; ---------------------------------------------------------------
 ; Messages
 ; ---------------------------------------------------------------
@@ -5586,6 +5661,8 @@ ed_sp:
         dw      0
 ed_drv:
         db      0
+arg_state:
+        db      0                       ; argument steps (171)
 ed_argp:
         dw      0
 txt_lines:
@@ -5821,9 +5898,14 @@ tok2_buf:
         ds      17
 num_buf:
         ds      10
+; The three line buffers are sized to their proven write
+; maxima (roadmap 171, to make room for the argument path):
+; ed_linebuf takes GETLIN at b=80 at most (80 chars + the
+; terminating 0 = 81); ed_scratch and asm_linebuf only ever
+; hold one text line (MAXLINE 72 chars + 0 = 73).
 ed_linebuf:
-        ds      96
+        ds      81
 ed_scratch:
-        ds      96
+        ds      73
 asm_linebuf:
-        ds      96
+        ds      73
