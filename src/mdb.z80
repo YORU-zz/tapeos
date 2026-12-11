@@ -204,6 +204,18 @@ st_emm_ok:
         jp      c, st_fresh
         jp      main_loop
 st_fresh:
+        ; roadmap 168: a file name passed on the command
+        ; line (roadmap 82 argument service) opens directly,
+        ; ahead of the INDEX.MD auto-open. Only argv[0] is
+        ; consumed; further arguments are ignored. A named
+        ; file that cannot be opened falls into the same
+        ; name prompt as a missing INDEX.MD.
+        call    arg_open_name           ; carry set = no arg
+        jp      c, st_index
+        call    open_doc
+        jp      nc, main_loop
+        jp      st_prompt
+st_index:
         ld      hl, name_index
         ld      de, NAMEBUF
         ld      bc, 10
@@ -4584,6 +4596,61 @@ dl_none:
         ld      hl, msg_nolink
         ld      a, A_MSGERR
         call    set_msg
+        ret
+
+; ---------------------------------------------------------------
+; Command-line argument (roadmap 168, consuming roadmap 82).
+; ---------------------------------------------------------------
+
+        include "arglib.inc"
+
+; arg_open_name: when the shell passed an argument, copy
+; argv[0] into NAMEBUF with the same normalisation the
+; open prompt applies (upper-case, space-padded, at most
+; 10 characters). Carry set when there is no argument
+; (or an empty one, which then names nothing and the
+; caller falls back to the auto-open).
+arg_open_name:
+        call    get_argc
+        ld      a, l
+        or      a
+        jr      z, aon_none
+        xor     a
+        call    arg_nth                 ; hl = argv[0]
+        jr      c, aon_none
+        ld      a, (hl)
+        or      a
+        jr      z, aon_none             ; empty string
+        push    hl
+        ld      hl, NAMEBUF
+        ld      b, 10
+        ld      a, ' '
+aon_pd:
+        ld      (hl), a
+        inc     hl
+        djnz    aon_pd
+        pop     hl
+        ld      de, NAMEBUF
+        ld      b, 10
+aon_cp:
+        ld      a, (hl)
+        or      a
+        jr      z, aon_done
+        cp      'a'
+        jr      c, aon_c1
+        cp      'z' + 1
+        jr      nc, aon_c1
+        sub     020h
+aon_c1:
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    aon_cp
+aon_done:
+        or      a                       ; carry clear
+        ret
+aon_none:
+        scf
         ret
 
 ; ---------------------------------------------------------------

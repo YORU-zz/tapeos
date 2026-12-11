@@ -114,7 +114,7 @@ PASMO="$PASMO" python3 tools/mkreloc.py tapeos.z80 machine_x1.inc \
 "$PASMO" src/newasm.z80 build/newasm.bin build/newasm.lst
 "$PASMO" -I src src/sced.z80 build/sced.bin build/sced.lst
 "$PASMO" -I src src/mced.z80 build/mced.bin build/mced.lst
-"$PASMO" src/mdb.z80 build/mdb.bin build/mdb.lst
+"$PASMO" -I src src/mdb.z80 build/mdb.bin build/mdb.lst
 "$PASMO" src/calc.z80 build/calc.bin build/calc.lst
 "$PASMO" -I src src/prt.z80 build/prt.bin build/prt.lst
 python3 tools/mklibtab.py src/tblib.z80 "$PASMO" build
