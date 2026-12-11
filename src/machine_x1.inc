@@ -81,6 +81,17 @@ rd_base         equ     FRONT_CELL + 27     ; RAMDISK base block
                                         ; command's name form
                                         ; sets it from the pool
         ENDIF
+; Roadmap 178: RAMDISK backing switch (X1 classic only).
+; rd_back is the live backing (0 = EMM, 1 = main-memory
+; pool); rd_reqback is the backing the I command asks
+; RINIT for — RINIT reconciles the two, so a failed
+; switch leaves the live configuration untouched.
+; rd_mmstart is the pool-block head of the RAMDISK chain
+; (valid while rd_back = 1; 0 = no chain). The three
+; cells sit in the free table hole (0E91Dh..0E91Fh).
+rd_back         equ     FRONT_CELL + 29     ; live backing (1B)
+rd_mmstart      equ     FRONT_CELL + 30     ; chain head (1B)
+rd_reqback      equ     FRONT_CELL + 31     ; requested backing (1B)
         ENDIF
 ; Roadmap 121: EMM pool. The driver body is a boot-loaded
 ; resident module at EP_DRVBASE (see epadr.inc / epool.z80);

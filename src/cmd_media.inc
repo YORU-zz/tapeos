@@ -200,7 +200,67 @@ cmd_raminit:
         call    skip_sp
         ld      a, (hl)
         or      a
+        IF      DEFINED EXTIOCS
+        jp      z, ri_show              ; no argument: report
+                                        ; (jp: the I M block
+                                        ; below puts ri_show
+                                        ; past jr range)
+        ELSE
         jr      z, ri_show              ; no argument: report
+        ENDIF
+        IF      DEFINED EXTIOCS
+        ; Roadmap 178: "M" as the first token selects the
+        ; main-memory pool backing (X1 classic only). "M"
+        ; is not a hex digit, so it cannot be a size; a pool
+        ; extent named "M" is no longer addressable here
+        ; (the same class of limitation as the hex-name rule
+        ; of roadmap 121). Lowercase is accepted too.
+        ld      a, (hl)
+        cp      'M'
+        jr      z, ri_mm
+        cp      'm'
+        jr      nz, ri_notmm
+ri_mm:
+        ; peek the next char without consuming: the token
+        ; must be exactly "M" (NUL) or "M ..." (space).
+        push    hl
+        inc     hl
+        ld      a, (hl)
+        pop     hl
+        or      a
+        jr      z, ri_mmgo              ; "I M": keep size
+        cp      ' '
+        jr      nz, ri_notmm            ; "M..." is a name
+ri_mmgo:
+        inc     hl                      ; past 'M'
+        call    skip_sp                 ; hl -> count or NUL
+        ld      a, (hl)
+        or      a
+        jr      z, ri_mmkeep            ; no count: keep size
+        call    parse_hex               ; de = blocks
+        jp      c, err_exit
+        ld      a, d
+        or      e
+        jp      z, err_exit             ; 0 is the RINIT query
+        ld      h, d
+        ld      l, e
+        jr      ri_mmset
+ri_mmkeep:
+        ld      hl, (rd_blocks)         ; current size
+        ld      a, h
+        or      l
+        jp      z, err_exit             ; not configured yet:
+                                        ; no size to keep
+ri_mmset:
+        ld      a, 1
+        ld      (rd_reqback), a         ; ask for MM backing
+        call    C_RINIT                 ; hl = granted blocks
+        jp      c, err_exit             ; pool full / not init:
+                                        ; RINIT leaves the live
+                                        ; configuration untouched
+        jp      ri_format               ; shared format + report
+ri_notmm:
+        ENDIF
         IF      DEFINED EMMPOOL
         ; Roadmap 121: a token of hex digits only is the
         ; classic size form; anything else is a pool name
@@ -214,7 +274,9 @@ ri_scan:
         cp      ' '
         jr      z, ri_scnum
         call    hexval
-        jr      c, ri_scname
+        jp      c, ri_scname            ; (jp: the I M block
+                                        ; puts ri_scname past
+                                        ; jr range)
         inc     hl
         jr      ri_scan
 ri_scnum:
@@ -223,6 +285,10 @@ ri_scnum:
         ld      hl, 0                   ; classic form: the
         ld      (rd_base), hl           ; base returns to 0
         pop     hl
+        IF      DEFINED EXTIOCS
+        xor     a
+        ld      (rd_reqback), a         ; EMM backing (178)
+        ENDIF
         ENDIF
         call    parse_hex               ; de = blocks
         jp      c, err_exit
@@ -267,6 +333,15 @@ ri_have:
         call    C_HEX16
         ld      hl, msg_rdsuf
         call    C_PRTMSG
+        IF      DEFINED EXTIOCS
+        ld      a, (rd_back)
+        or      a
+        ld      hl, msg_rdbmm
+        jr      nz, ri_backing
+        ld      hl, msg_rdbem
+ri_backing:
+        call    C_PRTMSG
+        ENDIF
         jp      shell_loop
 ri_initfail:
         ld      a, (ri_savdrv)
@@ -303,6 +378,10 @@ ri_scname:
         add     hl, hl
         add     hl, hl                  ; page * 16 = base block
         ld      (rd_base), hl
+        IF      DEFINED EXTIOCS
+        xor     a
+        ld      (rd_reqback), a         ; EMM backing (178)
+        ENDIF
         ld      hl, (zp_tmp)
         call    C_RINIT                 ; hl = granted blocks
         jr      c, ri_nfail

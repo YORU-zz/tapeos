@@ -32,7 +32,9 @@ clr1:
         ; undefined at boot. Clear all, then fs_nblk = 1.
         ld      hl, FRONT_CELL
         IF      DEFINED EMMPOOL
-        ld      b, 29                   ; + rd_base (roadmap 121)
+        ld      b, 32                   ; + rd_base (roadmap 121)
+                                        ; + rd_back / rd_mmstart /
+                                        ; rd_reqback (roadmap 178)
         ELSE
         ld      b, 27
         ENDIF

@@ -107,6 +107,157 @@ rd_setbase:
         jp      emm_setblk
         ENDIF
 
+        IF      DEFINED EXTIOCS
+; ---------------------------------------------------------------
+; Main-memory pool backing (roadmap 178, X1 classic only).
+;
+; The backing is a chain of pool blocks (spec 2.5): RAMDISK
+; block N lives in pool block chain[N], resolved by walking
+; the FAT from rd_mmstart. This is the segment-synthesis
+; form of the brief — the backing is a list of segments,
+; one pool block each, the same type as the MZ/PC88
+; two-segment backing. GRAM is not a segment here: the X1
+; GRAM is cell-addressed and cannot be a linear block store
+; (established in the SCED work); the window driver that
+; could make it one is a separate item (roadmap 155's
+; neighbourhood, pending the user's decision).
+;
+; The chain is a device reservation, not a pool image: it
+; has NO directory entry. The pool directory is an
+; executable-image directory (N R runs entries), and a
+; RAMDISK entry would be a runnable entry pointing at disk
+; data. The FAT marks the blocks used, so mm_countfree and
+; the N listing stay honest, and MINIT refuses while the
+; RAMDISK is on this backing (its format would free the
+; chain under the driver — see extiocs_x1.inc).
+; ---------------------------------------------------------------
+
+; rd_mm_walk: de = RAMDISK block -> a = pool block.
+; carry = the chain ends before the block (or there is no
+; chain: rd_mmstart = 0). destroys bc, hl. The walk is at
+; most MEMMAXB steps; mm_fatget preserves bc, so the
+; current block rides in b and the steps left in c.
+rd_mm_walk:
+        ld      a, (rd_mmstart)
+        or      a
+        jr      z, rmw_bad              ; no chain
+        ld      b, a                    ; b = current block
+        ld      c, e                    ; c = steps left
+rmw_lp:
+        ld      a, c
+        or      a
+        jr      z, rmw_done             ; b = pool block
+        ld      a, b
+        call    mm_fatget               ; hl = FAT[b]
+        ld      a, h
+        cp      080h
+        jr      nz, rmw_bad             ; not a link: ends
+        ld      b, l                    ; next block
+        dec     c
+        jr      rmw_lp
+rmw_done:
+        ld      a, b
+        or      a                       ; carry clear
+        ret
+rmw_bad:
+        scf
+        ret
+
+; rd_mm_blkaddr: de = RAMDISK block -> hl = main-memory
+; address of the block. carry = walk failed.
+rd_mm_blkaddr:
+        call    rd_mm_walk              ; a = pool block
+        ret     c
+        jp      mm_blkaddr              ; hl = address
+
+; rd_mm_freechain: free the chain headed at (rd_mmstart)
+; and clear rd_mmstart. No-op when there is no chain.
+; (Head-based twin of mm_freechain, which is entry-based.)
+; destroys af, bc, de, hl.
+rd_mm_freechain:
+        ld      a, (rd_mmstart)
+        or      a
+        ret     z
+        ld      (mm_b), a               ; cursor
+rmf_lp:
+        ld      a, (mm_b)
+        call    mm_fatget               ; hl = FAT[b]
+        push    hl
+        ld      de, 0
+        ld      a, (mm_b)
+        call    mm_fatset               ; FAT[b] = free
+        pop     hl
+        ld      a, h
+        cp      080h
+        jr      nz, rmf_done            ; end mark: done
+        ld      a, l
+        ld      (mm_b), a
+        jr      rmf_lp
+rmf_done:
+        xor     a
+        ld      (rd_mmstart), a
+        ret
+
+; rd_mm_alloc: hl = blocks (1..MEMMAXB) -> a = head block
+; of a fresh chain. carry = not enough free blocks (any
+; partial chain is freed, so the pool is unchanged) or the
+; pool is uninitialised. destroys bc, de, hl. mm_alloc1 /
+; mm_fatset preserve bc, so the head rides in b and the
+; previous block in c; the countdown lives in (rd_req)
+; (no transfer runs during RINIT, so the cell is idle).
+rd_mm_alloc:
+        ld      a, h
+        or      l
+        jr      z, rma_bad              ; 0 blocks
+        ld      a, h
+        or      a
+        jr      nz, rma_bad             ; > 255
+        ld      a, l
+        cp      MEMMAXB + 1
+        jr      nc, rma_bad             ; > 64
+        ld      (rd_req), hl            ; countdown
+        ld      hl, (mm_blocks)
+        ld      a, h
+        or      l
+        jr      z, rma_bad              ; pool not initialised
+        ld      b, 0ffh                 ; head: none yet
+        ld      c, 0ffh                 ; prev: none yet
+rma_lp:
+        call    mm_alloc1               ; a = block (end mark)
+        jr      c, rma_fail             ; pool full
+        ld      e, a                    ; e = this block
+        ld      a, b
+        cp      0ffh
+        jr      nz, rma_link
+        ld      b, e                    ; first block = head
+        jr      rma_next
+rma_link:
+        ld      a, c                    ; prev block
+        ld      d, 080h
+        call    mm_fatset               ; FAT[prev] = link(this)
+rma_next:
+        ld      c, e                    ; prev = this
+        ld      hl, (rd_req)
+        dec     hl
+        ld      (rd_req), hl
+        ld      a, h
+        or      l
+        jr      nz, rma_lp
+        ld      a, b                    ; head
+        or      a                       ; carry clear
+        ret
+rma_fail:
+        ; free the partial chain headed at b (if any)
+        ld      a, b
+        cp      0ffh
+        jr      z, rma_bad
+        ld      (rd_mmstart), a
+        call    rd_mm_freechain         ; frees + clears head
+rma_bad:
+        scf
+        ret
+        ENDIF
+
 ; rd_check: carry set if block de is not usable (RAMDISK
 ; unconfigured, or de >= configured blocks). destroys hl.
 rd_check:
@@ -132,6 +283,11 @@ i_rread:
         ld      (rd_buf), hl
         call    rd_check
         jr      c, rr_exit
+        IF      DEFINED EXTIOCS
+        ld      a, (rd_back)
+        or      a
+        jr      nz, rr_mm               ; main-memory backing
+        ENDIF
         ld      de, (rd_blk)
         IF      DEFINED EMMPOOL
         ld      hl, (rd_base)
@@ -157,6 +313,19 @@ rr_exit:
         pop     de
         pop     bc
         ret
+        IF      DEFINED EXTIOCS
+; rr_mm: the block lives in the pool chain (roadmap 178).
+; Resolve it and copy 256 bytes from main memory.
+rr_mm:
+        ld      de, (rd_blk)
+        call    rd_mm_blkaddr           ; hl = block address
+        jr      c, rr_exit              ; chain broken
+        ld      de, (rd_buf)
+        ld      bc, 256
+        ldir
+        or      a                       ; carry clear
+        jr      rr_exit
+        ENDIF
 
 ; RWRITE (25): write one 256-byte block to the RAMDISK.
 ;   de = block, hl = buffer. carry = error. bc/de/hl kept.
@@ -168,6 +337,11 @@ i_rwrite:
         ld      (rd_buf), hl
         call    rd_check
         jr      c, rw_exit
+        IF      DEFINED EXTIOCS
+        ld      a, (rd_back)
+        or      a
+        jr      nz, rw_mm               ; main-memory backing
+        ENDIF
         ld      de, (rd_blk)
         IF      DEFINED EMMPOOL
         ld      hl, (rd_base)
@@ -193,6 +367,19 @@ rw_exit:
         pop     de
         pop     bc
         ret
+        IF      DEFINED EXTIOCS
+; rw_mm: the block lives in the pool chain (roadmap 178).
+rw_mm:
+        ld      de, (rd_blk)
+        call    rd_mm_blkaddr           ; hl = block address
+        jr      c, rw_exit              ; chain broken
+        ex      de, hl                  ; de = destination
+        ld      hl, (rd_buf)
+        ld      bc, 256
+        ldir
+        or      a                       ; carry clear
+        jr      rw_exit
+        ENDIF
 
 ; RINIT (26): configure the RAMDISK size (dynamic
 ; reconfiguration, ep.47). hl = requested blocks (1..256,
@@ -206,12 +393,30 @@ rw_exit:
 ; M5 EMM patch fails cleanly instead of silently losing
 ; data. The probe is also why RINIT belongs to an init:
 ; it is not a read-only operation.
+;
+; Roadmap 178: RINIT is the reconciliation point of the
+; backing switch. The I command sets rd_reqback (0 = EMM,
+; 1 = main-memory pool) and calls RINIT; RINIT makes the
+; live backing match it. On any failure the live
+; configuration (rd_back, rd_mmstart, rd_blocks) is left
+; untouched — a failed switch never silently shrinks or
+; strands the RAMDISK. Direct RINIT callers see the EMM
+; behaviour (rd_reqback is 0 after boot unless the I
+; command set it), so the entry's contract is unchanged.
 i_rinit:
         push    bc
         push    de
         ld      a, h
         or      l
         jr      z, ri2_query            ; hl = 0: report only
+        IF      DEFINED EXTIOCS
+        ld      a, (rd_reqback)
+        cp      1
+        jr      z, ri2_mm               ; MM backing requested
+        ; EMM requested: probe first. The MM chain, if any,
+        ; is freed only after the probe succeeds, so a failed
+        ; probe leaves the old backing intact.
+        ENDIF
         ld      de, RDMAX + 1
         or      a
         sbc     hl, de                  ; hl = requested - 257
@@ -256,6 +461,13 @@ ri2_probe:
         in      a, (c)
         cp      03ch
         jr      nz, ri2_fail
+        IF      DEFINED EXTIOCS
+        ld      a, (rd_mmstart)
+        or      a
+        call    nz, rd_mm_freechain     ; leaving MM backing
+        xor     a
+        ld      (rd_back), a            ; live backing = EMM
+        ENDIF
         ld      hl, (rd_req)
         ld      (rd_blocks), hl
 ri2_query:
@@ -269,6 +481,107 @@ ri2_fail:
         pop     bc
         scf
         ret
+        IF      DEFINED EXTIOCS
+; ---------------------------------------------------------------
+; ri2_mm: RINIT on the main-memory pool backing.
+;   hl = requested blocks (1..256, clamped to MEMMAXB = 64).
+;   The pool itself keeps 2 blocks (directory + FAT), so a
+;   64-block pool supplies at most 62; a larger request
+;   fails with carry (decision 5: never silently shrunk).
+;   The chain is rebuilt (free, then allocate): a resize is
+;   a reconfiguration, and the contents are lost — the same
+;   as the EMM probe overwriting block 0 and the I command
+;   reformatting afterwards. On allocation failure the old
+;   size is re-allocated (guaranteed: the blocks just freed
+;   are free, and allocation needs no contiguity), so the
+;   configuration is restored; only the old contents are
+;   lost. An equal-size request with a chain in place only
+;   probes the first block.
+; ---------------------------------------------------------------
+ri2_mm:
+        ld      de, MEMMAXB + 1
+        or      a
+        sbc     hl, de                  ; requested - 65
+        jr      nc, ri2m_clamp          ; requested > 64
+        add     hl, de                  ; restore requested
+        jr      ri2m_go
+ri2m_clamp:
+        ld      hl, MEMMAXB
+ri2m_go:
+        ld      (rd_req), hl
+        ; same size as now, chain in place -> probe only
+        ld      de, (rd_blocks)
+        or      a
+        sbc     hl, de                  ; requested - current
+        jr      nz, ri2m_resize
+        ld      a, (rd_mmstart)
+        or      a
+        jr      z, ri2m_resize          ; no chain: allocate
+        ld      de, 0
+        call    rd_mm_blkaddr           ; hl = first block
+        jr      c, ri2_fail
+        call    mm_probe                ; test byte, main RAM
+        jr      c, ri2_fail
+        ld      hl, (rd_blocks)
+        jr      ri2_query
+ri2m_resize:
+        ; save the old size for the rollback below
+        ld      hl, (rd_blocks)
+        ld      (rd_buf), hl            ; old size (idle here)
+        ld      a, (rd_mmstart)
+        or      a
+        call    nz, rd_mm_freechain     ; free the old chain
+        ld      hl, (rd_req)
+        push    hl                      ; requested size: (rd_req)
+                                        ; is the alloc countdown
+                                        ; and reaches 0 inside
+                                        ; rd_mm_alloc, so the
+                                        ; request rides on the
+                                        ; stack instead
+        call    rd_mm_alloc             ; a = head block
+        jr      c, ri2m_rollback
+        ld      (rd_mmstart), a
+        ld      de, 0
+        call    rd_mm_blkaddr
+        jr      c, ri2m_probefail       ; cannot happen
+        call    mm_probe
+        jr      c, ri2m_probefail
+        ld      a, 1
+        ld      (rd_back), a            ; live backing = MM
+        pop     hl                      ; requested size
+        ld      (rd_blocks), hl
+        jr      ri2_query
+ri2m_probefail:
+        ; the new chain is unusable: free it, then roll back
+        ; to the old size (below).
+        call    rd_mm_freechain         ; clears rd_mmstart
+        ; fall through to the rollback
+ri2m_rollback:
+        ; re-allocate the old size (guaranteed, see above).
+        ; The configuration is restored; the old contents
+        ; are lost. When the old backing was EMM there is
+        ; nothing to re-allocate: the EMM configuration was
+        ; never touched (rd_blocks still holds the old size),
+        ; so only the carry matters. When the RAMDISK was
+        ; unconfigured (old size 0) there is likewise
+        ; nothing to restore.
+        ld      a, (rd_back)
+        or      a
+        jr      z, ri2m_rb_fail         ; old backing was EMM
+        ld      hl, (rd_buf)
+        ld      a, h
+        or      l
+        jr      z, ri2m_rb_fail         ; unconfigured
+        call    rd_mm_alloc
+        jr      c, ri2m_rb_fail         ; cannot happen
+        ld      (rd_mmstart), a
+        ld      hl, (rd_buf)
+        ld      (rd_blocks), hl
+ri2m_rb_fail:
+        pop     hl                      ; discard requested size
+        jp      ri2_fail                ; (jp: this block grew
+                                        ; past jr range)
+        ENDIF
 
 ; fd_xfer: transfer the sector named by (fd_rec) to/from
 ; (fd_buf) using command (fd_cmd). carry set on error.

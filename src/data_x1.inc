@@ -69,6 +69,20 @@ rd_base:
         dw      0                       ; RAMDISK base block in
                                         ; EMM (roadmap 121)
         ENDIF
+; Roadmap 178: backing switch cells (single-image builds
+; only; the separated build uses the FRONT_CELL equates
+; in machine_x1.inc). Initial values are the EMM default.
+; X1 classic only (EXTIOCS): the other machines have no
+; main-memory pool, so the cells do not exist there.
+        IF      DEFINED EXTIOCS
+rd_back:
+        db      0                       ; live backing: 0 = EMM,
+                                        ; 1 = main-memory pool
+rd_mmstart:
+        db      0                       ; chain head (0 = none)
+rd_reqback:
+        db      0                       ; requested backing
+        ENDIF
         ENDIF
 rd_req:
         dw      0
@@ -189,6 +203,12 @@ msg_rdpre:
         db      "RAMDISK ", 0
 msg_rdsuf:
         db      " BLOCKS (X256 BYTES)", 13, 10, 0
+        IF      DEFINED EXTIOCS
+msg_rdbem:
+        db      "BACKING: EMM", 13, 10, 0
+msg_rdbmm:
+        db      "BACKING: MEM", 13, 10, 0
+        ENDIF
 rd_sigtext:
         db      "RD-OK"
         ENDIF
