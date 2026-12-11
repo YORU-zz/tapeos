@@ -170,7 +170,7 @@ newasm.bin、sced.bin、mced.bin など）とディスク／テープイメー�
 - `images/smallc.d88` ― シェル起動ディスク＋ SCC / SCI とサンプル（FIB.C / CALC.C / GAME.C / SCM.C）、Scheme 組み込みコア SCMCORE 入り。起動後に `r scc` / `g 4000` でコンパイル（SRC/OUT を聞かれます）、`r sci` / `g 4000` で即実行できます
 - `images/yahbi.d88` ― YAHBI（Hu-BASIC 互換インタープリタ）の単体パッケージ。起動するとシェルを経ずにそのまま BASIC プロンプト（Ready）になります。SCMCORE とサンプル（FIB / GUESS）入り。`BYE` で YAHBI を再初期化します
 - `images/disasm.d88` ― シェル起動ディスク＋ DISASM プログラムファイル入り。起動後に `r disasm` / `g 4000` で逆アセンブルできます（SRC/BASE、またはメモリ範囲 FROM/TO、DATA 範囲、OUT を聞かれます）
-- `images/rdbg.d88` ― シェル起動ディスク＋ RDBG プログラムファイル入り。起動後に `r rdbg` / `g 4000` でデバッガが使えます（`L ファイル名` で対象を読み、`B`／`G`／`C`／`U`／`D`／`M`／`R`、`Q` でシェルへ戻ります）
+- `images/rdbg.d88` ― シェル起動ディスク＋ RDBG プログラムファイル入り。起動後に `r rdbg` / `g 4000` でデバッガが使えます（`L ファイル名` で対象を読み、`B`／`G`／`C`／`U`／`D`／`M`／`R`、`Q` でシェルへ戻ります。`g 4000 ファイル名` で対象を読み込んだ状態での起動も可能）
 - `images/edas.d88` ― シェル起動ディスク＋ EDAS と EDIS モジュール入り。起動後に `r edas` / `g 4000` で EDAS が使え、`Z` コマンドで逆アセンブルできます（SRC にファイル名、空ならメモリ範囲 FROM/TO、続いて DATA 範囲を聞かれます）
 - `images/fd.d88` ― シェル起動ディスク＋ FDIR／FCOPY／FNEW 入り。CP/M（X1-2D）／FAT12／Hu-BASIC の外来形式ディスクを判定・一覧・コピー・初期化できます
 - `images/tapeos.cmt` ― テープイメージ（IPL の CMT ブート用）

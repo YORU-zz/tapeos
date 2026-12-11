@@ -63,6 +63,15 @@
 ; them on Q - so the resident stub works again
 ; immediately after RDBG exits.
 ;
+; Startup argument (roadmap 169, an 82 consumer):
+; launched as G <addr> NAME, RDBG loads NAME before
+; the first prompt, through the very same processing
+; as the L command (see entry_args / load_target),
+; so the session starts with the target loaded and a
+; fresh context set. No argument keeps the classic
+; entry. The debugger's command semantics and the
+; resident stub's remote path are untouched.
+;
 ; Memory map:
 ;   body            this image (code + strings, then
 ;                   the shared core, then work areas:
@@ -315,6 +324,7 @@ en_iclr:
         call    sd_drain                ; drop stale keys
         ld      hl, sd_banner
         call    C_PRTMSG
+        call    entry_args              ; 169: auto-load
         jp      prompt
 
 ; ===============================================================
@@ -945,14 +955,25 @@ c_l:
         ld      hl, (txtptr)
         ld      de, sd_name
         call    name_copy               ; util
+        call    load_target
+        jp      c, err                  ; A = E_FILE
+        jp      cmd_done
+
+; load_target: load the file named in sd_name (the
+; 11-byte field name_copy produces) to its directory
+; load address and set a fresh context at the load
+; address, printing the LOAD line. Shared by the L
+; command and the entry auto-load (roadmap 169), so
+; both paths produce identical state. Success: carry
+; clear. Failure: A = E_FILE, carry set (the caller
+; enters err, exactly as L always did).
+load_target:
         call    dir_begin               ; util: MINFO + DIRBUF
-        ld      a, E_FILE
-        jp      c, err
+        jp      c, lt_efile
         ld      hl, sd_name
         ld      (find_name), hl         ; core var
         call    find_entry              ; util
-        ld      a, E_FILE
-        jp      c, err
+        jp      c, lt_efile
         ; entry fields: +10 start record, +12 size,
         ; +14 load address (EDIS's walk)
         ld      de, 10
@@ -986,8 +1007,7 @@ cl_loop:
         ld      de, (sd_ld_rec)
         ld      hl, SECBUF
         call    C_DREAD
-        ld      a, E_FILE
-        jp      c, err
+        jr      c, lt_efile
         ld      hl, SECBUF
         ld      de, (sd_ld_dest)
         ld      bc, (sd_ld_left)
@@ -997,8 +1017,7 @@ cl_full:
         ld      de, (sd_ld_rec)
         ld      hl, (sd_ld_dest)
         call    C_DREAD
-        ld      a, E_FILE
-        jp      c, err
+        jr      c, lt_efile
         ld      hl, (sd_ld_dest)
         ld      de, 256
         add     hl, de
@@ -1024,7 +1043,40 @@ cl_done:
         ld      hl, (sd_ld_size)
         call    sd_hex16
         call    C_CRLF
-        jp      cmd_done
+        or      a                       ; carry clear
+        ret
+lt_efile:
+        ld      a, E_FILE
+        scf
+        ret
+
+; ===============================================================
+; entry_args (roadmap 169, an 82 consumer): if the
+; shell's G command filled ARGBUF, argv[0] names the
+; debug target - run load_target for it before the
+; first prompt, so the session starts with the target
+; loaded and a fresh context set, exactly as if L had
+; been typed at the prompt. No argument (or an empty
+; one) keeps the classic entry; extra arguments are
+; ignored (the house convention of the other 82
+; consumers). A load failure enters err with E_FILE,
+; as L does.
+; ===============================================================
+entry_args:
+        call    get_argc                ; arglib (82)
+        or      a
+        ret     z
+        xor     a
+        call    arg_nth                 ; HL = argv[0]
+        ret     c
+        ld      a, (hl)
+        or      a
+        ret     z                       ; empty = no arg
+        ld      de, sd_name
+        call    name_copy               ; util
+        call    load_target
+        ret     nc
+        jp      err                     ; A = E_FILE
 
 ; ===============================================================
 ; U [addr]: disassemble UWIND bytes of live memory
@@ -1280,6 +1332,12 @@ r_i:    db      "I=", 0
 ; util; the decode core in core). Assemble from the
 ; rdbg/ directory.
 ; ===============================================================
+; ---- command-line arguments (roadmap 82): the
+; ARGADR service (IOCS seat 32) hands back the ARGBUF
+; the shell's G command filled at launch. ----
+IOCS_BASE       equ     0e400h
+        include "src/arglib.inc"
+
         include "src/disasm_util.inc"
         include "src/disasm_core.inc"
 after_core:
