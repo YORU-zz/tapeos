@@ -83,6 +83,21 @@
 ;   C clear  B button D drive        M move-after-entry
 ;   Q quit
 ; 'g' goes to a cell. DEL erases the current cell.
+;
+; Configuration (roadmap 204): at start-up CALC reads
+; the fixed-length binary file ".CALC.CFG" from drive 0
+; (written by the CALCCFG program) and applies it: the
+; navigate-mode key remap table, the move-after-entry
+; direction (the /M setting, persisted), the initial
+; cursor cell, the column/row header colours (normal
+; and current), the menu-row colour, the column pitch
+; (the "initial column width" of a new sheet - per-column
+; widths are roadmap 211 and sheet files do not carry
+; the pitch) and the unsaved-quit confirmation switch.
+; No file (or an invalid one) leaves every behaviour at
+; the pre-204 defaults. The file is found through the
+; same directory reach as sheet files (first directory
+; block), like every CALC file operation.
 ; Typing starts an entry: '=' infix formula, '('
 ; S-expression formula, a plain decimal number, or a
 ; label (anything else). ENTER confirms, ESC cancels.
@@ -180,10 +195,11 @@ calc_start:
         ld      (hl), 0
         ldir
         call    reset_name
-        ld      a, 'R'
-        ld      (mv_mode), a
+        call    cfg_init                ; pre-204 defaults
         call    pools_clear
+        call    cfg_load                ; .CALC.CFG, if any
         call    arg_startup
+        call    adjust_view             ; config start cell
         call    recalc_all
         call    draw_all
         jp      main_loop
@@ -206,10 +222,249 @@ reset_name:
         ret
 
 ; ---------------------------------------------------------------
+; Configuration (roadmap 204). The file ".CALC.CFG"
+; is a 47-byte fixed-length binary written by the
+; CALCCFG program:
+;   +0  'C' 'F' magic          +1  (magic, 2 bytes)
+;   +2  version (1)
+;   +3  move-after-entry letter (N/U/D/L/R)
+;   +4  initial cursor row (0..98)
+;   +5  initial cursor col (0..25)
+;   +6  column header colour, normal   (0..7)
+;   +7  column header colour, current  (0..7)
+;   +8  row header colour, normal      (0..7)
+;   +9  row header colour, current     (0..7)
+;   +10 menu row colour                (0..7)
+;   +11 column pitch (5..13; field width = pitch - 1)
+;   +12 quit confirmation (0/1)
+;   +13 key pair count (0..16)
+;   +14..+45  key pairs (from, to), navigate mode
+;   +46 checksum (sum of +0..+45 mod 256)
+; Anything missing or invalid leaves the defaults
+; from cfg_init in place - the pre-204 behaviour.
+; ---------------------------------------------------------------
+
+; cfg_init: the defaults (pre-204 behaviour).
+cfg_init:
+        ld      a, 'R'
+        ld      (mv_mode), a
+        ld      a, A_HEAD
+        ld      (cfg_chd), a
+        ld      a, A_CUR
+        ld      (cfg_chdc), a
+        ld      a, A_DIM
+        ld      (cfg_rhd), a
+        ld      a, A_CUR
+        ld      (cfg_rhdc), a
+        ld      a, A_BASE
+        ld      (cfg_menu), a
+        ld      a, 9
+        ld      (cfg_pitch), a
+        ld      a, 8
+        ld      (cfg_fldw), a
+        ld      a, VISCOL
+        ld      (cfg_visc), a
+        xor     a
+        ld      (cfg_quitcf), a
+        ld      (cfg_nkeys), a
+        ret
+
+; cfg_load: read and apply ".CALC.CFG" from the
+; current drive (drive 0 at start-up). Any failure
+; keeps the defaults; nothing is applied unless the
+; whole file validates.
+cfg_load:
+        ld      hl, cfg_name
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        call    stream_open_read
+        ret     c                       ; absent: defaults
+        ld      hl, CELLBUF
+        ld      (cfg_p), hl
+        ld      b, 47
+cl_rd:
+        push    bc
+        call    sr_getc
+        pop     bc
+        ret     c                       ; short: defaults
+        ld      hl, (cfg_p)
+        ld      (hl), a
+        inc     hl
+        ld      (cfg_p), hl
+        djnz    cl_rd
+        ; magic + version
+        ld      a, (CELLBUF)
+        cp      'C'
+        ret     nz
+        ld      a, (CELLBUF + 1)
+        cp      'F'
+        ret     nz
+        ld      a, (CELLBUF + 2)
+        cp      1
+        ret     nz
+        ; checksum over +0..+45 against +46
+        ld      hl, CELLBUF
+        ld      b, 46
+        xor     a
+cl_sm:
+        add     a, (hl)
+        inc     hl
+        djnz    cl_sm
+        ld      b, a
+        ld      a, (CELLBUF + 46)
+        cp      b
+        ret     nz
+        ; validation pass (no state changed yet)
+        ld      a, (CELLBUF + 3)
+        call    mv_index
+        ret     c
+        ld      a, (CELLBUF + 4)
+        cp      MAXROW
+        ret     nc
+        ld      a, (CELLBUF + 5)
+        cp      MAXCOL
+        ret     nc
+        ld      a, (CELLBUF + 11)
+        cp      5
+        ret     c
+        cp      14
+        ret     nc
+        ld      a, (CELLBUF + 13)
+        cp      17
+        ret     nc
+        ; apply pass
+        ld      a, (CELLBUF + 3)
+        ld      (mv_mode), a
+        ld      a, (CELLBUF + 4)
+        ld      (cur_row), a
+        ld      a, (CELLBUF + 5)
+        ld      (cur_col), a
+        ld      a, (CELLBUF + 6)
+        and     7
+        ld      (cfg_chd), a
+        ld      a, (CELLBUF + 7)
+        and     7
+        ld      (cfg_chdc), a
+        ld      a, (CELLBUF + 8)
+        and     7
+        ld      (cfg_rhd), a
+        ld      a, (CELLBUF + 9)
+        and     7
+        ld      (cfg_rhdc), a
+        ld      a, (CELLBUF + 10)
+        and     7
+        ld      (cfg_menu), a
+        ld      a, (CELLBUF + 11)
+        ld      (cfg_pitch), a
+        dec     a
+        ld      (cfg_fldw), a
+        ; visible columns = 37 / pitch
+        ld      a, (CELLBUF + 11)
+        ld      c, a
+        ld      a, 37
+        ld      b, 0
+cl_dv:
+        sub     c
+        jr      c, cl_dvd
+        inc     b
+        jr      cl_dv
+cl_dvd:
+        ld      a, b
+        ld      (cfg_visc), a
+        ld      a, (CELLBUF + 12)
+        and     1
+        ld      (cfg_quitcf), a
+        ld      a, (CELLBUF + 13)
+        ld      (cfg_nkeys), a
+        or      a
+        ret     z
+        add     a, a
+        ld      c, a
+        ld      b, 0
+        ld      hl, CELLBUF + 14
+        ld      de, cfg_keys
+        ldir
+        ret
+cfg_name:
+        db      ".CALC.CFG "
+
+; key_remap: translate the navigate-mode key in a
+; through the config table; unlisted keys and an
+; empty table pass the key through unchanged.
+key_remap:
+        push    bc
+        push    hl
+        ld      b, a                    ; b = key
+        ld      a, (cfg_nkeys)
+        or      a
+        jr      z, kr_dn
+        ld      c, a
+        ld      hl, cfg_keys
+kr_l:
+        ld      a, (hl)
+        cp      b
+        jr      z, kr_hit
+        inc     hl
+        inc     hl
+        dec     c
+        jr      nz, kr_l
+        jr      kr_dn
+kr_hit:
+        inc     hl
+        ld      b, (hl)                 ; b = translated key
+kr_dn:
+        ld      a, b
+        pop     hl
+        pop     bc
+        ret
+
+; mul_pitch: a = a * (cfg_pitch). Preserves bc.
+mul_pitch:
+        push    bc
+        ld      b, a
+        or      a
+        jr      z, mp_dn
+        ld      a, (cfg_pitch)
+        dec     b
+        jr      z, mp_dn
+mp_l:
+        ld      c, a
+        ld      a, (cfg_pitch)
+        add     a, c
+        dec     b
+        jr      nz, mp_l
+mp_dn:
+        pop     bc
+        ret
+
+; cmd_quit: '/' Q. With the config's quit-confirm
+; switch on and a dirty sheet, ask first (the
+; cmd_clear pattern); otherwise quit at once,
+; exactly as before 204.
+cmd_quit:
+        ld      a, (cfg_quitcf)
+        or      a
+        jp      z, quit_calc
+        ld      a, (dirty)
+        or      a
+        jp      z, quit_calc
+        ld      hl, str_quitq
+        call    row24_msg
+        call    KEYIN
+        call    fold_a
+        cp      'Y'
+        jp      z, quit_calc
+        jp      draw_and_loop
+str_quitq:
+        db      "UNSAVED - QUIT? (Y/N)", 0
+
+; ---------------------------------------------------------------
 ; Main loop: navigate mode.
 ; ---------------------------------------------------------------
 main_loop:
         call    C_KEYIN
+        call    key_remap               ; config table (204)
         ld      hl, 0
         ld      (msgptr), hl
         cp      K_LEFT
@@ -349,12 +604,15 @@ av_c:
         ld      (left_col), a
         ret
 av_c1:
+        ld      a, (cfg_visc)
+        dec     a
+        ld      c, a                    ; c = visible cols - 1
         ld      a, (left_col)
-        add     a, VISCOL - 1
+        add     a, c
         cp      b
         ret     nc
         ld      a, b
-        sub     VISCOL - 1
+        sub     c
         ld      (left_col), a
         ret
 
@@ -3717,17 +3975,20 @@ dh_f:
         xor     a
         ld      (ds_p2), a
 dh_c:
-        ld      a, (ds_p2)
-        cp      VISCOL
-        jp      z, dh_emit
-        ; position = 3 + i*9 + 3 (centred in 8)
-        ld      a, (ds_p2)
+        ld      a, (cfg_visc)
         ld      b, a
-        add     a, a
-        add     a, a
-        add     a, a
-        add     a, b                    ; i*9
-        add     a, 6
+        ld      a, (ds_p2)
+        cp      b
+        jp      z, dh_emit
+        ; position = 3 + i*pitch + (fldw-1)/2 (centred)
+        ld      a, (ds_p2)
+        call    mul_pitch               ; i * pitch
+        ld      b, a
+        ld      a, (cfg_fldw)
+        dec     a
+        srl     a
+        add     a, b
+        add     a, 3
         ld      e, a
         ld      d, 0
         ld      hl, CELLBUF
@@ -3749,7 +4010,7 @@ dh_emit:
         ld      a, 1
         ld      (er_row), a
         ld      hl, CELLBUF
-        ld      a, A_HEAD
+        ld      a, (cfg_chd)
         call    emit_row
         ; highlight the current column's letter (the
         ; cursor is always inside the visible window:
@@ -3759,15 +4020,16 @@ dh_emit:
         ld      a, (cur_col)
         push    af
         sub     b
+        call    mul_pitch               ; i * pitch
         ld      b, a
-        add     a, a
-        add     a, a
-        add     a, a
+        ld      a, (cfg_fldw)
+        dec     a
+        srl     a                       ; (fldw-1)/2
         add     a, b
-        add     a, 46
+        add     a, 43                   ; row 1 + gutter 3
         ld      l, a
         ld      h, 0
-        ld      a, A_CUR
+        ld      a, (cfg_chdc)
         ld      (cattr), a
         pop     af
         add     a, 'A'
@@ -3804,13 +4066,14 @@ draw_grow:
         ld      a, (dg_row)
         inc     a                       ; display number
         ld      (dg_n), a
-        ld      a, A_DIM
+        ld      a, (cfg_rhd)
         ld      b, a
         ld      a, (dg_row)
         ld      hl, cur_row
         cp      (hl)
         jp      nz, dg_g1
-        ld      b, A_CUR
+        ld      a, (cfg_rhdc)
+        ld      b, a
 dg_g1:
         ld      a, b
         ld      (cattr), a
@@ -3845,8 +4108,10 @@ dg_g3:
         xor     a
         ld      (dg_c), a
 dg_cl:
+        ld      a, (cfg_visc)
+        ld      b, a
         ld      a, (dg_c)
-        cp      VISCOL
+        cp      b
         ret     z
         call    draw_gcell
         ld      a, (dg_c)
@@ -3863,11 +4128,7 @@ draw_gcell:
         ld      (dg_col), a
         ; compute the field offset
         ld      a, (dg_c)
-        ld      b, a
-        add     a, a
-        add     a, a
-        add     a, a
-        add     a, b                    ; c*9
+        call    mul_pitch               ; c * pitch
         add     a, 3
         ld      e, a
         ld      d, 0
@@ -3892,7 +4153,8 @@ draw_gcell:
 dg_f1:
         ; default field: spaces
         ld      hl, FLDBUF
-        ld      b, 8
+        ld      a, (cfg_fldw)
+        ld      b, a
         ld      a, ' '
 dg_f2:
         ld      (hl), a
@@ -3917,16 +4179,16 @@ dg_f2:
         jp      z, dg_errf
 dg_num:
         call    ix_val_src
-        ld      a, 8
+        ld      a, (cfg_fldw)
         ld      (fmt_w), a
         call    fmt_fit
         ; right-align FMTBUF into FLDBUF
         ld      a, (fmt_len)
-        cp      9
-        jp      nc, dg_out              ; cannot happen
         ld      b, a
-        ld      a, 8
-        sub     b
+        ld      a, (cfg_fldw)
+        cp      b
+        jp      c, dg_out               ; cannot happen
+        sub     b                       ; fldw - len
         ld      e, a
         ld      d, 0
         ld      hl, FLDBUF
@@ -3941,8 +4203,14 @@ dg_num:
         ldir
         jp      dg_out
 dg_errf:
+        ld      a, (cfg_fldw)
+        sub     4
+        ld      e, a
+        ld      d, 0
+        ld      hl, FLDBUF
+        add     hl, de
+        ex      de, hl
         ld      hl, str_errtag
-        ld      de, FLDBUF + 4
         ld      bc, 4
         ldir
         ld      a, A_ERR
@@ -3974,7 +4242,8 @@ dg_outa:
 dg_o1:
         ld      a, b
         ld      (cattr), a
-        ld      b, 9                      ; 8 chars + gap
+        ld      a, (cfg_pitch)
+        ld      b, a                    ; fldw chars + gap
         ld      hl, FLDBUF - 1
         ld      (dg_fp), hl
 dg_ol:
@@ -4000,7 +4269,7 @@ dg_put:
         ret
 
 ; dg_text: copy the record text into FLDBUF, left
-; aligned, SJIS-safe truncation at 8 bytes.
+; aligned, SJIS-safe truncation at (cfg_fldw) bytes.
 dg_text:
         xor     a
         ld      (dg_toff), a
@@ -4016,8 +4285,10 @@ dgt_lp:
         ld      a, (dg_tl)
         cp      b
         ret     z
+        ld      a, (cfg_fldw)
+        ld      b, a
         ld      a, (dg_toff)
-        cp      8
+        cp      b
         ret     nc
         ld      a, (hl)
         cp      081h
@@ -4049,8 +4320,11 @@ dgt_1:
         jp      dgt_lp
 dgt_2:
         ; SJIS lead byte: needs 2 columns
+        ld      a, (cfg_fldw)
+        dec     a
+        ld      b, a
         ld      a, (dg_toff)
-        cp      7
+        cp      b
         ret     nc                      ; no room for a pair
         push    hl
         ld      hl, FLDBUF
@@ -4543,11 +4817,11 @@ msg_btnset:
         db      "BUTTON SET", 0
 
 ; row24_msg: show the string at hl on the message
-; row (24) in the base attribute.
+; row (24) in the menu attribute (cfg_menu, 204).
 row24_msg:
         ld      a, 24
         ld      (er_row), a
-        ld      a, A_BASE
+        ld      a, (cfg_menu)
         jp      emit_row
 
 ; cmd_menu: the '/' command line.
@@ -4573,7 +4847,7 @@ cmd_menu:
         cp      'M'
         jp      z, cmd_move
         cp      'Q'
-        jp      z, quit_calc
+        jp      z, cmd_quit
         jp      draw_and_loop
 str_menu:
         db      "/ S SAVE L LOAD E EXP I IMP C CLR B BTN D DRV M MOV Q", 0
@@ -5801,8 +6075,8 @@ cfm_no:
 ; Variables (counted in the file size, like SCED).
 ; ---------------------------------------------------------------
 ; ---------------------------------------------------------------
-; Variables: fixed work RAM at 0x6C40 (zeroed at start-up).
-; Kept out of the file image - the 0x6800-0x7FFF work
+; Variables: fixed work RAM at 0x7440 (zeroed at start-up).
+; Kept out of the file image - the 0x7000-0x7FFF work
 ; area is this program's scratch, as with DIRBUF & co.
 ; ---------------------------------------------------------------
 save_sp          equ     07440h
@@ -5994,6 +6268,20 @@ cf_action        equ     07686h
 cf_okmsg         equ     07688h
 cf_failmsg       equ     0768ah
 cf_flags         equ     0768ch
-VARS_END         equ     0768dh
+; config state (roadmap 204): the tail of the
+; variables band, free before 204 (band ends 076ffh)
+cfg_chd          equ     0768dh
+cfg_chdc         equ     0768eh
+cfg_rhd          equ     0768fh
+cfg_rhdc         equ     07690h
+cfg_menu         equ     07691h
+cfg_pitch        equ     07692h
+cfg_fldw         equ     07693h
+cfg_visc         equ     07694h
+cfg_quitcf       equ     07695h
+cfg_nkeys        equ     07696h
+cfg_keys         equ     07697h          ; 16 pairs = 32
+cfg_p            equ     076b7h
+VARS_END         equ     076b9h
 
         end

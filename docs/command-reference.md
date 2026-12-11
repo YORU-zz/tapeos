@@ -330,6 +330,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 | Tiny Scheme（TSCM） | Scheme（計画中・未実施） | tsboot.cmt（計画中のもの） | [programs/tiny-scheme.md](programs/tiny-scheme.md)、[lang-tiny-scheme.md](lang-tiny-scheme.md) |
 | YAHBI | Hu-BASIC 互換インタープリタ | 公開は監査完了後 | [programs/yahbi.md](programs/yahbi.md) |
 | CALC | 表計算 | calc.d88 | [programs/calc.md](programs/calc.md) |
+| CALCCFG | CALC の設定（`.CALC.CFG` の編集） | calc.d88 | [programs/calccfg.md](programs/calccfg.md) |
 
 ### TinyBASIC（TBI／TBC）
 
@@ -356,6 +357,11 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 - `r calc` → `g 4000` で起動します。`g 4000 SAMPLE` のようにシート名を引数で渡すと、起動直後にそのシートを読み込んで開きます（ロードマップ125、186 で着地）。40×25画面、A〜Z×1〜99、1,152セル、BCD 10桁です。数式は `=` で始める中置式と、`(` で始める S 式（内蔵の専用評価器。SCMCORE ではありません）があります。**空セルへの参照は 0 として扱います。**カーソルのある列見出し・行番号は赤で強調されます。`/` メニューには `M`（入力確定後のカーソル移動方向。N／U／D／L／R、既定は R）があり、CSV 書き出しでは文字列フィールドが常に `"` で囲まれます。
 - **FS1 ディスクへの保存はできません。** 旧形式 TOSD 層が FS1 を判別できず `I/O ERROR` で安全に失敗します。修正は TOSW（ロードマップ110）です。`/` `D` のドライブ切替は、初期化されていない RAMDISK へは切り替わらず `ERROR` と表示されます。
 - 詳細：[programs/calc.md](programs/calc.md)
+
+### CALCCFG：CALC の設定
+
+- `r calccfg` → `g 4000` で起動します。CALC の挙動（キー読み替え、入力後の移動方向の初期値、開始セル、見出し／メニューの色、列の表示幅、終了確認）を編集し、設定ファイル `.CALC.CFG`（47 バイト固定長）へ保存します。CALC は起動時にこのファイルを読みます。ファイルが無い／壊れている場合は内蔵の既定値で起動します。`g 4000 名前` で編集対象のファイル名を指定できます（ロードマップ204）。
+- 詳細：[programs/calccfg.md](programs/calccfg.md)
 
 ### Hu-BASIC 形式層（ロードマップ56）
 
@@ -408,7 +414,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 | shell.d88 | TOSBODY（シェル起動ディスク） |
 | tapeos.cmt | シェル本体（テープ） |
 | tsboot.cmt | Tiny Scheme 単体版（計画中）のブートテープ |
-| calc.d88 | CALC（＋SAMPLE／SAMPLE.CSV） |
+| calc.d88 | CALC、CALCCFG（＋SAMPLE／SAMPLE.CSV） |
 | disasm.d88 | DISASM |
 | edas.d88 | EDAS |
 | mced.d88 | MCED |

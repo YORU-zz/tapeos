@@ -1,0 +1,855 @@
+; calccfg.z80 - CALCCFG: the configuration editor for
+; CALC (roadmap 204). Load 0x4000 (R CALCCFG, G 4000).
+;
+; CALCCFG edits the fixed-length binary config file
+; ".CALC.CFG" (47 bytes, format below) on drive 0;
+; CALC reads it at start-up and applies the settings.
+; With no argument the file edited is ".CALC.CFG";
+; the argument form (roadmap 82) names another file:
+; G 4000 NAME edits NAME instead (for preparing a
+; config under a different name - CALC itself only
+; ever reads ".CALC.CFG").
+;
+; The format (shared with calc.z80's cfg_load):
+;   +0  'C' 'F' magic (2 bytes)
+;   +2  version (1)
+;   +3  move-after-entry letter (N/U/D/L/R)
+;   +4  initial cursor row (0..98)
+;   +5  initial cursor col (0..25)
+;   +6  column header colour, normal   (0..7)
+;   +7  column header colour, current  (0..7)
+;   +8  row header colour, normal      (0..7)
+;   +9  row header colour, current     (0..7)
+;   +10 menu row colour                (0..7)
+;   +11 column pitch (5..13; field width = pitch - 1)
+;   +12 quit confirmation (0/1)
+;   +13 key pair count (0..16)
+;   +14..+45  key pairs (from, to) for CALC navigate
+;             mode (the remap table itself lives in
+;             the file; the presets below are just
+;             canned initial tables)
+;   +46 checksum (sum of +0..+45 mod 256)
+;
+; Key presets: STANDARD (no pairs - the physical
+; cursor keys only), VI (Ctrl+H/J/K/L), WORDSTAR
+; (the Ctrl+E/S/D/X diamond). CUSTOM asks, for each
+; of LEFT/DOWN/UP/RIGHT/HOME, for the key to press
+; (ESC = none); the pressed key's code is stored as
+; that direction's alias.
+;
+; File I/O is the standard program layer (fs1prog +
+; fmtprog tsd_*), so legacy and FS1 disks both work.
+; Buffers follow the roadmap-56 block at 0x7000; the
+; binary must end below 0x7000.
+;
+; Assemble from the tapeos/ directory.
+
+IOCS_BASE       equ     0e400h
+C_KEYIN         equ     IOCS_BASE + 3 * 1
+C_CLRSCR        equ     IOCS_BASE + 3 * 6
+DIRBUF          equ     07000h
+IDXBUF          equ     07100h
+SECBUF          equ     07200h
+SECBUF2         equ     07300h
+FATBUF          equ     07400h
+CPMDIR          equ     07800h
+STAGE           equ     08000h
+
+; CALC navigate-mode key codes (as in calc.z80)
+K_LEFT          equ     01dh
+K_RIGHT         equ     01ch
+K_UP            equ     01eh
+K_DOWN          equ     01fh
+K_HOME          equ     00bh
+K_ESC           equ     01bh
+
+        org     04000h
+        jp      cc_main
+
+        include "src/fs1prog.inc"
+        include "src/hubsig.inc"
+        include "src/fmtprog.inc"
+
+cc_main:
+        ; --- target name: argv[0] or ".CALC.CFG" ---
+        call    get_argc                ; hl = argc
+        ld      a, l
+        or      a
+        jr      z, cc_defname
+        xor     a
+        call    arg_nth                 ; hl = argv[0]
+        jr      c, cc_defname
+        call    parse_name              ; -> NAMEBUF
+        jr      nc, cc_named
+        ld      hl, msg_badname
+        call    C_PRTMSG
+        ret
+cc_defname:
+        ld      hl, def_name
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+cc_named:
+        ld      hl, NAMEBUF             ; keep our own copy:
+        ld      de, tgt_name            ; the layer shares
+        ld      bc, 10                  ; NAMEBUF
+        ldir
+        call    load_cfg                ; cfgbuf <- file/defaults
+        ; --- menu loop ---
+cc_menu:
+        call    show_menu
+        call    C_KEYIN
+        push    af
+        call    echo_key
+        call    C_CRLF
+        pop     af
+        call    upcase
+        cp      'S'
+        jr      z, cc_save
+        cp      'Q'
+        ret     z                       ; quit, unsaved
+        cp      '1'
+        jp      z, ed_keymap
+        cp      '2'
+        jp      z, ed_move
+        cp      '3'
+        jp      z, ed_start
+        cp      '4'
+        jp      z, ed_colhdr
+        cp      '5'
+        jp      z, ed_rowhdr
+        cp      '6'
+        jp      z, ed_menucol
+        cp      '7'
+        jp      z, ed_width
+        cp      '8'
+        jp      z, ed_quitcf
+        jr      cc_menu
+cc_save:
+        call    do_save
+        jr      cc_menu
+
+; ---------------------------------------------------------------
+; File load / save
+; ---------------------------------------------------------------
+
+; load_cfg: cfgbuf <- the target file when it is a
+; valid config (magic, version, checksum, size);
+; otherwise the defaults. (have_cfg) records which.
+load_cfg:
+        call    set_tgt_name
+        xor     a
+        ld      (fs_drv), a
+        call    tsd_read_open
+        jr      c, lc_def
+        ld      hl, (t_size)
+        ld      de, 47
+        or      a
+        sbc     hl, de
+        jr      c, lc_def               ; shorter than 47
+        ld      hl, STAGE
+        call    tsd_read_rec
+        jr      c, lc_def
+        call    img_valid               ; STAGE holds an image
+        jr      c, lc_def
+        ld      hl, STAGE
+        ld      de, cfgbuf
+        ld      bc, 47
+        ldir
+        ld      a, 1
+        ld      (have_cfg), a
+        ret
+lc_def:
+        ld      hl, cfg_defaults
+        ld      de, cfgbuf
+        ld      bc, 46
+        ldir
+        xor     a
+        ld      (have_cfg), a
+        ret
+
+; img_valid: the 47 bytes at STAGE pass the magic,
+; version and checksum tests. carry = invalid.
+img_valid:
+        ld      a, (STAGE)
+        cp      'C'
+        jr      nz, iv_bad
+        ld      a, (STAGE + 1)
+        cp      'F'
+        jr      nz, iv_bad
+        ld      a, (STAGE + 2)
+        cp      1
+        jr      nz, iv_bad
+        ld      hl, STAGE
+        ld      b, 46
+        xor     a
+iv_sm:
+        add     a, (hl)
+        inc     hl
+        djnz    iv_sm
+        ld      b, a
+        ld      a, (STAGE + 46)
+        cp      b
+        jr      nz, iv_bad
+        or      a
+        ret
+iv_bad:
+        scf
+        ret
+
+; do_save: checksum cfgbuf and write it to the
+; target file. Reports SAVED / DISK ERROR and waits
+; for a key either way.
+do_save:
+        ld      hl, cfgbuf
+        ld      b, 46
+        xor     a
+ds_sm:
+        add     a, (hl)
+        inc     hl
+        djnz    ds_sm
+        ld      (cfgbuf + 46), a
+        call    set_tgt_name
+        xor     a
+        ld      (fs_drv), a
+        ld      hl, 0
+        ld      (tsd_load), hl
+        ld      de, 47
+        call    tsd_write_begin
+        jr      c, ds_err
+        ld      hl, cfgbuf
+        ld      bc, 47
+        call    tsd_write_rec
+        push    af                      ; remember carry
+        call    tsd_write_end
+        jr      c, ds_err2
+        pop     af
+        jr      c, ds_err
+        call    flush0
+        ld      a, 1
+        ld      (have_cfg), a
+        ld      hl, msg_saved
+        jr      ds_say
+ds_err2:
+        pop     af
+ds_err:
+        ld      hl, msg_diskerr
+ds_say:
+        call    C_PRTMSG
+        call    C_KEYIN                 ; let the user read it
+        ret
+
+; set_tgt_name: NAMEBUF <- tgt_name.
+set_tgt_name:
+        ld      hl, tgt_name
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        ret
+
+; ---------------------------------------------------------------
+; Menu display
+; ---------------------------------------------------------------
+
+show_menu:
+        call    C_CLRSCR
+        ld      hl, msg_banner
+        call    C_PRTMSG
+        ld      hl, msg_file
+        call    C_PRTMSG
+        ld      hl, tgt_name
+        ld      b, 10
+sm_nm:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, sm_nmd
+        call    C_CONOUT
+        inc     hl
+        djnz    sm_nm
+sm_nmd:
+        ld      hl, msg_loaded
+        ld      a, (have_cfg)
+        or      a
+        jr      nz, sm_st
+        ld      hl, msg_defaults
+sm_st:
+        call    C_PRTMSG
+        ; 1 key map
+        ld      hl, msg_m1
+        call    C_PRTMSG
+        call    keymap_name             ; hl = name string
+        call    C_PRTMSG
+        call    C_CRLF
+        ; 2 move-after
+        ld      hl, msg_m2
+        call    C_PRTMSG
+        ld      a, (cfgbuf + 3)
+        call    C_CONOUT
+        call    C_CRLF
+        ; 3 start cell
+        ld      hl, msg_m3
+        call    C_PRTMSG
+        ld      a, (cfgbuf + 5)
+        add     a, 'A'
+        call    C_CONOUT
+        ld      a, (cfgbuf + 4)
+        inc     a
+        call    pr_dec8
+        call    C_CRLF
+        ; 4 column header colours
+        ld      hl, msg_m4
+        call    C_PRTMSG
+        ld      a, (cfgbuf + 6)
+        call    pr_digit
+        ld      hl, msg_cur
+        call    C_PRTMSG
+        ld      a, (cfgbuf + 7)
+        call    pr_digit
+        call    C_CRLF
+        ; 5 row header colours
+        ld      hl, msg_m5
+        call    C_PRTMSG
+        ld      a, (cfgbuf + 8)
+        call    pr_digit
+        ld      hl, msg_cur
+        call    C_PRTMSG
+        ld      a, (cfgbuf + 9)
+        call    pr_digit
+        call    C_CRLF
+        ; 6 menu colour
+        ld      hl, msg_m6
+        call    C_PRTMSG
+        ld      a, (cfgbuf + 10)
+        call    pr_digit
+        call    C_CRLF
+        ; 7 column width
+        ld      hl, msg_m7
+        call    C_PRTMSG
+        ld      a, (cfgbuf + 11)
+        call    pr_dec8
+        call    C_CRLF
+        ; 8 quit confirmation
+        ld      hl, msg_m8
+        call    C_PRTMSG
+        ld      hl, msg_off
+        ld      a, (cfgbuf + 12)
+        or      a
+        jr      z, sm_qc
+        ld      hl, msg_on
+sm_qc:
+        call    C_PRTMSG
+        call    C_CRLF
+        ld      hl, msg_select
+        jp      C_PRTMSG
+
+; keymap_name: hl = the display name of the current
+; pair table (STANDARD / VI / WORDSTAR / CUSTOM).
+keymap_name:
+        ld      a, (cfgbuf + 13)
+        or      a
+        jr      z, kn_std
+        cp      4
+        jr      nz, kn_cus
+        ld      hl, vi_pairs
+        call    pairs_match
+        jr      z, kn_vi
+        ld      hl, ws_pairs
+        call    pairs_match
+        jr      z, kn_ws
+kn_cus:
+        ld      hl, str_custom
+        ret
+kn_std:
+        ld      hl, str_standard
+        ret
+kn_vi:
+        ld      hl, str_vi
+        ret
+kn_ws:
+        ld      hl, str_ws
+        ret
+
+; pairs_match: hl = a 4-pair table; z set when the
+; cfgbuf table holds exactly those 4 pairs (any
+; order). Clobbers most registers.
+pairs_match:
+        ld      (pm_tab), hl
+        ld      b, 4
+pm_l:
+        push    bc
+        ld      hl, (pm_tab)
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ld      (pm_tab), hl
+        ld      hl, cfgbuf + 14
+        ld      c, 4
+pm_s:
+        ld      a, (hl)
+        cp      e
+        jr      nz, pm_nx
+        inc     hl
+        ld      a, (hl)
+        cp      d
+        jr      z, pm_hit
+        inc     hl
+        jr      pm_sc
+pm_nx:
+        inc     hl
+        inc     hl
+pm_sc:
+        dec     c
+        jr      nz, pm_s
+        pop     bc
+        or      001h                    ; clear z: no match
+        ret
+pm_hit:
+        pop     bc
+        djnz    pm_l
+        xor     a                       ; z: all matched
+        ret
+
+; ---------------------------------------------------------------
+; Editors. Each returns to cc_menu.
+; ---------------------------------------------------------------
+
+; 1: key map preset / custom.
+ed_keymap:
+        ld      hl, msg_km_q
+        call    C_PRTMSG
+        call    C_KEYIN
+        push    af
+        call    echo_key
+        call    C_CRLF
+        pop     af
+        cp      '0'
+        jr      z, km_std
+        cp      '1'
+        jr      z, km_vi
+        cp      '2'
+        jr      z, km_ws
+        cp      '3'
+        jr      z, km_custom
+        jp      cc_menu
+km_std:
+        xor     a
+        ld      (cfgbuf + 13), a
+        jp      cc_menu
+km_vi:
+        ld      hl, vi_pairs
+        jr      km_set
+km_ws:
+        ld      hl, ws_pairs
+km_set:
+        ld      de, cfgbuf + 14
+        ld      bc, 8
+        ldir
+        ld      a, 4
+        ld      (cfgbuf + 13), a
+        jp      cc_menu
+km_custom:
+        xor     a
+        ld      (tmp_n), a
+        ld      hl, km_dirs
+        ld      (km_p), hl
+km_cl:
+        ld      hl, (km_p)
+        ld      e, (hl)                 ; prompt string ptr
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ld      a, e
+        or      d
+        jp      z, km_cdn               ; table end (dw 0)
+        ld      a, (hl)                 ; this direction's code
+        ld      (km_code), a
+        inc     hl
+        inc     hl                      ; past code + pad
+        ld      (km_p), hl
+        ex      de, hl
+        call    C_PRTMSG
+        ld      hl, msg_km_key
+        call    C_PRTMSG
+        call    C_KEYIN
+        push    af
+        call    echo_key
+        call    C_CRLF
+        pop     af
+        cp      K_ESC
+        jr      z, km_cl                ; none for this one
+        ld      b, a                    ; b = pressed key
+        ld      a, (km_code)
+        cp      b
+        jr      z, km_cl                ; identity: no pair
+        ; append (pressed, nav) to tmp_pairs
+        ld      a, (tmp_n)
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, tmp_pairs
+        add     hl, de
+        ld      (hl), b
+        inc     hl
+        ld      a, (km_code)
+        ld      (hl), a
+        ld      a, (tmp_n)
+        inc     a
+        ld      (tmp_n), a
+        jr      km_cl
+km_cdn:
+        ld      a, (tmp_n)
+        ld      (cfgbuf + 13), a
+        or      a
+        jp      z, cc_menu
+        add     a, a
+        ld      c, a
+        ld      b, 0
+        ld      hl, tmp_pairs
+        ld      de, cfgbuf + 14
+        ldir
+        jp      cc_menu
+; direction table for the custom editor: prompt
+; string pointer, then the nav code in the low byte
+; of the next word's place - stored as (ptr, code)
+; pairs in a word stream: ptr (2), code (1) + pad.
+km_dirs:
+        dw      str_dir_l
+        db      K_LEFT, 0
+        dw      str_dir_d
+        db      K_DOWN, 0
+        dw      str_dir_u
+        db      K_UP, 0
+        dw      str_dir_r
+        db      K_RIGHT, 0
+        dw      str_dir_h
+        db      K_HOME, 0
+        dw      0
+
+; 2: move-after-entry direction.
+ed_move:
+        ld      hl, msg_mv_q
+        call    C_PRTMSG
+        call    C_KEYIN
+        push    af
+        call    echo_key
+        call    C_CRLF
+        pop     af
+        call    upcase
+        ld      hl, mv_letters
+        ld      c, 5
+em_l:
+        cp      (hl)
+        jr      z, em_ok
+        inc     hl
+        dec     c
+        jr      nz, em_l
+        jp      cc_menu                 ; invalid: unchanged
+em_ok:
+        ld      (cfgbuf + 3), a
+        jp      cc_menu
+mv_letters:
+        db      "NUDLR"
+
+; 3: initial cursor cell, typed as A1..Z99.
+ed_start:
+        ld      hl, msg_sc_q
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 5
+        call    get_line
+        or      a
+        jp      z, cc_menu
+        ld      hl, linebuf
+        ld      a, (hl)
+        call    upcase
+        cp      'A'
+        jp      c, cc_menu
+        cp      'Z' + 1
+        jp      nc, cc_menu
+        sub     'A'
+        ld      (tmp_col), a
+        inc     hl
+        call    parse_dec               ; -> a = number
+        jp      c, cc_menu
+        or      a
+        jp      z, cc_menu              ; row 0 invalid
+        cp      100
+        jp      nc, cc_menu
+        dec     a
+        ld      (cfgbuf + 4), a
+        ld      a, (tmp_col)
+        ld      (cfgbuf + 5), a
+        jp      cc_menu
+
+; 4/5: header colour pairs (normal, current).
+ed_colhdr:
+        ld      hl, msg_ch_q
+        ld      de, cfgbuf + 6
+        jr      ed_col2
+ed_rowhdr:
+        ld      hl, msg_rh_q
+        ld      de, cfgbuf + 8
+ed_col2:
+        ld      (ec_ptr), de
+        call    C_PRTMSG
+        call    get_digit
+        jr      c, ec_done
+        ld      hl, (ec_ptr)
+        ld      (hl), a
+        ld      hl, msg_cur_q
+        call    C_PRTMSG
+        call    get_digit
+        jr      c, ec_done
+        ld      hl, (ec_ptr)
+        inc     hl
+        ld      (hl), a
+ec_done:
+        jp      cc_menu
+
+; 6: menu colour.
+ed_menucol:
+        ld      hl, msg_mc_q
+        call    C_PRTMSG
+        call    get_digit
+        jp      c, cc_menu
+        ld      (cfgbuf + 10), a
+        jp      cc_menu
+
+; 7: column pitch, typed as a number 5..13.
+ed_width:
+        ld      hl, msg_wd_q
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 3
+        call    get_line
+        or      a
+        jp      z, cc_menu
+        ld      hl, linebuf
+        call    parse_dec
+        jp      c, cc_menu
+        cp      5
+        jp      c, cc_menu
+        cp      14
+        jp      nc, cc_menu
+        ld      (cfgbuf + 11), a
+        jp      cc_menu
+
+; 8: quit confirmation.
+ed_quitcf:
+        ld      hl, msg_qc_q
+        call    C_PRTMSG
+        call    C_KEYIN
+        push    af
+        call    echo_key
+        call    C_CRLF
+        pop     af
+        call    upcase
+        cp      'Y'
+        jr      z, eq_on
+        cp      'N'
+        jr      z, eq_off
+        jp      cc_menu
+eq_on:
+        ld      a, 1
+        jr      eq_st
+eq_off:
+        xor     a
+eq_st:
+        ld      (cfgbuf + 12), a
+        jp      cc_menu
+
+; ---------------------------------------------------------------
+; Small helpers
+; ---------------------------------------------------------------
+
+; get_digit: read one key '0'..'7' -> a = value.
+; carry = anything else. Echoes the key.
+get_digit:
+        call    C_KEYIN
+        push    af
+        call    echo_key
+        call    C_CRLF
+        pop     af
+        cp      '0'
+        jr      c, gd_bad
+        cp      '8'
+        jr      nc, gd_bad
+        sub     '0'
+        or      a
+        ret
+gd_bad:
+        scf
+        ret
+
+; echo_key: show the key in a: printable as itself,
+; control as ^X, ESC as "ESC".
+echo_key:
+        cp      K_ESC
+        jr      z, ek_esc
+        cp      020h
+        jr      c, ek_ctl
+        jp      C_CONOUT
+ek_ctl:
+        push    af
+        ld      a, '^'
+        call    C_CONOUT
+        pop     af
+        add     a, 040h
+        jp      C_CONOUT
+ek_esc:
+        ld      hl, str_esc
+        jp      C_PRTMSG
+str_esc:
+        db      "ESC", 0
+
+; pr_dec8: print a (0..99) as decimal, no padding.
+pr_dec8:
+        ld      b, 0
+pd_t:
+        sub     10
+        jr      c, pd_u
+        inc     b
+        jr      pd_t
+pd_u:
+        add     a, 10
+        push    af
+        ld      a, b
+        or      a
+        jr      z, pd_n
+        add     a, '0'
+        call    C_CONOUT
+pd_n:
+        pop     af
+        add     a, '0'
+        jp      C_CONOUT
+
+; pr_digit: print a (0..7) as one digit.
+pr_digit:
+        add     a, '0'
+        jp      C_CONOUT
+
+; parse_dec: hl = text -> a = value (0..255),
+; carry = a non-digit or empty. Stops at NUL.
+parse_dec:
+        ld      c, 0                    ; c = value
+        ld      b, 0                    ; b = digits seen
+pd_l:
+        ld      a, (hl)
+        or      a
+        jr      z, pd_end
+        cp      '0'
+        jr      c, pd_bad
+        cp      '9' + 1
+        jr      nc, pd_bad
+        sub     '0'
+        push    hl
+        ld      h, a                    ; h = new digit
+        ld      a, c
+        add     a, a
+        add     a, a
+        add     a, c
+        add     a, a                    ; value * 10
+        add     a, h
+        ld      c, a
+        pop     hl
+        inc     hl
+        inc     b
+        jr      pd_l
+pd_end:
+        ld      a, b
+        or      a
+        jr      z, pd_bad
+        ld      a, c
+        or      a
+        ret
+pd_bad:
+        scf
+        ret
+
+        include "src/arglib.inc"
+
+; ---------------------------------------------------------------
+; Data
+; ---------------------------------------------------------------
+
+msg_banner:     db      "CALCCFG - CALC CONFIGURATION", 13, 10, 0
+msg_file:       db      "FILE: ", 0
+msg_loaded:     db      " (LOADED)", 13, 10, 0
+msg_defaults:   db      " (DEFAULTS - NO VALID FILE)", 13, 10, 0
+msg_m1:         db      "1 KEY MAP: ", 0
+msg_m2:         db      "2 MOVE AFTER ENTRY: ", 0
+msg_m3:         db      "3 START CELL: ", 0
+msg_m4:         db      "4 COL HDR COLOR: ", 0
+msg_m5:         db      "5 ROW HDR COLOR: ", 0
+msg_cur:        db      " CUR: ", 0
+msg_m6:         db      "6 MENU COLOR: ", 0
+msg_m7:         db      "7 COL WIDTH: ", 0
+msg_m8:         db      "8 QUIT CONFIRM: ", 0
+msg_on:         db      "ON", 0
+msg_off:        db      "OFF", 0
+msg_select:     db      "SELECT (1-8, S=SAVE, Q=QUIT): ", 0
+msg_badname:    db      "BAD NAME", 13, 10, 0
+msg_saved:      db      "SAVED - PRESS ANY KEY", 13, 10, 0
+msg_diskerr:    db      "DISK ERROR - PRESS ANY KEY", 13, 10, 0
+msg_km_q:       db      "KEY MAP (0=STD 1=VI 2=WS 3=CUSTOM)? ", 0
+msg_km_key:     db      " KEY (ESC=NONE): ", 0
+msg_mv_q:       db      "MOVE AFTER (N/U/D/L/R)? ", 0
+msg_sc_q:       db      "START CELL (A1-Z99)? ", 0
+msg_ch_q:       db      "COL HDR COLOR (0-7)? ", 0
+msg_rh_q:       db      "ROW HDR COLOR (0-7)? ", 0
+msg_cur_q:      db      "CURRENT COLOR (0-7)? ", 0
+msg_mc_q:       db      "MENU COLOR (0-7)? ", 0
+msg_wd_q:       db      "COL WIDTH (5-13)? ", 0
+msg_qc_q:       db      "QUIT CONFIRM (Y/N)? ", 0
+str_standard:   db      "STANDARD", 0
+str_vi:         db      "VI (CTRL-H/J/K/L)", 0
+str_ws:         db      "WORDSTAR (CTRL-E/S/D/X)", 0
+str_custom:     db      "CUSTOM", 0
+str_dir_l:      db      "LEFT", 0
+str_dir_d:      db      "DOWN", 0
+str_dir_u:      db      "UP", 0
+str_dir_r:      db      "RIGHT", 0
+str_dir_h:      db      "HOME", 0
+
+def_name:       db      ".CALC.CFG "
+
+; the canned preset tables (from, to)
+vi_pairs:
+        db      008h, K_LEFT            ; ^H
+        db      00ah, K_DOWN            ; ^J
+        db      00bh, K_UP              ; ^K
+        db      00ch, K_RIGHT           ; ^L
+ws_pairs:
+        db      005h, K_UP              ; ^E
+        db      013h, K_LEFT            ; ^S
+        db      004h, K_RIGHT           ; ^D
+        db      018h, K_DOWN            ; ^X
+
+; the defaults image, bytes +0..+45 (the checksum
+; byte is computed on save): the pre-204 behaviour.
+cfg_defaults:
+        db      'C', 'F', 1
+        db      'R'                     ; move after: right
+        db      0, 0                    ; start cell A1
+        db      5, 2                    ; col hdr cyan / red
+        db      1, 2                    ; row hdr blue / red
+        db      7                       ; menu white
+        db      9                       ; pitch 9
+        db      0                       ; quit confirm off
+        db      0                       ; no key pairs
+        ds      32, 0
+
+tgt_name:       ds      10
+have_cfg:       db      0
+tmp_col:        db      0
+tmp_n:          db      0
+tmp_pairs:      ds      10
+km_p:           dw      0
+km_code:        db      0
+pm_tab:         dw      0
+ec_ptr:         dw      0
+cfgbuf:         ds      47
+linebuf:        ds      72
+
+        end

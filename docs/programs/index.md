@@ -65,6 +65,7 @@
 | [tiny-scheme.md](tiny-scheme.md) | Tiny Scheme（TSCM。計画中） |
 | [yahbi.md](yahbi.md) | YAHBI：Hu-BASIC 互換インタープリタ |
 | [calc.md](calc.md) | CALC：表計算 |
+| [calccfg.md](calccfg.md) | CALCCFG：CALC 設定プログラム |
 
 ## デモ・診断・ブート系
 
