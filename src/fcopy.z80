@@ -22,6 +22,25 @@
 ; trailing 0x1A of the final record is trimmed on
 ; read (spec 3.8).
 ;
+; Argument form (roadmap 165, the roadmap-82 argument
+; service): the arguments feed the prompts in order
+; (see get_line_a), in exactly the order the
+; interactive form asks them:
+;   G 4000 F <foreign> <tosd> <load-hex> [drive]
+;   G 4000 T [drive] <tosd> <foreign> [Y]
+;   G 4000 D <foreign>
+; The trailing Y of the T form answers the CP/M
+; write gate (direction T onto a CP/M disk); like
+; FNEW's confirmation it is never skipped implicitly -
+; without it the gate is asked on the console. Any
+; item not given is asked as before, so a partial
+; argument list just shortens the dialog. The disk-
+; swap ENTER waits are media handling, not input
+; items: they always wait on the console (once the
+; arguments run out), whichever form started the
+; copy. With no arguments FCOPY is fully interactive,
+; exactly as before.
+;
 ; Assemble from the tapeos/ directory. Machine
 ; variants define FMT_MZ to switch IOCS to 0xC400.
 
@@ -51,13 +70,14 @@ fcopy_main:
         xor     a
         ld      (fc_why), a
         ld      (fc_fkind), a
+        call    ga_init                 ; argument feed
         ld      hl, msg_banner
         call    C_PRTMSG
         ld      hl, msg_dirq
         call    C_PRTMSG
         ld      hl, linebuf
         ld      b, 4
-        call    get_line
+        call    get_line_a
         ld      a, (linebuf)
         cp      'F'
         jr      z, fc_f2t
@@ -81,7 +101,7 @@ fc_f2t:
         call    C_PRTMSG
         ld      hl, linebuf
         ld      b, 40
-        call    get_line
+        call    get_line_a
         call    save_srcnam
         call    open_fread              ; detect + open
         jp      c, fc_err
@@ -96,7 +116,7 @@ fc_f2t:
         call    C_PRTMSG
         ld      hl, linebuf
         ld      b, 16
-        call    get_line
+        call    get_line_a
         ld      hl, linebuf
         call    parse_name
         jp      c, fc_badname
@@ -104,7 +124,7 @@ fc_f2t:
         call    C_PRTMSG
         ld      hl, linebuf
         ld      b, 8
-        call    get_line
+        call    get_line_a
         call    parse_hex16
         ld      (tsd_load), de
         call    ask_drv                 ; -> (fc_drv)
@@ -212,7 +232,7 @@ fc_t2f:
         call    C_PRTMSG
         ld      hl, linebuf
         ld      b, 16
-        call    get_line
+        call    get_line_a
         ld      hl, linebuf
         call    parse_name
         jp      c, fc_badname
@@ -228,7 +248,7 @@ fc_t2f:
         call    C_PRTMSG
         ld      hl, linebuf
         ld      b, 40
-        call    get_line
+        call    get_line_a
         call    save_srcnam
         ; copy loop
         ld      a, 1
@@ -319,7 +339,7 @@ fc_ddel:
         call    C_PRTMSG
         ld      hl, linebuf
         ld      b, 40
-        call    get_line
+        call    get_line_a
         call    save_srcnam
         call    detect_foreign
         jp      c, fc_err
@@ -379,7 +399,7 @@ ask_drv:
         call    C_PRTMSG
         ld      hl, linebuf
         ld      b, 4
-        call    get_line
+        call    get_line_a
         ld      a, (linebuf)
         or      a
         jr      z, ad_0
@@ -403,7 +423,7 @@ ad_1:
 wait_enter:
         ld      hl, linebuf
         ld      b, 4
-        jp      get_line
+        jp      get_line_a
 
 ; save_srcnam: linebuf -> SRCNAM (64 bytes).
 save_srcnam:
@@ -787,7 +807,7 @@ open_fwrite:
         call    C_PRTMSG
         ld      hl, linebuf
         ld      b, 4
-        call    get_line
+        call    get_line_a
         ld      a, (linebuf)
         cp      'Y'
         jr      z, ow_cpm
@@ -1334,6 +1354,67 @@ wcf_hw:
         ld      (fc_sp), hl
         jr      wcf_hl
 
+        include "src/arglib.inc"
+
+; --- argument feed (roadmap 165) ---
+
+; ga_init: snapshot the argument count. (ga_left)
+; counts down as get_line_a serves arguments;
+; (ga_idx) is the next argument to serve.
+ga_init:
+        call    get_argc                ; hl = argc
+        ld      a, l
+        ld      (ga_left), a
+        xor     a
+        ld      (ga_idx), a
+        ret
+
+; get_line_a: get_line with an argument feed. While
+; arguments remain, the next argument is served as
+; the typed line (truncated to the max, like console
+; input); once they run out, input comes from the
+; console as before. Every prompt - direction,
+; names, load address, drive, the CP/M write gate,
+; even the disk-swap waits - goes through here, so
+; the argument form and the interactive form share
+; every step after the input itself, and a missing
+; item is simply asked.
+get_line_a:
+        ld      a, (ga_left)
+        or      a
+        jp      z, get_line             ; none: console
+        push    hl                      ; buffer
+        push    bc                      ; max
+        ld      a, (ga_idx)
+        call    arg_nth                 ; hl = argument
+        pop     bc                      ; b = max
+        pop     de                      ; de = buffer
+        ld      c, 0                    ; c = length
+gla_cp:
+        ld      a, b
+        or      a
+        jr      z, gla_end              ; max reached
+        ld      a, (hl)
+        or      a
+        jr      z, gla_end              ; argument end
+        ld      (de), a
+        inc     hl
+        inc     de
+        inc     c
+        dec     b
+        jr      gla_cp
+gla_end:
+        xor     a
+        ld      (de), a                 ; NUL-terminate
+        ld      a, (ga_left)
+        dec     a
+        ld      (ga_left), a
+        ld      a, (ga_idx)
+        inc     a
+        ld      (ga_idx), a
+        ld      a, c                    ; A = length
+        ret
+
 msg_banner:     db      "FCOPY - FOREIGN <-> TOSD COPY", 13, 10, 0
 msg_dirq:       db      "DIRECTION (F=FD->TOSD, T=TOSD->FD, D=DELETE ON FD)? ", 0
 msg_fsrc:       db      "FOREIGN FILE? ", 0
@@ -1359,6 +1440,8 @@ msg_delhub:     db      "DELETE IS HU-BASIC ONLY", 13, 10, 0
 
 fc_dir:         db      0
 fc_drv:         db      0
+ga_left:        db      0
+ga_idx:         db      0
 fc_fkind:       db      0
 fc_why:         db      0
 fc_first:       db      0

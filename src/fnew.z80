@@ -13,6 +13,21 @@
 ; detection is run again and its result printed as
 ; proof.
 ;
+; Argument form (roadmap 165, the roadmap-82 argument
+; service): G 4000 [C|F] [Y]. The arguments feed the
+; prompts in order (see get_line_a): the first is the
+; format answer, the second is the erase
+; confirmation. Formatting ERASES the whole disk -
+; its target is whatever happens to be inserted, not
+; something named on the command line - so the
+; confirmation is never skipped implicitly: it must
+; be given as the second argument Y, or answered at
+; the SURE (Y/N)? prompt. G 4000 F Y formats with no
+; keystroke; G 4000 F still asks SURE; G 4000 alone
+; is fully interactive, exactly as before. The TOSD
+; and Hu-BASIC refusals run before any prompt, so
+; they apply to the argument form unchanged.
+;
 ; Assemble from the tapeos/ directory. Machine
 ; variants define FMT_MZ to switch IOCS to 0xC400.
 
@@ -41,6 +56,7 @@ STAGE           equ     08000h
 fnew_main:
         ld      hl, msg_banner
         call    C_PRTMSG
+        call    ga_init                 ; argument feed
         call    fmt_detect
         jp      c, fn_ioerr
         ld      a, (fmt_kind)
@@ -56,7 +72,7 @@ fnew_main:
         call    C_PRTMSG
         ld      hl, linebuf
         ld      b, 4
-        call    get_line
+        call    get_line_a
         ld      a, (linebuf)
         ld      (fn_choice), a
         cp      'C'
@@ -73,7 +89,7 @@ fn_ask:
         call    C_PRTMSG
         ld      hl, linebuf
         ld      b, 4
-        call    get_line
+        call    get_line_a
         ld      a, (linebuf)
         cp      'Y'
         jr      z, fn_go
@@ -342,6 +358,65 @@ ff_fz:
         ld      (SECBUF + 2), a
         ret
 
+        include "src/arglib.inc"
+
+; --- argument feed (roadmap 165) ---
+
+; ga_init: snapshot the argument count. (ga_left)
+; counts down as get_line_a serves arguments;
+; (ga_idx) is the next argument to serve.
+ga_init:
+        call    get_argc                ; hl = argc
+        ld      a, l
+        ld      (ga_left), a
+        xor     a
+        ld      (ga_idx), a
+        ret
+
+; get_line_a: get_line with an argument feed. While
+; arguments remain, the next argument is served as
+; the typed line (truncated to the max, like console
+; input); once they run out, input comes from the
+; console as before. Prompts are printed either way,
+; and a missing item is simply asked - so the
+; argument form and the interactive form share every
+; step after the input itself.
+get_line_a:
+        ld      a, (ga_left)
+        or      a
+        jp      z, get_line             ; none: console
+        push    hl                      ; buffer
+        push    bc                      ; max
+        ld      a, (ga_idx)
+        call    arg_nth                 ; hl = argument
+        pop     bc                      ; b = max
+        pop     de                      ; de = buffer
+        ld      c, 0                    ; c = length
+gla_cp:
+        ld      a, b
+        or      a
+        jr      z, gla_end              ; max reached
+        ld      a, (hl)
+        or      a
+        jr      z, gla_end              ; argument end
+        ld      (de), a
+        inc     hl
+        inc     de
+        inc     c
+        dec     b
+        jr      gla_cp
+gla_end:
+        xor     a
+        ld      (de), a                 ; NUL-terminate
+        ld      a, (ga_left)
+        dec     a
+        ld      (ga_left), a
+        ld      a, (ga_idx)
+        inc     a
+        ld      (ga_idx), a
+        ld      a, c                    ; A = length
+        ret
+
 oem_bytes:      db      "TOSFAT  "
 volid_bytes:    db      031h, 053h, 05fh, 054h
 lbl_bytes:      db      "TOS FAT12  "
@@ -362,4 +437,6 @@ msg_abort:      db      "ABORTED", 13, 10, 0
 msg_ioerr:      db      "DISK ERROR", 13, 10, 0
 
 fn_choice:      db      0
+ga_left:        db      0
+ga_idx:         db      0
 linebuf:        ds      72

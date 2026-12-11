@@ -12,6 +12,17 @@
 ; "FILE?" prompts (empty line quits). Each file is shown
 ; and confirmed before it is deleted.
 ;
+; Argument form (roadmap 165, the roadmap-82 argument
+; service): G 4000 [0|1] NAME [NAME ...]. A leading
+; 0/1 argument is the drive (default FD); the rest are
+; file names. Each named file is shown and deleted
+; WITHOUT the DELETE? confirmation: the command line
+; names the targets deliberately, so the line itself
+; is the confirmation (the interactive loop keeps its
+; per-file prompt). A bad or missing name is reported
+; and the remaining names still run. With no arguments
+; DEL is fully interactive, exactly as before.
+;
 ; A legacy FD is migrated to FS1 first (the in-place
 ; migration of spec 3.7 lives in this program family, not
 ; in the resident layer). A legacy RAMDISK cannot be
@@ -40,15 +51,18 @@ IDXBUF          equ     06900h
 del_main:
         ld      hl, msg_banner
         call    C_PRTMSG
+        call    da_start                ; argument mode?
+        jr      nc, del_beg             ; yes: drive set
         call    ask_drive               ; -> (fs_drv)
         jp      c, del_exit
+del_beg:
         call    fs_begin
         jp      c, del_notosd
         ld      a, (fs_mode)
         cp      2
         jp      z, del_damaged
         or      a
-        jp      nz, del_loop            ; FS1: ready
+        jp      nz, del_toloop          ; FS1: ready
         ; legacy medium
         ld      a, (fs_drv)
         or      a
@@ -58,10 +72,14 @@ del_main:
         call    flush_fd
         ld      hl, msg_migrated
         call    C_PRTMSG
-        jp      del_loop
+        jp      del_toloop
 del_leg_rd:
         ld      hl, msg_legrd
         call    C_PRTMSG
+del_toloop:
+        ld      a, (da_on)
+        or      a
+        jp      nz, del_aloop
 del_loop:
         ld      hl, msg_fileq
         call    C_PRTMSG
@@ -135,10 +153,10 @@ del_free:
         call    C_PRTMSG
         ld      a, (dl_warn)
         or      a
-        jp      z, del_loop
+        jp      z, del_next
         ld      hl, msg_warnfull
         call    C_PRTMSG
-        jp      del_loop
+        jp      del_next
 del_badname:
         ld      hl, msg_badname
         call    C_PRTMSG
@@ -227,6 +245,98 @@ pe_done:
         call    C_HEX16
         jp      C_CRLF
 
+        include "src/arglib.inc"
+
+; --- argument mode (roadmap 165) ---
+
+; da_start: read the argument service. With at least
+; one argument: (da_on) = 1, a leading single-char
+; "0"/"1" argument becomes the drive (default FD),
+; (da_idx) = the first file argument, (da_cnt) =
+; argc, and carry returns clear. No arguments: carry
+; set, and the caller runs the interactive prompts.
+da_start:
+        call    get_argc                ; hl = argc
+        ld      a, l
+        or      a
+        scf
+        ret     z                       ; no args
+        ld      (da_cnt), a
+        ld      a, 1
+        ld      (da_on), a
+        xor     a
+        ld      (da_idx), a
+        ld      (fs_drv), a             ; default FD
+        call    arg_nth                 ; hl = argv[0]
+        ret     c                       ; (cannot happen)
+        ld      a, (hl)
+        cp      '0'
+        jr      z, da_maybedrv
+        cp      '1'
+        jr      nz, da_done
+da_maybedrv:
+        push    af                      ; the digit
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      z, da_isdrv             ; exactly "0"/"1"
+        pop     af
+        jr      da_done                 ; a file name
+da_isdrv:
+        pop     af
+        sub     '0'
+        ld      (fs_drv), a
+        ld      a, 1
+        ld      (da_idx), a
+da_done:
+        or      a                       ; carry clear
+        ret
+
+; del_next: where del_do lands after a delete. The
+; interactive loop re-prompts; argument mode advances
+; to the next name.
+del_next:
+        ld      a, (da_on)
+        or      a
+        jp      z, del_loop
+        ld      a, (da_idx)
+        inc     a
+        ld      (da_idx), a
+        jp      del_aloop
+
+; del_aloop: the argument-mode file loop. Every
+; remaining argument is a file name; its entry is
+; shown, then the file is deleted through the shared
+; del_do WITHOUT the DELETE? confirmation (the
+; command line is the confirmation - see the header).
+; Errors are reported per file and the loop goes on.
+del_aloop:
+        ld      a, (da_idx)
+        ld      hl, da_cnt
+        cp      (hl)
+        jp      nc, del_exit            ; no names left
+        call    arg_nth                 ; hl = the name
+        jp      c, del_exit             ; (cannot happen)
+        call    parse_name
+        jr      c, da_badname
+        call    find_entry
+        jr      c, da_notfound
+        ld      (dl_entry), hl
+        call    prt_entry
+        jp      del_do
+da_badname:
+        ld      hl, msg_badname
+        call    C_PRTMSG
+        jr      da_adv
+da_notfound:
+        ld      hl, msg_notfound
+        call    C_PRTMSG
+da_adv:
+        ld      a, (da_idx)
+        inc     a
+        ld      (da_idx), a
+        jr      del_aloop
+
 msg_banner:
         db      "DEL - FS1 DELETE UTILITY", 13, 10, 0
 msg_driveq:
@@ -259,4 +369,7 @@ msg_warnfull:
 
 dl_entry:       dw      0
 dl_warn:        db      0
+da_on:          db      0
+da_idx:         db      0
+da_cnt:         db      0
 linebuf:        ds      40

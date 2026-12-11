@@ -16,6 +16,13 @@
 ; Run: R REBUILD, then G 4000. REBUILD asks for the drive
 ; (0 = FD, 1 = RAMDISK; empty = FD) and prints a summary:
 ; FILES (live entries), FREE units and EXTENTS written.
+;
+; Argument form (roadmap 165, the roadmap-82 argument
+; service): G 4000 [0|1] - the argument is the drive,
+; judged by its first byte exactly like the interactive
+; answer; an invalid argument exits silently, exactly
+; like an invalid answer. With no argument the DRIVE?
+; prompt runs as before.
 ; If the free space is shattered into more than 62
 ; extents, only the first 62 (in address order) are
 ; registered and the rest leaks until files are deleted -
@@ -44,8 +51,16 @@ RB_TBL          equ     06a00h          ; (start, units) x 127
 rb_main:
         ld      hl, msg_banner
         call    C_PRTMSG
+        call    ra_start                ; argument mode?
+        jr      nc, rb_chk              ; yes: drive set
         call    ask_drive               ; -> (fs_drv)
         jp      c, rb_exit
+        jr      rb_beg
+rb_chk:
+        ld      a, (fs_drv)
+        inc     a
+        jp      z, rb_exit              ; invalid argument
+rb_beg:
         call    fs_begin
         jp      c, rb_notosd
         ld      a, (fs_mode)
@@ -502,6 +517,45 @@ rb_header:
         or      1                       ; flag bit0: FS1 index
         ld      (DIRBUF + 14), a
         jp      dir_save_n
+
+        include "src/arglib.inc"
+
+; ra_start: argument-mode setup (roadmap 165). With
+; at least one argument, the drive comes from
+; argv[0]'s first byte ('0' = FD, '1' = RAMDISK - the
+; interactive answer's first-byte rule) and carry
+; returns clear; any other byte stores 0FFh in
+; (fs_drv) as the invalid marker, which rb_main
+; treats exactly like an invalid interactive answer
+; (a silent exit). No arguments: carry set, and the
+; caller runs the DRIVE? prompt.
+ra_start:
+        call    get_argc                ; hl = argc
+        ld      a, l
+        or      a
+        scf
+        ret     z                       ; no args
+        xor     a
+        call    arg_nth                 ; hl = argv[0]
+        ret     c                       ; (cannot happen)
+        ld      a, (hl)
+        cp      '0'
+        jr      z, ra_fd
+        cp      '1'
+        jr      z, ra_rd
+        ld      a, 0ffh                 ; invalid marker
+        ld      (fs_drv), a
+        or      a
+        ret
+ra_fd:
+        xor     a
+        ld      (fs_drv), a
+        ret
+ra_rd:
+        ld      a, 1
+        ld      (fs_drv), a
+        or      a
+        ret
 
 msg_banner:
         db      "REBUILD - FS1 INDEX REBUILD", 13, 10, 0

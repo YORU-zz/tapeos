@@ -11,6 +11,15 @@
 ;              free space (roadmap 56)
 ; FDIR never writes to the disk.
 ;
+; Argument form (roadmap 165, the roadmap-82 argument
+; service): FDIR has no interactive input at all -
+; no drive choice (the FD is fixed) and no prompt -
+; so there is nothing for an argument to supply. The
+; argument service is still read at startup (the 82
+; consumer connection, like every other command),
+; and the listing is identical with or without
+; arguments.
+;
 ; Assemble from the tapeos/ directory. Machine
 ; variants define FMT_MZ to switch IOCS to 0xC400.
 
@@ -39,6 +48,9 @@ STAGE           equ     08000h
 fdir_main:
         ld      hl, msg_banner
         call    C_PRTMSG
+        call    get_argc                ; (roadmap 165:
+                                        ; read and unused -
+                                        ; see the header)
         call    fmt_detect
         jp      c, fd_err
         ld      a, (fmt_kind)
@@ -604,6 +616,8 @@ fhu_pn:
         inc     hl
         djnz    fhu_pn
         ret
+
+        include "src/arglib.inc"
 
 msg_banner:     db      "FDIR - FOREIGN DISK LIST", 13, 10, 0
 msg_unknown:    db      "FORMAT: UNKNOWN", 13, 10, 0
