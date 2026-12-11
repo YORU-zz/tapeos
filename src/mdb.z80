@@ -114,7 +114,9 @@ STAGE           equ     08000h          ; file staging
 SIGBLK          equ     0e680h          ; verification block
 STUBHOME        equ     08000h          ; chain stub runs here
 STUBPAR         equ     07f00h          ; chain stub parameters
-                                        ; (clear of the stack's reach)
+                                        ; (clear of the stack's reach);
+                                        ; +10 holds the return address
+                                        ; planted for SCED (rm 222)
 
 MAXLINES        equ     256
 MAXLEN          equ     80
@@ -4891,6 +4893,21 @@ cs_units:
         ld      a, 1
         call    state_save
         jp      c, cs_fail
+        ; Plant, for SCED, the return address the shell
+        ; planted for us: the cell our entry SP points at
+        ; (kept in save_sp) holds it - kern_return on the
+        ; separated shell, the G path's own return point
+        ; on a single-image one. SCED saves its entry SP
+        ; and RETs through that cell on exit, so the chain
+        ; takes the ordinary program-return path (front
+        ; restore included). Before roadmap 222 the stub
+        ; planted nothing and set SP = STAGE, so SCED's
+        ; exit RET read the staged file's first 2 bytes.
+        ld      hl, (save_sp)
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (STUBPAR + 10), de
         ld      hl, stubimg
         ld      de, STUBHOME
         ld      bc, stubend - stubimg
@@ -4912,7 +4929,11 @@ name_sced:
 ; The chain loader stub. It is copied to STUBHOME and
 ; run from there; it uses only relative jumps internally
 ; (its absolute references are the IOCS table and the
-; fixed STUBPAR block), so it survives the move.
+; fixed STUBPAR block), so it survives the move. When the
+; load completes it hands SCED an entry stack whose single
+; cell (in STUBPAR, clear of SCED's staging, work areas
+; and stack reach) holds the shell's return address, so
+; SCED's exit RET returns to the shell like any G launch.
 stubimg:
         ld      sp, 08000h
 stub_lp:
@@ -4942,6 +4963,10 @@ stub_nx:
         ld      (STUBPAR + 0), hl
         jr      stub_lp
 stub_go:
+        ld      sp, STUBPAR + 10        ; SCED's entry SP: its
+                                        ; exit restores this SP and
+                                        ; RETs through the planted
+                                        ; return address at +10
         ld      hl, (STUBPAR + 8)       ; load address
         jp      (hl)
 stubend:
