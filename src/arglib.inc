@@ -21,7 +21,13 @@
 ;   arg_nth   A = index -> HL = argv[A] string, carry clear;
 ;              index >= argc -> HL = 0, carry set. BC preserved.
 
+; common.inc already defines C_ARGADR (as IOCS_BASE + 3 *
+; I_ARGADR, the same value); a program that includes both
+; (PRT is the first, roadmap 172) must not see a duplicate
+; definition.
+        IF      NOT DEFINED C_ARGADR
 C_ARGADR        equ     IOCS_BASE + 3 * 32
+        ENDIF
 
 ; get_argc: HL = argc
 get_argc:

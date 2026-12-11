@@ -7,6 +7,11 @@
 ; prt_init / prt_byte at the bottom of this file.
 ;
 ; Usage: R PRT / G 4000, then answer the FILE? prompt.
+; Argument form (roadmap 172, consuming the roadmap 82
+; argument service): G 4000 FILE prints FILE with no
+; prompt - exactly as if the name had been typed at FILE?.
+; Only argv[0] is consumed; further arguments are ignored.
+; With no argument the FILE? prompt runs as before.
 ; The file comes from the FD (drive 0). Two kinds of file:
 ;
 ;   text    printed as-is, except that a lone LF is expanded
@@ -39,11 +44,14 @@ prt_main:
         call    prt_init
         ld      hl, msg_banner
         call    C_PRTMSG
+        call    arg_fetch               ; argument? (roadmap 172)
+        jr      nc, pm_name             ; yes: LINEBUF + a = len
         ld      hl, msg_fileq
         call    C_PRTMSG
         ld      hl, LINEBUF
         ld      b, 64
         call    C_GETLIN                ; a = length
+pm_name:
         or      a
         ret     z                       ; empty: back to shell
         call    parse_name
@@ -58,6 +66,51 @@ prt_first_eof:
         or      a
         jp      nz, prt_diskerr
         jp      prt_ok                  ; empty file: count 0
+
+; ---------------------------------------------------------------
+; Command-line argument (roadmap 172, consuming roadmap 82).
+; ---------------------------------------------------------------
+        include "src/arglib.inc"
+
+; arg_fetch: when the shell passed an argument, copy argv[0]
+; into LINEBUF (exactly what GETLIN would have left there)
+; and return a = its length with carry clear. Carry set
+; when there is no argument (or it is empty), so the caller
+; runs the FILE? prompt as before. Only argv[0] is
+; consumed; further arguments are ignored (the SCED / MCED
+; / MDB convention). The copy is capped at 64 characters,
+; the same cap GETLIN is called with.
+arg_fetch:
+        call    get_argc                ; hl = argc
+        ld      a, l
+        or      a
+        jr      z, af_none
+        xor     a
+        call    arg_nth                 ; hl = argv[0]
+        jr      c, af_none
+        ld      de, LINEBUF
+        ld      b, 64
+        ld      c, 0                    ; c = copied length
+af_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, af_done
+        ld      (de), a
+        inc     hl
+        inc     de
+        inc     c
+        djnz    af_lp
+af_done:
+        xor     a
+        ld      (de), a                 ; NUL terminate
+        ld      a, c                    ; a = length
+        or      a
+        jr      z, af_none              ; empty arg = no arg
+        and     a                       ; carry clear
+        ret
+af_none:
+        scf
+        ret
 
 ; ---------------------------------------------------------------
 ; parse_name: LINEBUF -> PRTNAME (10 bytes, space padded,
