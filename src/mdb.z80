@@ -46,7 +46,8 @@
 ; Keys: j/k line, SPACE/b page, g/G top/bottom, h/l
 ; horizontal scroll, TAB or n / N link select, ENTER
 ; follow, u or BS history back, e edit in SCED (chain
-; load, state saved to the MDBSTATE file), o open file,
+; load; SCED's exit returns here and the session
+; resumes from MDBSTATE, roadmap 230), o open file,
 ; d drive 0/1, q quit.
 ;
 ; Memory map (main RAM):
@@ -195,6 +196,8 @@ OVL_COPYROW     equ     OVLBASE + 18    ; pair-aware raw draw
 OVL_ORDPRE      equ     OVLBASE + 21    ; pair ordinal count
 OVL_EMITKJ      equ     OVLBASE + 24    ; scanner pair emit
 OVL_EMITINIT    equ     OVLBASE + 27    ; reset emit ordinal
+OVL_CHAIN       equ     OVLBASE + 30    ; (230) SCED chain
+                                        ; return-route prep
 
         org     04000h
 
@@ -4338,6 +4341,7 @@ od_fail:
 kj_font_init:
         xor     a
         ld      (kj_state), a
+        ld      (kj_ovl), a
         ; NAMEBUF is parked in STATBUF (dead mid-open:
         ; the status line is rebuilt at the next redraw)
         ld      hl, NAMEBUF
@@ -4363,6 +4367,11 @@ kj_font_init:
         pop     af
         jp      c, kjf_done
 kjf_setup:
+        ; (230) the overlay image is resident even when
+        ; SETUP fails (no font): the chain return-route
+        ; prep lives there and needs no font
+        ld      a, 1
+        ld      (kj_ovl), a
         call    OVL_SETUP
         jp      c, kjf_done
         ld      a, 1
@@ -5229,24 +5238,35 @@ cs_units:
         ld      (STUBPAR + 4), hl       ; dst = load address
         ld      a, (cur_drv)
         ld      (STUBPAR + 6), a
-        ld      a, 1
-        call    state_save
-        jp      c, cs_fail
-        ; Plant, for SCED, the return address the shell
-        ; planted for us: the cell our entry SP points at
-        ; (kept in save_sp) holds it - kern_return on the
-        ; separated shell, the G path's own return point
-        ; on a single-image one. SCED saves its entry SP
-        ; and RETs through that cell on exit, so the chain
-        ; takes the ordinary program-return path (front
-        ; restore included). Before roadmap 222 the stub
-        ; planted nothing and set SP = STAGE, so SCED's
-        ; exit RET read the staged file's first 2 bytes.
+        ; Plant, for SCED, a return address in the cell
+        ; at STUBPAR + 10: SCED saves its entry SP and
+        ; RETs through that cell on exit (roadmap 222).
+        ; The address the shell planted for us - the cell
+        ; our entry SP points at (kept in save_sp) holds
+        ; it, kern_return on the separated shell, the G
+        ; path's own return point on a single-image one -
+        ; is the fallback. When the overlay is resident
+        ; it first tries to plant the MDB return stub
+        ; instead (roadmap 230): SCED's exit then reloads
+        ; MDB, whose entry resumes this session from
+        ; MDBSTATE and redraws the edited document. The
+        ; prep runs before state_save, whose staging
+        ; block overwrites the overlay's head.
         ld      hl, (save_sp)
         ld      e, (hl)
         inc     hl
-        ld      d, (hl)
+        ld      d, (hl)                 ; DE = shell return
+        ld      a, (kj_ovl)
+        or      a
+        jr      z, cs_plant
+        call    OVL_CHAIN
+        jr      cs_state
+cs_plant:
         ld      (STUBPAR + 10), de
+cs_state:
+        ld      a, 1
+        call    state_save
+        jp      c, cs_fail
         ld      hl, stubimg
         ld      de, STUBHOME
         ld      bc, stubend - stubimg
@@ -5644,6 +5664,7 @@ st_sel: ds      2
 st_flag: ds     1
 st_name: ds     10
 kj_state: ds    1                       ; (203) kanji available
+kj_ovl: ds      1                       ; (230) overlay resident
 kj_rowhit: ds   1                       ; row drew a glyph
 kj_ord: ds      1                       ; pair ordinal (draw)
 kj_trail: ds    1                       ; pair trail byte

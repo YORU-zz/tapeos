@@ -53,6 +53,14 @@
 ;                   returns D = the new sc_out.
 ;   +27 OVL_EMITINIT reset the emit ordinal (called at
 ;                   each scan start).
+;   +30 OVL_CHAIN   (roadmap 230) SCED chain return-
+;                   route prep: DE = the shell return
+;                   address MDB was launched with.
+;                   Plants the return address SCED will
+;                   RET through (STUBPAR + 10): the MDB
+;                   return stub when the MDB file is on
+;                   the current drive, else DE itself
+;                   (the roadmap 222 shell return).
 ;
 ; Display model (from the KANJI demo, roadmap 26): a
 ; kanji cell's text cell is blanked and the glyph is
@@ -119,6 +127,7 @@ FNT_BLOCKS      equ     247             ; ledger size (256B blocks)
         jp      ovl_ordpre
         jp      ovl_emitkj
         jp      ovl_emitinit
+        jp      ovl_chain
 
 ; ---------------------------------------------------------------
 ; EMM pool access (driver services via EPADR).
@@ -1169,6 +1178,131 @@ ovem_adv:
         inc     a
         ld      d, a
         ret
+
+; ---------------------------------------------------------------
+; OVL_CHAIN (roadmap 230): the MDB return route.
+;
+; MDB's chain_sced plants a return address for SCED at
+; STUBPAR + 10; SCED saves its entry SP and RETs through
+; that cell on exit (roadmap 222). Planting the shell's
+; own return address there (the 222 form) lands the user
+; at the shell prompt after editing, with no route back
+; into MDB short of relaunching it. This prep instead
+; plants a small return stub, resident at RETHOME in the
+; 07f00h page (clear of SCED's work areas, which end at
+; NAMEBUF/TMPBUF in the 07e00h page, of the 08000h
+; staging SCED overwrites, and of the stack's reach -
+; the same premise roadmap 222 already relies on for the
+; STUBPAR + 10 cell itself). On SCED's exit the stub
+; reloads the MDB file over the editor and jumps to its
+; entry with an entry stack whose cell holds the shell
+; return address, so MDB resumes the session from
+; MDBSTATE (document reloaded, edits reflected) and its
+; own quit still returns to the shell normally. The
+; contract is editor-agnostic - any editor that saves
+; its entry SP and RETs through the planted cell comes
+; back here - which is what KSCED (roadmap 227) will
+; inherit.
+;
+; DE = shell return address. The caller has already run
+; fs_begin on the current drive (the drive SCED was
+; found on); the MDB file is looked up on the same
+; drive. When it is not there, DE is planted as-is and
+; the chain keeps the roadmap 222 behaviour. Runs
+; before MDB's state_save, whose staging block would
+; overwrite this overlay's head.
+; ---------------------------------------------------------------
+STUBPAR         equ     07f00h          ; MDB chain stub params
+RETPAR          equ     07f10h          ; return stub params:
+                                        ; +0 unit, +2 units,
+                                        ; +4 dst, +6 drive,
+                                        ; +8 load address,
+                                        ; +10 shell return cell
+RETHOME         equ     07f20h          ; return stub runs here
+C_DREAD         equ     0e400h + 3 * 15
+C_RREAD         equ     0e400h + 3 * 24
+
+ovl_chain:
+        ld      (RETPAR + 10), de       ; shell return cell
+        ld      hl, ov_name_mdb
+        call    CB_FIND                 ; HL = entry
+        jr      c, ov_ch_shell
+        push    hl
+        pop     iy                      ; IY = entry
+        ld      l, (iy + 10)            ; start unit
+        ld      h, (iy + 11)
+        ld      (RETPAR + 0), hl
+        ld      l, (iy + 12)            ; size
+        ld      h, (iy + 13)
+        ld      a, h
+        or      l
+        jr      z, ov_ch_u0
+        dec     hl
+        ld      l, h
+        ld      h, 0
+        inc     hl                      ; units = ceil/256
+ov_ch_u0:
+        ld      (RETPAR + 2), hl
+        ld      l, (iy + 14)            ; load address
+        ld      h, (iy + 15)
+        ld      (RETPAR + 4), hl        ; dst
+        ld      (RETPAR + 8), hl
+        call    CB_GETD
+        ld      (RETPAR + 6), a         ; drive
+        ld      hl, ov_retimg
+        ld      de, RETHOME
+        ld      bc, ov_retend - ov_retimg
+        ldir
+        ld      hl, RETHOME
+        ld      (STUBPAR + 10), hl
+        ret
+ov_ch_shell:
+        ld      hl, (RETPAR + 10)
+        ld      (STUBPAR + 10), hl
+        ret
+ov_name_mdb:
+        db      "MDB       "
+
+; The return stub image. Copied to RETHOME and run from
+; there on the editor's exit; it uses only relative
+; jumps internally (its absolute references are the IOCS
+; table and the fixed RETPAR block), so it survives the
+; move - the same shape as MDB's chain loader stub.
+ov_retimg:
+        ld      sp, 08000h
+ov_ret_lp:
+        ld      hl, (RETPAR + 2)        ; units left
+        ld      a, h
+        or      l
+        jr      z, ov_ret_go
+        ld      de, (RETPAR + 0)        ; unit
+        ld      hl, (RETPAR + 4)        ; destination
+        ld      a, (RETPAR + 6)         ; drive
+        or      a
+        jr      z, ov_ret_fd
+        call    C_RREAD
+        jr      ov_ret_nx
+ov_ret_fd:
+        call    C_DREAD
+ov_ret_nx:
+        ld      hl, (RETPAR + 0)
+        inc     hl
+        ld      (RETPAR + 0), hl
+        ld      hl, (RETPAR + 4)
+        inc     h                       ; dst += 256
+        ld      (RETPAR + 4), hl
+        ld      hl, (RETPAR + 2)
+        dec     hl
+        ld      (RETPAR + 2), hl
+        jr      ov_ret_lp
+ov_ret_go:
+        ld      sp, RETPAR + 10         ; MDB's entry SP:
+                                        ; its quit RETs
+                                        ; through the shell
+                                        ; return cell
+        ld      hl, (RETPAR + 8)        ; load address
+        jp      (hl)
+ov_retend:
 
 ; ---------------------------------------------------------------
 ; Data and work area.
