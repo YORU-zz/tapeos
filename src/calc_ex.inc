@@ -174,6 +174,11 @@ EX_SVC_LINEIN   equ     29      ; line_input: (EX_ED_PROMPT)
 EX_SVC_ROW24    equ     30      ; row24_msg: hl = message,
                                 ; shown on row 24 at once
                                 ; (the '/' M prompt shape)
+; --- appended in 213 (Ctrl+Y cell pointing) ---
+EX_SVC_DRAWALL  equ     31      ; draw_all: redraw the grid
+                                ; and status rows
+EX_SVC_ADJVIEW  equ     32      ; adjust_view: keep the
+                                ; cursor inside the window
 
 ; Register convention for service calls: hl/de
 ; carry arguments as documented per service; bc
@@ -287,6 +292,22 @@ EX_NAME_MAX     equ     32
 ; clear when it handled the key; the body redraws
 ; the edit line either way. Carry set declines and
 ; the key is ignored, exactly as before 225.
+;
+; Ctrl+Y cell pointing (213) does not ride this
+; hook: the line hook is not EMM-swapped, and the
+; pointing loop needs the module resident for its
+; whole run, so the body dispatches it as EXCLAY
+; command-entry feature 5 through the auto-load
+; stub instead (only while a cell entry is being
+; edited; file-name prompts ignore Ctrl+Y). The
+; feature moves the body cursor as a pointing
+; cursor (EX_SVC_ADJVIEW / EX_SVC_DRAWALL redraw),
+; RETURN appends the pointed reference to
+; EX_LINEBUF, ESC cancels untouched, and the
+; cursor returns to the edited cell either way.
+; Result code in A: 0 inserted, 1 no room to
+; append, 2 cancelled; module unavailable is the
+; stub's explicit NO EXCLAY and editing continues.
 ;
 ; --- evicted features and auto-load (225) ------------------------
 ; A feature evicted from the body (CSV export /

@@ -352,6 +352,8 @@ ex_svc:
         dw      fpacc_to_int    ; 28
         dw      line_input      ; 29 (211: EXCLAY /W prompt)
         dw      row24_msg       ; 30 (211: EXCLAY /F prompt)
+        dw      draw_all        ; 31 (213: cell pointing)
+        dw      adjust_view     ; 32 (213: cell pointing)
 
 ; ---------------------------------------------------------------
 ; Entry. The shell's G command calls here; RET returns.
@@ -656,33 +658,31 @@ mv_left:
         jr      z, main_loop
         dec     a
         ld      (cur_col), a
-        call    adjust_view
-        call    draw_all
-        jr      main_loop
+        jr      mv_redraw
 mv_right:
         ld      a, (cur_col)
         cp      MAXCOL - 1
         jr      z, main_loop
         inc     a
         ld      (cur_col), a
-        call    adjust_view
-        call    draw_all
-        jr      main_loop
+        jr      mv_redraw
 mv_up:
         ld      a, (cur_row)
         or      a
         jr      z, main_loop
         dec     a
         ld      (cur_row), a
-        call    adjust_view
-        call    draw_all
-        jp      main_loop
+        jr      mv_redraw
 mv_down:
         ld      a, (cur_row)
         cp      MAXROW - 1
         jp      z, main_loop
         inc     a
         ld      (cur_row), a
+        jr      mv_redraw
+; mv_redraw: shared navigate-move tail (213
+; compression funding the Ctrl+Y dispatch).
+mv_redraw:
         call    adjust_view
         call    draw_all
         jp      main_loop
@@ -690,9 +690,7 @@ mv_home:
         xor     a
         ld      (cur_row), a
         ld      (cur_col), a
-        call    adjust_view
-        call    draw_all
-        jp      main_loop
+        jr      mv_redraw
 
 ; Ctrl+A (205): to the head of the row (column A).
 ; The key codes xmil delivers cannot tell Ctrl+
@@ -701,9 +699,7 @@ mv_home:
 mv_rowhead:
         xor     a
         ld      (cur_col), a
-        call    adjust_view
-        call    draw_all
-        jp      main_loop
+        jr      mv_redraw
 
 ; ROLL UP (006h, the same code as Ctrl+F) and
 ; ROLL DOWN (002h, Ctrl+B) (205): move one screen
@@ -722,9 +718,7 @@ mv_pgdn:
         ld      a, MAXROW - 1
 mv_pg_st:
         ld      (cur_row), a
-        call    adjust_view
-        call    draw_all
-        jp      main_loop
+        jr      mv_redraw
 
 ; Ctrl+G (205): jump to the last row that holds a
 ; cell (any column); on an empty sheet the cursor
@@ -763,9 +757,7 @@ mvl_dn:
         jp      z, main_loop            ; empty sheet: stay
         ld      a, c
         ld      (cur_row), a
-        call    adjust_view
-        call    draw_all
-        jp      main_loop
+        jp      mv_redraw
 
 ; ENTER in navigate mode: a button cell fires; any other
 ; cell opens the editor prefilled with its text.
@@ -5252,6 +5244,8 @@ li_loop:
         jr      z, li_tab
         cp      K_BS
         jr      z, li_bs
+        cp      019h                    ; Ctrl+Y (213)
+        jr      z, li_point
         cp      020h
         jr      nc, li_print
         ; (225) other control keys are offered to the
@@ -5263,6 +5257,34 @@ li_loop:
         ; keys are ignored, exactly as before 225.
         scf
         call    OVL_LINE
+        jr      li_loop
+; Ctrl+Y (213): cell pointing, only while a cell
+; entry is being edited (tab_ok armed by
+; edit_entry); at file-name and other prompts the
+; key is ignored. EXCLAY feature 5 runs the
+; pointing loop and appends the reference to
+; LINEBUF; the module auto-loads like '/' W.
+; Unavailable (no EXCLAY file, foreign resident)
+; is explicit: NO EXCLAY on the message row,
+; shown when the edit line gives the row back,
+; and editing continues untouched.
+li_point:
+        ld      a, (tab_ok)
+        or      a
+        jr      z, li_loop
+        ld      a, 5
+        call    lay_core
+        cp      0ffh
+        jr      z, li_noex
+        cp      1
+        jr      nz, li_loop             ; 0 inserted, 2 cancel
+        ld      hl, msg_err             ; no room to append
+        jr      li_msg
+li_noex:
+        ld      hl, msg_noexclay
+li_msg:
+        ld      a, A_ERR
+        call    set_msg
         jr      li_loop
 li_print:
         cp      07fh

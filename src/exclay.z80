@@ -39,6 +39,10 @@
 ;   4  '/' M (212): move-after-entry direction
 ;      prompt; one key N/U/D/L/R sets EX_MV_MODE,
 ;      anything else keeps it. Silent (2).
+;   5  Ctrl+Y (213): cell pointing while a cell
+;      entry is edited; cursor keys pick a cell,
+;      RETURN appends its reference to the edit
+;      line, ESC cancels untouched.
 ; There is no background colour: only the low
 ; 3 attribute bits are displayed safely, so the
 ; format byte's reverse bit (bit 5) is reserved
@@ -94,6 +98,8 @@ lay_cmd:
         jp      z, lay_paste
         dec     a
         jp      z, lay_move
+        dec     a
+        jp      z, lay_point
         ld      a, 1                    ; unknown feature
         ret
 
@@ -670,6 +676,182 @@ lay_mv_cur:
         db      " (N/U/D/L/R)", 0
 lay_mv_letters:
         db      "NUDLR"
+
+
+; ---------------------------------------------------------------
+; Ctrl+Y cell pointing (213): command-entry
+; feature 5, dispatched by the body's line_input
+; only while a cell entry is being edited (the
+; tab_ok arming); file-name prompts never reach
+; here. The cursor keys move a pointing cursor
+; over the sheet (the body cursor itself, so the
+; grid and status line follow), RETURN appends
+; the pointed reference (e.g. B12) to the edit
+; line, ESC cancels with the edit line untouched.
+; Either way the cursor returns to the cell being
+; edited. A = 0 inserted / 2 cancelled / 1 the
+; reference would exceed EX_MAXTEXT (nothing
+; appended).
+; ---------------------------------------------------------------
+lay_point:
+        ld      a, (EX_CUR_ROW)
+        ld      (lp_row), a
+        ld      a, (EX_CUR_COL)
+        ld      (lp_col), a
+lp_loop:
+        ld      a, EX_SVC_ADJVIEW
+        call    svc
+        ld      a, EX_SVC_DRAWALL
+        call    svc
+        ; prompt: "POINT B12 ENTER=OK ESC=CANCEL"
+        ld      hl, lp_str
+        ld      de, lp_buf
+        ld      bc, 6
+        ldir                    ; "POINT "
+        ld      a, (EX_CUR_COL)
+        add     a, 'A'
+        ld      (de), a
+        inc     de
+        ld      a, (EX_CUR_ROW)
+        inc     a
+        cp      10
+        jr      c, lp_one
+        ld      b, '0' - 1
+lp_tl:
+        inc     b
+        sub     10
+        jr      nc, lp_tl
+        add     a, 10
+        ld      c, a
+        ld      a, b
+        ld      (de), a
+        inc     de
+        ld      a, c
+lp_one:
+        add     a, '0'
+        ld      (de), a
+        inc     de
+        ld      hl, lp_str2
+        ld      bc, 21
+        ldir                    ; " ENTER=OK ESC=CANCEL",0
+        ld      hl, lp_buf
+        ld      a, EX_SVC_ROW24
+        call    svc
+        call    0e403h          ; IOCS KEYIN
+        cp      01bh            ; ESC: cancel
+        jr      z, lp_cancel
+        cp      00dh            ; RETURN: insert
+        jr      z, lp_insert
+        cp      01dh            ; LEFT
+        jr      z, lp_left
+        cp      01ch            ; RIGHT
+        jr      z, lp_right
+        cp      01eh            ; UP
+        jr      z, lp_up
+        cp      01fh            ; DOWN
+        jp      nz, lp_loop
+        ld      a, (EX_CUR_ROW)
+        cp      EX_MAXROW - 1
+        jp      z, lp_loop
+        inc     a
+        ld      (EX_CUR_ROW), a
+        jp      lp_loop
+lp_up:
+        ld      a, (EX_CUR_ROW)
+        or      a
+        jp      z, lp_loop
+        dec     a
+        ld      (EX_CUR_ROW), a
+        jp      lp_loop
+lp_left:
+        ld      a, (EX_CUR_COL)
+        or      a
+        jp      z, lp_loop
+        dec     a
+        ld      (EX_CUR_COL), a
+        jp      lp_loop
+lp_right:
+        ld      a, (EX_CUR_COL)
+        cp      EX_MAXCOL - 1
+        jp      z, lp_loop
+        inc     a
+        ld      (EX_CUR_COL), a
+        jp      lp_loop
+lp_cancel:
+        call    lp_restore
+        ld      a, 2            ; silent cancel
+        ret
+lp_insert:
+        ; reference text length: 2 or 3
+        ld      a, (EX_CUR_ROW)
+        cp      9
+        ld      b, 2
+        jr      c, lp_len
+        inc     b
+lp_len:
+        ld      a, (EX_ED_LEN)
+        add     a, b
+        cp      EX_MAXTEXT + 1
+        jr      c, lp_fits
+        call    lp_restore
+        ld      a, 1            ; ERROR: no room
+        ret
+lp_fits:
+        ld      hl, EX_LINEBUF
+        ld      a, (EX_ED_LEN)
+        ld      e, a
+        ld      d, 0
+        add     hl, de          ; hl = append point
+        ld      a, (EX_CUR_COL)
+        add     a, 'A'
+        ld      (hl), a
+        inc     hl
+        ld      a, (EX_CUR_ROW)
+        inc     a
+        cp      10
+        jr      c, lp_i1
+        ld      b, '0' - 1
+lp_itl:
+        inc     b
+        sub     10
+        jr      nc, lp_itl
+        add     a, 10
+        ld      c, a
+        ld      a, b
+        ld      (hl), a
+        inc     hl
+        ld      a, c
+lp_i1:
+        add     a, '0'
+        ld      (hl), a
+        ld      a, l             ; LINEBUF is page-
+        inc     a               ; aligned: offset+1
+        ld      (EX_ED_LEN), a
+        call    lp_restore
+        xor     a               ; OK
+        ret
+; lp_restore: cursor back to the edited cell and
+; the grid redrawn (the body redraws the edit
+; line on return).
+lp_restore:
+        ld      a, (lp_row)
+        ld      (EX_CUR_ROW), a
+        ld      a, (lp_col)
+        ld      (EX_CUR_COL), a
+        ld      a, EX_SVC_ADJVIEW
+        call    svc
+        ld      a, EX_SVC_DRAWALL
+        jp      svc
+lp_str:
+        db      "POINT "
+lp_str2:
+        db      " ENTER=OK ESC=CANCEL", 0
+lp_buf:
+        ds      32
+lp_row:
+        db      0
+lp_col:
+        db      0
 
 
 lay_pre:
