@@ -1,6 +1,6 @@
 ; ---------------------------------------------------------------
 ; calc_ex.inc - the EXCALC overlay contract
-; (roadmap 224, extended in 225, 209 and 240).
+; (roadmap 224, extended in 225, 209, 240 and 239).
 ;
 ; An EXCALC module is a file loaded by CALC's '/' X
 ; command into the overlay window in the string pool.
@@ -50,12 +50,17 @@ EX_OVLSZ        equ     1536
 ;                       the evaluator slot so the body
 ;                       disarms both with one store.
 ;   +7  evaluator entry the function hook (below).
-;   +10 reference entry wired in 225 (209: &NAME
-;                       and the relative-reference
-;                       functions; protocol below).
-;   +13 form entry      wired in 209 as the entry
-;                       hook (named-cell definition;
-;                       protocol below). 210's side-
+;   +10 reference entry wired in 225. &NAME words
+;                       are resolved by the body
+;                       since 239 and never reach
+;                       this entry; other unknown
+;                       words are offered here.
+;   +13 form entry      reserved. It was the entry
+;                       hook for named-cell
+;                       definition in 209; since
+;                       239 the body handles '&'
+;                       entries itself and never
+;                       calls this slot. 210's side-
 ;                       effect special forms are
 ;                       served through the evaluator
 ;                       entry in SX mode (225).
@@ -222,42 +227,39 @@ EX_FORMBUF      equ     07300h  ; parse text buffer (page-aligned)
 EX_CUR_TPTR     equ     076b9h  ; current cell's text (in the pool)
 EX_CUR_TLEN     equ     076bbh  ; its length
 
-; --- the reference hook protocol (225, for 209) ------------------
+; --- the reference hook protocol (225) ---------------------------
 ; Called when a word in factor/operand position is
 ; not a plain cell reference (pf_word / so_word,
-; after tok_to_ref declines): tokbuf/tok_len hold
-; the word (letters folded to uppercase; '&' and
-; '$' are word characters) and (p_ptr) is past it.
-; The handler leaves the value in fpacc and returns
-; carry clear, or returns carry set to decline (the
-; cell becomes #ERR, exactly as before 225). The
-; same text-restore discipline as the evaluator
-; hook applies if it evaluates cells.
+; after tok_to_ref declines) and is not a &NAME
+; named reference (the body resolves those itself
+; since 239): tokbuf/tok_len hold the word (letters
+; folded to uppercase; '&' and '$' are word
+; characters) and (p_ptr) is past it. The handler
+; leaves the value in fpacc and returns carry
+; clear, or returns carry set to decline (the cell
+; becomes #ERR, exactly as before 225). The same
+; text-restore discipline as the evaluator hook
+; applies if it evaluates cells.
 ;
-; --- the entry hook protocol (209) -------------------------------
-; Called from classify_store when entry text starts
-; with '&': (EX_SC_SRC)/(EX_SC_LEN) hold the full
-; text as typed (cell entry, and any other classify
-; consumer), (EX_F_ROW)/(EX_F_COL) the target cell.
-; The body presets carry before the call, so a RET
-; slot declines by doing nothing. Return carry clear
-; = handled (the module bound/stored, or rejected
-; with a message; the body stores nothing more).
-; Carry set = declined: the entry classifies exactly
-; as before 209 (a label). A declining handler must
-; leave (EX_SC_SRC)/(EX_SC_LEN)/(EX_F_ROW)/
-; (EX_F_COL) untouched. A handler that stores a
-; remainder re-enters classify_store through service
-; 13 with the remainder in (EX_SC_SRC)/(EX_SC_LEN);
-; a remainder starting with '&' re-enters this hook.
+; --- named cells are the body's (239) ----------------------------
+; '&NAME expr' entry definition, &NAME resolution
+; and the (COL ref) / (ROW ref) / (CELL col row)
+; S-expression forms are body functions since 239
+; (they shipped as the EXCNAM module, id 2, in 209
+; and were moved into the body because a basic
+; feature must not depend on the resident module;
+; EXCNAM is abolished, and an old EXCNAM file
+; loaded with '/' X is simply never called for
+; these). Modules must not claim '&' words or the
+; CELL/COL/ROW head words. The form entry slot
+; (+13) is reserved and uncalled.
 ;
 ; --- the name table (209) ----------------------------------------
-; Named cells (the EXCNAM module, id 2) keep their
-; table in the body, in the tail of the cell pool
-; (MAXREC dropped 1152 -> 1128 to reserve it), so
-; names survive module swaps. pools_clear empties it:
-; '/' C and sheet load clear all names. It is not
-; persisted in CALC1 (212 CALC2 will read it here).
+; The name table lives in the body, in the tail of
+; the cell pool (MAXREC dropped 1152 -> 1128 to
+; reserve it). pools_clear empties it: '/' C and
+; sheet load clear all names. It is not persisted
+; in CALC1 (212 CALC2 will read it here).
 ;   EX_NAMECNT  count byte (0..EX_NAME_MAX)
 ;   EX_NAMETAB  entries of 11 bytes: name[8]
 ;               NUL-padded uppercase, row (0-based),
