@@ -655,9 +655,16 @@ msg_frontfail:
         db      "SVC MISMATCH", 13, 10, 0
 msg_mon:
         db      "NO FRONT - MINIMAL MONITOR", 13, 10, 0
+; The monitor prompt is byte-identical to the shell front's
+; (CRLF + "> ", data_x1.inc msg_prompt), and msg_monq /
+; msg_monhelp carry no trailing CRLF like the front's
+; msg_err / msg_help: the quiet monitor entry after an
+; overlapping R load must be indistinguishable from the
+; shell prompt, input start column included (roadmap 236;
+; the old bare ">" made ">g 4000" follow "> r sci").
 msg_monprompt:
-        db      ">", 0
+        db      13, 10, "> ", 0
 msg_monhelp:
-        db      "R name: load + run, G/J addr [args]: run, F: retry front, H: help", 13, 10, 0
+        db      "R name: load + run, G/J addr [args]: run, F: retry front, H: help", 0
 msg_monq:
-        db      "?", 13, 10, 0
+        db      "?", 0
