@@ -333,6 +333,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 | CALC | 表計算 | calc.d88 | [programs/calc.md](programs/calc.md) |
 | CALCCFG | CALC の設定（`.CALC.CFG` の編集） | calc.d88 | [programs/calccfg.md](programs/calccfg.md) |
 | AWK（TinyAWK） | CSV／テキスト処理の小さい AWK | shell.d88 | [programs/awk.md](programs/awk.md)、[lang-tinyawk.md](lang-tinyawk.md) |
+| SED | ストリームエディタ | shell.d88 | [programs/sed.md](programs/sed.md)、[lang-sed.md](lang-sed.md) |
 
 ### TinyBASIC（TBI／TBC）
 
@@ -360,6 +361,13 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 - BEGIN／パターン／END、`$0`〜`$NF`、NF／NR／FS／OFS、print・代入・四則と比較・文字列連結・if／while／for・next、正規表現の小さいサブセット（リテラル・`.`・`*`・`^`・`$`・文字クラス）を持ちます。数値は符号付き16ビット整数のみで、小数・連想配列はありません。
 - ファイル入出力は CFIO 経由（AWK がディスク上の `CFIO` を自分で読み込み、無ければ `NO CFIO` で戻ります）。`FS=","` では CALC の CSV 書き出し（クォート付きフィールド）をそのまま集計できます。X1 のみです。
 - 詳細：[programs/awk.md](programs/awk.md)、言語仕様は [lang-tinyawk.md](lang-tinyawk.md)
+
+### SED：ストリームエディタ
+
+- 行単位のテキスト変換を行う小さい sed です（ロードマップ220）。`r sed` → `g 4000 [-n] SCRIPT INPUT [OUTPUT]` で対話入力なしに完走します（引数規約適合）。`g 4000 s/old/new/ INPUT` のようなインライン形式と、引数なしの対話形式（SCRIPT?／INPUT?／OUTPUT?）もあります。
+- アドレス指定（行番号／`$`／`/パターン/`、範囲、`!` 反転）と `s///`（`g`／`p` フラグ、置換中の `&`、任意の区切り文字、空正規表現の再利用）・`d`・`p`・`y///`・`q`・`=` に対応します。正規表現は TinyAWK と共有の小さいサブセット（リテラル・`.`・`*`・`^`・`$`・文字クラス）です。ホールドスペースや `a`／`i`／`c` はありません。
+- ファイル入出力は CFIO 経由（SED がディスク上の `CFIO` を自分で読み込み、無ければ `NO CFIO` で戻ります）。X1 のみです。
+- 詳細：[programs/sed.md](programs/sed.md)、言語仕様は [lang-sed.md](lang-sed.md)
 
 ### CALC：表計算
 

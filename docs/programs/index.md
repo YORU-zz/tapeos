@@ -28,6 +28,7 @@
 | [shell-l.md](shell-l.md) | L：埋め込み Scheme（ESCM） |
 | [tscm.md](tscm.md) | TSCM：単体版 Tiny Scheme |
 | [awk.md](awk.md) | AWK：TinyAWK（小さい AWK） |
+| [sed.md](sed.md) | SED：ストリームエディタ |
 
 ## ファイル・メディア系
 

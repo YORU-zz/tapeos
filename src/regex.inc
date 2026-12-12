@@ -29,7 +29,10 @@
 ;             the pattern may match anywhere in the
 ;             text unless it starts with ^.
 ;             -> carry clear = match, carry set = no
-;             match. Destroys AF/BC/DE/HL.
+;             match. On a match, re_mstart / re_mend
+;             hold the matched span in the text (sed
+;             substitution uses them). Destroys
+;             AF/BC/DE/HL.
 ;
 ; The matcher is a plain recursive backtracker; the
 ; pattern and text sizes of this machine keep the
@@ -37,6 +40,8 @@
 
 re_term:        db      0               ; pattern terminator
 re_anchor:      db      0               ; 1 = ^ anchored
+re_mstart:      dw      0               ; match span start
+re_mend:        dw      0               ; match span end
 
 ; re_match: search DE text for HL pattern (A = terminator)
 re_match:
@@ -50,6 +55,7 @@ re_match:
         ld      (re_anchor), a
         inc     hl                      ; pattern past ^
 rm_search:
+        ld      (re_mstart), de
         push    hl
         push    de
         call    re_here                 ; hl = pat, de = text
@@ -75,10 +81,10 @@ re_here:
         ld      b, a
         ld      a, (re_term)
         cp      b
-        ret     z                       ; pattern end: match
+        jr      z, rh_end               ; pattern end: match
         ld      a, b
         or      a
-        ret     z                       ; NUL ends it too
+        jr      z, rh_end               ; NUL ends it too
         cp      '$'
         jr      nz, rh_atom
         inc     hl                      ; $ special only if
@@ -95,7 +101,12 @@ re_here:
 rh_dollar:
         ld      a, (de)
         or      a
-        ret     z                       ; at end: match
+        jr      nz, rh_dno
+rh_end:
+        ld      (re_mend), de
+        or      a                       ; carry clear
+        ret
+rh_dno:
         scf
         ret
 rh_atom:

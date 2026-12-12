@@ -1,0 +1,1754 @@
+; sed.z80 - small stream editor (roadmap 220).
+; TOSD program, load 0x4000, X1 only in v1 (the file
+; layer is the CFIO module, itself X1-only; same
+; constraint as TinyAWK, roadmap 128).
+;
+; Run: R SED, then
+;   G 4000 [-n] SCRIPT INPUT [OUTPUT]
+;   G 4000 [-n] s/old/new/ INPUT [OUTPUT]
+;        (inline script: an argument containing / or ;
+;        or starting with a digit or $ is the script
+;        text, one token, no spaces)
+;   G 4000                            (interactive:
+;        SCRIPT? / INPUT? / OUTPUT? prompts; SCRIPT?
+;        may start with "-n "; an empty INPUT? reads
+;        lines from the keyboard until an empty line,
+;        an empty OUTPUT? is the screen)
+; Argument form follows the roadmap-82 convention:
+; with arguments the run completes with no keystrokes.
+;
+; Script: commands separated by ; or newlines, each
+;   [addr[,addr]][!]command
+; addr is a line number, $ (last line), or /regex/.
+; Commands: s/re/repl/[g][p] (any delimiter),
+; d, p, y/from/to/, q, =. -n suppresses the automatic
+; print. An empty regex (// or s//repl/) reuses the
+; last regex written in the script. In the replacement
+; & is the whole match and \x is a literal x.
+; Regex subset is the shared regex.inc (literal, .,
+; *, ^, $, character classes), same as TinyAWK.
+; Full spec: lang-sed-spec.md.
+;
+; File I/O goes through CFIO (roadmap 118), loaded by
+; this program itself to 0x9000 when not resident
+; (the TinyAWK pattern). Script (4 KB at 0xC000) and
+; input (5 KB at 0xD000) are read whole into RAM
+; because CFIO is single-open; output then streams
+; through CFIO. Without a CFIO file on the disk SED
+; refuses with NO CFIO and returns to the shell.
+;
+; Assemble from the tapeos/ directory.
+
+IOCS_BASE       equ     0e400h
+C_CONOUT        equ     IOCS_BASE + 3 * 2
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+C_CRLF          equ     IOCS_BASE + 3 * 4
+C_GETLIN        equ     IOCS_BASE + 3 * 5
+C_DREAD         equ     IOCS_BASE + 3 * 15
+C_MINFO         equ     IOCS_BASE + 3 * 31
+CFIO_BASE       equ     09000h
+DIRBUF          equ     08e00h
+SCRBUF          equ     0c000h
+SCRMAX          equ     0fffh
+INBUF           equ     0d000h
+INMAX           equ     13ffh
+MAXCMD          equ     32
+CMDSZ           equ     16
+
+        org     04000h
+        jp      sed_main
+
+        include "src/arglib.inc"
+        include "src/regex.inc"
+
+; ---------------------------------------------------------------
+; main
+; ---------------------------------------------------------------
+sed_main:
+        ld      (err_sp), sp
+        ld      hl, msg_banner
+        call    C_PRTMSG
+        call    cfio_ensure
+        jp      c, sed_nocfio
+        xor     a
+        ld      (out_file), a
+        ld      (in_kbd), a
+        ld      (nflag), a
+        call    get_argc
+        or      a
+        jr      z, sed_inter
+        ; argument form: [-n] SCRIPT INPUT [OUTPUT]
+        xor     a
+        ld      (arg_idx), a
+        xor     a
+        call    arg_nth                 ; hl = argv[0]
+        ld      a, (hl)
+        cp      '-'
+        jr      nz, sed_args
+        inc     hl
+        ld      a, (hl)
+        cp      'n'
+        jr      nz, sed_args
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      nz, sed_args
+        ld      a, 1
+        ld      (nflag), a
+        ld      (arg_idx), a
+sed_args:
+        ld      a, (arg_idx)
+        call    arg_nth
+        jp      c, sed_usage
+        ld      (arg_script), hl
+        ld      a, (arg_idx)
+        inc     a
+        call    arg_nth
+        jp      c, sed_usage            ; input is required
+        ld      (arg_input), hl
+        ld      a, (arg_idx)
+        add     a, 2
+        call    arg_nth
+        jr      c, sed_args_done
+        ld      (arg_output), hl
+        ld      a, 1
+        ld      (out_file), a
+sed_args_done:
+        ld      hl, (arg_script)
+        call    load_script
+        jp      c, sed_noscript
+        ld      hl, (arg_input)
+        ld      de, INBUF
+        ld      bc, INMAX
+        call    read_whole
+        jp      c, sed_noinput
+        jp      sed_run
+sed_inter:
+        ld      hl, msg_scriptq
+        call    C_PRTMSG
+        ld      hl, namebuf1
+        ld      b, 64
+        call    C_GETLIN
+        or      a
+        ret     z                       ; empty: quit
+        ld      hl, namebuf1
+        ld      a, (hl)
+        cp      '-'
+        jr      nz, sed_i1
+        inc     hl
+        ld      a, (hl)
+        cp      'n'
+        jr      nz, sed_i1
+        inc     hl
+        ld      a, (hl)
+        cp      ' '
+        jr      nz, sed_i1
+        inc     hl
+        ld      (arg_script), hl
+        ld      a, 1
+        ld      (nflag), a
+        jr      sed_i2
+sed_i1:
+        ld      hl, namebuf1
+        ld      (arg_script), hl
+sed_i2:
+        ld      hl, msg_inputq
+        call    C_PRTMSG
+        ld      hl, namebuf2
+        ld      b, 32
+        call    C_GETLIN
+        ld      hl, msg_outputq
+        call    C_PRTMSG
+        ld      hl, namebuf3
+        ld      b, 32
+        call    C_GETLIN
+        ld      hl, namebuf3
+        ld      a, (hl)
+        or      a
+        jr      z, sed_i3
+        ld      (arg_output), hl
+        ld      a, 1
+        ld      (out_file), a
+sed_i3:
+        ld      hl, (arg_script)
+        call    load_script
+        jp      c, sed_noscript
+        ld      hl, namebuf2
+        ld      a, (hl)
+        or      a
+        jr      nz, sed_i_file
+        ld      a, (out_file)
+        or      a
+        jp      nz, sed_usage            ; kbd in + file out:
+                                        ; CFIO is single-open
+        ld      a, 1
+        ld      (in_kbd), a
+        jr      sed_run
+sed_i_file:
+        ld      de, INBUF
+        ld      bc, INMAX
+        call    read_whole
+        jp      c, sed_noinput
+sed_run:
+        call    parse_script            ; errors abort inside
+        ld      a, (out_file)
+        or      a
+        jr      z, sed_go
+        ld      hl, (arg_output)
+        ld      a, 'w'
+        call    CFIO_BASE + 4
+        jp      c, sed_nooutput
+sed_go:
+        ld      hl, INBUF
+        ld      (in_ptr), hl
+        ld      hl, 0
+        ld      (lineno), hl
+sed_cycle:
+        call    next_record             ; carry = EOF
+        jr      c, sed_done
+        ld      hl, (lineno)
+        inc     hl
+        ld      (lineno), hl
+        xor     a
+        ld      (is_last), a
+        ld      a, (in_kbd)
+        or      a
+        jr      nz, sed_c1
+        ld      hl, (in_ptr)
+        ld      a, (hl)
+        or      a
+        jr      nz, sed_c1
+        ld      a, 1
+        ld      (is_last), a
+sed_c1:
+        xor     a
+        ld      (deleted), a
+        ld      (quit), a
+        ld      (cmd_i), a
+sed_cmd_loop:
+        ld      a, (cmd_i)
+        ld      hl, ncmd
+        cp      (hl)
+        jr      nc, sed_cycle_end
+        call    cmd_ptr                 ; hl = entry
+        ld      (cur_cmd), hl
+        call    eval_selected
+        or      a
+        jr      z, sed_cmd_next
+        call    exec_cmd
+        ld      a, (deleted)
+        or      a
+        jr      nz, sed_cycle_end
+        ld      a, (quit)
+        or      a
+        jr      nz, sed_done
+sed_cmd_next:
+        ld      hl, cmd_i
+        inc     (hl)
+        jr      sed_cmd_loop
+sed_cycle_end:
+        ld      a, (deleted)
+        or      a
+        jr      nz, sed_cycle
+        ld      a, (nflag)
+        or      a
+        jr      nz, sed_cycle
+        call    print_pat
+        jr      sed_cycle
+sed_done:
+        ld      a, (out_file)
+        or      a
+        ret     z
+        call    CFIO_BASE + 7           ; close
+        ret     nc
+        ld      hl, msg_outerr
+        jp      C_PRTMSG
+sed_nocfio:
+        ld      hl, msg_nocfio
+        jp      C_PRTMSG
+sed_noscript:
+        ld      hl, msg_noscript
+        jp      C_PRTMSG
+sed_noinput:
+        ld      hl, msg_noinput
+        jp      C_PRTMSG
+sed_nooutput:
+        ld      hl, msg_nooutput
+        jp      C_PRTMSG
+sed_usage:
+        ld      hl, msg_usage
+        jp      C_PRTMSG
+
+; sed_error: HL = message. Aborts the run, closing
+; the output file if one is open.
+sed_error:
+        ld      sp, (err_sp)
+        push    hl
+        ld      hl, msg_errpfx
+        call    C_PRTMSG
+        pop     hl
+        call    C_PRTMSG
+        call    C_CRLF
+        ld      a, (out_file)
+        or      a
+        ret     z
+        jp      CFIO_BASE + 7
+
+; load_script: HL = script argument. Inline text is
+; copied to SCRBUF, otherwise the named file is read
+; whole. carry = no such file.
+load_script:
+        push    hl
+        call    is_inline
+        pop     hl
+        jr      nz, ls_file
+        ld      de, SCRBUF
+        jp      strcpy                  ; carry clear (or a)
+ls_file:
+        ld      de, SCRBUF
+        ld      bc, SCRMAX
+        jp      read_whole
+
+; is_inline: HL = argument -> Z if inline script text
+; (contains / or ;, starts with a digit or $, or is a
+; single command letter), NZ if a file name.
+is_inline:
+        ld      a, (hl)
+        cp      '$'
+        ret     z
+        call    is_digit
+        ret     z
+        ld      a, (hl)
+        cp      's'
+        jr      z, ii_sy
+        cp      'y'
+        jr      nz, ii_rest
+ii_sy:
+        ; s<delim>...<delim> / y<delim>...<delim> with a
+        ; punctuation delimiter is inline even without /
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      z, ii_no2
+        call    is_digit
+        jr      z, ii_no2
+        cp      'A'
+        jr      c, ii_sy1
+        cp      'Z' + 1
+        jr      c, ii_no2
+        cp      'a'
+        jr      c, ii_sy1
+        cp      'z' + 1
+        jr      c, ii_no2
+ii_sy1:
+        ld      (tmp_delim2), a
+        ld      b, 0
+ii_sy_lp:
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      z, ii_sy_done
+        ld      c, a
+        ld      a, (tmp_delim2)
+        cp      c
+        jr      nz, ii_sy_lp
+        inc     b
+        jr      ii_sy_lp
+ii_sy_done:
+        ld      a, b
+        cp      2
+        jr      nc, ii_yes
+ii_no2:
+        or      1
+        ret
+ii_yes:
+        cp      a                       ; Z: inline
+        ret
+ii_rest:
+        push    hl
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      nz, ii_scan
+        pop     hl
+        ld      a, (hl)
+        cp      'd'
+        ret     z
+        cp      'p'
+        ret     z
+        cp      'q'
+        ret     z
+        cp      '='
+        ret
+ii_scan:
+        pop     hl
+ii_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, ii_no
+        cp      '/'
+        ret     z
+        cp      ';'
+        ret     z
+        inc     hl
+        jr      ii_lp
+ii_no:
+        or      1                       ; NZ: file name
+        ret
+
+; is_digit: A -> Z if '0'..'9'. Preserves A.
+is_digit:
+        cp      '0'
+        jr      c, id_no
+        cp      '9' + 1
+        jr      nc, id_no
+        cp      a                       ; Z
+        ret
+id_no:
+        or      1
+        ret
+
+; ---------------------------------------------------------------
+; script parsing into the command table
+; entry: +0 addr1 type, +1 addr2 type (0 none, 1 line
+; number, 2 regex, 3 $), +2 addr1 value/ptr, +4 addr2
+; value/ptr, +6 command, +7 flags (bit0 !, bit1 in
+; range, bit2 s g-flag, bit3 s p-flag), +8 s pattern /
+; y from, +10 s replacement / y to, +12 delimiter,
+; +13 s pattern terminator, +14 addr1 regex terminator,
+; +15 addr2 regex terminator
+; ---------------------------------------------------------------
+parse_script:
+        ld      hl, SCRBUF
+        ld      (pptr), hl
+        xor     a
+        ld      (ncmd), a
+        ld      hl, 0
+        ld      (last_pat), hl
+ps_loop:
+        call    skip_sep
+        ld      hl, (pptr)
+        ld      a, (hl)
+        or      a
+        ret     z                       ; done
+        ld      a, (ncmd)
+        cp      MAXCMD
+        jr      c, ps_room
+        ld      hl, msg_toomany
+        jp      sed_error
+ps_room:
+        call    cmd_ptr_new             ; hl = new entry
+        ld      (cur_cmd), hl
+        ld      b, CMDSZ
+        xor     a
+ps_zero:
+        ld      (hl), a
+        inc     hl
+        djnz    ps_zero
+        ; optional address 1
+        call    parse_addr
+        jr      c, ps_cmd               ; no address
+        ld      hl, (cur_cmd)
+        ld      a, (pa_type)
+        ld      (hl), a
+        inc     hl
+        inc     hl                      ; +2
+        ld      de, (pa_val)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      hl, (cur_cmd)
+        ld      de, 14
+        add     hl, de
+        ld      a, (pa_term)
+        ld      (hl), a
+        call    skip_blanks
+        ld      hl, (pptr)
+        ld      a, (hl)
+        cp      ','
+        jr      nz, ps_cmd
+        inc     hl
+        ld      (pptr), hl
+        call    skip_blanks
+        call    parse_addr
+        jr      nc, ps_addr2
+        ld      hl, msg_syntax
+        jp      sed_error
+ps_addr2:
+        ld      hl, (cur_cmd)
+        inc     hl                      ; +1
+        ld      a, (pa_type)
+        ld      (hl), a
+        ld      hl, (cur_cmd)
+        ld      de, 4
+        add     hl, de                  ; +4
+        ld      de, (pa_val)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      hl, (cur_cmd)
+        ld      de, 15
+        add     hl, de
+        ld      a, (pa_term)
+        ld      (hl), a
+ps_cmd:
+        call    skip_blanks
+        ld      hl, (pptr)
+        ld      a, (hl)
+        cp      '!'
+        jr      nz, ps_cmd1
+        ld      hl, (cur_cmd)
+        ld      de, 7
+        add     hl, de
+        set     0, (hl)
+        ld      hl, (pptr)
+        inc     hl
+        ld      (pptr), hl
+        call    skip_blanks
+ps_cmd1:
+        ld      hl, (pptr)
+        ld      a, (hl)
+        ld      (tmp_ch), a
+        cp      's'
+        jr      z, ps_sy
+        cp      'y'
+        jr      z, ps_sy
+        cp      'd'
+        jr      z, ps_simple
+        cp      'p'
+        jr      z, ps_simple
+        cp      'q'
+        jr      z, ps_simple
+        cp      '='
+        jr      z, ps_simple
+        ld      hl, msg_syntax
+        jp      sed_error
+ps_simple:
+        call    store_cmd
+        jp      ps_tail
+ps_sy:
+        call    store_cmd
+        ld      hl, (pptr)              ; at delimiter
+        ld      a, (hl)
+        or      a
+        jp      z, ps_syn
+        cp      '\'
+        jp      z, ps_syn
+        cp      ' '
+        jp      z, ps_syn
+        cp      ';'
+        jp      z, ps_syn
+        call    is_digit
+        jp      z, ps_syn
+        ld      a, (hl)
+        ld      (tmp_delim), a
+        ld      hl, (cur_cmd)
+        ld      de, 12
+        add     hl, de
+        ld      a, (tmp_delim)
+        ld      (hl), a
+        ld      hl, (pptr)
+        inc     hl                      ; pattern start
+        ld      (tmp_ptr), hl
+        ld      a, (tmp_ch)
+        cp      'y'
+        jp      z, ps_y1
+        ; s pattern: empty means reuse last regex
+        ld      a, (tmp_delim)
+        cp      (hl)
+        jr      nz, ps_s_pat
+        ld      hl, (last_pat)
+        ld      a, h
+        or      l
+        jp      z, ps_syn               ; nothing to reuse
+        ld      (tmp_ptr), hl
+        ld      hl, (cur_cmd)
+        ld      de, 8
+        add     hl, de
+        ld      de, (tmp_ptr)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      hl, (cur_cmd)
+        ld      de, 13
+        add     hl, de
+        ld      a, (last_term)
+        ld      (hl), a
+        ld      hl, (pptr)
+        inc     hl
+        inc     hl                      ; past empty pattern
+        ld      (pptr), hl
+        jr      ps_s_repl
+ps_s_pat:
+        ld      hl, (cur_cmd)
+        ld      de, 8
+        add     hl, de
+        ld      de, (tmp_ptr)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      hl, (cur_cmd)
+        ld      de, 13
+        add     hl, de
+        ld      a, (tmp_delim)
+        ld      (hl), a
+        ld      hl, (tmp_ptr)
+        ld      (last_pat), hl
+        ld      a, (tmp_delim)
+        ld      (last_term), a
+        ld      hl, (tmp_ptr)
+        ld      a, (tmp_delim)
+        call    scan_to_delim
+        jp      c, ps_syn
+        inc     hl
+        ld      (pptr), hl
+ps_s_repl:
+        ld      hl, (pptr)
+        ld      (tmp_ptr), hl
+        ld      hl, (cur_cmd)
+        ld      de, 10
+        add     hl, de
+        ld      de, (tmp_ptr)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      hl, (tmp_ptr)
+        ld      a, (tmp_delim)
+        call    scan_to_delim
+        jp      c, ps_syn
+        inc     hl
+        ld      (pptr), hl
+        ; s flags: g / p in any order
+ps_flag:
+        ld      hl, (pptr)
+        ld      a, (hl)
+        cp      'g'
+        jr      z, ps_fg
+        cp      'p'
+        jr      z, ps_fp
+        jp      ps_tail
+ps_fg:
+        ld      hl, (cur_cmd)
+        ld      de, 7
+        add     hl, de
+        set     2, (hl)
+        jr      ps_fnext
+ps_fp:
+        ld      hl, (cur_cmd)
+        ld      de, 7
+        add     hl, de
+        set     3, (hl)
+ps_fnext:
+        ld      hl, (pptr)
+        inc     hl
+        ld      (pptr), hl
+        jr      ps_flag
+ps_y1:
+        ld      hl, (cur_cmd)
+        ld      de, 8
+        add     hl, de
+        ld      de, (tmp_ptr)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      hl, (tmp_ptr)
+        ld      a, (tmp_delim)
+        call    scan_plain
+        jr      c, ps_syn
+        inc     hl
+        ld      (pptr), hl
+        ld      (tmp_ptr), hl
+        ld      hl, (cur_cmd)
+        ld      de, 10
+        add     hl, de
+        ld      de, (tmp_ptr)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      hl, (tmp_ptr)
+        ld      a, (tmp_delim)
+        call    scan_plain
+        jr      c, ps_syn
+        inc     hl
+        ld      (pptr), hl
+        ; y strings must have equal length
+        ld      hl, (cur_cmd)
+        ld      de, 8
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl                  ; hl = from
+        ld      a, (tmp_delim)
+        call    str_len_delim           ; b = length
+        ld      a, b
+        ld      (tmp_ch), a
+        ld      hl, (cur_cmd)
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl                  ; hl = to
+        ld      a, (tmp_delim)
+        call    str_len_delim
+        ld      a, (tmp_ch)
+        cp      b
+        jp      nz, ps_syn
+        jp      ps_tail
+
+; str_len_delim: HL = string, A = delimiter -> B = length
+str_len_delim:
+        ld      (tmp_delim2), a
+        ld      b, 0
+sld_lp:
+        ld      a, (hl)
+        ld      c, a
+        ld      a, (tmp_delim2)
+        cp      c
+        ret     z
+        ld      a, c
+        or      a
+        ret     z
+        inc     hl
+        inc     b
+        jr      sld_lp
+ps_syn:
+        ld      hl, msg_syntax
+        jp      sed_error
+ps_tail:
+        ; after a command only a separator may follow
+        ld      hl, (pptr)
+        ld      a, (hl)
+        or      a
+        jr      z, ps_next
+        cp      ';'
+        jr      z, ps_next
+        cp      13
+        jr      z, ps_next
+        cp      10
+        jr      z, ps_next
+        cp      ' '
+        jr      z, ps_next
+        cp      9
+        jr      z, ps_next
+        jr      ps_syn
+ps_next:
+        ld      hl, ncmd
+        inc     (hl)
+        jp      ps_loop
+
+; store_cmd: record tmp_ch at entry+6, advance pptr
+store_cmd:
+        ld      hl, (cur_cmd)
+        ld      de, 6
+        add     hl, de
+        ld      a, (tmp_ch)
+        ld      (hl), a
+        ld      hl, (pptr)
+        inc     hl
+        ld      (pptr), hl
+        ret
+
+; cmd_ptr_new: HL = entry for command number ncmd
+cmd_ptr_new:
+        ld      a, (ncmd)
+        jr      cmd_ptr_a
+; cmd_ptr: HL = entry for command number cmd_i
+cmd_ptr:
+        ld      a, (cmd_i)
+cmd_ptr_a:
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; * 16
+        ld      de, cmds
+        add     hl, de
+        ret
+
+; parse_addr: at pptr. carry set = no address here.
+; else pa_type / pa_val / pa_term filled, pptr past it.
+parse_addr:
+        call    skip_blanks
+        ld      hl, (pptr)
+        ld      a, (hl)
+        call    is_digit
+        jr      z, pa_num
+        ld      a, (hl)
+        cp      '$'
+        jr      z, pa_dollar
+        cp      '/'
+        jr      z, pa_re
+        scf
+        ret
+pa_num:
+        ld      hl, 0
+        ld      (pa_val), hl
+pa_num_lp:
+        ld      hl, (pptr)
+        ld      a, (hl)
+        call    is_digit
+        jr      nz, pa_num_done
+        sub     '0'
+        ld      (tmp_ch), a
+        ld      hl, (pa_val)
+        ld      d, h
+        ld      e, l
+        add     hl, hl                  ; *2
+        add     hl, hl                  ; *4
+        add     hl, de                  ; *5
+        add     hl, hl                  ; *10
+        ld      a, (tmp_ch)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      (pa_val), hl
+        ld      hl, (pptr)
+        inc     hl
+        ld      (pptr), hl
+        jr      pa_num_lp
+pa_num_done:
+        ld      a, 1
+        ld      (pa_type), a
+        or      a
+        ret
+pa_dollar:
+        inc     hl
+        ld      (pptr), hl
+        ld      a, 3
+        ld      (pa_type), a
+        ld      hl, 0
+        ld      (pa_val), hl
+        or      a
+        ret
+pa_re:
+        inc     hl                      ; pattern start
+        ld      a, (hl)
+        cp      '/'
+        jr      nz, pa_re1
+        ; empty: reuse last regex
+        ld      hl, (last_pat)
+        ld      a, h
+        or      l
+        jp      z, ps_syn
+        ld      (pa_val), hl
+        ld      a, (last_term)
+        ld      (pa_term), a
+        ld      hl, (pptr)
+        inc     hl
+        inc     hl
+        ld      (pptr), hl
+        ld      a, 2
+        ld      (pa_type), a
+        or      a
+        ret
+pa_re1:
+        ld      (pa_val), hl
+        ld      a, '/'
+        ld      (pa_term), a
+        ld      (last_pat), hl
+        ld      (last_term), a
+        ld      a, '/'
+        call    scan_to_delim           ; hl = start still
+        jp      c, ps_syn
+        inc     hl
+        ld      (pptr), hl
+        ld      a, 2
+        ld      (pa_type), a
+        or      a
+        ret
+
+; scan_to_delim: HL = start, A = delimiter. HL -> the
+; closing delimiter, carry set if NUL comes first.
+; A backslash escapes the next character.
+scan_to_delim:
+        ld      (tmp_delim2), a
+std_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, std_err
+        ld      b, a
+        ld      a, (tmp_delim2)
+        cp      b
+        ret     z
+        ld      a, b
+        cp      '\'
+        jr      nz, std_nx
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      z, std_err
+std_nx:
+        inc     hl
+        jr      std_lp
+std_err:
+        scf
+        ret
+
+; scan_plain: like scan_to_delim without escapes (y)
+scan_plain:
+        ld      (tmp_delim2), a
+sp_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, std_err
+        ld      b, a
+        ld      a, (tmp_delim2)
+        cp      b
+        ret     z
+        inc     hl
+        jr      sp_lp
+
+skip_blanks:
+        ld      hl, (pptr)
+sb_lp:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, sb_nx
+        cp      9
+        ret     nz
+sb_nx:
+        inc     hl
+        ld      (pptr), hl
+        jr      sb_lp
+
+skip_sep:
+        ld      hl, (pptr)
+ss_lp:
+        ld      a, (hl)
+        cp      ';'
+        jr      z, ss_nx
+        cp      13
+        jr      z, ss_nx
+        cp      10
+        jr      z, ss_nx
+        cp      ' '
+        jr      z, ss_nx
+        cp      9
+        ret     nz
+ss_nx:
+        inc     hl
+        ld      (pptr), hl
+        jr      ss_lp
+
+; ---------------------------------------------------------------
+; address evaluation and command execution
+; ---------------------------------------------------------------
+; eval_selected: cur_cmd -> A = 1 if the command
+; applies to this line (range state updated)
+eval_selected:
+        ld      hl, (cur_cmd)
+        ld      a, (hl)                 ; addr1 type
+        or      a
+        jr      z, ev_yes
+        inc     hl
+        ld      a, (hl)                 ; addr2 type
+        or      a
+        jr      nz, ev_range
+        call    load_addr1
+        call    match_addr
+        jr      ev_neg
+ev_range:
+        ld      hl, (cur_cmd)
+        ld      de, 7
+        add     hl, de
+        bit     1, (hl)
+        jr      nz, ev_in
+        call    load_addr1
+        call    match_addr
+        or      a
+        jr      z, ev_neg               ; not selected
+        ; range starts: enter unless addr2 is a line
+        ; number at or before this line
+        ld      hl, (cur_cmd)
+        inc     hl
+        ld      a, (hl)
+        cp      1
+        jr      nz, ev_enter
+        call    load_addr2             ; ma_val = addr2
+        ld      hl, (lineno)
+        ld      de, (ma_val)
+        or      a
+        sbc     hl, de                  ; carry if line < addr2
+        jr      nc, ev_yes              ; addr2 <= line: 1 line
+ev_enter:
+        ld      hl, (cur_cmd)
+        ld      de, 7
+        add     hl, de
+        set     1, (hl)
+        jr      ev_yes
+ev_in:
+        ; inside the range: selected; check for the end
+        call    load_addr2
+        ld      a, (ma_type)
+        cp      1
+        jr      z, ev_in_num
+        call    match_addr              ; $ or regex
+        or      a
+        jr      z, ev_yes
+        jr      ev_leave
+ev_in_num:
+        ld      hl, (lineno)
+        ld      de, (ma_val)
+        or      a
+        sbc     hl, de
+        jr      c, ev_yes               ; line < addr2: stay
+ev_leave:
+        ld      hl, (cur_cmd)
+        ld      de, 7
+        add     hl, de
+        res     1, (hl)
+        jr      ev_yes
+ev_yes:
+        ld      a, 1
+ev_neg:
+        ld      (tmp_sel), a
+        ld      hl, (cur_cmd)
+        ld      de, 7
+        add     hl, de
+        bit     0, (hl)
+        ld      a, (tmp_sel)
+        ret     z
+        xor     1
+        ret
+
+load_addr1:
+        ld      hl, (cur_cmd)
+        ld      a, (hl)
+        ld      (ma_type), a
+        inc     hl
+        inc     hl                      ; +2
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (ma_val), de
+        ld      hl, (cur_cmd)
+        ld      de, 14
+        add     hl, de
+        ld      a, (hl)
+        ld      (ma_term), a
+        ret
+
+load_addr2:
+        ld      hl, (cur_cmd)
+        inc     hl                      ; +1
+        ld      a, (hl)
+        ld      (ma_type), a
+        ld      hl, (cur_cmd)
+        ld      de, 4
+        add     hl, de                  ; +4
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (ma_val), de
+        ld      hl, (cur_cmd)
+        ld      de, 15
+        add     hl, de
+        ld      a, (hl)
+        ld      (ma_term), a
+        ret
+
+; match_addr: ma_type/ma_val/ma_term -> A = 1 match
+match_addr:
+        ld      a, (ma_type)
+        cp      1
+        jr      z, ma_num
+        cp      3
+        jr      z, ma_last
+        ld      hl, (ma_val)
+        ld      a, (ma_term)
+        ld      de, patbuf
+        call    re_match
+        jr      c, ma_no
+        ld      a, 1
+        ret
+ma_num:
+        ld      hl, (lineno)
+        ld      de, (ma_val)
+        or      a
+        sbc     hl, de
+        jr      nz, ma_no
+        ld      a, 1
+        ret
+ma_last:
+        ld      a, (is_last)
+        ret
+ma_no:
+        xor     a
+        ret
+
+; exec_cmd: run cur_cmd (already selected)
+exec_cmd:
+        ld      hl, (cur_cmd)
+        ld      de, 6
+        add     hl, de
+        ld      a, (hl)
+        cp      'd'
+        jr      z, ex_d
+        cp      'p'
+        jr      z, ex_p
+        cp      'q'
+        jr      z, ex_q
+        cp      '='
+        jr      z, ex_eq
+        cp      'y'
+        jr      z, do_y
+        ; s
+        call    do_subst
+        or      a
+        ret     z                       ; no substitution
+        ld      hl, (cur_cmd)
+        ld      de, 7
+        add     hl, de
+        bit     3, (hl)
+        ret     z
+        jr      print_pat
+ex_d:
+        ld      a, 1
+        ld      (deleted), a
+        ret
+ex_p:
+        jr      print_pat
+ex_q:
+        ld      a, (nflag)
+        or      a
+        call    z, print_pat
+        ld      a, 1
+        ld      (quit), a
+        ret
+ex_eq:
+        ld      hl, (lineno)
+        call    out_decimal
+        jp      out_crlf
+
+print_pat:
+        ld      hl, patbuf
+        call    out_str
+        jp      out_crlf
+
+; do_y: transliterate patbuf by the from/to strings
+do_y:
+        ld      hl, (cur_cmd)
+        ld      de, 8
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (y_from), de
+        ld      hl, (cur_cmd)
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (y_to), de
+        ld      hl, (cur_cmd)
+        ld      de, 12
+        add     hl, de
+        ld      a, (hl)
+        ld      (y_delim), a
+        ld      hl, patbuf
+        ld      (y_ptr), hl
+dy_lp:
+        ld      hl, (y_ptr)
+        ld      a, (hl)
+        or      a
+        ret     z
+        ld      (tmp_ch), a
+        ld      hl, (y_from)
+        ld      de, (y_to)
+dy_scan:
+        ld      a, (hl)
+        ld      b, a
+        ld      a, (y_delim)
+        cp      b
+        jr      z, dy_next              ; not in from-string
+        ld      a, (tmp_ch)
+        cp      b
+        jr      z, dy_hit
+        inc     hl
+        inc     de
+        jr      dy_scan
+dy_hit:
+        ld      a, (de)
+        ld      hl, (y_ptr)
+        ld      (hl), a
+dy_next:
+        ld      hl, (y_ptr)
+        inc     hl
+        ld      (y_ptr), hl
+        jr      dy_lp
+
+; do_subst: s command on patbuf -> A = 1 if any
+; substitution was made
+do_subst:
+        ld      hl, (cur_cmd)
+        ld      de, 8
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (s_pat), de
+        ld      hl, (cur_cmd)
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (s_repl), de
+        ld      hl, (cur_cmd)
+        ld      de, 12
+        add     hl, de
+        ld      a, (hl)
+        ld      (s_delim), a
+        inc     hl                      ; +13
+        ld      a, (hl)
+        ld      (s_term), a
+        xor     a
+        ld      (s_made), a
+        ld      hl, patbuf
+        ld      (s_copied), hl
+        ld      (s_search), hl
+        ld      hl, tmpbuf
+        ld      (dst_ptr), hl
+ds_loop:
+        ; ^ anchors to the line start only
+        ld      hl, (s_pat)
+        ld      a, (hl)
+        cp      '^'
+        jr      nz, ds_try
+        ld      hl, (s_search)
+        ld      de, patbuf
+        or      a
+        sbc     hl, de
+        jr      nz, ds_finish
+ds_try:
+        ld      hl, (s_pat)
+        ld      a, (s_term)
+        ld      de, (s_search)
+        call    re_match
+        jr      c, ds_finish
+        ld      a, 1
+        ld      (s_made), a
+        ld      hl, (s_copied)
+        ld      de, (re_mstart)
+        call    append_range
+        call    append_repl
+        ld      hl, (re_mend)
+        ld      (s_copied), hl
+        ld      (s_search), hl
+        ld      hl, (cur_cmd)
+        ld      de, 7
+        add     hl, de
+        bit     2, (hl)
+        jr      z, ds_finish            ; no g flag
+        ld      hl, (re_mstart)
+        ld      de, (re_mend)
+        or      a
+        sbc     hl, de
+        jr      nz, ds_loop             ; non-empty match
+        ; empty match: copy one char and move past it
+        ld      hl, (re_mend)
+        ld      a, (hl)
+        or      a
+        jr      z, ds_finish
+        call    append_char
+        ld      hl, (re_mend)
+        inc     hl
+        ld      (s_copied), hl
+        ld      (s_search), hl
+        jr      ds_loop
+ds_finish:
+        ld      a, (s_made)
+        or      a
+        ret     z                       ; patbuf untouched
+        ld      hl, (s_copied)
+        ld      de, 0
+ds_end_scan:
+        ld      a, (hl)
+        or      a
+        jr      z, ds_end_found
+        inc     hl
+        jr      ds_end_scan
+ds_end_found:
+        ex      de, hl                  ; de = end of patbuf
+        ld      hl, (s_copied)
+        call    append_range
+        ld      hl, (dst_ptr)
+        ld      (hl), 0
+        ld      hl, tmpbuf
+        ld      de, patbuf
+        call    strcpy
+        ld      a, 1
+        ret
+
+; append_range: HL = from, DE = to (exclusive)
+append_range:
+        ld      (cp_src), hl
+        ld      (cp_end), de
+ar_lp:
+        ld      hl, (cp_src)
+        ld      de, (cp_end)
+        or      a
+        sbc     hl, de
+        ret     nc                      ; src >= end
+        ld      hl, (cp_src)
+        ld      a, (hl)
+        call    append_char
+        ld      hl, (cp_src)
+        inc     hl
+        ld      (cp_src), hl
+        jr      ar_lp
+
+; append_repl: expand the replacement text to dst
+append_repl:
+        ld      hl, (s_repl)
+        ld      (rp_ptr), hl
+arp_lp:
+        ld      hl, (rp_ptr)
+        ld      a, (hl)
+        ld      b, a
+        ld      a, (s_delim)
+        cp      b
+        ret     z
+        ld      a, b
+        or      a
+        ret     z
+        cp      '&'
+        jr      z, arp_amp
+        cp      '\'
+        jr      z, arp_esc
+        call    append_char
+        jr      arp_next
+arp_amp:
+        ld      hl, (re_mstart)
+        ld      de, (re_mend)
+        call    append_range
+        jr      arp_next
+arp_esc:
+        ld      hl, (rp_ptr)
+        inc     hl
+        ld      (rp_ptr), hl
+        ld      a, (hl)
+        or      a
+        ret     z
+        call    append_char
+arp_next:
+        ld      hl, (rp_ptr)
+        inc     hl
+        ld      (rp_ptr), hl
+        jr      arp_lp
+
+; append_char: A -> (dst_ptr)++, with overflow check.
+; Preserves BC/DE/HL.
+append_char:
+        push    bc
+        push    de
+        push    hl
+        ld      b, a
+        ld      hl, (dst_ptr)
+        ld      de, tmpbuf + 254
+        or      a
+        sbc     hl, de
+        jr      nc, ac_over
+        ld      hl, (dst_ptr)
+        ld      (hl), b
+        inc     hl
+        ld      (dst_ptr), hl
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+ac_over:
+        ld      hl, msg_toolong
+        jp      sed_error
+
+; out_decimal: HL = value, printed in decimal
+out_decimal:
+        ld      bc, 0                   ; digit count
+od_lp:
+        push    bc
+        call    div10                   ; hl = hl/10, a = rem
+        pop     bc
+        add     a, '0'
+        push    af
+        inc     bc
+        ld      a, h
+        or      l
+        jr      nz, od_lp
+od_out:
+        pop     af
+        call    out_char
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, od_out
+        ret
+
+; div10: HL -> HL/10, A = remainder
+div10:
+        ld      de, 10
+        ld      bc, 0
+d10_lp:
+        or      a
+        sbc     hl, de
+        jr      c, d10_done
+        inc     bc
+        jr      d10_lp
+d10_done:
+        add     hl, de                  ; hl = remainder
+        ld      a, l
+        ld      h, b
+        ld      l, c
+        ret
+
+; ---------------------------------------------------------------
+; CFIO loading and file helpers (the TinyAWK pattern)
+; ---------------------------------------------------------------
+cfio_ensure:
+        ld      a, (CFIO_BASE)
+        cp      'C'
+        jr      nz, cfe_load
+        ld      a, (CFIO_BASE + 1)
+        cp      'F'
+        ret     z                       ; resident
+cfe_load:
+        xor     a
+        ld      (CFIO_BASE), a
+        ld      (CFIO_BASE + 1), a
+        xor     a                       ; drive 0 = FD
+        ld      hl, DIRBUF
+        call    C_MINFO
+        ret     c
+        ld      a, (DIRBUF + 5)
+        ld      (cfe_nblk), a
+        xor     a
+        ld      (cfe_cur), a
+cfe_blk:
+        ld      a, (cfe_cur)
+        ld      e, a
+        ld      d, 0
+        ld      hl, 32
+        add     hl, de
+        ex      de, hl
+        ld      hl, DIRBUF
+        call    C_DREAD
+        ret     c
+        ld      hl, DIRBUF + 16
+        ld      b, 15
+        ld      a, (cfe_cur)
+        or      a
+        jr      z, cfe_lp
+        ld      hl, DIRBUF
+        ld      b, 16
+cfe_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, cfe_nx
+        push    hl
+        push    bc
+        ld      de, cfe_name
+        ld      b, 10
+cfe_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, cfe_dif
+        inc     hl
+        inc     de
+        djnz    cfe_cmp
+        pop     bc
+        pop     hl
+        jr      cfe_fd
+cfe_dif:
+        pop     bc
+        pop     hl
+cfe_nx:
+        ld      de, 16
+        add     hl, de
+        djnz    cfe_lp
+        ld      a, (cfe_cur)
+        inc     a
+        ld      (cfe_cur), a
+        ld      hl, cfe_nblk
+        cp      (hl)
+        jr      c, cfe_blk
+        scf
+        ret
+cfe_fd:
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                  ; de = first record
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)                  ; bc = size
+        ld      a, c
+        or      a
+        ld      a, b
+        jr      z, cfe_nc
+        inc     a
+cfe_nc:
+        ld      b, a                    ; b = record count
+        ld      hl, CFIO_BASE
+cfe_rd:
+        push    bc
+        push    de
+        push    hl
+        call    C_DREAD
+        pop     hl
+        pop     de
+        pop     bc
+        ret     c
+        inc     de
+        inc     h
+        djnz    cfe_rd
+        ld      a, (CFIO_BASE)
+        cp      'C'
+        jr      nz, cfe_bad
+        ld      a, (CFIO_BASE + 1)
+        cp      'F'
+        ret     z
+cfe_bad:
+        scf
+        ret
+cfe_name:
+        db      "CFIO      "
+cfe_nblk:
+        db      0
+cfe_cur:
+        db      0
+
+; read_whole: HL = file name, DE = buffer, BC = max
+; bytes. Reads through CFIO, NUL-terminates. carry =
+; open/read failure or file too large.
+read_whole:
+        ld      (rw_buf), de
+        ld      (rw_max), bc
+        ld      a, 'r'
+        call    CFIO_BASE + 4
+        ret     c
+        ld      hl, (rw_buf)
+        ld      (rw_ptr), hl
+rw_lp:
+        call    CFIO_BASE + 10          ; getc
+        ld      a, h
+        cp      0ffh
+        jr      z, rw_eof               ; -1: EOF or error
+        ld      a, l
+        ld      hl, (rw_ptr)
+        ld      (hl), a
+        inc     hl
+        ld      (rw_ptr), hl
+        ld      de, (rw_buf)
+        or      a
+        sbc     hl, de                  ; hl = length so far
+        ld      de, (rw_max)
+        or      a
+        sbc     hl, de
+        jr      c, rw_lp
+        ; too large
+        call    CFIO_BASE + 7
+        scf
+        ret
+rw_eof:
+        ld      hl, (rw_ptr)
+        ld      (hl), 0
+        jp      CFIO_BASE + 7
+
+; strcpy: HL -> DE, NUL-terminated
+strcpy:
+        ld      a, (hl)
+        ld      (de), a
+        or      a
+        ret     z
+        inc     hl
+        inc     de
+        jr      strcpy
+
+; out_char: A = character to the output (screen or file)
+out_char:
+        push    bc
+        push    de
+        push    hl
+        ld      b, a
+        ld      a, (out_file)
+        or      a
+        ld      a, b
+        jr      z, oc_scr
+        call    CFIO_BASE + 13          ; putc
+        jr      oc_done
+oc_scr:
+        call    C_CONOUT
+oc_done:
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+
+; out_str: HL = NUL-terminated string to the output
+out_str:
+        ld      a, (hl)
+        or      a
+        ret     z
+        push    hl
+        call    out_char
+        pop     hl
+        inc     hl
+        jr      out_str
+
+; out_crlf
+out_crlf:
+        ld      a, 13
+        call    out_char
+        ld      a, 10
+        jp      out_char
+
+; next_record: fill patbuf with the next input line
+; (CR/LF stripped). carry = EOF.
+next_record:
+        ld      a, (in_kbd)
+        or      a
+        jr      nz, nr_kbd
+        ld      hl, (in_ptr)
+        ld      a, (hl)
+        or      a
+        jr      z, nr_eof
+        ld      de, patbuf
+        ld      b, 255
+nr_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, nr_fin
+        cp      10
+        jr      z, nr_lf
+        cp      13
+        jr      z, nr_cr
+        ld      (de), a
+        inc     de
+        inc     hl
+        djnz    nr_lp
+        ; line too long: skip to the newline
+nr_skip:
+        ld      a, (hl)
+        or      a
+        jr      z, nr_fin
+        inc     hl
+        cp      10
+        jr      nz, nr_skip
+        jr      nr_fin
+nr_cr:
+        inc     hl
+        ld      a, (hl)
+        cp      10
+        jr      nz, nr_fin
+nr_lf:
+        inc     hl
+nr_fin:
+        xor     a
+        ld      (de), a
+        ld      (in_ptr), hl
+        or      a
+        ret
+nr_eof:
+        scf
+        ret
+nr_kbd:
+        ld      hl, patbuf
+        ld      b, 255
+        call    C_GETLIN
+        or      a
+        jr      z, nr_eof                ; empty line: EOF
+        or      a
+        ret
+
+; ---------------------------------------------------------------
+; messages and work areas
+; ---------------------------------------------------------------
+msg_banner:
+        db      "SED - STREAM EDITOR (ROADMAP 220)", 13, 10, 0
+msg_usage:
+        db      "USAGE: G 4000 [-N] SCRIPT INPUT [OUTPUT]", 13, 10, 0
+msg_nocfio:
+        db      "NO CFIO", 13, 10, 0
+msg_noscript:
+        db      "NO SCRIPT", 13, 10, 0
+msg_noinput:
+        db      "NO INPUT", 13, 10, 0
+msg_nooutput:
+        db      "NO OUTPUT", 13, 10, 0
+msg_outerr:
+        db      "OUTPUT ERROR", 13, 10, 0
+msg_scriptq:
+        db      "SCRIPT? ", 0
+msg_inputq:
+        db      "INPUT? ", 0
+msg_outputq:
+        db      "OUTPUT? ", 0
+msg_errpfx:
+        db      "SED ERR: ", 0
+msg_syntax:
+        db      "SYNTAX", 0
+msg_toomany:
+        db      "TOO MANY COMMANDS", 0
+msg_toolong:
+        db      "LINE TOO LONG", 0
+
+err_sp:         dw      0
+pptr:           dw      0
+in_ptr:         dw      0
+arg_script:     dw      0
+arg_input:      dw      0
+arg_output:     dw      0
+arg_idx:        db      0
+out_file:       db      0
+in_kbd:         db      0
+nflag:          db      0
+ncmd:           db      0
+cmd_i:          db      0
+cur_cmd:        dw      0
+lineno:         dw      0
+is_last:        db      0
+deleted:        db      0
+quit:           db      0
+tmp_ch:         db      0
+tmp_delim:      db      0
+tmp_delim2:     db      0
+tmp_ptr:        dw      0
+tmp_sel:        db      0
+pa_type:        db      0
+pa_val:         dw      0
+pa_term:        db      0
+ma_type:        db      0
+ma_val:         dw      0
+ma_term:        db      0
+last_pat:       dw      0
+last_term:      db      0
+y_from:         dw      0
+y_to:           dw      0
+y_ptr:          dw      0
+y_delim:        db      0
+s_pat:          dw      0
+s_repl:         dw      0
+s_delim:       db      0
+s_term:         db      0
+s_made:         db      0
+s_copied:       dw      0
+s_search:       dw      0
+dst_ptr:        dw      0
+cp_src:         dw      0
+cp_end:         dw      0
+rp_ptr:         dw      0
+rw_buf:         dw      0
+rw_max:         dw      0
+rw_ptr:         dw      0
+
+namebuf1:       ds      64
+namebuf2:       ds      32
+namebuf3:       ds      32
+patbuf:         ds      256
+tmpbuf:         ds      256
+cmds:           ds      CMDSZ * MAXCMD
