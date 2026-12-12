@@ -864,7 +864,11 @@ putcell:
 
 ; cell_cursor: hl = cell offset, a = attribute. Rewrites
 ; the cell's existing char with the given attribute (the
-; visible cursor). Destroys bc.
+; visible cursor). A blank cell has no foreground pixels
+; for the attribute colour to show on, so it is drawn as
+; an underscore in the cursor colour instead (roadmap
+; 231; the same form serves a kanji cell, whose text
+; cell is blank with the glyph in GRAM). Destroys bc.
 cell_cursor:
         ld      (cattr), a
         push    hl
@@ -873,6 +877,10 @@ cell_cursor:
         add     a, 030h
         ld      b, a
         in      a, (c)                  ; char under the cursor
+        cp      021h
+        jr      nc, cc_put
+        ld      a, '_'                  ; blank: underline cursor
+cc_put:
         pop     hl
         jp      putcell
 
@@ -1522,16 +1530,17 @@ rd_cins:
 rd_cset:
         ld      (cattr), a
         ld      a, (rd_ch)
-        ld      hl, (rd_off)
-        call    putcell
-        ld      a, 007h
-        ld      (cattr), a
-        jp      rd_nx
+        cp      ' '
+        jr      nz, rd_nc
+        ld      a, '_'                  ; blank: underline cursor (231)
+        ld      (rd_ch), a
 rd_nc:
         ld      a, (rd_ch)
         ld      hl, (rd_off)
         call    putcell
 rd_nx:
+        ld      a, 007h                 ; restore normal attribute
+        ld      (cattr), a
         ld      hl, (rd_off)
         inc     hl
         ld      (rd_off), hl
