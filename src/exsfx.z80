@@ -1,0 +1,1131 @@
+; ---------------------------------------------------------------
+; exsfx.z80 - the EXCSFX overlay module (roadmap
+; 210): the side-effect button forms for CALC.
+; Loaded by CALC's '/' X command into the overlay
+; window (module id 3); see src/calc_ex.inc for
+; the contract it is written against.
+;
+; Provided, all button-context only (EX_IN_BUTTON
+; nonzero, like the body's SEQ/LOADCSV/LOADIF and
+; the standard module's GRAPH; in a formula cell
+; the handler declines untouched and the cell is
+; #ERR, exactly as with no module resident):
+;   (GOTO ref)          cursor to ref, view follows
+;   (SET ref value)     evaluate value, store it
+;                       as a number at ref;
+;                       returns the value
+;   (SETF ref text...)  store the raw text at ref
+;                       through classify_store
+;                       (formula / label / button
+;                       / number, as typed)
+;   (STORE "name" range)
+;                       write the range as a
+;                       plain CALC1 subset file
+;                       (absolute coordinates),
+;                       readable by '/' L
+;   (MERGE "name" [anchor])
+;                       read a CALC1 file back
+;                       without clearing, offset
+;                       by the anchor (default
+;                       A1 = stored coordinates)
+;   (INSROW n)          insert a row before row n
+;   (DELROW n)          delete row n
+; ref is a plain reference (A1, $A$1) or a named
+; reference (&NAME). INSROW/DELROW move cells and
+; name-table coordinates; references inside
+; formula texts are NOT rewritten (the cells move,
+; the formulas keep pointing at the same
+; coordinates - unlike Excel; documented).
+;
+; There is no auto-load for these forms: load
+; EXCSFX once with '/' X. With an EMM pool it
+; registers and swaps in on demand (240); without
+; one it must be the resident module when the
+; button fires. CALC without the module is
+; complete: the forms decline and a button using
+; them reports ERROR, a formula cell #ERR.
+;
+; Handler discipline (240 contract): declining
+; leaves tokbuf and (p_ptr) untouched; a claimed
+; form validates before applying its own effect
+; where that is possible (MERGE applies records
+; as it reads them, so a bad file can leave a
+; partial merge - the CSV import precedent).
+; Mutating forms recalc before returning (with
+; EX_IN_BUTTON cleared, so formula cells holding
+; side-effect forms stay #ERR), so a SEQ of forms
+; sees fresh values; the button fire recalcs
+; again at the end regardless.
+; ---------------------------------------------------------------
+
+        include "src/calc_ex.inc"
+
+        org     EX_OVLBASE
+
+        db      'E', 'X'
+        db      1                       ; format version
+        jp      sfx_cmd                 ; +3 command entry
+        db      3                       ; +6 module id
+        jp      sfx_fn                  ; +7 evaluator entry
+; NOTE: the two header JPs are fixed-layout (the
+; id byte sits at +6); never shorten them to JR.
+        db      0c9h, 0, 0              ; +10 reference: none
+        db      0c9h, 0, 0              ; +13 form: none
+        db      0c9h, 0, 0              ; +16 line: none
+
+; sfx_cmd: A = 0 is the load-time / swap-in init
+; call (nothing to do; the module is stateless
+; across swaps). No feature dispatch: carry set.
+sfx_cmd:
+        or      a
+        ret     z
+        scf
+        ret
+
+; svc: call body service A through the fixed
+; table at 04006h (the excalc.z80 glue, same
+; register deal: hl/de/ix preserved on entry,
+; bc clobbered, (svc_ab) parks an A argument).
+svc:
+        push    hl
+        push    de
+        push    ix
+        ld      b, 0
+        add     a, a
+        ld      c, a
+        ld      hl, EX_SVC
+        add     hl, bc
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)                 ; bc = service address
+        pop     ix
+        pop     de
+        pop     hl
+        ld      a, (svc_ab)
+        push    bc
+        ret                             ; jump to the service
+
+; m_putc: sw_putc service (a = byte to write).
+m_putc:
+        ld      (svc_ab), a
+        ld      a, EX_SVC_SWPUTC
+        jr      svc
+
+; m_getc: sr_getc service (a = byte, carry = EOF).
+m_getc:
+        ld      a, EX_SVC_SRGETC
+        jr      svc
+
+; sf_xfer: transfer b bytes at hl through the
+; stream: sf_ins nonzero writes (hl) out, zero
+; reads into (hl) (carry set on EOF). b >= 1.
+sf_xfer:
+        push    hl
+        push    bc
+        ld      a, (sf_ins)
+        or      a
+        jr      nz, sfx_wr
+        call    m_getc
+        pop     bc
+        pop     hl
+        ret     c
+        ld      (hl), a
+        inc     hl
+        djnz    sf_xfer
+        or      a
+        ret
+sfx_wr:
+        ld      a, (hl)
+        call    m_putc
+        pop     bc
+        pop     hl
+        inc     hl
+        djnz    sf_xfer
+        or      a
+        ret
+
+; ---------------------------------------------------------------
+; sfx_fn: the evaluator entry. B = 1 (S-expression
+; head word in tokbuf, (p_ptr) at the arguments)
+; and button context are both required; anything
+; else declines with tokbuf and (p_ptr) untouched,
+; so the EMM retry and the #ERR fallback see the
+; same word and parse position.
+; ---------------------------------------------------------------
+sfx_fn:
+        ld      a, b                   ; B = 1 (S-expr head)
+        ld      hl, EX_IN_BUTTON
+        and     (hl)                    ; and button context
+        scf
+        ret     z                       ; else decline
+        ld      hl, sf_table
+sfx_dl:
+        ld      a, (hl)
+        or      a
+        scf
+        ret     z                       ; unknown word: decline
+        push    hl
+        call    sf_tok_eq               ; hl = name string
+        pop     hl
+        jr      z, sfx_hit
+        ; skip name + handler address
+        call    sfx_skipname
+        inc     hl
+        inc     hl
+        jr      sfx_dl
+sfx_hit:
+        call    sfx_skipname
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a
+        jp      (hl)
+sfx_skipname:
+        ld      a, (hl)
+        inc     hl
+        or      a
+        jr      nz, sfx_skipname
+        ret
+
+; dispatch table: name, handler address; a zero
+; byte ends it. Declining (unknown word, infix,
+; formula cell) leaves tokbuf and (p_ptr)
+; untouched for the EMM retry.
+sf_table:
+        db      "GOTO", 0
+        dw      sf_goto
+        db      "SETF", 0
+        dw      sf_setf
+        db      "SET", 0
+        dw      sf_set
+        db      "STORE", 0
+        dw      sf_store
+        db      "MERGE", 0
+        dw      sf_merge
+        db      "INSROW", 0
+        dw      sf_insrow
+        db      "DELROW", 0
+        dw      sf_delrow
+        db      0
+str_calc1:
+        db      "CALC1"
+
+; sf_tok_eq: hl = NUL-terminated string; z set
+; when tokbuf equals it (both NUL-terminated).
+sf_tok_eq:
+        ld      de, EX_TOKBUF
+ste_lp:
+        ld      a, (de)
+        cp      (hl)
+        ret     nz
+        inc     hl
+        inc     de
+        or      a
+        jr      nz, ste_lp
+        ret
+
+; ---------------------------------------------------------------
+; Shared parse helpers.
+; ---------------------------------------------------------------
+
+; sf_skipsp: advance (EX_P_PTR) past spaces.
+sf_skipsp:
+        ld      hl, (EX_P_PTR)
+sfs_lp:
+        ld      a, (hl)
+        cp      ' '
+        jr      nz, sfs_dn
+        inc     hl
+        jr      sfs_lp
+sfs_dn:
+        ld      (EX_P_PTR), hl
+        ret
+
+; sf_close: expect and consume the form's closing
+; ')', recording the exit parse offset for
+; sf_exit. Carry set when it is not there.
+sf_close:
+        call    sf_skipsp
+        ld      hl, (EX_P_PTR)
+        ld      a, (hl)
+        cp      ')'
+        scf
+        ret     nz
+        inc     hl
+        ld      (EX_P_PTR), hl
+        ld      a, l
+        ld      (sf_off), a
+        or      a
+        ret
+
+; sf_exit0 / sf_exit: success return. The parse
+; text (FORMBUF) may have been replaced under us
+; (classify_store's number parse, a recalc, a
+; nested evaluation), so re-copy the button text
+; from (EX_CUR_TPTR)/(EX_CUR_TLEN) and resume at
+; the recorded offset - the MIN/MAX discipline.
+; sf_exit keeps fpacc (SET's value); sf_exit0
+; zeroes it first.
+sf_exit0:
+        ld      hl, EX_FPACC
+        ld      b, 8
+        xor     a
+sfx_z:
+        ld      (hl), a
+        inc     hl
+        djnz    sfx_z
+sf_exit:
+        ld      hl, (EX_CUR_TPTR)
+        ld      a, (EX_CUR_TLEN)
+        ld      de, EX_FORMBUF
+        or      a
+        jr      z, sfx_tp0
+        ld      b, 0
+        ld      c, a
+        ldir
+sfx_tp0:
+        xor     a
+        ld      (de), a                 ; NUL-terminate
+        ld      a, (sf_off)
+        ld      h, EX_FORMBUF / 256     ; FORMBUF is page-aligned
+        ld      l, a
+        ld      (EX_P_PTR), hl
+        or      a
+        ret
+
+sf_fail:
+        scf
+        ret
+
+; sf_recalc: recalc_all with the button context
+; cleared, so a formula cell holding a side-effect
+; form evaluates to #ERR instead of firing during
+; our recalc (the context rule). Restores the
+; context for the rest of the button evaluation.
+sf_recalc:
+        xor     a
+        ld      (EX_IN_BUTTON), a
+        ld      a, EX_SVC_RECALC
+        call    svc
+        ld      a, 1
+        ld      (EX_IN_BUTTON), a
+        ret
+
+; sf_dirty: mark the sheet unsaved.
+sf_dirty:
+        ld      a, 1
+        ld      (EX_DIRTY), a
+        ret
+
+; sf_ref: parse a reference word (plain A1 / $A$1
+; or &NAME) into (sf_row)/(sf_col), 0-based.
+; Carry set on bad syntax or an undefined name.
+sf_ref:
+        ld      a, EX_SVC_READWORD
+        call    svc
+        ld      a, (EX_TOKBUF)
+        cp      '&'
+        jr      nz, sfr_plain
+        ld      a, (EX_TOK_LEN)
+        dec     a
+        jr      z, sf_fail              ; bare '&'
+        cp      9
+        jr      nc, sf_fail             ; name too long
+        ld      hl, EX_TOKBUF + 1
+        call    sf_nm_lookup
+        ret     c                       ; undefined name
+        ld      de, 8
+        add     hl, de
+        ld      de, sf_row
+        ld      bc, 2
+        ldir
+        or      a
+        ret
+sfr_plain:
+        ld      a, EX_SVC_TOKREF
+        call    svc
+        ret     c
+        ld      a, (EX_T_ROW)
+        ld      (sf_row), a
+        ld      a, (EX_T_COL)
+        ld      (sf_col), a
+        or      a
+        ret
+
+; sf_nm_lookup: hl = name text, a = length (1..8,
+; uppercase) -> hl = name-table entry, carry
+; clear; carry set when not defined. The body's
+; nm_lookup, replicated against the contract
+; table (EX_NAMECNT / EX_NAMETAB).
+sf_nm_lookup:
+        ex      de, hl                  ; de = name
+        ld      c, a                    ; c = length
+        ld      hl, EX_NAMETAB
+        ld      a, (EX_NAMECNT)
+        or      a
+        jr      z, sfn_no
+        ld      b, a
+sfn_lp:
+        push    bc
+        push    de
+        push    hl
+        ld      b, c
+sfn_cp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, sfn_nx
+        inc     hl
+        inc     de
+        djnz    sfn_cp
+        ld      a, c
+        cp      8
+        jr      z, sfn_hit
+        ld      a, (hl)                 ; entry must end
+        or      a                       ; where the name does
+        jr      nz, sfn_nx
+sfn_hit:
+        pop     hl
+        pop     de
+        pop     bc
+        or      a
+        ret
+sfn_nx:
+        pop     hl
+        pop     de
+        pop     bc
+        ld      de, 11                  ; next entry
+        add     hl, de
+        djnz    sfn_lp
+sfn_no:
+        scf
+        ret
+
+; sf_string: parse a "..." file name into NAMEBUF
+; in TOSD form (uppercase, space padded, at most
+; 10 chars; a longer name is an error, unlike
+; LOADCSV's truncation). Carry on bad syntax.
+sf_string:
+        call    sf_skipsp
+        ld      hl, (EX_P_PTR)
+        ld      a, (hl)
+        cp      '"'
+        jp      nz, sf_fail
+        ld      hl, EX_NAMEBUF
+        ld      b, 10
+        ld      a, ' '
+sfs2_pd:
+        ld      (hl), a
+        inc     hl
+        djnz    sfs2_pd
+        ld      hl, (EX_P_PTR)
+        inc     hl                      ; past opening quote
+        ld      de, EX_NAMEBUF
+        ld      b, 0                    ; chars stored
+sfs2_lp:
+        ld      a, (hl)
+        or      a
+        jp      z, sf_fail
+        cp      '"'
+        jr      z, sfs2_dn
+        inc     hl
+        cp      'a'                     ; fold to uppercase
+        jr      c, sfs2_st
+        cp      'z' + 1
+        jr      nc, sfs2_st
+        sub     020h
+sfs2_st:
+        ld      c, a
+        ld      a, b
+        cp      10
+        jp      nc, sf_fail             ; name too long
+        ld      a, c
+        ld      (de), a
+        inc     de
+        inc     b
+        jr      sfs2_lp
+sfs2_dn:
+        inc     hl
+        ld      (EX_P_PTR), hl
+        or      a
+        ret
+
+; sf_next_rec: iterate the record pool with
+; (sf_i). ix = next record (live or free), carry
+; set when the pool is exhausted.
+sf_next_rec:
+        ld      hl, (sf_i)
+        ld      de, (EX_POOL_NEXT)
+        or      a
+        sbc     hl, de
+        jr      nc, sfnr_dn
+        ld      hl, (sf_i)
+        inc     hl
+        ld      (sf_i), hl
+        dec     hl
+        ld      a, EX_SVC_RECPTR
+        call    svc
+        push    hl
+        pop     ix
+        or      a
+        ret
+sfnr_dn:
+        scf
+        ret
+
+; ---------------------------------------------------------------
+; (GOTO ref): cursor to ref; the view follows with
+; ref at the top-left as far as the sheet edges
+; allow (top_row clamps to 99-22, left_col to
+; 26-visible-columns, so the header letters and
+; row numbers stay on the sheet).
+; ---------------------------------------------------------------
+sf_goto:
+        call    sf_ref
+        ret     c
+        call    sf_close
+        ret     c
+        ld      a, (sf_row)
+        ld      (EX_CUR_ROW), a
+        cp      EX_MAXROW - 22 + 1      ; top clamp: 77
+        jr      c, sfg_t
+        ld      a, EX_MAXROW - 22
+sfg_t:
+        ld      (EX_TOP_ROW), a
+        ld      hl, EX_CFG_VISC
+        ld      a, EX_MAXCOL
+        sub     (hl)                    ; left clamp
+        ld      b, a
+        ld      a, (sf_col)
+        ld      (EX_CUR_COL), a
+        cp      b
+        jr      c, sfg_l
+        ld      a, b
+sfg_l:
+        ld      (EX_LEFT_COL), a
+        jp      sf_exit0
+
+; ---------------------------------------------------------------
+; (SET ref value): evaluate the value operand and
+; store it at ref as a number (through the text
+; form, so the stored cell is exactly what typing
+; the value would have made; 10 significant
+; digits, the narrow precision). Returns the
+; stored value. The target rides on the CPU stack
+; across the operand evaluation, which may itself
+; fire nested forms.
+; ---------------------------------------------------------------
+sf_set:
+        call    sf_ref
+        ret     c
+        ld      hl, (sf_row)
+        push    hl
+        ld      a, EX_SVC_SXOPERAND
+        call    svc
+        ld      a, (EX_P_ERR)
+        or      a
+        jr      nz, sfs_err
+        call    sf_close
+        jr      c, sfs_err
+        ; fpacc -> narrow -> formatted text
+        ld      hl, EX_FPACC
+        ld      de, sf_narrow
+        ld      a, EX_SVC_W2N
+        call    svc
+        ld      hl, sf_narrow
+        ld      (EX_FMT_SRC), hl
+        ld      a, EX_SVC_FMTNUM
+        call    svc                     ; EX_FMTBUF = text
+        ld      hl, EX_FMTBUF
+        ld      b, 0
+sfs_len:
+        ld      a, (hl)
+        or      a
+        jr      z, sfs_cpd
+        inc     hl
+        inc     b
+        jr      sfs_len
+sfs_cpd:
+        pop     hl
+        ld      (EX_F_ROW), hl
+        ld      hl, EX_FMTBUF
+        ld      (EX_SC_SRC), hl
+        ld      a, b
+        ld      (EX_SC_LEN), a
+        call    sf_dirty
+        ld      a, EX_SVC_CLASSIFY
+        call    svc
+        ret     c                       ; pool full
+        call    sf_recalc
+        ; return the stored value (classify/recalc
+        ; clobbered fpacc; rebuild from narrow)
+        ld      hl, sf_narrow
+        ld      de, EX_FPACC
+        ld      a, EX_SVC_N2W
+        call    svc
+        jp      sf_exit
+sfs_err:
+        pop     hl
+        scf
+        ret
+
+; ---------------------------------------------------------------
+; (SETF ref text...): store the raw remainder
+; text at ref through classify_store, exactly as
+; if typed there ('=' formula, '(' S-expression,
+; '>' button, '&' named definition, number,
+; label). The text runs to the form's closing
+; ')', counting nested parentheses; parentheses
+; inside string literals are not protected (the
+; documented limitation). Trailing spaces are
+; trimmed. Empty text is an error and stores
+; nothing.
+; ---------------------------------------------------------------
+sf_setf:
+        call    sf_ref
+        ret     c
+        call    sf_skipsp
+        ld      hl, (EX_P_PTR)
+        ld      de, EX_CELLBUF
+        ld      b, 0                    ; length
+        ld      c, 0                    ; paren depth
+sff_lp:
+        ld      a, (hl)
+        or      a
+        jp      z, sf_fail              ; unterminated
+        cp      '('
+        jr      nz, sff_n1
+        inc     c
+        jr      sff_cp
+sff_n1:
+        cp      ')'
+        jr      nz, sff_cp
+        ld      a, c
+        or      a
+        jr      z, sff_dn               ; the form's own ')'
+        dec     c
+sff_cp:
+        ld      a, b
+        cp      EX_MAXTEXT
+        jp      nc, sf_fail             ; text too long
+        ld      a, (hl)
+        ld      (de), a
+        inc     hl
+        inc     de
+        inc     b
+        jr      sff_lp
+sff_dn:
+        inc     hl                      ; past ')'
+        ld      a, l
+        ld      (sf_off), a
+sff_tr:                                 ; trim trailing spaces
+        ld      a, b
+        or      a
+        jp      z, sf_fail              ; empty text
+        dec     de
+        ld      a, (de)
+        cp      ' '
+        jr      nz, sff_store
+        dec     b
+        jr      sff_tr
+sff_store:
+        ld      a, b
+        ld      (EX_SC_LEN), a
+        ld      hl, EX_CELLBUF
+        ld      (EX_SC_SRC), hl
+        ld      hl, (sf_row)
+        ld      (EX_F_ROW), hl
+        call    sf_dirty
+        ld      a, EX_SVC_CLASSIFY
+        call    svc
+        ret     c
+        call    sf_recalc
+        jp      sf_exit0
+
+; ---------------------------------------------------------------
+; (STORE "name" range): write the live cells in
+; the range as a plain CALC1 file (magic, u16
+; count, per-cell row/col/type/text-length/text,
+; absolute coordinates kept), so '/' L reads it
+; back as a sparse sheet and MERGE can offset it.
+; ---------------------------------------------------------------
+sf_store:
+        call    sf_string
+        ret     c
+        call    sf_skipsp
+        ld      a, EX_SVC_RANGE
+        call    svc
+        ret     c                       ; not a range
+        call    sf_close
+        ret     c
+        ; count the matching records first (the
+        ; CALC1 header carries the count), then
+        ; scan again writing them; sf_ins (the phase
+        ; flag slot, free here) picks
+        ; the per-record action. The range stays
+        ; in EX_RG_* (no evaluation intervenes).
+        ld      hl, 0
+        ld      (sf_cnt), hl
+        xor     a
+        ld      (sf_ins), a
+        call    sft_scan
+        ld      a, EX_SVC_SOW
+        call    svc
+        ret     c
+        ld      a, 1
+        ld      (sf_ins), a
+        ld      hl, str_calc1
+        ld      b, 5
+        call    sf_xfer
+        ld      hl, sf_cnt
+        ld      b, 2
+        call    sf_xfer
+        call    sft_scan
+        ld      a, EX_SVC_SCW
+        call    svc
+        ret     c
+        jp      sf_exit0
+sft_scan:
+        ld      hl, 0
+        ld      (sf_i), hl
+sft_lp:
+        call    sf_next_rec
+        ret     c
+        call    sf_in_range
+        jr      c, sft_lp
+        ld      a, (sf_ins)
+        or      a
+        jr      nz, sft_write
+        ld      hl, (sf_cnt)
+        inc     hl
+        ld      (sf_cnt), hl
+        jr      sft_lp
+sft_write:
+        push    ix
+        pop     hl
+        ld      b, 3                    ; row/col/type
+        call    sf_xfer
+        ld      a, (ix + EX_R_TXTLEN)
+        call    m_putc
+        ld      a, EX_SVC_IXTEXT
+        call    svc                     ; hl = text
+        ld      a, (ix + EX_R_TXTLEN)
+        or      a
+        jr      z, sft_lp
+        ld      b, a
+        call    sf_xfer
+        jr      sft_lp
+
+; sf_in_range: carry set when the record at ix is
+; free or outside the EX_RG_* range.
+sf_in_range:
+        ld      a, (ix + EX_R_TYPE)
+        or      a
+        jr      z, sfir_no
+        ld      a, (EX_RG_R2)
+        ld      hl, EX_RG_R1
+        sub     (hl)
+        inc     a
+        ld      b, a                    ; row span
+        ld      a, (ix + EX_R_ROW)
+        sub     (hl)
+        cp      b
+        jr      nc, sfir_no
+        ld      a, (EX_RG_C2)
+        ld      hl, EX_RG_C1
+        sub     (hl)
+        inc     a
+        ld      b, a                    ; column span
+        ld      a, (ix + EX_R_COL)
+        sub     (hl)
+        cp      b
+        jr      nc, sfir_no
+        or      a
+        ret
+sfir_no:
+        scf
+        ret
+
+; ---------------------------------------------------------------
+; (MERGE "name" [anchor]): read a CALC1 file
+; without clearing the sheet (the sheet_read_core
+; variant the study asked for, module-side).
+; Stored coordinates are offset by the anchor
+; (default A1); records landing off the sheet are
+; skipped. Types and texts land verbatim through
+; set_cell, as '/' L lands them. A bad file can
+; leave a partial merge (records apply as read).
+; ---------------------------------------------------------------
+sf_merge:
+        call    sf_string
+        ret     c
+        ld      hl, 0
+        ld      (sf_ar), hl             ; anchor defaults A1
+        call    sf_skipsp
+        ld      hl, (EX_P_PTR)
+        ld      a, (hl)
+        cp      ')'
+        jr      z, sfm_close
+        call    sf_ref
+        ret     c
+        ld      hl, (sf_row)
+        ld      (sf_ar), hl
+sfm_close:
+        call    sf_close
+        ret     c
+        xor     a
+        ld      (sf_ins), a             ; sf_xfer reads
+        ld      a, EX_SVC_SOR
+        call    svc
+        ret     c                       ; no such file
+        ld      hl, sf_narrow           ; 7-byte header scratch
+        ld      b, 7
+        call    sf_xfer
+        ret     c
+        ld      hl, sf_narrow
+        ld      de, str_calc1
+        ld      b, 5
+sfm_mg:
+        ld      a, (de)
+        cp      (hl)
+        jp      nz, sf_fail             ; not a CALC1 file
+        inc     hl
+        inc     de
+        djnz    sfm_mg
+        ; count already at sf_cnt (= sf_narrow + 5)
+sfm_lp:
+        ld      hl, (sf_cnt)
+        ld      a, h
+        or      l
+        jr      z, sfm_done
+        dec     hl
+        ld      (sf_cnt), hl
+        ld      hl, sf_row              ; row/col/type/len
+        ld      b, 4
+        call    sf_xfer
+        ret     c
+        ld      a, (sf_type)
+        cp      1
+        jp      c, sf_fail              ; type out of range
+        cp      5
+        jp      nc, sf_fail
+        ld      a, (sf_len)
+        cp      EX_MAXTEXT + 1
+        jp      nc, sf_fail             ; text too long
+        ld      hl, EX_CELLBUF
+        ld      a, (sf_len)
+        or      a
+        jr      z, sfm_set
+        ld      b, a
+        call    sf_xfer
+        ret     c
+sfm_set:
+        ld      a, (sf_ar)
+        ld      b, a
+        ld      a, (sf_row)
+        add     a, b
+        cp      EX_MAXROW
+        jr      nc, sfm_lp              ; off-sheet: skip
+        ld      (EX_F_ROW), a
+        ld      a, (sf_ac)
+        ld      b, a
+        ld      a, (sf_col)
+        add     a, b
+        cp      EX_MAXCOL
+        jr      nc, sfm_lp
+        ld      (EX_F_COL), a
+        ld      a, (sf_type)
+        ld      (EX_SC_TYPE), a
+        ld      hl, EX_CELLBUF
+        ld      (EX_SC_SRC), hl
+        ld      a, (sf_len)
+        ld      (EX_SC_LEN), a
+        call    sf_dirty
+        ld      a, EX_SVC_SETCELL
+        call    svc
+        ret     c                       ; pool full: partial
+        jp      sfm_lp
+sfm_done:
+        call    sf_recalc
+        jp      sf_exit0
+
+; ---------------------------------------------------------------
+; (INSROW n) / (DELROW n): insert before / delete
+; row n (1-based, an integer operand). Cells and
+; name-table coordinates at or below the row move;
+; references inside formula texts do not (the
+; documented割り切り). INSROW fails with nothing
+; moved when a live cell or a name sits on row 99
+; (it would be pushed off the sheet). DELROW
+; frees the row's cells and drops names bound to
+; it. The cursor and view follow the content.
+; ---------------------------------------------------------------
+sf_insrow:
+        ld      a, 1
+        jr      sf_rowop
+sf_delrow:
+        xor     a
+sf_rowop:
+        push    af                      ; insert flag, safe
+        ld      a, EX_SVC_SXOPERAND     ; across nested forms
+        call    svc
+        pop     af
+        ld      (sf_ins), a
+        ld      a, (EX_P_ERR)
+        or      a
+        jp      nz, sf_fail
+        ld      a, EX_SVC_FPINT
+        call    svc
+        ret     c                       ; not an integer 0..99
+        or      a
+        jp      z, sf_fail              ; row 0
+        ld      (sf_n), a
+        call    sf_close
+        ret     c
+        ld      a, (sf_ins)
+        or      a
+        jr      z, sfr_apply
+        ; INSROW boundary: a live cell or a name on
+        ; row 99 would be pushed off the sheet -
+        ; fail with nothing moved (phase 0 scans)
+        xor     a
+        ld      (sf_phase), a
+        call    sfr_recscan
+        ret     c
+        call    sfr_namescan
+        ret     c
+sfr_apply:
+        ld      a, 1
+        ld      (sf_phase), a
+        call    sfr_recscan
+        call    sfr_namescan
+        ; cursor and view follow the content
+        ld      a, (sf_n)
+        dec     a
+        ld      b, a                    ; threshold (0-based)
+        ld      a, (EX_CUR_ROW)
+        call    sfr_adj
+        ld      (EX_CUR_ROW), a
+        ld      a, (EX_TOP_ROW)
+        call    sfr_adj
+        cp      EX_MAXROW - 22 + 1      ; view clamp: 77
+        jr      c, sfr_top
+        ld      a, EX_MAXROW - 22
+sfr_top:
+        ld      (EX_TOP_ROW), a
+        call    sf_dirty
+        call    sf_recalc
+        jp      sf_exit0
+
+; sfr_adj: a = row, b = threshold -> adjusted row
+; (insert: at/below moves down; delete: below
+; moves up, on/above stays).
+sfr_adj:
+        ld      hl, sf_ins
+        bit     0, (hl)
+        jr      z, sfr_adj_del
+        cp      b
+        ret     c
+        inc     a
+        ret
+sfr_adj_del:
+        cp      b
+        ret     z
+        ret     c
+        dec     a
+        ret
+
+; sfr_recscan: walk the record pool applying the
+; phase action. Phase 0 (insert boundary check):
+; carry set when a live cell sits on row 99.
+; Phase 1: insert shifts rows at/below down,
+; delete frees the row and shifts below up.
+sfr_recscan:
+        ld      hl, 0
+        ld      (sf_i), hl
+sfr_rlp:
+        call    sf_next_rec
+        jr      c, sfr_rdone
+        ld      a, (ix + EX_R_TYPE)
+        or      a
+        jr      z, sfr_rlp
+        ld      a, (sf_phase)
+        or      a
+        jr      nz, sfr_ract
+        ld      a, (ix + EX_R_ROW)
+        cp      EX_MAXROW - 1
+        jr      nz, sfr_rlp
+        scf
+        ret                             ; boundary violation
+sfr_ract:
+        ld      a, (sf_n)
+        dec     a
+        ld      b, a
+        ld      a, (ix + EX_R_ROW)
+        ld      hl, sf_ins
+        bit     0, (hl)
+        jr      z, sfr_rdel
+        cp      b
+        jr      c, sfr_rlp
+        inc     a
+        ld      (ix + EX_R_ROW), a
+        jr      sfr_rlp
+sfr_rdel:
+        cp      b
+        jr      z, sfr_rfree
+        jr      c, sfr_rlp
+        dec     a
+        ld      (ix + EX_R_ROW), a
+        jr      sfr_rlp
+sfr_rfree:
+        xor     a
+        ld      (ix + EX_R_TYPE), a
+        ld      hl, (EX_N_CELLS)
+        dec     hl
+        ld      (EX_N_CELLS), hl
+        jr      sfr_rlp
+sfr_rdone:
+        or      a
+        ret
+
+; sfr_namescan: the name-table counterpart.
+; Phase 0: carry set when a name sits on row 99.
+; Phase 1 insert: rows at/below shift down.
+; Phase 1 delete: names on the row drop (table
+; compacts), below shift up.
+sfr_namescan:
+        ld      a, (EX_NAMECNT)
+        or      a
+        ret     z
+        ld      a, (sf_ins)
+        or      a
+        jr      nz, sfr_nsimple
+        ld      a, (sf_phase)
+        or      a
+        jr      nz, sfr_ndel
+sfr_nsimple:
+        ld      a, (EX_NAMECNT)
+        ld      b, a
+        ld      hl, EX_NAMETAB + 8
+sfr_nlp:
+        ld      a, (sf_phase)
+        or      a
+        jr      nz, sfr_nshift
+        ld      a, (hl)
+        cp      EX_MAXROW - 1
+        jr      nz, sfr_nnext
+        scf
+        ret                             ; boundary violation
+sfr_nshift:
+        ld      a, (sf_n)
+        dec     a
+        ld      c, a
+        ld      a, (hl)
+        cp      c
+        jr      c, sfr_nnext
+        inc     a
+        ld      (hl), a
+sfr_nnext:
+        ld      de, 11
+        add     hl, de
+        djnz    sfr_nlp
+        or      a
+        ret
+sfr_ndel:
+        ld      a, (EX_NAMECNT)
+        ld      (sf_type), a
+        ld      (sf_len), a             ; kept count
+        ld      hl, EX_NAMETAB
+        ld      (sf_i), hl
+        ld      (sf_cnt), hl
+sfr_ndlp:
+        ld      a, (sf_type)
+        or      a
+        jr      z, sfr_nddn
+        dec     a
+        ld      (sf_type), a
+        ld      hl, (sf_i)
+        ld      de, 8
+        add     hl, de
+        ld      a, (hl)                 ; entry row
+        ld      b, a
+        ld      a, (sf_n)
+        dec     a                       ; threshold
+        cp      b
+        jr      z, sfr_ndskip           ; on deleted row
+        jr      nc, sfr_ndkeep          ; above: keep
+        dec     b                       ; below: shift up
+        ld      (hl), b
+sfr_ndkeep:
+        ld      hl, (sf_i)
+        ld      de, (sf_cnt)
+        ld      a, h
+        cp      d
+        jr      nz, sfr_ndcopy
+        ld      a, l
+        cp      e
+        jr      z, sfr_ndadv
+sfr_ndcopy:
+        ld      bc, 11
+        ldir
+        ld      (sf_cnt), de
+        jr      sfr_ndadv2
+sfr_ndadv:
+        ld      hl, (sf_cnt)
+        ld      de, 11
+        add     hl, de
+        ld      (sf_cnt), hl
+sfr_ndadv2:
+        ld      hl, (sf_i)
+        ld      de, 11
+        add     hl, de
+        ld      (sf_i), hl
+        jr      sfr_ndlp
+sfr_ndskip:
+        ld      a, (sf_len)
+        dec     a
+        ld      (sf_len), a
+        ld      hl, (sf_i)
+        ld      de, 11
+        add     hl, de
+        ld      (sf_i), hl
+        jr      sfr_ndlp
+sfr_nddn:
+        ld      a, (sf_len)
+        ld      (EX_NAMECNT), a
+        or      a
+        ret
+
+; module state (inside the window image; reset
+; by every swap-in, and no handler keeps state
+; across a nested form evaluation except on the
+; CPU stack)
+svc_ab:
+        db      0
+sf_off:
+        db      0
+sf_row:
+        db      0
+sf_col:
+        db      0
+sf_type:
+        db      0
+sf_len:
+        db      0
+sf_ar:
+        db      0
+sf_ac:
+        db      0
+sf_n:
+        db      0
+sf_ins:
+        db      0
+sf_phase:
+        db      0
+sf_i:
+        dw      0
+sf_narrow:
+        ds      5
+sf_cnt:
+        dw      0
+
+        end

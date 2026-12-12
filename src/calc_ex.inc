@@ -1,6 +1,7 @@
 ; ---------------------------------------------------------------
 ; calc_ex.inc - the EXCALC overlay contract
-; (roadmap 224, extended in 225, 209, 240 and 239).
+; (roadmap 224, extended in 225, 209, 240, 239
+; and 210).
 ;
 ; An EXCALC module is a file loaded by CALC's '/' X
 ; command into the overlay window in the string pool.
@@ -63,7 +64,8 @@ EX_OVLSZ        equ     1536
 ;                       calls this slot. 210's side-
 ;                       effect special forms are
 ;                       served through the evaluator
-;                       entry in SX mode (225).
+;                       entry in SX mode (225) by
+;                       the EXCSFX module (id 3).
 ;   +16 line entry      wired in 225 (213: cell-
 ;                       pointing input mode inside
 ;                       line_input; protocol below).
@@ -118,8 +120,9 @@ EX_SVC_CLASSIFY equ     13      ; classify_store:
                                 ; (EX_SC_SRC)/(EX_SC_LEN)
                                 ; text at (EX_F_ROW)/
                                 ; (EX_F_COL), as typed
-EX_SVC_FMTNUM   equ     14      ; fmt_num: hl = narrow
-                                ; value -> EX_FMTBUF
+EX_SVC_FMTNUM   equ     14      ; fmt_num: (EX_FMT_SRC)
+                                ; narrow value -> EX_FMTBUF
+                                ; (NUL-terminated)
 EX_SVC_NUMPARSE equ     15      ; num_parse_str: hl = text,
                                 ; a = length -> fpacc,
                                 ; carry = not a number
@@ -318,6 +321,29 @@ EX_NAME_MAX     equ     32
 ; Without EMM none of this engages and the
 ; single-resident-module rules above are exact.
 
+; --- side-effect button forms (210) ------------------------------
+; The EXCSFX module (id 3, src/exsfx.z80) serves the
+; button-context side-effect forms through the
+; evaluator entry in SX mode: (GOTO ref),
+; (SET ref value), (SETF ref text...),
+; (STORE "name" range), (MERGE "name" [anchor]),
+; (INSROW n), (DELROW n). Like the body's own
+; SEQ/LOADCSV/LOADIF and the standard module's
+; GRAPH, they are valid only while EX_IN_BUTTON is
+; nonzero; in a formula cell the handler declines
+; untouched and the cell is #ERR, exactly as with
+; no module resident. There is no auto-load for
+; these forms: load EXCSFX once with '/' X (with
+; an EMM pool it then swaps in on demand, 240;
+; without one it must be the resident module when
+; the button fires). STORE writes a plain CALC1
+; subset file (absolute coordinates kept), so '/'
+; L can read it; MERGE reads such a file back
+; without clearing, offset by the anchor (default
+; A1 = no offset). INSROW/DELROW move cells and
+; name-table coordinates but never rewrite
+; references inside formula texts.
+
 ; --- cell records ------------------------------------------------
 EX_R_ROW        equ     0
 EX_R_COL        equ     1
@@ -355,3 +381,21 @@ EX_CB_OP        equ     0759ah  ; infix pending operator
 EX_T_ROW        equ     0759bh  ; tok_to_ref output
 EX_T_COL        equ     0759ch
 EX_SX_N         equ     075f4h  ; S-expr operand count
+
+; --- shared data appended in 210 ---------------------------------
+; The side-effect button forms (EXCSFX module, id 3:
+; GOTO / SET / SETF / STORE / MERGE / INSROW /
+; DELROW) need the cursor/view state and the dirty
+; flag. Addresses are the body's fixed variable
+; layout (calc.z80 equ block); no body code changed.
+EX_CUR_ROW      equ     07444h  ; cursor row (0-based)
+EX_CUR_COL      equ     07445h  ; cursor col (0-based)
+EX_TOP_ROW      equ     07446h  ; first visible row
+EX_LEFT_COL     equ     07447h  ; first visible col
+EX_DIRTY        equ     07448h  ; unsaved-changes flag
+EX_CFG_VISC     equ     07694h  ; visible columns (pitch)
+EX_SC_TYPE      equ     0746bh  ; set_cell input type
+EX_FMT_SRC      equ     07503h  ; fmt_num input: pointer
+                                ; to a narrow value
+                                ; (ix_val_src sets it;
+                                ; 210 sets it directly)
