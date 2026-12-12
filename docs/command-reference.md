@@ -332,6 +332,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 | YAHBI | Hu-BASIC 互換インタープリタ | 公開は監査完了後 | [programs/yahbi.md](programs/yahbi.md) |
 | CALC | 表計算 | calc.d88 | [programs/calc.md](programs/calc.md) |
 | CALCCFG | CALC の設定（`.CALC.CFG` の編集） | calc.d88 | [programs/calccfg.md](programs/calccfg.md) |
+| AWK（TinyAWK） | CSV／テキスト処理の小さい AWK | shell.d88 | [programs/awk.md](programs/awk.md)、[lang-tinyawk.md](lang-tinyawk.md) |
 
 ### TinyBASIC（TBI／TBC）
 
@@ -352,6 +353,13 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 
 - Hu-BASIC 互換の行番号 BASIC インタープリタです。プロンプトは `Ready` です。JIT はなく、トークン列を毎回読み直す逐次解釈です。受入は 17/17 PASS です。**公開は監査（全スイート回帰）完了後**です（2026-12-08 時点で監査実施中）。引数対応はロードマップ166で実施済みです（TOSD 形態で `g 4000 NAME` とすると、その BASIC プログラムを読み込んで直ちに実行します。プログラム側へ引数を渡す関数はありません——Hu-BASIC 互換の言語面に無い関数は発明しないという判断です）。
 - 詳細：[programs/yahbi.md](programs/yahbi.md)
+
+### AWK（TinyAWK）
+
+- CSV／テキスト処理の小さい AWK です（ロードマップ128）。`r awk` → `g 4000 SCRIPT INPUT [OUTPUT]` で対話入力なしに完走します（引数規約適合）。`{print$1}` のようなインライン形式と、引数なしの対話形式（SCRIPT?／INPUT?／OUTPUT?）もあります。
+- BEGIN／パターン／END、`$0`〜`$NF`、NF／NR／FS／OFS、print・代入・四則と比較・文字列連結・if／while／for・next、正規表現の小さいサブセット（リテラル・`.`・`*`・`^`・`$`・文字クラス）を持ちます。数値は符号付き16ビット整数のみで、小数・連想配列はありません。
+- ファイル入出力は CFIO 経由（AWK がディスク上の `CFIO` を自分で読み込み、無ければ `NO CFIO` で戻ります）。`FS=","` では CALC の CSV 書き出し（クォート付きフィールド）をそのまま集計できます。X1 のみです。
+- 詳細：[programs/awk.md](programs/awk.md)、言語仕様は [lang-tinyawk.md](lang-tinyawk.md)
 
 ### CALC：表計算
 

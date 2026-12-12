@@ -1,0 +1,3298 @@
+; awk.z80 - TinyAWK: a small AWK for CSV / text
+; processing (roadmap 128). TOSD program, load 0x4000,
+; X1 only in v1 (the file layer is the CFIO module,
+; itself X1-only; MZ / PC-8801 variants wait for a
+; CFIO variant).
+;
+; Run: R AWK, then
+;   G 4000 SCRIPT INPUT [OUTPUT]
+;   G 4000 {print$1} INPUT [OUTPUT]   (inline program:
+;        a first argument starting with { or / is the
+;        program text, one token, no spaces)
+;   G 4000                            (interactive:
+;        SCRIPT? / INPUT? / OUTPUT? prompts; an empty
+;        INPUT? reads records from the keyboard until
+;        an empty line, an empty OUTPUT? is the screen)
+; Argument form follows the roadmap-82 convention:
+; with arguments the run completes with no keystrokes.
+;
+; Language: BEGIN / pattern / END rules, $0..$NF, NF,
+; NR, FS, OFS, print, assignment (+= -= *= /= %=),
+; + - * / %, comparison, string concatenation,
+; && || !, ~ / !~ with the small regex subset of
+; regex.inc (shared with the coming sed / grep),
+; if / else, while, for, next, exit, length(), int(),
+; substr(). Numbers are signed 16-bit integers
+; (division truncates toward zero; division by zero
+; yields 0). FS="," splits CSV with quoted fields.
+; Full spec: lang-tinyawk-spec.md.
+;
+; File I/O goes through CFIO (roadmap 118): this
+; program loads the TOSD file CFIO to 0x9000 itself
+; (the tblib SCMCORE-loader pattern) when no live
+; copy is resident, then uses its byte-stream gate.
+; Script and input are read whole into RAM (script
+; 4 KB at 0xC000, input 5 KB at 0xD000) because CFIO
+; is single-open; output then streams through CFIO
+; (TOSD/FS1 writes stage up to 2048 bytes in CFIO).
+; Without a CFIO file on the disk AWK refuses with
+; NO CFIO and returns to the shell.
+;
+; Assemble from the tapeos/ directory.
+
+IOCS_BASE       equ     0e400h
+C_CONOUT        equ     IOCS_BASE + 3 * 2
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+C_CRLF          equ     IOCS_BASE + 3 * 4
+C_GETLIN        equ     IOCS_BASE + 3 * 5
+C_DREAD         equ     IOCS_BASE + 3 * 15
+C_MINFO         equ     IOCS_BASE + 3 * 31
+CFIO_BASE       equ     09000h
+DIRBUF          equ     08e00h
+SCRBUF          equ     0c000h
+SCRMAX          equ     0fffh
+INBUF           equ     0d000h
+INMAX           equ     13ffh
+MAXVAR          equ     32
+VARSZ           equ     59              ; name8+type+num+str48
+MAXFLD          equ     16
+FLDSZ           equ     48
+MAXRULE         equ     16
+
+        org     04000h
+        jp      awk_main
+
+        include "src/arglib.inc"
+        include "src/regex.inc"
+
+; ---------------------------------------------------------------
+; main
+; ---------------------------------------------------------------
+awk_main:
+        ld      (err_sp), sp
+        ld      hl, msg_banner
+        call    C_PRTMSG
+        call    cfio_ensure
+        jp      c, awk_nocfio
+        call    vars_init
+        xor     a
+        ld      (out_file), a
+        ld      (in_kbd), a
+        ld      (flag_next), a
+        ld      (flag_exit), a
+        call    get_argc
+        or      a
+        jr      z, awk_inter
+        ; argument form: SCRIPT INPUT [OUTPUT]
+        xor     a
+        call    arg_nth                 ; hl = argv[0]
+        ld      (arg_script), hl
+        ld      a, 1
+        call    arg_nth
+        jp      c, awk_usage            ; input is required
+        ld      (arg_input), hl
+        ld      a, 2
+        call    arg_nth
+        jr      c, awk_args_done
+        ld      (arg_output), hl
+        ld      a, 1
+        ld      (out_file), a
+awk_args_done:
+        ld      hl, (arg_script)
+        ld      a, (hl)
+        cp      '{'
+        jr      z, awk_inline
+        cp      '/'
+        jr      z, awk_inline
+        ld      de, SCRBUF
+        ld      bc, SCRMAX
+        call    read_whole
+        jp      c, awk_noscript
+        jr      awk_have_script
+awk_inline:
+        ld      de, SCRBUF
+        call    strcpy
+awk_have_script:
+        ld      hl, (arg_input)
+        ld      de, INBUF
+        ld      bc, INMAX
+        call    read_whole
+        jp      c, awk_noinput
+        jr      awk_run
+awk_inter:
+        ld      hl, msg_scriptq
+        call    C_PRTMSG
+        ld      hl, namebuf1
+        ld      b, 32
+        call    C_GETLIN
+        or      a
+        ret     z                       ; empty: quit
+        ld      hl, msg_inputq
+        call    C_PRTMSG
+        ld      hl, namebuf2
+        ld      b, 32
+        call    C_GETLIN
+        ld      hl, msg_outputq
+        call    C_PRTMSG
+        ld      hl, namebuf3
+        ld      b, 32
+        call    C_GETLIN
+        ld      hl, namebuf3
+        ld      a, (hl)
+        or      a
+        jr      z, awk_i1
+        ld      (arg_output), hl
+        ld      a, 1
+        ld      (out_file), a
+awk_i1:
+        ld      hl, namebuf1
+        ld      a, (hl)
+        cp      '{'
+        jr      z, awk_i_inline
+        cp      '/'
+        jr      z, awk_i_inline
+        ld      de, SCRBUF
+        ld      bc, SCRMAX
+        call    read_whole
+        jp      c, awk_noscript
+        jr      awk_i2
+awk_i_inline:
+        ld      de, SCRBUF
+        call    strcpy
+awk_i2:
+        ld      hl, namebuf2
+        ld      a, (hl)
+        or      a
+        jr      nz, awk_i_file
+        ld      a, (out_file)
+        or      a
+        jp      nz, awk_usage           ; kbd in + file out:
+                                        ; CFIO is single-open
+        ld      a, 1
+        ld      (in_kbd), a
+        jr      awk_run
+awk_i_file:
+        ld      de, INBUF
+        ld      bc, INMAX
+        call    read_whole
+        jp      c, awk_noinput
+awk_run:
+        call    rules_scan
+        ; open output before BEGIN so BEGIN prints land
+        ; in the file too
+        ld      a, (out_file)
+        or      a
+        jr      z, awk_begin
+        ld      hl, (arg_output)
+        ld      a, 'w'
+        call    CFIO_BASE + 4
+        jp      c, awk_nooutput
+awk_begin:
+        ld      a, 1                    ; kind BEGIN
+        call    run_rules_kind
+        ld      hl, INBUF
+        ld      (in_ptr), hl
+awk_rec_loop:
+        ld      a, (flag_exit)
+        or      a
+        jr      nz, awk_end
+        call    next_record             ; carry = EOF
+        jr      c, awk_end
+        call    split_fields
+        ; NR++
+        ld      hl, vars + 3 * VARSZ + 9
+        inc     (hl)
+        jr      nz, awk_nr_ok
+        inc     hl
+        inc     (hl)
+awk_nr_ok:
+        xor     a
+        ld      (flag_next), a
+        ld      a, 0                    ; kind normal
+        call    run_rules_kind
+        jr      awk_rec_loop
+awk_end:
+        xor     a
+        ld      (flag_next), a
+        ld      (flag_exit), a
+        ld      a, 2                    ; kind END
+        call    run_rules_kind
+        ld      a, (out_file)
+        or      a
+        ret     z
+        call    CFIO_BASE + 7           ; close
+        ret     nc
+        ld      hl, msg_outerr
+        jp      C_PRTMSG
+awk_nocfio:
+        ld      hl, msg_nocfio
+        jp      C_PRTMSG
+awk_noscript:
+        ld      hl, msg_noscript
+        jp      C_PRTMSG
+awk_noinput:
+        ld      hl, msg_noinput
+        jp      C_PRTMSG
+awk_nooutput:
+        ld      hl, msg_nooutput
+        jp      C_PRTMSG
+awk_usage:
+        ld      hl, msg_usage
+        jp      C_PRTMSG
+
+; awk_error: HL = message. Aborts the run (no END),
+; closing the output file if one is open.
+awk_error:
+        ld      sp, (err_sp)
+        push    hl
+        ld      hl, msg_errpfx
+        call    C_PRTMSG
+        pop     hl
+        call    C_PRTMSG
+        call    C_CRLF
+        ld      a, (out_file)
+        or      a
+        ret     z
+        jp      CFIO_BASE + 7
+
+; ---------------------------------------------------------------
+; CFIO loading (the tblib x_scmload pattern): find the
+; TOSD file CFIO in the FD directory and read its
+; records to 0x9000. A resident live copy is reused.
+; carry = unavailable.
+; ---------------------------------------------------------------
+cfio_ensure:
+        ld      a, (CFIO_BASE)
+        cp      'C'
+        jr      nz, cfe_load
+        ld      a, (CFIO_BASE + 1)
+        cp      'F'
+        ret     z                       ; resident
+cfe_load:
+        xor     a
+        ld      (CFIO_BASE), a
+        ld      (CFIO_BASE + 1), a
+        xor     a                       ; drive 0 = FD
+        ld      hl, DIRBUF
+        call    C_MINFO
+        ret     c
+        ld      a, (DIRBUF + 5)
+        ld      (cfe_nblk), a
+        xor     a
+        ld      (cfe_cur), a
+cfe_blk:
+        ld      a, (cfe_cur)
+        ld      e, a
+        ld      d, 0
+        ld      hl, 32
+        add     hl, de
+        ex      de, hl
+        ld      hl, DIRBUF
+        call    C_DREAD
+        ret     c
+        ld      hl, DIRBUF + 16
+        ld      b, 15
+        ld      a, (cfe_cur)
+        or      a
+        jr      z, cfe_lp
+        ld      hl, DIRBUF
+        ld      b, 16
+cfe_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, cfe_nx
+        push    hl
+        push    bc
+        ld      de, cfe_name
+        ld      b, 10
+cfe_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, cfe_dif
+        inc     hl
+        inc     de
+        djnz    cfe_cmp
+        pop     bc
+        pop     hl
+        jr      cfe_fd
+cfe_dif:
+        pop     bc
+        pop     hl
+cfe_nx:
+        ld      de, 16
+        add     hl, de
+        djnz    cfe_lp
+        ld      a, (cfe_cur)
+        inc     a
+        ld      (cfe_cur), a
+        ld      hl, cfe_nblk
+        cp      (hl)
+        jr      c, cfe_blk
+        scf
+        ret
+cfe_fd:
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                  ; de = first record
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)                  ; bc = size
+        ld      a, c
+        or      a
+        ld      a, b
+        jr      z, cfe_nc
+        inc     a
+cfe_nc:
+        ld      b, a                    ; b = record count
+        ld      hl, CFIO_BASE
+cfe_rd:
+        push    bc
+        push    de
+        push    hl
+        call    C_DREAD
+        pop     hl
+        pop     de
+        pop     bc
+        ret     c
+        inc     de
+        inc     h
+        djnz    cfe_rd
+        ld      a, (CFIO_BASE)
+        cp      'C'
+        jr      nz, cfe_bad
+        ld      a, (CFIO_BASE + 1)
+        cp      'F'
+        ret     z
+cfe_bad:
+        scf
+        ret
+cfe_name:
+        db      "CFIO      "
+cfe_nblk:
+        db      0
+cfe_cur:
+        db      0
+
+; read_whole: HL = file name, DE = buffer, BC = max
+; bytes. Reads through CFIO, NUL-terminates. carry =
+; open/read failure or file too large.
+read_whole:
+        ld      (rw_buf), de
+        ld      (rw_max), bc
+        ld      a, 'r'
+        call    CFIO_BASE + 4
+        ret     c
+        ld      hl, (rw_buf)
+        ld      (rw_ptr), hl
+rw_lp:
+        call    CFIO_BASE + 10          ; getc
+        ld      a, h
+        cp      0ffh
+        jr      z, rw_eof               ; -1: EOF or error
+        ld      a, l
+        ld      hl, (rw_ptr)
+        ld      (hl), a
+        inc     hl
+        ld      (rw_ptr), hl
+        ld      de, (rw_buf)
+        or      a
+        sbc     hl, de                  ; hl = length so far
+        ld      de, (rw_max)
+        or      a
+        sbc     hl, de
+        jr      c, rw_lp
+        ; too large
+        call    CFIO_BASE + 7
+        scf
+        ret
+rw_eof:
+        ld      hl, (rw_ptr)
+        ld      (hl), 0
+        jp      CFIO_BASE + 7
+
+; strcpy: HL -> DE, NUL-terminated
+strcpy:
+        ld      a, (hl)
+        ld      (de), a
+        or      a
+        ret     z
+        inc     hl
+        inc     de
+        jr      strcpy
+
+; out_char: A = character to the output (screen or file)
+out_char:
+        push    bc
+        push    de
+        push    hl
+        ld      b, a
+        ld      a, (out_file)
+        or      a
+        ld      a, b
+        jr      z, oc_scr
+        call    CFIO_BASE + 13          ; putc
+        jr      oc_done
+oc_scr:
+        call    C_CONOUT
+oc_done:
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+
+; out_str: HL = NUL-terminated string to the output
+out_str:
+        ld      a, (hl)
+        or      a
+        ret     z
+        push    hl
+        call    out_char
+        pop     hl
+        inc     hl
+        jr      out_str
+
+; out_crlf
+out_crlf:
+        ld      a, 13
+        call    out_char
+        ld      a, 10
+        jp      out_char
+
+; next_record: fill origbuf with the next input line
+; (CR/LF stripped). carry = EOF.
+next_record:
+        ld      a, (in_kbd)
+        or      a
+        jr      nz, nr_kbd
+        ld      hl, (in_ptr)
+        ld      a, (hl)
+        or      a
+        jr      z, nr_eof
+        ld      de, origbuf
+        ld      b, 255
+nr_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, nr_fin
+        cp      10
+        jr      z, nr_lf
+        cp      13
+        jr      z, nr_cr
+        ld      (de), a
+        inc     de
+        inc     hl
+        djnz    nr_lp
+        ; line too long: skip to the newline
+nr_skip:
+        ld      a, (hl)
+        or      a
+        jr      z, nr_fin
+        inc     hl
+        cp      10
+        jr      nz, nr_skip
+        jr      nr_fin
+nr_cr:
+        inc     hl
+        ld      a, (hl)
+        cp      10
+        jr      nz, nr_fin
+nr_lf:
+        inc     hl
+nr_fin:
+        xor     a
+        ld      (de), a
+        ld      (in_ptr), hl
+        or      a
+        ret
+nr_eof:
+        scf
+        ret
+nr_kbd:
+        ld      hl, origbuf
+        ld      b, 255
+        call    C_GETLIN
+        or      a
+        jr      z, nr_eof                ; empty line: EOF
+        or      a
+        ret
+
+; ---------------------------------------------------------------
+; variables and values
+; A value (vacc / vtmp / stack slots / variable tail):
+;   +0 type (0 = number, 1 = string), +1..2 i16,
+;   +3..50 string (48 bytes, NUL-terminated)
+; A variable entry: name[8] then a value (59 bytes).
+; Entries 0..3 are FS, OFS, NF, NR (fixed seats so
+; the record loop can update NF/NR by address).
+; ---------------------------------------------------------------
+vars_init:
+        ld      hl, vars
+        ld      de, vars + 1
+        ld      bc, MAXVAR * VARSZ - 1
+        ld      (hl), 0
+        ldir
+        ld      hl, vn_fs
+        ld      de, vars
+        ld      bc, 8
+        ldir
+        ld      hl, vn_ofs
+        ld      de, vars + VARSZ
+        ld      bc, 8
+        ldir
+        ld      hl, vn_nf
+        ld      de, vars + 2 * VARSZ
+        ld      bc, 8
+        ldir
+        ld      hl, vn_nr
+        ld      de, vars + 3 * VARSZ
+        ld      bc, 8
+        ldir
+        ld      a, 4
+        ld      (nvar), a
+        ; FS = " ", OFS = " " (string type)
+        ld      a, 1
+        ld      (vars + 8), a
+        ld      (vars + VARSZ + 8), a
+        ld      a, ' '
+        ld      (vars + 11), a
+        ld      (vars + VARSZ + 11), a
+        xor     a
+        ld      (vsp), a
+        ret
+vn_fs:          db      "FS", 0, 0, 0, 0, 0, 0
+vn_ofs:         db      "OFS", 0, 0, 0, 0, 0
+vn_nf:          db      "NF", 0, 0, 0, 0, 0, 0
+vn_nr:          db      "NR", 0, 0, 0, 0, 0, 0
+; NF/NR numeric seats: vars + 2*VARSZ + 9 and
+; vars + 3*VARSZ + 9 (written out at use sites:
+; an equ here would capture vars as 0, pasmo
+; evaluates equ before the forward label exists)
+
+; var_find: namebuf (8 bytes, NUL-padded) -> HL = entry
+; (created zeroed when new). Error when the table fills.
+var_find:
+        ld      a, (nvar)
+        ld      b, a
+        ld      hl, vars
+vf_lp:
+        push    hl
+        push    bc
+        ld      de, namebuf
+        ld      b, 8
+vf_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, vf_dif
+        inc     hl
+        inc     de
+        djnz    vf_cmp
+        pop     bc
+        pop     hl
+        ret
+vf_dif:
+        pop     bc
+        pop     hl
+        ld      de, VARSZ
+        add     hl, de
+        djnz    vf_lp
+        ld      a, (nvar)
+        cp      MAXVAR
+        jr      nc, vf_full
+        inc     a
+        ld      (nvar), a
+        push    hl
+        ex      de, hl
+        ld      hl, namebuf
+        ld      bc, 8
+        ldir
+        pop     hl
+        push    hl
+        ld      de, 8
+        add     hl, de
+        ld      (hl), 1                 ; uninitialized:
+                                        ; empty string (0 in
+                                        ; numeric context)
+        pop     hl
+        ret
+vf_full:
+        ld      hl, msg_toomany
+        jp      awk_error
+
+; var_load: HL = entry -> vacc
+var_load:
+        ld      de, 8
+        add     hl, de
+        ld      de, vacc
+        ld      bc, 51
+        ldir
+        ret
+
+; var_store: vacc -> entry HL
+var_store:
+        ld      de, 8
+        add     hl, de
+        ex      de, hl
+        ld      hl, vacc
+        ld      bc, 51
+        ldir
+        ret
+
+; vpush / vpop: vacc <-> value stack (8 deep)
+vpush:
+        ld      a, (vsp)
+        cp      8
+        jr      nc, vp_full
+        inc     a
+        ld      (vsp), a
+        dec     a
+        call    vslot                   ; de = slot
+        ld      hl, vacc
+        ld      bc, 51
+        ldir
+        ret
+vp_full:
+        ld      hl, msg_toodeep
+        jp      awk_error
+vpop:
+        ld      a, (vsp)
+        dec     a
+        ld      (vsp), a
+        call    vslot                   ; de = slot
+        ex      de, hl
+        ld      de, vtmp
+        ld      bc, 51
+        ldir
+        ret
+; vslot: A = index -> DE = stack slot address
+vslot:
+        ld      c, a
+        ld      l, a
+        ld      h, 0
+        ld      d, h
+        ld      e, l
+        add     hl, hl                  ; *2
+        add     hl, hl                  ; *4
+        add     hl, de                  ; *5
+        add     hl, hl                  ; *10
+        ld      d, h
+        ld      e, l
+        add     hl, hl                  ; *20
+        add     hl, hl                  ; *40
+        add     hl, de                  ; *50
+        ld      b, 0
+        add     hl, bc                  ; *51
+        ld      de, vstack
+        add     hl, de
+        ex      de, hl
+        ret
+
+; set_num: HL = i16 -> vacc (number)
+set_num:
+        ld      (vacc + 1), hl
+        xor     a
+        ld      (vacc), a
+        ret
+
+; set_str: HL = string -> vacc (string, truncated 47)
+set_str:
+        ld      a, 1
+        ld      (vacc), a
+        ld      de, vacc + 3
+        ld      b, 47
+ss_lp:
+        ld      a, (hl)
+        ld      (de), a
+        or      a
+        ret     z
+        inc     hl
+        inc     de
+        djnz    ss_lp
+        xor     a
+        ld      (de), a
+        ret
+
+; val_num: vacc -> HL = i16
+val_num:
+        ld      a, (vacc)
+        or      a
+        jr      nz, vn_str
+        ld      hl, (vacc + 1)
+        ret
+vn_str:
+        ld      hl, vacc + 3
+        jp      str_to_num
+
+; val_str: vacc -> HL = string form (in vacc+3)
+val_str:
+        ld      a, (vacc)
+        or      a
+        jr      nz, vs_isstr
+        ld      hl, (vacc + 1)
+        ld      de, vacc + 3
+        call    num_to_str
+vs_isstr:
+        ld      hl, vacc + 3
+        ret
+
+; truthy: vacc -> A = 1 / 0
+truthy:
+        ld      a, (vacc)
+        or      a
+        jr      nz, tr_str
+        ld      hl, (vacc + 1)
+        ld      a, h
+        or      l
+        jr      z, tr_no
+        ld      a, 1
+        ret
+tr_str:
+        ld      hl, vacc + 3
+        ld      a, (hl)
+        or      a
+        jr      z, tr_no
+        call    is_numeric
+        jr      c, tr_yes               ; non-numeric: true
+        ld      hl, vacc + 3
+        call    str_to_num
+        ld      a, h
+        or      l
+        jr      z, tr_no
+tr_yes:
+        ld      a, 1
+        ret
+tr_no:
+        xor     a
+        ret
+
+; is_numeric: HL = string -> carry clear if the whole
+; string (spaces trimmed) is [+-]digits, else carry set
+is_numeric:
+        ld      a, (hl)
+        cp      ' '
+        jr      nz, in_1
+        inc     hl
+        jr      is_numeric
+in_1:
+        cp      '-'
+        jr      z, in_sign
+        cp      '+'
+        jr      nz, in_dig
+in_sign:
+        inc     hl
+in_dig:
+        ld      b, 0                    ; digit count
+in_lp:
+        ld      a, (hl)
+        cp      '0'
+        jr      c, in_end
+        cp      '9' + 1
+        jr      nc, in_end
+        inc     b
+        inc     hl
+        jr      in_lp
+in_end:
+        ld      a, (hl)
+        cp      ' '
+        jr      nz, in_fin
+        inc     hl
+        jr      in_end
+in_fin:
+        or      a
+        jr      nz, in_no
+        ld      a, b
+        or      a
+        jr      z, in_no
+        or      a                       ; carry clear
+        ret
+in_no:
+        scf
+        ret
+
+; str_to_num: HL = string -> HL = i16 (leading integer,
+; 0 when none). Spaces and a sign are accepted.
+str_to_num:
+        ld      de, 0                   ; de = value
+        xor     a
+        ld      (stn_neg), a
+stn_sp:
+        ld      a, (hl)
+        cp      ' '
+        jr      nz, stn_1
+        inc     hl
+        jr      stn_sp
+stn_1:
+        cp      '-'
+        jr      nz, stn_2
+        ld      a, 1
+        ld      (stn_neg), a
+        inc     hl
+        jr      stn_lp
+stn_2:
+        cp      '+'
+        jr      nz, stn_lp
+        inc     hl
+stn_lp:
+        ld      a, (hl)
+        cp      '0'
+        jr      c, stn_fin
+        cp      '9' + 1
+        jr      nc, stn_fin
+        sub     '0'
+        ld      c, a
+        push    hl
+        ex      de, hl                  ; hl = value
+        ld      d, h
+        ld      e, l
+        add     hl, hl                  ; *2
+        add     hl, hl                  ; *4
+        add     hl, de                  ; *5
+        add     hl, hl                  ; *10
+        ld      e, c
+        ld      d, 0
+        add     hl, de
+        ex      de, hl
+        pop     hl
+        inc     hl
+        jr      stn_lp
+stn_fin:
+        ex      de, hl
+        ld      a, (stn_neg)
+        or      a
+        ret     z
+        xor     a
+        sub     l
+        ld      l, a
+        ld      a, 0
+        sbc     a, h
+        ld      h, a
+        ret
+
+; num_to_str: HL = i16, DE = dest (NUL-terminated)
+num_to_str:
+        ld      a, h
+        or      a
+        jp      p, nts_pos
+        ld      a, '-'
+        ld      (de), a
+        inc     de
+        xor     a
+        sub     l
+        ld      l, a
+        ld      a, 0
+        sbc     a, h
+        ld      h, a
+nts_pos:
+        ld      (nts_dest), de
+        xor     a
+        ld      (nts_started), a
+        ld      bc, -10000
+        call    nts_digit
+        ld      bc, -1000
+        call    nts_digit
+        ld      bc, -100
+        call    nts_digit
+        ld      bc, -10
+        call    nts_digit
+        ld      a, l
+        add     a, '0'
+        ld      de, (nts_dest)
+        ld      (de), a
+        inc     de
+        xor     a
+        ld      (de), a
+        ret
+; nts_digit: HL = value, BC = -place; writes one digit
+; (suppressing leading zeros) to (nts_dest).
+nts_digit:
+        ld      a, '0' - 1
+nts_dlp:
+        inc     a
+        add     hl, bc
+        jr      c, nts_dlp
+        sbc     hl, bc
+        cp      '0'
+        jr      nz, nts_put
+        ld      a, (nts_started)
+        or      a
+        ret     z                       ; leading zero: skip
+        ld      a, '0'
+nts_put:
+        push    hl
+        push    af
+        ld      a, 1
+        ld      (nts_started), a
+        pop     af
+        ld      hl, (nts_dest)
+        ld      (hl), a
+        inc     hl
+        ld      (nts_dest), hl
+        pop     hl
+        ret
+
+; ---------------------------------------------------------------
+; parser helpers. (pptr) is the script cursor. skip_sp
+; skips blanks on the same line; skip_ws also crosses
+; newlines and statement separators.
+; ---------------------------------------------------------------
+skip_sp:
+        ld      hl, (pptr)
+ssp_lp:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, ssp_nx
+        cp      9
+        jr      nz, ssp_fin
+ssp_nx:
+        inc     hl
+        jr      ssp_lp
+ssp_fin:
+        ld      (pptr), hl
+        ret
+
+skip_ws:
+        ld      hl, (pptr)
+sws_lp:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, sws_nx
+        cp      9
+        jr      z, sws_nx
+        cp      13
+        jr      z, sws_nx
+        cp      10
+        jr      z, sws_nx
+        cp      ';'
+        jr      nz, sws_fin
+sws_nx:
+        inc     hl
+        jr      sws_lp
+sws_fin:
+        ld      (pptr), hl
+        ret
+
+; peek: A = next non-blank char (cursor moved past blanks)
+peek:
+        call    skip_sp
+        ld      hl, (pptr)
+        ld      a, (hl)
+        ret
+
+; accept: A = char; if next non-blank is it, consume
+; and return carry clear, else carry set.
+accept:
+        ld      b, a
+        call    peek
+        cp      b
+        jr      nz, acc_no
+        ld      hl, (pptr)
+        inc     hl
+        ld      (pptr), hl
+        or      a
+        ret
+acc_no:
+        scf
+        ret
+
+; expect: A = char, consume or error
+expect:
+        call    accept
+        ret     nc
+        ld      hl, msg_syntax
+        jp      awk_error
+
+; is_ident_start / is_ident_char: A -> carry clear if yes
+is_ident_start:
+        cp      '_'
+        ret     z
+        cp      'A'
+        jr      c, iis_no
+        cp      'Z' + 1
+        jr      c, iis_yes
+        cp      'a'
+        jr      c, iis_no
+        cp      'z' + 1
+        jr      nc, iis_no
+iis_yes:
+        or      a
+        ret
+iis_no:
+        scf
+        ret
+is_ident_char:
+        cp      '0'
+        jr      c, is_ident_start
+        cp      '9' + 1
+        jr      nc, is_ident_start
+        or      a
+        ret
+
+; parse_ident: ident at cursor -> namebuf (8 bytes
+; NUL-padded; longer names truncated, documented).
+; Assumes peek was an ident start.
+parse_ident:
+        call    skip_sp
+        ld      hl, namebuf
+        ld      b, 8
+        xor     a
+pi_clr:
+        ld      (hl), a
+        inc     hl
+        djnz    pi_clr
+        ld      hl, (pptr)
+        ld      de, namebuf
+        ld      b, 8
+pi_lp:
+        ld      a, (hl)
+        push    hl
+        push    de
+        push    bc
+        call    is_ident_char
+        pop     bc
+        pop     de
+        pop     hl
+        jr      c, pi_fin
+        ld      a, b
+        or      a
+        jr      z, pi_skip              ; truncate
+        ld      a, (hl)
+        ld      (de), a
+        inc     de
+        dec     b
+pi_skip:
+        inc     hl
+        jr      pi_lp
+pi_fin:
+        ld      (pptr), hl
+        ret
+
+; name_is: HL = NUL-terminated keyword -> carry clear
+; if namebuf equals it (keyword at most 8 chars)
+name_is:
+        ld      de, namebuf
+ni_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, ni_end
+        ld      b, a
+        ld      a, (de)
+        cp      b
+        jr      nz, ni_no
+        inc     hl
+        inc     de
+        jr      ni_lp
+ni_end:
+        ld      a, (de)
+        or      a
+        jr      nz, ni_no
+        or      a
+        ret
+ni_no:
+        scf
+        ret
+
+; at_keyword: HL = keyword -> carry clear if the next
+; token is that keyword (cursor NOT moved). Used for
+; statement dispatch lookahead.
+at_keyword:
+        ld      (ak_kw), hl
+        ld      hl, (pptr)
+        ld      (ak_save), hl
+        call    peek
+        call    is_ident_start
+        jr      c, ak_no
+        call    parse_ident
+        ld      hl, (ak_kw)
+        call    name_is
+        jr      c, ak_no
+        ld      hl, (ak_save)
+        ld      (pptr), hl
+        or      a
+        ret
+ak_no:
+        ld      hl, (ak_save)
+        ld      (pptr), hl
+        scf
+        ret
+
+; eat_keyword: HL = keyword; consume it if present
+; (carry clear), else carry set with cursor restored.
+eat_keyword:
+        call    at_keyword
+        ret     c
+        call    parse_ident
+        or      a
+        ret
+
+; ---------------------------------------------------------------
+; expression evaluation. Every level leaves the value
+; in vacc and the cursor past the expression.
+; ---------------------------------------------------------------
+parse_expr:
+        jp      parse_or
+
+parse_or:
+        call    parse_and
+po_lp:
+        call    peek
+        cp      '|'
+        ret     nz
+        ld      hl, (pptr)
+        inc     hl
+        ld      a, (hl)
+        cp      '|'
+        ret     nz                      ; single |: not ours
+        inc     hl
+        ld      (pptr), hl
+        call    vpush
+        call    parse_and
+        call    truthy
+        ld      (tmp_flag), a
+        call    vpop                    ; vtmp = left
+        ld      hl, vtmp
+        ld      de, vacc
+        ld      bc, 51
+        ldir
+        call    truthy
+        ld      b, a
+        ld      a, (tmp_flag)
+        or      b
+        ld      l, a
+        ld      h, 0
+        call    set_num
+        jr      po_lp
+
+parse_and:
+        call    parse_cmp
+pa_lp:
+        call    peek
+        cp      '&'
+        ret     nz
+        ld      hl, (pptr)
+        inc     hl
+        ld      a, (hl)
+        cp      '&'
+        ret     nz
+        inc     hl
+        ld      (pptr), hl
+        call    vpush
+        call    parse_cmp
+        call    truthy
+        ld      (tmp_flag), a
+        call    vpop
+        ld      hl, vtmp
+        ld      de, vacc
+        ld      bc, 51
+        ldir
+        call    truthy
+        ld      b, a
+        ld      a, (tmp_flag)
+        and     b
+        ld      l, a
+        ld      h, 0
+        call    set_num
+        jr      pa_lp
+
+; comparison operators, encoded in (cmp_op):
+; 0 ==, 1 !=, 2 <, 3 <=, 4 >, 5 >=, 6 ~, 7 !~
+parse_cmp:
+        call    parse_concat
+pc_lp:
+        call    peek
+        cp      '='
+        jr      z, pc_eq
+        cp      '!'
+        jr      z, pc_bang
+        cp      '<'
+        jr      z, pc_lt
+        cp      '>'
+        jr      z, pc_gt
+        cp      '~'
+        jr      z, pc_tilde
+        ret
+pc_eq:
+        ld      hl, (pptr)
+        inc     hl
+        ld      a, (hl)
+        cp      '='
+        ret     nz                      ; bare = : assignment
+        inc     hl
+        ld      (pptr), hl
+        xor     a
+        jp      pc_do
+pc_bang:
+        ld      hl, (pptr)
+        inc     hl
+        ld      a, (hl)
+        cp      '='
+        jr      z, pc_ne
+        cp      '~'
+        jr      z, pc_ntilde
+        ret
+pc_ne:
+        inc     hl
+        ld      (pptr), hl
+        ld      a, 1
+        jp      pc_do
+pc_ntilde:
+        inc     hl
+        ld      (pptr), hl
+        ld      a, 7
+        jp      pc_match
+pc_lt:
+        ld      hl, (pptr)
+        inc     hl
+        ld      a, (hl)
+        cp      '='
+        jr      z, pc_le
+        ld      (pptr), hl
+        ld      a, 2
+        jp      pc_do
+pc_le:
+        inc     hl
+        ld      (pptr), hl
+        ld      a, 3
+        jp      pc_do
+pc_gt:
+        ld      hl, (pptr)
+        inc     hl
+        ld      a, (hl)
+        cp      '='
+        jr      z, pc_ge
+        ld      (pptr), hl
+        ld      a, 4
+        jp      pc_do
+pc_ge:
+        inc     hl
+        ld      (pptr), hl
+        ld      a, 5
+        jp      pc_do
+pc_tilde:
+        ld      hl, (pptr)
+        inc     hl
+        ld      (pptr), hl
+        ld      a, 6
+        jp      pc_match
+pc_do:
+        ld      (cmp_op), a
+        call    vpush
+        call    parse_concat
+        call    vpop                    ; vtmp = left
+        call    cmp_vals                ; a = -1/0/1
+        ld      b, a
+        ld      a, (cmp_op)
+        cp      0
+        jr      z, pc_t_eq
+        cp      1
+        jr      z, pc_t_ne
+        cp      2
+        jr      z, pc_t_lt
+        cp      3
+        jr      z, pc_t_le
+        cp      4
+        jr      z, pc_t_gt
+        ; >=
+        ld      a, b
+        cp      0ffh
+        jr      z, pc_false
+        jr      pc_true
+pc_t_eq:
+        ld      a, b
+        or      a
+        jr      z, pc_true
+        jr      pc_false
+pc_t_ne:
+        ld      a, b
+        or      a
+        jr      nz, pc_true
+        jr      pc_false
+pc_t_lt:
+        ld      a, b
+        cp      0ffh
+        jr      z, pc_true
+        jr      pc_false
+pc_t_le:
+        ld      a, b
+        cp      1
+        jr      z, pc_false
+        jr      pc_true
+pc_t_gt:
+        ld      a, b
+        cp      1
+        jr      z, pc_true
+        jr      pc_false
+pc_true:
+        ld      hl, 1
+        call    set_num
+        jp      pc_lp
+pc_false:
+        ld      hl, 0
+        call    set_num
+        jp      pc_lp
+pc_match:
+        ld      (cmp_op), a
+        call    val_str                 ; left as string
+        ld      hl, vacc + 3
+        ld      de, matchbuf
+        call    strcpy
+        call    peek
+        cp      '/'
+        jr      z, pc_re_lit
+        call    parse_concat            ; pattern as string
+        call    val_str
+        ld      hl, vacc + 3
+        ld      de, rebuf
+        call    strcpy
+        ld      hl, rebuf
+        xor     a                       ; terminator NUL
+        ld      de, matchbuf
+        call    re_match
+        jr      pc_m_done
+pc_re_lit:
+        ld      hl, (pptr)
+        inc     hl                      ; past /
+        ld      de, matchbuf
+        ld      a, '/'
+        push    hl
+        call    re_match
+        pop     hl
+        push    af
+        ; advance cursor past the closing /
+pc_re_adv:
+        ld      a, (hl)
+        or      a
+        jr      z, pc_re_fin
+        inc     hl
+        cp      '\'
+        jr      nz, pc_re_1
+        inc     hl                      ; escaped char
+        jr      pc_re_adv
+pc_re_1:
+        cp      '/'
+        jr      nz, pc_re_adv
+pc_re_fin:
+        ld      (pptr), hl
+        pop     af
+pc_m_done:
+        ; carry clear = matched
+        ld      a, 0
+        jr      c, pc_m_no
+        ld      a, 1
+pc_m_no:
+        ld      b, a
+        ld      a, (cmp_op)
+        cp      7
+        jr      nz, pc_m_keep
+        ld      a, b
+        xor     1
+        ld      b, a
+pc_m_keep:
+        ld      l, b
+        ld      h, 0
+        call    set_num
+        jp      pc_lp
+
+; cmp_vals: vtmp (left) vs vacc (right) -> A = -1/0/1.
+; Numeric when both sides are numbers or numeric
+; strings, else string comparison.
+cmp_vals:
+        ld      a, (vtmp)
+        or      a
+        jr      z, cv_lnum
+        ld      hl, vtmp + 3
+        call    is_numeric
+        jr      c, cv_str
+cv_lnum:
+        ld      a, (vacc)
+        or      a
+        jr      z, cv_num
+        ld      hl, vacc + 3
+        call    is_numeric
+        jr      c, cv_str
+cv_num:
+        ; left number
+        ld      a, (vtmp)
+        or      a
+        jr      nz, cv_ln2
+        ld      hl, (vtmp + 1)
+        jr      cv_ln3
+cv_ln2:
+        ld      hl, vtmp + 3
+        call    str_to_num
+cv_ln3:
+        push    hl
+        call    val_num                 ; hl = right
+        pop     de                      ; de = left
+        or      a
+        sbc     hl, de                  ; right - left... sign
+        ; we need left - right: negate via flags is
+        ; messy; redo: hl = right, de = left
+        jr      cv_sign
+cv_sign:
+        ; hl = right-left; overflow aside (i16 range),
+        ; sign of hl tells the order reversed
+        ld      a, h
+        or      l
+        jr      z, cv_zero
+        bit     7, h
+        jr      nz, cv_pos              ; right<left: left wins
+        ld      a, 0ffh
+        ret
+cv_pos:
+        ld      a, 1
+        ret
+cv_zero:
+        xor     a
+        ret
+cv_str:
+        ; ensure both string forms
+        ld      a, (vtmp)
+        or      a
+        jr      nz, cv_s1
+        ld      hl, (vtmp + 1)
+        ld      de, vtmp + 3
+        call    num_to_str
+cv_s1:
+        call    val_str
+        ld      hl, vtmp + 3
+        ld      de, vacc + 3
+cv_slp:
+        ld      a, (de)
+        ld      b, a
+        ld      a, (hl)
+        cp      b
+        jr      z, cv_seq
+        jr      c, cv_slt
+        ld      a, 1
+        ret
+cv_slt:
+        ld      a, 0ffh
+        ret
+cv_seq:
+        or      a
+        jr      z, cv_zero
+        inc     hl
+        inc     de
+        jr      cv_slp
+
+; concatenation: juxtaposed add-expressions on one line
+parse_concat:
+        call    parse_add
+pct_lp:
+        call    peek
+        cp      '"'
+        jr      z, pct_do
+        cp      '$'
+        jr      z, pct_do
+        cp      '('
+        jr      z, pct_do
+        cp      '0'
+        jr      c, pct_ident
+        cp      '9' + 1
+        jr      c, pct_do
+pct_ident:
+        call    is_ident_start
+        ret     c
+        ; a keyword ends the concatenation
+        ld      hl, kw_print
+        call    at_keyword
+        ret     nc
+        ld      hl, kw_if
+        call    at_keyword
+        ret     nc
+        ld      hl, kw_else
+        call    at_keyword
+        ret     nc
+        ld      hl, kw_while
+        call    at_keyword
+        ret     nc
+        ld      hl, kw_for
+        call    at_keyword
+        ret     nc
+        ld      hl, kw_next
+        call    at_keyword
+        ret     nc
+        ld      hl, kw_exit
+        call    at_keyword
+        ret     nc
+pct_do:
+        call    val_str
+        ld      hl, vacc + 3
+        ld      de, catbuf
+        call    strcpy
+        call    parse_add
+        call    val_str
+        ; append vacc+3 to catbuf (cap 47)
+        ld      hl, catbuf
+pct_end:
+        ld      a, (hl)
+        or      a
+        jr      z, pct_app
+        inc     hl
+        jr      pct_end
+pct_app:
+        ex      de, hl
+        ld      hl, vacc + 3
+        ld      b, 47
+        ; remaining room: de - catbuf
+        push    de
+        ld      hl, catbuf
+        ex      de, hl
+        or      a
+        sbc     hl, de                  ; hl = length
+        ld      a, 47
+        sub     l
+        ld      b, a
+        pop     de
+        ld      hl, vacc + 3
+pct_alp:
+        ld      a, b
+        or      a
+        jr      z, pct_fin
+        ld      a, (hl)
+        ld      (de), a
+        or      a
+        jr      z, pct_fin
+        inc     hl
+        inc     de
+        dec     b
+        jr      pct_alp
+pct_fin:
+        xor     a
+        ld      (de), a
+        ld      hl, catbuf
+        call    set_str
+        jp      pct_lp
+
+parse_add:
+        call    parse_mul
+pad_lp:
+        call    peek
+        cp      '+'
+        jr      z, pad_plus
+        cp      '-'
+        jr      z, pad_minus
+        ret
+pad_plus:
+        ld      a, '+'
+        jr      pad_do
+pad_minus:
+        ld      a, '-'
+pad_do:
+        ld      (arith_op), a
+        ld      hl, (pptr)
+        inc     hl
+        ld      (pptr), hl
+        call    vpush
+        call    parse_mul
+        call    arith
+        jr      pad_lp
+
+parse_mul:
+        call    parse_unary
+pmu_lp:
+        call    peek
+        cp      '*'
+        jr      z, pmu_do
+        cp      '/'
+        jr      z, pmu_do
+        cp      '%'
+        jr      z, pmu_do
+        ret
+pmu_do:
+        ld      (arith_op), a
+        ld      hl, (pptr)
+        inc     hl
+        ld      (pptr), hl
+        call    vpush
+        call    parse_unary
+        call    arith
+        jr      pmu_lp
+
+; arith: vstack top (left) op vacc (right) -> vacc.
+; (arith_op) is one of + - * / %
+arith:
+        call    val_num
+        ld      (arith_r), hl
+        call    vpop                    ; vtmp = left
+        ld      a, (vtmp)
+        or      a
+        jr      nz, ar_lstr
+        ld      hl, (vtmp + 1)
+        jr      ar_have
+ar_lstr:
+        ld      hl, vtmp + 3
+        call    str_to_num
+ar_have:
+        ld      de, (arith_r)           ; hl = left, de = right
+        ld      a, (arith_op)
+        cp      '+'
+        jr      z, ar_add
+        cp      '-'
+        jr      z, ar_sub
+        cp      '*'
+        jr      z, ar_mul
+        cp      '/'
+        jr      z, ar_div
+        ; %
+        call    divmod                  ; hl = quot, de = rem
+        ex      de, hl
+        jp      set_num
+ar_add:
+        add     hl, de
+        jp      set_num
+ar_sub:
+        or      a
+        sbc     hl, de
+        jp      set_num
+ar_mul:
+        call    mul16
+        jp      set_num
+ar_div:
+        call    divmod
+        jp      set_num
+
+; mul16: HL * DE -> HL (low 16 bits)
+mul16:
+        ld      b, 16
+        ld      a, l
+        ld      c, h
+        ld      hl, 0
+mul_lp:
+        add     hl, hl
+        sla     a
+        rl      c
+        jr      nc, mul_nx
+        add     hl, de
+mul_nx:
+        djnz    mul_lp
+        ret
+
+; divmod: HL / DE -> HL = quotient (trunc toward
+; zero), DE = remainder (sign of dividend). DE = 0
+; yields quotient 0, remainder = dividend.
+divmod:
+        ld      a, d
+        or      e
+        jr      nz, dm_go
+        ex      de, hl
+        ld      hl, 0
+        ret
+dm_go:
+        xor     a
+        ld      (dm_qneg), a
+        ld      (dm_rneg), a
+        bit     7, h
+        jr      z, dm_lpos
+        ld      a, 1
+        ld      (dm_qneg), a
+        ld      (dm_rneg), a
+        xor     a
+        sub     l
+        ld      l, a
+        ld      a, 0
+        sbc     a, h
+        ld      h, a
+dm_lpos:
+        bit     7, d
+        jr      z, dm_rpos
+        ld      a, (dm_qneg)
+        xor     1
+        ld      (dm_qneg), a
+        xor     a
+        sub     e
+        ld      e, a
+        ld      a, 0
+        sbc     a, d
+        ld      d, a
+dm_rpos:
+        ; unsigned hl / de
+        ld      bc, 0                   ; bc = quotient
+dm_lp:
+        or      a
+        sbc     hl, de
+        jr      c, dm_done
+        inc     bc
+        jr      dm_lp
+dm_done:
+        add     hl, de                  ; hl = remainder
+        ex      de, hl                  ; de = remainder
+        ld      h, b
+        ld      l, c                    ; hl = quotient
+        ld      a, (dm_qneg)
+        or      a
+        jr      z, dm_qok
+        xor     a
+        sub     l
+        ld      l, a
+        ld      a, 0
+        sbc     a, h
+        ld      h, a
+dm_qok:
+        ld      a, (dm_rneg)
+        or      a
+        ret     z
+        xor     a
+        sub     e
+        ld      e, a
+        ld      a, 0
+        sbc     a, d
+        ld      d, a
+        ret
+
+parse_unary:
+        call    peek
+        cp      '-'
+        jr      z, pun_neg
+        cp      '!'
+        jr      z, pun_not
+        cp      '+'
+        jr      z, pun_plus
+        jp      parse_primary
+pun_neg:
+        ld      hl, (pptr)
+        inc     hl
+        ld      (pptr), hl
+        call    parse_unary
+        call    val_num
+        xor     a
+        sub     l
+        ld      l, a
+        ld      a, 0
+        sbc     a, h
+        ld      h, a
+        jp      set_num
+pun_not:
+        ld      hl, (pptr)
+        inc     hl
+        ld      (pptr), hl
+        call    parse_unary
+        call    truthy
+        xor     1
+        ld      l, a
+        ld      h, 0
+        jp      set_num
+pun_plus:
+        ld      hl, (pptr)
+        inc     hl
+        ld      (pptr), hl
+        jp      parse_unary
+
+parse_primary:
+        call    peek
+        cp      '('
+        jr      z, pp_paren
+        cp      '"'
+        jr      z, pp_string
+        cp      '$'
+        jp      z, pp_field
+        cp      '/'
+        jr      z, pp_regex
+        cp      '0'
+        jp      c, pp_ident
+        cp      '9' + 1
+        jp      nc, pp_ident
+        ; number literal
+        ld      hl, (pptr)
+        call    str_to_num
+        push    hl
+pp_num_adv:
+        ld      hl, (pptr)
+        ld      a, (hl)
+        cp      '0'
+        jr      c, pp_num_fin
+        cp      '9' + 1
+        jr      nc, pp_num_fin
+        inc     hl
+        ld      (pptr), hl
+        jr      pp_num_adv
+pp_num_fin:
+        pop     hl
+        jp      set_num
+pp_paren:
+        ld      a, '('
+        call    expect
+        call    parse_expr
+        ld      a, ')'
+        jp      expect
+pp_string:
+        ld      hl, (pptr)
+        inc     hl                      ; past "
+        ld      de, strbuf
+        ld      b, 47
+pp_str_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, pp_str_fin
+        cp      '"'
+        jr      z, pp_str_end
+        cp      '\'
+        jr      nz, pp_str_put
+        inc     hl
+        ld      a, (hl)
+        cp      'n'
+        jr      nz, pp_str_e1
+        ld      a, 10
+        jr      pp_str_put
+pp_str_e1:
+        cp      't'
+        jr      nz, pp_str_put
+        ld      a, 9
+pp_str_put:
+        ld      (de), a
+        inc     de
+        inc     hl
+        djnz    pp_str_lp
+        jr      pp_str_fin
+pp_str_end:
+        inc     hl
+pp_str_fin:
+        ld      (pptr), hl
+        xor     a
+        ld      (de), a
+        ld      hl, strbuf
+        jp      set_str
+pp_regex:
+        ; /re/ as a value: match against $0
+        ld      hl, (pptr)
+        inc     hl
+        ld      de, origbuf
+        ld      a, '/'
+        push    hl
+        call    re_match
+        pop     hl
+        push    af
+pp_re_adv:
+        ld      a, (hl)
+        or      a
+        jr      z, pp_re_fin
+        inc     hl
+        cp      '\'
+        jr      nz, pp_re_1
+        inc     hl
+        jr      pp_re_adv
+pp_re_1:
+        cp      '/'
+        jr      nz, pp_re_adv
+pp_re_fin:
+        ld      (pptr), hl
+        pop     af
+        ld      hl, 0
+        jr      c, pp_re_no
+        inc     hl
+pp_re_no:
+        jp      set_num
+pp_field:
+        call    field_index             ; a = index
+        jp      field_load
+pp_ident:
+        call    is_ident_start
+        jr      c, pp_err
+        call    parse_ident
+        ld      hl, kw_length
+        call    name_is
+        jr      z, pp_length
+        ld      hl, kw_int
+        call    name_is
+        jr      z, pp_int
+        ld      hl, kw_substr
+        call    name_is
+        jr      z, pp_substr
+        call    var_find
+        jp      var_load
+pp_err:
+        ld      hl, msg_syntax
+        jp      awk_error
+pp_length:
+        ld      a, '('
+        call    accept
+        jr      c, pp_len0
+        call    peek
+        cp      ')'
+        jr      z, pp_len0c
+        call    parse_expr
+        ld      a, ')'
+        call    expect
+        jr      pp_len_do
+pp_len0c:
+        ld      a, ')'
+        call    expect
+pp_len0:
+        ld      hl, origbuf
+        call    set_str
+pp_len_do:
+        call    val_str
+        ld      hl, vacc + 3
+        ld      bc, 0
+pp_len_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, pp_len_fin
+        inc     hl
+        inc     bc
+        jr      pp_len_lp
+pp_len_fin:
+        ld      h, b
+        ld      l, c
+        jp      set_num
+pp_int:
+        ld      a, '('
+        call    expect
+        call    parse_expr
+        ld      a, ')'
+        call    expect
+        call    val_num
+        jp      set_num
+pp_substr:
+        ld      a, '('
+        call    expect
+        call    parse_expr
+        call    val_str
+        ld      hl, vacc + 3
+        ld      de, subbuf
+        call    strcpy
+        ld      a, ','
+        call    expect
+        call    parse_expr
+        call    val_num
+        ld      (sub_start), hl
+        ld      hl, 0ffffh
+        ld      (sub_len), hl
+        ld      a, ','
+        call    accept
+        jr      c, pp_sub_go
+        call    parse_expr
+        call    val_num
+        ld      (sub_len), hl
+pp_sub_go:
+        ld      a, ')'
+        call    expect
+        ; copy subbuf[start-1 .. +len) to strbuf
+        ld      hl, (sub_start)
+        ld      a, h
+        or      a
+        jp      m, pp_sub_empty
+        dec     hl
+        ld      de, subbuf
+        add     hl, de                  ; hl = source
+        ld      de, strbuf
+        ld      bc, (sub_len)
+pp_sub_lp:
+        ld      a, b
+        or      c
+        jr      z, pp_sub_fin
+        ld      a, (hl)
+        or      a
+        jr      z, pp_sub_fin
+        ld      (de), a
+        inc     hl
+        inc     de
+        dec     bc
+        jr      pp_sub_lp
+pp_sub_fin:
+        xor     a
+        ld      (de), a
+        ld      hl, strbuf
+        jp      set_str
+pp_sub_empty:
+        ld      hl, empty_str
+        jp      set_str
+empty_str:
+        db      0
+
+; field_index: cursor at '$' -> A = field index,
+; cursor past the index designator ($1, $NF, $(expr),
+; $var)
+field_index:
+        ld      hl, (pptr)
+        inc     hl
+        ld      (pptr), hl
+        call    peek
+        cp      '('
+        jr      z, fi_paren
+        cp      '0'
+        jr      c, fi_ident
+        cp      '9' + 1
+        jr      nc, fi_ident
+        ld      hl, (pptr)
+        call    str_to_num
+        push    hl
+fi_adv:
+        ld      hl, (pptr)
+        ld      a, (hl)
+        cp      '0'
+        jr      c, fi_fin
+        cp      '9' + 1
+        jr      nc, fi_fin
+        inc     hl
+        ld      (pptr), hl
+        jr      fi_adv
+fi_fin:
+        pop     hl
+        ld      a, l
+        ret
+fi_paren:
+        ld      a, '('
+        call    expect
+        call    parse_expr
+        ld      a, ')'
+        call    expect
+        call    val_num
+        ld      a, l
+        ret
+fi_ident:
+        call    parse_ident
+        call    var_find
+        call    var_load
+        call    val_num
+        ld      a, l
+        ret
+
+; field_load: A = index -> vacc (string)
+field_load:
+        or      a
+        jr      nz, fl_n
+        ld      hl, origbuf
+        jp      set_str
+fl_n:
+        cp      MAXFLD + 1
+        jr      nc, fl_empty
+        ld      b, a
+        ld      a, (nf_val)
+        cp      b
+        jr      c, fl_empty              ; beyond NF
+        ld      a, b
+        dec     a
+        call    fld_addr                ; hl = field string
+        jp      set_str
+fl_empty:
+        ld      hl, empty_str
+        jp      set_str
+
+; fld_addr: A = zero-based field index -> HL = slot
+fld_addr:
+        ld      l, a
+        ld      h, 0
+        add     hl, hl                  ; *2
+        add     hl, hl                  ; *4
+        add     hl, hl                  ; *8
+        ld      d, h
+        ld      e, l
+        add     hl, hl                  ; *16
+        add     hl, hl                  ; *32
+        add     hl, de                  ; *40
+        add     hl, de                  ; *48
+        ld      de, fields
+        add     hl, de
+        ret
+
+; split_fields: origbuf -> fields[], (nf_val), NF var.
+; FS=" " (or empty): whitespace runs. Otherwise the
+; first FS character is the separator; a field that
+; starts with " is CSV-quoted ("" = one quote).
+split_fields:
+        xor     a
+        ld      (nf_val), a
+        ld      hl, origbuf
+        ld      (sf_ptr), hl
+        ld      a, (vars + 11)          ; FS first char
+        ld      (sf_fs), a
+        cp      ' '
+        jr      z, sf_ws
+        or      a
+        jr      z, sf_ws
+        ; separator mode; an empty record has NF = 0
+        ld      a, (hl)
+        or      a
+        jr      z, sf_done
+sf_sep_lp:
+        call    sf_field_sep
+        ld      hl, (sf_ptr)
+        ld      a, (hl)
+        or      a
+        jr      z, sf_done
+        inc     hl                      ; past separator
+        ld      (sf_ptr), hl
+        jr      sf_sep_lp
+sf_ws:
+        ld      hl, (sf_ptr)
+sf_ws_skip:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, sf_ws_nx
+        cp      9
+        jr      nz, sf_ws_1
+sf_ws_nx:
+        inc     hl
+        jr      sf_ws_skip
+sf_ws_1:
+        ld      (sf_ptr), hl
+        or      a
+        jr      z, sf_done
+        call    sf_field_ws
+        jr      sf_ws
+sf_done:
+        ld      a, (nf_val)
+        ld      (vars + 2 * VARSZ + 9), a
+        xor     a
+        ld      (vars + 2 * VARSZ + 10), a
+        ret
+
+; sf_slot: -> DE = next field slot (or a scratch sink
+; when full), nf_val incremented up to MAXFLD
+sf_slot:
+        ld      a, (nf_val)
+        cp      MAXFLD
+        jr      nc, sf_sink
+        inc     a
+        ld      (nf_val), a
+        dec     a
+        push    bc
+        call    fld_addr
+        pop     bc
+        ex      de, hl
+        ret
+sf_sink:
+        ld      de, sinkbuf
+        ret
+
+sf_field_ws:
+        call    sf_slot
+        ld      hl, (sf_ptr)
+        ld      b, FLDSZ - 1
+sfw_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, sfw_fin
+        cp      ' '
+        jr      z, sfw_fin
+        cp      9
+        jr      z, sfw_fin
+        ld      (de), a
+        inc     de
+        inc     hl
+        djnz    sfw_lp
+sfw_skip:
+        ld      a, (hl)
+        or      a
+        jr      z, sfw_fin
+        cp      ' '
+        jr      z, sfw_fin
+        cp      9
+        jr      z, sfw_fin
+        inc     hl
+        jr      sfw_skip
+sfw_fin:
+        xor     a
+        ld      (de), a
+        ld      (sf_ptr), hl
+        ret
+
+sf_field_sep:
+        call    sf_slot
+        ld      hl, (sf_ptr)
+        ld      a, (hl)
+        cp      '"'
+        jr      z, sfs_quote
+        ld      b, FLDSZ - 1
+        ld      a, (sf_fs)
+        ld      c, a
+sfs_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, sfs_fin
+        cp      c
+        jr      z, sfs_fin
+        ld      (de), a
+        inc     de
+        inc     hl
+        djnz    sfs_lp
+sfs_skip:
+        ld      a, (hl)
+        or      a
+        jr      z, sfs_fin
+        cp      c
+        jr      z, sfs_fin
+        inc     hl
+        jr      sfs_skip
+sfs_fin:
+        xor     a
+        ld      (de), a
+        ld      (sf_ptr), hl
+        ret
+sfs_quote:
+        inc     hl                      ; past opening "
+        ld      b, FLDSZ - 1
+sfq_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, sfq_fin
+        cp      '"'
+        jr      z, sfq_q
+        ld      (de), a
+        inc     de
+        inc     hl
+        djnz    sfq_lp
+        jr      sfq_skip
+sfq_q:
+        inc     hl
+        ld      a, (hl)
+        cp      '"'
+        jr      nz, sfq_after
+        ld      a, '"'
+        ld      (de), a
+        inc     de
+        inc     hl
+        djnz    sfq_lp
+        jr      sfq_skip
+sfq_skip:
+        ld      a, (hl)
+        or      a
+        jr      z, sfq_fin
+        inc     hl
+        cp      '"'
+        jr      nz, sfq_skip
+        ld      a, (hl)
+        cp      '"'
+        jr      nz, sfq_after
+        inc     hl
+        jr      sfq_skip
+sfq_after:
+        ; hl is just past the closing quote; skip to sep
+        ld      a, (sf_fs)
+        ld      c, a
+sfq_alp:
+        ld      a, (hl)
+        or      a
+        jr      z, sfq_fin
+        cp      c
+        jr      z, sfq_fin
+        inc     hl
+        jr      sfq_alp
+sfq_fin:
+        xor     a
+        ld      (de), a
+        ld      (sf_ptr), hl
+        ret
+
+; rebuild_orig: $0 = fields joined with OFS (after a
+; field assignment)
+rebuild_orig:
+        ld      de, origbuf
+        ld      a, (nf_val)
+        or      a
+        jr      z, rb_empty
+        ld      b, a
+        xor     a
+        ld      (rb_i), a
+rb_lp:
+        ld      a, (rb_i)
+        push    bc
+        push    de
+        call    fld_addr
+        pop     de
+        pop     bc
+rb_cp:
+        ld      a, (hl)
+        or      a
+        jr      z, rb_sep
+        ld      (de), a
+        inc     hl
+        inc     de
+        jr      rb_cp
+rb_sep:
+        dec     b
+        jr      z, rb_fin
+        ld      hl, vars + VARSZ + 11   ; OFS string
+rb_ofs:
+        ld      a, (hl)
+        or      a
+        jr      z, rb_nx
+        ld      (de), a
+        inc     hl
+        inc     de
+        jr      rb_ofs
+rb_nx:
+        ld      a, (rb_i)
+        inc     a
+        ld      (rb_i), a
+        jr      rb_lp
+rb_fin:
+        xor     a
+        ld      (de), a
+        ret
+rb_empty:
+        xor     a
+        ld      (de), a
+        ret
+
+; ---------------------------------------------------------------
+; statements
+; ---------------------------------------------------------------
+; exec_block_body: cursor just past '{'; run until '}'
+exec_block_body:
+        call    skip_ws
+        call    peek
+        cp      '}'
+        jr      z, ebb_end
+        or      a
+        ret     z
+        call    exec_stmt
+        ld      a, (flag_next)
+        or      a
+        ret     nz
+        ld      a, (flag_exit)
+        or      a
+        ret     nz
+        jr      exec_block_body
+ebb_end:
+        ld      hl, (pptr)
+        inc     hl
+        ld      (pptr), hl
+        ret
+
+exec_stmt:
+        call    skip_ws
+        call    peek
+        or      a
+        ret     z
+        cp      '}'
+        ret     z
+        cp      '{'
+        jr      z, es_block
+        ld      hl, kw_print
+        call    eat_keyword
+        jp      nc, es_print
+        ld      hl, kw_if
+        call    eat_keyword
+        jp      nc, es_if
+        ld      hl, kw_while
+        call    eat_keyword
+        jp      nc, es_while
+        ld      hl, kw_for
+        call    eat_keyword
+        jp      nc, es_for
+        ld      hl, kw_next
+        call    eat_keyword
+        jr      nc, es_next
+        ld      hl, kw_exit
+        call    eat_keyword
+        jr      nc, es_exit
+        jp      es_assign_or_expr
+es_block:
+        ld      hl, (pptr)
+        inc     hl
+        ld      (pptr), hl
+        jp      exec_block_body
+es_next:
+        ld      a, 1
+        ld      (flag_next), a
+        ret
+es_exit:
+        ld      a, 1
+        ld      (flag_exit), a
+        ret
+
+es_print:
+        call    peek
+        or      a
+        jr      z, esp_0
+        cp      10
+        jr      z, esp_0
+        cp      13
+        jr      z, esp_0
+        cp      ';'
+        jr      z, esp_0
+        cp      '}'
+        jr      z, esp_0
+        xor     a
+        ld      (esp_first), a
+esp_lp:
+        ld      a, (esp_first)
+        or      a
+        jr      z, esp_no_ofs
+        ld      hl, vars + VARSZ + 11   ; OFS
+        call    out_str
+esp_no_ofs:
+        ld      a, 1
+        ld      (esp_first), a
+        call    parse_expr
+        call    val_str
+        ld      hl, vacc + 3
+        call    out_str
+        ld      a, ','
+        call    accept
+        jr      nc, esp_lp
+        jp      out_crlf
+esp_0:
+        ld      hl, origbuf
+        call    out_str
+        jp      out_crlf
+
+es_if:
+        ld      a, '('
+        call    expect
+        call    parse_expr
+        ld      a, ')'
+        call    expect
+        call    truthy
+        or      a
+        jr      z, es_if_else
+        call    exec_stmt
+        ; skip an else part if present
+        ld      hl, kw_else
+        call    at_keyword
+        ret     c
+        call    parse_ident             ; eat else
+        jp      skip_stmt
+es_if_else:
+        call    skip_stmt
+        ld      hl, kw_else
+        call    eat_keyword
+        ret     c
+        jp      exec_stmt
+
+es_while:
+        ld      hl, (pptr)
+        ld      (loop_cond), hl
+esw_lp:
+        ld      hl, (loop_cond)
+        ld      (pptr), hl
+        ld      a, '('
+        call    expect
+        call    parse_expr
+        ld      a, ')'
+        call    expect
+        call    truthy
+        or      a
+        jr      nz, esw_body
+        jp      skip_stmt
+esw_body:
+        ld      hl, (pptr)
+        ld      (loop_body), hl
+        call    exec_stmt
+        ld      a, (flag_next)
+        or      a
+        ret     nz
+        ld      a, (flag_exit)
+        or      a
+        ret     nz
+        jr      esw_lp
+
+es_for:
+        ld      a, '('
+        call    expect
+        call    peek
+        cp      ';'
+        jr      z, esf_init_done
+        call    es_assign_or_expr
+esf_init_done:
+        ld      a, ';'
+        call    expect
+        ld      hl, (pptr)
+        ld      (loop_cond), hl
+        ; find the incr part: skip to ';' at depth 0
+        call    skip_to_semi
+        ld      a, ';'
+        call    expect
+        ld      hl, (pptr)
+        ld      (loop_incr), hl
+        call    skip_to_rparen
+        ld      a, ')'
+        call    expect
+        ld      hl, (pptr)
+        ld      (loop_body), hl
+esf_lp:
+        ld      hl, (loop_cond)
+        ld      (pptr), hl
+        call    peek
+        cp      ';'
+        jr      z, esf_true
+        call    parse_expr
+        call    truthy
+        or      a
+        jr      nz, esf_body
+        ld      hl, (loop_body)
+        ld      (pptr), hl
+        jp      skip_stmt
+esf_true:
+        ; empty condition
+esf_body:
+        ld      hl, (loop_body)
+        ld      (pptr), hl
+        call    exec_stmt
+        ld      a, (flag_next)
+        or      a
+        ret     nz
+        ld      a, (flag_exit)
+        or      a
+        ret     nz
+        ld      hl, (loop_incr)
+        ld      (pptr), hl
+        call    peek
+        cp      ')'
+        jr      z, esf_lp
+        call    es_assign_or_expr
+        jr      esf_lp
+
+; skip_to_semi / skip_to_rparen: advance the cursor to
+; the ';' / ')' at paren depth 0 (strings skipped)
+skip_to_semi:
+        ld      a, ';'
+        jr      skip_to_ch
+skip_to_rparen:
+        ld      a, ')'
+skip_to_ch:
+        ld      (stc_ch), a
+        xor     a
+        ld      (stc_depth), a
+        ld      hl, (pptr)
+stc_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, stc_fin
+        cp      '"'
+        jr      z, stc_str
+        cp      '('
+        jr      z, stc_open
+        cp      ')'
+        jr      z, stc_close
+        ld      b, a
+        ld      a, (stc_depth)
+        or      a
+        jr      nz, stc_nx
+        ld      a, (stc_ch)
+        cp      b
+        jr      z, stc_fin
+        jr      stc_nx
+stc_open:
+        ld      a, (stc_depth)
+        inc     a
+        ld      (stc_depth), a
+        jr      stc_nx
+stc_close:
+        ld      a, (stc_ch)
+        cp      ')'
+        jr      nz, stc_dec
+        ld      a, (stc_depth)
+        or      a
+        jr      z, stc_fin
+stc_dec:
+        ld      a, (stc_depth)
+        dec     a
+        ld      (stc_depth), a
+        jr      stc_nx
+stc_str:
+        inc     hl
+stc_str_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, stc_fin
+        inc     hl
+        cp      '\'
+        jr      nz, stc_str_1
+        inc     hl
+        jr      stc_str_lp
+stc_str_1:
+        cp      '"'
+        jr      nz, stc_str_lp
+        jr      stc_lp
+stc_nx:
+        inc     hl
+        jr      stc_lp
+stc_fin:
+        ld      (pptr), hl
+        ret
+
+; skip_stmt: skip one statement without executing it
+skip_stmt:
+        call    skip_ws
+        call    peek
+        or      a
+        ret     z
+        cp      '{'
+        jr      z, sk_block
+        ld      hl, kw_if
+        call    eat_keyword
+        jr      nc, sk_if
+        ld      hl, kw_while
+        call    eat_keyword
+        jp      nc, sk_loop
+        ld      hl, kw_for
+        call    eat_keyword
+        jr      nc, sk_loop
+        ; simple statement: to ';' or newline at depth 0
+        xor     a
+        ld      (stc_depth), a
+        ld      hl, (pptr)
+sk_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, sk_fin
+        cp      '"'
+        jr      z, sk_str
+        cp      '('
+        jr      z, sk_open
+        cp      ')'
+        jr      z, sk_close
+        ld      b, a
+        ld      a, (stc_depth)
+        or      a
+        jr      nz, sk_nx
+        ld      a, b
+        cp      ';'
+        jr      z, sk_fin
+        cp      10
+        jr      z, sk_fin
+        cp      '}'
+        jr      z, sk_fin
+        jr      sk_nx
+sk_open:
+        ld      a, (stc_depth)
+        inc     a
+        ld      (stc_depth), a
+        jr      sk_nx
+sk_close:
+        ld      a, (stc_depth)
+        dec     a
+        ld      (stc_depth), a
+        jr      sk_nx
+sk_str:
+        inc     hl
+sk_str_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, sk_fin
+        inc     hl
+        cp      '\'
+        jr      nz, sk_str_1
+        inc     hl
+        jr      sk_str_lp
+sk_str_1:
+        cp      '"'
+        jr      nz, sk_str_lp
+        jr      sk_lp
+sk_nx:
+        inc     hl
+        jr      sk_lp
+sk_fin:
+        ld      (pptr), hl
+        ret
+sk_block:
+        ld      hl, (pptr)
+        inc     hl
+        ld      (pptr), hl
+        call    skip_block_body
+        ret
+sk_if:
+        ld      a, '('
+        call    expect
+        call    skip_to_rparen
+        ld      a, ')'
+        call    expect
+        call    skip_stmt
+        ld      hl, kw_else
+        call    eat_keyword
+        ret     c
+        jp      skip_stmt
+sk_loop:
+        ld      a, '('
+        call    expect
+        call    skip_to_rparen
+        ld      a, ')'
+        call    expect
+        jp      skip_stmt
+
+; skip_block_body: cursor past '{'; skip to past '}'
+skip_block_body:
+        ld      a, 1
+        ld      (sk_depth), a
+        ld      hl, (pptr)
+skb_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, skb_fin
+        cp      '"'
+        jr      z, skb_str
+        cp      '{'
+        jr      z, skb_open
+        cp      '}'
+        jr      z, skb_close
+        inc     hl
+        jr      skb_lp
+skb_open:
+        ld      a, (sk_depth)
+        inc     a
+        ld      (sk_depth), a
+        inc     hl
+        jr      skb_lp
+skb_close:
+        ld      a, (sk_depth)
+        dec     a
+        ld      (sk_depth), a
+        inc     hl
+        jr      nz, skb_lp
+        jr      skb_fin
+skb_str:
+        inc     hl
+skb_str_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, skb_fin
+        inc     hl
+        cp      '\'
+        jr      nz, skb_str_1
+        inc     hl
+        jr      skb_str_lp
+skb_str_1:
+        cp      '"'
+        jr      nz, skb_str_lp
+        jr      skb_lp
+skb_fin:
+        ld      (pptr), hl
+        ret
+
+; es_assign_or_expr: assignment (var or $field, plain
+; or compound) or a bare expression statement
+es_assign_or_expr:
+        ld      hl, (pptr)
+        ld      (ao_save), hl
+        call    peek
+        cp      '$'
+        jp      z, ao_field
+        call    is_ident_start
+        jp      c, ao_expr
+        call    parse_ident
+        ; keywords that are not assignment targets
+        ld      hl, kw_length
+        call    name_is
+        jp      z, ao_expr_restore
+        ld      hl, kw_int
+        call    name_is
+        jp      z, ao_expr_restore
+        ld      hl, kw_substr
+        call    name_is
+        jp      z, ao_expr_restore
+        ; postfix ++ / -- as a statement
+        call    peek
+        cp      '+'
+        jr      z, ao_post
+        cp      '-'
+        jr      z, ao_post
+        call    ao_op                   ; carry = not assign
+        jp      c, ao_expr_restore
+ao_assign:
+        ; assignment to the variable in namebuf; save the
+        ; target name: RHS parsing reuses namebuf
+        ld      hl, namebuf
+        ld      de, ao_name
+        ld      bc, 8
+        ldir
+        ld      a, (ao_op_ch)
+        or      a
+        jr      z, ao_plain
+        call    var_find
+        call    var_load
+        call    vpush
+        call    parse_expr
+        ld      a, (ao_op_ch)
+        ld      (arith_op), a
+        call    arith
+        jr      ao_store
+ao_plain:
+        call    parse_expr
+ao_store:
+        ld      hl, ao_name
+        ld      de, namebuf
+        ld      bc, 8
+        ldir
+        call    var_find
+        jp      var_store
+ao_op_check:
+        call    ao_op
+        jp      c, ao_expr_restore
+        jp      ao_assign
+ao_post:
+        ld      (ao_op_ch), a
+        ld      hl, (pptr)
+        inc     hl
+        ld      a, (hl)
+        ld      b, a
+        ld      a, (ao_op_ch)
+        cp      b
+        jp      nz, ao_op_check         ; not ++ / --
+        inc     hl
+        ld      (pptr), hl
+        call    var_find
+        push    hl
+        call    var_load
+        call    val_num
+        ld      a, (ao_op_ch)
+        cp      '+'
+        jr      z, ao_post_inc
+        dec     hl
+        jr      ao_post_st
+ao_post_inc:
+        inc     hl
+ao_post_st:
+        call    set_num
+        pop     hl
+        jp      var_store
+ao_field:
+        call    field_index             ; a = index
+        ld      (ao_fidx), a
+        call    ao_op
+        jr      c, ao_expr_restore
+        ld      a, (ao_op_ch)
+        or      a
+        jr      z, ao_f_plain
+        ld      a, (ao_fidx)
+        call    field_load
+        call    vpush
+        call    parse_expr
+        ld      a, (ao_op_ch)
+        ld      (arith_op), a
+        call    arith
+        jr      ao_f_store
+ao_f_plain:
+        call    parse_expr
+ao_f_store:
+        ld      a, (ao_fidx)
+        or      a
+        jr      z, ao_f0
+        cp      MAXFLD + 1
+        ret     nc                      ; out of range: drop
+        ld      b, a
+        ld      a, (nf_val)
+        cp      b
+        jr      nc, ao_f_have
+        ; extend NF with empty fields
+        ld      a, b
+        ld      (nf_val), a
+        ld      (vars + 2 * VARSZ + 9), a
+ao_f_have:
+        call    val_str
+        ld      hl, vacc + 3
+        ld      de, catbuf
+        call    strcpy
+        ld      a, (ao_fidx)
+        dec     a
+        call    fld_addr
+        ex      de, hl
+        ld      hl, catbuf
+        ld      bc, FLDSZ
+        ldir
+        jp      rebuild_orig
+ao_f0:
+        call    val_str
+        ld      hl, vacc + 3
+        ld      de, origbuf
+        jp      strcpy
+ao_expr_restore:
+        ld      hl, (ao_save)
+        ld      (pptr), hl
+ao_expr:
+        jp      parse_expr
+
+; ao_op: at the cursor, an assignment operator?
+;   =        -> (ao_op_ch) = 0, carry clear
+;   += -= *= /= %= -> (ao_op_ch) = the operator
+;   == or anything else -> carry set, cursor restored
+ao_op:
+        ld      hl, (pptr)
+        ld      (ao_op_save), hl
+        call    peek
+        cp      '='
+        jr      z, ao_op_eq
+        cp      '+'
+        jr      z, ao_op_comp
+        cp      '-'
+        jr      z, ao_op_comp
+        cp      '*'
+        jr      z, ao_op_comp
+        cp      '/'
+        jr      z, ao_op_comp
+        cp      '%'
+        jr      z, ao_op_comp
+        jr      ao_op_no
+ao_op_eq:
+        ld      hl, (pptr)
+        inc     hl
+        ld      a, (hl)
+        cp      '='
+        jr      z, ao_op_no             ; == comparison
+        ld      (pptr), hl
+        xor     a
+        ld      (ao_op_ch), a
+        ret
+ao_op_comp:
+        ld      (ao_op_ch), a
+        ld      hl, (pptr)
+        inc     hl
+        ld      a, (hl)
+        cp      '='
+        jr      nz, ao_op_no
+        inc     hl
+        ld      (pptr), hl
+        or      a
+        ret
+ao_op_no:
+        ld      hl, (ao_op_save)
+        ld      (pptr), hl
+        scf
+        ret
+
+; ---------------------------------------------------------------
+; rules: prescan the script into a table, then run by
+; kind (0 = normal, 1 = BEGIN, 2 = END).
+; Entry: kind(1), pattern ptr(2), action ptr(2);
+; pattern ptr 0 = always, action ptr 0 = print $0.
+; ---------------------------------------------------------------
+rules_scan:
+        xor     a
+        ld      (nrule), a
+        ld      hl, SCRBUF
+        ld      (pptr), hl
+rs_lp:
+        call    skip_ws
+        call    peek
+        or      a
+        ret     z
+        ld      a, (nrule)
+        cp      MAXRULE
+        jp      nc, rs_many
+        xor     a
+        ld      (rs_kind), a
+        ld      hl, 0
+        ld      (rs_pat), hl
+        ld      (rs_act), hl
+        ld      hl, kw_begin
+        call    eat_keyword
+        jr      nc, rs_begin
+        ld      hl, kw_end
+        call    eat_keyword
+        jr      nc, rs_end
+        call    peek
+        cp      '{'
+        jr      z, rs_action
+        ; pattern expression up to '{' or end of line
+        ld      hl, (pptr)
+        ld      (rs_pat), hl
+        call    rs_scan_pat             ; cursor at { or EOL
+        call    peek
+        cp      '{'
+        jr      z, rs_action
+        jr      rs_store                ; no action: print $0
+rs_begin:
+        ld      a, 1
+        ld      (rs_kind), a
+        jr      rs_need_action
+rs_end:
+        ld      a, 2
+        ld      (rs_kind), a
+rs_need_action:
+        call    peek
+        cp      '{'
+        jr      nz, rs_syntax
+rs_action:
+        ld      hl, (pptr)
+        inc     hl
+        ld      (rs_act), hl
+        ld      (pptr), hl
+        call    skip_block_body
+rs_store:
+        ld      hl, 0
+        ld      a, (nrule)
+        or      a
+        jr      z, rs_addr
+        ld      b, a
+        ld      de, 5
+rs_mul:
+        add     hl, de
+        djnz    rs_mul
+rs_addr:
+        ld      de, rules
+        add     hl, de
+        ld      a, (rs_kind)
+        ld      (hl), a
+        inc     hl
+        ld      de, (rs_pat)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (rs_act)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      a, (nrule)
+        inc     a
+        ld      (nrule), a
+        jp      rs_lp
+rs_many:
+        ld      hl, msg_toomany
+        jp      awk_error
+rs_syntax:
+        ld      hl, msg_syntax
+        jp      awk_error
+
+; rs_scan_pat: advance to '{' or newline at depth 0
+; (strings and a leading /regex/ are skipped whole)
+rs_scan_pat:
+        xor     a
+        ld      (stc_depth), a
+        ld      hl, (pptr)
+        ld      a, (hl)
+        cp      '/'
+        jr      nz, rsp_lp
+        inc     hl
+rsp_re:
+        ld      a, (hl)
+        or      a
+        jr      z, rsp_fin
+        inc     hl
+        cp      '\'
+        jr      nz, rsp_re1
+        inc     hl
+        jr      rsp_re
+rsp_re1:
+        cp      '/'
+        jr      nz, rsp_re
+rsp_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, rsp_fin
+        cp      10
+        jr      z, rsp_fin
+        cp      '"'
+        jr      z, rsp_str
+        cp      '('
+        jr      z, rsp_open
+        cp      ')'
+        jr      z, rsp_close
+        cp      '{'
+        jr      nz, rsp_nx
+        ld      a, (stc_depth)
+        or      a
+        jr      z, rsp_fin
+        jr      rsp_nx
+rsp_open:
+        ld      a, (stc_depth)
+        inc     a
+        ld      (stc_depth), a
+        jr      rsp_nx
+rsp_close:
+        ld      a, (stc_depth)
+        dec     a
+        ld      (stc_depth), a
+        jr      rsp_nx
+rsp_str:
+        inc     hl
+rsp_str_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, rsp_fin
+        inc     hl
+        cp      '\'
+        jr      nz, rsp_str_1
+        inc     hl
+        jr      rsp_str_lp
+rsp_str_1:
+        cp      '"'
+        jr      nz, rsp_str_lp
+        jr      rsp_lp
+rsp_nx:
+        inc     hl
+        jr      rsp_lp
+rsp_fin:
+        ld      (pptr), hl
+        ret
+
+; run_rules_kind: A = kind to run
+run_rules_kind:
+        ld      (rr_kind), a
+        xor     a
+        ld      (rr_i), a
+rr_lp:
+        ld      a, (flag_next)
+        or      a
+        ret     nz
+        ld      a, (flag_exit)
+        or      a
+        ret     nz
+        ld      a, (rr_i)
+        ld      hl, nrule
+        cp      (hl)
+        ret     nc
+        ; entry address
+        ld      hl, 0
+        or      a
+        jr      z, rr_addr
+        ld      b, a
+        ld      de, 5
+rr_mul:
+        add     hl, de
+        djnz    rr_mul
+rr_addr:
+        ld      de, rules
+        add     hl, de
+        ld      a, (hl)
+        ld      b, a
+        ld      a, (rr_kind)
+        cp      b
+        jr      nz, rr_nx
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (rr_pat), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (rr_act), de
+        ; pattern?
+        ld      hl, (rr_pat)
+        ld      a, h
+        or      l
+        jr      z, rr_fire
+        ld      (pptr), hl
+        call    parse_expr
+        call    truthy
+        or      a
+        jr      z, rr_nx
+rr_fire:
+        ld      hl, (rr_act)
+        ld      a, h
+        or      l
+        jr      z, rr_print0
+        ld      (pptr), hl
+        call    exec_block_body
+        jr      rr_nx
+rr_print0:
+        ld      hl, origbuf
+        call    out_str
+        call    out_crlf
+rr_nx:
+        ld      a, (rr_i)
+        inc     a
+        ld      (rr_i), a
+        jr      rr_lp
+
+; ---------------------------------------------------------------
+; messages, keywords, work areas
+; ---------------------------------------------------------------
+msg_banner:
+        db      "TinyAWK - SMALL AWK (ROADMAP 128)", 13, 10, 0
+msg_usage:
+        db      "USAGE: G 4000 SCRIPT INPUT [OUTPUT]", 13, 10, 0
+msg_nocfio:
+        db      "NO CFIO", 13, 10, 0
+msg_noscript:
+        db      "NO SCRIPT", 13, 10, 0
+msg_noinput:
+        db      "NO INPUT", 13, 10, 0
+msg_nooutput:
+        db      "NO OUTPUT", 13, 10, 0
+msg_outerr:
+        db      "OUTPUT ERROR", 13, 10, 0
+msg_scriptq:
+        db      "SCRIPT? ", 0
+msg_inputq:
+        db      "INPUT? ", 0
+msg_outputq:
+        db      "OUTPUT? ", 0
+msg_errpfx:
+        db      "AWK ERR: ", 0
+msg_syntax:
+        db      "SYNTAX", 0
+msg_toomany:
+        db      "TOO MANY", 0
+msg_toodeep:
+        db      "TOO DEEP", 0
+
+kw_begin:       db      "BEGIN", 0
+kw_end:         db      "END", 0
+kw_print:       db      "print", 0
+kw_if:          db      "if", 0
+kw_else:        db      "else", 0
+kw_while:       db      "while", 0
+kw_for:         db      "for", 0
+kw_next:        db      "next", 0
+kw_exit:        db      "exit", 0
+kw_length:      db      "length", 0
+kw_int:         db      "int", 0
+kw_substr:      db      "substr", 0
+
+err_sp:         dw      0
+pptr:           dw      0
+in_ptr:         dw      0
+arg_script:     dw      0
+arg_input:      dw      0
+arg_output:     dw      0
+out_file:       db      0
+in_kbd:         db      0
+flag_next:      db      0
+flag_exit:      db      0
+nvar:           db      0
+nrule:          db      0
+nf_val:         db      0
+vsp:            db      0
+tmp_flag:       db      0
+cmp_op:         db      0
+arith_op:       db      0
+arith_r:        dw      0
+dm_qneg:        db      0
+dm_rneg:        db      0
+stn_neg:        db      0
+nts_dest:       dw      0
+nts_started:    db      0
+ak_kw:          dw      0
+ak_save:        dw      0
+ao_save:        dw      0
+ao_op_save:     dw      0
+ao_op_ch:       db      0
+ao_fidx:        db      0
+ao_name:        ds      8
+esp_first:      db      0
+loop_cond:      dw      0
+loop_incr:      dw      0
+loop_body:      dw      0
+stc_ch:         db      0
+stc_depth:      db      0
+sk_depth:       db      0
+rs_kind:        db      0
+rs_pat:         dw      0
+rs_act:         dw      0
+rr_kind:        db      0
+rr_i:           db      0
+rr_pat:         dw      0
+rr_act:         dw      0
+sf_ptr:         dw      0
+sf_fs:          db      0
+rb_i:           db      0
+sub_start:      dw      0
+sub_len:        dw      0
+rw_buf:         dw      0
+rw_max:         dw      0
+rw_ptr:         dw      0
+
+namebuf:        ds      8
+namebuf1:       ds      40
+namebuf2:       ds      40
+namebuf3:       ds      40
+strbuf:         ds      48
+catbuf:         ds      48
+matchbuf:       ds      256
+rebuf:          ds      48
+subbuf:         ds      48
+sinkbuf:        ds      FLDSZ
+origbuf:        ds      256
+vacc:           ds      51
+vtmp:           ds      51
+vstack:         ds      51 * 8
+rules:          ds      5 * MAXRULE
+fields:         ds      FLDSZ * MAXFLD
+vars:           ds      VARSZ * MAXVAR

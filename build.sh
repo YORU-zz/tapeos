@@ -46,6 +46,8 @@
 #   tsload.bin        Tiny Scheme stage-1 tape loader (IPL loadable)
 #   scmcore.bin       SCMCORE embedded Tiny Scheme core (TOSD file,
 #                     loaded by TinyBASIC/SmallC programs at start)
+#   awk.bin           TinyAWK small AWK interpreter (TOSD program,
+#                     load 0x4000, roadmap 128; file I/O via CFIO)
 #   cfio.bin          CFIO common file-service module (TOSD file,
 #                     load 0x9000; roadmap 118: SmallC fopen/fclose/
 #                     fgetc/fputc over TOSD/FS1, CP/M, FAT, Hu-BASIC)
@@ -125,6 +127,7 @@ PASMO="$PASMO" python3 tools/mkreloc.py tapeos.z80 machine_x1.inc \
 "$PASMO" src/fdir.z80 build/fdir.bin build/fdir.lst
 "$PASMO" src/fcopy.z80 build/fcopy.bin build/fcopy.lst
 "$PASMO" src/fnew.z80 build/fnew.bin build/fnew.lst
+"$PASMO" src/awk.z80 build/awk.bin build/awk.lst
 "$PASMO" src/newasm.z80 build/newasm.bin build/newasm.lst
 "$PASMO" -I src src/sced.z80 build/sced.bin build/sced.lst
 "$PASMO" -I src src/mced.z80 build/mced.bin build/mced.lst
@@ -265,7 +268,11 @@ python3 tools/putfiles.py build/shell.d88 --fs1 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
     build/scmcore.bin SCMCORE 0x9000 \
     build/cfio.bin CFIO 0x9000 \
-    build/tscm.bin TSCM 0x4000
+    build/tscm.bin TSCM 0x4000 \
+    build/awk.bin AWK 0x4000 \
+    src/SUM.AWK SUM.AWK 0 \
+    src/RE.AWK RE.AWK 0 \
+    src/DATA.CSV DATA.CSV 0
 python3 tools/mkd88.py build/bootstub.bin build/fd.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles.py build/fd.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \

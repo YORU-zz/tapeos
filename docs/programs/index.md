@@ -27,6 +27,7 @@
 | [shell-k.md](shell-k.md) | K：漢字デモ |
 | [shell-l.md](shell-l.md) | L：埋め込み Scheme（ESCM） |
 | [tscm.md](tscm.md) | TSCM：単体版 Tiny Scheme |
+| [awk.md](awk.md) | AWK：TinyAWK（小さい AWK） |
 
 ## ファイル・メディア系
 
