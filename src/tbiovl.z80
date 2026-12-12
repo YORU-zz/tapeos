@@ -1227,7 +1227,7 @@ op10w:
         ld      de, body_funcend
 opw:
         ld      (w_body), de
-        jp      w_enter
+        jr      w_enter
 
 ; w_enter: HL = the op argument. Runs (w_body) on
 ; the private stack; an error unwinds to w_fail.
@@ -1528,7 +1528,7 @@ rp_cmd:
         cp      'p'
         jp      z, rp_print
         cp      'e'
-        jp      z, rp_edit
+        jr      z, rp_edit
         cp      'i'
         jp      z, rp_ins
         cp      'd'
@@ -1612,8 +1612,7 @@ rp_ins:
 rp_del:
         ld      a, 2
         ld      (ed_kind), a
-        ld      hl, FRAGBUF + 2
-        call    skip_sp
+        call    arg_sp
         call    parse_num
         jp      c, rp_what
         ld      (ed_line), hl
@@ -1664,7 +1663,7 @@ rs_del:
 rs_go:
         call    ed_apply
         jp      nc, rp_loop
-        jp      rp_ng
+        jr      rp_ng
 
 ; ---------------------------------------------------------------
 ; rp_print: /p [a [b] | name] (roadmap 144). The
@@ -1673,8 +1672,7 @@ rs_go:
 ; which owns the ftab scan and the range print.
 ; ---------------------------------------------------------------
 rp_print:
-        ld      hl, FRAGBUF + 2
-        call    skip_sp
+        call    arg_sp
         ld      a, (hl)
         or      a
         jp      z, rp_list              ; no arg: all
@@ -1687,25 +1685,24 @@ rp_pname:
         ld      a, 3                    ; TBIOVL2 +9
         call    call_ovl2
         jp      nc, rp_loop
-        jp      rp_ng
+        jr      rp_ng
 
 ; ---------------------------------------------------------------
 ; rp_write / rp_files: /w and /f, in TBIOVL2 (+3 / +6).
 ; ---------------------------------------------------------------
 rp_write:
-        ld      hl, FRAGBUF + 2
-        call    skip_sp
+        call    arg_sp
         ld      (fe_arg), hl            ; name text (may
                                         ; be empty)
         ld      a, 1                    ; TBIOVL2 +3
         call    call_ovl2
         jp      nc, rp_loop
-        jp      rp_ng
+        jr      rp_ng
 rp_files:
         ld      a, 2                    ; TBIOVL2 +6
         call    call_ovl2
         jp      nc, rp_loop
-        jp      rp_ng
+        jr      rp_ng
 
 ; ---------------------------------------------------------------
 ; rp_read: /r [name] (roadmap 144) - reload the source
@@ -1719,8 +1716,7 @@ rp_files:
 ; re-initializes the globals, as in SCI).
 ; ---------------------------------------------------------------
 rp_read:
-        ld      hl, FRAGBUF + 2
-        call    skip_sp
+        call    arg_sp
         ld      a, (hl)
         or      a
         jr      z, rr_go                ; keep (name_src)
@@ -1753,8 +1749,7 @@ rr_body:
 ; stays, like the shell's U command.
 ; ---------------------------------------------------------------
 rp_unit:
-        ld      hl, FRAGBUF + 2
-        call    skip_sp
+        call    arg_sp
         ld      a, (hl)
         or      a
         jr      z, ru_show
@@ -1948,8 +1943,7 @@ rp_list:
         ld      (rl_first), hl
         ld      hl, (line_cnt)
         ld      (rl_last), hl
-        ld      hl, FRAGBUF + 2
-        call    skip_sp
+        call    arg_sp
         call    parse_num
         jr      c, rl_go                ; no numbers: all
         ld      (rl_first), hl
@@ -1986,18 +1980,30 @@ rl_one:
         ld      hl, (rl_first)
         call    la_info
         jr      c, rl_next
+        ld      d, 0                   ; column mod 8
 rl_pr:
         ld      a, b
         or      c
         jr      z, rl_eol
         ld      a, (hl)
-        push    hl
-        push    bc
-        call    C_CONOUT
-        pop     bc
-        pop     hl
         inc     hl
         dec     bc
+        cp      9                      ; TAB: expand to
+        jr      z, rl_tab              ; the next 8-column
+        call    C_CONOUT               ; boundary (CONOUT
+        inc     d                      ; itself ignores
+        res     3, d                   ; TAB; BC/DE/HL are
+        jr      rl_pr                  ; preserved by IOCS)
+rl_tab:
+        ld      a, 8
+        sub     d
+        ld      e, a
+rl_tl:
+        ld      a, ' '
+        call    C_CONOUT
+        dec     e
+        jr      nz, rl_tl
+        ld      d, 0
         jr      rl_pr
 rl_eol:
         call    C_CRLF
@@ -2006,6 +2012,11 @@ rl_next:
         inc     hl
         ld      (rl_first), hl
         jr      rl_lp
+
+; arg_sp: HL = the command argument text, spaces skipped.
+arg_sp:
+        ld      hl, FRAGBUF + 2
+        jp      skip_sp
 
 ; skip_sp: advance HL past spaces.
 skip_sp:

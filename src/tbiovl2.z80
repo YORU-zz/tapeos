@@ -612,18 +612,30 @@ w2_pline:
         ld      hl, (w2_pl)
         call    la_info                 ; HL/BC = text
         jr      c, w2p_eol
+        ld      d, 0                   ; column mod 8
 w2p_pr:
         ld      a, b
         or      c
         jr      z, w2p_eol
         ld      a, (hl)
-        push    hl
-        push    bc
-        call    C_CONOUT
-        pop     bc
-        pop     hl
         inc     hl
         dec     bc
+        cp      9                      ; TAB: expand to
+        jr      z, w2p_tab             ; the next 8-column
+        call    C_CONOUT               ; boundary (CONOUT
+        inc     d                      ; itself ignores
+        res     3, d                   ; TAB; BC/DE/HL are
+        jr      w2p_pr                 ; preserved by IOCS)
+w2p_tab:
+        ld      a, 8
+        sub     d
+        ld      e, a
+w2p_tl:
+        ld      a, ' '
+        call    C_CONOUT
+        dec     e
+        jr      nz, w2p_tl
+        ld      d, 0
         jr      w2p_pr
 w2p_eol:
         jp      C_CRLF
