@@ -7,7 +7,7 @@
 ; spec 3.8) plus TOSD/FS1 streaming in a single-open-
 ; file byte stream gate:
 ;
-;   +0  "CF" magic, +2 version (1), +3 last error
+;   +0  "CF" magic, +2 version (2), +3 last error
 ;   +4  JP cf_open   HL = name (NUL term.), A = 'r'/'w'
 ;                    -> HL = 1 (handle) / 0, carry = err
 ;   +7  JP cf_close  -> HL = 0 / -1, carry = err
@@ -15,6 +15,14 @@
 ;   +13 JP cf_putc   A = byte -> HL = byte / -1
 ;   +16 JP cf_kind   -> HL = fmt_kind of the open file
 ;                    (0 when nothing is open)
+;   +19 JP cf_detect -> HL = fmt_kind of the FD medium
+;                    (read-only detection, nothing opened;
+;                    version 2 addition for roadmap 116:
+;                    TSCM checks the kind before it lets a
+;                    write fall through to this layer, so a
+;                    legacy TOSD disk keeps its native
+;                    refusal instead of gaining a staged
+;                    write by the back door)
 ;
 ; Format detection is read-only (fmt_detect).  Writes
 ; to a CP/M disk ask the user on the console first
@@ -60,12 +68,13 @@ STAGE           equ     FATBUF          ; TOSD write staging
 STAGE_MAX       equ     2048            ; FATBUF..CPMDIR end
 
         org     09000h
-        db      "CF", 1, 0
+        db      "CF", 2, 0
         jp      cf_open
         jp      cf_close
         jp      cf_getc
         jp      cf_putc
         jp      cf_kind
+        jp      cf_detect
 
         include "src/fs1prog.inc"
         include "src/hubsig.inc"
@@ -98,6 +107,16 @@ cf_kind:
         ret
 cfk_none:
         ld      hl, 0
+        ret
+
+; cf_detect: read-only medium classification (fmt_detect)
+; -> HL = fmt_kind, carry = unreadable.
+cf_detect:
+        call    fmt_detect
+        ret     c
+        ld      a, (fmt_kind)
+        ld      l, a
+        ld      h, 0
         ret
 
 ; cf_err: A = error code -> HL = 0, carry set.
