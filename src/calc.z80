@@ -20,7 +20,11 @@
 ; 40 x 25), and a verification block at 0e680h.
 ;
 ; Unlike SCED/MDB, CALC needs no EMM: the cell store lives
-; in main RAM, so it also runs on a stock core.
+; in main RAM, so it also runs on a stock core. When an
+; EMM pool is present, EXCALC modules additionally swap
+; through it so several can serve one sheet (240); the
+; evaluator region uses jr where in range to fund that
+; machinery inside the frame.
 ;
 ; Memory map (main RAM):
 ;   04000h..06fffh  this program (code + data, cap 12288;
@@ -120,6 +124,7 @@ C_RREAD         equ     IOCS_BASE + 3 * 24
 C_RWRITE        equ     IOCS_BASE + 3 * 25
 C_RINIT         equ     IOCS_BASE + 3 * 26
 C_ARGADR        equ     IOCS_BASE + 3 * 32
+C_EPADR         equ     IOCS_BASE + 3 * 34
 
 ; ---- fixed work areas ----
 DIRBUF          equ     07000h
@@ -180,6 +185,33 @@ OVL_FN          equ     OVLBASE + 7     ; jp slot: evaluator entry
 OVL_REF         equ     OVLBASE + 10    ; jp slot: reference entry (225)
 OVL_FORM        equ     OVLBASE + 13    ; jp slot: form entry (reserved)
 OVL_LINE        equ     OVLBASE + 16    ; jp slot: line entry (225)
+; (240) EMM module-swap registry, in the unused
+; tail of the name-table reservation (0c7e1h..
+; 0c7ffh): state (0 unprobed, 1 pool ok, 2 absent),
+; pool service table, the one pool extent holding
+; every registered module image at (id-1)*OVLSZ,
+; and one image size per module id 1..5 (0 = not
+; registered). Without EMM the registry stays
+; empty and the single-resident-module behaviour
+; of 224/225/209 is unchanged.
+SW_REG          equ     0c7e1h
+SW_STATE        equ     SW_REG + 0
+SW_TAB          equ     SW_REG + 1
+SW_EXTID        equ     SW_REG + 3
+SW_SIZES        equ     SW_REG + 5
+SW_MAXID        equ     5
+; pool transfer descriptor, preset by sw_probe.
+; LINEBUF holds at most MAXTEXT+1 bytes of text,
+; so its tail is free scratch.
+SW_DESC         equ     LINEBUF + 128
+; ovl_hook statics in FORMBUF's tail (parse text
+; is at most MAXTEXT bytes plus its NUL).
+OH_ENTRY        equ     FORMBUF + 121
+OH_CAND         equ     FORMBUF + 122
+OH_SLOT         equ     FORMBUF + 123
+OH_AB           equ     FORMBUF + 125
+OH_A            equ     FORMBUF + 125
+OH_B            equ     FORMBUF + 126
 SIGBLK          equ     0e680h          ; verification block
 
 DIRREC          equ     32
@@ -299,6 +331,8 @@ calc_start:
         call    ovl_disarm              ; (224/225) no module
                                         ; resident: every hook
                                         ; slot declines
+        xor     a                       ; (240) swap registry
+        ld      (SW_STATE), a           ; unprobed
         call    cfg_load                ; .CALC.CFG, if any
         call    arg_startup
         call    adjust_view             ; config start cell
@@ -3268,7 +3302,7 @@ fti_t:
         ld      a, b
         and     00fh                    ; d2
         add     a, c
-        jp      fti_ok
+        jr      fti_ok
 fti_e0:
         ; exp 0: value = d1, d2 and the rest zero
         ld      hl, fpacc + 3
@@ -3278,11 +3312,11 @@ fti_t0:
         or      (hl)
         inc     hl
         djnz    fti_t0
-        jp      nz, fti_err
+        jr      nz, fti_err
         ld      a, (fpacc + 2)
         ld      b, a
         and     00fh
-        jp      nz, fti_err
+        jr      nz, fti_err
         ld      a, b
         and     0f0h
         rrca
@@ -3307,7 +3341,7 @@ d10_lp:
         ex      de, hl
         ld      a, e
         cp      10
-        jp      c, d10_nx
+        jr      c, d10_nx
         sub     10
         ld      e, a
         inc     l
@@ -3340,12 +3374,12 @@ read_word:
 rw_lp:
         ld      a, (hl)
         cp      '$'
-        jp      z, rw_ch
+        jr      z, rw_ch
         cp      '&'                     ; (225) so a named
-        jp      z, rw_ch                ; reference token
+        jr      z, rw_ch                ; reference token
                                         ; reaches the hook
         call    is_alnum
-        jp      c, rw_dn
+        jr      c, rw_dn
 rw_ch:
         call    fold_a
         ld      (de), a
@@ -3355,7 +3389,7 @@ rw_ch:
         inc     a
         ld      (tok_len), a
         cp      31
-        jp      nz, rw_lp
+        jr      nz, rw_lp
 rw_dn:
         xor     a
         ld      (de), a
@@ -3365,17 +3399,17 @@ rw_dn:
 ; is_alnum: carry clear if a is [0-9A-Za-z].
 is_alnum:
         cp      '0'
-        jp      c, ia_no
+        jr      c, ia_no
         cp      '9' + 1
-        jp      c, ia_yes
+        jr      c, ia_yes
         cp      'A'
-        jp      c, ia_no
+        jr      c, ia_no
         cp      'Z' + 1
-        jp      c, ia_yes
+        jr      c, ia_yes
         cp      'a'
-        jp      c, ia_no
+        jr      c, ia_no
         cp      'z' + 1
-        jp      c, ia_yes
+        jr      c, ia_yes
 ia_no:
         scf
         ret
@@ -3403,7 +3437,7 @@ try_parse_range:
         ld      hl, (p_ptr)
         ld      (pr_save), hl
         call    ref_read
-        jp      c, tpr_no
+        jr      c, tpr_no
         ld      a, (t_row)
         ld      (rg_r1), a
         ld      a, (t_col)
@@ -3411,12 +3445,12 @@ try_parse_range:
         call    skip_sp
         call    peek_ch
         cp      ':'
-        jp      nz, tpr_no
+        jr      nz, tpr_no
         ld      hl, (p_ptr)
         inc     hl
         ld      (p_ptr), hl
         call    ref_read
-        jp      c, tpr_no
+        jr      c, tpr_no
         ld      a, (t_row)
         ld      (rg_r2), a
         ld      a, (t_col)
@@ -3426,7 +3460,7 @@ try_parse_range:
         ld      b, a
         ld      a, (rg_r2)
         cp      b
-        jp      nc, tpr_n1
+        jr      nc, tpr_n1
         ld      (rg_r1), a
         ld      a, b
         ld      (rg_r2), a
@@ -3435,7 +3469,7 @@ tpr_n1:
         ld      b, a
         ld      a, (rg_c2)
         cp      b
-        jp      nc, tpr_n2
+        jr      nc, tpr_n2
         ld      (rg_c1), a
         ld      a, b
         ld      (rg_c2), a
@@ -3454,18 +3488,18 @@ fn_lookup:
 fn_l1:
         ld      a, (hl)
         cp      0ffh
-        jp      z, fn_bad
+        jr      z, fn_bad
         ld      (fn_code), a
         inc     hl
         ld      de, tokbuf
 fn_l2:
         ld      a, (de)
         cp      (hl)
-        jp      nz, fn_skip
+        jr      nz, fn_skip
         inc     hl
         inc     de
         or      a
-        jp      nz, fn_l2
+        jr      nz, fn_l2
         ld      a, (fn_code)
         ld      (agg_op), a
         or      a
@@ -3473,12 +3507,12 @@ fn_l2:
 fn_skip:
         ld      a, (hl)
         or      a
-        jp      z, fn_l1n
+        jr      z, fn_l1n
         inc     hl
-        jp      fn_skip
+        jr      fn_skip
 fn_l1n:
         inc     hl
-        jp      fn_l1
+        jr      fn_l1
 fn_bad:
         scf
         ret
@@ -3506,9 +3540,9 @@ ee_lp:
         call    skip_sp
         call    peek_ch
         cp      '+'
-        jp      z, ee_op
+        jr      z, ee_op
         cp      '-'
-        jp      z, ee_op
+        jr      z, ee_op
         ret
 ee_op:
         ld      (cb_op), a
@@ -3519,10 +3553,10 @@ ee_op:
         call    parse_term
         call    chk_err
         ret     c
-        jp      combine_op_and_loop
+        jr      combine_op_and_loop
 combine_op_and_loop:
         call    combine_op
-        jp      ee_lp
+        jr      ee_lp
 
 parse_term:
         call    parse_factor
@@ -3532,9 +3566,9 @@ pt_lp:
         call    skip_sp
         call    peek_ch
         cp      '*'
-        jp      z, pt_op
+        jr      z, pt_op
         cp      '/'
-        jp      z, pt_op
+        jr      z, pt_op
         ret
 pt_op:
         ld      (cb_op), a
@@ -3546,24 +3580,24 @@ pt_op:
         call    chk_err
         ret     c
         call    combine_op
-        jp      pt_lp
+        jr      pt_lp
 
 parse_factor:
         call    skip_sp
         call    peek_ch
         cp      '-'
-        jp      z, pf_neg
+        jr      z, pf_neg
         cp      '+'
-        jp      z, pf_pos
+        jr      z, pf_pos
         cp      '('
-        jp      z, pf_par
+        jr      z, pf_par
         cp      '.'
-        jp      z, pf_num
+        jr      z, pf_num
         cp      '0'
-        jp      c, pf_word
+        jr      c, pf_word
         cp      '9' + 1
-        jp      c, pf_num
-        jp      pf_word
+        jr      c, pf_num
+        jr      pf_word
 pf_num:
         call    parse_num
         jp      c, pf_err
@@ -3580,7 +3614,7 @@ pf_pos:
         ld      hl, (p_ptr)
         inc     hl
         ld      (p_ptr), hl
-        jp      parse_factor
+        jr      parse_factor
 pf_par:
         ld      hl, (p_ptr)
         inc     hl
@@ -3600,16 +3634,16 @@ pf_word:
         call    read_word
         ld      a, (tok_len)
         or      a
-        jp      z, pf_err
+        jr      z, pf_err
         call    skip_sp
         call    peek_ch
         cp      '('
-        jp      z, pf_func
+        jr      z, pf_func
         ; a plain reference
         call    tok_to_ref
-        jp      c, pf_ref_ext
+        jr      c, pf_ref_ext
         call    eval_ref
-        jp      c, pf_err
+        jr      c, pf_err
         ret
 ; (225) a word that is not a plain reference is
 ; offered to the resident module's reference entry
@@ -3618,32 +3652,32 @@ pf_word:
 ; in fpacc (carry clear) or declines (carry set,
 ; preset here so the RET slot declines too).
 pf_ref_ext:
-        scf
-        call    OVL_REF
+        ld      hl, OVL_REF
+        call    ovl_hook
         ret     nc
-        jp      pf_err
+        jr      pf_err
 pf_func:
         call    fn_lookup
-        jp      c, pf_func_ext
+        jr      c, pf_func_ext
         ld      hl, (p_ptr)
         inc     hl
         ld      (p_ptr), hl             ; consume '('
         call    agg_ctx_save            ; (223) an enclosing
         call    agg_init                ; aggregate may be live
         call    try_parse_range
-        jp      c, pf_fexpr
+        jr      c, pf_fexpr
         call    agg_add_range
-        jp      pf_fclose
+        jr      pf_fclose
 pf_fexpr:
         call    eval_expr
         call    chk_err
-        jp      c, pf_ferr
+        jr      c, pf_ferr
         call    agg_add_val
 pf_fclose:
         call    skip_sp
         call    peek_ch
         cp      ')'
-        jp      nz, pf_ferr2
+        jr      nz, pf_ferr2
         ld      hl, (p_ptr)
         inc     hl
         ld      (p_ptr), hl
@@ -3651,14 +3685,14 @@ pf_fclose:
         push    af
         call    agg_ctx_restore
         pop     af
-        jp      c, pf_err
+        jr      c, pf_err
         ret
 pf_ferr:
         call    agg_ctx_restore
         ret                             ; carry still set
 pf_ferr2:
         call    agg_ctx_restore
-        jp      pf_err
+        jr      pf_err
 ; (224) an unknown function name is offered to the
 ; resident EXCALC module before it becomes #ERR.
 ; The hook is a takeover: the module consumes the
@@ -3671,7 +3705,8 @@ pf_func_ext:
         ld      b, 0                    ; (225) infix mode,
                                         ; explicitly (224
                                         ; left B to chance)
-        call    OVL_FN
+        ld      hl, OVL_FN
+        call    ovl_hook
         ret     nc                      ; handled: fpacc = value
 pf_err:
         ld      a, 1
@@ -3681,8 +3716,10 @@ pf_err:
 ; ---------------------------------------------------------------
 ; S-expression evaluator. sx_expr reads one form at
 ; (p_ptr) (current char is '(') into fpacc. Special
-; forms (SEQ / LOADCSV / LOADIF / GRAPH) require
-; (in_button) != 0.
+; forms (SEQ / LOADCSV / LOADIF) require
+; (in_button) != 0. GRAPH moved to the EXCALC
+; standard module in 240 (funding the EMM swap
+; machinery); it reaches the evaluator hook.
 ; ---------------------------------------------------------------
 sx_expr:
         ld      hl, (p_ptr)
@@ -3691,25 +3728,25 @@ sx_expr:
         call    skip_sp
         call    peek_ch
         cp      '+'
-        jp      z, sx_optok
+        jr      z, sx_optok
         cp      '-'
-        jp      z, sx_optok
+        jr      z, sx_optok
         cp      '*'
-        jp      z, sx_optok
+        jr      z, sx_optok
         cp      '/'
-        jp      z, sx_optok
-        jp      sx_word
+        jr      z, sx_optok
+        jr      sx_word
 sx_optok:
         ; an operator only if followed by space/paren
         ld      hl, (p_ptr)
         inc     hl
         ld      a, (hl)
         cp      ' '
-        jp      z, sx_op1
+        jr      z, sx_op1
         cp      '('
-        jp      z, sx_op1
+        jr      z, sx_op1
         cp      ')'
-        jp      nz, sx_word
+        jr      nz, sx_word
 sx_op1:
         ld      hl, (p_ptr)
         ld      a, (hl)
@@ -3720,12 +3757,12 @@ sx_op1:
         ld      (tok_len), a
         inc     hl
         ld      (p_ptr), hl
-        jp      sx_arith
+        jr      sx_arith
 sx_word:
         call    read_word
         ld      a, (tok_len)
         or      a
-        jp      z, pf_err
+        jr      z, pf_err
         ; special forms?
         ld      hl, tokbuf
         ld      de, str_seq
@@ -3739,26 +3776,22 @@ sx_word:
         ld      de, str_loadif
         call    tok_eq
         jp      z, sx_loadif
-        ld      hl, tokbuf
-        ld      de, str_graph
-        call    tok_eq
-        jp      z, sx_graph
         ; aggregate function?
         call    fn_lookup
         jp      nc, sx_agg
         ; arithmetic operator?
         ld      a, (tok_len)
         cp      1
-        jp      nz, sx_ext
+        jr      nz, sx_ext
         ld      a, (tokbuf)
         cp      '+'
-        jp      z, sx_arith
+        jr      z, sx_arith
         cp      '-'
-        jp      z, sx_arith
+        jr      z, sx_arith
         cp      '*'
-        jp      z, sx_arith
+        jr      z, sx_arith
         cp      '/'
-        jp      z, sx_arith
+        jr      z, sx_arith
 ; (225) an unknown S-expression head word is offered
 ; to the resident module's evaluator entry in SX
 ; mode (B = 1): tokbuf/tok_len hold the word and
@@ -3768,8 +3801,8 @@ sx_word:
 ; set, preset here so the RET slot declines too).
 sx_ext:
         ld      b, 1
-        scf
-        call    OVL_FN
+        ld      hl, OVL_FN
+        call    ovl_hook
         ret     nc
         jp      pf_err
 
@@ -3793,8 +3826,6 @@ str_loadcsv:
         db      "LOADCSV", 0
 str_loadif:
         db      "LOADIF", 0
-str_graph:
-        db      "GRAPH", 0
 
 ; sx_arith: (tokbuf) holds the operator.
 sx_arith:
@@ -4125,32 +4156,6 @@ sx_loadif:
         jp      c, pf_err
         jp      sx_zero_ret
 
-; sx_graph: (GRAPH ...) - validate the operands,
-; then raise the graph request flag (the drawing
-; package itself arrives with roadmap id 42).
-sx_graph:
-        ld      a, (in_button)
-        or      a
-        jp      z, pf_err
-sgx_lp:
-        call    skip_sp
-        call    peek_ch
-        cp      ')'
-        jp      z, sg_end
-        or      a
-        jp      z, pf_err
-        call    try_parse_range
-        jp      nc, sgx_lp               ; range: noted
-        call    sx_operand
-        call    chk_err
-        ret     c
-        jp      sgx_lp
-sg_end:
-        ld      hl, (p_ptr)
-        inc     hl
-        ld      (p_ptr), hl
-        ld      a, 1
-        ld      (graph_req), a
 sx_zero_ret:
         ld      hl, fpacc
         call    w_zero
@@ -5113,8 +5118,8 @@ cls_btn:
         ld      (sc_type), a
         jp      set_cell
 cls_amp:
-        scf                             ; decline = carry kept
-        call    OVL_FORM
+        ld      hl, OVL_FORM
+        call    ovl_hook
         ret     nc                      ; handled by the module
         ld      a, T_LABEL              ; declined: as before
         ld      (sc_type), a
@@ -5741,6 +5746,12 @@ ovl_chk:
         jp      z, ovl_big
         xor     a                       ; (225) A = 0: the
         call    OVL_CMD                 ; load-time init call
+        ret     c
+        call    sw_register             ; (240) keep the image
+                                        ; in the EMM pool when
+                                        ; one is present; the
+                                        ; load stands either way
+        or      a
         ret
 ovl_big:
         scf
@@ -5760,6 +5771,324 @@ ovl_disarm:
         ld      (OVL_FORM), a
         ld      (OVL_LINE), a
         ret
+
+; ---------------------------------------------------------------
+; EMM module swap (roadmap 240). When an EMM pool
+; (121) is present, every module loaded with '/'
+; X is also kept as an image in one pool extent
+; (owner key "excl", 2 pages, module id 1..5 at
+; offset (id-1)*OVLSZ). A hook that the resident
+; module declines is then retried against each
+; registered module, swapping its image into the
+; window; the module that was resident on entry
+; is swapped back before returning, so a handler
+; that evaluates cells (and so re-enters a hook
+; from inside module code) always returns into
+; its own image. Modules are stateless across a
+; swap: the window image is the pristine load
+; image and the init entry (A = 0) runs on every
+; swap-in. Without EMM nothing here engages: the
+; registry stays empty, every hook is offered to
+; the resident module only, and CALC is exactly
+; the single-module program of 224/225/209.
+; The line hook is not wrapped yet (213 wraps it
+; when a line module exists).
+; ---------------------------------------------------------------
+
+; ovl_hook: hl = hook slot address, a/b = hook
+; inputs. Carry clear = handled, carry set =
+; declined by every registered module. A
+; declining handler must leave tokbuf and (p_ptr)
+; untouched (the contract in calc_ex.inc), so the
+; retry sees the same word and parse position.
+ovl_hook:
+        ld      de, (OH_SLOT)
+        push    de
+        ld      de, (OH_AB)
+        push    de
+        ld      a, (OH_ENTRY)
+        push    af
+        ld      a, (OH_CAND)
+        push    af
+        ld      (OH_SLOT), hl
+        ld      (OH_A), a
+        ld      a, b
+        ld      (OH_B), a
+        ld      a, (OVL_ID)
+        ld      (OH_ENTRY), a
+        call    oh_attempt
+        jr      nc, oh_done
+        ld      a, (OH_ENTRY)
+        or      a
+        jr      z, oh_gate_ok
+        call    sw_registered
+        jr      c, oh_fail              ; resident image is
+                                        ; not in the pool:
+                                        ; never swap it away
+oh_gate_ok:
+        ld      a, 1
+        ld      (OH_CAND), a
+oh_loop:
+        ld      a, (OH_CAND)
+        cp      SW_MAXID + 1
+        jr      z, oh_fail
+        call    sw_swapin_id
+        jr      c, oh_next
+        call    oh_attempt
+        jr      nc, oh_done
+oh_next:
+        ld      hl, OH_CAND
+        inc     (hl)
+        jr      oh_loop
+oh_fail:
+        scf
+oh_done:
+        push    af                      ; result flags
+        ld      a, (OH_ENTRY)
+        or      a
+        jr      z, oh_cleanup
+        ld      hl, OVL_ID
+        cp      (hl)
+        jr      z, oh_cleanup
+        call    sw_swapin_id            ; restore the entry
+        jr      nc, oh_cleanup          ; module's image
+        call    ovl_disarm
+        pop     af
+        scf
+        push    af
+oh_cleanup:
+        pop     af
+        pop     bc
+        ld      a, b
+        ld      (OH_CAND), a
+        pop     bc
+        ld      a, b
+        ld      (OH_ENTRY), a
+        pop     de
+        ld      (OH_AB), de
+        pop     de
+        ld      (OH_SLOT), de
+        ret
+
+; oh_attempt: one hook offer to the resident
+; module, inputs restored from the statics.
+oh_attempt:
+        ld      bc, (OH_AB)
+        ld      a, c
+        ld      hl, (OH_SLOT)
+        scf
+        jp      (hl)
+
+; sw_sizeptr: a = module id (1..5) -> hl = &size.
+sw_sizeptr:
+        dec     a
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, SW_SIZES
+        add     hl, de
+        ret
+
+; sw_registered: a = id -> carry set when the id
+; has no image in the pool (or no pool at all).
+; On success hl points at the size's high byte.
+sw_registered:
+        or      a
+        jr      z, swr_no
+        cp      SW_MAXID + 1
+        jr      nc, swr_no
+        ld      c, a
+        ld      a, (SW_STATE)
+        cp      1
+        ld      a, c
+        jr      nz, swr_no
+        call    sw_sizeptr
+        ld      a, (hl)
+        inc     hl
+        or      (hl)
+        ret     nz
+swr_no:
+        scf
+        ret
+
+; sw_off: a = id -> de = (id-1)*OVLSZ extent offset.
+sw_off:
+        dec     a
+        ld      h, a
+        ld      l, 0
+        add     hl, hl
+        ld      d, h
+        ld      e, l
+        add     hl, hl
+        add     hl, de
+        ex      de, hl
+        ret
+
+; sw_swapin_id: a = id -> swap its pool image into
+; the window and run its init entry. Carry set =
+; not registered / pool error / init declined.
+sw_swapin_id:
+        push    af
+        call    sw_registered
+        jr      c, sws_fail
+        dec     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)
+        push    bc
+        pop     hl                      ; hl = image size
+        pop     af
+        push    af
+        push    hl                      ; image size (sw_off
+        call    sw_off                  ; de = offset, hl lost)
+        pop     hl
+        ld      a, 8                    ; pool read
+        call    sw_xfer
+        jr      c, sws_fail
+        pop     af
+        ld      hl, OVL_ID
+        cp      (hl)
+        jr      nz, sws_bad
+        xor     a
+        call    OVL_CMD                 ; init on swap-in
+        ret
+sws_fail:
+        pop     af
+sws_bad:
+        scf
+        ret
+
+; sw_xfer: de = extent offset, hl = byte count,
+; a = pool service (8 read / 9 write), window is
+; the memory side. The descriptor's fixed fields
+; are preset by sw_probe.
+sw_xfer:
+        ld      (SW_DESC + 6), de
+        ld      (SW_DESC + 2), hl
+        ld      b, a
+        ld      hl, SW_DESC
+        jp      ep_svc
+
+; ep_svc: b = pool service index, a/hl = service
+; arguments. Clobbers bc and de.
+ep_svc:
+        push    hl
+        push    af
+        ld      hl, (SW_TAB)
+        ld      a, b
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        inc     hl
+        inc     hl
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        pop     af
+        pop     hl
+        push    de
+        ret
+
+; sw_probe: find the EMM pool once (lazily, at the
+; first module load), claim the "excl" user, reap
+; a previous CALC session's extent, and allocate
+; the 2-page image extent. Carry set = no pool:
+; CALC stays single-module for the session.
+sw_probe:
+        ld      a, (SW_STATE)
+        cp      1
+        ret     z
+        or      a
+        jr      nz, swp_absent
+        call    C_EPADR
+        jr      c, swp_set_absent
+        ld      (SW_TAB), hl
+        call    sw_ustart
+        jr      c, swp_set_absent
+        ld      b, 12                   ; reap stale images
+        call    ep_svc
+        call    sw_ustart
+        jr      c, swp_set_absent
+        ld      hl, 2                   ; 2 pages: 5 images
+        ld      c, 0
+        ld      b, 6                    ; allocate
+        call    ep_svc                  ; de = extent id
+        jr      c, swp_set_absent
+        ld      (SW_EXTID), de
+        ld      a, 1
+        ld      (SW_STATE), a
+        ld      hl, SW_SIZES
+        ld      b, 10
+        xor     a
+swp_zs:
+        ld      (hl), a
+        inc     hl
+        djnz    swp_zs
+        ld      hl, SW_DESC
+        ld      b, 16
+swp_z:
+        ld      (hl), a
+        inc     hl
+        djnz    swp_z
+        ld      hl, (SW_EXTID)
+        ld      (SW_DESC), hl
+        ld      hl, OVLBASE
+        ld      (SW_DESC + 4), hl
+        ld      a, 1                     ; id-given flag
+        ld      (SW_DESC + 8), a
+        or      a
+        ret
+swp_set_absent:
+        ld      a, 2
+        ld      (SW_STATE), a
+swp_absent:
+        scf
+        ret
+
+; sw_ustart: -> a = owner byte (user slot + 1).
+; The lowercase key cannot collide with a name-
+; layer key (those come from uppercase names).
+sw_ustart:
+        ld      hl, sw_key
+        ld      b, 4                    ; user start
+        call    ep_svc
+        ret     c
+        inc     a
+        ret
+sw_key:
+        db      "excl"
+
+; sw_register: keep the just-loaded resident
+; module's image in the pool extent. Ids above
+; SW_MAXID and pool absence simply skip: the
+; module stays resident-only, as before 240.
+sw_register:
+        ld      a, (OVL_ID)
+        or      a
+        ret     z
+        cp      SW_MAXID + 1
+        ret     nc
+        call    sw_probe
+        ret     c
+        ld      a, (OVL_ID)
+        call    sw_sizeptr
+        push    hl
+        ld      hl, (cfg_p)
+        ld      de, OVLBASE
+        or      a
+        sbc     hl, de                  ; hl = image size
+        pop     de
+        ex      de, hl                  ; hl = &size, de = size
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        push    de
+        ld      a, (OVL_ID)
+        call    sw_off                  ; de = offset
+        pop     hl                      ; hl = size
+        ld      a, 9                    ; pool write
+        jp      sw_xfer
 
 cmd_clear:
         ld      hl, str_clearq
@@ -6988,6 +7317,10 @@ csv_dispatch:
         ld      a, (OVL_ID)
         cp      1
         jp      z, csv_call
+        ld      a, 1                    ; (240) swap the
+        call    sw_swapin_id            ; standard module in
+        jp      nc, csv_call            ; from the EMM pool
+        ld      a, (OVL_ID)
         or      a
         jp      nz, csv_noexc           ; foreign module
         ld      hl, NAMEBUF

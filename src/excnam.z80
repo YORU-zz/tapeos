@@ -11,9 +11,12 @@
 ; module without enlarging the window (which
 ; costs string-pool capacity). Until that
 ; decision is taken, named cells live in their
-; own module (id 2, file EXCNAM): only one module
-; is resident at a time, so MIN/MAX/CSV and named
-; cells are not available together. The name
+; own module (id 2, file EXCNAM). Only one module
+; is resident at a time, but with an EMM pool the
+; body swaps registered modules through the
+; window on demand (240), so MIN/MAX/CSV and
+; named cells serve one sheet together; without
+; EMM they still exclude each other. The name
 ; table itself lives in the body (the tail of the
 ; cell pool), so names survive a module swap;
 ; they are cleared by '/' C and by sheet load,

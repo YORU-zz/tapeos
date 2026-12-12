@@ -1,6 +1,6 @@
 ; ---------------------------------------------------------------
 ; calc_ex.inc - the EXCALC overlay contract
-; (roadmap 224, extended in 225).
+; (roadmap 224, extended in 225, 209 and 240).
 ;
 ; An EXCALC module is a file loaded by CALC's '/' X
 ; command into the overlay window in the string pool.
@@ -29,10 +29,13 @@ EX_OVLSZ        equ     1536
 ; three-byte JP slots; a slot the module does not
 ; implement holds 0c9h (RET) first, which declines /
 ; no-ops every hook.
-;   +3  command entry   A = 0: called once by '/'
-;                       X after a successful load
-;                       (init); carry set = the
-;                       load reports failure.
+;   +3  command entry   A = 0: called by '/' X after
+;                       a successful load (init),
+;                       and again on every EMM
+;                       swap-in (240); carry set
+;                       = the load reports
+;                       failure / the swap-in is
+;                       skipped.
 ;                       A >= 1 (225): a feature
 ;                       dispatch - the body calls
 ;                       it only while the module
@@ -41,7 +44,9 @@ EX_OVLSZ        equ     1536
 ;                       module, id 1: 1 = CSV
 ;                       export, 2 = CSV import,
 ;                       NAMEBUF = file name).
-;   +6  module id       nonzero. Sits directly before
+;   +6  module id       nonzero; 1..5 to take part
+;                       in EMM swapping (240).
+;                       Sits directly before
 ;                       the evaluator slot so the body
 ;                       disarms both with one store.
 ;   +7  evaluator entry the function hook (below).
@@ -210,6 +215,9 @@ EX_RG_C1        equ     075bch
 EX_RG_R2        equ     075bdh
 EX_RG_C2        equ     075beh
 EX_IN_BUTTON    equ     07616h  ; nonzero inside a button fire
+EX_GRAPH_REQ    equ     07617h  ; graph request flag (240:
+                                ; the GRAPH form lives in
+                                ; the standard module)
 EX_FORMBUF      equ     07300h  ; parse text buffer (page-aligned)
 EX_CUR_TPTR     equ     076b9h  ; current cell's text (in the pool)
 EX_CUR_TLEN     equ     076bbh  ; its length
@@ -269,7 +277,8 @@ EX_NAME_MAX     equ     32
 ;
 ; --- evicted features and auto-load (225) ------------------------
 ; A feature evicted from the body (CSV export /
-; import) keeps its historical entry points as
+; import, and the GRAPH button form in 240) keeps
+; its historical entry points as
 ; body stubs. A stub dispatches through the
 ; command entry (A = feature code) only while the
 ; owning module id is resident. With no module
@@ -279,6 +288,33 @@ EX_NAME_MAX     equ     32
 ; explicitly (NO EXCALC / ERROR) and never
 ; silently replaces the resident module - '/' X
 ; is the deliberate swap.
+
+; --- EMM module swap (240) ---------------------------------------
+; When an EMM pool (121) is present, the body keeps
+; every '/'-X-loaded module image (id 1..5) in one
+; pool extent and swaps images through the window
+; on demand, so several modules serve one sheet:
+; a hook the resident module declines is retried
+; against each registered module, and the entry
+; module's image is restored before the hook
+; returns (a handler evaluating cells re-enters
+; hooks from inside module code). Consequences
+; for module authors:
+;   - A declining handler must leave tokbuf and
+;     (p_ptr) untouched, so the retry sees the
+;     same word and parse position.
+;   - Module state in the window does not survive
+;     a swap: the image swapped back in is the
+;     pristine load image, and the init entry
+;     (A = 0) runs on every swap-in. Keep state in
+;     the body (like the name table) or rebuild it
+;     in init.
+;   - The CSV stubs swap the standard module in
+;     when it is registered; it then stays resident
+;     (later hooks swap other modules back as
+;     needed). The line hook is not swapped yet.
+; Without EMM none of this engages and the
+; single-resident-module rules above are exact.
 
 ; --- cell records ------------------------------------------------
 EX_R_ROW        equ     0

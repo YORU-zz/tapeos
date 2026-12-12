@@ -61,7 +61,8 @@
 #   mced.d88          bootable shell disk with the MCED program file
 #   mdb.d88           bootable shell disk with MDB, SCED and sample docs
 #                     (plus EPOOL / MDBOVL / MISAKI8 for kanji display)
-#   calc.d88          bootable shell disk with CALC, CALCCFG and samples
+#   calc.d88          bootable shell disk with CALC, CALCCFG, EPOOL
+#                     (EMM module swap, roadmap 240) and samples
 #   prt.d88           bootable shell disk with PRT and samples
 #   tinybasic.d88     bootable shell disk with TBC/TBI and samples
 #   smallc.d88        bootable shell disk with SCC/SCI and samples
@@ -278,6 +279,7 @@ python3 tools/mkd88.py build/bootstub.bin build/calc.d88 0x2000 0x2000 full tp=1
 python3 tools/putfiles.py build/calc.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
     build/shell-front.bin SHELL 0x4000 \
+    build/epool.bin EPOOL 0xd000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
     build/calc.bin CALC 0x4000 \
     build/calccfg.bin CALCCFG 0x4000 \

@@ -7,6 +7,12 @@
 ; contract it is written against.
 ;
 ; Provided:
+;   - GRAPH (240, evicted from the body to fund
+;     the EMM module-swap machinery): the button
+;     form (GRAPH range ...) validates its operands
+;     and raises the graph-request flag, exactly as
+;     the body form did. Without this module the
+;     form declines and the button reports ERROR.
 ;   - MIN(range) / MAX(range) in both infix and
 ;     (225) S-expression form, folding number
 ;     cells directly and formula cells through the
@@ -118,12 +124,15 @@ m_num_parse:
 ; exc_fn: the evaluator entry. B = mode: 0 infix
 ; (p_ptr at '('), 1 S-expression (225: p_ptr past
 ; the head word, at the arguments). Both serve
-; MIN/MAX over one range.
+; MIN/MAX over one range; SX mode also serves the
+; GRAPH button form (240).
 exc_fn:
         ld      a, b
         ld      (mm_sx), a
-        ; the word must be MIN or MAX (tok_len 3)
         ld      a, (EX_TOK_LEN)
+        cp      5
+        jp      z, ef_maybe_graph
+        ; the word must be MIN or MAX (tok_len 3)
         cp      3
         scf
         ret     nz
@@ -153,6 +162,66 @@ ef_min:
         scf
         ret     nz
         xor     a                       ; MIN
+        jp      ef_go
+; ef_maybe_graph: tok_len 5 in SX mode may be the
+; GRAPH button form; anything else declines with
+; tokbuf and (p_ptr) untouched.
+ef_maybe_graph:
+        ld      a, (mm_sx)
+        or      a
+        scf
+        ret     z               ; infix: decline
+        ld      hl, EX_TOKBUF
+        ld      de, mm_str_graph
+ef_gcmp:
+        ld      a, (de)
+        cp      (hl)
+        scf
+        ret     nz
+        inc     hl
+        inc     de
+        or      a
+        jp      nz, ef_gcmp
+        ld      a, (EX_IN_BUTTON)
+        or      a
+        scf
+        ret     z               ; buttons only
+ef_g_lp:
+        call    mm_skipsp
+        ld      hl, (EX_P_PTR)
+        ld      a, (hl)
+        cp      ')'
+        jp      z, ef_g_end
+        or      a
+        scf
+        ret     z
+        ld      a, EX_SVC_RANGE
+        call    svc
+        jp      nc, ef_g_lp     ; range: noted
+        ld      a, EX_SVC_SXOPERAND
+        call    svc
+        ld      a, (EX_P_ERR)
+        or      a
+        scf
+        ret     nz
+        jp      ef_g_lp
+ef_g_end:
+        ld      hl, (EX_P_PTR)
+        inc     hl
+        ld      (EX_P_PTR), hl
+        ld      a, 1
+        ld      (EX_GRAPH_REQ), a
+        ld      hl, EX_FPACC
+        ld      b, 8
+        xor     a
+ef_g_z:
+        ld      (hl), a
+        inc     hl
+        djnz    ef_g_z
+        or      a
+        ret
+mm_str_graph:
+        db      "GRAPH", 0
 ef_go:
         ld      (mm_mode), a
         ld      a, EX_SVC_CTXS
