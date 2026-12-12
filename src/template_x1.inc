@@ -55,5 +55,10 @@ iocs_template:
         ELSE
         jp      i_stub                  ; 34 (reserved, roadmap 163)
         ENDIF
+        IF      DEFINED EMMPOOL
+        jp      i_nmadr                 ; 35 NMADR (name
+                                        ;    reference, roadmap 140)
+        ELSE
         jp      i_stub                  ; 35 (reserved, roadmap 163)
+        ENDIF
 

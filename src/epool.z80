@@ -17,3 +17,4 @@ EMMPOOL         equ     1
 
         org     0d000h
         include "src/emmpool.inc"
+        include "src/nmpool.inc"

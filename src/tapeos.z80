@@ -82,6 +82,7 @@ EMMPOOL         equ     1               ; EMM named pool (roadmap 121):
         include "src/tape_x1.inc"
         include "src/fd_x1.inc"
         include "src/epadr.inc"
+        include "src/nmadr.inc"
         include "src/serial_x1.inc"
         include "src/tail.inc"
         include "src/minfo.inc"

@@ -1,0 +1,184 @@
+; nmtestc.z80 - roadmap 140 error-path checks for the
+; name-reference service. Records the A register of
+; every call (0 created / 1 existed / error code) into
+; the result block at 0xE640; the harness compares the
+; exact byte sequence, so a wrong code anywhere fails.
+;
+;   +0..3 "NMER"  +4 QUERY mask  +5.. result codes
+;
+; Two phases, chosen by the QUERY mask: with the
+; main-memory pool uninitialised (bit 0 clear) it checks
+; the explicit-degrade path (mask 2, FIND/ENSURE kind 0
+; = error 8); with the pool initialised it runs the
+; full error matrix and cleans up after itself.
+
+        org     04000h
+
+IOCS_BASE       equ     0e400h
+NMRES           equ     0e640h
+
+        jp      nmtestc
+
+nmtestc:
+        ld      hl, sig_nmer
+        ld      de, NMRES
+        ld      bc, 4
+        ldir
+        ld      hl, NMRES + 4
+        ld      de, NMRES + 5
+        ld      bc, 27
+        ld      (hl), 0
+        ldir
+        ld      hl, NMRES + 5
+        ld      (rp), hl
+        call    nm_query
+        jp      c, qfail
+        ld      a, l
+        ld      (NMRES + 4), a
+        and     1
+        jp      z, phase_uninit
+        ; ---- full matrix (MM pool initialised) ----
+        ; 1: FIND missing, EMM -> 6
+        ld      hl, nm_none
+        ld      a, 1
+        call    nm_find
+        call    rec
+        ; 2: FIND missing, MM -> 6
+        ld      hl, nm_none
+        xor     a
+        call    nm_find
+        call    rec
+        ; 3: ALLOC EMM NMERR1 16 -> 0
+        ld      hl, nm_e1
+        ld      a, 1
+        ld      de, 16
+        call    nm_alloc
+        call    rec
+        ; 4: ALLOC again -> 5 duplicate
+        ld      hl, nm_e1
+        ld      a, 1
+        ld      de, 16
+        call    nm_alloc
+        call    rec
+        ; 5: ENSURE bigger -> 11 mismatch
+        ld      hl, nm_e1
+        ld      a, 1
+        ld      de, 32
+        call    nm_ensure
+        call    rec
+        ; 6: ENSURE same size -> 1 existed
+        ld      hl, nm_e1
+        ld      a, 1
+        ld      de, 16
+        call    nm_ensure
+        call    rec
+        ; 7: FREE reserved RAMDISK -> 7
+        ld      hl, nm_rd
+        ld      a, 1
+        call    nm_free
+        call    rec
+        ; 8: bad kind -> 2
+        ld      hl, nm_e1
+        ld      a, 7
+        call    nm_find
+        call    rec
+        ; 9: empty name -> 2
+        ld      hl, nm_empty
+        ld      a, 1
+        call    nm_find
+        call    rec
+        ; 10: size 0 -> 2
+        ld      hl, nm_e1
+        ld      a, 1
+        ld      de, 0
+        call    nm_ensure
+        call    rec
+        ; 11: ALLOC MM NMERR2 2 -> 0
+        ld      hl, nm_e2
+        xor     a
+        ld      de, 2
+        call    nm_alloc
+        call    rec
+        ; 12: ALLOC MM again -> 5
+        ld      hl, nm_e2
+        xor     a
+        ld      de, 2
+        call    nm_alloc
+        call    rec
+        ; 13: ENSURE MM bigger -> 11
+        ld      hl, nm_e2
+        xor     a
+        ld      de, 4
+        call    nm_ensure
+        call    rec
+        ; 14: FREE EMM -> 0
+        ld      hl, nm_e1
+        ld      a, 1
+        call    nm_free
+        call    rec
+        ; 15: FREE again -> 6
+        ld      hl, nm_e1
+        ld      a, 1
+        call    nm_free
+        call    rec
+        ; 16: FREE MM -> 0
+        ld      hl, nm_e2
+        xor     a
+        call    nm_free
+        call    rec
+        ; 17: FIND freed EMM -> 6
+        ld      hl, nm_e1
+        ld      a, 1
+        call    nm_find
+        call    rec
+        ret
+phase_uninit:
+        ; MM pool not initialised: explicit error 8,
+        ; EMM side still answers (QUERY mask was 2)
+        ld      hl, nm_none
+        xor     a
+        call    nm_find
+        call    rec                     ; 8
+        ld      hl, nm_e2
+        xor     a
+        ld      de, 1
+        call    nm_ensure
+        call    rec                     ; 8
+        ld      hl, nm_rd
+        ld      a, 1
+        call    nm_find
+        call    rec                     ; 0 (found, A = size lo
+                                        ; is not returned; FIND
+                                        ; success leaves A = 0
+                                        ; from the service)
+        ret
+qfail:
+        ld      (NMRES + 4), a
+        ret
+
+; rec: append A to the result block.
+rec:
+        push    hl
+        ld      hl, (rp)
+        ld      (hl), a
+        inc     hl
+        ld      (rp), hl
+        pop     hl
+        ret
+
+        include "src/nmlib.inc"
+
+sig_nmer:
+        db      "NMER"
+nm_none:
+        db      "NMNONE    "
+nm_e1:
+        db      "NMERR1    "
+nm_e2:
+        db      "NMERR2    "
+nm_rd:
+        db      "RAMDISK   "
+nm_empty:
+        db      "          "
+rp:
+        dw      0

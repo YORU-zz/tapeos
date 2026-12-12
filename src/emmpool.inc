@@ -108,6 +108,16 @@ ep_table:
         dw      ep_read, ep_write, ep_resolve, ep_info
         dw      ep_reap
 
+; Name-reference table (roadmap 140, body in nmpool.inc).
+; MUST stay immediately after ep_table: the nucleus stub
+; for IOCS 35 NMADR (nmadr.inc) computes this table as
+; ep_table + NM_TAB_OFF (28 = 2 + 13 words). The NAMEPOOL
+; build section verifies the offset from the listing.
+nm_table:
+        db      1, 5                    ; version, entries
+        dw      nm_find, nm_ensure, nm_alloc, nm_free
+        dw      nm_query
+
 ep_ret9:                                ; service 3 (settings)
         ld      a, 9
         scf

@@ -43,8 +43,12 @@ I_EPADR         equ     34              ; EMM pool service table
                                         ; classic only; other
                                         ; builds keep the stub
                                         ; (defined failure).
-                                        ; Seat 35 stays reserved
-                                        ; (order/40).
+I_NMADR         equ     35              ; name-reference service
+                                        ; table address (roadmap
+                                        ; 140, order/40 seat):
+                                        ; X1 classic only; other
+                                        ; builds keep the stub
+                                        ; (defined failure).
 ARG_MAX         equ     8               ; max argv tokens (roadmap 82)
         IF      DEFINED TARGET_X1
 I_SIN           equ     28              ; serial in  (X1 only, roadmap 26)
@@ -81,6 +85,7 @@ C_MINFO         equ     IOCS_BASE + 3 * I_MINFO
 C_ARGADR        equ     IOCS_BASE + 3 * I_ARGADR
 C_SHLSVC        equ     IOCS_BASE + 3 * I_SHLSVC
 C_EPADR         equ     IOCS_BASE + 3 * I_EPADR
+C_NMADR         equ     IOCS_BASE + 3 * I_NMADR
 C_BEEP          equ     IOCS_BASE + 3 * I_BEEP
 C_RTGET         equ     IOCS_BASE + 3 * I_RTGET
 C_BREAK         equ     IOCS_BASE + 3 * I_BREAK

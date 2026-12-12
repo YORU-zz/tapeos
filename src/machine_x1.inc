@@ -108,6 +108,12 @@ EP_MAXEXT       equ     32
 EP_MAXLED       equ     16
 EP_UTAB_LEN     equ     128
 EP_NTAB_LEN     equ     320
+NM_TAB_OFF      equ     28              ; name-reference table
+                                        ; offset from ep_table
+                                        ; (roadmap 140): 2 + 13
+                                        ; words; nm_table must
+                                        ; follow ep_table in
+                                        ; emmpool.inc
 RHIOBUF         equ     0e933h              ; RHIO frame buffer
                                         ; (128 bytes, 0E933h..0E9B2h):
                                         ; the ep56 remote debugger's

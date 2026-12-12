@@ -1,0 +1,3 @@
+; nmtesta.z80 - roadmap 140 cooperation demo, side A
+NM_ID           equ     'A'
+        include "src/nmtest.inc"
