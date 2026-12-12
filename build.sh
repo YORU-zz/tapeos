@@ -24,6 +24,7 @@
 #   mdbovl.bin        MDBOVL kanji display overlay for MDB (roadmap 203)
 #   calc.bin          CALC spreadsheet (TOSD program)
 #   calccfg.bin       CALCCFG CALC configuration program (roadmap 204)
+#   excalc.bin        EXCALC reference overlay module for CALC (roadmap 224)
 #   prt.bin           PRT printer driver (TOSD program)
 #   tbc.bin           TBC TinyBASIC compiler (TOSD program)
 #   tbi.bin           TBI TinyBASIC interpreter (JIT, TOSD program)
@@ -124,6 +125,7 @@ PASMO="$PASMO" python3 tools/mkreloc.py tapeos.z80 machine_x1.inc \
 "$PASMO" src/mdbovl.z80 build/mdbovl.bin build/mdbovl.lst
 "$PASMO" src/calc.z80 build/calc.bin build/calc.lst
 "$PASMO" src/calccfg.z80 build/calccfg.bin build/calccfg.lst
+"$PASMO" src/excalc.z80 build/excalc.bin build/excalc.lst
 "$PASMO" -I src src/prt.z80 build/prt.bin build/prt.lst
 python3 tools/mklibtab.py src/tblib.z80 "$PASMO" build
 python3 tools/genstub.py tools/stub-template.bin build/stub.inc
@@ -277,6 +279,7 @@ python3 tools/putfiles.py build/calc.d88 --fs1 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
     build/calc.bin CALC 0x4000 \
     build/calccfg.bin CALCCFG 0x4000 \
+    build/excalc.bin EXCALC 0 \
     src/SAMPLE SAMPLE 0 \
     src/SAMPLE.CSV SAMPLE.CSV 0
 python3 tools/mkd88.py build/bootstub.bin build/prt.d88 0x2000 0x2000 full tp=1c

@@ -1,0 +1,283 @@
+; ---------------------------------------------------------------
+; excalc.z80 - the reference EXCALC overlay module
+; (roadmap 224). Loaded by CALC's '/' X command into
+; the overlay window; see src/calc_ex.inc for the
+; contract it is written against.
+;
+; What it proves: the whole round trip. Before the
+; load, =MAX(A1:A3) is #ERR (unknown function); the
+; module's evaluator entry takes the name over and
+; the same formula yields a value. CALC without the
+; module is unchanged.
+;
+; Provided functions (infix mode): MIN(range) and
+; MAX(range) over one rectangular range, folding
+; number cells directly and formula cells through
+; the body's evaluator, like SUM does. An empty
+; range is an error, as with AVG.
+; ---------------------------------------------------------------
+
+        include "src/calc_ex.inc"
+
+        org     EX_OVLBASE
+
+        db      'E', 'X'
+        db      1                       ; format version
+        jp      exc_cmd                 ; +3 command entry
+        db      1                       ; +6 module id
+        jp      exc_fn                  ; +7 evaluator entry
+        db      0c9h, 0, 0              ; +10 reference: none
+        db      0c9h, 0, 0              ; +13 form: none
+        db      0c9h, 0, 0              ; +16 line: none
+
+; exc_cmd: the command entry. Nothing to do at load
+; time beyond existing; carry clear = success.
+exc_cmd:
+        or      a
+        ret
+
+; svc: call body service A (an EX_SVC_* index)
+; through the fixed table at 04006h. Preserves hl
+; and de (the services' argument registers); the
+; service returns directly to svc's caller.
+; Clobbers a, bc.
+svc:
+        push    hl
+        push    de
+        ld      b, 0
+        add     a, a
+        ld      c, a
+        ld      hl, EX_SVC
+        add     hl, bc
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        push    de
+        pop     ix                      ; ix = service address
+        pop     de
+        pop     hl
+        jp      (ix)
+
+; exc_fn: the evaluator entry. B = mode; only the
+; infix mode (0) is served by this module.
+exc_fn:
+        ld      a, b
+        or      a
+        scf
+        ret     nz                      ; SX mode: decline
+        ; the word must be MIN or MAX (tok_len 3)
+        ld      a, (EX_TOK_LEN)
+        cp      3
+        scf
+        ret     nz
+        ld      hl, EX_TOKBUF
+        ld      a, (hl)
+        cp      'M'
+        scf
+        ret     nz
+        inc     hl
+        ld      a, (hl)
+        cp      'I'
+        jp      z, ef_min
+        cp      'A'
+        scf
+        ret     nz
+        inc     hl
+        ld      a, (hl)
+        cp      'X'
+        scf
+        ret     nz
+        ld      a, 1                    ; MAX
+        jp      ef_go
+ef_min:
+        inc     hl
+        ld      a, (hl)
+        cp      'N'
+        scf
+        ret     nz
+        xor     a                       ; MIN
+ef_go:
+        ld      (mm_mode), a
+        ld      a, EX_SVC_CTXS
+        call    svc                     ; park the context
+        ld      hl, (EX_P_PTR)
+        inc     hl
+        ld      (EX_P_PTR), hl          ; consume '('
+        call    mm_skipsp
+        ld      a, EX_SVC_RANGE
+        call    svc
+        jp      c, ef_err               ; not a range
+        call    mm_skipsp
+        ld      hl, (EX_P_PTR)
+        ld      a, (hl)
+        cp      ')'
+        jp      nz, ef_err
+        inc     hl
+        ld      (EX_P_PTR), hl          ; consume ')'
+        ld      a, (EX_P_PTR)           ; final parse offset,
+        ld      (mm_off), a             ; saved before any
+                                        ; evaluation (223 deal)
+        ; fold the range
+        xor     a
+        ld      (mm_have), a
+        ld      a, (EX_RG_R1)
+        ld      (mm_r), a
+ef_rlp:
+        ld      a, (EX_RG_C1)
+        ld      (mm_c), a
+ef_clp:
+        ld      a, (mm_r)
+        ld      (EX_F_ROW), a
+        ld      (EX_EV_ROW), a
+        ld      a, (mm_c)
+        ld      (EX_F_COL), a
+        ld      (EX_EV_COL), a
+        ld      a, EX_SVC_FIND
+        call    svc
+        jp      c, ef_nx                ; no cell: skip
+        ld      a, (ix + EX_R_TYPE)
+        cp      EX_T_NUM
+        jp      z, ef_num
+        cp      EX_T_FORM
+        jp      nz, ef_nx               ; label/button: skip
+        ld      a, EX_SVC_EVAL
+        call    svc
+        jp      c, ef_nx                ; errored: skip
+        jp      ef_fold
+ef_num:
+        push    ix
+        pop     hl
+        ld      de, EX_R_VAL
+        add     hl, de
+        ld      de, EX_FPACC
+        ld      a, EX_SVC_N2W
+        call    svc
+ef_fold:
+        call    mm_fold
+ef_nx:
+        ld      a, (mm_c)
+        inc     a
+        ld      (mm_c), a
+        ld      hl, EX_RG_C2
+        cp      (hl)
+        jp      c, ef_clp
+        jp      z, ef_clp
+        ld      a, (mm_r)
+        inc     a
+        ld      (mm_r), a
+        ld      hl, EX_RG_R2
+        cp      (hl)
+        jp      c, ef_rlp
+        jp      z, ef_rlp
+        ld      a, (mm_have)
+        or      a
+        jp      z, ef_oute              ; no numbers: error
+        ld      hl, mm_cur
+        ld      de, EX_FPACC
+        ld      a, EX_SVC_WCOPY
+        call    svc                     ; fpacc = result
+        or      a                       ; carry clear
+        jp      ef_out
+ef_oute:
+        scf
+ef_out:
+        push    af                      ; keep the status
+        ; restore the parse text: recursive evaluation
+        ; replaced FORMBUF (the 223 discipline)
+        ld      hl, (EX_CUR_TPTR)
+        ld      a, (EX_CUR_TLEN)
+        ld      de, EX_FORMBUF
+        or      a
+        jp      z, ef_tp0
+        ld      b, 0
+        ld      c, a
+        ldir
+ef_tp0:
+        xor     a
+        ld      (de), a                 ; NUL-terminate
+        ld      a, (mm_off)
+        ld      hl, EX_FORMBUF
+        add     a, l                    ; FORMBUF is page-aligned
+        ld      l, a
+        ld      (EX_P_PTR), hl
+        ld      a, EX_SVC_CTXR
+        call    svc                     ; revive the context
+        pop     af
+        ret
+ef_err:
+        ld      a, EX_SVC_CTXR
+        call    svc
+        scf
+        ret
+
+; mm_fold: fold fpacc (the candidate) into mm_cur
+; per (mm_mode): 0 = MIN, 1 = MAX.
+mm_fold:
+        ld      hl, EX_FPACC
+        ld      de, mm_cand
+        ld      a, EX_SVC_WCOPY
+        call    svc                     ; mm_cand = candidate
+        ld      a, (mm_have)
+        or      a
+        jp      z, mm_first
+        ld      hl, mm_cur
+        ld      de, EX_FPOP
+        ld      a, EX_SVC_WCOPY
+        call    svc                     ; fpop = current
+        ld      a, EX_SVC_WSUB
+        call    svc                     ; fpacc = cand - cur
+        ld      hl, EX_FPACC + 2        ; zero test on the
+        ld      b, 6                    ; mantissa bytes
+        xor     a
+mm_zl:
+        or      (hl)
+        inc     hl
+        djnz    mm_zl
+        or      a
+        ret     z                       ; equal: keep current
+        ld      a, (EX_FPACC)           ; sign: 1 = cand < cur
+        ld      hl, mm_mode
+        xor     (hl)                    ; MIN wants the negative
+        and     1                       ; one, MAX the positive
+        ret     z                       ; keep current
+mm_take:
+        ld      hl, mm_cand
+        ld      de, mm_cur
+        ld      a, EX_SVC_WCOPY
+        call    svc
+        ret
+mm_first:
+        ld      a, 1
+        ld      (mm_have), a
+        jp      mm_take
+
+; mm_skipsp: advance (EX_P_PTR) past spaces.
+mm_skipsp:
+        ld      hl, (EX_P_PTR)
+mm_sl:
+        ld      a, (hl)
+        cp      ' '
+        jp      nz, mm_sd
+        inc     hl
+        jp      mm_sl
+mm_sd:
+        ld      (EX_P_PTR), hl
+        ret
+
+; module state (inside the window image)
+mm_mode:
+        db      0
+mm_have:
+        db      0
+mm_r:
+        db      0
+mm_c:
+        db      0
+mm_off:
+        db      0
+mm_cur:
+        ds      8
+mm_cand:
+        ds      8
+
+        end

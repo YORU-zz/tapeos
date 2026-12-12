@@ -136,14 +136,34 @@ STRPOOL         equ     0c800h
 STRSZ           equ     01800h          ; 6 KB
 ; (208) the clipboard lives in a block reserved at
 ; the head of STRPOOL: pools_clear starts
-; (str_next) at CLIPRES and defrag starts its
-; string pass at CLIPRES, so no record text ever
-; lands there. Layout: +0 type (0 = empty),
+; (str_next) at STRHEAD (CLIPRES + the EXCALC
+; window, 224) and defrag starts its string pass
+; at STRHEAD, so no record text ever lands in the
+; reserved head. Layout: +0 type (0 = empty),
 ; +1 source row, +2 source col, +3 text length,
 ; +4.. text (at most MAXTEXT bytes).
 CLIPRES         equ     128
 CLIPBUF         equ     STRPOOL
 CLIPTEXT        equ     STRPOOL + 4
+; (224) the EXCALC overlay window sits in STRPOOL
+; between the clipboard block and the first string:
+; pools_clear and defrag start strings at STRHEAD,
+; so a module loaded into the window is never handed
+; out as cell text and survives edits, clears, loads
+; and defrags like the clipboard does. The price is
+; OVLSZ bytes of string-pool capacity. The window
+; stays below 0d000h (the EMM pool driver's home).
+; CALC runs complete without a module: '/' X loads
+; one, and every hook falls back to the pre-224
+; behaviour when no module is resident. The module
+; header layout and the hook contract are defined in
+; src/calc_ex.inc.
+OVLSZ           equ     1536
+OVLBASE         equ     STRPOOL + CLIPRES
+STRHEAD         equ     CLIPRES + OVLSZ
+OVL_CMD         equ     OVLBASE + 3     ; jp slot: command entry
+OVL_ID          equ     OVLBASE + 6     ; module id, 0 = none
+OVL_FN          equ     OVLBASE + 7     ; jp slot: evaluator entry
 SIGBLK          equ     0e680h          ; verification block
 
 DIRREC          equ     32
@@ -192,6 +212,36 @@ MAXTEXT         equ     120
 
         org     04000h
 
+        jp      calc_start              ; boot entry
+        jp      calc_start              ; restore entry: the
+                                        ; nucleus re-enters the
+                                        ; front area at 04003h
+                                        ; after a program
+                                        ; returns (163 front
+                                        ; layout); on a disk
+                                        ; with no SHELL front
+                                        ; image that lands
+                                        ; here, so it restarts
+                                        ; CALC fresh
+
+; ---------------------------------------------------------------
+; EXCALC service table (roadmap 224): fixed addresses
+; at 04006h, append-only. A resident EXCALC overlay
+; module (see the window description at STRPOOL below)
+; calls body services through this table; the indices
+; are the contract in src/calc_ex.inc. The table may
+; only grow: existing indices never change meaning.
+; ---------------------------------------------------------------
+ex_svc:
+        dw      find_cell       ; 0
+        dw      eval_cell_at    ; 1
+        dw      agg_ctx_save    ; 2
+        dw      agg_ctx_restore ; 3
+        dw      try_parse_range ; 4
+        dw      n2w             ; 5
+        dw      w_copy          ; 6
+        dw      w_sub           ; 7
+
 ; ---------------------------------------------------------------
 ; Entry. The shell's G command calls here; RET returns.
 ; ---------------------------------------------------------------
@@ -209,6 +259,9 @@ calc_start:
         call    pools_clear
         xor     a
         ld      (CLIPBUF), a            ; (208) clipboard empty
+        ld      hl, 0c900h              ; (224) no module resident:
+        ld      (OVL_ID), hl            ; id = 0 and the evaluator
+                                        ; hook slot = RET (decline)
         call    cfg_load                ; .CALC.CFG, if any
         call    arg_startup
         call    adjust_view             ; config start cell
@@ -724,14 +777,14 @@ av_c1:
 ; ---------------------------------------------------------------
 
 ; pools_clear: empty both pools. The string pool
-; restarts at CLIPRES so the clipboard block at
-; its head (208) is never handed out as cell text;
-; the clipboard itself survives the clear.
+; restarts at STRHEAD so the clipboard block (208)
+; and the EXCALC window (224) at its head are never
+; handed out as cell text; both survive the clear.
 pools_clear:
         ld      hl, 0
         ld      (pool_next), hl
         ld      (n_cells), hl
-        ld      hl, CLIPRES
+        ld      hl, STRHEAD
         ld      (str_next), hl
         ret
 
@@ -1009,10 +1062,11 @@ df_rdone:
         ld      hl, (df_w)
         ld      (pool_next), hl
         ; --- strings: repeated min-offset scan ---
-        ; (208) the pass starts at CLIPRES: the
-        ; clipboard block at the pool head is not a
-        ; record text and is never compacted into.
-        ld      hl, CLIPRES
+        ; (208/224) the pass starts at STRHEAD: the
+        ; clipboard block and the EXCALC window at
+        ; the pool head are not record texts and are
+        ; never compacted into.
+        ld      hl, STRHEAD
         ld      (df_front), hl
 df_slp:
         ; find the live record whose string offset is
@@ -3441,7 +3495,7 @@ pf_word:
         ret
 pf_func:
         call    fn_lookup
-        jp      c, pf_err
+        jp      c, pf_func_ext
         ld      hl, (p_ptr)
         inc     hl
         ld      (p_ptr), hl             ; consume '('
@@ -3476,6 +3530,17 @@ pf_ferr:
 pf_ferr2:
         call    agg_ctx_restore
         jp      pf_err
+; (224) an unknown function name is offered to the
+; resident EXCALC module before it becomes #ERR.
+; The hook is a takeover: the module consumes the
+; "(...)" itself and leaves the value in fpacc
+; (carry clear), or declines (carry set). While no
+; module is resident the slot holds RET, which
+; preserves the carry from fn_lookup, so absent and
+; declined both land on the historical pf_err.
+pf_func_ext:
+        call    OVL_FN
+        ret     nc                      ; handled: fpacc = value
 pf_err:
         ld      a, 1
         ld      (p_err), a
@@ -5338,6 +5403,8 @@ cmd_menu:
         jp      z, cmd_grab
         cp      'P'
         jp      z, cmd_paste
+        cp      'X'
+        jp      z, cmd_excalc
         cp      'Q'
         jp      z, cmd_quit
         jp      draw_and_loop
@@ -5444,6 +5511,68 @@ str_p_exp:
         db      "EXP CSV: ", 0
 str_p_imp:
         db      "IMP CSV: ", 0
+
+; cmd_excalc (224): '/' X - load an EXCALC overlay
+; module into the window at OVLBASE and run its
+; command entry. The name is asked like any file
+; command's; flags bit3 recalcs on success so cells
+; that were #ERR for want of the module light up.
+cmd_excalc:
+        ld      hl, cfblk_exc
+        jp      cmd_fileop2
+cfblk_exc:
+        dw      str_p_exc, ovl_load, msg_ok, msg_nofile
+        db      8
+str_p_exc:
+        db      "EXC: ", 0
+
+; ovl_load: the /X action. Disarm the evaluator
+; hook slot first, so any failure below leaves CALC
+; exactly as it was: no module resident, every hook
+; back to its pre-224 fallback. (The command slot
+; needs no default: its only call site is the
+; validated success path below.) Streams the named
+; file into
+; the window through the config loader's stream,
+; validates the header ('E' magic, nonzero id) and
+; runs the module's command entry; its carry is the
+; action's result. A file longer than the window is
+; an explicit failure, never a silent truncation.
+ovl_load:
+        ld      hl, 0c900h              ; disarm: id = 0, hook = RET
+        ld      (OVL_ID), hl
+        call    stream_open_read
+        ret     c
+        ld      hl, OVLBASE
+        ld      (cfg_p), hl
+        ld      de, OVLSZ
+ovl_lp:
+        push    de                      ; sr_getc clobbers de
+        call    sr_getc
+        pop     de
+        jp      c, ovl_chk              ; EOF: short module
+        ld      hl, (cfg_p)
+        ld      (hl), a
+        inc     hl
+        ld      (cfg_p), hl
+        dec     de
+        ld      a, d
+        or      e
+        jp      nz, ovl_lp
+        call    sr_getc                 ; window full: one
+        jp      nc, ovl_big             ; more byte = too big
+ovl_chk:
+        ld      a, (OVLBASE)
+        cp      'E'
+        jp      nz, ovl_big
+        ld      a, (OVL_ID)
+        or      a
+        jp      z, ovl_big
+        call    OVL_CMD
+        ret
+ovl_big:
+        scf
+        ret
 
 cmd_clear:
         ld      hl, str_clearq
@@ -6420,8 +6549,8 @@ stream_open_read:
         ld      h, (hl)
         ld      l, a
         ld      (sr_left), hl
-        ld      a, 0ffh
-        ld      (sr_pos), a             ; force a fill
+        xor     a
+        ld      (sr_pos), a             ; buffer empty (224)
         or      a
         ret
 sor_fail:
@@ -6429,13 +6558,25 @@ sor_fail:
         ret
 
 ; sr_getc: -> a = byte; carry set at EOF / error.
+; (224) (sr_pos) counts the UNREAD bytes in SECBUF
+; (0 = empty); a refill stores 0 meaning 256, a
+; count that never survives to a call entry (the
+; same call goes on to read a byte), so 0 at entry
+; unambiguously means empty. The read offset is
+; -count mod 256. Before 224 (sr_pos) was the read
+; offset itself with 0ffh as the refill sentinel,
+; which collided with the offset of a block's last
+; byte: the last byte of every 256-byte block was
+; silently skipped. No consumer had ever streamed
+; more than 255 bytes; the EXCALC loader (224) is
+; the first, and it found the bug.
 sr_getc:
         ld      hl, (sr_left)
         ld      a, h
         or      l
         jp      z, sor_fail
         ld      a, (sr_pos)
-        cp      0ffh
+        or      a
         jp      nz, srg_have
         ld      de, (sr_blk)
         ld      hl, SECBUF
@@ -6447,15 +6588,16 @@ sr_getc:
         xor     a
         ld      (sr_pos), a
 srg_have:
-        ld      hl, SECBUF
         ld      a, (sr_pos)
+        neg                             ; offset = -unread
+        ld      hl, SECBUF
         ld      e, a
         ld      d, 0
         add     hl, de
         ld      a, (hl)
         push    af
         ld      a, (sr_pos)
-        inc     a
+        dec     a
         ld      (sr_pos), a
         ld      hl, (sr_left)
         dec     hl

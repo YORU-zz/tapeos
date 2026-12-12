@@ -66,6 +66,7 @@
 | [yahbi.md](yahbi.md) | YAHBI：Hu-BASIC 互換インタープリタ |
 | [calc.md](calc.md) | CALC：表計算 |
 | [calccfg.md](calccfg.md) | CALCCFG：CALC 設定プログラム |
+| [excalc.md](excalc.md) | EXCALC：CALC 拡張オーバーレイ |
 
 ## デモ・診断・ブート系
 
