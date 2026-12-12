@@ -223,6 +223,11 @@ PYEOF
 # generator emits the reduced embedded variant.
 python3 tools/mkscmcore.py src/tscore.inc build/scmcore-gen.inc
 "$PASMO" -I src -I build src/scmcore.z80 build/scmcore.bin build/scmcore.lst
+# TSCM: the standalone Tiny Scheme (roadmap 89).  Same core
+# source through the generated full variant (tools/mktscm.py);
+# packaging in src/tscm.z80 (load 0x4000).
+python3 tools/mktscm.py src/tscore.inc build/tscm-gen.inc
+"$PASMO" -I src -I build src/tscm.z80 build/tscm.bin build/tscm.lst
 # YAHBI: the Hu-BASIC compatible interpreter (roadmap 57).
 # One source, two forms: the TOSD program (STANDALONE=0) and
 # the interpreter for the one-load package (STANDALONE=1,
@@ -246,7 +251,8 @@ python3 tools/putfiles.py build/shell.d88 --fs1 \
     build/shell-front.bin SHELL 0x4000 \
     build/epool.bin EPOOL 0xd000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
-    build/scmcore.bin SCMCORE 0x9000
+    build/scmcore.bin SCMCORE 0x9000 \
+    build/tscm.bin TSCM 0x4000
 python3 tools/mkd88.py build/bootstub.bin build/fd.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles.py build/fd.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
