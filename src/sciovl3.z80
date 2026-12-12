@@ -241,24 +241,19 @@ ovl3_exec:
         ld      hl, 0
         ld      (SWB + 21), hl          ; the recompile mask
         ld      a, (FRAGBUF + 1)        ; latch the letter
+        ld      hl, cmd_edit
         cp      'e'
-        jr      z, ex_edit
+        jr      z, ex_invoke
+        ld      hl, cmd_print
         cp      'p'
-        jr      z, ex_print
+        jr      z, ex_invoke
+        ld      hl, cmd_files
         cp      'f'
-        jr      z, ex_files
+        jr      z, ex_invoke
         ld      a, '?'
         call    C_CONOUT
         call    C_CRLF
-        jp      ex_out
-ex_edit:
-        ld      hl, cmd_edit
-        jr      ex_invoke
-ex_print:
-        ld      hl, cmd_print
-        jr      ex_invoke
-ex_files:
-        ld      hl, cmd_files
+        jr      ex_out
 ex_invoke:
         call    invoke2
 ex_out:
@@ -275,31 +270,60 @@ ex_out:
 ; arg_name2: copy the SWB+32 argument to namebuf in
 ; the lexer's format (like SCIOVL's cmd_name).
 arg_name2:
-        ld      hl, namebuf
-        ld      b, 16
-        xor     a
-an_z:
-        ld      (hl), a
-        inc     hl
-        djnz    an_z
         ld      hl, SWB + 32
         ld      de, namebuf
         ld      b, 15
 an_lp:
         ld      a, (hl)
         cp      021h
-        jr      c, an_dn
+        jr      c, an_pad
         ld      (de), a
         inc     hl
         inc     de
         djnz    an_lp
-an_dn:
+an_pad:
+        xor     a
+        inc     b                       ; pad incl. terminator
+an_f:
+        ld      (de), a
+        inc     de
+        djnz    an_f
         ret
 
 print_nosrc:
         ld      hl, msg_nosrc
-        call    C_PRTMSG
+        jr      pr_msg
+
+; pr_ch: print one source byte (roadmap 238).  The
+; console's LF moves down without homing (the CONOUT
+; contract), so a raw LF-only source stream scattered
+; each line from the previous line's end column; TAB
+; was swallowed as a control code.  Here LF becomes
+; CRLF and TAB expands to the next multiple-of-8
+; column.  B tracks the column mod 8 (the 40-column
+; wrap is a multiple of 8, so it needs no handling);
+; callers zero B at the text start.  HL is preserved.
+pr_ch:
+        cp      10
+        jr      z, pr_lf
+        cp      9
+        jr      z, pr_tab
+        call    C_CONOUT
+        inc     b
+        ld      a, b
+        and     7
+        ld      b, a
+        ret
+pr_lf:
+        ld      b, 0
         jp      C_CRLF
+pr_tab:
+        ld      a, ' '
+        call    pr_ch
+        ld      a, b
+        or      a
+        jr      nz, pr_tab
+        ret
 
 what3:
         ld      a, '?'
@@ -322,6 +346,7 @@ print_slot2:
         ld      (pr_len2), bc
         ex      de, hl
         call    sr_seek2
+        ld      b, 0                    ; pr_ch column
 ps2_lp:
         ld      hl, (pr_len2)
         ld      a, h
@@ -331,12 +356,13 @@ ps2_lp:
         ld      (pr_len2), hl
         call    sr_get2
         ret     c
-        call    C_CONOUT
+        call    pr_ch
         jr      ps2_lp
 ps2_done:
         jp      C_CRLF
 ps2_norange:
         ld      hl, msg_norange
+pr_msg:
         call    C_PRTMSG
         jp      C_CRLF
 
@@ -374,10 +400,11 @@ cp_fn:
 cp_all:
         ld      hl, 0
         call    sr_seek2
+        ld      b, 0                    ; pr_ch column
 cp_alp:
         call    sr_get2
-        ret     c
-        call    C_CONOUT
+        jp      c, C_CRLF               ; prompt at line head
+        call    pr_ch
         jr      cp_alp
 
 ; --- /f: the directory, names in three columns.
@@ -575,16 +602,16 @@ print_line:                             ; HL = line number
         call    get_line2
         jr      c, pln_nf
         ld      hl, FRAGBUF
+        ld      b, 0                    ; pr_ch column
 pln_lp:
         ld      a, (hl)
         or      a
         jr      z, pln_dn
-        call    C_CONOUT
+        call    pr_ch
         inc     hl
         jr      pln_lp
 pln_nf:
-        ld      hl, msg_norange
-        call    C_PRTMSG
+        jp      ps2_norange
 pln_dn:
         jp      C_CRLF
 
@@ -675,9 +702,16 @@ ed_change:
         ld      hl, inbuf
         ld      bc, (ed_len)
         call    copy_frag
-        ld      hl, (ed_cur)
-        call    ed_op8
+        call    ed_wb2
         jp      ed_after
+
+; ed_wb: write CMPBUF back at (ed_cur) via op8.
+ed_wb:
+        ld      hl, CMPBUF
+        call    copy_frag
+ed_wb2:
+        ld      hl, (ed_cur)
+        jp      ed_op8
 
 ed_ins_before:
         ld      hl, (ed_cur)
@@ -710,10 +744,7 @@ cib_cp:
         inc     hl
         ld      b, h
         ld      c, l
-        ld      hl, CMPBUF
-        call    copy_frag
-        ld      hl, (ed_cur)
-        call    ed_op8
+        call    ed_wb
         jp      ed_after
 
 ed_ins_after:
@@ -747,10 +778,7 @@ cia_cp:
         inc     hl
         ld      b, h
         ld      c, l
-        ld      hl, CMPBUF
-        call    copy_frag
-        ld      hl, (ed_cur)
-        call    ed_op8
+        call    ed_wb
         ld      hl, (ed_cur)            ; the new line is
         inc     hl                      ; after this one
         ld      (ed_cur), hl
@@ -927,5 +955,5 @@ lr_end: dw      0
 lr_line:
         dw      0
 pln_n:  dw      0
-inbuf:  ds      82
+inbuf:  ds      81
 
