@@ -61,12 +61,15 @@
 ; Memory map (the tool's own, in the EDAS zone; the
 ; binary outgrows the 10,240-byte NEWASM/SCED frame --
 ; see smallc-tos.md for the size accounting):
-;   04000h..072ffh  this program (code + data)
-;   07300h..075ffh  SECBUF: source sector buffers, one
+;   04000h..074ffh  this program (code + data)
+;   07500h..077ffh  SECBUF: source sector buffers, one
 ;                   256-byte page per include level
-;   07600h..07dffh  symbol tables (scratch)
-;   07e00h          FORBUF: for-increment capture (192)
-;   07ec0h          pnames: pass-1 K&R name slots (128)
+;   07800h..07fffh  symbol tables (scratch)
+;   0d800h..0da0fh  FORBUF / pnames / toksav / exp_seg /
+;                   libaddr / fdef (roadmap 118: moved
+;                   above the output image so the binary
+;                   could grow by 512 bytes for the file
+;                   library; below LINEBUF at 0da40h)
 ;   08000h..        output file image (stub at 08000h,
 ;                   body at 0806dh); the image is capped
 ;                   so it ends by 0c800h
@@ -96,7 +99,7 @@ C_ARGADR        equ     0e460h          ; IOCS 32 ARGADR (spec 1.6, roadmap 82)
 MACEXP          equ     0d200h
 MACTAB          equ     0d300h
 DIRBUF          equ     0d500h
-SECBUF          equ     07300h
+SECBUF          equ     07500h
 BITMAP          equ     0c800h
 SIDXBUF         equ     BITMAP          ; FS1 index sector:
                                         ; borrows the bitmap page
@@ -105,23 +108,17 @@ SIDXBUF         equ     BITMAP          ; FS1 index sector:
                                         ; inside save_file)
 ; symbol tables live in the tool scratch area (as in
 ; NEWASM), not in the binary: 07600h..07dffh
-forbuf          equ     07e00h          ; for-increment capture (192)
-pnames          equ     07ec0h          ; pass-1 K&R names (8 x 16)
-toksav          equ     07f40h          ; pending-token save (104)
-IF DEFINED SCI_BUILD
-; roadmap 141: two compiler buffers move into the free
-; scratch span behind toksav, the same arrangement the
-; symbol tables already use, so the SCI image stays
-; inside the tool cap (SCC keeps them in the image).
-exp_seg         equ     07fa8h          ; 24 bytes
-libaddr         equ     07fc0h          ; 48 bytes (to 07ff0h)
-fdef            equ     07ff0h          ; 16 bytes (to 08000h)
-ENDIF
+forbuf          equ     0d800h          ; for-increment capture (192)
+pnames          equ     0d8c0h          ; pass-1 K&R names (8 x 16)
+toksav          equ     0d940h          ; pending-token save (104)
+exp_seg         equ     0d9a8h          ; 24 bytes
+libaddr         equ     0d9c0h          ; 58 bytes (LIB_NROUT words)
+fdef            equ     0d9fah          ; 16 bytes (to 0da0ah)
 capstk          equ     0d000h          ; for-capture save stack (512)
-gtab            equ     07600h          ; GMAX * 32
-ftab            equ     07900h          ; FMAX * 32
-ltab            equ     07b00h          ; LMAX * 32
-labtab          equ     07d00h          ; LABMAX * 2
+gtab            equ     07800h          ; GMAX * 32
+ftab            equ     07b00h          ; FMAX * 32
+ltab            equ     07d00h          ; LMAX * 32
+labtab          equ     07f00h          ; LABMAX * 2
 ORIGIN          equ     08000h
 STUB_LEN        equ     109
 IF DEFINED SCI_BUILD
@@ -2088,18 +2085,13 @@ mark_used:
         push    de
         push    af
         ld      hl, used_mask
+mu_lp:
         cp      8
-        jr      c, mu_0
+        jr      c, mu_go
         inc     hl
-        cp      16
-        jr      c, mu_1
-        inc     hl
-        sub     16
-        jr      mu_2
-mu_1:
         sub     8
-mu_2:
-mu_0:
+        jr      mu_lp
+mu_go:
         call    bit_rot                 ; A = 1 << index
 mu_set:
         or      (hl)
@@ -2114,18 +2106,13 @@ used_test:
         push    hl
         push    de
         ld      hl, used_mask
+ut_lp:
         cp      8
-        jr      c, ut_0
+        jr      c, ut_go
         inc     hl
-        cp      16
-        jr      c, ut_1
-        inc     hl
-        sub     16
-        jr      ut_2
-ut_1:
         sub     8
-ut_2:
-ut_0:
+        jr      ut_lp
+ut_go:
         call    bit_rot                 ; A = 1 << index
 ut_and:
         and     (hl)
@@ -2810,9 +2797,15 @@ ENDIF
         ; Scheme cap (roadmap 61): a program carrying the
         ; embedded core must end below SCMBASE (09000h):
         ; total_padded + gtotal <= 01000h above ORIGIN.
+        ; The CFIO file module (roadmap 118, libid 28)
+        ; shares the same base and the same cap.
         ld      a, 22
         call    used_test
-        jr      z, lay_main             ; Z set: not used
+        jr      nz, lay_cap
+        ld      a, 28
+        call    used_test
+        jr      z, lay_main             ; Z set: neither used
+lay_cap:
         ld      hl, (total_padded)
         ld      de, (gtotal)
         add     hl, de
@@ -2874,25 +2867,15 @@ lsw_lp:
         call    lib_ptr
         ld      de, 12
         add     hl, de                  ; HL = &dep_lo
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
-        inc     hl
-        ld      a, (hl)                 ; dep_hi low byte
-        ld      (lsw_lo), de
-        ld      (lsw_hi), a
-        ld      hl, used_mask
-        ld      a, (lsw_lo)
+        ld      de, used_mask
+        ld      b, 4
+lsw_or:
+        ld      a, (de)
         or      (hl)
-        ld      (hl), a
+        ld      (de), a
         inc     hl
-        ld      a, (lsw_lo + 1)
-        or      (hl)
-        ld      (hl), a
-        inc     hl
-        ld      a, (lsw_hi)
-        or      (hl)
-        ld      (hl), a
+        inc     de
+        djnz    lsw_or
 lsw_nx:
         ld      a, (lay_id)
         inc     a
@@ -3131,7 +3114,14 @@ emit_rtentry:
         jr      nz, er_nop3
         ld      a, 22
         call    used_test
-        jr      z, er_nop3              ; Z set: not used
+        jr      nz, er_scm
+        ld      a, 28
+        call    used_test
+        jr      z, er_nop3              ; Z set: neither used
+        ld      a, 28
+        call    emit_call_lib           ; CALL x_fload
+        jr      er_zchk
+er_scm:
         ld      a, 22
         call    emit_call_lib           ; CALL x_scmload
         jr      er_zchk
@@ -3224,6 +3214,7 @@ parse_program:
         ld      (used_mask), a
         ld      (used_mask + 1), a
         ld      (used_mask + 2), a
+        ld      (used_mask + 3), a
 pp_nrs:
         xor     a
         ld      (loopdep), a
@@ -5928,6 +5919,10 @@ exttab:
         db      20, 1, 0, "scmeval", 0
         db      21, 0ffh, 0, "scmcall", 0
         db      23, 0, 0, "scmerr", 0
+        db      24, 2, 0, "fopen", 0
+        db      25, 1, 0, "fclose", 0
+        db      26, 1, 0, "fgetc", 0
+        db      27, 2, 0, "fputc", 0
         db      0eeh
 
 ; the library tables (generated by tools/mkclibtab.py)
@@ -5977,10 +5972,6 @@ pp_word: defs   8
 pp_ptr: dw      0
 pp_len: dw      0
 mcount: db      0
-IF DEFINED SCI_BUILD
-ELSE
-exp_seg: defs   24
-ENDIF
 exp_depth: db   0
 exp_sp: dw      0
 exp_byte: db    0
@@ -6015,10 +6006,6 @@ label_cnt: dw   0
 gcount: db      0
 gtotal: dw      0
 fcount: db      0
-IF DEFINED SCI_BUILD
-ELSE
-fdef: defs      16
-ENDIF
 lcount: db      0
 gk_base: db     0
 gk_type: db     0
@@ -6031,11 +6018,7 @@ gk_ptype: db    0
 gk_kbase: db    0
 pn_ptr: dw      0
 p1_depth: db    0
-used_mask: defs 3
-IF DEFINED SCI_BUILD
-ELSE
-libaddr: defs   48              ; LIB_NROUT words (24 routines)
-ENDIF
+used_mask: defs 4
 litbase: dw     0
 litcur: dw      0
 libbase: dw     0

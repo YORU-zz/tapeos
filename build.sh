@@ -46,6 +46,9 @@
 #   tsload.bin        Tiny Scheme stage-1 tape loader (IPL loadable)
 #   scmcore.bin       SCMCORE embedded Tiny Scheme core (TOSD file,
 #                     loaded by TinyBASIC/SmallC programs at start)
+#   cfio.bin          CFIO common file-service module (TOSD file,
+#                     load 0x9000; roadmap 118: SmallC fopen/fclose/
+#                     fgetc/fputc over TOSD/FS1, CP/M, FAT, Hu-BASIC)
 #   tsdemo.bin        TSDEMO demo program for the Tiny Scheme tape
 #   kanji.bin         KANJI kanji display program (TOSD, load 0x4000;
 #                     the shell's K command, demoted in roadmap 26)
@@ -141,6 +144,15 @@ python3 tools/mkovlbase.py --tbi build/tbi.lst build/ovlbase.inc
 "$PASMO" -I src -I build src/tbiovl.z80 build/tbiovl.bin build/tbiovl.lst
 python3 tools/mkovlbase.py --ovl2 build/tbiovl.lst build/ovl2base.inc
 "$PASMO" -I src -I build src/tbiovl2.z80 build/tbiovl2.bin build/tbiovl2.lst
+# CFIO (roadmap 118): code must end below its buffer
+# block at 0xB900, so the image cap is 0x2900 bytes.
+"$PASMO" src/cfio.z80 build/cfio.bin build/cfio.lst
+python3 - <<'PYEOF'
+import os
+n = os.path.getsize("build/cfio.bin")
+assert n <= 0x2900, f"cfio.bin too big: {n}"
+print(f"cfio.bin: {n} bytes (cap 10496) PASS")
+PYEOF
 python3 tools/mkclibtab.py src/clib.z80 "$PASMO" build
 "$PASMO" -I src -I build src/scc.z80 build/scc.bin build/scc.lst
 "$PASMO" -I src -I build src/sci.z80 build/sci.bin build/sci.lst
@@ -252,6 +264,7 @@ python3 tools/putfiles.py build/shell.d88 --fs1 \
     build/epool.bin EPOOL 0xd000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
     build/scmcore.bin SCMCORE 0x9000 \
+    build/cfio.bin CFIO 0x9000 \
     build/tscm.bin TSCM 0x4000
 python3 tools/mkd88.py build/bootstub.bin build/fd.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles.py build/fd.d88 --fs1 \
@@ -331,10 +344,12 @@ python3 tools/putfiles.py build/smallc.d88 --fs1 \
     build/sciovl2.bin SCIOVL2 0xC800 \
     build/sciovl3.bin SCIOVL3 0xC800 \
     build/scmcore.bin SCMCORE 0x9000 \
+    build/cfio.bin CFIO 0x9000 \
     src/fib.c FIB.C 0x8000 \
     src/calc.c CALC.C 0x8000 \
     src/game.c GAME.C 0x8000 \
-    src/scm.c SCM.C 0x8000
+    src/scm.c SCM.C 0x8000 \
+    src/fio.c FIO.C 0x8000
 python3 tools/mkd88.py build/bootstub.bin build/yahbi.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles.py build/yahbi.d88 --fs1 \
     build/yahbi-x1.tosr TOSBODY 0x2000 \

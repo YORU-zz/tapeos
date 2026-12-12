@@ -1,0 +1,881 @@
+; cfio.z80 - CFIO: the common file-service module for
+; language libraries (roadmap 118, SmallC first).
+;
+; A TOSD file loaded at 0x9000 by the language runtime
+; (the SCMCORE pattern, roadmap 61) before main runs.
+; It wraps the foreign-format layer (fmtprog.inc,
+; spec 3.8) plus TOSD/FS1 streaming in a single-open-
+; file byte stream gate:
+;
+;   +0  "CF" magic, +2 version (1), +3 last error
+;   +4  JP cf_open   HL = name (NUL term.), A = 'r'/'w'
+;                    -> HL = 1 (handle) / 0, carry = err
+;   +7  JP cf_close  -> HL = 0 / -1, carry = err
+;   +10 JP cf_getc   -> HL = byte / -1 (EOF or error)
+;   +13 JP cf_putc   A = byte -> HL = byte / -1
+;   +16 JP cf_kind   -> HL = fmt_kind of the open file
+;                    (0 when nothing is open)
+;
+; Format detection is read-only (fmt_detect).  Writes
+; to a CP/M disk ask the user on the console first
+; (the FCOPY write gate, spec 3.8): there is no path
+; that writes a heuristic-format disk unconfirmed.
+; FAT (BPB) and Hu-BASIC (signature) writes need no
+; gate.  Unknown / undecided disks are refused.
+;
+; Names: explicit foreign names are taken as given
+; (CP/M "[user:]NAME.EXT", FAT "DIR/NAME.EXT",
+; Hu-BASIC "NAME.EXT").  A bare TOSD-style name that
+; does not parse as 8.3 is converted by the spec 3.8
+; rule (map_from_tosd: dot split, else positional
+; 8+rest); unmappable names are refused, never
+; silently deformed.  Duplicate entries resolve
+; first-seen (the drivers' find order).
+;
+; TOSD/FS1 writes are staged in RAM (the TOSD layer
+; needs the size up front) and committed at close;
+; the staging cap is 2048 bytes.  Foreign writes
+; stream without a cap.  Reads stream everywhere.
+;
+; The module occupies 0x9000..0xC4FF (code below the
+; buffer block at 0xB900).  It is mutually exclusive
+; with SCMCORE at the same base: the runtime loader
+; refuses to load over a live "SC" magic, and the
+; Scheme loader runs first, so a program using both
+; gets fopen() == 0 rather than a clobbered core.
+;
+; Assemble from the tapeos/ directory.
+
+IOCS_BASE       equ     0e400h
+DIRBUF          equ     0b900h
+IDXBUF          equ     0ba00h
+SECBUF          equ     0bb00h
+SECBUF2         equ     0bc00h
+; FATBUF and CPMDIR share one 2 KB area: only one
+; format is open at a time, and no driver touches
+; the other format's cache.
+FATBUF          equ     0bd00h
+CPMDIR          equ     0bd00h
+STAGE           equ     FATBUF          ; TOSD write staging
+STAGE_MAX       equ     2048            ; FATBUF..CPMDIR end
+
+        org     09000h
+        db      "CF", 1, 0
+        jp      cf_open
+        jp      cf_close
+        jp      cf_getc
+        jp      cf_putc
+        jp      cf_kind
+
+        include "src/fs1prog.inc"
+        include "src/hubsig.inc"
+        include "src/fmtprog.inc"
+
+; -------------------------------------------------
+; state
+cf_isopen:      db      0
+cf_mode:        db      0               ; 'r' / 'w'
+cf_fkind:       db      0
+cf_pos:         dw      0               ; read pos in cf_buf
+cf_len:         dw      0               ; valid bytes in cf_buf
+cf_rem:         ds      4               ; CP/M read remaining
+cf_cpmrec:      dw      0               ; CP/M next 128B record
+cf_wlen:        dw      0               ; write buffer fill
+cf_stage:       dw      0               ; TOSD staged bytes
+cf_name10:      ds      10              ; TOSD name (for close)
+SRCNAM:         ds      64              ; explicit name copy
+cf_alt:         ds      16              ; mapped "NAME.EXT" text
+cf_buf:         ds      256
+cf_line:        ds      8               ; gate answer
+
+cf_kind:
+        ld      a, (cf_isopen)
+        or      a
+        jr      z, cfk_none
+        ld      a, (cf_fkind)
+        ld      l, a
+        ld      h, 0
+        ret
+cfk_none:
+        ld      hl, 0
+        ret
+
+; cf_err: A = error code -> HL = 0, carry set.
+cf_err:
+        ld      (09003h), a
+        ld      hl, 0
+        scf
+        ret
+
+; -------------------------------------------------
+; cf_open: HL = name, A = 'r' / 'w'.
+cf_open:
+        ld      (cf_mode), a
+        ld      a, (cf_isopen)
+        or      a
+        ld      a, 6                    ; already open
+        jr      nz, cf_err
+        ; copy the name into SRCNAM (max 63 + NUL)
+        ld      de, SRCNAM
+        ld      b, 63
+cfo_cp:
+        ld      a, (hl)
+        ld      (de), a
+        or      a
+        jr      z, cfo_cpd
+        inc     hl
+        inc     de
+        djnz    cfo_cp
+        xor     a
+        ld      (de), a
+cfo_cpd:
+        ld      a, (SRCNAM)
+        or      a
+        ld      a, 4                    ; bad name
+        jr      z, cf_err
+        call    fmt_detect              ; read-only
+        ld      a, 1                    ; I/O
+        jr      c, cf_err
+        ld      a, (fmt_kind)
+        ld      (cf_fkind), a
+        cp      1
+        jr      z, cfo_tosd
+        cp      2
+        jr      z, cfo_tosd
+        cp      3
+        jr      z, cfo_fat
+        cp      5
+        jp      z, cfo_cpm
+        cp      6
+        jp      z, cfo_hub
+        ld      a, 2                    ; unknown / undecided
+        jr      cf_err
+
+cfo_ok:
+        ld      a, 1
+        ld      (cf_isopen), a
+        xor     a
+        ld      (09003h), a
+        ld      hl, 0
+        ld      (cf_pos), hl
+        ld      (cf_len), hl
+        ld      (cf_wlen), hl
+        ld      (cf_stage), hl
+        ld      hl, 1
+        or      a
+        ret
+
+; --- TOSD / FS1 ---
+cfo_tosd:
+        ld      hl, SRCNAM
+        call    parse_name              ; -> NAMEBUF
+        ld      a, 4
+        jr      c, cf_err
+        xor     a
+        ld      (fs_drv), a             ; FD
+        ld      hl, NAMEBUF
+        ld      de, cf_name10
+        ld      bc, 10
+        ldir
+        ld      a, (cf_mode)
+        cp      'w'
+        jr      z, cfo_ok               ; staged; close commits
+        cp      'r'
+        ld      a, 4
+        jp      nz, cf_err
+        call    tsd_read_open
+        ld      a, 3                    ; not found / error
+        jp      c, cf_err
+        jr      cfo_ok
+
+; --- FAT ---
+cfo_fat:
+        call    fat_begin
+        ld      a, 1
+        jp      c, cf_err
+        ld      a, (cf_mode)
+        cp      'w'
+        jr      z, cfo_fatw
+        cp      'r'
+        ld      a, 4
+        jp      nz, cf_err
+        ld      hl, SRCNAM
+        call    fat_open_read
+        jr      nc, cfo_ok
+        call    cf_map_alt              ; TOSD-style name?
+        ld      a, 3
+        jp      c, cf_err
+        ld      hl, cf_alt
+        call    fat_open_read
+        ld      a, 3
+        jp      c, cf_err
+        jp      cfo_ok
+cfo_fatw:
+        ld      hl, SRCNAM
+        call    fat_create_path
+        jp      nc, cfo_ok
+        call    cf_map_alt
+        ld      a, 1
+        jp      c, cf_err
+        ld      hl, cf_alt
+        call    fat_create_path
+        ld      a, 1
+        jp      c, cf_err
+        jp      cfo_ok
+
+; cf_map_alt: SRCNAM as a TOSD name -> cf_alt text
+; "NAME.EXT" via map_from_tosd.  carry = unmappable
+; (or the name already contains '.'/'/'/':', i.e. it
+; was meant explicitly and simply was not found).
+cf_map_alt:
+        ld      hl, SRCNAM
+cma_scan:
+        ld      a, (hl)
+        or      a
+        jr      z, cma_go
+        cp      '.'
+        jr      z, cma_no
+        cp      '/'
+        jr      z, cma_no
+        cp      ':'
+        jr      z, cma_no
+        inc     hl
+        jr      cma_scan
+cma_no:
+        scf
+        ret
+cma_go:
+        ld      hl, SRCNAM
+        call    parse_name              ; -> NAMEBUF
+        ret     c
+        call    map_from_tosd           ; -> FNAME8/FEXT3
+        ret     c
+        ld      hl, FNAME8
+        ld      de, cf_alt
+        ld      b, 8
+        call    cma_cp
+        ld      a, (FEXT3)
+        cp      ' '
+        jr      z, cma_end
+        ld      a, '.'
+        ld      (de), a
+        inc     de
+        ld      hl, FEXT3
+        ld      b, 3
+        call    cma_cp
+cma_end:
+        xor     a
+        ld      (de), a
+        ret
+cma_cp:
+        ld      a, (hl)
+        cp      ' '
+        ret     z
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    cma_cp
+        ret
+
+; --- CP/M ---
+cfo_cpm:
+        ld      a, (cf_mode)
+        cp      'w'
+        jr      z, cfo_cpm_gate
+        cp      'r'
+        ld      a, 4
+        jp      nz, cf_err
+        jr      cfo_cpm_parse
+cfo_cpm_gate:
+        ; the write gate comes first (spec 3.8), before
+        ; any directory load or create
+        ld      hl, msg_gate
+        call    C_PRTMSG
+        ld      hl, cf_line
+        ld      b, 4
+        call    get_line
+        ld      a, (cf_line)
+        cp      'Y'
+        jr      z, cfo_cpm_parse
+        cp      'y'
+        jr      z, cfo_cpm_parse
+        ld      a, 5                    ; gate refused
+        jp      cf_err
+cfo_cpm_parse:
+        call    parse_cpm_name          ; SRCNAM -> user+8.3
+        jr      nc, cfo_cpm_dir
+        ; TOSD-style name: convert by the 3.8 rule
+        ld      hl, SRCNAM
+        call    parse_name
+        ld      a, 4
+        jp      c, cf_err
+        call    map_from_tosd
+        ld      a, 4
+        jp      c, cf_err
+        xor     a
+        ld      (cpm_user), a
+cfo_cpm_dir:
+        call    cpm_load_dir
+        ld      a, 1
+        jp      c, cf_err
+        ld      a, (cf_mode)
+        cp      'w'
+        jr      z, cfo_cpm_create
+        call    cpm_build_bm
+        call    cpm_ext_list
+        ld      a, 3
+        jp      c, cf_err
+        ld      hl, 0
+        ld      (cf_cpmrec), hl
+        ; remaining = frecs*128 - trailing 0x1A of the
+        ; final record (the FCOPY size rule)
+        ld      hl, (cpm_frecs)
+        ld      a, h
+        or      l
+        jr      z, cfo_cpm_zero
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; frecs << 7 (low)
+        ld      (cf_rem), hl
+        ld      hl, (cpm_frecs)
+        ld      b, 9
+cfo_shr:
+        srl     h
+        rr      l
+        djnz    cfo_shr                 ; frecs >> 9 (high)
+        ld      (cf_rem + 2), hl
+        ld      hl, (cpm_frecs)
+        dec     hl
+        ex      de, hl
+        ld      hl, cf_buf
+        call    cpm_read_128
+        ld      a, 1
+        jp      c, cf_err
+        ld      hl, cf_buf + 128
+        ld      b, 128
+        ld      c, 0
+cfo_trim:
+        dec     hl
+        ld      a, (hl)
+        cp      1ah
+        jr      nz, cfo_trimd
+        inc     c
+        djnz    cfo_trim
+cfo_trimd:
+        ld      hl, (cf_rem)
+        ld      e, c
+        ld      d, 0
+        or      a
+        sbc     hl, de
+        ld      (cf_rem), hl
+        ld      hl, (cf_rem + 2)
+        ld      de, 0
+        sbc     hl, de
+        ld      (cf_rem + 2), hl
+        jp      cfo_ok
+cfo_cpm_zero:
+        ld      hl, 0
+        ld      (cf_rem), hl
+        ld      (cf_rem + 2), hl
+        jp      cfo_ok
+cfo_cpm_create:
+        call    cpm_create
+        jp      cfo_ok
+
+; parse_cpm_name: SRCNAM -> (cpm_user) + FNAME8/FEXT3.
+; "[user:]NAME.EXT" (from FCOPY).  carry = bad name.
+parse_cpm_name:
+        ld      hl, SRCNAM
+        ld      a, (hl)
+        cp      '0'
+        jr      c, pcn_plain
+        cp      '9' + 1
+        jr      nc, pcn_plain
+        ld      b, 0
+pcn_dig:
+        ld      a, (hl)
+        cp      ':'
+        jr      z, pcn_colon
+        cp      '0'
+        jr      c, pcn_plain
+        cp      '9' + 1
+        jr      nc, pcn_plain
+        sub     '0'
+        ld      c, a
+        ld      a, b
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, b
+        add     a, b
+        add     a, c
+        ld      b, a
+        inc     hl
+        jr      pcn_dig
+pcn_colon:
+        ld      a, b
+        cp      32
+        jr      nc, pcn_bad
+        ld      (cpm_user), a
+        inc     hl
+        jp      parse83
+pcn_plain:
+        xor     a
+        ld      (cpm_user), a
+        ld      hl, SRCNAM
+        jp      parse83
+pcn_bad:
+        scf
+        ret
+
+; --- Hu-BASIC ---
+cfo_hub:
+        ld      hl, SRCNAM
+        call    parse_hub_name
+        ld      a, 4
+        jp      c, cf_err
+        ld      a, (cf_mode)
+        cp      'w'
+        jr      z, cfo_hubw
+        cp      'r'
+        ld      a, 4
+        jp      nz, cf_err
+        call    hub_open_read
+        ld      a, 3
+        jp      c, cf_err
+        jp      cfo_ok
+cfo_hubw:
+        call    hub_ext_type
+        ld      hl, 0
+        ld      (hw_load), hl
+        ld      (hw_exec), hl
+        call    hub_create
+        ld      a, 1
+        jp      c, cf_err
+        jp      cfo_ok
+
+; hub_ext_type: HUBEXT -> (hw_type) (spec 3.8 mapping,
+; from FCOPY): BAS = Bas, TXT/ASC/BAT/ASM/RND = Asc,
+; everything else = Bin.
+hub_ext_type:
+        ld      b, 6
+        ld      hl, het_tab
+het_l:
+        push    bc
+        push    hl
+        ld      de, HUBEXT
+        ld      b, 3
+het_c:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, het_nx
+        inc     hl
+        inc     de
+        djnz    het_c
+        pop     hl
+        pop     bc
+        ld      a, 6
+        sub     b
+        or      a
+        jr      z, het_bas
+        ld      a, 2
+        jr      het_set
+het_bas:
+        ld      a, 1
+het_set:
+        ld      (hw_type), a
+        ret
+het_nx:
+        pop     hl
+        ld      de, 3
+        add     hl, de
+        pop     bc
+        djnz    het_l
+        xor     a
+        ld      (hw_type), a
+        ret
+het_tab:        db      "BAS", "TXT", "ASC", "BAT", "ASM", "RND"
+msg_gate:       db      "CP/M disk: write? (Y/N) ", 0
+
+; -------------------------------------------------
+; cf_getc: -> HL = byte / -1.
+cf_getc:
+        ld      a, (cf_isopen)
+        or      a
+        jr      z, cfg_eof
+        ld      a, (cf_mode)
+        cp      'r'
+        jr      nz, cfg_eof
+        ld      hl, (cf_pos)
+        ld      de, (cf_len)
+        or      a
+        sbc     hl, de
+        jr      c, cfg_serve
+        call    cf_refill
+        jr      c, cfg_eof
+cfg_serve:
+        ld      hl, (cf_pos)
+        ld      de, cf_buf
+        add     hl, de
+        ld      a, (hl)
+        ld      hl, (cf_pos)
+        inc     hl
+        ld      (cf_pos), hl
+        ld      l, a
+        ld      h, 0
+        or      a
+        ret
+cfg_eof:
+        ld      hl, -1
+        scf
+        ret
+
+; cf_refill: load the next chunk into cf_buf.
+; carry = EOF / error.
+cf_refill:
+        ld      a, (cf_fkind)
+        cp      3
+        jr      z, cfr_fat
+        cp      5
+        jr      z, cfr_cpm
+        cp      6
+        jr      z, cfr_hub
+        ld      hl, cf_buf               ; TOSD
+        call    tsd_read_rec
+        jr      cfr_done
+cfr_fat:
+        ld      hl, cf_buf
+        call    fat_read_rec
+        jr      cfr_done
+cfr_hub:
+        ld      hl, cf_buf
+        call    hub_read_rec
+cfr_done:
+        ret     c
+        ld      a, b
+        or      c
+        jr      z, cfr_eof
+        ld      (cf_len), bc
+        ld      hl, 0
+        ld      (cf_pos), hl
+        or      a
+        ret
+cfr_eof:
+        scf
+        ret
+cfr_cpm:
+        ld      hl, (cf_rem + 2)
+        ld      a, h
+        or      l
+        jr      nz, cfr_cpm_go
+        ld      hl, (cf_rem)
+        ld      a, h
+        or      l
+        jr      z, cfr_eof
+cfr_cpm_go:
+        ; bc = min(256, remaining)
+        ld      bc, 256
+        ld      hl, (cf_rem + 2)
+        ld      a, h
+        or      l
+        jr      nz, cfr_cpm_rd
+        ld      hl, (cf_rem)
+        ld      de, 256
+        or      a
+        sbc     hl, de
+        jr      nc, cfr_cpm_rd
+        ld      bc, (cf_rem)
+cfr_cpm_rd:
+        push    bc
+        ld      de, (cf_cpmrec)
+        ld      hl, cf_buf
+        call    cpm_read_128
+        jr      c, cfr_cpm_err
+        ld      hl, (cf_cpmrec)
+        inc     hl
+        ld      (cf_cpmrec), hl
+        pop     bc
+        push    bc
+        ld      hl, 128
+        or      a
+        sbc     hl, bc
+        jr      nc, cfr_cpm_one          ; <= 128: one record
+        ld      de, (cf_cpmrec)
+        ld      hl, cf_buf + 128
+        call    cpm_read_128
+        jr      c, cfr_cpm_err
+        ld      hl, (cf_cpmrec)
+        inc     hl
+        ld      (cf_cpmrec), hl
+cfr_cpm_one:
+        pop     bc
+        ld      (cf_len), bc
+        ld      hl, 0
+        ld      (cf_pos), hl
+        ld      hl, (cf_rem)
+        or      a
+        sbc     hl, bc
+        ld      (cf_rem), hl
+        ld      hl, (cf_rem + 2)
+        ld      de, 0
+        sbc     hl, de
+        ld      (cf_rem + 2), hl
+        or      a
+        ret
+cfr_cpm_err:
+        pop     bc
+        scf
+        ret
+
+; -------------------------------------------------
+; cf_putc: A = byte -> HL = byte / -1.
+cf_putc:
+        ld      c, a
+        ld      a, (cf_isopen)
+        or      a
+        jr      z, cfp_err
+        ld      a, (cf_mode)
+        cp      'w'
+        jr      nz, cfp_err
+        ld      a, (cf_fkind)
+        cp      1
+        jr      z, cfp_tosd
+        cp      2
+        jr      z, cfp_tosd
+        ld      hl, (cf_wlen)
+        ld      de, cf_buf
+        add     hl, de
+        ld      (hl), c
+        ld      hl, (cf_wlen)
+        inc     hl
+        ld      (cf_wlen), hl
+        ld      de, 256
+        or      a
+        sbc     hl, de
+        jr      c, cfp_ok
+        push    bc
+        call    cf_flush                ; full buffer
+        pop     bc
+        jr      c, cfp_err
+cfp_ok:
+        ld      l, c
+        ld      h, 0
+        or      a
+        ret
+cfp_err:
+        ld      hl, -1
+        scf
+        ret
+cfp_tosd:
+        ld      hl, (cf_stage)
+        ld      de, STAGE_MAX
+        or      a
+        sbc     hl, de
+        jr      nc, cfp_err              ; staging full
+        ld      hl, (cf_stage)
+        ld      de, STAGE
+        add     hl, de
+        ld      (hl), c
+        ld      hl, (cf_stage)
+        inc     hl
+        ld      (cf_stage), hl
+        jr      cfp_ok
+
+; cf_flush: write cf_buf[0..cf_wlen) to the foreign
+; file.  carry = error.  Resets cf_wlen.
+cf_flush:
+        ld      bc, (cf_wlen)
+        ld      a, b
+        or      c
+        ret     z
+        ld      a, (cf_fkind)
+        cp      3
+        jr      z, cff_fat
+        cp      5
+        jr      z, cff_cpm
+        ; Hu-BASIC: pad the tail with 0 (256B written)
+        call    cff_pad0
+        ld      hl, cf_buf
+        ld      bc, (cf_wlen)
+        call    hub_write_rec
+        jr      cff_done
+cff_fat:
+        call    cff_pad0
+        ld      hl, cf_buf
+        ld      bc, (cf_wlen)
+        call    fat_write_rec
+cff_done:
+        ret     c
+        ld      hl, 0
+        ld      (cf_wlen), hl
+        or      a
+        ret
+cff_pad0:
+        ld      hl, (cf_wlen)
+        ld      de, 256
+        or      a
+        sbc     hl, de
+        ret     nc                      ; full: no pad
+        ld      hl, (cf_wlen)
+        ld      de, cf_buf
+        add     hl, de
+        ld      a, (cf_wlen)
+        ld      b, a
+        xor     a
+cff_p0:
+        ld      (hl), a
+        inc     hl
+        inc     b
+        jr      nz, cff_p0
+        ret
+cff_cpm:
+        ; 128B records; pad the final one with 0x1A
+        ld      a, (cf_wlen + 1)
+        or      a
+        jr      nz, cff_cpm_wr          ; 256: both full
+        ld      a, (cf_wlen)
+        cp      128
+        jr      nc, cff_cpm_wr          ; first record full
+        ld      hl, (cf_wlen)
+        ld      de, cf_buf
+        add     hl, de
+        ld      b, a
+cff_p0a:
+        ld      (hl), 1ah
+        inc     hl
+        inc     b
+        ld      a, b
+        cp      128
+        jr      nz, cff_p0a
+cff_cpm_wr:
+        ld      hl, cf_buf
+        call    cpm_write_128
+        ret     c
+        ld      bc, (cf_wlen)
+        ld      hl, 128
+        or      a
+        sbc     hl, bc
+        jr      nc, cff_done2            ; <= 128 written
+        ld      hl, (cf_wlen)
+        ld      de, 256
+        or      a
+        sbc     hl, de
+        jr      nc, cff_cpm2             ; full 256
+        ; partial second record: pad 0x1A to 256
+        ld      hl, (cf_wlen)
+        ld      de, cf_buf
+        add     hl, de
+        ld      a, (cf_wlen)
+        ld      b, a
+        ld      a, 1ah
+cff_p1:
+        ld      (hl), a
+        inc     hl
+        inc     b
+        jr      nz, cff_p1
+cff_cpm2:
+        ld      hl, cf_buf + 128
+        call    cpm_write_128
+        ret     c
+cff_done2:
+        ld      hl, 0
+        ld      (cf_wlen), hl
+        or      a
+        ret
+
+; -------------------------------------------------
+; cf_close: -> HL = 0 / -1.
+cf_close:
+        ld      a, (cf_isopen)
+        or      a
+        jr      z, cfc_err
+        xor     a
+        ld      (cf_isopen), a
+        ld      a, (cf_mode)
+        cp      'w'
+        jr      nz, cfc_ok               ; read: nothing to do
+        ld      a, (cf_fkind)
+        cp      1
+        jr      z, cfc_tosd
+        cp      2
+        jr      z, cfc_tosd
+        call    cf_flush
+        jr      c, cfc_err
+        ld      a, (cf_fkind)
+        cp      3
+        jr      z, cfc_fat
+        cp      5
+        jr      z, cfc_cpm
+        call    hub_close
+        jr      cfc_fin
+cfc_fat:
+        call    fat_close
+        jr      cfc_fin
+cfc_cpm:
+        call    cpm_close
+cfc_fin:
+        jr      c, cfc_err
+cfc_ok:
+        ld      hl, 0
+        or      a
+        ret
+cfc_err:
+        ld      hl, -1
+        scf
+        ret
+cfc_tosd:
+        ; commit the staged bytes with the exact size
+        ld      hl, cf_name10
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        xor     a
+        ld      (fs_drv), a
+        ld      hl, 08000h
+        ld      (tsd_load), hl
+        ld      de, (cf_stage)
+        call    tsd_write_begin
+        jr      c, cfc_err
+        ld      hl, STAGE
+        ld      (cfc_ptr), hl
+        ld      hl, (cf_stage)
+        ld      (cfc_left), hl
+cfc_tw:
+        ld      hl, (cfc_left)
+        ld      a, h
+        or      l
+        jr      z, cfc_tend
+        ld      bc, 256
+        ld      de, 256
+        or      a
+        sbc     hl, de
+        jr      nc, cfc_twr
+        ld      bc, (cfc_left)
+cfc_twr:
+        push    bc
+        ld      hl, (cfc_ptr)
+        call    tsd_write_rec
+        pop     bc
+        jr      c, cfc_err
+        ld      hl, (cfc_ptr)
+        add     hl, bc
+        ld      (cfc_ptr), hl
+        ld      hl, (cfc_left)
+        or      a
+        sbc     hl, bc
+        ld      (cfc_left), hl
+        jr      cfc_tw
+cfc_tend:
+        call    tsd_write_end
+        jr      c, cfc_err
+        jr      cfc_ok
+cfc_ptr:        dw      0
+cfc_left:       dw      0
+
+        ; the code must end below the buffer block
+        ; (0xB900); the build gate checks the size
+        end

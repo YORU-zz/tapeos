@@ -42,6 +42,12 @@
 ;  20 x_scmeval  21 x_scmcall  22 x_scmload  23 x_scmerr
 ;   (roadmap 61: the embedded Tiny Scheme gate; 20/21 also
 ;   mark 22 used, and the runtime entry calls 22 first)
+;  24 x_fopen    25 x_fclose   26 x_fgetc    27 x_fputc
+;  28 x_fload
+;   (roadmap 118: the CFIO file-service gate; 24 also
+;   marks 28 used, and the runtime entry calls 28 first
+;   when 22 is not used -- CFIO and SCMCORE share the
+;   0x9000 base and are mutually exclusive)
 ; Every routine is self-contained: cross-routine references
 ; go through the X_ dummies only, never by label or by a
 ; relative branch into another routine.
@@ -80,6 +86,11 @@ X_SCMEVAL       equ     0c03ch
 X_SCMC          equ     0c03fh
 X_SCMLOAD       equ     0c042h
 X_SCMERR        equ     0c045h
+X_FOPEN         equ     0c048h
+X_FCLOSE        equ     0c04bh
+X_FGETC         equ     0c04eh
+X_FPUTC         equ     0c051h
+X_FLOAD         equ     0c054h
 
         org     __ORG__
 
@@ -927,6 +938,209 @@ RTB_23:
 xsr_none:
         ld      hl, 0fbh
         ret
+
+; ---------------------------------------------------------------
+; 24: x_fopen -- fopen(name, mode): open the single CFIO
+; stream (roadmap 118).  name at (IY+6), mode at (IY+4);
+; mode is a string whose first character is 'r' or 'w'.
+; Returns the handle 1, or 0 when CFIO is not loaded
+; (no CFIO file on the boot disk, or SCMCORE occupies
+; the shared 0x9000 base) or the open fails.  The disk
+; format is detected read-only; a CP/M write asks the
+; user on the console first (spec 3.8 gate).
+; ---------------------------------------------------------------
+RTB_24:
+        push    iy
+        ld      iy, 0
+        add     iy, sp
+        ld      a, (09000h)
+        cp      'C'
+        jr      nz, xfo_none
+        ld      a, (09001h)
+        cp      'F'
+        jr      nz, xfo_none
+        ld      l, (iy + 4)
+        ld      h, (iy + 5)
+        ld      a, (hl)                 ; mode character
+        ld      l, (iy + 6)
+        ld      h, (iy + 7)             ; name
+        call    09004h                  ; cf_open
+        pop     iy
+        ret
+xfo_none:
+        ld      hl, 0
+        pop     iy
+        ret
+        ; dependency anchor: -> x_fload.
+        dw      X_FLOAD
+
+; ---------------------------------------------------------------
+; 25: x_fclose -- fclose(h): close the CFIO stream.
+; Returns 0, or -1 on error / no stream.
+; ---------------------------------------------------------------
+RTB_25:
+        ld      a, (09000h)
+        cp      'C'
+        jr      nz, xfc_none
+        ld      a, (09001h)
+        cp      'F'
+        jr      nz, xfc_none
+        jp      09007h                  ; cf_close
+xfc_none:
+        ld      hl, -1
+        ret
+        dw      X_FLOAD
+
+; ---------------------------------------------------------------
+; 26: x_fgetc -- fgetc(h): next byte, or -1 at EOF.
+; ---------------------------------------------------------------
+RTB_26:
+        ld      a, (09000h)
+        cp      'C'
+        jr      nz, xfg_none
+        ld      a, (09001h)
+        cp      'F'
+        jr      nz, xfg_none
+        jp      0900ah                  ; cf_getc
+xfg_none:
+        ld      hl, -1
+        ret
+        dw      X_FLOAD
+
+; ---------------------------------------------------------------
+; 27: x_fputc -- fputc(c, h): write one byte.
+; c at (IY+6), h at (IY+4).  Returns c, or -1 on error.
+; ---------------------------------------------------------------
+RTB_27:
+        push    iy
+        ld      iy, 0
+        add     iy, sp
+        ld      a, (09000h)
+        cp      'C'
+        jr      nz, xfp_none
+        ld      a, (09001h)
+        cp      'F'
+        jr      nz, xfp_none
+        ld      a, (iy + 6)
+        call    0900dh                  ; cf_putc
+        pop     iy
+        ret
+xfp_none:
+        ld      hl, -1
+        pop     iy
+        ret
+        dw      X_FLOAD
+
+; ---------------------------------------------------------------
+; 28: x_fload -- load the CFIO file-service module
+; (the TOSD file "CFIO") from the current disk into
+; 09000h.  Register convention (no arguments): the
+; runtime entry calls it once when the program uses
+; the file functions and not the Scheme gate.  A live
+; SCMCORE ("SC" magic) is never overwritten: CFIO and
+; SCMCORE share the base and are mutually exclusive,
+; so fopen() then returns 0.  A missing file or a bad
+; image likewise leaves fopen() returning 0.  Uses
+; the tool DIRBUF.  (The x_scmload body, retargeted.)
+; ---------------------------------------------------------------
+RTB_28:
+        ld      a, (09000h)
+        cp      'S'
+        jr      nz, xfl_go
+        ld      a, (09001h)
+        cp      'C'
+        ret     z                       ; SCMCORE live: keep it
+xfl_go:
+        xor     a
+        ld      (09000h), a
+        ld      (09001h), a
+        ld      hl, 0d500h              ; DIRBUF (sccore map)
+        call    C_MINFO
+        ret     c
+        ld      a, (0d500h + 5)
+        ld      (xfl_nblk), a
+        xor     a
+        ld      (xfl_cur), a
+xfl_blk:
+        ld      a, (xfl_cur)
+        ld      e, a
+        ld      d, 0
+        ld      hl, 32
+        add     hl, de
+        ex      de, hl
+        ld      hl, 0d500h
+        call    C_DREAD
+        ret     c
+        ld      hl, 0d500h + 16
+        ld      b, 15
+xfl_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, xfl_nx
+        push    hl
+        push    bc
+        ld      de, xfl_name            ; self-ref (diff)
+        ld      b, 10
+xfl_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, xfl_dif
+        inc     hl
+        inc     de
+        djnz    xfl_cmp
+        pop     bc
+        pop     hl
+        jr      xfl_fd
+xfl_dif:
+        pop     bc
+        pop     hl
+xfl_nx:
+        ld      de, 16
+        add     hl, de
+        djnz    xfl_lp
+        ld      a, (xfl_cur)
+        inc     a
+        ld      (xfl_cur), a
+        ld      hl, xfl_nblk            ; self-ref (diff)
+        cp      (hl)
+        jr      c, xfl_blk
+        ret
+xfl_fd:
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)
+        ld      a, c
+        or      a
+        ld      a, b
+        jr      z, xfl_nc
+        inc     a
+xfl_nc:
+        ld      b, a
+        ld      hl, 09000h
+xfl_rd:
+        push    bc
+        push    de
+        push    hl
+        call    C_DREAD
+        pop     hl
+        pop     de
+        pop     bc
+        inc     de
+        inc     h
+        djnz    xfl_rd
+        ret
+xfl_name:
+        defb    "CFIO      "
+xfl_nblk:
+        db      0
+xfl_cur:
+        db      0
 
 RTB_END:
         end
