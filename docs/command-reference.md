@@ -335,6 +335,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 | AWK（TinyAWK） | CSV／テキスト処理の小さい AWK | shell.d88 | [programs/awk.md](programs/awk.md)、[lang-tinyawk.md](lang-tinyawk.md) |
 | SED | ストリームエディタ | shell.d88 | [programs/sed.md](programs/sed.md)、[lang-sed.md](lang-sed.md) |
 | GREP | テキスト検索 | shell.d88 | [programs/grep.md](programs/grep.md) |
+| WC | 行数・文字数・バイト数カウント | shell.d88 | [programs/wc.md](programs/wc.md) |
 
 ### TinyBASIC（TBI／TBC）
 
@@ -376,6 +377,13 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 - `-n` 行番号、`-v` 反転、`-c` 件数、`-i` 大文字小文字無視、`-o` ファイル出力に対応し、複数ファイルでは `NAME:` 接頭辞（`-n` 併用で `NAME:NUM:`）が付きます。正規表現は TinyAWK／SED と共有の小さいサブセット（リテラル・`.`・`*`・`^`・`$`・文字クラス）です。
 - ファイル入出力は CFIO 経由（GREP がディスク上の `CFIO` を自分で読み込み、無ければ `NO CFIO` で戻ります）。入力は1ファイル上限5KB、`-o` 出力は上限4KBです。X1 のみです。
 - 詳細：[programs/grep.md](programs/grep.md)
+
+### WC：行数・文字数・バイト数カウント
+
+- 行数／単語数／文字数／バイト数を数える小さい wc です（ロードマップ218）。`r wc` → `g 4000 [-lwmc] [-o OUTPUT] FILE...` で対話入力なしに完走します（引数規約適合）。既定は行数・文字数・バイト数の3値で、文字数は Shift_JIS の2バイト文字を1文字と数えます。ファイル指定なしではキーボード入力、引数なしでは対話形式（FILE?／OUTPUT?）もあります。
+- ファイル入出力は CFIO 経由（WC がディスク上の `CFIO` を自分で読み込み、無ければ `NO CFIO` で戻ります）。入力はストリーミング計数でサイズ上限なし、`-o` 出力は上限4KBです。X1 のみです。
+- 詳細：[programs/wc.md](programs/wc.md)
+
 
 ### CALC：表計算
 

@@ -1,0 +1,892 @@
+; wc.z80 - line / character / byte counter
+; (roadmap 218, the "おトイレコマンド" of wish 61).
+; TOSD program, load 0x4000, X1 only in v1 (the file
+; layer is the CFIO module, itself X1-only; same
+; constraint as TinyAWK 128, sed 220 and grep 219).
+;
+; Run: R WC, then
+;   G 4000 [-lwmc] [-o OUTPUT] [--] FILE...
+;   G 4000 [-lwmc]               (keyboard input,
+;        lines until an empty line)
+;   G 4000                       (interactive:
+;        FILE? / OUTPUT? prompts; FILE? may start
+;        with a flag token like "-l "; an empty
+;        FILE? reads the keyboard, an empty OUTPUT?
+;        is the screen)
+; Argument form follows the roadmap-82 convention:
+; with arguments the run completes with no keystrokes.
+;
+; The default report is lines, characters, bytes.
+; -l / -w / -m / -c select lines / words /
+; characters / bytes individually (any combination,
+; printed in that fixed order). Characters count a
+; Shift_JIS double-byte character as ONE character
+; (halfwidth katakana counts one, a stray lead byte
+; counts one), so the character count is the count
+; a reader means, distinct from the byte count.
+; Lines count LF-terminated lines plus a final
+; partial line when the input does not end with LF.
+; Words are runs separated by space, tab, CR or LF.
+; With more than one file a "total" line follows.
+; A missing file prints "NO FILE: name" on the
+; screen and the rest still run. Keyboard lines are
+; counted with one trailing LF each.
+;
+; File I/O goes through CFIO (roadmap 118), loaded by
+; this program itself to 0x9000 when not resident
+; (the TinyAWK pattern). Input is streamed byte by
+; byte through CFIO getc, so there is no file-size
+; limit; counters are 24-bit. -o output accumulates
+; in a 4 KB RAM buffer at 0xC000 (CFIO is
+; single-open) and is written out at the end.
+; Without a CFIO file on the disk WC refuses with
+; NO CFIO and returns to the shell.
+;
+; Assemble from the tapeos/ directory.
+
+IOCS_BASE       equ     0e400h
+C_CONOUT        equ     IOCS_BASE + 3 * 2
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+C_CRLF          equ     IOCS_BASE + 3 * 4
+C_GETLIN        equ     IOCS_BASE + 3 * 5
+C_DREAD         equ     IOCS_BASE + 3 * 15
+C_MINFO         equ     IOCS_BASE + 3 * 31
+CFIO_BASE       equ     09000h
+DIRBUF          equ     08e00h
+OUTBUF          equ     0c000h
+OUTMAX          equ     0fffh
+
+        org     04000h
+        jp      wc_main
+
+        include "src/arglib.inc"
+
+; ---------------------------------------------------------------
+; main
+; ---------------------------------------------------------------
+wc_main:
+        ld      (err_sp), sp
+        ld      hl, msg_banner
+        call    C_PRTMSG
+        call    cfio_ensure
+        jp      c, wc_nocfio
+        xor     a
+        ld      (out_file), a
+        ld      (sel_l), a
+        ld      (sel_w), a
+        ld      (sel_m), a
+        ld      (sel_c), a
+        ld      (inter_file), a
+        ld      hl, OUTBUF
+        ld      (out_ptr), hl
+        ld      hl, tot_l
+        ld      b, 12
+        call    zero_bytes              ; totals l/w/m/c
+        call    get_argc
+        or      a
+        jp      z, wc_inter
+        xor     a
+        ld      (arg_idx), a
+wc_opt_loop:
+        ld      a, (arg_idx)
+        call    arg_nth
+        jp      c, wc_files             ; no files: keyboard
+        ld      a, (hl)
+        cp      '-'
+        jp      nz, wc_files
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jp      z, wc_files             ; "-" alone: a file
+        cp      '-'
+        jp      nz, wc_opt_chars
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jp      nz, wc_usage            ; "--x" is not an option
+        ld      hl, arg_idx             ; "--": files follow
+        inc     (hl)
+        jp      wc_files
+wc_opt_chars:
+        ld      a, (hl)
+        or      a
+        jp      z, wc_opt_next
+        cp      'l'
+        jr      nz, wo_w
+        ld      a, 1
+        ld      (sel_l), a
+        jr      wo_adv
+wo_w:
+        cp      'w'
+        jr      nz, wo_m
+        ld      a, 1
+        ld      (sel_w), a
+        jr      wo_adv
+wo_m:
+        cp      'm'
+        jr      nz, wo_c
+        ld      a, 1
+        ld      (sel_m), a
+        jr      wo_adv
+wo_c:
+        cp      'c'
+        jr      nz, wo_o
+        ld      a, 1
+        ld      (sel_c), a
+        jr      wo_adv
+wo_o:
+        cp      'o'
+        jp      nz, wc_usage
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      nz, wo_o_have           ; -oFILE
+        ld      a, (arg_idx)
+        inc     a
+        call    arg_nth                 ; -o FILE
+        jp      c, wc_usage
+        ld      (arg_output), hl
+        ld      hl, arg_idx
+        inc     (hl)
+        jr      wo_o_set
+wo_o_have:
+        ld      (arg_output), hl
+wo_o_set:
+        ld      a, 1
+        ld      (out_file), a
+        jp      wc_opt_next
+wo_adv:
+        inc     hl
+        jp      wc_opt_chars
+wc_opt_next:
+        ld      hl, arg_idx
+        inc     (hl)
+        jp      wc_opt_loop
+wc_files:
+        ld      a, (arg_idx)
+        ld      (file_idx), a
+        call    get_argc
+        ld      hl, file_idx
+        sub     (hl)
+        ld      (nfiles), a             ; may be 0: keyboard
+        jp      wc_run
+wc_inter:
+        ld      hl, msg_fileq
+        call    C_PRTMSG
+        ld      hl, namebuf2
+        ld      b, 48
+        call    C_GETLIN
+        ld      hl, namebuf2
+        ld      (inter_name), hl
+        ld      a, (hl)
+        cp      '-'
+        jp      nz, wc_i_out
+        ; optional flag token: "-l FILE"
+        inc     hl
+wi_flags:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, wi_flags_done
+        or      a
+        jp      z, wc_usage
+        cp      'l'
+        jr      nz, wi_w
+        ld      a, 1
+        ld      (sel_l), a
+        jr      wi_adv
+wi_w:
+        cp      'w'
+        jr      nz, wi_m
+        ld      a, 1
+        ld      (sel_w), a
+        jr      wi_adv
+wi_m:
+        cp      'm'
+        jr      nz, wi_c
+        ld      a, 1
+        ld      (sel_m), a
+        jr      wi_adv
+wi_c:
+        cp      'c'
+        jp      nz, wc_usage
+        ld      a, 1
+        ld      (sel_c), a
+wi_adv:
+        inc     hl
+        jr      wi_flags
+wi_flags_done:
+        inc     hl
+        ld      (inter_name), hl
+wc_i_out:
+        ld      hl, msg_outputq
+        call    C_PRTMSG
+        ld      hl, namebuf3
+        ld      b, 32
+        call    C_GETLIN
+        ld      hl, namebuf3
+        ld      a, (hl)
+        or      a
+        jp      z, wc_i2
+        ld      (arg_output), hl
+        ld      a, 1
+        ld      (out_file), a
+wc_i2:
+        xor     a
+        ld      (nfiles), a
+        ld      hl, (inter_name)
+        ld      a, (hl)
+        or      a
+        jp      z, wc_run               ; keyboard
+        ld      a, 1
+        ld      (nfiles), a
+        ld      (inter_file), a
+wc_run:
+        ; no selector flags: default lines/chars/bytes
+        ld      a, (sel_l)
+        ld      hl, sel_w
+        or      (hl)
+        ld      hl, sel_m
+        or      (hl)
+        ld      hl, sel_c
+        or      (hl)
+        jr      nz, wc_go
+        ld      a, 1
+        ld      (sel_l), a
+        ld      (sel_m), a
+        ld      (sel_c), a
+wc_go:
+        ld      a, (nfiles)
+        or      a
+        jp      nz, wc_file_loop
+        call    count_keyboard
+        ld      hl, 0
+        ld      (cur_name), hl
+        call    print_counts
+        jp      wc_flush
+wc_file_loop:
+        xor     a
+        ld      (file_i), a
+wfl_loop:
+        ld      a, (file_i)
+        ld      hl, nfiles
+        cp      (hl)
+        jp      nc, wfl_total
+        ld      a, (inter_file)
+        or      a
+        jr      nz, wfl_inter
+        ld      a, (file_idx)
+        ld      hl, file_i
+        add     a, (hl)
+        call    arg_nth
+        jr      wfl_have
+wfl_inter:
+        ld      hl, (inter_name)
+wfl_have:
+        ld      (cur_name), hl
+        call    count_file              ; carry = no file
+        jr      nc, wfl_ok
+        ld      hl, msg_nofile
+        call    C_PRTMSG
+        ld      hl, (cur_name)
+        call    print_screen
+        call    C_CRLF
+        jr      wfl_next
+wfl_ok:
+        call    add_totals
+        call    print_counts
+wfl_next:
+        ld      hl, file_i
+        inc     (hl)
+        jr      wfl_loop
+wfl_total:
+        ld      a, (nfiles)
+        cp      2
+        jp      c, wc_flush
+        ld      hl, tot_l                ; counts := totals
+        ld      de, cnt_l
+        ld      bc, 12
+        ldir
+        ld      hl, msg_total
+        ld      (cur_name), hl
+        call    print_counts
+wc_flush:
+        ld      a, (out_file)
+        or      a
+        ret     z
+        ld      hl, (arg_output)
+        ld      a, 'w'
+        call    CFIO_BASE + 4
+        jp      c, wc_nooutput
+        ld      hl, OUTBUF
+        ld      (rw_ptr), hl
+wf_lp:
+        ld      hl, (rw_ptr)
+        ld      de, (out_ptr)
+        or      a
+        sbc     hl, de
+        jr      nc, wf_done
+        ld      hl, (rw_ptr)
+        ld      a, (hl)
+        inc     hl
+        ld      (rw_ptr), hl
+        call    CFIO_BASE + 13          ; putc
+        jr      wf_lp
+wf_done:
+        call    CFIO_BASE + 7           ; close
+        ret     nc
+        ld      hl, msg_outerr
+        jp      C_PRTMSG
+wc_nocfio:
+        ld      hl, msg_nocfio
+        jp      C_PRTMSG
+wc_nooutput:
+        ld      hl, msg_nooutput
+        jp      C_PRTMSG
+wc_usage:
+        ld      hl, msg_usage
+        jp      C_PRTMSG
+
+; wc_error: HL = message. Aborts the run; buffered
+; -o output is discarded (nothing is written).
+wc_error:
+        ld      sp, (err_sp)
+        push    hl
+        ld      hl, msg_errpfx
+        call    C_PRTMSG
+        pop     hl
+        call    C_PRTMSG
+        jp      C_CRLF
+
+; ---------------------------------------------------------------
+; counting
+; ---------------------------------------------------------------
+; zero_bytes: HL = start, B = count
+zero_bytes:
+        ld      (hl), 0
+        inc     hl
+        djnz    zero_bytes
+        ret
+
+; reset_counts: cnt_* and the per-input state
+reset_counts:
+        ld      hl, cnt_l
+        ld      b, 12
+        call    zero_bytes
+        xor     a
+        ld      (in_word), a
+        ld      (sjis_lead), a
+        ld      (last_lf), a
+        ld      (any_byte), a
+        ret
+
+; inc24: HL -> 3-byte little-endian counter, ++
+inc24:
+        inc     (hl)
+        ret     nz
+        inc     hl
+        inc     (hl)
+        ret     nz
+        inc     hl
+        inc     (hl)
+        ret
+
+; add_totals: tot_* += cnt_* (four 24-bit adds)
+add_totals:
+        ld      hl, cnt_l
+        ld      de, tot_l
+        ld      b, 4
+at_lp:
+        push    bc
+        or      a
+        ld      a, (de)
+        adc     a, (hl)
+        ld      (de), a
+        inc     hl
+        inc     de
+        ld      a, (de)
+        adc     a, (hl)
+        ld      (de), a
+        inc     hl
+        inc     de
+        ld      a, (de)
+        adc     a, (hl)
+        ld      (de), a
+        inc     hl
+        inc     de
+        pop     bc
+        djnz    at_lp
+        ret
+
+; feed_byte: A = one input byte; update all counters.
+feed_byte:
+        ld      (cur_byte), a
+        ld      a, 1
+        ld      (any_byte), a
+        ld      hl, cnt_c
+        call    inc24                   ; bytes
+        ld      a, (cur_byte)
+        cp      10
+        jr      nz, fb_notlf
+        ld      hl, cnt_l
+        call    inc24                   ; lines
+        ld      a, 1
+        ld      (last_lf), a
+        jr      fb_word
+fb_notlf:
+        xor     a
+        ld      (last_lf), a
+fb_word:
+        ld      a, (cur_byte)
+        cp      ' '
+        jr      z, fb_sep
+        cp      9
+        jr      z, fb_sep
+        cp      13
+        jr      z, fb_sep
+        cp      10
+        jr      z, fb_sep
+        ld      a, (in_word)
+        or      a
+        jr      nz, fb_char
+        ld      a, 1
+        ld      (in_word), a
+        ld      hl, cnt_w
+        call    inc24                   ; words
+        jr      fb_char
+fb_sep:
+        xor     a
+        ld      (in_word), a
+fb_char:
+        ; Shift_JIS character counting
+        ld      a, (sjis_lead)
+        or      a
+        jr      z, fb_lead
+        xor     a
+        ld      (sjis_lead), a
+        ld      a, (cur_byte)            ; trail byte?
+        cp      040h
+        jr      c, fb_lead              ; no: count afresh
+        cp      07fh
+        jr      c, fb_trail             ; 40-7E
+        cp      080h
+        jr      c, fb_lead              ; 7F: no
+        cp      0fch + 1
+        jr      nc, fb_lead             ; FD-FF: no
+fb_trail:
+        ret                             ; second byte: no count
+fb_lead:
+        ld      hl, cnt_m
+        call    inc24                   ; characters
+        ld      a, (cur_byte)
+        cp      081h
+        ret     c                       ; 00-80: single
+        cp      09fh + 1
+        jr      c, fb_setlead           ; 81-9F: lead
+        cp      0e0h
+        ret     c                       ; A0-DF: single
+        cp      0fch + 1
+        ret     nc                       ; FD-FF: single
+fb_setlead:
+        ld      a, 1
+        ld      (sjis_lead), a
+        ret
+
+; finish_counts: a final partial line counts as a line
+finish_counts:
+        ld      a, (any_byte)
+        or      a
+        ret     z
+        ld      a, (last_lf)
+        or      a
+        ret     nz
+        ld      hl, cnt_l
+        jp      inc24
+
+; count_file: (cur_name) streamed through CFIO.
+; carry = open failure.
+count_file:
+        call    reset_counts
+        ld      hl, (cur_name)
+        ld      a, 'r'
+        call    CFIO_BASE + 4
+        ret     c
+cf_lp:
+        call    CFIO_BASE + 10          ; getc, HL = byte/-1
+        ld      a, h
+        cp      0ffh
+        jr      z, cf_eof
+        ld      a, l
+        call    feed_byte
+        jr      cf_lp
+cf_eof:
+        call    CFIO_BASE + 7           ; close
+        call    finish_counts
+        or      a
+        ret
+
+; count_keyboard: GETLIN lines until an empty line;
+; each line counted with one trailing LF.
+count_keyboard:
+        call    reset_counts
+ck_lp:
+        ld      hl, linebuf
+        ld      b, 255
+        call    C_GETLIN
+        or      a
+        jp      z, finish_counts        ; empty line: EOF
+        ld      hl, linebuf
+ck_chars:
+        ld      a, (hl)
+        or      a
+        jr      z, ck_lf
+        push    hl
+        call    feed_byte
+        pop     hl
+        inc     hl
+        jr      ck_chars
+ck_lf:
+        ld      a, 10
+        call    feed_byte
+        jr      ck_lp
+
+; ---------------------------------------------------------------
+; reporting
+; ---------------------------------------------------------------
+; print_counts: selected counters, space separated,
+; then the name when (cur_name) is non-null.
+print_counts:
+        ld      a, (sel_l)
+        or      a
+        jr      z, pc_w
+        ld      hl, cnt_l
+        call    out_dec24
+        call    out_space
+pc_w:
+        ld      a, (sel_w)
+        or      a
+        jr      z, pc_m
+        ld      hl, cnt_w
+        call    out_dec24
+        call    out_space
+pc_m:
+        ld      a, (sel_m)
+        or      a
+        jr      z, pc_c
+        ld      hl, cnt_m
+        call    out_dec24
+        call    out_space
+pc_c:
+        ld      a, (sel_c)
+        or      a
+        jr      z, pc_name
+        ld      hl, cnt_c
+        call    out_dec24
+        call    out_space
+pc_name:
+        ld      hl, (cur_name)
+        ld      a, h
+        or      l
+        jr      z, pc_crlf
+        call    out_str
+pc_crlf:
+        jp      out_crlf
+
+out_space:
+        ld      a, ' '
+        jp      out_char
+
+; out_dec24: HL -> 3-byte counter, decimal to output
+out_dec24:
+        ld      de, decbuf
+        ld      bc, 3
+        ldir
+        ld      bc, 0                   ; digit count
+od_lp:
+        push    bc
+        call    div10_24                ; decbuf /= 10, A = rem
+        pop     bc
+        add     a, '0'
+        push    af
+        inc     bc
+        ld      a, (decbuf)
+        ld      hl, decbuf + 1
+        or      (hl)
+        inc     hl
+        or      (hl)
+        jr      nz, od_lp
+od_out:
+        pop     af
+        call    out_char
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, od_out
+        ret
+
+; div10_24: decbuf (24-bit) -> quotient, A = remainder
+div10_24:
+        ld      hl, 0                   ; remainder
+        ld      b, 24
+d10_lp:
+        ld      a, (decbuf)             ; shift decbuf left,
+        sla     a                       ; carry into remainder
+        ld      (decbuf), a
+        ld      a, (decbuf + 1)
+        rla
+        ld      (decbuf + 1), a
+        ld      a, (decbuf + 2)
+        rla
+        ld      (decbuf + 2), a
+        adc     hl, hl                  ; remainder = 2*rem+bit
+        ld      de, 10
+        or      a
+        sbc     hl, de
+        jr      c, d10_no
+        ld      a, (decbuf)             ; quotient bit 1
+        or      1
+        ld      (decbuf), a
+        jr      d10_next
+d10_no:
+        add     hl, de                  ; restore remainder
+d10_next:
+        djnz    d10_lp
+        ld      a, l
+        ret
+
+; print_screen: HL = NUL-terminated string to screen
+print_screen:
+        ld      a, (hl)
+        or      a
+        ret     z
+        push    hl
+        call    C_CONOUT
+        pop     hl
+        inc     hl
+        jr      print_screen
+
+; ---------------------------------------------------------------
+; CFIO loading (the TinyAWK pattern, shared with
+; sed and grep)
+; ---------------------------------------------------------------
+cfio_ensure:
+        ld      a, (CFIO_BASE)
+        cp      'C'
+        jr      nz, cfe_load
+        ld      a, (CFIO_BASE + 1)
+        cp      'F'
+        ret     z                       ; resident
+cfe_load:
+        xor     a
+        ld      (CFIO_BASE), a
+        ld      (CFIO_BASE + 1), a
+        xor     a                       ; drive 0 = FD
+        ld      hl, DIRBUF
+        call    C_MINFO
+        ret     c
+        ld      a, (DIRBUF + 5)
+        ld      (cfe_nblk), a
+        xor     a
+        ld      (cfe_cur), a
+cfe_blk:
+        ld      a, (cfe_cur)
+        ld      e, a
+        ld      d, 0
+        ld      hl, 32
+        add     hl, de
+        ex      de, hl
+        ld      hl, DIRBUF
+        call    C_DREAD
+        ret     c
+        ld      hl, DIRBUF + 16
+        ld      b, 15
+        ld      a, (cfe_cur)
+        or      a
+        jr      z, cfe_lp
+        ld      hl, DIRBUF
+        ld      b, 16
+cfe_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, cfe_nx
+        push    hl
+        push    bc
+        ld      de, cfe_name
+        ld      b, 10
+cfe_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, cfe_dif
+        inc     hl
+        inc     de
+        djnz    cfe_cmp
+        pop     bc
+        pop     hl
+        jr      cfe_fd
+cfe_dif:
+        pop     bc
+        pop     hl
+cfe_nx:
+        ld      de, 16
+        add     hl, de
+        djnz    cfe_lp
+        ld      a, (cfe_cur)
+        inc     a
+        ld      (cfe_cur), a
+        ld      hl, cfe_nblk
+        cp      (hl)
+        jr      c, cfe_blk
+        scf
+        ret
+cfe_fd:
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                  ; de = first record
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)                  ; bc = size
+        ld      a, c
+        or      a
+        ld      a, b
+        jr      z, cfe_nc
+        inc     a
+cfe_nc:
+        ld      b, a                    ; b = record count
+        ld      hl, CFIO_BASE
+cfe_rd:
+        push    bc
+        push    de
+        push    hl
+        call    C_DREAD
+        pop     hl
+        pop     de
+        pop     bc
+        ret     c
+        inc     de
+        inc     h
+        djnz    cfe_rd
+        ld      a, (CFIO_BASE)
+        cp      'C'
+        jr      nz, cfe_bad
+        ld      a, (CFIO_BASE + 1)
+        cp      'F'
+        ret     z
+cfe_bad:
+        scf
+        ret
+cfe_name:
+        db      "CFIO      "
+cfe_nblk:
+        db      0
+cfe_cur:
+        db      0
+
+; out_char: A = character to the output (screen, or
+; the -o RAM buffer)
+out_char:
+        push    bc
+        push    de
+        push    hl
+        ld      b, a
+        ld      a, (out_file)
+        or      a
+        ld      a, b
+        jr      z, oc_scr
+        ld      hl, (out_ptr)
+        ld      (hl), a
+        inc     hl
+        ld      (out_ptr), hl
+        ld      de, OUTBUF + OUTMAX
+        or      a
+        sbc     hl, de
+        jr      c, oc_done
+        ld      hl, msg_outbig
+        jp      wc_error
+oc_scr:
+        call    C_CONOUT
+oc_done:
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+
+; out_str: HL = NUL-terminated string to the output
+out_str:
+        ld      a, (hl)
+        or      a
+        ret     z
+        push    hl
+        call    out_char
+        pop     hl
+        inc     hl
+        jr      out_str
+
+; out_crlf
+out_crlf:
+        ld      a, 13
+        call    out_char
+        ld      a, 10
+        jp      out_char
+
+; ---------------------------------------------------------------
+; messages and work areas
+; ---------------------------------------------------------------
+msg_banner:
+        db      "WC - COUNT (ROADMAP 218)", 13, 10, 0
+msg_usage:
+        db      "USAGE: G 4000 [-LWMC] [-O OUTPUT] FILE...", 13, 10, 0
+msg_nocfio:
+        db      "NO CFIO", 13, 10, 0
+msg_nofile:
+        db      "NO FILE: ", 0
+msg_nooutput:
+        db      "NO OUTPUT", 13, 10, 0
+msg_outerr:
+        db      "OUTPUT ERROR", 13, 10, 0
+msg_fileq:
+        db      "FILE? ", 0
+msg_outputq:
+        db      "OUTPUT? ", 0
+msg_total:
+        db      "total", 0
+msg_errpfx:
+        db      "WC ERR: ", 0
+msg_outbig:
+        db      "OUTPUT TOO LARGE", 0
+
+err_sp:         dw      0
+out_ptr:        dw      0
+arg_output:     dw      0
+cur_name:       dw      0
+inter_name:     dw      0
+rw_ptr:         dw      0
+arg_idx:        db      0
+file_idx:       db      0
+file_i:         db      0
+nfiles:         db      0
+inter_file:     db      0
+out_file:       db      0
+sel_l:          db      0
+sel_w:          db      0
+sel_m:          db      0
+sel_c:          db      0
+cur_byte:       db      0
+in_word:        db      0
+sjis_lead:      db      0
+last_lf:        db      0
+any_byte:       db      0
+cnt_l:          ds      3
+cnt_w:          ds      3
+cnt_m:          ds      3
+cnt_c:          ds      3
+tot_l:          ds      3
+tot_w:          ds      3
+tot_m:          ds      3
+tot_c:          ds      3
+decbuf:         ds      3
+
+namebuf2:       ds      48
+namebuf3:       ds      32
+linebuf:        ds      256

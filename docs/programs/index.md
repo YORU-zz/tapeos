@@ -30,6 +30,7 @@
 | [awk.md](awk.md) | AWK：TinyAWK（小さい AWK） |
 | [sed.md](sed.md) | SED：ストリームエディタ |
 | [grep.md](grep.md) | GREP：テキスト検索 |
+| [wc.md](wc.md) | WC：行数・文字数・バイト数カウント |
 
 ## ファイル・メディア系
 
