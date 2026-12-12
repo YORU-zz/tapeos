@@ -7,7 +7,7 @@
 ;
 ; The front registers its table at startup (shell.inc):
 ; HL = table address, A = offered version, B = capacity.
-; The core validates (version 2, capacity >= SVC_NENT)
+; The core validates (version 3, capacity >= SVC_NENT)
 ; and fills the table: header "SS" + version, then one JP
 ; entry per service, in the order of the SVC_* equates
 ; (common.inc). A mismatch returns carry set and leaves
@@ -105,6 +105,7 @@ svc_addr_list:
         dw      i_stub                  ; 15: single image: the front
                                         ; calls C_TDAT directly
         ENDIF
+        dw      sched_entry             ; 16: cooperative scheduler (161)
 
 ; ---------------------------------------------------------------
 ; svc_exec_addr: launch a routine with arguments (entry 0).

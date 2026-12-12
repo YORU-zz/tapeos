@@ -54,6 +54,14 @@ EXTRA = [
     ("cmdline", "cmdline", "command-line"),
     ("exit", "exit", "exit"),
     ("str2sym", "str2sym", "string->symbol"),
+    ("spawn", "spawn", "spawn"),
+    ("yield", "yield", "yield"),
+    ("semnew", "semnew", "sem-new"),
+    ("semwait", "semwait", "sem-wait"),
+    ("semsignal", "semsignal", "sem-signal"),
+    ("runtasks", "runtasks", "run-tasks"),
+    ("schedinit", "schedinit", "sched-init"),
+    ("taskstats", "taskstats", "task-stats"),
 ]
 
 MK_CONS = """mk_cons:

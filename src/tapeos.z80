@@ -92,3 +92,4 @@ EMMPOOL         equ     1               ; EMM named pool (roadmap 121):
         ENDIF
         include "src/extiocs_x1.inc"
         include "src/shellsvc.inc"
+        include "src/sched.inc"

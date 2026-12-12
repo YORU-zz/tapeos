@@ -100,8 +100,9 @@ C_SPOLL         equ     IOCS_BASE + 3 * I_SPOLL
 ; per machine in machine_*.inc (X1: work-page RAM 0E900h,
 ; MZ: work-page RAM 0CC00h, PC-8801: image storage).
 ; ---------------------------------------------------------------
-SVC_VERSION     equ     2               ; table version 2 (roadmap 163-S2)
-SVC_NENT        equ     16              ; entries in version 2
+SVC_VERSION     equ     3               ; table version 3 (roadmap 161:
+                                        ; entry 16 scheduler)
+SVC_NENT        equ     17              ; entries in version 3
 SVC_EXEC_ADDR   equ     SVCTBL + 3 + 3 * 0
 SVC_FS_LOAD     equ     SVCTBL + 3 + 3 * 1
 SVC_FS_BEGIN    equ     SVCTBL + 3 + 3 * 2
@@ -118,4 +119,5 @@ SVC_MM_FAT      equ     SVCTBL + 3 + 3 * 12
 SVC_DBG         equ     SVCTBL + 3 + 3 * 13 ; debug stub entry (S2)
 SVC_TP_SKIP     equ     SVCTBL + 3 + 3 * 14 ; tape skip (S2)
 SVC_TP_LOAD     equ     SVCTBL + 3 + 3 * 15 ; tape-data load into the front (S2)
+SVC_SCHED       equ     SVCTBL + 3 + 3 * 16 ; cooperative scheduler (roadmap 161)
 

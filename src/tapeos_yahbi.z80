@@ -122,3 +122,4 @@ ar_target: dw 0
         include "src/extiocs_x1.inc"
         include "src/cmd_mem.inc"
         include "src/shellsvc.inc"
+        include "src/sched.inc"

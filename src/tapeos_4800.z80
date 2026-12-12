@@ -73,3 +73,4 @@ TAPE4800        equ     1               ; 4800 bps tape (writer + reader)
         include "src/template_x1.inc"
         include "src/data_x1.inc"
         include "src/shellsvc.inc"
+        include "src/sched.inc"
