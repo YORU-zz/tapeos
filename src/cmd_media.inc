@@ -51,8 +51,18 @@ fl_nm:
         pop     hl
         djnz    fl_nm
 fl_nm_done:
+        ; roadmap 245: pad the name field to 12 columns so
+        ; the size/address columns line up. b = 10 - printed
+        ; (0 when the name filled all 10), so the spaces
+        ; needed are b + 2.
+        inc     b
+        inc     b
+fl_pad:
         ld      a, ' '
+        push    bc
         call    C_CONOUT
+        pop     bc
+        djnz    fl_pad
         pop     bc
         pop     hl
         push    hl
