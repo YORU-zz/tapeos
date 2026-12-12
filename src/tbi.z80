@@ -44,15 +44,16 @@ TBI_BUILD       equ     1               ; tbcore.inc seams
 OVLBASE         equ     0c800h          ; TBIOVL image
 OVLSIZE         equ     3328            ; ..0d4ffh (DIRBUF)
 OVL2BASE        equ     07000h          ; TBIOVL2 image (144)
-OVL2SIZE        equ     1536            ; ..075ffh (old BITMAP)
+OVL2SIZE        equ     1280            ; ..074ffh (FRANGE above)
 FRAGCODE        equ     0d740h          ; fragment code (128)
 FRAGLIT         equ     0d7c0h          ; fragment literals (128)
 VECTAB          equ     0d600h          ; Scheme vector table
 FRAGBUF         equ     0d640h          ; fragment / line text
-STUBS_RAM       equ     06a00h          ; JIT stubs (RAM-made)
-LINETAB         equ     06a60h          ; line offset table
-LINEMAX         equ     512             ; lines (LINETAB 1 KB)
-FRANGE          equ     06e60h          ; function line ranges
+STUBS_RAM       equ     06c00h          ; JIT stubs (RAM-made)
+LINETAB         equ     06c60h          ; line offset table
+LINEMAX         equ     464             ; lines (LINETAB 928 B;
+                                        ; roadmap 117 scratch shift)
+FRANGE          equ     07500h          ; function line ranges
 EDITSAVE        equ     06ea0h          ; edit rollback line
 
         org     04000h

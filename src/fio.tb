@@ -1,0 +1,90 @@
+/* fio.tb - TinyBASIC sample: the CFIO file functions
+   (roadmap 117).  Writes 600 pattern bytes to FIO.BIN
+   on the inserted disk (TOSD/FS1, CP/M, FAT12 or
+   Hu-BASIC; a CP/M write asks on the console first),
+   reads them back and verifies count and checksum.
+   With the argument 1 it also checks the spec 3.8
+   name mapping: the TOSD-style name ABCDEFGHIJ must
+   land as ABCDEFGH.IJ on a CP/M or FAT disk (Hu-BASIC
+   names are longer, so it stays ABCDEFGHIJ there and
+   the mapped reopen fails).  The .BIN extension keeps
+   the pattern binary-safe on Hu-BASIC, where .TXT
+   would be an Asc file ending at the first 00h/1Ah.  The program
+   waits for one typed number before opening anything,
+   so a session can swap the disk after CFIO has
+   loaded at entry.  Signature "TBRS" tag 13; words:
+   fopen-w, fclose, fopen-r, count, checksum, eof,
+   fopen-nosuch, map-char. */
+
+func void pw(int a, int v)
+    poke(a, v & 255)
+    poke(a + 1, (v >> 8) & 255)
+endfunc
+
+func int Main()
+    int h, i, c, n, sum, map, d
+    pw(0xE696, 0)               /* force-compile pw now:
+                                   TBI compiles on demand
+                                   from the source disk,
+                                   which is about to go */
+    print("FIO READY")
+    print()
+    d = input()                 /* disk-swap point */
+    h = fopen("FIO.BIN", 119)   /* 119 = 'w' */
+    pw(0xE688, h)
+    if h != 0 then
+        i = 0
+        while i < 600
+            d = fputc(i % 251, h)
+            i = i + 1
+        endwhile
+        pw(0xE68A, fclose(h))
+    else
+        pw(0xE68A, -9)
+    endif
+    h = fopen("FIO.BIN", 114)   /* 114 = 'r' */
+    pw(0xE68C, h)
+    n = 0
+    sum = 0
+    c = -9
+    if h != 0 then
+        c = fgetc(h)
+        while c >= 0
+            n = n + 1
+            sum = (sum + c) % 10000
+            c = fgetc(h)
+        endwhile
+        d = fclose(h)
+    endif
+    pw(0xE68E, n)
+    pw(0xE690, sum)
+    pw(0xE692, c)
+    pw(0xE694, fopen("NOSUCH.TXT", 114))
+    map = argval(0)
+    if map != 0 then
+        h = fopen("ABCDEFGHIJ", 119)
+        if h != 0 then
+            d = fputc(88, h)    /* 'X' */
+            d = fclose(h)
+            h = fopen("ABCDEFGH.IJ", 114)
+            if h != 0 then
+                pw(0xE696, fgetc(h))
+                d = fclose(h)
+            else
+                pw(0xE696, -2)
+            endif
+        else
+            pw(0xE696, -3)
+        endif
+    else
+        pw(0xE696, 0)
+    endif
+    poke(0xE680, 0x54)          /* 'T' */
+    poke(0xE681, 0x42)          /* 'B' */
+    poke(0xE682, 0x52)          /* 'R' */
+    poke(0xE683, 0x53)          /* 'S' */
+    poke(0xE684, 13)
+    print("FIO DONE")
+    print()
+    return 0
+endfunc

@@ -329,10 +329,12 @@ python3 tools/putfiles.py build/tinybasic.d88 --fs1 \
     build/tbiovl.bin TBIOVL 0xC800 \
     build/tbiovl2.bin TBIOVL2 0x7000 \
     build/scmcore.bin SCMCORE 0x9000 \
+    build/cfio.bin CFIO 0x9000 \
     src/fib.tb FIB.TB 0x8000 \
     src/calc.tb CALC.TB 0x8000 \
     src/game.tb GAME.TB 0x8000 \
-    src/scm.tb SCM.TB 0x8000
+    src/scm.tb SCM.TB 0x8000 \
+    src/fio.tb FIO.TB 0x8000
 python3 tools/mkd88.py build/bootstub.bin build/smallc.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles.py build/smallc.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \

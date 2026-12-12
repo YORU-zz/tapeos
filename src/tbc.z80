@@ -20,10 +20,10 @@
 ;
 ; Memory map:
 ;   04000h..        this program (code + data)
-;   06800h          DIRBUF: TOSD directory sector
-;   06900h          SECBUF: source sector buffer
-;   06a00h..075ffh  BITMAP: TOSR relocation bitmap
-;   07600h..07effh  symbol tables (scratch)
+;   06a00h          DIRBUF: TOSD directory sector
+;   06b00h          SECBUF: source sector buffer
+;   06c00h..        BITMAP: TOSR relocation bitmap
+;   07700h..07fffh  symbol tables (scratch)
 ;   08000h..        output file image (stub at 08000h,
 ;                   body at 0806dh), guarded to 0e000h
 
@@ -319,9 +319,13 @@ sv_diskfull:
 ; Emit pass setup: clear the bitmap, copy the stub.
 ; ---------------------------------------------------------------
 emit_setup:
+        ; clear only the bitmap's own bytes: the area
+        ; above it holds FRANGE / the symbol tables
+        ; (roadmap 117 scratch shift)
         ld      hl, BITMAP
         ld      de, BITMAP + 1
-        ld      bc, 0bffh
+        ld      bc, (bitmap_size)
+        dec     bc
         ld      (hl), 0
         ldir
         ld      hl, stubimg

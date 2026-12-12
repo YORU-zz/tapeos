@@ -41,9 +41,13 @@
 ;
 ; Memory map:
 ;   04000h..        this program (code + data)
-;   06800h          DIRBUF: TOSD directory sector
-;   06900h          SECBUF: source sector buffer
-;   06a00h..075ffh  BITMAP: TOSR relocation bitmap
+;   06a00h          DIRBUF: TOSD directory sector
+;   06b00h          SECBUF: source sector buffer
+;   06c00h..        BITMAP: TOSR relocation bitmap
+;                   (roadmap 117 shifted the scratch
+;                   up 512 bytes for the CFIO library
+;                   routines in libimg; the symbol
+;                   tables moved up 256 bytes)
 ;   08000h..        output file image (stub at 08000h,
 ;                   body at 0806dh), guarded to 0e000h
 
@@ -59,20 +63,20 @@ C_RREAD         equ     0e448h          ; IOCS 24 (RAMDISK read)
 C_RWRITE        equ     0e44bh          ; IOCS 25 (RAMDISK write)
 C_ARGADR        equ     0e460h          ; IOCS 32 (spec 1.6)
 
-DIRBUF          equ     06800h
-SECBUF          equ     06900h
-BITMAP          equ     06a00h
+DIRBUF          equ     06a00h
+SECBUF          equ     06b00h
+BITMAP          equ     06c00h
 TIDXBUF         equ     BITMAP          ; FS1 index sector:
                                         ; borrows the bitmap page
                                         ; (dead once emit is done;
                                         ; TBC consults it only
                                         ; inside save_file)
 ; symbol tables live in the tool scratch area (as in
-; NEWASM), not in the binary: 07600h..07effh
-gtab            equ     07600h          ; GMAX * 32
-ftab            equ     07a00h          ; FMAX * 32
-ltab            equ     07c00h          ; LMAX * 32
-labtab          equ     07e00h          ; LABMAX * 2
+; NEWASM), not in the binary: 07700h..07fffh
+gtab            equ     07700h          ; GMAX * 32
+ftab            equ     07b00h          ; FMAX * 32
+ltab            equ     07d00h          ; LMAX * 32
+labtab          equ     07f00h          ; LABMAX * 2
 ORIGIN          equ     08000h
 STUB_LEN        equ     109
 DIRREC          equ     32              ; FD directory record
@@ -1693,13 +1697,17 @@ lay_sizes:
         or      a
         sbc     hl, de
         jr      nc, lay_big             ; > 06000h: too big
-        ; Scheme cap (roadmap id 61): a program carrying
-        ; the embedded core must end below SCMBASE
-        ; (09000h): total_padded + gtotal <= 01000h above
-        ; ORIGIN.
+        ; Scheme / CFIO cap (roadmap id 61 / 117): a
+        ; program carrying the embedded core or the
+        ; CFIO module must end below 09000h:
+        ; total_padded + gtotal <= 01000h above ORIGIN.
         ld      a, 22
         call    used_test
+        jr      nz, lay_cap             ; NZ: cap applies
+        ld      a, 31
+        call    used_test
         jr      z, lay_mn               ; Z set: not used
+lay_cap:
         ld      hl, (total_padded)
         ld      de, (gtotal)
         add     hl, de
@@ -1780,6 +1788,29 @@ lsw_nx:
         inc     a
         ld      (lay_id), a
         jr      lsw_lp
+
+
+; er_hook: A = loader libid; emit CALL loader or three
+; NOPs (see the loader hooks in emit_rtentry).
+er_hook:
+        push    af
+        ld      a, (pass)
+        cp      2
+        jr      nz, erh_nop
+        pop     af
+        push    af
+        call    used_test
+        jr      z, erh_nop              ; Z set: not used
+        pop     af
+        jp      emit_call_lib           ; CALL loader
+erh_nop:
+        pop     af
+        ld      b, 3
+erh_nl:
+        xor     a
+        call    e_b
+        djnz    erh_nl
+        ret
 
 ; ---------------------------------------------------------------
 ; emit_library: copy the used routines into the body and
@@ -2094,31 +2125,25 @@ emit_rtentry:
         call    e_b
         ld      a, 0e1h
         call    e_b                     ; POP IX
-        ; Scheme hook (roadmap id 61): three bytes in
-        ; every entry -- NOPs, unless the closed used set
-        ; says the program carries the embedded Scheme
-        ; core, in which case they are a CALL to the
-        ; loader routine (libid 22, pulled in by the scm
-        ; routines' dependency anchors).  The measure
-        ; pass cannot know yet and emits the NOPs; both
-        ; forms are 3 bytes, so the passes agree on the
-        ; size.  (The hook sits before the heap-zero
-        ; block: the gtotal=0 shortcut must not skip it.)
-        ld      a, (pass)
-        cp      2
-        jr      nz, er_nop3
+        ; Loader hooks (roadmap id 61 / 117): three
+        ; bytes each in every entry -- NOPs, unless the
+        ; closed used set says the program carries the
+        ; embedded Scheme core (libid 22) or the CFIO
+        ; file module (libid 31), in which case they
+        ; are a CALL to the loader routine (pulled in
+        ; by the routines' dependency anchors).  The
+        ; measure pass cannot know yet and emits the
+        ; NOPs; both forms are 3 bytes, so the passes
+        ; agree on the size.  (The hooks sit before the
+        ; heap-zero block: the gtotal=0 shortcut must
+        ; not skip them.)  SCMCORE loads first; the
+        ; CFIO loader then refuses over a live "SC"
+        ; magic, so a program using both gets FOPEN
+        ; == 0 rather than a clobbered core.
         ld      a, 22
-        call    used_test
-        jr      z, er_nop3              ; Z set: not used
-        ld      a, 22
-        call    emit_call_lib           ; CALL x_scmload
-        jr      er_zchk
-er_nop3:
-        ld      b, 3
-er_nl:
-        xor     a
-        call    e_b
-        djnz    er_nl
+        call    er_hook
+        ld      a, 31
+        call    er_hook
 er_zchk:
         ld      hl, (gtotal)
         ld      a, h
@@ -3532,16 +3557,17 @@ pc_alp:
 pc_str:
         ; a string literal is allowed only as the first
         ; argument of SEVAL / SCALL (the Scheme text /
-        ; procedure name; libids 0feh / 0fdh); everywhere
-        ; else it stays E_STR as before
+        ; procedure name; libids 0feh / 0fdh) and of
+        ; FOPEN (the file name; libid 27, roadmap 117);
+        ; everywhere else it stays E_STR as before
         ld      a, (pc_n)
         or      a
         jr      nz, pc_strerr
         ld      a, (pc_libid)
-        cp      0feh
+        cp      27
         jr      z, pc_strgo
         cp      0fdh
-        jr      nz, pc_strerr
+        jr      c, pc_strerr
 pc_strgo:
         ld      a, 021h                 ; LD HL, literal
         call    e_b
@@ -4302,6 +4328,10 @@ exttab:
         db      24, 0, 1, "ARGC", 0
         db      25, 1, 1, "ARGPTR", 0
         db      26, 1, 1, "ARGVAL", 0
+        db      27, 2, 1, "FOPEN", 0
+        db      28, 1, 1, "FCLOSE", 0
+        db      29, 1, 1, "FGETC", 0
+        db      30, 2, 1, "FPUTC", 0
         db      0eeh
 
 ; the library tables (generated by tools/mklibtab.py)
@@ -4363,7 +4393,7 @@ gk_ret: db      0
 gk_fptr: dw     0
 gk_nargs: db    0
 used_mask: defs 4
-libaddr: defs   54              ; LIB_NROUT words (27 routines)
+libaddr: defs   64              ; LIB_NROUT words (32 routines)
 litbase: dw     0
 litcur: dw      0
 libbase: dw     0
