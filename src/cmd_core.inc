@@ -163,3 +163,104 @@ demo_g:
         call    C_PRTMSG
         ret
 
+
+; ---------------------------------------------------------------
+; L [expr...] - embedded Tiny Scheme (ESCM, roadmap 87)
+; Loads SCMCORE from the current drive to 09000h (once; a
+; resident copy with gate version >= 2 is reused, so
+; definitions persist across L sessions until (reinit) or
+; a program overwrites the area) and evaluates through the
+; gate's eval_print entry (+13), which prints each
+; top-level value.  With argument text the text is
+; evaluated once and the command returns (roadmap 82
+; convention); with no arguments it is a REPL (prompt
+; "scm> ", empty line returns to the shell).  The host
+; conout vector in the gate header (+16) is pointed at
+; IOCS CONOUT so printed values reach the screen.
+; NOTE: 09000h..0c7ffh is also the main-memory pool area
+; (spec 2.5) and the language hosts' Scheme seat; entering
+; L overwrites whatever pool/program data lived there,
+; the same price the language runtimes already pay.
+; ---------------------------------------------------------------
+cmd_scm:
+        call    skip_sp
+        ld      (scm_args), hl          ; argument text (or NUL)
+        call    scm_ensure
+        jp      c, shell_loop           ; message already shown
+        ld      hl, C_CONOUT
+        ld      (09010h), hl            ; gate conout vector
+        ld      hl, (scm_args)
+        ld      a, (hl)
+        or      a
+        jr      z, scm_repl
+        call    scm_eval                ; one-shot (82 form)
+        jp      shell_loop
+scm_repl:
+        ld      hl, msg_scmprm
+        call    C_PRTMSG
+        ld      hl, LINEBUF
+        ld      b, SCRW
+        call    C_GETLIN                ; a = length
+        or      a
+        jp      z, shell_loop           ; empty line: done
+        ld      hl, LINEBUF
+        call    scm_eval
+        jr      scm_repl
+
+; scm_eval: hl = text.  Evaluate+print; on error show
+; "ERR xx" (the gate error byte, hex).
+scm_eval:
+        call    0900dh                  ; gate_eval_print
+        ret     nc
+        ld      hl, msg_scmerr
+        call    C_PRTMSG
+        ld      a, (09003h)             ; gate error byte
+        call    C_HEXOUT
+        jp      C_CRLF
+
+; scm_ensure: make a gate-v2 SCMCORE resident at 09000h.
+; Carry set (with a message shown) when unavailable.
+scm_ensure:
+        call    scm_check
+        ret     nc                      ; resident already
+        ld      hl, scm_name
+        call    parse_name              ; NAMEBUF = "SCMCORE"
+        call    SVC_FS_LOAD
+        jr      c, scm_none
+        call    scm_check
+        jr      c, scm_none             ; wrong/old file
+        call    09004h                  ; gate_init
+        or      a
+        ret
+scm_none:
+        ld      hl, msg_noscm
+        call    C_PRTMSG
+        scf
+        ret
+
+; scm_check: carry clear iff "SC" magic and gate
+; version >= 2 sit at 09000h.
+scm_check:
+        ld      a, (09000h)
+        cp      'S'
+        jr      nz, scm_bad
+        ld      a, (09001h)
+        cp      'C'
+        jr      nz, scm_bad
+        ld      a, (09002h)
+        cp      2
+        jr      c, scm_bad
+        or      a
+        ret
+scm_bad:
+        scf
+        ret
+
+scm_name:
+        db      "SCMCORE", 0
+msg_scmprm:
+        db      "scm> ", 0
+msg_scmerr:
+        db      "ERR ", 0
+msg_noscm:
+        db      "NO SCMCORE", 13, 10, 0

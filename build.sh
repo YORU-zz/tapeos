@@ -245,7 +245,8 @@ python3 tools/putfiles.py build/shell.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
     build/shell-front.bin SHELL 0x4000 \
     build/epool.bin EPOOL 0xd000 \
-    build/gtledit-x1.bin GTLEDIT 0xe180
+    build/gtledit-x1.bin GTLEDIT 0xe180 \
+    build/scmcore.bin SCMCORE 0x9000
 python3 tools/mkd88.py build/bootstub.bin build/fd.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles.py build/fd.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \

@@ -103,6 +103,8 @@ cp_done:
         cp      'A'
         jp      z, cmd_append
         ENDIF
+        cp      'L'
+        jp      z, cmd_scm
         cp      'F'
         jp      z, cmd_fdlist
         cp      'W'

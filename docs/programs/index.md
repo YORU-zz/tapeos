@@ -25,6 +25,7 @@
 | [shell-n.md](shell-n.md) | N：常駐イメージ |
 | [shell-x.md](shell-x.md) | X：常駐デバッグスタブ |
 | [shell-k.md](shell-k.md) | K：漢字デモ |
+| [shell-l.md](shell-l.md) | L：埋め込み Scheme（ESCM） |
 
 ## ファイル・メディア系
 

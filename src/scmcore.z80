@@ -10,7 +10,7 @@
 ; up in ../scheme-call.md.
 ;
 ; The build assembles a generated variant of the core
-; (tools/mkscmcore.py): the primitive table holds the 48
+; (tools/mkscmcore.py): the primitive table holds the 49
 ; computation primitives -- the standalone program's console /
 ; tape / script / block-editor primitives are absent, so their
 ; names are simply unbound here -- and the loader-only data
@@ -19,27 +19,45 @@
 ; Memory map (fixed; the host program must stay below
 ; SCMBASE when it uses Scheme -- the language drivers enforce
 ; this with their E_BIG / layout checks):
-;   09000h..0b3ffh  this image (gate + core code + data)
-;   0b400h..0b9ffh  cons arena (384 cells x 4 bytes)
-;   0ba00h..0bfffh  atom arena (192 objects x 8 bytes)
-;   0c000h..0c3ffh  string arena (1024 bytes)
-;   0c400h..0c7ffh  gate private stack (grows down from
+;   09000h..0b4ffh  this image (gate + core code + data)
+;   0b500h..0baffh  cons arena (384 cells x 4 bytes)
+;   0bb00h..0c0ffh  atom arena (192 objects x 8 bytes)
+;   0c100h..0c4ffh  string arena (1024 bytes)
+;   0c500h..0c7ffh  gate private stack (grows down from
 ;                   SCM_STKTOP); also the dummy SCRBUF target
 ;                   of the dead standalone-only bodies.
+; (Roadmap 87 shifted the arenas up 0100h to make room for
+; the gate v2 entries below; arena sizes are unchanged and
+; the gate stack is 768 bytes.)
 ; No GC (same as TSLOAD): arenas are bump-allocated and reset
 ; by gate_init, which the host runtime calls once at program
 ; start.  Definitions persist across gate calls for the whole
 ; program run.
 ;
 ; Gate header (at SCMBASE):
-;   +0  "SC" magic          +2  gate version (1)
+;   +0  "SC" magic          +2  gate version (2)
 ;   +3  last-error byte     +4  JP gate_init
 ;   +7  JP gate_eval        +10 JP gate_call
+;   +13 JP gate_eval_print  +16 conout vector (host-writable)
+; Version 2 (roadmap 87) appends gate_eval_print and the
+; conout vector after the version 1 entries; version 1
+; hosts call the fixed +4/+7/+10 offsets and check only
+; the magic, so they are unaffected.  A host that wants
+; printed output stores its one-character output routine
+; (A = char, the IOCS CONOUT entry is the intended value)
+; at +16 after loading; the file image carries 0 there
+; (silent).  gate_init does not clear the vector.
 ; gate_init: no args.  Resets the Scheme world.  Carry set +
 ;   error byte on failure.
 ; gate_eval: HL = NUL-terminated Scheme text.  Evaluates all
 ;   top-level forms in order; HL = last value converted to a
 ;   host int; carry set + error byte on failure.
+; gate_eval_print: like gate_eval, but each top-level
+;   form's value is printed (write mode) followed by CRLF
+;   through the conout vector, and HL returns 0.  This is
+;   the shell L command's REPL entry: definitions, lists
+;   and strings print as themselves instead of failing
+;   the host-int conversion.
 ; gate_call: HL = NUL-terminated procedure name, DE = argv,
 ;   BC = argc.  argv holds the int arguments in REVERSE
 ;   order (argv[0] is the last argument) -- the order the
@@ -63,15 +81,15 @@
         org     09000h
 
 SCMBASE         equ     09000h
-CONS_BASE       equ     0b400h
-CONS_END        equ     0ba00h
-ATOM_BASE       equ     0ba00h
-ATOM_END        equ     0c000h
-STR_BASE        equ     0c000h
-STR_END         equ     0c400h
-SCRBUF          equ     0c400h          ; dead-code target only
+CONS_BASE       equ     0b500h
+CONS_END        equ     0bb00h
+ATOM_BASE       equ     0bb00h
+ATOM_END        equ     0c100h
+STR_BASE        equ     0c100h
+STR_END         equ     0c500h
+SCRBUF          equ     0c500h          ; dead-code target only
 SCRPSIZE        equ     256
-STAGE           equ     0c400h          ; dead-code target only
+STAGE           equ     0c500h          ; dead-code target only
 SCM_STKTOP      equ     0c800h
 
 T_SYM           equ     1
@@ -97,12 +115,15 @@ E_RESULT        equ     0fdh
 
 ; ---- gate header ----
         db      "SC"                    ; +0 magic
-        db      1                       ; +2 gate version
+        db      2                       ; +2 gate version
 gate_err:
         db      0                       ; +3 last-error byte
         jp      gate_init               ; +4
         jp      gate_eval               ; +7
         jp      gate_call               ; +10
+        jp      gate_eval_print         ; +13 (gate v2)
+gate_conout:
+        dw      0                       ; +16 conout vector
 
 ; ---- gate prologue / epilogue ----
 ; Every entry: clear the error byte, save the host's IX/IY on
@@ -160,8 +181,14 @@ gate_init:
         ld      hl, 0
         jp      gate_epok
 
-; ---- gate_eval ----
+; ---- gate_eval / gate_eval_print ----
 gate_eval:
+        xor     a
+        jr      gev_go
+gate_eval_print:
+        ld      a, 1
+gev_go:
+        ld      (gate_print), a
         xor     a
         ld      (gate_err), a
         ld      (gate_text), hl
@@ -182,8 +209,21 @@ gev_loop:
         ld      de, (genv)
         call    eval
         ld      (gate_result), hl
+        ld      a, (gate_print)
+        or      a
+        jr      z, gev_loop
+        ld      hl, (gate_result)
+        ld      a, 1                    ; write mode
+        call    print_val
+        call    con_crlf
         jr      gev_loop
 gev_done:
+        ld      a, (gate_print)
+        or      a
+        jr      z, gev_conv
+        ld      hl, 0
+        jp      gate_epok
+gev_conv:
         ld      hl, (gate_result)
         jp      gate_convert
 
@@ -286,18 +326,49 @@ gcv_nil:
         ld      hl, 0
         jp      gate_epok
 
-; ---- stubs for the standalone packaging's services ----
-; The core's printer and the (dead, table-less) standalone
-; primitives call these.  The embedded build has no console of
-; its own -- the host program owns the screen and keyboard --
-; so they are no-ops.  They are never reached through the
-; gate: the primitives that use them are not in the table.
+; ---- console output through the host's conout vector ----
+; The core's printer (print_val) writes through con_putc.
+; The embedded build has no console of its own -- the host
+; owns the screen -- so con_putc forwards A to the routine
+; whose address the host stored in the gate header (+16),
+; or drops the character when the vector is 0 (the file
+; image default; language hosts that never set it stay
+; silent exactly as before).  All registers are preserved,
+; matching the standalone con_putc contract.
 con_putc:
+        push    hl
+        push    de
+        push    bc
+        push    af
+        ld      hl, (gate_conout)
+        ld      a, h
+        or      l
+        jr      z, cpc_done             ; silent
+        pop     af
+        push    af
+        call    cpc_call
+cpc_done:
+        pop     af
+        pop     bc
+        pop     de
+        pop     hl
         ret
+cpc_call:
+        jp      (hl)
 con_puts:
-        ret
+        ld      a, (hl)
+        or      a
+        ret     z
+        inc     hl
+        push    hl
+        call    con_putc
+        pop     hl
+        jr      con_puts
 con_crlf:
-        ret
+        ld      a, 13
+        call    con_putc
+        ld      a, 10
+        jp      con_putc
 clrscr:
         ret
 kb_getkey:
@@ -325,6 +396,7 @@ gate_argv:      ds      2
 gate_argc:      ds      2
 gate_idx:       ds      2
 gate_list:      ds      2
+gate_print:     ds      1
 
 ; ---- the core itself (generated embedded variant) ----
         include "../build/scmcore-gen.inc"

@@ -2992,6 +2992,20 @@ p_clear:
 p_exitmenu:
         ld      sp, (save_sp)
         jp      menu
+; (reinit): reset the Scheme world to its initial state
+; (roadmap 87).  Arenas, symbol table, global environment
+; (primitive bindings included) and the RNG state all go
+; back to scheme_init state; every definition made so far
+; is discarded.  Returns #t.  Intended as a top-level
+; form: the reset reuses the arenas from their bases, so
+; an enclosing expression's data may be overwritten while
+; it continues -- the same caveat class as poke/call.
+p_reinit:
+        ld      a, h
+        or      l
+        jp      nz, throw_arity
+        call    scheme_init
+        jp      ret_true
 p_poke:
         call    pa_arg1
         ld      (op_a), hl
@@ -3964,7 +3978,7 @@ sn_or:          db      "or", 0
 sn_when:        db      "when", 0
 sn_else:        db      "else", 0
 
-PRIM_COUNT      equ     66
+PRIM_COUNT      equ     67
 prim_name_ptrs:
         dw      pn_cons, pn_car, pn_cdr, pn_setcar, pn_setcdr
         dw      pn_pairp, pn_nullp, pn_symp, pn_strp, pn_nump
@@ -3983,6 +3997,7 @@ prim_name_ptrs:
         dw      pn_blockref, pn_blockset
         dw      pn_blocksplice, pn_blockfind, pn_blockls
         dw      pn_random, pn_date, pn_time, pn_call
+        dw      pn_reinit
 prim_table:
         dw      p_cons, p_car, p_cdr, p_setcar, p_setcdr
         dw      p_pairp, p_nullp, p_symp, p_strp, p_nump
@@ -4001,6 +4016,7 @@ prim_table:
         dw      p_blockref, p_blockset
         dw      p_blocksplice, p_blockfind, p_blockls
         dw      p_random, p_date, p_time, p_call
+        dw      p_reinit
 pn_cons:        db      "cons", 0
 pn_car:         db      "car", 0
 pn_cdr:         db      "cdr", 0
@@ -4067,6 +4083,7 @@ pn_random:      db      "random", 0
 pn_date:        db      "date", 0
 pn_time:        db      "time", 0
 pn_call:        db      "call", 0
+pn_reinit:      db      "reinit", 0
 
 ; ===============================================================
 ; strings and data

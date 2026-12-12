@@ -43,6 +43,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 | J | G の別名 | [programs/shell-j.md](programs/shell-j.md) |
 | N | 常駐イメージ（X1標準ビルドのみ） | [programs/shell-n.md](programs/shell-n.md) |
 | X | 常駐デバッグスタブ（X1標準ビルドのみ） | [programs/shell-x.md](programs/shell-x.md) |
+| L | 埋め込み Scheme（ESCM） | [programs/shell-l.md](programs/shell-l.md) |
 | K | 漢字デモ（MZ・PC-8801のみ。X1ではディスクプログラム KANJI） | [programs/shell-k.md](programs/shell-k.md) |
 
 ### 機種・ビルド別対応表

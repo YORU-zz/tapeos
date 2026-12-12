@@ -268,4 +268,5 @@ msg_help_full:
         db      "C: DATE AND TIME   V: VERSION", 13, 10
         db      "N: MEMORY (EP.31)", 13, 10
         db      "X: RESIDENT DEBUG STUB", 13, 10
+        db      "L [EXPR]: EMBEDDED SCHEME (ESCM)", 13, 10
         db      "KANJI / HELP: DISK PROGRAMS (R + G 4000)", 0
