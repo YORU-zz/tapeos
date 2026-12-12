@@ -440,10 +440,9 @@ EX_FMT_SRC      equ     07503h  ; fmt_num input: pointer
 ; rendered - only the low 3 attribute bits are
 ; displayed safely, so there is no background
 ; colour), 6-7 reserved (write 0). Layout is
-; session state: CALC1 files do not carry it
-; (212 CALC2 will), and a sheet drawn with no
-; module resident keeps its layout - only
-; changing it needs EXCLAY.
+; carried by CALC2 sheet files (212, body code);
+; a sheet drawn with no module resident keeps
+; its layout - only changing it needs EXCLAY.
 EX_COLWID       equ     0c640h  ; 26 pitch bytes
 EX_ED_PROMPT    equ     07637h  ; line_input prompt ptr
 EX_LI_PRE       equ     07642h  ; line_input prefill ptr
@@ -452,8 +451,8 @@ EX_CFG_PITCH    equ     07692h  ; config pitch (default)
 ; --- LOADCSV / LOADIF (211) --------------------------------------
 ; The LOADCSV / LOADIF button forms moved from
 ; the body into the standard module (id 1) in
-; 211, funding the layout drawing; SEQ stays in
-; the body. They are served through the evaluator
+; 211, funding the layout drawing (SEQ followed
+; in 212). They are served through the evaluator
 ; entry in SX mode, button context only, exactly
 ; like GRAPH: with no standard module resident
 ; or registered they decline and the button
@@ -461,3 +460,43 @@ EX_CFG_PITCH    equ     07692h  ; config pitch (default)
 ; engage for a form - but a SEQ that runs a CSV
 ; file command first, or any earlier '/' X load
 ; or EMM registration, makes them work).
+
+; --- SEQ + paste transform (212) ---------------------------------
+; SEQ moved from the body into the standard module
+; (id 1) in 212, joining GRAPH / LOADCSV / LOADIF:
+; evaluator entry, SX mode, button context only,
+; decline untouched otherwise. A SEQ button with
+; no standard module resident or EMM-registered
+; reports ERROR, exactly like GRAPH (the file
+; command auto-load does not engage for a form).
+;
+; The paste reference-shifting transform ('/' P of
+; a formula cell, roadmap 208) moved from the body
+; into EXCLAY (id 4) as command-entry feature 3,
+; funding the CALC2 sheet format in the body (the
+; save format is essential-grade and stays body
+; code; editing aids are the eviction grade). The
+; body stub dispatches like '/' W and '/' F
+; (resident / EMM swap / EXCLAY auto-load), but on
+; unavailability the paste degrades to verbatim
+; instead of failing: the formula still pastes,
+; only the reference shifting is lost. Feature 3
+; reads the clipboard (EX_CLIPBUF: +0 type, +1
+; source row, +2 source col, +3 text length, +4
+; text) and the cursor (EX_CUR_ROW / EX_CUR_COL),
+; writes the shifted text to EX_LINEBUF and its
+; length to EX_PX_LEN, and returns A = 0, or
+; A = 1 when the result would exceed EX_MAXTEXT
+; (the body then reports ERROR and pastes
+; nothing, as the body transform did).
+EX_CLIPBUF      equ     0c800h  ; clipboard block (128)
+EX_PX_LEN       equ     076fbh  ; paste transform output len
+;
+; The move-after-entry setting prompt ('/' M)
+; also moved into EXCLAY in 212 as feature 4:
+; one key picks N/U/D/L/R (anything else keeps
+; the setting), stored as the letter in
+; EX_MV_MODE. The body applies the setting after
+; each entry, module or not. Result code 2
+; (silent) either way.
+EX_MV_MODE      equ     07460h  ; move-after-entry letter

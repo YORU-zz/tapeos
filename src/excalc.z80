@@ -1,12 +1,19 @@
 ; ---------------------------------------------------------------
 ; excalc.z80 - the EXCALC standard overlay module
-; (roadmap 224, grown in 225). Loaded by CALC's
+; (roadmap 224, grown in 225/211/212). Loaded by CALC's
 ; '/' X command into the overlay window, or
 ; auto-loaded by the body when an evicted feature
 ; is first used; see src/calc_ex.inc for the
 ; contract it is written against.
 ;
 ; Provided:
+;   - SEQ (212, evicted from the body to fund the
+;     CALC2 sheet format): the button form
+;     (SEQ form ...) evaluates each sub-form in
+;     order, value = the last one's (0 when empty),
+;     exactly as the body form did. Without this
+;     module the form declines and the button
+;     reports ERROR, like GRAPH.
 ;   - GRAPH (240, evicted from the body to fund
 ;     the EMM module-swap machinery): the button
 ;     form (GRAPH range ...) validates its operands
@@ -140,7 +147,7 @@ exc_fn:
         jp      z, ef_load_gate
         cp      5
         jr      z, ef_maybe_graph
-        ; the word must be MIN or MAX (tok_len 3)
+        ; the word must be MIN, MAX or SEQ (len 3)
         cp      3
         scf
         ret     nz
@@ -149,7 +156,32 @@ exc_fn:
         jr      nc, ef_min
         ld      de, mm_str_max
         call    ef_word
+        jr      nc, ef_max
+        ld      de, mm_str_seq
+        call    ef_word
         ret     c
+        call    ef_sx_button
+        ret     c
+        ; SEQ: value 0, then each operand in order
+        call    mm_fpzero
+ef_sq_lp:
+        call    mm_skipsp       ; a = char, hl = p_ptr
+        cp      ')'
+        jr      z, ef_sq_end    ; consume ')', value
+                                ; stays the last operand
+        or      a
+        scf
+        ret     z
+        ld      a, EX_SVC_SXOPERAND
+        call    svc
+        ld      a, (EX_P_ERR)
+        or      a
+        scf
+        ret     nz
+        jr      ef_sq_lp
+ef_sq_end:
+        jr      ef_consume      ; carry clear from cp
+ef_max:
         ld      a, 1                    ; MAX
         jp      ef_go
 ef_min:
@@ -159,6 +191,8 @@ mm_str_min:
         db      "MIN", 0
 mm_str_max:
         db      "MAX", 0
+mm_str_seq:
+        db      "SEQ", 0
 ; ef_maybe_graph: tok_len 5 in SX mode may be the
 ; GRAPH button form; anything else declines with
 ; tokbuf and (p_ptr) untouched.
@@ -186,26 +220,28 @@ ef_g_lp:
         ret     nz
         jr      ef_g_lp
 ef_g_end:
-        ld      hl, (EX_P_PTR)
-        inc     hl
-        ld      (EX_P_PTR), hl
+        call    ef_consume
         ld      a, 1
         ld      (EX_GRAPH_REQ), a
         jp      mm_fpzero
 mm_str_graph:
         db      "GRAPH", 0
+; ef_consume: advance (EX_P_PTR) past the current
+; char (a closing paren); flags preserved.
+ef_consume:
+        ld      hl, (EX_P_PTR)
+        inc     hl
+        ld      (EX_P_PTR), hl
+        ret
 
 ; ef_sx_button: carry set unless SX mode inside
 ; a button fire (the button-form gate).
 ef_sx_button:
-        ld      a, (mm_sx)
-        or      a
+        ld      a, (mm_sx)              ; both flags are
+        ld      hl, EX_IN_BUTTON        ; 0/1, so AND is
+        and     (hl)                    ; the gate test
         scf
-        ret     z                       ; infix: decline
-        ld      a, (EX_IN_BUTTON)
-        or      a
-        scf
-        ret     z                       ; buttons only
+        ret     z                       ; decline
         or      a
         ret
 

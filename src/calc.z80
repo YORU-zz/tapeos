@@ -808,8 +808,7 @@ erase_cur:
         ld      hl, (n_cells)
         dec     hl
         ld      (n_cells), hl
-        ld      a, 1
-        ld      (dirty), a
+        call    set_dirty
         call    recalc_all
         jp      draw_all
 
@@ -3963,9 +3962,12 @@ sx_word:
         or      a
         jr      z, pf_err
         ; special forms?
-        ld      de, str_seq
-        call    tok_eq
-        jp      z, sx_seq
+        ; (212) SEQ moved to the standard module
+        ; with the other button forms (GRAPH /
+        ; LOADCSV / LOADIF); it reaches the
+        ; evaluator hook below. Without the module
+        ; resident or EMM-registered a SEQ button
+        ; is ERROR, like GRAPH.
         ; (211) LOADCSV / LOADIF moved to the
         ; standard module with the CSV code they
         ; drive; they reach the evaluator hook.
@@ -4023,8 +4025,6 @@ te_lp:
         jr      nz, te_lp
         ret
 
-str_seq:
-        db      "SEQ", 0
 str_cell:
         db      "CELL", 0
 str_col:
@@ -4199,30 +4199,6 @@ so_form:
         ld      (sx_n), a
         pop     af
         ld      (cb_op), a
-        ret
-
-; sx_seq: evaluate each sub-form in order.
-sx_seq:
-        ld      a, (in_button)
-        or      a
-        jp      z, pf_err
-        ld      hl, fpacc
-        call    w_zero
-sxq_lp:
-        call    skip_sp
-        call    peek_ch
-        cp      ')'
-        jr      z, sxq_end
-        or      a
-        jp      z, pf_err
-        call    sx_operand
-        call    chk_err
-        ret     c
-        jr      sxq_lp
-sxq_end:
-        ld      hl, (p_ptr)
-        inc     hl
-        ld      (p_ptr), hl
         ret
 
 ; (239) (COL ref) / (ROW ref) / (CELL col row):
@@ -5367,12 +5343,10 @@ classify_store:
         call    num_parse_str
         jr      nc, cls_num
         ld      a, T_LABEL
-        ld      (sc_type), a
-        jp      set_cell
+        jr      cls_st
 cls_num:
         ld      a, T_NUM
-        ld      (sc_type), a
-        jp      set_cell
+        jr      cls_st
 cls_form:
         ld      a, T_FORM
         jr      cls_skip1
@@ -5380,21 +5354,29 @@ cls_labp:
         ld      a, T_LABEL
 cls_skip1:
         ld      (sc_type), a
+        call    sc_adv
+        jp      set_cell
+cls_sx:
+        ld      a, T_FORM
+        jr      cls_st
+cls_btn:
+        call    btn_norm
+        ld      a, T_BUTTON
+cls_st:
+        ld      (sc_type), a
+        jp      set_cell
+
+; sc_adv: advance (sc_src) one byte and drop
+; (sc_len) by one; a = new length (z when 0),
+; hl = new (sc_src).
+sc_adv:
+        ld      hl, (sc_src)
         inc     hl
         ld      (sc_src), hl
         ld      a, (sc_len)
         dec     a
         ld      (sc_len), a
-        jp      set_cell
-cls_sx:
-        ld      a, T_FORM
-        ld      (sc_type), a
-        jp      set_cell
-cls_btn:
-        call    btn_norm
-        ld      a, T_BUTTON
-        ld      (sc_type), a
-        jp      set_cell
+        ret
 ; cls_amp (239): '&NAME expr' binds NAME to the
 ; target cell (f_row)/(f_col) and stores expr as
 ; usual; '&NAME' alone binds NAME to the cell's
@@ -5409,12 +5391,7 @@ cls_btn:
 ; no parse is live, and the CSV module's field
 ; parser does not use tokbuf).
 cls_amp:
-        ld      hl, (sc_src)
-        inc     hl                      ; past '&'
-        ld      (sc_src), hl
-        ld      a, (sc_len)
-        dec     a
-        ld      (sc_len), a
+        call    sc_adv                  ; past '&'
         ld      de, tokbuf
         xor     a
         ld      (tok_len), a
@@ -5429,11 +5406,9 @@ cla_sc:
         jr      c, cla_dn
         ld      (de), a
         inc     de
-        inc     hl
-        ld      (sc_src), hl
-        ld      a, (sc_len)
-        dec     a
-        ld      (sc_len), a
+        push    de
+        call    sc_adv
+        pop     de
         ld      a, (tok_len)
         inc     a
         ld      (tok_len), a
@@ -5501,9 +5476,10 @@ cla_zr:
         xor     a
         ld      (de), a
         pop     hl
-        ld      a, (NAMECNT)
-        inc     a
-        ld      (NAMECNT), a
+        push    hl                      ; entry ptr
+        ld      hl, NAMECNT
+        inc     (hl)
+        pop     hl
 cla_bind:
         ld      de, 8
         add     hl, de
@@ -5521,11 +5497,7 @@ cla_sp:
         ld      a, (hl)
         cp      ' '
         jp      nz, classify_store      ; store remainder
-        inc     hl
-        ld      (sc_src), hl
-        ld      a, (sc_len)
-        dec     a
-        ld      (sc_len), a
+        call    sc_adv
         jr      cla_sp
 cla_err:
         ld      hl, msg_err
@@ -5550,12 +5522,7 @@ cla_err:
 ; The record and CALC1 formats carry text
 ; opaquely, so the separator survives save/load.
 btn_norm:
-        ld      hl, (sc_src)
-        inc     hl
-        ld      (sc_src), hl            ; drop the '>'
-        ld      a, (sc_len)
-        dec     a
-        ld      (sc_len), a
+        call    sc_adv                  ; drop the '>'
         ret     z                       ; just ">": empty
         ld      b, a                    ; b = length
         ld      c, 0                    ; c = '(' offset
@@ -5686,8 +5653,7 @@ ed_go:
         ld      (sc_len), a
         call    cur_to_f
         call    classify_store
-        ld      a, 1
-        ld      (dirty), a
+        call    set_dirty
         call    recalc_all
         ld      a, (ed_endk)
         cp      009h
@@ -5757,7 +5723,7 @@ as_cp:
         ld      (ed_len), a
         call    name_from_line          ; LINEBUF -> NAMEBUF
         ret     c                       ; empty name: fresh sheet
-        call    sheet_load
+        call    sheet_read_core
         jr      c, as_fail
         call    name_to_cur
         xor     a
@@ -5909,21 +5875,16 @@ bf_p0:
         jr      z, bf_ok
         ld      hl, msg_graph
         ld      a, A_OK
-        call    set_msg
-        jr      draw_and_loop
+        jp      msg_loop
 bf_ok:
         ld      hl, msg_ok
         ld      a, A_OK
-        call    set_msg
-        jp      draw_and_loop
+        jp      msg_loop
 bf_err:
         xor     a
         ld      (in_button), a
 bf_err2:
-        ld      hl, msg_err
-        ld      a, A_ERR
-        call    set_msg
-        jp      draw_and_loop
+        jp      cp_err
 
 msg_ok:
         db      "OK", 0
@@ -6045,8 +6006,7 @@ cfo_f2:
         ld      a, (cf_flags)
         and     4
         jr      z, cfo_f3
-        ld      a, 1
-        ld      (dirty), a
+        call    set_dirty
 cfo_f3:
         ld      a, (cf_flags)
         and     0ch
@@ -6055,13 +6015,11 @@ cfo_f3:
 cfo_msg:
         ld      hl, (cf_okmsg)
         ld      a, A_OK
-        call    set_msg
-        jp      draw_and_loop
+        jp      msg_loop
 cfo_fail:
         ld      hl, (cf_failmsg)
         ld      a, A_ERR
-        call    set_msg
-        jp      draw_and_loop
+        jp      msg_loop
 
 cmd_save:
         ld      hl, cfblk_save
@@ -6079,10 +6037,10 @@ cmd_import:
 ; parameter blocks: prompt, action, ok msg, fail
 ; msg, flags (see cmd_fileop).
 cfblk_save:
-        dw      str_p_save, sheet_save, msg_saved, msg_ioerr
+        dw      str_p_save, sheet_write_core, msg_saved, msg_ioerr
         db      3
 cfblk_load:
-        dw      str_p_load, sheet_load, msg_loaded, msg_nofile
+        dw      str_p_load, sheet_read_core, msg_loaded, msg_nofile
         db      0bh
 cfblk_exp:
         dw      str_p_exp, csv_export, msg_exported, msg_ioerr
@@ -6518,8 +6476,7 @@ cmd_clear:
         ld      (dirty), a
         ld      hl, msg_cleared
         ld      a, A_OK
-        call    set_msg
-        jp      draw_and_loop
+        jp      msg_loop
 str_clearq:
         db      "CLEAR ALL? (Y/N)", 0
 
@@ -6574,14 +6531,12 @@ cmd_grab:
 cg_ok:
         ld      hl, msg_copied
         ld      a, A_OK
-        call    set_msg
-        jp      draw_and_loop
+        jp      msg_loop
 
 cp_err:
         ld      hl, msg_err
         ld      a, A_ERR
-        call    set_msg
-        jp      draw_and_loop
+        jp      msg_loop
 
 ; cmd_paste: '/' P - paste the clipboard cell at
 ; the cursor, replacing any cell there.
@@ -6608,332 +6563,39 @@ cmd_paste:
         ld      (sc_len), a
         jr      cp_store
 cp_form:
-        call    paste_xform
-        jr      c, cp_err               ; would exceed MAXTEXT
+        ; (212) the reference-shifting transform
+        ; lives in EXCLAY (feature 3), evicted to
+        ; fund the CALC2 format in the body. When
+        ; the module is unavailable (file missing
+        ; or a foreign module resident without an
+        ; EMM registration) the paste degrades to
+        ; verbatim - the formula still pastes,
+        ; only the shifting is lost.
+        ld      a, 3                    ; feature: paste
+        call    lay_core
+        cp      0ffh
+        jr      z, cp_verb              ; unavailable
+        or      a
+        jr      nz, cp_err              ; would exceed MAXTEXT
         ld      hl, LINEBUF
         ld      (sc_src), hl
         ld      a, (px_len)
+        ld      (sc_len), a
+        jr      cp_store
+cp_verb:
+        ld      hl, CLIPTEXT
+        ld      (sc_src), hl
+        ld      a, (CLIPBUF + 3)
         ld      (sc_len), a
 cp_store:
         call    cur_to_f
         call    set_cell
         jr      c, cp_err               ; pool full
-        ld      a, 1
-        ld      (dirty), a
+        call    set_dirty
         call    recalc_all
         ld      hl, msg_pasted
         ld      a, A_OK
-        call    set_msg
-        jp      draw_and_loop
-
-; paste_xform: CLIPTEXT -> LINEBUF, shifting
-; relative references by (pt_dr)/(pt_dc). Sets
-; (px_len); carry set when the result would
-; exceed MAXTEXT (the output is then incomplete
-; and the caller abandons the paste).
-paste_xform:
-        ld      hl, CLIPTEXT
-        ld      (px_sp), hl
-        ld      hl, LINEBUF
-        ld      (px_dp), hl
-        ld      a, (CLIPBUF + 3)
-        ld      (px_rem), a
-        xor     a
-        ld      (px_len), a
-px_lp:
-        ld      a, (px_rem)
-        or      a
-        ret     z
-        ld      hl, (px_sp)
-        ld      a, (hl)
-        cp      '"'
-        jr      z, px_str
-        cp      '$'
-        jr      z, px_word
-        call    is_alnum                ; carry clear = word char
-        jr      nc, px_word
-        call    px_take                 ; any other byte
-        ret     c
-        jr      px_lp
-
-; px_putc: emit a at (px_dp); carry set when the
-; output is already MAXTEXT long.
-px_putc:
-        push    af
-        ld      a, (px_len)
-        cp      MAXTEXT
-        jr      z, px_ovf
-        inc     a
-        ld      (px_len), a
-        ld      hl, (px_dp)
-        pop     af
-        ld      (hl), a
-        inc     hl
-        ld      (px_dp), hl
-        or      a
-        ret
-px_ovf:
-        pop     af
-        scf
-        ret
-
-; px_take: copy the byte at (px_sp) to the
-; output, advancing the input.
-px_take:
-        ld      hl, (px_sp)
-        ld      a, (hl)
-        inc     hl
-        ld      (px_sp), hl
-        ld      hl, px_rem
-        dec     (hl)
-        jr      px_putc
-
-; px_str: a "..." string literal, copied
-; verbatim (an unterminated one runs to the end
-; of the text, as sx_string would reject it at
-; evaluation time anyway).
-px_str:
-        call    px_take                 ; opening quote
-        ret     c
-px_str_lp:
-        ld      a, (px_rem)
-        or      a
-        ret     z
-        ld      hl, (px_sp)
-        ld      a, (hl)
-        cp      '"'
-        jr      z, px_str_dn
-        call    px_take
-        ret     c
-        jr      px_str_lp
-px_str_dn:
-        call    px_take                 ; closing quote
-        ret     c
-        jr      px_lp
-
-; px_word: a maximal run of word characters
-; ([0-9A-Za-z$], the same run read_word reads).
-; Runs of at most 5 bytes get the reference
-; check ([$]A[$]99 is the longest reference);
-; anything else is copied verbatim.
-px_word:
-        ld      hl, (px_sp)
-        ld      b, 0                    ; b = run length
-        ld      a, (px_rem)
-        ld      c, a                    ; c = input left
-pxw_ml:
-        ld      a, c
-        or      a
-        jr      z, pxw_md
-        ld      a, (hl)
-        cp      '$'
-        jr      z, pxw_mc
-        call    is_alnum
-        jr      c, pxw_md               ; run ends here
-pxw_mc:
-        inc     hl
-        inc     b
-        dec     c
-        jr      pxw_ml
-pxw_md:
-        ld      a, b
-        ld      (rr_n), a               ; (px_rn) run length
-        cp      6
-        jr      nc, px_cpy              ; too long for a reference
-        call    px_tryref
-        jr      c, px_cpy               ; not a reference
-        jp      px_refout
-
-; px_cpy: copy the (px_rn)-byte run verbatim.
-px_cpy:
-        ld      a, (rr_n)
-        ld      b, a
-pxc_lp:
-        call    px_take
-        ret     c
-        djnz    pxc_lp
-        jp      px_lp
-
-; px_tryref: does the (px_rn)-byte run at (px_sp)
-; match [$] letter [$] digits exactly, with the
-; row in 1..99 (the ref_read grammar, 8-bit
-; accumulation included)? Yes: (t_col) = column
-; 0..25, (t_row) = row 0..98, (rr_f) bit0/bit1 =
-; the column/row '$' flags; carry clear.
-px_tryref:
-        ld      hl, (px_sp)
-        ld      a, (rr_n)
-        ld      c, a                    ; c = run bytes left
-        xor     a
-        ld      (rr_f), a
-        ld      a, (hl)
-        cp      '$'
-        jr      nz, pxt_l
-        ld      a, 1
-        ld      (rr_f), a
-        inc     hl
-        dec     c
-        jr      z, pxt_no
-pxt_l:
-        ld      a, (hl)
-        call    fold_a
-        cp      'A'
-        jr      c, pxt_no
-        cp      'Z' + 1
-        jr      nc, pxt_no
-        sub     'A'
-        ld      (t_col), a
-        inc     hl
-        dec     c
-        jr      z, pxt_no               ; no digits
-        ld      a, (hl)
-        cp      '$'
-        jr      nz, pxt_d
-        ld      a, (rr_f)
-        or      2
-        ld      (rr_f), a
-        inc     hl
-        dec     c
-        jr      z, pxt_no               ; no digits
-pxt_d:
-        xor     a
-        ld      (t_row), a              ; value so far
-        ld      d, 0                    ; d = digit count
-pxt_dl:
-        ld      a, c
-        or      a
-        jr      z, pxt_fin
-        ld      a, (hl)
-        cp      '0'
-        jr      c, pxt_no               ; junk inside the run
-        cp      '9' + 1
-        jr      nc, pxt_no
-        inc     hl
-        dec     c
-        sub     '0'
-        ld      b, a
-        ld      a, (t_row)
-        add     a, a
-        ld      e, a
-        add     a, a
-        add     a, a
-        add     a, e                    ; *10
-        add     a, b
-        ld      (t_row), a
-        inc     d
-        jr      pxt_dl
-pxt_fin:
-        ld      a, d
-        or      a
-        jr      z, pxt_no               ; no digits
-        ld      a, (t_row)
-        or      a
-        jr      z, pxt_no               ; row 0
-        cp      MAXROW + 1
-        jr      nc, pxt_no              ; row over 99
-        dec     a
-        ld      (t_row), a              ; 0-based
-        or      a
-        ret
-pxt_no:
-        scf
-        ret
-
-; px_refout: the run is a reference. Shift the
-; axes that carry no '$'; an unchanged or
-; off-sheet result keeps the original bytes.
-px_refout:
-        ld      a, (rr_f)
-        and     1
-        jr      nz, pxr_cf              ; column fixed
-        ld      a, (t_col)
-        ld      hl, pt_dc
-        add     a, (hl)
-        jr      pxr_cs
-pxr_cf:
-        ld      a, (t_col)
-pxr_cs:
-        ld      (px_ncol), a
-        ld      a, (rr_f)
-        and     2
-        jr      nz, pxr_rf              ; row fixed
-        ld      a, (t_row)
-        ld      hl, pt_dr
-        add     a, (hl)
-        jr      pxr_rs
-pxr_rf:
-        ld      a, (t_row)
-pxr_rs:
-        ld      (px_nrow), a
-        ; unchanged? keep the original bytes
-        ld      a, (px_ncol)
-        ld      hl, t_col
-        cp      (hl)
-        jr      nz, pxr_ch
-        ld      a, (px_nrow)
-        ld      hl, t_row
-        cp      (hl)
-        jp      z, px_cpy
-pxr_ch:
-        ld      a, (px_ncol)
-        cp      MAXCOL
-        jp      nc, px_cpy              ; off sheet: verbatim
-        ld      a, (px_nrow)
-        cp      MAXROW
-        jp      nc, px_cpy
-        ; consume the run from the input
-        ld      hl, (px_sp)
-        ld      a, (rr_n)
-        ld      e, a
-        ld      d, 0
-        add     hl, de
-        ld      (px_sp), hl
-        ld      a, (px_rem)
-        sub     e
-        ld      (px_rem), a
-        ; emit the canonical form: ['$'] L ['$'] rr
-        ld      a, (rr_f)
-        and     1
-        jr      z, pxr_l
-        ld      a, '$'
-        call    px_putc
-        ret     c
-pxr_l:
-        ld      a, (px_ncol)
-        add     a, 'A'
-        call    px_putc
-        ret     c
-        ld      a, (rr_f)
-        and     2
-        jr      z, pxr_d
-        ld      a, '$'
-        call    px_putc
-        ret     c
-pxr_d:
-        ld      a, (px_nrow)
-        inc     a                       ; 1..99
-        cp      10
-        jr      c, pxr_1
-        ld      b, '0' - 1
-pxr_tl:
-        inc     b
-        sub     10
-        jr      nc, pxr_tl
-        add     a, 10                   ; a = ones
-        ld      c, a
-        ld      a, b
-        call    px_putc
-        ret     c
-        ld      a, c
-        add     a, '0'
-        call    px_putc
-        ret     c
-        jp      px_lp
-pxr_1:
-        add     a, '0'
-        call    px_putc
-        ret     c
-        jp      px_lp
+        jp      msg_loop
 
 cmd_button:
         ld      hl, str_p_btn
@@ -6974,12 +6636,10 @@ cb_go:
         ld      (sc_type), a
         call    cur_to_f
         call    set_cell
-        ld      a, 1
-        ld      (dirty), a
+        call    set_dirty
         ld      hl, msg_btnset
         ld      a, A_OK
-        call    set_msg
-        jp      draw_and_loop
+        jp      msg_loop
 str_p_btn:
         db      "BUTTON: ", 0
 
@@ -7000,29 +6660,14 @@ cmd_drive:
         jp      bf_err
 
 ; cmd_move: '/' M - set the direction the cursor
-; moves after a cell entry is confirmed. The prompt
-; shows the current setting (patched into the
-; string); one key picks N/U/D/L/R (case folded),
-; anything else keeps the current setting. The
-; setting lives in (mv_mode) as the letter itself
-; and is kept for the session only.
+; moves after a cell entry is confirmed. (212) The
+; setting UI lives in EXCLAY (feature 4), with the
+; other setting prompts; (mv_mode) itself and
+; apply_mv stay in the body, so the setting works
+; with no module resident once made.
 cmd_move:
-        ld      a, (mv_mode)
-        ld      (str_mv_cur), a
-        ld      hl, str_p_move
-        call    row24_msg
-        call    KEYIN
-        call    fold_a
-        call    mv_index
-        jp      c, draw_and_loop
-        ld      a, b
-        ld      (mv_mode), a
-        jp      draw_and_loop
-str_p_move:
-        db      "MOVE: "
-str_mv_cur:
-        db      'R'
-        db      " (N/U/D/L/R)", 0
+        ld      a, 4                    ; feature: move
+        jp      lay_dispatch
 
 ; mv_index: a = direction letter -> a = index into
 ; mv_letters (0..4), letter preserved in b; carry
@@ -7094,17 +6739,16 @@ cmd_goto:
         call    clr_pre
         call    line_input
         jp      c, draw_and_loop
-        ld      hl, LINEBUF
-        ld      de, FORMBUF
         ld      a, (ed_len)
         or      a
         jp      z, draw_and_loop
-        ld      b, 0
-        ld      c, a
-        ldir
+        ld      e, a
+        ld      d, 0
+        ld      hl, LINEBUF
+        add     hl, de
         xor     a
-        ld      (de), a
-        ld      hl, FORMBUF
+        ld      (hl), a                 ; NUL-terminate
+        ld      hl, LINEBUF
         ld      (p_ptr), hl
         call    ref_read
         jp      c, draw_and_loop
@@ -7534,19 +7178,52 @@ srg_have:
         ret
 
 ; ---------------------------------------------------------------
-; Sheet save / load. Format "CALC1": magic, u16 cell
-; count, then per cell row, col, type, text length,
-; text bytes. Every cell keeps its source text, so a
-; save -> load -> save cycle is byte-identical.
+; Sheet save / load (212: CALC2). Format: magic
+; "CALC1" or "CALC2", u16 cell count, then per
+; cell row, col, type, text length, text bytes.
+; Every cell keeps its source text, so a save ->
+; load -> save cycle is byte-identical. CALC2 is
+; written only when the sheet carries extension
+; information (named cells, non-default column
+; widths, cell formats); otherwise the file is
+; CALC1 exactly as before (automatic downgrade),
+; so plain sheets stay readable by old CALC. A
+; CALC2 file appends extension blocks after the
+; cell section, always all three in this order:
+;   type 1: column widths, len 26, the pitch
+;           bytes (field width + 1 gap, 4..20)
+;   type 2: cell formats, len 2 + 3*n, u16 n,
+;           then {row, col, format byte} entries
+;           (format 0 cells are not written)
+;   type 3: named cells, len 2 + 11*n, u16 n,
+;           then the 11-byte name-table entries
+;           verbatim {name[8] NUL-padded, row,
+;           col, reserved}
+; Block header is type u8 + length u16. The
+; reader accepts the blocks in any order, skips
+; unknown types by length (forward compatibility:
+; future extensions add block types, not a CALC3),
+; and treats EOF at a block boundary as the end.
+; Old CALC reading CALC2 fails on the magic digit
+; before pools_clear, so the current sheet is
+; untouched. STORE/MERGE (210) stay CALC1: they
+; move a cell subset, and the extension state is
+; sheet-global, so it does not travel with them.
 ; ---------------------------------------------------------------
 
-; sheet_write_core: stream the sheet out. (st_extra)
-; != 0 appends the resume block. Carry = fail.
+; sheet_write_core: stream the sheet out.
+; Carry = fail.
 sheet_write_core:
         call    stream_open_write
-        jr      c, shw_fail
+        jp      c, shw_fail
+        call    c2_scan                ; (c2_flag),
+                                        ; (sh_cnt) = formats
         ld      hl, str_calc1
-        call    sw_str5
+        ld      b, 4
+        call    sw_strn
+        ld      a, (c2_flag)
+        add     a, '1'
+        call    sw_putc
         ld      hl, (n_cells)
         ld      a, l
         call    sw_putc
@@ -7595,6 +7272,85 @@ shw_nx:
         ld      (sh_i), hl
         jr      shw_lp
 shw_tail:
+        ld      a, (c2_flag)
+        or      a
+        jp      z, shw_close            ; plain: CALC1
+        ; block 1: column widths
+        ld      a, 1
+        ld      hl, 26
+        call    sw_blk_hdr
+        ld      hl, COLWID
+        ld      b, MAXCOL
+        call    sw_strn
+        ; block 2: cell formats, len 2 + 3*n
+        ld      hl, (sh_cnt)
+        ld      d, h
+        ld      e, l
+        add     hl, hl
+        add     hl, de
+        inc     hl
+        inc     hl
+        ld      a, 2
+        call    sw_blk_hdr
+        ld      hl, (sh_cnt)
+        call    sw_u16
+        ld      hl, 0
+        ld      (sh_i), hl
+c2w_lp:
+        ld      hl, (sh_i)
+        ld      de, (pool_next)
+        or      a
+        sbc     hl, de
+        jr      nc, c2w_nm
+        ld      hl, (sh_i)
+        call    rec_ptr
+        push    hl
+        pop     ix
+        ld      a, (ix + R_TYPE)
+        or      a
+        jr      z, c2w_nx
+        ld      a, (ix + R_FMT)
+        or      a
+        jr      z, c2w_nx
+        ld      a, (ix + R_ROW)
+        call    sw_putc
+        ld      a, (ix + R_COL)
+        call    sw_putc
+        ld      a, (ix + R_FMT)
+        call    sw_putc
+c2w_nx:
+        ld      hl, (sh_i)
+        inc     hl
+        ld      (sh_i), hl
+        jr      c2w_lp
+c2w_nm:
+        ; block 3: named cells, len 2 + 11*n
+        ld      a, (NAMECNT)
+        ld      l, a
+        ld      h, 0
+        ld      d, h
+        ld      e, l
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; 8n
+        add     hl, de
+        add     hl, de
+        add     hl, de                  ; 11n
+        push    hl
+        inc     hl
+        inc     hl
+        ld      a, 3
+        call    sw_blk_hdr
+        ld      a, (NAMECNT)
+        call    sw_putc
+        xor     a
+        call    sw_putc                 ; count u16
+        pop     bc                      ; 11n bytes
+        ld      a, b
+        or      c
+        jr      z, shw_close
+        ld      hl, NAMETAB
+        call    sw_blk_mem
 shw_close:
         call    stream_close_write
         ret
@@ -7602,9 +7358,92 @@ shw_fail:
         scf
         ret
 
-; sw_str5: write exactly 5 bytes from hl.
-sw_str5:
-        ld      b, 5
+; c2_scan (212): (c2_flag) = 1 when the sheet
+; carries extension information (any named cell,
+; any column pitch off the config pitch, any
+; nonzero cell format); (sh_cnt) = the number of
+; format entries block 2 will hold.
+c2_scan:
+        ld      hl, 0
+        ld      (sh_cnt), hl
+        ld      (sh_i), hl
+        xor     a
+        ld      (c2_flag), a
+        ld      a, (NAMECNT)
+        or      a
+        jr      z, c2s_w
+        ld      a, 1
+        ld      (c2_flag), a
+c2s_w:
+        ld      hl, COLWID
+        ld      b, MAXCOL
+        ld      a, (cfg_pitch)
+c2s_wl:
+        cp      (hl)
+        jr      nz, c2s_wf
+        inc     hl
+        djnz    c2s_wl
+        jr      c2s_cells
+c2s_wf:
+        ld      a, 1
+        ld      (c2_flag), a
+c2s_cells:
+        ld      hl, (sh_i)
+        ld      de, (pool_next)
+        or      a
+        sbc     hl, de
+        ret     nc
+        ld      hl, (sh_i)
+        call    rec_ptr
+        push    hl
+        pop     ix
+        ld      a, (ix + R_TYPE)
+        or      a
+        jr      z, c2s_nx
+        ld      a, (ix + R_FMT)
+        or      a
+        jr      z, c2s_nx
+        ld      a, 1
+        ld      (c2_flag), a
+        ld      hl, (sh_cnt)
+        inc     hl
+        ld      (sh_cnt), hl
+c2s_nx:
+        ld      hl, (sh_i)
+        inc     hl
+        ld      (sh_i), hl
+        jr      c2s_cells
+
+; sw_blk_hdr: write a block header, a = type,
+; hl = payload length.
+sw_blk_hdr:
+        push    hl
+        call    sw_putc
+        pop     hl
+; sw_u16: write hl little-endian.
+sw_u16:
+        ld      a, l
+        call    sw_putc
+        ld      a, h
+        jp      sw_putc
+
+; sw_blk_mem: write bc bytes from hl.
+sw_blk_mem:
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        push    bc
+        call    sw_putc
+        pop     bc
+        pop     hl
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, sw_blk_mem
+        ret
+
+; sw_strn: write b bytes from hl.
+sw_strn:
 sw5_lp:
         ld      a, (hl)
         inc     hl
@@ -7618,13 +7457,18 @@ sw5_lp:
 str_calc1:
         db      "CALC1"
 
-; sheet_read_core: stream a sheet in (pools are
-; cleared first). If a resume block follows, it is
-; applied. Carry set on failure.
+; sheet_read_core: stream a sheet in. The magic
+; is checked before pools_clear, so a foreign or
+; newer-format file leaves the current sheet
+; untouched. CALC1 and CALC2 are both accepted;
+; CALC2 extension blocks are applied after the
+; cell section. Carry set on failure (a file cut
+; short inside the cell section or a block leaves
+; the partial sheet, as CALC1 truncation did).
 sheet_read_core:
         call    stream_open_read
-        jr      c, shw_fail
-        ld      b, 5
+        jp      c, shw_fail
+        ld      b, 4
         ld      hl, str_calc1
 shr_mg:
         push    hl
@@ -7632,16 +7476,28 @@ shr_mg:
         call    sr_getc
         pop     bc
         pop     hl
-        jr      c, shw_fail
+        jp      c, shw_fail
         cp      (hl)
-        jr      nz, shw_fail
+        jp      nz, shw_fail
         inc     hl
         djnz    shr_mg
+        call    sr_getc                 ; version digit
+        jp      c, shw_fail
+        cp      '1'
+        jr      z, shr_v1
+        cp      '2'
+        jp      nz, shw_fail            ; newer: refuse
+        ld      a, 1
+        jr      shr_v
+shr_v1:
+        xor     a
+shr_v:
+        ld      (c2_flag), a
         call    sr_getc
-        jr      c, shw_fail
+        jp      c, shw_fail
         ld      (sh_cnt), a
         call    sr_getc
-        jr      c, shw_fail
+        jp      c, shw_fail
         ld      (sh_cnt + 1), a
         call    pools_clear
 shr_lp:
@@ -7652,16 +7508,16 @@ shr_lp:
         dec     hl
         ld      (sh_cnt), hl
         call    sr_getc
-        jr      c, shw_fail
+        jp      c, shw_fail
         ld      (f_row), a
         call    sr_getc
-        jr      c, shw_fail
+        jp      c, shw_fail
         ld      (f_col), a
         call    sr_getc
-        jr      c, shw_fail
+        jp      c, shw_fail
         ld      (sc_type), a
         call    sr_getc
-        jr      c, shw_fail
+        jp      c, shw_fail
         ld      (sc_len), a
         ld      hl, CELLBUF
         ld      (shr_p), hl
@@ -7672,7 +7528,7 @@ shr_tl:
         push    bc
         call    sr_getc
         pop     bc
-        jr      c, shw_fail
+        jp      c, shw_fail
         ld      hl, (shr_p)
         ld      (hl), a
         inc     hl
@@ -7684,14 +7540,200 @@ shr_set:
         call    set_cell
         jr      shr_lp
 shr_tail:
-        call    adjust_view
+        ld      a, (c2_flag)
+        or      a
+        jr      z, shr_done             ; CALC1: no blocks
+shr_blk:
+        call    sr_getc                 ; block type
+        jr      c, shr_done             ; EOF: end of blocks
+        ld      (ce_mr), a              ; (212) block type
+        call    shr_u16                 ; payload length
+        jp      c, shw_fail
+        ld      (shr_p), hl             ; bytes remaining
+        ld      a, (ce_mr)
+        cp      1
+        jr      z, shr_b_wid
+        cp      2
+        jr      z, shr_b_fmt
+        cp      3
+        jp      z, shr_b_nm
+        ; unknown type: skip by length
+shr_skip_blk:
+        call    shr_skip
+        jp      c, shw_fail
+        jr      shr_blk
+shr_done:
+        call    adjust_view             ; widths may
+                                        ; have changed
         or      a
         ret
 
-sheet_save:
-        jp      sheet_write_core
-sheet_load:
-        jp      sheet_read_core
+; shr_u16: read a little-endian u16 into hl.
+; Carry set at EOF / error.
+shr_u16:
+        call    sr_getc
+        ret     c
+        ld      l, a
+        push    hl
+        call    sr_getc
+        pop     hl
+        ret     c
+        ld      h, a
+        or      a
+        ret
+
+; shr_skip: skip (shr_p) stream bytes.
+shr_skip:
+        ld      hl, (shr_p)
+        ld      a, h
+        or      l
+        ret     z
+        dec     hl
+        ld      (shr_p), hl
+        call    sr_getc
+        ret     c
+        jr      shr_skip
+
+; shr_sub: (shr_p) -= de (block bytes consumed).
+shr_sub:
+        ld      hl, (shr_p)
+        or      a
+        sbc     hl, de
+        ld      (shr_p), hl
+        ret
+
+; block 1: column widths. A payload that is not
+; exactly 26 bytes is skipped whole (a future
+; width block may differ); each pitch is range
+; checked, out-of-range bytes fall back to the
+; config pitch so a corrupt file cannot break
+; the drawing.
+shr_b_wid:
+        ld      hl, (shr_p)
+        ld      a, h
+        or      a
+        jr      nz, shr_skip_blk
+        ld      a, l
+        cp      MAXCOL
+        jr      nz, shr_skip_blk
+        ld      hl, COLWID
+        ld      b, MAXCOL
+shr_wl:
+        push    hl
+        push    bc
+        call    sr_getc
+        pop     bc
+        pop     hl
+        jp      c, shw_fail
+        cp      4
+        jr      c, shr_wd
+        cp      21
+        jr      c, shr_ws
+shr_wd:
+        ld      a, (cfg_pitch)
+shr_ws:
+        ld      (hl), a
+        inc     hl
+        djnz    shr_wl
+        jp      shr_blk
+
+; block 2: cell formats. Entries for cells that
+; do not exist are ignored; leftover payload
+; bytes are skipped.
+shr_b_fmt:
+        call    shr_u16                 ; entry count
+        jp      c, shw_fail
+        ld      (sh_cnt), hl
+        ld      de, 2
+        call    shr_sub
+shr_f_lp:
+        ld      hl, (sh_cnt)
+        ld      a, h
+        or      l
+        jr      z, shr_skip_blk
+        dec     hl
+        ld      (sh_cnt), hl
+        call    sr_getc
+        jp      c, shw_fail
+        ld      (f_row), a
+        call    sr_getc
+        jp      c, shw_fail
+        ld      (f_col), a
+        call    sr_getc
+        jp      c, shw_fail
+        ld      (ce_mc), a              ; (212) format byte
+        ld      de, 3
+        call    shr_sub
+        call    find_cell
+        jr      c, shr_f_lp             ; no such cell
+        ld      a, (ce_mc)
+        ld      (ix + R_FMT), a
+        jr      shr_f_lp
+
+; block 3: named cells, 11-byte entries verbatim.
+; Entries past the 32-name table or pointing off
+; the sheet are read and dropped.
+shr_b_nm:
+        call    shr_u16                 ; entry count
+        jp      c, shw_fail
+        ld      (sh_cnt), hl
+        ld      de, 2
+        call    shr_sub
+        xor     a
+        ld      (NAMECNT), a
+shr_n_lp:
+        ld      hl, (sh_cnt)
+        ld      a, h
+        or      l
+        jp      z, shr_skip_blk
+        dec     hl
+        ld      (sh_cnt), hl
+        ld      hl, CELLBUF
+        ld      b, 11
+shr_n_rd:
+        push    hl
+        push    bc
+        call    sr_getc
+        pop     bc
+        pop     hl
+        jp      c, shw_fail
+        ld      (hl), a
+        inc     hl
+        djnz    shr_n_rd
+        ld      de, 11
+        call    shr_sub
+        ld      a, (CELLBUF + 8)        ; row
+        cp      MAXROW
+        jr      nc, shr_n_lp            ; off sheet: drop
+        ld      a, (CELLBUF + 9)        ; col
+        cp      MAXCOL
+        jr      nc, shr_n_lp
+        ld      a, (NAMECNT)
+        cp      NAME_MAX
+        jr      nc, shr_n_lp            ; table full: drop
+        ; slot = NAMETAB + count * 11
+        ld      l, a
+        ld      h, 0
+        ld      d, h
+        ld      e, l
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, de
+        add     hl, de
+        add     hl, de
+        ld      de, NAMETAB
+        add     hl, de
+        ex      de, hl
+        ld      hl, CELLBUF
+        ld      bc, 11
+        ldir
+        push    hl                      ; entry ptr
+        ld      hl, NAMECNT
+        inc     (hl)
+        pop     hl
+        jr      shr_n_lp
+
 
 ; ---------------------------------------------------------------
 ; CSV export / import (roadmap 225): evicted to the
@@ -7789,6 +7831,40 @@ cmd_width:
 cmd_format:
         ld      a, 2                    ; feature: format
 lay_dispatch:
+        call    lay_core
+        cp      0ffh
+        jr      z, lay_noexc2
+        or      a
+        jr      z, lay_ok
+        cp      2
+        jp      z, draw_and_loop        ; silent cancel
+        ld      hl, msg_err
+        ld      a, A_ERR
+        jr      lay_msg
+lay_ok:
+        ld      hl, msg_ok
+        ld      a, A_OK
+        jr      lay_msg
+lay_noexc2:
+        ld      hl, msg_noexclay
+        ld      a, A_ERR
+lay_msg:
+msg_loop:
+        call    set_msg
+        jp      draw_and_loop
+
+; set_dirty: mark unsaved changes.
+set_dirty:
+        ld      a, 1
+        ld      (dirty), a
+        ret
+; lay_core: dispatch feature A to EXCLAY (resident,
+; EMM swap, or auto-load). Returns the module's
+; result code in A, or 0ffh when the module is
+; unavailable. (212: feature 3 is the paste
+; transform, called by cmd_paste, which degrades
+; to a verbatim paste on 0ffh instead of failing.)
+lay_core:
         push    af                      ; feature code
         ld      a, (OVL_ID)
         cp      4
@@ -7811,25 +7887,11 @@ lay_dispatch:
                                         ; in the EXCLAY file
 lay_call:
         pop     af                      ; a = feature code
-        call    OVL_CMD                 ; a = result code
-        or      a
-        jr      z, lay_ok
-        cp      2
-        jp      z, draw_and_loop        ; silent cancel
-        ld      hl, msg_err
-        ld      a, A_ERR
-        jr      lay_msg
-lay_ok:
-        ld      hl, msg_ok
-        ld      a, A_OK
-        jr      lay_msg
+        jp      OVL_CMD                 ; a = result code
 lay_noexc:
         pop     af
-        ld      hl, msg_noexclay
-        ld      a, A_ERR
-lay_msg:
-        call    set_msg
-        jp      draw_and_loop
+        ld      a, 0ffh                 ; unavailable
+        ret
 str_exclay:
         db      "EXCLAY    "
 msg_noexclay:
@@ -8003,7 +8065,7 @@ sr_pos           equ     07657h
 sh_i             equ     07658h
 sh_cnt           equ     0765ah
 shr_p            equ     0765ch
-st_extra         equ     0765eh
+c2_flag          equ     0765eh          ; (212) CALC2 in/out
 ce_mr            equ     0765fh
 ce_mc            equ     07660h
 ce_r             equ     07661h

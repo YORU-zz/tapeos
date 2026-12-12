@@ -1,6 +1,7 @@
 ; ---------------------------------------------------------------
 ; exclay.z80 - the EXCLAY overlay module (roadmap
-; 211): the layout setting UI for CALC, module
+; 211, grown in 212): the layout setting UI for
+; CALC plus the paste reference transform, module
 ; id 4. Loaded by CALC's '/' X command into the
 ; overlay window, or auto-loaded by the body when
 ; '/' W or '/' F is first used; see
@@ -11,8 +12,7 @@
 ; a sheet keeps drawing with its layout when no
 ; module is resident, and only changing it needs
 ; this module (the reduced-operation principle).
-; Layout is session state; CALC1 files do not
-; carry it yet (212 CALC2 will).
+; Layout is carried by CALC2 sheet files (212).
 ;
 ; Command entry features (dispatched by the body
 ; stubs, result code in A: 0 = OK, 1 = ERROR,
@@ -29,6 +29,16 @@
 ;      encoding). ESC or any other key cancels.
 ;      An empty cell has no record to carry a
 ;      format, so '/' F there is an ERROR.
+;   3  '/' P of a formula cell (212): shift the
+;      clipboard formula's relative references by
+;      the grab -> paste delta into EX_LINEBUF,
+;      length to EX_PX_LEN. A = 0 done, A = 1 the
+;      result would exceed EX_MAXTEXT. When this
+;      module is unavailable the body pastes
+;      verbatim instead of failing.
+;   4  '/' M (212): move-after-entry direction
+;      prompt; one key N/U/D/L/R sets EX_MV_MODE,
+;      anything else keeps it. Silent (2).
 ; There is no background colour: only the low
 ; 3 attribute bits are displayed safely, so the
 ; format byte's reverse bit (bit 5) is reserved
@@ -80,6 +90,10 @@ lay_cmd:
         jr      z, lay_width
         dec     a
         jp      z, lay_format
+        dec     a
+        jp      z, lay_paste
+        dec     a
+        jp      z, lay_move
         ld      a, 1                    ; unknown feature
         ret
 
@@ -232,6 +246,431 @@ lf_cancel:
         ret
 lay_str_fmt:
         db      "FMT L/C/R/A ALIGN 0-7 COLOR", 0
+
+; ---------------------------------------------------------------
+; '/' P transform (212, evicted from the body to
+; fund the CALC2 format): clipboard formula text
+; -> EX_LINEBUF, shifting relative references by
+; the grab -> paste delta; '$' axes stay fixed,
+; string literals are protected, a reference the
+; shift pushes off the sheet keeps its original
+; text. A = 0 with EX_PX_LEN set; A = 1 when the
+; result would exceed EX_MAXTEXT (output then
+; incomplete, the body pastes nothing). This is
+; the body's former implementation, moved
+; unchanged in behaviour.
+; ---------------------------------------------------------------
+lay_paste:
+        ld      a, (EX_CUR_ROW)
+        ld      hl, EX_CLIPBUF + 1
+        sub     (hl)
+        ld      (px_dr), a              ; row delta (signed)
+        ld      a, (EX_CUR_COL)
+        ld      hl, EX_CLIPBUF + 2
+        sub     (hl)
+        ld      (px_dc), a              ; col delta (signed)
+        ld      hl, EX_CLIPBUF + 4
+        ld      (px_sp), hl
+        ld      hl, EX_LINEBUF
+        ld      (px_dp), hl
+        ld      a, (EX_CLIPBUF + 3)
+        ld      (px_rem), a
+        xor     a
+        ld      (EX_PX_LEN), a
+        call    px_lp
+        ld      a, 1
+        ret     c                       ; would exceed MAXTEXT
+        xor     a
+        ret
+px_lp:
+        ld      a, (px_rem)
+        or      a
+        ret     z
+        ld      hl, (px_sp)
+        ld      a, (hl)
+        cp      '"'
+        jr      z, px_str
+        cp      '$'
+        jr      z, px_word
+        call    px_alnum                ; carry clear = word char
+        jr      nc, px_word
+        call    px_take                 ; any other byte
+        ret     c
+        jr      px_lp
+
+; px_putc: emit a at (px_dp); carry set when the
+; output is already EX_MAXTEXT long.
+px_putc:
+        push    af
+        ld      a, (EX_PX_LEN)
+        cp      EX_MAXTEXT
+        jr      z, px_ovf
+        inc     a
+        ld      (EX_PX_LEN), a
+        ld      hl, (px_dp)
+        pop     af
+        ld      (hl), a
+        inc     hl
+        ld      (px_dp), hl
+        or      a
+        ret
+px_ovf:
+        pop     af
+        scf
+        ret
+
+; px_take: copy the byte at (px_sp) to the
+; output, advancing the input.
+px_take:
+        ld      hl, (px_sp)
+        ld      a, (hl)
+        inc     hl
+        ld      (px_sp), hl
+        ld      hl, px_rem
+        dec     (hl)
+        jr      px_putc
+
+; px_str: a "..." string literal, copied
+; verbatim (an unterminated one runs to the end
+; of the text, as sx_string would reject it at
+; evaluation time anyway).
+px_str:
+        call    px_take                 ; opening quote
+        ret     c
+px_str_lp:
+        ld      a, (px_rem)
+        or      a
+        ret     z
+        ld      hl, (px_sp)
+        ld      a, (hl)
+        cp      '"'
+        jr      z, px_str_dn
+        call    px_take
+        ret     c
+        jr      px_str_lp
+px_str_dn:
+        call    px_take                 ; closing quote
+        ret     c
+        jr      px_lp
+
+; px_word: a maximal run of word characters
+; ([0-9A-Za-z$], the same run read_word reads).
+; Runs of at most 5 bytes get the reference
+; check ([$]A[$]99 is the longest reference);
+; anything else is copied verbatim.
+px_word:
+        ld      hl, (px_sp)
+        ld      b, 0                    ; b = run length
+        ld      a, (px_rem)
+        ld      c, a                    ; c = input left
+pxw_ml:
+        ld      a, c
+        or      a
+        jr      z, pxw_md
+        ld      a, (hl)
+        cp      '$'
+        jr      z, pxw_mc
+        call    px_alnum
+        jr      c, pxw_md               ; run ends here
+pxw_mc:
+        inc     hl
+        inc     b
+        dec     c
+        jr      pxw_ml
+pxw_md:
+        ld      a, b
+        ld      (px_rn), a              ; run length
+        cp      6
+        jr      nc, px_cpy              ; too long for a reference
+        call    px_tryref
+        jr      c, px_cpy               ; not a reference
+        jp      px_refout
+
+; px_cpy: copy the (px_rn)-byte run verbatim.
+px_cpy:
+        ld      a, (px_rn)
+        ld      b, a
+pxc_lp:
+        call    px_take
+        ret     c
+        djnz    pxc_lp
+        jp      px_lp
+
+; px_tryref: does the (px_rn)-byte run at (px_sp)
+; match [$] letter [$] digits exactly, with the
+; row in 1..99 (the ref_read grammar, 8-bit
+; accumulation included)? Yes: (px_col) = column
+; 0..25, (px_row) = row 0..98, (px_f) bit0/bit1 =
+; the column/row '$' flags; carry clear.
+px_tryref:
+        ld      hl, (px_sp)
+        ld      a, (px_rn)
+        ld      c, a                    ; c = run bytes left
+        xor     a
+        ld      (px_f), a
+        ld      a, (hl)
+        cp      '$'
+        jr      nz, pxt_l
+        ld      a, 1
+        ld      (px_f), a
+        inc     hl
+        dec     c
+        jr      z, pxt_no
+pxt_l:
+        ld      a, (hl)
+        call    px_fold
+        cp      'A'
+        jr      c, pxt_no
+        cp      'Z' + 1
+        jr      nc, pxt_no
+        sub     'A'
+        ld      (px_col), a
+        inc     hl
+        dec     c
+        jr      z, pxt_no               ; no digits
+        ld      a, (hl)
+        cp      '$'
+        jr      nz, pxt_d
+        ld      a, (px_f)
+        or      2
+        ld      (px_f), a
+        inc     hl
+        dec     c
+        jr      z, pxt_no               ; no digits
+pxt_d:
+        xor     a
+        ld      (px_row), a             ; value so far
+        ld      d, 0                    ; d = digit count
+pxt_dl:
+        ld      a, c
+        or      a
+        jr      z, pxt_fin
+        ld      a, (hl)
+        cp      '0'
+        jr      c, pxt_no               ; junk inside the run
+        cp      '9' + 1
+        jr      nc, pxt_no
+        inc     hl
+        dec     c
+        sub     '0'
+        ld      b, a
+        ld      a, (px_row)
+        add     a, a
+        ld      e, a
+        add     a, a
+        add     a, a
+        add     a, e                    ; *10
+        add     a, b
+        ld      (px_row), a
+        inc     d
+        jr      pxt_dl
+pxt_fin:
+        ld      a, d
+        or      a
+        jr      z, pxt_no                ; no digits
+        ld      a, (px_row)
+        or      a
+        jr      z, pxt_no                ; row 0
+        cp      EX_MAXROW + 1
+        jr      nc, pxt_no              ; row over 99
+        dec     a
+        ld      (px_row), a             ; 0-based
+        or      a
+        ret
+pxt_no:
+        scf
+        ret
+
+; px_refout: the run is a reference. Shift the
+; axes that carry no '$'; an unchanged or
+; off-sheet result keeps the original bytes.
+px_refout:
+        ld      a, (px_f)
+        and     1
+        jr      nz, pxr_cf              ; column fixed
+        ld      a, (px_col)
+        ld      hl, px_dc
+        add     a, (hl)
+        jr      pxr_cs
+pxr_cf:
+        ld      a, (px_col)
+pxr_cs:
+        ld      (px_ncol), a
+        ld      a, (px_f)
+        and     2
+        jr      nz, pxr_rf              ; row fixed
+        ld      a, (px_row)
+        ld      hl, px_dr
+        add     a, (hl)
+        jr      pxr_rs
+pxr_rf:
+        ld      a, (px_row)
+pxr_rs:
+        ld      (px_nrow), a
+        ; unchanged? keep the original bytes
+        ld      a, (px_ncol)
+        ld      hl, px_col
+        cp      (hl)
+        jr      nz, pxr_ch
+        ld      a, (px_nrow)
+        ld      hl, px_row
+        cp      (hl)
+        jp      z, px_cpy
+pxr_ch:
+        ld      a, (px_ncol)
+        cp      EX_MAXCOL
+        jp      nc, px_cpy              ; off sheet: verbatim
+        ld      a, (px_nrow)
+        cp      EX_MAXROW
+        jp      nc, px_cpy
+        ; consume the run from the input
+        ld      hl, (px_sp)
+        ld      a, (px_rn)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      (px_sp), hl
+        ld      a, (px_rem)
+        sub     e
+        ld      (px_rem), a
+        ; emit the canonical form: ['$'] L ['$'] rr
+        ld      a, (px_f)
+        and     1
+        jr      z, pxr_l
+        ld      a, '$'
+        call    px_putc
+        ret     c
+pxr_l:
+        ld      a, (px_ncol)
+        add     a, 'A'
+        call    px_putc
+        ret     c
+        ld      a, (px_f)
+        and     2
+        jr      z, pxr_d
+        ld      a, '$'
+        call    px_putc
+        ret     c
+pxr_d:
+        ld      a, (px_nrow)
+        inc     a                       ; 1..99
+        cp      10
+        jr      c, pxr_1
+        ld      b, '0' - 1
+pxr_tl:
+        inc     b
+        sub     10
+        jr      nc, pxr_tl
+        add     a, 10                   ; a = ones
+        ld      c, a
+        ld      a, b
+        call    px_putc
+        ret     c
+        ld      a, c
+        add     a, '0'
+        call    px_putc
+        ret     c
+        jp      px_lp
+pxr_1:
+        add     a, '0'
+        call    px_putc
+        ret     c
+        jp      px_lp
+
+; px_alnum: carry clear when a is [0-9A-Za-z]
+; (the body's is_alnum, copied).
+px_alnum:
+        cp      '0'
+        jr      c, pxa_no
+        cp      '9' + 1
+        jr      c, pxa_yes
+        cp      'A'
+        jr      c, pxa_no
+        cp      'Z' + 1
+        jr      c, pxa_yes
+        cp      'a'
+        jr      c, pxa_no
+        cp      'z' + 1
+        jr      c, pxa_yes
+pxa_no:
+        scf
+        ret
+pxa_yes:
+        or      a
+        ret
+
+; px_fold: fold a to upper case (the body's
+; fold_a, copied).
+px_fold:
+        cp      'a'
+        ret     c
+        cp      'z' + 1
+        ret     nc
+        sub     32
+        ret
+
+px_sp:
+        dw      0
+px_dp:
+        dw      0
+px_rem:
+        db      0
+px_dr:
+        db      0
+px_dc:
+        db      0
+px_rn:
+        db      0
+px_f:
+        db      0
+px_row:
+        db      0
+px_col:
+        db      0
+px_nrow:
+        db      0
+px_ncol:
+        db      0
+
+
+; ---------------------------------------------------------------
+; '/' M (212, evicted from the body): set the
+; direction the cursor moves after a cell entry
+; is confirmed. The prompt shows the current
+; setting (patched into the string); one key
+; picks N/U/D/L/R (case folded), anything else
+; keeps the current setting. (EX_MV_MODE) holds
+; the letter itself, session only.
+; ---------------------------------------------------------------
+lay_move:
+        ld      a, (EX_MV_MODE)
+        ld      (lay_mv_cur), a
+        ld      hl, lay_str_move
+        ld      a, EX_SVC_ROW24
+        call    svc
+        call    0e403h                  ; IOCS KEYIN
+        call    px_fold
+        ld      hl, lay_mv_letters
+        ld      b, 5
+lm_lp:
+        cp      (hl)
+        jr      z, lm_set
+        inc     hl
+        djnz    lm_lp
+        ld      a, 2                    ; keep, silent
+        ret
+lm_set:
+        ld      (EX_MV_MODE), a
+        ld      a, 2                    ; silent
+        ret
+lay_str_move:
+        db      "MOVE: "
+lay_mv_cur:
+        db      'R'
+        db      " (N/U/D/L/R)", 0
+lay_mv_letters:
+        db      "NUDLR"
+
 
 lay_pre:
         ds      4
