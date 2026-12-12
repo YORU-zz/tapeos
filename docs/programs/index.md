@@ -29,6 +29,7 @@
 | [tscm.md](tscm.md) | TSCM：単体版 Tiny Scheme |
 | [awk.md](awk.md) | AWK：TinyAWK（小さい AWK） |
 | [sed.md](sed.md) | SED：ストリームエディタ |
+| [grep.md](grep.md) | GREP：テキスト検索 |
 
 ## ファイル・メディア系
 

@@ -334,6 +334,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 | CALCCFG | CALC の設定（`.CALC.CFG` の編集） | calc.d88 | [programs/calccfg.md](programs/calccfg.md) |
 | AWK（TinyAWK） | CSV／テキスト処理の小さい AWK | shell.d88 | [programs/awk.md](programs/awk.md)、[lang-tinyawk.md](lang-tinyawk.md) |
 | SED | ストリームエディタ | shell.d88 | [programs/sed.md](programs/sed.md)、[lang-sed.md](lang-sed.md) |
+| GREP | テキスト検索 | shell.d88 | [programs/grep.md](programs/grep.md) |
 
 ### TinyBASIC（TBI／TBC）
 
@@ -368,6 +369,13 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 - アドレス指定（行番号／`$`／`/パターン/`、範囲、`!` 反転）と `s///`（`g`／`p` フラグ、置換中の `&`、任意の区切り文字、空正規表現の再利用）・`d`・`p`・`y///`・`q`・`=` に対応します。正規表現は TinyAWK と共有の小さいサブセット（リテラル・`.`・`*`・`^`・`$`・文字クラス）です。ホールドスペースや `a`／`i`／`c` はありません。
 - ファイル入出力は CFIO 経由（SED がディスク上の `CFIO` を自分で読み込み、無ければ `NO CFIO` で戻ります）。X1 のみです。
 - 詳細：[programs/sed.md](programs/sed.md)、言語仕様は [lang-sed.md](lang-sed.md)
+
+### GREP：テキスト検索
+
+- パターンに一致する行を出力する小さい grep です（ロードマップ219）。`r grep` → `g 4000 [-nvc i] [-o OUTPUT] PATTERN FILE...` で対話入力なしに完走します（引数規約適合）。ファイル指定なしではキーボード入力、引数なしでは対話形式（PATTERN?／FILE?／OUTPUT?）もあります。
+- `-n` 行番号、`-v` 反転、`-c` 件数、`-i` 大文字小文字無視、`-o` ファイル出力に対応し、複数ファイルでは `NAME:` 接頭辞（`-n` 併用で `NAME:NUM:`）が付きます。正規表現は TinyAWK／SED と共有の小さいサブセット（リテラル・`.`・`*`・`^`・`$`・文字クラス）です。
+- ファイル入出力は CFIO 経由（GREP がディスク上の `CFIO` を自分で読み込み、無ければ `NO CFIO` で戻ります）。入力は1ファイル上限5KB、`-o` 出力は上限4KBです。X1 のみです。
+- 詳細：[programs/grep.md](programs/grep.md)
 
 ### CALC：表計算
 

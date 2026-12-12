@@ -1,0 +1,849 @@
+; grep.z80 - text search (roadmap 219).
+; TOSD program, load 0x4000, X1 only in v1 (the file
+; layer is the CFIO module, itself X1-only; same
+; constraint as TinyAWK 128 and sed 220).
+;
+; Run: R GREP, then
+;   G 4000 [-nvc i] [-o OUTPUT] [--] PATTERN FILE...
+;   G 4000 [-nvc i] PATTERN      (keyboard input,
+;        lines until an empty line)
+;   G 4000                       (interactive:
+;        PATTERN? / FILE? / OUTPUT? prompts; PATTERN?
+;        may start with a flag token like "-n ";
+;        an empty FILE? reads the keyboard, an empty
+;        OUTPUT? is the screen)
+; Argument form follows the roadmap-82 convention:
+; with arguments the run completes with no keystrokes.
+; TapeOS has no pipes, so files are named directly.
+;
+; Options: -n line numbers, -v invert (non-matching
+; lines), -c count only, -i ASCII case-insensitive,
+; -o OUTPUT writes to a file instead of the screen.
+; Options may be combined (-nv) and -o may take its
+; value attached (-oOUT.TXT) or separate. With more
+; than one input file each output line is prefixed
+; "NAME:" (and "NAME:NUM:" with -n; -c prints
+; "NAME:COUNT"). A missing input file prints
+; "NO FILE: name" on the screen and the rest still
+; run. The pattern is the shared regex.inc subset
+; (literal, ., *, ^, $, character classes), the same
+; engine as TinyAWK and sed.
+;
+; File I/O goes through CFIO (roadmap 118), loaded by
+; this program itself to 0x9000 when not resident
+; (the TinyAWK pattern). Each input file (5 KB at
+; 0xD000) is read whole into RAM because CFIO is
+; single-open; -o output accumulates in a 4 KB RAM
+; buffer at 0xC000 and is written out at the end
+; (overflow aborts with an error and writes nothing).
+; Without a CFIO file on the disk GREP refuses with
+; NO CFIO and returns to the shell.
+;
+; Assemble from the tapeos/ directory.
+
+IOCS_BASE       equ     0e400h
+C_CONOUT        equ     IOCS_BASE + 3 * 2
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+C_CRLF          equ     IOCS_BASE + 3 * 4
+C_GETLIN        equ     IOCS_BASE + 3 * 5
+C_DREAD         equ     IOCS_BASE + 3 * 15
+C_MINFO         equ     IOCS_BASE + 3 * 31
+CFIO_BASE       equ     09000h
+DIRBUF          equ     08e00h
+OUTBUF          equ     0c000h
+OUTMAX          equ     0fffh
+INBUF           equ     0d000h
+INMAX           equ     13ffh
+
+        org     04000h
+        jp      grep_main
+
+        include "src/arglib.inc"
+        include "src/regex.inc"
+
+; ---------------------------------------------------------------
+; main
+; ---------------------------------------------------------------
+grep_main:
+        ld      (err_sp), sp
+        ld      hl, msg_banner
+        call    C_PRTMSG
+        call    cfio_ensure
+        jp      c, grep_nocfio
+        xor     a
+        ld      (out_file), a
+        ld      (in_kbd), a
+        ld      (nflag), a
+        ld      (vflag), a
+        ld      (cflag), a
+        ld      (iflag), a
+        ld      (inter_file), a
+        ld      hl, OUTBUF
+        ld      (out_ptr), hl
+        call    get_argc
+        or      a
+        jp      z, grep_inter
+        ; argument form: options, PATTERN, FILE...
+        xor     a
+        ld      (arg_idx), a
+grep_opt_loop:
+        ld      a, (arg_idx)
+        call    arg_nth
+        jp      c, grep_usage           ; no pattern
+        ld      a, (hl)
+        cp      '-'
+        jp      nz, grep_pattern
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jp      z, grep_pattern_dash    ; "-" alone: pattern
+        cp      '-'
+        jp      nz, grep_opt_chars
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jp      nz, grep_usage          ; "--x" is not an option
+        ; "--": next argument is the pattern
+        ld      hl, arg_idx
+        inc     (hl)
+        jp      grep_pattern
+grep_opt_chars:
+        ; HL = option letters of this token
+        ld      a, (hl)
+        or      a
+        jp      z, grep_opt_next
+        cp      'n'
+        jr      nz, go_v
+        ld      a, 1
+        ld      (nflag), a
+        jr      go_adv
+go_v:
+        cp      'v'
+        jr      nz, go_c
+        ld      a, 1
+        ld      (vflag), a
+        jr      go_adv
+go_c:
+        cp      'c'
+        jr      nz, go_i
+        ld      a, 1
+        ld      (cflag), a
+        jr      go_adv
+go_i:
+        cp      'i'
+        jr      nz, go_o
+        ld      a, 1
+        ld      (iflag), a
+        jr      go_adv
+go_o:
+        cp      'o'
+        jp      nz, grep_usage
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      nz, go_o_have           ; -oFILE
+        ld      a, (arg_idx)
+        inc     a
+        call    arg_nth                 ; -o FILE
+        jp      c, grep_usage
+        ld      (arg_output), hl
+        ld      hl, arg_idx
+        inc     (hl)
+        jr      go_o_set
+go_o_have:
+        ld      (arg_output), hl
+go_o_set:
+        ld      a, 1
+        ld      (out_file), a
+        jp      grep_opt_next
+go_adv:
+        inc     hl
+        jp      grep_opt_chars
+grep_opt_next:
+        ld      hl, arg_idx
+        inc     (hl)
+        jp      grep_opt_loop
+grep_pattern_dash:
+        ld      a, (arg_idx)
+        call    arg_nth
+        ld      (arg_pattern), hl
+        jp      grep_files
+grep_pattern:
+        ld      a, (arg_idx)
+        call    arg_nth
+        jp      c, grep_usage
+        ld      (arg_pattern), hl
+grep_files:
+        ld      a, (arg_idx)
+        inc     a
+        ld      (file_idx), a
+        call    get_argc
+        ld      hl, file_idx
+        sub     (hl)
+        ld      (nfiles), a             ; may be 0: keyboard
+        jp      grep_run
+grep_inter:
+        ld      hl, msg_patq
+        call    C_PRTMSG
+        ld      hl, namebuf1
+        ld      b, 64
+        call    C_GETLIN
+        or      a
+        ret     z                       ; empty: quit
+        ld      hl, namebuf1
+        ld      (arg_pattern), hl
+        ld      a, (hl)
+        cp      '-'
+        jp      nz, grep_i_file
+        ; optional flag token: "-nvc PATTERN"
+        inc     hl
+gi_flags:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, gi_flags_done
+        or      a
+        jp      z, grep_usage
+        cp      'n'
+        jr      nz, gi_v
+        ld      a, 1
+        ld      (nflag), a
+        jr      gi_adv
+gi_v:
+        cp      'v'
+        jr      nz, gi_c
+        ld      a, 1
+        ld      (vflag), a
+        jr      gi_adv
+gi_c:
+        cp      'c'
+        jr      nz, gi_i
+        ld      a, 1
+        ld      (cflag), a
+        jr      gi_adv
+gi_i:
+        cp      'i'
+        jp      nz, grep_usage
+        ld      a, 1
+        ld      (iflag), a
+gi_adv:
+        inc     hl
+        jr      gi_flags
+gi_flags_done:
+        inc     hl
+        ld      (arg_pattern), hl
+        ld      a, (hl)
+        or      a
+        jp      z, grep_usage
+grep_i_file:
+        ld      hl, msg_fileq
+        call    C_PRTMSG
+        ld      hl, namebuf2
+        ld      b, 32
+        call    C_GETLIN
+        ld      hl, msg_outputq
+        call    C_PRTMSG
+        ld      hl, namebuf3
+        ld      b, 32
+        call    C_GETLIN
+        ld      hl, namebuf3
+        ld      a, (hl)
+        or      a
+        jp      z, grep_i2
+        ld      (arg_output), hl
+        ld      a, 1
+        ld      (out_file), a
+grep_i2:
+        xor     a
+        ld      (nfiles), a
+        ld      hl, namebuf2
+        ld      a, (hl)
+        or      a
+        jp      z, grep_run              ; keyboard
+        ld      a, 1
+        ld      (nfiles), a
+        ld      (inter_file), a
+grep_run:
+        ; -i: fold the pattern once into patcopy
+        ld      a, (iflag)
+        or      a
+        jp      z, grep_go
+        ld      hl, (arg_pattern)
+        ld      de, patcopy
+        call    strcpy_fold
+        ld      hl, patcopy
+        ld      (arg_pattern), hl
+grep_go:
+        ld      a, (nfiles)
+        or      a
+        jp      nz, grep_file_loop
+        ld      a, 1
+        ld      (in_kbd), a
+        xor     a
+        ld      (multi), a
+        call    process_input
+        jp      grep_flush
+grep_file_loop:
+        ld      a, (nfiles)
+        cp      2
+        ld      a, 0
+        jr      c, gfl_multi
+        inc     a
+gfl_multi:
+        ld      (multi), a
+        xor     a
+        ld      (file_i), a
+gfl_loop:
+        ld      a, (file_i)
+        ld      hl, nfiles
+        cp      (hl)
+        jp      nc, grep_flush
+        ld      a, (inter_file)
+        or      a
+        jr      nz, gfl_inter
+        ld      a, (file_idx)
+        ld      hl, file_i
+        add     a, (hl)
+        call    arg_nth
+        jr      gfl_have
+gfl_inter:
+        ld      hl, namebuf2
+gfl_have:
+        ld      (cur_name), hl
+        ld      de, INBUF
+        ld      bc, INMAX
+        call    read_whole
+        jr      nc, gfl_ok
+        ld      hl, msg_nofile
+        call    C_PRTMSG
+        ld      hl, (cur_name)
+        call    print_screen
+        call    C_CRLF
+        jr      gfl_next
+gfl_ok:
+        ld      hl, INBUF
+        ld      (in_ptr), hl
+        call    process_input
+gfl_next:
+        ld      hl, file_i
+        inc     (hl)
+        jr      gfl_loop
+grep_flush:
+        ld      a, (out_file)
+        or      a
+        ret     z
+        ld      hl, (arg_output)
+        ld      a, 'w'
+        call    CFIO_BASE + 4
+        jp      c, grep_nooutput
+        ld      hl, OUTBUF
+        ld      (rw_ptr), hl
+gf_lp:
+        ld      hl, (rw_ptr)
+        ld      de, (out_ptr)
+        or      a
+        sbc     hl, de
+        jr      nc, gf_done
+        ld      hl, (rw_ptr)
+        ld      a, (hl)
+        inc     hl
+        ld      (rw_ptr), hl
+        call    CFIO_BASE + 13          ; putc
+        jr      gf_lp
+gf_done:
+        call    CFIO_BASE + 7           ; close
+        ret     nc
+        ld      hl, msg_outerr
+        jp      C_PRTMSG
+grep_nocfio:
+        ld      hl, msg_nocfio
+        jp      C_PRTMSG
+grep_nooutput:
+        ld      hl, msg_nooutput
+        jp      C_PRTMSG
+grep_usage:
+        ld      hl, msg_usage
+        jp      C_PRTMSG
+
+; grep_error: HL = message. Aborts the run; buffered
+; -o output is discarded (nothing is written).
+grep_error:
+        ld      sp, (err_sp)
+        push    hl
+        ld      hl, msg_errpfx
+        call    C_PRTMSG
+        pop     hl
+        call    C_PRTMSG
+        jp      C_CRLF
+
+; process_input: scan the current input (INBUF via
+; in_ptr, or the keyboard) line by line.
+process_input:
+        ld      hl, 0
+        ld      (lineno), hl
+        ld      (count), hl
+pi_loop:
+        call    next_record             ; carry = EOF
+        jr      c, pi_done
+        ld      hl, (lineno)
+        inc     hl
+        ld      (lineno), hl
+        call    line_matches            ; Z = selected
+        jr      nz, pi_loop
+        ld      a, (cflag)
+        or      a
+        jr      z, pi_print
+        ld      hl, (count)
+        inc     hl
+        ld      (count), hl
+        jr      pi_loop
+pi_print:
+        ld      a, (multi)
+        or      a
+        jr      z, pi_num
+        ld      hl, (cur_name)
+        call    out_str
+        ld      a, ':'
+        call    out_char
+pi_num:
+        ld      a, (nflag)
+        or      a
+        jr      z, pi_line
+        ld      hl, (lineno)
+        call    out_decimal
+        ld      a, ':'
+        call    out_char
+pi_line:
+        ld      hl, patbuf
+        call    out_str
+        call    out_crlf
+        jr      pi_loop
+pi_done:
+        ld      a, (cflag)
+        or      a
+        ret     z
+        ld      a, (multi)
+        or      a
+        jr      z, pi_count
+        ld      hl, (cur_name)
+        call    out_str
+        ld      a, ':'
+        call    out_char
+pi_count:
+        ld      hl, (count)
+        call    out_decimal
+        jp      out_crlf
+
+; line_matches: patbuf against the pattern, with -v
+; inversion. Z = selected.
+line_matches:
+        ld      a, (iflag)
+        or      a
+        jr      z, lm_plain
+        ld      hl, patbuf
+        ld      de, tmpbuf
+        call    strcpy_fold
+        ld      de, tmpbuf
+        jr      lm_go
+lm_plain:
+        ld      de, patbuf
+lm_go:
+        ld      hl, (arg_pattern)
+        xor     a                       ; NUL terminator
+        call    re_match                ; carry clear = match
+        ld      a, 0
+        jr      c, lm_sel
+        inc     a                       ; a = 1: matched
+lm_sel:
+        ld      hl, vflag
+        xor     (hl)                    ; 1 = selected
+        or      a
+        jr      nz, lm_yes
+        or      1                       ; NZ: not selected
+        ret
+lm_yes:
+        cp      a                       ; Z: selected
+        ret
+
+; strcpy_fold: HL -> DE, ASCII A-Z folded to a-z
+strcpy_fold:
+        ld      a, (hl)
+        cp      'A'
+        jr      c, sf_store
+        cp      'Z' + 1
+        jr      nc, sf_store
+        add     a, 'a' - 'A'
+sf_store:
+        ld      (de), a
+        or      a
+        ret     z
+        inc     hl
+        inc     de
+        jr      strcpy_fold
+
+; print_screen: HL = NUL-terminated string to screen
+print_screen:
+        ld      a, (hl)
+        or      a
+        ret     z
+        push    hl
+        call    C_CONOUT
+        pop     hl
+        inc     hl
+        jr      print_screen
+
+; out_decimal: HL = value, printed in decimal
+out_decimal:
+        ld      bc, 0                   ; digit count
+od_lp:
+        push    bc
+        call    div10                   ; hl = hl/10, a = rem
+        pop     bc
+        add     a, '0'
+        push    af
+        inc     bc
+        ld      a, h
+        or      l
+        jr      nz, od_lp
+od_out:
+        pop     af
+        call    out_char
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, od_out
+        ret
+
+; div10: HL -> HL/10, A = remainder
+div10:
+        ld      de, 10
+        ld      bc, 0
+d10_lp:
+        or      a
+        sbc     hl, de
+        jr      c, d10_done
+        inc     bc
+        jr      d10_lp
+d10_done:
+        add     hl, de                  ; hl = remainder
+        ld      a, l
+        ld      h, b
+        ld      l, c
+        ret
+
+; ---------------------------------------------------------------
+; CFIO loading and file helpers (the TinyAWK pattern,
+; shared with sed)
+; ---------------------------------------------------------------
+cfio_ensure:
+        ld      a, (CFIO_BASE)
+        cp      'C'
+        jr      nz, cfe_load
+        ld      a, (CFIO_BASE + 1)
+        cp      'F'
+        ret     z                       ; resident
+cfe_load:
+        xor     a
+        ld      (CFIO_BASE), a
+        ld      (CFIO_BASE + 1), a
+        xor     a                       ; drive 0 = FD
+        ld      hl, DIRBUF
+        call    C_MINFO
+        ret     c
+        ld      a, (DIRBUF + 5)
+        ld      (cfe_nblk), a
+        xor     a
+        ld      (cfe_cur), a
+cfe_blk:
+        ld      a, (cfe_cur)
+        ld      e, a
+        ld      d, 0
+        ld      hl, 32
+        add     hl, de
+        ex      de, hl
+        ld      hl, DIRBUF
+        call    C_DREAD
+        ret     c
+        ld      hl, DIRBUF + 16
+        ld      b, 15
+        ld      a, (cfe_cur)
+        or      a
+        jr      z, cfe_lp
+        ld      hl, DIRBUF
+        ld      b, 16
+cfe_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, cfe_nx
+        push    hl
+        push    bc
+        ld      de, cfe_name
+        ld      b, 10
+cfe_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, cfe_dif
+        inc     hl
+        inc     de
+        djnz    cfe_cmp
+        pop     bc
+        pop     hl
+        jr      cfe_fd
+cfe_dif:
+        pop     bc
+        pop     hl
+cfe_nx:
+        ld      de, 16
+        add     hl, de
+        djnz    cfe_lp
+        ld      a, (cfe_cur)
+        inc     a
+        ld      (cfe_cur), a
+        ld      hl, cfe_nblk
+        cp      (hl)
+        jr      c, cfe_blk
+        scf
+        ret
+cfe_fd:
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                  ; de = first record
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)                  ; bc = size
+        ld      a, c
+        or      a
+        ld      a, b
+        jr      z, cfe_nc
+        inc     a
+cfe_nc:
+        ld      b, a                    ; b = record count
+        ld      hl, CFIO_BASE
+cfe_rd:
+        push    bc
+        push    de
+        push    hl
+        call    C_DREAD
+        pop     hl
+        pop     de
+        pop     bc
+        ret     c
+        inc     de
+        inc     h
+        djnz    cfe_rd
+        ld      a, (CFIO_BASE)
+        cp      'C'
+        jr      nz, cfe_bad
+        ld      a, (CFIO_BASE + 1)
+        cp      'F'
+        ret     z
+cfe_bad:
+        scf
+        ret
+cfe_name:
+        db      "CFIO      "
+cfe_nblk:
+        db      0
+cfe_cur:
+        db      0
+
+; read_whole: HL = file name, DE = buffer, BC = max
+; bytes. Reads through CFIO, NUL-terminates. carry =
+; open/read failure or file too large.
+read_whole:
+        ld      (rw_buf), de
+        ld      (rw_max), bc
+        ld      a, 'r'
+        call    CFIO_BASE + 4
+        ret     c
+        ld      hl, (rw_buf)
+        ld      (rw_ptr), hl
+rw_lp:
+        call    CFIO_BASE + 10          ; getc
+        ld      a, h
+        cp      0ffh
+        jr      z, rw_eof               ; -1: EOF or error
+        ld      a, l
+        ld      hl, (rw_ptr)
+        ld      (hl), a
+        inc     hl
+        ld      (rw_ptr), hl
+        ld      de, (rw_buf)
+        or      a
+        sbc     hl, de                  ; hl = length so far
+        ld      de, (rw_max)
+        or      a
+        sbc     hl, de
+        jr      c, rw_lp
+        ; too large
+        call    CFIO_BASE + 7
+        scf
+        ret
+rw_eof:
+        ld      hl, (rw_ptr)
+        ld      (hl), 0
+        jp      CFIO_BASE + 7
+
+; out_char: A = character to the output (screen, or
+; the -o RAM buffer)
+out_char:
+        push    bc
+        push    de
+        push    hl
+        ld      b, a
+        ld      a, (out_file)
+        or      a
+        ld      a, b
+        jr      z, oc_scr
+        ld      hl, (out_ptr)
+        ld      (hl), a
+        inc     hl
+        ld      (out_ptr), hl
+        ld      de, OUTBUF + OUTMAX
+        or      a
+        sbc     hl, de
+        jr      c, oc_done
+        ld      hl, msg_outbig
+        jp      grep_error
+oc_scr:
+        call    C_CONOUT
+oc_done:
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+
+; out_str: HL = NUL-terminated string to the output
+out_str:
+        ld      a, (hl)
+        or      a
+        ret     z
+        push    hl
+        call    out_char
+        pop     hl
+        inc     hl
+        jr      out_str
+
+; out_crlf
+out_crlf:
+        ld      a, 13
+        call    out_char
+        ld      a, 10
+        jp      out_char
+
+; next_record: fill patbuf with the next input line
+; (CR/LF stripped). carry = EOF.
+next_record:
+        ld      a, (in_kbd)
+        or      a
+        jr      nz, nr_kbd
+        ld      hl, (in_ptr)
+        ld      a, (hl)
+        or      a
+        jr      z, nr_eof
+        ld      de, patbuf
+        ld      b, 255
+nr_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, nr_fin
+        cp      10
+        jr      z, nr_lf
+        cp      13
+        jr      z, nr_cr
+        ld      (de), a
+        inc     de
+        inc     hl
+        djnz    nr_lp
+        ; line too long: skip to the newline
+nr_skip:
+        ld      a, (hl)
+        or      a
+        jr      z, nr_fin
+        inc     hl
+        cp      10
+        jr      nz, nr_skip
+        jr      nr_fin
+nr_cr:
+        inc     hl
+        ld      a, (hl)
+        cp      10
+        jr      nz, nr_fin
+nr_lf:
+        inc     hl
+nr_fin:
+        xor     a
+        ld      (de), a
+        ld      (in_ptr), hl
+        or      a
+        ret
+nr_eof:
+        scf
+        ret
+nr_kbd:
+        ld      hl, patbuf
+        ld      b, 255
+        call    C_GETLIN
+        or      a
+        jr      z, nr_eof                ; empty line: EOF
+        or      a
+        ret
+
+; ---------------------------------------------------------------
+; messages and work areas
+; ---------------------------------------------------------------
+msg_banner:
+        db      "GREP - TEXT SEARCH (ROADMAP 219)", 13, 10, 0
+msg_usage:
+        db      "USAGE: G 4000 [-NVC I] [-O OUTPUT] PATTERN FILE...", 13, 10, 0
+msg_nocfio:
+        db      "NO CFIO", 13, 10, 0
+msg_nofile:
+        db      "NO FILE: ", 0
+msg_nooutput:
+        db      "NO OUTPUT", 13, 10, 0
+msg_outerr:
+        db      "OUTPUT ERROR", 13, 10, 0
+msg_patq:
+        db      "PATTERN? ", 0
+msg_fileq:
+        db      "FILE? ", 0
+msg_outputq:
+        db      "OUTPUT? ", 0
+msg_errpfx:
+        db      "GREP ERR: ", 0
+msg_outbig:
+        db      "OUTPUT TOO LARGE", 0
+
+err_sp:         dw      0
+in_ptr:         dw      0
+out_ptr:        dw      0
+arg_pattern:    dw      0
+arg_output:     dw      0
+cur_name:       dw      0
+arg_idx:        db      0
+file_idx:       db      0
+file_i:         db      0
+nfiles:         db      0
+multi:          db      0
+inter_file:     db      0
+out_file:       db      0
+in_kbd:         db      0
+nflag:          db      0
+vflag:          db      0
+cflag:          db      0
+iflag:          db      0
+lineno:         dw      0
+count:          dw      0
+rw_buf:         dw      0
+rw_max:         dw      0
+rw_ptr:         dw      0
+
+namebuf1:       ds      64
+namebuf2:       ds      32
+namebuf3:       ds      32
+patcopy:        ds      64
+patbuf:         ds      256
+tmpbuf:         ds      256

@@ -129,6 +129,7 @@ PASMO="$PASMO" python3 tools/mkreloc.py tapeos.z80 machine_x1.inc \
 "$PASMO" src/fnew.z80 build/fnew.bin build/fnew.lst
 "$PASMO" src/awk.z80 build/awk.bin build/awk.lst
 "$PASMO" src/sed.z80 build/sed.bin build/sed.lst
+"$PASMO" src/grep.z80 build/grep.bin build/grep.lst
 "$PASMO" src/newasm.z80 build/newasm.bin build/newasm.lst
 "$PASMO" -I src src/sced.z80 build/sced.bin build/sced.lst
 "$PASMO" -I src src/mced.z80 build/mced.bin build/mced.lst
@@ -276,7 +277,9 @@ python3 tools/putfiles.py build/shell.d88 --fs1 \
     src/DATA.CSV DATA.CSV 0 \
     build/sed.bin SED 0x4000 \
     src/FRUIT.TXT FRUIT.TXT 0 \
-    src/FIX.SED FIX.SED 0
+    src/FIX.SED FIX.SED 0 \
+    build/grep.bin GREP 0x4000 \
+    src/VEG.TXT VEG.TXT 0
 python3 tools/mkd88.py build/bootstub.bin build/fd.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles.py build/fd.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
