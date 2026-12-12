@@ -40,3 +40,24 @@ jobs:
 
       - name: Smoke check (artifact sizes and headers)
         run: python3 tools/smoke-check.py
+
+      - name: Bundled images match build outputs
+        # images/ must be byte-identical to what build.sh just
+        # produced, so a mutated bundled image (e.g. rewritten by
+        # an emulator verification boot) cannot slip in together
+        # with a matching ledger update. font.d88 and the WAV
+        # files are not build.sh outputs and are excluded.
+        run: |
+          fail=0
+          for f in images/*.d88 images/*.cmt; do
+            b="build/$(basename "$f")"
+            if [ -f "$b" ]; then
+              if ! cmp -s "$f" "$b"; then
+                echo "MISMATCH: $f != $b" >&2
+                fail=1
+              fi
+            else
+              echo "note: $f has no build output (excluded)"
+            fi
+          done
+          exit $fail

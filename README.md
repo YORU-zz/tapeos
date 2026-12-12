@@ -198,7 +198,7 @@ EMM／RAMDISK は、素の xmil には無い機能を使うため）。
 
 1. パッチ版 xmil を入手する：
    **https://github.com/YORU-zz/xmil-libretro**（タグ
-   `tapeos-patch-20261122` で固定しています）。ビルド手順と
+   `tapeos-patch-20261122-pin`、コミット `b245a69` で固定しています）。ビルド手順と
    X1 互換 IPL ROM の配置方法は同リポジトリの README を
    参照してください。
 2. libretro フロントエンド（RetroArch 等）でコアを読み、
