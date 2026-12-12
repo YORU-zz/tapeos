@@ -1,0 +1,611 @@
+; ---------------------------------------------------------------
+; excnam.z80 - the EXCALC named-cell overlay module
+; (roadmap 209). Loaded by CALC's '/' X command
+; into the overlay window; see src/calc_ex.inc for
+; the contract it is written against.
+;
+; Why a separate module: the standard module
+; (EXCALC, id 1: MIN/MAX + CSV) has 314 bytes of
+; window left, and this feature measures larger
+; than that, so it cannot join the standard
+; module without enlarging the window (which
+; costs string-pool capacity). Until that
+; decision is taken, named cells live in their
+; own module (id 2, file EXCNAM): only one module
+; is resident at a time, so MIN/MAX/CSV and named
+; cells are not available together. The name
+; table itself lives in the body (the tail of the
+; cell pool), so names survive a module swap;
+; they are cleared by '/' C and by sheet load,
+; and are not persisted (CALC2, roadmap 212).
+;
+; Provided:
+;   - &NAME definition at cell entry: "&NAME expr"
+;     binds NAME to the entry cell and stores expr
+;     there as usual; "&NAME" alone binds NAME to
+;     the cell's existing content. Redefinition
+;     wins. Names are [A-Z][A-Z0-9]{0,7}, folded
+;     to uppercase; a reference-shaped name (A1)
+;     is rejected with ERROR and nothing stored.
+;     At most 32 names.
+;   - &NAME resolution in infix and S-expression
+;     formulas (the reference hook): the value of
+;     the bound cell, 0 when it is empty (the name
+;     outlives the cell's erasure).
+;   - (COL ref) / (ROW ref): the column (A = 1)
+;     / row (1..99) of a plain or named reference,
+;     as a number. (CELL col row): the value of
+;     the cell at those coordinates (integers,
+;     col 1..26, row 1..99, else #ERR).
+; CALC without the module is complete: &NAME
+; entries stay labels and &NAME / (CELL ...) /
+; (COL ...) / (ROW ...) are #ERR.
+; ---------------------------------------------------------------
+
+        include "src/calc_ex.inc"
+
+        org     EX_OVLBASE
+
+        db      'E', 'X'
+        db      1                       ; format version
+        jp      exc_cmd                 ; +3 command entry
+        db      2                       ; +6 module id
+        jp      exc_fn                  ; +7 evaluator entry
+        jp      exc_ref                 ; +10 reference entry
+        jp      exc_form                ; +13 entry entry
+        db      0c9h, 0, 0              ; +16 line: none
+
+; exc_cmd: A = 0 is the load-time init call
+; (nothing to do: the name table is the body's
+; and survives the swap). No feature codes.
+exc_cmd:
+        or      a
+        ret     z
+        scf
+        ret
+
+; svc: call body service A through the fixed
+; table (same glue as the standard module: hl,
+; de and ix preserved on entry, bc clobbered,
+; svc_ab restored into A for services that take
+; their argument there).
+svc:
+        push    hl
+        push    de
+        push    ix
+        ld      b, 0
+        add     a, a
+        ld      c, a
+        ld      hl, EX_SVC
+        add     hl, bc
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)
+        pop     ix
+        pop     de
+        pop     hl
+        ld      a, (svc_ab)
+        push    bc
+        ret
+
+; nm_skipsp: advance (EX_P_PTR) past spaces.
+nm_skipsp:
+        ld      hl, (EX_P_PTR)
+nms_lp:
+        ld      a, (hl)
+        cp      ' '
+        jp      nz, nms_dn
+        inc     hl
+        jp      nms_lp
+nms_dn:
+        ld      (EX_P_PTR), hl
+        ret
+
+; nm_lookup: hl = name text, a = length (1..8,
+; uppercase) -> hl = table entry, carry clear;
+; carry set when not defined. Entry layout is
+; the contract's: name[8] NUL-padded, row, col,
+; reserved (11 bytes).
+nm_lookup:
+        ld      (nm_ptr), hl
+        ld      (nm_len), a
+        ld      a, (EX_NAMECNT)
+        or      a
+        jp      z, nml_no
+        ld      (nm_i), a
+        ld      hl, EX_NAMETAB
+        ld      (nm_ent), hl
+nml_lp:
+        ld      hl, (nm_ent)
+        ld      de, (nm_ptr)
+        ld      a, (nm_len)
+        ld      b, a
+nml_cp:
+        ld      a, (de)
+        cp      (hl)
+        jp      nz, nml_nx
+        inc     hl
+        inc     de
+        djnz    nml_cp
+        ld      a, (nm_len)
+        cp      8
+        jp      z, nml_hit
+        ld      a, (hl)                 ; entry must end
+        or      a                       ; where the name does
+        jp      nz, nml_nx
+nml_hit:
+        ld      hl, (nm_ent)
+        or      a
+        ret
+nml_nx:
+        ld      hl, (nm_ent)
+        ld      de, 11
+        add     hl, de
+        ld      (nm_ent), hl
+        ld      a, (nm_i)
+        dec     a
+        ld      (nm_i), a
+        jp      nz, nml_lp
+nml_no:
+        scf
+        ret
+
+; nm_eval: evaluate the cell at (nm_row)/(nm_col)
+; (0-based) into fpacc, with the 223 discipline:
+; the parse offset and the operator state ride
+; the CPU stack (eval_ref's own precedent), and
+; the parse text is re-copied from the current
+; cell before returning. Carry = eval error.
+nm_eval:
+        ld      a, (EX_P_PTR)
+        push    af                      ; parse offset
+        ld      a, (EX_CB_OP)
+        push    af
+        ld      a, (EX_SX_N)
+        push    af
+        ld      a, (nm_row)
+        ld      (EX_EV_ROW), a
+        ld      a, (nm_col)
+        ld      (EX_EV_COL), a
+        ld      a, EX_SVC_EVAL
+        call    svc
+        jp      c, nme_err
+        pop     af
+        ld      (EX_SX_N), a
+        pop     af
+        ld      (EX_CB_OP), a
+        ; re-copy the parse text (recursive evaluation
+        ; replaced FORMBUF), restore (p_ptr)
+        ld      hl, (EX_CUR_TPTR)
+        ld      a, (EX_CUR_TLEN)
+        ld      de, EX_FORMBUF
+        or      a
+        jp      z, nme_tp0
+        ld      b, 0
+        ld      c, a
+        ldir
+nme_tp0:
+        xor     a
+        ld      (de), a
+        pop     af                      ; offset
+        ld      hl, EX_FORMBUF
+        add     a, l
+        ld      l, a
+        ld      (EX_P_PTR), hl
+        or      a
+        ret
+nme_err:
+        pop     af
+        pop     af
+        pop     af
+        scf
+        ret
+
+; exc_ref: the reference hook. tokbuf holds a
+; word that is not a plain reference; only
+; &NAME is ours.
+exc_ref:
+        ld      a, (EX_TOKBUF)
+        cp      '&'
+        scf
+        ret     nz
+        ld      hl, EX_TOKBUF + 1
+        ld      a, (EX_TOK_LEN)
+        dec     a
+        jp      z, nm_decl              ; bare '&'
+        cp      9
+        jp      nc, nm_decl             ; too long
+        call    nm_lookup
+        ret     c                       ; undefined: #ERR
+        ld      de, 8
+        add     hl, de
+        ld      a, (hl)
+        ld      (nm_row), a
+        inc     hl
+        ld      a, (hl)
+        ld      (nm_col), a
+        jp      nm_eval
+nm_decl:
+        scf
+        ret
+
+; exc_form: the entry hook. (EX_SC_SRC)/(EX_SC_LEN)
+; hold entry text starting with '&', (EX_F_ROW)/
+; (EX_F_COL) the target cell. Carry clear =
+; handled (bound, and any remainder stored, or
+; rejected with ERROR and nothing stored);
+; this module never declines a '&' entry.
+exc_form:
+        ld      hl, (EX_SC_SRC)
+        inc     hl                      ; past '&'
+        ld      (nm_p), hl
+        ld      a, (EX_SC_LEN)
+        dec     a
+        ld      (nm_left), a
+        ; scan the name into nm_buf, folded
+        ld      de, nm_buf
+        xor     a
+        ld      (nm_len), a
+nmf_sc:
+        ld      a, (nm_left)
+        or      a
+        jp      z, nmf_dn
+        ld      hl, (nm_p)
+        ld      a, (hl)
+        call    nm_fold
+        call    nm_alnum
+        jp      c, nmf_dn
+        ld      (de), a
+        inc     de
+        inc     hl
+        ld      (nm_p), hl
+        ld      a, (nm_left)
+        dec     a
+        ld      (nm_left), a
+        ld      a, (nm_len)
+        inc     a
+        ld      (nm_len), a
+        cp      9
+        jp      nz, nmf_sc
+        ; 9 name chars: too long (a 9th alnum makes
+        ; it invalid even if the entry ends here)
+        jp      nmf_err
+nmf_dn:
+        ld      a, (nm_len)
+        or      a
+        jp      z, nmf_err              ; '&' alone / '& '
+        ld      a, (nm_buf)
+        cp      'A'
+        jp      c, nmf_err              ; must start letter
+        cp      'Z' + 1
+        jp      nc, nmf_err
+        ; reference-shaped? [A-Z][0-9]+ exactly
+        ld      a, (nm_len)
+        cp      2
+        jp      c, nmf_ok               ; single letter: ok
+        ld      hl, nm_buf + 1
+        ld      a, (nm_len)
+        dec     a
+        ld      b, a
+nmf_rs:
+        ld      a, (hl)
+        cp      '0'
+        jp      c, nmf_ok               ; a letter: not a ref
+        cp      '9' + 1
+        jp      nc, nmf_ok
+        inc     hl
+        djnz    nmf_rs
+        jp      nmf_err                  ; A1 shape: rejected
+nmf_ok:
+        ; bind (redefinition wins)
+        ld      hl, nm_buf
+        ld      a, (nm_len)
+        call    nm_lookup
+        jp      nc, nmf_bind
+        ld      a, (EX_NAMECNT)
+        cp      EX_NAME_MAX
+        jp      nc, nmf_err              ; table full
+        ; append: entry = NAMETAB + count * 11
+        ld      hl, EX_NAMETAB
+        ld      a, (EX_NAMECNT)
+        or      a
+        jp      z, nmf_app
+        ld      b, a
+nmf_mul:
+        ld      de, 11
+        add     hl, de
+        djnz    nmf_mul
+nmf_app:
+        push    hl
+        ld      b, 11
+        xor     a
+nmf_z:
+        ld      (hl), a
+        inc     hl
+        djnz    nmf_z
+        pop     hl
+        push    hl
+        ld      de, nm_buf
+        ex      de, hl                  ; hl = name, de = entry
+        ld      a, (nm_len)
+        ld      b, 0
+        ld      c, a
+        ldir
+        pop     hl
+        ld      a, (EX_NAMECNT)
+        inc     a
+        ld      (EX_NAMECNT), a
+nmf_bind:
+        ld      de, 8
+        add     hl, de
+        ld      a, (EX_F_ROW)
+        ld      (hl), a
+        inc     hl
+        ld      a, (EX_F_COL)
+        ld      (hl), a
+        ; remainder: skip spaces
+nmf_sp:
+        ld      a, (nm_left)
+        or      a
+        jp      z, nmf_alias            ; no remainder
+        ld      hl, (nm_p)
+        ld      a, (hl)
+        cp      ' '
+        jp      nz, nmf_store
+        inc     hl
+        ld      (nm_p), hl
+        ld      a, (nm_left)
+        dec     a
+        ld      (nm_left), a
+        jp      nmf_sp
+nmf_alias:
+        or      a                       ; handled, cell as-is
+        ret
+nmf_store:
+        ld      hl, (nm_p)
+        ld      (EX_SC_SRC), hl
+        ld      a, (nm_left)
+        ld      (EX_SC_LEN), a
+        ld      a, EX_SVC_CLASSIFY
+        call    svc
+        or      a
+        ret
+nmf_err:
+        ld      hl, nm_str_err
+        ld      a, 2                    ; A_ERR (red)
+        call    svc_setmsg
+        or      a                       ; handled: no store
+        ret
+svc_setmsg:
+        ld      (svc_ab), a
+        ld      a, EX_SVC_SETMSG
+        jp      svc
+nm_str_err:
+        db      "ERROR", 0
+
+; nm_fold: a = uppercase(a).
+nm_fold:
+        cp      'a'
+        ret     c
+        cp      'z' + 1
+        ret     nc
+        sub     32
+        ret
+
+; nm_alnum: carry clear if a is [0-9A-Z] (folded).
+nm_alnum:
+        cp      '0'
+        jp      c, nma_no
+        cp      '9' + 1
+        jp      c, nma_yes
+        cp      'A'
+        jp      c, nma_no
+        cp      'Z' + 1
+        jp      c, nma_yes
+nma_no:
+        scf
+        ret
+nma_yes:
+        or      a
+        ret
+
+; exc_fn: the evaluator hook, S-expression mode
+; only: (CELL col row) / (COL ref) / (ROW ref).
+; Infix CELL(...) is not offered (the study's
+; first stage); decline leaves #ERR.
+exc_fn:
+        ld      a, b
+        or      a
+        scf
+        ret     z                       ; infix: decline
+        ld      hl, nm_str_cell
+        call    nm_tokeq
+        jp      z, nm_cell
+        ld      hl, nm_str_col
+        call    nm_tokeq
+        jp      z, nm_colrow            ; (nm_which) = 0
+        ld      hl, nm_str_row
+        call    nm_tokeq
+        jp      nz, nm_decl2
+        ld      a, 1
+        ld      (nm_which), a
+        jp      nm_colrow
+nm_decl2:
+        scf
+        ret
+nm_str_cell:
+        db      "CELL", 0
+nm_str_col:
+        db      "COL", 0
+nm_str_row:
+        db      "ROW", 0
+
+; nm_tokeq: z set when tokbuf equals the string
+; at hl. (nm_which) is cleared on the way through
+; so COL needs no store of its own.
+nm_tokeq:
+        xor     a
+        ld      (nm_which), a
+        ld      de, EX_TOKBUF
+nmt_lp:
+        ld      a, (de)
+        cp      (hl)
+        ret     nz
+        inc     hl
+        inc     de
+        or      a
+        jp      nz, nmt_lp
+        ret
+
+; (COL ref) / (ROW ref): read the reference word
+; (not evaluated), resolve its coordinates, and
+; return col+1 / row+1 as a number.
+nm_colrow:
+        ld      a, EX_SVC_READWORD
+        call    svc
+        ld      a, (EX_TOK_LEN)
+        or      a
+        jp      z, nm_decl2
+        call    nm_resolve
+        ret     c
+        call    nm_close               ; expect ')'
+        ret     c
+        ld      a, (nm_which)
+        or      a
+        ld      a, (nm_col)
+        jp      z, nm_cr1
+        ld      a, (nm_row)
+nm_cr1:
+        inc     a                       ; 1-based
+        ld      l, a
+        ld      h, 0
+        ; u16_to_fpacc rewrites (p_ptr) (it parses
+        ; its own decimal string); park and restore
+        push    hl
+        ld      hl, (EX_P_PTR)
+        ld      (nm_savep), hl
+        pop     hl
+        ld      a, EX_SVC_U16FP
+        call    svc
+        ld      hl, (nm_savep)
+        ld      (EX_P_PTR), hl
+        or      a
+        ret
+
+; nm_resolve: tokbuf holds a reference word:
+; &NAME or a plain reference. Sets (nm_row)/
+; (nm_col) 0-based; carry set when neither.
+nm_resolve:
+        ld      a, (EX_TOKBUF)
+        cp      '&'
+        jp      nz, nmr_plain
+        ld      hl, EX_TOKBUF + 1
+        ld      a, (EX_TOK_LEN)
+        dec     a
+        jp      z, nm_decl2
+        cp      9
+        jp      nc, nm_decl2
+        call    nm_lookup
+        ret     c
+        ld      de, 8
+        add     hl, de
+        ld      a, (hl)
+        ld      (nm_row), a
+        inc     hl
+        ld      a, (hl)
+        ld      (nm_col), a
+        or      a
+        ret
+nmr_plain:
+        ld      a, EX_SVC_TOKREF
+        call    svc
+        ret     c
+        ld      a, (EX_T_ROW)
+        ld      (nm_row), a
+        ld      a, (EX_T_COL)
+        ld      (nm_col), a
+        or      a
+        ret
+
+; nm_close: skip spaces, expect and consume ')'.
+nm_close:
+        call    nm_skipsp
+        ld      hl, (EX_P_PTR)
+        ld      a, (hl)
+        cp      ')'
+        scf
+        ret     nz
+        inc     hl
+        ld      (EX_P_PTR), hl
+        or      a
+        ret
+
+; (CELL col row): evaluate two integer operands
+; and return the value of the cell there.
+nm_cell:
+        call    nm_operand_int         ; a = col 1..99
+        ret     c
+        cp      27
+        jp      nc, nm_decl2            ; col out of range
+        or      a
+        jp      z, nm_decl2
+        push    af                      ; col rides the stack
+        call    nm_operand_int         ; a = row
+        jp      c, nmc_poperr
+        cp      100
+        jp      nc, nmc_poperr
+        or      a
+        jp      z, nmc_poperr
+        dec     a
+        ld      (nm_row), a
+        pop     af
+        dec     a
+        ld      (nm_col), a
+        call    nm_close
+        ret     c
+        jp      nm_eval
+nmc_poperr:
+        pop     af
+        scf
+        ret
+
+; nm_operand_int: one S-expression operand ->
+; a = integer 0..99; carry set on parse error
+; or a non-integer / out-of-range value.
+nm_operand_int:
+        ld      a, EX_SVC_SXOPERAND
+        call    svc
+        ld      a, (EX_P_ERR)
+        or      a
+        scf
+        ret     nz
+        ld      a, EX_SVC_FPINT
+        jp      svc                      ; a = value, carry
+
+; module state (inside the window image)
+svc_ab:
+        db      0
+nm_ptr:
+        dw      0
+nm_ent:
+        dw      0
+nm_p:
+        dw      0
+nm_savep:
+        dw      0
+nm_len:
+        db      0
+nm_left:
+        db      0
+nm_i:
+        db      0
+nm_row:
+        db      0
+nm_col:
+        db      0
+nm_which:
+        db      0
+nm_buf:
+        ds      9
+
+        end

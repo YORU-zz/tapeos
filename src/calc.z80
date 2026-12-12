@@ -46,7 +46,8 @@
 ;                   from 08000h; deepest measured reach
 ;                   07d2eh leaves ~1.7 KB above the data
 ;                   area)
-;   08000h..0c7ffh  cell records (1152 x 16 bytes)
+;   08000h..0c67fh  cell records (1128 x 16 bytes)
+;   0c680h..0c7ffh  name table (209: count + 32 x 11)
 ;   0c800h..0dfffh  string pool (6 KB)
 ;   stack: own, top at 08000h (set at entry)
 ;
@@ -131,7 +132,19 @@ NAMEBUF         equ     07430h          ; 16 bytes
 FLDBUF          equ     07420h          ; 9 bytes (inside FMTBUF's tail)
 VARS            equ     07440h
 CELLPOOL        equ     08000h
-MAXREC          equ     1152
+; (209) the name table (named cells) takes the tail
+; of the cell pool: count byte + 32 entries of 11
+; bytes (name[8] NUL-padded uppercase, row, col,
+; reserved), 353 of the 384 reserved bytes. The
+; stack guard band was rejected: the deepest
+; measured stack reach is about 07770h (S13), which
+; would overwrite a table at 07700h. The table
+; survives module swaps and sheet edits; pools_clear
+; empties it (so '/' C and sheet load clear names).
+MAXREC          equ     1128
+NAMECNT         equ     0c680h
+NAMETAB         equ     0c681h
+NAME_MAX        equ     32
 STRPOOL         equ     0c800h
 STRSZ           equ     01800h          ; 6 KB
 ; (208) the clipboard lives in a block reserved at
@@ -260,6 +273,11 @@ ex_svc:
         dw      ix_text_ptr     ; 21
         dw      ix_val_src      ; 22
         dw      rec_ptr         ; 23
+        dw      read_word       ; 24  (209)
+        dw      tok_to_ref      ; 25
+        dw      sx_operand      ; 26
+        dw      u16_to_fpacc    ; 27
+        dw      fpacc_to_int    ; 28
 
 ; ---------------------------------------------------------------
 ; Entry. The shell's G command calls here; RET returns.
@@ -803,6 +821,8 @@ pools_clear:
         ld      hl, 0
         ld      (pool_next), hl
         ld      (n_cells), hl
+        xor     a                       ; (209) names go too
+        ld      (NAMECNT), a
         ld      hl, STRHEAD
         ld      (str_next), hl
         ret
@@ -3200,6 +3220,82 @@ u16_go:
         ld      (p_ptr), hl
         jp      parse_num
 
+; fpacc_to_int (209, service 28): fpacc -> a when it
+; is an integer in 0..99, carry clear; carry set for
+; a negative, fractional or larger value. Wide BCD:
+; [0] sign, [1] exponent (value = D1.D2.. x 10^exp),
+; [2..7] mantissa digits, two per byte. Zero (all
+; mantissa bytes 0) is 0 whatever sign/exponent say.
+fpacc_to_int:
+        ld      hl, fpacc + 2
+        ld      b, 6
+        xor     a
+fti_z:
+        or      (hl)
+        inc     hl
+        djnz    fti_z
+        jp      z, fti_ok               ; a = 0
+        ld      a, (fpacc)
+        or      a
+        jp      nz, fti_err             ; negative
+        ld      a, (fpacc + 1)
+        or      a
+        jp      z, fti_e0
+        cp      1
+        jp      nz, fti_err             ; <1 or >=100
+        ; exp 1: value = d1d2, rest must be zero
+        ld      hl, fpacc + 3
+        ld      b, 5
+        xor     a
+fti_t:
+        or      (hl)
+        inc     hl
+        djnz    fti_t
+        jp      nz, fti_err
+        ld      a, (fpacc + 2)
+        ld      b, a
+        and     0f0h
+        rrca
+        rrca
+        rrca
+        rrca                            ; d1
+        ld      c, a
+        add     a, a
+        add     a, a
+        add     a, c
+        add     a, a                    ; d1 * 10
+        ld      c, a
+        ld      a, b
+        and     00fh                    ; d2
+        add     a, c
+        jp      fti_ok
+fti_e0:
+        ; exp 0: value = d1, d2 and the rest zero
+        ld      hl, fpacc + 3
+        ld      b, 5
+        xor     a
+fti_t0:
+        or      (hl)
+        inc     hl
+        djnz    fti_t0
+        jp      nz, fti_err
+        ld      a, (fpacc + 2)
+        ld      b, a
+        and     00fh
+        jp      nz, fti_err
+        ld      a, b
+        and     0f0h
+        rrca
+        rrca
+        rrca
+        rrca
+fti_ok:
+        or      a
+        ret
+fti_err:
+        scf
+        ret
+
 ; div10hl: hl = hl / 10, a = hl mod 10 (as in MDB).
 div10hl:
         ld      de, 0
@@ -4958,10 +5054,19 @@ li_ok:
 ; entry text; (f_row)/(f_col) the target. '=' -> infix
 ; formula, '(' -> S-expression formula, '\'' -> label,
 ; a full decimal -> number, anything else -> label.
-; Stores the cell via set_cell.
+; Stores the cell via set_cell. (209) text starting
+; with '&' is offered to the resident module's form
+; entry first (named-cell definition): carry clear =
+; handled (bound/stored, or rejected with a message),
+; carry set = declined, and the entry classifies as
+; before (a label). With no module the slot is a RET
+; that keeps the preset carry, so the decline path is
+; the pre-209 behaviour exactly.
 classify_store:
         ld      hl, (sc_src)
         ld      a, (hl)
+        cp      '&'
+        jp      z, cls_amp
         cp      '='
         jp      z, cls_form
         cp      '('
@@ -5005,6 +5110,13 @@ cls_labp:
 cls_btn:
         call    btn_norm
         ld      a, T_BUTTON
+        ld      (sc_type), a
+        jp      set_cell
+cls_amp:
+        scf                             ; decline = carry kept
+        call    OVL_FORM
+        ret     nc                      ; handled by the module
+        ld      a, T_LABEL              ; declined: as before
         ld      (sc_type), a
         jp      set_cell
 

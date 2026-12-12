@@ -118,6 +118,7 @@ TapeOS は「機械語モニタ＋α」（原作作中の自己評）――モ�
   - CALC ― 表計算（`src/calc.z80`）。VisiCalc 級の最小集合：数値／ラベル／式（A1 参照・四則・括弧・SUM/AVG/COUNT）、S 式モードと S 式割付けボタン、十進 BCD 演算（有効数字 10 桁）、TOSD 保存／読込、CSV 入出力。サンプルは `src/SAMPLE`（シート）/ `src/SAMPLE.CSV`
   - CALCCFG ― CALC の設定プログラム（`src/calccfg.z80`）。キー読み替え・開始セル・見出し色・列幅・終了確認などを編集し、設定ファイル `.CALC.CFG` へ保存します。CALC が起動時に読みます
   - EXCALC ― CALC の拡張オーバーレイの標準モジュール（`src/excalc.z80`、契約は `src/calc_ex.inc`）。関数 MIN／MAX と CSV 入出力を提供します。CSV を使うと自動で読み込まれるため、通常は意識する必要がありません。モジュール無しでも CALC 本体は必須機能で完結して動きます（CSV は `NO EXCALC` で明示的に失敗します）
+  - EXCNAM ― CALC の名前付きセルモジュール（`src/excnam.z80`）。`&名前 式` でセルに名前を付け、式中の `&名前` と `(CELL 列 行)`／`(COL 参照)`／`(ROW 参照)` で参照できます。モジュールは同時に 1 つだけ常駐するため、EXCALC とは差し替えて使います（名前は差し替えをまたいで残ります）
   - PRT ― プリンタドライバ（`src/prt.z80`、共有コア `src/prt_core.inc`）。TOSD ファイルを ESC/P 互換プリンタへ印刷します。テキストはそのまま（単独 LF は CR LF に展開）、先頭バイトがタグ `B` のファイルはタグ付きビットマップ（幅・高さ各 LE16＋行優先ビット列）としてビットイメージ印刷します。X1 では 8255 PPI（1A00h–1A03h、BUSY はポート B bit3、ストローブはポート C bit7 の BSR 制御）を直接駆動します。サンプルは `src/PRTSMP.TXT` / `src/PRTSMP.BMP`
   - TBC / TBI ― TinyBASIC コンパイラ／インタープリタ（`src/tbc.z80`、`src/tbi.z80`、共有コア `src/tbcore.inc`、X1 ライブラリ `src/tblib.z80`）。X-BASIC 風方言（関数定義の集合、int/char、再帰、配列、print/input/stick/vsync など）。TBC は TOSR 実行ファイルを出力し、TBI は関数単位の遅延 JIT で即実行する。サンプルは `src/fib.tb` / `src/calc.tb` / `src/game.tb` など
   - SCC / SCI ― Small-C コンパイラ／インタープリタ（`src/scc.z80`、`src/sci.z80`、共有コア `src/sccore.inc`、X1 ライブラリ `src/clib.z80`）。Small-C サブセット（int/char、1段ポインタ、配列、再帰、構造化制御、#include/#define、printf/getchar など）。SCC は TOSR 実行ファイルを出力し、SCI は関数単位の遅延 JIT で即実行する（コンパイラと実行結果は完全一致）。TinyBASIC との双方向変換ツール `tools/bascvt.py` 付き（共通サブセット外は変換不可として報告される）。サンプルは `src/fib.c` / `src/calc.c` / `src/game.c` など、変換 corpus は `src/cvsum.tb`＋`src/cvsum.c` ほかの対照ペア
@@ -166,7 +167,7 @@ newasm.bin、sced.bin、mced.bin など）とディスク／テープイメー�
 - `images/shell.d88` ― TapeOS シェルの起動ディスクイメージ
 - `images/mced.d88` ― シェル起動ディスク＋ MCED プログラムファイル入り。起動後に `r mced` / `g 4000` で MCED が使えます
 - `images/mdb.d88` ― シェル起動ディスク＋ MDB / SCED プログラムファイルとサンプル文書（INDEX.MD / GUIDE.MD / REF.MD / JIS.MD / KANJI.MD）入り。漢字表示用の EPOOL / MDBOVL / MISAKI8 も収録。起動後に `r mdb` / `g 4000` で INDEX.MD が開きます
-- `images/calc.d88` ― シェル起動ディスク＋ CALC／CALCCFG プログラムファイル、EXCALC 標準モジュールとサンプル（SAMPLE シート / SAMPLE.CSV）入り。起動後に `r calc` / `g 4000` で起動します
+- `images/calc.d88` ― シェル起動ディスク＋ CALC／CALCCFG プログラムファイル、EXCALC 標準モジュール・EXCNAM 名前付きセルモジュールとサンプル（SAMPLE シート / SAMPLE.CSV）入り。起動後に `r calc` / `g 4000` で起動します
 - `images/prt.d88` ― シェル起動ディスク＋ PRT プログラムファイルとサンプル（PRTSMP.TXT / PRTSMP.BMP）入り。起動後に `r prt` / `g 4000` で起動し、ファイル名を聞かれるので印刷したいファイル名を入力します
 - `images/tinybasic.d88` ― シェル起動ディスク＋ TBC / TBI とサンプル（FIB.TB / CALC.TB / GAME.TB / SCM.TB）、Scheme 組み込みコア SCMCORE 入り。起動後に `r tbc` / `g 4000` でコンパイル（SRC/OUT を聞かれます）、`r tbi` / `g 4000` で即実行できます
 - `images/smallc.d88` ― シェル起動ディスク＋ SCC / SCI とサンプル（FIB.C / CALC.C / GAME.C / SCM.C）、Scheme 組み込みコア SCMCORE 入り。起動後に `r scc` / `g 4000` でコンパイル（SRC/OUT を聞かれます）、`r sci` / `g 4000` で即実行できます

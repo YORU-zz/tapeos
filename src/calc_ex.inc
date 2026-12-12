@@ -48,10 +48,12 @@ EX_OVLSZ        equ     1536
 ;   +10 reference entry wired in 225 (209: &NAME
 ;                       and the relative-reference
 ;                       functions; protocol below).
-;   +13 form entry      RESERVED (210: side-effect
-;                       special forms; served through
-;                       the evaluator entry in SX
-;                       mode, wired in 225).
+;   +13 form entry      wired in 209 as the entry
+;                       hook (named-cell definition;
+;                       protocol below). 210's side-
+;                       effect special forms are
+;                       served through the evaluator
+;                       entry in SX mode (225).
 ;   +16 line entry      wired in 225 (213: cell-
 ;                       pointing input mode inside
 ;                       line_input; protocol below).
@@ -128,6 +130,29 @@ EX_SVC_IXVAL    equ     22      ; ix_val_src: hl = value
                                 ; source of record at ix
 EX_SVC_RECPTR   equ     23      ; rec_ptr: hl = record
                                 ; index -> record address
+; --- appended in 209 (named cells) ---
+EX_SVC_READWORD equ     24      ; read_word: next word at
+                                ; (p_ptr) -> EX_TOKBUF /
+                                ; EX_TOK_LEN (folded);
+                                ; advances (p_ptr)
+EX_SVC_TOKREF   equ     25      ; tok_to_ref: EX_TOKBUF as
+                                ; a plain reference ->
+                                ; (EX_T_ROW)/(EX_T_COL)
+                                ; 0-based, carry = not one
+EX_SVC_SXOPERAND equ    26      ; sx_operand: one S-expr
+                                ; operand at (p_ptr) ->
+                                ; fpacc; parse errors set
+                                ; (EX_P_ERR)
+EX_SVC_U16FP    equ     27      ; u16_to_fpacc: hl -> fpacc.
+                                ; WARNING: rewrites
+                                ; (EX_P_PTR) and EX_TOKBUF+8
+                                ; while parsing its own
+                                ; decimal string - park
+                                ; (p_ptr) around it
+EX_SVC_FPINT    equ     28      ; fpacc_to_int: fpacc ->
+                                ; a = integer 0..99, carry
+                                ; set when negative,
+                                ; fractional or larger
 
 ; Register convention for service calls: hl/de
 ; carry arguments as documented per service; bc
@@ -201,6 +226,38 @@ EX_CUR_TLEN     equ     076bbh  ; its length
 ; same text-restore discipline as the evaluator
 ; hook applies if it evaluates cells.
 ;
+; --- the entry hook protocol (209) -------------------------------
+; Called from classify_store when entry text starts
+; with '&': (EX_SC_SRC)/(EX_SC_LEN) hold the full
+; text as typed (cell entry, and any other classify
+; consumer), (EX_F_ROW)/(EX_F_COL) the target cell.
+; The body presets carry before the call, so a RET
+; slot declines by doing nothing. Return carry clear
+; = handled (the module bound/stored, or rejected
+; with a message; the body stores nothing more).
+; Carry set = declined: the entry classifies exactly
+; as before 209 (a label). A declining handler must
+; leave (EX_SC_SRC)/(EX_SC_LEN)/(EX_F_ROW)/
+; (EX_F_COL) untouched. A handler that stores a
+; remainder re-enters classify_store through service
+; 13 with the remainder in (EX_SC_SRC)/(EX_SC_LEN);
+; a remainder starting with '&' re-enters this hook.
+;
+; --- the name table (209) ----------------------------------------
+; Named cells (the EXCNAM module, id 2) keep their
+; table in the body, in the tail of the cell pool
+; (MAXREC dropped 1152 -> 1128 to reserve it), so
+; names survive module swaps. pools_clear empties it:
+; '/' C and sheet load clear all names. It is not
+; persisted in CALC1 (212 CALC2 will read it here).
+;   EX_NAMECNT  count byte (0..EX_NAME_MAX)
+;   EX_NAMETAB  entries of 11 bytes: name[8]
+;               NUL-padded uppercase, row (0-based),
+;               col (0-based), reserved (0)
+EX_NAMECNT      equ     0c680h
+EX_NAMETAB      equ     0c681h
+EX_NAME_MAX     equ     32
+
 ; --- the line hook protocol (225, for 213) -----------------------
 ; Called from line_input for control keys other
 ; than ESC / RETURN / Tab / BS: A = key code. The
@@ -253,3 +310,10 @@ EX_CSV_TMP      equ     0766fh
 EX_MAXROW       equ     99
 EX_MAXCOL       equ     26
 EX_MAXTEXT      equ     120
+
+; --- shared data appended in 209 ---------------------------------
+EX_P_ERR        equ     07599h  ; parse error flag
+EX_CB_OP        equ     0759ah  ; infix pending operator
+EX_T_ROW        equ     0759bh  ; tok_to_ref output
+EX_T_COL        equ     0759ch
+EX_SX_N         equ     075f4h  ; S-expr operand count
