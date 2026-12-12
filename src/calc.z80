@@ -56,14 +56,21 @@
 ;                   from 08000h; deepest measured reach
 ;                   07d2eh leaves ~1.7 KB above the data
 ;                   area)
-;   08000h..0c67fh  cell records (1128 x 16 bytes)
+;   08000h..0c63fh  cell records (1124 x 16 bytes)
+;   0c640h..0c659h  column widths (211: 26 pitches)
 ;   0c680h..0c7ffh  name table (209: count + 32 x 11)
 ;   0c800h..0dfffh  string pool (6 KB)
 ;   stack: own, top at 08000h (set at entry)
 ;
 ; Grid: columns A..Z (26), rows 1..99. Column display
-; width 9 (8 chars + 1 gap); 4 columns and 22 rows are
-; visible in the 40 x 25 window.
+; width 9 by default (8 chars + 1 gap), 4 columns and
+; 22 rows visible in the 40 x 25 window. Per-column
+; widths (211, '/' W) and per-cell alignment / colour
+; (211, '/' F, format byte in record offset 15) are
+; session layout state: the drawing honours them in
+; the body, the setting UI lives in the EXCLAY module
+; (id 4), and neither is persisted yet (212 CALC2).
+; Without EXCLAY the sheet draws exactly as before.
 ;
 ; Cells: number, label, formula, button. A formula is
 ; infix text typed after '=' (A1 refs, + - * /, parens,
@@ -75,7 +82,9 @@
 ; cell holds an S-expression that runs when ENTER is
 ; pressed on it; in button context the extra forms
 ; (LOADCSV "NAME" A1), (LOADIF "NAME" REF),
-; (GRAPH A1:B9 ...) and (SEQ ...) are available, which
+; (GRAPH A1:B9 ...) and (SEQ ...) are available (SEQ
+; in the body; LOADCSV/LOADIF/GRAPH in the standard
+; module since 211/240), which
 ; is the socket for the DB-file + condition-cell +
 ; one-button workflow (graph drawing itself arrives
 ; with the graphics driver, roadmap id 42).
@@ -92,7 +101,7 @@
 ; import/export (also streamed). '/' commands:
 ;   S save   L load   E export CSV   I import CSV
 ;   C clear  B button D drive        M move-after-entry
-;   Q quit
+;   W width  F format X module       Q quit
 ; 'g' goes to a cell. DEL erases the current cell.
 ;
 ; Configuration (roadmap 204): at start-up CALC reads
@@ -140,7 +149,11 @@ FORMBUF         equ     07300h          ; 128 bytes
 CELLBUF         equ     07380h          ; 128 bytes
 FMTBUF          equ     07400h          ; 48 bytes
 NAMEBUF         equ     07430h          ; 16 bytes
-FLDBUF          equ     07420h          ; 9 bytes (inside FMTBUF's tail)
+FLDBUF          equ     CELLBUF         ; (211) field buffer: a column
+                                        ; field is up to 19 chars now,
+                                        ; CELLBUF is free while the
+                                        ; grid draws (status/header
+                                        ; use it before, not during)
 VARS            equ     07440h
 CELLPOOL        equ     08000h
 ; (209) the name table (named cells) takes the tail
@@ -152,7 +165,16 @@ CELLPOOL        equ     08000h
 ; would overwrite a table at 07700h. The table
 ; survives module swaps and sheet edits; pools_clear
 ; empties it (so '/' C and sheet load clear names).
-MAXREC          equ     1128
+; (211) the column-width array takes 4 records of
+; pool tail (MAXREC 1128 -> 1124): 26 pitch bytes
+; (field width + 1 gap, 4..20) at COLWID, reset to
+; the config pitch by pools_clear / cfg_load. The
+; bytes after it (0c65ah..0c67fh) are layout state.
+MAXREC          equ     1124
+COLWID          equ     0c640h
+DG_FLDW         equ     0c65ah          ; current field width
+DG_FMT          equ     0c65bh          ; current format byte
+DG_X            equ     0c65ch          ; running field x offset
 NAMECNT         equ     0c680h
 NAMETAB         equ     0c681h
 NAME_MAX        equ     32
@@ -246,6 +268,13 @@ R_STATE         equ     3
 R_VAL           equ     4               ; 7 bytes BCD float
 R_TXTOFF        equ     11
 R_TXTLEN        equ     13
+R_FMT           equ     15              ; (211) format byte: bit0-1
+                                        ; align (0 auto/1 L/2 C/3 R),
+                                        ; bit2-4 fg colour (0 = the
+                                        ; type default, 1..7 colour),
+                                        ; bit5 reverse (reserved, not
+                                        ; rendered: only the low 3
+                                        ; attribute bits are safe)
 
 ; key codes (measured on the X1 sub-CPU keyboard)
 K_LEFT          equ     01dh
@@ -321,6 +350,8 @@ ex_svc:
         dw      sx_operand      ; 26
         dw      u16_to_fpacc    ; 27
         dw      fpacc_to_int    ; 28
+        dw      line_input      ; 29 (211: EXCLAY /W prompt)
+        dw      row24_msg       ; 30 (211: EXCLAY /F prompt)
 
 ; ---------------------------------------------------------------
 ; Entry. The shell's G command calls here; RET returns.
@@ -506,19 +537,10 @@ cl_sm:
         ld      (cfg_pitch), a
         dec     a
         ld      (cfg_fldw), a
-        ; visible columns = 37 / pitch
-        ld      a, (CELLBUF + 11)
-        ld      c, a
-        ld      a, 37
-        ld      b, 0
-cl_dv:
-        sub     c
-        jr      c, cl_dvd
-        inc     b
-        jr      cl_dv
-cl_dvd:
-        ld      a, b
-        ld      (cfg_visc), a
+        call    colwid_reset    ; (211) widths start at
+                                ; the config pitch; the
+                                ; visible count follows
+                                ; from them (adjust_view)
         ld      a, (CELLBUF + 12)
         and     1
         ld      (cfg_quitcf), a
@@ -563,25 +585,6 @@ kr_hit:
 kr_dn:
         ld      a, b
         pop     hl
-        pop     bc
-        ret
-
-; mul_pitch: a = a * (cfg_pitch). Preserves bc.
-mul_pitch:
-        push    bc
-        ld      b, a
-        or      a
-        jr      z, mp_dn
-        ld      a, (cfg_pitch)
-        dec     b
-        jr      z, mp_dn
-mp_l:
-        ld      c, a
-        ld      a, (cfg_pitch)
-        add     a, c
-        dec     b
-        jr      nz, mp_l
-mp_dn:
         pop     bc
         ret
 
@@ -837,19 +840,31 @@ av_c:
         jr      z, av_c1
         ld      a, b
         ld      (left_col), a
-        ret
+        jr      visc_recompute
 av_c1:
-        ld      a, (cfg_visc)
-        dec     a
-        ld      c, a                    ; c = visible cols - 1
+        ; (211) scroll right until the cursor column
+        ; fits: the pitches from (left_col) to the
+        ; cursor must sum to at most 37.
         ld      a, (left_col)
-        add     a, c
+        ld      c, a                    ; c = column
+        ld      d, 0                    ; d = width sum
+av_lp:
+        ld      a, c
+        call    col_pitch
+        add     a, d
+        ld      d, a
+        ld      a, c
         cp      b
-        ret     nc
-        ld      a, b
-        sub     c
-        ld      (left_col), a
-        ret
+        jr      z, av_fit
+        inc     c
+        jr      av_lp
+av_fit:
+        ld      a, d
+        cp      38
+        jr      c, visc_recompute        ; fits (<= 37)
+        ld      hl, left_col
+        inc     (hl)
+        jr      av_c1
 
 ; ---------------------------------------------------------------
 ; Cell store. Records are 16 bytes in CELLPOOL; text
@@ -870,6 +885,65 @@ pools_clear:
         ld      (NAMECNT), a
         ld      hl, STRHEAD
         ld      (str_next), hl
+        jr      colwid_reset    ; (211) layout goes too:
+                                ; '/' C and sheet load
+                                ; reset the widths (the
+                                ; format bytes die with
+                                ; their records)
+
+; colwid_reset (211): every column pitch back to
+; the config pitch. Called by pools_clear and by
+; cfg_load after the pitch is applied (start-up
+; order is pools_clear with the default pitch,
+; then cfg_load).
+colwid_reset:
+        ld      hl, COLWID
+        ld      b, MAXCOL
+        ld      a, (cfg_pitch)
+cwr_lp:
+        ld      (hl), a
+        inc     hl
+        djnz    cwr_lp
+        ret
+
+; col_pitch: a = column (0..25) -> a = its pitch.
+; Clobbers hl.
+col_pitch:
+        ld      hl, COLWID      ; low byte 40h + col
+        add     a, l            ; (<= 25) never carries
+        ld      l, a
+        ld      a, (hl)
+        ret
+
+; visc_recompute (211): (cfg_visc) = how many
+; columns from (left_col) fit the 37-char grid
+; width (40 - 3 gutter), at least one. The EXCSFX
+; GOTO clamp reads (cfg_visc) as before; with
+; uniform widths this is the old 37/pitch.
+visc_recompute:
+        ld      a, (left_col)
+        ld      c, a                    ; c = column
+        ld      b, 0                    ; b = count
+        ld      d, 0                    ; d = width sum
+vr_lp:
+        ld      a, c
+        cp      MAXCOL
+        jr      z, vr_dn
+        call    col_pitch
+        add     a, d
+        cp      38
+        jr      nc, vr_dn               ; sum > 37: stop
+        ld      d, a
+        inc     b
+        inc     c
+        jr      vr_lp
+vr_dn:
+        ld      a, b
+        or      a
+        jr      nz, vr_ok
+        inc     a                       ; at least one column
+vr_ok:
+        ld      (cfg_visc), a
         ret
 
 ; rec_ptr: hl = record index -> hl = record address.
@@ -1026,11 +1100,17 @@ str_ptr:
 ; any existing cell there.
 set_cell:
         call    find_cell
-        jr      c, sc_new
+        jr      c, sc_nofmt
+        ld      a, (ix + R_FMT) ; (211) the format
+        push    af              ; survives re-entry of
         ld      (ix + R_TYPE), T_FREE
         ld      hl, (n_cells)
         dec     hl
         ld      (n_cells), hl
+        jr      sc_new
+sc_nofmt:
+        xor     a
+        push    af
 sc_new:
         ld      hl, (sc_src)
         ld      a, (sc_len)
@@ -1038,7 +1118,9 @@ sc_new:
         jr      c, sc_fail
         ld      (sc_off), de
         call    alloc_rec
-        jr      c, sc_fail
+        jr      c, sc_failpop
+        pop     af
+        ld      (ix + R_FMT), a
         ld      a, (f_row)
         ld      (ix + R_ROW), a
         ld      a, (f_col)
@@ -1088,6 +1170,8 @@ sc_num_bad:
         ld      (ix + R_STATE), S_DONE
         or      a
         ret
+sc_failpop:
+        pop     af
 sc_fail:
         scf
         ret
@@ -3830,11 +3914,11 @@ pf_err:
 
 ; ---------------------------------------------------------------
 ; S-expression evaluator. sx_expr reads one form at
-; (p_ptr) (current char is '(') into fpacc. Special
-; forms (SEQ / LOADCSV / LOADIF) require
-; (in_button) != 0. GRAPH moved to the EXCALC
-; standard module in 240 (funding the EMM swap
-; machinery); it reaches the evaluator hook.
+; (p_ptr) (current char is '(') into fpacc. The SEQ
+; special form requires (in_button) != 0. GRAPH
+; (240) and LOADCSV / LOADIF (211, funding the
+; layout drawing) moved to the EXCALC standard
+; module; they reach the evaluator hook.
 ; ---------------------------------------------------------------
 sx_expr:
         ld      hl, (p_ptr)
@@ -3872,7 +3956,7 @@ sx_op1:
         ld      (tok_len), a
         inc     hl
         ld      (p_ptr), hl
-        jp      sx_arith
+        jr      sx_arith
 sx_word:
         call    read_word
         ld      a, (tok_len)
@@ -3882,12 +3966,9 @@ sx_word:
         ld      de, str_seq
         call    tok_eq
         jp      z, sx_seq
-        ld      de, str_loadcsv
-        call    tok_eq
-        jp      z, sx_loadcsv
-        ld      de, str_loadif
-        call    tok_eq
-        jp      z, sx_loadif
+        ; (211) LOADCSV / LOADIF moved to the
+        ; standard module with the CSV code they
+        ; drive; they reach the evaluator hook.
         ; (239) relative-reference forms, body-resident
         ld      de, str_cell
         call    tok_eq
@@ -3944,10 +4025,6 @@ te_lp:
 
 str_seq:
         db      "SEQ", 0
-str_loadcsv:
-        db      "LOADCSV", 0
-str_loadif:
-        db      "LOADIF", 0
 str_cell:
         db      "CELL", 0
 str_col:
@@ -4146,147 +4223,6 @@ sxq_end:
         ld      hl, (p_ptr)
         inc     hl
         ld      (p_ptr), hl
-        ret
-
-; sx_string: read a "..." string into NAMEBUF in
-; TOSD form (uppercase, space padded, 10 chars).
-; Carry set on bad syntax.
-sx_string:
-        call    skip_sp
-        call    peek_ch
-        cp      '"'
-        jr      nz, sxs_bad
-        ld      hl, (p_ptr)
-        inc     hl
-        ld      de, sx_strbuf
-        xor     a
-        ld      (sxs_n), a
-sxs_lp:
-        ld      a, (hl)
-        or      a
-        jr      z, sxs_bad
-        cp      '"'
-        jr      z, sxs_dn
-        inc     hl
-        call    fold_a
-        ld      (de), a
-        inc     de
-        ld      a, (sxs_n)
-        inc     a
-        ld      (sxs_n), a
-        cp      31
-        jr      nz, sxs_lp
-        jr      sxs_bad
-sxs_dn:
-        inc     hl
-        ld      (p_ptr), hl
-        xor     a
-        ld      (de), a
-        ; pad into NAMEBUF (10 chars)
-        ld      hl, NAMEBUF
-        ld      b, 10
-        ld      a, ' '
-sxs_pd:
-        ld      (hl), a
-        inc     hl
-        djnz    sxs_pd
-        ld      hl, sx_strbuf
-        ld      de, NAMEBUF
-        ld      a, (sxs_n)
-        cp      11
-        jr      c, sxs_cp
-        ld      a, 10
-sxs_cp:
-        or      a
-        jr      z, sxs_ok
-        ld      b, 0
-        ld      c, a
-        ldir
-sxs_ok:
-        or      a
-        ret
-sxs_bad:
-        scf
-        ret
-
-; csv_import_pp: csv_import, preserving (p_ptr)
-; (the import's classify parses via (p_ptr)).
-csv_import_pp:
-        ld      hl, (p_ptr)
-        push    hl
-        call    csv_import
-        pop     hl
-        ld      (p_ptr), hl
-        ret
-
-; sx_loadcsv: (LOADCSV "NAME" [REF])
-sx_loadcsv:
-        ld      a, (in_button)
-        or      a
-        jp      z, pf_err
-        call    sx_string
-        jp      c, pf_err
-        xor     a
-        ld      (csv_f_row), a
-        ld      (csv_f_col), a
-        call    skip_sp
-        call    peek_ch
-        cp      ')'
-        jr      z, slc_go
-        call    ref_read
-        jp      c, pf_err
-        ld      a, (t_row)
-        ld      (csv_f_row), a
-        ld      a, (t_col)
-        ld      (csv_f_col), a
-        call    skip_sp
-        call    peek_ch
-        cp      ')'
-        jp      nz, pf_err
-slc_go:
-        ld      hl, (p_ptr)
-        inc     hl
-        ld      (p_ptr), hl
-        xor     a
-        ld      (csv_filter), a
-        call    csv_import_pp           ; NAMEBUF = file
-        jp      c, pf_err
-        jr      sx_zero_ret
-
-; sx_loadif: (LOADIF "NAME" REF) - import only the
-; rows whose first field equals the REF cell value.
-sx_loadif:
-        ld      a, (in_button)
-        or      a
-        jp      z, pf_err
-        call    sx_string
-        jp      c, pf_err
-        call    ref_read
-        jp      c, pf_err
-        call    eval_ref
-        jp      c, pf_err
-        ld      hl, fpacc
-        ld      de, csv_fval
-        call    w2n
-        call    skip_sp
-        call    peek_ch
-        cp      ')'
-        jp      nz, pf_err
-        ld      hl, (p_ptr)
-        inc     hl
-        ld      (p_ptr), hl
-        xor     a
-        ld      (csv_f_row), a
-        ld      (csv_f_col), a
-        ld      a, 1
-        ld      (csv_filter), a
-        call    csv_import_pp
-        jp      c, pf_err
-        jr      sx_zero_ret
-
-sx_zero_ret:
-        ld      hl, fpacc
-        call    w_zero
         ret
 
 ; (239) (COL ref) / (ROW ref) / (CELL col row):
@@ -4530,6 +4466,10 @@ sig_magic:
 
 ; draw_all: status row, header row, grid, message row.
 draw_all:
+        call    adjust_view     ; (211) width changes and
+                                ; module cursor moves can
+                                ; leave the cursor outside
+                                ; the window; idempotent
         call    sig_update
         call    draw_status
         call    draw_header
@@ -4705,21 +4645,28 @@ dh_f:
         djnz    dh_f
         xor     a
         ld      (ds_p2), a
+        ld      a, 3
+        ld      (DG_X), a       ; (211) running field x
 dh_c:
         ld      a, (cfg_visc)
         ld      b, a
         ld      a, (ds_p2)
         cp      b
         jr      z, dh_emit
-        ; position = 3 + i*pitch + (fldw-1)/2 (centred)
-        ld      a, (ds_p2)
-        call    mul_pitch               ; i * pitch
+        ; position = field x + (fldw-1)/2 (centred in
+        ; this column's own field)
+        ld      a, (left_col)
         ld      b, a
-        ld      a, (cfg_fldw)
-        dec     a
-        srl     a
+        ld      a, (ds_p2)
         add     a, b
-        add     a, 3
+        call    col_pitch
+        ld      c, a                    ; c = pitch
+        dec     a
+        dec     a
+        srl     a                       ; (fldw-1)/2
+        ld      b, a
+        ld      a, (DG_X)
+        add     a, b
         ld      e, a
         ld      d, 0
         ld      hl, CELLBUF
@@ -4730,6 +4677,9 @@ dh_c:
         add     a, b
         add     a, 'A'
         ld      (hl), a
+        ld      a, (DG_X)
+        add     a, c
+        ld      (DG_X), a
         ld      a, (ds_p2)
         inc     a
         ld      (ds_p2), a
@@ -4745,24 +4695,33 @@ dh_emit:
         call    emit_row
         ; highlight the current column's letter (the
         ; cursor is always inside the visible window:
-        ; adjust_view runs after every cursor move)
+        ; adjust_view runs at every draw_all)
         ld      a, (left_col)
-        ld      b, a
+        ld      c, a                    ; c = column
+        ld      d, 3                    ; d = field x
+dh_hl:
         ld      a, (cur_col)
-        push    af
-        sub     b
-        call    mul_pitch               ; i * pitch
-        ld      b, a
-        ld      a, (cfg_fldw)
+        cp      c
+        jr      z, dh_h2
+        ld      a, c
+        call    col_pitch
+        add     a, d
+        ld      d, a
+        inc     c
+        jr      dh_hl
+dh_h2:
+        ld      a, c
+        call    col_pitch
+        dec     a
         dec     a
         srl     a                       ; (fldw-1)/2
-        add     a, b
-        add     a, 43                   ; row 1 + gutter 3
+        add     a, d
+        add     a, 40                   ; row 1
         ld      l, a
         ld      h, 0
         ld      a, (cfg_chdc)
         ld      (cattr), a
-        pop     af
+        ld      a, (cur_col)
         add     a, 'A'
         jp      putcell
 
@@ -4838,6 +4797,8 @@ dg_g3:
         ; cells
         xor     a
         ld      (dg_c), a
+        ld      a, 3
+        ld      (DG_X), a       ; (211) running field x
 dg_cl:
         ld      a, (cfg_visc)
         ld      b, a
@@ -4850,22 +4811,26 @@ dg_cl:
         ld      (dg_c), a
         jr      dg_cl
 ; draw_gcell: the cell at (dg_row, left_col + dg_c),
-; written at (dg_off) + 3 + dg_c*9, 8 chars + gap.
+; written at (dg_off) + (DG_X), this column's field
+; width chars + gap (211: per-column widths, and the
+; record format byte drives alignment and colour).
 draw_gcell:
         ld      a, (left_col)
         ld      b, a
         ld      a, (dg_c)
         add     a, b
         ld      (dg_col), a
-        ; compute the field offset
-        ld      a, (dg_c)
-        call    mul_pitch               ; c * pitch
-        add     a, 3
+        call    col_pitch
+        dec     a
+        ld      (DG_FLDW), a    ; field width = pitch - 1
+        ld      a, (DG_X)
         ld      e, a
         ld      d, 0
         ld      hl, (dg_off)
         add     hl, de
         ld      (dg_foff), hl
+        xor     a
+        ld      (DG_FMT), a     ; empty cell: no format
         ; attribute
         ld      a, A_BASE
         ld      (dg_attr), a
@@ -4884,7 +4849,7 @@ draw_gcell:
 dg_f1:
         ; default field: spaces
         ld      hl, FLDBUF
-        ld      a, (cfg_fldw)
+        ld      a, (DG_FLDW)
         ld      b, a
         ld      a, ' '
 dg_f2:
@@ -4897,6 +4862,8 @@ dg_f2:
         ld      (f_col), a
         call    find_cell
         jp      c, dg_out
+        ld      a, (ix + R_FMT)  ; (211) format byte
+        ld      (DG_FMT), a
         ld      a, (ix + R_TYPE)
         cp      T_LABEL
         jr      z, dg_label
@@ -4910,45 +4877,62 @@ dg_f2:
         jr      z, dg_errf
 dg_num:
         call    ix_val_src
-        ld      a, (cfg_fldw)
+        ld      a, (DG_FLDW)
         ld      (fmt_w), a
         call    fmt_fit
-        ; right-align FMTBUF into FLDBUF
-        ld      a, (fmt_len)
-        ld      b, a
-        ld      a, (cfg_fldw)
-        cp      b
-        jr      c, dg_out               ; cannot happen
-        sub     b                       ; fldw - len
-        ld      e, a
-        ld      d, 0
-        ld      hl, FLDBUF
-        add     hl, de
-        ex      de, hl
-        ld      hl, FMTBUF
+        ; copy FMTBUF into FLDBUF at the format
+        ; alignment offset (auto = right). A value
+        ; too wide even at 4 digits is the stars
+        ; string, truncated to a narrow field.
         ld      a, (fmt_len)
         or      a
-        jr      z, dg_out
-        ld      b, 0
-        ld      c, a
-        ldir
+        jp      z, dg_out
+        ld      b, a
+        ld      a, (DG_FLDW)
+        cp      b
+        jr      nc, dg_n1
+        ld      b, a                    ; len = fldw
+dg_n1:
+        ld      a, b
+        ld      (dg_tl), a              ; copy length
+        ld      hl, FMTBUF
+        call    dg_acopy
         jr      dg_out
 dg_errf:
-        ld      a, (cfg_fldw)
-        sub     4
-        ld      e, a
-        ld      d, 0
-        ld      hl, FLDBUF
-        add     hl, de
-        ex      de, hl
+        ld      a, (DG_FLDW)
+        cp      4
+        ld      a, 4
+        jr      nc, dg_e1
+        ld      a, (DG_FLDW)
+dg_e1:
+        ld      (dg_tl), a
         ld      hl, str_errtag
-        ld      bc, 4
-        ldir
+        call    dg_acopy
         ld      a, A_ERR
         ld      (dg_attr2), a
         jr      dg_outa
+
+; dg_acopy: copy (dg_tl) bytes from hl into
+; FLDBUF at the alignment offset (auto = right).
+dg_acopy:
+        push    hl
+        ld      a, (dg_tl)
+        ld      c, 3                    ; auto = right
+        call    dg_aloff
+        ld      e, a
+        ld      d, 0
+        ld      hl, FLDBUF
+        add     hl, de
+        ex      de, hl
+        pop     hl
+        ld      a, (dg_tl)
+        ld      b, 0
+        ld      c, a
+        ldir
+        ret
 dg_label:
         call    dg_text
+        call    dg_shift        ; (211) alignment
         jr      dg_out
 dg_btn:
         ld      a, A_BTN
@@ -4983,11 +4967,22 @@ dg_b2:
         ld      a, c
         ld      (dg_cap), a
         call    dg_text1
+        call    dg_shift        ; (211) alignment
         jr      dg_outa
 dg_out:
         ld      a, (dg_attr)
         ld      (dg_attr2), a
 dg_outa:
+        ; (211) an explicit format colour overrides
+        ; the type default (the cursor still wins
+        ; below); colour 0 keeps the default.
+        ld      a, (DG_FMT)
+        rrca
+        rrca
+        and     7
+        jr      z, dg_o0
+        ld      (dg_attr2), a
+dg_o0:
         ld      a, (dg_attr2)
         ; cursor overrides the attribute
         ld      b, a
@@ -4998,7 +4993,8 @@ dg_outa:
 dg_o1:
         ld      a, b
         ld      (cattr), a
-        ld      a, (cfg_pitch)
+        ld      a, (DG_FLDW)
+        inc     a
         ld      b, a                    ; fldw chars + gap
         ld      hl, FLDBUF - 1
         ld      (dg_fp), hl
@@ -5022,10 +5018,81 @@ dg_put:
         ld      (dg_foff), hl
         pop     bc
         djnz    dg_ol
+        ld      a, (DG_FLDW)    ; (211) advance the
+        inc     a               ; running field x by
+        ld      b, a            ; this column's pitch
+        ld      a, (DG_X)
+        add     a, b
+        ld      (DG_X), a
+        ret
+
+; dg_aloff (211): a = content length, c = auto
+; alignment (1 left / 3 right) -> a = the left
+; offset of the content inside the field, from
+; the format byte's alignment bits (0 auto).
+dg_aloff:
+        ld      b, a
+        ld      a, (DG_FMT)
+        and     3
+        jr      nz, dga_1
+        ld      a, c
+dga_1:
+        dec     a               ; 0 left / 1 centre /
+        jr      z, dga_zero     ; 2 right
+        ld      e, a
+        ld      a, (DG_FLDW)
+        sub     b
+        dec     e
+        ret     nz              ; right: full offset
+        srl     a               ; centre: half
+        ret
+dga_zero:
+        xor     a
+        ret
+
+; dg_shift (211): shift the label/button content
+; already rendered left-aligned in FLDBUF (length
+; (dg_toff) columns) right by its alignment
+; offset (auto = left, so usually a no-op),
+; blanking the head it vacates.
+dg_shift:
+        ld      a, (dg_toff)
+        or      a
+        ret     z
+        ld      c, 1                    ; auto = left
+        call    dg_aloff
+        or      a
+        ret     z
+        ld      e, a                    ; offset
+        ld      d, 0
+        push    de                      ; blank the head after
+        ld      a, (dg_toff)
+        ld      c, a
+        ld      b, 0                    ; bc = count
+        ld      hl, FLDBUF - 1
+        add     hl, bc                  ; last content byte
+        push    hl
+        ld      a, e
+        add     a, l
+        ld      l, a
+        jr      nc, dgs_1
+        inc     h
+dgs_1:
+        ex      de, hl                  ; de = dest last
+        pop     hl                      ; hl = src last
+        lddr
+        pop     bc                      ; b = 0, c = offset
+        ld      hl, FLDBUF
+        ld      a, ' '
+dgs_b:
+        ld      (hl), a
+        inc     hl
+        dec     c
+        jr      nz, dgs_b
         ret
 
 ; dg_text: copy the record text into FLDBUF, left
-; aligned, SJIS-safe truncation at (cfg_fldw) bytes.
+; aligned, SJIS-safe truncation at (DG_FLDW) bytes.
 dg_text:
         ld      a, 0ffh                 ; (206) no cap
         ld      (dg_cap), a
@@ -5051,7 +5118,7 @@ dgt_lp:
         ld      a, (dg_tl)
         cp      b
         ret     z
-        ld      a, (cfg_fldw)
+        ld      a, (DG_FLDW)
         ld      b, a
         ld      a, (dg_toff)
         cp      b
@@ -5086,7 +5153,7 @@ dgt_1:
         jr      dgt_lp
 dgt_2:
         ; SJIS lead byte: needs 2 columns
-        ld      a, (cfg_fldw)
+        ld      a, (DG_FLDW)
         dec     a
         ld      b, a
         ld      a, (dg_toff)
@@ -5921,6 +5988,10 @@ cmd_menu:
         jp      z, cmd_paste
         cp      'X'
         jp      z, cmd_excalc
+        cp      'W'
+        jp      z, cmd_width
+        cp      'F'
+        jp      z, cmd_format
         cp      'Q'
         jp      z, cmd_quit
         jp      draw_and_loop
@@ -7696,6 +7767,73 @@ str_excalc:
         db      "EXCALC    "
 msg_noexc:
         db      "NO EXCALC", 0
+
+; ---------------------------------------------------------------
+; Layout commands (roadmap 211): '/' W (column
+; width) and '/' F (cell format) are served by the
+; EXCLAY module (id 4, feature codes 1/2 on the
+; command entry), the CSV stub pattern: resident
+; or EMM-registered modules dispatch at once, no
+; module auto-loads the EXCLAY file, a foreign
+; resident module is never silently replaced and
+; the failure is explicit (NO EXCLAY). The module
+; returns a result code in A: 0 = OK message,
+; 1 = ERROR message, 2 = silent (cancelled). The
+; drawing itself is the body's, so a sheet laid
+; out earlier keeps drawing with no module
+; resident; only changing the layout needs EXCLAY.
+; ---------------------------------------------------------------
+cmd_width:
+        ld      a, 1                    ; feature: width
+        jr      lay_dispatch
+cmd_format:
+        ld      a, 2                    ; feature: format
+lay_dispatch:
+        push    af                      ; feature code
+        ld      a, (OVL_ID)
+        cp      4
+        jr      z, lay_call
+        ld      a, 4                    ; (240) swap EXCLAY
+        call    sw_swapin_id            ; in from the pool
+        jr      nc, lay_call
+        ld      a, (OVL_ID)
+        or      a
+        jr      nz, lay_noexc           ; foreign module
+        ld      hl, str_exclay
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        call    ovl_load
+        jr      c, lay_noexc
+        ld      a, (OVL_ID)
+        cp      4
+        jr      nz, lay_noexc           ; some other module
+                                        ; in the EXCLAY file
+lay_call:
+        pop     af                      ; a = feature code
+        call    OVL_CMD                 ; a = result code
+        or      a
+        jr      z, lay_ok
+        cp      2
+        jp      z, draw_and_loop        ; silent cancel
+        ld      hl, msg_err
+        ld      a, A_ERR
+        jr      lay_msg
+lay_ok:
+        ld      hl, msg_ok
+        ld      a, A_OK
+        jr      lay_msg
+lay_noexc:
+        pop     af
+        ld      hl, msg_noexclay
+        ld      a, A_ERR
+lay_msg:
+        call    set_msg
+        jp      draw_and_loop
+str_exclay:
+        db      "EXCLAY    "
+msg_noexclay:
+        db      "NO EXCLAY", 0
 
 ; ---------------------------------------------------------------
 ; Variables (counted in the file size, like SCED).

@@ -19,13 +19,16 @@
 ;     body's evaluator, like SUM does. An empty
 ;     range is an error, as with AVG.
 ;   - CSV export / import (225, evicted from the
-;     body): the '/' E and '/' I file commands and
-;     the LOADCSV/LOADIF button forms dispatch
-;     here through the command entry (feature
-;     codes 1/2). The code is the body's former
-;     implementation, moved unchanged in
-;     behaviour; body services are reached through
-;     the service table.
+;     body): the '/' E and '/' I file commands
+;     dispatch here through the command entry
+;     (feature codes 1/2), and since 211 the
+;     LOADCSV/LOADIF button forms are served by
+;     the evaluator entry too (they need this
+;     module resident or EMM-registered; no
+;     auto-load engages for a form). The code is
+;     the body's former implementation, moved
+;     unchanged in behaviour; body services are
+;     reached through the service table.
 ; CALC without the module is complete: MIN/MAX are
 ; #ERR and CSV reports NO EXCALC.
 ; ---------------------------------------------------------------
@@ -77,11 +80,10 @@ svc:
         push    hl
         push    de
         push    ix
-        ld      b, 0
         add     a, a
-        ld      c, a
-        ld      hl, EX_SVC
-        add     hl, bc
+        add     a, 6                    ; EX_SVC low byte
+        ld      l, a
+        ld      h, 040h
         ld      c, (hl)
         inc     hl
         ld      b, (hl)                 ; bc = service address
@@ -112,68 +114,108 @@ m_find:
 m_putc:
         ld      (svc_ab), a
         ld      a, EX_SVC_SWPUTC
-        jp      svc
+        jr      svc
 
 ; m_num_parse: num_parse_str service (hl = text,
 ; a = length -> fpacc, carry = not a number).
 m_num_parse:
         ld      (svc_ab), a
         ld      a, EX_SVC_NUMPARSE
-        jp      svc
+        jr      svc
 
 ; exc_fn: the evaluator entry. B = mode: 0 infix
 ; (p_ptr at '('), 1 S-expression (225: p_ptr past
 ; the head word, at the arguments). Both serve
 ; MIN/MAX over one range; SX mode also serves the
-; GRAPH button form (240).
+; GRAPH button form (240) and the LOADCSV /
+; LOADIF button forms (211, moved from the body
+; with the CSV code they drive).
 exc_fn:
         ld      a, b
         ld      (mm_sx), a
         ld      a, (EX_TOK_LEN)
+        cp      7
+        jp      z, ef_load_gate
+        cp      6
+        jp      z, ef_load_gate
         cp      5
-        jp      z, ef_maybe_graph
+        jr      z, ef_maybe_graph
         ; the word must be MIN or MAX (tok_len 3)
         cp      3
         scf
         ret     nz
-        ld      hl, EX_TOKBUF
-        ld      a, (hl)
-        cp      'M'
-        scf
-        ret     nz
-        inc     hl
-        ld      a, (hl)
-        cp      'I'
-        jp      z, ef_min
-        cp      'A'
-        scf
-        ret     nz
-        inc     hl
-        ld      a, (hl)
-        cp      'X'
-        scf
-        ret     nz
+        ld      de, mm_str_min
+        call    ef_word
+        jr      nc, ef_min
+        ld      de, mm_str_max
+        call    ef_word
+        ret     c
         ld      a, 1                    ; MAX
         jp      ef_go
 ef_min:
-        inc     hl
-        ld      a, (hl)
-        cp      'N'
-        scf
-        ret     nz
         xor     a                       ; MIN
         jp      ef_go
+mm_str_min:
+        db      "MIN", 0
+mm_str_max:
+        db      "MAX", 0
 ; ef_maybe_graph: tok_len 5 in SX mode may be the
 ; GRAPH button form; anything else declines with
 ; tokbuf and (p_ptr) untouched.
 ef_maybe_graph:
+        ld      de, mm_str_graph
+        call    ef_word
+        ret     c
+        call    ef_sx_button
+        ret     c
+ef_g_lp:
+        call    mm_skipsp       ; a = char, hl = p_ptr
+        cp      ')'
+        jr      z, ef_g_end
+        or      a
+        scf
+        ret     z
+        ld      a, EX_SVC_RANGE
+        call    svc
+        jr      nc, ef_g_lp     ; range: noted
+        ld      a, EX_SVC_SXOPERAND
+        call    svc
+        ld      a, (EX_P_ERR)
+        or      a
+        scf
+        ret     nz
+        jr      ef_g_lp
+ef_g_end:
+        ld      hl, (EX_P_PTR)
+        inc     hl
+        ld      (EX_P_PTR), hl
+        ld      a, 1
+        ld      (EX_GRAPH_REQ), a
+        jp      mm_fpzero
+mm_str_graph:
+        db      "GRAPH", 0
+
+; ef_sx_button: carry set unless SX mode inside
+; a button fire (the button-form gate).
+ef_sx_button:
         ld      a, (mm_sx)
         or      a
         scf
-        ret     z               ; infix: decline
+        ret     z                       ; infix: decline
+        ld      a, (EX_IN_BUTTON)
+        or      a
+        scf
+        ret     z                       ; buttons only
+        or      a
+        ret
+
+; ef_word: de = NUL-terminated word; carry set
+; when tokbuf differs. Reads tokbuf only, so a
+; decline leaves (p_ptr) untouched for the next
+; module in the hook chain.
+ef_word:
         ld      hl, EX_TOKBUF
-        ld      de, mm_str_graph
-ef_gcmp:
+efw_lp:
         ld      a, (de)
         cp      (hl)
         scf
@@ -181,54 +223,190 @@ ef_gcmp:
         inc     hl
         inc     de
         or      a
-        jp      nz, ef_gcmp
-        ld      a, (EX_IN_BUTTON)
+        jr      nz, efw_lp
         or      a
-        scf
-        ret     z               ; buttons only
-ef_g_lp:
-        call    mm_skipsp
-        ld      hl, (EX_P_PTR)
-        ld      a, (hl)
+        ret
+
+; ef_maybe_loadcsv / ef_maybe_loadif (211): the
+; button forms (LOADCSV "NAME" [anchor]) and
+; (LOADIF "NAME" ref), moved from the body. SX
+; mode and button context only; anything else
+; declines untouched. Once claimed, a syntax or
+; file failure is a claimed failure (carry set,
+; the button reports ERROR) - the old body form
+; semantics, except that no auto-load engages:
+; the module must be resident or EMM-registered
+; (a '/' E or '/' I, an earlier '/' X, or a SEQ
+; step that runs one of those first).
+ef_load_gate:
+        ld      de, mm_str_loadif
+        ld      a, (EX_TOK_LEN)
+        cp      7
+        jr      nz, ef_lg1
+        ld      de, mm_str_loadcsv
+ef_lg1:
+        call    ef_word
+        ret     c                       ; not ours: decline
+        call    ef_sx_button
+        ret     c
+        ; claimed. Which form: tok_len 7 = LOADCSV.
+        ld      a, (EX_TOK_LEN)
+        cp      7
+        jr      z, ef_loadcsv
+        ; LOADIF: string, condition reference, ')'
+        call    mm_string
+        ret     c
+        call    mm_ref
+        ret     c
+        ld      a, (EX_T_ROW)
+        ld      (EX_EV_ROW), a
+        ld      a, (EX_T_COL)
+        ld      (EX_EV_COL), a
+        ld      a, EX_SVC_EVAL
+        call    svc
+        ret     c
+        ld      hl, EX_FPACC
+        ld      de, EX_CSV_FVAL
+        ld      a, EX_SVC_W2N
+        call    svc
+        call    mm_close
+        ret     c
+        xor     a
+        ld      (EX_CSV_F_ROW), a
+        ld      (EX_CSV_F_COL), a
+        inc     a
+        ld      (EX_CSV_FILTER), a
+        jr      ef_load_go
+ef_loadcsv:
+        call    mm_string
+        ret     c
+        xor     a
+        ld      (EX_CSV_F_ROW), a
+        ld      (EX_CSV_F_COL), a
+        ld      (EX_CSV_FILTER), a
+        call    mm_skipsp       ; a = char, hl = p_ptr
         cp      ')'
-        jp      z, ef_g_end
-        or      a
-        scf
-        ret     z
-        ld      a, EX_SVC_RANGE
-        call    svc
-        jp      nc, ef_g_lp     ; range: noted
-        ld      a, EX_SVC_SXOPERAND
-        call    svc
-        ld      a, (EX_P_ERR)
-        or      a
-        scf
-        ret     nz
-        jp      ef_g_lp
-ef_g_end:
+        jr      z, ef_lc_close
+        call    mm_ref                  ; anchor reference
+        ret     c
+        ld      a, (EX_T_ROW)
+        ld      (EX_CSV_F_ROW), a
+        ld      a, (EX_T_COL)
+        ld      (EX_CSV_F_COL), a
+ef_lc_close:
+        call    mm_close
+        ret     c
+ef_load_go:
+        ; csv_import moves (p_ptr); park it so the
+        ; enclosing form continues after our ')'.
         ld      hl, (EX_P_PTR)
-        inc     hl
+        push    hl
+        call    csv_import
+        pop     hl
         ld      (EX_P_PTR), hl
-        ld      a, 1
-        ld      (EX_GRAPH_REQ), a
+        ret     c                       ; file failure
+        jr      mm_fpzero               ; value 0
+mm_fpzero:
         ld      hl, EX_FPACC
         ld      b, 8
         xor     a
-ef_g_z:
+mm_fz:
         ld      (hl), a
         inc     hl
-        djnz    ef_g_z
+        djnz    mm_fz
         or      a
         ret
-mm_str_graph:
-        db      "GRAPH", 0
+mm_str_loadcsv:
+        db      "LOADCSV", 0
+mm_str_loadif:
+        db      "LOADIF", 0
+
+; mm_close: skip spaces, require and consume ')'.
+mm_close:
+        call    mm_skipsp       ; a = char, hl = p_ptr
+        cp      ')'
+        scf
+        ret     nz
+        inc     hl
+        ld      (EX_P_PTR), hl
+        or      a
+        ret
+
+; mm_ref: read one reference word at (p_ptr) into
+; (EX_T_ROW)/(EX_T_COL); carry = not a reference.
+mm_ref:
+        call    mm_skipsp
+        ld      a, EX_SVC_READWORD
+        call    svc
+        ld      a, (EX_TOK_LEN)
+        or      a
+        scf
+        ret     z
+        ld      a, EX_SVC_TOKREF
+        jp      svc
+
+; mm_string: read a "..." file name at (p_ptr)
+; into EX_NAMEBUF (10 chars, space padded, upper
+; case, verbatim incl. any dot - the prompt_name
+; rule); carry set on bad syntax or empty name.
+mm_string:
+        call    mm_skipsp       ; a = char, hl = p_ptr
+        cp      '"'
+        scf
+        ret     nz
+        inc     hl
+        ld      de, EX_NAMEBUF
+        ld      b, 10
+        ld      a, ' '
+mms_sp:
+        ld      (de), a
+        inc     de
+        djnz    mms_sp
+        ld      de, EX_NAMEBUF
+        ld      c, 10                   ; room
+mms_lp:
+        ld      a, (hl)
+        cp      '"'
+        jr      z, mms_dn
+        or      a
+        scf
+        ret     z
+        cp      'a'
+        jr      c, mms_p1
+        cp      'z' + 1
+        jr      nc, mms_p1
+        sub     32                      ; fold upper
+mms_p1:
+        push    af
+        ld      a, c
+        or      a
+        jr      z, mms_nx0              ; full: truncate
+        pop     af
+        ld      (de), a
+        inc     de
+        dec     c
+        jr      mms_nx
+mms_nx0:
+        pop     af
+mms_nx:
+        inc     hl
+        jr      mms_lp
+mms_dn:
+        inc     hl
+        ld      (EX_P_PTR), hl
+        ld      a, (EX_NAMEBUF)
+        cp      ' '
+        scf
+        ret     z                       ; empty name
+        or      a
+        ret
 ef_go:
         ld      (mm_mode), a
         ld      a, EX_SVC_CTXS
         call    svc                     ; park the context
         ld      a, (mm_sx)
         or      a
-        jp      nz, ef_range            ; SX: no '(' to eat
+        jr      nz, ef_range            ; SX: no '(' to eat
         ld      hl, (EX_P_PTR)
         inc     hl
         ld      (EX_P_PTR), hl          ; consume '('
@@ -237,9 +415,7 @@ ef_range:
         ld      a, EX_SVC_RANGE
         call    svc
         jp      c, ef_err               ; not a range
-        call    mm_skipsp
-        ld      hl, (EX_P_PTR)
-        ld      a, (hl)
+        call    mm_skipsp       ; a = char, hl = p_ptr
         cp      ')'
         jp      nz, ef_err
         inc     hl
@@ -263,16 +439,16 @@ ef_clp:
         ld      (EX_F_COL), a
         ld      (EX_EV_COL), a
         call    m_find
-        jp      c, ef_nx                ; no cell: skip
+        jr      c, ef_nx                ; no cell: skip
         ld      a, (ix + EX_R_TYPE)
         cp      EX_T_NUM
-        jp      z, ef_num
+        jr      z, ef_num
         cp      EX_T_FORM
-        jp      nz, ef_nx               ; label/button: skip
+        jr      nz, ef_nx               ; label/button: skip
         ld      a, EX_SVC_EVAL
         call    svc
-        jp      c, ef_nx                ; errored: skip
-        jp      ef_fold
+        jr      c, ef_nx                ; errored: skip
+        jr      ef_fold
 ef_num:
         push    ix
         pop     hl
@@ -289,24 +465,24 @@ ef_nx:
         ld      (mm_c), a
         ld      hl, EX_RG_C2
         cp      (hl)
-        jp      c, ef_clp
-        jp      z, ef_clp
+        jr      c, ef_clp
+        jr      z, ef_clp
         ld      a, (mm_r)
         inc     a
         ld      (mm_r), a
         ld      hl, EX_RG_R2
         cp      (hl)
-        jp      c, ef_rlp
-        jp      z, ef_rlp
+        jr      c, ef_rlp
+        jr      z, ef_rlp
         ld      a, (mm_have)
         or      a
-        jp      z, ef_oute              ; no numbers: error
+        jr      z, ef_oute              ; no numbers: error
         ld      hl, mm_cur
         ld      de, EX_FPACC
         ld      a, EX_SVC_WCOPY
         call    svc                     ; fpacc = result
         or      a                       ; carry clear
-        jp      ef_out
+        jr      ef_out
 ef_oute:
         scf
 ef_out:
@@ -317,7 +493,7 @@ ef_out:
         ld      a, (EX_CUR_TLEN)
         ld      de, EX_FORMBUF
         or      a
-        jp      z, ef_tp0
+        jr      z, ef_tp0
         ld      b, 0
         ld      c, a
         ldir
@@ -348,7 +524,7 @@ mm_fold:
         call    svc                     ; mm_cand = candidate
         ld      a, (mm_have)
         or      a
-        jp      z, mm_first
+        jr      z, mm_first
         ld      hl, mm_cur
         ld      de, EX_FPOP
         ld      a, EX_SVC_WCOPY
@@ -378,17 +554,18 @@ mm_take:
 mm_first:
         ld      a, 1
         ld      (mm_have), a
-        jp      mm_take
+        jr      mm_take
 
-; mm_skipsp: advance (EX_P_PTR) past spaces.
+; mm_skipsp: advance (EX_P_PTR) past spaces;
+; returns a = current char, hl = (EX_P_PTR).
 mm_skipsp:
         ld      hl, (EX_P_PTR)
 mm_sl:
         ld      a, (hl)
         cp      ' '
-        jp      nz, mm_sd
+        jr      nz, mm_sd
         inc     hl
-        jp      mm_sl
+        jr      mm_sl
 mm_sd:
         ld      (EX_P_PTR), hl
         ret
@@ -418,7 +595,7 @@ m_sw_str:
         push    hl
         call    m_putc
         pop     hl
-        jp      m_sw_str
+        jr      m_sw_str
 
 m_fail:
         scf
@@ -432,9 +609,9 @@ m_str_errtag:
 sw_csv_field:
         ld      a, (ix + EX_R_TYPE)
         cp      EX_T_NUM
-        jp      z, scf_num
+        jr      z, scf_num
         cp      EX_T_FORM
-        jp      z, scf_form
+        jr      z, scf_form
         ; label / button: raw text, always quoted
         ; (a '"' inside is doubled, below)
         ld      a, EX_SVC_IXTEXT
@@ -445,7 +622,7 @@ sw_csv_field:
         call    m_putc
         ld      a, (scf_len)
         or      a
-        jp      z, scf_qe
+        jr      z, scf_qe
         ld      b, a
 scf_qw:
         ld      a, (hl)
@@ -453,7 +630,7 @@ scf_qw:
         push    hl
         push    bc
         cp      '"'
-        jp      nz, scf_q1
+        jr      nz, scf_q1
         push    af
         call    m_putc
         pop     af
@@ -471,13 +648,13 @@ scf_num:
         ld      a, EX_SVC_FMTNUM
         call    svc
         ld      hl, EX_FMTBUF
-        jp      m_sw_str
+        jr      m_sw_str
 scf_form:
         ld      a, (ix + EX_R_STATE)
         cp      EX_S_ERR
-        jp      nz, scf_num
+        jr      nz, scf_num
         ld      hl, m_str_errtag
-        jp      m_sw_str
+        jr      m_sw_str
 
 csv_export:
         ; find the bounds
@@ -490,7 +667,7 @@ ce_lp:
         ld      de, (EX_POOL_NEXT)
         or      a
         sbc     hl, de
-        jp      nc, ce_have
+        jr      nc, ce_have
         ld      hl, (sh_i)
         ld      a, EX_SVC_RECPTR
         call    svc
@@ -498,23 +675,23 @@ ce_lp:
         pop     ix
         ld      a, (ix + EX_R_TYPE)
         or      a
-        jp      z, ce_nx
+        jr      z, ce_nx
         ld      a, (ix + EX_R_ROW)
         ld      hl, ce_mr
         cp      (hl)
-        jp      c, ce_bc
+        jr      c, ce_bc
         ld      (ce_mr), a
 ce_bc:
         ld      a, (ix + EX_R_COL)
         ld      hl, ce_mc
         cp      (hl)
-        jp      c, ce_nx
+        jr      c, ce_nx
         ld      (ce_mc), a
 ce_nx:
         ld      hl, (sh_i)
         inc     hl
         ld      (sh_i), hl
-        jp      ce_lp
+        jr      ce_lp
 ce_have:
         ld      a, EX_SVC_SOW
         call    svc
@@ -522,7 +699,7 @@ ce_have:
         ld      hl, (EX_N_CELLS)
         ld      a, h
         or      l
-        jp      z, ce_close             ; empty: 0 bytes
+        jr      z, ce_close             ; empty: 0 bytes
         xor     a
         ld      (ce_r), a
 ce_rl:
@@ -531,7 +708,7 @@ ce_rl:
 ce_cl:
         ld      a, (ce_c)
         or      a
-        jp      z, ce_f
+        jr      z, ce_f
         ld      a, ','
         call    m_putc
 ce_f:
@@ -540,7 +717,7 @@ ce_f:
         ld      a, (ce_c)
         ld      (EX_F_COL), a
         call    m_find
-        jp      c, ce_nf
+        jr      c, ce_nf
         call    sw_csv_field
 ce_nf:
         ld      a, (ce_c)
@@ -549,7 +726,7 @@ ce_nf:
         ld      b, a
         ld      a, (ce_mc)
         cp      b
-        jp      nc, ce_cl
+        jr      nc, ce_cl
         ld      a, 13
         call    m_putc
         ld      a, 10
@@ -560,7 +737,7 @@ ce_nf:
         ld      b, a
         ld      a, (ce_mr)
         cp      b
-        jp      nc, ce_rl
+        jr      nc, ce_rl
 ce_close:
         ld      a, EX_SVC_SCW
         call    svc
@@ -588,61 +765,61 @@ ci_lp:
         ld      (ci_ch), a
         ld      a, (ci_crlf)
         or      a
-        jp      z, ci_p0
+        jr      z, ci_p0
         xor     a
         ld      (ci_crlf), a
         ld      a, (ci_ch)
         cp      10
-        jp      z, ci_lp                ; swallow LF of CRLF
+        jr      z, ci_lp                ; swallow LF of CRLF
 ci_p0:
         ld      a, (ci_inq)
         or      a
-        jp      nz, ci_q
+        jr      nz, ci_q
         ld      a, (ci_ch)
         cp      ','
-        jp      z, ci_comma
+        jr      z, ci_comma
         cp      13
-        jp      z, ci_cr
+        jr      z, ci_cr
         cp      10
-        jp      z, ci_cr
+        jr      z, ci_cr
         cp      '"'
-        jp      z, ci_quote
-        jp      ci_append
+        jr      z, ci_quote
+        jr      ci_append
 ci_q:
         ld      a, (ci_qp)
         or      a
-        jp      nz, ci_q2
+        jr      nz, ci_q2
         ld      a, (ci_ch)
         cp      '"'
-        jp      z, ci_qset
-        jp      ci_append
+        jr      z, ci_qset
+        jr      ci_append
 ci_qset:
         ld      a, 1
         ld      (ci_qp), a
-        jp      ci_lp
+        jr      ci_lp
 ci_q2:
         xor     a
         ld      (ci_qp), a
         ld      a, (ci_ch)
         cp      '"'
-        jp      z, ci_append            ; "" -> literal "
+        jr      z, ci_append            ; "" -> literal "
         xor     a
         ld      (ci_inq), a
-        jp      ci_p0                   ; reprocess
+        jr      ci_p0                   ; reprocess
 ci_quote:
         ld      a, (ci_started)
         or      a
-        jp      nz, ci_append           ; stray quote: literal
+        jr      nz, ci_append           ; stray quote: literal
         ld      a, 1
         ld      (ci_inq), a
         ld      (ci_started), a
-        jp      ci_lp
+        jr      ci_lp
 ci_append:
         ld      a, 1
         ld      (ci_started), a
         ld      a, (ci_flen)
         cp      EX_MAXTEXT
-        jp      nc, ci_lp
+        jr      nc, ci_lp
         ld      hl, EX_CELLBUF
         ld      e, a
         ld      d, 0
@@ -665,7 +842,7 @@ ci_comma:
 ci_cr:
         ld      a, (ci_ch)
         cp      13
-        jp      nz, ci_cr2
+        jr      nz, ci_cr2
         ld      a, 1
         ld      (ci_crlf), a
 ci_cr2:
@@ -684,7 +861,7 @@ ci_cr2:
 ci_eof:
         ld      a, (ci_started)
         or      a
-        jp      nz, ci_eof2
+        jr      nz, ci_eof2
         ld      a, (ci_col)
         or      a
         ret     z
@@ -697,16 +874,16 @@ ci_eof2:
 ci_field_done:
         ld      a, (ci_first)
         or      a
-        jp      z, ci_fd1
+        jr      z, ci_fd1
         xor     a
         ld      (ci_first), a
         ld      a, (EX_CSV_FILTER)
         or      a
-        jp      z, ci_fd1
+        jr      z, ci_fd1
         ; filter: first field must match (EX_CSV_FVAL)
         call    ci_field_match
-        jp      c, ci_fd_skip
-        jp      ci_fd1
+        jr      c, ci_fd_skip
+        jr      ci_fd1
 ci_fd_skip:
         ld      a, 1
         ld      (ci_skip), a
@@ -746,10 +923,10 @@ ci_fd1:
 ci_field_match:
         ld      a, (ci_flen)
         or      a
-        jp      z, cfm_no
+        jr      z, cfm_no
         ld      hl, EX_CELLBUF
         call    m_num_parse
-        jp      c, cfm_no
+        jr      c, cfm_no
         ld      hl, EX_FPACC
         ld      de, EX_CSV_TMP
         ld      a, EX_SVC_W2N
@@ -760,7 +937,7 @@ ci_field_match:
 cfm_lp:
         ld      a, (de)
         cp      (hl)
-        jp      nz, cfm_no
+        jr      nz, cfm_no
         inc     hl
         inc     de
         djnz    cfm_lp
@@ -770,25 +947,10 @@ cfm_no:
         scf
         ret
 
-; module state (inside the window image)
-mm_mode:
-        db      0
-mm_sx:
-        db      0
+; module state (inside the window image; the
+; MIN/MAX fold state lives in EX_CELLBUF, below)
 svc_ab:
         db      0
-ce_mr:
-        db      0
-ce_mc:
-        db      0
-ce_r:
-        db      0
-ce_c:
-        db      0
-scf_len:
-        db      0
-sh_i:
-        dw      0
 ci_row:
         db      0
 ci_col:
@@ -809,17 +971,27 @@ ci_started:
         db      0
 ci_ch:
         db      0
-mm_have:
-        db      0
-mm_r:
-        db      0
-mm_c:
-        db      0
-mm_off:
-        db      0
-mm_cur:
-        ds      8
-mm_cand:
-        ds      8
+; (211) the MIN/MAX fold state lives in
+; EX_CELLBUF (free outside CSV import, which
+; never folds; nested folds clobbered each
+; other's state in the window image too) to
+; keep the window image small.
+mm_cur          equ     EX_CELLBUF
+mm_cand         equ     EX_CELLBUF + 8
+mm_mode         equ     EX_CELLBUF + 16
+mm_sx           equ     EX_CELLBUF + 17
+mm_have         equ     EX_CELLBUF + 18
+mm_r            equ     EX_CELLBUF + 19
+mm_c            equ     EX_CELLBUF + 20
+mm_off          equ     EX_CELLBUF + 21
+; CSV export state likewise (export never uses
+; the CELLBUF field buffer; import state above
+; stays in the image because it does).
+ce_mr           equ     EX_CELLBUF + 22
+ce_mc           equ     EX_CELLBUF + 23
+ce_r            equ     EX_CELLBUF + 24
+ce_c            equ     EX_CELLBUF + 25
+scf_len         equ     EX_CELLBUF + 26
+sh_i            equ     EX_CELLBUF + 27
 
         end

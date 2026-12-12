@@ -26,6 +26,7 @@
 #   calccfg.bin       CALCCFG CALC configuration program (roadmap 204)
 #   excalc.bin        EXCALC standard overlay module for CALC (roadmap 224/225)
 #   exsfx.bin         EXCSFX side-effect button forms module (roadmap 210)
+#   exclay.bin        EXCLAY layout setting module (roadmap 211)
 #   prt.bin           PRT printer driver (TOSD program)
 #   tbc.bin           TBC TinyBASIC compiler (TOSD program)
 #   tbi.bin           TBI TinyBASIC interpreter (JIT, TOSD program)
@@ -63,7 +64,7 @@
 #                     (plus EPOOL / MDBOVL / MISAKI8 for kanji display)
 #   calc.d88          bootable shell disk with CALC, CALCCFG, EPOOL
 #                     (EMM module swap, roadmap 240), the EXCALC
-#                     and EXCSFX modules, and samples
+#                     EXCSFX and EXCLAY modules, and samples
 #   prt.d88           bootable shell disk with PRT and samples
 #   tinybasic.d88     bootable shell disk with TBC/TBI and samples
 #   smallc.d88        bootable shell disk with SCC/SCI and samples
@@ -130,6 +131,7 @@ PASMO="$PASMO" python3 tools/mkreloc.py tapeos.z80 machine_x1.inc \
 "$PASMO" src/calccfg.z80 build/calccfg.bin build/calccfg.lst
 "$PASMO" src/excalc.z80 build/excalc.bin build/excalc.lst
 "$PASMO" src/exsfx.z80 build/exsfx.bin build/exsfx.lst
+"$PASMO" src/exclay.z80 build/exclay.bin build/exclay.lst
 "$PASMO" -I src src/prt.z80 build/prt.bin build/prt.lst
 python3 tools/mklibtab.py src/tblib.z80 "$PASMO" build
 python3 tools/genstub.py tools/stub-template.bin build/stub.inc
@@ -286,6 +288,7 @@ python3 tools/putfiles.py build/calc.d88 --fs1 \
     build/calccfg.bin CALCCFG 0x4000 \
     build/excalc.bin EXCALC 0 \
     build/exsfx.bin EXCSFX 0 \
+    build/exclay.bin EXCLAY 0 \
     src/SAMPLE SAMPLE 0 \
     src/SAMPLE.CSV SAMPLE.CSV 0
 python3 tools/mkd88.py build/bootstub.bin build/prt.d88 0x2000 0x2000 full tp=1c

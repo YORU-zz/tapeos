@@ -1,0 +1,239 @@
+; ---------------------------------------------------------------
+; exclay.z80 - the EXCLAY overlay module (roadmap
+; 211): the layout setting UI for CALC, module
+; id 4. Loaded by CALC's '/' X command into the
+; overlay window, or auto-loaded by the body when
+; '/' W or '/' F is first used; see
+; src/calc_ex.inc for the contract.
+;
+; The layout itself - per-column widths and the
+; per-cell format byte - is body drawing state:
+; a sheet keeps drawing with its layout when no
+; module is resident, and only changing it needs
+; this module (the reduced-operation principle).
+; Layout is session state; CALC1 files do not
+; carry it yet (212 CALC2 will).
+;
+; Command entry features (dispatched by the body
+; stubs, result code in A: 0 = OK, 1 = ERROR,
+; 2 = silent cancel):
+;   1  '/' W: set the cursor column's pitch
+;      (field width + 1 gap, 4..20; the prompt
+;      prefills the current pitch, ESC cancels)
+;   2  '/' F: set the cursor cell's format with
+;      one key: L/C/R/A alignment (left/centre/
+;      right/auto), 0..7 foreground colour
+;      (0 = the type default, 1..7 = attribute
+;      colour; black is not offered because it
+;      is indistinguishable from the default
+;      encoding). ESC or any other key cancels.
+;      An empty cell has no record to carry a
+;      format, so '/' F there is an ERROR.
+; There is no background colour: only the low
+; 3 attribute bits are displayed safely, so the
+; format byte's reverse bit (bit 5) is reserved
+; and not rendered (see calc_ex.inc).
+; ---------------------------------------------------------------
+
+        include "src/calc_ex.inc"
+
+        org     EX_OVLBASE
+
+        db      'E', 'X'
+        db      1                       ; format version
+        jp      lay_cmd                 ; +3 command entry
+        db      4                       ; +6 module id
+        jp      lay_none                ; +7 evaluator: none
+        db      0c9h, 0, 0               ; +10 reference: none
+        db      0c9h, 0, 0               ; +13 form: none
+        db      0c9h, 0, 0               ; +16 line: none
+lay_none:
+        scf                             ; decline
+        ret
+
+; svc: call body service A through the fixed
+; table (the excalc.z80 glue; EX_SVC = 4006h and
+; the index is small, so the low byte of the
+; table address never carries).
+svc:
+        push    hl
+        push    de
+        push    ix
+        add     a, a
+        add     a, 6
+        ld      l, a
+        ld      h, 040h
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)
+        pop     ix
+        pop     de
+        pop     hl
+        push    bc
+        ret
+
+; lay_cmd: A = feature code (0 = load-time init).
+lay_cmd:
+        or      a
+        ret     z                       ; init: nothing
+        dec     a
+        jr      z, lay_width
+        dec     a
+        jp      z, lay_format
+        ld      a, 1                    ; unknown feature
+        ret
+
+; ---------------------------------------------------------------
+; '/' W: column width.
+; ---------------------------------------------------------------
+lay_width:
+        ; prefill = current pitch as decimal text
+        ld      a, (EX_CUR_COL)
+        ld      hl, EX_COLWID
+        add     a, l
+        ld      l, a
+        ld      a, (hl)
+        ld      hl, lay_pre
+        cp      10
+        jr      c, lw_one
+        ld      (hl), '1'
+        inc     hl
+        sub     10
+lw_one:
+        add     a, '0'
+        ld      (hl), a
+        inc     hl
+        ld      (hl), 0
+        ld      hl, lay_str_width
+        ld      (EX_ED_PROMPT), hl
+        ld      hl, lay_pre
+        ld      (EX_LI_PRE), hl
+        ld      a, EX_SVC_LINEIN
+        call    svc
+        ld      a, 2
+        ret     c                       ; ESC: cancel
+        ; parse LINEBUF as a decimal number
+        ld      hl, EX_LINEBUF
+        ld      a, (EX_ED_LEN)
+        ld      b, a
+        ld      c, 0                    ; value
+lw_pl:
+        ld      a, b
+        or      a
+        jr      z, lw_chk
+        ld      a, (hl)
+        cp      ' '
+        jr      z, lw_ps                ; spaces allowed
+        cp      '0'
+        jr      c, lw_bad
+        cp      '9' + 1
+        jr      nc, lw_bad
+        sub     '0'
+        ld      d, a
+        ld      a, c
+        add     a, a
+        ld      e, a
+        add     a, a
+        add     a, a
+        add     a, e                    ; c * 10
+        add     a, d
+        ld      c, a
+        cp      21
+        jr      nc, lw_bad              ; over range
+lw_ps:
+        inc     hl
+        dec     b
+        jr      lw_pl
+lw_chk:
+        ld      a, c
+        cp      4
+        jr      c, lw_bad
+        cp      21
+        jr      nc, lw_bad
+        ld      d, a
+        ld      a, (EX_CUR_COL)
+        ld      hl, EX_COLWID
+        add     a, l
+        ld      l, a
+        ld      (hl), d
+        ld      a, 1
+        ld      (EX_DIRTY), a
+        xor     a                       ; OK
+        ret
+lw_bad:
+        ld      a, 1                    ; ERROR
+        ret
+lay_str_width:
+        db      "WIDTH (4-20): ", 0
+
+; ---------------------------------------------------------------
+; '/' F: cell format, one key.
+; ---------------------------------------------------------------
+lay_format:
+        ld      a, (EX_CUR_ROW)
+        ld      (EX_F_ROW), a
+        ld      a, (EX_CUR_COL)
+        ld      (EX_F_COL), a
+        ld      a, EX_SVC_FIND
+        call    svc
+        ld      a, 1
+        ret     c                       ; empty cell: ERROR
+        ld      hl, (EX_FC_I)
+        ld      a, EX_SVC_RECPTR
+        call    svc
+        push    hl
+        pop     ix                      ; ix = record
+        ld      hl, lay_str_fmt
+        ld      a, EX_SVC_ROW24
+        call    svc
+        call    0e403h                  ; IOCS KEYIN
+        cp      'a'
+        jr      c, lf_key
+        cp      'z' + 1
+        jr      nc, lf_key
+        sub     32                      ; fold upper
+lf_key:
+        cp      'L'
+        ld      b, 1
+        jr      z, lf_align
+        cp      'C'
+        ld      b, 2
+        jr      z, lf_align
+        cp      'R'
+        ld      b, 3
+        jr      z, lf_align
+        cp      'A'
+        ld      b, 0
+        jr      z, lf_align
+        cp      '0'
+        jr      c, lf_cancel
+        cp      '7' + 1
+        jr      nc, lf_cancel
+        sub     '0'                     ; colour 0..7
+        add     a, a
+        add     a, a                    ; into bits 2-4
+        ld      b, a
+        ld      a, (ix + EX_R_FMT)
+        and     0e3h                    ; keep align+reserve
+        or      b
+        jr      lf_store
+lf_align:
+        ld      a, (ix + EX_R_FMT)
+        and     0fch                    ; keep colour+reserve
+        or      b
+lf_store:
+        ld      (ix + EX_R_FMT), a
+        ld      a, 1
+        ld      (EX_DIRTY), a
+        xor     a                       ; OK
+        ret
+lf_cancel:
+        ld      a, 2                    ; silent cancel
+        ret
+lay_str_fmt:
+        db      "FMT L/C/R/A ALIGN 0-7 COLOR", 0
+
+lay_pre:
+        ds      4
+
+        end

@@ -1,7 +1,7 @@
 ; ---------------------------------------------------------------
 ; calc_ex.inc - the EXCALC overlay contract
-; (roadmap 224, extended in 225, 209, 240, 239
-; and 210).
+; (roadmap 224, extended in 225, 209, 240, 239,
+; 210 and 211).
 ;
 ; An EXCALC module is a file loaded by CALC's '/' X
 ; command into the overlay window in the string pool.
@@ -166,6 +166,14 @@ EX_SVC_FPINT    equ     28      ; fpacc_to_int: fpacc ->
                                 ; a = integer 0..99, carry
                                 ; set when negative,
                                 ; fractional or larger
+; --- appended in 211 (layout UI, EXCLAY) ---
+EX_SVC_LINEIN   equ     29      ; line_input: (EX_ED_PROMPT)
+                                ; and (EX_LI_PRE) set ->
+                                ; EX_LINEBUF/(EX_ED_LEN),
+                                ; carry set on ESC
+EX_SVC_ROW24    equ     30      ; row24_msg: hl = message,
+                                ; shown on row 24 at once
+                                ; (the '/' M prompt shape)
 
 ; Register convention for service calls: hl/de
 ; carry arguments as documented per service; bc
@@ -351,6 +359,7 @@ EX_R_TYPE       equ     2
 EX_R_STATE      equ     3
 EX_R_VAL        equ     4       ; narrow value (7 bytes)
 EX_R_TXTLEN     equ     13
+EX_R_FMT        equ     15      ; (211) format byte (below)
 EX_T_NUM        equ     1
 EX_T_FORM       equ     3
 EX_S_ERR        equ     3
@@ -399,3 +408,56 @@ EX_FMT_SRC      equ     07503h  ; fmt_num input: pointer
                                 ; to a narrow value
                                 ; (ix_val_src sets it;
                                 ; 210 sets it directly)
+
+; --- layout (211) ------------------------------------------------
+; Per-column widths and per-cell formats are body
+; drawing state; the setting UI is the EXCLAY
+; module (id 4, src/exclay.z80). The body stubs
+; for '/' W and '/' F dispatch feature codes 1/2
+; on the command entry with the CSV auto-load
+; pattern (resident or EMM-registered dispatch,
+; EXCLAY file auto-load when nothing is resident,
+; explicit NO EXCLAY otherwise). The module
+; returns a result code in A: 0 = OK message,
+; 1 = ERROR message, 2 = silent cancel.
+;
+; Column widths: EX_COLWID holds 26 pitch bytes
+; (field width + 1 gap, 4..20), reset to the
+; config pitch by pools_clear ('/' C and sheet
+; load) and at start-up. The visible column count
+; (EX_CFG_VISC) is recomputed by the body from
+; the widths at (EX_LEFT_COL): columns fitting
+; the 37-char grid width, at least one.
+;
+; Cell format: record offset EX_R_FMT, zero at
+; allocation and preserved across re-entry of
+; the same cell (set_cell). Bits: 0-1 alignment
+; (0 auto = number/error right, label/button
+; left; 1 left, 2 centre, 3 right), 2-4
+; foreground colour (0 = the type default,
+; 1..7 = attribute colour; the cursor colour
+; still wins), 5 reverse (reserved, not
+; rendered - only the low 3 attribute bits are
+; displayed safely, so there is no background
+; colour), 6-7 reserved (write 0). Layout is
+; session state: CALC1 files do not carry it
+; (212 CALC2 will), and a sheet drawn with no
+; module resident keeps its layout - only
+; changing it needs EXCLAY.
+EX_COLWID       equ     0c640h  ; 26 pitch bytes
+EX_ED_PROMPT    equ     07637h  ; line_input prompt ptr
+EX_LI_PRE       equ     07642h  ; line_input prefill ptr
+EX_CFG_PITCH    equ     07692h  ; config pitch (default)
+
+; --- LOADCSV / LOADIF (211) --------------------------------------
+; The LOADCSV / LOADIF button forms moved from
+; the body into the standard module (id 1) in
+; 211, funding the layout drawing; SEQ stays in
+; the body. They are served through the evaluator
+; entry in SX mode, button context only, exactly
+; like GRAPH: with no standard module resident
+; or registered they decline and the button
+; reports ERROR (the CSV auto-load does not
+; engage for a form - but a SEQ that runs a CSV
+; file command first, or any earlier '/' X load
+; or EMM registration, makes them work).
