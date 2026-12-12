@@ -1,20 +1,27 @@
 ; ---------------------------------------------------------------
-; excalc.z80 - the reference EXCALC overlay module
-; (roadmap 224). Loaded by CALC's '/' X command into
-; the overlay window; see src/calc_ex.inc for the
+; excalc.z80 - the EXCALC standard overlay module
+; (roadmap 224, grown in 225). Loaded by CALC's
+; '/' X command into the overlay window, or
+; auto-loaded by the body when an evicted feature
+; is first used; see src/calc_ex.inc for the
 ; contract it is written against.
 ;
-; What it proves: the whole round trip. Before the
-; load, =MAX(A1:A3) is #ERR (unknown function); the
-; module's evaluator entry takes the name over and
-; the same formula yields a value. CALC without the
-; module is unchanged.
-;
-; Provided functions (infix mode): MIN(range) and
-; MAX(range) over one rectangular range, folding
-; number cells directly and formula cells through
-; the body's evaluator, like SUM does. An empty
-; range is an error, as with AVG.
+; Provided:
+;   - MIN(range) / MAX(range) in both infix and
+;     (225) S-expression form, folding number
+;     cells directly and formula cells through the
+;     body's evaluator, like SUM does. An empty
+;     range is an error, as with AVG.
+;   - CSV export / import (225, evicted from the
+;     body): the '/' E and '/' I file commands and
+;     the LOADCSV/LOADIF button forms dispatch
+;     here through the command entry (feature
+;     codes 1/2). The code is the body's former
+;     implementation, moved unchanged in
+;     behaviour; body services are reached through
+;     the service table.
+; CALC without the module is complete: MIN/MAX are
+; #ERR and CSV reports NO EXCALC.
 ; ---------------------------------------------------------------
 
         include "src/calc_ex.inc"
@@ -30,41 +37,91 @@
         db      0c9h, 0, 0              ; +13 form: none
         db      0c9h, 0, 0              ; +16 line: none
 
-; exc_cmd: the command entry. Nothing to do at load
-; time beyond existing; carry clear = success.
+; exc_cmd: the command entry. A = 0 is the
+; load-time init call (nothing to do beyond
+; existing); A = 1/2 are the evicted CSV export /
+; import features, dispatched by the body stubs
+; only while this module (id 1) is resident.
+; Carry set = failure / unknown feature.
 exc_cmd:
         or      a
+        ret     z
+        cp      1
+        jp      z, csv_export
+        cp      2
+        jp      z, csv_import
+        scf
         ret
 
 ; svc: call body service A (an EX_SVC_* index)
-; through the fixed table at 04006h. Preserves hl
-; and de (the services' argument registers); the
-; service returns directly to svc's caller.
-; Clobbers a, bc.
+; through the fixed table at 04006h. Preserves hl,
+; de and ix on entry (ix_text_ptr / ix_val_src
+; take the record in ix, so the glue must not
+; destroy it before the service starts - the
+; first 225 build jumped through ix and CSV
+; export read garbage records). The service
+; returns directly to svc's caller and may itself
+; clobber ix (find_cell returns the record there;
+; m_find below recovers it). Clobbers bc. A
+; service that itself takes its argument in A
+; (sw_putc, num_parse_str) is called through a
+; wrapper that parks the byte in (svc_ab) first;
+; svc restores it before the jump.
 svc:
         push    hl
         push    de
+        push    ix
         ld      b, 0
         add     a, a
         ld      c, a
         ld      hl, EX_SVC
         add     hl, bc
-        ld      e, (hl)
+        ld      c, (hl)
         inc     hl
-        ld      d, (hl)
-        push    de
-        pop     ix                      ; ix = service address
+        ld      b, (hl)                 ; bc = service address
+        pop     ix
         pop     de
         pop     hl
-        jp      (ix)
+        ld      a, (svc_ab)
+        push    bc
+        ret                             ; jump to the service
 
-; exc_fn: the evaluator entry. B = mode; only the
-; infix mode (0) is served by this module.
+; m_find: find_cell service with the record
+; recovered into ix (svc preserves ix on entry,
+; so the service's ix result would be lost without
+; this: EX_FC_I holds the found index).
+m_find:
+        ld      a, EX_SVC_FIND
+        call    svc
+        ret     c
+        ld      hl, (EX_FC_I)
+        ld      a, EX_SVC_RECPTR
+        call    svc
+        push    hl
+        pop     ix
+        or      a
+        ret
+
+; m_putc: sw_putc service (a = byte to write).
+m_putc:
+        ld      (svc_ab), a
+        ld      a, EX_SVC_SWPUTC
+        jp      svc
+
+; m_num_parse: num_parse_str service (hl = text,
+; a = length -> fpacc, carry = not a number).
+m_num_parse:
+        ld      (svc_ab), a
+        ld      a, EX_SVC_NUMPARSE
+        jp      svc
+
+; exc_fn: the evaluator entry. B = mode: 0 infix
+; (p_ptr at '('), 1 S-expression (225: p_ptr past
+; the head word, at the arguments). Both serve
+; MIN/MAX over one range.
 exc_fn:
         ld      a, b
-        or      a
-        scf
-        ret     nz                      ; SX mode: decline
+        ld      (mm_sx), a
         ; the word must be MIN or MAX (tok_len 3)
         ld      a, (EX_TOK_LEN)
         cp      3
@@ -100,9 +157,13 @@ ef_go:
         ld      (mm_mode), a
         ld      a, EX_SVC_CTXS
         call    svc                     ; park the context
+        ld      a, (mm_sx)
+        or      a
+        jp      nz, ef_range            ; SX: no '(' to eat
         ld      hl, (EX_P_PTR)
         inc     hl
         ld      (EX_P_PTR), hl          ; consume '('
+ef_range:
         call    mm_skipsp
         ld      a, EX_SVC_RANGE
         call    svc
@@ -132,8 +193,7 @@ ef_clp:
         ld      a, (mm_c)
         ld      (EX_F_COL), a
         ld      (EX_EV_COL), a
-        ld      a, EX_SVC_FIND
-        call    svc
+        call    m_find
         jp      c, ef_nx                ; no cell: skip
         ld      a, (ix + EX_R_TYPE)
         cp      EX_T_NUM
@@ -264,8 +324,421 @@ mm_sd:
         ld      (EX_P_PTR), hl
         ret
 
+
+; ---------------------------------------------------------------
+; CSV export / import (225, evicted from the body).
+; The code below is the body's former implementation
+; moved as-is; only the call sites changed (body
+; services through the table, shared variables at
+; their fixed addresses). Export: rows 0..max row,
+; cols 0..max col over the used cells; formulas
+; export their value. Import: anchor
+; (EX_CSV_F_ROW)/(EX_CSV_F_COL); with
+; (EX_CSV_FILTER) != 0 only rows whose first field
+; is numerically equal to (EX_CSV_FVAL) land.
+; NAMEBUF holds the file name on entry (the body
+; stub preserved it across the auto-load).
+; ---------------------------------------------------------------
+
+; m_sw_str: write the NUL-terminated string at hl.
+m_sw_str:
+        ld      a, (hl)
+        or      a
+        ret     z
+        inc     hl
+        push    hl
+        call    m_putc
+        pop     hl
+        jp      m_sw_str
+
+m_fail:
+        scf
+        ret
+
+m_str_errtag:
+        db      "#ERR", 0
+
+; sw_text_of: write the value/label text of the
+; record at ix for CSV (numbers formatted plainly).
+sw_csv_field:
+        ld      a, (ix + EX_R_TYPE)
+        cp      EX_T_NUM
+        jp      z, scf_num
+        cp      EX_T_FORM
+        jp      z, scf_form
+        ; label / button: raw text, always quoted
+        ; (a '"' inside is doubled, below)
+        ld      a, EX_SVC_IXTEXT
+        call    svc
+        ld      a, (ix + EX_R_TXTLEN)
+        ld      (scf_len), a
+        ld      a, '"'
+        call    m_putc
+        ld      a, (scf_len)
+        or      a
+        jp      z, scf_qe
+        ld      b, a
+scf_qw:
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        push    bc
+        cp      '"'
+        jp      nz, scf_q1
+        push    af
+        call    m_putc
+        pop     af
+scf_q1:
+        call    m_putc
+        pop     bc
+        pop     hl
+        djnz    scf_qw
+scf_qe:
+        ld      a, '"'
+        jp      m_putc
+scf_num:
+        ld      a, EX_SVC_IXVAL
+        call    svc
+        ld      a, EX_SVC_FMTNUM
+        call    svc
+        ld      hl, EX_FMTBUF
+        jp      m_sw_str
+scf_form:
+        ld      a, (ix + EX_R_STATE)
+        cp      EX_S_ERR
+        jp      nz, scf_num
+        ld      hl, m_str_errtag
+        jp      m_sw_str
+
+csv_export:
+        ; find the bounds
+        ld      hl, 0
+        ld      (ce_mr), hl
+        ld      (ce_mc), hl
+        ld      (sh_i), hl
+ce_lp:
+        ld      hl, (sh_i)
+        ld      de, (EX_POOL_NEXT)
+        or      a
+        sbc     hl, de
+        jp      nc, ce_have
+        ld      hl, (sh_i)
+        ld      a, EX_SVC_RECPTR
+        call    svc
+        push    hl
+        pop     ix
+        ld      a, (ix + EX_R_TYPE)
+        or      a
+        jp      z, ce_nx
+        ld      a, (ix + EX_R_ROW)
+        ld      hl, ce_mr
+        cp      (hl)
+        jp      c, ce_bc
+        ld      (ce_mr), a
+ce_bc:
+        ld      a, (ix + EX_R_COL)
+        ld      hl, ce_mc
+        cp      (hl)
+        jp      c, ce_nx
+        ld      (ce_mc), a
+ce_nx:
+        ld      hl, (sh_i)
+        inc     hl
+        ld      (sh_i), hl
+        jp      ce_lp
+ce_have:
+        ld      a, EX_SVC_SOW
+        call    svc
+        jp      c, m_fail
+        ld      hl, (EX_N_CELLS)
+        ld      a, h
+        or      l
+        jp      z, ce_close             ; empty: 0 bytes
+        xor     a
+        ld      (ce_r), a
+ce_rl:
+        xor     a
+        ld      (ce_c), a
+ce_cl:
+        ld      a, (ce_c)
+        or      a
+        jp      z, ce_f
+        ld      a, ','
+        call    m_putc
+ce_f:
+        ld      a, (ce_r)
+        ld      (EX_F_ROW), a
+        ld      a, (ce_c)
+        ld      (EX_F_COL), a
+        call    m_find
+        jp      c, ce_nf
+        call    sw_csv_field
+ce_nf:
+        ld      a, (ce_c)
+        inc     a
+        ld      (ce_c), a
+        ld      b, a
+        ld      a, (ce_mc)
+        cp      b
+        jp      nc, ce_cl
+        ld      a, 13
+        call    m_putc
+        ld      a, 10
+        call    m_putc
+        ld      a, (ce_r)
+        inc     a
+        ld      (ce_r), a
+        ld      b, a
+        ld      a, (ce_mr)
+        cp      b
+        jp      nc, ce_rl
+ce_close:
+        ld      a, EX_SVC_SCW
+        call    svc
+        ret
+
+csv_import:
+        ld      a, EX_SVC_SOR
+        call    svc
+        jp      c, m_fail
+        xor     a
+        ld      (ci_row), a
+        ld      (ci_col), a
+        ld      (ci_flen), a
+        ld      (ci_inq), a
+        ld      (ci_qp), a
+        ld      (ci_skip), a
+        ld      (ci_crlf), a
+        ld      (ci_started), a
+        ld      a, 1
+        ld      (ci_first), a
+ci_lp:
+        ld      a, EX_SVC_SRGETC
+        call    svc
+        jp      c, ci_eof
+        ld      (ci_ch), a
+        ld      a, (ci_crlf)
+        or      a
+        jp      z, ci_p0
+        xor     a
+        ld      (ci_crlf), a
+        ld      a, (ci_ch)
+        cp      10
+        jp      z, ci_lp                ; swallow LF of CRLF
+ci_p0:
+        ld      a, (ci_inq)
+        or      a
+        jp      nz, ci_q
+        ld      a, (ci_ch)
+        cp      ','
+        jp      z, ci_comma
+        cp      13
+        jp      z, ci_cr
+        cp      10
+        jp      z, ci_cr
+        cp      '"'
+        jp      z, ci_quote
+        jp      ci_append
+ci_q:
+        ld      a, (ci_qp)
+        or      a
+        jp      nz, ci_q2
+        ld      a, (ci_ch)
+        cp      '"'
+        jp      z, ci_qset
+        jp      ci_append
+ci_qset:
+        ld      a, 1
+        ld      (ci_qp), a
+        jp      ci_lp
+ci_q2:
+        xor     a
+        ld      (ci_qp), a
+        ld      a, (ci_ch)
+        cp      '"'
+        jp      z, ci_append            ; "" -> literal "
+        xor     a
+        ld      (ci_inq), a
+        jp      ci_p0                   ; reprocess
+ci_quote:
+        ld      a, (ci_started)
+        or      a
+        jp      nz, ci_append           ; stray quote: literal
+        ld      a, 1
+        ld      (ci_inq), a
+        ld      (ci_started), a
+        jp      ci_lp
+ci_append:
+        ld      a, 1
+        ld      (ci_started), a
+        ld      a, (ci_flen)
+        cp      EX_MAXTEXT
+        jp      nc, ci_lp
+        ld      hl, EX_CELLBUF
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, (ci_ch)
+        ld      (hl), a
+        ld      a, (ci_flen)
+        inc     a
+        ld      (ci_flen), a
+        jp      ci_lp
+ci_comma:
+        call    ci_field_done
+        ld      a, (ci_col)
+        inc     a
+        ld      (ci_col), a
+        xor     a
+        ld      (ci_flen), a
+        ld      (ci_started), a
+        jp      ci_lp
+ci_cr:
+        ld      a, (ci_ch)
+        cp      13
+        jp      nz, ci_cr2
+        ld      a, 1
+        ld      (ci_crlf), a
+ci_cr2:
+        call    ci_field_done
+        ld      a, (ci_row)
+        inc     a
+        ld      (ci_row), a
+        xor     a
+        ld      (ci_col), a
+        ld      (ci_flen), a
+        ld      (ci_started), a
+        ld      (ci_skip), a
+        ld      a, 1
+        ld      (ci_first), a
+        jp      ci_lp
+ci_eof:
+        ld      a, (ci_started)
+        or      a
+        jp      nz, ci_eof2
+        ld      a, (ci_col)
+        or      a
+        ret     z
+ci_eof2:
+        call    ci_field_done
+        or      a
+        ret
+
+; ci_field_done: place the field in EX_CELLBUF.
+ci_field_done:
+        ld      a, (ci_first)
+        or      a
+        jp      z, ci_fd1
+        xor     a
+        ld      (ci_first), a
+        ld      a, (EX_CSV_FILTER)
+        or      a
+        jp      z, ci_fd1
+        ; filter: first field must match (EX_CSV_FVAL)
+        call    ci_field_match
+        jp      c, ci_fd_skip
+        jp      ci_fd1
+ci_fd_skip:
+        ld      a, 1
+        ld      (ci_skip), a
+        ret
+ci_fd1:
+        ld      a, (ci_skip)
+        or      a
+        ret     nz
+        ld      a, (ci_flen)
+        or      a
+        ret     z                       ; empty: leave cell
+        ; target position
+        ld      a, (EX_CSV_F_ROW)
+        ld      b, a
+        ld      a, (ci_row)
+        add     a, b
+        cp      EX_MAXROW
+        ret     nc
+        ld      (EX_F_ROW), a
+        ld      a, (EX_CSV_F_COL)
+        ld      b, a
+        ld      a, (ci_col)
+        add     a, b
+        cp      EX_MAXCOL
+        ret     nc
+        ld      (EX_F_COL), a
+        ; classify
+        ld      hl, EX_CELLBUF
+        ld      (EX_SC_SRC), hl
+        ld      a, (ci_flen)
+        ld      (EX_SC_LEN), a
+        ld      a, EX_SVC_CLASSIFY
+        jp      svc
+
+; ci_field_match: carry set when the field does not
+; numerically equal (EX_CSV_FVAL).
+ci_field_match:
+        ld      a, (ci_flen)
+        or      a
+        jp      z, cfm_no
+        ld      hl, EX_CELLBUF
+        call    m_num_parse
+        jp      c, cfm_no
+        ld      hl, EX_FPACC
+        ld      de, EX_CSV_TMP
+        ld      a, EX_SVC_W2N
+        call    svc
+        ld      hl, EX_CSV_TMP
+        ld      de, EX_CSV_FVAL
+        ld      b, 7
+cfm_lp:
+        ld      a, (de)
+        cp      (hl)
+        jp      nz, cfm_no
+        inc     hl
+        inc     de
+        djnz    cfm_lp
+        or      a
+        ret
+cfm_no:
+        scf
+        ret
+
 ; module state (inside the window image)
 mm_mode:
+        db      0
+mm_sx:
+        db      0
+svc_ab:
+        db      0
+ce_mr:
+        db      0
+ce_mc:
+        db      0
+ce_r:
+        db      0
+ce_c:
+        db      0
+scf_len:
+        db      0
+sh_i:
+        dw      0
+ci_row:
+        db      0
+ci_col:
+        db      0
+ci_flen:
+        db      0
+ci_inq:
+        db      0
+ci_qp:
+        db      0
+ci_skip:
+        db      0
+ci_first:
+        db      0
+ci_crlf:
+        db      0
+ci_started:
+        db      0
+ci_ch:
         db      0
 mm_have:
         db      0

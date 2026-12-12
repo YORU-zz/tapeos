@@ -164,6 +164,9 @@ STRHEAD         equ     CLIPRES + OVLSZ
 OVL_CMD         equ     OVLBASE + 3     ; jp slot: command entry
 OVL_ID          equ     OVLBASE + 6     ; module id, 0 = none
 OVL_FN          equ     OVLBASE + 7     ; jp slot: evaluator entry
+OVL_REF         equ     OVLBASE + 10    ; jp slot: reference entry (225)
+OVL_FORM        equ     OVLBASE + 13    ; jp slot: form entry (reserved)
+OVL_LINE        equ     OVLBASE + 16    ; jp slot: line entry (225)
 SIGBLK          equ     0e680h          ; verification block
 
 DIRREC          equ     32
@@ -241,6 +244,22 @@ ex_svc:
         dw      n2w             ; 5
         dw      w_copy          ; 6
         dw      w_sub           ; 7
+        dw      stream_open_read ; 8  (225)
+        dw      sr_getc         ; 9
+        dw      stream_open_write ; 10
+        dw      sw_putc         ; 11
+        dw      stream_close_write ; 12
+        dw      classify_store  ; 13
+        dw      fmt_num         ; 14
+        dw      num_parse_str   ; 15
+        dw      w2n             ; 16
+        dw      set_cell        ; 17
+        dw      recalc_all      ; 18
+        dw      prompt_name     ; 19
+        dw      set_msg         ; 20
+        dw      ix_text_ptr     ; 21
+        dw      ix_val_src      ; 22
+        dw      rec_ptr         ; 23
 
 ; ---------------------------------------------------------------
 ; Entry. The shell's G command calls here; RET returns.
@@ -259,9 +278,9 @@ calc_start:
         call    pools_clear
         xor     a
         ld      (CLIPBUF), a            ; (208) clipboard empty
-        ld      hl, 0c900h              ; (224) no module resident:
-        ld      (OVL_ID), hl            ; id = 0 and the evaluator
-                                        ; hook slot = RET (decline)
+        call    ovl_disarm              ; (224/225) no module
+                                        ; resident: every hook
+                                        ; slot declines
         call    cfg_load                ; .CALC.CFG, if any
         call    arg_startup
         call    adjust_view             ; config start cell
@@ -3226,6 +3245,9 @@ rw_lp:
         ld      a, (hl)
         cp      '$'
         jp      z, rw_ch
+        cp      '&'                     ; (225) so a named
+        jp      z, rw_ch                ; reference token
+                                        ; reaches the hook
         call    is_alnum
         jp      c, rw_dn
 rw_ch:
@@ -3489,10 +3511,21 @@ pf_word:
         jp      z, pf_func
         ; a plain reference
         call    tok_to_ref
-        jp      c, pf_err
+        jp      c, pf_ref_ext
         call    eval_ref
         jp      c, pf_err
         ret
+; (225) a word that is not a plain reference is
+; offered to the resident module's reference entry
+; (209 named cells): tokbuf/tok_len hold the word,
+; (p_ptr) is past it. The handler leaves the value
+; in fpacc (carry clear) or declines (carry set,
+; preset here so the RET slot declines too).
+pf_ref_ext:
+        scf
+        call    OVL_REF
+        ret     nc
+        jp      pf_err
 pf_func:
         call    fn_lookup
         jp      c, pf_func_ext
@@ -3539,6 +3572,9 @@ pf_ferr2:
 ; preserves the carry from fn_lookup, so absent and
 ; declined both land on the historical pf_err.
 pf_func_ext:
+        ld      b, 0                    ; (225) infix mode,
+                                        ; explicitly (224
+                                        ; left B to chance)
         call    OVL_FN
         ret     nc                      ; handled: fpacc = value
 pf_err:
@@ -3617,7 +3653,7 @@ sx_word:
         ; arithmetic operator?
         ld      a, (tok_len)
         cp      1
-        jp      nz, pf_err
+        jp      nz, sx_ext
         ld      a, (tokbuf)
         cp      '+'
         jp      z, sx_arith
@@ -3627,6 +3663,18 @@ sx_word:
         jp      z, sx_arith
         cp      '/'
         jp      z, sx_arith
+; (225) an unknown S-expression head word is offered
+; to the resident module's evaluator entry in SX
+; mode (B = 1): tokbuf/tok_len hold the word and
+; (p_ptr) is past it, at the arguments. The handler
+; consumes up to and including ')' and leaves the
+; value in fpacc (carry clear), or declines (carry
+; set, preset here so the RET slot declines too).
+sx_ext:
+        ld      b, 1
+        scf
+        call    OVL_FN
+        ret     nc
         jp      pf_err
 
 ; tok_eq: compare tokbuf with the string at de.
@@ -3799,7 +3847,7 @@ so_word:
         or      a
         jp      z, pf_err
         call    tok_to_ref
-        jp      c, pf_err
+        jp      c, pf_ref_ext            ; (225) reference hook
         call    eval_ref
         jp      c, pf_err
         ret
@@ -4844,7 +4892,18 @@ li_loop:
         cp      K_BS
         jp      z, li_bs
         cp      020h
-        jp      c, li_loop
+        jp      nc, li_print
+        ; (225) other control keys are offered to the
+        ; resident module's line entry (213 cell
+        ; pointing): a = key code; the handler may
+        ; rewrite LINEBUF/(ed_len) and returns carry
+        ; clear when handled. Declined (carry set,
+        ; preset here so the RET slot declines too)
+        ; keys are ignored, exactly as before 225.
+        scf
+        call    OVL_LINE
+        jp      li_loop
+li_print:
         cp      07fh
         jp      z, li_loop
         ; printable: append
@@ -5539,8 +5598,8 @@ str_p_exc:
 ; action's result. A file longer than the window is
 ; an explicit failure, never a silent truncation.
 ovl_load:
-        ld      hl, 0c900h              ; disarm: id = 0, hook = RET
-        ld      (OVL_ID), hl
+        call    ovl_disarm              ; every hook declines
+                                        ; until validation
         call    stream_open_read
         ret     c
         ld      hl, OVLBASE
@@ -5568,10 +5627,26 @@ ovl_chk:
         ld      a, (OVL_ID)
         or      a
         jp      z, ovl_big
-        call    OVL_CMD
+        xor     a                       ; (225) A = 0: the
+        call    OVL_CMD                 ; load-time init call
         ret
 ovl_big:
         scf
+        ret
+
+; ovl_disarm (225): no module resident. The id and
+; every hook slot's first byte are reset, so a
+; failed or replaced load can never leave a stale
+; JP into the window behind (224 disarmed only the
+; evaluator slot; the reference/line slots were
+; unwired then).
+ovl_disarm:
+        ld      hl, 0c900h              ; id = 0, fn slot = RET
+        ld      (OVL_ID), hl
+        ld      a, 0c9h
+        ld      (OVL_REF), a
+        ld      (OVL_FORM), a
+        ld      (OVL_LINE), a
         ret
 
 cmd_clear:
@@ -6606,66 +6681,6 @@ srg_have:
         or      a
         ret
 
-; sw_str: write the NUL-terminated string at hl.
-sw_str:
-        ld      a, (hl)
-        or      a
-        ret     z
-        inc     hl
-        push    hl
-        call    sw_putc
-        pop     hl
-        jp      sw_str
-
-; sw_text_of: write the value/label text of the
-; record at ix for CSV (numbers formatted plainly).
-sw_csv_field:
-        ld      a, (ix + R_TYPE)
-        cp      T_NUM
-        jp      z, scf_num
-        cp      T_FORM
-        jp      z, scf_form
-        ; label / button: raw text, always quoted
-        ; (a '"' inside is doubled, below)
-        call    ix_text_ptr
-        ld      a, (ix + R_TXTLEN)
-        ld      (scf_len), a
-        ld      a, '"'
-        call    sw_putc
-        ld      a, (scf_len)
-        or      a
-        jp      z, scf_qe
-        ld      b, a
-scf_qw:
-        ld      a, (hl)
-        inc     hl
-        push    hl
-        push    bc
-        cp      '"'
-        jp      nz, scf_q1
-        push    af
-        call    sw_putc
-        pop     af
-scf_q1:
-        call    sw_putc
-        pop     bc
-        pop     hl
-        djnz    scf_qw
-scf_qe:
-        ld      a, '"'
-        jp      sw_putc
-scf_num:
-        call    ix_val_src
-        call    fmt_num
-        ld      hl, FMTBUF
-        jp      sw_str
-scf_form:
-        ld      a, (ix + R_STATE)
-        cp      S_ERR
-        jp      nz, scf_num
-        ld      hl, str_errtag
-        jp      sw_str
-
 ; ---------------------------------------------------------------
 ; Sheet save / load. Format "CALC1": magic, u16 cell
 ; count, then per cell row, col, type, text length,
@@ -6827,298 +6842,75 @@ sheet_load:
         jp      sheet_read_core
 
 ; ---------------------------------------------------------------
-; CSV export: rows 0..max row, cols 0..max col over
-; the used cells. Formulas export their value.
+; CSV export / import (roadmap 225): evicted to the
+; EXCALC standard module (id 1, feature codes 1/2 on
+; the command entry). CSV is peripheral file
+; conversion - low frequency, not essential - so it
+; is the first tenant of the overlay window beyond
+; MIN/MAX. The stubs below keep the historical
+; entry points (the '/' E and '/' I file commands
+; and the LOADCSV/LOADIF button forms):
+;   - module resident: dispatch at once;
+;   - no module: try to load the file EXCALC from
+;     the current drive first (the standard
+;     companion on the distribution disk), so the
+;     common case is unchanged for the user;
+;   - EXCALC file missing, or another module
+;     resident: explicit failure (NO EXCALC on the
+;     message row for the file commands, ERROR for
+;     a button) and CALC carries on - the reduced
+;     operation the design principle requires. A
+;     resident foreign module is never silently
+;     replaced; '/' X is the deliberate swap.
+; NAMEBUF holds the CSV file name on entry and is
+; preserved across the auto-load (parked in
+; CELLBUF, free at this point).
 ; ---------------------------------------------------------------
 csv_export:
-        ; find the bounds
-        ld      hl, 0
-        ld      (ce_mr), hl
-        ld      (ce_mc), hl
-        ld      (sh_i), hl
-ce_lp:
-        ld      hl, (sh_i)
-        ld      de, (pool_next)
-        or      a
-        sbc     hl, de
-        jp      nc, ce_have
-        ld      hl, (sh_i)
-        call    rec_ptr
-        push    hl
-        pop     ix
-        ld      a, (ix + R_TYPE)
-        or      a
-        jp      z, ce_nx
-        ld      a, (ix + R_ROW)
-        ld      hl, ce_mr
-        cp      (hl)
-        jp      c, ce_bc
-        ld      (ce_mr), a
-ce_bc:
-        ld      a, (ix + R_COL)
-        ld      hl, ce_mc
-        cp      (hl)
-        jp      c, ce_nx
-        ld      (ce_mc), a
-ce_nx:
-        ld      hl, (sh_i)
-        inc     hl
-        ld      (sh_i), hl
-        jp      ce_lp
-ce_have:
-        call    stream_open_write
-        jp      c, shw_fail
-        ld      hl, (n_cells)
-        ld      a, h
-        or      l
-        jp      z, ce_close             ; empty: 0 bytes
-        xor     a
-        ld      (ce_r), a
-ce_rl:
-        xor     a
-        ld      (ce_c), a
-ce_cl:
-        ld      a, (ce_c)
-        or      a
-        jp      z, ce_f
-        ld      a, ','
-        call    sw_putc
-ce_f:
-        ld      a, (ce_r)
-        ld      (f_row), a
-        ld      a, (ce_c)
-        ld      (f_col), a
-        call    find_cell
-        jp      c, ce_nf
-        call    sw_csv_field
-ce_nf:
-        ld      a, (ce_c)
-        inc     a
-        ld      (ce_c), a
-        ld      b, a
-        ld      a, (ce_mc)
-        cp      b
-        jp      nc, ce_cl
-        ld      a, 13
-        call    sw_putc
-        ld      a, 10
-        call    sw_putc
-        ld      a, (ce_r)
-        inc     a
-        ld      (ce_r), a
-        ld      b, a
-        ld      a, (ce_mr)
-        cp      b
-        jp      nc, ce_rl
-ce_close:
-        call    stream_close_write
-        ret
-
-; ---------------------------------------------------------------
-; CSV import. Anchor (csv_f_row)/(csv_f_col); with
-; (csv_filter) != 0, only rows whose first field is
-; numerically equal to (csv_fval) are imported.
-; ---------------------------------------------------------------
+        ld      a, 1                    ; feature: export
+        jp      csv_dispatch
 csv_import:
-        call    stream_open_read
-        jp      c, shw_fail
-        xor     a
-        ld      (ci_row), a
-        ld      (ci_col), a
-        ld      (ci_flen), a
-        ld      (ci_inq), a
-        ld      (ci_qp), a
-        ld      (ci_skip), a
-        ld      (ci_crlf), a
-        ld      (ci_started), a
-        ld      a, 1
-        ld      (ci_first), a
-ci_lp:
-        call    sr_getc
-        jp      c, ci_eof
-        ld      (ci_ch), a
-        ld      a, (ci_crlf)
+        ld      a, 2                    ; feature: import
+csv_dispatch:
+        push    af                      ; feature code
+        ld      a, (OVL_ID)
+        cp      1
+        jp      z, csv_call
         or      a
-        jp      z, ci_p0
-        xor     a
-        ld      (ci_crlf), a
-        ld      a, (ci_ch)
-        cp      10
-        jp      z, ci_lp                ; swallow LF of CRLF
-ci_p0:
-        ld      a, (ci_inq)
-        or      a
-        jp      nz, ci_q
-        ld      a, (ci_ch)
-        cp      ','
-        jp      z, ci_comma
-        cp      13
-        jp      z, ci_cr
-        cp      10
-        jp      z, ci_cr
-        cp      '"'
-        jp      z, ci_quote
-        jp      ci_append
-ci_q:
-        ld      a, (ci_qp)
-        or      a
-        jp      nz, ci_q2
-        ld      a, (ci_ch)
-        cp      '"'
-        jp      z, ci_qset
-        jp      ci_append
-ci_qset:
-        ld      a, 1
-        ld      (ci_qp), a
-        jp      ci_lp
-ci_q2:
-        xor     a
-        ld      (ci_qp), a
-        ld      a, (ci_ch)
-        cp      '"'
-        jp      z, ci_append            ; "" -> literal "
-        xor     a
-        ld      (ci_inq), a
-        jp      ci_p0                   ; reprocess
-ci_quote:
-        ld      a, (ci_started)
-        or      a
-        jp      nz, ci_append           ; stray quote: literal
-        ld      a, 1
-        ld      (ci_inq), a
-        ld      (ci_started), a
-        jp      ci_lp
-ci_append:
-        ld      a, 1
-        ld      (ci_started), a
-        ld      a, (ci_flen)
-        cp      MAXTEXT
-        jp      nc, ci_lp
+        jp      nz, csv_noexc           ; foreign module
+        ld      hl, NAMEBUF
+        ld      de, CELLBUF
+        ld      bc, 10
+        ldir
+        ld      hl, str_excalc
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        call    ovl_load
+        push    af
         ld      hl, CELLBUF
-        ld      e, a
-        ld      d, 0
-        add     hl, de
-        ld      a, (ci_ch)
-        ld      (hl), a
-        ld      a, (ci_flen)
-        inc     a
-        ld      (ci_flen), a
-        jp      ci_lp
-ci_comma:
-        call    ci_field_done
-        ld      a, (ci_col)
-        inc     a
-        ld      (ci_col), a
-        xor     a
-        ld      (ci_flen), a
-        ld      (ci_started), a
-        jp      ci_lp
-ci_cr:
-        ld      a, (ci_ch)
-        cp      13
-        jp      nz, ci_cr2
-        ld      a, 1
-        ld      (ci_crlf), a
-ci_cr2:
-        call    ci_field_done
-        ld      a, (ci_row)
-        inc     a
-        ld      (ci_row), a
-        xor     a
-        ld      (ci_col), a
-        ld      (ci_flen), a
-        ld      (ci_started), a
-        ld      (ci_skip), a
-        ld      a, 1
-        ld      (ci_first), a
-        jp      ci_lp
-ci_eof:
-        ld      a, (ci_started)
-        or      a
-        jp      nz, ci_eof2
-        ld      a, (ci_col)
-        or      a
-        ret     z
-ci_eof2:
-        call    ci_field_done
-        or      a
-        ret
-
-; ci_field_done: place the field in CELLBUF.
-ci_field_done:
-        ld      a, (ci_first)
-        or      a
-        jp      z, ci_fd1
-        xor     a
-        ld      (ci_first), a
-        ld      a, (csv_filter)
-        or      a
-        jp      z, ci_fd1
-        ; filter: first field must match (csv_fval)
-        call    ci_field_match
-        jp      c, ci_fd_skip
-        jp      ci_fd1
-ci_fd_skip:
-        ld      a, 1
-        ld      (ci_skip), a
-        ret
-ci_fd1:
-        ld      a, (ci_skip)
-        or      a
-        ret     nz
-        ld      a, (ci_flen)
-        or      a
-        ret     z                       ; empty: leave cell
-        ; target position
-        ld      a, (csv_f_row)
-        ld      b, a
-        ld      a, (ci_row)
-        add     a, b
-        cp      MAXROW
-        ret     nc
-        ld      (f_row), a
-        ld      a, (csv_f_col)
-        ld      b, a
-        ld      a, (ci_col)
-        add     a, b
-        cp      MAXCOL
-        ret     nc
-        ld      (f_col), a
-        ; classify
-        ld      hl, CELLBUF
-        ld      (sc_src), hl
-        ld      a, (ci_flen)
-        ld      (sc_len), a
-        jp      classify_store
-
-; ci_field_match: carry set when the field does not
-; numerically equal (csv_fval).
-ci_field_match:
-        ld      a, (ci_flen)
-        or      a
-        jp      z, cfm_no
-        ld      hl, CELLBUF
-        call    num_parse_str
-        jp      c, cfm_no
-        ld      hl, fpacc
-        ld      de, csv_tmp
-        call    w2n
-        ld      hl, csv_tmp
-        ld      de, csv_fval
-        ld      b, 7
-cfm_lp:
-        ld      a, (de)
-        cp      (hl)
-        jp      nz, cfm_no
-        inc     hl
-        inc     de
-        djnz    cfm_lp
-        or      a
-        ret
-cfm_no:
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        pop     af
+        jp      c, csv_noexc
+        ld      a, (OVL_ID)
+        cp      1
+        jp      nz, csv_noexc           ; some other module
+                                        ; in the EXCALC file
+csv_call:
+        pop     af                      ; a = feature code
+        jp      OVL_CMD                 ; carry = result
+csv_noexc:
+        pop     af
+        ld      hl, msg_noexc
+        ld      (cf_failmsg), hl        ; explicit absence
         scf
         ret
-
+str_excalc:
+        db      "EXCALC    "
+msg_noexc:
+        db      "NO EXCALC", 0
 
 ; ---------------------------------------------------------------
 ; Variables (counted in the file size, like SCED).

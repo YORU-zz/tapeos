@@ -24,7 +24,7 @@
 #   mdbovl.bin        MDBOVL kanji display overlay for MDB (roadmap 203)
 #   calc.bin          CALC spreadsheet (TOSD program)
 #   calccfg.bin       CALCCFG CALC configuration program (roadmap 204)
-#   excalc.bin        EXCALC reference overlay module for CALC (roadmap 224)
+#   excalc.bin        EXCALC standard overlay module for CALC (roadmap 224/225)
 #   prt.bin           PRT printer driver (TOSD program)
 #   tbc.bin           TBC TinyBASIC compiler (TOSD program)
 #   tbi.bin           TBI TinyBASIC interpreter (JIT, TOSD program)

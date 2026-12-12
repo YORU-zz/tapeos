@@ -1,5 +1,6 @@
 ; ---------------------------------------------------------------
-; calc_ex.inc - the EXCALC overlay contract (roadmap 224).
+; calc_ex.inc - the EXCALC overlay contract
+; (roadmap 224, extended in 225).
 ;
 ; An EXCALC module is a file loaded by CALC's '/' X
 ; command into the overlay window in the string pool.
@@ -28,25 +29,32 @@ EX_OVLSZ        equ     1536
 ; three-byte JP slots; a slot the module does not
 ; implement holds 0c9h (RET) first, which declines /
 ; no-ops every hook.
-;   +3  command entry   called once by '/' X after a
-;                       successful load; carry set =
-;                       the load reports failure.
+;   +3  command entry   A = 0: called once by '/'
+;                       X after a successful load
+;                       (init); carry set = the
+;                       load reports failure.
+;                       A >= 1 (225): a feature
+;                       dispatch - the body calls
+;                       it only while the module
+;                       whose id owns the feature
+;                       is resident (the standard
+;                       module, id 1: 1 = CSV
+;                       export, 2 = CSV import,
+;                       NAMEBUF = file name).
 ;   +6  module id       nonzero. Sits directly before
 ;                       the evaluator slot so the body
 ;                       disarms both with one store.
 ;   +7  evaluator entry the function hook (below).
-;   +10 reference entry RESERVED (209: &NAME and the
-;                       relative-reference functions;
-;                       the body-side call sites are
-;                       specified but not installed -
-;                       they are the first purchase of
-;                       the budget roadmap 225 recovers).
+;   +10 reference entry wired in 225 (209: &NAME
+;                       and the relative-reference
+;                       functions; protocol below).
 ;   +13 form entry      RESERVED (210: side-effect
 ;                       special forms; served through
-;                       the evaluator entry in SX mode
-;                       when the SX call site lands).
-;   +16 line entry      RESERVED (213: cell-pointing
-;                       input mode inside line_input).
+;                       the evaluator entry in SX
+;                       mode, wired in 225).
+;   +16 line entry      wired in 225 (213: cell-
+;                       pointing input mode inside
+;                       line_input; protocol below).
 ; Code and data follow at +19. A module file longer
 ; than EX_OVLSZ is rejected whole by the loader.
 EX_H_CMD        equ     EX_OVLBASE + 3
@@ -83,7 +91,53 @@ EX_SVC_N2W      equ     5       ; n2w: hl = narrow src (record
                                 ; R_VAL), de = wide dst
 EX_SVC_WCOPY    equ     6       ; w_copy: hl = src, de = dst (8)
 EX_SVC_WSUB     equ     7       ; w_sub: fpacc -= fpop (wide)
+; --- appended in 225 (CSV eviction + 210/212/213 prep) ---
+EX_SVC_SOR      equ     8       ; stream_open_read:
+                                ; NAMEBUF = file,
+                                ; carry = missing
+EX_SVC_SRGETC   equ     9       ; sr_getc: a = next byte,
+                                ; carry = EOF
+EX_SVC_SOW      equ     10      ; stream_open_write:
+                                ; NAMEBUF = file,
+                                ; carry = fail
+EX_SVC_SWPUTC   equ     11      ; sw_putc: write byte in a
+EX_SVC_SCW      equ     12      ; stream_close_write
+EX_SVC_CLASSIFY equ     13      ; classify_store:
+                                ; (EX_SC_SRC)/(EX_SC_LEN)
+                                ; text at (EX_F_ROW)/
+                                ; (EX_F_COL), as typed
+EX_SVC_FMTNUM   equ     14      ; fmt_num: hl = narrow
+                                ; value -> EX_FMTBUF
+EX_SVC_NUMPARSE equ     15      ; num_parse_str: hl = text,
+                                ; a = length -> fpacc,
+                                ; carry = not a number
+EX_SVC_W2N      equ     16      ; w2n: hl = wide src,
+                                ; de = narrow dst
+EX_SVC_SETCELL  equ     17      ; set_cell: (sc_type)/
+                                ; (EX_SC_SRC)/(EX_SC_LEN)
+                                ; at (EX_F_ROW)/(EX_F_COL)
+EX_SVC_RECALC   equ     18      ; recalc_all
+EX_SVC_PROMPT   equ     19      ; prompt_name: (ed_prompt)/
+                                ; (li_pre) set -> NAMEBUF,
+                                ; carry = ESC/empty
+EX_SVC_SETMSG   equ     20      ; set_msg: hl = message,
+                                ; a = attribute
+EX_SVC_IXTEXT   equ     21      ; ix_text_ptr: hl = text
+                                ; of the record at ix
+EX_SVC_IXVAL    equ     22      ; ix_val_src: hl = value
+                                ; source of record at ix
+EX_SVC_RECPTR   equ     23      ; rec_ptr: hl = record
+                                ; index -> record address
 
+; Register convention for service calls: hl/de
+; carry arguments as documented per service; bc
+; is clobbered; ix must reach ix_text_ptr /
+; ix_val_src intact (the record pointer), so
+; module glue must not jump through ix - and ix
+; is not preserved across a call except as a
+; documented return (find_cell: the record, with
+; EX_FC_I holding its index).
+;
 ; --- the evaluator (function) hook protocol ---------------------
 ; Called when the body's own function lookup fails,
 ; in two modes (B register):
@@ -96,8 +150,9 @@ EX_SVC_WSUB     equ     7       ; w_sub: fpacc -= fpop (wide)
 ;   B = 1, S-expression: the word heads a form and
 ;       its arguments follow in the text, space
 ;       separated, up to ')'. Same value/carry deal.
-;       (The body-side SX call site is specified but
-;       not installed in 224; see the header notes.)
+;       (The body-side SX call site was installed
+;       in 225, in sx_word after the body's own
+;       special forms and aggregates decline.)
 ; A handler that parses a range or evaluates cells
 ; must bracket its work with CTXS/CTXR (its range
 ; parse overwrites rg_*) and, if it evaluated cells,
@@ -134,10 +189,67 @@ EX_FORMBUF      equ     07300h  ; parse text buffer (page-aligned)
 EX_CUR_TPTR     equ     076b9h  ; current cell's text (in the pool)
 EX_CUR_TLEN     equ     076bbh  ; its length
 
+; --- the reference hook protocol (225, for 209) ------------------
+; Called when a word in factor/operand position is
+; not a plain cell reference (pf_word / so_word,
+; after tok_to_ref declines): tokbuf/tok_len hold
+; the word (letters folded to uppercase; '&' and
+; '$' are word characters) and (p_ptr) is past it.
+; The handler leaves the value in fpacc and returns
+; carry clear, or returns carry set to decline (the
+; cell becomes #ERR, exactly as before 225). The
+; same text-restore discipline as the evaluator
+; hook applies if it evaluates cells.
+;
+; --- the line hook protocol (225, for 213) -----------------------
+; Called from line_input for control keys other
+; than ESC / RETURN / Tab / BS: A = key code. The
+; handler may rewrite EX_LINEBUF and (EX_ED_LEN)
+; (at most EX_MAXTEXT bytes) and returns carry
+; clear when it handled the key; the body redraws
+; the edit line either way. Carry set declines and
+; the key is ignored, exactly as before 225.
+;
+; --- evicted features and auto-load (225) ------------------------
+; A feature evicted from the body (CSV export /
+; import) keeps its historical entry points as
+; body stubs. A stub dispatches through the
+; command entry (A = feature code) only while the
+; owning module id is resident. With no module
+; resident the stub first tries to load the file
+; EXCALC from the current drive; with a foreign
+; module resident, or no EXCALC file, it fails
+; explicitly (NO EXCALC / ERROR) and never
+; silently replaces the resident module - '/' X
+; is the deliberate swap.
+
 ; --- cell records ------------------------------------------------
 EX_R_ROW        equ     0
 EX_R_COL        equ     1
 EX_R_TYPE       equ     2
+EX_R_STATE      equ     3
 EX_R_VAL        equ     4       ; narrow value (7 bytes)
+EX_R_TXTLEN     equ     13
 EX_T_NUM        equ     1
 EX_T_FORM       equ     3
+EX_S_ERR        equ     3
+
+; --- shared data appended in 225 ---------------------------------
+EX_LINEBUF      equ     07200h  ; line_input text (160)
+EX_CELLBUF      equ     07380h  ; scratch / CSV field (128)
+EX_FMTBUF       equ     07400h  ; fmt_num output (48)
+EX_NAMEBUF      equ     07430h  ; TOSD file name (10 used)
+EX_POOL_NEXT    equ     0744ch  ; u16 record count bound
+EX_FC_I         equ     07465h  ; find_cell found index
+EX_N_CELLS      equ     07450h  ; u16 live cell count
+EX_SC_SRC       equ     0746ch  ; classify/set_cell text
+EX_SC_LEN       equ     0746eh
+EX_ED_LEN       equ     07636h  ; line_input length
+EX_CSV_F_ROW    equ     07665h  ; CSV import anchor/filter
+EX_CSV_F_COL    equ     07666h
+EX_CSV_FILTER   equ     07667h
+EX_CSV_FVAL     equ     07668h  ; narrow filter value (7)
+EX_CSV_TMP      equ     0766fh
+EX_MAXROW       equ     99
+EX_MAXCOL       equ     26
+EX_MAXTEXT      equ     120
