@@ -33,10 +33,12 @@
 ;     file data area. Capacity is the RINIT block count.
 ;
 ; FS1 (OUROBO/DOS Filesystem ver.0, spec 3.7): the directory
-; spans several blocks (FD 8 = records 32..39, 127 entries;
-; RAMDISK 2 = blocks 0..1, 31 entries), a free-extent index
+; spans several blocks (FD 8 = records 32..39, RAMDISK
+; 8 = blocks 0..7, both 127 entries; roadmap 256 - the
+; pre-256 RAMDISK form was 2 blocks / 31 entries and is
+; now read-only here, see fs_setup), a free-extent index
 ; sector (magic "TOSF") sits right after it (FD record 40,
-; RAMDISK block 2) and allocation is first-fit over the
+; RAMDISK block 8) and allocation is first-fit over the
 ; index. Legacy disks keep the append-only rule in this
 ; layer; the in-place migration of a legacy FD (spec 3.7)
 ; is performed by the maintenance disk program (DEL /
@@ -63,7 +65,7 @@
 ;            the kanji FD path)
 ;   fs_mode  0 = legacy (append), 1 = FS1, 2 = FS1 read-only
 ;            (descriptor flag set but index guards failed)
-;   fs_nblk  directory blocks (1 / 8 / 2)
+;   fs_nblk  directory blocks (1 / 8)
 ;   fs_dstart first data unit; fs_cap = total units;
 ;   fs_idxrec index sector position (0 = none)
 ;   dirblk   directory block currently held in DIRBUF
@@ -297,7 +299,7 @@ fs_setup:
         or      a
         ld      a, 8                    ; FD: FS1 dir blocks
         jr      z, fss_exp
-        ld      a, 2                    ; RAMDISK: FS1 blocks
+        ld      a, 8                    ; RAMDISK: FS1 blocks (256)
 fss_exp:
         ld      (fs_expblk), a
         ld      a, (DIRBUF + 5)
@@ -520,7 +522,7 @@ ixc_enx:
 ; dir_init: format (fs_drv = cur_drv) as FS1 (spec 3.7):
 ; writes every directory block and the free index; DIRBUF
 ; ends holding block 0 and the layer state is FS1.
-; carry = error (incl. RAMDISK total < 4 blocks).
+; carry = error (incl. RAMDISK total < 10 blocks).
 dir_init:
         ld      a, (cur_drv)
         ld      (fs_drv), a
@@ -541,17 +543,17 @@ di_rd:
         or      a
         jr      nz, di_rd_ok
         ld      a, l
-        cp      4
+        cp      10
         jr      nc, di_rd_ok
         scf
         ret                             ; below the FS1 minimum
 di_rd_ok:
         ld      (fs_cap), hl
-        ld      hl, 3
+        ld      hl, 9
         ld      (fs_dstart), hl
-        ld      hl, 2
+        ld      hl, 8
         ld      (fs_idxrec), hl
-        ld      a, 2
+        ld      a, 8
         ld      (fs_nblk), a
 di_build:
         ld      hl, DIRBUF

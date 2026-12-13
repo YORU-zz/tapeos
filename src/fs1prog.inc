@@ -113,7 +113,7 @@ fs_setup:
         or      a
         ld      a, 8                    ; FD: FS1 dir blocks
         jr      z, fss_exp
-        ld      a, 2                    ; RAMDISK: FS1 blocks
+        ld      a, 8                    ; RAMDISK: FS1 blocks (256)
 fss_exp:
         ld      (fs_expblk), a
         ld      a, (DIRBUF + 5)

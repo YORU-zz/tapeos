@@ -1411,7 +1411,7 @@ wf_filled:
 ; TOSD directory format as in the shell (interface-spec
 ; 3.6/3.7): drive 0 = FD (directory at record 32; FS1 form
 ; 8 blocks / 127 entries), drive 1 = RAMDISK (directory at
-; block 0; FS1 form 2 blocks / 31 entries).
+; block 0; FS1 form 8 blocks / 127 entries, roadmap 256).
 ;
 ; FS1 (roadmap 68): the layer is descriptor-driven
 ; (MINFO, descriptor stage 2). fs_begin reads directory
@@ -1512,7 +1512,7 @@ fs_setup:
         or      a
         ld      a, 8
         jr      z, fss_e1
-        ld      a, 2
+        ld      a, 8                    ; RAMDISK 8 blocks (256)
 fss_e1:
         ld      (fs_expblk), a
         ld      a, (EDIRBUF + 4)
@@ -1900,14 +1900,14 @@ dir_init:
         ld      (fs_idxrec), hl
         jr      di_hdr
 di_rd:
-        ld      a, 2                    ; RAMDISK: 2 blocks,
-        ld      (fs_nblk), a            ; 31 entries
-        ld      hl, 3
+        ld      a, 8                    ; RAMDISK: 8 blocks,
+        ld      (fs_nblk), a            ; 127 entries (256)
+        ld      hl, 9
         ld      (fs_dstart), hl
         call    ed_setcap
         ld      hl, (e_cap)
         ld      (fs_cap), hl
-        ld      hl, 2
+        ld      hl, 8
         ld      (fs_idxrec), hl
 di_hdr:
         ld      a, (fs_nblk)
