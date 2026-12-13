@@ -88,7 +88,8 @@ clrc:
         call    clear_gram              ; M3: erase IPL leftovers in GVRAM
         call    C_CLRSCR
 
-        ld      a, 02h                  ; red
+        ld      a, 01h                  ; blue (was red; user
+                                        ; request 2026-11-25)
         ld      (cur_attr), a
         ld      hl, msg_title
         call    C_PRTMSG

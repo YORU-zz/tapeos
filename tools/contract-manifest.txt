@@ -61,7 +61,7 @@ TEXT src/sced.z80 org     04000h
 # --- Deliverable binaries: byte-identity (sha256). The hashes are
 # the same values the development tree's full manifest records for
 # the corresponding X1 deliverables.
-HASH c5e839c0f270a36007a5445c539983835630745f292a9d7445cd3cdbd3d27e22 build/tapeos.bin
+HASH c8d91a286d2997782e154dc79297139425a9c721c6c2e2b7493f6aa875c530c2 build/tapeos.bin
 HASH 95bf79ae2f27e0dd41128be60b6f1193429d67b58e4b9e1ab0c93924fbaa0af3 build/edas.bin
 HASH 44880fd9e95866979514fcde4012c9109895d5db378d278b9693c2496bdbf50a build/edasr.bin
 HASH 3e53a225bda43b59eaa301b1606aa97a70026d3fb6fa02a042f49622c83fe2db build/newasm.bin

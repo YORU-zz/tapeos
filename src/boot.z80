@@ -37,7 +37,8 @@ start:
         call    clear_screen
 
         ; --- banner ---
-        ld      a, 02h                  ; red (same value the IPL uses)
+        ld      a, 01h                  ; blue (was red; user
+                                        ; request 2026-11-25)
         ld      (attrv), a
         ld      hl, msg_title
         ld      de, 40*8 + 10

@@ -438,7 +438,7 @@ X1 用 FDD ブートのバナー表示プログラムです（M1）。互換 IPL
 
 ### 基本操作・コマンド一覧
 
-操作はありません。GVRAM クリア→テキスト画面クリアのあと、赤字で `T A P E O S`、白字で `X1 SINGLETASK OS`／`OUROBO/ROS REPRODUCTION PROJECT`／`M1: FDD BOOT OK` を表示します。実行署名 `TAPEOS-M1-RUNNING` を RAM 0xE100 に書きます（ハーネス用）。表示後は無限ループで止まります（シェルではないので、キー入力を受け付けません）。
+操作はありません。GVRAM クリア→テキスト画面クリアのあと、青字で `T A P E O S`、白字で `X1 SINGLETASK OS`／`OUROBO/ROS REPRODUCTION PROJECT`／`M1: FDD BOOT OK` を表示します。実行署名 `TAPEOS-M1-RUNNING` を RAM 0xE100 に書きます（ハーネス用）。表示後は無限ループで止まります（シェルではないので、キー入力を受け付けません）。
 
 ### 引数・オプション
 
