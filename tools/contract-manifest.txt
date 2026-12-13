@@ -79,6 +79,7 @@ SIZE build/edas.bin 9215
 SIZE build/edasr.bin 9215
 SIZE build/newasm.bin 10239
 SIZE build/sced.bin 10239
+SIZE build/ksced.bin 10239
 HASH ecb8f28f9206269fb465736e3436e8ea41d40ff68e8cad41848bf07e7562adda build/fdir.bin
 HASH 5033071a514e31363ceed58eb9e506eaf4ac0806bcbe0b38053d82ab075c69f0 build/fcopy.bin
 HASH 46a1c6ec5e1561d00af38d7937ed9387e500a9eae3aea5bc3299022fdf6c8fb0 build/fnew.bin

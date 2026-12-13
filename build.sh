@@ -19,6 +19,10 @@
 #   edasr.bin         EDAS, TOSR relocatable edition
 #   newasm.bin        NEWASM on-machine assembler (TOSD program)
 #   sced.bin          SCED screen editor (TOSD program)
+#   ksced.bin         KSCED kanji-capable SCED build (roadmap 227,
+#                     sced.z80 with KJ_ED=1; TOSD program)
+#   kjovl.bin         KJOVL kanji display overlay for KSCED
+#                     (load 0x8000; shares the MDVFONT pool)
 #   mced.bin          MCED MicroEmacs-style editor (TOSD program)
 #   mdb.bin           MDB Markdown browser (TOSD program)
 #   mdbovl.bin        MDBOVL kanji display overlay for MDB (roadmap 203)
@@ -71,8 +75,10 @@
 #   tapeos.d88        bootable disk image of the M1 program
 #   shell.d88         bootable disk image of the shell
 #   mced.d88          bootable shell disk with the MCED program file
-#   mdb.d88           bootable shell disk with MDB, SCED and sample docs
-#                     (plus EPOOL / MDBOVL / MISAKI8 for kanji display)
+#   mdb.d88           bootable shell disk with MDB, SCED, KSCED
+#                     and sample docs (plus EPOOL / MDBOVL /
+#                     KJOVL / MISAKI8 for kanji display and
+#                     MDB.CFG selecting KSCED as chain editor)
 #   calc.d88          bootable shell disk with CALC, CALCCFG, EPOOL
 #                     (EMM module swap, roadmap 240), the EXCALC
 #                     EXCSFX and EXCLAY modules, and samples
@@ -142,6 +148,8 @@ PASMO="$PASMO" python3 tools/mkreloc.py tapeos.z80 machine_x1.inc \
 "$PASMO" src/keymon.z80 build/keymon.bin build/keymon.lst
 "$PASMO" src/newasm.z80 build/newasm.bin build/newasm.lst
 "$PASMO" -I src src/sced.z80 build/sced.bin build/sced.lst
+"$PASMO" --equ KJ_ED=1 -I src src/sced.z80 build/ksced.bin build/ksced.lst
+"$PASMO" src/kjovl.z80 build/kjovl.bin build/kjovl.lst
 "$PASMO" -I src src/mced.z80 build/mced.bin build/mced.lst
 "$PASMO" -I src src/mdb.z80 build/mdb.bin build/mdb.lst
 "$PASMO" src/mdbovl.z80 build/mdbovl.bin build/mdbovl.lst
@@ -327,6 +335,9 @@ python3 tools/putfiles.py build/mdb.d88 --fs1 \
     build/mdb.bin MDB 0x4000 \
     build/mdbovl.bin MDBOVL 0x8000 \
     build/sced.bin SCED 0x4000 \
+    build/ksced.bin KSCED 0x4000 \
+    build/kjovl.bin KJOVL 0x8000 \
+    src/MDB.CFG MDB.CFG 0 \
     src/misaki8.fnt MISAKI8 0 \
     src/INDEX.MD INDEX.MD 0 \
     src/GUIDE.MD GUIDE.MD 0 \

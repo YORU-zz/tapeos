@@ -61,6 +61,18 @@
 ;                   return stub when the MDB file is on
 ;                   the current drive, else DE itself
 ;                   (the roadmap 222 shell return).
+;   +33 OVL_EDSEL   (roadmap 227) editor selection for
+;                   the chain: reads the optional config
+;                   file MDB.CFG on the current drive
+;                   (first token = editor file name,
+;                   e.g. KSCED; absent or empty means
+;                   SCED), then looks that editor up.
+;                   -> HL = directory entry, carry set
+;                   when the editor is not found. The
+;                   MDB body has 4 bytes of margin, so
+;                   the config read lives here; without
+;                   the overlay the body keeps its
+;                   legacy SCED lookup.
 ;
 ; Display model (from the KANJI demo, roadmap 26): a
 ; kanji cell's text cell is blanked and the glyph is
@@ -128,6 +140,7 @@ FNT_BLOCKS      equ     247             ; ledger size (256B blocks)
         jp      ovl_emitkj
         jp      ovl_emitinit
         jp      ovl_chain
+        jp      ovl_edsel
 
 ; ---------------------------------------------------------------
 ; EMM pool access (driver services via EPADR).
@@ -1303,6 +1316,93 @@ ov_ret_go:
         ld      hl, (RETPAR + 8)        ; load address
         jp      (hl)
 ov_retend:
+
+; ---------------------------------------------------------------
+; OVL_EDSEL (roadmap 227): choose the chain editor.
+; The config file MDB.CFG on the current drive holds
+; the editor's TOSD file name as its first token
+; (SCED / KSCED, case folded, up to 10 chars); no
+; config, an unreadable config or an empty token all
+; mean the legacy default SCED. Returns HL = the
+; editor's directory entry (in DIRBUF, as find_entry
+; leaves it), carry set when not found. Runs before
+; state_save, whose staging block overwrites this
+; overlay's head; the config sector bounces through
+; 09000h, past the overlay image.
+; ---------------------------------------------------------------
+ovl_edsel:
+        ld      hl, ov_name_sced        ; default: SCED
+        ld      de, ov_edname
+        ld      bc, 10
+        ldir
+        call    CB_FS
+        ret     c                       ; no directory at all
+        ld      hl, ov_name_cfg
+        call    CB_FIND
+        jr      c, ov_ed_find           ; no config: default
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = start unit
+        ld      hl, 09000h              ; bounce past overlay
+        call    CB_BLK
+        jr      c, ov_ed_find           ; unreadable: default
+        ld      hl, 09000h
+ov_ed_skip:                             ; skip blank space
+        ld      a, (hl)
+        cp      ' '
+        jr      z, ov_ed_sk1
+        cp      009h
+        jr      z, ov_ed_sk1
+        cp      00dh
+        jr      z, ov_ed_sk1
+        cp      00ah
+        jr      nz, ov_ed_tok
+ov_ed_sk1:
+        inc     hl
+        jr      ov_ed_skip
+ov_ed_tok:
+        cp      021h
+        jr      c, ov_ed_find           ; empty / control
+        cp      07fh
+        jr      nc, ov_ed_find
+        push    hl                      ; token start
+        ld      hl, ov_edname           ; space-pad the name
+        ld      b, 10
+        ld      a, ' '
+ov_ed_pad:
+        ld      (hl), a
+        inc     hl
+        djnz    ov_ed_pad
+        pop     hl
+        ld      de, ov_edname
+        ld      b, 10
+ov_ed_cp:
+        ld      a, (hl)
+        cp      021h
+        jr      c, ov_ed_find           ; token ended
+        cp      07fh
+        jr      nc, ov_ed_find
+        cp      'a'
+        jr      c, ov_ed_st
+        cp      'z' + 1
+        jr      nc, ov_ed_st
+        sub     020h                    ; fold to upper case
+ov_ed_st:
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    ov_ed_cp
+ov_ed_find:
+        ld      hl, ov_edname
+        jp      CB_FIND                 ; -> HL = entry / carry
+ov_name_cfg:
+        db      "MDB.CFG   "
+ov_name_sced:
+        db      "SCED      "
+ov_edname:
+        ds      10
 
 ; ---------------------------------------------------------------
 ; Data and work area.

@@ -2,7 +2,7 @@
 
 ## 用途
 
-第 15 話の自作スクリーンエディタ（WICS 製、固有名なし）の再現実装です。
+第 15 話の自作スクリーンエディタ（WICS 製、固有名なし）の再現実装です。漢字表示対応ビルドは [KSCED](ksced.md)（同じソースの変種）で、素の SCED 自体は従来どおりです。
 
 ## 起動形式
 
@@ -75,12 +75,13 @@ EDAS は行エディタ（コマンド 1 文字＋引数）です。SCED は画�
 
 ## 収録ディスク
 
-- 公開イメージ `images/mdb.d88`（MDB と同梱。MDB の `e` キーでチェインします）
+- 公開イメージ `images/mdb.d88`（MDB・KSCED と同梱。MDB の `e` キーのチェーン先は MDB.CFG で選択でき、同梱設定では KSCED です）
 - 検証用ディスク（`sced/build/dev.d88`、`mdb/build/dev.d88` に SCED を収録）。単独の sced.d88 はありません。
 
 ## 関連文書
 
 - [MCED：MicroEmacs 風エディタ](mced.md)
 - [EDAS：行エディタ＋アセンブラ](edas.md)
-- [MDB：Markdown ビューワー](mdb.md)（`e` キーで SCED へチェインします）
+- [KSCED：漢字表示対応スクリーンエディタ](ksced.md)
+- [MDB：Markdown ビューワー](mdb.md)（`e` キーでチェインします。先は MDB.CFG で選択）
 - [完全コマンドリファレンス](../command-reference.md)（作成予定）

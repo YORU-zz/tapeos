@@ -163,7 +163,43 @@ M_NORMAL        equ     0
 M_INSERT        equ     1
 M_COMMAND       equ     2
 
+; KSCED variant select (see the header note).
+        if      defined KJ_ED
+KJ_ED_F equ     1
+        else
+KJ_ED_F equ     0
+        endif
+; File staging cap: plain SCED stages up to the full
+; 24 KB text area (08000h..0dfffh). KSCED depends on
+; the EPOOL driver resident at 0d000h..0dfffh for its
+; font allocation, so its staging stops at 0cfffh
+; (20 KB): a larger file is refused (FILE TOO BIG /
+; AREA FULL) instead of overwriting the driver. The
+; KJOVL overlay itself sits at 08000h and is reloaded
+; after every file operation (see kj_init).
+        if      KJ_ED_F
+STAGECAP        equ     05000h
+STAGEWR         equ     05000h
+        else
+STAGECAP        equ     06000h
+STAGEWR         equ     05f00h
+        endif
+
         org     04000h
+
+        if      KJ_ED_F
+        jp      sced_start
+; --- callbacks for KJOVL (fixed addresses, the MDBOVL
+; shape; the overlay calls back into the file layer) ---
+        jp      fs_begin                ; 04003h CB_FS
+        jp      blk_read                ; 04006h CB_BLK
+        ld      (fe_name), hl           ; 04009h CB_FIND:
+        jp      find_entry              ;   HL = name
+        ld      a, (cur_drv)            ; 0400fh CB_GETD
+        ret
+        ld      (cur_drv), a            ; 04013h CB_SETD
+        ret
+        endif
 
 ; ---------------------------------------------------------------
 ; Entry. The shell's G command calls here; RET returns.
@@ -204,16 +240,27 @@ st_emm_ok:
         ld      (pfx_cnt), hl
         ld      (msgptr), a
         ld      (msgptr + 1), a
+        if      KJ_ED_F
+        ld      (kj_state), a
+        ld      (kj_dirty), a
+        ld      (kj_started), a
+        endif
         ld      a, 1
         ld      (curbuf), a
         ld      hl, msg_hello
         call    msg6
         call    load_cur_line
         call    arg_open                ; (170) g 4000 NAME
+        if      KJ_ED_F
+        call    kj_init                 ; (227) overlay + font
+        endif
         jp      main_loop
 
 ; quit path (from C-x C-c): clear the screen via IOCS, return
 quit_editor:
+        if      KJ_ED_F
+        call    kj_quit_clr             ; (227) no glyph residue
+        endif
         call    C_CLRSCR
         ld      sp, (save_sp)
         ret
@@ -377,7 +424,11 @@ cur_maxcol:
         or      a
         ret     z
         dec     a
+        if      KJ_ED_F
+        jp      snap_a                  ; last pair head (227)
+        else
         ret
+        endif
 
 ; clamp_col: keep (b_col) within the current line
 ; (modeless: the cursor may sit one past the last char).
@@ -387,11 +438,20 @@ cc_cmp:
         ld      b, a
         ld      a, (b_col)
         cp      b
+        if      KJ_ED_F
+        jp      c, cc_snap
+        jp      z, cc_snap
+        ld      a, b
+        ld      (b_col), a
+cc_snap:
+        jp      snap_bcol               ; pair head (227)
+        else
         ret     c
         ret     z
         ld      a, b
         ld      (b_col), a
         ret
+        endif
 
 ; set_modified: mark the current buffer modified.
 set_modified:
@@ -3432,7 +3492,17 @@ pn_empty:
         ret
 
 ; do_write: :w [name]. Carry set on failure.
+        if      KJ_ED_F
 do_write:
+        call    do_write2
+        push    af                      ; keep the carry
+        call    kj_reload               ; staging overwrote KJOVL
+        pop     af
+        ret
+do_write2:
+        else
+do_write:
+        endif
         ld      a, (ce_arglen)
         or      a
         jp      z, dw_noname
@@ -3484,7 +3554,14 @@ ao_go:  ld      a, c
         jp      do_edit                 ; (fresh buffer: never)
 
 ; do_edit: :e name / :e! name.
+        if      KJ_ED_F
 do_edit:
+        call    do_edit2
+        jp      kj_reload               ; staging overwrote KJOVL
+do_edit2:
+        else
+do_edit:
+        endif
         ld      a, (ce_arglen)
         or      a
         jr      z, de_noname
@@ -3609,6 +3686,40 @@ ps_eof_store:
         call    ps_store
         ret
 ps_store:
+        if      KJ_ED_F
+        ; (227) a line truncated at MAXLEN must not end
+        ; in a dangling lead byte whose trail was cut:
+        ; drop that lead byte (79 bytes stored).
+        ld      a, (ld_skip)
+        or      a
+        jr      z, ps_st_go
+        ld      a, (ld_len)
+        or      a
+        jr      z, ps_st_go
+        dec     a
+        ld      (ps_tmp), a             ; last stored index
+        ld      hl, TMPBUF
+        ld      a, (ld_len)
+        ld      b, a
+        ld      a, (ps_tmp)
+        call    pair_walk               ; pw_prev = its head
+        ld      a, (pw_prev)
+        ld      hl, ps_tmp
+        cp      (hl)
+        jr      nz, ps_st_go            ; trail byte: complete
+        ld      hl, TMPBUF
+        ld      a, (ps_tmp)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, (hl)
+        call    pair_islead
+        jr      nc, ps_st_go            ; not a lead byte
+        ld      a, (ld_len)
+        dec     a
+        ld      (ld_len), a
+ps_st_go:
+        endif
         ld      a, (ld_first)
         or      a
         jp      z, ps_append
@@ -4345,6 +4456,32 @@ ek_hdl          equ     07ef8h          ; u16
 kbl_dir         equ     07efah
 pr_row          equ     07efbh
 kpc_buf         equ     07efch
+        if      KJ_ED_F
+; KSCED work variables live in the free 07ee0h page
+; (past TMPBUF, clear of the 07f00h chain stub cells
+; and of the stack's reach), not in the program image:
+; the body is within a few dozen bytes of the cap.
+kj_state        equ     07ee0h          ; kanji display live
+kj_ovl          equ     07ee1h          ; overlay resident
+kj_dirty        equ     07ee2h          ; glyphs drawn once
+kj_started      equ     07ee3h          ; startup init done
+kj_oldst        equ     07ee4h
+kj_drv          equ     07ee5h
+kj_svattr       equ     07ee6h
+kj_d            equ     07ee7h
+kj_e            equ     07ee8h
+dc_cnt          equ     07ee9h
+pw_pos          equ     07eeah
+pw_len          equ     07eebh
+pw_cur          equ     07eech
+pw_idx          equ     07eedh
+pw_prev         equ     07eeeh
+pw_next         equ     07eefh
+pw_dcol         equ     07ef0h
+kj_svmsg        equ     07ef1h          ; 2 bytes
+pw_ptr          equ     07ef3h          ; 2 bytes
+ps_tmp          equ     07ef5h
+        endif
 
 msg_hello:
         db      "MCED - MICROEMACS-STYLE EDITOR", 0

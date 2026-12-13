@@ -43,6 +43,7 @@ TapeOS のコマンド早見表です。詳細は [コマンドリファレン�
 | DISASM | `r disasm` → `g 4000` | 逆アセンブラ |
 | MCED | `r mced` → `g 4000` | モードレス Emacs 風エディタ |
 | SCED | `r sced` → `g 4000` | モーダル tiny-vim 風エディタ（X1のみ） |
+| KSCED | `r ksced` → `g 4000` | 漢字表示対応 SCED（ペア単位編集、X1のみ） |
 | PRT | `r prt` → `g 4000` | 印刷 |
 | MDB | `r mdb` → `g 4000` | Markdown ビューワー（MDV へ改名予定） |
 | RDBG | `r rdbg` → `g 4000` | 単独デバッガ |

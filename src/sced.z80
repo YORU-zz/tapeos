@@ -68,6 +68,20 @@
 ; A status block for automated verification is maintained
 ; at 0e680h: "SCED", current buffer number, mode, per-
 ; buffer modified flags, line counts and text checksums.
+;
+; KSCED (roadmap 227): assembling this same source with
+; KJ_ED=1 (--equ KJ_ED=1) builds KSCED, the kanji-
+; capable editor. The KJ_ED_F blocks add pair-unit
+; editing (an SJIS pair is one character for h/l/w/b,
+; x, r, BS, ESC and line split/join; the cursor byte
+; column always sits on a pair head), the KJOVL overlay
+; wiring (kanji display by the MDB roadmap 203 method,
+; sharing MDB's MDVFONT EMM pool allocation), and a
+; file-staging cap that keeps staging clear of the
+; EPOOL driver resident area at 0d000h. Without KJ_ED
+; the build is plain SCED, byte for byte as before, and
+; the MCED splice (mced/src/splice.py) likewise sees
+; KJ_ED_F = 0, so MCED is unchanged too.
 
 ; ---- IOCS table (3 bytes per entry), X1 base ----
 IOCS_BASE       equ     0e400h
@@ -148,7 +162,43 @@ M_NORMAL        equ     0
 M_INSERT        equ     1
 M_COMMAND       equ     2
 
+; KSCED variant select (see the header note).
+        if      defined KJ_ED
+KJ_ED_F equ     1
+        else
+KJ_ED_F equ     0
+        endif
+; File staging cap: plain SCED stages up to the full
+; 24 KB text area (08000h..0dfffh). KSCED depends on
+; the EPOOL driver resident at 0d000h..0dfffh for its
+; font allocation, so its staging stops at 0cfffh
+; (20 KB): a larger file is refused (FILE TOO BIG /
+; AREA FULL) instead of overwriting the driver. The
+; KJOVL overlay itself sits at 08000h and is reloaded
+; after every file operation (see kj_init).
+        if      KJ_ED_F
+STAGECAP        equ     05000h
+STAGEWR         equ     05000h
+        else
+STAGECAP        equ     06000h
+STAGEWR         equ     05f00h
+        endif
+
         org     04000h
+
+        if      KJ_ED_F
+        jp      sced_start
+; --- callbacks for KJOVL (fixed addresses, the MDBOVL
+; shape; the overlay calls back into the file layer) ---
+        jp      fs_begin                ; 04003h CB_FS
+        jp      blk_read                ; 04006h CB_BLK
+        ld      (fe_name), hl           ; 04009h CB_FIND:
+        jp      find_entry              ;   HL = name
+        ld      a, (cur_drv)            ; 0400fh CB_GETD
+        ret
+        ld      (cur_drv), a            ; 04013h CB_SETD
+        ret
+        endif
 
 ; ---------------------------------------------------------------
 ; Entry. The shell's G command calls here; RET returns.
@@ -183,16 +233,27 @@ st_emm_ok:
         ld      (ukind), a
         ld      (msgptr), a
         ld      (msgptr + 1), a
+        if      KJ_ED_F
+        ld      (kj_state), a
+        ld      (kj_dirty), a
+        ld      (kj_started), a
+        endif
         ld      a, 1
         ld      (curbuf), a
         ld      hl, msg_hello
         call    msg6
         call    load_cur_line
         call    arg_open                ; (170) g 4000 NAME
+        if      KJ_ED_F
+        call    kj_init                 ; (227) overlay + font
+        endif
         jp      main_loop
 
 ; quit path (from :q): clear the screen via IOCS, return
 quit_editor:
+        if      KJ_ED_F
+        call    kj_quit_clr             ; (227) no glyph residue
+        endif
         call    C_CLRSCR
         ld      sp, (save_sp)
         ret
@@ -351,7 +412,11 @@ cur_maxcol:
         or      a
         ret     z
         dec     a
+        if      KJ_ED_F
+        jp      snap_a                  ; last pair head (227)
+        else
         ret
+        endif
 
 ; clamp_col: keep (b_col) within the current mode's range
 ; for the current line.
@@ -367,11 +432,20 @@ cc_cmp:
         ld      b, a
         ld      a, (b_col)
         cp      b
+        if      KJ_ED_F
+        jp      c, cc_snap
+        jp      z, cc_snap
+        ld      a, b
+        ld      (b_col), a
+cc_snap:
+        jp      snap_bcol               ; pair head (227)
+        else
         ret     c
         ret     z
         ld      a, b
         ld      (b_col), a
         ret
+        endif
 
 ; set_modified: mark the current buffer modified.
 set_modified:
@@ -739,6 +813,406 @@ du_split:
 ; ---------------------------------------------------------------
 ; NORMAL mode.
 ; ---------------------------------------------------------------
+        if      KJ_ED_F
+; ---------------------------------------------------------------
+; KSCED (roadmap 227): pair-unit editing helpers and
+; the KJOVL overlay wiring. This whole block sits in
+; the NORMAL section, which the MCED splice cuts, and
+; every call site outside it is KJ_ED_F-conditional,
+; so plain SCED and MCED carry none of it.
+;
+; Pair rule: a lead byte (081h..09fh, 0e0h..0fch)
+; followed by a trail byte in 040h..0fch except 07fh
+; is one character (2 bytes, 1 display cell). A lead
+; byte without a valid trail is a dangling character
+; of its own (1 byte, 1 cell). The cursor byte column
+; (b_col) always sits on a pair head (or at wlen in
+; INSERT); every motion and edit below maintains that
+; invariant, so a pair is never split by h/l/w/b, x,
+; r, BS, ESC, Enter split or J/BS join. Byte length
+; (wlen, MAXLEN 80) and display columns are separate:
+; kj_cur_dcol converts for the view window, and the
+; overlay's DRAWROW walks cells for the row draw.
+; ---------------------------------------------------------------
+
+OVLBASE         equ     08000h
+OVL_SETUP       equ     OVLBASE + 0
+OVL_DRAWROW     equ     OVLBASE + 3
+OVL_CLRROW      equ     OVLBASE + 6
+OVL_CLRALL      equ     OVLBASE + 9
+
+; pair_islead: a = byte -> carry set if an SJIS lead.
+pair_islead:
+        cp      081h
+        jr      c, pil_no
+        cp      0a0h
+        jr      c, pil_yes
+        cp      0e0h
+        jr      c, pil_no
+        cp      0fdh
+        jr      c, pil_yes
+pil_no:
+        or      a
+        ret
+pil_yes:
+        scf
+        ret
+
+; pair_len_ptr: hl = ptr, b = bytes remaining ->
+; a = character length there (0, 1 or 2).
+pair_len_ptr:
+        ld      a, b
+        or      a
+        ret     z
+        ld      a, (hl)
+        call    pair_islead
+        jr      nc, plp_1
+        ld      a, b
+        cp      2
+        jr      c, plp_1                ; dangling lead
+        inc     hl
+        ld      a, (hl)
+        dec     hl
+        cp      040h
+        jr      c, plp_1                ; invalid trail
+        cp      07fh
+        jr      z, plp_1
+        cp      0fdh
+        jr      nc, plp_1
+        ld      a, 2
+        ret
+plp_1:
+        ld      a, 1
+        ret
+
+; pair_walk: hl = line, b = length, a = byte position.
+; Sets (pw_prev) = largest pair head <= pos (pos itself
+; when pos is a head or the line end), (pw_next) =
+; smallest head > pos (or the length), (pw_dcol) =
+; display cells before (pw_prev).
+pair_walk:
+        ld      (pw_ptr), hl
+        ld      (pw_pos), a
+        ld      a, b
+        ld      (pw_len), a
+        ld      a, (pw_pos)
+        ld      hl, pw_len
+        cp      (hl)
+        jr      c, pw_go
+        jr      z, pw_go
+        ld      a, (pw_len)             ; clamp pos to len
+        ld      (pw_pos), a
+pw_go:
+        xor     a
+        ld      (pw_cur), a
+        ld      (pw_idx), a
+        ld      (pw_prev), a
+        ld      (pw_dcol), a
+        ld      a, (pw_len)
+        ld      (pw_next), a
+pw_lp:
+        ld      a, (pw_cur)
+        ld      hl, pw_len
+        cp      (hl)
+        jr      nc, pw_end              ; cur >= len
+        ld      a, (pw_cur)
+        ld      hl, pw_pos
+        cp      (hl)
+        jr      c, pw_le
+        jr      z, pw_le
+        ld      a, (pw_cur)             ; cur > pos
+        ld      (pw_next), a
+        ret
+pw_le:
+        ld      a, (pw_cur)
+        ld      (pw_prev), a
+        ld      a, (pw_idx)
+        ld      (pw_dcol), a
+        ld      a, (pw_len)
+        ld      hl, pw_cur
+        sub     (hl)
+        ld      b, a                    ; remaining
+        ld      hl, (pw_ptr)
+        ld      a, (pw_cur)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        call    pair_len_ptr            ; a = plen
+        ld      hl, pw_cur
+        add     a, (hl)
+        ld      (pw_cur), a
+        ld      a, (pw_idx)
+        inc     a
+        ld      (pw_idx), a
+        jr      pw_lp
+pw_end:
+        ld      a, (pw_pos)
+        ld      hl, pw_len
+        cp      (hl)
+        ret     nz                      ; pos < len: done
+        ld      a, (pw_len)             ; pos == len
+        ld      (pw_prev), a
+        ld      a, (pw_idx)
+        ld      (pw_dcol), a
+        ret
+
+; walk_wline: a = byte position -> pair_walk on WLINE.
+walk_wline:
+        push    af
+        ld      a, (wlen)
+        ld      b, a
+        pop     af
+        ld      hl, WLINE
+        jp      pair_walk
+
+; snap_a / prev_a / next_a / dcol_a: a = byte position
+; in WLINE -> a = pair head at-or-before / before /
+; after it, or its display column.
+snap_a:
+        call    walk_wline
+        ld      a, (pw_prev)
+        ret
+prev_a:
+        or      a
+        ret     z
+        dec     a
+        jp      snap_a
+next_a:
+        call    walk_wline
+        ld      a, (pw_next)
+        ret
+dcol_a:
+        call    walk_wline
+        ld      a, (pw_dcol)
+        ret
+
+; snap_bcol: pull (b_col) back to its pair head.
+snap_bcol:
+        ld      a, (b_col)
+        call    snap_a
+        ld      (b_col), a
+        ret
+
+; cur_pair_len: a = character length at (b_col)
+; (0 at or past the line end).
+cur_pair_len:
+        ld      a, (wlen)
+        ld      hl, b_col
+        sub     (hl)
+        ret     z
+        jr      c, cpl_0
+        ld      b, a
+        ld      a, (b_col)
+        ld      e, a
+        ld      d, 0
+        ld      hl, WLINE
+        add     hl, de
+        jp      pair_len_ptr
+cpl_0:
+        xor     a
+        ret
+
+; delete_at_col: a = byte count at (b_col) in WLINE.
+delete_at_col:
+        ld      (dc_cnt), a
+        ld      c, a
+        ld      a, (b_col)
+        ld      e, a
+        ld      d, 0
+        ld      hl, WLINE
+        add     hl, de                  ; hl = dst
+        ld      a, (wlen)
+        sub     e                       ; bytes from col
+        sub     c                       ; move count
+        jr      z, dc_shr
+        ld      c, a
+        ld      b, 0
+        push    bc                      ; move count
+        push    hl                      ; dst
+        ld      a, (dc_cnt)
+        ld      e, a
+        ld      d, 0
+        add     hl, de                  ; hl = src
+        pop     de                      ; de = dst
+        pop     bc
+        ldir
+dc_shr:
+        ld      a, (wlen)
+        ld      hl, dc_cnt
+        sub     (hl)
+        ld      (wlen), a
+        ret
+
+; kj_cur_dcol: a = the cursor's display column for
+; adjust_view (edcore hook). With kanji display live
+; the view window (b_left) is in display columns;
+; in the fallback it stays in byte columns, exactly
+; as plain SCED. Preserves bc.
+kj_cur_dcol:
+        ld      a, (kj_state)
+        or      a
+        jr      nz, kjd_go
+        ld      a, (b_col)
+        ret
+kjd_go:
+        push    bc
+        ld      a, (b_col)
+        call    dcol_a
+        pop     bc
+        ret
+
+; kj_row_draw: draw the current redraw row through
+; the overlay (edcore hook; kj_state is live). The
+; cursor cell is passed as byte column + attribute;
+; COMMAND mode suppresses it (the cursor lives on
+; the status line there, as in the legacy renderer).
+kj_row_draw:
+        ld      a, 0ffh
+        ld      (kj_d), a
+        xor     a
+        ld      (kj_e), a
+        ld      a, (mode)
+        cp      M_COMMAND
+        jr      z, kjrd_go
+        ld      hl, (rd_idx)
+        ld      de, (b_line)
+        or      a
+        sbc     hl, de
+        jr      nz, kjrd_go
+        ld      a, (b_col)
+        ld      (kj_d), a
+        ld      a, (mode)
+        cp      M_INSERT
+        ld      a, 002h                 ; NORMAL cursor
+        jr      nz, kjrd_e
+        ld      a, 004h                 ; INSERT cursor
+kjrd_e:
+        ld      (kj_e), a
+kjrd_go:
+        ld      a, (rd_len)
+        ld      b, a                    ; B = line length
+        ld      a, (b_left)
+        ld      c, a                    ; C = left display col
+        ld      a, (kj_d)
+        ld      d, a                    ; D = cursor byte col
+        ld      a, (kj_e)
+        ld      e, a                    ; E = cursor attribute
+        ld      hl, (rd_off)            ; HL = first cell
+        ld      a, (rd_row)             ; A = row
+        jp      OVL_DRAWROW
+
+; kj_clrrow_tilde: clear a tilde row's GVRAM residue
+; (edcore hook; kj_state live means the overlay is
+; resident).
+kj_clrrow_tilde:
+        ld      a, (kj_state)
+        or      a
+        ret     z
+        ld      hl, (rd_off)
+        jp      OVL_CLRROW
+
+; kj_quit_clr: clear all glyph residue on exit when
+; the overlay is resident. (When KJOVL was removed
+; mid-session the residue can outlive the editor;
+; the next kanji program's setup clears it. Drawing
+; never happens without the overlay, so the fallback
+; itself stays clean from a cold start.)
+kj_quit_clr:
+        ld      a, (kj_ovl)
+        or      a
+        ret     z
+        jp      OVL_CLRALL
+
+; kj_init: (re)load the KJOVL overlay into staging
+; and run its SETUP, which takes or reuses the
+; MDVFONT pool allocation and loads MISAKI8 on first
+; use. Runs at startup and after every file operation
+; (kj_reload), because file staging overwrites the
+; overlay. The overlay file is searched on the
+; current drive first, then on drive 0 (the MDBOVL
+; rule); the font search inside SETUP does the same.
+; On any failure (kj_state) stays 0 and the editor
+; keeps the legacy halfwidth rendering with pair-unit
+; editing intact. The one-shot status message
+; survives the reload. A live<->fallback
+; transition resets the view windows (their units
+; change) and clears glyph residue when falling back.
+kj_init:
+        ld      a, 1
+        ld      (kj_started), a
+        ld      hl, (msgptr)
+        ld      (kj_svmsg), hl
+        ld      a, (msgattr)
+        ld      (kj_svattr), a
+        ld      a, (kj_state)
+        ld      (kj_oldst), a
+        xor     a
+        ld      (kj_state), a
+        ld      (kj_ovl), a
+        ; NAMEBUF is scratch here: every caller has
+        ; already copied the file name into b_name
+        ld      hl, name_kjovl
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        call    read_file               ; KJOVL -> staging
+        jr      nc, kji_setup
+        ld      a, (cur_drv)
+        or      a
+        jr      z, kji_done             ; already drive 0
+        ld      (kj_drv), a
+        xor     a
+        ld      (cur_drv), a
+        call    read_file
+        push    af                      ; keep the carry
+        ld      a, (kj_drv)
+        ld      (cur_drv), a
+        pop     af
+        jr      c, kji_done
+kji_setup:
+        ld      a, 1
+        ld      (kj_ovl), a             ; resident, font or not
+        call    OVL_SETUP
+        jr      c, kji_done
+        ld      a, 1
+        ld      (kj_state), a
+        ld      (kj_dirty), a
+kji_done:
+        ld      hl, (kj_svmsg)
+        ld      (msgptr), hl
+        ld      a, (kj_svattr)
+        ld      (msgattr), a
+        ld      a, (kj_oldst)
+        ld      b, a
+        ld      a, (kj_state)
+        cp      b
+        ret     z                       ; no transition
+        xor     a
+        ld      (b_left), a
+        ld      (ostate + S_LEFT), a
+        ld      a, (kj_oldst)
+        or      a
+        ret     z                       ; was fallback
+        ld      a, (kj_state)
+        or      a
+        ret     nz                      ; still live
+        ld      a, (kj_ovl)
+        or      a
+        ret     z                       ; overlay gone too
+        jp      OVL_CLRALL              ; fell back: clean up
+
+; kj_reload: kj_init after a file operation, once the
+; startup init has run (the argument open at startup
+; precedes it and must not trigger a double load).
+kj_reload:
+        ld      a, (kj_started)
+        or      a
+        ret     z
+        jp      kj_init
+
+name_kjovl:
+        db      "KJOVL     "
+        endif
 normal_key:
         ld      a, (pendop)
         or      a
@@ -849,7 +1323,11 @@ nk_h:
         ld      a, (b_col)
         or      a
         ret     z
+        if      KJ_ED_F
+        call    prev_a                  ; pair head (227)
+        else
         dec     a
+        endif
         ld      (b_col), a
         ld      (goalcol), a
         ret
@@ -859,7 +1337,11 @@ nk_l:
         ld      a, (b_col)
         cp      b
         ret     nc
+        if      KJ_ED_F
+        call    next_a                  ; pair head (227)
+        else
         inc     a
+        endif
         ld      (b_col), a
         ld      (goalcol), a
         ret
@@ -894,7 +1376,11 @@ nk_j:
         ld      a, b
 nj_set:
         ld      (b_col), a
+        if      KJ_ED_F
+        jp      snap_bcol               ; pair head (227)
+        else
         ret
+        endif
 nk_k:
         ld      hl, (b_line)
         ld      a, h
@@ -911,7 +1397,11 @@ nk_k:
         jp      z, nj_set
         ld      a, b
         ld      (b_col), a
+        if      KJ_ED_F
+        jp      snap_bcol
+        else
         ret
+        endif
 nk_G:
         ld      hl, (b_nlines)
         dec     hl
@@ -925,7 +1415,11 @@ nk_G:
         jp      z, nj_set
         ld      a, b
         ld      (b_col), a
+        if      KJ_ED_F
+        jp      snap_bcol
+        else
         ret
+        endif
 op_gg:
         ld      hl, 0
         ld      (b_line), hl
@@ -938,7 +1432,11 @@ op_gg:
         jp      z, nj_set
         ld      a, b
         ld      (b_col), a
+        if      KJ_ED_F
+        jp      snap_bcol
+        else
         ret
+        endif
 
 ; --- insert entries ---
 start_insert:
@@ -958,7 +1456,11 @@ nk_a:
         jp      z, nk_a2                ; col == len: stay
         jp      c, nk_a2
         ld      a, b
+        if      KJ_ED_F
+        call    next_a                  ; past the pair (227)
+        else
         inc     a
+        endif
         ld      (b_col), a
 nk_a2:
         jp      start_insert
@@ -1049,6 +1551,10 @@ nk_x:
         or      a
         ret     z
         call    uset_restore_cur
+        if      KJ_ED_F
+        call    cur_pair_len            ; whole pair (227)
+        call    delete_at_col
+        else
         ; delete WLINE[col]
         ld      a, (b_col)
         ld      (x_col), a
@@ -1074,6 +1580,7 @@ nk_x_shr:
         ld      a, (wlen)
         dec     a
         ld      (wlen), a
+        endif
         call    commit_cur_line
         call    set_modified
         call    clamp_col
@@ -1196,6 +1703,20 @@ op_r:
         call    is_print
         ret     c
         call    uset_restore_cur
+        if      KJ_ED_F
+        call    cur_pair_len            ; pair -> 1 char (227)
+        cp      2
+        jr      nz, op_r_put
+        ld      a, (b_col)
+        inc     a
+        ld      (b_col), a
+        ld      a, 1
+        call    delete_at_col           ; drop the trail byte
+        ld      a, (b_col)
+        dec     a
+        ld      (b_col), a
+op_r_put:
+        endif
         ld      a, (b_col)
         ld      e, a
         ld      d, 0
@@ -1447,7 +1968,11 @@ ik_esc:
         ld      a, (b_col)
         or      a
         jp      z, ik_esc2
+        if      KJ_ED_F
+        call    prev_a                  ; pair head (227)
+        else
         dec     a
+        endif
         ld      (b_col), a
 ik_esc2:
         ld      a, (b_col)
@@ -1491,6 +2016,20 @@ ik_bs_text:
         or      a
         jp      z, ik_bs_join
         ; delete WLINE[col-1]
+        if      KJ_ED_F
+        call    prev_a                  ; pair head (227)
+        ld      b, a
+        ld      a, (b_col)
+        sub     b                       ; bytes to delete
+        ld      (bs_pos), a
+        ld      a, b
+        ld      (b_col), a
+        ld      a, (bs_pos)
+        call    delete_at_col
+        call    commit_cur_line
+        call    set_modified
+        ret
+        else
         dec     a
         ld      (bs_pos), a
         ld      e, a
@@ -1520,6 +2059,7 @@ ik_bs_shr:
         call    commit_cur_line
         call    set_modified
         ret
+        endif
 ik_bs_join:
         ld      hl, (b_line)
         ld      a, h
@@ -2332,7 +2872,17 @@ pn_empty:
         ret
 
 ; do_write: :w [name]. Carry set on failure.
+        if      KJ_ED_F
 do_write:
+        call    do_write2
+        push    af                      ; keep the carry
+        call    kj_reload               ; staging overwrote KJOVL
+        pop     af
+        ret
+do_write2:
+        else
+do_write:
+        endif
         ld      a, (ce_arglen)
         or      a
         jp      z, dw_noname
@@ -2384,7 +2934,14 @@ ao_go:  ld      a, c
         jp      do_edit                 ; (fresh buffer: never)
 
 ; do_edit: :e name / :e! name.
+        if      KJ_ED_F
 do_edit:
+        call    do_edit2
+        jp      kj_reload               ; staging overwrote KJOVL
+do_edit2:
+        else
+do_edit:
+        endif
         ld      a, (ce_arglen)
         or      a
         jr      z, de_noname
@@ -2509,6 +3066,40 @@ ps_eof_store:
         call    ps_store
         ret
 ps_store:
+        if      KJ_ED_F
+        ; (227) a line truncated at MAXLEN must not end
+        ; in a dangling lead byte whose trail was cut:
+        ; drop that lead byte (79 bytes stored).
+        ld      a, (ld_skip)
+        or      a
+        jr      z, ps_st_go
+        ld      a, (ld_len)
+        or      a
+        jr      z, ps_st_go
+        dec     a
+        ld      (ps_tmp), a             ; last stored index
+        ld      hl, TMPBUF
+        ld      a, (ld_len)
+        ld      b, a
+        ld      a, (ps_tmp)
+        call    pair_walk               ; pw_prev = its head
+        ld      a, (pw_prev)
+        ld      hl, ps_tmp
+        cp      (hl)
+        jr      nz, ps_st_go            ; trail byte: complete
+        ld      hl, TMPBUF
+        ld      a, (ps_tmp)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, (hl)
+        call    pair_islead
+        jr      nc, ps_st_go            ; not a lead byte
+        ld      a, (ld_len)
+        dec     a
+        ld      (ld_len), a
+ps_st_go:
+        endif
         ld      a, (ld_first)
         or      a
         jp      z, ps_append
@@ -3154,7 +3745,9 @@ str_tosd:
         db      "TOSD"
 
 ; read_file: NAMEBUF -> STAGE + (fs_size). Carry (with
-; a message) if missing or larger than one text area.
+; a message) if missing or larger than the staging cap
+; (STAGECAP: one text area, or 20 KB in KSCED so the
+; EPOOL resident area at 0d000h is never overwritten).
 read_file:
         call    fs_begin
         jp      c, rf_notfound
@@ -3170,10 +3763,10 @@ read_file:
         ld      h, (hl)
         ld      l, a                    ; size
         ld      (fs_size), hl
-        ld      de, AREASZ + 1
+        ld      de, STAGECAP + 1
         or      a
         sbc     hl, de
-        jp      nc, rf_toobig           ; size > 24576
+        jp      nc, rf_toobig           ; size over staging cap
         ld      hl, (rf_ent)
         ld      de, 10
         add     hl, de
@@ -3261,7 +3854,7 @@ wf_ser_lp:
         ld      (sv_total), hl
 wf_ser_crlf:
         ld      hl, (sv_ptr)
-        ld      de, STAGE + 05f00h - 2
+        ld      de, STAGE + STAGEWR - 2
         or      a
         sbc     hl, de
         jp      nc, wf_toobig
@@ -3787,6 +4380,32 @@ ld_pcr: ds      1
 ld_ch:  ds      1
 ld_trunc: ds    1
 ps_idx: ds      2
+        if      KJ_ED_F
+; KSCED work variables live in the free 07ee0h page
+; (past TMPBUF, clear of the 07f00h chain stub cells
+; and of the stack's reach), not in the program image:
+; the body is within a few dozen bytes of the cap.
+kj_state        equ     07ee0h          ; kanji display live
+kj_ovl          equ     07ee1h          ; overlay resident
+kj_dirty        equ     07ee2h          ; glyphs drawn once
+kj_started      equ     07ee3h          ; startup init done
+kj_oldst        equ     07ee4h
+kj_drv          equ     07ee5h
+kj_svattr       equ     07ee6h
+kj_d            equ     07ee7h
+kj_e            equ     07ee8h
+dc_cnt          equ     07ee9h
+pw_pos          equ     07eeah
+pw_len          equ     07eebh
+pw_cur          equ     07eech
+pw_idx          equ     07eedh
+pw_prev         equ     07eeeh
+pw_next         equ     07eefh
+pw_dcol         equ     07ef0h
+kj_svmsg        equ     07ef1h          ; 2 bytes
+pw_ptr          equ     07ef3h          ; 2 bytes
+ps_tmp          equ     07ef5h
+        endif
 
 msg_hello:
         db      "SCED - TINY-VIM SCREEN EDITOR", 0

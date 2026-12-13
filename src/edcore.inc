@@ -14,6 +14,15 @@
 ; the mode name; everything else is byte-identical code.
 ; The includer provides the IOCS equates, the work-area
 ; equates, the buffer state blocks and the variables.
+;
+; KJ_ED_F (roadmap 227) selects the KSCED kanji-display
+; hooks in adjust_view and redraw; sced.z80 defines it
+; (1 only for the KJ_ED build). It defaults to 0 here
+; so MCED and plain SCED assemble byte-identically.
+        if      defined KJ_ED_F
+        else
+KJ_ED_F equ     0
+        endif
 
 ; ---------------------------------------------------------------
 ; EMM layer. Ports 0d00h..0d03h (address L/M/H, data with
@@ -923,17 +932,29 @@ av_far:
 av_h:
         ld      a, (b_left)
         ld      b, a
+        if      KJ_ED_F
+        call    kj_cur_dcol             ; display col (227)
+        else
         ld      a, (b_col)
+        endif
         cp      b                       ; col - left
         jp      nc, av_h2               ; col >= left
+        if      KJ_ED_F
+        call    kj_cur_dcol
+        else
         ld      a, (b_col)
+        endif
         ld      (b_left), a
         ret
 av_h2:
         sub     b                       ; a = col - left
         cp      40
         ret     c
+        if      KJ_ED_F
+        call    kj_cur_dcol
+        else
         ld      a, (b_col)
+        endif
         sub     39
         ld      (b_left), a
         ret
@@ -1460,6 +1481,14 @@ rd_lp:
         ld      de, RLINE
         call    line_read               ; a = len
         ld      (rd_len), a
+        if      KJ_ED_F
+        ld      a, (kj_state)           ; kanji display (227):
+        or      a                       ; the overlay walks the
+        jp      z, rd_legacy            ; row in display cells
+        call    kj_row_draw
+        jp      rd_row_done
+rd_legacy:
+        endif
         ; draw 40 cells from leftcol
         ld      a, 007h
         ld      (cattr), a
@@ -1557,6 +1586,9 @@ rd_row_done:
         ld      (rd_row), a
         jp      rd_lp
 rd_tilde:
+        if      KJ_ED_F
+        call    kj_clrrow_tilde         ; GVRAM residue (227)
+        endif
         ld      a, 001h
         ld      (cattr), a
         ld      a, '~'

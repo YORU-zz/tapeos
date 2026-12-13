@@ -198,6 +198,8 @@ OVL_EMITKJ      equ     OVLBASE + 24    ; scanner pair emit
 OVL_EMITINIT    equ     OVLBASE + 27    ; reset emit ordinal
 OVL_CHAIN       equ     OVLBASE + 30    ; (230) SCED chain
                                         ; return-route prep
+OVL_EDSEL       equ     OVLBASE + 33    ; (227) editor select
+                                        ; (MDB.CFG config)
 
         org     04000h
 
@@ -220,7 +222,7 @@ mdb_start:
         ld      (save_sp), sp
         ld      sp, 08000h
         call    emm_probe
-        jp      nc, st_emm_ok
+        jr      nc, st_emm_ok
         ld      hl, msg_noemm
         call    C_PRTMSG
         ld      sp, (save_sp)
@@ -236,7 +238,7 @@ st_emm_ok:
         ; resume from an edit round trip, if a state file
         ; with the resume flag is waiting
         call    state_try_resume
-        jp      c, st_fresh
+        jr      c, st_fresh
         jp      main_loop
 st_fresh:
         ; roadmap 168: a file name passed on the command
@@ -246,10 +248,10 @@ st_fresh:
         ; file that cannot be opened falls into the same
         ; name prompt as a missing INDEX.MD.
         call    arg_open_name           ; carry set = no arg
-        jp      c, st_index
+        jr      c, st_index
         call    open_doc
         jp      nc, main_loop
-        jp      st_prompt
+        jr      st_prompt
 st_index:
         ld      hl, name_index
         ld      de, NAMEBUF
@@ -260,7 +262,7 @@ st_index:
         ; INDEX.MD is not on this disk: ask for a name
 st_prompt:
         call    prompt_open
-        jp      c, quit_mdb             ; ESC: leave
+        jr      c, quit_mdb             ; ESC: leave
         call    open_doc
         jp      c, st_prompt
         jp      main_loop
@@ -4353,10 +4355,10 @@ kj_font_init:
         ld      bc, 10
         ldir
         call    read_file
-        jp      nc, kjf_setup
+        jr      nc, kjf_setup
         ld      a, (cur_drv)
         or      a
-        jp      z, kjf_done             ; already drive 0
+        jr      z, kjf_done             ; already drive 0
         ld      (kjf_drv), a
         xor     a
         ld      (cur_drv), a
@@ -4365,7 +4367,7 @@ kj_font_init:
         ld      a, (kjf_drv)
         ld      (cur_drv), a
         pop     af
-        jp      c, kjf_done
+        jr      c, kjf_done
 kjf_setup:
         ; (230) the overlay image is resident even when
         ; SETUP fails (no font): the chain return-route
@@ -4373,7 +4375,7 @@ kjf_setup:
         ld      a, 1
         ld      (kj_ovl), a
         call    OVL_SETUP
-        jp      c, kjf_done
+        jr      c, kjf_done
         ld      a, 1
         ld      (kj_state), a
 kjf_done:
@@ -5192,14 +5194,26 @@ sr_no:
 ; runs from a small stub at STUBHOME (the program area
 ; is overwritten while the stub works).
 chain_sced:
-        ; (203) leave no glyph residue for SCED
+        ; (203) leave no glyph residue for the editor
         call    kj_clrall
+        ; (227) editor selection: with the overlay
+        ; resident it reads MDB.CFG (first token = the
+        ; editor file name, SCED/KSCED) and looks the
+        ; editor up; without it, the legacy SCED lookup
+        ld      a, (kj_ovl)
+        or      a
+        jr      z, cs_legacy
+        call    OVL_EDSEL
+        jp      c, cs_nosced
+        jr      cs_have
+cs_legacy:
         call    fs_begin
         jp      c, cs_nosced
         ld      hl, name_sced
         ld      (fe_name), hl
         call    find_entry
         jp      c, cs_nosced
+cs_have:
         ld      (cs_ent), hl
         ld      de, 10
         add     hl, de
@@ -5703,7 +5717,7 @@ msg_anchor:
 msg_hist:
         db      "NO HISTORY", 0
 msg_nosced:
-        db      "SCED NOT FOUND", 0
+        db      "NO EDITOR", 0
 msg_state:
         db      "CANNOT SAVE STATE", 0
 msg_drv0:

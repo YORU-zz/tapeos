@@ -60,6 +60,7 @@
 | [edis.md](edis.md) | EDIS：EDAS 内蔵の逆アセンブラ |
 | [mced.md](mced.md) | MCED：モードレス Emacs 風エディタ |
 | [sced.md](sced.md) | SCED：モーダル tiny-vim 風エディタ |
+| [ksced.md](ksced.md) | KSCED：漢字表示対応 SCED |
 | [prt.md](prt.md) | PRT：印刷 |
 | [mdb.md](mdb.md) | MDB：Markdown ビューワー |
 | [rdbg.md](rdbg.md) | RDBG：単独デバッガ |
