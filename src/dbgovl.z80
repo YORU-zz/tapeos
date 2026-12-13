@@ -1,0 +1,717 @@
+; ===============================================================
+; dbgovl.z80 - interactive part of the resident debug stub
+; (roadmap 109: debug stub separation). TOSD file DBGOVL,
+; recorded load address DBG_SEAT (0EFA0h, the high
+; work-page seat above the EMM pool tables; dbgdef.inc).
+; X1 classic only.
+;
+; The capture core (vectors, register capture, loader)
+; stays resident in the nucleus (dbgstub.inc); this part -
+; the prompt loop, the mailbox intake, command
+; interpretation D/M/R/B/G/C/Q/? and display formatting -
+; is loaded from disk by the core when X is entered, and
+; reloaded after a capture if the target clobbered the
+; seat. It therefore costs no nucleus bytes while X is
+; not in use.
+;
+; Entries (the core jumps here with HL = its service
+; table, dbg_core_tbl):
+;   DBG_SEAT+4  fresh entry (from X): copy the service
+;               table, initialise the stub state, banner,
+;               prompt. The initial context is fresh: all
+;               registers zero, SP = STACKTOP, PC = 0.
+;   DBG_SEAT+7  stopped entry (from the capture core):
+;               copy the service table again (repairing a
+;               clobbered JP table), report the stop, prompt.
+; The service table is copied into the JP table below at
+; each entry, so this binary does not depend on nucleus
+; label addresses. Fixed seats it uses directly: the IOCS
+; table (C_CONOUT), LINEBUF and the keyboard ring cells
+; (machine_x1.inc), and the stub RAM (dbgdef.inc).
+;
+; Commands (one letter):
+;   D [addr]   dump 128 bytes (default: continue from last)
+;   M addr b.. deposit bytes
+;   R          show captured registers (main + shadow + I)
+;   B [addr]   set breakpoint / no arg: clear
+;   G [addr]   run at addr (fresh SP; a RET lands back in
+;              the stub); no arg: continue
+;   C          continue from the captured PC
+;   Q          quit to the shell
+;   ?          help
+;
+; Assemble from the tapeos/ directory.
+; ===============================================================
+
+TARGET_X1       equ     1
+FRONT_SEPARATE  equ     1               ; shared-cell equates
+                                        ; (machine_x1.inc)
+
+        include "src/machine_x1.inc"
+        include "src/common.inc"
+        include "src/dbgdef.inc"
+
+        org     DBG_SEAT
+        db      "DBOV"                  ; +0 magic (core-verified)
+        jp      ovl_fresh               ; +4
+        jp      ovl_stopped             ; +7
+
+; ovl_copytbl: HL = core service table -> the JP table
+; below (DBG_NENT entries, dbgdef.inc order).
+ovl_copytbl:
+        ld      de, ovl_jptbl
+        ld      b, DBG_NENT
+oct_lp: ld      a, 0c3h                 ; JP
+        ld      (de), a
+        inc     de
+        ld      a, (hl)
+        ld      (de), a
+        inc     hl
+        inc     de
+        ld      a, (hl)
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    oct_lp
+        ret
+ovl_jptbl:
+ovl_kb_pop:     ds      3
+ovl_kb_raw:     ds      3
+ovl_upcase:     ds      3
+ovl_skip_sp:    ds      3
+ovl_parse_hex:  ds      3
+ovl_setvec:     ds      3
+ovl_disarm:     ds      3
+ovl_drain:      ds      3
+ovl_restore:    ds      3
+ovl_evict:      ds      3
+ovl_return:     ds      3
+ovl_retcatch:   ds      3
+
+; ---------------------------------------------------------------
+; ovl_fresh: X entry. Initialise the stub state and fall
+; into the prompt. Never returns (Q leaves through
+; ovl_return).
+; ---------------------------------------------------------------
+ovl_fresh:
+        call    ovl_copytbl
+        ld      sp, DBG_STACK
+        xor     a
+        ld      (DBG_BPS), a
+        ld      (DBG_RUNF), a
+        ld      (DBG_RSN), a
+        ld      (DBG_SRC), a
+        ld      (DBG_CAPF), a
+        ld      (DBG_PREV), a
+        ld      hl, DBG_SV
+        ld      b, 26
+dbg_iclr:
+        ld      (hl), a
+        inc     hl
+        djnz    dbg_iclr
+        ld      hl, STACKTOP
+        ld      (DBG_SV+14), hl         ; sv SP
+        ld      hl, 0
+        ld      (DBG_DPTR), hl
+        call    ovl_disarm
+        call    ovl_drain
+        call    dbg_cap_on
+        ld      hl, dbg_msg_banner
+        call    dbg_puts
+        call    dbg_cap_off
+        ld      a, 1
+        ld      (DBG_MB_STATE), a       ; state 1 = banner ready
+        jp      dbg_prompt
+
+; ---------------------------------------------------------------
+; ovl_stopped: capture-core entry after a stop. Re-copy
+; the service table, then report and prompt (dbg_stopped).
+; ---------------------------------------------------------------
+ovl_stopped:
+        call    ovl_copytbl
+        ld      sp, DBG_STACK
+        jp      dbg_stopped
+
+; ---------------------------------------------------------------
+; dbg_stopped: report a stop (reason + registers) and fall
+; into the prompt. The report is captured into MB_OUT; after
+; a remotely started run it is also published as an
+; unsolicited mailbox reply.
+; ---------------------------------------------------------------
+dbg_stopped:
+        call    ovl_drain
+        call    dbg_cap_on
+        ld      hl, dbg_msg_stop
+        call    dbg_puts
+        ld      a, (DBG_RSN)
+        call    dbg_putc
+        ld      a, (DBG_RSN)
+        cp      'B'
+        jr      nz, ds_nobp
+        ld      a, ' '
+        call    dbg_putc
+        ld      hl, (DBG_SV+12)
+        call    dbg_hex16
+ds_nobp:
+        call    dbg_crlf
+        call    dbg_regs
+        call    dbg_cap_off
+        ld      a, 1
+        ld      (DBG_MB_STATE), a       ; state 1 = report
+        ld      a, (DBG_SRC)            ; COMPLETE in MB_OUT
+        or      a
+        jr      z, ds_loc
+        ld      a, (DBG_MB_FLAG)
+        or      a
+        jr      nz, ds_loc              ; never overwrite a
+        ld      a, 2                    ; pending command flag
+        ld      (DBG_MB_FLAG), a
+ds_loc: xor     a
+        ld      (DBG_RSN), a
+
+; ---------------------------------------------------------------
+; dbg_prompt / line input. One shared executor serves the
+; local keyboard and the mailbox. Local input has two
+; observers, like KEYIN: codes kb_poll pushed into the ring
+; during printing are exact press events and are accepted
+; as-is; between prints this loop polls the raw level
+; itself. Every acceptance is recorded in BOTH edge
+; filters - the stub's DBG_PREV and kb_poll's KBPREV.
+; Recording only one of them breaks type-ahead in one of
+; two ways (both seen in testing): a raw-accepted press
+; that kb_poll had not seen is pushed into the ring while
+; it echoes and delivered twice ("9000" arrived as
+; "90000"); a ring-accepted press whose same-key successor
+; is already down when the raw poll resumes is filtered
+; as "held" and lost ("9000" arrived as "900").
+; ---------------------------------------------------------------
+dbg_prompt:
+        ld      hl, dbg_msg_prompt
+        call    dbg_puts
+        ld      b, 0                    ; b = line length
+dp_poll:
+        ld      a, (DBG_MB_FLAG)
+        cp      1
+        jr      z, dp_remote
+        call    ovl_kb_pop
+        jr      nc, dp_ring
+        call    ovl_kb_raw
+        ld      c, a                    ; c = code now down
+        ld      a, (DBG_PREV)
+        cp      c
+        jr      z, dp_poll              ; held: not an edge
+        ld      a, c
+        ld      (DBG_PREV), a
+        ld      (KBPREV), a             ; kb_poll must not push
+        or      a                       ; this press again while
+        jr      z, dp_poll              ; it is being echoed
+        jr      dp_have                 ; release: re-arm only
+dp_ring:
+        ld      (DBG_PREV), a           ; sync both edge filters
+        ld      (KBPREV), a
+dp_have:
+        cp      0dh
+        jr      z, dp_enter
+        cp      08h
+        jr      z, dp_bs
+        cp      020h
+        jr      c, dp_poll              ; other control codes ignored
+        ld      c, a
+        ld      a, b
+        cp      60
+        jr      nc, dp_poll             ; line full
+        push    de
+        ld      hl, LINEBUF
+        ld      e, b
+        ld      d, 0
+        add     hl, de
+        ld      (hl), c
+        pop     de
+        inc     b
+        ld      a, c
+        call    dbg_putc                ; echo
+        jr      dp_poll
+dp_bs:
+        ld      a, b
+        or      a
+        jr      z, dp_poll
+        dec     b
+        ld      a, 08h
+        call    dbg_putc
+        ld      a, ' '
+        call    dbg_putc
+        ld      a, 08h
+        call    dbg_putc
+        jr      dp_poll
+dp_enter:
+        push    de
+        ld      hl, LINEBUF
+        ld      e, b
+        ld      d, 0
+        add     hl, de
+        ld      (hl), 0
+        pop     de
+        call    dbg_crlf
+        xor     a
+        ld      (DBG_SRC), a
+        call    dbg_exec
+        jr      dbg_prompt
+dp_remote:
+        ld      hl, DBG_MB_LINE
+        ld      de, LINEBUF
+        ld      b, 48
+dp_rcp: ld      a, (hl)
+        ld      (de), a
+        or      a
+        jr      z, dp_rdone
+        inc     hl
+        inc     de
+        djnz    dp_rcp
+        ld      (de), a                 ; a = 0 here only if the
+                                        ; last byte copied was 0;
+                                        ; force termination:
+        xor     a
+        ld      (de), a
+dp_rdone:
+        xor     a
+        ld      (DBG_MB_FLAG), a        ; accepted: the host's
+        ld      a, 1                    ; flag protocol is
+        ld      (DBG_SRC), a            ; 1 -> 0 -> 2 (reply)
+        call    dbg_exec
+        ; G / C / Q never return; the rest land here.
+        ld      a, 2
+        ld      (DBG_MB_FLAG), a
+        jp      dbg_prompt
+
+; ---------------------------------------------------------------
+; dbg_exec: run one command line from LINEBUF. Output is
+; captured into MB_OUT either way (local users see it on
+; screen; the mailbox reader and the test harness read the
+; same text back from RAM).
+; ---------------------------------------------------------------
+dbg_exec:
+        ld      a, (LINEBUF)
+        or      a
+        ret     z                       ; empty line: NO capture
+        call    dbg_cap_on              ; session - a phantom CR
+        ld      a, (LINEBUF)            ; must not wipe MB_OUT
+        call    ovl_upcase
+        cp      'D'
+        jr      z, dbg_c_d
+        cp      'M'
+        jr      z, dbg_c_m
+        cp      'R'
+        jp      z, dbg_c_r
+        cp      'B'
+        jp      z, dbg_c_b
+        cp      'G'
+        jp      z, dbg_c_g
+        cp      'C'
+        jp      z, dbg_c_c
+        cp      'Q'
+        jp      z, dbg_c_q
+        cp      '?'
+        jp      z, dbg_c_help
+        or      a
+        jr      z, dbg_exec_ret         ; empty line
+        ld      a, '?'
+        call    dbg_putc
+        call    dbg_crlf
+dbg_exec_ret:
+        jp      dbg_cap_off
+
+; D [addr]: dump 128 bytes.
+dbg_c_d:
+        call    dbg_arg_hex
+        jr      c, dd_def
+        ld      (DBG_DPTR), de
+dd_def: ld      hl, (DBG_DPTR)
+        ld      b, 8
+dd_line:
+        push    bc
+        push    hl
+        call    dbg_hex16
+        ld      a, ':'
+        call    dbg_putc
+        pop     hl
+        push    hl
+        ld      b, 16
+dd_b:   ld      a, ' '
+        call    dbg_putc
+        ld      a, (hl)
+        call    dbg_hex8
+        inc     hl
+        djnz    dd_b
+        ld      a, ' '
+        call    dbg_putc
+        pop     hl
+        ld      b, 16
+dd_a:   ld      a, (hl)
+        cp      020h
+        jr      c, dd_dot
+        cp      07fh
+        jr      c, dd_ch
+dd_dot: ld      a, '.'
+dd_ch:  call    dbg_putc
+        inc     hl
+        djnz    dd_a
+        call    dbg_crlf
+        pop     bc
+        djnz    dd_line
+        ld      (DBG_DPTR), hl
+        jr      dbg_exec_ret
+
+; M addr b..: deposit bytes.
+dbg_c_m:
+        call    dbg_arg_hex
+        jr      c, dbg_bad
+        push    de                      ; write pointer (kept on
+                                        ; the stack: the old
+                                        ; DBG_TMPW scratch at
+                                        ; 0EC40h is the EMM pool
+                                        ; state block since
+                                        ; roadmap 121)
+dgm_lp: call    ovl_skip_sp
+        call    ovl_parse_hex
+        jr      c, dgm_done
+        ld      a, e
+        pop     de
+        ld      (de), a
+        inc     de
+        push    de
+        jr      dgm_lp
+dgm_done:
+        pop     de
+        ld      hl, dbg_msg_ok
+        call    dbg_puts
+        jr      dbg_exec_ret
+dbg_bad:
+        ld      a, '?'
+        call    dbg_putc
+        call    dbg_crlf
+        jr      dbg_exec_ret
+
+; R: register display.
+dbg_c_r:
+        call    dbg_regs
+        jp      dbg_exec_ret
+
+; dbg_regs: print the save area (also used by dbg_stopped).
+dbg_regs:
+        ld      hl, dbg_s_pc
+        ld      de, (DBG_SV+12)
+        call    dbg_pf
+        ld      hl, dbg_s_sp
+        ld      de, (DBG_SV+14)
+        call    dbg_pf
+        ld      hl, dbg_s_af
+        ld      de, (DBG_SV+10)
+        call    dbg_pf
+        ld      hl, dbg_s_bc
+        ld      de, (DBG_SV+8)
+        call    dbg_pf
+        ld      hl, dbg_s_de
+        ld      de, (DBG_SV+6)
+        call    dbg_pf
+        ld      hl, dbg_s_hl
+        ld      de, (DBG_SV+4)
+        call    dbg_pf
+        call    dbg_crlf
+        ld      hl, dbg_s_ix
+        ld      de, (DBG_SV+2)
+        call    dbg_pf
+        ld      hl, dbg_s_iy
+        ld      de, (DBG_SV+0)
+        call    dbg_pf
+        ld      hl, dbg_s_saf
+        ld      de, (DBG_SV+16)
+        call    dbg_pf
+        ld      hl, dbg_s_sbc
+        ld      de, (DBG_SV+18)
+        call    dbg_pf
+        ld      hl, dbg_s_sde
+        ld      de, (DBG_SV+20)
+        call    dbg_pf
+        ld      hl, dbg_s_shl
+        ld      de, (DBG_SV+22)
+        call    dbg_pf
+        ld      hl, dbg_s_i
+        call    dbg_puts
+        ld      a, (DBG_SV+24)
+        call    dbg_hex8
+        jp      dbg_crlf
+; dbg_pf: print "LABEL" + hex16(de) + ' '. hl = label.
+dbg_pf:
+        push    de
+        call    dbg_puts
+        pop     hl
+        call    dbg_hex16
+        ld      a, ' '
+        jp      dbg_putc
+
+; B [addr]: set / clear the breakpoint.
+dbg_c_b:
+        call    dbg_arg_hex
+        jr      c, db_clear
+        push    de
+        call    ovl_restore              ; unpatch any old one
+        pop     de
+        ld      (DBG_BPA), de
+        ld      h, d
+        ld      l, e
+        ld      a, (hl)
+        ld      (DBG_BPB), a
+        ld      a, 0F7h                 ; RST 30H
+        ld      (hl), a
+        ld      a, 1
+        ld      (DBG_BPS), a
+        ld      hl, dbg_msg_bp
+        call    dbg_puts
+        ld      hl, (DBG_BPA)
+        call    dbg_hex16
+        call    dbg_crlf
+        jp      dbg_exec_ret
+db_clear:
+        call    ovl_restore
+        ld      hl, dbg_msg_bpoff
+        call    dbg_puts
+        call    dbg_crlf
+        jp      dbg_exec_ret
+; G [addr]: run. With an address: fresh context - PC = addr,
+; SP = STACKTOP with the return catcher planted under it,
+; IFF2 forced on so a fresh run is always ESC-breakable.
+; Without an address, G means C.
+dbg_c_g:
+        call    dbg_arg_hex
+        jr      c, dbg_c_c
+        ld      (DBG_SV+12), de         ; PC = addr
+        ld      hl, STACKTOP-2
+        ld      (DBG_SV+14), hl         ; SP
+        ld      de, ovl_retcatch
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      a, 004h
+        ld      (DBG_SV+25), a          ; IFF2 = 1
+        ld      hl, dbg_msg_go
+        call    dbg_puts
+        ld      hl, (DBG_SV+12)
+        call    dbg_hex16
+        call    dbg_crlf
+        call    ovl_evict               ; save the front (RAMDISK tier,
+                                        ; if intact) before the target
+                                        ; runs (dummy RET in the
+                                        ; single-image build)
+        jr      dbg_resume
+; C: continue from the captured PC.
+dbg_c_c:
+        ld      hl, dbg_msg_cont
+        call    dbg_puts
+        ld      hl, (DBG_SV+12)
+        call    dbg_hex16
+        call    dbg_crlf
+
+; dbg_resume: restore everything and RETI into the target.
+; The attention vector is armed first and the target always
+; runs in IM 1; EI is the last step before RETI iff the
+; captured IFF2 was set (the tail instruction is patched).
+dbg_resume:
+        ld      a, 038h
+        call    ovl_setvec
+        im      1
+        ld      a, (DBG_SV+25)
+        and     004h
+        ld      a, 000h
+        jr      z, dr_ei
+        ld      a, 0FBh                 ; EI
+dr_ei:  ld      (dbg_ei_slot), a
+        ld      a, 1
+        ld      (DBG_RUNF), a
+        ld      a, 2
+        ld      (DBG_MB_STATE), a
+        call    dbg_cap_off
+        ld      a, (DBG_SRC)
+        or      a
+        jr      z, dr_nack
+        ld      a, 2
+        ld      (DBG_MB_FLAG), a        ; GO / CONT ack
+dr_nack:
+        ld      a, (DBG_SV+24)
+        ld      i, a                    ; I
+        ld      hl, (DBG_SV+16)
+        push    hl                      ; AF'
+        ld      hl, (DBG_SV+22)
+        push    hl                      ; HL'
+        ld      hl, (DBG_SV+20)
+        push    hl                      ; DE'
+        ld      hl, (DBG_SV+18)
+        push    hl                      ; BC' (top)
+        exx
+        ex      af, af'
+        pop     bc
+        pop     de
+        pop     hl
+        pop     af
+        exx
+        ex      af, af'
+        ld      hl, (DBG_SV+14)
+        dec     hl
+        dec     hl
+        ld      (DBG_SV+14), hl         ; SP slot for the PC
+        ld      de, (DBG_SV+12)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d                 ; PC planted on target stack
+        ld      sp, DBG_SV              ; save-area image, low to high:
+        pop     iy                      ; IY IX HL DE BC AF
+        pop     ix
+        pop     hl
+        pop     de
+        pop     bc
+        pop     af
+        ld      sp, (DBG_SV+14)
+dbg_ei_slot:
+        nop                             ; patched to EI when IFF2 set
+        reti
+
+; Q: quit to the shell (breakpoint unpatched, vector off).
+dbg_c_q:
+        call    ovl_restore
+        call    ovl_disarm
+        ld      hl, dbg_msg_bye
+        call    dbg_puts
+        call    dbg_crlf
+        call    dbg_cap_off
+        ld      a, (DBG_SRC)
+        or      a
+        jr      z, dq_loc
+        ld      a, 2
+        ld      (DBG_MB_FLAG), a
+dq_loc: xor     a
+        ld      (DBG_MB_STATE), a
+        ld      (DBG_RUNF), a
+        jp      ovl_return              ; kern_return / shell_loop
+
+; ?: help.
+dbg_c_help:
+        ld      hl, dbg_msg_help
+        call    dbg_puts
+        jp      dbg_exec_ret
+
+; dbg_arg_hex: parse the first hex argument of the stub
+; command line -> de, carry set if none (as parse_hex).
+; (Roadmap 110 nucleus shrink: the 9-byte sequence at the
+; D / M / B / G handlers, shared.)
+dbg_arg_hex:
+        ld      hl, LINEBUF+1
+        call    ovl_skip_sp
+        jp      ovl_parse_hex
+
+; ---------------------------------------------------------------
+; Output: dbg_putc writes to the console (IOCS CONOUT) and,
+; while capture is on, appends to MB_OUT. Preserves all
+; registers except a.
+; ---------------------------------------------------------------
+dbg_putc:
+        push    bc
+        push    de
+        push    hl
+        ld      c, a
+        call    C_CONOUT
+        ld      a, (DBG_CAPF)
+        or      a
+        jr      z, dpc_ret
+        ld      a, (DBG_MB_OLEN)
+        cp      0FEh
+        jr      nc, dpc_ret
+        ld      hl, DBG_MB_OUT
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      (hl), c
+        inc     a
+        ld      (DBG_MB_OLEN), a
+dpc_ret:
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+dbg_puts:
+        ld      a, (hl)
+        or      a
+        ret     z
+        call    dbg_putc
+        inc     hl
+        jr      dbg_puts
+dbg_crlf:
+        ld      a, 0dh
+        call    dbg_putc
+        ld      a, 0ah
+        jr      dbg_putc
+dbg_cap_on:
+        xor     a
+        ld      (DBG_MB_OLEN), a
+        ld      a, 1
+        ld      (DBG_CAPF), a
+        ret
+dbg_cap_off:
+        xor     a
+        ld      (DBG_CAPF), a
+        ret
+dbg_hex16:
+        ld      a, h
+        call    dbg_hex8
+        ld      a, l
+dbg_hex8:
+        push    af
+        rrca
+        rrca
+        rrca
+        rrca
+        call    dbg_hnib
+        pop     af
+dbg_hnib:
+        and     00fh
+        cp      00ah
+        jr      c, dhn_n
+        add     a, 007h
+dhn_n:  add     a, 030h
+        jr      dbg_putc
+
+; ---------------------------------------------------------------
+; Strings
+; ---------------------------------------------------------------
+dbg_msg_banner:
+        db      "DEBUG STUB READY. ? = HELP", 13, 10, 0
+dbg_msg_prompt:
+        db      "DBG> ", 0
+dbg_msg_stop:
+        db      13, 10, "STOP ", 0
+dbg_msg_bp:
+        db      "BP ", 0
+dbg_msg_bpoff:
+        db      "BP OFF", 0
+dbg_msg_ok:
+        db      "OK", 13, 10, 0
+dbg_msg_go:
+        db      "GO ", 0
+dbg_msg_cont:
+        db      "CONT ", 0
+dbg_msg_bye:
+        db      "BYE", 0
+dbg_msg_help:
+        db      "D [A] / M A B.. / R / B [A] / G [A] / C / Q", 13, 10
+        db      "ESC BREAKS A RUNNING TARGET. BP IS ONE-SHOT.", 13, 10, 0
+dbg_s_pc:       db      "PC=", 0
+dbg_s_sp:       db      "SP=", 0
+dbg_s_af:       db      "AF=", 0
+dbg_s_bc:       db      "BC=", 0
+dbg_s_de:       db      "DE=", 0
+dbg_s_hl:       db      "HL=", 0
+dbg_s_ix:       db      "IX=", 0
+dbg_s_iy:       db      "IY=", 0
+dbg_s_saf:      db      "AF'=", 0
+dbg_s_sbc:      db      "BC'=", 0
+dbg_s_sde:      db      "DE'=", 0
+dbg_s_shl:      db      "HL'=", 0
+dbg_s_i:        db      "I=", 0

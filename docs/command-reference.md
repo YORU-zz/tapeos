@@ -164,7 +164,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 ### X：常駐デバッグスタブ
 
 - 形式：`x`（X1標準ビルドのみ）
-- 常駐デバッグスタブ（リモートデバッガの下層）に入ります。スタブのコマンドは `D`／`M`／`R`／`B`／`G`／`C`／`Q`／`?` です。使い方の詳細は [remote-debug-protocol.md](remote-debug-protocol.md) を参照してください。ディスク版のデバッガは RDBG（`r rdbg` → `g 4000`）です。
+- 常駐デバッグスタブ（リモートデバッガの下層）に入ります。スタブのコマンドは `D`／`M`／`R`／`B`／`G`／`C`／`Q`／`?` です。使い方の詳細は [remote-debug-protocol.md](remote-debug-protocol.md) を参照してください。ディスク版のデバッガは RDBG（`r rdbg` → `g 4000`）です。 対話部は `x` の時にディスクファイル `DBGOVL` を席 0xEFA0 へ読み込む分離形です（ロードマップ109。無い場合は `NO DBGOVL` でシェルへ戻ります）。
 - 詳細：[programs/shell-x.md](programs/shell-x.md)
 
 ### K：漢字デモ

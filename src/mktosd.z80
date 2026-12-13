@@ -6,7 +6,9 @@
 ; IPL header sector, the two-stage boot stub in the
 ; system area (records 0..31) and the TOSD files the
 ; stub and the nucleus load at boot (TOSBODY, SHELL,
-; and on the X1 EPOOL / GTLEDIT) were all host-side
+; and on the X1 EPOOL / GTLEDIT) were all host-side.
+; DBGOVL (the debug stub's loaded part, roadmap 109) is
+; copied the same way so X works on the new disk
 ; work. MKTOSD moves that to the machine so a real
 ; user can hand a real floppy to another real user:
 ;
@@ -17,7 +19,8 @@
 ;      32-bit bitmap). The source must look like a
 ;      two-stage boot disk: the stub's 'TGT' marker in
 ;      the system area, TOSBODY and SHELL in the
-;      directory. EPOOL, GTLEDIT and MKTOSD itself are
+;      directory. EPOOL, GTLEDIT, DBGOVL and MKTOSD
+;      itself are
 ;      copied when present (and when they fit), so the
 ;      new disk is a full citizen and can make the
 ;      next one.
@@ -60,7 +63,7 @@ STAGE           equ     06000h
 STAGE_END       equ     0c000h  ; below the PC88 nucleus
                                 ; (0xc100) and the X1 EPOOL
                                 ; seat (0xd000)
-NFILES          equ     5       ; TOSBODY SHELL + 3 optional
+NFILES          equ     6       ; TOSBODY SHELL + 4 optional
 
         org     04000h
         jp      mk_main
@@ -856,6 +859,8 @@ filetab:
         db      "EPOOL     "
         dw      0, 0, 0
         db      "GTLEDIT   "
+        dw      0, 0, 0
+        db      "DBGOVL    "
         dw      0, 0, 0
         db      "MKTOSD    "
         dw      0, 0, 0

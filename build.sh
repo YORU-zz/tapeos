@@ -213,6 +213,18 @@ PYEOF
 # src/stdiolib.inc interposes on the IOCS KEYIN/CONOUT
 # entries; the demo proves console/capture/feed/restore.
 "$PASMO" src/stdiotst.z80 build/stdiotst.bin build/stdiotst.lst
+# DBGOVL (roadmap 109): the debug stub's loaded part.  The
+# resident core stays in the nucleus; the overlay is loaded
+# to its seat 0xEFA0 when X starts the stub.  It must fit
+# the seat (0xEFA0..0xFFFF = 1632 bytes).
+"$PASMO" -I src src/dbgovl.z80 build/dbgovl.bin build/dbgovl.lst
+python3 - <<'PY'
+import os, sys
+n = os.path.getsize("build/dbgovl.bin")
+if n > 0x660:
+    sys.exit(f"dbgovl.bin {n} bytes exceeds the 0xEFA0 seat (1632)")
+print(f"dbgovl.bin: {n} bytes (seat 1632)")
+PY
 "$PASMO" src/newasm.z80 build/newasm.bin build/newasm.lst
 "$PASMO" -I src src/sced.z80 build/sced.bin build/sced.lst
 "$PASMO" --equ KJ_ED=1 -I src src/sced.z80 build/ksced.bin build/ksced.lst
@@ -340,6 +352,7 @@ tools/putfiles build/shell.d88 --fs1 \
     build/shell-front.bin SHELL 0x4000 \
     build/epool.bin EPOOL 0xd000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
+    build/dbgovl.bin DBGOVL 0xefa0 \
     build/scmcore.bin SCMCORE 0x9000 \
     build/cfio.bin CFIO 0x9000 \
     build/tscm.bin TSCM 0x4000 \
@@ -384,6 +397,7 @@ tools/putfiles build/fd.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
     build/shell-front.bin SHELL 0x4000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
+    build/dbgovl.bin DBGOVL 0xefa0 \
     build/del.bin DEL 0x4000 \
     build/rebuild.bin REBUILD 0x4000 \
     build/fdir.bin FDIR 0x4000 \
@@ -398,6 +412,7 @@ tools/putfiles build/mced.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
     build/shell-front.bin SHELL 0x4000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
+    build/dbgovl.bin DBGOVL 0xefa0 \
     build/mced.bin MCED 0x4000
 tools/mkd88 build/bootstub.bin build/mdv.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/mdv.d88 --fs1 \
@@ -405,6 +420,7 @@ tools/putfiles build/mdv.d88 --fs1 \
     build/shell-front.bin SHELL 0x4000 \
     build/epool.bin EPOOL 0xd000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
+    build/dbgovl.bin DBGOVL 0xefa0 \
     build/mdv.bin MDV 0x4000 \
     build/mdvovl.bin MDVOVL 0x8000 \
     build/sced.bin SCED 0x4000 \
@@ -424,6 +440,7 @@ tools/putfiles build/calc.d88 --fs1 \
     build/shell-front.bin SHELL 0x4000 \
     build/epool.bin EPOOL 0xd000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
+    build/dbgovl.bin DBGOVL 0xefa0 \
     build/calc.bin CALC 0x4000 \
     build/calccfg.bin CALCCFG 0x4000 \
     build/excalc.bin EXCALC 0 \
@@ -436,6 +453,7 @@ tools/putfiles build/prt.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
     build/shell-front.bin SHELL 0x4000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
+    build/dbgovl.bin DBGOVL 0xefa0 \
     build/prt.bin PRT 0x4000 \
     src/PRTSMP.TXT PRTSMP.TXT 0 \
     src/PRTSMP.BMP PRTSMP.BMP 0
@@ -444,6 +462,7 @@ tools/putfiles build/tinybasic.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
     build/shell-front.bin SHELL 0x4000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
+    build/dbgovl.bin DBGOVL 0xefa0 \
     build/tbc.bin TBC 0x4000 \
     build/tbi.bin TBI 0x4000 \
     build/tbiovl.bin TBIOVL 0xC800 \
@@ -460,6 +479,7 @@ tools/putfiles build/smallc.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
     build/shell-front.bin SHELL 0x4000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
+    build/dbgovl.bin DBGOVL 0xefa0 \
     build/scc.bin SCC 0x4000 \
     build/sci.bin SCI 0x4000 \
     build/sciovl.bin SCIOVL 0xC800 \
@@ -476,6 +496,7 @@ tools/putfiles build/smallc.d88 --fs1 \
 tools/mkd88 build/bootstub.bin build/yahbi.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/yahbi.d88 --fs1 \
     build/yahbi-x1.tosr TOSBODY 0x2000 \
+    build/dbgovl.bin DBGOVL 0xefa0 \
     build/yahbi_sa.bin YAHBI 0x4000 \
     build/scmcore.bin SCMCORE 0x9000 \
     src/fib.bas FIB 0x8000 \
@@ -485,18 +506,21 @@ tools/putfiles build/disasm.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
     build/shell-front.bin SHELL 0x4000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
+    build/dbgovl.bin DBGOVL 0xefa0 \
     build/disasm.bin DISASM 0x4000
 tools/mkd88 build/bootstub.bin build/rdbg.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/rdbg.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
     build/shell-front.bin SHELL 0x4000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
+    build/dbgovl.bin DBGOVL 0xefa0 \
     build/rdbg.tosr RDBG 0x4000
 tools/mkd88 build/bootstub.bin build/edas.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/edas.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
     build/shell-front.bin SHELL 0x4000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
+    build/dbgovl.bin DBGOVL 0xefa0 \
     build/edas.bin EDAS 0x4000 \
     build/edis.bin EDIS 0x9000
 tools/mkd88 build/bootstub.bin build/ep56.d88 0x2000 0x2000 full tp=1c
@@ -504,6 +528,7 @@ tools/putfiles build/ep56.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
     build/shell-front.bin SHELL 0x4000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
+    build/dbgovl.bin DBGOVL 0xefa0 \
     build/rstub.bin RSTUB 0x4000 \
     build/tbi.bin TBI 0x4000 \
     build/scmcore.bin SCMCORE 0x9000 \
@@ -515,8 +540,8 @@ tools/putfiles build/ep56.d88 --fs1 \
     build/help.bin HELP 0x4000 \
     build/ep56test.bin EP56TEST 0x4000
 # Tiny UNI DISK (roadmap 254): the all-in-one FS1 disk.
-# Capacity is 1232 data blocks; the set below uses about
-# 1197, leaving roughly 35 blocks free for user files.
+# Capacity is 1232 data blocks; the set below uses
+# 1208, leaving 24 blocks free for user files.
 # MISAKI8 (247 blocks) is included so MDV can display
 # kanji; that is what crowds out CALC, TBC/TBI and the
 # KSCED/KJDICT pair (see docs/uni-disk.md).
@@ -526,6 +551,7 @@ tools/putfiles build/uni.d88 --fs1 \
     build/shell-front.bin SHELL 0x4000 \
     build/epool.bin EPOOL 0xd000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
+    build/dbgovl.bin DBGOVL 0xefa0 \
     build/tscmsh.bin TSCMSH 0x4000 \
     src/shbody.scm SHBODY.SCM 0 \
     build/tscm.bin TSCM 0x4000 \
