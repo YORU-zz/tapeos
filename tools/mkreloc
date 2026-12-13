@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3
 """Generate a TOSR (spec section 5) relocatable image of a
 TapeOS monitor/shell binary by the multi-ORG diff method
 (roadmap 50).
@@ -32,7 +32,7 @@ no self-relocation stub -- the boot stub is the loader),
 origin page, entry offset 0, body/bitmap sizes, checksum.
 
 usage (run from the tapeos/ directory):
-    mkreloc.py <entry.z80> <machine.inc> <std.bin> <out.tosr>
+    mkreloc <entry.z80> <machine.inc> <std.bin> <out.tosr>
 
     entry.z80    assembler entry in src/ (e.g. tapeos.z80)
     machine.inc  machine inc in src/ carrying the LOADADDR equ

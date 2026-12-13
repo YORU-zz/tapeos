@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3
 """Build a CMT tape image (.cmt) for the compatible IPL + the
 patched xmil core (TapeOS M3).
 
@@ -26,12 +26,12 @@ CMT_LOADFILE / MT_RDBYTE):
                        N = size field of the info block
 
 Info block layout = the HuBASIC header used by the FDD path
-(see mkd88.py): flag 0x01, name 13B, ext 3B, password, size
+(see mkd88): flag 0x01, name 13B, ext 3B, password, size
 LE16, load LE16, exec LE16, date 6B, offset 3B (unused on tape).
 Checksum = LE16 byte-sum of the 32 info bytes (the IPL reads
 the 2 checksum bytes but does not verify them).
 
-usage: mkcmt.py program.bin out.cmt [loadaddr] [execaddr]
+usage: mkcmt program.bin out.cmt [loadaddr] [execaddr]
 """
 import struct
 import sys

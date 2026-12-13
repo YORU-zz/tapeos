@@ -1,5 +1,5 @@
-#!/usr/bin/env python3
-"""check-rom-ledger.py - allowlist check for binary files.
+#!/usr/bin/env -S python3
+"""check-rom-ledger - allowlist check for binary files.
 
 Every binary file in this repository tree must be listed in
 tools/rom-ledger.tsv (the provenance ledger; see

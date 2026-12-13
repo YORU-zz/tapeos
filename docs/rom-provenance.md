@@ -9,7 +9,7 @@
 
 本リポジトリに含まれるバイナリは、機械可読な台帳
 `tools/rom-ledger.tsv`（パス＋sha256＋出自＋ライセンス）で管理して
-います。CI（`tools/check-rom-ledger.py`）が「台帳に無いバイナリが
+います。CI（`tools/check-rom-ledger`）が「台帳に無いバイナリが
 ツリーにあれば失敗」「台帳の sha256 と実物が違えば失敗」を検査
 する許可リスト方式で、外部由来バイナリの紛れ込みを検出します。
 
@@ -28,7 +28,7 @@ sha256 と実物が違えば失敗」を判定するものです。バイナリ�
   ソースから `build.sh` で生成した配布スナップショットです
   （ライセンスは MIT）。
 - `images/font.d88` 内の漢字グリフ：美咲フォント（門真なむ氏）の
-  BDF から `tools/mkfont.py` で変換したものを含みます。グリフ部分
+  BDF から `tools/mkfont` で変換したものを含みます。グリフ部分
   は美咲フォントのライセンス条件に従います（同梱の `misaki.txt`
   と NOTICE を参照してください）。
 - `src/misaki8.fnt`：同じ変換で得たフォントデータの単体ファイル
@@ -37,7 +37,7 @@ sha256 と実物が違えば失敗」を判定するものです。バイナリ�
 - `tools/stub-template.bin`：TOSR 自己再配置スタブのテンプレート
   （本プロジェクトのソース由来、MIT）。
 - `dict/kjdict-s.bin`：SKK-JISYO.S（skk-dev/dict）から
-  `tools/mkkjdict.py` で生成した KJDICT 形式のかな漢字変換辞書
+  `tools/mkkjdict` で生成した KJDICT 形式のかな漢字変換辞書
   です。ライセンスは GPL-2.0-or-later で、生成元テキスト
   `dict/SKK-JISYO.S` と GPL 本文 `dict/COPYING.GPL-2.0` を
   同梱します（NOTICE 参照）。同じ辞書は `images/mdv.d88` 内に

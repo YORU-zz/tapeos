@@ -92,7 +92,7 @@
 - GPL 辞書から生成した KJDICT は、GPL 本文と出自表示を同梱して
   配布します。辞書データ単体の同梱でも GPL の条件は付きます。
   TapeOS 本体（MIT）とは別ライセンスのデータとして扱い、
-  NOTICE に明記します。生成道具 `tools/mkkjdict.py` 自体は MIT です。
+  NOTICE に明記します。生成道具 `tools/mkkjdict` 自体は MIT です。
 - Mozc／IPAdic 系抽出は代替案として残します（許諾表示のみで
   済む反面、抽出・頻度順整列の道具作りが要ります）。
 - 同梱物は自作シード辞書 `dict/kjdict-seed.txt`（186エントリ、
@@ -103,7 +103,7 @@
 
 ## 生成道具
 
-`tools/mkkjdict.py` がホスト側生成を担います。
+`tools/mkkjdict` がホスト側生成を担います。
 
 - 入力：SKK 辞書テキスト（EUC-JP／UTF-8）または TSV
   （`読み<TAB>候補1/候補2`、`# okuri-ari`／`# okuri-nasi` 節）。

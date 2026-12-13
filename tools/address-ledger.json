@@ -1,5 +1,5 @@
 {
- "comment": "Explicit address ledger: build seats whose addresses are contract, not link results. The build takes seat addresses from here and verifies the assembled symbols match; a mismatch fails the build instead of silently following the listing. Moving a seat = editing this file, which is a class-B-or-above interface change (see docs/interface-spec.md section 2.10). Link-time symbol exports between a base binary and its overlays (tools/mkovlbase.py, mklibtab.py, mkclibtab.py, mkrdbg.py) are deliberately NOT ledgered: those addresses move with every base change by design.",
+ "comment": "Explicit address ledger: build seats whose addresses are contract, not link results. The build takes seat addresses from here and verifies the assembled symbols match; a mismatch fails the build instead of silently following the listing. Moving a seat = editing this file, which is a class-B-or-above interface change (see docs/interface-spec.md section 2.10). Link-time symbol exports between a base binary and its overlays (tools/mkovlbase, mklibtab, mkclibtab, mkrdbg) are deliberately NOT ledgered: those addresses move with every base change by design.",
  "seats": [
   {
    "address": "0xE933",

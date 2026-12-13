@@ -1,8 +1,8 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3
 """tostools - inspect and edit TapeOS (TOSD) D88 disk images.
 
 A general-purpose host-side tool in the spirit of mtools: unlike
-the build-only putfile.py / putfiles.py, tostools works on an
+the build-only putfile / putfiles, tostools works on an
 existing image in place - list its directory, extract files,
 add files, and delete files.
 
@@ -25,13 +25,13 @@ File data normally starts at record 48; records 0..31 hold
 the boot/system area and are never touched by this tool.
 
 usage:
-  tostools.py dir    <image.d88>
-  tostools.py info   <image.d88>
-  tostools.py get    <image.d88> <NAME> [outfile|-]
-  tostools.py put    <image.d88> <file> [NAME] [--load 0x4000]
+  tostools dir    <image.d88>
+  tostools info   <image.d88>
+  tostools get    <image.d88> <NAME> [outfile|-]
+  tostools put    <image.d88> <file> [NAME] [--load 0x4000]
                      [--replace]
-  tostools.py del    <image.d88> <NAME>
-  tostools.py create <image.d88> [--legacy] [--force]
+  tostools del    <image.d88> <NAME>
+  tostools create <image.d88> [--legacy] [--force]
 
 NAME is 1..10 characters, stored upper-case.  For put, NAME
 defaults to the file's base name upper-cased; --load sets the

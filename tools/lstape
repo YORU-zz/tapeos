@@ -1,8 +1,8 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3
 """Parse an X1 classic-speed .cmt bitstream and list files.
 
 Mirrors the IPL / TapeOS reader semantics (see
-tapeos/tools/mkcmt.py): bits are packed MSB first; a byte
+tapeos/tools/mkcmt): bits are packed MSB first; a byte
 is a start bit (1) plus 8 data bits MSB first; the leader
 search finds >=255 ones and skips ones up to the first 0
 (that 0 is the first of the 40/20 zeros), then 41/21 ones.
@@ -10,7 +10,7 @@ The info block is 32 bytes + LE16 byte-sum; the data block
 has no trailing checksum.  For the SCRIPT file the
 fixed-length script block header is validated too.
 
-usage: lstape.py FILE.cmt [--expect-script-text TEXTFILE]
+usage: lstape FILE.cmt [--expect-script-text TEXTFILE]
 Exit status 0 on a clean parse (and matching script text
 when requested), 1 otherwise.
 """

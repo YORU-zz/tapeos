@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3
 """wavclean - host-side cleaner/converter for X1 TapeOS tapes.
 
 The xmil core (io/cmt.c, tape-interop patch) plays and
@@ -41,10 +41,10 @@ converted here and a tape recorded by the core to .wav
 are bit-identical for the same bitstream.
 
 usage:
-  wavclean.py in.wav  out.wav [--4800]   clean a WAV
-  wavclean.py in.cmt  out.wav [--4800]   .cmt -> canonical WAV
-  wavclean.py in.wav  out.cmt [--4800]   cleaned WAV -> .cmt bits
-  wavclean.py in.cmt  out.cmt            (refused: nothing to do)
+  wavclean in.wav  out.wav [--4800]   clean a WAV
+  wavclean in.cmt  out.wav [--4800]   .cmt -> canonical WAV
+  wavclean in.wav  out.cmt [--4800]   cleaned WAV -> .cmt bits
+  wavclean in.cmt  out.cmt            (refused: nothing to do)
 
 The default speed is classic; --4800 selects the 4800 bps
 timings for decoding/rendering.  If a WAV fails to

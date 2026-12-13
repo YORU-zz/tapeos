@@ -8,7 +8,7 @@ TapeOS の起動ディスクに、自分のファイル（プログラムやテ�
 ## 前提（必要なもの）
 
 - Python 3（ツールはすべて Python スクリプトです）
-- このリポジトリの `tools/`（`mkd88.py`、`putfiles.py`、`putfile.py`）
+- このリポジトリの `tools/`（`mkd88`、`putfiles`、`putfile`）
 - シェル本体のバイナリ `build/tapeos-shell.bin`
   （リポジトリをビルドするとできます。ビルド方法は README を
   参照してください）
@@ -22,7 +22,7 @@ TapeOS の起動ディスクに、自分のファイル（プログラムやテ�
 ### 1. 空の起動ディスクを作る
 
 ```
-python3 tools/mkd88.py build/tapeos-shell.bin mydisk.d88 0x2000 0x2000 full
+tools/mkd88 build/tapeos-shell.bin mydisk.d88 0x2000 0x2000 full
 ```
 
 - 第1引数が起動時に読み込まれるプログラム（ここではシェル本体）で、
@@ -37,20 +37,20 @@ python3 tools/mkd88.py build/tapeos-shell.bin mydisk.d88 0x2000 0x2000 full
 入れたいファイルを、1回のコマンドでまとめて指定します。
 
 ```
-python3 tools/putfiles.py mydisk.d88 \
+tools/putfiles mydisk.d88 \
     hello.txt HELLO.TXT 0 \
     build/disasm.bin DISASM 0x4000
 ```
 
 各ファイルは「元のファイル名、ディスク上の名前、ロードアドレス」
-の3つ組で指定します。ファイルが1個だけなら `putfile.py` でも
+の3つ組で指定します。ファイルが1個だけなら `putfile` でも
 同じことができます。
 
 ```
-python3 tools/putfile.py mydisk.d88 build/mced.bin MCED 0x4000
+tools/putfile mydisk.d88 build/mced.bin MCED 0x4000
 ```
 
-注意：putfile.py / putfiles.py は目録がすでに書かれている
+注意：putfile / putfiles は目録がすでに書かれている
 ディスクへの書き込みを拒否します（既存の目録を壊さないための
 安全装置です）。**後からファイルを追加・削除・取り出ししたい
 場合は [tostools](tostools.md) を使ってください**。既存イメージを
@@ -103,7 +103,7 @@ python3 tools/putfile.py mydisk.d88 build/mced.bin MCED 0x4000
 - 自分用ディスクに漢字も入れたい場合：フォントデータを
   `MISAKI8`（ロードアドレス 0）として、KANJI プログラム
   （0x4000）と一緒に手順2で入れてください。フォントデータは
-  `tools/mkfont.py` で美咲フォントの BDF から生成できます
+  `tools/mkfont` で美咲フォントの BDF から生成できます
   （生成物は約63KB）。
 
 ## RetroArch での使い方
@@ -125,7 +125,7 @@ python3 tools/putfile.py mydisk.d88 build/mced.bin MCED 0x4000
   → 手順1で `full` を付け忘れています。作り直してください。
 - `directory sector is not blank; refusing` と出る
   → すでにファイルの入っているディスクに追加しようとして
-  います。手順1から作り直し、`putfiles.py` で全部まとめて
+  います。手順1から作り直し、`putfiles` で全部まとめて
   入れてください。
 - シェルでファイルが見えない
   → 名前は大文字化されて格納されています。`f` の一覧で

@@ -36,10 +36,10 @@ jobs:
         run: sh tools/contract-check.sh
 
       - name: ROM ledger check (binary allowlist)
-        run: python3 tools/check-rom-ledger.py
+        run: tools/check-rom-ledger
 
       - name: Smoke check (artifact sizes and headers)
-        run: python3 tools/smoke-check.py
+        run: tools/smoke-check
 
       - name: Bundled images match build outputs
         # images/ must be byte-identical to what build.sh just

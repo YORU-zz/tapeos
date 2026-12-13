@@ -1,0 +1,230 @@
+# ホストツール リファレンス
+
+`tools/` 配下のホスト側（PC 上で動く）コマンド全件の一覧です。
+TapeOS 上で動くコマンドは
+[コマンドリファレンス](command-reference.md) を参照してください。
+
+全ツールは実行形式です（`#!/usr/bin/env -S python3`、拡張子なし）。
+リポジトリのルートから `tools/<名前> ...` で直接実行できます。
+Python 3 が必要です。一部は pasmo（Z80 アセンブラ）を呼びます。
+
+## ディスクイメージ操作
+
+### tostools
+
+既存の .d88 イメージをその場で編集する汎用 CLI（mtools 風）。
+旧形式・FS1 両対応。詳細は [tostools](tostools.md)。
+
+```
+tools/tostools dir    <image.d88>
+tools/tostools info   <image.d88>
+tools/tostools get    <image.d88> <NAME> [outfile|-]
+tools/tostools put    <image.d88> <file> [NAME] [--load 0x4000] [--replace]
+tools/tostools del    <image.d88> <NAME>
+tools/tostools create <image.d88> [--legacy] [--force]
+```
+
+制限：名前は 1〜10 文字・大文字で保存。`create` は起動不可の
+データディスクを作ります（起動可能化はゲスト側 MKTOSD）。
+
+### mkd88
+
+互換 IPL で起動できる X1 2D D88 イメージを作ります。
+
+```
+tools/mkd88 program.bin out.d88 [loadaddr] [execaddr] [full] [tp=XX]
+```
+
+`full` で全トラック／サイドを実体化します（putfile / putfiles の
+前提）。`tp=XX` はテンプレート中のマーカー置換用で、通常は
+build.sh が使います。
+
+### putfiles
+
+空の full 形式イメージへ複数ファイルを一括投入します。
+ビルド時のイメージ生成の主力です。
+
+```
+tools/putfiles <image.d88> [--fs1] [--append] [--rawname] \
+    <file> <NAME> <loadaddr> [<file> <NAME> <loadaddr> ...]
+```
+
+- `--fs1`：FS1 形式（目録 8 ブロック・最大 127 件）で書きます。
+  無指定は旧形式（最大 15 件）。
+- `--append`：既存の TOSD 目録へ追加します（重複名は拒否）。
+  無指定時は目録セクタが空でなければ拒否します。
+- `--rawname`：名前をそのまま保存します。無指定時は大文字化
+  します（既定）。注意：TOS 側の名前解決には大文字折り畳みが
+  前提の経路があり、小文字名のファイルはシェルから名前で
+  辿れない場合があります。`--rawname` は完全一致スキャンで
+  読む消費者（SCMCORE ローダ等）向けの例外口です。
+
+### putfile
+
+空ディスクへの最初の 1 ファイル専用です。目録が空でないと
+拒否します。複数ファイルの初期化と追記は putfiles の役目です。
+
+```
+tools/putfile <image.d88> <file.bin> <NAME> <loadaddr> [--fs1] [--rawname]
+```
+
+`--fs1`（第 5 引数以降）で FS1 形式を書けますが、役割は
+「空ディスクへの最初の 1 ファイル」のままです。`--rawname` の
+意味と注意は putfiles と同じです。
+
+### putfont
+
+putfile の旧版で、ロードアドレスを持たないファイル
+（フォント等）を 1 件だけ入れる用途です。新規用途では
+putfile / putfiles を使ってください。
+
+```
+tools/putfont <image.d88> <file.bin> <NAME>
+```
+
+## テープイメージ操作
+
+### mkcmt
+
+プログラム 1 本を互換 IPL が読める .cmt テープイメージにします。
+
+```
+tools/mkcmt program.bin out.cmt [loadaddr] [execaddr]
+```
+
+### mktape
+
+Tiny Scheme 起動テープ（TSLOAD＋SCRIPT＋任意ファイル）を作ります。
+
+```
+tools/mktape --loader BIN --script SCM --out CMT \
+    [--file NAME:EXT:LOADHEX:BIN ...] [--corrupt-script]
+```
+
+`--corrupt-script` はフォールバック経路のテスト用です。
+
+### lstape
+
+.cmt のビットストリームを解析して収録ファイルを一覧します。
+
+```
+tools/lstape FILE.cmt [--expect-script-text TEXTFILE]
+```
+
+### checkmktape
+
+MKTAPE が記録した .cmt のプログラム一式を検査します
+（build.sh の検証用）。
+
+```
+tools/checkmktape recorded.cmt reference-nucleus.bin
+```
+
+### wavclean
+
+実カセットの WAV をクリーニングして正規 WAV 化、または
+.cmt との相互変換をします。
+
+```
+tools/wavclean in.wav out.wav [--4800]
+tools/wavclean in.cmt out.wav [--4800]
+tools/wavclean in.wav out.cmt [--4800]
+```
+
+無指定はクラシック速度、`--4800` は 4800 bps。検証に失敗した
+場合はもう一方の速度も自動で試します。
+
+## ビルド生成器（build.sh が呼ぶもの）
+
+通常は直接実行しません。入出力の契約だけ記します。
+
+| ツール | 用途 | 呼び出し形 |
+|---|---|---|
+| mkreloc | 核／シェルの TOSR 再配置イメージ生成（多重 ORG 差分法） | `tools/mkreloc <entry.z80> <machine.inc> <std.bin> <out.tosr>`（tapeos/ から実行、PASMO 環境変数可） |
+| mkrdbg | RDBG スタンドアロンデバッガの TOSR 化＋自己検証 | `tools/mkrdbg`（引数なし、build/ へ出力） |
+| mklibtab | TinyBASIC ライブラリ表 libtab.inc 生成 | `tools/mklibtab <tblib.z80> <pasmo> <outdir>` |
+| mkclibtab | Small-C ライブラリ表 libtab.inc 生成 | `tools/mkclibtab <clib.z80> <pasmo> <outdir>` |
+| mkovlbase | オーバーレイ用シンボル等価 inc 生成 | `tools/mkovlbase [--tbi\|--sciovl\|--ovl2] <base.sym> <out.inc>` |
+| genstub | 再配置スタブの db 行生成 | `tools/genstub <stub-template.bin> <out.inc>` |
+| mkscmcore | 組み込み版 Scheme 核（SCMCORE）の生成変種 | `tools/mkscmcore <src/tscore.inc> <build/scmcore-gen.inc>` |
+| mktscm | 単体版 Scheme（TSCM）の生成変種 | `tools/mktscm <src/tscore.inc> <build/tscm-gen.inc>` |
+| mksoswrap | SOSWRAP（SOSCRN＋SOSFIL＋ローダー）生成 | `tools/mksoswrap src/soscrn.z80 src/sosfil.z80 build/soswrap.z80` |
+| mkfont | 美咲フォント BDF → MISAKI8 フォントファイル変換 | `tools/mkfont <misaki_gothic.bdf> [out.fnt]` |
+| mkkjdict | SKK 辞書／TSV → KJDICT 辞書バイナリ生成・検証 | `tools/mkkjdict <input> <output.kjd> [--source-id N] [--license-id N]` / `tools/mkkjdict --verify <file.kjd> [--probe READING ...]` |
+| address_ledger | ビルド座席アドレスの台帳照合・取得 | `tools/address_ledger check [listing ...]` / `get <seat>` / `emit-rhio <listing> <outdir>` / `check-size <listing> <start> <end> <seat>` |
+
+mkkjdict の入力辞書データは各自のライセンスに従います
+（SKK-JISYO.S 由来の KJDICT は GPL-2.0-or-later として
+隔離同梱。[KJDICT 辞書形式](kjdict-format.md) 参照）。
+
+## 変換・検証・その他
+
+### bascvt
+
+TinyBASIC（TBC/TBI）と Small-C（SCC/SCI）の共通部分集合の
+双方向変換。部分集合外は黙って落とさずコメントマーカー＋
+レポートに残し、終了コード 1 になります。
+
+```
+tools/bascvt to-c  INPUT.tb OUTPUT.c
+tools/bascvt to-tb INPUT.c  OUTPUT.tb
+```
+
+レポートは `OUTPUT.report.txt` と標準出力へ。
+
+### dualdrive
+
+2 層リモートデバッガ用の 2 インスタンスセッション駆動
+（xmil 2 台を PTY ヌルモデムで接続、故障注入モード付き）。
+
+```
+tools/dualdrive MODE CORE SYSDIR HOSTD88 TARGETD88 \
+    HOSTKEYS TARGETKEYS EVIDPREFIX TIMEOUT_S
+```
+
+MODE は clean / garbage / flip / drop。
+
+### ppm2png
+
+バイナリ PPM（P6）を標準ライブラリだけで PNG に変換します
+（エミュレータのスクリーンショット用）。
+
+```
+tools/ppm2png in.ppm out.png
+```
+
+### check-rom-ledger
+
+リポジトリ内の全バイナリが `tools/rom-ledger.tsv` に
+登録済みか（ハッシュ一致含む）を検査します。CI で実行。
+
+```
+tools/check-rom-ledger
+```
+
+### smoke-check
+
+ビルド成果物と同梱イメージの最小限の健全性検査。CI で実行。
+
+```
+tools/smoke-check
+```
+
+### contract-check.sh
+
+インターフェース契約（`tools/contract-manifest.txt`）との
+照合。シェルスクリプトのため拡張子が残っています。
+
+```
+tools/contract-check.sh
+```
+
+## データファイル（コマンドではないもの）
+
+- `tools/address-ledger.json` ― 座席アドレス台帳
+  （address_ledger が読む）。
+- `tools/contract-manifest.txt` / `tools/contract-changes.md` ―
+  契約ベースラインと変更記録。
+- `tools/rom-ledger.tsv` ― バイナリ出自台帳。
+- `tools/stub-template.bin` ― genstub の入力テンプレート。
+- `tools/dualrun.c` ― dualdrive が使う xmil 起動用 C ソース。

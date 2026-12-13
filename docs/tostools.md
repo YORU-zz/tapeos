@@ -1,21 +1,21 @@
 # tostools（ホスト側 .d88 イメージ操作 CLI）
 
-`tools/tostools.py` は、ホスト側（PC やスマホの Termux など）から
+`tools/tostools` は、ホスト側（PC やスマホの Termux など）から
 TapeOS の .d88 ディスクイメージを直接読み書きする一般ツールです。
-mtools に倣ったサブコマンド方式で、ビルド専用の putfile.py /
-putfiles.py と違い、既存イメージをその場で編集できます。
+mtools に倣ったサブコマンド方式で、ビルド専用の putfile /
+putfiles と違い、既存イメージをその場で編集できます。
 
 Python 3 があれば動きます（追加ライブラリ不要）。
 
 ## 使い方
 
 ```
-python3 tools/tostools.py dir    <image.d88>
-python3 tools/tostools.py info   <image.d88>
-python3 tools/tostools.py get    <image.d88> <NAME> [outfile|-]
-python3 tools/tostools.py put    <image.d88> <file> [NAME] [--load 0x4000] [--replace]
-python3 tools/tostools.py del    <image.d88> <NAME>
-python3 tools/tostools.py create <image.d88> [--legacy] [--force]
+tools/tostools dir    <image.d88>
+tools/tostools info   <image.d88>
+tools/tostools get    <image.d88> <NAME> [outfile|-]
+tools/tostools put    <image.d88> <file> [NAME] [--load 0x4000] [--replace]
+tools/tostools del    <image.d88> <NAME>
+tools/tostools create <image.d88> [--legacy] [--force]
 ```
 
 - `dir`：目録一覧（名前・サイズ・ロードアドレス・開始レコード）と
@@ -54,8 +54,8 @@ TOSD 目録を持たないイメージへの書き込みは拒否します。
 
 ```
 cp images/shell.d88 mydisk.d88;
-python3 tools/tostools.py put mydisk.d88 myprog.bin MYPROG --load 0x4000;
-python3 tools/tostools.py dir mydisk.d88;
+tools/tostools put mydisk.d88 myprog.bin MYPROG --load 0x4000;
+tools/tostools dir mydisk.d88;
 ```
 
 あとは mydisk.d88 で起動して `r myprog` / `g 4000` です。

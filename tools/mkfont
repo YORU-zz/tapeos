@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3
 """Convert the Misaki font (BDF) into TapeOS's on-disk font file.
 
 Source font: Misaki Gothic, from the official distribution
@@ -31,7 +31,7 @@ JIS X 0208 via EUC-JP (two bytes A1..FE) is composited into the
 lands on cell row (FONT_ASCENT - yoff - height), its left column
 on cell column xoff. Bits are MSB-first.
 
-usage: mkfont.py <misaki_gothic.bdf> [out.fnt]
+usage: mkfont <misaki_gothic.bdf> [out.fnt]
 """
 import re
 import sys

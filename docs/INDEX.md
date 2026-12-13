@@ -17,6 +17,8 @@ TapeOS の公開文書の一覧です。目的別に並べています。
   シェル入りの起動ディスクに自分のファイルを入れる手順。
 - [tostools](tostools.md) ― ホスト側から .d88 イメージの
   目録表示・ファイル追加／取り出し／削除を行う CLI。
+- [ホストツール リファレンス](host-tools.md) ― tools/ 配下の
+  ホスト側コマンド全件（putfiles の --rawname 等を含む）。
 - [Tiny UNI DISK](uni-disk.md) ― 全部入りイメージ images/uni.d88
   の収録物一覧と、容量による取捨選択の記録。
 - [コマンド別 .d88 収録ガイド](disk-inclusion-guide.md) ―

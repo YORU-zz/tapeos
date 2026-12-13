@@ -1,8 +1,8 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3
 """Insert several files into a blank full-format TapeOS
 (TOSD) D88 image at once.
 
-tapeos/tools/putfile.py writes a fresh directory holding
+tapeos/tools/putfile writes a fresh directory holding
 exactly one entry and refuses a non-blank directory, which
 is the safe behaviour for its one-file use; development
 disks need several files at once, so this sibling writes
@@ -20,8 +20,16 @@ the medium end (1280) so legacy tools see a full disk,
 index sector at record 40 holds "TOSF" with the single
 free extent that remains after the inserted files.
 
-usage: putfiles.py <image.d88> [--fs1] <file> <NAME> <loadaddr>
+usage: putfiles <image.d88> [--fs1] [--append] [--rawname]
+                    <file> <NAME> <loadaddr>
                     [<file> <NAME> <loadaddr> ...]
+
+Names are stored upper-case by default.  With --rawname the
+name is stored exactly as given; note that TOS name lookup
+folds to upper case on several paths, so a lower-case name
+may not be reachable by name from the shell - --rawname is
+an escape hatch for consumers that scan the directory for an
+exact match (e.g. the SCMCORE loader).
 
 With --append the image must already carry a TOSD directory
 (e.g. a two-stage shell disk holding TOSBODY): the files are
@@ -160,16 +168,20 @@ def main():
     args = sys.argv[2:]
     fs1 = False
     append = False
-    while args and args[0] in ("--fs1", "--append"):
+    rawname = False
+    while args and args[0] in ("--fs1", "--append", "--rawname"):
         if args[0] == "--fs1":
             fs1 = True
-        else:
+        elif args[0] == "--append":
             append = True
+        else:
+            rawname = True
         args = args[1:]
     specs = []
     assert len(args) % 3 == 0, "arguments must be file/NAME/load triples"
     for i in range(0, len(args), 3):
-        specs.append((args[i], args[i + 1].upper(), int(args[i + 2], 0)))
+        specs.append((args[i], args[i + 1] if rawname else args[i + 1].upper(),
+                      int(args[i + 2], 0)))
     if fs1:
         assert len(specs) <= 127, "FS1 directory holds at most 127 files"
     else:
