@@ -100,6 +100,8 @@ rd_mmstart      equ     FRONT_CELL + 30     ; chain head (1B)
 rd_reqback      equ     FRONT_CELL + 31     ; requested backing (1B)
 fw_load         equ     FRONT_CELL + 32     ; FS_WRITE/ALLOC recorded load
                                         ; address (2B, roadmap 110)
+fr_ovr          equ     FRONT_CELL + 34     ; R load-address override
+                                        ; (2B, roadmap 83; 0 = none)
         ENDIF
 ; Roadmap 121: EMM pool. The driver body is a boot-loaded
 ; resident module at EP_DRVBASE (see epadr.inc / epool.z80);

@@ -145,15 +145,26 @@ cmd_fdwrite:
         call    C_PRTMSG
         jp      shell_loop
 
-; R name - load a disk file to its recorded load address.
+; R name [addr] - load a disk file to its recorded load
+; address, or to addr when given (roadmap 83: load to an
+; address other than the recorded one; then G addr runs it).
 ; The final partial sector goes through DIRBUF so exactly
 ; <size> bytes land in memory (same semantics as tape TDAT).
 cmd_fdread:
         call    skip_sp
         call    parse_name
         jp      c, err_exit
+        call    skip_sp
+        call    parse_hex               ; optional override
+        jr      c, frd_load
+        ld      (fr_ovr), de
+frd_load:
         call    SVC_FS_LOAD
-        jp      c, err_exit
+        jr      nc, frd_ok
+        ld      hl, 0                   ; drop a stale override
+        ld      (fr_ovr), hl
+        jp      err_exit
+frd_ok:
         call    prt_name
         ld      hl, msg_tload           ; " LOADED"
         call    C_PRTMSG

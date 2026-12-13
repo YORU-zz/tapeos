@@ -161,6 +161,10 @@ fr_rem:
         db      0
 fr_full:
         db      0
+        IF      NOT DEFINED FRONT_SEPARATE
+fr_ovr:                         ; roadmap 83: R override (0 = none)
+        dw      0
+        ENDIF
 ; The kf_* kanji work area and font data used to live here;
 ; they moved into the KANJI TOSD program (roadmap 26 -
 ; the shell's K command was demoted to a disk program).

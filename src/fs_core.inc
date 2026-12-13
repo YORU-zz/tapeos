@@ -1290,6 +1290,18 @@ fr_load_byname:
         ld      de, fr_start
         ld      bc, 6
         ldir
+        ; roadmap 83: a load-address override (R name addr)
+        ; replaces the recorded address; consumed here so a
+        ; later plain load is unaffected. 0 = none (the boot
+        ; clear of the shared cells establishes it).
+        ld      hl, (fr_ovr)
+        ld      a, h
+        or      l
+        jr      z, fr_noovr
+        ld      (fr_ptr), hl
+        ld      hl, 0
+        ld      (fr_ovr), hl
+fr_noovr:
         ld      hl, (fr_start)
         ld      (fr_rec), hl
         ld      hl, (fr_size)

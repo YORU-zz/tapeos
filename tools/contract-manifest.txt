@@ -16,8 +16,8 @@
 # --- IOCS jump-table templates (36 entries x JP = 108 bytes) in the
 # canonical X1 monitor builds. Offset = iocs_template address -
 # LOADADDR, taken from each build's pasmo listing.
-IOCS build/tapeos-shell.bin 5957 580b65c2d68c85cb18bb33c5a2562dd50f1133c7c5c1072413c240993c47b34d 108
-IOCS build/tapeos-4800.bin 6103 d8a1da349b257e3768e24a7f2f26a676d4eb20faaf6aadfbe692b257fbd4f6a8 108
+IOCS build/tapeos-shell.bin 5973 1c0326e313d65ad61c305eea1d450d6964368fce28f866824cd410d88ce57842 108
+IOCS build/tapeos-4800.bin 6139 461bac947296d3651c5a65ebaf737276716d0b9e88a0a3ef35ad1f26ffbc407c 108
 
 # --- Interface constants (equates). Values in decimal.
 EQU src/common.inc I_INKEY 0

@@ -2017,6 +2017,10 @@ RAMDISK→媒体の2段（EMM が無いため黄金コピーは無し。RAMDISK 
   の記録ロードアドレス。PC-8801／MZ-80B は FRONT_CELL+13。
   呼出し直前に設定する規約は他の fw_* と同じで、ブート初期化の
   対象外）。
+  +34 fr_ovr（2 バイト、ロードマップ 83。R コマンドの記録外
+  読込アドレス。0＝指定なしで記録アドレスへ読む。FS_LOAD が
+  消費して 0 に戻す。PC-8801／MZ-80B は FRONT_CELL+15。
+  ブート時の共有セルクリアが 0 を確立する）。
 - **前面の制約**：前面ファイル（shell.inc、cmd_core.inc、cmd_media.inc、
   cmd_mem.inc、cmd_tape.inc、cmd_date.inc、helpers.inc、data_x1.inc）は核のコード
   ラベルを直接呼ばない。核への呼出しはサービス表（SVC_*）と IOCS 席
