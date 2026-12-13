@@ -1,0 +1,83 @@
+{
+ "comment": "Explicit address ledger: build seats whose addresses are contract, not link results. The build takes seat addresses from here and verifies the assembled symbols match; a mismatch fails the build instead of silently following the listing. Moving a seat = editing this file, which is a class-B-or-above interface change (see docs/interface-spec.md section 2.10). Link-time symbol exports between a base binary and its overlays (tools/mkovlbase.py, mklibtab.py, mkclibtab.py, mkrdbg.py) are deliberately NOT ledgered: those addresses move with every base change by design.",
+ "seats": [
+  {
+   "address": "0xE933",
+   "listing": "build/tapeos-shell.lst",
+   "machine": "X1",
+   "name": "rhiobuf",
+   "note": "ep56 remote debugger RHIO frame buffer (0xE933-0xE9B2). Was the shell resident Scheme seat, removed in roadmap 163-S1. Declared in src/machine_x1.inc; RHIO/RHFMT assembly takes BUF from this ledger.",
+   "size": 128,
+   "symbol": "RHIOBUF",
+   "listing_aliases": [
+    "build/tapeos.lst"
+   ]
+  },
+  {
+   "address": "0x367C",
+   "listing": "build/tapeos-shell.lst",
+   "machine": "X1",
+   "name": "cursor-hook",
+   "note": "CONOUT per-character hook entry in the shell body (src/serial_x1.inc, a bare RET). RHFMT's origin is the byte after it (0x367D). This is a label inside the body, so any shell change that shifts it must update this entry in the same change (class B); the build fails on drift instead of silently re-seating RHFMT.",
+   "size": 1,
+   "symbol": "cursor_hook",
+   "listing_aliases": [
+    "build/tapeos.lst"
+   ]
+  },
+  {
+   "address": "0xD000",
+   "listing": "build/epool.lst",
+   "machine": "X1",
+   "name": "ep-table",
+   "note": "EPOOL resident module base / EMM pool table (EP_DRVBASE). IOCS EPADR returns this address.",
+   "size": 28,
+   "symbol": "ep_table"
+  },
+  {
+   "address": "0xD01C",
+   "listing": "build/epool.lst",
+   "machine": "X1",
+   "name": "nm-table",
+   "note": "Name-reference table directly behind ep_table (NM_TAB_OFF = 28, roadmap 140). IOCS NMADR returns this address.",
+   "size": null,
+   "symbol": "nm_table"
+  },
+  {
+   "address": "0xE180",
+   "listing": null,
+   "machine": "X1",
+   "name": "gtledit-x1",
+   "note": "GTLEDIT line-editing engine seat (roadmap 175), passed to pasmo as --equ GTLED_SEAT from this ledger. Size is the smallest-seat cap (PC-8801) enforced in src/gtledit.z80.",
+   "size": 352,
+   "symbol": "GTLED_SEAT"
+  },
+  {
+   "address": "0xE1A0",
+   "listing": null,
+   "machine": "PC-8801",
+   "name": "gtledit-pc88",
+   "note": "GTLEDIT seat on PC-8801 (smallest seat, sets the 352-byte cap).",
+   "size": 352,
+   "symbol": "GTLED_SEAT"
+  },
+  {
+   "address": "0xC180",
+   "listing": null,
+   "machine": "MZ-80B/80K",
+   "name": "gtledit-mz",
+   "note": "GTLEDIT seat on MZ (IOCS base 0xC400).",
+   "size": 352,
+   "symbol": "GTLED_SEAT"
+  },
+  {
+   "address": null,
+   "listing": "build/shell-front-pc88.lst",
+   "machine": "PC-8801",
+   "name": "gv-trampoline-pc88",
+   "note": "GVRAM trampoline stub copied to 0xBF00 at runtime; only its size is contract (must fit below KIMG 0xBFA0, so <= 160 bytes). Its link address floats with the front, so no fixed address is declared; the pc88-stage3 build checks the size through this ledger's cap.",
+   "size": 160,
+   "symbol": "gv_code"
+  }
+ ]
+}
