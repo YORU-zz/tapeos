@@ -58,9 +58,15 @@
 ; trailer flags are 06h and the TOSD load address records
 ; the origin.
 ;
+; Drive selection (roadmap 133): SRC and OUT each take
+; an optional drive token before the name (0 = FD,
+; 1 = RAMDISK; default FD, OUT defaults to SRC's drive),
+; in the prompts and in the argument form alike, so
+; mixed FD/RAMDISK assembly works.  A source file
+; literally named "0" or "1" can no longer be named
+; when an OUT follows (the REN rule).
+;
 ; Documented limitations (this implementation):
-;   - FD only (drive 0). EDAS's RAMDISK drive selection
-;     is not carried over.
 ;   - No IXH/IXL/IYH/IYL or undocumented opcodes, no
 ;     macros or conditional assembly, no * or / in
 ;     expressions (same expression limits as EDAS).
@@ -92,6 +98,8 @@ C_CRLF          equ     IOCS_BASE + 3 * 4
 C_GETLIN        equ     IOCS_BASE + 3 * 5
 C_DREAD         equ     IOCS_BASE + 3 * 15
 C_DWRITE        equ     IOCS_BASE + 3 * 16
+C_RREAD         equ     IOCS_BASE + 3 * 24
+C_RWRITE        equ     IOCS_BASE + 3 * 25
 C_MINFO         equ     IOCS_BASE + 3 * 31
 
 ; ---- fixed work areas (RAM only, not part of the binary) ----
@@ -159,25 +167,64 @@ na_start:
         call    get_argc
         or      a
         jr      z, na_prompt
+        ; Argument grammar (roadmap 133): [SDRV] SRC
+        ; [[ODRV] OUT], where a drive token is an exact
+        ; "0" (FD) or "1" (RAMDISK).  OUT's drive
+        ; defaults to SRC's.  A drive token is only
+        ; recognised when another token follows it.
+        ld      (arg_cnt), a
         xor     a
-        call    arg_nth                 ; hl = argv[0]
+        ld      (arg_pos), a
+        ld      (src_drv), a
+        ld      (out_drv), a
+        ld      (out_flag), a
+        ld      a, (arg_cnt)
+        cp      2
+        jr      c, na_asrc
+        xor     a
+        call    arg_is_drv
+        jr      nc, na_asrc
+        ld      a, (drv_tmp)
+        ld      (src_drv), a
+        ld      (out_drv), a
+        ld      a, 1
+        ld      (arg_pos), a
+na_asrc:
+        ld      a, (arg_pos)
+        call    arg_nth                 ; hl = SRC
         ld      de, name_src
         call    name_copy
-        call    get_argc
+        ld      a, (arg_pos)
+        inc     a
+        ld      (arg_pos), a
+        ld      b, a
+        ld      a, (arg_cnt)
+        cp      b
+        jr      c, na_go                ; no OUT: asm only
+        jr      z, na_go
+        sub     b                       ; tokens remaining
         cp      2
-        jr      c, na_aonly
-        ld      a, 1
-        call    arg_nth                 ; hl = argv[1]
+        jr      c, na_aout
+        ld      a, (arg_pos)
+        call    arg_is_drv
+        jr      nc, na_aout
+        ld      a, (drv_tmp)
+        ld      (out_drv), a
+        ld      a, (arg_pos)
+        inc     a
+        ld      (arg_pos), a
+na_aout:
+        ld      a, (arg_pos)
+        call    arg_nth                 ; hl = OUT
         ld      de, name_out
         call    name_copy
         ld      a, 1
         ld      (out_flag), a
         jr      na_go
-na_aonly:
-        xor     a
-        ld      (out_flag), a
-        jr      na_go
 na_prompt:
+        xor     a
+        ld      (src_drv), a
+        ld      (out_drv), a
         ld      hl, msg_srcp
         call    C_PRTMSG
         ld      hl, linebuf
@@ -186,6 +233,9 @@ na_prompt:
         or      a
         ret     z                       ; empty: back to shell
         ld      hl, linebuf
+        call    parse_drv_name          ; a = drive
+        ld      (src_drv), a
+        ld      (out_drv), a
         ld      de, name_src
         call    name_copy
         ld      hl, msg_outp
@@ -197,6 +247,10 @@ na_prompt:
         or      a
         jr      z, na_go
         ld      hl, linebuf
+        call    parse_drv_name          ; carry = prefix
+        jr      nc, na_pout
+        ld      (out_drv), a
+na_pout:
         ld      de, name_out
         call    name_copy
 na_go:
@@ -234,6 +288,56 @@ nc_pl:
 nc_dn:
         xor     a
         ld      (de), a
+        ret
+
+; arg_is_drv: A = argument index -> carry set when the
+; argument is an exact "0" or "1" drive token, with the
+; value in (drv_tmp).  Carry clear otherwise.
+arg_is_drv:
+        call    arg_nth
+        jr      c, aid_no               ; out of range
+        ld      a, (hl)
+        sub     '0'
+        cp      2
+        jr      nc, aid_no
+        ld      (drv_tmp), a
+        inc     hl
+        ld      a, (hl)
+        cp      021h                    ; token must end here
+        jr      nc, aid_no
+        scf
+        ret
+aid_no:
+        or      a                       ; clear carry
+        ret
+
+; parse_drv_name: HL = prompt answer.  An optional
+; leading "0 " / "1 " drive prefix is consumed: A =
+; drive and carry set.  Without a prefix A = 0, carry
+; clear and HL is unchanged.  Either way HL points at
+; the name for name_copy.
+parse_drv_name:
+        ld      a, (hl)
+        sub     '0'
+        cp      2
+        jr      nc, pdn_no
+        inc     hl
+        ld      a, (hl)
+        cp      ' '
+        jr      z, pdn_yes
+        cp      009h                    ; TAB
+        jr      z, pdn_yes
+        dec     hl
+pdn_no:
+        xor     a
+        ret
+pdn_yes:
+        dec     hl
+        ld      a, (hl)
+        sub     '0'
+        inc     hl
+        inc     hl                      ; past digit + blank
+        scf
         ret
 
 ; ---------------------------------------------------------------
@@ -302,7 +406,8 @@ pd_out:
         jp      C_CONOUT
 
 ; ---------------------------------------------------------------
-; TOSD file layer (FD only). Format per reloc-plan section
+; TOSD file layer (FD / RAMDISK, (fs_drv)). Format per
+; reloc-plan section
 ; 2.3: directory sector at record 32, entries of 16 bytes
 ; from +16 (name 10 space-padded, +10 start record LE16,
 ; +12 size LE16, +14 load address LE16), +6 = next free
@@ -310,7 +415,8 @@ pd_out:
 ; ---------------------------------------------------------------
 
 ; ---------------------------------------------------------------
-; TOSD file layer (FD only). Format per reloc-plan section
+; TOSD file layer (FD / RAMDISK, (fs_drv)). Format per
+; reloc-plan section
 ; 2.3: directory sector at record 32, entries of 16 bytes
 ; from +16 (name 10 space-padded, +10 start record LE16,
 ; +12 size LE16, +14 load address LE16), +6 = next free
@@ -324,29 +430,49 @@ pd_out:
 ; old extent back, insert-only - DEL merges, REBUILD
 ; canonicalises), 2 = FS1 with a damaged index (save_file
 ; refuses; run REBUILD). Directory search pages over all
-; directory blocks (FS1 FD: 8 blocks / 127 entries).
+; directory blocks (FS1: 8 blocks / 127 entries on both
+; drives, roadmap 256).  Directory blocks sit at record
+; 32+ on FD and block 0+ on the RAMDISK; MINFO supplies
+; the effective descriptor for either drive.
 ; ---------------------------------------------------------------
 
+; blk_read / blk_write: DE = record/block, HL = buffer,
+; on (fs_drv): 0 = FD (DREAD/DWRITE), 1 = RAMDISK
+; (RREAD/RWRITE).  Carry = error, as IOCS.
+blk_read:
+        ld      a, (fs_drv)
+        or      a
+        jp      z, C_DREAD
+        jp      C_RREAD
+blk_write:
+        ld      a, (fs_drv)
+        or      a
+        jp      z, C_DWRITE
+        jp      C_RWRITE
+
 ; dir_load_n / dir_save_n: NDIRBUF <-> directory block
-; (dirblk) (record DIRREC + dirblk).
+; (dirblk) of (fs_drv) (FD record DIRREC + dirblk,
+; RAMDISK block dirblk).
 dir_load_n:
-        ld      a, (dirblk)
-        ld      e, a
-        ld      d, 0
-        ld      hl, DIRREC
-        add     hl, de
-        ex      de, hl
+        call    dir_rec
         ld      hl, NDIRBUF
-        jp      C_DREAD
+        jp      blk_read
 dir_save_n:
+        call    dir_rec
+        ld      hl, NDIRBUF
+        jp      blk_write
+; dir_rec: DE = record/block of directory block (dirblk)
+dir_rec:
         ld      a, (dirblk)
         ld      e, a
         ld      d, 0
+        ld      a, (fs_drv)
+        or      a
+        ret     nz                      ; RAMDISK: block = dirblk
         ld      hl, DIRREC
         add     hl, de
         ex      de, hl
-        ld      hl, NDIRBUF
-        jp      C_DWRITE
+        ret
 
 ; dir_load: establish the layer state (fs_begin): read
 ; directory block 0, validate it via MINFO (IOCS #31)
@@ -358,7 +484,7 @@ dir_load:
         ld      (dirblk), a
         call    dir_load_n
         jr      c, dl_bad
-        xor     a                       ; MINFO: a = drive (FD)
+        ld      a, (fs_drv)             ; MINFO: a = drive
         ld      hl, NDIRBUF
         call    C_MINFO
         jr      c, dl_bad
@@ -371,9 +497,11 @@ dl_bad:
 ; NDIRBUF. Copies the effective fields into the fs_*
 ; variables and determines (fs_mode): 0 = legacy,
 ; 1 = FS1, 2 = FS1 read-only (a guard failed). The +5
-; sane-value rule: a generation-2 FD header must say 8;
-; generation 1 has no +5 semantics and counts as 1
-; block. (FD only: the sane value is always 8.)
+; sane-value rule: a generation-2 header must say 8
+; (both drives, roadmap 256); generation 1 has no +5
+; semantics and counts as 1 block, with MINFO having
+; filled +8..15 with the drive's conventional values
+; (FD data 48 / 1280, RAMDISK data 1 / RINIT count).
 fs_setup:
         ld      hl, (NDIRBUF + 8)
         ld      (fs_dstart), hl
@@ -387,12 +515,9 @@ fs_setup:
         cp      2
         jr      z, fss_g2
         ; generation 1: one directory block, legacy layout
+        ; (descriptor fields already hold MINFO's values)
         ld      a, 1
         ld      (fs_nblk), a
-        ld      hl, FDDATA0
-        ld      (fs_dstart), hl
-        ld      hl, FDMAXREC
-        ld      (fs_cap), hl
         jr      fss_leg
 fss_g2:
         ld      a, (NDIRBUF + 14)
@@ -424,7 +549,7 @@ fss_ro:
 idx_load:
         ld      de, (fs_idxrec)
         ld      hl, NIDXBUF
-        call    C_DREAD
+        call    blk_read
         ret     c
         ld      hl, idx_magic
         ld      de, NIDXBUF
@@ -444,7 +569,7 @@ ixl_bad:
 idx_save:
         ld      de, (fs_idxrec)
         ld      hl, NIDXBUF
-        jp      C_DWRITE
+        jp      blk_write
 
 ; idx_check: NIDXBUF sanity (spec 3.7, both parts:
 ; structural sanity of the extent list, then the
@@ -876,7 +1001,7 @@ sv_alloc:
         ld      (sv_rec), hl
         ld      de, (sv_need)
         add     hl, de
-        ld      de, FDMAXREC
+        ld      de, (fs_cap)
         or      a
         sbc     hl, de
         jp      nc, sv_diskfull         ; beyond the medium
@@ -999,7 +1124,7 @@ sv_wlp:
         jr      z, sv_filled
         ld      de, (sv_cur)
         ld      hl, (sv_ptr)
-        call    C_DWRITE
+        call    blk_write
         jp      c, sv_ioerr
         ld      hl, (sv_ptr)
         ld      de, 256
@@ -1042,7 +1167,11 @@ sv_nm:
         call    dir_save_n              ; (dirblk) = entry block
         jp      c, sv_ioerr
         ; force the D88 driver to flush the directory track
-        ; (same trick as the shell's W: read record 0)
+        ; (same trick as the shell's W: read record 0; FD
+        ; only, the RAMDISK needs no flush)
+        ld      a, (fs_drv)
+        or      a
+        ret     nz
         ld      de, 0
         ld      hl, NSECBUF
         call    C_DREAD
@@ -1090,7 +1219,7 @@ rd_char:
         ; refill the sector buffer
         ld      de, (src_rec)
         ld      hl, NSECBUF
-        call    C_DREAD
+        call    blk_read
         jr      c, rc_eof               ; read error: as EOF
         ld      hl, (src_rec)
         inc     hl
@@ -3956,6 +4085,8 @@ rp_lp:
 ; assemble: locate the source, iterate pass 1 to a
 ; stable symbol table, run pass 2, compose and save.
 assemble:
+        ld      a, (src_drv)
+        ld      (fs_drv), a
         call    dir_load
         ld      hl, name_src
         ld      (find_name), hl
@@ -4019,6 +4150,8 @@ asm_save:
         ld      a, (out_flag)
         or      a
         ret     z
+        ld      a, (out_drv)
+        ld      (fs_drv), a
         jp      save_file
 asm_nosrc:
         ld      hl, msg_nosrc
@@ -4334,6 +4467,12 @@ sv_rec:         ds      2
 sv_eblk:        ds      1
 sv_old:         ds      2
 dirblk:         db      0
+fs_drv:         db      0               ; current file-layer drive
+src_drv:        db      0               ; SRC drive (0 FD, 1 RAMDISK)
+out_drv:        db      0               ; OUT drive
+arg_cnt:        db      0
+arg_pos:        db      0
+drv_tmp:        db      0
 fs_mode:        db      0
 fs_nblk:        db      1
 fs_dstart:      dw      0

@@ -306,7 +306,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 |---|---|---|---|
 | EDAS | 行エディタ＋アセンブラ | dev.d88、edas.d88 | [programs/edas.md](programs/edas.md) |
 | EDASR | EDAS の TOSR 版（自己再配置版） | —（公開イメージは未確認） | [programs/edasr.md](programs/edasr.md) |
-| NEWASM | アセンブラ単体 | —（公開イメージは未確認） | [programs/newasm.md](programs/newasm.md) |
+| NEWASM | アセンブラ単体 | uni.d88 | [programs/newasm.md](programs/newasm.md) |
 | DISASM | 逆アセンブラ | disasm.d88 | [programs/disasm.md](programs/disasm.md) |
 | EDIS | EDAS 内蔵の逆アセンブラ（モジュール） | EDAS に内蔵 | [programs/edis.md](programs/edis.md) |
 | MCED | モードレス Emacs 風エディタ | mced.d88 | [programs/mced.md](programs/mced.md) |
@@ -331,7 +331,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 
 ### NEWASM：アセンブラ単体
 
-- エディタを持たないアセンブラ単体です。`SRC:`（ソースファイル）／`OUT:`（出力ファイル。空欄＝保存なし）の2項目だけを聞いてアセンブルします。起動引数 `g 4000 ソース名 [出力名]` を付けるとプロンプトなしにアセンブルします（出力名を省くと保存しません）。EDAS とは別実装で、EDAS に無い RLD／RRD、ブロック IN／OUT、IM 命令も実装しています。
+- エディタを持たないアセンブラ単体です。`SRC:`（ソースファイル）／`OUT:`（出力ファイル。空欄＝保存なし）の2項目だけを聞いてアセンブルします。起動引数 `g 4000 [ドライブ] ソース名 [[ドライブ] 出力名]` を付けるとプロンプトなしにアセンブルします（出力名を省くと保存しません）。ドライブは `0`＝FD、`1`＝RAMDISK で、ソースと出力で別々に指定できます（混在可、省略時は FD／ソース側。プロンプトでも `SRC: 1 名前` の形で指定できます）。EDAS とは別実装で、EDAS に無い RLD／RRD、ブロック IN／OUT、IM 命令も実装しています。
 - 詳細：[programs/newasm.md](programs/newasm.md)
 
 ### DISASM：逆アセンブラ
