@@ -142,6 +142,8 @@ PASMO="$PASMO" python3 tools/mkreloc.py tapeos.z80 machine_x1.inc \
 "$PASMO" src/fdir.z80 build/fdir.bin build/fdir.lst
 "$PASMO" src/fcopy.z80 build/fcopy.bin build/fcopy.lst
 "$PASMO" src/fnew.z80 build/fnew.bin build/fnew.lst
+"$PASMO" src/mktosd.z80 build/mktosd.bin build/mktosd.lst
+"$PASMO" src/mktosd_pc88.z80 build/mktosd-pc88.bin
 "$PASMO" src/awk.z80 build/awk.bin build/awk.lst
 "$PASMO" src/sed.z80 build/sed.bin build/sed.lst
 "$PASMO" src/grep.z80 build/grep.bin build/grep.lst
@@ -311,7 +313,8 @@ python3 tools/putfiles.py build/shell.d88 --fs1 \
     src/KANJI.TXT KANJI.TXT 0 \
     build/rmm.bin RMM 0x4000 \
     build/blink.bin BLINK 0x4000 \
-    build/keymon.bin KEYMON 0x4000
+    build/keymon.bin KEYMON 0x4000 \
+    build/mktosd.bin MKTOSD 0x4000
 python3 tools/mkd88.py build/bootstub.bin build/fd.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles.py build/fd.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
@@ -322,6 +325,7 @@ python3 tools/putfiles.py build/fd.d88 --fs1 \
     build/fdir.bin FDIR 0x4000 \
     build/fcopy.bin FCOPY 0x4000 \
     build/fnew.bin FNEW 0x4000 \
+    build/mktosd.bin MKTOSD 0x4000 \
     build/argtest.bin ARGTEST 0x4000
 python3 tools/mkd88.py build/bootstub.bin build/mced.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles.py build/mced.d88 --fs1 \

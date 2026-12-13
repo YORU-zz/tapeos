@@ -1,0 +1,877 @@
+; mktosd.z80 - MKTOSD: make a bootable TapeOS FD on the
+; machine (roadmap 92). Load 0x4000 (R MKTOSD, G 4000).
+;
+; Until now a bootable disk could only be made on the
+; host (tools/mkd88.py + putfiles.py in build.sh): the
+; IPL header sector, the two-stage boot stub in the
+; system area (records 0..31) and the TOSD files the
+; stub and the nucleus load at boot (TOSBODY, SHELL,
+; and on the X1 EPOOL / GTLEDIT) were all host-side
+; work. MKTOSD moves that to the machine so a real
+; user can hand a real floppy to another real user:
+;
+;   1. Start with the boot disk inserted (the source).
+;      MKTOSD reads the whole system area and the boot
+;      files into RAM staging (0x6000..0xC000; only the
+;      non-zero system records are packed, with a
+;      32-bit bitmap). The source must look like a
+;      two-stage boot disk: the stub's 'TGT' marker in
+;      the system area, TOSBODY and SHELL in the
+;      directory. EPOOL, GTLEDIT and MKTOSD itself are
+;      copied when present (and when they fit), so the
+;      new disk is a full citizen and can make the
+;      next one.
+;   2. Swap in the target disk and press ENTER. The
+;      target is ERASED completely; that is confirmed
+;      at a SURE (Y/N)? prompt before anything is
+;      written (the FNEW rule).
+;   3. MKTOSD writes the system area, initializes a
+;      fresh FS1 directory (spec 3.7: directory blocks
+;      32..39, free index at 40, data from 48 - the
+;      same layout dir_init makes, so this also covers
+;      the MKFS ground for boot disks), writes the
+;      boot files, then reads everything back and
+;      compares it against the staging copy.
+;
+; Argument form (roadmap 82): G 4000 Y answers the
+; erase confirmation in advance. The disk-swap ENTER
+; is media handling, not an input item, so it always
+; waits on the console (the FCOPY rule). With no
+; arguments MKTOSD is fully interactive.
+;
+; Machines: the X1 and the PC-8801, the two targets
+; whose FD boot path is the two-stage system-area
+; layout above (spec 5.7). The MZ targets boot from
+; tape / ROM IPL, not from an FD system area, so
+; there is no MZ variant; their medium maker is
+; MKTAPE (roadmap 95). The PC-8801 variant
+; (mktosd_pc88.z80) is the same source: both machines
+; keep the IOCS table at 0xE400 and the same record
+; layout, and the system area is copied verbatim, so
+; a disk made on one machine is that machine's disk.
+;
+; Assemble from the tapeos/ directory.
+
+IOCS_BASE       equ     0e400h
+DIRBUF          equ     05800h
+IDXBUF          equ     05900h
+SECBUF          equ     05a00h
+STAGE           equ     06000h
+STAGE_END       equ     0c000h  ; below the PC88 nucleus
+                                ; (0xc100) and the X1 EPOOL
+                                ; seat (0xd000)
+NFILES          equ     5       ; TOSBODY SHELL + 3 optional
+
+        org     04000h
+        jp      mk_main
+
+        include "src/fs1prog.inc"
+
+mk_main:
+        ld      hl, msg_banner
+        call    C_PRTMSG
+        ; argument Y = erase confirmation given
+        xor     a
+        ld      (mk_sure), a
+        call    get_argc
+        or      a
+        jp      z, mk_src
+        xor     a
+        call    arg_nth
+        jp      c, mk_src
+        ld      a, (hl)
+        cp      'Y'
+        jp      z, mk_sure1
+        cp      'y'
+        jp      nz, mk_src
+mk_sure1:
+        ld      a, 1
+        ld      (mk_sure), a
+mk_src:
+        xor     a
+        ld      (fs_drv), a             ; FD
+        call    fs_begin
+        jp      c, mk_notosd
+        ld      a, (fs_mode)
+        cp      2
+        jp      z, mk_damaged
+        ld      hl, STAGE
+        ld      (stage_ptr), hl
+        ; ---- stage the system area (records 0..31) ----
+        ld      hl, sysbits
+        ld      b, 4
+mk_zb:
+        ld      (hl), 0
+        inc     hl
+        djnz    mk_zb
+        xor     a
+        ld      (mk_rec), a
+mk_syslp:
+        ld      a, (mk_rec)
+        ld      e, a
+        ld      d, 0
+        ld      hl, SECBUF
+        call    C_DREAD
+        jp      c, mk_ioerr
+        ld      hl, SECBUF
+        call    is_zero256
+        jp      z, mk_sysnx             ; zero record: bit off
+        call    set_sysbit
+        ld      hl, (stage_ptr)
+        call    stage_room              ; carry = no room
+        jp      c, mk_toobig
+        ld      hl, SECBUF
+        ld      de, (stage_ptr)
+        call    copy256
+        ld      hl, (stage_ptr)
+        inc     h                       ; +256
+        ld      (stage_ptr), hl
+mk_sysnx:
+        ld      a, (mk_rec)
+        inc     a
+        ld      (mk_rec), a
+        cp      32
+        jp      nz, mk_syslp
+        ; the stub's 'TGT' marker must be in there
+        call    find_tgt
+        jp      c, mk_notboot
+        ld      hl, msg_sysok
+        call    C_PRTMSG
+        ; ---- stage the boot files ----
+        xor     a
+        ld      (mk_idx), a
+mk_filp:
+        call    tab_ptr                 ; hl = filetab entry
+        ld      (mk_tab), hl
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir                            ; name -> NAMEBUF
+        call    find_entry
+        jp      c, mk_absent
+        ; entry in DIRBUF at hl: +10 start, +12 size,
+        ; +14 load address
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (mk_start), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (mk_size), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (mk_load), de
+        ; units = ceil(size / 256), at least the staging
+        ; must hold them
+        ld      hl, (mk_size)
+        call    units_of                ; hl = units
+        ld      (mk_units), hl
+        ld      a, h
+        or      l
+        jp      z, mk_absent            ; empty file: skip
+        ; room check: stage_ptr + units*256 <= STAGE_END
+        ld      hl, (stage_ptr)
+        ld      a, (mk_units)           ; units < 256 here
+        add     a, h
+        jp      c, mk_noroom
+        cp      0c0h                    ; STAGE_END page
+        jp      c, mk_room
+        jp      nz, mk_noroom
+        ld      a, l
+        or      a
+        jp      nz, mk_noroom
+mk_room:
+        ; record stage address / size / load in the tab
+        ld      hl, (mk_tab)
+        ld      de, 10
+        add     hl, de
+        ld      de, (mk_size)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (mk_load)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (stage_ptr)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ; read the file records into staging
+        ld      hl, (mk_units)
+        ld      (mk_left), hl
+        ld      hl, (mk_start)
+        ld      (mk_cur), hl
+mk_rdlp:
+        ld      de, (mk_cur)
+        ld      hl, (stage_ptr)
+        call    C_DREAD
+        jp      c, mk_ioerr
+        ld      hl, (stage_ptr)
+        inc     h
+        ld      (stage_ptr), hl
+        ld      hl, (mk_cur)
+        inc     hl
+        ld      (mk_cur), hl
+        ld      hl, (mk_left)
+        dec     hl
+        ld      (mk_left), hl
+        ld      a, h
+        or      l
+        jp      nz, mk_rdlp
+        call    prt_file                ; name + size
+        jp      mk_finx
+mk_absent:
+        ld      a, (mk_idx)
+        cp      2
+        jp      c, mk_missing           ; TOSBODY / SHELL
+        call    tab_clear               ; optional: absent
+        jp      mk_finx
+mk_noroom:
+        ld      a, (mk_idx)
+        cp      2
+        jp      c, mk_toobig
+        call    prt_name
+        ld      hl, msg_skipped
+        call    C_PRTMSG
+        call    tab_clear
+mk_finx:
+        ld      a, (mk_idx)
+        inc     a
+        ld      (mk_idx), a
+        cp      NFILES
+        jp      nz, mk_filp
+        ; ---- swap + confirmation ----
+        ld      hl, msg_swap
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 4
+        call    C_GETLIN
+        ld      a, (mk_sure)
+        or      a
+        jp      nz, mk_write
+        ld      hl, msg_sure
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 4
+        call    C_GETLIN
+        ld      a, (linebuf)
+        cp      'Y'
+        jp      z, mk_write
+        cp      'y'
+        jp      z, mk_write
+        ld      hl, msg_abort
+        call    C_PRTMSG
+        ret
+        ; ---- write the target ----
+mk_write:
+        ld      hl, msg_writing
+        call    C_PRTMSG
+        ld      hl, STAGE
+        ld      (stage_ptr), hl         ; packed sys walk
+        xor     a
+        ld      (mk_rec), a
+mk_wsys:
+        call    get_sysbit              ; z = zero record
+        jp      z, mk_wzero
+        ld      hl, (stage_ptr)
+        ld      de, SECBUF
+        call    copy256
+        ld      hl, (stage_ptr)
+        inc     h
+        ld      (stage_ptr), hl
+        jp      mk_wgo
+mk_wzero:
+        ld      hl, SECBUF
+        call    zero256
+mk_wgo:
+        ld      a, (mk_rec)
+        ld      e, a
+        ld      d, 0
+        ld      hl, SECBUF
+        call    C_DWRITE
+        jp      c, mk_werr
+        ld      a, (mk_rec)
+        inc     a
+        ld      (mk_rec), a
+        cp      32
+        jp      nz, mk_wsys
+        ; fresh FS1 directory (spec 3.7), entries for the
+        ; staged files, data from record 48
+        call    build_dir               ; DIRBUF + (mk_used)
+        ld      de, 32
+        ld      hl, DIRBUF
+        call    C_DWRITE
+        jp      c, mk_werr
+        ld      hl, SECBUF
+        call    zero256
+        ld      a, 33
+        ld      (mk_rec), a
+mk_wdir:
+        ld      a, (mk_rec)
+        ld      e, a
+        ld      d, 0
+        ld      hl, SECBUF
+        call    C_DWRITE
+        jp      c, mk_werr
+        ld      a, (mk_rec)
+        inc     a
+        ld      (mk_rec), a
+        cp      48
+        jp      nz, mk_wdir              ; 33..47 zeroed
+        ; free index at 40: one extent over the rest
+        ld      hl, IDXBUF
+        call    zero256
+        ld      hl, idx_magic           ; "TOSF"
+        ld      de, IDXBUF
+        ld      bc, 4
+        ldir
+        ld      a, 1
+        ld      (IDXBUF + 4), a
+        ld      hl, (mk_used)           ; first free record
+        ld      (IDXBUF + 8), hl
+        ld      de, (mk_used)
+        ld      hl, MAXREC
+        or      a
+        sbc     hl, de
+        ld      (IDXBUF + 10), hl
+        ld      de, 40
+        ld      hl, IDXBUF
+        call    C_DWRITE
+        jp      c, mk_werr
+        ; file data
+        xor     a
+        ld      (mk_idx), a
+        ld      hl, DATAREC0
+        ld      (mk_cur), hl            ; target record
+mk_wfilp:
+        call    tab_ptr
+        ld      (mk_tab), hl
+        call    tab_size                ; hl = size
+        ld      a, h
+        or      l
+        jp      z, mk_wfinx             ; absent
+        call    units_of
+        ld      (mk_left), hl
+        call    tab_stage               ; hl = stage addr
+        ld      (stage_ptr), hl
+mk_wrdlp:
+        ld      de, (mk_cur)
+        ld      hl, (stage_ptr)
+        call    C_DWRITE
+        jp      c, mk_werr
+        ld      hl, (stage_ptr)
+        inc     h
+        ld      (stage_ptr), hl
+        ld      hl, (mk_cur)
+        inc     hl
+        ld      (mk_cur), hl
+        ld      hl, (mk_left)
+        dec     hl
+        ld      (mk_left), hl
+        ld      a, h
+        or      l
+        jp      nz, mk_wrdlp
+mk_wfinx:
+        ld      a, (mk_idx)
+        inc     a
+        ld      (mk_idx), a
+        cp      NFILES
+        jp      nz, mk_wfilp
+        call    flush_fd
+        ; ---- verify: read back and compare ----
+        ld      hl, msg_verify
+        call    C_PRTMSG
+        ld      hl, STAGE
+        ld      (stage_ptr), hl
+        xor     a
+        ld      (mk_rec), a
+mk_vsys:
+        ld      a, (mk_rec)
+        ld      e, a
+        ld      d, 0
+        ld      hl, SECBUF
+        call    C_DREAD
+        jp      c, mk_werr
+        call    get_sysbit
+        jp      z, mk_vzero
+        ld      hl, SECBUF
+        ld      de, (stage_ptr)
+        call    cmp256
+        jp      c, mk_verr
+        ld      hl, (stage_ptr)
+        inc     h
+        ld      (stage_ptr), hl
+        jp      mk_vnx
+mk_vzero:
+        ld      hl, SECBUF
+        call    is_zero256
+        jp      nz, mk_verr
+mk_vnx:
+        ld      a, (mk_rec)
+        inc     a
+        ld      (mk_rec), a
+        cp      32
+        jp      nz, mk_vsys
+        xor     a
+        ld      (mk_idx), a
+        ld      hl, DATAREC0
+        ld      (mk_cur), hl
+mk_vfilp:
+        call    tab_ptr
+        ld      (mk_tab), hl
+        call    tab_size
+        ld      a, h
+        or      l
+        jp      z, mk_vfinx
+        call    units_of
+        ld      (mk_left), hl
+        call    tab_stage
+        ld      (stage_ptr), hl
+mk_vrdlp:
+        ld      de, (mk_cur)
+        ld      hl, SECBUF
+        call    C_DREAD
+        jp      c, mk_werr
+        ld      hl, SECBUF
+        ld      de, (stage_ptr)
+        call    cmp256
+        jp      c, mk_verr
+        ld      hl, (stage_ptr)
+        inc     h
+        ld      (stage_ptr), hl
+        ld      hl, (mk_cur)
+        inc     hl
+        ld      (mk_cur), hl
+        ld      hl, (mk_left)
+        dec     hl
+        ld      (mk_left), hl
+        ld      a, h
+        or      l
+        jp      nz, mk_vrdlp
+mk_vfinx:
+        ld      a, (mk_idx)
+        inc     a
+        ld      (mk_idx), a
+        cp      NFILES
+        jp      nz, mk_vfilp
+        ; directory sanity on the new disk
+        call    fs_begin
+        jp      c, mk_verr
+        ld      hl, name_tosbody
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        call    find_entry
+        jp      c, mk_verr
+        ld      hl, msg_done
+        call    C_PRTMSG
+        ret
+
+mk_missing:
+        call    prt_name
+        ld      hl, msg_missing
+        call    C_PRTMSG
+        ret
+mk_notboot:
+        ld      hl, msg_notboot
+        call    C_PRTMSG
+        ret
+mk_toobig:
+        ld      hl, msg_toobig
+        call    C_PRTMSG
+        ret
+mk_notosd:
+        ld      hl, msg_notosd
+        call    C_PRTMSG
+        ret
+mk_damaged:
+        ld      hl, msg_damaged
+        call    C_PRTMSG
+        ret
+mk_ioerr:
+        ld      hl, msg_ioerr
+        call    C_PRTMSG
+        ret
+mk_werr:
+        ld      hl, msg_werr
+        call    C_PRTMSG
+        ret
+mk_verr:
+        ld      hl, msg_verr
+        call    C_PRTMSG
+        ret
+
+; build_dir: DIRBUF <- FS1 directory block 0 with an
+; entry per staged file (data sequential from 48);
+; (mk_used) = first free record after the files.
+build_dir:
+        ld      hl, DIRBUF
+        call    zero256
+        ld      hl, dir_magic_tosd
+        ld      de, DIRBUF
+        ld      bc, 4
+        ldir
+        ld      a, 2
+        ld      (DIRBUF + 4), a         ; descriptor gen
+        ld      a, 8
+        ld      (DIRBUF + 5), a         ; directory blocks
+        ld      hl, MAXREC
+        ld      (DIRBUF + 6), hl        ; +6 pinned to end
+        ld      hl, DATAREC0
+        ld      (DIRBUF + 8), hl
+        ld      hl, MAXREC
+        ld      (DIRBUF + 10), hl
+        ld      hl, 40
+        ld      (DIRBUF + 12), hl       ; free index record
+        ld      a, 1
+        ld      (DIRBUF + 14), a        ; FS1 flag
+        ld      hl, DATAREC0
+        ld      (mk_used), hl
+        ld      hl, DIRBUF + 16
+        ld      (mk_ent), hl
+        xor     a
+        ld      (mk_idx), a
+bd_lp:
+        call    tab_ptr
+        ld      (mk_tab), hl
+        call    tab_size
+        ld      a, h
+        or      l
+        jp      z, bd_nx                ; absent
+        ld      hl, (mk_tab)            ; name
+        ld      de, (mk_ent)
+        ld      bc, 10
+        ldir
+        ld      hl, (mk_used)           ; start record
+        ex      de, hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        push    hl
+        call    tab_size               ; size
+        pop     de
+        ld      a, l
+        ld      (de), a
+        inc     de
+        ld      a, h
+        ld      (de), a
+        inc     de
+        push    de
+        call    tab_load               ; load address
+        pop     de
+        ld      a, l
+        ld      (de), a
+        inc     de
+        ld      a, h
+        ld      (de), a
+        inc     de
+        ld      (mk_ent), de
+        call    tab_size
+        call    units_of
+        ld      de, (mk_used)
+        add     hl, de
+        ld      (mk_used), hl
+bd_nx:
+        ld      a, (mk_idx)
+        inc     a
+        ld      (mk_idx), a
+        cp      NFILES
+        jp      nz, bd_lp
+        ret
+
+; tab_ptr: hl = filetab + (mk_idx) * 16
+tab_ptr:
+        ld      a, (mk_idx)
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, filetab
+        add     hl, de
+        ret
+
+; tab_size / tab_load / tab_stage: field of (mk_tab)
+tab_size:
+        ld      hl, (mk_tab)
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        ret
+tab_load:
+        ld      hl, (mk_tab)
+        ld      de, 12
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        ret
+tab_stage:
+        ld      hl, (mk_tab)
+        ld      de, 14
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        ret
+
+; tab_clear: mark (mk_tab) absent (size 0)
+tab_clear:
+        ld      hl, (mk_tab)
+        ld      de, 10
+        add     hl, de
+        ld      (hl), 0
+        inc     hl
+        ld      (hl), 0
+        ret
+
+; units_of: hl = size -> hl = ceil(size / 256)
+units_of:
+        ld      a, h
+        or      l
+        ret     z
+        dec     hl
+        ld      l, h
+        ld      h, 0
+        inc     hl
+        ret
+
+; stage_room: carry if one more record at (stage_ptr)
+; would cross STAGE_END
+stage_room:
+        ld      hl, (stage_ptr)
+        inc     h
+        ld      a, h
+        cp      0c0h
+        jr      c, sr_ok
+        jr      nz, sr_no
+        ld      a, l
+        or      a
+        jr      nz, sr_no
+sr_ok:
+        or      a
+        ret
+sr_no:
+        scf
+        ret
+
+; set_sysbit / get_sysbit: bitmap bit (mk_rec).
+; get: z set when the record was zero.
+set_sysbit:
+        call    sysbit_ptr              ; hl, b = mask
+        ld      a, (hl)
+        or      b
+        ld      (hl), a
+        ret
+get_sysbit:
+        call    sysbit_ptr
+        ld      a, (hl)
+        and     b
+        ret
+sysbit_ptr:
+        ld      a, (mk_rec)
+        ld      b, a
+        and     7
+        ld      c, a
+        ld      a, 1
+        inc     c
+sb_sh:
+        dec     c
+        jr      z, sb_done
+        add     a, a
+        jr      sb_sh
+sb_done:
+        ld      c, a                    ; mask in c
+        ld      a, b
+        rrca
+        rrca
+        rrca
+        and     3
+        ld      e, a
+        ld      d, 0
+        ld      hl, sysbits
+        add     hl, de
+        ld      b, c
+        ret
+
+; find_tgt: carry if "TGT" is not in the staged system
+; area (STAGE .. (stage_ptr))
+find_tgt:
+        ld      hl, STAGE
+ft_lp:
+        ld      de, (stage_ptr)
+        ld      a, h
+        cp      d
+        jr      nz, ft_go
+        ld      a, l
+        cp      e
+        jr      nc, ft_no
+ft_go:
+        ld      a, (hl)
+        cp      'T'
+        jr      nz, ft_nx
+        inc     hl
+        ld      a, (hl)
+        cp      'G'
+        jr      nz, ft_nx
+        inc     hl
+        ld      a, (hl)
+        cp      'T'
+        jr      nz, ft_nx
+        or      a
+        ret
+ft_nx:
+        inc     hl
+        jr      ft_lp
+ft_no:
+        scf
+        ret
+
+; zero256 / is_zero256 / copy256 / cmp256
+zero256:
+        xor     a
+        ld      b, 0
+z256:
+        ld      (hl), a
+        inc     hl
+        djnz    z256
+        ret
+is_zero256:
+        xor     a
+        ld      b, 0
+iz256:
+        or      (hl)
+        inc     hl
+        djnz    iz256
+        ret                             ; z = all zero
+copy256:
+        ld      bc, 256
+        ldir
+        ret
+cmp256:                                 ; hl vs de
+        ld      b, 0
+c256:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, c256_no
+        inc     hl
+        inc     de
+        djnz    c256
+        or      a
+        ret
+c256_no:
+        scf
+        ret
+
+; prt_name: print (mk_tab) name trimmed + space
+prt_name:
+        ld      hl, (mk_tab)
+        ld      b, 10
+pkn_lp:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, pkn_done
+        inc     hl
+        push    hl
+        push    bc
+        call    C_CONOUT
+        pop     bc
+        pop     hl
+        djnz    pkn_lp
+pkn_done:
+        ld      a, ' '
+        jp      C_CONOUT
+
+; prt_file: name + size hex + CRLF
+prt_file:
+        call    prt_name
+        ld      hl, (mk_size)
+        call    C_HEX16
+        jp      C_CRLF
+
+        include "src/arglib.inc"
+
+msg_banner:
+        db      "MKTOSD - MAKE BOOTABLE TAPEOS FD", 13, 10, 0
+msg_sysok:
+        db      "BOOT SYSTEM AREA READ", 13, 10, 0
+msg_swap:
+        db      "INSERT TARGET DISK, PRESS ENTER", 13, 10, 0
+msg_sure:
+        db      "TARGET DISK IS ERASED. SURE (Y/N)? ", 0
+msg_abort:
+        db      "ABORTED - REINSERT SOURCE DISK", 13, 10, 0
+msg_writing:
+        db      "WRITING...", 13, 10, 0
+msg_verify:
+        db      "VERIFYING...", 13, 10, 0
+msg_done:
+        db      "DONE - TARGET DISK IS BOOTABLE", 13, 10
+        db      "REINSERT SOURCE, OR BOOT THE NEW DISK", 13, 10, 0
+msg_missing:
+        db      "NOT ON SOURCE DISK", 13, 10, 0
+msg_skipped:
+        db      "SKIPPED (NO ROOM)", 13, 10, 0
+msg_notboot:
+        db      "SOURCE IS NOT A BOOT DISK", 13, 10, 0
+msg_toobig:
+        db      "BOOT FILES TOO BIG TO STAGE", 13, 10, 0
+msg_notosd:
+        db      "NO TOSD DISK", 13, 10, 0
+msg_damaged:
+        db      "INDEX DAMAGED - RUN REBUILD", 13, 10, 0
+msg_ioerr:
+        db      "DISK ERROR", 13, 10, 0
+msg_werr:
+        db      "DISK ERROR - TARGET INCOMPLETE", 13, 10, 0
+msg_verr:
+        db      "VERIFY FAILED - TARGET INCOMPLETE", 13, 10, 0
+dir_magic_tosd:
+        db      "TOSD"
+name_tosbody:
+        db      "TOSBODY   "
+
+; filetab: name(10) size(2) load(2) stage(2) per file.
+; size 0 = absent. First two are required.
+filetab:
+        db      "TOSBODY   "
+        dw      0, 0, 0
+        db      "SHELL     "
+        dw      0, 0, 0
+        db      "EPOOL     "
+        dw      0, 0, 0
+        db      "GTLEDIT   "
+        dw      0, 0, 0
+        db      "MKTOSD    "
+        dw      0, 0, 0
+
+sysbits:        ds      4
+stage_ptr:      dw      0
+mk_tab:         dw      0
+mk_start:       dw      0
+mk_size:        dw      0
+mk_load:        dw      0
+mk_units:       dw      0
+mk_left:        dw      0
+mk_cur:         dw      0
+mk_used:        dw      0
+mk_ent:         dw      0
+mk_rec:         db      0
+mk_idx:         db      0
+mk_sure:        db      0
+linebuf:        ds      40

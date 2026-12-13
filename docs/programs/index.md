@@ -43,6 +43,7 @@
 | [fdir.md](fdir.md) | FDIR：外来形式ディスクの一覧 |
 | [fcopy.md](fcopy.md) | FCOPY：外来形式⇔TOSD のファイル複写 |
 | [fnew.md](fnew.md) | FNEW：外来ディスクの新規フォーマット |
+| [mktosd.md](mktosd.md) | MKTOSD：起動可能FDの作成 |
 | [help.md](help.md) | HELP：詳細ヘルプ |
 | [kanji.md](kanji.md) | KANJI：漢字表示 |
 | [ep56test.md](ep56test.md) | EP56TEST：IOCS 診断テスト |

@@ -175,7 +175,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 
 ## 第2部：ディスクプログラム（ファイル・メディア系）
 
-いずれも TOSD プログラムで、起動は `r 名前` → `g 4000`（0x4000 配置）です。ファイル・メディア系の 5 つ（DEL／REBUILD／FDIR／FCOPY／FNEW）は `g 4000` の後にコマンドライン引数を付けられます（引数なしの起動は従来どおり対話形式です）。
+いずれも TOSD プログラムで、起動は `r 名前` → `g 4000`（0x4000 配置）です。ファイル・メディア系の 6 つ（DEL／REBUILD／FDIR／FCOPY／FNEW／MKTOSD）は `g 4000` の後にコマンドライン引数を付けられます（引数なしの起動は従来どおり対話形式です）。
 
 | プログラム | 用途 | 収録 | 詳細 |
 |---|---|---|---|
@@ -184,6 +184,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 | FDIR | 外来形式ディスクの一覧（FAT／CP/M／Hu-BASIC） | fd.d88 | [programs/fdir.md](programs/fdir.md) |
 | FCOPY | 外来形式⇔TOSD のファイル複写 | fd.d88 | [programs/fcopy.md](programs/fcopy.md) |
 | FNEW | 外来ディスクの新規フォーマット（CP/M／FAT12） | fd.d88 | [programs/fnew.md](programs/fnew.md) |
+| MKTOSD | 起動可能FDの作成（源ディスクから複写） | shell.d88、fd.d88 | [programs/mktosd.md](programs/mktosd.md) |
 | HELP | 詳細ヘルプ（X1専用） | ep56.d88 | [programs/help.md](programs/help.md) |
 | KANJI | 漢字表示デモ（X1専用） | font.d88、ep56.d88 | [programs/kanji.md](programs/kanji.md) |
 | EP56TEST | IOCS 診断テスト（X1専用） | ep56.d88 | [programs/ep56test.md](programs/ep56test.md) |
@@ -216,6 +217,11 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 
 - 空（ブランク）または形式不明の FD を、CP/M（X1-2D）または FAT12 として新規フォーマットします。**TOSD ファイルを作るプログラムではありません。** TOSD ディスクと Hu-BASIC ディスクは拒否されます。ディスク全体を消去するので、確認（`Y`/`y`）があります。引数形式 `g 4000 [C|F] [Y]` では形式と確認を引数で与えられます（確認は第 2 引数 `Y` の明示が必要で、省略時はプロンプトで聞かれます）。
 - 詳細：[programs/fnew.md](programs/fnew.md)
+
+### MKTOSD：起動可能FDの作成
+
+- 起動ディスク（源）からシステム領域（IPL＋ブートスタブ）と起動ファイル（TOSBODY／SHELL、あれば EPOOL／GTLEDIT／MKTOSD 自身）を読み込み、差し替えた対象 FD へ FS1 目録の初期化込みで書き込んで、読み戻し照合まで行います。対象は全体消去のため確認（`Y`/`y`）があり、引数形式 `g 4000 Y` で確認を先に与えられます（ディスク交換の ENTER は常に対話）。X1／PC-8801 版のみ（MZ は FD 起動でないため無し）。
+- 詳細：[programs/mktosd.md](programs/mktosd.md)
 
 ### HELP：詳細ヘルプ
 
@@ -454,7 +460,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 
 | ディスク | 収録物 |
 |---|---|
-| fd.d88 | TOSBODY、DEL、REBUILD、FDIR、FCOPY、FNEW |
+| fd.d88 | TOSBODY、DEL、REBUILD、FDIR、FCOPY、FNEW、MKTOSD |
 | font.d88 | TOSBODY、MISAKI8（フォントファイル）、KANJI |
 | ep56.d88 | TOSBODY、EP56TEST、HELP、KANJI |
 | dev.d88 | TOSBODY、EDAS |

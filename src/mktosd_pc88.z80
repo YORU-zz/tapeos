@@ -1,0 +1,6 @@
+; mktosd - PC88 target: the same source (both machines
+; keep the IOCS table at 0xE400 and the same FD record
+; layout; the system area is copied verbatim).
+; Assemble from the tapeos/ directory.
+
+        include "src/mktosd.z80"
