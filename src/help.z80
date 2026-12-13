@@ -23,7 +23,7 @@
 ; prints "NO SUCH TOPIC: <topic as typed>". With no
 ; argument the full text prints, byte for byte as
 ; before. Only argv[0] is consumed; further arguments
-; are ignored (the SCED / MCED / MDB convention).
+; are ignored (the SCED / MCED / MDV convention).
 
         org     04000h
 IOCS_BASE       equ     0e400h

@@ -6,7 +6,7 @@
 
 起動すると通常のシェルが立ち上がります。各プログラムは
 `r 名前` / `g 4000` で起動します（TSCMSH は `r tscmsh` /
-`g 4000`、MDB は `r mdb` / `g 4000` で INDEX.MD が開きます）。
+`g 4000`、MDV は `r mdv` / `g 4000` で INDEX.MD が開きます）。
 
 ## 収録物（50ファイル）
 
@@ -14,14 +14,14 @@
 |---|---|
 | 起動系 | TOSBODY（シェル核）、SHELL（CLI前面）、EPOOL（EMMプール）、GTLEDIT（行編集） |
 | Scheme | TSCMSH＋SHBODY.SCM（拡張シェル）、TSCM（単体版 Tiny Scheme）、SCMCORE（組み込みコア） |
-| エディタ／文書 | SCED、MDB＋MDBOVL＋MISAKI8（漢字表示）、INDEX.MD / GUIDE.MD / REF.MD / JIS.MD / KANJI.MD |
+| エディタ／文書 | SCED、MDV＋MDVOVL＋MISAKI8（漢字表示）、INDEX.MD / GUIDE.MD / REF.MD / JIS.MD / KANJI.MD |
 | フィルター系 | AWK / SED / GREP / WC（＋CFIO、サンプル SUM.AWK / RE.AWK / DATA.CSV / FRUIT.TXT / FIX.SED / VEG.TXT / KANJI.TXT） |
 | ファイル・メディア系 | DEL / REBUILD / FDIR / FCOPY / FNEW / MKTOSD / MKTAPE |
 | 言語 | SCC / SCI＋SCIOVL / SCIOVL2 / SCIOVL3（＋CFIO、サンプル FIB.C） |
 | 開発系 | EDAS＋EDIS、NEWASM、DISASM |
 | その他 | HELP、KANJI、RMM、BLINK |
 
-MDB のチェーン先エディタ設定 `MDB.CFG` は収録していないため、
+MDV のチェーン先エディタ設定 `MDV.CFG` は収録していないため、
 `e` キーでは素の SCED が開きます。
 
 ## 容量と取捨選択
@@ -43,13 +43,13 @@ RAMDISK や別ディスク併用がおすすめです。
   （SCALC）、`images/yahbi.d88`、`images/rdbg.d88`、
   `images/prt.d88` を使ってください。
 - **KSCED＋KJOVL＋KJDICT**（約232ブロック）：漢字表示には
-  MISAKI8（247ブロック）も必要なため、MDB の漢字表示と
-  両立しません。日本語編集は `images/mdb.d88`（KSCED＋辞書入り）
+  MISAKI8（247ブロック）も必要なため、MDV の漢字表示と
+  両立しません。日本語編集は `images/mdv.d88`（KSCED＋辞書入り）
   を使ってください。
 
-MISAKI8 を入れたのは、収録指定の MDB が漢字表示できる状態で
+MISAKI8 を入れたのは、収録指定の MDV が漢字表示できる状態で
 使えるようにするためです。これを外せば CALC や TBI は入りますが、
-MDB の漢字が半角2セル表示に落ちます。
+MDV の漢字が半角2セル表示に落ちます。
 
 自分用に組み替えたくなったら
 [コマンド別 .d88 収録ガイド](disk-inclusion-guide.md) と

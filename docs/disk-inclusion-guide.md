@@ -19,7 +19,7 @@
 | （システム領域のブートスタブ） | ― | IPL が読む2段階ブートの第1段。`tools/mkd88.py` が書き込む | 起動しない |
 | TOSBODY | 0x2000 | シェル核の TOSR イメージ（実配置は標準 0x1C00） | ブートスタブが停止する |
 | SHELL | 0x4000 | シェルの CLI 前面 | 最小モニタで起動する |
-| EPOOL | 0xD000 | EMM プールドライバ | EMM プールなしで起動。プール依存機能（MDB/KSCED の漢字表示、CALC モジュールの同時常駐、TSCM の外来形式アクセス等）が縮小する |
+| EPOOL | 0xD000 | EMM プールドライバ | EMM プールなしで起動。プール依存機能（MDV/KSCED の漢字表示、CALC モジュールの同時常駐、TSCM の外来形式アクセス等）が縮小する |
 | GTLEDIT | 0xE180 | 行内編集エンジン | 行入力が末尾追加＋BS のみになる |
 
 ## Scheme 系
@@ -39,7 +39,7 @@
 | SCED | SCED（0x4000）のみ。EMM ハードウェア必須 | EMM が無いと `EMM NOT FOUND` で起動しない |
 | KSCED | KSCED（0x4000）＋KJOVL（0x8000、漢字表示・全角かな・SKK変換）＋KJDICT（0、SKK辞書）＋MISAKI8（0、フォント）＋EPOOL。EMM 必須 | KJOVL／MISAKI8／EPOOL のいずれかが無いと半角2セル表示（編集・保存は継続）。KJOVL が無いと全角かな切替・SKK変換が始まらない。KJDICT が無いと変換時に `NO DICT`（かな確定は可能）。MISAKI8 が無くても入力・変換は働き候補字形は `?` |
 | MCED | MCED（0x4000）のみ。EMM 領域を使用 | 付随ファイル依存なし |
-| MDB | MDB（0x4000）＋MDBOVL（0x8000、漢字描画と MDB.CFG 読み取り）＋MISAKI8（0）＋EPOOL。任意：MDB.CFG（0、チェーン先エディタ選択）、INDEX.MD（0、既定文書）、チェーン先 SCED または KSCED | MDBOVL／MISAKI8／EPOOL が揃わないと漢字は半角2セル表示。MDB.CFG が無いとチェーン先は SCED。指定エディタが無いと `NO EDITOR` で閲覧継続。INDEX.MD が無いと `OPEN:` プロンプト |
+| MDV | MDV（0x4000）＋MDVOVL（0x8000、漢字描画と MDV.CFG 読み取り）＋MISAKI8（0）＋EPOOL。任意：MDV.CFG（0、チェーン先エディタ選択）、INDEX.MD（0、既定文書）、チェーン先 SCED または KSCED | MDVOVL／MISAKI8／EPOOL が揃わないと漢字は半角2セル表示。MDV.CFG が無いとチェーン先は SCED。指定エディタが無いと `NO EDITOR` で閲覧継続。INDEX.MD が無いと `OPEN:` プロンプト |
 
 ## フィルター系（全て CFIO 必須）
 

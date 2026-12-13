@@ -115,9 +115,9 @@ TapeOS は「機械語モニタ＋α」（原作作中の自己評）――モ�
   - EDAS ― エディタ／アセンブラ（`src/edas.z80`、TOSR リロケータブル版は `src/edasr.z80`）。`Z` コマンドで逆アセンブラを内蔵します（通常版のみ）。デコード部は単体版 DISASM と共有ソース（`src/disasm_core.inc`／`src/disasm_util.inc`）で、モジュール `EDIS`（`src/edis.z80`、0x9000 配置）を `Z` が読み込んで実行し、結果をテキストバッファへ直接追加します。そのまま編集して `B` で再アセンブルできます。起動引数 `g 4000 SRC [OUT]`（読込＋アセンブル）と `g 4000 -z ...`（Z の即実行）にも対応します
   - NEWASM ― オンマシンアセンブラ（`src/newasm.z80`）
   - SCED ― スクリーンエディタ（`src/sced.z80`）。テキストバッファ管理と表示層は MCED と共有のコア（`src/edcore.inc`）を使っており、モード付きのコマンドライン操作（`:e` / `:w` / `:q` など）が特徴です
-  - KSCED ― 漢字表示対応 SCED（同じ `src/sced.z80` の `KJ_ED=1` ビルド、ロードマップ227）。SJIS 文書を漢字グリフで表示しペア単位で編集できます。NORMAL の `Z` で SKK ローマ字変換の出力先を全角ひらがな／全角カタカナへ切替でき（ロードマップ228）、INSERT で大文字から始める SKK 方式かな漢字変換（候補表示・送り仮名対応、ロードマップ229）で日本語文を入力できます。表示・入力・変換オーバーレイは `KJOVL`（`src/kjovl.z80`）で、フォントは MDB と EMM プールの名前確保を共有し、辞書 `KJDICT`（SKK-JISYO.S 由来の小辞書、GPL の別ライセンスデータ）は初回変換時に EMM プールへ遅延ロードして常駐します
+  - KSCED ― 漢字表示対応 SCED（同じ `src/sced.z80` の `KJ_ED=1` ビルド、ロードマップ227）。SJIS 文書を漢字グリフで表示しペア単位で編集できます。NORMAL の `Z` で SKK ローマ字変換の出力先を全角ひらがな／全角カタカナへ切替でき（ロードマップ228）、INSERT で大文字から始める SKK 方式かな漢字変換（候補表示・送り仮名対応、ロードマップ229）で日本語文を入力できます。表示・入力・変換オーバーレイは `KJOVL`（`src/kjovl.z80`）で、フォントは MDV と EMM プールの名前確保を共有し、辞書 `KJDICT`（SKK-JISYO.S 由来の小辞書、GPL の別ライセンスデータ）は初回変換時に EMM プールへ遅延ロードして常駐します
   - MCED ― MicroEmacs 風エディタ（`src/mced.z80`）。モードレスな Emacs 系操作（C-k キル／C-y ヤンク、リージョン、検索、C-x プレフィクス）で、SCED とは別プログラム。テキストバッファ管理と表示層は SCED と共有のコア（`src/edcore.inc`）で、相違点は条件分岐で切り替えます。ファイル形式は SCED と互換
-  - MDB ― Markdown ブラウザ（`src/mdb.z80`）。実用サブセット（ATX 見出し、リスト、引用、コードフェンス、水平線、強調・コード・リンクのインライン装飾）を属性色で描画します。リンクはファイル間ジャンプ、`#アンカー`、履歴で戻る、参照スタイルリンクに対応し、`e` キーでエディタに渡して編集・保存してから閲覧へ復帰できます（チェーン先は `MDB.CFG` で選択でき、同梱設定では KSCED）。漢字表示（ロードマップ203）はオーバーレイ `MDBOVL`（`src/mdbovl.z80`）が担い、フォントは EMM プールの名前付き割当てに常駐します。サンプル文書は `src/INDEX.MD` / `src/GUIDE.MD` / `src/REF.MD` / `src/JIS.MD` / `src/KANJI.MD`
+  - MDV ― Markdownビューワー（`src/mdv.z80`）。実用サブセット（ATX 見出し、リスト、引用、コードフェンス、水平線、強調・コード・リンクのインライン装飾）を属性色で描画します。リンクはファイル間ジャンプ、`#アンカー`、履歴で戻る、参照スタイルリンクに対応し、`e` キーでエディタに渡して編集・保存してから閲覧へ復帰できます（チェーン先は `MDV.CFG` で選択でき、同梱設定では KSCED）。漢字表示（ロードマップ203）はオーバーレイ `MDVOVL`（`src/mdvovl.z80`）が担い、フォントは EMM プールの名前付き割当てに常駐します。サンプル文書は `src/INDEX.MD` / `src/GUIDE.MD` / `src/REF.MD` / `src/JIS.MD` / `src/KANJI.MD`
   - CALC ― 表計算（`src/calc.z80`）。VisiCalc 級の最小集合：数値／ラベル／式（A1 参照・四則・括弧・SUM/AVG/COUNT）、名前付きセル（`&名前 式` で定義、`&名前` と `(CELL 列 行)`／`(COL 参照)`／`(ROW 参照)` で参照）、S 式モードと S 式割付けボタン、十進 BCD 演算（有効数字 10 桁）、TOSD 保存／読込、CSV 入出力。サンプルは `src/SAMPLE`（シート）/ `src/SAMPLE.CSV`
   - CALCCFG ― CALC の設定プログラム（`src/calccfg.z80`）。キー読み替え・開始セル・見出し色・列幅・終了確認などを編集し、設定ファイル `.CALC.CFG` へ保存します。CALC が起動時に読みます
   - EXCALC ― CALC の拡張オーバーレイの標準モジュール（`src/excalc.z80`、契約は `src/calc_ex.inc`）。関数 MIN／MAX、CSV 入出力、ボタンの GRAPH／LOADCSV／LOADIF 形式を提供します。`/` `E`／`/` `I` の CSV では自動で読み込まれるため通常は意識する必要がありませんが、ボタンの形式は常駐か EMM 登録が必要です。モジュール無しでも CALC 本体は必須機能で完結して動きます（CSV は `NO EXCALC` で明示的に失敗します）
@@ -179,7 +179,7 @@ newasm.bin、sced.bin、mced.bin など）とディスク／テープイメー�
 
 - `images/shell.d88` ― TapeOS シェルの起動ディスクイメージ（埋め込み Scheme コア SCMCORE、ファイル入出力モジュール CFIO、単体版 Tiny Scheme TSCM、拡張シェル TSCMSH＋SHBODY.SCM、TinyAWK（AWK＋サンプル）と SED（＋サンプル）入り。`l (+ 40 2)` のようにシェルから直接 Scheme が使え、`r tscm` / `g 4000` で単体版も起動できます）
 - `images/mced.d88` ― シェル起動ディスク＋ MCED プログラムファイル入り。起動後に `r mced` / `g 4000` で MCED が使えます
-- `images/mdb.d88` ― シェル起動ディスク＋ MDB / SCED / KSCED プログラムファイルとサンプル文書（INDEX.MD / GUIDE.MD / REF.MD / JIS.MD / KANJI.MD）入り。漢字表示用の EPOOL / MDBOVL / KJOVL / MISAKI8、かな漢字変換辞書 KJDICT と、チェーン先設定 MDB.CFG（内容は KSCED）も収録。起動後に `r mdb` / `g 4000` で INDEX.MD が開きます
+- `images/mdv.d88` ― シェル起動ディスク＋ MDV / SCED / KSCED プログラムファイルとサンプル文書（INDEX.MD / GUIDE.MD / REF.MD / JIS.MD / KANJI.MD）入り。漢字表示用の EPOOL / MDVOVL / KJOVL / MISAKI8、かな漢字変換辞書 KJDICT と、チェーン先設定 MDV.CFG（内容は KSCED）も収録。起動後に `r mdv` / `g 4000` で INDEX.MD が開きます
 - `images/calc.d88` ― シェル起動ディスク＋ CALC／CALCCFG プログラムファイル、EMM プール用 EPOOL、EXCALC 標準モジュール、EXCSFX 副作用系特殊形式モジュール、EXCLAY レイアウト設定モジュールとサンプル（SAMPLE シート / SAMPLE.CSV）入り。起動後に `r calc` / `g 4000` で起動します
 - `images/prt.d88` ― シェル起動ディスク＋ PRT プログラムファイルとサンプル（PRTSMP.TXT / PRTSMP.BMP）入り。起動後に `r prt` / `g 4000` で起動し、ファイル名を聞かれるので印刷したいファイル名を入力します
 - `images/tinybasic.d88` ― シェル起動ディスク＋ TBC / TBI とサンプル（FIB.TB / CALC.TB / GAME.TB / SCM.TB / FIO.TB）、Scheme 組み込みコア SCMCORE と共通ファイルサービスモジュール CFIO 入り。起動後に `r tbc` / `g 4000` でコンパイル（SRC/OUT を聞かれます）、`r tbi` / `g 4000` で即実行できます
@@ -189,7 +189,7 @@ newasm.bin、sced.bin、mced.bin など）とディスク／テープイメー�
 - `images/rdbg.d88` ― シェル起動ディスク＋ RDBG プログラムファイル入り。起動後に `r rdbg` / `g 4000` でデバッガが使えます（`L ファイル名` で対象を読み、`B`／`G`／`C`／`U`／`D`／`M`／`R`、`Q` でシェルへ戻ります。`g 4000 ファイル名` で対象を読み込んだ状態での起動も可能）
 - `images/edas.d88` ― シェル起動ディスク＋ EDAS と EDIS モジュール入り。起動後に `r edas` / `g 4000` で EDAS が使え、`Z` コマンドで逆アセンブルできます（SRC にファイル名、空ならメモリ範囲 FROM/TO、続いて DATA 範囲を聞かれます）
 - `images/fd.d88` ― シェル起動ディスク＋ FDIR／FCOPY／FNEW／MKTOSD 入り。CP/M（X1-2D）／FAT12／Hu-BASIC の外来形式ディスクを判定・一覧・コピー・初期化でき、MKTOSD で起動可能 FD を、MKTAPE で起動可能テープを実機上で作成できます（shell.d88 にも収録）
-- `images/uni.d88` ― Tiny UNI DISK。TSCMSH／TSCM／SCED、フィルター系（AWK／SED／GREP／WC）、ファイル・メディア系、MDB（漢字表示用 MISAKI8 入り）、SCC／SCI、EDAS／EDIS、NEWASM、DISASM とサンプル文書を1枚にまとめた全部入り FS1 ディスク。収録物と容量による取捨選択は `docs/uni-disk.md`、手組み用の依存一覧は `docs/disk-inclusion-guide.md`
+- `images/uni.d88` ― Tiny UNI DISK。TSCMSH／TSCM／SCED、フィルター系（AWK／SED／GREP／WC）、ファイル・メディア系、MDV（漢字表示用 MISAKI8 入り）、SCC／SCI、EDAS／EDIS、NEWASM、DISASM とサンプル文書を1枚にまとめた全部入り FS1 ディスク。収録物と容量による取捨選択は `docs/uni-disk.md`、手組み用の依存一覧は `docs/disk-inclusion-guide.md`
 - `images/tapeos.cmt` ― テープイメージ（IPL の CMT ブート用）
 - `images/tapeos.wav` ― `tapeos.cmt` を変換した WAV 版です。実機で再生して読み込ませる場合や、WAV のまま扱いたい場合はこちらを使ってください（ビット列は `.cmt` と同一です）
 - `images/tsboot.cmt` ― Tiny Scheme 2段階ブートテープ（ローダー＋スクリプトブロック＋ TapeOS ＋ TSDEMO）。IPL の CMT ブートで Tiny Scheme シェルが立ち上がり、`run 1` で TapeOS、`run 2` で TSDEMO が起動します

@@ -1,15 +1,15 @@
-; mdb.z80 - MDB: a Markdown document browser for TapeOS,
+; mdv.z80 - MDV: a Markdown document viewer for TapeOS,
 ; X1 target. OUROBO/ROS reproduction (P2), roadmap id 29.
 ;
 ; In the fiction the protagonist gave up on Markdown in the
 ; TOS era (the parser was judged too heavy) and only built
-; a roff-like document browser in the PC/XT era. MDB is the
+; a roff-like document browser in the PC/XT era. MDV is the
 ; reproduction side's answer: a deliberately small subset
 ; parser that fits a Z80 TOSD program. It is a peripheral
 ; tool, not part of the OS core, and can be dropped from a
 ; KernelConfig-style build without touching anything else.
 ;
-; MDB is an ordinary TOSD program loaded at 04000h by the
+; MDV is an ordinary TOSD program loaded at 04000h by the
 ; shell's R and started with G 4000; quitting returns (RET)
 ; to the shell. It reuses SCED's proven layers verbatim in
 ; spirit and mostly in code: the EMM text store (line
@@ -20,12 +20,12 @@
 ; page 020h, cell = y*40 + x; CONOUT drops codes >= 07fh
 ; and cannot do per-cell attributes).
 ;
-; The one deliberate simplification against SCED: MDB is
+; The one deliberate simplification against SCED: MDV is
 ; read-only, so its line store is append-only - no free
 ; list. Descriptors are still built in document order and
 ; relinked exactly as SCED does.
 ;
-; Subset (see ../markdown-browser.md for the fixed table):
+; Subset (see ../markdown-viewer.md for the fixed table):
 ;   blocks: ATX headings, lists (- + * and 1. style),
 ;     block quotes, fenced code (```), horizontal rules,
 ;     reference definitions, paragraphs. No tables, no
@@ -47,7 +47,7 @@
 ; horizontal scroll, TAB or n / N link select, ENTER
 ; follow, u or BS history back, e edit in SCED (chain
 ; load; SCED's exit returns here and the session
-; resumes from MDBSTATE, roadmap 230), o open file,
+; resumes from MDVSTATE, roadmap 230), o open file,
 ; d drive 0/1, q quit.
 ;
 ; Memory map (main RAM):
@@ -66,11 +66,11 @@
 ; (EMM 010000h, 24 KB, mid byte 000h); link target
 ; strings live in a pool in SCED's buffer-2 area
 ; (EMM 016000h, mid byte 060h). SCED may overwrite both
-; while MDB is chained away; MDB's state is on disk
-; (MDBSTATE) and the document is reloaded on resume.
+; while MDV is chained away; MDV's state is on disk
+; (MDVSTATE) and the document is reloaded on resume.
 ;
 ; A status block for automated verification is maintained
-; at 0e680h: "MDB1", line count, top line, selected link
+; at 0e680h: "MDV1", line count, top line, selected link
 ; line/ordinal, link count, history depth, resumed flag,
 ; last follow kind, truncation flag, text checksum,
 ; current file name, left column, anchor/ref counts,
@@ -182,7 +182,7 @@ A_MARK          equ     6               ; yellow
 A_MSGOK         equ     6
 A_MSGERR        equ     2
 
-; ---- the kanji overlay (roadmap 203): MDBOVL is loaded
+; ---- the kanji overlay (roadmap 203): MDVOVL is loaded
 ; into the staging area at 08000h on every document open
 ; (see kj_font_init). Fixed entry offsets from OVLBASE.
 OVLBASE         equ     08000h
@@ -199,11 +199,11 @@ OVL_EMITINIT    equ     OVLBASE + 27    ; reset emit ordinal
 OVL_CHAIN       equ     OVLBASE + 30    ; (230) SCED chain
                                         ; return-route prep
 OVL_EDSEL       equ     OVLBASE + 33    ; (227) editor select
-                                        ; (MDB.CFG config)
+                                        ; (MDV.CFG config)
 
         org     04000h
 
-        jp      mdb_start
+        jp      mdv_start
 ; --- callbacks for the overlay (fixed addresses; the
 ; overlay calls back into the resident file layer) ---
         jp      fs_begin                ; 04003h CB_FS
@@ -218,7 +218,7 @@ OVL_EDSEL       equ     OVLBASE + 33    ; (227) editor select
 ; ---------------------------------------------------------------
 ; Entry. The shell's G command calls here; RET returns.
 ; ---------------------------------------------------------------
-mdb_start:
+mdv_start:
         ld      (save_sp), sp
         ld      sp, 08000h
         call    emm_probe
@@ -262,7 +262,7 @@ st_index:
         ; INDEX.MD is not on this disk: ask for a name
 st_prompt:
         call    prompt_open
-        jr      c, quit_mdb             ; ESC: leave
+        jr      c, quit_mdv             ; ESC: leave
         call    open_doc
         jp      c, st_prompt
         jp      main_loop
@@ -277,7 +277,7 @@ kj_clrall:
         ret     z
         jp      OVL_CLRALL
 
-quit_mdb:
+quit_mdv:
         ; (203) leave no glyph residue for the shell
         call    kj_clrall
         call    state_delete
@@ -673,7 +673,7 @@ ps_store:
 ;       refused (run REBUILD)
 ; Directory search pages over all directory blocks (FS1:
 ; FD 8 blocks / 127 entries, RAMDISK 8 blocks / 127, roadmap 256).
-; MDB's delete_file also lives here: on FS1 media it
+; MDV's delete_file also lives here: on FS1 media it
 ; registers the freed extent back into the index.
 ; ---------------------------------------------------------------
 
@@ -1358,7 +1358,7 @@ wr_sec_ok:
         call    C_MINFO
         jr      nc, wr_setup2
         ; MINFO refused the disk: a blank disk (no TOSD
-        ; magic) is initialised, as MDB has always done;
+        ; magic) is initialised, as MDV has always done;
         ; a disk WITH the magic has a descriptor MINFO
         ; rejects (damaged) and is left strictly alone.
         ld      hl, str_tosd
@@ -3795,7 +3795,7 @@ sig_update:
         ld      (SIGBLK + 31), a
         ret
 sig_magic:
-        db      "MDB1"
+        db      "MDV1"
 
 ; sel_sync: refresh (sel_line)/(sel_ord) from (sel_idx).
 sel_sync:
@@ -4326,7 +4326,7 @@ od_fail:
         scf
         ret
 
-; kj_font_init (roadmap 203): (re)load the MDBOVL
+; kj_font_init (roadmap 203): (re)load the MDVOVL
 ; overlay into the staging area and run its SETUP,
 ; which takes the named EMM pool allocation for the
 ; font and loads MISAKI8 on first use. Runs on every
@@ -4385,7 +4385,7 @@ kjf_done:
         ldir
         ret
 name_ovl:
-        db      "MDBOVL    "
+        db      "MDVOVL    "
 
 ; clamp_top: hl = desired top line -> hl clamped to
 ; [0, nlines-1] (0 for an empty document).
@@ -5038,11 +5038,11 @@ str_open:
         db      "OPEN: ", 0
 
 ; ---------------------------------------------------------------
-; State file (MDBSTATE) and the SCED chain load.
+; State file (MDVSTATE) and the SCED chain load.
 ; ---------------------------------------------------------------
 
 ; state_save: a = resume flag. Writes the 256-byte
-; state block from STAGE under the name MDBSTATE.
+; state block from STAGE under the name MDVSTATE.
 state_save:
         ld      (st_flag), a
         ld      hl, STAGE
@@ -5052,7 +5052,7 @@ ssz_lp:
         ld      (hl), a
         inc     hl
         djnz    ssz_lp
-        ld      hl, str_mdbstate
+        ld      hl, str_mdvstate
         ld      de, STAGE
         ld      bc, 4
         ldir
@@ -5085,12 +5085,12 @@ ssz_lp:
         ld      hl, 256
         ld      (raw_total), hl
         jp      write_raw
-str_mdbstate:
-        db      "MDBS"
+str_mdvstate:
+        db      "MDVS"
 name_state:
-        db      "MDBSTATE  "
+        db      "MDVSTATE  "
 
-; state_delete: remove MDBSTATE if it exists.
+; state_delete: remove MDVSTATE if it exists.
 state_delete:
         ld      hl, name_state
         ld      de, NAMEBUF
@@ -5108,7 +5108,7 @@ state_try_resume:
         ldir
         call    read_file
         ret     c
-        ld      hl, str_mdbstate
+        ld      hl, str_mdvstate
         ld      de, STAGE
         ld      b, 4
 sr_cmp:
@@ -5197,7 +5197,7 @@ chain_sced:
         ; (203) leave no glyph residue for the editor
         call    kj_clrall
         ; (227) editor selection: with the overlay
-        ; resident it reads MDB.CFG (first token = the
+        ; resident it reads MDV.CFG (first token = the
         ; editor file name, SCED/KSCED) and looks the
         ; editor up; without it, the legacy SCED lookup
         ld      a, (kj_ovl)
@@ -5260,10 +5260,10 @@ cs_units:
         ; it, kern_return on the separated shell, the G
         ; path's own return point on a single-image one -
         ; is the fallback. When the overlay is resident
-        ; it first tries to plant the MDB return stub
+        ; it first tries to plant the MDV return stub
         ; instead (roadmap 230): SCED's exit then reloads
-        ; MDB, whose entry resumes this session from
-        ; MDBSTATE and redraws the edited document. The
+        ; MDV, whose entry resumes this session from
+        ; MDVSTATE and redraws the edited document. The
         ; prep runs before state_save, whose staging
         ; block overwrites the overlay's head.
         ld      hl, (save_sp)
@@ -5395,7 +5395,7 @@ ml_cmp:
         cp      'd'
         jp      z, key_drive
         cp      'q'
-        jp      z, quit_mdb
+        jp      z, quit_mdv
         jp      main_loop
 do_next_link_main:
         call    do_next_link

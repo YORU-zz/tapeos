@@ -26,8 +26,8 @@
 #                     (load 0x8000; shares the MDVFONT pool,
 #                     dictionary in the KJDICT pool)
 #   mced.bin          MCED MicroEmacs-style editor (TOSD program)
-#   mdb.bin           MDB Markdown browser (TOSD program)
-#   mdbovl.bin        MDBOVL kanji display overlay for MDB (roadmap 203)
+#   mdv.bin           MDV Markdown viewer (TOSD program)
+#   mdvovl.bin        MDVOVL kanji display overlay for MDV (roadmap 203)
 #   calc.bin          CALC spreadsheet (TOSD program)
 #   calccfg.bin       CALCCFG CALC configuration program (roadmap 204)
 #   excalc.bin        EXCALC standard overlay module for CALC (roadmap 224/225)
@@ -77,10 +77,10 @@
 #   tapeos.d88        bootable disk image of the M1 program
 #   shell.d88         bootable disk image of the shell
 #   mced.d88          bootable shell disk with the MCED program file
-#   mdb.d88           bootable shell disk with MDB, SCED, KSCED
-#                     and sample docs (plus EPOOL / MDBOVL /
+#   mdv.d88           bootable shell disk with MDV, SCED, KSCED
+#                     and sample docs (plus EPOOL / MDVOVL /
 #                     KJOVL / MISAKI8 for kanji display,
-#                     KJDICT for SKK conversion, and MDB.CFG
+#                     KJDICT for SKK conversion, and MDV.CFG
 #                     selecting KSCED as chain editor)
 #   calc.d88          bootable shell disk with CALC, CALCCFG, EPOOL
 #                     (EMM module swap, roadmap 240), the EXCALC
@@ -100,7 +100,7 @@
 #                     RHDBG.TB, TBI, SCMCORE, KANJI, HELP, EP56TEST)
 #   uni.d88           Tiny UNI DISK (roadmap 254): one FS1 disk
 #                     with TSCMSH/TSCM/SCED, the filter family,
-#                     the file/media tools, MDB (+MISAKI8),
+#                     the file/media tools, MDV (+MISAKI8),
 #                     SCC/SCI, EDAS/EDIS, NEWASM, DISASM and
 #                     sample docs; see docs/uni-disk.md for the
 #                     contents list and what was left out for
@@ -127,8 +127,8 @@ echo "== assemble =="
 # loaded by the nucleus to the 0xD000 driver area at boot;
 # packed on the shell disk below (canonical build.sh packs it
 # on shell.d88 only; other bootable disks boot with no pool).
-# Exception since roadmap 203: mdb.d88 also packs EPOOL,
-# because MDB's kanji overlay takes its font allocation
+# Exception since roadmap 203: mdv.d88 also packs EPOOL,
+# because MDV's kanji overlay takes its font allocation
 # through the pool.
 "$PASMO" src/epool.z80 build/epool.bin build/epool.lst
 # Address ledger: contract seats must match the ledger
@@ -188,8 +188,8 @@ PYEOF
 "$PASMO" --equ KJ_ED=1 -I src src/sced.z80 build/ksced.bin build/ksced.lst
 "$PASMO" src/kjovl.z80 build/kjovl.bin build/kjovl.lst
 "$PASMO" -I src src/mced.z80 build/mced.bin build/mced.lst
-"$PASMO" -I src src/mdb.z80 build/mdb.bin build/mdb.lst
-"$PASMO" src/mdbovl.z80 build/mdbovl.bin build/mdbovl.lst
+"$PASMO" -I src src/mdv.z80 build/mdv.bin build/mdv.lst
+"$PASMO" src/mdvovl.z80 build/mdvovl.bin build/mdvovl.lst
 "$PASMO" src/calc.z80 build/calc.bin build/calc.lst
 "$PASMO" src/calccfg.z80 build/calccfg.bin build/calccfg.lst
 "$PASMO" src/excalc.z80 build/excalc.bin build/excalc.lst
@@ -361,19 +361,19 @@ python3 tools/putfiles.py build/mced.d88 --fs1 \
     build/shell-front.bin SHELL 0x4000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
     build/mced.bin MCED 0x4000
-python3 tools/mkd88.py build/bootstub.bin build/mdb.d88 0x2000 0x2000 full tp=1c
-python3 tools/putfiles.py build/mdb.d88 --fs1 \
+python3 tools/mkd88.py build/bootstub.bin build/mdv.d88 0x2000 0x2000 full tp=1c
+python3 tools/putfiles.py build/mdv.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
     build/shell-front.bin SHELL 0x4000 \
     build/epool.bin EPOOL 0xd000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
-    build/mdb.bin MDB 0x4000 \
-    build/mdbovl.bin MDBOVL 0x8000 \
+    build/mdv.bin MDV 0x4000 \
+    build/mdvovl.bin MDVOVL 0x8000 \
     build/sced.bin SCED 0x4000 \
     build/ksced.bin KSCED 0x4000 \
     build/kjovl.bin KJOVL 0x8000 \
     dict/kjdict-s.bin KJDICT 0 \
-    src/MDB.CFG MDB.CFG 0 \
+    src/MDV.CFG MDV.CFG 0 \
     src/misaki8.fnt MISAKI8 0 \
     src/INDEX.MD INDEX.MD 0 \
     src/GUIDE.MD GUIDE.MD 0 \
@@ -478,7 +478,7 @@ python3 tools/putfiles.py build/ep56.d88 --fs1 \
 # Tiny UNI DISK (roadmap 254): the all-in-one FS1 disk.
 # Capacity is 1232 data blocks; the set below uses about
 # 1197, leaving roughly 35 blocks free for user files.
-# MISAKI8 (247 blocks) is included so MDB can display
+# MISAKI8 (247 blocks) is included so MDV can display
 # kanji; that is what crowds out CALC, TBC/TBI and the
 # KSCED/KJDICT pair (see docs/uni-disk.md).
 python3 tools/mkd88.py build/bootstub.bin build/uni.d88 0x2000 0x2000 full tp=1c
@@ -509,8 +509,8 @@ python3 tools/putfiles.py build/uni.d88 --fs1 \
     build/fnew.bin FNEW 0x4000 \
     build/mktosd.bin MKTOSD 0x4000 \
     build/mktape.bin MKTAPE 0x4000 \
-    build/mdb.bin MDB 0x4000 \
-    build/mdbovl.bin MDBOVL 0x8000 \
+    build/mdv.bin MDV 0x4000 \
+    build/mdvovl.bin MDVOVL 0x8000 \
     src/misaki8.fnt MISAKI8 0 \
     src/INDEX.MD INDEX.MD 0 \
     src/GUIDE.MD GUIDE.MD 0 \

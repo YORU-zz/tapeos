@@ -193,7 +193,7 @@ STAGEWR         equ     05f00h
 
         if      KJ_ED_F
         jp      sced_start
-; --- callbacks for KJOVL (fixed addresses, the MDBOVL
+; --- callbacks for KJOVL (fixed addresses, the MDVOVL
 ; shape; the overlay calls back into the file layer) ---
         jp      fs_begin                ; 04003h CB_FS
         jp      blk_read                ; 04006h CB_BLK

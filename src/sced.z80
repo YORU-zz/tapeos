@@ -75,8 +75,8 @@
 ; editing (an SJIS pair is one character for h/l/w/b,
 ; x, r, BS, ESC and line split/join; the cursor byte
 ; column always sits on a pair head), the KJOVL overlay
-; wiring (kanji display by the MDB roadmap 203 method,
-; sharing MDB's MDVFONT EMM pool allocation), and a
+; wiring (kanji display by the MDV roadmap 203 method,
+; sharing MDV's MDVFONT EMM pool allocation), and a
 ; file-staging cap that keeps staging clear of the
 ; EPOOL driver resident area at 0d000h. Without KJ_ED
 ; the build is plain SCED, byte for byte as before, and
@@ -209,7 +209,7 @@ STAGEWR         equ     05f00h
 
         if      KJ_ED_F
         jp      sced_start
-; --- callbacks for KJOVL (fixed addresses, the MDBOVL
+; --- callbacks for KJOVL (fixed addresses, the MDVOVL
 ; shape; the overlay calls back into the file layer) ---
         jp      fs_begin                ; 04003h CB_FS
         jp      blk_read                ; 04006h CB_BLK
@@ -1141,7 +1141,7 @@ kj_quit_clr:
 ; use. Runs at startup and after every file operation
 ; (kj_reload), because file staging overwrites the
 ; overlay. The overlay file is searched on the
-; current drive first, then on drive 0 (the MDBOVL
+; current drive first, then on drive 0 (the MDVOVL
 ; rule); the font search inside SETUP does the same.
 ; On any failure (kj_state) stays 0 and the editor
 ; keeps the legacy halfwidth rendering with pair-unit

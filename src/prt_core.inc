@@ -78,7 +78,7 @@ prt_first_eof:
 ; when there is no argument (or it is empty), so the caller
 ; runs the FILE? prompt as before. Only argv[0] is
 ; consumed; further arguments are ignored (the SCED / MCED
-; / MDB convention). The copy is capped at 64 characters,
+; / MDV convention). The copy is capped at 64 characters,
 ; the same cap GETLIN is called with.
 arg_fetch:
         call    get_argc                ; hl = argc

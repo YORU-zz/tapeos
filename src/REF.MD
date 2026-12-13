@@ -6,4 +6,4 @@ Shortcut [c] here.
 
 [a]: GUIDE.MD
 [b]: JIS.MD
-[c]: INDEX.MD#mdb-index
+[c]: INDEX.MD#mdv-index

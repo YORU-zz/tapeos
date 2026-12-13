@@ -23,7 +23,7 @@
 flowchart TB
 subgraph L7["第7層 アプリ"]
 CALC["CALC 表計算<br/>EXCALC/EXCLAY/EXCSFX モジュール"]
-MDB["MDB/MDV Markdownビューア"]
+MDV["MDV/MDV Markdownビューア"]
 FILTER["フィルター族 awk/sed/grep/wc"]
 FILEOP["ファイル操作系 FDIR/FCOPY/FNEW 等"]
 WP["日本語ワープロ 45"]
@@ -80,14 +80,14 @@ L3 --> L2
 L2 --> L1 --> L0
 FRONT --> SVC
 SVC --> FS1RES
-EDIT --> MDB
+EDIT --> MDV
 ```
 
 ### 1.2 ASCII
 
 ```
 第7層 アプリ
-CALC(+EXCALC/EXCLAY/EXCSFX) MDB/MDV awk/sed/grep/wc
+CALC(+EXCALC/EXCLAY/EXCSFX) MDV/MDV awk/sed/grep/wc
 ファイル操作系(FDIR/FCOPY/FNEW等) [ワープロ45:登録のみ]
 第6層 バインディング
 CFIO(外来形式の共通ファイル接口) seval/scall(Scheme呼出)
@@ -143,7 +143,7 @@ CONOUT は 0x7F 以上無視（漢字表示は MDV/KSCED が GRAM 直描きで
 - **第6層 バインディング**：CFIO で外来形式ディスク対応を
 言語横断で共有（SCMCORE と 0x9000 相互排他）。Scheme 呼出は
 言語ごとに返り値取得が不統一（249 の動機）。
-- **第7層 アプリ**：CALC（モジュール群込み）、MDB、フィルター族、
+- **第7層 アプリ**：CALC（モジュール群込み）、MDV、フィルター族、
 ファイル操作系が済み。ワープロ 45 は登録のみ。
 
 ---
@@ -161,7 +161,7 @@ CONOUT は 0x7F 以上無視（漢字表示は MDV/KSCED が GRAM 直描きで
 flowchart TB
 subgraph L7["第7層 アプリ"]
 CALC2["CALC＋条件付き書式IF/FMT"]
-MDB2["MDB/MDVチェーン先KSCED"]
+MDV2["MDV/MDVOVLチェーン先KSCED"]
 WP2["日本語ワープロ 45<br/>TOS-V/フォント/辞書/印刷の消費者"]
 GAME["ゲーム群（希望67等）"]
 end
@@ -223,7 +223,7 @@ DIR75 --> FMT2
 
 ```
 第7層 アプリ
-CALC(+IF/FMT希望72) MDB/MDV [ワープロ45] [ゲーム群:希望]
+CALC(+IF/FMT希望72) MDV/MDV [ワープロ45] [ゲーム群:希望]
 第6層 バインディング
 [249 Scheme呼出ABI統一:検討] CFIO [TIAD:希望71] [TLST:希望74]
 第5層 言語

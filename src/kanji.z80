@@ -20,7 +20,7 @@
 ; names the file that was looked for; with no argument it
 ; is byte for byte the historical "MISAKI8 FONT NOT FOUND
 ; ON DISK". Only argv[0] is consumed; further arguments
-; are ignored (the SCED / MCED / MDB convention). All of
+; are ignored (the SCED / MCED / MDV convention). All of
 ; this lives in this standalone program: cmd_kanji.inc is
 ; shared with the MZ / PC-8801 shell K commands and is
 ; not touched.

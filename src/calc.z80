@@ -12,14 +12,14 @@
 ;
 ; CALC is an ordinary TOSD program loaded at 04000h by the
 ; shell's R and started with G 4000; quitting returns (RET)
-; to the shell. It follows MDB's conventions: the same
+; to the shell. It follows MDV's conventions: the same
 ; TOSW kernel file services (roadmap 110: FS1 and legacy
 ; media alike, files interchange with SCED / EDAS), direct text
 ; VRAM rendering (char plane page 030h, attribute plane
 ; page 020h, cell = y*40 + x - the TapeOS text screen is
 ; 40 x 25), and a verification block at 0e680h.
 ;
-; Unlike SCED/MDB, CALC needs no EMM: the cell store lives
+; Unlike SCED/MDV, CALC needs no EMM: the cell store lives
 ; in main RAM, so it also runs on a stock core. When an
 ; EMM pool is present, EXCALC modules additionally swap
 ; through it so several can serve one sheet (240).
@@ -3414,7 +3414,7 @@ fti_err:
         scf
         ret
 
-; div10hl: hl = hl / 10, a = hl mod 10 (as in MDB).
+; div10hl: hl = hl / 10, a = hl mod 10 (as in MDV).
 div10hl:
         ld      de, 0
         ld      b, 16
@@ -4238,7 +4238,7 @@ nm_close:
         ret
 
 ; ---------------------------------------------------------------
-; Rendering. Direct text VRAM writes, as in SCED/MDB:
+; Rendering. Direct text VRAM writes, as in SCED/MDV:
 ; char plane page 030h, attribute plane page 020h,
 ; cell offset = y*40 + x; only the low 3 attribute
 ; bits (foreground colour) are displayed safely.

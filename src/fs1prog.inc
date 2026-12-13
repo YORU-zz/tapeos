@@ -340,7 +340,7 @@ ixc_enx:
 
 ; flush_fd: FD flush assist - the established workaround
 ; for the emulator core's deferred disk write-back (the
-; same read-record-0 trick SCED/MDB/CALC use): after a
+; same read-record-0 trick SCED/MDV/CALC use): after a
 ; batch of saves, read record 0 into IDXBUF so pending
 ; writes reach the image. No-op on RAMDISK.
 flush_fd:

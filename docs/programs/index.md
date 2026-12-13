@@ -70,7 +70,7 @@
 | [sced.md](sced.md) | SCED：モーダル tiny-vim 風エディタ |
 | [ksced.md](ksced.md) | KSCED：漢字表示対応 SCED |
 | [prt.md](prt.md) | PRT：印刷 |
-| [mdb.md](mdb.md) | MDB：Markdown ビューワー |
+| [mdv.md](mdv.md) | MDV：Markdown ビューワー |
 | [rdbg.md](rdbg.md) | RDBG：単独デバッガ |
 
 ## 言語系＋CALC

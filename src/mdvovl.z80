@@ -1,10 +1,10 @@
-; mdbovl.z80 - MDBOVL: the kanji display overlay for MDB
-; (roadmap 203). Loaded by MDB into the staging area at
+; mdvovl.z80 - MDVOVL: the kanji display overlay for MDV
+; (roadmap 203). Loaded by MDV into the staging area at
 ; 08000h (OVLBASE) on every document open; the staging
-; area is dead while viewing, and MDB's stack (top at
+; area is dead while viewing, and MDV's stack (top at
 ; 08000h, growing down) never reaches it.
 ;
-; Why an overlay: mdb.bin sits within a few hundred bytes
+; Why an overlay: mdv.bin sits within a few hundred bytes
 ; of the 10240-byte TOSD cap, and the kanji block (pool
 ; setup, font loader, glyph fetch, SJIS conversion, GVRAM
 ; drawing) is about twice what remains. The study
@@ -55,21 +55,21 @@
 ;                   each scan start).
 ;   +30 OVL_CHAIN   (roadmap 230) SCED chain return-
 ;                   route prep: DE = the shell return
-;                   address MDB was launched with.
+;                   address MDV was launched with.
 ;                   Plants the return address SCED will
-;                   RET through (STUBPAR + 10): the MDB
-;                   return stub when the MDB file is on
+;                   RET through (STUBPAR + 10): the MDV
+;                   return stub when the MDV file is on
 ;                   the current drive, else DE itself
 ;                   (the roadmap 222 shell return).
 ;   +33 OVL_EDSEL   (roadmap 227) editor selection for
 ;                   the chain: reads the optional config
-;                   file MDB.CFG on the current drive
+;                   file MDV.CFG on the current drive
 ;                   (first token = editor file name,
 ;                   e.g. KSCED; absent or empty means
 ;                   SCED), then looks that editor up.
 ;                   -> HL = directory entry, carry set
 ;                   when the editor is not found. The
-;                   MDB body has 4 bytes of margin, so
+;                   MDV body has 4 bytes of margin, so
 ;                   the config read lives here; without
 ;                   the overlay the body keeps its
 ;                   legacy SCED lookup.
@@ -87,23 +87,23 @@
 ; MISAKI8 font (63184 bytes) is held in EMM in a formal
 ; named allocation taken through the EMM pool (IOCS 34
 ; EPADR, roadmap 121): ledger name "MDVFONT", user key
-; "MDVF", 16 pages. The extent survives MDB exits, so a
+; "MDVF", 16 pages. The extent survives MDV exits, so a
 ; later run finds the ledger entry, verifies the "MSK8"
 ; magic at the payload head and reuses the font without
 ; touching the disk; a bad magic reloads it. The font
 ; file is searched on the current drive first, then on
 ; drive 0 (decision 6), and the load happens on the
-; first document open (decision 7, via MDB's hook).
+; first document open (decision 7, via MDV's hook).
 ;
 ; SJIS pairs outside JIS X 0208 as held by the font
 ; (ku 1..84, ten 1..94) draw the alternative glyph
 ; (ku 2, ten 14 - the geta mark) instead of vanishing
 ; (decision 4). Halfwidth katakana never reach this
-; overlay: MDB's cell path passes them to the text CG
+; overlay: MDV's cell path passes them to the text CG
 ; as single cells (decision 3).
 ;
-; Callbacks into MDB (fixed addresses at the head of
-; the MDB image; MDB is always resident while the
+; Callbacks into MDV (fixed addresses at the head of
+; the MDV image; MDV is always resident while the
 ; overlay runs):
 CB_FS           equ     04003h          ; -> fs_begin
 CB_BLK          equ     04006h          ; -> blk_read
@@ -113,11 +113,11 @@ CB_SETD         equ     04013h          ; A = cur_drv
 
 C_EPADR         equ     0e466h          ; IOCS 34 (EPADR)
 DIRBUF          equ     06800h          ; bounce / directory
-RLINE           equ     07c80h          ; MDB's raw line
-RTRAIL          equ     07c00h          ; MDB's trail table
-REND            equ     07d00h          ; MDB's rendered text
-RATTR           equ     07d60h          ; MDB's rendered attrs
-MAXLEN          equ     80              ; MDB's line cap
+RLINE           equ     07c80h          ; MDV's raw line
+RTRAIL          equ     07c00h          ; MDV's trail table
+REND            equ     07d00h          ; MDV's rendered text
+RATTR           equ     07d60h          ; MDV's rendered attrs
+MAXLEN          equ     80              ; MDV's line cap
 EP_XTAB         equ     0ece0h          ; pool extent table
 EP_NTAB         equ     0ee60h          ; pool name ledger
 EP_MAXEXT       equ     32
@@ -510,7 +510,7 @@ ovst_fail:
         ret
 
 ; ---------------------------------------------------------------
-; OVL_SETUP. -> carry set: font unavailable (MDB falls
+; OVL_SETUP. -> carry set: font unavailable (MDV falls
 ; back to the legacy rendering for the whole run).
 ; ---------------------------------------------------------------
 ovl_setup:
@@ -624,7 +624,7 @@ ovs_fail:
 
 ; ov_conv: A = lead, B = trail -> (kf_ku), (kf_ten).
 ; carry set: not a font glyph (trail 0 / 07Fh / < 040h,
-; or ku > 84, or ten outside 1..94). The caller (MDB)
+; or ku > 84, or ten outside 1..94). The caller (MDV)
 ; only passes bytes its is_sjis_lead accepted.
 ov_conv:
         ld      (ov_lead), a
@@ -937,7 +937,7 @@ ovfp_mk:
 ; pair is one cell), draws the window [leftcol,
 ; leftcol+40), and returns A = 1 when any glyph was
 ; drawn. Control bytes (< 020h, 07Fh) draw blank, as in
-; MDB's legacy copy path; halfwidth katakana go to the
+; MDV's legacy copy path; halfwidth katakana go to the
 ; text CG unchanged.
 ; ---------------------------------------------------------------
 ovl_copyrow:
@@ -1073,7 +1073,7 @@ ov_rat:
         ret
 
 ; ov_islead: A = byte -> carry set if an SJIS lead byte
-; (081h..09Fh, 0E0h..0FCh). Same rule as MDB's.
+; (081h..09Fh, 0E0h..0FCh). Same rule as MDV's.
 ov_islead:
         cp      081h
         jr      c, ovil_no
@@ -1091,7 +1091,7 @@ ovil_yes:
         ret
 
 ; ov_putc: A = char, HL = cell: write the text cell
-; with (ov_atr) - the same port scheme as MDB's putcell
+; with (ov_atr) - the same port scheme as MDV's putcell
 ; (char plane page 030h, attribute plane page 020h).
 ov_putc:
         push    af
@@ -1158,7 +1158,7 @@ ovl_emitinit:
 ; A = lead, B = trail, C = attribute, D = sc_out,
 ; E = sc_collect (nonzero = collect only) -> D = the
 ; new sc_out. At the line cap nothing is emitted and
-; sc_out does not advance (MDB's emit_ch rule).
+; sc_out does not advance (MDV's emit_ch rule).
 ovl_emitkj:
         ld      (ov_elead), a
         ld      a, d
@@ -1193,24 +1193,24 @@ ovem_adv:
         ret
 
 ; ---------------------------------------------------------------
-; OVL_CHAIN (roadmap 230): the MDB return route.
+; OVL_CHAIN (roadmap 230): the MDV return route.
 ;
-; MDB's chain_sced plants a return address for SCED at
+; MDV's chain_sced plants a return address for SCED at
 ; STUBPAR + 10; SCED saves its entry SP and RETs through
 ; that cell on exit (roadmap 222). Planting the shell's
 ; own return address there (the 222 form) lands the user
 ; at the shell prompt after editing, with no route back
-; into MDB short of relaunching it. This prep instead
+; into MDV short of relaunching it. This prep instead
 ; plants a small return stub, resident at RETHOME in the
 ; 07f00h page (clear of SCED's work areas, which end at
 ; NAMEBUF/TMPBUF in the 07e00h page, of the 08000h
 ; staging SCED overwrites, and of the stack's reach -
 ; the same premise roadmap 222 already relies on for the
 ; STUBPAR + 10 cell itself). On SCED's exit the stub
-; reloads the MDB file over the editor and jumps to its
+; reloads the MDV file over the editor and jumps to its
 ; entry with an entry stack whose cell holds the shell
-; return address, so MDB resumes the session from
-; MDBSTATE (document reloaded, edits reflected) and its
+; return address, so MDV resumes the session from
+; MDVSTATE (document reloaded, edits reflected) and its
 ; own quit still returns to the shell normally. The
 ; contract is editor-agnostic - any editor that saves
 ; its entry SP and RETs through the planted cell comes
@@ -1219,13 +1219,13 @@ ovem_adv:
 ;
 ; DE = shell return address. The caller has already run
 ; fs_begin on the current drive (the drive SCED was
-; found on); the MDB file is looked up on the same
+; found on); the MDV file is looked up on the same
 ; drive. When it is not there, DE is planted as-is and
 ; the chain keeps the roadmap 222 behaviour. Runs
-; before MDB's state_save, whose staging block would
+; before MDV's state_save, whose staging block would
 ; overwrite this overlay's head.
 ; ---------------------------------------------------------------
-STUBPAR         equ     07f00h          ; MDB chain stub params
+STUBPAR         equ     07f00h          ; MDV chain stub params
 RETPAR          equ     07f10h          ; return stub params:
                                         ; +0 unit, +2 units,
                                         ; +4 dst, +6 drive,
@@ -1237,7 +1237,7 @@ C_RREAD         equ     0e400h + 3 * 24
 
 ovl_chain:
         ld      (RETPAR + 10), de       ; shell return cell
-        ld      hl, ov_name_mdb
+        ld      hl, ov_name_mdv
         call    CB_FIND                 ; HL = entry
         jr      c, ov_ch_shell
         push    hl
@@ -1273,14 +1273,14 @@ ov_ch_shell:
         ld      hl, (RETPAR + 10)
         ld      (STUBPAR + 10), hl
         ret
-ov_name_mdb:
-        db      "MDB       "
+ov_name_mdv:
+        db      "MDV       "
 
 ; The return stub image. Copied to RETHOME and run from
 ; there on the editor's exit; it uses only relative
 ; jumps internally (its absolute references are the IOCS
 ; table and the fixed RETPAR block), so it survives the
-; move - the same shape as MDB's chain loader stub.
+; move - the same shape as MDV's chain loader stub.
 ov_retimg:
         ld      sp, 08000h
 ov_ret_lp:
@@ -1309,7 +1309,7 @@ ov_ret_nx:
         ld      (RETPAR + 2), hl
         jr      ov_ret_lp
 ov_ret_go:
-        ld      sp, RETPAR + 10         ; MDB's entry SP:
+        ld      sp, RETPAR + 10         ; MDV's entry SP:
                                         ; its quit RETs
                                         ; through the shell
                                         ; return cell
@@ -1319,7 +1319,7 @@ ov_retend:
 
 ; ---------------------------------------------------------------
 ; OVL_EDSEL (roadmap 227): choose the chain editor.
-; The config file MDB.CFG on the current drive holds
+; The config file MDV.CFG on the current drive holds
 ; the editor's TOSD file name as its first token
 ; (SCED / KSCED, case folded, up to 10 chars); no
 ; config, an unreadable config or an empty token all
@@ -1398,7 +1398,7 @@ ov_ed_find:
         ld      hl, ov_edname
         jp      CB_FIND                 ; -> HL = entry / carry
 ov_name_cfg:
-        db      "MDB.CFG   "
+        db      "MDV.CFG   "
 ov_name_sced:
         db      "SCED      "
 ov_edname:

@@ -12,18 +12,18 @@
 ; KSCED is the kanji-capable build of SCED (the same
 ; sced.z80 assembled with KJ_ED=1); plain SCED carries
 ; none of this wiring. The display model and the font
-; placement are MDB's (roadmap 203, mdbovl.z80): an
+; placement are MDV's (roadmap 203, mdvovl.z80): an
 ; SJIS pair is one display cell, the text cell is
 ; blanked and the Misaki 8x8 glyph is drawn into the
 ; GVRAM underneath it, coloured by the attribute's low
 ; 3 bits (bit0 = B, bit1 = R, bit2 = G). The font is
-; the same named EMM pool allocation MDB uses (ledger
+; the same named EMM pool allocation MDV uses (ledger
 ; name "MDVFONT", user key "MDVF", 16 pages), so the
 ; two programs share one font copy and the pool cost
-; of KSCED over MDB is zero. The pool, font-loader,
+; of KSCED over MDV is zero. The pool, font-loader,
 ; SJIS conversion, glyph fetch and GVRAM code below
-; are MDBOVL's, carried over with the editor row draw
-; (OVL_DRAWROW) in place of MDB's scanner/copyrow
+; are MDVOVL's, carried over with the editor row draw
+; (OVL_DRAWROW) in place of MDV's scanner/copyrow
 ; entries. Stage 2 (228) added fullwidth kana input
 ; and stage 3 (229) SKK-style kana-kanji conversion
 ; with the KJDICT dictionary; both live here, the
@@ -82,7 +82,7 @@
 ; without a valid trail is a dangling character of
 ; its own (1 byte, 1 cell, drawn as the alternative
 ; glyph). Halfwidth katakana (0a1h..0dfh) are single
-; cells through the text CG, as in MDB. Pairs outside
+; cells through the text CG, as in MDV. Pairs outside
 ; JIS X 0208 as held by the font (ku 1..84, ten
 ; 1..94) draw the alternative glyph (ku 2, ten 14).
 ;
@@ -1157,7 +1157,7 @@ ov_rat:
         ret
 
 ; ov_islead: A = byte -> carry set if an SJIS lead byte
-; (081h..09fh, 0e0h..0fch). Same rule as MDB's.
+; (081h..09fh, 0e0h..0fch). Same rule as MDV's.
 ov_islead:
         cp      081h
         jr      c, ovil_no
