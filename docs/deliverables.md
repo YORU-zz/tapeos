@@ -2,6 +2,10 @@
 
 この文書は、公開リポジトリ（tapeos および xmil-libretro）の履歴に基づく成果物の一覧です。新しい順に並べています。プロジェクトの作業開始は 2026-11-20 で、先行公開は 2026-11-22 です。[xmil] と付いた項目は xmil-libretro 側の成果物です。
 
+利用者向けの使い方は [CALC](programs/calc.md)、[MDV](programs/mdv.md)、
+[SCED](programs/sced.md)／[MCED](programs/mced.md)、
+[デバッガ](programs/shell-x.md)／[RDBG](programs/rdbg.md) を参照してください。
+
 ## 2026-12-03
 
 - Hu-BASIC 形式互換層（ロードマップ56）：55 の形式層に 3 つ目の形式として Hu-BASIC（X1 2D）を追加（仕様 §3.8）。署名接口 hubsig にブートヘッダの "Sys" 署名を登録し、S-OS のシステムディスクも Hu-BASIC と判定する。FDIR は一覧にファイル種別（BIN／BAS／ASC）とサイズを表示し、FCOPY は TOSD との双方向コピーに加えて方向 D で Hu-BASIC 上のファイル削除、FNEW は Hu-BASIC ディスクの初期化を拒否する。書込みは署名で確定できるためゲートなし。形式の解釈は公開資料（HuDisk の形式文書と L3DiskEx の仕様書）のみに基づくクリーン実装で、MZ 版 Hu-BASIC（反転形式）は対象外。ブートヘッダを持たないディスクは「不明」判定になる

@@ -34,7 +34,13 @@ TapeOS の公開文書の一覧です。目的別に並べています。
   シェル組み込みコマンドとディスク上の全プログラムを網羅した一冊。
 - [クイックリファレンス](quick-reference.md) ― 1〜2ページの早見表。
 - [個別文書の一覧](programs/index.md) ― コマンド／プログラムごとの
-  利用者向け個別文書（全45件）。
+  利用者向け個別文書。
+- [CALC 利用ガイド](programs/calc.md) ― 表計算の入力・式・CSV。
+- [MDV の使い方](programs/mdv.md) ― Markdown ビューワー。
+- [SCED](programs/sced.md)／[MCED](programs/mced.md)／[KSCED](programs/ksced.md)
+  ― エディタのキー操作。
+- [デバッガ](programs/shell-x.md)／[RDBG](programs/rdbg.md)／
+  [リモートデバッグプロトコル](remote-debug-protocol.md)
 - [使用例（ユースケース）](use-cases.md) ― 場面ごとの操作の流れ。
 - [Termux で読む・いじる](termux.md) ― Android の Termux で
   リポジトリを扱う小技。
