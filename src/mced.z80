@@ -211,12 +211,49 @@ STAGEWR         equ     05f00h
 mced_start:
         ld      (save_sp), sp
         ld      sp, 08000h
+        if      KJ_ED_F
+        else
+        ; defaults for the EMM path, reset on every entry
+        ; (g 4000 reruns the resident copy): RAM fallback
+        ; below patches these when the probe fails.
+        xor     a
+        ld      (emm_ram), a
+        ld      (tmpl_b1 + S_EMID), a   ; buffer 1 EMM mid 00h
+        ld      a, AREASZ >> 8
+        ld      (area_hi), a
+        ld      (tmpl_b2 + S_EMID), a   ; buffer 2 EMM mid 60h
+        ld      hl, AREASZ
+        ld      (stage_cap), hl
+        ld      hl, STAGEWR
+        ld      (stage_wr), hl
+        endif
         call    emm_probe
         jp      nc, st_emm_ok
+        if      KJ_ED_F
+        ; KSCED needs the EMM (KJOVL at 08000h, font and
+        ; dictionary pools); plain SCED/MCED fall back.
         ld      hl, msg_noemm
         call    C_PRTMSG
         ld      sp, (save_sp)
         ret
+        else
+        ; RAM fallback (no EMM, e.g. a stock xmil core):
+        ; staging 08000h..097ffh, buffer 1 text
+        ; 09800h..0afffh, buffer 2 text 0b800h..0cfffh -
+        ; 6 KB each, clear of the EPOOL resident area at
+        ; 0d000h. b_emid becomes the text base page.
+        ld      a, 1
+        ld      (emm_ram), a
+        ld      a, 018h
+        ld      (area_hi), a
+        ld      hl, 01800h
+        ld      (stage_cap), hl
+        ld      (stage_wr), hl
+        ld      a, 098h
+        ld      (tmpl_b1 + S_EMID), a
+        ld      a, 0b8h
+        ld      (tmpl_b2 + S_EMID), a
+        endif
 st_emm_ok:
         ld      hl, tmpl_b1
         ld      de, bstate
@@ -255,6 +292,14 @@ st_kjz:
         ld      a, 1
         ld      (curbuf), a
         ld      hl, msg_hello
+        if      KJ_ED_F
+        else
+        ld      a, (emm_ram)
+        or      a
+        jr      z, st_hello
+        ld      hl, msg_ram             ; capacity is visible
+st_hello:
+        endif
         call    msg6
         call    load_cur_line
         call    arg_open                ; (170) g 4000 NAME
@@ -326,9 +371,13 @@ buf_reset:
         inc     hl
         ld      (hl), a
         inc     hl
-        ld      (hl), a                 ; free[0].size = 6000h
+        ld      (hl), a                 ; free[0].size high byte
         inc     hl
+        if      KJ_ED_F
         ld      a, AREASZ >> 8
+        else
+        ld      a, (area_hi)            ; 60h EMM / 18h RAM
+        endif
         ld      (hl), a
         ld      hl, (b_lbase)
         ld      a, 0ffh
@@ -3907,10 +3956,11 @@ read_file:
         ld      h, (hl)
         ld      l, a                    ; size
         ld      (fs_size), hl
-        ld      de, AREASZ + 1
+        ld      de, (stage_cap)         ; AREASZ, or 6 KB in
+        inc     de                      ; the RAM fallback
         or      a
         sbc     hl, de
-        jp      nc, rf_toobig           ; size > 24576
+        jp      nc, rf_toobig           ; size over staging cap
         ld      hl, (rf_ent)
         ld      de, 10
         add     hl, de
@@ -4002,7 +4052,12 @@ wf_ser_lp:
         ld      (sv_total), hl
 wf_ser_crlf:
         ld      hl, (sv_ptr)
-        ld      de, STAGE + 05f00h - 2
+        push    hl
+        ld      hl, (stage_wr)          ; 05f00h, or 6 KB in
+        ld      de, STAGE - 2           ; the RAM fallback
+        add     hl, de
+        ex      de, hl
+        pop     hl
         or      a
         sbc     hl, de
         jp      nc, wf_toobig
@@ -4102,6 +4157,13 @@ ostate: ds      SSIZE
 save_sp: ds     2
 probe_sv: ds    1
 emm_cnt: ds     1
+        if      KJ_ED_F
+        else
+emm_ram: ds     1                       ; 1 = RAM text fallback
+area_hi: ds     1                       ; text area size >> 8
+stage_cap: ds   2                       ; read staging cap
+stage_wr: ds    2                       ; write staging cap
+        endif
 curbuf: ds      1
 cur_drv: ds     1
 mode:   ds      1
@@ -4325,8 +4387,13 @@ ps_tmp          equ     07ef6h
 
 msg_hello:
         db      "MCED - MICROEMACS-STYLE EDITOR", 0
+        if      KJ_ED_F
 msg_noemm:
         db      "EMM NOT FOUND", 0
+        else
+msg_ram:
+        db      "NO EMM - RAM MODE 6KB X2", 0
+        endif
 msg_full:
         db      "AREA FULL", 0
 msg_lines:

@@ -93,6 +93,12 @@ emm_seek:
 ; port's high byte and must not double as a counter
 ; (the trap fd_x1.inc documents for the IOCS itself).
 emm_read:
+        if      KJ_ED_F
+        else
+        ld      a, (emm_ram)            ; RAM fallback (no EMM):
+        or      a                       ; text at (b_emid<<8)+off
+        jr      nz, er_ram
+        endif
         ld      a, b                    ; count first: emm_seek
         ld      (emm_cnt), a            ; destroys bc (b = 0dh)
         call    emm_seek
@@ -106,10 +112,30 @@ er_lp:
         ld      (emm_cnt), a
         jp      nz, er_lp
         ret
+        if      KJ_ED_F
+        else
+er_ram:                                 ; hl = dest, de = off
+        push    de
+        ld      a, (b_emid)
+        add     a, d
+        ld      d, a                    ; de = RAM text address
+        ex      de, hl                  ; hl = src, de = dest
+        ld      c, b
+        ld      b, 0
+        ldir
+        pop     de
+        ret
+        endif
 
 ; emm_write: de = text offset, hl = RAM src, b = count (>0)
 ; Destroys af, bc, hl. Preserves de.
 emm_write:
+        if      KJ_ED_F
+        else
+        ld      a, (emm_ram)
+        or      a
+        jr      nz, ew_ram
+        endif
         ld      a, b                    ; count first (see above)
         ld      (emm_cnt), a
         call    emm_seek
@@ -123,6 +149,19 @@ ew_lp:
         ld      (emm_cnt), a
         jp      nz, ew_lp
         ret
+        if      KJ_ED_F
+        else
+ew_ram:                                 ; hl = src, de = off
+        push    de
+        ld      a, (b_emid)
+        add     a, d
+        ld      d, a                    ; de = RAM text address
+        ld      c, b
+        ld      b, 0
+        ldir
+        pop     de
+        ret
+        endif
 
 ; ---------------------------------------------------------------
 ; Free list (current buffer). Entries {off u16, size u16}
