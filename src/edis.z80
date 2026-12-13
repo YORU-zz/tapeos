@@ -26,6 +26,9 @@
 ;     +2  address of EDAS's txt_used variable
 ;     +4  status out: 0FFh while running, 0 = OK,
 ;         else the DISASM error code
+;     +5  30-byte snapshot of the previous 0x9000 pool
+;         occupant, for the pool header judgement
+;         (roadmap 105; see pool_judge below)
 ;   The module reads its prompts from the console
 ;   exactly like the standalone (SRC: / BASE: or
 ;   FROM: / TO:, then DATA: lines), disassembles,
@@ -107,11 +110,22 @@ E_DIR           equ     24              ; directory full
 
 ; ---------------------------------------------------------------
 ; Entry: EDAS's Z command CALLs 0x9000 with ZPARM set.
+; Image layout (roadmap 105, spec 2.13): +0 JP entry,
+; +3..+23 reserved (zero), +24 9000H pool header
+; ("EDIS" ID, +28 destructive-load flag set by the
+; loader, +29 pool header version 1, +30 reserved),
+; +32 module code.
 ; ---------------------------------------------------------------
         jp      zmod_start
+        ds      21, 0                   ; +3 reserved
+        db      "EDIS"                  ; +24 pool ID
+        db      0                       ; +28 destructive flag
+        db      1                       ; +29 pool header ver.
+        ds      2, 0                    ; +30 reserved
 
 zmod_start:
         ld      (saved_sp), sp
+        call    pool_judge              ; destructive flag
         ; clear state (as the standalone's start)
         xor     a
         ld      (dr_cnt), a
@@ -503,6 +517,76 @@ ec_term:
         xor     a
         ld      (ec_llen), a
         ret
+
+; ---------------------------------------------------------------
+; pool_judge: 9000H pool header judgement (roadmap 105,
+; spec 2.13).  EDAS's Z command snapshots the previous
+; occupant's first 30 bytes at ZPARM+5 before loading
+; this module over it; judge from the snapshot whether
+; the load destroyed a different recognised occupant
+; (another pool module, a legacy "SC"/"CF" gate module,
+; or the "TMEM" main-memory pool) and record it in this
+; image's destructive-load flag at 0901ch.  Reloading
+; EDIS over EDIS and overwriting unknown data are not
+; destructive.  An old EDAS leaves no snapshot; the
+; stale bytes then judge as unknown in practice, so the
+; flag simply stays clear (advisory history).
+; ---------------------------------------------------------------
+pool_judge:
+        ld      hl, ZPARM + 5           ; snapshot magic
+        ld      de, pj_tmem
+        call    pj_cmp4
+        jr      z, pj_set               ; main-memory pool
+        ld      a, (ZPARM + 5 + 29)     ; pool header ver.
+        cp      1
+        jr      nz, pj_legacy
+        ld      hl, ZPARM + 5 + 24      ; snapshot ID
+        ld      b, 4                    ; printable?
+pj_pl:
+        ld      a, (hl)
+        cp      021h
+        jr      c, pj_legacy
+        cp      07fh
+        jr      nc, pj_legacy
+        inc     hl
+        djnz    pj_pl
+        ld      hl, ZPARM + 5 + 24
+        ld      de, pj_own
+        call    pj_cmp4
+        ret     z                       ; EDIS over EDIS
+        jr      pj_set                  ; other pool module
+pj_legacy:
+        ld      a, (ZPARM + 5)          ; legacy "SC"?
+        cp      'S'
+        jr      nz, pj_cf
+        ld      a, (ZPARM + 5 + 1)
+        cp      'C'
+        jr      z, pj_set
+        ret
+pj_cf:
+        cp      'C'                     ; legacy "CF"?
+        ret     nz
+        ld      a, (ZPARM + 5 + 1)
+        cp      'F'
+        ret     nz
+pj_set:
+        ld      a, 1
+        ld      (0901ch), a             ; destructive flag
+        ret
+pj_cmp4:
+        ld      b, 4
+pj_c4:
+        ld      a, (de)
+        cp      (hl)
+        ret     nz
+        inc     hl
+        inc     de
+        djnz    pj_c4
+        ret
+pj_tmem:
+        db      "TMEM"
+pj_own:
+        db      "EDIS"
 
 ; ---- EDIS-local variables ----
 inp_origin:     dw      0               ; staging buffer base

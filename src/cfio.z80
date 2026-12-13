@@ -23,6 +23,13 @@
 ;                    legacy TOSD disk keeps its native
 ;                    refusal instead of gaining a staged
 ;                    write by the back door)
+;   +22 reserved (2 bytes, zero)
+;   +24 9000H pool header (roadmap 105, spec 2.13):
+;       "CFIO" ID, +28 destructive-load flag (the loader
+;       sets it when this load overwrote a different
+;       recognised pool occupant; the image carries 0),
+;       +29 pool header version (1), +30 reserved (2)
+;   +32 module code
 ;
 ; Format detection is read-only (fmt_detect).  Writes
 ; to a CP/M disk ask the user on the console first
@@ -75,6 +82,11 @@ STAGE_MAX       equ     2048            ; FATBUF..CPMDIR end
         jp      cf_putc
         jp      cf_kind
         jp      cf_detect
+        ds      2, 0                    ; +22 reserved
+        db      "CFIO"                  ; +24 pool ID
+        db      0                       ; +28 destructive flag
+        db      1                       ; +29 pool header ver.
+        ds      2, 0                    ; +30 reserved
 
         include "src/fs1prog.inc"
         include "src/hubsig.inc"

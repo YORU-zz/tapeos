@@ -258,16 +258,18 @@ awk_error:
 ; ---------------------------------------------------------------
 ; CFIO loading (the tblib x_scmload pattern): find the
 ; TOSD file CFIO in the FD directory and read its
-; records to 0x9000. A resident live copy is reused.
-; carry = unavailable.
+; records to 0x9000. A resident live copy is reused
+; (9000H pool header ID or legacy magic, spec 2.13);
+; a load over a different recognised occupant sets
+; the destructive-load flag. carry = unavailable.
 ; ---------------------------------------------------------------
 cfio_ensure:
-        ld      a, (CFIO_BASE)
-        cp      'C'
-        jr      nz, cfe_load
-        ld      a, (CFIO_BASE + 1)
-        cp      'F'
-        ret     z                       ; resident
+        ld      hl, cfe_id
+        call    pool_resident           ; ID or legacy magic
+        ret     nc                      ; resident
+        ld      hl, cfe_id
+        call    pool_destr              ; occupant judgement
+        ld      (cfe_dflag), a
 cfe_load:
         xor     a
         ld      (CFIO_BASE), a
@@ -360,21 +362,28 @@ cfe_rd:
         inc     de
         inc     h
         djnz    cfe_rd
-        ld      a, (CFIO_BASE)
-        cp      'C'
-        jr      nz, cfe_bad
-        ld      a, (CFIO_BASE + 1)
-        cp      'F'
-        ret     z
+        ld      hl, cfe_id
+        call    pool_resident
+        jr      c, cfe_bad
+        ld      a, (cfe_dflag)
+        call    pool_apply              ; record destruction
+        or      a
+        ret
 cfe_bad:
         scf
         ret
+cfe_id:
+        db      "CFIO"
+cfe_dflag:
+        db      0
 cfe_name:
         db      "CFIO      "
 cfe_nblk:
         db      0
 cfe_cur:
         db      0
+
+        include "src/poolhdr.inc"
 
 ; read_whole: HL = file name, DE = buffer, BC = max
 ; bytes. Reads through CFIO, NUL-terminates. carry =

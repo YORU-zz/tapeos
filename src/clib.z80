@@ -91,6 +91,7 @@ X_FCLOSE        equ     0c04bh
 X_FGETC         equ     0c04eh
 X_FPUTC         equ     0c051h
 X_FLOAD         equ     0c054h
+X_POOLLOAD      equ     0c057h
 
         org     __ORG__
 
@@ -821,102 +822,13 @@ xsc_n:  defb    0
 ; and is reset by gate_init).  Uses the tool DIRBUF.
 ; ---------------------------------------------------------------
 RTB_22:
-        xor     a
-        ld      (09000h), a             ; clear any stale magic
-        ld      (09001h), a
-        ld      hl, 0d500h              ; DIRBUF (sccore map)
-        call    C_MINFO                 ; descriptor first (3.6)
-        ret     c                       ; not TOSD: no core
-        ld      a, (0d500h + 5)
-        ld      (xsl_nblk), a           ; directory blocks
-        xor     a
-        ld      (xsl_cur), a
-xsl_blk:
-        ld      a, (xsl_cur)
-        ld      e, a
-        ld      d, 0
-        ld      hl, 32
-        add     hl, de
-        ex      de, hl                  ; de = directory record
-        ld      hl, 0d500h
-        call    C_DREAD
-        ret     c
-        ld      hl, 0d500h + 16
-        ld      b, 15
-xsl_lp:
-        ld      a, (hl)
-        or      a
-        jr      z, xsl_nx
-        push    hl
-        push    bc
-        ld      de, xsl_name            ; self-ref (diff)
-        ld      b, 10
-xsl_cmp:
-        ld      a, (de)
-        cp      (hl)
-        jr      nz, xsl_dif
-        inc     hl
-        inc     de
-        djnz    xsl_cmp
-        pop     bc
-        pop     hl
-        jr      xsl_fd
-xsl_dif:
-        pop     bc
-        pop     hl
-xsl_nx:
-        ld      de, 16
-        add     hl, de
-        djnz    xsl_lp
-        ld      a, (xsl_cur)            ; next directory block
-        inc     a
-        ld      (xsl_cur), a
-        ld      hl, xsl_nblk
-        cp      (hl)
-        jr      c, xsl_blk
-        ret                             ; not found
-xsl_fd:
-        ld      de, 10
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)                 ; DE = first record
-        inc     hl
-        ld      c, (hl)
-        inc     hl
-        ld      b, (hl)                 ; BC = size in bytes
-        ld      a, c
-        or      a
-        ld      a, b
-        jr      z, xsl_nc
-        inc     a                       ; A = record count
-xsl_nc:
-        ld      b, a
-        ld      hl, 09000h              ; destination
-xsl_rd:
-        push    bc
-        push    de
-        push    hl
-        call    C_DREAD                 ; DE = record, HL = dest
-        pop     hl
-        pop     de
-        pop     bc
-        inc     de                      ; next record
-        inc     h                       ; dest += 256
-        djnz    xsl_rd
-        ld      a, (09000h)
-        cp      'S'
-        ret     nz
-        ld      a, (09001h)
-        cp      'C'
-        ret     nz
-        jp      09004h                  ; gate_init (tail call)
+        ld      hl, xsl_name            ; self-ref (diff)
+        ld      de, xsl_id              ; self-ref (diff)
+        jp      X_POOLLOAD
 xsl_name:
         defb    "SCMCORE   "
-xsl_nblk:
-        db      0
-xsl_cur:
-        db      0
+xsl_id:
+        db      "SCMC"
 
 ; ---------------------------------------------------------------
 ; 23: x_scmerr -- scmerr(): the embedded core's last
@@ -1044,103 +956,195 @@ xfp_none:
 ; the tool DIRBUF.  (The x_scmload body, retargeted.)
 ; ---------------------------------------------------------------
 RTB_28:
-        ld      a, (09000h)
-        cp      'S'
-        jr      nz, xfl_go
-        ld      a, (09001h)
-        cp      'C'
+        ld      hl, (09000h)
+        ld      de, 04353h              ; "SC"
+        or      a
+        sbc     hl, de
         ret     z                       ; SCMCORE live: keep it
 xfl_go:
+        ld      hl, xfl_name            ; self-ref (diff)
+        ld      de, xfl_id              ; self-ref (diff)
+        jp      X_POOLLOAD
+xfl_name:
+        defb    "CFIO      "
+xfl_id:
+        db      "CFIO"
+
+; ---------------------------------------------------------------
+; 29: x_poolload -- shared 09000h pool-module loader for
+; x_scmload / x_fload (roadmap 105: the occupant
+; judgement + destructive-flag recording lives here
+; once, so SCI stays inside its size cap).
+; HL = TOSD file name (10 bytes), DE = own pool ID
+; (4 bytes; its first two bytes are the legacy magic).
+; SCMCORE (ID 'S...') tail-calls gate_init at 09004h
+; after a good load; CFIO just returns.
+; Judgement (spec 2.13): destructive iff the occupant
+; is a recognised different module/pool -- TMEM main-
+; memory pool, a pool-header ID other than ours, or
+; the other legacy magic.  The flag is recorded at
+; 0901ch only when the loaded image carries a pool
+; header.  Uses the tool DIRBUF (0d500h).
+; ---------------------------------------------------------------
+RTB_29:
+        ld      (0d4e0h), hl            ; name ptr (scratch:
+        ld      (0d4e2h), de            ; id ptr; MACTAB/DIRBUF
+                                        ; gap, see sccore map)
+        ; occupant judgement -> A = destructive flag
+        ld      hl, 09000h
+        ld      de, xpl_tmem            ; self-ref (diff)
+        call    xpl_cmp4
+        jr      z, xpl_p1               ; main-memory pool
+        ld      a, (0901dh)             ; pool header ver.
+        dec     a
+        jr      nz, xpl_pleg
+        ld      hl, 09018h              ; resident ID
+        ld      b, 4                    ; printable?
+xpl_ppl:
+        ld      a, (hl)
+        sub     021h
+        cp      05eh
+        jr      nc, xpl_pleg
+        inc     hl
+        djnz    xpl_ppl
+        ld      hl, 09018h
+        ld      de, (0d4e2h)
+        call    xpl_cmp4
+        jr      z, xpl_p0               ; own module resident
+        jr      xpl_p1                  ; other pool module
+xpl_pleg:
+        ld      hl, 09000h              ; own legacy magic?
+        ld      de, (0d4e2h)
+        ld      b, 2
+        call    xpl_cmpn
+        jr      z, xpl_p0
+        ld      hl, (0d4e2h)            ; other legacy magic:
+        ld      a, (hl)                 ; 'S' -> "CF", 'C' -> "SC"
+        cp      'S'
+        ld      de, xpl_sc              ; self-ref (diff)
+        jr      nz, xpl_poth
+        inc     de
+        inc     de
+xpl_poth:
+        ld      hl, 09000h
+        ld      b, 2
+        call    xpl_cmpn
+        jr      nz, xpl_p0
+xpl_p1:
+        ld      a, 1
+        jr      xpl_load
+xpl_p0:
         xor     a
-        ld      (09000h), a
-        ld      (09001h), a
+xpl_load:
+        ld      (0d4e4h), a             ; destructive flag
+        ld      hl, 0
+        ld      (09000h), hl            ; clear any stale magic
         ld      hl, 0d500h              ; DIRBUF (sccore map)
-        call    C_MINFO
-        ret     c
+        call    C_MINFO                 ; descriptor first (3.6)
+        ret     c                       ; not TOSD: no module
         ld      a, (0d500h + 5)
-        ld      (xfl_nblk), a
+        ld      (0d4e5h), a             ; directory blocks
         xor     a
-        ld      (xfl_cur), a
-xfl_blk:
-        ld      a, (xfl_cur)
+        ld      (0d4e6h), a             ; current block
+xpl_blk:
+        ld      a, (0d4e6h)
+        add     a, 32
         ld      e, a
-        ld      d, 0
-        ld      hl, 32
-        add     hl, de
-        ex      de, hl
+        ld      d, 0                    ; de = directory record
         ld      hl, 0d500h
         call    C_DREAD
         ret     c
         ld      hl, 0d500h + 16
         ld      b, 15
-xfl_lp:
+xpl_lp:
         ld      a, (hl)
         or      a
-        jr      z, xfl_nx
+        jr      z, xpl_nx
         push    hl
         push    bc
-        ld      de, xfl_name            ; self-ref (diff)
+        ld      de, (0d4e0h)
         ld      b, 10
-xfl_cmp:
+xpl_cmp:
         ld      a, (de)
         cp      (hl)
-        jr      nz, xfl_dif
+        jr      nz, xpl_dif
         inc     hl
         inc     de
-        djnz    xfl_cmp
+        djnz    xpl_cmp
         pop     bc
         pop     hl
-        jr      xfl_fd
-xfl_dif:
+        jr      xpl_fd
+xpl_dif:
         pop     bc
         pop     hl
-xfl_nx:
+xpl_nx:
         ld      de, 16
         add     hl, de
-        djnz    xfl_lp
-        ld      a, (xfl_cur)
+        djnz    xpl_lp
+        ld      a, (0d4e6h)             ; next directory block
         inc     a
-        ld      (xfl_cur), a
-        ld      hl, xfl_nblk            ; self-ref (diff)
+        ld      (0d4e6h), a
+        ld      hl, 0d4e5h
         cp      (hl)
-        jr      c, xfl_blk
-        ret
-xfl_fd:
+        jr      c, xpl_blk
+        ret                             ; not found
+xpl_fd:
         ld      de, 10
         add     hl, de
         ld      e, (hl)
         inc     hl
-        ld      d, (hl)
+        ld      d, (hl)                 ; DE = first record
         inc     hl
         ld      c, (hl)
         inc     hl
-        ld      b, (hl)
+        ld      b, (hl)                 ; BC = size in bytes
         ld      a, c
         or      a
-        ld      a, b
-        jr      z, xfl_nc
-        inc     a
-xfl_nc:
-        ld      b, a
-        ld      hl, 09000h
-xfl_rd:
+        jr      z, xpl_nc
+        inc     b                       ; B = record count
+xpl_nc:
+        ld      hl, 09000h              ; destination
+xpl_rd:
         push    bc
         push    de
         push    hl
-        call    C_DREAD
+        call    C_DREAD                 ; DE = record, HL = dest
         pop     hl
         pop     de
         pop     bc
+        inc     de                      ; next record
+        inc     h                       ; dest += 256
+        djnz    xpl_rd
+        ld      hl, 09000h              ; verify legacy magic
+        ld      de, (0d4e2h)
+        ld      b, 2
+        call    xpl_cmpn
+        ret     nz
+        ld      a, (0901dh)             ; pool header?
+        dec     a
+        jr      nz, xpl_go              ; legacy: no flag
+        ld      a, (0d4e4h)
+        ld      (0901ch), a             ; destructive flag
+xpl_go:
+        ld      hl, (0d4e2h)            ; SCMCORE gate_init,
+        ld      a, (hl)                 ; CFIO just returns
+        cp      'S'
+        ret     nz
+        jp      09004h                  ; gate_init (tail call)
+xpl_cmp4:
+        ld      b, 4
+xpl_cmpn:
+        ld      a, (de)
+        cp      (hl)
+        ret     nz
+        inc     hl
         inc     de
-        inc     h
-        djnz    xfl_rd
+        djnz    xpl_cmpn
         ret
-xfl_name:
-        defb    "CFIO      "
-xfl_nblk:
-        db      0
-xfl_cur:
-        db      0
+xpl_sc:
+        db      "SCCF"
+xpl_tmem:
+        db      "TMEM"
 
 RTB_END:
         end

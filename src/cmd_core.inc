@@ -200,7 +200,11 @@ demo_g:
 ; NOTE: 09000h..0c7ffh is also the main-memory pool area
 ; (spec 2.5) and the language hosts' Scheme seat; entering
 ; L overwrites whatever pool/program data lived there,
-; the same price the language runtimes already pay.
+; the same price the language runtimes already pay.  The
+; 9000H pool header (roadmap 105, spec 2.13) records
+; that price: when the load overwrites a different
+; recognised occupant (CFIO, EDIS, the TMEM pool), the
+; destructive-load flag at 0901ch is set.
 ; ---------------------------------------------------------------
 cmd_scm:
         call    skip_sp
@@ -243,12 +247,17 @@ scm_eval:
 scm_ensure:
         call    scm_check
         ret     nc                      ; resident already
+        ld      hl, scm_id
+        call    pool_destr              ; occupant judgement
+        ld      (scm_dflag), a
         ld      hl, scm_name
         call    parse_name              ; NAMEBUF = "SCMCORE"
         call    SVC_FS_LOAD
         jr      c, scm_none
         call    scm_check
         jr      c, scm_none             ; wrong/old file
+        ld      a, (scm_dflag)
+        call    pool_apply              ; record destruction
         call    09004h                  ; gate_init
         or      a
         ret
@@ -258,15 +267,13 @@ scm_none:
         scf
         ret
 
-; scm_check: carry clear iff "SC" magic and gate
-; version >= 2 sit at 09000h.
+; scm_check: carry clear iff SCMCORE (pool header ID
+; "SCMC" or legacy "SC" magic, spec 2.13) with gate
+; version >= 2 sits at 09000h.
 scm_check:
-        ld      a, (09000h)
-        cp      'S'
-        jr      nz, scm_bad
-        ld      a, (09001h)
-        cp      'C'
-        jr      nz, scm_bad
+        ld      hl, scm_id
+        call    pool_resident
+        ret     c
         ld      a, (09002h)
         cp      2
         jr      c, scm_bad
@@ -276,8 +283,14 @@ scm_bad:
         scf
         ret
 
+scm_id:
+        db      "SCMC"
+scm_dflag:
+        db      0
 scm_name:
         db      "SCMCORE", 0
+
+        include "src/poolhdr.inc"
 msg_scmprm:
         db      "scm> ", 0
 msg_scmerr:

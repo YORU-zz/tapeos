@@ -2289,6 +2289,18 @@ ec_disasm:
         ld      (ZPARM + 2), hl
         xor     a
         ld      (ZPARM + 4), a
+        ; 9000H pool header (roadmap 105, spec 2.13):
+        ; snapshot the current occupant's first 30 bytes
+        ; into ZPARM+5 before overwriting it; EDIS judges
+        ; from the snapshot whether this load destroyed a
+        ; different recognised occupant and records it in
+        ; its own destructive-load flag.  (The judgement
+        ; code lives in EDIS: this binary has single-digit
+        ; headroom under its 0x6400 bound.)
+        ld      hl, ZMODBASE
+        ld      de, ZPARM + 5
+        ld      bc, 30
+        ldir
         call    fs_begin
         jp      c, err_exit
         ld      hl, znm_edis
@@ -2299,15 +2311,9 @@ ec_disasm:
         jp      c, err_exit
         ld      de, 10
         add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)                 ; start record/block
-        ld      (z_rec), de
-        inc     hl
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)                 ; size
-        ld      (z_rem), de
+        ld      de, z_rec               ; start + size (the
+        ld      bc, 4                   ; two words are
+        ldir                            ; contiguous)
         ld      hl, ZMODBASE
         ld      (z_dst), hl
 z_ldlp:

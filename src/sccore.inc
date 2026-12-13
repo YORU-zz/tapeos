@@ -112,8 +112,8 @@ forbuf          equ     0d800h          ; for-increment capture (192)
 pnames          equ     0d8c0h          ; pass-1 K&R names (8 x 16)
 toksav          equ     0d940h          ; pending-token save (104)
 exp_seg         equ     0d9a8h          ; 24 bytes
-libaddr         equ     0d9c0h          ; 58 bytes (LIB_NROUT words)
-fdef            equ     0d9fah          ; 16 bytes (to 0da0ah)
+libaddr         equ     0d9c0h          ; 60 bytes (LIB_NROUT words)
+fdef            equ     0d9fch          ; 16 bytes (to 0da0ch)
 capstk          equ     0d000h          ; for-capture save stack (512)
 gtab            equ     07800h          ; GMAX * 32
 ftab            equ     07b00h          ; FMAX * 32

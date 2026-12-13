@@ -1790,21 +1790,24 @@ lsw_nx:
         jr      lsw_lp
 
 
-; er_hook: A = loader libid; emit CALL loader or three
-; NOPs (see the loader hooks in emit_rtentry).
+; er_hook: Z clear = loader needed, C = loader libid;
+; emit CALL loader or three NOPs (see emit_rtentry).
+; The condition tests the direct-use bits, not the
+; closed mask: x_cfload depends on x_scmload (the
+; shared pool loader, roadmap 105), so closure alone
+; would load SCMCORE for a CFIO-only program.
 er_hook:
         push    af
         ld      a, (pass)
         cp      2
         jr      nz, erh_nop
         pop     af
-        push    af
-        call    used_test
-        jr      z, erh_nop              ; Z set: not used
-        pop     af
+        jr      z, erh_nop2             ; Z set: not needed
+        ld      a, c
         jp      emit_call_lib           ; CALL loader
 erh_nop:
         pop     af
+erh_nop2:
         ld      b, 3
 erh_nl:
         xor     a
@@ -2140,9 +2143,15 @@ emit_rtentry:
         ; CFIO loader then refuses over a live "SC"
         ; magic, so a program using both gets FOPEN
         ; == 0 rather than a clobbered core.
-        ld      a, 22
+        ld      a, 0afh
+        call    e_b                     ; XOR A (A=0: SCMCORE)
+        ld      a, (used_mask + 2)      ; direct: SEVAL/SCALL
+        and     030h
+        ld      c, 22
         call    er_hook
-        ld      a, 31
+        ld      a, (used_mask + 3)      ; direct: FOPEN..FPUTC
+        and     078h
+        ld      c, 31
         call    er_hook
 er_zchk:
         ld      hl, (gtotal)

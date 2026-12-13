@@ -1802,6 +1802,8 @@ scm_ensure:
         scf
         ret
 sce_load:
+        call    sce_pool                ; occupant judgement
+        ld      (sce_dflag), a
         ld      a, (scm_avail)
         or      a
         jp      z, sce_fail
@@ -1922,7 +1924,16 @@ sce_verify:
         inc     hl
         ld      a, (hl)
         cp      1
-        jr      nz, sce_fail
+        jr      c, sce_fail         ; gate version >= 1
+        ld      a, (sce_dflag)      ; pool header (105):
+        or      a                   ; record destruction
+        jr      z, sce_init
+        ld      a, (0901dh)
+        cp      1
+        jr      nz, sce_init        ; legacy: no flag
+        ld      a, 1
+        ld      (0901ch), a
+sce_init:
         call    SCMBASE + 4         ; gate_init
         jr      c, sce_fail
         ld      hl, 09000h
@@ -1943,6 +1954,75 @@ sce_fail:
         ret
 sce_dst: dw 0
 sce_left: dw 0
+; sce_pool: A = 1 if overwriting the 09000h occupant
+; would destroy a different recognised module/pool
+; (9000H pool header, roadmap 105, spec 2.13).
+sce_pool:
+        ld      hl, 09000h
+        ld      de, sce_tmem            ; self-ref (diff)
+        call    sce_cmp4
+        jr      z, sce_p1               ; main-memory pool
+        ld      a, (0901dh)             ; pool header ver.
+        cp      1
+        jr      nz, sce_pleg
+        ld      hl, 09018h              ; resident ID
+        ld      b, 4                    ; printable?
+sce_ppl:
+        ld      a, (hl)
+        cp      021h
+        jr      c, sce_pleg
+        cp      07fh
+        jr      nc, sce_pleg
+        inc     hl
+        djnz    sce_ppl
+        ld      hl, 09018h
+        ld      de, sce_id              ; self-ref (diff)
+        call    sce_cmp4
+        jr      z, sce_p0               ; own module resident
+        jr      sce_p1                  ; other pool module
+sce_pleg:
+        ld      a, (09000h)             ; own legacy magic?
+        cp      'S'
+        jr      nz, sce_poth
+        ld      a, (09001h)
+        cp      'C'
+        jr      z, sce_p0
+sce_poth:
+        ld      a, (09000h)             ; legacy "SC"?
+        cp      'S'
+        jr      nz, sce_pcf
+        ld      a, (09001h)
+        cp      'C'
+        jr      z, sce_p1
+sce_pcf:
+        ld      a, (09000h)             ; legacy "CF"?
+        cp      'C'
+        jr      nz, sce_p0
+        ld      a, (09001h)
+        cp      'F'
+        jr      nz, sce_p0
+sce_p1:
+        ld      a, 1
+        ret
+sce_p0:
+        xor     a
+        ret
+sce_cmp4:
+        ld      b, 4
+sce_pc4:
+        ld      a, (de)
+        cp      (hl)
+        ret     nz
+        inc     hl
+        inc     de
+        djnz    sce_pc4
+        ret
+sce_tmem:
+        db      "TMEM"
+sce_id:
+        db      "SCMC"
+sce_dflag:
+        db      0
 ; fn_seval: SEVAL(string) -> int
 fn_seval:
         ld      a, '('

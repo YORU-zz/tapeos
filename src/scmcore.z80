@@ -39,6 +39,13 @@
 ;   +3  last-error byte     +4  JP gate_init
 ;   +7  JP gate_eval        +10 JP gate_call
 ;   +13 JP gate_eval_print  +16 conout vector (host-writable)
+;   +18 reserved (6 bytes, zero)
+;   +24 9000H pool header (roadmap 105, spec 2.13):
+;       "SCMC" ID, +28 destructive-load flag (the loader
+;       sets it when this load overwrote a different
+;       recognised pool occupant; the image carries 0),
+;       +29 pool header version (1), +30 reserved (2)
+;   +32 gate code
 ; Version 2 (roadmap 87) appends gate_eval_print and the
 ; conout vector after the version 1 entries; version 1
 ; hosts call the fixed +4/+7/+10 offsets and check only
@@ -124,6 +131,11 @@ gate_err:
         jp      gate_eval_print         ; +13 (gate v2)
 gate_conout:
         dw      0                       ; +16 conout vector
+        ds      6, 0                    ; +18 reserved
+        db      "SCMC"                  ; +24 pool ID
+        db      0                       ; +28 destructive flag
+        db      1                       ; +29 pool header ver.
+        ds      2, 0                    ; +30 reserved
 
 ; ---- gate prologue / epilogue ----
 ; Every entry: clear the error byte, save the host's IX/IY on
