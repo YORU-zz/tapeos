@@ -259,8 +259,11 @@ ROM 台帳チェック（`tools/check-rom-ledger.py`）は CI でも実行
   対応付けます（[docs/programs/sosfil.md](docs/programs/sosfil.md)）。
   検証用自作テストバイナリ `SOSTST` も併録しています。
 
-どちらも単体実証の段階で、本格的な互換レイヤ（シェル退避を伴う
-ローダー方式）は今後の課題です。
+- `SOSWRAP`：両モジュールを同時常駐させる互換レイヤ＋ローダー。
+  ゲストを名前指定ロードして実行し、シェルへ復帰します
+  （[docs/programs/soswrap.md](docs/programs/soswrap.md)）。
+  検証用自作ゲスト `SOSGST` と Scheme 起動スクリプト
+  `SOSLD.SCM` も併録しています。
 
 ## ライセンスとクレジット
 

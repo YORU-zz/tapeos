@@ -1,0 +1,92 @@
+; sosgst.z80 - self-made S-OS guest program (roadmap 51).
+;
+; No rights-clean S-OS game binary was available to bundle,
+; so the full-layer acceptance test uses this substitute,
+; written purely to the S-OS call convention (absolute
+; CALLs into the 0x1Fxx jump table, org 0x8000).  It
+; exercises both wrapper halves in one session: screen
+; output with katakana (#MPRNT/#PRINT/#LOC/#CSR/#SCRN),
+; a file save/load round trip (SOSGST.DAT via
+; #FILE/#WOPEN/#WRD/#ROPEN/#RDD), #DIR, and returns to
+; the loader with RET.  Flags land at STATUS+8..:
+; SCREEN / SAVE / LOAD / DIR.
+
+        org     08000h
+        jp      gst_start
+        db      "SOSGST-SIG"
+gst_start:
+        call    01fe2h                  ; #MPRNT
+        db      "SOSGST RUNS ", 0b6h, 0ddh, 0bch, 00dh, 00ah, 0
+        ; screen check: LOC + PRINT + SCRN readback
+        ld      hl, 0300h               ; Y=3, X=0
+        call    0201eh                  ; #LOC
+        ld      a, 'G'
+        call    01ff4h                  ; #PRINT
+        ld      hl, 0300h
+        call    0201bh                  ; #SCRN
+        cp      'G'
+        jr      nz, gst_save
+        ld      a, 1
+        ld      (0e688h), a             ; SCREEN flag
+gst_save:
+        ; pattern 64 bytes at 7000h
+        ld      hl, 07000h
+        ld      b, 64
+        ld      c, 0
+gst_pat:
+        ld      a, c
+        xor     0a5h
+        ld      (hl), a
+        inc     hl
+        inc     c
+        djnz    gst_pat
+        ld      a, 01h
+        ld      de, gst_dat
+        call    01fa3h                  ; #FILE
+        ld      hl, 64
+        ld      (01f72h), hl            ; #SIZE
+        ld      hl, 07000h
+        ld      (01f70h), hl            ; #DTADR
+        ld      (01f6eh), hl            ; #EXADR
+        call    01fafh                  ; #WOPEN
+        jr      c, gst_dir
+        call    01fach                  ; #WRD
+        jr      c, gst_dir
+        ld      a, 1
+        ld      (0e689h), a             ; SAVE flag
+        ; clear, load back to 7800h, compare
+        ld      hl, 07800h
+        ld      de, 07801h
+        ld      bc, 63
+        ld      (hl), 0
+        ldir
+        ld      a, 01h
+        ld      de, gst_dat
+        call    01fa3h
+        call    02009h                  ; #ROPEN
+        jr      c, gst_dir
+        ld      hl, 07800h
+        ld      (01f70h), hl
+        call    01fa6h                  ; #RDD
+        jr      c, gst_dir
+        ld      hl, 07000h
+        ld      de, 07800h
+        ld      b, 64
+gst_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, gst_dir
+        inc     hl
+        inc     de
+        djnz    gst_cmp
+        ld      a, 1
+        ld      (0e68ah), a             ; LOAD flag
+gst_dir:
+        call    02006h                  ; #DIR
+        ld      a, 1
+        ld      (0e68bh), a             ; DIR flag
+        call    01fe2h
+        db      "SOSGST END", 00dh, 00ah, 0
+        ret
+gst_dat:
+        db      "SOSGST.DAT", 0
