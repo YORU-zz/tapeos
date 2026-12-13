@@ -1,0 +1,786 @@
+; ren.z80 - REN: rename a file in place (TOSD program,
+; load 0x4000). The file-operation family (DEL /
+; REBUILD / FDIR / FCOPY / FNEW / COPY) could create,
+; list, copy and delete, but not rename; REN closes
+; that gap. Only the directory entry's name changes:
+; the file body, its allocation and every other entry
+; field (size, load address, attributes, timestamps)
+; are left exactly as they were.
+;
+; Media and formats:
+;   drive 1 = RAMDISK (TOSD legacy / FS1)
+;   drive 0 = FD, auto-detected: TOSD legacy, TOSD
+;   FS1, CP/M (X1-2D), FAT12, Hu-BASIC. Unknown or
+;   undecided disks are refused and never written.
+; A legacy TOSD disk is NOT migrated (unlike DEL):
+; the rename happens in the legacy directory as-is.
+; An FS1 disk whose free index fails the guards
+; (fs_mode 2) is refused: run REBUILD first.
+; CP/M writes are gated by a confirmation (the format
+; detection is heuristic, spec 3.8 - the same gate as
+; FCOPY); FAT (BPB) and Hu-BASIC (signature) writes
+; are not. If the destination name already exists the
+; rename fails and nothing changes (never overwrite;
+; renaming a file to its own name is that case too).
+; Names the target format cannot represent (FAT/CP/M
+; 8.3, Hu-BASIC 13.3, TOSD 10 chars, illegal chars)
+; are refused with BAD NAME, never silently mangled.
+; FAT: OLD may be a path (DIR/FILE.TXT); NEW is a
+; plain name and the file stays in the same directory.
+; CP/M: OLD may carry a user prefix ([user:]NAME.EXT);
+; NEW is in the same user area. Attribute high bits
+; on CP/M name bytes are preserved. Hu-BASIC: the
+; type byte is not changed by a rename (renaming
+; X.BAS to X.TXT keeps the Bas type). Directory
+; entries (FAT / Hu-BASIC) are refused.
+;
+; Run: R REN, then G 4000. Interactive: drive, old
+; name, new name prompts (plus the CP/M gate).
+; Argument form (roadmap 82 argument service):
+;   G 4000 OLD NEW [Y]        FD (Y = CP/M gate)
+;   G 4000 0 OLD NEW [Y]      FD, drive explicit
+;   G 4000 1 OLD NEW          RAMDISK
+; A leading 0/1 counts as the drive only with at
+; least two more arguments, so G 4000 1 NEW renames
+; the FD file named "1"; use the explicit-drive form
+; to rename a file named 0/1 on the RAMDISK or with
+; a gate answer. The gate answer is never skipped
+; implicitly: without the trailing Y it is asked on
+; the console. A single argument is the old name
+; (the new name is asked), except a lone 0/1, which
+; is the drive (both names are asked).
+;
+; Assemble from the tapeos/ directory (INCLUDE is
+; CWD-relative). Machine variants (ren_mz80b.z80
+; etc.) define FMT_MZ to switch IOCS to 0xC400.
+; The binary must end below the 0x7000 buffer block.
+
+        IF      DEFINED FMT_MZ
+IOCS_BASE       equ     0c400h
+        ELSE
+IOCS_BASE       equ     0e400h
+        ENDIF
+DIRBUF          equ     07000h
+IDXBUF          equ     07100h
+SECBUF          equ     07200h
+SECBUF2         equ     07300h
+FATBUF          equ     07400h
+CPMDIR          equ     07800h
+STAGE           equ     08000h
+
+        org     04000h
+        jp      ren_main
+
+        include "src/fs1prog.inc"
+        include "src/hubsig.inc"
+        include "src/fmtprog.inc"
+
+ren_main:
+        ld      hl, msg_banner
+        call    C_PRTMSG
+        call    rn_input                ; drive + names
+        ret     c                       ; aborted / usage
+        ld      a, (rn_drv)
+        or      a
+        jr      nz, ren_tosd            ; RAMDISK
+        call    fmt_detect              ; FD: classify
+        jp      c, ren_ioerr
+        ld      a, (fmt_kind)
+        cp      1
+        jr      z, ren_tosd             ; TOSD legacy
+        cp      2
+        jr      z, ren_tosd             ; TOSD FS1
+        cp      3
+        jp      z, ren_fat
+        cp      5
+        jp      z, ren_cpm
+        cp      6
+        jp      z, ren_hub
+        ld      hl, msg_unknown         ; 0 / 4: refuse
+        jp      C_PRTMSG
+
+; ---------- TOSD (legacy / FS1 / RAMDISK) ----------
+ren_tosd:
+        ld      a, (rn_drv)
+        ld      (fs_drv), a
+        call    fs_begin
+        jp      c, ren_notosd
+        ld      a, (fs_mode)
+        cp      2
+        jp      z, ren_damaged
+        ld      hl, oldbuf
+        call    parse_name
+        jp      c, ren_badname
+        call    rn_trail
+        jp      c, ren_badname
+        ld      hl, NAMEBUF
+        ld      de, rn_old10
+        ld      bc, 10
+        ldir
+        ld      hl, newbuf
+        call    parse_name
+        jp      c, ren_badname
+        call    rn_trail
+        jp      c, ren_badname
+        ld      hl, NAMEBUF
+        ld      de, rn_new10
+        ld      bc, 10
+        ldir
+        ld      hl, rn_old10
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        call    find_entry
+        jp      c, ren_notfound
+        ld      a, (dirblk)
+        ld      (rn_blk), a
+        ld      de, DIRBUF
+        or      a
+        sbc     hl, de                  ; hl = entry offset
+        ld      (rn_off), hl
+        ld      hl, rn_new10
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        call    find_entry
+        jp      nc, ren_exists          ; destination taken
+        ld      a, (rn_blk)
+        ld      (dirblk), a
+        call    dir_load_n
+        jp      c, ren_ioerr
+        ld      hl, DIRBUF
+        ld      de, (rn_off)
+        add     hl, de
+        ex      de, hl                  ; de = entry
+        ld      hl, rn_new10
+        ld      bc, 10
+        ldir                            ; name only
+        call    dir_save_n
+        jp      c, ren_ioerr
+        call    flush_fd
+        jp      ren_done
+
+; ---------- FAT12 ----------
+ren_fat:
+        call    fat_begin
+        jp      c, ren_ioerr
+        ; NEW must be a plain 8.3 name (no path)
+        ld      hl, newbuf
+        call    parse83
+        jp      c, ren_badname
+        call    rn_trail0
+        jp      c, ren_badname
+        ld      hl, FNAME8
+        ld      de, rn_new11
+        ld      bc, 11
+        ldir
+        ; OLD final component must be a valid 8.3 name
+        ld      hl, oldbuf
+        call    rn_lastcomp             ; hl = final part
+        call    parse83
+        jp      c, ren_badname
+        call    rn_trail0
+        jp      c, ren_badname
+        ld      hl, oldbuf
+        call    fat_parent_of           ; open parent dir
+        jp      c, ren_notfound         ; parent missing
+        call    find_in_dir
+        jp      c, ren_notfound
+        ld      de, 11
+        add     hl, de
+        ld      a, (hl)
+        and     10h
+        jp      nz, ren_notfile         ; a directory
+        ld      hl, (f_esec)
+        ld      (rn_esec), hl
+        ld      hl, (f_eoff)
+        ld      (rn_eoff), hl
+        ; destination must not exist in the same dir
+        ld      hl, oldbuf
+        call    fat_parent_of
+        jp      c, ren_ioerr
+        ld      hl, rn_new11
+        ld      de, FNAME8
+        ld      bc, 11
+        ldir
+        call    find_in_dir
+        jp      nc, ren_exists
+        ; rewrite the name bytes of the saved slot
+        ld      de, (rn_esec)
+        ld      hl, SECBUF
+        call    C_DREAD
+        jp      c, ren_ioerr
+        ld      hl, SECBUF
+        ld      de, (rn_eoff)
+        add     hl, de
+        ex      de, hl
+        ld      hl, rn_new11
+        ld      bc, 11
+        ldir                            ; name only
+        ld      de, (rn_esec)
+        ld      hl, SECBUF
+        call    C_DWRITE
+        jp      c, ren_ioerr
+        call    flush0
+        jp      ren_done
+
+; ---------- CP/M (X1-2D) ----------
+ren_cpm:
+        ld      hl, oldbuf
+        call    rn_parse_cpm            ; (cpm_user)+8.3
+        jp      c, ren_badname
+        ld      a, (cpm_user)
+        ld      (rn_user), a
+        ld      hl, FNAME8
+        ld      de, rn_old11
+        ld      bc, 11
+        ldir
+        ld      hl, newbuf
+        call    rn_parse_cpm
+        jp      c, ren_badname
+        ld      a, (rn_explicit)
+        or      a
+        jr      z, rn_cp_sameuser       ; no prefix: inherit
+        ld      a, (cpm_user)
+        ld      hl, rn_user
+        cp      (hl)
+        jp      nz, ren_badname         ; other user area
+rn_cp_sameuser:
+        ld      hl, FNAME8
+        ld      de, rn_new11
+        ld      bc, 11
+        ldir
+        call    cpm_load_dir
+        jp      c, ren_ioerr
+        ld      hl, rn_old11
+        call    rn_cpm_scan             ; a = extent count
+        or      a
+        jp      z, ren_notfound
+        ld      hl, rn_new11
+        call    rn_cpm_scan
+        or      a
+        jp      nz, ren_exists
+        ; heuristic format: the write gate (spec 3.8)
+        call    rn_gate_ask
+        ret     c                       ; refused: no write
+        ; rename every extent, preserving attribute
+        ; high bits on the name bytes
+        ld      hl, rn_old11
+        ld      (rn_scanptr), hl
+        ld      hl, CPMDIR
+        ld      b, CPM_NENT
+rn_cp_l:
+        push    hl
+        push    bc
+        ld      a, (hl)
+        ld      c, a
+        ld      a, (rn_user)
+        cp      c
+        jr      nz, rn_cp_nx
+        inc     hl
+        call    rn_cpm_match            ; hl = name, z=match
+        jr      nz, rn_cp_nx
+        ld      de, rn_new11
+        ld      b, 11
+rn_cp_w:
+        ld      a, (hl)
+        and     80h                     ; attribute bit
+        ld      c, a
+        ld      a, (de)
+        or      c
+        ld      (hl), a
+        inc     hl
+        inc     de
+        djnz    rn_cp_w
+rn_cp_nx:
+        pop     bc
+        pop     hl
+        ld      de, 32
+        add     hl, de
+        djnz    rn_cp_l
+        call    cpm_save_dir
+        jp      c, ren_ioerr
+        call    flush0
+        jp      ren_done
+
+; rn_cpm_scan: hl = 11-byte name -> a = number of
+; directory entries (extents) in (rn_user) whose name
+; matches, attribute high bits masked out.
+rn_cpm_scan:
+        ld      (rn_scanptr), hl
+        xor     a
+        ld      (rn_count), a
+        ld      hl, CPMDIR
+        ld      b, CPM_NENT
+rn_cs_l:
+        push    hl
+        push    bc
+        ld      a, (hl)
+        ld      c, a
+        ld      a, (rn_user)
+        cp      c
+        jr      nz, rn_cs_nx
+        inc     hl
+        call    rn_cpm_match
+        jr      nz, rn_cs_nx
+        ld      a, (rn_count)
+        inc     a
+        ld      (rn_count), a
+rn_cs_nx:
+        pop     bc
+        pop     hl
+        ld      de, 32
+        add     hl, de
+        djnz    rn_cs_l
+        ld      a, (rn_count)
+        ret
+
+; rn_cpm_match: hl = entry name (11 bytes) vs the
+; name at (rn_scanptr) - or rn_old11 when called from
+; the rename loop, which sets (rn_scanptr) first via
+; rn_cpm_scan. z = match (high bits masked). hl is
+; preserved.
+rn_cpm_match:
+        push    hl
+        ld      de, (rn_scanptr)
+        ld      b, 11
+rn_cm_l:
+        ld      a, (hl)
+        and     7fh
+        ld      c, a
+        ld      a, (de)
+        cp      c
+        jr      nz, rn_cm_no
+        inc     hl
+        inc     de
+        djnz    rn_cm_l
+        pop     hl
+        xor     a                       ; z
+        ret
+rn_cm_no:
+        pop     hl
+        ld      a, 1
+        or      a                       ; nz
+        ret
+
+; rn_parse_cpm: hl = "[user:]NAME.EXT" text ->
+; (cpm_user) + FNAME8/FEXT3, whole token required.
+; carry = bad name. (FCOPY's parse_cpm_name, with the
+; source pointer as a parameter.)
+rn_parse_cpm:
+        ld      (rn_ptr), hl
+        ld      a, (hl)
+        cp      '0'
+        jr      c, rn_pc_plain
+        cp      '9' + 1
+        jr      nc, rn_pc_plain
+        ld      b, 0                    ; user value
+rn_pc_dig:
+        ld      a, (hl)
+        cp      ':'
+        jr      z, rn_pc_colon
+        cp      '0'
+        jr      c, rn_pc_plain
+        cp      '9' + 1
+        jr      nc, rn_pc_plain
+        sub     '0'
+        ld      c, a
+        ld      a, b
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, b
+        add     a, b                    ; b * 10
+        add     a, c
+        ld      b, a
+        inc     hl
+        jr      rn_pc_dig
+rn_pc_colon:
+        ld      a, 1
+        ld      (rn_explicit), a
+        ld      a, b
+        cp      32
+        jr      nc, rn_pc_bad
+        ld      (cpm_user), a
+        inc     hl                      ; past ':'
+        call    parse83
+        ret     c
+        jp      rn_trail0
+rn_pc_plain:
+        xor     a
+        ld      (rn_explicit), a
+        ld      (cpm_user), a
+        ld      hl, (rn_ptr)
+        call    parse83
+        ret     c
+        jp      rn_trail0
+rn_pc_bad:
+        scf
+        ret
+
+; ---------- Hu-BASIC ----------
+ren_hub:
+        ld      hl, oldbuf
+        call    parse_hub_name
+        jp      c, ren_badname
+        call    rn_trail0
+        jp      c, ren_badname
+        ld      hl, HUBNAME
+        ld      de, rn_old16
+        ld      bc, 16
+        ldir
+        ld      hl, newbuf
+        call    parse_hub_name
+        jp      c, ren_badname
+        call    rn_trail0
+        jp      c, ren_badname
+        ld      hl, HUBNAME
+        ld      de, rn_new16
+        ld      bc, 16
+        ldir
+        ld      hl, rn_old16
+        ld      de, HUBNAME
+        ld      bc, 16
+        ldir
+        call    hub_find
+        jp      c, ren_notfound
+        ld      a, (FENTBUF)
+        and     80h
+        jp      nz, ren_notfile         ; a directory
+        ld      hl, (hub_esec)
+        ld      (rn_esec), hl
+        ld      a, (hub_eoff)
+        ld      (rn_eoff), a
+        ld      hl, rn_new16
+        ld      de, HUBNAME
+        ld      bc, 16
+        ldir
+        call    hub_find
+        jp      nc, ren_exists
+        ld      de, (rn_esec)
+        ld      hl, SECBUF
+        call    C_DREAD
+        jp      c, ren_ioerr
+        ld      a, (rn_eoff)
+        ld      e, a
+        ld      d, 0
+        ld      hl, SECBUF + 1          ; name at +1
+        add     hl, de
+        ex      de, hl
+        ld      hl, rn_new16
+        ld      bc, 16
+        ldir                            ; name only; the
+        ; type byte at +0 and the rest stay untouched
+        ld      de, (rn_esec)
+        ld      hl, SECBUF
+        call    C_DWRITE
+        jp      c, ren_ioerr
+        call    flush0
+        jp      ren_done
+
+; ---------- shared exits ----------
+ren_done:
+        ld      hl, msg_renamed
+        jp      C_PRTMSG
+ren_badname:
+        ld      hl, msg_badname
+        jp      C_PRTMSG
+ren_notfound:
+        ld      hl, msg_notfound
+        jp      C_PRTMSG
+ren_exists:
+        ld      hl, msg_exists
+        jp      C_PRTMSG
+ren_notfile:
+        ld      hl, msg_notfile
+        jp      C_PRTMSG
+ren_notosd:
+        ld      hl, msg_notosd
+        jp      C_PRTMSG
+ren_damaged:
+        ld      hl, msg_damaged
+        jp      C_PRTMSG
+ren_ioerr:
+        ld      hl, msg_ioerr
+        jp      C_PRTMSG
+
+; rn_trail: hl = just past a parse_name token; only
+; spaces/TABs then NUL may follow. carry = junk.
+rn_trail:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, rn_tr_nx
+        cp      09h
+        jr      z, rn_tr_nx
+        or      a
+        ret     z
+        scf
+        ret
+rn_tr_nx:
+        inc     hl
+        jr      rn_trail
+
+; rn_trail0: hl = just past an 8.3 / Hu-BASIC token;
+; it must be the end of the string (a '/' here means
+; a path where a plain name was required).
+rn_trail0:
+        ld      a, (hl)
+        or      a
+        ret     z
+        scf
+        ret
+
+; rn_lastcomp: hl = path text -> hl = its final
+; component (after the last '/').
+rn_lastcomp:
+        ld      d, h
+        ld      e, l                    ; de = candidate
+rn_lc_l:
+        ld      a, (hl)
+        or      a
+        jr      z, rn_lc_d
+        inc     hl
+        cp      '/'
+        jr      nz, rn_lc_l
+        ld      d, h
+        ld      e, l                    ; past the slash
+        jr      rn_lc_l
+rn_lc_d:
+        ex      de, hl
+        ret
+
+; rn_gate_ask: the CP/M write gate. The answer comes
+; from the trailing argument when given, else from
+; the console. carry = refused (message printed).
+rn_gate_ask:
+        ld      a, (rn_gate)
+        or      a
+        jr      nz, rn_ga_chk
+        ld      hl, msg_gate
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 4
+        call    get_line
+        ld      a, (linebuf)
+rn_ga_chk:
+        cp      'Y'
+        jr      z, rn_ga_ok
+        cp      'y'
+        jr      z, rn_ga_ok
+        ld      hl, msg_abort
+        call    C_PRTMSG
+        scf
+        ret
+rn_ga_ok:
+        or      a
+        ret
+
+        include "src/arglib.inc"
+
+; ---------- input: arguments or prompts ----------
+; rn_input: fill (rn_drv), oldbuf, newbuf and
+; (rn_gate) (0 = ask at the gate). carry = aborted
+; or usage error (message printed). See the header
+; for the argument forms.
+rn_input:
+        xor     a
+        ld      (rn_drv), a
+        ld      (rn_gate), a
+        ld      (rn_idx), a
+        call    get_argc                ; a = argc
+        ld      (rn_argc), a
+        or      a
+        jp      z, rn_interactive
+        cp      1
+        jr      z, rn_one
+        cp      3
+        jr      c, rn_names             ; argc 2: OLD NEW
+        ; argc >= 3: a leading exact 0/1 is the drive
+        xor     a
+        call    rn_arg_isdrv            ; carry = yes, a=drv
+        jr      nc, rn_names            ; OLD NEW [Y]
+        ld      (rn_drv), a
+        ld      a, 1
+        ld      (rn_idx), a
+rn_names:
+        ; old = argv[idx]
+        ld      a, (rn_idx)
+        ld      de, oldbuf
+        call    rn_copy_arg
+        jp      c, rn_usage
+        ; new = argv[idx+1], or ask
+        ld      a, (rn_idx)
+        inc     a
+        ld      hl, rn_argc
+        cp      (hl)
+        jp      nc, rn_ask_new
+        ld      de, newbuf
+        call    rn_copy_arg
+        jp      c, rn_usage
+        ; gate = argv[idx+2] when present
+        ld      a, (rn_idx)
+        add     a, 2
+        ld      hl, rn_argc
+        cp      (hl)
+        jr      nc, rn_in_ok            ; no gate argument
+        ld      de, linebuf
+        call    rn_copy_arg
+        jp      c, rn_usage
+        ld      a, (linebuf)
+        ld      (rn_gate), a
+        ; anything beyond that is a usage error
+        ld      a, (rn_idx)
+        add     a, 3
+        ld      hl, rn_argc
+        cp      (hl)
+        jr      c, rn_usage
+rn_in_ok:
+        or      a
+        ret
+rn_one:
+        xor     a
+        call    rn_arg_isdrv
+        jr      nc, rn_one_old
+        ld      (rn_drv), a             ; lone 0/1: drive
+        call    rn_ask_old
+        ret     c
+        jp      rn_ask_new
+rn_one_old:
+        xor     a
+        ld      de, oldbuf
+        call    rn_copy_arg
+        jp      c, rn_usage
+        jp      rn_ask_new
+rn_interactive:
+        ld      hl, msg_driveq
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 4
+        call    get_line
+        ld      a, (linebuf)
+        or      a
+        jr      z, rn_i_old              ; empty: FD
+        cp      '0'
+        jr      z, rn_i_old
+        cp      '1'
+        jr      nz, rn_abort
+        ld      a, 1
+        ld      (rn_drv), a
+rn_i_old:
+        call    rn_ask_old
+        ret     c
+        jp      rn_ask_new
+rn_ask_old:
+        ld      hl, msg_oldq
+        call    C_PRTMSG
+        ld      hl, oldbuf
+        ld      b, 47
+        call    get_line
+        or      a
+        jr      z, rn_abort              ; empty: abort
+        or      a
+        ret
+rn_ask_new:
+        ld      hl, msg_newq
+        call    C_PRTMSG
+        ld      hl, newbuf
+        ld      b, 47
+        call    get_line
+        or      a
+        jr      z, rn_abort
+        or      a
+        ret
+rn_abort:
+        ld      hl, msg_abort
+        call    C_PRTMSG
+        scf
+        ret
+rn_usage:
+        ld      hl, msg_usage
+        call    C_PRTMSG
+        scf
+        ret
+
+; rn_arg_isdrv: a = argument index. carry set and
+; a = 0/1 when argv[a] is exactly "0" or "1".
+rn_arg_isdrv:
+        call    arg_nth                 ; hl = string
+        jr      c, rn_ad_no
+        ld      a, (hl)
+        cp      '0'
+        jr      z, rn_ad_maybe
+        cp      '1'
+        jr      nz, rn_ad_no
+rn_ad_maybe:
+        sub     '0'
+        ld      c, a                    ; the drive value
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      nz, rn_ad_no            ; longer than 1 char
+        ld      a, c
+        scf
+        ret
+rn_ad_no:
+        or      a
+        ret
+
+; rn_copy_arg: a = argument index, de = destination
+; (48 bytes). Copies the NUL-terminated argument;
+; carry = missing or too long.
+rn_copy_arg:
+        push    de
+        call    arg_nth                 ; hl = string
+        pop     de
+        ret     c
+        ld      b, 47
+rn_ca_l:
+        ld      a, (hl)
+        ld      (de), a
+        or      a
+        ret     z                       ; done, carry clear
+        inc     hl
+        inc     de
+        djnz    rn_ca_l
+        scf                             ; too long
+        ret
+
+msg_banner:     db      "REN - RENAME UTILITY", 13, 10, 0
+msg_driveq:     db      "DRIVE (0=FD, 1=RAMDISK)? ", 0
+msg_oldq:       db      "OLD NAME? ", 0
+msg_newq:       db      "NEW NAME? ", 0
+msg_gate:       db      "CP/M FORMAT IS HEURISTIC. WRITE (Y/N)? ", 0
+msg_renamed:    db      "RENAMED", 13, 10, 0
+msg_badname:    db      "BAD NAME", 13, 10, 0
+msg_notfound:   db      "NOT FOUND", 13, 10, 0
+msg_exists:     db      "ALREADY EXISTS", 13, 10, 0
+msg_notfile:    db      "NOT A FILE", 13, 10, 0
+msg_unknown:    db      "UNKNOWN FORMAT - REFUSED", 13, 10, 0
+msg_notosd:     db      "NO TOSD DISK", 13, 10, 0
+msg_damaged:    db      "INDEX DAMAGED - RUN REBUILD", 13, 10, 0
+msg_ioerr:      db      "DISK ERROR", 13, 10, 0
+msg_abort:      db      "ABORTED", 13, 10, 0
+msg_usage:      db      "USAGE: G 4000 [0|1] OLD NEW [Y]", 13, 10, 0
+
+rn_drv:         db      0
+rn_gate:        db      0
+rn_argc:        db      0
+rn_idx:         db      0
+rn_blk:         db      0
+rn_off:         dw      0
+rn_esec:        dw      0
+rn_eoff:        dw      0
+rn_user:        db      0
+rn_explicit:    db      0
+rn_count:       db      0
+rn_scanptr:     dw      0
+rn_ptr:         dw      0
+rn_old10:       ds      10
+rn_new10:       ds      10
+rn_old11:       ds      11
+rn_new11:       ds      11
+rn_old16:       ds      16
+rn_new16:       ds      16
+oldbuf:         ds      48
+newbuf:         ds      48
+linebuf:        ds      48

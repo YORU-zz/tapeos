@@ -1,0 +1,5 @@
+; ren - PC88 target: the same source with
+; the IOCS table at this machine's address (the
+; EDAS pattern). Assemble from the tapeos/ directory.
+
+        include "src/ren.z80"

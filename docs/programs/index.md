@@ -53,6 +53,7 @@
 | [mktape.md](mktape.md) | MKTAPE：起動可能テープの作成 |
 | [tar.md](tar.md) | TAR：ustar アーカイバ（LZRC 圧縮対応） |
 | [copy.md](copy.md) | COPY：ファイルコピー／ディスク丸ごとコピー |
+| [ren.md](ren.md) | REN：ファイル名変更 |
 | [soscrn.md](soscrn.md) | SOSCRN：S-OS画面・キーコールのTOS実装 |
 | [sosfil.md](sosfil.md) | SOSFIL：S-OSファイルコールのTOS実装 |
 | [soswrap.md](soswrap.md) | SOSWRAP：TapeOS用S-OSラッパー（互換レイヤ＋ローダー） |

@@ -88,6 +88,9 @@
 #   copy.bin          COPY file copy between drives and
 #                     whole-FD sector copy (TOSD program,
 #                     load 0x4000)
+#   ren.bin           REN rename in place: TOSD legacy/FS1/
+#                     RAMDISK, CP/M, FAT12, Hu-BASIC
+#                     (TOSD program, load 0x4000)
 #   tapeos.d88        bootable disk image of the M1 program
 #   shell.d88         bootable disk image of the shell
 #   mced.d88          bootable shell disk with the MCED program file
@@ -212,6 +215,16 @@ import os
 n = os.path.getsize("build/copy.bin")
 assert n <= 0x2800, f"copy.bin too big: {n}"
 print(f"copy.bin: {n} bytes (cap 10240) PASS")
+PYEOF
+# REN (rename in place, all formats): the binary must
+# stay below the 0x7000 buffer block (load 0x4000,
+# cap 0x3000).
+"$PASMO" src/ren.z80 build/ren.bin build/ren.lst
+python3 - <<'PYEOF'
+import os
+n = os.path.getsize("build/ren.bin")
+assert n <= 0x3000, f"ren.bin too big: {n}"
+print(f"ren.bin: {n} bytes (cap 12288) PASS")
 PYEOF
 "$PASMO" src/rmm.z80 build/rmm.bin build/rmm.lst
 "$PASMO" src/blink.z80 build/blink.bin build/blink.lst
@@ -421,6 +434,7 @@ tools/putfiles build/fd.d88 --fs1 \
     build/mktape.bin MKTAPE 0x4000 \
     build/tar.bin TAR 0x4000 \
     build/copy.bin COPY 0x4000 \
+    build/ren.bin REN 0x4000 \
     build/argtest.bin ARGTEST 0x4000
 tools/mkd88 build/bootstub.bin build/mced.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/mced.d88 --fs1 \

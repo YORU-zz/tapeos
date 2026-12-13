@@ -1,0 +1,6 @@
+; ren - MZ target (MZ80K): the same source with
+; the IOCS table switched to this machine's address (the
+; EDAS pattern). Assemble from the tapeos/ directory.
+FMT_MZ          equ     1
+
+        include "src/ren.z80"

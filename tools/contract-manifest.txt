@@ -82,6 +82,7 @@ SIZE build/sced.bin 10239
 SIZE build/ksced.bin 10239
 SIZE build/tar.bin 14336
 SIZE build/copy.bin 10240
+SIZE build/ren.bin 12288
 HASH e92fa92faf7d745089408bfea84b11f7ebdc3c09de3af32ec6c2d8d1b1aeee3e build/fdir.bin
 HASH 0984e6941aa3f417e00f0d8db593c8815d4e4b578ecd20fb1d838748c85b7769 build/fcopy.bin
 HASH 91944cb2f2c4c87f6f75f3f0a0fc287543ff6bc1ffb03c1052a2db8860f55f7d build/fnew.bin
@@ -104,5 +105,6 @@ HASH 3a480c60e09b9a5cfdf6895a9967cf5b569985772eecb79fceaa51822f2c047e build/caps
 HASH 0bfe17e1f3a18a54ee1477c4b04aa749474818f9677e569f373690aaf4ce27de build/capdet.bin
 HASH e13b34f3e269af19c40c8bdf9b34d52fccf1b91e95717ff170aeea30ffb73d68 build/tar.bin
 HASH d63c6a2d98750d449e23562ffc83aa92aa8185b008da681d73b02b6da8997248 build/copy.bin
+HASH a82c5f6c2f9035910eb1bde5df2d89459de4afe4e441f14945fa4634633bad96 build/ren.bin
 HASH 24293195e77af66cdb742f9008c1738237b8876d6fe03c823d4f92e3d50a990e build/stdiotst.bin
 HASH cad16bafb9c63aa9422009f58f8f5e1d955a49c88b1c6668c92d630bc429c3fe build/dbgovl.bin
