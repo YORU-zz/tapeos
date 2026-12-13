@@ -389,6 +389,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 | WC | 行数・文字数・バイト数カウント | shell.d88 | [programs/wc.md](programs/wc.md) |
 | RMM／BLINK／KEYMON | 常駐モジュール基盤、行入力カーソル点滅、サンプル | shell.d88 | [programs/rmm.md](programs/rmm.md) |
 | GRAMON／GRAMOFF | グラフィック面の表示切替（GVRAM表示規約） | shell.d88、uni.d88 | [programs/gramon.md](programs/gramon.md) |
+| CAPSUM／CAPDET | 能力サマリ／詳細表ドライバ（3値問い合わせ） | shell.d88（CAPSUMはuni.d88にも） | [programs/capability.md](programs/capability.md) |
 
 ### TinyBASIC（TBI／TBC）
 
@@ -456,6 +457,12 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 - グラフィック面（GRAM／GVRAM）は非表示がデフォルトで、ブート時に確立されます（ロードマップ86、GVRAM表示規約）。GRAM へ描画するプログラムは自分で表示を有効化し、シェルへ戻る前に非表示へ戻します（MDV／KSCED は開始で有効化・終了で非表示。K コマンド／KANJI は表示デモのため有効のまま残します）。
 - `r gramon` → `g 4000` で表示、`r gramoff` → `g 4000` で非表示に戻します。引数は取りません。シェルへ戻った後も状態が残るのがこの2コマンドの目的です。
 - 詳細：[programs/gramon.md](programs/gramon.md)
+
+### CAPSUM／CAPDET：能力問い合わせ
+
+- `r capsum` → `g 4000` で能力サマリ、`r capdet` → `g 4000` で詳細表を表示します。引数にID（0〜7）を渡すと1件だけ表示します。値は `YES`／`NO`／`UNKNOWN` の3値で、不明は無に丸めません。
+- サマリと詳細表は独立ドライバで、表示機能のない構成では `CAPSUM` だけを入れられます（`uni.d88` はその形）。
+- 詳細：[programs/capability.md](programs/capability.md)
 
 ### CALC：表計算
 

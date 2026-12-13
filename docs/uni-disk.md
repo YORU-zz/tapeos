@@ -19,7 +19,7 @@
 | ファイル・メディア系 | DEL / REBUILD / FDIR / FCOPY / FNEW / MKTOSD / MKTAPE |
 | 言語 | SCC / SCI＋SCIOVL / SCIOVL2 / SCIOVL3（＋CFIO、サンプル FIB.C） |
 | 開発系 | EDAS＋EDIS、NEWASM、DISASM |
-| その他 | HELP、KANJI、RMM、BLINK、GRAMON、GRAMOFF |
+| その他 | HELP、KANJI、RMM、BLINK、GRAMON、GRAMOFF、CAPSUM（詳細表CAPDETは分離実証として未収録） |
 
 MDV のチェーン先エディタ設定 `MDV.CFG` は収録していないため、
 `e` キーでは素の SCED が開きます。
