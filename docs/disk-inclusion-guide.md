@@ -29,6 +29,7 @@
 | TSCM | TSCM（0x4000）。任意：AUTO.SCM（起動時自動評価）、CFIO（0x9000、外来形式アクセス用）、EPOOL | CFIO／EPOOL が欠けると外来形式操作はエラー（`file-exists?` は `#f`）。FS1／旧形式の通常動作は不変。EMM が無いと大きいスクリプト読み込み・外部実行が失敗する |
 | TSCMSH | TSCMSH（0x4000）＋**SHBODY.SCM（0、必須）**。任意：AUTO.SCM / AUTO.SH | SHBODY.SCM が無いと `NO SHBODY.SCM` で終了する |
 | SCALC | SCALC.SCM（0）＋TSCM（0x4000）。`r tscm` / `g 4000 SCALC.SCM` | TSCM が無ければ実行できない。保存機能自体がない |
+| FILER | FILER.SCM（0）＋TSCM（0x4000）。`r tscm` / `g 4000 FILER.SCM` | TSCM が無ければ実行できない |
 | シェル `l` | SCMCORE（0x9000） | `NO SCMCORE` でシェルへ戻る |
 
 ## エディタ・文書系

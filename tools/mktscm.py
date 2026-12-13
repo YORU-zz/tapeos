@@ -41,6 +41,7 @@ EXTRA = [
     ("fileread", "fileread", "file-read"),
     ("filewrite", "filewrite", "file-write"),
     ("deletefile", "deletefile", "delete-file"),
+    ("dirlist", "dirlist", "dir-list"),
     ("segadr", "segadr", "segadr"),
     ("pairedaddr", "pairedaddr", "paired-address"),
     ("segpeek", "segpeek", "seg-peek"),

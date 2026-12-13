@@ -29,6 +29,7 @@
 | [tscm.md](tscm.md) | TSCM：単体版 Tiny Scheme |
 | [tscmsh.md](tscmsh.md) | TSCMSH：拡張シェル（TSCMSH＋SHBODY.SCM） |
 | [scalc.md](scalc.md) | SCALC：Scheme 製表計算デモ（scalc、RPN式） |
+| [filer.md](filer.md) | FILER：簡易ファイルマネージャー（FILER.SCM、TSCM上） |
 | [awk.md](awk.md) | AWK：TinyAWK（小さい AWK） |
 | [sed.md](sed.md) | SED：ストリームエディタ |
 | [grep.md](grep.md) | GREP：テキスト検索 |

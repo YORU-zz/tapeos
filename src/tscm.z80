@@ -40,7 +40,8 @@
 ; Memory map (side effects, also in the public docs):
 ;   04000h..        this image (overwrites the shell
 ;                   front; returning reloads it)
-;   09000h..0b8dfh  cons arena (2616 cells x 4 bytes)
+;   09000h..0b65fh  cons arena (2456 cells x 4 bytes)
+;   0b660h..0b8dfh  GC bitmaps (roadmap 69)
 ;   0b8e0h..0c6bfh  atom arena (444 objects x 8 bytes)
 ;   0c6c0h..0ce7fh  string arena (1984 bytes)
 ;   0ce80h..0cfffh  script / file buffer (384 bytes;
@@ -143,7 +144,12 @@ C_EPADR         equ     IOCS_BASE + 3 * 34
 C_SHLSVC        equ     IOCS_BASE + 3 * 33
 
 CONS_BASE       equ     09000h
-CONS_END        equ     0b8e0h
+; Roadmap 69: the GC bitmaps (610 bytes, cleared on
+; every collect) moved out of the image into the top
+; of the cons arena, freeing image room below 0x9000
+; for the dir-list primitive.  Cons cap 2616 -> 2456.
+CONS_END        equ     0b660h
+GC_MAP_BASE     equ     0b660h
 ATOM_BASE       equ     0b8e0h
 ATOM_END        equ     0c6c0h
 STR_BASE        equ     0c6c0h
@@ -1405,6 +1411,139 @@ pdf_clr:
         call    dir_save_n
         jp      c, throw_tape
         jp      ret_true
+
+
+; (dir-list) -> list of (name sectors loadpage), one per
+; directory entry on the current drive, in reverse
+; directory order (consed while scanning); #f when the
+; medium has no readable TOSD/FS1 directory.  sectors is
+; the file length in 256-byte records (ceil), loadpage
+; the load address high byte (0 = data file); both fit a
+; fixnum where raw byte counts / addresses would not.
+; Roadmap 69: the file manager's directory model; the
+; native layer owns the entry format, Scheme owns the UI.
+; GC is collected once up front, then held off while the
+; list is built (the partial list is not a root); on an
+; E_HEAP throw it stays off -- callers re-enable with
+; (gc-mode #t).
+p_dirlist:
+        ld      a, h
+        or      l
+        jp      nz, throw_arity
+        call    file_begin
+        jp      c, ret_false
+        ld      a, (gc_on)
+        ld      (dl_gcon), a
+        or      a
+        jr      z, pdl_go
+        call    gc_collect
+        xor     a
+        ld      (gc_on), a
+pdl_go:
+        ld      hl, 0
+        ld      (dl_list), hl
+        xor     a
+        ld      (dirblk), a
+pdl_blk:
+        call    dir_load_n
+        jp      c, pdl_done
+        call    fe_ptrs
+        ld      (dl_ptr), hl
+        ld      a, b
+        ld      (dl_cnt), a
+pdl_lp:
+        ld      a, (dl_cnt)
+        or      a
+        jp      z, pdl_next
+        dec     a
+        ld      (dl_cnt), a
+        ld      hl, (dl_ptr)
+        ld      a, (hl)
+        or      a
+        jr      z, pdl_adv
+        ld      a, 10
+        ld      (dl_nlen), a
+pdl_trim:
+        ld      a, (dl_nlen)
+        or      a
+        jr      z, pdl_fields
+        dec     a
+        ld      e, a
+        ld      d, 0
+        ld      hl, (dl_ptr)
+        add     hl, de
+        ld      a, (hl)
+        or      a
+        jr      z, pdl_cut
+        cp      32
+        jr      nz, pdl_fields
+pdl_cut:
+        ld      hl, dl_nlen
+        dec     (hl)
+        jr      pdl_trim
+pdl_fields:
+        ld      hl, (dl_ptr)
+        ld      de, 12
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        inc     hl
+        ld      a, (hl)
+        ld      (dl_page), a
+        ld      a, e
+        or      a
+        ld      a, d
+        jr      z, pdl_sec
+        inc     a
+pdl_sec:
+        ld      (dl_sec), a
+        ld      a, (dl_page)
+        ld      l, a
+        ld      h, 0
+        call    fix_from_int
+        ld      de, 0
+        call    mk_cons
+        push    hl
+        ld      a, (dl_sec)
+        ld      l, a
+        ld      h, 0
+        call    fix_from_int
+        pop     de
+        call    mk_cons
+        push    hl
+        ld      hl, (dl_ptr)
+        ld      a, (dl_nlen)
+        ld      e, a
+        ld      d, 0
+        call    make_string
+        pop     de
+        call    mk_cons
+        ld      de, (dl_list)
+        call    mk_cons
+        ld      (dl_list), hl
+pdl_adv:
+        ld      hl, (dl_ptr)
+        ld      de, 16
+        add     hl, de
+        ld      (dl_ptr), hl
+        jp      pdl_lp
+pdl_next:
+        ld      a, (dirblk)
+        inc     a
+        ld      (dirblk), a
+        ld      b, a
+        ld      a, (fs_nblk)
+        cp      b
+        jr      c, pdl_done
+        jr      z, pdl_done
+        jp      pdl_blk
+pdl_done:
+        ld      a, (dl_gcon)
+        ld      (gc_on), a
+        ld      hl, (dl_list)
+        ret
 
 
 ; ===============================================================
@@ -4200,13 +4339,20 @@ gc_run_start:   ds      2
 gc_run_len:     ds      2
 ai_list:        ds      2
 ai_count:       ds      1
+dl_list:        ds      2
+dl_ptr:         ds      2
+dl_cnt:         ds      1
+dl_nlen:        ds      1
+dl_sec:         ds      1
+dl_page:        ds      1
+dl_gcon:        ds      1
 GC_CONS_MAP     equ     (CONS_END - CONS_BASE) / 4 / 8
 GC_ATOM_MAP     equ     (ATOM_END - ATOM_BASE) / 8 / 8
 GC_STR_MAP      equ     (STR_END - STR_BASE) / 8
 GC_MAP_SIZE     equ     GC_CONS_MAP + GC_ATOM_MAP + GC_STR_MAP
-gc_cons_map:    ds      GC_CONS_MAP
-gc_atom_map:    ds      GC_ATOM_MAP
-gc_str_map:     ds      GC_STR_MAP
+gc_cons_map     equ     GC_MAP_BASE
+gc_atom_map     equ     GC_MAP_BASE + GC_CONS_MAP
+gc_str_map      equ     GC_MAP_BASE + GC_CONS_MAP + GC_ATOM_MAP
 guard_depth:    db      0
 guard_stack:    ds      8
 guard_fn:       ds      2
