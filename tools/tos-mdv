@@ -1,0 +1,563 @@
+#!/usr/bin/env -S python3
+"""tos-mdv: host-side Markdown viewer compatible with TapeOS MDV.
+
+Renders the same Markdown subset as the guest MDV (docs/programs/mdv.md)
+in a terminal: ATX headings, paragraphs (line units), one-level lists,
+quotes, code fences, horizontal rules, reference definitions, and inline
+emphasis/strong/code/links/images/escapes.  Links can be selected and
+followed (file, file#anchor, #anchor) with a back history, like MDV.
+
+Usage:
+  tools/tos-mdv [--size WxH] [--frame|--no-frame] [--nowrap]
+                [--no-color] [FILE]
+
+  --size WxH   content size in cells (e.g. 40x25 or 40,25).
+               Clamped to terminal size minus 2 in each dimension.
+               Default: as large as the terminal allows (max 100 wide).
+  --frame      draw a text frame around the content (default).
+  --no-frame   no frame.
+  --nowrap     do not wrap long lines; scroll horizontally with h/l
+               (guest MDV behaviour).  Default wraps.
+  --dump       print the rendered text to stdout and exit
+               (also used automatically when stdout is not a tty).
+  --no-color   monochrome.
+
+Keys: j/k scroll, SPACE/b page, g/G top/bottom, h/l horizontal
+(--nowrap), TAB/n/N select link, ENTER follow, u/BS back,
+o open file, q quit.  Arrow keys and PgUp/PgDn also work.
+Terminal resize is followed automatically.
+
+Differences from guest MDV: no line/file size caps, wrapping is the
+default, colours are terminal colours, and external (http) links are
+shown but not opened.  SJIS files are decoded as cp932 when UTF-8
+decoding fails.
+"""
+import os
+import re
+import sys
+import unicodedata
+
+# styles (names map to curses colour pairs in the UI layer)
+NORMAL, H1, H2, H3, EM, STRONG, CODE, LINK, QUOTE, BULLET, DIM, HR = range(12)
+
+REFDEF_RE = re.compile(r"^\s{0,3}\[([^\]]+)\]:\s*(\S+)")
+HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
+HR_RE = re.compile(r"^\s{0,3}([-*_])(?:\s*\1){2,}\s*$")
+LIST_RE = re.compile(r"^(\s*)([-+*]|\d+[.)])\s+(.*)$")
+QUOTE_RE = re.compile(r"^>\s?(.*)$")
+FENCE_RE = re.compile(r"^\s*```")
+
+
+def char_width(ch):
+    return 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+
+
+def text_width(s):
+    return sum(char_width(c) for c in s)
+
+
+def slugify(text):
+    """Same rule as guest MDV: lowercase, space->-, drop other ASCII
+    punctuation, keep non-ASCII characters as-is."""
+    out = []
+    for ch in text.strip().lower():
+        if ch == " ":
+            out.append("-")
+        elif ch.isascii():
+            if ch.isalnum() or ch in "-_":
+                out.append(ch)
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def norm_ref(rid):
+    return re.sub(r"\s+", " ", rid.strip().lower())
+
+
+class Segment:
+    __slots__ = ("text", "style", "link")
+
+    def __init__(self, text, style=NORMAL, link=None):
+        self.text = text
+        self.style = style
+        self.link = link  # link id or None
+
+
+class Document:
+    """Parsed document: logical lines of segments, links, anchors."""
+
+    def __init__(self, text):
+        self.lines = []          # list[list[Segment]]
+        self.links = []          # list[(line_idx, target)]
+        self.anchors = {}        # slug -> line_idx
+        self._parse(text)
+
+    def _parse(self, text):
+        raw = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+        refs = {}
+        in_fence = False
+        for line in raw:  # pass 1: reference definitions (outside fences)
+            if FENCE_RE.match(line):
+                in_fence = not in_fence
+                continue
+            if not in_fence:
+                m = REFDEF_RE.match(line)
+                if m:
+                    refs.setdefault(norm_ref(m.group(1)), m.group(2))
+        in_fence = False
+        for line in raw:
+            idx = len(self.lines)
+            if FENCE_RE.match(line):
+                in_fence = not in_fence
+                self.lines.append([Segment(line, DIM)])
+                continue
+            if in_fence:
+                self.lines.append([Segment(line, CODE)])
+                continue
+            m = HEADING_RE.match(line)
+            if m:
+                level = len(m.group(1))
+                style = H1 if level == 1 else H2 if level == 2 else H3
+                segs = self._inline(m.group(2), idx, refs, base=style)
+                plain = "".join(s.text for s in segs)
+                self.anchors.setdefault(slugify(plain), idx)
+                self.lines.append(segs)
+                continue
+            if HR_RE.match(line):
+                self.lines.append([Segment("─" * 40, HR)])
+                continue
+            if REFDEF_RE.match(line):
+                self.lines.append([Segment(line, DIM)])
+                continue
+            m = LIST_RE.match(line)
+            if m:
+                indent = " " * min(len(m.group(1)), 8)
+                segs = [Segment(indent + "• ", BULLET)]
+                segs += self._inline(m.group(3), idx, refs)
+                self.lines.append(segs)
+                continue
+            m = QUOTE_RE.match(line)
+            if m:
+                segs = [Segment("│ ", DIM)]
+                segs += self._inline(m.group(1), idx, refs, base=QUOTE)
+                self.lines.append(segs)
+                continue
+            self.lines.append(self._inline(line, idx, refs))
+
+    def _inline(self, s, line_idx, refs, base=NORMAL):
+        segs = []
+        buf = []
+
+        def flush():
+            if buf:
+                segs.append(Segment("".join(buf), base))
+                buf.clear()
+
+        def add_link(text, target):
+            flush()
+            lid = len(self.links)
+            self.links.append((line_idx, target))
+            segs.append(Segment(text, LINK, lid))
+
+        i = 0
+        while i < len(s):
+            ch = s[i]
+            if ch == "\\" and i + 1 < len(s) and s[i + 1] in \
+                    "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~":
+                buf.append(s[i + 1])
+                i += 2
+                continue
+            if ch == "`":
+                j = s.find("`", i + 1)
+                if j > i:
+                    flush()
+                    segs.append(Segment(s[i + 1:j], CODE))
+                    i = j + 1
+                    continue
+            if ch == "!" and s[i + 1:i + 2] == "[":
+                m = re.match(r"!\[([^\]]*)\]\(([^)]*)\)", s[i:])
+                if m:
+                    flush()
+                    segs.append(Segment(m.group(1), CODE))
+                    i += m.end()
+                    continue
+            if ch == "[":
+                m = re.match(r"\[([^\]]+)\]\(([^)\s]+)[^)]*\)", s[i:])
+                if m:
+                    add_link(m.group(1), m.group(2))
+                    i += m.end()
+                    continue
+                m = re.match(r"\[([^\]]+)\]\[([^\]]*)\]", s[i:])
+                if m:
+                    rid = norm_ref(m.group(2) or m.group(1))
+                    if rid in refs:
+                        add_link(m.group(1), refs[rid])
+                        i += m.end()
+                        continue
+                m = re.match(r"\[([^\]]+)\]", s[i:])
+                if m and norm_ref(m.group(1)) in refs:
+                    add_link(m.group(1), refs[norm_ref(m.group(1))])
+                    i += m.end()
+                    continue
+            if s.startswith("**", i) or s.startswith("__", i):
+                j = s.find(s[i:i + 2], i + 2)
+                if j > i + 2:
+                    flush()
+                    segs.append(Segment(s[i + 2:j], STRONG))
+                    i = j + 2
+                    continue
+            if ch in "*_":
+                j = s.find(ch, i + 1)
+                if j > i + 1:
+                    flush()
+                    segs.append(Segment(s[i + 1:j], EM))
+                    i = j + 1
+                    continue
+            buf.append(ch)
+            i += 1
+        flush()
+        return segs
+
+    def visual_rows(self, width, wrap=True):
+        """Return (rows, row_of_line): rows are lists of Segments fitted
+        to width cells; row_of_line maps logical line -> first row."""
+        rows = []
+        row_of_line = []
+        for segs in self.lines:
+            row_of_line.append(len(rows))
+            if not wrap:
+                rows.append(segs)
+                continue
+            cur = []
+            cur_w = 0
+            for seg in segs:
+                text = seg.text
+                while text:
+                    # take as many chars as fit
+                    take = 0
+                    w = 0
+                    while take < len(text) and \
+                            cur_w + w + char_width(text[take]) <= width:
+                        w += char_width(text[take])
+                        take += 1
+                    if take == 0:
+                        if cur_w == 0:  # single char wider than width
+                            take = 1
+                            w = char_width(text[0])
+                        else:
+                            rows.append(cur)
+                            cur, cur_w = [], 0
+                            continue
+                    cur.append(Segment(text[:take], seg.style, seg.link))
+                    cur_w += w
+                    text = text[take:]
+                    if text:
+                        rows.append(cur)
+                        cur, cur_w = [], 0
+            rows.append(cur)
+        return rows, row_of_line
+
+
+def load_document(path):
+    with open(path, "rb") as f:
+        data = f.read()
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        text = data.decode("cp932", errors="replace")
+    return Document(text)
+
+
+def dump(path, width, frame, wrap):
+    doc = load_document(path)
+    rows, _ = doc.visual_rows(width, wrap)
+    out = []
+    if frame:
+        out.append("┌" + "─" * width + "┐")
+    for row in rows:
+        line = "".join(s.text for s in row)
+        if frame:
+            pad = width - text_width(line)
+            out.append("│" + line + " " * max(pad, 0) + "│")
+        else:
+            out.append(line)
+    if frame:
+        out.append("└" + "─" * width + "┘")
+    sys.stdout.write("\n".join(out) + "\n")
+
+
+def parse_size(spec):
+    m = re.match(r"^(\d+)[x,](\d+)$", spec)
+    if not m:
+        raise ValueError("size must be WxH (e.g. 40x25): %s" % spec)
+    return int(m.group(1)), int(m.group(2))
+
+
+def main(argv):
+    size = None
+    frame = True
+    wrap = True
+    color = True
+    do_dump = False
+    path = None
+    i = 1
+    while i < len(argv):
+        a = argv[i]
+        if a == "--size":
+            i += 1
+            if i >= len(argv):
+                print("tos-mdv: --size needs WxH", file=sys.stderr)
+                return 2
+            try:
+                size = parse_size(argv[i])
+            except ValueError as e:
+                print("tos-mdv: %s" % e, file=sys.stderr)
+                return 2
+        elif a.startswith("--size="):
+            try:
+                size = parse_size(a[7:])
+            except ValueError as e:
+                print("tos-mdv: %s" % e, file=sys.stderr)
+                return 2
+        elif a == "--frame":
+            frame = True
+        elif a == "--no-frame":
+            frame = False
+        elif a == "--nowrap":
+            wrap = False
+        elif a == "--wrap":
+            wrap = True
+        elif a == "--no-color":
+            color = False
+        elif a in ("--dump", "--plain"):
+            do_dump = True
+        elif a in ("-h", "--help"):
+            print(__doc__)
+            return 0
+        elif a.startswith("-") and a != "-":
+            print("tos-mdv: unknown option %s" % a, file=sys.stderr)
+            return 2
+        else:
+            path = a
+        i += 1
+    if path is None:
+        path = "INDEX.md" if os.path.exists("INDEX.md") else None
+    if path is None:
+        print("usage: tos-mdv [--size WxH] [--no-frame] [--nowrap] FILE",
+              file=sys.stderr)
+        return 2
+    if not os.path.isfile(path):
+        print("tos-mdv: cannot open %s" % path, file=sys.stderr)
+        return 1
+    if do_dump or not sys.stdout.isatty():
+        width = size[0] if size else 80
+        dump(path, width, frame, wrap)
+        return 0
+    import curses
+    return curses.wrapper(run_ui, path, size, frame, wrap, color)
+
+
+def run_ui(stdscr, path, size, frame, wrap, color):
+    import curses
+    curses.curs_set(0)
+    if color and curses.has_colors():
+        curses.start_color()
+        curses.use_default_colors()
+        pairs = {
+            H1: curses.COLOR_YELLOW, H2: curses.COLOR_CYAN,
+            H3: curses.COLOR_GREEN, EM: curses.COLOR_MAGENTA,
+            STRONG: curses.COLOR_YELLOW, CODE: curses.COLOR_GREEN,
+            LINK: curses.COLOR_CYAN, QUOTE: curses.COLOR_MAGENTA,
+            BULLET: curses.COLOR_YELLOW, DIM: curses.COLOR_BLUE,
+            HR: curses.COLOR_BLUE,
+        }
+        for style, fg in pairs.items():
+            curses.init_pair(style, fg, -1)
+        curses.init_pair(20, curses.COLOR_RED, -1)  # selected link
+
+    state = {
+        "path": os.path.abspath(path),
+        "doc": load_document(path),
+        "top": 0, "hscroll": 0, "sel": None,
+        "history": [], "msg": "",
+    }
+
+    def layout():
+        th, tw = stdscr.getmaxyx()
+        max_w = max(tw - 2, 10)   # brief: at most terminal w-2, h-2
+        max_h = max(th - 2, 3)
+        if size:
+            w = min(size[0], max_w)
+            h = min(size[1], max_h)
+        else:
+            w = min(max_w, 100)
+            h = max_h
+        return max(w, 10), max(h, 3), tw, th
+
+    def open_path(new_path, anchor=None, push=True):
+        new_path = os.path.abspath(new_path)
+        if not os.path.isfile(new_path):
+            state["msg"] = "cannot open %s" % os.path.basename(new_path)
+            return False
+        if push:
+            state["history"].append(
+                (state["path"], state["top"], state["sel"]))
+        state["path"] = new_path
+        state["doc"] = load_document(new_path)
+        state["top"] = 0
+        state["hscroll"] = 0
+        state["sel"] = None
+        state["msg"] = ""
+        if anchor:
+            jump_anchor(anchor)
+        return True
+
+    def jump_anchor(anchor):
+        doc = state["doc"]
+        line = doc.anchors.get(slugify(anchor))
+        if line is None:
+            state["msg"] = "no anchor #%s" % anchor
+            return
+        w, h, _, _ = layout()
+        _, row_of_line = doc.visual_rows(w, wrap)
+        state["top"] = row_of_line[line]
+
+    def follow(target):
+        if re.match(r"^[a-z][a-z0-9+.-]*://", target):
+            state["msg"] = "external link: %s" % target
+            return
+        file_part, _, anchor = target.partition("#")
+        if not file_part:
+            state["history"].append(
+                (state["path"], state["top"], state["sel"]))
+            jump_anchor(anchor)
+            return
+        dest = os.path.join(os.path.dirname(state["path"]), file_part)
+        open_path(dest, anchor or None)
+
+    while True:
+        w, h, tw, th = layout()
+        doc = state["doc"]
+        rows, row_of_line = doc.visual_rows(w, wrap)
+        max_top = max(len(rows) - h, 0)
+        state["top"] = min(max(state["top"], 0), max_top)
+        top = state["top"]
+
+        stdscr.erase()
+        ox = 1 if frame else 0
+        oy = 1 if frame else 0
+        if frame:
+            try:
+                stdscr.addstr(0, 0, "┌" + "─" * w + "┐")
+                for r in range(h):
+                    stdscr.addstr(oy + r, 0, "│")
+                    stdscr.addstr(oy + r, ox + w, "│")
+                stdscr.addstr(oy + h, 0, "└" + "─" * w + "┘")
+            except curses.error:
+                pass
+        for r in range(h):
+            if top + r >= len(rows):
+                break
+            x = ox
+            col = 0  # logical column for hscroll slicing
+            for seg in rows[top + r]:
+                attr = 0
+                if color and curses.has_colors():
+                    if seg.link is not None and seg.link == state["sel"]:
+                        attr = curses.color_pair(20) | curses.A_REVERSE
+                    elif seg.style != NORMAL:
+                        attr = curses.color_pair(seg.style)
+                elif seg.link is not None and seg.link == state["sel"]:
+                    attr = curses.A_REVERSE
+                for ch in seg.text:
+                    cw = char_width(ch)
+                    if col + cw <= state["hscroll"]:
+                        col += cw
+                        continue
+                    if x + cw > ox + w:
+                        break
+                    try:
+                        stdscr.addstr(oy + r, x, ch, attr)
+                    except curses.error:
+                        pass
+                    x += cw
+                    col += cw
+        # status line: on the bottom frame border, else last row
+        name = os.path.basename(state["path"])
+        status = " %s  %d/%d" % (name, min(top + h, len(rows)), len(rows))
+        if state["sel"] is not None and doc.links:
+            status += "  -> %s" % doc.links[state["sel"]][1]
+        if state["msg"]:
+            status += "  %s" % state["msg"]
+        status = status[:w]
+        sy = oy + h if frame else min(h, th - 1)
+        try:
+            stdscr.addstr(sy, ox, status, curses.A_REVERSE)
+        except curses.error:
+            pass
+        stdscr.refresh()
+
+        key = stdscr.getch()
+        state["msg"] = ""
+        if key in (ord("q"), 27):
+            return 0
+        elif key in (ord("j"), curses.KEY_DOWN):
+            state["top"] += 1
+        elif key in (ord("k"), curses.KEY_UP):
+            state["top"] -= 1
+        elif key in (ord(" "), curses.KEY_NPAGE):
+            state["top"] += h
+        elif key in (ord("b"), curses.KEY_PPAGE):
+            state["top"] -= h
+        elif key == ord("g"):
+            state["top"] = 0
+        elif key == ord("G"):
+            state["top"] = max_top
+        elif key in (ord("l"), curses.KEY_RIGHT):
+            state["hscroll"] = min(state["hscroll"] + 10, 200)
+        elif key in (ord("h"), curses.KEY_LEFT):
+            state["hscroll"] = max(state["hscroll"] - 10, 0)
+        elif key in (9, ord("n"), ord("N")) and doc.links:
+            step = -1 if key == ord("N") else 1
+            if state["sel"] is None:
+                state["sel"] = 0 if step > 0 else len(doc.links) - 1
+            else:
+                state["sel"] = (state["sel"] + step) % len(doc.links)
+            line = doc.links[state["sel"]][0]
+            row = row_of_line[line]
+            if row < top or row >= top + h:
+                state["top"] = row
+        elif key in (10, 13, curses.KEY_ENTER):
+            if state["sel"] is not None and doc.links:
+                follow(doc.links[state["sel"]][1])
+        elif key in (ord("u"), 127, curses.KEY_BACKSPACE):
+            if state["history"]:
+                p, t, s = state["history"].pop()
+                if p != state["path"]:
+                    state["path"] = p
+                    state["doc"] = load_document(p)
+                state["top"] = t
+                state["sel"] = s
+        elif key == ord("o"):
+            curses.echo()
+            curses.curs_set(1)
+            try:
+                stdscr.addstr(sy, ox, "OPEN: " + " " * max(w - 6, 0),
+                              curses.A_REVERSE)
+                stdscr.move(sy, ox + 6)
+                name_in = stdscr.getstr(sy, ox + 6, max(w - 6, 1))
+            except curses.error:
+                name_in = b""
+            curses.noecho()
+            curses.curs_set(0)
+            if name_in:
+                dest = os.path.join(os.path.dirname(state["path"]),
+                                    name_in.decode("utf-8", "replace"))
+                open_path(dest)
+        elif key == curses.KEY_RESIZE:
+            pass  # layout() re-clamps on the next draw
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

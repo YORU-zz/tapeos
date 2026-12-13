@@ -159,6 +159,16 @@ mkkjdict の入力辞書データは各自のライセンスに従います
 
 ## 変換・検証・その他
 
+### tos-mdv
+
+ゲスト側 MDV と同じ Markdown サブセットを表示するホスト用
+ビューワー（ロードマップ108）。表示サイズ指定・テキスト枠・
+端末リサイズ追従・リンク追随つき。詳細は [tos-mdv](tos-mdv.md)。
+
+```
+tools/tos-mdv [--size WxH] [--frame|--no-frame] [--nowrap] [FILE]
+```
+
 ### bascvt
 
 TinyBASIC（TBC/TBI）と Small-C（SCC/SCI）の共通部分集合の

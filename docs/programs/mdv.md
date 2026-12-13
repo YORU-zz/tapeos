@@ -4,11 +4,13 @@
 
 TapeOS 上で Markdown 文書を読み、リンクを辿るビューワーです（ロードマップ 29）。X1 を第一対象とする TOSD プログラム（0x4000 配置）です。土台は SCED で実証済みの層（EMM 行管理、テキスト VRAM 直接描画、TOSD ファイル層）を再利用し、パーサとリンク機構を新規に書いています。
 
-## 改名について（重要）
+## 改名について
 
-2026-11-25 にユーザー決定で MDV → **MDV（Markdown Viewer）** への改名が決まり、ロードマップ 74・キュー項目 `q-20261125-233319-836` に登録されましたが、**2026-12-08 現在、未着手です。**ソースは `mdv.z80` のまま、TOSD ファイル名は MDV、状態ファイルは `MDVSTATE`、起動コマンドは `r mdv` のままです。本書は実装の実態に合わせて MDV と記します。改名ジョブ完了後は起動コマンドが `r mdv` に変わるため、本書も追随します。
+旧名 MDB から **MDV（Markdown Viewer）** への改名は、ロードマップ 74 として 2026-12-13 に実施済みです。ソースは `mdv.z80`、TOSD ファイル名は MDV、状態ファイルは `MDVSTATE`、設定は `MDV.CFG`、イメージは `images/mdv.d88` です。
 
-改名の理由：MDV は Microsoft Access の .mdv を連想させ、データベースアプリに読めるためです。代替候補 MDX は却下されました（Markdown+JSX 形式そのものの名前であり、かつ Microsoft の OLAP クエリ言語でもあるため）。
+改名の理由：MDB は Microsoft Access の .mdb を連想させ、データベースアプリに読めるためです。代替候補 MDX は却下されました（Markdown+JSX 形式そのものの名前であり、かつ Microsoft の OLAP クエリ言語でもあるため）。
+
+ホスト側で同じ表示を確認する道具として [tos-mdv](../tos-mdv.md) があります（ロードマップ108）。
 
 文書内の日本語表記は「Markdownビューワー」に統一されています。
 
@@ -104,7 +106,7 @@ X1 を第一対象とします。MZ／PC88 版はありません。
 
 ## 収録ディスク
 
-- 公開イメージ `images/mdv.d88`（改名後は `images/mdv.d88` になる予定です）。MDV／SCED／KSCED／サンプル文書に加え、漢字表示用の `EPOOL`／`MDVOVL`／`KJOVL`／`MISAKI8`、チェーン先設定 `MDV.CFG`（内容は `KSCED`）と日本語サンプル `KANJI.MD` を収録しています。
+- 公開イメージ `images/mdv.d88`。MDV／SCED／KSCED／サンプル文書に加え、漢字表示用の `EPOOL`／`MDVOVL`／`KJOVL`／`MISAKI8`、チェーン先設定 `MDV.CFG`（内容は `KSCED`）と日本語サンプル `KANJI.MD` を収録しています。
 - 検証用ディスク（`mdv/build/dev.d88` に MDV・SCED・INDEX.MD 等を収録）
 
 ## 関連文書
