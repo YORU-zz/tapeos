@@ -255,6 +255,10 @@ python3 tools/mkscmcore.py src/tscore.inc build/scmcore-gen.inc
 # packaging in src/tscm.z80 (load 0x4000).
 python3 tools/mktscm.py src/tscore.inc build/tscm-gen.inc
 "$PASMO" -I src -I build src/tscm.z80 build/tscm.bin build/tscm.lst
+# TSCMSH: the extended shell (roadmap 88).  Same source
+# with SHVARIANT=1; SHBODY.SCM (src/shbody.scm) is the
+# mandatory auto-load shell body.
+"$PASMO" --equ SHVARIANT=1 -I src -I build src/tscm.z80 build/tscmsh.bin build/tscmsh.lst
 # YAHBI: the Hu-BASIC compatible interpreter (roadmap 57).
 # One source, two forms: the TOSD program (STANDALONE=0) and
 # the interpreter for the one-load package (STANDALONE=1,
@@ -281,6 +285,8 @@ python3 tools/putfiles.py build/shell.d88 --fs1 \
     build/scmcore.bin SCMCORE 0x9000 \
     build/cfio.bin CFIO 0x9000 \
     build/tscm.bin TSCM 0x4000 \
+    build/tscmsh.bin TSCMSH 0x4000 \
+    src/shbody.scm SHBODY.SCM 0 \
     build/awk.bin AWK 0x4000 \
     src/SUM.AWK SUM.AWK 0 \
     src/RE.AWK RE.AWK 0 \

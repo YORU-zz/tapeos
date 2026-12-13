@@ -27,6 +27,7 @@
 | [shell-k.md](shell-k.md) | K：漢字デモ |
 | [shell-l.md](shell-l.md) | L：埋め込み Scheme（ESCM） |
 | [tscm.md](tscm.md) | TSCM：単体版 Tiny Scheme |
+| [tscmsh.md](tscmsh.md) | TSCMSH：拡張シェル（TSCMSH＋SHBODY.SCM） |
 | [awk.md](awk.md) | AWK：TinyAWK（小さい AWK） |
 | [sed.md](sed.md) | SED：ストリームエディタ |
 | [grep.md](grep.md) | GREP：テキスト検索 |

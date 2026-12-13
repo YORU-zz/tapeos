@@ -62,6 +62,13 @@ EXTRA = [
     ("runtasks", "runtasks", "run-tasks"),
     ("schedinit", "schedinit", "sched-init"),
     ("taskstats", "taskstats", "task-stats"),
+    ("execprogram", "execprogram", "exec-program"),
+    ("exitcode", "exitcode", "exit-code"),
+    ("guard", "guard", "guard"),
+    ("lasterror", "lasterror", "last-error"),
+    ("shsplit", "shsplit", "sh-split"),
+    ("shjoin", "shjoin", "sh-join"),
+    ("shfind", "shfind", "sh-find"),
 ]
 
 MK_CONS = """mk_cons:

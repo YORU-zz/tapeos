@@ -236,7 +236,36 @@ sched_semwait:
         call    sched_sem_ptr   ; B = sem id
         ld      a, (hl)
         or      a
+        jr      nz, sched_semwait_acq
+        ; count 0: a task woken by SEM_SIG re-enters
+        ; from its start (state-machine steps) and
+        ; calls SEM_WAIT again; the resource was handed
+        ; over directly, so that call must acquire.
+        ; Witness: state READY, waitsem = B, waitseq
+        ; nonzero (set when it blocked; cleared here).
+        ld      a, c            ; task id
+        call    sched_task_ptr
+        inc     hl
+        inc     hl
+        ld      a, (hl)
+        cp      SCHED_READY
+        jr      nz, sched_semwait_block
+        inc     hl
+        ld      a, (hl)
+        cp      b
+        jr      nz, sched_semwait_block
+        inc     hl
+        ld      a, (hl)
+        or      a
         jr      z, sched_semwait_block
+        dec     hl
+        ld      (hl), 0         ; waitsem cleared
+        inc     hl
+        ld      (hl), 0         ; waitseq cleared
+        or      a               ; carry clear: acquired
+        ret
+sched_semwait_acq:
+        call    sched_sem_ptr   ; B = sem id
         dec     (hl)            ; acquire
         or      a               ; carry clear
         ret

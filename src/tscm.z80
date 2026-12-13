@@ -40,12 +40,17 @@
 ; Memory map (side effects, also in the public docs):
 ;   04000h..        this image (overwrites the shell
 ;                   front; returning reloads it)
-;   09000h..0a7ffh  cons arena (1536 cells x 4 bytes)
-;   0a800h..0b7ffh  atom arena (512 objects x 8 bytes)
-;   0b800h..0bfffh  string arena (2048 bytes)
-;   0c000h..0cfffh  script / file buffer (4096 bytes);
-;                   also the dead standalone bodies'
-;                   SCRBUF/STAGE target
+;   09000h..0b8dfh  cons arena (2616 cells x 4 bytes)
+;   0b8e0h..0c6bfh  atom arena (444 objects x 8 bytes)
+;   0c6c0h..0ce7fh  string arena (1984 bytes)
+;   0ce80h..0cfffh  script / file buffer (384 bytes;
+;                   roadmap 88 shrank the arenas and
+;                   this buffer to fit the exec/guard/
+;                   autoload system layer in the image;
+;                   auto-load files up to 16 KB are
+;                   staged in EMM and evaluated in
+;                   chunks, so SHBODY.SCM is not bound
+;                   by the 384-byte buffer)
 ;   0d000h..0dfffh  NOT touched (EPOOL resident area)
 ; Programs that must coexist with TSCM state (the shell
 ; front image, anything resident in 0x8000-0xCFFF, the
@@ -96,6 +101,20 @@
         org     04000h
         jp      tscm_main
 
+; Roadmap 88: TSCMSH is this same source built with
+; --equ SHVARIANT=1 (a copy-rename build).  The only
+; differences are the auto-load file name (SHBODY.SCM
+; instead of AUTO.SCM, and required rather than
+; optional) and the banner.  Everything else -- the
+; system primitives the shell needs (exec-program,
+; guard, last-error, exit codes) -- lives in TSCM
+; proper, so plain TSCM gains them too.
+        IF      DEFINED SHVARIANT
+SHVARIANT_F     equ     1
+        ELSE
+SHVARIANT_F     equ     0
+        ENDIF
+
 ; ABI header block (image+3): magic, version, JP table.
 tscm_abi:
         db      "TA", 1
@@ -120,17 +139,20 @@ C_CLRSCR        equ     IOCS_BASE + 3 * 6
 ; C_CONOUT/C_PRTMSG/C_CRLF/C_GETLIN/C_DREAD/C_DWRITE/
 ; C_RREAD/C_RWRITE come from fs1prog.inc (same values).
 C_ARGADR        equ     IOCS_BASE + 3 * 32
+C_EPADR         equ     IOCS_BASE + 3 * 34
 C_SHLSVC        equ     IOCS_BASE + 3 * 33
 
 CONS_BASE       equ     09000h
-CONS_END        equ     0a800h
-ATOM_BASE       equ     0a800h
-ATOM_END        equ     0b800h
-STR_BASE        equ     0b800h
-STR_END         equ     0c000h
-SCRBUF          equ     0c000h
-SCRPSIZE        equ     4096
-STAGE           equ     0c000h
+CONS_END        equ     0b8e0h
+ATOM_BASE       equ     0b8e0h
+ATOM_END        equ     0c6c0h
+STR_BASE        equ     0c6c0h
+STR_END         equ     0ce80h
+CONS_CAP        equ     (CONS_END - CONS_BASE) / 4
+ATOM_CAP        equ     (ATOM_END - ATOM_BASE) / 8
+SCRBUF          equ     0ce80h
+SCRPSIZE        equ     384
+STAGE           equ     0ce80h
 
 T_SYM           equ     1
 T_STR           equ     2
@@ -174,23 +196,63 @@ tscm_main:
         ld      (atom_free), hl
         ld      (str_free), hl
         call    scheme_init
+        xor     a
+        ld      (guard_depth), a
+        ; exit-code cell (ARGBUF+63, spec 1.6): the
+        ; producer clears it before launch; a program
+        ; writes its code there before returning.
+        call    C_ARGADR
+        ld      de, 63
+        add     hl, de
+        ld      (hl), 0
         ; arguments (roadmap 82): argv[0] = script file
         call    C_ARGADR                ; hl = ARGBUF
         ld      a, (hl)
         or      a
-        jp      z, tscm_repl
+        jr      z, tscm_noarg
         inc     hl
         ld      e, (hl)
         inc     hl
         ld      d, (hl)
         ex      de, hl                  ; hl = argv[0] text
         ld      (tscm_arg0), hl
-        call    file_load_script        ; carry = failure
+tscm_noarg:
+        ; auto-load (roadmap 88): TSCM evaluates AUTO.SCM
+        ; when present; TSCMSH requires SHBODY.SCM, which
+        ; is the whole extended shell (it runs its own
+        ; startup sequence and command loop, then
+        ; returns here and we exit).
+        ld      hl, autoname
+        xor     a
+        ld      (auto_print), a
+        call    autoload
+        IF      SHVARIANT_F
+        jp      c, tscm_noshbody
+        jp      tscm_exit
+tscm_noshbody:
+        ld      hl, msg_noshbody
+        call    con_puts
+        jp      tscm_exit
+        ELSE
+        ld      hl, (tscm_arg0)
+        ld      a, h
+        or      l
+        jp      z, tscm_repl
+        ld      a, 1
+        ld      (auto_print), a
+        ld      (tscm_script_mode), a
+        ld      hl, (tscm_arg0)
+        call    autoload
+        jp      nc, tscm_exit
+        ; foreign-format script fallback (116)
+        ld      hl, (tscm_arg0)
+        call    file_load_script
         jp      c, tscm_argfail
         ld      hl, SCRBUF
         ld      de, (tscm_filelen)
         call    run_source_print
         jp      tscm_exit
+        ENDIF
 tscm_argfail:
         ld      hl, msg_nofile
         call    con_puts
@@ -216,6 +278,369 @@ tscm_exit:
         ld      sp, (host_sp)
         ret
 
+; auto_eval: hl/de = source; print values if auto_print.
+auto_eval:
+        ld      a, (auto_print)
+        or      a
+        jp      nz, run_source_print
+        jp      run_source
+
+; autoload: evaluate the auto-load file (AUTO.SCM /
+; SHBODY.SCM) silently.  Carry set = not loaded (absent
+; or unreadable); TSCM ignores that, TSCMSH reports it.
+; Cap is the 4KB script buffer.
+autoload:
+        call    parse_name
+        ret     c
+        call    file_begin
+        ret     c
+        call    find_entry
+        ret     c
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (exec_start), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (exec_size), de
+        ld      a, 1
+        ld      (gc_on), a              ; loading churns
+        IF      SHVARIANT_F
+        ld      (tscm_script_mode), a
+        ENDIF
+        ld      hl, (exec_size)
+        ld      de, 513
+        or      a
+        sbc     hl, de
+        jp      nc, autoload_big
+        ld      hl, SCRBUF
+        ld      (tscm_fdest), hl
+        ld      hl, SCRPSIZE
+        ld      (tscm_fcap), hl
+        call    find_entry
+        jp      c, autoload_fail
+        call    file_read_data
+        jp      c, autoload_fail
+        ld      hl, SCRBUF
+        ld      de, (tscm_filelen)
+        call    auto_eval
+        jp      autoload_ok
+autoload_fail:
+        xor     a
+        ld      (tscm_script_mode), a
+        scf
+        ret
+autoload_ok:
+        xor     a
+        ld      (tscm_script_mode), a
+        or      a
+        ret
+; autoload_big: 4KB < size <= 16KB.  Stage the file in
+; an EMM extent and evaluate it in SCRBUF-sized chunks
+; cut at top-level form boundaries (paren scan, string
+; and comment aware).  Without EMM it fails honestly.
+autoload_big:
+        ld      hl, (exec_size)
+        ld      de, 16385
+        or      a
+        sbc     hl, de
+        jp      nc, autoload_fail
+        call    emm_present
+        jp      c, autoload_fail
+        call    C_EPADR
+        jp      c, autoload_fail
+        ld      (cfio_eptab), hl
+        ld      hl, exec_key
+        ld      a, 4
+        call    ep_call
+        jp      c, autoload_fail
+        ld      (exec_slot), a
+        inc     a
+        ld      hl, 5
+        ld      c, 0
+        push    af
+        ld      a, 6
+        ld      (cfio_svc), a
+        pop     af
+        call    ep_call_a
+        jp      c, autoload_uend
+        ld      (exec_head), hl
+        ld      (auto_head), hl
+        call    exec_base_calc
+        ld      hl, (exec_base)
+        ld      (auto_base), hl
+        ld      a, (exec_base + 2)
+        ld      (auto_base + 2), a
+        ld      a, (exec_slot)
+        ld      (auto_slot), a
+        ld      hl, (cfio_base)
+        ld      (auto_oldbase), hl
+        ld      a, (cfio_base + 2)
+        ld      (auto_oldbase + 2), a
+        call    auto_extent
+        ; stage sectors at extent+0
+        ld      hl, (exec_size)
+        ld      de, 255
+        add     hl, de
+        ld      a, h
+        ld      (exec_sec), a
+        ld      hl, 0
+        ld      (exec_off), hl
+        ld      hl, (exec_start)
+        ld      (exec_rec), hl
+autoload_stage:
+        ld      a, (exec_sec)
+        or      a
+        jp      z, autoload_stream
+        dec     a
+        ld      (exec_sec), a
+        ld      de, (exec_rec)
+        ld      hl, tscm_loadbuf
+        ld      a, (fs_drv)
+        or      a
+        jp      nz, autoload_rd
+        call    C_DREAD
+        jp      autoload_rdchk
+autoload_rd:
+        call    C_RREAD
+autoload_rdchk:
+        jp      c, autoload_bigfail
+        ld      hl, tscm_loadbuf
+        ld      de, (exec_off)
+        ld      bc, 256
+        call    emm_write
+        ld      hl, (exec_off)
+        ld      de, 256
+        add     hl, de
+        ld      (exec_off), hl
+        ld      hl, (exec_rec)
+        inc     hl
+        ld      (exec_rec), hl
+        jp      autoload_stage
+autoload_stream:
+        ld      hl, 0
+        ld      (auto_off), hl
+        ld      hl, (exec_size)
+        ld      (auto_rem), hl
+        xor     a
+        ld      (auto_have), a
+        ld      (auto_have + 1), a
+autoload_fill:
+        ld      hl, SCRPSIZE
+        ld      de, (auto_have)
+        or      a
+        sbc     hl, de                  ; want
+        ld      (auto_take), hl
+        ld      de, (auto_rem)
+        or      a
+        sbc     hl, de
+        jp      c, autoload_have_take   ; want < rem
+        ld      hl, (auto_rem)
+        ld      (auto_take), hl
+autoload_have_take:
+        ld      hl, (auto_take)
+autoload_take:
+        ld      (auto_take), hl
+        ld      a, h
+        or      l
+        jp      z, autoload_evalall
+        ld      hl, SCRBUF
+        ld      de, (auto_have)
+        add     hl, de
+        ld      de, (auto_off)
+        ld      bc, (auto_take)
+        call    emm_read
+        ld      hl, (auto_off)
+        ld      de, (auto_take)
+        add     hl, de
+        ld      (auto_off), hl
+        ld      hl, (auto_rem)
+        ld      de, (auto_take)
+        or      a
+        sbc     hl, de
+        ld      (auto_rem), hl
+        ld      hl, (auto_have)
+        ld      de, (auto_take)
+        add     hl, de
+        ld      (auto_have), hl
+        ld      hl, (auto_rem)
+        ld      a, h
+        or      l
+        jp      z, autoload_evalall
+        call    auto_scan               ; hl = cut or 0
+        ld      a, h
+        or      l
+        jp      z, autoload_bigfail
+        ld      (auto_cut), hl
+        call    auto_user
+        ld      hl, SCRBUF
+        ld      de, (auto_cut)
+        call    auto_eval
+        call    auto_extent
+        ; shift the remainder to the buffer head
+        ld      hl, (auto_have)
+        ld      de, (auto_cut)
+        or      a
+        sbc     hl, de
+        ld      (auto_have), hl
+        ld      b, h
+        ld      c, l
+        ld      hl, SCRBUF
+        ld      de, (auto_cut)
+        add     hl, de
+        ld      de, SCRBUF
+        ld      a, b
+        or      c
+        jp      z, autoload_fill
+        ldir
+        jp      autoload_fill
+autoload_evalall:
+        call    auto_user
+        ld      hl, SCRBUF
+        ld      de, (auto_have)
+        call    auto_eval
+        call    autoload_free
+        jp      autoload_ok
+autoload_bigfail:
+        call    autoload_free
+        jp      autoload_fail
+; auto_user/auto_extent: cfio_base switch between the
+; user's CFIO base and the autoload staging extent.
+; Evaluation runs with the user base so file primitives
+; (and exec-program, which has its own exec_* state)
+; behave normally while streaming.
+auto_user:
+        ld      hl, (auto_oldbase)
+        ld      (cfio_base), hl
+        ld      a, (auto_oldbase + 2)
+        ld      (cfio_base + 2), a
+        ret
+auto_extent:
+        ld      hl, (auto_base)
+        ld      (cfio_base), hl
+        ld      a, (auto_base + 2)
+        ld      (cfio_base + 2), a
+        ret
+autoload_free:
+        call    auto_user
+        xor     a
+        ld      hl, (auto_head)
+        push    af
+        ld      a, 7
+        ld      (cfio_svc), a
+        pop     af
+        call    ep_call_a
+autoload_uend:
+        ld      a, (auto_slot)
+        push    af
+        ld      a, 5
+        ld      (cfio_svc), a
+        pop     af
+        jp      ep_call_a
+; auto_scan: last top-level form boundary in
+; SCRBUF[0..auto_have) -> hl = cut length or 0.
+auto_scan:
+        ld      hl, SCRBUF
+        ld      (auto_ptr), hl
+        ld      hl, 0
+        ld      (auto_cut), hl
+        xor     a
+        ld      (auto_depth), a
+        ld      (auto_state), a         ; 0 code 1 str 2 comment
+        ld      hl, (auto_have)
+        ld      (auto_left), hl
+auto_scan_l:
+        ld      hl, (auto_left)
+        ld      a, h
+        or      l
+        jp      z, auto_scan_done
+        dec     hl
+        ld      (auto_left), hl
+        ld      hl, (auto_ptr)
+        ld      a, (hl)
+        inc     hl
+        ld      (auto_ptr), hl
+        ld      b, a
+        ld      a, (auto_state)
+        cp      1
+        jp      z, auto_in_str
+        cp      2
+        jp      z, auto_in_com
+        ld      a, b
+        cp      '"'
+        jp      z, auto_to_str
+        cp      ';'
+        jp      z, auto_to_com
+        cp      '('
+        jp      z, auto_open
+        cp      ')'
+        jp      z, auto_close
+        cp      ' '
+        jp      z, auto_maybe
+        cp      10
+        jp      z, auto_maybe
+        cp      13
+        jp      z, auto_maybe
+        cp      9
+        jp      z, auto_maybe
+        jp      auto_scan_l
+auto_to_str:
+        ld      a, 1
+        ld      (auto_state), a
+        jp      auto_scan_l
+auto_to_com:
+        ld      a, 2
+        ld      (auto_state), a
+        jp      auto_scan_l
+auto_in_str:
+        ld      a, b
+        cp      '"'
+        jp      nz, auto_scan_l
+        xor     a
+        ld      (auto_state), a
+        jp      auto_scan_l
+auto_in_com:
+        ld      a, b
+        cp      10
+        jp      nz, auto_scan_l
+        xor     a
+        ld      (auto_state), a
+        jp      auto_maybe
+auto_open:
+        ld      a, (auto_depth)
+        inc     a
+        ld      (auto_depth), a
+        jp      auto_scan_l
+auto_close:
+        ld      a, (auto_depth)
+        or      a
+        jp      z, auto_scan_l
+        dec     a
+        ld      (auto_depth), a
+        jp      auto_scan_l
+auto_maybe:
+        ld      a, (auto_depth)
+        or      a
+        jp      nz, auto_scan_l
+        ld      hl, (auto_ptr)
+        ld      de, SCRBUF
+        or      a
+        sbc     hl, de
+        ld      (auto_cut), hl
+        jp      auto_scan_l
+auto_scan_done:
+        ld      hl, (auto_cut)
+        ret
+        IF      SHVARIANT_F
+autoname:       db      "SHBODY.SCM", 0
+        ELSE
+autoname:       db      "AUTO.SCM", 0
+        ENDIF
+
 ; err_land: core error landing pad (SP already reset to
 ; save_sp by err_throw).  Report and continue: in script
 ; mode the run ends; in the REPL the loop continues.
@@ -231,6 +656,27 @@ err_land:
         xor     a
         ld      (sched_active), a
 err_land_msg:
+        ; guard (roadmap 88): an active (guard thunk)
+        ; catches the error and returns #f; (last-error)
+        ; holds the code.  Depth is a small stack so
+        ; nested guards (sh inside sh) work.
+        ld      a, (guard_depth)
+        or      a
+        jr      z, err_land_report
+        dec     a
+        ld      (guard_depth), a
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, guard_stack
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        ld      sp, hl
+        jp      ret_false
+err_land_report:
         ld      hl, tscm_msg_err
         call    con_puts
         ld      a, (err_code)
@@ -468,7 +914,7 @@ file_load_script:
         push    hl
         ld      hl, SCRBUF
         ld      (tscm_fdest), hl
-        ld      hl, 4096
+        ld      hl, SCRPSIZE
         ld      (tscm_fcap), hl
         ld      a, 1
         ld      (tscm_script_mode), a
@@ -499,7 +945,7 @@ fls_cp:
         xor     a
         ld      (de), a
 fls_go:
-        ld      hl, 4096
+        ld      hl, SCRPSIZE
         ld      (cfio_cap), hl
         call    foreign_read
         ret     c
@@ -786,7 +1232,7 @@ p_load:
         call    pa_end
         ld      hl, tscm_loadbuf
         ld      (tscm_fdest), hl
-        ld      hl, 1024
+        ld      hl, 512
         ld      (tscm_fcap), hl
         ld      hl, (op_a)
         call    file_find
@@ -795,7 +1241,7 @@ p_load:
         jr      nc, pl_eval
 pl_foreign:
         ld      hl, (op_a)
-        ld      de, 1024
+        ld      de, 512
         call    foreign_loadbuf
         jp      c, throw_tape
 pl_eval:
@@ -836,7 +1282,7 @@ p_fileread:
         call    pa_end
         ld      hl, tscm_loadbuf
         ld      (tscm_fdest), hl
-        ld      hl, 1024
+        ld      hl, 512
         ld      (tscm_fcap), hl
         ld      hl, (op_a)
         call    file_find
@@ -845,7 +1291,7 @@ p_fileread:
         jr      nc, pfr_make
 pfr_foreign:
         ld      hl, (op_a)
-        ld      de, 1024
+        ld      de, 512
         call    foreign_loadbuf
         jp      c, throw_tape
 pfr_make:
@@ -894,7 +1340,7 @@ pfw_foreign:
         jp      c, throw_tape
         ld      hl, (tscm_wlen)
         ld      (cfio_len), hl
-        ld      de, 4097
+        ld      de, 513
         or      a
         sbc     hl, de
         jp      nc, throw_tape          ; over staging cap
@@ -993,7 +1439,6 @@ pdf_clr:
 ;   +0x2900 arena save (0x4000)
 ;   +0x6900 staging (0x1000)
 CFIO_STAGE      equ     06900h
-C_EPADR         equ     IOCS_BASE + 3 * 34
 
 ; ep_call: a = service index; other regs per service.
 ; The table is version byte, count byte, then words.
@@ -2635,7 +3080,7 @@ p_arenainfo:
         or      a
         sbc     hl, de
         call    ai_push
-        ld      hl, 512
+        ld      hl, ATOM_CAP
         call    ai_push
         ld      hl, (atom_ptr)
         ld      de, ATOM_BASE
@@ -2648,7 +3093,7 @@ p_arenainfo:
         srl     h
         rr      l
         call    ai_push
-        ld      hl, 1536
+        ld      hl, CONS_CAP
         call    ai_push
         ld      hl, (cons_ptr)
         ld      de, CONS_BASE
@@ -2707,9 +3152,732 @@ pcl_done:
         ld      hl, (ai_list)
         ret
 
-; (exit) / (exit n): return to the shell.
+; (exit) / (exit n): return to the shell, writing the
+; exit code (default 0) to the ARGBUF+63 cell (spec 1.6).
 p_exit:
+        ld      a, h
+        or      l
+        jr      z, p_exit_go
+        call    pa_arg1
+        call    need_fix
+        push    hl
+        call    pa_end
+        pop     hl
+        ld      a, l
+        push    af
+        call    C_ARGADR
+        ld      de, 63
+        add     hl, de
+        pop     af
+        ld      (hl), a
+p_exit_go:
         jp      tscm_exit
+
+
+; (sh-split s code): split string s on byte code,
+; dropping empty fields, -> list of strings (88).
+; (sh-join xs): join list of strings with spaces.
+; (sh-find s code): index of byte code in s or #f.
+; System helpers for SHBODY.SCM: doing these in Scheme
+; cost more cons/atom arena than the shell could spare.
+p_shsplit:
+        call    pa_arg1
+        call    need_str
+        ld      (op_a), hl
+        ld      hl, (pa_rest)
+        call    pa_arg1
+        call    need_fix
+        ld      a, l
+        ld      (sh_code), a
+        call    pa_end
+        ld      hl, (op_a)
+        call    str_obj_addr
+        ld      (sh_src), hl
+        ld      hl, (op_a)
+        call    str_obj_len
+        ld      (sh_len), hl
+        ld      hl, 0
+        ld      (sh_acc), hl
+        ld      (sh_i), hl
+        ld      (sh_start), hl
+psh_loop:
+        ld      hl, (sh_i)
+        ld      de, (sh_len)
+        or      a
+        sbc     hl, de
+        jr      z, psh_field
+        jr      nc, psh_done
+        ld      hl, (sh_src)
+        ld      de, (sh_i)
+        add     hl, de
+        ld      a, (hl)
+        ld      hl, sh_code
+        cp      (hl)
+        jr      nz, psh_next
+psh_field:
+        ld      hl, (sh_i)
+        ld      de, (sh_start)
+        or      a
+        sbc     hl, de
+        ld      a, h
+        or      l
+        jr      z, psh_adv
+        ld      (sh_toklen), hl
+        ld      hl, (sh_src)
+        ld      de, (sh_start)
+        add     hl, de
+        ld      de, (sh_toklen)
+        ld      bc, (sh_acc)
+        push    bc
+        call    make_string
+        pop     de
+        call    mk_cons
+        ld      (sh_acc), hl
+psh_adv:
+        ld      hl, (sh_i)
+        inc     hl
+        ld      (sh_start), hl
+psh_next:
+        ld      hl, (sh_i)
+        inc     hl
+        ld      (sh_i), hl
+        ld      de, (sh_len)
+        or      a
+        sbc     hl, de
+        jr      c, psh_loop
+        jr      z, psh_loop
+psh_done:
+        ld      hl, (sh_acc)
+        jp      rev_list
+p_shjoin:
+        call    pa_arg1
+        ld      (op_a), hl
+        call    pa_end
+        ld      hl, 0
+        ld      (sh_total), hl
+        ld      (sh_count), hl
+        ld      hl, (op_a)
+psj_1:
+        ld      a, h
+        or      l
+        jr      z, psj_alloc
+        push    hl
+        call    car_hl
+        call    need_str
+        call    str_obj_len
+        ld      de, (sh_total)
+        add     hl, de
+        ld      (sh_total), hl
+        ld      hl, (sh_count)
+        inc     hl
+        ld      (sh_count), hl
+        pop     hl
+        call    cdr_hl
+        jr      psj_1
+psj_alloc:
+        ld      hl, (sh_count)
+        ld      a, h
+        or      l
+        jr      z, psj_empty
+        dec     hl
+        ld      de, (sh_total)
+        add     hl, de
+        ld      (sh_total), hl
+        ex      de, hl
+        call    str_alloc
+        ld      (sh_dst), hl
+        ld      (sh_out), hl
+        ld      hl, 0
+        ld      (sh_count), hl
+psj_2:
+        ld      hl, (op_a)
+        ld      a, h
+        or      l
+        jr      z, psj_done
+        ld      a, (sh_count)
+        or      a
+        jr      z, psj_nospace
+        ld      hl, (sh_out)
+        ld      (hl), 32
+        inc     hl
+        ld      (sh_out), hl
+psj_nospace:
+        ld      hl, 1
+        ld      (sh_count), hl
+        ld      hl, (op_a)
+        push    hl
+        call    car_hl
+        ld      (op_b), hl
+        call    str_obj_addr
+        ex      de, hl
+        ld      hl, (op_b)
+        call    str_obj_len
+        ld      b, h
+        ld      c, l
+        ld      hl, (sh_out)
+        ld      a, b
+        or      c
+        jr      z, psj_2n
+        ex      de, hl
+        ldir
+        ld      (sh_out), de
+psj_2n:
+        pop     hl
+        call    cdr_hl
+        ld      (op_a), hl
+        jr      psj_2
+psj_done:
+        ld      hl, (sh_dst)
+        ld      de, (sh_total)
+        jp      obj_string
+psj_empty:
+        ld      hl, sh_code
+        ld      de, 0
+        jp      make_string
+p_shfind:
+        call    pa_arg1
+        call    need_str
+        ld      (op_a), hl
+        ld      hl, (pa_rest)
+        call    pa_arg1
+        call    need_fix
+        ld      a, l
+        ld      (sh_code), a
+        call    pa_end
+        ld      hl, (op_a)
+        call    str_obj_addr
+        ld      (sh_src), hl
+        ld      hl, (op_a)
+        call    str_obj_len
+        ld      (sh_len), hl
+        ld      hl, 0
+        ld      (sh_i), hl
+psf_loop:
+        ld      hl, (sh_i)
+        ld      de, (sh_len)
+        or      a
+        sbc     hl, de
+        jp      nc, ret_false
+        ld      hl, (sh_src)
+        ld      de, (sh_i)
+        add     hl, de
+        ld      a, (hl)
+        ld      hl, sh_code
+        cp      (hl)
+        jr      z, psf_found
+        ld      hl, (sh_i)
+        inc     hl
+        ld      (sh_i), hl
+        jr      psf_loop
+psf_found:
+        ld      hl, (sh_i)
+        jp      fix_from_int
+
+; (exit-code): the ARGBUF+63 cell as a number.
+p_exitcode:
+        ld      a, h
+        or      l
+        jp      nz, throw_arity
+        call    C_ARGADR
+        ld      de, 63
+        add     hl, de
+        ld      l, (hl)
+        ld      h, 0
+        jp      fix_from_int
+
+; (guard thunk): call thunk; on error return #f instead
+; of landing in err_land.  (last-error) reads the code.
+p_guard:
+        call    pa_arg1
+        ld      (guard_fn), hl
+        call    pa_end
+        ld      a, (guard_depth)
+        cp      4
+        jp      nc, throw_arity
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, guard_stack
+        add     hl, de
+        ex      de, hl
+        ld      (guard_tmp), sp
+        ld      hl, (guard_tmp)
+        ex      de, hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      a, (guard_depth)
+        inc     a
+        ld      (guard_depth), a
+        ld      hl, (guard_fn)
+        ld      de, 0
+        call    apply_proc
+        push    hl
+        ld      a, (guard_depth)
+        dec     a
+        ld      (guard_depth), a
+        pop     hl
+        ret
+
+; (last-error): last error code (0 = none recorded).
+p_lasterror:
+        ld      a, h
+        or      l
+        jp      nz, throw_arity
+        ld      a, (err_code)
+        ld      l, a
+        ld      h, 0
+        jp      fix_from_int
+
+; ===============================================================
+; (exec-program "NAME" ["ARGS"]) -> exit code or #f
+; (roadmap 88).  Run a TOSD program from the current
+; drive and return to Scheme afterwards.  The program
+; loads over this image (both live at 0x4000), so the
+; whole 0x4000-0xCFFF span (image + arenas + script
+; buffer) is swapped out to a 16-page EMM pool extent
+; and restored by a trampoline in the work page
+; (0xE640, the free gap before KFSIG).  Without EMM /
+; the pool driver / a loadable file it returns #f --
+; the shrink behaviour, never a half-launch.  ARGBUF is
+; built from ARGS (82 convention) and the exit-code
+; cell cleared before launch, read after return.
+; ===============================================================
+TRAMP           equ     0e640h
+TD_BASE         equ     112
+TD_BASE2        equ     114
+TD_LOAD         equ     115
+TD_PSIZE        equ     117
+TD_HOSTSP       equ     119
+TD_SAVEDSP      equ     121
+TD_CONT         equ     123
+; exec_base_calc: hl = extent head -> exec_base
+; (head*4096 + 16, 24-bit), as in cfio_init.
+exec_base_calc:
+        ld      a, h
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        ld      b, a
+        ld      a, l
+        rrca
+        rrca
+        rrca
+        rrca
+        and     00fh
+        or      b
+        ld      (exec_base + 2), a
+        ld      a, l
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        ld      h, a
+        ld      l, 16
+        ld      (exec_base), hl
+        ret
+
+p_execprogram:
+        call    pa_arg1
+        ld      (op_a), hl
+        ld      hl, (pa_rest)
+        ld      a, h
+        or      l
+        jr      z, pep_noargs
+        call    pa_arg1
+        ld      (op_b), hl
+        call    pa_end
+        jr      pep_have
+pep_noargs:
+        ld      hl, 0
+        ld      (op_b), hl
+pep_have:
+        ; copy name / args text out of the arenas
+        ld      hl, (op_a)
+        call    need_str
+        ld      de, exec_name
+        ld      b, 11
+        call    str_copy
+        jp      c, ret_false
+        xor     a
+        ld      (exec_args), a
+        ld      hl, (op_b)
+        ld      a, h
+        or      l
+        jr      z, pep_find
+        ld      hl, (op_b)
+        call    need_str
+        ld      de, exec_args
+        ld      b, 63
+        call    str_copy
+        jp      c, ret_false
+pep_find:
+        ld      hl, (op_a)
+        call    name_from_string
+        jp      c, ret_false
+        call    file_begin
+        jp      c, ret_false
+        call    find_entry
+        jp      c, ret_false
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (exec_start), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (exec_size), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (exec_load), de
+        ; validate: load in 0x4000..0xCFFF, end <= 0xD000
+        ld      a, d
+        cp      040h
+        jp      c, ret_false
+        ld      hl, (exec_size)
+        ld      a, h
+        or      l
+        jp      z, ret_false
+        add     hl, de
+        jp      c, ret_false
+        ld      a, h
+        cp      0d0h
+        jp      nc, ret_false
+        ; EMM + pool driver
+        call    emm_present
+        jp      c, ret_false
+        call    C_EPADR
+        jp      c, ret_false
+        ld      (cfio_eptab), hl
+        ld      hl, exec_key
+        ld      a, 4                    ; user start
+        call    ep_call
+        jp      c, ret_false
+        ld      (exec_slot), a
+        inc     a
+        ld      hl, 16                  ; pages
+        ld      c, 0
+        push    af
+        ld      a, 6                    ; allocate
+        ld      (cfio_svc), a
+        pop     af
+        call    ep_call_a
+        jp      c, pep_uend_false
+        ld      (exec_head), hl
+        call    exec_base_calc
+        ; point the EMM stream helpers at our extent,
+        ; remembering CFIO's base for the restore
+        ld      hl, (cfio_base)
+        ld      (exec_oldbase), hl
+        ld      a, (cfio_base + 2)
+        ld      (exec_oldbase + 2), a
+        ld      hl, (exec_base)
+        ld      (cfio_base), hl
+        ld      a, (exec_base + 2)
+        ld      (cfio_base + 2), a
+        ; stage the program image at extent+0x9000,
+        ; sector by sector through the load buffer
+        ld      hl, (exec_size)
+        ld      de, 255
+        add     hl, de
+        ld      a, h
+        ld      (exec_sec), a
+        ld      hl, 09000h
+        ld      (exec_off), hl
+        ld      hl, (exec_start)
+        ld      (exec_rec), hl
+pep_stage:
+        ld      a, (exec_sec)
+        or      a
+        jr      z, pep_staged
+        dec     a
+        ld      (exec_sec), a
+        ld      de, (exec_rec)
+        ld      hl, tscm_loadbuf
+        ld      a, (fs_drv)
+        or      a
+        jr      nz, pep_rd
+        call    C_DREAD
+        jr      pep_rdchk
+pep_rd:
+        call    C_RREAD
+pep_rdchk:
+        jp      c, pep_fail
+        ld      hl, tscm_loadbuf
+        ld      de, (exec_off)
+        ld      bc, 256
+        call    emm_write
+        ld      hl, (exec_off)
+        ld      de, 256
+        add     hl, de
+        ld      (exec_off), hl
+        ld      hl, (exec_rec)
+        inc     hl
+        ld      (exec_rec), hl
+        jr      pep_stage
+pep_staged:
+        call    exec_argbuf
+        ; swap ourselves out
+        ld      hl, 04000h
+        ld      de, 0
+        ld      bc, 09000h
+        call    emm_write
+        ; plant the trampoline and its data
+        ld      hl, tramp_start
+        ld      de, TRAMP
+        ld      bc, tramp_data_end - tramp_start
+        ldir
+        ld      hl, (exec_base)
+        ld      (TRAMP + TD_BASE), hl
+        ld      a, (exec_base + 2)
+        ld      (TRAMP + TD_BASE2), a
+        ld      hl, (exec_load)
+        ld      (TRAMP + TD_LOAD), hl
+        ld      hl, (exec_size)
+        ld      (TRAMP + TD_PSIZE), hl
+        ld      hl, (host_sp)
+        ld      (TRAMP + TD_HOSTSP), hl
+        ld      hl, exec_back
+        ld      (TRAMP + TD_CONT), hl
+        call    exec_launch
+        ; exec_back jumps here with hl = exit code (the
+        ; snapshot predates exec_launch's return address,
+        ; so exec_back cannot RET to it)
+pep_cont:
+        jp      fix_from_int
+exec_launch:
+        ld      (TRAMP + TD_SAVEDSP), sp
+        jp      TRAMP
+exec_back:
+        inc     sp
+        inc     sp
+        ; image + arenas restored; cfio_base currently
+        ; holds our extent base (as saved), put CFIO's
+        ; back, free the extent, read the exit code.
+        ld      hl, (exec_oldbase)
+        ld      (cfio_base), hl
+        ld      a, (exec_oldbase + 2)
+        ld      (cfio_base + 2), a
+        xor     a
+        ld      hl, (exec_head)
+        push    af
+        ld      a, 7                    ; free
+        ld      (cfio_svc), a
+        pop     af
+        call    ep_call_a
+        ld      a, (exec_slot)
+        push    af
+        ld      a, 5                    ; user end
+        ld      (cfio_svc), a
+        pop     af
+        call    ep_call_a
+        call    C_ARGADR
+        ld      de, 63
+        add     hl, de
+        ld      l, (hl)
+        ld      h, 0
+        jp      pep_cont
+pep_fail:
+        ld      hl, (exec_oldbase)
+        ld      (cfio_base), hl
+        ld      a, (exec_oldbase + 2)
+        ld      (cfio_base + 2), a
+        xor     a
+        ld      hl, (exec_head)
+        push    af
+        ld      a, 7
+        ld      (cfio_svc), a
+        pop     af
+        call    ep_call_a
+pep_uend_false:
+        ld      a, (exec_slot)
+        push    af
+        ld      a, 5
+        ld      (cfio_svc), a
+        pop     af
+        call    ep_call_a
+        jp      ret_false
+exec_key:       db      "TSHX"
+
+; str_copy: hl = STR value, de = dst, b = max chars.
+; NUL-terminates.  Carry set = too long.
+str_copy:
+        ld      (exec_argsrc), hl
+        push    de
+        push    bc
+        call    str_obj_len
+        pop     bc
+        ld      a, h
+        or      a
+        jr      nz, strc_bad
+        ld      a, l
+        cp      b
+        jr      z, strc_ok
+        jr      nc, strc_bad
+strc_ok:
+        ld      b, l
+        ld      hl, (exec_argsrc)
+        push    bc
+        call    str_obj_addr
+        pop     bc
+        pop     de
+        ld      a, b
+        or      a
+        jr      z, strc_term
+strc_l:
+        ld      a, (hl)
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    strc_l
+strc_term:
+        xor     a
+        ld      (de), a
+        ret
+strc_bad:
+        pop     de
+        scf
+        ret
+
+; exec_argbuf: build ARGBUF from exec_args (space-split,
+; max 8 tokens) and clear the exit-code cell.
+exec_argbuf:
+        call    C_ARGADR
+        ld      (exec_argp), hl
+        ld      b, 64
+        xor     a
+eab_clear:
+        ld      (hl), a
+        inc     hl
+        djnz    eab_clear
+        ld      hl, (exec_argp)
+        ld      de, 17
+        add     hl, de
+        ld      (exec_argdst), hl
+        ld      hl, exec_args
+        ld      (exec_argsrc), hl
+        xor     a
+        ld      (exec_argc), a
+eab_tok:
+        ld      hl, (exec_argsrc)
+eab_skip:
+        ld      a, (hl)
+        cp      ' '
+        jr      nz, eab_chk
+        inc     hl
+        jr      eab_skip
+eab_chk:
+        or      a
+        jr      z, eab_done
+        ld      a, (exec_argc)
+        cp      8
+        jr      nc, eab_done
+        ld      (exec_argsrc), hl
+        ; argv[argc] = dst
+        ld      hl, (exec_argp)
+        inc     hl
+        ld      a, (exec_argc)
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      de, (exec_argdst)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      a, (exec_argc)
+        inc     a
+        ld      (exec_argc), a
+        ld      hl, (exec_argsrc)
+        ld      de, (exec_argdst)
+eab_cp:
+        ld      a, (hl)
+        or      a
+        jr      z, eab_tend
+        cp      ' '
+        jr      z, eab_tend
+        ld      (de), a
+        inc     hl
+        inc     de
+        jr      eab_cp
+eab_tend:
+        xor     a
+        ld      (de), a
+        inc     de
+        ld      (exec_argdst), de
+        ld      (exec_argsrc), hl
+        jr      eab_tok
+eab_done:
+        ld      hl, (exec_argp)
+        ld      a, (exec_argc)
+        ld      (hl), a
+        ret
+
+; trampoline: copied to TRAMP (0xE640) before launch.
+; All internal references are TRAMP-relative; data at
+; fixed offsets TD_* (code padded to 112 bytes).
+tramp_start:
+        ld      sp, (TRAMP + TD_HOSTSP)
+        ld      hl, (TRAMP + TD_BASE)
+        ld      de, 09000h
+        add     hl, de
+        ld      a, (TRAMP + TD_BASE2)
+        adc     a, 0
+        ld      bc, 00d00h
+        out     (c), l
+        inc     c
+        out     (c), h
+        inc     c
+        out     (c), a
+        ld      hl, (TRAMP + TD_LOAD)
+        ld      de, (TRAMP + TD_PSIZE)
+        ld      bc, 00d03h
+tramp_cp1:
+        in      a, (c)
+        ld      (hl), a
+        inc     hl
+        dec     de
+        ld      a, d
+        or      e
+        jr      nz, tramp_cp1
+        ld      hl, TRAMP + (tramp_restore - tramp_start)
+        push    hl
+        ld      hl, (TRAMP + TD_LOAD)
+        jp      (hl)
+tramp_restore:
+        ld      sp, (TRAMP + TD_HOSTSP)
+        ld      hl, (TRAMP + TD_BASE)
+        ld      a, (TRAMP + TD_BASE2)
+        ld      bc, 00d00h
+        out     (c), l
+        inc     c
+        out     (c), h
+        inc     c
+        out     (c), a
+        ld      hl, 04000h
+        ld      de, 09000h
+        ld      bc, 00d03h
+tramp_cp2:
+        in      a, (c)
+        ld      (hl), a
+        inc     hl
+        dec     de
+        ld      a, d
+        or      e
+        jr      nz, tramp_cp2
+        ld      sp, (TRAMP + TD_SAVEDSP)
+        ld      hl, (TRAMP + TD_CONT)
+        jp      (hl)
+tramp_code_end:
+        ds      112 - (tramp_code_end - tramp_start)
+        ds      13                      ; TD_* data area
+tramp_data_end:
 
 ; (string->symbol "name")
 p_str2sym:
@@ -2760,9 +3928,14 @@ sched_ensure:
         ld      a, 1
         ld      (sched_ready), a
         ret
-sched_dispatch:                         ; A = function
+sched_dispatch:                         ; A = function,
+                                        ; HL = argument
+                                        ; (SPAWN closure);
+                                        ; preserve HL
+        push    hl
         ld      hl, (sched_fn)
-        jp      (hl)
+        ex      (sp), hl
+        ret
 sched_maybe_init:
         call    sched_ensure
         ld      a, (sched_inited)
@@ -2871,8 +4044,14 @@ p_taskstats:
         call    sched_maybe_init
         ld      a, 7                    ; STATS
         call    sched_dispatch          ; B C D E
-        ld      (sched_statbuf), bc
-        ld      (sched_statbuf + 2), de
+        ld      hl, sched_statbuf
+        ld      (hl), b
+        inc     hl
+        ld      (hl), c
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      (hl), e
         ld      hl, 0
         ld      b, 4
         ld      de, sched_statbuf + 4
@@ -2885,15 +4064,20 @@ p_taskstats_l:
         ld      l, a
         ld      h, 0
         call    fix_from_int
-        pop     de
+        pop     de              ; list so far
         call    mk_cons
-        pop     de
+        pop     de              ; statbuf pointer
         pop     bc
         djnz    p_taskstats_l
         ret
 
 ; (run-tasks) -> #t all done / #f deadlock
 p_runtasks:
+        ld      (sched_sp), sp
+        ld      hl, (save_sp)
+        ld      (sched_save_sp), hl
+        ld      hl, (sched_sp)
+        ld      (save_sp), hl
         call    sched_maybe_init
         ld      a, 1
         ld      (sched_active), a
@@ -2915,6 +4099,9 @@ sched_fin:
         call    sched_dispatch
         jr      sched_loop
 sched_none:
+        ld      hl, (sched_save_sp)
+        ld      (save_sp), hl
+        ld      sp, (sched_sp)
         xor     a
         ld      (sched_active), a
         ld      a, b                    ; waiting count
@@ -2925,9 +4112,14 @@ sched_none:
 ; ===============================================================
 ; data
 ; ===============================================================
+        IF      SHVARIANT_F
+msg_banner:     db      "TSCMSH - EXTENDED SHELL", 10, 0
+        ELSE
 msg_banner:     db      "TSCM - TINY SCHEME (STANDALONE)", 10, 0
+        ENDIF
 msg_prompt:     db      "tscm> ", 0
 msg_nofile:     db      "NO FILE", 10, 0
+msg_noshbody:   db      "NO SHBODY.SCM", 10, 0
 tscm_msg_err:        db      "ERR ", 0
 str_segpre:     db      "#<segadr ", 0
 
@@ -2937,7 +4129,7 @@ tscm_script_mode: db    0
 tscm_filelen:   ds      2
 tscm_fdest:     ds      2
 tscm_fcap:      ds      2
-tscm_loadbuf:   ds      1024
+tscm_loadbuf:   ds      512
 tscm_rd_save:   ds      4
 tscm_fstart:    ds      2
 tscm_fptr:      ds      2
@@ -2998,6 +4190,8 @@ sched_active:   db      0
 sched_cur:      db      0
 sched_id:       db      0
 sched_statbuf:  ds      4
+sched_sp:       ds      2
+sched_save_sp:  ds      2
 gc_root_addr:   ds      2
 gc_root_len:    ds      2
 gc_baddr:       ds      2
@@ -3013,8 +4207,55 @@ GC_MAP_SIZE     equ     GC_CONS_MAP + GC_ATOM_MAP + GC_STR_MAP
 gc_cons_map:    ds      GC_CONS_MAP
 gc_atom_map:    ds      GC_ATOM_MAP
 gc_str_map:     ds      GC_STR_MAP
-                ds      2944            ; stack (was 3072; 128B
-                                        ; reclaimed for roadmap 161)
+guard_depth:    db      0
+guard_stack:    ds      8
+guard_fn:       ds      2
+guard_tmp:      ds      2
+exec_name:      ds      12
+exec_args:      ds      64
+exec_start:     ds      2
+exec_size:      ds      2
+exec_load:      ds      2
+exec_head:      ds      2
+exec_slot:      ds      1
+exec_base:      ds      3
+exec_oldbase:   ds      3
+exec_sec:       ds      1
+exec_off:       ds      2
+exec_rec:       ds      2
+exec_argp:      ds      2
+exec_argdst:    ds      2
+exec_argsrc:    ds      2
+exec_argc:      ds      1
+auto_head:      ds      2
+auto_slot:      ds      1
+auto_base:      ds      3
+auto_oldbase:   ds      3
+auto_off:       ds      2
+auto_rem:       ds      2
+auto_have:      ds      2
+auto_take:      ds      2
+auto_cut:       ds      2
+auto_ptr:       ds      2
+auto_left:      ds      2
+auto_depth:     ds      1
+auto_state:     ds      1
+auto_print:     ds      1
+sh_src:         ds      2
+sh_len:         ds      2
+sh_i:           ds      2
+sh_start:       ds      2
+sh_acc:         ds      2
+sh_toklen:      ds      2
+sh_total:       ds      2
+sh_count:       ds      2
+sh_dst:         ds      2
+sh_out:         ds      2
+sh_code:        ds      1
+                ds      768            ; stack (was 3072; 128B
+                                        ; reclaimed for 161, a
+                                        ; further 1408B for 88's
+                                        ; exec/guard/autoload)
 tscm_stktop:
 
 ; ---- the core itself (generated TSCM variant) ----
