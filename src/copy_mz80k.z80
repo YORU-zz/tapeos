@@ -1,0 +1,6 @@
+; copy - MZ80K target: the same source with
+; the IOCS table switched to this machine's address (the
+; EDAS pattern). Assemble from the tapeos/ directory.
+COPY_MZ         equ     1
+
+        include "src/copy.z80"

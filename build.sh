@@ -85,6 +85,9 @@
 #   tar.bin           TAR ustar archiver with LZRC profile 0
 #                     compression (TOSD program, load 0x4000;
 #                     roadmap 85; codec in src/lzrc.inc)
+#   copy.bin          COPY file copy between drives and
+#                     whole-FD sector copy (TOSD program,
+#                     load 0x4000)
 #   tapeos.d88        bootable disk image of the M1 program
 #   shell.d88         bootable disk image of the shell
 #   mced.d88          bootable shell disk with the MCED program file
@@ -199,6 +202,16 @@ import os
 n = os.path.getsize("build/tar.bin")
 assert n <= 0x3800, f"tar.bin too big: {n}"
 print(f"tar.bin: {n} bytes (cap 14336) PASS")
+PYEOF
+# COPY (file copy between drives + whole-FD sector copy):
+# the binary must stay below the DIRBUF/IDXBUF seats at
+# 0x6800/0x6900 (load 0x4000, cap 0x2800).
+"$PASMO" src/copy.z80 build/copy.bin build/copy.lst
+python3 - <<'PYEOF'
+import os
+n = os.path.getsize("build/copy.bin")
+assert n <= 0x2800, f"copy.bin too big: {n}"
+print(f"copy.bin: {n} bytes (cap 10240) PASS")
 PYEOF
 "$PASMO" src/rmm.z80 build/rmm.bin build/rmm.lst
 "$PASMO" src/blink.z80 build/blink.bin build/blink.lst
@@ -391,7 +404,8 @@ tools/putfiles build/shell.d88 --fs1 \
     src/cpmld.scm CPMLD.SCM 0 \
     src/scalc.scm SCALC.SCM 0 \
     src/filer.scm FILER.SCM 0 \
-    src/obase.scm OBASE.SCM 0
+    src/obase.scm OBASE.SCM 0 \
+    build/copy.bin COPY 0x4000
 tools/mkd88 build/bootstub.bin build/fd.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/fd.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
@@ -406,6 +420,7 @@ tools/putfiles build/fd.d88 --fs1 \
     build/mktosd.bin MKTOSD 0x4000 \
     build/mktape.bin MKTAPE 0x4000 \
     build/tar.bin TAR 0x4000 \
+    build/copy.bin COPY 0x4000 \
     build/argtest.bin ARGTEST 0x4000
 tools/mkd88 build/bootstub.bin build/mced.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/mced.d88 --fs1 \
@@ -541,7 +556,7 @@ tools/putfiles build/ep56.d88 --fs1 \
     build/ep56test.bin EP56TEST 0x4000
 # Tiny UNI DISK (roadmap 254): the all-in-one FS1 disk.
 # Capacity is 1232 data blocks; the set below uses
-# 1208, leaving 24 blocks free for user files.
+# 1224, leaving 8 blocks free for user files.
 # MISAKI8 (247 blocks) is included so MDV can display
 # kanji; that is what crowds out CALC, TBC/TBI and the
 # KSCED/KJDICT pair (see docs/uni-disk.md).
@@ -574,6 +589,7 @@ tools/putfiles build/uni.d88 --fs1 \
     build/fnew.bin FNEW 0x4000 \
     build/mktosd.bin MKTOSD 0x4000 \
     build/mktape.bin MKTAPE 0x4000 \
+    build/copy.bin COPY 0x4000 \
     build/mdv.bin MDV 0x4000 \
     build/mdvovl.bin MDVOVL 0x8000 \
     src/misaki8.fnt MISAKI8 0 \

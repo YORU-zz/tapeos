@@ -175,7 +175,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 
 ## 第2部：ディスクプログラム（ファイル・メディア系）
 
-いずれも TOSD プログラムで、起動は `r 名前` → `g 4000`（0x4000 配置）です。ファイル・メディア系の 8 つ（DEL／REBUILD／FDIR／FCOPY／FNEW／MKTOSD／MKTAPE／TAR）は `g 4000` の後にコマンドライン引数を付けられます（引数なしの起動は従来どおり対話形式です）。
+いずれも TOSD プログラムで、起動は `r 名前` → `g 4000`（0x4000 配置）です。ファイル・メディア系の 9 つ（DEL／REBUILD／FDIR／FCOPY／FNEW／MKTOSD／MKTAPE／TAR／COPY）は `g 4000` の後にコマンドライン引数を付けられます（引数なしの起動は従来どおり対話形式です）。
 
 | プログラム | 用途 | 収録 | 詳細 |
 |---|---|---|---|
@@ -187,6 +187,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 | MKTOSD | 起動可能FDの作成（源ディスクから複写） | shell.d88、fd.d88 | [programs/mktosd.md](programs/mktosd.md) |
 | MKTAPE | 起動可能テープの作成（源ディスクから複写） | shell.d88、fd.d88 | [programs/mktape.md](programs/mktape.md) |
 | TAR | ustar アーカイブの作成・一覧・展開（LZRC 圧縮対応） | shell.d88、fd.d88 | [programs/tar.md](programs/tar.md) |
+| COPY | TOSD ファイルのドライブ間複写と FD 丸ごと複写 | shell.d88、fd.d88、uni.d88 | [programs/copy.md](programs/copy.md) |
 | SOSCRN | S-OS画面・キーコールのTOS実装（X1専用） | shell.d88 | [programs/soscrn.md](programs/soscrn.md) |
 | SOSFIL | S-OSファイルコールのTOS実装（X1専用） | shell.d88 | [programs/sosfil.md](programs/sosfil.md) |
 | SOSWRAP | TapeOS用S-OSラッパー（互換レイヤ＋ローダー、X1専用） | shell.d88 | [programs/soswrap.md](programs/soswrap.md) |
@@ -229,6 +230,12 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 - `r tar` → `g 4000 c[z] アーカイブ ファイル...`（作成、`FILE` に `*` で全ファイル）、`g 4000 t[z] アーカイブ`（一覧）、`g 4000 x[z] アーカイブ [ファイル...]`（展開）。引数規約適合、引数なしは対話形式（`TAR>` に1行）。`-d1` で RAMDISK 対象。形式は ustar 互換でホスト GNU tar と相互運用でき、TOSD ロードアドレスは uname 欄の `tosd:XXXX` で往復します。`z` は tar ストリーム全体を LZRC プロファイル0（ACoward 氏の圧縮形式、Unlicense）で圧縮した容器形式で、参照実装 `lzrc c0`／`lzrc d` と互換です。一覧・展開は圧縮の有無を自動判別します。
 - FS1／旧形式の両方に書けます（FS1 は最大空き区間へ予約書き込み＋尾部返却、旧形式は追記）。tar ストリーム上限 65535 バイト、最大64ファイル。付随ファイル不要（CFIO 不使用）。
 - 詳細：[programs/tar.md](programs/tar.md)
+
+### COPY：ファイルコピー／ディスク丸ごとコピー
+
+- `r copy` → `g 4000 元 先 ファイル名 ...`（ドライブは 0=FD、1=RAMDISK。`*` で全ファイル一括）、`g 4000 d [Y]`（FD 丸ごと複写。`Y` は消去確認の先行回答）。引数規約適合、引数なしは対話形式（MODE／SOURCE／DEST／FILE?）。名前・サイズ・ロードアドレスを保存し、個別失敗は報告して続行、最後に `COPIED n FAILED m` の要約が出ます。想定運用は起動ディスクを RAMDISK へ一括コピーし、FD を保存用に差し替えて結果を書き戻す形です。
+- コピー先は FS1／旧形式の両対応（FS1 は空き区間予約＋確定、旧形式は追記）で、容量不足・目録満杯・空き目次破損（モード2）はコピー先を壊さず明確に失敗します。FD→FD は交換プロンプト併用で最大16KB、異ドライブ間は分割転送で最大65535バイト。ディスク丸ごと複写は16KBチャンクの交換転送＋読み戻し照合で、結果は元と同一（起動可能）です。付随ファイル不要。
+- 詳細：[programs/copy.md](programs/copy.md)
 
 ### MKTOSD：起動可能FDの作成
 
@@ -525,7 +532,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 
 | ディスク | 収録物 |
 |---|---|
-| fd.d88 | TOSBODY、DEL、REBUILD、FDIR、FCOPY、FNEW、MKTOSD、MKTAPE、TAR |
+| fd.d88 | TOSBODY、DEL、REBUILD、FDIR、FCOPY、FNEW、MKTOSD、MKTAPE、TAR、COPY |
 | font.d88 | TOSBODY、MISAKI8（フォントファイル）、KANJI |
 | ep56.d88 | TOSBODY、EP56TEST、HELP、KANJI |
 | dev.d88 | TOSBODY、EDAS |

@@ -8,7 +8,7 @@
 `r 名前` / `g 4000` で起動します（TSCMSH は `r tscmsh` /
 `g 4000`、MDV は `r mdv` / `g 4000` で INDEX.MD が開きます）。
 
-## 収録物（51ファイル）
+## 収録物（52ファイル）
 
 | 分類 | ファイル |
 |---|---|
@@ -16,7 +16,7 @@
 | Scheme | TSCMSH＋SHBODY.SCM（拡張シェル）、TSCM（単体版 Tiny Scheme）、SCMCORE（組み込みコア） |
 | エディタ／文書 | SCED、MDV＋MDVOVL＋MISAKI8（漢字表示）、INDEX.MD / GUIDE.MD / REF.MD / JIS.MD / KANJI.MD |
 | フィルター系 | AWK / SED / GREP / WC（＋CFIO、サンプル SUM.AWK / RE.AWK / DATA.CSV / FRUIT.TXT / FIX.SED / VEG.TXT / KANJI.TXT） |
-| ファイル・メディア系 | DEL / REBUILD / FDIR / FCOPY / FNEW / MKTOSD / MKTAPE |
+| ファイル・メディア系 | DEL / REBUILD / FDIR / FCOPY / FNEW / MKTOSD / MKTAPE / COPY |
 | 言語 | SCC / SCI＋SCIOVL / SCIOVL2 / SCIOVL3（＋CFIO、サンプル FIB.C） |
 | 開発系 | EDAS＋EDIS、NEWASM、DISASM |
 | その他 | HELP、KANJI、RMM、BLINK、GRAMON、GRAMOFF、CAPSUM（詳細表CAPDETは分離実証として未収録） |
@@ -27,8 +27,8 @@ MDV のチェーン先エディタ設定 `MDV.CFG` は収録していないた�
 ## 容量と取捨選択
 
 FS1 ディスクのデータ領域は 1232 ブロック（1ブロック=256バイト、
-約315KB）です。本イメージは 1208 ブロックを使い、
-**24 ブロック（約6KB）が空き**として残ります。保存作業は
+約315KB）です。本イメージは 1224 ブロックを使い、
+**8 ブロック（約2KB）が空き**として残ります。保存作業は
 RAMDISK や別ディスク併用がおすすめです。
 
 収録しなかったものと理由：

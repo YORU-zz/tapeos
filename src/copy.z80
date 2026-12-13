@@ -1,0 +1,1292 @@
+; copy.z80 - COPY: file copy between drives and whole
+; FD sector copy (TOSD program, load 0x4000).
+;
+; The media-operation tool for the boot -> RAMDISK ->
+; swap FD -> work -> save back flow: copy the boot
+; disk's contents (or single files) to the RAMDISK,
+; swap the FD for a work disk, and copy results back.
+; FCOPY is the foreign-format copier; this is the
+; TOSD-to-TOSD one.  The host-side image tool is
+; tostools; this program runs on the machine.
+;
+; Run: R COPY, then
+;   G 4000                  interactive
+;   G 4000 S D NAME...      copy named files S -> D
+;   G 4000 S D *            copy all files S -> D
+;   G 4000 d [Y]            whole-FD sector copy
+; S and D are drives: 0 = FD, 1 = RAMDISK.  Argument
+; form follows the roadmap-82 convention: with
+; arguments the run completes with no keystrokes,
+; except disk-swap ENTER waits, which are media
+; handling and always wait on the console (the FCOPY
+; rule).  The disk copy's erase confirmation can be
+; given in advance as the Y argument (the MKTOSD
+; rule); without it the confirmation is asked.
+;
+; File copy: name, size and load address are
+; preserved.  The destination may be FS1 or legacy:
+; FS1 destinations take a first-fit free extent
+; (the resident allocation rule), legacy destinations
+; append at next-free and replaced space is not
+; reclaimed (the resident W rule).  The destination
+; entry is committed only after the data sectors are
+; written, so a failure (disk full, directory full,
+; damaged FS1 index = mode 2, I/O error) leaves the
+; destination directory untouched and any reserved
+; extent is handed back.  A damaged-index destination
+; is refused outright: run REBUILD first.  The
+; destination must already be a TOSD medium (for a
+; RAMDISK, initialise it with the shell I command
+; first); COPY never formats.
+;
+; FD -> FD file copy swaps disks: the file is staged
+; in main memory (0x8000..0xBFFF, so at most 16KB)
+; between the SOURCE and TARGET prompts.  Larger
+; files go through the RAMDISK.  RAMDISK -> RAMDISK
+; is refused (there is nothing to swap).
+;
+; Disk copy: records 0..1279 (the whole 2D FD the
+; guest can reach) are copied in 64-record chunks
+; staged at 0x8000..0xBFFF, prompting for the source
+; and target disks per chunk, so one drive is
+; enough.  Each chunk is read back from the target
+; and compared before the next swap.  The target is
+; erased completely; the result boots like the
+; source.  The staging area overwrites whatever was
+; at 0x8000..0xBFFF (on MZ / PC-8801 that includes
+; part of the RAMDISK backing, so a disk copy there
+; does not preserve RAMDISK contents).
+;
+; The FS1 layer is the embedded fs1prog.inc copy
+; (the DEL / TAR pattern); no other disk file is
+; needed, so COPY alone on a disk is enough
+; (disk-inclusion guide).  Machine variants switch
+; the IOCS table (COPY_MZ for MZ-80B/K, the DEL
+; pattern); X1 and PC-8801 share 0xE400.
+;
+; Assemble from the tapeos/ directory.
+
+        IF      DEFINED COPY_MZ
+IOCS_BASE       equ     0c400h
+        ELSE
+IOCS_BASE       equ     0e400h
+        ENDIF
+DIRBUF          equ     06800h
+IDXBUF          equ     06900h
+SECBUF          equ     06a00h
+LISTBUF         equ     06b00h  ; bulk list, 127 x 16
+STAGE           equ     08000h
+CHUNKREC        equ     32      ; file stream chunk
+SWAPMAX         equ     64      ; swap staging records
+DISKREC         equ     1280    ; whole-FD records
+DISKCHUNK       equ     64      ; disk copy chunk
+
+        org     04000h
+        jp      copy_main
+
+        include "src/fs1prog.inc"
+        include "src/arglib.inc"
+
+copy_main:
+        ld      hl, msg_banner
+        call    C_PRTMSG
+        xor     a
+        ld      (cp_sure), a
+        ld      (cp_ok), a
+        ld      (cp_ng), a
+        call    get_argc
+        ld      (cp_argc), a
+        or      a
+        jp      z, cp_interactive
+        xor     a
+        call    arg_nth                 ; argv[0]
+        ld      a, (hl)
+        cp      'd'
+        jr      z, cp_arg_disk
+        cp      'D'
+        jr      z, cp_arg_disk
+        ; file form: S D NAME...
+        call    arg_drive               ; argv[0] -> a
+        jp      c, cp_usage
+        ld      (cp_src), a
+        ld      a, (cp_argc)
+        cp      3
+        jp      c, cp_usage             ; need S D NAME
+        ld      a, 1
+        call    arg_nth
+        call    arg_drive_hl
+        jp      c, cp_usage
+        ld      (cp_dst), a
+        call    check_drives
+        jp      c, cp_samedrv
+        ; "*" as the first name = bulk
+        ld      a, 2
+        call    arg_nth
+        ld      a, (hl)
+        cp      '*'
+        jr      nz, cp_arg_names
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jp      z, cp_bulk
+        dec     hl
+cp_arg_names:
+        ld      a, 2
+        ld      (cp_idx), a
+cp_an_loop:
+        ld      a, (cp_idx)
+        ld      hl, cp_argc
+        cp      (hl)
+        jp      nc, cp_summary
+        call    arg_nth
+        call    parse_name
+        jr      c, cp_an_bad
+        ld      hl, NAMEBUF
+        ld      de, cp_name
+        ld      bc, 10
+        ldir
+        call    copy_one
+        jr      c, cp_an_ng
+        ld      hl, cp_ok
+        inc     (hl)
+        jr      cp_an_next
+cp_an_bad:
+        ld      hl, msg_badname
+        call    C_PRTMSG
+cp_an_ng:
+        ld      hl, cp_ng
+        inc     (hl)
+cp_an_next:
+        ld      a, (cp_idx)
+        inc     a
+        ld      (cp_idx), a
+        jr      cp_an_loop
+
+cp_arg_disk:
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jp      nz, cp_usage            ; "d" alone only
+        ld      a, (cp_argc)
+        cp      2
+        jp      c, disk_copy
+        ld      a, 1
+        call    arg_nth
+        ld      a, (hl)
+        cp      'Y'
+        jr      z, cp_arg_sure
+        cp      'y'
+        jp      nz, cp_usage
+cp_arg_sure:
+        ld      a, 1
+        ld      (cp_sure), a
+        jp      disk_copy
+
+cp_usage:
+        ld      hl, msg_usage
+        call    C_PRTMSG
+        ret
+cp_samedrv:
+        ld      hl, msg_samedrv
+        call    C_PRTMSG
+        ret
+
+; arg_drive: argv[0] in HL -> A = 0/1, carry = bad.
+; arg_drive_hl: same, HL = the argument string.
+arg_drive:
+arg_drive_hl:
+        ld      a, (hl)
+        cp      '0'
+        jr      z, ad_0
+        cp      '1'
+        jr      z, ad_1
+        scf
+        ret
+ad_0:
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      nz, ad_bad
+        xor     a
+        ret
+ad_1:
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      nz, ad_bad
+        ld      a, 1
+        or      a
+        ret
+ad_bad:
+        scf
+        ret
+
+; check_drives: set cp_swap; carry = RAMDISK->RAMDISK.
+check_drives:
+        xor     a
+        ld      (cp_swap), a
+        ld      a, (cp_src)
+        ld      hl, cp_dst
+        cp      (hl)
+        jr      nz, cd_diff             ; different drives
+        or      a
+        jr      z, cd_swap              ; FD -> FD: swap
+        scf                             ; RAMDISK -> itself
+        ret
+cd_swap:
+        ld      a, 1
+        ld      (cp_swap), a
+cd_diff:
+        or      a                       ; carry clear
+        ret
+
+; ---------------------------------------------------------------
+; interactive form
+; ---------------------------------------------------------------
+cp_interactive:
+        ld      hl, msg_modeq
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 4
+        call    C_GETLIN
+        ld      a, (linebuf)
+        cp      'd'
+        jp      z, disk_copy
+        cp      'D'
+        jp      z, disk_copy
+        cp      'f'
+        jr      z, cp_i_drives
+        cp      'F'
+        jr      z, cp_i_drives
+        or      a
+        jr      z, cp_i_drives           ; empty = file
+        jp      cp_usage
+cp_i_drives:
+        ld      hl, msg_srcq
+        call    ask_drive
+        ret     c
+        ld      (cp_src), a
+        ld      hl, msg_dstq
+        call    ask_drive
+        ret     c
+        ld      (cp_dst), a
+        call    check_drives
+        jp      c, cp_samedrv
+cp_i_loop:
+        ld      hl, msg_fileq
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 32
+        call    C_GETLIN
+        or      a
+        jp      z, cp_summary           ; empty: quit
+        ld      a, (linebuf)
+        cp      '*'
+        jr      nz, cp_i_name
+        ld      a, (linebuf + 1)
+        or      a
+        jp      z, cp_bulk_i
+cp_i_name:
+        ld      hl, linebuf
+        call    parse_name
+        jr      c, cp_i_bad
+        ld      hl, NAMEBUF
+        ld      de, cp_name
+        ld      bc, 10
+        ldir
+        call    copy_one
+        jr      c, cp_i_ng
+        ld      hl, cp_ok
+        inc     (hl)
+        jr      cp_i_loop
+cp_i_bad:
+        ld      hl, msg_badname
+        call    C_PRTMSG
+cp_i_ng:
+        ld      hl, cp_ng
+        inc     (hl)
+        jr      cp_i_loop
+cp_bulk_i:
+        call    cp_bulk_run
+        jp      cp_i_loop
+
+; ask_drive: HL = prompt -> A = 0 (FD, also empty) /
+; 1 (RAMDISK); carry = invalid answer.
+ask_drive:
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 4
+        call    C_GETLIN
+        ld      a, (linebuf)
+        or      a
+        jr      z, ak_0
+        cp      '0'
+        jr      z, ak_0
+        cp      '1'
+        jr      z, ak_1
+        scf
+        ret
+ak_0:
+        xor     a
+        ret
+ak_1:
+        ld      a, 1
+        or      a
+        ret
+
+cp_summary:
+        ld      a, (cp_ok)
+        ld      hl, cp_ng
+        or      (hl)
+        ret     z                       ; nothing attempted
+        ld      hl, msg_copied_n
+        call    C_PRTMSG
+        ld      a, (cp_ok)
+        ld      l, a
+        ld      h, 0
+        call    print_dec
+        ld      hl, msg_failed_n
+        call    C_PRTMSG
+        ld      a, (cp_ng)
+        ld      l, a
+        ld      h, 0
+        call    print_dec
+        jp      C_CRLF
+
+; ---------------------------------------------------------------
+; bulk copy: collect the source directory first (so a
+; swap copy does not chase its own output), then copy
+; each entry by name.
+; ---------------------------------------------------------------
+cp_bulk:
+        call    cp_bulk_run
+        jp      cp_summary
+cp_bulk_run:
+        ld      a, (cp_swap)
+        or      a
+        jr      z, cb_collect
+        ld      hl, msg_ins_src
+        call    wait_enter
+cb_collect:
+        ld      a, (cp_src)
+        ld      (fs_drv), a
+        call    fs_begin
+        jp      c, cb_notosd
+        xor     a
+        ld      (list_count), a
+        ld      (dirblk), a
+cb_blk:
+        call    dir_load_n
+        jp      c, cb_ioerr
+        call    fe_ptrs                 ; hl, b = count
+cb_ent:
+        ld      a, (hl)
+        or      a
+        jr      z, cb_next              ; free slot
+        push    hl
+        push    bc
+        ld      a, (list_count)
+        ld      e, a
+        ld      d, 0
+        ex      de, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; count * 16
+        ld      de, LISTBUF
+        add     hl, de
+        ex      de, hl                  ; de = list slot
+        pop     bc
+        pop     hl
+        push    hl
+        push    bc
+        ld      bc, 16
+        ldir                            ; entry -> list
+        pop     bc
+        pop     hl
+        ld      a, (list_count)
+        inc     a
+        ld      (list_count), a
+cb_next:
+        ld      de, 16
+        add     hl, de
+        djnz    cb_ent
+        ld      a, (dirblk)
+        inc     a
+        ld      (dirblk), a
+        ld      hl, fs_nblk
+        cp      (hl)
+        jr      c, cb_blk
+        ; copy each listed name
+        xor     a
+        ld      (cp_idx), a
+cb_loop:
+        ld      a, (cp_idx)
+        ld      hl, list_count
+        cp      (hl)
+        ret     nc
+        ld      e, a
+        ld      d, 0
+        ex      de, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        ld      de, LISTBUF
+        add     hl, de                  ; hl = list entry
+        ld      de, cp_name
+        ld      bc, 10
+        ldir
+        call    copy_one
+        jr      c, cb_ng
+        ld      hl, cp_ok
+        inc     (hl)
+        jr      cb_adv
+cb_ng:
+        ld      hl, cp_ng
+        inc     (hl)
+cb_adv:
+        ld      a, (cp_idx)
+        inc     a
+        ld      (cp_idx), a
+        jr      cb_loop
+cb_notosd:
+        ld      hl, msg_notosd_src
+        call    C_PRTMSG
+        ld      hl, cp_ng
+        inc     (hl)
+        ret
+cb_ioerr:
+        ld      hl, msg_ioerr
+        call    C_PRTMSG
+        ld      hl, cp_ng
+        inc     (hl)
+        ret
+
+; ---------------------------------------------------------------
+; copy_one: cp_name (10 bytes) from cp_src to cp_dst.
+; Prints the entry and COPIED, or the error.
+; carry = failed (destination directory untouched).
+; ---------------------------------------------------------------
+copy_one:
+        ld      a, (cp_swap)
+        or      a
+        jr      z, co_src
+        ld      hl, msg_ins_src
+        call    wait_enter
+co_src:
+        ld      a, (cp_src)
+        ld      (fs_drv), a
+        call    fs_begin
+        jp      c, co_notosd_src
+        ld      hl, cp_name
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        call    find_entry
+        jp      c, co_notfound
+        ; capture start / size / load
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (cp_start), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (cp_size), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (cp_load), de
+        call    prt_cp_entry
+        ld      hl, (cp_size)
+        call    units_of
+        ld      (cp_units), hl
+        ld      a, (cp_swap)
+        or      a
+        jr      nz, co_swap
+        ; streaming form: prepare destination, then move
+        ; the data in CHUNKREC-record chunks.
+        call    dst_prepare
+        jp      c, co_dst_err
+        ld      hl, 0
+        ld      (cp_done), hl
+co_chunk:
+        ld      hl, (cp_units)
+        ld      de, (cp_done)
+        or      a
+        sbc     hl, de                  ; remaining units
+        jr      z, co_commit
+        ld      a, h
+        or      a
+        jr      nz, co_full_chunk
+        ld      a, l
+        cp      CHUNKREC + 1
+        jr      c, co_part_chunk
+co_full_chunk:
+        ld      a, CHUNKREC
+co_part_chunk:
+        ld      (cp_chunk), a
+        ; read chunk: cp_src, cp_start + done -> STAGE
+        ld      hl, (cp_start)
+        ld      de, (cp_done)
+        add     hl, de
+        ld      (t_rec), hl
+        ld      hl, STAGE
+        ld      (t_buf), hl
+        ld      a, (cp_src)
+        ld      (t_drv), a
+        call    move_chunk_read
+        jp      c, co_io_abort
+        ; write chunk: STAGE -> cp_dst, wr_start + done
+        ld      hl, (wr_start)
+        ld      de, (cp_done)
+        add     hl, de
+        ld      (t_rec), hl
+        ld      hl, STAGE
+        ld      (t_buf), hl
+        ld      a, (cp_dst)
+        ld      (t_drv), a
+        call    move_chunk_write
+        jp      c, co_io_abort
+        ld      a, (cp_chunk)
+        ld      e, a
+        ld      d, 0
+        ld      hl, (cp_done)
+        add     hl, de
+        ld      (cp_done), hl
+        jr      co_chunk
+co_commit:
+        call    dst_commit
+        jp      c, co_ioerr
+        ld      hl, msg_copied
+        call    C_PRTMSG
+        or      a
+        ret
+co_swap:
+        ; FD -> FD: stage the whole file, then swap.
+        ld      hl, (cp_units)
+        ld      de, SWAPMAX + 1
+        or      a
+        sbc     hl, de
+        jr      nc, co_toobig
+        ld      hl, (cp_start)
+        ld      (t_rec), hl
+        ld      hl, STAGE
+        ld      (t_buf), hl
+        ld      a, (cp_src)
+        ld      (t_drv), a
+        ld      a, (cp_units)
+        ld      (cp_chunk), a            ; units <= 64 fits
+        call    move_chunk_read
+        jr      c, co_ioerr
+        ld      hl, msg_ins_dst
+        call    wait_enter
+        call    dst_prepare
+        jr      c, co_dst_err
+        ld      hl, (wr_start)
+        ld      (t_rec), hl
+        ld      hl, STAGE
+        ld      (t_buf), hl
+        ld      a, (cp_dst)
+        ld      (t_drv), a
+        ld      a, (cp_units)
+        ld      (cp_chunk), a
+        call    move_chunk_write
+        jr      c, co_io_abort
+        jr      co_commit
+co_toobig:
+        ld      hl, msg_toobig
+        call    C_PRTMSG
+        scf
+        ret
+co_notosd_src:
+        ld      hl, msg_notosd_src
+        call    C_PRTMSG
+        scf
+        ret
+co_notfound:
+        ld      hl, cp_name
+        call    print_name10
+        ld      hl, msg_notfound
+        call    C_PRTMSG
+        scf
+        ret
+co_dst_err:
+        ; A = dst_prepare error code
+        cp      1
+        jr      z, co_e_notosd
+        cp      2
+        jr      z, co_e_damaged
+        cp      3
+        jr      z, co_e_dirfull
+        cp      4
+        jr      z, co_e_diskfull
+        jr      co_ioerr
+co_e_notosd:
+        ld      hl, msg_notosd_dst
+        jr      co_e_print
+co_e_damaged:
+        ld      hl, msg_damaged
+        jr      co_e_print
+co_e_dirfull:
+        ld      hl, msg_dirfull
+        jr      co_e_print
+co_e_diskfull:
+        ld      hl, msg_diskfull
+co_e_print:
+        call    C_PRTMSG
+        scf
+        ret
+co_io_abort:
+        call    dst_abort
+co_ioerr:
+        ld      hl, msg_ioerr
+        call    C_PRTMSG
+        scf
+        ret
+
+; move_chunk_read / move_chunk_write: (cp_chunk)
+; records between (t_drv, t_rec) and (t_buf).
+; carry = I/O error.  A zero count is a no-op.
+move_chunk_read:
+        ld      a, (cp_chunk)
+        or      a
+        ret     z
+        ld      b, a
+mcr_loop:
+        push    bc
+        ld      de, (t_rec)
+        ld      hl, (t_buf)
+        ld      a, (t_drv)
+        call    sec_read
+        jr      c, mcr_err
+        call    t_advance
+        pop     bc
+        djnz    mcr_loop
+        or      a
+        ret
+mcr_err:
+        pop     bc
+        scf
+        ret
+move_chunk_write:
+        ld      a, (cp_chunk)
+        or      a
+        ret     z
+        ld      b, a
+mcw_loop:
+        push    bc
+        ld      de, (t_rec)
+        ld      hl, (t_buf)
+        ld      a, (t_drv)
+        call    sec_write
+        jr      c, mcw_err
+        call    t_advance
+        pop     bc
+        djnz    mcw_loop
+        or      a
+        ret
+mcw_err:
+        pop     bc
+        scf
+        ret
+t_advance:
+        ld      hl, (t_rec)
+        inc     hl
+        ld      (t_rec), hl
+        ld      hl, (t_buf)
+        ld      de, 256
+        add     hl, de
+        ld      (t_buf), hl
+        ret
+
+; sec_read / sec_write: A = drive, DE = record,
+; HL = buffer.  carry = error.
+sec_read:
+        or      a
+        jp      nz, C_RREAD
+        jp      C_DREAD
+sec_write:
+        or      a
+        jp      nz, C_RWRITE
+        jp      C_DWRITE
+
+; units_of: HL = byte size -> HL = ceil(size / 256)
+units_of:
+        ld      a, l
+        or      a
+        ld      a, h
+        jr      z, uo_exact
+        inc     a
+uo_exact:
+        ld      l, a
+        ld      h, 0
+        ret
+
+; ---------------------------------------------------------------
+; dst_prepare: check the destination and reserve the
+; data extent for cp_name / cp_units.  On success
+; (wr_active) = 1 and (wr_start) is the first data
+; record; the caller writes the sectors and calls
+; dst_commit (or dst_abort).  carry = error, A =
+; 1 no TOSD disk, 2 damaged index, 3 directory full,
+; 4 disk full, 5 I/O error.  Nothing in the
+; destination directory is changed here; an FS1
+; reserve only removes/splits a free extent in the
+; index, and dst_abort hands it back.
+; ---------------------------------------------------------------
+dst_prepare:
+        xor     a
+        ld      (wr_active), a
+        ld      (wr_old_exists), a
+        ld      a, (cp_dst)
+        ld      (fs_drv), a
+        call    fs_begin
+        jp      c, dp_notosd
+        ld      a, (fs_mode)
+        ld      (dst_mode), a
+        cp      2
+        jp      z, dp_damaged
+        ; existing entry of the same name?
+        ld      hl, cp_name
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        call    find_entry
+        jr      c, dp_slot
+        ld      a, 1
+        ld      (wr_old_exists), a
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (wr_old_start), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (wr_old_size), de
+        jr      dp_reserve
+dp_slot:
+        ; a new name needs a free directory slot; check
+        ; before reserving data space.
+        call    find_free
+        jp      c, dp_dirfull
+dp_reserve:
+        ld      hl, (cp_units)
+        ld      a, h
+        or      l
+        jr      z, dp_zero
+        ld      a, (dst_mode)
+        cp      1
+        jr      z, dp_fs1
+        ; legacy: append at next-free
+        call    dir_load0
+        jp      c, dp_ioerr
+        ld      hl, (DIRBUF + 6)
+        ld      (wr_start), hl
+        ld      de, (cp_units)
+        add     hl, de                  ; end record
+        jp      c, dp_diskfull
+        ld      de, (fs_cap)
+        or      a
+        sbc     hl, de
+        jp      z, dp_ok                ; exactly to the end
+        jp      c, dp_ok
+        jp      dp_diskfull
+dp_zero:
+        ld      hl, (fs_dstart)
+        ld      (wr_start), hl
+        jp      dp_ok
+dp_fs1:
+        ; first-fit free extent with len >= units
+        ld      a, (IDXBUF + 4)
+        or      a
+        jp      z, dp_diskfull
+        ld      b, a
+        ld      hl, IDXBUF + 8
+        ld      (dp_ptr), hl
+        ld      a, b
+        ld      (dp_left), a
+dp_scan:
+        ld      hl, (dp_ptr)
+        inc     hl
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                  ; de = extent len
+        ex      de, hl                  ; hl = len
+        ld      de, (cp_units)
+        or      a
+        sbc     hl, de
+        jr      nc, dp_found            ; len >= units
+        ld      hl, (dp_ptr)
+        ld      de, 4
+        add     hl, de
+        ld      (dp_ptr), hl
+        ld      a, (dp_left)
+        dec     a
+        ld      (dp_left), a
+        jr      nz, dp_scan
+        jr      dp_diskfull
+dp_found:
+        ld      hl, (dp_ptr)
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (wr_start), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                  ; de = extent len
+        ld      hl, (cp_units)
+        or      a
+        sbc     hl, de                  ; units - len
+        jr      z, dp_remove            ; exact fit
+        ; split: extent start += units, len -= units
+        ld      hl, (dp_ptr)
+        ld      de, (wr_start)
+        push    hl
+        ld      hl, (cp_units)
+        add     hl, de
+        ex      de, hl                  ; de = new start
+        pop     hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        push    hl
+        inc     hl
+        ld      d, (hl)
+        dec     hl
+        ld      e, (hl)                  ; de = old len
+        ex      de, hl
+        ld      de, (cp_units)
+        or      a
+        sbc     hl, de                  ; hl = new len
+        ex      de, hl
+        pop     hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        jr      dp_idxsave
+dp_remove:
+        ld      hl, (dp_ptr)
+        ld      a, (dp_left)
+        ld      b, a                    ; extents from here
+        call    ffe_remove
+dp_idxsave:
+        call    idx_save
+        jr      c, dp_ioerr
+dp_ok:
+        ld      a, 1
+        ld      (wr_active), a
+        or      a
+        ret
+dp_notosd:
+        ld      a, 1
+        scf
+        ret
+dp_damaged:
+        ld      a, 2
+        scf
+        ret
+dp_dirfull:
+        ld      a, 3
+        scf
+        ret
+dp_diskfull:
+        ld      a, 4
+        scf
+        ret
+dp_ioerr:
+        ld      a, 5
+        scf
+        ret
+
+; dst_abort: hand the reserved extent back (FS1);
+; the destination directory was never touched.
+dst_abort:
+        ld      a, (wr_active)
+        or      a
+        ret     z
+        xor     a
+        ld      (wr_active), a
+        ld      a, (dst_mode)
+        cp      1
+        ret     nz                      ; legacy: no reserve
+        ld      hl, (cp_units)
+        ld      a, h
+        or      l
+        ret     z
+        ld      a, (cp_dst)
+        ld      (fs_drv), a
+        call    fs_begin
+        ret     c
+        ld      de, (cp_units)
+        ld      hl, (wr_start)
+        call    fs_free_extent
+        jp      flush_fd
+
+; dst_commit: write the directory entry for the data
+; already written at wr_start, then release the
+; replaced file's old extent (FS1) or advance
+; next-free (legacy).  carry = I/O error.
+dst_commit:
+        ld      a, (cp_dst)
+        ld      (fs_drv), a
+        call    fs_begin
+        jp      c, dc_err
+        ld      hl, cp_name
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        call    find_entry
+        jr      nc, dc_slot
+        call    find_free
+        jr      c, dc_err
+dc_slot:
+        ld      (dp_ptr), hl
+        ex      de, hl
+        ld      hl, cp_name
+        ld      bc, 10
+        ldir
+        ld      hl, (dp_ptr)
+        ld      de, 10
+        add     hl, de
+        ld      de, (wr_start)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (cp_size)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (cp_load)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        call    dir_save_n
+        jr      c, dc_err
+        xor     a
+        ld      (wr_active), a          ; entry is live
+        ld      a, (dst_mode)
+        cp      1
+        jr      z, dc_fs1
+        ; legacy: advance next-free past the new data
+        ld      hl, (cp_units)
+        ld      a, h
+        or      l
+        jr      z, dc_done
+        call    dir_load0
+        jr      c, dc_err
+        ld      hl, (wr_start)
+        ld      de, (cp_units)
+        add     hl, de
+        ld      (DIRBUF + 6), hl
+        xor     a
+        ld      (dirblk), a
+        call    dir_save_n
+        jr      c, dc_err
+        jr      dc_done
+dc_fs1:
+        ld      a, (wr_old_exists)
+        or      a
+        jr      z, dc_done
+        ld      hl, (wr_old_size)
+        ld      a, h
+        or      l
+        jr      z, dc_done
+        call    units_of
+        ex      de, hl                  ; de = old units
+        ld      hl, (wr_old_start)
+        call    fs_free_extent
+dc_done:
+        call    flush_fd
+        or      a
+        ret
+dc_err:
+        scf
+        ret
+
+; ---------------------------------------------------------------
+; whole-FD sector copy
+; ---------------------------------------------------------------
+disk_copy:
+        ld      hl, msg_diskcopy
+        call    C_PRTMSG
+        ld      a, (cp_sure)
+        or      a
+        jr      nz, dc_go
+        ld      hl, msg_sureq
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 4
+        call    C_GETLIN
+        ld      a, (linebuf)
+        cp      'Y'
+        jr      z, dc_go
+        cp      'y'
+        jr      z, dc_go
+        ld      hl, msg_aborted
+        call    C_PRTMSG
+        ret
+dc_go:
+        xor     a
+        ld      (fs_drv), a             ; FD, for flush_fd
+        ld      hl, 0
+        ld      (dc_rec), hl
+dc_chunk:
+        ld      hl, msg_rec
+        call    C_PRTMSG
+        ld      hl, (dc_rec)
+        call    C_HEX16
+        call    C_CRLF
+        ld      hl, msg_ins_src
+        call    wait_enter
+        ; read DISKCHUNK records into STAGE
+        ld      hl, (dc_rec)
+        ld      (t_rec), hl
+        ld      hl, STAGE
+        ld      (t_buf), hl
+        xor     a
+        ld      (t_drv), a
+        ld      a, DISKCHUNK
+        ld      (cp_chunk), a
+        call    move_chunk_read
+        jr      c, dc_ioerr
+        ld      hl, msg_ins_dst
+        call    wait_enter
+        ld      hl, (dc_rec)
+        ld      (t_rec), hl
+        ld      hl, STAGE
+        ld      (t_buf), hl
+        xor     a
+        ld      (t_drv), a
+        ld      a, DISKCHUNK
+        ld      (cp_chunk), a
+        call    move_chunk_write
+        jr      c, dc_ioerr
+        call    flush_fd
+        ; read back and compare, target still inserted
+        ld      hl, (dc_rec)
+        ld      (t_rec), hl
+        ld      hl, STAGE
+        ld      (t_buf), hl
+        ld      a, DISKCHUNK
+        ld      (dc_left), a
+dc_verify:
+        ld      de, (t_rec)
+        ld      hl, SECBUF
+        call    C_DREAD
+        jr      c, dc_ioerr
+        ld      hl, (t_buf)
+        ld      de, SECBUF
+        ld      b, 0                     ; 256 bytes
+dc_vcmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, dc_vfail
+        inc     hl
+        inc     de
+        djnz    dc_vcmp
+        call    t_advance
+        ld      a, (dc_left)
+        dec     a
+        ld      (dc_left), a
+        jr      nz, dc_verify
+        ld      hl, (dc_rec)
+        ld      de, DISKCHUNK
+        add     hl, de
+        ld      (dc_rec), hl
+        ld      de, DISKREC
+        or      a
+        sbc     hl, de
+        jp      c, dc_chunk
+        ld      hl, msg_diskdone
+        call    C_PRTMSG
+        ret
+dc_vfail:
+        ld      hl, msg_vfail
+        call    C_PRTMSG
+        ret
+dc_ioerr:
+        ld      hl, msg_ioerr
+        call    C_PRTMSG
+        ld      hl, msg_incomplete
+        call    C_PRTMSG
+        ret
+
+; ---------------------------------------------------------------
+; print helpers
+; ---------------------------------------------------------------
+; wait_enter: HL = prompt; print it and wait for a line.
+wait_enter:
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 4
+        jp      C_GETLIN
+
+; prt_cp_entry: "NAME SIZE LOAD" (hex) + CRLF
+prt_cp_entry:
+        ld      hl, cp_name
+        call    print_name10
+        ld      a, ' '
+        call    C_CONOUT
+        ld      hl, (cp_size)
+        call    C_HEX16
+        ld      a, ' '
+        call    C_CONOUT
+        ld      hl, (cp_load)
+        call    C_HEX16
+        jp      C_CRLF
+
+; print_name10: HL = 10-byte space-padded name
+print_name10:
+        ld      (pn_ptr), hl
+        ld      de, 9
+        add     hl, de
+        ld      b, 10
+pn_trim:
+        ld      a, (hl)
+        cp      ' '
+        jr      nz, pn_go
+        dec     hl
+        djnz    pn_trim
+        ret
+pn_go:
+        ld      hl, (pn_ptr)
+pn_loop:
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        push    bc
+        call    C_CONOUT
+        pop     bc
+        pop     hl
+        djnz    pn_loop
+        ret
+
+; print_dec: HL = value (small counts)
+print_dec:
+        ld      a, h
+        or      l
+        jr      nz, pd_go
+        ld      a, '0'
+        jp      C_CONOUT
+pd_go:
+        xor     a
+        ld      (pd_cnt), a
+pd_div:
+        ld      a, h
+        or      l
+        jr      z, pd_out
+        ld      a, 16
+        ld      (pd_bits), a
+        xor     a
+        ld      (pd_rem), a
+pd_bit:
+        add     hl, hl
+        ld      a, (pd_rem)
+        rla
+        cp      10
+        jr      c, pd_no
+        sub     10
+        inc     l
+pd_no:
+        ld      (pd_rem), a
+        ld      a, (pd_bits)
+        dec     a
+        ld      (pd_bits), a
+        jr      nz, pd_bit
+        ld      a, (pd_rem)
+        add     a, '0'
+        push    af
+        ld      a, (pd_cnt)
+        inc     a
+        ld      (pd_cnt), a
+        jr      pd_div
+pd_out:
+        ld      a, (pd_cnt)
+        or      a
+        ret     z
+        dec     a
+        ld      (pd_cnt), a
+        pop     af
+        push    bc
+        call    C_CONOUT
+        pop     bc
+        jr      pd_out
+
+msg_banner:     db      "COPY - FILE / DISK COPY", 13, 10, 0
+msg_usage:      db      "G 4000 S D NAME...|*  (0=FD 1=RAMDISK)", 13, 10
+                db      "G 4000 d [Y]  (WHOLE FD COPY)", 13, 10, 0
+msg_modeq:      db      "MODE (F=FILE, D=DISK)? ", 0
+msg_srcq:       db      "SOURCE (0=FD, 1=RAMDISK)? ", 0
+msg_dstq:       db      "DEST (0=FD, 1=RAMDISK)? ", 0
+msg_fileq:      db      "FILE? (* = ALL, EMPTY = QUIT) ", 0
+msg_ins_src:    db      "INSERT SOURCE DISK, PRESS ENTER", 13, 10, 0
+msg_ins_dst:    db      "INSERT TARGET DISK, PRESS ENTER", 13, 10, 0
+msg_copied:     db      "COPIED", 13, 10, 0
+msg_copied_n:   db      "COPIED ", 0
+msg_failed_n:   db      " FAILED ", 0
+msg_badname:    db      "BAD NAME", 13, 10, 0
+msg_notfound:   db      " NOT FOUND", 13, 10, 0
+msg_notosd_src: db      "NO TOSD DISK (SOURCE)", 13, 10, 0
+msg_notosd_dst: db      "NO TOSD DISK (DEST)", 13, 10, 0
+msg_damaged:    db      "INDEX DAMAGED - RUN REBUILD", 13, 10, 0
+msg_dirfull:    db      "DIRECTORY FULL", 13, 10, 0
+msg_diskfull:   db      "DISK FULL", 13, 10, 0
+msg_ioerr:      db      "DISK ERROR", 13, 10, 0
+msg_toobig:     db      "TOO BIG FOR SWAP COPY (MAX 16KB)", 13, 10, 0
+msg_samedrv:    db      "SAME DRIVE", 13, 10, 0
+msg_diskcopy:   db      "WHOLE FD COPY: TARGET IS ERASED", 13, 10, 0
+msg_sureq:      db      "SURE? (Y/N) ", 0
+msg_aborted:    db      "ABORTED", 13, 10, 0
+msg_rec:        db      "REC ", 0
+msg_diskdone:   db      "DISK COPY DONE - REINSERT SOURCE", 13, 10, 0
+msg_vfail:      db      "VERIFY FAILED - TARGET INCOMPLETE", 13, 10, 0
+msg_incomplete: db      "TARGET INCOMPLETE", 13, 10, 0
+
+cp_src:         db      0
+cp_dst:         db      0
+cp_swap:        db      0
+cp_sure:        db      0
+cp_argc:        db      0
+cp_idx:         db      0
+cp_ok:          db      0
+cp_ng:          db      0
+cp_chunk:       db      0
+list_count:     db      0
+dst_mode:       db      0
+wr_active:      db      0
+wr_old_exists:  db      0
+dp_left:        db      0
+dc_left:        db      0
+pd_cnt:         db      0
+pd_bits:        db      0
+pd_rem:         db      0
+cp_start:       dw      0
+cp_size:        dw      0
+cp_load:        dw      0
+cp_units:       dw      0
+cp_done:        dw      0
+wr_start:       dw      0
+wr_old_start:   dw      0
+wr_old_size:    dw      0
+dp_ptr:         dw      0
+dc_rec:         dw      0
+t_rec:          dw      0
+t_buf:          dw      0
+t_drv:          db      0
+pn_ptr:         dw      0
+cp_name:        ds      10
+linebuf:        ds      64
