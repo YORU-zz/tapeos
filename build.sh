@@ -197,6 +197,10 @@ PYEOF
 "$PASMO" src/sed.z80 build/sed.bin build/sed.lst
 "$PASMO" src/grep.z80 build/grep.bin build/grep.lst
 "$PASMO" src/wc.z80 build/wc.bin build/wc.lst
+# CAT/MORE/LESS text display (shared src/pager.inc)
+"$PASMO" src/cat.z80 build/cat.bin build/cat.lst
+"$PASMO" src/more.z80 build/more.bin build/more.lst
+"$PASMO" src/less.z80 build/less.bin build/less.lst
 # TAR (roadmap 85): ustar + LZRC; the binary must stay
 # below the DIRBUF/IDXBUF seats at 0x7800/0x7900.
 "$PASMO" src/tar.z80 build/tar.bin build/tar.lst
@@ -418,7 +422,11 @@ tools/putfiles build/shell.d88 --fs1 \
     src/scalc.scm SCALC.SCM 0 \
     src/filer.scm FILER.SCM 0 \
     src/obase.scm OBASE.SCM 0 \
-    build/copy.bin COPY 0x4000
+    build/copy.bin COPY 0x4000 \
+    build/cat.bin CAT 0x4000 \
+    build/more.bin MORE 0x4000 \
+    build/less.bin LESS 0x4000 \
+    src/PAGE.TXT PAGE.TXT 0
 tools/mkd88 build/bootstub.bin build/fd.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/fd.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
@@ -596,6 +604,8 @@ tools/putfiles build/uni.d88 --fs1 \
     src/VEG.TXT VEG.TXT 0 \
     build/wc.bin WC 0x4000 \
     src/KANJI.TXT KANJI.TXT 0 \
+    build/cat.bin CAT 0x4000 \
+    src/PAGE.TXT PAGE.TXT 0 \
     build/del.bin DEL 0x4000 \
     build/rebuild.bin REBUILD 0x4000 \
     build/fdir.bin FDIR 0x4000 \

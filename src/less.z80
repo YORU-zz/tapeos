@@ -1,0 +1,6 @@
+; less.z80 - LESS: page a text file both ways.
+; See pager.inc for the shared body and the display
+; rules. Run: R LESS, then G 4000 FILE...
+PAGER_MODE      equ     2
+
+        include "src/pager.inc"

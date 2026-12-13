@@ -1,0 +1,6 @@
+; more.z80 - MORE: page a text file forward.
+; See pager.inc for the shared body and the display
+; rules. Run: R MORE, then G 4000 FILE...
+PAGER_MODE      equ     1
+
+        include "src/pager.inc"

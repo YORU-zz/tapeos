@@ -1,0 +1,6 @@
+; cat.z80 - CAT: stream a text file to the screen.
+; See pager.inc for the shared body and the display
+; rules. Run: R CAT, then G 4000 FILE...
+PAGER_MODE      equ     0
+
+        include "src/pager.inc"

@@ -400,6 +400,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 | SED | ストリームエディタ | shell.d88 | [programs/sed.md](programs/sed.md)、[lang-sed.md](lang-sed.md) |
 | GREP | テキスト検索 | shell.d88 | [programs/grep.md](programs/grep.md) |
 | WC | 行数・文字数・バイト数カウント | shell.d88 | [programs/wc.md](programs/wc.md) |
+| CAT／MORE／LESS | テキストファイル表示（流す／前進ページング／前後ページング） | shell.d88（CATはuni.d88にも） | [programs/pager.md](programs/pager.md) |
 | RMM／BLINK／KEYMON | 常駐モジュール基盤、行入力カーソル点滅、サンプル | shell.d88 | [programs/rmm.md](programs/rmm.md) |
 | GRAMON／GRAMOFF | グラフィック面の表示切替（GVRAM表示規約） | shell.d88、uni.d88 | [programs/gramon.md](programs/gramon.md) |
 | CAPSUM／CAPDET | 能力サマリ／詳細表ドライバ（3値問い合わせ） | shell.d88（CAPSUMはuni.d88にも） | [programs/capability.md](programs/capability.md) |
@@ -457,6 +458,13 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 - 行数／単語数／文字数／バイト数を数える小さい wc です（ロードマップ218）。`r wc` → `g 4000 [-lwmc] [-o OUTPUT] FILE...` で対話入力なしに完走します（引数規約適合）。既定は行数・文字数・バイト数の3値で、文字数は Shift_JIS の2バイト文字を1文字と数えます。ファイル指定なしではキーボード入力、引数なしでは対話形式（FILE?／OUTPUT?）もあります。
 - ファイル入出力は CFIO 経由（WC がディスク上の `CFIO` を自分で読み込み、無ければ `NO CFIO` で戻ります）。入力はストリーミング計数でサイズ上限なし、`-o` 出力は上限4KBです。X1 のみです。
 - 詳細：[programs/wc.md](programs/wc.md)
+
+### CAT／MORE／LESS：テキストファイル表示
+
+- テキストファイルを「ただ表示する」3段です。`r cat` → `g 4000 FILE...` でそのまま流し、`r more` は23行ずつ止まって SPACE（次画面）／ENTER（1行）／q（終了）、`r less` は SPACE／f・b・j／k・g／G・q で前後にページングします（検索はありません）。引数規約適合で、引数なしでは `FILE?` プロンプトです。複数ファイルでは CAT／MORE が `==> NAME <==` 見出しを出し、無いファイルは `NO FILE: 名前` で残りを表示します。
+- 表示規則：CRLF／LF／単独CRは1改行、TABは8桁展開、長い行は40桁で折り返し、制御バイトは `^X`、0x80以上は1文字につき `?` 1つ（Shift_JISは `?` 1つ。日本語は MDV／KSCED で）。LESS は上限15,872バイト・1,024行まで読み込み、超えた分は `TRUNC` 表示で先頭のみです。
+- ファイル入出力は CFIO 経由（各コマンドがディスク上の `CFIO` を自分で読み込み、無ければ `NO CFIO` で戻ります）。TOSD／FS1・CP/M・FAT12・Hu-BASIC が読めます。X1 のみです。
+- 詳細：[programs/pager.md](programs/pager.md)
 
 ### RMM／BLINK／KEYMON：常駐モジュール基盤
 
