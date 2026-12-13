@@ -10,6 +10,14 @@ TapeOS（本リポジトリのソースコード、ツール、ドキュメン�
   グリフデータは美咲フォント BDF から tools/mkfont.py で変換したもの。
   フォント自体のライセンス条件は同梱の misaki.txt に従います。
 
+かな漢字変換辞書（dict/SKK-JISYO.S および生成物 dict/kjdict-s.bin）
+  SKK-JISYO.S（skk-dev/dict）由来。
+  Copyright (C) 1988-1995, 1997, 1999-2003 Masahiko Sato ほか
+  SKK Development Team。
+  ライセンスは GPL-2.0-or-later（本文は dict/COPYING.GPL-2.0）。
+  TapeOS 本体（MIT）とは別ライセンスのデータです。
+  生成道具 tools/mkkjdict.py 自体は MIT です。
+
 謝辞
   TapeOS は、カクヨム連載小説『還暦間際のオッサンが8Bit時代に戻って
   不完全燃焼をやり直す話』（辺根除音 氏）に登場する架空の OS
