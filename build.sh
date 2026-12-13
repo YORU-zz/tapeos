@@ -243,6 +243,11 @@ PYEOF
 "$PASMO" src/rmm.z80 build/rmm.bin build/rmm.lst
 "$PASMO" src/blink.z80 build/blink.bin build/blink.lst
 "$PASMO" src/keymon.z80 build/keymon.bin build/keymon.lst
+# IME (roadmap 139, romaji -> halfwidth katakana):
+# resident body in the named MM pool, IOCS KEYIN /
+# CONOUT / GETLIN hooks, dictionary copy in EMM.
+"$PASMO" src/ime.z80 build/ime.bin build/ime.lst
+"$PASMO" src/imetest.z80 build/imetest.bin build/imetest.lst
 "$PASMO" src/gramon.z80 build/gramon.bin build/gramon.lst
 "$PASMO" src/gramoff.z80 build/gramoff.bin build/gramoff.lst
 # CAPSUM / CAPDET (roadmap 94): capability summary/detail
@@ -413,6 +418,7 @@ tools/putfiles build/shell.d88 --fs1 \
     build/rmm.bin RMM 0x4000 \
     build/blink.bin BLINK 0x4000 \
     build/keymon.bin KEYMON 0x4000 \
+    build/ime.bin IME 0x4000 \
     build/gramon.bin GRAMON 0x4000 \
     build/gramoff.bin GRAMOFF 0x4000 \
     build/capsum.bin CAPSUM 0x4000 \

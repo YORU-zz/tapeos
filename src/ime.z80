@@ -1,0 +1,1061 @@
+; ime.z80 - IME (Input Method Extension, roadmap 139):
+; romaji -> halfwidth katakana input for TOS, the
+; DOS\V (137) preparation step. TOSD program, load
+; 0x4000, X1 classic only (main-memory pool + EMM pool
+; + text VRAM seats are X1 shapes, like RMM 104).
+;
+; Run: N I first (memory pool), R IME, then
+;   G 4000          install the resident body and hook
+;                   IOCS KEYIN / CONOUT / GETLIN
+;   G 4000 OFF      unhook (body and dictionary stay;
+;                   G 4000 re-hooks)
+;   G 4000 QUERY    print IME state (absent / off / on)
+; Arguments follow the roadmap-82 convention; no
+; interactive input in any form.
+;
+; While installed, ESC (Ctrl+ESC gives the same code
+; on this keyboard path) toggles kana mode and is
+; consumed. In kana mode KEYIN converts romaji to
+; JIS X 0201 halfwidth katakana codes (0A1h-0DFh),
+; one code per call; incomplete syllables wait for
+; more keys inside the call. BS edits the pending
+; romaji; Enter flushes it (lone n -> 0DDh) and is
+; then returned. CONOUT displays halfwidth katakana
+; by writing the text VRAM cell directly (the nucleus
+; CONOUT ignores codes >= 07Fh by contract, spec 1;
+; hooking it here is the recorded decision for
+; roadmap 139 item 5, so input and echo both work
+; before TOS-V). GETLIN is replaced by a simple
+; append/backspace line input that accepts kana
+; codes (the nucleus GETLIN drops >= 07Fh); GTLEDIT
+; in-line editing is unavailable while installed.
+; With kana mode off, KEYIN/CONOUT pass through to
+; the saved originals unchanged (ESC excepted).
+;
+; The resident body lives in the named main-memory
+; pool area "IME" (ENSURE protocol, roadmap 140).
+; The conversion tables are also written to the
+; named EMM pool area "IMEDICT" (kind 1) at install
+; time: the dictionary-in-EMM shape future kanji
+; dictionaries will use. The hook itself reads the
+; resident copy (the tables are small); if EMM is
+; unavailable the install still succeeds and says so.
+; Programs query the IME through src/imelib.inc
+; (ime_query), resolving the body by name - no pool
+; address is hardcoded anywhere.
+;
+; Assemble from the tapeos/ directory.
+
+IOCS_BASE       equ     0e400h
+INST_BLOCKS     equ     8
+C_KEYIN_E       equ     IOCS_BASE + 3 * 1
+C_CONOUT_E      equ     IOCS_BASE + 3 * 2
+C_GETLIN_E      equ     IOCS_BASE + 3 * 5
+CUR_X           equ     0e900h          ; cursor seats (spec:
+CUR_Y           equ     0e901h          ; separated front cells)
+
+; Resident body layout (offsets from body base):
+;   +0..2 "IME", +3 version, +4 mode (0 off, 1 kana),
+;   +5 pend_len, +6 out_len, +7 out_pos,
+;   +8 orig KEYIN, +10 orig CONOUT, +12 orig GETLIN,
+;   +14 pend_buf (4), +18 out_buf (8),
+;   +26 dict head page (2), +28 flags (bit0 EMM dict),
+;   +29 scratch ch, +30 scratch cnt, +31 scratch tmp,
+;   +32 JP keyin hook, +35 JP conout hook,
+;   +38 JP getlin hook, +41..63 reserved,
+;   +64 conversion tables (spec/grid/vowels, 446 B),
+;   +512 code.
+IME_MODE        equ     4
+IME_PENDLEN     equ     5
+IME_OUTLEN      equ     6
+IME_OUTPOS      equ     7
+IME_ORIGIN      equ     8
+IME_ORIGOUT     equ     10
+IME_ORIGGL      equ     12
+IME_PEND        equ     14
+IME_OUT         equ     18
+IME_DICTHEAD    equ     26
+IME_FLAGS       equ     28
+IME_CH          equ     29
+IME_CNT         equ     30
+IME_TMP         equ     31
+IME_SPEC_OFF    equ     64
+IME_GRID_OFF    equ     64 + 336
+IME_VOW_OFF     equ     64 + 336 + 105
+IME_TAB_LEN     equ     446
+
+        org     04000h
+        jp      ime_main
+
+        include "src/arglib.inc"
+        include "src/nmlib.inc"
+        include "src/rmminst.inc"
+
+ime_main:
+        ld      hl, word_off
+        call    inst_arg_is
+        jp      z, im_off
+        ld      hl, word_query
+        call    inst_arg_is
+        jp      z, im_query
+        call    get_argc
+        or      a
+        jp      nz, im_usage
+        call    inst_ensure             ; hl = body base
+        jp      c, im_err
+        ld      (ime_base), hl
+        call    ime_dict                ; EMM dictionary copy
+        call    ime_hook
+        ld      a, (ime_emm_ok)
+        or      a
+        jp      z, im_noemm
+        ld      hl, msg_on
+        call    C_PRTMSG
+        ret
+im_noemm:
+        ld      hl, msg_on_noemm
+        call    C_PRTMSG
+        ret
+im_err:
+        call    inst_err
+        ret
+im_usage:
+        ld      hl, msg_usage
+        call    C_PRTMSG
+        ret
+
+; ime_hook: save originals (only when not already
+; pointing at this body) and patch the three entries.
+ime_hook:
+        ld      hl, (ime_base)
+        ld      de, 32
+        add     hl, de                  ; hl = keyin hook
+        ld      de, (C_KEYIN_E + 1)
+        or      a
+        sbc     hl, de
+        ret     z                       ; already hooked
+        ld      hl, (ime_base)
+        ld      de, IME_ORIGIN
+        add     hl, de
+        ex      de, hl                  ; de = orig slots
+        ld      hl, (C_KEYIN_E + 1)
+        ex      de, hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (C_CONOUT_E + 1)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (C_GETLIN_E + 1)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ; patch entries to base+32/+35/+38
+        ld      hl, (ime_base)
+        ld      de, 32
+        add     hl, de
+        ld      (C_KEYIN_E + 1), hl
+        ld      de, 3
+        add     hl, de
+        ld      (C_CONOUT_E + 1), hl
+        add     hl, de
+        ld      (C_GETLIN_E + 1), hl
+        ret
+
+im_off:
+        ld      hl, inst_name
+        xor     a
+        call    nm_find
+        jp      c, im_absent
+        ld      (ime_base), hl
+        ld      de, 32
+        add     hl, de
+        ld      de, (C_KEYIN_E + 1)
+        or      a
+        sbc     hl, de
+        jp      nz, im_already_off
+        ld      hl, (ime_base)
+        ld      de, IME_ORIGIN
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ex      de, hl
+        ld      (C_KEYIN_E + 1), hl
+        ex      de, hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ex      de, hl
+        ld      (C_CONOUT_E + 1), hl
+        ex      de, hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        ld      (C_GETLIN_E + 1), hl
+        ld      hl, (ime_base)
+        ld      de, IME_MODE
+        add     hl, de
+        ld      (hl), 0
+        ld      hl, msg_off
+        call    C_PRTMSG
+        ret
+im_already_off:
+        ld      hl, msg_already_off
+        call    C_PRTMSG
+        ret
+im_absent:
+        ld      hl, msg_absent
+        call    C_PRTMSG
+        ret
+
+im_query:
+        ld      hl, inst_name
+        xor     a
+        call    nm_find
+        jp      c, im_absent
+        ld      (ime_base), hl
+        ld      de, 32
+        add     hl, de
+        ld      de, (C_KEYIN_E + 1)
+        or      a
+        sbc     hl, de
+        jp      nz, im_already_off
+        ld      hl, (ime_base)
+        ld      de, IME_MODE
+        add     hl, de
+        ld      a, (hl)
+        or      a
+        jp      z, im_q_off
+        ld      hl, msg_q_on
+        call    C_PRTMSG
+        ret
+im_q_off:
+        ld      hl, msg_q_off
+        call    C_PRTMSG
+        ret
+
+; ime_dict: ensure the EMM named area IMEDICT and
+; write "IMED" + version + the conversion tables to
+; its payload (head page * 4096 + 16) through the EMM
+; ports. Failure is not fatal: ime_emm_ok stays 0.
+ime_dict:
+        xor     a
+        ld      (ime_emm_ok), a
+        ld      hl, dict_name
+        ld      a, 1                    ; kind 1: EMM pool
+        ld      de, 16                  ; blocks (one page)
+        call    nm_ensure
+        ret     c
+        ld      (ime_head), hl
+        ; record head + flag in the resident body
+        ld      de, (ime_base)
+        ld      hl, IME_DICTHEAD
+        add     hl, de
+        ex      de, hl
+        ld      hl, (ime_head)
+        ex      de, hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      (hl), 1                 ; flags: EMM dict
+        ; EMM address = head * 4096 + 16
+        ld      hl, (ime_head)
+        ld      a, 010h
+        ld      bc, 00d00h
+        out     (c), a
+        ld      a, l
+        and     00fh
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        ld      bc, 00d01h
+        out     (c), a
+        ld      a, l
+        srl     a
+        srl     a
+        srl     a
+        srl     a
+        ld      e, a
+        ld      a, h
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        or      e
+        ld      bc, 00d02h
+        out     (c), a
+        ld      hl, dict_hdr
+        ld      b, 8
+        call    ime_emm_write
+        ld      hl, inst_body + IME_SPEC_OFF
+        ld      bc, IME_TAB_LEN
+        call    ime_emm_write_bc
+        ld      a, 1
+        ld      (ime_emm_ok), a
+        ret
+
+; ime_emm_write: HL = source, B = count -> EMM data port
+ime_emm_write:
+        ld      c, b
+        ld      b, 0
+        jp      ime_emm_write_bc
+ime_emm_write_bc:
+        ld      a, (hl)
+        inc     hl
+        push    bc
+        ld      bc, 00d03h
+        out     (c), a
+        pop     bc
+        dec     bc
+        ld      a, b
+        or      c
+        jp      nz, ime_emm_write_bc
+        ret
+
+word_off:       db      "OFF", 0
+word_query:     db      "QUERY", 0
+dict_name:      db      "IMEDICT   "
+dict_hdr:       db      "IMED", 1, 0
+                dw      IME_TAB_LEN
+msg_on:         db      "IME ON (ESC TOGGLES KANA)", 13, 10, 0
+msg_on_noemm:   db      "IME ON (NO EMM DICT)", 13, 10, 0
+msg_off:        db      "IME OFF", 13, 10, 0
+msg_already_off:
+                db      "IME ALREADY OFF", 13, 10, 0
+msg_absent:     db      "IME ABSENT", 13, 10, 0
+msg_q_on:       db      "IME KANA ON", 13, 10, 0
+msg_q_off:      db      "IME KANA OFF", 13, 10, 0
+msg_usage:      db      "USAGE: G 4000 [OFF|QUERY]", 13, 10, 0
+ime_base:       dw      0
+ime_head:       dw      0
+ime_emm_ok:     db      0
+
+inst_patches:
+        dw      ip1 + 1 - inst_body
+        dw      ip2 + 1 - inst_body
+        dw      ip3 + 1 - inst_body
+        dw      ip4 + 1 - inst_body
+        dw      ip5 + 1 - inst_body
+        dw      ip6 + 1 - inst_body
+        dw      ip7 + 1 - inst_body
+        dw      ip8 + 1 - inst_body
+        dw      ip9 + 1 - inst_body
+        dw      ip10 + 1 - inst_body
+        dw      ip11 + 1 - inst_body
+        dw      ip12 + 1 - inst_body
+        dw      ip13 + 1 - inst_body
+        dw      ip14 + 1 - inst_body
+        dw      ip15 + 1 - inst_body
+        dw      ip16 + 1 - inst_body
+        dw      ip17 + 1 - inst_body
+        dw      ip18 + 1 - inst_body
+        dw      ip19 + 1 - inst_body
+        dw      ip20 + 1 - inst_body
+        dw      ip21 + 1 - inst_body
+        dw      ip22 + 1 - inst_body
+        dw      ip23 + 1 - inst_body
+        dw      ip24 + 1 - inst_body
+        dw      ip25 + 1 - inst_body
+        dw      ip26 + 1 - inst_body
+        dw      ip27 + 1 - inst_body
+        dw      ip28 + 1 - inst_body
+        dw      ip29 + 1 - inst_body
+        dw      ip30 + 1 - inst_body
+        dw      ip31 + 1 - inst_body
+        dw      ip32 + 1 - inst_body
+        dw      ip33 + 1 - inst_body
+        dw      ip34 + 1 - inst_body
+        dw      ip35 + 1 - inst_body
+        dw      ip36 + 1 - inst_body
+        dw      ip37 + 1 - inst_body
+        dw      ip38 + 1 - inst_body
+        dw      ip39 + 1 - inst_body
+        dw      0
+
+inst_name:      db      "IME       "
+inst_magic:     db      "IME"
+
+; ---------------------------------------------------------------
+; Resident body. Position-independent: entries recover
+; the base into IX (call/pop), state is IX-relative,
+; tables sit at fixed offsets, branches are relative.
+; Absolute call/jp operands are relocated through
+; inst_patches (39 entries).
+; ---------------------------------------------------------------
+inst_body:
+        db      "IME", 1
+        db      0                       ; mode
+        db      0                       ; pend_len
+        db      0                       ; out_len
+        db      0                       ; out_pos
+        dw      0, 0, 0                 ; originals
+        ds      4                       ; pend_buf
+        ds      8                       ; out_buf
+        dw      0                       ; dict head
+        db      0, 0, 0, 0              ; flags, ch, cnt, tmp
+ip1:        jp      im_keyin
+ip2:        jp      im_conout
+ip3:        jp      im_getlin
+        ds      2                       ; +41..42 reserved
+        dw      0                       ; +43 gl_buf
+        db      0, 0                    ; +45 gl_max, +46 gl_len
+        ds      17                      ; to +64
+
+; --- conversion tables (copied to EMM IMEDICT) ---
+; spec: db len, c0, c1, c2(0), out0..out3 (0-term)
+        db      3, 's', 'h', 'i', 0bch, 0, 0, 0
+        db      3, 'c', 'h', 'i', 0c1h, 0, 0, 0
+        db      3, 't', 's', 'u', 0c2h, 0, 0, 0
+        db      2, 'j', 'i', 0, 0bch, 0deh, 0, 0
+        db      2, 'z', 'u', 0, 0bdh, 0deh, 0, 0
+        db      3, 'k', 'y', 'a', 0b6h, 0ach, 0, 0
+        db      3, 'k', 'y', 'u', 0b6h, 0adh, 0, 0
+        db      3, 'k', 'y', 'o', 0b6h, 0aeh, 0, 0
+        db      3, 's', 'h', 'a', 0bbh, 0ach, 0, 0
+        db      3, 's', 'h', 'u', 0bbh, 0adh, 0, 0
+        db      3, 's', 'h', 'o', 0bbh, 0aeh, 0, 0
+        db      3, 'c', 'h', 'a', 0c0h, 0ach, 0, 0
+        db      3, 'c', 'h', 'u', 0c0h, 0adh, 0, 0
+        db      3, 'c', 'h', 'o', 0c0h, 0aeh, 0, 0
+        db      3, 'n', 'y', 'a', 0c5h, 0ach, 0, 0
+        db      3, 'n', 'y', 'u', 0c5h, 0adh, 0, 0
+        db      3, 'n', 'y', 'o', 0c5h, 0aeh, 0, 0
+        db      3, 'h', 'y', 'a', 0cah, 0ach, 0, 0
+        db      3, 'h', 'y', 'u', 0cah, 0adh, 0, 0
+        db      3, 'h', 'y', 'o', 0cah, 0aeh, 0, 0
+        db      3, 'm', 'y', 'a', 0cfh, 0ach, 0, 0
+        db      3, 'm', 'y', 'u', 0cfh, 0adh, 0, 0
+        db      3, 'm', 'y', 'o', 0cfh, 0aeh, 0, 0
+        db      3, 'r', 'y', 'a', 0d7h, 0ach, 0, 0
+        db      3, 'r', 'y', 'u', 0d7h, 0adh, 0, 0
+        db      3, 'r', 'y', 'o', 0d7h, 0aeh, 0, 0
+        db      3, 'g', 'y', 'a', 0b6h, 0deh, 0ach, 0
+        db      3, 'g', 'y', 'u', 0b6h, 0deh, 0adh, 0
+        db      3, 'g', 'y', 'o', 0b6h, 0deh, 0aeh, 0
+        db      2, 'j', 'a', 0, 0bbh, 0deh, 0ach, 0
+        db      2, 'j', 'u', 0, 0bbh, 0deh, 0adh, 0
+        db      2, 'j', 'o', 0, 0bbh, 0deh, 0aeh, 0
+        db      3, 'j', 'y', 'a', 0bbh, 0deh, 0ach, 0
+        db      3, 'j', 'y', 'u', 0bbh, 0deh, 0adh, 0
+        db      3, 'j', 'y', 'o', 0bbh, 0deh, 0aeh, 0
+        db      3, 'b', 'y', 'a', 0cah, 0deh, 0ach, 0
+        db      3, 'b', 'y', 'u', 0cah, 0deh, 0adh, 0
+        db      3, 'b', 'y', 'o', 0cah, 0deh, 0aeh, 0
+        db      3, 'p', 'y', 'a', 0cah, 0dfh, 0ach, 0
+        db      3, 'p', 'y', 'u', 0cah, 0dfh, 0adh, 0
+        db      3, 'p', 'y', 'o', 0cah, 0dfh, 0aeh, 0
+        db      0
+        ds      7                       ; spec area = 328
+; grid: db onset, code a/i/u/e/o (0 = gap), suffix
+        db      'k', 0b6h, 0b7h, 0b8h, 0b9h, 0bah, 0
+        db      's', 0bbh, 0bch, 0bdh, 0beh, 0bfh, 0
+        db      't', 0c0h, 0c1h, 0c2h, 0c3h, 0c4h, 0
+        db      'n', 0c5h, 0c6h, 0c7h, 0c8h, 0c9h, 0
+        db      'h', 0cah, 0cbh, 0cch, 0cdh, 0ceh, 0
+        db      'm', 0cfh, 0d0h, 0d1h, 0d2h, 0d3h, 0
+        db      'y', 0d4h, 0, 0d5h, 0, 0d6h, 0
+        db      'r', 0d7h, 0d8h, 0d9h, 0dah, 0dbh, 0
+        db      'w', 0dch, 0, 0, 0, 0a6h, 0
+        db      'g', 0b6h, 0b7h, 0b8h, 0b9h, 0bah, 0deh
+        db      'z', 0bbh, 0bch, 0bdh, 0beh, 0bfh, 0deh
+        db      'd', 0c0h, 0c1h, 0c2h, 0c3h, 0c4h, 0deh
+        db      'b', 0cah, 0cbh, 0cch, 0cdh, 0ceh, 0deh
+        db      'p', 0cah, 0cbh, 0cch, 0cdh, 0ceh, 0dfh
+        db      0
+        ds      6                       ; grid area = 105
+        db      0b1h, 0b2h, 0b3h, 0b4h, 0b5h
+        ds      5                       ; vowels area to +512
+
+; --- code (+512) ---
+; KEYIN hook: A = code, BC/DE/HL preserved.
+im_keyin:
+        push    bc
+        push    de
+        push    hl
+        push    ix
+ip4:        call    im_s1
+im_s1:
+        pop     hl
+        ld      de, 65536 - (im_s1 - inst_body)
+        add     hl, de
+        push    hl
+        pop     ix
+        ld      a, (ix + IME_OUTPOS)
+        cp      (ix + IME_OUTLEN)
+        jr      c, im_pop_out
+        xor     a
+        ld      (ix + IME_OUTLEN), a
+        ld      (ix + IME_OUTPOS), a
+im_ki_loop:
+ip5:        call    im_orig_keyin
+        cp      01bh
+        jr      z, im_toggle
+        ld      (ix + IME_CH), a
+        ld      a, (ix + IME_MODE)
+        or      a
+        jr      z, im_ki_ret_ch
+        ld      a, (ix + IME_CH)
+        cp      008h
+        jr      z, im_ki_bs
+        cp      '-'
+        jr      z, im_ki_minus
+ip6:        call    im_is_letter
+        jr      c, im_ki_nonletter
+ip7:        call    im_feed
+        jr      im_ki_maybe
+im_toggle:
+        ld      a, (ix + IME_MODE)
+        xor     1
+        ld      (ix + IME_MODE), a
+        xor     a
+        ld      (ix + IME_PENDLEN), a
+        jr      im_ki_loop
+im_ki_bs:
+        ld      a, (ix + IME_PENDLEN)
+        or      a
+        jr      z, im_ki_ret_ch
+        dec     a
+        ld      (ix + IME_PENDLEN), a
+        jr      im_ki_loop
+im_ki_minus:
+ip8:        call    im_flush
+        ld      a, 0b0h
+ip9:        call    im_emit
+        jr      im_ki_maybe
+im_ki_nonletter:
+ip10:        call    im_flush
+        ld      a, (ix + IME_CH)
+ip11:        call    im_emit
+im_ki_maybe:
+        ld      a, (ix + IME_OUTLEN)
+        or      a
+        jr      z, im_ki_loop
+im_pop_out:
+        ld      a, (ix + IME_OUTPOS)
+        ld      e, a
+        ld      d, 0
+        push    ix
+        pop     hl
+        ld      bc, IME_OUT
+        add     hl, bc
+        add     hl, de
+        ld      a, (hl)
+        inc     (ix + IME_OUTPOS)
+        jr      im_ki_ret
+im_ki_ret_ch:
+        ld      a, (ix + IME_CH)
+im_ki_ret:
+        pop     ix
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+
+im_orig_keyin:
+        ld      l, (ix + IME_ORIGIN)
+        ld      h, (ix + IME_ORIGIN + 1)
+        jp      (hl)
+
+; im_is_letter: A = char -> carry clear + A = lowercase
+; if a letter, carry set otherwise (A unchanged-ish).
+im_is_letter:
+        cp      'a'
+        jr      c, im_il_upper
+        cp      'z' + 1
+        jr      nc, im_il_no
+        or      a
+        ret
+im_il_upper:
+        cp      'A'
+        jr      c, im_il_no
+        cp      'Z' + 1
+        jr      nc, im_il_no
+        add     a, 020h
+        or      a
+        ret
+im_il_no:
+        scf
+        ret
+
+; im_emit: A = code -> append to out queue (max 8).
+im_emit:
+        ld      (ix + 42), a
+        push    bc
+        push    de
+        push    hl
+        ld      a, (ix + IME_OUTLEN)
+        cp      8
+        jr      nc, im_em_done
+        ld      e, a
+        ld      d, 0
+        push    ix
+        pop     hl
+        ld      bc, IME_OUT
+        add     hl, bc
+        add     hl, de
+        ld      a, (ix + 42)
+        ld      (hl), a
+        inc     (ix + IME_OUTLEN)
+im_em_done:
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+
+; im_feed: A = lowercase letter.
+im_feed:
+        ld      (ix + IME_TMP), a
+        ld      a, (ix + IME_PENDLEN)
+        cp      4
+        jr      c, im_fd_app
+ip12:        call    im_flush
+im_fd_app:
+        ld      a, (ix + IME_PENDLEN)
+        ld      e, a
+        ld      d, 0
+        push    ix
+        pop     hl
+        ld      bc, IME_PEND
+        add     hl, bc
+        add     hl, de
+        ld      a, (ix + IME_TMP)
+        ld      (hl), a
+        inc     (ix + IME_PENDLEN)
+ip13:        jp      im_try
+
+; im_flush: commit pending romaji (lone n -> 0DDh,
+; anything else literal).
+im_flush:
+        ld      a, (ix + IME_PENDLEN)
+        or      a
+        ret     z
+        cp      1
+        jr      nz, im_fl_lit
+        ld      a, (ix + IME_PEND)
+        cp      'n'
+        jr      nz, im_fl_lit
+        ld      a, 0ddh
+ip14:        call    im_emit
+        xor     a
+        ld      (ix + IME_PENDLEN), a
+        ret
+im_fl_lit:
+        ld      a, (ix + IME_PENDLEN)
+        ld      (ix + IME_CNT), a
+        xor     a
+        ld      (ix + IME_TMP), a
+im_fl_lp:
+        ld      a, (ix + IME_TMP)
+        ld      e, a
+        ld      d, 0
+        push    ix
+        pop     hl
+        ld      bc, IME_PEND
+        add     hl, bc
+        add     hl, de
+        ld      a, (hl)
+ip15:        call    im_emit
+        inc     (ix + IME_TMP)
+        dec     (ix + IME_CNT)
+        jr      nz, im_fl_lp
+        xor     a
+        ld      (ix + IME_PENDLEN), a
+        ret
+
+; im_drop1: drop first pending char.
+im_drop1:
+        ld      a, (ix + IME_PENDLEN)
+        dec     a
+        ld      (ix + IME_PENDLEN), a
+        or      a
+        ret     z
+        ld      c, a
+        ld      b, 0
+        push    ix
+        pop     hl
+        ld      de, IME_PEND + 1
+        add     hl, de
+        push    ix
+        pop     de
+        push    hl
+        ld      hl, IME_PEND
+        add     hl, de
+        ex      de, hl
+        pop     hl
+        ldir
+        ret
+
+; im_try: convert pending buffer as far as possible.
+im_try:
+        ld      a, (ix + IME_PENDLEN)
+        or      a
+        ret     z
+        ld      a, (ix + IME_PEND)
+        cp      'n'
+        jr      nz, im_sokuon
+        ld      a, (ix + IME_PENDLEN)
+        cp      1
+        ret     z
+        ld      a, (ix + IME_PEND + 1)
+ip16:        call    im_vowel
+        cp      0ffh
+        jr      nz, im_syll
+        ld      a, (ix + IME_PEND + 1)
+        cp      'y'
+        jr      z, im_syll
+        ld      a, 0ddh
+ip17:        call    im_emit
+ip18:        call    im_drop1
+ip19:        jp      im_try
+im_sokuon:
+        ld      a, (ix + IME_PENDLEN)
+        cp      2
+        jr      c, im_syll
+        ld      a, (ix + IME_PEND)
+        ld      b, a
+        ld      a, (ix + IME_PEND + 1)
+        cp      b
+        jr      nz, im_syll
+        ld      a, b
+ip20:        call    im_vowel
+        cp      0ffh
+        jr      nz, im_syll
+        ld      a, 0afh
+ip21:        call    im_emit
+ip22:        call    im_drop1
+ip23:        jp      im_try
+im_syll:
+        push    ix
+        pop     hl
+        ld      de, IME_SPEC_OFF
+        add     hl, de
+im_spec_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, im_grid
+        ld      (ix + IME_TMP), a
+        ld      a, (ix + IME_PENDLEN)
+        ld      b, a
+        ld      a, (ix + IME_TMP)
+        cp      b
+        jr      nz, im_spec_nx
+        push    hl
+        inc     hl
+        push    ix
+        pop     de
+        push    hl
+        ld      hl, IME_PEND
+        add     hl, de
+        ex      de, hl
+        pop     hl
+        ld      a, (ix + IME_TMP)
+        ld      b, a
+im_spec_cmp:
+        ld      a, (de)
+        ld      c, a
+        ld      a, (hl)
+        cp      c
+        jr      nz, im_spec_pop
+        inc     hl
+        inc     de
+        djnz    im_spec_cmp
+        pop     hl
+        ld      de, 4
+        add     hl, de
+        ld      b, 4
+im_spec_out:
+        ld      a, (hl)
+        or      a
+        jr      z, im_spec_done
+        inc     hl
+        push    hl
+        push    bc
+ip24:        call    im_emit
+        pop     bc
+        pop     hl
+        djnz    im_spec_out
+im_spec_done:
+        xor     a
+        ld      (ix + IME_PENDLEN), a
+        ret
+im_spec_pop:
+        pop     hl
+im_spec_nx:
+        ld      de, 8
+        add     hl, de
+        jr      im_spec_lp
+im_grid:
+        ld      a, (ix + IME_PENDLEN)
+        cp      2
+        jr      nz, im_vowel_only
+        ld      a, (ix + IME_PEND + 1)
+ip25:        call    im_vowel
+        cp      0ffh
+        jr      z, im_vowel_only
+        ld      (ix + IME_TMP), a
+        push    ix
+        pop     hl
+        ld      de, IME_GRID_OFF
+        add     hl, de
+im_grid_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, im_vowel_only
+        ld      b, a
+        ld      a, (ix + IME_PEND)
+        cp      b
+        jr      z, im_grid_hit
+        ld      de, 7
+        add     hl, de
+        jr      im_grid_lp
+im_grid_hit:
+        push    hl
+        inc     hl
+        ld      a, (ix + IME_TMP)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, (hl)
+        or      a
+        jr      z, im_grid_gap
+ip26:        call    im_emit
+        pop     hl
+        ld      de, 6
+        add     hl, de
+        ld      a, (hl)
+        or      a
+        jr      z, im_grid_done
+ip27:        call    im_emit
+im_grid_done:
+        xor     a
+        ld      (ix + IME_PENDLEN), a
+        ret
+im_grid_gap:
+        pop     hl
+im_vowel_only:
+        ld      a, (ix + IME_PENDLEN)
+        cp      1
+        ret     nz
+        ld      a, (ix + IME_PEND)
+ip28:        call    im_vowel
+        cp      0ffh
+        ret     z
+        ld      e, a
+        ld      d, 0
+        push    ix
+        pop     hl
+        ld      bc, IME_VOW_OFF
+        add     hl, bc
+        add     hl, de
+        ld      a, (hl)
+ip29:        call    im_emit
+        xor     a
+        ld      (ix + IME_PENDLEN), a
+        ret
+
+; im_vowel: A = char -> A = 0..4 or 0FFh.
+im_vowel:
+        cp      'a'
+        jr      z, im_v0
+        cp      'i'
+        jr      z, im_v1
+        cp      'u'
+        jr      z, im_v2
+        cp      'e'
+        jr      z, im_v3
+        cp      'o'
+        jr      z, im_v4
+        ld      a, 0ffh
+        ret
+im_v0:
+        xor     a
+        ret
+im_v1:
+        ld      a, 1
+        ret
+im_v2:
+        ld      a, 2
+        ret
+im_v3:
+        ld      a, 3
+        ret
+im_v4:
+        ld      a, 4
+        ret
+
+; CONOUT hook: A = char, all registers preserved.
+; Halfwidth katakana goes straight to the text VRAM
+; cell at the cursor; everything else tail-jumps to
+; the saved original.
+im_conout:
+        cp      0a1h
+        jr      c, im_co_orig
+        cp      0e0h
+        jr      nc, im_co_orig
+        push    af
+        push    bc
+        push    de
+        push    hl
+        push    ix
+ip30:        call    im_s2
+im_s2:
+        pop     hl
+        ld      de, 65536 - (im_s2 - inst_body)
+        add     hl, de
+        push    hl
+        pop     ix
+        ld      hl, 9
+        add     hl, sp
+        ld      a, (hl)
+        ld      (ix + IME_CH), a
+        ld      a, (CUR_Y)
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        ld      e, l
+        ld      d, h
+        add     hl, hl
+        add     hl, hl
+        add     hl, de
+        ld      a, (CUR_X)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      c, l
+        ld      a, h
+        add     a, 030h
+        ld      b, a
+        ld      a, (ix + IME_CH)
+        out     (c), a
+        ld      a, (CUR_X)
+        inc     a
+        cp      40
+        jr      c, im_co_setx
+        xor     a
+        ld      (CUR_X), a
+        ld      a, (CUR_Y)
+        inc     a
+        cp      25
+        jr      nc, im_co_done
+        ld      (CUR_Y), a
+        jr      im_co_done
+im_co_setx:
+        ld      (CUR_X), a
+im_co_done:
+        pop     ix
+        pop     hl
+        pop     de
+        pop     bc
+        pop     af
+        ret
+im_co_orig:
+        push    hl
+        push    ix
+ip31:        call    im_s3
+im_s3:
+        pop     hl
+        ld      de, 65536 - (im_s3 - inst_body)
+        add     hl, de
+        push    hl
+        pop     ix
+        ld      l, (ix + IME_ORIGOUT)
+        ld      h, (ix + IME_ORIGOUT + 1)
+        pop     ix
+        ex      (sp), hl
+        ret
+
+; GETLIN hook: HL = buffer, B = max -> A = length,
+; HL = buffer, BC/DE preserved. Simple append/BS
+; input accepting kana codes; echo via CONOUT hook.
+im_getlin:
+        push    bc
+        push    de
+        push    ix
+        push    hl
+ip32:        call    im_s4
+im_s4:
+        pop     hl
+        ld      de, 65536 - (im_s4 - inst_body)
+        add     hl, de
+        push    hl
+        pop     ix
+        pop     hl
+        ld      (ix + GL_BUF_OFF), l
+        ld      (ix + GL_BUF_OFF + 1), h
+        ld      a, b
+        ld      (ix + GL_MAX_OFF), a
+        xor     a
+        ld      (ix + GL_LEN_OFF), a
+im_gl_loop:
+ip33:        call    im_keyin
+        cp      00dh
+        jr      z, im_gl_done
+        cp      008h
+        jr      z, im_gl_bs
+        cp      07fh
+        jr      z, im_gl_bs
+        cp      020h
+        jr      c, im_gl_loop
+        ld      (ix + IME_CH), a
+        ld      a, (ix + GL_LEN_OFF)
+        cp      (ix + GL_MAX_OFF)
+        jr      nc, im_gl_loop
+        ld      e, a
+        ld      d, 0
+        ld      l, (ix + GL_BUF_OFF)
+        ld      h, (ix + GL_BUF_OFF + 1)
+        add     hl, de
+        ld      a, (ix + IME_CH)
+        ld      (hl), a
+        inc     (ix + GL_LEN_OFF)
+ip34:        call    im_conout
+        jr      im_gl_loop
+im_gl_bs:
+        ld      a, (ix + GL_LEN_OFF)
+        or      a
+        jr      z, im_gl_loop
+        dec     a
+        ld      (ix + GL_LEN_OFF), a
+        ld      a, 008h
+ip35:        call    im_conout
+        ld      a, ' '
+ip36:        call    im_conout
+        ld      a, 008h
+ip37:        call    im_conout
+        jr      im_gl_loop
+im_gl_done:
+        ld      a, (ix + GL_LEN_OFF)
+        ld      e, a
+        ld      d, 0
+        ld      l, (ix + GL_BUF_OFF)
+        ld      h, (ix + GL_BUF_OFF + 1)
+        add     hl, de
+        ld      (hl), 0
+        ld      a, 00dh
+ip38:        call    im_conout
+        ld      a, 00ah
+ip39:        call    im_conout
+        ld      a, (ix + GL_LEN_OFF)
+        ld      l, (ix + GL_BUF_OFF)
+        ld      h, (ix + GL_BUF_OFF + 1)
+        pop     ix
+        pop     de
+        pop     bc
+        ret
+
+GL_BUF_OFF      equ     43
+GL_MAX_OFF      equ     45
+GL_LEN_OFF      equ     46
+
+inst_body_end:

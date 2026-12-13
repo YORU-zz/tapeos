@@ -37,6 +37,7 @@
 | [wc.md](wc.md) | WC：行数・文字数・バイト数カウント |
 | [pager.md](pager.md) | CAT／MORE／LESS：テキストファイル表示 |
 | [rmm.md](rmm.md) | RMM：常駐モジュール基盤と BLINK／KEYMON |
+| [ime.md](ime.md) | IME：ローマ字→半角カタカナ入力 |
 | [gramon.md](gramon.md) | GRAMON／GRAMOFF：グラフィック面の表示切替 |
 | [capability.md](capability.md) | CAPSUM／CAPDET：能力サマリ／詳細表ドライバ |
 | [stdio.md](stdio.md) | stdio ライブラリ（STDIOTST）：標準入出力の切り替え |

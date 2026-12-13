@@ -408,6 +408,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 | WC | 行数・文字数・バイト数カウント | shell.d88 | [programs/wc.md](programs/wc.md) |
 | CAT／MORE／LESS | テキストファイル表示（流す／前進ページング／前後ページング） | shell.d88（CATはuni.d88にも） | [programs/pager.md](programs/pager.md) |
 | RMM／BLINK／KEYMON | 常駐モジュール基盤、行入力カーソル点滅、サンプル | shell.d88 | [programs/rmm.md](programs/rmm.md) |
+| IME | ローマ字→半角カタカナ入力（ESCトグル） | shell.d88 | [programs/ime.md](programs/ime.md) |
 | GRAMON／GRAMOFF | グラフィック面の表示切替（GVRAM表示規約） | shell.d88、uni.d88 | [programs/gramon.md](programs/gramon.md) |
 | CAPSUM／CAPDET | 能力サマリ／詳細表ドライバ（3値問い合わせ） | shell.d88（CAPSUMはuni.d88にも） | [programs/capability.md](programs/capability.md) |
 | STDIOTST | stdio ライブラリ実証（入出力切り替え） | shell.d88 | [programs/stdio.md](programs/stdio.md) |
@@ -479,6 +480,12 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 - `BLINK`（id 1）は行入力カーソルの点滅で、ロードマップ173の核内暫定単位から常駐モジュールへ移行しました。未インストール時は点滅しません。`KEYMON`（id 2）はサンプルで、ポーリング回数・キー押下回数を数え、Ctrl+T で画面右上の印をトグルします。どちらも `g 4000 off` で登録解除します。
 - モジュール領域を `n f` で解放する前に登録解除し、RMM 領域を解放する前に停止してください。X1 classic のみです。
 - 詳細：[programs/rmm.md](programs/rmm.md)
+
+### IME：ローマ字→半角カタカナ入力
+
+- `n i` でプール初期化後、`r ime` → `g 4000` で常駐し、ESC（Ctrl+ESCも同コード）でかなモードをトグルします。かなモードではシェルの行入力でも KEYIN を使うプログラムでもローマ字が半角カタカナ（0xA1〜0xDF）になります。`g 4000 off` でフック解除、`g 4000 query` で状態表示です。引数規約適合です。
+- CONOUT／GETLIN もフックし、半角カタカナの表示（VRAM直書き）と行入力への取り込みを可能にします。インストール中は GTLEDIT の行内編集は使えず、ESC は消費されます。変換表は EMM 名前領域 `IMEDICT` へも書かれます（EMM無しでも変換は働きます）。X1 classic のみです。
+- 詳細：[programs/ime.md](programs/ime.md)
 
 ### GRAMON／GRAMOFF：グラフィック面の表示切替
 

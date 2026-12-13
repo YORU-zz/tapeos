@@ -1,0 +1,44 @@
+; imetest.z80 - IME verification program (roadmap
+; 139). Queries the IME through imelib.inc, then reads
+; four KEYIN codes and stores query result + codes at
+; 0E640h for the build harness:
+;   +0 query A (mode) or 0FFh absent, +1..4 codes.
+; TOSD program, load 0x4000, X1 classic only.
+
+IOCS_BASE       equ     0e400h
+C_KEYIN         equ     IOCS_BASE + 3 * 1
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+RESULT          equ     0e640h
+
+        org     04000h
+        jp      imt_main
+
+        include "src/nmlib.inc"
+        include "src/imelib.inc"
+
+imt_main:
+        call    ime_query
+        jr      c, imt_absent
+        ld      (RESULT), a
+        jr      imt_read
+imt_absent:
+        ld      a, 0ffh
+        ld      (RESULT), a
+imt_read:
+        ld      hl, RESULT + 1
+        ld      b, 4
+imt_lp:
+        push    hl
+        push    bc
+        call    C_KEYIN
+        pop     bc
+        pop     hl
+        ld      (hl), a
+        inc     hl
+        djnz    imt_lp
+        ld      hl, msg_done
+        call    C_PRTMSG
+        ret
+
+msg_done:
+        db      "IMETEST DONE", 13, 10, 0
