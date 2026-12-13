@@ -29,6 +29,14 @@ TapeOS の公開文書の一覧です。目的別に並べています。
   リポジトリを扱う小技。
 - [システム階層図](references/system-hierarchy.md) ― 現状と将来像の
   層構成図（参考資料）。
+- [Z80 オペコード完全表](references/z80-opcodes.md) ― 全プレフィックス面の
+  自作表（EDAS固定表と照合済み）。
+- [Z80 8進パターン逆引き表](references/z80-octal-patterns.md) ― 8進分解の
+  読み方と用途・定石からの逆引き。
+- [X1 ハードウェアリファレンス](references/x1-hardware.md) ― TapeOS視点の
+  確認済み範囲（出典明記）。
+- [IOCS および拡張 IOCS 解説](references/iocs.md) ― 接口の案内
+  （正本は interface-spec）。
 
 ## 言語仕様
 
