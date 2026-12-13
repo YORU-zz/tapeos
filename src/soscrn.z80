@@ -1,0 +1,1116 @@
+; soscrn.z80 - TapeOS S-OS wrapper, screen/keyboard part
+; (roadmap 52, the "difficulty 3" advance work for the
+; S-OS compatibility layer, roadmap 51).
+;
+; Purpose (user wording): the protagonist's modification
+; for playing S-OS games as a break from development.
+; Only our own translation module is published; the S-OS
+; body itself is not included.
+;
+; What this is: the S-OS screen/keyboard system calls
+; (the fixed jump table at 0x1Fxx / 0x20xx, X1 version
+; addresses from the published S-OS "SWORD" subroutine
+; table, Oh!X 1989-02 reprint) implemented on top of the
+; TOS IOCS (CONOUT / INKEY / KEYIN / CLRSCR / LOCATE /
+; BEEP / BREAK).  A program written to the S-OS call
+; convention can display and read keys on TOS unchanged.
+; When the full layer (51) lands, these routines become
+; its screen/keyboard担当 as-is.
+;
+; Memory-map finding (the brief asked to confirm the
+; 0x1F00 band is unused -- it is NOT): the X1 nucleus is
+; relocated to base 0x1C00 and occupies 0x1C00..~0x3FAE,
+; so the S-OS table/work band 0x1F5B..0x2035 overlaps
+; nucleus code (boot / front-load / FS core head).  The
+; IOCS bodies themselves (CONOUT etc.) live above
+; 0x2900 at runtime and are not touched.  Therefore the
+; installer SAVES the 218 bytes it overwrites, installs
+; the table, and the exit path RESTORES them before
+; returning to the shell.  During the S-OS session the
+; overwritten nucleus head (boot/front-load/FS entry
+; code) must not be called: no file I/O, no front
+; reload.  That is exactly the boundary the full layer
+; (51, shell evacuation) will remove; this advance work
+; proves the screen/keyboard translation alone.
+;
+; Run: R SOSCRN / G 4000        interactive demo
+;      G 4000 T                 test mode (no key waits,
+;                                runs to completion,
+;                                status block at 0xE680)
+; X1 only (the S-OS addresses are the X1 version's).
+;
+; Character codes: S-OS uses ASCII 0x20..0x7E plus JIS
+; X 0201 halfwidth katakana 0xA1..0xDF.  The X1 text
+; VRAM uses the same codes, so printable codes map
+; identically; katakana cannot go through CONOUT (it
+; ignores >= 0x7F by contract), so PRINT writes those
+; cells directly to text VRAM (char plane page 0x30,
+; the same port scheme SCED uses) and re-syncs the TOS
+; cursor with LOCATE.  Control codes are translated:
+;   08 BS    cursor left (CONOUT)
+;   09 TAB   spaces to the next multiple-of-8 column
+;   0A LF    line feed (CONOUT; column unchanged)
+;   0C CLR   clear screen + home (CLRSCR)
+;   0D CR    carriage return (CONOUT)
+;   1B ESC   ignored on output
+;   1C/1D/1E/1F  cursor right/left/up/down (clamped)
+;   others   ignored
+; The wrapper keeps a shadow cursor (sos_xy) because
+; TOS IOCS has LOCATE (set) but no cursor read; CSR
+; answers from the shadow.  The installer clears the
+; screen so shadow and TOS cursor start in sync, and
+; every wrapper output updates both.
+
+IOCS_BASE       equ     0e400h
+C_INKEY         equ     IOCS_BASE + 3 * 0
+C_KEYIN         equ     IOCS_BASE + 3 * 1
+C_CONOUT        equ     IOCS_BASE + 3 * 2
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+C_CRLF          equ     IOCS_BASE + 3 * 4
+C_CLRSCR        equ     IOCS_BASE + 3 * 6
+C_LOCATE        equ     IOCS_BASE + 3 * 7
+C_BEEP          equ     IOCS_BASE + 3 * 21
+C_BREAK         equ     IOCS_BASE + 3 * 23
+
+SOS_LO          equ     01f5bh          ; first saved byte
+SOS_HI          equ     02036h          ; one past the last
+SOS_LEN         equ     SOS_HI - SOS_LO ; 218 bytes
+STATUS          equ     0e680h          ; test status block
+
+        org     04000h
+        jp      sos_main
+
+        include "src/arglib.inc"
+
+; ---------------------------------------------------------------
+; Installer / demo driver
+; ---------------------------------------------------------------
+sos_main:
+        call    get_argc
+        or      a
+        jr      z, sm_demo
+        xor     a
+        call    arg_nth
+        jr      c, sm_usage
+        ld      a, (hl)
+        cp      'T'
+        jr      z, sm_test
+        cp      't'
+        jr      nz, sm_usage
+sm_test:
+        ld      a, 1
+        ld      (test_mode), a
+sm_demo:
+        call    sos_install
+        call    sos_sample
+        call    sos_restore
+        ld      hl, msg_done
+        call    C_PRTMSG
+        call    C_CRLF
+        ret
+sm_usage:
+        ld      hl, msg_usage
+        call    C_PRTMSG
+        call    C_CRLF
+        ret
+
+msg_usage:
+        db      "SOSCRN: G 4000 [T]", 0
+msg_done:
+        db      "SOSCRN DONE", 0
+test_mode:
+        db      0
+
+; sos_install: save the overwritten band, lay the work
+; area and jump table, clear the screen (shadow sync).
+sos_install:
+        ld      hl, SOS_LO
+        ld      de, save_buf
+        ld      bc, SOS_LEN
+        ldir
+        ; work area 0x1F5B..0x1F90 zeroed, then set
+        ld      hl, SOS_LO
+        ld      de, SOS_LO + 1
+        ld      bc, 01f91h - SOS_LO - 1
+        ld      (hl), 0
+        ldir
+        ld      a, 25
+        ld      (01f5bh), a             ; #MAXLN
+        ld      a, 40
+        ld      (01f5ch), a             ; #WIDTH
+        ld      hl, sos_kbbuf
+        ld      (01f76h), hl            ; #KBFAD
+        ld      hl, sos_xy
+        ld      (01f78h), hl            ; #XYADR
+        ld      hl, sos_prcnt
+        ld      (01f7ah), hl            ; #PRCNT
+        ld      hl, sos_hot
+        ld      (01f7eh), hl            ; #USR
+        ; jump table: every 3-byte slot unsupported first
+        ld      hl, 01f91h
+        ld      de, 01fffh
+        call    fill_jp
+        ld      hl, 02000h
+        ld      de, 02035h
+        call    fill_jp
+        ; specific entries from the pair table
+        ld      hl, entry_table
+si_loop:
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ld      a, d
+        or      e
+        jr      z, si_done
+        ld      a, 0c3h                 ; JP
+        ld      (de), a
+        inc     de
+        ld      a, (hl)
+        ld      (de), a
+        inc     hl
+        inc     de
+        ld      a, (hl)
+        ld      (de), a
+        inc     hl
+        jr      si_loop
+si_done:
+        xor     a
+        ld      (sos_xy), a
+        ld      (sos_xy + 1), a
+        ld      (sos_brk), a
+        ld      hl, 0
+        ld      (sos_prcnt), hl
+        call    C_CLRSCR
+        ret
+
+; fill_jp: hl = first slot, de = last slot start;
+; write JP sos_unsupported into each 3-byte slot.
+fill_jp:
+        push    de
+fj_loop:
+        ld      (hl), 0c3h
+        inc     hl
+        ld      (hl), low sos_unsupported
+        inc     hl
+        ld      (hl), high sos_unsupported
+        inc     hl
+        pop     de
+        push    de
+        ld      a, h
+        cp      d
+        jr      c, fj_loop
+        jr      nz, fj_done
+        ld      a, l
+        cp      e
+        jr      c, fj_loop
+        jr      z, fj_loop
+fj_done:
+        pop     de
+        ret
+
+; sos_restore: put the saved nucleus bytes back.
+sos_restore:
+        ld      hl, save_buf
+        ld      de, SOS_LO
+        ld      bc, SOS_LEN
+        ldir
+        ret
+
+; #HOT / #COLD in this advance work: restore the
+; nucleus and return to the shell.  Only valid on the
+; installer's own stack frame (the demo/sample path);
+; the full layer (51) replaces this with the real
+; monitor return.
+sos_hot:
+        call    sos_restore
+        ld      hl, msg_done
+        call    C_PRTMSG
+        call    C_CRLF
+        ret
+
+sos_unsupported:
+        scf
+        ret
+
+entry_table:
+        dw      01ffdh, sos_hot         ; #COLD
+        dw      01ffah, sos_hot         ; #HOT
+        dw      01ff7h, sos_ver         ; #VER
+        dw      01ff4h, sos_print       ; #PRINT
+        dw      01ff1h, sos_prnts       ; #PRNTS
+        dw      01feeh, sos_ltnl        ; #LTNL
+        dw      01febh, sos_nl          ; #NL
+        dw      01fe8h, sos_msg         ; #MSG
+        dw      01fe5h, sos_msx         ; #MSX
+        dw      01fe2h, sos_mprnt       ; #MPRNT
+        dw      01fdfh, sos_tab         ; #TAB
+        dw      01fd3h, sos_getl        ; #GETL
+        dw      01fd0h, sos_getky       ; #GETKY
+        dw      01fcdh, sos_brkey       ; #BRKEY
+        dw      01fcah, sos_inkey       ; #INKEY
+        dw      01fc7h, sos_pause       ; #PAUSE
+        dw      01fc4h, sos_bell        ; #BELL
+        dw      01fc1h, sos_prthx       ; #PRTHX
+        dw      01fbeh, sos_prthl       ; #PRTHL
+        dw      01fbbh, sos_asc         ; #ASC
+        dw      01fb8h, sos_hex         ; #HEX
+        dw      01fb5h, sos_2hex        ; #2HEX
+        dw      01fb2h, sos_hlhex       ; #HLHEX
+        dw      02018h, sos_csr         ; #CSR
+        dw      0201bh, sos_scrn        ; #SCRN
+        dw      0201eh, sos_loc         ; #LOC
+        dw      02021h, sos_flget       ; #FLGET
+        dw      02030h, sos_widch       ; #WIDCH
+        dw      0
+
+; ---------------------------------------------------------------
+; S-OS screen/keyboard routines.  Register destruction
+; follows the published table (mostly AF); BC/DE/HL are
+; preserved except where the call returns a value in
+; them or the table says otherwise.
+; ---------------------------------------------------------------
+
+; #VER (1FF7): HL = machine/version.  H = 20h (X1),
+; L = wrapper version 01h.
+sos_ver:
+        ld      hl, 02001h
+        ret
+
+; #PRINT (1FF4): A = character code.  Destroys AF.
+sos_print:
+        push    bc
+        push    de
+        push    hl
+        call    print_one
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+
+; print_one: A = S-OS code; the translation core.
+print_one:
+        cp      00dh
+        jp      z, po_cr
+        cp      00ah
+        jp      z, po_lf
+        cp      008h
+        jp      z, po_bs
+        cp      009h
+        jp      z, po_tab
+        cp      00ch
+        jp      z, po_clr
+        cp      01ch
+        jp      z, po_right
+        cp      01dh
+        jp      z, po_left
+        cp      01eh
+        jp      z, po_up
+        cp      01fh
+        jp      z, po_down
+        cp      020h
+        ret     c                       ; other controls
+        cp      07fh
+        jr      c, po_ascii
+        cp      0a1h
+        ret     c                       ; 7F..A0: no glyph
+        cp      0e0h
+        ret     nc                      ; E0..FF: no glyph
+        ; katakana: direct VRAM cell write (CONOUT would
+        ; drop it), then advance + re-sync TOS cursor.
+        push    af
+        call    cell_offset             ; hl = y*40+x
+        ld      c, l
+        ld      a, h
+        add     a, 030h
+        ld      b, a
+        pop     af
+        out     (c), a
+        jr      po_advance
+po_ascii:
+        call    C_CONOUT
+po_advance:
+        ld      hl, sos_prcnt
+        inc     (hl)
+        jr      nz, po_adv2
+        inc     hl
+        inc     (hl)
+po_adv2:
+        ld      a, (sos_xy)
+        inc     a
+        cp      40
+        jr      c, po_setx
+        xor     a
+        ld      (sos_xy), a
+        jr      po_lf
+po_setx:
+        ld      (sos_xy), a
+        jr      sync_cursor
+po_cr:
+        xor     a
+        ld      (sos_xy), a
+        ld      hl, 0
+        ld      (sos_prcnt), hl
+        ld      a, 00dh
+        jp      C_CONOUT
+po_lf:
+        ld      a, (sos_xy + 1)
+        inc     a
+        cp      25
+        jr      c, po_sety
+        ld      a, 24
+po_sety:
+        ld      (sos_xy + 1), a
+        ld      a, 00ah
+        call    C_CONOUT
+        jr      sync_cursor
+po_bs:
+        ld      a, (sos_xy)
+        or      a
+        ret     z
+        dec     a
+        ld      (sos_xy), a
+        ld      a, 008h
+        jp      C_CONOUT
+po_tab:
+        ld      a, (sos_xy)
+        and     0f8h
+        add     a, 8
+        ld      b, a
+        jp      sos_tab
+po_clr:
+        xor     a
+        ld      (sos_xy), a
+        ld      (sos_xy + 1), a
+        jp      C_CLRSCR
+po_right:
+        ld      a, (sos_xy)
+        cp      39
+        ret     nc
+        inc     a
+        ld      (sos_xy), a
+        jr      sync_cursor
+po_left:
+        ld      a, (sos_xy)
+        or      a
+        ret     z
+        dec     a
+        ld      (sos_xy), a
+        jr      sync_cursor
+po_up:
+        ld      a, (sos_xy + 1)
+        or      a
+        ret     z
+        dec     a
+        ld      (sos_xy + 1), a
+        jr      sync_cursor
+po_down:
+        ld      a, (sos_xy + 1)
+        cp      24
+        ret     nc
+        inc     a
+        ld      (sos_xy + 1), a
+        ; fall into sync_cursor
+sync_cursor:
+        ld      a, (sos_xy)
+        ld      h, a
+        ld      a, (sos_xy + 1)
+        ld      l, a
+        jp      C_LOCATE
+
+; cell_offset: HL = sos_y * 40 + sos_x.  Destroys AF,DE.
+cell_offset:
+        ld      a, (sos_xy + 1)
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; y*8
+        ld      d, h
+        ld      e, l
+        add     hl, hl
+        add     hl, hl                  ; y*32
+        add     hl, de                  ; y*40
+        ld      a, (sos_xy)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ret
+
+; #PRNTS (1FF1): print one space.
+sos_prnts:
+        ld      a, ' '
+        jp      sos_print
+
+; #LTNL (1FEE): newline (unconditional).
+sos_ltnl:
+        push    bc
+        push    de
+        push    hl
+        ld      a, 00dh
+        call    print_one
+        ld      a, 00ah
+        call    print_one
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+
+; #NL (1FEB): newline only if not at column 0.
+sos_nl:
+        ld      a, (sos_xy)
+        or      a
+        ret     z
+        jp      sos_ltnl
+
+; #MSG (1FE8): DE = string terminated by 0Dh.
+sos_msg:
+        push    bc
+        push    hl
+        ex      de, hl
+smg_loop:
+        ld      a, (hl)
+        cp      00dh
+        jr      z, smg_done
+        inc     hl
+        push    hl
+        call    print_one
+        pop     hl
+        jr      smg_loop
+smg_done:
+        ex      de, hl
+        pop     hl
+        pop     bc
+        ret
+
+; #MSX (1FE5): DE = string terminated by 00h.
+sos_msx:
+        push    bc
+        push    hl
+        ex      de, hl
+sms_loop:
+        ld      a, (hl)
+        or      a
+        jr      z, sms_done
+        inc     hl
+        push    hl
+        call    print_one
+        pop     hl
+        jr      sms_loop
+sms_done:
+        ex      de, hl
+        pop     hl
+        pop     bc
+        ret
+
+; #MPRNT (1FE2): inline string after the CALL,
+; terminated by 00h; returns past the terminator.
+sos_mprnt:
+        ex      (sp), hl
+        push    bc
+        push    de
+smp_loop:
+        ld      a, (hl)
+        inc     hl
+        or      a
+        jr      z, smp_done
+        push    hl
+        call    print_one
+        pop     hl
+        jr      smp_loop
+smp_done:
+        pop     de
+        pop     bc
+        ex      (sp), hl
+        ret
+
+; #TAB (1FDF): B = target column; spaces until the
+; cursor column reaches B (none if already past).
+sos_tab:
+        push    bc
+        push    de
+        push    hl
+st_loop:
+        ld      a, (sos_xy)
+        cp      b
+        jr      nc, st_done
+        push    bc
+        ld      a, ' '
+        call    print_one
+        pop     bc
+        jr      st_loop
+st_done:
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+
+; #GETL (1FD3): DE = buffer; read one line with echo,
+; 00h-terminated.  ESC as the first key stores 1Bh at
+; the buffer head (the S-OS break convention).
+sos_getl:
+        push    bc
+        push    hl
+        ex      de, hl                  ; hl = buffer
+        ld      b, 0                    ; length
+sgl_loop:
+        push    hl
+        push    bc
+        call    C_KEYIN
+        pop     bc
+        pop     hl
+        cp      00dh
+        jr      z, sgl_enter
+        cp      01bh
+        jr      z, sgl_esc
+        cp      008h
+        jr      z, sgl_bs
+        cp      07fh
+        jr      z, sgl_bs
+        cp      020h
+        jr      c, sgl_loop
+        cp      07fh
+        jr      nc, sgl_loop
+        ld      c, a
+        ld      a, b
+        cp      126
+        jr      nc, sgl_loop
+        ld      a, c
+        push    hl
+        push    bc
+        call    print_one               ; echo
+        pop     bc
+        pop     hl
+        ld      (hl), c
+        inc     hl
+        inc     b
+        jr      sgl_loop
+sgl_bs:
+        ld      a, b
+        or      a
+        jr      z, sgl_loop
+        dec     b
+        dec     hl
+        push    hl
+        push    bc
+        ld      a, 008h
+        call    print_one
+        ld      a, ' '
+        call    print_one
+        ld      a, 008h
+        call    print_one
+        pop     bc
+        pop     hl
+        jr      sgl_loop
+sgl_esc:
+        ld      a, b
+        or      a
+        jr      nz, sgl_loop             ; ESC mid-line: ignore
+        ld      (hl), 01bh
+        inc     hl
+        ld      (hl), 0
+        ld      a, 1
+        ld      (sos_brk), a
+        jr      sgl_out
+sgl_enter:
+        ld      (hl), 0
+        push    de
+        call    sos_ltnl
+        pop     de
+sgl_out:
+        pop     hl
+        pop     bc
+        ret
+
+; #GETKY (1FD0): realtime key, A = code or 0.
+sos_getky:
+        push    bc
+        push    de
+        push    hl
+        call    C_INKEY
+        pop     hl
+        pop     de
+        pop     bc
+        cp      01bh
+        ret     nz
+        push    af
+        ld      a, 1
+        ld      (sos_brk), a
+        pop     af
+        ret
+
+; #INKEY (1FCA): wait for a key, A = code.
+sos_inkey:
+        push    bc
+        push    de
+        push    hl
+        call    C_KEYIN
+        pop     hl
+        pop     de
+        pop     bc
+        cp      01bh
+        ret     nz
+        push    af
+        ld      a, 1
+        ld      (sos_brk), a
+        pop     af
+        ret
+
+; #FLGET (2021): wait for one key at the cursor, no
+; echo (cursor blink is not reproduced; KEYIN waits).
+sos_flget:
+        jp      sos_inkey
+
+; #BRKEY (1FCD): Z set if the break key is pressed.
+; Backed by the TOS BREAK flag (ESC edge captured by
+; CONOUT polling) plus the latch our own key calls set
+; when they see ESC.  Reading clears both.
+sos_brkey:
+        push    bc
+        push    de
+        push    hl
+        call    C_BREAK                 ; a = 0/1, cleared
+        ld      b, a
+        ld      a, (sos_brk)
+        or      b
+        ld      b, a
+        xor     a
+        ld      (sos_brk), a
+        ld      a, b
+        or      a
+        jr      z, sbk_no
+        xor     a                       ; Z = pressed
+        jr      sbk_out
+sbk_no:
+        ld      a, 1
+        or      a                       ; NZ = not pressed
+sbk_out:
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+
+; #PAUSE (1FC7): if SPACE is down, wait for a key;
+; ESC jumps to the inline DW address, otherwise the
+; DW is skipped.  If SPACE is not down, just skip.
+sos_pause:
+        ex      (sp), hl                ; hl = inline DW
+        push    bc
+        push    de
+        push    hl
+        call    sos_getky
+        cp      ' '
+        jr      nz, spa_skip
+        call    sos_inkey
+        cp      01bh
+        jr      z, spa_jump
+spa_skip:
+        pop     hl
+        inc     hl
+        inc     hl
+        pop     de
+        pop     bc
+        ex      (sp), hl
+        ret
+spa_jump:
+        pop     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        pop     bc                      ; (de slot)
+        pop     bc
+        ex      (sp), hl                 ; discard return
+        ex      de, hl
+        jp      (hl)
+
+; #BELL (1FC4): beep.
+sos_bell:
+        push    bc
+        push    de
+        push    hl
+        call    C_BEEP
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+
+; #PRTHX (1FC1): A as two hex digits.
+sos_prthx:
+        push    bc
+        push    de
+        push    hl
+        push    af
+        rrca
+        rrca
+        rrca
+        rrca
+        call    sos_asc
+        call    print_one
+        pop     af
+        call    sos_asc
+        call    print_one
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+
+; #PRTHL (1FBE): HL as four hex digits.
+sos_prthl:
+        push    af
+        ld      a, h
+        call    sos_prthx
+        ld      a, l
+        call    sos_prthx
+        pop     af
+        ret
+
+; #ASC (1FBB): A low nibble -> hex ASCII in A.
+sos_asc:
+        and     00fh
+        cp      00ah
+        jr      c, sa_digit
+        add     a, 'A' - 10
+        ret
+sa_digit:
+        add     a, '0'
+        ret
+
+; #HEX (1FB8): A hex ASCII -> binary in A, carry on
+; error.
+sos_hex:
+        cp      '0'
+        jr      c, sh_err
+        cp      '9' + 1
+        jr      c, sh_digit
+        cp      'A'
+        jr      c, sh_err
+        cp      'F' + 1
+        jr      c, sh_alpha
+        cp      'a'
+        jr      c, sh_err
+        cp      'f' + 1
+        jr      nc, sh_err
+        sub     'a' - 10
+        ret
+sh_alpha:
+        sub     'A' - 10
+        ret
+sh_digit:
+        sub     '0'
+        ret
+sh_err:
+        scf
+        ret
+
+; #2HEX (1FB5): two hex chars at DE -> A, DE += 2,
+; carry on error.
+sos_2hex:
+        ld      a, (de)
+        inc     de
+        call    sos_hex
+        ret     c
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        ld      c, a
+        ld      a, (de)
+        inc     de
+        call    sos_hex
+        ret     c
+        or      c
+        ret
+
+; #HLHEX (1FB2): four hex chars at DE -> HL, DE += 4,
+; carry on error.
+sos_hlhex:
+        push    bc
+        call    sos_2hex
+        jr      c, shh_err
+        ld      h, a
+        call    sos_2hex
+        jr      c, shh_err
+        ld      l, a
+        pop     bc
+        ret
+shh_err:
+        pop     bc
+        ret
+
+; #CSR (2018): HL = cursor (H = Y, L = X).
+sos_csr:
+        ld      a, (sos_xy + 1)
+        ld      h, a
+        ld      a, (sos_xy)
+        ld      l, a
+        ret
+
+; #SCRN (201B): H = Y, L = X -> A = character there.
+; Reads the X1 text VRAM char plane directly; the code
+; is already in S-OS (ASCII / JIS X 0201) form.
+sos_scrn:
+        push    bc
+        push    de
+        push    hl
+        ld      a, h
+        cp      25
+        jr      nc, ssc_blank
+        ld      a, l
+        cp      40
+        jr      nc, ssc_blank
+        ld      a, h
+        ld      h, 0
+        ld      l, a                    ; hl = y
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        ld      d, h
+        ld      e, l
+        add     hl, hl
+        add     hl, hl
+        add     hl, de                  ; y*40
+        pop     de                      ; de = original hl
+        push    de
+        ld      a, e
+        ld      e, a
+        ld      d, 0
+        add     hl, de                  ; + x
+        ld      c, l
+        ld      a, h
+        add     a, 030h
+        ld      b, a
+        in      a, (c)
+        jr      ssc_out
+ssc_blank:
+        ld      a, ' '
+ssc_out:
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+
+; #LOC (201E): H = Y, L = X; set the cursor (clamped
+; to the 40x25 TOS screen).
+sos_loc:
+        push    bc
+        push    de
+        push    hl
+        ld      a, l
+        cp      40
+        jr      c, sl_x
+        ld      a, 39
+sl_x:
+        ld      (sos_xy), a
+        ld      a, h
+        cp      25
+        jr      c, sl_y
+        ld      a, 24
+sl_y:
+        ld      (sos_xy + 1), a
+        call    sync_cursor
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+
+; #WIDCH (2030): A <= 40 -> 40 columns, else 80.
+; TOS is fixed at 40 columns, so 80 is accepted but
+; the screen stays 40 and #WIDTH keeps reporting 40
+; (the reduced-operation form).
+sos_widch:
+        push    bc
+        push    de
+        push    hl
+        ld      a, 40
+        ld      (01f5ch), a
+        ; no mode switch happens (40 before and after),
+        ; so the screen and cursor are left alone
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+
+; ---------------------------------------------------------------
+; Sample program, written purely to the S-OS call
+; convention (absolute CALLs into the jump table), in
+; the style of the published samples.  Checks land in
+; the status block at 0xE680: "SOS52",0, then flag
+; bytes (1 = pass): VER, CSR, SCRN-A, SCRN-kana,
+; WIDCH, GETL-echo-present, BRKEY-clear.
+; ---------------------------------------------------------------
+sos_sample:
+        ld      hl, STATUS
+        ld      de, STATUS + 1
+        ld      bc, 15
+        ld      (hl), 0
+        ldir
+        ld      hl, status_magic
+        ld      de, STATUS
+        ld      bc, 5
+        ldir
+        call    01ff7h                  ; #VER
+        ld      a, h
+        cp      020h
+        jr      nz, ss_hello
+        ld      a, 1
+        ld      (STATUS + 6), a
+ss_hello:
+        call    01fe2h                  ; #MPRNT
+        db      "HELLO, S-OS WORLD ", 0b6h, 0ddh, 0bch, 0deh, 00dh, 0
+        ld      hl, 0205h               ; Y=2, X=5
+        call    0201eh                  ; #LOC
+        ld      de, msg_loc
+        call    01fe8h                  ; #MSG
+        call    01feeh                  ; #LTNL
+        call    01febh                  ; #NL (x=0: no-op)
+        call    01fe2h
+        db      "NL-OK", 0
+        call    01febh                  ; #NL (x>0: newline)
+        ld      de, msg_msx
+        call    01fe5h                  ; #MSX
+        ld      b, 20
+        call    01fdfh                  ; #TAB
+        ld      a, 'X'
+        call    01ff4h                  ; #PRINT
+        call    01ff1h                  ; #PRNTS
+        ld      a, '!'
+        call    01ff4h
+        call    01feeh
+        ; CSR / SCRN checks
+        ld      hl, 0600h               ; Y=6, X=0
+        call    0201eh
+        ld      a, 'A'
+        call    01ff4h
+        call    02018h                  ; #CSR -> H=6,L=1
+        ld      a, h
+        cp      6
+        jr      nz, ss_scrn
+        ld      a, l
+        cp      1
+        jr      nz, ss_scrn
+        ld      a, 1
+        ld      (STATUS + 7), a
+ss_scrn:
+        ld      hl, 0600h
+        call    0201bh                  ; #SCRN -> 'A'
+        cp      'A'
+        jr      nz, ss_kana
+        ld      a, 1
+        ld      (STATUS + 8), a
+ss_kana:
+        ld      hl, 0700h               ; Y=7, X=0
+        call    0201eh
+        ld      a, 0b6h                 ; katakana KA
+        call    01ff4h
+        ld      hl, 0700h
+        call    0201bh                  ; #SCRN -> B6h
+        cp      0b6h
+        jr      nz, ss_hex
+        ld      a, 1
+        ld      (STATUS + 9), a
+ss_hex:
+        ld      hl, 0800h
+        call    0201eh
+        ld      a, 05ah
+        call    01fc1h                  ; #PRTHX -> "5A"
+        call    01ff1h
+        ld      hl, 01234h
+        call    01fbeh                  ; #PRTHL -> "1234"
+        call    01feeh
+        ; WIDCH reduced form
+        ld      a, 80
+        call    02030h                  ; #WIDCH (stays 40)
+        ld      a, (01f5ch)             ; #WIDTH
+        cp      40
+        jr      nz, ss_keys
+        ld      a, 1
+        ld      (STATUS + 10), a
+ss_keys:
+        ld      a, (test_mode)
+        or      a
+        jr      nz, ss_tail
+        call    01fe2h
+        db      "INPUT:", 0
+        ld      de, (01f76h)            ; #KBFAD
+        call    01fd3h                  ; #GETL
+        call    01fe2h
+        db      "ECHO:", 0
+        ld      de, (01f76h)
+        call    01fe5h                  ; #MSX echo
+        call    01feeh
+        ld      a, (sos_kbbuf)
+        or      a
+        jr      z, ss_inkey
+        cp      01bh
+        jr      z, ss_inkey
+        ld      a, 1
+        ld      (STATUS + 11), a
+ss_inkey:
+        call    01fe2h
+        db      "KEY:", 0
+        call    01fcah                  ; #INKEY
+        call    01ff4h
+        call    01feeh
+        call    01fe2h
+        db      "FLGET:", 0
+        call    02021h                  ; #FLGET
+        call    01ff4h
+        call    01feeh
+        call    01fe2h
+        db      "GETKY:", 0
+ss_getky_rel:                           ; realtime: wait
+        call    01fd0h                  ; for release first
+        or      a
+        jr      nz, ss_getky_rel
+ss_getky:
+        call    01fd0h                  ; #GETKY poll
+        or      a
+        jr      z, ss_getky
+        call    01ff4h
+        call    01feeh
+ss_tail:
+        call    01fe2h
+        db      "BRKEY:", 0
+        call    01fcdh                  ; #BRKEY
+        jr      z, ss_brk_y
+        ld      a, 'N'
+        jr      ss_brk_out
+ss_brk_y:
+        ld      a, 'Y'
+ss_brk_out:
+        cp      'N'
+        jr      nz, ss_brk_print
+        ld      a, 1
+        ld      (STATUS + 12), a
+        ld      a, 'N'
+ss_brk_print:
+        call    01ff4h
+ss_pause:
+        call    01feeh
+        call    01fc7h                  ; #PAUSE (space up)
+        dw      ss_pause                 ; break target
+        call    01fc4h                  ; #BELL
+        call    01fe2h
+        db      "SAMPLE END", 00dh, 0
+        ret
+
+status_magic:
+        db      "SOS52"
+msg_loc:
+        db      "LOC+MSG", 00dh
+msg_msx:
+        db      "MSX", 0
+
+; ---------------------------------------------------------------
+; Wrapper state
+; ---------------------------------------------------------------
+sos_xy:
+        db      0, 0                    ; shadow cursor x, y
+sos_prcnt:
+        dw      0
+sos_brk:
+        db      0
+sos_kbbuf:
+        ds      128
+save_buf:
+        ds      SOS_LEN

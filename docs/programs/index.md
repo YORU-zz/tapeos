@@ -46,6 +46,7 @@
 | [fnew.md](fnew.md) | FNEW：外来ディスクの新規フォーマット |
 | [mktosd.md](mktosd.md) | MKTOSD：起動可能FDの作成 |
 | [mktape.md](mktape.md) | MKTAPE：起動可能テープの作成 |
+| [soscrn.md](soscrn.md) | SOSCRN：S-OS画面・キーコールのTOS実装 |
 | [help.md](help.md) | HELP：詳細ヘルプ |
 | [kanji.md](kanji.md) | KANJI：漢字表示 |
 | [ep56test.md](ep56test.md) | EP56TEST：IOCS 診断テスト |

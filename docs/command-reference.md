@@ -186,6 +186,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 | FNEW | 外来ディスクの新規フォーマット（CP/M／FAT12） | fd.d88 | [programs/fnew.md](programs/fnew.md) |
 | MKTOSD | 起動可能FDの作成（源ディスクから複写） | shell.d88、fd.d88 | [programs/mktosd.md](programs/mktosd.md) |
 | MKTAPE | 起動可能テープの作成（源ディスクから複写） | shell.d88、fd.d88 | [programs/mktape.md](programs/mktape.md) |
+| SOSCRN | S-OS画面・キーコールのTOS実装（X1専用） | shell.d88 | [programs/soscrn.md](programs/soscrn.md) |
 | HELP | 詳細ヘルプ（X1専用） | ep56.d88 | [programs/help.md](programs/help.md) |
 | KANJI | 漢字表示デモ（X1専用） | font.d88、ep56.d88 | [programs/kanji.md](programs/kanji.md) |
 | EP56TEST | IOCS 診断テスト（X1専用） | ep56.d88 | [programs/ep56test.md](programs/ep56test.md) |
@@ -228,6 +229,11 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 
 - 起動ディスク（源）の `TOSBODY` からシェル本体を 0x1C00 配置へ再配置し、`SHELL`（必須）と、あれば `EPOOL`／`GTLEDIT`／`MKTAPE` 自身をプログラム列としてテープへ書き、巻き戻して読み戻し照合まで行います。テープは先頭から上書きのため確認（`Y`/`y`）があり、引数形式 `g 4000 Y` で確認を先に与えられます（テープ挿入の ENTER は常に対話）。標準速度のシェルから実行してください（4800bps 版から書いたテープは IPL で起動できません）。X1／MZ-80B／MZ-80K 版（PC-8801 はテープ IOCS が無いため無し）。
 - 詳細：[programs/mktape.md](programs/mktape.md)
+
+### SOSCRN：S-OS画面・キーコールのTOS実装
+
+- 主人公が開発の息抜きに S-OS のゲームで遊ぶ為の改造の第一歩です。S-OS 本体は含まず、画面・キーボード系システムコール（固定ジャンプテーブル `0x1Fxx`／`0x20xx` 帯）を TOS IOCS 上に翻訳する自作モジュールです。`g 4000` で対話デモ（MPRNT／LOC／GETL／INKEY 等）、`g 4000 t` でキー待ちなしのテストモードが走ります。テーブル帯は核と重なるため設置前に退避・終了時に復元し、セッション中のファイル入出力はできません。X1専用。
+- 詳細：[programs/soscrn.md](programs/soscrn.md)
 
 ### HELP：詳細ヘルプ
 

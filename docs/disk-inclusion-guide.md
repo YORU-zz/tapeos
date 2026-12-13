@@ -60,6 +60,7 @@
 | FNEW | FNEW（0x4000）のみ | 付随ファイル依存なし |
 | MKTOSD | MKTOSD（0x4000）。源ディスクに TOSBODY＋SHELL（必須）、EPOOL / GTLEDIT / MKTOSD 自身（任意） | TOSBODY／SHELL が無い源では書き込み前に中止。任意ファイルは入らなければ `SKIPPED` で省略 |
 | MKTAPE | MKTAPE（0x4000）。源ディスクの条件は MKTOSD と同じ | 同上。4800bps 版シェルから書いたテープは IPL 起動不可 |
+| SOSCRN | SOSCRN（0x4000）のみ。X1専用 | 付随ファイル依存なし。セッション中はファイル入出力不可（テーブル帯の退避・復元方式のため） |
 
 ## 言語系
 
