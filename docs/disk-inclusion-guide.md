@@ -98,6 +98,7 @@
 | PRT | PRT（0x4000）。サンプル PRTSMP.TXT / PRTSMP.BMP | 指定ファイルが無いと `NO FILE`。RAMDISK 上ファイルは読めない |
 | GRAMON / GRAMOFF | GRAMON / GRAMOFF（各 0x4000） | 付随ファイル依存なし。無い場合はグラフィック面の表示切替ができない（デフォルト非表示のまま。K／MDV／KSCED の表示は各プログラムが自分で有効化する） |
 | CAPSUM / CAPDET | CAPSUM / CAPDET（各 0x4000、互いに独立） | 付随ファイル依存なし。CAPDETが無くてもCAPSUMのサマリ問い合わせは完結する（表示なし構成向け）。CAPSUMが無いとサマリは引けない |
+| STDIOTST | STDIOTST（0x4000） | 付随ファイル依存なし。stdio ライブラリ自体は `src/stdiolib.inc` として使うプログラムへ組み込む形で、ディスク上の付随ファイルは要らない |
 
 ## 容量の目安
 

@@ -390,6 +390,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 | RMM／BLINK／KEYMON | 常駐モジュール基盤、行入力カーソル点滅、サンプル | shell.d88 | [programs/rmm.md](programs/rmm.md) |
 | GRAMON／GRAMOFF | グラフィック面の表示切替（GVRAM表示規約） | shell.d88、uni.d88 | [programs/gramon.md](programs/gramon.md) |
 | CAPSUM／CAPDET | 能力サマリ／詳細表ドライバ（3値問い合わせ） | shell.d88（CAPSUMはuni.d88にも） | [programs/capability.md](programs/capability.md) |
+| STDIOTST | stdio ライブラリ実証（入出力切り替え） | shell.d88 | [programs/stdio.md](programs/stdio.md) |
 
 ### TinyBASIC（TBI／TBC）
 
@@ -463,6 +464,12 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 - `r capsum` → `g 4000` で能力サマリ、`r capdet` → `g 4000` で詳細表を表示します。引数にID（0〜7）を渡すと1件だけ表示します。値は `YES`／`NO`／`UNKNOWN` の3値で、不明は無に丸めません。
 - サマリと詳細表は独立ドライバで、表示機能のない構成では `CAPSUM` だけを入れられます（`uni.d88` はその形）。
 - 詳細：[programs/capability.md](programs/capability.md)
+
+### STDIOTST：標準入出力の切り替え
+
+- stdio ライブラリ（ロードマップ103、`src/stdiolib.inc`）は IOCS の KEYIN／CONOUT 入口を差し替え、入力・出力を独立にコンソール／バッファ／カスタムハンドラへ切り替えます。リダイレクトの受け口で、シェル側意味論は TSCMSH の領分です。
+- `r stdiotst` → `g 4000` でコンソール表示・捕捉・再生・供給・復帰確認を一続きで実行します。
+- 詳細：[programs/stdio.md](programs/stdio.md)
 
 ### CALC：表計算
 

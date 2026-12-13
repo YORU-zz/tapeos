@@ -38,6 +38,7 @@
 | [rmm.md](rmm.md) | RMM：常駐モジュール基盤と BLINK／KEYMON |
 | [gramon.md](gramon.md) | GRAMON／GRAMOFF：グラフィック面の表示切替 |
 | [capability.md](capability.md) | CAPSUM／CAPDET：能力サマリ／詳細表ドライバ |
+| [stdio.md](stdio.md) | stdio ライブラリ（STDIOTST）：標準入出力の切り替え |
 
 ## ファイル・メディア系
 

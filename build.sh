@@ -209,6 +209,10 @@ PYEOF
 # drivers, independent of each other (src/capdef.inc).
 "$PASMO" src/capsum.z80 build/capsum.bin build/capsum.lst
 "$PASMO" src/capdet.z80 build/capdet.bin build/capdet.lst
+# STDIOTST (roadmap 103, stdio hook library demo):
+# src/stdiolib.inc interposes on the IOCS KEYIN/CONOUT
+# entries; the demo proves console/capture/feed/restore.
+"$PASMO" src/stdiotst.z80 build/stdiotst.bin build/stdiotst.lst
 "$PASMO" src/newasm.z80 build/newasm.bin build/newasm.lst
 "$PASMO" -I src src/sced.z80 build/sced.bin build/sced.lst
 "$PASMO" --equ KJ_ED=1 -I src src/sced.z80 build/ksced.bin build/ksced.lst
@@ -360,6 +364,7 @@ tools/putfiles build/shell.d88 --fs1 \
     build/gramoff.bin GRAMOFF 0x4000 \
     build/capsum.bin CAPSUM 0x4000 \
     build/capdet.bin CAPDET 0x4000 \
+    build/stdiotst.bin STDIOTST 0x4000 \
     build/mktosd.bin MKTOSD 0x4000 \
     build/mktape.bin MKTAPE 0x4000 \
     build/soscrn.bin SOSCRN 0x4000 \

@@ -1,0 +1,126 @@
+; stdiotst.z80 - STDIOTST: stdio library demonstration
+; and verification program (roadmap 103). TOSD program,
+; load 0x4000. Run: R STDIOTST, then G 4000.
+;
+; Sequence: print through the hook in console mode,
+; capture a line into the buffer (it must not reach
+; the screen), print the captured bytes back in console
+; mode, feed two key codes through KEYIN and echo
+; them, then restore the IOCS entries and verify they
+; match the saved originals. Status signature "STDIO"
+; plus flag bytes is written at 0xE680 for the harness:
+;   +5 console print done, +6 capture length,
+;   +7 captured first byte, +8/+9 fed codes,
+;   +10 entries restored (1 = yes)
+
+IOCS_BASE       equ     0e400h
+C_KEYIN         equ     IOCS_BASE + 3 * 1
+C_CONOUT        equ     IOCS_BASE + 3 * 2
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+C_CRLF          equ     IOCS_BASE + 3 * 4
+STATUS          equ     0e680h
+
+        org     04000h
+        jp      st_main
+
+st_main:
+        ld      hl, STATUS
+        ld      de, STATUS + 1
+        ld      bc, 15
+        xor     a
+        ld      (hl), a
+        ldir
+        ld      hl, sig_text
+        ld      de, STATUS
+        ld      bc, 5
+        ldir
+
+        call    stdio_init
+        ; console mode through the hook
+        ld      hl, msg_console
+        call    C_PRTMSG
+        call    C_CRLF
+        ld      a, 1
+        ld      (STATUS + 5), a
+
+        ; capture mode: this line goes to the buffer
+        ld      a, 1
+        ld      hl, 0
+        call    stdio_set_out
+        ld      hl, msg_capture
+        call    C_PRTMSG
+        call    stdio_outbuf            ; hl = buf, a = len
+        ld      (STATUS + 6), a
+        ld      a, (hl)
+        ld      (STATUS + 7), a
+
+        ; back to console, replay the captured bytes
+        xor     a
+        ld      hl, 0
+        call    stdio_set_out
+        ld      hl, msg_replay
+        call    C_PRTMSG
+        call    stdio_outbuf
+        ld      b, a
+st_replay:
+        ld      a, b
+        or      a
+        jr      z, st_replayed
+        ld      a, (hl)
+        inc     hl
+        push    bc
+        push    hl
+        call    C_CONOUT
+        pop     hl
+        pop     bc
+        dec     b
+        jr      st_replay
+st_replayed:
+        call    C_CRLF
+
+        ; feed mode: two codes through KEYIN, echoed
+        ld      hl, feed_text
+        ld      bc, 2
+        call    stdio_feed
+        ld      a, 1
+        ld      hl, 0
+        call    stdio_set_in
+        ld      hl, msg_feed
+        call    C_PRTMSG
+        call    C_KEYIN
+        ld      (STATUS + 8), a
+        call    C_CONOUT
+        call    C_KEYIN
+        ld      (STATUS + 9), a
+        call    C_CONOUT
+        call    C_CRLF
+
+        ; restore and verify both entries
+        call    stdio_exit
+        ld      hl, (C_KEYIN + 1)
+        ld      de, (stdio_orig_in)
+        or      a
+        sbc     hl, de
+        jr      nz, st_done
+        ld      hl, (C_CONOUT + 1)
+        ld      de, (stdio_orig_out)
+        or      a
+        sbc     hl, de
+        jr      nz, st_done
+        ld      a, 1
+        ld      (STATUS + 10), a
+st_done:
+        ld      hl, msg_done
+        call    C_PRTMSG
+        call    C_CRLF
+        ret
+
+sig_text:       db      "STDIO"
+msg_console:    db      "STDIO CONSOLE", 0
+msg_capture:    db      "CAPTURED", 0
+msg_replay:     db      "REPLAY:", 0
+msg_feed:       db      "FEED:", 0
+msg_done:       db      "STDIO DONE", 0
+feed_text:      db      "xy"
+
+        include "src/stdiolib.inc"
