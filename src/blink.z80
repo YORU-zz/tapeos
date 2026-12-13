@@ -1,0 +1,284 @@
+; blink.z80 - blinking GETLIN cursor as a resident
+; module (roadmap 104; the roadmap-173 unit moved out
+; of the nucleus onto the polling hook, spec 2.9).
+; TOSD program, load 0x4000, X1 classic only.
+;
+; Run: R BLINK, then
+;   G 4000          install + register (id 1)
+;   G 4000 OFF      unregister (the body stays in
+;                   its pool area; G 4000 re-registers)
+; RMM must be installed first (R RMM / G 4000); without
+; it this prints NO RMM and the cursor simply does not
+; blink - the reduced-operation form. The memory pool
+; must be initialised (N I) before either installer.
+;
+; The module polls the GETLIN notification cells
+; (GTLIN_ACT / GTLIN_X / GTLIN_Y): while GETLIN waits
+; it repaints the cursor cell with a solid block and
+; restores the saved character half a period later
+; (~1 Hz at the measured poll rate), exactly the
+; roadmap-173 behaviour. Only the character code is
+; repainted; the attribute is never touched.
+;
+; Assemble from the tapeos/ directory.
+
+IOCS_BASE       equ     0e400h
+INST_BLOCKS     equ     1
+BLINK_ID        equ     1
+GTLIN_ACT       equ     0e355h          ; spec 2.9 seats (X1)
+GTLIN_X         equ     0e356h
+GTLIN_Y         equ     0e357h
+
+        org     04000h
+        jp      blink_main
+
+        include "src/arglib.inc"
+        include "src/nmlib.inc"
+        include "src/rmmlib.inc"
+        include "src/rmminst.inc"
+
+blink_main:
+        ld      hl, word_off
+        call    inst_arg_is
+        jr      z, bl_off
+        call    get_argc
+        or      a
+        jr      nz, bl_usage
+        call    inst_ensure             ; hl = body base
+        jr      c, bl_err
+        ld      de, 16                  ; module entry offset
+        add     hl, de
+        ld      b, BLINK_ID
+        ld      c, 1                    ; execution permitted
+        call    rmm_register
+        jr      c, bl_regerr
+        ld      hl, msg_on
+        call    C_PRTMSG
+        ret
+bl_regerr:
+        cp      5
+        jr      z, bl_already
+        cp      1
+        jr      z, bl_normm
+        call    inst_err
+        ret
+bl_already:
+        ld      hl, msg_already
+        call    C_PRTMSG
+        ret
+bl_normm:
+        ld      hl, msg_normm
+        call    C_PRTMSG
+        ret
+bl_off:
+        ld      b, BLINK_ID
+        call    rmm_unregister
+        jr      c, bl_offerr
+        ld      hl, msg_off
+        call    C_PRTMSG
+        ret
+bl_offerr:
+        cp      1
+        jr      z, bl_normm
+        cp      6
+        jr      z, bl_already_off
+        call    inst_err
+        ret
+bl_already_off:
+        ld      hl, msg_already_off
+        call    C_PRTMSG
+        ret
+bl_err:
+        call    inst_err
+        ret
+bl_usage:
+        ld      hl, msg_usage
+        call    C_PRTMSG
+        ret
+
+word_off:       db      "OFF", 0
+msg_on:         db      "BLINK ON (ID 01)", 13, 10, 0
+msg_off:        db      "BLINK OFF", 13, 10, 0
+msg_already:    db      "BLINK ALREADY ON", 13, 10, 0
+msg_already_off:
+                db      "BLINK ALREADY OFF", 13, 10, 0
+msg_normm:      db      "NO RMM (INSTALL RMM FIRST)", 13, 10, 0
+msg_usage:      db      "USAGE: G 4000 [OFF]", 13, 10, 0
+
+inst_patches:
+        dw      bp1 + 1 - inst_body
+        dw      bp2 + 1 - inst_body
+        dw      bp3 + 1 - inst_body
+        dw      bp4 + 1 - inst_body
+        dw      bp5 + 1 - inst_body
+        dw      bp6 + 1 - inst_body
+        dw      bp7 + 1 - inst_body
+        dw      bp8 + 1 - inst_body
+        dw      bp9 + 1 - inst_body
+        dw      bp10 + 1 - inst_body
+        dw      bp11 + 1 - inst_body
+        dw      bp12 + 1 - inst_body
+        dw      bp13 + 1 - inst_body
+        dw      bp14 + 1 - inst_body
+        dw      0
+
+inst_name:      db      "BLINK     "
+inst_magic:     db      "BLK"
+
+; ---------------------------------------------------------------
+; Resident body (relocatable, one pool block).
+;   +0..2 "BLK", +3 version, +4 phase (0 off,
+;   1 hidden, 2 shown), +5 saved char, +6..7 poll
+;   countdown, +8/+9 cursor cell x/y, entry at +16.
+; ---------------------------------------------------------------
+inst_body:
+blk_body:
+        db      "BLK", 1
+        db      0                       ; phase
+        db      0                       ; saved char
+        dw      0                       ; countdown
+        db      0, 0                    ; cell x, y
+        ds      6
+blk_entry:
+        push    af
+        push    bc
+        push    de
+        push    hl
+        push    ix
+bp1:        call    bk_self
+bk_self:
+        pop     hl
+        ld      de, 65536 - (bk_self - blk_body)
+        add     hl, de
+        push    hl
+        pop     ix                      ; ix = body base
+        ld      a, (GTLIN_ACT)
+        or      a
+        jr      z, bk_inactive
+        ld      a, (ix + 4)             ; phase
+        or      a
+        jr      z, bk_activate
+        ld      a, (GTLIN_X)
+        cp      (ix + 8)
+        jr      nz, bk_moved
+        ld      a, (GTLIN_Y)
+        cp      (ix + 9)
+        jr      nz, bk_moved
+        ; same cell: count down to the next toggle
+        ld      l, (ix + 6)
+        ld      h, (ix + 7)
+        dec     hl
+        ld      (ix + 6), l
+        ld      (ix + 7), h
+        ld      a, h
+        or      l
+        jr      nz, bk_done
+        ld      hl, 3000                ; ~0.5 s per half period
+        ld      (ix + 6), l             ; (measured poll rate,
+        ld      (ix + 7), h             ; roadmap 173)
+        ld      a, (ix + 4)
+        xor     3                       ; shown <-> hidden
+        ld      (ix + 4), a
+        cp      2
+        jr      z, bk_draw
+bp2:        call    bk_restore
+        jr      bk_done
+bk_draw:
+bp3:        call    bk_paint
+        jr      bk_done
+bk_moved:
+        ; cursor moved (echo / edit): restore the old
+        ; cell only if the glyph is still there - the
+        ; echo may already have overwritten it with the
+        ; typed character, which must not be erased
+bp4:        call    bk_cell                 ; hl = old cell offset
+bp5:        call    bk_read                 ; a = char there
+        cp      087h                    ; CURSOR_GLYPH
+        jr      nz, bk_activate
+bp6:        call    bk_restore
+        ; fall through to activate at the new cell
+bk_activate:
+        ld      a, (GTLIN_X)
+        ld      (ix + 8), a
+        ld      a, (GTLIN_Y)
+        ld      (ix + 9), a
+bp7:        call    bk_cell
+bp8:        call    bk_read
+        ld      (ix + 5), a             ; saved char
+        ld      hl, 3000
+        ld      (ix + 6), l
+        ld      (ix + 7), h
+bp9:        call    bk_paint
+        ld      a, 2
+        ld      (ix + 4), a
+        jr      bk_done
+bk_inactive:
+        ld      a, (ix + 4)
+        or      a
+        jr      z, bk_done
+bp10:        call    bk_cell
+bp11:        call    bk_read
+        cp      087h
+        jr      nz, bk_off
+bp12:        call    bk_restore
+bk_off:
+        xor     a
+        ld      (ix + 4), a
+bk_done:
+        pop     ix
+        pop     hl
+        pop     de
+        pop     bc
+        pop     af
+        ret
+
+; bk_cell: -> hl = y * 40 + x of the saved cell.
+bk_cell:
+        ld      a, (ix + 9)
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; y * 8
+        ld      e, l
+        ld      d, h
+        add     hl, hl
+        add     hl, hl                  ; y * 32
+        add     hl, de                  ; y * 40
+        ld      a, (ix + 8)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ret
+
+; bk_read: hl = cell offset -> a = character code
+; (X1 text VRAM char plane, port 3000h + offset).
+bk_read:
+        ld      c, l
+        ld      a, h
+        add     a, 030h
+        ld      b, a
+        in      a, (c)
+        ret
+
+; bk_write: hl = cell offset, a = character code.
+bk_write:
+        push    af
+        ld      c, l
+        ld      a, h
+        add     a, 030h
+        ld      b, a
+        pop     af
+        out     (c), a
+        ret
+
+bk_paint:
+bp13:        call    bk_cell
+        ld      a, 087h                 ; solid block glyph
+        jr      bk_write
+bk_restore:
+bp14:        call    bk_cell
+        ld      a, (ix + 5)
+        jr      bk_write
+
+inst_body_end:

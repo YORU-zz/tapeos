@@ -24,6 +24,9 @@ clr1:
         ld      (KBHEAD), a             ; key ring buffer empty (M4)
         ld      (KBTAIL), a
         ld      (KBPREV), a
+        ld      (POLLVEC), a            ; polling hook inactive
+        ld      (POLLVEC + 1), a        ; (roadmap 104) and no
+        ld      (GTLIN_ACT), a          ; GETLIN wait in progress
 
         IF      DEFINED FRONT_SEPARATE
         ; --- initialise the shared cells (work RAM, 0E900h) ---

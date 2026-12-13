@@ -62,6 +62,12 @@
 #   rhdemo.bin        RHDEMO self-modifying debug demo (load 0x8000)
 #   rhio.bin          RHIO host serial frame layer (load 0xD000)
 #   rhfmt.bin         RHFMT hex-dump renderer (cursor seat in shell)
+#   rmm.bin           RMM resident-module dispatcher installer
+#                     (TOSD program, load 0x4000; roadmap 104)
+#   blink.bin         BLINK GETLIN cursor module installer
+#                     (TOSD program, load 0x4000; roadmap 104)
+#   keymon.bin        KEYMON sample resident module installer
+#                     (TOSD program, load 0x4000; roadmap 104)
 #   tapeos.d88        bootable disk image of the M1 program
 #   shell.d88         bootable disk image of the shell
 #   mced.d88          bootable shell disk with the MCED program file
@@ -131,6 +137,9 @@ PASMO="$PASMO" python3 tools/mkreloc.py tapeos.z80 machine_x1.inc \
 "$PASMO" src/sed.z80 build/sed.bin build/sed.lst
 "$PASMO" src/grep.z80 build/grep.bin build/grep.lst
 "$PASMO" src/wc.z80 build/wc.bin build/wc.lst
+"$PASMO" src/rmm.z80 build/rmm.bin build/rmm.lst
+"$PASMO" src/blink.z80 build/blink.bin build/blink.lst
+"$PASMO" src/keymon.z80 build/keymon.bin build/keymon.lst
 "$PASMO" src/newasm.z80 build/newasm.bin build/newasm.lst
 "$PASMO" -I src src/sced.z80 build/sced.bin build/sced.lst
 "$PASMO" -I src src/mced.z80 build/mced.bin build/mced.lst
@@ -282,7 +291,10 @@ python3 tools/putfiles.py build/shell.d88 --fs1 \
     build/grep.bin GREP 0x4000 \
     src/VEG.TXT VEG.TXT 0 \
     build/wc.bin WC 0x4000 \
-    src/KANJI.TXT KANJI.TXT 0
+    src/KANJI.TXT KANJI.TXT 0 \
+    build/rmm.bin RMM 0x4000 \
+    build/blink.bin BLINK 0x4000 \
+    build/keymon.bin KEYMON 0x4000
 python3 tools/mkd88.py build/bootstub.bin build/fd.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles.py build/fd.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \

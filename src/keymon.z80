@@ -1,0 +1,173 @@
+; keymon.z80 - sample resident module (roadmap 104,
+; spec 2.9): counts KEYIN wait polls and key presses,
+; and toggles a mark in the top-right screen corner
+; on Ctrl+T - the hot-key path (the dispatcher passes
+; the key code currently down in A). TOSD program,
+; load 0x4000, X1 classic only.
+;
+; Run: R KEYMON, then
+;   G 4000          install + register (id 2)
+;   G 4000 OFF      unregister
+; RMM must be installed first (R RMM / G 4000) and
+; the memory pool initialised (N I). The counters live
+; in the body (+4..5 poll count, +6 press count,
+; +7 last key code, +8 mark state) and can be read
+; back with the shell D command at the area address
+; (N lists it).
+;
+; This is the worked example for writing a resident
+; module: a relocatable body in a named pool area,
+; registered by id, preserving all registers and
+; returning quickly from every poll.
+;
+; Assemble from the tapeos/ directory.
+
+IOCS_BASE       equ     0e400h
+INST_BLOCKS     equ     1
+KEYMON_ID       equ     2
+
+        org     04000h
+        jp      keymon_main
+
+        include "src/arglib.inc"
+        include "src/nmlib.inc"
+        include "src/rmmlib.inc"
+        include "src/rmminst.inc"
+
+keymon_main:
+        ld      hl, word_off
+        call    inst_arg_is
+        jr      z, km_off
+        call    get_argc
+        or      a
+        jr      nz, km_usage
+        call    inst_ensure
+        jr      c, km_err
+        ld      de, 16
+        add     hl, de
+        ld      b, KEYMON_ID
+        ld      c, 1
+        call    rmm_register
+        jr      c, km_regerr
+        ld      hl, msg_on
+        call    C_PRTMSG
+        ret
+km_regerr:
+        cp      5
+        jr      z, km_already
+        cp      1
+        jr      z, km_normm
+        call    inst_err
+        ret
+km_already:
+        ld      hl, msg_already
+        call    C_PRTMSG
+        ret
+km_normm:
+        ld      hl, msg_normm
+        call    C_PRTMSG
+        ret
+km_off:
+        ld      b, KEYMON_ID
+        call    rmm_unregister
+        jr      c, km_offerr
+        ld      hl, msg_off
+        call    C_PRTMSG
+        ret
+km_offerr:
+        cp      1
+        jr      z, km_normm
+        cp      6
+        jr      z, km_already_off
+        call    inst_err
+        ret
+km_already_off:
+        ld      hl, msg_already_off
+        call    C_PRTMSG
+        ret
+km_err:
+        call    inst_err
+        ret
+km_usage:
+        ld      hl, msg_usage
+        call    C_PRTMSG
+        ret
+
+word_off:       db      "OFF", 0
+msg_on:         db      "KEYMON ON (ID 02, ^T MARK)", 13, 10, 0
+msg_off:        db      "KEYMON OFF", 13, 10, 0
+msg_already:    db      "KEYMON ALREADY ON", 13, 10, 0
+msg_already_off:
+                db      "KEYMON ALREADY OFF", 13, 10, 0
+msg_normm:      db      "NO RMM (INSTALL RMM FIRST)", 13, 10, 0
+msg_usage:      db      "USAGE: G 4000 [OFF]", 13, 10, 0
+
+inst_patches:
+        dw      kp1 + 1 - inst_body
+        dw      0
+
+inst_name:      db      "KEYMON    "
+inst_magic:     db      "KEY"
+
+; ---------------------------------------------------------------
+; Resident body (relocatable, one pool block).
+;   +0..2 "KEY", +3 version, +4..5 poll count,
+;   +6 press count, +7 last key, +8 mark state,
+;   +9 previous key code, entry at +16.
+; ---------------------------------------------------------------
+inst_body:
+key_body:
+        db      "KEY", 1
+        dw      0                       ; poll count
+        db      0                       ; press count
+        db      0                       ; last key
+        db      0                       ; mark state
+        db      0                       ; previous key code
+        ds      6
+key_entry:
+        push    af
+        push    bc
+        push    de
+        push    hl
+        push    ix
+        ld      c, a                    ; c = key code down
+kp1:        call    ky_self
+ky_self:
+        pop     hl
+        ld      de, 65536 - (ky_self - key_body)
+        add     hl, de
+        push    hl
+        pop     ix
+        ld      l, (ix + 4)
+        ld      h, (ix + 5)
+        inc     hl
+        ld      (ix + 4), l
+        ld      (ix + 5), h
+        ld      a, c
+        cp      (ix + 9)
+        jr      z, ky_done              ; held or still none
+        ld      (ix + 9), a
+        or      a
+        jr      z, ky_done              ; release edge
+        inc     (ix + 6)                ; press count
+        ld      (ix + 7), a             ; last key
+        cp      014h                    ; Ctrl+T: toggle mark
+        jr      nz, ky_done
+        ld      a, (ix + 8)
+        xor     1
+        ld      (ix + 8), a
+        ld      a, ' '
+        jr      z, ky_mark
+        ld      a, '*'
+ky_mark:
+        ld      bc, 03027h              ; char plane, cell 39
+        out     (c), a                  ; (top-right corner)
+ky_done:
+        pop     ix
+        pop     hl
+        pop     de
+        pop     bc
+        pop     af
+        ret
+
+inst_body_end:

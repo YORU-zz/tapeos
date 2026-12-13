@@ -1,0 +1,467 @@
+; rmm.z80 - resident-module manager (roadmap 104,
+; interface-spec section 2.9). TOSD program, load
+; 0x4000, X1 classic only in v1 (the main-memory pool
+; and the name service are X1-only; the polling-hook
+; seat itself is reserved on every machine).
+;
+; Run: R RMM, then
+;   G 4000          install / re-arm the dispatcher
+;   G 4000 LIST     list registered modules
+;   G 4000 STOP     stop dispatching (POLLVEC = 0;
+;                   registrations are kept, a plain
+;                   G 4000 resumes)
+; Argument form follows the roadmap-82 convention:
+; with arguments the run completes with no keystrokes,
+; and the no-argument form is the install itself.
+;
+; The dispatcher body below is relocatable and fits
+; two pool blocks (the installer verifies the chain
+; is contiguous, since a FAT chain is not linear). It is installed into the
+; named MM-pool area "RMM" (roadmap-140 ENSURE
+; protocol, see rmminst.inc); re-running the installer
+; only re-points POLLVEC at the dispatcher and never
+; destroys the registration table. Modules register
+; through the interface entry (rmmlib.inc documents
+; the layout and the calling contracts).
+;
+; Before freeing the area (N F RMM) run STOP first,
+; and unregister a module before freeing its area:
+; the dispatcher cannot detect a freed body, and
+; POLLVEC would point into released memory.
+;
+; Assemble from the tapeos/ directory.
+
+IOCS_BASE       equ     0e400h
+INST_BLOCKS     equ     2               ; resident body blocks
+
+        org     04000h
+        jp      rmm_main
+
+        include "src/arglib.inc"
+        include "src/nmlib.inc"
+        include "src/rmmlib.inc"
+        include "src/rmminst.inc"
+
+C_HEXOUT        equ     IOCS_BASE + 3 * 8
+
+rmm_main:
+        ld      hl, word_stop
+        call    inst_arg_is
+        jr      z, rm_stop
+        ld      hl, word_list
+        call    inst_arg_is
+        jr      z, rm_list
+        call    get_argc
+        or      a
+        jr      nz, rm_usage
+        call    inst_ensure             ; hl = body base
+        jr      c, rm_err
+        push    hl
+        call    rmm_start               ; POLLVEC = dispatcher
+        pop     hl
+        ld      de, msg_title
+        call    inst_ready
+        ret
+rm_err:
+        call    inst_err
+        ret
+rm_stop:
+        ld      hl, 0
+        ld      (POLLVEC), hl
+        ld      hl, msg_stopped
+        call    C_PRTMSG
+        ret
+rm_usage:
+        ld      hl, msg_usage
+        call    C_PRTMSG
+        ret
+
+; rm_list: print the registration table.
+rm_list:
+        call    rmm_base
+        jr      c, rm_normm
+        ld      de, RMM_TAB_OFF
+        add     hl, de
+        ld      b, RMM_MAXMOD
+        ld      c, 0                    ; printed count
+rml_loop:
+        ld      a, (hl)
+        or      a
+        jr      z, rml_next
+        inc     c
+        push    bc
+        push    hl
+        push    af
+        ld      hl, msg_id
+        call    C_PRTMSG
+        pop     af
+        call    C_HEXOUT                ; id
+        ld      a, ' '
+        call    C_CONOUT
+        pop     hl
+        push    hl
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        call    C_HEX16                 ; entry address
+        ld      a, ' '
+        call    C_CONOUT
+        pop     hl
+        push    hl
+        inc     hl
+        inc     hl
+        inc     hl
+        ld      a, (hl)
+        call    C_HEXOUT                ; flags
+        call    C_CRLF
+        pop     hl
+        pop     bc
+rml_next:
+        ld      de, 4
+        add     hl, de
+        djnz    rml_loop
+        ld      a, c
+        or      a
+        ret     nz
+        ld      hl, msg_nomod
+        call    C_PRTMSG
+        ret
+rm_normm:
+        ld      hl, msg_normm
+        call    C_PRTMSG
+        ret
+
+word_stop:      db      "STOP", 0
+word_list:      db      "LIST", 0
+msg_title:      db      "RMM ", 0
+msg_stopped:    db      "RMM STOPPED", 13, 10, 0
+msg_usage:      db      "USAGE: G 4000 [LIST|STOP]", 13, 10, 0
+msg_id:         db      "ID ", 0
+msg_nomod:      db      "NO MODULES", 13, 10, 0
+msg_normm:      db      "NO RMM", 13, 10, 0
+
+inst_patches:
+        dw      rp1 + 1 - inst_body
+        dw      rp3 + 1 - inst_body
+        dw      rp4 + 1 - inst_body
+        dw      rp5 + 1 - inst_body
+        dw      rp6 + 1 - inst_body
+        dw      rp7 + 1 - inst_body
+        dw      rp8 + 1 - inst_body
+        dw      rp9 + 1 - inst_body
+        dw      rp10 + 1 - inst_body
+        dw      rp11 + 1 - inst_body
+        dw      rp12 + 1 - inst_body
+        dw      rp13 + 1 - inst_body
+        dw      rp14 + 1 - inst_body
+        dw      rp15 + 1 - inst_body
+        dw      rp16 + 1 - inst_body
+        dw      rp17 + 1 - inst_body
+        dw      rp18 + 1 - inst_body
+        dw      rp19 + 1 - inst_body
+        dw      rp20 + 1 - inst_body
+        dw      rp21 + 1 - inst_body
+        dw      rp22 + 1 - inst_body
+        dw      rp23 + 1 - inst_body
+        dw      rp24 + 1 - inst_body
+        dw      rp25 + 1 - inst_body
+        dw      rp26 + 1 - inst_body
+        dw      rp27 + 1 - inst_body
+        dw      rp28 + 1 - inst_body
+        dw      rp29 + 1 - inst_body
+        dw      0
+
+inst_name:      db      "RMM       "
+inst_magic:     db      "RMM"
+
+; ---------------------------------------------------------------
+; Resident dispatcher body (relocatable, <= 256 bytes).
+; Layout: rmmlib.inc. Internal calls are relative and
+; the base is recovered from the call stack, so the
+; body runs at whatever pool block ENSURE granted.
+; ---------------------------------------------------------------
+inst_body:
+rmm_body:
+        db      "RMM", 1                ; magic + version
+        db      0                       ; +4 key-code scratch
+        ds      3                       ; +5..7 scratch/reserved
+        ds      32                      ; +8..39 registration table
+
+; Dispatcher entry (+40): A = key code down (0 = none).
+; Preserves all registers. Calls each registered,
+; execution-permitted module in table order.
+rmm_disp:
+        push    af
+        push    bc
+        push    de
+        push    hl
+        push    ix
+        push    iy
+rp1:        call    rd_self
+rd_self:
+        pop     hl
+        ld      de, 65536 - (rd_self - rmm_body)
+        add     hl, de
+        push    hl
+        pop     ix                      ; ix = body base
+        ld      (ix + 4), a             ; key code for modules
+        ld      b, RMM_MAXMOD
+        push    ix
+        pop     hl
+        ld      de, RMM_TAB_OFF
+        add     hl, de                  ; hl = first entry
+rd_loop:
+        ld      a, (hl)
+        or      a
+        jr      z, rd_next              ; empty entry
+        inc     hl
+        inc     hl
+        inc     hl
+        ld      a, (hl)                 ; flags
+        dec     hl
+        dec     hl
+        dec     hl
+        and     1
+        jr      z, rd_next              ; execution not permitted
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = module entry
+        dec     hl
+        dec     hl
+        push    bc
+        push    hl
+        ld      a, (ix + 4)
+        push    ix
+        pop     hl
+        ld      bc, rd_ret - rmm_body
+        add     hl, bc
+        push    hl                      ; return address
+        ex      de, hl
+        jp      (hl)                    ; call the module
+rd_ret:
+rp3:        call    rd_self2                ; ix may be clobbered
+rd_self2:
+        pop     hl
+        ld      de, 65536 - (rd_self2 - rmm_body)
+        add     hl, de
+        push    hl
+        pop     ix
+        pop     hl
+        pop     bc
+rd_next:
+        ld      de, 4
+        add     hl, de
+        djnz    rd_loop
+        pop     iy
+        pop     ix
+        pop     hl
+        pop     de
+        pop     bc
+        pop     af
+        ret
+
+rmm_disp_end:
+        ds      RMM_IFACE_OFF - (rmm_disp_end - rmm_body)
+
+; Interface entry (+144): A = function, B = id,
+; C = flags, HL = address (rmmlib.inc).
+rmm_iface:
+        push    ix
+        push    iy
+        push    af
+        push    bc
+        push    hl
+rp4:        call    ri_self
+ri_self:
+        pop     hl
+        ld      de, 65536 - (ri_self - rmm_body)
+        add     hl, de
+        push    hl
+        pop     ix                      ; ix = body base
+        pop     hl
+        pop     bc
+        pop     af
+        or      a
+rp5:        jp      z, ri_query
+        cp      1
+rp6:        jp      z, ri_reg
+        cp      2
+rp7:        jp      z, ri_set
+        cp      3
+rp8:        jp      z, ri_unreg
+        cp      4
+rp9:        jp      z, ri_stop
+        cp      5
+rp10:        jp      z, ri_start
+        ld      a, 2
+rp11:        jp      ri_err
+ri_ok:
+        xor     a
+rp12:        jp      ri_out
+ri_err:
+        scf
+ri_out:
+        pop     iy
+        pop     ix
+        ret
+
+ri_query:
+        push    ix
+        pop     hl
+        ld      de, RMM_TAB_OFF
+        add     hl, de
+        ld      b, RMM_MAXMOD
+        ld      c, 0
+rq_loop:
+        ld      a, (hl)
+        or      a
+        jr      z, rq_next
+        inc     c
+rq_next:
+        ld      de, 4
+        add     hl, de
+        djnz    rq_loop
+        ld      b, RMM_MAXMOD
+        ld      a, 1                    ; version, carry clear
+        or      a
+rp13:        jp      ri_out
+
+ri_stop:
+        ld      hl, 0
+        ld      (POLLVEC), hl
+rp14:        jp      ri_ok
+ri_start:
+        push    ix
+        pop     hl
+        ld      de, RMM_DISP_OFF
+        add     hl, de
+        ld      (POLLVEC), hl
+rp15:        jp      ri_ok
+
+ri_set:
+        ld      a, c
+        and     0feh
+rp16:        jp      nz, ri_e2
+rp17:        call    ri_find                 ; hl = entry / carry+A
+        jr      c, ri_err
+        inc     hl
+        inc     hl
+        inc     hl
+        ld      (hl), c
+rp18:        jp      ri_ok
+ri_unreg:
+rp19:        call    ri_find
+        jr      c, ri_err
+        ld      (hl), 0
+rp20:        jp      ri_ok
+ri_e2:
+        ld      a, 2
+rp21:        jp      ri_err
+
+; ri_find: B = id -> HL = entry, carry clear; or carry
+; set with A = 2 (reserved id) / 6 (no such id).
+; Preserves BC.
+ri_find:
+        ld      a, b
+        or      a
+        jr      z, rf_e2
+        cp      255
+        jr      z, rf_e2
+        ld      (ix + 5), a
+        push    bc
+        push    ix
+        pop     hl
+        ld      de, RMM_TAB_OFF
+        add     hl, de
+        ld      b, RMM_MAXMOD
+rf_loop:
+        ld      a, (hl)
+        cp      (ix + 5)
+        jr      z, rf_hit
+        ld      de, 4
+        add     hl, de
+        djnz    rf_loop
+        pop     bc
+        ld      a, 6
+        scf
+        ret
+rf_hit:
+        pop     bc
+        or      a
+        ret
+rf_e2:
+        ld      a, 2
+        scf
+        ret
+
+ri_reg:
+        ld      a, b
+        or      a
+rp22:        jp      z, ri_e2
+        cp      255
+rp23:        jp      z, ri_e2
+        ld      a, c
+        and     0feh
+rp24:        jp      nz, ri_e2
+        ld      a, h
+        or      l
+rp25:        jp      z, ri_e2                ; address 0000
+        ld      a, h
+        and     l
+        cp      0ffh
+rp26:        jp      z, ri_e2                ; address FFFF
+        push    hl                      ; module entry address
+        ld      (ix + 5), b             ; id
+        ld      (ix + 6), c             ; flags
+        push    ix
+        pop     hl
+        ld      de, RMM_TAB_OFF
+        add     hl, de
+        ld      iy, 0                   ; first empty entry
+        ld      b, RMM_MAXMOD
+rr_loop:
+        ld      a, (hl)
+        or      a
+        jr      z, rr_empty
+        cp      (ix + 5)
+        jr      z, rr_dup
+        jr      rr_next
+rr_empty:
+        push    iy
+        pop     de
+        ld      a, d
+        or      e
+        jr      nz, rr_next             ; empty already noted
+        push    hl
+        pop     iy
+rr_next:
+        ld      de, 4
+        add     hl, de
+        djnz    rr_loop
+        push    iy
+        pop     hl
+        ld      a, h
+        or      l
+        jr      z, rr_full
+        ld      a, (ix + 5)
+        ld      (iy + 0), a
+        pop     hl                      ; module entry address
+        ld      (iy + 1), l
+        ld      (iy + 2), h
+        ld      a, (ix + 6)
+        ld      (iy + 3), a
+rp27:        jp      ri_ok
+rr_dup:
+        pop     hl
+        ld      a, 5
+rp28:        jp      ri_err
+rr_full:
+        pop     hl
+        ld      a, 4
+rp29:        jp      ri_err
+
+inst_body_end:
+        ; the body must fit its one pool block

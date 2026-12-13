@@ -18,6 +18,12 @@ KBBUF           equ     0e340h          ; 16-byte key ring buffer (M4)
 KBHEAD          equ     0e350h          ; ring write index (0..15)
 KBTAIL          equ     0e351h          ; ring read index (0..15)
 KBPREV          equ     0e352h          ; last code seen by any poller
+POLLVEC         equ     0e353h          ; polling-hook vector (roadmap 104,
+                                        ; spec 2.9): 0 = inactive, else the
+                                        ; KEYIN wait loop calls it per poll
+GTLIN_ACT       equ     0e355h          ; 1 while GETLIN waits in KEYIN (104)
+GTLIN_X         equ     0e356h          ; cursor column at that wait (104)
+GTLIN_Y         equ     0e357h          ; cursor row at that wait (104)
 NAMEBUF         equ     0e358h          ; FD file name (10 chars, padded)
 TNAMEBUF        equ     0e368h          ; tape program name (13, padded)
 DIRBUF          equ     0e500h          ; FD directory sector (256 bytes)

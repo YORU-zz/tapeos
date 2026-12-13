@@ -31,6 +31,7 @@
 | [sed.md](sed.md) | SED：ストリームエディタ |
 | [grep.md](grep.md) | GREP：テキスト検索 |
 | [wc.md](wc.md) | WC：行数・文字数・バイト数カウント |
+| [rmm.md](rmm.md) | RMM：常駐モジュール基盤と BLINK／KEYMON |
 
 ## ファイル・メディア系
 

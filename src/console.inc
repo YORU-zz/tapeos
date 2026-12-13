@@ -111,9 +111,9 @@ i_keyin:
 ; the wait continues, and a release (0) re-arms the edge.
 ki_wait:
         call    kb_raw                  ; a = code now down (or 0)
-        IF      DEFINED HAS_BLINK
-        call    blink_tick              ; roadmap 173: blink the
-        ENDIF                           ; GETLIN cursor while waiting
+        IF      DEFINED HAS_POLLHOOK
+        call    poll_hook               ; roadmap 104: resident
+        ENDIF                           ; modules get a turn per poll
         ld      hl, KBPREV
         ld      c, (hl)                 ; c = last seen code
         ld      (hl), a                 ; last seen = current
@@ -139,6 +139,40 @@ ki_done:
         pop     de
         pop     bc
         ret
+
+        IF      DEFINED HAS_POLLHOOK
+; poll_hook: the resident-module polling hook (roadmap
+; 104, spec 2.9). Called once per KEYIN wait poll with
+; a = the key code currently down (0 = none). The hook
+; address lives in the documented work-page seat POLLVEC;
+; 0 means inactive and the wait behaves exactly as it did
+; before the hook existed (the reduced-operation form:
+; no RMM resident, no behaviour change). The hook must
+; preserve all registers and return quickly; it may not
+; call KEYIN / GETLIN (the poll would nest) and it may
+; not consume the key code (v1: the KEYIN edge test on
+; KBPREV must not be disturbed). A layer that replaces
+; the KEYIN entry itself (roadmap 103 stdio) must call
+; this seat while it waits, or resident modules stop
+; being driven under it.
+poll_hook:
+        push    hl
+        push    af
+        ld      hl, (POLLVEC)
+        ld      a, h
+        or      l
+        jr      z, plh_none
+        pop     af                      ; a = key code again
+        ex      (sp), hl                ; hl restored, hook
+        ret                             ; address on the stack:
+                                        ; tail-jump to the hook,
+                                        ; its RET returns to
+                                        ; KEYIN's wait loop
+plh_none:
+        pop     af
+        pop     hl
+        ret
+        ENDIF
 
 ; CONOUT (2): output one character at the cursor.
 ;   a = char. CR (0dh) homes x, LF (0ah) advances a line
@@ -241,12 +275,20 @@ i_getlin:
         ld      hl, 0
         ld      (GTLED_SEAT + 6), hl    ; pos = 0, len = 0
 gl_loop:
-        IF      DEFINED HAS_BLINK
-        call    blink_show              ; roadmap 173: cursor on
+        IF      DEFINED HAS_POLLHOOK
+        ld      a, 1                    ; roadmap 104: tell the
+        ld      (GTLIN_ACT), a          ; polling modules that
+        ld      a, (cur_x)              ; GETLIN is waiting, and
+        ld      (GTLIN_X), a            ; where the cursor cell
+        ld      a, (cur_y)              ; is (the BLINK module
+        ld      (GTLIN_Y), a            ; draws there)
         ENDIF
         call    C_KEYIN
-        IF      DEFINED HAS_BLINK
-        call    blink_hide              ; restore the cell under it
+        IF      DEFINED HAS_POLLHOOK
+        push    af
+        xor     a
+        ld      (GTLIN_ACT), a
+        pop     af
         ENDIF
         cp      00dh
         jr      z, gl_enter

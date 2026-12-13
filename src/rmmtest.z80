@@ -1,0 +1,212 @@
+; rmmtest.z80 - RMM interface test (roadmap 104).
+; Assumes RMM is installed and started and no module
+; is registered yet. Records result codes at 0xE640
+; for the harness:
+;   +0..3 "RMOK"  +4 query version  +5 capacity
+;   +6 used (0)   +7.. error/success codes in order:
+;   reg id0=2, id255=2, addr0=2, addrFFFF=2, flags2=2,
+;   reg id10=0, dup=5, setflags99=6, setflags0=2,
+;   unreg99=6, unreg255=2, fill to 8=0, ninth=4,
+;   used=8, unreg fill=0, dummy called=1,
+;   disabled not called=1, re-enabled called=1,
+;   unregistered not called=1, used=0
+; The dummy module counts polls at 0xE660 (16-bit);
+; the harness types x/y/z/w into the four KEYIN waits.
+; Assemble from the tapeos/ directory.
+
+IOCS_BASE       equ     0e400h
+C_KEYIN         equ     IOCS_BASE + 3 * 1
+RESB             equ     0e640h
+CNT           equ     0e660h
+
+        org     04000h
+        jp      rmt_main
+
+        include "src/nmlib.inc"
+        include "src/rmmlib.inc"
+
+rmt_main:
+        ld      hl, sig
+        ld      de, RESB
+        ld      bc, 4
+        ldir
+        ld      hl, RESB + 4
+        ld      (resptr), hl
+        xor     a
+        ld      (CNT), a
+        ld      (CNT + 1), a
+        ; query: version / capacity / used
+        call    rmm_query
+        call    rmt_put                 ; version
+        ld      a, b
+        call    rmt_put                 ; capacity
+        ld      a, c
+        call    rmt_put                 ; used
+        ; reserved ids / addresses / flags -> 2
+        ld      b, 0
+        ld      c, 1
+        ld      hl, dummy
+        call    rmm_register
+        call    rmt_put
+        ld      b, 255
+        ld      c, 1
+        ld      hl, dummy
+        call    rmm_register
+        call    rmt_put
+        ld      b, 10
+        ld      c, 1
+        ld      hl, 0
+        call    rmm_register
+        call    rmt_put
+        ld      b, 10
+        ld      c, 1
+        ld      hl, 0ffffh
+        call    rmm_register
+        call    rmt_put
+        ld      b, 10
+        ld      c, 2
+        ld      hl, dummy
+        call    rmm_register
+        call    rmt_put
+        ; register the dummy, then duplicate -> 5
+        ld      b, 10
+        ld      c, 1
+        ld      hl, dummy
+        call    rmm_register
+        call    rmt_put
+        ld      b, 10
+        ld      c, 1
+        ld      hl, dummy
+        call    rmm_register
+        call    rmt_put
+        ; setflags / unregister errors
+        ld      b, 99
+        ld      c, 0
+        call    rmm_setflags
+        call    rmt_put
+        ld      b, 0
+        ld      c, 0
+        call    rmm_setflags
+        call    rmt_put
+        ld      b, 99
+        call    rmm_unregister
+        call    rmt_put
+        ld      b, 255
+        call    rmm_unregister
+        call    rmt_put
+        ; fill the table: ids 11..17 (8 total)
+        ld      a, 11
+        ld      (fillid), a
+rmt_fill:
+        ld      a, (fillid)
+        ld      b, a
+        ld      c, 1
+        ld      hl, dummy
+        call    rmm_register
+        jr      c, rmt_fillerr
+        ld      a, (fillid)
+        inc     a
+        ld      (fillid), a
+        cp      18
+        jr      nz, rmt_fill
+        xor     a
+        call    rmt_put                 ; fill ok = 0
+        jr      rmt_ninth
+rmt_fillerr:
+        call    rmt_put
+rmt_ninth:
+        ld      b, 18
+        ld      c, 1
+        ld      hl, dummy
+        call    rmm_register
+        call    rmt_put                 ; table full = 4
+        call    rmm_query
+        ld      a, c
+        call    rmt_put                 ; used = 8
+        ; unregister the fill ids 11..17
+        ld      a, 11
+        ld      (fillid), a
+rmt_unfill:
+        ld      a, (fillid)
+        ld      b, a
+        call    rmm_unregister
+        jr      c, rmt_unfillerr
+        ld      a, (fillid)
+        inc     a
+        ld      (fillid), a
+        cp      18
+        jr      nz, rmt_unfill
+        xor     a
+        call    rmt_put
+        jr      rmt_calls
+rmt_unfillerr:
+        call    rmt_put
+rmt_calls:
+        ; dummy enabled: KEYIN wait must call it
+        call    rmt_waitkey             ; a = 1 if count moved
+        call    rmt_put
+        ; disabled: must not be called
+        ld      b, 10
+        ld      c, 0
+        call    rmm_setflags
+        call    rmt_waitkey
+        xor     1                       ; 1 = correctly silent
+        call    rmt_put
+        ; re-enabled: called again
+        ld      b, 10
+        ld      c, 1
+        call    rmm_setflags
+        call    rmt_waitkey
+        call    rmt_put
+        ; unregistered: silent
+        ld      b, 10
+        call    rmm_unregister
+        call    rmt_waitkey
+        xor     1
+        call    rmt_put
+        call    rmm_query
+        ld      a, c
+        call    rmt_put                 ; used = 0
+        ret
+
+; rmt_waitkey: snapshot the dummy counter, wait for
+; one key, -> A = 1 if the counter moved, else 0.
+rmt_waitkey:
+        ld      hl, (CNT)
+        ld      (snap), hl
+        call    C_KEYIN
+        ld      hl, (CNT)
+        ld      de, (snap)
+        or      a
+        sbc     hl, de
+        ld      a, h
+        or      l
+        ld      a, 0
+        ret     z
+        ld      a, 1
+        ret
+
+; rmt_put: append A to the result block.
+rmt_put:
+        push    hl
+        ld      hl, (resptr)
+        ld      (hl), a
+        inc     hl
+        ld      (resptr), hl
+        pop     hl
+        ret
+
+; dummy module: count polls, preserve everything
+; (the increment touches no register).
+dummy:
+        push    hl
+        ld      hl, (CNT)
+        inc     hl
+        ld      (CNT), hl
+        pop     hl
+        ret
+
+sig:            db      "RMOK"
+resptr:         dw      0
+fillid:         db      0
+snap:           dw      0
