@@ -375,6 +375,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 | YAHBI | Hu-BASIC 互換インタープリタ | 公開は監査完了後 | [programs/yahbi.md](programs/yahbi.md) |
 | CALC | 表計算 | calc.d88 | [programs/calc.md](programs/calc.md) |
 | CALCCFG | CALC の設定（`.CALC.CFG` の編集） | calc.d88 | [programs/calccfg.md](programs/calccfg.md) |
+| OBASE | OUROBase 小さいデータベース（TSCM スクリプト） | shell.d88 | [programs/obase.md](programs/obase.md) |
 | AWK（TinyAWK） | CSV／テキスト処理の小さい AWK | shell.d88 | [programs/awk.md](programs/awk.md)、[lang-tinyawk.md](lang-tinyawk.md) |
 | SED | ストリームエディタ | shell.d88 | [programs/sed.md](programs/sed.md)、[lang-sed.md](lang-sed.md) |
 | GREP | テキスト検索 | shell.d88 | [programs/grep.md](programs/grep.md) |
@@ -401,6 +402,12 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 
 - Hu-BASIC 互換の行番号 BASIC インタープリタです。プロンプトは `Ready` です。JIT はなく、トークン列を毎回読み直す逐次解釈です。受入は 17/17 PASS です。**公開は監査（全スイート回帰）完了後**です（2026-12-08 時点で監査実施中）。引数対応はロードマップ166で実施済みです（TOSD 形態で `g 4000 NAME` とすると、その BASIC プログラムを読み込んで直ちに実行します。プログラム側へ引数を渡す関数はありません——Hu-BASIC 互換の言語面に無い関数は発明しないという判断です）。
 - 詳細：[programs/yahbi.md](programs/yahbi.md)
+
+### OBASE：OUROBase 小さいデータベース
+
+- 単体版 Tiny Scheme 上のスクリプト `OBASE.SCM` です（ロードマップ84）。起動は `r tscm` → `g 4000 OBASE.SCM`、プロンプトは `obase>` です。
+- 1テーブル＝1ファイル `NAME.OB`（行指向テキスト、先頭行が列名、空白区切り、384バイト上限の小テーブル専用）。ドットコマンド（`.create`／`.open`／`.insert`／`.select`／`.update`／`.delete`／`.tables`／`.export`／`.close`／`.quit`／`.help`）と S 式（`(insert ...)`／`(select ...)` 等）の両対応です。変更は `.close`／`.quit` 等でフラッシュします。`.export` は CALC 向け CSV 書き出しの受け口で、表計算との実結合は別項目です。
+- 詳細：[programs/obase.md](programs/obase.md)
 
 ### AWK（TinyAWK）
 

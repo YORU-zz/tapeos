@@ -349,7 +349,8 @@ python3 tools/putfiles.py build/shell.d88 --fs1 \
     build/cpmgst.bin CPMGST 0x0100 \
     src/cpmld.scm CPMLD.SCM 0 \
     src/scalc.scm SCALC.SCM 0 \
-    src/filer.scm FILER.SCM 0
+    src/filer.scm FILER.SCM 0 \
+    src/obase.scm OBASE.SCM 0
 python3 tools/mkd88.py build/bootstub.bin build/fd.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles.py build/fd.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \

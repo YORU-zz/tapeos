@@ -30,6 +30,7 @@
 | TSCMSH | TSCMSH（0x4000）＋**SHBODY.SCM（0、必須）**。任意：AUTO.SCM / AUTO.SH | SHBODY.SCM が無いと `NO SHBODY.SCM` で終了する |
 | SCALC | SCALC.SCM（0）＋TSCM（0x4000）。`r tscm` / `g 4000 SCALC.SCM` | TSCM が無ければ実行できない。保存機能自体がない |
 | FILER | FILER.SCM（0）＋TSCM（0x4000）。`r tscm` / `g 4000 FILER.SCM` | TSCM が無ければ実行できない |
+| OBASE | OBASE.SCM（0）＋TSCM（0x4000）。`r tscm` / `g 4000 OBASE.SCM`。テーブルファイル `NAME.OB` は利用者が作る | TSCM が無ければ実行できない。テーブルは384バイト上限の小テーブル専用 |
 | シェル `l` | SCMCORE（0x9000） | `NO SCMCORE` でシェルへ戻る |
 
 ## エディタ・文書系
