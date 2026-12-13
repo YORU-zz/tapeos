@@ -245,6 +245,23 @@ ROM 台帳チェック（`tools/check-rom-ledger.py`）は CI でも実行
 データ（16 進ダンプ等）は検査の対象外です（限界の詳細は
 `docs/rom-provenance.md` を参照してください）。
 
+## TapeOS用S-OSラッパー
+
+主人公が開発の息抜きに S-OS のゲームで遊ぶ為の改造として、S-OS の
+システムコール規約を TOS 上に翻訳する自作モジュール群を暫定公開して
+います。**S-OS 本体は権利上の理由により含めていません**（利用者が
+別途用意する前提です）。公開に含まれるのは自作部分のみです。
+
+- `SOSCRN`：画面・キーボード系コールの TOS 実装
+  （[docs/programs/soscrn.md](docs/programs/soscrn.md)）
+- `SOSFIL`：ファイル系コールの TOS 実装。コールレベル翻訳のみで
+  物理フォーマット互換は行わず、名前変換規則で TOSD ファイルに
+  対応付けます（[docs/programs/sosfil.md](docs/programs/sosfil.md)）。
+  検証用自作テストバイナリ `SOSTST` も併録しています。
+
+どちらも単体実証の段階で、本格的な互換レイヤ（シェル退避を伴う
+ローダー方式）は今後の課題です。
+
 ## ライセンスとクレジット
 
 - 本リポジトリのコードは **MIT License** です（`LICENSE`）。

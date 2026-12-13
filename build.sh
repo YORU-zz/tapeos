@@ -155,6 +155,8 @@ PASMO="$PASMO" python3 tools/mkreloc.py tapeos.z80 machine_x1.inc \
 "$PASMO" src/mktape_mz80b.z80 build/mktape-mz80b.bin
 "$PASMO" src/mktape_mz80k.z80 build/mktape-mz80k.bin
 "$PASMO" src/soscrn.z80 build/soscrn.bin build/soscrn.lst
+"$PASMO" src/sosfil.z80 build/sosfil.bin build/sosfil.lst
+"$PASMO" src/sostst.z80 build/sostst.bin build/sostst.lst
 "$PASMO" src/awk.z80 build/awk.bin build/awk.lst
 "$PASMO" src/sed.z80 build/sed.bin build/sed.lst
 "$PASMO" src/grep.z80 build/grep.bin build/grep.lst
@@ -328,6 +330,8 @@ python3 tools/putfiles.py build/shell.d88 --fs1 \
     build/mktosd.bin MKTOSD 0x4000 \
     build/mktape.bin MKTAPE 0x4000 \
     build/soscrn.bin SOSCRN 0x4000 \
+    build/sosfil.bin SOSFIL 0x4000 \
+    build/sostst.bin SOSTST 0x8000 \
     src/scalc.scm SCALC.SCM 0
 python3 tools/mkd88.py build/bootstub.bin build/fd.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles.py build/fd.d88 --fs1 \

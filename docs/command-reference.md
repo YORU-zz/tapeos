@@ -187,6 +187,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 | MKTOSD | 起動可能FDの作成（源ディスクから複写） | shell.d88、fd.d88 | [programs/mktosd.md](programs/mktosd.md) |
 | MKTAPE | 起動可能テープの作成（源ディスクから複写） | shell.d88、fd.d88 | [programs/mktape.md](programs/mktape.md) |
 | SOSCRN | S-OS画面・キーコールのTOS実装（X1専用） | shell.d88 | [programs/soscrn.md](programs/soscrn.md) |
+| SOSFIL | S-OSファイルコールのTOS実装（X1専用） | shell.d88 | [programs/sosfil.md](programs/sosfil.md) |
 | HELP | 詳細ヘルプ（X1専用） | ep56.d88 | [programs/help.md](programs/help.md) |
 | KANJI | 漢字表示デモ（X1専用） | font.d88、ep56.d88 | [programs/kanji.md](programs/kanji.md) |
 | EP56TEST | IOCS 診断テスト（X1専用） | ep56.d88 | [programs/ep56test.md](programs/ep56test.md) |
@@ -232,8 +233,13 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 
 ### SOSCRN：S-OS画面・キーコールのTOS実装
 
-- 主人公が開発の息抜きに S-OS のゲームで遊ぶ為の改造の第一歩です。S-OS 本体は含まず、画面・キーボード系システムコール（固定ジャンプテーブル `0x1Fxx`／`0x20xx` 帯）を TOS IOCS 上に翻訳する自作モジュールです。`g 4000` で対話デモ（MPRNT／LOC／GETL／INKEY 等）、`g 4000 t` でキー待ちなしのテストモードが走ります。テーブル帯は核と重なるため設置前に退避・終了時に復元し、セッション中のファイル入出力はできません。X1専用。
+- 主人公が開発の息抜きに S-OS のゲームで遊ぶ為の改造の第一歩です。S-OS 本体は含まず、画面・キーボード系システムコール（固定ジャンプテーブル `0x1Fxx`／`0x20xx` 帯）を TOS IOCS 上に翻訳する自作モジュールです。`g 4000` で対話デモ（MPRNT／LOC／GETL／INKEY 等）、`g 4000 t` でキー待ちなしのテストモードが走ります。テーブル帯は核と重なるため設置前に退避・終了時に復元し、ファイル系コールは未対応スタブで、ファイル担当は SOSFIL です。X1専用。
 - 詳細：[programs/soscrn.md](programs/soscrn.md)
+
+### SOSFIL：S-OSファイルコールのTOS実装
+
+- 主人公が開発の息抜きに S-OS のゲームで遊ぶ為の改造の第二歩です。S-OS 本体は含まず、ファイル系システムコール（`#FILE`／`#ROPEN`／`#RDD`／`#WOPEN`／`#WRD`／`#DIR`／`#FCB` 等）を TOSD／FS1 上にコールレベル翻訳する自作モジュールです。物理フォーマット互換は行わず、名前変換規則で TOSD ファイルに対応付けます。`g 4000`／`g 4000 t` でサンプル（自作テストバイナリ SOSTST の名前指定ロード・実行、保存→読戻し往復、ディレクトリ取得）が走ります。入口 `0x4003` は SOSCRN 等が設置済みのテーブルへファイル系だけを差す差し込み形式です。X1専用。
+- 詳細：[programs/sosfil.md](programs/sosfil.md)
 
 ### HELP：詳細ヘルプ
 

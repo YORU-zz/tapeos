@@ -1,0 +1,20 @@
+; sostst.z80 - self-made S-OS test program (roadmap 53).
+;
+; No rights-clean S-OS game binary was available to bundle,
+; so the file-call acceptance test uses this substitute,
+; written purely to the S-OS call convention (absolute
+; CALLs into the 0x1Fxx jump table, org 0x8000): it prints
+; a banner through #MPRNT, marks the status block, and
+; returns to its caller.  SOSFIL loads it by name from
+; TOSD through #FILE / #ROPEN / #RDD and calls the
+; execution address #ROPEN reported in #EXADR.
+
+        org     08000h
+        jp      sostst_start
+        db      "SOSTST-SIG"
+sostst_start:
+        call    01fe2h                  ; #MPRNT
+        db      "SOSTST RUNS", 00dh, 00ah, 0
+        ld      a, 1
+        ld      (0e68eh), a             ; STATUS + 14
+        ret
