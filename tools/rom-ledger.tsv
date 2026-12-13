@@ -2,7 +2,7 @@ path	sha256	provenance	license	source
 images/calc.d88	fad5c94b19bff12eda02739c6deae378bda15b922137d8a8d1c213b067768b3e	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 images/disasm.d88	6fe2261c703286e654c214517362593d297792cad6403a9c7d8be9d36734a51c	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 images/edas.d88	ee872782e6f6c47550f55d622e8498157218f2275f858ebf28e920f5b0e1d3ee	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
-images/ep56.d88	256cb297c51d0a6536fbdb104271e3858807310bbc645810e153f543bb06ba40	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
+images/ep56.d88	16e693469c34cf4301db7e4f54f99500e7213f0e09c53a3b74da720ab3e48f91	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 images/fd.d88	cbf019c9016db67b74ef5347cc3f1d7270e6064f0b8c9c3d93e99e86b863c531	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 images/font.d88	d720dc31b6efbb1fc801fa1e24b6ecdaa427d381b514921bc16a5e36a891a96d	本リポジトリのソースから生成したディスクイメージ。漢字グリフとして美咲フォントの BDF から tools/mkfont で変換したデータ（ファイル MISAKI8）を含む	MIT（グリフ部分は美咲フォントのライセンス条件に従います。misaki.txt を参照）	美咲フォント BDF（littlelimit.net、門真なむ氏）
 images/mdv.d88	872adc414bd5b552bb29fc042ce9a42441647cf4910cce01bd519a2b93ac61e6	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット。KJDICT として dict/kjdict-s.bin（GPL-2.0-or-later の別ライセンスデータ）を含みます	MIT（KJDICT 部分は GPL-2.0-or-later）	自家生成（辞書は skk-dev/dict 由来）
