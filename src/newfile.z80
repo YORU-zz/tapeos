@@ -1,0 +1,283 @@
+; newfile.z80 - NEWFILE: create a zero-size file
+; (TOSD program, load 0x4000). Roadmap 134.
+;
+; Reserves a directory entry ahead of time (the
+; hand-assembled disk workflow: secure the slot
+; first, fill it later). The entry records size 0,
+; load address 0x4000 and start = the data-area
+; start (the COPY zero-size convention: a zero-size
+; file owns no extent, so the start is never read).
+; No data space is allocated on any format.
+;
+; Run: R NEWFILE, then G 4000. NEWFILE asks for the
+; drive (0 = FD, 1 = RAMDISK; empty = FD), then
+; loops on "FILE?" prompts (empty line quits).
+;
+; Argument form (roadmap 82): G 4000 [0|1] NAME
+; [NAME ...]. A leading single-char "0"/"1" is the
+; drive (default FD) only when at least one name
+; follows it, so a lone "0"/"1" still creates a file
+; of that name on the FD. Each named file is created
+; with no prompt; a bad name, an existing name or a
+; full directory is reported and the remaining names
+; still run. With no arguments NEWFILE is fully
+; interactive, exactly as above.
+;
+; Native formats only (TOSD legacy / FS1 / RAMDISK)
+; through the shared fs1prog layer; foreign formats
+; are out of scope. A legacy medium is NOT migrated
+; (the REN rule): the entry is added to the legacy
+; directory as it stands (15 entries). A disk whose
+; FS1 index fails the guards (fs_mode 2) is refused:
+; run REBUILD first. An existing name is never
+; overwritten.
+;
+; Assemble from the tapeos/ directory (INCLUDE is
+; CWD-relative). Machine variants (newfile_mz80b.z80
+; etc.) define NEWFILE_MZ to switch the IOCS table
+; to 0xC400.
+
+        IF      DEFINED NEWFILE_MZ
+IOCS_BASE       equ     0c400h
+        ELSE
+IOCS_BASE       equ     0e400h
+        ENDIF
+DIRBUF          equ     06800h
+IDXBUF          equ     06900h
+
+        org     04000h
+        jp      nf_main
+
+        include "src/fs1prog.inc"
+
+nf_main:
+        ld      hl, msg_banner
+        call    C_PRTMSG
+        call    na_start                ; argument mode?
+        jr      nc, nf_beg              ; yes: drive set
+        call    ask_drive               ; -> (fs_drv)
+        jp      c, nf_exit
+nf_beg:
+        call    fs_begin
+        jp      c, nf_notosd
+        ld      a, (fs_mode)
+        cp      2
+        jp      z, nf_damaged
+        ld      a, (na_on)
+        or      a
+        jp      nz, nf_aloop
+nf_loop:
+        ld      hl, msg_fileq
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 32
+        call    C_GETLIN
+        or      a
+        jp      z, nf_exit              ; empty line: quit
+        ld      hl, linebuf
+        call    nf_one
+        jp      nf_loop
+nf_exit:
+        ret
+
+; nf_one: hl = name text. Parse, refuse an existing
+; name, claim a free entry, write the zero-size
+; entry and save its directory block. Every outcome
+; is printed; the caller decides whether to loop.
+nf_one:
+        call    parse_name              ; -> NAMEBUF
+        jp      c, nf_badname
+        call    find_entry
+        jp      nc, nf_exists           ; never overwrite
+        call    find_free               ; hl = free entry
+        jp      c, nf_dirfull
+        ; name (10 bytes, space padded)
+        ex      de, hl                  ; de = entry
+        ld      hl, NAMEBUF
+        ld      bc, 10
+        ldir                            ; de = entry + 10
+        ; start = data-area start (no extent owned)
+        ld      hl, (fs_dstart)
+        ld      a, l
+        ld      (de), a
+        inc     de
+        ld      a, h
+        ld      (de), a
+        inc     de
+        ; size = 0
+        xor     a
+        ld      (de), a
+        inc     de
+        ld      (de), a
+        inc     de
+        ; load address = 0x4000
+        ld      a, 000h
+        ld      (de), a
+        inc     de
+        ld      a, 040h
+        ld      (de), a
+        call    dir_save_n              ; (dirblk) = its block
+        jp      c, nf_ioerr
+        call    flush_fd
+        call    prt_name
+        ld      hl, msg_created
+        jp      C_PRTMSG
+nf_badname:
+        ld      hl, msg_badname
+        jp      C_PRTMSG
+nf_exists:
+        call    prt_name
+        ld      hl, msg_exists
+        jp      C_PRTMSG
+nf_dirfull:
+        ld      hl, msg_dirfull
+        jp      C_PRTMSG
+nf_ioerr:
+        ld      hl, msg_ioerr
+        jp      C_PRTMSG
+nf_notosd:
+        ld      hl, msg_notosd
+        jp      C_PRTMSG
+nf_damaged:
+        ld      hl, msg_damaged
+        jp      C_PRTMSG
+
+; prt_name: print NAMEBUF trimmed, then a space.
+prt_name:
+        ld      hl, NAMEBUF
+        ld      b, 10
+pnm_lp:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, pnm_done
+        inc     hl
+        push    hl
+        push    bc
+        call    C_CONOUT
+        pop     bc
+        pop     hl
+        djnz    pnm_lp
+pnm_done:
+        ld      a, ' '
+        jp      C_CONOUT
+
+; ask_drive: print the prompt, read a line; (fs_drv)
+; = 0 for FD (also on an empty line) or 1 for
+; RAMDISK. carry = an invalid answer.
+ask_drive:
+        ld      hl, msg_driveq
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 4
+        call    C_GETLIN
+        ld      a, (linebuf)
+        or      a
+        jr      z, ad_fd                ; empty: FD
+        cp      '0'
+        jr      z, ad_fd
+        cp      '1'
+        jr      z, ad_rd
+        scf
+        ret
+ad_fd:
+        xor     a
+        ld      (fs_drv), a
+        ret
+ad_rd:
+        ld      a, 1
+        ld      (fs_drv), a
+        ret
+
+        include "src/arglib.inc"
+
+; --- argument mode (roadmap 82) ---
+
+; na_start: read the argument service. With at least
+; one argument: (na_on) = 1, a leading single-char
+; "0"/"1" argument becomes the drive (default FD)
+; when a name follows it, (na_idx) = the first file
+; argument, (na_cnt) = argc, and carry returns
+; clear. No arguments: carry set, and the caller
+; runs the interactive prompts.
+na_start:
+        call    get_argc                ; hl = argc
+        ld      a, l
+        or      a
+        scf
+        ret     z                       ; no args
+        ld      (na_cnt), a
+        ld      a, 1
+        ld      (na_on), a
+        xor     a
+        ld      (na_idx), a
+        ld      (fs_drv), a             ; default FD
+        ld      a, (na_cnt)
+        cp      2
+        jr      c, na_done              ; lone name: no drive
+        xor     a
+        call    arg_nth                 ; hl = argv[0]
+        ret     c                       ; (cannot happen)
+        ld      a, (hl)
+        cp      '0'
+        jr      z, na_maybedrv
+        cp      '1'
+        jr      nz, na_done
+na_maybedrv:
+        push    af                      ; the digit
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      z, na_isdrv             ; exactly "0"/"1"
+        pop     af
+        jr      na_done                 ; a file name
+na_isdrv:
+        pop     af
+        sub     '0'
+        ld      (fs_drv), a
+        ld      a, 1
+        ld      (na_idx), a
+na_done:
+        or      a                       ; carry clear
+        ret
+
+; nf_aloop: the argument-mode file loop. Every
+; remaining argument is a file name to create;
+; errors are reported per file and the loop goes on.
+nf_aloop:
+        ld      a, (na_idx)
+        ld      hl, na_cnt
+        cp      (hl)
+        jp      nc, nf_exit             ; no names left
+        call    arg_nth                 ; hl = the name
+        jp      c, nf_exit              ; (cannot happen)
+        call    nf_one
+        ld      a, (na_idx)
+        inc     a
+        ld      (na_idx), a
+        jr      nf_aloop
+
+msg_banner:
+        db      "NEWFILE - CREATE EMPTY FILE", 13, 10, 0
+msg_driveq:
+        db      "DRIVE (0=FD, 1=RAMDISK)? ", 0
+msg_fileq:
+        db      "FILE? ", 0
+msg_created:
+        db      "CREATED", 13, 10, 0
+msg_exists:
+        db      "ALREADY EXISTS", 13, 10, 0
+msg_badname:
+        db      "BAD NAME", 13, 10, 0
+msg_dirfull:
+        db      "DIRECTORY FULL", 13, 10, 0
+msg_notosd:
+        db      "NO TOSD DISK", 13, 10, 0
+msg_damaged:
+        db      "INDEX DAMAGED - RUN REBUILD", 13, 10, 0
+msg_ioerr:
+        db      "DISK ERROR", 13, 10, 0
+
+na_on:          db      0
+na_idx:         db      0
+na_cnt:         db      0
+linebuf:        ds      40

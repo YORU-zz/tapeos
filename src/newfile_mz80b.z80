@@ -1,0 +1,6 @@
+; newfile - MZ80B target: the same source with
+; the IOCS table switched to this machine's address (the
+; EDAS pattern). Assemble from the tapeos/ directory.
+NEWFILE_MZ      equ     1
+
+        include "src/newfile.z80"

@@ -83,6 +83,7 @@ SIZE build/ksced.bin 10239
 SIZE build/tar.bin 14336
 SIZE build/copy.bin 10240
 SIZE build/ren.bin 12288
+SIZE build/newfile.bin 10240
 SIZE build/cat.bin 2048
 SIZE build/more.bin 2048
 SIZE build/less.bin 2048
@@ -109,6 +110,7 @@ HASH 0bfe17e1f3a18a54ee1477c4b04aa749474818f9677e569f373690aaf4ce27de build/capd
 HASH e13b34f3e269af19c40c8bdf9b34d52fccf1b91e95717ff170aeea30ffb73d68 build/tar.bin
 HASH d63c6a2d98750d449e23562ffc83aa92aa8185b008da681d73b02b6da8997248 build/copy.bin
 HASH a82c5f6c2f9035910eb1bde5df2d89459de4afe4e441f14945fa4634633bad96 build/ren.bin
+HASH c6f69a75f48b137c9856f49f6f524d160e3e7a2de1e3f7bb61393ebce497ca5d build/newfile.bin
 HASH 2e3327476754564534035af543da516f682e5932896eae2c2e062b152b3a0433 build/cat.bin
 HASH e85fa2a43908ea7ea685685aade6964f7c0328d6d774eb71724df3b96b227cc7 build/more.bin
 HASH e8615edccbc352c6ccc570e22ecd2dd9282e4e2dd285ec71b5b2937ed4ca2f29 build/less.bin

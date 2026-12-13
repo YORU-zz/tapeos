@@ -230,6 +230,16 @@ n = os.path.getsize("build/ren.bin")
 assert n <= 0x3000, f"ren.bin too big: {n}"
 print(f"ren.bin: {n} bytes (cap 12288) PASS")
 PYEOF
+# NEWFILE (roadmap 134, zero-size file creation): the
+# binary must stay below the DIRBUF/IDXBUF seats at
+# 0x6800/0x6900 (load 0x4000, cap 0x2800).
+"$PASMO" src/newfile.z80 build/newfile.bin build/newfile.lst
+python3 - <<'PYEOF'
+import os
+n = os.path.getsize("build/newfile.bin")
+assert n <= 0x2800, f"newfile.bin too big: {n}"
+print(f"newfile.bin: {n} bytes (cap 10240) PASS")
+PYEOF
 "$PASMO" src/rmm.z80 build/rmm.bin build/rmm.lst
 "$PASMO" src/blink.z80 build/blink.bin build/blink.lst
 "$PASMO" src/keymon.z80 build/keymon.bin build/keymon.lst
@@ -443,6 +453,7 @@ tools/putfiles build/fd.d88 --fs1 \
     build/tar.bin TAR 0x4000 \
     build/copy.bin COPY 0x4000 \
     build/ren.bin REN 0x4000 \
+    build/newfile.bin NEWFILE 0x4000 \
     build/argtest.bin ARGTEST 0x4000
 tools/mkd88 build/bootstub.bin build/mced.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/mced.d88 --fs1 \

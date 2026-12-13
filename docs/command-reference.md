@@ -175,7 +175,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 
 ## 第2部：ディスクプログラム（ファイル・メディア系）
 
-いずれも TOSD プログラムで、起動は `r 名前` → `g 4000`（0x4000 配置）です。ファイル・メディア系の 10 つ（DEL／REBUILD／FDIR／FCOPY／FNEW／MKTOSD／MKTAPE／TAR／COPY／REN）は `g 4000` の後にコマンドライン引数を付けられます（引数なしの起動は従来どおり対話形式です）。
+いずれも TOSD プログラムで、起動は `r 名前` → `g 4000`（0x4000 配置）です。ファイル・メディア系の 11 つ（DEL／REBUILD／FDIR／FCOPY／FNEW／MKTOSD／MKTAPE／TAR／COPY／REN／NEWFILE）は `g 4000` の後にコマンドライン引数を付けられます（引数なしの起動は従来どおり対話形式です）。
 
 | プログラム | 用途 | 収録 | 詳細 |
 |---|---|---|---|
@@ -189,6 +189,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 | TAR | ustar アーカイブの作成・一覧・展開（LZRC 圧縮対応） | shell.d88、fd.d88 | [programs/tar.md](programs/tar.md) |
 | COPY | TOSD ファイルのドライブ間複写と FD 丸ごと複写 | shell.d88、fd.d88、uni.d88 | [programs/copy.md](programs/copy.md) |
 | REN | ファイル名変更（TOSD／RAMDISK／CP/M／FAT12／Hu-BASIC） | fd.d88 | [programs/ren.md](programs/ren.md) |
+| NEWFILE | サイズ0ファイルの作成（TOSD／RAMDISK） | fd.d88 | [programs/newfile.md](programs/newfile.md) |
 | SOSCRN | S-OS画面・キーコールのTOS実装（X1専用） | shell.d88 | [programs/soscrn.md](programs/soscrn.md) |
 | SOSFIL | S-OSファイルコールのTOS実装（X1専用） | shell.d88 | [programs/sosfil.md](programs/sosfil.md) |
 | SOSWRAP | TapeOS用S-OSラッパー（互換レイヤ＋ローダー、X1専用） | shell.d88 | [programs/soswrap.md](programs/soswrap.md) |
@@ -242,6 +243,11 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 
 - `r ren` → `g 4000 [0|1] 旧名 新名 [Y]`（ドライブは 0=FD、1=RAMDISK。`Y` は CP/M 形式の書込み確認の先行回答）。引数規約適合、引数なしは対話形式（DRIVE?／OLD NAME?／NEW NAME?）。FD は形式を自動判定し、TOSD 旧形式／FS1 に加え CP/M（ユーザー領域・属性ビット保持）／FAT12（サブディレクトリ内改名可）／Hu-BASIC（ファイル型不変）も改名できます。ディレクトリ情報だけを書き換え、内容・サイズ・日時・ロードアドレスは不変です。同名宛先への上書きはせず、判定できない形式・空き目次破損（モード2）は変更せずに拒否します。付随ファイル不要。
 - 詳細：[programs/ren.md](programs/ren.md)
+
+### NEWFILE：サイズ0ファイルの作成
+
+- `r newfile` → `g 4000 [0|1] 名前 ...`（ドライブは 0=FD、1=RAMDISK。先頭の `0`/`1` がドライブになるのは名前が続く場合のみで、`g 4000 1` は「1」という名前のファイルを FD に作ります）。引数規約適合、引数なしは対話形式（DRIVE?／FILE? の繰り返し、空行で終了）。ディレクトリエントリだけを予約し、データ領域は確保しません（サイズ0・ロードアドレス 0x4000）。対応はネイティブ形式（TOSD 旧形式／FS1／RAMDISK）のみで、旧形式は FS1 へ移行せず旧目録のまま作成します。同名ファイルがある場合は上書きせず失敗し、目録満杯（旧形式15件／FS1 127件）・空き目次破損（モード2）も変更せずに拒否します。付随ファイル不要。
+- 詳細：[programs/newfile.md](programs/newfile.md)
 
 ### MKTOSD：起動可能FDの作成
 
@@ -546,7 +552,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 
 | ディスク | 収録物 |
 |---|---|
-| fd.d88 | TOSBODY、DEL、REBUILD、FDIR、FCOPY、FNEW、MKTOSD、MKTAPE、TAR、COPY、REN |
+| fd.d88 | TOSBODY、DEL、REBUILD、FDIR、FCOPY、FNEW、MKTOSD、MKTAPE、TAR、COPY、REN、NEWFILE |
 | font.d88 | TOSBODY、MISAKI8（フォントファイル）、KANJI |
 | ep56.d88 | TOSBODY、EP56TEST、HELP、KANJI |
 | dev.d88 | TOSBODY、EDAS |
