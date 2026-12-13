@@ -1,6 +1,6 @@
 /* rhdbg.c - RHDBG: the host-side upper layer of the
    two-layer remote debugger (roadmap 26), in SmallC.
-   It speaks RDP/1 (see remote-debug-protocol.md) to
+   It speaks RDXP/1 (see remote-debug-protocol.md) to
    RSTUB on the target machine, over IOCS SIN/SOUT.
 
    Language choice (see debugger-ep56.md for the full

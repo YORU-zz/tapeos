@@ -1,4 +1,4 @@
-; rhio.z80 - RHIO: the host program's RDP/1 frame
+; rhio.z80 - RHIO: the host program's RDXP/1 frame
 ; layer (roadmap 26). The TinyBASIC upper layer
 ; (rhdbg.tb) is the debugger - command loop,
 ; operation sequencing, decisions, formatting -

@@ -2,7 +2,7 @@
    two-layer remote debugger (roadmap 26), written in
    TinyBASIC as in the fiction (ep.56: the upper layer
    ran on the MBC-55 host in TinyBASIC).
-   It speaks RDP/1 (see remote-debug-protocol.md) to
+   It speaks RDXP/1 (see remote-debug-protocol.md) to
    RSTUB on the target machine, over IOCS SIN/SOUT.
 
    Division of labour, shaped by two measured walls:

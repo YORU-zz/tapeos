@@ -7,7 +7,7 @@
 ; borrowing are RDBG's, unchanged in discipline. What is
 ; new is the control channel: instead of a local prompt,
 ; the stub speaks the framed serial protocol of
-; ../remote-debug-protocol.md (RDP/1) over the IOCS
+; ../remote-debug-protocol.md (RDXP/1) over the IOCS
 ; SIN/SOUT/SPOLL entries (28/29/30, roadmap 26 phase 1).
 ;
 ; The stub NEVER touches the screen: it has no console
@@ -139,7 +139,7 @@ cmd_ping:
         ld      (tx_len), a
         jp      reply_ok
 ping_id:
-        db      "RD", 001h              ; "RD" + RDP version
+        db      "RD", 001h              ; "RD" + RDXP version
 
 cmd_read:
         ld      hl, (rxbuf)             ; address
