@@ -1,0 +1,4 @@
+; tar - PC88 target: the IOCS table is at the same
+; 0xE400 as X1, so this is the plain source (the DEL
+; pattern keeps a named variant per machine).
+        include "src/tar.z80"

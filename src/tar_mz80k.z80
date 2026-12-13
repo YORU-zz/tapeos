@@ -1,0 +1,6 @@
+; tar - MZ80K target: the same source with the IOCS
+; table switched to this machine's address (the DEL
+; pattern).  Assemble from the tapeos/ directory.
+TAR_MZ          equ     1
+
+        include "src/tar.z80"

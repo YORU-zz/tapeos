@@ -80,6 +80,7 @@ SIZE build/edasr.bin 9215
 SIZE build/newasm.bin 10239
 SIZE build/sced.bin 10239
 SIZE build/ksced.bin 10239
+SIZE build/tar.bin 14336
 HASH e92fa92faf7d745089408bfea84b11f7ebdc3c09de3af32ec6c2d8d1b1aeee3e build/fdir.bin
 HASH 0984e6941aa3f417e00f0d8db593c8815d4e4b578ecd20fb1d838748c85b7769 build/fcopy.bin
 HASH 91944cb2f2c4c87f6f75f3f0a0fc287543ff6bc1ffb03c1052a2db8860f55f7d build/fnew.bin
@@ -98,3 +99,4 @@ HASH c7c139b2c7cde4c0f75204773c50ddba7fa836ce22ce8a9bd4ac6941ff1bddd7 build/cpmw
 HASH 8c97ccff0ff7556df179ae2bbc93ddc1a50511a1eb80e64ac06c357ebe46292d build/cpmgst.bin
 HASH 652db18de22e2ff56fef4266691f1aba43f6f9280dfd21926d895e54d54a9f64 build/gramon.bin
 HASH 5e3b0e36596cdc3b3ce9383bae4c58f7472d00f4a99e0957143c4eb38386d933 build/gramoff.bin
+HASH e13b34f3e269af19c40c8bdf9b34d52fccf1b91e95717ff170aeea30ffb73d68 build/tar.bin

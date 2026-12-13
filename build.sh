@@ -78,6 +78,9 @@
 #                     (TOSD program, load 0x4000; roadmap 86)
 #   gramoff.bin       GRAMOFF hide the graphics plane
 #                     (TOSD program, load 0x4000; roadmap 86)
+#   tar.bin           TAR ustar archiver with LZRC profile 0
+#                     compression (TOSD program, load 0x4000;
+#                     roadmap 85; codec in src/lzrc.inc)
 #   tapeos.d88        bootable disk image of the M1 program
 #   shell.d88         bootable disk image of the shell
 #   mced.d88          bootable shell disk with the MCED program file
@@ -184,6 +187,15 @@ PYEOF
 "$PASMO" src/sed.z80 build/sed.bin build/sed.lst
 "$PASMO" src/grep.z80 build/grep.bin build/grep.lst
 "$PASMO" src/wc.z80 build/wc.bin build/wc.lst
+# TAR (roadmap 85): ustar + LZRC; the binary must stay
+# below the DIRBUF/IDXBUF seats at 0x7800/0x7900.
+"$PASMO" src/tar.z80 build/tar.bin build/tar.lst
+python3 - <<'PYEOF'
+import os
+n = os.path.getsize("build/tar.bin")
+assert n <= 0x3800, f"tar.bin too big: {n}"
+print(f"tar.bin: {n} bytes (cap 14336) PASS")
+PYEOF
 "$PASMO" src/rmm.z80 build/rmm.bin build/rmm.lst
 "$PASMO" src/blink.z80 build/blink.bin build/blink.lst
 "$PASMO" src/keymon.z80 build/keymon.bin build/keymon.lst
@@ -332,6 +344,7 @@ python3 tools/putfiles.py build/shell.d88 --fs1 \
     src/VEG.TXT VEG.TXT 0 \
     build/wc.bin WC 0x4000 \
     src/KANJI.TXT KANJI.TXT 0 \
+    build/tar.bin TAR 0x4000 \
     build/rmm.bin RMM 0x4000 \
     build/blink.bin BLINK 0x4000 \
     build/keymon.bin KEYMON 0x4000 \
@@ -363,6 +376,7 @@ python3 tools/putfiles.py build/fd.d88 --fs1 \
     build/fnew.bin FNEW 0x4000 \
     build/mktosd.bin MKTOSD 0x4000 \
     build/mktape.bin MKTAPE 0x4000 \
+    build/tar.bin TAR 0x4000 \
     build/argtest.bin ARGTEST 0x4000
 python3 tools/mkd88.py build/bootstub.bin build/mced.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles.py build/mced.d88 --fs1 \

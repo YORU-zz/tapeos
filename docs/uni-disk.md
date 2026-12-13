@@ -42,6 +42,7 @@ RAMDISK や別ディスク併用がおすすめです。
   `images/tinybasic.d88`、`images/mced.d88`、`images/shell.d88`
   （SCALC）、`images/yahbi.d88`、`images/rdbg.d88`、
   `images/prt.d88` を使ってください。
+- **TAR**（約48ブロック）：容量不足のため。`images/shell.d88`／`images/fd.d88` を使ってください。
 - **KSCED＋KJOVL＋KJDICT**（約232ブロック）：漢字表示には
   MISAKI8（247ブロック）も必要なため、MDV の漢字表示と
   両立しません。日本語編集は `images/mdv.d88`（KSCED＋辞書入り）

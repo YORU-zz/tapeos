@@ -49,6 +49,7 @@
 | [fnew.md](fnew.md) | FNEW：外来ディスクの新規フォーマット |
 | [mktosd.md](mktosd.md) | MKTOSD：起動可能FDの作成 |
 | [mktape.md](mktape.md) | MKTAPE：起動可能テープの作成 |
+| [tar.md](tar.md) | TAR：ustar アーカイバ（LZRC 圧縮対応） |
 | [soscrn.md](soscrn.md) | SOSCRN：S-OS画面・キーコールのTOS実装 |
 | [sosfil.md](sosfil.md) | SOSFIL：S-OSファイルコールのTOS実装 |
 | [soswrap.md](soswrap.md) | SOSWRAP：TapeOS用S-OSラッパー（互換レイヤ＋ローダー） |
