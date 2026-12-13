@@ -471,7 +471,8 @@ tools/putfiles build/smallc.d88 --fs1 \
     src/calc.c CALC.C 0x8000 \
     src/game.c GAME.C 0x8000 \
     src/scm.c SCM.C 0x8000 \
-    src/fio.c FIO.C 0x8000
+    src/fio.c FIO.C 0x8000 \
+    src/lit.c LIT.C 0x8000
 tools/mkd88 build/bootstub.bin build/yahbi.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/yahbi.d88 --fs1 \
     build/yahbi-x1.tosr TOSBODY 0x2000 \

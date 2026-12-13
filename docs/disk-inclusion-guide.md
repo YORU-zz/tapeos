@@ -78,7 +78,7 @@
 
 | コマンド | 必要ファイル | 無い場合の縮小動作 |
 |---|---|---|
-| SCC / SCI | SCC（0x4000）、SCI（0x4000）＋SCIOVL / SCIOVL2 / SCIOVL3（各 0xC800、SCI 対話モード用）。プログラム機能用に SCMCORE（0x9000、Scheme 呼び出し）と CFIO（0x9000、ファイル入出力）は相互排他。サンプル FIB.C 等（0x8000 記録） | CFIO が無いと `fopen` が 0 を返す（止まらない）。両方使うプログラムでは Scheme 側が優先され `fopen` は 0 |
+| SCC / SCI | SCC（0x4000）、SCI（0x4000）＋SCIOVL / SCIOVL2 / SCIOVL3（各 0xC800、SCI 対話モード用）。プログラム機能用に SCMCORE（0x9000、Scheme 呼び出し）と CFIO（0x9000、ファイル入出力）は相互排他。サンプル FIB.C 等（0x8000 記録） | CFIO が無いと `fopen` が 0 を返す（止まらない）。SCMCORE が無いと `scmeval`／`scmcall` が 0、`scmerr()` が 251 を返す（止まらない）。両方使うプログラムでは Scheme 側が優先され `fopen` は 0 |
 | TBC / TBI | TBC（0x4000）、TBI（0x4000）＋TBIOVL（0xC800、対話基盤）＋TBIOVL2（0x7000、編集モード等）。SCMCORE／CFIO は SCC 側と同じ。サンプル FIB.TB 等 | 従来形は TBIOVL なしでも動作。対話モードで TBIOVL が無いとエラー7。TBIOVL2 が無いと該当コマンドだけ `NG`。SCMCORE が無いと Scheme 関数は 0、`scmerr()` は 251 |
 | YAHBI | YAHBI（0x4000）。任意：SCMCORE（0x9000、SEVAL／SCALL 用） | SCMCORE が無くても全機能動作。SEVAL／SCALL は 0、`SCMERR` は 251 |
 

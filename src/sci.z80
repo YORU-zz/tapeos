@@ -131,8 +131,7 @@ drv_run:
         call    drv_find_src
         call    sci_register
         call    drv_okprint
-        call    ORIGIN                  ; run the module
-        ret
+        jp         ORIGIN                  ; run the module
 drv_int:
         call    drv_find_src
         call    load_ovl
@@ -478,8 +477,7 @@ jit_seek:
         call    js_walk                 ; sets (js_target)
         ld      a, 1
         ld      (js_stop), a
-        call    js_walk                 ; stops at the item
-        ret
+        jp         js_walk                 ; stops at the item
 
 js_walk:
         xor     a
@@ -604,7 +602,7 @@ js_params:
         ld      (js_open), a
         ld      a, ')'
         ld      (js_close), a
-        jp      js_skip
+        jr      js_skip
 
 ; js_skip: the current token is the opening token held
 ; in (js_open); consume tokens through the matching
@@ -637,8 +635,7 @@ js_skd:
         dec     a
         ld      (js_depth), a
         jr      nz, js_sklp
-        call    lex
-        ret
+        jp         lex
 
 ; ---- SCI driver variables ----
 jit_idx: db     0

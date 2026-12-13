@@ -374,7 +374,7 @@ dir_begin:
         ld      (fs_mode), a
         xor     a
         ld      (dirblk), a
-        jp      dir_load_n
+        jr      dir_load_n
 
 ; find_entry: (find_name) -> 10-byte name. Returns HL =
 ; entry pointer in DIRBUF (its block stays loaded) and
@@ -387,8 +387,20 @@ find_entry:
         call    dir_load_n
         ret     c
 fe_blk:
+        ; block 0 carries the 16-byte header (15 entries);
+        ; later blocks hold 16 entries from offset 0 (the
+        ; fs_core fe_ptrs rule). Roadmap 106: this loop
+        ; used the block-0 shape for every block, so the
+        ; 16th, 32nd, ... file was never found.
+        ld      a, (dirblk)
+        or      a
+        jr      nz, fe_p2
         ld      hl, DIRBUF + 16
         ld      b, 15
+        jr      fe_lp
+fe_p2:
+        ld      hl, DIRBUF
+        ld      b, 16
 fe_lp:
         ld      a, (hl)
         or      a
@@ -870,7 +882,7 @@ ppl_inc:
         call    pp_skipsp
         ld      a, (hl)
         cp      '"'
-        jp      nz, pp_syn
+        jr      nz, pp_syn
         inc     hl
         ld      de, incname
         ld      b, 15
@@ -879,12 +891,12 @@ ppl_iq:
         cp      '"'
         jr      z, ppl_id
         or      a
-        jp      z, pp_syn
+        jr      z, pp_syn
         ld      (de), a
         inc     hl
         inc     de
         djnz    ppl_iq
-        jp      pp_syn
+        jr      pp_syn
 ppl_id:
         xor     a
         ld      (de), a
@@ -919,7 +931,7 @@ ppl_nd:
         ld      (de), a
         ld      a, b
         cp      15
-        jp      z, pp_syn               ; empty name
+        jr      z, pp_syn               ; empty name
         call    pp_skipsp
         ld      (pp_ptr), hl            ; replacement starts here
         ; length: to NUL, trailing blanks trimmed
@@ -951,11 +963,11 @@ ppl_lz:
         ld      (pp_len), de
         ld      a, d
         or      a
-        jp      nz, pp_syn              ; replacement > 255
+        jr      nz, pp_syn              ; replacement > 255
         ld      a, e
         cp      32
-        jp      nc, pp_syn              ; replacement > 31 chars
-        jp      reg_macro
+        jr      nc, pp_syn              ; replacement > 31 chars
+        jr      reg_macro
 pp_syn:
         ld      a, E_PP
         jp      err
@@ -1206,15 +1218,15 @@ lx_strchk:
         jp      z, lx_charlit
         ; operators and punctuation
         cp      '='
-        jp      z, lx_eq
+        jr      z, lx_eq
         cp      '!'
-        jp      z, lx_ne
+        jr      z, lx_ne
         cp      '<'
         jp      z, lx_lt
         cp      '>'
         jp      z, lx_gt
         cp      '&'
-        jp      z, lx_amp
+        jr      z, lx_amp
         cp      '|'
         jp      z, lx_bar
         cp      '+'
@@ -1283,13 +1295,13 @@ lx_amp:
         jr      z, lx_aand
         call    rd_unget
         ld      a, '&'
-        jp      lx_single
+        jr      lx_single
 lx_and2:
         ld      a, T_AND
-        jp      lx_single
+        jr      lx_single
 lx_aand:
         ld      a, T_AAND
-        jp      lx_single
+        jr      lx_single
 lx_bar:
         call    rd_raw
         cp      '|'
@@ -1298,13 +1310,13 @@ lx_bar:
         jr      z, lx_aor
         call    rd_unget
         ld      a, '|'
-        jp      lx_single
+        jr      lx_single
 lx_or2:
         ld      a, T_OR
-        jp      lx_single
+        jr      lx_single
 lx_aor:
         ld      a, T_AOR
-        jp      lx_single
+        jr      lx_single
 lx_plus:
         call    rd_raw
         cp      '+'
@@ -1313,13 +1325,13 @@ lx_plus:
         jr      z, lx_aadd
         call    rd_unget
         ld      a, '+'
-        jp      lx_single
+        jr      lx_single
 lx_inc:
         ld      a, T_INC
-        jp      lx_single
+        jr      lx_single
 lx_aadd:
         ld      a, T_AADD
-        jp      lx_single
+        jr      lx_single
 lx_minus:
         call    rd_raw
         cp      '-'
@@ -1342,7 +1354,7 @@ lx_star:
         ld      (lx_two), a
         ld      a, '*'
         ld      (lx_one), a
-        jp      lx_op2
+        jr      lx_op2
 lx_pct:
         ld      a, '='
         ld      (lx_want), a
@@ -1350,7 +1362,7 @@ lx_pct:
         ld      (lx_two), a
         ld      a, '%'
         ld      (lx_one), a
-        jp      lx_op2
+        jr      lx_op2
 lx_caret:
         ld      a, '='
         ld      (lx_want), a
@@ -1358,7 +1370,7 @@ lx_caret:
         ld      (lx_two), a
         ld      a, '^'
         ld      (lx_one), a
-        jp      lx_op2
+        jr      lx_op2
 lx_lt:
         call    rd_raw
         cp      '<'
@@ -1630,12 +1642,17 @@ lx_hex_add:
         ld      (tokval), hl
         jr      lx_hex
 lx_hex_end:
-        jp      lx_num_end0
+        jr      lx_num_end0
 lx_hex_end2:
-        jp      lx_num_end0
+        jr      lx_num_end0
 
 ; escape: the char after a backslash is in A; returns the
-; escaped value in A.
+; escaped value in A. Roadmap 106: \0nnn (a '0' followed
+; by up to three octal digits; a bare \0 is NUL, as
+; before) and \xhh (one or two hex digits; \x with no
+; hex digit after it stays 'x' itself, as before). The
+; value is a byte: \0nnn past 0377 wraps modulo 256.
+; Preserves B (the string length in lx_string).
 lx_escape:
         cp      'n'
         jr      z, lxe_n
@@ -1644,7 +1661,9 @@ lx_escape:
         cp      'r'
         jr      z, lxe_r
         cp      '0'
-        jr      z, lxe_0
+        jr      z, lxe_oct
+        cp      'x'
+        jr      z, lxe_hex
         ret                             ; \\, \', \" and any
                                         ; other char = itself
 lxe_n:
@@ -1656,8 +1675,67 @@ lxe_t:
 lxe_r:
         ld      a, 13
         ret
-lxe_0:
-        xor     a
+; numeric escape: B = digits left, C = value so far,
+; D = base (8 or 16). A terminator (or a digit outside
+; the base, like 8/9 after \0) is pushed back.
+lxe_oct:
+        push    bc
+        ld      bc, 00300h
+        ld      d, 8
+        jr      lxe_lp
+lxe_hex:
+        push    bc
+        ld      bc, 00200h
+        ld      d, 16
+lxe_lp:
+        push    de
+        call    rd_raw                  ; preserves BC
+        pop     de
+        ld      e, a                    ; terminator candidate
+        cp      '0'
+        jr      c, lxe_end
+        cp      '9' + 1
+        jr      c, lxe_dig
+        and     0dfh                    ; fold a-f to A-F
+        cp      'A'
+        jr      c, lxe_end
+        cp      'F' + 1
+        jr      nc, lxe_end
+        sub     'A' - 10
+        jr      lxe_have
+lxe_dig:
+        sub     '0'
+lxe_have:
+        cp      d                       ; digit < base?
+        jr      nc, lxe_end
+        sla     c
+        sla     c
+        sla     c
+        bit     4, d                    ; base 16: one more
+        jr      z, lxe_add
+        sla     c
+lxe_add:
+        add     a, c
+        ld      c, a
+        djnz    lxe_lp
+        ld      a, c
+        pop     bc
+        ret
+lxe_end:
+        ld      a, e
+        call    rd_unget
+        ld      a, b                    ; \x with no hex
+        cp      2                       ; digit consumed is
+        jr      nz, lxe_retc            ; 'x' itself (the
+        ld      a, d                    ; pre-106 reading)
+        cp      16
+        jr      nz, lxe_retc
+        ld      a, 'x'
+        pop     bc
+        ret
+lxe_retc:
+        ld      a, c
+        pop     bc
         ret
 
 ; char literal: '\'' was consumed. One char (or escape),
@@ -1777,8 +1855,7 @@ e_w:
         ld      a, l
         call    e_b
         ld      a, h
-        call    e_b
-        ret
+        jp         e_b
 
 ; e_wm: emit HL as a word and mark the high byte as a
 ; relocation target. (Same: e_bm/e_b preserve AF.)
@@ -1786,14 +1863,13 @@ e_wm:
         ld      a, l
         call    e_b
         ld      a, h
-        call    e_bm
-        ret
+        jp         e_bm
 
 ; e_bm: emit the byte in A, marking its position.
 e_bm:
         ld      hl, (epc)
         call    bm_set
-        jp      e_b
+        jr      e_b
 
 ; bm_set: set the bitmap bit for image offset HL (the
 ; stub applies the bitmap from the image base, stub
@@ -2230,7 +2306,7 @@ p1_impl:
         ; namebuf already holds the name; tok is T_IDENT
         ld      a, (gk_base)
         ld      (gk_type), a
-        jp      p1_after_name
+        jr      p1_after_name
 p1_decl:
         ; pointer stars
         ld      a, (gk_base)
@@ -2245,11 +2321,11 @@ p1_star:
         add     a, 3
         ld      (gk_type), a
         call    lex
-        jp      p1_star
+        jr      p1_star
 p1_name:
         ld      a, (tok)
         cp      T_IDENT
-        jp      nz, p1_syn
+        jr      nz, p1_syn
 p1_after_name:
         call    lex                     ; token after the name
         ld      a, (tok)
@@ -2260,7 +2336,7 @@ p1_after_name:
 p1_gitem:
         ld      a, (gk_type)
         cp      2
-        jp      z, p1_type_err          ; void variable
+        jr      z, p1_type_err          ; void variable
         xor     a
         ld      (gk_arr), a
         ld      hl, 1
@@ -2271,18 +2347,18 @@ p1_gitem:
         call    lex
         ld      a, (tok)
         cp      T_NUM
-        jp      nz, p1_syn
+        jr      nz, p1_syn
         ld      hl, (tokval)
         ld      a, h
         or      l
-        jp      z, p1_syn               ; size must be >= 1
+        jr      z, p1_syn               ; size must be >= 1
         ld      (gk_elems), hl
         ld      a, 1
         ld      (gk_arr), a
         call    lex
         ld      a, (tok)
         cp      ']'
-        jp      nz, p1_syn
+        jr      nz, p1_syn
         call    lex
 p1_greg:
         call    reg_global
@@ -2292,10 +2368,10 @@ p1_greg:
         call    lex                     ; next declarator
         ld      a, (gk_base)
         ld      (gk_type), a
-        jp      p1_star
+        jr      p1_star
 p1_gend:
         cp      ';'
-        jp      nz, p1_syn
+        jr      nz, p1_syn
 IF DEFINED SCI_BUILD
         ; roadmap 141: (tok_start) is the ';' token's
         ; start; the overlay closes the range(s) of the
@@ -2304,8 +2380,7 @@ IF DEFINED SCI_BUILD
         or      a
         call    nz, OVL_RNG_GREC
 ENDIF
-        call    lex
-        ret
+        jp         lex
 p1_syn:
         ld      a, E_SYNTAX
         jp      err
@@ -2317,12 +2392,12 @@ p1_type_err:
 ; (gk_type), array flag (gk_arr), count (gk_elems).
 reg_global:
         call    find_global
-        jp      nc, p1_dup
+        jr      nc, p1_dup
         call    find_func
-        jp      nc, p1_dup
+        jr      nc, p1_dup
         ld      a, (gcount)
         cp      GMAX
-        jp      nc, p1_big
+        jr      nc, p1_big
         call    gtab_ptr
         push    hl
         call    copy_name
@@ -2394,7 +2469,7 @@ p1_func:
         jr      nc, p1f_have
         ld      a, (fcount)
         cp      FMAX
-        jp      nc, p1_big
+        jr      nc, p1_big
         call    ftab_ptr
         ld      (gk_fptr), hl
         call    copy_name
@@ -2588,8 +2663,7 @@ IF DEFINED SCI_BUILD
         or      a
         call    nz, OVL_RNG_FREC_IF
 ENDIF
-        call    lex
-        ret
+        jp         lex
 p1f_body:
         ; a second definition is an error
         ld      a, (gk_fidx)
@@ -2632,8 +2706,7 @@ IF DEFINED SCI_BUILD
         or      a
         call    nz, OVL_RNG_FREC
 ENDIF
-        call    lex                     ; past '}'
-        ret
+        jp         lex                     ; past '}'
 
 ; kr_assign: namebuf names a K&R parameter; set its
 ; ptypes entry to (gk_ptype). Unknown name is E_UNDEF.
@@ -3169,8 +3242,7 @@ er_pop:
         call    e_b                     ; POP DE
         djnz    er_pop
         ld      a, 0c9h
-        call    e_b                     ; RET
-        ret
+        jp         e_b                     ; RET
 er_zloop:
         db      036h, 0, 023h, 00bh, 078h, 0b1h, 020h, 0f8h
 ; er_argseq: the argument fetch for the runtime entry
@@ -3274,13 +3346,13 @@ p2_star:
 p2_name:
         ld      a, (tok)
         cp      T_IDENT
-        jp      nz, syn_err
+        jr      nz, syn_err
 p2_after_name:
         call    lex
         ld      a, (tok)
         cp      '('
-        jp      z, parse_function
-        jp      parse_global2
+        jr      z, parse_function
+        jr      parse_global2
 
 ; parse_global2: consume the rest of a global declaration
 ; (the first declarator's name/type are in namebuf /
@@ -3293,11 +3365,11 @@ pg2_lp:
         call    lex                     ; size
         ld      a, (tok)
         cp      T_NUM
-        jp      nz, syn_err
+        jr      nz, syn_err
         call    lex
         ld      a, (tok)
         cp      ']'
-        jp      nz, syn_err
+        jr      nz, syn_err
         call    lex
 pg2_nx:
         ld      a, (tok)
@@ -3320,14 +3392,13 @@ pg2_star:
 pg2_nm:
         ld      a, (tok)
         cp      T_IDENT
-        jp      nz, syn_err
+        jr      nz, syn_err
         call    lex
         jr      pg2_lp
 pg2_end:
         cp      ';'
-        jp      nz, syn_err
-        call    lex
-        ret
+        jr      nz, syn_err
+        jp         lex
 
 syn_err:
         ld      a, E_SYNTAX
@@ -3394,7 +3465,7 @@ parse_function:
         call    lex                     ; "(void)" form
         ld      a, (tok)
         cp      ')'
-        jp      nz, syn_err
+        jr      nz, syn_err
         jr      pf_pdone
 pf_plp:
         ; one parameter: [type] [*] name, or a K&R name.
@@ -3502,8 +3573,7 @@ pf_krend:
         jr      z, pf_body
         jr      pf_kr
 pf_proto:
-        call    lex
-        ret
+        jp         lex
 pf_body:
         ; frame size: the emit pass uses the value the
         ; measure pass stored at +28; the measure pass
@@ -3552,8 +3622,7 @@ pf_epi2:
         call    def_label
         ld      hl, pf_epi
         ld      b, 5
-        call    e_seq                   ; LD SP,IY/POP IY/RET
-        ret
+        jp         e_seq                   ; LD SP,IY/POP IY/RET
 pf_args_err:
         ld      a, E_ARGS
         jp      err
@@ -3686,8 +3755,7 @@ expect:
         ld      hl, tok
         cp      (hl)
         jp      nz, syn_err
-        call    lex
-        ret
+        jp         lex
 
 ; e_jz: emit "LD A,H / OR L / JP Z, label HL".
 e_jz:
@@ -3920,8 +3988,7 @@ pld_reg:
 pld_end:
         cp      ';'
         jp      nz, syn_err
-        call    lex
-        ret
+        jp         lex
 
 ; ---------------------------------------------------------------
 ; parse_stmt: the current token starts a statement.
@@ -3931,9 +3998,9 @@ parse_stmt:
         cp      '{'
         jp      z, parse_block
         cp      K_IF
-        jp      z, st_if
+        jr      z, st_if
         cp      K_WHILE
-        jp      z, st_while
+        jr      z, st_while
         cp      K_DO
         jp      z, st_do
         cp      K_FOR
@@ -3948,8 +4015,7 @@ parse_stmt:
         jr      z, st_empty
         jp      st_expr
 st_empty:
-        call    lex
-        ret
+        jp         lex
 
 st_if:
         call    lb_save
@@ -4566,7 +4632,7 @@ sq_ixde: db     0ddh, 0e5h, 0d1h, 019h
 
 ; parse_expr: assignment level (the full expression).
 parse_expr:
-        jp      parse_assign
+        jr      parse_assign
 
 ; parse_assign: conditional expression, then an optional
 ; assignment (right-associative).
@@ -4850,7 +4916,7 @@ pla_lp:
 
 parse_bin1:
         ld      a, 1
-        jp      parse_bin
+        jr      parse_bin
 
 ; parse_bin: precedence climbing over the binary levels
 ; | ^ & == != relational shift additive multiplicative
@@ -5102,9 +5168,9 @@ emit_op:
         cp      '|'
         jr      z, eo_or
         cp      '^'
-        jp      z, eo_xor
+        jr      z, eo_xor
         cp      T_EQ
-        jp      z, eo_eq
+        jr      z, eo_eq
         cp      T_NE
         jp      z, eo_ne
         cp      '<'
@@ -5228,11 +5294,11 @@ sq_sgn: db      0f5h, 0c1h, 079h, 0e6h, 4, 07h, 07h, 07h, 07h
 parse_unary:
         ld      a, (tok)
         cp      '-'
-        jp      z, pu_neg
+        jr      z, pu_neg
         cp      '!'
-        jp      z, pu_not
+        jr      z, pu_not
         cp      '~'
-        jp      z, pu_bnot
+        jr      z, pu_bnot
         cp      '+'
         jp      z, pu_plus
         cp      '&'
@@ -5367,7 +5433,7 @@ pu_paren:
         ; find (paren_pend) set
         ld      a, 1
         ld      (paren_pend), a
-        jp      parse_postfix
+        jr      parse_postfix
 pu_cast:
         cp      K_INT
         jr      z, puc_i
@@ -5471,7 +5537,7 @@ pps_ns:
         ld      (lv_valid), a
         xor     a
         ld      (lv_isarray), a
-        jp      ppf_lp
+        jr      ppf_lp
 ppf_inc:
         xor     a
         jr      ppf_id
@@ -5541,8 +5607,7 @@ pp_num:
         xor     a
         ld      (exprt), a              ; int (also for 'c')
         ld      (lv_valid), a
-        call    lex
-        ret
+        jp         lex
 pp_str:
         ld      a, 021h                 ; LD HL, literal
         call    e_b
@@ -5553,22 +5618,20 @@ pp_str:
         ld      (exprt), a
         xor     a
         ld      (lv_valid), a
-        call    lex
-        ret
+        jp         lex
 pp_id:
         ; function call (user function)?
         call    find_func
         jr      nc, pp_uf
         call    ext_lookup
-        jp      nc, pp_ef
+        jr      nc, pp_ef
         ; variable designator
         call    find_var2
-        jp      c, pp_undef
+        jr      c, pp_undef
         call    emit_addr               ; address into HL
         ld      a, 1
         ld      (lv_valid), a
-        call    lex
-        ret
+        jp         lex
 pp_uf:
         ld      (cf_fptr), hl
         ld      de, 18
@@ -5585,7 +5648,7 @@ pp_uf:
         call    lex
         cp      '('
         jp      nz, type_err
-        jp      parse_call
+        jr      parse_call
 pp_ef:
         ld      a, (cf_libid)
         cp      6
@@ -5596,7 +5659,7 @@ pp_ef:
         call    lex
         cp      '('
         jp      nz, type_err
-        jp      parse_call
+        jr      parse_call
 pp_printf:
         ld      a, 1
         ld      (cf_kind), a
@@ -5604,7 +5667,7 @@ pp_printf:
         call    lex
         cp      '('
         jp      nz, type_err
-        jp      parse_call
+        jr      parse_call
 pp_undef:
         ld      a, E_UNDEF
         jp      err
@@ -5739,7 +5802,7 @@ pc_fin_ext:
         ld      a, (pc_n)
         ld      hl, pc_nargs
         cp      (hl)
-        jp      nz, pc_args
+        jr      nz, pc_args
 pc_ext:
         ld      a, (pc_libid)
         call    mark_used
@@ -5749,7 +5812,7 @@ pc_ext:
 pc_printf2:
         ld      a, (pc_n)
         or      a
-        jp      z, pc_args              ; printf/scmcall need >= 1
+        jr      z, pc_args              ; printf/scmcall need >= 1
         dec     a
         ld      (pc_n2), a
         ld      a, (pc_libid)

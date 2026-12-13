@@ -188,7 +188,7 @@ newasm.bin、sced.bin、mced.bin など）とディスク／テープイメー�
 - `images/calc.d88` ― シェル起動ディスク＋ CALC／CALCCFG プログラムファイル、EMM プール用 EPOOL、EXCALC 標準モジュール、EXCSFX 副作用系特殊形式モジュール、EXCLAY レイアウト設定モジュールとサンプル（SAMPLE シート / SAMPLE.CSV）入り。起動後に `r calc` / `g 4000` で起動します
 - `images/prt.d88` ― シェル起動ディスク＋ PRT プログラムファイルとサンプル（PRTSMP.TXT / PRTSMP.BMP）入り。起動後に `r prt` / `g 4000` で起動し、ファイル名を聞かれるので印刷したいファイル名を入力します
 - `images/tinybasic.d88` ― シェル起動ディスク＋ TBC / TBI とサンプル（FIB.TB / CALC.TB / GAME.TB / SCM.TB / FIO.TB）、Scheme 組み込みコア SCMCORE と共通ファイルサービスモジュール CFIO 入り。起動後に `r tbc` / `g 4000` でコンパイル（SRC/OUT を聞かれます）、`r tbi` / `g 4000` で即実行できます
-- `images/smallc.d88` ― シェル起動ディスク＋ SCC / SCI とサンプル（FIB.C / CALC.C / GAME.C / SCM.C / FIO.C）、Scheme 組み込みコア SCMCORE とファイル入出力モジュール CFIO 入り。起動後に `r scc` / `g 4000` でコンパイル（SRC/OUT を聞かれます）、`r sci` / `g 4000` で即実行できます
+- `images/smallc.d88` ― シェル起動ディスク＋ SCC / SCI とサンプル（FIB.C / CALC.C / GAME.C / SCM.C / FIO.C / LIT.C）、Scheme 組み込みコア SCMCORE とファイル入出力モジュール CFIO 入り。起動後に `r scc` / `g 4000` でコンパイル（SRC/OUT を聞かれます）、`r sci` / `g 4000` で即実行できます
 - `images/yahbi.d88` ― YAHBI（Hu-BASIC 互換インタープリタ）の単体パッケージ。起動するとシェルを経ずにそのまま BASIC プロンプト（Ready）になります。SCMCORE とサンプル（FIB / GUESS）入り。`BYE` で YAHBI を再初期化します
 - `images/disasm.d88` ― シェル起動ディスク＋ DISASM プログラムファイル入り。起動後に `r disasm` / `g 4000` で逆アセンブルできます（SRC/BASE、またはメモリ範囲 FROM/TO、DATA 範囲、OUT を聞かれます）
 - `images/rdbg.d88` ― シェル起動ディスク＋ RDBG プログラムファイル入り。起動後に `r rdbg` / `g 4000` でデバッガが使えます（`L ファイル名` で対象を読み、`B`／`G`／`C`／`U`／`D`／`M`／`R`、`Q` でシェルへ戻ります。`g 4000 ファイル名` で対象を読み込んだ状態での起動も可能）
