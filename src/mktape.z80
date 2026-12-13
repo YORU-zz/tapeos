@@ -1,0 +1,917 @@
+; mktape.z80 - MKTAPE: make a bootable TapeOS cassette
+; tape on the machine (roadmap 95). Load 0x4000
+; (R MKTAPE, G 4000). The tape counterpart of MKTOSD
+; (roadmap 92): where MKTOSD copies a boot FD, MKTAPE
+; writes the bootable tape form (spec section 4) so a
+; tape user can make and exchange a real cassette.
+;
+; What is written, in order, as tape programs
+; (info block + data block each, spec 4.1):
+;
+;   X1:     TAPEOS  the service nucleus, load/exec
+;                   0x1C00 - the same form the host-made
+;                   images/tapeos.cmt carries. It is
+;                   produced on the machine from the
+;                   source disk's TOSBODY file: the
+;                   TOSR image is validated (trailer
+;                   magic + checksum + sizes, spec 5.3)
+;                   and relocated to the 0x1C00 page
+;                   with its bitmap, exactly as the
+;                   two-stage boot stub relocates it.
+;           SHELL   the CLI front (required), then
+;           EPOOL / GTLEDIT / MKTAPE itself when the
+;                   source disk carries them, at their
+;                   recorded load addresses.
+;   MZ-80B: TAPEOS  the resident nucleus image
+;                   0x0000..0x1FFF (the MZ boot form is
+;                   the flat nucleus; the FD carries no
+;                   TOSBODY on this machine), SHELL
+;                   (required, from the FD), MKTAPE
+;                   when present.
+;   MZ-80K: TAPEOS  the resident single image
+;                   0x1000..0x2FFF (this machine's shell
+;                   is one image and boots from tape),
+;                   then MKTAPE itself from memory, so
+;                   the tape can make the next one.
+;
+; The nucleus loads the SHELL front from the FD file
+; at boot (roadmap 163); the tape carries SHELL as
+; the second program for exchange and for T-loading.
+; That is the same shape as the host-made tapeos.cmt.
+;
+; Safety: nothing is written before the overwrite
+; confirmation (SURE (Y/N)?, or the argument form
+; G 4000 Y; the tape-insert ENTER is media handling
+; and always waits, the FCOPY rule). The write starts
+; with EJECT, the fresh-tape semantics of the shell S
+; command, so the recording replaces the tape content
+; from the head. Speed is whatever the running IOCS
+; writes: the IPL CMT boot reads the classic speed,
+; so run MKTAPE from the classic shell, not a 4800
+; build (spec 4.4).
+;
+; Verify: after writing, the tape is rewound (TCTRL
+; REW; on the MZ-80K, whose deck wiring has no REW,
+; the user rewinds and presses ENTER) and every
+; program is read back: name, size and load address
+; are checked against the table and the data block's
+; byte sum against the sum taken before writing.
+; The read-back lands in the staging area, so a
+; failed verify means re-running MKTAPE, not a
+; rewrite from staging.
+;
+; Machines: X1 / MZ-80B / MZ-80K (the tape targets).
+; PC-8801 has no tape IOCS (stubs), so there is no
+; PC88 variant; its medium maker is MKTOSD.
+; Variants define MKTAPE_MZ80B / MKTAPE_MZ80K.
+; Assemble from the tapeos/ directory.
+
+        IF      DEFINED MKTAPE_MZ80B
+IOCS_BASE       equ     0c400h
+        ELSE
+        IF      DEFINED MKTAPE_MZ80K
+IOCS_BASE       equ     0c400h
+        ELSE
+IOCS_BASE       equ     0e400h
+        ENDIF
+        ENDIF
+DIRBUF          equ     05800h
+IDXBUF          equ     05900h
+SECBUF          equ     05a00h
+STAGE           equ     06000h
+STAGE_END       equ     0c000h
+C_TINF          equ     IOCS_BASE + 3 * 10
+C_TDAT          equ     IOCS_BASE + 3 * 11
+C_TWINF         equ     IOCS_BASE + 3 * 12
+C_TWDAT         equ     IOCS_BASE + 3 * 13
+C_TCTRL         equ     IOCS_BASE + 3 * 14
+NPROG           equ     5       ; table capacity
+
+        org     04000h
+        jp      mk_main
+
+        include "src/fs1prog.inc"
+
+mk_main:
+        ld      hl, msg_banner
+        call    C_PRTMSG
+        xor     a
+        ld      (mk_sure), a
+        ld      (mk_nprog), a
+        call    get_argc
+        or      a
+        jp      z, mk_build
+        xor     a
+        call    arg_nth
+        jp      c, mk_build
+        ld      a, (hl)
+        cp      'Y'
+        jp      z, mk_sure1
+        cp      'y'
+        jp      nz, mk_build
+mk_sure1:
+        ld      a, 1
+        ld      (mk_sure), a
+mk_build:
+        ld      hl, STAGE
+        ld      (stage_ptr), hl
+        IF      DEFINED MKTAPE_MZ80K
+        ; resident single image + MKTAPE itself
+        ld      hl, name_tapeos
+        ld      de, 02000h              ; size
+        ld      bc, 01000h              ; load = src
+        call    tab_add_mem
+        ld      hl, name_mktape
+        ld      de, mk_end
+        ld      bc, 04000h
+        or      a
+        ex      de, hl
+        sbc     hl, bc                  ; hl = self size
+        ex      de, hl
+        ld      hl, name_mktape
+        call    tab_add_mem
+        jp      mk_confirm
+        ELSE
+        IF      DEFINED MKTAPE_MZ80B
+        ; resident nucleus, then SHELL / MKTAPE files
+        ld      hl, name_tapeos
+        ld      de, 02000h
+        ld      bc, 00000h
+        call    tab_add_mem
+        call    mk_fs_begin
+        jp      c, mk_notosd
+        ld      hl, fname_shell
+        ld      de, name_shell
+        ld      a, 1                    ; required
+        call    stage_file
+        jp      c, mk_missing
+        ld      hl, fname_mktape
+        ld      de, name_mktape
+        xor     a                      ; optional
+        call    stage_file
+        jp      mk_confirm
+        ELSE
+        ; X1: TOSBODY (relocated) + SHELL + optionals
+        call    mk_fs_begin
+        jp      c, mk_notosd
+        call    stage_tosbody
+        jp      c, mk_badbody
+        ld      hl, fname_shell
+        ld      de, name_shell
+        ld      a, 1
+        call    stage_file
+        jp      c, mk_missing
+        ld      hl, fname_epool
+        ld      de, name_epool
+        xor     a
+        call    stage_file
+        ld      hl, fname_gtledit
+        ld      de, name_gtledit
+        xor     a
+        call    stage_file
+        ld      hl, fname_mktape
+        ld      de, name_mktape
+        xor     a
+        call    stage_file
+        jp      mk_confirm
+        ENDIF
+        ENDIF
+
+; mk_fs_begin: FD source ready? carry = no TOSD disk
+mk_fs_begin:
+        xor     a
+        ld      (fs_drv), a
+        call    fs_begin
+        ret     c
+        ld      a, (fs_mode)
+        cp      2
+        jr      z, mfb_damaged
+        or      a
+        ret
+mfb_damaged:
+        ld      hl, msg_damaged
+        call    C_PRTMSG
+        scf
+        ret
+
+; ---------------------------------------------------------------
+; tab_add_mem: append a memory-resident program.
+; hl = tape name (13 bytes), de = size, bc = load = src.
+; Prints name + size.
+; ---------------------------------------------------------------
+tab_add_mem:
+        ld      (mk_tname), hl
+        ld      (mk_size), de
+        ld      (mk_load), bc
+        ld      (mk_src), bc
+        jp      tab_add
+
+; tab_add: append (mk_tname)/(mk_size)/(mk_load)/
+; (mk_src) to progtab; byte sum taken here.
+tab_add:
+        call    tab_ptr_new             ; hl = entry
+        ld      (mk_tab), hl
+        ex      de, hl
+        ld      hl, (mk_tname)
+        ld      bc, 13
+        ldir
+        ld      hl, (mk_tab)
+        ld      de, 16
+        add     hl, de
+        ld      de, (mk_size)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (mk_load)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (mk_src)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        push    hl
+        ld      hl, (mk_src)
+        ld      de, (mk_size)
+        call    bytesum                 ; hl = sum
+        pop     de
+        ld      a, l
+        ld      (de), a
+        inc     de
+        ld      a, h
+        ld      (de), a
+        ld      a, (mk_nprog)
+        inc     a
+        ld      (mk_nprog), a
+        call    prt_prog                ; name + size
+        or      a
+        ret
+
+; tab_ptr_new: hl = progtab + (mk_nprog) * 24
+tab_ptr_new:
+        ld      a, (mk_nprog)
+        ld      (mk_idx), a
+        jp      tab_ptr
+; tab_ptr: hl = progtab + (mk_idx) * 24
+tab_ptr:
+        ld      a, (mk_idx)
+        add     a, a
+        add     a, a
+        add     a, a                    ; *8
+        ld      e, a
+        ld      d, 0
+        ld      hl, progtab
+        add     hl, de
+        add     hl, de
+        add     hl, de                  ; *24
+        ret
+
+; field readers for (mk_tab): size / load / src / sum
+tab_size:
+        ld      de, 16
+        jp      tab_field
+tab_load:
+        ld      de, 18
+        jp      tab_field
+tab_src:
+        ld      de, 20
+        jp      tab_field
+tab_sum:
+        ld      de, 22
+tab_field:
+        ld      hl, (mk_tab)
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        ret
+
+; bytesum: hl = ptr, de = count -> hl = byte sum
+bytesum:
+        ld      bc, 0                   ; running sum
+bs_lp:
+        ld      a, d
+        or      e
+        jr      z, bs_done
+        ld      a, (hl)
+        add     a, c
+        ld      c, a
+        jr      nc, bs_nx
+        inc     b
+bs_nx:
+        inc     hl
+        dec     de
+        jr      bs_lp
+bs_done:
+        ld      h, b
+        ld      l, c
+        ret
+
+; ---------------------------------------------------------------
+; stage_file: hl = TOSD name (10), de = tape name (13),
+; a = required flag. Reads the file into staging and
+; appends it at its recorded load address.
+; carry = absent / no room (message printed for the
+; optional-skip case; caller reports required).
+; ---------------------------------------------------------------
+stage_file:
+        ld      (mk_fname), hl
+        ld      (mk_tname), de
+        ld      (mk_req), a
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        call    find_entry
+        jp      c, sf_absent
+        call    entry_fields            ; mk_start/size/load
+        ld      hl, (mk_size)
+        ld      a, h
+        or      l
+        jp      z, sf_absent
+        call    stage_read              ; carry = no room
+        jp      c, sf_noroom
+        ld      hl, (mk_stage0)
+        ld      (mk_src), hl
+        jp      tab_add
+sf_absent:
+        ld      a, (mk_req)
+        or      a
+        jr      nz, sf_fail
+        call    prt_tname
+        ld      hl, msg_skipped_abs
+        call    C_PRTMSG
+        or      a
+        ret
+sf_noroom:
+        ld      a, (mk_req)
+        or      a
+        jr      nz, sf_fail
+        call    prt_tname
+        ld      hl, msg_skipped
+        call    C_PRTMSG
+        or      a
+        ret
+sf_fail:
+        scf
+        ret
+
+; entry_fields: hl = directory entry -> mk_start,
+; mk_size, mk_load
+entry_fields:
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (mk_start), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (mk_size), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (mk_load), de
+        ret
+
+; stage_read: read (mk_size) bytes of the file at
+; (mk_start) into staging at (stage_ptr), advancing
+; it by whole records. (mk_stage0) = staging start.
+; carry = no room / disk error (message printed).
+stage_read:
+        ld      hl, (mk_size)
+        call    units_of
+        ld      (mk_units), hl
+        ld      hl, (stage_ptr)
+        ld      (mk_stage0), hl
+        ld      a, (mk_units)           ; units < 256
+        add     a, h
+        jr      c, sr_noroom
+        cp      0c0h                    ; STAGE_END page
+        jr      c, sr_room
+        jr      nz, sr_noroom
+        ld      a, l
+        or      a
+        jr      nz, sr_noroom
+sr_room:
+        ld      hl, (mk_units)
+        ld      (mk_left), hl
+        ld      hl, (mk_start)
+        ld      (mk_cur), hl
+sr_lp:
+        ld      de, (mk_cur)
+        ld      hl, (stage_ptr)
+        call    C_DREAD
+        jr      c, sr_ioerr
+        ld      hl, (stage_ptr)
+        inc     h
+        ld      (stage_ptr), hl
+        ld      hl, (mk_cur)
+        inc     hl
+        ld      (mk_cur), hl
+        ld      hl, (mk_left)
+        dec     hl
+        ld      (mk_left), hl
+        ld      a, h
+        or      l
+        jr      nz, sr_lp
+        or      a
+        ret
+sr_noroom:
+        scf
+        ret
+sr_ioerr:
+        ld      hl, msg_ioerr
+        call    C_PRTMSG
+        scf
+        ret
+
+; units_of: hl = size -> hl = ceil(size / 256)
+units_of:
+        ld      a, h
+        or      l
+        ret     z
+        dec     hl
+        ld      l, h
+        ld      h, 0
+        inc     hl
+        ret
+
+        IF      NOT DEFINED MKTAPE_MZ80B
+        IF      NOT DEFINED MKTAPE_MZ80K
+; ---------------------------------------------------------------
+; stage_tosbody (X1): stage TOSBODY, validate the
+; TOSR trailer (spec 5.3), relocate the body to the
+; 0x1C00 page with its bitmap and append it as the
+; TAPEOS program. carry = missing / not a TOSR /
+; checksum or size mismatch / body too big for the
+; 0x1C00..0x4000 seat.
+; ---------------------------------------------------------------
+stage_tosbody:
+        ld      hl, fname_tosbody
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        call    find_entry
+        ret     c
+        call    entry_fields
+        call    stage_read
+        ret     c
+        ; trailer at stage0 + filesize - 16
+        ld      hl, (mk_stage0)
+        ld      de, (mk_size)
+        add     hl, de
+        ld      de, 0fff0h              ; -16
+        add     hl, de
+        ld      (mk_trailer), hl
+        ld      a, (hl)
+        cp      'T'
+        jp      nz, stb_bad
+        inc     hl
+        ld      a, (hl)
+        cp      'R'
+        jp      nz, stb_bad
+        inc     hl
+        ld      a, (hl)                 ; version
+        cp      1
+        jp      nz, stb_bad
+        inc     hl                      ; flags
+        inc     hl
+        ld      a, (hl)                 ; origin page
+        ld      (mk_origin), a
+        ld      hl, (mk_trailer)
+        ld      de, 8
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (mk_body), de           ; body size
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (mk_bitmap), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; external size
+        ld      a, d
+        or      e
+        jp      nz, stb_bad             ; v1: must be 0
+        ; body + bitmap + 16 = file size
+        ld      hl, (mk_body)
+        ld      de, (mk_bitmap)
+        add     hl, de
+        ld      de, 16
+        add     hl, de
+        ld      de, (mk_size)
+        or      a
+        sbc     hl, de
+        jp      nz, stb_bad
+        ; body fits the seat 0x1C00..0x4000 (9216)
+        ld      hl, (mk_body)
+        ld      de, 9217
+        or      a
+        sbc     hl, de
+        jp      nc, stb_bad
+        ; checksum: sum of all but the last 2 bytes
+        ld      hl, (mk_stage0)
+        ld      de, (mk_size)
+        dec     de
+        dec     de
+        call    bytesum
+        ld      (mk_sum), hl
+        ld      hl, (mk_trailer)
+        ld      de, 14
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      hl, (mk_sum)
+        or      a
+        sbc     hl, de
+        jp      nz, stb_bad
+        ; relocate: delta = 0x1C - origin page, added to
+        ; every bitmap-marked byte of the body
+        ld      a, 01ch
+        ld      hl, mk_origin
+        sub     (hl)
+        ld      (mk_delta), a
+        ld      hl, (mk_stage0)          ; body ptr
+        ld      (mk_src), hl
+        ld      de, (mk_body)
+        add     hl, de                  ; bitmap ptr
+        ld      (mk_bmptr), hl
+        ld      hl, (mk_body)
+        ld      (mk_left), hl
+stb_lp:
+        ld      hl, (mk_left)
+        ld      a, h
+        or      l
+        jp      z, stb_done
+        ld      hl, (mk_bmptr)
+        ld      a, (hl)
+        ld      (mk_bmbits), a
+        ld      b, 8
+stb_bit:
+        ld      hl, (mk_left)
+        ld      a, h
+        or      l
+        jp      z, stb_done
+        ld      a, (mk_bmbits)
+        add     a, a                    ; MSB first
+        ld      (mk_bmbits), a
+        jr      nc, stb_nx
+        ld      hl, (mk_src)
+        ld      a, (mk_delta)
+        add     a, (hl)
+        ld      (hl), a
+stb_nx:
+        ld      hl, (mk_src)
+        inc     hl
+        ld      (mk_src), hl
+        ld      hl, (mk_left)
+        dec     hl
+        ld      (mk_left), hl
+        djnz    stb_bit
+        ld      hl, (mk_bmptr)
+        inc     hl
+        ld      (mk_bmptr), hl
+        jp      stb_lp
+stb_done:
+        ld      hl, name_tapeos
+        ld      (mk_tname), hl
+        ld      hl, (mk_body)
+        ld      (mk_size), hl
+        ld      hl, 01c00h
+        ld      (mk_load), hl
+        ld      hl, (mk_stage0)
+        ld      (mk_src), hl
+        jp      tab_add
+stb_bad:
+        scf
+        ret
+        ENDIF
+        ENDIF
+
+; ---------------------------------------------------------------
+; confirm, write, verify
+; ---------------------------------------------------------------
+mk_confirm:
+        ld      hl, msg_insert
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 4
+        call    C_GETLIN
+        ld      a, (mk_sure)
+        or      a
+        jp      nz, mk_write
+        ld      hl, msg_sure
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 4
+        call    C_GETLIN
+        ld      a, (linebuf)
+        cp      'Y'
+        jp      z, mk_write
+        cp      'y'
+        jp      z, mk_write
+        ld      hl, msg_abort
+        call    C_PRTMSG
+        ret
+mk_write:
+        ld      hl, msg_writing
+        call    C_PRTMSG
+        xor     a
+        call    C_TCTRL                 ; EJECT: fresh tape
+        xor     a
+        ld      (mk_idx), a
+mk_wlp:
+        call    tab_ptr
+        ld      (mk_tab), hl
+        call    build_info              ; infobuf
+        ld      hl, infobuf
+        call    C_TWINF
+        call    tab_src
+        push    hl
+        call    tab_size
+        ex      de, hl
+        pop     hl
+        call    C_TWDAT
+        call    prt_prog_tab
+        ld      a, (mk_idx)
+        inc     a
+        ld      (mk_idx), a
+        ld      hl, mk_nprog
+        cp      (hl)
+        jp      nz, mk_wlp
+        ld      a, 1
+        call    C_TCTRL                 ; STOP
+        ; ---- verify ----
+        ld      hl, msg_verify
+        call    C_PRTMSG
+        IF      DEFINED MKTAPE_MZ
+        ld      hl, msg_rewind
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 4
+        call    C_GETLIN
+        ld      a, (linebuf)
+        cp      'N'
+        jp      z, mk_noverify
+        cp      'n'
+        jp      z, mk_noverify
+        ld      a, 4
+        call    C_TCTRL                 ; REW (80B deck;
+                                        ; 80K: manual, above)
+        ELSE
+        ld      a, 4
+        call    C_TCTRL                 ; REW
+        ENDIF
+        xor     a
+        ld      (mk_idx), a
+mk_vlp:
+        call    tab_ptr
+        ld      (mk_tab), hl
+        ld      hl, infobuf
+        call    C_TINF
+        jp      c, mk_verr
+        call    check_info
+        jp      c, mk_verr
+        call    tab_size
+        ex      de, hl
+        ld      hl, STAGE               ; read-back scratch
+        call    C_TDAT
+        jp      c, mk_verr
+        ld      hl, STAGE
+        call    tab_size
+        ex      de, hl
+        ld      hl, STAGE
+        call    bytesum
+        ld      (mk_sum), hl
+        call    tab_sum
+        ld      de, (mk_sum)
+        or      a
+        sbc     hl, de
+        jp      nz, mk_verr
+        call    prt_prog_tab
+        ld      a, (mk_idx)
+        inc     a
+        ld      (mk_idx), a
+        ld      hl, mk_nprog
+        cp      (hl)
+        jp      nz, mk_vlp
+        ld      a, 1
+        call    C_TCTRL                 ; STOP
+        ld      hl, msg_done
+        call    C_PRTMSG
+        ret
+
+; build_info: infobuf <- (mk_tab) as a 32-byte info
+; block (spec 3.5 / 4.1): flag, name, "Sys", size,
+; load, exec = load
+build_info:
+        ld      hl, infobuf
+        ld      b, 32
+        xor     a
+bi_clr:
+        ld      (hl), a
+        inc     hl
+        djnz    bi_clr
+        ld      a, 1
+        ld      (infobuf), a
+        ld      hl, (mk_tab)
+        ld      de, infobuf + 1
+        ld      bc, 13
+        ldir
+        ld      hl, ext_sys
+        ld      de, infobuf + 0eh
+        ld      bc, 3
+        ldir
+        call    tab_size
+        ld      (infobuf + 012h), hl
+        call    tab_load
+        ld      (infobuf + 014h), hl
+        ld      (infobuf + 016h), hl
+        ret
+
+; check_info: infobuf vs (mk_tab) name/size/load
+check_info:
+        ld      hl, (mk_tab)
+        ld      de, infobuf + 1
+        ld      b, 13
+ci_lp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, ci_bad
+        inc     hl
+        inc     de
+        djnz    ci_lp
+        call    tab_size
+        ld      de, (infobuf + 012h)
+        or      a
+        sbc     hl, de
+        jr      nz, ci_bad
+        call    tab_load
+        ld      de, (infobuf + 014h)
+        or      a
+        sbc     hl, de
+        jr      nz, ci_bad
+        or      a
+        ret
+ci_bad:
+        scf
+        ret
+
+; prt_prog: (mk_tname) + (mk_size) hex + CRLF
+prt_prog:
+        call    prt_tname
+        ld      hl, (mk_size)
+        call    C_HEX16
+        jp      C_CRLF
+; prt_prog_tab: (mk_tab) name + size hex + CRLF
+prt_prog_tab:
+        ld      hl, (mk_tab)
+        ld      (mk_tname), hl
+        call    tab_size
+        ld      (mk_size), hl
+        jp      prt_prog
+; prt_tname: print (mk_tname) trimmed + space
+prt_tname:
+        ld      hl, (mk_tname)
+        ld      b, 13
+pt_lp:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, pt_done
+        or      a
+        jr      z, pt_done
+        inc     hl
+        push    hl
+        push    bc
+        call    C_CONOUT
+        pop     bc
+        pop     hl
+        djnz    pt_lp
+pt_done:
+        ld      a, ' '
+        jp      C_CONOUT
+
+mk_noverify:
+        ld      hl, msg_done_nv
+        call    C_PRTMSG
+        ret
+mk_missing:
+        ld      hl, msg_missing
+        call    C_PRTMSG
+        ret
+mk_badbody:
+        ld      hl, msg_badbody
+        call    C_PRTMSG
+        ret
+mk_notosd:
+        ld      hl, msg_notosd
+        call    C_PRTMSG
+        ret
+mk_verr:
+        ld      a, 1
+        call    C_TCTRL                 ; STOP
+        ld      hl, msg_verr
+        call    C_PRTMSG
+        ret
+
+        include "src/arglib.inc"
+
+msg_banner:
+        db      "MKTAPE - MAKE BOOTABLE TAPEOS TAPE", 13, 10, 0
+msg_insert:
+        db      "INSERT TAPE, PRESS ENTER", 13, 10, 0
+msg_sure:
+        db      "TAPE IS OVERWRITTEN. SURE (Y/N)? ", 0
+msg_abort:
+        db      "ABORTED", 13, 10, 0
+msg_writing:
+        db      "WRITING...", 13, 10, 0
+msg_verify:
+        db      "VERIFYING...", 13, 10, 0
+msg_rewind:
+        db      "REWIND TAPE, ENTER=VERIFY N=SKIP", 13, 10, 0
+msg_done_nv:
+        db      "DONE - TAPE WRITTEN (NOT VERIFIED)", 13, 10, 0
+msg_done:
+        db      "DONE - TAPE IS BOOTABLE", 13, 10, 0
+msg_missing:
+        db      "SHELL NOT ON SOURCE DISK", 13, 10, 0
+msg_badbody:
+        db      "TOSBODY MISSING OR NOT A TOSR", 13, 10, 0
+msg_notosd:
+        db      "NO TOSD DISK", 13, 10, 0
+msg_damaged:
+        db      "INDEX DAMAGED - RUN REBUILD", 13, 10, 0
+msg_ioerr:
+        db      "DISK ERROR", 13, 10, 0
+msg_verr:
+        db      "VERIFY FAILED - TAPE INCOMPLETE", 13, 10, 0
+msg_skipped:
+        db      "SKIPPED (NO ROOM)", 13, 10, 0
+msg_skipped_abs:
+        db      "SKIPPED (ABSENT)", 13, 10, 0
+ext_sys:
+        db      "Sys"
+name_tapeos:
+        db      "TAPEOS       "
+name_shell:
+        db      "SHELL        "
+name_epool:
+        db      "EPOOL        "
+name_gtledit:
+        db      "GTLEDIT      "
+name_mktape:
+        db      "MKTAPE       "
+fname_tosbody:
+        db      "TOSBODY   "
+fname_shell:
+        db      "SHELL     "
+fname_epool:
+        db      "EPOOL     "
+fname_gtledit:
+        db      "GTLEDIT   "
+fname_mktape:
+        db      "MKTAPE    "
+
+; progtab entry (24 bytes): tape name 13, pad 3,
+; size, load, src, byte sum
+progtab:        ds      NPROG * 24
+infobuf:        ds      34
+stage_ptr:      dw      0
+mk_tab:         dw      0
+mk_tname:       dw      0
+mk_fname:       dw      0
+mk_start:       dw      0
+mk_size:        dw      0
+mk_load:        dw      0
+mk_src:         dw      0
+mk_stage0:      dw      0
+mk_units:       dw      0
+mk_left:        dw      0
+mk_cur:         dw      0
+mk_trailer:     dw      0
+mk_body:        dw      0
+mk_bitmap:      dw      0
+mk_bmptr:       dw      0
+mk_sum:         dw      0
+mk_idx:         db      0
+mk_nprog:       db      0
+mk_sure:        db      0
+mk_req:         db      0
+mk_origin:      db      0
+mk_delta:       db      0
+mk_bmbits:      db      0
+linebuf:        ds      40
+mk_end:

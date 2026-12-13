@@ -1,0 +1,8 @@
+; mktape - MZ-80B target: same source, IOCS table at
+; 0xC400 and the resident-nucleus source form.
+; Assemble from the tapeos/ directory.
+MKTAPE_MZ80B    equ     1
+
+        MKTAPE_MZ       equ     1
+
+        include "src/mktape.z80"
