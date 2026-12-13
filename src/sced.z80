@@ -82,6 +82,16 @@
 ; the build is plain SCED, byte for byte as before, and
 ; the MCED splice (mced/src/splice.py) likewise sees
 ; KJ_ED_F = 0, so MCED is unchanged too.
+;
+; KSCED stage 2 (roadmap 228): fullwidth kana input.
+; NORMAL-mode Z cycles the SKK romaji output between
+; halfwidth katakana (the legacy codes), fullwidth
+; hiragana and fullwidth katakana (SJIS pairs). The
+; conversion itself lives in KJOVL (OVL_KANA); the
+; body only wires the Z key, a hook at the head of
+; insert_char_raw, and a callback table handed to
+; OVL_SETUP in HL. Without KJOVL the output falls
+; back to halfwidth codes.
 
 ; ---- IOCS table (3 bytes per entry), X1 base ----
 IOCS_BASE       equ     0e400h
@@ -234,9 +244,12 @@ st_emm_ok:
         ld      (msgptr), a
         ld      (msgptr + 1), a
         if      KJ_ED_F
-        ld      (kj_state), a
-        ld      (kj_dirty), a
-        ld      (kj_started), a
+        ld      hl, kj_state            ; zero state/ovl/
+        ld      b, 5                    ; dirty/started/kana
+st_kjz:
+        ld      (hl), a
+        inc     hl
+        djnz    st_kjz
         endif
         ld      a, 1
         ld      (curbuf), a
@@ -433,8 +446,8 @@ cc_cmp:
         ld      a, (b_col)
         cp      b
         if      KJ_ED_F
-        jp      c, cc_snap
-        jp      z, cc_snap
+        jr      c, cc_snap
+        jr      z, cc_snap
         ld      a, b
         ld      (b_col), a
 cc_snap:
@@ -840,6 +853,7 @@ OVL_SETUP       equ     OVLBASE + 0
 OVL_DRAWROW     equ     OVLBASE + 3
 OVL_CLRROW      equ     OVLBASE + 6
 OVL_CLRALL      equ     OVLBASE + 9
+OVL_KANA        equ     OVLBASE + 12
 
 ; pair_islead: a = byte -> carry set if an SJIS lead.
 pair_islead:
@@ -904,10 +918,12 @@ pair_walk:
         ld      (pw_pos), a
 pw_go:
         xor     a
-        ld      (pw_cur), a
-        ld      (pw_idx), a
-        ld      (pw_prev), a
-        ld      (pw_dcol), a
+        ld      hl, pw_cur
+        ld      b, 4
+pw_zlp:
+        ld      (hl), a
+        inc     hl
+        djnz    pw_zlp
         ld      a, (pw_len)
         ld      (pw_next), a
 pw_lp:
@@ -976,7 +992,7 @@ prev_a:
         or      a
         ret     z
         dec     a
-        jp      snap_a
+        jr      snap_a
 next_a:
         call    walk_wline
         ld      a, (pw_next)
@@ -1067,10 +1083,8 @@ kjd_go:
 ; COMMAND mode suppresses it (the cursor lives on
 ; the status line there, as in the legacy renderer).
 kj_row_draw:
-        ld      a, 0ffh
-        ld      (kj_d), a
-        xor     a
-        ld      (kj_e), a
+        ld      hl, 000ffh              ; kj_d = ff, kj_e = 0
+        ld      (kj_d), hl
         ld      a, (mode)
         cp      M_COMMAND
         jr      z, kjrd_go
@@ -1140,10 +1154,10 @@ kj_quit_clr:
 kj_init:
         ld      a, 1
         ld      (kj_started), a
-        ld      hl, (msgptr)
-        ld      (kj_svmsg), hl
-        ld      a, (msgattr)
-        ld      (kj_svattr), a
+        ld      hl, msgptr
+        ld      de, kj_svmsg
+        ld      bc, 3
+        ldir
         ld      a, (kj_state)
         ld      (kj_oldst), a
         xor     a
@@ -1172,16 +1186,17 @@ kj_init:
 kji_setup:
         ld      a, 1
         ld      (kj_ovl), a             ; resident, font or not
+        ld      hl, kj_cbtab            ; (228) callbacks
         call    OVL_SETUP
         jr      c, kji_done
         ld      a, 1
         ld      (kj_state), a
         ld      (kj_dirty), a
 kji_done:
-        ld      hl, (kj_svmsg)
-        ld      (msgptr), hl
-        ld      a, (kj_svattr)
-        ld      (msgattr), a
+        ld      hl, kj_svmsg
+        ld      de, msgptr
+        ld      bc, 3
+        ldir
         ld      a, (kj_oldst)
         ld      b, a
         ld      a, (kj_state)
@@ -1212,6 +1227,45 @@ kj_reload:
 
 name_kjovl:
         db      "KJOVL     "
+
+; (228) fullwidth kana wiring. kj_kana: 0 = halfwidth
+; katakana output (legacy), 1 = fullwidth hiragana,
+; 2 = fullwidth katakana; bit 7 is the overlay's
+; re-entry guard while it inserts a pair through
+; insert_char_raw. Z in NORMAL cycles the mode (the
+; SKK conversion itself is still toggled with K).
+; kj_hook is called at the head of insert_char_raw
+; with A = byte; carry set means the overlay handled
+; it (converted or refused), clear means insert A
+; literally. Without the overlay resident the hook
+; never handles anything, so output stays halfwidth.
+kj_hook:
+        ld      b, a
+        ld      a, (kj_ovl)
+        or      a
+        jr      z, kjh_no
+        ld      a, b
+        jp      OVL_KANA
+kjh_no:
+        ld      a, b
+        or      a                       ; carry clear
+        ret
+nk_Z:
+        ld      hl, kj_kana
+        inc     (hl)
+        ld      a, (hl)
+        cp      3
+        ret     c
+        xor     a
+        ld      (hl), a
+        ret
+; Callback table for KJOVL, passed to OVL_SETUP in
+; HL: insert one byte, cursor column address, line
+; length address, commit the working line, mark the
+; buffer modified.
+kj_cbtab:
+        dw      insert_char_raw, b_col, wlen
+        dw      commit_cur_line, set_modified
         endif
 normal_key:
         ld      a, (pendop)
@@ -1260,6 +1314,10 @@ normal_key:
         jp      z, do_undo
         cp      'K'
         jp      z, nk_K
+        if      KJ_ED_F
+        cp      'Z'
+        jp      z, nk_Z                 ; (228) kana mode
+        endif
         cp      ':'
         jp      z, nk_colon
         cp      'd'
@@ -2107,6 +2165,10 @@ ic_raw_go:
 ; insert_char_raw: a = byte. Insert at the cursor in
 ; WLINE, commit, advance. At MAXLEN the line is full.
 insert_char_raw:
+        if      KJ_ED_F
+        call    kj_hook                 ; (228) fullwidth?
+        ret     c                       ; overlay handled it
+        endif
         ld      (ic_ch), a
         ld      a, (wlen)
         cp      MAXLEN
@@ -4389,9 +4451,9 @@ kj_state        equ     07ee0h          ; kanji display live
 kj_ovl          equ     07ee1h          ; overlay resident
 kj_dirty        equ     07ee2h          ; glyphs drawn once
 kj_started      equ     07ee3h          ; startup init done
-kj_oldst        equ     07ee4h
-kj_drv          equ     07ee5h
-kj_svattr       equ     07ee6h
+kj_kana         equ     07ee4h          ; (228) kana mode
+kj_oldst        equ     07ee5h
+kj_drv          equ     07ee6h
 kj_d            equ     07ee7h
 kj_e            equ     07ee8h
 dc_cnt          equ     07ee9h
@@ -4400,11 +4462,12 @@ pw_len          equ     07eebh
 pw_cur          equ     07eech
 pw_idx          equ     07eedh
 pw_prev         equ     07eeeh
-pw_next         equ     07eefh
-pw_dcol         equ     07ef0h
-kj_svmsg        equ     07ef1h          ; 2 bytes
-pw_ptr          equ     07ef3h          ; 2 bytes
-ps_tmp          equ     07ef5h
+pw_dcol         equ     07eefh
+pw_next         equ     07ef0h
+kj_svmsg        equ     07ef1h          ; 2 bytes + attr
+kj_svattr       equ     07ef3h
+pw_ptr          equ     07ef4h          ; 2 bytes
+ps_tmp          equ     07ef6h
         endif
 
 msg_hello:

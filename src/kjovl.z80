@@ -46,6 +46,19 @@
 ;   +6  OVL_CLRROW  clear one screen row's GVRAM.
 ;                   HL = the row's first cell.
 ;   +9  OVL_CLRALL  clear all 24 rows' GVRAM.
+;   +12 OVL_KANA    (228) fullwidth kana hook: A =
+;                   byte about to be inserted; carry
+;                   set = handled here (converted to
+;                   an SJIS pair, voiced in place, or
+;                   refused at the line cap), carry
+;                   clear = insert A literally. The
+;                   mode byte lives in the editor's
+;                   work page (KJ_KANA: 0 halfwidth,
+;                   1 hiragana, 2 katakana, bit 7 =
+;                   re-entry guard). OVL_SETUP takes
+;                   HL = the editor callback table
+;                   (insert byte / b_col / wlen /
+;                   commit / set-modified).
 ;
 ; Pair rule (shared with the editor body's pair-unit
 ; editing): a lead byte (081h..09fh, 0e0h..0fch)
@@ -76,6 +89,8 @@ CB_BLK          equ     04006h          ; -> blk_read
 CB_FIND         equ     04009h          ; HL = name -> find_entry
 CB_GETD         equ     0400fh          ; -> A = cur_drv
 CB_SETD         equ     04013h          ; A = cur_drv
+KJ_KANA         equ     07ee4h          ; editor kana mode
+WLINE           equ     07c00h          ; editor working line
 
 C_EPADR         equ     0e466h          ; IOCS 34 (EPADR)
 DIRBUF          equ     06800h          ; bounce / directory
@@ -95,6 +110,7 @@ FNT_BLOCKS      equ     247             ; ledger size (256B blocks)
         jp      ovl_drawrow
         jp      ovl_clrrow
         jp      ovl_clrall
+        jp      ovl_kana
 
 ; ---------------------------------------------------------------
 ; EMM pool access (driver services via EPADR).
@@ -468,6 +484,7 @@ ovst_fail:
 ; back to the legacy halfwidth rendering).
 ; ---------------------------------------------------------------
 ovl_setup:
+        ld      (ov_cbtab), hl          ; (228) callbacks
         xor     a
         ld      (ov_tab), a
         ld      (ov_tab + 1), a
@@ -1195,3 +1212,363 @@ ov_cur:         db      0
 ov_catr:        db      0
 ov_ch:          db      0
 ov_plen:        db      0
+
+; ---------------------------------------------------------------
+; OVL_KANA (roadmap 228): fullwidth kana output for
+; the editor's SKK romaji conversion. The romaji
+; state machine in the body emits JIS X 0201
+; halfwidth codes one byte at a time through
+; insert_char_raw; this hook intercepts each such
+; byte when the kana mode is fullwidth and inserts
+; the SJIS pair instead (hiragana or katakana table
+; below, indexed by code - 0a1h). Dakuten and
+; handakuten codes (0deh/0dfh) voice the pair just
+; inserted, in place, when it is voiceable; other-
+; wise the fullwidth mark itself (814ah/814bh) is
+; inserted. A pair that would pass the 80-byte line
+; cap is refused whole, so a dangling lead byte is
+; never left in the text. Bytes outside 0a1h..0dfh,
+; halfwidth mode, and re-entrant calls (bit 7 of
+; KJ_KANA, set while a pair is being inserted) pass
+; through untouched with carry clear.
+; ---------------------------------------------------------------
+ovl_kana:
+        ld      (kn_ch), a
+        ld      a, (KJ_KANA)
+        or      a
+        jr      z, kn_no                ; halfwidth mode
+        jp      m, kn_no                ; re-entrant
+        ld      a, (kn_ch)
+        cp      0a1h
+        jr      c, kn_no
+        cp      0e0h
+        jr      nc, kn_no
+        ld      a, (KJ_KANA)
+        or      080h                    ; guard on
+        ld      (KJ_KANA), a
+        ld      a, (kn_ch)
+        cp      0deh
+        jr      z, kn_daku
+        cp      0dfh
+        jr      z, kn_daku
+        cp      0ach
+        jr      c, kn_lookup
+        cp      0afh
+        jr      nc, kn_lookup
+        call    kn_yoon_fix             ; small ya/yu/yo
+kn_lookup:
+        ; table lookup: index = code - 0a1h
+        ld      a, (kn_ch)
+        sub     0a1h
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      a, (KJ_KANA)
+        and     07fh
+        cp      2
+        ld      hl, kn_tab_kata
+        jr      z, kn_tab
+        ld      hl, kn_tab_hira
+kn_tab:
+        add     hl, de
+        ld      a, (hl)
+        ld      (kn_pl), a
+        inc     hl
+        ld      a, (hl)
+        ld      (kn_pt), a
+        call    kn_insert_pair
+        jr      kn_done
+kn_daku:
+        call    kn_voiced
+        jr      c, kn_done              ; voiced in place
+        ld      a, 081h
+        ld      (kn_pl), a
+        ld      a, 04ah                 ; fullwidth mark
+        ld      (kn_pt), a
+        ld      a, (kn_ch)
+        cp      0dfh
+        jr      nz, kn_mark
+        ld      a, 04bh
+        ld      (kn_pt), a
+kn_mark:
+        call    kn_insert_pair
+kn_done:
+        ld      a, (KJ_KANA)
+        and     07fh                    ; guard off
+        ld      (KJ_KANA), a
+        scf                             ; handled
+        ret
+kn_no:
+        ld      a, (kn_ch)
+        or      a                       ; carry clear
+        ret
+
+; kn_insert_pair: insert (kn_pl)/(kn_pt) through the
+; editor, refusing the whole pair at the line cap.
+kn_insert_pair:
+        ld      a, 4                    ; wlen address
+        call    kn_cb
+        ld      a, (hl)
+        cp      79
+        ret     nc                      ; no room for a pair
+        ld      a, (kn_pl)
+        call    kn_ins
+        ld      a, (kn_pt)
+        jp      kn_ins
+
+; kn_ins: A = byte -> editor insert_char_raw.
+kn_ins:
+        ld      (kn_tmp), a
+        xor     a                       ; insert entry
+        call    kn_cb
+        push    hl
+        ld      a, (kn_tmp)
+        ret
+
+; kn_cb: A = callback table offset -> HL = entry.
+kn_cb:
+        ld      e, a
+        ld      d, 0
+        ld      hl, (ov_cbtab)
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        ret
+
+; kn_commit: commit the working line + mark modified.
+kn_commit:
+        ld      a, 6
+        call    kn_cb
+        call    kn_jphl
+        ld      a, 8
+        call    kn_cb
+kn_jphl:
+        jp      (hl)
+
+; kn_voiced: voice the pair before the cursor for
+; the dakuten/handakuten in (kn_ch). Carry set if
+; the pair was voiced in place. Voiceable trails
+; are the unvoiced kana the romaji machine emits:
+; katakana 834ah..8368h (except 8362h sokuon) and
+; the ha row 836eh/71h/74h/77h/7ah, hiragana
+; 82a9h..82c6h (except 82c1h) and 82cdh/d0h/d3h/
+; d6h/d9h, plus u -> vu (8345h->8394h, 82a4h->
+; 82f4h). Handakuten voices the ha rows only.
+kn_voiced:
+        call    kn_prev_pair
+        ret     nc                      ; nothing before
+        ld      a, (kn_ch)
+        cp      0dfh
+        jr      z, kn_hand
+        ld      a, (kn_pl)
+        cp      083h
+        jr      z, kn_v_kata
+        cp      082h
+        jp      nz, kn_v_no
+        ld      a, (kn_pt)              ; hiragana
+        cp      0a4h
+        jr      nz, kn_v_h1
+        ld      a, 0f4h                 ; u -> vu
+        jr      kn_v_set
+kn_v_h1:
+        cp      0a9h
+        jp      c, kn_v_no
+        cp      0c7h
+        jr      nc, kn_v_hha
+        cp      0c1h
+        jp      z, kn_v_no              ; sokuon
+        inc     a
+        jr      kn_v_set
+kn_v_hha:
+        ld      b, 0cdh
+        call    kn_hagyo
+        jp      nc, kn_v_no
+        ld      a, (kn_pt)
+        inc     a
+        jr      kn_v_set
+kn_v_kata:
+        ld      a, (kn_pt)
+        cp      045h
+        jr      nz, kn_v_k1
+        ld      a, 094h                 ; u -> vu
+        jr      kn_v_set
+kn_v_k1:
+        cp      04ah
+        jp      c, kn_v_no
+        cp      069h
+        jr      nc, kn_v_kha
+        cp      062h
+        jp      z, kn_v_no              ; sokuon
+        inc     a
+        jr      kn_v_set
+kn_v_kha:
+        ld      b, 06eh
+        call    kn_hagyo
+        jp      nc, kn_v_no
+        ld      a, (kn_pt)
+        inc     a
+        jr      kn_v_set
+kn_hand:
+        ld      a, (kn_pl)
+        cp      083h
+        jr      z, kn_h_kata
+        cp      082h
+        jp      nz, kn_v_no
+        ld      a, (kn_pt)
+        ld      b, 0cdh
+        call    kn_hagyo
+        jp      nc, kn_v_no
+        ld      a, (kn_pt)
+        add     a, 2
+        jr      kn_v_set
+kn_h_kata:
+        ld      a, (kn_pt)
+        ld      b, 06eh
+        call    kn_hagyo
+        jp      nc, kn_v_no
+        ld      a, (kn_pt)
+        add     a, 2
+kn_v_set:
+        ld      hl, (kn_prev)
+        inc     hl
+        ld      (hl), a
+        call    kn_commit
+        scf
+        ret
+kn_v_no:
+        or      a
+        ret
+
+; kn_prev_pair: load the pair before the cursor
+; into (kn_prev)/(kn_pl)/(kn_pt). Carry set if
+; there are at least 2 bytes before the cursor.
+kn_prev_pair:
+        ld      a, 2                    ; b_col address
+        call    kn_cb
+        ld      a, (hl)
+        cp      2
+        jr      nc, kn_pp_go
+        or      a
+        ret
+kn_pp_go:
+        sub     2
+        ld      e, a
+        ld      d, 0
+        ld      hl, WLINE
+        add     hl, de
+        ld      (kn_prev), hl
+        ld      a, (hl)
+        ld      (kn_pl), a
+        inc     hl
+        ld      a, (hl)
+        ld      (kn_pt), a
+        scf
+        ret
+
+; kn_yoon_fix: the romaji machine writes yoon as
+; a-row kana + small ya/yu/yo (ka + small yo for
+; kyo, the halfwidth convention); in fullwidth the
+; base must move to the i row (ki + small yo).
+; If the pair before the cursor is an a-row kana
+; (voiced forms included), rewrite its trail byte
+; in place. No match: leave the text as it is.
+kn_yoon_fix:
+        call    kn_prev_pair
+        ret     nc
+        ld      hl, kn_yoon_tab
+kn_yf_lp:
+        ld      a, (hl)
+        or      a
+        ret     z                       ; no match
+        ld      b, a
+        ld      a, (kn_pl)
+        cp      b
+        jr      nz, kn_yf_nx
+        inc     hl
+        ld      a, (hl)
+        ld      b, a
+        ld      a, (kn_pt)
+        cp      b
+        jr      z, kn_yf_hit
+        dec     hl
+kn_yf_nx:
+        inc     hl
+        inc     hl
+        inc     hl
+        jr      kn_yf_lp
+kn_yf_hit:
+        inc     hl
+        ld      a, (hl)                 ; i-row trail
+        ld      hl, (kn_prev)
+        inc     hl
+        ld      (hl), a
+        jp      kn_commit
+
+; a-row -> i-row trail rewrites: lead, trail, new
+kn_yoon_tab:
+        db      082h,0a9h,0abh, 082h,0aah,0ach
+        db      082h,0b3h,0b5h, 082h,0b4h,0b6h
+        db      082h,0bdh,0bfh, 082h,0beh,0c0h
+        db      082h,0c8h,0c9h, 082h,0cdh,0d0h
+        db      082h,0ceh,0d1h, 082h,0cfh,0d2h
+        db      082h,0dch,0ddh, 082h,0e7h,0e8h
+        db      083h,04ah,04ch, 083h,04bh,04dh
+        db      083h,054h,056h, 083h,055h,057h
+        db      083h,05eh,060h, 083h,05fh,061h
+        db      083h,069h,06ah, 083h,06eh,071h
+        db      083h,06fh,072h, 083h,070h,073h
+        db      083h,07dh,07eh, 083h,089h,08ah
+        db      0
+
+; kn_hagyo: A = trail, B = ha-row base trail ->
+; carry set if A is a ha-row trail (base + 3k).
+kn_hagyo:
+        sub     b
+        jr      c, kn_hg_no
+        cp      13
+        jr      nc, kn_hg_no
+kn_hg_lp:
+        cp      3
+        jr      c, kn_hg_end
+        sub     3
+        jr      kn_hg_lp
+kn_hg_end:
+        or      a
+        jr      nz, kn_hg_no
+        scf
+        ret
+kn_hg_no:
+        or      a
+        ret
+
+; Fullwidth tables, indexed by halfwidth code -
+; 0a1h (0a1h..0dfh): SJIS pair per code. The
+; dakuten/handakuten slots hold the fullwidth
+; marks and are never reached through the table
+; (kn_daku handles those codes first).
+kn_tab_hira:
+        db      081h,042h,081h,075h,081h,076h,081h,041h,081h,045h,082h,0f0h,082h,09fh,082h,0a1h
+        db      082h,0a3h,082h,0a5h,082h,0a7h,082h,0e1h,082h,0e3h,082h,0e5h,082h,0c1h,081h,05bh
+        db      082h,0a0h,082h,0a2h,082h,0a4h,082h,0a6h,082h,0a8h,082h,0a9h,082h,0abh,082h,0adh
+        db      082h,0afh,082h,0b1h,082h,0b3h,082h,0b5h,082h,0b7h,082h,0b9h,082h,0bbh,082h,0bdh
+        db      082h,0bfh,082h,0c2h,082h,0c4h,082h,0c6h,082h,0c8h,082h,0c9h,082h,0cah,082h,0cbh
+        db      082h,0cch,082h,0cdh,082h,0d0h,082h,0d3h,082h,0d6h,082h,0d9h,082h,0dch,082h,0ddh
+        db      082h,0deh,082h,0dfh,082h,0e0h,082h,0e2h,082h,0e4h,082h,0e6h,082h,0e7h,082h,0e8h
+        db      082h,0e9h,082h,0eah,082h,0ebh,082h,0edh,082h,0f1h,081h,04ah,081h,04bh
+kn_tab_kata:
+        db      081h,042h,081h,075h,081h,076h,081h,041h,081h,045h,083h,092h,083h,040h,083h,042h
+        db      083h,044h,083h,046h,083h,048h,083h,083h,083h,085h,083h,087h,083h,062h,081h,05bh
+        db      083h,041h,083h,043h,083h,045h,083h,047h,083h,049h,083h,04ah,083h,04ch,083h,04eh
+        db      083h,050h,083h,052h,083h,054h,083h,056h,083h,058h,083h,05ah,083h,05ch,083h,05eh
+        db      083h,060h,083h,063h,083h,065h,083h,067h,083h,069h,083h,06ah,083h,06bh,083h,06ch
+        db      083h,06dh,083h,06eh,083h,071h,083h,074h,083h,077h,083h,07ah,083h,07dh,083h,07eh
+        db      083h,080h,083h,081h,083h,082h,083h,084h,083h,086h,083h,088h,083h,089h,083h,08ah
+        db      083h,08bh,083h,08ch,083h,08dh,083h,08fh,083h,093h,081h,04ah,081h,04bh
+ov_cbtab:       dw      0
+kn_ch:          db      0
+kn_tmp:         db      0
+kn_pl:          db      0
+kn_pt:          db      0
+kn_prev:        dw      0
