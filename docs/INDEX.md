@@ -15,6 +15,8 @@ TapeOS の公開文書の一覧です。目的別に並べています。
   向こうで何が起きているか。
 - [自分用のディスクイメージを作る](make-your-own-disk.md) ―
   シェル入りの起動ディスクに自分のファイルを入れる手順。
+- [tostools](tostools.md) ― ホスト側から .d88 イメージの
+  目録表示・ファイル追加／取り出し／削除を行う CLI。
 - [Tiny UNI DISK](uni-disk.md) ― 全部入りイメージ images/uni.d88
   の収録物一覧と、容量による取捨選択の記録。
 - [コマンド別 .d88 収録ガイド](disk-inclusion-guide.md) ―
