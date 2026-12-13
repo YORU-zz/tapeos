@@ -98,6 +98,13 @@
 #   ep56.d88          bootable shell disk with the two-layer remote
 #                     debugger kit (RSTUB, RHIO, RHFMT, RHDEMO,
 #                     RHDBG.TB, TBI, SCMCORE, KANJI, HELP, EP56TEST)
+#   uni.d88           Tiny UNI DISK (roadmap 254): one FS1 disk
+#                     with TSCMSH/TSCM/SCED, the filter family,
+#                     the file/media tools, MDB (+MISAKI8),
+#                     SCC/SCI, EDAS/EDIS, NEWASM, DISASM and
+#                     sample docs; see docs/uni-disk.md for the
+#                     contents list and what was left out for
+#                     capacity (CALC, TBI/TBC, KSCED/KJDICT)
 #   tapeos.cmt        tape image of the shell (IPL CMT boot)
 #   tsboot.cmt        Tiny Scheme 2-stage boot tape (loader +
 #                     script block + TapeOS + TSDEMO)
@@ -453,6 +460,64 @@ python3 tools/putfiles.py build/ep56.d88 --fs1 \
     build/kanji.bin KANJI 0x4000 \
     build/help.bin HELP 0x4000 \
     build/ep56test.bin EP56TEST 0x4000
+# Tiny UNI DISK (roadmap 254): the all-in-one FS1 disk.
+# Capacity is 1232 data blocks; the set below uses about
+# 1197, leaving roughly 35 blocks free for user files.
+# MISAKI8 (247 blocks) is included so MDB can display
+# kanji; that is what crowds out CALC, TBC/TBI and the
+# KSCED/KJDICT pair (see docs/uni-disk.md).
+python3 tools/mkd88.py build/bootstub.bin build/uni.d88 0x2000 0x2000 full tp=1c
+python3 tools/putfiles.py build/uni.d88 --fs1 \
+    build/tapeos-x1.tosr TOSBODY 0x2000 \
+    build/shell-front.bin SHELL 0x4000 \
+    build/epool.bin EPOOL 0xd000 \
+    build/gtledit-x1.bin GTLEDIT 0xe180 \
+    build/tscmsh.bin TSCMSH 0x4000 \
+    src/shbody.scm SHBODY.SCM 0 \
+    build/tscm.bin TSCM 0x4000 \
+    build/sced.bin SCED 0x4000 \
+    build/awk.bin AWK 0x4000 \
+    src/SUM.AWK SUM.AWK 0 \
+    src/RE.AWK RE.AWK 0 \
+    src/DATA.CSV DATA.CSV 0 \
+    build/sed.bin SED 0x4000 \
+    src/FRUIT.TXT FRUIT.TXT 0 \
+    src/FIX.SED FIX.SED 0 \
+    build/grep.bin GREP 0x4000 \
+    src/VEG.TXT VEG.TXT 0 \
+    build/wc.bin WC 0x4000 \
+    src/KANJI.TXT KANJI.TXT 0 \
+    build/del.bin DEL 0x4000 \
+    build/rebuild.bin REBUILD 0x4000 \
+    build/fdir.bin FDIR 0x4000 \
+    build/fcopy.bin FCOPY 0x4000 \
+    build/fnew.bin FNEW 0x4000 \
+    build/mktosd.bin MKTOSD 0x4000 \
+    build/mktape.bin MKTAPE 0x4000 \
+    build/mdb.bin MDB 0x4000 \
+    build/mdbovl.bin MDBOVL 0x8000 \
+    src/misaki8.fnt MISAKI8 0 \
+    src/INDEX.MD INDEX.MD 0 \
+    src/GUIDE.MD GUIDE.MD 0 \
+    src/REF.MD REF.MD 0 \
+    src/JIS.MD JIS.MD 0 \
+    src/KANJI.MD KANJI.MD 0 \
+    build/scc.bin SCC 0x4000 \
+    build/sci.bin SCI 0x4000 \
+    build/sciovl.bin SCIOVL 0xC800 \
+    build/sciovl2.bin SCIOVL2 0xC800 \
+    build/sciovl3.bin SCIOVL3 0xC800 \
+    build/scmcore.bin SCMCORE 0x9000 \
+    build/cfio.bin CFIO 0x9000 \
+    src/fib.c FIB.C 0x8000 \
+    build/edas.bin EDAS 0x4000 \
+    build/edis.bin EDIS 0x9000 \
+    build/newasm.bin NEWASM 0x4000 \
+    build/disasm.bin DISASM 0x4000 \
+    build/help.bin HELP 0x4000 \
+    build/kanji.bin KANJI 0x4000 \
+    build/rmm.bin RMM 0x4000 \
+    build/blink.bin BLINK 0x4000
 # FS1 (roadmap 68): the tape image carries a shell body
 # assembled at 0x1C00 (the two-stage boot's base), so a
 # program loaded at 0x4000 cannot overwrite its tail.

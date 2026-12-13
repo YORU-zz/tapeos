@@ -1,0 +1,99 @@
+# コマンド別 .d88 収録ガイド
+
+ロードマップ255。自分用のディスクイメージを手組みするとき、
+各コマンドについて「どのファイルを入れればよいか」「それぞれが
+何なのか」「無いとどうなるか（縮小動作）」を一覧化したものです。
+組み立て手順そのものは
+[自分用のディスクイメージを作る](make-your-own-disk.md)、
+全部入りの一例は [Tiny UNI DISK](uni-disk.md) を参照してください。
+
+ロードアドレスは `tools/putfiles.py` に渡す記録値です。
+`0` は「直接実行せず、プログラムがファイルとして読む
+データ／モジュール」を意味します。プログラム本体そのものが
+無い場合、シェルの `r 名前` は `?` になります。
+
+## 起動系（全ディスク共通の土台）
+
+| ファイル | ロード | 何か | 無い場合 |
+|---|---|---|---|
+| （システム領域のブートスタブ） | ― | IPL が読む2段階ブートの第1段。`tools/mkd88.py` が書き込む | 起動しない |
+| TOSBODY | 0x2000 | シェル核の TOSR イメージ（実配置は標準 0x1C00） | ブートスタブが停止する |
+| SHELL | 0x4000 | シェルの CLI 前面 | 最小モニタで起動する |
+| EPOOL | 0xD000 | EMM プールドライバ | EMM プールなしで起動。プール依存機能（MDB/KSCED の漢字表示、CALC モジュールの同時常駐、TSCM の外来形式アクセス等）が縮小する |
+| GTLEDIT | 0xE180 | 行内編集エンジン | 行入力が末尾追加＋BS のみになる |
+
+## Scheme 系
+
+| コマンド | 必要ファイル | 無い場合の縮小動作 |
+|---|---|---|
+| TSCM | TSCM（0x4000）。任意：AUTO.SCM（起動時自動評価）、CFIO（0x9000、外来形式アクセス用）、EPOOL | CFIO／EPOOL が欠けると外来形式操作はエラー（`file-exists?` は `#f`）。FS1／旧形式の通常動作は不変。EMM が無いと大きいスクリプト読み込み・外部実行が失敗する |
+| TSCMSH | TSCMSH（0x4000）＋**SHBODY.SCM（0、必須）**。任意：AUTO.SCM / AUTO.SH | SHBODY.SCM が無いと `NO SHBODY.SCM` で終了する |
+| SCALC | SCALC.SCM（0）＋TSCM（0x4000）。`r tscm` / `g 4000 SCALC.SCM` | TSCM が無ければ実行できない。保存機能自体がない |
+| シェル `l` | SCMCORE（0x9000） | `NO SCMCORE` でシェルへ戻る |
+
+## エディタ・文書系
+
+| コマンド | 必要ファイル | 無い場合の縮小動作 |
+|---|---|---|
+| SCED | SCED（0x4000）のみ。EMM ハードウェア必須 | EMM が無いと `EMM NOT FOUND` で起動しない |
+| KSCED | KSCED（0x4000）＋KJOVL（0x8000、漢字表示・全角かな・SKK変換）＋KJDICT（0、SKK辞書）＋MISAKI8（0、フォント）＋EPOOL。EMM 必須 | KJOVL／MISAKI8／EPOOL のいずれかが無いと半角2セル表示（編集・保存は継続）。KJOVL が無いと全角かな切替・SKK変換が始まらない。KJDICT が無いと変換時に `NO DICT`（かな確定は可能）。MISAKI8 が無くても入力・変換は働き候補字形は `?` |
+| MCED | MCED（0x4000）のみ。EMM 領域を使用 | 付随ファイル依存なし |
+| MDB | MDB（0x4000）＋MDBOVL（0x8000、漢字描画と MDB.CFG 読み取り）＋MISAKI8（0）＋EPOOL。任意：MDB.CFG（0、チェーン先エディタ選択）、INDEX.MD（0、既定文書）、チェーン先 SCED または KSCED | MDBOVL／MISAKI8／EPOOL が揃わないと漢字は半角2セル表示。MDB.CFG が無いとチェーン先は SCED。指定エディタが無いと `NO EDITOR` で閲覧継続。INDEX.MD が無いと `OPEN:` プロンプト |
+
+## フィルター系（全て CFIO 必須）
+
+| コマンド | 必要ファイル | 無い場合の縮小動作 |
+|---|---|---|
+| AWK | AWK（0x4000）＋CFIO（0x9000）。サンプル SUM.AWK / RE.AWK / DATA.CSV | CFIO が無いと `NO CFIO` で戻る |
+| SED | SED（0x4000）＋CFIO。サンプル FRUIT.TXT / FIX.SED | 同上 |
+| GREP | GREP（0x4000）＋CFIO。サンプル FRUIT.TXT / VEG.TXT | 同上。入力ファイルが無い場合は `NO FILE: 名前` で残りを検索 |
+| WC | WC（0x4000）＋CFIO。サンプル KANJI.TXT | 同上。入力ファイルが無い場合は `NO FILE: 名前` で残りを数える |
+
+## ファイル・メディア系
+
+| コマンド | 必要ファイル | 無い場合の縮小動作 |
+|---|---|---|
+| DEL | DEL（0x4000）のみ。修復用に REBUILD 併録がおすすめ | FS1 空き目次が壊れていると `INDEX DAMAGED - RUN REBUILD` で削除しない |
+| REBUILD | REBUILD（0x4000）のみ | 記述子自体が壊れたディスクは `NO TOSD DISK` で修復範囲外 |
+| FDIR | FDIR（0x4000）のみ | 付随ファイル依存なし |
+| FCOPY | FCOPY（0x4000）のみ | 付随ファイル依存なし |
+| FNEW | FNEW（0x4000）のみ | 付随ファイル依存なし |
+| MKTOSD | MKTOSD（0x4000）。源ディスクに TOSBODY＋SHELL（必須）、EPOOL / GTLEDIT / MKTOSD 自身（任意） | TOSBODY／SHELL が無い源では書き込み前に中止。任意ファイルは入らなければ `SKIPPED` で省略 |
+| MKTAPE | MKTAPE（0x4000）。源ディスクの条件は MKTOSD と同じ | 同上。4800bps 版シェルから書いたテープは IPL 起動不可 |
+
+## 言語系
+
+| コマンド | 必要ファイル | 無い場合の縮小動作 |
+|---|---|---|
+| SCC / SCI | SCC（0x4000）、SCI（0x4000）＋SCIOVL / SCIOVL2 / SCIOVL3（各 0xC800、SCI 対話モード用）。プログラム機能用に SCMCORE（0x9000、Scheme 呼び出し）と CFIO（0x9000、ファイル入出力）は相互排他。サンプル FIB.C 等（0x8000 記録） | CFIO が無いと `fopen` が 0 を返す（止まらない）。両方使うプログラムでは Scheme 側が優先され `fopen` は 0 |
+| TBC / TBI | TBC（0x4000）、TBI（0x4000）＋TBIOVL（0xC800、対話基盤）＋TBIOVL2（0x7000、編集モード等）。SCMCORE／CFIO は SCC 側と同じ。サンプル FIB.TB 等 | 従来形は TBIOVL なしでも動作。対話モードで TBIOVL が無いとエラー7。TBIOVL2 が無いと該当コマンドだけ `NG`。SCMCORE が無いと Scheme 関数は 0、`scmerr()` は 251 |
+| YAHBI | YAHBI（0x4000）。任意：SCMCORE（0x9000、SEVAL／SCALL 用） | SCMCORE が無くても全機能動作。SEVAL／SCALL は 0、`SCMERR` は 251 |
+
+## 開発系
+
+| コマンド | 必要ファイル | 無い場合の縮小動作 |
+|---|---|---|
+| EDAS | EDAS（0x4000）＋EDIS（0x9000、`Z` 逆アセンブル用） | EDIS が無いと `Z` は `?` 表示。編集・アセンブルは継続 |
+| EDASR | EDASR（0x4000）のみ | `Z` コマンド自体が無く EDIS は使えない |
+| NEWASM | NEWASM（0x4000）のみ | 付随ファイル依存なし |
+| DISASM | DISASM（0x4000）のみ | 入力ファイルが無い場合はエラー7 |
+| RDBG | RDBG（0x4000 記録、TOSR 自己再配置）のみ | 対象ファイルが無い場合は `ERR 7` でプロンプト継続 |
+
+## 表計算・その他
+
+| コマンド | 必要ファイル | 無い場合の縮小動作 |
+|---|---|---|
+| CALC | CALC（0x4000）。任意モジュール EXCALC / EXCSFX / EXCLAY（各 0 記録）。複数モジュール同時使用には EPOOL＋EMM。任意設定 .CALC.CFG。サンプル SAMPLE / SAMPLE.CSV | モジュールなしでも本体は完結。EXCALC が無いと MIN／MAX 等は `#ERR`、CSV は `NO EXCALC`。EXCSFX が無いとボタン形式は `ERROR`／`#ERR`。EXCLAY が無いと列幅・書式・Ctrl+Y は `NO EXCLAY`（貼り付けは原文に縮小）。EMM／EPOOL が無いとモジュールは同時1つだけ常駐。設定が無い／壊れている場合は内蔵既定値 |
+| CALCCFG | CALCCFG（0x4000）。編集対象 .CALC.CFG は無くてもよい | 対象が無い／壊れている場合は既定値から開始 |
+| HELP | HELP（0x4000）のみ | 付随ファイル依存なし |
+| KANJI | KANJI（0x4000）＋MISAKI8（FD ドライブ0上） | フォントが無い／形式が違うと `<名前> FONT NOT FOUND ON DISK` で終了。RAMDISK 上の MISAKI8 は読まない |
+| RMM / BLINK / KEYMON | RMM / BLINK / KEYMON（各 0x4000）。事前にシェルの `n i` でプール初期化 | プール未初期化は `NO MEMORY POOL (N I FIRST)`。RMM 未常駐で登録すると `NO RMM (INSTALL RMM FIRST)`。BLINK 未インストール時はカーソル点滅なし |
+| PRT | PRT（0x4000）。サンプル PRTSMP.TXT / PRTSMP.BMP | 指定ファイルが無いと `NO FILE`。RAMDISK 上ファイルは読めない |
+
+## 容量の目安
+
+FS1 ディスクのデータ領域は 1232 ブロック（約315KB）です。
+大きいのは MISAKI8（247ブロック）、KJDICT（169）、
+TSCM／TSCMSH（各80）、YAHBI（78）、SCI（53）、SCC（52）、
+CALC（48）、FCOPY（46）あたりです。全部入りの実例と
+取捨選択の記録は [Tiny UNI DISK](uni-disk.md) にあります。
