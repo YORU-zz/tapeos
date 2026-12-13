@@ -318,7 +318,8 @@ python3 tools/putfiles.py build/shell.d88 --fs1 \
     build/blink.bin BLINK 0x4000 \
     build/keymon.bin KEYMON 0x4000 \
     build/mktosd.bin MKTOSD 0x4000 \
-    build/mktape.bin MKTAPE 0x4000
+    build/mktape.bin MKTAPE 0x4000 \
+    src/scalc.scm SCALC.SCM 0
 python3 tools/mkd88.py build/bootstub.bin build/fd.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles.py build/fd.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
