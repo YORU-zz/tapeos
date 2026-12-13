@@ -27,6 +27,7 @@ TapeOS の公開文書の一覧です。目的別に並べています。
 - [使用例（ユースケース）](use-cases.md) ― 場面ごとの操作の流れ。
 - [Termux で読む・いじる](termux.md) ― Android の Termux で
   リポジトリを扱う小技。
+- [参考資料目次](references/INDEX.md) ― references 配下の一覧。
 - [システム階層図](references/system-hierarchy.md) ― 現状と将来像の
   層構成図（参考資料）。
 - [Z80 オペコード完全表](references/z80-opcodes.md) ― 全プレフィックス面の
