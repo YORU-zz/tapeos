@@ -55,15 +55,17 @@
 ; Attention / post-mortem: while a target runs under G/C the
 ; stub arms the sub-CPU key interrupt (command 0E4h, vector
 ; 38h; the CPU runs the target in IM 1 with interrupts
-; enabled). A key press then interrupts the target: ESC
-; captures all registers and enters the stub (post-mortem
-; inspection of a runaway loop), any other key is forwarded
+; enabled). A key press then interrupts the target:
+; Ctrl+F2 (roadmap 145; ESC before that, which collided
+; with programs that use ESC themselves) captures all
+; registers and enters the stub (post-mortem inspection
+; of a runaway loop), any other key is forwarded
 ; into the keyboard ring so the target still receives it.
 ; The vector is disarmed whenever the stub itself has
 ; control, so the shell's cooperative polling - and the
 ; tape deck's ei window in tp_ctrl - is never disturbed
 ; outside a target run. Limits, honestly: a target that
-; executes DI gives up ESC-break until it EIs or hits a
+; executes DI gives up Ctrl+F2-break until it EIs or hits a
 ; breakpoint; DI+HALT is recoverable only by reset; a target
 ; that reprograms the sub-CPU vector or page 0 defeats the
 ; stub; a runaway that overwrites the monitor itself is
@@ -82,7 +84,7 @@
 ; mailbox at 0EA00h. dbg-stub/tools/dbghost.c drives it
 ; from the host - it plays the role of the second machine
 ; at the other end of the ep. 46 link, with shared RAM
-; standing in for the cable, and injects ESC through the
+; standing in for the cable, and injects Ctrl+F2 through the
 ; keyboard matrix for a remote break, exactly as a local
 ; user would press it. Local console operation is always
 ; available and needs no host support.
@@ -267,12 +269,19 @@ dbg_drain:
 ; The core stages both bytes before raising the interrupt,
 ; so no waits are needed (ppib bit 5 only sets once the
 ; transaction has been fully read). First byte = function /
-; shift flags (discarded), second = ASCII code -> a.
+; shift flags, inverted (bit7 function key, bit6 key down,
+; bit0 ctrl; 0 = active) -> e; second = ASCII code -> a.
+; Ctrl+F2 (roadmap 145) arrives as code 0 with the function
+; and ctrl bits active: the sub-CPU ctrl table maps every
+; F key to code 0, so Ctrl+F1..F5 are indistinguishable on
+; this channel and any of them breaks; F2 is the nominal
+; trigger. ESC now forwards to the target like any key.
 ; ---------------------------------------------------------------
 dbg_rd_txn:
         push    bc
         ld      bc, SUBCPU
         in      a, (c)
+        ld      e, a                    ; flags (inverted)
         in      a, (c)
         pop     bc
         ret
@@ -304,7 +313,10 @@ dbg_int:
         or      a
         jr      z, di_fwd
         ld      a, (DBG_KEY)
-        cp      01bh                    ; ESC?
+        or      a                       ; Ctrl+F2: code 0 ...
+        jr      nz, di_fwd
+        ld      a, e
+        and     081h                    ; ... function+ctrl down?
         jr      z, di_stop
 di_fwd:
         ; Not a break: forward the key into the ring buffer

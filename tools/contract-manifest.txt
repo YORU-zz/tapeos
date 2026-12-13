@@ -16,7 +16,7 @@
 # --- IOCS jump-table templates (36 entries x JP = 108 bytes) in the
 # canonical X1 monitor builds. Offset = iocs_template address -
 # LOADADDR, taken from each build's pasmo listing.
-IOCS build/tapeos-shell.bin 5985 8d225ccab38a5e2da8ef9a1fdb6b4f0f03d9022c5a8b0ae24570735a459b4c82 108
+IOCS build/tapeos-shell.bin 5985 9f8540b1ef435dfd4edb4f7f59bf7c0a6b584e2bca497d9d30b750c38d63bbf9 108
 IOCS build/tapeos-4800.bin 6337 392b0f667f866fec42a3efc45cc18989d80bdfb0f9601b7e52d5ae15b95667c6 108
 
 # --- Interface constants (equates). Values in decimal.
@@ -115,6 +115,6 @@ HASH 2e3327476754564534035af543da516f682e5932896eae2c2e062b152b3a0433 build/cat.
 HASH e85fa2a43908ea7ea685685aade6964f7c0328d6d774eb71724df3b96b227cc7 build/more.bin
 HASH e8615edccbc352c6ccc570e22ecd2dd9282e4e2dd285ec71b5b2937ed4ca2f29 build/less.bin
 HASH 24293195e77af66cdb742f9008c1738237b8876d6fe03c823d4f92e3d50a990e build/stdiotst.bin
-HASH cad16bafb9c63aa9422009f58f8f5e1d955a49c88b1c6668c92d630bc429c3fe build/dbgovl.bin
+HASH 06a345d75730d6c7f734271987623e3ecf2f0460315c2fa2bc5d9690356f17a3 build/dbgovl.bin
 HASH 323b53dd5e319b68810caa7ca9d441780bfffdac75a8288898c3c08ecf54e9a2 build/ime.bin
 HASH 51f2fee6a6fd8b0f39f0fa6556c7a110b669472e6e20caf9aecb82c6bd8c233c build/imetest.bin

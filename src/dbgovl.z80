@@ -479,7 +479,7 @@ db_clear:
         jp      dbg_exec_ret
 ; G [addr]: run. With an address: fresh context - PC = addr,
 ; SP = STACKTOP with the return catcher planted under it,
-; IFF2 forced on so a fresh run is always ESC-breakable.
+; IFF2 forced on so a fresh run is always Ctrl+F2-breakable.
 ; Without an address, G means C.
 dbg_c_g:
         call    dbg_arg_hex
@@ -701,7 +701,7 @@ dbg_msg_bye:
         db      "BYE", 0
 dbg_msg_help:
         db      "D [A] / M A B.. / R / B [A] / G [A] / C / Q", 13, 10
-        db      "ESC BREAKS A RUNNING TARGET. BP IS ONE-SHOT.", 13, 10, 0
+        db      "CTRL+F2 BREAKS A RUNNING TARGET. BP ONE-SHOT.", 13, 10, 0
 dbg_s_pc:       db      "PC=", 0
 dbg_s_sp:       db      "SP=", 0
 dbg_s_af:       db      "AF=", 0

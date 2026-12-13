@@ -47,12 +47,13 @@
 ;
 ; While a target runs under G/C the sub-CPU key
 ; interrupt (command 0E4h, vector 38h, IM 1) is armed:
-; ESC captures every register and stops in RDBG
+; Ctrl+F2 (roadmap 145) captures every register and
+; stops in RDBG
 ; (post-mortem), any other key is forwarded into the
 ; shell's keyboard ring so the target still receives
 ; it. The vector is disarmed whenever RDBG itself has
 ; control. Limits (as with any stub of this class): a
-; target that executes DI gives up ESC until it EIs or
+; target that executes DI gives up Ctrl+F2 until it EIs or
 ; hits a breakpoint; DI+HALT needs a reset; a target
 ; that rewrites page 0 or overwrites RDBG defeats it.
 ;
@@ -614,7 +615,7 @@ c_g:
         jr      nc, c_c                 ; no arg: continue
         ; fresh context: all registers zero, PC = addr,
         ; SP = STACKTOP-2 with the return catcher planted,
-        ; IFF2 forced on so a fresh run is ESC-breakable.
+        ; IFF2 forced on so a fresh run is Ctrl+F2-breakable.
         push    hl
         xor     a
         ld      hl, sd_sv
@@ -762,7 +763,10 @@ s_int:
         or      a
         jr      z, si_fwd
         ld      a, (sd_key)
-        cp      01bh                    ; ESC?
+        or      a                       ; Ctrl+F2: code 0 ...
+        jr      nz, si_fwd
+        ld      a, e
+        and     081h                    ; ... function+ctrl down?
         jr      z, si_stop
 si_fwd:
         ; Not a break: forward the key into the shell's
@@ -808,12 +812,17 @@ si_stop:
 ; sd_rd_txn: read the interrupt-staged sub-CPU
 ; transaction. The core stages both bytes before
 ; raising the interrupt, so no waits are needed.
-; First byte = function/flags (discarded), second =
-; ASCII code -> A.
+; First byte = function/flags, inverted (bit7 function
+; key, bit0 ctrl; 0 = active) -> E; second = ASCII -> A.
+; Ctrl+F2 (roadmap 145) is code 0 with function+ctrl
+; active; the sub-CPU ctrl table maps every F key to
+; code 0, so Ctrl+F1..F5 all break (F2 is nominal).
+; ESC forwards to the target like any other key.
 sd_rd_txn:
         push    bc
         ld      bc, SUBCPU
         in      a, (c)
+        ld      e, a                    ; flags (inverted)
         in      a, (c)
         pop     bc
         ret
@@ -1311,7 +1320,7 @@ msg_quest:
 msg_help:
         db      "D [A] / M A B.. / R / B [A] / G [A] / C", 13, 10
         db      "L NAME / U [A] / Q / ?", 13, 10
-        db      "ESC BREAKS A RUNNING TARGET. BP IS ONE-SHOT.", 13, 10, 0
+        db      "CTRL+F2 BREAKS A RUNNING TARGET. BP ONE-SHOT.", 13, 10, 0
 r_pc:   db      "PC=", 0
 r_sp:   db      "SP=", 0
 r_af:   db      "AF=", 0
