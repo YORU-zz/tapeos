@@ -21,8 +21,10 @@
 #   sced.bin          SCED screen editor (TOSD program)
 #   ksced.bin         KSCED kanji-capable SCED build (roadmap 227,
 #                     sced.z80 with KJ_ED=1; TOSD program)
-#   kjovl.bin         KJOVL kanji display overlay for KSCED
-#                     (load 0x8000; shares the MDVFONT pool)
+#   kjovl.bin         KJOVL kanji display / kana input /
+#                     SKK conversion overlay for KSCED
+#                     (load 0x8000; shares the MDVFONT pool,
+#                     dictionary in the KJDICT pool)
 #   mced.bin          MCED MicroEmacs-style editor (TOSD program)
 #   mdb.bin           MDB Markdown browser (TOSD program)
 #   mdbovl.bin        MDBOVL kanji display overlay for MDB (roadmap 203)
@@ -77,8 +79,9 @@
 #   mced.d88          bootable shell disk with the MCED program file
 #   mdb.d88           bootable shell disk with MDB, SCED, KSCED
 #                     and sample docs (plus EPOOL / MDBOVL /
-#                     KJOVL / MISAKI8 for kanji display and
-#                     MDB.CFG selecting KSCED as chain editor)
+#                     KJOVL / MISAKI8 for kanji display,
+#                     KJDICT for SKK conversion, and MDB.CFG
+#                     selecting KSCED as chain editor)
 #   calc.d88          bootable shell disk with CALC, CALCCFG, EPOOL
 #                     (EMM module swap, roadmap 240), the EXCALC
 #                     EXCSFX and EXCLAY modules, and samples
@@ -337,6 +340,7 @@ python3 tools/putfiles.py build/mdb.d88 --fs1 \
     build/sced.bin SCED 0x4000 \
     build/ksced.bin KSCED 0x4000 \
     build/kjovl.bin KJOVL 0x8000 \
+    dict/kjdict-s.bin KJDICT 0 \
     src/MDB.CFG MDB.CFG 0 \
     src/misaki8.fnt MISAKI8 0 \
     src/INDEX.MD INDEX.MD 0 \

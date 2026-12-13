@@ -1613,4 +1613,8 @@ rd_tl_lp:
         ld      (rd_row), a
         jp      rd_lp
 rd_status:
+        if      KJ_ED_F
+        ld      a, 18                   ; (229) OVL_STAT: the
+        call    kj_call                 ; conversion status row
+        endif
         jp      draw_status

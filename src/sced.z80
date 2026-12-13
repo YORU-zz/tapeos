@@ -92,6 +92,17 @@
 ; insert_char_raw, and a callback table handed to
 ; OVL_SETUP in HL. Without KJOVL the output falls
 ; back to halfwidth codes.
+;
+; KSCED stage 3 (roadmap 229): SKK-style kana-kanji
+; conversion. The whole state machine, the KJDICT
+; dictionary loader/search and the candidate UI live
+; in KJOVL (OVL_KANA captures the reading, OVL_KEY
+; takes Enter/ESC/BS/C-g/C-j, OVL_STAT draws the
+; conversion status row); the body only wires those
+; three entries through kj_call and hands the overlay
+; msgptr/skk_on/pend_len addresses in the callback
+; table. Without KJOVL (or without the dictionary)
+; kana input and editing continue as before.
 
 ; ---- IOCS table (3 bytes per entry), X1 base ----
 IOCS_BASE       equ     0e400h
@@ -857,19 +868,18 @@ OVL_KANA        equ     OVLBASE + 12
 
 ; pair_islead: a = byte -> carry set if an SJIS lead.
 pair_islead:
-        cp      081h
-        jr      c, pil_no
-        cp      0a0h
+        sub     081h
+        cp      01fh                    ; 081h..09fh
         jr      c, pil_yes
-        cp      0e0h
+        cp      07ch                    ; 0fdh.. / below 081h
+        jr      nc, pil_no
+        cp      05fh                    ; 0a0h..0dfh: no
         jr      c, pil_no
-        cp      0fdh
-        jr      c, pil_yes
+pil_yes:                                ; 0e0h..0fch
+        scf
+        ret
 pil_no:
         or      a
-        ret
-pil_yes:
-        scf
         ret
 
 ; pair_len_ptr: hl = ptr, b = bytes remaining ->
@@ -917,13 +927,9 @@ pair_walk:
         ld      a, (pw_len)             ; clamp pos to len
         ld      (pw_pos), a
 pw_go:
-        xor     a
-        ld      hl, pw_cur
-        ld      b, 4
-pw_zlp:
-        ld      (hl), a
-        inc     hl
-        djnz    pw_zlp
+        ld      hl, 0
+        ld      (pw_cur), hl            ; cur/idx = 0
+        ld      (pw_prev), hl           ; prev/dcol = 0
         ld      a, (pw_len)
         ld      (pw_next), a
 pw_lp:
@@ -1065,15 +1071,13 @@ dc_shr:
 ; in the fallback it stays in byte columns, exactly
 ; as plain SCED. Preserves bc.
 kj_cur_dcol:
+        push    bc
         ld      a, (kj_state)
         or      a
-        jr      nz, kjd_go
-        ld      a, (b_col)
-        ret
-kjd_go:
-        push    bc
-        ld      a, (b_col)
+        ld      a, (b_col)              ; flags survive ld
+        jr      z, kjd_done             ; fallback: byte col
         call    dcol_a
+kjd_done:
         pop     bc
         ret
 
@@ -1083,8 +1087,8 @@ kjd_go:
 ; COMMAND mode suppresses it (the cursor lives on
 ; the status line there, as in the legacy renderer).
 kj_row_draw:
-        ld      hl, 000ffh              ; kj_d = ff, kj_e = 0
-        ld      (kj_d), hl
+        ld      hl, 0ff00h              ; kj_e = 0, kj_d = ff
+        ld      (kj_e), hl
         ld      a, (mode)
         cp      M_COMMAND
         jr      z, kjrd_go
@@ -1107,10 +1111,8 @@ kjrd_go:
         ld      b, a                    ; B = line length
         ld      a, (b_left)
         ld      c, a                    ; C = left display col
-        ld      a, (kj_d)
-        ld      d, a                    ; D = cursor byte col
-        ld      a, (kj_e)
-        ld      e, a                    ; E = cursor attribute
+        ld      de, (kj_e)              ; D = cursor byte col,
+                                        ; E = cursor attribute
         ld      hl, (rd_off)            ; HL = first cell
         ld      a, (rd_row)             ; A = row
         jp      OVL_DRAWROW
@@ -1119,11 +1121,9 @@ kjrd_go:
 ; (edcore hook; kj_state live means the overlay is
 ; resident).
 kj_clrrow_tilde:
-        ld      a, (kj_state)
-        or      a
-        ret     z
-        ld      hl, (rd_off)
-        jp      OVL_CLRROW
+        ld      de, (rd_off)            ; DE = row first cell
+        ld      a, 6                    ; OVL_CLRROW
+        jp      kj_call
 
 ; kj_quit_clr: clear all glyph residue on exit when
 ; the overlay is resident. (When KJOVL was removed
@@ -1132,10 +1132,8 @@ kj_clrrow_tilde:
 ; never happens without the overlay, so the fallback
 ; itself stays clean from a cold start.)
 kj_quit_clr:
-        ld      a, (kj_ovl)
-        or      a
-        ret     z
-        jp      OVL_CLRALL
+        ld      a, 9                    ; OVL_CLRALL
+        jp      kj_call
 
 ; kj_init: (re)load the KJOVL overlay into staging
 ; and run its SETUP, which takes or reuses the
@@ -1151,6 +1149,10 @@ kj_quit_clr:
 ; survives the reload. A live<->fallback
 ; transition resets the view windows (their units
 ; change) and clears glyph residue when falling back.
+kj_reload:
+        ld      a, (kj_started)
+        or      a
+        ret     z
 kj_init:
         ld      a, 1
         ld      (kj_started), a
@@ -1160,9 +1162,8 @@ kj_init:
         ldir
         ld      a, (kj_state)
         ld      (kj_oldst), a
-        xor     a
-        ld      (kj_state), a
-        ld      (kj_ovl), a
+        ld      hl, 0
+        ld      (kj_state), hl          ; state/ovl = 0
         ; NAMEBUF is scratch here: every caller has
         ; already copied the file name into b_name
         ld      hl, name_kjovl
@@ -1211,19 +1212,13 @@ kji_done:
         ld      a, (kj_state)
         or      a
         ret     nz                      ; still live
-        ld      a, (kj_ovl)
-        or      a
-        ret     z                       ; overlay gone too
-        jp      OVL_CLRALL              ; fell back: clean up
+        ld      a, 9                    ; fell back: clean up
+        jp      kj_call                 ; (no-op if ovl gone)
 
-; kj_reload: kj_init after a file operation, once the
-; startup init has run (the argument open at startup
-; precedes it and must not trigger a double load).
-kj_reload:
-        ld      a, (kj_started)
-        or      a
-        ret     z
-        jp      kj_init
+; (kj_reload, just above kj_init, is the after-file-
+; operation entry: it falls into kj_init once the
+; startup init has run, so the argument open at
+; startup does not trigger a double load.)
 
 name_kjovl:
         db      "KJOVL     "
@@ -1240,32 +1235,43 @@ name_kjovl:
 ; literally. Without the overlay resident the hook
 ; never handles anything, so output stays halfwidth.
 kj_hook:
+        ld      c, a                    ; C = byte for OVL_KANA
+        ld      a, 12
+        call    kj_call
+        ret     c                       ; overlay handled it
+        ld      a, c
+        or      a                       ; carry clear: literal
+        ret
+; kj_call: A = KJOVL entry offset, C = argument byte.
+; No-op with carry clear when the overlay is not
+; resident. Clobbers A, B, HL; preserves C, DE.
+kj_call:
         ld      b, a
         ld      a, (kj_ovl)
         or      a
-        jr      z, kjh_no
+        ret     z
         ld      a, b
-        jp      OVL_KANA
-kjh_no:
-        ld      a, b
-        or      a                       ; carry clear
-        ret
+        ld      l, a
+        ld      h, OVLBASE >> 8
+        jp      (hl)
 nk_Z:
         ld      hl, kj_kana
         inc     (hl)
         ld      a, (hl)
-        cp      3
-        ret     c
-        xor     a
-        ld      (hl), a
+        sub     3
+        ret     c                       ; 0..2: keep
+        ld      (hl), a                 ; 3 -> 0
         ret
 ; Callback table for KJOVL, passed to OVL_SETUP in
 ; HL: insert one byte, cursor column address, line
 ; length address, commit the working line, mark the
-; buffer modified.
+; buffer modified, then (229) the msgptr / skk_on /
+; pend_len addresses (msgattr = msgptr+2, pend_buf =
+; pend_len+1).
 kj_cbtab:
         dw      insert_char_raw, b_col, wlen
         dw      commit_cur_line, set_modified
+        dw      msgptr, skk_on, pend_len
         endif
 normal_key:
         ld      a, (pendop)
@@ -1765,14 +1771,12 @@ op_r:
         call    cur_pair_len            ; pair -> 1 char (227)
         cp      2
         jr      nz, op_r_put
-        ld      a, (b_col)
-        inc     a
-        ld      (b_col), a
+        ld      hl, b_col
+        inc     (hl)
         ld      a, 1
         call    delete_at_col           ; drop the trail byte
-        ld      a, (b_col)
-        dec     a
-        ld      (b_col), a
+        ld      hl, b_col
+        dec     (hl)
 op_r_put:
         endif
         ld      a, (b_col)
@@ -2004,6 +2008,13 @@ wb_p1l:
 ; INSERT mode.
 ; ---------------------------------------------------------------
 insert_key:
+        if      KJ_ED_F
+        ld      a, (key)                ; (229) conversion keys
+        ld      c, a                    ; (Enter/ESC/BS/C-g/C-j)
+        ld      a, 15                   ; OVL_KEY
+        call    kj_call
+        ret     c                       ; handled by KJOVL
+        endif
         ld      a, (key)
         cp      01bh
         jp      z, ik_esc
@@ -2076,13 +2087,11 @@ ik_bs_text:
         ; delete WLINE[col-1]
         if      KJ_ED_F
         call    prev_a                  ; pair head (227)
-        ld      b, a
-        ld      a, (b_col)
-        sub     b                       ; bytes to delete
-        ld      (bs_pos), a
-        ld      a, b
-        ld      (b_col), a
-        ld      a, (bs_pos)
+        ld      c, a
+        ld      hl, b_col
+        ld      a, (hl)
+        ld      (hl), c                 ; cursor to pair head
+        sub     c                       ; bytes to delete
         call    delete_at_col
         call    commit_cur_line
         call    set_modified
@@ -4454,8 +4463,8 @@ kj_started      equ     07ee3h          ; startup init done
 kj_kana         equ     07ee4h          ; (228) kana mode
 kj_oldst        equ     07ee5h
 kj_drv          equ     07ee6h
-kj_d            equ     07ee7h
-kj_e            equ     07ee8h
+kj_e            equ     07ee7h
+kj_d            equ     07ee8h
 dc_cnt          equ     07ee9h
 pw_pos          equ     07eeah
 pw_len          equ     07eebh

@@ -24,9 +24,10 @@
 ; SJIS conversion, glyph fetch and GVRAM code below
 ; are MDBOVL's, carried over with the editor row draw
 ; (OVL_DRAWROW) in place of MDB's scanner/copyrow
-; entries. Stage 2/3 (fullwidth kana input, SKK
-; conversion) will grow this overlay; the editor body
-; keeps only the wiring.
+; entries. Stage 2 (228) added fullwidth kana input
+; and stage 3 (229) SKK-style kana-kanji conversion
+; with the KJDICT dictionary; both live here, the
+; editor body keeps only the wiring.
 ;
 ; Entry table (fixed offsets from OVLBASE):
 ;   +0  OVL_SETUP   font setup: pool allocation + font
@@ -44,9 +45,10 @@
 ;                   GVRAM dirty flag (clear residue
 ;                   before, record after).
 ;   +6  OVL_CLRROW  clear one screen row's GVRAM.
-;                   HL = the row's first cell.
-;   +9  OVL_CLRALL  clear all 24 rows' GVRAM.
-;   +12 OVL_KANA    (228) fullwidth kana hook: A =
+;                   DE = the row's first cell.
+;   +9  OVL_CLRALL  clear all rows' GVRAM (incl. the
+;                   status row's conversion glyphs).
+;   +12 OVL_KANA    (228) fullwidth kana hook: C =
 ;                   byte about to be inserted; carry
 ;                   set = handled here (converted to
 ;                   an SJIS pair, voiced in place, or
@@ -58,7 +60,20 @@
 ;                   re-entry guard). OVL_SETUP takes
 ;                   HL = the editor callback table
 ;                   (insert byte / b_col / wlen /
-;                   commit / set-modified).
+;                   commit / set-modified / msgptr /
+;                   skk_on / pend_len addresses).
+;   +15 OVL_KEY     (229) INSERT control keys: C = key
+;                   (Enter/C-j confirm, ESC/C-g cancel
+;                   or back, BS reading delete / prev
+;                   candidate, TAB next candidate);
+;                   carry set = handled here.
+;   +18 OVL_STAT    (229) conversion status row: run
+;                   before the editor draws its status
+;                   line; while a conversion is live
+;                   the status shows the reading and
+;                   the candidates (glyphs in GVRAM
+;                   under blank text cells when the
+;                   font is live, '?' cells without).
 ;
 ; Pair rule (shared with the editor body's pair-unit
 ; editing): a lead byte (081h..09fh, 0e0h..0fch)
@@ -90,6 +105,7 @@ CB_FIND         equ     04009h          ; HL = name -> find_entry
 CB_GETD         equ     0400fh          ; -> A = cur_drv
 CB_SETD         equ     04013h          ; A = cur_drv
 KJ_KANA         equ     07ee4h          ; editor kana mode
+KJ_STATE        equ     07ee0h          ; kanji display live
 WLINE           equ     07c00h          ; editor working line
 
 C_EPADR         equ     0e466h          ; IOCS 34 (EPADR)
@@ -108,9 +124,11 @@ FNT_BLOCKS      equ     247             ; ledger size (256B blocks)
 
         jp      ovl_setup
         jp      ovl_drawrow
-        jp      ovl_clrrow
+        jp      ovl_clrrow_de
         jp      ovl_clrall
         jp      ovl_kana
+        jp      ovl_key
+        jp      ovl_stat
 
 ; ---------------------------------------------------------------
 ; EMM pool access (driver services via EPADR).
@@ -182,13 +200,14 @@ ov_xptr:
         add     hl, de
         ret
 
-; ov_lfind: find "MDVFONT" in the ledger. -> carry
+; ov_lfind: find the ledger name at (ov_lnptr). -> carry
 ; clear: HL = entry, A = slot. carry set: not found,
 ; (ov_lempty) = first empty slot or 0FFh. The pool must
 ; be initialised first (ov_svc does that via EPADR):
 ; before init the ledger area is all zero and slot 0
 ; would look empty (the front's documented trap).
 ov_lfind:
+        ld      (ov_lnptr), hl
         ld      a, 0ffh
         ld      (ov_lempty), a
         xor     a
@@ -202,7 +221,7 @@ ovlf_w:
         or      a
         jr      z, ovlf_e
         push    hl
-        ld      de, ov_lname
+        ld      de, (ov_lnptr)
         ld      b, 10
 ovlf_c:
         ld      a, (de)
@@ -218,6 +237,10 @@ ovlf_c:
         ret
 ovlf_n:
         pop     hl
+        jr      ovlf_x                  ; mismatch is not an
+                                        ; empty slot (229 fix:
+                                        ; the inherited shape
+                                        ; overwrote ledger 0)
 ovlf_e:
         ld      a, (ov_lempty)
         cp      0ffh
@@ -323,7 +346,7 @@ ov_setoff:
         out     (c), a
         ret
 
-; ov_magic: Z if the payload head reads "MSK8".
+; ov_magic: Z if the payload head reads (ov_mgptr).
 ov_magic:
         ld      hl, 0
         ld      (ov_off), hl
@@ -338,7 +361,7 @@ ovmg_l:
         dec     e
         jr      nz, ovmg_l
         ld      hl, ov_mbuf
-        ld      de, ov_magicstr
+        ld      de, (ov_mgptr)
         ld      b, 4
 ovmg_c:
         ld      a, (de)
@@ -354,13 +377,14 @@ ovmg_c:
 ; Font file search and load.
 ; ---------------------------------------------------------------
 
-; ov_ffind1: search the CURRENT drive for MISAKI8.
-; -> carry set: not found / not a font file. On success
+; ov_ffind1: search the CURRENT drive for the file
+; named at (ov_ffnptr), at least (ov_fmin) bytes.
+; -> carry set: not found / too small. On success
 ; (ov_fstart) = start unit, (ov_fsize) = size.
 ov_ffind1:
         call    CB_FS
         ret     c
-        ld      hl, ov_fname
+        ld      hl, (ov_ffnptr)
         call    CB_FIND
         ret     c
         ld      de, 10
@@ -375,16 +399,16 @@ ov_ffind1:
         ld      d, (hl)
         ld      (ov_fsize), de          ; size in bytes
         ld      hl, (ov_fsize)
-        ld      de, FNT_SIZE
+        ld      de, (ov_fmin)
         or      a
         sbc     hl, de
-        ret     nc                      ; size >= font size
-        scf                             ; too small: no font
+        ret     nc                      ; size >= minimum
+        scf                             ; too small
         ret
 
 ; ov_ffind: current drive first, then drive 0
 ; (decision 6). On return the current drive is restored
-; to (ov_sdrv); (ov_fdrv) = the drive holding the font.
+; to (ov_sdrv); (ov_fdrv) = the drive holding the file.
 ov_ffind:
         call    ov_ffind1
         jr      nc, ovff_cur
@@ -413,7 +437,8 @@ ovff_zero:
         or      a
         ret
 
-; ov_stream: copy the font file into the extent payload.
+; ov_stream: copy (ov_ssize) bytes of the file into
+; the extent payload.
 ; Streams record by record through DIRBUF with the EMM
 ; data port's auto-increment carrying the address, so
 ; the address is set exactly once.
@@ -421,7 +446,7 @@ ov_stream:
         call    ov_setbase
         ld      a, (ov_fdrv)
         call    CB_SETD
-        ld      hl, FNT_SIZE
+        ld      hl, (ov_ssize)
         ld      (ov_rem), hl
         ld      hl, (ov_fstart)
         ld      (ov_unit), hl
@@ -488,11 +513,23 @@ ovl_setup:
         xor     a
         ld      (ov_tab), a
         ld      (ov_tab + 1), a
+        ld      (dk_ready), a           ; (229) dict re-ensure
+        ld      (cv_state), a           ; no live conversion
+        ld      (cv_msg), a
+        ld      (cv_msg + 1), a
+        ld      hl, ov_fname            ; font file parameters
+        ld      (ov_ffnptr), hl
+        ld      hl, FNT_SIZE
+        ld      (ov_fmin), hl
+        ld      (ov_ssize), hl
+        ld      hl, ov_magicstr
+        ld      (ov_mgptr), hl
         call    CB_GETD
         ld      (ov_sdrv), a
         ld      a, 0                    ; any service: forces
         call    ov_svc                  ; EPADR + cold init
         jp      c, ovs_fail
+        ld      hl, ov_lname
         call    ov_lfind
         jr      c, ovs_new
         ; ledger hit: reuse the extent if the font is
@@ -582,6 +619,10 @@ ovs_load2:
         call    ov_magic
         jr      nz, ovs_fail
 ovs_ready:
+        ld      hl, (ov_base)           ; remember the font
+        ld      (ov_fbase), hl          ; base: dictionary
+        ld      a, (ov_base + 2)        ; reads move ov_base
+        ld      (ov_fbase + 2), a
         call    ovl_clrall
         or      a
         ret
@@ -660,6 +701,10 @@ ovc_bad:
 ; ov_fetch: glyph for (kf_ku), (kf_ten) -> ov_gbuf.
 ; File offset = 16 + ((ku-1)*94 + (ten-1)) * 8.
 ov_fetch:
+        ld      hl, (ov_fbase)          ; glyphs read through
+        ld      (ov_base), hl           ; the font base (229:
+        ld      a, (ov_fbase + 2)       ; dict reads share
+        ld      (ov_base + 2), a        ; ov_base/ov_off)
         ld      a, (kf_ku)
         dec     a
         ld      e, a
@@ -775,6 +820,8 @@ ovd_o:
 ; GVRAM. Port for block offset j of cell c is
 ; (j << 11) + c, j = 8..31 (the KANJI demo's scheme).
 ; ---------------------------------------------------------------
+ovl_clrrow_de:
+        ex      de, hl                  ; entry: DE = cell
 ovl_clrrow:
         ld      (ov_cc), hl
         ld      a, 8
@@ -817,7 +864,7 @@ oca_lp:
         ld      a, (ov_rc)
         inc     a
         ld      (ov_rc), a
-        cp      24
+        cp      25                      ; + status row (229)
         jr      nz, oca_lp
         ret
 
@@ -1233,7 +1280,31 @@ ov_plen:        db      0
 ; through untouched with carry clear.
 ; ---------------------------------------------------------------
 ovl_kana:
+        ld      a, c                    ; C = byte (229)
         ld      (kn_ch), a
+        ld      a, (cv_replay)
+        or      a
+        jr      nz, kn_normal           ; confirm replay
+        ld      a, (KJ_KANA)
+        or      a
+        jp      m, kn_normal            ; pair-insert guard:
+                                        ; a trail byte can
+                                        ; look like a capital
+        ld      a, (cv_state)
+        or      a
+        jp      nz, cv_capture          ; reading/candidate
+        ld      a, (kn_ch)              ; idle: an uppercase
+        cp      'A'                     ; letter with SKK on
+        jr      c, kn_normal            ; starts a conversion
+        cp      'Z' + 1                 ; (the SKK rule)
+        jr      nc, kn_normal
+        ld      a, 12                   ; skk_on address
+        call    kn_cb
+        ld      a, (hl)
+        or      a
+        jr      z, kn_normal            ; SKK off: literal
+        jp      cv_start
+kn_normal:
         ld      a, (KJ_KANA)
         or      a
         jr      z, kn_no                ; halfwidth mode
@@ -1572,3 +1643,1532 @@ kn_tmp:         db      0
 kn_pl:          db      0
 kn_pt:          db      0
 kn_prev:        dw      0
+
+; ---------------------------------------------------------------
+; OVL_KANA conversion capture (roadmap 229): SKK-style
+; kana-kanji conversion. State 0 = idle, 1 = reading
+; input (the SKK triangle), 2 = candidate selection.
+; An uppercase letter with SKK on starts the reading;
+; kana codes emitted by the body's romaji machine are
+; captured (halfwidth codes, exactly the KJDICT key
+; encoding) instead of inserted. A second uppercase
+; letter marks the okurigana: the dictionary key gains
+; its lowercase initial and the following kana are the
+; okurigana, conversion starting as soon as the first
+; okurigana kana lands. SPACE converts / steps to the
+; next candidate; Enter/C-j confirm (reading as kana
+; in state 1, candidate + okurigana in state 2);
+; ESC/C-g go back one stage (2 -> 1 -> idle, reading
+; discarded); BS deletes a reading kana in state 1
+; and steps to the previous candidate in state 2.
+; Any other ASCII confirms first, then inserts
+; literally (an uppercase letter confirms and starts
+; the next reading). Without the dictionary the
+; reading stays live with a NO DICT status suffix and
+; kana confirmation still works.
+; ---------------------------------------------------------------
+cv_start:
+        ld      a, 1
+        ld      (cv_state), a
+        xor     a
+        ld      (cv_rlen), a
+        ld      (cv_olen), a
+        ld      (cv_okuri), a
+        ld      (cv_msg), a
+        ld      (cv_msg + 1), a
+        jp      cv_feed_marker
+; cv_feed_marker: the uppercase marker letter is also
+; the first romaji letter of the reading/okurigana
+; (Kanji = ka-n-ji, Nihongo = ni-ho-n-go): a consonant
+; goes into the body's pending-romaji buffer, a vowel
+; emits its kana code into the capture at once.
+cv_feed_marker:
+        ld      a, (kn_ch)
+        cp      'A'
+        ld      c, 0b1h
+        jr      z, cvfm_vowel
+        cp      'I'
+        ld      c, 0b2h
+        jr      z, cvfm_vowel
+        cp      'U'
+        ld      c, 0b3h
+        jr      z, cvfm_vowel
+        cp      'E'
+        ld      c, 0b4h
+        jr      z, cvfm_vowel
+        cp      'O'
+        ld      c, 0b5h
+        jr      z, cvfm_vowel
+        ld      a, 14                   ; pend_len address
+        call    kn_cb
+        ld      (hl), 1
+        inc     hl                      ; pend_buf
+        ld      a, (kn_ch)
+        add     a, 32
+        ld      (hl), a
+        scf
+        ret
+cvfm_vowel:
+        jp      ovl_kana                ; capture the code
+
+cv_handled1:                            ; handled, clear msg
+        xor     a
+        ld      (cv_msg), a
+        ld      (cv_msg + 1), a
+        scf
+        ret
+
+cv_capture:
+        ld      a, (cv_state)
+        cp      2
+        jp      z, cv_cap2
+        ; state 1: reading input
+        ld      a, (kn_ch)
+        cp      0a1h
+        jr      c, cv_cap1_ascii
+        cp      0e0h
+        jr      nc, cv_cap1_ascii
+        ld      a, (cv_okuri)
+        or      a
+        jr      nz, cv_cap_okuri
+        ld      a, (cv_rlen)            ; append to reading
+        cp      31
+        jp      nc, cv_handled1         ; reading cap: drop
+        ld      hl, cv_read
+        call    cv_yoon_norm
+        ld      a, (cv_rlen)
+        ld      e, a
+        ld      d, 0
+        ld      hl, cv_read
+        add     hl, de
+        ld      a, (kn_ch)
+        ld      (hl), a
+        ld      hl, cv_rlen
+        inc     (hl)
+        jp      cv_handled1
+cv_cap_okuri:
+        ld      a, (cv_olen)            ; append to okurigana
+        cp      15
+        jp      nc, cv_handled1
+        ld      hl, cv_obuf
+        call    cv_yoon_norm
+        ld      a, (cv_olen)
+        ld      (cv_tmp), a             ; was-empty flag
+        ld      e, a
+        ld      d, 0
+        ld      hl, cv_obuf
+        add     hl, de
+        ld      a, (kn_ch)
+        ld      (hl), a
+        ld      hl, cv_olen
+        inc     (hl)
+        ld      a, (cv_tmp)
+        or      a
+        jp      nz, cv_handled1         ; not the first kana
+        ld      a, (kn_ch)
+        cp      0deh
+        jp      z, cv_handled1          ; dakuten alone: wait
+        cp      0dfh
+        jp      z, cv_handled1
+        jp      cv_convert              ; okurigana landed
+cv_cap1_ascii:
+        ld      a, (kn_ch)
+        cp      ' '
+        jp      z, cv_convert
+        cp      'A'
+        jr      c, cv_cap1_other
+        cp      'Z' + 1
+        jr      nc, cv_cap1_other
+        ld      a, (cv_rlen)            ; uppercase: okurigana
+        or      a                       ; marker (needs a
+        jp      z, cv_handled1          ; reading first)
+        ld      a, (cv_okuri)
+        or      a
+        jp      nz, cv_handled1         ; already marked
+        ld      a, 1
+        ld      (cv_okuri), a
+        ld      a, (kn_ch)
+        add     a, 32                   ; key initial, lower
+        ld      (cv_okey), a
+        xor     a
+        ld      (cv_msg), a
+        ld      (cv_msg + 1), a
+        jp      cv_feed_marker
+cv_cap1_other:                          ; confirm kana, then
+        ld      a, (kn_ch)              ; insert literally
+        ld      (cv_savech), a
+        call    cv_confirm_kana
+        ld      a, (cv_savech)
+        or      a                       ; carry clear
+        ret
+cv_cap2:
+        ld      a, (kn_ch)
+        cp      ' '
+        jp      z, cv_next
+        cp      0a1h
+        jr      c, cv_cap2_ascii
+        cp      0e0h
+        jr      nc, cv_cap2_ascii
+        ld      a, (cv_okuri)           ; kana in state 2
+        or      a
+        jr      z, cv_cap2_kana
+        ld      a, (cv_olen)            ; okurigana continues
+        cp      15
+        jr      nc, cv_cap2_done
+        ld      hl, cv_obuf
+        call    cv_yoon_norm
+        ld      a, (cv_olen)
+        ld      e, a
+        ld      d, 0
+        ld      hl, cv_obuf
+        add     hl, de
+        ld      a, (kn_ch)
+        ld      (hl), a
+        ld      hl, cv_olen
+        inc     (hl)
+cv_cap2_done:
+        scf
+        ret
+cv_cap2_kana:                           ; confirm, then the
+        ld      a, (kn_ch)              ; kana starts fresh
+        ld      (cv_savech), a
+        call    cv_confirm_cand
+        ret     c                       ; refused: stay in 2
+        ld      a, (cv_savech)
+        ld      c, a
+        jp      ovl_kana
+cv_cap2_ascii:
+        ld      a, (kn_ch)
+        cp      'A'
+        jr      c, cv_cap2_other
+        cp      'Z' + 1
+        jr      nc, cv_cap2_other
+        ld      a, (kn_ch)
+        ld      (cv_savech), a
+        call    cv_confirm_cand         ; confirm + next
+        ret     c                       ; reading starts
+        ld      a, (cv_savech)
+        ld      (kn_ch), a
+        jp      cv_start
+cv_cap2_other:
+        ld      a, (kn_ch)
+        ld      (cv_savech), a
+        call    cv_confirm_cand
+        ret     c
+        ld      a, (cv_savech)
+        or      a                       ; carry clear: literal
+        ret
+
+; cv_yoon_norm: HL = capture buffer, A = its length,
+; (kn_ch) = code about to be appended. The romaji
+; machine writes yoon as a-row kana + small ya/yu/yo
+; (sho = sa + small yo); the dictionary key (and the
+; fullwidth form) wants the i-row base (shi + small
+; yo), so rewrite the buffered a-row code in place,
+; stepping over a dakuten/handakuten code. This is
+; the capture-side twin of stage 2's kn_yoon_fix.
+cv_yoon_norm:
+        ld      b, a
+        ld      a, (kn_ch)
+        cp      0ach
+        ret     c
+        cp      0afh
+        ret     nc
+        ld      a, b
+        or      a
+        ret     z
+        dec     a
+        ld      e, a
+        ld      d, 0
+        add     hl, de                  ; last buffered code
+        ld      (cv_yn_ptr), hl
+        ld      a, (hl)
+        cp      0deh
+        jr      z, cvyn_prev
+        cp      0dfh
+        jr      nz, cvyn_check
+cvyn_prev:
+        ld      a, e
+        or      a
+        ret     z
+        dec     hl
+        ld      (cv_yn_ptr), hl
+        ld      a, (hl)
+cvyn_check:
+        ld      b, a
+        ld      hl, cv_yoon_codes
+cvyn_lp:
+        ld      a, (hl)
+        or      a
+        ret     z
+        cp      b
+        jr      z, cvyn_hit
+        inc     hl
+        jr      cvyn_lp
+cvyn_hit:
+        ld      hl, (cv_yn_ptr)
+        inc     (hl)                    ; a-row -> i-row
+        ret
+cv_yoon_codes:
+        db      0b6h, 0bbh, 0c0h, 0c5h, 0cah, 0cfh, 0d7h, 0
+cv_yn_ptr:
+        dw      0
+
+cv_next:
+        ld      a, (cv_cidx)
+        inc     a
+        ld      hl, cv_ccnt
+        cp      (hl)
+        jr      c, cvn_set
+        xor     a                       ; wrap to the first
+cvn_set:
+        ld      (cv_cidx), a
+        scf
+        ret
+cv_prev:
+        ld      a, (cv_cidx)
+        or      a
+        jr      nz, cvp_dec
+        ld      a, (cv_ccnt)
+cvp_dec:
+        dec     a
+        ld      (cv_cidx), a
+        scf
+        ret
+
+; cv_convert: dictionary lookup for the reading (+ the
+; okurigana initial). Success: state 2, first candidate.
+; Failure: stay in state 1 with a status suffix.
+cv_convert:
+        ld      hl, cv_read
+        ld      de, cv_keybuf
+        ld      a, (cv_rlen)
+        ld      (cv_klen), a
+        or      a
+        jr      z, cvc_key2
+        ld      c, a
+        ld      b, 0
+        ldir
+cvc_key2:
+        ld      a, (cv_okuri)
+        or      a
+        jr      z, cvc_go
+        ld      a, (cv_okey)
+        ld      (de), a
+        ld      hl, cv_klen
+        inc     (hl)
+cvc_go:
+        call    dk_ensure
+        jr      c, cvc_nodict
+        call    dk_search
+        jr      c, cvc_notfound
+        ld      a, 2
+        ld      (cv_state), a
+        xor     a
+        ld      (cv_cidx), a
+        ld      (cv_msg), a
+        ld      (cv_msg + 1), a
+        scf
+        ret
+cvc_nodict:
+        ld      hl, cv_msg_nodict
+        jr      cvc_msg
+cvc_notfound:
+        ld      hl, cv_msg_notfound
+cvc_msg:
+        ld      (cv_msg), hl
+        scf
+        ret
+
+; cv_replay_buf: HL = halfwidth kana codes, A = count:
+; insert them through the editor (fullwidth conversion
+; applies, per the Z mode). cv_replay keeps the hook
+; from capturing them again.
+cv_replay_buf:
+        or      a
+        ret     z
+        ld      b, a
+        ld      a, 1
+        ld      (cv_replay), a
+cvr_lp:
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        push    bc
+        call    kn_ins
+        pop     bc
+        pop     hl
+        djnz    cvr_lp
+        xor     a
+        ld      (cv_replay), a
+        ret
+
+; cv_confirm_kana: insert reading + okurigana as kana.
+cv_confirm_kana:
+        ld      hl, cv_read
+        ld      a, (cv_rlen)
+        call    cv_replay_buf
+        ld      hl, cv_obuf
+        ld      a, (cv_olen)
+        call    cv_replay_buf
+        jp      cv_idle
+cv_idle:
+        xor     a
+        ld      (cv_state), a
+        ld      (cv_msg), a
+        ld      (cv_msg + 1), a
+        ret
+
+; cv_confirm_cand: insert the selected candidate (SJIS
+; bytes, guarded so the kana hook passes them through)
+; plus the okurigana as kana. Carry set = refused at
+; the 80-byte line cap; the selection stays live.
+cv_confirm_cand:
+        ld      a, (cv_cidx)
+        call    cv_fetch_cand
+        ld      a, 4                    ; wlen address
+        call    kn_cb
+        ld      a, (hl)
+        ld      b, a
+        ld      a, (cv_olen)
+        add     a, a                    ; okurigana pairs
+        ld      hl, cv_clen
+        add     a, (hl)
+        add     a, b
+        cp      81
+        jr      c, cvcc_go
+        ld      hl, cv_msg_linefull
+        ld      (cv_msg), hl
+        scf
+        ret
+cvcc_go:
+        ld      a, (KJ_KANA)
+        push    af
+        or      080h                    ; pair-insert guard:
+        ld      (KJ_KANA), a            ; trail bytes pass
+        ld      a, 1
+        ld      (cv_replay), a
+        ld      hl, cv_cbuf
+        ld      a, (cv_clen)
+        ld      b, a
+cvcc_lp:
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        push    bc
+        call    kn_ins
+        pop     bc
+        pop     hl
+        djnz    cvcc_lp
+        xor     a
+        ld      (cv_replay), a
+        pop     af
+        ld      (KJ_KANA), a
+        ld      hl, cv_obuf
+        ld      a, (cv_olen)
+        call    cv_replay_buf
+        call    cv_idle
+        or      a                       ; carry clear: done
+        ret
+
+; cv_fetch_cand: A = candidate index -> cv_cbuf/cv_clen.
+cv_fetch_cand:
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        ld      de, cv_coff
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        call    dk_seek
+        call    dk_next
+        ld      (cv_clen), a
+        ld      b, a
+        ld      hl, cv_cbuf
+cvf_lp:
+        push    hl
+        push    bc
+        call    dk_next
+        pop     bc
+        pop     hl
+        ld      (hl), a
+        inc     hl
+        djnz    cvf_lp
+        ret
+
+; ---------------------------------------------------------------
+; OVL_KEY (229): INSERT control keys while a conversion
+; is live. C = key. Carry set = handled; clear = the
+; editor's own handling (line split, NORMAL return,
+; pending-romaji BS, ...).
+; ---------------------------------------------------------------
+ovl_key:
+        ld      a, (cv_state)
+        or      a
+        ret     z                       ; idle: pass
+        ld      a, c
+        cp      008h
+        jr      z, cv_key_bs
+        cp      00dh
+        jr      z, cv_key_enter
+        cp      00ah                    ; C-j confirms too
+        jr      z, cv_key_enter
+        cp      01bh
+        jr      z, cv_key_esc
+        cp      007h                    ; C-g cancels too
+        jr      z, cv_key_esc
+        cp      009h
+        jr      z, cv_key_tab
+        or      a
+        ret
+cv_key_tab:
+        ld      a, (cv_state)
+        cp      2
+        jp      z, cv_next
+        or      a
+        ret
+cv_key_bs:
+        ld      a, 14                   ; pend_len address
+        call    kn_cb
+        ld      a, (hl)
+        or      a
+        ret     nz                      ; body deletes pend
+        ld      a, (cv_state)
+        cp      2
+        jp      z, cv_prev
+        ld      a, (cv_olen)            ; state 1: peel the
+        or      a                       ; okurigana, then the
+        jr      z, cvkb_1               ; marker, then the
+        ld      hl, cv_olen             ; reading; empty
+        dec     (hl)                    ; reading cancels
+        jp      cv_handled1
+cvkb_1:
+        ld      a, (cv_okuri)
+        or      a
+        jr      z, cvkb_2
+        xor     a
+        ld      (cv_okuri), a
+        jp      cv_handled1
+cvkb_2:
+        ld      a, (cv_rlen)
+        or      a
+        jr      z, cvkb_3
+        ld      hl, cv_rlen
+        dec     (hl)
+        jp      cv_handled1
+cvkb_3:
+        call    cv_idle
+        scf
+        ret
+cv_key_enter:
+        xor     a                       ; flush pend fully
+        call    cv_flush_pend
+        ld      a, (cv_state)
+        or      a
+        jr      z, cvke_done            ; flush confirmed it
+        cp      2
+        jr      z, cvke_cand
+        call    cv_confirm_kana
+        jr      cvke_done
+cvke_cand:
+        call    cv_confirm_cand         ; refused: stays in 2
+cvke_done:
+        scf
+        ret
+cv_key_esc:
+        ld      a, 1                    ; flush only a lone n
+        call    cv_flush_pend
+        ld      a, (cv_state)
+        cp      2
+        jr      z, cvks_back
+        call    cv_idle                 ; discard the reading
+        scf
+        ret
+cvks_back:
+        ld      a, 1                    ; back to the reading
+        ld      (cv_state), a
+        xor     a
+        ld      (cv_msg), a
+        ld      (cv_msg + 1), a
+        scf
+        ret
+
+; cv_flush_pend: A = 0 feed pending romaji into the
+; conversion (a lone n becomes the kana code, anything
+; else literal letters, the body's skk_flush shape);
+; A = 1 (ESC) feed only a lone n, drop the rest.
+cv_flush_pend:
+        ld      (cv_fmode), a
+        ld      a, 14                   ; pend_len address
+        call    kn_cb
+        ld      a, (hl)
+        or      a
+        ret     z
+        ld      (cv_plen), a
+        push    hl
+        inc     hl                      ; pend_buf
+        ld      de, cv_pendbuf
+        ld      c, a
+        ld      b, 0
+        ldir
+        pop     hl
+        xor     a
+        ld      (hl), a                 ; pend_len = 0
+        ld      a, (cv_plen)
+        cp      1
+        jr      nz, cvfp_lit
+        ld      a, (cv_pendbuf)
+        cp      'n'
+        jr      nz, cvfp_lit
+        ld      c, 0ddh                 ; the n kana code
+        jp      ovl_kana
+cvfp_lit:
+        ld      a, (cv_fmode)
+        or      a
+        ret     nz                      ; ESC: drop letters
+        xor     a
+        ld      (cv_pi), a
+cvfp_lp:
+        ld      a, (cv_pi)
+        ld      hl, cv_plen
+        cp      (hl)
+        ret     nc
+        ld      e, a
+        ld      d, 0
+        ld      hl, cv_pendbuf
+        add     hl, de
+        ld      a, (hl)
+        ld      (cv_savech), a
+        ld      c, a
+        call    ovl_kana
+        jr      c, cvfp_nx              ; captured/confirmed
+        ld      a, (cv_savech)          ; literal byte
+        call    kn_ins
+cvfp_nx:
+        ld      hl, cv_pi
+        inc     (hl)
+        jr      cvfp_lp
+
+; ---------------------------------------------------------------
+; Dictionary (KJDICT v1, docs/kjdict-format.md): lazy
+; load of the KJDICT file into the named EMM pool
+; allocation KJDICT (the MDVFONT shape: ledger reuse
+; with magic verification, current drive then drive
+; 0), kept resident like the font. v1 size cap is
+; 61439 bytes (the S dictionary is 43149); a larger
+; file is refused as unavailable.
+; ---------------------------------------------------------------
+dk_ffind:
+        ld      hl, dk_fname
+        ld      (ov_ffnptr), hl
+        ld      hl, 64
+        ld      (ov_fmin), hl
+        call    ov_ffind
+        ret     c
+        ld      hl, (ov_fsize)
+        ld      de, 0f000h
+        or      a
+        sbc     hl, de
+        jr      c, dkff_ok              ; size < 61440: ok
+        scf
+        ret
+dkff_ok:
+        or      a                       ; carry clear
+        ret
+
+dk_savebase:
+        ld      hl, (ov_base)
+        ld      (dk_base), hl
+        ld      a, (ov_base + 2)
+        ld      (dk_base + 2), a
+        ret
+
+dk_ensure:
+        ld      a, (dk_ready)
+        or      a
+        ret     nz                      ; carry clear
+        call    CB_GETD
+        ld      (ov_sdrv), a
+        xor     a                       ; EPADR + cold init
+        call    ov_svc
+        ret     c
+        ld      hl, dk_lname
+        call    ov_lfind
+        jr      c, dk_new
+        ld      de, 14                  ; ledger hit: head
+        add     hl, de                  ; page + size blocks
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (ov_head), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (dk_blocks), de
+        call    ov_setbase
+        call    dk_savebase
+        ld      hl, dk_magicstr
+        ld      (ov_mgptr), hl
+        call    ov_magic
+        jp      z, dk_hdr               ; still there: reuse
+        call    dk_ffind                ; stale: reload if
+        ret     c                       ; the extent fits
+        ld      hl, (ov_fsize)
+        ld      de, 255
+        add     hl, de
+        ld      a, h                     ; blocks needed
+        ld      hl, dk_blocks + 1
+        ld      b, (hl)
+        dec     hl
+        ld      c, (hl)                 ; BC = extent blocks
+        ld      d, a
+        ld      a, b
+        or      a
+        jp      nz, dk_stream           ; >= 256 blocks: fits
+        ld      a, d
+        cp      c
+        jp      z, dk_stream
+        jp      c, dk_stream
+        scf                             ; extent too small
+        ret
+dk_new:
+        call    dk_ffind                ; file first: a
+        ret     c                       ; dictless disk leaves
+        ld      a, (ov_lempty)          ; the pool untouched
+        cp      0ffh
+        jp      z, dk_fail              ; ledger full
+        ld      (ov_lslot), a
+        ld      a, 4                    ; service 4: user start
+        call    ov_svc
+        jp      c, dk_fail
+        ld      hl, dk_key
+        call    ov_call
+        jp      c, dk_fail
+        inc     a
+        ld      (ov_own), a
+        ld      a, 6                    ; service 6: allocate
+        call    ov_svc
+        jp      c, dk_fail
+        ld      hl, (ov_fsize)          ; pages = ceil/4096
+        ld      de, 4095
+        add     hl, de
+        ld      a, h
+        srl     a
+        srl     a
+        srl     a
+        srl     a
+        ld      l, a
+        ld      h, 0
+        ld      a, (ov_own)
+        ld      c, 0
+        call    ov_call                 ; -> HL = head page
+        jp      c, dk_fail
+        ld      (ov_head), hl
+        ld      a, (ov_lslot)           ; ledger entry
+        call    ov_nptr
+        ex      de, hl
+        ld      hl, dk_lname
+        ld      bc, 10
+        ldir
+        ld      hl, dk_key
+        ld      bc, 4
+        ldir
+        ex      de, hl                  ; hl = entry + 14
+        ld      de, (ov_head)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        push    hl
+        ld      hl, (ov_fsize)          ; blocks = ceil/256
+        ld      de, 255
+        add     hl, de
+        ld      a, h
+        pop     hl
+        ld      (hl), a
+        inc     hl
+        ld      (hl), 0
+        inc     hl
+        ld      (hl), 0                 ; flags: not reserved
+        inc     hl
+        push    hl
+        call    ov_xfind
+        pop     hl
+        ld      (hl), a
+        ld      (ov_xslot), a
+        call    ov_xptr                 ; extent: NAMED flag
+        ld      de, 5                   ; + ledger index
+        add     hl, de
+        ld      a, (hl)
+        or      004h
+        ld      (hl), a
+        ld      de, 3
+        add     hl, de
+        ld      a, (ov_lslot)
+        ld      (hl), a
+        call    ov_setbase
+        call    dk_savebase
+dk_stream:
+        ld      hl, (ov_fsize)
+        ld      (ov_ssize), hl
+        call    ov_stream
+        ret     c
+        ld      hl, dk_magicstr
+        ld      (ov_mgptr), hl
+        call    ov_magic
+        jp      nz, dk_fail
+        jp      dk_hdr
+dk_fail:
+        scf
+        ret
+dk_hdr:
+        ld      hl, 0
+        call    dk_seek
+        ld      hl, dk_hdrbuf
+        ld      b, 64
+dkh_lp:
+        push    hl
+        push    bc
+        call    dk_next
+        pop     bc
+        pop     hl
+        ld      (hl), a
+        inc     hl
+        djnz    dkh_lp
+        ld      hl, dk_hdrbuf           ; magic + version 1
+        ld      de, dk_magicstr
+        ld      b, 4
+dkh_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jp      nz, dk_fail
+        inc     hl
+        inc     de
+        djnz    dkh_cmp
+        ld      a, (dk_hdrbuf + 4)
+        cp      1
+        jp      nz, dk_fail
+        ld      a, (dk_hdrbuf + 26)     ; total size high
+        or      a                       ; bytes must be 0
+        jp      nz, dk_fail
+        ld      a, (dk_hdrbuf + 27)
+        or      a
+        jp      nz, dk_fail
+        ld      hl, (dk_hdrbuf + 8)
+        ld      (dk_ari_cnt), hl
+        ld      hl, (dk_hdrbuf + 12)
+        ld      (dk_nasi_cnt), hl
+        ld      hl, (dk_hdrbuf + 16)
+        ld      (dk_ari_idx), hl
+        ld      hl, (dk_hdrbuf + 20)
+        ld      (dk_nasi_idx), hl
+        ld      hl, (dk_hdrbuf + 24)
+        ld      (dk_total), hl
+        ld      de, 0f000h
+        or      a
+        sbc     hl, de
+        jp      nc, dk_fail              ; over the v1 cap
+        ld      hl, (dk_hdrbuf + 28)
+        ld      (dk_body), hl
+        ld      a, 1
+        ld      (dk_ready), a
+        or      a
+        ret
+
+; dk_seek: HL = dictionary offset: EMM ports there.
+dk_seek:
+        ld      (dk_off), hl
+        ld      (ov_off), hl
+        ld      hl, (dk_base)
+        ld      (ov_base), hl
+        ld      a, (dk_base + 2)
+        ld      (ov_base + 2), a
+        jp      ov_setoff
+; dk_next: A = next dictionary byte (port auto-inc).
+dk_next:
+        ld      bc, 00d03h
+        in      a, (c)
+        push    af
+        ld      hl, (dk_off)
+        inc     hl
+        ld      (dk_off), hl
+        pop     af
+        ret
+
+; dk_cmp: compare the entry reading (dk_rbuf/dk_rlen)
+; with the key (cv_keybuf/cv_klen): A = 0 equal,
+; 1 reading greater, 0ffh reading smaller.
+dk_cmp:
+        ld      a, (dk_rlen)
+        ld      b, a
+        ld      a, (cv_klen)
+        cp      b
+        jr      c, dkc_min              ; key is shorter
+        ld      a, b
+dkc_min:
+        ld      (dk_min), a
+        xor     a
+        ld      (dk_i), a
+dkc_lp:
+        ld      a, (dk_i)
+        ld      hl, dk_min
+        cp      (hl)
+        jr      nc, dkc_len
+        ld      e, a
+        ld      d, 0
+        ld      hl, dk_rbuf
+        add     hl, de
+        ld      a, (hl)
+        ld      (dk_tmp), a
+        ld      hl, cv_keybuf
+        add     hl, de
+        ld      a, (dk_tmp)
+        cp      (hl)
+        jr      z, dkc_nx
+        jr      c, dkc_less
+        ld      a, 1
+        ret
+dkc_less:
+        ld      a, 0ffh
+        ret
+dkc_nx:
+        ld      hl, dk_i
+        inc     (hl)
+        jr      dkc_lp
+dkc_len:
+        ld      a, (dk_rlen)
+        ld      hl, cv_klen
+        cp      (hl)
+        jr      z, dkc_eq
+        jr      c, dkc_less
+        ld      a, 1
+        ret
+dkc_eq:
+        xor     a
+        ret
+
+; dk_read_entry_head: at dk_eoff, read the reading
+; into dk_rbuf/dk_rlen (dk_off ends past the reading).
+dk_read_entry_head:
+        ld      hl, (dk_eoff)
+        call    dk_seek
+        call    dk_next
+        ld      (dk_rlen), a
+        ld      b, a
+        ld      hl, dk_rbuf
+dkre_lp:
+        push    hl
+        push    bc
+        call    dk_next
+        pop     bc
+        pop     hl
+        ld      (hl), a
+        inc     hl
+        djnz    dkre_lp
+        ret
+
+; dk_idx_entry: HL = block number -> dk_eoff/dk_blkcnt.
+dk_idx_entry:
+        add     hl, hl
+        add     hl, hl                  ; * 4
+        ld      de, (dk_idxoff)
+        add     hl, de
+        call    dk_seek
+        call    dk_next
+        ld      (dk_eoff), a
+        call    dk_next
+        ld      (dk_eoff + 1), a
+        call    dk_next                 ; offset byte 2 (0
+        call    dk_next                 ; under the v1 cap)
+        ld      (dk_blkcnt), a
+        ret
+
+; dk_skip_cands: dk_off at the candidate count byte;
+; skip count + all candidates.
+dk_skip_cands:
+        call    dk_next
+        ld      (dk_sleft), a           ; not dk_left: that
+dksc_lp:                                ; is the scan count
+        ld      a, (dk_sleft)
+        or      a
+        ret     z
+        dec     a
+        ld      (dk_sleft), a
+        call    dk_next                 ; candidate length
+        ld      e, a
+        ld      d, 0
+        ld      hl, (dk_off)
+        add     hl, de
+        call    dk_seek
+        jr      dksc_lp
+
+; dk_search: key in cv_keybuf/cv_klen, section by
+; cv_okuri. Success: cv_coff/cv_ccnt filled (candidate
+; offsets, capped at 96). Carry set: not found.
+dk_search:
+        ld      a, (cv_okuri)
+        or      a
+        jr      z, dks_nasi
+        ld      hl, (dk_ari_cnt)
+        ld      (dk_cnt), hl
+        ld      hl, (dk_ari_idx)
+        jr      dks_sel
+dks_nasi:
+        ld      hl, (dk_nasi_cnt)
+        ld      (dk_cnt), hl
+        ld      hl, (dk_nasi_idx)
+dks_sel:
+        ld      (dk_idxoff), hl
+        ld      hl, (dk_cnt)
+        ld      a, h
+        or      l
+        jp      z, dks_fail
+        ld      de, 15                  ; blocks = ceil/16
+        add     hl, de
+        ld      b, 4
+dks_sh:
+        srl     h
+        rr      l
+        djnz    dks_sh
+        ld      (dk_hi), hl
+        ld      hl, 0
+        ld      (dk_lo), hl
+        ld      hl, 0ffffh
+        ld      (dk_blk), hl
+dks_bs:
+        ld      hl, (dk_lo)
+        ld      de, (dk_hi)
+        or      a
+        sbc     hl, de
+        jr      nc, dks_scan            ; lo >= hi: done
+        ld      hl, (dk_lo)             ; mid = (lo + hi) / 2
+        ld      de, (dk_hi)
+        add     hl, de
+        srl     h
+        rr      l
+        ld      (dk_mid), hl
+        call    dk_idx_entry
+        call    dk_read_entry_head
+        call    dk_cmp
+        cp      1
+        jr      z, dks_hi               ; first > key
+        ld      hl, (dk_mid)            ; first <= key: this
+        ld      (dk_blk), hl            ; block may hold it
+        inc     hl
+        ld      (dk_lo), hl
+        jr      dks_bs
+dks_hi:
+        ld      hl, (dk_mid)
+        ld      (dk_hi), hl
+        jr      dks_bs
+dks_scan:
+        ld      hl, (dk_blk)
+        ld      a, h
+        cp      0ffh
+        jr      z, dks_fail             ; key before block 0
+        call    dk_idx_entry
+        ld      a, (dk_blkcnt)
+        ld      (dk_left), a
+        ld      hl, (dk_eoff)
+        call    dk_seek
+dks_slp:
+        ld      a, (dk_left)
+        or      a
+        jr      z, dks_fail
+        dec     a
+        ld      (dk_left), a
+        ld      hl, (dk_off)            ; entry head inline
+        ld      (dk_eoff), hl
+        call    dk_read_entry_head
+        call    dk_cmp
+        or      a
+        jr      z, dks_collect
+        cp      1
+        jr      z, dks_fail             ; passed the key
+        call    dk_skip_cands
+        jr      dks_slp
+dks_collect:
+        call    dk_next                 ; candidate count
+        cp      97
+        jr      c, dks_ccap
+        ld      a, 96
+dks_ccap:
+        ld      (cv_ccnt), a
+        xor     a
+        ld      (dk_i), a
+dks_clp:
+        ld      a, (dk_i)
+        ld      hl, cv_ccnt
+        cp      (hl)
+        jr      nc, dks_cdone
+        ld      l, a                    ; coff[i] = dk_off
+        ld      h, 0
+        add     hl, hl
+        ld      de, cv_coff
+        add     hl, de
+        ld      de, (dk_off)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        call    dk_next                 ; candidate length
+        ld      e, a
+        ld      d, 0
+        ld      hl, (dk_off)
+        add     hl, de
+        call    dk_seek
+        ld      hl, dk_i
+        inc     (hl)
+        jr      dks_clp
+dks_cdone:
+        or      a
+        ret
+dks_fail:
+        scf
+        ret
+
+; ---------------------------------------------------------------
+; OVL_STAT (229): the conversion status row. Runs just
+; before the editor draws its status line. While a
+; conversion is live it points msgptr at the overlay
+; status buffer (reading in halfwidth kana, candidates
+; as glyph cells when the font is live, '?' cells when
+; it is not, selected candidate bracketed, index/count
+; at the tail); a real one-shot message takes
+; precedence for its redraw. When idle it withdraws
+; its message and clears status-row glyph residue.
+; ---------------------------------------------------------------
+ovl_stat:
+        ld      a, (cv_state)
+        or      a
+        jr      z, cvs_idle
+        call    cv_get_msgptr           ; DE = msgptr
+        ld      a, d
+        or      e
+        jr      z, cvs_build
+        ld      hl, cv_statbuf
+        or      a
+        sbc     hl, de
+        jr      z, cvs_build            ; our own buffer
+        jp      cvs_clrgly              ; real message wins
+cvs_idle:
+        call    cv_get_msgptr
+        ld      hl, cv_statbuf
+        or      a
+        sbc     hl, de
+        jr      nz, cvs_clrgly
+        ld      de, 0                   ; withdraw our message
+        call    cv_set_msgptr
+cvs_clrgly:
+        ld      a, (cv_glydirty)
+        or      a
+        ret     z
+        xor     a
+        ld      (cv_glydirty), a
+        ld      hl, 960                 ; status row cells
+        jp      ovl_clrrow
+cvs_build:
+        xor     a
+        ld      (cv_spos), a
+        ld      (cv_glycnt), a
+        ld      a, (cv_state)           ; marker glyph/text
+        cp      2
+        ld      a, 0a4h                 ; triangle (reading)
+        ld      b, '>'
+        jr      nz, cvs_mark
+        ld      a, 0a5h                 ; filled (candidates)
+        ld      b, 'V'
+cvs_mark:
+        ld      (cv_gtrail), a
+        ld      a, 081h
+        ld      (cv_glead), a
+        ld      a, b
+        call    cv_sput_mark
+        ld      hl, cv_read             ; reading, halfwidth
+        ld      a, (cv_rlen)
+        call    cv_sput_buf
+        ld      a, (cv_okuri)
+        or      a
+        jr      z, cvs_state2
+        ld      a, '*'
+        call    cv_sput
+        ld      hl, cv_obuf
+        ld      a, (cv_olen)
+        call    cv_sput_buf
+cvs_state2:
+        ld      a, (cv_state)
+        cp      2
+        jr      nz, cvs_msg
+        ld      a, ':'
+        call    cv_sput
+        ld      a, (cv_cidx)            ; candidates from the
+        ld      (cv_shown), a           ; selected one, wrapping
+        xor     a
+        ld      (cv_nshown), a
+cvs_clp:
+        ld      a, (cv_nshown)
+        ld      hl, cv_ccnt
+        cp      (hl)
+        jr      nc, cvs_cdone
+        ld      a, (cv_spos)
+        cp      33
+        jr      nc, cvs_cdone           ; keep room for n/m
+        ld      a, ' '
+        call    cv_sput
+        ld      a, (cv_nshown)
+        or      a
+        jr      nz, cvs_cand
+        ld      a, '['
+        call    cv_sput
+cvs_cand:
+        ld      a, (cv_shown)
+        call    cv_sput_cand
+        ld      a, (cv_nshown)
+        or      a
+        jr      nz, cvs_cnext
+        ld      a, ']'
+        call    cv_sput
+cvs_cnext:
+        ld      hl, cv_nshown
+        inc     (hl)
+        ld      a, (cv_shown)
+        inc     a
+        ld      hl, cv_ccnt
+        cp      (hl)
+        jr      c, cvs_cset
+        xor     a
+cvs_cset:
+        ld      (cv_shown), a
+        jr      cvs_clp
+cvs_cdone:
+        ld      a, ' '
+        call    cv_sput
+        ld      a, (cv_cidx)
+        inc     a
+        call    cv_sput_num
+        ld      a, '/'
+        call    cv_sput
+        ld      a, (cv_ccnt)
+        call    cv_sput_num
+cvs_msg:
+        ld      hl, (cv_msg)
+        ld      a, h
+        or      l
+        jr      z, cvs_term
+        ld      a, ' '
+        call    cv_sput
+        ld      hl, (cv_msg)
+        call    cv_sputs
+cvs_term:
+        ld      a, (cv_spos)
+        ld      e, a
+        ld      d, 0
+        ld      hl, cv_statbuf
+        add     hl, de
+        ld      (hl), 0
+        ld      de, cv_statbuf
+        call    cv_set_msgptr
+        ld      a, (KJ_STATE)           ; glyphs need the font
+        or      a
+        jp      z, cvs_clrgly
+        ld      hl, 960
+        call    ovl_clrrow
+        ld      a, 1
+        ld      (cv_glydirty), a
+        xor     a
+        ld      (cv_gi), a
+cvs_glp:
+        ld      a, (cv_gi)
+        ld      hl, cv_glycnt
+        cp      (hl)
+        ret     nc
+        ld      e, a                    ; triple: cell, lead,
+        ld      d, 0                    ; trail
+        ld      hl, cv_gly
+        add     hl, de
+        add     hl, de
+        add     hl, de
+        ld      a, (hl)
+        ld      (cv_gcell), a
+        inc     hl
+        ld      a, (hl)
+        ld      (cv_glead), a
+        inc     hl
+        ld      a, (hl)
+        ld      (cv_gtrail), a
+        ld      a, (cv_gcell)
+        ld      e, a
+        ld      d, 0
+        ld      hl, 960
+        add     hl, de
+        ld      a, (cv_gtrail)
+        ld      b, a
+        ld      c, 006h                 ; status attribute
+        ld      a, (cv_glead)
+        call    ov_draw_core
+        ld      hl, cv_gi
+        inc     (hl)
+        jr      cvs_glp
+
+cv_get_msgptr:                          ; DE = (msgptr)
+        ld      a, 10
+        call    kn_cb
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ret
+cv_set_msgptr:                          ; (msgptr) = DE,
+        push    de                      ; msgattr = 6
+        ld      a, 10
+        call    kn_cb
+        pop     de
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      (hl), 006h
+        ret
+
+; cv_sput: append A to the status buffer (cap 40).
+cv_sput:
+        ld      (cv_tmp), a
+        ld      a, (cv_spos)
+        cp      40
+        ret     nc
+        ld      e, a
+        ld      d, 0
+        ld      hl, cv_statbuf
+        add     hl, de
+        ld      a, (cv_tmp)
+        ld      (hl), a
+        ld      hl, cv_spos
+        inc     (hl)
+        ret
+; cv_sput_buf: HL = bytes, A = count.
+cv_sput_buf:
+        or      a
+        ret     z
+        ld      b, a
+cvsb_lp:
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        push    bc
+        call    cv_sput
+        pop     bc
+        pop     hl
+        djnz    cvsb_lp
+        ret
+; cv_sputs: HL = NUL-terminated string.
+cv_sputs:
+        ld      a, (hl)
+        or      a
+        ret     z
+        inc     hl
+        push    hl
+        call    cv_sput
+        pop     hl
+        jr      cv_sputs
+; cv_sput_num: A = 0..99 decimal.
+cv_sput_num:
+        ld      (cv_num), a
+        xor     a
+        ld      (cv_tens), a
+cvsn_lp:
+        ld      a, (cv_num)
+        cp      10
+        jr      c, cvsn_out
+        sub     10
+        ld      (cv_num), a
+        ld      hl, cv_tens
+        inc     (hl)
+        jr      cvsn_lp
+cvsn_out:
+        ld      a, (cv_tens)
+        or      a
+        jr      z, cvsn_one
+        add     a, '0'
+        call    cv_sput
+cvsn_one:
+        ld      a, (cv_num)
+        add     a, '0'
+        jp      cv_sput
+; cv_sput_mark: A = ASCII marker; with the font live
+; the cell is blank text under the marker glyph
+; (cv_glead/cv_gtrail preset), else the ASCII char.
+cv_sput_mark:
+        ld      (cv_tmp), a
+        ld      a, (KJ_STATE)
+        or      a
+        jr      z, cvsm_ascii
+        call    cv_gadd
+        ld      a, ' '
+        jp      cv_sput
+cvsm_ascii:
+        ld      a, (cv_tmp)
+        jp      cv_sput
+; cv_gadd: record a glyph at the current status cell.
+cv_gadd:
+        ld      a, (cv_spos)
+        cp      40
+        ret     nc
+        ld      a, (cv_glycnt)
+        cp      40
+        ret     nc
+        ld      e, a
+        ld      d, 0
+        ld      hl, cv_gly
+        add     hl, de
+        add     hl, de
+        add     hl, de
+        ld      a, (cv_spos)
+        ld      (hl), a
+        inc     hl
+        ld      a, (cv_glead)
+        ld      (hl), a
+        inc     hl
+        ld      a, (cv_gtrail)
+        ld      (hl), a
+        ld      hl, cv_glycnt
+        inc     (hl)
+        ret
+; cv_sput_cand: A = candidate index: append its cells
+; (SJIS pair = one glyph/'?' cell, ASCII as itself).
+cv_sput_cand:
+        call    cv_fetch_cand
+        xor     a
+        ld      (cv_ci), a
+cvsc_lp:
+        ld      a, (cv_ci)
+        ld      hl, cv_clen
+        cp      (hl)
+        ret     nc
+        ld      e, a
+        ld      d, 0
+        ld      hl, cv_cbuf
+        add     hl, de
+        ld      a, (hl)
+        ld      (cv_tmp), a
+        call    ov_islead
+        jr      nc, cvsc_ascii
+        ld      a, (cv_ci)              ; pair needs a trail
+        inc     a
+        ld      hl, cv_clen
+        cp      (hl)
+        jr      nc, cvsc_ascii          ; dangling lead
+        ld      (cv_ci), a
+        ld      e, a
+        ld      d, 0
+        ld      hl, cv_cbuf
+        add     hl, de
+        ld      a, (hl)
+        ld      (cv_gtrail), a
+        ld      a, (cv_tmp)
+        ld      (cv_glead), a
+        ld      a, (KJ_STATE)
+        or      a
+        jr      z, cvsc_q
+        call    cv_gadd
+        ld      a, ' '
+        call    cv_sput
+        jr      cvsc_nx
+cvsc_q:
+        ld      a, '?'
+        call    cv_sput
+        jr      cvsc_nx
+cvsc_ascii:
+        ld      a, (cv_tmp)
+        call    cv_sput
+cvsc_nx:
+        ld      hl, cv_ci
+        inc     (hl)
+        jr      cvsc_lp
+
+; ---------------------------------------------------------------
+; Stage 3 data and work area.
+; ---------------------------------------------------------------
+dk_lname:
+        db      "KJDICT    "
+dk_key:
+        db      "KJDC"
+dk_fname:
+        db      "KJDICT    "
+dk_magicstr:
+        db      "KJDC"
+cv_msg_nodict:
+        db      "NO DICT", 0
+cv_msg_notfound:
+        db      "NOT FOUND", 0
+cv_msg_linefull:
+        db      "LINE FULL", 0
+
+ov_fbase:       ds      3
+ov_lnptr:       dw      0
+ov_ffnptr:      dw      0
+ov_fmin:        dw      0
+ov_ssize:       dw      0
+ov_mgptr:       dw      0
+cv_state:       db      0
+cv_replay:      db      0
+cv_rlen:        db      0
+cv_olen:        db      0
+cv_okuri:       db      0
+cv_okey:        db      0
+cv_klen:        db      0
+cv_ccnt:        db      0
+cv_cidx:        db      0
+cv_clen:        db      0
+cv_tmp:         db      0
+cv_savech:      db      0
+cv_fmode:       db      0
+cv_plen:        db      0
+cv_pi:          db      0
+cv_spos:        db      0
+cv_glycnt:      db      0
+cv_glydirty:    db      0
+cv_gi:          db      0
+cv_gcell:       db      0
+cv_glead:       db      0
+cv_gtrail:      db      0
+cv_shown:       db      0
+cv_nshown:      db      0
+cv_num:         db      0
+cv_tens:        db      0
+cv_ci:          db      0
+cv_msg:         dw      0
+cv_read:        ds      32
+cv_obuf:        ds      16
+cv_keybuf:      ds      32
+cv_pendbuf:     ds      5
+cv_cbuf:        ds      64
+cv_coff:        ds      192
+cv_statbuf:     ds      41
+cv_gly:         ds      120
+dk_ready:       db      0
+dk_base:        ds      3
+dk_off:         dw      0
+dk_blocks:      dw      0
+dk_ari_cnt:     dw      0
+dk_nasi_cnt:    dw      0
+dk_ari_idx:     dw      0
+dk_nasi_idx:    dw      0
+dk_total:       dw      0
+dk_body:        dw      0
+dk_cnt:         dw      0
+dk_idxoff:      dw      0
+dk_lo:          dw      0
+dk_hi:          dw      0
+dk_mid:         dw      0
+dk_blk:         dw      0
+dk_eoff:        dw      0
+dk_blkcnt:      db      0
+dk_left:        db      0
+dk_sleft:       db      0
+dk_rlen:        db      0
+dk_min:         db      0
+dk_i:           db      0
+dk_tmp:         db      0
+dk_rbuf:        ds      32
+dk_hdrbuf:      ds      64

@@ -255,7 +255,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 | EDIS | EDAS 内蔵の逆アセンブラ（モジュール） | EDAS に内蔵 | [programs/edis.md](programs/edis.md) |
 | MCED | モードレス Emacs 風エディタ | mced.d88 | [programs/mced.md](programs/mced.md) |
 | SCED | モーダル tiny-vim 風エディタ（X1のみ） | mdb.d88（MDB と同梱） | [programs/sced.md](programs/sced.md) |
-| KSCED | 漢字表示対応 SCED（ペア単位編集、X1のみ） | mdb.d88（MDB と同梱） | [programs/ksced.md](programs/ksced.md) |
+| KSCED | 漢字表示・SKKかな漢字変換対応 SCED（ペア単位編集、X1のみ） | mdb.d88（MDB と同梱） | [programs/ksced.md](programs/ksced.md) |
 | PRT | 印刷（テキスト／ビットマップ） | prt.d88 | [programs/prt.md](programs/prt.md) |
 | MDB | Markdown ビューワー（MDV へ改名決定済み・未実施） | mdb.d88 | [programs/mdb.md](programs/mdb.md) |
 | RDBG | 単独デバッガ（リロケータブル） | rdbg.d88 | [programs/rdbg.md](programs/rdbg.md) |
@@ -304,8 +304,8 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 
 ### KSCED：漢字表示対応スクリーンエディタ
 
-- SCED と同じソースの漢字表示対応ビルドです（ロードマップ227、全角かな入力は228）。SJIS の日本語文書を漢字グリフで表示し、移動・削除・置換・行分割／結合はペア単位で行います。表示はオーバーレイ `KJOVL` が担い、フォントは MDB と同じ EMM プール名前確保 `MDVFONT` を共有します。`KJOVL`／`MISAKI8`／`EPOOL` が無い環境では半角2セル表示に落ちますが、ペア単位編集のまま編集・保存できます。現行 10,237 バイトです。
-- 起動は `r ksced`／`g 4000 [NAME]` で、操作は SCED と同一です。ファイル上限は 20,480 バイトです（EPOOL 常駐域との競合回避）。NORMAL の `Z` で SKK ローマ字変換の出力先を半角カタカナ→全角ひらがな→全角カタカナと循環切替できます（`KJOVL` が無い環境では半角のまま）。
+- SCED と同じソースの漢字表示対応ビルドです（ロードマップ227、全角かな入力は228、SKK方式かな漢字変換は229）。SJIS の日本語文書を漢字グリフで表示し、移動・削除・置換・行分割／結合はペア単位で行います。表示・入力・変換はオーバーレイ `KJOVL` が担い、フォントは MDB と同じ EMM プール名前確保 `MDVFONT` を共有し、辞書は `KJDICT` ファイルを EMM プール名前確保 `KJDICT` へ遅延ロードして常駐させます。`KJOVL`／`MISAKI8`／`EPOOL` が無い環境では半角2セル表示に落ちますが、ペア単位編集のまま編集・保存できます。現行 10,227 バイトです。
+- 起動は `r ksced`／`g 4000 [NAME]` で、操作は SCED と同一です。ファイル上限は 20,480 バイトです（EPOOL 常駐域との競合回避）。NORMAL の `Z` で SKK ローマ字変換の出力先を半角カタカナ→全角ひらがな→全角カタカナと循環切替できます（`KJOVL` が無い環境では半角のまま）。INSERT で SKK 有効時に大文字を打つと読み入力（▽）が始まり、`SPACE` で変換・候補送り、`Enter` で確定、`ESC` で取消／読みへ戻る、という SKK 方式の作法でかな漢字変換できます（送り仮名は読み途中の大文字で指定。辞書が無い環境では `NO DICT` 表示でかな入力のみ継続）。
 - 詳細：[programs/ksced.md](programs/ksced.md)
 
 ### PRT：印刷

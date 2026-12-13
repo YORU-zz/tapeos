@@ -40,7 +40,9 @@ sha256 と実物が違えば失敗」を判定するものです。バイナリ�
   `tools/mkkjdict.py` で生成した KJDICT 形式のかな漢字変換辞書
   です。ライセンスは GPL-2.0-or-later で、生成元テキスト
   `dict/SKK-JISYO.S` と GPL 本文 `dict/COPYING.GPL-2.0` を
-  同梱します（NOTICE 参照）。
+  同梱します（NOTICE 参照）。同じ辞書は `images/mdb.d88` 内に
+  `KJDICT` ファイルとして収録されています（その部分の条件は
+  GPL-2.0-or-later です）。
 - `build/` 配下：`build.sh` がソースから生成する中間・最終生成物
   です。外部由来のバイナリは含みません。
 
