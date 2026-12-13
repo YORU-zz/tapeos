@@ -149,6 +149,27 @@ cmd_go:
         call    parse_hex
         jr      c, cg_demo
         ex      de, hl                  ; hl = target, de = args text
+        IF      DEFINED FRONT_SEPARATE
+        ; roadmap 251: 04000h/04003h here is this shell
+        ; front itself (restored after every program
+        ; return), not the program that ran before -
+        ; launching it silently swallowed the arguments
+        ; and showed a fresh prompt. Say so explicitly:
+        ; the program must be reloaded with R first.
+        ld      a, h
+        cp      040h
+        jr      nz, cg_launch
+        ld      a, l
+        or      a
+        jr      z, cg_front
+        cp      3
+        jr      nz, cg_launch
+cg_front:
+        ld      hl, msg_go4000
+        call    C_PRTMSG
+        jp      shell_loop
+cg_launch:
+        ENDIF
         call    SVC_EXEC_ADDR           ; launches; the program's
         jp      shell_loop              ; RET returns here
 

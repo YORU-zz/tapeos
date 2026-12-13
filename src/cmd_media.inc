@@ -20,10 +20,14 @@ cmd_fdlist:
         call    C_PRTMSG
         jp      shell_loop
 fl_ok:
+        ; roadmap 251: name the current drive either
+        ; way (FD: as well as RAMDISK:).
         ld      a, (cur_drv)
         or      a
-        jr      z, fl_list
+        ld      hl, msg_fdtag
+        jr      z, fl_tag
         ld      hl, msg_rdtag
+fl_tag:
         call    C_PRTMSG
 fl_list:
         xor     a
@@ -333,7 +337,21 @@ ri_show:
         ld      a, h
         or      l
         jr      nz, ri_have
+        ; roadmap 251: unconfigured - also report the
+        ; maximum block count obtainable on this
+        ; machine (RDCAP where the backing store is
+        ; plain RAM, RDMAX on the X1/EMM form).
         ld      hl, msg_rdnone
+        call    C_PRTMSG
+        ld      hl, msg_rdmax
+        call    C_PRTMSG
+        IF      DEFINED RDCAP
+        ld      hl, RDCAP
+        ELSE
+        ld      hl, RDMAX
+        ENDIF
+        call    C_HEX16
+        ld      hl, msg_rdsuf
         call    C_PRTMSG
         jp      shell_loop
 ri_have:

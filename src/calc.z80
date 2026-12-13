@@ -464,9 +464,7 @@ cfg_load:
         ld      (cfg_p), hl
         ld      b, 47
 cl_rd:
-        push    bc
-        call    sr_getc
-        pop     bc
+        call    sr_getc_bc
         ret     c                       ; short: defaults
         ld      hl, (cfg_p)
         ld      (hl), a
@@ -628,17 +626,17 @@ main_loop:
         cp      K_DOWN
         jr      z, mv_down
         cp      K_HOME
-        jp      z, mv_home
+        jr      z, mv_home
         cp      K_BS
         jp      z, cell_erase
         cp      001h                    ; Ctrl+A (205)
-        jp      z, mv_rowhead
+        jr      z, mv_rowhead
         cp      007h                    ; Ctrl+G (205)
         jp      z, mv_lastrow
         cp      006h                    ; ROLL UP (205)
-        jp      z, mv_pgup
+        jr      z, mv_pgup
         cp      002h                    ; ROLL DOWN (205)
-        jp      z, mv_pgdn
+        jr      z, mv_pgdn
         cp      '/'
         jp      z, cmd_menu
         cp      'g'
@@ -676,7 +674,7 @@ mv_up:
 mv_down:
         ld      a, (cur_row)
         cp      MAXROW - 1
-        jp      z, main_loop
+        jr      z, main_loop
         inc     a
         ld      (cur_row), a
         jr      mv_redraw
@@ -730,14 +728,10 @@ mv_lastrow:
         ld      bc, 0                   ; b = found, c = max row
 mvl_lp:
         ld      hl, (fc_i)
-        ld      de, (pool_next)
-        or      a
-        sbc     hl, de
+        call    cmp_poolnext
         jr      nc, mvl_dn
         ld      hl, (fc_i)
-        call    rec_ptr
-        push    hl
-        pop     ix
+        call    rec_ix
         ld      a, (ix + R_TYPE)
         or      a
         jr      z, mvl_nx
@@ -757,7 +751,7 @@ mvl_dn:
         jp      z, main_loop            ; empty sheet: stay
         ld      a, c
         ld      (cur_row), a
-        jp      mv_redraw
+        jr      mv_redraw
 
 ; ENTER in navigate mode: a button cell fires; any other
 ; cell opens the editor prefilled with its text.
@@ -954,14 +948,10 @@ find_cell:
         ld      (fc_i), hl
 fc_lp:
         ld      hl, (fc_i)
-        ld      de, (pool_next)
-        or      a
-        sbc     hl, de
+        call    cmp_poolnext
         jr      nc, fc_no
         ld      hl, (fc_i)
-        call    rec_ptr
-        push    hl
-        pop     ix
+        call    rec_ix
         ld      a, (ix + R_TYPE)
         or      a
         jr      z, fc_nx
@@ -1002,9 +992,7 @@ alloc_rec:
         jr      nc, ar_full
 ar_have:
         ld      hl, (pool_next)
-        call    rec_ptr
-        push    hl
-        pop     ix
+        call    rec_ix
         ld      hl, (pool_next)
         inc     hl
         ld      (pool_next), hl
@@ -1053,15 +1041,11 @@ sa_try:
         ld      a, (sa_len)
         or      a
         jr      z, sa_done
-        ld      b, 0
-        ld      c, a
-        ldir
+        call    ldir_a
 sa_done:
         ld      hl, (str_next)
         ld      a, (sa_len)
-        ld      e, a
-        ld      d, 0
-        add     hl, de
+        call    hl_add_a
         ld      (str_next), hl
         ld      de, (sa_off)
         or      a
@@ -1180,9 +1164,7 @@ defrag:
         ld      (df_w), hl              ; write index
 df_rlp:
         ld      hl, (df_r)
-        ld      de, (pool_next)
-        or      a
-        sbc     hl, de
+        call    cmp_poolnext
         jr      nc, df_rdone
         ld      hl, (df_r)
         call    rec_ptr
@@ -1237,14 +1219,10 @@ df_slp:
         ld      (df_r), hl
 df_slp2:
         ld      hl, (df_r)
-        ld      de, (pool_next)
-        or      a
-        sbc     hl, de
+        call    cmp_poolnext
         jr      nc, df_sgot
         ld      hl, (df_r)
-        call    rec_ptr
-        push    hl
-        pop     ix
+        call    rec_ix
         ld      a, (ix + R_TYPE)
         or      a
         jr      z, df_snx
@@ -1272,9 +1250,7 @@ df_sgot:
         cp      0ffh
         jr      z, df_sdone             ; none left
         ld      hl, (df_bi)
-        call    rec_ptr
-        push    hl
-        pop     ix
+        call    rec_ix
         ld      e, (ix + R_TXTOFF)
         ld      d, (ix + R_TXTOFF + 1)
         ld      hl, (df_front)
@@ -1308,9 +1284,7 @@ df_smark:
         ld      (ix + R_TXTOFF + 1), h
         ld      (ix + 14), 1            ; moved flag
         ld      a, (ix + R_TXTLEN)
-        ld      e, a
-        ld      d, 0
-        add     hl, de
+        call    hl_add_a
         ld      (df_front), hl
         jp      df_slp
 df_sdone:
@@ -1321,9 +1295,7 @@ df_sdone:
         ld      (df_r), hl
 df_clp:
         ld      hl, (df_r)
-        ld      de, (pool_next)
-        or      a
-        sbc     hl, de
+        call    cmp_poolnext
         ret     nc
         ld      hl, (df_r)
         call    rec_ptr
@@ -2196,13 +2168,9 @@ pn_build:
         or      a
         sbc     hl, de
         ld      a, (pn_drop)
-        ld      e, a
-        ld      d, 0
-        add     hl, de
+        call    hl_add_a
         ld      a, (pn_sig)
-        ld      e, a
-        ld      d, 0
-        add     hl, de
+        call    hl_add_a
         dec     hl                      ; -1: D1 place
         ld      a, l
         ld      (fpacc + 1), a          ; exponent (low byte)
@@ -2248,9 +2216,7 @@ num_parse_str:
         ld      a, (ns_len)
         or      a
         jr      z, ns_bad
-        ld      b, 0
-        ld      c, a
-        ldir
+        call    ldir_a
         xor     a
         ld      (de), a                 ; NUL terminate
         ld      hl, FORMBUF
@@ -2617,8 +2583,7 @@ fc_s2l:
 fc_s1:
         ld      a, (fc_j)
         add     a, '0'
-        call    fc_ch
-        ret
+        jr    fc_ch
 
 ; fc_ch: append a to FMTBUF.
 fc_ch:
@@ -2713,8 +2678,7 @@ vpo_empty:
         ld      a, 1
         ld      (p_err), a
         ld      hl, fpop
-        call    w_zero
-        ret
+        jp    w_zero
 
 ; combine_op: (cb_op) in {'+','-','*','/'}; the value
 ; stack top is the left operand, fpacc the right one.
@@ -2758,6 +2722,42 @@ ss_dn:
 peek_ch:
         ld      hl, (p_ptr)
         ld      a, (hl)
+        ret
+
+; (253 funding) factored idioms, byte-identical
+; semantics at every replaced site.
+p_adv:
+        ld      hl, (p_ptr)
+        inc     hl
+        ld      (p_ptr), hl
+        ret
+skip_peek:
+        call    skip_sp
+        jr      peek_ch
+cmp_poolnext:
+        ld      de, (pool_next)
+        or      a
+        sbc     hl, de
+        ret
+rec_ix:
+        call    rec_ptr
+        push    hl
+        pop     ix
+        ret
+hl_add_a:
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ret
+ldir_a:
+        ld      b, 0
+        ld      c, a
+        ldir
+        ret
+sr_getc_bc:
+        push    bc
+        call    sr_getc
+        pop     bc
         ret
 
 ; fold_a: a = uppercase of a (a-z -> A-Z).
@@ -2889,9 +2889,7 @@ text_ctx_restore:
         ld      de, FORMBUF
         or      a
         jr      z, tcr_setp
-        ld      b, 0
-        ld      c, a
-        ldir
+        call    ldir_a
         xor     a
         ld      (de), a
 tcr_setp:
@@ -2911,9 +2909,7 @@ copy_rec_text:
         ld      de, FORMBUF
         or      a
         ret     z
-        ld      b, 0
-        ld      c, a
-        ldir
+        call    ldir_a
         xor     a
         ld      (de), a
         ret
@@ -2971,8 +2967,7 @@ eca_sx:
 eca_fin:
         call    chk_err
         jr      c, eca_bad
-        call    skip_sp
-        call    peek_ch
+        call    skip_peek
         or      a
         jr      nz, eca_bad             ; trailing junk
         pop     af
@@ -3041,14 +3036,10 @@ recalc_all:
         ld      (rc_i), hl
 rc_r1:
         ld      hl, (rc_i)
-        ld      de, (pool_next)
-        or      a
-        sbc     hl, de
+        call    cmp_poolnext
         jr      nc, rc_p2
         ld      hl, (rc_i)
-        call    rec_ptr
-        push    hl
-        pop     ix
+        call    rec_ix
         ld      a, (ix + R_TYPE)
         cp      T_FORM
         jr      nz, rc_n1
@@ -3063,14 +3054,10 @@ rc_p2:
         ld      (rc_i), hl
 rc_r2:
         ld      hl, (rc_i)
-        ld      de, (pool_next)
-        or      a
-        sbc     hl, de
+        call    cmp_poolnext
         ret     nc
         ld      hl, (rc_i)
-        call    rec_ptr
-        push    hl
-        pop     ix
+        call    rec_ix
         ld      a, (ix + R_TYPE)
         cp      T_FORM
         jr      nz, rc_n2
@@ -3254,7 +3241,9 @@ ag_nx:
         cp      b
         jr      nc, ag_rl
         call    text_ctx_restore        ; (223) FORMBUF back
-        ret
+        ret                             ; NOT a tail jp: it
+                                        ; pops the saved offset
+                                        ; below the return addr
 
 ; agg_finish: fpacc = the aggregate result. Carry =
 ; error (AVG/MIN/MAX over no numeric cells).
@@ -3620,13 +3609,10 @@ try_parse_range:
         ld      (rg_r1), a
         ld      a, (t_col)
         ld      (rg_c1), a
-        call    skip_sp
-        call    peek_ch
+        call    skip_peek
         cp      ':'
         jr      nz, tpr_no
-        ld      hl, (p_ptr)
-        inc     hl
-        ld      (p_ptr), hl
+        call    p_adv
         call    ref_read
         jr      c, tpr_no
         ld      a, (t_row)
@@ -3715,8 +3701,7 @@ eval_expr:
 ee_lp:
         call    chk_err
         ret     c
-        call    skip_sp
-        call    peek_ch
+        call    skip_peek
         cp      '+'
         jr      z, ee_op
         cp      '-'
@@ -3724,9 +3709,7 @@ ee_lp:
         ret
 ee_op:
         ld      (cb_op), a
-        ld      hl, (p_ptr)
-        inc     hl
-        ld      (p_ptr), hl
+        call    p_adv
         call    vpush
         call    parse_term
         call    chk_err
@@ -3741,8 +3724,7 @@ parse_term:
 pt_lp:
         call    chk_err
         ret     c
-        call    skip_sp
-        call    peek_ch
+        call    skip_peek
         cp      '*'
         jr      z, pt_op
         cp      '/'
@@ -3750,9 +3732,7 @@ pt_lp:
         ret
 pt_op:
         ld      (cb_op), a
-        ld      hl, (p_ptr)
-        inc     hl
-        ld      (p_ptr), hl
+        call    p_adv
         call    vpush
         call    parse_factor
         call    chk_err
@@ -3761,8 +3741,7 @@ pt_op:
         jr      pt_lp
 
 parse_factor:
-        call    skip_sp
-        call    peek_ch
+        call    skip_peek
         cp      '-'
         jr      z, pf_neg
         cp      '+'
@@ -3781,40 +3760,29 @@ pf_num:
         jp      c, pf_err
         ret
 pf_neg:
-        ld      hl, (p_ptr)
-        inc     hl
-        ld      (p_ptr), hl
+        call    p_adv
         call    parse_factor
         call    chk_err
         ret     c
         jp      fp_neg
 pf_pos:
-        ld      hl, (p_ptr)
-        inc     hl
-        ld      (p_ptr), hl
+        call    p_adv
         jr      parse_factor
 pf_par:
-        ld      hl, (p_ptr)
-        inc     hl
-        ld      (p_ptr), hl
+        call    p_adv
         call    eval_expr
         call    chk_err
         ret     c
-        call    skip_sp
-        call    peek_ch
+        call    skip_peek
         cp      ')'
         jp      nz, pf_err
-        ld      hl, (p_ptr)
-        inc     hl
-        ld      (p_ptr), hl
-        ret
+        jp    p_adv
 pf_word:
         call    read_word
         ld      a, (tok_len)
         or      a
-        jp      z, pf_err
-        call    skip_sp
-        call    peek_ch
+        jr      z, pf_err
+        call    skip_peek
         cp      '('
         jr      z, pf_func
         ; a plain reference
@@ -3849,9 +3817,7 @@ pf_ref_ovl:
 pf_func:
         call    fn_lookup
         jr      c, pf_func_ext
-        ld      hl, (p_ptr)
-        inc     hl
-        ld      (p_ptr), hl             ; consume '('
+        call    p_adv
         call    agg_ctx_save            ; (223) an enclosing
         call    agg_init                ; aggregate may be live
         call    try_parse_range
@@ -3864,13 +3830,10 @@ pf_fexpr:
         jr      c, pf_ferr
         call    agg_add_val
 pf_fclose:
-        call    skip_sp
-        call    peek_ch
+        call    skip_peek
         cp      ')'
         jr      nz, pf_ferr2
-        ld      hl, (p_ptr)
-        inc     hl
-        ld      (p_ptr), hl
+        call    p_adv
         call    agg_finish
         push    af
         call    agg_ctx_restore
@@ -3878,8 +3841,7 @@ pf_fclose:
         jr      c, pf_err
         ret
 pf_ferr:
-        call    agg_ctx_restore
-        ret                             ; carry still set
+        jp    agg_ctx_restore
 pf_ferr2:
         call    agg_ctx_restore
         jr      pf_err
@@ -3912,11 +3874,8 @@ pf_err:
 ; module; they reach the evaluator hook.
 ; ---------------------------------------------------------------
 sx_expr:
-        ld      hl, (p_ptr)
-        inc     hl
-        ld      (p_ptr), hl             ; consume '('
-        call    skip_sp
-        call    peek_ch
+        call    p_adv
+        call    skip_peek
         cp      '+'
         jr      z, sx_optok
         cp      '-'
@@ -4040,8 +3999,7 @@ sx_arith:
         ld      (fpacc + 2), a          ; rest is zero
 
 sa_lp:
-        call    skip_sp
-        call    peek_ch
+        call    skip_peek
         cp      ')'
         jr      z, sa_end
         or      a
@@ -4065,9 +4023,7 @@ sa_cnt:
         ld      (sx_n), a
         jr      sa_lp
 sa_end:
-        ld      hl, (p_ptr)
-        inc     hl
-        ld      (p_ptr), hl             ; consume ')'
+        call    p_adv
         ld      a, (sx_n)
         or      a
         jr      nz, sa_1
@@ -4094,8 +4050,7 @@ sx_agg:
         call    agg_ctx_save            ; (223) as pf_func
         call    agg_init
 sxa_lp:
-        call    skip_sp
-        call    peek_ch
+        call    skip_peek
         cp      ')'
         jr      z, sxa_end
         or      a
@@ -4111,9 +4066,7 @@ sxa_val:
         call    agg_add_val
         jr      sxa_lp
 sxa_end:
-        ld      hl, (p_ptr)
-        inc     hl
-        ld      (p_ptr), hl
+        call    p_adv
         call    agg_finish
         push    af
         call    agg_ctx_restore
@@ -4124,13 +4077,11 @@ sxa_err:
         call    agg_ctx_restore
         jp      pf_err
 sxa_errc:
-        call    agg_ctx_restore
-        ret                             ; carry still set
+        jp    agg_ctx_restore
 
 ; sx_operand: one S-expression operand -> fpacc.
 sx_operand:
-        call    skip_sp
-        call    peek_ch
+        call    skip_peek
         cp      '('
         jr      z, so_form
         cp      '.'
@@ -4148,9 +4099,7 @@ so_neg:
         ; negates the operand after it (a reference
         ; or a sub-form), as in the infix grammar's
         ; factor rule. Consume the '-' first.
-        ld      hl, (p_ptr)
-        inc     hl
-        ld      (p_ptr), hl             ; consume '-'
+        call    p_adv
         ld      a, (hl)
         cp      '.'
         jr      z, so_negn
@@ -4271,14 +4220,11 @@ sx_operand_int:
 
 ; nm_close: skip spaces, expect and consume ')'.
 nm_close:
-        call    skip_sp
-        call    peek_ch
+        call    skip_peek
         cp      ')'
         scf
         ret     nz
-        ld      hl, (p_ptr)
-        inc     hl
-        ld      (p_ptr), hl
+        call    p_adv
         or      a
         ret
 
@@ -4374,14 +4320,10 @@ sig_update:
         ld      (sg_i), hl
 sg_lp:
         ld      hl, (sg_i)
-        ld      de, (pool_next)
-        or      a
-        sbc     hl, de
+        call    cmp_poolnext
         jr      nc, sg_dn
         ld      hl, (sg_i)
-        call    rec_ptr
-        push    hl
-        pop     ix
+        call    rec_ix
         ld      a, (ix + R_TYPE)
         or      a
         jr      z, sg_nx
@@ -4894,9 +4836,7 @@ dg_acopy:
         ex      de, hl
         pop     hl
         ld      a, (dg_tl)
-        ld      b, 0
-        ld      c, a
-        ldir
+        call    ldir_a
         ret
 dg_label:
         call    dg_text
@@ -5104,9 +5044,7 @@ dgt_1:
         push    hl
         ld      hl, FLDBUF
         ld      a, (dg_toff)
-        ld      e, a
-        ld      d, 0
-        add     hl, de
+        call    hl_add_a
         pop     de
         ld      a, (de)
         ld      (hl), a
@@ -5130,9 +5068,7 @@ dgt_2:
         push    hl
         ld      hl, FLDBUF
         ld      a, (dg_toff)
-        ld      e, a
-        ld      d, 0
-        add     hl, de
+        call    hl_add_a
         pop     de
         ld      a, (de)
         ld      (hl), a
@@ -5166,23 +5102,35 @@ dm_m:
         ld      a, (msgattr)
         jp      emit_row
 str_help:
-        db      "ARROWS G:GOTO /:MENU DEL:ERASE", 0
+        db      "ARROWS G:GOTO /:MENU", 0
 
 ; ---------------------------------------------------------------
 ; Line editing. LINEBUF holds the text, (ed_len) its
-; length. The editor is shown on row 24.
+; length, (ed_pos) the cursor offset (253: in-line
+; editing in the body, GTLEDIT-equivalent keys - left/
+; right, HOME, ^E end, ^D/DEL delete-at, ^U kill to
+; end, insert at the cursor, BS before it). The
+; editor is shown on row 24 with '_' at the cursor.
 ; ---------------------------------------------------------------
 
-; draw_editline: (ed_prompt) string + LINEBUF + '_'.
+; draw_editline: (ed_prompt) string + LINEBUF with
+; '_' inserted at (ed_pos) (253).
 draw_editline:
         ld      hl, CELLBUF
         ld      (ds_p), hl
         ld      hl, (ed_prompt)
         call    ds_str
+        ld      a, (ed_pos)
+        ld      c, a                    ; chars before cursor
+        or      a
+        jr      nz, de_nz
+        ld      a, '_'
+        call    ds_ch
+de_nz:
         ld      hl, LINEBUF
         ld      a, (ed_len)
         or      a
-        jr      z, de_c
+        jr      z, de_fin
         ld      b, a
 de_l:
         ld      a, (hl)
@@ -5192,10 +5140,17 @@ de_l:
         call    ds_ch
         pop     bc
         pop     hl
-        djnz    de_l
-de_c:
+        dec     c
+        jr      nz, de_nx
+        push    hl
+        push    bc
         ld      a, '_'
         call    ds_ch
+        pop     bc
+        pop     hl
+de_nx:
+        djnz    de_l
+de_fin:
         xor     a
         ld      hl, (ds_p)
         ld      (hl), a
@@ -5216,11 +5171,11 @@ line_input:
         ld      hl, (li_pre)
         ld      a, h
         or      l
-        jr      z, li_loop
+        jr      z, li_start
 li_pf:
         ld      a, (hl)
         or      a
-        jr      z, li_loop
+        jr      z, li_start
         inc     hl
         push    hl
         ld      hl, (li_p)
@@ -5233,19 +5188,34 @@ li_pf:
         pop     hl
         cp      MAXTEXT
         jr      nz, li_pf
+li_start:
+        ld      a, (ed_len)             ; cursor at the end
+        ld      (ed_pos), a
 li_loop:
         call    draw_editline
         call    KEYIN
         cp      K_ESC
-        jr      z, li_esc
+        jp      z, li_esc
         cp      K_CR
-        jr      z, li_ok
+        jp      z, li_ok
         cp      009h                    ; Tab (205)
-        jr      z, li_tab
+        jp      z, li_tab
         cp      K_BS
-        jr      z, li_bs
+        jp      z, li_bs
         cp      019h                    ; Ctrl+Y (213)
         jr      z, li_point
+        cp      K_LEFT                  ; (253) in-line edit
+        jp      z, li_left
+        cp      K_RIGHT
+        jp      z, li_right
+        cp      K_HOME
+        jp      z, li_home
+        cp      005h                    ; ^E: end of line
+        jp      z, li_end
+        cp      004h                    ; ^D: delete at cursor
+        jp      z, li_del
+        cp      015h                    ; ^U: kill to end
+        jp      z, li_kill
         cp      020h
         jr      nc, li_print
         ; (225) other control keys are offered to the
@@ -5257,6 +5227,14 @@ li_loop:
         ; keys are ignored, exactly as before 225.
         scf
         call    OVL_LINE
+        ; (253) a module rewrite may have shrunk the
+        ; line: keep the cursor inside it.
+        ld      a, (ed_pos)
+        ld      hl, ed_len
+        cp      (hl)
+        jr      c, li_loop
+        ld      a, (hl)
+        ld      (ed_pos), a
         jr      li_loop
 ; Ctrl+Y (213): cell pointing, only while a cell
 ; entry is being edited (tab_ok armed by
@@ -5277,7 +5255,13 @@ li_point:
         cp      0ffh
         jr      z, li_noex
         cp      1
-        jr      nz, li_loop             ; 0 inserted, 2 cancel
+        jr      z, li_perr
+        or      a
+        jr      nz, li_loop             ; 2 = cancel
+        ld      a, (ed_len)             ; 0 = inserted at end
+        ld      (ed_pos), a
+        jr      li_loop
+li_perr:
         ld      hl, msg_err             ; no room to append
         jr      li_msg
 li_noex:
@@ -5287,30 +5271,95 @@ li_msg:
         call    set_msg
         jr      li_loop
 li_print:
-        cp      07fh
-        jr      z, li_loop
-        ; printable: append
+        cp      07fh                    ; DEL: delete at cursor
+        jr      z, li_del
+        ; printable: insert at the cursor (253)
         ld      (li_ch), a
         ld      a, (ed_len)
         cp      MAXTEXT
-        jr      z, li_loop
+        jp      z, li_loop
+        ld      hl, ed_pos
+        sub     (hl)                    ; tail length
+        jr      z, li_ins
+        ld      c, a
+        ld      b, 0
+        ld      a, (ed_len)
+        ld      e, a
+        ld      d, 0
+        ld      hl, LINEBUF
+        add     hl, de                  ; dst end
+        ld      e, l
+        ld      d, h
+        dec     hl                      ; src end
+        lddr
+li_ins:
+        call    li_ptr
+        ld      a, (li_ch)
+        ld      (hl), a
+        ld      hl, ed_len
+        inc     (hl)
+        ld      hl, ed_pos
+        inc     (hl)
+        jp      li_loop
+; li_ptr: hl = LINEBUF + (ed_pos).
+li_ptr:
+        ld      a, (ed_pos)
         ld      e, a
         ld      d, 0
         ld      hl, LINEBUF
         add     hl, de
-        ld      a, (li_ch)
-        ld      (hl), a
-        ld      a, (ed_len)
-        inc     a
-        ld      (ed_len), a
-        jr      li_loop
-li_bs:
-        ld      a, (ed_len)
+        ret
+li_left:
+        ld      hl, ed_pos
+        ld      a, (hl)
         or      a
-        jr      z, li_loop
-        dec     a
+        jp      z, li_loop
+        dec     (hl)
+        jp      li_loop
+li_right:
+        ld      a, (ed_len)
+        ld      hl, ed_pos
+        cp      (hl)
+        jp      z, li_loop
+        inc     (hl)
+        jp      li_loop
+li_home:
+        xor     a
+        jr      li_setpos
+li_end:
+        ld      a, (ed_len)
+li_setpos:
+        ld      (ed_pos), a
+        jp      li_loop
+li_kill:
+        ld      a, (ed_pos)
         ld      (ed_len), a
-        jr      li_loop
+        jp      li_loop
+li_bs:
+        ld      hl, ed_pos
+        ld      a, (hl)
+        or      a
+        jp      z, li_loop
+        dec     (hl)
+        ; fall through: delete at the new cursor
+li_del:
+        ld      a, (ed_len)
+        ld      hl, ed_pos
+        sub     (hl)                    ; tail incl. cursor
+        jp      z, li_loop
+        dec     a                       ; chars to shift
+        jr      z, li_del0
+        ld      c, a
+        ld      b, 0
+        call    li_ptr
+        ld      e, l
+        ld      d, h
+        inc     hl
+        ldir
+li_del0:
+        ld      hl, ed_len
+        dec     (hl)
+        jp      li_loop
 ; Tab (205): confirms only where the caller armed
 ; it (edit_entry sets (tab_ok)); everywhere else it
 ; is ignored like any other control key. Returns
@@ -5321,7 +5370,7 @@ li_bs:
 li_tab:
         ld      a, (tab_ok)
         or      a
-        jr      z, li_loop
+        jp      z, li_loop
         ld      a, 009h
         jr      li_ok
 li_esc:
@@ -5440,10 +5489,10 @@ cla_sc:
 cla_dn:
         ld      a, (tok_len)
         or      a
-        jp      z, cla_err              ; '&' alone / '& '
+        jr      z, cla_err              ; '&' alone / '& '
         ld      a, (tokbuf)
         cp      'A'
-        jp      c, cla_err              ; must start letter
+        jr      c, cla_err              ; must start letter
         cp      'Z' + 1
         jr      nc, cla_err
         ; reference-shaped? [A-Z][0-9]+ exactly
@@ -5571,9 +5620,7 @@ bn_ins:
         ; byte right and plant the separator at c.
         ld      hl, (sc_src)
         ld      a, (sc_len)
-        ld      e, a
-        ld      d, 0
-        add     hl, de                  ; hl = one past end
+        call    hl_add_a
         ld      d, h
         ld      e, l
         inc     de                      ; de = one further
@@ -5644,9 +5691,7 @@ ed_cp:
         ld      a, (ed_tl)
         or      a
         jr      z, ed_cpd
-        ld      b, 0
-        ld      c, a
-        ldir
+        call    ldir_a
 ed_cpd:
         xor     a
         ld      (de), a
@@ -5882,8 +5927,7 @@ bf_p0:
         ld      (graph_req), a
         ld      a, 1
         ld      (in_button), a
-        call    skip_sp
-        call    peek_ch
+        call    skip_peek
         cp      '('
         jr      nz, bf_err
         call    sx_expr
@@ -6048,10 +6092,10 @@ cmd_save:
         jr      cmd_fileop2
 cmd_load:
         ld      hl, cfblk_load
-        jp      cmd_fileop2
+        jr      cmd_fileop2
 cmd_export:
         ld      hl, cfblk_exp
-        jp      cmd_fileop2
+        jr      cmd_fileop2
 cmd_import:
         ld      hl, cfblk_imp
         jp      cmd_fileop2
@@ -6341,8 +6385,7 @@ sw_swapin_id:
         cp      (hl)
         jr      nz, sws_bad
         xor     a
-        call    OVL_CMD                 ; init on swap-in
-        ret
+        jp    OVL_CMD
 sws_fail:
         pop     af
 sws_bad:
@@ -6635,9 +6678,7 @@ cmd_button:
         or      a
         jr      z, cb_go
         ld      de, CELLBUF
-        ld      b, 0
-        ld      c, a
-        ldir
+        call    ldir_a
         xor     a
         ld      (de), a
         ld      hl, CELLBUF
@@ -7064,9 +7105,7 @@ stream_close_write:
         ; pad the tail sector with zeros
         ld      hl, SECBUF
         ld      a, (sw_pos)
-        ld      e, a
-        ld      d, 0
-        add     hl, de
+        call    hl_add_a
         ld      a, (sw_pos)
         ld      b, a
         xor     a
@@ -7184,9 +7223,7 @@ srg_have:
         ld      a, (sr_pos)
         neg                             ; offset = -unread
         ld      hl, SECBUF
-        ld      e, a
-        ld      d, 0
-        add     hl, de
+        call    hl_add_a
         ld      a, (hl)
         push    af
         ld      a, (sr_pos)
@@ -7255,14 +7292,10 @@ sheet_write_core:
         ld      (sh_i), hl
 shw_lp:
         ld      hl, (sh_i)
-        ld      de, (pool_next)
-        or      a
-        sbc     hl, de
+        call    cmp_poolnext
         jr      nc, shw_tail
         ld      hl, (sh_i)
-        call    rec_ptr
-        push    hl
-        pop     ix
+        call    rec_ix
         ld      a, (ix + R_TYPE)
         or      a
         jr      z, shw_nx
@@ -7320,14 +7353,10 @@ shw_tail:
         ld      (sh_i), hl
 c2w_lp:
         ld      hl, (sh_i)
-        ld      de, (pool_next)
-        or      a
-        sbc     hl, de
+        call    cmp_poolnext
         jr      nc, c2w_nm
         ld      hl, (sh_i)
-        call    rec_ptr
-        push    hl
-        pop     ix
+        call    rec_ix
         ld      a, (ix + R_TYPE)
         or      a
         jr      z, c2w_nx
@@ -7374,8 +7403,7 @@ c2w_nm:
         ld      hl, NAMETAB
         call    sw_blk_mem
 shw_close:
-        call    stream_close_write
-        ret
+        jp    stream_close_write
 shw_fail:
         scf
         ret
@@ -7411,14 +7439,10 @@ c2s_wf:
         ld      (c2_flag), a
 c2s_cells:
         ld      hl, (sh_i)
-        ld      de, (pool_next)
-        or      a
-        sbc     hl, de
+        call    cmp_poolnext
         ret     nc
         ld      hl, (sh_i)
-        call    rec_ptr
-        push    hl
-        pop     ix
+        call    rec_ix
         ld      a, (ix + R_TYPE)
         or      a
         jr      z, c2s_nx
@@ -7494,9 +7518,7 @@ sheet_read_core:
         ld      hl, str_calc1
 shr_mg:
         push    hl
-        push    bc
-        call    sr_getc
-        pop     bc
+        call    sr_getc_bc
         pop     hl
         jp      c, shw_fail
         cp      (hl)
@@ -7547,9 +7569,7 @@ shr_lp:
         jr      z, shr_set
         ld      b, a
 shr_tl:
-        push    bc
-        call    sr_getc
-        pop     bc
+        call    sr_getc_bc
         jp      c, shw_fail
         ld      hl, (shr_p)
         ld      (hl), a
@@ -7642,9 +7662,7 @@ shr_b_wid:
         ld      b, MAXCOL
 shr_wl:
         push    hl
-        push    bc
-        call    sr_getc
-        pop     bc
+        call    sr_getc_bc
         pop     hl
         jp      c, shw_fail
         cp      4
@@ -7657,7 +7675,7 @@ shr_ws:
         ld      (hl), a
         inc     hl
         djnz    shr_wl
-        jp      shr_blk
+        jr      shr_blk
 
 ; block 2: cell formats. Entries for cells that
 ; do not exist are ignored; leftover payload
@@ -7714,9 +7732,7 @@ shr_n_lp:
         ld      b, 11
 shr_n_rd:
         push    hl
-        push    bc
-        call    sr_getc
-        pop     bc
+        call    sr_getc_bc
         pop     hl
         jp      c, shw_fail
         ld      (hl), a
@@ -8073,6 +8089,10 @@ ed_tl            equ     07639h
 edpr_buf         equ     0763ah
 li_pre           equ     07642h
 li_p             equ     07644h
+ed_pos           equ     07644h          ; (253) cursor offset;
+                                        ; shares li_p's low byte
+                                        ; (prefill pointer, dead
+                                        ; once editing starts)
 li_ch            equ     07646h
 wf_ent           equ     07647h
 wf_start         equ     07649h

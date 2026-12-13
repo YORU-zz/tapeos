@@ -31,7 +31,7 @@ RAMDISK 0040 BLOCKS (X256 BYTES)
 - 全機種・全ビルドで使えます。
 - **`i 0` はエラー**（`?`）になります。`RINIT` 自体は 0 を「照会」と解釈しますが、シェルの `I` は 0 を呼び出し前に拒否します。
 - 引数を省略すると現在の設定を表示します。
-  - 未初期化（`rd_blocks`＝0）の場合：`RAMDISK NOT INITIALIZED`
+  - 未初期化（`rd_blocks`＝0）の場合：`RAMDISK NOT INITIALIZED` に続けて `MAX XXXX BLOCKS (X256 BYTES)`（取得可能な最大ブロック数。ロードマップ 251）
   - 初期化済みの場合：`RAMDISK XXXX BLOCKS (X256 BYTES)`（XXXX は16進4桁）
 - 要求されたブロック数は、機種の上限でクランプされます（`RINIT` の仕様）。機種別の上限は次のとおりです。
   - **X1：256ブロック**（64KB。EMM 上に置き、メインメモリを消費しません）

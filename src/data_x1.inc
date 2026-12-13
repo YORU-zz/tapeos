@@ -196,8 +196,14 @@ msg_drv0:
         db      "DRIVE 0: FD", 13, 10, 0
 msg_drv1:
         db      "DRIVE 1: RAMDISK", 13, 10, 0
+msg_fdtag:
+        db      "FD:", 13, 10, 0
+msg_go4000:
+        db      "4000 IS THE SHELL - R <PROG> FIRST", 13, 10, 0
 msg_rdtag:
         db      "RAMDISK:", 13, 10, 0
+msg_rdmax:
+        db      "MAX ", 0
 msg_rdnone:
         db      "RAMDISK NOT INITIALIZED", 13, 10, 0
 msg_rdpre:
