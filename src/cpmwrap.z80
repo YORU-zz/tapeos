@@ -1,0 +1,621 @@
+; cpmwrap.z80 - TapeOS CP/M wrapper loader (roadmap 54).
+;
+; Purpose (user wording): the protagonist's modification
+; for playing CP/M games as a break from development.
+; Published as "TapeOS用CP/Mラッパー"; only our own
+; translation layer and loader are included, no CP/M
+; body.
+;
+; Run: R CPMWRAP / G 4000 [GUEST] [tail ...]
+;   GUEST is a TOSD file name (default CPMGST, a
+;   trailing .COM is stripped); the remaining arguments
+;   become the CP/M command tail (0x0080) and the two
+;   default FCBs (0x005C / 0x006C), CCP style.
+;
+; The loader copies the BDOS/BIOS body (src/cpmbdos.z80,
+; assembled at 0xAC00) into place, then tries to
+; relocate a fresh TOS nucleus from the TOSBODY file
+; to 0x8800 so the TPA (0x0100..0x87FF) is clear of
+; the nucleus that normally sits at 0x1C00.  The IOCS
+; table is repointed at the relocated copy; warm boot
+; (JP 0 / BDOS 0 / ^C) restores everything and returns
+; to the shell.  Without a readable TOSBODY the
+; session still runs with a small TPA ending at 0x1C00.
+; X1 only.
+
+IOCS_BASE       equ     0e400h
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+C_CRLF          equ     IOCS_BASE + 3 * 4
+C_DREAD         equ     IOCS_BASE + 3 * 15
+C_SHLSVC        equ     IOCS_BASE + 3 * 33
+K_NAMEBUF       equ     0e358h
+K_CURDRV        equ     0e904h
+
+BDOS_BASE       equ     0ac00h
+BDOS_INIT       equ     0ac43h
+ST_GUEST        equ     0ad00h
+ST_TAIL         equ     0ad0ah
+ST_FCB1         equ     0ad8ah
+ST_FCB2         equ     0ad9ah
+ST_RELOC        equ     0adaah
+ST_TPATOP       equ     0adabh
+ST_SAVESP       equ     0adadh
+ST_SAVERET      equ     0adafh
+ST_CURDRV       equ     0adb1h
+NUC_BASE        equ     08800h
+NUC_HOME        equ     01c00h
+SCRATCH         equ     05000h
+
+        org     04000h
+        jp      cpm_main
+
+        include "src/arglib.inc"
+
+cpm_main:
+        ; guest name
+        ld      hl, default_guest
+        ld      de, guest_arg
+        ld      bc, 16
+        ldir
+        call    get_argc
+        or      a
+        jr      z, cm_tail
+        xor     a
+        call    arg_nth
+        jr      c, cm_tail
+        ld      de, guest_arg
+        ld      b, 15
+cm_gcopy:
+        ld      a, (hl)
+        or      a
+        jr      z, cm_gdone
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    cm_gcopy
+cm_gdone:
+        xor     a
+        ld      (de), a
+cm_tail:
+        ; tail = args[1..] joined with spaces
+        ld      hl, tail_buf
+        ld      (tail_ptr), hl
+        xor     a
+        ld      (tail_buf), a
+        ld      a, 1
+        ld      (arg_idx), a
+cm_tail_lp:
+        ld      a, (arg_idx)
+        ld      b, a
+        call    get_argc
+        cp      b
+        jr      z, cm_tail_done
+        jr      c, cm_tail_done
+        ld      a, (tail_buf)
+        or      a
+        jr      z, cm_tail_first
+        ld      hl, (tail_ptr)
+        ld      (hl), ' '
+        inc     hl
+        ld      (tail_ptr), hl
+cm_tail_first:
+        ld      a, (arg_idx)
+        call    arg_nth
+        jr      c, cm_tail_done
+        ld      de, (tail_ptr)
+cm_tail_copy:
+        ld      a, (hl)
+        or      a
+        jr      z, cm_tail_next
+        ld      (de), a
+        inc     hl
+        inc     de
+        jr      cm_tail_copy
+cm_tail_next:
+        xor     a
+        ld      (de), a
+        ld      (tail_ptr), de
+        ld      a, (arg_idx)
+        inc     a
+        ld      (arg_idx), a
+        jr      cm_tail_lp
+cm_tail_done:
+        ; copy BDOS body into place
+        ld      hl, bdos_image
+        ld      de, BDOS_BASE
+        ld      bc, bdos_image_end - bdos_image
+        ldir
+        ; state: guest name (TOSD form)
+        call    guest_tosname
+        ld      hl, tos_guest
+        ld      de, ST_GUEST
+        ld      bc, 10
+        ldir
+        ld      hl, tail_buf
+        ld      de, ST_TAIL
+        ld      bc, 128
+        ldir
+        call    build_fcbs
+        ld      hl, fcb1_buf
+        ld      de, ST_FCB1
+        ld      bc, 16
+        ldir
+        ld      hl, fcb2_buf
+        ld      de, ST_FCB2
+        ld      bc, 16
+        ldir
+        ld      a, (K_CURDRV)
+        ld      (ST_CURDRV), a
+        xor     a
+        ld      (ST_RELOC), a
+        ld      hl, NUC_HOME
+        ld      (ST_TPATOP), hl
+        call    relocate_nucleus
+        jr      c, cm_small
+        ld      a, 1
+        ld      (ST_RELOC), a
+        ld      hl, NUC_BASE
+        ld      (ST_TPATOP), hl
+        jr      cm_go
+cm_small:
+        ld      hl, msg_small
+        call    C_PRTMSG
+        call    C_CRLF
+cm_go:
+        pop     hl                      ; shell return addr
+        ld      (ST_SAVERET), hl
+        ld      hl, 0
+        add     hl, sp
+        ld      (ST_SAVESP), hl
+        jp      BDOS_INIT
+
+msg_small:
+        db      "CPMWRAP: TOSBODY unreadable, small TPA", 0
+default_guest:
+        db      "CPMGST", 0
+        ds      9
+
+; guest_tosname: guest_arg -> tos_guest (10, pad).
+; A trailing .COM is stripped; other extensions use
+; the 6 + '.' + 3 conversion.
+guest_tosname:
+        ld      hl, tos_guest
+        ld      b, 10
+        ld      a, ' '
+gt_pad:
+        ld      (hl), a
+        inc     hl
+        djnz    gt_pad
+        ld      hl, guest_arg
+        ld      de, tos_guest
+        ld      b, 0                     ; name chars
+gt_name:
+        ld      a, (hl)
+        or      a
+        ret     z
+        cp      '.'
+        jr      z, gt_ext
+        call    upcase_a
+        ld      c, a
+        ld      a, b
+        cp      10
+        jr      nc, gt_skip
+        ld      a, c
+        ld      (de), a
+        inc     de
+        inc     b
+gt_skip:
+        inc     hl
+        jr      gt_name
+gt_ext:
+        inc     hl
+        ; .COM?
+        push    hl
+        ld      a, (hl)
+        call    upcase_a
+        cp      'C'
+        jr      nz, gt_notcom
+        inc     hl
+        ld      a, (hl)
+        call    upcase_a
+        cp      'O'
+        jr      nz, gt_notcom
+        inc     hl
+        ld      a, (hl)
+        call    upcase_a
+        cp      'M'
+        jr      nz, gt_notcom
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      nz, gt_notcom
+        pop     hl
+        ret                             ; strip .COM
+gt_notcom:
+        pop     hl
+        ; truncate name to 6, add dot + ext
+        ld      a, b
+        cp      7
+        jr      c, gt_dot
+        ld      de, tos_guest + 6
+gt_dot:
+        ld      a, '.'
+        ld      (de), a
+        inc     de
+        ld      b, 3
+gt_ext_lp:
+        ld      a, (hl)
+        or      a
+        ret     z
+        call    upcase_a
+        ld      (de), a
+        inc     de
+        inc     hl
+        djnz    gt_ext_lp
+        ret
+
+upcase_a:
+        cp      'a'
+        ret     c
+        cp      'z' + 1
+        ret     nc
+        sub     020h
+        ret
+
+; build_fcbs: first two tail tokens -> fcb1/fcb2
+build_fcbs:
+        ld      hl, fcb1_buf
+        ld      de, fcb1_buf + 1
+        ld      bc, 31
+        ld      (hl), 0
+        ldir
+        ld      hl, fcb1_buf + 1
+        ld      b, 11
+        ld      a, ' '
+bf_pad1:
+        ld      (hl), a
+        inc     hl
+        djnz    bf_pad1
+        ld      hl, fcb2_buf + 1
+        ld      b, 11
+        ld      a, ' '
+bf_pad2:
+        ld      (hl), a
+        inc     hl
+        djnz    bf_pad2
+        ld      hl, tail_buf
+        ld      de, fcb1_buf
+        call    parse_token
+        ld      de, fcb2_buf
+        jp      parse_token
+
+; parse_token: hl = text -> de = FCB; hl advances past
+; token and following spaces.
+parse_token:
+        ld      a, (hl)
+        cp      ' '
+        jr      nz, pt_drive
+        inc     hl
+        jr      parse_token
+pt_drive:
+        or      a
+        ret     z
+        push    hl
+        inc     hl
+        ld      a, (hl)
+        pop     hl
+        cp      ':'
+        jr      nz, pt_name
+        ld      a, (hl)
+        call    upcase_a
+        sub     'A' - 1
+        ld      (de), a
+        inc     hl
+        inc     hl
+pt_name:
+        inc     de
+        ld      b, 8
+pt_name_lp:
+        ld      a, (hl)
+        or      a
+        ret     z
+        cp      ' '
+        jr      z, pt_skip_rest
+        cp      '.'
+        jr      z, pt_ext
+        call    upcase_a
+        ld      (de), a
+        inc     de
+        inc     hl
+        djnz    pt_name_lp
+        ; skip extra name chars
+pt_name_skip:
+        ld      a, (hl)
+        or      a
+        ret     z
+        cp      ' '
+        jr      z, pt_skip_rest
+        cp      '.'
+        jr      z, pt_ext
+        inc     hl
+        jr      pt_name_skip
+pt_ext:
+        inc     hl
+        ; de -> ext field: advance by remaining name room
+        ld      a, b
+        ld      c, a
+        ld      b, 0
+        ex      de, hl
+        add     hl, bc
+        ex      de, hl
+        ld      b, 3
+pt_ext_lp:
+        ld      a, (hl)
+        or      a
+        ret     z
+        cp      ' '
+        jr      z, pt_skip_rest
+        call    upcase_a
+        ld      (de), a
+        inc     de
+        inc     hl
+        djnz    pt_ext_lp
+pt_skip_rest:
+        ld      a, (hl)
+        or      a
+        ret     z
+        cp      ' '
+        jr      nz, pt_skip2
+        inc     hl
+        jr      pt_skip_rest
+pt_skip2:
+        inc     hl
+        jr      pt_skip_rest
+
+; ---------------------------------------------------------------
+; relocate_nucleus: read TOSBODY (FD) to SCRATCH,
+; relocate body to NUC_BASE, repoint IOCS seats whose
+; targets lie in [NUC_HOME, 0x4000).  Carry = failure
+; (nothing patched in that case).
+; ---------------------------------------------------------------
+relocate_nucleus:
+        call    svc_ensure
+        ret     c
+        ld      hl, name_tosbody
+        ld      de, K_NAMEBUF
+        ld      bc, 10
+        ldir
+        xor     a
+        ld      (K_CURDRV), a
+        ld      hl, (svc_begin)
+        call    svc_jp
+        ret     c
+        ld      hl, (svc_find)
+        call    svc_jp
+        ret     c
+        push    hl
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (rn_rec), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (rn_size), de
+        pop     hl
+        ; size sanity: <= 0x3000
+        ld      hl, (rn_size)
+        ld      de, 03000h
+        or      a
+        sbc     hl, de
+        jp      nc, rn_fail
+        ld      hl, SCRATCH
+        ld      (rn_dest), hl
+        ld      hl, (rn_size)
+        ld      (rn_rem), hl
+rn_read:
+        ld      hl, (rn_rem)
+        ld      a, h
+        or      l
+        jr      z, rn_parse
+        ld      a, h
+        or      a
+        jr      nz, rn_full
+        ld      hl, sec_scratch
+        ld      de, (rn_rec)
+        call    C_DREAD
+        jp      c, rn_fail
+        ld      hl, sec_scratch
+        ld      de, (rn_dest)
+        ld      bc, (rn_rem)
+        ldir
+        jr      rn_parse
+rn_full:
+        ld      hl, (rn_dest)
+        ld      de, (rn_rec)
+        call    C_DREAD
+        jp      c, rn_fail
+        ld      hl, (rn_dest)
+        ld      de, 256
+        add     hl, de
+        ld      (rn_dest), hl
+        ld      hl, (rn_rec)
+        inc     hl
+        ld      (rn_rec), hl
+        ld      hl, (rn_rem)
+        ld      de, 256
+        or      a
+        sbc     hl, de
+        ld      (rn_rem), hl
+        jr      rn_read
+rn_parse:
+        ld      hl, (rn_size)
+        ld      de, SCRATCH - 16
+        add     hl, de                  ; trailer
+        ld      a, (hl)
+        cp      'T'
+        jp      nz, rn_fail
+        inc     hl
+        ld      a, (hl)
+        cp      'R'
+        jp      nz, rn_fail
+        inc     hl
+        inc     hl
+        inc     hl
+        ld      a, (hl)                 ; origin page
+        ld      (rn_origin), a
+        inc     hl
+        inc     hl
+        inc     hl
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (rn_bodysize), de
+        ; body must fit NUC_BASE..BDOS_BASE
+        ld      hl, (rn_bodysize)
+        ld      de, BDOS_BASE - NUC_BASE
+        or      a
+        sbc     hl, de
+        jp      nc, rn_fail
+        ld      hl, SCRATCH
+        ld      de, NUC_BASE
+        ld      bc, (rn_bodysize)
+        ldir
+        ld      a, high NUC_BASE
+        ld      hl, rn_origin
+        sub     (hl)
+        ld      (rn_delta), a
+        or      a
+        jr      z, rn_table
+        ld      hl, SCRATCH
+        ld      de, (rn_bodysize)
+        add     hl, de
+        ld      (rn_bitmap), hl
+        ld      de, NUC_BASE
+        ld      bc, (rn_bodysize)
+rn_patch:
+        ld      a, b
+        or      c
+        jr      z, rn_table
+        ld      hl, (rn_bitmap)
+        ld      a, (hl)
+        inc     hl
+        ld      (rn_bitmap), hl
+        ld      (rn_bits), a
+        ld      a, 8
+        ld      (rn_bitn), a
+rn_bit:
+        ld      a, b
+        or      c
+        jr      z, rn_table
+        ld      a, (rn_bits)
+        add     a, a
+        ld      (rn_bits), a
+        jr      nc, rn_next
+        ld      a, (de)
+        ld      hl, rn_delta
+        add     a, (hl)
+        ld      (de), a
+rn_next:
+        inc     de
+        dec     bc
+        ld      a, (rn_bitn)
+        dec     a
+        ld      (rn_bitn), a
+        jr      nz, rn_bit
+        jr      rn_patch
+rn_table:
+        ld      hl, IOCS_BASE
+        ld      b, 36
+rn_seat:
+        ld      a, (hl)
+        cp      0c3h
+        jr      nz, rn_seat_next
+        push    hl
+        push    bc
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      hl, NUC_HOME
+        or      a
+        sbc     hl, de
+        jr      c, rn_in
+        jr      z, rn_in
+        jr      rn_out
+rn_in:
+        ld      hl, 04000h
+        or      a
+        sbc     hl, de
+        jr      c, rn_out
+        jr      z, rn_out
+        pop     bc
+        pop     hl
+        push    hl
+        push    bc
+        inc     hl
+        inc     hl
+        ld      a, (hl)
+        add     a, high (NUC_BASE - NUC_HOME)
+        ld      (hl), a
+rn_out:
+        pop     bc
+        pop     hl
+rn_seat_next:
+        inc     hl
+        inc     hl
+        inc     hl
+        djnz    rn_seat
+        or      a
+        ret
+rn_fail:
+        scf
+        ret
+
+name_tosbody:
+        db      "TOSBODY   "
+
+svc_ensure:
+        ld      hl, svc_table
+        ld      a, 4
+        ld      b, 19
+        call    C_SHLSVC
+        ret     c
+        ld      hl, (svc_table + 3 + 3 * 2 + 1)
+        ld      (svc_begin), hl
+        ld      hl, (svc_table + 3 + 3 * 7 + 1)
+        ld      (svc_find), hl
+        or      a
+        ret
+svc_jp:
+        jp      (hl)
+
+guest_arg:      ds      16
+tos_guest:      ds      10
+tail_buf:       ds      128
+tail_ptr:       dw      0
+arg_idx:        db      0
+fcb1_buf:       ds      16
+fcb2_buf:       ds      16
+rn_rec:         dw      0
+rn_size:        dw      0
+rn_dest:        dw      0
+rn_rem:         dw      0
+rn_origin:      db      0
+rn_delta:       db      0
+rn_bodysize:    dw      0
+rn_bitmap:      dw      0
+rn_bits:        db      0
+rn_bitn:        db      0
+svc_begin:      dw      0
+svc_find:       dw      0
+svc_table:      ds      60
+sec_scratch:    ds      256
+
+bdos_image:
+        incbin  "build/cpmbdos.bin"
+bdos_image_end:

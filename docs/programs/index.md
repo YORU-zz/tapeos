@@ -49,6 +49,7 @@
 | [soscrn.md](soscrn.md) | SOSCRN：S-OS画面・キーコールのTOS実装 |
 | [sosfil.md](sosfil.md) | SOSFIL：S-OSファイルコールのTOS実装 |
 | [soswrap.md](soswrap.md) | SOSWRAP：TapeOS用S-OSラッパー（互換レイヤ＋ローダー） |
+| [cpmwrap.md](cpmwrap.md) | CPMWRAP：TapeOS用CP/Mラッパー（互換レイヤ＋ローダー） |
 | [help.md](help.md) | HELP：詳細ヘルプ |
 | [kanji.md](kanji.md) | KANJI：漢字表示 |
 | [ep56test.md](ep56test.md) | EP56TEST：IOCS 診断テスト |

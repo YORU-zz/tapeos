@@ -189,6 +189,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 | SOSCRN | S-OS画面・キーコールのTOS実装（X1専用） | shell.d88 | [programs/soscrn.md](programs/soscrn.md) |
 | SOSFIL | S-OSファイルコールのTOS実装（X1専用） | shell.d88 | [programs/sosfil.md](programs/sosfil.md) |
 | SOSWRAP | TapeOS用S-OSラッパー（互換レイヤ＋ローダー、X1専用） | shell.d88 | [programs/soswrap.md](programs/soswrap.md) |
+| CPMWRAP | TapeOS用CP/Mラッパー（互換レイヤ＋ローダー、X1専用） | shell.d88 | [programs/cpmwrap.md](programs/cpmwrap.md) |
 | HELP | 詳細ヘルプ（X1専用） | ep56.d88 | [programs/help.md](programs/help.md) |
 | KANJI | 漢字表示デモ（X1専用） | font.d88、ep56.d88 | [programs/kanji.md](programs/kanji.md) |
 | EP56TEST | IOCS 診断テスト（X1専用） | ep56.d88 | [programs/ep56test.md](programs/ep56test.md) |
@@ -246,6 +247,11 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 
 - 主人公が開発の息抜きに S-OS のゲームで遊ぶ為の改造の本編です。SOSCRN（画面・キー）と SOSFIL（ファイル）を同時常駐させ、ゲストを S-OS コールで名前指定ロードして実行し、戻るとシェルへ復帰します。`g 4000 [ゲスト名]`（省略時は自作検証ゲスト SOSGST）。Scheme 経由は `r tscm`／`g 4000 SOSLD.SCM`。S-OS 本体は含みません。X1専用。
 - 詳細：[programs/soswrap.md](programs/soswrap.md)
+
+### CPMWRAP：TapeOS用CP/Mラッパー（互換レイヤ＋ローダー）
+
+- 主人公が開発の息抜きに CP/M のゲームで遊ぶ為の改造です。CP/M 2.2 の BDOS/BIOS 規約を TOS 上に翻訳し、核を再配置して TPA 約34KB でゲストを実行、ウォームブートでシェルへ復帰します。`g 4000 [ゲスト名] [引数...]`（省略時は自作検証ゲスト CPMGST）。Scheme 経由は `r tscm`／`g 4000 CPMLD.SCM`。CP/M 本体は含みません。X1専用。
+- 詳細：[programs/cpmwrap.md](programs/cpmwrap.md)
 
 ### HELP：詳細ヘルプ
 

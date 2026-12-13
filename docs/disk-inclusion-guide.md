@@ -62,6 +62,7 @@
 | MKTAPE | MKTAPE（0x4000）。源ディスクの条件は MKTOSD と同じ | 同上。4800bps 版シェルから書いたテープは IPL 起動不可 |
 | SOSCRN | SOSCRN（0x4000）のみ。X1専用 | 付随ファイル依存なし。ファイル系コールは未対応スタブ（ファイル担当は SOSFIL） |
 | SOSWRAP | SOSWRAP（0x4000）。検証ゲスト SOSGST（0x8000 記録）と Scheme 起動 SOSLD.SCM（TSCM 経由、EMM 要）も併録。X1専用 | SOSGST が無いと既定ゲスト実行が失敗する（ゲスト名引数で別プログラムを指定可）。セッション中は前面再ロード・EPOOL ロード不可 |
+| CPMWRAP | CPMWRAP（0x4000、BDOS/BIOS 本体内蔵）。検証ゲスト CPMGST（0x0100 記録）と Scheme 起動 CPMLD.SCM（TSCM 経由、EMM 要）も併録。核 TOSBODY が読めると TPA 約34KB、読めないと小 TPA。X1専用 | CPMGST が無いと既定ゲスト実行が失敗する（ゲスト名引数で別プログラムを指定可）。セッション中のディスク交換時はシェル復帰不可 |
 | SOSFIL | SOSFIL（0x4000）。サンプルの検証対象として SOSTST（0x8000 記録）も併録。X1専用 | SOSTST が無いとサンプルのロード・実行検証が失敗する（モジュール自体は付随ファイル依存なし）。セッション中は前面再ロード・EPOOL ロード不可（テーブル帯の退避・復元方式のため） |
 
 ## 言語系

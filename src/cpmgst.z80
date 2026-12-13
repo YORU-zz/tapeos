@@ -1,0 +1,364 @@
+; cpmgst.z80 - self-made CP/M guest for the TapeOS
+; CP/M wrapper (roadmap 54).  Written purely to the
+; CP/M 2.2 convention: loaded at 0x0100, BDOS through
+; CALL 5, exit through JP 0 (warm boot).  No rights-
+; clean real CP/M game/utility was available to bundle,
+; so this guest is the substitute verification binary
+; (the same arrangement as SOSGST for the S-OS wrapper).
+;
+; Status block at 0xE680: "CPM54",0, then flag bytes:
+;   +6  version = 0x22, $-string printed
+;   +7  make + sequential write x3 + close
+;   +8  open + sequential read verify + EOF
+;   +9  search first finds TEST.DAT
+;   +10 rename to TEST2.DAT + open
+;   +11 random write rec5 + random read + file size 6
+;   +12 delete + open fails
+;   +13 escape sequences (CSI + ADM-3A) + direct IO
+;   +14 page-zero vectors sane
+
+STATUS          equ     0e680h
+
+        org     00100h
+start:
+        ld      sp, 07000h
+        ld      hl, STATUS
+        ld      de, STATUS + 1
+        ld      bc, 15
+        ld      (hl), 0
+        ldir
+        ld      hl, magic
+        ld      de, STATUS
+        ld      bc, 5
+        ldir
+        ; version + print
+        ld      c, 12
+        call    00005h
+        ld      a, l
+        cp      022h
+        jr      nz, t_make
+        ld      a, 1
+        ld      (STATUS + 6), a
+        ld      c, 9
+        ld      de, msg_hello
+        call    00005h
+t_make:
+        call    fcb_init
+        ld      c, 22                   ; make
+        ld      de, fcb
+        call    00005h
+        cp      0ffh
+        jr      z, t_open
+        ld      a, 0
+        ld      (rec_no), a
+t_write_lp:
+        call    fill_pattern
+        ld      c, 26                   ; set DMA
+        ld      de, dma_buf
+        call    00005h
+        ld      c, 21                   ; write seq
+        ld      de, fcb
+        call    00005h
+        or      a
+        jr      nz, t_open
+        ld      a, (rec_no)
+        inc     a
+        ld      (rec_no), a
+        cp      3
+        jr      c, t_write_lp
+        ld      c, 16                   ; close
+        ld      de, fcb
+        call    00005h
+        cp      0ffh
+        jr      z, t_open
+        ld      a, 1
+        ld      (STATUS + 7), a
+t_open:
+        call    fcb_init
+        ld      c, 15                   ; open
+        ld      de, fcb
+        call    00005h
+        cp      0ffh
+        jr      z, t_search
+        ld      a, 0
+        ld      (rec_no), a
+t_read_lp:
+        ld      hl, dma_buf
+        ld      de, dma_buf + 1
+        ld      bc, 127
+        ld      (hl), 0
+        ldir
+        ld      c, 26
+        ld      de, dma_buf
+        call    00005h
+        ld      c, 20                   ; read seq
+        ld      de, fcb
+        call    00005h
+        or      a
+        jr      nz, t_read_eof
+        call    check_pattern
+        jr      nz, t_search
+        ld      a, (rec_no)
+        inc     a
+        ld      (rec_no), a
+        cp      3
+        jr      c, t_read_lp
+        ; 4th read must be EOF
+        ld      c, 20
+        ld      de, fcb
+        call    00005h
+t_read_eof:
+        cp      1
+        jr      nz, t_search
+        ld      a, (rec_no)
+        cp      3
+        jr      nz, t_search
+        ld      a, 1
+        ld      (STATUS + 8), a
+        ld      c, 16
+        ld      de, fcb
+        call    00005h
+t_search:
+        call    fcb_init
+        ld      c, 26
+        ld      de, dma_buf
+        call    00005h
+        ld      c, 17                   ; search first
+        ld      de, fcb
+        call    00005h
+        cp      0ffh
+        jr      z, t_random
+        ; DMA entry name = TEST    DAT
+        ld      hl, dma_buf + 1
+        ld      de, name_test11
+        ld      b, 11
+t_srch_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, t_random
+        inc     hl
+        inc     de
+        djnz    t_srch_cmp
+        ld      a, 1
+        ld      (STATUS + 9), a
+t_random:
+        call    fcb_init
+        ld      c, 15                   ; open
+        ld      de, fcb
+        call    00005h
+        cp      0ffh
+        jp      z, t_rename
+        ld      a, 5
+        ld      (rec_no), a
+        call    fill_pattern
+        ld      c, 26
+        ld      de, dma_buf
+        call    00005h
+        ld      hl, fcb + 33
+        ld      (hl), 5
+        inc     hl
+        ld      (hl), 0
+        inc     hl
+        ld      (hl), 0
+        ld      c, 34                   ; write random
+        ld      de, fcb
+        call    00005h
+        or      a
+        jr      nz, t_rename
+        ld      c, 16                   ; close (commit)
+        ld      de, fcb
+        call    00005h
+        cp      0ffh
+        jr      z, t_rename
+        ; reopen, random read rec 5, file size
+        call    fcb_init
+        ld      c, 15
+        ld      de, fcb
+        call    00005h
+        cp      0ffh
+        jr      z, t_rename
+        ld      hl, dma_buf
+        ld      de, dma_buf + 1
+        ld      bc, 127
+        ld      (hl), 0
+        ldir
+        ld      c, 26
+        ld      de, dma_buf
+        call    00005h
+        ld      hl, fcb + 33
+        ld      (hl), 5
+        inc     hl
+        ld      (hl), 0
+        inc     hl
+        ld      (hl), 0
+        ld      c, 33                   ; read random
+        ld      de, fcb
+        call    00005h
+        or      a
+        jr      nz, t_rename
+        ld      a, 5
+        ld      (rec_no), a
+        call    check_pattern
+        jr      nz, t_rename
+        ld      c, 35                   ; file size
+        ld      de, fcb
+        call    00005h
+        ld      a, (fcb + 33)
+        cp      6
+        jr      nz, t_rename
+        ld      a, 1
+        ld      (STATUS + 11), a
+        ld      c, 16
+        ld      de, fcb
+        call    00005h
+t_rename:
+        call    fcb_init
+        ld      hl, fcb + 16
+        ld      (hl), 0
+        inc     hl
+        ld      de, name_test2
+        ld      b, 11
+t_ren_copy:
+        ld      a, (de)
+        ld      (hl), a
+        inc     hl
+        inc     de
+        djnz    t_ren_copy
+        ld      c, 23                   ; rename
+        ld      de, fcb
+        call    00005h
+        cp      0ffh
+        jr      z, t_delete
+        call    fcb_init2
+        ld      c, 15                   ; open TEST2.DAT
+        ld      de, fcb
+        call    00005h
+        cp      0ffh
+        jr      z, t_delete
+        ld      a, 1
+        ld      (STATUS + 10), a
+        ld      c, 16
+        ld      de, fcb
+        call    00005h
+t_delete:
+        call    fcb_init2
+        ld      c, 19                   ; delete
+        ld      de, fcb
+        call    00005h
+        cp      0ffh
+        jr      z, t_escape
+        call    fcb_init2
+        ld      c, 15                   ; open must fail
+        ld      de, fcb
+        call    00005h
+        cp      0ffh
+        jr      nz, t_escape
+        ld      a, 1
+        ld      (STATUS + 12), a
+t_escape:
+        ld      c, 9
+        ld      de, msg_esc
+        call    00005h
+        ld      c, 6                    ; direct console out
+        ld      e, 'D'
+        call    00005h
+        ld      c, 11                   ; console status
+        call    00005h
+        cp      2
+        jr      nc, t_vectors
+        ld      a, 1
+        ld      (STATUS + 13), a
+t_vectors:
+        ld      a, (00000h)
+        cp      0c3h
+        jr      nz, t_done
+        ld      a, (00005h)
+        cp      0c3h
+        jr      nz, t_done
+        ld      a, 1
+        ld      (STATUS + 14), a
+t_done:
+        ld      c, 9
+        ld      de, msg_done
+        call    00005h
+        jp      00000h                  ; warm boot return
+
+fcb_init:
+        ld      hl, fcb
+        ld      de, fcb + 1
+        ld      bc, 35
+        ld      (hl), 0
+        ldir
+        ld      hl, fcb + 1
+        ld      de, name_test11
+        ld      b, 11
+fi_copy:
+        ld      a, (de)
+        ld      (hl), a
+        inc     hl
+        inc     de
+        djnz    fi_copy
+        ret
+
+fcb_init2:
+        call    fcb_init
+        ld      hl, fcb + 1
+        ld      de, name_test2
+        ld      b, 11
+        jr      fi_copy
+
+fill_pattern:
+        ld      hl, dma_buf
+        ld      b, 128
+        ld      c, 0
+fp_lp:
+        ld      a, c
+        xor     05ah
+        ld      d, a
+        ld      a, (rec_no)
+        xor     d
+        ld      (hl), a
+        inc     hl
+        inc     c
+        djnz    fp_lp
+        ret
+
+check_pattern:                          ; z = match
+        ld      hl, dma_buf
+        ld      b, 128
+        ld      c, 0
+cp_lp:
+        ld      a, c
+        xor     05ah
+        ld      d, a
+        ld      a, (rec_no)
+        xor     d
+        cp      (hl)
+        ret     nz
+        inc     hl
+        inc     c
+        djnz    cp_lp
+        xor     a
+        ret
+
+magic:
+        db      "CPM54"
+msg_hello:
+        db      "HELLO, CP/M WORLD", 00dh, 00ah, "$"
+msg_esc:
+        db      01bh, "[3;5HESC-OK", 01bh, "=", 022h, 022h
+        db      "ADM-OK", 00dh, 00ah, "$"
+msg_done:
+        db      "CPMGST DONE", 00dh, 00ah, "$"
+name_test11:
+        db      "TEST    DAT"
+name_test2:
+        db      "TEST2   DAT"
+rec_no:
+        db      0
+fcb:
+        ds      36
+dma_buf:
+        ds      128
+        ds      128
+stack_top:

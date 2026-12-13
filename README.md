@@ -264,6 +264,12 @@ ROM 台帳チェック（`tools/check-rom-ledger.py`）は CI でも実行
   （[docs/programs/soswrap.md](docs/programs/soswrap.md)）。
   検証用自作ゲスト `SOSGST` と Scheme 起動スクリプト
   `SOSLD.SCM` も併録しています。
+- `CPMWRAP`：TapeOS用CP/Mラッパー。CP/M 2.2 の BDOS/BIOS 規約を
+  翻訳し、TPA 約34KB でゲストを実行してシェルへ復帰します
+  （[docs/programs/cpmwrap.md](docs/programs/cpmwrap.md)）。
+  主人公が開発の息抜きに CP/M のゲームで遊ぶ為の改造で、CP/M
+  本体は含みません。検証用自作ゲスト `CPMGST` と Scheme 起動
+  スクリプト `CPMLD.SCM` も併録しています。
 
 ## ライセンスとクレジット
 

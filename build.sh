@@ -160,6 +160,15 @@ PASMO="$PASMO" python3 tools/mkreloc.py tapeos.z80 machine_x1.inc \
 python3 tools/mksoswrap.py src/soscrn.z80 src/sosfil.z80 build/soswrap.z80
 "$PASMO" build/soswrap.z80 build/soswrap.bin build/soswrap.lst
 "$PASMO" src/sosgst.z80 build/sosgst.bin build/sosgst.lst
+"$PASMO" src/cpmbdos.z80 build/cpmbdos.bin build/cpmbdos.lst
+python3 - <<'PYEOF'
+import os
+n = os.path.getsize("build/cpmbdos.bin")
+assert n <= 0x2400, f"cpmbdos.bin too big: {n}"
+print(f"cpmbdos.bin: {n} bytes (cap 9216) PASS")
+PYEOF
+"$PASMO" src/cpmwrap.z80 build/cpmwrap.bin build/cpmwrap.lst
+"$PASMO" src/cpmgst.z80 build/cpmgst.bin build/cpmgst.lst
 "$PASMO" src/awk.z80 build/awk.bin build/awk.lst
 "$PASMO" src/sed.z80 build/sed.bin build/sed.lst
 "$PASMO" src/grep.z80 build/grep.bin build/grep.lst
@@ -338,6 +347,9 @@ python3 tools/putfiles.py build/shell.d88 --fs1 \
     build/soswrap.bin SOSWRAP 0x4000 \
     build/sosgst.bin SOSGST 0x8000 \
     src/sosld.scm SOSLD.SCM 0 \
+    build/cpmwrap.bin CPMWRAP 0x4000 \
+    build/cpmgst.bin CPMGST 0x0100 \
+    src/cpmld.scm CPMLD.SCM 0 \
     src/scalc.scm SCALC.SCM 0
 python3 tools/mkd88.py build/bootstub.bin build/fd.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles.py build/fd.d88 --fs1 \

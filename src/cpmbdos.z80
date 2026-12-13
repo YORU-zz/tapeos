@@ -1,0 +1,3153 @@
+; cpmbdos.z80 - TapeOS CP/M wrapper, BDOS/BIOS body
+; (roadmap 54).  Assembled at its resident address
+; 0xBC00 and embedded into CPMWRAP (the 0x4000 loader)
+; with INCBIN; the loader copies it here before the
+; CP/M session starts.  Only our own translation layer
+; is published; no CP/M body is included.
+;
+; Purpose (user wording): the protagonist's modification
+; for playing CP/M games as a break from development.
+;
+; Memory map of a session (X1):
+;   0x0000  page zero (warm-boot / BDOS vectors, FCBs,
+;           command tail + default DMA at 0x0080)
+;   0x0100  TPA: the .COM guest
+;   0x8800  relocated TOS nucleus copy (see below)
+;   0xAC00  this BDOS/BIOS body (cap 0xD000, EPOOL)
+;   0xD000  EPOOL driver (untouched)
+;   0xE000  work page / IOCS table 0xE400 (untouched,
+;           entries repointed at the relocated nucleus)
+;
+; The nucleus normally sits at 0x1C00..~0x3FCB, right
+; across the TPA.  The loader therefore relocates a
+; fresh copy of TOSBODY (a TOSR image) to 0x8800 and
+; repoints the IOCS table at it; warm boot re-reads
+; TOSBODY, relocates it back to 0x1C00, restores the
+; table and returns to the shell.  If TOSBODY cannot
+; be read at start, the session falls back to a small
+; TPA ending at 0x1C00 with the nucleus in place.
+;
+; File layer: directory operations run on the embedded
+; FS1 program layer (fs1prog.inc, the DEL/REBUILD copy);
+; reads stream sector by sector (DREAD/RREAD, TOSD
+; files are contiguous); writes stream through the
+; shell service FS_ALLOC/FS_COMMIT pair (roadmap 110),
+; so one file may be open for writing at a time and
+; directory operations are refused while a write is in
+; flight (the ALLOC..COMMIT contract).  Reading another
+; file while writing works (sector reads only), which
+; is the copy-utility pattern.
+;
+; Name conversion (wrapper rule, deterministic):
+; CP/M 8.3 -> TOSD 10: with an extension, first 6 name
+; characters + '.' + extension; without, the name as
+; is (up to 8).  TOSD -> CP/M: split at the last dot,
+; name truncated to 8, extension to 3.  Conversion
+; collisions: the first file seen wins, later ones are
+; skipped in searches (user decision 2026-11-26).
+; Drives: A: = FD (TOS drive 0), B: = RAMDISK (1).
+
+IOCS_BASE       equ     0e400h
+C_INKEY         equ     IOCS_BASE + 3 * 0
+C_KEYIN         equ     IOCS_BASE + 3 * 1
+C_CLRSCR        equ     IOCS_BASE + 3 * 6
+C_LOCATE        equ     IOCS_BASE + 3 * 7
+C_BEEP          equ     IOCS_BASE + 3 * 21
+C_BREAK         equ     IOCS_BASE + 3 * 23
+C_SHLSVC        equ     IOCS_BASE + 3 * 33
+C_DELAY         equ     IOCS_BASE + 3 * 20
+
+K_NAMEBUF       equ     0e358h
+K_CURDRV        equ     0e904h
+K_DIRBLK        equ     0e905h
+K_FSNBLK        equ     0e906h
+K_FWSEC         equ     0e90bh
+K_FWLEN         equ     0e909h
+K_FWLOAD        equ     0e920h
+
+BIOS_BASE       equ     0ac00h
+NUC_BASE        equ     08800h          ; relocated nucleus
+NUC_HOME        equ     01c00h          ; its normal base
+NUC_DELTA       equ     NUC_BASE - NUC_HOME
+STATUS          equ     0e680h
+
+        org     BIOS_BASE
+; BIOS jump table (17 entries)
+        jp      bios_boot
+        jp      bios_wboot
+        jp      bios_const
+        jp      bios_conin
+        jp      bios_conout
+        jp      bios_list
+        jp      bios_punch
+        jp      bios_reader
+        jp      bios_home
+        jp      bios_seldsk
+        jp      bios_settrk
+        jp      bios_setsec
+        jp      bios_setdma
+        jp      bios_read
+        jp      bios_write
+        jp      bios_listst
+        jp      bios_sectran
+        ds      0ac40h - $
+        jp      bdos_entry              ; 0xAC40 BDOS
+        jp      cpm_init                ; 0xAC43 loader entry
+        jp      warm_return             ; 0xAC46
+        ds      0ad00h - $
+; State block at fixed 0xAD00 (loader writes here)
+st_guest:       ds      10              ; TOSD guest name
+st_tail:        ds      128             ; command tail text
+st_fcb1:        ds      16
+st_fcb2:        ds      16
+st_reloc:       db      0               ; nucleus relocated?
+st_tpatop:      dw      0
+st_savesp:      dw      0
+st_saveret:     dw      0
+st_curdrv:      db      0
+st_dma:         dw      0
+st_curdrv_cpm:  db      0               ; current CP/M drive
+st_user:        db      0
+st_iobyte:      db      0
+
+; ---------------------------------------------------------------
+; Session init (called by the loader after this body
+; and, when possible, the relocated nucleus are in
+; place; IOCS table already repointed by the loader).
+; Loads the guest to 0x0100, lays page zero, jumps.
+; On failure prints and returns via warm_return.
+; ---------------------------------------------------------------
+cpm_init:
+        ld      sp, 0cff0h
+        call    svc_register
+        call    C_CLRSCR
+        xor     a
+        ld      (con_x), a
+        ld      (con_y), a
+        ld      (esc_state), a
+        ld      (st_curdrv_cpm), a
+        ld      (st_user), a
+        ld      hl, 00080h
+        ld      (st_dma), hl
+        ; find + load guest (FD first, then RAMDISK)
+        xor     a
+        ld      (guest_drv), a
+        call    guest_find
+        jr      nc, ci_found
+        ld      a, 1
+        ld      (guest_drv), a
+        call    guest_find
+        jr      nc, ci_found
+        ld      hl, msg_noguest
+        call    C_PRTMSG
+        call    C_CRLF
+        jp      warm_return
+ci_found:
+        ; hl = entry: +10 start, +12 size
+        push    hl
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (guest_start), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (guest_size), de
+        pop     hl
+        ; size check: 0x0100 + size <= tpa_top
+        ld      hl, (guest_size)
+        ld      de, 00100h
+        add     hl, de
+        jr      c, ci_toobig
+        ld      de, (st_tpatop)
+        or      a
+        sbc     hl, de
+        jr      z, ci_load
+        jr      nc, ci_toobig
+ci_load:
+        ld      hl, 00100h
+        ld      (io_dest), hl
+        ld      hl, (guest_size)
+        ld      (io_rem), hl
+        ld      hl, (guest_start)
+        ld      (io_rec), hl
+        ld      a, (guest_drv)
+        ld      (io_drv), a
+        call    stream_read
+        jr      c, ci_ioerr
+        call    lay_page_zero
+        ld      hl, msg_banner
+        call    C_PRTMSG
+        call    C_CRLF
+        ld      a, 1
+        ld      (con_y), a
+        xor     a
+        ld      (con_x), a
+        call    con_sync
+        ld      sp, (st_tpatop)
+        ld      hl, 00000h
+        push    hl                      ; RET -> warm boot
+        jp      00100h
+ci_toobig:
+        ld      hl, msg_toobig
+        call    C_PRTMSG
+        call    C_CRLF
+        jp      warm_return
+ci_ioerr:
+        ld      hl, msg_ioerr
+        call    C_PRTMSG
+        call    C_CRLF
+        jp      warm_return
+
+msg_banner:
+        db      "TapeOS CP/M wrapper (BDOS 2.2)", 0
+msg_noguest:
+        db      "CPMWRAP: guest not found", 0
+msg_toobig:
+        db      "CPMWRAP: guest too big for TPA", 0
+msg_ioerr:
+        db      "CPMWRAP: disk error", 0
+msg_noreturn:
+        db      "CPMWRAP: TOSBODY unreadable, cannot return", 0
+
+; guest_find: NAMEBUF(fs1prog) <- st_guest, fs_begin on
+; (guest_drv), find_entry.  Carry = not found.
+guest_find:
+        ld      hl, st_guest
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        ld      a, (guest_drv)
+        ld      (fs_drv), a
+        call    fs_begin
+        ret     c
+        jp      find_entry
+
+; stream_read: (io_rec)/(io_rem)/(io_dest)/(io_drv)
+stream_read:
+        ld      hl, (io_rem)
+        ld      a, h
+        or      l
+        ret     z
+        ld      a, h
+        or      a
+        jr      nz, sr_full
+        ld      hl, sec_buf
+        call    io_sector_read
+        ret     c
+        ld      hl, sec_buf
+        ld      de, (io_dest)
+        ld      bc, (io_rem)
+        ldir
+        or      a
+        ret
+sr_full:
+        ld      hl, (io_dest)
+        call    io_sector_read
+        ret     c
+        ld      hl, (io_dest)
+        ld      de, 256
+        add     hl, de
+        ld      (io_dest), hl
+        ld      hl, (io_rec)
+        inc     hl
+        ld      (io_rec), hl
+        ld      hl, (io_rem)
+        ld      de, 256
+        or      a
+        sbc     hl, de
+        ld      (io_rem), hl
+        jr      stream_read
+
+; io_sector_read: hl = buffer, record (io_rec), drive
+; (io_drv).  Carry = error.
+io_sector_read:
+        ld      de, (io_rec)
+        ld      a, (io_drv)
+        or      a
+        jp      z, C_DREAD
+        jp      C_RREAD
+
+lay_page_zero:
+        ld      hl, 00000h
+        ld      de, 00001h
+        ld      bc, 000ffh
+        ld      (hl), 0
+        ldir
+        ld      a, 0c3h
+        ld      (00000h), a
+        ld      hl, BIOS_BASE + 3       ; WBOOT
+        ld      (00001h), hl
+        ld      a, (st_iobyte)
+        ld      (00003h), a
+        ld      a, (st_curdrv_cpm)
+        ld      (00004h), a
+        ld      a, 0c3h
+        ld      (00005h), a
+        ld      hl, BIOS_BASE + 040h    ; BDOS entry
+        ld      (00006h), hl
+        ; note: 0x0006 doubles as TPA-top word in CP/M;
+        ; here it holds the BDOS address (the jump
+        ; operand), and TPA top is BIOS_BASE by layout
+        ; in relocated mode.  Programs sizing memory
+        ; from 0x0006 see the BDOS address as usual.
+        ld      hl, st_fcb1
+        ld      de, 0005ch
+        ld      bc, 16
+        ldir
+        ld      hl, st_fcb2
+        ld      de, 0006ch
+        ld      bc, 16
+        ldir
+        ; command tail at 0x0080: length + text
+        ld      hl, st_tail
+        ld      b, 0
+lpz_len:
+        ld      a, (hl)
+        or      a
+        jr      z, lpz_copy
+        inc     hl
+        inc     b
+        ld      a, b
+        cp      126
+        jr      c, lpz_len
+lpz_copy:
+        ld      a, b
+        ld      (00080h), a
+        ld      hl, st_tail
+        ld      de, 00081h
+        ld      c, b
+        ld      b, 0
+        ld      a, c
+        or      a
+        jr      z, lpz_done
+        ldir
+lpz_done:
+        xor     a
+        ld      (de), a
+        ret
+
+; ---------------------------------------------------------------
+; Warm return: restore the nucleus (when relocated)
+; and return to the shell through the saved frame.
+; ---------------------------------------------------------------
+warm_return:
+        ld      sp, 0cff0h
+        ; abandon any in-flight write (no COMMIT: the
+        ; old file, if any, is still intact by the
+        ; no-reuse ALLOC rule)
+        xor     a
+        ld      (wr_active), a
+        ld      a, (st_reloc)
+        or      a
+        jr      z, wr_frame
+        call    restore_nucleus
+        jr      c, wr_stuck
+wr_frame:
+        ld      a, (st_curdrv)
+        ld      (K_CURDRV), a
+        ld      sp, (st_savesp)
+        ld      hl, (st_saveret)
+        push    hl
+        ret
+wr_stuck:
+        ld      hl, msg_noreturn
+        call    C_PRTMSG
+        call    C_CRLF
+wr_halt:
+        jr      wr_halt
+
+; restore_nucleus: re-read TOSBODY from FD to scratch
+; 0x4000, relocate body to NUC_HOME, repoint IOCS
+; table entries from the relocated range back home.
+restore_nucleus:
+        ld      hl, name_tosbody
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        xor     a
+        ld      (fs_drv), a
+        call    fs_begin
+        ret     c
+        call    find_entry
+        ret     c
+        push    hl
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (io_rec), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (io_rem), de
+        ld      (rn_filesize), de
+        pop     hl
+        ld      hl, 04000h
+        ld      (io_dest), hl
+        xor     a
+        ld      (io_drv), a
+        call    stream_read
+        ret     c
+        ; trailer: last 16 bytes of the file
+        ld      hl, (rn_filesize)
+        ld      de, 04000h
+        add     hl, de
+        ld      de, 0fff0h               ; -16
+        add     hl, de                  ; hl = trailer
+        ld      a, (hl)
+        cp      'T'
+        jp      nz, rn_bad
+        inc     hl
+        ld      a, (hl)
+        cp      'R'
+        jp      nz, rn_bad
+        inc     hl
+        inc     hl                      ; version, flags
+        inc     hl
+        ld      a, (hl)                 ; origin page
+        ld      (rn_origin), a
+        inc     hl
+        inc     hl
+        inc     hl
+        inc     hl                      ; entry, heap
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (rn_bodysize), de
+        ; copy body 0x4000 -> NUC_HOME
+        ld      hl, 04000h
+        ld      de, NUC_HOME
+        ld      bc, (rn_bodysize)
+        ldir
+        ; bitmap at 0x4000 + bodysize; delta = home -
+        ; origin (pages, signed byte arithmetic)
+        ld      a, high NUC_HOME
+        ld      hl, rn_origin
+        sub     (hl)
+        ld      (rn_delta), a
+        or      a
+        jr      z, rn_table
+        ld      hl, 04000h
+        ld      de, (rn_bodysize)
+        add     hl, de                  ; hl = bitmap
+        ld      (rn_bitmap), hl
+        ld      de, NUC_HOME             ; de = body cursor
+        ld      bc, (rn_bodysize)
+rn_patch:
+        ld      a, b
+        or      c
+        jr      z, rn_table
+        ; one bitmap byte covers 8 body bytes, MSB first
+        ld      hl, (rn_bitmap)
+        ld      a, (hl)
+        inc     hl
+        ld      (rn_bitmap), hl
+        ld      (rn_bits), a
+        ld      a, 8
+        ld      (rn_bitn), a
+rn_bit:
+        ld      a, b
+        or      c
+        jr      z, rn_table
+        ld      a, (rn_bits)
+        add     a, a
+        ld      (rn_bits), a
+        jr      nc, rn_next
+        ld      a, (de)
+        ld      hl, rn_delta
+        add     a, (hl)
+        ld      (de), a
+rn_next:
+        inc     de
+        dec     bc
+        ld      a, (rn_bitn)
+        dec     a
+        ld      (rn_bitn), a
+        jr      nz, rn_bit
+        jr      rn_patch
+rn_table:
+        ; IOCS seats: JP targets in [NUC_BASE, +0x2400)
+        ; move back by NUC_DELTA
+        ld      hl, IOCS_BASE
+        ld      b, 36
+rn_seat:
+        ld      a, (hl)
+        cp      0c3h
+        jr      nz, rn_seat_next
+        push    hl
+        push    bc
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                  ; de = target
+        ld      hl, NUC_BASE
+        or      a
+        sbc     hl, de
+        jr      c, rn_in                ; NUC_BASE < target
+        jr      z, rn_in
+        jr      rn_out
+rn_in:
+        ld      hl, NUC_BASE + 02400h
+        or      a
+        sbc     hl, de
+        jr      c, rn_out               ; target >= limit
+        jr      z, rn_out
+        pop     bc
+        pop     hl
+        push    hl
+        push    bc
+        inc     hl
+        inc     hl                      ; high byte
+        ld      a, (hl)
+        sub     high NUC_DELTA
+        ld      (hl), a
+rn_out:
+        pop     bc
+        pop     hl
+rn_seat_next:
+        inc     hl
+        inc     hl
+        inc     hl
+        djnz    rn_seat
+        or      a
+        ret
+rn_bad:
+        scf
+        ret
+
+name_tosbody:
+        db      "TOSBODY   "
+
+; svc_register: register scratch service table, keep
+; FS_ALLOC (17) / FS_COMMIT (18) entry points.
+svc_register:
+        ld      hl, svc_table
+        ld      a, 4
+        ld      b, 19
+        call    C_SHLSVC
+        ret     c
+        ld      hl, (svc_table + 3 + 3 * 2 + 1)
+        ld      (svc_begin), hl
+        ld      hl, (svc_table + 3 + 3 * 3 + 1)
+        ld      (svc_dir), hl
+        ld      hl, (svc_table + 3 + 3 * 7 + 1)
+        ld      (svc_find), hl
+        ld      hl, (svc_table + 3 + 3 * 8 + 1)
+        ld      (svc_ptrs), hl
+        ld      hl, (svc_table + 3 + 3 * 17 + 1)
+        ld      (svc_alloc), hl
+        ld      hl, (svc_table + 3 + 3 * 18 + 1)
+        ld      (svc_commit), hl
+        or      a
+        ret
+
+svc_jp:
+        jp      (hl)
+
+; ---------------------------------------------------------------
+; Console output with terminal escape hook (roadmap 54
+; addendum 2): ANSI/VT100 CSI cursor moves, ED/EL,
+; SGR (accepted, no attribute change), save/restore
+; cursor; ADM-3A ESC = row col and ESC *.  Shadow
+; cursor 40x25; katakana cells written directly to
+; text VRAM (CONOUT drops >= 0x7F by contract).
+; ---------------------------------------------------------------
+con_out:                                ; a = char
+        push    bc
+        push    de
+        push    hl
+        ld      c, a
+        ld      a, (esc_state)
+        or      a
+        jp      z, co_normal
+        cp      1
+        jr      z, co_esc
+        cp      2
+        jr      z, co_csi
+        cp      3
+        jr      z, co_adm_row
+        ; state 4: ADM column
+        ld      a, c
+        sub     32
+        jr      c, co_adm_done
+        cp      40
+        jr      c, co_adm_x
+        ld      a, 39
+co_adm_x:
+        ld      (con_x), a
+co_adm_done:
+        xor     a
+        ld      (esc_state), a
+        call    con_sync
+        jp      co_ret
+co_adm_row:
+        ld      a, c
+        sub     32
+        jr      c, co_adm_r2
+        cp      25
+        jr      c, co_adm_y
+        ld      a, 24
+co_adm_y:
+        ld      (con_y), a
+co_adm_r2:
+        ld      a, 4
+        ld      (esc_state), a
+        jp      co_ret
+co_esc:
+        xor     a
+        ld      (esc_state), a
+        ld      a, c
+        cp      '['
+        jr      z, co_csi_start
+        cp      '='
+        jr      z, co_adm_start
+        cp      '*'
+        jr      z, co_clear
+        cp      'E'
+        jr      z, co_nel
+        jp      co_ret                  ; other ESC: ignore
+co_csi_start:
+        ld      a, 2
+        ld      (esc_state), a
+        xor     a
+        ld      (csi_p1), a
+        ld      (csi_p2), a
+        ld      (csi_seen), a
+        ld      (csi_semi), a
+        jp      co_ret
+co_adm_start:
+        ld      a, 3
+        ld      (esc_state), a
+        jp      co_ret
+co_clear:
+        xor     a
+        ld      (con_x), a
+        ld      (con_y), a
+        call    C_CLRSCR
+        jp      co_ret
+co_nel:
+        xor     a
+        ld      (con_x), a
+        jp      co_lf
+co_csi:
+        ld      a, c
+        cp      '0'
+        jr      c, co_csi_final
+        cp      '9' + 1
+        jr      nc, co_csi_final
+        sub     '0'
+        ld      b, a
+        ld      a, (csi_semi)
+        or      a
+        jr      nz, co_csi_p2
+        ld      a, (csi_p1)
+        call    csi_mul10
+        add     a, b
+        ld      (csi_p1), a
+        ld      a, 1
+        ld      (csi_seen), a
+        jp      co_ret
+co_csi_p2:
+        ld      a, (csi_p2)
+        call    csi_mul10
+        add     a, b
+        ld      (csi_p2), a
+        jp      co_ret
+co_csi_final:
+        cp      ';'
+        jr      nz, co_csi_do
+        ld      a, 1
+        ld      (csi_semi), a
+        jp      co_ret
+co_csi_do:
+        xor     a
+        ld      (esc_state), a
+        ld      a, c
+        cp      'A'
+        jr      z, co_up
+        cp      'B'
+        jr      z, co_down
+        cp      'C'
+        jr      z, co_right
+        cp      'D'
+        jr      z, co_left
+        cp      'H'
+        jr      z, co_cup
+        cp      'f'
+        jr      z, co_cup
+        cp      'J'
+        jp      z, co_ed
+        cp      'K'
+        jp      z, co_el
+        cp      's'
+        jp      z, co_save
+        cp      'u'
+        jp      z, co_restore
+        jp      co_ret                  ; SGR etc: accept
+co_up:
+        call    csi_count
+        ld      b, a
+        ld      a, (con_y)
+        sub     b
+        jr      nc, co_up2
+        xor     a
+co_up2:
+        ld      (con_y), a
+        call    con_sync
+        jp      co_ret
+co_down:
+        call    csi_count
+        ld      b, a
+        ld      a, (con_y)
+        add     a, b
+        cp      25
+        jr      c, co_down2
+        ld      a, 24
+co_down2:
+        ld      (con_y), a
+        call    con_sync
+        jp      co_ret
+co_right:
+        call    csi_count
+        ld      b, a
+        ld      a, (con_x)
+        add     a, b
+        cp      40
+        jr      c, co_right2
+        ld      a, 39
+co_right2:
+        ld      (con_x), a
+        call    con_sync
+        jp      co_ret
+co_left:
+        call    csi_count
+        ld      b, a
+        ld      a, (con_x)
+        sub     b
+        jr      nc, co_left2
+        xor     a
+co_left2:
+        ld      (con_x), a
+        call    con_sync
+        jp      co_ret
+co_cup:
+        ld      a, (csi_p1)
+        or      a
+        jr      z, co_cup_y
+        dec     a
+co_cup_y:
+        cp      25
+        jr      c, co_cup_y2
+        ld      a, 24
+co_cup_y2:
+        ld      (con_y), a
+        ld      a, (csi_p2)
+        or      a
+        jr      z, co_cup_x
+        dec     a
+co_cup_x:
+        cp      40
+        jr      c, co_cup_x2
+        ld      a, 39
+co_cup_x2:
+        ld      (con_x), a
+        call    con_sync
+        jp      co_ret
+co_ed:
+        ld      a, (csi_p1)
+        cp      2
+        jp      z, co_clear
+        call    co_el_body
+        jp      co_ret
+co_el:
+        call    co_el_body
+        jp      co_ret
+co_save:
+        ld      a, (con_x)
+        ld      (con_sx), a
+        ld      a, (con_y)
+        ld      (con_sy), a
+        jp      co_ret
+co_restore:
+        ld      a, (con_sx)
+        ld      (con_x), a
+        ld      a, (con_sy)
+        ld      (con_y), a
+        call    con_sync
+        jp      co_ret
+co_normal:
+        ld      a, c
+        cp      01bh
+        jr      z, co_esc_start
+        cp      00dh
+        jr      z, co_cr
+        cp      00ah
+        jr      z, co_lf
+        cp      008h
+        jr      z, co_bs
+        cp      009h
+        jr      z, co_tab
+        cp      00ch
+        jp      z, co_clear
+        cp      01ah
+        jp      z, co_clear
+        cp      007h
+        jr      z, co_bell
+        cp      020h
+        jr      c, co_ret
+        cp      07fh
+        jr      c, co_ascii
+        cp      0a1h
+        jr      c, co_ret
+        cp      0e0h
+        jr      nc, co_ret
+        ; katakana: direct VRAM cell
+        push    af
+        call    cell_offset
+        ld      c, l
+        ld      a, h
+        add     a, 030h
+        ld      b, a
+        pop     af
+        out     (c), a
+        jr      co_advance
+co_esc_start:
+        ld      a, 1
+        ld      (esc_state), a
+        jr      co_ret
+co_ascii:
+        call    C_CONOUT
+co_advance:
+        ld      a, (con_x)
+        inc     a
+        cp      40
+        jr      c, co_setx
+        xor     a
+        ld      (con_x), a
+        jr      co_lf
+co_setx:
+        ld      (con_x), a
+        call    con_sync
+        jr      co_ret
+co_cr:
+        xor     a
+        ld      (con_x), a
+        ld      a, 00dh
+        call    C_CONOUT
+        jr      co_ret
+co_lf:
+        ld      a, (con_y)
+        inc     a
+        cp      25
+        jr      c, co_sety
+        ld      a, 24
+co_sety:
+        ld      (con_y), a
+        ld      a, 00ah
+        call    C_CONOUT
+        call    con_sync
+        jr      co_ret
+co_bs:
+        ld      a, (con_x)
+        or      a
+        jr      z, co_ret
+        dec     a
+        ld      (con_x), a
+        ld      a, 008h
+        call    C_CONOUT
+        jr      co_ret
+co_tab:
+        ld      a, ' '
+        call    con_out_inner
+        ld      a, (con_x)
+        and     007h
+        jr      nz, co_tab
+        jr      co_ret
+co_bell:
+        call    C_BEEP
+co_ret:
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+
+; con_out_inner: recursive entry without register save
+; (tab expansion only; state is normal here)
+con_out_inner:
+        push    bc
+        push    de
+        push    hl
+        ld      c, a
+        jp      co_normal
+
+csi_mul10:                              ; a = a*10 (cap 250)
+        push    bc
+        ld      b, a
+        add     a, a
+        add     a, a
+        add     a, b
+        add     a, a
+        pop     bc
+        ret
+
+csi_count:                              ; -> a = max(p1,1)
+        ld      a, (csi_p1)
+        or      a
+        ret     nz
+        ld      a, 1
+        ret
+
+co_el_body:                             ; clear to end of line
+        ld      a, (con_x)
+        ld      b, a
+        ld      a, 40
+        sub     b
+        ld      b, a
+co_el_lp:
+        push    bc
+        ld      a, ' '
+        call    C_CONOUT
+        pop     bc
+        djnz    co_el_lp
+        jp      con_sync
+
+con_sync:
+        ld      a, (con_x)
+        ld      h, a
+        ld      a, (con_y)
+        ld      l, a
+        jp      C_LOCATE
+
+cell_offset:                            ; hl = y*40+x
+        ld      a, (con_y)
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        ld      d, h
+        ld      e, l
+        add     hl, hl
+        add     hl, hl
+        add     hl, de
+        ld      a, (con_x)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ret
+
+con_in_wait:                            ; -> a = key
+        push    bc
+        push    de
+        push    hl
+        call    C_KEYIN
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+
+con_status:                             ; -> a = 1/0
+        ld      a, (key_hold)
+        or      a
+        jr      z, cs_poll
+        ld      a, 1
+        ret
+cs_poll:
+        push    bc
+        push    de
+        push    hl
+        call    C_INKEY
+        pop     hl
+        pop     de
+        pop     bc
+        or      a
+        ret     z
+        ld      (key_hold), a
+        ld      a, 1
+        ret
+
+; con_in: wait key, honoring one held key from status
+con_in:
+        ld      a, (key_hold)
+        or      a
+        jr      z, con_in_wait
+        push    af
+        xor     a
+        ld      (key_hold), a
+        pop     af
+        ret
+
+; ---------------------------------------------------------------
+; BDOS entry: C = function, DE = parameter.
+; Returns A = L, B = H (CP/M convention).
+; ---------------------------------------------------------------
+bdos_entry:
+        ld      (bd_param), de
+        ld      a, c
+        cp      41
+        jr      nc, bd_zero
+        ld      hl, bdos_table
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl                  ; hl = handler
+        ld      de, (bd_param)
+        jp      (hl)
+bd_zero:
+        xor     a
+        ld      l, a
+        ld      h, a
+        ld      b, a
+        ret
+
+bd_param:
+        dw      0
+
+bdos_table:
+        dw      fn_reset                ; 0
+        dw      fn_conin                ; 1
+        dw      fn_conout               ; 2
+        dw      fn_reader               ; 3
+        dw      fn_punch                ; 4
+        dw      fn_list                 ; 5
+        dw      fn_direct               ; 6
+        dw      fn_getio                ; 7
+        dw      fn_setio                ; 8
+        dw      fn_print                ; 9
+        dw      fn_readbuf              ; 10
+        dw      fn_const                ; 11
+        dw      fn_version              ; 12
+        dw      fn_resetdisk            ; 13
+        dw      fn_select               ; 14
+        dw      fn_open                 ; 15
+        dw      fn_close                ; 16
+        dw      fn_search1              ; 17
+        dw      fn_searchn              ; 18
+        dw      fn_delete               ; 19
+        dw      fn_readseq              ; 20
+        dw      fn_writeseq             ; 21
+        dw      fn_make                 ; 22
+        dw      fn_rename               ; 23
+        dw      fn_login                ; 24
+        dw      fn_curdrive             ; 25
+        dw      fn_setdma               ; 26
+        dw      fn_allocvec             ; 27
+        dw      fn_wrprot               ; 28
+        dw      fn_rovect               ; 29
+        dw      fn_setattr              ; 30
+        dw      fn_dpb                  ; 31
+        dw      fn_user                 ; 32
+        dw      fn_readrand             ; 33
+        dw      fn_writerand            ; 34
+        dw      fn_filesize             ; 35
+        dw      fn_setrand              ; 36
+        dw      fn_resetdrive           ; 37
+        dw      bd_zero                 ; 38 (MP/M)
+        dw      bd_zero                 ; 39
+        dw      fn_writerand            ; 40 zero-fill = 34
+
+; return helpers: set A=L, B=H from HL or A
+ret_hl:
+        ld      a, l
+        ld      b, h
+        ret
+ret_a:
+        ld      l, a
+        ld      h, 0
+        ld      b, 0
+        ret
+ret_ff:
+        ld      a, 0ffh
+        jr      ret_a
+ret_zero:
+        xor     a
+        jr      ret_a
+
+fn_reset:
+        jp      warm_return
+
+fn_conin:
+        call    con_in
+        cp      003h                    ; ^C -> warm boot
+        jp      z, warm_return
+        push    af
+        call    con_out
+        pop     af
+        jr      ret_a
+
+fn_conout:
+        ld      a, e
+        call    con_out
+        jr      ret_zero
+
+fn_reader:
+        ld      a, 01ah                 ; EOF
+        jr      ret_a
+
+fn_punch:
+fn_list:
+        jr      ret_zero                ; discarded
+
+fn_direct:
+        ld      a, e
+        cp      0ffh
+        jr      z, fd_in
+        cp      0feh
+        jp      z, fn_const
+        cp      0fdh
+        jr      z, fd_wait
+        call    con_out
+        jr      ret_zero
+fd_in:
+        call    con_status
+        or      a
+        jr      z, ret_zero
+        call    con_in
+        jr      ret_a
+fd_wait:
+        call    con_in
+        jr      ret_a
+
+fn_getio:
+        ld      a, (st_iobyte)
+        jr      ret_a
+
+fn_setio:
+        ld      a, e
+        ld      (st_iobyte), a
+        ld      (00003h), a
+        jr      ret_zero
+
+fn_print:
+        ex      de, hl
+fp_lp:
+        ld      a, (hl)
+        cp      '$'
+        jr      z, ret_zero
+        inc     hl
+        push    hl
+        call    con_out
+        pop     hl
+        jr      fp_lp
+
+; fn_readbuf: DE = buffer (max, len, chars...)
+fn_readbuf:
+        ex      de, hl
+        ld      a, (hl)
+        ld      (rb_max), a
+        inc     hl
+        ld      (rb_lenptr), hl
+        inc     hl
+        ld      (rb_start), hl
+        xor     a
+        ld      (rb_count), a
+fr_lp:
+        call    con_in
+        cp      00dh
+        jp      z, fr_done
+        cp      00ah
+        jp      z, fr_done
+        cp      003h
+        jr      z, fr_ctrlc
+        cp      008h
+        jr      z, fr_bs
+        cp      07fh
+        jr      z, fr_bs
+        cp      015h                    ; ^U cancel line
+        jr      z, fr_cancel
+        cp      018h                    ; ^X cancel line
+        jr      z, fr_cancel
+        cp      020h
+        jr      c, fr_lp
+        ld      c, a
+        ld      a, (rb_count)
+        ld      b, a
+        ld      a, (rb_max)
+        cp      b
+        jr      z, fr_lp
+        jr      c, fr_lp
+        ld      a, c
+        push    bc
+        call    con_out
+        pop     bc
+        ld      hl, (rb_start)
+        ld      d, 0
+        ld      e, b
+        add     hl, de
+        ld      (hl), c
+        ld      a, b
+        inc     a
+        ld      (rb_count), a
+        jr      fr_lp
+fr_bs:
+        ld      a, (rb_count)
+        or      a
+        jr      z, fr_lp
+        dec     a
+        ld      (rb_count), a
+        ld      a, 008h
+        call    con_out
+        ld      a, ' '
+        call    con_out
+        ld      a, 008h
+        call    con_out
+        jr      fr_lp
+fr_cancel:
+        ld      a, (rb_count)
+        or      a
+        jr      z, fr_lp
+        ld      b, a
+fr_can_lp:
+        push    bc
+        ld      a, 008h
+        call    con_out
+        ld      a, ' '
+        call    con_out
+        ld      a, 008h
+        call    con_out
+        pop     bc
+        djnz    fr_can_lp
+        xor     a
+        ld      (rb_count), a
+        jp      fr_lp
+fr_ctrlc:
+        ld      a, (rb_count)
+        or      a
+        jp      z, warm_return
+        jp      fr_lp
+fr_done:
+        ld      a, 00dh
+        call    con_out
+        ld      a, 00ah
+        call    con_out
+        ld      a, (rb_count)
+        ld      hl, (rb_lenptr)
+        ld      (hl), a
+        jp      ret_zero
+
+fn_const:
+        call    con_status
+        jp      ret_a
+
+fn_version:
+        ld      hl, 00022h              ; CP/M 2.2
+        jp      ret_hl
+
+fn_resetdisk:
+        xor     a
+        ld      (st_curdrv_cpm), a
+        ld      hl, 00080h
+        ld      (st_dma), hl
+        jp      ret_zero
+
+fn_select:
+        ld      a, e
+        cp      2
+        jp      nc, ret_ff
+        ld      (st_curdrv_cpm), a
+        ld      (00004h), a
+        jp      ret_zero
+
+fn_login:
+        ld      hl, 00003h              ; A: and B: logged
+        jp      ret_hl
+
+fn_curdrive:
+        ld      a, (st_curdrv_cpm)
+        jp      ret_a
+
+fn_setdma:
+        ld      (st_dma), de
+        jp      ret_zero
+
+fn_allocvec:
+        ld      hl, alloc_vec
+        jp      ret_hl
+
+fn_wrprot:
+        jp      ret_zero
+
+fn_rovect:
+        ld      hl, 0
+        jp      ret_hl
+
+fn_setattr:
+        jp      ret_zero
+
+fn_dpb:
+        ld      hl, dpb_block
+        jp      ret_hl
+
+fn_user:
+        ld      a, e
+        cp      0ffh
+        jr      z, fu_get
+        and     00fh
+        ld      (st_user), a
+        jp      ret_zero
+fu_get:
+        ld      a, (st_user)
+        jp      ret_a
+
+fn_resetdrive:
+        jp      ret_zero
+
+dpb_block:
+        dw      64                      ; spt (128B records)
+        db      4, 15                   ; bsh, blm (2K blocks)
+        db      0                       ; exm
+        dw      511                     ; dsm
+        dw      127                     ; drm
+        db      0c0h, 0                 ; al0, al1
+        dw      32                      ; cks
+        dw      2                       ; off
+alloc_vec:
+        ds      64
+
+; ---------------------------------------------------------------
+; File layer helpers
+; ---------------------------------------------------------------
+; fcb_drive: de = FCB -> a = TOS drive, carry = bad
+fcb_drive:
+        ld      a, (de)
+        or      a
+        jr      z, fd_default
+        dec     a
+        cp      2
+        ret     c
+        scf
+        ret
+fd_default:
+        ld      a, (st_curdrv_cpm)
+        or      a
+        ret
+
+; upcase_a
+upcase_a:
+        cp      'a'
+        ret     c
+        cp      'z' + 1
+        ret     nc
+        sub     020h
+        ret
+
+; fcb_to_tosname: de = FCB -> NAMEBUF (10, space pad),
+; carry = bad name.  Preserves de.
+fcb_to_tosname:
+        push    de
+        push    bc
+        push    hl
+        ld      hl, NAMEBUF
+        ld      b, 10
+        ld      a, ' '
+ft_pad:
+        ld      (hl), a
+        inc     hl
+        djnz    ft_pad
+        pop     hl
+        pop     bc
+        pop     de
+        push    de
+        inc     de                      ; name field
+        ld      hl, NAMEBUF
+        ld      b, 8
+        ld      c, 0                    ; name length
+ft_name:
+        ld      a, (de)
+        and     07fh
+        cp      ' '
+        jr      z, ft_name_done
+        call    name_char_ok
+        jr      c, ft_bad_pop
+        call    upcase_a
+        ld      (hl), a
+        inc     hl
+        inc     c
+        inc     de
+        djnz    ft_name
+        jr      ft_ext
+ft_name_done:
+        ; skip to extension field: de += b (spaces left)
+        push    hl
+        ld      l, b
+        ld      h, 0
+        add     hl, de
+        ex      de, hl
+        pop     hl
+ft_ext:
+        ld      a, c
+        or      a
+        jr      z, ft_bad_pop
+        ; extension present?
+        push    de
+        ld      a, (de)
+        and     07fh
+        cp      ' '
+        pop     de
+        jr      z, ft_done
+        ; with extension: name truncated to 6 + '.' + ext
+        ld      a, c
+        cp      7
+        jr      c, ft_dot
+        ld      hl, NAMEBUF + 6
+ft_dot:
+        ld      a, '.'
+        ld      (hl), a
+        inc     hl
+        ld      b, 3
+ft_ext_lp:
+        ld      a, (de)
+        and     07fh
+        cp      ' '
+        jr      z, ft_done
+        call    name_char_ok
+        jr      c, ft_bad_pop
+        call    upcase_a
+        ld      (hl), a
+        inc     hl
+        inc     de
+        djnz    ft_ext_lp
+ft_done:
+        pop     de
+        or      a
+        ret
+ft_bad_pop:
+        pop     de
+        scf
+        ret
+
+; name_char_ok: a = char, carry = forbidden in CP/M
+name_char_ok:
+        cp      021h
+        jr      c, nco_bad
+        cp      07fh
+        jr      nc, nco_bad
+        push    bc
+        push    hl
+        ld      hl, bad_chars
+        ld      b, 12
+nco_lp:
+        cp      (hl)
+        jr      z, nco_found
+        inc     hl
+        djnz    nco_lp
+        pop     hl
+        pop     bc
+        or      a
+        ret
+nco_found:
+        pop     hl
+        pop     bc
+nco_bad:
+        scf
+        ret
+bad_chars:
+        db      "<>.,;:=?*[]|"
+
+; tos_to_cpm_name: hl = TOSD entry -> cpm_name (11)
+tos_to_cpm_name:
+        push    bc
+        push    de
+        push    hl
+        ld      de, cpm_name
+        ld      b, 11
+        ld      a, ' '
+tc_pad:
+        ld      (de), a
+        inc     de
+        djnz    tc_pad
+        pop     hl
+        push    hl
+        ; find last dot
+        ld      b, 10
+        ld      c, 0ffh
+        ld      d, 0
+tc_scan:
+        ld      a, (hl)
+        cp      '.'
+        jr      nz, tc_next
+        ld      c, d
+tc_next:
+        inc     hl
+        inc     d
+        djnz    tc_scan
+        pop     hl
+        ld      a, c
+        cp      0ffh
+        jr      z, tc_noext
+        ; name part: min(c,8)
+        ld      a, c
+        cp      8
+        jr      c, tc_n
+        ld      a, 8
+tc_n:
+        or      a
+        jr      z, tc_ext
+        ld      b, 0
+        ld      c, a
+        ld      de, cpm_name
+        push    hl
+        ldir
+        pop     hl
+tc_ext:
+        ; hl = entry; advance past dot
+        ld      b, 10
+tc_find:
+        ld      a, (hl)
+        cp      '.'
+        jr      z, tc_got
+        inc     hl
+        djnz    tc_find
+        jr      tc_done
+tc_got:
+        inc     hl
+        dec     b
+        ld      a, b
+        cp      3
+        jr      c, tc_e
+        ld      a, 3
+tc_e:
+        or      a
+        jr      z, tc_done
+        ld      c, a
+        ld      b, 0
+        ld      de, cpm_name + 8
+        ldir
+        jr      tc_done
+tc_noext:
+        ld      bc, 8
+        ld      de, cpm_name
+        ldir
+tc_done:
+        pop     de
+        pop     bc
+        ret
+
+; dir_begin: a = drive -> fs layer established.
+; Carry = failure.  Refused while a write is active.
+dir_begin:
+        ld      c, a
+        ld      a, (wr_active)
+        or      a
+        jr      nz, db_fail
+        ld      a, c
+        ld      (fs_drv), a
+        ld      a, 3
+        ld      (db_tries), a
+db_retry:
+        call    fs_begin
+        ret     nc
+        ld      a, (db_tries)
+        dec     a
+        ld      (db_tries), a
+        jr      z, db_fail
+        ld      hl, 4000
+        call    C_DELAY
+        jr      db_retry
+db_fail:
+        scf
+        ret
+
+; flush_cur: emulator deferred write-back flush for
+; (cur_drv) (fs1prog flush_fd read-record-0 trick).
+flush_cur:
+        ld      a, (cur_drv)
+        ld      (fs_drv), a
+        jp      flush_fd
+
+; kern_find: a = drive, NAMEBUF (fs1prog) = TOSD name
+; -> hl = entry in kernel DIRBUF, carry = not found.
+; The kernel layer is authoritative after COMMIT, so
+; directory reads go through it (the CALC pattern).
+kern_find:
+        ld      c, a
+        ld      a, (wr_active)
+        or      a
+        jr      nz, kf_fail
+        ld      a, c
+        ld      (kf_drv), a
+        ld      a, 3
+        ld      (kf_tries), a
+kf_retry:
+        ld      a, (kf_drv)
+        ld      (K_CURDRV), a
+        ld      hl, (svc_begin)
+        call    svc_jp
+        jr      c, kf_again
+        ld      hl, NAMEBUF
+        ld      de, K_NAMEBUF
+        ld      bc, 10
+        ldir
+        xor     a
+        ld      (K_DIRBLK), a
+        ld      hl, (svc_find)
+        call    svc_jp
+        ret     nc
+kf_again:
+        ld      a, (kf_tries)
+        dec     a
+        ld      (kf_tries), a
+        jr      z, kf_fail
+        call    flush_cur
+        ld      hl, 8000
+        call    C_DELAY
+        jr      kf_retry
+kf_fail:
+        scf
+        ret
+
+; slot_find: de = FCB -> ix = slot, carry = none
+slot_find:
+        ld      ix, slots
+        ld      b, 4
+sf_lp:
+        ld      a, (ix + 3)
+        or      a
+        jr      z, sf_next
+        ld      a, (ix + 0)
+        cp      e
+        jr      nz, sf_next
+        ld      a, (ix + 1)
+        cp      d
+        jr      nz, sf_next
+        push    ix
+        pop     hl
+        ld      (cur_slot), hl
+        or      a
+        ret
+sf_next:
+        push    bc
+        ld      bc, 24
+        add     ix, bc
+        pop     bc
+        djnz    sf_lp
+        scf
+        ret
+
+; slot_alloc: de = FCB -> ix = slot (existing or free)
+slot_alloc:
+        call    slot_find
+        ret     nc
+        ld      ix, slots
+        ld      b, 4
+sa_lp:
+        ld      a, (ix + 3)
+        or      a
+        jr      z, sa_got
+        push    bc
+        ld      bc, 24
+        add     ix, bc
+        pop     bc
+        djnz    sa_lp
+        scf
+        ret
+sa_got:
+        ld      (ix + 0), e
+        ld      (ix + 1), d
+        push    ix
+        pop     hl
+        ld      (cur_slot), hl
+        or      a
+        ret
+
+; reload_ix: external calls (IOCS / FS services /
+; fs1prog) may destroy IX; the slot address lives in
+; memory and is reloaded after every such call.
+reload_ix:
+        ld      ix, (cur_slot)
+        ret
+
+; total_records: ix slot -> hl = ceil(size/128)
+total_records:
+        ld      l, (ix + 6)
+        ld      h, (ix + 7)
+        ld      a, h
+        or      l
+        ret     z
+        dec     hl
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        inc     hl
+        ret
+
+; fcb_set_rc: de = FCB, ix = slot
+fcb_set_rc:
+        push    de
+        call    total_records           ; hl = total
+        pop     de
+        push    hl
+        push    de
+        ld      hl, 12
+        add     hl, de
+        ld      a, (hl)                 ; ex
+        pop     de
+        pop     hl
+        ; hl -= ex*128
+        push    de
+        ld      e, a
+        ld      d, 0
+        sla     e
+        rl      d
+        sla     e
+        rl      d
+        sla     e
+        rl      d
+        sla     e
+        rl      d
+        sla     e
+        rl      d
+        sla     e
+        rl      d
+        sla     e
+        rl      d                        ; de = ex*128
+        or      a
+        sbc     hl, de
+        pop     de
+        jr      c, fsr_zero
+        ld      a, h
+        or      a
+        jr      nz, fsr_full
+        ld      a, l
+        cp      128
+        jr      c, fsr_set
+fsr_full:
+        ld      a, 128
+        jr      fsr_set
+fsr_zero:
+        xor     a
+fsr_set:
+        push    hl
+        ld      hl, 15
+        add     hl, de
+        ld      (hl), a
+        pop     hl
+        ret
+
+; seq_record: de = FCB -> hl = ex*128 + cr
+seq_record:
+        push    de
+        ld      hl, 12
+        add     hl, de
+        ld      a, (hl)                 ; ex
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; ex*128
+        pop     de
+        push    hl
+        ld      hl, 32
+        add     hl, de
+        ld      a, (hl)                 ; cr
+        pop     hl
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ret
+
+; seq_advance: de = FCB, ix = slot; cr++, extent roll
+seq_advance:
+        push    hl
+        ld      hl, 32
+        add     hl, de
+        inc     (hl)
+        ld      a, (hl)
+        cp      128
+        jr      c, sad_done
+        ld      (hl), 0
+        ld      hl, 12
+        add     hl, de
+        inc     (hl)                    ; ex++
+        call    fcb_set_rc
+sad_done:
+        pop     hl
+        ret
+
+; rand_record: de = FCB -> hl = r0/r1, carry = overflow
+rand_record:
+        push    de
+        ld      hl, 35
+        add     hl, de
+        ld      a, (hl)                 ; r2
+        or      a
+        pop     de
+        jr      nz, rr_over
+        push    de
+        ld      hl, 33
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        pop     de
+        or      a
+        ret
+rr_over:
+        scf
+        ret
+
+; set_seq_from_rand: de = FCB, hl = record
+set_seq_from_rand:
+        push    hl
+        push    de
+        ld      a, l
+        and     07fh
+        ld      hl, 32
+        add     hl, de
+        ld      (hl), a                 ; cr
+        pop     de
+        pop     hl
+        push    de
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l                        ; hl = ex
+        ld      a, l
+        pop     de
+        push    de
+        ld      hl, 12
+        add     hl, de
+        ld      (hl), a
+        pop     de
+        ret
+
+; ---------------------------------------------------------------
+; Sector cache (one 256B sector, read or write)
+; ---------------------------------------------------------------
+; cache_flush: write dirty sector back. Carry = error.
+cache_flush:
+        ld      a, (cache_dirty)
+        or      a
+        ret     z
+        ld      hl, sec_buf
+        ld      de, (cache_rec)
+        ld      a, (cache_drv)
+        or      a
+        jr      nz, cf_rd
+        call    C_DWRITE
+        jr      cf_done
+cf_rd:
+        call    C_RWRITE
+cf_done:
+        ret     c
+        xor     a
+        ld      (cache_dirty), a
+        ret
+
+; cache_get: hl = absolute record, a = drive ->
+; sec_buf holds it (loaded from disk). Carry = error.
+cache_get:
+        ld      (cg_rec), hl
+        ld      (cg_drv), a
+        ld      a, (cache_valid)
+        or      a
+        jr      z, cg_load
+        ld      hl, (cache_rec)
+        ld      de, (cg_rec)
+        or      a
+        sbc     hl, de
+        jr      nz, cg_load
+        ld      a, (cache_drv)
+        ld      b, a
+        ld      a, (cg_drv)
+        cp      b
+        ret     z
+cg_load:
+        call    cache_flush
+        ret     c
+        ld      hl, sec_buf
+        ld      de, (cg_rec)
+        ld      a, (cg_drv)
+        or      a
+        jr      nz, cg_rd
+        call    C_DREAD
+        jr      cg_done
+cg_rd:
+        call    C_RREAD
+cg_done:
+        ret     c
+        ld      hl, (cg_rec)
+        ld      (cache_rec), hl
+        ld      a, (cg_drv)
+        ld      (cache_drv), a
+        ld      a, 1
+        ld      (cache_valid), a
+        xor     a
+        ld      (cache_dirty), a
+        ret
+
+; cache_zero: hl = absolute record, a = drive ->
+; sec_buf zeroed as that sector (not yet written).
+cache_zero:
+        ld      (cg_rec), hl
+        ld      (cg_drv), a
+        call    cache_flush
+        ret     c
+        ld      hl, sec_buf
+        ld      de, sec_buf + 1
+        ld      bc, 255
+        ld      (hl), 0
+        ldir
+        ld      hl, (cg_rec)
+        ld      (cache_rec), hl
+        ld      a, (cg_drv)
+        ld      (cache_drv), a
+        ld      a, 1
+        ld      (cache_valid), a
+        xor     a
+        ld      (cache_dirty), a
+        ret
+
+; ---------------------------------------------------------------
+; Record read/write through a slot (ix), hl = record.
+; -> a = CP/M result code (0 ok)
+; ---------------------------------------------------------------
+read_record:
+        ld      (rr_rec), hl
+        call    total_records
+        ld      de, (rr_rec)
+        or      a
+        sbc     hl, de
+        jr      c, rr_eof
+        jr      z, rr_eof
+        ; sector = start + rec/2
+        ld      hl, (rr_rec)
+        srl     h
+        rr      l
+        ld      e, (ix + 4)
+        ld      d, (ix + 5)
+        add     hl, de
+        ld      a, (ix + 2)
+        call    cache_get
+        call    reload_ix
+        jr      c, rr_err
+        ; copy half to DMA
+        ld      hl, sec_buf
+        ld      a, (rr_rec)
+        and     1
+        jr      z, rr_copy
+        ld      de, 128
+        add     hl, de
+rr_copy:
+        ld      de, (st_dma)
+        ld      bc, 128
+        ldir
+        ; pad beyond file size with 1Ah
+        ld      hl, (rr_rec)
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; rec*128
+        ld      e, (ix + 6)
+        ld      d, (ix + 7)
+        ex      de, hl                  ; hl = size, de = off
+        or      a
+        sbc     hl, de                  ; hl = bytes in rec
+        jr      c, rr_eof2
+        ld      a, h
+        or      a
+        jr      nz, rr_ok
+        ld      a, l
+        cp      128
+        jr      nc, rr_ok
+        ; pad DMA+l .. DMA+127
+        ld      de, (st_dma)
+        add     hl, de
+        ld      a, 128
+        sub     l
+        jr      z, rr_ok
+        ld      b, a
+rr_pad:
+        ld      (hl), 01ah
+        inc     hl
+        djnz    rr_pad
+rr_ok:
+        xor     a
+        ret
+rr_eof2:
+rr_eof:
+        ld      a, 1
+        ret
+rr_err:
+        ld      a, 9
+        ret
+
+write_record:
+        ld      (rr_rec), hl
+        ld      a, (ix + 3)
+        cp      2
+        jr      z, wr_ready
+        call    start_write
+        jp      c, wr_fail
+wr_ready:
+        ; capacity: rec < allocsecs*2
+        ld      l, (ix + 10)
+        ld      h, (ix + 11)
+        add     hl, hl
+        ld      de, (rr_rec)
+        or      a
+        sbc     hl, de
+        jp      c, wr_full
+        jp      z, wr_full
+        ; target sector
+        ld      hl, (rr_rec)
+        srl     h
+        rr      l
+        ld      e, (ix + 8)
+        ld      d, (ix + 9)
+        add     hl, de
+        ld      (wr_sec), hl
+        ; zero-fill gap sectors
+        ld      l, (ix + 6)
+        ld      h, (ix + 7)
+        ld      a, h
+        or      l
+        jr      z, wr_gap0
+        dec     hl
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        inc     hl                      ; written sectors
+wr_gap0:
+        ld      e, (ix + 8)
+        ld      d, (ix + 9)
+        add     hl, de                  ; first unwritten sec
+        ld      (wr_gap), hl
+wr_gap_lp:
+        ld      hl, (wr_sec)
+        ld      de, (wr_gap)
+        or      a
+        sbc     hl, de
+        jr      c, wr_cache
+        jr      z, wr_cache
+        ; write zero sector (wr_gap)
+        call    cache_flush
+        jp      c, wr_fail
+        xor     a
+        ld      (cache_valid), a
+        ld      hl, zero_buf
+        ld      de, (wr_gap)
+        ld      a, (ix + 2)
+        or      a
+        jr      nz, wr_gap_rd
+        call    C_DWRITE
+        jr      wr_gap_done
+wr_gap_rd:
+        call    C_RWRITE
+wr_gap_done:
+        call    reload_ix
+        jr      c, wr_fail
+        ld      hl, (wr_gap)
+        inc     hl
+        ld      (wr_gap), hl
+        jr      wr_gap_lp
+wr_cache:
+        ; cache target: load if already written, else zero
+        ld      hl, (wr_sec)
+        ld      de, (wr_gap)
+        or      a
+        sbc     hl, de
+        jr      c, wr_load
+        ld      hl, (wr_sec)
+        ld      a, (ix + 2)
+        call    cache_zero
+        call    reload_ix
+        jr      c, wr_fail
+        jr      wr_copy
+wr_load:
+        ld      hl, (wr_sec)
+        ld      a, (ix + 2)
+        call    cache_get
+        call    reload_ix
+        jr      c, wr_fail
+wr_copy:
+        ld      hl, (st_dma)
+        ld      de, sec_buf
+        ld      a, (rr_rec)
+        and     1
+        jr      z, wr_copy2
+        push    hl
+        ld      hl, 128
+        add     hl, de
+        ex      de, hl
+        pop     hl
+wr_copy2:
+        ld      bc, 128
+        ldir
+        ld      a, 1
+        ld      (cache_dirty), a
+        ; size = max(size, (rec+1)*128)
+        ld      hl, (rr_rec)
+        inc     hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        ld      e, (ix + 6)
+        ld      d, (ix + 7)
+        push    hl
+        or      a
+        sbc     hl, de
+        pop     hl
+        jr      c, wr_ok
+        ld      (ix + 6), l
+        ld      (ix + 7), h
+wr_ok:
+        xor     a
+        ret
+wr_full:
+        ld      a, 2
+        ret
+wr_fail:
+        ld      a, 9
+        ret
+
+; start_write: ix slot -> FS_ALLOC (no-reuse).
+; Carry = failure.
+start_write:
+        ld      a, (wr_active)
+        or      a
+        jp      nz, sw_fail
+        ld      hl, (svc_alloc)
+        ld      a, h
+        or      l
+        jp      z, sw_fail
+        ; existence check: no-reuse ALLOC is for
+        ; rewriting an existing file; a new file takes
+        ; the plain form (the CALC stream pattern)
+        push    ix
+        pop     hl
+        ld      de, 12
+        add     hl, de
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        ld      a, (ix + 2)
+        call    dir_begin
+        call    reload_ix
+        jr      c, sw_fail
+        call    find_entry
+        call    reload_ix
+        ld      a, 0
+        jr      c, sw_form
+        ld      a, 1
+sw_form:
+        ld      (sw_noreuse), a
+        ; NAMEBUF (kernel) <- slot name
+        push    ix
+        pop     hl
+        ld      de, 12
+        add     hl, de
+        ld      de, K_NAMEBUF
+        ld      bc, 10
+        ldir
+        ld      a, (ix + 2)
+        ld      (K_CURDRV), a
+        ld      hl, 0
+        ld      (K_FWSEC), hl           ; reserve maximum
+        call    fw_load_value
+        ld      (K_FWLOAD), hl
+        ld      a, (sw_noreuse)
+        ld      hl, (svc_alloc)
+        call    svc_jp
+        jr      c, sw_fail
+        push    hl
+        push    de
+        call    reload_ix
+        pop     de
+        pop     hl
+        ld      (ix + 8), l
+        ld      (ix + 9), h
+        ld      (ix + 10), e
+        ld      (ix + 11), d
+        ld      (ix + 6), 0
+        ld      (ix + 7), 0
+        ld      (ix + 3), 2
+        ld      a, 1
+        ld      (wr_active), a
+        or      a
+        ret
+sw_fail:
+        scf
+        ret
+
+; fw_load_value: ix slot -> hl = 0x0100 if .COM else 0
+fw_load_value:
+        push    ix
+        pop     hl
+        ld      de, 12
+        add     hl, de                  ; slot name
+        ld      b, 10
+flv_scan:
+        ld      a, (hl)
+        cp      '.'
+        jr      z, flv_dot
+        inc     hl
+        djnz    flv_scan
+        jr      flv_zero
+flv_dot:
+        inc     hl
+        ld      a, (hl)
+        cp      'C'
+        jr      nz, flv_zero
+        inc     hl
+        ld      a, (hl)
+        cp      'O'
+        jr      nz, flv_zero
+        inc     hl
+        ld      a, (hl)
+        cp      'M'
+        jr      nz, flv_zero
+        ld      hl, 00100h
+        ret
+flv_zero:
+        ld      hl, 0
+        ret
+
+; ---------------------------------------------------------------
+; BDOS file functions (DE = FCB)
+; ---------------------------------------------------------------
+fn_open:
+        ld      (cur_fcb), de
+        call    fcb_drive
+        jp      c, ret_ff
+        ld      (cur_drv), a
+        call    fcb_to_tosname
+        jp      c, ret_ff
+        ld      a, (cur_drv)
+        call    kern_find
+        jp      c, ret_ff
+        ; hl = entry
+        push    hl
+        ld      de, (cur_fcb)
+        call    slot_alloc
+        pop     hl
+        jp      c, ret_ff
+        ld      a, (cur_drv)
+        ld      (ix + 2), a
+        ld      (ix + 3), 1
+        push    hl
+        ld      de, 10
+        add     hl, de
+        ld      a, (hl)
+        ld      (ix + 4), a
+        inc     hl
+        ld      a, (hl)
+        ld      (ix + 5), a
+        inc     hl
+        ld      a, (hl)
+        ld      (ix + 6), a
+        inc     hl
+        ld      a, (hl)
+        ld      (ix + 7), a
+        pop     hl
+        push    ix
+        pop     hl
+        ld      de, 12
+        add     hl, de
+        ex      de, hl
+        ld      hl, NAMEBUF
+        ld      bc, 10
+        ldir
+        ld      de, (cur_fcb)
+        call    fcb_set_rc
+        jp      ret_zero
+
+fn_make:
+        ld      (cur_fcb), de
+        call    fcb_drive
+        jp      c, ret_ff
+        ld      (cur_drv), a
+        call    fcb_to_tosname
+        jp      c, ret_ff
+        ld      de, (cur_fcb)
+        call    slot_alloc
+        jp      c, ret_ff
+        ld      a, (cur_drv)
+        ld      (ix + 2), a
+        ld      (ix + 3), 1
+        push    ix
+        pop     hl
+        ld      de, 12
+        add     hl, de
+        ex      de, hl
+        ld      hl, NAMEBUF
+        ld      bc, 10
+        ldir
+        call    start_write
+        jp      c, ret_ff
+        ld      de, (cur_fcb)
+        ld      hl, 12
+        add     hl, de
+        ld      (hl), 0                  ; ex
+        ld      hl, 15
+        add     hl, de
+        ld      (hl), 0                  ; rc
+        ld      hl, 32
+        add     hl, de
+        ld      (hl), 0                  ; cr
+        jp      ret_zero
+
+fn_close:
+        ld      (cur_fcb), de
+        call    slot_find
+        jp      c, ret_ff
+        ld      a, (ix + 3)
+        cp      2
+        jr      nz, fc_read
+        call    cache_flush
+        call    reload_ix
+        jp      c, ret_ff
+        ld      l, (ix + 6)
+        ld      h, (ix + 7)
+        ld      (K_FWLEN), hl
+        call    fw_load_value
+        ld      (K_FWLOAD), hl
+        ld      hl, (svc_commit)
+        call    svc_jp
+        push    af
+        call    reload_ix
+        pop     af
+        jr      c, fc_fail
+        xor     a
+        ld      (wr_active), a
+        ld      (ix + 3), a
+        call    flush_cur
+        jp      ret_zero
+fc_fail:
+        xor     a
+        ld      (wr_active), a
+        ld      (ix + 3), a
+        jp      ret_ff
+fc_read:
+        ld      (ix + 3), 0
+        jp      ret_zero
+
+fn_readseq:
+        ld      (cur_fcb), de
+        call    slot_find
+        ld      a, 9
+        jp      c, ret_a
+        ld      de, (cur_fcb)
+        call    seq_record
+        call    read_record
+        or      a
+        jp      nz, ret_a
+        ld      de, (cur_fcb)
+        call    seq_advance
+        jp      ret_zero
+
+fn_writeseq:
+        ld      (cur_fcb), de
+        call    slot_find
+        ld      a, 9
+        jp      c, ret_a
+        ld      de, (cur_fcb)
+        call    seq_record
+        call    write_record
+        or      a
+        jp      nz, ret_a
+        ld      de, (cur_fcb)
+        call    seq_advance
+        call    fcb_set_rc
+        jp      ret_zero
+
+fn_readrand:
+        ld      (cur_fcb), de
+        call    slot_find
+        ld      a, 9
+        jp      c, ret_a
+        ld      de, (cur_fcb)
+        call    rand_record
+        ld      a, 6
+        jp      c, ret_a
+        push    hl
+        ld      de, (cur_fcb)
+        call    set_seq_from_rand
+        pop     hl
+        call    read_record
+        jp      ret_a
+
+fn_writerand:
+        ld      (cur_fcb), de
+        call    slot_find
+        ld      a, 9
+        jp      c, ret_a
+        ld      de, (cur_fcb)
+        call    rand_record
+        ld      a, 6
+        jp      c, ret_a
+        push    hl
+        ld      de, (cur_fcb)
+        call    set_seq_from_rand
+        pop     hl
+        call    write_record
+        or      a
+        jp      nz, ret_a
+        ld      de, (cur_fcb)
+        call    fcb_set_rc
+        jp      ret_zero
+
+fn_filesize:
+        ld      (cur_fcb), de
+        call    fcb_drive
+        jp      c, ret_ff
+        ld      (cur_drv), a
+        call    fcb_to_tosname
+        jp      c, ret_ff
+        ld      a, (cur_drv)
+        call    kern_find
+        jp      c, ret_ff
+        ld      de, 12
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl                  ; hl = size
+        ld      a, h
+        or      l
+        jr      z, ffs_zero
+        dec     hl
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        inc     hl
+ffs_zero:
+        ld      de, (cur_fcb)
+        push    hl
+        ld      hl, 33
+        add     hl, de
+        pop     de
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      (hl), 0
+        jp      ret_zero
+
+fn_setrand:
+        ld      (cur_fcb), de
+        call    seq_record
+        ld      de, (cur_fcb)
+        push    hl
+        ld      hl, 33
+        add     hl, de
+        pop     de
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      (hl), 0
+        jp      ret_zero
+
+; ---------------------------------------------------------------
+; Directory walk + search / delete / rename
+; ---------------------------------------------------------------
+walk_init:                              ; a = drive
+        ld      (walk_drv), a
+        ld      c, a
+        ld      a, (wr_active)
+        or      a
+        jr      nz, wi_fail
+        ld      a, c
+        ld      (K_CURDRV), a
+        ld      hl, (svc_begin)
+        call    svc_jp
+        ret     c
+        xor     a
+        ld      (walk_blk), a
+        ld      (walk_idx), a
+        ld      a, 0ffh
+        ld      (walk_loaded), a
+        or      a
+        ret
+wi_fail:
+        scf
+        ret
+
+; walk_next: -> hl = entry (kernel DIRBUF), carry =
+; end.  Skips free slots.  State advances past it.
+walk_next:
+wn_blk:
+        ld      a, (walk_blk)
+        ld      b, a
+        ld      a, (K_FSNBLK)
+        cp      b
+        jr      z, wn_end
+        jr      c, wn_end
+        ld      a, (walk_loaded)
+        cp      b
+        jr      z, wn_cached
+        ld      a, b
+        ld      (K_DIRBLK), a
+        ld      hl, (svc_dir)
+        call    svc_jp
+        jr      c, wn_end
+        ld      a, (walk_blk)
+        ld      (walk_loaded), a
+wn_cached:
+        ld      hl, (svc_ptrs)
+        call    svc_jp                  ; hl = first, b = n
+        ld      a, (walk_idx)
+        cp      b
+        jr      nc, wn_nextblk
+        push    bc
+        ld      a, (walk_idx)
+        ld      e, a
+        ld      d, 0
+        sla     e
+        rl      d
+        sla     e
+        rl      d
+        sla     e
+        rl      d
+        sla     e
+        rl      d
+        add     hl, de
+        pop     bc
+        ld      a, (walk_idx)
+        inc     a
+        ld      (walk_idx), a
+        ld      a, (hl)
+        or      a
+        jr      z, walk_next
+        or      a
+        ret
+wn_nextblk:
+        xor     a
+        ld      (walk_idx), a
+        ld      a, (walk_blk)
+        inc     a
+        ld      (walk_blk), a
+        jr      wn_blk
+wn_end:
+        scf
+        ret
+
+; dir_writeback: kernel DIRBUF -> directory block
+; (walk_blk) of (cur_drv).  Carry = error.
+dir_writeback:
+        ld      a, (walk_blk)
+        ld      e, a
+        ld      d, 0
+        ld      a, (cur_drv)
+        or      a
+        jr      nz, dw_rd
+        ld      hl, 32
+        add     hl, de
+        ex      de, hl
+        ld      hl, 0e500h
+        jp      C_DWRITE
+dw_rd:
+        ld      hl, 0e500h
+        jp      C_RWRITE
+
+; pattern_match: cpm_name vs srch_pattern (11, '?' ok)
+; -> z = match
+pattern_match:
+        push    bc
+        push    de
+        push    hl
+        ld      hl, cpm_name
+        ld      de, srch_pattern
+        ld      b, 11
+pm_lp:
+        ld      a, (de)
+        cp      '?'
+        jr      z, pm_next
+        cp      (hl)
+        jr      nz, pm_no
+pm_next:
+        inc     hl
+        inc     de
+        djnz    pm_lp
+        pop     hl
+        pop     de
+        pop     bc
+        xor     a
+        ret
+pm_no:
+        pop     hl
+        pop     de
+        pop     bc
+        ld      a, 1
+        or      a
+        ret
+
+fn_search1:
+        ld      (cur_fcb), de
+        call    fcb_drive
+        jp      c, ret_ff
+        ld      (srch_drv), a
+        ; pattern = FCB name+ext uppercased
+        ld      hl, (cur_fcb)
+        inc     hl
+        ld      de, srch_pattern
+        ld      b, 11
+fs1_pat:
+        ld      a, (hl)
+        and     07fh
+        call    upcase_a
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    fs1_pat
+        xor     a
+        ld      (srch_extent), a
+        ld      (srch_dedupe_n), a
+        ld      a, (srch_drv)
+        call    walk_init
+        jp      c, ret_ff
+        jr      search_next_body
+
+fn_searchn:
+        ld      a, (srch_extent)
+        or      a
+        jr      nz, search_emit_extent
+search_next_body:
+        call    walk_next
+        jp      c, ret_ff
+        push    hl
+        call    tos_to_cpm_name
+        pop     hl
+        call    pattern_match
+        jr      nz, search_next_body
+        ; dedupe: first seen wins
+        call    dedupe_check
+        jr      c, search_next_body
+        ; record size + name for extent emission
+        push    hl
+        ld      de, 12
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (srch_size), de
+        pop     hl
+        ld      hl, cpm_name
+        ld      de, srch_name
+        ld      bc, 11
+        ldir
+        xor     a
+        ld      (srch_extent), a
+search_emit_extent:
+        ; emit extent (srch_extent) of srch_name/size
+        ld      hl, (st_dma)
+        ld      de, (st_dma)
+        inc     de
+        ld      bc, 31
+        ld      (hl), 0
+        ldir
+        ld      hl, srch_name
+        ld      de, (st_dma)
+        inc     de
+        ld      bc, 11
+        ldir
+        ; rc for this extent
+        ld      hl, (srch_size)
+        ld      a, h
+        or      l
+        jr      z, see_rc0
+        dec     hl
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        inc     hl                      ; total records
+        ld      a, (srch_extent)
+        ld      e, a
+        ld      d, 0
+        sla     e
+        rl      d
+        sla     e
+        rl      d
+        sla     e
+        rl      d
+        sla     e
+        rl      d
+        sla     e
+        rl      d
+        sla     e
+        rl      d
+        sla     e
+        rl      d
+        or      a
+        sbc     hl, de
+        jr      c, see_rc0
+        ld      a, h
+        or      a
+        jr      nz, see_rcfull
+        ld      a, l
+        cp      128
+        jr      c, see_rcset
+see_rcfull:
+        ld      a, 128
+        jr      see_rcset
+see_rc0:
+        xor     a
+see_rcset:
+        ld      hl, (st_dma)
+        ld      de, 15
+        add     hl, de
+        ld      (hl), a                  ; rc
+        ld      hl, (st_dma)
+        ld      de, 12
+        add     hl, de
+        ld      a, (srch_extent)
+        ld      (hl), a                  ; ex
+        ; advance extent state if more remain
+        ld      a, (srch_extent)
+        inc     a
+        ld      (srch_extent), a
+        ; more extents? total > extent*128
+        ld      hl, (srch_size)
+        ld      a, h
+        or      l
+        jr      z, see_last
+        dec     hl
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        inc     hl
+        ld      a, (srch_extent)
+        ld      e, a
+        ld      d, 0
+        sla     e
+        rl      d
+        sla     e
+        rl      d
+        sla     e
+        rl      d
+        sla     e
+        rl      d
+        sla     e
+        rl      d
+        sla     e
+        rl      d
+        sla     e
+        rl      d
+        or      a
+        sbc     hl, de
+        jr      c, see_last
+        jr      z, see_last
+        jp      ret_zero                ; extent pending
+see_last:
+        xor     a
+        ld      (srch_extent), a
+        jp      ret_zero
+
+; dedupe_check: cpm_name already emitted? carry = yes.
+; Adds it when new (cap 24 names).
+dedupe_check:
+        ld      a, (srch_dedupe_n)
+        or      a
+        jr      z, dc_add
+        ld      b, a
+        ld      hl, srch_dedupe
+dc_lp:
+        push    bc
+        push    hl
+        ld      de, cpm_name
+        ld      b, 11
+dc_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, dc_diff
+        inc     hl
+        inc     de
+        djnz    dc_cmp
+        pop     hl
+        pop     bc
+        scf
+        ret
+dc_diff:
+        pop     hl
+        ld      de, 11
+        add     hl, de
+        pop     bc
+        djnz    dc_lp
+dc_add:
+        ld      a, (srch_dedupe_n)
+        cp      24
+        jr      nc, dc_done
+        inc     a
+        ld      (srch_dedupe_n), a
+        dec     a
+        ld      l, a
+        ld      h, 0
+        ld      e, a
+        ld      d, 0
+        add     hl, hl
+        add     hl, de
+        add     hl, hl
+        add     hl, hl
+        add     hl, de                  ; n*11 approx? fix below
+        ; recompute: hl = dedupe + n*11 via loop-free:
+        ld      a, (srch_dedupe_n)
+        dec     a
+        ld      hl, srch_dedupe
+        or      a
+        jr      z, dc_copy
+        ld      b, a
+dc_adv:
+        ld      de, 11
+        add     hl, de
+        djnz    dc_adv
+dc_copy:
+        ex      de, hl
+        ld      hl, cpm_name
+        ld      bc, 11
+        ldir
+dc_done:
+        or      a
+        ret
+
+fn_delete:
+        ld      (cur_fcb), de
+        call    fcb_drive
+        jp      c, ret_ff
+        ld      (cur_drv), a
+        ld      hl, (cur_fcb)
+        inc     hl
+        ld      de, srch_pattern
+        ld      b, 11
+fdel_pat:
+        ld      a, (hl)
+        and     07fh
+        call    upcase_a
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    fdel_pat
+        ld      a, (cur_drv)
+        call    dir_begin
+        jp      c, ret_ff
+        ld      a, (cur_drv)
+        call    walk_init
+        jp      c, ret_ff
+        xor     a
+        ld      (del_count), a
+fdel_lp:
+        call    walk_next
+        jr      c, fdel_done
+        ld      (del_entry), hl
+        call    tos_to_cpm_name
+        call    pattern_match
+        jr      nz, fdel_lp
+        ; delete this entry
+        ld      hl, (del_entry)
+        push    hl
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                  ; de = start
+        inc     hl
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a                    ; hl = size
+        ld      a, h
+        or      l
+        jr      z, fdel_units0
+        dec     hl
+        ld      l, h
+        ld      h, 0
+        inc     hl
+        jr      fdel_units
+fdel_units0:
+        ld      hl, 0
+fdel_units:
+        ex      de, hl                  ; hl=start de=units
+        ld      a, (fs_mode)
+        cp      1
+        jr      nz, fdel_free
+        call    fs_free_extent
+fdel_free:
+        pop     hl
+        ld      (hl), 0
+        call    dir_writeback
+        jr      c, fdel_done
+        ld      a, (del_count)
+        inc     a
+        ld      (del_count), a
+        jr      fdel_lp
+fdel_done:
+        ld      a, (del_count)
+        or      a
+        jp      z, ret_ff
+        jp      ret_zero
+
+fn_rename:
+        ld      (cur_fcb), de
+        call    fcb_drive
+        jp      c, ret_ff
+        ld      (cur_drv), a
+        ; new name (FCB+16) -> NAMEBUF, save copy
+        ld      hl, (cur_fcb)
+        ld      de, 16
+        add     hl, de
+        ex      de, hl
+        call    fcb_to_tosname
+        jp      c, ret_ff
+        ld      hl, NAMEBUF
+        ld      de, ren_newname
+        ld      bc, 10
+        ldir
+        ld      a, (cur_drv)
+        call    kern_find               ; new must not exist
+        jp      nc, ret_ff
+        ; old name -> NAMEBUF, find
+        ld      de, (cur_fcb)
+        call    fcb_to_tosname
+        jp      c, ret_ff
+        ld      a, (cur_drv)
+        call    kern_find
+        jp      c, ret_ff
+        ld      de, ren_newname
+        ex      de, hl
+        ld      bc, 10
+        ldir
+        ld      a, (K_DIRBLK)
+        ld      (walk_blk), a
+        call    dir_writeback
+        jp      c, ret_ff
+        call    flush_cur
+        jp      ret_zero
+
+; ---------------------------------------------------------------
+; BIOS entries
+; ---------------------------------------------------------------
+bios_boot:
+bios_wboot:
+        jp      warm_return
+bios_const:
+        call    con_status
+        or      a
+        ret     z
+        ld      a, 0ffh
+        ret
+bios_conin:
+        jp      con_in
+bios_conout:
+        ld      a, c
+        jp      con_out
+bios_list:
+bios_punch:
+        ret
+bios_reader:
+        ld      a, 01ah
+        ret
+bios_home:
+        ld      hl, 0
+        ld      (bios_trk), hl
+        ret
+bios_seldsk:
+        ld      a, c
+        cp      2
+        jr      nc, bs_none
+        ld      (st_curdrv_cpm), a
+        ld      hl, dph_block
+        ret
+bs_none:
+        ld      hl, 0
+        ret
+bios_settrk:
+        ld      (bios_trk), bc
+        ret
+bios_setsec:
+        ld      (bios_sec), bc
+        ret
+bios_setdma:
+        ld      (st_dma), bc
+        ret
+bios_read:
+bios_write:
+        ld      a, 1                    ; error: no raw disk
+        ret
+bios_listst:
+        ld      a, 0ffh
+        ret
+bios_sectran:
+        ld      h, b
+        ld      l, c
+        ret
+dph_block:
+        dw      0, 0, 0, 0
+        dw      dir_buf_bios
+        dw      dpb_block
+        dw      0
+        dw      alloc_vec
+dir_buf_bios:
+        ds      128
+
+; ---------------------------------------------------------------
+; State
+; ---------------------------------------------------------------
+con_x:          db      0
+con_y:          db      0
+con_sx:         db      0
+con_sy:         db      0
+esc_state:      db      0
+csi_p1:         db      0
+csi_p2:         db      0
+csi_seen:       db      0
+csi_semi:       db      0
+key_hold:       db      0
+guest_drv:      db      0
+guest_start:    dw      0
+guest_size:     dw      0
+io_dest:        dw      0
+io_rem:         dw      0
+io_rec:         dw      0
+io_drv:         db      0
+rn_origin:      db      0
+rn_delta:       db      0
+rn_bodysize:    dw      0
+rn_filesize:    dw      0
+rn_bitmap:      dw      0
+rn_bits:        db      0
+rn_bitn:        db      0
+svc_alloc:      dw      0
+svc_begin:      dw      0
+svc_dir:        dw      0
+svc_find:       dw      0
+svc_ptrs:       dw      0
+svc_commit:     dw      0
+svc_table:      ds      60
+rb_max:         db      0
+rb_count:       db      0
+rb_lenptr:      dw      0
+rb_start:       dw      0
+cur_fcb:        dw      0
+cur_slot:       dw      0
+cur_drv:        db      0
+db_tries:       db      0
+kf_drv:         db      0
+kf_tries:       db      0
+wr_active:      db      0
+sw_noreuse:     db      0
+rr_rec:         dw      0
+wr_sec:         dw      0
+wr_gap:         dw      0
+cg_rec:         dw      0
+cg_drv:         db      0
+cache_rec:      dw      0
+cache_drv:      db      0
+cache_valid:    db      0
+cache_dirty:    db      0
+walk_drv:       db      0
+walk_blk:       db      0
+walk_idx:       db      0
+walk_loaded:    db      0ffh
+srch_drv:       db      0
+srch_pattern:   ds      11
+srch_name:      ds      11
+srch_size:      dw      0
+srch_extent:    db      0
+srch_dedupe_n:  db      0
+srch_dedupe:    ds      24 * 11
+cpm_name:       ds      11
+del_count:      db      0
+del_entry:      dw      0
+ren_newname:    ds      10
+bios_trk:       dw      0
+bios_sec:       dw      0
+slots:          ds      4 * 24
+sec_buf:        ds      256
+zero_buf:       ds      256
+
+; FS1 program layer (directory operations).  DIRBUF /
+; IDXBUF are this body's own buffers.
+        include "src/fs1prog.inc"
+DIRBUF:         ds      256
+IDXBUF:         ds      256
+
+cpmbdos_end:
