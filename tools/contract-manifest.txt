@@ -16,8 +16,8 @@
 # --- IOCS jump-table templates (36 entries x JP = 108 bytes) in the
 # canonical X1 monitor builds. Offset = iocs_template address -
 # LOADADDR, taken from each build's pasmo listing.
-IOCS build/tapeos-shell.bin 5973 1c0326e313d65ad61c305eea1d450d6964368fce28f866824cd410d88ce57842 108
-IOCS build/tapeos-4800.bin 6139 461bac947296d3651c5a65ebaf737276716d0b9e88a0a3ef35ad1f26ffbc407c 108
+IOCS build/tapeos-shell.bin 5985 30e2c3c3764bd6d894802a4aaf6b8570b5162383b895729497270260c8628f80 108
+IOCS build/tapeos-4800.bin 6151 ef2b4f2edc4500ae112a6a59de48c22c0d0236e8439e8cc0f6dcfe2bcf3e12ab 108
 
 # --- Interface constants (equates). Values in decimal.
 EQU src/common.inc I_INKEY 0
@@ -96,3 +96,5 @@ HASH 57a6bc33b211ce441fb24846a73e6fc432821e67a7abfde8b8946e237e649517 build/sosg
 HASH d79291cc2f49ed01365026d2d09c8476d9ff66e3765d15c8498981fca9c29694 build/cpmbdos.bin
 HASH c7c139b2c7cde4c0f75204773c50ddba7fa836ce22ce8a9bd4ac6941ff1bddd7 build/cpmwrap.bin
 HASH 8c97ccff0ff7556df179ae2bbc93ddc1a50511a1eb80e64ac06c357ebe46292d build/cpmgst.bin
+HASH 652db18de22e2ff56fef4266691f1aba43f6f9280dfd21926d895e54d54a9f64 build/gramon.bin
+HASH 5e3b0e36596cdc3b3ce9383bae4c58f7472d00f4a99e0957143c4eb38386d933 build/gramoff.bin

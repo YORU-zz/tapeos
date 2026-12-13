@@ -1,0 +1,6 @@
+; gramon.z80 - GRAMON: show the graphics plane (X1).
+; Roadmap 86; see gramctl.inc for the convention and
+; the per-machine switches. Run: R GRAMON, then G 4000.
+GRAM_ON         equ     1
+
+        include "src/gramctl.inc"

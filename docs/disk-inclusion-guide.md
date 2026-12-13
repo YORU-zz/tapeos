@@ -94,6 +94,7 @@
 | KANJI | KANJI（0x4000）＋MISAKI8（FD ドライブ0上） | フォントが無い／形式が違うと `<名前> FONT NOT FOUND ON DISK` で終了。RAMDISK 上の MISAKI8 は読まない |
 | RMM / BLINK / KEYMON | RMM / BLINK / KEYMON（各 0x4000）。事前にシェルの `n i` でプール初期化 | プール未初期化は `NO MEMORY POOL (N I FIRST)`。RMM 未常駐で登録すると `NO RMM (INSTALL RMM FIRST)`。BLINK 未インストール時はカーソル点滅なし |
 | PRT | PRT（0x4000）。サンプル PRTSMP.TXT / PRTSMP.BMP | 指定ファイルが無いと `NO FILE`。RAMDISK 上ファイルは読めない |
+| GRAMON / GRAMOFF | GRAMON / GRAMOFF（各 0x4000） | 付随ファイル依存なし。無い場合はグラフィック面の表示切替ができない（デフォルト非表示のまま。K／MDV／KSCED の表示は各プログラムが自分で有効化する） |
 
 ## 容量の目安
 

@@ -380,6 +380,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 | GREP | テキスト検索 | shell.d88 | [programs/grep.md](programs/grep.md) |
 | WC | 行数・文字数・バイト数カウント | shell.d88 | [programs/wc.md](programs/wc.md) |
 | RMM／BLINK／KEYMON | 常駐モジュール基盤、行入力カーソル点滅、サンプル | shell.d88 | [programs/rmm.md](programs/rmm.md) |
+| GRAMON／GRAMOFF | グラフィック面の表示切替（GVRAM表示規約） | shell.d88、uni.d88 | [programs/gramon.md](programs/gramon.md) |
 
 ### TinyBASIC（TBI／TBC）
 
@@ -435,6 +436,12 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 - `BLINK`（id 1）は行入力カーソルの点滅で、ロードマップ173の核内暫定単位から常駐モジュールへ移行しました。未インストール時は点滅しません。`KEYMON`（id 2）はサンプルで、ポーリング回数・キー押下回数を数え、Ctrl+T で画面右上の印をトグルします。どちらも `g 4000 off` で登録解除します。
 - モジュール領域を `n f` で解放する前に登録解除し、RMM 領域を解放する前に停止してください。X1 classic のみです。
 - 詳細：[programs/rmm.md](programs/rmm.md)
+
+### GRAMON／GRAMOFF：グラフィック面の表示切替
+
+- グラフィック面（GRAM／GVRAM）は非表示がデフォルトで、ブート時に確立されます（ロードマップ86、GVRAM表示規約）。GRAM へ描画するプログラムは自分で表示を有効化し、シェルへ戻る前に非表示へ戻します（MDV／KSCED は開始で有効化・終了で非表示。K コマンド／KANJI は表示デモのため有効のまま残します）。
+- `r gramon` → `g 4000` で表示、`r gramoff` → `g 4000` で非表示に戻します。引数は取りません。シェルへ戻った後も状態が残るのがこの2コマンドの目的です。
+- 詳細：[programs/gramon.md](programs/gramon.md)
 
 ### CALC：表計算
 

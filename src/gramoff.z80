@@ -1,0 +1,5 @@
+; gramoff.z80 - GRAMOFF: hide the graphics plane (X1),
+; restoring the boot default. Roadmap 86; see
+; gramctl.inc. Run: R GRAMOFF, then G 4000.
+
+        include "src/gramctl.inc"

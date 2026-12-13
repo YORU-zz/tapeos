@@ -86,6 +86,20 @@ clrc:
 
         ; --- screen + banner, through the table from the start ---
         call    clear_gram              ; M3: erase IPL leftovers in GVRAM
+        ; GRAM display convention (roadmap 86, spec 2.11):
+        ; the graphics plane is hidden by default. Zero
+        ; the graphics palette (1000h/1100h/1200h B/R/G)
+        ; so every graphics colour renders black; a
+        ; program that draws into GRAM restores the
+        ; default palette (GRAMON) and zeroes it again
+        ; before returning (GRAMOFF).
+        xor     a
+        ld      bc, 01000h
+        out     (c), a
+        inc     b
+        out     (c), a
+        inc     b
+        out     (c), a
         call    C_CLRSCR
 
         ld      a, 01h                  ; blue (was red; user

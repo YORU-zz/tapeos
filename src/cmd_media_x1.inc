@@ -773,6 +773,20 @@ kfx_2:
 ;   GVRAM port for block offset j of cell c is (j << 11) + c,
 ;   j = 8..15 blue rows, 16..23 red, 24..31 green.
 kf_draw2:
+        ; GRAM display convention (roadmap 86): drawing
+        ; into GRAM turns the display on (default
+        ; graphics palette restored). The K command is
+        ; a display demo and leaves it on; GRAMOFF
+        ; hides it again.
+        ld      bc, 01000h
+        ld      a, 0aah
+        out     (c), a
+        inc     b
+        ld      a, 0cch
+        out     (c), a
+        inc     b
+        ld      a, 0f0h
+        out     (c), a
         xor     a
         ld      (kf_dy), a
 kd2_y:

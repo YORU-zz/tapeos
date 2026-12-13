@@ -74,6 +74,10 @@
 #                     (TOSD program, load 0x4000; roadmap 104)
 #   keymon.bin        KEYMON sample resident module installer
 #                     (TOSD program, load 0x4000; roadmap 104)
+#   gramon.bin        GRAMON show the graphics plane
+#                     (TOSD program, load 0x4000; roadmap 86)
+#   gramoff.bin       GRAMOFF hide the graphics plane
+#                     (TOSD program, load 0x4000; roadmap 86)
 #   tapeos.d88        bootable disk image of the M1 program
 #   shell.d88         bootable disk image of the shell
 #   mced.d88          bootable shell disk with the MCED program file
@@ -183,6 +187,8 @@ PYEOF
 "$PASMO" src/rmm.z80 build/rmm.bin build/rmm.lst
 "$PASMO" src/blink.z80 build/blink.bin build/blink.lst
 "$PASMO" src/keymon.z80 build/keymon.bin build/keymon.lst
+"$PASMO" src/gramon.z80 build/gramon.bin build/gramon.lst
+"$PASMO" src/gramoff.z80 build/gramoff.bin build/gramoff.lst
 "$PASMO" src/newasm.z80 build/newasm.bin build/newasm.lst
 "$PASMO" -I src src/sced.z80 build/sced.bin build/sced.lst
 "$PASMO" --equ KJ_ED=1 -I src src/sced.z80 build/ksced.bin build/ksced.lst
@@ -329,6 +335,8 @@ python3 tools/putfiles.py build/shell.d88 --fs1 \
     build/rmm.bin RMM 0x4000 \
     build/blink.bin BLINK 0x4000 \
     build/keymon.bin KEYMON 0x4000 \
+    build/gramon.bin GRAMON 0x4000 \
+    build/gramoff.bin GRAMOFF 0x4000 \
     build/mktosd.bin MKTOSD 0x4000 \
     build/mktape.bin MKTAPE 0x4000 \
     build/soscrn.bin SOSCRN 0x4000 \
@@ -532,7 +540,9 @@ python3 tools/putfiles.py build/uni.d88 --fs1 \
     build/help.bin HELP 0x4000 \
     build/kanji.bin KANJI 0x4000 \
     build/rmm.bin RMM 0x4000 \
-    build/blink.bin BLINK 0x4000
+    build/blink.bin BLINK 0x4000 \
+    build/gramon.bin GRAMON 0x4000 \
+    build/gramoff.bin GRAMOFF 0x4000
 # FS1 (roadmap 68): the tape image carries a shell body
 # assembled at 0x1C00 (the two-stage boot's base), so a
 # program loaded at 0x4000 cannot overwrite its tail.

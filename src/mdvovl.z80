@@ -612,6 +612,21 @@ ovs_load2:
         jr      nz, ovs_fail
 ovs_ready:
         call    ovl_clrall
+        ; GRAM display convention (roadmap 86): the
+        ; overlay is live and will draw glyphs, so turn
+        ; the graphics plane on (default graphics
+        ; palette restored). ovl_clrall hid it; the
+        ; exit path's clrall hides it again.
+        ld      bc, 01000h
+        ld      a, 0aah
+        out     (c), a
+        inc     b
+        ld      a, 0cch
+        out     (c), a
+        inc     b
+        ld      a, 0f0h
+        out     (c), a
+        xor     a
         or      a
         ret
 ovs_fail:
@@ -868,6 +883,18 @@ oca_lp:
         ld      (ov_rc), a
         cp      24
         jr      nz, oca_lp
+        ; GRAM display convention (roadmap 86): clearing
+        ; all glyph residue also hides the graphics
+        ; plane (graphics palette zeroed), restoring
+        ; the boot default for whoever runs next. The
+        ; setup path turns it back on (ovs_ready).
+        xor     a
+        ld      bc, 01000h
+        out     (c), a
+        inc     b
+        out     (c), a
+        inc     b
+        out     (c), a
         ret
 
 ; ---------------------------------------------------------------
