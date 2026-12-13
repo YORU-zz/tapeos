@@ -38,7 +38,6 @@
         include "ovlbase.inc"
         include "ovl2base.inc"
 
-E_BIG           equ     6
 E_FILE          equ     7
 
         org     OVL2BASE
@@ -241,16 +240,44 @@ ed2_asktext:
 
 ; ===============================================================
 ; /w save (+3): write the resident source to a file.
-; The allocation policy is TBC save_file's (roadmap
-; 144 design section 8): reuse the entry when the
-; record count fits, else free it and append at
-; next-free. Legacy media only - an FS1 medium is
-; refused with E_FILE at the gate, exactly as in TBC
-; (the FS1 write layer is roadmap 110's TOSW). The
-; load address recorded is ORIGIN (the .TB convention:
-; TBI loads the file back from the directory entry).
-; Failures go through err, as in TBC.
+; Roadmap 110 (TOSW): the allocation-inclusive write
+; is the shell nucleus's SVC_FS_WRITE (service table
+; entry 4; see tosw-api-20261213.md), so FS1 media are
+; written with index allocation, legacy media keep the
+; reuse-or-append policy, a blank medium is formatted
+; FS1, and a read-only (mode 2) FS1 medium is refused
+; - all on the core side. This overlay only registers
+; its own service table, fills the shared cells and
+; calls entry 4. The recorded load address stays
+; ORIGIN (the .TB convention: TBI loads the file back
+; from the directory entry) even though the transfer
+; source is the movable srcbase; an empty session
+; (length 0) is written as an empty file by the core.
+; The session drive (drv_cur) is synced into the
+; shared cur_drv cell, so /w follows /u as before.
+; Failures go through err, as before, but the core
+; reports carry only: disk-full and directory-full
+; are both E_FILE now (the old E_BIG split is gone),
+; and the session's file name follows the save only
+; on success.
+;
+; The 60-byte table (header 3 + 19 entries x 3) sits
+; in DIRBUF scratch: the directory sector there is
+; reloaded by every dir_begin, and the core works
+; through its own buffers (0e500h / 0e700h). Only
+; entry 4's JP target is extracted and kept (the TSCM
+; sched_ensure shape), so the table costs no binary
+; bytes. The shared cells are the X1 separated-build
+; addresses (spec 11).
 ; ===============================================================
+C_SHLSVC        equ     0e463h          ; IOCS 33 SHLSVC
+TOS_NAMEBUF     equ     0e358h          ; shared name (10B)
+TOS_CURDRV      equ     0e904h          ; shared cur_drv
+TOS_FWADDR      equ     0e907h          ; shared fw_addr
+TOS_FWLEN       equ     0e909h          ; shared fw_len
+TOS_FWSEC       equ     0e90bh          ; shared fw_sec
+TOS_FWLOAD      equ     0e920h          ; shared fw_load
+
 w2_save:
         ld      hl, (fe_arg)
         ld      a, (hl)
@@ -266,180 +293,44 @@ w2s_cur:
         ld      bc, 11
         ldir
 w2s_go:
+        ld      hl, DIRBUF              ; table scratch
+        ld      a, 4                    ; need table v4
+        ld      b, 19                   ; entry capacity
+        call    C_SHLSVC
+        ld      a, E_FILE
+        jp      c, err                  ; core too old
+        ld      hl, (DIRBUF + 3 + 3 * 4 + 1)
+        ld      (w2tos_fn), hl          ; entry 4 target
+        ld      hl, w2_name
+        ld      de, TOS_NAMEBUF
+        ld      bc, 10
+        ldir                            ; name (padded)
+        ld      a, (drv_cur)
+        ld      (TOS_CURDRV), a         ; session drive
         ld      hl, (srcbase)
-        ld      (w2sv_addr), hl
+        ld      (TOS_FWADDR), hl
         ld      hl, (src_size)
-        ld      (w2sv_len), hl
-        call    dir_begin
-        ld      a, E_FILE
-        jp      c, err                  ; not a TOSD disk
-        ld      hl, fs_mode
-        bit     0, (hl)
-        jr      z, w2s_legacy
-        ld      a, E_FILE
-        jp      err                     ; FS1: refused
-w2s_legacy:
-        ld      hl, (w2sv_len)
+        ld      (TOS_FWLEN), hl
         ld      de, 255
         add     hl, de
         ld      l, h
-        ld      h, 0                    ; records needed
-        ld      (w2sv_need), hl
-        ld      hl, w2_name
-        ld      (find_name), hl
-        call    find_entry
-        jr      c, w2s_new
-        ld      (w2sv_entry), hl
-        ld      a, (dirblk)             ; the entry's
-        ld      (w2sv_blk), a           ; block (for the
-                                        ; write-back)
-        ld      de, 12
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)                 ; old size
-        ld      hl, 255
-        add     hl, de
-        ld      l, h
-        ld      h, 0                    ; old record count
-        ld      de, (w2sv_need)
-        or      a
-        sbc     hl, de
-        jr      c, w2s_grow             ; old < needed
-        ld      hl, (w2sv_entry)
-        ld      de, 10
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
-        ld      (w2sv_rec), de          ; reuse old start
-        jr      w2s_write
-w2s_grow:
-        ld      hl, (w2sv_entry)
-        ld      (hl), 0                 ; free the entry
-        call    w2_findfree
-        jp      c, w2s_dirfull
-        ld      (w2sv_entry), hl
-        jp      w2s_alloc
-w2s_new:
-        call    w2_findfree
-        jp      c, w2s_dirfull
-        ld      (w2sv_entry), hl
-        ; find_entry's failure exit leaves (dirblk) one
-        ; past the block DIRBUF actually holds
-        ld      a, (dirblk)
-        dec     a
-        ld      (w2sv_blk), a
-w2s_alloc:
-        ld      hl, (DIRBUF + 6)        ; next free record
-        ld      (w2sv_rec), hl
-        ld      de, (w2sv_need)
-        add     hl, de
-        ld      de, FDMAXREC
-        or      a
-        sbc     hl, de
-        jp      nc, w2s_diskfull
-        ld      hl, (w2sv_rec)
-        ld      de, (w2sv_need)
-        add     hl, de
-        ld      (DIRBUF + 6), hl        ; advance next-free
-w2s_write:
-        ld      hl, (w2sv_rec)
-        ld      (w2sv_cur), hl
-        ld      hl, (w2sv_addr)
-        ld      (w2sv_ptr), hl
-        ld      hl, (w2sv_need)
-        ld      (w2sv_left), hl
-w2s_wlp:
-        ld      hl, (w2sv_left)
-        ld      a, h
-        or      l
-        jr      z, w2s_done
-        dec     hl
-        ld      (w2sv_left), hl
-        ld      de, (w2sv_cur)
-        ld      hl, (w2sv_ptr)
-        call    d_write                 ; session drive
-        ld      hl, (w2sv_cur)
-        inc     hl
-        ld      (w2sv_cur), hl
-        ld      hl, (w2sv_ptr)
-        ld      de, 256
-        add     hl, de
-        ld      (w2sv_ptr), hl
-        jr      w2s_wlp
-w2s_done:
-        ; fill the entry: name, start, size, load addr
-        ld      hl, (w2sv_entry)
-        ld      de, w2_name
-        ld      b, 10
-w2s_nm:
-        ld      a, (de)
-        ld      (hl), a
-        inc     hl
-        inc     de
-        djnz    w2s_nm
-        ld      de, (w2sv_rec)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        inc     hl
-        ld      de, (w2sv_len)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        inc     hl
-        ld      de, ORIGIN              ; load address
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
+        ld      h, 0                    ; ceil(len / 256),
+                                        ; 0 for empty
+        ld      (TOS_FWSEC), hl
+        ld      hl, ORIGIN
+        ld      (TOS_FWLOAD), hl        ; recorded load
+        call    w2tos_jp                ; SVC_FS_WRITE
+        ld      a, E_FILE
+        jp      c, err
         ; the session's file name follows the save
         ld      hl, w2_name
         ld      de, name_src
         ld      bc, 11
         ldir
-        ; write the directory block back (the block
-        ; the entry was filled in, (w2sv_blk)): FD
-        ; record DIRREC + block, RAMDISK block - the
-        ; split the base's dir_load_n makes
-        ld      a, (w2sv_blk)
-        ld      e, a
-        ld      d, 0
-        ld      hl, DIRREC
-        ld      a, (drv_cur)
-        or      a
-        jr      z, w2s_wb               ; FD: DIRREC base
-        ld      hl, 0                   ; RAMDISK: block 0
-w2s_wb:
-        add     hl, de
-        ex      de, hl
-        ld      hl, DIRBUF
-        jp      d_write
-w2s_dirfull:
-        ld      a, E_FILE
-        jp      err
-w2s_diskfull:
-        ld      a, E_BIG
-        jp      err
-
-; w2_findfree: HL = first free directory entry (in
-; the DIRBUF block find_entry left loaded), or carry.
-; TBC's find_free, verbatim in shape.
-w2_findfree:
-        ld      hl, DIRBUF + 16
-        ld      b, 15
-w2f_lp:
-        ld      a, (hl)
-        or      a
-        jr      z, w2f_ok
-        ld      de, 16
-        add     hl, de
-        djnz    w2f_lp
-        scf
+        or      a                       ; carry clear
         ret
-w2f_ok:
-        or      a
-        ret
+w2tos_jp: db    0c3h                    ; JP (patched)
+w2tos_fn: dw    0
 
 ; ===============================================================
 ; /f list (+6): the current medium's file names, three
@@ -657,14 +548,5 @@ w2_col: db      0
 w2_ep: dw       0
 w2_len: db      0
 ed2_cur: dw     0
-w2sv_addr: dw   0
-w2sv_blk: db    0
-w2sv_len: dw    0
-w2sv_need: dw   0
-w2sv_entry: dw  0
-w2sv_rec: dw    0
-w2sv_cur: dw    0
-w2sv_ptr: dw    0
-w2sv_left: dw   0
 
         end

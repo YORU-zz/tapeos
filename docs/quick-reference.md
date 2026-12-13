@@ -58,7 +58,7 @@ TapeOS のコマンド早見表です。詳細は [コマンドリファレン�
 | SmallC | `r scc` → `g 4000` | C サブセット |
 | Tiny Scheme | 計画中・未実施 | Scheme |
 | YAHBI | `r yahbi` → `g 4000` | Hu-BASIC 互換インタープリタ（公開は監査完了後） |
-| CALC | `r calc` → `g 4000` | 表計算（FS1 への保存不可） |
+| CALC | `r calc` → `g 4000` | 表計算（FS1 へ保存可） |
 
 ## よく使う流れ
 

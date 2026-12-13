@@ -75,6 +75,12 @@ ph_none:
         scf
         ret
 
+; Roadmap 110 nucleus shrink (2026-12-13): parse_name /
+; parse_tname / parse_tname_d / prt_name have no caller in
+; the X1 nucleus (the front carries its own copy of this
+; file), so the nucleus image omits them. Single-image
+; builds and the fronts keep them.
+        IF      NOT DEFINED NUCLEUS
 ; parse_name: hl = text -> NAMEBUF (10 chars, space padded,
 ; uppercased). hl advanced past the token.
 ; carry set if the token is empty or longer than 10 chars.
@@ -198,4 +204,4 @@ prn_lp:
         pop     hl
         djnz    prn_lp
         ret
-
+        ENDIF

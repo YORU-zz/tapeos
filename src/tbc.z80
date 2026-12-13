@@ -21,6 +21,7 @@
 ; Memory map:
 ;   04000h..        this program (code + data)
 ;   06a00h          DIRBUF: TOSD directory sector
+;                   (service-table scratch at save)
 ;   06b00h          SECBUF: source sector buffer
 ;   06c00h..        BITMAP: TOSR relocation bitmap
 ;   07700h..07fffh  symbol tables (scratch)
@@ -156,163 +157,73 @@ drv_banner: db  "TBC - TinyBASIC COMPILER", 13, 10, 0
 stubimg:
         include "stub.inc"
 
-; find_free: HL = first free directory entry, or carry.
-find_free:
-        ld      hl, DIRBUF + 16
-        ld      b, 15
-ff_lp:
-        ld      a, (hl)
-        or      a
-        jr      z, ff_ok
-        ld      de, 16
-        add     hl, de
-        djnz    ff_lp
-        scf
-        ret
-ff_ok:
-        or      a
-        ret
-
+; ---------------------------------------------------------------
 ; save_file: write (sv_len) bytes from (sv_addr) to the
-; file named (find_name), recording load address (sv_load).
-; Legacy media only (FS1 media are refused at the gate
-; below - see the note there).
-; Reuses an existing entry when the new image fits the old
-; record count, else frees it and appends at next-free
-; (the shell/EDAS allocation policy, as in NEWASM).
+; file named name_out, recording load address (sv_load)
+; (= ORIGIN, 08000h). Roadmap 110 (TOSW): the
+; allocation-inclusive write is the shell nucleus's
+; SVC_FS_WRITE (service table entry 4; see
+; tosw-api-20261213.md), so FS1 media are written with
+; index allocation, legacy media keep the
+; reuse-or-append policy, a blank medium is formatted
+; FS1, and a read-only (mode 2) FS1 medium is refused
+; - all on the core side. This driver only registers
+; its own service table, fills the shared cells and
+; calls entry 4. Any failure (registration refused by
+; an older core, directory full, disk full, read-only
+; medium) is E_FILE: the core reports carry only, so
+; the old E_BIG (disk full) / E_FILE split is gone.
+;
+; The 60-byte table (header 3 + 19 entries x 3) sits in
+; DIRBUF scratch: the directory sector there is dead
+; once emit is done, and the core works through its own
+; buffers (0e500h / 0e700h). Only entry 4's JP target
+; is extracted and kept (the TSCM sched_ensure shape),
+; so the table costs no binary bytes. The shared cells
+; are the X1 separated-build addresses (spec 11); TBC
+; is FD-fixed, so cur_drv is set to 0 explicitly
+; rather than inherited from the shell's U state.
+; ---------------------------------------------------------------
+C_SHLSVC        equ     0e463h          ; IOCS 33 SHLSVC
+TOS_NAMEBUF     equ     0e358h          ; shared name (10B)
+TOS_CURDRV      equ     0e904h          ; shared cur_drv
+TOS_FWADDR      equ     0e907h          ; shared fw_addr
+TOS_FWLEN       equ     0e909h          ; shared fw_len
+TOS_FWSEC       equ     0e90bh          ; shared fw_sec
+TOS_FWLOAD      equ     0e920h          ; shared fw_load
+
 save_file:
-        call    dir_begin
+        ld      hl, DIRBUF              ; table scratch
+        ld      a, 4                    ; need table v4
+        ld      b, 19                   ; entry capacity
+        call    C_SHLSVC
         ld      a, E_FILE
-        jp      c, err
-        ld      hl, fs_mode
-        bit     0, (hl)
-        jr      z, sv_legacy
-        ; FS1 medium: this compiler's binary is at its
-        ; size cap and cannot carry the FS1 write layer
-        ; (index allocation) - output to an FS1 disk is
-        ; refused cleanly rather than written legacy-
-        ; style over the protected layout. Reading and
-        ; compiling FROM an FS1 disk works (paged find).
-        ; See dosfs-ver0.md for the TOSW chain-helper
-        ; option that would lift this.
-        ld      a, E_FILE
-        jp      err
-sv_legacy:
+        jp      c, err                  ; core too old
+        ld      hl, (DIRBUF + 3 + 3 * 4 + 1)
+        ld      (tos_fn), hl            ; entry 4 target
+        ld      hl, name_out
+        ld      de, TOS_NAMEBUF
+        ld      bc, 10
+        ldir                            ; name (padded)
+        xor     a
+        ld      (TOS_CURDRV), a         ; FD fixed (= 0)
+        ld      hl, (sv_addr)
+        ld      (TOS_FWADDR), hl
         ld      hl, (sv_len)
+        ld      (TOS_FWLEN), hl
         ld      de, 255
         add     hl, de
         ld      l, h
-        ld      h, 0                    ; HL = records needed
-        ld      (sv_need), hl
-        ld      hl, name_out
-        ld      (find_name), hl
-        call    find_entry
-        jr      c, sv_new
-        ld      (sv_entry), hl
-        ld      de, 12
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)                 ; DE = old size
-        ld      hl, 255
-        add     hl, de
-        ld      l, h
-        ld      h, 0                    ; HL = old record count
-        ld      de, (sv_need)
-        or      a
-        sbc     hl, de
-        jr      c, sv_grow              ; old < needed: append
-        ld      hl, (sv_entry)
-        ld      de, 10
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
-        ld      (sv_rec), de            ; reuse old start
-        jr      sv_write
-sv_grow:
-        ld      hl, (sv_entry)
-        ld      (hl), 0                 ; free the old entry
-        call    find_free
-        jp      c, sv_dirfull
-        ld      (sv_entry), hl
-        jp      sv_alloc
-sv_new:
-        call    find_free
-        jp      c, sv_dirfull
-        ld      (sv_entry), hl
-sv_alloc:
-        ld      hl, (DIRBUF + 6)        ; next free record
-        ld      (sv_rec), hl
-        ld      de, (sv_need)
-        add     hl, de
-        ld      de, FDMAXREC
-        or      a
-        sbc     hl, de
-        jp      nc, sv_diskfull
-        ld      hl, (sv_rec)
-        ld      de, (sv_need)
-        add     hl, de
-        ld      (DIRBUF + 6), hl        ; advance next-free
-sv_write:
-        ld      hl, (sv_rec)
-        ld      (sv_cur), hl
-        ld      hl, (sv_addr)
-        ld      (sv_ptr), hl
-        ld      hl, (sv_need)
-        ld      (sv_left), hl           ; record counter
-sv_wlp:
-        ld      hl, (sv_left)
-        ld      a, h
-        or      l
-        jr      z, sv_done
-        dec     hl
-        ld      (sv_left), hl
-        ld      de, (sv_cur)
-        ld      hl, (sv_ptr)
-        call    C_DWRITE
-        ld      hl, (sv_cur)
-        inc     hl
-        ld      (sv_cur), hl
-        ld      hl, (sv_ptr)
-        ld      de, 256
-        add     hl, de
-        ld      (sv_ptr), hl
-        jr      sv_wlp
-sv_done:
-        ; fill the entry: name, start, size, load address
-        ld      hl, (sv_entry)
-        ld      de, name_out
-        ld      b, 10
-sv_nm:
-        ld      a, (de)
-        ld      (hl), a
-        inc     hl
-        inc     de
-        djnz    sv_nm
-        ld      de, (sv_rec)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        inc     hl
-        ld      de, (sv_len)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        inc     hl
-        ld      de, (sv_load)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        ld      de, DIRREC
-        ld      hl, DIRBUF
-        jp      C_DWRITE
-sv_dirfull:
+        ld      h, 0                    ; ceil(len / 256)
+        ld      (TOS_FWSEC), hl
+        ld      hl, (sv_load)
+        ld      (TOS_FWLOAD), hl
+        call    tos_jp                  ; SVC_FS_WRITE
+        ret     nc
         ld      a, E_FILE
         jp      err
-sv_diskfull:
-        ld      a, E_BIG
-        jp      err
+tos_jp: db      0c3h                    ; JP (patched)
+tos_fn: dw      0
 
 
 ; ---------------------------------------------------------------

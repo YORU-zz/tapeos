@@ -129,163 +129,68 @@ drv_banner: db  "SCC - Small-C COMPILER", 13, 10, 0
 stubimg:
         include "stub.inc"
 
-; find_free: HL = first free directory entry, or carry.
-find_free:
-        ld      hl, DIRBUF + 16
-        ld      b, 15
-ff_lp:
-        ld      a, (hl)
-        or      a
-        jr      z, ff_ok
-        ld      de, 16
-        add     hl, de
-        djnz    ff_lp
-        scf
-        ret
-ff_ok:
-        or      a
-        ret
+; ---------------------------------------------------------------
+; Kernel shell services (roadmap 110 TOSW): the save goes
+; through SVC_FS_WRITE (service table entry 4), so FS1
+; media are written with index allocation by the nucleus
+; instead of refused here.  Registration asks for table
+; version 4 with capacity 19; the 60-byte table lands in
+; DIRBUF (dead once emit is done) and only the entry's
+; target address is extracted and kept (the TSCM
+; sched_ensure shape).  Shared cells are the X1 separated
+; build's fixed addresses (spec 11).
+; ---------------------------------------------------------------
+C_SHLSVC        equ     0e463h          ; IOCS 33 SHLSVC
+K_NAMEBUF       equ     0e358h          ; 10-byte padded name
+K_CURDRV        equ     0e904h          ; 0 = FD
+K_FWADDR        equ     0e907h          ; source address
+K_FWLEN         equ     0e909h          ; byte length
+K_FWSEC         equ     0e90bh          ; ceil(len / 256)
+K_FWLOAD        equ     0e920h          ; recorded load address
 
 ; save_file: write (sv_len) bytes from (sv_addr) to the
-; file named (find_name), recording load address (sv_load).
-; Legacy media only (FS1 media are refused at the gate
-; below - see the note there).
-; Reuses an existing entry when the new image fits the old
-; record count, else frees it and appends at next-free
-; (the shell/EDAS allocation policy, as in NEWASM).
+; file named name_out, recording load address (sv_load,
+; ORIGIN).  The kernel reuses the existing entry when the
+; image fits its old record count, else frees it and
+; allocates afresh (legacy append / FS1 first-fit); a
+; blank medium is formatted FS1 and a read-only FS1
+; medium (mode 2) is refused.  The drive is pinned to FD
+; explicitly: the shell's U state must not redirect the
+; output to the RAMDISK.  Every failure (no such service,
+; directory full, disk full, read-only, I/O) collapses
+; to E_FILE -- the old E_BIG/E_FILE distinction is lost,
+; as the service reports carry only.
 save_file:
-        call    dir_begin
-        ld      a, E_FILE
-        jp      c, err
-        ld      hl, fs_mode
-        bit     0, (hl)
-        jr      z, sv_legacy
-        ; FS1 medium: this compiler's binary is at its
-        ; size cap and cannot carry the FS1 write layer
-        ; (index allocation) - output to an FS1 disk is
-        ; refused cleanly rather than written legacy-
-        ; style over the protected layout. Reading and
-        ; compiling FROM an FS1 disk works (paged find).
-        ; See dosfs-ver0.md for the TOSW chain-helper
-        ; option that would lift this.
-        ld      a, E_FILE
-        jp      err
-sv_legacy:
+        ld      hl, name_out
+        ld      de, K_NAMEBUF
+        ld      bc, 10
+        ldir
+        xor     a
+        ld      (K_CURDRV), a           ; FD fixed
+        ld      hl, (sv_addr)
+        ld      (K_FWADDR), hl
         ld      hl, (sv_len)
+        ld      (K_FWLEN), hl
         ld      de, 255
         add     hl, de
         ld      l, h
         ld      h, 0                    ; HL = records needed
-        ld      (sv_need), hl
-        ld      hl, name_out
-        ld      (find_name), hl
-        call    find_entry
-        jr      c, sv_new
-        ld      (sv_entry), hl
-        ld      de, 12
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)                 ; DE = old size
-        ld      hl, 255
-        add     hl, de
-        ld      l, h
-        ld      h, 0                    ; HL = old record count
-        ld      de, (sv_need)
-        or      a
-        sbc     hl, de
-        jr      c, sv_grow              ; old < needed: append
-        ld      hl, (sv_entry)
-        ld      de, 10
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
-        ld      (sv_rec), de            ; reuse old start
-        jr      sv_write
-sv_grow:
-        ld      hl, (sv_entry)
-        ld      (hl), 0                 ; free the old entry
-        call    find_free
-        jp      c, sv_dirfull
-        ld      (sv_entry), hl
-        jp      sv_alloc
-sv_new:
-        call    find_free
-        jp      c, sv_dirfull
-        ld      (sv_entry), hl
-sv_alloc:
-        ld      hl, (DIRBUF + 6)        ; next free record
-        ld      (sv_rec), hl
-        ld      de, (sv_need)
-        add     hl, de
-        ld      de, FDMAXREC
-        or      a
-        sbc     hl, de
-        jp      nc, sv_diskfull
-        ld      hl, (sv_rec)
-        ld      de, (sv_need)
-        add     hl, de
-        ld      (DIRBUF + 6), hl        ; advance next-free
-sv_write:
-        ld      hl, (sv_rec)
-        ld      (sv_cur), hl
-        ld      hl, (sv_addr)
-        ld      (sv_ptr), hl
-        ld      hl, (sv_need)
-        ld      (sv_left), hl           ; record counter
-sv_wlp:
-        ld      hl, (sv_left)
-        ld      a, h
-        or      l
-        jr      z, sv_done
-        dec     hl
-        ld      (sv_left), hl
-        ld      de, (sv_cur)
-        ld      hl, (sv_ptr)
-        call    C_DWRITE
-        ld      hl, (sv_cur)
-        inc     hl
-        ld      (sv_cur), hl
-        ld      hl, (sv_ptr)
-        ld      de, 256
-        add     hl, de
-        ld      (sv_ptr), hl
-        jr      sv_wlp
-sv_done:
-        ; fill the entry: name, start, size, load address
-        ld      hl, (sv_entry)
-        ld      de, name_out
-        ld      b, 10
-sv_nm:
-        ld      a, (de)
-        ld      (hl), a
-        inc     hl
-        inc     de
-        djnz    sv_nm
-        ld      de, (sv_rec)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        inc     hl
-        ld      de, (sv_len)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        inc     hl
-        ld      de, (sv_load)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        ld      de, DIRREC
-        ld      hl, DIRBUF
-        jp      C_DWRITE
-sv_dirfull:
+        ld      (K_FWSEC), hl
+        ld      hl, (sv_load)
+        ld      (K_FWLOAD), hl
+        ld      hl, DIRBUF              ; 60-byte table scratch
+        ld      a, 4                    ; table version 4
+        ld      b, 19                   ; entry capacity
+        call    C_SHLSVC
+        jr      c, sv_err
+        ld      hl, (DIRBUF + 3 + 3 * 4 + 1)
+        call    sv_jp                   ; SVC_FS_WRITE
+        ret     nc
+sv_err:
         ld      a, E_FILE
         jp      err
-sv_diskfull:
-        ld      a, E_BIG
-        jp      err
+sv_jp:
+        jp      (hl)
 
 
 ; ---------------------------------------------------------------

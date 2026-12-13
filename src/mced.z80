@@ -24,9 +24,12 @@
 ;     ordered free list with coalescing; a line whose
 ;     length changes is reallocated, an unchanged-length
 ;     edit writes in place.
-;   - the file layer is byte-for-byte the EDAS/WICS
-;     scheme, so files round-trip between MCED, SCED and
-;     EDAS unchanged (FD and RAMDISK).
+;   - the file layer is the TOSW kernel-service layer
+;     (roadmap 110): saves and reads go through the
+;     resident kernel (SVC_FS_WRITE / BEGIN / FIND), so
+;     FS1 media work in full (127 entries on FD, 31 on
+;     the RAMDISK) and files round-trip between MCED,
+;     SCED and EDAS unchanged (FD and RAMDISK).
 ;   - the screen is drawn by writing text VRAM cells
 ;     directly (char plane page 030h, attribute plane
 ;     page 020h, cell offset = y*40 + x); only attribute
@@ -66,8 +69,9 @@
 ;
 ; Memory map (main RAM):
 ;   04000h..067ffh  this program (code + data, cap 10240)
-;   06800h..068ffh  TOSD directory sector buffer
+;   06800h..068ffh  free (the old directory buffer)
 ;   06900h/06a00h   free lists, buffer 1 / buffer 2
+;   06b00h..06b3bh  shell service table scratch (60B)
 ;   06c00h/07400h   line arrays, buffer 1 / buffer 2 (2 KB)
 ;   07c00h..07dffh  work buffers (line, render, yank, undo)
 ;   08000h..0dfffh  file staging (24 KB)
@@ -241,9 +245,12 @@ st_emm_ok:
         ld      (msgptr), a
         ld      (msgptr + 1), a
         if      KJ_ED_F
-        ld      (kj_state), a
-        ld      (kj_dirty), a
-        ld      (kj_started), a
+        ld      hl, kj_state            ; zero state/ovl/
+        ld      b, 5                    ; dirty/started/kana
+st_kjz:
+        ld      (hl), a
+        inc     hl
+        djnz    st_kjz
         endif
         ld      a, 1
         ld      (curbuf), a
@@ -439,8 +446,8 @@ cc_cmp:
         ld      a, (b_col)
         cp      b
         if      KJ_ED_F
-        jp      c, cc_snap
-        jp      z, cc_snap
+        jr      c, cc_snap
+        jr      z, cc_snap
         ld      a, b
         ld      (b_col), a
 cc_snap:
@@ -2177,10 +2184,19 @@ cx_exchange:
 
 ; ---------------------------------------------------------------
 ; put_row: write the 40-char row at hl to text VRAM
-; row a with attribute (cattr). pad_stat pads STATBUF
-; from de with spaces to 40 chars; stat_copy copies a
-; 0-terminated string from hl into STATBUF at de,
-; counting into (ed_plen).
+; row a with attribute (cattr), through the VRAM ports
+; (putcell). The old direct-memory form wrote the
+; attribute plane at 02000h + (row+8)*40, which for
+; row 24 is 02500h - past the VRAM window, in main RAM
+; where the resident nucleus lives: every status redraw
+; clobbered 40 nucleus bytes with the attribute value.
+; That was latent while MCED never executed nucleus
+; code there; the TOSW save path (roadmap 110) runs the
+; kernel's first-fit allocation in exactly that window
+; and crashed into the debug stub. pad_stat pads
+; STATBUF from de with spaces to 40 chars; stat_copy
+; copies a 0-terminated string from hl into STATBUF at
+; de, counting into (ed_plen).
 ; ---------------------------------------------------------------
 row_addr:                               ; a = row -> hl =
         ld      l, a                    ; row * 40
@@ -2195,32 +2211,23 @@ row_addr:                               ; a = row -> hl =
         add     hl, de
         ret
 put_row:
-        ld      (pr_row), a
-        push    hl
-        call    row_addr
-        ld      de, 01000h
-        add     hl, de
-        ex      de, hl                  ; de = char addr
-        pop     hl
+        ld      (pr_src), hl
+        call    row_addr                ; hl = row * 40
+        ld      (pr_off), hl
         ld      b, 40
-pr_cl:
+pr_lp:
+        push    bc
+        ld      hl, (pr_src)
         ld      a, (hl)
-        ld      (de), a
         inc     hl
-        inc     de
-        djnz    pr_cl
-        ld      a, (pr_row)             ; attribute plane:
-        add     a, 8                    ; 02000h + (row+8)*40
-        call    row_addr
-        ld      de, 02000h
-        add     hl, de
-        ex      de, hl
-        ld      a, (cattr)
-        ld      b, 40
-pr_al:
-        ld      (de), a
-        inc     de
-        djnz    pr_al
+        ld      (pr_src), hl
+        ld      hl, (pr_off)
+        call    putcell                 ; char + (cattr)
+        ld      hl, (pr_off)
+        inc     hl
+        ld      (pr_off), hl
+        pop     bc
+        djnz    pr_lp
         ret
 
 pad_stat:
@@ -2964,6 +2971,10 @@ ic_raw_go:
 ; insert_char_raw: a = byte. Insert at the cursor in
 ; WLINE, commit, advance. At MAXLEN the line is full.
 insert_char_raw:
+        if      KJ_ED_F
+        call    kj_hook                 ; (228) fullwidth?
+        ret     c                       ; overlay handled it
+        endif
         ld      (ic_ch), a
         ld      a, (wlen)
         cp      MAXLEN
@@ -3757,184 +3768,135 @@ ps_store_c:
         ret
 
 ; ---------------------------------------------------------------
-; MCED splice block: the PRE-FS1 (legacy) TOSD file layer,
-; extracted verbatim from the published SCED source
-; (tapeos-publish/src/sced.z80, pre-roadmap-68). MCED's
-; binary is at the 10240-byte program cap and cannot
-; carry the FS1 layer, so the splice substitutes this
-; legacy layer for it: on an FS1 disk MCED behaves as a
-; legacy tool (see dosfs-ver0.md section 9.3). Five local
-; jp were shortened to jr (assembler-verified) to hold
-; the cap alongside the spec-3.4 parse_name growth.
+; MCED splice block: the TOSW file layer (roadmap 110),
+; replacing the pre-FS1 legacy layer MCED carried while
+; its binary sat at the 10240-byte program cap (the
+; kernel service stub is far smaller than either local
+; layer, so the cap problem is gone with it). Saving
+; and reading go through the resident kernel's shell
+; services (spec 11): SVC_FS_WRITE (entry 4) allocates
+; and writes in one call - FS1 first-fit, legacy-medium
+; append, blank-medium FS1 formatting and read-only
+; (damaged-index) medium refusal are the kernel's -
+; and SVC_FS_BEGIN (entry 2) + SVC_FS_FIND (entry 7)
+; search every directory block, so a file written past
+; the first 15 entries reads back (FD FS1: 127 entries,
+; RAMDISK FS1: 31). The service table (60 bytes: header
+; + 19 entries, registered as version 4 / capacity 19)
+; lives in the SIDXBUF scratch sector (06b00h, otherwise
+; unused by MCED); the entry addresses MCED needs are
+; extracted once and kept in svc_fn_*. The shared cells
+; are the X1 fixed addresses (spec 11): kernel NAMEBUF
+; 0e358h, FRONT_CELL 0e900h (cur_drv +4, fw_addr +7,
+; fw_len +9, fw_sec +11, fw_load +32). MCED's own drive
+; toggle (cur_drv) is synced into the kernel cell
+; before each operation, so the shell's current drive
+; follows MCED's last file operation.
 ; ---------------------------------------------------------------
-; TOSD file layer: byte-for-byte the EDAS/WICS scheme, so
-; files round-trip between MCED, SCED and EDAS unchanged. One
-; IOCS unit is 256 bytes: on FD a unit is one record
+; TOSD file layer via the kernel services above. The
+; on-disk format is the shared TOSD one, so
+; files round-trip between MCED, SCED and EDAS unchanged.
+; One IOCS
+; unit is 256 bytes: on FD a unit is one record
 ; (directory at record 32, data from record 48), on the
 ; RAMDISK one block (directory at block 0, data from
-; block 1). The directory occupies one unit: magic
-; "TOSD", version 1 at +4, next-free unit at +6, then
-; 15 entries of 16 bytes at +16 (name 10 / start / size
-; / load). Allocation follows EDAS: reuse the old
-; entry's units when the new file fits, else free the
-; entry and append at next-free.
+; block 1); data sectors are still read directly, only
+; directory work moved to the kernel. Directory entries
+; are 16 bytes (name 10 / start / size / load).
 ; ---------------------------------------------------------------
 
-; blk_read / blk_write: de = record (FD) or block
-; (RAMDISK), hl = buffer (256 bytes). Carry = error.
+C_SHLSVC        equ     IOCS_BASE + 3 * 33
+K_NAMEBUF       equ     0e358h          ; kernel name cell
+K_FRONT         equ     0e900h          ; kernel shared cells
+K_CURDRV        equ     K_FRONT + 4
+K_FWADDR        equ     K_FRONT + 7
+K_FWLEN         equ     K_FRONT + 9
+K_FWSEC         equ     K_FRONT + 11
+K_FWLOAD        equ     K_FRONT + 32
+SVC_TABLE       equ     SIDXBUF         ; 60B table scratch
+
+; blk_read: de = record (FD) or block (RAMDISK),
+; hl = buffer (256 bytes). Carry = error.
 blk_read:
         ld      a, (cur_drv)
         or      a
         jp      z, C_DREAD
         jp      C_RREAD
-blk_write:
-        ld      a, (cur_drv)
-        or      a
-        jp      z, C_DWRITE
-        jp      C_RWRITE
 
-; setcap: (cap_units) = unit capacity of current drive.
-setcap:
-        ld      hl, FDMAXREC
-        ld      a, (cur_drv)
+; svc_ensure: register the service table once (version
+; 4, capacity 19) and extract the BEGIN / FS_WRITE /
+; FIND entry addresses. Carry set = no suitable kernel
+; resident.
+svc_ensure:
+        ld      a, (svc_ready)
         or      a
-        jp      z, scap_st
-        ld      hl, 0
-        call    C_RINIT                 ; hl = current blocks
-scap_st:
-        ld      (cap_units), hl
-        ret
-
-dir_load:
-        ld      de, DIRREC
-        ld      a, (cur_drv)
-        or      a
-        jp      z, dl_1
-        ld      de, 0
-dl_1:
-        ld      hl, DIRBUF
-        jp      blk_read
-dir_save:
-        ld      de, DIRREC
-        ld      a, (cur_drv)
-        or      a
-        jp      z, ds_1
-        ld      de, 0
-ds_1:
-        ld      hl, DIRBUF
-        jp      blk_write
-
-; dir_magic_ok: carry set if DIRBUF lacks the magic.
-dir_magic_ok:
-        ld      hl, str_tosd
-        ld      de, DIRBUF
-        ld      b, 4
-dm_lp:
-        ld      a, (de)
-        cp      (hl)
-        jr      nz, dm_bad
-        inc     hl
-        inc     de
-        djnz    dm_lp
-        or      a
-        ret
-dm_bad:
-        scf
-        ret
-str_tosd:
-        db      "TOSD"
-
-; dir_init: format DIRBUF in memory (the caller's
-; dir_save persists it).
-dir_init:
-        ld      hl, DIRBUF
-        xor     a
-        ld      b, 0                    ; 256 bytes
-di_lp:
-        ld      (hl), a
-        inc     hl
-        djnz    di_lp
-        ld      hl, str_tosd
-        ld      de, DIRBUF
-        ld      bc, 4
-        ldir
+        ret     nz
+        ld      hl, SVC_TABLE
+        ld      a, 4                    ; table version 4
+        ld      b, 19                   ; entry capacity
+        call    C_SHLSVC
+        ret     c
+        ld      hl, (SVC_TABLE + 3 + 3 * 2 + 1)
+        ld      (svc_fn_begin), hl      ; entry 2: BEGIN
+        ld      hl, (SVC_TABLE + 3 + 3 * 4 + 1)
+        ld      (svc_fn_write), hl      ; entry 4: FS_WRITE
+        ld      hl, (SVC_TABLE + 3 + 3 * 7 + 1)
+        ld      (svc_fn_find), hl       ; entry 7: FIND
         ld      a, 1
-        ld      (DIRBUF + 4), a         ; format version
-        ld      hl, FDDATA0
+        ld      (svc_ready), a
+        or      a                       ; carry clear
+        ret
+
+; svc_prep: ensure + sync the drive into the kernel
+; cell + copy the name at hl (10 bytes, space padded)
+; into the kernel NAMEBUF. Carry set = registration
+; failed.
+svc_prep:
+        push    hl
+        call    svc_ensure
+        pop     hl
+        ret     c
         ld      a, (cur_drv)
+        ld      (K_CURDRV), a
+        ld      de, K_NAMEBUF
+        ld      bc, 10
+        ldir
         or      a
-        jp      z, di_st
-        ld      hl, RDDATA0
-di_st:
-        ld      (DIRBUF + 6), hl        ; next-free unit
         ret
 
-; find_entry: (fe_name) = name (10 bytes) -> hl =
-; entry, carry clear; or carry set if not found.
+; svc_dispatch: call the kernel entry at hl (the entry's
+; RET returns to svc_dispatch's caller).
+svc_dispatch:
+        jp      (hl)
+
+; fs_begin / find_entry: the kernel-service forms, kept
+; under the SCED layer's names (the splice header's
+; KJOVL callback table names them). fs_begin syncs the
+; drive and establishes the kernel layer state (DIRBUF
+; = header, fs_nblk set); find_entry searches the name
+; at (fe_name) over all directory blocks -> hl = entry
+; in the kernel DIRBUF, carry set if not found.
+fs_begin:
+        call    svc_ensure
+        ret     c
+        ld      a, (cur_drv)
+        ld      (K_CURDRV), a
+        ld      hl, (svc_fn_begin)
+        jp      (hl)
 find_entry:
-        ld      hl, DIRBUF + 16
-        ld      (fe_ptr), hl
-        ld      b, 15
-fe_lp:
-        ld      hl, (fe_ptr)
-        ld      a, (hl)
-        or      a
-        jr      z, fe_nx                ; free slot
-        ld      de, (fe_name)
-        push    bc
-        ld      b, 10
-fe_cmp:
-        ld      a, (de)
-        cp      (hl)
-        jr      nz, fe_cmp_no
-        inc     hl
-        inc     de
-        djnz    fe_cmp
-        pop     bc
-        ld      hl, (fe_ptr)
-        or      a
-        ret
-fe_cmp_no:
-        pop     bc
-fe_nx:
-        ld      hl, (fe_ptr)
-        ld      de, 16
-        add     hl, de
-        ld      (fe_ptr), hl
-        djnz    fe_lp
-        scf
-        ret
-
-; find_free: -> hl = first free entry, or carry set.
-find_free:
-        ld      hl, DIRBUF + 16
-        ld      (fe_ptr), hl
-        ld      b, 15
-ffind_lp:
-        ld      hl, (fe_ptr)
-        ld      a, (hl)
-        or      a
-        jr      z, ffind_hit
-        ld      de, 16
-        add     hl, de
-        ld      (fe_ptr), hl
-        djnz    ffind_lp
-        scf
-        ret
-ffind_hit:
-        ld      hl, (fe_ptr)
-        or      a
-        ret
+        ld      hl, (fe_name)
+        call    svc_prep
+        ret     c
+        ld      hl, (svc_fn_find)
+        jp      (hl)
 
 ; read_file: NAMEBUF -> STAGE + (fs_size). Carry (with
 ; a message) if missing or larger than one text area.
 read_file:
-        call    dir_load
-        jr      c, rf_notfound
-        call    dir_magic_ok
-        jp      c, rf_notfound
         ld      hl, NAMEBUF
         ld      (fe_name), hl
+        call    fs_begin
+        jp      c, rf_notfound
         call    find_entry
         jp      c, rf_notfound
         ld      (rf_ent), hl
@@ -4001,9 +3963,13 @@ rf_toobig:
         ret
 
 ; write_file: serialize the current buffer (CRLF line
-; endings) and store it under (b_name) on the current
-; drive, EDAS-style (see the header comment). Clears
-; the modified flag on success; carry on failure.
+; endings) into STAGE and store it under (b_name) on
+; the current drive through SVC_FS_WRITE (fw_load = 0,
+; length 0 = empty file). Clears the modified flag on
+; success; carry (with a message) on failure. The
+; kernel reports every failure - directory full, disk
+; full, read-only medium, drive not ready, I/O - as a
+; bare carry, so they share the IO ERROR message.
 write_file:
         ld      hl, STAGE
         ld      (sv_ptr), hl
@@ -4060,159 +4026,31 @@ wf_toobig:
         scf
         ret
 wf_ser_done:
-        ; units needed = ceil(total / 256)
+        ld      hl, b_name
+        call    svc_prep
+        jp      c, wf_ioerr
+        ld      hl, STAGE
+        ld      (K_FWADDR), hl
         ld      hl, (sv_total)
+        ld      (K_FWLEN), hl
+        ; fw_sec = ceil(total / 256); 0 for an empty file
         ld      a, h
         or      l
-        jp      z, wf_sec0
+        jr      z, wf_sec0
         dec     hl
         ld      l, h
         ld      h, 0
         inc     hl
-        jp      wf_sec_ok
+        jr      wf_sec_ok
 wf_sec0:
         ld      hl, 0
 wf_sec_ok:
-        ld      (wf_sec), hl
-        call    setcap
-        ld      hl, (cap_units)
-        ld      a, h
-        or      l
-        jp      nz, wf_capok
-        ld      hl, msg_notready        ; drive not ready
-        call    msg4
-        scf
-        ret
-wf_capok:
-        call    dir_load
-        jp      c, wf_ioerr
-        call    dir_magic_ok
-        jp      nc, wf_have
-        call    dir_init                ; blank disk: new dir
-wf_have:
-        ld      hl, b_name
-        ld      (fe_name), hl
-        call    find_entry
-        jp      c, wf_alloc
-        ld      (wf_ent), hl
-        ld      de, 12
-        add     hl, de
-        ld      a, (hl)
-        inc     hl
-        ld      h, (hl)
-        ld      l, a                    ; old size
-        ld      a, h
-        or      l
-        jp      z, wf_oldsec0
-        dec     hl
-        ld      l, h
-        ld      h, 0
-        inc     hl                      ; old units
-        jp      wf_cmpsec
-wf_oldsec0:
+        ld      (K_FWSEC), hl
         ld      hl, 0
-wf_cmpsec:
-        ld      de, (wf_sec)
-        or      a
-        sbc     hl, de                  ; old - new
-        jp      nc, wf_reuse            ; fits: reuse
-        ld      hl, (wf_ent)
-        ld      (hl), 0                 ; free the old entry
-        jp      wf_alloc
-wf_reuse:
-        ld      hl, (wf_ent)
-        ld      de, 10
-        add     hl, de
-        ld      a, (hl)
-        inc     hl
-        ld      h, (hl)
-        ld      l, a
-        ld      (wf_start), hl
-        jp      wf_write
-wf_alloc:
-        call    find_free
-        jp      nc, wf_alloc2
-        ld      hl, msg_dirfull
-        call    msg4
-        scf
-        ret
-wf_alloc2:
-        ld      (wf_ent), hl
-        ld      hl, (DIRBUF + 6)        ; next-free unit
-        ld      (wf_start), hl
-        ld      de, (wf_sec)
-        add     hl, de
-        ld      (wf_end), hl            ; new next-free
-        ld      de, (cap_units)
-        inc     de                      ; one past the last unit
-        or      a
-        sbc     hl, de
-        jp      nc, wf_diskfull         ; new free > capacity
-        ld      hl, (wf_end)
-        ld      (DIRBUF + 6), hl
-        jp      wf_write
-wf_diskfull:
-        ld      hl, msg_full
-        call    msg4
-        scf
-        ret
-wf_write:
-        ld      hl, (wf_start)
-        ld      (wf_blk), hl
-        ld      hl, STAGE
-        ld      (wf_src), hl
-        ld      hl, (wf_sec)
-        ld      (wf_cnt), hl
-wf_wlp:
-        ld      a, h
-        or      l
-        jp      z, wf_upd
-        ld      de, (wf_blk)
-        ld      hl, (wf_src)
-        call    blk_write
+        ld      (K_FWLOAD), hl          ; load address = 0
+        ld      hl, (svc_fn_write)
+        call    svc_dispatch
         jp      c, wf_ioerr
-        ld      hl, (wf_blk)
-        inc     hl
-        ld      (wf_blk), hl
-        ld      hl, (wf_src)
-        ld      de, 256
-        add     hl, de
-        ld      (wf_src), hl
-        ld      hl, (wf_cnt)
-        dec     hl
-        ld      (wf_cnt), hl
-        jp      wf_wlp
-wf_upd:
-        ld      hl, b_name
-        ld      de, (wf_ent)
-        ld      bc, 10
-        ldir                            ; entry name
-        ld      hl, (wf_ent)
-        ld      de, 10
-        add     hl, de
-        ld      de, (wf_start)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        inc     hl
-        ld      de, (sv_total)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        inc     hl
-        xor     a
-        ld      (hl), a                 ; load address = 0
-        inc     hl
-        ld      (hl), a
-        call    dir_save
-        jp      c, wf_ioerr
-        ld      a, (cur_drv)
-        or      a
-        jp      nz, wf_ok               ; RAMDISK: no flush
-        ld      de, 0                   ; FD flush assist:
-        ld      hl, DIRBUF              ; read record 0 to
-        call    blk_read                ; force write-back
-wf_ok:
         xor     a
         ld      (b_mod), a
         ld      hl, msg_wrote
@@ -4224,6 +4062,16 @@ wf_ioerr:
         call    msg4
         scf
         ret
+
+; service registration state (extracted entry addresses)
+svc_ready:
+        ds      1
+svc_fn_begin:
+        ds      2
+svc_fn_write:
+        ds      2
+svc_fn_find:
+        ds      2
 
 ; ---------------------------------------------------------------
 ; Variables and messages.
@@ -4341,24 +4189,15 @@ ce_arglen: ds   1
 ce_arg: ds      2
 ce_force: ds    1
 fe_name: ds     2
-fe_ptr: ds      2
 fs_size: ds     2
 rf_ent: ds      2
 rf_blk: ds      2
 rf_dst: ds      2
 rf_cnt: ds      2
-cap_units: ds   2
-wf_sec: ds      2
-wf_cnt: ds      2
 sv_ptr: ds      2
 sv_total: ds    2
 sv_i:   ds      2
 sv_len: ds      1
-wf_ent: ds      2
-wf_start: ds    2
-wf_blk: ds      2
-wf_src: ds      2
-wf_end: ds      2
 ld_ptr: ds      2
 ld_rem: ds      2
 ld_len: ds      1
@@ -4465,22 +4304,23 @@ kj_state        equ     07ee0h          ; kanji display live
 kj_ovl          equ     07ee1h          ; overlay resident
 kj_dirty        equ     07ee2h          ; glyphs drawn once
 kj_started      equ     07ee3h          ; startup init done
-kj_oldst        equ     07ee4h
-kj_drv          equ     07ee5h
-kj_svattr       equ     07ee6h
-kj_d            equ     07ee7h
-kj_e            equ     07ee8h
+kj_kana         equ     07ee4h          ; (228) kana mode
+kj_oldst        equ     07ee5h
+kj_drv          equ     07ee6h
+kj_e            equ     07ee7h
+kj_d            equ     07ee8h
 dc_cnt          equ     07ee9h
 pw_pos          equ     07eeah
 pw_len          equ     07eebh
 pw_cur          equ     07eech
 pw_idx          equ     07eedh
 pw_prev         equ     07eeeh
-pw_next         equ     07eefh
-pw_dcol         equ     07ef0h
-kj_svmsg        equ     07ef1h          ; 2 bytes
-pw_ptr          equ     07ef3h          ; 2 bytes
-ps_tmp          equ     07ef5h
+pw_dcol         equ     07eefh
+pw_next         equ     07ef0h
+kj_svmsg        equ     07ef1h          ; 2 bytes + attr
+kj_svattr       equ     07ef3h
+pw_ptr          equ     07ef4h          ; 2 bytes
+ps_tmp          equ     07ef6h
         endif
 
 msg_hello:
@@ -4509,8 +4349,6 @@ msg_notfound:
         db      "NOT FOUND", 0
 msg_toobig:
         db      "FILE TOO BIG", 0
-msg_dirfull:
-        db      "DIRECTORY FULL", 0
 msg_baddrv:
         db      "BAD DRIVE (0=FD, 1=RAMDISK)", 0
 msg_drv0:
@@ -4521,8 +4359,6 @@ msg_wrote:
         db      "WROTE", 0
 msg_loaded:
         db      "LOADED", 0
-msg_notready:
-        db      "DRIVE NOT READY", 0
 msg_ioerr:
         db      "IO ERROR", 0
 msg_setmark:

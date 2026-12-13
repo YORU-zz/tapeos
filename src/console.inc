@@ -413,9 +413,7 @@ i_hexout:
         rrca
         call    hex_digit
         pop     af
-        call    hex_digit
-        ret
-
+        ; fall into hex_digit (tail call, roadmap 110 shrink)
 hex_digit:
         and     00fh
         cp      00ah

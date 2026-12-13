@@ -150,20 +150,20 @@ front_evict:
         push    hl
         ld      a, (FRONT_BASE)
         cp      0c3h
-        jp      nz, fev_done
+        jr      nz, fev_done
         ld      a, (FRONT_BASE + 3)
         cp      0c3h
-        jp      nz, fev_done
+        jr      nz, fev_done
         ld      a, (FRONT_BASE + 6)
         cp      'S'
-        jp      nz, fev_done
+        jr      nz, fev_done
         ld      a, (FRONT_BASE + 7)
         cp      'S'
-        jp      nz, fev_done
+        jr      nz, fev_done
         ld      hl, (rd_blocks)
         ld      a, h
         or      l
-        jp      z, fev_done             ; RAMDISK unconfigured
+        jr      z, fev_done             ; RAMDISK unconfigured
         ld      (fe_nblk), hl           ; save N
         call    fe_blks                 ; b = k
         ld      hl, (fe_nblk)
@@ -197,10 +197,19 @@ front_restore:
         push    bc
         push    de
         push    hl
+        ld      hl, (front_len)
+        ld      a, h
+        or      l
+        jr      z, frs_media            ; front never loaded:
+                                        ; no eviction/golden copy
+                                        ; exists, and tier 1 would
+                                        ; copy a RAMDISK block
+                                        ; over the program at
+                                        ; FRONT_BASE
         ld      hl, (rd_blocks)
         ld      a, h
         or      l
-        jp      z, frs_emm              ; no RAMDISK: skip tier 1
+        jr      z, frs_emm              ; no RAMDISK: skip tier 1
         ld      (fe_nblk), hl
         call    fe_blks                 ; b = k
         ld      hl, (fe_nblk)
@@ -210,32 +219,33 @@ front_restore:
         ld      de, 257
         or      a
         sbc     hl, de
-        jp      nc, frs_emm             ; N + k >= 257: skip tier 1
+        jr      nc, frs_emm             ; N + k >= 257: skip tier 1
         call    fe_blks                 ; b = k
         ld      hl, FRONT_BASE
         ld      de, (fe_nblk)
         call    fe_rdblocks
         call    fe_imgok
-        jp      nc, frs_done            ; tier 1 accepted
+        jr      nc, frs_done            ; tier 1 accepted
 frs_emm:
         ld      a, (fe_emmok)
         or      a
-        jp      z, frs_media            ; no golden copy: skip tier 2
+        jr      z, frs_media            ; no golden copy: skip tier 2
         call    fe_blks                 ; b = k
         ld      hl, FRONT_BASE
         ld      de, EMM_EV_BLK
         call    fe_rdblocks
         call    fe_imgok
-        jp      nc, frs_done            ; tier 2 accepted
+        jr      nc, frs_done            ; tier 2 accepted
 frs_media:
         ld      a, (cur_drv)
         push    af                      ; save the drive
         xor     a
         ld      (cur_drv), a            ; drive 0 (FD)
         call    front_load
-        pop     af
-        ld      (cur_drv), a            ; restore the drive
-        jp      c, frs_fail
+        pop     bc                      ; b = saved drive (pop af
+        ld      a, b                    ; would clobber front_load's
+        ld      (cur_drv), a            ; carry with the saved flags:
+        jr      c, frs_fail             ; restore always "succeeded")
 frs_done:
         pop     hl
         pop     de
@@ -268,10 +278,10 @@ kern_return:
         ; the shell's); the user runs the program with G, and
         ; the launch clears fe_prog so the front is restored
         ; when the program returns.
-        jp      mon_loop
+        jr      mon_loop
 krt_restore:
         call    front_restore
-        jp      c, kern_monitor
+        jr      c, kern_monitor
         ld      hl, kern_front_failed
         push    hl
         jp      FRONT_REENTRY
@@ -284,7 +294,6 @@ krt_restore:
 kern_front_failed:
         ld      hl, msg_frontfail
         call    C_PRTMSG
-        jp      kern_monitor
 
 ; ---------------------------------------------------------------
 ; kern_monitor: minimal monitor (front absent / broken).
@@ -319,40 +328,40 @@ mon_cmd:
         sub     'a' - 'A'               ; upcase
 mon_up:
         cp      'R'
-        jp      z, mon_r
+        jr      z, mon_r
         cp      'G'
-        jp      z, mon_g
+        jr      z, mon_g
         cp      'J'
-        jp      z, mon_g
+        jr      z, mon_g
         cp      'F'
-        jp      z, mon_f
+        jr      z, mon_f
         cp      'H'
-        jp      z, mon_h
+        jr      z, mon_h
         ld      hl, msg_monq
         call    C_PRTMSG
-        jp      mon_loop
+        jr      mon_loop
 mon_r:
         inc     hl
         call    mon_name                ; -> NAMEBUF, carry = no name
-        jp      c, mon_q
+        jr      c, mon_q
         call    fr_load_byname
-        jp      c, mon_q
+        jr      c, mon_q
         xor     a
         ld      (ARGBUF), a             ; empty arguments
         ld      hl, (fr_ptr)
         ld      de, ARGBUF
         call    svc_exec_addr           ; launch (RET -> kern_return)
-        jp      mon_loop                ; (safe fallback)
+        jr      mon_loop                ; (safe fallback)
 mon_g:
         inc     hl
         call    mon_hex                 ; -> DE = address, HL = args text
-        jp      c, mon_q
+        jr      c, mon_q
         ex      de, hl                  ; HL = address, DE = args text
         call    svc_exec_addr           ; arg_build parses the text
-        jp      mon_loop                ; (safe fallback)
+        jr      mon_loop                ; (safe fallback)
 mon_f:
         call    front_load
-        jp      c, mon_q
+        jr      c, mon_q
         call    front_evict_emm         ; refresh the golden copy
         ld      hl, kern_front_failed
         push    hl
@@ -360,7 +369,7 @@ mon_f:
 mon_h:
         ld      hl, msg_monhelp
         call    C_PRTMSG
-        jp      mon_loop
+        jr      mon_loop
 mon_q:
         ld      hl, msg_monq
         call    C_PRTMSG

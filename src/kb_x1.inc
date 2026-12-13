@@ -30,19 +30,11 @@
 ;   preserves bc.
 kb_raw:
         push    bc
-        ld      bc, PPIB
-ik_w1:
-        in      a, (c)
-        and     040h
-        jr      nz, ik_w1               ; wait while write-busy
+        call    tp_waitwr               ; wait while write-busy
         ld      bc, SUBCPU
         ld      a, 0e6h                 ; e6 = key input command
         out     (c), a
-        ld      bc, PPIB
-ik_w2:
-        in      a, (c)
-        and     040h
-        jr      nz, ik_w2
+        call    tp_waitwr
         call    ik_read                 ; function-key byte (discard)
         call    ik_read                 ; ASCII byte -> a
         pop     bc

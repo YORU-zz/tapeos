@@ -25,16 +25,28 @@
 
 ; ---------------------------------------------------------------
 ; i_shlsvc: IOCS 33 SHLSVC - register the front's table.
-;   HL = table address (>= 51 bytes), A = offered version,
-;   B = entry capacity. -> carry clear: filled. carry set:
-;   version/capacity mismatch (table untouched).
+;   HL = table address, A = requested version (the oldest
+;   table version the caller needs), B = entry capacity.
+;   -> carry clear: filled with min(B, SVC_NENT) entries.
+;   carry set: request newer than this core, or capacity
+;   below the v3 floor of 17 (table untouched). Roadmap
+;   110 relaxed the old exact-match contract so that a
+;   version bump no longer breaks older consumers (the
+;   front and TSCM register v3/17 and keep working).
 ; ---------------------------------------------------------------
 i_shlsvc:
-        cp      SVC_VERSION             ; offered version must be 1
-        jr      nz, shl_bad
+        or      a
+        jr      z, shl_bad
+        cp      SVC_VERSION + 1
+        jr      nc, shl_bad             ; newer than this core
         ld      a, b                    ; capacity
-        cp      SVC_NENT                ; must hold all entries
-        jr      c, shl_bad
+        cp      17
+        jr      c, shl_bad              ; below the v3 floor
+        cp      SVC_NENT + 1
+        jr      c, shl_cap
+        ld      b, SVC_NENT             ; fill at most all entries
+shl_cap:
+        push    bc
         ; header: "SS", version
         ld      (hl), 'S'
         inc     hl
@@ -44,7 +56,7 @@ i_shlsvc:
         inc     hl
         ; fill the entries from the address list
         ld      de, svc_addr_list
-        ld      b, SVC_NENT
+        pop     bc
 shl_fill:
         ld      (hl), 0C3h              ; JP
         inc     hl
@@ -105,7 +117,19 @@ svc_addr_list:
         dw      i_stub                  ; 15: single image: the front
                                         ; calls C_TDAT directly
         ENDIF
+        IF      DEFINED TARGET_MZ80K
+        dw      i_stub                  ; 16-18: no scheduler /
+        dw      i_stub                  ; streaming consumer on
+        dw      i_stub                  ; the 80K single image and
+                                        ; its 8 KB body zone
+                                        ; cannot hold them (see
+                                        ; fs_core.inc header);
+                                        ; defined failure
+        ELSE
         dw      sched_entry             ; 16: cooperative scheduler (161)
+        dw      fw_alloc_core           ; 17: streaming allocation (110)
+        dw      fw_commit_core          ; 18: streaming commit (110)
+        ENDIF
 
 ; ---------------------------------------------------------------
 ; svc_exec_addr: launch a routine with arguments (entry 0).
@@ -238,7 +262,12 @@ svc_mm_find:
 ; svc_bad: the registration failed (version/capacity
 ; mismatch). Print the explicit error and halt: the front
 ; cannot run against a core whose services it does not know.
+; Single-image builds only: in the separated build the
+; front returns to the nucleus, whose kern_front_failed
+; (frontload*.inc) prints the same text, so this block is
+; unreachable there (roadmap 110 nucleus shrink).
 ; ---------------------------------------------------------------
+        IF      NOT DEFINED FRONT_SEPARATE
 svc_bad:
         ld      hl, msg_svcbad
         call    C_PRTMSG
@@ -246,6 +275,7 @@ svc_bad:
         halt
 msg_svcbad:
         db      "SVC MISMATCH", 13, 10, 0
+        ENDIF
 
 ; ---------------------------------------------------------------
 ; arg_build: hl = args text (NUL-terminated, the remainder of

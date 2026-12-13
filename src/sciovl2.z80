@@ -48,6 +48,21 @@ RNGSAVE equ     LINEBUF                 ; stub's RANGETAB save area
 OUTBUF  equ     MACEXP                  ; 256-byte write staging
 CMPBUF  equ     capstk + 256            ; editor line compose area
 
+; Kernel shell services (roadmap 110 TOSW): the write
+; goes through SVC_FS_ALLOC / SVC_FS_COMMIT (entries
+; 17/18), so FS1 media are written by the nucleus.
+; Shared cells are the X1 separated build's fixed
+; addresses (spec 11); the 60-byte service table lands
+; in DIRBUF (dead while writing: the kernel keeps its
+; own directory buffer) and only the two entry targets
+; are extracted and kept (the TSCM sched_ensure shape).
+C_SHLSVC equ    0e463h                  ; IOCS 33 SHLSVC
+K_NAMEBUF equ   0e358h                  ; 10-byte padded name
+K_CURDRV equ    0e904h                  ; 0 = FD
+K_FWLEN  equ    0e909h                  ; exact length (COMMIT)
+K_FWSEC  equ    0e90bh                  ; sectors to reserve
+K_FWLOAD equ    0e920h                  ; recorded load address
+
         jp      ovl2_init               ; +0
         jp      ovl2_exec               ; +3
         jp      rng_item                ; +6
@@ -439,35 +454,26 @@ op7_body:
         jp      sync_ret
 
 ; ============================================================
-; File writing.  Legacy media only (FS1 writes are
-; refused with E_FILE, like SCC's save_file); an
-; existing entry is freed and the new content always
-; appends at the directory's next-free record (the
-; rewrite producer reads the old image while writing,
-; so in-place reuse is impossible there, and one
-; policy serves both).  Content comes from a producer
-; (prod_get): mode 0 streams the current source
-; through the reader (a copy), mode 1 streams a
-; line-replaced image (rewrite_line).  Output is
-; staged through OUTBUF (the base's MACEXP buffer:
-; macro expansion is a parse-time activity, so the
-; buffer is dead whenever a write can run -- unlike
-; capstk, which holds the live swap stub while a
-; swap is in flight).
+; File writing (roadmap 110 TOSW).  The producer streams
+; the new image sector by sector into an extent reserved
+; by SVC_FS_ALLOC and confirmed by SVC_FS_COMMIT.  The line
+; rewrite allocates no-reuse: the old entry and its data
+; stay readable until COMMIT frees them, so the producer
+; can read the old image while writing (in-place reuse
+; is impossible there); /w allocates plain (see
+; wf_write).  On legacy media a fresh extent appends at
+; next-free, on FS1 it is first-fit from the free index;
+; a blank medium is formatted FS1 and a read-only FS1
+; medium (mode 2) is refused by the kernel.
+; Content comes from a producer (prod_get): mode 0
+; streams the current source through the reader (a
+; copy), mode 1 streams a line-replaced image
+; (rewrite_line).  Output is staged through OUTBUF (the
+; base's MACEXP buffer: macro expansion is a parse-time
+; activity, so the buffer is dead whenever a write can
+; run -- unlike capstk, which holds the live swap stub
+; while a swap is in flight).
 ; ============================================================
-
-find_free2:                             ; -> HL = entry / carry
-        ld      hl, DIRBUF + 16
-        ld      b, 15
-ff2_lp:
-        ld      a, (hl)
-        or      a
-        ret     z
-        ld      de, 16
-        add     hl, de
-        djnz    ff2_lp
-        scf
-        ret
 
 out_flush:
         ld      de, (wf_rec)
@@ -545,51 +551,71 @@ pg_1adv:
         jr      prod_get
 
 ; wf_write: write (wf_size) producer bytes to the file
-; named by the 10-byte field at wf_name, always
-; appending at next-free.  Errors land in err;
-; (wf_rec0) = the start record written.
+; named by the 10-byte field at wf_name.  The exact
+; length is known up front in both modes, so the
+; reservation asks for exactly ceil(wf_size / 256)
+; sectors (one for an empty image, whose COMMIT length
+; is 0): an ALLOC failure then leaves the medium
+; untouched, where a reserve-max (fw_sec = 0) allocation
+; that turns out too small could not be aborted -- there
+; is no abort entry, and streaming past the reservation
+; would overwrite neighbouring files.  (wf_noreuse)
+; selects the ALLOC mode: rewrite_line
+; sets it (the target is the source being read), /w
+; clears it (srcsave2 already made a same-name save a
+; no-op, so the target extent is never the one being
+; read and plain reuse-or-allocate is safe -- and it
+; sidesteps the nucleus freeing stale old-entry cells
+; at COMMIT when a no-reuse ALLOC found no old file).
+; Errors land in err (every failure collapses to E_FILE: the service
+; reports carry only, so the old E_BIG disk-full
+; distinction is lost); (wf_rec0) = the start record
+; written, for rewrite_line's adoption of the new image.
+; Between ALLOC and COMMIT no other FS service is called
+; and the kernel NAMEBUF/fw_* cells are left alone except
+; fw_len/fw_load, which COMMIT reads.
 wf_write:
-        call    dir_begin
-        ld      a, E_FILE
-        jp      c, err
-        ld      a, (fs_mode)
-        and     1
-        ld      a, E_FILE
-        jp      nz, err                 ; FS1: refused
+        ld      hl, wf_name
+        ld      de, K_NAMEBUF
+        ld      bc, 10
+        ldir
+        xor     a
+        ld      (K_CURDRV), a           ; FD fixed
         ld      hl, (wf_size)           ; records needed
         ld      de, 255
         add     hl, de
         ld      l, h
         ld      h, 0
+        ld      a, h
+        or      l
+        jr      nz, wf_secok
+        inc     hl                      ; empty: reserve one
+wf_secok:
         ld      (wf_need), hl
-        ld      hl, wf_name
-        ld      (find_name), hl
-        call    find_entry
-        jr      c, wf_new
-        ld      (wf_entry), hl
-        ld      (hl), 0                 ; free the old entry;
-wf_new:                                 ; the new image always
-        call    find_free2              ; appends at next-free
-        ld      a, E_FILE
-        jp      c, err                  ; directory full
-        ld      (wf_entry), hl
-wf_alloc:
-        ld      hl, (DIRBUF + 6)        ; next free record
-        ld      (wf_rec), hl
+        ld      (K_FWSEC), hl
+        ld      hl, 08000h              ; sources load at ORIGIN
+        ld      (K_FWLOAD), hl
+        ld      hl, DIRBUF              ; 60-byte table scratch
+        ld      a, 4                    ; table version 4
+        ld      b, 19                   ; entry capacity
+        call    C_SHLSVC
+        jr      c, wf_err
+        ld      hl, (DIRBUF + 3 + 3 * 17 + 1)
+        ld      (wf_alloc_fn), hl
+        ld      hl, (DIRBUF + 3 + 3 * 18 + 1)
+        ld      (wf_commit_fn), hl
+        ld      a, (wf_noreuse)         ; 1 = no-reuse
+        ld      hl, (wf_alloc_fn)
+        call    wf_jp                   ; SVC_FS_ALLOC
+        jr      c, wf_err
+        ld      (wf_rec), hl            ; HL = start record,
+        ld      (wf_rec0), hl           ; DE = sectors reserved
+        ex      de, hl
         ld      de, (wf_need)
-        add     hl, de
-        ld      de, FDMAXREC
         or      a
         sbc     hl, de
-        ld      a, E_BIG
-        jp      nc, err                 ; disk full
-        ld      hl, (wf_rec)
-        ld      de, (wf_need)
-        add     hl, de
-        ld      (DIRBUF + 6), hl        ; advance next-free
-wf_stream:
-        ld      hl, (wf_rec)
-        ld      (wf_rec0), hl
+        jr      c, wf_err               ; reserved < needed:
+                                        ; never stream past it
         ld      hl, OUTBUF
         ld      (wf_ptr), hl
 ws_lp:
@@ -602,35 +628,21 @@ ws_flush:
         ld      de, OUTBUF
         or      a
         sbc     hl, de
-        jr      z, ws_dir
+        jr      z, ws_commit
         call    out_flush               ; the partial record
-ws_dir:
-        ld      hl, (wf_entry)
-        ld      de, wf_name
-        ld      b, 10
-ws_nm:
-        ld      a, (de)
-        ld      (hl), a
-        inc     hl
-        inc     de
-        djnz    ws_nm
-        ld      de, (wf_rec0)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        inc     hl
-        ld      de, (wf_size)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        inc     hl
-        ld      de, 08000h              ; sources load at ORIGIN
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        ld      de, DIRREC
-        ld      hl, DIRBUF
-        jp      C_DWRITE
+ws_commit:
+        ld      hl, (wf_size)
+        ld      (K_FWLEN), hl
+        ld      hl, 08000h
+        ld      (K_FWLOAD), hl
+        ld      hl, (wf_commit_fn)
+        call    wf_jp                   ; SVC_FS_COMMIT
+        ret     nc
+wf_err:
+        ld      a, E_FILE
+        jp      err
+wf_jp:
+        jp      (hl)
 
 ; ============================================================
 ; rewrite_line: replace source line (rw_line) with the
@@ -710,10 +722,9 @@ rw_nk:
         ld      de, wf_name             ; the source's name
         ld      bc, 11
         ldir
-        xor     a
-        ld      (wf_reuse), a           ; always append
         ld      a, 1
         ld      (wf_mode), a
+        ld      (wf_noreuse), a         ; target = the source
         ld      hl, (rw_ol)
         ld      (rw_cnt), hl            ; producer phase 0
         xor     a
@@ -879,7 +890,7 @@ op10_body:
         jp      sync_ret
 
 ; srcsave2: HL = a raw file name -> write the current
-; source there (the save_file policy).  Saving under the
+; source there (through wf_write).  Saving under the
 ; source's own name is a no-op success.  Returns HL = 0,
 ; carry set when there is no source; errors land in err.
 srcsave2:
@@ -903,10 +914,9 @@ ss_cmp:
 ss_go:
         ld      hl, (main_size)
         ld      (wf_size), hl
-        ld      a, 1
-        ld      (wf_reuse), a
         xor     a
         ld      (wf_mode), a
+        ld      (wf_noreuse), a         ; target != source
         ld      hl, 0
         call    sr_seek2
         call    wf_write
@@ -1048,6 +1058,13 @@ msg_ok:
 msg_nosrc:
         db      "NO SOURCE", 0
 
+; Overlay variables: the whole mutable block lives at
+; 0ce60h..0cf00h (the swap stub saves/restores it around
+; a swap; see swstub.z80 and the build canary on i2_tgt).
+; The TOSW write stub shrank the code below that window,
+; so pad up to it -- the freed bytes stay as headroom
+; inside the 1,792-byte frame, not as a smaller image.
+        ds      0ce60h - $
 i2_tgt: dw      0
 i2_ssp: dw      0
 i2_err: db      0
@@ -1073,8 +1090,6 @@ sl_dst2:
         dw      0
 wf_name:
         ds      11
-wf_entry:
-        dw      0
 wf_rec: dw      0
 wf_rec0:
         dw      0
@@ -1086,8 +1101,12 @@ wf_ptr: dw      0
 o23_sk: db      0
 wf_mode:
         db      0
-wf_reuse:
+wf_noreuse:
         db      0
+wf_alloc_fn:
+        dw      0
+wf_commit_fn:
+        dw      0
 rw_line:
         dw      0
 rw_ol:  dw      0

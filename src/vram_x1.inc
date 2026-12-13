@@ -47,6 +47,5 @@ wr_att2:
 wr_cell:
         call    wr_chr2
         ld      a, (cur_attr)
-        call    wr_att2
-        ret
+        jr      wr_att2
 

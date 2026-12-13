@@ -15,9 +15,16 @@ cur_y:
         ENDIF
 cur_attr:
         db      07h
+; Roadmap 110 nucleus shrink: dump_ptr / scm_args /
+; tp_named / sv_* / ri_savdrv are front-only cells (their
+; only users are cmd_core / cmd_tape / cmd_media and
+; parse_tname_d); the front image carries its own copy of
+; this file, so the nucleus omits them.
+        IF      NOT DEFINED NUCLEUS
 dump_ptr:
         dw      LOADADDR
 scm_args:       dw      0               ; L command argument text (87)
+        ENDIF
 sc_src:
         dw      0
 sc_dst:
@@ -34,6 +41,7 @@ tp_zcnt:
         db      0
 tp_cksum:
         dw      0
+        IF      NOT DEFINED NUCLEUS
 tp_named:
         db      0
 sv_addr:
@@ -46,6 +54,7 @@ sv_name:
         db      "TAPEOS"
 sv_ext:
         db      "Sys"
+        ENDIF
 kb_tmp:
         db      0
 fd_rec:
@@ -111,8 +120,10 @@ fs_expblk:      db      8
 fs_dstart:      dw      0
 fs_idxrec:      dw      0
 fw_eblk:        db      0
+        IF      NOT DEFINED NUCLEUS
 ri_savdrv:
         db      0
+        ENDIF
 dir_magic:
         db      "TOSD"
 idx_magic:      db      "TOSF"
@@ -122,6 +133,8 @@ fw_addr:
 fw_len:
         dw      0
 fw_sec:
+        dw      0
+fw_load:
         dw      0
         ENDIF
 fw_start:

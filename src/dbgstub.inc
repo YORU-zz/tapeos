@@ -404,7 +404,6 @@ dcap_ret:
 dcap_done:
         xor     a
         ld      (DBG_RUNF), a
-        jp      dbg_stopped
 
 ; ---------------------------------------------------------------
 ; dbg_stopped: report a stop (reason + registers) and fall
@@ -442,7 +441,6 @@ ds_nobp:
         ld      (DBG_MB_FLAG), a
 ds_loc: xor     a
         ld      (DBG_RSN), a
-        jp      dbg_prompt
 
 ; ---------------------------------------------------------------
 ; dbg_prompt / line input. One shared executor serves the
@@ -467,7 +465,7 @@ dbg_prompt:
 dp_poll:
         ld      a, (DBG_MB_FLAG)
         cp      1
-        jp      z, dp_remote
+        jr      z, dp_remote
         call    kb_pop
         jr      nc, dp_ring
         call    kb_raw
@@ -530,7 +528,7 @@ dp_enter:
         xor     a
         ld      (DBG_SRC), a
         call    dbg_exec
-        jp      dbg_prompt
+        jr      dbg_prompt
 dp_remote:
         ld      hl, DBG_MB_LINE
         ld      de, LINEBUF
@@ -572,9 +570,9 @@ dbg_exec:
         ld      a, (LINEBUF)            ; must not wipe MB_OUT
         call    upcase
         cp      'D'
-        jp      z, dbg_c_d
+        jr      z, dbg_c_d
         cp      'M'
-        jp      z, dbg_c_m
+        jr      z, dbg_c_m
         cp      'R'
         jp      z, dbg_c_r
         cp      'B'
@@ -593,14 +591,11 @@ dbg_exec:
         call    dbg_putc
         call    dbg_crlf
 dbg_exec_ret:
-        call    dbg_cap_off
-        ret
+        jp      dbg_cap_off
 
 ; D [addr]: dump 128 bytes.
 dbg_c_d:
-        ld      hl, LINEBUF+1
-        call    skip_sp
-        call    parse_hex
+        call    dbg_arg_hex
         jr      c, dd_def
         ld      (DBG_DPTR), de
 dd_def: ld      hl, (DBG_DPTR)
@@ -637,13 +632,11 @@ dd_ch:  call    dbg_putc
         pop     bc
         djnz    dd_line
         ld      (DBG_DPTR), hl
-        jp      dbg_exec_ret
+        jr      dbg_exec_ret
 
 ; M addr b..: deposit bytes.
 dbg_c_m:
-        ld      hl, LINEBUF+1
-        call    skip_sp
-        call    parse_hex
+        call    dbg_arg_hex
         jr      c, dbg_bad
         ld      (DBG_TMPW), de
 dgm_lp: call    skip_sp
@@ -660,12 +653,12 @@ dgm_lp: call    skip_sp
 dgm_done:
         ld      hl, dbg_msg_ok
         call    dbg_puts
-        jp      dbg_exec_ret
+        jr      dbg_exec_ret
 dbg_bad:
         ld      a, '?'
         call    dbg_putc
         call    dbg_crlf
-        jp      dbg_exec_ret
+        jr      dbg_exec_ret
 
 ; R: register display.
 dbg_c_r:
@@ -715,8 +708,7 @@ dbg_regs:
         call    dbg_puts
         ld      a, (DBG_SV+24)
         call    dbg_hex8
-        call    dbg_crlf
-        ret
+        jp      dbg_crlf
 ; dbg_pf: print "LABEL" + hex16(de) + ' '. hl = label.
 dbg_pf:
         push    de
@@ -724,14 +716,11 @@ dbg_pf:
         pop     hl
         call    dbg_hex16
         ld      a, ' '
-        call    dbg_putc
-        ret
+        jp      dbg_putc
 
 ; B [addr]: set / clear the breakpoint.
 dbg_c_b:
-        ld      hl, LINEBUF+1
-        call    skip_sp
-        call    parse_hex
+        call    dbg_arg_hex
         jr      c, db_clear
         push    de
         call    db_restore              ; unpatch any old one
@@ -774,9 +763,7 @@ db_restore:
 ; IFF2 forced on so a fresh run is always ESC-breakable.
 ; Without an address, G means C.
 dbg_c_g:
-        ld      hl, LINEBUF+1
-        call    skip_sp
-        call    parse_hex
+        call    dbg_arg_hex
         jr      c, dbg_c_c
         ld      (DBG_SV+12), de         ; PC = addr
         ld      hl, STACKTOP-2
@@ -796,7 +783,7 @@ dbg_c_g:
         call    front_evict             ; save the front (RAMDISK tier,
                                         ; if intact) before the target runs
         ENDIF
-        jp      dbg_resume
+        jr      dbg_resume
 ; C: continue from the captured PC.
 dbg_c_c:
         ld      hl, dbg_msg_cont
@@ -804,7 +791,6 @@ dbg_c_c:
         ld      hl, (DBG_SV+12)
         call    dbg_hex16
         call    dbg_crlf
-        jp      dbg_resume
 
 ; dbg_resume: restore everything and RETI into the target.
 ; The attention vector is armed first and the target always
@@ -897,6 +883,15 @@ dbg_c_help:
         call    dbg_puts
         jp      dbg_exec_ret
 
+; dbg_arg_hex: parse the first hex argument of the stub
+; command line -> de, carry set if none (as parse_hex).
+; (Roadmap 110 nucleus shrink: the 9-byte sequence at the
+; D / M / B / G handlers, shared.)
+dbg_arg_hex:
+        ld      hl, LINEBUF+1
+        call    skip_sp
+        jp      parse_hex
+
 ; ---------------------------------------------------------------
 ; Output: dbg_putc writes to the console (IOCS CONOUT) and,
 ; while capture is on, appends to MB_OUT. Preserves all
@@ -937,7 +932,7 @@ dbg_crlf:
         ld      a, 0dh
         call    dbg_putc
         ld      a, 0ah
-        jp      dbg_putc
+        jr      dbg_putc
 dbg_cap_on:
         xor     a
         ld      (DBG_MB_OLEN), a
@@ -952,7 +947,6 @@ dbg_hex16:
         ld      a, h
         call    dbg_hex8
         ld      a, l
-        jp      dbg_hex8
 dbg_hex8:
         push    af
         rrca
@@ -967,7 +961,7 @@ dbg_hnib:
         jr      c, dhn_n
         add     a, 007h
 dhn_n:  add     a, 030h
-        jp      dbg_putc
+        jr      dbg_putc
 
 ; ---------------------------------------------------------------
 ; Strings

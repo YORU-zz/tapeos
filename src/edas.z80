@@ -50,6 +50,32 @@
 ; identifiers are upper-cased while scanning); string and
 ; character literals keep their case. See README (M6) for the
 ; supported instruction set and the documented limitations.
+;
+; File layer editions: the standard edition carries the
+; local FS1 layer; the TOSR edition (EDAS_TOSR, RELOC
+; support) cannot fit that layer under the 9216-byte cap
+; alongside RELOC, so on the separated-build machines
+; (X1 / PC-8801 / MZ-80B) it reaches FS1 through the
+; resident kernel's shell services instead (TOSW,
+; roadmap 110 - see the file-layer section). The MZ-80K
+; TOSR edition is a single-image build whose shared
+; cells have no fixed address, so it alone keeps the
+; pre-FS1 legacy layer (EDAS_MZ80K, defined by its
+; master src/edasr_mz80k.z80).
+
+; ---- edition flags ----
+        IF      DEFINED EDAS_TOSR
+ED_TOSR_F       equ     1
+        ELSE
+ED_TOSR_F       equ     0
+        ENDIF
+        IF      DEFINED EDAS_MZ80K
+ED_MZ80K_F      equ     1
+        ELSE
+ED_MZ80K_F      equ     0
+        ENDIF
+ED_TOSW_F       equ     ED_TOSR_F * (1 - ED_MZ80K_F)
+ED_LEGACY_F     equ     ED_TOSR_F - ED_TOSW_F
 
 ; ---- IOCS table (3 bytes per entry) ----
 ; The table address is this program's one machine-dependent
@@ -83,6 +109,7 @@ C_RREAD         equ     IOCS_BASE + 3 * 24
 C_RWRITE        equ     IOCS_BASE + 3 * 25
 C_RINIT         equ     IOCS_BASE + 3 * 26
 C_MINFO         equ     IOCS_BASE + 3 * 31
+C_SHLSVC        equ     IOCS_BASE + 3 * 33
 
 ; ---- fixed work areas (RAM only, not part of the binary) ----
 EDIRBUF         equ     06400h          ; TOSD directory sector
@@ -117,6 +144,37 @@ DIRREC          equ     32              ; FD directory record
 FDMAXREC        equ     1280            ; FD records (320 KB)
 RDDATA0         equ     1               ; RAMDISK data from block 1
 FDDATA0         equ     48              ; FD data from record 48
+
+        IF      ED_TOSW_F
+; TOSW shared cells (spec 11, separated builds): the
+; kernel NAMEBUF and FRONT_CELL (cur_drv +4, dirblk +5,
+; fs_nblk +6, fw_addr +7, fw_len +9, fw_sec +11;
+; fw_load +32 on X1, +13 on PC-8801 / MZ-80B). dirblk
+; and fs_nblk take the names the local FS1 layer keeps
+; as variables, so the F listing code is shared.
+        IF      DEFINED EDAS_MZ
+K_NAMEBUF       equ     0c358h
+K_FRONT         equ     0cc40h
+K_FWLOAD_OFF    equ     13
+        ELSE
+K_NAMEBUF       equ     0e358h
+        IF      DEFINED EDAS_PC88
+K_FRONT         equ     0e46ch
+K_FWLOAD_OFF    equ     13
+        ELSE
+K_FRONT         equ     0e900h
+K_FWLOAD_OFF    equ     32
+        ENDIF
+        ENDIF
+K_CURDRV        equ     K_FRONT + 4
+dirblk          equ     K_FRONT + 5
+fs_nblk         equ     K_FRONT + 6
+K_FWADDR        equ     K_FRONT + 7
+K_FWLEN         equ     K_FRONT + 9
+K_FWSEC         equ     K_FRONT + 11
+K_FWLOAD        equ     K_FRONT + K_FWLOAD_OFF
+SVC_TABLE       equ     EIDXBUF         ; 60B table scratch
+        ENDIF
 
 ; operand types produced by parse_op
 OT_NONE         equ     0
@@ -864,6 +922,187 @@ ec_edit:
         call    prt
         jp      ed_loop
 
+        IF      ED_TOSW_F
+; ---------------------------------------------------------------
+; File layer (TOSW, roadmap 110): the TOSR edition on a
+; separated-build machine (X1 / PC-8801 / MZ-80B) saves
+; and reads through the resident kernel's shell services
+; (spec 11) instead of a local layer - SVC_FS_WRITE
+; (entry 4) allocates and writes in one call (FS1
+; first-fit, legacy-medium append, blank-medium FS1
+; formatting and read-only-medium refusal are the
+; kernel's), and SVC_FS_BEGIN (2) / SVC_FS_FIND (7) /
+; SVC_FS_DIR (3) / SVC_FS_PTRS (8) page over every
+; directory block, so R and F see all 127 FD entries
+; (31 on the RAMDISK) and a file B/W writes past the
+; first 15 entries reads back. The service table (60
+; bytes: header + 19 entries, registered as version 4 /
+; capacity 19) lives in the EIDXBUF scratch sector
+; (06500h, otherwise unused by this edition); the entry
+; addresses are extracted once and kept in svc_fn_*.
+; EDAS's own drive selection (ed_drv) is synced into
+; the kernel cur_drv cell before each operation, so the
+; shell's current drive follows EDAS's last file
+; operation. Data sectors are still read directly
+; (blk_read); only directory work moved to the kernel.
+; The MZ-80K TOSR edition (single image, shared cells
+; at no fixed address) keeps the legacy layer below.
+; ---------------------------------------------------------------
+
+; blk_read: de = record/block, hl = buffer.
+;   -> carry set on error. Register behaviour as IOCS.
+blk_read:
+        ld      a, (ed_drv)
+        or      a
+        jp      z, C_DREAD
+        jp      C_RREAD
+
+; svc_ensure: register the service table once (version
+; 4, capacity 19) and extract the BEGIN / DIR /
+; FS_WRITE / FIND / PTRS entry addresses. Carry set =
+; no suitable kernel resident.
+svc_ensure:
+        ld      a, (svc_ready)
+        or      a
+        ret     nz
+        ld      hl, SVC_TABLE
+        ld      a, 4                    ; table version 4
+        ld      b, 19                   ; entry capacity
+        call    C_SHLSVC
+        ret     c
+        ld      hl, (SVC_TABLE + 3 + 3 * 2 + 1)
+        ld      (svc_fn_begin), hl      ; entry 2: BEGIN
+        ld      hl, (SVC_TABLE + 3 + 3 * 3 + 1)
+        ld      (svc_fn_dir), hl        ; entry 3: DIR
+        ld      hl, (SVC_TABLE + 3 + 3 * 4 + 1)
+        ld      (svc_fn_write), hl      ; entry 4: FS_WRITE
+        ld      hl, (SVC_TABLE + 3 + 3 * 7 + 1)
+        ld      (svc_fn_find), hl       ; entry 7: FIND
+        ld      hl, (SVC_TABLE + 3 + 3 * 8 + 1)
+        ld      (svc_fn_ptrs), hl       ; entry 8: PTRS
+        ld      a, 1
+        ld      (svc_ready), a
+        or      a                       ; carry clear
+        ret
+
+; svc_sync: ensure + sync ed_drv into the kernel cell.
+svc_sync:
+        call    svc_ensure
+        ret     c
+        ld      a, (ed_drv)
+        ld      (K_CURDRV), a
+        or      a
+        ret
+
+; svc_prep: svc_sync + copy ed_namebuf into the kernel
+; NAMEBUF. Carry set = registration failed.
+svc_prep:
+        call    svc_sync
+        ret     c
+        ld      hl, ed_namebuf
+        ld      de, K_NAMEBUF
+        ld      bc, 10
+        ldir
+        or      a
+        ret
+
+; svc_dispatch: call the kernel entry at hl (the entry's
+; RET returns to svc_dispatch's caller).
+svc_dispatch:
+        jp      (hl)
+
+; fs_begin: establish the kernel layer state for ed_drv
+; (kernel DIRBUF = header, fs_nblk set). Carry set = no
+; readable TOSD directory. Same contract as the local
+; FS1 layer's fs_begin, so R / F are shared code.
+fs_begin:
+        call    svc_sync
+        ret     c
+        ld      hl, (svc_fn_begin)
+        jp      (hl)
+
+; find_entry: ed_namebuf vs the directory entries, all
+; blocks. -> hl = entry address (in the kernel DIRBUF,
+; (dirblk) = its block), carry clear; or carry set.
+find_entry:
+        call    svc_prep
+        ret     c
+        ld      hl, (svc_fn_find)
+        jp      (hl)
+
+; dir_load_n: kernel DIRBUF <- directory block (dirblk)
+; of the drive fs_begin established (the F listing).
+dir_load_n:
+        call    svc_ensure
+        ret     c
+        ld      hl, (svc_fn_dir)
+        jp      (hl)
+
+; fe_ptrs: hl = first entry of the block in the kernel
+; DIRBUF, b = its count (block 0 has the 16-byte header).
+fe_ptrs:
+        call    svc_ensure
+        ret     c
+        ld      hl, (svc_fn_ptrs)
+        jp      (hl)
+
+; fe_adv: advance (dirblk) to the next directory block.
+; -> carry set when no block remains.
+fe_adv:
+        ld      a, (dirblk)
+        inc     a
+        ld      (dirblk), a
+        ld      hl, fs_nblk
+        cp      (hl)                    ; dirblk - fs_nblk
+        ccf                             ; carry iff no block remains
+        ret
+
+; write_file: write (wf_len) bytes from (wf_src) as file
+; ed_namebuf with load address (wf_load) on the current
+; drive, through SVC_FS_WRITE. Length 0 writes an empty
+; file (an empty B assembly). carry set on any failure
+; (the kernel reports directory/disk full, read-only
+; medium, drive not ready and I/O as a bare carry).
+write_file:
+        call    svc_prep
+        ret     c
+        ld      hl, (wf_src)
+        ld      (K_FWADDR), hl
+        ld      hl, (wf_len)
+        ld      (K_FWLEN), hl
+        ; fw_sec = ceil(len / 256); 0 for an empty file
+        ld      a, h
+        or      l
+        jr      z, wf_sec0
+        dec     hl
+        ld      l, h
+        ld      h, 0
+        inc     hl
+        jr      wf_sec_ok
+wf_sec0:
+        ld      hl, 0
+wf_sec_ok:
+        ld      (K_FWSEC), hl
+        ld      hl, (wf_load)
+        ld      (K_FWLOAD), hl
+        ld      hl, (svc_fn_write)
+        jp      svc_dispatch
+
+; service registration state (extracted entry addresses)
+svc_ready:
+        ds      1
+svc_fn_begin:
+        ds      2
+svc_fn_dir:
+        ds      2
+svc_fn_write:
+        ds      2
+svc_fn_find:
+        ds      2
+svc_fn_ptrs:
+        ds      2
+
+        ELSE
         IF      DEFINED EDAS_TOSR
 ; ---------------------------------------------------------------
 ; File layer (EDAS-local, on top of the IOCS block entries).
@@ -1184,12 +1423,15 @@ wf_filled:
 ;       canonicalises)
 ;   2 = FS1 with a damaged index: reads work, writes are
 ;       refused (run REBUILD)
-; The TOSR edition (EDAS_TOSR) keeps the pre-FS1 layer
-; unchanged (see the other branch of this IF): its binary
-; ends just below EDIRBUF and has no room for the index
-; machinery, so on an FS1 disk it behaves as a legacy
-; tool - it sees block 0's entries and its appends fail
-; safe against the pinned +6 pointer.
+; The TOSR edition (EDAS_TOSR) cannot carry this layer
+; alongside RELOC under the 9216-byte cap: on the
+; separated-build machines it uses the TOSW kernel
+; services instead (the first branch of this IF), and
+; the MZ-80K single-image edition keeps the pre-FS1
+; legacy layer (the middle branch) - on an FS1 disk it
+; behaves as a legacy tool, seeing block 0's entries
+; with its appends failing safe against the pinned +6
+; pointer.
 ; ---------------------------------------------------------------
 
 ; blk_read / blk_write: de = record/block, hl = buffer.
@@ -2016,6 +2258,7 @@ wf_filled:
         ret
 
         ENDIF
+        ENDIF
 
 ; ---------------------------------------------------------------
 ; Editor file commands: R / W / F / U
@@ -2110,7 +2353,7 @@ z_dst:          dw      0
 ec_read:
         call    parse_name_a
         jp      c, err_exit
-        IF      DEFINED EDAS_TOSR
+        IF      ED_LEGACY_F
         call    dir_load
         jp      c, err_exit
         call    dir_magic_ok
@@ -2295,7 +2538,7 @@ ew_write:
 
 ; F - list files on the current drive
 ec_files:
-        IF      DEFINED EDAS_TOSR
+        IF      ED_LEGACY_F
         call    dir_load
         jp      c, err_exit
         call    dir_magic_ok
@@ -2314,7 +2557,7 @@ ef_ok:
         ld      hl, msg_rdtag
         call    prt
 ef_list:
-        IF      DEFINED EDAS_TOSR
+        IF      ED_LEGACY_F
         ld      hl, EDIRBUF + 16
         ld      b, 15
         ELSE
@@ -2377,7 +2620,7 @@ ef_next:
         ld      de, 16
         add     hl, de
         djnz    ef_lp
-        IF      !DEFINED EDAS_TOSR
+        IF      ED_LEGACY_F = 0
         call    fe_adv
         jp      nc, ef_blk
         ENDIF
@@ -5552,8 +5795,10 @@ str_iy:
         db      "IY", 0
 str_equ:
         db      "EQU", 0
+        IF      ED_TOSW_F = 0
 dir_magic:
         db      "TOSD"
+        ENDIF
 
 ; ---- shell argument access (roadmap 171; shared reader) ----
         include "src/arglib.inc"
@@ -5697,14 +5942,17 @@ ei_pos:
         dw      0
 ee_pos:
         dw      0
+        IF      ED_TOSW_F = 0
 e_cap:
         dw      0
+        ENDIF
 wf_src:
         dw      0
 wf_len:
         dw      0
 wf_load:
         dw      0
+        IF      ED_TOSW_F = 0
 fw_sec:
         dw      0
 fw_start:
@@ -5730,6 +5978,7 @@ fw_eblk:        db      0
 idx_magic:      db      "TOSF"
         ENDIF
         dw      0
+        ENDIF
 fr_start:
         dw      0
 fr_size:

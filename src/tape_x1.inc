@@ -23,7 +23,10 @@
 ; ---------------------------------------------------------------
 
 ; tp_waitwr: wait until the sub-CPU accepts a command byte
-; (8255 port B bit6 = 0). destroys af, bc
+; (8255 port B bit6 = 0). destroys af, bc. Shared by the
+; keyboard (kb_x1.inc) and serial (serial_x1.inc)
+; transactions too (roadmap 110 nucleus shrink: the same
+; 9-byte poll loop was open-coded at 4 further sites).
 tp_waitwr:
         ld      bc, PPIB
 tpw_w:
@@ -378,8 +381,7 @@ tpw_h:
         xor     a
         call    tp_wset
         ld      a, 70
-        call    tp_delay
-        ret
+        jr      tp_delay
         ENDIF
 
 ; tp_wrbyte: write a (start bit + 8 bits, MSB first).
@@ -467,8 +469,7 @@ tp_wr_leader:
         ld      l, a
         ld      h, 0
         ld      c, 1
-        call    tp_wr_run
-        ret
+        jr      tp_wr_run
 
 ; TWINF (12): write the tape info block. hl = 32-byte info
 ; block; the 2-byte checksum (byte sum, LE) is appended by

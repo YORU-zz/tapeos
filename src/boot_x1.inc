@@ -30,17 +30,14 @@ clr1:
 
         IF      DEFINED FRONT_SEPARATE
         ; --- initialise the shared cells (work RAM, 0E900h) ---
-        ; The 27 shared cells moved out of the image (roadmap
+        ; The shared cells moved out of the image (roadmap
         ; 163-S2) have no image initial values; work RAM is
-        ; undefined at boot. Clear all, then fs_nblk = 1.
+        ; undefined at boot. Clear all (34 bytes: through
+        ; fw_load at +32, roadmap 110; the rd_back group
+        ; at +29..31 is cleared either way), then
+        ; fs_nblk = 1.
         ld      hl, FRONT_CELL
-        IF      DEFINED EMMPOOL
-        ld      b, 32                   ; + rd_base (roadmap 121)
-                                        ; + rd_back / rd_mmstart /
-                                        ; rd_reqback (roadmap 178)
-        ELSE
-        ld      b, 27
-        ENDIF
+        ld      b, 34
         xor     a
 clrc:
         ld      (hl), a

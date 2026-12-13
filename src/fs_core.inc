@@ -71,13 +71,9 @@
 ; with (dirblk) naming it; callers extract fields at once
 ; or save with dir_save_n before loading another block.
 ; ---------------------------------------------------------------
-dir_load_fd:
-        xor     a
-        ld      (dirblk), a
-        ld      de, DIRREC
-        ld      hl, DIRBUF
-        jp      C_DREAD
-
+; (dir_load_fd removed in the roadmap 110 nucleus shrink,
+; 2026-12-13: no caller in any build; the kanji FD path
+; uses svc entry 6, fs_begin_fd.)
 ; dir_load_n: DIRBUF <- directory block (dirblk) of (fs_drv)
 dir_load_n:
         ld      a, (dirblk)
@@ -111,6 +107,29 @@ dir_save_n:
 dsn_rd:
         ld      hl, DIRBUF
         jp      C_RWRITE
+
+; dir_load0: DIRBUF <- directory block 0 of (fs_drv).
+; (Roadmap 110 nucleus shrink: xor a / ld (dirblk), a /
+; call dir_load_n at 4 sites, shared.)
+dir_load0:
+        xor     a
+        ld      (dirblk), a
+        jr      dir_load_n
+
+; dir_advance: (dirblk)++ and compare with (fs_nblk).
+; Carry set = a further directory block exists. Exit
+; a = new (dirblk), b = (fs_nblk), flags as cp b; hl/de
+; preserved. (Roadmap 110 nucleus shrink: the identical
+; 15-byte progression tail of idx_check / find_entry /
+; find_free, shared.)
+dir_advance:
+        ld      a, (fs_nblk)
+        ld      b, a
+        ld      a, (dirblk)
+        inc     a
+        ld      (dirblk), a
+        cp      b
+        ret
 
 ; fs_read / fs_write: one 256-byte block of the current drive.
 ;   de = record (FD) / block (RAMDISK), hl = buffer.
@@ -245,7 +264,7 @@ ffe_put:
         ld      (hl), e
         inc     hl
         ld      (hl), d
-        jp      idx_save
+        jr      idx_save
 ffe_full:
         scf
         ret
@@ -493,14 +512,8 @@ ixc_enx:
         ld      de, 16
         add     hl, de
         djnz    ixc_elp
-        ld      a, (dirblk)
-        inc     a
-        ld      (dirblk), a
-        ld      a, (fs_nblk)
-        ld      b, a
-        ld      a, (dirblk)
-        cp      b
-        jp      c, ixc_blk
+        call    dir_advance
+        jr      c, ixc_blk
         or      a
         ret
 
@@ -619,9 +632,7 @@ di_z3:
         ld      (IDXBUF + 10), hl
         call    idx_save
         ret     c
-        xor     a
-        ld      (dirblk), a
-        call    dir_load_n
+        call    dir_load0
         ld      a, 1
         ld      (fs_mode), a
         ret
@@ -675,14 +686,8 @@ fe_next:
         ld      de, 16
         add     hl, de
         djnz    fe_lp
-        ld      a, (dirblk)
-        inc     a
-        ld      (dirblk), a
-        ld      a, (fs_nblk)
-        ld      b, a
-        ld      a, (dirblk)
-        cp      b
-        jp      c, fe_blk
+        call    dir_advance
+        jr      c, fe_blk
 fe_fail:
         scf
         ret
@@ -703,14 +708,8 @@ ff_lp:
         ld      de, 16
         add     hl, de
         djnz    ff_lp
-        ld      a, (dirblk)
-        inc     a
-        ld      (dirblk), a
-        ld      a, (fs_nblk)
-        ld      b, a
-        ld      a, (dirblk)
-        cp      b
-        jp      c, ff_blk
+        call    dir_advance
+        jr      c, ff_blk
 ff_fail:
         scf
         ret
@@ -720,30 +719,76 @@ ff_ok:
 
 
 ; ---------------------------------------------------------------
-; fw_write_core: the W command's allocation-inclusive write
-; (roadmap 163-S1: moved here from cmd_fdwrite). Service
-; entry SVC_FS_WRITE. Inputs (shared cells, spec 11):
-;   NAMEBUF = file name (10 bytes, space padded)
-;   (fw_addr) = source address, (fw_len) = byte length,
-;   (fw_sec) = sectors needed ((len-1)>>8)+1.
+; Allocation-inclusive file write (roadmap 163-S1 core,
+; roadmap 110 TOSW streaming entries). Service entries:
+;   SVC_FS_WRITE (4): whole-buffer write. Inputs (shared
+;     cells, spec 11): NAMEBUF = name (10B space padded),
+;     (cur_drv) = drive, (fw_addr) = source address,
+;     (fw_len) = byte length (0 allowed: empty file),
+;     (fw_sec) = sectors needed (ceil(len/256)),
+;     (fw_load) = load address recorded in the entry.
+;   SVC_FS_ALLOC (17): reserve an extent for streaming.
+;     Inputs: NAMEBUF, (cur_drv), (fw_sec) = sectors to
+;     reserve (0 = as much as possible), (fw_load), and
+;     A bit0 = no-reuse (always a fresh extent; the old
+;     entry and its data stay readable until COMMIT frees
+;     them - for read-while-rewriting producers). Returns
+;     HL = start record, DE = sectors reserved. The caller
+;     then writes sectors itself (DWRITE/RWRITE by drive)
+;     and calls SVC_FS_COMMIT. Between ALLOC and COMMIT
+;     the caller must not use other FS services nor the
+;     core NAMEBUF/DIRBUF/IDXBUF/fw_* cells (fw_len and
+;     fw_load are read at COMMIT).
+;   SVC_FS_COMMIT (18): (fw_len) = exact byte length
+;     (must fit the reservation). Fills the entry, returns
+;     the unused tail to the free index (FS1) or shrinks
+;     the next-free pointer (legacy fresh allocation), and
+;     frees the old entry/extent of a no-reuse ALLOC.
 ; Establishes the layer state (formatting a blank medium),
-; reuses the existing entry if the new data fits, otherwise
-; allocates afresh (legacy append / FS1 first-fit), writes
-; the blocks, fills the directory entry and flushes.
-; Returns carry clear on success, carry set on any failure
-; (the caller reports it). Never jumps to err_exit.
+; reuses the existing entry if the new data fits (WRITE
+; and plain ALLOC), otherwise allocates afresh (legacy
+; append / FS1 first-fit). Carry set on any failure.
+; MZ-80K single image: ALLOC/COMMIT (entries 17/18) are
+; excluded and point at i_stub (shellsvc.inc). The 80K
+; body zone is 0x1000-0x2FFF (RAMDISK segment 1 starts
+; at 0x3000) and the image had outgrown it, while no
+; streaming consumer targets the 80K - its shared cells
+; have no fixed address in the single image, so EDASR
+; MZ-80K already stays on the legacy layer. WRITE (the
+; shell W command) keeps the full allocation path with
+; fw_op pinned to 0; the ALLOC-only branches (no-reuse,
+; reserve-max, COMMIT) are assembled out.
+; State aliases: the fr_* load-path cells are free while
+; an allocation is open, so the streaming state reuses
+; them instead of growing every machine's data block.
 ; ---------------------------------------------------------------
+fw_op           equ     fr_full         ; 0 write, 1 alloc, 2 alloc no-reuse
+fw_kind         equ     fr_rem          ; 0 reuse, 1 fresh allocation
+fw_rsec         equ     fr_rec          ; sectors reserved (ALLOC)
+fw_oentry       equ     fr_ptr          ; old entry (no-reuse ALLOC)
+fw_osec         equ     fr_size         ; old sectors (no-reuse ALLOC)
+fw_ostart       equ     fr_start        ; old start (no-reuse ALLOC)
+fw_oeblk        equ     fw_newfree      ; old entry block (byte;
+                                        ; fw_cnt is COMMIT scratch)
+
 fw_write_core:
+        xor     a
+        IF      DEFINED TARGET_MZ80K
+        ld      (fw_op), a              ; WRITE only (see header)
+        ELSE
+        jr      fw_opset
+fw_alloc_core:
+        and     1
+        inc     a
+fw_opset:
+        ld      (fw_op), a
+        ENDIF
         call    fs_begin
         jr      nc, fw_have0
         ; MINFO failed: blank medium (no magic) -> format;
         ; a medium with the magic but a broken descriptor
         ; must NOT be silently reformatted.
-        ld      a, (cur_drv)
-        ld      (fs_drv), a
-        xor     a
-        ld      (dirblk), a
-        call    dir_load_n
+        call    dir_load0
         ret     c
         call    dir_magic_ok
         jp      nc, fw_fail            ; magic present: broken
@@ -751,9 +796,20 @@ fw_write_core:
         ret     c
 fw_have0:
         call    find_entry
-        jr      c, fw_alloc
+        jr      nc, fw_found
+        IF      NOT DEFINED TARGET_MZ80K
+        ld      a, (fw_op)              ; no old file: a no-reuse
+        cp      2                       ; ALLOC degrades to plain
+        jp      nz, fw_allocpath        ; (nothing to keep/free)
+        ld      a, 1
+        ld      (fw_op), a
+        ENDIF
+        jp      fw_allocpath
+fw_found:
         ; existing file: reuse its space if the new data fits
         ld      (fw_entry), hl
+        ld      a, (dirblk)
+        ld      (fw_eblk), a
         ld      a, (fs_mode)
         cp      2
         jp      z, fw_fail             ; FS1 read-only medium:
@@ -777,49 +833,67 @@ fw_have0:
 fw_oldsec0:
         ld      de, 0
 fw_cmpsec:
+        IF      NOT DEFINED TARGET_MZ80K
+        ld      a, (fw_op)
+        cp      2
+        jr      z, fw_noreuse
+        call    fw_resmax               ; ALLOC reserve-max never
+        jr      c, fw_nofit             ; reuses: largest extent
+                                        ; may be elsewhere
+        ENDIF
+fw_cmp2:
         ld      hl, (fw_sec)
         or      a
         sbc     hl, de                  ; newsec - oldsec
         jr      c, fw_reuse
         jr      z, fw_reuse
-        ; does not fit: register the old extent with the
-        ; index (FS1; on a full index it leaks until REBUILD,
-        ; as the entry is still freed), free the entry, and
-        ; allocate afresh. (fs_mode = 2 was refused above.)
+fw_nofit:
+        ; does not fit (or reserve-max): register the old
+        ; extent with the index (FS1; on a full index it
+        ; leaks until REBUILD, as the entry is still
+        ; freed), free the entry, and allocate afresh.
+        ; (fs_mode = 2 was refused above.)
         ld      a, (fs_mode)
         or      a
-        jr      z, fw_nofit             ; legacy: no index
+        jr      z, fw_nofit2             ; legacy: no index
         push    de                      ; de = old sectors
-        ld      hl, (fw_entry)
-        ld      de, 10
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)                 ; de = old start
+        call    fw_oldstart             ; de = old start
         ex      de, hl                  ; hl = old start
         pop     de                      ; de = old sectors
         call    fs_free_extent
-fw_nofit:
+fw_nofit2:
         ld      hl, (fw_entry)
         ld      (hl), 0
         call    dir_save_n              ; entry's block
         ret     c
-        jr      fw_alloc
-fw_reuse:
+        jr      fw_allocpath
+        IF      NOT DEFINED TARGET_MZ80K
+fw_noreuse:
+        ; keep the old entry readable until COMMIT
+        ld      (fw_osec), de
         ld      hl, (fw_entry)
-        ld      de, 10
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
+        ld      (fw_oentry), hl
+        ld      a, (fw_eblk)
+        ld      (fw_oeblk), a
+        call    fw_oldstart
+        ld      (fw_ostart), de
+        jr      fw_allocpath
+        ENDIF
+fw_reuse:
+        xor     a
+        ld      (fw_kind), a
+        ld      (fw_rsec), de           ; reserved = old sectors
+        call    fw_oldstart
         ld      (fw_start), de
-        jp      fw_write
-fw_alloc:
+        jp      fw_allocated
+fw_allocpath:
+        ld      a, 1
+        ld      (fw_kind), a
         ld      a, (fs_mode)
         cp      2
         jp      z, fw_fail             ; FS1 read-only medium
         or      a
-        jp      nz, fw_alloc1           ; FS1: first-fit
+        jr      nz, fw_alloc1           ; FS1: first-fit
         ; legacy: append at the next-free pointer (both
         ; drives). A legacy FD is migrated by the DEL /
         ; REBUILD maintenance program, not by W.
@@ -829,12 +903,23 @@ fw_leg:
         ld      (fw_entry), hl
         ld      a, (dirblk)
         ld      (fw_eblk), a
-        xor     a                       ; header block
-        ld      (dirblk), a
-        call    dir_load_n
+        call    dir_load0               ; header block
         ret     c
         ld      hl, (DIRBUF + 6)        ; next free record
         ld      (fw_start), hl
+        IF      NOT DEFINED TARGET_MZ80K
+        call    fw_resmax               ; ALLOC reserve-max:
+        jr      nc, fw_leg2             ; reserve to capacity
+        ld      hl, (fs_cap)
+        ld      de, (fw_start)
+        or      a
+        sbc     hl, de
+        jp      z, fw_fail              ; no room at all
+        jp      c, fw_fail
+        ld      (fw_sec), hl
+        ENDIF
+fw_leg2:
+        ld      hl, (fw_start)
         ld      de, (fw_sec)
         add     hl, de
         ld      (fw_newfree), hl
@@ -851,12 +936,44 @@ fw_leg:
         ld      (dirblk), a
         call    dir_load_n
         ret     c
-        jp      fw_write
+        jp      fw_allocated
 fw_alloc1:
+        IF      NOT DEFINED TARGET_MZ80K
+        ; ALLOC reserve-max: fw_sec = largest extent
+        call    fw_resmax
+        jr      nc, fw_ff0
+        ld      hl, 0
+        ld      (fw_sec), hl            ; running maximum
+        ld      a, (IDXBUF + 4)
+        or      a
+        jp      z, fw_fail              ; no extents: full
+        ld      b, a
+        ld      hl, IDXBUF + 8
+fw_max:
+        push    bc
+        push    hl
+        inc     hl
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = extent length
+        ld      hl, (fw_sec)
+        or      a
+        sbc     hl, de                  ; max - length
+        jr      nc, fw_max2
+        ld      (fw_sec), de
+fw_max2:
+        pop     hl
+        ld      de, 4
+        add     hl, de
+        pop     bc
+        djnz    fw_max
+        ENDIF
+fw_ff0:
         ; first-fit over the free index in IDXBUF
         ld      a, (IDXBUF + 4)
         or      a
-        jp      z, fw_fail             ; no extents: full
+        jp      z, fw_fail              ; no extents: full
         ld      b, a
         ld      hl, IDXBUF + 8
 fw_ff:
@@ -951,6 +1068,24 @@ fw_newent:
         call    find_free
         ret     c
         ld      (fw_entry), hl
+        ld      a, (dirblk)
+        ld      (fw_eblk), a
+fw_allocated:
+        ld      a, (fw_kind)
+        or      a
+        jr      z, fw_all2              ; reuse: rsec already set
+        ld      hl, (fw_sec)
+        ld      (fw_rsec), hl
+fw_all2:
+        IF      NOT DEFINED TARGET_MZ80K
+        ld      a, (fw_op)
+        or      a
+        jr      z, fw_write
+        ld      hl, (fw_start)          ; ALLOC: hand the extent
+        ld      de, (fw_rsec)           ; to the caller
+        or      a
+        ret
+        ENDIF
 fw_write:
         ld      hl, (fw_start)
         ld      (fw_rec), hl
@@ -959,6 +1094,12 @@ fw_write:
         ld      hl, (fw_sec)
         ld      (fw_cnt), hl
 fw_wlp:
+        ld      hl, (fw_cnt)
+        ld      a, h
+        or      l
+        jp      z, fw_fillentry         ; length 0: entry only
+        dec     hl
+        ld      (fw_cnt), hl
         ld      de, (fw_rec)
         ld      hl, (fw_ptr)
         call    fs_write
@@ -970,13 +1111,103 @@ fw_wlp:
         ld      de, 256
         add     hl, de
         ld      (fw_ptr), hl
-        ld      hl, (fw_cnt)
-        dec     hl
-        ld      (fw_cnt), hl
+        jr      fw_wlp
+
+        IF      NOT DEFINED TARGET_MZ80K
+; fw_commit_core: SVC_FS_COMMIT (see the section header).
+fw_commit_core:
+        ld      hl, (fw_len)            ; used sectors
         ld      a, h
         or      l
-        jr      nz, fw_wlp
-        ; fill in the directory entry (its block is in DIRBUF)
+        jr      z, fwc_used0
+        dec     hl
+        ld      l, h
+        ld      h, 0
+        inc     hl
+        jr      fwc_used
+fwc_used0:
+        ld      hl, 0
+fwc_used:
+        ld      (fw_cnt), hl
+        ld      de, (fw_rsec)
+        ex      de, hl
+        or      a
+        sbc     hl, de                  ; reserved - used
+        jp      c, fw_fail              ; streamed past reserve
+        ld      a, (fw_eblk)            ; fill the entry first
+        ld      (dirblk), a
+        call    dir_load_n
+        ret     c
+        call    fw_fillentry2
+        ret     c
+        ; return the unused tail / free the old entry
+        ld      a, (fs_mode)
+        cp      1
+        jr      nz, fwc_legacy
+        call    idx_load
+        ret     c
+        ld      hl, (fw_rsec)
+        ld      de, (fw_cnt)
+        or      a
+        sbc     hl, de                  ; tail sectors
+        jr      z, fwc_old
+        ex      de, hl
+        ld      hl, (fw_start)
+        push    de
+        ld      de, (fw_cnt)
+        add     hl, de                  ; tail start
+        pop     de
+        call    fs_free_extent          ; clobbers fw_start
+fwc_old:
+        ld      a, (fw_op)
+        cp      2
+        jp      nz, fw_flush
+        ld      hl, (fw_ostart)
+        ld      de, (fw_osec)
+        call    fs_free_extent
+        jr      fwc_freeold
+fwc_legacy:
+        ld      a, (fw_kind)
+        or      a
+        jr      z, fwc_oldleg           ; reuse: next-free stands
+        ld      hl, (fw_rsec)
+        ld      de, (fw_cnt)
+        or      a
+        sbc     hl, de
+        jr      z, fwc_oldleg           ; used the whole reserve
+        call    dir_load0               ; shrink next-free to
+                                        ; start + used
+        ret     c
+        ld      hl, (fw_start)
+        ld      de, (fw_cnt)
+        add     hl, de
+        ld      (DIRBUF + 6), hl
+        call    dir_save_n
+        ret     c
+fwc_oldleg:
+        ld      a, (fw_op)
+        cp      2
+        jr      z, fwc_freeold
+        jr      fw_flush
+fwc_freeold:
+        ld      a, (fw_oeblk)
+        ld      (dirblk), a
+        call    dir_load_n
+        ret     c
+        ld      hl, (fw_oentry)
+        ld      (hl), 0
+        call    dir_save_n
+        ret     c
+        jr      fw_flush
+        ENDIF
+
+; fw_fillentry: fill (fw_entry) from NAMEBUF/fw_start/
+; fw_len/fw_load, save its block (in DIRBUF), flush.
+fw_fillentry:
+        call    fw_fillentry2
+        ret     c
+        jr      fw_flush
+fw_fillentry2:
         ld      hl, NAMEBUF
         ld      de, (fw_entry)
         ld      bc, 10
@@ -994,12 +1225,12 @@ fw_wlp:
         inc     hl
         ld      (hl), d
         inc     hl
-        ld      de, (fw_addr)
+        ld      de, (fw_load)
         ld      (hl), e
         inc     hl
         ld      (hl), d
-        call    dir_save_n              ; the entry's block
-        ret     c
+        jp      dir_save_n              ; the entry's block
+fw_flush:
         ; flush assist (FD only): reading record 0 (another
         ; track) makes the core flush the dirty directory
         ; track to the file. The RAMDISK needs no flush.
@@ -1011,6 +1242,28 @@ fw_wlp:
         call    C_DREAD                 ; result ignored
 fw_saved:
         or      a                       ; carry clear: success
+        ret
+        IF      NOT DEFINED TARGET_MZ80K
+; fw_resmax: carry = ALLOC with fw_sec = 0 (reserve-max).
+fw_resmax:
+        ld      a, (fw_op)
+        or      a
+        ret     z
+        ld      hl, (fw_sec)
+        ld      a, h
+        or      l
+        ret     nz
+        scf
+        ret
+        ENDIF
+; fw_oldstart: de = start record of (fw_entry).
+fw_oldstart:
+        ld      hl, (fw_entry)
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
         ret
 fw_fail:
         scf

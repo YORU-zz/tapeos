@@ -13,8 +13,8 @@
 ; CALC is an ordinary TOSD program loaded at 04000h by the
 ; shell's R and started with G 4000; quitting returns (RET)
 ; to the shell. It follows MDB's conventions: the same
-; TOSD file layer (byte-for-byte the EDAS/WICS scheme, so
-; files interchange with SCED / MCED / EDAS), direct text
+; TOSW kernel file services (roadmap 110: FS1 and legacy
+; media alike, files interchange with SCED / EDAS), direct text
 ; VRAM rendering (char plane page 030h, attribute plane
 ; page 020h, cell = y*40 + x - the TapeOS text screen is
 ; 40 x 25), and a verification block at 0e680h.
@@ -46,7 +46,8 @@
 ;                   data area occupies the low half of
 ;                   the 07000h-07bffh band once eyed for
 ;                   resident ABI modules)
-;   07000h..070ffh  TOSD directory sector buffer
+;   07000h..070ffh  shell-service table scratch (110;
+;                   was the TOSD directory buffer)
 ;   07100h..071ffh  streaming sector buffer
 ;   07200h..072ffh  input line buffer (160)
 ;   07300h..0737fh  formula work copy (128)
@@ -116,8 +117,8 @@
 ; the pitch) and the unsaved-quit confirmation switch.
 ; No file (or an invalid one) leaves every behaviour at
 ; the pre-204 defaults. The file is found through the
-; same directory reach as sheet files (first directory
-; block), like every CALC file operation.
+; same directory reach as sheet files (every directory
+; block, roadmap 110), like every CALC file operation.
 ; Typing starts an entry: '=' infix formula, '('
 ; S-expression formula, a plain decimal number, or a
 ; label (anything else). ENTER confirms, ESC cancels.
@@ -139,10 +140,21 @@ C_RREAD         equ     IOCS_BASE + 3 * 24
 C_RWRITE        equ     IOCS_BASE + 3 * 25
 C_RINIT         equ     IOCS_BASE + 3 * 26
 C_ARGADR        equ     IOCS_BASE + 3 * 32
+C_SHLSVC        equ     IOCS_BASE + 3 * 33
 C_EPADR         equ     IOCS_BASE + 3 * 34
+; (110) kernel shared cells (X1 separated build): the
+; TOSW services read the name / drive / write parameters
+; from these fixed cells, not from CALC's own NAMEBUF /
+; cur_drv, so the stream layer syncs them per operation.
+K_NAMEBUF       equ     0e358h          ; 10B space-padded name
+K_CURDRV        equ     0e904h          ; FRONT_CELL + 4
+K_FWLEN         equ     0e909h          ; FRONT_CELL + 9
+K_FWSEC         equ     0e90bh          ; FRONT_CELL + 11
+K_FWLOAD        equ     0e920h          ; FRONT_CELL + 32
 
 ; ---- fixed work areas ----
-DIRBUF          equ     07000h
+DIRBUF          equ     07000h          ; (110) service-table
+                                        ; scratch (60B used)
 SECBUF          equ     07100h
 LINEBUF         equ     07200h          ; 160 bytes
 FORMBUF         equ     07300h          ; 128 bytes
@@ -242,10 +254,7 @@ OH_A            equ     FORMBUF + 125
 OH_B            equ     FORMBUF + 126
 SIGBLK          equ     0e680h          ; verification block
 
-DIRREC          equ     32
-FDMAXREC        equ     1280
-RDDATA0         equ     1
-FDDATA0         equ     48
+FDMAXREC        equ     1280            ; FD records (setcap)
 
 ; cell types
 T_FREE          equ     0
@@ -6826,11 +6835,23 @@ str_p_goto:
 
 
 ; ---------------------------------------------------------------
-; TOSD file layer (the EDAS/SCED/MDB scheme, copied):
-; directory sector with "TOSD" magic, 15 entries of
-; 16 bytes (name 10 / start / size / load), data from
-; unit 48 on FD (record 32 is the directory) or unit
-; 1 on RAMDISK (block 0 is the directory).
+; File layer (roadmap 110 TOSW): the legacy in-body TOSD
+; layer (first directory block only, append-only) is gone;
+; sheet / CSV / module files go through the kernel shell
+; services, so FS1 media (127 entries on FD, 31 on
+; RAMDISK) and legacy media both work. CALC registers its
+; own service table once (A = 4, B = 19) in the DIRBUF
+; scratch and keeps the four entry points it needs
+; (2 BEGIN, 7 FIND, 17 FS_ALLOC, 18 FS_COMMIT), the
+; TSCM sched_ensure pattern. The module stream ABI
+; (services 8-12 in calc_ex.inc: NAMEBUF = file, carry =
+; fail, sw_putc writes a byte) is unchanged, so EXCALC
+; CSV export and EXCSFX STORE follow with no module
+; change. Between ALLOC and COMMIT nothing here touches
+; the kernel DIRBUF / IDXBUF / fw_* cells; at COMMIT the
+; name / drive are re-synced (the legacy close took the
+; name as it stood then) and fw_len / fw_load are set,
+; which is when the kernel reads them.
 ; ---------------------------------------------------------------
 blk_read:
         ld      a, (cur_drv)
@@ -6844,6 +6865,9 @@ blk_write:
         jp      C_RWRITE
 
 ; setcap: (cap_units) = unit capacity of the drive.
+; Only the '/' D drive toggle needs it now (the stream
+; layer's reserve bound comes from FS_ALLOC); the cell
+; doubles as (wf_res) while a write stream is open.
 setcap:
         ld      hl, FDMAXREC
         ld      a, (cur_drv)
@@ -6857,187 +6881,79 @@ scap_st:
         or      l                       ; z set iff no capacity
         ret
 
-dir_load:
-        ld      de, DIRREC
-        ld      a, (cur_drv)
-        or      a
-        jr      z, dl_1
-        ld      de, 0
-dl_1:
-        ld      hl, DIRBUF
-        jr      blk_read
-dir_save:
-        ld      de, DIRREC
-        ld      a, (cur_drv)
-        or      a
-        jr      z, dsav_1
-        ld      de, 0
-dsav_1:
-        ld      hl, DIRBUF
-        jr      blk_write
-
-; dir_magic_ok: carry set if DIRBUF lacks "TOSD".
-dir_magic_ok:
-        ld      hl, str_tosd
-        ld      de, DIRBUF
-        ld      b, 4
-dmglp:
-        ld      a, (de)
-        cp      (hl)
-        jr      nz, dmg_bad
-        inc     hl
-        inc     de
-        djnz    dmglp
-        or      a
-        ret
-dmg_bad:
-        scf
-        ret
-str_tosd:
-        db      "TOSD"
-
-; dir_init: format DIRBUF in memory.
-dir_init:
-        ld      hl, DIRBUF
-        xor     a
-        ld      b, 0
-dini_lp:
-        ld      (hl), a
-        inc     hl
-        djnz    dini_lp
-        ld      hl, str_tosd
-        ld      de, DIRBUF
-        ld      bc, 4
-        ldir
-        ld      a, 1
-        ld      (DIRBUF + 4), a
-        ld      hl, FDDATA0
-        ld      a, (cur_drv)
-        or      a
-        jr      z, dini_st
-        ld      hl, RDDATA0
-dini_st:
-        ld      (DIRBUF + 6), hl
-        ret
-
-; find_entry: (fe_name) -> hl = entry, carry clear;
-; carry set when not found.
-find_entry:
-        ld      hl, DIRBUF + 16
-        ld      (fe_ptr), hl
-        ld      b, 15
-fent_lp:
-        ld      hl, (fe_ptr)
-        ld      a, (hl)
-        or      a
-        jr      z, fent_nx
-        ld      de, (fe_name)
-        push    bc
-        ld      b, 10
-fent_cmp:
-        ld      a, (de)
-        cp      (hl)
-        jr      nz, fent_no
-        inc     hl
-        inc     de
-        djnz    fent_cmp
-        pop     bc
-        ld      hl, (fe_ptr)
-        or      a
-        ret
-fent_no:
-        pop     bc
-fent_nx:
-        ld      hl, (fe_ptr)
-        ld      de, 16
-        add     hl, de
-        ld      (fe_ptr), hl
-        djnz    fent_lp
-        scf
-        ret
-
-; find_free: -> hl = first free entry, or carry.
-find_free:
-        ld      hl, DIRBUF + 16
-        ld      (fe_ptr), hl
-        ld      b, 15
-ffr_lp:
-        ld      hl, (fe_ptr)
-        ld      a, (hl)
-        or      a
-        jr      z, ff_hit
-        ld      de, 16
-        add     hl, de
-        ld      (fe_ptr), hl
-        djnz    ffr_lp
-        scf
-        ret
-ff_hit:
-        ld      hl, (fe_ptr)
-        or      a
-        ret
-
-; delete_file: remove the NAMEBUF entry if present.
-delete_file:
-        call    dir_load
-        ret     c
-        call    dir_magic_ok
-        ret     c
-        ld      hl, NAMEBUF
-        ld      (fe_name), hl
-        call    find_entry
-        ret     c
-        ld      (hl), 0
-        call    dir_save
-        ret     c
-        ld      a, (cur_drv)
-        or      a
+; svc_ensure: register the service table (once; the
+; variable band is zeroed at start-up, so a zero
+; svc_begin means unregistered) and extract the entry
+; points. Carry set when the resident core is too old.
+svc_ensure:
+        ld      hl, (svc_begin)
+        ld      a, h
+        or      l
         ret     nz
-        ld      de, 0
-        ld      hl, DIRBUF
-        jp      blk_read
+        ld      hl, DIRBUF              ; 60B table scratch
+        ld      a, 4                    ; table version 4
+        ld      b, 19                   ; entry capacity
+        call    C_SHLSVC
+        ret     c
+        ld      hl, (DIRBUF + 3 + 3 * 2 + 1)
+        ld      (svc_begin), hl         ; 2 FS_BEGIN
+        ld      hl, (DIRBUF + 3 + 3 * 7 + 1)
+        ld      (svc_find), hl          ; 7 FS_FIND
+        ld      hl, (DIRBUF + 3 + 3 * 17 + 1)
+        ld      (svc_alloc), hl         ; 17 FS_ALLOC
+        ld      hl, (DIRBUF + 3 + 3 * 18 + 1)
+        ld      (svc_commit), hl        ; 18 FS_COMMIT
+        or      a
+        ret
 
+; svc_jp: call the service whose address is in hl.
+svc_jp:
+        jp      (hl)
+
+; name_sync: CALC NAMEBUF / cur_drv -> the kernel cells
+; the services read.
+name_sync:
+        ld      hl, NAMEBUF
+        ld      de, K_NAMEBUF
+        ld      bc, 10
+        ldir
+        ld      a, (cur_drv)
+        ld      (K_CURDRV), a
+        ret
 
 ; ---------------------------------------------------------------
 ; Streaming file I/O through SECBUF, so sheets and
 ; CSV files are not limited by a staging buffer.
-; Writer allocation is append-only (the old entry is
-; freed, the file goes to the next-free unit) - the
-; directory format stays EDAS-identical.
+; The writer reserves the largest extent FS_ALLOC will
+; give (fw_sec = 0, reserve-max: the sheet size is not
+; known until it has streamed), writes sectors
+; directly, and FS_COMMITs the exact length, which
+; returns the unused tail. A blank medium is FS1-
+; formatted by the kernel; an FS1 read-only (mode 2)
+; medium is refused. The recorded load address stays
+; 0, as the legacy layer wrote it.
 ; ---------------------------------------------------------------
 
 ; stream_open_write: NAMEBUF = file. Carry = fail.
 stream_open_write:
-        call    setcap
-        ld      hl, (cap_units)
-        ld      a, h
-        or      l
-        jr      z, sow_fail
-        call    dir_load
+        call    svc_ensure
         jr      c, sow_fail
-        call    dir_magic_ok
-        jr      nc, sow_have
-        call    dir_init
-sow_have:
-        ld      hl, NAMEBUF
-        ld      (fe_name), hl
-        call    find_entry
-        jr      c, sow_nf
-        ld      (hl), 0                 ; free the old one
-sow_nf:
-        call    find_free
+        call    name_sync
+        ld      hl, 0
+        ld      (K_FWSEC), hl           ; 0 = reserve-max
+        ld      (K_FWLOAD), hl          ; recorded load 0
+        xor     a                       ; plain ALLOC
+        ld      hl, (svc_alloc)
+        call    svc_jp                  ; hl = start, de = sectors
         jr      c, sow_fail
-        ld      (wf_ent), hl
-        ld      hl, (DIRBUF + 6)
-        ld      (wf_start), hl
         ld      (wf_blk), hl
+        ld      (wf_sec), de            ; sectors remaining
+        ld      (wf_res), de            ; sectors reserved
         ld      hl, 0
         ld      (sw_total), hl
-        ld      (wf_sec), hl
         xor     a
         ld      (sw_pos), a
         ld      (sw_err), a
-        or      a
         ret
 sow_fail:
         scf
@@ -7070,16 +6986,18 @@ swp_ok:
         pop     hl
         ret
 
-; sw_flush: write SECBUF at (wf_blk), advance.
+; sw_flush: write SECBUF at (wf_blk), advance. The
+; reservation is the bound (the old capacity check):
+; streaming past it, or a sector write error, latches
+; (sw_err) and later flushes are no-ops.
 sw_flush:
         ld      a, (sw_err)
         or      a
         ret     nz
-        ld      hl, (wf_blk)
-        ld      de, (cap_units)
-        or      a
-        sbc     hl, de
-        jr      nc, swf_err             ; past capacity
+        ld      hl, (wf_sec)
+        ld      a, h
+        or      l
+        jr      z, swf_err              ; past the reserve
         ld      de, (wf_blk)
         ld      hl, SECBUF
         call    blk_write
@@ -7088,7 +7006,7 @@ sw_flush:
         inc     hl
         ld      (wf_blk), hl
         ld      hl, (wf_sec)
-        inc     hl
+        dec     hl
         ld      (wf_sec), hl
         ret
 swf_err:
@@ -7096,12 +7014,17 @@ swf_err:
         ld      (sw_err), a
         ret
 
-; stream_close_write: flush + commit the directory.
-; Carry set on failure.
+; stream_close_write: flush the tail sector, then
+; FS_COMMIT the exact length. Carry set on failure.
+; COMMIT runs even after a stream error (with the
+; flushed length, so the file is truncated but whole):
+; ALLOC already carved the extent / advanced the
+; legacy next-free pointer, and only COMMIT returns
+; the unused tail and shrinks it back.
 stream_close_write:
         ld      a, (sw_pos)
         or      a
-        jr      z, scw_dir
+        jr      z, scw_com
         ; pad the tail sector with zeros
         ld      hl, SECBUF
         ld      a, (sw_pos)
@@ -7115,75 +7038,64 @@ scw_pd:
         inc     b
         jr      nz, scw_pd
         call    sw_flush
-scw_dir:
+scw_com:
         ld      a, (sw_err)
         or      a
-        jr      nz, sow_fail
-        ld      hl, (wf_start)
-        ld      de, (wf_sec)
-        add     hl, de
-        ld      (DIRBUF + 6), hl        ; new next-free
-        ld      hl, NAMEBUF
-        ld      de, (wf_ent)
-        ld      bc, 10
-        ldir
-        ld      hl, (wf_ent)
-        ld      de, 10
-        add     hl, de
-        ld      de, (wf_start)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        inc     hl
-        ld      de, (sw_total)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        inc     hl
-        xor     a
-        ld      (hl), a                 ; load address 0
-        inc     hl
-        ld      (hl), a
-        call    dir_save
-        jp      c, sow_fail
-        ld      a, (cur_drv)
+        jr      nz, scw_trunc
+        ld      hl, (sw_total)
+        jr      scw_len
+scw_trunc:
+        ld      hl, (wf_res)            ; flushed sectors =
+        ld      de, (wf_sec)            ; reserved - remaining
         or      a
-        jr      nz, scw_ok
-        ld      de, 0                   ; FD flush assist
-        ld      hl, DIRBUF
-        call    blk_read
-scw_ok:
+        sbc     hl, de
+        ld      h, l                    ; bytes = sectors * 256
+        ld      l, 0                    ; (mod 64K, as sw_total)
+scw_len:
+        ld      (K_FWLEN), hl
+        ld      hl, 0
+        ld      (K_FWLOAD), hl          ; recorded load 0
+        call    name_sync               ; name as at close,
+                                        ; as the legacy layer
+        ld      hl, (svc_commit)
+        call    svc_jp
+        jp      c, sow_fail
+        ld      a, (sw_err)
+        or      a
+        jp      nz, sow_fail
         or      a
         ret
 
 ; stream_open_read: NAMEBUF = file. Carry = missing.
+; FS_BEGIN establishes the layer state for the drive
+; and FS_FIND scans every directory block (127 entries
+; on an FS1 FD; the legacy layer saw the first block's
+; 15). The entry's start / size are extracted at once:
+; the kernel DIRBUF is not held across the stream.
 stream_open_read:
-        call    dir_load
+        call    svc_ensure
         jr      c, sor_fail
-        call    dir_magic_ok
+        call    name_sync
+        ld      hl, (svc_begin)
+        call    svc_jp
         jr      c, sor_fail
-        ld      hl, NAMEBUF
-        ld      (fe_name), hl
-        call    find_entry
+        ld      hl, (svc_find)
+        call    svc_jp                  ; hl = entry
         jr      c, sor_fail
         ld      de, 10
-        add     hl, de
-        ld      a, (hl)
+        add     hl, de                  ; +10 start record
+        ld      e, (hl)
         inc     hl
-        ld      h, (hl)
-        ld      l, a
-        ld      (sr_blk), hl
-        ld      hl, (fe_ptr)
-        ld      de, 12
-        add     hl, de
+        ld      d, (hl)
+        inc     hl                      ; +12 size
         ld      a, (hl)
         inc     hl
         ld      h, (hl)
         ld      l, a
         ld      (sr_left), hl
+        ld      (sr_blk), de
         xor     a
         ld      (sr_pos), a             ; buffer empty (224)
-        or      a
         ret
 sor_fail:
         scf
@@ -7962,8 +7874,8 @@ f_col            equ     0745dh
 pend_ch          equ     0745eh
 cap_units        equ     0745fh
 mv_mode          equ     07460h
-fe_name          equ     07461h
-fe_ptr           equ     07463h
+svc_begin        equ     07461h          ; (110) FS_BEGIN entry
+svc_find         equ     07463h          ; (110) FS_FIND entry
 fc_i             equ     07465h
 sa_src           equ     07466h
 sa_len           equ     07468h
@@ -8094,10 +8006,13 @@ ed_pos           equ     07644h          ; (253) cursor offset;
                                         ; (prefill pointer, dead
                                         ; once editing starts)
 li_ch            equ     07646h
-wf_ent           equ     07647h
-wf_start         equ     07649h
-wf_blk           equ     0764bh
-wf_sec           equ     0764dh
+svc_alloc        equ     07647h          ; (110) FS_ALLOC entry
+svc_commit       equ     07649h          ; (110) FS_COMMIT entry
+wf_blk           equ     0764bh          ; next sector to write
+wf_sec           equ     0764dh          ; reserved sectors left
+wf_res           equ     0745fh          ; reserved sectors;
+                                        ; shares cap_units
+                                        ; (dead while writing)
 sw_pos           equ     0764fh
 sw_total         equ     07650h
 sw_err           equ     07652h

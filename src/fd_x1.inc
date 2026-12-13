@@ -104,7 +104,7 @@ emm_setblk:
 ; behaves exactly as before.
 rd_setbase:
         ld      de, (rd_base)
-        jp      emm_setblk
+        jr      emm_setblk
         ENDIF
 
         IF      DEFINED EXTIOCS

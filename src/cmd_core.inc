@@ -181,8 +181,7 @@ cg_demo:
 
 demo_g:
         ld      hl, msg_demo
-        call    C_PRTMSG
-        ret
+        jp      C_PRTMSG
 
 
 ; ---------------------------------------------------------------

@@ -394,7 +394,7 @@ ms_body:
         ld      (mm_prev), a
 ms_alloc:
         call    mm_alloc1               ; a = block, already
-        jp      c, ms_fail              ; marked end-of-chain
+        jr      c, ms_fail              ; marked end-of-chain
         ld      b, a                    ; b = current block
         ld      a, (mm_prev)
         inc     a                       ; prev == 0ffh (none)?
@@ -493,9 +493,9 @@ i_mfree:
         call    mm_freechain
         ld      hl, (mm_ent)
         ld      (hl), 0                 ; name byte 0 = free
-        jp      ms_ok                   ; shared epilogues
+        jr      ms_ok                   ; shared epilogues
 mfr_fail:
-        jp      ms_fail
+        jr      ms_fail
 
 
 ; ---------------------------------------------------------------

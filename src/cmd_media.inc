@@ -132,6 +132,8 @@ cmd_fdwrite:
         ld      h, 0
         inc     hl
         ld      (fw_sec), hl
+        ld      hl, (fw_addr)
+        ld      (fw_load), hl           ; recorded load = source (110)
         ; directory: establish the layer state, or format a
         ; fresh FS1 directory on a blank medium (the service
         ; does this; see fw_write_core in fs_core.inc).

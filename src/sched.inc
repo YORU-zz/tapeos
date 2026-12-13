@@ -46,7 +46,12 @@
 ;               only called once per dispatched step)
 ; Unknown function: carry set.
 ; Preserves nothing except as noted.
+; MZ-80K single image: excluded entirely (entry 16 is
+; i_stub there) - no scheduler consumer targets the
+; 80K and its 8 KB body zone (0x1000-0x2FFF) cannot
+; hold it alongside ALLOC/COMMIT; see fs_core.inc.
 
+        IF      NOT DEFINED TARGET_MZ80K
 SCHED_MAXTASK   equ     16
 SCHED_MAXSEM    equ     8
 ; task entry: closure(2) state(1) waitsem(1) waitseq(1)
@@ -58,11 +63,11 @@ SCHED_DONE      equ     3
 
 sched_entry:
         or      a
-        jp      z, sched_init
+        jr      z, sched_init
         dec     a
-        jp      z, sched_spawn
+        jr      z, sched_spawn
         dec     a
-        jp      z, sched_next
+        jr      z, sched_next
         dec     a
         jp      z, sched_finish
         dec     a
@@ -105,14 +110,21 @@ sched_task_ptr:
         pop     bc
         ret
 
+; sched_state_ptr: A = id -> HL = state byte (entry + 2).
+; (Roadmap 110 nucleus shrink: call sched_task_ptr /
+; inc hl / inc hl at 8 sites, shared.)
+sched_state_ptr:
+        call    sched_task_ptr
+        inc     hl
+        inc     hl
+        ret
+
 sched_spawn:
         ld      (sched_tmp), hl
         xor     a               ; id scan
 sched_spawn_l:
         push    af
-        call    sched_task_ptr
-        inc     hl
-        inc     hl               ; state byte
+        call    sched_state_ptr         ; state byte
         ld      a, (hl)
         or      a
         jr      z, sched_spawn_f
@@ -140,9 +152,7 @@ sched_next:
 sched_next_l:
         push    bc
         push    af
-        call    sched_task_ptr
-        inc     hl
-        inc     hl
+        call    sched_state_ptr
         ld      a, (hl)
         cp      SCHED_READY
         jr      z, sched_next_f
@@ -184,9 +194,7 @@ sched_next_rr:
 
 sched_finish:
         ld      a, b
-        call    sched_task_ptr
-        inc     hl
-        inc     hl
+        call    sched_state_ptr
         ld      a, c
         or      a
         ld      a, SCHED_DONE
@@ -244,9 +252,7 @@ sched_semwait:
         ; Witness: state READY, waitsem = B, waitseq
         ; nonzero (set when it blocked; cleared here).
         ld      a, c            ; task id
-        call    sched_task_ptr
-        inc     hl
-        inc     hl
+        call    sched_state_ptr
         ld      a, (hl)
         cp      SCHED_READY
         jr      nz, sched_semwait_block
@@ -271,9 +277,7 @@ sched_semwait_acq:
         ret
 sched_semwait_block:
         ld      a, c            ; task id
-        call    sched_task_ptr
-        inc     hl
-        inc     hl
+        call    sched_state_ptr
         ld      (hl), SCHED_WAIT
         inc     hl
         ld      (hl), b         ; waitsem
@@ -292,9 +296,7 @@ sched_semsig:
         ld      d, 0FFh         ; best id (FF = none)
 sched_semsig_l:
         push    af
-        call    sched_task_ptr
-        inc     hl
-        inc     hl
+        call    sched_state_ptr
         ld      a, (hl)
         cp      SCHED_WAIT
         jr      nz, sched_semsig_n
@@ -318,9 +320,9 @@ sched_semsig_n:
         ld      a, d
         cp      0FFh
         jr      z, sched_semsig_inc
-        call    sched_task_ptr  ; wake it: resource handed
-        inc     hl              ; over directly, count
-        inc     hl              ; unchanged
+        call    sched_state_ptr         ; wake it: resource handed
+                                        ; over directly, count
+                                        ; unchanged
         ld      (hl), SCHED_READY
         or      a
         ret
@@ -343,9 +345,7 @@ sched_count_l:
         push    af
         push    bc
         push    de
-        call    sched_task_ptr
-        inc     hl
-        inc     hl
+        call    sched_state_ptr
         ld      a, (hl)
         pop     de
         pop     bc
@@ -379,6 +379,7 @@ sched_stats:
 sched_tasks:    ds      SCHED_MAXTASK * SCHED_TENT
 sched_sems:     ds      SCHED_MAXSEM * 2
 sched_rr:       db      0
-sched_seq:      db      0
+sched_seq:       db      0
 sched_steps:    db      0
 sched_tmp:      dw      0
+        ENDIF

@@ -185,19 +185,11 @@ rt_bad:
 ; PPIB bit6 = write busy, bit5 = no data pending.
 rt_xfer:
         push    bc
-        ld      bc, PPIB
-rtx_w1:
-        in      a, (c)
-        and     040h
-        jr      nz, rtx_w1
+        call    tp_waitwr
         ld      bc, SUBCPU
         ld      a, e
         out     (c), a
-        ld      bc, PPIB
-rtx_w0:
-        in      a, (c)
-        and     040h
-        jr      nz, rtx_w0
+        call    tp_waitwr
         ld      b, 3
 rtx_lp:
         push    bc
