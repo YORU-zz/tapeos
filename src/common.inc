@@ -158,3 +158,38 @@ SYS_FS_FIND     equ     040h + 7
 SYS_FS_PTRS     equ     040h + 8
 SYS_FS_ALLOC    equ     040h + 17
 SYS_FS_COMMIT   equ     040h + 18
+
+; ---------------------------------------------------------------
+; Display / graphic layers (roadmap 248, spec 13): the
+; second wave of the system-call layer. The display layer
+; (0x60-0x6F) owns display control - plane visibility,
+; dimensions, palette; the graphic layer (0x70-0x7F) owns
+; drawing primitives into the graphics plane. Numbers not
+; listed here are reserved for their layer (palette/mode
+; control in 0x62-0x6F, line/blit/glyph in 0x72-0x7F, the
+; graphic-driver roadmap 42 / font roadmap 136 territory)
+; and answer SYSCAP 2 until implemented. SYSVER is 2 from
+; this wave; a v1 kernel answers SYSCAP 2 for all of these.
+; ---------------------------------------------------------------
+SYS_DISP_GRAM   equ     060h            ; A = 0 hide / 1 show
+                                        ; graphics plane;
+                                        ; carry = no plane /
+                                        ; bad argument.
+                                        ; BC/DE/HL preserved
+SYS_DISP_INFO   equ     061h            ; -> B = text cols,
+                                        ; C = text rows,
+                                        ; D = gram width / 8,
+                                        ; E = gram height / 8,
+                                        ; A = flags (bit0 gram,
+                                        ; bit1 palette ports),
+                                        ; carry clear, HL kept
+SYS_GRF_CLEAR   equ     070h            ; clear graphics plane;
+                                        ; carry = no plane.
+                                        ; BC/DE/HL destroyed
+SYS_GRF_POINT   equ     071h            ; HL = x, DE = y,
+                                        ; A = colour (bit0 B,
+                                        ; bit1 R, bit2 G;
+                                        ; mono: 0 clear, else
+                                        ; set); carry = no
+                                        ; plane / out of range.
+                                        ; BC/DE/HL destroyed

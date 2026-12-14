@@ -363,11 +363,17 @@ i_argadr:
 ;     so a hooked/replaced seat is honoured.
 ;   0x40-0x52: shell services 0-18, taken straight from
 ;     svc_addr_list - no SHLSVC registration needed.
+;   0x60/0x61: display layer (roadmap 248, spec 13):
+;     DISP_GRAM / DISP_INFO, implemented below.
+;   0x70/0x71: graphic layer (248): GRF_CLEAR /
+;     GRF_POINT, implemented below. The rest of
+;     0x60-0x6F / 0x72-0x7F is reserved for the layers
+;     and is unimplemented for now.
 ;   0xF0 SYSCAP: A = number -> A = 1 present / 2 not
-;     defined in v1, carry clear (0 = defined but its
-;     backing absent occurs only on the MZ-80K ROM form).
-;     BC/DE/HL preserved; Z reflects A == 0.
-;   0xF1 SYSVER: -> A = 1, carry clear. BC/DE/HL kept.
+;     defined in this version, carry clear (0 = defined
+;     but its backing absent occurs only on the MZ-80K
+;     ROM form). BC/DE/HL preserved; Z reflects A == 0.
+;   0xF1 SYSVER: -> A = 2, carry clear. BC/DE/HL kept.
 ;   else: unimplemented - carry set, A and BC/DE/HL kept,
 ;     other flags kept (the i_stub convention, plus A).
 ; The MZ-80K body excludes this: its ROM owns 0008h and
@@ -395,12 +401,20 @@ syscall_entry:
         jr      c, sys_unimpl
         cp      053h
         jr      c, sys_svc
+        cp      SYS_DISP_GRAM
+        jr      z, sys_disp_gram
+        cp      SYS_DISP_INFO
+        jr      z, sys_disp_info
+        cp      SYS_GRF_CLEAR
+        jr      z, sys_grf_clear
+        cp      SYS_GRF_POINT
+        jr      z, sys_grf_point
         cp      SYS_SYSCAP
         jr      z, sys_cap
         cp      SYS_SYSVER
         jr      nz, sys_unimpl
         pop     af
-        ld      a, 1                    ; SYSVER: version 1
+        ld      a, 2                    ; SYSVER: version 2
         or      a                       ; carry clear
         pop     de
         pop     hl
@@ -421,6 +435,14 @@ sys_cap:
         jr      c, sys_cap_unk
         cp      053h
         jr      c, sys_cap_yes
+        cp      SYS_DISP_GRAM
+        jr      z, sys_cap_yes
+        cp      SYS_DISP_INFO
+        jr      z, sys_cap_yes
+        cp      SYS_GRF_CLEAR
+        jr      z, sys_cap_yes
+        cp      SYS_GRF_POINT
+        jr      z, sys_cap_yes
         cp      SYS_SYSCAP
         jr      z, sys_cap_yes
         cp      SYS_SYSVER
@@ -437,6 +459,18 @@ sys_cap_out:
         pop     de
         pop     hl
         ret
+sys_disp_gram:
+        ld      hl, disp_gram
+        jr      sys_go
+sys_disp_info:
+        ld      hl, disp_info
+        jr      sys_go
+sys_grf_clear:
+        ld      hl, grf_clear
+        jr      sys_go
+sys_grf_point:
+        ld      hl, grf_point
+        jr      sys_go
 sys_iocs:
         ld      l, a
         ld      h, 0
@@ -463,6 +497,456 @@ sys_go:
         pop     de
         ex      (sp), hl                ; hl restored, target stacked
         ret                             ; jump to the target
+
+; ---------------------------------------------------------------
+; Display / graphic layers (roadmap 248, spec 13). The
+; display layer owns display control only: plane
+; visibility (the roadmap-86 convention's switch, moved
+; here from gramctl.inc's per-program port code) and the
+; dimension query (roadmap 232's helper seat). The
+; graphic layer owns drawing into the plane: clear and
+; point are the first primitives; line / blit / glyph
+; numbers (0x72-0x7F) stay reserved for the graphic
+; driver (42) and font driver (136) work. Neither layer
+; calls the other: drawing does not change visibility,
+; visibility does not touch plane contents. The MZ-80K
+; form of these numbers lives in its IPL ROM
+; (ipl_mz80k.z80): no graphics plane there, so DISP_GRAM
+; and the graphic numbers are the defined failure and
+; DISP_INFO reports a zero-size plane.
+; ---------------------------------------------------------------
+
+; disp_gram: SYS_DISP_GRAM. A = 0 hide / 1 show the
+; graphics plane (spec 2.11 switch). -> A = 0, carry
+; clear; bad argument: carry set, A kept. BC/DE/HL kept.
+disp_gram:
+        or      a
+        jr      z, dg_off
+        cp      1
+        jr      nz, dg_bad
+        IF      DEFINED TARGET_PC88
+        ld      a, 01bh                 ; VDISP+COLOR+64RAM+200
+        out     (031h), a
+        xor     a
+        ret
+        ELSE
+        IF      DEFINED TARGET_MZ80B
+        ld      a, 002h                 ; render page 0
+        out     (0f5h), a
+        xor     a
+        ret
+        ELSE
+        push    bc                      ; X1: default palette
+        ld      bc, 01000h              ; B/R/G + text priority
+        ld      a, 0aah
+        out     (c), a
+        inc     b
+        ld      a, 0cch
+        out     (c), a
+        inc     b
+        ld      a, 0f0h
+        out     (c), a
+        xor     a
+        ld      bc, 01300h
+        out     (c), a
+        pop     bc
+        ret                             ; A = 0, carry clear
+        ENDIF
+        ENDIF
+dg_off:
+        IF      DEFINED TARGET_PC88
+        ld      a, 00ah                 ; COLOR+64RAM, no VDISP
+        out     (031h), a
+        xor     a
+        ret
+        ELSE
+        IF      DEFINED TARGET_MZ80B
+        xor     a                       ; render none
+        out     (0f5h), a
+        ret
+        ELSE
+        push    bc                      ; X1: palette all black
+        xor     a
+        ld      bc, 01000h
+        out     (c), a
+        inc     b
+        out     (c), a
+        inc     b
+        out     (c), a
+        pop     bc
+        ret                             ; A = 0, carry clear
+        ENDIF
+        ENDIF
+dg_bad:
+        scf
+        ret
+
+; disp_info: SYS_DISP_INFO. -> B = text cols, C = text
+; rows, D = gram width / 8, E = gram height / 8,
+; A = flags (bit0: graphics plane present, bit1:
+; palette ports), carry clear. HL preserved. Dimensions
+; are the logical TapeOS screen (40x25 text everywhere;
+; the PC-8801 CRTC's physical 80 columns are mapped to
+; the logical 40, display_pc88.inc).
+disp_info:
+        ld      b, SCRW
+        ld      c, SCRH
+        IF      DEFINED TARGET_PC88
+        ld      de, 80 * 256 + 25       ; 640x200
+        ld      a, 001h
+        ELSE
+        IF      DEFINED TARGET_MZ80B
+        ld      de, 40 * 256 + 25       ; 320x200 mono
+        ld      a, 001h
+        ELSE
+        ld      de, 40 * 256 + 25       ; X1 320x200, palette
+        ld      a, 003h
+        ENDIF
+        ENDIF
+        or      a                       ; carry clear
+        ret
+
+; grf_clear: SYS_GRF_CLEAR. Zero the whole graphics
+; plane (all planes/pages the display switch can show).
+; Visibility is not changed. -> A = 0, carry clear.
+; BC/DE/HL destroyed.
+grf_clear:
+        IF      DEFINED TARGET_PC88
+        ld      hl, pc88_gclr           ; stub -> low RAM: the
+        ld      de, GVTRAMP             ; kernel and stack sit
+        ld      bc, pc88_gclr_end - pc88_gclr
+        ldir                            ; inside the bank window
+        call    GVTRAMP
+        xor     a
+        ret
+        ELSE
+        IF      DEFINED TARGET_MZ80B
+        ld      hl, 0e000h              ; page 0 window (the
+        ld      de, 0e001h              ; CPU window page is 0
+        ld      bc, 01fffh              ; in both display
+        ld      (hl), 0                 ; states, spec 2.11)
+        ldir
+        xor     a
+        ret
+        ELSE
+        call    clear_gram              ; X1 (gram_x1.inc)
+        xor     a
+        ret
+        ENDIF
+        ENDIF
+
+; grf_point: SYS_GRF_POINT. HL = x, DE = y, A = colour
+; (bit0 B, bit1 R, bit2 G; mono machines: 0 clears, any
+; other value sets). Planes whose colour bit is clear
+; have the pixel cleared, so A = 0 erases. Visibility
+; is not changed. -> carry clear; out of range: carry
+; set. BC/DE/HL and IX/IY destroyed. Not reentrant
+; (static work bytes below).
+grf_point:
+        ld      (gp_color), a
+        ld      a, d
+        or      a
+        jp      nz, gp_bad              ; y >= 256
+        ld      a, e
+        cp      200
+        jp      nc, gp_bad              ; y >= 200
+        IF      DEFINED TARGET_PC88
+        ld      a, h                    ; x < 640
+        cp      3
+        jp      nc, gp_bad
+        cp      2
+        jr      nz, gp_range_ok
+        ld      a, l
+        cp      128
+        jp      nc, gp_bad
+        ELSE
+        ld      a, h                    ; x < 320
+        cp      2
+        jp      nc, gp_bad
+        or      a
+        jr      z, gp_range_ok
+        ld      a, l
+        cp      64
+        jp      nc, gp_bad
+        ENDIF
+gp_range_ok:
+        IF      DEFINED TARGET_PC88
+        ; offset = y * 80 + x / 8, mask = 128 >> (x & 7)
+        ld      a, l
+        and     7
+        ld      b, a
+        ld      a, 080h
+        jr      z, gp_pc_mask
+gp_pc_mlp:
+        srl     a
+        djnz    gp_pc_mlp
+gp_pc_mask:
+        ld      (gp_mask), a
+        srl     h                       ; x / 8
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        push    hl                      ; x / 8
+        ld      h, 0
+        ld      l, e                    ; y
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; y * 16
+        ld      d, h
+        ld      e, l
+        add     hl, hl
+        add     hl, hl                  ; y * 64
+        add     hl, de                  ; y * 80
+        pop     de
+        add     hl, de                  ; offset
+        push    hl
+        ld      hl, pc88_gpt
+        ld      de, GVTRAMP
+        ld      bc, pc88_gpt_end - pc88_gpt
+        ldir
+        pop     hl                      ; offset
+        ld      a, (gp_mask)
+        ld      b, a
+        ld      a, (gp_color)
+        call    GVTRAMP
+        or      a                       ; carry clear, A = colour
+        ret
+        ELSE
+        IF      DEFINED TARGET_MZ80B
+        ; addr = 0e000h + y * 40 + x / 8, mask = 1 << (x & 7)
+        ; (bit 0 is the leftmost pixel, kanji_mz80b.inc)
+        ld      a, l
+        and     7
+        ld      b, a
+        ld      a, 001h
+        jr      z, gp_mz_mask
+gp_mz_mlp:
+        add     a, a
+        djnz    gp_mz_mlp
+gp_mz_mask:
+        ld      (gp_mask), a
+        srl     h                       ; x / 8
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        push    hl
+        ld      h, 0
+        ld      l, e                    ; y
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; y * 8
+        ld      d, h
+        ld      e, l
+        add     hl, hl
+        add     hl, hl                  ; y * 32
+        add     hl, de                  ; y * 40
+        pop     de
+        add     hl, de
+        ld      de, 0e000h
+        add     hl, de                  ; window address
+        ld      a, (gp_color)
+        or      a
+        jr      z, gp_mz_clr
+        ld      a, (gp_mask)
+        or      (hl)
+        ld      (hl), a
+        xor     a
+        inc     a                       ; A = 1, carry clear
+        ret
+gp_mz_clr:
+        ld      a, (gp_mask)
+        cpl
+        and     (hl)
+        ld      (hl), a
+        xor     a                       ; A = 0, carry clear
+        ret
+        ELSE
+        ; X1: cell = (y / 8) * 40 + x / 8, row = y & 7,
+        ; mask = 128 >> (x & 7); plane row ports are
+        ; ((8 + row) << 11) + cell, then +8, +8 (B/R/G).
+        ld      a, e
+        and     7
+        ld      (gp_row), a
+        ld      a, l
+        and     7
+        ld      b, a
+        ld      a, 080h
+        jr      z, gp_x1_mask
+gp_x1_mlp:
+        srl     a
+        djnz    gp_x1_mlp
+gp_x1_mask:
+        ld      (gp_mask), a
+        srl     h                       ; x / 8
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        push    hl                      ; x / 8
+        ld      a, e
+        srl     a
+        srl     a
+        srl     a                       ; y / 8 (0..24)
+        ld      b, a
+        ld      hl, 0
+        ld      de, 40
+        or      a
+        jr      z, gp_x1_cell
+gp_x1_ylp:
+        add     hl, de
+        djnz    gp_x1_ylp
+gp_x1_cell:
+        pop     de
+        add     hl, de                  ; cell
+        ld      (gp_cell), hl
+        ld      a, (gp_row)
+        add     a, 8                    ; first plane offset
+        ld      (gp_j), a
+        ld      b, 3                    ; B, R, G planes
+gp_x1_plane:
+        push    bc
+        ld      a, (gp_j)
+        add     a, a
+        add     a, a
+        add     a, a                    ; j * 8 = port high
+        ld      hl, (gp_cell)
+        ld      c, l
+        ld      b, a
+        ld      a, h
+        and     007h
+        or      b
+        ld      b, a                    ; BC = port
+        in      a, (c)
+        ld      d, a                    ; current byte
+        ld      a, (gp_color)
+        and     001h
+        jr      z, gp_x1_clr
+        ld      a, (gp_mask)
+        or      d
+        jr      gp_x1_out
+gp_x1_clr:
+        ld      a, (gp_mask)
+        cpl
+        and     d
+gp_x1_out:
+        out     (c), a
+        ld      a, (gp_color)           ; next colour bit
+        srl     a
+        ld      (gp_color), a
+        ld      a, (gp_j)
+        add     a, 8
+        ld      (gp_j), a
+        pop     bc
+        djnz    gp_x1_plane
+        xor     a                       ; carry clear
+        ret
+        ENDIF
+        ENDIF
+gp_bad:
+        scf
+        ret
+gp_color:       db      0
+gp_mask:        db      0
+gp_row:         db      0
+gp_j:           db      0
+gp_cell:        dw      0
+
+        IF      DEFINED TARGET_PC88
+; PC-8801 bank-window stubs, copied to GVTRAMP (low RAM)
+; before use, like kanji_pc88.inc's gv_code: position
+; independent, register state only, no stack use while a
+; plane is selected (the stack itself is inside the
+; window; the return address is read back from main RAM
+; after the 05fh restore).
+pc88_gclr:
+        xor     a
+        out     (05ch), a               ; plane B
+        ld      hl, 0c000h
+        ld      de, 0c001h
+        ld      bc, 03fffh
+        ld      (hl), a
+        ldir
+        xor     a
+        out     (05dh), a               ; plane R
+        ld      hl, 0c000h
+        ld      de, 0c001h
+        ld      bc, 03fffh
+        ld      (hl), a
+        ldir
+        xor     a
+        out     (05eh), a               ; plane G
+        ld      hl, 0c000h
+        ld      de, 0c001h
+        ld      bc, 03fffh
+        ld      (hl), a
+        ldir
+        xor     a
+        out     (05fh), a               ; back to main RAM
+        ret
+pc88_gclr_end:
+; pc88_gpt: HL = byte offset, B = pixel mask, A = colour.
+pc88_gpt:
+        ld      d, a                    ; colour
+        ld      a, h
+        add     a, 0c0h
+        ld      h, a                    ; window address
+        xor     a
+        out     (05ch), a               ; plane B
+        ld      a, d
+        and     001h
+        jr      z, gpt_b_clr
+        ld      a, (hl)
+        or      b
+        ld      (hl), a
+        jr      gpt_r
+gpt_b_clr:
+        ld      a, b
+        cpl
+        and     (hl)
+        ld      (hl), a
+gpt_r:
+        xor     a
+        out     (05dh), a               ; plane R
+        ld      a, d
+        and     002h
+        jr      z, gpt_r_clr
+        ld      a, (hl)
+        or      b
+        ld      (hl), a
+        jr      gpt_g
+gpt_r_clr:
+        ld      a, b
+        cpl
+        and     (hl)
+        ld      (hl), a
+gpt_g:
+        xor     a
+        out     (05eh), a               ; plane G
+        ld      a, d
+        and     004h
+        jr      z, gpt_g_clr
+        ld      a, (hl)
+        or      b
+        ld      (hl), a
+        jr      gpt_done
+gpt_g_clr:
+        ld      a, b
+        cpl
+        and     (hl)
+        ld      (hl), a
+gpt_done:
+        xor     a
+        out     (05fh), a               ; back to main RAM
+        ld      a, d                    ; A = colour
+        ret
+pc88_gpt_end:
+        ENDIF
         ENDIF
 
 ; ---------------------------------------------------------------

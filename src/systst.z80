@@ -17,6 +17,10 @@
 ;      the services at all is the registration-free proof
 ;   +10 the same FS_BEGINFD/FS_FIND through a freshly
 ;      registered service table (direct form) agree
+;   +11 display / graphic layers (roadmap 248):
+;      DISP_INFO dimensions, DISP_GRAM on/off and bad
+;      argument, GRF_CLEAR, GRF_POINT set/erase/range,
+;      register keeping
 ; The RAMDISK is re-initialised (64 blocks) and formatted;
 ; its previous contents are lost.
 ;
@@ -72,6 +76,11 @@ t4_fail:
         ld      a, 1
         ld      (STATUS + 10), a
 t5_fail:
+        call    t_dispgrf
+        jr      c, t6_fail
+        ld      a, 1
+        ld      (STATUS + 11), a
+t6_fail:
         xor     a
         ld      (cur_drv), a            ; back to FD
         ld      a, (STATUS + 5)
@@ -137,7 +146,7 @@ t_query:
         rst     008h
         db      SYS_SYSVER
         jp      c, fail
-        cp      1
+        cp      2
         jp      nz, fail
         call    chk_regs
         jp      c, fail
@@ -464,13 +473,146 @@ set_systst_name:
         ldir
         ret
 
+; ---------------------------------------------------------------
+; t_dispgrf: display / graphic layers (roadmap 248,
+; X1 form). Leaves the plane cleared and hidden.
+; ---------------------------------------------------------------
+t_dispgrf:
+        ; DISP_INFO: 40x25 text, 320x200 gram, flags 3,
+        ; HL preserved
+        ld      hl, 05566h
+        rst     008h
+        db      SYS_DISP_INFO
+        jp      c, fail
+        cp      003h
+        jp      nz, fail
+        ld      a, b
+        cp      40
+        jp      nz, fail
+        ld      a, c
+        cp      25
+        jp      nz, fail
+        ld      a, d
+        cp      40
+        jp      nz, fail
+        ld      a, e
+        cp      25
+        jp      nz, fail
+        ld      a, h
+        cp      055h
+        jp      nz, fail
+        ld      a, l
+        cp      066h
+        jp      nz, fail
+        ; DISP_GRAM bad argument: carry, A kept
+        ld      a, 2
+        rst     008h
+        db      SYS_DISP_GRAM
+        jp      nc, fail
+        cp      2
+        jp      nz, fail
+        ; DISP_GRAM on/off: carry clear, registers kept
+        call    set_regs
+        ld      a, 1
+        rst     008h
+        db      SYS_DISP_GRAM
+        jp      c, fail
+        call    chk_regs
+        jp      c, fail
+        call    set_regs
+        xor     a
+        rst     008h
+        db      SYS_DISP_GRAM
+        jp      c, fail
+        call    chk_regs
+        jp      c, fail
+        ; GRF_CLEAR then GRF_POINT (0,0) colour 7:
+        ; B/R/G row-0 bytes of cell 0 read back 80h
+        rst     008h
+        db      SYS_GRF_CLEAR
+        jp      c, fail
+        ld      hl, 0
+        ld      de, 0
+        ld      a, 7
+        rst     008h
+        db      SYS_GRF_POINT
+        jp      c, fail
+        ld      bc, 8 * 2048            ; j=8 (B), cell 0
+        in      a, (c)
+        cp      080h
+        jp      nz, fail
+        ld      bc, 16 * 2048           ; j=16 (R)
+        in      a, (c)
+        cp      080h
+        jp      nz, fail
+        ld      bc, 24 * 2048           ; j=24 (G)
+        in      a, (c)
+        cp      080h
+        jp      nz, fail
+        ; erase with colour 0
+        ld      hl, 0
+        ld      de, 0
+        xor     a
+        rst     008h
+        db      SYS_GRF_POINT
+        jp      c, fail
+        ld      bc, 8 * 2048
+        in      a, (c)
+        or      a
+        jp      nz, fail
+        ; far corner (319,199) colour 1: cell 999, row 7,
+        ; B plane j=15, mask 01h; R plane stays clear
+        ld      hl, 319
+        ld      de, 199
+        ld      a, 1
+        rst     008h
+        db      SYS_GRF_POINT
+        jp      c, fail
+        ld      bc, 15 * 2048 + 999
+        in      a, (c)
+        cp      001h
+        jp      nz, fail
+        ld      bc, 23 * 2048 + 999     ; R plane j=23
+        in      a, (c)
+        or      a
+        jp      nz, fail
+        ; out of range: carry set
+        ld      hl, 320
+        ld      de, 0
+        ld      a, 7
+        rst     008h
+        db      SYS_GRF_POINT
+        jp      nc, fail
+        ld      hl, 0
+        ld      de, 200
+        ld      a, 7
+        rst     008h
+        db      SYS_GRF_POINT
+        jp      nc, fail
+        ; clear restores the corner byte; plane hidden
+        rst     008h
+        db      SYS_GRF_CLEAR
+        jp      c, fail
+        ld      bc, 15 * 2048 + 999
+        in      a, (c)
+        or      a
+        jp      nz, fail
+        xor     a
+        rst     008h
+        db      SYS_DISP_GRAM
+        jp      c, fail
+        or      a
+        ret
+
 msg_magic:      db      "SYST"
 msg_pass:       db      "SYSTST PASS", 13, 10, 0
 msg_fail:       db      "SYSTST FAIL", 13, 10, 0
 msg_c:          db      "C", 0
 msg_d:          db      "D", 0
-cap_yes:        db      002h, 023h, 040h, 042h, 052h, 0f0h, 0f1h, 0ffh
-cap_unk:        db      024h, 03fh, 053h, 0efh, 0f2h, 0feh, 0ffh
+cap_yes:        db      002h, 023h, 040h, 042h, 052h, 060h, 061h
+                db      070h, 071h, 0f0h, 0f1h, 0ffh
+cap_unk:        db      024h, 03fh, 053h, 062h, 06fh, 072h, 07fh
+                db      0efh, 0f2h, 0feh, 0ffh
 fname:          db      "SYSDAT    "
 sname:          db      "SYSTST    "
 pattern:        db      "SYSTST-DATA-247!"
