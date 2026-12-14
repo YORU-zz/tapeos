@@ -82,6 +82,9 @@
 #                     (TOSD program, load 0x4000; roadmap 94)
 #   capdet.bin        CAPDET capability detail driver
 #                     (TOSD program, load 0x4000; roadmap 94)
+#   systst.bin        SYSTST RST 08H system-call layer
+#                     proof (TOSD program, load 0x4000;
+#                     roadmap 247)
 #   tar.bin           TAR ustar archiver with LZRC profile 0
 #                     compression (TOSD program, load 0x4000;
 #                     roadmap 85; codec in src/lzrc.inc)
@@ -254,6 +257,9 @@ PYEOF
 # drivers, independent of each other (src/capdef.inc).
 "$PASMO" src/capsum.z80 build/capsum.bin build/capsum.lst
 "$PASMO" src/capdet.z80 build/capdet.bin build/capdet.lst
+# SYSTST (roadmap 247): RST 08H system-call layer proof;
+# number-form IOCS + file-layer round trip, no SHLSVC.
+"$PASMO" src/systst.z80 build/systst.bin build/systst.lst
 # STDIOTST (roadmap 103, stdio hook library demo):
 # src/stdiolib.inc interposes on the IOCS KEYIN/CONOUT
 # entries; the demo proves console/capture/feed/restore.
@@ -424,6 +430,7 @@ tools/putfiles build/shell.d88 --fs1 \
     build/capsum.bin CAPSUM 0x4000 \
     build/capdet.bin CAPDET 0x4000 \
     build/stdiotst.bin STDIOTST 0x4000 \
+    build/systst.bin SYSTST 0x4000 \
     build/mktosd.bin MKTOSD 0x4000 \
     build/mktape.bin MKTAPE 0x4000 \
     build/soscrn.bin SOSCRN 0x4000 \
@@ -616,7 +623,6 @@ tools/putfiles build/uni.d88 --fs1 \
     src/DATA.CSV DATA.CSV 0 \
     build/sed.bin SED 0x4000 \
     src/FRUIT.TXT FRUIT.TXT 0 \
-    src/FIX.SED FIX.SED 0 \
     build/grep.bin GREP 0x4000 \
     src/VEG.TXT VEG.TXT 0 \
     build/wc.bin WC 0x4000 \

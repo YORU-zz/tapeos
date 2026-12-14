@@ -8,14 +8,14 @@
 `r 名前` / `g 4000` で起動します（TSCMSH は `r tscmsh` /
 `g 4000`、MDV は `r mdv` / `g 4000` で INDEX.MD が開きます）。
 
-## 収録物（54ファイル）
+## 収録物（53ファイル）
 
 | 分類 | ファイル |
 |---|---|
 | 起動系 | TOSBODY（シェル核）、SHELL（CLI前面）、EPOOL（EMMプール）、GTLEDIT（行編集）、DBGOVL（デバッグスタブ対話部） |
 | Scheme | TSCMSH＋SHBODY.SCM（拡張シェル）、TSCM（単体版 Tiny Scheme）、SCMCORE（組み込みコア） |
 | エディタ／文書 | SCED、MDV＋MDVOVL＋MISAKI8（漢字表示）、INDEX.MD / GUIDE.MD / REF.MD / JIS.MD / KANJI.MD |
-| フィルター系 | AWK / SED / GREP / WC / CAT（＋CFIO、サンプル SUM.AWK / RE.AWK / DATA.CSV / FRUIT.TXT / FIX.SED / VEG.TXT / KANJI.TXT / PAGE.TXT） |
+| フィルター系 | AWK / SED / GREP / WC / CAT（＋CFIO、サンプル SUM.AWK / RE.AWK / DATA.CSV / FRUIT.TXT / VEG.TXT / KANJI.TXT / PAGE.TXT） |
 | ファイル・メディア系 | DEL / REBUILD / FDIR / FCOPY / FNEW / MKTOSD / MKTAPE / COPY |
 | 言語 | SCC / SCI＋SCIOVL / SCIOVL2 / SCIOVL3（＋CFIO、サンプル FIB.C） |
 | 開発系 | EDAS＋EDIS、NEWASM、DISASM |
@@ -32,6 +32,11 @@ FS1 ディスクのデータ領域は 1232 ブロック（1ブロック=256バ�
 RAMDISK や別ディスク併用がおすすめです。
 
 収録しなかったものと理由：
+
+- **FIX.SED**（SED のサンプルスクリプト、1ブロック）：
+  システムコール層（ロードマップ247）で核が1ブロック分
+  大きくなったため外しました。`images/shell.d88` には
+  収録されています。
 
 - **CALC 一式**（CALC＋EXCALC／EXCSFX／EXCLAY＋CALCCFG、約108ブロック）
   と **TBC／TBI 一式**（約101ブロック）、**MCED**（39ブロック）、

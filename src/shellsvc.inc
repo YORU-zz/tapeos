@@ -348,6 +348,124 @@ i_argadr:
         ret
 
 ; ---------------------------------------------------------------
+; syscall_entry: the RST 08H system-call dispatcher
+; (roadmap 247, spec 12). The byte after the RST is the
+; call number; the return address is advanced past it.
+; AF/BC/DE/HL (flags included) reach the target exactly as
+; the caller left them, and the target is entered with
+; only the (advanced) return address on the stack - the
+; same stack shape as a CALL to the seat/service. Peak
+; stack use inside the dispatcher is the return address
+; plus three pushes (8 bytes total, 6 beyond a plain
+; CALL); the target's own consumption is unchanged.
+;   0x00-0x23: IOCS seats 0-35, entered through the
+;     IOCS_BASE jump table itself (the JP there executes),
+;     so a hooked/replaced seat is honoured.
+;   0x40-0x52: shell services 0-18, taken straight from
+;     svc_addr_list - no SHLSVC registration needed.
+;   0xF0 SYSCAP: A = number -> A = 1 present / 2 not
+;     defined in v1, carry clear (0 = defined but its
+;     backing absent occurs only on the MZ-80K ROM form).
+;     BC/DE/HL preserved; Z reflects A == 0.
+;   0xF1 SYSVER: -> A = 1, carry clear. BC/DE/HL kept.
+;   else: unimplemented - carry set, A and BC/DE/HL kept,
+;     other flags kept (the i_stub convention, plus A).
+; The MZ-80K body excludes this: its ROM owns 0008h and
+; carries its own dispatcher (ipl_mz80k.z80), which reaches
+; the services through the registered SVCTBL instead.
+; ---------------------------------------------------------------
+        IF      NOT DEFINED TARGET_MZ80K
+syscall_entry:
+        push    hl
+        push    de
+        push    af
+        ld      hl, 6
+        add     hl, sp                  ; hl -> return address
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de -> inline number
+        ld      a, (de)
+        inc     de                      ; de = true return
+        ld      (hl), d
+        dec     hl
+        ld      (hl), e                 ; stack return advanced
+        cp      024h
+        jr      c, sys_iocs
+        cp      040h
+        jr      c, sys_unimpl
+        cp      053h
+        jr      c, sys_svc
+        cp      SYS_SYSCAP
+        jr      z, sys_cap
+        cp      SYS_SYSVER
+        jr      nz, sys_unimpl
+        pop     af
+        ld      a, 1                    ; SYSVER: version 1
+        or      a                       ; carry clear
+        pop     de
+        pop     hl
+        ret
+sys_unimpl:
+        pop     af
+        scf                             ; defined failure, A kept
+        pop     de
+        pop     hl
+        ret
+sys_cap:
+        ld      hl, 1
+        add     hl, sp                  ; saved A (the query)
+        ld      a, (hl)
+        cp      024h
+        jr      c, sys_cap_yes
+        cp      040h
+        jr      c, sys_cap_unk
+        cp      053h
+        jr      c, sys_cap_yes
+        cp      SYS_SYSCAP
+        jr      z, sys_cap_yes
+        cp      SYS_SYSVER
+        jr      nz, sys_cap_unk
+sys_cap_yes:
+        ld      e, 1
+        jr      sys_cap_out
+sys_cap_unk:
+        ld      e, 2
+sys_cap_out:
+        pop     af
+        ld      a, e
+        or      a                       ; carry clear, Z = (A==0)
+        pop     de
+        pop     hl
+        ret
+sys_iocs:
+        ld      l, a
+        ld      h, 0
+        ld      e, l
+        ld      d, h
+        add     hl, hl
+        add     hl, de                  ; hl = 3 * seat
+        ld      de, IOCS_BASE
+        add     hl, de                  ; hl = table entry
+        jr      sys_go
+sys_svc:
+        sub     040h
+        add     a, a                    ; 2 * service
+        ld      l, a
+        ld      h, 0
+        ld      de, svc_addr_list
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl                  ; hl = service address
+sys_go:
+        pop     af
+        pop     de
+        ex      (sp), hl                ; hl restored, target stacked
+        ret                             ; jump to the target
+        ENDIF
+
+; ---------------------------------------------------------------
 ; PC-8801 service-table storage (roadmap 163). The PC-8801
 ; work page has no free 51-byte hole (0E900h+ is the stack),
 ; so the front's table lives in the image here (51 bytes:

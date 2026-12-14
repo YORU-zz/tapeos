@@ -53,6 +53,15 @@ clrc:
         ld      bc, 36 * 3              ; entries 0..35 (roadmaps 79, 82, 163)
         ldir
 
+        ; --- system-call vector (roadmap 247, spec 12) ---
+        ; Page 0 is RAM once the IPL has disconnected.
+        ; 0008h: RST 08H + inline number -> syscall_entry.
+        ; Planted whether or not the debug stub is built.
+        ld      a, 0c3h                 ; JP
+        ld      (00008h), a
+        ld      hl, syscall_entry
+        ld      (00009h), hl
+
         IF      DEFINED DBGSTUB
         ; --- resident debug stub: page-0 vectors + mailbox ---
         ; Page 0 is RAM once the IPL has disconnected.

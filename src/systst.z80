@@ -1,0 +1,479 @@
+; systst.z80 - SYSTST: RST 08H system-call layer check
+; (roadmap 247, spec 12). TOSD program, load 0x4000 (X1).
+;
+; Run: R SYSTST, then G 4000. Prints SYSTST PASS / FAIL
+; and leaves an evidence block at 0xE680: "SYST", version,
+; fail count, then one pass flag per test group:
+;   +6 SYSVER/SYSCAP/unimplemented + register keeping
+;   +7 IOCS seats via RST (CONOUT/PRTMSG/HEXOUT/MINFO/
+;      ARGADR) against the direct table calls
+;   +8 a hooked IOCS seat is honoured through RST
+;   +9 file layer round trip on the RAMDISK through RST
+;      numbers only (RINIT/FS_INIT/FS_ALLOC/RWRITE/
+;      FS_COMMIT/FS_BEGIN/FS_FIND/FS_LOAD), with no
+;      SHLSVC registration by this program - the front
+;      image (and its service table) is overwritten by
+;      this program's own load, so the numbers reaching
+;      the services at all is the registration-free proof
+;   +10 the same FS_BEGINFD/FS_FIND through a freshly
+;      registered service table (direct form) agree
+; The RAMDISK is re-initialised (64 blocks) and formatted;
+; its previous contents are lost.
+;
+; The inline DB numbers below are written as DB SYS_*
+; where common.inc names them and as plain DB <seat>
+; for IOCS seats (the seat number is the call number).
+
+FRONT_SEPARATE  equ     1               ; shared-cell addresses
+        include "src/machine_x1.inc"
+        include "src/common.inc"
+
+STATUS          equ     0e680h
+SVCTAB          equ     07000h          ; own registration scratch
+LOADBUF         equ     06000h          ; FS_LOAD destination
+
+        org     04000h
+
+start:
+        ld      hl, STATUS
+        ld      de, STATUS + 1
+        ld      bc, 15
+        ld      (hl), 0
+        ldir
+        ld      hl, msg_magic
+        ld      de, STATUS
+        ld      bc, 4
+        ldir
+        ld      a, 1
+        ld      (STATUS + 4), a         ; evidence version
+
+        call    t_query
+        jr      c, t1_fail
+        ld      a, 1
+        ld      (STATUS + 6), a
+t1_fail:
+        call    t_iocs
+        jr      c, t2_fail
+        ld      a, 1
+        ld      (STATUS + 7), a
+t2_fail:
+        call    t_hook
+        jr      c, t3_fail
+        ld      a, 1
+        ld      (STATUS + 8), a
+t3_fail:
+        call    t_file
+        jr      c, t4_fail
+        ld      a, 1
+        ld      (STATUS + 9), a
+t4_fail:
+        call    t_direct
+        jr      c, t5_fail
+        ld      a, 1
+        ld      (STATUS + 10), a
+t5_fail:
+        xor     a
+        ld      (cur_drv), a            ; back to FD
+        ld      a, (STATUS + 5)
+        or      a
+        jr      nz, t_bad
+        ld      hl, msg_pass
+        rst     008h
+        db      I_PRTMSG
+        ret
+t_bad:
+        ld      hl, msg_fail
+        rst     008h
+        db      I_PRTMSG
+        ret
+
+; fail: record one failure, return carry set.
+fail:
+        ld      hl, STATUS + 5
+        inc     (hl)
+        scf
+        ret
+
+; chk_regs: BC/DE/HL must hold the sentinels set by
+; set_regs. Carry set on mismatch. Preserves all.
+set_regs:
+        ld      bc, 01122h
+        ld      de, 03344h
+        ld      hl, 05566h
+        ret
+chk_regs:
+        push    af
+        ld      a, b
+        cp      011h
+        jr      nz, chk_bad
+        ld      a, c
+        cp      022h
+        jr      nz, chk_bad
+        ld      a, d
+        cp      033h
+        jr      nz, chk_bad
+        ld      a, e
+        cp      044h
+        jr      nz, chk_bad
+        ld      a, h
+        cp      055h
+        jr      nz, chk_bad
+        ld      a, l
+        cp      066h
+        jr      nz, chk_bad
+        pop     af
+        or      a
+        ret
+chk_bad:
+        pop     af
+        scf
+        ret
+
+; ---------------------------------------------------------------
+; t_query: SYSVER, SYSCAP answers, unimplemented numbers.
+; ---------------------------------------------------------------
+t_query:
+        call    set_regs
+        rst     008h
+        db      SYS_SYSVER
+        jp      c, fail
+        cp      1
+        jp      nz, fail
+        call    chk_regs
+        jp      c, fail
+        ; SYSCAP: present numbers
+        ld      hl, cap_yes
+tq_yes:
+        ld      a, (hl)
+        cp      0ffh
+        jr      z, tq_unk0
+        push    hl
+        call    set_regs
+        rst     008h
+        db      SYS_SYSCAP
+        jr      c, tq_pop_fail
+        cp      1
+        jr      nz, tq_pop_fail
+        call    chk_regs
+        jr      c, tq_pop_fail
+        pop     hl
+        inc     hl
+        jr      tq_yes
+tq_pop_fail:
+        pop     hl
+        jp      fail
+tq_unk0:
+        ld      hl, cap_unk
+tq_unk:
+        ld      a, (hl)
+        cp      0ffh
+        jr      z, tq_unimpl
+        push    hl
+        rst     008h
+        db      SYS_SYSCAP
+        jr      c, tq_pop_fail
+        cp      2
+        jr      nz, tq_pop_fail
+        pop     hl
+        inc     hl
+        jr      tq_unk
+tq_unimpl:
+        ; unimplemented: carry set, A and registers kept
+        call    set_regs
+        ld      a, 05ah
+        rst     008h
+        db      024h                     ; just past IOCS seats
+        jp      nc, fail
+        cp      05ah
+        jp      nz, fail
+        call    chk_regs
+        jp      c, fail
+        ld      a, 0a5h
+        rst     008h
+        db      053h                     ; just past services
+        jp      nc, fail
+        cp      0a5h
+        jp      nz, fail
+        ; other flags kept across the failure (Z here)
+        xor     a                       ; Z=1, carry clear, A=0
+        rst     008h
+        db      0efh
+        jp      nc, fail                 ; carry must be set
+        jp      nz, fail                 ; Z must survive
+        or      a                       ; A kept (0), carry clear
+        ret
+
+; ---------------------------------------------------------------
+; t_iocs: IOCS seats through RST against direct calls.
+; ---------------------------------------------------------------
+t_iocs:
+        ; CONOUT: 'A' direct, 'B' via RST, registers kept
+        ld      a, 'A'
+        call    C_CONOUT
+        call    set_regs
+        ld      a, 'B'
+        rst     008h
+        db      I_CONOUT
+        call    chk_regs
+        jp      c, fail
+        ; PRTMSG: HL advances past the terminator both ways
+        ld      hl, msg_c
+        call    C_PRTMSG
+        ld      de, msg_c
+        or      a
+        sbc     hl, de
+        push    hl                      ; direct HL advance
+        ld      hl, msg_d
+        rst     008h
+        db      I_PRTMSG
+        ld      de, msg_d
+        or      a
+        sbc     hl, de
+        pop     de
+        or      a
+        sbc     hl, de                  ; same advance via RST
+        jp      nz, fail
+        ; HEXOUT (seat 8 = call number 8): prints 5A
+        ld      a, 05ah
+        rst     008h
+        db      I_HEXOUT
+        ld      a, 13
+        rst     008h
+        db      I_CONOUT
+        ld      a, 10
+        rst     008h
+        db      I_CONOUT
+        ; ARGADR: direct HL == RST HL
+        call    C_ARGADR
+        jp      c, fail
+        push    hl
+        rst     008h
+        db      I_ARGADR
+        jr      c, ti_pop_fail
+        pop     de
+        or      a
+        sbc     hl, de
+        jp      nz, fail
+        ; MINFO (FD): direct and RST headers agree
+        xor     a
+        ld      hl, buf1
+        call    C_MINFO
+        jp      c, fail
+        xor     a
+        ld      hl, buf2
+        rst     008h
+        db      I_MINFO
+        jp      c, fail
+        ld      hl, buf1
+        ld      de, buf2
+        ld      b, 16
+ti_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jp      nz, fail
+        inc     hl
+        inc     de
+        djnz    ti_cmp
+        or      a
+        ret
+ti_pop_fail:
+        pop     de
+        jp      fail
+
+; ---------------------------------------------------------------
+; t_hook: replace the CONOUT seat's JP operand with a
+; counting hook; the RST form must run the hook (the
+; dispatcher enters through the table). Restore after.
+; ---------------------------------------------------------------
+t_hook:
+        ld      hl, (C_CONOUT + 1)
+        ld      (hook_orig), hl
+        ld      hl, hook
+        ld      (C_CONOUT + 1), hl
+        xor     a
+        ld      (hook_cnt), a
+        ld      a, 'H'
+        rst     008h
+        db      I_CONOUT
+        ld      hl, (hook_orig)
+        ld      (C_CONOUT + 1), hl
+        ld      a, (hook_cnt)
+        cp      1
+        jp      nz, fail
+        or      a
+        ret
+hook:
+        push    af
+        ld      hl, hook_cnt
+        inc     (hl)
+        pop     af
+        db      0c3h                    ; JP hook_orig (patched
+hook_orig:
+        dw      0                       ;  at run time above)
+
+; ---------------------------------------------------------------
+; t_file: file-layer round trip on the RAMDISK, numbers
+; only, no SHLSVC registration by this program.
+; ---------------------------------------------------------------
+t_file:
+        ld      hl, 64
+        rst     008h
+        db      I_RINIT                 ; seat 26
+        jp      c, fail
+        ld      a, h
+        or      a
+        jp      nz, fail
+        ld      a, l
+        cp      64
+        jp      nz, fail
+        ld      a, 1
+        ld      (cur_drv), a            ; RAMDISK
+        rst     008h
+        db      SYS_FS_INIT
+        jp      c, fail
+        call    set_name
+        ld      hl, 1
+        ld      (fw_sec), hl            ; reserve 1 sector
+        ld      hl, 16
+        ld      (fw_len), hl
+        ld      hl, LOADBUF
+        ld      (fw_load), hl
+        xor     a                       ; plain ALLOC
+        rst     008h
+        db      SYS_FS_ALLOC
+        jp      c, fail
+        ; HL = start block, DE = reserved sectors
+        ld      a, d
+        or      a
+        jp      nz, fail
+        ld      a, e
+        cp      1
+        jp      nz, fail
+        ex      de, hl                  ; DE = block
+        ld      hl, pattern
+        rst     008h
+        db      I_RWRITE                ; seat 25
+        jp      c, fail
+        rst     008h
+        db      SYS_FS_COMMIT
+        jp      c, fail
+        rst     008h
+        db      SYS_FS_BEGIN
+        jp      c, fail
+        call    set_name
+        rst     008h
+        db      SYS_FS_FIND
+        jp      c, fail
+        ; entry: +12 size LE16 = 16, +14 load = LOADBUF
+        push    hl
+        ld      de, 12
+        add     hl, de
+        ld      a, (hl)
+        cp      16
+        jr      nz, tf_pop_fail
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      nz, tf_pop_fail
+        inc     hl
+        ld      a, (hl)
+        cp      LOADBUF % 256
+        jr      nz, tf_pop_fail
+        inc     hl
+        ld      a, (hl)
+        cp      LOADBUF / 256
+        jr      nz, tf_pop_fail
+        pop     hl
+        ; load it back by name and compare the pattern
+        ld      hl, LOADBUF
+        ld      de, LOADBUF + 1
+        ld      bc, 255
+        ld      (hl), 0
+        ldir
+        call    set_name
+        rst     008h
+        db      SYS_FS_LOAD
+        jp      c, fail
+        ld      hl, pattern
+        ld      de, LOADBUF
+        ld      b, 16
+tf_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jp      nz, fail
+        inc     hl
+        inc     de
+        djnz    tf_cmp
+        or      a
+        ret
+tf_pop_fail:
+        pop     hl
+        jp      fail
+
+set_name:
+        ld      hl, fname
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        ret
+
+; ---------------------------------------------------------------
+; t_direct: register an own service table and check the
+; direct FS_BEGINFD/FS_FIND form agrees with the numbers
+; (the FD holds this very program).
+; ---------------------------------------------------------------
+t_direct:
+        ld      hl, SVCTAB
+        ld      a, SVC_VERSION
+        ld      b, SVC_NENT
+        call    C_SHLSVC
+        jp      c, fail
+        ld      hl, SVCTAB
+        ld      a, (hl)
+        cp      'S'
+        jp      nz, fail
+        ; direct form: table entries 6 and 7
+        call    set_systst_name
+        call    SVCTAB + 3 + 3 * 6      ; FS_BEGINFD direct
+        jp      c, fail
+        call    SVCTAB + 3 + 3 * 7      ; FS_FIND direct
+        jp      c, fail
+        push    hl                      ; entry (direct)
+        ; number form
+        call    set_systst_name
+        rst     008h
+        db      SYS_FS_BEGINFD
+        jr      c, td_pop_fail
+        rst     008h
+        db      SYS_FS_FIND
+        jr      c, td_pop_fail
+        pop     de                      ; entry (direct)
+        or      a
+        sbc     hl, de                  ; same entry address
+        jp      nz, fail
+        or      a
+        ret
+td_pop_fail:
+        pop     de
+        jp      fail
+
+set_systst_name:
+        ld      hl, sname
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        ret
+
+msg_magic:      db      "SYST"
+msg_pass:       db      "SYSTST PASS", 13, 10, 0
+msg_fail:       db      "SYSTST FAIL", 13, 10, 0
+msg_c:          db      "C", 0
+msg_d:          db      "D", 0
+cap_yes:        db      002h, 023h, 040h, 042h, 052h, 0f0h, 0f1h, 0ffh
+cap_unk:        db      024h, 03fh, 053h, 0efh, 0f2h, 0feh, 0ffh
+fname:          db      "SYSDAT    "
+sname:          db      "SYSTST    "
+pattern:        db      "SYSTST-DATA-247!"
+hook_cnt:       db      0
+buf1:           ds      256
+buf2:           ds      256

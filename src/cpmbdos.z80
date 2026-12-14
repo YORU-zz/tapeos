@@ -109,6 +109,8 @@ st_dma:         dw      0
 st_curdrv_cpm:  db      0               ; current CP/M drive
 st_user:        db      0
 st_iobyte:      db      0
+st_rst08:       ds      3               ; saved 0008h vector
+                                        ; (roadmap 247)
 
 ; ---------------------------------------------------------------
 ; Session init (called by the loader after this body
@@ -272,6 +274,15 @@ io_sector_read:
         jp      C_RREAD
 
 lay_page_zero:
+        ; save the RST 08H system-call vector (roadmap
+        ; 247): page zero belongs to the guest during the
+        ; session (CP/M keeps 0008h-003fh for RST vectors,
+        ; and a guest may overwrite it); warm_return puts
+        ; the TapeOS vector back.
+        ld      hl, 00008h
+        ld      de, st_rst08
+        ld      bc, 3
+        ldir
         ld      hl, 00000h
         ld      de, 00001h
         ld      bc, 000ffh
@@ -347,6 +358,14 @@ warm_return:
         call    restore_nucleus
         jr      c, wr_stuck
 wr_frame:
+        ; restore the RST 08H vector saved at session
+        ; start (roadmap 247), whatever the guest left at
+        ; 0008h. The nucleus is back home by now when it
+        ; was relocated, so the saved JP target is valid.
+        ld      hl, st_rst08
+        ld      de, 00008h
+        ld      bc, 3
+        ldir
         ld      a, (st_curdrv)
         ld      (K_CURDRV), a
         ld      sp, (st_savesp)

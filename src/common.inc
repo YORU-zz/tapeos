@@ -129,3 +129,32 @@ SVC_SCHED       equ     SVCTBL + 3 + 3 * 16 ; cooperative scheduler (roadmap 161
 SVC_FS_ALLOC    equ     SVCTBL + 3 + 3 * 17 ; streaming allocation (roadmap 110)
 SVC_FS_COMMIT   equ     SVCTBL + 3 + 3 * 18 ; streaming commit (roadmap 110)
 
+
+; ---------------------------------------------------------------
+; System-call layer (roadmap 247, spec 12): RST 08H followed
+; by an inline DB number. 0x00-0x23 are the IOCS seats 0-35
+; themselves (dispatched through the IOCS_BASE table, so a
+; replaced JP operand - a hook - is honoured); 0x40-0x52 are
+; shell services 0-18 (the SVC_* order above, reached
+; without SHLSVC registration except on the MZ-80K, whose
+; ROM dispatcher goes through the registered SVCTBL);
+; 0xF0 SYSCAP / 0xF1 SYSVER are the layer's own queries.
+; Every other number is unimplemented: carry set, A kept.
+; Arguments, results, register preservation and carry
+; meanings are exactly the target seat/service contract.
+; ---------------------------------------------------------------
+SYS_SYSCAP      equ     0f0h            ; A = number to ask about
+                                        ; -> A = 0 absent /
+                                        ; 1 present / 2 unknown
+                                        ; in v1, carry clear
+SYS_SYSVER      equ     0f1h            ; -> A = layer version (1)
+SYS_FS_LOAD     equ     040h + 1
+SYS_FS_BEGIN    equ     040h + 2
+SYS_FS_DIR      equ     040h + 3
+SYS_FS_WRITE    equ     040h + 4
+SYS_FS_INIT     equ     040h + 5
+SYS_FS_BEGINFD  equ     040h + 6
+SYS_FS_FIND     equ     040h + 7
+SYS_FS_PTRS     equ     040h + 8
+SYS_FS_ALLOC    equ     040h + 17
+SYS_FS_COMMIT   equ     040h + 18

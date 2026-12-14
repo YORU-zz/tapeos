@@ -412,6 +412,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 | GRAMON／GRAMOFF | グラフィック面の表示切替（GVRAM表示規約） | shell.d88、uni.d88 | [programs/gramon.md](programs/gramon.md) |
 | CAPSUM／CAPDET | 能力サマリ／詳細表ドライバ（3値問い合わせ） | shell.d88（CAPSUMはuni.d88にも） | [programs/capability.md](programs/capability.md) |
 | STDIOTST | stdio ライブラリ実証（入出力切り替え） | shell.d88 | [programs/stdio.md](programs/stdio.md) |
+| SYSTST | システムコール層（RST 08H）実証 | shell.d88 | [syscall.md](syscall.md) |
 
 ### TinyBASIC（TBI／TBC）
 
@@ -504,6 +505,12 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 - stdio ライブラリ（ロードマップ103、`src/stdiolib.inc`）は IOCS の KEYIN／CONOUT 入口を差し替え、入力・出力を独立にコンソール／バッファ／カスタムハンドラへ切り替えます。リダイレクトの受け口で、シェル側意味論は TSCMSH の領分です。
 - `r stdiotst` → `g 4000` でコンソール表示・捕捉・再生・供給・復帰確認を一続きで実行します。
 - 詳細：[programs/stdio.md](programs/stdio.md)
+
+### SYSTST：システムコール層の実証
+
+- 核サービスは `RST 08H`＋番号バイトでも呼べます（ロードマップ247。IOCS 席は番号そのまま、シェルサービスは `40H`＋入口番号、ファイル層は `41H`–`48H`／`51H`／`52H`、`F0H` SYSCAP、`F1H` SYSVER）。既存のアドレス表直呼びと共存し、シェルの `F` コマンドは番号形式へ移行済みです。
+- `r systst` → `g 4000` で同値性・フック・ファイル層往復を実証し `SYSTST PASS` と表示します。RAMDISK を64ブロックで再初期化・整形するので従来内容は失われます。
+- 詳細：[syscall.md](syscall.md)
 
 ### CALC：表計算
 

@@ -12,9 +12,13 @@
 ; (cur_drv, dirblk, fs_nblk, rd_blocks, fw_*, fr_*) are
 ; listed in spec 11.
 ; ---------------------------------------------------------------
-; F - list disk files
+; F - list disk files. Roadmap 247: this command is the
+; first file-layer consumer migrated to the RST 08H
+; system-call form (spec 12); the other commands still
+; call through the service table (coexistence).
 cmd_fdlist:
-        call    SVC_FS_BEGIN
+        rst     008h
+        db      SYS_FS_BEGIN
         jr      nc, fl_ok
         ld      hl, msg_nofile
         call    C_PRTMSG
@@ -33,9 +37,11 @@ fl_list:
         xor     a
         ld      (dirblk), a
 fl_blk:
-        call    SVC_FS_DIR
+        rst     008h
+        db      SYS_FS_DIR
         jp      c, err_exit
-        call    SVC_FS_PTRS
+        rst     008h
+        db      SYS_FS_PTRS
 fl_lp:
         ld      a, (hl)
         or      a

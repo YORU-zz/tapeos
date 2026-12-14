@@ -2513,6 +2513,22 @@ dx3z7:                                  ; RST y*8
         add     a, a
         add     a, a
         call    pr_hex8
+        ld      a, (d_y)
+        cp      1
+        jr      nz, dx3z7_1
+        ; RST 08H is the TapeOS system call (roadmap 247,
+        ; spec 12): the next byte is the inline call
+        ; number, emitted as its own DB line so the source
+        ; re-assembles byte-identically. Length 2.
+        ld      a, 00ah
+        call    pc_ch
+        ld      hl, msg_rstdb
+        call    pc_str
+        call    dob1
+        call    pr_hex8
+        ld      a, 2
+        jp      fin
+dx3z7_1:
         ld      a, 1
         jp      fin
 
@@ -2865,6 +2881,7 @@ msg_pop:        db      "POP ", 0
 msg_push:       db      "PUSH ", 0
 msg_call:       db      "CALL ", 0
 msg_rst:        db      "RST ", 0
+msg_rstdb:      db      " DB ", 0
 msg_in:         db      "IN ", 0
 msg_out:        db      "OUT ", 0
 msg_exsp:       db      "EX (SP),", 0

@@ -55,6 +55,8 @@ TapeOS の公開文書の一覧です。目的別に並べています。
   確認済み範囲（出典明記）。
 - [IOCS および拡張 IOCS 解説](references/iocs.md) ― 接口の案内
   （正本は interface-spec）。
+- [システムコール層（RST 08H）](syscall.md) ― 番号で呼ぶ核サービス
+  （ロードマップ247）と実証プログラム SYSTST。
 
 ## 言語仕様
 
