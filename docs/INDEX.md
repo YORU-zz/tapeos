@@ -21,7 +21,7 @@ TapeOS の公開文書の一覧です。目的別に並べています。
   ホスト側コマンド全件（putfiles の --rawname 等を含む）。
 - [tos-mdv](tos-mdv.md) ― ゲスト側 MDV 互換のホスト用
   Markdown ビューワー。表示サイズ・枠・リサイズ追従つき。
-- [Tiny UNI DISK](uni-disk.md) ― 全部入りイメージ images/uni.d88
+- [Tiny UNI DISK](uni-disk.md) ― 全部入りイメージ images/uni.d88＋images/uni2.d88（2枚組）
   の収録物一覧と、容量による取捨選択の記録。
 - [コマンド別 .d88 収録ガイド](disk-inclusion-guide.md) ―
   手組みディスク用に、コマンドごとの必要ファイルと

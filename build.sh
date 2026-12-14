@@ -118,13 +118,16 @@
 #   ep56.d88          bootable shell disk with the two-layer remote
 #                     debugger kit (RSTUB, RHIO, RHFMT, RHDEMO,
 #                     RHDBG.TB, TBI, SCMCORE, KANJI, HELP, EP56TEST)
-#   uni.d88           Tiny UNI DISK (roadmap 254): one FS1 disk
-#                     with TSCMSH/TSCM/SCED, the filter family,
-#                     the file/media tools, MDV (+MISAKI8),
-#                     SCC/SCI, EDAS/EDIS, NEWASM, DISASM and
-#                     sample docs; see docs/uni-disk.md for the
-#                     contents list and what was left out for
-#                     capacity (CALC, TBI/TBC, KSCED/KJDICT)
+#   uni.d88/uni2.d88  Tiny UNI DISK (roadmap 254, two-disk set
+#                     since 2026-12-14): disk 1 has TSCMSH/TSCM/
+#                     SCED, the filter/pager family, the file/
+#                     media tools, MDV (+MISAKI8), EDAS/EDASR,
+#                     NEWASM, DISASM and sample docs; disk 2 has
+#                     SCC/SCI, TBC/TBI, YAHBI, CALC, MCED,
+#                     KSCED/KJDICT, TAR, RDBG, the S-OS and CP/M
+#                     wrappers and PRT.  Both boot standalone;
+#                     see docs/uni-disk.md for the contents list
+#                     and the disk-swap procedure
 #   tapeos.cmt        tape image of the shell (IPL CMT boot)
 #   tsboot.cmt        Tiny Scheme 2-stage boot tape (loader +
 #                     script block + TapeOS + TSDEMO)
@@ -600,12 +603,18 @@ tools/putfiles build/ep56.d88 --fs1 \
     build/kanji.bin KANJI 0x4000 \
     build/help.bin HELP 0x4000 \
     build/ep56test.bin EP56TEST 0x4000
-# Tiny UNI DISK (roadmap 254): the all-in-one FS1 disk.
-# Capacity is 1232 data blocks; the set below uses
-# 1224, leaving 8 blocks free for user files.
-# MISAKI8 (247 blocks) is included so MDV can display
-# kanji; that is what crowds out CALC, TBC/TBI and the
-# KSCED/KJDICT pair (see docs/uni-disk.md).
+# Tiny UNI DISK (roadmap 254): the all-in-one FS1 disk set.
+# Two 2D disks (320KB each, the plain-X1 ceiling) since
+# 2026-12-14: everything fits across the pair.  Disk 1
+# (uni.d88) is the everyday disk: shell, Scheme, SCED, the
+# filter/pager family, file/media tools, MDV with MISAKI8
+# kanji, EDAS/EDASR, NEWASM, DISASM.  Disk 2 (uni2.d88)
+# carries SCC/SCI, TBC/TBI, YAHBI, CALC, MCED, KSCED with
+# KJDICT, TAR, RDBG, the S-OS / CP/M wrappers and PRT.
+# Both boot standalone.  KSCED's font (MISAKI8) lives on
+# disk 1 only: run MDV on disk 1 first so the font lands
+# in the EMM pool (MDVFONT), then swap disks and KSCED
+# reuses it.  See docs/uni-disk.md.
 tools/mkd88 build/bootstub.bin build/uni.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/uni.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
@@ -623,11 +632,14 @@ tools/putfiles build/uni.d88 --fs1 \
     src/DATA.CSV DATA.CSV 0 \
     build/sed.bin SED 0x4000 \
     src/FRUIT.TXT FRUIT.TXT 0 \
+    src/FIX.SED FIX.SED 0 \
     build/grep.bin GREP 0x4000 \
     src/VEG.TXT VEG.TXT 0 \
     build/wc.bin WC 0x4000 \
     src/KANJI.TXT KANJI.TXT 0 \
     build/cat.bin CAT 0x4000 \
+    build/more.bin MORE 0x4000 \
+    build/less.bin LESS 0x4000 \
     src/PAGE.TXT PAGE.TXT 0 \
     build/del.bin DEL 0x4000 \
     build/rebuild.bin REBUILD 0x4000 \
@@ -637,6 +649,8 @@ tools/putfiles build/uni.d88 --fs1 \
     build/mktosd.bin MKTOSD 0x4000 \
     build/mktape.bin MKTAPE 0x4000 \
     build/copy.bin COPY 0x4000 \
+    build/ren.bin REN 0x4000 \
+    build/newfile.bin NEWFILE 0x4000 \
     build/mdv.bin MDV 0x4000 \
     build/mdvovl.bin MDVOVL 0x8000 \
     src/misaki8.fnt MISAKI8 0 \
@@ -645,25 +659,79 @@ tools/putfiles build/uni.d88 --fs1 \
     src/REF.MD REF.MD 0 \
     src/JIS.MD JIS.MD 0 \
     src/KANJI.MD KANJI.MD 0 \
-    build/scc.bin SCC 0x4000 \
-    build/sci.bin SCI 0x4000 \
-    build/sciovl.bin SCIOVL 0xC800 \
-    build/sciovl2.bin SCIOVL2 0xC800 \
-    build/sciovl3.bin SCIOVL3 0xC800 \
     build/scmcore.bin SCMCORE 0x9000 \
     build/cfio.bin CFIO 0x9000 \
-    src/fib.c FIB.C 0x8000 \
     build/edas.bin EDAS 0x4000 \
     build/edis.bin EDIS 0x9000 \
+    build/edasr.bin EDASR 0x4000 \
     build/newasm.bin NEWASM 0x4000 \
     build/disasm.bin DISASM 0x4000 \
     build/help.bin HELP 0x4000 \
     build/kanji.bin KANJI 0x4000 \
     build/rmm.bin RMM 0x4000 \
     build/blink.bin BLINK 0x4000 \
+    build/keymon.bin KEYMON 0x4000 \
+    build/ime.bin IME 0x4000 \
     build/gramon.bin GRAMON 0x4000 \
     build/gramoff.bin GRAMOFF 0x4000 \
-    build/capsum.bin CAPSUM 0x4000
+    build/capsum.bin CAPSUM 0x4000 \
+    build/capdet.bin CAPDET 0x4000
+tools/mkd88 build/bootstub.bin build/uni2.d88 0x2000 0x2000 full tp=1c
+tools/putfiles build/uni2.d88 --fs1 \
+    build/tapeos-x1.tosr TOSBODY 0x2000 \
+    build/shell-front.bin SHELL 0x4000 \
+    build/epool.bin EPOOL 0xd000 \
+    build/gtledit-x1.bin GTLEDIT 0xe180 \
+    build/dbgovl.bin DBGOVL 0xefa0 \
+    build/tscm.bin TSCM 0x4000 \
+    build/scmcore.bin SCMCORE 0x9000 \
+    build/cfio.bin CFIO 0x9000 \
+    build/scc.bin SCC 0x4000 \
+    build/sci.bin SCI 0x4000 \
+    build/sciovl.bin SCIOVL 0xC800 \
+    build/sciovl2.bin SCIOVL2 0xC800 \
+    build/sciovl3.bin SCIOVL3 0xC800 \
+    src/fib.c FIB.C 0x8000 \
+    build/tbc.bin TBC 0x4000 \
+    build/tbi.bin TBI 0x4000 \
+    build/tbiovl.bin TBIOVL 0xC800 \
+    build/tbiovl2.bin TBIOVL2 0x7000 \
+    src/fib.tb FIB.TB 0x8000 \
+    src/calc.tb CALC.TB 0x8000 \
+    build/yahbi.bin YAHBI 0x4000 \
+    src/fib.bas FIB 0x8000 \
+    src/guess.bas GUESS 0x8000 \
+    build/calc.bin CALC 0x4000 \
+    build/calccfg.bin CALCCFG 0x4000 \
+    build/excalc.bin EXCALC 0 \
+    build/exsfx.bin EXCSFX 0 \
+    build/exclay.bin EXCLAY 0 \
+    src/SAMPLE SAMPLE 0 \
+    src/SAMPLE.CSV SAMPLE.CSV 0 \
+    src/scalc.scm SCALC.SCM 0 \
+    src/filer.scm FILER.SCM 0 \
+    src/obase.scm OBASE.SCM 0 \
+    build/mced.bin MCED 0x4000 \
+    build/ksced.bin KSCED 0x4000 \
+    build/kjovl.bin KJOVL 0x8000 \
+    dict/kjdict-s.bin KJDICT 0 \
+    src/MDV.CFG MDV.CFG 0 \
+    build/tar.bin TAR 0x4000 \
+    build/rdbg.tosr RDBG 0x4000 \
+    build/soscrn.bin SOSCRN 0x4000 \
+    build/sosfil.bin SOSFIL 0x4000 \
+    build/sostst.bin SOSTST 0x8000 \
+    build/soswrap.bin SOSWRAP 0x4000 \
+    build/sosgst.bin SOSGST 0x8000 \
+    src/sosld.scm SOSLD.SCM 0 \
+    build/cpmwrap.bin CPMWRAP 0x4000 \
+    build/cpmgst.bin CPMGST 0x0100 \
+    src/cpmld.scm CPMLD.SCM 0 \
+    build/prt.bin PRT 0x4000 \
+    src/PRTSMP.TXT PRTSMP.TXT 0 \
+    src/PRTSMP.BMP PRTSMP.BMP 0 \
+    build/systst.bin SYSTST 0x4000 \
+    build/stdiotst.bin STDIOTST 0x4000
 # FS1 (roadmap 68): the tape image carries a shell body
 # assembled at 0x1C00 (the two-stage boot's base), so a
 # program loaded at 0x4000 cannot overwrite its tail.

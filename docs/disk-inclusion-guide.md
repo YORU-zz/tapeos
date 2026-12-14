@@ -120,5 +120,5 @@
 FS1 ディスクのデータ領域は 1232 ブロック（約315KB）です。
 大きいのは MISAKI8（247ブロック）、KJDICT（169）、
 TSCM／TSCMSH（各80）、YAHBI（78）、SCI（53）、SCC（52）、
-CALC（48）、FCOPY（46）あたりです。全部入りの実例と
-取捨選択の記録は [Tiny UNI DISK](uni-disk.md) にあります。
+CALC（48）、FCOPY（46）あたりです。全部入りの実例（2枚組の配分と入れ替え手順）は
+[Tiny UNI DISK](uni-disk.md) にあります。

@@ -4,8 +4,8 @@
 共通本体は `src/pager.inc` で、シェルディスク
 `images/shell.d88` に `CAT`／`MORE`／`LESS` とサンプル
 `PAGE.TXT`（33表示行）・`KANJI.TXT`（Shift_JIS）が
-収録されています。`CAT` は `images/uni.d88` にも
-入っています（容量の都合で MORE／LESS は shell.d88 のみ）。
+収録されています。`CAT`／`MORE`／`LESS` は
+`images/uni.d88`（Tiny UNI DISK 1枚目）にも入っています。
 
 - **CAT**：指定ファイルをそのまま画面へ流します。
 - **MORE**：23行ずつ止まり、キーで前進／終了します。
