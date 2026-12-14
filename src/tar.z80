@@ -2,16 +2,27 @@
 ; (roadmap 85).  TOSD program, load 0x4000.
 ;
 ; Run: R TAR, then
-;   G 4000 c[z] ARCHIVE FILE...     create (FILE = *)
-;   G 4000 t[z] ARCHIVE             list
-;   G 4000 x[z] ARCHIVE [FILE...]   extract
+;   G 4000 c[vz] ARCHIVE FILE...    create (FILE = *)
+;   G 4000 t[vz] ARCHIVE            list
+;   G 4000 x[vz] ARCHIVE [FILE...]  extract
 ;   G 4000                          interactive line
 ; Argument form follows the roadmap-82 convention:
 ; with arguments the run completes with no keystrokes.
 ; "-d1" after the mode selects the RAMDISK (default FD).
 ; The mode letters may carry a leading '-' and the
-; classic f/v letters are accepted and ignored, so
-; "czf" works as a host tar user expects.
+; classic f letter is accepted and ignored, so "czf"
+; works as a host tar user expects. Argument form is
+; SILENT on success (user rule, 2026-12-14): no
+; banner, no per-file lines, no DONE. A v in the mode
+; cluster ("cv", "-cv") restores those messages, the
+; host tar meaning of v. The t listing is the purpose
+; of the run and is always printed (v only adds the
+; banner there). Errors and usage are always shown.
+; Interactive form (no arguments) shows everything,
+; exactly as before. -V / --version as the first
+; argument prints the banner only (veropt.inc); that
+; exact form is distinct from a mode cluster, where
+; v/V is the verbose letter above.
 ;
 ; Format: a ustar subset.  Each file is a 512-byte
 ; header (name, mode 0000644, uid/gid 0, octal size,
@@ -76,17 +87,29 @@ IDXBUF          equ     07900h
 
         include "src/fs1prog.inc"
         include "src/arglib.inc"
+        include "src/veropt.inc"
         include "src/lzrc.inc"
 
 tar_main:
-        ld      hl, msg_banner
-        call    C_PRTMSG
+        call    ver_check               ; -V/--version?
+        ret     c                       ; banner only
         xor     a
         ld      (t_mode), a
         ld      (t_z), a
         ld      (t_drive), a
+        ld      (t_verb), a
+        ld      (t_inter), a
         ld      (io_err), a
         ld      (wr_active), a
+        call    get_argc
+        or      a
+        jr      nz, tm_arg              ; argument form:
+                                        ; banner waits for v
+        ld      a, 1
+        ld      (t_inter), a
+        ld      hl, msg_banner          ; interactive:
+        call    C_PRTMSG                ; banner, then TAR>
+tm_arg:
         call    get_args
         jp      c, tar_usage
         ld      a, (t_argc)
@@ -94,6 +117,12 @@ tar_main:
         jp      z, tar_usage
         call    parse_mode
         jp      c, tar_usage
+        ld      a, (t_inter)
+        or      a
+        jr      nz, tm_nobanner         ; already shown
+        ld      hl, msg_banner
+        call    prt_verb                ; argument form: v only
+tm_nobanner:
         ; optional -d0 / -d1
         ld      a, 1
         ld      (t_idx), a
@@ -175,7 +204,7 @@ pm_lp:
         cp      'F'
         jr      z, pm_next
         cp      'V'
-        jr      z, pm_next
+        jr      z, pm_verb
         pop     hl
         scf
         ret
@@ -195,6 +224,10 @@ pm_dup:
 pm_z:
         ld      a, 1
         ld      (t_z), a
+        jr      pm_next
+pm_verb:
+        ld      a, 1
+        ld      (t_verb), a
 pm_next:
         pop     hl
         jr      pm_lp
@@ -334,6 +367,29 @@ aa_ok:
         or      a
         ret
 
+; verb_ok: carry set when progress may be shown:
+; always in interactive form, in argument form only
+; with v in the mode cluster. The t listing and all
+; errors/warnings do not come through here.
+verb_ok:
+        ld      a, (t_inter)
+        or      a
+        jr      nz, vo_yes
+        ld      a, (t_verb)
+        or      a
+        ret     z                       ; silent: carry clear
+vo_yes:
+        scf
+        ret
+
+; prt_verb: print the message at HL only when verb_ok
+prt_verb:
+        push    hl
+        call    verb_ok
+        pop     hl
+        ret     nc
+        jp      C_PRTMSG
+
 ; ---------------------------------------------------------------
 ; create
 ; ---------------------------------------------------------------
@@ -379,6 +435,8 @@ dc_fin:
         jr      nz, dc_abort
         call    wr_commit
         jr      c, dc_abort
+        call    verb_ok
+        ret     nc                      ; silent argument form
         ld      hl, msg_done
         call    C_PRTMSG
         ld      hl, arch_name
@@ -637,12 +695,15 @@ la_hdr:
         call    total_add
         pop     hl
         push    hl
+        call    verb_ok
+        jr      nc, la_silent
         call    print_name10
         ld      a, ' '
         call    C_CONOUT
         ld      hl, (la_size)
         call    print_dec
         call    C_CRLF
+la_silent:
         pop     hl
         ld      a, (t_count)
         inc     a
@@ -1317,6 +1378,8 @@ pa_copied:
         jr      nz, pa_wrerr
         call    wr_commit
         jr      c, pa_wrerr
+        call    verb_ok
+        jp      nc, pa_loop             ; silent argument form
         ld      hl, cur_name
         call    print_name10
         call    C_CRLF
@@ -2371,10 +2434,11 @@ pd_out:
 
 ; ---------------------------------------------------------------
 msg_banner:     db      "TAR - USTAR ARCHIVER (LZRC)", 13, 10, 0
-msg_usage:      db      "G 4000 c[z] ARCHIVE FILE...|*", 13, 10
-                db      "G 4000 t[z] ARCHIVE", 13, 10
-                db      "G 4000 x[z] ARCHIVE [FILE...]", 13, 10
-                db      "  -d1 = RAMDISK (default FD)", 13, 10, 0
+msg_usage:      db      "G 4000 c[vz] ARCHIVE FILE...|*", 13, 10
+                db      "G 4000 t[vz] ARCHIVE", 13, 10
+                db      "G 4000 x[vz] ARCHIVE [FILE...]", 13, 10
+                db      "  -d1 = RAMDISK (default FD), v = verbose"
+                db      13, 10, 0
 msg_prompt:     db      "TAR> ", 0
 msg_badname:    db      "BAD NAME", 13, 10, 0
 msg_badname2:   db      "BAD NAME: ", 0
@@ -2394,6 +2458,8 @@ msg_done:       db      "DONE ", 0
 
 t_mode:         db      0
 t_z:            db      0
+t_verb:         db      0
+t_inter:        db      0
 t_drive:        db      0
 t_extract:      db      0
 t_argc:         db      0

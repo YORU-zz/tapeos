@@ -11,9 +11,9 @@
 ;
 ; Run: R COPY, then
 ;   G 4000                  interactive
-;   G 4000 S D NAME...      copy named files S -> D
-;   G 4000 S D *            copy all files S -> D
-;   G 4000 d [Y]            whole-FD sector copy
+;   G 4000 [-v] S D NAME... copy named files S -> D
+;   G 4000 [-v] S D *       copy all files S -> D
+;   G 4000 [-v] d [Y]       whole-FD sector copy
 ; S and D are drives: 0 = FD, 1 = RAMDISK.  Argument
 ; form follows the roadmap-82 convention: with
 ; arguments the run completes with no keystrokes,
@@ -22,6 +22,15 @@
 ; rule).  The disk copy's erase confirmation can be
 ; given in advance as the Y argument (the MKTOSD
 ; rule); without it the confirmation is asked.
+; Argument form is SILENT on success (user rule,
+; 2026-12-14, the DEL pattern): no banner, no entry
+; listing, no COPIED, no summary, and for the disk
+; copy no REC progress or DISK COPY DONE.  A leading
+; -v (or --verbose) restores those messages; errors,
+; usage, the erase warning and the swap / SURE
+; prompts are always shown.  -V / --version as the
+; first argument prints the banner only (veropt.inc).
+; A lone -v with no operand is a usage error.
 ;
 ; File copy: name, size and load address are
 ; preserved.  The destination may be FS1 or legacy:
@@ -86,33 +95,43 @@ DISKCHUNK       equ     64      ; disk copy chunk
 
         include "src/fs1prog.inc"
         include "src/arglib.inc"
+        include "src/veropt.inc"
 
 copy_main:
-        ld      hl, msg_banner
-        call    C_PRTMSG
+        call    ver_check               ; -V/--version?
+        ret     c                       ; banner only
         xor     a
         ld      (cp_sure), a
         ld      (cp_ok), a
         ld      (cp_ng), a
-        call    get_argc
-        ld      (cp_argc), a
+        call    cp_prescan              ; -v / arg mode?
+        ld      hl, msg_banner          ; arg form: silent
+        call    prt_verb                ; unless -v
+        ld      a, (cp_argc)
         or      a
         jp      z, cp_interactive
-        xor     a
-        call    arg_nth                 ; argv[0]
+        ld      a, (cp_argc)
+        ld      hl, cp_base
+        sub     (hl)                    ; operand count
+        jp      z, cp_usage             ; lone -v: no operand
+        ld      a, (cp_base)
+        call    arg_nth                 ; first operand
         ld      a, (hl)
         cp      'd'
-        jr      z, cp_arg_disk
+        jp      z, cp_arg_disk
         cp      'D'
-        jr      z, cp_arg_disk
+        jp      z, cp_arg_disk
         ; file form: S D NAME...
-        call    arg_drive               ; argv[0] -> a
+        call    arg_drive               ; operand[0] -> a
         jp      c, cp_usage
         ld      (cp_src), a
         ld      a, (cp_argc)
+        ld      hl, cp_base
+        sub     (hl)
         cp      3
         jp      c, cp_usage             ; need S D NAME
-        ld      a, 1
+        ld      a, (cp_base)
+        inc     a
         call    arg_nth
         call    arg_drive_hl
         jp      c, cp_usage
@@ -120,7 +139,8 @@ copy_main:
         call    check_drives
         jp      c, cp_samedrv
         ; "*" as the first name = bulk
-        ld      a, 2
+        ld      a, (cp_base)
+        add     a, 2
         call    arg_nth
         ld      a, (hl)
         cp      '*'
@@ -131,7 +151,8 @@ copy_main:
         jp      z, cp_bulk
         dec     hl
 cp_arg_names:
-        ld      a, 2
+        ld      a, (cp_base)
+        add     a, 2
         ld      (cp_idx), a
 cp_an_loop:
         ld      a, (cp_idx)
@@ -168,9 +189,12 @@ cp_arg_disk:
         or      a
         jp      nz, cp_usage            ; "d" alone only
         ld      a, (cp_argc)
+        ld      hl, cp_base
+        sub     (hl)                    ; operand count
         cp      2
         jp      c, disk_copy
-        ld      a, 1
+        ld      a, (cp_base)
+        inc     a
         call    arg_nth
         ld      a, (hl)
         cp      'Y'
@@ -191,7 +215,67 @@ cp_samedrv:
         call    C_PRTMSG
         ret
 
-; arg_drive: argv[0] in HL -> A = 0/1, carry = bad.
+; cp_prescan: before the banner, note whether any
+; argument was given ((cp_on), the silent-form
+; switch) and consume leading -v/--verbose options
+; into (cp_verb) / (cp_base) = the first operand
+; index. copy_main then parses from (cp_base).
+cp_prescan:
+        xor     a
+        ld      (cp_on), a
+        ld      (cp_verb), a            ; silent by default
+        ld      (cp_base), a
+        call    get_argc                ; a = argc
+        ld      (cp_argc), a
+        or      a
+        ret     z                       ; interactive
+        ld      a, 1
+        ld      (cp_on), a
+cp_ps_loop:
+        ld      a, (cp_base)
+        ld      hl, cp_argc
+        cp      (hl)
+        ret     nc                      ; no arguments left
+        call    arg_nth                 ; hl = argv[cp_base]
+        ret     c                       ; (cannot happen)
+        ld      de, msg_verb_short
+        call    vc_eq                   ; "-v"?
+        jr      z, cp_ps_set
+        ld      a, (cp_base)
+        call    arg_nth
+        ld      de, msg_verb_long
+        call    vc_eq                   ; "--verbose"?
+        ret     nz                      ; first operand
+cp_ps_set:
+        ld      a, 1
+        ld      (cp_verb), a
+        ld      a, (cp_base)
+        inc     a
+        ld      (cp_base), a
+        jr      cp_ps_loop
+
+; prt_verb: print the message at HL only when it may
+; be shown: always in interactive mode, in argument
+; mode only with -v. Errors do not come through here.
+prt_verb:
+        call    verb_ok
+        ret     nc                      ; silent argument form
+        jp      C_PRTMSG
+
+; verb_ok: carry set when success messages may be
+; shown (interactive, or argument form with -v).
+verb_ok:
+        ld      a, (cp_on)
+        or      a
+        jr      z, vo_yes               ; interactive
+        ld      a, (cp_verb)
+        or      a
+        ret     z                       ; silent, carry clear
+vo_yes:
+        scf
+        ret
+
+; arg_drive: operand[0] in HL -> A = 0/1, carry = bad.
 ; arg_drive_hl: same, HL = the argument string.
 arg_drive:
 arg_drive_hl:
@@ -335,6 +419,8 @@ ak_1:
         ret
 
 cp_summary:
+        call    verb_ok                 ; summary shown?
+        ret     nc                      ; silent argument form
         ld      a, (cp_ok)
         ld      hl, cp_ng
         or      (hl)
@@ -465,7 +551,8 @@ cb_ioerr:
 
 ; ---------------------------------------------------------------
 ; copy_one: cp_name (10 bytes) from cp_src to cp_dst.
-; Prints the entry and COPIED, or the error.
+; Prints the entry and COPIED (silent in argument
+; form without -v), or the error (always).
 ; carry = failed (destination directory untouched).
 ; ---------------------------------------------------------------
 copy_one:
@@ -502,7 +589,8 @@ co_src:
         inc     hl
         ld      d, (hl)
         ld      (cp_load), de
-        call    prt_cp_entry
+        call    verb_ok                 ; entry shown?
+        call    c, prt_cp_entry         ; silent unless -v
         ld      hl, (cp_size)
         call    units_of
         ld      (cp_units), hl
@@ -564,7 +652,7 @@ co_commit:
         call    dst_commit
         jp      c, co_ioerr
         ld      hl, msg_copied
-        call    C_PRTMSG
+        call    prt_verb                ; silent unless -v
         or      a
         ret
 co_swap:
@@ -1045,11 +1133,14 @@ dc_go:
         ld      hl, 0
         ld      (dc_rec), hl
 dc_chunk:
+        call    verb_ok                 ; progress shown?
+        jr      nc, dc_no_rec           ; silent unless -v
         ld      hl, msg_rec
         call    C_PRTMSG
         ld      hl, (dc_rec)
         call    C_HEX16
         call    C_CRLF
+dc_no_rec:
         ld      hl, msg_ins_src
         call    wait_enter
         ; read DISKCHUNK records into STAGE
@@ -1112,7 +1203,7 @@ dc_vcmp:
         sbc     hl, de
         jp      c, dc_chunk
         ld      hl, msg_diskdone
-        call    C_PRTMSG
+        call    prt_verb                ; silent unless -v
         ret
 dc_vfail:
         ld      hl, msg_vfail
@@ -1226,9 +1317,11 @@ pd_out:
         pop     bc
         jr      pd_out
 
+msg_verb_short: db      "-v", 0
+msg_verb_long:  db      "--verbose", 0
 msg_banner:     db      "COPY - FILE / DISK COPY", 13, 10, 0
-msg_usage:      db      "G 4000 S D NAME...|*  (0=FD 1=RAMDISK)", 13, 10
-                db      "G 4000 d [Y]  (WHOLE FD COPY)", 13, 10, 0
+msg_usage:      db      "G 4000 [-v] S D NAME...|*  (0=FD 1=RAMDISK)", 13, 10
+                db      "G 4000 [-v] d [Y]  (WHOLE FD COPY)", 13, 10, 0
 msg_modeq:      db      "MODE (F=FILE, D=DISK)? ", 0
 msg_srcq:       db      "SOURCE (0=FD, 1=RAMDISK)? ", 0
 msg_dstq:       db      "DEST (0=FD, 1=RAMDISK)? ", 0
@@ -1256,6 +1349,9 @@ msg_diskdone:   db      "DISK COPY DONE - REINSERT SOURCE", 13, 10, 0
 msg_vfail:      db      "VERIFY FAILED - TARGET INCOMPLETE", 13, 10, 0
 msg_incomplete: db      "TARGET INCOMPLETE", 13, 10, 0
 
+cp_on:          db      0
+cp_verb:        db      0
+cp_base:        db      0
 cp_src:         db      0
 cp_dst:         db      0
 cp_swap:        db      0

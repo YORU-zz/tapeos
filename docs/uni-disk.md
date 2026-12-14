@@ -14,7 +14,7 @@
 （TSCMSH は `r tscmsh` / `g 4000`、MDV は `r mdv` /
 `g 4000` で INDEX.MD が開きます）。
 
-## 1枚目 uni.d88（59ファイル、空き15ブロック）
+## 1枚目 uni.d88（56ファイル、空き7ブロック）
 
 日常使いの1枚です。
 
@@ -26,13 +26,13 @@
 | フィルター系 | AWK / SED / GREP / WC / CAT / MORE / LESS（＋サンプル SUM.AWK / RE.AWK / DATA.CSV / FRUIT.TXT / FIX.SED / VEG.TXT / KANJI.TXT / PAGE.TXT） |
 | ファイル・メディア系 | DEL / REBUILD / FDIR / FCOPY / FNEW / MKTOSD / MKTAPE / COPY / REN / NEWFILE |
 | 開発系 | EDAS＋EDIS、EDASR、NEWASM、DISASM |
-| その他 | HELP、KANJI、RMM、BLINK、KEYMON、IME、GRAMON、GRAMOFF、CAPSUM、CAPDET |
+| その他 | RMM、BLINK、IME、GRAMON、GRAMOFF、CAPSUM、CAPDET |
 
 MDV のチェーン先エディタ設定 `MDV.CFG` は1枚目には
 収録していないため、`e` キーでは素の SCED が開きます
 （KSCED は2枚目にあります）。
 
-## 2枚目 uni2.d88（54ファイル、空き20ブロック）
+## 2枚目 uni2.d88（57ファイル、空き8ブロック）
 
 言語・表計算・日本語編集・互換ラッパーの1枚です。
 
@@ -44,7 +44,7 @@ MDV のチェーン先エディタ設定 `MDV.CFG` は1枚目には
 | 表計算 | CALC＋CALCCFG＋EXCALC / EXCSFX / EXCLAY（＋SAMPLE / SAMPLE.CSV） |
 | エディタ | MCED、KSCED＋KJOVL＋KJDICT（＋MDV.CFG） |
 | 互換ラッパー | SOSCRN / SOSFIL / SOSWRAP / SOSTST / SOSGST / SOSLD.SCM（S-OS）、CPMWRAP / CPMGST / CPMLD.SCM（CP/M） |
-| その他 | TAR、RDBG、PRT（＋PRTSMP.TXT / PRTSMP.BMP）、SYSTST、STDIOTST |
+| その他 | TAR、RDBG、PRT（＋PRTSMP.TXT / PRTSMP.BMP）、SYSTST、STDIOTST、HELP、KANJI、KEYMON |
 
 ## ディスクの入れ替え方
 
@@ -69,8 +69,10 @@ MDV のチェーン先エディタ設定 `MDV.CFG` は1枚目には
 
 FS1 ディスクのデータ領域は1枚あたり 1232 ブロック
 （1ブロック=256バイト、約315KB）です。1枚目は
-1217 ブロックを使い 15 ブロック、2枚目は 1212 ブロックを
-使い 20 ブロックが空きとして残ります。
+7 ブロック、2枚目は 8 ブロックが空きとして残ります。
+ファイル操作系の無言化（-v オプション追加）で各プログラムが
+少し大きくなったため、HELP・KANJI・KEYMON は1枚目から
+2枚目へ移しました。
 
 以前の1枚版で容量不足のため外していた CALC 一式、
 TBC／TBI、MCED、SCALC、EDASR、YAHBI、RDBG、PRT、

@@ -37,9 +37,9 @@
 ; Run: R REN, then G 4000. Interactive: drive, old
 ; name, new name prompts (plus the CP/M gate).
 ; Argument form (roadmap 82 argument service):
-;   G 4000 OLD NEW [Y]        FD (Y = CP/M gate)
-;   G 4000 0 OLD NEW [Y]      FD, drive explicit
-;   G 4000 1 OLD NEW          RAMDISK
+;   G 4000 [-v] OLD NEW [Y]   FD (Y = CP/M gate)
+;   G 4000 [-v] 0 OLD NEW [Y] FD, drive explicit
+;   G 4000 [-v] 1 OLD NEW     RAMDISK
 ; A leading 0/1 counts as the drive only with at
 ; least two more arguments, so G 4000 1 NEW renames
 ; the FD file named "1"; use the explicit-drive form
@@ -48,7 +48,15 @@
 ; implicitly: without the trailing Y it is asked on
 ; the console. A single argument is the old name
 ; (the new name is asked), except a lone 0/1, which
-; is the drive (both names are asked).
+; is the drive (both names are asked). Argument
+; form is SILENT on success (user rule, 2026-12-14,
+; the DEL pattern): no banner, no RENAMED, even
+; when a missing name or the gate is still asked
+; on the console (prompts themselves always show).
+; A leading -v (or --verbose) restores the banner
+; and RENAMED; errors and usage are always shown.
+; -V / --version as the first argument prints the
+; banner only (veropt.inc).
 ;
 ; Assemble from the tapeos/ directory (INCLUDE is
 ; CWD-relative). Machine variants (ren_mz80b.z80
@@ -76,8 +84,11 @@ STAGE           equ     08000h
         include "src/fmtprog.inc"
 
 ren_main:
-        ld      hl, msg_banner
-        call    C_PRTMSG
+        call    ver_check               ; -V/--version?
+        ret     c                       ; banner only
+        call    rn_prescan              ; -v / arg mode?
+        ld      hl, msg_banner          ; arg form: silent
+        call    prt_verb                ; unless -v
         call    rn_input                ; drive + names
         ret     c                       ; aborted / usage
         ld      a, (rn_drv)
@@ -481,7 +492,7 @@ ren_hub:
 ; ---------- shared exits ----------
 ren_done:
         ld      hl, msg_renamed
-        jp      C_PRTMSG
+        jp      prt_verb                ; silent unless -v
 ren_badname:
         ld      hl, msg_badname
         jp      C_PRTMSG
@@ -576,6 +587,59 @@ rn_ga_ok:
         ret
 
         include "src/arglib.inc"
+        include "src/veropt.inc"
+
+; rn_prescan: before the banner, note whether any
+; argument was given ((rn_on), the silent-form
+; switch) and consume leading -v/--verbose options
+; into (rn_verb) / (rn_base) = the first operand
+; index. rn_input then parses from (rn_base).
+rn_prescan:
+        xor     a
+        ld      (rn_on), a
+        ld      (rn_verb), a            ; silent by default
+        ld      (rn_base), a
+        call    get_argc                ; a = argc
+        ld      (rn_argc), a
+        or      a
+        ret     z                       ; interactive
+        ld      a, 1
+        ld      (rn_on), a
+rn_ps_loop:
+        ld      a, (rn_base)
+        ld      hl, rn_argc
+        cp      (hl)
+        ret     nc                      ; no arguments left
+        call    arg_nth                 ; hl = argv[rn_base]
+        ret     c                       ; (cannot happen)
+        ld      de, msg_verb_short
+        call    vc_eq                   ; "-v"?
+        jr      z, rn_ps_set
+        ld      a, (rn_base)
+        call    arg_nth
+        ld      de, msg_verb_long
+        call    vc_eq                   ; "--verbose"?
+        ret     nz                      ; first operand
+rn_ps_set:
+        ld      a, 1
+        ld      (rn_verb), a
+        ld      a, (rn_base)
+        inc     a
+        ld      (rn_base), a
+        jr      rn_ps_loop
+
+; prt_verb: print the message at HL only when it may
+; be shown: always in interactive mode, in argument
+; mode only with -v. Errors do not come through here.
+prt_verb:
+        ld      a, (rn_on)
+        or      a
+        jr      z, pv_go                ; interactive
+        ld      a, (rn_verb)
+        or      a
+        ret     z                       ; silent argument form
+pv_go:
+        jp      C_PRTMSG
 
 ; ---------- input: arguments or prompts ----------
 ; rn_input: fill (rn_drv), oldbuf, newbuf and
@@ -586,21 +650,23 @@ rn_input:
         xor     a
         ld      (rn_drv), a
         ld      (rn_gate), a
+        ld      a, (rn_base)            ; past any -v
         ld      (rn_idx), a
-        call    get_argc                ; a = argc
-        ld      (rn_argc), a
-        or      a
-        jp      z, rn_interactive
+        ld      a, (rn_argc)
+        ld      hl, rn_base
+        sub     (hl)                    ; operand count
+        jp      z, rn_interactive       ; none (or -v only)
         cp      1
         jr      z, rn_one
         cp      3
-        jr      c, rn_names             ; argc 2: OLD NEW
-        ; argc >= 3: a leading exact 0/1 is the drive
-        xor     a
+        jr      c, rn_names             ; 2 operands: OLD NEW
+        ; 3+ operands: a leading exact 0/1 is the drive
+        ld      a, (rn_idx)
         call    rn_arg_isdrv            ; carry = yes, a=drv
         jr      nc, rn_names            ; OLD NEW [Y]
         ld      (rn_drv), a
-        ld      a, 1
+        ld      a, (rn_idx)
+        inc     a
         ld      (rn_idx), a
 rn_names:
         ; old = argv[idx]
@@ -638,7 +704,7 @@ rn_in_ok:
         or      a
         ret
 rn_one:
-        xor     a
+        ld      a, (rn_idx)
         call    rn_arg_isdrv
         jr      nc, rn_one_old
         ld      (rn_drv), a             ; lone 0/1: drive
@@ -646,7 +712,7 @@ rn_one:
         ret     c
         jp      rn_ask_new
 rn_one_old:
-        xor     a
+        ld      a, (rn_idx)
         ld      de, oldbuf
         call    rn_copy_arg
         jp      c, rn_usage
@@ -745,6 +811,8 @@ rn_ca_l:
         scf                             ; too long
         ret
 
+msg_verb_short: db      "-v", 0
+msg_verb_long:  db      "--verbose", 0
 msg_banner:     db      "REN - RENAME UTILITY", 13, 10, 0
 msg_driveq:     db      "DRIVE (0=FD, 1=RAMDISK)? ", 0
 msg_oldq:       db      "OLD NAME? ", 0
@@ -760,8 +828,11 @@ msg_notosd:     db      "NO TOSD DISK", 13, 10, 0
 msg_damaged:    db      "INDEX DAMAGED - RUN REBUILD", 13, 10, 0
 msg_ioerr:      db      "DISK ERROR", 13, 10, 0
 msg_abort:      db      "ABORTED", 13, 10, 0
-msg_usage:      db      "USAGE: G 4000 [0|1] OLD NEW [Y]", 13, 10, 0
+msg_usage:      db      "USAGE: G 4000 [-v] [0|1] OLD NEW [Y]", 13, 10, 0
 
+rn_on:          db      0
+rn_verb:        db      0
+rn_base:        db      0
 rn_drv:         db      0
 rn_gate:        db      0
 rn_argc:        db      0

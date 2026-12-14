@@ -15,10 +15,14 @@
 ; service): FDIR has no interactive input at all -
 ; no drive choice (the FD is fixed) and no prompt -
 ; so there is nothing for an argument to supply. The
-; argument service is still read at startup (the 82
-; consumer connection, like every other command),
-; and the listing is identical with or without
-; arguments.
+; listing is the purpose of the run and is always
+; printed; the banner is not (user rule, 2026-12-14):
+; it is shown only for -V / --version as the first
+; argument (veropt.inc), which prints the banner and
+; nothing else. Any other argument is read by the
+; version check and otherwise ignored, exactly as
+; before, and the listing is identical with or
+; without arguments.
 ;
 ; Assemble from the tapeos/ directory. Machine
 ; variants define FMT_MZ to switch IOCS to 0xC400.
@@ -46,11 +50,8 @@ STAGE           equ     08000h
         include "src/fmtprog.inc"
 
 fdir_main:
-        ld      hl, msg_banner
-        call    C_PRTMSG
-        call    get_argc                ; (roadmap 165:
-                                        ; read and unused -
-                                        ; see the header)
+        call    ver_check               ; -V/--version?
+        ret     c                       ; banner only
         call    fmt_detect
         jp      c, fd_err
         ld      a, (fmt_kind)
@@ -618,6 +619,7 @@ fhu_pn:
         ret
 
         include "src/arglib.inc"
+        include "src/veropt.inc"
 
 msg_banner:     db      "FDIR - FOREIGN DISK LIST", 13, 10, 0
 msg_unknown:    db      "FORMAT: UNKNOWN", 13, 10, 0

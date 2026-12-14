@@ -36,11 +36,20 @@
 ;      boot files, then reads everything back and
 ;      compares it against the staging copy.
 ;
-; Argument form (roadmap 82): G 4000 Y answers the
-; erase confirmation in advance. The disk-swap ENTER
-; is media handling, not an input item, so it always
-; waits on the console (the FCOPY rule). With no
-; arguments MKTOSD is fully interactive.
+; Argument form (roadmap 82): G 4000 [-v] [Y] (the
+; two in any order; --verbose spells -v). Y answers
+; the erase confirmation in advance. Argument form
+; is SILENT on success (user rule, 2026-12-14): no
+; banner, no BOOT SYSTEM AREA READ, no per-file
+; lines, no WRITING/VERIFYING/DONE; -v restores
+; them. The disk-swap INSERT prompt is media
+; handling, not an input item, so it always waits
+; on the console (the FCOPY rule), and the SURE
+; prompt remains when Y was not given. SKIPPED and
+; errors are always shown. With no arguments
+; MKTOSD is fully interactive, exactly as before.
+; -V / --version as the first argument prints the
+; banner only (veropt.inc).
 ;
 ; Machines: the X1 and the PC-8801, the two targets
 ; whose FD boot path is the two-stage system-area
@@ -71,25 +80,15 @@ NFILES          equ     6       ; TOSBODY SHELL + 4 optional
         include "src/fs1prog.inc"
 
 mk_main:
+        call    ver_check               ; -V/--version?
+        ret     c                       ; banner only
+        xor     a
+        ld      (mk_sure), a
+        ld      (mk_on), a
+        ld      (mk_verb), a
+        call    mk_args                 ; Y / -v scan
         ld      hl, msg_banner
-        call    C_PRTMSG
-        ; argument Y = erase confirmation given
-        xor     a
-        ld      (mk_sure), a
-        call    get_argc
-        or      a
-        jp      z, mk_src
-        xor     a
-        call    arg_nth
-        jp      c, mk_src
-        ld      a, (hl)
-        cp      'Y'
-        jp      z, mk_sure1
-        cp      'y'
-        jp      nz, mk_src
-mk_sure1:
-        ld      a, 1
-        ld      (mk_sure), a
+        call    prt_verb                ; silent in arg form
 mk_src:
         xor     a
         ld      (fs_drv), a             ; FD
@@ -139,7 +138,7 @@ mk_sysnx:
         call    find_tgt
         jp      c, mk_notboot
         ld      hl, msg_sysok
-        call    C_PRTMSG
+        call    prt_verb
         ; ---- stage the boot files ----
         xor     a
         ld      (mk_idx), a
@@ -276,7 +275,7 @@ mk_finx:
         ; ---- write the target ----
 mk_write:
         ld      hl, msg_writing
-        call    C_PRTMSG
+        call    prt_verb
         ld      hl, STAGE
         ld      (stage_ptr), hl         ; packed sys walk
         xor     a
@@ -391,7 +390,7 @@ mk_wfinx:
         call    flush_fd
         ; ---- verify: read back and compare ----
         ld      hl, msg_verify
-        call    C_PRTMSG
+        call    prt_verb
         ld      hl, STAGE
         ld      (stage_ptr), hl
         xor     a
@@ -475,7 +474,7 @@ mk_vfinx:
         call    find_entry
         jp      c, mk_verr
         ld      hl, msg_done
-        call    C_PRTMSG
+        call    prt_verb
         ret
 
 mk_missing:
@@ -800,15 +799,97 @@ pkn_done:
         ld      a, ' '
         jp      C_CONOUT
 
-; prt_file: name + size hex + CRLF
+; prt_file: name + size hex + CRLF (progress: silent
+; in argument form unless -v; prt_name itself stays
+; unconditional for SKIPPED / missing warnings)
 prt_file:
+        call    verb_ok
+        ret     nc
         call    prt_name
         ld      hl, (mk_size)
         call    C_HEX16
         jp      C_CRLF
 
-        include "src/arglib.inc"
 
+; mk_args: scan the argument service. Any argument
+; makes this the argument form ((mk_on) = 1, silent
+; unless -v); -v / --verbose set (mk_verb) and a
+; Y/y-leading argument answers the erase/overwrite
+; confirmation ((mk_sure)), in any order, so both
+; "Y -v" and "-v Y" work. Other arguments are
+; ignored, as before. No arguments: interactive.
+mk_args:
+        call    get_argc
+        or      a
+        ret     z                       ; interactive
+        ld      (mk_argc), a
+        ld      a, 1
+        ld      (mk_on), a
+        xor     a
+        ld      (mk_argi), a
+mka_lp:
+        ld      a, (mk_argi)
+        ld      hl, mk_argc
+        cp      (hl)
+        ret     nc                      ; all scanned
+        call    arg_nth                 ; hl = argv[mk_argi]
+        jr      c, mka_nx               ; (cannot happen)
+        ld      de, msg_verb_short
+        call    vc_eq                   ; "-v"?
+        jr      z, mka_verb
+        ld      a, (mk_argi)
+        call    arg_nth
+        ld      de, msg_verb_long
+        call    vc_eq                   ; "--verbose"?
+        jr      z, mka_verb
+        ld      a, (mk_argi)
+        call    arg_nth
+        ld      a, (hl)
+        cp      'Y'
+        jr      z, mka_sure
+        cp      'y'
+        jr      nz, mka_nx
+mka_sure:
+        ld      a, 1
+        ld      (mk_sure), a
+        jr      mka_nx
+mka_verb:
+        ld      a, 1
+        ld      (mk_verb), a
+mka_nx:
+        ld      a, (mk_argi)
+        inc     a
+        ld      (mk_argi), a
+        jr      mka_lp
+
+; verb_ok: carry set when progress may be shown:
+; always in interactive form, in argument form only
+; with -v. Prompts, warnings and errors do not come
+; through here.
+verb_ok:
+        ld      a, (mk_on)
+        or      a
+        jr      z, vo_yes               ; interactive
+        ld      a, (mk_verb)
+        or      a
+        ret     z                       ; silent: carry clear
+vo_yes:
+        scf
+        ret
+
+; prt_verb: print the message at HL only when verb_ok
+prt_verb:
+        push    hl
+        call    verb_ok
+        pop     hl
+        ret     nc
+        jp      C_PRTMSG
+
+        include "src/arglib.inc"
+        include "src/veropt.inc"
+
+msg_verb_short: db      "-v", 0
+msg_verb_long:  db      "--verbose", 0
 msg_banner:
         db      "MKTOSD - MAKE BOOTABLE TAPEOS FD", 13, 10, 0
 msg_sysok:
@@ -879,4 +960,8 @@ mk_ent:         dw      0
 mk_rec:         db      0
 mk_idx:         db      0
 mk_sure:        db      0
+mk_on:          db      0
+mk_verb:        db      0
+mk_argc:        db      0
+mk_argi:        db      0
 linebuf:        ds      40

@@ -26,20 +26,29 @@
 ; service): the arguments feed the prompts in order
 ; (see get_line_a), in exactly the order the
 ; interactive form asks them:
-;   G 4000 F <foreign> <tosd> <load-hex> [drive]
-;   G 4000 T [drive] <tosd> <foreign> [Y]
-;   G 4000 D <foreign>
-; The trailing Y of the T form answers the CP/M
-; write gate (direction T onto a CP/M disk); like
-; FNEW's confirmation it is never skipped implicitly -
-; without it the gate is asked on the console. Any
-; item not given is asked as before, so a partial
+;   G 4000 [-v] F <foreign> <tosd> <load-hex> [drive]
+;   G 4000 [-v] T [drive] <tosd> <foreign> [Y]
+;   G 4000 [-v] D <foreign>
+; Leading -v (or --verbose) options are not fed to the
+; prompts. The argument form is SILENT on success
+; (user rule, 2026-12-14): no banner, no COPIED /
+; DELETED, and a prompt whose answer comes from the
+; argument feed is not printed; -v restores all of
+; them. Errors are always reported. -V / --version as
+; the first argument prints the banner only
+; (veropt.inc). The trailing Y of the T form answers
+; the CP/M write gate (direction T onto a CP/M disk);
+; like FNEW's confirmation it is never skipped
+; implicitly - without it the gate is asked on the
+; console (and its prompt shown). Any item not given
+; is asked as before, prompt shown, so a partial
 ; argument list just shortens the dialog. The disk-
 ; swap ENTER waits are media handling, not input
-; items: they always wait on the console (once the
-; arguments run out), whichever form started the
-; copy. With no arguments FCOPY is fully interactive,
-; exactly as before.
+; items: their INSERT message always prints, and they
+; wait on the console once the arguments run out,
+; whichever form started the copy. With no feed
+; arguments (-v alone included) FCOPY is fully
+; interactive, exactly as before.
 ;
 ; Assemble from the tapeos/ directory. Machine
 ; variants define FMT_MZ to switch IOCS to 0xC400.
@@ -67,14 +76,16 @@ STAGE           equ     08000h
         include "src/fmtprog.inc"
 
 fcopy_main:
+        call    ver_check               ; -V/--version?
+        ret     c                       ; banner only
         xor     a
         ld      (fc_why), a
         ld      (fc_fkind), a
         call    ga_init                 ; argument feed
         ld      hl, msg_banner
-        call    C_PRTMSG
+        call    prt_verb
         ld      hl, msg_dirq
-        call    C_PRTMSG
+        call    prt_prompt
         ld      hl, linebuf
         ld      b, 4
         call    get_line_a
@@ -98,7 +109,7 @@ fc_f2t:
         xor     a
         ld      (fc_dir), a
         ld      hl, msg_fsrc
-        call    C_PRTMSG
+        call    prt_prompt
         ld      hl, linebuf
         ld      b, 40
         call    get_line_a
@@ -113,7 +124,7 @@ fc_f2t:
         ld      hl, (fc_size32)
         ld      (fc_size), hl
         ld      hl, msg_tdst
-        call    C_PRTMSG
+        call    prt_prompt
         ld      hl, linebuf
         ld      b, 16
         call    get_line_a
@@ -121,7 +132,7 @@ fc_f2t:
         call    parse_name
         jp      c, fc_badname
         ld      hl, msg_loadq
-        call    C_PRTMSG
+        call    prt_prompt
         ld      hl, linebuf
         ld      b, 8
         call    get_line_a
@@ -229,7 +240,7 @@ fc_t2f:
         ld      a, (fc_drv)
         ld      (fs_drv), a
         ld      hl, msg_tsrc
-        call    C_PRTMSG
+        call    prt_prompt
         ld      hl, linebuf
         ld      b, 16
         call    get_line_a
@@ -245,7 +256,7 @@ fc_t2f:
         ld      hl, (fc_size)
         ld      (fc_size32), hl
         ld      hl, msg_fdst
-        call    C_PRTMSG
+        call    prt_prompt
         ld      hl, linebuf
         ld      b, 40
         call    get_line_a
@@ -336,7 +347,7 @@ t2f_e1:
 ; refused here, TOSD disks never reach this point.
 fc_ddel:
         ld      hl, msg_fsrc
-        call    C_PRTMSG
+        call    prt_prompt
         ld      hl, linebuf
         ld      b, 40
         call    get_line_a
@@ -351,7 +362,7 @@ fc_ddel:
         call    hub_delete
         jr      c, fcd_nf
         ld      hl, msg_deleted
-        call    C_PRTMSG
+        call    prt_verb
         ret
 fcd_nf:
         ld      hl, msg_notfound
@@ -363,6 +374,8 @@ fcd_not6:
         ret
 
 fc_copied:
+        call    verb_on                 ; silent arg form?
+        ret     c
         ld      hl, msg_copied
         call    C_PRTMSG
         ld      hl, (fc_size32 + 2)
@@ -396,7 +409,7 @@ fc_abort:
 ; invalid answer.
 ask_drv:
         ld      hl, msg_drvq
-        call    C_PRTMSG
+        call    prt_prompt
         ld      hl, linebuf
         ld      b, 4
         call    get_line_a
@@ -804,7 +817,7 @@ open_fwrite:
         jr      z, ow_hub
         ; CP/M: the write gate comes first
         ld      hl, msg_gate
-        call    C_PRTMSG
+        call    prt_prompt
         ld      hl, linebuf
         ld      b, 4
         call    get_line_a
@@ -1355,19 +1368,100 @@ wcf_hw:
         jr      wcf_hl
 
         include "src/arglib.inc"
+        include "src/veropt.inc"
 
 ; --- argument feed (roadmap 165) ---
 
-; ga_init: snapshot the argument count. (ga_left)
-; counts down as get_line_a serves arguments;
-; (ga_idx) is the next argument to serve.
+; ga_init: consume any leading -v / --verbose options
+; (they set (ga_verb) and are never fed to a prompt),
+; then snapshot the remaining argument count.
+; (ga_left) counts down as get_line_a serves
+; arguments; (ga_idx) is the next argument to serve;
+; (ga_arg) = 1 when at least one feed argument was
+; given (the silent argument form).
 ga_init:
         call    get_argc                ; hl = argc
         ld      a, l
-        ld      (ga_left), a
+        ld      (ga_cnt), a
         xor     a
         ld      (ga_idx), a
+        ld      (ga_verb), a            ; silent by default
+        ld      (ga_arg), a
+ga_optloop:
+        ld      a, (ga_idx)
+        ld      hl, ga_cnt
+        cp      (hl)
+        jr      nc, ga_done             ; no arguments left
+        call    arg_nth                 ; hl = argv[ga_idx]
+        jr      c, ga_done              ; (cannot happen)
+        ld      de, msg_verb_short
+        call    vc_eq                   ; "-v"?
+        jr      z, ga_verbset
+        ld      a, (ga_idx)
+        call    arg_nth
+        ld      de, msg_verb_long
+        call    vc_eq                   ; "--verbose"?
+        jr      nz, ga_done             ; first feed argument
+ga_verbset:
+        ld      a, 1
+        ld      (ga_verb), a
+        ld      a, (ga_idx)
+        inc     a
+        ld      (ga_idx), a
+        jr      ga_optloop
+ga_done:
+        ld      a, (ga_cnt)
+        ld      hl, ga_idx
+        sub     (hl)                    ; feed arguments left
+        ld      (ga_left), a
+        or      a
+        ret     z                       ; none: interactive
+        ld      a, 1
+        ld      (ga_arg), a
         ret
+
+; verb_on: carry set when the silent argument form
+; suppresses success messages (feed arguments given
+; without -v); carry clear when they may print
+; (interactive, or -v given). Clobbers A only.
+verb_on:
+        ld      a, (ga_arg)
+        or      a
+        jr      z, vo_yes               ; interactive
+        ld      a, (ga_verb)
+        or      a
+        jr      nz, vo_yes              ; -v
+        scf
+        ret
+vo_yes:
+        or      a                       ; carry clear
+        ret
+
+; prt_verb: print the message at HL unless the silent
+; argument form suppresses it. Errors do not come
+; through here.
+prt_verb:
+        call    verb_on
+        ret     c
+        jp      C_PRTMSG
+
+; prt_prompt: print the prompt at HL only when its
+; answer will be typed on the console (the argument
+; feed has run out) or -v was given. A prompt answered
+; from the feed stays silent; once the feed runs out
+; the remaining prompts print as before.
+prt_prompt:
+        ld      a, (ga_verb)
+        or      a
+        jr      nz, pp_go               ; -v: always show
+        ld      a, (ga_left)
+        or      a
+        ret     nz                      ; fed from arguments
+pp_go:
+        jp      C_PRTMSG
+
+msg_verb_short: db      "-v", 0
+msg_verb_long:  db      "--verbose", 0
 
 ; get_line_a: get_line with an argument feed. While
 ; arguments remain, the next argument is served as
@@ -1378,7 +1472,9 @@ ga_init:
 ; even the disk-swap waits - goes through here, so
 ; the argument form and the interactive form share
 ; every step after the input itself, and a missing
-; item is simply asked.
+; item is simply asked. Prompt printing is
+; prt_prompt's side of the same rule (the disk-swap
+; INSERT messages always print).
 get_line_a:
         ld      a, (ga_left)
         or      a
@@ -1442,6 +1538,9 @@ fc_dir:         db      0
 fc_drv:         db      0
 ga_left:        db      0
 ga_idx:         db      0
+ga_cnt:         db      0
+ga_verb:        db      0
+ga_arg:         db      0
 fc_fkind:       db      0
 fc_why:         db      0
 fc_first:       db      0

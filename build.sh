@@ -666,11 +666,8 @@ tools/putfiles build/uni.d88 --fs1 \
     build/edasr.bin EDASR 0x4000 \
     build/newasm.bin NEWASM 0x4000 \
     build/disasm.bin DISASM 0x4000 \
-    build/help.bin HELP 0x4000 \
-    build/kanji.bin KANJI 0x4000 \
     build/rmm.bin RMM 0x4000 \
     build/blink.bin BLINK 0x4000 \
-    build/keymon.bin KEYMON 0x4000 \
     build/ime.bin IME 0x4000 \
     build/gramon.bin GRAMON 0x4000 \
     build/gramoff.bin GRAMOFF 0x4000 \
@@ -731,7 +728,10 @@ tools/putfiles build/uni2.d88 --fs1 \
     src/PRTSMP.TXT PRTSMP.TXT 0 \
     src/PRTSMP.BMP PRTSMP.BMP 0 \
     build/systst.bin SYSTST 0x4000 \
-    build/stdiotst.bin STDIOTST 0x4000
+    build/stdiotst.bin STDIOTST 0x4000 \
+    build/help.bin HELP 0x4000 \
+    build/kanji.bin KANJI 0x4000 \
+    build/keymon.bin KEYMON 0x4000
 # FS1 (roadmap 68): the tape image carries a shell body
 # assembled at 0x1C00 (the two-stage boot's base), so a
 # program loaded at 0x4000 cannot overwrite its tail.

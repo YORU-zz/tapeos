@@ -18,11 +18,18 @@
 ; FILES (live entries), FREE units and EXTENTS written.
 ;
 ; Argument form (roadmap 165, the roadmap-82 argument
-; service): G 4000 [0|1] - the argument is the drive,
+; service): G 4000 [-v] [0|1] - the argument after any
+; leading -v (or --verbose) options is the drive,
 ; judged by its first byte exactly like the interactive
 ; answer; an invalid argument exits silently, exactly
-; like an invalid answer. With no argument the DRIVE?
-; prompt runs as before.
+; like an invalid answer. The argument form is SILENT
+; on success (user rule, 2026-12-14): no banner, no
+; migration message, no FILES/FREE summary; -v restores
+; them. Warnings (bad entries skipped, over-62-extents)
+; and errors are always reported. -V / --version as
+; the first argument prints the banner only
+; (veropt.inc). With no drive argument (-v alone
+; included) the DRIVE? prompt runs as before.
 ; If the free space is shattered into more than 62
 ; extents, only the first 62 (in address order) are
 ; registered and the rest leaks until files are deleted -
@@ -49,10 +56,14 @@ RB_TBL          equ     06a00h          ; (start, units) x 127
         include "src/fs1prog.inc"
 
 rb_main:
-        ld      hl, msg_banner
-        call    C_PRTMSG
+        call    ver_check               ; -V/--version?
+        ret     c                       ; banner only
         call    ra_start                ; argument mode?
-        jr      nc, rb_chk              ; yes: drive set
+        ld      hl, msg_banner          ; arg form: silent
+        call    prt_verb                ; unless -v
+        ld      a, (ra_on)
+        or      a
+        jr      nz, rb_chk              ; yes: drive set
         call    ask_drive               ; -> (fs_drv)
         jp      c, rb_exit
         jr      rb_beg
@@ -73,7 +84,7 @@ rb_beg:
         call    fs_migrate              ; legacy FD: migrate
         jp      c, rb_ioerr
         ld      hl, msg_migrated
-        call    C_PRTMSG
+        call    prt_verb
 rb_have:
         ; canonical directory size for this medium (the
         ; repair also covers an insane +5)
@@ -94,7 +105,10 @@ rb_nb:
         call    rb_header               ; normalise block 0
         jr      c, rb_ioerr
         call    flush_fd
-        ; summary
+        ; summary (silent in the argument form unless
+        ; -v; the warnings below always print)
+        call    verb_on
+        jr      c, rb_w1
         ld      hl, msg_files
         call    C_PRTMSG
         ld      hl, (rb_files)
@@ -111,6 +125,7 @@ rb_nb:
         ld      h, 0
         call    C_HEX16
         call    C_CRLF
+rb_w1:
         ld      a, (rb_bad)
         or      a
         jr      z, rb_w2
@@ -519,24 +534,54 @@ rb_header:
         jp      dir_save_n
 
         include "src/arglib.inc"
+        include "src/veropt.inc"
 
-; ra_start: argument-mode setup (roadmap 165). With
-; at least one argument, the drive comes from
-; argv[0]'s first byte ('0' = FD, '1' = RAMDISK - the
-; interactive answer's first-byte rule) and carry
-; returns clear; any other byte stores 0FFh in
-; (fs_drv) as the invalid marker, which rb_main
-; treats exactly like an invalid interactive answer
-; (a silent exit). No arguments: carry set, and the
+; ra_start: argument-mode setup (roadmap 165). Leading
+; -v / --verbose options set (ra_verb) and are skipped.
+; If an argument then remains, (ra_on) = 1 and the
+; drive comes from its first byte ('0' = FD,
+; '1' = RAMDISK - the interactive answer's first-byte
+; rule); any other byte stores 0FFh in (fs_drv) as the
+; invalid marker, which rb_main treats exactly like an
+; invalid interactive answer (a silent exit). Further
+; arguments are ignored, as before. No drive argument
+; (no arguments, or -v alone): (ra_on) = 0 and the
 ; caller runs the DRIVE? prompt.
 ra_start:
         call    get_argc                ; hl = argc
         ld      a, l
-        or      a
-        scf
-        ret     z                       ; no args
+        ld      (ra_cnt), a
         xor     a
-        call    arg_nth                 ; hl = argv[0]
+        ld      (ra_idx), a
+        ld      (ra_on), a
+        ld      (ra_verb), a            ; silent by default
+ra_optloop:
+        ld      a, (ra_idx)
+        ld      hl, ra_cnt
+        cp      (hl)
+        ret     nc                      ; no drive argument
+        call    arg_nth                 ; hl = argv[ra_idx]
+        ret     c                       ; (cannot happen)
+        ld      de, msg_verb_short
+        call    vc_eq                   ; "-v"?
+        jr      z, ra_verbset
+        ld      a, (ra_idx)
+        call    arg_nth
+        ld      de, msg_verb_long
+        call    vc_eq                   ; "--verbose"?
+        jr      nz, ra_drive
+ra_verbset:
+        ld      a, 1
+        ld      (ra_verb), a
+        ld      a, (ra_idx)
+        inc     a
+        ld      (ra_idx), a
+        jr      ra_optloop
+ra_drive:
+        ld      a, 1
+        ld      (ra_on), a
+        ld      a, (ra_idx)
+        call    arg_nth                 ; hl = the argument
         ret     c                       ; (cannot happen)
         ld      a, (hl)
         cp      '0'
@@ -556,6 +601,34 @@ ra_rd:
         ld      (fs_drv), a
         or      a
         ret
+
+; verb_on: carry set when the silent argument form
+; suppresses success messages (argument form without
+; -v); carry clear when they may print (interactive,
+; or -v given). Clobbers A only.
+verb_on:
+        ld      a, (ra_on)
+        or      a
+        jr      z, vo_yes               ; interactive
+        ld      a, (ra_verb)
+        or      a
+        jr      nz, vo_yes              ; -v
+        scf
+        ret
+vo_yes:
+        or      a                       ; carry clear
+        ret
+
+; prt_verb: print the message at HL unless the silent
+; argument form suppresses it. Errors and warnings do
+; not come through here.
+prt_verb:
+        call    verb_on
+        ret     c
+        jp      C_PRTMSG
+
+msg_verb_short: db      "-v", 0
+msg_verb_long:  db      "--verbose", 0
 
 msg_banner:
         db      "REBUILD - FS1 INDEX REBUILD", 13, 10, 0
@@ -592,4 +665,8 @@ rb_cur:         dw      0
 rb_tmp:         ds      4
 rc_start:       dw      0
 rc_units:       dw      0
+ra_on:          db      0
+ra_verb:        db      0
+ra_idx:         db      0
+ra_cnt:         db      0
 linebuf:        ds      40

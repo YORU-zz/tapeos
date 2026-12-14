@@ -13,15 +13,21 @@
 ; drive (0 = FD, 1 = RAMDISK; empty = FD), then
 ; loops on "FILE?" prompts (empty line quits).
 ;
-; Argument form (roadmap 82): G 4000 [0|1] NAME
+; Argument form (roadmap 82): G 4000 [-v] [0|1] NAME
 ; [NAME ...]. A leading single-char "0"/"1" is the
 ; drive (default FD) only when at least one name
 ; follows it, so a lone "0"/"1" still creates a file
 ; of that name on the FD. Each named file is created
 ; with no prompt; a bad name, an existing name or a
 ; full directory is reported and the remaining names
-; still run. With no arguments NEWFILE is fully
-; interactive, exactly as above.
+; still run. Argument form is SILENT on success
+; (user rule, 2026-12-14, the DEL pattern): no
+; banner, no CREATED. A leading -v (or --verbose)
+; restores those messages; errors are always
+; reported. -V / --version as the first argument
+; prints the banner only (veropt.inc). With no
+; arguments NEWFILE is fully interactive, exactly
+; as above.
 ;
 ; Native formats only (TOSD legacy / FS1 / RAMDISK)
 ; through the shared fs1prog layer; foreign formats
@@ -51,10 +57,16 @@ IDXBUF          equ     06900h
         include "src/fs1prog.inc"
 
 nf_main:
+        call    ver_check               ; -V/--version?
+        ret     c                       ; banner only
+        call    na_start                ; argument mode?
+        jr      c, nf_inter             ; no: interactive
+        ld      hl, msg_banner          ; arg form: silent
+        call    prt_verb                ; unless -v
+        jr      nf_beg
+nf_inter:
         ld      hl, msg_banner
         call    C_PRTMSG
-        call    na_start                ; argument mode?
-        jr      nc, nf_beg              ; yes: drive set
         call    ask_drive               ; -> (fs_drv)
         jp      c, nf_exit
 nf_beg:
@@ -82,8 +94,10 @@ nf_exit:
 
 ; nf_one: hl = name text. Parse, refuse an existing
 ; name, claim a free entry, write the zero-size
-; entry and save its directory block. Every outcome
-; is printed; the caller decides whether to loop.
+; entry and save its directory block. Errors are
+; always printed; the CREATED success line follows
+; prt_verb (silent in argument form without -v).
+; The caller decides whether to loop.
 nf_one:
         call    parse_name              ; -> NAMEBUF
         jp      c, nf_badname
@@ -119,6 +133,8 @@ nf_one:
         call    dir_save_n              ; (dirblk) = its block
         jp      c, nf_ioerr
         call    flush_fd
+        call    verb_ok                 ; success line?
+        ret     nc                      ; silent arg form
         call    prt_name
         ld      hl, msg_created
         jp      C_PRTMSG
@@ -189,17 +205,22 @@ ad_rd:
         ret
 
         include "src/arglib.inc"
+        include "src/veropt.inc"
 
 ; --- argument mode (roadmap 82) ---
 
 ; na_start: read the argument service. With at least
-; one argument: (na_on) = 1, a leading single-char
+; one argument: (na_on) = 1, leading -v/--verbose
+; options set (na_verb), a following single-char
 ; "0"/"1" argument becomes the drive (default FD)
 ; when a name follows it, (na_idx) = the first file
 ; argument, (na_cnt) = argc, and carry returns
 ; clear. No arguments: carry set, and the caller
 ; runs the interactive prompts.
 na_start:
+        xor     a
+        ld      (na_on), a              ; interactive until
+        ld      (na_verb), a            ; arguments prove else
         call    get_argc                ; hl = argc
         ld      a, l
         or      a
@@ -210,13 +231,39 @@ na_start:
         ld      (na_on), a
         xor     a
         ld      (na_idx), a
+        ld      (na_verb), a            ; silent by default
         ld      (fs_drv), a             ; default FD
+na_optloop:
+        ld      a, (na_idx)
+        ld      hl, na_cnt
+        cp      (hl)
+        jr      nc, na_done             ; no arguments left
+        call    arg_nth                 ; hl = argv[na_idx]
+        jr      c, na_done              ; (cannot happen)
+        ld      de, msg_verb_short
+        call    vc_eq                   ; "-v"?
+        jr      z, na_verbset
+        ld      a, (na_idx)
+        call    arg_nth
+        ld      de, msg_verb_long
+        call    vc_eq                   ; "--verbose"?
+        jr      nz, na_drivechk
+na_verbset:
+        ld      a, 1
+        ld      (na_verb), a
+        ld      a, (na_idx)
+        inc     a
+        ld      (na_idx), a
+        jr      na_optloop
+na_drivechk:
         ld      a, (na_cnt)
+        ld      hl, na_idx
+        sub     (hl)                    ; remaining arguments
         cp      2
         jr      c, na_done              ; lone name: no drive
-        xor     a
-        call    arg_nth                 ; hl = argv[0]
-        ret     c                       ; (cannot happen)
+        ld      a, (na_idx)
+        call    arg_nth                 ; hl = first operand
+        jr      c, na_done              ; (cannot happen)
         ld      a, (hl)
         cp      '0'
         jr      z, na_maybedrv
@@ -234,10 +281,32 @@ na_isdrv:
         pop     af
         sub     '0'
         ld      (fs_drv), a
-        ld      a, 1
+        ld      a, (na_idx)
+        inc     a
         ld      (na_idx), a
 na_done:
         or      a                       ; carry clear
+        ret
+
+; prt_verb: print the message at HL only when it may
+; be shown: always in interactive mode, in argument
+; mode only with -v. Errors do not come through here.
+prt_verb:
+        call    verb_ok
+        ret     nc                      ; silent argument form
+        jp      C_PRTMSG
+
+; verb_ok: carry set when success messages may be
+; shown (interactive, or argument form with -v).
+verb_ok:
+        ld      a, (na_on)
+        or      a
+        jr      z, vo_yes               ; interactive
+        ld      a, (na_verb)
+        or      a
+        ret     z                       ; silent, carry clear
+vo_yes:
+        scf
         ret
 
 ; nf_aloop: the argument-mode file loop. Every
@@ -256,6 +325,8 @@ nf_aloop:
         ld      (na_idx), a
         jr      nf_aloop
 
+msg_verb_short: db      "-v", 0
+msg_verb_long:  db      "--verbose", 0
 msg_banner:
         db      "NEWFILE - CREATE EMPTY FILE", 13, 10, 0
 msg_driveq:
@@ -278,6 +349,7 @@ msg_ioerr:
         db      "DISK ERROR", 13, 10, 0
 
 na_on:          db      0
+na_verb:        db      0
 na_idx:         db      0
 na_cnt:         db      0
 linebuf:        ds      40
