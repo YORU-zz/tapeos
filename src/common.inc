@@ -50,6 +50,14 @@ I_NMADR         equ     35              ; name-reference service
                                         ; builds keep the stub
                                         ; (defined failure).
 ARG_MAX         equ     8               ; max argv tokens (roadmap 82)
+SEQBUF          equ     IOCS_BASE + 080h ; TMSH ';' sequential
+                                        ; execution: pending rest
+                                        ; of line (48 bytes, work
+                                        ; page past the IOCS table;
+                                        ; empty = none). Lives in
+                                        ; work-page RAM so it
+                                        ; survives front restore
+                                        ; after a program return.
         IF      DEFINED TARGET_X1
 I_SIN           equ     28              ; serial in  (X1 only, roadmap 26)
 I_SOUT          equ     29              ; serial out (X1 only, roadmap 26)

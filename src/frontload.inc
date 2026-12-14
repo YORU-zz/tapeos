@@ -306,11 +306,15 @@ kern_monitor:
         ld      hl, msg_mon
         call    C_PRTMSG
 mon_loop:
+        call    seq_take                ; ';' rest pending?
+        jr      c, mon_seq
         ld      hl, msg_monprompt
         call    C_PRTMSG
         ld      hl, LINEBUF
         ld      b, SCRW
         call    C_GETLIN
+mon_seq:
+        call    seq_split               ; ';' -> SEQBUF rest
         ld      hl, LINEBUF
 mon_skip:
         ld      a, (hl)
@@ -369,7 +373,7 @@ mon_f:
 mon_h:
         ld      hl, msg_monhelp
         call    C_PRTMSG
-        jr      mon_loop
+        jp      mon_loop
 mon_q:
         ld      hl, msg_monq
         call    C_PRTMSG
@@ -513,6 +517,8 @@ mhv_bad:
 ; program) uses the full four-byte check instead.
 ; Destroys AF.
 ; ---------------------------------------------------------------
+        include "src/seq.inc"
+
 fe_blks:
         ld      hl, (front_len)
         ld      de, 255

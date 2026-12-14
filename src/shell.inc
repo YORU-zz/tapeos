@@ -18,6 +18,8 @@
 ; error and falls back to its minimal monitor); the
 ; single-image builds keep the halt (svc_bad).
 front_start:
+        xor     a
+        ld      (SEQBUF), a             ; no pending ';' rest
         ld      hl, SVCTBL
         ld      a, SVC_VERSION
         ld      b, SVC_NENT
@@ -38,6 +40,14 @@ front_ok:
 ; Shell main loop
 ; ---------------------------------------------------------------
 shell_loop:
+        ; ';' sequential execution: a pending rest of line
+        ; (SEQBUF, saved by seq_split) runs next, without a
+        ; prompt. Handlers return here, so segments run one
+        ; after another until the rest is exhausted; an
+        ; error in one segment does not stop the rest.
+        call    seq_take
+        jr      c, seq_dispatch
+shell_prompt:
         ld      hl, msg_prompt
         call    C_PRTMSG
         ld      hl, LINEBUF
@@ -57,7 +67,8 @@ cp_lp:
         inc     de
         djnz    cp_lp
 cp_done:
-
+seq_dispatch:
+        call    seq_split               ; ';' -> SEQBUF rest
         ld      hl, LINEBUF
         call    skip_sp
         ld      a, (hl)
@@ -130,6 +141,8 @@ cp_done:
         ld      hl, msg_err
         call    C_PRTMSG
         jp      shell_loop
+
+        include "src/seq.inc"
 
 cmd_help:
         ld      hl, msg_help
