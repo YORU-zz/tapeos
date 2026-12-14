@@ -218,6 +218,25 @@ def main():
                       "PRIM_COUNT      equ     49", text,
                       flags=re.M)
     assert n == 1, "PRIM_COUNT not rewritten"
+    # Roadmap 149: host-service trampoline.  Indexes
+    # >= 128 are bound host services; prim_apply sends
+    # them to the wrapper's host_dispatch (same shape as
+    # TSCM's abi_dispatch).  tscore.inc itself is
+    # untouched, so TSLOAD/TSCM stay byte-identical.
+    old_pa = """prim_apply:
+        ld      (pa_args), de
+        call    car_hl                  ; index (word at +0)
+        ld      a, l
+        ld      hl, prim_table"""
+    new_pa = """prim_apply:
+        ld      (pa_args), de
+        call    car_hl                  ; index (word at +0)
+        ld      a, l
+        cp      128
+        jp      nc, host_dispatch
+        ld      hl, prim_table"""
+    assert text.count(old_pa) == 1, "prim_apply not patched"
+    text = text.replace(old_pa, new_pa)
     for label, old, new in SHRINK:
         pat = r"^(%s:\s+ds\s+)%s\s*$" % (label, old)
         text, n = re.subn(pat, "\\g<1>" + new, text, flags=re.M)

@@ -44,6 +44,7 @@
 ;   mark 22 used, and the runtime entry calls 22 first)
 ;  24 x_fopen    25 x_fclose   26 x_fgetc    27 x_fputc
 ;  28 x_fload
+;  30 x_scmbind (roadmap 149)
 ;   (roadmap 118: the CFIO file-service gate; 24 also
 ;   marks 28 used, and the runtime entry calls 28 first
 ;   when 22 is not used -- CFIO and SCMCORE share the
@@ -92,6 +93,7 @@ X_FGETC         equ     0c04eh
 X_FPUTC         equ     0c051h
 X_FLOAD         equ     0c054h
 X_POOLLOAD      equ     0c057h
+X_SCMBIND       equ     0c05ah
 
         org     __ORG__
 
@@ -1145,6 +1147,59 @@ xpl_sc:
         db      "SCCF"
 xpl_tmem:
         db      "TMEM"
+
+; ---------------------------------------------------------------
+; 30: x_scmbind -- scmbind(name, addr, sig): register a
+; host service with SCMCORE (gate v4, roadmap 149) so
+; Scheme can call it by name.  sig packs argc in bits
+; 0-2, the string-argument mask in bits 4-7 and the
+; return type (0 int, 1 string, 2 void) in bits 8-9.
+; addr 0 unregisters the name instead.  Returns the
+; slot (0..5) or 0 for unregister, -1 on error / no
+; core (scmerr() reads the gate error byte).
+; ---------------------------------------------------------------
+RTB_30:
+        push    iy
+        ld      iy, 0
+        add     iy, sp
+        ld      a, (09000h)
+        cp      'S'
+        jr      nz, xsb_none
+        ld      a, (09001h)
+        cp      'C'
+        jr      nz, xsb_none
+        ld      a, (09002h)
+        cp      4
+        jr      c, xsb_none
+        ld      l, (iy + 6)
+        ld      h, (iy + 7)             ; HL = service addr
+        ld      a, h
+        or      l
+        jr      z, xsb_unbind
+        ld      (xsb_desc), hl          ; self-ref (diff)
+        ld      l, (iy + 4)
+        ld      h, (iy + 5)             ; HL = sig
+        ld      (xsb_desc + 2), hl
+        ld      l, (iy + 8)
+        ld      h, (iy + 9)             ; HL = name
+        ld      de, xsb_desc            ; self-ref (diff)
+        call    09035h                  ; gate_bind
+        jr      nc, xsb_ok
+        jr      xsb_none
+xsb_unbind:
+        ld      l, (iy + 8)
+        ld      h, (iy + 9)
+        call    09038h                  ; gate_unbind
+        jr      c, xsb_none
+        ld      hl, 0
+        jr      xsb_ok
+xsb_none:
+        ld      hl, -1
+xsb_ok:
+        pop     iy
+        ret
+xsb_desc:       defs    4
+        dw      X_SCMLOAD
 
 RTB_END:
         end

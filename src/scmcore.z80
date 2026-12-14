@@ -37,7 +37,7 @@
 ; checkpoint the host can rewind to; see below.
 ;
 ; Gate header (at SCMBASE):
-;   +0  "SC" magic          +2  gate version (3)
+;   +0  "SC" magic          +2  gate version (4)
 ;   +3  last-error byte     +4  JP gate_init
 ;   +7  JP gate_eval        +10 JP gate_call
 ;   +13 JP gate_eval_print  +16 conout vector (host-writable)
@@ -52,7 +52,8 @@
 ;   +38 JP gate_call_typed  +41 JP gate_call_typed_str
 ;   +44 JP gate_call_typed_fill
 ;   +47 JP gate_mark        +50 JP gate_release
-;   +53 gate code
+;   +53 JP gate_bind        +56 JP gate_unbind (v4)
+;   +59 gate code
 ; Version 2 (roadmap 87) appended gate_eval_print and the
 ; conout vector after the version 1 entries.  Version 3
 ; (roadmap 154; the brief's "version 2" predates 87, so the
@@ -195,10 +196,11 @@ E_RANGE         equ     0fch
 E_RESULT        equ     0fdh
 E_CAP           equ     0feh
 E_MARK          equ     0ffh
+E_BIND          equ     0fah
 
 ; ---- gate header ----
         db      "SC"                    ; +0 magic
-        db      3                       ; +2 gate version
+        db      4                       ; +2 gate version
 gate_err:
         db      0                       ; +3 last-error byte
         jp      gate_init               ; +4
@@ -223,6 +225,8 @@ gate_res_len:
         jp      gate_call_typed_fill    ; +44
         jp      gate_mark               ; +47
         jp      gate_release            ; +50
+        jp      gate_bind               ; +53 (gate v4, roadmap 149)
+        jp      gate_unbind             ; +56
 
 ; ---- gate prologue / epilogue ----
 ; Every entry: clear the error byte, save the host's IX/IY on
@@ -284,6 +288,13 @@ gate_init:
         xor     a
         ld      (gate_err), a
         ld      (ck_valid), a
+        ld      hl, hb_table + 5        ; clear used flags
+        ld      b, 6
+gi_hb:
+        ld      (hl), a
+        ld      de, 20
+        add     hl, de
+        djnz    gi_hb
         call    gate_clrdesc
         call    gate_prolog
         call    scheme_init
@@ -679,6 +690,465 @@ grl_bad:
         ld      a, E_MARK
         jp      gate_fail
 
+; ---- gate_bind / gate_unbind (v4, roadmap 149) ----
+; Host-service binding: the host registers its own service
+; (console/file/VECTAB etc.) by name + signature; Scheme
+; then calls it by that name through the trampoline
+; (host_dispatch).  No service lives in SCMCORE itself --
+; only the registry and the trampoline (the 2026-12-09
+; arrangement: services are the host's territory).
+; gate_bind: HL = name (NUL-terminated, 1..11 chars),
+;   DE = descriptor {dw addr, dw sig} where sig packs
+;   argc (0..4) in bits 0-2, the string-argument mask
+;   (bit i: 1 = string arg, 0 = int arg) in bits 4-7
+;   and rettype (0 int, 1 string, 2 void) in bits 8-9.
+;   Returns HL = slot (0..5).  Re-registering a name
+;   replaces its slot.  Bad name/signature or a full
+;   table is E_BIND.  Registration resolves the name to a
+;   slot once (roadmap 140 name-reference principle);
+;   calls afterwards go straight to the slot.
+; gate_unbind: HL = name.  Clears the slot and rebinds
+;   the name to #f; an unregistered name is E_UNBOUND.
+; Host routine ABI: DE = argv (int16 words, forward
+;   order; a string argument is a pointer to a
+;   NUL-terminated copy, at most 31 chars), C = argc.
+;   Return HL = int / string pointer / ignored, carry
+;   clear; on error carry set with A = an E_* code.
+;   The routine runs on the gate private stack and must
+;   not re-enter the gate or switch stacks.
+gate_bind:
+        ld      (hb_name), hl
+        ld      (hb_desc), de
+        xor     a
+        ld      (gate_err), a
+        call    gate_clrdesc
+        call    gate_prolog
+        ; validate descriptor (packed sig)
+        ld      hl, (hb_desc)
+        inc     hl
+        inc     hl
+        ld      a, (hl)                 ; sig low
+        and     7
+        cp      5
+        jp      nc, gb_bad
+        inc     hl
+        ld      a, (hl)                 ; sig high = rettype
+        cp      3
+        jp      nc, gb_bad
+        ld      hl, (hb_name)
+        push    hl
+        call    strlen                  ; DE = length
+        pop     hl
+        ld      a, d
+        or      a
+        jp      nz, gb_bad
+        ld      a, e
+        or      a
+        jp      z, gb_bad
+        cp      12
+        jp      nc, gb_bad
+        ld      (hb_nlen), a
+        call    hb_find                 ; HL = slot or 0
+        ld      a, h
+        or      l
+        jp      nz, gb_have
+        call    hb_free                 ; HL = slot or 0
+        ld      a, h
+        or      l
+        jp      z, gb_bad
+gb_have:
+        ld      (hb_slot), hl
+        ; copy descriptor fields
+        ld      hl, (hb_desc)
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ld      a, (hl)                 ; sig low
+        ld      (hb_tmp2), a
+        and     7
+        ld      (hb_tmp), a             ; argc
+        ld      a, (hb_tmp2)
+        rrca
+        rrca
+        rrca
+        rrca
+        and     15
+        ld      (hb_tmp2), a            ; argmask
+        inc     hl
+        ld      a, (hl)
+        ld      (hb_tmp3), a            ; rettype
+        ld      hl, (hb_slot)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      a, (hb_tmp)
+        ld      (hl), a
+        inc     hl
+        ld      a, (hb_tmp2)
+        ld      (hl), a
+        inc     hl
+        ld      a, (hb_tmp3)
+        ld      (hl), a
+        inc     hl
+        ld      (hl), 1                 ; used
+        inc     hl                      ; name field
+        ex      de, hl
+        ld      hl, (hb_name)
+        ld      a, (hb_nlen)
+        ld      b, a
+gb_cp:
+        ld      a, (hl)
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    gb_cp
+        xor     a
+        ld      (de), a
+        ; slot index = (slot - hb_table) / 20
+        ld      hl, (hb_slot)
+        ld      de, hb_table
+        or      a
+        sbc     hl, de
+        ld      b, 0
+gb_div:
+        ld      a, l
+        or      a
+        jp      z, gb_idx
+        ld      de, 20
+        or      a
+        sbc     hl, de
+        inc     b
+        jp      gb_div
+gb_idx:
+        ld      a, b
+        ld      (hb_idx), a
+        ; bind the name in the global env to a T_PRIM
+        ; object with index 128 + slot
+        ld      hl, (hb_name)
+        ld      a, (hb_nlen)
+        ld      e, a
+        ld      d, 0
+        call    intern
+        push    hl
+        ld      a, T_PRIM
+        call    obj_new
+        ld      (bg_val), hl
+        ld      de, (obj_addr)
+        inc     de
+        inc     de
+        ld      a, (hb_idx)
+        add     a, 128
+        ld      (de), a
+        inc     de
+        xor     a
+        ld      (de), a
+        pop     hl
+        call    bind_global
+        ld      a, (hb_idx)
+        ld      l, a
+        ld      h, 0
+        jp      gate_epok
+gb_bad:
+        ld      a, E_BIND
+        jp      gate_fail
+
+gate_unbind:
+        ld      (hb_name), hl
+        xor     a
+        ld      (gate_err), a
+        call    gate_clrdesc
+        call    gate_prolog
+        ld      hl, (hb_name)
+        push    hl
+        call    strlen
+        pop     hl
+        ld      a, d
+        or      a
+        jp      nz, gu_none
+        ld      a, e
+        or      a
+        jp      z, gu_none
+        cp      12
+        jp      nc, gu_none
+        ld      (hb_nlen), a
+        call    hb_find
+        ld      a, h
+        or      l
+        jp      z, gu_none
+        ld      de, 5
+        add     hl, de
+        ld      (hl), 0                  ; used = 0
+        ld      hl, (hb_name)
+        ld      a, (hb_nlen)
+        ld      e, a
+        ld      d, 0
+        call    intern
+        ld      de, 2                   ; #f
+        ld      (bg_val), de
+        call    bind_global
+        ld      hl, 0
+        jp      gate_epok
+gu_none:
+        ld      a, E_UNBOUND
+        jp      gate_fail
+
+; hb_find: (hb_name)/(hb_nlen) -> HL = used slot with
+; that name, or 0.  hb_free: HL = first unused slot, or 0.
+hb_find:
+        ld      hl, hb_table
+        ld      b, 6
+hbf_l:
+        push    bc
+        push    hl
+        ld      de, 5
+        add     hl, de
+        ld      a, (hl)
+        or      a
+        jp      z, hbf_next
+        pop     hl
+        push    hl
+        ld      de, 6
+        add     hl, de                  ; HL = slot name
+        ld      de, (hb_name)
+        ld      a, (hb_nlen)
+        ld      b, a
+hbf_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jp      nz, hbf_next
+        inc     hl
+        inc     de
+        djnz    hbf_cmp
+        ld      a, (hl)                 ; slot name must end
+        or      a
+        jp      nz, hbf_next
+        pop     hl
+        pop     bc
+        ret
+hbf_next:
+        pop     hl
+        ld      de, 20
+        add     hl, de
+        pop     bc
+        djnz    hbf_l
+        ld      hl, 0
+        ret
+hb_free:
+        ld      hl, hb_table
+        ld      b, 6
+hbr_l:
+        push    bc
+        push    hl
+        ld      de, 5
+        add     hl, de
+        ld      a, (hl)
+        pop     hl
+        or      a
+        jp      z, hbr_hit
+        ld      de, 20
+        add     hl, de
+        pop     bc
+        djnz    hbr_l
+        ld      hl, 0
+        ret
+hbr_hit:
+        pop     bc
+        ret
+
+; host_dispatch: A = index (>= 128), args in (pa_args).
+; The trampoline: signature check, argument conversion,
+; host call, result conversion.  Errors throw like any
+; primitive (err_throw), so an unregistered or unbound
+; service is an honest Scheme error, never a wild jump.
+host_dispatch:
+        sub     128
+        ld      (hb_idx), a
+        ld      hl, (pa_args)
+        ld      (hb_cur), hl
+        ld      e, a
+        ld      d, 0
+        ld      hl, 0
+        ld      b, 20
+hd_mul:
+        add     hl, de
+        djnz    hd_mul
+        ld      de, hb_table
+        add     hl, de
+        ld      (hb_slot), hl
+        ld      de, 5
+        add     hl, de
+        ld      a, (hl)
+        or      a
+        jp      z, throw_unbound
+        xor     a
+        ld      (hb_i), a
+hd_loop:
+        ld      hl, (hb_cur)
+        ld      a, h
+        or      l
+        jp      z, hd_done
+        call    val_type
+        cp      3
+        jp      nz, throw_arity
+        ld      hl, (hb_slot)
+        inc     hl
+        inc     hl
+        ld      a, (hb_i)
+        cp      (hl)                    ; i >= argc?
+        jp      nc, throw_arity
+        ld      hl, (hb_cur)
+        call    car_hl
+        ld      (hb_val), hl
+        ld      hl, (hb_cur)
+        call    cdr_hl
+        ld      (hb_cur), hl
+        ; argmask bit i
+        ld      hl, (hb_slot)
+        ld      de, 3
+        add     hl, de
+        ld      a, (hl)
+        ld      (hb_tmp), a
+        ld      a, (hb_i)
+        or      a
+        jp      z, hd_bit
+        ld      b, a
+        ld      a, (hb_tmp)
+hd_sh:
+        srl     a
+        djnz    hd_sh
+        ld      (hb_tmp), a
+hd_bit:
+        ld      a, (hb_tmp)
+        and     1
+        jp      nz, hd_str
+        ; int argument: fixnum only
+        ld      hl, (hb_val)
+        bit     0, l
+        jp      z, throw_type
+        call    fix_decode
+        jp      hd_store
+hd_str:
+        ld      hl, (hb_val)
+        call    val_type
+        cp      5
+        jp      nz, throw_type
+        ld      hl, (hb_val)
+        call    str_obj_len
+        ld      a, h
+        or      a
+        jp      nz, hd_big
+        ld      a, l
+        cp      32
+        jp      nc, hd_big
+        ld      (hb_tmp), a             ; length
+        ld      hl, (hb_val)
+        call    str_obj_addr
+        ld      (hb_src), hl
+        ; dest = hb_strbuf + i * 32
+        ld      a, (hb_i)
+        ld      e, a
+        ld      d, 0
+        ld      hl, 0
+        ld      b, 32
+hd_mul2:
+        add     hl, de
+        djnz    hd_mul2
+        ld      de, hb_strbuf
+        add     hl, de
+        ld      (hb_dst), hl
+        ex      de, hl
+        ld      hl, (hb_src)
+        ld      a, (hb_tmp)
+        or      a
+        jp      z, hd_nul
+        ld      b, a
+hd_cp:
+        ld      a, (hl)
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    hd_cp
+hd_nul:
+        xor     a
+        ld      (de), a
+        ld      hl, (hb_dst)
+hd_store:
+        ld      (hb_val), hl
+        ld      a, (hb_i)
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, hb_argv
+        add     hl, de
+        ld      de, (hb_val)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      a, (hb_i)
+        inc     a
+        ld      (hb_i), a
+        jp      hd_loop
+hd_big:
+        ld      a, E_BIG
+        jp      err_throw
+hd_done:
+        ld      hl, (hb_slot)
+        inc     hl
+        inc     hl
+        ld      a, (hb_i)
+        cp      (hl)
+        jp      nz, throw_arity
+        ld      hl, (hb_slot)
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        ld      (hb_addr), hl
+        ld      hl, hd_ret
+        push    hl
+        ld      de, hb_argv
+        ld      a, (hb_i)
+        ld      c, a
+        ld      b, 0
+        ld      hl, (hb_addr)
+        jp      (hl)
+hd_ret:
+        jp      c, hd_err
+        ld      (hb_val), hl
+        ld      hl, (hb_slot)
+        ld      de, 4
+        add     hl, de
+        ld      a, (hl)                 ; rettype
+        or      a
+        jp      z, hd_rint
+        cp      1
+        jp      z, hd_rstr
+        ld      hl, 0                   ; void -> nil
+        ret
+hd_rint:
+        ld      hl, (hb_val)
+        push    hl
+        ld      de, 16384
+        add     hl, de
+        bit     7, h
+        pop     hl
+        jp      nz, hd_range
+        jp      fix_from_int
+hd_range:
+        ld      a, E_RANGE
+        jp      err_throw
+hd_rstr:
+        ld      hl, (hb_val)
+        push    hl
+        call    strlen                  ; DE = length
+        pop     hl
+        jp      make_string
+hd_err:
+        jp      err_throw               ; A = host E_* code
+
+
 ; ---- console output through the host's conout vector ----
 ; The core's printer (print_val) writes through con_putc.
 ; The embedded build has no console of its own -- the host
@@ -765,6 +1235,23 @@ ck_str:         ds      2
 ck_genv:        ds      2
 ck_symtab:      ds      2
 ck_valid:       ds      1
+hb_name:        ds      2
+hb_desc:        ds      2
+hb_slot:        ds      2
+hb_cur:         ds      2
+hb_val:         ds      2
+hb_src:         ds      2
+hb_dst:         ds      2
+hb_addr:        ds      2
+hb_nlen:        ds      1
+hb_idx:         ds      1
+hb_i:           ds      1
+hb_tmp:         ds      1
+hb_tmp2:        ds      1
+hb_tmp3:        ds      1
+hb_argv:        ds      8
+hb_table:       ds      120             ; 6 slots x 20
+hb_strbuf:      ds      128             ; 4 x 32
 
 ; ---- the core itself (generated embedded variant) ----
         include "../build/scmcore-gen.inc"

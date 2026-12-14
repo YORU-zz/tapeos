@@ -27,7 +27,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-NROUT = 30
+NROUT = 31
 
 
 def assemble(pasmo, src_text, org, workdir, tag):
@@ -140,7 +140,7 @@ def main():
              "x_peek", "x_poke", "x_putc", "neg_hl", "rtd_setup",
              "udiv_core", "x_scmeval", "x_scmcall", "x_scmload",
              "x_scmerr", "x_fopen", "x_fclose", "x_fgetc",
-             "x_fputc", "x_fload", "x_poolload"]
+             "x_fputc", "x_fload", "x_poolload", "x_scmbind"]
     rep = [f"clib image: {len(img0)} bytes, {NROUT} routines"]
     for i in range(NROUT):
         rep.append(
