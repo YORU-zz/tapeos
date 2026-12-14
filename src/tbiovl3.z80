@@ -1,0 +1,65 @@
+; ---------------------------------------------------------------
+; TBIOVL3 - the TBI Scheme front-end driver overlay
+; (roadmap 159).  Mirror of SCI's sciovl4.z80 against
+; the TBI base addresses; the driver body is the
+; host-independent scdrvcore.inc (smallc/src, the
+; canonical copy -- the publish tree carries it in
+; the same src/ directory).
+;
+; Entered from the TBI REPL with /s [chunk] (default
+; FE1.SCM) through TBIOVL2's w2_scheme stub, which
+; saves TBIOVL's variables, plants the chunk name at
+; SWB+32 and the caller name at SWB+56, and loads
+; this file at OVLBASE over the resident overlay.
+; The exec entry (+3) runs the step loop; on return
+; the auxiliary image's back path reloads TBIOVL.
+;
+; TBI host differences (scdrvdef.inc has the full
+; contract): the auxiliary / orchestrator seat
+; capstk is 0xD800 (TBIOVL covers 0xD000 while it is
+; resident), the host overlap region is mutable
+; (SCDRV_TBI: base variables and scratch live inside
+; it, so the orchestrator saves it back on every
+; crossing), and there is no RANGETAB.  The driver
+; directory buffer is DRV_DIRBUF (0xD500), not the
+; base DIRBUF under the partition.
+; ---------------------------------------------------------------
+
+        include "ovlbase.inc"
+
+SCDRV_TBI       equ     1
+capstk          equ     0d800h          ; aux/orchestrator seat
+C_EPADR         equ     0e466h          ; IOCS 34
+HOST_ID         equ     1               ; (aux 0): TBI
+
+        org     OVLBASE
+
+        jp      drv_init                ; +0
+        jp      drv_exec                ; +3
+        jp      drv_init                ; +6..+15: unused
+        jp      drv_init                ; entries (TBI has no
+        jp      drv_init                ; range hooks)
+        jp      drv_init
+
+        include "scdrvcore.inc"
+
+; The swap orchestrator image (assembled at capstk;
+; planted there by the vec-op service and stored in
+; EMM for the trampoline to reload).
+stub_img:
+        include "tbidrvstub.inc"
+stub_end:
+
+; The vec-op return trampoline image (assembled at
+; TRAMP_BASE; installed at session entry).
+tramp_img:
+        include "tbidrvtramp.inc"
+tramp_end:
+
+; Driver variables last: the block must start exactly
+; at the overlay variable window 0xCE60 (the swap
+; orchestrator addresses it through fixed offsets).
+        ds      0ce60h - $
+        include "scdrvvars.inc"
+
+        end

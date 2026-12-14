@@ -97,7 +97,7 @@ EP_REM          equ     EP_STATE + 26   ; counter (2)
 EP_MEM          equ     EP_STATE + 28   ; ptr scratch (2)
 EP_TOT          equ     EP_STATE + 30   ; id / counter (2)
 
-EP_FIRSTFREE    equ     39              ; first free page
+EP_FIRSTFREE    equ     40              ; first free page
 
 ; extent entry (12 B): +0 start, +2 count, +4 owner,
 ; +5 flags, +6 id, +8 ledger index, +9 sort-next slot,
@@ -564,10 +564,10 @@ ep_rsvtab:
         db      EPO_SYS
         db      "FRONT     ", "FRNT"
         dw      28, 10
-        dw      29, 10
+        dw      29, 11
         db      EPO_SYS
         db      "SCDRV     ", "SCDV"
-        dw      29, 160
+        dw      29, 176
 
 ; ---------------------------------------------------------------
 ; ep_cold: cold init. Probe, clear, reservations, one free
@@ -585,7 +585,7 @@ ep_cold:
         ld      de, (EP_CAP)
         or      a
         ex      de, hl
-        sbc     hl, de                  ; count = cap - 39
+        sbc     hl, de                  ; count = cap - 40
         ex      de, hl
         ld      a, 4
         call    ep_setfree

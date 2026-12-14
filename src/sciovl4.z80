@@ -24,6 +24,7 @@
 
 C_MINFO         equ     0e45dh          ; IOCS 31
 C_EPADR         equ     0e466h          ; IOCS 34
+HOST_ID         equ     0               ; (aux 0): SCI
 
         org     OVLBASE
 

@@ -33,6 +33,8 @@
 ;   +30 op3  range length
 ;   +33 op5  global read
 ;   +36 op7  source line fetch
+;   +39 (unused: op11 lives in SCIOVL3)
+;   +42 op12 name resolve (roadmap 159)
 
         include "ovlbase.inc"
         include "sciovl.inc"
@@ -76,6 +78,8 @@ K_FWLOAD equ    0e920h                  ; recorded load address
         jp      op3_body                ; +30
         jp      op5_body                ; +33
         jp      op7_body                ; +36
+        jp      ovl2_init               ; +39 (unused)
+        jp      op12_body               ; +42
 
 ovl2_init:
         ret
@@ -192,10 +196,8 @@ rng_item:
         ; items fed by an expansion or an include do not
         ; map onto this file's offsets
         ld      a, (exp_depth)
-        or      a
-        jr      nz, ri2_inv
-        ld      a, (inc_depth)
-        or      a
+        ld      hl, inc_depth
+        or      (hl)
         jr      z, ri2_done
 ri2_inv:
         ld      hl, 0ffffh
@@ -218,10 +220,10 @@ rng_grec:
         ld      a, (rng_g02)
         ld      b, a
 rg2_lp:
-        ld      a, (gcount)
-        cp      b
-        jr      z, rg2_done
-        jr      c, rg2_done
+        ld      a, b
+        ld      hl, gcount
+        cp      (hl)
+        jr      nc, rg2_done
         ld      a, b
         add     a, 16
         call    rng_put2
@@ -376,7 +378,7 @@ gl_done:
 
 op2_body:
         xor     a
-        jr      op23
+        db      001h                    ; skip next ld a,n
 op3_body:
         ld      a, 2
 op23:
@@ -451,6 +453,50 @@ op5_body:
 
 op7_body:
         call    get_line2
+        jp      sync_ret
+
+; op12_body: resolve the name in FRAGBUF (roadmap
+; 159).  The name is copied to the lexer's namebuf in
+; its own case (the /p name shape: symbol lookup is
+; case-sensitive, unlike file names), then the base
+; finders run: a function yields its index, a global
+; 100 + its index (find_i holds either index), and an
+; unknown name fails with carry.  With no source
+; registered the tables are empty and every name
+; fails the same way.
+op12_body:
+        ld      hl, FRAGBUF
+        ld      de, namebuf
+        ld      b, 16
+o12_cp:
+        ld      a, (hl)
+        cp      021h
+        jr      c, o12_pad
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    o12_cp
+        jr      o12_find
+o12_pad:
+        xor     a
+        ld      (de), a
+        inc     de
+        djnz    o12_pad
+o12_find:
+        call    find_func
+        jr      nc, o12_idx
+        call    find_global
+        jr      c, op_fail
+        ld      a, 100                  ; global: 100 + index
+        db      001h                    ; skip next ld a,n
+o12_idx:
+        ld      a, 0                    ; function: index
+        ld      hl, find_i
+        add     a, (hl)
+o12_ret:
+        ld      l, a
+        ld      h, 0
+        or      a
         jp      sync_ret
 
 ; ============================================================
@@ -685,11 +731,10 @@ ls_found:
         cp      10
         jr      nz, ls_found
         ld      hl, (sr_off2)
-        ld      (rw_oe), hl
-        or      a
-        ret
+        jr      ls_st
 ls_eof:
         ld      hl, (main_size)
+ls_st:
         ld      (rw_oe), hl
         or      a
         ret
@@ -990,9 +1035,7 @@ ovl2_exec:
         jr      z, ex_save
         cp      'r'
         jr      z, ex_load
-        ld      a, '?'
-        call    C_CONOUT
-        call    C_CRLF
+        call    what2
         jp      sync_ret
 ex_save:
         ld      hl, cmd_save
@@ -1005,8 +1048,7 @@ ex_invoke:
 
 print_nosrc:
         ld      hl, msg_nosrc
-        call    C_PRTMSG
-        jp      C_CRLF
+        jr      pr_msg2
 
 what2:
         ld      a, '?'
@@ -1050,6 +1092,7 @@ cl_body:
 
 ok_print:
         ld      hl, msg_ok
+pr_msg2:
         call    C_PRTMSG
         jp      C_CRLF
 

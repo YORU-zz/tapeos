@@ -1,0 +1,19 @@
+/* scdrv.tb - TinyBASIC sample: Scheme front-end
+   driver session (roadmap 159). The build gate
+   registers it, sets h = 7 in the REPL, enters the
+   front end with /s FEDRV.SCM (the chunk shared
+   with SCI) and drives aux / op11 / op12 / op6 /
+   op13 from Scheme: Main increments g and returns
+   g + h = 1 (the module entry zeroes the heap). */
+
+int g
+int h
+
+func int twice(int x)
+    return x * 2
+endfunc
+
+func int Main()
+    g = g + 1
+    return g + h
+endfunc

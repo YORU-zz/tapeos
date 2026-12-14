@@ -1,0 +1,27 @@
+; ---------------------------------------------------------------
+; tbidrvstub.z80 - TBI host glue for the Scheme driver
+; swap orchestrator (roadmap 159).  Assembled at
+; capstk (0xD800, above the TBIOVL image) against the
+; TBI base addresses; the image is embedded in
+; TBIOVL3 by build.sh (tbidrvstub.inc) and stored in
+; the EMM swap area at session entry.  The
+; orchestrator body is common (scdrvswap.inc in
+; smallc/src); SCDRV_TBI selects the mutable-host
+; save-back and drops the RANGETAB copies.
+; ---------------------------------------------------------------
+        include "ovlbase.inc"
+        include "hostvars.inc"
+
+SCDRV_TBI       equ     1
+capstk          equ     0d800h          ; orchestrator seat
+HOST_VARS       equ     frag_len        ; TBIOVL variable block
+HOST_VARS_SIZE  equ     0d500h - frag_len
+
+        org     capstk
+        include "scdrvswap.inc"
+host_ovl_name:
+        db      "TBIOVL    "
+drv_ovl_name:
+        db      "TBIOVL3   "
+
+        end

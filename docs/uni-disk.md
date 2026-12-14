@@ -44,7 +44,7 @@ MDV のチェーン先エディタ設定 `MDV.CFG` は1枚目には
 | 表計算 | CALC＋CALCCFG＋EXCALC / EXCSFX / EXCLAY（＋SAMPLE / SAMPLE.CSV） |
 | エディタ | MCED、KSCED＋KJOVL＋KJDICT（＋MDV.CFG） |
 | 互換ラッパー | SOSCRN / SOSFIL / SOSWRAP / SOSTST / SOSGST / SOSLD.SCM（S-OS）、CPMWRAP / CPMGST / CPMLD.SCM（CP/M） |
-| その他 | TAR、RDBG、PRT（＋PRTSMP.TXT / PRTSMP.BMP）、RMM、STDIOTST、HELP、KANJI、KEYMON |
+| その他 | TAR、RDBG、PRT（＋PRTSMP.TXT / PRTSMP.BMP）、RMM、STDIOTST、HELP、KANJI |
 
 ## ディスクの入れ替え方
 
@@ -74,7 +74,7 @@ FS1 ディスクのデータ領域は1枚あたり 1232 ブロック
 KANJI・KEYMON は1枚目から2枚目へ移しました。さらに
 SCMCORE のオート GC 化（ロードマップ151、+759バイト）で
 2枚目が1ブロック溢れたため、RMM（6ブロック）と
-SYSTST（7ブロック）を入れ替えて収めています。
+SYSTST（7ブロック）を入れ替えて収めています。Scheme フロントエンド（ロードマップ159）でオーバーレイが増えたため、KEYMON は2枚目から外しました（`images/shell.d88` には収録しています）。
 
 以前の1枚版で容量不足のため外していた CALC 一式、
 TBC／TBI、MCED、SCALC、EDASR、YAHBI、RDBG、PRT、

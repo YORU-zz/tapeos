@@ -16,6 +16,7 @@ Usage: mkovlbase <sci.sym> <out.inc>
        mkovlbase --sciovl <sciovl.sym> <out.inc>
        mkovlbase --ovl2 <tbiovl.sym> <out.inc>
        mkovlbase --scdrv <sciovl4.sym> <out.inc>
+       mkovlbase --hostvars <tbiovl.sym> <out.inc>
 """
 import re
 import sys
@@ -97,6 +98,10 @@ WHITELIST_TB = [
     # the session drive state and directory state
     # (roadmap 144)
     "drv_cur", "find_name", "fs_mode", "fs_nblk", "dirblk",
+    # roadmap 159: the Scheme driver stub (TBIOVL2
+    # w2_scheme) reloads overlays through the base
+    # loader, and its name resolution walks the tables
+    "load_ovl", "name_ovl", "ftab", "gtab",
 ]
 
 # Symbols the second TBI overlay (TBIOVL2, roadmap 144)
@@ -110,6 +115,20 @@ WHITELIST_OVL2 = [
     "frag_strlen",
     "line_cnt", "ed_kind", "ed_line", "ed_text", "ed_tlen",
     "fe_arg",
+    # roadmap 159: the vec-op wrappers report through
+    # frag_val, and w2_scheme saves the resident
+    # variable block starting at frag_len
+    "frag_val", "frag_len",
+]
+
+# Symbols the TBI Scheme driver glue (TBIOVL4 /
+# tbidrvstub, roadmap 159) may reference in the
+# resident overlay (TBIOVL): the variable block it
+# saves around a front-end session starts at
+# frag_len.  Generated as hostvars.inc from
+# tbiovl.sym (mkovlbase --hostvars).
+WHITELIST_HOSTVARS = [
+    "frag_len",
 ]
 
 # Symbols the Scheme driver auxiliary image (SCIOVL5,
@@ -147,6 +166,11 @@ def main():
         whitelist = WHITELIST_TB
         header = "ovlbase.inc"
         src_desc = "the TBI base binary's symbol table"
+    elif sys.argv[1] == "--hostvars":
+        sym_path, out_path = sys.argv[2], sys.argv[3]
+        whitelist = WHITELIST_HOSTVARS
+        header = "hostvars.inc"
+        src_desc = "the resident overlay's symbol table"
     elif sys.argv[1] == "--ovl2":
         sym_path, out_path = sys.argv[2], sys.argv[3]
         whitelist = WHITELIST_OVL2

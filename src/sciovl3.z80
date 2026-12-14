@@ -8,13 +8,17 @@
 ; can itself swap to SCIOVL2's op8 (srcline-put) for
 ; each write-back and resume here.
 ;
-; The range-table hooks and the vector entries in the
-; jump table are plain returns: while SCIOVL3 is
-; resident no registration runs (that is SCIOVL's and
-; SCIOVL2's business) and vector ops always target
-; SCIOVL2.  RANGETAB discipline matches SCIOVL2's:
-; the live table is authoritative, every exit syncs
-; it back to the stub's save area (sync_ret).
+; The range-table hooks in the jump table are plain
+; returns: while SCIOVL3 is resident no registration
+; runs (that is SCIOVL's and SCIOVL2's business).
+; The one vector entry is +18 (roadmap 159): op 11,
+; the file list, whose body is cmd_files itself (it
+; modifies neither RANGETAB nor the compile state,
+; so no sync_ret is owed on that path; its errors
+; unwind through the swap stub's vector trap).
+; RANGETAB discipline otherwise matches SCIOVL2's:
+; the live table is authoritative, every command exit
+; syncs it back to the stub's save area (sync_ret).
 
         include "ovlbase.inc"
         include "sciovl.inc"
@@ -47,9 +51,9 @@ SWCSP   equ     0d0b1h                  ; the stub's sw_csp
         jp      ovl3_ret                ; +9
         jp      ovl3_ret                ; +12
         jp      ovl3_ret                ; +15
-        jp      ovl3_ret                ; +18.. op entries
+        jp      cmd_files               ; +18 op11 file list
+        jp      ovl3_ret                ; +21.. op entries
         jp      ovl3_ret                ;     (vector ops live
-        jp      ovl3_ret                ;     in SCIOVL2)
         jp      ovl3_ret
         jp      ovl3_ret
         jp      ovl3_ret
@@ -444,8 +448,9 @@ cf_nx:
         jr      c, cf_blk
         ld      a, (fl_col)
         or      a
-        ret     z
-        jp      C_CRLF
+        call    nz, C_CRLF
+        ld      hl, 0                   ; op11 result
+        ret                             ; carry clear
 
 print_name2:                            ; HL = entry
         ld      b, 10

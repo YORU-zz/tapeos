@@ -28,6 +28,14 @@
 ;   +6  /f list the current medium's files
 ;   +9  /p <name>: print one function's lines (the
 ;       name token is at (fe_arg))
+;   +12 op11 file list (roadmap 159; = +6, result 0)
+;   +15 op12 name resolve (name at (fe_arg); result
+;       in (frag_val): function index, or 100 + a
+;       global index; carry when unknown)
+;   +18 op13 source save (name at (fe_arg), may be
+;       empty; = +3, result 0)
+;   +21 /s Scheme front-end entry (chunk name at
+;       (fe_arg), may be empty; w2_scheme)
 ;
 ; Everything here works through the resident's public
 ; surface (ovl2base.inc: the edit engine and line
@@ -46,6 +54,10 @@ E_FILE          equ     7
         jp      w2_save                 ; +3
         jp      w2_list                 ; +6
         jp      w2_pfunc                ; +9
+        jp      w2_op11                 ; +12
+        jp      w2_op12                 ; +15
+        jp      w2_op13                 ; +18
+        jp      w2_scheme               ; +21
 
 ; ===============================================================
 ; The editor mode (+0). One-letter subcommands at the
@@ -530,6 +542,177 @@ w2p_tl:
         jr      w2p_pr
 w2p_eol:
         jp      C_CRLF
+
+; ===============================================================
+; Vector ops 11..13 and the /s entry (roadmap 159).
+; The resident's body_ovl2 points (fe_arg) at FRAGBUF
+; (the text name) and reads the result from
+; (frag_val); ops 11/13 are the /f and /w bodies with
+; a zero result.
+; ===============================================================
+w2_op11:
+        ld      hl, 0
+        ld      (frag_val), hl
+        jp      w2_list
+w2_op13:
+        ld      hl, 0
+        ld      (frag_val), hl
+        jp      w2_save
+
+; w2_op12: resolve the name token at (fe_arg).  The
+; function table is scanned first (w2_match, the /p
+; shape: the token is uppercased there, the entry
+; names are stored uppercase), then the global table;
+; a global yields 100 + its index.  Carry when the
+; name is in neither (including the empty session,
+; whose tables are empty).
+w2_op12:
+        xor     a
+        ld      (w2_i), a
+w2o_flp:
+        ld      a, (w2_i)
+        ld      hl, fcount
+        cp      (hl)
+        jr      nc, w2o_glob
+        call    ftab_ptr                ; HL = the entry
+        ld      d, h
+        ld      e, l                    ; DE = name field
+        ld      hl, (fe_arg)
+        call    w2_match
+        jr      z, w2o_found
+        ld      hl, w2_i
+        inc     (hl)
+        jr      w2o_flp
+w2o_glob:
+        xor     a
+        ld      (w2_i), a
+w2o_glp:
+        ld      a, (w2_i)
+        ld      hl, gcount
+        cp      (hl)
+        jr      nc, w2o_fail
+        call    gtab_ptr
+        ld      d, h
+        ld      e, l
+        ld      hl, (fe_arg)
+        call    w2_match
+        jr      z, w2o_gfound
+        ld      hl, w2_i
+        inc     (hl)
+        jr      w2o_glp
+w2o_gfound:
+        ld      a, (w2_i)
+        add     a, 100
+        jr      w2o_store
+w2o_found:
+        ld      a, (w2_i)
+w2o_store:
+        ld      l, a
+        ld      h, 0
+        ld      (frag_val), hl
+        or      a                       ; carry clear
+        ret
+w2o_fail:
+        scf
+        ret
+
+; ===============================================================
+; w2_scheme: the /s entry stub (roadmap 159).  Runs
+; here, in the fixed-home overlay, because the driver
+; overlay TBIOVL3 is loaded over the resident's seat
+; (0xC800) and this image (0x7000) survives the whole
+; session -- as does TBIOVL2's use by ops 11..13.
+;
+; Sequence: refuse a resident source that reaches
+; into the SCMCORE zone (0x9000: the core and the
+; front-end partition would overwrite it; the same
+; bound Scheme use already imposes), plant the chunk
+; name at SWB+32 (empty stays empty: the driver's
+; TBI default is FE1.SCM), the caller name at
+; SWB+56, save the resident's variable block
+; (frag_len..0xD500) at VARSAVE, force the FD
+; (drv_cur = 0; rp_scheme restores /u afterwards),
+; refresh the directory state, load TBIOVL3 and call
+; its exec entry.  The driver's back path
+; (scdrvaux aux_back) reloads TBIOVL, restores its
+; variables from VARSAVE and discards this call's
+; return address, landing back in the resident's
+; call_ovl2 frame -- so nothing after the call below
+; runs on the success path, and the carry it leaves
+; is clear.  When TBIOVL3 cannot be loaded the
+; resident is reloaded and its variables restored
+; here, and the command fails with carry (NG).
+; SWB / VARSAVE are the TBI seats from scdrvdef.inc.
+; ===============================================================
+W2_SWB          equ     0db00h
+W2_VARSAVE      equ     0db42h
+w2_scheme:
+        ld      hl, (srcbase)           ; resident source
+        ld      de, (src_size)          ; end (src_end is
+        add     hl, de                  ; borrowed by the
+        ld      de, 09001h              ; fragment reader)
+        or      a
+        sbc     hl, de
+        jr      nc, w2s_fail            ; source into SCMCORE
+        ; chunk name -> SWB+32 (at most 23 chars)
+        ld      hl, (fe_arg)
+        ld      de, W2_SWB + 32
+        ld      b, 23
+w2s_cp:
+        ld      a, (hl)
+        cp      021h
+        jr      c, w2s_cpd
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    w2s_cp
+w2s_cpd:
+        xor     a
+        ld      (de), a
+        ; caller name -> SWB+56
+        ld      hl, w2_nm_tbiovl
+        ld      de, W2_SWB + 56
+        ld      bc, 10
+        ldir
+        ; resident variables -> VARSAVE
+        ld      hl, frag_len
+        ld      de, W2_VARSAVE
+        ld      bc, 0d500h - frag_len
+        ldir
+        xor     a
+        ld      (drv_cur), a            ; FD fixed (159)
+        call    dir_begin
+        jr      c, w2s_reload
+        ld      hl, w2_nm_drv
+        ld      de, name_ovl
+        ld      bc, 10
+        ldir
+        call    load_ovl                ; TBIOVL3 at 0xC800
+        jr      c, w2s_reload
+        call    OVLBASE + 3             ; driver exec; the
+                                        ; back path returns
+                                        ; past this call
+        or      a                       ; (unreached on the
+        ret                             ; success path)
+w2s_reload:
+        ; TBIOVL3 missing/unreadable: put the resident
+        ; back (load_ovl may have partly overwritten
+        ; it) with its variables, then fail.
+        ld      hl, w2_nm_tbiovl
+        ld      de, name_ovl
+        ld      bc, 10
+        ldir
+        call    dir_begin
+        call    load_ovl
+        ld      hl, W2_VARSAVE
+        ld      de, frag_len
+        ld      bc, 0d500h - frag_len
+        ldir
+w2s_fail:
+        scf
+        ret
+w2_nm_tbiovl:   db      "TBIOVL    "
+w2_nm_drv:      db      "TBIOVL3   "
 
 msg_edp: db     ": ", 0
 msg_edt: db     "> ", 0

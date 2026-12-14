@@ -32,7 +32,12 @@
 ;   - the Scheme vector operations (VECTAB): the
 ;     (call) convention -- HL = argument and result,
 ;     carry = failure. Long operations switch to a
-;     private stack under an error trap.
+;     private stack under an error trap. Roadmap 159
+;     adds ops 11..13 (file list / name resolve /
+;     source save), whose bodies run in TBIOVL2, and
+;     the /s command entering the Scheme front end
+;     (the shared driver in TBIOVL3/TBIOVL4; the entry
+;     stub is TBIOVL2's w2_scheme).
 ;
 ; The design mirrors SCI's overlay (roadmap 141) on
 ; purpose: same addresses, same trap shapes. The
@@ -101,8 +106,8 @@ vt_lp:
 vt_src:
         dw      op0w, op1w, op2w, op3w
         dw      op4w, op5w, op6w, op7w
-        dw      op8w, op9w, op10w, op_stub
-        dw      op_stub, op_stub, op_stub, op_stub
+        dw      op8w, op9w, op10w, op11w
+        dw      op12w, op13w, op_stub, op_stub
 
 op_stub:
         scf
@@ -170,6 +175,13 @@ os_tail:
         ld      bc, (os_left)
         ldir
 os_loaded:
+        ld      a, 1                    ; registered (144)
+        push    af
+        jr      os_tail2
+; os_tail2: the shared srcsetup/nullsetup tail; the
+; stacked A is the fe_haveprog value.  heap_clear is
+; a no-op for the null session (gtotal is 0 there).
+os_tail2:
         ld      a, 1
         ld      (src_mode), a
         call    build_linetab
@@ -179,8 +191,8 @@ os_loaded:
         ld      bc, 4
         ldir
         call    set_felit
-        ld      a, 1
-        ld      (fe_haveprog), a        ; registered (144)
+        pop     af
+        ld      (fe_haveprog), a
         ret
 os_ioerr:
         ld      a, E_FILE
@@ -215,17 +227,9 @@ ons_z:
         ld      (src_end), hl
         ld      hl, 0
         ld      (src_size), hl
-        ld      a, 1
-        ld      (src_mode), a
-        call    build_linetab           ; 0 lines
-        ld      hl, used_mask
-        ld      de, reg_mask
-        ld      bc, 4
-        ldir
-        call    set_felit
-        xor     a
-        ld      (fe_haveprog), a
-        ret
+        xor     a                       ; no program (144)
+        push    af
+        jr      os_tail2
 
 ; build_linetab: LINETAB[n] = the source offset of
 ; line n+1; (line_cnt) = the number of lines. A final
@@ -495,12 +499,8 @@ la_info:
         scf
         ret     z                       ; line 0
         ld      de, (line_cnt)
-        ld      a, h
-        cp      d
-        jr      c, la_ok
-        jr      nz, la_bad              ; above the count
-        ld      a, l
-        cp      e
+        or      a
+        sbc     hl, de                  ; above the count?
         jr      c, la_ok
         jr      z, la_ok
 la_bad:
@@ -1198,14 +1198,10 @@ op2w:
         jr      opw
 op3w:
         xor     a
-        ld      (ed_kind), a
-        ld      de, body_lineedit
-        jr      opw
+        db      001h                    ; skip next ld a,n
 op4w:
         ld      a, 1
-        ld      (ed_kind), a
-        ld      de, body_lineedit
-        jr      opw
+        db      001h
 op5w:
         ld      a, 2
         ld      (ed_kind), a
@@ -1225,6 +1221,21 @@ op9w:
         jr      opw
 op10w:
         ld      de, body_funcend
+        jr      opw
+; ops 11..13 (roadmap 159) run in TBIOVL2 (+12 file
+; list, +15 name resolve, +18 source save) through
+; call_ovl2; the entry index rides in (fe2_idx),
+; which nothing between here and the body touches.
+op11w:
+        ld      a, 4
+        db      001h                    ; skip next ld a,n
+op12w:
+        ld      a, 5
+        db      001h
+op13w:
+        ld      a, 6
+        ld      (fe2_idx), a
+        ld      de, body_ovl2
 opw:
         ld      (w_body), de
         jr      w_enter
@@ -1278,16 +1289,10 @@ w_st:
 ; op 0 body: register the program named in FRAGBUF,
 ; then set up the resident source.
 body_register:
-        xor     a
-        ld      (src_mode), a           ; the source is on FD
         ld      hl, FRAGBUF
         ld      de, name_src
         call    name_copy
-        call    drv_find_src
-        call    tbi_register
-        call    ovl_srcsetup
-        ld      hl, 0
-        ret
+        jp      rr_body                 ; shared tail below
 
 ; op 1 body: run the FRAGBUF text as a fragment.
 ; The argument is the text length.
@@ -1357,6 +1362,19 @@ fs_dn:
         ld      h, b
         ld      l, c
         or      a
+        ret
+
+; ops 11..13 body: the text (a name for 12/13) is in
+; FRAGBUF; TBIOVL2 reads it through (fe_arg) and
+; leaves the result word in (frag_val).  A missing
+; TBIOVL2 or a body error is the op's carry failure.
+body_ovl2:
+        ld      hl, FRAGBUF
+        ld      (fe_arg), hl
+        ld      a, (fe2_idx)
+        call    call_ovl2
+        ret     c
+        ld      hl, (frag_val)
         ret
 
 ; op 6 body: run the whole program (call ORIGIN).
@@ -1480,6 +1498,8 @@ bf_ret:
 ;   /r [name]       load + re-register the source
 ;   /f              list the medium's files (TBIOVL2)
 ;   /u [0|1]        show / set the session drive
+;   /s [chunk]      Scheme front end (roadmap 159;
+;                   default chunk FE1.SCM)
 ;   /q              back to the shell
 ; ---------------------------------------------------------------
 ovl_repl:
@@ -1541,6 +1561,8 @@ rp_cmd:
         jp      z, rp_files
         cp      'u'
         jp      z, rp_unit
+        cp      's'
+        jp      z, rp_scheme
 rp_what:
         ld      a, '?'
         call    C_CONOUT
@@ -1589,26 +1611,20 @@ rp_edit:
         ld      a, h
         or      l
         jr      z, rp_eedit             ; "/e n": editor
-        call    ed_apply
-        jp      nc, rp_loop
-        jr      rp_ng
+        jp      rp_edapply
 rpe_noarg:
         ld      hl, 1
         ld      (ed_line), hl
 rp_eedit:
         xor     a                       ; TBIOVL2 entry 0
-        call    call_ovl2
-        jp      nc, rp_loop
-        jr      rp_ng
+        jp      rp_ovl2
 rp_ins:
         ld      a, 1
         ld      (ed_kind), a
         ld      hl, FRAGBUF + 2
         call    rp_editparse
         jr      c, rp_what
-        call    ed_apply
-        jp      nc, rp_loop
-        jr      rp_ng
+        jp      rp_edapply
 rp_del:
         ld      a, 2
         ld      (ed_kind), a
@@ -1616,6 +1632,7 @@ rp_del:
         call    parse_num
         jp      c, rp_what
         ld      (ed_line), hl
+rp_edapply:
         call    ed_apply
         jp      nc, rp_loop
 rp_ng:
@@ -1661,9 +1678,7 @@ rs_del:
         ld      a, 2
         ld      (ed_kind), a
 rs_go:
-        call    ed_apply
-        jp      nc, rp_loop
-        jr      rp_ng
+        jp      rp_edapply
 
 ; ---------------------------------------------------------------
 ; rp_print: /p [a [b] | name] (roadmap 144). The
@@ -1683,9 +1698,7 @@ rp_print:
 rp_pname:
         ld      (fe_arg), hl            ; the name token
         ld      a, 3                    ; TBIOVL2 +9
-        call    call_ovl2
-        jp      nc, rp_loop
-        jr      rp_ng
+        jp      rp_ovl2
 
 ; ---------------------------------------------------------------
 ; rp_write / rp_files: /w and /f, in TBIOVL2 (+3 / +6).
@@ -1695,14 +1708,39 @@ rp_write:
         ld      (fe_arg), hl            ; name text (may
                                         ; be empty)
         ld      a, 1                    ; TBIOVL2 +3
-        call    call_ovl2
-        jp      nc, rp_loop
-        jr      rp_ng
+        jr      rp_ovl2
 rp_files:
         ld      a, 2                    ; TBIOVL2 +6
+rp_ovl2:
         call    call_ovl2
         jp      nc, rp_loop
         jr      rp_ng
+
+; rp_scheme: /s [chunk] -- enter the Scheme front end
+; (roadmap 159).  The entry stub is TBIOVL2's
+; w2_scheme (+21): it saves this overlay's variables,
+; loads the driver overlay TBIOVL3 over this seat and
+; calls it; the driver's back path reloads TBIOVL and
+; returns into call_ovl2's frame.  The session drive
+; is saved here (in pn_seen, dead outside parse_num
+; and untouched by the front-end ops) because the
+; driver and its overlays/chunks live on the FD: the
+; session runs with drv_cur = 0 and /u is restored
+; on return.
+rp_scheme:
+        ld      a, (drv_cur)
+        ld      (pn_seen), a
+        call    arg_sp
+        ld      (fe_arg), hl            ; chunk name (may
+                                        ; be empty)
+        ld      a, 7                    ; TBIOVL2 +21
+        call    call_ovl2
+        push    af
+        ld      a, (pn_seen)
+        ld      (drv_cur), a
+        pop     af
+        jp      nc, rp_loop
+        jp      rp_ng
 
 ; ---------------------------------------------------------------
 ; rp_read: /r [name] (roadmap 144) - reload the source
@@ -1740,6 +1778,7 @@ rr_body:
         call    drv_find_src
         call    tbi_register
         call    ovl_srcsetup
+        ld      hl, 0                   ; op 0 result
         ret
 
 ; ---------------------------------------------------------------

@@ -1,0 +1,17 @@
+; ---------------------------------------------------------------
+; tbidrvtramp.z80 - the vec-op return trampoline for
+; the TBI Scheme front-end driver (roadmap 159),
+; assembled at TRAMP_BASE (0xEC00) and embedded in
+; TBIOVL3 by build.sh (tbidrvtramp.inc).  Mirror of
+; smallc's scdrvtramp.z80 with the TBI orchestrator
+; seat; the body is the SCDRV_TRAMP half of
+; scdrvswap.inc.
+; ---------------------------------------------------------------
+capstk          equ     0d800h          ; orchestrator seat
+SCDRV_TRAMP     equ     1
+SCDRV_TBI       equ     1
+
+        org     0ec00h
+        include "scdrvswap.inc"
+
+        end

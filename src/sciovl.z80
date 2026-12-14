@@ -32,6 +32,12 @@
 ;     (srcline-put / srcsave / srcload, roadmap 142)
 ;     are long ops whose bodies run in SCIOVL2 under
 ;     the swap; op 8's recompile half stays here.
+;     Roadmap 159 adds op 11 (file list: SCIOVL3's /f
+;     body through the selector-1 swap) and op 12
+;     (resolve the FRAGBUF name to a function index or
+;     100 + a global index, in SCIOVL2); op 13 (the
+;     TBI source save) stays a stub here -- SCI's save
+;     is op 9.
 ;
 ; The base's addresses come from ovlbase.inc, generated
 ; by tools/mkovlbase.py from the base's symbol table.
@@ -115,8 +121,8 @@ vt_lp:
 vt_src:
         dw      op0w, op1w, op2w, op3w
         dw      op4w, op5w, op6w, op7w
-        dw      op8w, op9w, op10w, op_stub
-        dw      op_stub, op_stub, op_stub, op_stub
+        dw      op8w, op9w, op10w, op11w
+        dw      op12w, op_stub, op_stub, op_stub
 
 ; rng_clear: every slot back to "no range".
 rng_clear:
@@ -674,30 +680,18 @@ fe_parse:
         xor     a
         ld      (frag_hasval), a
         ld      a, (tok)
-        cp      K_RETURN
-        jr      z, fp_val
         cp      '{'
-        jr      z, fp_go
-        cp      K_INT
-        jr      z, fp_go
-        cp      K_CHAR
-        jr      z, fp_go
-        cp      K_VOID
-        jr      z, fp_go
-        cp      K_IF
-        jr      z, fp_go
-        cp      K_WHILE
-        jr      z, fp_go
-        cp      K_DO
-        jr      z, fp_go
-        cp      K_FOR
-        jr      z, fp_go
-        cp      K_BREAK
-        jr      z, fp_go
-        cp      K_CONTINUE
         jr      z, fp_go
         cp      ';'
         jr      z, fp_go
+        ; keyword tokens K_INT..K_CONTINUE (081h..08ah)
+        ; start a statement, except K_ELSE (085h);
+        ; K_RETURN and everything else is a value
+        sub     K_INT
+        cp      K_CONTINUE - K_INT + 1
+        jr      nc, fp_val
+        cp      4                       ; K_ELSE - K_INT
+        jr      nz, fp_go
 fp_val:
         ld      a, 1
         ld      (frag_hasval), a
@@ -863,6 +857,12 @@ op9w:
         jr      opw
 op10w:
         ld      de, body10
+        jr      opw
+op11w:
+        ld      de, body11
+        jr      opw
+op12w:
+        ld      de, body12
 opw:
         ld      (w_body), de
         jp      w_enter
@@ -1036,14 +1036,34 @@ body9:
 ; op 10 body: srcload. The file name is in FRAGBUF.
 body10:
         ld      hl, OVLBASE + 24        ; op10 body (SCIOVL2)
+        jr      vs_go
+
+; op 12 body: resolve the FRAGBUF name (SCIOVL2 +42).
+body12:
+        ld      hl, OVLBASE + 42
 vs_go:
         ld      (SWB + 1), hl
 vs_prep:
+        xor     a                       ; selector 0: SCIOVL2
+        db      001h                    ; skip next ld a,n
+vs_prep1:
+        ld      a, 1                    ; selector 1: SCIOVL3
+        ld      (SWB + 20), a
         xor     a
         ld      (SWB), a                ; mode 0 = vector
-        ld      (SWB + 20), a           ; vector ops always
-        call    swb_name                ; target SCIOVL2
+        call    swb_name
         jp      swap_call
+
+; op 11 body: print the file list. The body is
+; SCIOVL3's /f (cmd_files, its +18 entry); it touches
+; neither RANGETAB nor the compile state, so the swap
+; stub's restore is a no-op for it, and it returns
+; HL = 0 with carry clear (its errors unwind through
+; the stub's vector trap as carry).
+body11:
+        ld      hl, OVLBASE + 18
+        ld      (SWB + 1), hl
+        jr      vs_prep1
 
 ; swb_name: snapshot the resident overlay's name at
 ; SWB+56 (the way back), then write the forward name

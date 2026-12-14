@@ -18,9 +18,14 @@
 ; reloads the orchestrator from EMM and enters phase 2.
 ;
 ; Host glue provides: load_ovl, name_ovl, saved_sp,
-; RANGETAB, VECTAB (base/overlay addresses) and the
-; host_ovl_name / drv_ovl_name strings (10 bytes each)
-; after the include.
+; VECTAB, capstk (the orchestrator seat), HOST_VARS /
+; HOST_VARS_SIZE (the host overlay's variable block)
+; and the host_ovl_name / drv_ovl_name strings (10
+; bytes each) after the include.  SCI also provides
+; RANGETAB; the TBI glue defines SCDRV_TBI instead
+; (no range table, and the host overlap region is
+; mutable: phase 2 saves it back to EMM -- roadmap
+; 159; see scdrvdef.inc).
 ; ---------------------------------------------------------------
 
         include "scdrvdef.inc"
@@ -65,7 +70,7 @@ ELSE
         jp      sw_phase2
 
 ; sw_xfer: HL = memory, DE = EMM low 16 bits,
-; A = EMM high byte, BC = size (multiple of 8, > 0),
+; A = EMM high byte, BC = size (multiple of 4, > 0),
 ; (sw_xdir) = 0 memory->EMM, 1 EMM->memory.
 ; Clobbers AF, BC, DE, HL.
 sw_xfer:
@@ -90,26 +95,12 @@ sw_xfer:
         srl     d
         rr      e
         srl     d
-        rr      e
-        srl     d
-        rr      e                       ; DE = size / 8
+        rr      e                       ; DE = size / 4
         ld      hl, (sw_mem)
         ld      a, (sw_xdir)
         or      a
         jr      nz, sw_rd
 sw_wr:
-        ld      a, (hl)
-        out     (c), a
-        inc     hl
-        ld      a, (hl)
-        out     (c), a
-        inc     hl
-        ld      a, (hl)
-        out     (c), a
-        inc     hl
-        ld      a, (hl)
-        out     (c), a
-        inc     hl
         ld      a, (hl)
         out     (c), a
         inc     hl
@@ -140,18 +131,6 @@ sw_rd:
         in      a, (c)
         ld      (hl), a
         inc     hl
-        in      a, (c)
-        ld      (hl), a
-        inc     hl
-        in      a, (c)
-        ld      (hl), a
-        inc     hl
-        in      a, (c)
-        ld      (hl), a
-        inc     hl
-        in      a, (c)
-        ld      (hl), a
-        inc     hl
         dec     de
         ld      a, d
         or      e
@@ -160,43 +139,31 @@ sw_rd:
 
 ; Transfer shorthands.  Each loads the parameters and
 ; falls into sw_xfer.
-sw_part_out:                            ; partition -> EMM
+; The in/out pairs share one body each: the direction
+; is (sw_xdir), set by the caller.
+sw_part_out:                            ; partition <-> EMM
+sw_part_in:
         ld      hl, PART_BASE
         ld      de, EMM_PART_LO
         ld      a, EMM_PART_HI
         ld      bc, PART_SIZE
         jp      sw_xfer
-sw_part_in:                             ; EMM -> partition
-        ld      hl, PART_BASE
-        ld      de, EMM_PART_LO
-        ld      a, EMM_PART_HI
-        ld      bc, PART_SIZE
-        jp      sw_xfer
-sw_scm_out:                             ; SCMCORE zone -> EMM
+sw_scm_out:                             ; SCMCORE zone <-> EMM
+sw_scm_in:
         ld      hl, SCM_ZONE
         ld      de, EMM_SCM_LO
         ld      a, EMM_SCM_HI
         ld      bc, SCM_ZONE_SIZE
         jp      sw_xfer
-sw_scm_in:                              ; EMM -> SCMCORE zone
-        ld      hl, SCM_ZONE
-        ld      de, EMM_SCM_LO
-        ld      a, EMM_SCM_HI
-        ld      bc, SCM_ZONE_SIZE
-        jp      sw_xfer
-sw_host_in:                             ; EMM -> host overlap
+sw_host_in:                             ; host overlap <-> EMM
+sw_host_out:                            ; (out: mutable host)
         ld      hl, PART_BASE
         ld      de, EMM_HOST_LO
         ld      a, EMM_SWAP_HI
         ld      bc, HOST_OVL_SIZE
         jp      sw_xfer
-sw_vars_out:                            ; driver vars -> EMM
-        ld      hl, OVL_VARS
-        ld      de, EMM_VARS_LO
-        ld      a, EMM_VARS_HI
-        ld      bc, 160
-        jp      sw_xfer
-sw_vars_in:                             ; EMM -> driver vars
+sw_vars_out:                            ; driver vars <-> EMM
+sw_vars_in:
         ld      hl, OVL_VARS
         ld      de, EMM_VARS_LO
         ld      a, EMM_VARS_HI
@@ -256,16 +223,22 @@ sw_setexec:
         jr      c, sw_load_fail
         ld      a, 1
         ld      (TR_OVL_OK), a
-        ; install the host overlay's variable window
-        ; and the range table (its init cleared both)
+        ; install the host overlay's variables (and,
+        ; on SCI, the range table; its init cleared
+        ; both).  HOST_VARS is the host's own variable
+        ; block: SCI's 0xCE60 window, TBIOVL's tail
+        ; variables (the image itself was just reloaded
+        ; from disk by load_ovl).
         ld      hl, VARSAVE
-        ld      de, OVL_VARS
-        ld      bc, 160
+        ld      de, HOST_VARS
+        ld      bc, HOST_VARS_SIZE
         ldir
+IF NOT DEFINED SCDRV_TBI
         ld      hl, RNGSAVE
         ld      de, RANGETAB
         ld      bc, 160
         ldir
+ENDIF
         ; call the VECTAB operation; it returns to the
         ; trampoline, which reloads this orchestrator
         ld      a, (TR_OP)
@@ -301,15 +274,27 @@ sw_phase2:
         ld      a, (TR_OVL_OK)
         or      a
         jr      z, sw_p2_novl
-        ld      hl, OVL_VARS
+        ld      hl, HOST_VARS
         ld      de, VARSAVE
-        ld      bc, 160
+        ld      bc, HOST_VARS_SIZE
         ldir
+IF NOT DEFINED SCDRV_TBI
         ld      hl, RANGETAB
         ld      de, RNGSAVE
         ld      bc, 160
         ldir
+ENDIF
 sw_p2_novl:
+IF DEFINED SCDRV_TBI
+        ; mutable host: the operation may have changed
+        ; the base variables / scratch inside the
+        ; overlap region; save it back before the
+        ; partition returns (SCI's overlap is immutable
+        ; code and needs no save-back)
+        xor     a
+        ld      (sw_xdir), a            ; memory -> EMM
+        call    sw_host_out
+ENDIF
         ld      hl, drv_ovl_name
         call    sw_load_ovl
         jr      c, sw_dead

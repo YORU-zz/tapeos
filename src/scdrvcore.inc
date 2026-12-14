@@ -23,6 +23,15 @@
 ;   (load "NAME.SCM")  request a split-load of a
 ;                            definition chunk at the
 ;                            next step boundary
+;   (aux n)              n = 0: the host id (0 = SCI,
+;                            1 = TBI); other n: -1.
+;                            The sixth and last bind
+;                            slot (roadmap 159).
+; vec-op accepts ops 0..13 (159): 11 = print the file
+; list, 12 = resolve the text name to a function index
+; (or 100 + a global index; carry when unknown),
+; 13 = save the TBI source under the text name (SCI
+; leaves op 13 a stub: its save is op 9).
 ; load is deferred because evaluating a chunk
 ; from inside dispatch would re-enter the gate; the
 ; driver loads it between steps and the new (or
@@ -259,8 +268,8 @@ cn_lp:
         ld      (de), a
         ret
 
-; aux_load: (re)load the SCIOVL5 auxiliary image into
-; capstk.  Carry = file missing or read error.
+; aux_load: (re)load the auxiliary image (SCIOVL5 /
+; TBIOVL4) into capstk.  Carry = missing / read error.
 aux_load:
         ld      hl, name_aux
         call    file_find
@@ -285,7 +294,7 @@ pool_resurrect:
         ld      hl, name_epool
         call    file_find
         jr      c, pr_restore
-        ld      hl, capstk
+        ld      hl, EPOOL_SEAT
         ld      bc, 4096
         call    file_read
         jr      c, pr_restore
@@ -299,7 +308,7 @@ pr_restore:
         ret
 pr_xfer:
         ld      (xdir), a
-        ld      hl, capstk
+        ld      hl, EPOOL_SEAT
         ld      de, EMM_HOST_LO
         ld      a, EMM_SWAP_HI
         ld      bc, 4096
@@ -429,6 +438,21 @@ svc_load:
         ld      hl, 0
         jr      svc_ret
 
+; svc_aux: (aux n).  n = 0 returns the host id
+; (HOST_ID from the glue: 0 = SCI, 1 = TBI) so one
+; front-end chunk serves both hosts; any other n
+; returns -1.  Touches neither IX nor IY, so it needs
+; no save frame.
+svc_aux:
+        call    argv0                   ; HL = n
+        ld      a, h
+        or      l
+        ld      hl, HOST_ID
+        ret     z                       ; carry clear (or l)
+        ld      hl, 0ffffh
+        or      a
+        ret
+
 ; svc_vec: cross to the host world through the swap
 ; orchestrator.  Returns HL = 0 (ok) or 1 (the VECTAB
 ; operation failed; see vec-result).
@@ -438,7 +462,7 @@ svc_vec:
         jr      nz, sv_bad              ; no vec-op mid-load
         ex      de, hl
         ld      a, (hl)                 ; op
-        cp      11
+        cp      14
         jr      nc, sv_bad
         ld      (vec_op), a
         inc     hl
@@ -487,10 +511,10 @@ ff_pad:
         djnz    ff_pad
 ff_dir:
         xor     a                       ; MINFO drive FD
-        ld      hl, DIRBUF
+        ld      hl, DRV_DIRBUF
         call    C_MINFO
         ret     c
-        ld      a, (DIRBUF + 5)
+        ld      a, (DRV_DIRBUF + 5)
         ld      (dir_nblk), a
         xor     a
         ld      (dir_blk), a
@@ -500,17 +524,17 @@ ff_blk:
         ld      e, a
         xor     a
         ld      d, a
-        ld      hl, DIRBUF
+        ld      hl, DRV_DIRBUF
         call    C_DREAD
         ret     c
         ld      a, (dir_blk)
         or      a
         jr      nz, ff_p2
-        ld      hl, DIRBUF + 16
+        ld      hl, DRV_DIRBUF + 16
         ld      b, 15
         jr      ff_lp
 ff_p2:
-        ld      hl, DIRBUF
+        ld      hl, DRV_DIRBUF
         ld      b, 16
 ff_lp:
         push    hl
@@ -578,12 +602,12 @@ fr_lp:
         or      a
         ret     z                       ; done
         push    hl
-        ld      hl, DIRBUF
+        ld      hl, DRV_DIRBUF
         call    fr_dread
         pop     hl
         ret     c
         ex      de, hl
-        ld      hl, DIRBUF
+        ld      hl, DRV_DIRBUF
         ldir                            ; BC = tail bytes
         or      a
         ret
@@ -648,7 +672,12 @@ dx_rd:
 ; ---------------------------------------------------------------
 ; Data
 ; ---------------------------------------------------------------
-name_fe0:       db      "FE0.SCM", 0
+name_fe0:
+IF DEFINED SCDRV_TBI
+        db      "FE1.SCM", 0
+ELSE
+        db      "FE0.SCM", 0
+ENDIF
 name_epool:     db      "EPOOL", 0
 name_scmcore:   db      "SCMCORE", 0
 name_dispatch:  db      "dispatch", 0
@@ -661,7 +690,12 @@ msg_nocore:     db      "CORE NG", 13, 10, 0
 msg_nochunk:    db      "CHK NG", 13, 10, 0
 msg_noaux:      db      "AUX NG", 13, 10, 0
 msg_bind:       db      "SETUP NG", 13, 10, 0
-name_aux:       db      "SCIOVL5", 0
+name_aux:
+IF DEFINED SCDRV_TBI
+        db      "TBIOVL4", 0
+ELSE
+        db      "SCIOVL5", 0
+ENDIF
 
 bind_tab:
         dw      nm_print, svc_print
@@ -675,9 +709,12 @@ bind_tab:
         db      011h, 0              ; 1 string arg -> int
         dw      nm_load, svc_load
         db      011h, 0
+        dw      nm_aux, svc_aux
+        db      001h, 0              ; 1 int arg -> int
         dw      0
 nm_print:       db      "print", 0
 nm_vec:         db      "vec-op", 0
 nm_vecres:      db      "vecres", 0
 nm_text:        db      "text", 0
 nm_load:        db      "load", 0
+nm_aux:         db      "aux", 0

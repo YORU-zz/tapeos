@@ -1805,9 +1805,14 @@ f_cond_l:
         ld      (cd_cl), hl
         call    car_hl                  ; test
         ld      (cd_t), hl
+        push    de                      ; env (roadmap 159:
+                                        ; cond must keep the
+                                        ; local env for the
+                                        ; test and the body)
         ld      de, (sym_else)
         or      a
         sbc     hl, de
+        pop     de
         jr      z, f_cond_body
         ld      hl, (cd_cur)
         push    hl

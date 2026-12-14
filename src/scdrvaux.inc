@@ -262,7 +262,7 @@ cl_lp:
         or      l
         jp      z, cl_tail
         ; piece = min(record rest, file rest, buffer
-        ; space); the record is read into DIRBUF and
+        ; space); the record is read into DRV_DIRBUF and
         ; only the piece copied, so a form that nearly
         ; fills the buffer never reads past it
         ld      a, (rec_off)
@@ -285,12 +285,12 @@ cl_lp:
         ld      c, l                    ; BC = piece
         push    bc
         ld      de, (chunk_rec)
-        ld      hl, DIRBUF
+        ld      hl, DRV_DIRBUF
         call    C_DREAD
         pop     bc
         ret     c
         push    bc
-        ld      hl, DIRBUF
+        ld      hl, DRV_DIRBUF
         ld      a, (rec_off)
         ld      e, a
         ld      d, 0
@@ -482,10 +482,13 @@ cb_done:
 
 ; aux_back: replicate the swap stub's back path (the
 ; stub in capstk was stomped by this image): reload
-; the caller overlay, restore RANGETAB and the
-; variable window, return to the REPL dispatch.
-; Entered by JP from the overlay with the stack
-; holding [sw_back][dispatch return].
+; the caller overlay, restore the host variables
+; (and, on SCI, RANGETAB), return to the REPL
+; dispatch.  Entered by JP from the overlay with the
+; stack holding [back-path return][dispatch return];
+; the first is discarded here (on TBI it is the
+; w2_scheme call return, so control lands back in
+; TBIOVL's call_ovl2 frame -- see tbiovl2.z80).
 aux_back:
         pop     hl                      ; discard sw_back
         ld      hl, SWB + 56            ; caller overlay name
@@ -494,14 +497,17 @@ aux_back:
         ldir
         call    load_ovl
         jr      c, ab_dead
+IF NOT DEFINED SCDRV_TBI
         ld      hl, RNGSAVE
         ld      de, RANGETAB
         ld      bc, 160
         ldir
+ENDIF
         ld      hl, VARSAVE
-        ld      de, OVL_VARS
-        ld      c, 160                  ; (b is 0 after ldir)
+        ld      de, HOST_VARS
+        ld      bc, HOST_VARS_SIZE
         ldir
+        or      a                       ; carry clear
         ret
 ab_dead:
         ld      sp, (saved_sp)

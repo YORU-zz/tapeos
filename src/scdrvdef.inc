@@ -25,20 +25,48 @@
 ; EMM as the leaf store.
 ;
 ; Host glue contract (what a host must provide; SCI is
-; sciovl4.z80 + scdrvstub.z80, TBI will mirror it):
-;   - an overlay slot at OVLBASE (0xC800) with the
-;     swap-stub command protocol (SWB at 0xDAE0, the
-;     variable window 0xCE60..0xCF00, VARSAVE/RNGSAVE);
-;   - VECTAB at 0xD600, FRAGBUF at 0xD640, RANGETAB at
-;     0xD740, DIRBUF at 0xD500, capstk at 0xD000;
+; sciovl4.z80 + scdrvstub.z80, TBI is tbiovl3.z80 +
+; tbidrvstub.z80, roadmap 159):
+;   - an overlay slot at OVLBASE (0xC800); the driver
+;     overlay's variable window is 0xCE60..0xCF00 and
+;     the swap work block SWB / VARSAVE sit above the
+;     auxiliary seat (below);
+;   - VECTAB at 0xD600, FRAGBUF at 0xD640, the driver
+;     directory buffer DRV_DIRBUF at 0xD500, and capstk
+;     as the auxiliary / orchestrator seat (SCI 0xD000,
+;     TBI 0xD800: the TBI host overlay TBIOVL is 3,328
+;     bytes and covers 0xD000 while it is resident);
+;   - HOST_ID (0 = SCI, 1 = TBI; the (aux 0) service),
+;     HOST_VARS / HOST_VARS_SIZE (the host overlay's
+;     mutable variable block, saved in VARSAVE around
+;     every crossing; SCI: the 0xCE60 window, 160
+;     bytes.  TBI: TBIOVL's tail variables frag_len..
+;     0xD500 -- the whole TBIOVL image is reloaded from
+;     disk by load_ovl on every crossing, so only its
+;     variables need saving, not an EMM image copy);
 ;   - a base loader load_ovl + name_ovl (the overlay
-;     file loader that calls the +0 init entry);
-;   - a host image at 0x4000 whose bytes below 0x6DF0
-;     are immutable code/literals (variables above), so
-;     the overlap region can be restored from EMM
-;     without saving it back;
+;     file loader that calls the +0 init entry) and
+;     saved_sp;
+;   - a host image at 0x4000 overlapping the partition.
+;     SCI's overlap bytes are immutable code/literals
+;     (variables above 0x6DF0), restored from EMM
+;     without saving back.  TBI's variables and scratch
+;     (0x64xx..0x6DF0: base variables, DIRBUF, SECBUF,
+;     JIT stubs, the line table head) sit inside the
+;     overlap, so the TBI glue defines SCDRV_TBI and
+;     the orchestrator saves the host region back to
+;     EMM on every return crossing (mutable host);
+;     entry/exit already save/restore it in
+;     aux_setup / drv_exec for both hosts.  TBI has no
+;     RANGETAB equivalent, so the range-table copies
+;     are compiled out under SCDRV_TBI as well;
 ;   - a REPL command that swaps the driver overlay in
-;     (SCI: /s, selector 2 -> SCIOVL4).
+;     (SCI: /s, selector 2 -> SCIOVL4; TBI: /s through
+;     TBIOVL2's w2_scheme, which saves the host
+;     variables, plants the chunk name at SWB+32 and
+;     the caller name at SWB+56, and loads TBIOVL3).
+;     The argument at SWB+32 is the resident chunk
+;     name (empty = FE0.SCM on SCI, FE1.SCM on TBI).
 ; Everything else -- the step loop, the bound services,
 ; split loading of Scheme definition chunks, the swap
 ; orchestrator -- is host-independent and lives in
@@ -47,30 +75,30 @@
 
 SCM_BASE        equ     09000h          ; SCMCORE gate base
 PART_BASE       equ     04000h          ; frontend partition
-PART_SIZE       equ     11760           ; cons1536/atom384/str2048
+PART_SIZE       equ     14912           ; cons2048/atom512/str2048
                                         ; + GC bitmap (gate v6)
 HOST_OVL_SIZE   equ     PART_SIZE       ; host overlap region
 SCM_ZONE        equ     09000h          ; SCMCORE image+arenas+
 SCM_ZONE_SIZE   equ     03800h          ; gate stack (to 0xC800)
 
-; EMM swap reservation: pool pages 29..38 (SCDRV).
+; EMM swap reservation: pool pages 29..39 (SCDRV).
 ; Byte base = 29 * 4096 = 0x1D000.  Layout inside:
-;   +0x0000 host overlap image   (0x2DF0)
-;   +0x2DF0 frontend partition   (0x2DF0)
-;   +0x5BE0 SCMCORE zone         (0x3800)
-;   +0x93E0 swap orchestrator image (512) + driver
-;           variable window save (160) at +0x95E0
+;   +0x0000 host overlap image   (0x3A40)
+;   +0x3A40 frontend partition   (0x3A40)
+;   +0x7480 SCMCORE zone         (0x3800)
+;   +0xAC80 swap orchestrator image (512) + driver
+;           variable window save (160) at +0xAE80
 EMM_SWAP_HI     equ     001h            ; 0x1D000 >> 16
 EMM_HOST_LO     equ     0d000h          ; 0x1D000 & 0xFFFF
-EMM_PART_LO     equ     0fde0h          ; +0x2DF0
-EMM_PART_HI     equ     001h
-EMM_SCM_LO      equ     02be0h          ; 0x1D000+0x5BE0=0x22BE0
+EMM_PART_LO     equ     00a40h          ; +0x3A40
+EMM_PART_HI     equ     002h
+EMM_SCM_LO      equ     04480h          ; 0x1D000+0x7480=0x24480
 EMM_SCM_HI      equ     002h
-EMM_STUB_LO     equ     063e0h          ; 0x1D000+0x93E0=0x263E0
+EMM_STUB_LO     equ     07c80h          ; 0x1D000+0xAC80=0x27C80
 EMM_STUB_HI     equ     002h
-EMM_VARS_LO     equ     065e0h          ; stub image + 512
+EMM_VARS_LO     equ     07e80h          ; stub image + 512
 EMM_VARS_HI     equ     002h
-EMM_SPARE_LO    equ     06680h          ; 0x1D000+0x9680=0x26680
+EMM_SPARE_LO    equ     07f20h          ; 0x1D000+0xAF20=0x27F20
 EMM_SPARE_HI    equ     002h
 
 ; EMM ports (X1): address L/M/H then data, auto-inc.
@@ -83,7 +111,7 @@ EP_CAP          equ     EP_STATE + 4    ; capacity, pages
 EP_XTAB         equ     EP_STATE + 160  ; extent table
 EP_RSV_SLOT     equ     3               ; SCDRV reservation
 EP_RSV_PAGE     equ     29
-EP_RSV_PAGES    equ     10
+EP_RSV_PAGES    equ     11
 
 ; Trampoline seat: the free work-page span between the
 ; debug stub stack (ends 0xEBFF) and the pool tables
@@ -118,10 +146,22 @@ G_CTX_SETUP     equ     59
 G_CTX_SELECT    equ     62
 
 ; Overlay swap protocol addresses (roadmap 142).
+IF DEFINED SCDRV_TBI
+SWB             equ     0db00h          ; swap work block
+                                        ; (above the 0xD800
+                                        ; auxiliary seat)
+VARSAVE         equ     0db42h          ; host vars save
+ELSE
 SWB             equ     0dae0h          ; swap work block
 RNGSAVE         equ     0da40h          ; RANGETAB save (160)
 VARSAVE         equ     0db22h          ; overlay vars save (160)
-OVL_VARS        equ     0ce60h          ; overlay variable window
+ENDIF
+OVL_VARS        equ     0ce60h          ; driver variable window
+DRV_DIRBUF      equ     0d500h          ; driver directory buffer
+                                        ; (the TBI base DIRBUF
+                                        ; at 0x6A00 sits under
+                                        ; the partition)
+EPOOL_SEAT      equ     0d000h          ; EPOOL code page seat
 
 ; Driver variable window layout (0xCE60..; the swap
 ; orchestrator reads vec_op/vec_arg and writes the

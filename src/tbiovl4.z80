@@ -1,0 +1,28 @@
+; ---------------------------------------------------------------
+; TBIOVL4 - the auxiliary half of the TBI Scheme
+; front-end driver (roadmap 159): session setup,
+; split loading, teardown.  Mirror of SCI's
+; sciovl5.z80; loaded by TBIOVL3 into capstk
+; (0xD800) whenever needed; see scdrvaux.inc
+; (smallc/src, the canonical copy).
+; ---------------------------------------------------------------
+        include "ovlbase.inc"
+        include "scdrvbase.inc"
+        include "hostvars.inc"
+
+SCDRV_TBI       equ     1
+capstk          equ     0d800h          ; aux/orchestrator seat
+C_EPADR         equ     0e466h          ; IOCS 34
+HOST_VARS       equ     frag_len        ; TBIOVL variable block
+HOST_VARS_SIZE  equ     0d500h - frag_len
+
+        org     capstk
+
+        jp      aux_setup
+        jp      aux_chunk
+        jp      aux_teardown
+        jp      aux_back
+
+        include "scdrvaux.inc"
+
+        end

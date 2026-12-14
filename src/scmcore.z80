@@ -1263,9 +1263,9 @@ menu:
 ; Two worlds share one evaluator.  Context 0 (module) is
 ; the partition at the fixed addresses above (cons 288 /
 ; atom 160 / string 896B since roadmap 151).  Context 1
-; (frontend) is a larger partition (cons 1536 / atom 384 /
-; string 2048B, plus the 496-byte GC mark bitmap at its
-; tail, 11760B total) in host-supplied contiguous memory:
+; (frontend) is a larger partition (cons 2048 / atom 512 /
+; string 2048B, plus the 576-byte GC mark bitmap at its
+; tail, 14912B total) in host-supplied contiguous memory:
 ; the host owns the placement (host-neutral -- no SCI/TBI
 ; assumption, a future JIT host can supply its own), the
 ; core owns the layout inside it (cons, then atom, then
@@ -1285,7 +1285,7 @@ menu:
 ; across a switch: each partition's GC roots are its own
 ; (see the header notes).
 ; gate_ctx_setup: HL = frontend partition base (16-byte
-;   aligned, 11760B).  Call while context 0 is current.
+;   aligned, 14912B).  Call while context 0 is current.
 ;   Does not switch.  HL = 0 on success.  Re-setup resets
 ;   the frontend world (it is re-initialised on selection).
 ; gate_ctx_select: A = 0/1.  HL = selected id.
@@ -1316,24 +1316,24 @@ gate_ctx_setup:
         ldir
         ld      hl, (ctx_tmp)
         ld      de, ctx_slots + 58      ; frontend bounds
-        ld      bc, 6144
-        call    gcx_pair                ; cons 1536 cells
-        ld      bc, 3072
-        call    gcx_pair                ; atom 384 objects
+        ld      bc, 8192
+        call    gcx_pair                ; cons 2048 cells
+        ld      bc, 4096
+        call    gcx_pair                ; atom 512 objects
         ld      bc, 2048
         call    gcx_pair                ; string 2048B
         ld      a, 1
         ld      (ctx_slots + 87), a     ; gc_on
-        ld      hl, 496
+        ld      hl, 576
         ld      (ctx_slots + 88), hl    ; gc_map_size
         ld      hl, (ctx_tmp)
-        ld      de, 11264
+        ld      de, 14336
         add     hl, de
-        ld      (ctx_slots + 90), hl    ; cons map (192B)
-        ld      de, 192
+        ld      (ctx_slots + 90), hl    ; cons map (256B)
+        ld      de, 256
         add     hl, de
-        ld      (ctx_slots + 92), hl    ; atom map (48B)
-        ld      de, 48
+        ld      (ctx_slots + 92), hl    ; atom map (64B)
+        ld      de, 64
         add     hl, de
         ld      (ctx_slots + 94), hl    ; string map (256B)
         xor     a
