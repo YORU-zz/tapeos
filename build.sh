@@ -374,6 +374,14 @@ PYEOF
 # generator emits the reduced embedded variant.
 tools/mkscmcore src/tscore.inc build/scmcore-gen.inc
 "$PASMO" -I src -I build src/scmcore.z80 build/scmcore.bin build/scmcore.lst
+python3 - <<'PYEOF'
+import os
+n = os.path.getsize("build/scmcore.bin")
+assert n <= 0x2800, "scmcore overlaps the cons arena: %d" % n
+d = open("build/scmcore.bin", "rb").read()
+assert d[0:2] == b"SC" and d[2] == 6, "bad gate header"
+print("scmcore.bin: %d bytes (load 0x9000, cons arena 0xb800) PASS" % n)
+PYEOF
 # TSCM: the standalone Tiny Scheme (roadmap 89).  Same core
 # source through the generated full variant (tools/mktscm);
 # packaging in src/tscm.z80 (load 0x4000).
@@ -666,7 +674,7 @@ tools/putfiles build/uni.d88 --fs1 \
     build/edasr.bin EDASR 0x4000 \
     build/newasm.bin NEWASM 0x4000 \
     build/disasm.bin DISASM 0x4000 \
-    build/rmm.bin RMM 0x4000 \
+    build/systst.bin SYSTST 0x4000 \
     build/blink.bin BLINK 0x4000 \
     build/ime.bin IME 0x4000 \
     build/gramon.bin GRAMON 0x4000 \
@@ -727,7 +735,7 @@ tools/putfiles build/uni2.d88 --fs1 \
     build/prt.bin PRT 0x4000 \
     src/PRTSMP.TXT PRTSMP.TXT 0 \
     src/PRTSMP.BMP PRTSMP.BMP 0 \
-    build/systst.bin SYSTST 0x4000 \
+    build/rmm.bin RMM 0x4000 \
     build/stdiotst.bin STDIOTST 0x4000 \
     build/help.bin HELP 0x4000 \
     build/kanji.bin KANJI 0x4000 \

@@ -33,6 +33,21 @@ is never modified, so TSLOAD stays byte-identical:
      and TSCM assemble the unmodified source and keep every
      body; SCMCORE2 (roadmap L5) is where the removed
      procedures are meant to live again.
+  4. Auto-GC (roadmap 151, gate v6): the three bump
+     allocators are replaced with the free-list versions
+     proven in TSCM (tools/mktscm.py, roadmap 89) -- same
+     mechanism, arena bounds read from the gate wrapper's
+     context variables -- plus the gc_root anchors for
+     freshly allocated string bytes, a gc_reset_state call
+     in scheme_init (free lists / transient roots /
+     checkpoint cleared on every world reset, (reinit)
+     included), conservative-scan bounds around the core
+     globals, and size-golf rewrites (shared comparison /
+     set-car! / date-time bodies, arg1_end / pa_next
+     outlines, jp->jr) that fund the collector inside the
+     image.  The collector itself lives in the gate
+     wrapper (src/scmcore.z80); tscore.inc is untouched,
+     so TSLOAD / TSCM / TSCMSH stay byte-identical.
 
 usage: mkscmcore.py <src/tscore.inc> <build/scmcore-gen.inc>
 """
@@ -87,6 +102,171 @@ DEAD = {
     "nfiles", "save_err", "tp_byte", "tp_shadow",
     "tp_zcnt", "ts_i", "want_idx",
 }
+
+# --- roadmap 151: GC free-list allocators -------------------
+# The TSCM allocator bodies (tools/mktscm.py) with the arena
+# end read from the context variables (roadmap 150) instead
+# of the packaging equates.  On a full arena gc_maybe (gate
+# wrapper) runs the collector when auto-GC is on and retries
+# once; with GC off, or when nothing can be freed, it throws
+# E_HEAP exactly as the bump allocators did.  Free-list cells
+# are reused before the bump pointer advances, so a manual
+# gate_gc collect also pays off with auto-GC off.
+MK_CONS = """mk_cons:
+        ld      (tmp_car), hl
+        ld      (tmp_cdr), de
+        ld      hl, (cons_free)
+        ld      a, h
+        or      l
+        jr      nz, mkc_free
+        ld      hl, (cons_ptr)
+        push    hl
+        ld      de, 4
+        add     hl, de
+        ld      (cons_ptr), hl
+        ld      de, (ctx_cons_end)
+        or      a
+        sbc     hl, de
+        jr      c, mkc_have
+        pop     hl
+        ld      (cons_ptr), hl
+        call    gc_maybe
+        ld      hl, (tmp_car)
+        ld      de, (tmp_cdr)
+        jr      mk_cons
+mkc_have:
+        pop     hl
+        jr      mkc_fill
+mkc_free:
+        push    hl
+        inc     hl
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        ld      (cons_free), hl
+        pop     hl
+mkc_fill:
+        xor     a
+        ld      (gc_retry), a
+        ld      de, (tmp_car)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (tmp_cdr)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        dec     hl
+        dec     hl
+        dec     hl
+        ret
+"""
+
+OBJ_NEW = """obj_new:
+        ld      (tmp_type), a
+        ld      hl, (atom_free)
+        ld      a, h
+        or      l
+        jr      nz, objn_free
+        ld      hl, (atom_ptr)
+        ld      (obj_addr), hl
+        push    hl
+        ld      de, 8
+        add     hl, de
+        ld      (atom_ptr), hl
+        ld      de, (ctx_atom_end)
+        or      a
+        sbc     hl, de
+        jr      c, objn_have
+        pop     hl
+        ld      (atom_ptr), hl
+        call    gc_maybe
+        ld      a, (tmp_type)
+        jr      obj_new
+objn_have:
+        pop     hl
+        jr      objn_fill
+objn_free:
+        ld      (obj_addr), hl
+        push    hl
+        inc     hl
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        ld      (atom_free), hl
+        pop     hl
+objn_fill:
+        xor     a
+        ld      (gc_retry), a
+        ld      a, (tmp_type)
+        ld      (hl), a
+        xor     a
+        inc     hl
+        ld      (hl), a
+        inc     hl
+        ld      b, 6
+objn_z:
+        ld      (hl), a
+        inc     hl
+        djnz    objn_z
+        ld      hl, (obj_addr)
+        inc     hl
+        inc     hl
+        ret
+"""
+
+STR_ALLOC = """str_alloc:
+        ld      (sa_want), de
+        call    str_free_fit
+        jr      c, sa_bump
+        xor     a
+        ld      (gc_retry), a
+        ret
+sa_bump:
+        ld      hl, (str_ptr)
+        push    hl
+        ld      de, (sa_want)
+        add     hl, de
+        ld      (str_ptr), hl
+        ld      de, (ctx_str_end)
+        or      a
+        sbc     hl, de
+        jr      c, sa_have
+        pop     hl
+        ld      (str_ptr), hl
+        call    gc_maybe
+        ld      de, (sa_want)
+        jr      str_alloc
+sa_have:
+        xor     a
+        ld      (gc_retry), a
+        pop     hl
+        ret
+"""
+
+
+def replace_block(text, start_label, end_label, new):
+    """Replace lines from start_label: up to (not including)
+    the line that starts with end_label (mktscm.py shape)."""
+    lines = text.splitlines(True)
+    out = []
+    i = 0
+    while i < len(lines) and not lines[i].startswith(start_label):
+        out.append(lines[i])
+        i += 1
+    assert i < len(lines), "block %s not found" % start_label
+    out.append(new)
+    while i < len(lines) and not lines[i].startswith(end_label):
+        i += 1
+    assert i < len(lines), "end %s not found" % end_label
+    out.extend(lines[i:])
+    return "".join(out)
+
 
 LABEL_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*):")
 
@@ -237,6 +417,537 @@ def main():
         ld      hl, prim_table"""
     assert text.count(old_pa) == 1, "prim_apply not patched"
     text = text.replace(old_pa, new_pa)
+    # Roadmap 151: GC free-list allocators (see MK_CONS /
+    # OBJ_NEW / STR_ALLOC above), the gc_root anchors for
+    # freshly allocated string bytes (obj_string / intern
+    # fill an object pointing at arena bytes; a collection
+    # inside obj_new must not sweep those bytes before the
+    # object references them -- mktscm.py shape), the
+    # scheme_init reset hook, and the conservative-scan
+    # bounds around the surviving core globals
+    # (save_sp .. init_sym; the standalone-only globals
+    # before save_sp are dead-stripped below).
+    text = replace_block(text, "mk_cons:", "; obj_new:",
+                         MK_CONS + "\n")
+    text = replace_block(text, "obj_new:", "; str_alloc:",
+                         OBJ_NEW + "\n")
+    text = replace_block(text, "str_alloc:", "; make_string:",
+                         STR_ALLOC + "\n")
+    for old, new in [
+            ("obj_string:\n        ld      (tmp_dst), hl\n"
+             "        ld      (tmp_cdr), de\n",
+             "obj_string:\n        ld      (tmp_dst), hl\n"
+             "        ld      (tmp_cdr), de\n"
+             "        ld      (gc_root_addr), hl\n"
+             "        ld      (gc_root_len), de\n"),
+            ("int_mk:\n        ld      a, T_SYM\n",
+             "int_mk:\n        ld      hl, (tmp_dst)\n"
+             "        ld      (gc_root_addr), hl\n"
+             "        ld      hl, (tmp_cdr)\n"
+             "        ld      (gc_root_len), hl\n"
+             "        ld      a, T_SYM\n"),
+            # scheme_init: after symtab/genv clear, drop the
+            # free lists, transient roots and any checkpoint
+            # (a (reinit) under a live mark must not leave
+            # stale roots for the collector or release).
+            ("        ld      (symtab), hl\n"
+             "        ld      (genv), hl\n",
+             "        ld      (symtab), hl\n"
+             "        ld      (genv), hl\n"
+             "        call    gc_reset_state\n"),
+            ("\nsave_sp:", "\ngc_glob_start:\nsave_sp:"),
+            ("init_sym:       ds      2\n",
+             "init_sym:       ds      2\ngc_glob_end:\n")]:
+        assert text.count(old) == 1, "151 patch missed: %r" % old[:40]
+        text = text.replace(old, new)
+    # Roadmap 151 funding: size-golf rewrites of the
+    # generated copy only (the collector + bitmap must fit
+    # the image frame; measured in the 151 report).  Shared
+    # bodies for the five numeric comparisons, set-car! /
+    # set-cdr! and (date)/(time), plus arg1_end / pa_next /
+    # pa_end_keep outlines for the argument-taking pattern.
+    # Semantics are unchanged except that (date)/(time)
+    # build their list through one loop; error precedence
+    # (arity vs type) is preserved at every site.
+    text = replace_block(text, "p_numeq:", "p_zerop:", """\
+; cmp_args: two fixnum arguments -> (op_a), (op_b),
+; arity checked (151 golf: shared by = < > <= >=).
+cmp_args:
+        call    pa_arg1
+        call    need_fix
+        ld      (op_a), hl
+        call    pa_next
+        call    need_fix
+        ld      (op_b), hl
+        jp      pa_end
+p_numeq:
+        call    cmp_args
+        ld      hl, (op_a)
+        ld      de, (op_b)
+        or      a
+        sbc     hl, de
+        jp      bool_zt
+p_lt:
+        call    cmp_args
+        ld      hl, (op_a)
+        ld      de, (op_b)
+        call    cmp_sgn                 ; carry iff a < b
+        jp      c, ret_true
+        jp      ret_false
+p_gt:
+        call    cmp_args
+        ld      hl, (op_b)
+        ld      de, (op_a)
+        call    cmp_sgn                 ; carry iff b < a
+        jp      c, ret_true
+        jp      ret_false
+p_le:
+        call    cmp_args
+        ld      hl, (op_b)
+        ld      de, (op_a)
+        call    cmp_sgn                 ; a <= b iff not b < a
+        jp      c, ret_false
+        jp      ret_true
+p_ge:
+        call    cmp_args
+        ld      hl, (op_a)
+        ld      de, (op_b)
+        call    cmp_sgn                 ; a < b -> false
+        jp      c, ret_false
+        jp      ret_true
+""")
+    text = replace_block(text, "p_setcar:", "p_pairp:", """\
+; set_args: pair + value arguments -> hl = pair,
+; de = value, (op_b) = value (151 golf).
+set_args:
+        call    pa_arg1
+        ld      (op_a), hl
+        call    pa_next
+        ld      (op_b), hl
+        call    pa_end
+        ld      hl, (op_a)
+        call    val_type
+        cp      3
+        jp      nz, throw_type
+        ld      hl, (op_a)
+        ld      de, (op_b)
+        ret
+p_setcar:
+        call    set_args
+        call    set_car_of
+        ld      hl, (op_b)
+        ret
+p_setcdr:
+        call    set_args
+        call    set_cdr_of
+        ld      hl, (op_b)
+        ret
+""")
+    text = replace_block(text, "p_date:", "; (call addr)", """\
+p_date:
+        ld      a, h
+        or      l
+        jp      nz, throw_arity
+        call    rtget_fetch
+        jp      c, ret_false
+        ld      a, 2                    ; (year month day)
+        jr      rtc_list
+""")
+    text = replace_block(
+        text, "p_time:", "scheme_init:",
+        """\
+p_time:
+        ld      a, h
+        or      l
+        jp      nz, throw_arity
+        call    rtget_fetch
+        jp      c, ret_false
+        ld      a, 5                    ; (hour minute second)
+        jr      rtc_list
+; rtc_list: a = rtc_buf offset of the last field; builds
+; the 3-element list of fields a-2, a-1, a (151 golf).
+rtc_list:
+        ld      (tmp_dig), a
+        ld      hl, 0
+        ld      (op_a), hl
+        ld      b, 3
+rtc_l:
+        push    bc
+        ld      a, (tmp_dig)
+        ld      e, a
+        ld      d, 0
+        ld      hl, rtc_buf
+        add     hl, de
+        ld      a, (hl)
+        call    rtc_fix
+        ld      de, (op_a)
+        call    mk_cons
+        ld      (op_a), hl
+        ld      a, (tmp_dig)
+        dec     a
+        ld      (tmp_dig), a
+        pop     bc
+        djnz    rtc_l
+        ld      hl, (op_a)
+        ret
+
+; ===============================================================
+; scheme_init / run_source
+; ===============================================================
+""")
+    for old, new, want in [
+            ("        call    pa_arg1\n        push    hl\n"
+             "        call    pa_end\n        pop     hl\n",
+             "        call    arg1_end\n", 13),
+            ("        push    hl\n        call    pa_end\n"
+             "        pop     hl\n",
+             "        call    pa_end_keep\n", 7),
+            ("        ld      hl, (pa_rest)\n"
+             "        call    pa_arg1\n",
+             "        call    pa_next\n", 14)]:
+        got = text.count(old)
+        assert got == want, "outline %r: %d != %d" % (
+            new.strip(), got, want)
+        text = text.replace(old, new)
+    # argument outlines (151 golf)
+    old = """pa_end:
+        ld      hl, (pa_rest)
+        ld      a, h
+        or      l
+        jp      nz, throw_arity
+        ret
+"""
+    new = old + """; pa_next: next argument into hl (151 golf outline)
+pa_next:
+        ld      hl, (pa_rest)
+        jp      pa_arg1
+; arg1_end: the sole argument into hl, arity checked
+arg1_end:
+        call    pa_arg1
+        push    hl
+        call    pa_end
+        pop     hl
+        ret
+; pa_end_keep: arity check preserving hl
+pa_end_keep:
+        push    hl
+        call    pa_end
+        pop     hl
+        ret
+"""
+    assert text.count(old) == 1, "pa_end anchor missed"
+    text = text.replace(old, new)
+    # Roadmap 151 funding (continued): more outlines for
+    # repeated patterns, the predicate-primitive sharing,
+    # and jp->jr at the sites measured in range.  Every
+    # replacement is asserted by exact count so a core
+    # change fails the build instead of silently drifting.
+    text = replace_block(text, "p_pairp:", "p_procp:", """\
+; pred_zt: a = value class; sole argument -> #t iff its
+; class matches (151 golf: pair?/symbol?/string?/number?)
+pred_zt:
+        ld      b, a
+        call    val_type
+        cp      b
+        jp      bool_zt
+p_pairp:
+        call    arg1_end
+        ld      a, 3
+        jr      pred_zt
+p_nullp:
+        call    arg1_end
+        ld      a, h
+        or      l
+        jp      bool_zt                 ; z (nil) -> #t
+p_symp:
+        call    arg1_end
+        ld      a, 4
+        jr      pred_zt
+p_strp:
+        call    arg1_end
+        ld      a, 5
+        jr      pred_zt
+p_nump:
+        call    arg1_end
+        ld      a, 1
+        jr      pred_zt
+""")
+    for old, new, want in [
+            # evaluator reload of (cur_expr)/(cur_env)
+            ("        ld      de, (cur_env)\n"
+             "        ld      hl, (cur_expr)\n",
+             "        call    ev_reload\n", 11),
+            ("        call    pa_arg1\n        call    need_str\n"
+             "        ld      (op_a), hl\n",
+             "        call    str_arg1\n", 8),
+            ("        ld      a, l\n        cpl\n"
+             "        ld      l, a\n        ld      a, h\n"
+             "        cpl\n        ld      h, a\n"
+             "        inc     hl\n",
+             "        call    neg_hl\n", 5),
+            ("        ld      a, l                    ; negate hl\n"
+             "        cpl\n        ld      l, a\n"
+             "        ld      a, h\n        cpl\n"
+             "        ld      h, a\n        inc     hl\n",
+             "        call    neg_hl\n", 1),
+            ("        call    val_type\n        cp      3\n"
+             "        jp      nz, throw_type\n",
+             "        call    need_pair\n", 4),
+            ("        ld      hl, (op_a)\n"
+             "        call    str_obj_len\n",
+             "        call    opa_len\n", 9),
+            ("        ld      hl, (op_a)\n"
+             "        call    str_obj_addr\n",
+             "        call    opa_addr\n", 7)]:
+        got = text.count(old)
+        assert got == want, "golf2 %r: %d != %d" % (
+            new.strip(), got, want)
+        text = text.replace(old, new)
+    # quotient/remainder share their argument+divide body
+    text = replace_block(text, "p_quot:", "cmp_args:", """\
+; sd_args: two fixnum arguments into (sd_a)/(sd_b),
+; arity checked, then sdiv16 (151 golf).
+sd_args:
+        call    pa_arg1
+        call    need_fix
+        ld      (sd_a), hl
+        call    pa_next
+        call    need_fix
+        ld      (sd_b), hl
+        call    pa_end
+        jp      sdiv16
+p_quot:
+        call    sd_args
+        ld      hl, (sd_q)
+        jp      fix_from_int
+p_rem:
+        call    sd_args
+        ld      hl, (sd_r)
+        jp      fix_from_int
+""")
+    for old, new, want in [
+            ("        ld      a, (hl)\n        inc     hl\n"
+             "        ld      h, (hl)\n        ld      l, a\n",
+             "        call    ldw_hl\n", 6),
+            ("        ld      l, a\n        ld      h, 0\n"
+             "        add     hl, hl\n        inc     hl\n",
+             "        call    fix_byte\n", 5)]:
+        got = text.count(old)
+        assert got == want, "golf3 %r: %d != %d" % (
+            new.strip(), got, want)
+        text = text.replace(old, new)
+    # read-from-string / load-string share reader setup
+    # and restore (151 golf)
+    for old, new, want in [
+            ("        call    pa_end\n"
+             "        ld      hl, (rd_ptr)\n"
+             "        ld      (rd_savep), hl\n"
+             "        ld      hl, (rd_end)\n"
+             "        ld      (rd_savee), hl\n"
+             "        call    opa_addr\n"
+             "        ex      de, hl\n"
+             "        call    opa_len\n"
+             "        ex      de, hl                  ; hl = addr, de = len\n"
+             "        call    rd_init\n",
+             "        call    rd_setup\n", 1),
+            ("        call    pa_end\n"
+             "        ld      hl, (rd_ptr)\n"
+             "        ld      (rd_savep), hl\n"
+             "        ld      hl, (rd_end)\n"
+             "        ld      (rd_savee), hl\n"
+             "        call    opa_addr\n"
+             "        ex      de, hl\n"
+             "        call    opa_len\n"
+             "        ex      de, hl\n"
+             "        call    rd_init\n",
+             "        call    rd_setup\n", 1),
+            ("        ld      hl, (rd_savep)\n"
+             "        ld      (rd_ptr), hl\n"
+             "        ld      hl, (rd_savee)\n"
+             "        ld      (rd_end), hl\n",
+             "        call    rd_restore\n", 2)]:
+        got = text.count(old)
+        assert got == want, "rd golf %r: %d != %d" % (
+            new.strip(), got, want)
+        text = text.replace(old, new)
+    anchor_rd = "p_readfromstr:\n"
+    assert text.count(anchor_rd) == 1
+    text = text.replace(anchor_rd, """\
+; rd_setup: arity check, save the reader state, point
+; the reader at the string in (op_a) (151 golf).
+rd_setup:
+        call    pa_end
+        ld      hl, (rd_ptr)
+        ld      (rd_savep), hl
+        ld      hl, (rd_end)
+        ld      (rd_savee), hl
+        call    opa_addr
+        ex      de, hl
+        call    opa_len
+        ex      de, hl                  ; hl = addr, de = len
+        jp      rd_init
+; rd_restore: put the saved reader state back.
+rd_restore:
+        ld      hl, (rd_savep)
+        ld      (rd_ptr), hl
+        ld      hl, (rd_savee)
+        ld      (rd_end), hl
+        ret
+p_readfromstr:
+""")
+    # psa_done tail simplification (151 golf)
+    old = """        ex      de, hl                  ; de = start... obj_string
+        ; obj_string wants hl=addr, de=len:
+        ld      hl, 0
+        add     hl, de
+        ld      de, (sa_total)
+        jp      obj_string"""
+    new = """        ld      de, (sa_total)
+        jp      obj_string"""
+    assert text.count(old) == 1, "psa_done anchor missed"
+    text = text.replace(old, new)
+    # helper definitions for the outlines above
+    for anchor, helper in [
+            ("\neval:\n",
+             "\n; ev_reload: hl = (cur_expr), de = (cur_env)\n"
+             "ev_reload:\n"
+             "        ld      de, (cur_env)\n"
+             "        ld      hl, (cur_expr)\n"
+             "        ret\n"),
+            ("\nabs_hl:\n",
+             "\n; neg_hl: hl = -hl (151 golf outline)\n"
+             "neg_hl:\n"
+             "        ld      a, l\n        cpl\n"
+             "        ld      l, a\n        ld      a, h\n"
+             "        cpl\n        ld      h, a\n"
+             "        inc     hl\n        ret\n"),
+            ("need_sym:\n        call    val_type\n"
+             "        cp      4\n        jp      nz, throw_type\n"
+             "        ret\n",
+             "need_sym:\n        call    val_type\n"
+             "        cp      4\n        jp      nz, throw_type\n"
+             "        ret\n"
+             "; need_pair: hl must be a cons (hl preserved)\n"
+             "need_pair:\n"
+             "        call    val_type\n"
+             "        cp      3\n"
+             "        jp      nz, throw_type\n"
+             "        ret\n"
+             "; str_arg1: first argument, type\n"
+             "; checked, into (op_a) (151 golf outlines)\n"
+             "str_arg1:\n"
+             "        call    pa_arg1\n"
+             "        call    need_str\n"
+             "        ld      (op_a), hl\n"
+             "        ret\n"
+             ),
+            ("\ncar_hl:\n",
+             "\n; ldw_hl: hl = word at (hl) (151 golf outline)\n"
+             "ldw_hl:\n"
+             "        ld      a, (hl)\n"
+             "        inc     hl\n"
+             "        ld      h, (hl)\n"
+             "        ld      l, a\n"
+             "        ret\n"),
+            ("\nfix_decode:\n",
+             "\n; fix_byte: a = byte -> hl = fixnum (151 golf)\n"
+             "fix_byte:\n"
+             "        ld      l, a\n"
+             "        ld      h, 0\n"
+             "        add     hl, hl\n"
+             "        inc     hl\n"
+             "        ret\n"),
+            ("; intern: hl = name ptr, de = length -> hl = symbol value.\n",
+             "; opa_len / opa_addr: length / bytes address of\n"
+             "; the string in (op_a) (151 golf outlines)\n"
+             "opa_len:\n"
+             "        ld      hl, (op_a)\n"
+             "        jp      str_obj_len\n"
+             "opa_addr:\n"
+             "        ld      hl, (op_a)\n"
+             "        jp      str_obj_addr\n"
+             "; intern: hl = name ptr, de = length -> hl = symbol value.\n")]:
+        assert text.count(anchor) == 1, "helper anchor %r" % anchor[:30]
+        if anchor.startswith("\n"):
+            text = text.replace(anchor, helper + anchor[1:])
+        else:
+            text = text.replace(anchor, helper)
+    # jp->jr at measured in-range sites (151 golf):
+    # (enclosing label, target, occurrence among jp to that
+    # target under that label).  The assembler verifies the
+    # range on every build.
+    jr_sites = {("bind_global", "set_cdr_of", 0),
+                ("apply_proc", "throw_notproc", 0),
+                ("pa_next", "pa_arg1", 0),
+                ("eqv_cons", "equal_val", 0),
+                ("opa_len", "str_obj_len", 0),
+                ("opa_addr", "str_obj_addr", 0)}
+    lines = text.splitlines(True)
+    enc = None
+    occ = {}
+    done = set()
+    for i, ln in enumerate(lines):
+        m = LABEL_RE.match(ln)
+        if m:
+            enc = m.group(1)
+        m = re.match(r"^(\s+)jp(\s+)((?:nz|z|nc|c|po|pe|p|m),\s*)?"
+                     r"([A-Za-z_]\w*)", ln)
+        if m:
+            key = (enc, m.group(4))
+            o = occ.get(key, 0)
+            occ[key] = o + 1
+            if (enc, m.group(4), o) in jr_sites:
+                lines[i] = ln.replace("jp", "jr", 1)
+                done.add((enc, m.group(4), o))
+    assert done == jr_sites, "jr sites missed: %r" % (jr_sites - done)
+    text = "".join(lines)
+    # Packed primitive/special-form names lose their NUL:
+    # the last character carries the high bit instead
+    # (151 golf, 62 bytes in the kept tables).  scheme_init
+    # walks them through init_intern, which copies the
+    # plain name to tokbuf and interns from there, so the
+    # arena copies and every later comparison stay plain.
+    def pack_name(m):
+        name = m.group(2)
+        last = ord(name[-1]) | 0x80
+        if len(name) == 1:
+            return "%s0%02xh" % (m.group(1), last)
+        return '%s"%s", 0%02xh' % (m.group(1), name[:-1], last)
+    text, n = re.subn(r'^((?:pn|sn)_\w+:\s+db\s+)"([^"]+)", 0$',
+                      pack_name, text, flags=re.M)
+    assert n == 80, "packed names: %d != 80" % n
+    anchor = "\nscheme_init:\n"
+    assert text.count(anchor) == 1, "scheme_init anchor missed"
+    text = text.replace(anchor, """
+; init_intern: intern the next packed name at (init_np)
+; (high-bit terminated, see the generator), advance
+; (init_np); hl = symbol.  The plain name is staged in
+; tokbuf so intern sees ordinary bytes.
+init_intern:
+        ld      hl, (init_np)
+        ld      de, tokbuf
+ii_l:
+        ld      a, (hl)
+        inc     hl
+        bit     7, a
+        jr      nz, ii_last
+        ld      (de), a
+        inc     de
+        jr      ii_l
+ii_last:
+        and     07fh
+        ld      (de), a
+        inc     de
+        ld      (init_np), hl
+        ex      de, hl
+        ld      de, tokbuf
+        or      a
+        sbc     hl, de
+        ex      de, hl
+        ld      hl, tokbuf
+        jp      intern
+scheme_init:
+""")
     # Roadmap 150: context separation.  Arena bounds become
     # variables (ctx_*_base / ctx_*_end in the gate wrapper)
     # so the frontend partition can live in host-supplied
@@ -244,14 +955,10 @@ def main():
     # addresses as its initial values.  tokbuf moves out of
     # the image to the gate-stack bottom (0c500h), funding
     # the context code; the private-stack budget is then
-    # 512 bytes (0c600h..0c800h).
+    # 512 bytes (0c600h..0c800h).  (The allocator end bounds
+    # already read the variables in the 151 bodies above;
+    # only scheme_init's base loads remain to patch.)
     for old, new in [
-            ("        ld      de, CONS_END",
-             "        ld      de, (ctx_cons_end)"),
-            ("        ld      de, ATOM_END",
-             "        ld      de, (ctx_atom_end)"),
-            ("        ld      de, STR_END",
-             "        ld      de, (ctx_str_end)"),
             ("        ld      hl, CONS_BASE",
              "        ld      hl, (ctx_cons_base)"),
             ("        ld      hl, ATOM_BASE",
@@ -311,13 +1018,7 @@ def main():
         ld      hl, (init_vp)""",
              """si_spec:
         push    bc
-        ld      hl, (init_np)
-        push    hl
-        call    strlen                  ; de = length, hl at NUL
-        inc     hl
-        ld      (init_np), hl
-        pop     hl
-        call    intern                  ; hl = symbol
+        call    init_intern             ; hl = symbol
         ex      de, hl                  ; de = symbol
         ld      hl, (init_vp)
         ld      (hl), e
@@ -327,23 +1028,14 @@ def main():
             ("""si_prim:
         push    bc
         ld      hl, (init_np)
-        ld      a, (hl)
-        inc     hl
-        ld      h, (hl)
-        ld      l, a
+        call    ldw_hl
         push    hl
         call    strlen
         pop     hl
         call    intern""",
              """si_prim:
         push    bc
-        ld      hl, (init_np)
-        push    hl
-        call    strlen
-        inc     hl
-        ld      (init_np), hl
-        pop     hl
-        call    intern"""),
+        call    init_intern"""),
             ("""        call    bind_global
         ld      hl, (init_np)
         inc     hl
