@@ -10,7 +10,7 @@
 
 ```
 r sed
-g 4000 [-n] SCRIPT INPUT [OUTPUT]
+g 4000 [-V] [-n] SCRIPT INPUT [OUTPUT]
 g 4000 [-n] s/old/new/ INPUT [OUTPUT]
 g 4000
 ```
@@ -18,6 +18,7 @@ g 4000
 - 引数形式はコマンドライン引数規約（ロードマップ82）に適合し、
   対話入力なしで完走します。第3引数が出力ファイルです
   （省略時は画面）。`-n` は自動表示を止めます。
+- バナーは表示されません。第1引数に `-V` または `--version` を付けたときだけバナーを表示します（フィルター系共通）。
 - 第1引数（`-n` の次）が `/` か `;` を含む、数字か `$` で始まる、
   または1文字のコマンド（`d` `p` `q` `=`）、`s#old#new#` のような
   区切り文字つき `s`／`y` ならスクリプト本文として
@@ -37,7 +38,6 @@ g 4000
 ```
 >r sed
 >g 4000 s/pie/tart/ FRUIT.TXT
-SED - STREAM EDITOR (ROADMAP 220)
 apple tart
 banana split
 cherry tart
@@ -51,7 +51,6 @@ grape
 
 ```
 >g 4000 -n /pie/p FRUIT.TXT
-SED - STREAM EDITOR (ROADMAP 220)
 apple pie
 cherry pie
 fig pie
@@ -68,7 +67,6 @@ $!s/$/./
 
 ```
 >g 4000 FIX.SED FRUIT.TXT
-SED - STREAM EDITOR (ROADMAP 220)
 apple pie.
 banana splIt.
 cherry pIe.

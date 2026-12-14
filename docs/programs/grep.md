@@ -12,8 +12,8 @@
 
 ```
 r grep
-g 4000 [-nvc i] [-o OUTPUT] [--] PATTERN FILE...
-g 4000 [-nvc i] PATTERN
+g 4000 [-nvciV] [-o OUTPUT] [--] PATTERN FILE...
+g 4000 [-nvciV] PATTERN
 g 4000
 ```
 
@@ -26,6 +26,7 @@ g 4000
   - `-v`：一致しない行を出力する
   - `-c`：行の代わりに一致件数だけを出力する
   - `-i`：ASCII の大文字・小文字を区別しない
+  - `-V`：バナーを表示して戻る（`-v` の反転とは別）
   - `-o OUTPUT`：画面の代わりにファイルへ書く
     （`-oOUTPUT` の形も可）
   - `--`：ここから先はオプションでない（`-` で始まる
@@ -50,7 +51,6 @@ g 4000
 ```
 >r grep
 >g 4000 pie FRUIT.TXT
-GREP - TEXT SEARCH (ROADMAP 219)
 apple pie
 cherry pie
 fig pie
@@ -61,7 +61,6 @@ fig pie
 
 ```
 >g 4000 -n pie FRUIT.TXT VEG.TXT
-GREP - TEXT SEARCH (ROADMAP 219)
 FRUIT.TXT:1:apple pie
 FRUIT.TXT:3:cherry pie
 FRUIT.TXT:5:fig pie
@@ -73,7 +72,6 @@ VEG.TXT:4:pumpkin pie
 
 ```
 >g 4000 -c pie FRUIT.TXT VEG.TXT
-GREP - TEXT SEARCH (ROADMAP 219)
 FRUIT.TXT:3
 VEG.TXT:2
 ```

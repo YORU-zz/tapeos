@@ -42,6 +42,8 @@
 ; Without a CFIO file on the disk WC refuses with
 ; NO CFIO and returns to the shell.
 ;
+; No banner is printed; -V or --version as the first
+; argument shows the banner instead.
 ; Assemble from the tapeos/ directory.
 
 IOCS_BASE       equ     0e400h
@@ -60,14 +62,15 @@ OUTMAX          equ     0fffh
         jp      wc_main
 
         include "src/arglib.inc"
+        include "src/veropt.inc"
 
 ; ---------------------------------------------------------------
 ; main
 ; ---------------------------------------------------------------
 wc_main:
         ld      (err_sp), sp
-        ld      hl, msg_banner
-        call    C_PRTMSG
+        call    ver_check               ; -V / --version only
+        ret     c
         call    cfio_ensure
         jp      c, wc_nocfio
         xor     a
@@ -112,10 +115,16 @@ wc_opt_chars:
         or      a
         jp      z, wc_opt_next
         cp      'l'
-        jr      nz, wo_w
+        jr      nz, wo_V
         ld      a, 1
         ld      (sel_l), a
         jr      wo_adv
+wo_V:
+        cp      'V'
+        jr      nz, wo_w
+        ld      hl, msg_banner
+        call    C_PRTMSG
+        ret
 wo_w:
         cp      'w'
         jr      nz, wo_m
@@ -843,7 +852,7 @@ out_crlf:
 msg_banner:
         db      "WC - COUNT (ROADMAP 218)", 13, 10, 0
 msg_usage:
-        db      "USAGE: G 4000 [-LWMC] [-O OUTPUT] FILE...", 13, 10, 0
+        db      "USAGE: G 4000 [-LWMCV] [-O OUTPUT] FILE...", 13, 10, 0
 msg_nocfio:
         db      "NO CFIO", 13, 10, 0
 msg_nofile:

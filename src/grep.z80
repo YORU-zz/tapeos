@@ -36,6 +36,8 @@
 ; single-open; -o output accumulates in a 4 KB RAM
 ; buffer at 0xC000 and is written out at the end
 ; (overflow aborts with an error and writes nothing).
+; No banner is printed; -V or --version as the first
+; argument shows the banner instead.
 ; Without a CFIO file on the disk GREP refuses with
 ; NO CFIO and returns to the shell.
 ;
@@ -59,6 +61,7 @@ INMAX           equ     13ffh
         jp      grep_main
 
         include "src/arglib.inc"
+        include "src/veropt.inc"
         include "src/regex.inc"
 
 ; ---------------------------------------------------------------
@@ -66,8 +69,8 @@ INMAX           equ     13ffh
 ; ---------------------------------------------------------------
 grep_main:
         ld      (err_sp), sp
-        ld      hl, msg_banner
-        call    C_PRTMSG
+        call    ver_check               ; -V / --version only
+        ret     c
         call    cfio_ensure
         jp      c, grep_nocfio
         xor     a
@@ -113,10 +116,16 @@ grep_opt_chars:
         or      a
         jp      z, grep_opt_next
         cp      'n'
-        jr      nz, go_v
+        jr      nz, go_V
         ld      a, 1
         ld      (nflag), a
         jr      go_adv
+go_V:
+        cp      'V'
+        jr      nz, go_v
+        ld      hl, msg_banner
+        call    C_PRTMSG
+        ret
 go_v:
         cp      'v'
         jr      nz, go_c
@@ -804,7 +813,7 @@ nr_kbd:
 msg_banner:
         db      "GREP - TEXT SEARCH (ROADMAP 219)", 13, 10, 0
 msg_usage:
-        db      "USAGE: G 4000 [-NVC I] [-O OUTPUT] PATTERN FILE...", 13, 10, 0
+        db      "USAGE: G 4000 [-NVCI] [-O OUTPUT] PATTERN FILE...", 13, 10, 0
 msg_nocfio:
         db      "NO CFIO", 13, 10, 0
 msg_nofile:

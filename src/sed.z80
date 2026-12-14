@@ -37,6 +37,8 @@
 ; through CFIO. Without a CFIO file on the disk SED
 ; refuses with NO CFIO and returns to the shell.
 ;
+; No banner is printed; -V or --version as the first
+; argument shows the banner instead.
 ; Assemble from the tapeos/ directory.
 
 IOCS_BASE       equ     0e400h
@@ -59,6 +61,7 @@ CMDSZ           equ     16
         jp      sed_main
 
         include "src/arglib.inc"
+        include "src/veropt.inc"
         include "src/regex.inc"
 
 ; ---------------------------------------------------------------
@@ -66,8 +69,8 @@ CMDSZ           equ     16
 ; ---------------------------------------------------------------
 sed_main:
         ld      (err_sp), sp
-        ld      hl, msg_banner
-        call    C_PRTMSG
+        call    ver_check               ; -V / --version only
+        ret     c
         call    cfio_ensure
         jp      c, sed_nocfio
         xor     a
@@ -1678,7 +1681,7 @@ nr_kbd:
 msg_banner:
         db      "SED - STREAM EDITOR (ROADMAP 220)", 13, 10, 0
 msg_usage:
-        db      "USAGE: G 4000 [-N] SCRIPT INPUT [OUTPUT]", 13, 10, 0
+        db      "USAGE: G 4000 [-V] [-N] SCRIPT INPUT [OUTPUT]", 13, 10, 0
 msg_nocfio:
         db      "NO CFIO", 13, 10, 0
 msg_noscript:

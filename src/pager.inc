@@ -45,6 +45,8 @@
 ; status line) and indexes up to 1024 display rows
 ; at 0x4800; rows past the index are not reachable.
 ;
+; No banner is printed; -V or --version as the first
+; argument shows the banner instead.
 ; Assemble from the tapeos/ directory.
 
 IOCS_BASE       equ     0e400h
@@ -69,6 +71,7 @@ STATUS          equ     0e680h          ; test signature
         jp      pager_main
 
         include "src/arglib.inc"
+        include "src/veropt.inc"
 
 pager_main:
         xor     a
@@ -80,10 +83,8 @@ pager_main:
         ld      hl, 0
         ld      (less_top), hl
         ld      (less_nrows), hl
-        IF      PAGER_MODE != 2
-        ld      hl, msg_banner
-        call    C_PRTMSG
-        ENDIF
+        call    ver_check               ; -V / --version only
+        ret     c
         call    cfio_ensure
         jp      c, pager_nocfio
         call    get_argc
@@ -1009,6 +1010,8 @@ msg_sig:
         db      "MOR1"
         ENDIF
         IF      PAGER_MODE = 2
+msg_banner:
+        db      "LESS - TEXT PAGER", 0dh, 0ah, 0
 msg_sig:
         db      "LES1"
 msg_less1:

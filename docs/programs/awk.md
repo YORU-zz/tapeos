@@ -10,7 +10,7 @@ CSV／テキスト処理のための小さい AWK インタープリタです（
 
 ```
 r awk
-g 4000 SCRIPT INPUT [OUTPUT]
+g 4000 [-V] SCRIPT INPUT [OUTPUT]
 g 4000 {print$1} INPUT [OUTPUT]
 g 4000
 ```
@@ -33,11 +33,10 @@ g 4000
 ```
 >r awk
 >g 4000 SUM.AWK DATA.CSV
-TinyAWK - SMALL AWK (ROADMAP 128)
 start
 banana, big 250
 cherry 300
-total 650 count 3 avg 216
+total 650 count 3 avg 216.6667
 >
 ```
 
@@ -62,4 +61,6 @@ END { print "total", s, "count", n, "avg", s / n }
 - スクリプトは最大 4KB、入力は最大 5KB（先に RAM へ読み切ります）。
   キーボード入力とファイル出力の同時使用はできません。
 - X1 のみです（CFIO が X1 専用のため）。
-- 数値は符号付き16ビット整数のみです。小数はありません。
+- 数値は YAHBI と同じ FP5 形式の浮動小数点数です（`7 / 2` は `3.5`）。
+- バナーは表示されません。フィルター系コマンド共通の作法で、
+  第1引数に `-V` または `--version` を付けたときだけバナーを表示します。

@@ -22,9 +22,11 @@
 ; && || !, ~ / !~ with the small regex subset of
 ; regex.inc (shared with the coming sed / grep),
 ; if / else, while, for, next, exit, length(), int(),
-; substr(). Numbers are signed 16-bit integers
-; (division truncates toward zero; division by zero
-; yields 0). FS="," splits CSV with quoted fields.
+; substr(). Numbers are YAHBI-format floating point
+; (FP5, src/awkfp.inc; division by zero yields 0,
+; % is the truncating remainder). FS="," splits CSV
+; with quoted fields. No banner is printed; -V or
+; --version as the first argument shows it instead.
 ; Full spec: lang-tinyawk-spec.md.
 ;
 ; File I/O goes through CFIO (roadmap 118): this
@@ -54,7 +56,9 @@ SCRMAX          equ     0fffh
 INBUF           equ     0d000h
 INMAX           equ     13ffh
 MAXVAR          equ     32
-VARSZ           equ     59              ; name8+type+num+str48
+VARSZ           equ     62              ; name8+value54
+VALSZ           equ     54              ; type+fp5+str48
+VALSTR          equ     6               ; string offset in a value
 MAXFLD          equ     16
 FLDSZ           equ     48
 MAXRULE         equ     16
@@ -63,15 +67,17 @@ MAXRULE         equ     16
         jp      awk_main
 
         include "src/arglib.inc"
+        include "src/veropt.inc"
         include "src/regex.inc"
+        include "src/awkfp.inc"
 
 ; ---------------------------------------------------------------
 ; main
 ; ---------------------------------------------------------------
 awk_main:
         ld      (err_sp), sp
-        ld      hl, msg_banner
-        call    C_PRTMSG
+        call    ver_check               ; -V / --version only
+        ret     c
         call    cfio_ensure
         jp      c, awk_nocfio
         call    vars_init
@@ -199,13 +205,16 @@ awk_rec_loop:
         call    next_record             ; carry = EOF
         jr      c, awk_end
         call    split_fields
-        ; NR++
+        ; NR++ (FP5 seat)
         ld      hl, vars + 3 * VARSZ + 9
-        inc     (hl)
-        jr      nz, awk_nr_ok
-        inc     hl
-        inc     (hl)
-awk_nr_ok:
+        call    fp_ld_fac
+        ld      hl, fp_c_one
+        call    fp_ld_arg
+        call    fp_add
+        xor     a
+        ld      (vars + 3 * VARSZ + 8), a
+        ld      de, vars + 3 * VARSZ + 9
+        call    fp_store
         xor     a
         ld      (flag_next), a
         ld      a, 0                    ; kind normal
@@ -531,9 +540,9 @@ nr_kbd:
 ; ---------------------------------------------------------------
 ; variables and values
 ; A value (vacc / vtmp / stack slots / variable tail):
-;   +0 type (0 = number, 1 = string), +1..2 i16,
-;   +3..50 string (48 bytes, NUL-terminated)
-; A variable entry: name[8] then a value (59 bytes).
+;   +0 type (0 = number, 1 = string), +1..5 FP5 number
+;   (YAHBI format), +6..53 string (48 bytes, NUL-term.)
+; A variable entry: name[8] then a value (62 bytes).
 ; Entries 0..3 are FS, OFS, NF, NR (fixed seats so
 ; the record loop can update NF/NR by address).
 ; ---------------------------------------------------------------
@@ -566,8 +575,8 @@ vars_init:
         ld      (vars + 8), a
         ld      (vars + VARSZ + 8), a
         ld      a, ' '
-        ld      (vars + 11), a
-        ld      (vars + VARSZ + 11), a
+        ld      (vars + 8 + VALSTR), a
+        ld      (vars + VARSZ + 8 + VALSTR), a
         xor     a
         ld      (vsp), a
         ret
@@ -635,7 +644,7 @@ var_load:
         ld      de, 8
         add     hl, de
         ld      de, vacc
-        ld      bc, 51
+        ld      bc, VALSZ
         ldir
         ret
 
@@ -645,7 +654,7 @@ var_store:
         add     hl, de
         ex      de, hl
         ld      hl, vacc
-        ld      bc, 51
+        ld      bc, VALSZ
         ldir
         ret
 
@@ -659,7 +668,7 @@ vpush:
         dec     a
         call    vslot                   ; de = slot
         ld      hl, vacc
-        ld      bc, 51
+        ld      bc, VALSZ
         ldir
         ret
 vp_full:
@@ -672,7 +681,7 @@ vpop:
         call    vslot                   ; de = slot
         ex      de, hl
         ld      de, vtmp
-        ld      bc, 51
+        ld      bc, VALSZ
         ldir
         ret
 ; vslot: A = index -> DE = stack slot address
@@ -691,8 +700,11 @@ vslot:
         add     hl, hl                  ; *20
         add     hl, hl                  ; *40
         add     hl, de                  ; *50
-        ld      b, 0
+        ld      b, 0                    ; bc = index
         add     hl, bc                  ; *51
+        add     hl, bc                  ; *52
+        add     hl, bc                  ; *53
+        add     hl, bc                  ; *54 = VALSZ
         ld      de, vstack
         add     hl, de
         ex      de, hl
@@ -700,16 +712,21 @@ vslot:
 
 ; set_num: HL = i16 -> vacc (number)
 set_num:
-        ld      (vacc + 1), hl
+        call    fp_from_i16
+        jp      set_fp
+
+; set_fp: FAC -> vacc (number)
+set_fp:
         xor     a
         ld      (vacc), a
-        ret
+        ld      de, vacc + 1
+        jp      fp_store
 
 ; set_str: HL = string -> vacc (string, truncated 47)
 set_str:
         ld      a, 1
         ld      (vacc), a
-        ld      de, vacc + 3
+        ld      de, vacc + VALSTR
         ld      b, 47
 ss_lp:
         ld      a, (hl)
@@ -723,27 +740,54 @@ ss_lp:
         ld      (de), a
         ret
 
-; val_num: vacc -> HL = i16
-val_num:
+; val_fp: vacc -> FAC (FP5). A string is parsed as a
+; leading number (spaces skipped); no digits -> 0.
+val_fp:
         ld      a, (vacc)
         or      a
-        jr      nz, vn_str
-        ld      hl, (vacc + 1)
-        ret
-vn_str:
-        ld      hl, vacc + 3
-        jp      str_to_num
+        jr      nz, vf_str
+        ld      hl, vacc + 1
+        jp      fp_ld_fac
+vf_str:
+        ld      hl, vacc + VALSTR
+        jp      str_fp
 
-; val_str: vacc -> HL = string form (in vacc+3)
+; str_fp: HL = string -> FAC (leading number or 0)
+str_fp:
+        ld      a, (hl)
+        cp      ' '
+        jr      nz, sfp_go
+        inc     hl
+        jr      str_fp
+sfp_go:
+        call    fp_parse
+        ret     nc
+        jp      fp_zero
+
+; val_num: vacc -> HL = i16 (truncated; clamped to the
+; i16 range for the seats that need an integer)
+val_num:
+        call    val_fp
+        call    fp_to_i16
+        ret     nc
+        call    fp_sign
+        or      a
+        ld      hl, 32767
+        ret     p
+        ld      hl, -32768
+        ret
+
+; val_str: vacc -> HL = string form (in vacc+VALSTR)
 val_str:
         ld      a, (vacc)
         or      a
         jr      nz, vs_isstr
-        ld      hl, (vacc + 1)
-        ld      de, vacc + 3
-        call    num_to_str
+        ld      hl, vacc + 1
+        call    fp_ld_fac
+        ld      de, vacc + VALSTR
+        call    fp_tostr
 vs_isstr:
-        ld      hl, vacc + 3
+        ld      hl, vacc + VALSTR
         ret
 
 ; truthy: vacc -> A = 1 / 0
@@ -751,23 +795,22 @@ truthy:
         ld      a, (vacc)
         or      a
         jr      nz, tr_str
-        ld      hl, (vacc + 1)
-        ld      a, h
-        or      l
+        ld      a, (vacc + 1)           ; FP exponent: 0 = zero
+        or      a
         jr      z, tr_no
         ld      a, 1
         ret
 tr_str:
-        ld      hl, vacc + 3
+        ld      hl, vacc + VALSTR
         ld      a, (hl)
         or      a
         jr      z, tr_no
         call    is_numeric
         jr      c, tr_yes               ; non-numeric: true
-        ld      hl, vacc + 3
-        call    str_to_num
-        ld      a, h
-        or      l
+        ld      hl, vacc + VALSTR
+        call    str_fp
+        ld      a, (fac)
+        or      a
         jr      z, tr_no
 tr_yes:
         ld      a, 1
@@ -777,7 +820,8 @@ tr_no:
         ret
 
 ; is_numeric: HL = string -> carry clear if the whole
-; string (spaces trimmed) is [+-]digits, else carry set
+; string (spaces trimmed) is [+-]digits[.digits] or
+; [+-].digits, with an optional [eE][+-]digits exponent
 is_numeric:
         ld      a, (hl)
         cp      ' '
@@ -796,12 +840,58 @@ in_dig:
 in_lp:
         ld      a, (hl)
         cp      '0'
-        jr      c, in_end
+        jr      c, in_dot
         cp      '9' + 1
-        jr      nc, in_end
+        jr      nc, in_dot
         inc     b
         inc     hl
         jr      in_lp
+in_dot:
+        cp      '.'
+        jr      nz, in_exp
+        inc     hl
+in_flp:
+        ld      a, (hl)
+        cp      '0'
+        jr      c, in_exp
+        cp      '9' + 1
+        jr      nc, in_exp
+        inc     b
+        inc     hl
+        jr      in_flp
+in_exp:
+        ld      a, b
+        or      a
+        jr      z, in_no                ; no digits at all
+        ld      a, (hl)
+        cp      'e'
+        jr      z, in_e
+        cp      'E'
+        jr      nz, in_end
+in_e:
+        inc     hl
+        ld      a, (hl)
+        cp      '-'
+        jr      z, in_es
+        cp      '+'
+        jr      nz, in_ed
+in_es:
+        inc     hl
+in_ed:
+        ld      b, 0
+in_elp:
+        ld      a, (hl)
+        cp      '0'
+        jr      c, in_eend
+        cp      '9' + 1
+        jr      nc, in_eend
+        inc     b
+        inc     hl
+        jr      in_elp
+in_eend:
+        ld      a, b
+        or      a
+        jr      z, in_no                ; exponent needs digits
 in_end:
         ld      a, (hl)
         cp      ' '
@@ -811,9 +901,6 @@ in_end:
 in_fin:
         or      a
         jr      nz, in_no
-        ld      a, b
-        or      a
-        jr      z, in_no
         or      a                       ; carry clear
         ret
 in_no:
@@ -877,68 +964,6 @@ stn_fin:
         ld      a, 0
         sbc     a, h
         ld      h, a
-        ret
-
-; num_to_str: HL = i16, DE = dest (NUL-terminated)
-num_to_str:
-        ld      a, h
-        or      a
-        jp      p, nts_pos
-        ld      a, '-'
-        ld      (de), a
-        inc     de
-        xor     a
-        sub     l
-        ld      l, a
-        ld      a, 0
-        sbc     a, h
-        ld      h, a
-nts_pos:
-        ld      (nts_dest), de
-        xor     a
-        ld      (nts_started), a
-        ld      bc, -10000
-        call    nts_digit
-        ld      bc, -1000
-        call    nts_digit
-        ld      bc, -100
-        call    nts_digit
-        ld      bc, -10
-        call    nts_digit
-        ld      a, l
-        add     a, '0'
-        ld      de, (nts_dest)
-        ld      (de), a
-        inc     de
-        xor     a
-        ld      (de), a
-        ret
-; nts_digit: HL = value, BC = -place; writes one digit
-; (suppressing leading zeros) to (nts_dest).
-nts_digit:
-        ld      a, '0' - 1
-nts_dlp:
-        inc     a
-        add     hl, bc
-        jr      c, nts_dlp
-        sbc     hl, bc
-        cp      '0'
-        jr      nz, nts_put
-        ld      a, (nts_started)
-        or      a
-        ret     z                       ; leading zero: skip
-        ld      a, '0'
-nts_put:
-        push    hl
-        push    af
-        ld      a, 1
-        ld      (nts_started), a
-        pop     af
-        ld      hl, (nts_dest)
-        ld      (hl), a
-        inc     hl
-        ld      (nts_dest), hl
-        pop     hl
         ret
 
 ; ---------------------------------------------------------------
@@ -1162,7 +1187,7 @@ po_lp:
         call    vpop                    ; vtmp = left
         ld      hl, vtmp
         ld      de, vacc
-        ld      bc, 51
+        ld      bc, VALSZ
         ldir
         call    truthy
         ld      b, a
@@ -1193,7 +1218,7 @@ pa_lp:
         call    vpop
         ld      hl, vtmp
         ld      de, vacc
-        ld      bc, 51
+        ld      bc, VALSZ
         ldir
         call    truthy
         ld      b, a
@@ -1343,7 +1368,7 @@ pc_false:
 pc_match:
         ld      (cmp_op), a
         call    val_str                 ; left as string
-        ld      hl, vacc + 3
+        ld      hl, vacc + VALSTR
         ld      de, matchbuf
         call    strcpy
         call    peek
@@ -1351,7 +1376,7 @@ pc_match:
         jr      z, pc_re_lit
         call    parse_concat            ; pattern as string
         call    val_str
-        ld      hl, vacc + 3
+        ld      hl, vacc + VALSTR
         ld      de, rebuf
         call    strcpy
         ld      hl, rebuf
@@ -1410,63 +1435,46 @@ cmp_vals:
         ld      a, (vtmp)
         or      a
         jr      z, cv_lnum
-        ld      hl, vtmp + 3
+        ld      hl, vtmp + VALSTR
         call    is_numeric
         jr      c, cv_str
 cv_lnum:
         ld      a, (vacc)
         or      a
         jr      z, cv_num
-        ld      hl, vacc + 3
+        ld      hl, vacc + VALSTR
         call    is_numeric
         jr      c, cv_str
 cv_num:
-        ; left number
+        call    val_fp                  ; FAC = right
+        ld      de, cmp_r
+        call    fp_store
         ld      a, (vtmp)
         or      a
         jr      nz, cv_ln2
-        ld      hl, (vtmp + 1)
+        ld      hl, vtmp + 1
+        call    fp_ld_fac               ; FAC = left
         jr      cv_ln3
 cv_ln2:
-        ld      hl, vtmp + 3
-        call    str_to_num
+        ld      hl, vtmp + VALSTR
+        call    str_fp
 cv_ln3:
-        push    hl
-        call    val_num                 ; hl = right
-        pop     de                      ; de = left
-        or      a
-        sbc     hl, de                  ; right - left... sign
-        ; we need left - right: negate via flags is
-        ; messy; redo: hl = right, de = left
-        jr      cv_sign
-cv_sign:
-        ; hl = right-left; overflow aside (i16 range),
-        ; sign of hl tells the order reversed
-        ld      a, h
-        or      l
-        jr      z, cv_zero
-        bit     7, h
-        jr      nz, cv_pos              ; right<left: left wins
-        ld      a, 0ffh
-        ret
-cv_pos:
-        ld      a, 1
-        ret
-cv_zero:
-        xor     a
-        ret
+        ld      hl, cmp_r
+        call    fp_ld_arg               ; farg = right
+        jp      fp_cmp                  ; A = -1/0/1
 cv_str:
         ; ensure both string forms
         ld      a, (vtmp)
         or      a
         jr      nz, cv_s1
-        ld      hl, (vtmp + 1)
-        ld      de, vtmp + 3
-        call    num_to_str
+        ld      hl, vtmp + 1
+        call    fp_ld_fac
+        ld      de, vtmp + VALSTR
+        call    fp_tostr
 cv_s1:
         call    val_str
-        ld      hl, vtmp + 3
-        ld      de, vacc + 3
+        ld      hl, vtmp + VALSTR
+        ld      de, vacc + VALSTR
 cv_slp:
         ld      a, (de)
         ld      b, a
@@ -1481,7 +1489,11 @@ cv_slt:
         ret
 cv_seq:
         or      a
-        jr      z, cv_zero
+        jr      nz, cv_snx
+cv_zero:
+        xor     a
+        ret
+cv_snx:
         inc     hl
         inc     de
         jr      cv_slp
@@ -1496,6 +1508,8 @@ pct_lp:
         cp      '$'
         jr      z, pct_do
         cp      '('
+        jr      z, pct_do
+        cp      '.'
         jr      z, pct_do
         cp      '0'
         jr      c, pct_ident
@@ -1528,7 +1542,7 @@ pct_ident:
         ret     nc
 pct_do:
         call    val_str
-        ld      hl, vacc + 3
+        ld      hl, vacc + VALSTR
         ld      de, catbuf
         call    strcpy
         call    parse_add
@@ -1543,7 +1557,7 @@ pct_end:
         jr      pct_end
 pct_app:
         ex      de, hl
-        ld      hl, vacc + 3
+        ld      hl, vacc + VALSTR
         ld      b, 47
         ; remaining room: de - catbuf
         push    de
@@ -1555,7 +1569,7 @@ pct_app:
         sub     l
         ld      b, a
         pop     de
-        ld      hl, vacc + 3
+        ld      hl, vacc + VALSTR
 pct_alp:
         ld      a, b
         or      a
@@ -1621,21 +1635,28 @@ pmu_do:
         jr      pmu_lp
 
 ; arith: vstack top (left) op vacc (right) -> vacc.
-; (arith_op) is one of + - * / %
+; (arith_op) is one of + - * / %.  FP5 arithmetic
+; (YAHBI package).  Division by zero yields 0; % by
+; zero yields the dividend (the old integer rule).
 arith:
-        call    val_num
-        ld      (arith_r), hl
+        call    val_fp                  ; FAC = right
+        ld      de, arith_r5
+        call    fp_store
         call    vpop                    ; vtmp = left
         ld      a, (vtmp)
         or      a
         jr      nz, ar_lstr
-        ld      hl, (vtmp + 1)
+        ld      hl, vtmp + 1
+        call    fp_ld_fac
         jr      ar_have
 ar_lstr:
-        ld      hl, vtmp + 3
-        call    str_to_num
+        ld      hl, vtmp + VALSTR
+        call    str_fp
 ar_have:
-        ld      de, (arith_r)           ; hl = left, de = right
+        ld      de, arith_l5
+        call    fp_store                ; save left
+        ld      hl, arith_r5
+        call    fp_ld_arg               ; farg = right
         ld      a, (arith_op)
         cp      '+'
         jr      z, ar_add
@@ -1645,111 +1666,45 @@ ar_have:
         jr      z, ar_mul
         cp      '/'
         jr      z, ar_div
-        ; %
-        call    divmod                  ; hl = quot, de = rem
-        ex      de, hl
-        jp      set_num
+        ; % : left - trunc(left/right)*right
+        ld      a, (arith_r5)
+        or      a
+        jr      z, ar_mod0              ; FAC = left already
+        call    fp_div
+        call    fp_trunc
+        ld      de, arith_q5
+        call    fp_store
+        ld      hl, arith_r5
+        call    fp_ld_arg
+        call    fp_mul                  ; FAC = q * right
+        ld      de, arith_q5
+        call    fp_store
+        ld      hl, arith_l5
+        call    fp_ld_fac
+        ld      hl, arith_q5
+        call    fp_ld_arg
+        call    fp_sub
+        jp      set_fp
+ar_mod0:
+        jp      set_fp
 ar_add:
-        add     hl, de
-        jp      set_num
+        call    fp_add
+        jp      set_fp
 ar_sub:
-        or      a
-        sbc     hl, de
-        jp      set_num
+        call    fp_sub
+        jp      set_fp
 ar_mul:
-        call    mul16
-        jp      set_num
+        call    fp_mul
+        jp      set_fp
 ar_div:
-        call    divmod
-        jp      set_num
-
-; mul16: HL * DE -> HL (low 16 bits)
-mul16:
-        ld      b, 16
-        ld      a, l
-        ld      c, h
-        ld      hl, 0
-mul_lp:
-        add     hl, hl
-        sla     a
-        rl      c
-        jr      nc, mul_nx
-        add     hl, de
-mul_nx:
-        djnz    mul_lp
-        ret
-
-; divmod: HL / DE -> HL = quotient (trunc toward
-; zero), DE = remainder (sign of dividend). DE = 0
-; yields quotient 0, remainder = dividend.
-divmod:
-        ld      a, d
-        or      e
-        jr      nz, dm_go
-        ex      de, hl
-        ld      hl, 0
-        ret
-dm_go:
-        xor     a
-        ld      (dm_qneg), a
-        ld      (dm_rneg), a
-        bit     7, h
-        jr      z, dm_lpos
-        ld      a, 1
-        ld      (dm_qneg), a
-        ld      (dm_rneg), a
-        xor     a
-        sub     l
-        ld      l, a
-        ld      a, 0
-        sbc     a, h
-        ld      h, a
-dm_lpos:
-        bit     7, d
-        jr      z, dm_rpos
-        ld      a, (dm_qneg)
-        xor     1
-        ld      (dm_qneg), a
-        xor     a
-        sub     e
-        ld      e, a
-        ld      a, 0
-        sbc     a, d
-        ld      d, a
-dm_rpos:
-        ; unsigned hl / de
-        ld      bc, 0                   ; bc = quotient
-dm_lp:
+        ld      a, (arith_r5)
         or      a
-        sbc     hl, de
-        jr      c, dm_done
-        inc     bc
-        jr      dm_lp
-dm_done:
-        add     hl, de                  ; hl = remainder
-        ex      de, hl                  ; de = remainder
-        ld      h, b
-        ld      l, c                    ; hl = quotient
-        ld      a, (dm_qneg)
-        or      a
-        jr      z, dm_qok
-        xor     a
-        sub     l
-        ld      l, a
-        ld      a, 0
-        sbc     a, h
-        ld      h, a
-dm_qok:
-        ld      a, (dm_rneg)
-        or      a
-        ret     z
-        xor     a
-        sub     e
-        ld      e, a
-        ld      a, 0
-        sbc     a, d
-        ld      d, a
-        ret
+        jr      z, ar_div0
+        call    fp_div
+        jp      set_fp
+ar_div0:
+        call    fp_zero
+        jp      set_fp
 
 parse_unary:
         call    peek
@@ -1765,14 +1720,9 @@ pun_neg:
         inc     hl
         ld      (pptr), hl
         call    parse_unary
-        call    val_num
-        xor     a
-        sub     l
-        ld      l, a
-        ld      a, 0
-        sbc     a, h
-        ld      h, a
-        jp      set_num
+        call    val_fp
+        call    fp_neg
+        jp      set_fp
 pun_not:
         ld      hl, (pptr)
         inc     hl
@@ -1799,27 +1749,27 @@ parse_primary:
         jp      z, pp_field
         cp      '/'
         jr      z, pp_regex
+        cp      '.'
+        jr      z, pp_dotnum
         cp      '0'
         jp      c, pp_ident
         cp      '9' + 1
         jp      nc, pp_ident
-        ; number literal
+        jr      pp_number
+pp_dotnum:
         ld      hl, (pptr)
-        call    str_to_num
-        push    hl
-pp_num_adv:
-        ld      hl, (pptr)
+        inc     hl
         ld      a, (hl)
         cp      '0'
-        jr      c, pp_num_fin
+        jp      c, pp_ident
         cp      '9' + 1
-        jr      nc, pp_num_fin
-        inc     hl
+        jp      nc, pp_ident
+pp_number:
+        ; number literal: digits[.digits][eE[+-]digits]
+        ld      hl, (pptr)
+        call    fp_parse                ; hl past the number
         ld      (pptr), hl
-        jr      pp_num_adv
-pp_num_fin:
-        pop     hl
-        jp      set_num
+        jp      set_fp
 pp_paren:
         ld      a, '('
         call    expect
@@ -1933,7 +1883,7 @@ pp_len0:
         call    set_str
 pp_len_do:
         call    val_str
-        ld      hl, vacc + 3
+        ld      hl, vacc + VALSTR
         ld      bc, 0
 pp_len_lp:
         ld      a, (hl)
@@ -1952,14 +1902,15 @@ pp_int:
         call    parse_expr
         ld      a, ')'
         call    expect
-        call    val_num
-        jp      set_num
+        call    val_fp
+        call    fp_trunc                ; toward zero
+        jp      set_fp
 pp_substr:
         ld      a, '('
         call    expect
         call    parse_expr
         call    val_str
-        ld      hl, vacc + 3
+        ld      hl, vacc + VALSTR
         ld      de, subbuf
         call    strcpy
         ld      a, ','
@@ -2106,7 +2057,7 @@ split_fields:
         ld      (nf_val), a
         ld      hl, origbuf
         ld      (sf_ptr), hl
-        ld      a, (vars + 11)          ; FS first char
+        ld      a, (vars + 8 + VALSTR)          ; FS first char
         ld      (sf_fs), a
         cp      ' '
         jr      z, sf_ws
@@ -2144,10 +2095,17 @@ sf_ws_1:
         jr      sf_ws
 sf_done:
         ld      a, (nf_val)
-        ld      (vars + 2 * VARSZ + 9), a
+        jp      set_nf
+
+; set_nf: A = field count -> NF variable (FP5 seat)
+set_nf:
+        ld      l, a
+        ld      h, 0
+        call    fp_from_i16
         xor     a
-        ld      (vars + 2 * VARSZ + 10), a
-        ret
+        ld      (vars + 2 * VARSZ + 8), a
+        ld      de, vars + 2 * VARSZ + 9
+        jp      fp_store
 
 ; sf_slot: -> DE = next field slot (or a scratch sink
 ; when full), nf_val incremented up to MAXFLD
@@ -2314,7 +2272,7 @@ rb_cp:
 rb_sep:
         dec     b
         jr      z, rb_fin
-        ld      hl, vars + VARSZ + 11   ; OFS string
+        ld      hl, vars + VARSZ + 8 + VALSTR   ; OFS string
 rb_ofs:
         ld      a, (hl)
         or      a
@@ -2422,14 +2380,14 @@ esp_lp:
         ld      a, (esp_first)
         or      a
         jr      z, esp_no_ofs
-        ld      hl, vars + VARSZ + 11   ; OFS
+        ld      hl, vars + VARSZ + 8 + VALSTR   ; OFS
         call    out_str
 esp_no_ofs:
         ld      a, 1
         ld      (esp_first), a
         call    parse_expr
         call    val_str
-        ld      hl, vacc + 3
+        ld      hl, vacc + VALSTR
         call    out_str
         ld      a, ','
         call    accept
@@ -2880,10 +2838,12 @@ ao_f_store:
         ; extend NF with empty fields
         ld      a, b
         ld      (nf_val), a
-        ld      (vars + 2 * VARSZ + 9), a
+        push    bc
+        call    set_nf
+        pop     bc
 ao_f_have:
         call    val_str
-        ld      hl, vacc + 3
+        ld      hl, vacc + VALSTR
         ld      de, catbuf
         call    strcpy
         ld      a, (ao_fidx)
@@ -2896,7 +2856,7 @@ ao_f_have:
         jp      rebuild_orig
 ao_f0:
         call    val_str
-        ld      hl, vacc + 3
+        ld      hl, vacc + VALSTR
         ld      de, origbuf
         jp      strcpy
 ao_expr_restore:
@@ -3196,7 +3156,7 @@ rr_nx:
 msg_banner:
         db      "TinyAWK - SMALL AWK (ROADMAP 128)", 13, 10, 0
 msg_usage:
-        db      "USAGE: G 4000 SCRIPT INPUT [OUTPUT]", 13, 10, 0
+        db      "USAGE: G 4000 [-V] SCRIPT INPUT [OUTPUT]", 13, 10, 0
 msg_nocfio:
         db      "NO CFIO", 13, 10, 0
 msg_noscript:
@@ -3299,9 +3259,55 @@ rebuf:          ds      48
 subbuf:         ds      48
 sinkbuf:        ds      FLDSZ
 origbuf:        ds      256
-vacc:           ds      51
-vtmp:           ds      51
-vstack:         ds      51 * 8
+vacc:           ds      VALSZ
+vtmp:           ds      VALSZ
+vstack:         ds      VALSZ * 8
 rules:          ds      5 * MAXRULE
 fields:         ds      FLDSZ * MAXFLD
 vars:           ds      VARSZ * MAXVAR
+; FP package work areas (awkfp.inc) and AWK FP buffers
+fac:            ds      5
+farg:           ds      5
+fsign:          db      0
+fexp:           db      0
+fman:           ds      5
+asign:          db      0
+aexp:           db      0
+aman:           ds      5
+rsign:          db      0
+rexp:           db      0
+prod:           ds      8
+mb_x:           db      0
+mb_y:           db      0
+mb_p:           db      0
+mb_i:           db      0
+mb_j:           db      0
+rman:           ds      5
+qman:           ds      5
+trunc_lost:     db      0
+ntmp:           ds      5
+num_sign:       db      0
+num_frac:       db      0
+num_seen:       db      0
+num_dot:        db      0
+num_d:          db      0
+num_e:          db      0
+num_esign:      db      0
+num_x:          db      0
+p10_n:          db      0
+ts_out:         dw      0
+ts_e:           db      0
+ts_d:           db      0
+digbuf:         ds      8
+digptr:         dw      0
+cmp_r:          ds      5
+arith_l5:       ds      5
+arith_r5:       ds      5
+arith_q5:       ds      5
+
+; err_div0: fp_div jumps here on a zero divisor.
+; AWK's rule is a 0 result; arith pre-checks, so this
+; is only a safety net for fp_parse's scaling.
+err_div0:
+        call    fp_zero
+        ret

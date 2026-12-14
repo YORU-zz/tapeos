@@ -9,8 +9,8 @@
 
 ```
 r wc
-g 4000 [-lwmc] [-o OUTPUT] [--] FILE...
-g 4000 [-lwmc]
+g 4000 [-lwmcV] [-o OUTPUT] [--] FILE...
+g 4000 [-lwmcV]
 g 4000
 ```
 
@@ -29,6 +29,7 @@ g 4000
     無い第1バイトも1文字）。バイト数とは別建てで、
     小説の話ごとの文字数カウントのような用途が本命です
   - `-c`：バイト数
+  - `-V`：バナーを表示して戻る
   - `-o OUTPUT`：画面の代わりにファイルへ書く
     （`-oOUTPUT` の形も可）
   - `--`：ここから先はオプションでない
@@ -51,7 +52,6 @@ g 4000
 ```
 >r wc
 >g 4000 FRUIT.TXT KANJI.TXT
-WC - COUNT (ROADMAP 218)
 6 53 53 FRUIT.TXT
 2 12 19 KANJI.TXT
 8 65 72 total
@@ -65,7 +65,6 @@ WC - COUNT (ROADMAP 218)
 
 ```
 >g 4000 -l FRUIT.TXT
-WC - COUNT (ROADMAP 218)
 6 FRUIT.TXT
 ```
 
