@@ -1,0 +1,20 @@
+; ---------------------------------------------------------------
+; scdrvstub.z80 - SCI host glue for the Scheme driver
+; swap orchestrator (roadmap 158).  Assembled at capstk
+; against the SCI base addresses; the image is embedded
+; in SCIOVL4 by build.sh (scdrvstub.inc) and stored in
+; the EMM swap area at session entry.  The TBI host
+; will have a mirror of this file against its own
+; ovlbase.inc; the orchestrator body is common
+; (scdrvswap.inc).
+; ---------------------------------------------------------------
+        include "ovlbase.inc"
+
+        org     capstk
+        include "scdrvswap.inc"
+host_ovl_name:
+        db      "SCIOVL    "
+drv_ovl_name:
+        db      "SCIOVL4   "
+
+        end

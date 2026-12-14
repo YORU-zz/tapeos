@@ -1,0 +1,24 @@
+; ---------------------------------------------------------------
+; SCIOVL5 - the auxiliary half of the SCI Scheme
+; front-end driver (roadmap 158): session setup,
+; split loading, teardown.  Loaded by SCIOVL4 into
+; capstk (0xD000) whenever needed; see scdrvaux.inc.
+; The TBI host will mirror this file against its own
+; ovlbase.inc / scdrvbase.inc pair.
+; ---------------------------------------------------------------
+        include "ovlbase.inc"
+        include "scdrvbase.inc"
+
+C_MINFO         equ     0e45dh          ; IOCS 31
+C_EPADR         equ     0e466h          ; IOCS 34
+
+        org     capstk
+
+        jp      aux_setup
+        jp      aux_chunk
+        jp      aux_teardown
+        jp      aux_back
+
+        include "scdrvaux.inc"
+
+        end

@@ -15,6 +15,7 @@ Usage: mkovlbase <sci.sym> <out.inc>
        mkovlbase --tbi <tbi.sym> <out.inc>
        mkovlbase --sciovl <sciovl.sym> <out.inc>
        mkovlbase --ovl2 <tbiovl.sym> <out.inc>
+       mkovlbase --scdrv <sciovl4.sym> <out.inc>
 """
 import re
 import sys
@@ -111,11 +112,32 @@ WHITELIST_OVL2 = [
     "fe_arg",
 ]
 
+# Symbols the Scheme driver auxiliary image (SCIOVL5,
+# roadmap 158) may reference in the driver overlay
+# (SCIOVL4): generated as scdrvbase.inc from
+# sciovl4.sym (mkovlbase --scdrv).  The auxiliary
+# image is stateless; every variable it touches lives
+# in the overlay's variable window.
+WHITELIST_SCDRV = [
+    "drv_xfer", "file_find", "file_read", "bind_tab",
+    "drv_conout", "name_epool", "name_scmcore", "msg_err",
+    "pend_name", "pend_flag", "text_len", "xdir",
+    "find_rec", "find_size", "chunk_rec", "chunk_left",
+    "buf_len", "name_buf", "dir_nblk", "dir_blk",
+    "rec_off", "host_saved",
+    "in_chunk",
+]
+
 SYM_RE = re.compile(r"^(\S+)\s+EQU 0([0-9A-Fa-f]+)H")
 
 
 def main():
-    if sys.argv[1] == "--sciovl":
+    if sys.argv[1] == "--scdrv":
+        sym_path, out_path = sys.argv[2], sys.argv[3]
+        whitelist = WHITELIST_SCDRV
+        header = "scdrvbase.inc"
+        src_desc = "the SCIOVL4 overlay's symbol table"
+    elif sys.argv[1] == "--sciovl":
         sym_path, out_path = sys.argv[2], sys.argv[3]
         whitelist = WHITELIST_OVL
         header = "sciovl.inc"

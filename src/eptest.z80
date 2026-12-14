@@ -13,15 +13,15 @@
 ;  T1 EPADR: version 1, 13 services
 ;  T2 query: capacity = 4096 pages (16 MB, roadmap 176)
 ;  T3 user start "TEST"
-;  T4 alloc 3 pages -> head 29, id 1
+;  T4 alloc 3 pages -> head 39, id 1
 ;  T5 write/read 100 bytes at offset 4070 (crosses the
 ;     head page's payload end at 4080), compare
 ;  T6 write/read at offset 0; resolve page->id, id->page
 ;  T7 over-alloc (5000 pages) fails with 3 and the free
 ;     count is unchanged (no-change guarantee)
-;  T8 free by id; re-alloc 3 -> head 29 again (coalesce)
-;  T9 alloc 2 -> head 32; free the first; alloc 1 -> 29
-;  T10 reap the owner -> 3 pages back, used = 29
+;  T8 free by id; re-alloc 3 -> head 39 again (coalesce)
+;  T9 alloc 2 -> head 42; free the first; alloc 1 -> 39
+;  T10 reap the owner -> 3 pages back, used = 39
 ;  T11 free of reservation page 0 refused (error 7)
 ;  T12 info on page 28: owner 0FFh (FRONT reservation)
 ;  T13 rescan: wipe the state magic, init mode 1 via the
@@ -112,7 +112,7 @@ t4:
         or      a
         jr      nz, f4
         ld      a, l
-        cp      29
+        cp      39
         jr      nz, f4
         ld      a, d
         or      a
@@ -136,10 +136,10 @@ p1:
         add     a, 7
         inc     hl
         djnz    p1
-        ; descriptor: page mode, start 29, len 100,
+        ; descriptor: page mode, start 39, len 100,
         ; mem pat1, offset 4070
         ld      hl, desc
-        ld      (hl), 29
+        ld      (hl), 39
         inc     hl
         ld      (hl), 0
         inc     hl
@@ -257,11 +257,11 @@ p6:
         inc     hl
         inc     de
         djnz    p6
-        ; resolve page 30 -> id 1
+        ; resolve page 40 -> id 1
         ld      a, 10
         call    svcaddr
         xor     a
-        ld      hl, 30
+        ld      hl, 40
         call    docall
         jr      c, f6
         ld      a, h
@@ -270,7 +270,7 @@ p6:
         ld      a, l
         cp      1
         jr      nz, f6
-        ; resolve id 1 -> page 29
+        ; resolve id 1 -> page 39
         ld      a, 10
         call    svcaddr
         ld      a, 1
@@ -278,7 +278,7 @@ p6:
         call    docall
         jr      c, f6
         ld      a, l
-        cp      29
+        cp      39
         jr      nz, f6
         jr      t7
 f6:
@@ -314,7 +314,7 @@ f7:
         ld      a, 0e7h
         ld      (EPRES + 10), a
         jp      done
-        ; ---- T8: free by id, re-alloc lands at 29 ----
+        ; ---- T8: free by id, re-alloc lands at 39 ----
 t8:
         ld      a, 7
         call    svcaddr
@@ -331,7 +331,7 @@ t8:
         jr      c, f8
         ld      (id8), de
         ld      a, l
-        cp      29
+        cp      39
         jr      nz, f8
         jr      t9
 f8:
@@ -350,7 +350,7 @@ t9:
         ld      (head9), hl
         ld      (id9), de
         ld      a, l
-        cp      32
+        cp      42
         jr      nz, f9
         ; free the 3-page extent (id8)
         ld      a, 7
@@ -359,7 +359,7 @@ t9:
         ld      hl, (id8)
         call    docall
         jr      c, f9
-        ; alloc 1 -> head 29 (the hole)
+        ; alloc 1 -> head 39 (the hole)
         ld      a, 6
         call    svcaddr
         ld      hl, 1
@@ -369,7 +369,7 @@ t9:
         jr      c, f9
         ld      (id9b), de
         ld      a, l
-        cp      29
+        cp      39
         jr      nz, f9
         jr      t10
 f9:
@@ -398,7 +398,7 @@ t10:
         or      a
         jr      nz, f10
         ld      a, e
-        cp      29
+        cp      39
         jr      nz, f10
         jr      t11
 f10:
@@ -461,11 +461,11 @@ t13:
         jp      c, f13
         ld      (id13), de
         ld      a, l
-        cp      29
+        cp      39
         jp      nz, f13
         ; write the pattern at offset 0
         ld      hl, desc
-        ld      (hl), 29
+        ld      (hl), 39
         inc     hl
         ld      (hl), 0
         inc     hl
@@ -502,11 +502,11 @@ p13:
         ld      a, 1                    ; mode 1: rescan
         call    docall
         jr      c, f13
-        ; resolve page 29 -> the extent id survived
+        ; resolve page 39 -> the extent id survived
         ld      a, 10
         call    svcaddr
         xor     a
-        ld      hl, 29
+        ld      hl, 39
         call    docall
         jr      c, f13
         ld      de, (id13)

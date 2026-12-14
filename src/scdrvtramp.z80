@@ -1,0 +1,15 @@
+; ---------------------------------------------------------------
+; scdrvtramp.z80 - the vec-op return trampoline for the
+; Scheme front-end driver (roadmap 158), assembled at
+; TRAMP_BASE (0xEC00) and embedded in SCIOVL4 by
+; build.sh (scdrvtramp.inc).  Host-independent; the
+; body is the SCDRV_TRAMP half of scdrvswap.inc.
+; capstk is the SCI/TBI shared scratch page.
+; ---------------------------------------------------------------
+capstk          equ     0d000h
+SCDRV_TRAMP     equ     1
+
+        org     0ec00h
+        include "scdrvswap.inc"
+
+        end

@@ -53,9 +53,15 @@
 ; Initial reservations (registered at init; no EMM header
 ; is written for them - that would corrupt live data):
 ; pages 0-15 RAMDISK, 16-27 SCED buffers, 28 front golden
-; copy (roadmap 163-S2). Legacy users keep accessing
-; those pages directly; the pool never hands them out
-; (free space starts at page 29).
+; copy (roadmap 163-S2), 29-38 Scheme driver swap area
+; (roadmap 158: the SCI/TBI Scheme front-end driver swaps
+; the host image, the frontend partition and the SCMCORE
+; zone through these pages by direct port access; the
+; driver runs while this module's code page is borrowed
+; by the host's scratch, so it cannot allocate through
+; the services and needs a fixed reservation). Legacy
+; users keep accessing those pages directly; the pool
+; never hands them out (free space starts at page 39).
 ;
 ; The driver borrows DIRBUF[0..15] as header staging
 ; (EP_HDRB). The FS layer never trusts DIRBUF across
@@ -91,7 +97,7 @@ EP_REM          equ     EP_STATE + 26   ; counter (2)
 EP_MEM          equ     EP_STATE + 28   ; ptr scratch (2)
 EP_TOT          equ     EP_STATE + 30   ; id / counter (2)
 
-EP_FIRSTFREE    equ     29              ; first free page
+EP_FIRSTFREE    equ     39              ; first free page
 
 ; extent entry (12 B): +0 start, +2 count, +4 owner,
 ; +5 flags, +6 id, +8 ledger index, +9 sort-next slot,
@@ -471,8 +477,8 @@ epct_lp:
         ret
 
 ; ---------------------------------------------------------------
-; ep_mkrserv: the three initial reservations (extent
-; slots 0..2, ledger slots 0..2). Tables cleared first.
+; ep_mkrserv: the four initial reservations (extent
+; slots 0..3, ledger slots 0..3). Tables cleared first.
 ; Source records are 23 bytes: extent part (start, count,
 ; owner) then ledger part (name 10, key 4, head, size).
 ; ---------------------------------------------------------------
@@ -483,7 +489,7 @@ ep_mkrserv:
         ld      (EP_TMPB), a            ; slot
         ld      a, 0ffh
         ld      (EP_CUR), a             ; link cursor: head
-        ld      b, 3
+        ld      b, 4
 epmr_lp:
         push    bc
         ld      hl, (EP_DESC)
@@ -558,6 +564,10 @@ ep_rsvtab:
         db      EPO_SYS
         db      "FRONT     ", "FRNT"
         dw      28, 10
+        dw      29, 10
+        db      EPO_SYS
+        db      "SCDRV     ", "SCDV"
+        dw      29, 160
 
 ; ---------------------------------------------------------------
 ; ep_cold: cold init. Probe, clear, reservations, one free
@@ -569,17 +579,17 @@ ep_cold:
         ld      (EP_CAP), hl
         call    ep_clear_tables
         call    ep_mkrserv
-        ld      a, 2
-        ld      (EP_CUR), a             ; link after FRONT
+        ld      a, 3
+        ld      (EP_CUR), a             ; link after SCDRV
         ld      hl, EP_FIRSTFREE
         ld      de, (EP_CAP)
         or      a
         ex      de, hl
-        sbc     hl, de                  ; count = cap - 29
+        sbc     hl, de                  ; count = cap - 39
         ex      de, hl
-        ld      a, 3
+        ld      a, 4
         call    ep_setfree
-        ld      a, 3
+        ld      a, 4
         call    ep_linkafter
         call    ep_setmagic
         ld      hl, EP_FIRSTFREE
@@ -1734,9 +1744,9 @@ ep_rescan:
         call    ep_mkrserv
         ld      hl, EP_FIRSTFREE
         ld      (EP_USED), hl
-        ld      (EP_TOT), hl            ; scan page = 29
-        ld      (EP_REM), hl            ; prev end = 29
-        ld      a, 2
+        ld      (EP_TOT), hl            ; scan page = 39
+        ld      (EP_REM), hl            ; prev end = 39
+        ld      a, 3
         ld      (EP_SVT), a             ; last linked slot
 epr2_lp:
         ld      hl, (EP_TOT)

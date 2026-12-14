@@ -13,7 +13,9 @@
 ;   - the source range table hooks (called from pass 1
 ;     in the base when (rng_on) is set)
 ;   - the minimal REPL: fragment execution, /g run,
-;     /c recompile, /q quit. The full front end
+;     /c recompile, /q quit, /s Scheme front end
+;     (roadmap 158: SCIOVL4/SCIOVL5, selector 2).
+;     The full front end
 ;     (roadmap 142) lives in two further overlays
 ;     swapped in on demand through the swap stub
 ;     (swstub.z80, copied to capstk): SCIOVL2 holds
@@ -361,6 +363,8 @@ rp_cmd:
         jp      z, rp_front3
         cp      'p'
         jp      z, rp_front3
+        cp      's'
+        jp      z, rp_front4
 rp_what:
         ld      a, '?'
         call    C_CONOUT
@@ -427,9 +431,12 @@ rc_body:
 ; leaves the old body untouched.
 rp_front:
         xor     a
-        jr      rpf_go
+        db      001h                    ; ld bc, next 2 bytes
 rp_front3:
         ld      a, 1
+        db      001h
+rp_front4:
+        ld      a, 2
 rpf_go:
         ld      (SWB + 20), a           ; overlay selector
         ld      a, 1
@@ -545,13 +552,13 @@ cn_dn:
 ; frag_body: run one fragment (under invoke_hl).
 frag_body:
         call    frag_exec
-        ld      (frag_val), hl
-        ret
+        jr      fb_st
 
 ; run_body: run main (under invoke_hl), keeping the
 ; return value in (frag_val).
 run_body:
         call    runall_body
+fb_st:
         ld      (frag_val), hl
         ret
 
@@ -886,12 +893,8 @@ w_fail:
         scf
 w_leave:
         ld      (w_val), hl
-        jr      c, w_setcy
-        xor     a
-        jr      w_st
-w_setcy:
-        ld      a, 1
-w_st:
+        ld      a, 0
+        adc     a, a
         ld      (w_cy), a
         ld      hl, (w_ssp)
         ld      (saved_sp), hl
@@ -1059,8 +1062,8 @@ swb_name:
         ld      a, (SWB + 20)
         or      a
         ret     z
-        ld      a, '3'
-        ld      (name_ovl + 6), a       ; the name's digit
+        add     a, '2'                  ; selector 1 -> '3'
+        ld      (name_ovl + 6), a       ; (SCIOVL3), 2 -> '4'
         ret
 
 ; ---------------------------------------------------------------
