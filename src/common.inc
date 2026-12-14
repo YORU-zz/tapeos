@@ -193,3 +193,59 @@ SYS_GRF_POINT   equ     071h            ; HL = x, DE = y,
                                         ; set); carry = no
                                         ; plane / out of range.
                                         ; BC/DE/HL destroyed
+
+; ---------------------------------------------------------------
+; PSG / PCG layers (roadmap 250, spec 14): the third wave
+; of the system-call layer. The PSG layer (0x80-0x8F) owns
+; sound-chip register access, tone start and mute; the PCG
+; layer (0x90-0x9F) owns programmable-character pattern
+; definition and its geometry query. Numbers not listed
+; here are reserved for their layer (envelope/noise helpers
+; in 0x83-0x8F, multi-plane / readback definition in
+; 0x92-0x9F) and answer SYSCAP 2 until implemented.
+; SYSVER is 3 from this wave; a v2 kernel answers SYSCAP 2
+; for all of these. A machine without the hardware answers
+; the defined failure (carry set, A kept); SYSCAP still
+; reports the number present, as with 248's plane-less
+; MZ-80K form.
+; ---------------------------------------------------------------
+SYS_PSG_REG     equ     080h            ; A = register 0-13,
+                                        ; E = value; write one
+                                        ; PSG register.
+                                        ; carry = no PSG /
+                                        ; bad register.
+                                        ; A/BC/DE/HL preserved
+SYS_PSG_TONE    equ     081h            ; A = channel 0-2,
+                                        ; HL = tone period
+                                        ; (12 bit), E = volume
+                                        ; 0-15 (+16 = envelope).
+                                        ; Sets period, volume
+                                        ; and mixer tone enable
+                                        ; (noise off, other
+                                        ; channels kept).
+                                        ; carry = no PSG /
+                                        ; bad argument.
+                                        ; A/BC/DE/HL preserved
+SYS_PSG_MUTE    equ     082h            ; all channel volumes
+                                        ; to 0. -> A = 0.
+                                        ; carry = no PSG.
+                                        ; BC/DE/HL preserved
+SYS_PCG_DEF     equ     090h            ; A = character code,
+                                        ; HL = 8 pattern bytes
+                                        ; (row 0 first, bit7 =
+                                        ; leftmost). Mono
+                                        ; pattern; colour
+                                        ; planes all receive
+                                        ; it. carry = no PCG
+                                        ; definition path
+                                        ; (every current
+                                        ; build, spec 14.2).
+                                        ; A/BC/DE/HL preserved
+SYS_PCG_INFO    equ     091h            ; -> A = flags (bit0
+                                        ; PCG present, bit1
+                                        ; PCG_DEF available),
+                                        ; B = max code,
+                                        ; C = pattern height,
+                                        ; D = colour planes,
+                                        ; E = 0, carry clear.
+                                        ; HL preserved

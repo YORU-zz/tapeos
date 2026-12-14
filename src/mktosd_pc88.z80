@@ -3,4 +3,5 @@
 ; layout; the system area is copied verbatim).
 ; Assemble from the tapeos/ directory.
 
+MKTOSD_PC88     equ     1
         include "src/mktosd.z80"

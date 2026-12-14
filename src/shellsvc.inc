@@ -369,11 +369,16 @@ i_argadr:
 ;     GRF_POINT, implemented below. The rest of
 ;     0x60-0x6F / 0x72-0x7F is reserved for the layers
 ;     and is unimplemented for now.
+;   0x80-0x82: PSG layer (roadmap 250, spec 14):
+;     PSG_REG / PSG_TONE / PSG_MUTE, below.
+;   0x90/0x91: PCG layer (250): PCG_DEF / PCG_INFO,
+;     below. The rest of 0x83-0x8F / 0x92-0x9F is
+;     reserved and unimplemented for now.
 ;   0xF0 SYSCAP: A = number -> A = 1 present / 2 not
 ;     defined in this version, carry clear (0 = defined
 ;     but its backing absent occurs only on the MZ-80K
 ;     ROM form). BC/DE/HL preserved; Z reflects A == 0.
-;   0xF1 SYSVER: -> A = 2, carry clear. BC/DE/HL kept.
+;   0xF1 SYSVER: -> A = 3, carry clear. BC/DE/HL kept.
 ;   else: unimplemented - carry set, A and BC/DE/HL kept,
 ;     other flags kept (the i_stub convention, plus A).
 ; The MZ-80K body excludes this: its ROM owns 0008h and
@@ -396,25 +401,35 @@ syscall_entry:
         dec     hl
         ld      (hl), e                 ; stack return advanced
         cp      024h
-        jr      c, sys_iocs
+        jp      c, sys_iocs
         cp      040h
-        jr      c, sys_unimpl
+        jp      c, sys_unimpl
         cp      053h
-        jr      c, sys_svc
+        jp      c, sys_svc
         cp      SYS_DISP_GRAM
-        jr      z, sys_disp_gram
+        jp      z, sys_disp_gram
         cp      SYS_DISP_INFO
-        jr      z, sys_disp_info
+        jp      z, sys_disp_info
         cp      SYS_GRF_CLEAR
-        jr      z, sys_grf_clear
+        jp      z, sys_grf_clear
         cp      SYS_GRF_POINT
-        jr      z, sys_grf_point
+        jp      z, sys_grf_point
+        cp      SYS_PSG_REG
+        jp      z, sys_psg_reg
+        cp      SYS_PSG_TONE
+        jp      z, sys_psg_tone
+        cp      SYS_PSG_MUTE
+        jp      z, sys_psg_mute
+        cp      SYS_PCG_DEF
+        jp      z, sys_pcg_def
+        cp      SYS_PCG_INFO
+        jp      z, sys_pcg_info
         cp      SYS_SYSCAP
-        jr      z, sys_cap
+        jp      z, sys_cap
         cp      SYS_SYSVER
-        jr      nz, sys_unimpl
+        jp      nz, sys_unimpl
         pop     af
-        ld      a, 2                    ; SYSVER: version 2
+        ld      a, 3                    ; SYSVER: version 3
         or      a                       ; carry clear
         pop     de
         pop     hl
@@ -443,6 +458,16 @@ sys_cap:
         jr      z, sys_cap_yes
         cp      SYS_GRF_POINT
         jr      z, sys_cap_yes
+        cp      SYS_PSG_REG
+        jr      z, sys_cap_yes
+        cp      SYS_PSG_TONE
+        jr      z, sys_cap_yes
+        cp      SYS_PSG_MUTE
+        jr      z, sys_cap_yes
+        cp      SYS_PCG_DEF
+        jr      z, sys_cap_yes
+        cp      SYS_PCG_INFO
+        jr      z, sys_cap_yes
         cp      SYS_SYSCAP
         jr      z, sys_cap_yes
         cp      SYS_SYSVER
@@ -470,6 +495,21 @@ sys_grf_clear:
         jr      sys_go
 sys_grf_point:
         ld      hl, grf_point
+        jr      sys_go
+sys_psg_reg:
+        ld      hl, psg_reg
+        jr      sys_go
+sys_psg_tone:
+        ld      hl, psg_tone
+        jr      sys_go
+sys_psg_mute:
+        ld      hl, psg_mute
+        jr      sys_go
+sys_pcg_def:
+        ld      hl, pcg_def
+        jr      sys_go
+sys_pcg_info:
+        ld      hl, pcg_info
         jr      sys_go
 sys_iocs:
         ld      l, a
@@ -947,6 +987,198 @@ gpt_done:
         ret
 pc88_gpt_end:
         ENDIF
+
+; ---------------------------------------------------------------
+; PSG / PCG layers (roadmap 250, spec 14). The PSG layer
+; owns sound-chip access: raw register write, tone start
+; and mute. The PCG layer owns programmable-character
+; pattern definition and its geometry. Neither layer
+; calls the other, and neither touches display state
+; at all. Only the X1 carries both devices
+; in the current machine set (CAPSUM: X1 PSG/PCG yes;
+; PC-8801 unknown, MZ-80B/MZ-80K no PSG); the other
+; builds answer the defined failure for the operations
+; and a zero geometry from PCG_INFO. The MZ-80K form
+; lives in its IPL ROM (ipl_mz80k.z80): its PCG-8000 is
+; present but pattern definition and activation are
+; owned by the body kanji layer's staging allocator, so
+; the ROM form reports PCG_INFO present-without-DEF and
+; PCG_DEF is the defined failure there.
+; ---------------------------------------------------------------
+
+; psg_reg: SYS_PSG_REG. A = register 0-13, E = value.
+; -> A kept, carry clear; bad register / no PSG: carry
+; set, A kept. BC/DE/HL preserved.
+psg_reg:
+        IF      DEFINED TARGET_X1
+        cp      14
+        jr      nc, psg_bad
+        push    af
+        call    psg_w                   ; a = reg, e = value
+        pop     af
+        or      a                       ; carry clear
+        ret
+psg_bad:
+        scf
+        ret
+        ELSE
+        scf                             ; no PSG on this machine
+        ret
+        ENDIF
+
+; psg_tone: SYS_PSG_TONE. A = channel 0-2, HL = period
+; (12 bit), E = volume 0-15 (+16 = envelope). Writes the
+; period pair and volume, then enables tone and disables
+; noise for the channel in the mixer, keeping the other
+; channels' mixer bits (register 7 is read back first).
+; -> A kept, carry clear; bad argument / no PSG: carry
+; set, A kept. BC/DE/HL preserved. Not reentrant.
+psg_tone:
+        IF      DEFINED TARGET_X1
+        cp      3
+        jr      nc, psg_bad
+        push    af
+        ld      a, e
+        cp      32
+        jr      nc, pt_bad1
+        ld      a, h
+        cp      16
+        jr      nc, pt_bad1             ; period must be 12 bit
+        pop     af
+        ld      (pt_ch), a
+        push    af
+        push    bc
+        push    de
+        push    hl
+        add     a, a                    ; 2*ch
+        ld      e, l
+        call    psg_w                   ; period low
+        ld      a, h
+        and     00fh
+        ld      e, a
+        ld      a, (pt_ch)
+        add     a, a
+        inc     a                       ; 2*ch+1
+        call    psg_w                   ; period high
+        pop     hl
+        pop     de                      ; e = volume
+        push    de
+        push    hl
+        ld      a, (pt_ch)
+        add     a, 8                    ; volume register
+        call    psg_w
+        ; mixer: read reg 7, clear tone bit ch, set noise
+        ; bit ch+3, keep the rest
+        ld      a, 7
+        ld      bc, PSG_LATCH
+        out     (c), a
+        ld      bc, PSG_DATA
+        in      a, (c)
+        ld      e, a
+        ld      a, (pt_ch)
+        or      a
+        jr      z, pt_m1
+        ld      b, a
+        ld      a, 001h
+pt_ml:
+        add     a, a
+        djnz    pt_ml
+        jr      pt_m1b
+pt_m1:
+        ld      a, 001h
+pt_m1b:
+        cpl
+        and     e                       ; tone enable (active low)
+        ld      e, a
+        ld      a, (pt_ch)
+        or      a
+        jr      z, pt_m2
+        ld      b, a
+        ld      a, 008h
+pt_ml2:
+        add     a, a
+        djnz    pt_ml2
+        jr      pt_m2b
+pt_m2:
+        ld      a, 008h
+pt_m2b:
+        or      e                       ; noise disable
+        ld      e, a
+        ld      a, 7
+        call    psg_w
+        pop     hl
+        pop     de
+        pop     bc
+        pop     af
+        or      a                       ; carry clear
+        ret
+pt_bad1:
+        pop     af
+        scf
+        ret
+pt_ch:          db      0
+        ELSE
+        scf
+        ret
+        ENDIF
+
+; psg_mute: SYS_PSG_MUTE. Channel volumes 8/9/10 to 0.
+; -> A = 0, carry clear; no PSG: carry set, A kept.
+; BC/DE/HL preserved.
+psg_mute:
+        IF      DEFINED TARGET_X1
+        push    de
+        ld      e, 0
+        ld      a, 8
+        call    psg_w
+        ld      a, 9
+        call    psg_w
+        ld      a, 10
+        call    psg_w
+        pop     de
+        xor     a                       ; A = 0, carry clear
+        ret
+        ELSE
+        scf
+        ret
+        ENDIF
+
+; pcg_info: SYS_PCG_INFO. -> A = flags (bit0 present,
+; bit1 PCG_DEF available), B = max code, C = pattern
+; height, D = colour planes, E = 0, carry clear.
+; HL preserved.
+pcg_info:
+        IF      DEFINED TARGET_X1
+        ld      bc, 255 * 256 + 8
+        ld      de, 3 * 256
+        ld      a, 001h                 ; present, no DEF path
+        or      a
+        ret
+        ELSE
+        ld      bc, 0
+        ld      de, 0
+        xor     a
+        ret
+        ENDIF
+
+; pcg_def: SYS_PCG_DEF. A = code, HL = 8 pattern bytes.
+; Defined failure on every current build (carry set,
+; A kept): the classic X1 defines PCG only in raster
+; timing form (the code and row come from the cell and
+; font line the beam is scanning, so a definition must
+; fill the text plane and write in sync with the
+; raster, destroying the screen), and the turbo
+; definition window (screen-mode port 1fd0h bit5 plus
+; a sampled last cell) is not present on the classic
+; machine TapeOS targets - verified on the emulator,
+; where the window write does not land. A future
+; raster-timed writer (with screen save/restore) or a
+; turbo target can fill this number without changing
+; the contract. PCG_INFO reports the hardware present
+; with the DEF-available flag clear meanwhile.
+pcg_def:
+        scf
+        ret
         ENDIF
 
 ; ---------------------------------------------------------------

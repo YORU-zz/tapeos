@@ -14,7 +14,8 @@
 ;
 ;   1. Start with the boot disk inserted (the source).
 ;      MKTOSD reads the whole system area and the boot
-;      files into RAM staging (0x6000..0xC000; only the
+;      files into RAM staging (0x6000..0xD000 on the X1,
+;      0x6000..0xC000 on the PC-8801; only the
 ;      non-zero system records are packed, with a
 ;      32-bit bitmap). The source must look like a
 ;      two-stage boot disk: the stub's 'TGT' marker in
@@ -69,9 +70,18 @@ DIRBUF          equ     05800h
 IDXBUF          equ     05900h
 SECBUF          equ     05a00h
 STAGE           equ     06000h
+        IF      DEFINED MKTOSD_PC88
 STAGE_END       equ     0c000h  ; below the PC88 nucleus
-                                ; (0xc100) and the X1 EPOOL
-                                ; seat (0xd000)
+                                ; (0xc100)
+        ELSE
+STAGE_END       equ     0d000h  ; X1: below the EPOOL seat
+                                ; (0xd000). Raised from
+                                ; 0c000h in roadmap 250:
+                                ; TOSBODY growth pushed
+                                ; the staged set past
+                                ; 24 KB and MKTOSD itself
+                                ; no longer fit.
+        ENDIF
 NFILES          equ     6       ; TOSBODY SHELL + 4 optional
 
         org     04000h
@@ -181,7 +191,7 @@ mk_filp:
         ld      a, (mk_units)           ; units < 256 here
         add     a, h
         jp      c, mk_noroom
-        cp      0c0h                    ; STAGE_END page
+        cp      STAGE_END >> 8          ; STAGE_END page
         jp      c, mk_room
         jp      nz, mk_noroom
         ld      a, l

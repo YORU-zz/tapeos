@@ -21,6 +21,10 @@
 ;      DISP_INFO dimensions, DISP_GRAM on/off and bad
 ;      argument, GRF_CLEAR, GRF_POINT set/erase/range,
 ;      register keeping
+;   +12 PSG / PCG layers (roadmap 250): PCG_INFO
+;      geometry, PSG_TONE register readback, PSG_REG
+;      bad register, PSG_MUTE, PCG_DEF defined failure,
+;      register keeping
 ; The RAMDISK is re-initialised (64 blocks) and formatted;
 ; its previous contents are lost.
 ;
@@ -81,6 +85,11 @@ t5_fail:
         ld      a, 1
         ld      (STATUS + 11), a
 t6_fail:
+        call    t_psgpcg
+        jr      c, t7_fail
+        ld      a, 1
+        ld      (STATUS + 12), a
+t7_fail:
         xor     a
         ld      (cur_drv), a            ; back to FD
         ld      a, (STATUS + 5)
@@ -146,7 +155,7 @@ t_query:
         rst     008h
         db      SYS_SYSVER
         jp      c, fail
-        cp      2
+        cp      3
         jp      nz, fail
         call    chk_regs
         jp      c, fail
@@ -604,14 +613,138 @@ t_dispgrf:
         or      a
         ret
 
+
+; ---------------------------------------------------------------
+; t_psgpcg: PSG / PCG layers (roadmap 250, X1 form).
+; Leaves the PSG muted.
+; ---------------------------------------------------------------
+t_psgpcg:
+        ; PCG_INFO: flags 1 (present, no DEF path on the
+        ; classic machine), max 255, height 8, planes 3,
+        ; HL preserved
+        ld      hl, 05566h
+        rst     008h
+        db      SYS_PCG_INFO
+        jp      c, fail
+        cp      001h
+        jp      nz, fail
+        ld      a, b
+        cp      255
+        jp      nz, fail
+        ld      a, c
+        cp      8
+        jp      nz, fail
+        ld      a, d
+        cp      3
+        jp      nz, fail
+        ld      a, e
+        or      a
+        jp      nz, fail
+        ld      a, h
+        cp      055h
+        jp      nz, fail
+        ld      a, l
+        cp      066h
+        jp      nz, fail
+        ; PSG_TONE ch1 period 142 volume 9, registers kept;
+        ; read back regs 2/3/9 and the mixer tone bit
+        ld      bc, 01122h
+        ld      de, 00009h
+        ld      hl, 142
+        ld      a, 1
+        rst     008h
+        db      SYS_PSG_TONE
+        jp      c, fail
+        cp      1
+        jp      nz, fail
+        ld      a, b
+        cp      011h
+        jp      nz, fail
+        ld      a, c
+        cp      022h
+        jp      nz, fail
+        ld      a, 2
+        call    psg_rd
+        cp      142
+        jp      nz, fail
+        ld      a, 3
+        call    psg_rd
+        or      a
+        jp      nz, fail
+        ld      a, 9
+        call    psg_rd
+        cp      9
+        jp      nz, fail
+        ld      a, 7
+        call    psg_rd
+        and     002h                    ; tone B enable (low)
+        jp      nz, fail
+        ; PSG_REG bad register: carry, A kept
+        ld      e, 0
+        ld      a, 14
+        rst     008h
+        db      SYS_PSG_REG
+        jp      nc, fail
+        cp      14
+        jp      nz, fail
+        ; PSG_TONE bad channel: carry, A kept
+        ld      a, 3
+        rst     008h
+        db      SYS_PSG_TONE
+        jp      nc, fail
+        cp      3
+        jp      nz, fail
+        ; PSG_MUTE: A = 0, volume regs read back 0
+        rst     008h
+        db      SYS_PSG_MUTE
+        jp      c, fail
+        or      a
+        jp      nz, fail
+        ld      a, 9
+        call    psg_rd
+        or      a
+        jp      nz, fail
+        ; PCG_DEF: defined failure on the classic
+        ; machine (raster-timing form only), A kept
+        ld      bc, 01122h
+        ld      de, 03344h
+        ld      hl, pcg_pat
+        ld      a, 001h
+        rst     008h
+        db      SYS_PCG_DEF
+        jp      nc, fail
+        cp      001h
+        jp      nz, fail
+        ld      a, b
+        cp      011h
+        jp      nz, fail
+        ld      a, d
+        cp      033h
+        jp      nz, fail
+        or      a
+        ret
+
+; psg_rd: a = register -> a = value (latch 1c00h, data
+; 1b00h). Destroys bc.
+psg_rd:
+        ld      bc, 01c00h
+        out     (c), a
+        ld      bc, 01b00h
+        in      a, (c)
+        ret
+pcg_pat:        db      0ffh, 081h, 081h, 081h
+                db      081h, 081h, 081h, 081h
+
 msg_magic:      db      "SYST"
 msg_pass:       db      "SYSTST PASS", 13, 10, 0
 msg_fail:       db      "SYSTST FAIL", 13, 10, 0
 msg_c:          db      "C", 0
 msg_d:          db      "D", 0
 cap_yes:        db      002h, 023h, 040h, 042h, 052h, 060h, 061h
-                db      070h, 071h, 0f0h, 0f1h, 0ffh
+                db      070h, 071h, 080h, 081h, 082h, 090h, 091h
+                db      0f0h, 0f1h, 0ffh
 cap_unk:        db      024h, 03fh, 053h, 062h, 06fh, 072h, 07fh
+                db      083h, 08fh, 092h, 09fh
                 db      0efh, 0f2h, 0feh, 0ffh
 fname:          db      "SYSDAT    "
 sname:          db      "SYSTST    "
