@@ -237,6 +237,123 @@ def main():
         ld      hl, prim_table"""
     assert text.count(old_pa) == 1, "prim_apply not patched"
     text = text.replace(old_pa, new_pa)
+    # Roadmap 150: context separation.  Arena bounds become
+    # variables (ctx_*_base / ctx_*_end in the gate wrapper)
+    # so the frontend partition can live in host-supplied
+    # memory; the module partition keeps the historical
+    # addresses as its initial values.  tokbuf moves out of
+    # the image to the gate-stack bottom (0c500h), funding
+    # the context code; the private-stack budget is then
+    # 512 bytes (0c600h..0c800h).
+    for old, new in [
+            ("        ld      de, CONS_END",
+             "        ld      de, (ctx_cons_end)"),
+            ("        ld      de, ATOM_END",
+             "        ld      de, (ctx_atom_end)"),
+            ("        ld      de, STR_END",
+             "        ld      de, (ctx_str_end)"),
+            ("        ld      hl, CONS_BASE",
+             "        ld      hl, (ctx_cons_base)"),
+            ("        ld      hl, ATOM_BASE",
+             "        ld      hl, (ctx_atom_base)"),
+            ("        ld      hl, STR_BASE",
+             "        ld      hl, (ctx_str_base)")]:
+        assert text.count(old) == 1, "arena bound not patched: %s" % old
+        text = text.replace(old, new)
+    text, n = re.subn(r"^tokbuf:\s+ds\s+256\s*$",
+                      "tokbuf          equ     0c500h", text,
+                      flags=re.M)
+    assert n == 1, "tokbuf not relocated"
+    # Roadmap 150 funding (continued): the name-pointer
+    # tables (prim 98B, spec 52B) are dropped; scheme_init
+    # walks the packed NUL-terminated names in order and
+    # the contiguous sym_* variables.  Name order in the
+    # source is the table order (asserted by the session
+    # signatures: a mis-ordered walk binds wrong indices).
+    text, n = re.subn(r"^prim_name_ptrs:\n(?:\s+dw\s+.*\n)+",
+                      "", text, flags=re.M)
+    assert n == 1, "prim_name_ptrs not dropped"
+    text, n = re.subn(r"^spec_name_ptrs:\n(?:\s+dw\s+.*\n)+"
+                      r"spec_var_ptrs:\n(?:\s+dw\s+.*\n)+",
+                      "", text, flags=re.M)
+    assert n == 1, "spec tables not dropped"
+    for old, new in [
+            ("        ld      hl, spec_name_ptrs",
+             "        ld      hl, sn_quote"),
+            ("        ld      hl, spec_var_ptrs",
+             "        ld      hl, sym_quote"),
+            ("        ld      hl, prim_name_ptrs",
+             "        ld      hl, pn_cons"),
+            ("""si_spec:
+        push    bc
+        ld      hl, (init_np)
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a                    ; name string ptr
+        push    hl
+        call    strlen                  ; de = length
+        pop     hl
+        call    intern                  ; hl = symbol
+        ex      de, hl                  ; de = symbol
+        ld      hl, (init_vp)
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a                    ; var address
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      hl, (init_np)
+        inc     hl
+        inc     hl
+        ld      (init_np), hl
+        ld      hl, (init_vp)""",
+             """si_spec:
+        push    bc
+        ld      hl, (init_np)
+        push    hl
+        call    strlen                  ; de = length, hl at NUL
+        inc     hl
+        ld      (init_np), hl
+        pop     hl
+        call    intern                  ; hl = symbol
+        ex      de, hl                  ; de = symbol
+        ld      hl, (init_vp)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      hl, (init_vp)"""),
+            ("""si_prim:
+        push    bc
+        ld      hl, (init_np)
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a
+        push    hl
+        call    strlen
+        pop     hl
+        call    intern""",
+             """si_prim:
+        push    bc
+        ld      hl, (init_np)
+        push    hl
+        call    strlen
+        inc     hl
+        ld      (init_np), hl
+        pop     hl
+        call    intern"""),
+            ("""        call    bind_global
+        ld      hl, (init_np)
+        inc     hl
+        inc     hl
+        ld      (init_np), hl
+        ld      a, (init_i)""",
+             """        call    bind_global
+        ld      a, (init_i)""")]:
+        assert text.count(old) == 1, "name walk not patched: %s" % old[:40]
+        text = text.replace(old, new)
     for label, old, new in SHRINK:
         pat = r"^(%s:\s+ds\s+)%s\s*$" % (label, old)
         text, n = re.subn(pat, "\\g<1>" + new, text, flags=re.M)

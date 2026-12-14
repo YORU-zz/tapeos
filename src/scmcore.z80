@@ -197,10 +197,11 @@ E_RESULT        equ     0fdh
 E_CAP           equ     0feh
 E_MARK          equ     0ffh
 E_BIND          equ     0fah
+E_CTX           equ     0f9h
 
 ; ---- gate header ----
         db      "SC"                    ; +0 magic
-        db      4                       ; +2 gate version
+        db      5                       ; +2 gate version
 gate_err:
         db      0                       ; +3 last-error byte
         jp      gate_init               ; +4
@@ -227,6 +228,9 @@ gate_res_len:
         jp      gate_release            ; +50
         jp      gate_bind               ; +53 (gate v4, roadmap 149)
         jp      gate_unbind             ; +56
+        jp      gate_ctx_setup          ; +59 (gate v5, roadmap 150)
+        jp      gate_ctx_select         ; +62
+        jp      gate_ctx_info           ; +65
 
 ; ---- gate prologue / epilogue ----
 ; Every entry: clear the error byte, save the host's IX/IY on
@@ -298,6 +302,15 @@ gi_hb:
         call    gate_clrdesc
         call    gate_prolog
         call    scheme_init
+        ld      a, (ctx_id)
+        or      a
+        ld      a, 1
+        jr      z, gi_set0
+        ld      (ctx_init1), a
+        jr      gi_done
+gi_set0:
+        ld      (ctx_init0), a
+gi_done:
         ld      hl, 0
         jp      gate_epok
 
@@ -1211,6 +1224,200 @@ save_script_native:
 menu:
         ret
 
+; ---- gate_ctx_* (v5, roadmap 150): context separation ----
+; Two worlds share one evaluator.  Context 0 (module) is
+; the historical partition (cons 384 / atom 192 / string
+; 1024B at the fixed addresses).  Context 1 (frontend) is
+; a larger partition (cons 1536 / atom 384 / string
+; 2048B, 11264B total) in host-supplied contiguous memory:
+; the host owns the placement (host-neutral -- no SCI/TBI
+; assumption, a future JIT host can supply its own), the
+; core owns the layout inside it (cons, then atom, then
+; string).  A context is {genv, symtab, cons/atom/str
+; bump pointers, arena bounds, checkpoint}; switching is
+; save/restore of that variable set only -- the allocation
+; hot path reads the current bounds variables and is
+; otherwise untouched.  gate_init resets only the current
+; partition.  The frontend partition is initialised on
+; first selection.  Host-service bindings (v4) are global
+; registrations; bind the name in each context that calls
+; it.  This is also the explicit bulk-switch point of the
+; v2 study 13.19: a quiescent-point context exchange;
+; capacity failure (no partition supplied) is an honest
+; E_CTX, never a half-switch.
+; gate_ctx_setup: HL = frontend partition base (even,
+;   11264B).  Call while context 0 is current.  Does not
+;   switch.  HL = 0 on success.
+; gate_ctx_select: A = 0/1.  HL = selected id.
+; gate_ctx_info: HL = cons cells left, DE = atom objects
+;   left, BC = string bytes left (current context).
+gate_ctx_setup:
+        ld      (ctx_tmp), hl
+        xor     a
+        ld      (gate_err), a
+        call    gate_clrdesc
+        ld      a, (ctx_id)
+        or      a
+        jr      nz, gcx_bad
+        ld      hl, (ctx_tmp)
+        ld      a, h
+        or      l
+        jr      z, gcx_bad
+        ld      a, l
+        and     1
+        jr      nz, gcx_bad
+        ld      de, ctx_slots + 43      ; frontend bounds
+        ld      bc, 6144
+        call    gcx_pair                ; cons 1536 cells
+        ld      bc, 3072
+        call    gcx_pair                ; atom 384 objects
+        ld      bc, 2048
+        call    gcx_pair                ; string 2048B
+        xor     a
+        ld      (ctx_init1), a
+        ld      hl, 0
+        or      a
+        ret
+gcx_pair:                               ; HL=base BC=size DE=dst
+        ld      a, l
+        ld      (de), a
+        inc     de
+        ld      a, h
+        ld      (de), a
+        inc     de
+        add     hl, bc
+        ld      a, l
+        ld      (de), a
+        inc     de
+        ld      a, h
+        ld      (de), a
+        inc     de
+        ret
+gcx_bad:
+        ld      a, E_CTX
+        ld      (gate_err), a
+        scf
+        ret
+gate_ctx_select:
+        ld      (ctx_tmp), a
+        xor     a
+        ld      (gate_err), a
+        call    gate_clrdesc
+        ld      a, (ctx_tmp)
+        cp      2
+        jr      nc, gcx_bad
+        ld      hl, ctx_id
+        cp      (hl)
+        jr      z, gcx_same
+        or      a
+        jr      z, gcx_go
+        ld      hl, (ctx_slots + 43)     ; frontend set up?
+        ld      a, h
+        or      l
+        jr      z, gcx_bad
+gcx_go:
+        call    ctx_save
+        ld      a, (ctx_tmp)
+        ld      (ctx_id), a
+        call    ctx_load
+        ld      a, (ctx_tmp)
+        or      a
+        ld      a, (ctx_init0)
+        jr      z, gcx_initq
+        ld      a, (ctx_init1)
+gcx_initq:
+        or      a
+        jr      nz, gcx_same
+        call    gate_prolog
+        xor     a
+        ld      (ck_valid), a
+        call    scheme_init
+        ld      a, (ctx_tmp)
+        or      a
+        ld      a, 1
+        jr      z, gcx_set0
+        ld      (ctx_init1), a
+        jr      gcx_done
+gcx_set0:
+        ld      (ctx_init0), a
+gcx_done:
+        ld      a, (ctx_tmp)
+        ld      l, a
+        ld      h, 0
+        jp      gate_epok
+gcx_same:
+        ld      a, (ctx_tmp)
+        ld      l, a
+        ld      h, 0
+        or      a
+        ret
+ctx_slot:                               ; A=id -> HL=slot
+        or      a
+        ld      hl, ctx_slots
+        ret     z
+        ld      hl, ctx_slots + 33
+        ret
+ctx_save:
+        ld      a, (ctx_id)
+        call    ctx_slot
+        ex      de, hl
+        ld      hl, cons_ptr
+        ld      bc, 10
+        ldir
+        ld      hl, ctx_cons_base
+        ld      bc, 12
+        ldir
+        ld      hl, ck_cons
+        ld      bc, 11
+        ldir
+        ret
+ctx_load:
+        ld      a, (ctx_id)
+        call    ctx_slot
+        ld      de, cons_ptr
+        ld      bc, 10
+        ldir
+        ld      de, ctx_cons_base
+        ld      bc, 12
+        ldir
+        ld      de, ck_cons
+        ld      bc, 11
+        ldir
+        ret
+gate_ctx_info:
+        xor     a
+        ld      (gate_err), a
+        call    gate_clrdesc
+        ld      hl, (ctx_str_end)
+        ld      de, (str_ptr)
+        or      a
+        sbc     hl, de
+        ld      b, h
+        ld      c, l                     ; BC = string left
+        ld      hl, (ctx_atom_end)
+        ld      de, (atom_ptr)
+        or      a
+        sbc     hl, de
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        ex      de, hl                   ; DE = atom left
+        ld      hl, (ctx_cons_end)
+        push    de
+        ld      de, (cons_ptr)
+        or      a
+        sbc     hl, de
+        pop     de
+        srl     h
+        rr      l
+        srl     h
+        rr      l                         ; HL = cons left
+        or      a
+        ret
+
 ; ---- gate work area ----
 gate_text:      ds      2
 gate_result:    ds      2
@@ -1252,6 +1459,17 @@ hb_tmp3:        ds      1
 hb_argv:        ds      8
 hb_table:       ds      120             ; 6 slots x 20
 hb_strbuf:      ds      128             ; 4 x 32
+ctx_id:         db      0
+ctx_init0:      db      0
+ctx_init1:      db      0
+ctx_tmp:        db      0
+ctx_cons_base:  dw      CONS_BASE
+ctx_cons_end:   dw      CONS_END
+ctx_atom_base:  dw      ATOM_BASE
+ctx_atom_end:   dw      ATOM_END
+ctx_str_base:   dw      STR_BASE
+ctx_str_end:    dw      STR_END
+ctx_slots:      ds      66              ; 2 x 33-byte slots
 
 ; ---- the core itself (generated embedded variant) ----
         include "../build/scmcore-gen.inc"
