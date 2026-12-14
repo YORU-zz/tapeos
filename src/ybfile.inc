@@ -1744,18 +1744,16 @@ scm_probe:
         call    find_entry
         jr      c, scp_ret
         ld      de, 10
-        add     hl, de
-        ld      a, (hl)
+        add     hl, de                  ; entry +10: start
+        ld      e, (hl)                 ; record, +12: size
         inc     hl
-        ld      h, (hl)
-        ld      l, a
-        ld      (scm_start), hl
+        ld      d, (hl)
         inc     hl
-        ld      a, (hl)
+        ld      (scm_start), de
+        ld      e, (hl)
         inc     hl
-        ld      h, (hl)
-        ld      l, a
-        ld      (scm_units), hl
+        ld      d, (hl)
+        ld      (scm_units), de         ; byte size
         ld      a, 1
         ld      (scm_avail), a
         ld      (scm_src), a
@@ -1820,12 +1818,31 @@ sce_load:
         ld      a, (scm_src)
         cp      2
         jr      z, sce_hub
-        ; TOSD: 36 records from (scm_start) to 9000h
+        ; TOSD: ceil(size/256) records from (scm_start)
+        ; to 9000h, capped at the cons arena (37 records).
+        ; (Roadmap 154: this was a fixed 36 records, which
+        ; silently truncated the 87/105-era 9,319-byte image;
+        ; the gate v3 image is smaller again, but the loader
+        ; now follows the directory size like the others.)
+        ld      hl, (scm_units)
+        ld      a, h
+        or      l
+        jp      z, sce_fail             ; size 0: no core
+        ld      a, l
+        or      a
+        jr      z, sce_rc
+        inc     h
+sce_rc: ld      a, h
+        cp      38
+        jr      c, sce_rk
+        ld      a, 37
+sce_rk: ld      (sce_recs), a
         ld      hl, (scm_start)
         ld      (ld_rec), hl
         ld      de, 09000h
         ld      (sce_dst), de
-        ld      b, 36
+        ld      a, (sce_recs)
+        ld      b, a
 sce_tl: push    bc
         ld      de, (ld_rec)
         ld      hl, iobuf
@@ -1953,6 +1970,7 @@ sce_fail:
         scf
         ret
 sce_dst: dw 0
+sce_recs: db 0
 sce_left: dw 0
 ; sce_pool: A = 1 if overwriting the 09000h occupant
 ; would destroy a different recognised module/pool

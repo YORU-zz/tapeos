@@ -1,4 +1,4 @@
-#!/usr/bin/env -S python3
+#!/usr/bin/env python3
 """Generate the embedded-build variant of the Tiny Scheme core
 (build/scmcore-gen.inc) from src/tscore.inc.
 
@@ -16,11 +16,25 @@ is never modified, so TSLOAD stays byte-identical:
      plain unbound-variable error (E_UNBOUND), the honest
      Scheme answer.  PRIM_COUNT drops 67 -> 49.
   2. Three loader-only data areas shrink to stubs (their only
-     users are the removed primitives; the bodies stay in the
-     file as dead code and still assemble): ftab (the tape
-     file table), infobuf, linebuf.
+     users are the removed primitives): ftab (the tape file
+     table), infobuf, linebuf.
+  3. Dead regions are stripped (roadmap 154): the bodies of
+     the 18 removed primitives, the machinery only they used
+     (tape scan / script save / STAGE block editor), the
+     standalone menu strings and variables only they touched.
+     The DEAD label set comes from the reachability analysis
+     of roadmap 196 (1,471 bytes at the 9,305-byte image),
+     which funded the gate v3 extension.  The generator
+     refuses to strip if any kept line -- or the scmcore.z80
+     gate wrapper beside the input -- still references a
+     stripped label, or if a kept region could fall through
+     into a stripped one, so a stale DEAD entry fails the
+     build instead of silently breaking the core.  TSLOAD
+     and TSCM assemble the unmodified source and keep every
+     body; SCMCORE2 (roadmap L5) is where the removed
+     procedures are meant to live again.
 
-usage: mkscmcore <src/tscore.inc> <build/scmcore-gen.inc>
+usage: mkscmcore.py <src/tscore.inc> <build/scmcore-gen.inc>
 """
 import re
 import sys
@@ -39,6 +53,120 @@ SHRINK = [
     ("infobuf", r"36", "2"),
     ("linebuf", r"128", "2"),
 ]
+
+# Labels whose regions are unreachable in the embedded build
+# (roadmap 196 reachability analysis; see docstring point 3).
+DEAD = {
+    "pts_l", "p_blocksplice", "p_blockfind", "bls_l",
+    "bs_fit", "p_blockset", "p_blockls", "bs_fwd",
+    "bf_l", "p_boot", "p_scriptsave", "msg_sel",
+    "pss_go", "msg_title", "bs_bk", "bs_cp",
+    "bs_fw", "msg_menu", "p_blockref", "bs_copy",
+    "p_scriptsavecur", "p_tapescan", "pn_scriptsavecur", "rsrc_l",
+    "msg_nofiles", "pn_blockls", "p_boolp", "p_write",
+    "p_display", "pn_blocksplice", "str_script16", "str_tsload",
+    "msg_err", "msg_loaderr", "p_readline", "pn_scriptsave",
+    "pn_scripttext", "cadddr_hl", "pn_blockfind", "pn_blockset",
+    "pn_scriptlen", "p_scripttext", "pn_blockref", "pn_exitmenu",
+    "pn_readline", "pn_tapescan", "rnd_tick_inc", "bs_len",
+    "p_readkey", "pn_readkey", "pn_display", "pn_newline",
+    "p_exitmenu", "bf_hit", "bf_none", "bls_hit",
+    "bls_none", "p_clear", "p_newline", "p_scriptlen",
+    "pn_clear", "pn_write", "psc_rec", "pss_rec",
+    "pts_done", "str_script", "bs_big", "pn_boot",
+    "bool_of", "sig_menu", "throw_tape", "is_fixnum",
+    "psc_err", "pss_err", "run_source", "bs_a",
+    "bs_b", "bs_cnt", "bs_d", "bs_dst",
+    "bs_idx", "bs_il", "bs_n", "bs_nn",
+    "bs_s", "bs_src", "cur_proc", "ftab",
+    "ftab_ptr", "infobuf", "linebuf", "loader_size",
+    "scr_len", "scr_new_len", "scr_new_ptr", "stage_ptr",
+    "tp_cksum", "ts_acc", "ts_cur", "ts_f1",
+    "ts_f2", "ts_name", "bs_byt", "cpd_started",
+    "cur_attr", "cur_x", "cur_y", "lt_pair",
+    "nfiles", "save_err", "tp_byte", "tp_shadow",
+    "tp_zcnt", "ts_i", "want_idx",
+}
+
+LABEL_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*):")
+
+
+def code_of(line):
+    """Line with comment and string/char literals removed."""
+    code = line.split(";")[0]
+    code = re.sub(r'"[^"]*"', '""', code)
+    code = re.sub(r"'[^']*'", "''", code)
+    return code
+
+
+def strip_dead(lines, wrapper_path):
+    """Remove the DEAD label regions, with safety asserts."""
+    starts = []
+    for i, ln in enumerate(lines):
+        m = LABEL_RE.match(ln)
+        if m:
+            starts.append((i, m.group(1)))
+    names = [n for _, n in starts]
+    for d in DEAD:
+        assert names.count(d) == 1, "DEAD label %s: %d defs" % (
+            d, names.count(d))
+    regions = []          # (label or None, [lines])
+    first = starts[0][0]
+    if first:
+        regions.append((None, lines[:first]))
+    for j, (i, name) in enumerate(starts):
+        end = starts[j + 1][0] if j + 1 < len(starts) \
+            else len(lines)
+        regions.append((name, lines[i:end]))
+    # fallthrough guard: a kept region must not be able to
+    # run on into a stripped region.
+    for j in range(len(regions) - 1):
+        name, body = regions[j]
+        nxt = regions[j + 1][0]
+        if name in DEAD or nxt not in DEAD:
+            continue
+        codes = []
+        for ln in body:
+            c = code_of(ln).strip()
+            c = re.sub(r"^[A-Za-z_][A-Za-z0-9_]*:\s*", "", c)
+            if c:
+                codes.append(c)
+        if codes and all(re.match(r"^(db|dw|ds)\b", c)
+                         for c in codes):
+            continue                      # pure data
+        last = codes[-1] if codes else ""
+        assert re.match(r"^(jp\s+\S+|jr\s+\S+|ret)$", last) \
+            and not re.match(
+                r"^(jp|jr)\s+(nz|z|nc|c|po|pe|p|m),", last), \
+            "kept region %s may fall through into dead %s" % (
+                name, nxt)
+    kept = []
+    for name, body in regions:
+        if name not in DEAD:
+            kept.extend(body)
+        else:
+            # Zero-size equ definitions that happen to sit
+            # inside a dead region (SPEC_COUNT follows the
+            # dead run_source) are rescued; an equ whose
+            # value names a dead label would fail assembly
+            # loudly, which is the desired stale-DEAD alarm.
+            for ln in body:
+                if re.match(r"^[A-Za-z_]\w*\s+equ\b", ln):
+                    kept.append(ln)
+    # reference guard: nothing kept (or in the gate wrapper)
+    # may still name a stripped label.
+    texts = ["\n".join(code_of(ln) for ln in kept)]
+    try:
+        with open(wrapper_path) as f:
+            texts.append("\n".join(
+                code_of(ln) for ln in f.read().splitlines()))
+    except OSError:
+        pass
+    for d in DEAD:
+        for t in texts:
+            assert not re.search(r"\b%s\b" % re.escape(d), t), \
+                "dead label %s still referenced" % d
+    return kept
 
 
 def filter_table(lines, start_label, prefix):
@@ -94,16 +222,22 @@ def main():
         pat = r"^(%s:\s+ds\s+)%s\s*$" % (label, old)
         text, n = re.subn(pat, "\\g<1>" + new, text, flags=re.M)
         assert n == 1, "shrink for %s not applied" % label
+    import os
+    wrapper = os.path.join(os.path.dirname(sys.argv[1]),
+                           "scmcore.z80")
+    lines = strip_dead(text.splitlines(), wrapper)
+    text = "\n".join(lines) + "\n"
 
     with open(sys.argv[2], "w") as f:
-        f.write("; GENERATED by tools/mkscmcore from "
+        f.write("; GENERATED by tools/mkscmcore.py from "
                 "src/tscore.inc -- do not edit.\n")
         f.write("; Embedded build: 49 primitives (18 standalone-"
                 "only removed), loader data areas shrunk.\n")
         f.write(text)
     print("mkscmcore: 67 -> %d primitives (%d excluded), "
-          "PRIM_COUNT=49, data areas shrunk" % (
-              len(kept_names), len(drop_names)))
+          "PRIM_COUNT=49, data areas shrunk, %d dead regions "
+          "stripped" % (len(kept_names), len(drop_names),
+                        len(DEAD)))
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 ; scmcore.z80 - Tiny Scheme embedded core (SCMCORE),
-; roadmap id 61.
+; roadmap id 61; gate v3 by roadmap 154.
 ; ---------------------------------------------------------------
 ; The Tiny Scheme core (src/tscore.inc, shared with the
 ; standalone TSLOAD build) packaged as a TOSD file that the
@@ -13,8 +13,9 @@
 ; (tools/mkscmcore.py): the primitive table holds the 49
 ; computation primitives -- the standalone program's console /
 ; tape / script / block-editor primitives are absent, so their
-; names are simply unbound here -- and the loader-only data
-; areas are shrunk to stubs.
+; names are simply unbound here -- the loader-only data areas
+; are shrunk to stubs, and the unreachable bodies are stripped
+; (roadmap 154, funded by the roadmap 196 measurement).
 ;
 ; Memory map (fixed; the host program must stay below
 ; SCMBASE when it uses Scheme -- the language drivers enforce
@@ -32,51 +33,124 @@
 ; No GC (same as TSLOAD): arenas are bump-allocated and reset
 ; by gate_init, which the host runtime calls once at program
 ; start.  Definitions persist across gate calls for the whole
-; program run.
+; program run.  gate_mark/gate_release (v3) add one explicit
+; checkpoint the host can rewind to; see below.
 ;
 ; Gate header (at SCMBASE):
-;   +0  "SC" magic          +2  gate version (2)
+;   +0  "SC" magic          +2  gate version (3)
 ;   +3  last-error byte     +4  JP gate_init
 ;   +7  JP gate_eval        +10 JP gate_call
 ;   +13 JP gate_eval_print  +16 conout vector (host-writable)
-;   +18 reserved (6 bytes, zero)
+;   +18 result descriptor: dw bytes address, dw length
+;   +22 reserved (2 bytes, zero)
 ;   +24 9000H pool header (roadmap 105, spec 2.13):
 ;       "SCMC" ID, +28 destructive-load flag (the loader
 ;       sets it when this load overwrote a different
 ;       recognised pool occupant; the image carries 0),
 ;       +29 pool header version (1), +30 reserved (2)
-;   +32 gate code
-; Version 2 (roadmap 87) appends gate_eval_print and the
-; conout vector after the version 1 entries; version 1
-; hosts call the fixed +4/+7/+10 offsets and check only
-; the magic, so they are unaffected.  A host that wants
-; printed output stores its one-character output routine
-; (A = char, the IOCS CONOUT entry is the intended value)
-; at +16 after loading; the file image carries 0 there
-; (silent).  gate_init does not clear the vector.
-; gate_init: no args.  Resets the Scheme world.  Carry set +
-;   error byte on failure.
+;   +32 JP gate_eval_str    +35 JP gate_eval_fill
+;   +38 JP gate_call_typed  +41 JP gate_call_typed_str
+;   +44 JP gate_call_typed_fill
+;   +47 JP gate_mark        +50 JP gate_release
+;   +53 gate code
+; Version 2 (roadmap 87) appended gate_eval_print and the
+; conout vector after the version 1 entries.  Version 3
+; (roadmap 154; the brief's "version 2" predates 87, so the
+; number moved) appends the string / typed-argument / fill /
+; checkpoint entries after the pool header and gives the old
+; reserved words at +18 to the result descriptor.  Every
+; earlier offset is unchanged: version 1/2 hosts call the
+; fixed +4/+7/+10/+13 offsets and check only the magic (the
+; shell L command checks version >= 2), so they are
+; unaffected.  A host that wants the v3 entries checks the
+; version byte >= 3 first -- on an older core those offsets
+; are code, not entries.  A host that wants printed output
+; stores its one-character output routine (A = char, the
+; IOCS CONOUT entry is the intended value) at +16 after
+; loading; the file image carries 0 there (silent).
+; gate_init does not clear the vector.
+;
+; Entries (all: carry set + error byte on failure, HL = 0
+; is not promised on failure -- read the error byte):
+; gate_init: no args.  Resets the Scheme world, clears the
+;   result descriptor and any checkpoint.
 ; gate_eval: HL = NUL-terminated Scheme text.  Evaluates all
 ;   top-level forms in order; HL = last value converted to a
-;   host int; carry set + error byte on failure.
+;   host int.
 ; gate_eval_print: like gate_eval, but each top-level
 ;   form's value is printed (write mode) followed by CRLF
 ;   through the conout vector, and HL returns 0.  This is
 ;   the shell L command's REPL entry: definitions, lists
 ;   and strings print as themselves instead of failing
 ;   the host-int conversion.
+; gate_eval_str: like gate_eval, but the last value must be
+;   a Scheme string.  HL = its length and the result
+;   descriptor (+18 address, +20 length) points at the
+;   bytes IN PLACE in the string arena (zero copy, S1 of
+;   the order/31 study): bump allocation never moves a
+;   string, so the address stays valid across later gate
+;   calls until a gate_release rewinds past it, gate_init,
+;   or (reinit).  The bytes are not NUL-terminated and may
+;   contain NULs; use the length.  A non-string result is
+;   E_RESULT.  The descriptor is cleared at the start of
+;   every gate entry, so it is meaningful only right after
+;   a successful string-returning call.
+; gate_eval_fill: HL = text, DE = host buffer, BC = buffer
+;   capacity in elements.  The last value must be a proper
+;   list of int-convertible elements (fixnum / #t / #f /
+;   nil, the gate_convert rules); the elements are written
+;   to the buffer as int16 values and HL = the element
+;   count.  Validation (proper list, element types) runs
+;   before any store, and capacity is checked before the
+;   write pass, so on error the buffer is untouched:
+;   E_RESULT for a non-list / improper tail / bad element,
+;   E_CAP when the list is longer than the capacity.
 ; gate_call: HL = NUL-terminated procedure name, DE = argv,
 ;   BC = argc.  argv holds the int arguments in REVERSE
 ;   order (argv[0] is the last argument) -- the order the
 ;   hosts' argument slots already lie on their stacks, so
 ;   they pass a pointer into the slots with no copying.
-;   HL = result converted; carry set + error byte on
-;   failure.
+;   HL = result converted.
+; gate_call_typed / _str / _fill: like gate_call, but argv
+;   holds 4-byte typed entries in the same reverse order:
+;   dw tag, dw value.  Tag 0 = host int (range-checked as
+;   in gate_call), tag 1 = pointer to a NUL-terminated host
+;   string, copied into the string arena as a Scheme
+;   string argument.  Any other tag is E_TYPE.  The three
+;   forms differ only in result conversion: int, string
+;   (descriptor + HL = length, as gate_eval_str), and fill
+;   (IX = host buffer, IY = capacity in elements, HL =
+;   count, as gate_eval_fill).  IX/IY are read before the
+;   gate saves the host's, so the preservation promise
+;   below still holds.
+; gate_mark: no args.  Records one checkpoint: the three
+;   arena bump pointers plus the global environment and
+;   symbol table heads.  A second mark replaces the first.
+;   HL = 0.
+; gate_release: no args.  Rewinds the arenas and the two
+;   heads to the checkpoint, discarding everything
+;   allocated since the mark -- temporary strings, lists
+;   and also any define / interned symbol made since (the
+;   checkpoint discipline is the host's: mark before a
+;   streaming step, release after it, keep persistent
+;   definitions outside the marked region).  Mutations of
+;   pre-mark objects (set-car!, set!) are NOT undone.
+;   The checkpoint stays valid, so release can repeat each
+;   iteration.  Releasing with no checkpoint, or after the
+;   world was reset under it ((reinit) detected by the
+;   bump pointers having fallen below the checkpoint), is
+;   E_MARK.  HL = 0.  The host must re-mark after a
+;   (reinit) rather than rely on that detection.  This is
+;   an explicit checkpoint, not
+;   a GC: it coexists with the future auto-GC (151) as the
+;   host-driven reclaim for streaming work.
 ; Error byte: 0 = OK; 1..10 = the core's E_* codes;
 ;   0FCh = a host int outside the fixnum range -16384..16383
-;   (E_RANGE); 0FDh = the Scheme result is not convertible to
-;   a host int (E_RESULT).  0FBh (core not loaded) is reported
-;   by the host libraries, never by the gate.
+;   (E_RANGE); 0FDh = the Scheme result is not convertible
+;   as requested (E_RESULT); 0FEh = fill capacity exceeded
+;   (E_CAP); 0FFh = release with no live checkpoint
+;   (E_MARK).  0FBh (core not loaded) is reported by the
+;   host libraries, never by the gate.
 ; Value conversion (see scheme-call.md for the full rules):
 ;   host int -> fixnum (range-checked, never wrapped);
 ;   fixnum -> host int (exact); #t -> 1; #f -> 0; nil -> 0;
@@ -119,10 +193,12 @@ E_FORM          equ     10
 E_NOLOAD        equ     0fbh
 E_RANGE         equ     0fch
 E_RESULT        equ     0fdh
+E_CAP           equ     0feh
+E_MARK          equ     0ffh
 
 ; ---- gate header ----
         db      "SC"                    ; +0 magic
-        db      2                       ; +2 gate version
+        db      3                       ; +2 gate version
 gate_err:
         db      0                       ; +3 last-error byte
         jp      gate_init               ; +4
@@ -131,11 +207,22 @@ gate_err:
         jp      gate_eval_print         ; +13 (gate v2)
 gate_conout:
         dw      0                       ; +16 conout vector
-        ds      6, 0                    ; +18 reserved
+gate_res_addr:
+        dw      0                       ; +18 result bytes addr
+gate_res_len:
+        dw      0                       ; +20 result length
+        ds      2, 0                    ; +22 reserved
         db      "SCMC"                  ; +24 pool ID
         db      0                       ; +28 destructive flag
         db      1                       ; +29 pool header ver.
         ds      2, 0                    ; +30 reserved
+        jp      gate_eval_str           ; +32 (gate v3)
+        jp      gate_eval_fill          ; +35
+        jp      gate_call_typed         ; +38
+        jp      gate_call_typed_str     ; +41
+        jp      gate_call_typed_fill    ; +44
+        jp      gate_mark               ; +47
+        jp      gate_release            ; +50
 
 ; ---- gate prologue / epilogue ----
 ; Every entry: clear the error byte, save the host's IX/IY on
@@ -184,17 +271,42 @@ gate_fail:                              ; A = gate error code
         ld      (gate_err), a
         jr      gate_epierr
 
+; gate_clrdesc: clear the result descriptor (host side of
+; the prologue; clobbers HL).
+gate_clrdesc:
+        ld      hl, 0
+        ld      (gate_res_addr), hl
+        ld      (gate_res_len), hl
+        ret
+
 ; ---- gate_init ----
 gate_init:
         xor     a
         ld      (gate_err), a
+        ld      (ck_valid), a
+        call    gate_clrdesc
         call    gate_prolog
         call    scheme_init
         ld      hl, 0
         jp      gate_epok
 
-; ---- gate_eval / gate_eval_print ----
+; ---- gate_eval family ----
+; gate_mode: 0 int result, 1 string result, 2 fill result.
+; gate_print: 1 = print each top-level value (eval_print).
 gate_eval:
+        xor     a
+        ld      (gate_mode), a
+        jr      gev_pr0
+gate_eval_str:
+        ld      a, 1
+        ld      (gate_mode), a
+        jr      gev_pr0
+gate_eval_fill:
+        ld      (gate_buf), de          ; DE = buffer
+        ld      (gate_cap), bc          ; BC = capacity
+        ld      a, 2
+        ld      (gate_mode), a
+gev_pr0:
         xor     a
         jr      gev_go
 gate_eval_print:
@@ -204,6 +316,7 @@ gev_go:
         xor     a
         ld      (gate_err), a
         ld      (gate_text), hl
+        call    gate_clrdesc
         call    gate_prolog
         ld      hl, (gate_text)
         push    hl
@@ -239,16 +352,40 @@ gev_conv:
         ld      hl, (gate_result)
         jp      gate_convert
 
-; ---- gate_call ----
+; ---- gate_call family ----
+; gate_typed: 0 = plain int argv, 1 = typed 4-byte entries.
 gate_call:
+        xor     a
+        ld      (gate_typed), a
+        ld      (gate_mode), a
+        jr      gc_go
+gate_call_typed:
+        xor     a
+        ld      (gate_mode), a
+        jr      gc_typed
+gate_call_typed_str:
+        ld      a, 1
+        ld      (gate_mode), a
+        jr      gc_typed
+gate_call_typed_fill:
+        ld      (gate_buf), ix          ; IX = buffer
+        ld      (gate_cap), iy          ; IY = capacity
+        ld      a, 2
+        ld      (gate_mode), a
+gc_typed:
+        ld      a, 1
+        ld      (gate_typed), a
+gc_go:
         xor     a
         ld      (gate_err), a
         ld      (gate_name), hl
         ld      (gate_argv), de
         ld      (gate_argc), bc
+        call    gate_clrdesc
+        ld      a, (gate_mode)
+        ld      a, (gate_typed)
         call    gate_prolog
-        ; at most 8 int arguments (the host libraries'
-        ; argv buffer); more is an arity error
+        ; at most 8 arguments; more is an arity error
         ld      hl, (gate_argc)
         ld      a, h
         or      a
@@ -261,27 +398,64 @@ gc_many:
         jp      err_throw
 gc_bld0:
         ; Build the argument list.  The hosts pass their
-        ; own argument slots as they lie on the stack:
-        ; argv[0] is the LAST argument, argv[argc-1] the
-        ; first.  Consing them in array order therefore
-        ; builds the list in source order.
+        ; arguments in reverse order (argv[0] is the LAST
+        ; argument, argv[argc-1] the first -- the order the
+        ; plain form's stack slots already lie in).
+        ; Consing them in array order therefore builds the
+        ; list in source order.
         ld      hl, 0
         ld      (gate_list), hl
         ld      (gate_idx), hl
 gc_bld:
+        ld      a, (gate_mode)
+        ld      a, (gate_typed)
         ld      hl, (gate_idx)
         ld      de, (gate_argc)
         or      a
         sbc     hl, de
         jr      nc, gc_form             ; idx == argc: done
         ld      hl, (gate_idx)
-        add     hl, hl
+        add     hl, hl                  ; 2 * idx
+        ld      a, (gate_typed)
+        or      a
+        jr      z, gc_ptr
+        add     hl, hl                  ; 4 * idx (typed)
+gc_ptr:
         ld      de, (gate_argv)
         add     hl, de                  ; HL = &argv[idx]
+        xor     a
+        ld      (gate_tag), a
+        ld      a, (gate_typed)
+        or      a
+        jr      z, gc_val
+        ld      a, (hl)                 ; tag low byte
+        ld      (gate_tag), a
+        inc     hl
+        ld      a, (hl)                 ; tag high byte
+        or      a
+        jr      nz, gc_badtag
+        inc     hl
+gc_val:
         ld      e, (hl)
         inc     hl
         ld      d, (hl)
-        ex      de, hl                  ; HL = raw host int
+        ex      de, hl                  ; HL = raw value word
+        ld      a, (gate_tag)
+        or      a
+        jr      z, gc_int
+        cp      1
+        jr      nz, gc_badtag
+        ; string argument: copy the host's NUL-terminated
+        ; bytes into the string arena
+        push    hl
+        call    strlen                  ; DE = length
+        pop     hl
+        call    make_string             ; HL = string value
+        jr      gc_cons
+gc_badtag:
+        ld      a, E_TYPE
+        jp      gate_fail
+gc_int:
         push    hl
         ld      de, 16384
         add     hl, de                  ; in range iff bit15 = 0
@@ -289,6 +463,7 @@ gc_bld:
         jr      nz, gc_range
         pop     hl
         call    fix_from_int            ; exact for in-range
+gc_cons:
         ld      de, (gate_list)
         call    mk_cons
         ld      (gate_list), hl
@@ -301,6 +476,7 @@ gc_range:
         ld      a, E_RANGE
         jp      gate_fail
 gc_form:
+        ld      a, 0a1h
         ld      hl, (gate_name)
         push    hl
         call    strlen                  ; DE = length
@@ -308,12 +484,32 @@ gc_form:
         call    intern                  ; HL = symbol
         ld      de, (gate_list)
         call    mk_cons                 ; HL = (name . args)
+        ld      a, 0a2h
         ld      de, (genv)
         call    eval
+        ld      a, 0a3h
         ; fall into gate_convert
 
-; ---- result conversion: HL = Scheme value -> host int ----
+; ---- result conversion: HL = Scheme value ----
+; gate_mode selects int (0), string descriptor (1) or
+; int16 fill (2).
 gate_convert:
+        ld      (gate_result), hl
+        ld      a, (gate_mode)
+        ld      a, (gate_mode)
+        cp      1
+        jr      z, gcv_str
+        cp      2
+        jr      z, gcv_fill
+        ld      hl, (gate_result)
+        call    gcv_elem                ; HL = host int
+        jp      gate_epok
+
+; gcv_elem: HL = value -> HL = host int (fixnum exact,
+; #t = 1, #f = 0, nil = 0); anything else is E_RESULT.
+; Shared by the int result and the fill elements.
+gcv_elem:
+        ld      (gate_elem), hl
         call    val_type                ; A = value class
         cp      1
         jr      z, gcv_fix              ; fixnum
@@ -324,19 +520,164 @@ gate_convert:
         ld      a, E_RESULT
         jp      gate_fail
 gcv_fix:
-        call    fix_decode
-        jp      gate_epok
+        ld      hl, (gate_elem)
+        jp      fix_decode
 gcv_bool:
+        ld      hl, (gate_elem)
         ld      a, l
         cp      4                       ; #t = 0004h
         ld      hl, 0
         jr      nz, gcv_ok
         inc     hl
 gcv_ok:
-        jp      gate_epok
+        ret
 gcv_nil:
         ld      hl, 0
+        ret
+
+; string result: descriptor = arena address + length,
+; HL = length (zero copy; see the header notes).
+gcv_str:
+        ld      hl, (gate_result)
+        call    val_type
+        cp      5                       ; string
+        jr      nz, gcv_bad
+        ld      hl, (gate_result)
+        call    str_obj_addr            ; HL = bytes address
+        ld      (gate_res_addr), hl
+        ld      hl, (gate_result)
+        call    str_obj_len             ; HL = length
+        ld      (gate_res_len), hl
         jp      gate_epok
+gcv_bad:
+        ld      a, E_RESULT
+        jp      gate_fail
+
+; fill result: validate the whole list first (proper list,
+; int-convertible elements), then capacity, then write --
+; the host buffer is untouched on any error.
+gcv_fill:
+        ld      hl, 0
+        ld      (gate_cnt), hl
+        ld      hl, (gate_result)
+        ld      (gate_cur), hl
+gfl_vl:
+        ld      hl, (gate_cur)
+        ld      a, h
+        or      l
+        jr      z, gfl_cap              ; nil: validated
+        call    val_type
+        cp      3                       ; cons
+        jr      nz, gcv_bad
+        ld      hl, (gate_cur)
+        call    car_hl
+        ld      (gate_elem), hl
+        call    gcv_elem                ; type check only
+        ld      hl, (gate_cnt)
+        inc     hl
+        ld      (gate_cnt), hl
+        ld      hl, (gate_cur)
+        call    cdr_hl
+        ld      (gate_cur), hl
+        jr      gfl_vl
+gfl_cap:
+        ld      hl, (gate_cnt)
+        ld      de, (gate_cap)
+        or      a
+        sbc     hl, de
+        jr      c, gfl_wr               ; count < capacity
+        jr      z, gfl_wr               ; count == capacity
+        ld      a, E_CAP
+        jp      gate_fail
+gfl_wr:
+        ld      hl, (gate_buf)
+        ld      (gate_dst), hl
+        ld      hl, (gate_result)
+        ld      (gate_cur), hl
+gfl_wl:
+        ld      hl, (gate_cur)
+        ld      a, h
+        or      l
+        jr      z, gfl_done
+        call    car_hl
+        ld      (gate_elem), hl
+        call    gcv_elem                ; HL = host int
+        ex      de, hl
+        ld      hl, (gate_dst)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      (gate_dst), hl
+        ld      hl, (gate_cur)
+        call    cdr_hl
+        ld      (gate_cur), hl
+        jr      gfl_wl
+gfl_done:
+        ld      hl, (gate_cnt)
+        jp      gate_epok
+
+; ---- gate_mark / gate_release (checkpoint) ----
+gate_mark:
+        xor     a
+        ld      (gate_err), a
+        call    gate_clrdesc
+        call    gate_prolog
+        ld      hl, (cons_ptr)
+        ld      (ck_cons), hl
+        ld      hl, (atom_ptr)
+        ld      (ck_atom), hl
+        ld      hl, (str_ptr)
+        ld      (ck_str), hl
+        ld      hl, (genv)
+        ld      (ck_genv), hl
+        ld      hl, (symtab)
+        ld      (ck_symtab), hl
+        ld      a, 1
+        ld      (ck_valid), a
+        ld      hl, 0
+        jp      gate_epok
+
+gate_release:
+        xor     a
+        ld      (gate_err), a
+        call    gate_clrdesc
+        call    gate_prolog
+        ld      a, (ck_valid)
+        or      a
+        jr      z, grl_bad
+        ; the bump pointers must not have fallen below the
+        ; checkpoint (a (reinit) under a live mark)
+        ld      hl, (cons_ptr)
+        ld      de, (ck_cons)
+        or      a
+        sbc     hl, de
+        jr      c, grl_bad
+        ld      hl, (atom_ptr)
+        ld      de, (ck_atom)
+        or      a
+        sbc     hl, de
+        jr      c, grl_bad
+        ld      hl, (str_ptr)
+        ld      de, (ck_str)
+        or      a
+        sbc     hl, de
+        jr      c, grl_bad
+        ld      hl, (ck_cons)
+        ld      (cons_ptr), hl
+        ld      hl, (ck_atom)
+        ld      (atom_ptr), hl
+        ld      hl, (ck_str)
+        ld      (str_ptr), hl
+        ld      hl, (ck_genv)
+        ld      (genv), hl
+        ld      hl, (ck_symtab)
+        ld      (symtab), hl
+        ld      hl, 0
+        jp      gate_epok
+grl_bad:
+        ld      a, E_MARK
+        jp      gate_fail
 
 ; ---- console output through the host's conout vector ----
 ; The core's printer (print_val) writes through con_putc.
@@ -408,7 +749,22 @@ gate_argv:      ds      2
 gate_argc:      ds      2
 gate_idx:       ds      2
 gate_list:      ds      2
+gate_buf:       ds      2
+gate_cap:       ds      2
+gate_cur:       ds      2
+gate_cnt:       ds      2
+gate_dst:       ds      2
+gate_elem:      ds      2
 gate_print:     ds      1
+gate_mode:      ds      1
+gate_typed:     ds      1
+gate_tag:       ds      1
+ck_cons:        ds      2
+ck_atom:        ds      2
+ck_str:         ds      2
+ck_genv:        ds      2
+ck_symtab:      ds      2
+ck_valid:       ds      1
 
 ; ---- the core itself (generated embedded variant) ----
         include "../build/scmcore-gen.inc"

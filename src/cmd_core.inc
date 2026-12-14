@@ -242,7 +242,7 @@ scm_eval:
         call    C_HEXOUT
         jp      C_CRLF
 
-; scm_ensure: make a gate-v2 SCMCORE resident at 09000h.
+; scm_ensure: make a gate-v2+ SCMCORE resident at 09000h.
 ; Carry set (with a message shown) when unavailable.
 scm_ensure:
         call    scm_check
