@@ -76,3 +76,4 @@
 | 2026-12-15 17:11 JST | B | asa2yoru | 2 | FSMOD frame: IOCS template offsets moved by nucleus slimming (shell 5982->5970, 4800 6566->6554); template bytes unchanged in shape |
 | 2026-12-15 17:46 JST | B | asa2yoru | 11 | FS1 ver.1 consumer follow-up (queue q-20261215-104504-257): FS2UTL utility overlay ENUM/RENAME/REBUILD, service table v6 entries 28-30, RST 08H 5CH-5EH, SYSVER 6, DIR/DEL/REN/COPY/REBUILD/FSUTIL/F/TSCM/FILER/tostools ver.1 consumers |
 | 2026-12-15 JST | B | asa2yoru | 1 | FS1 ver.1 consumer follow-up: 4800 monitor carries the front inline, F ENUM listing growth moves its IOCS template offset 6554 -> 6828; JP-run hash refreshed surgically. |
+| 2026-12-15 JST | B | asa2yoru | 4 | FS1 ver.1 consumer follow-up: FS2FMT renamed to FS2UTL (SIZE/HASH lines renamed, hash refreshed) and new FSUTIL program SIZE/HASH lines added; stale local build/fs2fmt.bin had masked the missing rename in the first contract run (CI caught it). |

@@ -97,7 +97,8 @@ SIZE build/diff.bin 10240
 SIZE build/patch.bin 10240
 SIZE build/rcs.bin 10240
 SIZE build/fs2mod.bin 3968
-SIZE build/fs2fmt.bin 3968
+SIZE build/fs2utl.bin 3968
+SIZE build/fsutil.bin 10240
 SIZE build/fsmven.bin 1632
 SIZE build/fsmven-test.bin 1632
 SIZE build/fsmtst.bin 3968
@@ -147,7 +148,8 @@ HASH 913d37e259b12d4afec576cadff9a6ae7310cf61dd92bcb42a20a8978b83b13c build/syst
 HASH 33494923bb7493f429fdcabab598fceb1ce168ceb60663af61d2a210da4eca1d build/gwdrv.bin
 HASH c3fd4201c59aa0731501823d80d72199fce13cc985b5def8c214dfb7422056d7 build/gwtst.bin
 HASH 981e733f9976ba2b2f4409f36ebdc4b9d1a5330a01ad2746e01b077818171dc5 build/fs2mod.bin
-HASH 677237ef76ec22d63918e7ca51f1c27f5fad55108a5755e24bc559a74c3f9620 build/fs2fmt.bin
+HASH 54341fe9946f005b95a22dbc03f32f791b726b5e2f853c6e6631398edbf02089 build/fs2utl.bin
+HASH 1630ab72e3a03b1e24bfa0b470f4b8d8436232d6b8ec9cb152c2c1c924dd6e98 build/fsutil.bin
 HASH 144beb6dc74b94d44f76b5beeb929488be183afcafb3df37b62181f59bc50926 build/fs2tst.bin
 HASH ca5d8cedc7d9910444280726179d8d326376bcc543eb0c83dd65d55e9863ec0a build/fsmven.bin
 HASH 503b1cf718e69686940edc17637ae965a2e711344c26ebfa0543eb0be0ea97df build/fsmven-test.bin
