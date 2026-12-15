@@ -1,0 +1,1589 @@
+#!/usr/bin/env python3
+"""minixfs - create and edit Minix filesystem volumes.
+
+Minimal host-side tool for the minix-fs format the MNXMOD
+FSMOD module (format ID 5) reads on-machine, so a minix disk
+can be made, inspected and cross-checked on the host.
+Supported: minix v1 (magic 0x137F = 14-char names, 0x138F =
+30-char names; 32-byte inodes, 16-bit zone pointers x9 =
+7 direct + single + double indirect), v2 (0x2468 = 14-char,
+0x2478 = 30-char; 64-byte inodes, 32-bit zone pointers x10
+= 7 direct + single + double + triple indirect) and v3
+(0x4D5A; 64-byte inodes, 32-bit inode numbers in directory
+entries, 60-char names, blocksize field in the superblock;
+only blocksize 1024 is accepted).  Note the v2 magic/name
+length pairing is the one mkfs.minix/fsck.minix use:
+0x2468 is the 14-char form and 0x2478 the 30-char form.
+
+Blocks are 1024 bytes.  create writes log_zone_size 0
+(zone = block) only; reading and writing images with
+log_zone_size > 0 (zone = 1024 << log_zone_size bytes) is
+supported.  Media are D88 2D (1280 records = 320 blocks,
+fd_type 0x00), D88 2HD (2464 guest records = 616 blocks,
+fd_type 0x20, guest sectors 1..16 of each 26-sector unit,
+as in tools/fatfs) and raw images (size a multiple of
+1024).  A .d88 name forces D88 parsing; otherwise a
+structurally exact D88 header/track table wins and anything
+else of 1024-multiple size is raw.
+
+create writes the mkfs.minix initial state: zero boot
+block, superblock, inode/zone bitmaps (bit 0 set, padding
+bits set), inode table, root inode 1 (mode 040755, . and
+.. entries).  The default inode count is mkfs.minix's
+(blocks/3 rounded up to whole inode-table blocks);
+--inodes N is rounded up the same way.  Defaults are
+-2 with 30-char names; -3 names are fixed at 60 chars, so
+--namelen with -3 is refused.  --raw makes a raw image of
+320 blocks (616 with --2hd); --blocks N overrides the raw
+size.  Record 32 (the TOSD descriptor record) is not
+erased: in minix it falls inside the bitmap/inode-table/
+data area depending on layout, and create leaves it zero
+or inode-table zeros, never a "TOSD" descriptor, so MINFO
+does not mistake the disk for a TOSD volume.  (Later file
+data could in principle land there starting with "TOSD";
+that is inherent to the foreign format.)
+
+Names keep their case and are handled as UTF-8 byte
+strings subject to the name-length byte limit.  Paths are
+/-separated, a leading / is optional, and . / .. resolve.
+put replaces an existing regular file in place (hard links
+see the new content), places the host basename inside the
+directory when PATH names an existing directory or is
+omitted (root), stamps the host mtime and mode 0100644.
+del removes a file (nlinks decremented, zones and inode
+freed at zero) or an empty directory.  link makes a hard
+link to a non-directory.  An image that is not a sound
+minix volume is refused and never rewritten; writes go
+through a temporary file + rename (atomic save).
+
+usage:
+  minixfs create <image> [--force] [-1|-2|-3]
+                 [--namelen 14|30] [--2hd] [--raw]
+                 [--inodes N] [--blocks N]
+  minixfs info   <image>
+  minixfs dir    <image> [path] [-r]
+  minixfs get    <image> <path> [outfile|-]
+  minixfs put    <image> <hostfile> [path]
+  minixfs mkdir  <image> <path>
+  minixfs link   <image> <existing> <newpath>
+  minixfs del    <image> <path>
+  minixfs check  <image>
+
+check verifies superblock consistency, bitmaps against
+actual use (inodes and zones), and the directory tree
+(cycles, . / .. targets, duplicate names, nlinks counted
+from entries, double-allocated and out-of-range zones,
+size against zone pointers).  Problems print FAIL lines
+and exit 1; a clean volume prints a summary and exits 0.
+"""
+import os
+import struct
+import sys
+import tempfile
+import time
+
+D88_HEADER_SIZE = 0x2B0
+REC = 256
+BLOCK = 1024
+MAGICS = {
+    0x137F: (1, 14),
+    0x138F: (1, 30),
+    0x2468: (2, 14),
+    0x2478: (2, 30),
+    0x4D5A: (3, 60),
+}
+MAGIC_FOR = {(1, 14): 0x137F, (1, 30): 0x138F,
+             (2, 14): 0x2468, (2, 30): 0x2478,
+             (3, 60): 0x4D5A}
+TYPE_NAMES = {
+    0o010000: "fifo", 0o020000: "char", 0o040000: "dir",
+    0o060000: "block", 0o100000: "file", 0o120000: "link",
+    0o140000: "socket",
+}
+
+
+class BadImage(Exception):
+    pass
+
+
+def fmt_time(mtime):
+    try:
+        return time.strftime("%Y-%m-%d %H:%M:%S",
+                             time.localtime(mtime))
+    except (OverflowError, OSError, ValueError):
+        return "@%d" % mtime
+
+
+def split_path(path):
+    return [p for p in path.split("/") if p]
+
+
+def name_bytes(part, namelen):
+    b = part.encode("utf-8", "surrogateescape")
+    if not b or b in (b".", b"..") or b"/" in b or b"\x00" in b:
+        raise SystemExit("bad name %r" % part)
+    if len(b) > namelen:
+        raise SystemExit(
+            "name %r is %d bytes, limit is %d"
+            % (part, len(b), namelen))
+    return b
+
+
+def display_name(b):
+    return b.decode("utf-8", "replace")
+
+
+class Volume:
+    """A minix volume over a D88 or raw image (bytearray;
+    D88 record -> offset map, raw None)."""
+
+    def __init__(self, img, offs, kind, nblocks):
+        self.img = img
+        self.offs = offs
+        self.kind = kind            # "D88 2D" / "D88 2HD" / "raw"
+        self.nblocks = nblocks
+        self.sb_problems = []
+        self.parse_superblock()
+        self.load_bitmaps()
+
+    # -- block I/O ---------------------------------------------
+    def read_block(self, blk):
+        if not (0 <= blk < self.nblocks):
+            raise BadImage("block %d out of range (0..%d)"
+                           % (blk, self.nblocks - 1))
+        if self.offs is None:
+            return bytearray(self.img[blk * BLOCK:
+                                      (blk + 1) * BLOCK])
+        out = bytearray()
+        for i in range(4):
+            o = self.offs[blk * 4 + i]
+            out += self.img[o:o + REC]
+        return out
+
+    def write_block(self, blk, data):
+        assert len(data) == BLOCK
+        if self.offs is None:
+            self.img[blk * BLOCK:(blk + 1) * BLOCK] = data
+            return
+        for i in range(4):
+            o = self.offs[blk * 4 + i]
+            self.img[o:o + REC] = data[i * REC:(i + 1) * REC]
+
+    def read_zone(self, zone):
+        base = zone << self.log_zone_size
+        out = bytearray()
+        for i in range(1 << self.log_zone_size):
+            out += self.read_block(base + i)
+        return out
+
+    def write_zone(self, zone, data):
+        assert len(data) == self.zone_size
+        base = zone << self.log_zone_size
+        for i in range(1 << self.log_zone_size):
+            self.write_block(base + i,
+                             data[i * BLOCK:(i + 1) * BLOCK])
+
+    # -- superblock ----------------------------------------------
+    def parse_superblock(self):
+        if self.nblocks < 3:
+            raise BadImage("image has %d blocks, too small "
+                           "for minix" % self.nblocks)
+        sb = self.read_block(1)
+        magic3 = struct.unpack_from("<H", sb, 24)[0]
+        magic12 = struct.unpack_from("<H", sb, 16)[0]
+        if magic3 == 0x4D5A:
+            self.version, self.namelen = 3, 60
+            self.magic = magic3
+            self.ninodes = struct.unpack_from("<I", sb, 0)[0]
+            self.imap_blocks = struct.unpack_from("<H", sb, 6)[0]
+            self.zmap_blocks = struct.unpack_from("<H", sb, 8)[0]
+            self.firstdatazone = struct.unpack_from(
+                "<H", sb, 10)[0]
+            self.log_zone_size = struct.unpack_from(
+                "<H", sb, 12)[0]
+            self.max_size = struct.unpack_from("<I", sb, 16)[0]
+            self.nzones = struct.unpack_from("<I", sb, 20)[0]
+            self.state = None
+            self.blocksize = struct.unpack_from("<H", sb, 28)[0]
+            if self.blocksize != BLOCK:
+                raise BadImage(
+                    "minix v3 blocksize %d, only 1024 is "
+                    "supported" % self.blocksize)
+        elif magic12 in MAGICS:
+            self.version, self.namelen = MAGICS[magic12]
+            self.magic = magic12
+            self.ninodes = struct.unpack_from("<H", sb, 0)[0]
+            self.imap_blocks = struct.unpack_from("<H", sb, 4)[0]
+            self.zmap_blocks = struct.unpack_from("<H", sb, 6)[0]
+            self.firstdatazone = struct.unpack_from(
+                "<H", sb, 8)[0]
+            self.log_zone_size = struct.unpack_from(
+                "<H", sb, 10)[0]
+            self.max_size = struct.unpack_from("<I", sb, 12)[0]
+            self.state = struct.unpack_from("<H", sb, 18)[0]
+            self.blocksize = BLOCK
+            if self.version == 1:
+                self.nzones = struct.unpack_from("<H", sb, 2)[0]
+            else:
+                self.nzones = struct.unpack_from("<I", sb, 20)[0]
+        else:
+            raise BadImage(
+                "no minix magic in superblock (0x%04x at +16, "
+                "0x%04x at +24); not a minix volume"
+                % (magic12, magic3))
+        self.isize = 32 if self.version == 1 else 64
+        self.ptrsize = 2 if self.version == 1 else 4
+        self.nptrs = 9 if self.version == 1 else 10
+        self.levels = 2 if self.version == 1 else 3
+        self.ptrs_per_block = BLOCK // self.ptrsize
+        self.dirent_size = 64 if self.version == 3 \
+            else 2 + self.namelen
+        self.itable_start = 2 + self.imap_blocks \
+            + self.zmap_blocks
+        self.itable_blocks = (self.ninodes * self.isize
+                              + BLOCK - 1) // BLOCK
+        probs = []
+        if self.log_zone_size > 10:
+            probs.append("log_zone_size %d out of range"
+                         % self.log_zone_size)
+            self.log_zone_size = 0
+        self.zone_size = BLOCK << self.log_zone_size
+        if self.ninodes < 1:
+            probs.append("ninodes is %d" % self.ninodes)
+        if self.imap_blocks < 1 or self.zmap_blocks < 1:
+            probs.append("imap/zmap blocks %d/%d"
+                         % (self.imap_blocks, self.zmap_blocks))
+        meta_blocks = self.itable_start + self.itable_blocks
+        if meta_blocks > self.nblocks:
+            probs.append("metadata ends at block %d, image "
+                         "has %d blocks"
+                         % (meta_blocks, self.nblocks))
+        if self.nzones <= self.firstdatazone:
+            probs.append("nzones %d <= firstdatazone %d"
+                         % (self.nzones, self.firstdatazone))
+        if (self.nzones << self.log_zone_size) > self.nblocks:
+            probs.append("nzones %d (log_zone_size %d) exceeds "
+                         "%d blocks in image"
+                         % (self.nzones, self.log_zone_size,
+                            self.nblocks))
+        if self.log_zone_size == 0:
+            if self.firstdatazone != meta_blocks:
+                probs.append(
+                    "firstdatazone %d, metadata layout says %d"
+                    % (self.firstdatazone, meta_blocks))
+        else:
+            first_blk = self.firstdatazone << self.log_zone_size
+            if not (meta_blocks <= first_blk
+                    < meta_blocks + (1 << self.log_zone_size)):
+                probs.append(
+                    "firstdatazone %d (block %d), metadata "
+                    "ends at block %d"
+                    % (self.firstdatazone, first_blk,
+                       meta_blocks))
+        if self.imap_blocks * BLOCK * 8 <= self.ninodes:
+            probs.append("inode bitmap too small for %d inodes"
+                         % self.ninodes)
+        if self.zmap_blocks * BLOCK * 8 <= \
+                self.nzones - self.firstdatazone:
+            probs.append("zone bitmap too small for %d zones"
+                         % (self.nzones - self.firstdatazone))
+        self.sb_problems = probs
+
+    def require_sound(self, path):
+        if self.sb_problems:
+            raise SystemExit(
+                "%s: unsound minix superblock, refusing "
+                "(run check): %s"
+                % (path, "; ".join(self.sb_problems[:4])))
+        root = self.read_inode(1)
+        if root["mode"] & 0o170000 != 0o040000:
+            raise SystemExit(
+                "%s: root inode mode 0%o is not a directory, "
+                "refusing" % (path, root["mode"]))
+
+    # -- bitmaps ---------------------------------------------------
+    def load_bitmaps(self):
+        self.imap = bytearray()
+        for i in range(self.imap_blocks):
+            blk = 2 + i
+            self.imap += self.read_block(blk) \
+                if blk < self.nblocks else bytes(BLOCK)
+        self.zmap = bytearray()
+        for i in range(self.zmap_blocks):
+            blk = 2 + self.imap_blocks + i
+            self.zmap += self.read_block(blk) \
+                if blk < self.nblocks else bytes(BLOCK)
+
+    def sync_bitmaps(self):
+        for i in range(self.imap_blocks):
+            self.write_block(2 + i,
+                             self.imap[i * BLOCK:(i + 1) * BLOCK])
+        for i in range(self.zmap_blocks):
+            self.write_block(2 + self.imap_blocks + i,
+                             self.zmap[i * BLOCK:(i + 1) * BLOCK])
+
+    @staticmethod
+    def bit(bitmap, n):
+        return (bitmap[n // 8] >> (n % 8)) & 1
+
+    @staticmethod
+    def set_bit(bitmap, n, val):
+        if val:
+            bitmap[n // 8] |= 1 << (n % 8)
+        else:
+            bitmap[n // 8] &= ~(1 << (n % 8))
+
+    def inode_used(self, ino):
+        return self.bit(self.imap, ino)
+
+    def zone_used(self, zone):
+        return self.bit(self.zmap,
+                        zone - self.firstdatazone + 1)
+
+    def free_inodes(self):
+        return sum(1 for i in range(1, self.ninodes + 1)
+                   if not self.inode_used(i))
+
+    def free_zones(self):
+        return sum(1 for z in range(self.firstdatazone,
+                                     self.nzones)
+                   if not self.zone_used(z))
+
+    def alloc_inode(self):
+        for ino in range(1, self.ninodes + 1):
+            if not self.inode_used(ino):
+                self.set_bit(self.imap, ino, 1)
+                self.write_inode(ino, self.blank_inode())
+                return ino
+        raise SystemExit("out of inodes (%d)" % self.ninodes)
+
+    def free_inode(self, ino):
+        self.write_inode(ino, self.blank_inode())
+        self.set_bit(self.imap, ino, 0)
+
+    def alloc_zone(self):
+        for zone in range(self.firstdatazone, self.nzones):
+            if not self.zone_used(zone):
+                self.set_bit(self.zmap,
+                             zone - self.firstdatazone + 1, 1)
+                self.write_zone(zone, bytes(self.zone_size))
+                return zone
+        raise SystemExit("disk full (no free zones; image "
+                         "unchanged)")
+
+    def free_zone(self, zone):
+        if self.firstdatazone <= zone < self.nzones:
+            self.set_bit(self.zmap,
+                         zone - self.firstdatazone + 1, 0)
+
+    # -- inodes ------------------------------------------------------
+    def blank_inode(self):
+        return {"mode": 0, "uid": 0, "gid": 0, "size": 0,
+                "atime": 0, "mtime": 0, "ctime": 0,
+                "nlinks": 0, "zones": [0] * self.nptrs}
+
+    def read_inode(self, ino):
+        if not (1 <= ino <= self.ninodes):
+            raise BadImage("inode %d out of range (1..%d)"
+                           % (ino, self.ninodes))
+        off = (ino - 1) * self.isize
+        blk = self.itable_start + off // BLOCK
+        raw = self.read_block(blk)[off % BLOCK:
+                                   off % BLOCK + self.isize]
+        if self.version == 1:
+            mode, uid, size, mtime = struct.unpack_from(
+                "<HHII", raw, 0)
+            zones = list(struct.unpack_from("<9H", raw, 14))
+            return {"mode": mode, "uid": uid, "gid": raw[12],
+                    "size": size, "atime": mtime,
+                    "mtime": mtime, "ctime": mtime,
+                    "nlinks": raw[13], "zones": zones}
+        mode, nlinks, uid, gid, size, atime, mtime, ctime = \
+            struct.unpack_from("<HHHHIIII", raw, 0)
+        zones = list(struct.unpack_from("<10I", raw, 24))
+        return {"mode": mode, "uid": uid, "gid": gid,
+                "size": size, "atime": atime, "mtime": mtime,
+                "ctime": ctime, "nlinks": nlinks,
+                "zones": zones}
+
+    def write_inode(self, ino, node):
+        off = (ino - 1) * self.isize
+        blk = self.itable_start + off // BLOCK
+        data = self.read_block(blk)
+        raw = bytearray(self.isize)
+        if self.version == 1:
+            struct.pack_into("<HHII", raw, 0, node["mode"],
+                             node["uid"] & 0xFFFF, node["size"],
+                             node["mtime"] & 0xFFFFFFFF)
+            raw[12] = node["gid"] & 0xFF
+            raw[13] = node["nlinks"] & 0xFF
+            struct.pack_into("<9H", raw, 14, *node["zones"])
+        else:
+            struct.pack_into(
+                "<HHHHIIII", raw, 0, node["mode"],
+                node["nlinks"] & 0xFFFF, node["uid"] & 0xFFFF,
+                node["gid"] & 0xFFFF, node["size"],
+                node["atime"] & 0xFFFFFFFF,
+                node["mtime"] & 0xFFFFFFFF,
+                node["ctime"] & 0xFFFFFFFF)
+            struct.pack_into("<10I", raw, 24, *node["zones"])
+        data[off % BLOCK:off % BLOCK + self.isize] = raw
+        self.write_block(blk, data)
+
+    # -- zone tree -----------------------------------------------------
+    def ptr_fmt(self):
+        return "<H" if self.ptrsize == 2 else "<I"
+
+    def read_indirect(self, zone):
+        raw = self.read_block(zone << self.log_zone_size)
+        return list(struct.unpack(
+            "<%d%s" % (self.ptrs_per_block,
+                       "H" if self.ptrsize == 2 else "I"), raw))
+
+    def write_indirect(self, zone, ptrs):
+        raw = struct.pack(
+            "<%d%s" % (self.ptrs_per_block,
+                       "H" if self.ptrsize == 2 else "I"), *ptrs)
+        data = bytearray(self.zone_size)
+        data[:BLOCK] = raw
+        self.write_zone(zone, bytes(data))
+
+    def zone_ok(self, zone):
+        return self.firstdatazone <= zone < self.nzones
+
+    def tree(self, node, label, problems):
+        """Walk an inode's zone pointers.  Returns
+        (data, indirect): data maps logical zone index to
+        physical zone, indirect is a list of (zone, base,
+        span) for indirect blocks.  Corruption is appended
+        to problems (a list) or raised as SystemExit when
+        problems is None."""
+        data = {}
+        indirect = []
+        seen_indirect = set()
+
+        def complain(msg):
+            if problems is None:
+                raise SystemExit("%s: %s" % (label, msg))
+            problems.append("%s: %s" % (label, msg))
+
+        def walk(ptrs, level, base):
+            span = self.ptrs_per_block ** level
+            for i, zone in enumerate(ptrs):
+                if zone == 0:
+                    continue
+                logical = base + i * span
+                if not self.zone_ok(zone):
+                    complain("zone %d out of range (%d..%d)"
+                             % (zone, self.firstdatazone,
+                                self.nzones - 1))
+                    continue
+                if level == 0:
+                    data[logical] = zone
+                    continue
+                indirect.append((zone, logical, span))
+                if zone in seen_indirect:
+                    complain("indirect zone %d referenced "
+                             "twice (cycle)" % zone)
+                    continue
+                seen_indirect.add(zone)
+                walk(self.read_indirect(zone), level - 1,
+                     logical)
+
+        walk(node["zones"][:7], 0, 0)
+        base = 7
+        for level in range(1, self.levels + 1):
+            walk([node["zones"][6 + level]], level, base)
+            base += self.ptrs_per_block ** level
+        return data, indirect
+
+    def capacity_zones(self):
+        return 7 + sum(self.ptrs_per_block ** level
+                       for level in range(1, self.levels + 1))
+
+    def free_tree(self, node, label):
+        data, indirect = self.tree(node, label, [])
+        for zone in list(data.values()) + \
+                [z for z, _b, _s in indirect]:
+            self.free_zone(zone)
+        node["zones"] = [0] * self.nptrs
+
+    def set_zone_ptr(self, node, logical, zone):
+        """Point logical zone index at zone, allocating
+        indirect blocks on the path as needed.  The caller
+        writes the inode back."""
+        if logical < 7:
+            node["zones"][logical] = zone
+            return
+        rest = logical - 7
+        for level in range(1, self.levels + 1):
+            span = self.ptrs_per_block ** level
+            if rest < span:
+                break
+            rest -= span
+        else:
+            raise SystemExit("file too large for minix v%d "
+                             "zone tree" % self.version)
+        slot = 6 + level
+        if node["zones"][slot] == 0:
+            node["zones"][slot] = self.alloc_zone()
+        cur = node["zones"][slot]
+        for depth in range(level, 0, -1):
+            sub_span = self.ptrs_per_block ** (depth - 1)
+            idx = rest // sub_span
+            rest %= sub_span
+            ptrs = self.read_indirect(cur)
+            if depth == 1:
+                ptrs[idx] = zone
+                self.write_indirect(cur, ptrs)
+            else:
+                if ptrs[idx] == 0:
+                    ptrs[idx] = self.alloc_zone()
+                    self.write_indirect(cur, ptrs)
+                cur = ptrs[idx]
+
+    def write_data(self, node, data_bytes, label):
+        """Replace an inode's contents (old zones freed)."""
+        need = (len(data_bytes) + self.zone_size - 1) \
+            // self.zone_size
+        if need > self.capacity_zones():
+            raise SystemExit(
+                "%s: %d bytes exceeds minix v%d capacity"
+                % (label, len(data_bytes), self.version))
+        if len(data_bytes) > self.max_size:
+            raise SystemExit(
+                "%s: %d bytes exceeds superblock max size %d"
+                % (label, len(data_bytes), self.max_size))
+        self.free_tree(node, label)
+        for logical in range(need):
+            zone = self.alloc_zone()
+            chunk = data_bytes[logical * self.zone_size:
+                               (logical + 1) * self.zone_size]
+            chunk += bytes(self.zone_size - len(chunk))
+            self.write_zone(zone, chunk)
+            self.set_zone_ptr(node, logical, zone)
+        node["size"] = len(data_bytes)
+
+    def read_data(self, ino, node, label):
+        data, _indirect = self.tree(node, label, None)
+        need = (node["size"] + self.zone_size - 1) \
+            // self.zone_size
+        out = bytearray()
+        for logical in range(need):
+            zone = data.get(logical)
+            out += self.read_zone(zone) if zone \
+                else bytes(self.zone_size)
+        return bytes(out[:node["size"]])
+
+    # -- directories ---------------------------------------------------
+    def dir_entries(self, ino, node=None, label=None):
+        """Live and free slots of a directory, in order:
+        dicts with slot, inode, name (bytes)."""
+        if node is None:
+            node = self.read_inode(ino)
+        label = label or "inode %d" % ino
+        if node["size"] % self.dirent_size:
+            raise SystemExit(
+                "%s: directory size %d is not a multiple of "
+                "%d" % (label, node["size"], self.dirent_size))
+        count = node["size"] // self.dirent_size
+        data, _indirect = self.tree(node, label, None)
+        per_zone = self.zone_size // self.dirent_size
+        out = []
+        for slot in range(count):
+            logical, within = divmod(slot, per_zone)
+            zone = data.get(logical)
+            if not zone:
+                raise SystemExit(
+                    "%s: directory has a hole at logical "
+                    "zone %d" % (label, logical))
+            raw = self.read_zone(zone)
+            off = within * self.dirent_size
+            ent = raw[off:off + self.dirent_size]
+            if self.version == 3:
+                eino = struct.unpack_from("<I", ent, 0)[0]
+                name = bytes(ent[4:64])
+            else:
+                eino = struct.unpack_from("<H", ent, 0)[0]
+                name = bytes(ent[2:2 + self.namelen])
+            out.append({"slot": slot, "inode": eino,
+                        "name": name.split(b"\x00")[0],
+                        "raw_name": name})
+        return out
+
+    def write_dir_entry(self, dir_ino, slot, eino, name):
+        node = self.read_inode(dir_ino)
+        data, _indirect = self.tree(node, "inode %d" % dir_ino,
+                                    None)
+        per_zone = self.zone_size // self.dirent_size
+        logical, within = divmod(slot, per_zone)
+        zone = data[logical]
+        raw = bytearray(self.read_zone(zone))
+        off = within * self.dirent_size
+        ent = bytearray(self.dirent_size)
+        if self.version == 3:
+            struct.pack_into("<I", ent, 0, eino)
+            ent[4:4 + len(name)] = name
+        else:
+            struct.pack_into("<H", ent, 0, eino)
+            ent[2:2 + len(name)] = name
+        raw[off:off + self.dirent_size] = ent
+        self.write_zone(zone, bytes(raw))
+
+    def find_entry(self, dir_ino, name):
+        for ent in self.dir_entries(dir_ino):
+            if ent["inode"] and ent["name"] == name:
+                return ent
+        return None
+
+    def add_entry(self, dir_ino, name, eino):
+        node = self.read_inode(dir_ino)
+        entries = self.dir_entries(dir_ino, node)
+        for ent in entries:
+            if ent["inode"] and ent["name"] == name:
+                raise SystemExit(
+                    "%s already exists" % display_name(name))
+        slot = None
+        for ent in entries:
+            if not ent["inode"]:
+                slot = ent["slot"]
+                break
+        if slot is None:
+            slot = len(entries)
+            per_zone = self.zone_size // self.dirent_size
+            data, _indirect = self.tree(
+                node, "inode %d" % dir_ino, None)
+            logical = slot // per_zone
+            if logical not in data:
+                zone = self.alloc_zone()
+                self.set_zone_ptr(node, logical, zone)
+            node["size"] += self.dirent_size
+        now = int(time.time())
+        node["mtime"] = node["ctime"] = now
+        self.write_inode(dir_ino, node)
+        self.write_dir_entry(dir_ino, slot, eino, name)
+
+    def remove_entry(self, dir_ino, name):
+        ent = self.find_entry(dir_ino, name)
+        if ent is None:
+            raise SystemExit("%s: not found"
+                             % display_name(name))
+        self.write_dir_entry(dir_ino, ent["slot"], 0, b"")
+        node = self.read_inode(dir_ino)
+        now = int(time.time())
+        node["mtime"] = node["ctime"] = now
+        self.write_inode(dir_ino, node)
+        return ent
+
+    # -- paths -----------------------------------------------------------
+    def traverse(self, parts):
+        """Resolve directory components; returns inode no."""
+        stack = [1]
+        for part in parts:
+            if part == ".":
+                continue
+            if part == "..":
+                if len(stack) > 1:
+                    stack.pop()
+                continue
+            name = name_bytes(part, self.namelen)
+            ent = self.find_entry(stack[-1], name)
+            if ent is None:
+                raise SystemExit("%s: not found" % part)
+            node = self.read_inode(ent["inode"])
+            if node["mode"] & 0o170000 != 0o040000:
+                raise SystemExit("%s: not a directory" % part)
+            stack.append(ent["inode"])
+        return stack[-1]
+
+    def resolve(self, path):
+        parts = split_path(path)
+        if not parts:
+            return 1
+        if parts[-1] in (".", ".."):
+            return self.traverse(parts)
+        parent = self.traverse(parts[:-1])
+        name = name_bytes(parts[-1], self.namelen)
+        ent = self.find_entry(parent, name)
+        if ent is None:
+            raise SystemExit("%s: not found" % path)
+        return ent["inode"]
+
+    def resolve_parent(self, path):
+        parts = split_path(path)
+        if not parts or parts[-1] in (".", ".."):
+            raise SystemExit("bad path %r" % path)
+        parent = self.traverse(parts[:-1])
+        return parent, name_bytes(parts[-1], self.namelen)
+
+    # -- operations --------------------------------------------------------
+    def put(self, data_bytes, host, path, mtime):
+        if path is None:
+            parent = 1
+            name = name_bytes(os.path.basename(host),
+                              self.namelen)
+            ent = self.find_entry(parent, name)
+        else:
+            try:
+                target = self.resolve(path)
+            except SystemExit:
+                target = None
+            if target is not None and \
+                    self.read_inode(target)["mode"] \
+                    & 0o170000 == 0o040000:
+                parent = target
+                name = name_bytes(os.path.basename(host),
+                                  self.namelen)
+                ent = self.find_entry(parent, name)
+            else:
+                parent, name = self.resolve_parent(path)
+                ent = self.find_entry(parent, name)
+        label = display_name(name)
+        if ent is not None:
+            node = self.read_inode(ent["inode"])
+            if node["mode"] & 0o170000 != 0o100000:
+                raise SystemExit("%s: not a regular file"
+                                 % label)
+            ino = ent["inode"]
+        else:
+            ino = self.alloc_inode()
+            node = self.blank_inode()
+            node["nlinks"] = 1
+        node["mode"] = 0o100644
+        node["uid"] = node["gid"] = 0
+        node["atime"] = node["mtime"] = node["ctime"] = \
+            int(mtime)
+        self.write_data(node, data_bytes, label)
+        self.write_inode(ino, node)
+        if ent is None:
+            self.add_entry(parent, name, ino)
+        return label
+
+    def get(self, path):
+        ino = self.resolve(path)
+        node = self.read_inode(ino)
+        ftype = node["mode"] & 0o170000
+        if ftype == 0o040000:
+            raise SystemExit("%s: is a directory" % path)
+        if ftype not in (0o100000, 0o120000):
+            raise SystemExit("%s: not a regular file" % path)
+        return self.read_data(ino, node, path)
+
+    def mkdir(self, path):
+        parent, name = self.resolve_parent(path)
+        if self.find_entry(parent, name) is not None:
+            raise SystemExit("%s already exists" % path)
+        ino = self.alloc_inode()
+        node = self.blank_inode()
+        now = int(time.time())
+        node["mode"] = 0o040755
+        node["nlinks"] = 2
+        node["atime"] = node["mtime"] = node["ctime"] = now
+        zone = self.alloc_zone()
+        node["zones"][0] = zone
+        node["size"] = 2 * self.dirent_size
+        self.write_inode(ino, node)
+        self.write_dir_entry(ino, 0, ino, b".")
+        self.write_dir_entry(ino, 1, parent, b"..")
+        self.add_entry(parent, name, ino)
+        pnode = self.read_inode(parent)
+        pnode["nlinks"] += 1
+        self.write_inode(parent, pnode)
+
+    def link(self, existing, newpath):
+        ino = self.resolve(existing)
+        node = self.read_inode(ino)
+        if node["mode"] & 0o170000 == 0o040000:
+            raise SystemExit("%s: hard link to a directory "
+                             "is not allowed" % existing)
+        parent, name = self.resolve_parent(newpath)
+        if self.find_entry(parent, name) is not None:
+            raise SystemExit("%s already exists" % newpath)
+        limit = 255 if self.version == 1 else 65535
+        if node["nlinks"] >= limit:
+            raise SystemExit("%s: too many links" % existing)
+        self.add_entry(parent, name, ino)
+        node = self.read_inode(ino)
+        node["nlinks"] += 1
+        node["ctime"] = int(time.time())
+        self.write_inode(ino, node)
+
+    def delete(self, path):
+        parent, name = self.resolve_parent(path)
+        ent = self.find_entry(parent, name)
+        if ent is None:
+            raise SystemExit("%s: not found" % path)
+        ino = ent["inode"]
+        node = self.read_inode(ino)
+        ftype = node["mode"] & 0o170000
+        if ftype == 0o040000:
+            for sub in self.dir_entries(ino, node, path):
+                if sub["inode"] and sub["name"] \
+                        not in (b".", b".."):
+                    raise SystemExit(
+                        "%s: directory not empty" % path)
+            self.remove_entry(parent, name)
+            pnode = self.read_inode(parent)
+            pnode["nlinks"] -= 1
+            self.write_inode(parent, pnode)
+            self.free_tree(node, path)
+            self.free_inode(ino)
+            return
+        self.remove_entry(parent, name)
+        node["nlinks"] -= 1
+        node["ctime"] = int(time.time())
+        if node["nlinks"] <= 0:
+            self.free_tree(node, path)
+            self.free_inode(ino)
+        else:
+            self.write_inode(ino, node)
+
+    # -- create ------------------------------------------------------------
+    def format(self, version, namelen, ninodes_req):
+        nblocks = self.nblocks
+        ipb = BLOCK // self.isize
+        if ninodes_req is None:
+            ninodes_req = -(-nblocks // 3)
+        ninodes = -(-ninodes_req // ipb) * ipb
+        imap_blocks = -(-(ninodes + 1) // (BLOCK * 8))
+        zmap_blocks = 1
+        while True:
+            itable_blocks = ninodes * self.isize // BLOCK
+            first = 2 + imap_blocks + zmap_blocks \
+                + itable_blocks
+            need_zmap = -(-(nblocks - first + 1)
+                          // (BLOCK * 8))
+            if need_zmap <= zmap_blocks:
+                break
+            zmap_blocks = need_zmap
+        if first >= nblocks:
+            raise SystemExit(
+                "%d inodes leave no data zones in %d blocks"
+                % (ninodes, nblocks))
+        # Reinitialise the parsed fields to the new layout.
+        self.version = version
+        self.namelen = namelen
+        self.magic = MAGIC_FOR[(version, namelen)]
+        self.ninodes = ninodes
+        self.imap_blocks = imap_blocks
+        self.zmap_blocks = zmap_blocks
+        self.firstdatazone = first
+        self.log_zone_size = 0
+        self.zone_size = BLOCK
+        self.nzones = nblocks
+        self.blocksize = BLOCK
+        self.state = 1
+        if version == 1:
+            self.max_size = self.capacity_zones() * BLOCK
+        else:
+            self.max_size = 0x7FFFFFFF
+        self.itable_start = 2 + imap_blocks + zmap_blocks
+        self.itable_blocks = itable_blocks
+        self.sb_problems = []
+        # Zero everything (boot block included).
+        for blk in range(nblocks):
+            self.write_block(blk, bytes(BLOCK))
+        sb = bytearray(BLOCK)
+        if version == 3:
+            struct.pack_into("<I", sb, 0, ninodes)
+            struct.pack_into("<HHHH", sb, 6, imap_blocks,
+                             zmap_blocks, first, 0)
+            struct.pack_into("<I", sb, 16, self.max_size)
+            struct.pack_into("<I", sb, 20, nblocks)
+            struct.pack_into("<H", sb, 24, self.magic)
+            struct.pack_into("<H", sb, 28, BLOCK)
+        else:
+            struct.pack_into("<H", sb, 0, ninodes)
+            if version == 1:
+                struct.pack_into("<H", sb, 2, nblocks)
+            struct.pack_into("<HHHH", sb, 4, imap_blocks,
+                             zmap_blocks, first, 0)
+            struct.pack_into("<I", sb, 12, self.max_size)
+            struct.pack_into("<H", sb, 16, self.magic)
+            struct.pack_into("<H", sb, 18, 1)   # state: valid
+            if version == 2:
+                struct.pack_into("<I", sb, 20, nblocks)
+        self.write_block(1, sb)
+        # Bitmaps: bit 0 and the root inode/zone set, padding
+        # bits set (mkfs.minix initial state).
+        self.imap = bytearray(imap_blocks * BLOCK)
+        self.zmap = bytearray(zmap_blocks * BLOCK)
+        for n in range(ninodes + 1, imap_blocks * BLOCK * 8):
+            self.set_bit(self.imap, n, 1)
+        self.set_bit(self.imap, 0, 1)
+        self.set_bit(self.imap, 1, 1)
+        nzdata = nblocks - first
+        for n in range(nzdata + 1, zmap_blocks * BLOCK * 8):
+            self.set_bit(self.zmap, n, 1)
+        self.set_bit(self.zmap, 0, 1)
+        self.set_bit(self.zmap, 1, 1)
+        self.sync_bitmaps()
+        # Root inode and directory.
+        now = int(time.time())
+        node = self.blank_inode()
+        node["mode"] = 0o040755
+        node["nlinks"] = 2
+        node["atime"] = node["mtime"] = node["ctime"] = now
+        node["zones"][0] = first
+        node["size"] = 2 * self.dirent_size
+        self.write_inode(1, node)
+        self.write_dir_entry(1, 0, 1, b".")
+        self.write_dir_entry(1, 1, 1, b"..")
+
+    # -- check ---------------------------------------------------------------
+    def check(self):
+        problems = list(self.sb_problems)
+        if not self.bit(self.imap, 0):
+            problems.append("inode bitmap bit 0 is clear")
+        if not self.bit(self.zmap, 0):
+            problems.append("zone bitmap bit 0 is clear")
+        reachable = set()
+        link_counts = {}
+        owners = {}             # zone -> label (reachable)
+        zone_checked = set()
+        visited_dirs = set()
+        stats = {"files": 0, "dirs": 0}
+
+        def check_inode_zones(ino, node, label):
+            """Validate size vs pointers; register ownership."""
+            if ino in zone_checked:
+                return
+            zone_checked.add(ino)
+            ftype = node["mode"] & 0o170000
+            if ftype not in TYPE_NAMES:
+                problems.append(
+                    "%s: inode %d mode 0%o has unknown type"
+                    % (label, ino, node["mode"]))
+                return
+            if ftype in (0o010000, 0o020000, 0o060000,
+                         0o140000):
+                if any(node["zones"][1:]):
+                    problems.append(
+                        "%s: special file has zone pointers"
+                        % label)
+                return
+            if node["size"] > self.max_size:
+                problems.append(
+                    "%s: size %d exceeds max size %d"
+                    % (label, node["size"], self.max_size))
+            data, indirect = self.tree(node, label, problems)
+            need = (node["size"] + self.zone_size - 1) \
+                // self.zone_size
+            if ftype == 0o040000:
+                if node["size"] % self.dirent_size:
+                    problems.append(
+                        "%s: directory size %d is not a "
+                        "multiple of %d"
+                        % (label, node["size"],
+                           self.dirent_size))
+                if node["size"] < 2 * self.dirent_size:
+                    problems.append(
+                        "%s: directory size %d too small"
+                        % (label, node["size"]))
+                for logical in range(need):
+                    if logical not in data:
+                        problems.append(
+                            "%s: directory hole at logical "
+                            "zone %d" % (label, logical))
+            for logical, zone in sorted(data.items()):
+                if logical >= need:
+                    problems.append(
+                        "%s: zone pointer at logical %d "
+                        "beyond size %d (%d zones needed)"
+                        % (label, logical, node["size"], need))
+                if zone in owners:
+                    problems.append(
+                        "zone %d allocated to both %s and %s"
+                        % (zone, owners[zone], label))
+                else:
+                    owners[zone] = label
+            for zone, base, span in indirect:
+                if base >= need:
+                    problems.append(
+                        "%s: indirect zone %d beyond size %d"
+                        % (label, zone, node["size"]))
+                if zone in owners:
+                    problems.append(
+                        "zone %d allocated to both %s and %s"
+                        % (zone, owners[zone], label))
+                else:
+                    owners[zone] = label
+
+        def check_dir(ino, label, parent, depth):
+            if ino in visited_dirs:
+                problems.append(
+                    "%s: directory inode %d visited twice "
+                    "(cycle or shared directory)" % (label, ino))
+                return
+            visited_dirs.add(ino)
+            stats["dirs"] += 1
+            node = self.read_inode(ino)
+            check_inode_zones(ino, node, label)
+            try:
+                entries = self.dir_entries(ino, node, label)
+            except SystemExit as e:
+                problems.append(str(e))
+                return
+            names = {}
+            for ent in entries:
+                if not ent["inode"]:
+                    continue
+                name = ent["name"]
+                elabel = "%s/%s" % (
+                    label, display_name(name)) \
+                    if label != "/" else \
+                    "/" + display_name(name)
+                if not name or b"/" in name:
+                    problems.append(
+                        "%s: bad directory entry name %r "
+                        "(slot %d)" % (label, name,
+                                       ent["slot"]))
+                    continue
+                raw = ent["raw_name"]
+                tail = raw[len(name) + 1:] \
+                    if len(name) < len(raw) else b""
+                if any(tail):
+                    problems.append(
+                        "%s: nonzero bytes after name "
+                        "terminator" % elabel)
+                if name in names:
+                    problems.append(
+                        "%s: duplicate name (slots %d and %d)"
+                        % (elabel, names[name], ent["slot"]))
+                names[name] = ent["slot"]
+                eino = ent["inode"]
+                if not (1 <= eino <= self.ninodes):
+                    problems.append(
+                        "%s: inode %d out of range (1..%d)"
+                        % (elabel, eino, self.ninodes))
+                    continue
+                link_counts[eino] = link_counts.get(eino, 0) + 1
+                reachable.add(eino)
+                if name == b".":
+                    if ent["slot"] != 0:
+                        problems.append(
+                            "%s: . entry at slot %d, want 0"
+                            % (label, ent["slot"]))
+                    if eino != ino:
+                        problems.append(
+                            "%s: . points at inode %d, want %d"
+                            % (label, eino, ino))
+                    continue
+                if name == b"..":
+                    if ent["slot"] != 1:
+                        problems.append(
+                            "%s: .. entry at slot %d, want 1"
+                            % (label, ent["slot"]))
+                    if eino != parent:
+                        problems.append(
+                            "%s: .. points at inode %d, "
+                            "want %d" % (label, eino, parent))
+                    continue
+                enode = self.read_inode(eino)
+                if enode["mode"] & 0o170000 == 0o040000:
+                    if depth + 1 > self.ninodes:
+                        problems.append(
+                            "%s: directory depth over %d"
+                            % (elabel, self.ninodes))
+                        continue
+                    check_dir(eino, elabel, ino, depth + 1)
+                else:
+                    if eino not in zone_checked:
+                        stats["files"] += 1
+                    check_inode_zones(eino, enode, elabel)
+            for slot, nm in ((0, b"."), (1, b"..")):
+                if slot >= len(entries) \
+                        or not entries[slot]["inode"] \
+                        or entries[slot]["name"] != nm:
+                    problems.append(
+                        "%s: missing %s entry at slot %d"
+                        % (label, nm.decode(), slot))
+
+        root = self.read_inode(1)
+        reachable.add(1)
+        if root["mode"] & 0o170000 != 0o040000:
+            problems.append("root inode mode 0%o is not a "
+                            "directory" % root["mode"])
+        else:
+            check_dir(1, "/", 1, 0)
+        # nlinks counted from entries.
+        for ino in sorted(reachable):
+            node = self.read_inode(ino)
+            counted = link_counts.get(ino, 0)
+            if node["nlinks"] != counted:
+                problems.append(
+                    "inode %d nlinks is %d, directory entries "
+                    "count %d" % (ino, node["nlinks"], counted))
+            if not self.inode_used(ino):
+                problems.append(
+                    "inode %d reachable but marked free in "
+                    "the bitmap" % ino)
+        # Allocated but unreachable inodes; scan their zones
+        # for double allocation against reachable owners.
+        for ino in range(1, self.ninodes + 1):
+            if self.inode_used(ino) and ino not in reachable:
+                problems.append(
+                    "inode %d marked used in the bitmap but "
+                    "not reachable" % ino)
+                node = self.read_inode(ino)
+                if node["mode"] & 0o170000 in \
+                        (0o040000, 0o100000, 0o120000):
+                    data, indirect = self.tree(
+                        node, "inode %d" % ino, problems)
+                    for zone in list(data.values()) + \
+                            [z for z, _b, _s in indirect]:
+                        if zone in owners:
+                            problems.append(
+                                "zone %d allocated to both %s "
+                                "and unreachable inode %d"
+                                % (zone, owners[zone], ino))
+        # Zone bitmap against reachable ownership.
+        marked = {z for z in range(self.firstdatazone,
+                                    self.nzones)
+                  if self.zone_used(z)}
+        owned = set(owners)
+        for zone in sorted(marked - owned)[:32]:
+            problems.append(
+                "zone %d marked used in the bitmap but no "
+                "file uses it" % zone)
+        if len(marked - owned) > 32:
+            problems.append("... and %d more such zones"
+                            % (len(marked - owned) - 32))
+        for zone in sorted(owned - marked)[:32]:
+            problems.append(
+                "zone %d used by %s but marked free in the "
+                "bitmap" % (zone, owners[zone]))
+        if len(owned - marked) > 32:
+            problems.append("... and %d more such zones"
+                            % (len(owned - marked) - 32))
+        return problems, stats
+
+
+# -- image handling ---------------------------------------------------
+
+def record_map(img, two_hd):
+    """D88 record -> data offset, fatfs style.  Raises
+    BadImage on any structural inconsistency."""
+    cyls = 77 if two_hd else 40
+    offsets = {}
+    for unit in range(164):
+        base = struct.unpack_from("<I", img, 0x20 + 4 * unit)[0]
+        if base == 0:
+            continue
+        pos = base
+        if pos + 16 > len(img):
+            raise BadImage("truncated D88 image (track %d)"
+                           % unit)
+        spt = struct.unpack_from("<H", img, pos + 4)[0]
+        for _ in range(spt):
+            if pos + 16 > len(img):
+                raise BadImage("truncated D88 image "
+                               "(track %d)" % unit)
+            c, h, r, _n = struct.unpack_from("<BBBB", img, pos)
+            dsize = struct.unpack_from("<H", img, pos + 14)[0]
+            if pos + 16 + dsize > len(img):
+                raise BadImage("truncated D88 image "
+                               "(track %d)" % unit)
+            if c < cyls and h < 2 and 1 <= r <= 16:
+                rec = (c * 2 + h) * 16 + (r - 1)
+                if dsize != REC:
+                    raise BadImage(
+                        "record %d is %d bytes, not 256; not "
+                        "an X1 %s image"
+                        % (rec, dsize,
+                           "2HD" if two_hd else "2D"))
+                if rec in offsets:
+                    raise BadImage("duplicate record %d in "
+                                   "D88 image" % rec)
+                offsets[rec] = pos + 16
+            pos += 16 + dsize
+    return offsets
+
+
+def try_d88(img):
+    """(offs, kind, nblocks) if img is a structurally exact
+    full-format D88 2D/2HD, else None."""
+    if len(img) < D88_HEADER_SIZE:
+        return None
+    fd_type = img[0x1B]
+    if fd_type not in (0x00, 0x20):
+        return None
+    two_hd = fd_type == 0x20
+    units = 154 if two_hd else 80
+    table = [struct.unpack_from("<I", img, 0x20 + 4 * u)[0]
+             for u in range(units)]
+    if any(off == 0 for off in table):
+        return None
+    if table != sorted(table) or table[0] < D88_HEADER_SIZE:
+        return None
+    try:
+        offs = record_map(img, two_hd)
+    except BadImage:
+        return None
+    nrec = 2464 if two_hd else 1280
+    if len(offs) != nrec or \
+            any(r not in offs for r in range(nrec)):
+        return None
+    return offs, "D88 2HD" if two_hd else "D88 2D", nrec // 4
+
+
+def load_image(path):
+    with open(path, "rb") as f:
+        img = bytearray(f.read())
+    force_d88 = path.lower().endswith(".d88")
+    found = try_d88(img)
+    if found is not None:
+        offs, kind, nblocks = found
+        return Volume(img, offs, kind, nblocks)
+    if force_d88:
+        if len(img) < D88_HEADER_SIZE:
+            raise BadImage("not a D88 image (too small)")
+        fd_type = img[0x1B]
+        if fd_type not in (0x00, 0x20):
+            raise BadImage(
+                "D88 fd_type 0x%02x is neither 2D (0x00) nor "
+                "2HD (0x20)" % fd_type)
+        two_hd = fd_type == 0x20
+        offs = record_map(img, two_hd)
+        nrec = 2464 if two_hd else 1280
+        missing = [r for r in range(nrec) if r not in offs]
+        if missing:
+            raise BadImage(
+                "%d of %d records missing (first: %d); a "
+                "full-format image is required"
+                % (len(missing), nrec, missing[0]))
+        return Volume(img, offs,
+                      "D88 2HD" if two_hd else "D88 2D",
+                      nrec // 4)
+    if len(img) % BLOCK:
+        raise BadImage(
+            "neither a full-format D88 image nor a raw image "
+            "(size %d is not a multiple of 1024)" % len(img))
+    return Volume(img, None, "raw", len(img) // BLOCK)
+
+
+def save_image(path, vol):
+    """Write via a temporary file + rename, so a failed save
+    leaves the previous image intact."""
+    target = os.path.realpath(path)
+    fd, tmp = tempfile.mkstemp(
+        dir=os.path.dirname(target) or ".",
+        prefix=".minixfs-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(vol.img)
+        if os.path.exists(target):
+            os.chmod(tmp, os.stat(target).st_mode & 0o7777)
+        else:
+            umask = os.umask(0)
+            os.umask(umask)
+            os.chmod(tmp, 0o666 & ~umask)
+        os.replace(tmp, target)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def make_blank(two_hd, raw, blocks):
+    """Blank image with dummy superblock fields; format()
+    rewrites everything.  The dummy parse is bypassed by
+    constructing the object directly."""
+    if raw:
+        nblocks = blocks if blocks else (616 if two_hd else 320)
+        img = bytearray(nblocks * BLOCK)
+        vol = object.__new__(Volume)
+        vol.img, vol.offs = img, None
+        vol.kind, vol.nblocks = "raw", nblocks
+    else:
+        if blocks:
+            raise SystemExit("--blocks is for --raw images")
+        units = 154 if two_hd else 80
+        spt_phys = 26 if two_hd else 16
+        header = bytearray(D88_HEADER_SIZE)
+        header[0x1B] = 0x20 if two_hd else 0x00
+        img = bytearray(header)
+        offsets = []
+        for u in range(units):
+            offsets.append(len(img))
+            c, h = u // 2, u % 2
+            for r in range(1, spt_phys + 1):
+                sec = bytearray(16 + REC)
+                sec[0], sec[1], sec[2], sec[3] = c, h, r, 1
+                sec[6] = 1
+                struct.pack_into("<H", sec, 4, spt_phys)
+                struct.pack_into("<H", sec, 14, REC)
+                img += sec
+        struct.pack_into("<I", img, 0x1C, len(img))
+        for u, off in enumerate(offsets):
+            struct.pack_into("<I", img, 0x20 + 4 * u, off)
+        vol = object.__new__(Volume)
+        vol.img = img
+        vol.offs = record_map(img, two_hd)
+        vol.kind = "D88 2HD" if two_hd else "D88 2D"
+        vol.nblocks = 616 if two_hd else 320
+    # Fields format() needs before it sets the real ones.
+    vol.version = 2
+    vol.isize = 64
+    vol.ptrsize = 4
+    vol.nptrs = 10
+    vol.levels = 3
+    vol.ptrs_per_block = BLOCK // 4
+    vol.dirent_size = 32
+    vol.log_zone_size = 0
+    vol.zone_size = BLOCK
+    vol.sb_problems = []
+    return vol
+
+
+def parse_create_args(args):
+    opts = {"force": False, "version": 2, "namelen": None,
+            "2hd": False, "raw": False, "inodes": None,
+            "blocks": None}
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--force":
+            opts["force"] = True
+        elif a in ("-1", "-2", "-3"):
+            opts["version"] = int(a[1])
+        elif a == "--2hd":
+            opts["2hd"] = True
+        elif a == "--raw":
+            opts["raw"] = True
+        elif a in ("--namelen", "--inodes", "--blocks") \
+                or a.startswith(("--namelen=", "--inodes=",
+                                 "--blocks=")):
+            if "=" in a:
+                key, val = a[2:].split("=", 1)
+            else:
+                key = a[2:]
+                i += 1
+                if i >= len(args):
+                    raise SystemExit("%s needs a value" % a)
+                val = args[i]
+            try:
+                opts[key] = int(val)
+            except ValueError:
+                raise SystemExit("bad %s value %r" % (key, val))
+        else:
+            raise SystemExit("unknown create option %r" % a)
+        i += 1
+    if opts["version"] == 3:
+        if opts["namelen"] is not None and opts["namelen"] != 60:
+            raise SystemExit(
+                "minix v3 name length is fixed at 60; "
+                "--namelen %d is not supported"
+                % opts["namelen"])
+        opts["namelen"] = 60
+    else:
+        if opts["namelen"] is None:
+            opts["namelen"] = 30
+        if opts["namelen"] not in (14, 30):
+            raise SystemExit("--namelen must be 14 or 30")
+    if opts["inodes"] is not None and opts["inodes"] < 1:
+        raise SystemExit("--inodes must be positive")
+    if opts["blocks"] is not None and opts["blocks"] < 16:
+        raise SystemExit("--blocks must be at least 16")
+    return opts
+
+
+def entry_line(vol, name, ino):
+    node = vol.read_inode(ino)
+    ftype = TYPE_NAMES.get(node["mode"] & 0o170000, "?")
+    return "%-32s %6d %-6s %10d %s %3d" % (
+        name, ino, ftype, node["size"],
+        fmt_time(node["mtime"]), node["nlinks"])
+
+
+def do_dir(vol, path, recursive):
+    ino = vol.resolve(path)
+    node = vol.read_inode(ino)
+    if node["mode"] & 0o170000 != 0o040000:
+        print(entry_line(vol, path, ino))
+        return
+    base = "/" if path in ("/", ".", "") else \
+        "/" + "/".join(split_path(path))
+
+    def list_dir(dir_ino, prefix, depth):
+        for ent in vol.dir_entries(dir_ino):
+            if not ent["inode"]:
+                continue
+            name = display_name(ent["name"])
+            shown = (prefix + "/" + name).replace("//", "/") \
+                if recursive else name
+            print(entry_line(vol, shown, ent["inode"]))
+            if recursive and name not in (".", "..") \
+                    and depth < 64:
+                enode = vol.read_inode(ent["inode"])
+                if enode["mode"] & 0o170000 == 0o040000:
+                    list_dir(ent["inode"],
+                             (prefix + "/" + name)
+                             .replace("//", "/"), depth + 1)
+
+    list_dir(ino, base if base != "/" else "", 0)
+
+
+def main(argv):
+    if len(argv) < 3:
+        print(__doc__, file=sys.stderr)
+        return 2
+    cmd, path = argv[1], argv[2]
+    args = argv[3:]
+    try:
+        if cmd == "create":
+            opts = parse_create_args(args)
+            if os.path.lexists(path) and not opts["force"]:
+                raise SystemExit("%s exists; use --force" % path)
+            vol = make_blank(opts["2hd"], opts["raw"],
+                             opts["blocks"])
+            # format() needs the version's inode geometry.
+            vol.version = opts["version"]
+            vol.isize = 32 if opts["version"] == 1 else 64
+            vol.ptrsize = 2 if opts["version"] == 1 else 4
+            vol.nptrs = 9 if opts["version"] == 1 else 10
+            vol.levels = 2 if opts["version"] == 1 else 3
+            vol.ptrs_per_block = BLOCK // vol.ptrsize
+            vol.dirent_size = 64 if opts["version"] == 3 \
+                else 2 + opts["namelen"]
+            vol.format(opts["version"], opts["namelen"],
+                       opts["inodes"])
+            save_image(path, vol)
+            print("%s: minix v%d volume created (%s, %d "
+                  "blocks, %d inodes, name length %d, "
+                  "firstdatazone %d)"
+                  % (path, opts["version"], vol.kind,
+                     vol.nblocks, vol.ninodes, opts["namelen"],
+                     vol.firstdatazone))
+            return 0
+
+        if cmd == "check":
+            if args:
+                print(__doc__, file=sys.stderr)
+                return 2
+            try:
+                vol = load_image(path)
+            except BadImage as e:
+                print("FAIL: %s: %s" % (path, e))
+                return 1
+            problems, stats = vol.check()
+            if problems:
+                for p in problems:
+                    print("FAIL: %s" % p)
+                print("check: %d problem(s)" % len(problems))
+                return 1
+            print("check: OK (minix v%d, %d files, %d "
+                  "directories, %d inodes free, %d zones free)"
+                  % (vol.version, stats["files"],
+                     stats["dirs"], vol.free_inodes(),
+                     vol.free_zones()))
+            return 0
+
+        try:
+            vol = load_image(path)
+        except BadImage as e:
+            raise SystemExit("%s: %s (image unchanged)"
+                             % (path, e))
+        vol.require_sound(path)
+
+        if cmd == "info":
+            if args:
+                print(__doc__, file=sys.stderr)
+                return 2
+            root = vol.read_inode(1)
+            print("%s: minix v%d (%s, %d blocks)"
+                  % (path, vol.version, vol.kind, vol.nblocks))
+            print("magic: 0x%04x name length: %d blocksize: "
+                  "%d log_zone_size: %d zone size: %d"
+                  % (vol.magic, vol.namelen, vol.blocksize,
+                     vol.log_zone_size, vol.zone_size))
+            print("inodes: %d (%d free) zones: %d "
+                  "firstdatazone: %d (%d data zones, %d free)"
+                  % (vol.ninodes, vol.free_inodes(),
+                     vol.nzones, vol.firstdatazone,
+                     vol.nzones - vol.firstdatazone,
+                     vol.free_zones()))
+            print("imap blocks: %d zmap blocks: %d inode "
+                  "table: %d blocks at block %d max file "
+                  "size: %d"
+                  % (vol.imap_blocks, vol.zmap_blocks,
+                     vol.itable_blocks, vol.itable_start,
+                     vol.max_size))
+            if vol.state is not None:
+                print("state: %d" % vol.state)
+            print("root: inode 1 mode 0%o size %d nlinks %d "
+                  "mtime %s"
+                  % (root["mode"], root["size"],
+                     root["nlinks"], fmt_time(root["mtime"])))
+        elif cmd == "dir":
+            recursive = "-r" in args
+            pos = [a for a in args if a != "-r"]
+            if len(pos) > 1 or any(a.startswith("-")
+                                   for a in pos):
+                print(__doc__, file=sys.stderr)
+                return 2
+            do_dir(vol, pos[0] if pos else "/", recursive)
+        elif cmd == "get":
+            if not (1 <= len(args) <= 2):
+                print(__doc__, file=sys.stderr)
+                return 2
+            data = vol.get(args[0])
+            out = args[1] if len(args) == 2 else \
+                split_path(args[0])[-1]
+            if out == "-":
+                sys.stdout.buffer.write(data)
+                sys.stdout.buffer.flush()
+            else:
+                with open(out, "wb") as f:
+                    f.write(data)
+                print("%s: %d bytes" % (out, len(data)))
+        elif cmd == "put":
+            if not (1 <= len(args) <= 2):
+                print(__doc__, file=sys.stderr)
+                return 2
+            host = args[0]
+            with open(host, "rb") as f:
+                data = f.read()
+            name = vol.put(data, host,
+                           args[1] if len(args) == 2 else None,
+                           os.path.getmtime(host))
+            vol.sync_bitmaps()
+            save_image(path, vol)
+            print("%s: %s (%d bytes)" % (path, name, len(data)))
+        elif cmd == "mkdir":
+            if len(args) != 1:
+                print(__doc__, file=sys.stderr)
+                return 2
+            vol.mkdir(args[0])
+            vol.sync_bitmaps()
+            save_image(path, vol)
+            print("%s: directory %s created" % (path, args[0]))
+        elif cmd == "link":
+            if len(args) != 2:
+                print(__doc__, file=sys.stderr)
+                return 2
+            vol.link(args[0], args[1])
+            vol.sync_bitmaps()
+            save_image(path, vol)
+            print("%s: %s linked to %s"
+                  % (path, args[1], args[0]))
+        elif cmd == "del":
+            if len(args) != 1:
+                print(__doc__, file=sys.stderr)
+                return 2
+            vol.delete(args[0])
+            vol.sync_bitmaps()
+            save_image(path, vol)
+            print("%s: %s deleted" % (path, args[0]))
+        else:
+            print(__doc__, file=sys.stderr)
+            return 2
+    except OSError as e:
+        raise SystemExit(str(e))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

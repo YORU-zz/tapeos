@@ -211,6 +211,45 @@ SOSMOD FORMAT と同じ初期状態（`TAPEOS.Sys` ヘッダ、空の
 check は署名・グループ表・チェーン循環／二重割当て・
 lost group・記録サイズに対する容量を検査します。
 
+### minixfs
+
+minix-fs 形式（interface-spec §3.8、MNXMOD／MNXUTL と
+同じ形状）のホスト側ツールです。v1（名前 14／30）／
+v2（名前 14／30）／v3（名前 60、blocksize 1024 のみ）に
+対応し、媒体は D88 2D（320 ブロック）／D88 2HD
+（616 ブロック）／raw イメージです。ゲスト側 MNXMOD は
+読み取り第一段でまだ書けないため、盤の作成・ファイル
+投入はこのツールで行います。形式不一致・不健全な
+superblock の像は全コマンド拒否し、書き換えません
+（保存は成功時のみ tmp＋rename の原子保存）。
+
+```
+tools/minixfs create <image> [--force] [-1|-2|-3]
+                     [--namelen 14|30] [--2hd] [--raw]
+                     [--inodes N] [--blocks N]
+tools/minixfs info   <image>
+tools/minixfs dir    <image> [path] [-r]
+tools/minixfs get    <image> <path> [outfile|-]
+tools/minixfs put    <image> <file> [path]
+tools/minixfs mkdir  <image> <path>
+tools/minixfs link   <image> <existing> <new>
+tools/minixfs del    <image> <path>
+tools/minixfs check  <image>
+```
+
+既定は v2・名前 30 です。create は mkfs.minix 互換の
+初期状態（superblock、bitmap、inode 表、ルート
+inode 1）を作り、log_zone_size は 0 のみ作成します
+（読取り・書込みは log>0 も解釈します）。名前はケース
+保持・UTF-8 バイト列で、パス区切りは `/`、`.`／`..` を
+解決します。put は単・二重・三重間接に対応し、mtime は
+ホスト時刻、mode 0100644、既存ファイルは同一 inode で
+置換します（ハードリンク先にも反映）。check は
+superblock 整合、bitmap と実使用の一致、循環、
+`.`／`..` 整合、重複名、nlinks 数え上げ、zone 二重
+割当て等を検査します。mkfs.minix 製像の読取りと、
+minixfs 書込み後の fsck.minix clean を確認済みです。
+
 ### putfont
 
 putfile の旧版で、ロードアドレスを持たないファイル

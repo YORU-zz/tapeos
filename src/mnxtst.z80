@@ -1,0 +1,812 @@
+; mnxtst.z80 - MNXTST: minix-fs foreign-format module
+; check (spec 3.7.3 format ID 5 / 3.8), read-only
+; first stage.  TOSD program, load 0x4000 (X1).
+;
+; DESTRUCTIVE: constructs a minix v2 (name 30) volume
+; directly on the FD with raw record writes (the
+; module itself cannot write: FORMAT and every write
+; entry are the defined failure this stage), so run
+; only on a scratch copy of shell.d88 / fd.d88.
+; Exercises the foreign-gate claim, FIND (size/mtime/
+; attr), PATH (subdirectory, absolute and relative
+; symlink follow, 19-character name), ENUM (root and
+; subdirectory, free space), the compat entries
+; (10-character truncated fallback, zone-following
+; load across the single-indirect boundary) and the
+; defined failures (ALLOC/DELETE/MKDIR/FORMAT ID 5/
+; RENAME/REBUILD) with the volume unchanged after.
+; Then it waits for a key: the harness swaps in a
+; host-created minix disk (tools/minixfs) and presses
+; a key, and the same resident module must claim and
+; read that volume (HOST.TXT, 5,000 B pattern, and
+; SUB/DEEP.TXT).  Evidence at 0xE680: "MNXM",
+; version, fail count, group flags +6 construct/
+; claim, +7 find/path/enum, +8 compat/defined
+; failures, +9 host-disk read after the swap.  The
+; constructed disk is left as a minix volume so the
+; host tool (tools/minixfs) and fsck.minix can verify
+; it.  Before constructing, a FORMAT dispatch with
+; explicit ID 5 loads and EMM-stashes MNXUTL from the
+; module disk (the foreign volume carries no module
+; files; ENUM restores the utility from the stash).
+
+FRONT_SEPARATE  equ     1
+        include "src/machine_x1.inc"
+        include "src/common.inc"
+
+STATUS          equ     0e680h
+BUF             equ     06000h
+LOADBUF         equ     07000h
+F2PB            equ     0e9c0h
+
+        org     04000h
+start:
+        ld      hl, STATUS
+        ld      de, STATUS + 1
+        ld      bc, 15
+        ld      (hl), 0
+        ldir
+        ld      hl, msg_magic
+        ld      de, STATUS
+        ld      bc, 4
+        ldir
+        ld      a, 1
+        ld      (STATUS + 4), a
+        call    t_stash
+        call    t_construct
+        jr      c, g1
+        ld      a, 1
+        ld      (STATUS + 6), a
+g1:
+        call    t_read
+        jr      c, g2
+        ld      a, 1
+        ld      (STATUS + 7), a
+g2:
+        call    t_compat
+        jr      c, g3
+        ld      a, 1
+        ld      (STATUS + 8), a
+g3:
+        ld      hl, msg_swap
+        rst     008h
+        db      I_PRTMSG
+        call    C_KEYIN                 ; wait for swap
+        call    t_host
+        jr      c, g4
+        ld      a, 1
+        ld      (STATUS + 9), a
+g4:
+        ld      a, (STATUS + 5)
+        or      a
+        jr      nz, t_bad
+        ld      hl, msg_pass
+        rst     008h
+        db      I_PRTMSG
+        ret
+t_bad:
+        ld      hl, msg_fail
+        rst     008h
+        db      I_PRTMSG
+        ret
+fail:
+        ld      hl, STATUS + 5
+        inc     (hl)
+        scf
+        ret
+
+; pb_clear / pb_name: hl = 16 B name -> PB.
+pb_clear:
+        ld      hl, F2PB
+        ld      b, 64
+        xor     a
+pb_cl:
+        ld      (hl), a
+        inc     hl
+        djnz    pb_cl
+        ret
+pb_name:
+        push    hl
+        call    pb_clear
+        pop     hl
+        ld      de, F2PB + 2
+        ld      bc, 16
+        ldir
+        ret
+
+; t_stash: FORMAT with explicit ID 5 must be the
+; defined failure, and loads/stashes MNXUTL.
+t_stash:
+        call    pb_clear
+        ld      a, 5
+        ld      (F2PB + 44), a
+        rst     008h
+        db      SYS_FS2_FORMAT
+        jp      nc, fail
+        or      a
+        ret
+
+; --- volume construction (raw record writes) ---
+; wr: de = record, BUF = data.
+wr:
+        ld      hl, BUF
+        call    C_DWRITE
+        jp      c, fail
+        or      a
+        ret
+; zero_buf: BUF = 256 zero bytes.
+zero_buf:
+        ld      hl, BUF
+        ld      de, BUF + 1
+        ld      bc, 255
+        ld      (hl), 0
+        ldir
+        ret
+; wr_zero: de = first record, b = count of zero
+; records.
+wr_zero:
+        push    bc
+        push    de
+        call    zero_buf
+        pop     de
+        push    de
+        call    wr
+        pop     de
+        pop     bc
+        ret     c
+        inc     de
+        djnz    wr_zero
+        or      a
+        ret
+; wr_table: hl = table, bc = bytes, de = record.
+; BUF = table + zero pad.
+wr_table:
+        push    de
+        push    bc
+        push    hl
+        call    zero_buf
+        pop     hl
+        pop     bc
+        ld      de, BUF
+        ldir
+        pop     de
+        jp      wr
+
+t_construct:
+        ; boot block + superblock pad: records 0-3, 5-7
+        ld      de, 0
+        ld      b, 4
+        call    wr_zero
+        ret     c
+        ld      hl, sb_table
+        ld      bc, 32
+        ld      de, 4
+        call    wr_table
+        ret     c
+        ld      de, 5
+        ld      b, 3
+        call    wr_zero
+        ret     c
+        ; inode bitmap records 8-11: inodes 1-7 used,
+        ; padding bits from 113 set
+        call    zero_buf
+        ld      a, 0ffh
+        ld      (BUF), a
+        ld      a, 0feh
+        ld      (BUF + 14), a
+        ld      hl, BUF + 15
+        ld      de, BUF + 16
+        ld      bc, 240
+        ld      (hl), 0ffh
+        ldir
+        ld      de, 8
+        call    wr
+        ret     c
+        ld      de, 9
+        ld      b, 3
+        call    wr_ff
+        ret     c
+        ; zone bitmap records 12-15: zones 11-41 used
+        ; (bits 0-31), padding bits from 310 set
+        call    zero_buf
+        ld      hl, BUF
+        ld      (hl), 0ffh
+        inc     hl
+        ld      (hl), 0ffh
+        inc     hl
+        ld      (hl), 0ffh
+        inc     hl
+        ld      (hl), 0ffh
+        ld      a, 0c0h
+        ld      (BUF + 38), a
+        ld      hl, BUF + 39
+        ld      de, BUF + 40
+        ld      bc, 216
+        ld      (hl), 0ffh
+        ldir
+        ld      de, 12
+        call    wr
+        ret     c
+        ld      de, 13
+        ld      b, 3
+        call    wr_ff
+        ret     c
+        ; inode table records 16-43
+        ld      hl, ino_table1
+        ld      bc, 256
+        ld      de, 16
+        call    wr_table
+        ret     c
+        ld      hl, ino_table2
+        ld      bc, 192
+        ld      de, 17
+        call    wr_table
+        ret     c
+        ld      de, 18
+        ld      b, 26
+        call    wr_zero
+        ret     c
+        ; root directory zone 11, BIN zone 12
+        ld      hl, root_dir
+        ld      bc, 224
+        ld      de, 44
+        call    wr_table
+        ret     c
+        ld      de, 45
+        ld      b, 3
+        call    wr_zero
+        ret     c
+        ld      hl, bin_dir
+        ld      bc, 128
+        ld      de, 48
+        call    wr_table
+        ret     c
+        ld      de, 49
+        ld      b, 3
+        call    wr_zero
+        ret     c
+        ; README.TXT zones 13-17: records 52-71,
+        ; incrementing pattern
+        ld      de, 52
+        ld      b, 20
+        xor     a
+        ld      (t_pat), a
+        call    wr_pat
+        ret     c
+        ; LONGFILENAME123.TXT zone 18: records 72-75
+        ld      hl, BUF
+        ld      de, BUF + 1
+        ld      bc, 255
+        ld      (hl), 05ah
+        ldir
+        ld      de, 72
+        ld      b, 4
+        call    wr_same
+        ret     c
+        ; TOOL.BIN direct zones 19-25: records 76-103,
+        ; each record filled with its file record index
+        ld      de, 76
+        ld      b, 28
+        xor     a
+        ld      (t_pat), a
+        call    wr_recidx
+        ret     c
+        ; single-indirect zone 26: record 104 holds
+        ; zone numbers 27-39
+        call    zero_buf
+        ld      hl, BUF
+        ld      a, 27
+        ld      b, 13
+tc_ind:
+        ld      (hl), a
+        inc     hl
+        inc     hl
+        inc     hl
+        inc     hl
+        inc     a
+        djnz    tc_ind
+        ld      de, 104
+        call    wr
+        ret     c
+        ld      de, 105
+        ld      b, 3
+        call    wr_zero
+        ret     c
+        ; TOOL.BIN indirect zones 27-39: records
+        ; 108-159, record index pattern continues at 28
+        ld      de, 108
+        ld      b, 52
+        ld      a, 28
+        ld      (t_pat), a
+        call    wr_recidx
+        ret     c
+        ; symlink target zones 40/41: records 160/164
+        ld      hl, tgt_relink
+        ld      bc, 13
+        ld      de, 160
+        call    wr_table
+        ret     c
+        ld      de, 161
+        ld      b, 3
+        call    wr_zero
+        ret     c
+        ld      hl, tgt_sym
+        ld      bc, 12
+        ld      de, 164
+        call    wr_table
+        ret     c
+        ld      de, 165
+        ld      b, 3
+        call    wr_zero
+        ret     c
+        ; claim through the foreign gate
+        xor     a
+        ld      (cur_drv), a
+        rst     008h
+        db      SYS_FS_BEGIN
+        jp      c, fail
+        or      a
+        ret
+
+; wr_ff: de = first record, b = count of 0FFh records.
+wr_ff:
+        ld      hl, BUF
+        push    de
+        push    bc
+        ld      de, BUF + 1
+        ld      bc, 255
+        ld      (hl), 0ffh
+        ldir
+        pop     bc
+        pop     de
+        jp      wr_same
+; wr_same: de = first record, b = count, BUF fixed.
+wr_same:
+        push    bc
+        push    de
+        call    wr
+        pop     de
+        pop     bc
+        ret     c
+        inc     de
+        djnz    wr_same
+        or      a
+        ret
+; wr_pat: de = first record, b = count; incrementing
+; byte pattern continuing across records.
+wr_pat:
+        push    bc
+        push    de
+        ld      hl, BUF
+        ld      a, (t_pat)
+        ld      b, 0
+wp_fill:
+        ld      (hl), a
+        inc     a
+        inc     hl
+        djnz    wp_fill
+        ld      (t_pat), a
+        pop     de
+        push    de
+        call    wr
+        pop     de
+        pop     bc
+        ret     c
+        inc     de
+        djnz    wr_pat
+        or      a
+        ret
+; wr_recidx: de = first record, b = count; each
+; record filled with (t_pat), incrementing per record.
+wr_recidx:
+        push    bc
+        push    de
+        ld      hl, BUF
+        ld      de, BUF + 1
+        ld      bc, 255
+        ld      a, (t_pat)
+        ld      (hl), a
+        inc     a
+        ld      (t_pat), a
+        ldir
+        pop     de
+        push    de
+        call    wr
+        pop     de
+        pop     bc
+        ret     c
+        inc     de
+        djnz    wr_recidx
+        or      a
+        ret
+
+; --- read checks ---
+; find_size: hl = 16 B name -> PB filled; carry fail.
+find_pb:
+        call    pb_name
+        rst     008h
+        db      SYS_FS2_FIND
+        jp      c, fail
+        or      a
+        ret
+; chk_size: de = expected size (16-bit).
+chk_size:
+        ld      hl, (F2PB + 26)
+        or      a
+        sbc     hl, de
+        jp      nz, fail
+        ld      hl, (F2PB + 28)
+        ld      a, h
+        or      l
+        jp      nz, fail
+        or      a
+        ret
+; path_pb: hl = path string -> PB filled.
+path_pb:
+        push    hl
+        call    pb_clear
+        pop     hl
+        ld      (F2PB + 36), hl
+        rst     008h
+        db      SYS_FS2_PATH
+        jp      c, fail
+        or      a
+        ret
+
+t_read:
+        ld      hl, nm_readme
+        call    find_pb
+        ret     c
+        ld      de, 5000
+        call    chk_size
+        ret     c
+        ; mtime 1700000000 = 2023-11-14 22:13:20 UTC
+        ld      hl, (F2PB + 34)
+        ld      de, 0576eh      ; (43<<9)|(11<<5)|14
+        or      a
+        sbc     hl, de
+        jp      nz, fail
+        ld      hl, (F2PB + 32)
+        ld      de, 0b1aah      ; (22<<11)|(13<<5)|10
+        or      a
+        sbc     hl, de
+        jp      nz, fail
+        ld      a, (F2PB + 42)           ; attr: plain file
+        or      a
+        jp      nz, fail
+        ; hard link name resolves to the same file
+        ld      hl, nm_link
+        call    find_pb
+        ret     c
+        ld      de, 5000
+        call    chk_size
+        ret     c
+        ; PATH subdirectory, then FIND inside it
+        ld      hl, path_bin
+        call    path_pb
+        ret     c
+        ld      a, (F2PB + 42)
+        and     1
+        jp      z, fail                 ; directory attr
+        ld      hl, (F2PB + 22)         ; dir handle
+        ld      (t_handle), hl
+        ld      hl, nm_tool
+        call    pb_name
+        ld      hl, (t_handle)
+        ld      (F2PB + 18), hl
+        rst     008h
+        db      SYS_FS2_FIND
+        jp      c, fail
+        ld      de, 20000
+        call    chk_size
+        ret     c
+        ; PATH through absolute symlink
+        ld      hl, path_sym
+        call    path_pb
+        ret     c
+        ld      de, 20000
+        call    chk_size
+        ret     c
+        ; PATH through relative symlink
+        ld      hl, path_relink
+        call    path_pb
+        ret     c
+        ld      de, 5000
+        call    chk_size
+        ret     c
+        ; PATH long name (19 chars, beyond PB name)
+        ld      hl, path_long
+        call    path_pb
+        ret     c
+        ld      de, 100
+        call    chk_size
+        ret     c
+        ; ENUM root: 5 entries, free 278 zones = 1112
+        ; records
+        call    pb_clear
+        ld      hl, 8
+        ld      (F2PB + 26), hl
+        ld      hl, LOADBUF
+        ld      (F2PB + 36), hl
+        rst     008h
+        db      SYS_FS2_ENUM
+        jp      c, fail
+        ld      hl, (F2PB + 26)
+        ld      a, l
+        cp      5
+        jp      nz, fail
+        ld      hl, (F2PB + 32)
+        ld      de, 1112
+        or      a
+        sbc     hl, de
+        jp      nz, fail
+        ; ENUM BIN: 2 entries
+        call    pb_clear
+        ld      hl, (t_handle)
+        ld      (F2PB + 18), hl
+        ld      hl, 8
+        ld      (F2PB + 26), hl
+        ld      hl, LOADBUF
+        ld      (F2PB + 36), hl
+        rst     008h
+        db      SYS_FS2_ENUM
+        jp      c, fail
+        ld      hl, (F2PB + 26)
+        ld      a, l
+        cp      2
+        jp      nz, fail
+        or      a
+        ret
+
+; --- compat + defined failures ---
+t_compat:
+        ; compat find: 10-char truncated fallback
+        ld      hl, nm_long10
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        rst     008h
+        db      SYS_FS_FIND
+        jp      c, fail
+        ; compat load README.TXT, verify pattern
+        ld      hl, nm_readme10
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        ld      hl, LOADBUF
+        ld      (fr_ovr), hl
+        rst     008h
+        db      SYS_FS_LOAD
+        jp      c, fail
+        ld      hl, LOADBUF
+        ld      b, 0
+        xor     a
+tc_pat:
+        cp      (hl)
+        jp      nz, fail
+        inc     a
+        inc     hl
+        djnz    tc_pat
+        ld      a, (LOADBUF + 4999)
+        cp      087h            ; 4999 & 0ffh
+        jp      nz, fail
+        ; compat load through the root symlink to
+        ; TOOL.BIN, across the indirect boundary
+        ld      hl, nm_sym10
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        ld      hl, LOADBUF
+        ld      (fr_ovr), hl
+        rst     008h
+        db      SYS_FS_LOAD
+        jp      c, fail
+        ld      a, (LOADBUF)             ; record 0
+        or      a
+        jp      nz, fail
+        ld      a, (LOADBUF + 7168)      ; record 28
+        cp      28
+        jp      nz, fail
+        ld      a, (LOADBUF + 19999)     ; record 78
+        cp      78
+        jp      nz, fail
+        ; defined failures: ALLOC / DELETE / MKDIR /
+        ; RENAME / REBUILD
+        ld      hl, nm_new
+        call    pb_name
+        ld      hl, 100
+        ld      (F2PB + 26), hl
+        rst     008h
+        db      SYS_FS2_ALLOC
+        jp      nc, fail
+        ld      hl, nm_readme
+        call    pb_name
+        rst     008h
+        db      SYS_FS2_DELETE
+        jp      nc, fail
+        ld      hl, nm_new
+        call    pb_name
+        rst     008h
+        db      SYS_FS2_MKDIR
+        jp      nc, fail
+        ld      hl, nm_readme
+        call    pb_name
+        ld      hl, nm_new
+        ld      (F2PB + 36), hl
+        rst     008h
+        db      SYS_FS2_RENAME
+        jp      nc, fail
+        call    pb_clear
+        ld      hl, LOADBUF
+        ld      (F2PB + 36), hl
+        rst     008h
+        db      SYS_FS2_REBUILD
+        jp      nc, fail
+        ; volume unchanged: README.TXT still there
+        ld      hl, nm_readme
+        call    find_pb
+        ret     c
+        ld      de, 5000
+        jp      chk_size
+
+; --- host-created disk after the swap ---
+t_host:
+        xor     a
+        ld      (cur_drv), a
+        rst     008h
+        db      SYS_FS_BEGIN
+        jp      c, fail
+        ld      hl, nm_host
+        call    find_pb
+        ret     c
+        ld      de, 5000
+        call    chk_size
+        ret     c
+        ld      hl, path_deep
+        call    path_pb
+        ret     c
+        ld      de, 123
+        call    chk_size
+        ret     c
+        ; compat load HOST.TXT pattern (incrementing)
+        ld      hl, nm_host10
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        ld      hl, LOADBUF
+        ld      (fr_ovr), hl
+        rst     008h
+        db      SYS_FS_LOAD
+        jp      c, fail
+        ld      a, (LOADBUF + 4999)
+        cp      087h            ; 4999 & 0ffh
+        jp      nz, fail
+        or      a
+        ret
+
+msg_magic:      db      "MNXM"
+msg_pass:       db      "MNXTST PASS", 0dh, 0ah, 0
+msg_fail:       db      "MNXTST FAIL", 0dh, 0ah, 0
+msg_swap:       db      "MNXTST SWAP DISK, PRESS KEY", 0dh, 0ah, 0
+nm_readme:      db      "README.TXT      "
+nm_link:        db      "LINK.TXT        "
+nm_tool:        db      "TOOL.BIN        "
+nm_host:        db      "HOST.TXT        "
+nm_new:         db      "NEW.TXT         "
+nm_long10:      db      "LONGFILENA"
+nm_readme10:    db      "README.TXT"
+nm_sym10:       db      "SYMLINK   "
+nm_host10:      db      "HOST.TXT  "
+path_bin:       db      "FD0:/BIN", 0
+path_sym:       db      "FD0:/SYMLINK", 0
+path_relink:    db      "FD0:/BIN/RELINK", 0
+path_long:      db      "FD0:/LONGFILENAME123.TXT", 0
+path_deep:      db      "FD0:/SUB/DEEP.TXT", 0
+tgt_relink:     db      "../README.TXT"
+tgt_sym:        db      "BIN/TOOL.BIN"
+t_pat:          db      0
+t_handle:       dw      0
+
+; superblock (v2, name 30): ninodes 112, imap 1,
+; zmap 1, firstdata 11, log zone 0, maxsize 2^31-1,
+; magic 2478h, state 1, zones 320
+sb_table:
+        dw      112, 0, 1, 1, 11
+        db      0, 0
+        db      0ffh, 0ffh, 0ffh, 07fh
+        dw      02478h, 1
+        db      040h, 001h, 0, 0
+        ds      8, 0
+; inodes 1-4 (64 B each): mode, nlinks, uid, gid,
+; size, atime, mtime, ctime, zone[10] x 32-bit.
+; mtime epoch 1700000000 = 6553F100h.
+ino_table1:
+        dw      040755o, 3, 0, 0        ; 1 root dir
+        db      224, 0, 0, 0
+        db      0, 0f1h, 053h, 065h
+        db      0, 0f1h, 053h, 065h
+        db      0, 0f1h, 053h, 065h
+        db      11, 0, 0, 0
+        ds      36, 0
+        dw      040755o, 2, 0, 0        ; 2 BIN dir
+        db      128, 0, 0, 0
+        db      0, 0f1h, 053h, 065h
+        db      0, 0f1h, 053h, 065h
+        db      0, 0f1h, 053h, 065h
+        db      12, 0, 0, 0
+        ds      36, 0
+        dw      0100644o, 2, 0, 0        ; 3 README.TXT
+        db      088h, 013h, 0, 0        ; 5000
+        db      0, 0f1h, 053h, 065h
+        db      0, 0f1h, 053h, 065h
+        db      0, 0f1h, 053h, 065h
+        db      13, 0, 0, 0, 14, 0, 0, 0, 15, 0, 0, 0
+        db      16, 0, 0, 0, 17, 0, 0, 0
+        ds      20, 0
+        dw      0100644o, 1, 0, 0        ; 4 long name
+        db      100, 0, 0, 0
+        db      0, 0f1h, 053h, 065h
+        db      0, 0f1h, 053h, 065h
+        db      0, 0f1h, 053h, 065h
+        db      18, 0, 0, 0
+        ds      36, 0
+ino_table2:
+        dw      0100755o, 1, 0, 0        ; 5 TOOL.BIN
+        db      020h, 04eh, 0, 0         ; 20000
+        db      0, 0f1h, 053h, 065h
+        db      0, 0f1h, 053h, 065h
+        db      0, 0f1h, 053h, 065h
+        db      19, 0, 0, 0, 20, 0, 0, 0, 21, 0, 0, 0
+        db      22, 0, 0, 0, 23, 0, 0, 0, 24, 0, 0, 0
+        db      25, 0, 0, 0, 26, 0, 0, 0
+        ds      8, 0
+        dw      0120777o, 1, 0, 0        ; 6 RELINK
+        db      13, 0, 0, 0
+        db      0, 0f1h, 053h, 065h
+        db      0, 0f1h, 053h, 065h
+        db      0, 0f1h, 053h, 065h
+        db      40, 0, 0, 0
+        ds      36, 0
+        dw      0120777o, 1, 0, 0        ; 7 SYMLINK
+        db      12, 0, 0, 0
+        db      0, 0f1h, 053h, 065h
+        db      0, 0f1h, 053h, 065h
+        db      0, 0f1h, 053h, 065h
+        db      41, 0, 0, 0
+        ds      36, 0
+; root directory entries (inode dw + name 30)
+root_dir:
+        dw      1
+        db      ".", 0
+        ds      28, 0
+        dw      1
+        db      "..", 0
+        ds      27, 0
+        dw      2
+        db      "BIN", 0
+        ds      26, 0
+        dw      3
+        db      "README.TXT", 0
+        ds      19, 0
+        dw      4
+        db      "LONGFILENAME123.TXT", 0
+        ds      10, 0
+        dw      3
+        db      "LINK.TXT", 0
+        ds      21, 0
+        dw      7
+        db      "SYMLINK", 0
+        ds      22, 0
+bin_dir:
+        dw      2
+        db      ".", 0
+        ds      28, 0
+        dw      1
+        db      "..", 0
+        ds      27, 0
+        dw      5
+        db      "TOOL.BIN", 0
+        ds      21, 0
+        dw      6
+        db      "RELINK", 0
+        ds      23, 0

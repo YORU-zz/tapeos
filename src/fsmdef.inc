@@ -2,7 +2,7 @@
 ; by the nucleus trampoline (shellsvc.inc), the veneer
 ; overlay (fsmven.z80) and the test module/program.
 ; Format IDs: 1 = FS1 ver.1; 2 = CP/M, 3 = DOS-FAT16,
-; 4 = S-OS, 5 = minix-fs (reserved, not yet registered);
+; 4 = S-OS, 5 = minix-fs;
 ; 7Fh = test format (FSMTST, test veneer builds only).
 FSM_ABI         equ     1               ; module header ABI
 FSM_CAP_HIER    equ     001h            ; hierarchy directories

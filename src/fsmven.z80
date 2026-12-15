@@ -870,6 +870,17 @@ fsm_registry:
         db      "SOSMOD    "
         db      4, 002h, 0, 0, 0, 0     ; its utility overlay
         db      "SOSUTL    "
+        db      5, 03dh, 8, 0, 0, 0     ; minix-fs (3.8):
+                                        ; hier/foreign/
+                                        ; compat/link/mtime,
+                                        ; mode 8.  Before
+                                        ; CP/M: the
+                                        ; superblock magic
+                                        ; claim is
+                                        ; deterministic
+        db      "MNXMOD    "
+        db      5, 002h, 0, 0, 0, 0     ; its utility overlay
+        db      "MNXUTL    "
         db      2, 00ch, 5, 0, 0, 0     ; CP/M (3.8 X1-2D):
                                         ; foreign claim +
                                         ; compat, mode 5

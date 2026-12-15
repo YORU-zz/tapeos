@@ -1,0 +1,116 @@
+; mnxmod.z80 - MNXMOD: the minix-fs foreign-format
+; FSMOD module (spec 3.7.3, format ID 5), read-only
+; first stage.  A TOSD file loaded by the FSMVEN
+; veneer into the driver resident area (0D000h, 3,968
+; usable bytes) when a minix-fs volume is claimed
+; through the foreign gate (no TOSD descriptor; the
+; superblock magic decides).  Writing, FORMAT and
+; fsck-grade repair are the next stage; every write
+; entry here is the defined failure, so a minix
+; volume mounted through this module cannot be
+; modified by TapeOS at all.
+;
+; minix-fs is the ROS-era main line (the exhibit
+; freeze rethink), so the read side is generous:
+; versions 1 (magic 137Fh name 14 / 138Fh name 30,
+; 32 B inodes, 16-bit zone pointers, direct 7 +
+; single + double indirect), 2 (2468h name 14 /
+; 2478h name 30, 64 B inodes, 32-bit zone pointers,
+; direct 7 + single + double + triple indirect) and
+; 3 (4D5Ah, 64 B inodes, 32-bit directory inode
+; field, 60-character names, superblock block-size
+; field; 1,024 B blocks only) are all claimed.
+; Block size is 1,024 B (four 256 B records); zone
+; size is block size << s_log_zone_size, log 0..3.
+; The medium is the FD (drive 0) only, 2D (320
+; blocks) or 2HD (616 blocks); the RAMDISK cannot
+; hold the geometry and is never claimed.  Triple
+; indirect is not walked: on a medium of at most
+; 616 zones a valid file cannot reach it (double
+; indirect alone addresses 65,536 zones), so a size
+; that would need it is treated as corrupt.
+;
+; Claim: superblock magic at block 1 plus structural
+; validation (inode/zone bitmap sizes, first data
+; zone = 2 + imap + zmap + inode table, totals fit
+; the medium, root inode is a directory).  Magic
+; matched but structure invalid is "mine but
+; corrupt" (carry, A <> 0), so the CP/M heuristic
+; never gets to claim the volume; this row is
+; registered after SOSMOD and before CPMOD.
+;
+; Names are case-sensitive and up to 14/30/60
+; characters on disk.  The PB name field is 16
+; characters: FIND matches exactly first, then
+; case-folded, so an upper-case consumer name finds
+; a lower-case minix name; names over 16 characters
+; are reachable through PATH (full component) but
+; ENUM/FIND present them truncated to 16.  The
+; compat entry presents the old 10-character
+; truncation, and compat find/load fall back to
+; matching that truncated form (first wins).
+; Hard links are native (several directory entries,
+; one inode) and read as the same file.  Symbolic
+; links are followed by FIND/PATH/compat (depth 8,
+; absolute and relative targets, block-stored and
+; inline target forms); ENUM lists the link itself.
+; PB directory is the directory inode number (0 =
+; root, 1 also accepted as root); a directory
+; FIND/PATH reports PB start = that same handle
+; (root = 0), so the consumer resolve-dir shape
+; (FIND start -> ENUM directory) works.  A file
+; FIND reports PB start = first data record;
+; sequential record reads from there assume
+; contiguity (the CPMOD/FATMOD/SOSMOD limitation),
+; while the compat load follows the zone map
+; including holes (zero-filled).  mtime converts
+; the inode epoch seconds to the FAT-packed PB
+; form in UTC; before 1980 it reports 0 (unknown).
+; Load address is reported as 4000h (minix has no
+; load field).  ENUM lives in the MNXUTL utility
+; overlay (shared body src/mnx_core.inc); its
+; FORMAT/RENAME/REBUILD entries are the defined
+; failure in this read-only stage.
+IOCS_BASE       equ     0e400h
+DIRBUF          equ     0e500h
+IDXBUF          equ     0e700h          ; indirect/bitmap
+FSMPB           equ     0e9c0h
+FSMSCR          equ     0e933h
+C_DREAD         equ     IOCS_BASE + 3 * 15
+
+PB_DRV          equ     0
+PB_FLAG         equ     1
+PB_NAME         equ     2
+PB_DIR          equ     18
+PB_START        equ     22
+PB_SIZE         equ     26
+PB_LOAD         equ     30
+PB_MTIME        equ     32
+PB_PTR          equ     36
+PB_DIR2         equ     38
+PB_ATTR         equ     42
+PB_STATE        equ     43
+
+INOCPY          equ     FSMSCR          ; 64 B inode copy
+SYNENT          equ     FSMSCR + 64     ; 32 B synthetic entry
+; FSMSCR+96..+140: tail cells (see mnx_core.inc).
+
+        org     0d000h
+        db      "FSMD", 1, 5, 03dh, 16
+        jp      mn_probe                ; 0 probe
+        jp      mn_find                 ; 1 find
+        jp      mn_bad                  ; 2 alloc (read-only)
+        jp      mn_bad                  ; 3 commit
+        jp      mn_bad                  ; 4 delete
+        jp      mn_bad                  ; 5 mkdir
+        jp      mn_bad                  ; 6 rmdir
+        jp      mn_path                 ; 7 path
+        jp      mn_bad                  ; 8 link
+        jp      mn_bad                  ; 9 format (next stage)
+        jp      mn_cfind                ; 10 compat find
+        jp      mn_bad                  ; 11 compat write
+        jp      mn_cload                ; 12 compat load
+        jp      mn_bad                  ; 13 enum (MNXUTL)
+        jp      mn_bad                  ; 14 rename (next stage)
+        jp      mn_bad                  ; 15 rebuild (next stage)
+        include "src/mnx_core.inc"
