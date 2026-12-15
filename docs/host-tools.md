@@ -175,6 +175,7 @@ tools/wavclean in.wav out.cmt [--4800]
 | mktscm | 単体版 Scheme（TSCM）の生成変種 | `tools/mktscm <src/tscore.inc> <build/tscm-gen.inc>` |
 | mksoswrap | SOSWRAP（SOSCRN＋SOSFIL＋ローダー）生成 | `tools/mksoswrap src/soscrn.z80 src/sosfil.z80 build/soswrap.z80` |
 | mkfont | 美咲フォント BDF → MISAKI8 フォントファイル変換 | `tools/mkfont <misaki_gothic.bdf> [out.fnt]` |
+| mkgaiji | RGCS シリーズ PCG エディタのデータ → GAIJI8 外字フォントファイル変換（区 85〜94） | `tools/mkgaiji [--planes] [--start-ku N] [--start-ten N] <pcg-data> [out.fnt]` |
 | mkkjdict | SKK 辞書／TSV → KJDICT 辞書バイナリ生成・検証 | `tools/mkkjdict <input> <output.kjd> [--source-id N] [--license-id N]` / `tools/mkkjdict --verify <file.kjd> [--probe READING ...]` |
 | address_ledger | ビルド座席アドレスの台帳照合・取得 | `tools/address_ledger check [listing ...]` / `get <seat>` / `emit-rhio <listing> <outdir>` / `check-size <listing> <start> <end> <seat>` |
 

@@ -1,0 +1,115 @@
+#!/usr/bin/env -S python3
+"""Convert RGCS-series PCG editor data into TapeOS's gaiji font file.
+
+The kanji display overlays (MDVOVL for MDV, KJOVL for KSCED)
+load the optional GAIJI8 file alongside MISAKI8 at setup.
+GAIJI8 holds the user-defined characters (gaiji, JIS ku
+85..94) that MISAKI8 does not: a gaiji slot with a glyph
+draws that glyph, a slot left all zero (or a missing
+GAIJI8 file) draws the geta mark as before.
+
+Output format (default build/gaiji8.fnt), all integers LE,
+mirroring the MISAKI8 header shape (tools/mkfont):
+  +0   magic "GAI8"
+  +4   format version (1)
+  +5   glyph cell size in pixels (8)
+  +6   grid rows (10) / +7 grid cols (94)  -- ku 85..94
+  +8   glyph bytes (8) / +9 header bytes (16)
+  +10  reserved (6 bytes, zero)
+  +16  glyph bitmaps: index = (ku - 85) * 94 + (ten - 1),
+       8 bytes per glyph, row 0 = top row, MSB = leftmost
+       pixel. Slots not held are all zero.
+Total size: 16 + 10 * 94 * 8 = 7,536 bytes. Place the file
+on the disk as GAIJI8 (load address 0), next to MISAKI8.
+
+Input: the raw glyph dump of an RGCS-series PCG editor.
+Two shapes are accepted:
+  (default)  8 bytes per glyph, row 0 first, MSB leftmost,
+             glyphs in ku/ten order from the start slot.
+  --planes   24 bytes per glyph: the B, R and G planes of
+             the X1 PCG definition, 8 bytes each. The
+             planes are OR-ed into the monochrome cell
+             (the overlays colour glyphs by text attribute,
+             so per-plane colour is not kept).
+--start-ku / --start-ten give the JIS slot of the first
+input glyph (default ku 85, ten 1). Input past ku 94
+ten 94 is an error; short input leaves the rest zero.
+
+usage: mkgaiji [--planes] [--start-ku N] [--start-ten N]
+               <pcg-data> [out.fnt]
+"""
+import sys
+
+KU_FIRST = 85
+KU_MAX = 94
+TEN_MAX = 94
+HEADER_SIZE = 16
+GLYPH_SIZE = 8
+SLOTS = (KU_MAX - KU_FIRST + 1) * TEN_MAX
+
+
+def main(argv):
+    planes = False
+    start_ku = KU_FIRST
+    start_ten = 1
+    args = []
+    i = 1
+    while i < len(argv):
+        a = argv[i]
+        if a == "--planes":
+            planes = True
+        elif a == "--start-ku":
+            i += 1
+            start_ku = int(argv[i])
+        elif a == "--start-ten":
+            i += 1
+            start_ten = int(argv[i])
+        elif a.startswith("--"):
+            sys.exit(f"mkgaiji: unknown option {a}")
+        else:
+            args.append(a)
+        i += 1
+    if not 1 <= len(args) <= 2:
+        sys.exit(__doc__.strip().splitlines()[-2].strip())
+    if not (KU_FIRST <= start_ku <= KU_MAX and 1 <= start_ten <= TEN_MAX):
+        sys.exit("mkgaiji: start slot outside ku 85..94, ten 1..94")
+    data = open(args[0], "rb").read()
+    unit = 24 if planes else GLYPH_SIZE
+    if len(data) % unit:
+        sys.exit(f"mkgaiji: input size {len(data)} is not a multiple "
+                 f"of {unit} bytes per glyph")
+    count = len(data) // unit
+    first = (start_ku - KU_FIRST) * TEN_MAX + (start_ten - 1)
+    if first + count > SLOTS:
+        sys.exit(f"mkgaiji: {count} glyphs from ku {start_ku} "
+                 f"ten {start_ten} run past ku 94 ten 94")
+    grid = bytearray(SLOTS * GLYPH_SIZE)
+    for n in range(count):
+        src = data[n * unit:(n + 1) * unit]
+        if planes:
+            glyph = bytes(src[r] | src[8 + r] | src[16 + r]
+                          for r in range(GLYPH_SIZE))
+        else:
+            glyph = src
+        dst = (first + n) * GLYPH_SIZE
+        grid[dst:dst + GLYPH_SIZE] = glyph
+    header = bytearray(HEADER_SIZE)
+    header[0:4] = b"GAI8"
+    header[4] = 1
+    header[5] = 8
+    header[6] = KU_MAX - KU_FIRST + 1
+    header[7] = TEN_MAX
+    header[8] = GLYPH_SIZE
+    header[9] = HEADER_SIZE
+    out = args[1] if len(args) == 2 else "build/gaiji8.fnt"
+    with open(out, "wb") as f:
+        f.write(header)
+        f.write(grid)
+    held = sum(1 for n in range(SLOTS)
+               if any(grid[n * 8:(n + 1) * 8]))
+    print(f"mkgaiji: {out}: {HEADER_SIZE + len(grid)} bytes, "
+          f"{held} gaiji glyphs held")
+
+
+if __name__ == "__main__":
+    main(sys.argv)

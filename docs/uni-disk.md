@@ -14,7 +14,7 @@
 （TSCMSH は `r tscmsh` / `g 4000`、MDV は `r mdv` /
 `g 4000` で INDEX.MD が開きます）。
 
-## 1枚目 uni.d88（55ファイル、空き1ブロック）
+## 1枚目 uni.d88（55ファイル、空き32ブロック）
 
 日常使いの1枚です。
 
@@ -26,13 +26,13 @@
 | フィルター系 | AWK / SED / GREP / WC / CAT / MORE / LESS（＋サンプル SUM.AWK / RE.AWK / DATA.CSV / FRUIT.TXT / FIX.SED / VEG.TXT / KANJI.TXT / PAGE.TXT） |
 | ファイル・メディア系 | DEL / REBUILD / FDIR / FCOPY / FNEW / MKTOSD / MKTAPE / COPY / REN / NEWFILE |
 | 開発系 | EDAS＋EDIS、NEWASM、DISASM |
-| その他 | SYSTST、BLINK、IME、GRAMON、GRAMOFF、CAPSUM |
+| その他 | SYSTST、BLINK、IME、GRAMON、GRAMOFF、CAPSUM、CAPDET |
 
 MDV のチェーン先エディタ設定 `MDV.CFG` は1枚目には
 収録していないため、`e` キーでは素の SCED が開きます
 （KSCED は2枚目にあります）。
 
-## 2枚目 uni2.d88（55ファイル、空き0ブロック）
+## 2枚目 uni2.d88（54ファイル、空き1ブロック）
 
 言語・表計算・日本語編集・互換ラッパーの1枚です。
 
@@ -44,7 +44,7 @@ MDV のチェーン先エディタ設定 `MDV.CFG` は1枚目には
 | 表計算 | CALC＋CALCCFG＋EXCALC / EXCSFX / EXCLAY（＋SAMPLE / SAMPLE.CSV） |
 | エディタ | MCED、KSCED＋KJOVL＋KJDICT（＋MDV.CFG） |
 | 互換ラッパー | SOSCRN / SOSFIL / SOSWRAP / SOSTST / SOSGST / SOSLD.SCM（S-OS）、CPMWRAP / CPMGST / CPMLD.SCM（CP/M） |
-| その他 | TAR、RDBG、PRT、RMM、STDIOTST、HELP、KANJI、CAPDET |
+| その他 | TAR、RDBG、PRT、RMM、STDIOTST、HELP、KANJI |
 
 ## ディスクの入れ替え方
 
@@ -69,7 +69,7 @@ MDV のチェーン先エディタ設定 `MDV.CFG` は1枚目には
 
 FS1 ディスクのデータ領域は1枚あたり 1232 ブロック
 （1ブロック=256バイト、約315KB）です。現在は1枚目が
-空き1ブロック、2枚目が空き0ブロックです。ロードマップ
+空き32ブロック、2枚目が空き1ブロックです。ロードマップ
 179（2HD メディア切替）でシェル核が1ブロック分大きくなり
 1枚目が溢れたため、CAPDET を2枚目へ移しました（CAPSUM と
 CAPDET は互いに独立したドライバです）。ファイル操作系の無言化（-v オプション
@@ -77,7 +77,7 @@ CAPDET は互いに独立したドライバです）。ファイル操作系の�
 KANJI・KEYMON は1枚目から2枚目へ移しました。さらに
 SCMCORE のオート GC 化（ロードマップ151、+759バイト）で
 2枚目が1ブロック溢れたため、RMM（6ブロック）と
-SYSTST（7ブロック）を入れ替えて収めています。Scheme フロントエンド（ロードマップ159）でオーバーレイが増えたため、KEYMON は2枚目から外しました（`images/shell.d88` には収録しています）。CALC モジュール自動読み込み（CALCCFG が3ブロック増）で2枚目が溢れたため、PRT のサンプル PRTSMP.TXT／PRTSMP.BMP（3ブロック）は2枚目から外しました（`images/prt.d88` には収録しています）。
+SYSTST（7ブロック）を入れ替えて収めています。Scheme フロントエンド（ロードマップ159）でオーバーレイが増えたため、KEYMON は2枚目から外しました（`images/shell.d88` には収録しています）。CALC モジュール自動読み込み（CALCCFG が3ブロック増）で2枚目が溢れたため、PRT のサンプル PRTSMP.TXT／PRTSMP.BMP（3ブロック）は2枚目から外しました（`images/prt.d88` には収録しています）。外字フォント読み込みで KJOVL が2ブロック増えて2枚目が再び溢れたため、CAPDET は1枚目へ戻しました（EDAS 統合で1枚目に空きが戻っていたためで、CAPSUM と再び同居します）。
 
 以前の1枚版で容量不足のため外していた CALC 一式、
 TBC／TBI、MCED、SCALC、YAHBI、RDBG、PRT、

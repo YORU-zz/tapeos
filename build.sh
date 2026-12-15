@@ -789,7 +789,11 @@ tools/putfiles build/ep56.d88 --fs1 \
 # splitting across the disks costs nothing.  CALC module
 # auto-load (CALCCFG grew by 3 blocks) pushed disk 2 over
 # again, so the PRT samples (PRTSMP.TXT/BMP, 3 blocks)
-# left disk 2; they remain on images/prt.d88.
+# left disk 2; they remain on images/prt.d88.  Gaiji
+# font loading grew KJOVL by 2 blocks and disk 2
+# overflowed once more, so CAPDET returned to disk 1
+# (which EDAS unification had freed up), reuniting it
+# with CAPSUM.
 tools/mkd88 build/bootstub.bin build/uni.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/uni.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
@@ -845,7 +849,8 @@ tools/putfiles build/uni.d88 --fs1 \
     build/ime.bin IME 0x4000 \
     build/gramon.bin GRAMON 0x4000 \
     build/gramoff.bin GRAMOFF 0x4000 \
-    build/capsum.bin CAPSUM 0x4000
+    build/capsum.bin CAPSUM 0x4000 \
+    build/capdet.bin CAPDET 0x4000
 tools/mkd88 build/bootstub.bin build/uni2.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/uni2.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
@@ -901,8 +906,7 @@ tools/putfiles build/uni2.d88 --fs1 \
     build/rmm.bin RMM 0x4000 \
     build/stdiotst.bin STDIOTST 0x4000 \
     build/help.bin HELP 0x4000 \
-    build/kanji.bin KANJI 0x4000 \
-    build/capdet.bin CAPDET 0x4000
+    build/kanji.bin KANJI 0x4000
 # FS1 (roadmap 68): the tape image carries a shell body
 # assembled at 0x1C00 (the two-stage boot's base), so a
 # program loaded at 0x4000 cannot overwrite its tail.

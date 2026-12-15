@@ -119,6 +119,9 @@ EP_MAXLED       equ     16
 FNT_PAGES       equ     16              ; 16 * 4096 >= 63184 + 16
 FNT_SIZE        equ     63184
 FNT_BLOCKS      equ     247             ; ledger size (256B blocks)
+GJ_PAGES        equ     2               ; gaiji: 2 * 4096 >= 7536 + 16
+GJ_SIZE         equ     7536            ; 16 + 10 * 94 * 8 (ku 85..94)
+GJ_BLOCKS       equ     30              ; ledger size (256B blocks)
 
         org     08000h
 
@@ -623,6 +626,8 @@ ovs_ready:
         ld      (ov_fbase), hl          ; base: dictionary
         ld      a, (ov_base + 2)        ; reads move ov_base
         ld      (ov_fbase + 2), a
+        call    gj_ensure               ; optional GAIJI8;
+                                        ; absence is fine
         call    ovl_clrall
         ; GRAM display convention (roadmap 86): the
         ; overlay is live and will draw glyphs, so turn
@@ -648,6 +653,135 @@ ovs_fail:
 ; ---------------------------------------------------------------
 ; SJIS -> JIS X 0208 (ku, ten) conversion and glyph fetch.
 ; ---------------------------------------------------------------
+
+; ---------------------------------------------------------------
+; Gaiji font (user-defined characters, ku 85..94): the
+; optional GAIJI8 file, loaded alongside MISAKI8 at
+; setup (same ledger shape: named allocation "GAIJI8",
+; key "GAIJ", 2 pages, magic "GAI8" reuse, current
+; drive then drive 0). The file is made host-side by
+; tools/mkgaiji from RGCS-series PCG editor data.
+; Absence is not an error: (ov_gj) stays 0 and gaiji
+; draw the geta mark as before. A gaiji slot whose
+; glyph is all zero is likewise not held -> geta.
+; ---------------------------------------------------------------
+gj_ensure:
+        xor     a
+        ld      (ov_gj), a
+        call    CB_GETD
+        ld      (ov_sdrv), a
+        xor     a                       ; EPADR + cold init
+        call    ov_svc
+        ret     c
+        ld      hl, gj_lname
+        call    ov_lfind
+        jr      c, gj_new
+        ld      de, 14                  ; ledger hit: head
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (ov_head), de
+        call    ov_setbase
+        call    gj_savebase
+        ld      hl, gj_magicstr
+        ld      (ov_mgptr), hl
+        call    ov_magic
+        jp      z, gj_ready             ; still there: reuse
+        call    gj_ffind                ; stale: reload
+        ret     c
+        jp      gj_stream
+gj_new:
+        call    gj_ffind                ; file first: a
+        ret     c                       ; gaijiless disk
+        ld      a, (ov_lempty)          ; leaves pool alone
+        cp      0ffh
+        jp      z, gj_fail              ; ledger full
+        ld      (ov_lslot), a
+        ld      a, 4                    ; service 4: user start
+        call    ov_svc
+        jp      c, gj_fail
+        ld      hl, gj_key
+        call    ov_call
+        jp      c, gj_fail
+        inc     a                       ; owner = slot + 1
+        ld      (ov_own), a
+        ld      a, 6                    ; service 6: allocate
+        call    ov_svc
+        jp      c, gj_fail
+        ld      hl, GJ_PAGES
+        ld      a, (ov_own)
+        ld      c, 0
+        call    ov_call                 ; -> HL = head page
+        jp      c, gj_fail
+        ld      (ov_head), hl
+        ld      a, (ov_lslot)           ; ledger entry
+        call    ov_nptr
+        ex      de, hl
+        ld      hl, gj_lname
+        ld      bc, 10
+        ldir
+        ld      hl, gj_key
+        ld      bc, 4
+        ldir
+        ex      de, hl                  ; hl = entry + 14
+        ld      de, (ov_head)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      (hl), GJ_BLOCKS & 0ffh
+        inc     hl
+        ld      (hl), GJ_BLOCKS >> 8
+        inc     hl
+        ld      (hl), 0                 ; flags: not reserved
+        inc     hl
+        push    hl
+        call    ov_xfind
+        pop     hl
+        ld      (hl), a
+        ld      (ov_xslot), a
+        call    ov_xptr                 ; extent: NAMED flag
+        ld      de, 5                   ; + ledger index
+        add     hl, de
+        ld      a, (hl)
+        or      004h                    ; EPF_NAMED
+        ld      (hl), a
+        ld      de, 3
+        add     hl, de
+        ld      a, (ov_lslot)
+        ld      (hl), a
+        call    ov_setbase
+        call    gj_savebase
+gj_stream:
+        ld      hl, GJ_SIZE
+        ld      (ov_ssize), hl
+        call    ov_stream
+        ret     c
+        ld      hl, gj_magicstr
+        ld      (ov_mgptr), hl
+        call    ov_magic
+        jp      nz, gj_fail
+gj_ready:
+        ld      a, 1
+        ld      (ov_gj), a
+        or      a
+        ret
+gj_fail:
+        scf
+        ret
+gj_ffind:
+        ld      hl, gj_fname
+        ld      (ov_ffnptr), hl
+        ld      hl, GJ_SIZE
+        ld      (ov_fmin), hl
+        jp      ov_ffind
+gj_savebase:
+        ld      hl, (ov_base)
+        ld      (gj_base), hl
+        ld      a, (ov_base + 2)
+        ld      (gj_base + 2), a
+        ret
 
 ; ov_conv: A = lead, B = trail -> (kf_ku), (kf_ten).
 ; carry set: not a font glyph (trail 0 / 07Fh / < 040h,
@@ -701,7 +835,14 @@ ovc_ku:
         or      a
         jr      z, ovc_bad
         cp      85
-        jr      nc, ovc_bad             ; font holds ku 1..84
+        jr      c, ovc_ten              ; font holds ku 1..84
+        cp      95
+        jr      nc, ovc_bad             ; gaiji holds ku 85..94
+        ld      a, (ov_gj)
+        or      a
+        jr      z, ovc_bad              ; no GAIJI8: geta
+        ld      a, (kf_ku)
+ovc_ten:
         ld      a, (kf_ten)
         or      a
         jr      z, ovc_bad
@@ -716,12 +857,24 @@ ovc_bad:
 ; ov_fetch: glyph for (kf_ku), (kf_ten) -> ov_gbuf.
 ; File offset = 16 + ((ku-1)*94 + (ten-1)) * 8.
 ov_fetch:
+        ld      a, (kf_ku)
+        cp      85
+        jr      nc, ovf_gj              ; gaiji ku 85..94
         ld      hl, (ov_fbase)          ; glyphs read through
         ld      (ov_base), hl           ; the font base (229:
         ld      a, (ov_fbase + 2)       ; dict reads share
         ld      (ov_base + 2), a        ; ov_base/ov_off)
         ld      a, (kf_ku)
         dec     a
+        jr      ovf_idx
+ovf_gj:
+        ld      hl, (gj_base)           ; gaiji extent base
+        ld      (ov_base), hl
+        ld      a, (gj_base + 2)
+        ld      (ov_base + 2), a
+        ld      a, (kf_ku)
+        sub     85                      ; row 0..9
+ovf_idx:
         ld      e, a
         ld      d, 0
         ld      hl, 0
@@ -750,7 +903,22 @@ ovf_l:
         inc     hl
         dec     e
         jr      nz, ovf_l
-        ret
+        ld      a, (kf_ku)              ; gaiji slot held?
+        cp      85
+        ret     c
+        ld      hl, ov_gbuf
+        ld      b, 8
+        xor     a
+ovf_z:
+        or      (hl)
+        inc     hl
+        djnz    ovf_z
+        ret     nz                      ; glyph present
+        ld      a, 2                    ; not held: geta
+        ld      (kf_ku), a
+        ld      a, 14
+        ld      (kf_ten), a
+        jp      ov_fetch
 
 ov_draw_core:
         call    ov_conv                 ; A = lead, B = trail
@@ -1232,6 +1400,16 @@ ov_fname:
         db      "MISAKI8   "
 ov_magicstr:
         db      "MSK8"
+gj_lname:
+        db      "GAIJI8    "
+gj_key:
+        db      "GAIJ"
+gj_fname:
+        db      "GAIJI8    "
+gj_magicstr:
+        db      "GAI8"
+ov_gj:          db      0
+gj_base:        ds      3
 
 ov_tab:         dw      0
 ov_fn:          dw      0
