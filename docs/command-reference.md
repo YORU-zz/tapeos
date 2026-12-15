@@ -183,6 +183,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 | DEL | ファイルの削除 | fd.d88 | [programs/del.md](programs/del.md) |
 | REBUILD | 空き目次の再構築 | fd.d88 | [programs/rebuild.md](programs/rebuild.md) |
 | DIR | TOSD ディスクの一覧（ドライブ・パターン指定可） | shell.d88、fd.d88 | [programs/dir.md](programs/dir.md) |
+| DATE／TIME／CAL | 日時・時刻・カレンダー表示（RTC、X1専用） | shell.d88、fd.d88、uni.d88 | [programs/datetime.md](programs/datetime.md) |
 | FDIR | 外来形式ディスクの一覧（FAT／CP/M／Hu-BASIC） | fd.d88 | [programs/fdir.md](programs/fdir.md) |
 | FCOPY | 外来形式⇔TOSD のファイル複写 | fd.d88 | [programs/fcopy.md](programs/fcopy.md) |
 | FNEW | 外来ディスクの新規フォーマット（CP/M／FAT12） | fd.d88 | [programs/fnew.md](programs/fnew.md) |
@@ -224,6 +225,11 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 
 - TOSD ディスク（FD／RAMDISK）のファイル一覧を表示します。外来形式専用の FDIR に対するネイティブ側の対です。引数形式 `g 4000 [-v] [0|1] [パターン]` でドライブと名前パターン（`*`／`?`）を指定でき、引数なしは対話形式（バナー＋`DRIVE?`）です。引数形式ではバナーを出さず一覧だけを表示します（`-v` でバナー表示、`-V` はバナーのみ）。末尾にファイル数と FS1 の空きブロック数を表示します。ディスクへは書き込みません。
 - 詳細：[programs/dir.md](programs/dir.md)
+
+### DATE／TIME／CAL：日時・カレンダー
+
+- スクリプトから使える日時コマンドです。DATE は `2026-12-15 TUE 14:06:06`、TIME は `14:06:06`、CAL は月カレンダー（今日に `*`）を表示します。CAL は `g 4000 [MM [YYYY]|YYYY]` で任意の月・年も出せます。時計の源は IOCS RTGET 席（X1 のサブ CPU RTC）で、RTC の無い機種では `NO RTC` と表示して終了コード 1 で終わります（CAL の年月明示は RTC 不要）。バナーは `-v` のときだけ、`-V` はバナーのみです。標準シェルの `C` コマンドのスクリプト形式に当たります。
+- 詳細：[programs/datetime.md](programs/datetime.md)
 
 ### FCOPY：外来形式⇔TOSD のファイル複写
 
@@ -600,7 +606,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 
 | ディスク | 収録物 |
 |---|---|
-| fd.d88 | TOSBODY、DEL、REBUILD、DIR、FDIR、FCOPY、FNEW、MKTOSD、MKTAPE、TAR、COPY、REN、NEWFILE、TOSLINK、TVI、TSHELL |
+| fd.d88 | TOSBODY、DEL、REBUILD、DIR、DATE、TIME、CAL、FDIR、FCOPY、FNEW、MKTOSD、MKTAPE、TAR、COPY、REN、NEWFILE、TOSLINK、TVI、TSHELL |
 | font.d88 | TOSBODY、MISAKI8（フォントファイル）、KANJI |
 | ep56.d88 | TOSBODY、EP56TEST、HELP、KANJI |
 | dev.d88 | TOSBODY、EDAS |

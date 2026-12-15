@@ -1,0 +1,6 @@
+; date.z80 - DATE: print date, weekday and time.
+; See datetime.inc for the shared body and rules.
+; Run: R DATE, then G 4000
+DT_MODE         equ     0
+
+        include "src/datetime.inc"

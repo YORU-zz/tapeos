@@ -90,6 +90,9 @@ SIZE build/less.bin 2048
 SIZE build/tvi.bin 10240
 SIZE build/dir.bin 10240
 SIZE build/tshell.bin 2064
+SIZE build/date.bin 10240
+SIZE build/time.bin 10240
+SIZE build/cal.bin 10240
 HASH 99380a01e3ac62354918e4526e2fafd8bcd6e851ba4030b1af29dc1a6ee2adde build/fdir.bin
 HASH c0c43e5a4eb5874af4cf16e5d862a3cdeaac97bec9f34ed9a57d59337ea7f99e build/fcopy.bin
 HASH 2f636e7e493695adf6729a4e905ea0c60b4f9b9909cec6d11bb46a3ed4ed30ad build/fnew.bin
@@ -121,6 +124,9 @@ HASH 62065fb9bf78a3f50745e437b3935256c744b5683062d06a2d3a823c13307b7f build/less
 HASH 5502aef0fb494085714a26995713e5b92283246e3d90ea0b9c1db06aff751459 build/tvi.bin
 HASH 6a24e0c5ffdfdd346b9b25444c230a17abe97ac2e664dda3406a355f51eace50 build/dir.bin
 HASH b39432a24b5815074cef5243d5c9a0beb8bce199b4d95695815e721163343c7f build/tshell.bin
+HASH 594b384fb027596fce2bc3221f7cc3fa044875fe89a77103e9fd7ea09558ad75 build/date.bin
+HASH a92d059ed64acfeb6dc78a8bfe69f1a2eebe24787a19a8e324fa5dfdc026c370 build/time.bin
+HASH f947edd732ae93b4ddbac7c14f6ac3b436288ac334cb2c79b8509120fbbe2b4d build/cal.bin
 HASH 24293195e77af66cdb742f9008c1738237b8876d6fe03c823d4f92e3d50a990e build/stdiotst.bin
 HASH 06a345d75730d6c7f734271987623e3ecf2f0460315c2fa2bc5d9690356f17a3 build/dbgovl.bin
 HASH 323b53dd5e319b68810caa7ca9d441780bfffdac75a8288898c3c08ecf54e9a2 build/ime.bin

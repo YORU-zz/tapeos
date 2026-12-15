@@ -1,0 +1,6 @@
+; cal.z80 - CAL: print a month (or year) calendar.
+; See datetime.inc for the shared body and rules.
+; Run: R CAL, then G 4000 [MM [YYYY]|YYYY]
+DT_MODE         equ     2
+
+        include "src/datetime.inc"

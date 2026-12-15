@@ -188,6 +188,13 @@ n = os.path.getsize("build/dir.bin")
 assert n <= 0x2800, f"dir.bin too big: {n}"
 print(f"dir.bin: {n} bytes (cap 10240) PASS")
 PYEOF
+# DATE/TIME/CAL (user request 2026-12-14): scriptable
+# date/time/calendar commands sharing src/datetime.inc;
+# the clock source is the IOCS RTGET seat (X1 sub-CPU
+# RTC), so they are X1 programs like DIR's native side.
+"$PASMO" src/date.z80 build/date.bin build/date.lst
+"$PASMO" src/time.z80 build/time.bin build/time.lst
+"$PASMO" src/cal.z80 build/cal.bin build/cal.lst
 "$PASMO" src/fcopy.z80 build/fcopy.bin build/fcopy.lst
 "$PASMO" src/fnew.z80 build/fnew.bin build/fnew.lst
 "$PASMO" src/mktosd.z80 build/mktosd.bin build/mktosd.lst
@@ -598,6 +605,9 @@ tools/putfiles build/shell.d88 --fs1 \
     build/tshell.bin TSHELL 0x4000 \
     build/toslink.bin TOSLINK 0x4000 \
     build/dir.bin DIR 0x4000 \
+    build/date.bin DATE 0x4000 \
+    build/time.bin TIME 0x4000 \
+    build/cal.bin CAL 0x4000 \
     src/PAGE.TXT PAGE.TXT 0
 tools/mkd88 build/bootstub.bin build/fd.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/fd.d88 --fs1 \
@@ -620,6 +630,9 @@ tools/putfiles build/fd.d88 --fs1 \
     build/tshell.bin TSHELL 0x4000 \
     build/toslink.bin TOSLINK 0x4000 \
     build/dir.bin DIR 0x4000 \
+    build/date.bin DATE 0x4000 \
+    build/time.bin TIME 0x4000 \
+    build/cal.bin CAL 0x4000 \
     build/argtest.bin ARGTEST 0x4000
 tools/mkd88 build/bootstub.bin build/mced.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/mced.d88 --fs1 \
@@ -850,7 +863,10 @@ tools/putfiles build/uni.d88 --fs1 \
     build/gramon.bin GRAMON 0x4000 \
     build/gramoff.bin GRAMOFF 0x4000 \
     build/capsum.bin CAPSUM 0x4000 \
-    build/capdet.bin CAPDET 0x4000
+    build/capdet.bin CAPDET 0x4000 \
+    build/date.bin DATE 0x4000 \
+    build/time.bin TIME 0x4000 \
+    build/cal.bin CAL 0x4000
 tools/mkd88 build/bootstub.bin build/uni2.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/uni2.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \

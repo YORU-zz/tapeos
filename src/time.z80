@@ -1,0 +1,6 @@
+; time.z80 - TIME: print the time of day.
+; See datetime.inc for the shared body and rules.
+; Run: R TIME, then G 4000
+DT_MODE         equ     1
+
+        include "src/datetime.inc"

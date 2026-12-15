@@ -14,7 +14,7 @@
 （TSCMSH は `r tscmsh` / `g 4000`、MDV は `r mdv` /
 `g 4000` で INDEX.MD が開きます）。
 
-## 1枚目 uni.d88（55ファイル、空き32ブロック）
+## 1枚目 uni.d88（58ファイル、空き20ブロック）
 
 日常使いの1枚です。
 
@@ -26,7 +26,7 @@
 | フィルター系 | AWK / SED / GREP / WC / CAT / MORE / LESS（＋サンプル SUM.AWK / RE.AWK / DATA.CSV / FRUIT.TXT / FIX.SED / VEG.TXT / KANJI.TXT / PAGE.TXT） |
 | ファイル・メディア系 | DEL / REBUILD / FDIR / FCOPY / FNEW / MKTOSD / MKTAPE / COPY / REN / NEWFILE |
 | 開発系 | EDAS＋EDIS、NEWASM、DISASM |
-| その他 | SYSTST、BLINK、IME、GRAMON、GRAMOFF、CAPSUM、CAPDET |
+| その他 | SYSTST、BLINK、IME、GRAMON、GRAMOFF、CAPSUM、CAPDET、DATE、TIME、CAL |
 
 MDV のチェーン先エディタ設定 `MDV.CFG` は1枚目には
 収録していないため、`e` キーでは素の SCED が開きます
