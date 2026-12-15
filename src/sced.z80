@@ -53,8 +53,10 @@
 ;
 ; Operation is the user-specified "tiny-vim" (see ../sced.md
 ; for the subset definition and the cuts): NORMAL / INSERT
-; / COMMAND modes, hjkl + word motions, i a A I o O, x, dd,
-; yy, p P, J, r, single-level u, ':' commands (:w :q :q!
+; / COMMAND / REPLACE modes, hjkl + word/WORD motions
+; (w W b B 0 $), i a A I o O, x, dd yy, d/c with a motion
+; (w W b B 0 $) or doubled (cc clears the line), C D R,
+; p P, J, r, single-level u, ':' commands (:w :q :q!
 ; :wq :e :e! :b :b1 :b2 :u :skk). Two buffers are resident
 ; at all times and switching NEVER forces a save (vim's
 ; 'hidden' behaviour as the default); saving is explicit
@@ -190,6 +192,7 @@ U_JOIN          equ     5               ; join line with next
 M_NORMAL        equ     0
 M_INSERT        equ     1
 M_COMMAND       equ     2
+M_REPLACE       equ     3
 
 ; KSCED variant select (see the header note).
         if      defined KJ_ED
@@ -252,7 +255,7 @@ sced_start:
         ld      (stage_wr), hl
         endif
         call    emm_probe
-        jp      nc, st_emm_ok
+        jr      nc, st_emm_ok
         if      KJ_ED_F
         ; KSCED needs the EMM (KJOVL at 08000h, font and
         ; dictionary pools); plain SCED/MCED fall back.
@@ -461,14 +464,14 @@ main_loop:
         call    C_KEYIN
         ld      (key), a
         ld      a, (mode)
-        cp      M_INSERT
-        jp      z, ml_ins
+        or      a
+        jr      z, ml_norm
         cp      M_COMMAND
-        jp      z, ml_cmd
-        call    normal_key
+        jr      z, ml_cmd
+        call    insert_key              ; INSERT / REPLACE
         jp      main_loop
-ml_ins:
-        call    insert_key
+ml_norm:
+        call    normal_key
         jp      main_loop
 ml_cmd:
         call    command_key
@@ -477,9 +480,9 @@ ml_cmd:
 ; is_print: a = char -> carry clear if 020h..07eh.
 is_print:
         cp      020h
-        jp      c, ip_no
+        jr      c, ip_no
         cp      07fh
-        jp      nc, ip_no
+        jr      nc, ip_no
         or      a
         ret
 ip_no:
@@ -503,8 +506,8 @@ cur_maxcol:
 ; for the current line.
 clamp_col:
         ld      a, (mode)
-        cp      M_INSERT
-        jp      z, cc_ins
+        or      a
+        jr      nz, cc_ins              ; INSERT / REPLACE
         call    cur_maxcol
         jp      cc_cmp
 cc_ins:
@@ -547,7 +550,7 @@ delete_line_at:
         dec     hl
         ld      a, h
         or      l
-        jp      nz, dla_multi           ; nlines - 1 != 0
+        jr      nz, dla_multi           ; nlines - 1 != 0
         ld      hl, (dla_i)             ; single line: empty it
         ld      de, WLINE
         xor     a
@@ -560,7 +563,7 @@ dla_multi:
         ld      hl, (dla_i)
         call    desc_get                ; de = off, a = len
         or      a
-        jp      z, dla_nodesc
+        jr      z, dla_nodesc
         ld      b, 0
         ld      c, a
         ex      de, hl                  ; hl = off
@@ -603,13 +606,13 @@ join_lines_at:
         ; decide the space
         ld      a, (jla_sp)
         or      a
-        jp      z, jla_nosp
+        jr      z, jla_nosp
         ld      a, (jla_alen)
         or      a
-        jp      z, jla_nosp
+        jr      z, jla_nosp
         ld      a, (jla_blen)
         or      a
-        jp      z, jla_nosp
+        jr      z, jla_nosp
         ld      a, (jla_alen)
         dec     a
         ld      e, a
@@ -618,10 +621,10 @@ join_lines_at:
         add     hl, de
         ld      a, (hl)                 ; last char of first
         cp      ' '
-        jp      z, jla_nosp
+        jr      z, jla_nosp
         ld      a, (RLINE)              ; first char of next
         cp      ' '
-        jp      z, jla_nosp
+        jr      z, jla_nosp
         ld      a, (jla_tot)
         inc     a
         ld      (jla_tot), a
@@ -633,7 +636,7 @@ jla_spst:
         ld      (jla_sp), a
         ld      a, (jla_tot)
         cp      MAXLEN + 1
-        jp      nc, jla_long
+        jr      nc, jla_long
         ; build: ULINE already holds the first line
         ld      a, (jla_alen)
         ld      e, a
@@ -642,13 +645,13 @@ jla_spst:
         add     hl, de                  ; hl = append point
         ld      a, (jla_sp)
         or      a
-        jp      z, jla_cp
+        jr      z, jla_cp
         ld      (hl), ' '
         inc     hl
 jla_cp:
         ld      a, (jla_blen)
         or      a
-        jp      z, jla_set
+        jr      z, jla_set
         push    hl
         ld      hl, RLINE
         pop     de                      ; de = dst, hl = src
@@ -661,7 +664,7 @@ jla_set:
         ld      de, ULINE
         ld      a, (jla_tot)
         call    line_set
-        jp      c, jla_fail
+        jr      c, jla_fail
         ld      hl, (jla_i)
         inc     hl
         call    delete_line_at
@@ -684,10 +687,10 @@ split_line_at:
         ld      hl, (b_nlines)
         ld      a, h
         cp      MAXLINES >> 8
-        jp      nz, sla_go
+        jr      nz, sla_go
         ld      a, l
         or      a
-        jp      nz, sla_go
+        jr      nz, sla_go
         ld      hl, msg_lines
         call    msg4
         scf
@@ -701,7 +704,7 @@ sla_go:
         ld      (sla_tstart), a
         ld      a, (sla_drop)
         or      a
-        jp      z, sla_tl
+        jr      z, sla_tl
         ld      a, (sla_tstart)
         inc     a
         ld      (sla_tstart), a
@@ -717,11 +720,11 @@ sla_tl:
         ld      de, WLINE
         ld      a, (sla_hlen)
         call    line_set                ; head
-        jp      c, sla_full
+        jr      c, sla_full
         ld      hl, (sla_i)
         inc     hl
         call    ins_desc
-        jp      c, sla_fail             ; msg_lines already set
+        jr      c, sla_fail             ; msg_lines already set
         ld      a, (sla_tstart)
         ld      e, a
         ld      d, 0
@@ -754,10 +757,14 @@ uset_restore_cur:
         ld      (uline_no), hl
         ld      a, (wlen)
         ld      (ulen), a
+        ld      de, ULINE
+        jp      copy_wline
+; copy_wline: de = dest; copy WLINE (wlen bytes).
+copy_wline:
+        ld      a, (wlen)
         or      a
         ret     z
         ld      hl, WLINE
-        ld      de, ULINE
         ld      c, a
         ld      b, 0
         ldir
@@ -766,14 +773,14 @@ uset_restore_cur:
 do_undo:
         ld      a, (ukind)
         or      a
-        jp      nz, du_go
+        jr      nz, du_go
         ld      hl, msg_oldest
         jp      msg6
 du_go:
         cp      U_RESTORE
-        jp      z, du_restore
+        jr      z, du_restore
         cp      U_INSERT
-        jp      z, du_insert
+        jr      z, du_insert
         cp      U_DELETE
         jp      z, du_delete
         cp      U_SPLIT
@@ -782,7 +789,7 @@ du_go:
         ld      hl, (uline_no)
         ld      a, (uflag)
         call    join_lines_at
-        jp      c, du_done
+        jr      c, du_done
         ld      a, U_SPLIT
         ld      (ukind), a
         ld      a, (jla_alen)
@@ -808,11 +815,11 @@ du_restore:
         ld      de, ULINE
         ld      a, (ulen)
         call    line_set
-        jp      c, du_done
+        jr      c, du_done
         ld      a, (du_rlen)
         ld      (ulen), a
         or      a
-        jp      z, du_rs2
+        jr      z, du_rs2
         ld      hl, RLINE
         ld      de, ULINE
         ld      c, a
@@ -828,12 +835,12 @@ du_rs2:
 du_insert:
         ld      hl, (uline_no)
         call    ins_desc
-        jp      c, du_ins_fail
+        jr      c, du_ins_fail
         ld      hl, (uline_no)
         ld      de, ULINE
         ld      a, (ulen)
         call    line_set
-        jp      nc, du_ins_ok
+        jr      nc, du_ins_ok
         ld      hl, (uline_no)
         call    del_desc
 du_ins_fail:
@@ -864,8 +871,8 @@ du_delete:
         dec     de
         or      a
         sbc     hl, de
-        jp      c, du_del2
-        jp      z, du_del2
+        jr      c, du_del2
+        jr      z, du_del2
         ld      hl, (b_nlines)
         dec     hl
         ld      (uline_no), hl
@@ -889,6 +896,37 @@ du_split:
         ld      (b_line), hl
         call    load_cur_line
         call    clamp_col
+        ret
+
+; delete_at_col: a = byte count at (b_col) in WLINE.
+delete_at_col:
+        ld      (dc_cnt), a
+        ld      c, a
+        ld      a, (b_col)
+        ld      e, a
+        ld      d, 0
+        ld      hl, WLINE
+        add     hl, de                  ; hl = dst
+        ld      a, (wlen)
+        sub     e                       ; bytes from col
+        sub     c                       ; move count
+        jr      z, dc_shr
+        ld      c, a
+        ld      b, 0
+        push    bc                      ; move count
+        push    hl                      ; dst
+        ld      a, (dc_cnt)
+        ld      e, a
+        ld      d, 0
+        add     hl, de                  ; hl = src
+        pop     de                      ; de = dst
+        pop     bc
+        ldir
+dc_shr:
+        ld      a, (wlen)
+        ld      hl, dc_cnt
+        sub     (hl)
+        ld      (wlen), a
         ret
 
 ; ---------------------------------------------------------------
@@ -1089,37 +1127,6 @@ cur_pair_len:
         jp      pair_len_ptr
 cpl_0:
         xor     a
-        ret
-
-; delete_at_col: a = byte count at (b_col) in WLINE.
-delete_at_col:
-        ld      (dc_cnt), a
-        ld      c, a
-        ld      a, (b_col)
-        ld      e, a
-        ld      d, 0
-        ld      hl, WLINE
-        add     hl, de                  ; hl = dst
-        ld      a, (wlen)
-        sub     e                       ; bytes from col
-        sub     c                       ; move count
-        jr      z, dc_shr
-        ld      c, a
-        ld      b, 0
-        push    bc                      ; move count
-        push    hl                      ; dst
-        ld      a, (dc_cnt)
-        ld      e, a
-        ld      d, 0
-        add     hl, de                  ; hl = src
-        pop     de                      ; de = dst
-        pop     bc
-        ldir
-dc_shr:
-        ld      a, (wlen)
-        ld      hl, dc_cnt
-        sub     (hl)
-        ld      (wlen), a
         ret
 
 ; kj_cur_dcol: a = the cursor's display column for
@@ -1353,6 +1360,10 @@ normal_key:
         jp      z, word_fwd
         cp      'b'
         jp      z, word_back
+        cp      'W'
+        jp      z, WORD_fwd
+        cp      'B'
+        jp      z, WORD_back
         cp      'i'
         jp      z, nk_i
         cp      'a'
@@ -1367,6 +1378,12 @@ normal_key:
         jp      z, nk_O
         cp      'x'
         jp      z, nk_x
+        cp      'C'
+        jp      z, nk_C
+        cp      'D'
+        jp      z, nk_D
+        cp      'R'
+        jp      z, nk_R
         cp      'p'
         jp      z, nk_p
         cp      'P'
@@ -1384,60 +1401,49 @@ normal_key:
         cp      ':'
         jp      z, nk_colon
         cp      'd'
-        jp      z, nk_setd
+        jr      z, nk_setpend
         cp      'y'
-        jp      z, nk_sety
+        jr      z, nk_setpend
         cp      'g'
-        jp      z, nk_setg
+        jr      z, nk_setpend
         cp      'r'
-        jp      z, nk_setr
+        jr      z, nk_setpend
+        cp      'c'
+        jr      z, nk_setpend
         ret
-nk_setd:
-        ld      a, 'd'
-        ld      (pendop), a
-        ret
-nk_sety:
-        ld      a, 'y'
-        ld      (pendop), a
-        ret
-nk_setg:
-        ld      a, 'g'
-        ld      (pendop), a
-        ret
-nk_setr:
-        ld      a, 'r'
+nk_setpend:
+        ld      a, (key)
         ld      (pendop), a
         ret
 
+; Pending operator: dd / yy / gg / cc doubled, r{char},
+; and d/c with a motion (w W b B 0 $). Anything else
+; cancels the operator.
 nk_pend:
         ld      b, a                    ; pending op
         xor     a
         ld      (pendop), a
         ld      a, (key)
-        cp      'd'
-        jp      nz, nkp_1
+        cp      b
+        jr      nz, nkp_1
         ld      a, b
         cp      'd'
         jp      z, op_dd
-        ret
-nkp_1:
-        cp      'y'
-        jp      nz, nkp_2
-        ld      a, b
         cp      'y'
         jp      z, op_yy
-        ret
-nkp_2:
         cp      'g'
-        jp      nz, nkp_3
-        ld      a, b
-        cp      'g'
-        jp      z, op_gg
+        jr      z, op_gg
+        cp      'c'
+        jp      z, op_cc
         ret
-nkp_3:
+nkp_1:
         ld      a, b
         cp      'r'
         jp      z, op_r
+        cp      'd'
+        jp      z, op_motion
+        cp      'c'
+        jp      z, op_motion
         ret
 
 nk_h:
@@ -1486,14 +1492,29 @@ nk_j:
         ret     nc                      ; already on last line
         ld      hl, (b_line)
         inc     hl
+        jp      nk_vert
+nk_k:
+        ld      hl, (b_line)
+        ld      a, h
+        or      l
+        ret     z                       ; already on first line
+        dec     hl
+        jp      nk_vert
+nk_G:
+        ld      hl, (b_nlines)
+        dec     hl
+        jp      nk_vert
+op_gg:
+        ld      hl, 0
+nk_vert:                                ; hl = target line
         ld      (b_line), hl
         call    load_cur_line
         call    cur_maxcol
         ld      b, a
         ld      a, (goalcol)
         cp      b
-        jp      c, nj_set
-        jp      z, nj_set
+        jr      c, nj_set
+        jr      z, nj_set
         ld      a, b
 nj_set:
         ld      (b_col), a
@@ -1502,66 +1523,11 @@ nj_set:
         else
         ret
         endif
-nk_k:
-        ld      hl, (b_line)
-        ld      a, h
-        or      l
-        ret     z                       ; already on first line
-        dec     hl
-        ld      (b_line), hl
-        call    load_cur_line
-        call    cur_maxcol
-        ld      b, a
-        ld      a, (goalcol)
-        cp      b
-        jp      c, nj_set
-        jp      z, nj_set
-        ld      a, b
-        ld      (b_col), a
-        if      KJ_ED_F
-        jp      snap_bcol
-        else
-        ret
-        endif
-nk_G:
-        ld      hl, (b_nlines)
-        dec     hl
-        ld      (b_line), hl
-        call    load_cur_line
-        call    cur_maxcol
-        ld      b, a
-        ld      a, (goalcol)
-        cp      b
-        jp      c, nj_set
-        jp      z, nj_set
-        ld      a, b
-        ld      (b_col), a
-        if      KJ_ED_F
-        jp      snap_bcol
-        else
-        ret
-        endif
-op_gg:
-        ld      hl, 0
-        ld      (b_line), hl
-        call    load_cur_line
-        call    cur_maxcol
-        ld      b, a
-        ld      a, (goalcol)
-        cp      b
-        jp      c, nj_set
-        jp      z, nj_set
-        ld      a, b
-        ld      (b_col), a
-        if      KJ_ED_F
-        jp      snap_bcol
-        else
-        ret
-        endif
 
 ; --- insert entries ---
 start_insert:
         call    uset_restore_cur
+start_insert_ns:                        ; no undo snapshot
         ld      a, M_INSERT
         ld      (mode), a
         xor     a
@@ -1574,8 +1540,8 @@ nk_a:
         ld      b, a
         ld      a, (wlen)
         cp      b
-        jp      z, nk_a2                ; col == len: stay
-        jp      c, nk_a2
+        jr      z, nk_a2                ; col == len: stay
+        jr      c, nk_a2
         ld      a, b
         if      KJ_ED_F
         call    next_a                  ; past the pair (227)
@@ -1594,13 +1560,13 @@ nk_I:
         ld      (b_col), a
         ld      a, (wlen)
         or      a
-        jp      z, nk_I2
+        jr      z, nk_I2
         ld      hl, WLINE
         ld      b, a
 nk_Il:
         ld      a, (hl)
         cp      ' '
-        jp      nz, nk_I3
+        jr      nz, nk_I3
         inc     hl
         ld      a, (b_col)
         inc     a
@@ -1611,7 +1577,7 @@ nk_Il:
         jp      nk_I2
 nk_I3:
         cp      009h
-        jp      z, nk_Itab
+        jr      z, nk_Itab
         jp      nk_I2
 nk_Itab:
         inc     hl
@@ -1627,7 +1593,7 @@ nk_o:
         ld      hl, (b_line)
         inc     hl
         call    ins_desc
-        jp      c, nk_lines_msg
+        jr      c, nk_lines_msg
         ld      a, U_DELETE
         ld      (ukind), a
         ld      hl, (b_line)
@@ -1647,7 +1613,7 @@ nk_o:
 nk_O:
         ld      hl, (b_line)
         call    ins_desc
-        jp      c, nk_lines_msg
+        jr      c, nk_lines_msg
         ld      a, U_DELETE
         ld      (ukind), a
         ld      hl, (b_line)
@@ -1674,36 +1640,149 @@ nk_x:
         call    uset_restore_cur
         if      KJ_ED_F
         call    cur_pair_len            ; whole pair (227)
-        call    delete_at_col
         else
-        ; delete WLINE[col]
-        ld      a, (b_col)
-        ld      (x_col), a
-        ld      e, a
-        ld      d, 0
-        ld      hl, WLINE
-        add     hl, de                  ; hl = &WLINE[col]
-        ld      a, (wlen)
-        sub     e                       ; chars from col = len-col
-        dec     a                       ; move count = that - 1
-        jp      z, nk_x_shr
-        ld      b, a
-        ld      d, h
-        ld      e, l
-        inc     hl                      ; src = col+1
-nk_x_lp:
-        ld      a, (hl)
-        ld      (de), a
-        inc     hl
-        inc     de
-        djnz    nk_x_lp
-nk_x_shr:
-        ld      a, (wlen)
-        dec     a
-        ld      (wlen), a
+        ld      a, 1
         endif
+        call    delete_at_col
         call    commit_cur_line
         call    set_modified
+        call    clamp_col
+        ld      a, (b_col)
+        ld      (goalcol), a
+        ret
+
+; nk_R: REPLACE mode. Typing overwrites the character
+; (pair in KSCED) at the cursor; at the line end it
+; appends. BS steps back without deleting, ESC returns
+; to NORMAL. The undo snapshot is taken on entry, so
+; one u undoes the whole replace session.
+nk_R:
+        call    start_insert
+        ld      a, M_REPLACE
+        ld      (mode), a
+        ret
+
+; nk_D / nk_C: delete (and for C, then insert) from the
+; cursor to the end of the line.
+nk_D:
+        jp      del_eol
+nk_C:
+        call    del_eol
+        ld      a, (wlen)               ; insert at the cut,
+        ld      (b_col), a              ; not clamped back
+        jp      start_insert_ns
+del_eol:
+        call    uset_restore_cur
+        ld      a, (wlen)
+        ld      hl, b_col
+        sub     (hl)
+        or      a
+        ret     z
+        call    delete_at_col
+        call    commit_cur_line
+        call    set_modified
+        call    clamp_col
+        ld      a, (b_col)
+        ld      (goalcol), a
+        ret
+
+; op_cc: clear the line (yanked first) and insert.
+op_cc:
+        call    op_yy
+        call    uset_restore_cur
+        xor     a
+        ld      (wlen), a
+        ld      (b_col), a
+        ld      (goalcol), a
+        call    commit_cur_line
+        call    set_modified
+        jp      start_insert_ns
+
+; op_motion: b = 'd' or 'c', (key) = motion. The
+; motion runs through normal_key itself; the byte
+; range between the start and landing columns on the
+; start line is deleted (a motion that crosses to
+; another line deletes to the start line's end or
+; beginning). $ includes the last character. c then
+; enters INSERT at the range start. Charwise yank is
+; not kept (p/P stay linewise).
+op_motion:
+        ld      a, b
+        ld      (op_kind), a
+        ld      hl, om_keys
+        ld      b, 6
+        ld      a, (key)
+om_vlp:
+        cp      (hl)
+        jr      z, om_go
+        inc     hl
+        djnz    om_vlp
+        ret                             ; not a motion: cancel
+om_keys:
+        db      "wW$bB0"
+om_go:
+        ld      a, b                    ; 6..4 fwd, 3..1 back
+        cp      4
+        ld      a, 0
+        jr      c, om_dir
+        inc     a
+om_dir:
+        ld      (op_dir), a
+        ld      a, (b_col)
+        ld      (op_col), a
+        ld      hl, (b_line)
+        ld      (op_line), hl
+        call    uset_restore_cur
+        call    normal_key              ; run the motion
+        ld      hl, (b_line)
+        ld      de, (op_line)
+        or      a
+        sbc     hl, de
+        jr      z, om_same
+        ld      hl, (op_line)           ; crossed a line:
+        ld      (b_line), hl            ; back to start line
+        call    load_cur_line
+        ld      a, (op_dir)
+        or      a
+        jr      z, om_t0
+        ld      a, (wlen)               ; fwd: to line end
+        jp      om_target
+om_t0:
+        xor     a                       ; back: to line start
+        jp      om_target
+om_same:
+        ld      a, (key)
+        cp      '$'
+        jr      nz, om_tcol
+        ld      a, (wlen)               ; $ includes last char
+        jp      om_target
+om_tcol:
+        ld      a, (b_col)
+om_target:                              ; a = target column
+        ld      b, a
+        ld      a, (op_col)
+        cp      b
+        jr      c, om_fwd               ; start < target
+        ld      a, b                    ; range target..start
+        ld      (b_col), a
+        ld      a, (op_col)
+        sub     b
+        jp      om_del
+om_fwd:
+        ld      (b_col), a              ; range start..target
+        ld      a, b
+        ld      hl, op_col
+        sub     (hl)
+om_del:
+        or      a
+        jr      z, om_done
+        call    delete_at_col
+        call    commit_cur_line
+        call    set_modified
+om_done:
+        ld      a, (op_kind)
+        cp      'c'
+        jp      z, start_insert_ns      ; col = range start
         call    clamp_col
         ld      a, (b_col)
         ld      (goalcol), a
@@ -1715,17 +1794,7 @@ op_dd:
         ld      (ukind), a
         ld      hl, (b_line)
         ld      (uline_no), hl
-        ; yank = deleted line
-        ld      a, (wlen)
-        ld      (ylen), a
-        or      a
-        jp      z, op_dd2
-        ld      hl, WLINE
-        ld      de, YANK
-        ld      c, a
-        ld      b, 0
-        ldir
-op_dd2:
+        call    op_yy                   ; yank = deleted line
         ld      hl, (b_line)
         call    delete_line_at
         call    set_modified
@@ -1735,7 +1804,7 @@ op_dd2:
         dec     de
         or      a
         sbc     hl, de
-        jp      c, op_dd3
+        jr      c, op_dd3
         ld      hl, (b_nlines)
         dec     hl
         ld      (b_line), hl
@@ -1747,14 +1816,8 @@ op_dd3:
 op_yy:
         ld      a, (wlen)
         ld      (ylen), a
-        or      a
-        ret     z
-        ld      hl, WLINE
         ld      de, YANK
-        ld      c, a
-        ld      b, 0
-        ldir
-        ret
+        jp      copy_wline
 
 nk_p:
         ld      hl, (b_line)
@@ -1770,7 +1833,7 @@ nk_put:
         ld      de, YANK
         ld      a, (ylen)
         call    line_set
-        jp      c, nk_put_fail
+        jr      c, nk_put_fail
         ld      a, U_DELETE
         ld      (ukind), a
         ld      hl, (put_i)
@@ -1852,7 +1915,7 @@ nk_K:
         xor     1
         ld      (skk_on), a
         or      a
-        jp      z, nk_Koff
+        jr      z, nk_Koff
         ld      hl, msg_skkon
         jp      nk_Kmsg
 nk_Koff:
@@ -1874,27 +1937,32 @@ nk_colon:
 ; ---------------------------------------------------------------
 char_class:                             ; a = char -> class
         or      a
-        jp      z, ccl_0
+        jr      z, ccl_0
         cp      ' '
-        jp      z, ccl_0
+        jr      z, ccl_0
         cp      009h
-        jp      z, ccl_0
+        jr      z, ccl_0
+        ld      b, a                    ; WORD: any non-blank
+        ld      a, (w_big)              ; is one class
+        or      a
+        ld      a, b
+        jr      nz, ccl_1
         cp      080h
-        jp      nc, ccl_1               ; katakana etc: word
+        jr      nc, ccl_1               ; katakana etc: word
         cp      '0'
-        jp      c, ccl_2
+        jr      c, ccl_2
         cp      '9' + 1
-        jp      c, ccl_1
+        jr      c, ccl_1
         cp      'A'
-        jp      c, ccl_2
+        jr      c, ccl_2
         cp      'Z' + 1
-        jp      c, ccl_1
+        jr      c, ccl_1
         cp      '_'
-        jp      z, ccl_1
+        jr      z, ccl_1
         cp      'a'
-        jp      c, ccl_2
+        jr      c, ccl_2
         cp      'z' + 1
-        jp      c, ccl_1
+        jr      c, ccl_1
 ccl_2:
         ld      a, 2
         ret
@@ -1916,8 +1984,8 @@ wf_char:                                ; a = char at w_col (0 past end)
         ld      b, a
         ld      a, (w_len)
         cp      b
-        jp      c, wfc_zero
-        jp      z, wfc_zero
+        jr      c, wfc_zero
+        jr      z, wfc_zero
         ld      hl, RLINE
         ld      e, b
         ld      d, 0
@@ -1932,8 +2000,8 @@ wf_adv:                                 ; carry = hit buffer end
         ld      b, a
         ld      a, (w_len)
         cp      b
-        jp      z, wf_awrap
-        jp      c, wf_awrap
+        jr      z, wf_awrap
+        jr      c, wf_awrap
         inc     b
         ld      a, b
         ld      (w_col), a
@@ -1945,7 +2013,7 @@ wf_awrap:
         dec     de
         or      a
         sbc     hl, de
-        jp      nc, wf_aend
+        jr      nc, wf_aend
         ld      hl, (w_line)
         inc     hl
         ld      (w_line), hl
@@ -1960,7 +2028,7 @@ wf_aend:
 wb_back:                                ; carry = hit buffer start
         ld      a, (w_col)
         or      a
-        jp      z, wb_wrap
+        jr      z, wb_wrap
         dec     a
         ld      (w_col), a
         or      a
@@ -1969,7 +2037,7 @@ wb_wrap:
         ld      hl, (w_line)
         ld      a, h
         or      l
-        jp      z, wb_beg
+        jr      z, wb_beg
         dec     hl
         ld      (w_line), hl
         call    wf_load
@@ -1992,6 +2060,12 @@ w_land:
         ret
 
 word_fwd:
+        xor     a
+        jp      wf_set
+WORD_fwd:
+        ld      a, 1
+wf_set:
+        ld      (w_big), a
         ld      hl, (b_line)
         ld      (w_line), hl
         ld      a, (b_col)
@@ -2001,29 +2075,35 @@ word_fwd:
         call    char_class
         ld      (w_c0), a
         or      a
-        jp      z, wf_ph2
+        jr      z, wf_ph2
 wf_p1:
         call    wf_adv
-        jp      c, w_land
+        jr      c, w_land
         call    wf_char
         call    char_class
         ld      b, a
         ld      a, (w_c0)
         cp      b
-        jp      z, wf_p1
+        jr      z, wf_p1
         ld      a, b
         or      a
-        jp      nz, w_land              ; landed on next word
+        jr      nz, w_land              ; landed on next word
 wf_ph2:
         call    wf_char
         call    char_class
         or      a
-        jp      nz, w_land
+        jr      nz, w_land
         call    wf_adv
-        jp      c, w_land
+        jr      c, w_land
         jp      wf_ph2
 
 word_back:
+        xor     a
+        jp      wb_set
+WORD_back:
+        ld      a, 1
+wb_set:
+        ld      (w_big), a
         ld      hl, (b_line)
         ld      (w_line), hl
         ld      a, (b_col)
@@ -2035,7 +2115,7 @@ wb_p2:
         call    wf_char
         call    char_class
         or      a
-        jp      nz, wb_p1
+        jr      nz, wb_p1
         call    wb_back
         jp      c, w_land
         jp      wb_p2
@@ -2053,7 +2133,7 @@ wb_p1l:
         ld      b, a
         ld      a, (w_c0)
         cp      b
-        jp      z, wb_p1l
+        jr      z, wb_p1l
         ld      hl, (w_svline)
         ld      (w_line), hl
         ld      a, (w_svcol)
@@ -2074,13 +2154,13 @@ insert_key:
         endif
         ld      a, (key)
         cp      01bh
-        jp      z, ik_esc
+        jr      z, ik_esc
         cp      00dh
-        jp      z, ik_enter
+        jr      z, ik_enter
         cp      008h
-        jp      z, ik_bs
+        jr      z, ik_bs
         cp      009h
-        jp      z, ik_tab
+        jr      z, ik_tab
         call    is_print
         ret     c
         jp      insert_char
@@ -2093,7 +2173,7 @@ ik_esc:
         ld      (mode), a
         ld      a, (b_col)
         or      a
-        jp      z, ik_esc2
+        jr      z, ik_esc2
         if      KJ_ED_F
         call    prev_a                  ; pair head (227)
         else
@@ -2130,18 +2210,20 @@ ik_enter:
 ik_bs:
         ld      a, (skk_on)
         or      a
-        jp      z, ik_bs_text
+        jr      z, ik_bs_text
         ld      a, (pend_len)
         or      a
-        jp      z, ik_bs_text
+        jr      z, ik_bs_text
         dec     a
         ld      (pend_len), a
         ret
 ik_bs_text:
+        ld      a, (mode)
+        cp      M_REPLACE
+        jr      z, ik_bs_back           ; R: step back only
         ld      a, (b_col)
         or      a
-        jp      z, ik_bs_join
-        ; delete WLINE[col-1]
+        jr      z, ik_bs_join
         if      KJ_ED_F
         call    prev_a                  ; pair head (227)
         ld      c, a
@@ -2149,41 +2231,26 @@ ik_bs_text:
         ld      a, (hl)
         ld      (hl), c                 ; cursor to pair head
         sub     c                       ; bytes to delete
+        else
+        dec     a
+        ld      (b_col), a
+        ld      a, 1
+        endif
         call    delete_at_col
         call    commit_cur_line
         call    set_modified
         ret
+ik_bs_back:
+        ld      a, (b_col)
+        or      a
+        ret     z
+        if      KJ_ED_F
+        call    prev_a
         else
         dec     a
-        ld      (bs_pos), a
-        ld      e, a
-        ld      d, 0
-        ld      hl, WLINE
-        add     hl, de                  ; hl = &WLINE[pos]
-        ld      a, (wlen)
-        sub     e                       ; len - pos chars from pos
-        dec     a                       ; move count
-        jp      z, ik_bs_shr
-        ld      b, a
-        ld      d, h
-        ld      e, l
-        inc     hl
-ik_bs_lp:
-        ld      a, (hl)
-        ld      (de), a
-        inc     hl
-        inc     de
-        djnz    ik_bs_lp
-ik_bs_shr:
-        ld      a, (wlen)
-        dec     a
-        ld      (wlen), a
-        ld      a, (bs_pos)
-        ld      (b_col), a
-        call    commit_cur_line
-        call    set_modified
-        ret
         endif
+        ld      (b_col), a
+        ret
 ik_bs_join:
         ld      hl, (b_line)
         ld      a, h
@@ -2221,7 +2288,7 @@ insert_char:
         ld      (ic_ch), a
         ld      a, (skk_on)
         or      a
-        jp      z, ic_raw_go
+        jr      z, ic_raw_go
         ld      a, (ic_ch)
         jp      skk_feed
 ic_raw_go:
@@ -2231,20 +2298,42 @@ ic_raw_go:
 ; insert_char_raw: a = byte. Insert at the cursor in
 ; WLINE, commit, advance. At MAXLEN the line is full.
 insert_char_raw:
+        ld      (ic_ch), a
+        ld      a, (mode)               ; REPLACE: overwrite
+        cp      M_REPLACE               ; the char (pair) at
+        jr      nz, icr_hook            ; the cursor first
         if      KJ_ED_F
+        ld      a, (kj_kana)            ; pair-byte guard:
+        or      a                       ; overlay pair insert
+        jp      m, icr_hook             ; does not re-delete
+        endif
+        ld      a, (b_col)
+        ld      b, a
+        ld      a, (wlen)
+        cp      b
+        jr      z, icr_hook             ; at line end: append
+        jr      c, icr_hook
+        if      KJ_ED_F
+        call    cur_pair_len
+        else
+        ld      a, 1
+        endif
+        call    delete_at_col
+icr_hook:
+        if      KJ_ED_F
+        ld      a, (ic_ch)
         call    kj_hook                 ; (228) fullwidth?
         ret     c                       ; overlay handled it
         endif
-        ld      (ic_ch), a
         ld      a, (wlen)
         cp      MAXLEN
-        jp      nc, ic_full
+        jr      nc, ic_full
         or      a
-        jp      z, ic_put
+        jr      z, ic_put
         ld      b, a                    ; b = wlen
         ld      a, (b_col)
         cp      b
-        jp      z, ic_put               ; append at end
+        jr      z, ic_put               ; append at end
         ; shift right: count = wlen - col
         ld      a, b
         ld      (ic_tmp), a
@@ -2284,7 +2373,7 @@ ic_put:
         ld      b, a
         ld      a, (wlen)
         cp      b
-        jp      c, ic_clamp             ; col would pass end
+        jr      c, ic_clamp             ; col would pass end
         ld      a, b
         ld      (b_col), a
         ret
@@ -2310,14 +2399,14 @@ ic_full:
 skk_feed:
         ld      (sf_ch), a
         cp      '-'
-        jp      z, sf_minus
+        jr      z, sf_minus
         cp      'a'
-        jp      c, sf_nonletter
+        jr      c, sf_nonletter
         cp      'z' + 1
-        jp      nc, sf_nonletter
+        jr      nc, sf_nonletter
         ld      a, (pend_len)
         cp      4
-        jp      c, sf_app
+        jr      c, sf_app
         call    skk_flush               ; overlong: flush first
 sf_app:
         ld      a, (pend_len)
@@ -2347,10 +2436,10 @@ skk_flush:
         or      a
         ret     z
         cp      1
-        jp      nz, sf_lit
+        jr      nz, sf_lit
         ld      a, (pend_buf)
         cp      'n'
-        jp      nz, sf_lit
+        jr      nz, sf_lit
         ld      a, 0ddh
         call    insert_char_raw
         xor     a
@@ -2372,7 +2461,7 @@ sf_lit_lp:
         ld      a, (sf_cnt)
         dec     a
         ld      (sf_cnt), a
-        jp      nz, sf_lit_lp
+        jr      nz, sf_lit_lp
         xor     a
         ld      (pend_len), a
         ret
@@ -2401,23 +2490,23 @@ skk_try:
         ; --- 'n' rule ---
         ld      a, (pend_buf)
         cp      'n'
-        jp      nz, st_sokuon
+        jr      nz, st_sokuon
         ld      a, (pend_len)
         cp      1
         ret     z                       ; lone 'n': wait
         ld      a, (pend_buf + 1)
         cp      'a'
-        jp      z, st_syll
+        jr      z, st_syll
         cp      'i'
-        jp      z, st_syll
+        jr      z, st_syll
         cp      'u'
-        jp      z, st_syll
+        jr      z, st_syll
         cp      'e'
-        jp      z, st_syll
+        jr      z, st_syll
         cp      'o'
-        jp      z, st_syll
+        jr      z, st_syll
         cp      'y'
-        jp      z, st_syll
+        jr      z, st_syll
         ld      a, 0ddh                 ; ん, then retry rest
         call    insert_char_raw
         call    skk_drop1
@@ -2426,23 +2515,23 @@ skk_try:
 st_sokuon:
         ld      a, (pend_len)
         cp      2
-        jp      c, st_syll
+        jr      c, st_syll
         ld      a, (pend_buf)
         ld      b, a
         ld      a, (pend_buf + 1)
         cp      b
-        jp      nz, st_syll
+        jr      nz, st_syll
         ld      a, b
         cp      'a'
-        jp      z, st_syll
+        jr      z, st_syll
         cp      'i'
-        jp      z, st_syll
+        jr      z, st_syll
         cp      'u'
-        jp      z, st_syll
+        jr      z, st_syll
         cp      'e'
-        jp      z, st_syll
+        jr      z, st_syll
         cp      'o'
-        jp      z, st_syll
+        jr      z, st_syll
         ld      a, 0afh                 ; っ, then retry rest
         call    insert_char_raw
         call    skk_drop1
@@ -2453,13 +2542,13 @@ st_syll:
 st_spec_lp:
         ld      a, (hl)
         or      a
-        jp      z, st_grid
+        jr      z, st_yoon
         ld      (st_slen), a
         ld      a, (pend_len)
         ld      b, a
         ld      a, (st_slen)
         cp      b
-        jp      nz, st_spec_nx
+        jr      nz, st_spec_nx
         push    hl
         inc     hl                      ; hl = pattern chars
         ld      de, pend_buf
@@ -2470,7 +2559,7 @@ st_spec_cmp:
         ld      c, a
         ld      a, (hl)
         cp      c
-        jp      nz, st_spec_pop
+        jr      nz, st_spec_pop
         inc     hl
         inc     de
         djnz    st_spec_cmp
@@ -2481,7 +2570,7 @@ st_spec_cmp:
 st_spec_out:
         ld      a, (hl)
         or      a
-        jp      z, st_spec_done
+        jr      z, st_spec_done
         inc     hl
         push    hl
         push    bc
@@ -2499,25 +2588,130 @@ st_spec_nx:
         ld      de, 8
         add     hl, de
         jp      st_spec_lp
+; Yoon (kya, nyu, ...) and small kana (xa, xya, xtu)
+; are computed, not tabled: a yoon is the onset row's
+; i-row code + its dakuten/handakuten suffix (if any)
+; + small ya/yu/yo. (The old table wrote the a-row
+; base -- ka + small ya -- so halfwidth nyu came out
+; as na + small yu and could not be typed correctly;
+; the fullwidth overlay then had to rewrite the base.
+; Now the halfwidth codes are right and the overlay's
+; rewrite simply does not fire.)
+st_yoon:
+        ld      a, (pend_buf)
+        cp      'x'
+        jr      z, st_small
+        ld      a, (pend_len)
+        cp      3
+        jp      nz, st_grid
+        ld      a, (pend_buf + 1)
+        cp      'y'
+        jp      nz, st_grid
+        ld      a, (pend_buf + 2)
+        call    st_smcode               ; a = small code / ffh
+        cp      0ffh
+        jp      z, st_grid
+        ld      (st_slen), a
+        ld      hl, skk_grid
+st_y_lp:
+        ld      a, (hl)
+        or      a
+        jp      z, st_grid
+        ld      b, a
+        ld      a, (pend_buf)
+        cp      b
+        jr      z, st_y_hit
+        ld      de, 7
+        add     hl, de
+        jp      st_y_lp
+st_y_hit:
+        inc     hl
+        inc     hl                      ; i-row code
+        ld      a, (hl)
+        or      a
+        jr      z, st_grid              ; gap (y/w rows)
+        push    hl
+        call    insert_char_raw
+        pop     hl
+        ld      de, 4
+        add     hl, de                  ; suffix byte
+        ld      a, (hl)
+        or      a
+        jr      z, st_y_small
+        call    insert_char_raw
+st_y_small:
+        ld      a, (st_slen)
+        jp      st_sm_out
+; st_smcode: a = vowel char -> small ya/yu/yo code
+; for a/u/o, else 0ffh.
+st_smcode:
+        call    vowel_idx
+        cp      0ffh
+        ret     z
+        cp      1
+        jr      z, st_sm_no
+        cp      3
+        jr      z, st_sm_no
+        srl     a
+        add     a, 0ach
+        ret
+st_sm_no:
+        ld      a, 0ffh
+        ret
+; Small kana: xa xi xu xe xo (small vowels), xya xyu
+; xyo, xtu (small tsu).
+st_small:
+        ld      a, (pend_len)
+        cp      2
+        jr      z, st_sm2
+        cp      3
+        jr      nz, st_grid
+        ld      a, (pend_buf + 1)
+        cp      'y'
+        jr      z, st_sm_y
+        cp      't'
+        jr      nz, st_grid
+        ld      a, (pend_buf + 2)
+        cp      'u'
+        jr      nz, st_grid
+        ld      a, 0afh
+        jp      st_sm_out
+st_sm_y:
+        ld      a, (pend_buf + 2)
+        call    st_smcode
+        cp      0ffh
+        jr      z, st_grid
+        jp      st_sm_out
+st_sm2:
+        ld      a, (pend_buf + 1)
+        call    vowel_idx
+        cp      0ffh
+        jr      z, st_grid
+        add     a, 0a7h
+st_sm_out:
+        call    insert_char_raw
+        xor     a
+        ld      (pend_len), a
+        ret
 st_grid:
         ; --- onset grid (2-char syllables) ---
         ld      a, (pend_len)
         cp      2
-        jp      nz, st_vowel
+        jr      nz, st_vowel
         ld      a, (pend_buf + 1)
         call    vowel_idx               ; a = 0..4 or ffh
         cp      0ffh
-        jp      z, st_vowel
+        jr      z, st_vowel
         ld      (st_vidx), a
         ld      hl, skk_grid
 st_grid_lp:
         ld      a, (hl)
         or      a
-        jp      z, st_vowel
+        jr      z, st_vowel
         ld      b, a
         ld      a, (pend_buf)
         cp      b
-        jp      z, st_grid_hit
+        jr      z, st_grid_hit
         ld      de, 7
         add     hl, de
         jp      st_grid_lp
@@ -2529,24 +2723,20 @@ st_grid_hit:
         add     hl, de
         ld      a, (hl)
         or      a
-        jp      z, st_vowel             ; gap in the row
+        jr      z, st_vowel             ; gap in the row
+        push    hl
         call    insert_char_raw
-        ld      hl, skk_grid
-st_gsfx:
-        ld      a, (hl)
+        pop     hl
+        ld      a, (st_vidx)            ; suffix is 5-idx on
         ld      b, a
-        ld      a, (pend_buf)
-        cp      b
-        jp      z, st_gsfx2
-        ld      de, 7
+        ld      a, 5
+        sub     b
+        ld      e, a
+        ld      d, 0
         add     hl, de
-        jp      st_gsfx
-st_gsfx2:
-        ld      de, 6
-        add     hl, de                  ; suffix byte
         ld      a, (hl)
         or      a
-        jp      z, st_gdone
+        jr      z, st_gdone
         call    insert_char_raw
 st_gdone:
         xor     a
@@ -2573,33 +2763,23 @@ st_vowel:
 
 ; vowel_idx: a = char -> a = 0..4 (a i u e o) or 0ffh.
 vowel_idx:
-        cp      'a'
-        jp      z, vi_0
-        cp      'i'
-        jp      z, vi_1
-        cp      'u'
-        jp      z, vi_2
-        cp      'e'
-        jp      z, vi_3
-        cp      'o'
-        jp      z, vi_4
+        ld      hl, vi_tab
+        ld      b, 5
+        ld      c, a
+vi_lp:
+        ld      a, (hl)
+        cp      c
+        jr      z, vi_hit
+        inc     hl
+        djnz    vi_lp
         ld      a, 0ffh
         ret
-vi_0:
-        xor     a
+vi_hit:
+        ld      a, 5
+        sub     b
         ret
-vi_1:
-        ld      a, 1
-        ret
-vi_2:
-        ld      a, 2
-        ret
-vi_3:
-        ld      a, 3
-        ret
-vi_4:
-        ld      a, 4
-        ret
+vi_tab:
+        db      "aiueo"
 
 ; SKK specials: db len, c0, c1, c2(0), out0..out3 (0-term)
 skk_spec:
@@ -2608,42 +2788,18 @@ skk_spec:
         db      3, 't', 's', 'u', 0c2h, 0, 0, 0
         db      2, 'j', 'i', 0, 0bch, 0deh, 0, 0
         db      2, 'z', 'u', 0, 0bdh, 0deh, 0, 0
-        db      3, 'k', 'y', 'a', 0b6h, 0ach, 0, 0
-        db      3, 'k', 'y', 'u', 0b6h, 0adh, 0, 0
-        db      3, 'k', 'y', 'o', 0b6h, 0aeh, 0, 0
-        db      3, 's', 'h', 'a', 0bbh, 0ach, 0, 0
-        db      3, 's', 'h', 'u', 0bbh, 0adh, 0, 0
-        db      3, 's', 'h', 'o', 0bbh, 0aeh, 0, 0
-        db      3, 'c', 'h', 'a', 0c0h, 0ach, 0, 0
-        db      3, 'c', 'h', 'u', 0c0h, 0adh, 0, 0
-        db      3, 'c', 'h', 'o', 0c0h, 0aeh, 0, 0
-        db      3, 'n', 'y', 'a', 0c5h, 0ach, 0, 0
-        db      3, 'n', 'y', 'u', 0c5h, 0adh, 0, 0
-        db      3, 'n', 'y', 'o', 0c5h, 0aeh, 0, 0
-        db      3, 'h', 'y', 'a', 0cah, 0ach, 0, 0
-        db      3, 'h', 'y', 'u', 0cah, 0adh, 0, 0
-        db      3, 'h', 'y', 'o', 0cah, 0aeh, 0, 0
-        db      3, 'm', 'y', 'a', 0cfh, 0ach, 0, 0
-        db      3, 'm', 'y', 'u', 0cfh, 0adh, 0, 0
-        db      3, 'm', 'y', 'o', 0cfh, 0aeh, 0, 0
-        db      3, 'r', 'y', 'a', 0d7h, 0ach, 0, 0
-        db      3, 'r', 'y', 'u', 0d7h, 0adh, 0, 0
-        db      3, 'r', 'y', 'o', 0d7h, 0aeh, 0, 0
-        db      3, 'g', 'y', 'a', 0b6h, 0deh, 0ach, 0
-        db      3, 'g', 'y', 'u', 0b6h, 0deh, 0adh, 0
-        db      3, 'g', 'y', 'o', 0b6h, 0deh, 0aeh, 0
-        db      2, 'j', 'a', 0, 0bbh, 0deh, 0ach, 0
-        db      2, 'j', 'u', 0, 0bbh, 0deh, 0adh, 0
-        db      2, 'j', 'o', 0, 0bbh, 0deh, 0aeh, 0
-        db      3, 'j', 'y', 'a', 0bbh, 0deh, 0ach, 0
-        db      3, 'j', 'y', 'u', 0bbh, 0deh, 0adh, 0
-        db      3, 'j', 'y', 'o', 0bbh, 0deh, 0aeh, 0
-        db      3, 'b', 'y', 'a', 0cah, 0deh, 0ach, 0
-        db      3, 'b', 'y', 'u', 0cah, 0deh, 0adh, 0
-        db      3, 'b', 'y', 'o', 0cah, 0deh, 0aeh, 0
-        db      3, 'p', 'y', 'a', 0cah, 0dfh, 0ach, 0
-        db      3, 'p', 'y', 'u', 0cah, 0dfh, 0adh, 0
-        db      3, 'p', 'y', 'o', 0cah, 0dfh, 0aeh, 0
+        db      3, 's', 'h', 'a', 0bch, 0ach, 0, 0
+        db      3, 's', 'h', 'u', 0bch, 0adh, 0, 0
+        db      3, 's', 'h', 'o', 0bch, 0aeh, 0, 0
+        db      3, 'c', 'h', 'a', 0c1h, 0ach, 0, 0
+        db      3, 'c', 'h', 'u', 0c1h, 0adh, 0, 0
+        db      3, 'c', 'h', 'o', 0c1h, 0aeh, 0, 0
+        db      2, 'j', 'a', 0, 0bch, 0deh, 0ach, 0
+        db      2, 'j', 'u', 0, 0bch, 0deh, 0adh, 0
+        db      2, 'j', 'o', 0, 0bch, 0deh, 0aeh, 0
+        db      3, 'j', 'y', 'a', 0bch, 0deh, 0ach, 0
+        db      3, 'j', 'y', 'u', 0bch, 0deh, 0adh, 0
+        db      3, 'j', 'y', 'o', 0bch, 0deh, 0aeh, 0
         db      0
 
 ; SKK onset grid: db onset, code a/i/u/e/o (0 = gap),
@@ -2685,11 +2841,11 @@ skk_vowels:
 command_key:
         ld      a, (key)
         cp      01bh
-        jp      z, ck_cancel
+        jr      z, ck_cancel
         cp      00dh
-        jp      z, ck_exec
+        jr      z, ck_exec
         cp      008h
-        jp      z, ck_bs
+        jr      z, ck_bs
         call    is_print
         ret     c
         ld      a, (cmdlen)
@@ -2714,7 +2870,7 @@ ck_exec:
 ck_bs:
         ld      a, (cmdlen)
         or      a
-        jp      z, ck_cancel
+        jr      z, ck_cancel
         dec     a
         ld      (cmdlen), a
         ret
@@ -2728,15 +2884,15 @@ ce_match:
 ce_m_lp:
         ld      a, (de)
         or      a
-        jp      z, ce_m_end
+        jr      z, ce_m_end
         ld      a, b
         or      a
-        jp      z, ce_m_no
+        jr      z, ce_m_no
         ld      a, (hl)
         ld      c, a
         ld      a, (de)
         cp      c
-        jp      nz, ce_m_no
+        jr      nz, ce_m_no
         inc     hl
         inc     de
         dec     b
@@ -2760,10 +2916,10 @@ cmd_exec:
 ce_word:
         ld      a, (ce_rem)
         or      a
-        jp      z, ce_word_done
+        jr      z, ce_word_done
         ld      a, (hl)
         cp      ' '
-        jp      z, ce_word_done
+        jr      z, ce_word_done
         inc     hl
         ld      a, (ce_rem)
         dec     a
@@ -2780,10 +2936,10 @@ ce_word_done:
 ce_skip:
         ld      a, (ce_rem)
         or      a
-        jp      z, ce_argdone
+        jr      z, ce_argdone
         ld      a, (hl)
         cp      ' '
-        jp      nz, ce_argdone
+        jr      nz, ce_argdone
         inc     hl
         ld      a, (ce_rem)
         dec     a
@@ -2801,28 +2957,28 @@ ce_argdone:
         jp      z, do_write
         ld      de, pat_qb
         call    ce_match
-        jp      z, ce_qb
+        jr      z, ce_qb
         ld      de, pat_q
         call    ce_match
-        jp      z, ce_q
+        jr      z, ce_q
         ld      de, pat_wq
         call    ce_match
-        jp      z, ce_wq
+        jr      z, ce_wq
         ld      de, pat_eb
         call    ce_match
-        jp      z, ce_eb
+        jr      z, ce_eb
         ld      de, pat_e
         call    ce_match
-        jp      z, ce_e
+        jr      z, ce_e
         ld      de, pat_b1
         call    ce_match
-        jp      z, ce_b1
+        jr      z, ce_b1
         ld      de, pat_b2
         call    ce_match
-        jp      z, ce_b2
+        jr      z, ce_b2
         ld      de, pat_b
         call    ce_match
-        jp      z, ce_b
+        jr      z, ce_b
         ld      de, pat_u
         call    ce_match
         jp      z, do_drive
@@ -2842,7 +2998,7 @@ ce_wq:
         ret     c
         ld      a, (ostate + S_MOD)
         or      a
-        jp      nz, ce_wq_uns
+        jr      nz, ce_wq_uns
         jp      quit_editor
 ce_wq_uns:
         ld      hl, msg_unsaved
@@ -2858,13 +3014,13 @@ ce_eb:
 ce_b:
         ld      a, (ce_arglen)
         or      a
-        jp      z, ce_b_toggle
+        jr      z, ce_b_toggle
         ld      hl, (ce_arg)
         ld      a, (hl)
         cp      '1'
-        jp      z, ce_b1
+        jr      z, ce_b1
         cp      '2'
-        jp      z, ce_b2
+        jr      z, ce_b2
         ret
 ce_b_toggle:
         ld      a, (curbuf)
@@ -2911,13 +3067,13 @@ switch_to:
 ; do_quit: a = force flag.
 do_quit:
         or      a
-        jp      nz, dq_force
+        jr      nz, dq_force
         ld      a, (b_mod)
         or      a
-        jp      nz, dq_unsaved
+        jr      nz, dq_unsaved
         ld      a, (ostate + S_MOD)
         or      a
-        jp      nz, dq_unsaved
+        jr      nz, dq_unsaved
 dq_force:
         jp      quit_editor
 dq_unsaved:
@@ -2928,13 +3084,13 @@ dq_unsaved:
 do_drive:
         ld      a, (ce_arglen)
         or      a
-        jp      z, dd_bad
+        jr      z, dd_bad
         ld      hl, (ce_arg)
         ld      a, (hl)
         cp      '0'
-        jp      z, dd_0
+        jr      z, dd_0
         cp      '1'
-        jp      z, dd_1
+        jr      z, dd_1
 dd_bad:
         ld      hl, msg_baddrv
         jp      msg4
@@ -2963,36 +3119,36 @@ pn_clr:
         ld      hl, (ce_arg)
         ld      a, (ce_arglen)
         or      a
-        jp      z, pn_empty
+        jr      z, pn_empty
         ld      b, a
         ld      de, NAMEBUF
         ld      c, 10
 pn_lp:
         ld      a, (hl)
         cp      ' '
-        jp      z, pn_done
+        jr      z, pn_done
         cp      09h                     ; TAB ends the token (3.4)
-        jp      z, pn_done
+        jr      z, pn_done
         cp      020h
-        jp      c, pn_empty             ; control bytes banned
+        jr      c, pn_empty             ; control bytes banned
         cp      07fh
-        jp      z, pn_empty             ; DEL banned
+        jr      z, pn_empty             ; DEL banned
         cp      'a'
-        jp      c, pn_st
+        jr      c, pn_st
         cp      'z' + 1
-        jp      nc, pn_st
+        jr      nc, pn_st
         sub     020h
 pn_st:
         ld      (de), a
         inc     hl
         inc     de
         dec     c
-        jp      z, pn_done
+        jr      z, pn_done
         djnz    pn_lp
 pn_done:
         ld      a, (NAMEBUF)
         cp      ' '
-        jp      z, pn_empty
+        jr      z, pn_empty
         or      a
         ret
 pn_empty:
@@ -3013,9 +3169,9 @@ do_write:
         endif
         ld      a, (ce_arglen)
         or      a
-        jp      z, dw_noname
+        jr      z, dw_noname
         call    parse_name
-        jp      c, dw_badname
+        jr      c, dw_badname
         ld      hl, NAMEBUF
         ld      de, b_name
         ld      bc, 10
@@ -3023,7 +3179,7 @@ do_write:
 dw_noname:
         ld      a, (b_name)
         cp      ' '
-        jp      nz, dw_go
+        jr      nz, dw_go
 dw_badname:
         ld      hl, msg_noname
         call    msg4
@@ -3129,7 +3285,7 @@ ps_ch:
         ld      hl, (ld_rem)
         ld      a, h
         or      l
-        jp      z, ps_eof
+        jr      z, ps_eof
         ld      hl, (ld_ptr)
         ld      a, (hl)
         inc     hl
@@ -3140,24 +3296,24 @@ ps_ch:
         ld      (ld_ch), a
         ld      a, (ld_pcr)
         or      a
-        jp      z, ps_nopcr
+        jr      z, ps_nopcr
         xor     a
         ld      (ld_pcr), a
         ld      a, (ld_ch)
         cp      00ah
-        jp      z, ps_ch                ; swallow LF after CR
+        jr      z, ps_ch                ; swallow LF after CR
 ps_nopcr:
         ld      a, (ld_ch)
         cp      00dh
-        jp      z, ps_cr
+        jr      z, ps_cr
         cp      00ah
-        jp      z, ps_break
+        jr      z, ps_break
         ld      a, (ld_skip)
         or      a
-        jp      nz, ps_ch
+        jr      nz, ps_ch
         ld      a, (ld_len)
         cp      MAXLEN
-        jp      nc, ps_over
+        jr      nc, ps_over
         ld      e, a
         ld      d, 0
         ld      hl, TMPBUF
@@ -3181,12 +3337,12 @@ ps_break:
         ld      hl, (ld_rem)
         ld      a, h
         or      l
-        jp      nz, ps_line
+        jr      nz, ps_line
         ret
 ps_eof:
         ld      a, (ld_len)
         or      a
-        jp      nz, ps_eof_store
+        jr      nz, ps_eof_store
         ld      a, (ld_skip)
         or      a
         ret     z
@@ -3230,7 +3386,7 @@ ps_st_go:
         endif
         ld      a, (ld_first)
         or      a
-        jp      z, ps_append
+        jr      z, ps_append
         xor     a
         ld      (ld_first), a
         ld      hl, 0
@@ -3241,17 +3397,17 @@ ps_append:
         ld      (ps_idx), hl
         ld      a, h
         cp      MAXLINES >> 8
-        jp      nz, ps_ins
+        jr      nz, ps_ins
         ld      a, l
         or      a
-        jp      nz, ps_ins
+        jr      nz, ps_ins
         ld      a, 1
         ld      (ld_trunc), a
         scf
         ret
 ps_ins:
         call    ins_desc
-        jp      c, ps_store_c             ; msg_lines set
+        jr      c, ps_store_c             ; msg_lines set
 ps_set:
         ld      hl, (ps_idx)
         ld      de, TMPBUF
@@ -3618,7 +3774,7 @@ ixc_enx:
         ld      b, a
         ld      a, (dirblk)
         cp      b
-        jp      c, ixc_blk
+        jr      c, ixc_blk
         or      a
         ret
 
@@ -3879,11 +4035,11 @@ str_tosd:
 ; EPOOL resident area at 0d000h is never overwritten).
 read_file:
         call    fs_begin
-        jp      c, rf_notfound
+        jr      c, rf_notfound
         ld      hl, NAMEBUF
         ld      (fe_name), hl
         call    find_entry
-        jp      c, rf_notfound
+        jr      c, rf_notfound
         ld      (rf_ent), hl
         ld      de, 12
         add     hl, de
@@ -3900,7 +4056,7 @@ read_file:
         endif
         or      a
         sbc     hl, de
-        jp      nc, rf_toobig           ; size over staging cap
+        jr      nc, rf_toobig           ; size over staging cap
         ld      hl, (rf_ent)
         ld      de, 10
         add     hl, de
@@ -3914,7 +4070,7 @@ read_file:
         ld      hl, (fs_size)
         ld      a, h
         or      l
-        jp      z, rf_done              ; empty file
+        jr      z, rf_done              ; empty file
         dec     hl
         ld      l, h
         ld      h, 0
@@ -3924,7 +4080,7 @@ rf_lp:
         ld      de, (rf_blk)
         ld      hl, (rf_dst)
         call    blk_read
-        jp      c, rf_notfound
+        jr      c, rf_notfound
         ld      hl, (rf_blk)
         inc     hl
         ld      (rf_blk), hl
@@ -3937,7 +4093,7 @@ rf_lp:
         ld      (rf_cnt), hl
         ld      a, h
         or      l
-        jp      nz, rf_lp
+        jr      nz, rf_lp
 rf_done:
         or      a
         ret
@@ -3967,13 +4123,13 @@ wf_ser_lp:
         ld      de, (b_nlines)
         or      a
         sbc     hl, de
-        jp      nc, wf_ser_done
+        jr      nc, wf_ser_done
         ld      hl, (sv_i)
         ld      de, RLINE
         call    line_read
         ld      (sv_len), a
         or      a
-        jp      z, wf_ser_crlf
+        jr      z, wf_ser_crlf
         ld      hl, RLINE
         ld      de, (sv_ptr)
         ld      c, a
@@ -4000,7 +4156,7 @@ wf_ser_crlf:
         endif
         or      a
         sbc     hl, de
-        jp      nc, wf_toobig
+        jr      nc, wf_toobig
         ld      hl, (sv_ptr)
         ld      (hl), 00dh
         inc     hl
@@ -4025,7 +4181,7 @@ wf_ser_done:
         ld      hl, (sv_total)
         ld      a, h
         or      l
-        jp      z, wf_sec0
+        jr      z, wf_sec0
         dec     hl
         ld      l, h
         ld      h, 0
@@ -4039,7 +4195,7 @@ wf_sec_ok:
         ld      hl, (cap_units)
         ld      a, h
         or      l
-        jp      nz, wf_capok
+        jr      nz, wf_capok
         ld      hl, msg_notready        ; drive not ready
         call    msg4
         scf
@@ -4082,7 +4238,7 @@ wf_have:
         ld      hl, b_name
         ld      (fe_name), hl
         call    find_entry
-        jp      c, wf_alloc
+        jr      c, wf_alloc
         ld      (wf_ent), hl
         ld      a, (dirblk)
         ld      (wf_eblk), a
@@ -4094,7 +4250,7 @@ wf_have:
         ld      l, a                    ; old size
         ld      a, h
         or      l
-        jp      z, wf_oldsec0
+        jr      z, wf_oldsec0
         dec     hl
         ld      l, h
         ld      h, 0
@@ -4106,7 +4262,7 @@ wf_cmpsec:
         ld      de, (wf_sec)
         or      a
         sbc     hl, de                  ; old - new
-        jp      nc, wf_reuse            ; fits: reuse
+        jr      nc, wf_reuse            ; fits: reuse
         ; does not fit: on FS1, register the old extent
         ; back first, then free the entry
         ld      a, (fs_mode)
@@ -4155,7 +4311,7 @@ wf_reuse:
         jp      wf_write
 wf_alloc:
         call    find_free
-        jp      nc, wf_alloc2
+        jr      nc, wf_alloc2
         ld      hl, msg_dirfull
         call    msg4
         scf
@@ -4166,7 +4322,7 @@ wf_alloc2:
         ld      (wf_eblk), a
         ld      a, (fs_mode)
         or      a
-        jp      nz, wf_falloc           ; FS1: first-fit
+        jr      nz, wf_falloc           ; FS1: first-fit
         ; legacy: append at the next-free pointer (+6 in
         ; directory block 0)
         call    dir_load                ; block 0
@@ -4192,7 +4348,7 @@ wf_falloc:
         jp      c, wf_ioerr
         ld      a, (SIDXBUF + 4)
         or      a
-        jp      z, wf_diskfull          ; no extents: full
+        jr      z, wf_diskfull          ; no extents: full
         ld      b, a
         ld      hl, SIDXBUF + 8
 wf_ff:
@@ -4299,11 +4455,11 @@ wf_write:
 wf_wlp:
         ld      a, h
         or      l
-        jp      z, wf_upd
+        jr      z, wf_upd
         ld      de, (wf_blk)
         ld      hl, (wf_src)
         call    blk_write
-        jp      c, wf_ioerr
+        jr      c, wf_ioerr
         ld      hl, (wf_blk)
         inc     hl
         ld      (wf_blk), hl
@@ -4338,10 +4494,10 @@ wf_upd:
         inc     hl
         ld      (hl), a
         call    dir_save_n
-        jp      c, wf_ioerr
+        jr      c, wf_ioerr
         ld      a, (cur_drv)
         or      a
-        jp      nz, wf_ok               ; RAMDISK: no flush
+        jr      nz, wf_ok               ; RAMDISK: no flush
         ld      de, 0                   ; FD flush assist:
         ld      hl, DIRBUF              ; read record 0 to
         call    blk_read                ; force write-back
@@ -4368,6 +4524,16 @@ wf_ioerr:
 ; Variables and messages.
 ; ---------------------------------------------------------------
 TMPBUF  equ     07e20h                  ; parse line (80)
+; Operator / WORD-motion work cells in the free 07ee0h
+; page (past TMPBUF, clear of the 07f00h chain stub
+; cells), shared by SCED and KSCED; the KSCED cells
+; below occupy 07ee0h..07ee8h and 07eeah..07ef6h.
+dc_cnt          equ     07ee9h
+w_big           equ     07ef7h          ; WORD motion flag
+op_col          equ     07ef8h          ; operator start col
+op_line         equ     07ef9h          ; operator start line
+op_kind         equ     07efbh          ; operator 'd' / 'c'
+op_dir          equ     07efch          ; motion direction
 
 bstate:
 b_nlines: ds    2
@@ -4544,7 +4710,6 @@ kj_oldst        equ     07ee5h
 kj_drv          equ     07ee6h
 kj_e            equ     07ee7h
 kj_d            equ     07ee8h
-dc_cnt          equ     07ee9h
 pw_pos          equ     07eeah
 pw_len          equ     07eebh
 pw_cur          equ     07eech
@@ -4559,7 +4724,7 @@ ps_tmp          equ     07ef6h
         endif
 
 msg_hello:
-        db      "SCED - TINY-VIM SCREEN EDITOR", 0
+        db      "SCED - TINY-VIM EDITOR", 0
         if      KJ_ED_F
 msg_noemm:
         db      "EMM NOT FOUND", 0
@@ -4576,7 +4741,7 @@ msg_long:
 msg_linefull:
         db      "LINE FULL", 0
 msg_oldest:
-        db      "ALREADY AT OLDEST CHANGE", 0
+        db      "AT OLDEST CHANGE", 0
 msg_skkon:
         db      "SKK ON", 0
 msg_skkoff:
@@ -4584,7 +4749,7 @@ msg_skkoff:
 msg_noname:
         db      "NO FILE NAME", 0
 msg_unsaved:
-        db      "UNSAVED CHANGES (USE :W / :Q!)", 0
+        db      "UNSAVED (USE :W / :Q!)", 0
 msg_nocmd:
         db      "NOT A COMMAND", 0
 msg_notfound:

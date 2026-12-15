@@ -167,6 +167,7 @@ U_JOIN          equ     5               ; join line with next
 M_NORMAL        equ     0
 M_INSERT        equ     1
 M_COMMAND       equ     2
+M_REPLACE       equ     3               ; SCED only (edcore)
 
 ; KSCED variant select (see the header note).
         if      defined KJ_ED

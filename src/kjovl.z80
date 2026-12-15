@@ -1743,10 +1743,11 @@ kn_pp_go:
         scf
         ret
 
-; kn_yoon_fix: the romaji machine writes yoon as
-; a-row kana + small ya/yu/yo (ka + small yo for
-; kyo, the halfwidth convention); in fullwidth the
-; base must move to the i row (ki + small yo).
+; kn_yoon_fix: the romaji machine now writes yoon
+; with the i-row base directly (ki + small yo), so
+; this rewrite only fires when an a-row kana was
+; typed separately before a small ya/yu/yo (ka then
+; xya): move the base to the i row in fullwidth.
 ; If the pair before the cursor is an a-row kana
 ; (voiced forms included), rewrite its trail byte
 ; in place. No match: leave the text as it is.
@@ -2066,12 +2067,12 @@ cv_cap2_other:
 
 ; cv_yoon_norm: HL = capture buffer, A = its length,
 ; (kn_ch) = code about to be appended. The romaji
-; machine writes yoon as a-row kana + small ya/yu/yo
-; (sho = sa + small yo); the dictionary key (and the
-; fullwidth form) wants the i-row base (shi + small
-; yo), so rewrite the buffered a-row code in place,
-; stepping over a dakuten/handakuten code. This is
-; the capture-side twin of stage 2's kn_yoon_fix.
+; machine writes yoon with the i-row base directly;
+; this only normalizes an a-row kana typed separately
+; before a small ya/yu/yo (ka then xya) to the i-row
+; base the dictionary key wants, stepping over a
+; dakuten/handakuten code. Capture-side twin of
+; stage 2's kn_yoon_fix.
 cv_yoon_norm:
         ld      b, a
         ld      a, (kn_ch)

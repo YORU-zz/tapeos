@@ -1341,6 +1341,8 @@ sb_mark:
         ld      a, (mode)
         cp      M_INSERT
         jp      z, sb_ins
+        cp      M_REPLACE
+        jp      z, sb_rep
         ld      hl, str_normal
         ld      bc, 6
         ldir
@@ -1348,6 +1350,11 @@ sb_mark:
 sb_ins:
         ld      hl, str_insert
         ld      bc, 6
+        ldir
+        jp      sb_skk
+sb_rep:
+        ld      hl, str_replace
+        ld      bc, 7
         ldir
         endif
 sb_skk:
@@ -1417,6 +1424,8 @@ str_normal:
         db      "NORMAL"
 str_insert:
         db      "INSERT"
+str_replace:
+        db      "REPLACE"
         endif
 str_skk:
         db      " SKK"
