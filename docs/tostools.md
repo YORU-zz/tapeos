@@ -15,7 +15,7 @@ tools/tostools info   <image.d88>
 tools/tostools get    <image.d88> <NAME> [outfile|-]
 tools/tostools put    <image.d88> <file> [NAME] [--load 0x4000] [--replace]
 tools/tostools del    <image.d88> <NAME>
-tools/tostools create <image.d88> [--legacy] [--force]
+tools/tostools create <image.d88> [--legacy] [--2hd] [--force]
 ```
 
 - `dir`：目録一覧（名前・サイズ・ロードアドレス・開始レコード）と
@@ -30,7 +30,9 @@ tools/tostools create <image.d88> [--legacy] [--force]
   ファイルの置き換えを許可します。
 - `del`：ファイルを削除します。
 - `create`：空のデータディスク（全フォーマット済みイメージ）を
-  新規作成します。既定は FS1 形式、`--legacy` で旧形式。
+  新規作成します。既定は FS1 形式、`--legacy` で旧形式、`--2hd` で
+  2HD 形状（総レコード数 2464）。既存イメージの編集は
+  2D／2HD どちらの形状でも可能です。
   起動可能ディスクではありません（起動用は実機側の MKTOSD、
   手順は [自分用のディスクイメージを作る](make-your-own-disk.md)
   を参照）。

@@ -29,14 +29,28 @@ track 1 / side 0, and so on. Only the (track, side) units that
 hold data are emitted. The size field is LE16, so the program
 limit is 65535 bytes.
 
-usage: mkd88 program.bin out.d88 [loadaddr] [execaddr] [full] [tp=XX]
+usage: mkd88 program.bin out.d88 [loadaddr] [execaddr]
+             [full] [2hd] [raw] [tp=XX]
 
-With "full" as the 5th argument, all 80 track/side units are
+With "full", all 80 track/side units are
 emitted (sectors beyond the program are zero-filled), giving a
 fully formatted 320 KB image whose every sector the core's
 D88 driver can read and write (M4: the TapeOS FD file area).
 
-With "tp=XX" as the 6th argument (roadmap 50), the program
+With "2hd" (roadmap 181) the image is a 2HD volume instead:
+154 track/side units x 26 sectors x 256 bytes, D88 fd_type
+0x20, all units emitted.  Guest records stay 16 per unit
+(record = ((track * 2 + side) << 4) | (sector - 1), sectors
+1..16); sectors 17..26 are zero-filled and unused, matching
+the guest FD driver's mapping (spec 3.7.1), so the usable
+capacity is 2464 records.  Adding "raw" writes the bare
+1,025,024-byte image instead of the D88 container (guest
+record N at sector (N>>4)*26 + (N&15)).  Note the compatible
+IPL cannot boot a 2HD system disk by itself (it never reads
+the media-switch port); 2HD volumes are data disks, or boot
+after a 2D start and media swap (roadmap 179).
+
+With "tp=XX" (roadmap 50), the program
 is treated as the two-stage boot stub: the byte after the
 'TGT' marker in the program (the boot core's target-page
 configuration, default 0xff = use the TOSR trailer's origin
@@ -47,16 +61,20 @@ it from the TOSD file "TOSBODY" on the disk.
 import struct
 import sys
 
-SECTORS_PER_TRACK = 16
+SECTORS_PER_TRACK = 16            # guest records per unit
 SECTOR_SIZE = 256
 D88_HEADER_SIZE = 0x2B0
+# 2HD geometry (roadmap 181): 154 units x 26 physical sectors;
+# guest records occupy sectors 1..16 of each unit.
+UNITS_2HD = 154
+SPT_2HD = 26
 
 
-def sector_block(c, h, r, data):
+def sector_block(c, h, r, data, spt=SECTORS_PER_TRACK):
     hdr = struct.pack(
         '<BBBBHBBBBxxxBH',
         c, h, r, 1,               # C, H, R, N (N=1 -> 256 bytes)
-        SECTORS_PER_TRACK,        # sectors in this track
+        spt,                      # sectors in this track
         1,                        # MFM flag
         0,                        # deleted flag
         0,                        # status (FDC result: normal)
@@ -70,9 +88,22 @@ def sector_block(c, h, r, data):
 
 def main():
     prog_path, out_path = sys.argv[1], sys.argv[2]
-    load_addr = int(sys.argv[3], 0) if len(sys.argv) > 3 else 0x2000
-    exec_addr = int(sys.argv[4], 0) if len(sys.argv) > 4 else load_addr
-    full = len(sys.argv) > 5 and sys.argv[5] == 'full'
+    # Positional load/exec addresses first, then flag tokens
+    # (full / 2hd / raw / tp=XX) in any order; the historical
+    # "full tp=XX" order keeps working.
+    rest = sys.argv[3:]
+    addrs = []
+    while rest and rest[0] not in ('full', '2hd', 'raw') \
+            and not rest[0].startswith('tp='):
+        addrs.append(rest.pop(0))
+    load_addr = int(addrs[0], 0) if addrs else 0x2000
+    exec_addr = int(addrs[1], 0) if len(addrs) > 1 else load_addr
+    full = 'full' in rest
+    is_2hd = '2hd' in rest
+    raw = 'raw' in rest
+    tp = next((a for a in rest if a.startswith('tp=')), None)
+    if raw and not is_2hd:
+        raise SystemExit('raw: only defined together with 2hd')
 
     with open(prog_path, 'rb') as f:
         prog = f.read()
@@ -80,8 +111,8 @@ def main():
         raise SystemExit('program too large (size field is LE16)')
 
     # ---- optional boot-stub target-page patch (tp=XX) ----
-    if len(sys.argv) > 6 and sys.argv[6].startswith('tp='):
-        page = int(sys.argv[6][3:], 16)
+    if tp is not None:
+        page = int(tp[3:], 16)
         hits = [i for i in range(len(prog) - 3)
                 if prog[i:i + 3] == b'TGT' and prog[i + 3] == 0xFF]
         if len(hits) != 1:
@@ -109,8 +140,33 @@ def main():
         (len(prog) + SECTOR_SIZE - 1) // SECTOR_SIZE * SECTOR_SIZE, b'\0')
     n_prog_sectors = len(padded) // SECTOR_SIZE
     n_records = 1 + n_prog_sectors
+
+    def record_data(record):
+        if record == 0:
+            return bytes(header)
+        if record - 1 < n_prog_sectors:
+            return padded[(record - 1) * SECTOR_SIZE:
+                          record * SECTOR_SIZE]
+        return bytes(SECTOR_SIZE)
+
+    if is_2hd and raw:
+        img = bytearray(UNITS_2HD * SPT_2HD * SECTOR_SIZE)
+        for record in range(n_records):
+            unit, s = record >> 4, record & 15
+            off = (unit * SPT_2HD + s) * SECTOR_SIZE
+            img[off:off + SECTOR_SIZE] = record_data(record)
+        with open(out_path, 'wb') as f:
+            f.write(img)
+        print(f'{out_path}: raw 2HD {len(img)} bytes, program '
+              f'{len(prog)} bytes @ load 0x{load_addr:04x} '
+              f'exec 0x{exec_addr:04x}')
+        return
+
+    spt = SPT_2HD if is_2hd else SECTORS_PER_TRACK
     n_units = (n_records + SECTORS_PER_TRACK - 1) // SECTORS_PER_TRACK
-    if full:
+    if is_2hd:
+        n_units = UNITS_2HD             # 77 tracks x 2 sides
+    elif full:
         n_units = 80                    # 40 tracks x 2 sides
 
     body = bytearray()
@@ -118,24 +174,20 @@ def main():
     for unit in range(n_units):
         track_no, side = unit >> 1, unit & 1
         table[unit] = D88_HEADER_SIZE + len(body)
-        for s in range(SECTORS_PER_TRACK):
-            record = unit * SECTORS_PER_TRACK + s
-            if record == 0:
-                data = bytes(header)
-            elif record - 1 < n_prog_sectors:
-                data = padded[(record - 1) * SECTOR_SIZE:
-                              record * SECTOR_SIZE]
-            else:
-                data = bytes(SECTOR_SIZE)
-            body += sector_block(track_no, side, s + 1, data)
+        for s in range(spt):
+            # Guest records live in sectors 1..16; on 2HD the
+            # remaining physical sectors stay zero (unused).
+            data = (record_data(unit * SECTORS_PER_TRACK + s)
+                    if s < SECTORS_PER_TRACK else bytes(SECTOR_SIZE))
+            body += sector_block(track_no, side, s + 1, data, spt)
 
     # ---- D88 container ----
     total = D88_HEADER_SIZE + len(body)
     head = bytearray()
-    head += b'TAPEOS_M1'.ljust(17, b'\0')              # disk name
+    head += (b'TAPEOS_2HD' if is_2hd else b'TAPEOS_M1').ljust(17, b'\0')
     head += bytes(9)                                   # reserved
     head += bytes([0])                                 # write protect: no
-    head += bytes([0x00])                              # fd_type: 2D
+    head += bytes([0x20 if is_2hd else 0x00])          # fd_type
     head += struct.pack('<I', total)                   # disk size
     for off in table:
         head += struct.pack('<I', off)
@@ -146,7 +198,8 @@ def main():
         f.write(body)
     print(f'{out_path}: {total} bytes, program {len(prog)} bytes '
           f'@ load 0x{load_addr:04x} exec 0x{exec_addr:04x} '
-          f'({n_units} track-side unit(s))')
+          f'({n_units} track-side unit(s)'
+          f'{" 2HD" if is_2hd else ""})')
 
 
 if __name__ == '__main__':

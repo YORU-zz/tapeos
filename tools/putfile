@@ -42,10 +42,12 @@ def record_map(img):
         if base == 0:
             continue
         pos = base
-        for _ in range(16):
+        spt = struct.unpack_from("<H", img, pos + 4)[0]
+        for _ in range(spt):
             c, h, r, _n = struct.unpack_from("<BBBB", img, pos)
             dsize = struct.unpack_from("<H", img, pos + 14)[0]
-            offsets[(c * 2 + h) * 16 + (r - 1)] = pos + 16
+            if r <= 16:
+                offsets[(c * 2 + h) * 16 + (r - 1)] = pos + 16
             pos += 16 + dsize
     return offsets
 
@@ -61,6 +63,8 @@ def main():
         name = name.upper()
     assert 1 <= len(name) <= 10, "name must be 1..10 chars"
     img = bytearray(open(img_path, "rb").read())
+    # total from image geometry (roadmap 181): 2HD -> 2464
+    total = 2464 if img[0x1B] == 0x20 else 1280
     data = open(file_path, "rb").read()
     offs = record_map(img)
 
@@ -95,14 +99,14 @@ def main():
         # FS1 form (spec 3.7): 8 directory blocks, +6 pinned
         # to the medium end, index record at +12, flag at +14
         dsec[5] = 8
-        struct.pack_into("<H", dsec, 6, 1280)
+        struct.pack_into("<H", dsec, 6, total)
         struct.pack_into("<H", dsec, 12, 40)
         dsec[14] = 1
     else:
         struct.pack_into("<H", dsec, 6, DATAREC0 + nrec)   # next free
     # device descriptor (spec 3.6): conventional FD values
     struct.pack_into("<H", dsec, 8, DATAREC0)          # data start
-    struct.pack_into("<H", dsec, 10, 1280)             # total records
+    struct.pack_into("<H", dsec, 10, total)            # total records
     entry = name.encode().ljust(10, b" ")
     dsec[16:26] = entry
     struct.pack_into("<H", dsec, 26, DATAREC0)         # start record
@@ -112,10 +116,10 @@ def main():
     if fs1:
         isec = bytearray(256)
         isec[0:4] = b"TOSF"
-        if DATAREC0 + nrec < 1280:
+        if DATAREC0 + nrec < total:
             isec[4] = 1
             struct.pack_into("<H", isec, 8, DATAREC0 + nrec)
-            struct.pack_into("<H", isec, 10, 1280 - DATAREC0 - nrec)
+            struct.pack_into("<H", isec, 10, total - DATAREC0 - nrec)
         img[offs[40]:offs[40] + 256] = isec
 
     with open(img_path, "wb") as f:

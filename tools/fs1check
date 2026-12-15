@@ -1,0 +1,180 @@
+#!/usr/bin/env -S python3
+"""FS1 acceptance checker: parse a TOSD D88 image and
+report / validate its directory and free index.
+
+usage:
+  fs1check.py <image.d88> dump
+      print header fields, entries, extents
+  fs1check.py <image.d88> validate
+      exit 0 iff the disk is a consistent FS1 disk
+      (descriptor sane, TOSF present, extents sorted,
+      non-overlapping, inside the data area, and no
+      extent overlaps a live entry); a legacy disk
+      validates as "legacy" (also exit 0). Prints the
+      classification: fs1 / fs1-invalid / legacy.
+  fs1check.py <image.d88> file <NAME>
+      print start/size/load of NAME or exit 1
+  fs1check.py <image.d88> data <NAME> <out.bin>
+      extract NAME's bytes to out.bin
+"""
+import struct
+import sys
+
+
+def record_map(img):
+    offsets = {}
+    for unit in range(164):
+        base = struct.unpack_from("<I", img, 0x20 + 4 * unit)[0]
+        if base == 0:
+            continue
+        pos = base
+        # Sectors per track from the first sector header
+        # (16 on 2D, 26 on 2HD); guest records are sectors
+        # 1..16 of each unit either way.
+        spt = struct.unpack_from("<H", img, pos + 4)[0]
+        for _ in range(spt):
+            c, h, r, _n = struct.unpack_from("<BBBB", img, pos)
+            dsize = struct.unpack_from("<H", img, pos + 14)[0]
+            if r <= 16:
+                offsets[(c * 2 + h) * 16 + (r - 1)] = pos + 16
+            pos += 16 + dsize
+    return offsets
+
+
+def load_image(path):
+    img = open(path, "rb").read()
+    return img, record_map(img)
+
+
+def rec(img, offs, n):
+    o = offs[n]
+    return img[o:o + 256]
+
+
+def parse(img, offs):
+    hdr = rec(img, offs, 32)
+    if hdr[0:4] != b"TOSD":
+        raise SystemExit("not a TOSD disk")
+    gen = hdr[4]
+    nblk = hdr[5] if hdr[5] else 1
+    nextfree = struct.unpack_from("<H", hdr, 6)[0]
+    dstart, total, idxrec = struct.unpack_from("<HHH", hdr, 8)
+    flags = hdr[14]
+    entries = []
+    for blk in range(nblk):
+        sec = rec(img, offs, 32 + blk)
+        base = 16 if blk == 0 else 0
+        n = 15 if blk == 0 else 16
+        for i in range(n):
+            e = sec[base + 16 * i: base + 16 * i + 16]
+            if e[0] == 0:
+                continue
+            name = e[0:10].decode("ascii", "replace").rstrip()
+            start, size, load = struct.unpack_from("<HHH", e, 10)
+            entries.append((name, start, size, load, blk))
+    extents = None
+    if flags & 1:
+        isec = rec(img, offs, idxrec if idxrec else 40)
+        if isec[0:4] == b"TOSF":
+            cnt = isec[4]
+            extents = []
+            for i in range(cnt):
+                st, ln = struct.unpack_from("<HH", isec, 8 + 4 * i)
+                extents.append((st, ln))
+    return dict(gen=gen, nblk=nblk, nextfree=nextfree,
+                dstart=dstart, total=total, idxrec=idxrec,
+                flags=flags, entries=entries, extents=extents)
+
+
+def validate(p):
+    if not (p["flags"] & 1):
+        return "legacy"
+    if p["gen"] < 2:
+        return "fs1-invalid: flag set but gen < 2"
+    # Format-parameter consistency (roadmap 181): the old
+    # rule of thumb "total==1280 -> nblk 8, else nblk 2"
+    # misjudged legitimate large FD volumes (2HD total
+    # 2464 with the FD-form 8-block directory).  Judge by
+    # the descriptor's own parameters instead: directory
+    # blocks are a canonical medium value (FD=8, RAMDISK=2,
+    # spec 3.7), the index record sits past the directory,
+    # the data area starts past the index, the total ends
+    # past the data start, and +6 is pinned to the medium
+    # end (old-tool protection).
+    if p["nblk"] not in (2, 8):
+        return f"fs1-invalid: +5={p['nblk']} not in (2, 8)"
+    if p["idxrec"] < 32 + p["nblk"]:
+        return f"fs1-invalid: idxrec {p['idxrec']} inside directory"
+    if p["dstart"] <= p["idxrec"]:
+        return f"fs1-invalid: dstart {p['dstart']} <= idxrec"
+    if p["total"] <= p["dstart"]:
+        return f"fs1-invalid: total {p['total']} <= dstart"
+    if p["nextfree"] != p["total"]:
+        return (f"fs1-invalid: +6={p['nextfree']} not pinned "
+                f"to total {p['total']}")
+    if p["extents"] is None:
+        return "fs1-invalid: no TOSF index"
+    if len(p["extents"]) > 62:
+        return "fs1-invalid: too many extents"
+    prev_end = p["dstart"]
+    for st, ln in p["extents"]:
+        if ln < 1:
+            return "fs1-invalid: zero-length extent"
+        if st < prev_end:
+            return "fs1-invalid: extents overlap or unsorted"
+        if st + ln > p["total"]:
+            return "fs1-invalid: extent past medium end"
+        prev_end = st + ln
+    for name, start, size, _load, _blk in p["entries"]:
+        units = (size + 255) // 256 if size else 0
+        if start < p["dstart"] or start + units > p["total"]:
+            return f"fs1-invalid: entry {name} outside data area"
+        for st, ln in p["extents"]:
+            if start < st + ln and st < start + units:
+                return f"fs1-invalid: extent overlaps entry {name}"
+    return "fs1"
+
+
+def main():
+    img, offs = load_image(sys.argv[1])
+    cmd = sys.argv[2]
+    p = parse(img, offs)
+    if cmd == "dump":
+        print(f"gen={p['gen']} nblk={p['nblk']} nextfree={p['nextfree']} "
+              f"dstart={p['dstart']} total={p['total']} "
+              f"idxrec={p['idxrec']} flags=0x{p['flags']:02x}")
+        for name, start, size, load, blk in p["entries"]:
+            print(f"  [{blk}] {name:10s} start={start} size={size} "
+                  f"load=0x{load:04x}")
+        if p["extents"] is not None:
+            free = sum(ln for _st, ln in p["extents"])
+            print(f"  extents={p['extents']} free={free}")
+        print("class:", validate(p))
+    elif cmd == "validate":
+        cls = validate(p)
+        print(cls)
+        sys.exit(0 if cls in ("fs1", "legacy") else 1)
+    elif cmd == "file":
+        want = sys.argv[3].upper()
+        for name, start, size, load, blk in p["entries"]:
+            if name == want:
+                print(f"{name} start={start} size={size} load=0x{load:04x} blk={blk}")
+                sys.exit(0)
+        sys.exit(1)
+    elif cmd == "data":
+        want = sys.argv[3].upper()
+        for name, start, size, load, blk in p["entries"]:
+            if name == want:
+                out = bytearray()
+                n = (size + 255) // 256
+                for i in range(n):
+                    out += rec(img, offs, start + i)
+                open(sys.argv[4], "wb").write(bytes(out[:size]))
+                sys.exit(0)
+        sys.exit(1)
+    else:
+        raise SystemExit(f"unknown command {cmd}")
+
+
+if __name__ == "__main__":
+    main()

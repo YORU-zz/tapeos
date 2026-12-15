@@ -21,23 +21,31 @@ tools/tostools info   <image.d88>
 tools/tostools get    <image.d88> <NAME> [outfile|-]
 tools/tostools put    <image.d88> <file> [NAME] [--load 0x4000] [--replace]
 tools/tostools del    <image.d88> <NAME>
-tools/tostools create <image.d88> [--legacy] [--force]
+tools/tostools create <image.d88> [--legacy] [--2hd] [--force]
 ```
 
 制限：名前は 1〜10 文字・大文字で保存。`create` は起動不可の
 データディスクを作ります（起動可能化はゲスト側 MKTOSD）。
+`--2hd` で 2HD 形状（総レコード数 2464）のデータディスクを
+作ります。既存イメージの編集は 2D／2HD どちらの形状でも
+可能です。
 
 ### mkd88
 
 互換 IPL で起動できる X1 2D D88 イメージを作ります。
 
 ```
-tools/mkd88 program.bin out.d88 [loadaddr] [execaddr] [full] [tp=XX]
+tools/mkd88 program.bin out.d88 [loadaddr] [execaddr] [full] [2hd] [raw] [tp=XX]
 ```
 
 `full` で全トラック／サイドを実体化します（putfile / putfiles の
 前提）。`tp=XX` はテンプレート中のマーカー置換用で、通常は
-build.sh が使います。
+build.sh が使います。`2hd` で 2HD 形状（154 ユニット×26 セクタ、
+fd_type=2HD、利用可能容量は総レコード数 2464）のイメージを
+作り、`raw` を併記すると生イメージ（1,025,024 バイト）を
+書きます。互換 IPL は 2HD システムディスク単独では起動
+できないため、2HD イメージはデータディスク用、または
+2D 起動後の媒体交換用です。
 
 ### putfiles
 
@@ -45,7 +53,7 @@ build.sh が使います。
 ビルド時のイメージ生成の主力です。
 
 ```
-tools/putfiles <image.d88> [--fs1] [--append] [--rawname] \
+tools/putfiles <image.d88> [--fs1] [--append] [--rawname] [--total=N] \
     <file> <NAME> <loadaddr> [<file> <NAME> <loadaddr> ...]
 ```
 
@@ -53,6 +61,8 @@ tools/putfiles <image.d88> [--fs1] [--append] [--rawname] \
   無指定は旧形式（最大 15 件）。
 - `--append`：既存の TOSD 目録へ追加します（重複名は拒否）。
   無指定時は目録セクタが空でなければ拒否します。
+- 総レコード数はイメージ形状から決まります（2HD は 2464、
+  それ以外は 1280）。`--total=N` で明示指定もできます。
 - `--rawname`：名前をそのまま保存します。無指定時は大文字化
   します（既定）。注意：TOS 側の名前解決には大文字折り畳みが
   前提の経路があり、小文字名のファイルはシェルから名前で
@@ -71,6 +81,21 @@ tools/putfile <image.d88> <file.bin> <NAME> <loadaddr> [--fs1] [--rawname]
 `--fs1`（第 5 引数以降）で FS1 形式を書けますが、役割は
 「空ディスクへの最初の 1 ファイル」のままです。`--rawname` の
 意味と注意は putfiles と同じです。
+
+### fs1check
+
+TOSD／FS1 イメージの目録と空き目次を検査します。
+
+```
+tools/fs1check <image.d88> dump
+tools/fs1check <image.d88> validate
+tools/fs1check <image.d88> file <NAME>
+tools/fs1check <image.d88> data <NAME> <out.bin>
+```
+
+`validate` は整合した FS1（または旧形式）なら終了コード 0 で
+`fs1`／`legacy` を、不整合なら理由付きで `fs1-invalid` を
+表示します。2D／2HD どちらの形状でも使えます。
 
 ### putfont
 
