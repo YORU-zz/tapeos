@@ -113,10 +113,12 @@ C_SPOLL         equ     IOCS_BASE + 3 * I_SPOLL
 ; per machine in machine_*.inc (X1: work-page RAM 0E900h,
 ; MZ: work-page RAM 0CC00h, PC-8801: image storage).
 ; ---------------------------------------------------------------
-SVC_VERSION     equ     4               ; table version 4 (roadmap 110:
-                                        ; entries 17-18 FS alloc/commit;
+SVC_VERSION     equ     5               ; table version 5 (FS1 ver.1:
+                                        ; entries 19-27 FS2 services;
+                                        ; v4 = entries 17-18 FS
+                                        ; alloc/commit, roadmap 110;
                                         ; v3 = entry 16 scheduler, 161)
-SVC_NENT        equ     19              ; entries in version 4
+SVC_NENT        equ     28              ; entries in version 5
 SVC_EXEC_ADDR   equ     SVCTBL + 3 + 3 * 0
 SVC_FS_LOAD     equ     SVCTBL + 3 + 3 * 1
 SVC_FS_BEGIN    equ     SVCTBL + 3 + 3 * 2
@@ -136,14 +138,23 @@ SVC_TP_LOAD     equ     SVCTBL + 3 + 3 * 15 ; tape-data load into the front (S2)
 SVC_SCHED       equ     SVCTBL + 3 + 3 * 16 ; cooperative scheduler (roadmap 161)
 SVC_FS_ALLOC    equ     SVCTBL + 3 + 3 * 17 ; streaming allocation (roadmap 110)
 SVC_FS_COMMIT   equ     SVCTBL + 3 + 3 * 18 ; streaming commit (roadmap 110)
+SVC_FS2_FIND    equ     SVCTBL + 3 + 3 * 19 ; FS1 ver.1 find (spec 3.7.2)
+SVC_FS2_ALLOC   equ     SVCTBL + 3 + 3 * 20 ; FS1 ver.1 alloc
+SVC_FS2_COMMIT  equ     SVCTBL + 3 + 3 * 21 ; FS1 ver.1 commit
+SVC_FS2_DELETE  equ     SVCTBL + 3 + 3 * 22 ; FS1 ver.1 delete
+SVC_FS2_MKDIR   equ     SVCTBL + 3 + 3 * 23 ; FS1 ver.1 mkdir
+SVC_FS2_RMDIR   equ     SVCTBL + 3 + 3 * 24 ; FS1 ver.1 rmdir
+SVC_FS2_PATH    equ     SVCTBL + 3 + 3 * 25 ; FS1 ver.1 path resolve
+SVC_FS2_LINK    equ     SVCTBL + 3 + 3 * 26 ; FS1 ver.1 hard link
+SVC_FS2_FORMAT  equ     SVCTBL + 3 + 3 * 27 ; FS1 ver.1 format (explicit)
 
 
 ; ---------------------------------------------------------------
 ; System-call layer (roadmap 247, spec 12): RST 08H followed
 ; by an inline DB number. 0x00-0x23 are the IOCS seats 0-35
 ; themselves (dispatched through the IOCS_BASE table, so a
-; replaced JP operand - a hook - is honoured); 0x40-0x52 are
-; shell services 0-18 (the SVC_* order above, reached
+; replaced JP operand - a hook - is honoured); 0x40-0x5B are
+; shell services 0-27 (the SVC_* order above, reached
 ; without SHLSVC registration except on the MZ-80K, whose
 ; ROM dispatcher goes through the registered SVCTBL);
 ; 0xF0 SYSCAP / 0xF1 SYSVER are the layer's own queries.
@@ -166,6 +177,15 @@ SYS_FS_FIND     equ     040h + 7
 SYS_FS_PTRS     equ     040h + 8
 SYS_FS_ALLOC    equ     040h + 17
 SYS_FS_COMMIT   equ     040h + 18
+SYS_FS2_FIND    equ     053h            ; FS1 ver.1 services (3.7.2)
+SYS_FS2_ALLOC   equ     054h
+SYS_FS2_COMMIT  equ     055h
+SYS_FS2_DELETE  equ     056h
+SYS_FS2_MKDIR   equ     057h
+SYS_FS2_RMDIR   equ     058h
+SYS_FS2_PATH    equ     059h
+SYS_FS2_LINK    equ     05ah
+SYS_FS2_FORMAT  equ     05bh
 
 ; ---------------------------------------------------------------
 ; Display / graphic layers (roadmap 248, spec 13): the

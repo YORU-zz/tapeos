@@ -336,6 +336,21 @@ PYEOF
 # SYSTST (roadmap 247): RST 08H system-call layer proof;
 # number-form IOCS + file-layer round trip, no SHLSVC.
 "$PASMO" src/systst.z80 build/systst.bin build/systst.lst
+# FS2MOD / FS2FMT / FS2TST (FS1 ver.1, spec 3.7.2): the
+# ver.1 file-layer module (driver area 0xD000, 3968-byte usable;
+# seat shared with EPOOL), its formatter overlay (DBGOVL
+# seat 0xEFA0, 1632 bytes), and the acceptance proof.
+"$PASMO" -I src src/fs2mod.z80 build/fs2mod.bin build/fs2mod.lst
+"$PASMO" -I src src/fs2fmt.z80 build/fs2fmt.bin build/fs2fmt.lst
+"$PASMO" -I src src/fs2tst.z80 build/fs2tst.bin build/fs2tst.lst
+python3 - <<'PYEOF'
+import os, sys
+for name, cap in (("fs2mod", 3968), ("fs2fmt", 1632)):  # fs2mod: seat top 128 B is stack room
+    n = os.path.getsize(f"build/{name}.bin")
+    if n > cap:
+        sys.exit(f"{name}.bin {n} bytes exceeds its seat ({cap})")
+    print(f"{name}.bin: {n} bytes (seat {cap})")
+PYEOF
 # GWDRV / GWTST (roadmap 192, GRAM window driver):
 # pool-seat module at 0x9000 (4 KB window in image)
 # plus its proof program.
@@ -608,6 +623,9 @@ tools/putfiles build/shell.d88 --fs1 \
     build/capdet.bin CAPDET 0x4000 \
     build/stdiotst.bin STDIOTST 0x4000 \
     build/systst.bin SYSTST 0x4000 \
+    build/fs2mod.bin FS2MOD 0xd000 \
+    build/fs2fmt.bin FS2FMT 0xefa0 \
+    build/fs2tst.bin FS2TST 0x4000 \
     build/gwdrv.bin GWDRV 0x9000 \
     build/gwtst.bin GWTST 0x4000 \
     build/mktosd.bin MKTOSD 0x4000 \
@@ -643,6 +661,9 @@ tools/mkd88 build/bootstub.bin build/fd.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/fd.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
     build/shell-front.bin SHELL 0x4000 \
+    build/fs2mod.bin FS2MOD 0xd000 \
+    build/fs2fmt.bin FS2FMT 0xefa0 \
+    build/fs2tst.bin FS2TST 0x4000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
     build/dbgovl.bin DBGOVL 0xefa0 \
     build/del.bin DEL 0x4000 \

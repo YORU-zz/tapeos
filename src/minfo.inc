@@ -45,15 +45,8 @@ mn_rd:
 mn_got:
         jr      c, mn_blank             ; read error: still fill
         ld      de, dir_magic           ; "TOSD"
-        ld      c, 4
-mn_mg:
-        ld      a, (de)
-        cp      (hl)
-        jr      nz, mn_blank            ; no magic: blank medium
-        inc     de
-        inc     hl
-        dec     c
-        jr      nz, mn_mg
+        call    magic4                  ; hl -> buffer + 4
+        jr      c, mn_blank             ; no magic: blank medium
         ; hl = buffer + 4: descriptor generation
         ld      a, (hl)
         cp      2

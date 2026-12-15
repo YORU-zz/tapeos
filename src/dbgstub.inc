@@ -123,91 +123,20 @@ dbg_ovl_name:
 
 ; ---------------------------------------------------------------
 ; dbg_load_ovl: load DBGOVL to DBG_SEAT from the current
-; drive, falling back to the FD (drive 0) when the current
-; drive is the RAMDISK - the shell disk is the FD in the
-; normal arrangement, and X should work whichever drive
-; the user selected. The user's drive selection is
-; restored. Carry set on failure.
-; ---------------------------------------------------------------
+; drive, falling back to the FD. Carry set on failure.
 dbg_load_ovl:
-        ld      a, (cur_drv)
-        ld      (DBG_VEC), a            ; saved selection (the
-                                        ; loader runs before the
-                                        ; overlay, so the vector
-                                        ; scratch is free)
-        call    dbg_try_load
-        ret     nc
-        ld      a, (DBG_VEC)
-        or      a
-        scf
-        ret     z                       ; already the FD: give up
-        xor     a
-        ld      (cur_drv), a
-        call    dbg_try_load
-        push    af
-        ld      a, (DBG_VEC)
-        ld      (cur_drv), a            ; restore the selection
-        pop     af
-        ret
-
-; dbg_try_load: one load attempt from (cur_drv). The entry
-; is checked (recorded load address = DBG_SEAT, size fits
-; the seat) before anything is read, so a wrong or oversize
-; DBGOVL file cannot wrap past 0FFFFh into page 0. The
-; loaded magic is verified last.
-dbg_try_load:
-        ld      hl, dbg_ovl_name        ; NAMEBUF = "DBGOVL"
-        ld      de, NAMEBUF             ; (parse_name is front-only
-        ld      bc, 10                  ; since the roadmap-110
-        ldir                            ; nucleus shrink)
-        call    fs_begin
-        ret     c
-        call    find_entry
-        ret     c
-        ld      de, 12
-        add     hl, de                  ; hl = entry + 12 (size)
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)                 ; de = size
-        inc     hl                      ; hl = entry + 14 (load)
-        push    hl
-        ld      hl, DBG_SEAT_CAP
-        or      a
-        sbc     hl, de                  ; carry if size > cap
-        pop     hl
-        ret     c
-        ld      a, (hl)
-        cp      DBG_SEAT & 0ffh
-        jr      nz, dtl_bad
-        inc     hl
-        ld      a, (hl)
-        cp      DBG_SEAT >> 8
-        jr      nz, dtl_bad
-        call    fr_load_byname          ; NAMEBUF still set
-        ret     c
-        ; fall through to the magic check
-dbg_ovl_ok:
-        ld      hl, DBG_SEAT
-        ld      a, (hl)
-        cp      'D'
-        jr      nz, dtl_bad
-        inc     hl
-        ld      a, (hl)
-        cp      'B'
-        jr      nz, dtl_bad
-        inc     hl
-        ld      a, (hl)
-        cp      'O'
-        jr      nz, dtl_bad
-        inc     hl
-        ld      a, (hl)
-        cp      'V'
-        jr      nz, dtl_bad
-        or      a                       ; carry clear: seat valid
-        ret
-dtl_bad:
-        scf
-        ret
+        ld      hl, dbg_ovl_name
+        ld      de, DBG_SEAT
+        ld      bc, dbg_ovl_magic
+        ld      ix, DBG_SEAT_CAP
+        jp      fs2_ensure              ; shared module loader
+                                        ; (shellsvc.inc): seat
+                                        ; magic check, entry
+                                        ; size/load pre-check,
+                                        ; current drive then FD,
+                                        ; NAMEBUF/cur_drv restored
+dbg_ovl_magic:
+        db      "DBOV"
 
 ; ---------------------------------------------------------------
 ; dbg_setvec: program the sub-CPU key-interrupt vector
@@ -220,26 +149,24 @@ dtl_bad:
 dbg_setvec:
         ld      (DBG_VEC), a
         call    kb_raw                  ; drain (result discarded)
-        ld      bc, PPIB
-        ld      e, 0
-dsv_w1: in      a, (c)
-        and     040h
-        jr      z, dsv_s1
-        dec     e
-        jr      nz, dsv_w1
-dsv_s1: ld      bc, SUBCPU
+        call    dsv_wait
         ld      a, 0E4h
-        out     (c), a
-        ld      bc, PPIB
-        ld      e, 0
-dsv_w2: in      a, (c)
-        and     040h
-        jr      z, dsv_s2
-        dec     e
-        jr      nz, dsv_w2
-dsv_s2: ld      bc, SUBCPU
+        out     (c), a                  ; bc = SUBCPU from wait
+        call    dsv_wait
         ld      a, (DBG_VEC)
         out     (c), a
+        ret
+; dsv_wait: wait for the sub-CPU ready bit (bounded), then
+; bc = SUBCPU for the caller's OUT. Destroys a, e.
+dsv_wait:
+        ld      bc, PPIB
+        ld      e, 0
+dsv_w:  in      a, (c)
+        and     040h
+        jr      z, dsv_s
+        dec     e
+        jr      nz, dsv_w
+dsv_s:  ld      bc, SUBCPU
         ret
 dbg_disarm:
         xor     a
@@ -365,21 +292,34 @@ di_stop:
 ; dbg_retcatch: a fresh G target RETurned here.
 ; ---------------------------------------------------------------
 dbg_bp:
-        ld      (DBG_SPRAW), sp
-        ld      sp, DBG_STACK
-        push    af                      ; reason store must not
+        ex      af, af'                 ; reason store must not
         ld      a, 'B'                  ; clobber the target's A
-        ld      (DBG_RSN), a
-        pop     af
-        jr      dbg_cap_body
+        jr      dbg_cap_rsn
 dbg_retcatch:
+        ex      af, af'
+        ld      a, 'R'
+dbg_cap_rsn:
+        ld      (DBG_RSN), a
+        ex      af, af'
         ld      (DBG_SPRAW), sp
         ld      sp, DBG_STACK
-        push    af
-        ld      a, 'R'
-        ld      (DBG_RSN), a
-        pop     af
         jr      dbg_cap_body
+
+; dcap_pairs: copy b register pairs from (hl) upward to
+; (de) downward (de starts at the last pair's low byte).
+dcap_pairs:
+        ld      a, (hl)
+        ld      (de), a
+        inc     hl
+        inc     de
+        ld      a, (hl)
+        ld      (de), a
+        inc     hl
+        dec     de
+        dec     de
+        dec     de
+        djnz    dcap_pairs
+        ret
 
 ; ---------------------------------------------------------------
 ; dbg_cap_body: capture every register into the save area.
@@ -403,31 +343,19 @@ dbg_cap_body:
         exx
         ex      af, af'
         call    dbg_disarm              ; vector off while stub runs
-        ; stub stack, top down: SHL SDE SBC SAF IY IX HL DE BC AF
-        pop     hl
-        ld      (DBG_SV+22), hl         ; HL'
-        pop     de
-        ld      (DBG_SV+20), de         ; DE'
-        pop     bc
-        ld      (DBG_SV+18), bc         ; BC'
-        pop     af
-        push    af
-        pop     hl
-        ld      (DBG_SV+16), hl         ; AF'
-        pop     iy
-        ld      (DBG_SV+0), iy
-        pop     ix
-        ld      (DBG_SV+2), ix
-        pop     hl
-        ld      (DBG_SV+4), hl
-        pop     de
-        ld      (DBG_SV+6), de
-        pop     bc
-        ld      (DBG_SV+8), bc
-        pop     af
-        push    af
-        pop     hl
-        ld      (DBG_SV+10), hl         ; AF
+        ; stub stack, top down: SHL SDE SBC SAF IY IX HL DE
+        ; BC AF. Copy pair-wise into DBG_SV (pair order
+        ; reversed in both halves: shadow -> +16..23, main
+        ; -> +0..11).
+        ld      hl, 0
+        add     hl, sp
+        ld      de, DBG_SV + 22
+        ld      b, 4
+        call    dcap_pairs
+        ld      de, DBG_SV + 10
+        ld      b, 6
+        call    dcap_pairs
+        ld      sp, DBG_STACK
         ld      hl, (DBG_SPRAW)
         ld      e, (hl)
         inc     hl
@@ -485,7 +413,9 @@ dcap_done:
         ; that already-damaged case. If the reload fails
         ; there is no prompt to return to: report and leave
         ; to the shell, like a failed X entry.
-        call    dbg_ovl_ok
+        ld      hl, DBG_SEAT
+        ld      de, dbg_ovl_magic
+        call    fs2_magic4
         jr      nc, dcap_ovl
         call    dbg_load_ovl
         jp      c, dbg_noovl

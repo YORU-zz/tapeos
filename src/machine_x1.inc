@@ -140,6 +140,28 @@ RHIOBUF         equ     0e933h              ; RHIO frame buffer
                                         ; single-image variant's RAM
                                         ; table never overlaps it.
                                         ; X1 only.
+FS2PB           equ     0e9c0h          ; FS1 ver.1 parameter block
+                                        ; (64 bytes, 0E9C0h..0E9FFh,
+                                        ; spec 3.7.2): the FS2
+                                        ; services' argument/result
+                                        ; block, in work-page RAM so
+                                        ; the ALLOC/COMMIT pending
+                                        ; state survives module
+                                        ; eviction. X1 only.
+FS2SCR          equ     RHIOBUF         ; FS1 ver.1 scan scratch
+                                        ; (128 bytes, shares RHIOBUF):
+                                        ; an FS2 call destroys the
+                                        ; RHIO frame buffer, and in
+                                        ; single-image builds the
+                                        ; service-table tail that
+                                        ; overlaps it (entries 17+;
+                                        ; the RST form is unaffected)
+FS2_SEAT        equ     EP_DRVBASE      ; FS2MOD resident seat (the
+                                        ; driver resident area, shared
+                                        ; with EPOOL by eviction)
+FS2FMT_SEAT     equ     0efa0h          ; FS2FMT overlay seat (the
+                                        ; DBGOVL seat, shared by
+                                        ; eviction)
 RDMAX           equ     256             ; RAMDISK max blocks (64 KB)
 FDCR            equ     00ff8h          ; FDC command/status register
 FDTR            equ     00ff9h          ; FDC track register

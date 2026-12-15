@@ -130,6 +130,27 @@ svc_addr_list:
         dw      fw_alloc_core           ; 17: streaming allocation (110)
         dw      fw_commit_core          ; 18: streaming commit (110)
         ENDIF
+        IF      DEFINED TARGET_X1
+        dw      fs2_stub19              ; 19-27: FS1 ver.1 FS2
+        dw      fs2_stub20              ; services (spec 3.7.2),
+        dw      fs2_stub21              ; veneered to the FS2MOD
+        dw      fs2_stub22              ; resident module
+        dw      fs2_stub23
+        dw      fs2_stub24
+        dw      fs2_stub25
+        dw      fs2_stub26
+        dw      fs2_stub27
+        ELSE
+        dw      i_stub                  ; 19-27: no ver.1 layer on
+        dw      i_stub                  ; this target yet; the
+        dw      i_stub                  ; defined failure
+        dw      i_stub
+        dw      i_stub
+        dw      i_stub
+        dw      i_stub
+        dw      i_stub
+        dw      i_stub
+        ENDIF
 
 ; ---------------------------------------------------------------
 ; svc_exec_addr: launch a routine with arguments (entry 0).
@@ -296,11 +317,10 @@ arg_build:
         ld      de, ARGBUF + 1 + 2 * ARG_MAX   ; string area
         ld      bc, ARGBUF + 1          ; argv table pointer
 ab_skip:
+        call    skip_sp
         ld      a, (hl)
         or      a
         jr      z, ab_done              ; end of line
-        cp      ' '
-        jr      z, ab_next              ; skip spaces
         ld      a, c                    ; table full? (bc advances
         cp      (ARGBUF + 1 + 2 * ARG_MAX) & 0FFh
         jr      z, ab_done              ;  by 2 per token; the low
@@ -326,9 +346,6 @@ ab_tok_end:
         xor     a
         ld      (de), a                 ; NUL-terminate the token
         inc     de
-        jr      ab_skip
-ab_next:
-        inc     hl
         jr      ab_skip
 ab_done:
         ld      a, c                    ; argc = (bc - table) / 2
@@ -361,24 +378,16 @@ i_argadr:
 ;   0x00-0x23: IOCS seats 0-35, entered through the
 ;     IOCS_BASE jump table itself (the JP there executes),
 ;     so a hooked/replaced seat is honoured.
-;   0x40-0x52: shell services 0-18, taken straight from
+;   0x40-0x5B: shell services 0-27, taken straight from
 ;     svc_addr_list - no SHLSVC registration needed.
-;   0x60/0x61: display layer (roadmap 248, spec 13):
-;     DISP_GRAM / DISP_INFO, implemented below.
-;   0x70/0x71: graphic layer (248): GRF_CLEAR /
-;     GRF_POINT, implemented below. The rest of
-;     0x60-0x6F / 0x72-0x7F is reserved for the layers
-;     and is unimplemented for now.
-;   0x80-0x82: PSG layer (roadmap 250, spec 14):
-;     PSG_REG / PSG_TONE / PSG_MUTE, below.
-;   0x90/0x91: PCG layer (250): PCG_DEF / PCG_INFO,
-;     below. The rest of 0x83-0x8F / 0x92-0x9F is
-;     reserved and unimplemented for now.
+;   0x60/0x61, 0x70/0x71, 0x80-0x82, 0x90/0x91: the
+;     display / graphic / PSG / PCG layers (roadmaps
+;     248/250, spec 13/14), via sys_tab below.
 ;   0xF0 SYSCAP: A = number -> A = 1 present / 2 not
 ;     defined in this version, carry clear (0 = defined
 ;     but its backing absent occurs only on the MZ-80K
 ;     ROM form). BC/DE/HL preserved; Z reflects A == 0.
-;   0xF1 SYSVER: -> A = 3, carry clear. BC/DE/HL kept.
+;   0xF1 SYSVER: -> A = 4, carry clear. BC/DE/HL kept.
 ;   else: unimplemented - carry set, A and BC/DE/HL kept,
 ;     other flags kept (the i_stub convention, plus A).
 ; The MZ-80K body excludes this: its ROM owns 0008h and
@@ -390,7 +399,8 @@ syscall_entry:
         push    hl
         push    de
         push    af
-        ld      hl, 6
+        push    bc                      ; table scan uses b
+        ld      hl, 8
         add     hl, sp                  ; hl -> return address
         ld      e, (hl)
         inc     hl
@@ -404,113 +414,95 @@ syscall_entry:
         jp      c, sys_iocs
         cp      040h
         jp      c, sys_unimpl
-        cp      053h
+        cp      05ch
         jp      c, sys_svc
-        cp      SYS_DISP_GRAM
-        jp      z, sys_disp_gram
-        cp      SYS_DISP_INFO
-        jp      z, sys_disp_info
-        cp      SYS_GRF_CLEAR
-        jp      z, sys_grf_clear
-        cp      SYS_GRF_POINT
-        jp      z, sys_grf_point
-        cp      SYS_PSG_REG
-        jp      z, sys_psg_reg
-        cp      SYS_PSG_TONE
-        jp      z, sys_psg_tone
-        cp      SYS_PSG_MUTE
-        jp      z, sys_psg_mute
-        cp      SYS_PCG_DEF
-        jp      z, sys_pcg_def
-        cp      SYS_PCG_INFO
-        jp      z, sys_pcg_info
-        cp      SYS_SYSCAP
-        jp      z, sys_cap
-        cp      SYS_SYSVER
-        jp      nz, sys_unimpl
-        pop     af
-        ld      a, 3                    ; SYSVER: version 3
-        or      a                       ; carry clear
-        pop     de
-        pop     hl
-        ret
+        ld      hl, sys_tab
+        ld      b, 11
+sys_tab_lp:
+        cp      (hl)
+        jr      z, sys_tab_hit
+        inc     hl
+        inc     hl
+        inc     hl
+        djnz    sys_tab_lp
+        jr      sys_unimpl
+sys_tab_hit:
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl                  ; hl = target
+        jr      sys_go
 sys_unimpl:
+        pop     bc
         pop     af
         scf                             ; defined failure, A kept
         pop     de
         pop     hl
         ret
-sys_cap:
-        ld      hl, 1
-        add     hl, sp                  ; saved A (the query)
-        ld      a, (hl)
+; sys_cap_entry: SYSCAP target (entered like a service:
+; A = number to ask about -> A = 1 present / 2 unknown,
+; carry clear, BC/DE/HL preserved).
+sys_cap_entry:
         cp      024h
         jr      c, sys_cap_yes
         cp      040h
         jr      c, sys_cap_unk
-        cp      053h
+        cp      05ch
         jr      c, sys_cap_yes
-        cp      SYS_DISP_GRAM
-        jr      z, sys_cap_yes
-        cp      SYS_DISP_INFO
-        jr      z, sys_cap_yes
-        cp      SYS_GRF_CLEAR
-        jr      z, sys_cap_yes
-        cp      SYS_GRF_POINT
-        jr      z, sys_cap_yes
-        cp      SYS_PSG_REG
-        jr      z, sys_cap_yes
-        cp      SYS_PSG_TONE
-        jr      z, sys_cap_yes
-        cp      SYS_PSG_MUTE
-        jr      z, sys_cap_yes
-        cp      SYS_PCG_DEF
-        jr      z, sys_cap_yes
-        cp      SYS_PCG_INFO
-        jr      z, sys_cap_yes
-        cp      SYS_SYSCAP
-        jr      z, sys_cap_yes
-        cp      SYS_SYSVER
-        jr      nz, sys_cap_unk
-sys_cap_yes:
-        ld      e, 1
-        jr      sys_cap_out
-sys_cap_unk:
-        ld      e, 2
-sys_cap_out:
-        pop     af
-        ld      a, e
-        or      a                       ; carry clear, Z = (A==0)
-        pop     de
+        push    bc
+        push    hl
+        ld      hl, sys_tab
+        ld      b, 11
+sys_cap_lp:
+        cp      (hl)
+        jr      z, sys_cap_hit
+        inc     hl
+        inc     hl
+        inc     hl
+        djnz    sys_cap_lp
         pop     hl
+        pop     bc
+        jr      sys_cap_unk
+sys_cap_hit:
+        pop     hl
+        pop     bc
+        jr      sys_cap_yes
+sys_cap_unk:
+        ld      a, 2
+        or      a
         ret
-sys_disp_gram:
-        ld      hl, disp_gram
-        jr      sys_go
-sys_disp_info:
-        ld      hl, disp_info
-        jr      sys_go
-sys_grf_clear:
-        ld      hl, grf_clear
-        jr      sys_go
-sys_grf_point:
-        ld      hl, grf_point
-        jr      sys_go
-sys_psg_reg:
-        ld      hl, psg_reg
-        jr      sys_go
-sys_psg_tone:
-        ld      hl, psg_tone
-        jr      sys_go
-sys_psg_mute:
-        ld      hl, psg_mute
-        jr      sys_go
-sys_pcg_def:
-        ld      hl, pcg_def
-        jr      sys_go
-sys_pcg_info:
-        ld      hl, pcg_info
-        jr      sys_go
+sys_cap_yes:
+        ld      a, 1
+        or      a
+        ret
+sys_ver_entry:
+        ld      a, 4                    ; SYSVER: version 4
+        or      a                       ; carry clear
+        ret
+sys_tab:
+        db      SYS_DISP_GRAM
+        dw      disp_gram
+        db      SYS_DISP_INFO
+        dw      disp_info
+        db      SYS_GRF_CLEAR
+        dw      grf_clear
+        db      SYS_GRF_POINT
+        dw      grf_point
+        db      SYS_PSG_REG
+        dw      psg_reg
+        db      SYS_PSG_TONE
+        dw      psg_tone
+        db      SYS_PSG_MUTE
+        dw      psg_mute
+        db      SYS_PCG_DEF
+        dw      pcg_def
+        db      SYS_PCG_INFO
+        dw      pcg_info
+        db      SYS_SYSCAP
+        dw      sys_cap_entry
+        db      SYS_SYSVER
+        dw      sys_ver_entry
 sys_iocs:
         ld      l, a
         ld      h, 0
@@ -533,6 +525,7 @@ sys_svc:
         ld      d, (hl)
         ex      de, hl                  ; hl = service address
 sys_go:
+        pop     bc
         pop     af
         pop     de
         ex      (sp), hl                ; hl restored, target stacked
@@ -576,21 +569,11 @@ disp_gram:
         xor     a
         ret
         ELSE
-        push    bc                      ; X1: default palette
-        ld      bc, 01000h              ; B/R/G + text priority
-        ld      a, 0aah
-        out     (c), a
-        inc     b
-        ld      a, 0cch
-        out     (c), a
-        inc     b
-        ld      a, 0f0h
-        out     (c), a
-        xor     a
-        ld      bc, 01300h
-        out     (c), a
-        pop     bc
-        ret                             ; A = 0, carry clear
+        push    hl                      ; BC/DE/HL kept
+        push    de
+        ld      hl, dg_pal_on           ; X1: default palette
+        ld      e, 4                    ; B/R/G + text priority
+        jr      dg_out
         ENDIF
         ENDIF
 dg_off:
@@ -605,16 +588,29 @@ dg_off:
         out     (0f5h), a
         ret
         ELSE
-        push    bc                      ; X1: palette all black
-        xor     a
+        push    hl
+        push    de
+        ld      hl, dg_pal_off          ; X1: palette all black
+        ld      e, 3
+dg_out:
+        push    bc
         ld      bc, 01000h
+dg_lp:
+        ld      a, (hl)
         out     (c), a
+        inc     hl
         inc     b
-        out     (c), a
-        inc     b
-        out     (c), a
+        dec     e
+        jr      nz, dg_lp
         pop     bc
-        ret                             ; A = 0, carry clear
+        pop     de
+        pop     hl
+        xor     a                       ; A = 0, carry clear
+        ret
+dg_pal_on:
+        db      0aah, 0cch, 0f0h, 0
+dg_pal_off:
+        db      0, 0, 0
         ENDIF
         ENDIF
 dg_bad:
@@ -1076,32 +1072,15 @@ psg_tone:
         in      a, (c)
         ld      e, a
         ld      a, (pt_ch)
-        or      a
-        jr      z, pt_m1
-        ld      b, a
-        ld      a, 001h
-pt_ml:
-        add     a, a
-        djnz    pt_ml
-        jr      pt_m1b
-pt_m1:
-        ld      a, 001h
-pt_m1b:
+        call    pt_bit                  ; a = 1 << ch
         cpl
         and     e                       ; tone enable (active low)
         ld      e, a
         ld      a, (pt_ch)
-        or      a
-        jr      z, pt_m2
-        ld      b, a
-        ld      a, 008h
-pt_ml2:
+        call    pt_bit
         add     a, a
-        djnz    pt_ml2
-        jr      pt_m2b
-pt_m2:
-        ld      a, 008h
-pt_m2b:
+        add     a, a
+        add     a, a                    ; noise bit ch+3
         or      e                       ; noise disable
         ld      e, a
         ld      a, 7
@@ -1116,6 +1095,16 @@ pt_bad1:
         pop     af
         scf
         ret
+; pt_bit: a = channel -> a = 1 << channel. Destroys b.
+pt_bit:
+        ld      b, a
+        ld      a, 1
+        inc     b
+pt_bit_l:
+        dec     b
+        ret     z
+        add     a, a
+        jr      pt_bit_l
 pt_ch:          db      0
         ELSE
         scf
@@ -1127,15 +1116,19 @@ pt_ch:          db      0
 ; BC/DE/HL preserved.
 psg_mute:
         IF      DEFINED TARGET_X1
+        push    bc
         push    de
         ld      e, 0
-        ld      a, 8
+        ld      b, 8
+pm_lp:
+        ld      a, b
         call    psg_w
-        ld      a, 9
-        call    psg_w
-        ld      a, 10
-        call    psg_w
+        inc     b
+        ld      a, b
+        cp      11
+        jr      nz, pm_lp
         pop     de
+        pop     bc
         xor     a                       ; A = 0, carry clear
         ret
         ELSE
@@ -1179,6 +1172,409 @@ pcg_info:
 pcg_def:
         scf
         ret
+        ENDIF
+
+
+; ---------------------------------------------------------------
+; FS1 ver.1 veneer (spec 3.7.2, X1 only). The ver.1 file
+; layer body is the TOSD file FS2MOD, resident in the
+; driver area (0D000h) shared with EPOOL by eviction; the
+; formatter is FS2FMT in the DBGOVL seat (0EFA0h). The
+; nucleus keeps the three-point detection (fs2_detect),
+; the service veneer (entries 19-27 / RST 53H-5BH), the
+; module loader, and the existing-interface compatibility
+; veneers for a ver.1 root (fs_core.inc diverts here when
+; fs_mode = 3). Loading a module clobbers DIRBUF/IDXBUF
+; and the fs layer state; NAMEBUF and cur_drv are restored.
+; ---------------------------------------------------------------
+        IF      DEFINED TARGET_X1
+fs2_stub19:
+        ld      a, 0
+        db      021h                    ; ld hl,nn: skip next stub
+fs2_stub20:
+        ld      a, 1
+        db      021h
+fs2_stub21:
+        ld      a, 2
+        db      021h
+fs2_stub22:
+        ld      a, 3
+        db      021h
+fs2_stub23:
+        ld      a, 4
+        db      021h
+fs2_stub24:
+        ld      a, 5
+        db      021h
+fs2_stub25:
+        ld      a, 6
+        db      021h
+fs2_stub26:
+        ld      a, 7
+        db      021h
+fs2_stub27:
+        ld      a, 8
+; fs2_call: a = FS2 service index 0-8 (table order).
+fs2_call:
+        cp      8
+        jr      nz, fs2_call_idx
+fs2_format_call:
+        call    fs2_ensure_fmt
+        ret     c
+        jp      FS2FMT_SEAT + 4
+; fs2_call_idx: a = FS2MOD table index (0-11 except 8).
+fs2_call_idx:
+        push    af
+        call    fs2_ensure_mod
+        pop     bc                      ; b = index
+        ret     c
+        ld      a, b
+        add     a, a
+        add     a, b                    ; a = 3 * index
+        ld      e, a
+        ld      d, 0
+        ld      hl, FS2_SEAT + 4
+        add     hl, de
+        jp      (hl)
+
+fs2_ensure_mod:
+        ld      hl, fs2_mod_params
+        jr      fs2_ensure_p
+fs2_ensure_fmt:
+        ld      hl, fs2_fmt_params
+fs2_ensure_p:
+        ld      de, fs2_ld_name
+        ld      bc, 8
+        ldir
+        jr      fs2_ensure_cells
+; fs2_ensure: hl = TOSD name (10B), de = seat, bc = magic
+; (4B), ix = seat capacity. Load the module unless the
+; seat already holds it (the DBGOVL loader shares this).
+; The entry's size/load address are checked before reading,
+; so a wrong or oversize file cannot wrap past the seat.
+; Tries the current drive, then FD. Carry = absent/broken.
+fs2_ensure:
+        ld      (fs2_ld_name), hl
+        ld      (fs2_ld_seat), de
+        ld      (fs2_ld_magic), bc
+        ld      (fs2_ld_cap), ix
+fs2_ensure_cells:
+        call    fs2_magic_ok
+        ret     nc
+        ld      hl, NAMEBUF
+        ld      de, fs2_save_name
+        call    fs2_copy10
+        ld      a, (cur_drv)
+        ld      (fs2_save_drv), a
+        ld      hl, (fs2_ld_name)
+        ld      de, NAMEBUF
+        call    fs2_copy10
+        ld      a, 1
+        ld      (fs2_loading), a        ; no compat diversion
+        call    fs2_try_load
+        jr      nc, fs2_ld_out
+        ld      a, (cur_drv)
+        or      a
+        jr      z, fs2_ld_fail
+        xor     a
+        ld      (cur_drv), a
+        call    fs2_try_load
+        jr      nc, fs2_ld_out
+fs2_ld_fail:
+        scf
+        jr      fs2_ld_restore
+fs2_ld_out:
+        or      a
+fs2_ld_restore:
+        push    af
+        ld      hl, fs2_save_name
+        ld      de, NAMEBUF
+        call    fs2_copy10
+        ld      a, (fs2_save_drv)
+        ld      (cur_drv), a
+        xor     a
+        ld      (fs2_loading), a
+        pop     af
+        ret
+; fs2_copy10: copy the 10-byte NAMEBUF-form name hl -> de.
+fs2_copy10:
+        ld      bc, 10
+        ldir
+        ret
+; fs2_try_load: one load attempt from (cur_drv), with the
+; entry size/load-address pre-check.
+fs2_try_load:
+        call    fs_begin
+        ret     c
+        call    find_entry
+        ret     c
+        ld      de, 12
+        add     hl, de                  ; hl = entry + 12 (size)
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = size
+        inc     hl                      ; hl = entry + 14 (load)
+        push    hl
+        ld      hl, (fs2_ld_cap)
+        or      a
+        sbc     hl, de                  ; carry if size > cap
+        pop     hl
+        ret     c
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = recorded load
+        ld      hl, (fs2_ld_seat)
+        or      a
+        sbc     hl, de
+        jr      nz, fs2_mg_bad          ; wrong load address
+        call    fr_load_byname          ; NAMEBUF still set
+        ret     c
+        jp      fs2_magic_ok
+fs2_magic_ok:
+        ld      hl, (fs2_ld_seat)
+        ld      de, (fs2_ld_magic)
+        jr      fs2_magic4
+; fs2_magic4: hl = buffer, de = 4-byte magic. Carry = mismatch.
+fs2_magic4:
+        jp      magic4                  ; fs_core.inc
+fs2_mg_bad:
+        scf
+        ret
+
+; fs2_detect: three-point ver.1 validation for fs_setup
+; (descriptor generation/bit checks already done there):
+; invariants, TOS1 superblock, TOSG index. DIRBUF holds
+; the descriptor; fs_* cells are set. Carry = read-only.
+fs2_detect:
+        ld      hl, (fs_idxrec)
+        inc     hl
+        ld      de, (fs_dstart)
+        or      a
+        sbc     hl, de
+        jr      nc, fs2_det_bad         ; idx + 1 >= dstart
+        ld      hl, (fs_dstart)
+        ld      de, (fs_cap)
+        or      a
+        sbc     hl, de
+        jr      nc, fs2_det_bad         ; dstart >= cap
+        ld      de, (fs_idxrec)
+        inc     de
+        call    idx_load_de             ; superblock -> IDXBUF
+        ret     c
+        ld      hl, IDXBUF
+        ld      de, fs2_tos1
+        call    fs2_magic4
+        jr      c, fs2_det_bad
+        ld      a, (IDXBUF + 4)
+        cp      1
+        jr      nz, fs2_det_bad         ; format version
+        ld      hl, IDXBUF + 10         ; total/root high
+        ld      b, 2                    ; halves must be 0
+fs2_det_hi:                             ; (16-bit blocks)
+        ld      a, (hl)
+        inc     hl
+        or      (hl)
+        jr      nz, fs2_det_bad
+        inc     hl
+        inc     hl
+        inc     hl
+        djnz    fs2_det_hi
+        ld      hl, (IDXBUF + 12)       ; root head
+        ld      de, (fs_dstart)
+        or      a
+        sbc     hl, de
+        jr      c, fs2_det_bad          ; root below data area
+        ld      hl, (IDXBUF + 12)
+        ld      de, (fs_cap)
+        or      a
+        sbc     hl, de
+        jr      nc, fs2_det_bad         ; root past the end
+        call    idx_load                ; free index -> IDXBUF
+        ret     c
+        ld      hl, IDXBUF
+        ld      de, fs2_tosg
+        jp      fs2_magic4
+fs2_det_bad:
+        scf
+        ret
+
+; fs2_pb_setup: parameter block from NAMEBUF / (fs_drv),
+; root directory, flags clear (compat veneers).
+fs2_pb_setup:
+        ld      a, (fs_drv)
+        ld      (FS2PB + 0), a
+        xor     a
+        ld      (FS2PB + 1), a
+        ld      hl, 0
+        ld      (FS2PB + 18), hl
+        ld      (FS2PB + 20), hl
+        ld      hl, NAMEBUF
+        ld      de, FS2PB + 2
+        call    fs2_copy10
+        ld      hl, FS2PB + 12
+        ld      b, 6
+        ld      a, ' '
+fs2_pb_pad:
+        ld      (hl), a
+        inc     hl
+        djnz    fs2_pb_pad
+        ret
+
+; fs2_compat_find_entry: find_entry on a ver.1 root.
+; -> hl = synthetic 16-byte entry at DIRBUF+16, carry clear;
+; carry set = absent / directory / over the old limits.
+fs2_compat_find_entry:
+        call    fs2_pb_setup
+        ld      a, 9
+        call    fs2_call_idx
+        ret     c
+        xor     a
+        ld      (dirblk), a
+        ld      hl, DIRBUF + 16
+        or      a
+        ret
+
+; fs2_compat_load_entry: fr_load_byname on a ver.1 root.
+fs2_compat_load_entry:
+        call    fs2_pb_setup
+        ld      hl, (fr_ovr)
+        ld      a, h
+        or      l
+        jr      z, fs2_cl_go
+        ld      (FS2PB + 30), hl        ; override load address
+        ld      a, 8
+        ld      (FS2PB + 1), a
+        ld      hl, 0
+        ld      (fr_ovr), hl
+fs2_cl_go:
+        ld      a, 11
+        call    fs2_call_idx
+        jp      c, fs2_rebegin_out
+        ld      hl, FS2PB + 22          ; start/size/load ->
+        ld      de, fr_start            ; fr_start/size/ptr
+        ld      b, 3
+fs2_cl_cp:
+        ld      a, (hl)
+        ld      (de), a
+        inc     hl
+        inc     de
+        ld      a, (hl)
+        ld      (de), a
+        inc     de
+        inc     hl
+        inc     hl
+        inc     hl
+        djnz    fs2_cl_cp
+        or      a
+        jp      fs2_rebegin_out
+
+; fs2_compat_fw: FS_WRITE / FS_ALLOC on a ver.1 root
+; (fw_op: 0 write, 1 alloc, 2 alloc no-reuse; fw_sec = 0
+; is reserve-max, as in the old ALLOC contract).
+fs2_compat_fw:
+        call    fs2_pb_setup
+        ld      hl, (fw_load)
+        ld      (FS2PB + 30), hl
+        xor     a
+        ld      (FS2PB + 42), a         ; attribute
+        ld      a, (fw_op)
+        or      a
+        jr      nz, fs2_fw_alloc
+        ld      hl, (fw_len)
+        call    fs2_pb_size
+        ld      hl, (fw_addr)
+        ld      (FS2PB + 36), hl
+        ld      a, 10
+        call    fs2_call_idx
+        jr      fs2_rebegin_out
+fs2_fw_alloc:
+        cp      2
+        jr      nz, fs2_fw_a1
+        ld      a, 1
+        ld      (FS2PB + 1), a          ; no-reuse
+fs2_fw_a1:
+        ld      hl, (fw_sec)
+        ld      a, h
+        or      l
+        jr      z, fs2_fw_max
+        xor     a
+        ld      (FS2PB + 26), a         ; size = fw_sec * 256
+        ld      (FS2PB + 29), a
+        ld      (FS2PB + 27), hl
+        jr      fs2_fw_go
+fs2_fw_max:
+        ld      a, (FS2PB + 1)
+        or      2                       ; reserve-max
+        ld      (FS2PB + 1), a
+        ld      hl, 0
+        call    fs2_pb_size
+fs2_fw_go:
+        ld      a, 1
+        call    fs2_call_idx
+        jr      c, fs2_rebegin_out
+        ld      (fw_start), hl
+        push    hl
+        push    de
+        call    fs2_rebegin
+        pop     de
+        pop     hl
+        or      a
+        ret
+
+; fs2_compat_commit: FS_COMMIT for a ver.1 ALLOC. The
+; parameter block still holds the ALLOC-time name/state.
+fs2_compat_commit:
+        ld      hl, (fw_len)
+        call    fs2_pb_size
+        ld      hl, (fw_load)
+        ld      (FS2PB + 30), hl
+        ld      a, 2
+        call    fs2_call_idx
+        ; fall through: re-establish, preserving carry
+fs2_rebegin_out:
+        push    af
+        call    fs2_rebegin
+        pop     af
+        ret
+; fs2_pb_size: PB size field = hl (16-bit, high half 0).
+fs2_pb_size:
+        ld      (FS2PB + 26), hl
+        ld      hl, 0
+        ld      (FS2PB + 28), hl
+        ret
+; fs2_rebegin: re-establish the fs layer state for the
+; compat target drive (module loading may have moved it).
+fs2_rebegin:
+        ld      a, (FS2PB + 0)
+        ld      (fs_drv), a
+        jp      fs_begin2
+
+fs2_loading     equ     FS2PB + 63      ; 1 while loading a module
+fs2_save_drv    equ     FS2PB + 62
+fs2_ld_name     equ     FS2SCR + 16     ; loader cells in the scan
+fs2_ld_seat     equ     FS2SCR + 18     ; scratch (destroyed by any
+fs2_ld_magic    equ     FS2SCR + 20     ; FS2 call, like RHIOBUF)
+fs2_ld_cap      equ     FS2SCR + 22
+fs2_save_name   equ     FS2SCR + 24
+fs2_mod_params:
+        dw      fs2_mod_name, FS2_SEAT, fs2_mod_magic, 3968
+                                        ; cap: the seat top
+                                        ; 128 B is stack room
+                                        ; (STACKTOP = 0E000h)
+fs2_fmt_params:
+        dw      fs2_fmt_name, FS2FMT_SEAT, fs2_fmt_magic, 1632
+fs2_mod_name:
+        db      "FS2MOD    "
+fs2_fmt_name:
+        db      "FS2FMT    "
+fs2_mod_magic:
+        db      "FS2M"
+fs2_fmt_magic:
+        db      "FS2F"
+fs2_tos1:
+        db      "TOS1"
+fs2_tosg:
+        db      "TOSG"
         ENDIF
 
 ; ---------------------------------------------------------------

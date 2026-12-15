@@ -101,3 +101,5 @@ DELETED
 - [REBUILD：空き目次の再構築](rebuild.md)
 - [シェルコマンド リファレンス](../shell-command-reference.md)（`F`：ファイル一覧、`I`：RAMDISK の初期化）
 - [完全コマンドリファレンス](../command-reference.md)（作成予定）
+
+- FS1 ver.1 ボリューム（interface-spec §3.7.2）は対象外です。開くと `FS1 VER.1 VOLUME - NOT DELETED` と表示して何も書き換えずに終了します。ver.1 の削除・目次再計算は消費者追随の別項目で、それまではホストツール `tools/fs1v1` を使ってください。**本対応以前の REBUILD バイナリを ver.1 ボリュームへ実行すると破壊します**（旧 REBUILD は破損 FS1 の修復として索引と記述子を書き直すため）。既配布像の旧 REBUILD は ver.1 に対して使わないでください。

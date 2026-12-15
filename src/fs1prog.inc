@@ -174,6 +174,28 @@ fss_ro:
         or      a
         ret
 
+; fs_is_ver1: carry set when DIRBUF (the descriptor left
+; by fs_begin) is an FS1 ver.1 volume (generation 3 +
+; flag bit1, spec 3.7.2).  The ver.0 tools must refuse
+; such a volume outright: REBUILD in particular would
+; otherwise "repair" it by rewriting the index and the
+; descriptor from the empty old directory area, which
+; destroys the ver.1 volume.  (A pre-ver.1 REBUILD binary
+; cannot be stopped by the format; that residual danger
+; is documented in spec 3.7.2.)
+fs_is_ver1:
+        ld      a, (DIRBUF + 4)
+        cp      3
+        jr      nz, fsv_no
+        ld      a, (DIRBUF + 14)
+        and     2
+        jr      z, fsv_no
+        scf
+        ret
+fsv_no:
+        or      a
+        ret
+
 ; idx_check: IDXBUF sanity (spec 3.7): count <= 62, every
 ; extent has len > 0, lies inside [fs_dstart, fs_cap), is
 ; ascending and non-overlapping, and no extent overlaps a

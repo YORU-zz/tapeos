@@ -51,7 +51,13 @@ su_loop:
         cp      0c0h                    ; dst == 960 -> done
         jr      nz, su_loop
         ld      hl, 960
-su_clr:
+        ld      de, 1000
+        jr      clr_range
+
+; clr_range: blank cells [hl, de) with SPACE_CODE / attr 7.
+; Shared by scroll_up and CLRSCR (console.inc).
+clr_range:
+        push    de
         push    hl
         ld      a, SPACE_CODE           ; raw display code of blank
         call    wr_chr2
@@ -60,12 +66,13 @@ su_clr:
         ld      a, 07h
         call    wr_att2
         pop     hl
+        pop     de
         inc     hl
         ld      a, h
-        cp      03h
-        jr      nz, su_clr
+        cp      d
+        jr      nz, clr_range
         ld      a, l
-        cp      0e8h                    ; offset == 1000 -> done
-        jr      nz, su_clr
+        cp      e
+        jr      nz, clr_range
         ret
 

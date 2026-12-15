@@ -1,0 +1,1354 @@
+; fs2tst.z80 - FS2TST: FS1 ver.1 file-layer check
+; (spec 3.7.2).  TOSD program, load 0x4000 (X1).
+;
+; Run: R FS2TST, then G 4000.  The RAMDISK is
+; re-initialised (256 blocks), formatted as ver.1 with
+; FS2_FORMAT, and the FS2 services are exercised through
+; RST 08H numbers only: hierarchy (MKDIR/RMDIR), PATH
+; resolution (absolute / relative / ".." / drive prefix /
+; bad drive), file write/read round trip, mtime stamp,
+; hard link + overwrite copy-on-write, directory-link
+; refusal, extent stress (many files, delete, reuse,
+; coalesce), and the existing-interface compatibility
+; path (FS_WRITE / FS_FIND / FS_LOAD on the ver.1 root).
+; Prints FS2TST PASS / FAIL and leaves an evidence block
+; at 0xE680: "FS2T", version, fail count, then one pass
+; flag per group (+6 format/hierarchy, +7 path, +8 file
+; round trip + mtime, +9 link/COW, +10 extent stress,
+; +11 compatibility).
+;
+; G 4000 FD instead formats the FD as ver.1 (DESTROYING
+; its contents - run only on a scratch copy) and proves
+; a 70,000-byte file (over the old 65,535 limit) round
+; trips with a hard link.  This is the FD half of the
+; acceptance check; the RAMDISK (256 blocks) cannot hold
+; a file over 64 KB.
+
+FRONT_SEPARATE  equ     1               ; shared-cell addresses
+        include "src/machine_x1.inc"
+        include "src/common.inc"
+
+STATUS          equ     0e680h
+BUF             equ     06000h          ; sector buffer
+LOADBUF         equ     06100h          ; compat load target
+
+        org     04000h
+
+start:
+        ld      hl, STATUS
+        ld      de, STATUS + 1
+        ld      bc, 15
+        ld      (hl), 0
+        ldir
+        ld      hl, msg_magic
+        ld      de, STATUS
+        ld      bc, 4
+        ldir
+        ld      a, 1
+        ld      (STATUS + 4), a         ; evidence version
+        ; argument "FD" selects the destructive FD suite
+        ; (ARGBUF: argc byte, then argv pointers, spec 1.6)
+        call    C_ARGADR                ; hl = ARGBUF
+        ld      a, (hl)
+        or      a
+        jr      z, ram_suite
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl                  ; hl = argv[0]
+        inc     hl                      ; second character:
+        ld      a, (hl)                 ; "FD" / "CHK" differ
+        cp      'D'                     ; there
+        jr      z, fd_suite
+        cp      'H'
+        jr      z, chk_suite
+ram_suite:
+        ld      a, 6
+        ld      (STATUS + 14), a
+        call    t_format
+        jr      c, g1_fail
+        ld      a, 1
+        ld      (STATUS + 6), a
+g1_fail:
+        ld      a, 7
+        ld      (STATUS + 14), a
+        call    t_path
+        jr      c, g2_fail
+        ld      a, 1
+        ld      (STATUS + 7), a
+g2_fail:
+        ld      a, 8
+        ld      (STATUS + 14), a
+        call    t_file
+        jr      c, g3_fail
+        ld      a, 1
+        ld      (STATUS + 8), a
+g3_fail:
+        ld      a, 9
+        ld      (STATUS + 14), a
+        call    t_link
+        jr      c, g4_fail
+        ld      a, 1
+        ld      (STATUS + 9), a
+g4_fail:
+        ld      a, 10
+        ld      (STATUS + 14), a
+        call    t_stress
+        jr      c, g5_fail
+        ld      a, 1
+        ld      (STATUS + 10), a
+g5_fail:
+        ld      a, 11
+        ld      (STATUS + 14), a
+        call    t_compat
+        jr      c, g6_fail
+        ld      a, 1
+        ld      (STATUS + 11), a
+g6_fail:
+        ld      a, 12
+        ld      (STATUS + 14), a
+        call    t_corrupt
+        jr      c, g7_fail
+        ld      a, 1
+        ld      (STATUS + 12), a
+g7_fail:
+        jr      report
+chk_suite:
+        call    t_chk
+        jr      c, report
+        ld      a, 1
+        ld      (STATUS + 6), a
+        jr      report
+fd_suite:
+        call    t_fd
+        jr      c, report
+        ld      a, 1
+        ld      (STATUS + 6), a
+report:
+        xor     a
+        ld      (cur_drv), a            ; back to FD
+        ld      a, (STATUS + 5)
+        or      a
+        jr      nz, t_bad
+        ld      hl, msg_pass
+        rst     008h
+        db      I_PRTMSG
+        ret
+t_bad:
+        ld      hl, msg_fail
+        rst     008h
+        db      I_PRTMSG
+        ret
+
+fail:
+        push    hl
+        push    de
+        push    bc
+        ld      a, (STATUS + 5)
+        cp      6
+        jr      nc, fail_count
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, STATUS + 20
+        add     hl, de
+        ex      de, hl                   ; de = record slot
+        ld      hl, 6
+        add     hl, sp
+        ld      a, (hl)
+        ld      (de), a
+        inc     hl
+        inc     de
+        ld      a, (hl)
+        ld      (de), a
+fail_count:
+        pop     bc
+        pop     de
+        pop     hl
+        push    hl
+        ld      hl, STATUS + 5
+        inc     (hl)
+        pop     hl
+        scf
+        ret
+
+skip_sp2:
+        ld      a, (hl)
+        cp      ' '
+        ret     nz
+        inc     hl
+        jr      skip_sp2
+
+; ---------------------------------------------------------------
+; PB helpers.  t_drv = drive for every helper below.
+; ---------------------------------------------------------------
+pb_clear:
+        ld      hl, FS2PB
+        ld      b, 64
+        xor     a
+pb_cl:
+        ld      (hl), a
+        inc     hl
+        djnz    pb_cl
+        ld      a, (t_drv)
+        ld      (FS2PB + 0), a
+        ret
+
+; pb_name: hl = 16-byte padded name -> PB name field.
+pb_name:
+        ld      de, FS2PB + 2
+        ld      bc, 16
+        ldir
+        ret
+
+; pb_dir: hl = directory head (0 = root) -> PB dir field.
+pb_dir:
+        ld      (FS2PB + 18), hl
+        ld      hl, 0
+        ld      (FS2PB + 20), hl
+        ret
+
+; pb_size32: hl = size (16-bit) -> PB size field.
+pb_size32:
+        ld      (FS2PB + 26), hl
+        ld      hl, 0
+        ld      (FS2PB + 28), hl
+        ret
+
+; ---------------------------------------------------------------
+; write_file: create/replace (t_name) in (t_dir) with
+; (t_size) bytes of pattern (sector s, byte i = t_seed+s+i).
+; ALLOC + direct sector writes + COMMIT.
+; ---------------------------------------------------------------
+write_file:
+        call    pb_clear
+        ld      hl, (t_name)
+        call    pb_name
+        ld      hl, (t_dir)
+        call    pb_dir
+        ld      hl, (t_size)
+        call    pb_size32
+        ld      hl, 04000h
+        ld      (FS2PB + 30), hl        ; recorded load
+        rst     008h
+        db      SYS_FS2_ALLOC
+        jp      c, fail
+        ld      (t_start), hl           ; start block
+        ; sectors = ceil(size / 256)
+        ld      hl, (t_size)
+        ld      a, l
+        or      a
+        ld      a, h
+        jr      z, wf_sec
+        inc     a
+wf_sec:
+        ld      (t_sec), a              ; sector count (<= 255)
+        xor     a
+        ld      (t_sidx), a
+wf_lp:
+        ld      a, (t_sidx)
+        ld      hl, t_sec
+        cp      (hl)
+        jr      nc, wf_commit
+        call    fill_buf               ; pattern for t_sidx
+        ld      hl, (t_start)
+        ld      a, (t_sidx)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ex      de, hl                  ; de = block
+        ld      hl, BUF
+        ld      a, (t_drv)
+        or      a
+        jr      z, wf_fd
+        call    C_RWRITE
+        jr      wf_wdone
+wf_fd:
+        call    C_DWRITE
+wf_wdone:
+        jp      c, fail
+        ld      hl, t_sidx
+        inc     (hl)
+        jr      wf_lp
+wf_commit:
+        ld      hl, (t_size)
+        call    pb_size32
+        ld      hl, 04000h
+        ld      (FS2PB + 30), hl
+        rst     008h
+        db      SYS_FS2_COMMIT
+        jp      c, fail
+        or      a
+        ret
+
+; fill_buf: BUF[i] = t_seed + t_sidx + i.
+fill_buf:
+        ld      a, (t_seed)
+        ld      hl, t_sidx
+        add     a, (hl)
+        ld      hl, BUF
+        ld      b, 0
+fb_lp:
+        ld      (hl), a
+        inc     a
+        inc     hl
+        djnz    fb_lp
+        ret
+
+; ---------------------------------------------------------------
+; verify_file: FIND (t_name) in (t_dir); size must equal
+; (t_size) and every sector must match the pattern.
+; ---------------------------------------------------------------
+verify_file:
+        call    pb_clear
+        ld      hl, (t_name)
+        call    pb_name
+        ld      hl, (t_dir)
+        call    pb_dir
+        rst     008h
+        db      SYS_FS2_FIND
+        jp      c, fail
+        ld      hl, (FS2PB + 26)        ; size low
+        ld      de, (t_size)
+        or      a
+        sbc     hl, de
+        jp      nz, fail
+        ld      hl, (FS2PB + 28)        ; size high
+        ld      a, h
+        or      l
+        jp      nz, fail
+        ld      hl, (FS2PB + 22)
+        ld      (t_start), hl
+        ld      hl, (t_size)
+        ld      a, l
+        or      a
+        ld      a, h
+        jr      z, vf_sec
+        inc     a
+vf_sec:
+        ld      (t_sec), a
+        xor     a
+        ld      (t_sidx), a
+vf_lp:
+        ld      a, (t_sidx)
+        ld      hl, t_sec
+        cp      (hl)
+        jr      nc, vf_done
+        ld      hl, (t_start)
+        ld      a, (t_sidx)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ex      de, hl
+        ld      hl, BUF
+        ld      a, (t_drv)
+        or      a
+        jr      z, vf_fd
+        call    C_RREAD
+        jr      vf_rdone
+vf_fd:
+        call    C_DREAD
+vf_rdone:
+        jp      c, fail
+        ; compare BUF against the pattern
+        ld      a, (t_seed)
+        ld      hl, t_sidx
+        add     a, (hl)
+        ld      hl, BUF
+        ld      b, 0
+vf_cmp:
+        cp      (hl)
+        jp      nz, fail
+        inc     a
+        inc     hl
+        djnz    vf_cmp
+        ld      hl, t_sidx
+        inc     (hl)
+        jr      vf_lp
+vf_done:
+        or      a
+        ret
+
+; delete_file: DELETE (t_name) in (t_dir). Carry = refused.
+delete_file:
+        call    pb_clear
+        ld      hl, (t_name)
+        call    pb_name
+        ld      hl, (t_dir)
+        call    pb_dir
+        rst     008h
+        db      SYS_FS2_DELETE
+        ret
+
+; mkdir_here: MKDIR (t_name) in (t_dir) -> hl = new head.
+mkdir_here:
+        call    pb_clear
+        ld      hl, (t_name)
+        call    pb_name
+        ld      hl, (t_dir)
+        call    pb_dir
+        rst     008h
+        db      SYS_FS2_MKDIR
+        ret     c
+        ld      hl, (FS2PB + 18)        ; new directory head
+        or      a
+        ret
+
+; rmdir_here: RMDIR (t_name) in (t_dir). Carry = refused.
+rmdir_here:
+        call    pb_clear
+        ld      hl, (t_name)
+        call    pb_name
+        ld      hl, (t_dir)
+        call      pb_dir
+        rst     008h
+        db      SYS_FS2_RMDIR
+        ret
+
+; ---------------------------------------------------------------
+; t_format: RAMDISK 256 blocks, ver.1 format, hierarchy.
+; ---------------------------------------------------------------
+t_format:
+        ld      a, 1
+        ld      (STATUS + 15), a
+        ld      hl, 256
+        call    C_RINIT
+        jp      c, fail
+        ld      a, 2
+        ld      (STATUS + 15), a
+        ld      a, 1
+        ld      (t_drv), a
+        call    pb_clear
+        ld      hl, nm_label
+        call    pb_name                 ; volume label
+        ld      hl, 256
+        ld      (FS2PB + 26), hl        ; total override (a
+                                        ; blank RAMDISK has no
+                                        ; MINFO total to take)
+        rst     008h
+        db      SYS_FS2_FORMAT
+        jp      c, fail
+        ld      a, 3
+        ld      (STATUS + 15), a
+        ; mkdir /BIN, /BIN/SUB
+        ld      hl, nm_bin
+        ld      (t_name), hl
+        ld      hl, 0
+        ld      (t_dir), hl
+        call    mkdir_here
+        jp      c, fail
+        ld      a, 4
+        ld      (STATUS + 15), a
+        ld      (bin_head), hl
+        ld      (t_dir), hl
+        ld      hl, nm_sub
+        ld      (t_name), hl
+        call    mkdir_here
+        jp      c, fail
+        ld      a, 5
+        ld      (STATUS + 15), a
+        ld      (sub_head), hl
+        ; mkdir again must refuse
+        call    mkdir_here
+        jp      nc, fail
+        ld      a, 6
+        ld      (STATUS + 15), a
+        or      a
+        ret
+
+; ---------------------------------------------------------------
+; t_path: PATH resolution forms.
+; ---------------------------------------------------------------
+; path_of: hl = path text, de = cwd head. PB filled by PATH.
+path_of:
+        push    hl
+        call    pb_clear
+        pop     hl
+        ld      (FS2PB + 36), hl        ; PB_PTR
+        ex      de, hl
+        call    pb_dir                  ; cwd
+        rst     008h
+        db      SYS_FS2_PATH
+        ret
+
+t_path:
+        ; absolute with drive prefix: RD0:/BIN/SUB exists, dir
+        ld      hl, p_sub
+        ld      de, 0
+        call    path_of
+        jp      c, fail
+        ld      a, 1
+        ld      (STATUS + 15), a
+        ld      a, (FS2PB + 1)          ; flags: exists + dir
+        and     3
+        cp      3
+        jp      nz, fail
+        ld      a, (FS2PB + 0)          ; resolved drive = RD
+        cp      1
+        jp      nz, fail
+        ; parent of SUB is BIN
+        ld      hl, (FS2PB + 18)
+        ld      de, (bin_head)
+        or      a
+        sbc     hl, de
+        jp      nz, fail
+        ld      a, 2
+        ld      (STATUS + 15), a
+        ; "/BIN/../BIN" resolves to BIN in the root
+        ld      hl, p_dotdot
+        ld      de, 0
+        call    path_of
+        jp      c, fail
+        ld      hl, (FS2PB + 18)        ; parent = root
+        ld      a, h
+        or      l
+        jp      nz, fail
+        ld      a, 3
+        ld      (STATUS + 15), a
+        ; relative "SUB" from cwd BIN
+        ld      hl, p_relsub
+        ld      de, (bin_head)
+        call    path_of
+        jp      c, fail
+        ld      a, 4
+        ld      (STATUS + 15), a
+        ; absent target: carry set, PB still filled (NOPE)
+        ld      hl, p_nope
+        ld      de, 0
+        call    path_of
+        jp      nc, fail
+        ld      a, (FS2PB + 2)
+        cp      'N'
+        jp      nz, fail
+        ld      a, 5
+        ld      (STATUS + 15), a
+        ; bad drive FD1: must refuse
+        ld      hl, p_baddrv
+        ld      de, 0
+        call    path_of
+        jp      nc, fail
+        ld      a, 6
+        ld      (STATUS + 15), a
+        ; trailing slash on a file-to-be: flag bit2
+        ld      hl, p_trail
+        ld      de, 0
+        call    path_of
+        ld      a, (FS2PB + 1)
+        and     4
+        jp      z, fail
+        or      a
+        ret
+
+; ---------------------------------------------------------------
+; t_file: /BIN/HELLO.TXT round trip + mtime.
+; ---------------------------------------------------------------
+t_file:
+        ld      hl, nm_hello
+        ld      (t_name), hl
+        ld      hl, (bin_head)
+        ld      (t_dir), hl
+        ld      hl, 1000
+        ld      (t_size), hl
+        ld      a, 041h
+        ld      (t_seed), a
+        ld      a, 1
+        ld      (STATUS + 15), a
+        call    write_file
+        ret     c
+        call    verify_file
+        ret     c
+        ld      a, 2
+        ld      (STATUS + 15), a
+        ; mtime stamped (FAT pack nonzero, year >= 2020)
+        call    pb_clear
+        ld      hl, nm_hello
+        call    pb_name
+        ld      hl, (bin_head)
+        call    pb_dir
+        rst     008h
+        db      SYS_FS2_FIND
+        jp      c, fail
+        ld      hl, (FS2PB + 32)        ; mtime low (time)
+        ld      de, (FS2PB + 34)        ; mtime high (date)
+        ld      a, d
+        or      e
+        jp      z, fail                 ; date must be stamped
+        ; date >> 9 = year - 1980; require >= 40 (2020)
+        ld      a, d
+        rrca                            ; year bits: d[7:1]
+        and     07fh
+        cp      40
+        jp      c, fail
+        or      a
+        ret
+
+; ---------------------------------------------------------------
+; t_link: hard link, COW overwrite, delete one side,
+; directory-link refusal, rmdir rules.
+; ---------------------------------------------------------------
+        ld      a, 1
+        ld      (STATUS + 15), a
+t_link:
+        ; link /BIN/HELLO.TXT -> /BIN/HELLO2.TXT
+        call    pb_clear
+        ld      hl, nm_hello
+        call    pb_name
+        ld      hl, (bin_head)
+        call    pb_dir
+        ld      hl, nm_hello2
+        ld      (FS2PB + 36), hl        ; new name
+        ld      hl, (bin_head)
+        ld      (FS2PB + 38), hl        ; new parent
+        ld      hl, 0
+        ld      (FS2PB + 40), hl
+        rst     008h
+        db      SYS_FS2_LINK
+        jp      c, fail
+        ld      hl, nm_hello2
+        ld      (t_name), hl
+        ld      hl, (bin_head)
+        ld      (t_dir), hl
+        ld      hl, 1000
+        ld      (t_size), hl
+        ld      a, 041h
+        ld      (t_seed), a
+        call    verify_file
+        ret     c
+        ld      a, 2
+        ld      (STATUS + 15), a
+        ; overwrite HELLO with a new pattern (COW: the link
+        ; must keep the old bytes)
+        ld      hl, nm_hello
+        ld      (t_name), hl
+        ld      hl, (bin_head)
+        ld      (t_dir), hl
+        ld      hl, 1000
+        ld      (t_size), hl
+        ld      a, 061h
+        ld      (t_seed), a
+        call    write_file
+        ret     c
+        ld      a, 21
+        ld      (STATUS + 15), a
+        call    verify_file             ; HELLO = new pattern
+        ret     c
+        ld      a, 22
+        ld      (STATUS + 15), a
+        ld      hl, nm_hello2
+        ld      (t_name), hl
+        ld      a, 041h                 ; HELLO2 = old pattern
+        ld      (t_seed), a
+        call    verify_file
+        ret     c
+        ld      a, 3
+        ld      (STATUS + 15), a
+        ; delete HELLO; HELLO2 must survive intact
+        ld      hl, nm_hello
+        ld      (t_name), hl
+        call    delete_file
+        jp      c, fail
+        ld      hl, nm_hello2
+        ld      (t_name), hl
+        call    verify_file
+        ret     c
+        call    delete_file
+        jp      c, fail
+        ld      a, 4
+        ld      (STATUS + 15), a
+        ; directory link must refuse
+        call    pb_clear
+        ld      hl, nm_bin
+        call    pb_name
+        ld      hl, 0
+        call    pb_dir
+        ld      hl, nm_bin2
+        ld      (FS2PB + 36), hl
+        ld      hl, 0
+        ld      (FS2PB + 38), hl
+        ld      (FS2PB + 40), hl
+        rst     008h
+        db      SYS_FS2_LINK
+        jp      nc, fail
+        ld      a, 5
+        ld      (STATUS + 15), a
+        ; rmdir: SUB holds a file -> refuse; empty -> accept
+        ld      hl, nm_tmp
+        ld      (t_name), hl
+        ld      hl, (sub_head)
+        ld      (t_dir), hl
+        ld      hl, 10
+        ld      (t_size), hl
+        ld      a, 021h
+        ld      (t_seed), a
+        call    write_file
+        ret     c
+        ld      hl, nm_sub
+        ld      (t_name), hl
+        ld      hl, (bin_head)
+        ld      (t_dir), hl
+        call    rmdir_here
+        jp      nc, fail                ; non-empty: refuse
+        ld      hl, nm_tmp
+        ld      (t_name), hl
+        ld      hl, (sub_head)
+        ld      (t_dir), hl
+        call    delete_file
+        jp      c, fail
+        ld      hl, nm_sub
+        ld      (t_name), hl
+        ld      hl, (bin_head)
+        ld      (t_dir), hl
+        call    rmdir_here
+        jp      c, fail
+        or      a
+        ret
+
+; ---------------------------------------------------------------
+; t_stress: extent allocator stress in the root.
+; 20 one-block files, delete the even ones, 10 two-block
+; files into the holes, delete everything, then a
+; 200-block file must fit again (coalescing).
+; ---------------------------------------------------------------
+        ld      a, 1
+        ld      (STATUS + 15), a
+t_stress:
+        xor     a
+        ld      (t_i), a
+ts_mk:
+        call    stress_name             ; t_name = Fxx
+        ld      hl, 0
+        ld      (t_dir), hl
+        ld      hl, 200
+        ld      (t_size), hl
+        ld      a, (t_i)
+        ld      (t_seed), a
+        call    write_file
+        ret     c
+        ld      hl, t_i
+        inc     (hl)
+        ld      a, (hl)
+        cp      20
+        jr      c, ts_mk
+        ld      a, 2
+        ld      (STATUS + 15), a
+        ; delete even-numbered
+        xor     a
+        ld      (t_i), a
+ts_del_even:
+        call    stress_name
+        ld      hl, 0
+        ld      (t_dir), hl
+        call    delete_file
+        jp      c, fail
+        ld      a, (t_i)
+        add     a, 2
+        ld      (t_i), a
+        cp      20
+        jr      c, ts_del_even
+        ld      a, 3
+        ld      (STATUS + 15), a
+        ; 10 two-block files G00..G09
+        xor     a
+        ld      (t_i), a
+ts_mk2:
+        call    stress_name2
+        ld      hl, 0
+        ld      (t_dir), hl
+        ld      hl, 400
+        ld      (t_size), hl
+        ld      a, (t_i)
+        add     a, 080h
+        ld      (t_seed), a
+        call    write_file
+        ret     c
+        ld      hl, t_i
+        inc     (hl)
+        ld      a, (hl)
+        cp      10
+        jr      c, ts_mk2
+        ld      a, 4
+        ld      (STATUS + 15), a
+        ; verify a survivor and a G file
+        ld      a, 7
+        ld      (t_i), a
+        call    stress_name
+        ld      hl, 0
+        ld      (t_dir), hl
+        ld      hl, 200
+        ld      (t_size), hl
+        ld      a, 7
+        ld      (t_seed), a
+        call    verify_file
+        ret     c
+        ld      a, 3
+        ld      (t_i), a
+        call    stress_name2
+        ld      hl, 400
+        ld      (t_size), hl
+        ld      a, 083h
+        ld      (t_seed), a
+        call    verify_file
+        ret     c
+        ld      a, 5
+        ld      (STATUS + 15), a
+        ; delete everything (F odd, G all)
+        ld      a, 1
+        ld      (t_i), a
+ts_del_odd:
+        call    stress_name
+        ld      hl, 0
+        ld      (t_dir), hl
+        call    delete_file
+        jp      c, fail
+        ld      a, (t_i)
+        add     a, 2
+        ld      (t_i), a
+        cp      20
+        jr      c, ts_del_odd
+        xor     a
+        ld      (t_i), a
+ts_del_g:
+        call    stress_name2
+        ld      hl, 0
+        ld      (t_dir), hl
+        call    delete_file
+        jp      c, fail
+        ld      hl, t_i
+        inc     (hl)
+        ld      a, (hl)
+        cp      10
+        jr      c, ts_del_g
+        ld      a, 6
+        ld      (STATUS + 15), a
+        ; coalescing: one 200-block file in the root
+        ld      hl, nm_big
+        ld      (t_name), hl
+        ld      hl, 0
+        ld      (t_dir), hl
+        ld      hl, 200 * 256 - 1
+        ld      (t_size), hl
+        ld      a, 0a5h
+        ld      (t_seed), a
+        call    write_file
+        ret     c
+        call    verify_file
+        ret     c
+        call    delete_file
+        jp      c, fail
+        or      a
+        ret
+
+; stress_name: t_name -> "F" + two digits of t_i (16B field
+; in nm_stress, rebuilt each call).
+stress_name:
+        ld      a, 'F'
+        jr      stress_name_go
+stress_name2:
+        ld      a, 'G'
+stress_name_go:
+        ld      (nm_stress), a
+        ld      a, (t_i)
+        ld      b, '0'
+sn_tens:
+        cp      10
+        jr      c, sn_ones
+        sub     10
+        inc     b
+        jr      sn_tens
+sn_ones:
+        add     a, '0'
+        ld      (nm_stress + 2), a
+        ld      a, b
+        ld      (nm_stress + 1), a
+        ld      hl, nm_stress
+        ld      (t_name), hl
+        ret
+
+; ---------------------------------------------------------------
+; t_compat: existing interfaces on the ver.1 root
+; (FS_WRITE / FS_FIND / FS_LOAD through RST numbers).
+; ---------------------------------------------------------------
+        ld      a, 7
+        ld      (STATUS + 15), a
+t_compat:
+        ld      a, 70
+        ld      (STATUS + 15), a
+        ld      a, 1
+        ld      (cur_drv), a            ; RAMDISK (ver.1)
+        rst     008h
+        db      SYS_FS_BEGIN            ; detect ver.1 (mode 3)
+        jp      c, fail
+        ld      hl, nm_compat10
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        ld      hl, pattern
+        ld      (fw_addr), hl
+        ld      hl, 16
+        ld      (fw_len), hl
+        ld      hl, 1
+        ld      (fw_sec), hl
+        ld      hl, LOADBUF
+        ld      (fw_load), hl
+        ld      a, 1
+        ld      (STATUS + 15), a
+        rst     008h
+        db      SYS_FS_WRITE
+        jp      c, fail
+        ld      a, 2
+        ld      (STATUS + 15), a
+        rst     008h
+        db      SYS_FS_BEGIN
+        jp      c, fail
+        ld      hl, nm_compat10
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        ld      a, 3
+        ld      (STATUS + 15), a
+        rst     008h
+        db      SYS_FS_FIND
+        jp      c, fail
+        push    hl
+        ld      de, 12
+        add     hl, de
+        ld      a, (hl)                  ; size low = 16
+        cp      16
+        jr      nz, tc_pop_fail
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      nz, tc_pop_fail
+        pop     hl
+        ld      a, 51
+        ld      (STATUS + 15), a
+        ; load back and compare
+        ld      hl, LOADBUF
+        ld      de, LOADBUF + 1
+        ld      bc, 255
+        ld      (hl), 0
+        ldir
+        ld      hl, nm_compat10
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        ld      a, 4
+        ld      (STATUS + 15), a
+        rst     008h
+        db      SYS_FS_LOAD
+        jp      c, fail
+        ld      a, 52
+        ld      (STATUS + 15), a
+        ld      hl, pattern
+        ld      de, LOADBUF
+        ld      b, 16
+tc_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jp      nz, fail
+        inc     hl
+        inc     de
+        djnz    tc_cmp
+        or      a
+        ret
+tc_pop_fail:
+        pop     hl
+        jp      fail
+
+; ---------------------------------------------------------------
+; t_corrupt: corruption injection on the RAMDISK volume
+; (last group; the volume is restored after each poke).
+; A broken superblock / free index must make every FS2
+; service refuse (read-only treatment), and a directory
+; chain cycle must be reported, not looped on.
+; ---------------------------------------------------------------
+t_corrupt:
+        ld      a, 1
+        ld      (t_drv), a
+        ; superblock magic (block 9)
+        ld      de, 9
+        call    poke_magic
+        ret     c
+        call    find_compat
+        jp      nc, fail                ; must refuse
+        ld      de, 9
+        call    restore_magic
+        ret     c
+        call    find_compat
+        jp      c, fail                 ; restored: works
+        ; free-index magic (block 8)
+        ld      de, 8
+        call    poke_magic
+        ret     c
+        call    find_compat
+        jp      nc, fail
+        ld      de, 8
+        call    restore_magic
+        ret     c
+        call    find_compat
+        jp      c, fail
+        ; directory chain cycle: BIN next -> BIN itself
+        ld      de, (bin_head)
+        ld      hl, BUF
+        call    C_RREAD
+        jp      c, fail
+        ld      hl, (bin_head)
+        ld      (BUF + 4), hl
+        ld      de, (bin_head)
+        ld      hl, BUF
+        call    C_RWRITE
+        jp      c, fail
+        call    pb_clear
+        ld      hl, nm_sub
+        call    pb_name
+        ld      hl, (bin_head)
+        call    pb_dir
+        rst     008h
+        db      SYS_FS2_FIND
+        jp      nc, fail                ; cycle: must refuse
+        ; restore the chain tail
+        ld      hl, 0
+        ld      (BUF + 4), hl
+        ld      de, (bin_head)
+        ld      hl, BUF
+        call    C_RWRITE
+        jp      c, fail
+        or      a
+        ret
+
+; poke_magic: de = block; save its first 4 bytes in
+; (t_saved), zero them, write back.
+poke_magic:
+        push    de
+        ld      hl, BUF
+        call    C_RREAD
+        pop     de
+        jp      c, fail
+        ld      hl, (BUF)
+        ld      (t_saved), hl
+        ld      hl, (BUF + 2)
+        ld      (t_saved + 2), hl
+        ld      hl, 0
+        ld      (BUF), hl
+        ld      (BUF + 2), hl
+        ld      hl, BUF
+        call    C_RWRITE
+        jp      c, fail
+        or      a
+        ret
+
+; restore_magic: de = block; put (t_saved) back.
+restore_magic:
+        push    de
+        ld      hl, BUF
+        call    C_RREAD
+        pop     de
+        jp      c, fail
+        ld      hl, (t_saved)
+        ld      (BUF), hl
+        ld      hl, (t_saved + 2)
+        ld      (BUF + 2), hl
+        ld      hl, BUF
+        call    C_RWRITE
+        jp      c, fail
+        or      a
+        ret
+
+; find_compat: FIND COMPAT in the root (carry = refused).
+find_compat:
+        call    pb_clear
+        ld      hl, nm_compat16
+        call    pb_name
+        ld      hl, 0
+        call    pb_dir
+        rst     008h
+        db      SYS_FS2_FIND
+        ret
+
+; ---------------------------------------------------------------
+; t_chk: the RAMDISK ver.1 volume left by the RAM suite is
+; still intact (used after running the old DEL / REBUILD
+; against it: both must refuse and leave it untouched).
+; ---------------------------------------------------------------
+t_chk:
+        ld      a, 1
+        ld      (t_drv), a
+        call    pb_clear
+        ld      hl, nm_compat16
+        call    pb_name
+        ld      hl, 0
+        call    pb_dir
+        rst     008h
+        db      SYS_FS2_FIND
+        jp      c, fail
+        ld      hl, (FS2PB + 26)        ; size = 16
+        ld      a, h
+        or      a
+        jp      nz, fail
+        ld      a, l
+        cp      16
+        jp      nz, fail
+        call    pb_clear
+        ld      hl, nm_bin
+        call    pb_name
+        ld      hl, 0
+        call    pb_dir
+        rst     008h
+        db      SYS_FS2_FIND
+        jp      c, fail
+        ld      a, (FS2PB + 42)         ; BIN is a directory
+        and     1
+        jp      z, fail
+        ld      hl, DIRBUF
+        ld      de, STATUS + 16
+        ld      bc, 16
+        ldir
+        ld      hl, IDXBUF
+        ld      de, STATUS + 32
+        ld      bc, 16
+        ldir
+        or      a
+        ret
+
+; ---------------------------------------------------------------
+; t_fd: FD suite (destructive): format ver.1, 70,000-byte
+; file round trip + hard link.  Sector count 274 does not
+; fit t_sec, so this drives ALLOC/COMMIT directly with a
+; 16-bit sector loop.
+; ---------------------------------------------------------------
+t_fd:
+        xor     a
+        ld      (t_drv), a
+        call    pb_clear
+        ld      hl, nm_label
+        call    pb_name
+        rst     008h
+        db      SYS_FS2_FORMAT
+        jp      c, fail
+        ld      hl, nm_bin
+        ld      (t_name), hl
+        ld      hl, 0
+        ld      (t_dir), hl
+        call    mkdir_here
+        jp      c, fail
+        ld      (bin_head), hl
+        ; ALLOC /BIN/BIG.BIN, 70000 bytes
+        call    pb_clear
+        ld      hl, nm_bigbin
+        call    pb_name
+        ld      hl, (bin_head)
+        call    pb_dir
+        ld      hl, 4464            ; 70000 low word
+        ld      (FS2PB + 26), hl
+        ld      hl, 1               ; 70000 high word
+        ld      (FS2PB + 28), hl
+        ld      hl, 04000h
+        ld      (FS2PB + 30), hl
+        rst     008h
+        db      SYS_FS2_ALLOC
+        jp      c, fail
+        ld      (t_start), hl
+        ld      hl, 0
+        ld      (t_sidx16), hl
+tfd_wr:
+        ld      hl, (t_sidx16)
+        ld      de, 274                 ; ceil(70000/256)
+        or      a
+        sbc     hl, de
+        jr      nc, tfd_commit
+        ld      a, (t_sidx16)
+        ld      (t_sidx), a
+        ld      a, 05ah
+        ld      (t_seed), a
+        call    fill_buf
+        ld      hl, (t_start)
+        ld      de, (t_sidx16)
+        add     hl, de
+        ex      de, hl
+        ld      hl, BUF
+        call    C_DWRITE
+        jp      c, fail
+        ld      hl, (t_sidx16)
+        inc     hl
+        ld      (t_sidx16), hl
+        jr      tfd_wr
+tfd_commit:
+        ld      hl, 4464            ; 70000 low word
+        ld      (FS2PB + 26), hl
+        ld      hl, 1               ; 70000 high word
+        ld      (FS2PB + 28), hl
+        ld      hl, 04000h
+        ld      (FS2PB + 30), hl
+        rst     008h
+        db      SYS_FS2_COMMIT
+        jp      c, fail
+        call    tfd_verify              ; BIG.BIN
+        ret     c
+        ; link BIG.BIN -> BIG2.BIN, delete BIG.BIN, verify
+        call    pb_clear
+        ld      hl, nm_bigbin
+        call    pb_name
+        ld      hl, (bin_head)
+        call    pb_dir
+        ld      hl, nm_big2bin
+        ld      (FS2PB + 36), hl
+        ld      hl, (bin_head)
+        ld      (FS2PB + 38), hl
+        ld      hl, 0
+        ld      (FS2PB + 40), hl
+        rst     008h
+        db      SYS_FS2_LINK
+        jp      c, fail
+        ld      hl, nm_bigbin
+        ld      (t_name), hl
+        ld      hl, (bin_head)
+        ld      (t_dir), hl
+        call    delete_file
+        jp      c, fail
+        ld      hl, nm_big2bin
+        ld      (t_name), hl
+        call    tfd_verify_name
+        ret     c
+        call    delete_file
+        jp      c, fail
+        ; the freed 274-block extent must be reusable from
+        ; its old start (right-neighbour merge on delete)
+        ld      hl, nm_tmp
+        ld      (t_name), hl
+        ld      hl, (bin_head)
+        ld      (t_dir), hl
+        ld      hl, 200
+        ld      (t_size), hl
+        ld      a, 033h
+        ld      (t_seed), a
+        call    write_file
+        ret     c
+        ld      hl, (t_start)
+        ld      a, h
+        or      a
+        jp      nz, fail
+        ld      a, l
+        cp      58
+        jp      nc, fail                ; start must be < 58
+        call    verify_file
+        ret     c
+        call    delete_file
+        jp      c, fail
+        ; read the volume back: IDXBUF must hold the merged
+        ; extent (host check of the image follows in the
+        ; verification record)
+        call    pb_clear
+        ld      hl, nm_bin
+        call    pb_name
+        ld      hl, 0
+        call    pb_dir
+        rst     008h
+        db      SYS_FS2_FIND
+        jp      c, fail
+        ld      hl, (IDXBUF + 16)
+        ld      (STATUS + 32), hl
+        ld      hl, (IDXBUF + 20)
+        ld      (STATUS + 34), hl
+        or      a
+        ret
+
+; tfd_verify: FIND /BIN/BIG.BIN (or t_name), size 70000,
+; pattern check over 274 sectors.
+tfd_verify:
+        ld      hl, nm_bigbin
+        ld      (t_name), hl
+tfd_verify_name:
+        call    pb_clear
+        ld      hl, (t_name)
+        call    pb_name
+        ld      hl, (bin_head)
+        call    pb_dir
+        rst     008h
+        db      SYS_FS2_FIND
+        jp      c, fail
+        ld      hl, (FS2PB + 26)
+        ld      de, 4464            ; 70000 low word
+        or      a
+        sbc     hl, de
+        jp      nz, fail
+        ld      hl, (FS2PB + 28)
+        ld      de, 1               ; 70000 high word
+        or      a
+        sbc     hl, de
+        jp      nz, fail
+        ld      hl, (FS2PB + 22)
+        ld      (t_start), hl
+        ld      hl, 0
+        ld      (t_sidx16), hl
+tfd_rd:
+        ld      hl, (t_sidx16)
+        ld      de, 274
+        or      a
+        sbc     hl, de
+        jr      nc, tfd_done
+        ld      hl, (t_start)
+        ld      de, (t_sidx16)
+        add     hl, de
+        ex      de, hl
+        ld      hl, BUF
+        call    C_DREAD
+        jp      c, fail
+        ld      a, (t_sidx16)
+        add     a, 05ah
+        ld      hl, BUF
+        ld      b, 0
+tfd_cmp:
+        cp      (hl)
+        jp      nz, fail
+        inc     a
+        inc     hl
+        djnz    tfd_cmp
+        ld      hl, (t_sidx16)
+        inc     hl
+        ld      (t_sidx16), hl
+        jr      tfd_rd
+tfd_done:
+        or      a
+        ret
+
+; ---------------------------------------------------------------
+; Data
+; ---------------------------------------------------------------
+msg_magic:      db      "FS2T"
+msg_pass:       db      "FS2TST PASS", 13, 10, 0
+msg_fail:       db      "FS2TST FAIL", 13, 10, 0
+pattern:        db      "FS2TST-COMPAT-16"
+nm_label:       db      "FS2TST          "
+nm_bin:         db      "BIN             "
+nm_bin2:        db      "BIN2            "
+nm_sub:         db      "SUB             "
+nm_hello:       db      "HELLO.TXT       "
+nm_hello2:      db      "HELLO2.TXT      "
+nm_tmp:         db      "TMP.TXT         "
+nm_big:         db      "BIGFILE.BIN     "
+nm_bigbin:      db      "BIG.BIN         "
+nm_big2bin:     db      "BIG2.BIN        "
+nm_compat10:    db      "COMPAT    "
+nm_compat16:    db      "COMPAT          "
+nm_stress:      db      "F00             "
+p_sub:          db      "RD0:/BIN/SUB", 0
+p_dotdot:       db      "/BIN/../BIN", 0
+p_relsub:       db      "SUB", 0
+p_nope:         db      "/NOPE", 0
+p_baddrv:       db      "FD1:/X", 0
+p_trail:        db      "/NEWDIR/", 0
+
+t_drv:          db      0
+t_seed:         db      0
+t_sec:          db      0
+t_sidx:         db      0
+t_i:            db      0
+t_name:         dw      0
+t_dir:          dw      0
+t_size:         dw      0
+t_start:        dw      0
+t_sidx16:       dw      0
+bin_head:       dw      0
+t_saved:        dw      0, 0
+sub_head:       dw      0

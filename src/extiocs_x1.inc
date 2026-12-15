@@ -294,13 +294,14 @@ mi_probe:
         jr      c, mi_fail              ; contiguous RAM area)
         ; format: zero the directory + FAT blocks (512 bytes)
         ld      hl, MEMDIR
-        ld      bc, 512
+        ld      c, 2                    ; two 256-byte blocks
 mi_z:
+        ld      b, 0
+mi_z1:
         ld      (hl), 0
         inc     hl
-        dec     bc
-        ld      a, b
-        or      c
+        djnz    mi_z1
+        dec     c
         jr      nz, mi_z
         ld      hl, mm_magic
         ld      de, MEMDIR

@@ -107,6 +107,8 @@ rd_buf:
         dw      0
 rd_cnt:
         db      0
+rd_dir:
+        db      0                       ; RREAD 0 / RWRITE 1
         IF      NOT DEFINED FRONT_SEPARATE
 cur_drv:
         db      0                       ; 0 = FD, 1 = RAMDISK (M5)

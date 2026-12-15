@@ -64,7 +64,9 @@
 ;   fs_drv   drive the layer works on (= cur_drv, or 0 for
 ;            the kanji FD path)
 ;   fs_mode  0 = legacy (append), 1 = FS1, 2 = FS1 read-only
-;            (descriptor flag set but index guards failed)
+;            (descriptor flag set but index guards failed),
+;            3 = FS1 ver.1 (spec 3.7.2, X1 only; other
+;            targets treat a ver.1 volume as mode 2)
 ;   fs_nblk  directory blocks (1 / 8)
 ;   fs_dstart first data unit; fs_cap = total units;
 ;   fs_idxrec index sector position (0 = none)
@@ -150,19 +152,27 @@ fs_write:
 
 ; dir_magic_ok: carry set if DIRBUF lacks the "TOSD" magic
 dir_magic_ok:
-        ld      hl, dir_magic
-        ld      de, DIRBUF
-        ld      b, 4
-dm_lp:
+        ld      hl, DIRBUF
+        ld      de, dir_magic
+        jr      magic4
+
+; magic4: hl = buffer, de = 4-byte magic. Carry = mismatch.
+; hl/de advance past the magic on success.
+magic4:
+        push    bc                      ; MINFO keeps the
+        ld      b, 4                    ; drive in b across us
+mg4_lp:
         ld      a, (de)
         cp      (hl)
-        jr      nz, dm_bad
+        jr      nz, mg4_bad
         inc     hl
         inc     de
-        djnz    dm_lp
+        djnz    mg4_lp
+        pop     bc
         or      a
         ret
-dm_bad:
+mg4_bad:
+        pop     bc
         scf
         ret
 
@@ -170,6 +180,7 @@ dm_bad:
 ; (fs_drv) at (fs_idxrec).
 idx_load:
         ld      de, (fs_idxrec)
+idx_load_de:                            ; de = block -> IDXBUF
         ld      hl, IDXBUF
         ld      a, (fs_drv)
         or      a
@@ -295,13 +306,8 @@ fs_setup:
         ld      (fs_cap), hl
         ld      hl, (DIRBUF + 12)
         ld      (fs_idxrec), hl
-        ld      a, (fs_drv)
-        or      a
-        ld      a, 8                    ; FD: FS1 dir blocks
-        jr      z, fss_exp
-        ld      a, 8                    ; RAMDISK: FS1 blocks (256)
-fss_exp:
-        ld      (fs_expblk), a
+        ld      a, 8                    ; FS1 dir blocks (both
+        ld      (fs_expblk), a          ; drives: 8 x 256 B)
         ld      a, (DIRBUF + 5)
         or      a
         jr      nz, fss_nb
@@ -323,6 +329,29 @@ fss_nb:
         ld      (fs_nblk), a
 fss_nb_ok:
         ld      a, (DIRBUF + 14)
+        and     3
+        cp      3
+        jr      nz, fss_old
+        ; FS1 ver.1 candidate (descriptor bit0 + bit1): the
+        ; generation must be 3 and the TOS1 superblock /
+        ; TOSG index must validate (fs2_detect, shellsvc.inc);
+        ; anything else is read-only, never legacy.
+        ld      a, (DIRBUF + 4)
+        cp      3
+        jr      nz, fss_ro
+        IF      DEFINED TARGET_X1
+        call    fs2_detect
+        jr      c, fss_ro
+        ld      a, 3
+        ld      (fs_mode), a
+        ld      a, 1
+        ld      (fs_nblk), a            ; old directory view: the
+        ret                             ; descriptor block only
+        ELSE
+        jr      fss_ro                  ; no ver.1 layer here
+        ENDIF
+fss_old:
+        ld      a, (DIRBUF + 14)
         and     1
         jr      z, fss_legacy
         ; FS1 candidate: +5 must be the FS1 value (guard 2)
@@ -333,16 +362,10 @@ fss_nb_ok:
         jr      nz, fss_ro
         call    idx_load
         jr      c, fss_ro
-        ld      hl, idx_magic           ; guard 1: "TOSF"
-        ld      de, IDXBUF
-        ld      b, 4
-fss_mg:
-        ld      a, (de)
-        cp      (hl)
-        jr      nz, fss_ro
-        inc     hl
-        inc     de
-        djnz    fss_mg
+        ld      hl, IDXBUF
+        ld      de, idx_magic           ; guard 1: "TOSF"
+        call    magic4
+        jr      c, fss_ro
         call    idx_check               ; guard 3: sanity
         jr      c, fss_ro
         ld      a, 1
@@ -564,12 +587,7 @@ di_rd_ok:
         ld      (fs_nblk), a
 di_build:
         ld      hl, DIRBUF
-        xor     a
-        ld      b, 0                    ; 256 iterations
-di_z:
-        ld      (hl), a
-        inc     hl
-        djnz    di_z
+        call    zero256
         ld      hl, dir_magic
         ld      de, DIRBUF
         ld      bc, 4
@@ -594,12 +612,7 @@ di_z:
         ret     c
         ; zero the continuation blocks
         ld      hl, DIRBUF
-        xor     a
-        ld      b, 0
-di_z2:
-        ld      (hl), a
-        inc     hl
-        djnz    di_z2
+        call    zero256
         ld      a, 1
 di_cl:
         ld      (dirblk), a
@@ -620,12 +633,7 @@ di_cerr:
 di_idx:
         ; free index: one extent over the whole data area
         ld      hl, IDXBUF
-        xor     a
-        ld      b, 0
-di_z3:
-        ld      (hl), a
-        inc     hl
-        djnz    di_z3
+        call    zero256
         ld      hl, idx_magic
         ld      de, IDXBUF
         ld      bc, 4
@@ -646,6 +654,16 @@ di_z3:
         ld      (fs_mode), a
         ret
 
+; zero256: zero the 256 bytes at hl. Destroys a, b, hl.
+zero256:
+        xor     a
+        ld      b, 0                    ; 256 iterations
+z256_lp:
+        ld      (hl), a
+        inc     hl
+        djnz    z256_lp
+        ret
+
 ; fe_ptrs: hl = first entry of block (dirblk), b = its count
 fe_ptrs:
         ld      a, (dirblk)
@@ -663,6 +681,15 @@ fe_p2:
 ; Requires fs_begin. -> hl = entry address (in DIRBUF) and
 ; (dirblk) = its block, carry clear; or carry set.
 find_entry:
+        IF      DEFINED TARGET_X1
+        ld      a, (fs_mode)
+        cp      3
+        jr      nz, fe_old
+        ld      a, (fs2_loading)
+        or      a
+        jp      z, fs2_compat_find_entry ; ver.1 root (3.7.2)
+fe_old:
+        ENDIF
         xor     a
         ld      (dirblk), a
 fe_blk:
@@ -804,6 +831,11 @@ fw_opset:
         call    dir_init                ; FS1 format, all blocks
         ret     c
 fw_have0:
+        IF      DEFINED TARGET_X1
+        ld      a, (fs_mode)
+        cp      3
+        jp      z, fs2_compat_fw        ; ver.1 root (3.7.2)
+        ENDIF
         call    find_entry
         jr      nc, fw_found
         IF      NOT DEFINED TARGET_MZ80K
@@ -1125,6 +1157,11 @@ fw_wlp:
         IF      NOT DEFINED TARGET_MZ80K
 ; fw_commit_core: SVC_FS_COMMIT (see the section header).
 fw_commit_core:
+        IF      DEFINED TARGET_X1
+        ld      a, (FS2PB + 43)         ; ver.1 ALLOC pending?
+        cp      '2'
+        jp      z, fs2_compat_commit
+        ENDIF
         ld      hl, (fw_len)            ; used sectors
         ld      a, h
         or      l
@@ -1219,8 +1256,12 @@ fw_fillentry:
 fw_fillentry2:
         ld      hl, NAMEBUF
         ld      de, (fw_entry)
+        IF      DEFINED TARGET_X1
+        call    fs2_copy10
+        ELSE
         ld      bc, 10
         ldir
+        ENDIF
         ld      hl, (fw_entry)
         ld      de, 10
         add     hl, de
@@ -1285,6 +1326,15 @@ fw_fail:
 fr_load_byname:
         call    fs_begin
         ret     c
+        IF      DEFINED TARGET_X1
+        ld      a, (fs_mode)
+        cp      3
+        jr      nz, fr_old
+        ld      a, (fs2_loading)
+        or      a
+        jp      z, fs2_compat_load_entry ; ver.1 root (3.7.2)
+fr_old:
+        ENDIF
         call    find_entry
         ret     c
         ; the entry's start / size / load address land on the

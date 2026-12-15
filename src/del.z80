@@ -71,6 +71,8 @@ del_inter:
 del_beg:
         call    fs_begin
         jp      c, del_notosd
+        call    fs_is_ver1
+        jp      c, del_ver1
         ld      a, (fs_mode)
         cp      2
         jp      z, del_damaged
@@ -186,6 +188,10 @@ del_notosd:
         jr      del_exit
 del_damaged:
         ld      hl, msg_damaged
+        call    C_PRTMSG
+        jr      del_exit
+del_ver1:
+        ld      hl, msg_ver1
         call    C_PRTMSG
         jr      del_exit
 del_ioerr:
@@ -418,6 +424,8 @@ msg_notosd:
         db      "NO TOSD DISK", 13, 10, 0
 msg_damaged:
         db      "INDEX DAMAGED - RUN REBUILD", 13, 10, 0
+msg_ver1:
+        db      "FS1 VER.1 VOLUME - NOT DELETED", 13, 10, 0
 msg_ioerr:
         db      "DISK ERROR", 13, 10, 0
 msg_migrated:

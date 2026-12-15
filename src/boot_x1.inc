@@ -103,12 +103,7 @@ clrc:
         ; default palette (GRAMON) and zeroes it again
         ; before returning (GRAMOFF).
         xor     a
-        ld      bc, 01000h
-        out     (c), a
-        inc     b
-        out     (c), a
-        inc     b
-        out     (c), a
+        call    disp_gram               ; graphics plane hidden
         call    C_CLRSCR
 
         ld      a, 01h                  ; blue (was red; user

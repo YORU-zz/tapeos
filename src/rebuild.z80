@@ -74,6 +74,8 @@ rb_chk:
 rb_beg:
         call    fs_begin
         jp      c, rb_notosd
+        call    fs_is_ver1
+        jp      c, rb_ver1
         ld      a, (fs_mode)
         or      a
         jr      nz, rb_have             ; FS1 (1) or damaged (2)
@@ -96,7 +98,7 @@ rb_have:
 rb_nb:
         ld      (fs_nblk), a
         call    rb_collect              ; ranges -> RB_TBL
-        jr      c, rb_ioerr
+        jp      c, rb_ioerr
         call    rb_sort
         call    rb_build                ; gaps -> IDXBUF
         jr      c, rb_ioerr
@@ -146,6 +148,10 @@ rb_exit:
         ret
 rb_notosd:
         ld      hl, msg_notosd
+        call    C_PRTMSG
+        jr      rb_exit
+rb_ver1:
+        ld      hl, msg_ver1
         call    C_PRTMSG
         jr      rb_exit
 rb_legrd:
@@ -648,6 +654,8 @@ msg_migrated:
         db      "DISK MIGRATED TO FS1", 13, 10, 0
 msg_notosd:
         db      "NO TOSD DISK", 13, 10, 0
+msg_ver1:
+        db      "FS1 VER.1 VOLUME - NOT REBUILT", 13, 10, 0
 msg_legrd:
         db      "LEGACY RAMDISK CANNOT MIGRATE - USE I", 13, 10, 0
 msg_ioerr:

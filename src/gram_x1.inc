@@ -18,10 +18,9 @@
 clear_gram:
         ld      hl, 0                   ; cell index 0..2047
 cg_cell:
-        ld      a, 8                    ; j = 8..31
+        ld      e, 8                    ; j = 8..31
 cg_j:
-        push    af
-        push    hl
+        ld      a, e
         sla     a
         sla     a
         sla     a                       ; a = j * 8
@@ -33,9 +32,8 @@ cg_j:
         ld      c, l                    ; C = port low byte
         xor     a
         out     (c), a
-        pop     hl
-        pop     af
-        inc     a
+        inc     e
+        ld      a, e
         cp      32
         jr      nz, cg_j
         inc     hl

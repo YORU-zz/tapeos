@@ -129,3 +129,5 @@ FS1 ディスクのデータ領域は 1232 ブロック（約315KB）です。
 TSCM／TSCMSH（各80）、YAHBI（78）、SCI（53）、SCC（52）、
 CALC（48）、FCOPY（46）あたりです。全部入りの実例（2枚組の配分と入れ替え手順）は
 [Tiny UNI DISK](uni-disk.md) にあります。
+
+| FS2MOD / FS2FMT / FS2TST | FS2MOD（0xD000 ドライバ常駐域、EPOOL と相互退避）/ FS2FMT（0xEFA0、DBGOVL と相互退避）/ FS2TST（0x4000） | FS1 ver.1 核・ファイル層（interface-spec §3.7.2）。FS2MOD／FS2FMT は核が遅延ロードする付随ファイルで、データディスク交換前に常駐させるためシステムディスク側に置く。UNI 2枚組は容量不足で未収録（shell.d88／fd.d88 に収録）。FS2TST は検証プログラム（引数なし RAMDISK スイート、`FD` は FD を ver.1 整形する破壊的スイート、`CHK` は無傷確認） |

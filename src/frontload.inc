@@ -41,11 +41,15 @@ EMM_EV_BLK      equ     01c0h           ; EMM eviction block (01C000h)
 ; On any failure, fall back to the minimal monitor.
 ; ---------------------------------------------------------------
 kern_boot_front:
+        ; FS1 ver.1 layer first (spec 3.7.2): FS2MOD takes
+        ; the driver area (0D000h) so it stays resident
+        ; across a data-disk swap; EPOOL then loads lazily
+        ; on the first EPADR call (epadr.inc). Without
+        ; FS2MOD on the boot disk, EPOOL loads here as
+        ; before. Both failures are tolerated.
+        call    fs2_ensure_mod
         IF      DEFINED EMMPOOL
-        call    epool_load              ; EMM pool driver
-                                        ; (failure tolerated:
-                                        ; EPADR then reports
-                                        ; the pool absent)
+        call    c, epool_load           ; EMM pool driver
         ENDIF
         call    front_load
         jp      c, kern_monitor
@@ -64,8 +68,7 @@ kern_boot_front:
 front_load:
         ld      hl, fe_name
         ld      de, NAMEBUF
-        ld      bc, 10
-        ldir
+        call    fs2_copy10
         call    fr_load_byname
         jr      c, frl_bad
         ld      hl, (fr_ptr)
@@ -160,23 +163,8 @@ front_evict:
         ld      a, (FRONT_BASE + 7)
         cp      'S'
         jr      nz, fev_done
-        ld      hl, (rd_blocks)
-        ld      a, h
-        or      l
-        jr      z, fev_done             ; RAMDISK unconfigured
-        ld      (fe_nblk), hl           ; save N
-        call    fe_blks                 ; b = k
-        ld      hl, (fe_nblk)
-        ld      d, 0
-        ld      e, b
-        add     hl, de                  ; hl = N + k
-        ld      de, 257
-        or      a
-        sbc     hl, de
-        jr      nc, fev_done            ; N + k >= 257: no room
-        call    fe_blks                 ; b = k
-        ld      hl, FRONT_BASE
-        ld      de, (fe_nblk)           ; de = N (first block)
+        call    fe_room                 ; b = k, de = N, hl = base
+        jr      c, fev_done
         call    fe_wrblocks
 fev_done:
         pop     hl
@@ -206,23 +194,8 @@ front_restore:
                                         ; copy a RAMDISK block
                                         ; over the program at
                                         ; FRONT_BASE
-        ld      hl, (rd_blocks)
-        ld      a, h
-        or      l
-        jr      z, frs_emm              ; no RAMDISK: skip tier 1
-        ld      (fe_nblk), hl
-        call    fe_blks                 ; b = k
-        ld      hl, (fe_nblk)
-        ld      d, 0
-        ld      e, b
-        add     hl, de                  ; hl = N + k
-        ld      de, 257
-        or      a
-        sbc     hl, de
-        jr      nc, frs_emm             ; N + k >= 257: skip tier 1
-        call    fe_blks                 ; b = k
-        ld      hl, FRONT_BASE
-        ld      de, (fe_nblk)
+        call    fe_room
+        jr      c, frs_emm              ; no room: skip tier 1
         call    fe_rdblocks
         call    fe_imgok
         jr      nc, frs_done            ; tier 1 accepted
@@ -316,20 +289,12 @@ mon_loop:
 mon_seq:
         call    seq_split               ; ';' -> SEQBUF rest
         ld      hl, LINEBUF
-mon_skip:
-        ld      a, (hl)
-        cp      ' '
-        jr      nz, mon_cmd
-        inc     hl
-        jr      mon_skip
+        call    skip_sp
 mon_cmd:
+        ld      a, (hl)
         or      a
         jr      z, mon_loop             ; empty line
-        cp      'a'
-        jr      c, mon_up
-        cp      'z' + 1
-        jr      nc, mon_up
-        sub     'a' - 'A'               ; upcase
+        call    upcase
 mon_up:
         cp      'R'
         jr      z, mon_r
@@ -341,9 +306,7 @@ mon_up:
         jr      z, mon_f
         cp      'H'
         jr      z, mon_h
-        ld      hl, msg_monq
-        call    C_PRTMSG
-        jr      mon_loop
+        jr      mon_q
 mon_r:
         inc     hl
         call    mon_name                ; -> NAMEBUF, carry = no name
@@ -358,7 +321,8 @@ mon_r:
         jr      mon_loop                ; (safe fallback)
 mon_g:
         inc     hl
-        call    mon_hex                 ; -> DE = address, HL = args text
+        call    skip_sp
+        call    parse_hex               ; -> DE = address, HL = args text
         jr      c, mon_q
         ex      de, hl                  ; HL = address, DE = args text
         call    svc_exec_addr           ; arg_build parses the text
@@ -372,10 +336,10 @@ mon_f:
         jp      FRONT_ENTRY
 mon_h:
         ld      hl, msg_monhelp
-        call    C_PRTMSG
-        jp      mon_loop
+        jr      mon_print
 mon_q:
         ld      hl, msg_monq
+mon_print:
         call    C_PRTMSG
         jp      mon_loop
 
@@ -386,13 +350,9 @@ mon_name:
         push    bc
         push    de
         push    hl
-mn_skip:
-        ld      a, (hl)
-        cp      ' '
-        jr      nz, mn_go
-        inc     hl
-        jr      mn_skip
+        call    skip_sp
 mn_go:
+        ld      a, (hl)
         or      a
         jr      z, mn_bad
         ld      de, NAMEBUF
@@ -403,12 +363,7 @@ mn_lp:
         jr      z, mn_pad
         cp      ' '
         jr      z, mn_pad
-        cp      'a'
-        jr      c, mn_uc
-        cp      'z' + 1
-        jr      nc, mn_uc
-        sub     'a' - 'A'
-mn_uc:
+        call    upcase
         ld      (de), a
         inc     hl
         inc     de
@@ -432,75 +387,35 @@ mn_bad:
         scf
         ret
 
-; mon_hex: parse hex digits (up to 4, either case) -> DE.
-; HL = rest of line. Carry = no digits. Destroys AF/BC/HL.
-; Leading blanks are skipped (the "g 4000" form).
-mon_hex:
-        ex      de, hl                  ; DE = line pointer
-mh_skip:
-        ld      a, (de)
-        cp      ' '
-        jr      nz, mh_first
-        inc     de
-        jr      mh_skip
-mh_first:
-        ld      hl, 0                   ; HL = accumulator
-        ld      a, (de)
-        call    mh_val
-        ret     c                       ; no digits
-mh_lp:
-        ld      a, (de)
+; ---------------------------------------------------------------
+; EMM block helpers (the EMM port pair is in fd_x1.inc).
+; ; fe_room: RAMDISK eviction tier geometry. Carry set =
+; unconfigured / no room. Else b = block count, de = first
+; block N, hl = FRONT_BASE.
+fe_room:
+        ld      hl, (rd_blocks)
+        ld      a, h
+        or      l
+        jr      z, fer_bad              ; RAMDISK unconfigured
+        ld      (fe_nblk), hl
+        call    fe_blks                 ; b = k
+        ld      hl, (fe_nblk)
+        ld      d, 0
+        ld      e, b
+        add     hl, de                  ; hl = N + k
+        ld      de, 257
         or      a
-        jr      z, mh_done
-        cp      ' '
-        jr      z, mh_done
-        call    mh_val
-        jr      c, mh_done
-        add     hl, hl
-        add     hl, hl
-        add     hl, hl
-        add     hl, hl
-        ld      c, a
-        ld      b, 0
-        add     hl, bc
-        inc     de
-        jr      mh_lp
-mh_done:
-        ex      de, hl                  ; DE = value
-        or      a                       ; carry clear
-        ret
-; mh_val: A = char -> A = hex value 0..15, carry clear;
-; carry set if not a hex digit. Destroys AF.
-mh_val:
-        cp      '0'
-        jr      c, mhv_bad
-        cp      '9' + 1
-        jr      c, mhv_num
-        cp      'A'
-        jr      c, mhv_bad
-        cp      'F' + 1
-        jr      c, mhv_up
-        cp      'a'
-        jr      c, mhv_bad
-        cp      'f' + 1
-        jr      nc, mhv_bad
-        sub     'a' - 10
+        sbc     hl, de
+        jr      nc, fer_bad             ; N + k >= 257: no room
+        call    fe_blks                 ; b = k
+        ld      hl, FRONT_BASE
+        ld      de, (fe_nblk)
         or      a
         ret
-mhv_num:
-        sub     '0'
-        or      a
-        ret
-mhv_up:
-        sub     'A' - 10
-        or      a
-        ret
-mhv_bad:
+fer_bad:
         scf
         ret
 
-; ---------------------------------------------------------------
-; EMM block helpers (the EMM port pair is in fd_x1.inc).
 ; fe_blks: B = ceil((front_len) / 256). Destroys AF/DE/HL.
 ; fe_wrblk / fe_rdblk: one 256-byte block HL <-> EMM block
 ; DE. Preserves BC/DE/HL. Destroys AF. Uses fe_cnt (B cannot
@@ -571,27 +486,23 @@ frb_lp:
         pop     bc
         ret
 fe_wrblocks:
+        ld      ix, fe_wrblk
+        jr      fe_blocks
+fe_rdblocks:
+        ld      ix, fe_rdblk
+fe_blocks:
         push    hl
         push    de
-fwbs_lp:
-        call    fe_wrblk
+feb_lp:
+        call    feb_call
         inc     h                       ; HL += 256 (aligned)
         inc     de                      ; next EMM block
-        djnz    fwbs_lp
+        djnz    feb_lp
         pop     de
         pop     hl
         ret
-fe_rdblocks:
-        push    hl
-        push    de
-frbs_lp:
-        call    fe_rdblk
-        inc     h
-        inc     de
-        djnz    frbs_lp
-        pop     de
-        pop     hl
-        ret
+feb_call:
+        jp      (ix)
 fe_imgok:
         ld      a, (FRONT_BASE)
         cp      0c3h
@@ -640,10 +551,11 @@ fe_name:
 ; (ep_drvtab) = 0 and is tolerated by the caller.
 ; ---------------------------------------------------------------
 epool_load:
+        ld      hl, 0
+        ld      (ep_drvtab), hl         ; absent until verified
         ld      hl, fe_epname
         ld      de, NAMEBUF
-        ld      bc, 10
-        ldir
+        call    fs2_copy10
         call    fr_load_byname
         ret     c
         ld      hl, (fr_ptr)

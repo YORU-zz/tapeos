@@ -51,8 +51,7 @@ ph_loop:
         inc     hl
         inc     b
         push    hl
-        ld      h, d
-        ld      l, e
+        ex      de, hl
         add     hl, hl
         add     hl, hl
         add     hl, hl

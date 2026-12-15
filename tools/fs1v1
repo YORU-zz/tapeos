@@ -1,0 +1,882 @@
+#!/usr/bin/env python3
+"""fs1v1 - create and edit FS1 ver.1 volumes (spec 3.7.2).
+
+Minimal host-side tool for the FS1 ver.1 format (hierarchical
+directories, 16-character names, 32-bit sizes, FAT-packed mtime,
+hard links by scan + copy-on-write overwrite).  It exists so a
+ver.1 volume can be made and verified on the host before the
+consumer tools (tostools / putfiles follow-up) land; it is not a
+general mtools replacement.
+
+Media forms:
+  * D88 FD image (2D = 1280 records, 2HD = 2464 records; the
+    geometry is read from the image header, as in putfiles).
+    Records 0..31 (boot/system) are never touched except that
+    `create` zeroes the directory area; a created disk is a data
+    disk, not bootable (system disks stay ver.0).
+  * raw block image with --raw --total=N (RAMDISK geometry:
+    directory blocks 0..7, index 8, superblock 9, data 10..).
+    `create` makes the file; other commands take the geometry
+    from the volume descriptor.
+
+usage:
+  fs1v1 create <image> [--2hd] [--raw --total=N] [--label=NAME]
+                        [--force]
+  fs1v1 info   <image> [--raw]
+  fs1v1 dir    <image> [PATH] [--raw]
+  fs1v1 put    <image> <file> [PATH] [--load=0x4000] [--raw]
+  fs1v1 get    <image> <PATH> [outfile|-] [--raw]
+  fs1v1 mkdir  <image> <PATH> [--raw]
+  fs1v1 rmdir  <image> <PATH> [--raw]
+  fs1v1 del    <image> <PATH> [--raw]
+  fs1v1 link   <image> <PATH> <NEWPATH> [--raw]
+  fs1v1 check  <image> [--raw]
+  fs1v1 rebuild <image> [--raw]
+
+PATH is /-separated from the root (a leading / is optional);
+components are stored upper-case, at most 16 characters, and may
+not contain / \\ : or control characters.  put replaces an
+existing file copy-on-write: if another entry hard-links the
+same extent, the other entry keeps the old contents.
+"""
+import os
+import struct
+import sys
+import time
+
+D88_HEADER_SIZE = 0x2B0
+BLK = 256
+ATTR_DIR = 1
+ATTR_RO = 2
+ATTR_HIDDEN = 4
+
+
+def fat_pack(mtime):
+    t = time.localtime(mtime)
+    if t.tm_year < 1980:
+        return 0
+    date = ((t.tm_year - 1980) << 9) | (t.tm_mon << 5) | t.tm_mday
+    tim = (t.tm_hour << 11) | (t.tm_min << 5) | (t.tm_sec // 2)
+    return (date << 16) | tim
+
+
+def fat_unpack(v):
+    if v == 0:
+        return "----"
+    tim, date = v & 0xFFFF, v >> 16
+    return "%04d-%02d-%02d %02d:%02d:%02d" % (
+        1980 + (date >> 9), (date >> 5) & 15, date & 31,
+        tim >> 11, (tim >> 5) & 63, (tim & 31) * 2)
+
+
+def check_name(name):
+    if not (1 <= len(name) <= 16):
+        raise SystemExit("name %r must be 1..16 characters" % name)
+    if name in (".", ".."):
+        raise SystemExit("name %r is reserved" % name)
+    for ch in name:
+        o = ord(ch)
+        if o <= 0x20 or o == 0x7F or ch in "/\\:":
+            raise SystemExit("bad character %r in name %r" % (ch, name))
+    return name.upper()
+
+
+def pad_name(name):
+    return name.encode("ascii", "replace").ljust(16, b" ")
+
+
+class Volume:
+    """A ver.1 volume over a block device (list of 256B blocks
+    addressed through get/put callbacks)."""
+
+    def __init__(self, img, offs, raw):
+        self.img = img          # bytearray of the whole image
+        self.offs = offs        # record -> offset, or None (raw)
+        self.raw = raw
+
+    # -- block I/O -------------------------------------------------
+    def read(self, blk):
+        if self.raw:
+            o = blk * BLK
+            return bytearray(self.img[o:o + BLK].ljust(BLK, b"\0"))
+        o = self.offs[blk]
+        return bytearray(self.img[o:o + BLK])
+
+    def write(self, blk, data):
+        assert len(data) == BLK
+        if self.raw:
+            o = blk * BLK
+            if o + BLK > len(self.img):
+                self.img.extend(b"\0" * (o + BLK - len(self.img)))
+            self.img[o:o + BLK] = data
+        else:
+            o = self.offs[blk]
+            self.img[o:o + BLK] = data
+
+    # -- geometry / validation ------------------------------------
+    def geometry(self, drive_raw):
+        """Return (idx, dstart, total) for a fresh format."""
+        if drive_raw:
+            return 8, 10, self.raw_total
+        return 40, 48, self.fd_total
+
+    def open(self):
+        hdr = self.read(32 if not self.raw else 0)
+        if hdr[0:4] != b"TOSD":
+            raise SystemExit("no TOSD descriptor; not a TapeOS volume")
+        gen, nblk = hdr[4], hdr[5]
+        self.dstart, self.total, self.idx = struct.unpack_from(
+            "<HHH", hdr, 8)
+        flags = hdr[14]
+        if not (gen == 3 and nblk == 0 and flags & 2 and flags & 1):
+            raise SystemExit(
+                "not an FS1 ver.1 volume (gen=%d +5=%d flags=%02x); "
+                "refusing" % (gen, nblk, flags))
+        if not (self.idx + 1 < self.dstart < self.total):
+            raise SystemExit("descriptor invariants broken; refusing")
+        sup = self.read(self.idx + 1)
+        if sup[0:4] != b"TOS1" or sup[4] != 1:
+            raise SystemExit("no TOS1 superblock; refusing (read-only "
+                             "by the three-point rule)")
+        self.total32, self.root = struct.unpack_from("<II", sup, 8)
+        self.label = bytes(sup[16:32]).decode("ascii", "replace").rstrip()
+        if self.total32 != self.total:
+            raise SystemExit("superblock total disagrees; refusing")
+        if not (self.dstart <= self.root < self.total):
+            raise SystemExit("root directory out of range; refusing")
+        idx = self.read(self.idx)
+        if idx[0:4] != b"TOSG":
+            raise SystemExit("no TOSG free index; refusing")
+        return self
+
+    # -- free index (TOSG chain) ----------------------------------
+    def free_extents(self):
+        """[(start, len, idxblk, slot)] in chain order."""
+        out = []
+        blk = self.idx
+        seen = set()
+        while blk:
+            if blk in seen:
+                raise SystemExit("free-index chain cycle")
+            seen.add(blk)
+            sec = self.read(blk)
+            if sec[0:4] != b"TOSG":
+                raise SystemExit("free-index block %d lacks TOSG" % blk)
+            cnt = sec[4]
+            if cnt > 29:
+                raise SystemExit("free-index count %d > 29" % cnt)
+            for i in range(cnt):
+                st, ln = struct.unpack_from("<II", sec, 16 + 8 * i)
+                out.append([st, ln, blk, i])
+            blk = struct.unpack_from("<I", sec, 8)[0]
+        return out
+
+    def write_extents(self, extents):
+        """Rewrite the whole TOSG chain from a sorted extent list,
+        reusing existing chain blocks; surplus chain blocks are
+        returned to the free list by the caller-visible result.
+        Returns list of chain blocks now used."""
+        # existing chain blocks
+        chain = []
+        blk = self.idx
+        while blk:
+            chain.append(blk)
+            blk = struct.unpack_from("<I", self.read(blk), 8)[0]
+        need = max(1, (len(extents) + 28) // 29)
+        while len(chain) < need:
+            # take a block from the tail of the largest extent
+            extents.sort()
+            for e in reversed(extents):
+                if e[1] >= 2:
+                    e[1] -= 1
+                    chain.append(e[0] + e[1])
+                    break
+            else:
+                raise SystemExit("no room for free-index chain")
+            extents = [e for e in extents if e[1] > 0]
+        surplus = chain[need:]
+        chain = chain[:need]
+        for ci, blk in enumerate(chain):
+            sec = bytearray(BLK)
+            sec[0:4] = b"TOSG"
+            part = extents[ci * 29:(ci + 1) * 29]
+            sec[4] = len(part)
+            struct.pack_into("<I", sec, 8,
+                             chain[ci + 1] if ci + 1 < need else 0)
+            for i, (st, ln) in enumerate(part):
+                struct.pack_into("<II", sec, 16 + 8 * i, st, ln)
+            self.write(blk, sec)
+        return surplus
+
+    def alloc(self, nblk):
+        """First-fit allocation of nblk blocks; returns start."""
+        if nblk == 0:
+            return 0
+        exts = [[s, l] for s, l, _, _ in self.free_extents()]
+        for e in exts:
+            if e[1] >= nblk:
+                start = e[0]
+                e[0] += nblk
+                e[1] -= nblk
+                exts = [x for x in exts if x[1] > 0]
+                surplus = self.write_extents(sorted(exts))
+                for b in surplus:
+                    self.free(b, 1)
+                return start
+        raise SystemExit("disk full: no extent of %d blocks" % nblk)
+
+    def free(self, start, nblk):
+        if nblk == 0 or start == 0:
+            return
+        exts = [[s, l] for s, l, _, _ in self.free_extents()]
+        exts.append([start, nblk])
+        exts.sort()
+        merged = []
+        for s, l in exts:
+            if merged and merged[-1][0] + merged[-1][1] >= s:
+                end = max(merged[-1][0] + merged[-1][1], s + l)
+                merged[-1][1] = end - merged[-1][0]
+            else:
+                merged.append([s, l])
+        surplus = self.write_extents(merged)
+        for b in surplus:
+            # surplus chain blocks become free extents; one pass
+            # is enough because freeing can only shrink the chain
+            exts = [[s, l] for s, l, _, _ in self.free_extents()]
+            exts.append([b, 1])
+            exts.sort()
+            merged = []
+            for s, l in exts:
+                if merged and merged[-1][0] + merged[-1][1] >= s:
+                    end = max(merged[-1][0] + merged[-1][1], s + l)
+                    merged[-1][1] = end - merged[-1][0]
+                else:
+                    merged.append([s, l])
+            self.write_extents(merged)
+
+    # -- directories ----------------------------------------------
+    def dir_blocks(self, head):
+        blocks = []
+        blk = head
+        while blk:
+            if blk in blocks:
+                raise SystemExit("directory chain cycle at %d" % blk)
+            if not (self.dstart <= blk < self.total):
+                raise SystemExit("directory block %d out of range" % blk)
+            sec = self.read(blk)
+            if sec[0:4] != b"TDIR":
+                raise SystemExit("block %d lacks TDIR magic" % blk)
+            blocks.append(blk)
+            blk = struct.unpack_from("<I", sec, 4)[0]
+        return blocks
+
+    def entries(self, head):
+        """[(blk, slot, entry-dict)] for live entries."""
+        out = []
+        for blk in self.dir_blocks(head):
+            sec = self.read(blk)
+            for slot in range(7):
+                o = 32 + 32 * slot
+                e = sec[o:o + 32]
+                if e[0] == 0:
+                    continue
+                out.append((blk, slot, self.parse_entry(e)))
+        return out
+
+    @staticmethod
+    def parse_entry(e):
+        return {
+            "name": bytes(e[0:16]).decode("ascii", "replace").rstrip(),
+            "attr": e[16],
+            "load": struct.unpack_from("<H", e, 18)[0],
+            "start": struct.unpack_from("<I", e, 20)[0],
+            "size": struct.unpack_from("<I", e, 24)[0],
+            "mtime": struct.unpack_from("<I", e, 28)[0],
+        }
+
+    @staticmethod
+    def pack_entry(ent):
+        e = bytearray(32)
+        e[0:16] = pad_name(ent["name"])
+        e[16] = ent["attr"]
+        struct.pack_into("<H", e, 18, ent["load"])
+        struct.pack_into("<I", e, 20, ent["start"])
+        struct.pack_into("<I", e, 24, ent["size"])
+        struct.pack_into("<I", e, 28, ent["mtime"])
+        return e
+
+    def write_entry(self, blk, slot, ent):
+        sec = self.read(blk)
+        o = 32 + 32 * slot
+        if ent is None:
+            sec[o:o + 32] = bytes(32)
+        else:
+            sec[o:o + 32] = self.pack_entry(ent)
+        self.write(blk, sec)
+
+    def find(self, head, name):
+        for blk, slot, ent in self.entries(head):
+            if ent["name"] == name:
+                return blk, slot, ent
+        return None
+
+    def free_slot(self, head):
+        """(blk, slot) of a free slot, extending the chain."""
+        blocks = self.dir_blocks(head)
+        for blk in blocks:
+            sec = self.read(blk)
+            for slot in range(7):
+                if sec[32 + 32 * slot] == 0:
+                    return blk, slot
+        # extend: allocate one block, link it at the tail
+        parent = struct.unpack_from("<I", self.read(head), 8)[0]
+        newblk = self.alloc(1)
+        sec = bytearray(BLK)
+        sec[0:4] = b"TDIR"
+        struct.pack_into("<I", sec, 8, parent)
+        self.write(newblk, sec)
+        tail = self.read(blocks[-1])
+        struct.pack_into("<I", tail, 4, newblk)
+        self.write(blocks[-1], tail)
+        return newblk, 0
+
+    def dir_size(self, head):
+        return len(self.dir_blocks(head)) * BLK
+
+    def refresh_dir_size(self, parent_head, name, head):
+        """Keep the parent entry's size = chain bytes (derived)."""
+        if parent_head == head:
+            return
+        got = self.find(parent_head, name)
+        if got:
+            blk, slot, ent = got
+            ent["size"] = self.dir_size(head)
+            self.write_entry(blk, slot, ent)
+
+    # -- path resolution ------------------------------------------
+    def resolve(self, path):
+        """-> (parent_head, name, found-or-None, head_of_target).
+        head_of_target is the directory head when the target is a
+        directory (or the root for '/' / '')."""
+        parts = [p for p in path.replace("\\", "/").split("/") if p]
+        head = self.root
+        parent = self.root
+        name = None
+        for i, part in enumerate(parts):
+            if part == ".":
+                continue
+            if part == "..":
+                head = struct.unpack_from("<I", self.read(head), 8)[0]
+                parent = head
+                name = None
+                continue
+            name = check_name(part)
+            got = self.find(head, name)
+            if i == len(parts) - 1:
+                return head, name, got, (got[2]["start"]
+                                         if got and got[2]["attr"] & ATTR_DIR
+                                         else None)
+            if not got or not (got[2]["attr"] & ATTR_DIR):
+                raise SystemExit("%s: not a directory" % part)
+            parent = head
+            head = got[2]["start"]
+            name = None
+        return parent, name, None, head
+
+    def walk(self, head=None, depth=0, seen=None):
+        """Yield (head, blk, slot, ent) for every live entry in
+        the tree, with cycle / depth guards (depth cap 8)."""
+        if head is None:
+            head = self.root
+        if seen is None:
+            seen = set()
+        if head in seen:
+            raise SystemExit("directory cycle at block %d" % head)
+        if depth > 8:
+            raise SystemExit("directory depth over 8 (corrupt?)")
+        seen.add(head)
+        for blk, slot, ent in self.entries(head):
+            yield head, blk, slot, ent
+            if (ent["attr"] & ATTR_DIR and ent["name"] not in (".", "..")
+                    and ent["start"] != head):
+                yield from self.walk(ent["start"], depth + 1, seen)
+
+    def refcount(self, start):
+        if start == 0:
+            return 0
+        return sum(1 for _, _, _, e in self.walk()
+                   if not (e["attr"] & ATTR_DIR) and e["start"] == start)
+
+    # -- operations ------------------------------------------------
+    def format(self, label):
+        idx, dstart, total = self.geometry(self.raw)
+        self.idx, self.dstart, self.total = idx, dstart, total
+        if total <= dstart + 1:
+            raise SystemExit("volume too small")
+        dirrec = 0 if self.raw else 32
+        ndir = 8
+        for i in range(ndir):
+            self.write(dirrec + i, bytearray(BLK))
+        hdr = bytearray(BLK)
+        hdr[0:4] = b"TOSD"
+        hdr[4] = 3                      # descriptor generation 3
+        hdr[5] = 0                      # ver.0 guard must fail
+        struct.pack_into("<H", hdr, 6, min(total, 0xFFFF))  # pinned end
+        struct.pack_into("<H", hdr, 8, dstart)
+        struct.pack_into("<H", hdr, 10, min(total, 0xFFFF))
+        struct.pack_into("<H", hdr, 12, idx)
+        hdr[14] = 3                     # bit0 index + bit1 ver.1
+        self.write(dirrec, hdr)
+        root = dstart
+        sup = bytearray(BLK)
+        sup[0:4] = b"TOS1"
+        sup[4] = 1
+        sup[5] = 1                      # mtime trusted (host clock)
+        struct.pack_into("<I", sup, 8, total)
+        struct.pack_into("<I", sup, 12, root)
+        sup[16:32] = pad_name(check_name(label) if label else "FS1V1")
+        now = fat_pack(time.time())
+        struct.pack_into("<I", sup, 32, now)
+        struct.pack_into("<I", sup, 36, now)
+        self.write(idx + 1, sup)
+        # root directory block at dstart, ./.. point at itself
+        self.root = root
+        sec = bytearray(BLK)
+        sec[0:4] = b"TDIR"
+        struct.pack_into("<I", sec, 8, root)
+        for slot, nm in ((0, "."), (1, "..")):
+            e = {"name": nm, "attr": ATTR_DIR, "load": 0,
+                 "start": root, "size": BLK, "mtime": now}
+            sec[32 + 32 * slot:64 + 32 * slot] = self.pack_entry(e)
+        self.write(root, sec)
+        # free index: everything after the root block
+        isec = bytearray(BLK)
+        isec[0:4] = b"TOSG"
+        isec[4] = 1
+        struct.pack_into("<II", isec, 16, dstart + 1,
+                         total - (dstart + 1))
+        self.write(idx, isec)
+        # zero the FD reserve records 42..47
+        if not self.raw:
+            for rec in range(42, 48):
+                self.write(rec, bytearray(BLK))
+
+    def mkdir(self, path):
+        parent, name, got, _ = self.resolve(path)
+        if name is None:
+            raise SystemExit("mkdir: bad path")
+        if got:
+            raise SystemExit("%s already exists" % name)
+        head = self.alloc(1)
+        now = fat_pack(time.time())
+        sec = bytearray(BLK)
+        sec[0:4] = b"TDIR"
+        struct.pack_into("<I", sec, 8, parent)
+        for slot, nm, tgt in ((0, ".", head), (1, "..", parent)):
+            e = {"name": nm, "attr": ATTR_DIR, "load": 0,
+                 "start": tgt, "size": BLK, "mtime": now}
+            sec[32 + 32 * slot:64 + 32 * slot] = self.pack_entry(e)
+        self.write(head, sec)
+        blk, slot = self.free_slot(parent)
+        self.write_entry(blk, slot,
+                         {"name": name, "attr": ATTR_DIR, "load": 0,
+                          "start": head, "size": BLK, "mtime": now})
+        return head
+
+    def rmdir(self, path):
+        parent, name, got, head = self.resolve(path)
+        if not got or not (got[2]["attr"] & ATTR_DIR):
+            raise SystemExit("%s: not a directory" % path)
+        if head == self.root:
+            raise SystemExit("cannot remove the root directory")
+        for _, _, ent in self.entries(head):
+            if ent["name"] not in (".", ".."):
+                raise SystemExit("directory not empty")
+        blk, slot, _ = got
+        self.write_entry(blk, slot, None)
+        for b in self.dir_blocks(head):
+            self.free(b, 1)
+
+    def delete(self, path):
+        parent, name, got, _ = self.resolve(path)
+        if not got:
+            raise SystemExit("%s: not found" % path)
+        blk, slot, ent = got
+        if ent["attr"] & ATTR_DIR:
+            raise SystemExit("%s is a directory; use rmdir" % path)
+        if ent["attr"] & ATTR_RO:
+            raise SystemExit("%s is read-only" % path)
+        start, size = ent["start"], ent["size"]
+        self.write_entry(blk, slot, None)
+        if start and self.refcount(start) == 0:
+            self.free(start, (size + BLK - 1) // BLK)
+
+    def link(self, path, newpath):
+        _, _, got, _ = self.resolve(path)
+        if not got:
+            raise SystemExit("%s: not found" % path)
+        ent = dict(got[2])
+        if ent["attr"] & ATTR_DIR:
+            raise SystemExit("directory hard links are forbidden")
+        parent, name, ngot, _ = self.resolve(newpath)
+        if name is None or ngot:
+            raise SystemExit("%s: bad or existing link name" % newpath)
+        if ent["start"] == 0:
+            ent = {"name": name, "attr": ent["attr"] & ~ATTR_DIR,
+                   "load": ent["load"], "start": 0, "size": 0,
+                   "mtime": fat_pack(time.time())}
+        else:
+            ent["name"] = name
+        blk, slot = self.free_slot(parent)
+        self.write_entry(blk, slot, ent)
+
+    def put(self, data, path, load, mtime):
+        parent, name, got, _ = self.resolve(path)
+        if name is None:
+            raise SystemExit("put: bad path")
+        nblk = (len(data) + BLK - 1) // BLK
+        old = None
+        if got:
+            blk, slot, ent = got
+            if ent["attr"] & ATTR_DIR:
+                raise SystemExit("%s is a directory" % path)
+            if ent["attr"] & ATTR_RO:
+                raise SystemExit("%s is read-only" % path)
+            old = (blk, slot, ent)
+            refs = self.refcount(ent["start"]) if ent["start"] else 0
+            oldblk = (ent["size"] + BLK - 1) // BLK
+            if refs <= 1 and nblk <= oldblk and ent["start"]:
+                # reuse in place; return the tail
+                start = ent["start"]
+                self.write_data(start, data)
+                newent = {"name": name, "attr": ent["attr"],
+                          "load": load,
+                          "start": start if len(data) else 0,
+                          "size": len(data), "mtime": fat_pack(mtime)}
+                self.write_entry(blk, slot, newent)
+                if oldblk > nblk:
+                    self.free(start + nblk, oldblk - nblk)
+                return start
+        # fresh extent (new file, growth, or COW for hard links)
+        start = self.alloc(nblk) if nblk else 0
+        if nblk:
+            self.write_data(start, data)
+        attr = old[2]["attr"] if old else 0
+        newent = {"name": name, "attr": attr, "load": load,
+                  "start": start, "size": len(data),
+                  "mtime": fat_pack(mtime)}
+        if old:
+            blk, slot, ent = old
+            self.write_entry(blk, slot, newent)
+            if ent["start"] and self.refcount(ent["start"]) == 0:
+                self.free(ent["start"],
+                          (ent["size"] + BLK - 1) // BLK)
+        else:
+            blk, slot = self.free_slot(parent)
+            self.write_entry(blk, slot, newent)
+        return start
+
+    def write_data(self, start, data):
+        for i in range((len(data) + BLK - 1) // BLK):
+            chunk = data[i * BLK:(i + 1) * BLK].ljust(BLK, b"\0")
+            self.write(start + i, bytearray(chunk))
+
+    def get(self, path):
+        _, _, got, _ = self.resolve(path)
+        if not got:
+            raise SystemExit("%s: not found" % path)
+        ent = got[2]
+        if ent["attr"] & ATTR_DIR:
+            raise SystemExit("%s is a directory" % path)
+        out = bytearray()
+        for i in range((ent["size"] + BLK - 1) // BLK):
+            out += self.read(ent["start"] + i)
+        return bytes(out[:ent["size"]]), ent
+
+    def occupied(self):
+        """Set of occupied blocks + list of (start,len) extents,
+        from the directory tree (the REBUILD recomputation)."""
+        occ = set()
+        # index chain blocks beyond the first
+        blk = self.idx
+        first = True
+        while blk:
+            if not first:
+                occ.add(blk)
+            first = False
+            blk = struct.unpack_from("<I", self.read(blk), 8)[0]
+        for head, _, _, ent in self.walk():
+            for b in self.dir_blocks(head):
+                occ.add(b)
+            if not (ent["attr"] & ATTR_DIR) and ent["start"]:
+                n = (ent["size"] + BLK - 1) // BLK
+                for i in range(n):
+                    occ.add(ent["start"] + i)
+        return occ
+
+    def recomputed_free(self):
+        occ = self.occupied()
+        exts = []
+        run = None
+        for b in range(self.dstart, self.total):
+            if b in occ:
+                if run:
+                    exts.append(run)
+                    run = None
+            else:
+                if run and run[0] + run[1] == b:
+                    run[1] += 1
+                else:
+                    if run:
+                        exts.append(run)
+                    run = [b, 1]
+        if run:
+            exts.append(run)
+        return [(s, l) for s, l in exts]
+
+    def check(self):
+        problems = []
+        exts = [(s, l) for s, l, _, _ in self.free_extents()]
+        if exts != sorted(exts):
+            problems.append("free extents not sorted")
+        prev_end = self.dstart
+        for s, l in exts:
+            if l <= 0 or s < self.dstart or s + l > self.total:
+                problems.append("free extent (%d,%d) out of range" % (s, l))
+            if s < prev_end:
+                problems.append("free extents overlap at %d" % s)
+            prev_end = max(prev_end, s + l)
+        want = self.recomputed_free()
+        # the index chain itself occupies blocks; recomputed_free
+        # already excludes chain blocks beyond the first, but a
+        # rebuild may move the chain, so compare coverage of the
+        # union (free + chain) instead of exact equality here.
+        chain = set()
+        blk = self.idx
+        first = True
+        while blk:
+            if not first:
+                chain.add(blk)
+            first = False
+            blk = struct.unpack_from("<I", self.read(blk), 8)[0]
+        free_set = set()
+        for s, l in exts:
+            free_set.update(range(s, s + l))
+        want_set = set()
+        for s, l in want:
+            want_set.update(range(s, s + l))
+        if free_set != want_set:
+            problems.append(
+                "free index disagrees with recomputation "
+                "(index-only %s, recompute-only %s)"
+                % (sorted(free_set - want_set)[:8],
+                   sorted(want_set - free_set)[:8]))
+        if free_set & chain:
+            problems.append("free extent overlaps index chain")
+        # entry sanity
+        for head, _, _, ent in self.walk():
+            if ent["name"] in (".", ".."):
+                continue
+            if not (ent["attr"] & ATTR_DIR) and ent["start"]:
+                n = (ent["size"] + BLK - 1) // BLK
+                if ent["start"] < self.dstart or \
+                        ent["start"] + n > self.total:
+                    problems.append("entry %s range out of volume"
+                                    % ent["name"])
+        return problems
+
+    def rebuild(self):
+        # free everything the recomputation says is free, keeping
+        # the current chain blocks out of the way first
+        chain = []
+        blk = self.idx
+        while blk:
+            chain.append(blk)
+            blk = struct.unpack_from("<I", self.read(blk), 8)[0]
+        # recompute with chain blocks treated as occupied, then
+        # write that as the index; surplus chain blocks are freed
+        # by write_extents' caller contract, so fold them in:
+        want = [list(x) for x in self.recomputed_free()]
+        surplus = self.write_extents([tuple(x) for x in want])
+        for b in surplus:
+            self.free(b, 1)
+
+
+# -- image handling -------------------------------------------------
+
+def record_map(img):
+    offsets = {}
+    for unit in range(164):
+        base = struct.unpack_from("<I", img, 0x20 + 4 * unit)[0]
+        if base == 0:
+            continue
+        pos = base
+        spt = struct.unpack_from("<H", img, pos + 4)[0]
+        for _ in range(spt):
+            c, h, r, _n = struct.unpack_from("<BBBB", img, pos)
+            dsize = struct.unpack_from("<H", img, pos + 14)[0]
+            if r <= 16:
+                offsets[(c * 2 + h) * 16 + (r - 1)] = pos + 16
+            pos += 16 + dsize
+    return offsets
+
+
+def load_image(path, raw):
+    img = bytearray(open(path, "rb").read())
+    if raw:
+        vol = Volume(img, None, True)
+        vol.raw_total = len(img) // BLK
+        return vol
+    if len(img) < D88_HEADER_SIZE or img[0x1B] not in (0x00, 0x20):
+        # still try: fd_type 0 = 2D
+        pass
+    vol = Volume(img, record_map(img), False)
+    vol.fd_total = 2464 if img[0x1B] == 0x20 else 1280
+    return vol
+
+
+def save_image(path, vol):
+    with open(path, "wb") as f:
+        f.write(vol.img)
+
+
+def main(argv):
+    if len(argv) < 3:
+        print(__doc__)
+        return 2
+    cmd, path = argv[1], argv[2]
+    args = argv[3:]
+    raw = "--raw" in args
+    args = [a for a in args if a != "--raw"]
+    opts = {}
+    pos = []
+    for a in args:
+        if a.startswith("--") and "=" in a:
+            k, v = a[2:].split("=", 1)
+            opts[k] = v
+        elif a.startswith("--"):
+            opts[a[2:]] = True
+        else:
+            pos.append(a)
+
+    if cmd == "create":
+        if os.path.exists(path) and not opts.get("force"):
+            raise SystemExit("%s exists; use --force" % path)
+        if raw:
+            total = int(opts.get("total", "256"), 0)
+            img = bytearray(total * BLK)
+            vol = Volume(img, None, True)
+            vol.raw_total = total
+        else:
+            # build a blank full-format D88 via mkd88 geometry:
+            # reuse an existing image's sector layout if present,
+            # else synthesise 2D/2HD like tools/mkd88 does.
+            vol = make_blank_d88(path, two_hd=bool(opts.get("2hd")))
+        vol.format(opts.get("label", ""))
+        save_image(path, vol)
+        print("%s: FS1 ver.1 volume created (total %d, data from %d)"
+              % (path, vol.total, vol.dstart))
+        return 0
+
+    vol = load_image(path, raw).open()
+
+    if cmd == "info":
+        exts = vol.free_extents()
+        print("label=%s total=%d dstart=%d root=%d free=%d blocks "
+              "in %d extents" % (vol.label, vol.total, vol.dstart,
+                                 vol.root,
+                                 sum(l for _, l, _, _ in exts), len(exts)))
+    elif cmd == "dir":
+        target = pos[0] if pos else "/"
+        _, _, got, head = vol.resolve(target)
+        if head is None:
+            raise SystemExit("%s: not a directory" % target)
+        for _, _, ent in vol.entries(head):
+            print("%-16s %s %10d load=%04x %s" % (
+                ent["name"] + ("/" if ent["attr"] & ATTR_DIR else ""),
+                "DIR " if ent["attr"] & ATTR_DIR else "    ",
+                ent["size"], ent["load"], fat_unpack(ent["mtime"])))
+    elif cmd == "put":
+        if not pos:
+            raise SystemExit("put needs a host file")
+        host = pos[0]
+        data = open(host, "rb").read()
+        target = pos[1] if len(pos) > 1 else "/" + os.path.basename(host)
+        load = int(opts.get("load", "0x4000"), 0)
+        start = vol.put(data, target, load, os.path.getmtime(host))
+        save_image(path, vol)
+        print("%s: %s (%d bytes) at block %d" % (path, target,
+                                                 len(data), start))
+    elif cmd == "get":
+        data, ent = vol.get(pos[0])
+        if len(pos) > 1 and pos[1] != "-":
+            open(pos[1], "wb").write(data)
+        else:
+            sys.stdout.buffer.write(data)
+    elif cmd == "mkdir":
+        vol.mkdir(pos[0])
+        save_image(path, vol)
+    elif cmd == "rmdir":
+        vol.rmdir(pos[0])
+        save_image(path, vol)
+    elif cmd == "del":
+        vol.delete(pos[0])
+        save_image(path, vol)
+    elif cmd == "link":
+        vol.link(pos[0], pos[1])
+        save_image(path, vol)
+    elif cmd == "check":
+        problems = vol.check()
+        if problems:
+            for p in problems:
+                print("CHECK FAIL: %s" % p)
+            return 1
+        print("%s: FS1 ver.1 check PASS" % path)
+    elif cmd == "rebuild":
+        vol.rebuild()
+        save_image(path, vol)
+        problems = vol.check()
+        if problems:
+            for p in problems:
+                print("CHECK FAIL after rebuild: %s" % p)
+            return 1
+        print("%s: free index rebuilt, check PASS" % path)
+    else:
+        print(__doc__)
+        return 2
+    return 0
+
+
+def make_blank_d88(path, two_hd=False):
+    """Synthesise a blank full-format D88 (same layout as
+    tools/mkd88 full): every unit materialised, sectors zeroed."""
+    if two_hd:
+        units, spt, fd_type = 154, 26, 0x20
+    else:
+        units, spt, fd_type = 80, 16, 0x00
+    header = bytearray(D88_HEADER_SIZE)
+    header[0x1B] = fd_type
+    # track table filled after sizes known
+    track_size = spt * (16 + BLK)
+    img = bytearray(header)
+    offsets = []
+    for u in range(units):
+        offsets.append(len(img))
+        c, h = u // 2, u % 2
+        for r in range(1, spt + 1):
+            sec = bytearray(16 + BLK)
+            sec[0], sec[1], sec[2], sec[3] = c, h, r, 1
+            sec[6] = 1  # MFM flag, as in tools/mkd88
+            struct.pack_into("<H", sec, 4, spt)
+            struct.pack_into("<H", sec, 14, BLK)
+            img += sec
+    struct.pack_into("<I", img, 0x1C, len(img))
+    for u, off in enumerate(offsets):
+        struct.pack_into("<I", img, 0x20 + 4 * u, off)
+    vol = Volume(img, record_map(img), False)
+    vol.fd_total = 2464 if two_hd else 1280
+    return vol
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

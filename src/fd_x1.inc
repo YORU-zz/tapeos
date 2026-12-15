@@ -47,29 +47,20 @@
 ;   de = record number, hl = buffer. carry = error.
 ;   bc/de/hl preserved.
 i_dread:
-        push    bc
-        push    de
-        push    hl
-        ld      (fd_rec), de
-        ld      (fd_buf), hl
         ld      a, 080h
-        ld      (fd_cmd), a
-        call    fd_xfer
-        pop     hl
-        pop     de
-        pop     bc
-        ret
+        jr      fd_io
 
 ; DWRITE (16): write one 256-byte sector.
 ;   de = record number, hl = buffer. carry = error.
 ;   bc/de/hl preserved.
 i_dwrite:
+        ld      a, 0a0h
+fd_io:
         push    bc
         push    de
         push    hl
         ld      (fd_rec), de
         ld      (fd_buf), hl
-        ld      a, 0a0h
         ld      (fd_cmd), a
         call    fd_xfer
         pop     hl
@@ -296,20 +287,26 @@ rdc_bad:
         scf
         ret
 
-; RREAD (24): read one 256-byte block from the RAMDISK.
+; RREAD (24) / RWRITE (25): one 256-byte RAMDISK block.
 ;   de = block, hl = buffer. carry = error. bc/de/hl kept.
 i_rread:
+        xor     a
+        jr      r_io
+i_rwrite:
+        ld      a, 1
+r_io:
+        ld      (rd_dir), a             ; 0 read / 1 write
         push    bc
         push    de
         push    hl
         ld      (rd_blk), de
         ld      (rd_buf), hl
         call    rd_check
-        jr      c, rr_exit
+        jr      c, r_exit
         IF      DEFINED EXTIOCS
         ld      a, (rd_back)
         or      a
-        jr      nz, rr_mm               ; main-memory backing
+        jr      nz, r_mm                ; main-memory backing
         ENDIF
         ld      de, (rd_blk)
         IF      DEFINED EMMPOOL
@@ -322,86 +319,48 @@ i_rread:
         ld      bc, EMM_D
         xor     a
         ld      (rd_cnt), a
-rr_lp:
+r_lp:
+        ld      a, (rd_dir)
+        or      a
+        jr      nz, r_wr
         in      a, (c)                  ; (hl) <- EMM
         ld      (hl), a
-        inc     hl
-        ld      a, (rd_cnt)
-        inc     a
-        ld      (rd_cnt), a
-        jr      nz, rr_lp               ; 256 bytes (wraps to 0)
-        or      a                       ; carry clear
-rr_exit:
-        pop     hl
-        pop     de
-        pop     bc
-        ret
-        IF      DEFINED EXTIOCS
-; rr_mm: the block lives in the pool chain (roadmap 178).
-; Resolve it and copy 256 bytes from main memory.
-rr_mm:
-        ld      de, (rd_blk)
-        call    rd_mm_blkaddr           ; hl = block address
-        jr      c, rr_exit              ; chain broken
-        ld      de, (rd_buf)
-        ld      bc, 256
-        ldir
-        or      a                       ; carry clear
-        jr      rr_exit
-        ENDIF
-
-; RWRITE (25): write one 256-byte block to the RAMDISK.
-;   de = block, hl = buffer. carry = error. bc/de/hl kept.
-i_rwrite:
-        push    bc
-        push    de
-        push    hl
-        ld      (rd_blk), de
-        ld      (rd_buf), hl
-        call    rd_check
-        jr      c, rw_exit
-        IF      DEFINED EXTIOCS
-        ld      a, (rd_back)
-        or      a
-        jr      nz, rw_mm               ; main-memory backing
-        ENDIF
-        ld      de, (rd_blk)
-        IF      DEFINED EMMPOOL
-        ld      hl, (rd_base)
-        add     hl, de
-        ex      de, hl                  ; block += base
-        ENDIF
-        call    emm_setblk
-        ld      hl, (rd_buf)
-        ld      bc, EMM_D
-        xor     a
-        ld      (rd_cnt), a
-rw_lp:
+        jr      r_next
+r_wr:
         ld      a, (hl)                 ; EMM <- (hl)
-        inc     hl
         out     (c), a
+r_next:
+        inc     hl
         ld      a, (rd_cnt)
         inc     a
         ld      (rd_cnt), a
-        jr      nz, rw_lp               ; 256 bytes (wraps to 0)
+        jr      nz, r_lp                 ; 256 bytes (wraps to 0)
         or      a                       ; carry clear
-rw_exit:
+r_exit:
         pop     hl
         pop     de
         pop     bc
         ret
         IF      DEFINED EXTIOCS
-; rw_mm: the block lives in the pool chain (roadmap 178).
-rw_mm:
+; r_mm: the block lives in the pool chain (roadmap 178).
+; Resolve it and copy 256 bytes to/from main memory.
+r_mm:
         ld      de, (rd_blk)
         call    rd_mm_blkaddr           ; hl = block address
-        jr      c, rw_exit              ; chain broken
-        ex      de, hl                  ; de = destination
+        jr      c, r_exit               ; chain broken
+        ld      a, (rd_dir)
+        or      a
+        jr      z, r_mm_rd
+        ex      de, hl                  ; write: de = destination
         ld      hl, (rd_buf)
+        jr      r_mm_cp
+r_mm_rd:
+        ld      de, (rd_buf)
+r_mm_cp:
         ld      bc, 256
         ldir
         or      a                       ; carry clear
-        jr      rw_exit
+        jr      r_exit
         ENDIF
 
 ; RINIT (26): configure the RAMDISK size (dynamic

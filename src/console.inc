@@ -207,18 +207,15 @@ i_conout:
         xor     a
         ld      (cur_x), a
         jr      co_lf
-co_setx:
-        ld      (cur_x), a
-        jr      co_out
 co_cr:
         xor     a
-        ld      (cur_x), a
-        jr      co_out
+        jr      co_setx
 co_bs:
         ld      a, (cur_x)
         or      a
         jr      z, co_out
         dec     a
+co_setx:
         ld      (cur_x), a
         jr      co_out
 co_lf:
@@ -375,19 +372,8 @@ i_clrscr:
         push    de
         push    hl
         ld      hl, 0
-cs_loop:
-        push    hl
-        ld      a, SPACE_CODE           ; raw display code of blank
-        call    wr_chr2
-        pop     hl
-        push    hl
-        ld      a, 07h
-        call    wr_att2
-        pop     hl
-        inc     hl
-        ld      a, h
-        cp      08h                     ; 2048 cells done
-        jr      nz, cs_loop
+        ld      de, 2048
+        call    clr_range
         xor     a
         ld      (cur_x), a
         ld      (cur_y), a

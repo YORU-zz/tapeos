@@ -5,9 +5,13 @@
 ; frontload.inc - the same pattern as the GTLEDIT seat).
 ; This stub returns the driver's service table address,
 ; cold-initialising the pool on the first call (through
-; the driver's own init service). When the module was
-; not loaded, EPADR is the defined failure (carry +
-; A = 1), exactly like the reserved seat it replaces.
+; the driver's own init service). The seat is shared with
+; the FS1 ver.1 layer (FS2MOD, spec 3.7.2) by eviction:
+; when the seat does not hold EPOOL, EPADR reloads it
+; from the FD first (clobbering NAMEBUF / fs state, like
+; any module load). When the module cannot be loaded,
+; EPADR is the defined failure (carry + A = 1), exactly
+; like the reserved seat it replaces.
 ; ---------------------------------------------------------------
 
 EP_VERSION      equ     1               ; must match emmpool.inc
@@ -18,7 +22,25 @@ i_epadr:
         ld      hl, (ep_drvtab)
         ld      a, h
         or      l
-        jr      z, epa_absent
+        jr      z, epa_reload
+        ld      a, (EP_DRVBASE)         ; seat evicted by the
+        cp      EP_VERSION              ; FS1 ver.1 layer
+        jr      z, epa_present          ; (FS2MOD, spec 3.7.2)?
+epa_reload:
+        ; Lazy (re)load from the FD: at boot FS2MOD takes
+        ; the seat first, so EPOOL arrives on first use.
+        ; Clobbers NAMEBUF and the fs layer state (like a
+        ; module load); cur_drv is restored.
+        ld      a, (cur_drv)
+        push    af
+        xor     a
+        ld      (cur_drv), a
+        call    epool_load
+        pop     bc                      ; b = saved drive
+        ld      a, b
+        ld      (cur_drv), a
+        jr      c, epa_absent
+epa_present:
         ld      a, (EP_STATE)
         cp      'E'
         jr      nz, epa_init

@@ -97,6 +97,34 @@ tools/fs1check <image.d88> data <NAME> <out.bin>
 `fs1`／`legacy` を、不整合なら理由付きで `fs1-invalid` を
 表示します。2D／2HD どちらの形状でも使えます。
 
+### fs1v1
+
+FS1 ver.1（一般階層・名前16文字・日時・ハードリンク、
+interface-spec §3.7.2）のホスト側最小ツールです。検証用に
+ver.1 ボリュームを作成・編集・検査します。tostools の
+ver.1 追随は別項目です。
+
+```
+tools/fs1v1 create <image.d88> [--2hd] [--label NAME] [--force]
+tools/fs1v1 create <image.raw> --raw --total=N [--label NAME]
+tools/fs1v1 info  <image>
+tools/fs1v1 dir   <image> [path]
+tools/fs1v1 put   <image> <file> <path> [--load 0x4000]
+tools/fs1v1 get   <image> <path> [outfile]
+tools/fs1v1 mkdir <image> <path>
+tools/fs1v1 rmdir <image> <path>
+tools/fs1v1 del   <image> <path>
+tools/fs1v1 link  <image> <path> <newpath>
+tools/fs1v1 check <image>
+tools/fs1v1 rebuild <image>
+```
+
+`check` は空き目次の昇順・範囲・重なりと、走査による
+再計算との一致（ハードリンク重複占有の和集合、ディレクトリ・
+目次チェーン占有含む）を検査します。`put` は上書き COW
+（共有区間は差し替え）、ホスト mtime を FAT 形式へ変換します。
+旧 putfiles／tostools は ver.1 像を拒否して書き換えません。
+
 ### putfont
 
 putfile の旧版で、ロードアドレスを持たないファイル

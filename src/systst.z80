@@ -155,7 +155,7 @@ t_query:
         rst     008h
         db      SYS_SYSVER
         jp      c, fail
-        cp      3
+        cp      4                        ; FS1 ver.1 layer (3.7.2)
         jp      nz, fail
         call    chk_regs
         jp      c, fail
@@ -208,7 +208,7 @@ tq_unimpl:
         jp      c, fail
         ld      a, 0a5h
         rst     008h
-        db      053h                     ; just past services
+        db      05ch                     ; just past services
         jp      nc, fail
         cp      0a5h
         jp      nz, fail
@@ -741,9 +741,10 @@ msg_fail:       db      "SYSTST FAIL", 13, 10, 0
 msg_c:          db      "C", 0
 msg_d:          db      "D", 0
 cap_yes:        db      002h, 023h, 040h, 042h, 052h, 060h, 061h
+                db      053h, 055h, 05bh     ; FS2 range ends
                 db      070h, 071h, 080h, 081h, 082h, 090h, 091h
                 db      0f0h, 0f1h, 0ffh
-cap_unk:        db      024h, 03fh, 053h, 062h, 06fh, 072h, 07fh
+cap_unk:        db      024h, 03fh, 05ch, 062h, 06fh, 072h, 07fh
                 db      083h, 08fh, 092h, 09fh
                 db      0efh, 0f2h, 0feh, 0ffh
 fname:          db      "SYSDAT    "

@@ -17,16 +17,20 @@ seq_take:
         or      a
         ret     z                       ; carry clear (or a)
         ld      de, LINEBUF
-st_mv:
+        call    seq_copy
+        xor     a
+        ld      (SEQBUF), a
+        scf
+        ret
+
+; seq_copy: copy the NUL-terminated string hl -> de.
+seq_copy:
         ld      a, (hl)
         ld      (de), a
         inc     hl
         inc     de
         or      a
-        jr      nz, st_mv
-        xor     a
-        ld      (SEQBUF), a
-        scf
+        jr      nz, seq_copy
         ret
 
 ; seq_split: split LINEBUF at the first ';' outside quotes
@@ -49,14 +53,7 @@ ss_lp:
         ld      (hl), a                 ; truncate segment
         inc     hl
         ld      de, SEQBUF
-ss_cp:
-        ld      a, (hl)
-        ld      (de), a
-        inc     hl
-        inc     de
-        or      a
-        jr      nz, ss_cp
-        ret
+        jr      seq_copy
 ss_quote:
         cp      '"'
         jr      z, ss_qchk

@@ -1,0 +1,17 @@
+; fs2fmt.z80 - FS2FMT: the FS1 ver.1 formatter overlay
+; (spec 3.7.2).  A TOSD file loaded by the nucleus veneer
+; into the DBGOVL seat (0EFA0h) for the FS2_FORMAT service
+; only, so the hot FS2MOD body fits the driver resident
+; area.  Layout: +0 magic "FS2F", +4 JP fs2_format.
+IOCS_BASE       equ     0e400h
+DIRBUF          equ     0e500h
+IDXBUF          equ     0e700h
+FS2PB           equ     0e9c0h
+FS2SCR          equ     0e933h
+FS2_FMT         equ     1
+
+        org     0efa0h
+        db      "FS2F"
+        jp      fs2_format
+
+        include "src/fs2_core.inc"

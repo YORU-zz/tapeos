@@ -83,16 +83,12 @@ sched_entry:
 
 sched_init:
         ld      hl, sched_tasks
-        ld      bc, SCHED_MAXTASK * SCHED_TENT + SCHED_MAXSEM * 2 + 3
+        ld      b, SCHED_MAXTASK * SCHED_TENT + SCHED_MAXSEM * 2 + 3
         xor     a
 sched_init_l:
         ld      (hl), a
         inc     hl
-        dec     bc
-        ld      a, b
-        or      c
-        ld      a, 0
-        jr      nz, sched_init_l
+        djnz    sched_init_l
         ret                     ; carry clear (xor above)
 
 ; sched_task_ptr: A = id -> HL = entry. Preserves BC/DE.
@@ -121,20 +117,21 @@ sched_state_ptr:
 
 sched_spawn:
         ld      (sched_tmp), hl
-        xor     a               ; id scan
-sched_spawn_l:
-        push    af
+        ld      e, 0                    ; id scan (state_ptr
+sched_spawn_l:                          ; preserves BC/DE)
+        ld      a, e
         call    sched_state_ptr         ; state byte
         ld      a, (hl)
         or      a
         jr      z, sched_spawn_f
-        pop     af
-        inc     a
+        inc     e
+        ld      a, e
         cp      SCHED_MAXTASK
         jr      c, sched_spawn_l
         scf
         ret
 sched_spawn_f:
+        ld      c, e                    ; id
         ld      (hl), SCHED_READY
         dec     hl
         dec     hl
@@ -142,27 +139,26 @@ sched_spawn_f:
         ld      (hl), e
         inc     hl
         ld      (hl), d
-        pop     af               ; A = id
-        or      a               ; carry clear
+        ld      a, c                    ; A = id
+        or      a                       ; carry clear
         ret
 
 sched_next:
         ld      a, (sched_rr)   ; round-robin cursor
+        ld      e, a                    ; id (state_ptr keeps DE)
         ld      b, SCHED_MAXTASK
 sched_next_l:
-        push    bc
-        push    af
+        ld      a, e
         call    sched_state_ptr
         ld      a, (hl)
         cp      SCHED_READY
         jr      z, sched_next_f
-        pop     af
-        inc     a
+        inc     e
+        ld      a, e
         cp      SCHED_MAXTASK
         jr      c, sched_next_nw
-        xor     a
+        ld      e, 0
 sched_next_nw:
-        pop     bc
         djnz    sched_next_l
         ; none runnable: count waiting into B
         call    sched_count     ; B=ready C=wait D=done
@@ -170,9 +166,7 @@ sched_next_nw:
         scf
         ret
 sched_next_f:
-        pop     af               ; A = id
-        pop     bc
-        push    af
+        ld      a, e
         inc     a
         cp      SCHED_MAXTASK
         jr      c, sched_next_rr
@@ -181,14 +175,14 @@ sched_next_rr:
         ld      (sched_rr), a
         ld      hl, sched_steps
         inc     (hl)
-        pop     af
-        push    af
+        ld      a, e
         call    sched_task_ptr
+        ld      c, e                    ; id
         ld      e, (hl)
         inc     hl
         ld      d, (hl)
         ex      de, hl           ; HL = closure
-        pop     af               ; A = id
+        ld      a, c             ; A = id
         or      a
         ret
 
@@ -217,17 +211,16 @@ sched_sem_ptr:                  ; B = id -> HL = entry
 
 sched_semnew:
         ld      c, b            ; initial count
-        xor     a
+        ld      e, 0                    ; id (sem_ptr keeps DE)
 sched_semnew_l:
-        push    af
-        ld      b, a
+        ld      b, e
         call    sched_sem_ptr
         inc     hl
         ld      a, (hl)
         or      a
         jr      z, sched_semnew_f
-        pop     af
-        inc     a
+        inc     e
+        ld      a, e
         cp      SCHED_MAXSEM
         jr      c, sched_semnew_l
         scf
@@ -236,7 +229,7 @@ sched_semnew_f:
         ld      (hl), 1         ; used
         dec     hl
         ld      (hl), c
-        pop     af
+        ld      a, e
         or      a
         ret
 
@@ -291,11 +284,11 @@ sched_semwait_block:
 
 sched_semsig:
         ; find waiter on B with smallest waitseq
-        xor     a               ; id
+        ld      e, 0                    ; id (state_ptr keeps DE)
         ld      c, 0FFh         ; best seq
         ld      d, 0FFh         ; best id (FF = none)
 sched_semsig_l:
-        push    af
+        ld      a, e
         call    sched_state_ptr
         ld      a, (hl)
         cp      SCHED_WAIT
@@ -309,12 +302,10 @@ sched_semsig_l:
         cp      c
         jr      nc, sched_semsig_n
         ld      c, a
-        pop     af
-        push    af
-        ld      d, a            ; best id
+        ld      d, e            ; best id
 sched_semsig_n:
-        pop     af
-        inc     a
+        inc     e
+        ld      a, e
         cp      SCHED_MAXTASK
         jr      c, sched_semsig_l
         ld      a, d
@@ -340,15 +331,11 @@ sched_semsig_sat:
 sched_count:
         ld      bc, 0
         ld      d, 0
-        xor     a
-sched_count_l:
-        push    af
-        push    bc
-        push    de
+        ld      e, 0                    ; id (state_ptr keeps
+sched_count_l:                          ; BC/DE)
+        ld      a, e
         call    sched_state_ptr
         ld      a, (hl)
-        pop     de
-        pop     bc
         cp      SCHED_READY
         jr      nz, sched_count_w
         inc     b
@@ -363,8 +350,8 @@ sched_count_d:
         jr      nz, sched_count_n
         inc     d
 sched_count_n:
-        pop     af
-        inc     a
+        inc     e
+        ld      a, e
         cp      SCHED_MAXTASK
         jr      c, sched_count_l
         ret

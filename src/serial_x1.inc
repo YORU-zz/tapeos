@@ -31,22 +31,26 @@ PSG_DATA        equ     01b00h          ; PSG data write/read
 ; 37h = TxEN + DTR + RxE + RTS). No registers clobbered
 ; except af / bc.
 ; ---------------------------------------------------------------
+ser_seq:
+        db      0, 0, 0                 ; dummy writes x3
+        db      040h                    ; internal reset
+        db      04eh                    ; mode: x16, 8N1
+        db      037h                    ; TxEN|DTR|RxE|RTS
 ser_init:
         ld      a, (ser_ready)
         or      a
         ret     nz
         push    bc
+        push    hl
         ld      bc, SER_CTL
-        xor     a
-        out     (c), a                  ; dummy writes x3
+        ld      hl, ser_seq
+        ld      b, 6
+ser_lp:
+        ld      a, (hl)
         out     (c), a
-        out     (c), a
-        ld      a, 040h                 ; internal reset
-        out     (c), a
-        ld      a, 04eh                 ; mode: x16, 8N1
-        out     (c), a
-        ld      a, 037h                 ; TxEN|DTR|RxE|RTS
-        out     (c), a
+        inc     hl
+        djnz    ser_lp
+        pop     hl
         pop     bc
         ld      a, 1
         ld      (ser_ready), a
@@ -137,37 +141,35 @@ i_rtget:
         ld      e, 0efh                 ; time get
         call    rt_xfer
         ld      hl, (rt_ptr)
-        ld      a, (rt_buf)             ; year (BCD)
+        ld      de, rt_buf
+        ld      b, 6
+rt_fld:
+        ld      a, (de)
+        inc     de
+        ld      c, a
+        ld      a, b
+        cp      5
+        ld      a, c
+        jr      z, rt_month             ; field 1: month nibble
         call    bcd2bin
-        ld      (hl), a
-        inc     hl
-        ld      a, (rt_buf + 1)         ; month = high nibble
+        jr      rt_store
+rt_month:
         and     0f0h
         rrca
         rrca
         rrca
         rrca
+rt_store:
         ld      (hl), a
+        inc     hl
+        djnz    rt_fld
+        ld      hl, (rt_ptr)
+        inc     hl
+        ld      a, (hl)                 ; month range check
         cp      1
         jr      c, rt_bad
         cp      13
         jr      nc, rt_bad
-        inc     hl
-        ld      a, (rt_buf + 2)         ; day (BCD)
-        call    bcd2bin
-        ld      (hl), a
-        inc     hl
-        ld      a, (rt_buf + 3)         ; hour (BCD)
-        call    bcd2bin
-        ld      (hl), a
-        inc     hl
-        ld      a, (rt_buf + 4)         ; minute (BCD)
-        call    bcd2bin
-        ld      (hl), a
-        inc     hl
-        ld      a, (rt_buf + 5)         ; second (BCD)
-        call    bcd2bin
-        ld      (hl), a
         pop     hl
         pop     de
         pop     bc
@@ -239,18 +241,15 @@ i_beep:
         push    bc
         push    de
         push    hl
-        ld      a, 0                    ; reg 0: period low
-        ld      e, 08eh                 ; 142 -> ~880 Hz @2 MHz
+        ld      hl, beep_seq            ; reg/value pairs:
+        ld      b, 4                    ; period 142 (~880 Hz),
+beep_lp:                                ; tone A only, vol 15
+        ld      a, (hl)
+        inc     hl
+        ld      e, (hl)
+        inc     hl
         call    psg_w
-        ld      a, 1                    ; reg 1: period high
-        ld      e, 0
-        call    psg_w
-        ld      a, 7                    ; reg 7: tone A only
-        ld      e, 03eh
-        call    psg_w
-        ld      a, 8                    ; reg 8: volume A = 15
-        ld      e, 00fh
-        call    psg_w
+        djnz    beep_lp
         ld      hl, 9000                ; ~0.15 s at 4 MHz
 beep_w:
         dec     hl
@@ -264,6 +263,9 @@ beep_w:
         pop     de
         pop     bc
         ret
+
+beep_seq:
+        db      0, 08eh, 1, 0, 7, 03eh, 8, 00fh
 
 ; psg_w: a = register, e = value.
 psg_w:
