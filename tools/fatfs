@@ -1,0 +1,1204 @@
+#!/usr/bin/env python3
+"""fatfs - create and edit DOS-FAT16 volumes (spec 3.8).
+
+Minimal host-side tool for the DOS-FAT16 format defined for
+interface-spec section 3.8, so a FAT16 disk can be made and
+inspected on the host.  D88 images only; no raw form.
+
+Geometry: 256-byte sectors.  2D (D88 fd_type 0x00) has 1280
+sectors (40 cylinders x 2 heads x 16 sectors); 2HD (fd_type
+0x20) has 2464 guest sectors (77 cylinders x 2 heads x 16
+guest sectors per unit, sectors 1..16 of the 26 physical
+sectors in each D88 unit, as in tools/mkd88 / tools/fs1v1).
+The BPB is fixed by the definition: jump EB 3C 90, OEM
+"TOSFAT16", 256 bytes/sector, 2 sectors/cluster, 1 reserved
+sector, 2 FATs (5 sectors on 2D, 10 on 2HD), 112 root
+entries (14 sectors), media 0xFF, 16 sectors/track, 2 heads,
+EBPB signature 0x29, volume id 0x20261215, label
+"NO NAME    ", type "FAT16   ", boot signature 55 AA at
+sector offset 254.  The root directory starts at sector
+1 + 2*fatsz and data at root + 14 (2D: sectors 11 and 25,
+627 clusters; 2HD: sectors 21 and 35, 1214 clusters; the
+last 2HD sector is spare).  Clusters are 512 bytes, numbered
+2..nclust+1; FAT[0] = 0xFF00|media, FAT[1] = 0xFFFF, and
+end-of-chain is 0xFFFF (>= 0xFFF8).
+
+Note: the cluster count is below 4085, so by the DOS
+cluster-count rule this would be FAT12 territory; the
+definition nevertheless treats the volume as FAT16, keyed on
+the EBPB type string "FAT16   " and 16-bit FAT entries.  An
+image whose type string is not "FAT16   " (FS1, CP/M, FAT12
+TOSFAT, ...) is refused and never rewritten, and the other
+commands also refuse an image whose BPB differs from the
+definition above (check reports each differing field).
+
+Subdirectories are supported (. and .. entries; .. pointing
+at the root has cluster 0).  LFN entries (attribute 0x0F) and
+volume-label entries (attribute 0x08) are skipped: they do
+not show in dir and check tolerates them.  put/mkdir stamp
+DOS date/time from the host file mtime / the host clock
+(before 1980 becomes 1980-01-01 00:00:00).
+
+usage:
+  fatfs create <image> [--force] [--2hd]
+  fatfs info   <image>
+  fatfs dir    <image> [PATH]
+  fatfs put    <image> <file> [PATH]
+  fatfs get    <image> <PATH> [outfile|-]
+  fatfs del    <image> <PATH>
+  fatfs mkdir  <image> <PATH>
+  fatfs rmdir  <image> <PATH>
+  fatfs check  <image>
+
+PATH is /-separated 8.3 names, upper-cased (a leading / is
+optional).  put replaces an existing file; when PATH is
+omitted the name is derived from the host file name
+(upper-cased, invalid characters replaced by _, truncated to
+8.3), and when PATH names an existing directory the derived
+name is placed inside it.  mkdir requires the parent to
+exist; rmdir removes empty directories only.  check verifies
+the BPB against the definition, that the two FATs agree,
+chain cycles / out-of-range links / double allocation,
+directory structure (depth limit 32), and lost clusters;
+lost clusters count as problems, not warnings.  Any problem
+prints CHECK FAIL lines and exits 1, otherwise PASS.
+"""
+import os
+import struct
+import sys
+import tempfile
+import time
+
+D88_HEADER_SIZE = 0x2B0
+REC = 256
+CLUS = 512                      # 2 sectors
+ROOTENT = 112
+ROOTSECS = 14                   # 112 * 32 / 256
+MEDIA = 0xFF
+VOLID = 0x20261215
+EOC = 0xFFFF
+ATTR_DIR = 0x10
+ATTR_ARCHIVE = 0x20
+ATTR_VOLUME = 0x08
+ATTR_LFN = 0x0F
+MAXDEPTH = 32
+BADCHARS = set(' .:,;=<>[]/\\|*?"+')
+
+
+def geometry(two_hd):
+    """Fixed geometry of the definition for one media form."""
+    total = 2464 if two_hd else 1280
+    fatsz = 10 if two_hd else 5
+    rootsec = 1 + 2 * fatsz
+    datasec = rootsec + ROOTSECS
+    return {
+        "two_hd": two_hd,
+        "total": total,
+        "fatsz": fatsz,
+        "rootsec": rootsec,
+        "datasec": datasec,
+        "nclust": (total - datasec) // 2,
+        "units": 154 if two_hd else 80,
+        "cyls": 77 if two_hd else 40,
+        "spt_phys": 26 if two_hd else 16,
+    }
+
+
+# -- names and paths ------------------------------------------------
+
+def parse_name(part):
+    """One 8.3 component -> 11-byte padded name."""
+    pieces = part.split(".")
+    if len(pieces) > 2:
+        raise SystemExit("bad name %r (want NAME.EXT)" % part)
+    name = pieces[0].upper()
+    ext = pieces[1].upper() if len(pieces) == 2 else ""
+    if not (1 <= len(name) <= 8) or len(ext) > 3:
+        raise SystemExit("bad name %r (want 8.3)" % part)
+    for ch in name + ext:
+        if not (0x21 <= ord(ch) <= 0x7E) or ch in BADCHARS:
+            raise SystemExit("bad character %r in name %r"
+                             % (ch, part))
+    return (name.ljust(8) + ext.ljust(3)).encode("ascii")
+
+
+def derive_name(host):
+    """Default target name from a host file name: upper-case,
+    invalid characters to _, truncated to 8.3 (cpmfs style)."""
+    base = os.path.basename(host)
+    if base.startswith("."):
+        stem, ext = base[1:], ""
+    elif "." in base:
+        stem, ext = base.rsplit(".", 1)
+    else:
+        stem, ext = base, ""
+
+    def clean(s, n):
+        out = "".join(ch if 0x21 <= ord(ch) <= 0x7E
+                      and ch not in BADCHARS else "_"
+                      for ch in s.upper())
+        return out[:n]
+
+    stem, ext = clean(stem, 8), clean(ext, 3)
+    if not stem:
+        raise SystemExit("cannot derive an 8.3 name from %r; "
+                         "give PATH explicitly" % host)
+    return (stem.ljust(8) + ext.ljust(3)).encode("ascii")
+
+
+def display_name(name11):
+    """11-byte name -> 'NAME.EXT' for display."""
+    if name11 == b".          ":
+        return "."
+    if name11 == b"..         ":
+        return ".."
+    name = bytes(name11[:8]).decode("ascii", "replace").rstrip()
+    ext = bytes(name11[8:]).decode("ascii", "replace").rstrip()
+    return name + ("." + ext if ext else "")
+
+
+def split_path(path):
+    return [p for p in path.replace("\\", "/").split("/") if p]
+
+
+# -- DOS date/time ----------------------------------------------------
+
+def dos_datetime(mtime):
+    """Host mtime -> (DOS time, DOS date); pre-1980 clamps to
+    1980-01-01 00:00:00, post-2107 to the last DOS date."""
+    t = time.localtime(mtime)
+    if t.tm_year < 1980:
+        return 0, (0 << 9) | (1 << 5) | 1
+    year = min(t.tm_year, 2107)
+    date = ((year - 1980) << 9) | (t.tm_mon << 5) | t.tm_mday
+    tim = (t.tm_hour << 11) | (t.tm_min << 5) | (t.tm_sec // 2)
+    return tim, date
+
+
+def format_datetime(tim, date):
+    if date == 0:
+        return "----"
+    return "%04d-%02d-%02d %02d:%02d:%02d" % (
+        1980 + (date >> 9), (date >> 5) & 15, date & 31,
+        tim >> 11, (tim >> 5) & 63, (tim & 31) * 2)
+
+
+# -- BPB --------------------------------------------------------------
+
+def boot_sector(geom):
+    sec = bytearray(REC)
+    sec[0:3] = b"\xEB\x3C\x90"
+    sec[3:11] = b"TOSFAT16"
+    struct.pack_into("<H", sec, 11, REC)        # bytes/sector
+    sec[13] = 2                                 # sectors/cluster
+    struct.pack_into("<H", sec, 14, 1)          # reserved
+    sec[16] = 2                                 # FATs
+    struct.pack_into("<H", sec, 17, ROOTENT)
+    struct.pack_into("<H", sec, 19, geom["total"])
+    sec[21] = MEDIA
+    struct.pack_into("<H", sec, 22, geom["fatsz"])
+    struct.pack_into("<H", sec, 24, 16)         # sectors/track
+    struct.pack_into("<H", sec, 26, 2)          # heads
+    struct.pack_into("<I", sec, 28, 0)          # hidden
+    struct.pack_into("<I", sec, 32, 0)          # total32
+    sec[36] = 0                                 # drive
+    sec[37] = 0                                 # reserved
+    sec[38] = 0x29                              # EBPB signature
+    struct.pack_into("<I", sec, 39, VOLID)
+    sec[43:54] = b"NO NAME    "
+    sec[54:62] = b"FAT16   "
+    sec[254:256] = b"\x55\xAA"
+    return sec
+
+
+def bpb_problems(sec, geom):
+    """Every BPB field that differs from the definition."""
+    fields = [
+        ("jump", bytes(sec[0:3]), b"\xEB\x3C\x90"),
+        ("OEM", bytes(sec[3:11]), b"TOSFAT16"),
+        ("bytes/sector", struct.unpack_from("<H", sec, 11)[0], REC),
+        ("sectors/cluster", sec[13], 2),
+        ("reserved sectors", struct.unpack_from("<H", sec, 14)[0], 1),
+        ("FAT count", sec[16], 2),
+        ("root entries", struct.unpack_from("<H", sec, 17)[0], ROOTENT),
+        ("total sectors (16-bit)",
+         struct.unpack_from("<H", sec, 19)[0], geom["total"]),
+        ("media", sec[21], MEDIA),
+        ("FAT size", struct.unpack_from("<H", sec, 22)[0],
+         geom["fatsz"]),
+        ("sectors/track", struct.unpack_from("<H", sec, 24)[0], 16),
+        ("heads", struct.unpack_from("<H", sec, 26)[0], 2),
+        ("hidden sectors", struct.unpack_from("<I", sec, 28)[0], 0),
+        ("total sectors (32-bit)",
+         struct.unpack_from("<I", sec, 32)[0], 0),
+        ("drive number", sec[36], 0),
+        ("reserved byte", sec[37], 0),
+        ("EBPB signature", sec[38], 0x29),
+        ("volume id", struct.unpack_from("<I", sec, 39)[0], VOLID),
+        ("volume label", bytes(sec[43:54]), b"NO NAME    "),
+        ("type string", bytes(sec[54:62]), b"FAT16   "),
+        ("boot signature", bytes(sec[254:256]), b"\x55\xAA"),
+    ]
+    problems = []
+    for name, got, want in fields:
+        if got != want:
+            problems.append("BPB %s is %r, definition says %r"
+                            % (name, got, want))
+    return problems
+
+
+class Volume:
+    """A DOS-FAT16 volume over a D88 image (bytearray plus a
+    record -> offset map).  Directory cluster 0 is the root."""
+
+    def __init__(self, img, offs, geom):
+        self.img = img
+        self.offs = offs
+        self.geom = geom
+        self.total = geom["total"]
+        self.fatsz = geom["fatsz"]
+        self.rootsec = geom["rootsec"]
+        self.datasec = geom["datasec"]
+        self.nclust = geom["nclust"]
+        self.maxclust = self.nclust + 1
+        self.bpb_probs = []
+        self.fat = [0] * (self.fatsz * REC // 2)
+
+    # -- sector / cluster I/O --------------------------------------
+    def read_sec(self, sec):
+        o = self.offs[sec]
+        return bytearray(self.img[o:o + REC])
+
+    def write_sec(self, sec, data):
+        assert len(data) == REC
+        o = self.offs[sec]
+        self.img[o:o + REC] = data
+
+    def cluster_sec(self, cl):
+        return self.datasec + (cl - 2) * 2
+
+    def read_cluster(self, cl):
+        s = self.cluster_sec(cl)
+        return bytes(self.read_sec(s) + self.read_sec(s + 1))
+
+    def write_cluster(self, cl, data):
+        assert len(data) == CLUS
+        s = self.cluster_sec(cl)
+        self.write_sec(s, data[:REC])
+        self.write_sec(s + 1, data[REC:])
+
+    # -- FAT ---------------------------------------------------------
+    def load_fat(self):
+        raw = bytearray()
+        for i in range(self.fatsz):
+            raw += self.read_sec(1 + i)
+        self.fat = list(struct.unpack("<%dH" % (len(raw) // 2), raw))
+
+    def fat_bytes(self, copy):
+        """Raw bytes of FAT copy 0 or 1 as stored on disk."""
+        base = 1 + copy * self.fatsz
+        out = bytearray()
+        for i in range(self.fatsz):
+            out += self.read_sec(base + i)
+        return bytes(out)
+
+    def sync_fat(self):
+        raw = struct.pack("<%dH" % len(self.fat), *self.fat)
+        for copy in range(2):
+            base = 1 + copy * self.fatsz
+            for i in range(self.fatsz):
+                self.write_sec(base + i,
+                               raw[i * REC:(i + 1) * REC])
+
+    def require_fat_sync(self, path):
+        if self.fat_bytes(0) != self.fat_bytes(1):
+            raise SystemExit(
+                "%s: the two FATs differ; refusing to modify "
+                "(run check)" % path)
+
+    def free_clusters(self):
+        return [c for c in range(2, self.maxclust + 1)
+                if self.fat[c] == 0]
+
+    def chain(self, start, label="chain"):
+        """Follow a chain strictly; SystemExit on corruption."""
+        out = []
+        seen = set()
+        cur = start
+        while cur != 0:
+            if not (2 <= cur <= self.maxclust):
+                raise SystemExit("%s: cluster %d out of range "
+                                 "(2..%d)" % (label, cur,
+                                              self.maxclust))
+            if cur in seen:
+                raise SystemExit("%s: cluster chain cycle at %d"
+                                 % (label, cur))
+            seen.add(cur)
+            out.append(cur)
+            nxt = self.fat[cur]
+            if nxt >= 0xFFF8:
+                return out
+            if nxt == 0:
+                raise SystemExit("%s: chain ends in free "
+                                 "cluster %d" % (label, cur))
+            cur = nxt
+        return out
+
+    def alloc_chain(self, n):
+        """Allocate n clusters first-fit; returns the list.
+        Capacity must have been confirmed by the caller."""
+        if n == 0:
+            return []
+        free = self.free_clusters()
+        if len(free) < n:
+            raise SystemExit("disk full: need %d clusters, %d "
+                             "free (image unchanged)"
+                             % (n, len(free)))
+        cls = free[:n]
+        for i, cl in enumerate(cls):
+            self.fat[cl] = cls[i + 1] if i + 1 < n else EOC
+        return cls
+
+    def free_chain(self, start):
+        """Free a chain, tolerating corruption (guards only)."""
+        seen = set()
+        cur = start
+        while 2 <= cur <= self.maxclust and cur not in seen:
+            seen.add(cur)
+            nxt = self.fat[cur]
+            self.fat[cur] = 0
+            if nxt >= 0xFFF8:
+                break
+            cur = nxt
+
+    # -- directories ---------------------------------------------------
+    def dir_chain(self, dcl):
+        """Clusters of a subdirectory (root: none), guarded."""
+        if dcl == 0:
+            return []
+        return self.chain(dcl, "directory")
+
+    def dir_slots(self, dcl):
+        """All raw 32-byte slots of a directory, in order."""
+        out = []
+        if dcl == 0:
+            secs = range(self.rootsec, self.rootsec + ROOTSECS)
+            for s in secs:
+                sec = self.read_sec(s)
+                for i in range(8):
+                    out.append(bytearray(sec[i * 32:(i + 1) * 32]))
+        else:
+            for cl in self.dir_chain(dcl):
+                data = self.read_cluster(cl)
+                for i in range(16):
+                    out.append(bytearray(data[i * 32:(i + 1) * 32]))
+        return out
+
+    def write_slot(self, dcl, slot, raw):
+        assert len(raw) == 32
+        if dcl == 0:
+            s = self.rootsec + slot // 8
+            sec = self.read_sec(s)
+            sec[(slot % 8) * 32:(slot % 8 + 1) * 32] = raw
+            self.write_sec(s, sec)
+        else:
+            chain = self.dir_chain(dcl)
+            cl = chain[slot // 16]
+            data = bytearray(self.read_cluster(cl))
+            data[(slot % 16) * 32:(slot % 16 + 1) * 32] = raw
+            self.write_cluster(cl, bytes(data))
+
+    @staticmethod
+    def parse_entry(slot, e):
+        return {
+            "slot": slot,
+            "name11": bytes(e[0:11]),
+            "attr": e[11],
+            "time": struct.unpack_from("<H", e, 22)[0],
+            "date": struct.unpack_from("<H", e, 24)[0],
+            "cluster": (struct.unpack_from("<H", e, 26)[0]
+                        | (struct.unpack_from("<H", e, 20)[0] << 16)),
+            "size": struct.unpack_from("<I", e, 28)[0],
+        }
+
+    @staticmethod
+    def is_skipped(ent):
+        """LFN / volume-label entries: invisible to operations."""
+        return ent["attr"] == ATTR_LFN or ent["attr"] & ATTR_VOLUME
+
+    def entries(self, dcl):
+        """Live visible entries of a directory (stops at the
+        0x00 terminator; deleted and LFN/volume skipped)."""
+        out = []
+        for slot, e in enumerate(self.dir_slots(dcl)):
+            if e[0] == 0x00:
+                break
+            if e[0] == 0xE5:
+                continue
+            ent = self.parse_entry(slot, e)
+            if self.is_skipped(ent):
+                continue
+            out.append(ent)
+        return out
+
+    def find_in(self, dcl, name11):
+        for ent in self.entries(dcl):
+            if ent["name11"] == name11:
+                return ent
+        return None
+
+    def free_slot(self, dcl):
+        """Slot index for a new entry, or None if the directory
+        is full (root) / needs extension (subdirectory)."""
+        slots = self.dir_slots(dcl)
+        for slot, e in enumerate(slots):
+            if e[0] == 0x00:
+                return slot
+            if e[0] == 0xE5:
+                return slot
+        return None
+
+    def alloc_slot(self, dcl):
+        """free_slot, extending a subdirectory by one zeroed
+        cluster when full.  Root full is an error."""
+        slot = self.free_slot(dcl)
+        if slot is not None:
+            return slot
+        if dcl == 0:
+            raise SystemExit("root directory full (%d entries); "
+                             "image unchanged" % ROOTENT)
+        chain = self.dir_chain(dcl)
+        new = self.alloc_chain(1)[0]
+        self.write_cluster(new, bytes(CLUS))
+        self.fat[chain[-1]] = new
+        return len(chain) * 16
+
+    @staticmethod
+    def pack_entry(name11, attr, cluster, size, tim, date):
+        e = bytearray(32)
+        e[0:11] = name11
+        e[11] = attr
+        struct.pack_into("<H", e, 14, tim)      # creation time
+        struct.pack_into("<H", e, 16, date)     # creation date
+        struct.pack_into("<H", e, 18, date)     # access date
+        struct.pack_into("<H", e, 20, 0)        # cluster high
+        struct.pack_into("<H", e, 22, tim)      # write time
+        struct.pack_into("<H", e, 24, date)     # write date
+        struct.pack_into("<H", e, 26, cluster)
+        struct.pack_into("<I", e, 28, size)
+        return e
+
+    # -- path resolution ------------------------------------------------
+    def resolve(self, path):
+        """-> (parent_cluster, name11 or None, entry or None,
+        target_dir_cluster or None).  name11 is None when the
+        path denotes a directory itself (/, ., ..); the parent
+        of every component must exist."""
+        parts = split_path(path)
+        stack = [0]                     # directory clusters
+        for i, part in enumerate(parts):
+            last = i == len(parts) - 1
+            if part == ".":
+                if last:
+                    return (stack[-2] if len(stack) > 1 else 0,
+                            None, None, stack[-1])
+                continue
+            if part == "..":
+                if len(stack) > 1:
+                    stack.pop()
+                if last:
+                    return (stack[-2] if len(stack) > 1 else 0,
+                            None, None, stack[-1])
+                continue
+            name11 = parse_name(part)
+            ent = self.find_in(stack[-1], name11)
+            if last:
+                target = (ent["cluster"]
+                          if ent and ent["attr"] & ATTR_DIR
+                          else None)
+                return stack[-1], name11, ent, target
+            if not ent:
+                raise SystemExit("%s: no such directory" % part)
+            if not (ent["attr"] & ATTR_DIR):
+                raise SystemExit("%s: not a directory" % part)
+            if not (2 <= ent["cluster"] <= self.maxclust):
+                raise SystemExit("%s: directory cluster %d out "
+                                 "of range" % (part,
+                                               ent["cluster"]))
+            stack.append(ent["cluster"])
+        return 0, None, None, 0
+
+    def walk(self):
+        """(path, entry) for every visible entry, guarded
+        against directory cycles and excessive depth."""
+        out = []
+        seen = {0}
+        stack = [(0, "", 0)]
+        while stack:
+            dcl, prefix, depth = stack.pop()
+            try:
+                ents = self.entries(dcl)
+            except SystemExit:
+                continue
+            for ent in ents:
+                name = display_name(ent["name11"])
+                if name in (".", ".."):
+                    continue
+                path = prefix + "/" + name
+                out.append((path, ent))
+                if (ent["attr"] & ATTR_DIR
+                        and 2 <= ent["cluster"] <= self.maxclust
+                        and ent["cluster"] not in seen
+                        and depth < MAXDEPTH):
+                    seen.add(ent["cluster"])
+                    stack.append((ent["cluster"], path, depth + 1))
+        return out
+
+    # -- operations -----------------------------------------------------
+    def format(self):
+        self.write_sec(0, boot_sector(self.geom))
+        self.fat = [0] * (self.fatsz * REC // 2)
+        self.fat[0] = 0xFF00 | MEDIA
+        self.fat[1] = 0xFFFF
+        self.sync_fat()
+        for s in range(self.rootsec, self.rootsec + ROOTSECS):
+            self.write_sec(s, bytearray(REC))
+        # data area stays zeroed from the blank image
+
+    def put(self, data, path, host, mtime):
+        """Replace-or-create the file at PATH (or the derived
+        name in the root / in the directory PATH names).
+        Returns the display path written."""
+        if path is None:
+            parent, name11, ent = 0, derive_name(host), None
+            ent = self.find_in(parent, name11)
+        else:
+            parent, name11, ent, target = self.resolve(path)
+            if name11 is None or (ent and ent["attr"] & ATTR_DIR):
+                if path.rstrip("/\\") and target is None \
+                        and name11 is not None:
+                    raise SystemExit("%s: not a directory" % path)
+                parent = target if target is not None else 0
+                name11 = derive_name(host)
+                ent = self.find_in(parent, name11)
+            elif path.endswith(("/", "\\")):
+                raise SystemExit("%s: no such directory" % path)
+        if ent and ent["attr"] & ATTR_DIR:
+            raise SystemExit("%s is a directory"
+                             % display_name(name11))
+        need = (len(data) + CLUS - 1) // CLUS
+        old_chain = []
+        if ent and ent["cluster"]:
+            try:
+                old_chain = self.chain(ent["cluster"],
+                                       display_name(name11))
+            except SystemExit:
+                old_chain = []
+        extend = 1 if (ent is None
+                       and self.free_slot(parent) is None
+                       and parent != 0) else 0
+        if ent is None and parent == 0 \
+                and self.free_slot(parent) is None:
+            raise SystemExit("root directory full (%d entries); "
+                             "image unchanged" % ROOTENT)
+        free = len(self.free_clusters()) + len(old_chain)
+        if free < need + extend:
+            raise SystemExit(
+                "disk full: need %d clusters, %d free "
+                "(image unchanged)" % (need + extend, free))
+        # capacity confirmed; now mutate (unsaved on failure)
+        if ent is not None:
+            slot = ent["slot"]
+            if ent["cluster"]:
+                self.free_chain(ent["cluster"])
+        else:
+            slot = self.alloc_slot(parent)
+        cls = self.alloc_chain(need)
+        padded = data + bytes(need * CLUS - len(data))
+        for j, cl in enumerate(cls):
+            self.write_cluster(cl, padded[j * CLUS:(j + 1) * CLUS])
+        tim, date = dos_datetime(mtime)
+        self.write_slot(parent, slot, self.pack_entry(
+            name11, ATTR_ARCHIVE, cls[0] if cls else 0,
+            len(data), tim, date))
+        self.sync_fat()
+        return display_name(name11)
+
+    def get(self, path):
+        _parent, name11, ent, _target = self.resolve(path)
+        if name11 is None or ent is None:
+            raise SystemExit("%s: not found" % path)
+        if ent["attr"] & ATTR_DIR:
+            raise SystemExit("%s is a directory" % path)
+        out = bytearray()
+        if ent["cluster"]:
+            for cl in self.chain(ent["cluster"], path):
+                out += self.read_cluster(cl)
+        if len(out) < ent["size"]:
+            raise SystemExit("%s: chain holds %d bytes, entry "
+                             "says %d" % (path, len(out),
+                                          ent["size"]))
+        return bytes(out[:ent["size"]])
+
+    def delete(self, path):
+        parent, name11, ent, _target = self.resolve(path)
+        if name11 is None or ent is None:
+            raise SystemExit("%s: not found" % path)
+        if ent["attr"] & ATTR_DIR:
+            raise SystemExit("%s is a directory; use rmdir" % path)
+        raw = self.dir_slots(parent)[ent["slot"]]
+        raw[0] = 0xE5
+        self.write_slot(parent, ent["slot"], raw)
+        if ent["cluster"]:
+            self.free_chain(ent["cluster"])
+        self.sync_fat()
+
+    def mkdir(self, path, mtime):
+        parent, name11, ent, _target = self.resolve(path)
+        if name11 is None:
+            raise SystemExit("mkdir: bad path %r" % path)
+        if ent is not None:
+            raise SystemExit("%s already exists" % path)
+        extend = 1 if (self.free_slot(parent) is None
+                       and parent != 0) else 0
+        if parent == 0 and self.free_slot(parent) is None:
+            raise SystemExit("root directory full (%d entries); "
+                             "image unchanged" % ROOTENT)
+        if len(self.free_clusters()) < 1 + extend:
+            raise SystemExit("disk full (image unchanged)")
+        tim, date = dos_datetime(mtime)
+        cl = self.alloc_chain(1)[0]
+        data = bytearray(CLUS)
+        data[0:32] = self.pack_entry(b".          ", ATTR_DIR,
+                                     cl, 0, tim, date)
+        data[32:64] = self.pack_entry(b"..         ", ATTR_DIR,
+                                      parent, 0, tim, date)
+        self.write_cluster(cl, bytes(data))
+        slot = self.alloc_slot(parent)
+        self.write_slot(parent, slot, self.pack_entry(
+            name11, ATTR_DIR, cl, 0, tim, date))
+        self.sync_fat()
+
+    def rmdir(self, path):
+        parent, name11, ent, _target = self.resolve(path)
+        if name11 is None or ent is None:
+            raise SystemExit("%s: not found" % path)
+        if not (ent["attr"] & ATTR_DIR):
+            raise SystemExit("%s: not a directory" % path)
+        for sub in self.entries(ent["cluster"]):
+            if display_name(sub["name11"]) not in (".", ".."):
+                raise SystemExit("%s: directory not empty" % path)
+        raw = self.dir_slots(parent)[ent["slot"]]
+        raw[0] = 0xE5
+        self.write_slot(parent, ent["slot"], raw)
+        self.free_chain(ent["cluster"])
+        self.sync_fat()
+
+    # -- check ------------------------------------------------------------
+    def check(self):
+        problems = list(self.bpb_probs)
+        if self.fat[0] != (0xFF00 | MEDIA):
+            problems.append("FAT[0] is 0x%04x, definition says "
+                            "0x%04x" % (self.fat[0], 0xFF00 | MEDIA))
+        if self.fat[1] != 0xFFFF:
+            problems.append("FAT[1] is 0x%04x, definition says "
+                            "0xffff" % self.fat[1])
+        if self.fat_bytes(0) != self.fat_bytes(1):
+            problems.append("the two FATs differ")
+        for cl in range(self.maxclust + 1, len(self.fat)):
+            if self.fat[cl] != 0:
+                problems.append(
+                    "FAT[%d] is 0x%04x beyond the last cluster %d"
+                    % (cl, self.fat[cl], self.maxclust))
+                break
+        owners = {}             # cluster -> label
+        visited = {0}           # directory clusters walked
+
+        def check_chain(start, label):
+            """Validate one chain, register ownership, and
+            return the clusters reached."""
+            chain = []
+            seen = set()
+            cur = start
+            while True:
+                if not (2 <= cur <= self.maxclust):
+                    problems.append("%s: cluster %d out of range "
+                                    "(2..%d)" % (label, cur,
+                                                 self.maxclust))
+                    return chain
+                if cur in seen:
+                    problems.append("%s: cluster chain cycle at "
+                                    "%d" % (label, cur))
+                    return chain
+                seen.add(cur)
+                chain.append(cur)
+                if cur in owners:
+                    problems.append(
+                        "cluster %d allocated to both %s and %s"
+                        % (cur, owners[cur], label))
+                else:
+                    owners[cur] = label
+                nxt = self.fat[cur]
+                if nxt >= 0xFFF8:
+                    return chain
+                if nxt == 0:
+                    problems.append("%s: chain ends in free "
+                                    "cluster %d" % (label, cur))
+                    return chain
+                if nxt == 1 or 0xFFF0 <= nxt <= 0xFFF7:
+                    problems.append("%s: chain link 0x%04x at "
+                                    "cluster %d is reserved/bad"
+                                    % (label, nxt, cur))
+                    return chain
+                cur = nxt
+
+        def check_dir(dcl, label, parent, depth):
+            slots = self.dir_slots_guarded(dcl, label, problems)
+            names = {}
+            terminated = False
+            after = False
+            for slot, e in enumerate(slots):
+                if e[0] == 0x00:
+                    terminated = True
+                    continue
+                if e[0] == 0xE5:
+                    continue
+                if terminated and not after:
+                    problems.append("%s: live entry after the "
+                                    "0x00 terminator (slot %d)"
+                                    % (label, slot))
+                    after = True
+                ent = self.parse_entry(slot, e)
+                if self.is_skipped(ent):
+                    continue            # LFN / volume: tolerated
+                name = display_name(ent["name11"])
+                elabel = "%s/%s" % (label, name)
+                if ent["name11"] in names:
+                    problems.append("%s: duplicate name (slots "
+                                    "%d and %d)"
+                                    % (elabel, names[ent["name11"]],
+                                       slot))
+                names[ent["name11"]] = slot
+                self.check_entry(ent, elabel, problems)
+                if name in (".", ".."):
+                    want = dcl if name == "." else parent
+                    if dcl == 0:
+                        problems.append("%s: %s entry in the root "
+                                        "directory" % (label, name))
+                    elif slot != (0 if name == "." else 1):
+                        problems.append("%s: %s entry at slot %d, "
+                                        "want slot %d"
+                                        % (label, name, slot,
+                                           0 if name == "." else 1))
+                    if ent["cluster"] != want:
+                        problems.append("%s: cluster %d, want %d"
+                                        % (elabel, ent["cluster"],
+                                           want))
+                    if not (ent["attr"] & ATTR_DIR):
+                        problems.append("%s: not marked as a "
+                                        "directory" % elabel)
+                    continue
+                if ent["attr"] & ATTR_DIR:
+                    if ent["size"] != 0:
+                        problems.append("%s: directory size %d, "
+                                        "want 0"
+                                        % (elabel, ent["size"]))
+                    if ent["cluster"] == 0:
+                        problems.append("%s: directory cluster 0"
+                                        % elabel)
+                        continue
+                    chain = check_chain(ent["cluster"], elabel)
+                    if ent["cluster"] in visited:
+                        problems.append("%s: directory cluster %d "
+                                        "already visited (cycle "
+                                        "or shared directory)"
+                                        % (elabel, ent["cluster"]))
+                        continue
+                    visited.add(ent["cluster"])
+                    if depth + 1 > MAXDEPTH:
+                        problems.append("%s: directory depth "
+                                        "over %d" % (elabel,
+                                                     MAXDEPTH))
+                        continue
+                    if chain:
+                        check_dir(ent["cluster"], elabel, dcl,
+                                  depth + 1)
+                else:
+                    want = (ent["size"] + CLUS - 1) // CLUS
+                    if ent["cluster"] == 0:
+                        if ent["size"] != 0:
+                            problems.append(
+                                "%s: size %d but cluster 0"
+                                % (elabel, ent["size"]))
+                        continue
+                    chain = check_chain(ent["cluster"], elabel)
+                    if len(chain) != want:
+                        problems.append(
+                            "%s: chain has %d clusters, size %d "
+                            "needs %d" % (elabel, len(chain),
+                                          ent["size"], want))
+            if dcl != 0:
+                for slot, nm in ((0, "."), (1, "..")):
+                    if slot >= len(slots) or display_name(
+                            bytes(slots[slot][0:11])) != nm \
+                            or slots[slot][0] in (0x00, 0xE5):
+                        problems.append("%s: missing %s entry at "
+                                        "slot %d" % (label, nm, slot))
+
+        check_dir(0, "", 0, 0)
+        lost = []
+        for cl in range(2, self.maxclust + 1):
+            v = self.fat[cl]
+            if v == 0 or v == 0xFFF7 or cl in owners:
+                continue            # free, bad, or reachable
+            if v == 1 or 0xFFF0 <= v < 0xFFF8 \
+                    or (self.maxclust < v < 0xFFF0):
+                problems.append("FAT[%d] is 0x%04x, not a valid "
+                                "link" % (cl, v))
+            else:
+                lost.append(cl)
+        if lost:
+            shown = ", ".join(str(c) for c in lost[:32])
+            if len(lost) > 32:
+                shown += ", ... (%d total)" % len(lost)
+            problems.append("lost clusters (allocated but "
+                            "unreachable): %s" % shown)
+        return problems
+
+    def dir_slots_guarded(self, dcl, label, problems):
+        """dir_slots for check: a corrupt chain yields the
+        clusters reached so far instead of raising."""
+        if dcl == 0:
+            return self.dir_slots(0)
+        out = []
+        seen = set()
+        cur = dcl
+        while 2 <= cur <= self.maxclust and cur not in seen:
+            seen.add(cur)
+            data = self.read_cluster(cur)
+            for i in range(16):
+                out.append(bytearray(data[i * 32:(i + 1) * 32]))
+            nxt = self.fat[cur]
+            if nxt >= 0xFFF8 or nxt == 0:
+                break
+            cur = nxt
+        return out
+
+    @staticmethod
+    def check_entry(ent, label, problems):
+        name11 = ent["name11"]
+        if display_name(name11) not in (".", ".."):
+            for part in (name11[:8], name11[8:]):
+                seen_space = False
+                for b in part:
+                    if b == 0x20:
+                        seen_space = True
+                    elif seen_space:
+                        problems.append("%s: space inside name "
+                                        "field" % label)
+                        break
+                    elif b < 0x21 or b == 0x7F \
+                            or chr(b) in BADCHARS:
+                        problems.append("%s: bad name byte "
+                                        "0x%02x" % (label, b))
+                        break
+            if name11[0] == 0x20:
+                problems.append("%s: name starts with a space"
+                                % label)
+        if ent["attr"] & 0xC0:
+            problems.append("%s: reserved attribute bits set "
+                            "(0x%02x)" % (label, ent["attr"]))
+        if ent["attr"] & ATTR_VOLUME and ent["attr"] & ATTR_DIR:
+            problems.append("%s: volume label and directory "
+                            "bits both set" % label)
+        if ent["cluster"] > 0xFFFF:
+            problems.append("%s: cluster high word nonzero "
+                            "(0x%04x)" % (label,
+                                          ent["cluster"] >> 16))
+        date = ent["date"]
+        if date != 0:
+            mon, day = (date >> 5) & 15, date & 31
+            if not (1 <= mon <= 12) or not (1 <= day <= 31):
+                problems.append("%s: invalid DOS date 0x%04x"
+                                % (label, date))
+
+
+# -- image handling ---------------------------------------------------
+
+def record_map(img, geom):
+    offsets = {}
+    for unit in range(164):
+        base = struct.unpack_from("<I", img, 0x20 + 4 * unit)[0]
+        if base == 0:
+            continue
+        pos = base
+        if pos + 16 > len(img):
+            raise SystemExit("truncated D88 image (track %d)" % unit)
+        spt = struct.unpack_from("<H", img, pos + 4)[0]
+        for _ in range(spt):
+            if pos + 16 > len(img):
+                raise SystemExit("truncated D88 image (track %d)"
+                                 % unit)
+            c, h, r, _n = struct.unpack_from("<BBBB", img, pos)
+            dsize = struct.unpack_from("<H", img, pos + 14)[0]
+            if pos + 16 + dsize > len(img):
+                raise SystemExit("truncated D88 image (track %d)"
+                                 % unit)
+            # Guest records are sectors 1..16 of each unit; on
+            # 2HD the physical sectors 17..26 are unused.
+            if c < geom["cyls"] and h < 2 and 1 <= r <= 16:
+                rec = (c * 2 + h) * 16 + (r - 1)
+                if dsize != REC:
+                    raise SystemExit(
+                        "record %d is %d bytes, not 256; not an "
+                        "X1 %s image" % (rec, dsize,
+                                         "2HD" if geom["two_hd"]
+                                         else "2D"))
+                if rec in offsets:
+                    raise SystemExit("duplicate record %d in D88 "
+                                     "image" % rec)
+                offsets[rec] = pos + 16
+            pos += 16 + dsize
+    return offsets
+
+
+def load_image(path, check_mode=False):
+    with open(path, "rb") as f:
+        img = bytearray(f.read())
+    if len(img) < D88_HEADER_SIZE:
+        raise SystemExit("%s: not a D88 image" % path)
+    fd_type = img[0x1B]
+    if fd_type not in (0x00, 0x20):
+        raise SystemExit(
+            "%s: D88 fd_type 0x%02x is neither 2D (0x00) nor "
+            "2HD (0x20); refusing" % (path, fd_type))
+    geom = geometry(fd_type == 0x20)
+    offs = record_map(img, geom)
+    missing = [r for r in range(geom["total"]) if r not in offs]
+    if missing:
+        raise SystemExit(
+            "%s: %d of %d records missing (first: %d); a "
+            "full-format image is required"
+            % (path, len(missing), geom["total"], missing[0]))
+    vol = Volume(img, offs, geom)
+    boot = vol.read_sec(0)
+    if bytes(boot[54:62]) != b"FAT16   ":
+        raise SystemExit(
+            "%s: BPB type string %r is not \"FAT16   \"; not a "
+            "DOS-FAT16 volume, refusing (image unchanged)"
+            % (path, bytes(boot[54:62])))
+    vol.bpb_probs = bpb_problems(boot, geom)
+    if vol.bpb_probs and not check_mode:
+        raise SystemExit(
+            "%s: BPB differs from the DOS-FAT16 definition; "
+            "refusing (run check): %s"
+            % (path, "; ".join(vol.bpb_probs[:4])))
+    vol.load_fat()
+    return vol
+
+
+def save_image(path, vol):
+    """Write via a temporary file + rename, so a failed save
+    leaves the previous image intact."""
+    target = os.path.realpath(path)
+    fd, tmp = tempfile.mkstemp(
+        dir=os.path.dirname(target) or ".",
+        prefix=".fatfs-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(vol.img)
+        if os.path.exists(target):
+            os.chmod(tmp, os.stat(target).st_mode & 0o7777)
+        else:
+            umask = os.umask(0)
+            os.umask(umask)
+            os.chmod(tmp, 0o666 & ~umask)
+        os.replace(tmp, target)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def make_blank_d88(two_hd):
+    """Synthesise a blank full-format D88 (same layout as
+    tools/mkd88 / tools/fs1v1): every unit materialised,
+    sectors zeroed; on 2HD each unit carries 26 physical
+    sectors of which 1..16 are the guest records."""
+    geom = geometry(two_hd)
+    header = bytearray(D88_HEADER_SIZE)
+    header[0x1B] = 0x20 if two_hd else 0x00     # fd_type
+    img = bytearray(header)
+    offsets = []
+    for u in range(geom["units"]):
+        offsets.append(len(img))
+        c, h = u // 2, u % 2
+        for r in range(1, geom["spt_phys"] + 1):
+            sec = bytearray(16 + REC)
+            sec[0], sec[1], sec[2], sec[3] = c, h, r, 1
+            sec[6] = 1                  # MFM flag, as in mkd88
+            struct.pack_into("<H", sec, 4, geom["spt_phys"])
+            struct.pack_into("<H", sec, 14, REC)
+            img += sec
+    struct.pack_into("<I", img, 0x1C, len(img))
+    for u, off in enumerate(offsets):
+        struct.pack_into("<I", img, 0x20 + 4 * u, off)
+    return Volume(img, record_map(img, geom), geom)
+
+
+def main(argv):
+    if len(argv) < 3:
+        print(__doc__, file=sys.stderr)
+        return 2
+    cmd, path = argv[1], argv[2]
+    args = argv[3:]
+    opts = {}
+    pos = []
+    for a in args:
+        if a.startswith("--"):
+            if "=" in a:
+                k, v = a[2:].split("=", 1)
+                opts[k] = v
+            else:
+                opts[a[2:]] = True
+        else:
+            pos.append(a)
+    unknown = set(opts) - {"force", "2hd"}
+    if unknown or (opts and cmd != "create"):
+        print(__doc__, file=sys.stderr)
+        return 2
+
+    try:
+        if cmd == "create":
+            if pos:
+                print(__doc__, file=sys.stderr)
+                return 2
+            if os.path.lexists(path) and not opts.get("force"):
+                raise SystemExit("%s exists; use --force" % path)
+            vol = make_blank_d88(bool(opts.get("2hd")))
+            vol.format()
+            save_image(path, vol)
+            print("%s: DOS-FAT16 %s volume created "
+                  "(%d sectors, %d clusters of %d bytes)"
+                  % (path, "2HD" if opts.get("2hd") else "2D",
+                     vol.total, vol.nclust, CLUS))
+            return 0
+
+        if cmd == "check":
+            if pos:
+                print(__doc__, file=sys.stderr)
+                return 2
+            vol = load_image(path, check_mode=True)
+            problems = vol.check()
+            if problems:
+                for p in problems:
+                    print("CHECK FAIL: %s" % p)
+                return 1
+            print("%s: DOS-FAT16 check PASS" % path)
+            return 0
+
+        vol = load_image(path)
+        kind = "2HD" if vol.geom["two_hd"] else "2D"
+
+        if cmd == "info":
+            if pos:
+                print(__doc__, file=sys.stderr)
+                return 2
+            entries = vol.walk()
+            nfiles = sum(1 for _p, e in entries
+                         if not (e["attr"] & ATTR_DIR))
+            ndirs = len(entries) - nfiles
+            free = len(vol.free_clusters())
+            used = vol.nclust - free
+            print("%s: DOS-FAT16 (D88 %s, %d sectors)"
+                  % (path, kind, vol.total))
+            print("geometry: bps=%d spc=2 reserved=1 FATs=2x%d "
+                  "root=%d entries (sectors %d..%d) data=sector "
+                  "%d clusters=%d (%d bytes)"
+                  % (REC, vol.fatsz, ROOTENT, vol.rootsec,
+                     vol.datasec - 1, vol.datasec, vol.nclust,
+                     CLUS))
+            boot = vol.read_sec(0)
+            print("label: %r volid: 0x%08x media: 0x%02x"
+                  % (bytes(boot[43:54]).decode("ascii", "replace"),
+                     struct.unpack_from("<I", boot, 39)[0],
+                     boot[21]))
+            print("files: %d directories: %d" % (nfiles, ndirs))
+            print("clusters: %d used, %d free (%d bytes)"
+                  % (used, free, free * CLUS))
+        elif cmd == "dir":
+            if len(pos) > 1:
+                print(__doc__, file=sys.stderr)
+                return 2
+            target = pos[0] if pos else "/"
+            _parent, name11, ent, dcl = vol.resolve(target)
+            if dcl is None:
+                if ent is None:
+                    raise SystemExit("%s: not found" % target)
+                raise SystemExit("%s: not a directory" % target)
+            for e in vol.entries(dcl):
+                isdir = bool(e["attr"] & ATTR_DIR)
+                print("%-12s %s %10s  %s"
+                      % (display_name(e["name11"])
+                         + ("/" if isdir
+                            and display_name(e["name11"])
+                            not in (".", "..") else ""),
+                         "DIR " if isdir else "    ",
+                         "" if isdir else str(e["size"]),
+                         format_datetime(e["time"], e["date"])))
+        elif cmd == "put":
+            if not (1 <= len(pos) <= 2):
+                print(__doc__, file=sys.stderr)
+                return 2
+            vol.require_fat_sync(path)
+            host = pos[0]
+            with open(host, "rb") as f:
+                data = f.read()
+            name = vol.put(data, pos[1] if len(pos) == 2 else None,
+                           host, os.path.getmtime(host))
+            save_image(path, vol)
+            print("%s: %s (%d bytes)" % (path, name, len(data)))
+        elif cmd == "get":
+            if not (1 <= len(pos) <= 2):
+                print(__doc__, file=sys.stderr)
+                return 2
+            data = vol.get(pos[0])
+            if len(pos) == 2 and pos[1] != "-":
+                with open(pos[1], "wb") as f:
+                    f.write(data)
+            else:
+                sys.stdout.buffer.write(data)
+                sys.stdout.buffer.flush()
+        elif cmd == "del":
+            if len(pos) != 1:
+                print(__doc__, file=sys.stderr)
+                return 2
+            vol.require_fat_sync(path)
+            vol.delete(pos[0])
+            save_image(path, vol)
+        elif cmd == "mkdir":
+            if len(pos) != 1:
+                print(__doc__, file=sys.stderr)
+                return 2
+            vol.require_fat_sync(path)
+            vol.mkdir(pos[0], time.time())
+            save_image(path, vol)
+        elif cmd == "rmdir":
+            if len(pos) != 1:
+                print(__doc__, file=sys.stderr)
+                return 2
+            vol.require_fat_sync(path)
+            vol.rmdir(pos[0])
+            save_image(path, vol)
+        else:
+            print(__doc__, file=sys.stderr)
+            return 2
+    except OSError as e:
+        raise SystemExit(str(e))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

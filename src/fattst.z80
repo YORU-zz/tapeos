@@ -1,0 +1,489 @@
+; fattst.z80 - FATTST: DOS-FAT16 foreign-format module
+; check (spec 3.7.3 format ID 3 / 3.8 TOSFAT16).
+; TOSD program, load 0x4000 (X1).
+;
+; DESTRUCTIVE: formats the FD as FAT16 (explicit format
+; ID 3), so run only on a scratch copy of shell.d88 /
+; fd.d88.  Exercises FORMAT, ALLOC/COMMIT (a 40,000 B
+; file), FIND, MKDIR + a file in the subdirectory,
+; PATH (FD0:/SUB/SMALL.TXT and cwd-relative), ENUM,
+; RENAME, DELETE, RMDIR, REBUILD through the FS2 RST
+; numbers, then FS_BEGIN (foreign-gate claim) + the
+; existing FS_WRITE / FS_FIND / FS_LOAD interfaces on
+; the FAT16 volume.  Evidence at 0xE680: "FATT",
+; version, fail count, group flags +6 format, +7
+; alloc/commit+find, +8 mkdir/path/enum, +9
+; rename/delete/rmdir/rebuild, +10 compat.  The disk
+; is left as a FAT16 volume holding BIG.BIN,
+; SUB/SMALL.TXT and COMPAT10 so the host tool can
+; verify it.
+
+FRONT_SEPARATE  equ     1
+        include "src/machine_x1.inc"
+        include "src/common.inc"
+
+STATUS          equ     0e680h
+BUF             equ     06000h
+LOADBUF         equ     06100h
+F2PB            equ     0e9c0h
+
+        org     04000h
+start:
+        ld      hl, STATUS
+        ld      de, STATUS + 1
+        ld      bc, 15
+        ld      (hl), 0
+        ldir
+        ld      hl, msg_magic
+        ld      de, STATUS
+        ld      bc, 4
+        ldir
+        ld      a, 1
+        ld      (STATUS + 4), a
+        call    t_format
+        jr      c, g1
+        ld      a, 1
+        ld      (STATUS + 6), a
+g1:
+        call    t_big
+        jr      c, g2
+        ld      a, 1
+        ld      (STATUS + 7), a
+g2:
+        call    t_sub
+        jr      c, g3
+        ld      a, 1
+        ld      (STATUS + 8), a
+g3:
+        call    t_rename_del
+        jr      c, g4
+        ld      a, 1
+        ld      (STATUS + 9), a
+g4:
+        call    t_compat
+        jr      c, g5
+        ld      a, 1
+        ld      (STATUS + 10), a
+g5:
+        ld      a, (STATUS + 5)
+        or      a
+        jr      nz, t_bad
+        ld      hl, msg_pass
+        rst     008h
+        db      I_PRTMSG
+        ret
+t_bad:
+        ld      hl, msg_fail
+        rst     008h
+        db      I_PRTMSG
+        ret
+fail:
+        ld      hl, STATUS + 5
+        inc     (hl)
+        scf
+        ret
+
+pb_clear:
+        ld      hl, F2PB
+        ld      b, 64
+        xor     a
+pb_cl:
+        ld      (hl), a
+        inc     hl
+        djnz    pb_cl
+        ret
+; pb_name: hl = 16 B name -> PB (dir cleared).
+pb_name:
+        push    hl
+        call    pb_clear
+        pop     hl
+        ld      de, F2PB + 2
+        ld      bc, 16
+        ldir
+        ret
+
+t_format:
+        call    pb_clear
+        ld      a, 3
+        ld      (F2PB + 44), a          ; explicit FAT16
+        rst     008h
+        db      05bh                    ; FS2_FORMAT
+        jp      c, fail
+        xor     a
+        ld      (cur_drv), a
+        rst     008h
+        db      SYS_FS_BEGIN            ; foreign-gate claim
+        jp      c, fail
+        or      a
+        ret
+
+; t_big: ALLOC 40,000 B in the root, stream pattern
+; sectors, COMMIT, FIND (size 40,000).
+t_big:
+        ld      hl, nm_big
+        call    pb_name
+        ld      hl, 40000
+        ld      (F2PB + 26), hl
+        rst     008h
+        db      054h                    ; FS2_ALLOC
+        jp      c, fail
+        ld      hl, (F2PB + 22)
+        ld      (t_rec), hl
+        ld      hl, 40000
+        ld      (t_rem), hl
+        xor     a
+        ld      (t_pat), a
+tb_lp:
+        ld      hl, (t_rem)
+        ld      a, h
+        or      l
+        jr      z, tb_commit
+        ld      hl, BUF
+        ld      b, 0
+        ld      a, (t_pat)
+tb_fill:
+        ld      (hl), a
+        inc     a
+        inc     hl
+        djnz    tb_fill
+        ld      (t_pat), a
+        ld      de, (t_rec)
+        ld      hl, BUF
+        call    C_DWRITE
+        jp      c, fail
+        ld      hl, (t_rec)
+        inc     hl
+        ld      (t_rec), hl
+        ld      hl, (t_rem)
+        ld      de, 256
+        or      a
+        sbc     hl, de
+        jr      nc, tb_sub
+        ld      hl, 0
+tb_sub:
+        ld      (t_rem), hl
+        jr      tb_lp
+tb_commit:
+        ld      hl, 40000
+        ld      (F2PB + 26), hl
+        ld      hl, 0
+        ld      (F2PB + 28), hl
+        rst     008h
+        db      055h                    ; FS2_COMMIT
+        jp      c, fail
+        ld      hl, nm_big
+        call    pb_name
+        rst     008h
+        db      053h                    ; FS2_FIND
+        jp      c, fail
+        ld      hl, (F2PB + 26)
+        ld      de, 40000
+        or      a
+        sbc     hl, de
+        jp      nz, fail
+        ld      hl, (F2PB + 28)
+        ld      a, h
+        or      l
+        jp      nz, fail
+        or      a
+        ret
+
+; t_sub: MKDIR SUB, ALLOC/COMMIT SUB/SMALL.TXT (5 B)
+; via PB dir = SUB cluster, PATH both ways, ENUM root
+; (BIG.BIN + SUB) and ENUM SUB (SMALL.TXT).
+t_sub:
+        ld      hl, nm_sub
+        call    pb_name
+        rst     008h
+        db      057h                    ; FS2_MKDIR
+        jp      c, fail
+        ld      hl, nm_sub
+        call    pb_name
+        rst     008h
+        db      053h                    ; FIND SUB
+        jp      c, fail
+        ld      a, (F2PB + 42)
+        and     1
+        jp      z, fail                 ; must be directory
+        ; SUB cluster from the synthetic entry start:
+        ; PATH gives parent/name; use ENUM-free route:
+        ; FIND entry HL+20 is the first record, but the
+        ; directory identity is the cluster.  PATH
+        ; FD0:/SUB returns it in PB+18?  No: parent.
+        ; Use FS2_PATH on FD0:/SUB/SMALL.TXT after
+        ; creating it through the cluster obtained from
+        ; the raw entry via ENUM of the root is overkill;
+        ; the module reports the cluster in PB+22 of a
+        ; PATH of the directory itself is the record.
+        ; Instead: t_subclus is filled by t_path_sub.
+        call    t_path_sub
+        ret     c
+        ; create SMALL.TXT inside SUB
+        ld      hl, nm_small
+        call    pb_name
+        ld      hl, (t_subclus)
+        ld      (F2PB + 18), hl
+        ld      hl, 5
+        ld      (F2PB + 26), hl
+        rst     008h
+        db      054h                    ; ALLOC
+        jp      c, fail
+        ld      hl, BUF
+        ld      de, BUF + 1
+        ld      bc, 255
+        ld      (hl), 'X'
+        ldir
+        ld      de, (F2PB + 22)
+        ld      hl, BUF
+        call    C_DWRITE
+        jp      c, fail
+        ld      hl, 5
+        ld      (F2PB + 26), hl
+        rst     008h
+        db      055h                    ; COMMIT
+        jp      c, fail
+        ; PATH FD0:/SUB/SMALL.TXT
+        call    pb_clear
+        ld      hl, path_small
+        ld      (F2PB + 36), hl
+        rst     008h
+        db      059h                    ; FS2_PATH
+        jp      c, fail
+        ld      a, (F2PB + 1)
+        and     1
+        jp      z, fail
+        ld      hl, (F2PB + 26)
+        ld      a, l
+        cp      5
+        jp      nz, fail
+        ; ENUM root: 2 entries
+        call    pb_clear
+        ld      hl, 8
+        ld      (F2PB + 26), hl
+        ld      hl, 07000h
+        ld      (F2PB + 36), hl
+        rst     008h
+        db      05ch                    ; FS2_ENUM
+        jp      c, fail
+        ld      hl, (F2PB + 26)
+        ld      a, l
+        cp      2
+        jp      nz, fail
+        ; ENUM SUB: 1 entry SMALL.TXT
+        call    pb_clear
+        ld      hl, (t_subclus)
+        ld      (F2PB + 18), hl
+        ld      hl, 8
+        ld      (F2PB + 26), hl
+        ld      hl, 07000h
+        ld      (F2PB + 36), hl
+        rst     008h
+        db      05ch
+        jp      c, fail
+        ld      hl, (F2PB + 26)
+        ld      a, l
+        cp      1
+        jp      nz, fail
+        ld      hl, 07000h
+        ld      de, nm_small
+        ld      b, 16
+ts_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jp      nz, fail
+        inc     hl
+        inc     de
+        djnz    ts_cmp
+        or      a
+        ret
+; t_path_sub: PATH FD0:/SUB -> (t_subclus).  The PB
+; start is the first record; convert: cluster =
+; (rec - 25) / 2 + 2 for the 2D geometry this test
+; formats (datasec 25, spc 2).
+t_path_sub:
+        call    pb_clear
+        ld      hl, path_sub
+        ld      (F2PB + 36), hl
+        rst     008h
+        db      059h
+        jp      c, fail
+        ld      a, (F2PB + 1)
+        and     3
+        cp      3
+        jp      nz, fail
+        ld      hl, (F2PB + 22)
+        ld      de, 25
+        or      a
+        sbc     hl, de
+        srl     h
+        rr      l
+        inc     hl
+        inc     hl
+        ld      (t_subclus), hl
+        or      a
+        ret
+
+; t_rename_del: rename SMALL.TXT inside SUB, delete it,
+; recreate for the host check, MKDIR TMP + RMDIR TMP,
+; RMDIR SUB must fail while non-empty, REBUILD.
+t_rename_del:
+        ld      hl, nm_small
+        call    pb_name
+        ld      hl, (t_subclus)
+        ld      (F2PB + 18), hl
+        ld      hl, nm_renamed
+        ld      (F2PB + 36), hl
+        ld      hl, (t_subclus)
+        ld      (F2PB + 38), hl
+        rst     008h
+        db      05dh                    ; FS2_RENAME
+        jp      c, fail
+        ld      hl, nm_renamed
+        call    pb_name
+        ld      hl, (t_subclus)
+        ld      (F2PB + 18), hl
+        rst     008h
+        db      053h
+        jp      c, fail
+        ld      hl, nm_renamed
+        call    pb_name
+        ld      hl, (t_subclus)
+        ld      (F2PB + 18), hl
+        rst     008h
+        db      056h                    ; FS2_DELETE
+        jp      c, fail
+        ; RMDIR SUB now empty: must succeed, then MKDIR
+        ; SUB again and recreate SMALL.TXT for the host
+        ld      hl, nm_sub
+        call    pb_name
+        rst     008h
+        db      058h                    ; FS2_RMDIR
+        jp      c, fail
+        ld      hl, nm_sub
+        call    pb_name
+        rst     008h
+        db      057h                    ; MKDIR SUB again
+        jp      c, fail
+        call    t_path_sub
+        ret     c
+        ld      hl, nm_small
+        call    pb_name
+        ld      hl, (t_subclus)
+        ld      (F2PB + 18), hl
+        ld      hl, 5
+        ld      (F2PB + 26), hl
+        rst     008h
+        db      054h
+        jp      c, fail
+        ld      hl, BUF
+        ld      de, BUF + 1
+        ld      bc, 255
+        ld      (hl), 'X'
+        ldir
+        ld      de, (F2PB + 22)
+        ld      hl, BUF
+        call    C_DWRITE
+        jp      c, fail
+        ld      hl, 5
+        ld      (F2PB + 26), hl
+        rst     008h
+        db      055h
+        jp      c, fail
+        ; RMDIR SUB non-empty must fail
+        ld      hl, nm_sub
+        call    pb_name
+        rst     008h
+        db      058h
+        jp      nc, fail
+        call    pb_clear
+        ld      hl, 07000h
+        ld      (F2PB + 36), hl
+        rst     008h
+        db      05eh                    ; FS2_REBUILD
+        jp      c, fail
+        or      a
+        ret
+
+t_compat:
+        xor     a
+        ld      (cur_drv), a
+        rst     008h
+        db      SYS_FS_BEGIN
+        jp      c, fail
+        ld      hl, nm_compat10
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        ld      hl, pattern
+        ld      (fw_addr), hl
+        ld      hl, 16
+        ld      (fw_len), hl
+        ld      hl, 1
+        ld      (fw_sec), hl
+        ld      hl, LOADBUF
+        ld      (fw_load), hl
+        rst     008h
+        db      SYS_FS_WRITE
+        jp      c, fail
+        rst     008h
+        db      SYS_FS_BEGIN
+        jp      c, fail
+        ld      hl, nm_compat10
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        rst     008h
+        db      SYS_FS_FIND
+        jp      c, fail
+        push    hl
+        ld      de, 12
+        add     hl, de
+        ld      a, (hl)
+        cp      16
+        jr      nz, tc_fail
+        pop     hl
+        ld      hl, LOADBUF
+        ld      de, LOADBUF + 1
+        ld      bc, 255
+        ld      (hl), 0
+        ldir
+        ld      hl, nm_compat10
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        ld      hl, LOADBUF
+        ld      (fr_ovr), hl
+        rst     008h
+        db      SYS_FS_LOAD
+        jp      c, fail
+        ld      hl, pattern
+        ld      de, LOADBUF
+        ld      b, 16
+tc_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jp      nz, fail
+        inc     hl
+        inc     de
+        djnz    tc_cmp
+        or      a
+        ret
+tc_fail:
+        pop     hl
+        jp      fail
+
+msg_magic:      db      "FATT"
+msg_pass:       db      "FATTST PASS", 0dh, 0ah, 0
+msg_fail:       db      "FATTST FAIL", 0dh, 0ah, 0
+nm_big:         db      "BIG.BIN         "
+nm_sub:         db      "SUB             "
+nm_small:       db      "SMALL.TXT       "
+nm_renamed:     db      "RENAMED.TXT     "
+nm_compat10:    db      "COMPAT10  "
+path_sub:       db      "FD0:/SUB", 0
+path_small:     db      "FD0:/SUB/SMALL.TXT", 0
+pattern:        db      "FAT16 compat 16B"
+t_rec:          dw      0
+t_rem:          dw      0
+t_pat:          db      0
+t_subclus:      dw      0

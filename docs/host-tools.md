@@ -154,6 +154,36 @@ tools/cpmfs check  <image>
 切り落とし、書き込み時は 0x1A で埋めます（§3.8 の規則）。
 check は目次ヒューリスティクスと二重割当てブロックを検査します。
 
+### fatfs
+
+DOS-FAT16 形式（interface-spec §3.8 TOSFAT16、FATMOD／
+FATUTL と同じ形状）のホスト側最小ツールです。D88 2D／2HD
+像のみで、raw 形式はありません。EBPB 型文字列が
+`"FAT16   "` でない像（FS1／CP/M／FAT12 等）は全コマンド
+拒否し、書き換えません。BPB が定義と異なる像も通常
+コマンドは拒否します（check は差分を列挙します）。
+
+```
+tools/fatfs create <image> [--force] [--2hd]
+tools/fatfs info   <image>
+tools/fatfs dir    <image> [PATH]
+tools/fatfs put    <image> <file> [PATH]
+tools/fatfs get    <image> <PATH> [outfile|-]
+tools/fatfs del    <image> <PATH>
+tools/fatfs mkdir  <image> <PATH>
+tools/fatfs rmdir  <image> <PATH>
+tools/fatfs check  <image>
+```
+
+PATH は `/` 区切りの 8.3 名（大文字化、`.`／`..` 解決）。
+サブディレクトリ対応（`.`／`..` エントリ維持）、LFN と
+ボリュームラベルは読み飛ばします。put は既存置換で、
+日時はホスト mtime を DOS 日時へ変換します。check は BPB
+全フィールド・FAT 2 本一致・チェーンの循環／範囲外／
+二重割当て・lost cluster・重複名等を検査します。
+クラスタ数は 4085 未満ですが、型文字列と 16 ビット
+エントリで FAT16 として扱います（§3.8 の割り切り）。
+
 ### putfont
 
 putfile の旧版で、ロードアドレスを持たないファイル

@@ -326,12 +326,12 @@ bc_tot:
         ld      (fmt_total), hl
         ld      a, (SECBUF + 21)        ; media byte
         cp      0f0h
-        jr      c, bc_bad
+        jp      c, bc_bad
         ld      (fmt_media), a
         ld      hl, (SECBUF + 22)       ; FAT size 16
         ld      a, h
         or      l
-        jr      z, bc_bad               ; FAT32 not handled
+        jp      z, bc_bad               ; FAT32 not handled
         ld      (fmt_fatsz), hl
         ; rootsec = res + nfats * fatsz
         ld      de, (fmt_fatsz)
@@ -391,8 +391,28 @@ bc_mul:
         ld      a, 32
 bc_typ:
         ld      (fmt_fattyp), a
+        xor     a
+        ld      (fmt_fat16typed), a
+        ld      a, (SECBUF + 38)
+        cp      29h
+        jr      nz, bc_done
+        ld      hl, SECBUF + 54
+        ld      de, bc_fat16
+        ld      b, 5
+bc_typ2:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, bc_done
+        inc     hl
+        inc     de
+        djnz    bc_typ2
+        ld      a, 1
+        ld      (fmt_fat16typed), a
+bc_done:
         or      a                       ; carry clear
         ret
+bc_fat16:
+        db      "FAT16"
 bc_bad:
         scf
         ret
@@ -1676,6 +1696,15 @@ ccl_save:
 ; format cannot be driven (bps != 256, FAT too big,
 ; total beyond the medium).
 fat_begin:
+        ; FAT16-typed volumes belong to FATMOD (spec
+        ; 3.7.3 ID 3); this driver is FAT12-only and must
+        ; never drive them (the cluster count of a
+        ; TOSFAT16 volume is in the FAT12 range, so the
+        ; EBPB type string is the discriminator;
+        ; bpb_check records it in fmt_fat16typed).
+        ld      a, (fmt_fat16typed)
+        or      a
+        jp      nz, fb_bad
         ld      hl, (fmt_bps)
         ld      de, 256
         or      a
@@ -4432,6 +4461,7 @@ fmt_rootsecs:   dw      0
 fmt_datasec:    dw      0
 fmt_nclust:     dw      0
 fmt_fattyp:     db      0
+fmt_fat16typed: db      0
 hub_res:        db      0
 dv32:           ds      4
 FNAME8:         ds      8

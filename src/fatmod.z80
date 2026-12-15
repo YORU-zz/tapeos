@@ -1,0 +1,94 @@
+; fatmod.z80 - FATMOD: the DOS-FAT16 foreign-format
+; FSMOD module (spec 3.7.3, format ID 3).  A TOSD file
+; loaded by the FSMVEN veneer into the driver resident
+; area (0D000h, 3,968 usable bytes) when a FAT16 volume
+; is claimed through the foreign gate (no TOSD
+; descriptor; the BPB decides) or when FORMAT is called
+; with explicit format ID 3.
+;
+; Geometry (the TOSFAT16 definition of spec 3.8):
+; 256 B sectors, 2 sectors/cluster (512 B), 1 reserved,
+; 2 FATs, 112 root entries (14 sectors); 2D total 1280
+; (FAT 5 sectors, data from record 25, 627 clusters),
+; 2HD total 2464 (FAT 10 sectors, data from 35, 1214
+; clusters).  The cluster count is below the DOS 4085
+; threshold, so a strict DOS type determination would
+; call this FAT12; the volume is FAT16 by its 16-bit
+; entries and the EBPB type string "FAT16   ", which is
+; what the probe claims on.  The old FAT12 driver
+; (fmtprog.inc) refuses FAT16-typed volumes, and the
+; TOSFAT FAT12 volume (type "FAT12   ") is not claimed
+; here, so the two drivers never drive each other's
+; disks.  FD only (drive 0).
+;
+; The BPB is parsed, not assumed: any 256 B/sector
+; FAT16-typed volume with spc 1/2/4/8, 1..4 FATs and
+; total within the medium is driven.  Names map to 8.3
+; by the spec 3.4 rule; ENUM/FIND present the dotted
+; NAME.EXT form, the compat entry the old 10-character
+; concatenation.  LFN and volume-label entries are
+; skipped.  Subdirectories are real: PB directory is 0
+; for the root, else the first cluster; "." / ".."
+; entries are maintained, ".." cluster 0 means root.
+; mtime is the DOS date/time pair; writes stamp it
+; from the RTC (1980-01-01 when no clock).  Load
+; address is reported as 4000h (FAT has no load field).
+; ALLOC reserves a contiguous cluster run so the caller
+; can stream 256 B records sequentially (the FSMOD
+; alloc/commit shape); a fragmented volume can therefore
+; refuse a large allocation despite free clusters, and
+; a pre-existing fragmented file is readable through
+; the compat load (which follows the chain), not by
+; sequential record reads from PB start.  Overwrite is
+; copy-on-write: the new chain and entry are written
+; first, the old chain is freed at COMMIT, so the old
+; file survives a failed write.  LINK is the defined
+; failure (FAT has no hard links).
+IOCS_BASE       equ     0e400h
+DIRBUF          equ     0e500h
+IDXBUF          equ     0e700h          ; FAT sector cache
+FSMPB           equ     0e9c0h
+FSMSCR          equ     0e933h
+C_DREAD         equ     IOCS_BASE + 3 * 15
+C_DWRITE        equ     IOCS_BASE + 3 * 16
+C_RTGET         equ     IOCS_BASE + 3 * 22
+
+PB_DRV          equ     0
+PB_FLAG         equ     1
+PB_NAME         equ     2
+PB_DIR          equ     18
+PB_START        equ     22
+PB_SIZE         equ     26
+PB_LOAD         equ     30
+PB_MTIME        equ     32
+PB_PTR          equ     36
+PB_DIR2         equ     38
+PB_ATTR         equ     42
+PB_STATE        equ     43
+
+ENTCPY          equ     FSMSCR + 32     ; 32 B raw entry copy
+SYNENT          equ     FSMSCR + 64     ; 32 B synthetic entry
+MNAME           equ     FSMSCR + 96     ; 11 B mapped name
+OLDNAME         equ     FSMSCR + 107    ; 11 B (rename)
+RTBUF           equ     FSMSCR + 118    ; 6 B RTC buffer
+
+        org     0d000h
+        db      "FSMD", 1, 3, 02dh, 16
+        jp      ft_probe                ; 0 probe
+        jp      ft_find                 ; 1 find
+        jp      ft_alloc                ; 2 alloc
+        jp      ft_commit               ; 3 commit
+        jp      ft_delete               ; 4 delete
+        jp      ft_mkdir                ; 5 mkdir
+        jp      ft_rmdir                ; 6 rmdir
+        jp      ft_path                 ; 7 path
+        jp      ft_bad                  ; 8 link
+        jp      ft_bad               ; 9 format
+        jp      ft_cfind                ; 10 compat find
+        jp      ft_cwrite               ; 11 compat write
+        jp      ft_cload                ; 12 compat load
+        jp      ft_bad                 ; 13 enum
+        jp      ft_bad               ; 14 rename
+        jp      ft_bad              ; 15 rebuild
+
+        include "src/fat_core.inc"

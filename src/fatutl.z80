@@ -1,0 +1,56 @@
+; fatutl.z80 - FATUTL: utility overlay of the DOS-FAT16
+; FSMOD module (spec 3.7.3 format ID 3, caps 02h).
+; FORMAT / ENUM / RENAME / REBUILD only; the veneer
+; dispatches those entries here (main-module eviction
+; to EMM page 40, as FS2UTL).  Body: src/fat_core.inc
+; with FAT_UTL defined.  See fatmod.z80.
+IOCS_BASE       equ     0e400h
+DIRBUF          equ     0e500h
+IDXBUF          equ     0e700h
+FSMPB           equ     0e9c0h
+FSMSCR          equ     0e933h
+C_DREAD         equ     IOCS_BASE + 3 * 15
+C_DWRITE        equ     IOCS_BASE + 3 * 16
+C_RTGET         equ     IOCS_BASE + 3 * 22
+
+PB_DRV          equ     0
+PB_FLAG         equ     1
+PB_NAME         equ     2
+PB_DIR          equ     18
+PB_START        equ     22
+PB_SIZE         equ     26
+PB_LOAD         equ     30
+PB_MTIME        equ     32
+PB_PTR          equ     36
+PB_DIR2         equ     38
+PB_ATTR         equ     42
+PB_STATE        equ     43
+
+ENTCPY          equ     FSMSCR + 32
+SYNENT          equ     FSMSCR + 64
+MNAME           equ     FSMSCR + 96
+OLDNAME         equ     FSMSCR + 107
+RTBUF           equ     FSMSCR + 118
+
+FAT_UTL         equ     1
+
+        org     0d000h
+        db      "FSMD", 1, 3, 002h, 16
+        jp      ft_bad                  ; 0 probe
+        jp      ft_bad                  ; 1 find
+        jp      ft_bad                  ; 2 alloc
+        jp      ft_bad                  ; 3 commit
+        jp      ft_bad                  ; 4 delete
+        jp      ft_bad                  ; 5 mkdir
+        jp      ft_bad                  ; 6 rmdir
+        jp      ft_bad                  ; 7 path
+        jp      ft_bad                  ; 8 link
+        jp      ft_format               ; 9 format
+        jp      ft_bad                  ; 10 compat find
+        jp      ft_bad                  ; 11 compat write
+        jp      ft_bad                  ; 12 compat load
+        jp      ft_enum                 ; 13 enum
+        jp      ft_rename               ; 14 rename
+        jp      ft_rebuild              ; 15 rebuild
+
+        include "src/fat_core.inc"

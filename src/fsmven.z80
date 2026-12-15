@@ -159,16 +159,40 @@ fd_util:
         push    bc
         ld      de, -16
         add     hl, de                  ; main row
-        call    fsm_hdr_ok
-        jr      c, fd_nostash
-        call    fsm_stash_main
+        call    fsm_ensure_row          ; load the main
+        jr      c, fd_nostash           ; module from the
+        call    fsm_stash_main          ; source disk first:
+                                        ; formatting may
+                                        ; erase its only copy
 fd_nostash:
         pop     bc
         pop     hl
         push    bc
+        push    hl
         call    fsm_ensure_row
+        jr      nc, fd_util_ok
+        ; the utility module is not on this volume (a
+        ; foreign disk carries no module files): fall
+        ; back to the copy stashed in EMM when it was
+        ; last loaded from a module disk
+        call    fsm_restore_util
+        jr      c, fd_util_bad
+        pop     hl
+        push    hl
+        call    fsm_hdr_ok
+        jr      c, fd_util_bad
+        jr      fd_util_run
+fd_util_ok:
+        call    fsm_stash_util
+fd_util_run:
+        pop     hl
         pop     bc
-        jr      c, fd_restore
+        jr      fd_util_go
+fd_util_bad:
+        pop     hl
+        pop     bc
+        jr      fd_restore
+fd_util_go:
         ld      hl, FSM_SEAT
         push    hl
         ld      de, 7
@@ -287,15 +311,19 @@ fsm_ensure_default:
 ; seat with a matching header, hl preserved. Carry =
 ; absent/broken/wrong module. A seat holding another
 ; module (or EPOOL) is evicted by scribbling its first
-; byte so the raw loader reloads over it; if the load
-; then fails the seat stays evicted, which every seat
-; tenant already tolerates by magic mismatch.
+; byte so the raw loader reloads over it; the byte is
+; restored when the load fails, so a probe scan over
+; several foreign rows cannot destroy the resident
+; module whose row comes later (formatting the module
+; disk leaves the resident copy as the only one).
 fsm_ensure_row:
         push    hl
         call    fsm_hdr_ok
         jr      nc, fsm_er_ok
-        ld      hl, FSM_SEAT
-        ld      (hl), 0                 ; force reload
+        ld      a, (FSM_SEAT)
+        ld      (fsm_seat_b0), a
+        xor     a
+        ld      (FSM_SEAT), a           ; force reload
         pop     hl
         push    hl
         ld      de, 6
@@ -314,9 +342,13 @@ fsm_er_ok:
         or      a
         ret
 fsm_er_bad:
-        pop     hl
-        scf
+        ld      a, (fsm_seat_b0)
+        ld      (FSM_SEAT), a           ; resident module
+        pop     hl                      ; survives a failed
+        scf                             ; load (see above)
         ret
+fsm_seat_b0:
+        db      0
 ; fsm_hdr_ok: hl = row -> carry = seat header is not
 ; this row's module ("FSMD" + ABI 1 + format ID +
 ; caps; caps distinguish a formatter overlay from its
@@ -362,6 +394,29 @@ fsm_magic:
 fsm_stash_main:
         xor     a
         ld      (fsm_stashed), a
+        ld      a, 080h
+        ld      (fsm_emm_m), a
+        call    fsm_stash_seat
+        ret     c
+        ld      a, 1
+        ld      (fsm_stashed), a
+        or      a
+        ret
+; fsm_stash_util: copy the utility module in the seat
+; to the second stash page (029000h), for volumes that
+; carry no module files (foreign formats).
+fsm_stash_util:
+        xor     a
+        ld      (fsm_ustashed), a
+        ld      a, 090h
+        ld      (fsm_emm_m), a
+        call    fsm_stash_seat
+        ret     c
+        ld      a, 1
+        ld      (fsm_ustashed), a
+        or      a
+        ret
+fsm_stash_seat:
         call    fsm_emm_addr
         ld      hl, FSM_SEAT
         ld      de, FSM_CAP
@@ -385,8 +440,6 @@ fsm_st_vf:                              ; port high byte
         ld      a, d
         or      e
         jr      nz, fsm_st_vf
-        ld      a, 1
-        ld      (fsm_stashed), a
         or      a
         ret
 fsm_st_bad:
@@ -398,6 +451,18 @@ fsm_restore_main:
         ret     z
         xor     a
         ld      (fsm_stashed), a
+        ld      a, 080h
+        ld      (fsm_emm_m), a
+        jr      fsm_restore_seat
+; fsm_restore_util: seat <- utility stash; carry = no
+; stash.  The stash stays valid for the next dispatch.
+fsm_restore_util:
+        ld      a, (fsm_ustashed)
+        or      a
+        jr      z, fsm_st_bad
+        ld      a, 090h
+        ld      (fsm_emm_m), a
+fsm_restore_seat:
         call    fsm_emm_addr
         ld      hl, FSM_SEAT
         ld      de, FSM_CAP
@@ -417,8 +482,8 @@ fsm_emm_addr:
         xor     a
         out     (c), a                  ; L = 00h
         inc     c
-        ld      a, 080h
-        out     (c), a                  ; M = 80h
+        ld      a, (fsm_emm_m)
+        out     (c), a                  ; M = 80h / 90h
         inc     c
         ld      a, 002h
         out     (c), a                  ; H = 02h (028000h)
@@ -426,6 +491,10 @@ fsm_emm_addr:
         ret
 fsm_stashed:
         db      0
+fsm_ustashed:
+        db      0
+fsm_emm_m:
+        db      080h
 
 ; fsm_probe: claim scan over the registry. a = gate:
 ; 0 = descriptor gate (fs_setup: DIRBUF holds a TOSD
@@ -779,6 +848,17 @@ fsm_registry:
         db      "FS2MOD    "
         db      1, 002h, 0, 0, 0, 0     ; its utility overlay
         db      "FS2UTL    "
+        db      3, 02dh, 6, 0, 0, 0     ; DOS-FAT16 (3.8
+                                        ; TOSFAT16): hier/
+                                        ; foreign/compat/
+                                        ; mtime, mode 6.
+                                        ; Before CP/M: the
+                                        ; BPB claim is
+                                        ; deterministic,
+                                        ; CP/M is heuristic
+        db      "FATMOD    "
+        db      3, 002h, 0, 0, 0, 0     ; its utility overlay
+        db      "FATUTL    "
         db      2, 00ch, 5, 0, 0, 0     ; CP/M (3.8 X1-2D):
                                         ; foreign claim +
                                         ; compat, mode 5
