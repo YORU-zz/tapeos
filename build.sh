@@ -180,6 +180,15 @@ PASMO="$PASMO" tools/mkreloc tapeos.z80 machine_x1.inc \
 "$PASMO" src/del.z80 build/del.bin build/del.lst
 "$PASMO" src/rebuild.z80 build/rebuild.bin build/rebuild.lst
 "$PASMO" src/fdir.z80 build/fdir.bin build/fdir.lst
+# DIR (user request 2026-12-14): TOSD directory listing,
+# the native counterpart of FDIR; binary below 0x6800.
+"$PASMO" src/dir.z80 build/dir.bin build/dir.lst
+python3 - <<'PYEOF'
+import os
+n = os.path.getsize("build/dir.bin")
+assert n <= 0x2800, f"dir.bin too big: {n}"
+print(f"dir.bin: {n} bytes (cap 10240) PASS")
+PYEOF
 "$PASMO" src/fcopy.z80 build/fcopy.bin build/fcopy.lst
 "$PASMO" src/fnew.z80 build/fnew.bin build/fnew.lst
 "$PASMO" src/mktosd.z80 build/mktosd.bin build/mktosd.lst
@@ -582,6 +591,7 @@ tools/putfiles build/shell.d88 --fs1 \
     build/tvi.bin TVI 0x4000 \
     build/tshell.bin TSHELL 0x4000 \
     build/toslink.bin TOSLINK 0x4000 \
+    build/dir.bin DIR 0x4000 \
     src/PAGE.TXT PAGE.TXT 0
 tools/mkd88 build/bootstub.bin build/fd.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/fd.d88 --fs1 \
@@ -603,6 +613,7 @@ tools/putfiles build/fd.d88 --fs1 \
     build/tvi.bin TVI 0x4000 \
     build/tshell.bin TSHELL 0x4000 \
     build/toslink.bin TOSLINK 0x4000 \
+    build/dir.bin DIR 0x4000 \
     build/argtest.bin ARGTEST 0x4000
 tools/mkd88 build/bootstub.bin build/mced.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/mced.d88 --fs1 \

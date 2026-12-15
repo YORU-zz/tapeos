@@ -1,0 +1,518 @@
+; dir.z80 - DIR: TOSD directory listing (TOSD program,
+; load 0x4000). User request 2026-12-14: a file-operation
+; command that lists a TOSD disk (the native counterpart
+; of FDIR, which lists foreign formats only). The shell
+; F command lists too, but it is a resident built-in with
+; no drive/pattern arguments and no free-space summary;
+; DIR is the scriptable form.
+;
+; Run: R DIR, then G 4000. Interactive form asks for the
+; drive (0 = FD, 1 = RAMDISK; empty = FD), then lists.
+;
+; Argument form (roadmap 82 argument service):
+; G 4000 [-v] [0|1] [PATTERN]. A leading 0/1 argument is
+; the drive (default FD); an optional pattern filters by
+; name ('*' = any run, '?' = any single character,
+; matched against the 10-character space-padded name,
+; case-insensitive). The listing itself is the purpose
+; of the run and is always printed; the banner is not
+; (user rule, 2026-12-14): argument form prints no
+; banner unless -v / --verbose leads, and -V /
+; --version as the first argument prints the banner
+; only (veropt.inc). Errors are always reported. With
+; no arguments DIR is interactive (banner + DRIVE?).
+; DIR never writes to the disk and never migrates a
+; legacy medium: legacy and FS1 (including read-only
+; mode 2) are all listed as they are.
+;
+; Each entry prints as: NAME SIZE LOADADDR, size in
+; decimal bytes, load address in hex. The footer gives
+; the file count and, on FS1, the free blocks from the
+; free index (256-byte blocks); on legacy media the
+; append-only tail is reported instead.
+;
+; Assemble from the tapeos/ directory. Machine variants
+; define DIR_MZ to switch the IOCS table to 0xC400.
+
+        IF      DEFINED DIR_MZ
+IOCS_BASE       equ     0c400h
+        ELSE
+IOCS_BASE       equ     0e400h
+        ENDIF
+DIRBUF          equ     06800h
+IDXBUF          equ     06900h
+
+        org     04000h
+        jp      dir_main
+
+        include "src/fs1prog.inc"
+
+dir_main:
+        call    ver_check               ; -V/--version?
+        ret     c                       ; banner only
+        call    da_start                ; argument mode?
+        jr      c, dir_inter            ; no: interactive
+        ld      hl, msg_banner          ; arg form: silent
+        call    prt_verb                ; unless -v
+        jr      dir_beg
+dir_inter:
+        ld      hl, msg_banner
+        call    C_PRTMSG
+        call    ask_drive               ; -> (fs_drv)
+        jp      c, dir_exit
+dir_beg:
+        call    fs_begin
+        jp      c, dir_notosd
+        xor     a
+        ld      (dr_count), a
+        ld      (dr_count + 1), a
+        ld      (dirblk), a
+dr_blk:
+        call    dir_load_n
+        jp      c, dir_ioerr
+        call    fe_ptrs                 ; hl = first, b = n
+dr_ent:
+        ld      a, (hl)
+        or      a
+        jr      z, dr_next              ; free slot
+        ld      (dr_entry), hl
+        push    bc
+        call    dr_match                ; pattern filter
+        jr      c, dr_skip
+        call    prt_entry
+        ld      hl, (dr_count)
+        inc     hl
+        ld      (dr_count), hl
+dr_skip:
+        pop     bc
+        ld      hl, (dr_entry)
+dr_next:
+        ld      de, 16
+        add     hl, de
+        djnz    dr_ent
+        ld      a, (dirblk)
+        inc     a
+        ld      (dirblk), a
+        ld      b, a
+        ld      a, (fs_nblk)
+        cp      b
+        jr      nz, dr_blk
+        ; footer: count, then free space
+        ld      hl, (dr_count)
+        call    prt_dec16
+        ld      hl, msg_files
+        call    C_PRTMSG
+        ld      a, (fs_mode)
+        cp      1
+        jr      nz, dr_legfree
+        ; FS1: sum the free-index extents (IDXBUF loaded
+        ; by fs_begin; the directory scan used DIRBUF)
+        ld      hl, 0
+        ld      (dr_free), hl
+        ld      a, (IDXBUF + 4)
+        or      a
+        jr      z, dr_fprint
+        ld      b, a
+        ld      hl, IDXBUF + 8
+dr_fsum:
+        inc     hl
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        push    hl
+        push    bc
+        ld      hl, (dr_free)
+        add     hl, de
+        ld      (dr_free), hl
+        pop     bc
+        pop     hl
+        djnz    dr_fsum
+dr_fprint:
+        ld      hl, msg_free
+        call    C_PRTMSG
+        ld      hl, (dr_free)
+        call    prt_dec16
+        ld      hl, msg_blocks
+        call    C_PRTMSG
+        ret
+dr_legfree:
+        ld      hl, msg_legfree
+        call    C_PRTMSG
+        ret
+dir_notosd:
+        ld      hl, msg_notosd
+        call    C_PRTMSG
+        ret
+dir_ioerr:
+        ld      hl, msg_ioerr
+        call    C_PRTMSG
+dir_exit:
+        ret
+
+; ask_drive: as in DEL.
+ask_drive:
+        ld      hl, msg_driveq
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 4
+        call    C_GETLIN
+        ld      a, (linebuf)
+        or      a
+        jr      z, ad_fd
+        cp      '0'
+        jr      z, ad_fd
+        cp      '1'
+        jr      z, ad_rd
+        scf
+        ret
+ad_fd:
+        xor     a
+        ld      (fs_drv), a
+        ret
+ad_rd:
+        ld      a, 1
+        ld      (fs_drv), a
+        ret
+
+; prt_entry: entry at (dr_entry): name (trimmed, padded
+; to 11), size decimal, space, load address hex.
+prt_entry:
+        ld      hl, (dr_entry)
+        ld      b, 10
+        ld      c, 0                     ; printed count
+pe_nm:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, pe_pad
+        inc     hl
+        push    hl
+        push    bc
+        call    C_CONOUT
+        pop     bc
+        pop     hl
+        inc     c
+        djnz    pe_nm
+pe_pad:
+        ld      a, 11
+        sub     c
+        ld      b, a
+pe_pl:
+        ld      a, ' '
+        push    bc
+        call    C_CONOUT
+        pop     bc
+        djnz    pe_pl
+        ld      hl, (dr_entry)
+        ld      de, 12
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        call    prt_dec16
+        ld      a, ' '
+        call    C_CONOUT
+        ld      hl, (dr_entry)
+        ld      de, 14
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        call    C_HEX16
+        jp      C_CRLF
+
+; prt_dec16: print HL in decimal (no leading spaces).
+prt_dec16:
+        xor     a
+        ld      (pd_started), a
+        ld      de, 10000
+        call    pd_digit
+        ld      de, 1000
+        call    pd_digit
+        ld      de, 100
+        call    pd_digit
+        ld      de, 10
+        call    pd_digit
+        ld      a, l
+        add     a, '0'
+        jp      C_CONOUT
+pd_digit:
+        ld      a, '0' - 1
+pd_lp:
+        inc     a
+        or      a
+        sbc     hl, de
+        jr      nc, pd_lp
+        add     hl, de
+        cp      '0'
+        jr      nz, pd_go
+        ld      a, (pd_started)
+        or      a
+        ret     z                       ; suppress leading 0
+        ld      a, '0'
+pd_go:
+        push    hl
+        ld      b, a
+        ld      a, 1
+        ld      (pd_started), a
+        ld      a, b
+        call    C_CONOUT
+        pop     hl
+        ret
+
+; dr_match: carry set = entry at (dr_entry) does not
+; match the pattern (PATBUF, NUL-terminated, uppercased;
+; empty = match all). '*' matches any run (including
+; none), '?' any single character. The name side is the
+; 10-character field with trailing spaces trimmed.
+; Classic two-pointer match with one '*' backtrack mark.
+dr_match:
+        ld      a, (PATBUF)
+        or      a
+        ret     z                       ; no pattern
+        ld      hl, (dr_entry)
+        ld      (dm_name), hl
+        ld      b, 10
+        ld      c, 0
+dm_len:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, dm_lend
+        inc     c
+        inc     hl
+        djnz    dm_len
+dm_lend:
+        ld      a, c
+        ld      (dm_nlen), a
+        xor     a
+        ld      (dm_ni), a              ; name index
+        ld      (dm_pi), a              ; pattern index
+        ld      a, 0ffh
+        ld      (dm_star_pi), a         ; no star yet
+dm_lp:
+        ; name exhausted?
+        ld      a, (dm_ni)
+        ld      hl, dm_nlen
+        cp      (hl)
+        jr      nc, dm_nend
+        ; pattern char
+        call    dm_pchar                ; a = PATBUF[dm_pi]
+        or      a
+        jr      z, dm_back              ; pattern exhausted
+        cp      '*'
+        jr      z, dm_star
+        cp      '?'
+        jr      z, dm_one
+        ld      b, a
+        call    dm_nchar                ; a = name[dm_ni]
+        cp      b
+        jr      nz, dm_back
+dm_one:
+        ld      a, (dm_ni)
+        inc     a
+        ld      (dm_ni), a
+        ld      a, (dm_pi)
+        inc     a
+        ld      (dm_pi), a
+        jr      dm_lp
+dm_star:
+        ld      a, (dm_pi)
+        ld      (dm_star_pi), a
+        ld      a, (dm_ni)
+        ld      (dm_star_ni), a
+        ld      a, (dm_pi)
+        inc     a
+        ld      (dm_pi), a
+        jr      dm_lp
+dm_back:
+        ld      a, (dm_star_pi)
+        cp      0ffh
+        jr      z, dm_no
+        ; star absorbs one more character and retry
+        ld      a, (dm_star_ni)
+        inc     a
+        ld      (dm_star_ni), a
+        ld      (dm_ni), a
+        ld      a, (dm_star_pi)
+        inc     a
+        ld      (dm_pi), a
+        jr      dm_lp
+dm_nend:
+        ; consume trailing stars; match iff pattern ends
+        call    dm_pchar
+        cp      '*'
+        jr      nz, dm_nchk
+        ld      a, (dm_pi)
+        inc     a
+        ld      (dm_pi), a
+        jr      dm_nend
+dm_nchk:
+        or      a
+        ret     z
+dm_no:
+        scf
+        ret
+dm_pchar:
+        ld      hl, PATBUF
+        ld      a, (dm_pi)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, (hl)
+        ret
+dm_nchar:
+        ld      hl, (dm_name)
+        ld      a, (dm_ni)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, (hl)
+        ret
+
+        include "src/arglib.inc"
+        include "src/veropt.inc"
+
+; --- argument mode (roadmap 82) ---
+; da_start: as in DEL, plus an optional pattern: the
+; first non-option, non-drive argument is the pattern
+; (uppercased into PATBUF, max 15 chars); further
+; arguments are ignored. Carry set = no arguments.
+da_start:
+        call    get_argc
+        ld      a, l
+        or      a
+        scf
+        ret     z
+        ld      (da_cnt), a
+        ld      a, 1
+        ld      (da_on), a
+        xor     a
+        ld      (da_idx), a
+        ld      (da_verb), a
+        ld      (fs_drv), a
+        ld      (PATBUF), a
+da_optloop:
+        ld      a, (da_idx)
+        ld      hl, da_cnt
+        cp      (hl)
+        jr      nc, da_done
+        call    arg_nth
+        jr      c, da_done
+        ld      de, msg_verb_short
+        call    vc_eq
+        jr      z, da_verbset
+        ld      a, (da_idx)
+        call    arg_nth
+        ld      de, msg_verb_long
+        call    vc_eq
+        jr      nz, da_drivechk
+da_verbset:
+        ld      a, 1
+        ld      (da_verb), a
+        ld      a, (da_idx)
+        inc     a
+        ld      (da_idx), a
+        jr      da_optloop
+da_drivechk:
+        ld      a, (da_idx)
+        call    arg_nth
+        jr      c, da_done
+        ld      a, (hl)
+        cp      '0'
+        jr      z, da_maybedrv
+        cp      '1'
+        jr      nz, da_pattern
+da_maybedrv:
+        push    af
+        push    hl
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      z, da_isdrv
+        pop     hl
+        pop     af
+        jr      da_pattern
+da_isdrv:
+        pop     hl
+        pop     af
+        sub     '0'
+        ld      (fs_drv), a
+        ld      a, (da_idx)
+        inc     a
+        ld      (da_idx), a
+        ; a pattern may still follow
+        ld      a, (da_idx)
+        ld      hl, da_cnt
+        cp      (hl)
+        jr      nc, da_done
+        call    arg_nth
+        jr      c, da_done
+da_pattern:
+        ; hl = pattern text -> PATBUF (uppercased)
+        ld      de, PATBUF
+        ld      b, 15
+da_pcp:
+        ld      a, (hl)
+        or      a
+        jr      z, da_pend
+        call    upcase
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    da_pcp
+da_pend:
+        xor     a
+        ld      (de), a
+da_done:
+        or      a
+        ret
+
+prt_verb:
+        ld      a, (da_on)
+        or      a
+        jr      z, pv_go
+        ld      a, (da_verb)
+        or      a
+        ret     z
+pv_go:
+        jp      C_PRTMSG
+
+msg_verb_short: db      "-v", 0
+msg_verb_long:  db      "--verbose", 0
+msg_banner:
+        db      "DIR - TOSD DIRECTORY LIST", 13, 10, 0
+msg_driveq:
+        db      "DRIVE (0=FD, 1=RAMDISK)? ", 0
+msg_files:
+        db      " FILES", 13, 10, 0
+msg_free:
+        db      "FREE: ", 0
+msg_blocks:
+        db      " BLOCKS (256 BYTES EACH)", 13, 10, 0
+msg_legfree:
+        db      "LEGACY MEDIUM: FREE SPACE NOT INDEXED"
+        db      13, 10, 0
+msg_notosd:
+        db      "NO TOSD DISK", 13, 10, 0
+msg_ioerr:
+        db      "DISK ERROR", 13, 10, 0
+
+dr_entry:       dw      0
+dr_count:       dw      0
+dr_free:        dw      0
+pd_started:     db      0
+dm_name:        dw      0
+dm_nlen:        db      0
+dm_ni:          db      0
+dm_pi:          db      0
+dm_star_pi:     db      0
+dm_star_ni:     db      0
+da_on:          db      0
+da_verb:        db      0
+da_idx:         db      0
+da_cnt:         db      0
+PATBUF:         ds      16
+linebuf:        ds      40

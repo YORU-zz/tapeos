@@ -176,12 +176,13 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 
 ## 第2部：ディスクプログラム（ファイル・メディア系）
 
-いずれも TOSD プログラムで、起動は `r 名前` → `g 4000`（0x4000 配置）です。ファイル・メディア系の 12 つ（DEL／REBUILD／FDIR／FCOPY／FNEW／MKTOSD／MKTAPE／TAR／COPY／REN／NEWFILE／TOSLINK）は `g 4000` の後にコマンドライン引数を付けられます（TOSLINK 以外は引数なしの起動が従来どおり対話形式で、TOSLINK は引数なしで使い方表示です）。
+いずれも TOSD プログラムで、起動は `r 名前` → `g 4000`（0x4000 配置）です。ファイル・メディア系の 13 つ（DEL／REBUILD／DIR／FDIR／FCOPY／FNEW／MKTOSD／MKTAPE／TAR／COPY／REN／NEWFILE／TOSLINK）は `g 4000` の後にコマンドライン引数を付けられます（TOSLINK 以外は引数なしの起動が従来どおり対話形式で、TOSLINK は引数なしで使い方表示です）。
 
 | プログラム | 用途 | 収録 | 詳細 |
 |---|---|---|---|
 | DEL | ファイルの削除 | fd.d88 | [programs/del.md](programs/del.md) |
 | REBUILD | 空き目次の再構築 | fd.d88 | [programs/rebuild.md](programs/rebuild.md) |
+| DIR | TOSD ディスクの一覧（ドライブ・パターン指定可） | shell.d88、fd.d88 | [programs/dir.md](programs/dir.md) |
 | FDIR | 外来形式ディスクの一覧（FAT／CP/M／Hu-BASIC） | fd.d88 | [programs/fdir.md](programs/fdir.md) |
 | FCOPY | 外来形式⇔TOSD のファイル複写 | fd.d88 | [programs/fcopy.md](programs/fcopy.md) |
 | FNEW | 外来ディスクの新規フォーマット（CP/M／FAT12） | fd.d88 | [programs/fnew.md](programs/fnew.md) |
@@ -215,9 +216,14 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 
 ### FDIR：外来形式ディスクの一覧
 
-- 挿入された FD の形式を自動判定し、外来形式（FAT／CP/M／Hu-BASIC）のファイル一覧を表示します。TOSD ディスクの一覧はシェルの `F` コマンドの仕事で、FDIR は TOSD に対して一覧を出しません。ディスクへは一切書き込みません。
+- 挿入された FD の形式を自動判定し、外来形式（FAT／CP/M／Hu-BASIC）のファイル一覧を表示します。TOSD ディスクの一覧は DIR（または標準シェルの `F` コマンド）の仕事で、FDIR は TOSD に対して一覧を出しません。ディスクへは一切書き込みません。
 - 注意：名前から TOSD の一覧と誤読されやすいですが、FDIR は外来形式専用です。
 - 詳細：[programs/fdir.md](programs/fdir.md)
+
+### DIR：TOSD ディスクの一覧
+
+- TOSD ディスク（FD／RAMDISK）のファイル一覧を表示します。外来形式専用の FDIR に対するネイティブ側の対です。引数形式 `g 4000 [-v] [0|1] [パターン]` でドライブと名前パターン（`*`／`?`）を指定でき、引数なしは対話形式（バナー＋`DRIVE?`）です。引数形式ではバナーを出さず一覧だけを表示します（`-v` でバナー表示、`-V` はバナーのみ）。末尾にファイル数と FS1 の空きブロック数を表示します。ディスクへは書き込みません。
+- 詳細：[programs/dir.md](programs/dir.md)
 
 ### FCOPY：外来形式⇔TOSD のファイル複写
 
@@ -599,7 +605,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 
 | ディスク | 収録物 |
 |---|---|
-| fd.d88 | TOSBODY、DEL、REBUILD、FDIR、FCOPY、FNEW、MKTOSD、MKTAPE、TAR、COPY、REN、NEWFILE、TOSLINK、TVI、TSHELL |
+| fd.d88 | TOSBODY、DEL、REBUILD、DIR、FDIR、FCOPY、FNEW、MKTOSD、MKTAPE、TAR、COPY、REN、NEWFILE、TOSLINK、TVI、TSHELL |
 | font.d88 | TOSBODY、MISAKI8（フォントファイル）、KANJI |
 | ep56.d88 | TOSBODY、EP56TEST、HELP、KANJI |
 | dev.d88 | TOSBODY、EDAS |
