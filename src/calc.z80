@@ -108,6 +108,11 @@
 ; Configuration (roadmap 204): at start-up CALC reads
 ; the fixed-length binary file ".CALC.CFG" from drive 0
 ; (written by the CALCCFG program) and applies it: the
+; module auto-load list (version 2 files; each named
+; EXCALC module is loaded at start-up, in order, so
+; button forms that have no on-demand auto-load -
+; EXCSFX, the EXCALC button forms - work from the
+; first keypress; a missing module is skipped), the
 ; navigate-mode key remap table, the move-after-entry
 ; direction (the /M setting, persisted), the initial
 ; cursor cell, the column/row header colours (normal
@@ -432,6 +437,15 @@ reset_name:
 ;   +13 key pair count (0..16)
 ;   +14..+45  key pairs (from, to), navigate mode
 ;   +46 checksum (sum of +0..+45 mod 256)
+; Version 2 (module auto-load) keeps +0..+45 and
+; replaces the checksum byte with:
+;   +46 auto-load count (0..4)
+;   +47..  count x 10-byte space-padded module names
+;   last   checksum (sum of all preceding bytes)
+; CALCCFG writes version 1 when the list is empty, so
+; a list-free config stays readable by an older CALC;
+; an older CALC rejects a version 2 file whole and
+; starts from the defaults (settings included).
 ; Anything missing or invalid leaves the defaults
 ; from cfg_init in place - the pre-204 behaviour.
 ; ---------------------------------------------------------------
@@ -491,9 +505,12 @@ cl_rd:
         cp      'F'
         ret     nz
         ld      a, (CELLBUF + 2)
+        cp      2
+        jr      z, cl_v2
         cp      1
         ret     nz
-        ; checksum over +0..+45 against +46
+        ; version 1: checksum +0..+45 against +46,
+        ; then the auto-load count reads as zero
         ld      hl, CELLBUF
         ld      b, 46
         xor     a
@@ -505,6 +522,49 @@ cl_sm:
         ld      a, (CELLBUF + 46)
         cp      b
         ret     nz
+        xor     a
+        ld      (CELLBUF + 46), a
+        jr      cl_val
+        ; version 2: +46 = auto-load count (0..4),
+        ; then count names and the checksum byte
+cl_v2:
+        ld      a, (CELLBUF + 46)
+        cp      5
+        ret     nc
+        add     a, a
+        ld      b, a
+        add     a, a
+        add     a, a
+        add     a, b                    ; a = count * 10
+        inc     a                       ; + checksum byte
+        ld      b, a
+cl_rd2:
+        call    sr_getc_bc
+        ret     c                       ; short: defaults
+        ld      hl, (cfg_p)
+        ld      (hl), a
+        inc     hl
+        ld      (cfg_p), hl
+        djnz    cl_rd2
+        ld      hl, (cfg_p)
+        dec     hl                      ; hl -> checksum
+        ld      a, (hl)
+        ld      (cfg_p), hl
+        ld      b, a                    ; b = stored sum
+        ld      hl, CELLBUF
+        xor     a
+cl_sm2:
+        add     a, (hl)
+        inc     hl
+        push    hl
+        ld      de, (cfg_p)
+        or      a
+        sbc     hl, de
+        pop     hl
+        jr      nz, cl_sm2
+        cp      b
+        ret     nz
+cl_val:
         ; validation pass (no state changed yet)
         ld      a, (CELLBUF + 3)
         call    mv_index
@@ -559,13 +619,54 @@ cl_sm:
         ld      a, (CELLBUF + 13)
         ld      (cfg_nkeys), a
         or      a
-        ret     z
+        jr      z, cfg_autoload
         add     a, a
         ld      c, a
         ld      b, 0
         ld      hl, CELLBUF + 14
         ld      de, cfg_keys
         ldir
+        ; cfg_autoload: load each module named in a
+        ; version 2 config, in list order (the same
+        ; ovl_load as '/' X, so EMM registration comes
+        ; with it; the last one loaded stays resident).
+        ; A name that fails is skipped and the previous
+        ; resident is swapped back when the pool holds
+        ; it, so one missing file cannot disarm the
+        ; modules that did load. CELLBUF+120 remembers
+        ; the last id that loaded (0 = none yet); the
+        ; list itself sits in CELLBUF, which no module
+        ; init entry touches.
+cfg_autoload:
+        xor     a
+        ld      (CELLBUF + 120), a
+        ld      a, (CELLBUF + 46)
+        or      a
+        ret     z
+        ld      b, a
+        ld      hl, CELLBUF + 47
+al_lp:
+        push    bc
+        push    hl
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        call    ovl_load
+        jr      c, al_fail
+        ld      a, (OVL_ID)
+        ld      (CELLBUF + 120), a
+        jr      al_next
+al_fail:
+        ld      a, (CELLBUF + 120)
+        or      a
+        jr      z, al_next
+        call    sw_swapin_id            ; restore, if pooled
+al_next:
+        pop     hl
+        ld      de, 10
+        add     hl, de
+        pop     bc
+        djnz    al_lp
         ret
 cfg_name:
         db      ".CALC.CFG "

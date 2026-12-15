@@ -786,7 +786,10 @@ tools/putfiles build/ep56.d88 --fs1 \
 # to disk 2 in roadmap 179: the shell body's media-switch
 # retry grew TOSBODY by one record and disk 1 overflowed;
 # CAPSUM/CAPDET are independent drivers, so the pair
-# splitting across the disks costs nothing.
+# splitting across the disks costs nothing.  CALC module
+# auto-load (CALCCFG grew by 3 blocks) pushed disk 2 over
+# again, so the PRT samples (PRTSMP.TXT/BMP, 3 blocks)
+# left disk 2; they remain on images/prt.d88.
 tools/mkd88 build/bootstub.bin build/uni.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/uni.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
@@ -895,8 +898,6 @@ tools/putfiles build/uni2.d88 --fs1 \
     build/cpmgst.bin CPMGST 0x0100 \
     src/cpmld.scm CPMLD.SCM 0 \
     build/prt.bin PRT 0x4000 \
-    src/PRTSMP.TXT PRTSMP.TXT 0 \
-    src/PRTSMP.BMP PRTSMP.BMP 0 \
     build/rmm.bin RMM 0x4000 \
     build/stdiotst.bin STDIOTST 0x4000 \
     build/help.bin HELP 0x4000 \

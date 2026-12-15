@@ -1,5 +1,5 @@
 path	sha256	provenance	license	source
-images/calc.d88	f0a18f67f391ee397b6e5dc543de2ae9f6f73f2e389c94c542c2f9a479cdf9dc	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
+images/calc.d88	d73d022f7e5f6c8203fdf35802f08761d589b5f0455f7be0fc9b5443086bab1c	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 images/disasm.d88	f406f957529295707c4137a6efa600afe5e60c490d3b258cae54815f79af5f7b	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 images/edas.d88	9784d6ca475a5cd0b2ae3264b55c250a3e97791cdb10d3e1d33298e888717ab4	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 images/ep56.d88	57dc466077887d9df32dc6394e9734b32923d8637401da296fa836386a262f1c	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
@@ -17,7 +17,7 @@ images/tinybasic.d88	6298fcadd4e05be8aab0f253761c30096699b72f1cdd504851b523aa135
 images/tsboot.cmt	1a3ffbfc4ae1459cf76886c613db683faaa4c5a774013dae1004955051eefaee	本リポジトリのソースから生成したテープイメージ	MIT	自家生成
 images/tsboot.wav	816e584f1dd43789a92df4d22c3953364af0a379582ee353cd090b41808b6704	テープイメージを tools/wavclean で正規 WAV 化したもの	MIT	自家生成
 images/uni.d88	6534f8a7c076abac0051dbea679018d9d0bef46840ef1fd9a25154997804908a	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny UNI DISK 1枚目）。MISAKI8 として美咲フォント由来のグリフデータを含みます	MIT（グリフ部分は美咲フォントのライセンス条件に従います。misaki.txt を参照）	自家生成（グリフは美咲フォント BDF 由来）
-images/uni2.d88	3b765648ad252dc37e9f537bccea5bf9d431f2616f75b26870e754897bc625be	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny UNI DISK 2枚目）。KJDICT として SKK-JISYO.S 由来のかな漢字変換辞書を含みます	MIT（辞書部分は GPL-2.0-or-later。dict/COPYING.GPL-2.0 を参照）	自家生成（辞書は SKK-JISYO.S 由来）
+images/uni2.d88	a47d44452b2b72bc6fc934e1c3cf1db67f7e9a237cbfee082b6b6dd4becd95fc	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny UNI DISK 2枚目）。KJDICT として SKK-JISYO.S 由来のかな漢字変換辞書を含みます	MIT（辞書部分は GPL-2.0-or-later。dict/COPYING.GPL-2.0 を参照）	自家生成（辞書は SKK-JISYO.S 由来）
 images/yahbi.d88	0d0f340d1fd37fd6ccc504052643cc3000120b399dc582adeb32c455ab001cb3	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 src/PRTSMP.BMP	f9d736d1ef122ff3ed7257d4fb3bbd27d4031f4bcd4a8e42bd3ab75747463a52	PRT のサンプルビットマップ（タグ付きビットマップ形式で自家作成）	MIT	自家生成
 src/misaki8.fnt	e9745a8208c150064326aaecfb5436505d87bd87250252a9f40b73d5f94325de	美咲フォントの BDF から tools/mkfont で変換したフォントデータ。MDV の漢字表示用に images/mdv.d88 へ MISAKI8 として収録します	美咲フォントのライセンス条件に従います（misaki.txt を参照）	美咲フォント BDF（littlelimit.net、門真なむ氏）
