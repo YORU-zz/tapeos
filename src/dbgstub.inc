@@ -129,7 +129,7 @@ dbg_load_ovl:
         ld      de, DBG_SEAT
         ld      bc, dbg_ovl_magic
         ld      ix, DBG_SEAT_CAP
-        jp      fs2_ensure              ; shared module loader
+        jp      fsm_ensure_raw              ; shared module loader
                                         ; (shellsvc.inc): seat
                                         ; magic check, entry
                                         ; size/load pre-check,
@@ -415,7 +415,7 @@ dcap_done:
         ; to the shell, like a failed X entry.
         ld      hl, DBG_SEAT
         ld      de, dbg_ovl_magic
-        call    fs2_magic4
+        call    magic4
         jr      nc, dcap_ovl
         call    dbg_load_ovl
         jp      c, dbg_noovl

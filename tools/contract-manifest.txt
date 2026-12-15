@@ -16,8 +16,8 @@
 # --- IOCS jump-table templates (36 entries x JP = 108 bytes) in the
 # canonical X1 monitor builds. Offset = iocs_template address -
 # LOADADDR, taken from each build's pasmo listing.
-IOCS build/tapeos-shell.bin 5982 77014307eed9e9aace7e5cd49fddc403361bfdbb1f91a6e76171a31746973bd1 108
-IOCS build/tapeos-4800.bin 6566 192be3416ef7cfcbea6e84014ed8cdba6d92430624a781dff591fe494e760b44 108
+IOCS build/tapeos-shell.bin 5970 c443da91402c7ade7acecaf9259176c1da7796db243a0245422e8aa20674640d 108
+IOCS build/tapeos-4800.bin 6554 d78d2f4b1f8930980db27e897fd20565e4cac7dea1b959df7b56cb4f1742c77e 108
 
 # --- Interface constants (equates). Values in decimal.
 EQU src/common.inc I_INKEY 0
@@ -97,7 +97,11 @@ SIZE build/diff.bin 10240
 SIZE build/patch.bin 10240
 SIZE build/rcs.bin 10240
 SIZE build/fs2mod.bin 3968
-SIZE build/fs2fmt.bin 1632
+SIZE build/fs2fmt.bin 3968
+SIZE build/fsmven.bin 1632
+SIZE build/fsmven-test.bin 1632
+SIZE build/fsmtst.bin 3968
+SIZE build/fsmprf.bin 10240
 HASH b9f35ed180898f07983d5aab4d203a6a42e1a19f1b88efaf6ac8a46989589547 build/fdir.bin
 HASH c0df1ee8e68d14df189156df18d7224796bad725a21b0a375cac2f44b2cb87d5 build/fcopy.bin
 HASH 069454c12cab5ca204f328d66372cd3dde7ea3e3b39696df0e31e40b48a1a274 build/fnew.bin
@@ -139,9 +143,13 @@ HASH 24293195e77af66cdb742f9008c1738237b8876d6fe03c823d4f92e3d50a990e build/stdi
 HASH 06a345d75730d6c7f734271987623e3ecf2f0460315c2fa2bc5d9690356f17a3 build/dbgovl.bin
 HASH 323b53dd5e319b68810caa7ca9d441780bfffdac75a8288898c3c08ecf54e9a2 build/ime.bin
 HASH 51f2fee6a6fd8b0f39f0fa6556c7a110b669472e6e20caf9aecb82c6bd8c233c build/imetest.bin
-HASH 74bfb39bc05c246e0c4b15c91708aedbe5c8a16fe0e947656a4e4f03cdb3fa6b build/systst.bin
+HASH e89daec7834c7abe74b3dda59542a518e7d8cecdbfbfa9ce7f26cda5ec1eaa4f build/systst.bin
 HASH 33494923bb7493f429fdcabab598fceb1ce168ceb60663af61d2a210da4eca1d build/gwdrv.bin
 HASH c3fd4201c59aa0731501823d80d72199fce13cc985b5def8c214dfb7422056d7 build/gwtst.bin
-HASH ba2389149c6281173bf9a26309aa5effa30ca4ded77842432b9783364300fd8d build/fs2mod.bin
-HASH d0e85ccc211634ebc8daadae9eb04acc4fc2a3d961618750c7d3be008c7bae60 build/fs2fmt.bin
+HASH 981e733f9976ba2b2f4409f36ebdc4b9d1a5330a01ad2746e01b077818171dc5 build/fs2mod.bin
+HASH 677237ef76ec22d63918e7ca51f1c27f5fad55108a5755e24bc559a74c3f9620 build/fs2fmt.bin
 HASH 6f6d9f10d4793a3e9664345c42ae543c1261aeed4b893469e9b2aa31d869c885 build/fs2tst.bin
+HASH bdbb212c1ffb38d018fdc2263aa0314a133a8f00aa2187f885ba5ed8ba8eed9d build/fsmven.bin
+HASH 31a57889b4503807b4f020cea68a37ffb75ea6b67ce8e348c77728b997c1c2e9 build/fsmven-test.bin
+HASH bcf1e91f9d841dfa30004a5a4547752bd54a4a8bcfa27ef8f9e9fa08d6953455 build/fsmtst.bin
+HASH 97bf8c2a12ab25e579f43e0cd65ba08682a6369b3a0bb0c2e94c0a98d9766bd2 build/fsmprf.bin

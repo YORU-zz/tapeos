@@ -155,7 +155,7 @@ t_query:
         rst     008h
         db      SYS_SYSVER
         jp      c, fail
-        cp      4                        ; FS1 ver.1 layer (3.7.2)
+        cp      5                        ; FSMOD frame (3.7.3)
         jp      nz, fail
         call    chk_regs
         jp      c, fail

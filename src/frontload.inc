@@ -41,13 +41,13 @@ EMM_EV_BLK      equ     01c0h           ; EMM eviction block (01C000h)
 ; On any failure, fall back to the minimal monitor.
 ; ---------------------------------------------------------------
 kern_boot_front:
-        ; FS1 ver.1 layer first (spec 3.7.2): FS2MOD takes
+        ; Default FS module first (spec 3.7.3): FS2MOD takes
         ; the driver area (0D000h) so it stays resident
         ; across a data-disk swap; EPOOL then loads lazily
         ; on the first EPADR call (epadr.inc). Without
         ; FS2MOD on the boot disk, EPOOL loads here as
         ; before. Both failures are tolerated.
-        call    fs2_ensure_mod
+        call    fsm_ensure_default
         IF      DEFINED EMMPOOL
         call    c, epool_load           ; EMM pool driver
         ENDIF
@@ -68,7 +68,7 @@ kern_boot_front:
 front_load:
         ld      hl, fe_name
         ld      de, NAMEBUF
-        call    fs2_copy10
+        call    fsm_copy10
         call    fr_load_byname
         jr      c, frl_bad
         ld      hl, (fr_ptr)
@@ -555,7 +555,7 @@ epool_load:
         ld      (ep_drvtab), hl         ; absent until verified
         ld      hl, fe_epname
         ld      de, NAMEBUF
-        call    fs2_copy10
+        call    fsm_copy10
         call    fr_load_byname
         ret     c
         ld      hl, (fr_ptr)

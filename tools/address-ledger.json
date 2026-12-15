@@ -14,11 +14,11 @@
    ]
   },
   {
-   "address": "0x3677",
+   "address": "0x366B",
    "listing": "build/tapeos-shell.lst",
    "machine": "X1",
    "name": "cursor-hook",
-   "note": "CONOUT per-character hook entry in the shell body (src/serial_x1.inc, a bare RET). RHFMT's origin is the byte after it (0x3678). Moved -0xAF by the FS1 ver.1 nucleus work (spec 3.7.2: veneer added, body dieted to stay under 0x4000). This is a label inside the body, so any shell change that shifts it must update this entry in the same change (class B); the build fails on drift instead of silently re-seating RHFMT.",
+   "note": "CONOUT per-character hook entry in the shell body (src/serial_x1.inc, a bare RET). RHFMT's origin is the byte after it (0x3678). Moved -0xAF by the FS1 ver.1 nucleus work (spec 3.7.2), then -0xC by the FSMOD frame work (spec 3.7.3: veneer moved to the FSMVEN overlay, nucleus shrank). This is a label inside the body, so any shell change that shifts it must update this entry in the same change (class B); the build fails on drift instead of silently re-seating RHFMT.",
    "size": 1,
    "symbol": "cursor_hook",
    "listing_aliases": [

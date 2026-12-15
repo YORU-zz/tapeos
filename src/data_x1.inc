@@ -120,6 +120,12 @@ dirblk:         db      0
         ENDIF
 fs_drv:         db      0
 fs_mode:        db      0
+fsm_cur:        dw      0               ; mounted FSMOD registry
+                                        ; row (spec 3.7.3; valid
+                                        ; while fs_mode >= 3)
+fsm_pend:       dw      0               ; FSMOD row of a pending
+                                        ; compat ALLOC, 0 = none
+fsm_gate:       db      0               ; fsm_probe gate in flight
         IF      NOT DEFINED FRONT_SEPARATE
 fs_nblk:        db      1
         ENDIF

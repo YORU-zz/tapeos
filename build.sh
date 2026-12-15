@@ -336,20 +336,60 @@ PYEOF
 # SYSTST (roadmap 247): RST 08H system-call layer proof;
 # number-form IOCS + file-layer round trip, no SHLSVC.
 "$PASMO" src/systst.z80 build/systst.bin build/systst.lst
-# FS2MOD / FS2FMT / FS2TST (FS1 ver.1, spec 3.7.2): the
-# ver.1 file-layer module (driver area 0xD000, 3968-byte usable;
-# seat shared with EPOOL), its formatter overlay (DBGOVL
-# seat 0xEFA0, 1632 bytes), and the acceptance proof.
+# FSMVEN / FS2MOD / FS2FMT / FS2TST (FSMOD frame, spec
+# 3.7.3; FS1 ver.1, spec 3.7.2): the veneer overlay
+# (DBGOVL seat 0xEFA0, 1632 bytes; registry/probe/
+# dispatch/compat), the ver.1 module and its formatter
+# (driver area 0xD000, 3968-byte usable; seat shared
+# with EPOOL), and the acceptance proof. FSMTST/FSMPRF
+# plus a test-registry veneer prove a second format
+# rides the frame (build/fsmod-test.d88 below).
+"$PASMO" -I src src/fsmven.z80 build/fsmven.bin build/fsmven.lst
+"$PASMO" --equ FSM_REG_TEST=1 -I src src/fsmven.z80 build/fsmven-test.bin
 "$PASMO" -I src src/fs2mod.z80 build/fs2mod.bin build/fs2mod.lst
 "$PASMO" -I src src/fs2fmt.z80 build/fs2fmt.bin build/fs2fmt.lst
 "$PASMO" -I src src/fs2tst.z80 build/fs2tst.bin build/fs2tst.lst
+"$PASMO" -I src src/fsmtst.z80 build/fsmtst.bin build/fsmtst.lst
+"$PASMO" -I src src/fsmprf.z80 build/fsmprf.bin build/fsmprf.lst
 python3 - <<'PYEOF'
-import os, sys
-for name, cap in (("fs2mod", 3968), ("fs2fmt", 1632)):  # fs2mod: seat top 128 B is stack room
+import os, re, sys
+for name, cap in (("fsmven", 1632), ("fsmven-test", 1632),
+                  ("fs2mod", 3968), ("fs2fmt", 3968),
+                  ("fsmtst", 3968)):
     n = os.path.getsize(f"build/{name}.bin")
     if n > cap:
         sys.exit(f"{name}.bin {n} bytes exceeds its seat ({cap})")
     print(f"{name}.bin: {n} bytes (seat {cap})")
+# FSMOD header/registry cross-check (spec 3.7.3): every
+# registry row in fsmven.z80 must match its module
+# header (magic/ABI/format ID/caps), formatter rows
+# must immediately follow their main row, and the
+# veneer header must be FSMV/ABI 1.
+mods = {"FS2MOD": "fs2mod", "FS2FMT": "fs2fmt", "FSMTST": "fsmtst"}
+src = open("src/fsmven.z80").read()
+rows = re.findall(r"db\s+(\d+|07fh),\s+(0[0-9a-f]+h),\s+(\d+),\s+"
+                  r"(\d+),\s+(\d+),\s+(\d+)[^\n]*\n"
+                  r"(?:\s*;[^\n]*\n)*"
+                  r"\s+db\s+\"([A-Z0-9]+) *\"", src)
+if len(rows) != 3:
+    sys.exit(f"fsmven registry: {len(rows)} rows parsed, want 3")
+prev = None
+for fid, caps, mode, mask, val, gen, name in rows:
+    fid = 0x7f if fid == "07fh" else int(fid)
+    caps = int(caps[:-1], 16)
+    data = open(f"build/{mods[name]}.bin", "rb").read()
+    hdr = (data[0:4], data[4], data[5], data[6], data[7])
+    if hdr[0] != b"FSMD" or hdr[1] != 1 or hdr[2] != fid or hdr[3] != caps:
+        sys.exit(f"{name}: header {hdr} != registry id={fid} caps={caps:#x}")
+    if caps & 2 and (prev is None or prev[0] != fid or prev[1] & 2):
+        sys.exit(f"{name}: formatter row does not follow its main row")
+    if not 8 + 3 * hdr[4] <= len(data):
+        sys.exit(f"{name}: entry table overruns the module")
+    prev = (fid, caps)
+ven = open("build/fsmven.bin", "rb").read()
+if ven[0:4] != b"FSMV" or ven[4] != 1:
+    sys.exit("fsmven.bin: bad veneer header")
+print("FSMOD header/registry cross-check PASS")
 PYEOF
 # GWDRV / GWTST (roadmap 192, GRAM window driver):
 # pool-seat module at 0x9000 (4 KB window in image)
@@ -623,8 +663,9 @@ tools/putfiles build/shell.d88 --fs1 \
     build/capdet.bin CAPDET 0x4000 \
     build/stdiotst.bin STDIOTST 0x4000 \
     build/systst.bin SYSTST 0x4000 \
+    build/fsmven.bin FSMVEN 0xefa0 \
     build/fs2mod.bin FS2MOD 0xd000 \
-    build/fs2fmt.bin FS2FMT 0xefa0 \
+    build/fs2fmt.bin FS2FMT 0xd000 \
     build/fs2tst.bin FS2TST 0x4000 \
     build/gwdrv.bin GWDRV 0x9000 \
     build/gwtst.bin GWTST 0x4000 \
@@ -661,8 +702,9 @@ tools/mkd88 build/bootstub.bin build/fd.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/fd.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
     build/shell-front.bin SHELL 0x4000 \
+    build/fsmven.bin FSMVEN 0xefa0 \
     build/fs2mod.bin FS2MOD 0xd000 \
-    build/fs2fmt.bin FS2FMT 0xefa0 \
+    build/fs2fmt.bin FS2FMT 0xd000 \
     build/fs2tst.bin FS2TST 0x4000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
     build/dbgovl.bin DBGOVL 0xefa0 \
@@ -688,6 +730,21 @@ tools/putfiles build/fd.d88 --fs1 \
     build/patch.bin PATCH 0x4000 \
     build/rcs.bin RCS 0x4000 \
     build/argtest.bin ARGTEST 0x4000
+# FSMOD frame proof image (spec 3.7.3): product nucleus
+# and front, test-registry veneer, test module/program.
+# Not a published image; run FSMPRF on it in the harness.
+tools/mkd88 build/bootstub.bin build/fsmod-test.d88 0x2000 0x2000 full tp=1c
+tools/putfiles build/fsmod-test.d88 --fs1 \
+    build/tapeos-x1.tosr TOSBODY 0x2000 \
+    build/shell-front.bin SHELL 0x4000 \
+    build/fsmven-test.bin FSMVEN 0xefa0 \
+    build/fsmtst.bin FSMTST 0xd000 \
+    build/fsmprf.bin FSMPRF 0x4000 \
+    build/fs2mod.bin FS2MOD 0xd000 \
+    build/fs2fmt.bin FS2FMT 0xd000 \
+    build/fs2tst.bin FS2TST 0x4000 \
+    build/gtledit-x1.bin GTLEDIT 0xe180 \
+    build/dbgovl.bin DBGOVL 0xefa0
 tools/mkd88 build/bootstub.bin build/mced.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/mced.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \

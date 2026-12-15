@@ -1,0 +1,150 @@
+; fsmprf.z80 - FSMPRF: FSMOD frame proof (spec 3.7.3).
+; TOSD program, load 0x4000 (X1).  Run on the test image
+; (build/fsmod-test.d88: product nucleus, test FSMVEN
+; with the FSMTST registry row, FSMTST module): formats
+; the RAMDISK as the test format through the explicit
+; FS2_FORMAT format-ID path, claims it through the
+; foreign probe gate, and reads HELLO back through the
+; compat FIND/LOAD and FS2_FIND dispatch.  Evidence at
+; 0xE680: "FSMP", version, fail count, pass flags
+; (+6 format, +7 claim, +8 compat find, +9 compat load,
+; +10 FS2 find, +11 back to FD ver.0).
+FRONT_SEPARATE  equ     1
+        include "src/machine_x1.inc"
+        include "src/common.inc"
+
+STATUS          equ     0e680h
+
+        org     04000h
+start:
+        ld      hl, STATUS
+        ld      de, STATUS + 1
+        ld      bc, 15
+        ld      (hl), 0
+        ldir
+        ld      hl, msg_magic
+        ld      de, STATUS
+        ld      bc, 4
+        ldir
+        ld      a, 1
+        ld      (STATUS + 4), a
+        ; RAMDISK 256 blocks, format as test format 7Fh
+        ld      hl, 256
+        call    C_RINIT
+        jp      c, fail
+        call    pb_clear
+        ld      a, 07fh
+        ld      (FSMPB + 44), a         ; explicit format ID
+        ld      hl, 256
+        ld      (FSMPB + 26), hl        ; total override
+        rst     008h
+        db      SYS_FS2_FORMAT
+        jp      c, fail
+        ld      a, 1
+        ld      (STATUS + 6), a
+        ; claim through the foreign probe gate
+        ld      a, 1
+        ld      (cur_drv), a
+        rst     008h
+        db      SYS_FS_BEGIN
+        jp      c, fail
+        ld      a, 1
+        ld      (STATUS + 7), a
+        ; compat FIND on the module root
+        call    name_hello
+        rst     008h
+        db      SYS_FS_FIND
+        jp      c, fail
+        ld      de, 12
+        add     hl, de
+        ld      a, (hl)
+        cp      5                       ; size low
+        jp      nz, fail
+        inc     hl
+        inc     hl
+        inc     hl                      ; entry + 15
+        ld      a, (hl)
+        cp      060h                    ; load high
+        jp      nz, fail
+        ld      a, 1
+        ld      (STATUS + 8), a
+        ; compat LOAD
+        call    name_hello
+        rst     008h
+        db      SYS_FS_LOAD
+        jp      c, fail
+        ld      hl, 06000h
+        ld      de, msg_ok
+        ld      b, 5
+chk_lp:
+        ld      a, (de)
+        cp      (hl)
+        jp      nz, fail
+        inc     hl
+        inc     de
+        djnz    chk_lp
+        ld      a, 1
+        ld      (STATUS + 9), a
+        ; FS2 FIND dispatch to the same module
+        call    pb_clear
+        ld      hl, nm_hello16
+        ld      de, FSMPB + 2
+        ld      bc, 16
+        ldir
+        rst     008h
+        db      SYS_FS2_FIND
+        jp      c, fail
+        ld      a, (FSMPB + 26)
+        cp      5
+        jp      nz, fail
+        ld      a, 1
+        ld      (STATUS + 10), a
+        ; back to the FD resident layer
+        xor     a
+        ld      (cur_drv), a
+        rst     008h
+        db      SYS_FS_BEGIN
+        jp      c, fail
+        ld      a, 1
+        ld      (STATUS + 11), a
+        ld      hl, msg_pass
+        call    C_PRTMSG
+        ret
+fail:
+        ld      a, (STATUS + 5)
+        inc     a
+        ld      (STATUS + 5), a
+        ld      hl, msg_fail
+        call    C_PRTMSG
+        xor     a
+        ld      (cur_drv), a
+        ret
+pb_clear:
+        ld      hl, FSMPB
+        ld      b, 64
+        xor     a
+pb_cl:
+        ld      (hl), a
+        inc     hl
+        djnz    pb_cl
+        ld      a, 1
+        ld      (FSMPB + 0), a          ; RAMDISK
+        ret
+name_hello:
+        ld      hl, nm_hello10
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        ret
+msg_magic:
+        db      "FSMP"
+msg_ok:
+        db      "FSMOK"
+msg_pass:
+        db      "FSMPRF PASS", 13, 10, 0
+msg_fail:
+        db      "FSMPRF FAIL", 13, 10, 0
+nm_hello10:
+        db      "HELLO     "
+nm_hello16:
+        db      "HELLO           "

@@ -3,30 +3,32 @@
 ; The ver.1 implementation body.  It does not live in the
 ; resident nucleus: the X1 nucleus had 288 bytes free under
 ; its 9,216-byte cap when this landed (measured 2026-12-15),
-; and the ver.1 layer is about 4 KB, so the nucleus keeps
-; only the three-point detection (fs_core.inc fs_setup,
-; fs_mode 3) and a veneer (shellsvc.inc) that loads this
-; body as the TOSD file FS2MOD into the driver resident
-; area (0D000h; 3,968 usable bytes - the top 128 bytes
-; are stack room under STACKTOP 0E000h) on boot / on
-; demand and
-; dispatches the FS2 services (table v5 entries 19-27,
-; RST 08H 53H-5BH) into it.  The EMM pool driver (EPOOL)
+; and the ver.1 layer is about 4 KB, so it is an FSMOD
+; module (spec 3.7.3): the FSMVEN registry row claims
+; descriptor generation 3 + flags bit0/bit1, the veneer
+; loads this body as the TOSD file FS2MOD
+; into the driver resident area (0D000h; 3,968 usable
+; bytes - the top 128 bytes are stack room under STACKTOP
+; 0E000h) on boot / on demand, calls its probe entry
+; (the three-point validation, v_open below) to claim the
+; volume, and dispatches the FS2 services (table v5
+; entries 19-27, RST 08H 53H-5BH) into it.  The EMM pool driver (EPOOL)
 ; shares the area and the two evict each other; both reload
-; on magic mismatch (EPADR reloads EPOOL, the FS2 veneer
-; reloads FS2MOD), and all FS2 state that must survive
+; on magic mismatch (EPADR reloads EPOOL, the FSMVEN
+; veneer reloads FS2MOD), and all FS2 state that must survive
 ; eviction (the ALLOC/COMMIT pending state) lives in the
 ; parameter block in work-page RAM, not in the area.  The
 ; formatter is a separate overlay (FS2FMT, this file with
-; FS2_FMT defined) loaded into the DBGOVL seat (0EFA0h)
+; FS2_FMT defined) loaded into the driver-area seat (0D000h)
 ; for FS2_FORMAT only, so the hot body fits the area.
 ;
 ; The including file defines, before the include:
 ;   IOCS_BASE  IOCS table address (0E400h)
 ;   DIRBUF     256-byte directory buffer
 ;   IDXBUF     256-byte free-index buffer
-;   FS2PB      64-byte parameter block (work page)
-;   FS2SCR     128-byte scan scratch (visited/stack)
+;   FS2PB      64-byte parameter block (work page; FSMPB)
+;   FSMSCR     141-byte module scratch (visited/stack;
+;              the volume cells v_* live at +128..)
 ; and provides the entry table.  Block numbers are handled
 ; as 16 bits internally: every current medium (FD 1280 /
 ; 2464 records, RAMDISK at most 256 blocks) fits, the
@@ -35,7 +37,7 @@
 ; refused as read-only by the detection.  File sizes are
 ; 32 bits end to end.
 ;
-; Parameter block (FS2PB, spec 3.7.2):
+; Parameter block (FSMPB, spec 3.7.3; FS2PB old name):
 ;   +0   drive (0 = FD, 1 = RAMDISK) in/out
 ;   +1   flags in: ALLOC bit0 no-reuse, bit1 reserve-max;
 ;        PATH out: bit0 exists, bit1 directory, bit2
@@ -221,9 +223,27 @@ dcn_bad:
 ; flag bit1 + TOS1 superblock, plus the old-tool guards
 ; +5 = 0 and the TOSG index magic) and set v_idx / v_dstart
 ; / v_cap / v_root.  IDXBUF ends holding the first TOSG
-; block.  Carry = not ver.1 / broken (read-only treatment).
+; block.  Carry = failure, with the FSMOD probe encoding
+; in A: 0 = not ver.1 (descriptor does not claim it),
+; 1 = claimed but broken (read-only treatment). The
+; probe entry fs2_probe wraps this and fills the PB
+; data-start/total outputs on success.
 ; ---------------------------------------------------------------
+fs2_probe:
+        call    v_open
+        ret     c
+        ld      hl, (v_dstart)
+        ld      (FS2PB + PB_START), hl
+        ld      hl, (v_cap)
+        ld      (FS2PB + PB_SIZE), hl
+        ld      hl, 0
+        ld      (FS2PB + PB_START + 2), hl
+        ld      (FS2PB + PB_SIZE + 2), hl
+        or      a
+        ret
 v_open:
+        xor     a
+        ld      (v_claim), a
         ld      a, (FS2PB + PB_DRV)
         cp      2
         jp      nc, vo_bad
@@ -234,11 +254,11 @@ v_open:
         ld      de, 0                   ; RAMDISK block 0
 vo_rd:
         call    rd_dir
-        ret     c
+        jp      c, vo_bad
         ld      hl, DIRBUF
         ld      de, mg_tosd
         call    magic_ok
-        ret     c
+        jp      c, vo_bad
         ld      a, (DIRBUF + 4)
         cp      3
         jp      nz, vo_bad
@@ -249,6 +269,9 @@ vo_rd:
         and     3
         cp      3
         jp      nz, vo_bad              ; bit0 + bit1 required
+        ld      a, 1
+        ld      (v_claim), a            ; claimed from here:
+                                        ; failures are broken
         ld      hl, DIRBUF + 8
         ld      de, v_dstart
         ld      bc, 6                   ; dstart, cap, idx
@@ -269,11 +292,11 @@ vo_rd:
         ld      de, (v_idx)
         inc     de
         call    rd_idx
-        ret     c
+        jp      c, vo_bad
         ld      hl, IDXBUF
         ld      de, mg_tos1
         call    magic_ok
-        ret     c
+        jp      c, vo_bad
         ld      a, (IDXBUF + 4)
         cp      1
         jr      nz, vo_bad
@@ -298,7 +321,7 @@ vo_hi:                                  ; (> 16 bits: not us)
         ld      de, (v_dstart)
         or      a
         sbc     hl, de
-        jr      c, vo_bad               ; root below data area
+        jp      c, vo_bad               ; root below data area
         ld      hl, (v_root)
         ld      de, (v_cap)
         or      a
@@ -307,12 +330,14 @@ vo_hi:                                  ; (> 16 bits: not us)
         ; free index first block
         ld      de, (v_idx)
         call    rd_idx
-        ret     c
+        jp      c, vo_bad
         ld      hl, IDXBUF
         ld      de, mg_tosg
         call    magic_ok                ; TOSG (count checked
-        ret                             ; by idx_first); carry
+        ret     nc                      ; by idx_first)
+        jp      vo_bad
 vo_bad:
+        ld      a, (v_claim)
         scf
         ret
 
@@ -339,7 +364,7 @@ gd_chk:
         or      a
         ret
 gd_bad:
-        jr      vo_bad
+        jp      vo_bad
         ENDIF
 
 ; set_pb_dir: PB_DIR = hl (LE32, high half zero).
@@ -655,34 +680,34 @@ make_entcopy:
 ; clock is absent/unset.  RTGET gives yy (2000-based),
 ; month, day, hour, minute, second as binary bytes.
 mtime_now:
-        ld      hl, FS2SCR + 100
+        ld      hl, FSMSCR + 100
         call    C_RTGET2                ; RTGET range-checks
         jr      c, mt_zero              ; the month itself
         ; date = ((yy + 20) << 9) | (month << 5) | day
-        ld      a, (FS2SCR + 100)
+        ld      a, (FSMSCR + 100)
         add     a, 20
         ld      b, 9
         call    a_shl_b
         push    hl
-        ld      a, (FS2SCR + 100 + 1)
+        ld      a, (FSMSCR + 100 + 1)
         ld      b, 5
         call    a_shl_b
         pop     de
         add     hl, de
-        ld      a, (FS2SCR + 100 + 2)
+        ld      a, (FSMSCR + 100 + 2)
         call    add_a_hl
         ld      (t_mtime + 2), hl
         ; time = (hour << 11) | (minute << 5) | (second >> 1)
-        ld      a, (FS2SCR + 100 + 3)
+        ld      a, (FSMSCR + 100 + 3)
         ld      b, 11
         call    a_shl_b
         push    hl
-        ld      a, (FS2SCR + 100 + 4)
+        ld      a, (FSMSCR + 100 + 4)
         ld      b, 5
         call    a_shl_b
         pop     de
         add     hl, de
-        ld      a, (FS2SCR + 100 + 5)
+        ld      a, (FSMSCR + 100 + 5)
         srl     a
         call    add_a_hl
         ld      (t_mtime), hl
@@ -924,7 +949,7 @@ er_pull:
         or      a
         ret     z                       ; empty tail: stop
         ld      hl, IDXBUF + 16
-        ld      de, FS2SCR + 88
+        ld      de, FSMSCR + 88
         call    ldir8
         ; append the pulled extent to the previous block
         ld      hl, (t_tailblk)
@@ -933,7 +958,7 @@ er_pull:
         ld      a, (IDXBUF + 4)
         call    ext_ptr                 ; hl = tail slot
         ex      de, hl
-        ld      hl, FS2SCR + 88
+        ld      hl, FSMSCR + 88
         ld      bc, 8
         ldir
         ld      a, (IDXBUF + 4)
@@ -1116,13 +1141,13 @@ fb_addlen:
         ld      (hl), e
         jp      save_idx
 fb_insert:
-        ld      hl, FS2SCR + 88
+        ld      hl, FSMSCR + 88
         ld      b, 8
         call    zero_hl_b
         ld      hl, (t_start)
-        ld      (FS2SCR + 88), hl
+        ld      (FSMSCR + 88), hl
         ld      hl, (t_len)
-        ld      (FS2SCR + 88 + 4), hl
+        ld      (FSMSCR + 88 + 4), hl
         ld      hl, (t_insblk)
         ld      a, h
         or      l
@@ -1140,7 +1165,7 @@ fb_ins_slot:
         ld      (t_slot), a
         ; fall through to ext_insert
 
-; ext_insert: insert FS2SCR + 88 at (w_blk, t_slot) in the
+; ext_insert: insert FSMSCR + 88 at (w_blk, t_slot) in the
 ; TOSG chain (IDXBUF holds that block), shifting right and
 ; cascading overflow extents into later chain blocks,
 ; allocating and linking a fresh chain block at the tail
@@ -1155,7 +1180,7 @@ ext_insert:
         ld      a, (t_slot)
         call    ext_ptr
         ex      de, hl
-        ld      hl, FS2SCR + 88
+        ld      hl, FSMSCR + 88
         ld      bc, 8
         ldir
         ld      a, (IDXBUF + 4)
@@ -1165,7 +1190,7 @@ ext_insert:
 ei_full:
         ld      a, 28
         call    ext_ptr
-        ld      de, FS2SCR + 80
+        ld      de, FSMSCR + 80
         call    ldir8                   ; save the last extent
         ld      a, (t_slot)
         cp      29
@@ -1174,19 +1199,19 @@ ei_full:
         ld      a, (t_slot)
         call    ext_ptr
         ex      de, hl
-        ld      hl, FS2SCR + 88
+        ld      hl, FSMSCR + 88
         ld      bc, 8
         ldir
         call    save_idx
         ret     c
         jr      ei_carry
 ei_skip:
-        ld      hl, FS2SCR + 88
-        ld      de, FS2SCR + 80
+        ld      hl, FSMSCR + 88
+        ld      de, FSMSCR + 80
         call    ldir8
 ei_carry:
-        ld      hl, FS2SCR + 80
-        ld      de, FS2SCR + 88
+        ld      hl, FSMSCR + 80
+        ld      de, FSMSCR + 88
         call    ldir8
         xor     a
         ld      (t_slot), a
@@ -1207,7 +1232,7 @@ ei_carry:
         ldir
         ld      a, 1
         ld      (IDXBUF + 4), a
-        ld      hl, FS2SCR + 88
+        ld      hl, FSMSCR + 88
         ld      de, IDXBUF + 16
         call    ldir8
         ld      de, (t_newblk)
@@ -1257,7 +1282,7 @@ ei_shift_n:
 ; reference count; there is no stored count).  Walks every
 ; directory from the root with a visited set and a depth
 ; cap of 8; a cycle or deeper tree is corruption (carry).
-; Clobbers DIRBUF and FS2SCR.  The target is kept in
+; Clobbers DIRBUF and FSMSCR.  The target is kept in
 ; (t_refstart); the count in (t_refcnt).
 ; ---------------------------------------------------------------
 scan_refs:
@@ -1290,7 +1315,7 @@ sr_lp:
         or      a
         jr      z, sr_new
         ld      b, a
-        ld      ix, FS2SCR
+        ld      ix, FSMSCR
 sr_vis:
         ld      e, (ix + 0)
         ld      d, (ix + 1)
@@ -1308,7 +1333,7 @@ sr_new:
         add     a, a
         ld      e, a
         ld      d, 0
-        ld      hl, FS2SCR
+        ld      hl, FSMSCR
         add     hl, de
         ld      de, (w_head)
         ld      (hl), e
@@ -1387,7 +1412,7 @@ sr_bad:
         scf
         ret
 
-; scan_push: hl = head, a = depth.  Stack at FS2SCR+64,
+; scan_push: hl = head, a = depth.  Stack at FSMSCR+64,
 ; 3 bytes per entry, at most 16 entries.
 scan_push:
         ld      (t_pushdep), a
@@ -1419,11 +1444,11 @@ cmp_hl_de:
         pop     hl
         ret
 
-; stk_ptr: a = stack count -> hl = FS2SCR + 64 + 3 * a.
+; stk_ptr: a = stack count -> hl = FSMSCR + 64 + 3 * a.
 stk_ptr:
         ld      e, a
         ld      d, 0
-        ld      hl, FS2SCR + 64
+        ld      hl, FSMSCR + 64
         add     hl, de
         add     hl, de
         add     hl, de
@@ -1969,10 +1994,8 @@ fs2_link:
         ld      a, (entcopy + 16)
         and     ATTR_DIR
         jr      nz, fl_bad
-        ; save the source entry, then set up the new name
-        ld      hl, entcopy
-        ld      de, FS2SCR
-        call    ldir32
+        ; set up the new name (entcopy survives the
+        ; absent/slot scans below: neither writes it)
         ld      hl, (FS2PB + PB_PTR)
         ld      de, FS2PB + PB_NAME
         call    ldir16
@@ -1996,10 +2019,7 @@ fl_parent:
         jr      c, fl_bad               ; name taken / corrupt
         call    free_slot
         ret     c
-        ; build the link entry from the source
-        ld      hl, FS2SCR
-        ld      de, entcopy
-        call    ldir32
+        ; build the link entry from the source entry
         ld      hl, FS2PB + PB_NAME
         ld      de, entcopy
         call    ldir16
@@ -2040,25 +2060,25 @@ fs2_path:
         ld      hl, (p_ptr)
         ld      a, (hl)
         call    upcase_a
-        ld      (FS2SCR + 120), a
+        ld      (FSMSCR + 120), a
         inc     hl
         ld      a, (hl)
         call    upcase_a
-        ld      (FS2SCR + 121), a
+        ld      (FSMSCR + 121), a
         inc     hl
         ld      a, (hl)
-        ld      (FS2SCR + 122), a
+        ld      (FSMSCR + 122), a
         inc     hl
         ld      a, (hl)
         cp      ':'
         jr      nz, fp_nodrive
-        ld      a, (FS2SCR + 122)
+        ld      a, (FSMSCR + 122)
         cp      '0'
         jp      nz, fp_bad              ; FD1/RD1/HD0: no device
-        ld      a, (FS2SCR + 121)
+        ld      a, (FSMSCR + 121)
         cp      'D'
         jp      nz, fp_bad
-        ld      a, (FS2SCR + 120)
+        ld      a, (FSMSCR + 120)
         cp      'F'
         jr      z, fp_fd
         cp      'R'
@@ -2646,16 +2666,15 @@ mg_tosg:
         db      "TOSG"
 mg_tdir:
         db      "TDIR"
-v_drv:
-        db      0
-v_dstart:
-        dw      0
-v_cap:
-        dw      0
-v_idx:
-        dw      0
-v_root:
-        dw      0
+; Volume cells live in the module-scratch tail
+; (FSMSCR+128.., the hole up to FSMPB), not in the
+; module image: the seat cap leaves no room for them.
+v_drv           equ     FSMSCR + 128
+v_dstart        equ     FSMSCR + 129
+v_cap           equ     FSMSCR + 131
+v_idx           equ     FSMSCR + 133
+v_root          equ     FSMSCR + 135
+v_claim         equ     FSMSCR + 137
 w_head:
         dw      0
 w_blk:
@@ -2666,8 +2685,12 @@ e_blk:
         dw      0
 e_slot:
         db      0
-entcopy:
-        ds      32
+; entcopy overlays the scan visited table's second half
+; (FSMSCR+32..63): scan_refs clobbers it, but every
+; scan_refs caller has already extracted what it needs
+; from entcopy (alloc reuse/fresh, delete, commit), and
+; FIND's returned HL points here for immediate copy.
+entcopy         equ     FSMSCR + 32
 t_start:
         dw      0
 t_len:
@@ -2685,37 +2708,33 @@ t_tailblk:
 t_blk:
         dw      0
 ; compat/path temporaries overlay the free scan-scratch
-; tail (FS2SCR+112..119; the scan stack ends at +111 and
+; tail (FSMSCR+112..119; the scan stack ends at +111 and
 ; the path prefix sits at +120).
-t_ptr           equ     FS2SCR + 112
-t_load          equ     FS2SCR + 114
+t_ptr           equ     FSMSCR + 112
+t_load          equ     FSMSCR + 114
 t_reqsize       equ     FS2PB + 58      ; PB tail: ALLOC state
                                         ; ends at +57, the
                                         ; veneer scratch is
                                         ; +62/+63; scan/extent
                                         ; temporaries overlay
-                                        ; FS2SCR+116..119, so
+                                        ; FSMSCR+116..119, so
                                         ; the compat size must
                                         ; not live there
-t_mtime         equ     FS2SCR + 112
-t_newend:
-        dw      0
-t_leftblk:
-        dw      0
-t_leftslot:
-        db      0
-t_rightblk:
-        dw      0
-t_rightslot:
-        db      0
-t_insblk:
-        dw      0
-t_insslot:
-        db      0
-t_extstart:
-        dw      0
-t_slot          equ     FS2SCR + 118
-t_idxguard      equ     FS2SCR + 117
+t_mtime         equ     FSMSCR + 112
+; free_blocks neighbour cells overlay the scan visited
+; table head (FSMSCR+0..12, blk/slot adjacency kept for
+; fb_record): they are set before every use and dead
+; across scan_refs.
+t_newend        equ     FSMSCR + 0
+t_leftblk       equ     FSMSCR + 2
+t_leftslot      equ     FSMSCR + 4
+t_rightblk      equ     FSMSCR + 5
+t_rightslot     equ     FSMSCR + 7
+t_insblk        equ     FSMSCR + 8
+t_insslot       equ     FSMSCR + 10
+t_extstart      equ     FSMSCR + 11
+t_slot          equ     FSMSCR + 118
+t_idxguard      equ     FSMSCR + 117
 t_dots:
         db      0
 t_dirblkcnt:
@@ -2728,12 +2747,12 @@ t_viscnt:
         db      0
 t_stkcnt:
         db      0
-t_depth         equ     FS2SCR + 116
-t_pushdep       equ     FS2SCR + 117
-t_pushhl        equ     FS2SCR + 118
-p_ptr           equ     FS2SCR + 112
-p_trail         equ     FS2SCR + 114
-p_bad           equ     FS2SCR + 115
+t_depth         equ     FSMSCR + 116
+t_pushdep       equ     FSMSCR + 117
+t_pushhl        equ     FSMSCR + 118
+p_ptr           equ     FSMSCR + 112
+p_trail         equ     FSMSCR + 114
+p_bad           equ     FSMSCR + 115
 ; ALLOC pending state lives directly in the PB (it must
 ; survive module eviction between ALLOC and COMMIT).
 st_kind         equ     FS2PB + PB_STATE + 1

@@ -1,33 +1,39 @@
 ; fs2mod.z80 - FS2MOD: the FS1 ver.1 file-layer module
-; (spec 3.7.2).  A TOSD file loaded by the nucleus veneer
-; into the driver resident area (0D000h) at boot / on demand; the
-; FS2 services (table v5 entries 19-27, RST 08H 53H-5BH)
-; dispatch through the JP table below.  Layout: +0 magic
-; "FS2M", +4 JP table (12 entries: the 9 FS2 services in
-; table order, then the 3 compatibility entries the kernel
-; veneer uses for the existing interfaces on ver.1 root).
-; The body is src/fs2_core.inc; see its header for why the
-; layer lives in a loaded module (nucleus size budget) and
-; for the parameter-block contract.
+; (spec 3.7.2), an FSMOD module (spec 3.7.3).  A TOSD
+; file loaded by the nucleus veneer into the driver
+; resident area (0D000h) at boot / on demand; the FS2
+; services (table v5 entries 19-27, RST 08H 53H-5BH)
+; dispatch through the JP table below.  Layout: +0
+; "FSMD", +4 ABI version 1, +5 format ID 1 (FS1 ver.1),
+; +6 caps 39h (hierarchy/compat/hard-link/mtime), +7
+; entry count 13, +8 JP table (probe, the 9 FS2 services
+; in table order, then the 3 compatibility entries the
+; kernel veneer uses for the existing interfaces).
+; The body is src/fs2_core.inc; see its header for why
+; the layer lives in a loaded module (nucleus size
+; budget) and for the parameter-block contract.
 IOCS_BASE       equ     0e400h
 DIRBUF          equ     0e500h
 IDXBUF          equ     0e700h
 FS2PB           equ     0e9c0h
-FS2SCR          equ     0e933h          ; shares RHIOBUF (128B)
+FSMSCR          equ     0e933h          ; shares RHIOBUF + hole
 
         org     0d000h
-        db      "FS2M"
-        jp      fs2_find                ; 0: FS2_FIND (19)
-        jp      fs2_alloc               ; 1: FS2_ALLOC (20)
-        jp      fs2_commit              ; 2: FS2_COMMIT (21)
-        jp      fs2_delete              ; 3: FS2_DELETE (22)
-        jp      fs2_mkdir               ; 4: FS2_MKDIR (23)
-        jp      fs2_rmdir               ; 5: FS2_RMDIR (24)
-        jp      fs2_path                ; 6: FS2_PATH (25)
-        jp      fs2_link                ; 7: FS2_LINK (26)
-        jp      fs2_format              ; 8: FS2_FORMAT (27)
-        jp      fs2_compat_find         ; 9: compat FS_FIND
-        jp      fs2_compat_write        ; 10: compat FS_WRITE
-        jp      fs2_compat_load         ; 11: compat FS_LOAD
+        db      "FSMD", 1, 1, 039h, 13
+        jp      fs2_probe               ; 0: probe (claim)
+        jp      fs2_find                ; 1: FS2_FIND (19)
+        jp      fs2_alloc               ; 2: FS2_ALLOC (20)
+        jp      fs2_commit              ; 3: FS2_COMMIT (21)
+        jp      fs2_delete              ; 4: FS2_DELETE (22)
+        jp      fs2_mkdir               ; 5: FS2_MKDIR (23)
+        jp      fs2_rmdir               ; 6: FS2_RMDIR (24)
+        jp      fs2_path                ; 7: FS2_PATH (25)
+        jp      fs2_link                ; 8: FS2_LINK (26)
+        jp      fs2_format              ; 9: FS2_FORMAT (27,
+                                        ; defined failure here;
+                                        ; FS2FMT does it)
+        jp      fs2_compat_find         ; 10: compat FS_FIND
+        jp      fs2_compat_write        ; 11: compat FS_WRITE
+        jp      fs2_compat_load         ; 12: compat FS_LOAD
 
         include "src/fs2_core.inc"

@@ -1,0 +1,286 @@
+; fsmtst.z80 - FSMTST: test-format FSMOD module
+; (spec 3.7.3).  Format ID 7Fh, registered only in test
+; builds of the FSMVEN veneer (FSM_REG_TEST); it exists
+; to prove that a second format rides the generic frame
+; with one registry row plus this module file and no
+; veneer/nucleus code.  The volume is deliberately
+; trivial and read-only: block 0 holds "FSMT" + total
+; blocks LE16, block 1 holds sixteen 16-byte entries
+; (name 10 / start LE16 / size LE16 / load LE16), data
+; from block 2.  FORMAT writes one file HELLO (5 bytes,
+; load 6000h, "FSMOK") at block 2.  Write-side entries
+; are the defined failure.
+IOCS_BASE       equ     0e400h
+DIRBUF          equ     0e500h
+FSMPB           equ     0e9c0h
+C_DREAD         equ     IOCS_BASE + 3 * 15
+C_DWRITE        equ     IOCS_BASE + 3 * 16
+C_RREAD         equ     IOCS_BASE + 3 * 24
+C_RWRITE        equ     IOCS_BASE + 3 * 25
+
+        org     0d000h
+        db      "FSMD", 1, 07fh, 00ch, 13
+        jp      ft_probe                ; 0 probe
+        jp      ft_find                 ; 1 find
+        jp      ft_bad                  ; 2 alloc
+        jp      ft_bad                  ; 3 commit
+        jp      ft_bad                  ; 4 delete
+        jp      ft_bad                  ; 5 mkdir
+        jp      ft_bad                  ; 6 rmdir
+        jp      ft_bad                  ; 7 path
+        jp      ft_bad                  ; 8 link
+        jp      ft_format               ; 9 format
+        jp      ft_compat_find          ; 10 compat find
+        jp      ft_bad                  ; 11 compat write
+        jp      ft_compat_load          ; 12 compat load
+ft_bad:
+        scf
+        ret
+
+; ft_read / ft_write: de = block, hl = buffer, PB drive.
+ft_read:
+        ld      a, (FSMPB + 0)
+        or      a
+        jp      z, C_DREAD
+        jp      C_RREAD
+ft_write:
+        ld      a, (FSMPB + 0)
+        or      a
+        jp      z, C_DWRITE
+        jp      C_RWRITE
+ft_rd_dir:
+        ld      hl, DIRBUF
+        jr      ft_read
+ft_wr_dir:
+        ld      hl, DIRBUF
+        jr      ft_write
+; ft_zero: DIRBUF zeroed.
+ft_zero:
+        ld      hl, DIRBUF
+        ld      b, 0
+        xor     a
+ft_z_lp:
+        ld      (hl), a
+        inc     hl
+        djnz    ft_z_lp
+        ret
+
+; ft_probe: claim a "FSMT" volume. PB+22 = data start,
+; PB+26 = total. Not mine: carry, A = 0.
+ft_probe:
+        ld      de, 0
+        call    ft_rd_dir
+        jr      c, ft_notmine
+        ld      hl, DIRBUF
+        ld      de, ft_sig
+        ld      b, 4
+ft_sig_lp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, ft_notmine
+        inc     hl
+        inc     de
+        djnz    ft_sig_lp
+        ld      hl, 2
+        ld      (FSMPB + 22), hl
+        ld      hl, 0
+        ld      (FSMPB + 24), hl
+        ld      hl, (DIRBUF + 4)
+        ld      (FSMPB + 26), hl
+        ld      hl, 0
+        ld      (FSMPB + 28), hl
+        or      a
+        ret
+ft_notmine:
+        xor     a
+        scf
+        ret
+ft_sig:
+        db      "FSMT"
+
+; ft_find: PB name (first 10) in block 1. Found: PB
+; start/size/load filled, HL = entry in DIRBUF.
+ft_find:
+        call    ft_probe
+        ret     c
+        ld      de, 1
+        call    ft_rd_dir
+        jr      c, ft_notmine
+        ld      hl, DIRBUF
+        ld      b, 16
+ft_f_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, ft_f_nx
+        push    hl
+        push    bc
+        ld      de, FSMPB + 2
+        ld      b, 10
+ft_f_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, ft_f_dif
+        inc     hl
+        inc     de
+        djnz    ft_f_cmp
+        pop     bc
+        pop     hl
+        push    hl
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (FSMPB + 22), de        ; start
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (FSMPB + 26), de        ; size
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (FSMPB + 30), de        ; load
+        ld      hl, 0
+        ld      (FSMPB + 24), hl
+        ld      (FSMPB + 28), hl
+        ld      (FSMPB + 32), hl        ; mtime unknown
+        ld      (FSMPB + 34), hl
+        xor     a
+        ld      (FSMPB + 42), a         ; attribute
+        pop     hl
+        or      a
+        ret
+ft_f_dif:
+        pop     bc
+        pop     hl
+ft_f_nx:
+        ld      de, 16
+        add     hl, de
+        djnz    ft_f_lp
+        jr      ft_notmine
+
+; ft_compat_find: synthetic entry at DIRBUF+16.
+ft_compat_find:
+        call    ft_find
+        ret     c
+        ld      de, DIRBUF + 16
+        ld      bc, 16
+        ldir
+        ld      hl, DIRBUF + 16
+        or      a
+        ret
+
+; ft_compat_load: load the PB file (size <= 64K here).
+ft_compat_load:
+        ld      hl, (FSMPB + 30)
+        ld      (ft_ovr), hl
+        ld      a, (FSMPB + 1)
+        ld      (ft_flag), a
+        call    ft_find
+        ret     c
+        ld      a, (ft_flag)
+        and     8
+        jr      z, ft_cl_go
+        ld      hl, (ft_ovr)
+        ld      (FSMPB + 30), hl
+ft_cl_go:
+        ld      hl, (FSMPB + 22)
+        ld      (ft_blk), hl
+        ld      hl, (FSMPB + 26)
+        ld      (ft_rem), hl
+        ld      hl, (FSMPB + 30)
+        ld      (ft_ptr), hl
+ft_cl_lp:
+        ld      hl, (ft_rem)
+        ld      a, h
+        or      l
+        ret     z
+        ld      a, h
+        or      a
+        jr      z, ft_cl_tail
+        ld      de, (ft_blk)
+        ld      hl, (ft_ptr)
+        call    ft_read
+        ret     c
+        ld      hl, (ft_blk)
+        inc     hl
+        ld      (ft_blk), hl
+        ld      hl, (ft_ptr)
+        ld      de, 256
+        add     hl, de
+        ld      (ft_ptr), hl
+        ld      hl, (ft_rem)
+        ld      de, 256
+        or      a
+        sbc     hl, de
+        ld      (ft_rem), hl
+        jr      ft_cl_lp
+ft_cl_tail:
+        ld      de, (ft_blk)
+        call    ft_rd_dir
+        ret     c
+        ld      hl, DIRBUF
+        ld      de, (ft_ptr)
+        ld      a, (ft_rem)
+        ld      c, a
+        ld      b, 0
+        ldir
+        or      a
+        ret
+ft_ovr:
+        dw      0
+ft_flag:
+        db      0
+ft_blk:
+        dw      0
+ft_rem:
+        dw      0
+ft_ptr:
+        dw      0
+
+; ft_format: write the test volume. PB+26 = total
+; override (0 = FD 1280 / RAMDISK 256).
+ft_format:
+        ld      hl, (FSMPB + 26)
+        ld      a, h
+        or      l
+        jr      nz, ft_fmt_tot
+        ld      hl, 1280
+        ld      a, (FSMPB + 0)
+        or      a
+        jr      z, ft_fmt_tot
+        ld      hl, 256
+ft_fmt_tot:
+        ld      (ft_blk), hl            ; total aside
+        call    ft_zero
+        ld      hl, ft_sig
+        ld      de, DIRBUF
+        ld      bc, 4
+        ldir
+        ld      hl, (ft_blk)
+        ld      (DIRBUF + 4), hl
+        ld      de, 0
+        call    ft_wr_dir
+        ret     c
+        call    ft_zero
+        ld      hl, ft_hello_ent
+        ld      de, DIRBUF
+        ld      bc, 16
+        ldir
+        ld      de, 1
+        call    ft_wr_dir
+        ret     c
+        call    ft_zero
+        ld      hl, ft_hello_dat
+        ld      de, DIRBUF
+        ld      bc, 5
+        ldir
+        ld      de, 2
+        jp      ft_wr_dir
+ft_hello_ent:
+        db      "HELLO     "
+        dw      2, 5, 06000h
+ft_hello_dat:
+        db      "FSMOK"

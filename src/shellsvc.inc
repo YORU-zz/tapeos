@@ -1,4 +1,5 @@
 ; shellsvc.inc - shell service nucleus (roadmap 163)
+        include "src/fsmdef.inc"
 ; (common layer). The core side of the shell service table
 ; (spec 11): the registration seat SHLSVC (33), the launch
 ; veneer, the pool-find veneer, the argument builder, the
@@ -131,15 +132,15 @@ svc_addr_list:
         dw      fw_commit_core          ; 18: streaming commit (110)
         ENDIF
         IF      DEFINED TARGET_X1
-        dw      fs2_stub19              ; 19-27: FS1 ver.1 FS2
-        dw      fs2_stub20              ; services (spec 3.7.2),
-        dw      fs2_stub21              ; veneered to the FS2MOD
-        dw      fs2_stub22              ; resident module
-        dw      fs2_stub23
-        dw      fs2_stub24
-        dw      fs2_stub25
-        dw      fs2_stub26
-        dw      fs2_stub27
+        dw      fsm_stub19              ; 19-27: FS2 services
+        dw      fsm_stub20              ; (spec 3.7.2/3.7.3),
+        dw      fsm_stub21              ; veneered to the mounted
+        dw      fsm_stub22              ; FSMOD module
+        dw      fsm_stub23
+        dw      fsm_stub24
+        dw      fsm_stub25
+        dw      fsm_stub26
+        dw      fsm_stub27
         ELSE
         dw      i_stub                  ; 19-27: no ver.1 layer on
         dw      i_stub                  ; this target yet; the
@@ -387,7 +388,7 @@ i_argadr:
 ;     defined in this version, carry clear (0 = defined
 ;     but its backing absent occurs only on the MZ-80K
 ;     ROM form). BC/DE/HL preserved; Z reflects A == 0.
-;   0xF1 SYSVER: -> A = 4, carry clear. BC/DE/HL kept.
+;   0xF1 SYSVER: -> A = 5, carry clear. BC/DE/HL kept.
 ;   else: unimplemented - carry set, A and BC/DE/HL kept,
 ;     other flags kept (the i_stub convention, plus A).
 ; The MZ-80K body excludes this: its ROM owns 0008h and
@@ -477,7 +478,7 @@ sys_cap_yes:
         or      a
         ret
 sys_ver_entry:
-        ld      a, 4                    ; SYSVER: version 4
+        ld      a, 5                    ; SYSVER: version 5
         or      a                       ; carry clear
         ret
 sys_tab:
@@ -1176,134 +1177,195 @@ pcg_def:
 
 
 ; ---------------------------------------------------------------
-; FS1 ver.1 veneer (spec 3.7.2, X1 only). The ver.1 file
-; layer body is the TOSD file FS2MOD, resident in the
-; driver area (0D000h) shared with EPOOL by eviction; the
-; formatter is FS2FMT in the DBGOVL seat (0EFA0h). The
-; nucleus keeps the three-point detection (fs2_detect),
-; the service veneer (entries 19-27 / RST 53H-5BH), the
-; module loader, and the existing-interface compatibility
-; veneers for a ver.1 root (fs_core.inc diverts here when
-; fs_mode = 3). Loading a module clobbers DIRBUF/IDXBUF
-; and the fs layer state; NAMEBUF and cur_drv are restored.
+; FSMOD trampoline (spec 3.7.3, X1 only): the generic FS
+; module frame. Every non-resident file format (FS1 ver.1
+; today; foreign formats next) is a TOSD module file
+; dispatched through a registry table. The registry,
+; probe scan, dispatch, module ensure and compat veneers
+; live in the FSMVEN overlay (src/fsmven.z80, DBGOVL seat
+; 0EFA0h, mutually evicting with DBGOVL), because the
+; nucleus has no room for them; the nucleus keeps only
+; these trampolines, the raw module loader, and the
+; resident ver.0/legacy layer (fs_core.inc), which is the
+; bootstrap fallback every module load stands on (loading
+; a module itself needs a file layer). Adding a format is
+; one registry row in FSMVEN (plus its formatter row when
+; separate) and the module file: no nucleus code.
+; Module header (8 bytes, then the JP table): "FSMD",
+; ABI version 1, format ID, capability flags, entry
+; count. Entries: 0 probe, 1 find, 2 alloc, 3 commit,
+; 4 delete, 5 mkdir, 6 rmdir, 7 path, 8 link, 9 format,
+; 10 compat find, 11 compat write, 12 compat load.
+; Arguments/results ride the parameter block FSMPB
+; (0E9C0h, 64B; FS2PB is its old name). Main and
+; formatter modules share the driver-area seat 0D000h
+; (3968 usable; top 128B is stack room under STACKTOP
+; 0E000h; EPOOL eviction). Loading an overlay/module
+; clobbers DIRBUF/IDXBUF/FSMSCR and the fs layer state;
+; NAMEBUF and cur_drv are restored.
 ; ---------------------------------------------------------------
         IF      DEFINED TARGET_X1
-fs2_stub19:
-        ld      a, 0
-        db      021h                    ; ld hl,nn: skip next stub
-fs2_stub20:
-        ld      a, 1
-        db      021h
-fs2_stub21:
-        ld      a, 2
-        db      021h
-fs2_stub22:
-        ld      a, 3
-        db      021h
-fs2_stub23:
-        ld      a, 4
-        db      021h
-fs2_stub24:
-        ld      a, 5
-        db      021h
-fs2_stub25:
-        ld      a, 6
-        db      021h
-fs2_stub26:
-        ld      a, 7
-        db      021h
-fs2_stub27:
-        ld      a, 8
-; fs2_call: a = FS2 service index 0-8 (table order).
-fs2_call:
-        cp      8
-        jr      nz, fs2_call_idx
-fs2_format_call:
-        call    fs2_ensure_fmt
-        ret     c
-        jp      FS2FMT_SEAT + 4
-; fs2_call_idx: a = FS2MOD table index (0-11 except 8).
-fs2_call_idx:
+fsm_stub19:
+        ld      b, 1
+        jr      fsm_dispatch
+fsm_stub20:
+        ld      b, 2
+        jr      fsm_dispatch
+fsm_stub21:
+        ld      b, 3
+        jr      fsm_dispatch
+fsm_stub22:
+        ld      b, 4
+        jr      fsm_dispatch
+fsm_stub23:
+        ld      b, 5
+        jr      fsm_dispatch
+fsm_stub24:
+        ld      b, 6
+        jr      fsm_dispatch
+fsm_stub25:
+        ld      b, 7
+        jr      fsm_dispatch
+fsm_stub26:
+        ld      b, 8
+        jr      fsm_dispatch
+fsm_stub27:
+        ld      b, 9
+        jr      fsm_dispatch
+; fsm_dispatch: b = FSMOD entry index (1-9 services).
+fsm_dispatch:
+        ld      c, FSM_V_DISPATCH
+        jr      fsm_tramp
+; fsm_probe: a = gate (0 descriptor, 1 foreign). While a
+; module load is in progress the probe is skipped (the
+; loader stands on the resident layer; recursion guard):
+; no claim, A = 0.
+fsm_probe:
         push    af
-        call    fs2_ensure_mod
-        pop     bc                      ; b = index
-        ret     c
-        ld      a, b
-        add     a, a
-        add     a, b                    ; a = 3 * index
-        ld      e, a
-        ld      d, 0
-        ld      hl, FS2_SEAT + 4
-        add     hl, de
-        jp      (hl)
+        ld      a, (fsm_loading)
+        or      a
+        jr      z, fsm_pr_go
+        pop     af
+        xor     a
+        scf
+        ret
+fsm_pr_go:
+        pop     af
+        ld      c, FSM_V_PROBE
+        jr      fsm_tramp
+fsm_compat_find_entry:
+        ld      c, FSM_V_CPFIND
+        jr      fsm_tramp
+fsm_compat_load_entry:
+        ld      c, FSM_V_CPLOAD
+        jr      fsm_tramp
+fsm_compat_fw:
+        ld      c, FSM_V_CPFW
+        jr      fsm_tramp
+fsm_compat_commit:
+        ld      c, FSM_V_CPCOMMIT
+        jr      fsm_tramp
+; fsm_ensure_default: boot-time preload of the default
+; format's main module (frontload.inc).
+fsm_ensure_default:
+        ld      c, FSM_V_DEFAULT
+; fsm_tramp: ensure the FSMVEN overlay resident, then
+; jump to its entry with HL = core table, C = veneer
+; entry index, A/B as the caller set them.
+fsm_tramp:
+        push    bc
+        push    af
+        call    fsm_ensure_veneer
+        jr      c, fsm_tr_fail   ; pop af would restore the
+                                ; caller's flags, not the
+                                ; ensure result: test first
+        pop     af
+        pop     bc
+        ld      hl, fsm_core_tbl
+        jp      FSMVEN_SEAT + 8
+fsm_tr_fail:
+        pop     af
+        pop     bc
+        scf
+        ret
+fsm_ensure_veneer:
+        ld      hl, fsmven_name
+        ld      de, FSMVEN_SEAT
+        ld      bc, fsmven_magic
+        ld      ix, 1632
+        jp      fsm_ensure_raw
+fsmven_name:
+        db      "FSMVEN    "
+fsmven_magic:
+        db      "FSMV"
+; Core table handed to the veneer (fsmdef.inc offsets):
+; nucleus routines, then nucleus cell addresses.
+fsm_core_tbl:
+        dw      fs_begin2, magic4, fsm_ensure_raw
+        dw      fs_mode, fs_drv, fs_nblk, fs_dstart, fs_cap
+        dw      fsm_cur, fsm_pend, fsm_gate, dirblk
+        dw      fw_op, fw_load, fw_len, fw_sec, fw_addr
+        dw      fw_start, fr_ovr, fr_start
 
-fs2_ensure_mod:
-        ld      hl, fs2_mod_params
-        jr      fs2_ensure_p
-fs2_ensure_fmt:
-        ld      hl, fs2_fmt_params
-fs2_ensure_p:
-        ld      de, fs2_ld_name
-        ld      bc, 8
-        ldir
-        jr      fs2_ensure_cells
-; fs2_ensure: hl = TOSD name (10B), de = seat, bc = magic
-; (4B), ix = seat capacity. Load the module unless the
-; seat already holds it (the DBGOVL loader shares this).
-; The entry's size/load address are checked before reading,
-; so a wrong or oversize file cannot wrap past the seat.
-; Tries the current drive, then FD. Carry = absent/broken.
-fs2_ensure:
-        ld      (fs2_ld_name), hl
-        ld      (fs2_ld_seat), de
-        ld      (fs2_ld_magic), bc
-        ld      (fs2_ld_cap), ix
-fs2_ensure_cells:
-        call    fs2_magic_ok
+; fsm_ensure_raw: hl = TOSD name (10B), de = seat,
+; bc = magic (4B), ix = seat capacity. Load unless the
+; seat already holds it (the DBGOVL and FSMVEN loaders
+; share this raw form; FSMOD rows go through the
+; veneer's ensure). The entry's size/load address are
+; checked before reading, so a wrong or oversize file
+; cannot wrap past the seat. Tries the current drive,
+; then FD. Carry = absent/broken.
+fsm_ensure_raw:
+        ld      (fsm_ld_name), hl
+        ld      (fsm_ld_seat), de
+        ld      (fsm_ld_magic), bc
+        ld      (fsm_ld_cap), ix
+fsm_ensure_cells:
+        call    fsm_magic_ok
         ret     nc
         ld      hl, NAMEBUF
-        ld      de, fs2_save_name
-        call    fs2_copy10
+        ld      de, fsm_save_name
+        call    fsm_copy10
         ld      a, (cur_drv)
-        ld      (fs2_save_drv), a
-        ld      hl, (fs2_ld_name)
+        ld      (fsm_save_drv), a
+        ld      hl, (fsm_ld_name)
         ld      de, NAMEBUF
-        call    fs2_copy10
+        call    fsm_copy10
         ld      a, 1
-        ld      (fs2_loading), a        ; no compat diversion
-        call    fs2_try_load
-        jr      nc, fs2_ld_out
+        ld      (fsm_loading), a         ; no compat diversion
+        call    fsm_try_load
+        jr      nc, fsm_ld_out
         ld      a, (cur_drv)
         or      a
-        jr      z, fs2_ld_fail
+        jr      z, fsm_ld_fail
         xor     a
         ld      (cur_drv), a
-        call    fs2_try_load
-        jr      nc, fs2_ld_out
-fs2_ld_fail:
+        call    fsm_try_load
+        jr      nc, fsm_ld_out
+fsm_ld_fail:
         scf
-        jr      fs2_ld_restore
-fs2_ld_out:
+        jr      fsm_ld_restore
+fsm_ld_out:
         or      a
-fs2_ld_restore:
+fsm_ld_restore:
         push    af
-        ld      hl, fs2_save_name
+        ld      hl, fsm_save_name
         ld      de, NAMEBUF
-        call    fs2_copy10
-        ld      a, (fs2_save_drv)
+        call    fsm_copy10
+        ld      a, (fsm_save_drv)
         ld      (cur_drv), a
         xor     a
-        ld      (fs2_loading), a
+        ld      (fsm_loading), a
         pop     af
         ret
-; fs2_copy10: copy the 10-byte NAMEBUF-form name hl -> de.
-fs2_copy10:
+; fsm_copy10: copy the 10-byte NAMEBUF-form name hl -> de.
+fsm_copy10:
         ld      bc, 10
         ldir
         ret
-; fs2_try_load: one load attempt from (cur_drv), with the
+; fsm_try_load: one load attempt from (cur_drv), with the
 ; entry size/load-address pre-check.
-fs2_try_load:
+fsm_try_load:
         call    fs_begin
         ret     c
         call    find_entry
@@ -1315,7 +1377,7 @@ fs2_try_load:
         ld      d, (hl)                 ; de = size
         inc     hl                      ; hl = entry + 14 (load)
         push    hl
-        ld      hl, (fs2_ld_cap)
+        ld      hl, (fsm_ld_cap)
         or      a
         sbc     hl, de                  ; carry if size > cap
         pop     hl
@@ -1323,258 +1385,28 @@ fs2_try_load:
         ld      e, (hl)
         inc     hl
         ld      d, (hl)                 ; de = recorded load
-        ld      hl, (fs2_ld_seat)
+        ld      hl, (fsm_ld_seat)
         or      a
         sbc     hl, de
-        jr      nz, fs2_mg_bad          ; wrong load address
+        jr      nz, fsm_ld_bad          ; wrong load address
         call    fr_load_byname          ; NAMEBUF still set
         ret     c
-        jp      fs2_magic_ok
-fs2_magic_ok:
-        ld      hl, (fs2_ld_seat)
-        ld      de, (fs2_ld_magic)
-        jr      fs2_magic4
-; fs2_magic4: hl = buffer, de = 4-byte magic. Carry = mismatch.
-fs2_magic4:
+        jp      fsm_magic_ok
+fsm_ld_bad:
+        scf
+        ret
+fsm_magic_ok:
+        ld      hl, (fsm_ld_seat)
+        ld      de, (fsm_ld_magic)
         jp      magic4                  ; fs_core.inc
-fs2_mg_bad:
-        scf
-        ret
 
-; fs2_detect: three-point ver.1 validation for fs_setup
-; (descriptor generation/bit checks already done there):
-; invariants, TOS1 superblock, TOSG index. DIRBUF holds
-; the descriptor; fs_* cells are set. Carry = read-only.
-fs2_detect:
-        ld      hl, (fs_idxrec)
-        inc     hl
-        ld      de, (fs_dstart)
-        or      a
-        sbc     hl, de
-        jr      nc, fs2_det_bad         ; idx + 1 >= dstart
-        ld      hl, (fs_dstart)
-        ld      de, (fs_cap)
-        or      a
-        sbc     hl, de
-        jr      nc, fs2_det_bad         ; dstart >= cap
-        ld      de, (fs_idxrec)
-        inc     de
-        call    idx_load_de             ; superblock -> IDXBUF
-        ret     c
-        ld      hl, IDXBUF
-        ld      de, fs2_tos1
-        call    fs2_magic4
-        jr      c, fs2_det_bad
-        ld      a, (IDXBUF + 4)
-        cp      1
-        jr      nz, fs2_det_bad         ; format version
-        ld      hl, IDXBUF + 10         ; total/root high
-        ld      b, 2                    ; halves must be 0
-fs2_det_hi:                             ; (16-bit blocks)
-        ld      a, (hl)
-        inc     hl
-        or      (hl)
-        jr      nz, fs2_det_bad
-        inc     hl
-        inc     hl
-        inc     hl
-        djnz    fs2_det_hi
-        ld      hl, (IDXBUF + 12)       ; root head
-        ld      de, (fs_dstart)
-        or      a
-        sbc     hl, de
-        jr      c, fs2_det_bad          ; root below data area
-        ld      hl, (IDXBUF + 12)
-        ld      de, (fs_cap)
-        or      a
-        sbc     hl, de
-        jr      nc, fs2_det_bad         ; root past the end
-        call    idx_load                ; free index -> IDXBUF
-        ret     c
-        ld      hl, IDXBUF
-        ld      de, fs2_tosg
-        jp      fs2_magic4
-fs2_det_bad:
-        scf
-        ret
-
-; fs2_pb_setup: parameter block from NAMEBUF / (fs_drv),
-; root directory, flags clear (compat veneers).
-fs2_pb_setup:
-        ld      a, (fs_drv)
-        ld      (FS2PB + 0), a
-        xor     a
-        ld      (FS2PB + 1), a
-        ld      hl, 0
-        ld      (FS2PB + 18), hl
-        ld      (FS2PB + 20), hl
-        ld      hl, NAMEBUF
-        ld      de, FS2PB + 2
-        call    fs2_copy10
-        ld      hl, FS2PB + 12
-        ld      b, 6
-        ld      a, ' '
-fs2_pb_pad:
-        ld      (hl), a
-        inc     hl
-        djnz    fs2_pb_pad
-        ret
-
-; fs2_compat_find_entry: find_entry on a ver.1 root.
-; -> hl = synthetic 16-byte entry at DIRBUF+16, carry clear;
-; carry set = absent / directory / over the old limits.
-fs2_compat_find_entry:
-        call    fs2_pb_setup
-        ld      a, 9
-        call    fs2_call_idx
-        ret     c
-        xor     a
-        ld      (dirblk), a
-        ld      hl, DIRBUF + 16
-        or      a
-        ret
-
-; fs2_compat_load_entry: fr_load_byname on a ver.1 root.
-fs2_compat_load_entry:
-        call    fs2_pb_setup
-        ld      hl, (fr_ovr)
-        ld      a, h
-        or      l
-        jr      z, fs2_cl_go
-        ld      (FS2PB + 30), hl        ; override load address
-        ld      a, 8
-        ld      (FS2PB + 1), a
-        ld      hl, 0
-        ld      (fr_ovr), hl
-fs2_cl_go:
-        ld      a, 11
-        call    fs2_call_idx
-        jp      c, fs2_rebegin_out
-        ld      hl, FS2PB + 22          ; start/size/load ->
-        ld      de, fr_start            ; fr_start/size/ptr
-        ld      b, 3
-fs2_cl_cp:
-        ld      a, (hl)
-        ld      (de), a
-        inc     hl
-        inc     de
-        ld      a, (hl)
-        ld      (de), a
-        inc     de
-        inc     hl
-        inc     hl
-        inc     hl
-        djnz    fs2_cl_cp
-        or      a
-        jp      fs2_rebegin_out
-
-; fs2_compat_fw: FS_WRITE / FS_ALLOC on a ver.1 root
-; (fw_op: 0 write, 1 alloc, 2 alloc no-reuse; fw_sec = 0
-; is reserve-max, as in the old ALLOC contract).
-fs2_compat_fw:
-        call    fs2_pb_setup
-        ld      hl, (fw_load)
-        ld      (FS2PB + 30), hl
-        xor     a
-        ld      (FS2PB + 42), a         ; attribute
-        ld      a, (fw_op)
-        or      a
-        jr      nz, fs2_fw_alloc
-        ld      hl, (fw_len)
-        call    fs2_pb_size
-        ld      hl, (fw_addr)
-        ld      (FS2PB + 36), hl
-        ld      a, 10
-        call    fs2_call_idx
-        jr      fs2_rebegin_out
-fs2_fw_alloc:
-        cp      2
-        jr      nz, fs2_fw_a1
-        ld      a, 1
-        ld      (FS2PB + 1), a          ; no-reuse
-fs2_fw_a1:
-        ld      hl, (fw_sec)
-        ld      a, h
-        or      l
-        jr      z, fs2_fw_max
-        xor     a
-        ld      (FS2PB + 26), a         ; size = fw_sec * 256
-        ld      (FS2PB + 29), a
-        ld      (FS2PB + 27), hl
-        jr      fs2_fw_go
-fs2_fw_max:
-        ld      a, (FS2PB + 1)
-        or      2                       ; reserve-max
-        ld      (FS2PB + 1), a
-        ld      hl, 0
-        call    fs2_pb_size
-fs2_fw_go:
-        ld      a, 1
-        call    fs2_call_idx
-        jr      c, fs2_rebegin_out
-        ld      (fw_start), hl
-        push    hl
-        push    de
-        call    fs2_rebegin
-        pop     de
-        pop     hl
-        or      a
-        ret
-
-; fs2_compat_commit: FS_COMMIT for a ver.1 ALLOC. The
-; parameter block still holds the ALLOC-time name/state.
-fs2_compat_commit:
-        ld      hl, (fw_len)
-        call    fs2_pb_size
-        ld      hl, (fw_load)
-        ld      (FS2PB + 30), hl
-        ld      a, 2
-        call    fs2_call_idx
-        ; fall through: re-establish, preserving carry
-fs2_rebegin_out:
-        push    af
-        call    fs2_rebegin
-        pop     af
-        ret
-; fs2_pb_size: PB size field = hl (16-bit, high half 0).
-fs2_pb_size:
-        ld      (FS2PB + 26), hl
-        ld      hl, 0
-        ld      (FS2PB + 28), hl
-        ret
-; fs2_rebegin: re-establish the fs layer state for the
-; compat target drive (module loading may have moved it).
-fs2_rebegin:
-        ld      a, (FS2PB + 0)
-        ld      (fs_drv), a
-        jp      fs_begin2
-
-fs2_loading     equ     FS2PB + 63      ; 1 while loading a module
-fs2_save_drv    equ     FS2PB + 62
-fs2_ld_name     equ     FS2SCR + 16     ; loader cells in the scan
-fs2_ld_seat     equ     FS2SCR + 18     ; scratch (destroyed by any
-fs2_ld_magic    equ     FS2SCR + 20     ; FS2 call, like RHIOBUF)
-fs2_ld_cap      equ     FS2SCR + 22
-fs2_save_name   equ     FS2SCR + 24
-fs2_mod_params:
-        dw      fs2_mod_name, FS2_SEAT, fs2_mod_magic, 3968
-                                        ; cap: the seat top
-                                        ; 128 B is stack room
-                                        ; (STACKTOP = 0E000h)
-fs2_fmt_params:
-        dw      fs2_fmt_name, FS2FMT_SEAT, fs2_fmt_magic, 1632
-fs2_mod_name:
-        db      "FS2MOD    "
-fs2_fmt_name:
-        db      "FS2FMT    "
-fs2_mod_magic:
-        db      "FS2M"
-fs2_fmt_magic:
-        db      "FS2F"
-fs2_tos1:
-        db      "TOS1"
-fs2_tosg:
-        db      "TOSG"
+fsm_loading     equ     FSMPB + 63      ; 1 while loading a module
+fsm_save_drv    equ     FSMPB + 62
+fsm_ld_name     equ     FSMSCR + 16     ; loader cells in the scan
+fsm_ld_seat     equ     FSMSCR + 18     ; scratch (destroyed by any
+fsm_ld_magic    equ     FSMSCR + 20     ; module call, like RHIOBUF)
+fsm_ld_cap      equ     FSMSCR + 22
+fsm_save_name   equ     FSMSCR + 24
         ENDIF
 
 ; ---------------------------------------------------------------

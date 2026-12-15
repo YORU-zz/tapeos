@@ -63,10 +63,16 @@
 ; Layer state (set by fs_begin / dir_init):
 ;   fs_drv   drive the layer works on (= cur_drv, or 0 for
 ;            the kanji FD path)
-;   fs_mode  0 = legacy (append), 1 = FS1, 2 = FS1 read-only
-;            (descriptor flag set but index guards failed),
-;            3 = FS1 ver.1 (spec 3.7.2, X1 only; other
-;            targets treat a ver.1 volume as mode 2)
+;   fs_mode  0 = legacy (append), 1 = FS1 ver.0, 2 = read-only
+;            (descriptor flag set but guards failed, or a
+;            claimed FSMOD volume that is broken / whose
+;            module is absent), >= 3 = FSMOD module format
+;            (spec 3.7.3, X1 only; 3 = FS1 ver.1, 4 = test
+;            format; other targets treat such a volume as
+;            mode 2). ver.0/legacy stay resident in the
+;            nucleus: loading a module itself needs a file
+;            layer (bootstrap), so they are the fallback
+;            every module load stands on (spec 3.7.3).
 ;   fs_nblk  directory blocks (1 / 8)
 ;   fs_dstart first data unit; fs_cap = total units;
 ;   fs_idxrec index sector position (0 = none)
@@ -297,7 +303,22 @@ fs_begin2:
         ld      a, (fs_drv)
         ld      hl, DIRBUF
         call    C_MINFO
+        IF      DEFINED TARGET_X1
+        jr      nc, fs_setup
+        ; No TOSD descriptor: a registered foreign format
+        ; may still claim the volume through its module
+        ; probe (spec 3.7.3). While a module load is in
+        ; progress this is skipped (the loader stands on
+        ; the resident ver.0/legacy layer; recursion guard).
+        ld      a, (fsm_loading)
+        or      a
+        scf
+        ret     nz
+        ld      a, 1                    ; foreign gate
+        jp      fsm_probe
+        ELSE
         ret     c
+        ENDIF
 ; fs_setup: DIRBUF holds the effective header (MINFO output)
 fs_setup:
         ld      hl, (DIRBUF + 8)
@@ -328,27 +349,23 @@ fss_nb:
         ld      a, 1                    ; legacy: read as 1 block
         ld      (fs_nblk), a
 fss_nb_ok:
+        IF      DEFINED TARGET_X1
+        ; Descriptor-claim gate of the FSMOD registry
+        ; (spec 3.7.3): a row whose claim mask/value/gen
+        ; match this descriptor gets its module probe
+        ; called. Claimed -> fs_mode >= 3 (set there);
+        ; broken claim -> read-only, never legacy; no
+        ; claim -> the resident ver.0/legacy path below.
+        xor     a                       ; descriptor gate
+        call    fsm_probe
+        ret     nc
+        or      a
+        jr      nz, fss_ro              ; broken claim
+        ELSE
         ld      a, (DIRBUF + 14)
         and     3
         cp      3
-        jr      nz, fss_old
-        ; FS1 ver.1 candidate (descriptor bit0 + bit1): the
-        ; generation must be 3 and the TOS1 superblock /
-        ; TOSG index must validate (fs2_detect, shellsvc.inc);
-        ; anything else is read-only, never legacy.
-        ld      a, (DIRBUF + 4)
-        cp      3
-        jr      nz, fss_ro
-        IF      DEFINED TARGET_X1
-        call    fs2_detect
-        jr      c, fss_ro
-        ld      a, 3
-        ld      (fs_mode), a
-        ld      a, 1
-        ld      (fs_nblk), a            ; old directory view: the
-        ret                             ; descriptor block only
-        ELSE
-        jr      fss_ro                  ; no ver.1 layer here
+        jr      z, fss_ro               ; no module layer here
         ENDIF
 fss_old:
         ld      a, (DIRBUF + 14)
@@ -684,10 +701,10 @@ find_entry:
         IF      DEFINED TARGET_X1
         ld      a, (fs_mode)
         cp      3
-        jr      nz, fe_old
-        ld      a, (fs2_loading)
+        jr      c, fe_old
+        ld      a, (fsm_loading)
         or      a
-        jp      z, fs2_compat_find_entry ; ver.1 root (3.7.2)
+        jp      z, fsm_compat_find_entry ; module root (3.7.3)
 fe_old:
         ENDIF
         xor     a
@@ -834,7 +851,7 @@ fw_have0:
         IF      DEFINED TARGET_X1
         ld      a, (fs_mode)
         cp      3
-        jp      z, fs2_compat_fw        ; ver.1 root (3.7.2)
+        jp      nc, fsm_compat_fw       ; module root (3.7.3)
         ENDIF
         call    find_entry
         jr      nc, fw_found
@@ -1158,9 +1175,10 @@ fw_wlp:
 ; fw_commit_core: SVC_FS_COMMIT (see the section header).
 fw_commit_core:
         IF      DEFINED TARGET_X1
-        ld      a, (FS2PB + 43)         ; ver.1 ALLOC pending?
-        cp      '2'
-        jp      z, fs2_compat_commit
+        ld      hl, (fsm_pend)          ; module ALLOC pending?
+        ld      a, h
+        or      l
+        jp      nz, fsm_compat_commit
         ENDIF
         ld      hl, (fw_len)            ; used sectors
         ld      a, h
@@ -1257,7 +1275,7 @@ fw_fillentry2:
         ld      hl, NAMEBUF
         ld      de, (fw_entry)
         IF      DEFINED TARGET_X1
-        call    fs2_copy10
+        call    fsm_copy10
         ELSE
         ld      bc, 10
         ldir
@@ -1329,10 +1347,10 @@ fr_load_byname:
         IF      DEFINED TARGET_X1
         ld      a, (fs_mode)
         cp      3
-        jr      nz, fr_old
-        ld      a, (fs2_loading)
+        jr      c, fr_old
+        ld      a, (fsm_loading)
         or      a
-        jp      z, fs2_compat_load_entry ; ver.1 root (3.7.2)
+        jp      z, fsm_compat_load_entry ; module root (3.7.3)
 fr_old:
         ENDIF
         call    find_entry
