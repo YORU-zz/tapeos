@@ -195,6 +195,20 @@ PYEOF
 "$PASMO" src/date.z80 build/date.bin build/date.lst
 "$PASMO" src/time.z80 build/time.bin build/time.lst
 "$PASMO" src/cal.z80 build/cal.bin build/cal.lst
+# DIFF / PATCH (user request 2026-12-14): unified diff
+# create/apply sharing src/diffpatch.inc; binaries
+# below the DIRBUF seat at 0x6800 (cap 0x2800). The
+# UNI pair has no room, so they ship on shell.d88 /
+# fd.d88 only.
+"$PASMO" src/diff.z80 build/diff.bin build/diff.lst
+"$PASMO" src/patch.z80 build/patch.bin build/patch.lst
+python3 - <<'PYEOF'
+import os
+for n in ("diff", "patch"):
+    sz = os.path.getsize(f"build/{n}.bin")
+    assert sz <= 0x2800, f"{n}.bin too big: {sz}"
+    print(f"{n}.bin: {sz} bytes (cap 10240) PASS")
+PYEOF
 "$PASMO" src/fcopy.z80 build/fcopy.bin build/fcopy.lst
 "$PASMO" src/fnew.z80 build/fnew.bin build/fnew.lst
 "$PASMO" src/mktosd.z80 build/mktosd.bin build/mktosd.lst
@@ -608,6 +622,8 @@ tools/putfiles build/shell.d88 --fs1 \
     build/date.bin DATE 0x4000 \
     build/time.bin TIME 0x4000 \
     build/cal.bin CAL 0x4000 \
+    build/diff.bin DIFF 0x4000 \
+    build/patch.bin PATCH 0x4000 \
     src/PAGE.TXT PAGE.TXT 0
 tools/mkd88 build/bootstub.bin build/fd.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/fd.d88 --fs1 \
@@ -633,6 +649,8 @@ tools/putfiles build/fd.d88 --fs1 \
     build/date.bin DATE 0x4000 \
     build/time.bin TIME 0x4000 \
     build/cal.bin CAL 0x4000 \
+    build/diff.bin DIFF 0x4000 \
+    build/patch.bin PATCH 0x4000 \
     build/argtest.bin ARGTEST 0x4000
 tools/mkd88 build/bootstub.bin build/mced.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/mced.d88 --fs1 \

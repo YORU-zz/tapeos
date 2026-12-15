@@ -53,6 +53,7 @@
 | [rebuild.md](rebuild.md) | REBUILD：空き目次の再構築 |
 | [dir.md](dir.md) | DIR：TOSD ディスクの一覧 |
 | [datetime.md](datetime.md) | DATE／TIME／CAL：日時・カレンダー |
+| [diffpatch.md](diffpatch.md) | DIFF／PATCH：差分作成と適用（unified diff） |
 | [fdir.md](fdir.md) | FDIR：外来形式ディスクの一覧 |
 | [fcopy.md](fcopy.md) | FCOPY：外来形式⇔TOSD のファイル複写 |
 | [fnew.md](fnew.md) | FNEW：外来ディスクの新規フォーマット |

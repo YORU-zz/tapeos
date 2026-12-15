@@ -184,6 +184,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 | REBUILD | 空き目次の再構築 | fd.d88 | [programs/rebuild.md](programs/rebuild.md) |
 | DIR | TOSD ディスクの一覧（ドライブ・パターン指定可） | shell.d88、fd.d88 | [programs/dir.md](programs/dir.md) |
 | DATE／TIME／CAL | 日時・時刻・カレンダー表示（RTC、X1専用） | shell.d88、fd.d88、uni.d88 | [programs/datetime.md](programs/datetime.md) |
+| DIFF／PATCH | unified diff の作成と適用（GNU diff/patch と相互運用） | shell.d88、fd.d88 | [programs/diffpatch.md](programs/diffpatch.md) |
 | FDIR | 外来形式ディスクの一覧（FAT／CP/M／Hu-BASIC） | fd.d88 | [programs/fdir.md](programs/fdir.md) |
 | FCOPY | 外来形式⇔TOSD のファイル複写 | fd.d88 | [programs/fcopy.md](programs/fcopy.md) |
 | FNEW | 外来ディスクの新規フォーマット（CP/M／FAT12） | fd.d88 | [programs/fnew.md](programs/fnew.md) |
@@ -230,6 +231,11 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 
 - スクリプトから使える日時コマンドです。DATE は `2026-12-15 TUE 14:06:06`、TIME は `14:06:06`、CAL は月カレンダー（今日に `*`）を表示します。CAL は `g 4000 [MM [YYYY]|YYYY]` で任意の月・年も出せます。時計の源は IOCS RTGET 席（X1 のサブ CPU RTC）で、RTC の無い機種では `NO RTC` と表示して終了コード 1 で終わります（CAL の年月明示は RTC 不要）。バナーは `-v` のときだけ、`-V` はバナーのみです。標準シェルの `C` コマンドのスクリプト形式に当たります。
 - 詳細：[programs/datetime.md](programs/datetime.md)
+
+### DIFF／PATCH：差分作成と適用
+
+- DIFF は `g 4000 [-v] [-u] [0|1] OLD NEW [-o OUT]` で unified diff を画面（`-o` でファイル）へ出します。PATCH は `g 4000 [-v] [0|1] FILE PATCHFILE [-o OUT]` で適用し、既定は上書きです。GNU diff のパッチを適用でき、DIFF の出力は GNU patch で適用できます。文脈・削除行は全照合し、合わなければ何も書かずに `PATCH FAILED` で終わります（fuzz／オフセット探索なし、複数ファイル分は拒否）。引数形式ではバナーを出さず（`-v` でバナーと結果、`-V` はバナーのみ）、引数なしは対話形式です。終了コードは DIFF が 0＝同一／1＝差異／2＝エラー、PATCH が 0＝適用／1＝適用失敗／2＝エラーです。入力は各 8,192 バイト・512 行までです。
+- 詳細：[programs/diffpatch.md](programs/diffpatch.md)
 
 ### FCOPY：外来形式⇔TOSD のファイル複写
 

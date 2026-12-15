@@ -1,0 +1,6 @@
+; patch.z80 - PATCH: apply a unified diff to FILE.
+; See diffpatch.inc for the shared body and rules.
+; Run: R PATCH, then G 4000 [-v] [0|1] FILE PATCHFILE [-o OUT]
+DP_MODE         equ     1
+
+        include "src/diffpatch.inc"

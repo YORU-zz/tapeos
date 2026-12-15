@@ -1,0 +1,6 @@
+; diff.z80 - DIFF: unified diff of OLD and NEW.
+; See diffpatch.inc for the shared body and rules.
+; Run: R DIFF, then G 4000 [-v] [-u] [0|1] OLD NEW [-o OUT]
+DP_MODE         equ     0
+
+        include "src/diffpatch.inc"
