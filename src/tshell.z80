@@ -1,0 +1,1048 @@
+; tshell.z80 - TSHELL: tiny shell for stock X1.
+; User request 2026-12-14: TSCMSH grew into a full
+; Scheme shell; this is the small one - a plain command
+; line only, no EMM, no Scheme. It relocates to the
+; resident seat 0xD600 (see tshellboot.z80) so child
+; programs can load at 0x4000 and return here.
+;
+; Seat limit: children that overwrite 0xD600-0xDDFF
+; (EPOOL-seat users such as SCED/KSCED/MCED, or a very
+; deep stack) break the return; that is the documented
+; shrink behaviour of the small shell. TSCMSH remains
+; the shell for those.
+;
+; Language (TSCMSH command-line subset):
+;   cmd args...        external program (current drive)
+;   ;  &&  ||          sequencing by exit code
+;   echo TEXT          set [VAR value]   VAR=value
+;   drv [0|1]          exit [n]          help
+;   $VAR  $?           expansion anywhere in the line
+;   # comment          (script lines)
+; Exit codes follow spec 1.6 (ARGBUF+63); not found = 127.
+; Argument form (82): `g 4000 SCRIPT` runs the script
+; file to completion with no interactive input;
+; `g 4000 -V` prints the banner only.
+
+        org     0d600h
+
+IOCS    equ     0e400h
+C_KEYIN equ     IOCS + 3 * 1
+C_CONOUT equ    IOCS + 3 * 2
+C_PRTMSG equ    IOCS + 3 * 3
+C_CRLF  equ     IOCS + 3 * 4
+C_GETLIN equ    IOCS + 3 * 5
+C_DREAD equ     IOCS + 3 * 15
+C_RREAD equ     IOCS + 3 * 24
+C_ARGADR equ    IOCS + 3 * 32
+NAMEBUF equ     0e358h
+CUR_DRV equ     0e904h          ; shared cell cur_drv
+SEATEND equ     0de00h
+
+; ---------------------------------------------------------------
+main:
+        call    C_ARGADR
+        ld      (argbuf), hl
+        ld      a, (hl)                 ; argc
+        or      a
+        jp      z, interactive
+        ; argv[0]
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl                  ; hl = argv0
+        ld      a, (hl)
+        cp      '-'
+        jp      nz, script_mode
+        inc     hl
+        ld      a, (hl)
+        cp      'V'
+        jp      z, banner_only
+        cp      'h'
+        jp      z, help_only
+        jp      banner_only
+banner_only:
+        ld      hl, msg_banner
+        call    C_PRTMSG
+        call    C_CRLF
+        ret
+help_only:
+        ld      hl, msg_banner
+        call    C_PRTMSG
+        call    C_CRLF
+        ld      hl, msg_help
+        call    C_PRTMSG
+        ret
+
+script_mode:
+        ; hl = script name; load into scriptbuf (cap 160)
+        call    set_namebuf
+        jp      c, no_exec
+        ld      hl, scriptbuf
+        ld      bc, 160
+        call    load_file               ; -> hl = size
+        jp      c, no_exec
+        ld      de, scriptbuf
+        add     hl, de
+        ld      (hl), 0                 ; NUL terminate
+        ld      hl, scriptbuf
+        ld      (script_ptr), hl
+script_loop:
+        ld      hl, (script_ptr)
+        ld      a, (hl)
+        or      a
+        jp      z, finish
+        ; copy one line to linebuf
+        ld      de, linebuf
+        ld      b, 71
+sl_copy:
+        ld      a, (hl)
+        or      a
+        jr      z, sl_eol
+        cp      10
+        jr      z, sl_eol
+        cp      13
+        jr      z, sl_skip
+        ld      (de), a
+        inc     de
+        dec     b
+        jr      z, sl_full
+sl_skip:
+        inc     hl
+        jr      sl_copy
+sl_full:                                ; skip to EOL
+        ld      a, (hl)
+        or      a
+        jr      z, sl_eol
+        cp      10
+        jr      z, sl_eol
+        inc     hl
+        jr      sl_full
+sl_eol:
+        xor     a
+        ld      (de), a
+        ld      a, (hl)
+        or      a
+        jr      z, sl_last
+        inc     hl                      ; past LF
+sl_last:
+        ld      (script_ptr), hl
+        ld      hl, linebuf
+        call    exec_line
+        ld      a, (exit_flag)
+        or      a
+        jr      nz, finish
+        jr      script_loop
+finish:
+        ld      a, (last_code)
+        call    set_exit_cell
+        ret
+no_exec:
+        ld      hl, msg_noexec
+        call    C_PRTMSG
+        call    C_CRLF
+        ld      a, 127
+        call    set_exit_cell
+        ret
+
+interactive:
+        ld      hl, msg_banner
+        call    C_PRTMSG
+        call    C_CRLF
+iloop:
+        ld      hl, msg_prompt
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 71
+        call    C_GETLIN
+        call    C_CRLF
+        ld      hl, linebuf
+        call    exec_line
+        ld      a, (exit_flag)
+        or      a
+        jr      z, iloop
+        jp      finish
+
+set_exit_cell:
+        push    af
+        call    C_ARGADR
+        ld      de, 63
+        add     hl, de
+        pop     af
+        ld      (hl), a
+        ret
+
+; ---------------------------------------------------------------
+; exec_line: hl = line. Splits on ; && || and runs each
+; segment subject to the previous exit code.
+exec_line:
+        ld      (seg_ptr), hl
+        xor     a
+        ld      (seg_cond), a           ; 0 always,1 if ok,2 if ng
+el_loop:
+        ; find segment end, note separator kind
+        ld      hl, (seg_ptr)
+        ld      (seg_start), hl
+el_scan:
+        ld      a, (hl)
+        or      a
+        jr      z, el_last
+        cp      ';'
+        jr      z, el_semi
+        cp      '&'
+        jr      z, el_amp
+        cp      '|'
+        jr      z, el_bar
+        inc     hl
+        jr      el_scan
+el_amp:
+        inc     hl
+        ld      a, (hl)
+        cp      '&'
+        jr      nz, el_scan              ; single & is text
+        dec     hl
+        ld      a, 1
+        jr      el_cut
+el_bar:
+        inc     hl
+        ld      a, (hl)
+        cp      '|'
+        jr      nz, el_scan
+        dec     hl
+        ld      a, 2
+        jr      el_cut
+el_semi:
+        xor     a
+el_cut:
+        ld      (seg_next_cond), a
+        ld      (hl), 0                 ; terminate segment
+        inc     hl
+        ld      a, (seg_next_cond)
+        or      a
+        jr      z, el_ptr
+        inc     hl                      ; second & or |
+el_ptr:
+        ld      (seg_ptr), hl
+        call    run_segment
+        ld      a, (seg_next_cond)
+        ld      (seg_cond), a
+        ld      a, (exit_flag)
+        or      a
+        ret     nz
+        jr      el_loop
+el_last:
+        ; fall through: run final segment
+run_segment:
+        ld      a, (seg_cond)
+        cp      1
+        jr      z, rs_ifok
+        cp      2
+        jr      z, rs_ifng
+        jr      rs_go
+rs_ifok:
+        ld      a, (last_code)
+        or      a
+        ret     nz
+        jr      rs_go
+rs_ifng:
+        ld      a, (last_code)
+        or      a
+        ret     z
+rs_go:
+        ld      hl, (seg_start)
+        call    skip_sp
+        ld      a, (hl)
+        or      a
+        ret     z
+        cp      '#'
+        ret     z
+        ; expand $VAR / $? into expbuf
+        ld      de, expbuf
+        call    expand
+        ld      hl, expbuf
+        call    skip_sp
+        ld      (cmd_ptr), hl
+        ; first token end -> tok_end, rest -> arg_ptr
+        call    token_end
+        ld      (tok_end), hl
+        call    skip_sp
+        ld      (arg_ptr), hl
+        ; VAR=value ?
+        ld      hl, (cmd_ptr)
+        call    find_eq                 ; carry = has = in token
+        jp      c, do_assign
+        ; builtins
+        ld      hl, cmd_echo
+        call    tok_eq
+        jp      z, do_echo
+        ld      hl, cmd_set
+        call    tok_eq
+        jp      z, do_set
+        ld      hl, cmd_exit
+        call    tok_eq
+        jp      z, do_exit
+        ld      hl, cmd_help
+        call    tok_eq
+        jp      z, do_help
+        ld      hl, cmd_drv
+        call    tok_eq
+        jp      z, do_drv
+        ld      hl, cmd_true
+        call    tok_eq
+        jp      z, do_true
+        ld      hl, cmd_false
+        call    tok_eq
+        jp      z, do_false
+        jp      do_external
+
+; skip_sp: hl -> first non-space
+skip_sp:
+        ld      a, (hl)
+        cp      ' '
+        ret     nz
+        inc     hl
+        jr      skip_sp
+
+; token_end: hl = token start -> hl = end (space or NUL)
+token_end:
+        ld      a, (hl)
+        or      a
+        ret     z
+        cp      ' '
+        ret     z
+        inc     hl
+        jr      token_end
+
+; tok_eq: hl = literal (lowercase); compare with the
+; command token case-insensitively. Z = equal.
+tok_eq:
+        ld      de, (cmd_ptr)
+te_loop:
+        ld      a, (hl)
+        or      a
+        jr      z, te_end
+        ld      b, a
+        ld      a, (de)
+        call    lower
+        cp      b
+        ret     nz
+        inc     hl
+        inc     de
+        jr      te_loop
+te_end:
+        ld      a, (de)
+        or      a
+        ret     z
+        cp      ' '
+        ret
+lower:
+        cp      'A'
+        ret     c
+        cp      'Z' + 1
+        ret     nc
+        add     a, 32
+        ret
+upper:
+        cp      'a'
+        ret     c
+        cp      'z' + 1
+        ret     nc
+        sub     32
+        ret
+
+; find_eq: hl = token; carry set if '=' inside token,
+; hl = position of '='.
+find_eq:
+        ld      a, (hl)
+        or      a
+        jr      z, fe_no
+        cp      ' '
+        jr      z, fe_no
+        cp      '='
+        jr      z, fe_yes
+        inc     hl
+        jr      find_eq
+fe_yes:
+        scf
+        ret
+fe_no:
+        or      a
+        ret
+
+; expand: hl = src, de = dst (expbuf). $NAME / $? -> value.
+expand:
+        ld      a, (hl)
+        or      a
+        jr      z, ex_done
+        cp      '$'
+        jr      nz, ex_copy
+        inc     hl
+        ld      a, (hl)
+        cp      '?'
+        jr      z, ex_code
+        ; name: [A-Za-z0-9_]+ into namebuf2
+        push    de
+        ld      de, namebuf2
+        ld      b, 8
+ex_name:
+        ld      a, (hl)
+        call    is_namech
+        jr      c, ex_named
+        ld      (de), a
+        inc     de
+        inc     hl
+        dec     b
+        jr      nz, ex_name
+ex_named:
+        xor     a
+        ld      (de), a
+        pop     de
+        push    hl
+        push    de
+        ld      hl, namebuf2
+        call    env_get                 ; hl = value or 0
+        pop     de
+        ld      a, h
+        or      l
+        jr      z, ex_noval
+ex_val:
+        ld      a, (hl)
+        or      a
+        jr      z, ex_noval
+        ld      (de), a
+        inc     de
+        inc     hl
+        jr      ex_val
+ex_noval:
+        pop     hl
+        jr      expand
+ex_code:
+        inc     hl
+        push    hl
+        ld      a, (last_code)
+        call    put_dec                 ; de advanced
+        pop     hl
+        jr      expand
+ex_copy:
+        ld      (de), a
+        inc     de
+        inc     hl
+        jr      expand
+ex_done:
+        xor     a
+        ld      (de), a
+        ret
+is_namech:                              ; carry = not name char
+        cp      '_'
+        jr      z, inc_ok
+        cp      '0'
+        jr      c, inc_no
+        cp      '9' + 1
+        jr      c, inc_ok
+        cp      'A'
+        jr      c, inc_no
+        cp      'Z' + 1
+        jr      c, inc_ok
+        cp      'a'
+        jr      c, inc_no
+        cp      'z' + 1
+        jr      c, inc_ok
+inc_no:
+        scf
+        ret
+inc_ok:
+        or      a
+        ret
+
+; put_dec: a = value, de = dst -> decimal text, de advanced
+put_dec:
+        ld      b, 0                    ; hundreds flag
+        cp      100
+        jr      c, pd_tens
+        sub     100
+        push    af
+        ld      a, '1'
+        ld      (de), a
+        inc     de
+        pop     af
+        ld      b, 1
+pd_tens:
+        ld      c, '0'
+pd_tloop:
+        cp      10
+        jr      c, pd_ones
+        sub     10
+        inc     c
+        jr      pd_tloop
+pd_ones:
+        push    af
+        ld      a, c
+        cp      '0'
+        jr      nz, pd_putt
+        ld      a, b
+        or      a
+        jr      z, pd_skip
+        ld      a, '0'
+pd_putt:
+        ld      (de), a
+        inc     de
+pd_skip:
+        pop     af
+        add     a, '0'
+        ld      (de), a
+        inc     de
+        ret
+
+; ---------------------------------------------------------------
+; env: 4 slots x 24 bytes (name 8 NUL-term, value 16)
+env_get:                                ; hl = name -> hl = val/0
+        ld      de, envtab
+        ld      b, 4
+eg_loop:
+        push    bc
+        push    de
+        push    hl
+        call    str_eq                  ; hl vs de, Z = equal
+        pop     hl
+        pop     de
+        pop     bc
+        jr      z, eg_hit
+        push    hl
+        ld      hl, 24
+        add     hl, de
+        ex      de, hl
+        pop     hl
+        djnz    eg_loop
+        ld      hl, 0
+        ret
+eg_hit:
+        ex      de, hl
+        ld      de, 8
+        add     hl, de
+        ret
+str_eq:
+        ld      a, (de)
+        cp      (hl)
+        ret     nz
+        or      a
+        ret     z
+        inc     hl
+        inc     de
+        jr      str_eq
+
+; env_set: hl = name, de = value
+env_set:
+        ld      (es_name), hl
+        ld      (es_val), de
+        call    env_get
+        ld      a, h
+        or      l
+        jr      nz, es_copyval
+        ; find empty slot
+        ld      hl, envtab
+        ld      b, 4
+es_find:
+        ld      a, (hl)
+        or      a
+        jr      z, es_slot
+        push    bc
+        ld      bc, 24
+        add     hl, bc
+        pop     bc
+        djnz    es_find
+        ret                             ; full: silently drop
+es_slot:
+        push    hl
+        ex      de, hl                  ; de = slot
+        ld      hl, (es_name)
+        ld      b, 7
+        call    copy_n                  ; name, NUL-term
+        pop     hl
+        ld      de, 8
+        add     hl, de                  ; hl = value area
+es_copyval:
+        ex      de, hl
+        ld      hl, (es_val)
+        ld      b, 15
+        jp      copy_n
+; copy_n: hl = src, de = dst, b = max chars; NUL-term.
+; Stops at space or NUL in src.
+copy_n:
+        ld      a, (hl)
+        or      a
+        jr      z, cn_done
+        cp      ' '
+        jr      z, cn_done
+        ld      (de), a
+        inc     hl
+        inc     de
+        dec     b
+        jr      nz, copy_n
+cn_done:
+        xor     a
+        ld      (de), a
+        ret
+; copy_all: like copy_n but spaces kept (echo/set value)
+copy_all:
+        ld      a, (hl)
+        or      a
+        jr      z, cn_done
+        ld      (de), a
+        inc     hl
+        inc     de
+        dec     b
+        jr      nz, copy_all
+        jr      cn_done
+
+; ---------------------------------------------------------------
+do_echo:
+        ld      hl, (arg_ptr)
+        call    C_PRTMSG
+        call    C_CRLF
+        xor     a
+        ld      (last_code), a
+        ret
+do_true:
+        xor     a
+        ld      (last_code), a
+        ret
+do_false:
+        ld      a, 1
+        ld      (last_code), a
+        ret
+do_help:
+        ld      hl, msg_help
+        call    C_PRTMSG
+        xor     a
+        ld      (last_code), a
+        ret
+do_drv:
+        ld      hl, (arg_ptr)
+        ld      a, (hl)
+        or      a
+        jr      z, drv_show
+        sub     '0'
+        cp      2
+        jr      nc, drv_bad
+        ld      (CUR_DRV), a
+        xor     a
+        ld      (last_code), a
+        ret
+drv_show:
+        ld      a, (CUR_DRV)
+        add     a, '0'
+        call    C_CONOUT
+        call    C_CRLF
+        xor     a
+        ld      (last_code), a
+        ret
+drv_bad:
+        ld      a, 1
+        ld      (last_code), a
+        ret
+do_exit:
+        ld      hl, (arg_ptr)
+        call    parse_dec               ; a = value (0 if none)
+        ld      (last_code), a
+        ld      a, 1
+        ld      (exit_flag), a
+        ret
+parse_dec:
+        ld      b, 0
+pd_loop:
+        ld      a, (hl)
+        cp      '0'
+        jr      c, pd_done
+        cp      '9' + 1
+        jr      nc, pd_done
+        sub     '0'
+        ld      c, a
+        ld      a, b
+        add     a, a
+        add     a, a
+        add     a, b
+        add     a, a                    ; b * 10
+        add     a, c
+        ld      b, a
+        inc     hl
+        jr      pd_loop
+pd_done:
+        ld      a, b
+        ret
+do_assign:
+        ; hl = '=' position; name = cmd_ptr..hl, val = hl+1
+        ld      (hl), 0
+        inc     hl
+        ld      de, valbuf
+        ld      b, 15
+        push    hl
+        call    copy_all
+        pop     hl
+        ld      hl, (cmd_ptr)
+        ld      de, valbuf
+        call    env_set
+        xor     a
+        ld      (last_code), a
+        ret
+do_set:
+        ld      hl, (arg_ptr)
+        ld      a, (hl)
+        or      a
+        jr      z, set_list
+        ; set VAR value...
+        ld      (cmd_ptr), hl
+        call    token_end
+        ld      a, (hl)
+        or      a
+        jr      z, set_noval
+        ld      (hl), 0
+        inc     hl
+        call    skip_sp
+set_noval:
+        ld      de, valbuf
+        ld      b, 15
+        call    copy_all
+        ld      hl, (cmd_ptr)
+        ld      de, valbuf
+        call    env_set
+        xor     a
+        ld      (last_code), a
+        ret
+set_list:
+        ld      hl, envtab
+        ld      b, 4
+sl_loop:
+        ld      a, (hl)
+        or      a
+        jr      z, sl_next
+        push    bc
+        push    hl
+        call    C_PRTMSG
+        ld      a, '='
+        call    C_CONOUT
+        pop     hl
+        push    hl
+        ld      de, 8
+        add     hl, de
+        call    C_PRTMSG
+        call    C_CRLF
+        pop     hl
+        pop     bc
+sl_next:
+        push    bc
+        ld      bc, 24
+        add     hl, bc
+        pop     bc
+        djnz    sl_loop
+        xor     a
+        ld      (last_code), a
+        ret
+
+; ---------------------------------------------------------------
+do_external:
+        ld      hl, (cmd_ptr)
+        call    set_namebuf
+        jr      c, ext_no
+        ld      hl, 04000h              ; load target checked
+        ld      bc, SEATEND - 04000h    ; against seat below
+        call    load_prog               ; -> hl = load addr
+        jr      c, ext_no
+        ld      (child_addr), hl
+        ; build ARGBUF from arg_ptr text
+        ld      hl, (arg_ptr)
+        call    build_argbuf
+        ld      hl, (child_addr)
+        call    call_hl
+        ; exit code from ARGBUF+63
+        call    C_ARGADR
+        ld      de, 63
+        add     hl, de
+        ld      a, (hl)
+        ld      (last_code), a
+        ret
+ext_no:
+        ld      hl, msg_noexec
+        call    C_PRTMSG
+        call    C_CRLF
+        ld      a, 127
+        ld      (last_code), a
+        ret
+call_hl:
+        jp      (hl)
+
+; set_namebuf: hl = name text -> NAMEBUF (10, space pad,
+; uppercased). Carry = bad (empty / too long).
+set_namebuf:
+        ld      de, NAMEBUF
+        ld      b, 10
+sn_loop:
+        ld      a, (hl)
+        or      a
+        jr      z, sn_pad
+        cp      ' '
+        jr      z, sn_pad
+        call    upper
+        ld      (de), a
+        inc     hl
+        inc     de
+        dec     b
+        jr      nz, sn_loop
+        ; 11th char must be terminator
+        ld      a, (hl)
+        or      a
+        jr      z, sn_ok
+        cp      ' '
+        jr      z, sn_ok
+        scf
+        ret
+sn_pad:
+        ld      a, b
+        cp      10
+        jr      z, sn_bad               ; empty name
+sn_padloop:
+        ld      a, ' '
+        ld      (de), a
+        inc     de
+        dec     b
+        jr      nz, sn_padloop
+sn_ok:
+        or      a
+        ret
+sn_bad:
+        scf
+        ret
+
+; load_prog: NAMEBUF set. Finds the file, validates the
+; recorded load address (0x4000..seat), reads it there.
+; -> hl = load address, carry = failure.
+load_prog:
+        call    find_file               ; de=start bc=size hl=load
+        ret     c
+        ld      a, h
+        cp      040h
+        jr      c, lp_bad
+        push    hl
+        add     hl, bc
+        jr      c, lp_badpop
+        ld      a, h
+        cp      SEATEND / 256
+        jr      nc, lp_badpop
+        pop     hl
+        push    hl
+        call    read_sectors            ; de=start bc=size hl=dst
+        pop     hl
+        ret
+lp_badpop:
+        pop     hl
+lp_bad:
+        scf
+        ret
+
+; load_file: hl = dst, bc = cap. NAMEBUF set.
+; -> hl = actual size, carry = failure / too big.
+load_file:
+        ld      (lf_dst), hl
+        ld      (lf_cap), bc
+        call    find_file
+        ret     c
+        push    de
+        ld      hl, (lf_cap)
+        or      a
+        sbc     hl, bc
+        pop     de
+        jr      c, lp_bad               ; size > cap
+        push    bc
+        ld      hl, (lf_dst)
+        call    read_sectors
+        pop     hl                      ; hl = size
+        ret
+
+; find_file: FS_BEGIN + FS_FIND via RST 08H numbers.
+; -> de = start record, bc = size, hl = load address.
+find_file:
+        rst     008h
+        db      042h                    ; SYS_FS_BEGIN
+        ret     c
+        rst     008h
+        db      047h                    ; SYS_FS_FIND
+        ret     c
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)
+        inc     hl
+        push    bc
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)
+        ld      h, b
+        ld      l, c
+        pop     bc
+        or      a
+        ret
+
+; read_sectors: de = start, bc = size, hl = dst.
+; Carry = read error.
+read_sectors:
+        ld      a, b
+        or      c
+        ret     z
+        ld      (rs_rec), de
+        ld      (rs_dst), hl
+        ; sectors = (size + 255) / 256 = high byte of size+255
+        ld      hl, 255
+        add     hl, bc
+        ld      a, h
+        ld      (rs_sec), a
+rs_loop:
+        ld      a, (rs_sec)
+        or      a
+        jr      z, rs_ok
+        dec     a
+        ld      (rs_sec), a
+        ld      hl, (rs_dst)
+        ld      de, (rs_rec)
+        ld      a, (CUR_DRV)
+        or      a
+        jr      nz, rs_ram
+        call    C_DREAD
+        jr      rs_chk
+rs_ram:
+        call    C_RREAD
+rs_chk:
+        ret     c
+        ld      hl, (rs_dst)
+        ld      de, 256
+        add     hl, de
+        ld      (rs_dst), hl
+        ld      hl, (rs_rec)
+        inc     hl
+        ld      (rs_rec), hl
+        jr      rs_loop
+rs_ok:
+        or      a
+        ret
+
+; build_argbuf: hl = args text. Spec 1.6 format, max 8
+; tokens, exit-code cell cleared.
+build_argbuf:
+        ld      (ba_src), hl
+        call    C_ARGADR
+        ld      (argbuf), hl
+        ld      b, 44
+        xor     a
+ba_clear:
+        ld      (hl), a
+        inc     hl
+        djnz    ba_clear
+        ld      hl, (argbuf)
+        ld      de, 17
+        add     hl, de
+        ld      (ba_dst), hl
+        xor     a
+        ld      (ba_argc), a
+ba_tok:
+        ld      hl, (ba_src)
+        call    skip_sp
+        ld      a, (hl)
+        or      a
+        jr      z, ba_done
+        ld      a, (ba_argc)
+        cp      8
+        jr      nc, ba_done
+        ld      (ba_src), hl
+        ; argv[argc] = dst
+        ld      hl, (argbuf)
+        inc     hl
+        ld      a, (ba_argc)
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      de, (ba_dst)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ; copy token
+        ld      hl, (ba_src)
+        ld      de, (ba_dst)
+ba_copy:
+        ld      a, (hl)
+        or      a
+        jr      z, ba_tokend
+        cp      ' '
+        jr      z, ba_tokend
+        ld      (de), a
+        inc     hl
+        inc     de
+        jr      ba_copy
+ba_tokend:
+        xor     a
+        ld      (de), a
+        inc     de
+        ld      (ba_dst), de
+        ld      (ba_src), hl
+        ld      hl, ba_argc
+        inc     (hl)
+        jr      ba_tok
+ba_done:
+        ld      hl, (argbuf)
+        ld      a, (ba_argc)
+        ld      (hl), a
+        ret
+
+; ---------------------------------------------------------------
+msg_banner:
+        db      "TSHELL 1.0", 0
+msg_prompt:
+        db      "ts> ", 0
+msg_noexec:
+        db      "NO EXEC NAME", 0
+msg_help:
+        db      "echo set VAR=v drv exit help true false", 13, 10
+        db      "cmd args ; && || $VAR $?", 13, 10, 0
+cmd_echo:       db "echo", 0
+cmd_set:        db "set", 0
+cmd_exit:       db "exit", 0
+cmd_help:       db "help", 0
+cmd_drv:        db "drv", 0
+cmd_true:       db "true", 0
+cmd_false:       db "false", 0
+
+argbuf:         dw 0
+seg_ptr:        dw 0
+seg_start:      dw 0
+cmd_ptr:        dw 0
+tok_end:        dw 0
+arg_ptr:        dw 0
+script_ptr:     dw 0
+child_addr:     dw 0
+es_name:        dw 0
+es_val:         dw 0
+lf_dst:         dw 0
+lf_cap:         dw 0
+rs_rec:         dw 0
+rs_dst:         dw 0
+ba_src:         dw 0
+ba_dst:         dw 0
+seg_cond:       db 0
+seg_next_cond:  db 0
+last_code:      db 0
+exit_flag:      db 0
+ba_argc:        db 0
+rs_sec:         db 0
+namebuf2:       ds 9
+valbuf:         ds 16
+linebuf:        ds 72
+expbuf:         ds 80
+envtab:         ds 4 * 24
+scriptbuf:      ds 161
+body_end:
+        IF      body_end > SEATEND
+        .error  "tshell body exceeds seat"
+        ENDIF

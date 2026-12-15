@@ -219,6 +219,20 @@ n = os.path.getsize("build/tvi.bin")
 assert n <= 0x2800, f"tvi.bin too big: {n}"
 print(f"tvi.bin: {n} bytes (cap 10240) PASS")
 PYEOF2
+# TSHELL (small shell, user request 2026-12-14): plain
+# command line only, no EMM. Two parts: relocator stub at
+# 0x4000 + body assembled at the resident seat 0xD600,
+# padded to the 2KB seat capacity, concatenated.
+"$PASMO" src/tshellboot.z80 build/tshellboot.bin
+"$PASMO" src/tshell.z80 build/tshell-body.bin build/tshell.lst
+python3 - <<'PYEOF3'
+body = open("build/tshell-body.bin", "rb").read()
+assert len(body) <= 0x800, f"tshell body too big: {len(body)}"
+stub = open("build/tshellboot.bin", "rb").read()
+assert len(stub) == 16, f"tshell stub: {len(stub)}"
+open("build/tshell.bin", "wb").write(stub + body.ljust(0x800, b"\0"))
+print(f"tshell.bin: {16 + 0x800} bytes (body {len(body)}/2048) PASS")
+PYEOF3
 # TAR (roadmap 85): ustar + LZRC; the binary must stay
 # below the DIRBUF/IDXBUF seats at 0x7800/0x7900.
 "$PASMO" src/tar.z80 build/tar.bin build/tar.lst
@@ -566,6 +580,7 @@ tools/putfiles build/shell.d88 --fs1 \
     build/more.bin MORE 0x4000 \
     build/less.bin LESS 0x4000 \
     build/tvi.bin TVI 0x4000 \
+    build/tshell.bin TSHELL 0x4000 \
     build/toslink.bin TOSLINK 0x4000 \
     src/PAGE.TXT PAGE.TXT 0
 tools/mkd88 build/bootstub.bin build/fd.d88 0x2000 0x2000 full tp=1c
@@ -586,6 +601,7 @@ tools/putfiles build/fd.d88 --fs1 \
     build/ren.bin REN 0x4000 \
     build/newfile.bin NEWFILE 0x4000 \
     build/tvi.bin TVI 0x4000 \
+    build/tshell.bin TSHELL 0x4000 \
     build/toslink.bin TOSLINK 0x4000 \
     build/argtest.bin ARGTEST 0x4000
 tools/mkd88 build/bootstub.bin build/mced.d88 0x2000 0x2000 full tp=1c

@@ -415,6 +415,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 | WC | 行数・文字数・バイト数カウント | shell.d88 | [programs/wc.md](programs/wc.md) |
 | CAT／MORE／LESS | テキストファイル表示（流す／前進ページング／前後ページング） | shell.d88、uni.d88 | [programs/pager.md](programs/pager.md) |
 | TVI | 小さい vi 風スクリーンエディタ（単一バッファ、EMM 不要） | shell.d88、fd.d88 | [programs/tvi.md](programs/tvi.md) |
+| TSHELL | 小さいシェル（単純コマンドライン、EMM 不要） | shell.d88、fd.d88 | [programs/tshell.md](programs/tshell.md) |
 | RMM／BLINK／KEYMON | 常駐モジュール基盤、行入力カーソル点滅、サンプル | shell.d88 | [programs/rmm.md](programs/rmm.md) |
 | IME | ローマ字→半角カタカナ入力（ESCトグル） | shell.d88 | [programs/ime.md](programs/ime.md) |
 | GRAMON／GRAMOFF | グラフィック面の表示切替（GVRAM表示規約） | shell.d88、uni.d88 | [programs/gramon.md](programs/gramon.md) |
@@ -491,6 +492,13 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 - NORMAL／INSERT／コマンド行の 3 モードで、`h l j k w b 0 $ gg G`、Ctrl-D／Ctrl-U、`i a A I o O x D C J r{文字} ~ dd yy p P u`、`ZZ`、`:w [name]`／`:q`／`:q!`／`:wq`／`:x`／`:e[!] name`、`/` 検索と `n` が使えます。数字カウントとビジュアルモードはありません。アンドゥは単一レベルの全体スナップショット方式です。
 - 対応はネイティブ形式（TOSD 旧形式／FS1／RAMDISK）のみ。保存は空き区間予約→書き込み→目録確定の順で、失敗時に元のファイルは壊れません。読込みは LF／CRLF 両対応、保存は LF です。
 - 詳細：[programs/tvi.md](programs/tvi.md)
+
+### TSHELL：小さいシェル
+
+- 素の X1 で動く単純コマンドラインだけの小さいシェルです。`r tshell` → `g 4000` で対話形式（`ts> `）、`g 4000 SCRIPT` でスクリプト実行（82規約、最大160バイト）、`-V` はバナーのみです。EMM・Scheme・付随ファイルは不要で、本体は常駐席 0xD600–0xDDFF へ自己再配置します。
+- 外部コマンド実行（引数・終了コード付き、無い場合は `NO EXEC NAME` で127）、`;`／`&&`／`||`、組み込み `echo`／`set`／`VAR=value`／`drv`／`exit`／`help`／`true`／`false`、環境変数4個と `$VAR`／`$?` 展開が使えます。制御文・引用符・リダイレクトはありません（TSCMSH の領分）。
+- 子が常駐席を上書きするプログラム（SCED／KSCED／MCED 等）からは戻れません。X1 のみです。
+- 詳細：[programs/tshell.md](programs/tshell.md)
 
 ### RMM／BLINK／KEYMON：常駐モジュール基盤
 
@@ -591,7 +599,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 
 | ディスク | 収録物 |
 |---|---|
-| fd.d88 | TOSBODY、DEL、REBUILD、FDIR、FCOPY、FNEW、MKTOSD、MKTAPE、TAR、COPY、REN、NEWFILE、TOSLINK、TVI |
+| fd.d88 | TOSBODY、DEL、REBUILD、FDIR、FCOPY、FNEW、MKTOSD、MKTAPE、TAR、COPY、REN、NEWFILE、TOSLINK、TVI、TSHELL |
 | font.d88 | TOSBODY、MISAKI8（フォントファイル）、KANJI |
 | ep56.d88 | TOSBODY、EP56TEST、HELP、KANJI |
 | dev.d88 | TOSBODY、EDAS |

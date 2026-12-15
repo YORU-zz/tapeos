@@ -61,6 +61,7 @@
 | MORE | MORE（0x4000）＋CFIO。サンプル PAGE.TXT | 同上 |
 | LESS | LESS（0x4000）＋CFIO。サンプル PAGE.TXT | 同上。15,872バイト／1,024行超は先頭のみ（`TRUNC` 表示） |
 | TVI | TVI（0x4000）のみ。FS1 層内蔵、CFIO 不要 | 付随ファイル依存なし。ネイティブ形式（TOSD 旧形式／FS1／RAMDISK）のみ、12,288バイト超のファイルは開けない |
+| TSHELL | TSHELL（0x4000）のみ。付随ファイル不要 | 無い場合は標準シェル TMSH／TSCMSH で代替可。子が常駐席 0xD600–0xDDFF を上書きすると戻れない |
 
 ## ファイル・メディア系
 
