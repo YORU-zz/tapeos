@@ -133,6 +133,27 @@ tools/fs1v1 rebuild <image>
 （共有区間は差し替え）、ホスト mtime を FAT 形式へ変換します。
 旧 putfiles は ver.1 像を拒否して書き換えません。
 
+### cpmfs
+
+CP/M X1-2D 形式（interface-spec §3.8、CPMOD と同じ形状）の
+ホスト側最小ツールです。D88 2D 像のみで、raw 形式はありません。
+目次がヒューリスティクス判定を通らない像は check 以外拒否します。
+
+```
+tools/cpmfs create <image> [--force]
+tools/cpmfs info   <image>
+tools/cpmfs dir    <image> [user]
+tools/cpmfs put    <image> <file> [NAME.EXT|u:NAME.EXT]
+tools/cpmfs get    <image> <NAME.EXT|u:NAME.EXT> [outfile|-]
+tools/cpmfs del    <image> <NAME.EXT|u:NAME.EXT>
+tools/cpmfs check  <image>
+```
+
+名前は 8.3 大文字、ユーザー番号 0〜31（省略時 0）。サイズは
+レコード数×128 で、読み取り時に最終レコード末尾の 0x1A を
+切り落とし、書き込み時は 0x1A で埋めます（§3.8 の規則）。
+check は目次ヒューリスティクスと二重割当てブロックを検査します。
+
 ### putfont
 
 putfile の旧版で、ロードアドレスを持たないファイル

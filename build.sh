@@ -370,13 +370,19 @@ PYEOF
 "$PASMO" -I src src/fs2mod.z80 build/fs2mod.bin build/fs2mod.lst
 "$PASMO" -I src src/fs2utl.z80 build/fs2utl.bin build/fs2utl.lst
 "$PASMO" -I src src/fs2tst.z80 build/fs2tst.bin build/fs2tst.lst
+# CPMOD / CPMTST (foreign CP/M format, spec 3.7.3 ID 2
+# / 3.8 X1-2D DPB): the module rides the FSMOD frame
+# with one registry row; CPMTST is its destructive-FD
+# acceptance proof (scratch image only).
+"$PASMO" -I src src/cpmod.z80 build/cpmod.bin build/cpmod.lst
+"$PASMO" -I src src/cpmtst.z80 build/cpmtst.bin build/cpmtst.lst
 "$PASMO" -I src src/fsmtst.z80 build/fsmtst.bin build/fsmtst.lst
 "$PASMO" -I src src/fsmprf.z80 build/fsmprf.bin build/fsmprf.lst
 python3 - <<'PYEOF'
 import os, re, sys
 for name, cap in (("fsmven", 1632), ("fsmven-test", 1632),
                   ("fs2mod", 3968), ("fs2utl", 3968),
-                  ("fsmtst", 3968)):
+                  ("cpmod", 3968), ("fsmtst", 3968)):
     n = os.path.getsize(f"build/{name}.bin")
     if n > cap:
         sys.exit(f"{name}.bin {n} bytes exceeds its seat ({cap})")
@@ -386,14 +392,14 @@ for name, cap in (("fsmven", 1632), ("fsmven-test", 1632),
 # header (magic/ABI/format ID/caps), formatter rows
 # must immediately follow their main row, and the
 # veneer header must be FSMV/ABI 1.
-mods = {"FS2MOD": "fs2mod", "FS2UTL": "fs2utl", "FSMTST": "fsmtst"}
+mods = {"FS2MOD": "fs2mod", "FS2UTL": "fs2utl", "CPMOD": "cpmod", "FSMTST": "fsmtst"}
 src = open("src/fsmven.z80").read()
 rows = re.findall(r"db\s+(\d+|07fh),\s+(0[0-9a-f]+h),\s+(\d+),\s+"
                   r"(\d+),\s+(\d+),\s+(\d+)[^\n]*\n"
                   r"(?:\s*;[^\n]*\n)*"
                   r"\s+db\s+\"([A-Z0-9]+) *\"", src)
-if len(rows) != 3:
-    sys.exit(f"fsmven registry: {len(rows)} rows parsed, want 3")
+if len(rows) != 4:
+    sys.exit(f"fsmven registry: {len(rows)} rows parsed, want 4")
 prev = None
 for fid, caps, mode, mask, val, gen, name in rows:
     fid = 0x7f if fid == "07fh" else int(fid)
@@ -686,6 +692,8 @@ tools/putfiles build/shell.d88 --fs1 \
     build/systst.bin SYSTST 0x4000 \
     build/fsmven.bin FSMVEN 0xefa0 \
     build/fs2mod.bin FS2MOD 0xd000 \
+    build/cpmod.bin CPMOD 0xd000 \
+    build/cpmtst.bin CPMTST 0x4000 \
     build/fs2utl.bin FS2UTL 0xd000 \
     build/fs2tst.bin FS2TST 0x4000 \
     build/gwdrv.bin GWDRV 0x9000 \
@@ -727,6 +735,8 @@ tools/putfiles build/fd.d88 --fs1 \
     build/shell-front.bin SHELL 0x4000 \
     build/fsmven.bin FSMVEN 0xefa0 \
     build/fs2mod.bin FS2MOD 0xd000 \
+    build/cpmod.bin CPMOD 0xd000 \
+    build/cpmtst.bin CPMTST 0x4000 \
     build/fs2utl.bin FS2UTL 0xd000 \
     build/fs2tst.bin FS2TST 0x4000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
@@ -766,6 +776,8 @@ tools/putfiles build/fsmod-test.d88 --fs1 \
     build/fsmtst.bin FSMTST 0xd000 \
     build/fsmprf.bin FSMPRF 0x4000 \
     build/fs2mod.bin FS2MOD 0xd000 \
+    build/cpmod.bin CPMOD 0xd000 \
+    build/cpmtst.bin CPMTST 0x4000 \
     build/fs2utl.bin FS2UTL 0xd000 \
     build/fs2tst.bin FS2TST 0x4000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
@@ -1074,6 +1086,8 @@ tools/putfiles build/uni3.d88 --fs1 \
     build/dbgovl.bin DBGOVL 0xefa0 \
     build/fsmven.bin FSMVEN 0xefa0 \
     build/fs2mod.bin FS2MOD 0xd000 \
+    build/cpmod.bin CPMOD 0xd000 \
+    build/cpmtst.bin CPMTST 0x4000 \
     build/fs2utl.bin FS2UTL 0xd000 \
     build/fs2tst.bin FS2TST 0x4000 \
     build/fsutil.bin FSUTIL 0x4000 \

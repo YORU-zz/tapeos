@@ -40,7 +40,14 @@ C_RTGET         equ     IOCS_BASE + 3 * 23
 ; --- CP/M X1-2D DPB (spec 3.8) ---
 CPM_SPT         equ     32
 CPM_OFF         equ     4
-CPM_DIRREC      equ     CPM_OFF * CPM_SPT       ; 64
+; SPT counts 128 B CP/M sectors; in 256 B records the
+; directory starts at OFF*SPT/2 = 64 (spec 3.8).  The
+; formula once omitted the /2 and the FCOPY/FDIR/FNEW
+; driver used record 128, disagreeing with the spec
+; and with DSM=151; fixed with the CPMOD module
+; (2026-12-15).  Disks formatted by the old driver
+; (directory at 128) are not claimed by either driver.
+CPM_DIRREC      equ     CPM_OFF * CPM_SPT / 2   ; 64
 CPM_NENT        equ     64
 CPM_DSM         equ     151
 CPM_DATAREC     equ     CPM_DIRREC + 8          ; 72

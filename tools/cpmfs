@@ -1,0 +1,602 @@
+#!/usr/bin/env python3
+"""cpmfs - create and edit CP/M X1-2D volumes (spec 3.8).
+
+Minimal host-side tool for the CP/M format defined in
+docs/interface-spec.md section 3.8 (the same geometry the
+fmtprog.inc CP/M driver uses), so a CP/M disk can be made and
+inspected on the host.  D88 2D images only; no raw form.
+
+Geometry: 256-byte records x 1280, SPT=32, OFF=4 (records
+0..63 reserved), directory at records 64..71 (32 bytes x 64
+entries), data from record 72.  Blocks are 2 KB (8 records);
+block 0 is the directory, DSM=151, so blocks 1..151 hold
+data, addressed by 8-bit pointers (16 per entry, of which an
+entry of at most 128 128-byte records uses at most 8).
+EXM=1, but like the fmtprog driver one entry holds at most
+128 records and EX is simply the entry sequence number
+(key = (S2 << 5) | (EX & 31)).
+
+Size rule: a file is total RC x 128 bytes, with the trailing
+0x1A run of the final record trimmed off on read; writes pad
+the final record (and the rest of the last block) with 0x1A.
+A file whose data itself ends in 0x1A is ambiguous, as in
+standard CP/M practice.
+
+usage:
+  cpmfs create <image> [--force]
+  cpmfs info   <image>
+  cpmfs dir    <image> [user]
+  cpmfs put    <image> <file> [NAME.EXT|u:NAME.EXT]
+  cpmfs get    <image> <NAME.EXT|u:NAME.EXT> [outfile|-]
+  cpmfs del    <image> <NAME.EXT|u:NAME.EXT>
+  cpmfs check  <image>
+
+Names are 8.3 upper-case; the user number (0..31) defaults
+to 0.  put replaces an existing file of the same user and
+name; when the target name is omitted it is derived from the
+host file name (upper-cased, invalid characters replaced by
+_, truncated to 8.3).  check runs the fmtprog cpm_heu
+heuristics over the directory and also reports blocks
+allocated more than once.  The other commands refuse an
+image whose directory fails the heuristics.
+"""
+import os
+import struct
+import sys
+import tempfile
+
+D88_HEADER_SIZE = 0x2B0
+REC = 256
+NREC = 1280
+SPT = 32                        # 128-byte records per track
+OFF = 4                         # reserved tracks
+DIRREC = OFF * SPT // 2         # 64, in 256-byte records
+NENT = 64
+DSM = 151
+DATAREC = DIRREC + 8            # 72
+BLKRECS = 8                     # 2048 B / 256
+BLK = BLKRECS * REC             # 2048
+EOF = 0x1A
+FREE = 0xE5
+BADCHARS = set(' .:,;=<>[]/\\|*?')
+
+
+def parse_spec(spec):
+    """'NAME.EXT' or 'u:NAME.EXT' -> (user, 11-byte padded name)."""
+    user = 0
+    if ":" in spec:
+        upart, spec = spec.split(":", 1)
+        if not upart.isdigit() or int(upart) > 31:
+            raise SystemExit("bad user number in %r (0..31)" % spec)
+        user = int(upart)
+    parts = spec.split(".")
+    if len(parts) > 2:
+        raise SystemExit("bad name %r (want NAME.EXT)" % spec)
+    name = parts[0].upper()
+    ext = parts[1].upper() if len(parts) == 2 else ""
+    if not (1 <= len(name) <= 8) or len(ext) > 3:
+        raise SystemExit("bad name %r (want 8.3)" % spec)
+    for ch in name + ext:
+        if not (0x21 <= ord(ch) <= 0x7E) or ch in BADCHARS:
+            raise SystemExit("bad character %r in name %r"
+                             % (ch, spec))
+    return user, (name.ljust(8) + ext.ljust(3)).encode("ascii")
+
+
+def derive_spec(host):
+    """Default target name from a host file name: upper-case,
+    invalid characters to _, truncated to 8.3, user 0."""
+    base = os.path.basename(host)
+    if base.startswith("."):
+        stem, ext = base[1:], ""
+    elif "." in base:
+        stem, ext = base.rsplit(".", 1)
+    else:
+        stem, ext = base, ""
+
+    def clean(s, n):
+        out = "".join(ch if 0x21 <= ord(ch) <= 0x7E
+                      and ch not in BADCHARS else "_"
+                      for ch in s.upper())
+        return out[:n]
+
+    stem, ext = clean(stem, 8), clean(ext, 3)
+    if not stem:
+        raise SystemExit("cannot derive a CP/M name from %r; "
+                         "give NAME.EXT explicitly" % host)
+    return 0, (stem.ljust(8) + ext.ljust(3)).encode("ascii")
+
+
+def display_name(name11):
+    """Masked 11-byte name -> 'NAME.EXT' for display."""
+    name = bytes(b & 0x7F for b in name11[:8]).decode(
+        "ascii", "replace").rstrip()
+    ext = bytes(b & 0x7F for b in name11[8:]).decode(
+        "ascii", "replace").rstrip()
+    return name + ("." + ext if ext else "")
+
+
+class Volume:
+    """A CP/M X1-2D volume over a D88 image (bytearray plus a
+    record -> offset map)."""
+
+    def __init__(self, img, offs):
+        self.img = img
+        self.offs = offs
+
+    # -- record / block I/O ---------------------------------------
+    def read_rec(self, rec):
+        o = self.offs[rec]
+        return bytearray(self.img[o:o + REC])
+
+    def write_rec(self, rec, data):
+        assert len(data) == REC
+        o = self.offs[rec]
+        self.img[o:o + REC] = data
+
+    def read_block(self, blk):
+        out = bytearray()
+        base = DATAREC + (blk - 1) * BLKRECS
+        for i in range(BLKRECS):
+            out += self.read_rec(base + i)
+        return bytes(out)
+
+    def write_block(self, blk, data):
+        assert len(data) == BLK
+        base = DATAREC + (blk - 1) * BLKRECS
+        for i in range(BLKRECS):
+            self.write_rec(base + i, data[i * REC:(i + 1) * REC])
+
+    # -- directory --------------------------------------------------
+    def entries(self):
+        """Raw 32-byte entries, index 0..63."""
+        out = []
+        for rec in range(DIRREC, DIRREC + 8):
+            sec = self.read_rec(rec)
+            for slot in range(8):
+                out.append(bytearray(sec[slot * 32:(slot + 1) * 32]))
+        return out
+
+    def write_entry(self, idx, ent):
+        rec = DIRREC + idx // 8
+        sec = self.read_rec(rec)
+        slot = idx % 8
+        sec[slot * 32:(slot + 1) * 32] = ent
+        self.write_rec(rec, sec)
+
+    @staticmethod
+    def parse_entry(idx, e):
+        return {
+            "idx": idx,
+            "user": e[0],
+            "name11": bytes(b & 0x7F for b in e[1:12]),
+            "ex": e[12],
+            "s1": e[13],
+            "s2": e[14],
+            "rc": e[15],
+            "ptrs": list(e[16:32]),
+            "key": (e[14] << 5) | (e[12] & 31),
+        }
+
+    def live_entries(self):
+        return [self.parse_entry(i, e)
+                for i, e in enumerate(self.entries())
+                if e[0] != FREE]
+
+    def files(self):
+        """{(user, masked name11): [entries sorted by key]}."""
+        out = {}
+        for ent in self.live_entries():
+            out.setdefault((ent["user"], ent["name11"]),
+                           []).append(ent)
+        for exts in out.values():
+            exts.sort(key=lambda e: (e["key"], e["idx"]))
+        return out
+
+    def find(self, user, name11):
+        return self.files().get((user, name11))
+
+    # -- file data ----------------------------------------------------
+    def file_data(self, exts):
+        """Concatenated extent data, final-record 0x1A trimmed."""
+        out = bytearray()
+        for ent in exts:
+            for i in range(ent["rc"]):
+                blk = ent["ptrs"][i // 16]
+                off = (i % 16) * 128
+                out += self.read_block(blk)[off:off + 128]
+        if out:
+            tail = bytes(out[-128:]).rstrip(bytes([EOF]))
+            out = out[:-128] + tail
+        return bytes(out)
+
+    def used_blocks(self, skip=None):
+        """Set of allocated data blocks; entries matching the
+        (user, name11) skip key do not count (put replacement)."""
+        used = set()
+        for ent in self.live_entries():
+            if skip and (ent["user"], ent["name11"]) == skip:
+                continue
+            used.update(p for p in ent["ptrs"] if p)
+        return used
+
+    # -- validation ---------------------------------------------------
+    def check(self):
+        """cpm_heu-equivalent heuristics plus double-allocation
+        detection.  Returns a list of problem strings."""
+        heuristic, double = self._check()
+        return heuristic + double
+
+    def _check(self):
+        problems = []
+        alloc = {}              # block -> [(entry idx, label)]
+        for idx, e in enumerate(self.entries()):
+            if e[0] == FREE:
+                continue
+            ent = self.parse_entry(idx, e)
+            label = "entry %d (%d:%s)" % (
+                idx, ent["user"], display_name(e[1:12]))
+            if ent["user"] > 31:
+                problems.append("%s: user number %d > 31"
+                                % (label, ent["user"]))
+            for b in e[1:12]:
+                m = b & 0x7F
+                if m < 0x20 or m == 0x7F:
+                    problems.append(
+                        "%s: non-printable name byte 0x%02x"
+                        % (label, b))
+                    break
+            if ent["ex"] > 31:
+                problems.append("%s: EX %d > 31"
+                                % (label, ent["ex"]))
+            if ent["s2"] > 31:
+                problems.append("%s: S2 %d > 31"
+                                % (label, ent["s2"]))
+            if ent["rc"] > 128:
+                problems.append("%s: RC %d > 128"
+                                % (label, ent["rc"]))
+                continue
+            needed = (ent["rc"] + 15) // 16
+            for i, p in enumerate(ent["ptrs"]):
+                if i < needed:
+                    if p == 0:
+                        problems.append(
+                            "%s: hole in block map at pointer %d"
+                            % (label, i))
+                    elif p > DSM:
+                        problems.append(
+                            "%s: block pointer %d > DSM %d"
+                            % (label, p, DSM))
+                    else:
+                        alloc.setdefault(p, []).append(label)
+                elif p != 0:
+                    problems.append(
+                        "%s: stray block pointer %d at %d "
+                        "(RC needs %d)" % (label, p, i, needed))
+        double = []
+        for blk in sorted(alloc):
+            if len(alloc[blk]) > 1:
+                double.append("block %d allocated %d times (%s)"
+                              % (blk, len(alloc[blk]),
+                                 ", ".join(alloc[blk])))
+        return problems, double
+
+    def require_plausible(self, path):
+        """Refuse to operate on a directory that fails the
+        heuristics (double allocation alone does not block:
+        allocation simply avoids every used block)."""
+        problems, _double = self._check()
+        if problems:
+            raise SystemExit(
+                "%s: directory fails the CP/M heuristics; "
+                "refusing (run check): %s"
+                % (path, "; ".join(problems[:4])))
+
+    # -- operations ---------------------------------------------------
+    def format(self):
+        for rec in range(DIRREC):
+            self.write_rec(rec, bytearray(REC))
+        for rec in range(DIRREC, DATAREC):
+            self.write_rec(rec, bytearray([FREE]) * REC)
+        # data records stay zeroed from the blank image
+
+    def put(self, data, user, name11):
+        """Replace-or-create; capacity is confirmed before any
+        byte of the image changes.  Returns (records, extents)."""
+        nrec128 = (len(data) + 127) // 128
+        nextent = max(1, (nrec128 + 127) // 128)
+        nblk = (len(data) + BLK - 1) // BLK
+        used = self.used_blocks(skip=(user, name11))
+        free_blocks = [b for b in range(1, DSM + 1)
+                       if b not in used]
+        if len(free_blocks) < nblk:
+            raise SystemExit(
+                "disk full: need %d blocks, %d free "
+                "(image unchanged)" % (nblk, len(free_blocks)))
+        raw = self.entries()
+        free_slots = [i for i, e in enumerate(raw)
+                      if e[0] == FREE
+                      or (e[0] == user
+                          and bytes(b & 0x7F for b in e[1:12])
+                          == name11)]
+        if len(free_slots) < nextent:
+            raise SystemExit(
+                "directory full: need %d entries, %d free "
+                "(image unchanged)" % (nextent, len(free_slots)))
+        # capacity confirmed; now mutate
+        for i, e in enumerate(raw):
+            if (e[0] == user
+                    and bytes(b & 0x7F for b in e[1:12]) == name11):
+                e[0] = FREE
+                self.write_entry(i, e)
+        blocks = free_blocks[:nblk]
+        padded = data + bytes([EOF]) * (nblk * BLK - len(data))
+        for j, blk in enumerate(blocks):
+            self.write_block(blk, padded[j * BLK:(j + 1) * BLK])
+        for k in range(nextent):
+            ent = bytearray(32)
+            ent[0] = user
+            ent[1:12] = name11
+            ent[12] = k & 31            # EX: entry sequence
+            ent[14] = k >> 5            # S2
+            ent[15] = min(128, nrec128 - 128 * k) if nrec128 else 0
+            for j, blk in enumerate(blocks[8 * k:8 * k + 8]):
+                ent[16 + j] = blk
+            self.write_entry(free_slots[k], ent)
+        return nrec128, nextent
+
+    def delete(self, user, name11):
+        exts = self.find(user, name11)
+        if not exts:
+            raise SystemExit("%d:%s: not found"
+                             % (user, display_name(name11)))
+        for ent in exts:
+            raw = self.entries()[ent["idx"]]
+            raw[0] = FREE
+            self.write_entry(ent["idx"], raw)
+
+
+# -- image handling -------------------------------------------------
+
+def record_map(img):
+    offsets = {}
+    for unit in range(164):
+        base = struct.unpack_from("<I", img, 0x20 + 4 * unit)[0]
+        if base == 0:
+            continue
+        pos = base
+        if pos + 16 > len(img):
+            raise SystemExit("truncated D88 image (track %d)" % unit)
+        spt = struct.unpack_from("<H", img, pos + 4)[0]
+        for _ in range(spt):
+            if pos + 16 > len(img):
+                raise SystemExit("truncated D88 image (track %d)"
+                                 % unit)
+            c, h, r, _n = struct.unpack_from("<BBBB", img, pos)
+            dsize = struct.unpack_from("<H", img, pos + 14)[0]
+            if pos + 16 + dsize > len(img):
+                raise SystemExit("truncated D88 image (track %d)"
+                                 % unit)
+            if c < 40 and h < 2 and 1 <= r <= 16:
+                rec = (c * 2 + h) * 16 + (r - 1)
+                if dsize != REC:
+                    raise SystemExit(
+                        "record %d is %d bytes, not 256; "
+                        "not an X1-2D image" % (rec, dsize))
+                if rec in offsets:
+                    raise SystemExit("duplicate record %d in D88 "
+                                     "image" % rec)
+                offsets[rec] = pos + 16
+            pos += 16 + dsize
+    return offsets
+
+
+def load_image(path):
+    with open(path, "rb") as f:
+        img = bytearray(f.read())
+    if len(img) < D88_HEADER_SIZE:
+        raise SystemExit("%s: not a D88 image" % path)
+    if img[0x1B] != 0x00:
+        raise SystemExit(
+            "%s: D88 fd_type 0x%02x is not 2D; cpmfs handles "
+            "X1-2D only" % (path, img[0x1B]))
+    offs = record_map(img)
+    missing = [r for r in range(NREC) if r not in offs]
+    if missing:
+        raise SystemExit(
+            "%s: %d of %d records missing (first: %d); "
+            "a full-format 2D image is required"
+            % (path, len(missing), NREC, missing[0]))
+    return Volume(img, offs)
+
+
+def save_image(path, vol):
+    """Write via a temporary file + rename, so a failed save
+    leaves the previous image intact."""
+    target = os.path.realpath(path)
+    fd, tmp = tempfile.mkstemp(
+        dir=os.path.dirname(target) or ".",
+        prefix=".cpmfs-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(vol.img)
+        if os.path.exists(target):
+            os.chmod(tmp, os.stat(target).st_mode & 0o7777)
+        else:
+            umask = os.umask(0)
+            os.umask(umask)
+            os.chmod(tmp, 0o666 & ~umask)
+        os.replace(tmp, target)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def make_blank_d88():
+    """Synthesise a blank full-format 2D D88 (same layout as
+    tools/mkd88 full / tools/fs1v1): every unit materialised,
+    sectors zeroed."""
+    units, spt = 80, 16
+    header = bytearray(D88_HEADER_SIZE)
+    header[0x1B] = 0x00                 # fd_type: 2D
+    img = bytearray(header)
+    offsets = []
+    for u in range(units):
+        offsets.append(len(img))
+        c, h = u // 2, u % 2
+        for r in range(1, spt + 1):
+            sec = bytearray(16 + REC)
+            sec[0], sec[1], sec[2], sec[3] = c, h, r, 1
+            sec[6] = 1                  # MFM flag, as in mkd88
+            struct.pack_into("<H", sec, 4, spt)
+            struct.pack_into("<H", sec, 14, REC)
+            img += sec
+    struct.pack_into("<I", img, 0x1C, len(img))
+    for u, off in enumerate(offsets):
+        struct.pack_into("<I", img, 0x20 + 4 * u, off)
+    return Volume(img, record_map(img))
+
+
+def main(argv):
+    if len(argv) < 3:
+        print(__doc__, file=sys.stderr)
+        return 2
+    cmd, path = argv[1], argv[2]
+    args = argv[3:]
+    opts = {}
+    pos = []
+    for a in args:
+        if a.startswith("--"):
+            if "=" in a:
+                k, v = a[2:].split("=", 1)
+                opts[k] = v
+            else:
+                opts[a[2:]] = True
+        else:
+            pos.append(a)
+    unknown = set(opts) - {"force"}
+    if unknown or ("force" in opts and cmd != "create"):
+        print(__doc__, file=sys.stderr)
+        return 2
+
+    try:
+        if cmd == "create":
+            if pos:
+                print(__doc__, file=sys.stderr)
+                return 2
+            if os.path.lexists(path) and not opts.get("force"):
+                raise SystemExit("%s exists; use --force" % path)
+            vol = make_blank_d88()
+            vol.format()
+            save_image(path, vol)
+            print("%s: CP/M X1-2D volume created "
+                  "(%d data blocks, %d directory entries)"
+                  % (path, DSM, NENT))
+            return 0
+
+        vol = load_image(path)
+
+        if cmd == "check":
+            if pos:
+                print(__doc__, file=sys.stderr)
+                return 2
+            problems = vol.check()
+            if problems:
+                for p in problems:
+                    print("CHECK FAIL: %s" % p)
+                return 1
+            print("%s: CP/M X1-2D check PASS" % path)
+            return 0
+
+        vol.require_plausible(path)
+
+        if cmd == "info":
+            if pos:
+                print(__doc__, file=sys.stderr)
+                return 2
+            files = vol.files()
+            nent = sum(len(v) for v in files.values())
+            used = len(vol.used_blocks())
+            print("%s: CP/M X1-2D (D88 2D, %d records)"
+                  % (path, NREC))
+            print("geometry: SPT=%d OFF=%d directory=records "
+                  "%d..%d (%d entries) data=records %d..%d"
+                  % (SPT, OFF, DIRREC, DATAREC - 1, NENT,
+                     DATAREC, NREC - 1))
+            print("block: %d bytes, DSM=%d (%d data blocks)"
+                  % (BLK, DSM, DSM))
+            print("files: %d (%d entries used, %d free)"
+                  % (len(files), nent, NENT - nent))
+            print("blocks: %d used, %d free (%d bytes)"
+                  % (used, DSM - used, (DSM - used) * BLK))
+        elif cmd == "dir":
+            if len(pos) > 1:
+                print(__doc__, file=sys.stderr)
+                return 2
+            want = None
+            if pos:
+                if not pos[0].isdigit() or int(pos[0]) > 31:
+                    raise SystemExit("bad user number %r (0..31)"
+                                     % pos[0])
+                want = int(pos[0])
+            files = vol.files()
+            for (user, name11) in sorted(files):
+                if want is not None and user != want:
+                    continue
+                exts = files[(user, name11)]
+                nrec128 = sum(e["rc"] for e in exts)
+                print("%2d:%-12s %8d bytes  (%d rec, %d extent%s)"
+                      % (user, display_name(name11),
+                         len(vol.file_data(exts)), nrec128,
+                         len(exts), "s" if len(exts) != 1 else ""))
+        elif cmd == "put":
+            if not (1 <= len(pos) <= 2):
+                print(__doc__, file=sys.stderr)
+                return 2
+            host = pos[0]
+            with open(host, "rb") as f:
+                data = f.read()
+            user, name11 = (parse_spec(pos[1]) if len(pos) == 2
+                            else derive_spec(host))
+            nrec128, nextent = vol.put(data, user, name11)
+            save_image(path, vol)
+            print("%s: %d:%s (%d bytes, %d rec, %d extent%s)"
+                  % (path, user, display_name(name11), len(data),
+                     nrec128, nextent,
+                     "s" if nextent != 1 else ""))
+        elif cmd == "get":
+            if not (1 <= len(pos) <= 2):
+                print(__doc__, file=sys.stderr)
+                return 2
+            user, name11 = parse_spec(pos[0])
+            exts = vol.find(user, name11)
+            if not exts:
+                raise SystemExit("%d:%s: not found"
+                                 % (user, display_name(name11)))
+            data = vol.file_data(exts)
+            if len(pos) == 2 and pos[1] != "-":
+                with open(pos[1], "wb") as f:
+                    f.write(data)
+            else:
+                sys.stdout.buffer.write(data)
+                sys.stdout.buffer.flush()
+        elif cmd == "del":
+            if len(pos) != 1:
+                print(__doc__, file=sys.stderr)
+                return 2
+            user, name11 = parse_spec(pos[0])
+            vol.delete(user, name11)
+            save_image(path, vol)
+        else:
+            print(__doc__, file=sys.stderr)
+            return 2
+    except OSError as e:
+        raise SystemExit(str(e))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

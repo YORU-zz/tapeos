@@ -779,6 +779,10 @@ fsm_registry:
         db      "FS2MOD    "
         db      1, 002h, 0, 0, 0, 0     ; its utility overlay
         db      "FS2UTL    "
+        db      2, 00ch, 5, 0, 0, 0     ; CP/M (3.8 X1-2D):
+                                        ; foreign claim +
+                                        ; compat, mode 5
+        db      "CPMOD     "
         IF      DEFINED FSM_REG_TEST
         db      07fh, 00ch, 4, 0, 0, 0  ; test format: proof
         db      "FSMTST    "            ; that one row plus a

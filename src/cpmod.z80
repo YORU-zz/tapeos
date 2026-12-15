@@ -1,0 +1,2401 @@
+; cpmod.z80 - CPMOD: the CP/M (X1-2D DPB) foreign-format
+; FSMOD module (spec 3.7.3, format ID 2).  A TOSD file
+; loaded by the FSMVEN veneer into the driver resident
+; area (0D000h, 3,968 usable bytes) when a CP/M volume is
+; claimed through the foreign gate (no TOSD descriptor;
+; the directory heuristic of spec 3.8 decides) or when
+; FORMAT is called with explicit format ID 2.
+;
+; Geometry (the X1-2D DPB of spec 3.8, shared with the
+; FCOPY/FDIR driver in fmtprog.inc): 256 B records,
+; SPT=32, OFF=4 (reserved records 0..63), directory at
+; records 64..71 (64 entries of 32 B), data from record
+; 72, 2 KB blocks (8 records), block 0 = directory,
+; DSM=151, 8-bit block pointers, EXM=1 handled as one
+; entry = up to 128 records of 128 B with EX as the
+; entry sequence (the fmtprog convention).  FD only
+; (drive 0); the RAMDISK cannot hold the geometry.
+;
+; Names: the PB name (16 B) is mapped to 8.3 by the
+; spec 3.4 rule (split at a well-placed '.', else
+; positional 8+3).  ENUM presents the dotted NAME.EXT
+; form (lossless in the 16-character namespace); the
+; compat entry presents the old 10-character
+; concatenation.  Files of every user number are
+; visible; a mapped-name collision resolves first-wins
+; (spec 3.8) and writes create user 0.  Size is
+; records*128 with trailing 1Ah of the last record
+; trimmed (spec 3.8); writes pad with 1Ah.  Load
+; address is reported as 0100h (the CP/M TPA base) and
+; mtime as 0 (unknown).  ALLOC reserves a contiguous
+; run of 2 KB blocks so the caller can stream 256 B
+; records sequentially (the FSMOD alloc/commit shape);
+; a fragmented volume can therefore refuse a large
+; allocation despite free blocks.  Overwrite is
+; copy-on-write: the old extents are erased only at
+; COMMIT, so the old file survives a failed write.
+; MKDIR/RMDIR/LINK are the defined failure (flat
+; format, no hard links).
+IOCS_BASE       equ     0e400h
+DIRBUF          equ     0e500h
+IDXBUF          equ     0e700h          ; extent table
+FSMPB           equ     0e9c0h
+FSMSCR          equ     0e933h          ; bitmap + entcopy
+C_DREAD         equ     IOCS_BASE + 3 * 15
+C_DWRITE        equ     IOCS_BASE + 3 * 16
+
+PB_DRV          equ     0
+PB_FLAG         equ     1
+PB_NAME         equ     2
+PB_DIR          equ     18
+PB_START        equ     22
+PB_SIZE         equ     26
+PB_LOAD         equ     30
+PB_MTIME        equ     32
+PB_PTR          equ     36
+PB_DIR2         equ     38
+PB_ATTR         equ     42
+PB_STATE        equ     43
+
+CPM_DIRREC      equ     64
+CPM_DATAREC     equ     72
+CPM_DSM         equ     151
+CPM_NENT        equ     64
+
+BMAP            equ     FSMSCR          ; 20 B allocation map
+ENTCPY          equ     FSMSCR + 32     ; 32 B entry copy
+
+        org     0d000h
+        db      "FSMD", 1, 2, 00ch, 16
+        jp      cp_probe                ; 0 probe
+        jp      cp_find                 ; 1 find
+        jp      cp_alloc                ; 2 alloc
+        jp      cp_commit               ; 3 commit
+        jp      cp_delete               ; 4 delete
+        jp      cp_bad                  ; 5 mkdir
+        jp      cp_bad                  ; 6 rmdir
+        jp      cp_path                 ; 7 path
+        jp      cp_bad                  ; 8 link
+        jp      cp_format               ; 9 format
+        jp      cp_cfind                ; 10 compat find
+        jp      cp_cwrite               ; 11 compat write
+        jp      cp_cload                ; 12 compat load
+        jp      cp_enum                 ; 13 enum
+        jp      cp_rename               ; 14 rename
+        jp      cp_rebuild              ; 15 rebuild
+cp_bad:
+        scf
+        ret
+
+; --- physical layer: de = record, hl = buffer (FD) ---
+cp_rd:
+        jp      C_DREAD
+cp_wr:
+        jp      C_DWRITE
+; cp_rd_dir: de = record -> DIRBUF.
+cp_rd_dir:
+        ld      hl, DIRBUF
+        jp      C_DREAD
+; cp_dir_rec: a = directory record index 0..7 -> DIRBUF.
+cp_dir_rec:
+        add     a, CPM_DIRREC
+        ld      e, a
+        ld      d, 0
+        jr      cp_rd_dir
+; cp_wr_dir_rec: a = index, DIRBUF -> record.
+cp_wr_dir_rec:
+        add     a, CPM_DIRREC
+        ld      e, a
+        ld      d, 0
+        ld      hl, DIRBUF
+        jp      C_DWRITE
+
+; --- claim / validation ---
+; cp_open: drive must be FD and the directory must
+; pass the spec 3.8 heuristic.  Carry = not CP/M /
+; unreadable.  An all-free directory claims only when
+; the reserved area is not uniform 0E5h (our FORMAT
+; zeroes it), so a blank medium is not claimed.
+cp_open:
+        ld      a, (FSMPB + PB_DRV)
+        or      a
+        jp      nz, cp_bad
+        xor     a
+        ld      (cp_live), a
+        ld      (cp_didx), a
+cp_op_lp:
+        ld      a, (cp_didx)
+        call    cp_dir_rec
+        ret     c
+        ld      hl, DIRBUF
+        ld      b, 8
+cp_op_ent:
+        push    bc
+        push    hl
+        call    cp_heu_ent
+        pop     hl
+        pop     bc
+        ret     c
+        ld      de, 32
+        add     hl, de
+        djnz    cp_op_ent
+        ld      a, (cp_didx)
+        inc     a
+        ld      (cp_didx), a
+        cp      8
+        jr      nz, cp_op_lp
+        ld      a, (cp_live)
+        or      a
+        ret     nz                      ; live entries: claim
+        ; empty directory: claim only if record 0 is not
+        ; uniform 0E5h (blank medium guard)
+        ld      de, 0
+        call    cp_rd_dir
+        ret     c
+        ld      hl, DIRBUF
+        ld      b, 0
+cp_op_blk:
+        ld      a, (hl)
+        cp      0e5h
+        jr      nz, cp_op_ok
+        inc     hl
+        djnz    cp_op_blk
+        scf                             ; blank: not claimed
+        ret
+cp_op_ok:
+        or      a
+        ret
+
+; cp_heu_ent: hl = entry.  Carry = implausible.
+; (cp_live) counts live entries.  Mirrors fmtprog
+; cpm_heu.
+cp_heu_ent:
+        ld      a, (hl)
+        cp      0e5h
+        ret     z
+        cp      32
+        jp      nc, cp_bad              ; user > 31
+        ld      a, (cp_live)
+        inc     a
+        ld      (cp_live), a
+        inc     hl
+        ld      c, 11
+cp_he_nm:
+        ld      a, (hl)
+        and     7fh
+        cp      20h
+        jp      c, cp_bad
+        cp      7fh
+        jp      z, cp_bad
+        inc     hl
+        dec     c
+        jr      nz, cp_he_nm
+        ld      a, (hl)                 ; EX
+        cp      32
+        jp      nc, cp_bad
+        inc     hl
+        inc     hl                      ; S1 skipped
+        ld      a, (hl)                 ; S2
+        cp      32
+        jp      nc, cp_bad
+        inc     hl
+        ld      a, (hl)                 ; RC
+        cp      129
+        jp      nc, cp_bad
+        add     a, 15
+        rrca
+        rrca
+        rrca
+        rrca
+        and     0fh
+        ld      c, a                    ; needed pointers
+        inc     hl
+        ld      b, 16
+cp_he_bp:
+        ld      a, (hl)
+        inc     hl
+        ld      d, a
+        ld      a, c
+        or      a
+        jr      z, cp_he_bz
+        dec     c
+        ld      a, d
+        or      a
+        jp      z, cp_bad               ; hole in the map
+        cp      CPM_DSM + 1
+        jp      nc, cp_bad
+        jr      cp_he_bn
+cp_he_bz:
+        ld      a, d
+        or      a
+        jp      nz, cp_bad              ; stray pointer
+cp_he_bn:
+        djnz    cp_he_bp
+        or      a
+        ret
+
+; cp_probe: claim.  PB+22 = data start record,
+; PB+26 = total records.  Not mine: carry, A = 0.
+cp_probe:
+        call    cp_open
+        jp      c, cp_notmine
+        ld      hl, CPM_DATAREC
+        ld      (FSMPB + PB_START), hl
+        ld      hl, 0
+        ld      (FSMPB + PB_START + 2), hl
+        ld      hl, 1280
+        ld      (FSMPB + PB_SIZE), hl
+        ld      hl, 0
+        ld      (FSMPB + PB_SIZE + 2), hl
+        or      a
+        ret
+cp_notmine:
+        xor     a
+        scf
+        ret
+
+; --- name mapping ---
+; cp_map: PB name (16 B) -> (cp_mname) 11 B 8.3.
+; Carry = unmappable.
+cp_map:
+        ld      hl, FSMPB + PB_NAME
+        jr      cp_map_hl
+; cp_map_hl: hl = 16 B name -> (cp_mname).
+cp_map_hl:
+        ld      (cp_src), hl
+        ; token length to first space
+        ld      b, 16
+        ld      c, 0
+cp_mp_len:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, cp_mp_lenok
+        or      a
+        jr      z, cp_mp_lenok
+        inc     hl
+        inc     c
+        djnz    cp_mp_len
+cp_mp_lenok:
+        ld      a, c
+        ld      (cp_n), a
+        or      a
+        jp      z, cp_bad
+        ; dot scan
+        ld      hl, (cp_src)
+        ld      b, c
+        ld      d, 0
+        xor     a
+        ld      (cp_dot), a
+        ld      (cp_hasdot), a
+cp_mp_dot:
+        ld      a, (hl)
+        cp      '.'
+        jr      z, cp_mp_dotf
+        inc     hl
+        inc     d
+        djnz    cp_mp_dot
+        jr      cp_mp_pos
+cp_mp_dotf:
+        ld      a, 1
+        ld      (cp_hasdot), a
+        ld      a, d
+        ld      (cp_dot), a
+        or      a
+        jp      z, cp_bad               ; leading dot
+        cp      9
+        jp      nc, cp_bad              ; dot past name
+        ld      a, (cp_n)
+        sub     d
+        dec     a
+        jp      z, cp_bad               ; trailing dot
+        cp      4
+        jp      nc, cp_bad              ; ext too long
+        ld      (cp_extn), a
+        ld      a, d
+        ld      (cp_namn), a
+        jr      cp_mp_split
+cp_mp_pos:
+        ld      a, (cp_n)
+        cp      12
+        jp      nc, cp_bad              ; over 8+3, no dot
+        cp      9
+        jr      c, cp_mp_pos1
+        ld      a, 8
+        ld      (cp_namn), a
+        ld      a, (cp_n)
+        sub     8
+        ld      (cp_extn), a
+        jr      cp_mp_split
+cp_mp_pos1:
+        ld      (cp_namn), a
+        xor     a
+        ld      (cp_extn), a
+cp_mp_split:
+        ld      hl, cp_mname
+        ld      b, 11
+        ld      a, ' '
+cp_mp_fill:
+        ld      (hl), a
+        inc     hl
+        djnz    cp_mp_fill
+        ld      hl, (cp_src)
+        ld      de, cp_mname
+        ld      a, (cp_namn)
+        ld      b, a
+        call    cp_mp_cp
+        ret     c
+        ld      a, (cp_extn)
+        or      a
+        ret     z
+        ld      b, a
+        ld      a, (cp_hasdot)
+        or      a
+        jr      z, cp_mp_expos
+        ld      a, (cp_dot)
+        inc     a
+        jr      cp_mp_exoff
+cp_mp_expos:
+        ld      a, (cp_namn)
+cp_mp_exoff:
+        ld      e, a
+        ld      d, 0
+        ld      hl, (cp_src)
+        add     hl, de
+        ld      de, cp_mname + 8
+        jr      cp_mp_cp
+; cp_mp_cp: copy b chars hl -> de, upper-case, validate.
+cp_mp_cp:
+        ld      a, (hl)
+        call    cp_upcase
+        call    cp_legal
+        ret     c
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    cp_mp_cp
+        or      a
+        ret
+cp_upcase:
+        cp      'a'
+        ret     c
+        cp      'z' + 1
+        ret     nc
+        sub     20h
+        ret
+; cp_legal: a = char; carry = illegal in 8.3.
+cp_legal:
+        cp      21h
+        jp      c, cp_bad
+        cp      7fh
+        jp      z, cp_bad
+        push    hl
+        push    bc
+        ld      hl, cp_illegal
+        ld      b, 14
+cp_lg_lp:
+        cp      (hl)
+        jr      z, cp_lg_bad
+        inc     hl
+        djnz    cp_lg_lp
+        pop     bc
+        pop     hl
+        or      a
+        ret
+cp_lg_bad:
+        pop     bc
+        pop     hl
+        scf
+        ret
+cp_illegal:
+        db      '"*+,./:;<=>?[]', 5ch
+
+; --- extent collection ---
+; cp_collect: (cp_mname) -> extent table in IDXBUF,
+; 18 B per extent: S2, EX, RC, pointers[16]... wait,
+; 3 + 16 = 19; use 20 B stride (pad 1).  Sorted by
+; (S2, EX).  (cp_user) = first matching user,
+; (cp_next) = extent count, (cp_recs) = total 128 B
+; records, (cp_attr) from the first extent (bit1 RO
+; from ext byte 0, bit2 hidden from ext byte 1).
+; Carry = absent.
+cp_collect:
+        ld      a, 0ffh
+        ld      (cp_user), a
+        xor     a
+        ld      (cp_next), a
+        ld      (cp_attr), a
+        ld      hl, 0
+        ld      (cp_recs), hl
+        ld      (cp_didx), a
+cp_co_lp:
+        ld      a, (cp_didx)
+        call    cp_dir_rec
+        ret     c
+        ld      hl, DIRBUF
+        ld      b, 8
+cp_co_ent:
+        push    bc
+        push    hl
+        call    cp_co_one
+        pop     hl
+        pop     bc
+        ld      de, 32
+        add     hl, de
+        djnz    cp_co_ent
+        ld      a, (cp_didx)
+        inc     a
+        ld      (cp_didx), a
+        cp      8
+        jr      nz, cp_co_lp
+        ld      a, (cp_next)
+        or      a
+        jp      z, cp_bad
+        call    cp_sort
+        or      a
+        ret
+; cp_co_one: hl = entry; append if it matches.
+cp_co_one:
+        ld      a, (hl)
+        cp      0e5h
+        ret     z
+        cp      32
+        ret     nc
+        ld      (cp_euser), a
+        push    hl
+        inc     hl
+        ld      de, cp_mname
+        ld      b, 11
+cp_co_cmp:
+        ld      a, (de)
+        ld      c, a
+        ld      a, (hl)
+        and     7fh
+        cp      c
+        jp      nz, cp_co_no
+        inc     hl
+        inc     de
+        djnz    cp_co_cmp
+        pop     hl
+        ; name matches: first user wins
+        ld      a, (cp_user)
+        cp      0ffh
+        jr      nz, cp_co_usr
+        ld      a, (cp_euser)
+        ld      (cp_user), a
+        ; attribute bits from ext bytes
+        push    hl
+        ld      de, 9
+        add     hl, de
+        ld      a, (hl)
+        and     80h
+        jr      z, cp_co_a1
+        ld      a, 2
+        ld      (cp_attr), a
+cp_co_a1:
+        inc     hl
+        ld      a, (hl)
+        and     80h
+        jr      z, cp_co_a2
+        ld      a, (cp_attr)
+        or      4
+        ld      (cp_attr), a
+cp_co_a2:
+        pop     hl
+cp_co_usr:
+        ld      a, (cp_euser)
+        ld      c, a
+        ld      a, (cp_user)
+        cp      c
+        ret     nz
+        ld      a, (cp_next)
+        cp      12
+        ret     nc                      ; table full: stop
+        ; append extent slot (S2, EX, RC, pointers)
+        ld      (cp_entp), hl
+        ld      a, (cp_next)
+        call    cp_slot
+        ld      (cp_slotp), hl
+        ex      de, hl                  ; de = slot
+        ld      hl, (cp_entp)
+        ld      bc, 14
+        add     hl, bc                  ; S2
+        ld      a, (hl)
+        ld      (de), a
+        inc     de
+        ld      hl, (cp_entp)
+        ld      bc, 12
+        add     hl, bc                  ; EX
+        ld      a, (hl)
+        ld      (de), a
+        inc     de
+        inc     hl
+        inc     hl
+        inc     hl                      ; RC
+        ld      a, (hl)
+        ld      (de), a
+        inc     de
+        ld      c, a
+        ld      a, (cp_recs)
+        add     a, c
+        ld      (cp_recs), a
+        jr      nc, cp_co_rc
+        ld      a, (cp_recs + 1)
+        inc     a
+        ld      (cp_recs + 1), a
+cp_co_rc:
+        inc     hl                      ; pointers
+        ld      bc, 16
+        ldir
+        ld      hl, (cp_entp)
+        ld      a, (cp_next)
+        inc     a
+        ld      (cp_next), a
+        ret
+cp_co_no:
+        pop     hl
+        ret
+
+; cp_sort: bubble-sort the extent table by (S2, EX).
+cp_sort:
+        ld      a, (cp_next)
+        cp      2
+        ret     c
+        dec     a
+        ld      (cp_pass), a
+cp_so_pass:
+        xor     a
+        ld      (cp_i), a
+cp_so_lp:
+        ld      a, (cp_i)
+        call    cp_slot                 ; hl = slot i
+        push    hl
+        ld      a, (cp_i)
+        inc     a
+        call    cp_slot
+        ex      de, hl                  ; de = slot i+1
+        pop     hl
+        ld      a, (de)
+        cp      (hl)
+        jr      c, cp_so_swap
+        jr      nz, cp_so_nx
+        inc     hl
+        inc     de
+        ld      a, (de)
+        cp      (hl)
+        jr      nc, cp_so_nx
+        dec     hl
+        dec     de
+cp_so_swap:
+        ; swap 20 B at hl/de via FSMSCR+116
+        push    hl
+        push    de
+        ld      de, FSMSCR + 116
+        ld      bc, 20
+        ldir
+        pop     de
+        pop     hl
+        push    hl
+        push    de
+        ex      de, hl
+        ld      bc, 20
+        ldir
+        pop     de
+        pop     hl
+        ex      de, hl
+        ld      hl, FSMSCR + 116
+        ld      bc, 20
+        ldir
+cp_so_nx:
+        ld      a, (cp_i)
+        inc     a
+        ld      (cp_i), a
+        ld      c, a
+        ld      a, (cp_pass)
+        cp      c
+        jr      nz, cp_so_lp
+        ld      a, (cp_pass)
+        dec     a
+        ld      (cp_pass), a
+        jr      nz, cp_so_pass
+        ret
+; cp_slot: a = index -> hl = IDXBUF + a*20.
+cp_slot:
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        ld      e, l
+        ld      d, h
+        add     hl, hl
+        add     hl, hl
+        add     hl, de
+        ld      de, IDXBUF
+        add     hl, de
+        ret
+
+; cp_locate: hl = 128 B record index in the file
+; (collect done) -> de = disk record, a = half (0/1).
+; Carry = out of range / hole.
+cp_locate:
+        ld      (cp_idx), hl
+        ld      hl, 0
+        ld      (cp_base), hl
+        xor     a
+        ld      (cp_i), a
+cp_lo_lp:
+        ld      a, (cp_i)
+        ld      c, a
+        ld      a, (cp_next)
+        cp      c
+        jp      z, cp_bad
+        ld      a, c
+        call    cp_slot
+        ld      (cp_slotp), hl
+        inc     hl
+        inc     hl
+        ld      a, (hl)                 ; RC
+        ld      (cp_rc), a
+        ld      e, a
+        ld      d, 0
+        ld      hl, (cp_base)
+        add     hl, de
+        ex      de, hl                  ; de = base + RC
+        ld      hl, (cp_idx)
+        or      a
+        sbc     hl, de
+        jr      c, cp_lo_found
+        ld      hl, (cp_base)
+        ld      a, (cp_rc)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      (cp_base), hl
+        ld      a, (cp_i)
+        inc     a
+        ld      (cp_i), a
+        jr      cp_lo_lp
+cp_lo_found:
+        ld      hl, (cp_idx)
+        ld      de, (cp_base)
+        or      a
+        sbc     hl, de                  ; offset in extent
+        ld      a, l
+        and     0fh
+        ld      (cp_r16), a
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l                       ; hl = pointer index
+        ld      de, (cp_slotp)
+        inc     de
+        inc     de
+        inc     de                      ; pointers
+        add     hl, de
+        ld      a, (hl)                 ; block number
+        or      a
+        jp      z, cp_bad
+        dec     a
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; (blk-1)*8
+        ld      de, CPM_DATAREC
+        add     hl, de
+        ld      a, (cp_r16)
+        rrca
+        and     07h
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ex      de, hl                  ; de = record
+        ld      a, (cp_r16)
+        and     01h
+        or      a
+        ret
+
+; cp_size: collect done -> (cp_fsize) 32-bit byte size
+; with the trailing-1Ah trim.  Carry = I/O error.
+cp_size:
+        ld      hl, (cp_recs)
+        ld      de, 0
+        ld      b, 7
+cp_sz_sh:
+        add     hl, hl
+        rl      e
+        rl      d
+        djnz    cp_sz_sh                ; recs * 128, 32-bit
+        ld      (cp_fsize), hl
+        ld      (cp_fsize + 2), de
+        ld      hl, (cp_recs)
+        ld      a, h
+        or      l
+        ret     z
+        dec     hl
+        call    cp_locate
+        ret     c
+        ld      (cp_half), a
+        call    cp_rd_dir
+        ret     c
+        ld      hl, DIRBUF + 127
+        ld      a, (cp_half)
+        or      a
+        jr      z, cp_sz_scan
+        ld      de, 128
+        add     hl, de
+cp_sz_scan:
+        ld      b, 128
+        ld      c, 0
+cp_sz_lp:
+        ld      a, (hl)
+        cp      1ah
+        jr      nz, cp_sz_done
+        inc     c
+        dec     hl
+        djnz    cp_sz_lp
+cp_sz_done:
+        ld      a, c
+        ld      e, a
+        ld      d, 0
+        ld      hl, (cp_fsize)
+        or      a
+        sbc     hl, de
+        ld      (cp_fsize), hl
+        jr      nc, cp_sz_ok
+        ld      hl, (cp_fsize + 2)
+        dec     hl
+        ld      (cp_fsize + 2), hl
+cp_sz_ok:
+        or      a
+        ret
+
+; cp_fill_pb: collect + size done -> PB start/size/
+; load/mtime/attr and the ENTCPY synthetic entry.
+; HL = ENTCPY.
+cp_fill_pb:
+        ld      hl, 0
+        call    cp_locate               ; first record (or
+        jr      nc, cp_fp_st            ; carry: empty file)
+        ld      de, CPM_DATAREC
+cp_fp_st:
+        ld      (FSMPB + PB_START), de
+        ld      hl, 0
+        ld      (FSMPB + PB_START + 2), hl
+        ld      hl, (cp_fsize)
+        ld      (FSMPB + PB_SIZE), hl
+        ld      hl, (cp_fsize + 2)
+        ld      (FSMPB + PB_SIZE + 2), hl
+        ld      hl, 0100h
+        ld      (FSMPB + PB_LOAD), hl
+        ld      hl, 0
+        ld      (FSMPB + PB_MTIME), hl
+        ld      (FSMPB + PB_MTIME + 2), hl
+        ld      a, (cp_attr)
+        ld      (FSMPB + PB_ATTR), a
+        ; synthetic 32 B entry: dotted name, attr, load,
+        ; start, size, mtime 0
+        ld      hl, ENTCPY
+        ld      b, 32
+        xor     a
+cp_fp_z:
+        ld      (hl), a
+        inc     hl
+        djnz    cp_fp_z
+        ld      hl, ENTCPY
+        ld      b, 16
+        ld      a, ' '
+cp_fp_sp:
+        ld      (hl), a
+        inc     hl
+        djnz    cp_fp_sp
+        call    cp_dotted               ; -> ENTCPY name
+        ld      a, (cp_attr)
+        ld      (ENTCPY + 16), a
+        ld      hl, 0100h
+        ld      (ENTCPY + 18), hl
+        ld      hl, (FSMPB + PB_START)
+        ld      (ENTCPY + 20), hl
+        ld      hl, (cp_fsize)
+        ld      (ENTCPY + 24), hl
+        ld      hl, (cp_fsize + 2)
+        ld      (ENTCPY + 26), hl
+        ld      hl, ENTCPY
+        or      a
+        ret
+
+; cp_dotted: (cp_mname) -> ENTCPY name field as
+; NAME.EXT space-padded (dot omitted when no ext).
+cp_dotted:
+        ld      hl, cp_mname
+        ld      de, ENTCPY
+        ld      b, 8
+cp_dt_nm:
+        ld      a, (hl)
+        and     7fh
+        cp      ' '
+        jr      z, cp_dt_ext
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    cp_dt_nm
+cp_dt_ext:
+        ld      a, (cp_mname + 8)
+        and     7fh
+        cp      ' '
+        ret     z
+        ld      a, '.'
+        ld      (de), a
+        inc     de
+        ld      hl, cp_mname + 8
+        ld      b, 3
+cp_dt_ex:
+        ld      a, (hl)
+        and     7fh
+        cp      ' '
+        ret     z
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    cp_dt_ex
+        ret
+
+; cp_find: PB name -> PB fields, HL = ENTCPY.
+cp_find:
+        call    cp_open
+        ret     c
+        call    cp_map
+        ret     c
+        call    cp_collect
+        ret     c
+        call    cp_size
+        ret     c
+        jp      cp_fill_pb
+
+; --- allocation bitmap ---
+; cp_bitmap: BMAP from the directory; block 0 used.
+; (cp_free) = free block count.
+cp_bitmap:
+        ld      hl, BMAP
+        ld      b, 20
+        xor     a
+cp_bm_z:
+        ld      (hl), a
+        inc     hl
+        djnz    cp_bm_z
+        ld      a, 80h
+        ld      (BMAP), a
+        xor     a
+        ld      (cp_didx), a
+cp_bm_lp:
+        ld      a, (cp_didx)
+        call    cp_dir_rec
+        ret     c
+        ld      hl, DIRBUF
+        ld      b, 8
+cp_bm_ent:
+        push    bc
+        push    hl
+        ld      a, (hl)
+        cp      0e5h
+        jr      z, cp_bm_nx
+        cp      32
+        jr      nc, cp_bm_nx
+        ld      de, 16
+        add     hl, de
+        ld      b, 16
+cp_bm_bp:
+        ld      a, (hl)
+        inc     hl
+        or      a
+        jr      z, cp_bm_bn
+        push    hl
+        push    bc
+        call    cp_bm_set
+        pop     bc
+        pop     hl
+cp_bm_bn:
+        djnz    cp_bm_bp
+cp_bm_nx:
+        pop     hl
+        pop     bc
+        ld      de, 32
+        add     hl, de
+        djnz    cp_bm_ent
+        ld      a, (cp_didx)
+        inc     a
+        ld      (cp_didx), a
+        cp      8
+        jr      nz, cp_bm_lp
+        ld      hl, 0
+        ld      (cp_free), hl
+        ld      a, 1
+cp_bm_cnt:
+        push    af
+        call    cp_bm_test
+        jr      nz, cp_bm_used
+        ld      hl, (cp_free)
+        inc     hl
+        ld      (cp_free), hl
+cp_bm_used:
+        pop     af
+        inc     a
+        cp      CPM_DSM + 1
+        jr      c, cp_bm_cnt
+        or      a
+        ret
+; cp_bm_set / cp_bm_test: a = block.  Test: z = free.
+cp_bm_set:
+        push    hl
+        push    bc
+        call    cp_bm_addr
+        or      (hl)
+        ld      (hl), a
+        pop     bc
+        pop     hl
+        ret
+cp_bm_test:
+        push    hl
+        push    bc
+        call    cp_bm_addr
+        and     (hl)
+        pop     bc
+        pop     hl
+        ret
+cp_bm_addr:
+        ld      c, a
+        rrca
+        rrca
+        rrca
+        and     1fh
+        ld      hl, BMAP
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, c
+        and     07h
+        ld      b, a
+        ld      a, 80h
+        ret     z
+cp_bm_sh:
+        rrca
+        djnz    cp_bm_sh
+        ret
+
+; cp_free_slots: -> a = free directory entries.
+cp_free_slots:
+        xor     a
+        ld      (cp_slots), a
+        ld      (cp_didx), a
+cp_fs_lp:
+        ld      a, (cp_didx)
+        call    cp_dir_rec
+        ret     c
+        ld      hl, DIRBUF
+        ld      b, 8
+cp_fs_ent:
+        ld      a, (hl)
+        cp      0e5h
+        jr      nz, cp_fs_nx
+        ld      a, (cp_slots)
+        inc     a
+        ld      (cp_slots), a
+cp_fs_nx:
+        ld      de, 32
+        add     hl, de
+        djnz    cp_fs_ent
+        ld      a, (cp_didx)
+        inc     a
+        ld      (cp_didx), a
+        cp      8
+        jr      nz, cp_fs_lp
+        ld      a, (cp_slots)
+        or      a
+        ret
+
+; --- alloc / commit ---
+; cp_alloc: PB size = bytes to reserve (flag bit1 =
+; reserve the largest contiguous run).  Pending state
+; in PB+43: 'C', start block, block count, name 11.
+; PB start = first data record of the run.
+cp_alloc:
+        call    cp_open
+        ret     c
+        call    cp_map
+        ret     c
+        call    cp_bitmap
+        ret     c
+        ; needed blocks from PB size (32-bit; > 151*2048
+        ; cannot fit)
+        ld      hl, (FSMPB + PB_SIZE + 2)
+        ld      a, h
+        or      l
+        jp      nz, cp_bad
+        ld      hl, (FSMPB + PB_SIZE)
+        ld      (cp_req), hl
+        ; blocks = ceil(size / 2048)
+        ld      a, h
+        rrca
+        rrca
+        rrca
+        and     1fh
+        ld      (cp_need), a
+        ld      a, l
+        or      a
+        jr      nz, cp_al_rnd
+        ld      a, h
+        and     07h
+        jr      z, cp_al_need
+cp_al_rnd:
+        ld      a, (cp_need)
+        inc     a
+        ld      (cp_need), a
+cp_al_need:
+        ld      a, (FSMPB + PB_FLAG)
+        and     2
+        jr      nz, cp_al_max
+        ld      a, (cp_need)
+        cp      CPM_DSM + 1
+        jp      nc, cp_bad
+        call    cp_find_run             ; a = need
+        ret     c
+        jr      cp_al_have
+cp_al_max:
+        call    cp_largest_run
+        ret     c
+        ld      a, (cp_runlen)
+        ld      (cp_need), a
+        ; PB size = runlen * 2048
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; * 2048
+        ld      (FSMPB + PB_SIZE), hl
+        ld      hl, 0
+        ld      (FSMPB + PB_SIZE + 2), hl
+cp_al_have:
+        ; directory slots needed: ceil(need_blocks/8)
+        ; (one entry covers 8 blocks), at least 1
+        ld      a, (cp_need)
+        add     a, 7
+        rrca
+        rrca
+        rrca
+        and     1fh
+        or      a
+        jr      nz, cp_al_sl2
+        inc     a
+cp_al_sl2:
+        ld      (cp_slots_need), a
+        call    cp_free_slots
+        ret     c
+        ld      c, a
+        ld      a, (cp_slots_need)
+        cp      c
+        jr      z, cp_al_ok
+        jp      nc, cp_bad              ; directory full
+cp_al_ok:
+        ; pending state
+        ld      a, 'C'
+        ld      (FSMPB + PB_STATE), a
+        ld      a, (cp_runstart)
+        ld      (FSMPB + PB_STATE + 1), a
+        ld      a, (cp_need)
+        ld      (FSMPB + PB_STATE + 2), a
+        ld      hl, cp_mname
+        ld      de, FSMPB + PB_STATE + 3
+        ld      bc, 11
+        ldir
+        ; PB start record
+        ld      a, (cp_need)
+        or      a
+        jr      z, cp_al_zero
+        ld      a, (cp_runstart)
+        dec     a
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        ld      de, CPM_DATAREC
+        add     hl, de
+        jr      cp_al_st
+cp_al_zero:
+        ld      hl, CPM_DATAREC
+cp_al_st:
+        ld      (FSMPB + PB_START), hl
+        ld      hl, 0
+        ld      (FSMPB + PB_START + 2), hl
+        or      a
+        ret
+
+; cp_find_run: a = blocks needed -> (cp_runstart).
+; First fit.  Carry = no contiguous run.
+cp_find_run:
+        ld      (cp_need2), a
+        or      a
+        jr      nz, cp_fr_go
+        ld      a, 1
+        ld      (cp_runstart), a
+        or      a
+        ret
+cp_fr_go:
+        ld      a, 1
+        ld      (cp_blk), a
+cp_fr_lp:
+        ld      a, (cp_blk)
+        ld      (cp_runstart), a
+        xor     a
+        ld      (cp_runlen), a
+cp_fr_in:
+        ld      a, (cp_blk)
+        cp      CPM_DSM + 1
+        jr      nc, cp_fr_end
+        call    cp_bm_test
+        jr      nz, cp_fr_used
+        ld      a, (cp_runlen)
+        inc     a
+        ld      (cp_runlen), a
+        ld      c, a
+        ld      a, (cp_need2)
+        cp      c
+        jr      z, cp_fr_ok
+        jr      c, cp_fr_ok
+        ld      a, (cp_blk)
+        inc     a
+        ld      (cp_blk), a
+        jr      cp_fr_in
+cp_fr_used:
+        ld      a, (cp_blk)
+        inc     a
+        ld      (cp_blk), a
+        jr      cp_fr_lp
+cp_fr_end:
+        scf
+        ret
+cp_fr_ok:
+        or      a
+        ret
+; cp_largest_run: -> (cp_runstart)/(cp_runlen) of the
+; largest free run.  Carry = none.
+cp_largest_run:
+        xor     a
+        ld      (cp_bestlen), a
+        ld      (cp_beststart), a
+        ld      a, 1
+        ld      (cp_blk), a
+cp_lr_lp:
+        ld      a, (cp_blk)
+        cp      CPM_DSM + 1
+        jr      nc, cp_lr_done
+        call    cp_bm_test
+        jr      nz, cp_lr_used
+        ld      a, (cp_blk)
+        ld      (cp_runstart), a
+        xor     a
+        ld      (cp_runlen), a
+cp_lr_in:
+        ld      a, (cp_blk)
+        cp      CPM_DSM + 1
+        jr      nc, cp_lr_cmp
+        call    cp_bm_test
+        jr      nz, cp_lr_cmp
+        ld      a, (cp_runlen)
+        inc     a
+        ld      (cp_runlen), a
+        ld      a, (cp_blk)
+        inc     a
+        ld      (cp_blk), a
+        jr      cp_lr_in
+cp_lr_cmp:
+        ld      a, (cp_runlen)
+        ld      c, a
+        ld      a, (cp_bestlen)
+        cp      c
+        jr      nc, cp_lr_lp
+        ld      a, c
+        ld      (cp_bestlen), a
+        ld      a, (cp_runstart)
+        ld      (cp_beststart), a
+        jr      cp_lr_lp
+cp_lr_used:
+        ld      a, (cp_blk)
+        inc     a
+        ld      (cp_blk), a
+        jr      cp_lr_lp
+cp_lr_done:
+        ld      a, (cp_bestlen)
+        or      a
+        jp      z, cp_bad
+        cp      32
+        jr      c, cp_lr_cap
+        ld      a, 31                    ; keep PB size 16-bit
+        ld      (cp_bestlen), a
+cp_lr_cap:
+        ld      (cp_runlen), a
+        ld      a, (cp_beststart)
+        ld      (cp_runstart), a
+        or      a
+        ret
+
+; cp_commit: PB size = exact bytes.  Pad the tail with
+; 1Ah, erase the old user-0 file of the pending name,
+; write fresh extent entries over the reserved run.
+cp_commit:
+        ld      a, (FSMPB + PB_STATE)
+        cp      'C'
+        jp      nz, cp_bad
+        ld      a, (FSMPB + PB_DRV)
+        or      a
+        jp      nz, cp_bad
+        ld      hl, (FSMPB + PB_SIZE + 2)
+        ld      a, h
+        or      l
+        jp      nz, cp_bad
+        ld      hl, (FSMPB + PB_SIZE)
+        ld      (cp_req), hl
+        ; size must fit the reserved run
+        ld      a, (FSMPB + PB_STATE + 2)
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; run bytes
+        ld      de, (cp_req)
+        or      a
+        sbc     hl, de
+        jp      c, cp_bad
+        ; pending name -> cp_mname
+        ld      hl, FSMPB + PB_STATE + 3
+        ld      de, cp_mname
+        ld      bc, 11
+        ldir
+        call    cp_pad_tail
+        ret     c
+        ; erase old user-0 entries of this name
+        xor     a
+        ld      (cp_user), a
+        call    cp_erase
+        ret     c
+        ; create entries
+        ld      hl, (cp_req)
+        ld      b, 7
+cp_cm_sh:
+        srl     h
+        rr      l
+        djnz    cp_cm_sh                ; size / 128
+        ld      a, (cp_req)
+        and     7fh
+        jr      z, cp_cm_recs
+        inc     hl
+cp_cm_recs:
+        ld      (cp_recs), hl
+        xor     a
+        ld      (cp_exno), a
+        ld      a, (FSMPB + PB_STATE + 1)
+        ld      (cp_blk), a             ; next block
+cp_cm_lp:
+        call    cp_new_entry            ; hl = slot in
+        ret     c                       ; DIRBUF, didx set
+        ; fill entry at hl
+        ld      (cp_entp), hl
+        xor     a
+        ld      (hl), a                 ; user 0
+        inc     hl
+        ex      de, hl
+        ld      hl, cp_mname
+        ld      bc, 11
+        ldir
+        ex      de, hl                  ; hl = entry + 12
+        ld      a, (cp_exno)
+        and     1fh
+        ld      (hl), a                 ; EX
+        inc     hl
+        xor     a
+        ld      (hl), a                 ; S1
+        inc     hl
+        ld      a, (cp_exno)
+        rrca
+        rrca
+        rrca
+        rrca
+        rrca
+        and     07h
+        ld      (hl), a                 ; S2
+        inc     hl
+        ; RC = min(128, recs left)
+        ld      hl, (cp_recs)
+        ld      a, h
+        or      a
+        jr      nz, cp_cm_rc128
+        ld      a, l
+        cp      129
+        jr      c, cp_cm_rc
+cp_cm_rc128:
+        ld      a, 128
+cp_cm_rc:
+        ld      hl, (cp_entp)
+        ld      de, 15
+        add     hl, de
+        ld      (hl), a
+        ld      (cp_rc), a
+        inc     hl
+        ; pointers: ceil(RC/16) sequential blocks
+        ld      a, (cp_rc)
+        add     a, 15
+        rrca
+        rrca
+        rrca
+        rrca
+        and     0fh
+        ld      b, a
+        ld      a, b
+        or      a
+        jr      z, cp_cm_save
+cp_cm_ptr:
+        ld      a, (cp_blk)
+        ld      (hl), a
+        inc     hl
+        inc     a
+        ld      (cp_blk), a
+        djnz    cp_cm_ptr
+cp_cm_save:
+        ld      a, (cp_didx)
+        call    cp_wr_dir_rec
+        ret     c
+        ld      a, (cp_rc)
+        ld      e, a
+        ld      d, 0
+        ld      hl, (cp_recs)
+        or      a
+        sbc     hl, de
+        ld      (cp_recs), hl
+        ld      a, (cp_exno)
+        inc     a
+        ld      (cp_exno), a
+        ld      hl, (cp_recs)
+        ld      a, h
+        or      l
+        jp      nz, cp_cm_lp
+        ; clear pending
+        xor     a
+        ld      (FSMPB + PB_STATE), a
+        or      a
+        ret
+
+; cp_pad_tail: fill from size to the end of its 128 B
+; record with 1Ah (no-op when size is a multiple).
+cp_pad_tail:
+        ld      hl, (cp_req)
+        ld      a, l
+        and     7fh
+        ret     z
+        ; record index = size / 256 within the run
+        ld      a, h
+        ld      (cp_secoff), a
+        ld      a, (FSMPB + PB_STATE + 1)
+        dec     a
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        ld      de, CPM_DATAREC
+        add     hl, de
+        ld      a, (cp_secoff)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ex      de, hl
+        ld      (cp_rec), de
+        call    cp_rd_dir
+        ret     c
+        ld      hl, (cp_req)
+        ld      a, l
+        ld      e, a
+        ld      d, 0
+        ld      hl, DIRBUF
+        add     hl, de                  ; hl = first pad byte
+        ld      a, (cp_req)
+        and     7fh
+        ld      c, a
+        ld      a, 128
+        sub     c
+        ld      b, a
+cp_pt_lp:
+        ld      (hl), 1ah
+        inc     hl
+        djnz    cp_pt_lp
+        ld      de, (cp_rec)
+        ld      hl, DIRBUF
+        jp      cp_wr
+
+; cp_new_entry: find a free slot -> hl in DIRBUF with
+; (cp_didx) its record; the slot is zeroed.  Carry =
+; directory full.
+cp_new_entry:
+        xor     a
+        ld      (cp_didx), a
+cp_ne_lp:
+        ld      a, (cp_didx)
+        call    cp_dir_rec
+        ret     c
+        ld      hl, DIRBUF
+        ld      b, 8
+cp_ne_ent:
+        ld      a, (hl)
+        cp      0e5h
+        jr      z, cp_ne_found
+        ld      de, 32
+        add     hl, de
+        djnz    cp_ne_ent
+        ld      a, (cp_didx)
+        inc     a
+        ld      (cp_didx), a
+        cp      8
+        jr      nz, cp_ne_lp
+        scf
+        ret
+cp_ne_found:
+        push    hl
+        ld      b, 32
+        xor     a
+cp_ne_z:
+        ld      (hl), a
+        inc     hl
+        djnz    cp_ne_z
+        pop     hl
+        or      a
+        ret
+
+; cp_erase: erase entries of (cp_user, cp_mname).
+; Carry = I/O error.  Absence is not an error.
+cp_erase:
+        xor     a
+        ld      (cp_didx), a
+cp_er_lp:
+        ld      a, (cp_didx)
+        call    cp_dir_rec
+        ret     c
+        xor     a
+        ld      (cp_dirty), a
+        ld      hl, DIRBUF
+        ld      b, 8
+cp_er_ent:
+        push    bc
+        push    hl
+        call    cp_match
+        pop     hl
+        pop     bc
+        jr      nz, cp_er_nx
+        ld      (hl), 0e5h
+        ld      a, 1
+        ld      (cp_dirty), a
+cp_er_nx:
+        ld      de, 32
+        add     hl, de
+        djnz    cp_er_ent
+        ld      a, (cp_dirty)
+        or      a
+        jr      z, cp_er_next
+        ld      a, (cp_didx)
+        call    cp_wr_dir_rec
+        ret     c
+cp_er_next:
+        ld      a, (cp_didx)
+        inc     a
+        ld      (cp_didx), a
+        cp      8
+        jr      nz, cp_er_lp
+        or      a
+        ret
+; cp_match: hl = entry; z = (cp_user, cp_mname) match.
+cp_match:
+        ld      a, (hl)
+        ld      c, a
+        ld      a, (cp_user)
+        cp      c
+        ret     nz
+        push    hl
+        inc     hl
+        ld      de, cp_mname
+        ld      b, 11
+cp_ma_lp:
+        ld      a, (de)
+        ld      c, a
+        ld      a, (hl)
+        and     7fh
+        cp      c
+        jr      nz, cp_ma_no
+        inc     hl
+        inc     de
+        djnz    cp_ma_lp
+        pop     hl
+        xor     a
+        ret
+cp_ma_no:
+        pop     hl
+        or      1
+        ret
+
+; cp_delete: PB name.
+cp_delete:
+        call    cp_open
+        ret     c
+        call    cp_map
+        ret     c
+        call    cp_collect             ; sets cp_user
+        ret     c
+        jp      cp_erase
+
+; cp_rename: PB name old, PB+36 -> new name 16 B,
+; PB+38 new parent must be 0 (root).
+cp_rename:
+        ld      hl, (FSMPB + PB_DIR2)
+        ld      a, h
+        or      l
+        jp      nz, cp_bad
+        call    cp_open
+        ret     c
+        call    cp_map
+        ret     c
+        call    cp_collect
+        ret     c
+        ld      a, (cp_user)
+        ld      (cp_olduser), a
+        ld      hl, cp_mname
+        ld      de, cp_oldname
+        ld      bc, 11
+        ldir
+        ld      hl, (FSMPB + PB_PTR)
+        call    cp_map_hl              ; new -> cp_mname
+        ret     c
+        call    cp_collect             ; new must not exist
+        jp      nc, cp_bad
+        ; rename matching entries record by record
+        ld      hl, cp_oldname
+        ld      de, cp_cmpname
+        ld      bc, 11
+        ldir
+        xor     a
+        ld      (cp_didx), a
+cp_rn_lp:
+        ld      a, (cp_didx)
+        call    cp_dir_rec
+        ret     c
+        xor     a
+        ld      (cp_dirty), a
+        ld      hl, DIRBUF
+        ld      b, 8
+cp_rn_ent:
+        push    bc
+        push    hl
+        ; match old user/name (cp_cmpname)
+        ld      a, (hl)
+        ld      c, a
+        ld      a, (cp_olduser)
+        cp      c
+        jr      nz, cp_rn_no
+        inc     hl
+        ld      de, cp_cmpname
+        ld      b, 11
+cp_rn_cmp:
+        ld      a, (de)
+        ld      c, a
+        ld      a, (hl)
+        and     7fh
+        cp      c
+        jr      nz, cp_rn_no
+        inc     hl
+        inc     de
+        djnz    cp_rn_cmp
+        pop     hl
+        push    hl
+        inc     hl
+        ex      de, hl
+        ld      hl, cp_mname
+        ld      bc, 11
+        ldir
+        ld      a, 1
+        ld      (cp_dirty), a
+cp_rn_no:
+        pop     hl
+        pop     bc
+        ld      de, 32
+        add     hl, de
+        djnz    cp_rn_ent
+        ld      a, (cp_dirty)
+        or      a
+        jr      z, cp_rn_next
+        ld      a, (cp_didx)
+        call    cp_wr_dir_rec
+        ret     c
+cp_rn_next:
+        ld      a, (cp_didx)
+        inc     a
+        ld      (cp_didx), a
+        cp      8
+        jr      nz, cp_rn_lp
+        or      a
+        ret
+
+; --- enum ---
+; cp_enum: PB+18 dir must be 0, PB+36 buffer, PB+26
+; capacity (entries), PB+22 start index.  Out: PB+26
+; returned, PB+22 next index or 0FFFFh, PB+1 bit0
+; more, PB+32 free blocks in 256 B units.  Unique
+; (user, name) files in directory order; a mapped-name
+; collision after the first is skipped (first-wins).
+cp_enum:
+        ld      hl, (FSMPB + PB_DIR)
+        ld      a, h
+        or      l
+        jp      nz, cp_bad
+        call    cp_open
+        ret     c
+        ld      hl, (FSMPB + PB_START)
+        ld      (cp_skip), hl
+        ld      (cp_startidx), hl
+        ld      hl, (FSMPB + PB_SIZE)
+        ld      (cp_cap), hl
+        ld      hl, (FSMPB + PB_PTR)
+        ld      (cp_buf), hl
+        ld      hl, 0
+        ld      (cp_out), hl
+        ld      (cp_seen), hl
+        xor     a
+        ld      (cp_gidx), a           ; global entry index
+cp_en_lp:
+        ld      a, (cp_gidx)
+        cp      CPM_NENT
+        jr      nc, cp_en_done
+        call    cp_entry_at            ; hl = entry in DIRBUF
+        ret     c
+        ld      a, (hl)
+        cp      0e5h
+        jr      z, cp_en_nx
+        cp      32
+        jr      nc, cp_en_nx
+        call    cp_is_first            ; z = first occurrence
+        jr      nz, cp_en_nx
+        ; eligible
+        ld      hl, (cp_skip)
+        ld      a, h
+        or      l
+        jr      z, cp_en_take
+        dec     hl
+        ld      (cp_skip), hl
+        jr      cp_en_count
+cp_en_take:
+        ld      hl, (cp_out)
+        ld      de, (cp_cap)
+        or      a
+        sbc     hl, de
+        jr      nc, cp_en_count        ; buffer full
+        call    cp_enum_one
+        ret     c
+        ld      hl, (cp_out)
+        inc     hl
+        ld      (cp_out), hl
+cp_en_count:
+        ld      hl, (cp_seen)
+        inc     hl
+        ld      (cp_seen), hl
+cp_en_nx:
+        ld      a, (cp_gidx)
+        inc     a
+        ld      (cp_gidx), a
+        jr      cp_en_lp
+cp_en_done:
+        ld      hl, (cp_out)
+        ld      (FSMPB + PB_SIZE), hl
+        ld      hl, 0
+        ld      (FSMPB + PB_SIZE + 2), hl
+        ld      (FSMPB + PB_START + 2), hl
+        xor     a
+        ld      (FSMPB + PB_FLAG), a
+        ; more iff seen > out + skipped-consumed... seen
+        ; counts eligible from the start index; more iff
+        ; seen > out and the buffer filled
+        ld      hl, (cp_seen)
+        ld      de, (cp_out)
+        or      a
+        sbc     hl, de
+        jr      z, cp_en_end
+        ld      hl, (cp_out)
+        ld      de, (cp_cap)
+        or      a
+        sbc     hl, de
+        jr      c, cp_en_end            ; out < cap: end
+        ld      a, 1
+        ld      (FSMPB + PB_FLAG), a
+        ld      hl, (cp_startidx)
+        ld      de, (cp_out)
+        add     hl, de
+        ld      (FSMPB + PB_START), hl
+        jr      cp_en_free
+cp_en_end:
+        ld      hl, 0ffffh
+        ld      (FSMPB + PB_START), hl
+cp_en_free:
+        call    cp_bitmap
+        ret     c
+        ld      hl, (cp_free)
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; 256 B units
+        ld      (FSMPB + PB_MTIME), hl
+        ld      hl, 0
+        ld      (FSMPB + PB_MTIME + 2), hl
+        or      a
+        ret
+
+; cp_entry_at: (cp_gidx) -> hl = entry in DIRBUF.
+cp_entry_at:
+        ld      a, (cp_gidx)
+        rrca
+        rrca
+        rrca
+        and     07h
+        call    cp_dir_rec
+        ret     c
+        ld      a, (cp_gidx)
+        and     07h
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a                   ; slot * 32
+        ld      e, a
+        ld      d, 0
+        ld      hl, DIRBUF
+        add     hl, de
+        or      a
+        ret
+
+; cp_is_first: entry at (cp_gidx) in DIRBUF; z when no
+; earlier entry has the same (user, name) or maps to
+; the same dotted name.  DIRBUF is destroyed; the
+; caller reloads via cp_entry_at when needed.  The
+; candidate name/user are saved first.
+cp_is_first:
+        ld      a, (hl)
+        ld      (cp_canduser), a
+        inc     hl
+        ld      de, cp_candname
+        ld      b, 11
+cp_if_cp:
+        ld      a, (hl)
+        and     7fh
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    cp_if_cp
+        xor     a
+        ld      (cp_iidx), a
+        ld      a, 0ffh
+        ld      (cp_lastrec), a
+cp_if_lp:
+        ld      a, (cp_iidx)
+        ld      c, a
+        ld      a, (cp_gidx)
+        cp      c
+        jr      z, cp_if_yes
+        ; load entry iidx
+        ld      a, (cp_iidx)
+        rrca
+        rrca
+        rrca
+        and     07h
+        ld      c, a
+        ld      a, (cp_lastrec)
+        cp      c
+        jr      z, cp_if_have
+        ld      a, c
+        ld      (cp_lastrec), a
+        call    cp_dir_rec
+        ret     c
+cp_if_have:
+        ld      a, (cp_iidx)
+        and     07h
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, DIRBUF
+        add     hl, de
+        ld      a, (hl)
+        cp      0e5h
+        jr      z, cp_if_nx
+        cp      32
+        jr      nc, cp_if_nx
+        ld      (cp_euser), a
+        inc     hl
+        ld      de, cp_candname
+        ld      b, 11
+cp_if_cmp:
+        ld      a, (de)
+        ld      c, a
+        ld      a, (hl)
+        and     7fh
+        cp      c
+        jr      nz, cp_if_nx
+        inc     hl
+        inc     de
+        djnz    cp_if_cmp
+        ; same 8.3 name earlier: not first (covers both
+        ; same-user extents and cross-user collisions,
+        ; since the dotted form is derived from 8.3)
+        or      1
+        ret
+cp_if_nx:
+        ld      a, (cp_iidx)
+        inc     a
+        ld      (cp_iidx), a
+        jr      cp_if_lp
+cp_if_yes:
+        xor     a
+        ret
+
+; cp_enum_one: write the 32 B entry for the candidate
+; (cp_candname) at (cp_buf), advance cp_buf.
+cp_enum_one:
+        ld      hl, cp_candname
+        ld      de, cp_mname
+        ld      bc, 11
+        ldir
+        call    cp_collect
+        ret     c
+        call    cp_size
+        ret     c
+        call    cp_fill_pb             ; ENTCPY ready
+        ld      hl, ENTCPY
+        ld      de, (cp_buf)
+        ld      bc, 32
+        ldir
+        ld      (cp_buf), de
+        or      a
+        ret
+
+; --- path ---
+; cp_path: PB+36 -> path string, PB+18 cwd (ignored,
+; flat).  Out: PB name/parent(0)/flag bit0 exists,
+; bit2 trailing slash; start/size/load/attr when
+; present.  Carry with A=0 absent, A=1 error.
+cp_path:
+        call    cp_open
+        jp      c, cp_pa_err
+        ld      hl, (FSMPB + PB_PTR)
+        ld      (cp_src), hl
+        ; optional FD0: / RD0: prefix
+        ld      a, (hl)
+        call    cp_upcase
+        cp      'F'
+        jr      z, cp_pa_pfx
+        cp      'R'
+        jr      nz, cp_pa_body
+cp_pa_pfx:
+        inc     hl
+        ld      a, (hl)
+        call    cp_upcase
+        cp      'D'
+        jr      nz, cp_pa_body0
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jr      nz, cp_pa_body0
+        inc     hl
+        ld      a, (hl)
+        cp      ':'
+        jr      nz, cp_pa_body0
+        inc     hl
+        ld      (cp_src), hl
+        jr      cp_pa_body
+cp_pa_body0:
+        ld      hl, (cp_src)
+cp_pa_body:
+        ld      a, (hl)
+        cp      '/'
+        jr      z, cp_pa_slash
+        cp      5ch
+        jr      nz, cp_pa_name
+cp_pa_slash:
+        inc     hl
+        ld      (cp_src), hl
+cp_pa_name:
+        ; copy component to PB name, watch trailing /
+        ld      de, FSMPB + PB_NAME
+        ld      b, 16
+        ld      a, ' '
+cp_pa_pad:
+        ld      (de), a
+        inc     de
+        djnz    cp_pa_pad
+        xor     a
+        ld      (cp_trail), a
+        ld      hl, (cp_src)
+        ld      de, FSMPB + PB_NAME
+        ld      c, 0
+cp_pa_cp:
+        ld      a, (hl)
+        or      a
+        jr      z, cp_pa_done
+        cp      ' '
+        jr      z, cp_pa_done
+        cp      '/'
+        jr      z, cp_pa_trail
+        cp      5ch
+        jr      z, cp_pa_trail
+        cp      ':'
+        jp      z, cp_pa_err
+        ld      a, c
+        cp      16
+        jr      nc, cp_pa_err
+        ld      a, (hl)
+        call    cp_upcase
+        ld      (de), a
+        inc     hl
+        inc     de
+        inc     c
+        jr      cp_pa_cp
+cp_pa_trail:
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      nz, cp_pa_err           ; deeper path: flat
+        ld      a, 1
+        ld      (cp_trail), a
+cp_pa_done:
+        ld      a, c
+        or      a
+        jr      z, cp_pa_root
+        ld      hl, 0
+        ld      (FSMPB + PB_DIR), hl
+        ld      (FSMPB + PB_DIR + 2), hl
+        ; "." is the root directory itself
+        ld      a, (FSMPB + PB_NAME)
+        cp      '.'
+        jr      nz, cp_pa_find
+        ld      a, (FSMPB + PB_NAME + 1)
+        cp      ' '
+        jr      nz, cp_pa_find
+        ld      a, 3                   ; exists + directory
+        ld      (FSMPB + PB_FLAG), a
+        xor     a
+        ld      (FSMPB + PB_ATTR), a
+        or      a
+        ret
+cp_pa_root:
+        ; empty / "/" = root
+        ld      hl, FSMPB + PB_NAME
+        ld      (hl), '.'
+        ld      hl, 0
+        ld      (FSMPB + PB_DIR), hl
+        ld      (FSMPB + PB_DIR + 2), hl
+        ld      a, 3
+        ld      (FSMPB + PB_FLAG), a
+        xor     a
+        ld      (FSMPB + PB_ATTR), a
+        or      a
+        ret
+cp_pa_find:
+        call    cp_map
+        jr      c, cp_pa_err
+        call    cp_collect
+        jr      c, cp_pa_absent
+        call    cp_size
+        jr      c, cp_pa_err
+        call    cp_fill_pb
+        ld      a, (cp_trail)
+        or      a
+        jr      nz, cp_pa_absent        ; file with /: absent
+        ld      a, 1
+        ld      (FSMPB + PB_FLAG), a
+        or      a
+        ret
+cp_pa_absent:
+        ld      a, (cp_trail)
+        add     a, a
+        add     a, a                   ; bit2
+        ld      (FSMPB + PB_FLAG), a
+        xor     a                      ; A = 0 absent
+        scf
+        ret
+cp_pa_err:
+        ld      a, 1
+        scf
+        ret
+
+; --- format / rebuild ---
+; cp_format: explicit format.  Reserved records zeroed
+; (so the empty volume claims), directory 0E5h.
+; PB+26 total override must be 0 or 1280.
+cp_format:
+        ld      a, (FSMPB + PB_DRV)
+        or      a
+        jp      nz, cp_bad
+        ld      hl, (FSMPB + PB_SIZE)
+        ld      a, h
+        or      l
+        jr      z, cp_fmt_go
+        ld      de, 1280
+        or      a
+        sbc     hl, de
+        jp      nz, cp_bad
+cp_fmt_go:
+        ld      hl, DIRBUF
+        ld      b, 0
+        xor     a
+cp_fmt_z:
+        ld      (hl), a
+        inc     hl
+        djnz    cp_fmt_z
+        ld      de, 0
+        ld      b, 64
+cp_fmt_res:
+        push    bc
+        push    de
+        ld      hl, DIRBUF
+        call    cp_wr
+        pop     de
+        pop     bc
+        ret     c
+        inc     de
+        djnz    cp_fmt_res
+        ld      hl, DIRBUF
+        ld      b, 0
+        ld      a, 0e5h
+cp_fmt_e5:
+        ld      (hl), a
+        inc     hl
+        djnz    cp_fmt_e5
+        ld      de, CPM_DIRREC
+        ld      b, 8
+cp_fmt_dir:
+        push    bc
+        push    de
+        ld      hl, DIRBUF
+        call    cp_wr
+        pop     de
+        pop     bc
+        ret     c
+        inc     de
+        djnz    cp_fmt_dir
+        or      a
+        ret
+
+; cp_rebuild: validate + report free blocks (256 B
+; units) in PB+32.  Nothing to rebuild on CP/M (the
+; bitmap is derived), so this is a consistency check.
+cp_rebuild:
+        call    cp_open
+        ret     c
+        call    cp_bitmap
+        ret     c
+        ld      hl, (cp_free)
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        ld      (FSMPB + PB_MTIME), hl
+        ld      hl, 0
+        ld      (FSMPB + PB_MTIME + 2), hl
+        or      a
+        ret
+
+; --- compat entries ---
+; cp_cfind: synthetic 16 B entry at DIRBUF+16 (name 10
+; concatenated / start / size / load), old-interface
+; limits (size and start 16-bit).
+cp_cfind:
+        call    cp_find
+        ret     c
+        ld      hl, (cp_fsize + 2)
+        ld      a, h
+        or      l
+        jp      nz, cp_bad
+        ld      hl, DIRBUF + 16
+        ld      b, 16
+        xor     a
+cp_cf_z:
+        ld      (hl), a
+        inc     hl
+        djnz    cp_cf_z
+        ld      hl, DIRBUF + 16
+        ld      b, 10
+        ld      a, ' '
+cp_cf_sp:
+        ld      (hl), a
+        inc     hl
+        djnz    cp_cf_sp
+        ld      de, DIRBUF + 16
+        ld      a, 10
+        ld      (cp_left), a
+        ld      hl, cp_mname
+        ld      b, 8
+        call    cp_cf_cp
+        ld      hl, cp_mname + 8
+        ld      b, 3
+        call    cp_cf_cp
+        ld      hl, (FSMPB + PB_START)
+        ld      (DIRBUF + 26), hl
+        ld      hl, (cp_fsize)
+        ld      (DIRBUF + 28), hl
+        ld      hl, 0100h
+        ld      (DIRBUF + 30), hl
+        ld      hl, DIRBUF + 16
+        or      a
+        ret
+cp_cf_cp:
+        ld      a, (cp_left)
+        or      a
+        ret     z
+        ld      a, (hl)
+        and     7fh
+        cp      ' '
+        ret     z
+        ld      (de), a
+        inc     hl
+        inc     de
+        ld      a, (cp_left)
+        dec     a
+        ld      (cp_left), a
+        djnz    cp_cf_cp
+        ret
+
+; cp_cwrite: PB+36 source, PB+26 size, PB+30 load
+; (ignored; CP/M has no load field).  Alloc + sector
+; writes + commit as one operation.
+cp_cwrite:
+        ld      hl, (FSMPB + PB_SIZE)
+        ld      (cp_req), hl
+        ld      hl, (FSMPB + PB_PTR)
+        ld      (cp_ptr), hl            ; cp_src is the name
+                                        ; mapper's scratch and
+                                        ; alloc clobbers it
+        xor     a
+        ld      (FSMPB + PB_FLAG), a
+        call    cp_alloc
+        ret     c
+        ld      hl, (cp_req)
+        ld      (FSMPB + PB_SIZE), hl
+        ld      hl, 0
+        ld      (FSMPB + PB_SIZE + 2), hl
+        ; sectors = ceil(size / 256)
+        ld      hl, (cp_req)
+        ld      a, l
+        or      a
+        ld      b, h
+        jr      z, cp_cw_go
+        inc     b
+cp_cw_go:
+        ld      a, b
+        ld      (cp_secs), a
+        ld      hl, (FSMPB + PB_START)
+        ld      (cp_rec), hl
+cp_cw_lp:
+        ld      a, (cp_secs)
+        or      a
+        jr      z, cp_cw_commit
+        dec     a
+        ld      (cp_secs), a
+        ld      de, (cp_rec)
+        ld      hl, (cp_ptr)
+        call    cp_wr
+        ret     c
+        ld      hl, (cp_rec)
+        inc     hl
+        ld      (cp_rec), hl
+        ld      hl, (cp_ptr)
+        ld      de, 256
+        add     hl, de
+        ld      (cp_ptr), hl
+        jr      cp_cw_lp
+cp_cw_commit:
+        ld      hl, (cp_req)
+        ld      (FSMPB + PB_SIZE), hl
+        jp      cp_commit
+
+; cp_cload: load the PB file to 0100h (or PB+30 when
+; flag bit3).  Exactly size bytes; fragmented files
+; are followed through the extent table.
+cp_cload:
+        ld      hl, (FSMPB + PB_LOAD)
+        ld      (cp_ovr), hl
+        ld      a, (FSMPB + PB_FLAG)
+        ld      (cp_flag), a
+        call    cp_find               ; collect + size
+        ret     c
+        ld      hl, (cp_fsize + 2)
+        ld      a, h
+        or      l
+        jp      nz, cp_bad
+        ld      hl, 0100h
+        ld      a, (cp_flag)
+        and     8
+        jr      z, cp_cl_dst
+        ld      hl, (cp_ovr)
+cp_cl_dst:
+        ld      (cp_ptr), hl
+        ld      (FSMPB + PB_LOAD), hl
+        ld      hl, (cp_fsize)
+        ld      (cp_rem), hl
+        ld      hl, 0
+        ld      (cp_idx), hl           ; 128 B record index
+cp_cl_lp:
+        ld      hl, (cp_rem)
+        ld      a, h
+        or      l
+        ret     z
+        ld      hl, (cp_idx)
+        call    cp_locate
+        ret     c
+        ld      (cp_half), a
+        ; full sector available in memory order only
+        ; when half=0 and at least 256 remain; else go
+        ; through DIRBUF in 128 B pieces
+        ld      a, (cp_half)
+        or      a
+        jr      nz, cp_cl_piece
+        ld      hl, (cp_rem)
+        ld      a, h
+        or      a
+        jr      z, cp_cl_piece
+        ld      hl, (cp_ptr)
+        call    cp_rd                 ; de = record
+        ret     c
+        ld      hl, (cp_ptr)
+        ld      de, 256
+        add     hl, de
+        ld      (cp_ptr), hl
+        ld      hl, (cp_rem)
+        ld      de, 256
+        or      a
+        sbc     hl, de
+        ld      (cp_rem), hl
+        ld      hl, (cp_idx)
+        inc     hl
+        inc     hl
+        ld      (cp_idx), hl
+        jr      cp_cl_lp
+cp_cl_piece:
+        call    cp_rd_dir             ; de = record
+        ret     c
+        ld      hl, DIRBUF
+        ld      a, (cp_half)
+        or      a
+        jr      z, cp_cl_cp
+        ld      de, 128
+        add     hl, de
+cp_cl_cp:
+        ld      a, (cp_rem + 1)
+        or      a
+        jr      nz, cp_cl_128
+        ld      a, (cp_rem)
+        cp      128
+        jr      nc, cp_cl_128
+        ld      c, a
+        jr      cp_cl_do
+cp_cl_128:
+        ld      c, 128
+cp_cl_do:
+        ld      b, 0
+        ld      (cp_piece), bc
+        ld      de, (cp_ptr)
+        ldir
+        ld      (cp_ptr), de
+        ld      hl, (cp_rem)
+        ld      de, (cp_piece)
+        or      a
+        sbc     hl, de
+        ld      (cp_rem), hl
+        ld      hl, (cp_idx)
+        inc     hl
+        ld      (cp_idx), hl
+        jp      cp_cl_lp
+
+; --- variables ---
+cp_live:        db      0
+cp_didx:        db      0
+cp_src:         dw      0
+cp_n:           db      0
+cp_dot:         db      0
+cp_hasdot:      db      0
+cp_namn:        db      0
+cp_extn:        db      0
+cp_mname        equ     FSMSCR + 72
+cp_oldname      equ     FSMSCR + 83
+cp_cmpname      equ     FSMSCR + 94
+cp_candname     equ     FSMSCR + 105
+cp_canduser:    db      0
+cp_user:        db      0
+cp_olduser:     db      0
+cp_euser:       db      0
+cp_next:        db      0
+cp_attr:        db      0
+cp_recs:        dw      0
+cp_fsize:       ds      4
+cp_half:        db      0
+cp_idx:         dw      0
+cp_base:        dw      0
+cp_slotp:       dw      0
+cp_rc:          db      0
+cp_r16:         db      0
+cp_i:           db      0
+cp_pass:        db      0
+cp_free:        dw      0
+cp_slots:       db      0
+cp_slots_need:  db      0
+cp_req:         dw      0
+cp_need:        db      0
+cp_need2:       db      0
+cp_blk:         db      0
+cp_runstart:    db      0
+cp_runlen:      db      0
+cp_bestlen:     db      0
+cp_beststart:   db      0
+cp_exno:        db      0
+cp_entp:        dw      0
+cp_secoff:      db      0
+cp_rec:         dw      0
+cp_dirty:       db      0
+cp_skip:        dw      0
+cp_cap:         dw      0
+cp_buf:         dw      0
+cp_out:         dw      0
+cp_seen:        dw      0
+cp_tmp:         dw      0
+cp_startidx:    dw      0
+cp_gidx:        db      0
+cp_iidx:        db      0
+cp_lastrec:     db      0
+cp_trail:       db      0
+cp_left:        db      0
+cp_secs:        db      0
+cp_ptr:         dw      0
+cp_rem:         dw      0
+cp_piece:       dw      0
+cp_ovr:         dw      0
+cp_flag:        db      0
