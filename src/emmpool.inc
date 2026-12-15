@@ -54,9 +54,16 @@
 ; is written for them - that would corrupt live data):
 ; pages 0-15 RAMDISK, 16-27 SCED buffers, 28 front golden
 ; copy (roadmap 163-S2), 29-39 Scheme driver swap area,
-; 40 FSMOD main-module stash (spec 3.7.3: the FSMVEN
-; veneer copies the resident main module here across a
-; formatter dispatch, by direct port access)
+; 40-56 FSMOD module stash (spec 3.7.3: the FSMVEN
+; veneer copies the resident main module and each
+; overlay class here across overlay dispatches, by
+; direct port access; page 40 dispatch main, 41
+; utility (FS2), 42-47 write/format classes in
+; fsm_clstab order, 48-50 utility FAT/S-OS/minix,
+; 51 spare, 52-56 per-format main modules for
+; format IDs 1-5, stashed on load / by the
+; stash-only FORMAT form so a foreign volume
+; carrying no module files can still be claimed)
 ; (roadmap 158: the SCI/TBI Scheme front-end driver swaps
 ; the host image, the frontend partition and the SCMCORE
 ; zone through these pages by direct port access; the
@@ -64,7 +71,7 @@
 ; by the host's scratch, so it cannot allocate through
 ; the services and needs a fixed reservation). Legacy
 ; users keep accessing those pages directly; the pool
-; never hands them out (free space starts at page 41).
+; never hands them out (free space starts at page 57).
 ;
 ; The driver borrows DIRBUF[0..15] as header staging
 ; (EP_HDRB). The FS layer never trusts DIRBUF across
@@ -100,7 +107,7 @@ EP_REM          equ     EP_STATE + 26   ; counter (2)
 EP_MEM          equ     EP_STATE + 28   ; ptr scratch (2)
 EP_TOT          equ     EP_STATE + 30   ; id / counter (2)
 
-EP_FIRSTFREE    equ     41              ; first free page
+EP_FIRSTFREE    equ     57              ; first free page
 
 ; extent entry (12 B): +0 start, +2 count, +4 owner,
 ; +5 flags, +6 id, +8 ledger index, +9 sort-next slot,
@@ -571,10 +578,10 @@ ep_rsvtab:
         db      EPO_SYS
         db      "SCDRV     ", "SCDV"
         dw      29, 176
-        dw      40, 1
+        dw      40, 17
         db      EPO_SYS
         db      "FSMOD     ", "FSMD"
-        dw      40, 16
+        dw      40, 272
 
 ; ---------------------------------------------------------------
 ; ep_cold: cold init. Probe, clear, reservations, one free
@@ -592,7 +599,7 @@ ep_cold:
         ld      de, (EP_CAP)
         or      a
         ex      de, hl
-        sbc     hl, de                  ; count = cap - 41
+        sbc     hl, de                  ; count = cap - 57
         ex      de, hl
         ld      a, 5
         call    ep_setfree

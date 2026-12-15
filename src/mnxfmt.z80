@@ -1,0 +1,63 @@
+; mnxfmt.z80 - MNXFMT: format overlay of the
+; minix-fs FSMOD module (spec 3.7.3 format ID 5,
+; caps 80h).  FORMAT.  Body: src/mnx_core.inc with
+; MNX_MODE 6.  See mnxmod.z80.
+;
+; FORMAT takes explicit format ID 5 only and makes
+; a minix v2 volume with 30-character names (magic
+; 2478h), the host tools/minixfs / mkfs.minix
+; default shape: 2D = 320 blocks, 112 inodes, first
+; data zone 11; 2HD = 616 blocks, 208 inodes, first
+; data zone 17 (PB size override 0/1280 = 2D,
+; 2464 = 2HD).  Boot block, superblock, bitmaps,
+; inode table and the root directory zone are
+; written (the TOSD descriptor record lies inside
+; and is zeroed); the data area beyond is not
+; erased.  State is clean, max size 7FFFFFFFh.
+; Root times stamp from the RTC as epoch seconds.
+IOCS_BASE       equ     0e400h
+DIRBUF          equ     0e500h
+IDXBUF          equ     0e700h          ; indirect/bitmap
+FSMPB           equ     0e9c0h
+FSMSCR          equ     0e933h
+C_DREAD         equ     IOCS_BASE + 3 * 15
+
+PB_DRV          equ     0
+PB_FLAG         equ     1
+PB_NAME         equ     2
+PB_DIR          equ     18
+PB_START        equ     22
+PB_SIZE         equ     26
+PB_LOAD         equ     30
+PB_MTIME        equ     32
+PB_PTR          equ     36
+PB_DIR2         equ     38
+PB_ATTR         equ     42
+PB_STATE        equ     43
+
+INOCPY          equ     FSMSCR          ; 64 B inode copy
+SYNENT          equ     FSMSCR + 64     ; 32 B synthetic entry
+; FSMSCR+96..+140: tail cells (see mnx_core.inc).
+
+MNX_MODE        equ     6
+
+        org     0d000h
+        db      "FSMD", 1, 5, 080h, 16
+        jp      mn_bad          ; 0 probe
+        jp      mn_bad          ; 1 find
+        jp      mn_bad          ; 2 alloc
+        jp      mn_bad          ; 3 commit
+        jp      mn_bad          ; 4 delete
+        jp      mn_bad          ; 5 mkdir
+        jp      mn_bad          ; 6 rmdir
+        jp      mn_bad          ; 7 path
+        jp      mn_bad          ; 8 link
+        jp      mn_format       ; 9 format
+        jp      mn_bad          ; 10 compat find
+        jp      mn_bad          ; 11 compat write
+        jp      mn_bad          ; 12 compat load
+        jp      mn_bad          ; 13 enum
+        jp      mn_bad          ; 14 rename
+        jp      mn_bad          ; 15 rebuild
+
+        include "src/mnx_core.inc"

@@ -392,15 +392,24 @@ PYEOF
 "$PASMO" -I src src/sosmod.z80 build/sosmod.bin build/sosmod.lst
 "$PASMO" -I src src/sosutl.z80 build/sosutl.bin build/sosutl.lst
 "$PASMO" -I src src/sosmtst.z80 build/sosmtst.bin build/sosmtst.lst
-# MNXMOD / MNXUTL / MNXTST (foreign minix-fs, spec
-# 3.7.3 ID 5 / 3.8): main + utility modules on the
-# FSMOD frame (registered before CPMOD: the superblock
-# magic claim is deterministic), read-only first stage;
-# MNXTST is the destructive-FD acceptance proof (it
-# constructs a minix volume on the scratch image, then
-# reads a host-created one after a disk swap).
+# MNXMOD + overlays / MNXTST (foreign minix-fs, spec
+# 3.7.3 ID 5 / 3.8): main + entry-class overlays
+# (MNXUTL enum, MNXWRT alloc, MNXCMT commit, MNXDEL
+# delete/rmdir, MNXMKL mkdir/link, MNXFMT format,
+# MNXRB rename/rebuild) on the FSMOD frame (registered
+# before CPMOD: the superblock magic claim is
+# deterministic); MNXTST is the destructive-FD
+# acceptance proof (it formats/writes a minix volume
+# on the scratch image, then reads a host-created one
+# after a disk swap).
 "$PASMO" -I src src/mnxmod.z80 build/mnxmod.bin build/mnxmod.lst
 "$PASMO" -I src src/mnxutl.z80 build/mnxutl.bin build/mnxutl.lst
+"$PASMO" -I src src/mnxwrt.z80 build/mnxwrt.bin build/mnxwrt.lst
+"$PASMO" -I src src/mnxcmt.z80 build/mnxcmt.bin build/mnxcmt.lst
+"$PASMO" -I src src/mnxdel.z80 build/mnxdel.bin build/mnxdel.lst
+"$PASMO" -I src src/mnxmkl.z80 build/mnxmkl.bin build/mnxmkl.lst
+"$PASMO" -I src src/mnxfmt.z80 build/mnxfmt.bin build/mnxfmt.lst
+"$PASMO" -I src src/mnxrb.z80 build/mnxrb.bin build/mnxrb.lst
 "$PASMO" -I src src/mnxtst.z80 build/mnxtst.bin build/mnxtst.lst
 "$PASMO" -I src src/fsmtst.z80 build/fsmtst.bin build/fsmtst.lst
 "$PASMO" -I src src/fsmprf.z80 build/fsmprf.bin build/fsmprf.lst
@@ -411,7 +420,10 @@ for name, cap in (("fsmven", 1632), ("fsmven-test", 1632),
                   ("cpmod", 3968), ("fatmod", 3968),
                   ("fatutl", 3968), ("sosmod", 3968),
                   ("sosutl", 3968), ("mnxmod", 3968),
-                  ("mnxutl", 3968), ("fsmtst", 3968)):
+                  ("mnxutl", 3968), ("mnxwrt", 3968),
+                  ("mnxcmt", 3968), ("mnxdel", 3968),
+                  ("mnxmkl", 3968), ("mnxfmt", 3968),
+                  ("mnxrb", 3968), ("fsmtst", 3968)):
     n = os.path.getsize(f"build/{name}.bin")
     if n > cap:
         sys.exit(f"{name}.bin {n} bytes exceeds its seat ({cap})")
@@ -425,24 +437,42 @@ mods = {"FS2MOD": "fs2mod", "FS2UTL": "fs2utl", "CPMOD": "cpmod",
         "FATMOD": "fatmod", "FATUTL": "fatutl",
         "SOSMOD": "sosmod", "SOSUTL": "sosutl",
         "MNXMOD": "mnxmod", "MNXUTL": "mnxutl",
+        "MNXWRT": "mnxwrt", "MNXCMT": "mnxcmt",
+        "MNXDEL": "mnxdel", "MNXMKL": "mnxmkl",
+        "MNXFMT": "mnxfmt", "MNXRB": "mnxrb",
         "FSMTST": "fsmtst"}
 src = open("src/fsmven.z80").read()
-rows = re.findall(r"db\s+(\d+|07fh),\s+(0[0-9a-f]+h),\s+(\d+),\s+"
-                  r"(\d+),\s+(\d+),\s+(\d+)[^\n]*\n"
-                  r"(?:\s*;[^\n]*\n)*"
-                  r"\s+db\s+\"([A-Z0-9]+) *\"", src)
-if len(rows) != 10:
-    sys.exit(f"fsmven registry: {len(rows)} rows parsed, want 10")
+# Main rows are 9 bytes (id, caps, mode, 6-char
+# name); overlay rows are 5 bytes (id, entry-class
+# caps, 3-char name suffix; the prefix comes from
+# the main row) and must immediately follow their
+# main row or another overlay of the same format.
+# 15 production rows plus the FSM_REG_TEST row.
+rows = []
+main_prefix = ""
+for m in re.finditer(r"db\s+(\d+|07fh),\s+(0[0-9a-f]+h)"
+                     r"(,\s+\d+)?[^\n]*\n"
+                     r"(?:\s*;[^\n]*\n)*"
+                     r"\s+db\s+\"([A-Z0-9]+) *\"", src):
+    fid = 0x7f if m.group(1) == "07fh" else int(m.group(1))
+    is_main = m.group(3) is not None
+    name = m.group(4)
+    if is_main:
+        main_prefix = name[:3]
+    else:
+        name = main_prefix + name
+    rows.append((fid, int(m.group(2)[:-1], 16), name,
+                 is_main))
+if len(rows) != 16:
+    sys.exit(f"fsmven registry: {len(rows)} rows parsed, want 16")
 prev = None
-for fid, caps, mode, mask, val, gen, name in rows:
-    fid = 0x7f if fid == "07fh" else int(fid)
-    caps = int(caps[:-1], 16)
+for fid, caps, name, is_main in rows:
     data = open(f"build/{mods[name]}.bin", "rb").read()
     hdr = (data[0:4], data[4], data[5], data[6], data[7])
     if hdr[0] != b"FSMD" or hdr[1] != 1 or hdr[2] != fid or hdr[3] != caps:
         sys.exit(f"{name}: header {hdr} != registry id={fid} caps={caps:#x}")
-    if caps & 2 and (prev is None or prev[0] != fid or prev[1] & 2):
-        sys.exit(f"{name}: formatter row does not follow its main row")
+    if not is_main and (prev is None or prev[0] != fid):
+        sys.exit(f"{name}: overlay row does not follow its main row")
     if not 8 + 3 * hdr[4] <= len(data):
         sys.exit(f"{name}: entry table overruns the module")
     prev = (fid, caps)
@@ -735,6 +765,12 @@ tools/putfiles build/shell.d88 --fs1 \
     build/sosmtst.bin SOSMTST 0x4000 \
     build/mnxmod.bin MNXMOD 0xd000 \
     build/mnxutl.bin MNXUTL 0xd000 \
+    build/mnxwrt.bin MNXWRT 0xd000 \
+    build/mnxcmt.bin MNXCMT 0xd000 \
+    build/mnxdel.bin MNXDEL 0xd000 \
+    build/mnxmkl.bin MNXMKL 0xd000 \
+    build/mnxfmt.bin MNXFMT 0xd000 \
+    build/mnxrb.bin MNXRB 0xd000 \
     build/mnxtst.bin MNXTST 0x4000 \
     build/fs2utl.bin FS2UTL 0xd000 \
     build/fs2tst.bin FS2TST 0x4000 \
@@ -787,6 +823,12 @@ tools/putfiles build/fd.d88 --fs1 \
     build/sosmtst.bin SOSMTST 0x4000 \
     build/mnxmod.bin MNXMOD 0xd000 \
     build/mnxutl.bin MNXUTL 0xd000 \
+    build/mnxwrt.bin MNXWRT 0xd000 \
+    build/mnxcmt.bin MNXCMT 0xd000 \
+    build/mnxdel.bin MNXDEL 0xd000 \
+    build/mnxmkl.bin MNXMKL 0xd000 \
+    build/mnxfmt.bin MNXFMT 0xd000 \
+    build/mnxrb.bin MNXRB 0xd000 \
     build/mnxtst.bin MNXTST 0x4000 \
     build/fs2utl.bin FS2UTL 0xd000 \
     build/fs2tst.bin FS2TST 0x4000 \
@@ -837,6 +879,12 @@ tools/putfiles build/fsmod-test.d88 --fs1 \
     build/sosmtst.bin SOSMTST 0x4000 \
     build/mnxmod.bin MNXMOD 0xd000 \
     build/mnxutl.bin MNXUTL 0xd000 \
+    build/mnxwrt.bin MNXWRT 0xd000 \
+    build/mnxcmt.bin MNXCMT 0xd000 \
+    build/mnxdel.bin MNXDEL 0xd000 \
+    build/mnxmkl.bin MNXMKL 0xd000 \
+    build/mnxfmt.bin MNXFMT 0xd000 \
+    build/mnxrb.bin MNXRB 0xd000 \
     build/mnxtst.bin MNXTST 0x4000 \
     build/fs2utl.bin FS2UTL 0xd000 \
     build/fs2tst.bin FS2TST 0x4000 \
@@ -1156,6 +1204,12 @@ tools/putfiles build/uni3.d88 --fs1 \
     build/sosmtst.bin SOSMTST 0x4000 \
     build/mnxmod.bin MNXMOD 0xd000 \
     build/mnxutl.bin MNXUTL 0xd000 \
+    build/mnxwrt.bin MNXWRT 0xd000 \
+    build/mnxcmt.bin MNXCMT 0xd000 \
+    build/mnxdel.bin MNXDEL 0xd000 \
+    build/mnxmkl.bin MNXMKL 0xd000 \
+    build/mnxfmt.bin MNXFMT 0xd000 \
+    build/mnxrb.bin MNXRB 0xd000 \
     build/mnxtst.bin MNXTST 0x4000 \
     build/fs2utl.bin FS2UTL 0xd000 \
     build/fs2tst.bin FS2TST 0x4000 \

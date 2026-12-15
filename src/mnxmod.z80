@@ -1,14 +1,19 @@
 ; mnxmod.z80 - MNXMOD: the minix-fs foreign-format
-; FSMOD module (spec 3.7.3, format ID 5), read-only
-; first stage.  A TOSD file loaded by the FSMVEN
-; veneer into the driver resident area (0D000h, 3,968
-; usable bytes) when a minix-fs volume is claimed
-; through the foreign gate (no TOSD descriptor; the
-; superblock magic decides).  Writing, FORMAT and
-; fsck-grade repair are the next stage; every write
-; entry here is the defined failure, so a minix
-; volume mounted through this module cannot be
-; modified by TapeOS at all.
+; FSMOD module (spec 3.7.3, format ID 5).  A TOSD
+; file loaded by the FSMVEN veneer into the driver
+; resident area (0D000h, 3,968 usable bytes) when a
+; minix-fs volume is claimed through the foreign
+; gate (no TOSD descriptor; the superblock magic
+; decides).  The generous read side fills this seat,
+; so the write side lives in entry-class overlays
+; sharing src/mnx_core.inc: MNXUTL (enum), MNXWRT
+; (alloc), MNXCMT (commit), MNXDEL (delete/rmdir),
+; MNXMKL (mkdir/link), MNXFMT (format) and MNXRB
+; (rename/rebuild); compat write is synthesized by
+; the veneer from alloc + record transfer + commit
+; (spec 3.7.3).  Every overlay entry here is the
+; defined failure, which is the correct answer when
+; that overlay file is absent.
 ;
 ; minix-fs is the ROS-era main line (the exhibit
 ; freeze rethink), so the read side is generous:
@@ -67,10 +72,10 @@
 ; the inode epoch seconds to the FAT-packed PB
 ; form in UTC; before 1980 it reports 0 (unknown).
 ; Load address is reported as 4000h (minix has no
-; load field).  ENUM lives in the MNXUTL utility
-; overlay (shared body src/mnx_core.inc); its
-; FORMAT/RENAME/REBUILD entries are the defined
-; failure in this read-only stage.
+; load field).  See the overlay wrappers for the
+; write-side semantics (copy-on-write overwrite,
+; contiguous-run alloc, format shapes, rebuild
+; scope).
 IOCS_BASE       equ     0e400h
 DIRBUF          equ     0e500h
 IDXBUF          equ     0e700h          ; indirect/bitmap
@@ -95,22 +100,24 @@ INOCPY          equ     FSMSCR          ; 64 B inode copy
 SYNENT          equ     FSMSCR + 64     ; 32 B synthetic entry
 ; FSMSCR+96..+140: tail cells (see mnx_core.inc).
 
+MNX_MODE        equ     0
+
         org     0d000h
         db      "FSMD", 1, 5, 03dh, 16
         jp      mn_probe                ; 0 probe
         jp      mn_find                 ; 1 find
-        jp      mn_bad                  ; 2 alloc (read-only)
+        jp      mn_bad                  ; 2 alloc (MNXWRT)
         jp      mn_bad                  ; 3 commit
         jp      mn_bad                  ; 4 delete
         jp      mn_bad                  ; 5 mkdir
         jp      mn_bad                  ; 6 rmdir
         jp      mn_path                 ; 7 path
-        jp      mn_bad                  ; 8 link
-        jp      mn_bad                  ; 9 format (next stage)
+        jp      mn_bad                  ; 8 link (MNXMKL)
+        jp      mn_bad                  ; 9 format (MNXFMT)
         jp      mn_cfind                ; 10 compat find
-        jp      mn_bad                  ; 11 compat write
+        jp      mn_bad                  ; 11 compat write (veneer)
         jp      mn_cload                ; 12 compat load
         jp      mn_bad                  ; 13 enum (MNXUTL)
-        jp      mn_bad                  ; 14 rename (next stage)
-        jp      mn_bad                  ; 15 rebuild (next stage)
+        jp      mn_bad                  ; 14 rename (MNXRB)
+        jp      mn_bad                  ; 15 rebuild (MNXRB)
         include "src/mnx_core.inc"

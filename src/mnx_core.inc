@@ -1,26 +1,69 @@
-; mnx_core.inc - shared body of MNXMOD (main) and
-; MNXUTL (utility: ENUM), the minix-fs foreign-format
-; FSMOD modules (spec 3.7.3 format ID 5), read-only
-; first stage.  See mnxmod.z80 for the format
-; definition and the entry contract.  The split
-; mirrors FS2MOD/FS2UTL: the utility entries live in
-; a second module sharing this core (MNX_UTL
-; defined).  No routine in this file writes to the
-; volume: the only physical operation is DREAD.
+; mnx_core.inc - shared body of the minix-fs
+; foreign-format FSMOD modules (spec 3.7.3 format
+; ID 5): MNXMOD (main, MNX_MODE 0: probe/find/path/
+; compat), MNXUTL (1: enum) and the write-side
+; overlays MNXWRT (2: alloc), MNXCMT (3: commit),
+; MNXDEL (4: delete/rmdir), MNXMKL (5: mkdir/link),
+; MNXFMT (6: format) and MNXRB (7: rename/rebuild).
+; The generous read side (v1/v2/v3, symlink follow,
+; epoch mtime) fills the main seat, and the write
+; side (bitmaps, indirect trees, epoch stamps) does
+; not fit one more seat, so it splits by entry class
+; across overlays sharing this core (spec 3.7.3);
+; see mnxmod.z80 for the format definition and the
+; entry contract.
 mn_bad:
         scf
         ret
+mn_isv1:
+        ld      a, (g_ver)
+        cp      1
+        ret
 
+; mn_shl16: hl <<= b.
+mn_shl16:
+        ld      a, b
+        or      a
+        ret     z
+mn_sh16_lp:
+        add     hl, hl
+        djnz    mn_sh16_lp
+        ret
+
+; mn_shlmem: hl -> b bytes, shift left one bit
+; (carry out of the top byte).  mn_shlmem1: same
+; with carry in at bit 0.
+mn_shlmem:
+        sla     (hl)
+        jr      mn_sh_rest
+mn_shlmem1:
+        rl      (hl)
+mn_sh_rest:
+        dec     b
+        ret     z
+        inc     hl
+        rl      (hl)
+        jr      mn_sh_rest
+
+mn_masks:
+        db      3, 7, 15, 31        ; records per zone - 1
+                                    ; by log_zone_size
+
+        IF      MNX_MODE < 2
 ; mn_fillbuf: hl = dest, b = count, a = byte.
 mn_fillbuf:
         ld      (hl), a
         inc     hl
         djnz    mn_fillbuf
         ret
+        ENDIF
 
 ; --- physical layer: de = record, hl = buffer (FD) ---
 mn_rd_dir:
         ld      hl, DIRBUF
+mn_rd_hl:
+        ld      a, (FSMPB + PB_DRV)
+        ld      b, a
         jp      C_DREAD
 
 ; --- claim / validation ---
@@ -68,14 +111,9 @@ mn_op_mhit:
         pop     bc
         inc     hl
         inc     hl
-        ld      a, (hl)
-        ld      (g_ver), a
-        inc     hl
-        ld      a, (hl)
-        ld      (g_namelen), a
-        inc     hl
-        ld      a, (hl)
-        ld      (g_isz), a
+        ld      de, g_ver
+        ld      bc, 3
+        ldir
         ld      a, 4                    ; field skip
         jr      mn_op_fields
 mn_magics:
@@ -114,15 +152,15 @@ mn_op_fields:
         call    mn_op_cpw
         ld      a, (mn_skipf)
         ld      c, a
+        ld      b, 3
+mn_op_fld:
+        push    bc
         ld      b, 0
         add     hl, bc
-        call    mn_op_cpw               ; imap (de=g_imap)
-        inc     hl
-        inc     hl
-        call    mn_op_cpw               ; zmap
-        inc     hl
-        inc     hl
-        call    mn_op_cpw               ; firstdata
+        call    mn_op_cpw
+        pop     bc
+        ld      c, 2
+        djnz    mn_op_fld
         inc     hl
         inc     hl
         ld      a, (hl)
@@ -131,8 +169,7 @@ mn_op_fields:
         ld      a, (hl)
         or      a
         jp      nz, mn_op_broken
-        ld      a, (g_ver)
-        cp      1
+        call    mn_isv1
         jr      nz, mn_op_z2
         ld      hl, (DIRBUF + 2)
         ld      (g_zones), hl
@@ -159,13 +196,14 @@ mn_op_cpw:
         ret
 mn_op_geom:
         ; entry size = inode field + namelen
-        ld      a, (g_ver)
-        cp      3
         ld      a, (g_namelen)
-        jr      nz, mn_op_ent2
-        add     a, 4
-        jr      mn_op_ent
-mn_op_ent2:
+        add     a, 2
+        ld      hl, g_ver
+        ld      b, a
+        ld      a, (hl)
+        cp      3
+        ld      a, b
+        jr      nz, mn_op_ent
         add     a, 2
 mn_op_ent:
         ld      (g_entsz), a
@@ -194,8 +232,7 @@ mn_op_mchk:
         ld      a, (g_logz)
         cp      4
         jp      nc, mn_op_broken
-        ; inode table blocks = ceil(ninodes*isz/1024):
-        ; isz 32 -> (ninodes+31)/32, isz 64 -> +15)/16
+        ; inode table blocks = ceil(ninodes*isz/1024)
         ld      hl, (g_ninodes)
         ld      a, (g_isz)
         cp      32
@@ -213,25 +250,20 @@ mn_op_ibsh:
         rr      l
         djnz    mn_op_ibsh
         ld      (g_iblocks), hl
-        ; firstdata = 2 + imap + zmap + iblocks
-        ld      de, 2
-        add     hl, de
-        ld      de, (g_imap)
-        add     hl, de
-        ld      de, (g_zmap)
-        add     hl, de
-        ld      (g_itab), hl            ; provisional below
-        ld      de, (g_first)
-        or      a
-        sbc     hl, de
-        jp      nz, mn_op_broken
-        ; inode table starts at 2 + imap + zmap
+        ; itab = 2 + imap + zmap; first = itab + iblocks
+        push    hl
         ld      hl, 2
         ld      de, (g_imap)
         add     hl, de
         ld      de, (g_zmap)
         add     hl, de
         ld      (g_itab), hl
+        pop     de
+        add     hl, de
+        ld      de, (g_first)
+        or      a
+        sbc     hl, de
+        jp      nz, mn_op_broken
         ; firstdata < zones; total records fit the
         ; medium: zones << (2+logz) <= 2464
         ld      hl, (g_zones)
@@ -253,6 +285,7 @@ mn_op_tsh:
         or      a
         sbc     hl, de
         jp      nc, mn_op_broken
+        IF      MNX_MODE < 2
         ; root inode must be a directory
         ld      hl, 1
         call    mn_inode
@@ -261,6 +294,7 @@ mn_op_tsh:
         and     0f0h
         cp      040h
         jp      nz, mn_op_broken
+        ENDIF
         or      a
         ret
 mn_op_broken:
@@ -269,6 +303,7 @@ mn_op_broken:
         scf
         ret
 
+        IF      MNX_MODE = 0
 ; mn_probe: claim.  PB+22 = first data record,
 ; PB+26 = total records.  Not mine: carry, A = 0;
 ; mine but broken: carry, A = 1.
@@ -289,6 +324,7 @@ mn_pr_no:
         ld      a, (mn_broken)
         scf
         ret
+        ENDIF
 
 ; mn_zone_rec: hl = zone -> hl = first record
 ; (zone << (2 + logz)).
@@ -303,6 +339,46 @@ mn_fnd_inode:
         ld      hl, (mn_fndino)
         jp      mn_inode
 
+; mn_ino_rec: (mn_curino) -> de = record,
+; (mn_off) = byte offset in the record.
+mn_ino_rec:
+        ld      hl, (mn_curino)
+        dec     hl
+        ld      a, (g_isz)
+        cp      32
+        jr      nz, mn_ir_64
+        ld      a, l
+        and     7
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        ld      (mn_off), a
+        ld      b, 3
+        jr      mn_ir_sh
+mn_ir_64:
+        ld      a, l
+        and     3
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        ld      (mn_off), a
+        ld      b, 2
+mn_ir_sh:
+        srl     h
+        rr      l
+        djnz    mn_ir_sh
+        ld      de, (g_itab)
+        ex      de, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, de
+        ex      de, hl
+        ret
 ; mn_inode: hl = inode number -> INOCPY raw copy +
 ; mn_mode / mn_size / mn_epoch cells.
 ; Carry = out of range / bad mode / I/O error.
@@ -317,43 +393,7 @@ mn_inode:
         or      a
         sbc     hl, de
         jp      nc, mn_bad
-        ld      hl, (mn_curino)
-        dec     hl                      ; index
-        ld      a, (g_isz)
-        cp      32
-        jr      nz, mn_in_64
-        ; 8 inodes per record, offset (idx&7)*32
-        ld      a, l
-        and     7
-        add     a, a
-        add     a, a
-        add     a, a
-        add     a, a
-        add     a, a
-        ld      (mn_off), a
-        ld      b, 3
-        jr      mn_in_rec
-mn_in_64:
-        ld      a, l
-        and     3
-        add     a, a
-        add     a, a
-        add     a, a
-        add     a, a
-        add     a, a
-        add     a, a
-        ld      (mn_off), a
-        ld      b, 2
-mn_in_rec:
-        srl     h
-        rr      l
-        djnz    mn_in_rec
-        ld      de, (g_itab)
-        ex      de, hl
-        add     hl, hl
-        add     hl, hl                  ; itab block -> record
-        add     hl, de                  ; + record in table
-        ex      de, hl
+        call    mn_ino_rec
         call    mn_rd_dir
         ret     c
         ld      a, (mn_off)
@@ -368,28 +408,30 @@ mn_in_rec:
         ldir
         ld      hl, (INOCPY)
         ld      (mn_mode), hl
-        ld      a, (g_ver)
-        cp      1
-        jr      nz, mn_in_v2
         ld      hl, INOCPY + 4
+        call    mn_isv1
+        jr      z, mn_in_cp
+        ld      de, 4
+        add     hl, de
+mn_in_cp:
         ld      de, mn_size
         ld      bc, 4
         ldir
-        ld      hl, INOCPY + 8
-        ld      de, mn_epoch
-        ld      bc, 4
-        ldir
-        jr      mn_in_mode
-mn_in_v2:
-        ld      hl, INOCPY + 8
-        ld      de, mn_size
-        ld      bc, 4
-        ldir
-        ld      hl, INOCPY + 16
+        call    mn_isv1
+        jr      z, mn_in_ep
+        ld      de, 4
+        add     hl, de
+mn_in_ep:
         ld      de, mn_epoch
         ld      bc, 4
         ldir
 mn_in_mode:
+        IF      MNX_MODE = 7
+        ld      a, (mn_mode)            ; rebuild scans
+        ld      hl, mn_mode + 1         ; free inodes too
+        or      (hl)
+        ret     z
+        ENDIF
         ld      a, (mn_mode + 1)
         and     0f0h
         ld      hl, mn_modes
@@ -410,16 +452,19 @@ mn_in_ok:
 ; mn_zone_ptr: a = zone slot index in INOCPY ->
 ; hl = zone number (0 = hole).
 mn_zone_ptr:
+        call    mn_slot_addr
+        jp      mn_ptr_at
+; mn_slot_addr: a = slot -> hl = INOCPY slot address.
+mn_slot_addr:
         ld      c, a
         call    mn_slot_off
-        ld      a, (g_ver)
-        cp      1
+        call    mn_isv1
         ld      hl, INOCPY + 14
-        jr      z, mn_zp_addr
+        jr      z, mn_sa_addr
         ld      hl, INOCPY + 24
-mn_zp_addr:
+mn_sa_addr:
         add     hl, de
-        jp      mn_ptr_at
+        ret
 
 ; mn_slot_off: c = slot/entry index (low byte) ->
 ; de = byte offset (x2 v1, x4 v2/v3).
@@ -428,8 +473,7 @@ mn_slot_off:
         add     a, a
         ld      e, a
         ld      d, 0
-        ld      a, (g_ver)
-        cp      1
+        call    mn_isv1
         ret     z
         sla     e
         rl      d
@@ -442,8 +486,7 @@ mn_ptr_at:
         ld      e, (hl)
         inc     hl
         ld      d, (hl)
-        ld      a, (g_ver)
-        cp      1
+        call    mn_isv1
         jr      z, mn_pa_done
         inc     hl
         ld      a, (hl)
@@ -477,132 +520,147 @@ mn_zo_hi:
         or      a
         ret
 
-; mn_ind_entry: hl = indirect zone, de = entry index
-; -> hl = zone number.  Reads one record of the
-; indirect block into IDXBUF.  Carry = corrupt / I/O.
-mn_ind_entry:
+; mn_ind_rec: hl = indirect zone, de = entry index
+; -> IDXBUF holds the record, hl = entry pointer,
+; (mn_bmrec) = record (write modes).  Carry = I/O.
+mn_ind_rec:
         ld      (mn_idx), de
+        call    mn_zone_rec
+        ld      (mn_rec), hl
+        ld      hl, (mn_idx)
+        call    mn_isv1
+        jr      nz, mn_ir2_64
+        ld      b, 7
+        jr      mn_ir2_sh
+mn_ir2_64:
+        ld      b, 6
+mn_ir2_sh:
+        srl     h
+        rr      l
+        djnz    mn_ir2_sh
+        ld      de, (mn_rec)
+        add     hl, de
+        ex      de, hl
+        IF      MNX_MODE > 1
+        ld      (mn_bmrec), de
+        ENDIF
+        ld      hl, IDXBUF
+        call    mn_rd_hl
+        ret     c
+        ld      a, (mn_idx)
+        ld      c, a
+        call    mn_isv1
+        jr      nz, mn_ir2_m64
+        ld      a, c
+        and     127
+        ld      c, a
+        jr      mn_ir2_off
+mn_ir2_m64:
+        ld      a, c
+        and     63
+        ld      c, a
+mn_ir2_off:
+        call    mn_slot_off
+        ld      hl, IDXBUF
+        add     hl, de
+        or      a
+        ret
+
+; mn_ind_entry: hl = indirect zone, de = entry index
+; -> hl = zone number.  Carry = corrupt / I/O.
+mn_ind_entry:
+        push    de
         call    mn_zone_ok
+        pop     de
         ret     c
         ld      a, h
         or      l
         ret     z                       ; hole indirect
-        call    mn_zone_rec
-        ld      (mn_rec), hl
-        ; entries per record: v1 128, v2/v3 64
-        ld      hl, (mn_idx)
-        ld      a, (g_ver)
-        cp      1
-        jr      nz, mn_ie_64
-        ld      b, 7
-        jr      mn_ie_sh
-mn_ie_64:
-        ld      b, 6
-mn_ie_sh:
-        srl     h
-        rr      l
-        djnz    mn_ie_sh
-        ld      de, (mn_rec)
-        add     hl, de
-        ex      de, hl
-        ld      hl, IDXBUF
-        call    C_DREAD
+        call    mn_ind_rec
         ret     c
-        ld      a, (mn_idx)
-        ld      c, a
-        ld      a, (g_ver)
-        cp      1
-        jr      nz, mn_ie_m64
-        ld      a, c
-        and     127
-        ld      c, a
-        jr      mn_ie_off
-mn_ie_m64:
-        ld      a, c
-        and     63
-        ld      c, a
-mn_ie_off:
-        call    mn_slot_off
-        ld      hl, IDXBUF
-        add     hl, de
         call    mn_ptr_at
         ret     c
         jp      mn_zone_ok
 
-; mn_zone_at: hl = file block index, INOCPY = inode
-; -> hl = zone number (0 = hole).  Direct 7, single
-; and double indirect.  Carry = beyond double
-; indirect (corrupt on this medium) / corrupt zone.
-; Clobbers IDXBUF.  INOCPY is preserved.
-mn_zone_at:
+; mn_decomp: hl = logical zone index -> a = class:
+; 0 direct (hl = slot), 1 single indirect ((mn_idx)
+; entry), 2 double indirect ((mn_outer)/(mn_inner)
+; entries).  Carry = beyond double indirect (corrupt
+; on this medium).
+mn_decomp:
         ld      (mn_bidx), hl
         ld      de, 7
         or      a
         sbc     hl, de
-        jr      nc, mn_za_ind
-        ld      a, (mn_bidx)
-        call    mn_zone_ptr
-        ret     c
-        jp      mn_zone_ok
-mn_za_ind:
-        ; ppb = pointers per block: v1 512, v2/v3 256
+        jr      nc, mn_dc_ind
+        ld      hl, (mn_bidx)
+        xor     a
+        ret
+mn_dc_ind:
+        ld      de, 256
+        call    mn_isv1
+        jr      nz, mn_dc_ppb
+        ld      de, 512
+mn_dc_ppb:
+        ld      (mn_ppb), de
         ld      hl, (mn_bidx)
         ld      de, 7
         or      a
-        sbc     hl, de                  ; hl = idx - 7
+        sbc     hl, de
         ld      (mn_idx), hl
-        ld      de, 256
-        ld      a, (g_ver)
-        cp      1
-        jr      nz, mn_za_ppb
-        ld      de, 512
-mn_za_ppb:
-        ld      (mn_ppb), de
+        ld      de, (mn_ppb)
         or      a
         sbc     hl, de
-        jr      nc, mn_za_dbl
-        ld      a, 7
-        call    mn_zone_ptr
-        ret     c
-        ld      de, (mn_idx)
-        jp      mn_ind_entry
-mn_za_dbl:
+        jr      nc, mn_dc_dbl
+        ld      a, 1
+        or      a               ; clear sbc carry
+        ret
+mn_dc_dbl:
         ld      hl, (mn_idx)
         ld      de, (mn_ppb)
         or      a
-        sbc     hl, de                  ; idx - 7 - ppb
-        ; outer = hl / ppb, inner = hl % ppb (ppb is
-        ; 256 or 512: shifts)
-        ld      (mn_idx), hl
-        ld      a, (g_ver)
-        cp      1
-        jr      nz, mn_za_d256
+        sbc     hl, de
+        call    mn_isv1
+        jr      nz, mn_dc_d256
         ld      a, l
         ld      (mn_inner), a
         ld      a, h
         and     1
         ld      (mn_inner + 1), a
         ld      a, h
-        srl     a                       ; outer = idx >> 9
+        srl     a
         ld      l, a
         ld      h, 0
-        jr      mn_za_outer
-mn_za_d256:
+        jr      mn_dc_outer
+mn_dc_d256:
         ld      a, l
         ld      (mn_inner), a
         xor     a
         ld      (mn_inner + 1), a
         ld      l, h
         ld      h, 0
-mn_za_outer:
-        ; hl = outer; must be < ppb
+mn_dc_outer:
         ld      de, (mn_ppb)
         push    hl
         or      a
         sbc     hl, de
         pop     hl
-        jp      nc, mn_bad              ; triple range
+        jp      nc, mn_bad
         ld      (mn_outer), hl
+        ld      a, 2
+        or      a               ; clear sbc carry
+        ret
+
+; mn_zone_at: hl = logical zone index, INOCPY =
+; inode -> hl = zone number (0 = hole).  Carry =
+; corrupt.  Clobbers IDXBUF.  INOCPY preserved.
+mn_zone_at:
+        call    mn_decomp
+        ret     c
+        or      a
+        jr      z, mn_za_direct
+        cp      1
+        jr      z, mn_za_single
         ld      a, 8
         call    mn_zone_ptr
         ret     c
@@ -611,6 +669,17 @@ mn_za_outer:
         ret     c
         ld      de, (mn_inner)
         jp      mn_ind_entry
+mn_za_single:
+        ld      a, 7
+        call    mn_zone_ptr
+        ret     c
+        ld      de, (mn_idx)
+        jp      mn_ind_entry
+mn_za_direct:
+        ld      a, l
+        call    mn_zone_ptr
+        ret     c
+        jp      mn_zone_ok
 
 ; --- names / directory scan ---
 ; mn_comp holds the requested component (mn_clen
@@ -630,6 +699,8 @@ mn_upcase:
 ; mn_comp / mn_clen.  Carry = empty / illegal char.
 mn_pb_comp:
         ld      hl, FSMPB + PB_NAME
+; mn_ptr_comp: hl -> 16 B name (space/NUL padded).
+mn_ptr_comp:
         ld      de, mn_comp
         ld      b, 16
         ld      c, 0
@@ -674,6 +745,73 @@ mn_nc_bad:
         scf
         ret
 
+; mn_entsz_shift: -> b = log2(g_entsz).
+mn_entsz_shift:
+        ld      a, (g_entsz)
+        cp      16
+        jr      z, mn_es_4
+        cp      32
+        jr      z, mn_es_5
+        ld      b, 6
+        ret
+mn_es_4:
+        ld      b, 4
+        ret
+mn_es_5:
+        ld      b, 5
+        ret
+; mn_entry_off: hl = entry index -> (mn_off)/
+; (mn_off3) byte offset (index * entsz).
+mn_entry_off:
+        push    hl
+        call    mn_entsz_shift
+        pop     hl
+        xor     a
+        ld      (mn_off3), a
+mn_eo_shlp:
+        add     hl, hl
+        ld      a, (mn_off3)
+        rla
+        ld      (mn_off3), a
+        djnz    mn_eo_shlp
+        ld      (mn_off), hl
+        ret
+; mn_off_zone: (mn_off)/(mn_off3) -> hl = logical
+; zone index, (mn_bidx) set.
+mn_off_zone:
+        ld      a, (g_logz)
+        add     a, 10
+        ld      b, a
+        ld      hl, (mn_off)
+        ld      a, (mn_off3)
+mn_oz_sh:
+        srl     a
+        rr      h
+        rr      l
+        djnz    mn_oz_sh
+        ld      (mn_bidx), hl
+        ret
+; mn_off_rec: hl = zone -> de = record holding
+; (mn_off).
+mn_off_rec:
+        call    mn_zone_rec
+        ld      a, (mn_off + 1)
+        ld      c, a
+        ld      a, (g_logz)
+        ld      e, a
+        ld      d, 0
+        push    hl
+        ld      hl, mn_masks
+        add     hl, de
+        ld      a, (hl)
+        pop     hl
+        and     c
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ex      de, hl
+        ret
+
 ; mn_dir_entry: (mn_dirino) directory, hl = entry
 ; index -> (mn_fndino) + mn_cand/mn_candlen.
 ; Carry = past the end / corrupt / I/O.  Reloads
@@ -698,28 +836,7 @@ mn_dir_entry:
         or      a
         jp      nz, mn_bad
         ld      hl, (mn_eidx)
-        ld      a, (g_entsz)
-        cp      16
-        jr      z, mn_de_sh4
-        cp      32
-        jr      z, mn_de_sh5
-        ld      b, 6
-        jr      mn_de_sh
-mn_de_sh4:
-        ld      b, 4
-        jr      mn_de_sh
-mn_de_sh5:
-        ld      b, 5
-mn_de_sh:
-        xor     a
-        ld      (mn_off3), a
-mn_de_shlp:
-        add     hl, hl
-        ld      a, (mn_off3)
-        rla
-        ld      (mn_off3), a
-        djnz    mn_de_shlp
-        ld      (mn_off), hl            ; offset low 16
+        call    mn_entry_off
         ; compare offset (off3:off) < size (3 bytes)
         ld      a, (mn_off3)
         ld      hl, mn_size + 2
@@ -732,37 +849,13 @@ mn_de_shlp:
         sbc     hl, de
         jp      nc, mn_bad
 mn_de_in:
-        ; block index = offset >> 10 (24-bit offset)
-        ld      a, (mn_off + 1)
-        srl     a
-        srl     a
-        ld      l, a
-        ld      a, (mn_off3)
-        add     a, a
-        add     a, a
-        add     a, a
-        add     a, a
-        add     a, a
-        add     a, a
-        or      l
-        ld      l, a
-        ld      a, (mn_off3)
-        srl     a
-        srl     a
-        ld      h, a
+        call    mn_off_zone
         call    mn_zone_at
         ret     c
         ld      a, h
         or      l
         jr      z, mn_de_hole
-        call    mn_zone_rec
-        ; record within the zone: (offset & 1023)>>8
-        ld      a, (mn_off + 1)
-        and     3
-        ld      e, a
-        ld      d, 0
-        add     hl, de
-        ex      de, hl
+        call    mn_off_rec
         call    mn_rd_dir
         ret     c
         ld      a, (mn_off)
@@ -790,6 +883,13 @@ mn_de_ino:
         ; name: namelen bytes, NUL padded
         ld      de, mn_cand
         ld      a, (g_namelen)
+        IF      MNX_MODE > 1
+        cp      33
+        jr      c, mn_de_ncap
+        ld      a, 32                   ; write modes only
+                                        ; match PB names
+mn_de_ncap:
+        ENDIF
         ld      c, a
         ld      b, 0
         ldir
@@ -861,6 +961,7 @@ mn_ne_cmp:
         or      a
         ret
 
+        IF      MNX_MODE < 2
 ; mn_scan: (mn_dirino) + mn_comp + (mn_fold) ->
 ; (mn_fndino) + mn_cand of the match.  Carry =
 ; absent / corrupt.  First match wins.
@@ -906,6 +1007,7 @@ mn_handle:
         ret     nz
         ld      hl, 0
         ret
+        ENDIF
 mn_unhandle:
         ld      a, h
         or      l
@@ -913,6 +1015,7 @@ mn_unhandle:
         ld      hl, 1
         ret
 
+        IF      MNX_MODE < 2
 ; --- mtime: epoch seconds -> FAT packed ---
 ; mn_mtime: (mn_epoch) -> hl = FAT time, de = FAT
 ; date (both 0 when before 1980 or after 2107).
@@ -1061,15 +1164,7 @@ mn_mt_day:
         ld      de, (mn_fdate)
         or      a
         ret
-; mn_shl16: hl <<= b.  mn_pack_add: hl += a << b.
-mn_shl16:
-        ld      a, b
-        or      a
-        ret     z
-mn_sh16_lp:
-        add     hl, hl
-        djnz    mn_sh16_lp
-        ret
+; mn_pack_add: hl += a << b.
 mn_pack_add:
         push    hl
         ld      l, a
@@ -1083,8 +1178,6 @@ mn_mt_zero:
         ld      de, 0
         or      a
         ret
-mn_masks:
-        db      3, 7, 15, 31
 mn_mdays:
         db      31, 28, 31, 30, 31, 30
         db      31, 31, 30, 31, 30, 31
@@ -1107,21 +1200,6 @@ mn_leap:
 mn_lp_no:
         ld      hl, 365
         ret
-
-; mn_shlmem: hl -> b bytes, shift left one bit
-; (carry out of the top byte).  mn_shlmem1: same
-; with carry in at bit 0.
-mn_shlmem:
-        sla     (hl)
-        jr      mn_sh_rest
-mn_shlmem1:
-        rl      (hl)
-mn_sh_rest:
-        dec     b
-        ret     z
-        inc     hl
-        rl      (hl)
-        jr      mn_sh_rest
 
 ; mn_div32: (mn_divd) 32-bit / (mn_divsor) 24-bit
 ; -> (mn_divq) quotient, (mn_divr) remainder.
@@ -1307,7 +1385,8 @@ mn_fl_attr:
         or      a
         ret
 
-        IF      NOT DEFINED MNX_UTL
+        ENDIF
+        IF      MNX_MODE = 0
 ; --- symlink target / path walk ---
 ; mn_target: INOCPY is a symlink inode -> mn_tgt
 ; NUL-terminated target, (mn_tgtlen).  Block-stored
@@ -1331,8 +1410,7 @@ mn_target:
         ld      (mn_tgtlen), hl
         ; raw first zone word (no validation yet: an
         ; inline target's first bytes are not a zone)
-        ld      a, (g_ver)
-        cp      1
+        call    mn_isv1
         jr      nz, mn_tg_z2
         ld      hl, (INOCPY + 14)
         jr      mn_tg_z
@@ -1350,8 +1428,7 @@ mn_tg_z:
         ; an inline target longer than the first slot
         ; leaves text there, so it is not mistaken
         ; for a block pointer
-        ld      a, (g_ver)
-        cp      1
+        call    mn_isv1
         jr      nz, mn_tg_chk2
         ld      hl, INOCPY + 16
         ld      b, 16
@@ -1373,8 +1450,7 @@ mn_tg_chk:
         ld      hl, DIRBUF
         jr      mn_tg_copy
 mn_tg_inline:
-        ld      a, (g_ver)
-        cp      1
+        call    mn_isv1
         jr      nz, mn_tg_in2
         ld      a, (mn_tgtlen)
         cp      19
@@ -1412,7 +1488,7 @@ mn_tg_vlp:
 ; terminated), (mn_dirino) = start directory,
 ; (mn_fflag) = follow a final symlink,
 ; (mn_ldepth) = symlink depth so far.  Out:
-; (mn_fndino), (mn_parent), mn_comp/mn_cand of the
+; (mn_fndino), (mn_parino), mn_comp/mn_cand of the
 ; last component.  Carry with (mn_werr) 0 = absent
 ; (parent/name valid), 1 = error.  Intermediate
 ; symlinks are always followed; splicing restarts
@@ -1465,7 +1541,7 @@ mn_w_comp:
         ; no component: the directory itself
         ld      hl, (mn_dirino)
         ld      (mn_fndino), hl
-        ld      (mn_parent), hl
+        ld      (mn_parino), hl
         ld      a, '.'
         ld      (mn_comp), a
         ld      (mn_cand), a
@@ -1521,7 +1597,7 @@ mn_w_lookup:
         call    mn_lookup
         jr      nc, mn_w_found
         ld      hl, (mn_dirino)
-        ld      (mn_parent), hl
+        ld      (mn_parino), hl
         xor     a
         ld      (mn_werr), a
         scf
@@ -1553,7 +1629,7 @@ mn_w_notlink:
         jp      mn_w_loop
 mn_w_final:
         ld      hl, (mn_dirino)
-        ld      (mn_parent), hl
+        ld      (mn_parino), hl
         or      a
         ret
 mn_w_splice:
@@ -1620,7 +1696,7 @@ mn_w_err:
         scf
         ret
 
-; mn_follow: (mn_fndino) + (mn_parent) -> follow a
+; mn_follow: (mn_fndino) + (mn_parino) -> follow a
 ; final symlink chain.  Carry = absent / error
 ; ((mn_werr) as mn_walk).
 mn_follow:
@@ -1640,7 +1716,7 @@ mn_fo_link:
         jr      z, mn_fo_root
         cp      05ch
         jr      z, mn_fo_root
-        ld      hl, (mn_parent)
+        ld      hl, (mn_parino)
         ld      (mn_dirino), hl
         jr      mn_fo_walk
 mn_fo_root:
@@ -1667,7 +1743,7 @@ mn_find:
         ld      hl, (FSMPB + PB_DIR)
         call    mn_unhandle
         ld      (mn_dirino), hl
-        ld      (mn_parent), hl
+        ld      (mn_parino), hl
         call    mn_lookup
         ret     c
         call    mn_follow
@@ -1754,7 +1830,7 @@ mn_pa_body:
         jr      c, mn_pa_carry
         ; present: PB name/parent, then fill
         call    mn_pa_name
-        ld      hl, (mn_parent)
+        ld      hl, (mn_parino)
         call    mn_handle
         ld      (FSMPB + PB_DIR), hl
         ld      hl, 0
@@ -1784,7 +1860,7 @@ mn_pa_carry:
         or      a
         jp      nz, mn_pa_err
         call    mn_pa_name
-        ld      hl, (mn_parent)
+        ld      hl, (mn_parino)
         call    mn_handle
         ld      (FSMPB + PB_DIR), hl
         ld      hl, 0
@@ -1833,7 +1909,7 @@ mn_clocate:
         ret     c
         ld      hl, 1
         ld      (mn_dirino), hl
-        ld      (mn_parent), hl
+        ld      (mn_parino), hl
         call    mn_lookup
         jr      nc, mn_cl_follow
         ld      a, 2
@@ -1976,7 +2052,7 @@ mn_cl_read:
         or      a
         jr      nz, mn_cl_piece
         ld      hl, (mn_ptr)
-        call    C_DREAD
+        call    mn_rd_hl
         ret     c
         jr      mn_cl_adv
 mn_cl_piece:
@@ -2026,7 +2102,7 @@ mn_cl_advn:
         jp      mn_cl_lp
         ENDIF
 
-        IF      DEFINED MNX_UTL
+        IF      MNX_MODE = 1
 ; --- enum ---
 ; PB+18 directory handle, PB+36 buffer, PB+26
 ; capacity, PB+22 start index.  Out: PB+26 returned,
@@ -2170,7 +2246,7 @@ mn_fr_rec:
         ld      (mn_nrec), hl
         ld      de, (mn_rec)
         ld      hl, IDXBUF
-        call    C_DREAD
+        call    mn_rd_hl
         ret     c
         ld      hl, (mn_rec)
         inc     hl
@@ -2238,13 +2314,2723 @@ mn_fr_sh:
         ret
         ENDIF
 
+        IF      MNX_MODE > 1
+; --- write side (MNXWRT/MNXCMT/MNXDEL/MNXMKL/
+; MNXFMT/MNXRB) ---
+; Overwrite is copy-on-write: ALLOC reserves a
+; contiguous zone run (marked in the zone bitmap at
+; once, so an abandoned reservation is recovered by
+; REBUILD's bitmap recompute) and the caller streams
+; records into it; COMMIT builds a fresh inode over
+; the run, swaps the directory entry, frees the run
+; tail and drops the old inode (a hard link to the
+; old content keeps it: the link is broken, as in
+; FS1 ver.1).  Pending state is in PB+43: 'M',
+; run start zone, reserved zones, old inode; the
+; name and parent stay in PB+2/+18 (the PB must not
+; be destroyed between ALLOC and COMMIT, spec
+; 3.7.2).  New files are mode 0100644 (0100444 with
+; PB attr bit1), directories 040755 (040555);
+; overwriting preserves the old mode/uid/gid.
+; Times stamp from the RTC as epoch seconds
+; (1980-01-01 when no clock).  Writing through a
+; symlink or over a directory is refused.
+C_DWRITE        equ     IOCS_BASE + 3 * 16
+C_RTGET         equ     IOCS_BASE + 3 * 22
+
+mn_wr_dir:
+        IF      MNX_MODE = 7
+        ld      a, (FSMPB)              ; rebuild loops
+        ld      b, a                    ; clobber b (drive)
+        ENDIF
+        ld      hl, DIRBUF
+        jp      C_DWRITE
+mn_rd_idx:
+        ld      hl, IDXBUF
+        jp      C_DREAD
+mn_wr_idx:
+        ld      hl, IDXBUF
+        jp      C_DWRITE
+; mn_zero_dirbuf: DIRBUF = 256 zero bytes.
+mn_zero_dirbuf:
+        ld      hl, DIRBUF
+        ld      b, 0
+        xor     a
+mn_zd_lp:
+        ld      (hl), a
+        inc     hl
+        djnz    mn_zd_lp
+        ret
+
+        IF      MNX_MODE > 1 AND MNX_MODE < 6
+; --- bitmaps ---
+; mn_bm_rec: (mn_bmstart) bitmap start block,
+; hl = bit -> de = record, a = byte offset in the
+; record, c = bit mask.  (mn_bit) = bit.
+mn_bm_rec:
+        ld      (mn_bit), hl
+        ld      b, 3
+mn_br_sh:
+        srl     h
+        rr      l
+        djnz    mn_br_sh
+        ld      a, l
+        ld      (mn_bmoff), a
+        ld      e, h
+        ld      d, 0
+        ld      hl, (mn_bmstart)
+        add     hl, hl
+        add     hl, hl
+        add     hl, de
+        ex      de, hl
+        ld      a, (mn_bit)
+        and     7
+        ld      b, a
+        ld      a, 1
+        inc     b
+mn_br_mask:
+        dec     b
+        jr      z, mn_br_done
+        add     a, a
+        jr      mn_br_mask
+mn_br_done:
+        ld      c, a
+        ld      a, (mn_bmoff)
+        ret
+; mn_bm_bit: hl = bit, a = op (0 test -> a = 0/1,
+; 1 set, 2 clear).  Carry = I/O error.
+mn_bm_bit:
+        ld      (mn_bmop), a
+        call    mn_bm_rec
+        ld      (mn_bmrec), de
+        ld      a, c
+        ld      (mn_bmmask), a
+        call    mn_rd_idx
+        ret     c
+        ld      a, (mn_bmoff)
+        ld      e, a
+        ld      d, 0
+        ld      hl, IDXBUF
+        add     hl, de
+        ld      a, (mn_bmmask)
+        and     (hl)
+        ld      b, a
+        ld      a, (mn_bmop)
+        or      a
+        jr      z, mn_bb_test
+        cp      1
+        jr      z, mn_bb_set
+        ld      a, (mn_bmmask)
+        cpl
+        and     (hl)
+        ld      (hl), a
+        jr      mn_bb_wr
+mn_bb_set:
+        ld      a, (mn_bmmask)
+        or      (hl)
+        ld      (hl), a
+mn_bb_wr:
+        ld      de, (mn_bmrec)
+        jr      mn_wr_idx
+mn_bb_test:
+        ld      a, b
+        or      a
+        ret     z
+        ld      a, 1
+        ret
+        IF      MNX_MODE = 3 OR MNX_MODE = 5
+; mn_bm_alloc: (mn_bmstart)/(mn_bmmax) -> hl = first
+; clear bit in 1..max, set.  Carry = none / I/O.
+mn_bm_alloc:
+        ld      hl, 1
+        ld      (mn_bit), hl
+mn_ba_lp:
+        ld      hl, (mn_bit)
+        ld      de, (mn_bmmax)
+        or      a
+        sbc     hl, de
+        jr      c, mn_ba_go
+        jr      z, mn_ba_go
+        jp      mn_bad
+mn_ba_go:
+        ld      hl, (mn_bit)
+        xor     a
+        call    mn_bm_bit
+        ret     c
+        or      a
+        jr      nz, mn_ba_nx
+        ld      hl, (mn_bit)
+        ld      a, 1
+        call    mn_bm_bit
+        ret     c
+        ld      hl, (mn_bit)
+        or      a
+        ret
+mn_ba_nx:
+        ld      hl, (mn_bit)
+        inc     hl
+        ld      (mn_bit), hl
+        jr      mn_ba_lp
+        ENDIF
+        IF      MNX_MODE = 2 OR MNX_MODE = 3
+; mn_bm_range: hl = start bit, de = count,
+; a = op (1 set / 2 clear), (mn_bmstart) set.
+mn_bm_range:
+        ld      (mn_bit), hl
+        ld      (mn_cnt), de
+        ld      (mn_bmop), a
+mn_bgr_lp:
+        ld      hl, (mn_cnt)
+        ld      a, h
+        or      l
+        ret     z
+        ld      hl, (mn_bit)
+        ld      a, (mn_bmop)
+        call    mn_bm_bit
+        ret     c
+        ld      hl, (mn_bit)
+        inc     hl
+        ld      (mn_bit), hl
+        ld      hl, (mn_cnt)
+        dec     hl
+        ld      (mn_cnt), hl
+        jr      mn_bgr_lp
+        ENDIF
+; mn_zmap_start: (mn_bmstart) = zone bitmap block.
+mn_zmap_start:
+        ld      hl, 2
+        ld      de, (g_imap)
+        add     hl, de
+        ld      (mn_bmstart), hl
+        ret
+        ENDIF
+        IF      MNX_MODE = 3 OR MNX_MODE = 5
+; mn_alloc_zone: -> hl = zone, marked used.
+mn_alloc_zone:
+        call    mn_zmap_start
+        ld      hl, (g_zones)
+        ld      de, (g_first)
+        or      a
+        sbc     hl, de
+        ld      (mn_bmmax), hl
+        call    mn_bm_alloc
+        ret     c
+        ld      de, (g_first)
+        add     hl, de
+        dec     hl
+        or      a
+        ret
+        ENDIF
+        IF      MNX_MODE = 3 OR MNX_MODE = 4
+; mn_free_zone: hl = zone -> clear its bit (0 = hole,
+; nothing).  Carry = corrupt / I/O.
+mn_free_zone:
+        call    mn_zone_ok
+        ret     c
+        ld      a, h
+        or      l
+        ret     z
+        ld      de, (g_first)
+        or      a
+        sbc     hl, de
+        inc     hl
+        push    hl
+        call    mn_zmap_start
+        pop     hl
+        ld      a, 2
+        jp      mn_bm_bit
+        ENDIF
+        IF      MNX_MODE = 3 OR MNX_MODE = 5
+; mn_zero_zone: hl = zone -> zero all its records.
+mn_zero_zone:
+        call    mn_zone_rec
+        ld      (mn_rec), hl
+        ld      a, (g_logz)
+        ld      b, a
+        ld      a, 4
+        inc     b
+mn_zz_cnt:
+        dec     b
+        jr      z, mn_zz_go
+        add     a, a
+        jr      mn_zz_cnt
+mn_zz_go:
+        ld      (mn_cnt), a
+        xor     a
+        ld      (mn_cnt + 1), a
+        call    mn_zero_dirbuf
+mn_zz_lp:
+        ld      de, (mn_rec)
+        call    mn_wr_dir
+        ret     c
+        ld      hl, (mn_rec)
+        inc     hl
+        ld      (mn_rec), hl
+        ld      hl, (mn_cnt)
+        dec     hl
+        ld      (mn_cnt), hl
+        ld      a, h
+        or      l
+        jr      nz, mn_zz_lp
+        or      a
+        ret
+
+        ENDIF
+        IF      (MNX_MODE > 2 AND MNX_MODE < 6) OR MNX_MODE = 7
+; --- inode writeback / fields ---
+; mn_zero_inocpy: INOCPY = isz zero bytes.
+mn_zero_inocpy:
+        ld      hl, INOCPY
+        ld      a, (g_isz)
+        ld      b, a
+        xor     a
+mn_zi_lp:
+        ld      (hl), a
+        inc     hl
+        djnz    mn_zi_lp
+        ret
+; mn_inode_write: INOCPY -> (mn_curino) slot.
+mn_inode_write:
+        call    mn_ino_rec
+        ld      (mn_bmrec), de
+        call    mn_rd_dir
+        ret     c
+        ld      a, (mn_off)
+        ld      e, a
+        ld      d, 0
+        ld      hl, DIRBUF
+        add     hl, de
+        ex      de, hl
+        ld      hl, INOCPY
+        ld      a, (g_isz)
+        ld      c, a
+        ld      b, 0
+        ldir
+        ld      de, (mn_bmrec)
+        jp      mn_wr_dir
+        ENDIF
+        IF      MNX_MODE = 3 OR MNX_MODE = 5
+; mn_alloc_inode: -> hl = new inode (imap bit set,
+; INOCPY zeroed, (mn_curino) set).  The caller fills
+; and writes back; on later failure the inode leaks
+; until REBUILD.
+mn_alloc_inode:
+        ld      hl, 2
+        ld      (mn_bmstart), hl
+        ld      hl, (g_ninodes)
+        ld      (mn_bmmax), hl
+        call    mn_bm_alloc
+        ret     c
+        ld      (mn_curino), hl
+        push    hl
+        call    mn_zero_inocpy
+        pop     hl
+        or      a
+        ret
+        ENDIF
+        IF      MNX_MODE = 3 OR MNX_MODE = 4
+; mn_free_inode: (mn_curino) -> zeroed writeback +
+; imap bit clear.
+mn_free_inode:
+        call    mn_zero_inocpy
+        call    mn_inode_write
+        ret     c
+        ld      hl, 2
+        ld      (mn_bmstart), hl
+        ld      hl, (mn_curino)
+        ld      a, 2
+        jp      mn_bm_bit
+        ENDIF
+        IF      MNX_MODE = 3 OR MNX_MODE = 5
+; mn_nlinks_set: a = count -> INOCPY.
+mn_nlinks_set:
+        ld      c, a
+        call    mn_isv1
+        jr      nz, mn_ns_2
+        ld      a, c
+        ld      (INOCPY + 13), a
+        ret
+mn_ns_2:
+        ld      a, c
+        ld      (INOCPY + 2), a
+        xor     a
+        ld      (INOCPY + 3), a
+        ret
+        ENDIF
+        IF      MNX_MODE > 2 AND MNX_MODE < 6
+; mn_nlinks_add: a = 1 / 0FFh -> INOCPY count += a;
+; a = 0 iff the new count is 0.  Carry = overflow /
+; underflow.
+mn_nlinks_add:
+        ld      c, a
+        call    mn_isv1
+        jr      nz, mn_na_2
+        ld      a, c
+        cp      1
+        jr      z, mn_na_v1inc
+        ld      a, (INOCPY + 13)
+        or      a
+        jp      z, mn_bad               ; 0 - 1 underflow
+        dec     a
+        ld      (INOCPY + 13), a
+        ret                             ; a = new count
+mn_na_v1inc:
+        ld      a, (INOCPY + 13)
+        inc     a
+        jp      z, mn_bad               ; 255 + 1 overflow
+        ld      (INOCPY + 13), a
+        ret                             ; a = new count
+mn_na_2:
+        ld      hl, (INOCPY + 2)
+        ld      a, c
+        cp      1
+        jr      z, mn_na_inc
+        ld      a, h
+        or      l
+        jp      z, mn_bad
+        dec     hl
+        jr      mn_na_st
+mn_na_inc:
+        inc     hl
+        ld      a, h
+        or      l
+        jp      z, mn_bad
+mn_na_st:
+        ld      (INOCPY + 2), hl
+        ld      a, h
+        or      l
+        ret
+        ENDIF
+        IF      MNX_MODE = 3
+; mn_size_set_pb: INOCPY size = PB size.
+mn_size_set_pb:
+        call    mn_isv1
+        ld      de, INOCPY + 4
+        jr      z, mn_ss_go
+        ld      de, INOCPY + 8
+mn_ss_go:
+        ld      hl, FSMPB + PB_SIZE
+        ld      bc, 4
+        ldir
+        ret
+        ENDIF
+        IF      (MNX_MODE > 2 AND MNX_MODE < 6) OR MNX_MODE = 7
+; mn_size_add: a = amount -> INOCPY size += a.
+mn_size_add:
+        ld      c, a
+        call    mn_isv1
+        ld      hl, INOCPY + 4
+        jr      z, mn_sa_go
+        ld      hl, INOCPY + 8
+mn_sa_go:
+        ld      a, (hl)
+        add     a, c
+        ld      (hl), a
+        ret     nc
+        inc     hl
+        inc     (hl)
+        ret     nz
+        inc     hl
+        inc     (hl)
+        ret     nz
+        inc     hl
+        inc     (hl)
+        ret
+        ENDIF
+        IF      MNX_MODE = 3 OR MNX_MODE = 5
+; mn_times_set: INOCPY atime/mtime/ctime = mn_epoch
+; (v1: mtime only).  mn_ctime_set: ctime only
+; (v1: nothing; its single time field is mtime).
+mn_times_set:
+        call    mn_isv1
+        jr      nz, mn_ts_2
+        ld      hl, mn_epoch
+        ld      de, INOCPY + 8
+        ld      bc, 4
+        ldir
+        ret
+mn_ts_2:
+        ld      hl, mn_epoch
+        ld      de, INOCPY + 12
+        ld      bc, 4
+        ldir
+        ld      hl, INOCPY + 12
+        ld      de, INOCPY + 16
+        ld      bc, 8
+        ldir
+        ret
+mn_ctime_set:
+        call    mn_isv1
+        ret     z
+        ld      hl, mn_epoch
+        ld      de, INOCPY + 20
+        ld      bc, 4
+        ldir
+        ret
+        ENDIF
+        IF      MNX_MODE = 3 OR MNX_MODE = 5 OR MNX_MODE = 6
+; mn_now: mn_epoch = RTC epoch seconds (the RTC
+; reading taken as UTC), 1980-01-01 with no clock.
+mn_now:
+        ld      hl, mn_rtbuf
+        call    C_RTGET
+        jp      c, mn_now_def
+        ld      hl, mn_rtbuf
+        ld      de, mn_rtlim
+        ld      b, 6
+mn_now_val:
+        ld      a, (de)
+        cp      (hl)
+        jp      c, mn_now_def
+        jp      z, mn_now_def
+        inc     hl
+        inc     de
+        djnz    mn_now_val
+        ld      a, (mn_rtbuf + 1)
+        or      a
+        jp      z, mn_now_def
+        ld      a, (mn_rtbuf + 2)
+        or      a
+        jp      z, mn_now_def
+        ; days = 10957 + yy*365 + (yy+3)/4 + yday
+        ld      hl, 10957
+        ld      a, (mn_rtbuf)
+        ld      b, a
+        or      a
+        jr      z, mn_now_leap
+        ld      de, 365
+mn_now_yy:
+        add     hl, de
+        djnz    mn_now_yy
+mn_now_leap:
+        ld      a, (mn_rtbuf)
+        add     a, 3
+        srl     a
+        srl     a
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, (mn_rtbuf + 1)
+        dec     a
+        jr      z, mn_now_mdone
+        ld      b, a
+        ld      de, mn_mdays2
+mn_now_mlp:
+        push    bc
+        ld      a, (de)
+        ld      c, a
+        ld      b, 0
+        add     hl, bc
+        inc     de
+        pop     bc
+        djnz    mn_now_mlp
+mn_now_mdone:
+        ld      a, (mn_rtbuf + 2)
+        dec     a
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      (mn_days2), hl
+        ld      a, (mn_rtbuf + 1)
+        cp      3
+        jr      c, mn_now_secs
+        ld      a, (mn_rtbuf)
+        and     3
+        jr      nz, mn_now_secs
+        ld      hl, (mn_days2)
+        inc     hl
+        ld      (mn_days2), hl
+mn_now_secs:
+        ld      hl, 0
+        ld      (mn_epoch), hl
+        ld      (mn_epoch + 2), hl
+        ; days*86400, hour*3600, min*60, sec: shift
+        ; tables (86400 = 2^16+2^14+2^12+2^8+2^7 etc.)
+        ld      hl, (mn_days2)
+        ld      (mn_tmp), hl
+        ld      hl, mn_sh_days
+        call    mn_now_shifts
+        ld      a, (mn_rtbuf + 3)
+        call    mn_now_val2
+        ld      hl, mn_sh_hour
+        call    mn_now_shifts
+        ld      a, (mn_rtbuf + 4)
+        call    mn_now_val2
+        ld      hl, mn_sh_min
+        call    mn_now_shifts
+        ld      a, (mn_rtbuf + 5)
+        ld      l, a
+        ld      h, 0
+        xor     a
+        jr      mn_add_shift
+mn_now_val2:
+        ld      l, a
+        ld      h, 0
+        ld      (mn_tmp), hl
+        ret
+mn_now_shifts:
+        ld      a, (hl)
+        inc     hl
+        cp      0ffh
+        ret     z
+        push    hl
+        push    af
+        ld      hl, (mn_tmp)
+        pop     af
+        call    mn_add_shift
+        pop     hl
+        jr      mn_now_shifts
+mn_now_def:
+        ld      hl, 0a600h
+        ld      (mn_epoch), hl
+        ld      hl, 012ceh
+        ld      (mn_epoch + 2), hl
+        ret
+mn_rtlim:
+        db      100, 13, 32, 24, 60, 60
+mn_mdays2:
+        db      31, 28, 31, 30, 31, 30
+        db      31, 31, 30, 31, 30
+mn_sh_days:
+        db      16, 14, 12, 8, 7, 0ffh
+mn_sh_hour:
+        db      11, 10, 9, 4, 0ffh
+mn_sh_min:
+        db      5, 4, 3, 2, 0ffh
+; mn_add_shift: mn_epoch += hl << a.
+mn_add_shift:
+        ld      (mn_shift), a
+        ld      (mn_tmp4), hl
+        ld      hl, 0
+        ld      (mn_tmp4 + 2), hl
+        ld      a, (mn_shift)
+        or      a
+        jr      z, mn_as_add
+        ld      b, a
+mn_as_sh:
+        push    bc
+        ld      hl, mn_tmp4
+        ld      b, 4
+        call    mn_shlmem
+        pop     bc
+        djnz    mn_as_sh
+mn_as_add:
+        ld      hl, (mn_epoch)
+        ld      de, (mn_tmp4)
+        add     hl, de
+        ld      (mn_epoch), hl
+        ld      hl, (mn_epoch + 2)
+        ld      de, (mn_tmp4 + 2)
+        adc     hl, de
+        ld      (mn_epoch + 2), hl
+        ret
+        ENDIF
+        IF      MNX_MODE = 3 OR MNX_MODE = 5
+; mn_zone_set: a = slot, hl = zone -> INOCPY slot.
+mn_zone_set:
+        ld      (mn_tmp), hl
+        call    mn_slot_addr
+        ex      de, hl
+        ld      hl, (mn_tmp)
+        ld      a, l
+        ld      (de), a
+        inc     de
+        ld      a, h
+        ld      (de), a
+        call    mn_isv1
+        ret     z
+        inc     de
+        xor     a
+        ld      (de), a
+        inc     de
+        ld      (de), a
+        ret
+
+        ENDIF
+        IF      MNX_MODE = 2 OR MNX_MODE = 3 OR MNX_MODE = 4 OR MNX_MODE = 7
+; mn_ppb_set: (mn_ppb) = pointers per indirect block.
+mn_ppb_set:
+        ld      de, 256
+        call    mn_isv1
+        jr      nz, mn_pp_st
+        ld      de, 512
+mn_pp_st:
+        ld      (mn_ppb), de
+        ret
+        ENDIF
+        IF      MNX_MODE = 3
+; mn_ensure_ind: a = slot (7/8) -> hl = indirect
+; zone, allocating and zeroing it when the slot is 0
+; (INOCPY updated in memory; caller writes back).
+mn_ensure_ind:
+        ld      (mn_slot), a
+        call    mn_zone_ptr
+        ret     c
+        ld      a, h
+        or      l
+        ret     nz
+        call    mn_alloc_zone
+        ret     c
+        ld      (mn_tmp), hl
+        call    mn_zero_zone
+        ret     c
+        ld      a, (mn_slot)
+        ld      hl, (mn_tmp)
+        call    mn_zone_set
+        ld      hl, (mn_tmp)
+        or      a
+        ret
+; mn_ind_set: hl = indirect zone, (mn_eidx2) = entry
+; index, de = value zone.
+mn_ind_set:
+        ld      (mn_tmp), de
+        push    hl
+        call    mn_zone_ok
+        pop     hl
+        ret     c
+        ld      de, (mn_eidx2)
+        call    mn_ind_rec
+        ret     c
+        ex      de, hl
+        ld      hl, (mn_tmp)
+        ld      a, l
+        ld      (de), a
+        inc     de
+        ld      a, h
+        ld      (de), a
+        call    mn_isv1
+        jr      z, mn_is_wr
+        inc     de
+        xor     a
+        ld      (de), a
+        inc     de
+        ld      (de), a
+mn_is_wr:
+        ld      de, (mn_bmrec)
+        jp      mn_wr_idx
+; mn_set_zone_at: INOCPY = (mn_curino) inode,
+; hl = logical zone index, de = zone.  Indirect
+; blocks are allocated and zeroed as needed; INOCPY
+; is updated in memory (caller writes back).
+mn_set_zone_at:
+        ld      (mn_zone2), de
+        call    mn_decomp
+        ret     c
+        or      a
+        jr      z, mn_sza_direct
+        cp      1
+        jr      z, mn_sza_single
+        ld      a, 8
+        call    mn_ensure_ind
+        ret     c
+        ld      (mn_indzone), hl
+        ld      de, (mn_outer)
+        call    mn_ind_entry
+        ret     c
+        ld      a, h
+        or      l
+        jr      nz, mn_sza_setinner
+        call    mn_alloc_zone
+        ret     c
+        ld      (mn_innerzone), hl
+        call    mn_zero_zone
+        ret     c
+        ld      hl, (mn_indzone)
+        ld      de, (mn_outer)
+        ld      (mn_eidx2), de
+        ld      de, (mn_innerzone)
+        call    mn_ind_set
+        ret     c
+        ld      hl, (mn_innerzone)
+mn_sza_setinner:
+        ld      de, (mn_inner)
+        ld      (mn_eidx2), de
+        ld      de, (mn_zone2)
+        jp      mn_ind_set
+mn_sza_single:
+        ld      a, 7
+        call    mn_ensure_ind
+        ret     c
+        ld      de, (mn_idx)
+        ld      (mn_eidx2), de
+        ld      de, (mn_zone2)
+        jp      mn_ind_set
+mn_sza_direct:
+        ld      a, l
+        ld      hl, (mn_zone2)
+        jp      mn_zone_set
+        ENDIF
+        IF      MNX_MODE = 3 OR MNX_MODE = 4 OR MNX_MODE = 7
+; mn_free_one: hl = zone (0 = hole).  Commit/delete
+; clear its bitmap bit; rebuild (mn_freemode 2)
+; marks the buffer bitmap at (mn_rbbuf), refusing a
+; double reference (freemode 0 = validate only).
+mn_free_one:
+        ld      a, h
+        or      l
+        ret     z
+        call    mn_zone_ok
+        ret     c
+        IF      MNX_MODE = 7
+        ld      a, (mn_freemode)
+        or      a
+        ret     z
+        cp      1
+        jp      z, mn_bad               ; rebuild never frees
+        ld      de, (g_first)
+        or      a
+        sbc     hl, de
+        inc     hl
+        ld      (mn_bit), hl
+        ld      b, 3
+mn_fo_sh:
+        srl     h
+        rr      l
+        djnz    mn_fo_sh
+        ld      de, (mn_rbbuf)
+        add     hl, de
+        ld      a, (mn_bit)
+        and     7
+        ld      b, a
+        ld      a, 1
+        inc     b
+mn_fo_mask:
+        dec     b
+        jr      z, mn_fo_test
+        add     a, a
+        jr      mn_fo_mask
+mn_fo_test:
+        ld      c, a
+        and     (hl)
+        jp      nz, mn_bad
+        ld      a, c
+        or      (hl)
+        ld      (hl), a
+        or      a
+        ret
+        ELSE
+        jp      mn_free_zone
+        ENDIF
+; mn_free_ind: hl = indirect zone -> free its
+; entries, then itself (0 = nothing).
+mn_free_ind:
+        ld      (mn_indzone2), hl
+        ld      a, h
+        or      l
+        ret     z
+        call    mn_zone_ok
+        ret     c
+        ld      hl, 0
+        ld      (mn_eidx2), hl
+mn_fi_lp:
+        ld      hl, (mn_eidx2)
+        ld      de, (mn_ppb)
+        or      a
+        sbc     hl, de
+        jr      nc, mn_fi_done
+        ld      hl, (mn_indzone2)
+        ld      de, (mn_eidx2)
+        call    mn_ind_entry
+        ret     c
+        call    mn_free_one
+        ret     c
+        ld      hl, (mn_eidx2)
+        inc     hl
+        ld      (mn_eidx2), hl
+        jr      mn_fi_lp
+mn_fi_done:
+        ld      hl, (mn_indzone2)
+        jr      mn_free_one
+; mn_free_tree: INOCPY inode -> free (or validate /
+; mark, by mn_freemode) every data and indirect
+; zone.  A symlink's inline target holds no zone;
+; its block form holds one.  Triple indirect (v2
+; slot 9) is corrupt on this medium.
+mn_free_tree:
+        call    mn_ppb_set
+        ld      a, (mn_mode + 1)
+        and     0f0h
+        cp      0a0h
+        jr      z, mn_ft_link
+        call    mn_isv1
+        jr      z, mn_ft_direct
+        ld      a, 9
+        call    mn_zone_ptr
+        ret     c
+        ld      a, h
+        or      l
+        jp      nz, mn_bad
+mn_ft_direct:
+        xor     a
+        ld      (mn_slot), a
+mn_ft_dlp:
+        ld      a, (mn_slot)
+        cp      7
+        jr      nc, mn_ft_single
+        call    mn_zone_ptr
+        ret     c
+        call    mn_free_one
+        ret     c
+        ld      a, (mn_slot)
+        inc     a
+        ld      (mn_slot), a
+        jr      mn_ft_dlp
+mn_ft_single:
+        ld      a, 7
+        call    mn_zone_ptr
+        ret     c
+        call    mn_free_ind
+        ret     c
+        ld      a, 8
+        call    mn_zone_ptr
+        ret     c
+        ld      (mn_indzone), hl
+        ld      a, h
+        or      l
+        ret     z
+        call    mn_zone_ok
+        ret     c
+        ld      hl, 0
+        ld      (mn_outer), hl
+mn_ft_olp:
+        ld      hl, (mn_outer)
+        ld      de, (mn_ppb)
+        or      a
+        sbc     hl, de
+        jr      nc, mn_ft_odone
+        ld      hl, (mn_indzone)
+        ld      de, (mn_outer)
+        call    mn_ind_entry
+        ret     c
+        call    mn_free_ind
+        ret     c
+        ld      hl, (mn_outer)
+        inc     hl
+        ld      (mn_outer), hl
+        jr      mn_ft_olp
+mn_ft_odone:
+        ld      hl, (mn_indzone)
+        jp      mn_free_one
+mn_ft_link:
+        ; block form: first zone in range, rest zero
+        call    mn_isv1
+        jr      nz, mn_ft_l2
+        ld      hl, (INOCPY + 14)
+        ld      (mn_tmp), hl
+        ld      hl, INOCPY + 16
+        ld      b, 16
+        jr      mn_ft_lchk
+mn_ft_l2:
+        ld      hl, (INOCPY + 24)
+        ld      (mn_tmp), hl
+        ld      hl, INOCPY + 28
+        ld      b, 36
+mn_ft_lchk:
+        ld      a, (hl)
+        or      a
+        jr      nz, mn_ft_inline
+        inc     hl
+        djnz    mn_ft_lchk
+        ld      hl, (mn_tmp)
+        call    mn_zone_ok
+        jr      c, mn_ft_inline
+        ld      hl, (mn_tmp)
+        ld      a, h
+        or      l
+        jr      z, mn_ft_inline
+        jp      mn_free_one
+mn_ft_inline:
+        ; inline target: size must fit the slot area
+        ld      a, (mn_size + 1)
+        ld      hl, mn_size + 2
+        or      (hl)
+        inc     hl
+        or      (hl)
+        jp      nz, mn_bad
+        call    mn_isv1
+        ld      a, (mn_size)
+        jr      nz, mn_ft_in2
+        cp      19
+        jp      nc, mn_bad
+        or      a
+        ret
+mn_ft_in2:
+        cp      41
+        jp      nc, mn_bad
+        or      a
+        ret
+        ENDIF
+        IF      MNX_MODE = 3 OR MNX_MODE = 4
+; mn_drop_inode: (mn_oldino) -> nlinks--, freeing
+; the tree and inode at zero, else ctime writeback.
+mn_drop_inode:
+        ld      hl, (mn_oldino)
+        ld      (mn_curino), hl
+        call    mn_inode
+        ret     c
+        ld      a, 0ffh
+        call    mn_nlinks_add
+        ret     c
+        or      a
+        jr      nz, mn_di_wb
+        call    mn_free_tree
+        ret     c
+        jp      mn_free_inode
+mn_di_wb:
+        IF      MNX_MODE = 3
+        call    mn_now
+        call    mn_ctime_set
+        ENDIF
+        jp      mn_inode_write
+
+        ENDIF
+        IF      (MNX_MODE > 1 AND MNX_MODE < 6) OR MNX_MODE = 7
+; --- directory locate / entry write ---
+; mn_parent: PB directory handle -> (mn_dirino),
+; validated as a directory.  mn_parent_hl: hl is
+; the handle.
+mn_parent:
+        ld      hl, (FSMPB + PB_DIR)
+mn_parent_hl:
+        call    mn_unhandle
+        ld      (mn_dirino), hl
+        ld      (mn_parino), hl
+        call    mn_inode
+        ret     c
+        ld      a, (mn_mode + 1)
+        and     0f0h
+        cp      040h
+        jp      nz, mn_bad
+        or      a
+        ret
+; mn_wname: PB name -> mn_comp; refuse "." / ".."
+; and names over the volume name length.
+mn_wname:
+        call    mn_pb_comp
+        ret     c
+; mn_name_ok: mn_comp/mn_clen within the volume
+; name length and not "." / "..".
+mn_name_ok:
+        ld      a, (mn_clen)
+        ld      hl, g_namelen
+        cp      (hl)
+        jr      c, mn_wn_dot
+        jr      z, mn_wn_dot
+        jp      mn_bad
+mn_wn_dot:
+        ld      a, (mn_comp)
+        cp      '.'
+        jr      nz, mn_wn_ok
+        ld      a, (mn_clen)
+        cp      1
+        jp      z, mn_bad
+        cp      2
+        jr      nz, mn_wn_ok
+        ld      a, (mn_comp + 1)
+        cp      '.'
+        jp      z, mn_bad
+mn_wn_ok:
+        or      a
+        ret
+; mn_locate: (mn_dirino) + mn_comp, exact then
+; case-folded.  Carry = absent ((mn_lerr) 0) or
+; error ((mn_lerr) 1).  Out: (mn_fndino),
+; (mn_foundidx), (mn_freeslot) first deleted slot
+; or 0FFFFh, (mn_nentries), (mn_appendok).
+mn_locate:
+        xor     a
+        ld      (mn_fold), a
+        call    mn_loc_pass
+        ret     nc
+        ld      a, (mn_lerr)
+        or      a
+        ret     nz
+        ld      a, 1
+        ld      (mn_fold), a
+        jr      mn_loc_pass
+mn_loc_pass:
+        ld      hl, (mn_dirino)
+        call    mn_inode
+        jp      c, mn_lp_err
+        ld      a, (mn_mode + 1)
+        and     0f0h
+        cp      040h
+        jp      nz, mn_lp_err
+        ld      a, (mn_size + 2)
+        ld      hl, mn_size + 3
+        or      (hl)
+        jp      nz, mn_lp_err
+        ld      hl, (mn_size)
+        push    hl
+        call    mn_entsz_shift
+        pop     hl
+mn_lp_sh:
+        srl     h
+        rr      l
+        djnz    mn_lp_sh
+        ld      (mn_nentries), hl
+        ld      a, (g_entsz)
+        dec     a
+        ld      c, a
+        ld      a, (mn_size)
+        and     c
+        ld      a, 1
+        jr      z, mn_lp_app
+        xor     a
+mn_lp_app:
+        ld      (mn_appendok), a
+        ld      hl, 0ffffh
+        ld      (mn_freeslot), hl
+        ld      hl, 0
+        ld      (mn_eidx), hl
+mn_lp_lp:
+        ld      hl, (mn_eidx)
+        ld      de, (mn_nentries)
+        or      a
+        sbc     hl, de
+        jr      nc, mn_lp_absent
+        ld      hl, (mn_eidx)
+        call    mn_dir_entry
+        jr      c, mn_lp_err
+        ld      hl, (mn_fndino)
+        ld      a, h
+        or      l
+        jr      nz, mn_lp_live
+        ld      hl, (mn_freeslot)
+        ld      a, h
+        and     l
+        inc     a
+        jr      nz, mn_lp_nx
+        ld      hl, (mn_eidx)
+        ld      (mn_freeslot), hl
+        jr      mn_lp_nx
+mn_lp_live:
+        call    mn_name_eq
+        jr      c, mn_lp_nx
+        ld      hl, (mn_eidx)
+        ld      (mn_foundidx), hl
+        or      a
+        ret
+mn_lp_nx:
+        ld      hl, (mn_eidx)
+        inc     hl
+        ld      (mn_eidx), hl
+        jr      mn_lp_lp
+mn_lp_absent:
+        xor     a
+        jr      mn_lp_lerr
+mn_lp_err:
+        ld      a, 1
+mn_lp_lerr:
+        ld      (mn_lerr), a
+        scf
+        ret
+        ENDIF
+        IF      (MNX_MODE > 2 AND MNX_MODE < 6) OR MNX_MODE = 7
+; mn_entry_write: (mn_dirino), hl = entry index,
+; de = inode (0 deletes; the name is mn_comp when
+; de <> 0).  Appending (index = nentries) grows the
+; directory size; a hole zone is allocated and
+; zeroed.
+mn_entry_write:
+        ld      (mn_eidx), hl
+        ld      (mn_entval), de
+        ld      hl, (mn_dirino)
+        ld      (mn_curino), hl
+        call    mn_inode
+        ret     c
+        ld      hl, (mn_eidx)
+        call    mn_entry_off
+        call    mn_off_zone
+        call    mn_zone_at
+        ret     c
+        ld      a, h
+        or      l
+        jr      nz, mn_ew_have
+        IF      MNX_MODE = 3
+        call    mn_alloc_zone
+        ret     c
+        ld      (mn_tmp), hl
+        call    mn_zero_zone
+        ret     c
+        ld      hl, (mn_bidx)
+        ld      de, (mn_tmp)
+        call    mn_set_zone_at
+        ret     c
+        call    mn_inode_write
+        ret     c
+        ld      hl, (mn_tmp)
+        ELSE
+        jp      mn_bad                  ; hole zone: only
+                                        ; COMMIT grows into
+                                        ; one (see MNXMKL)
+        ENDIF
+mn_ew_have:
+        call    mn_off_rec
+        ld      (mn_bmrec), de
+        call    mn_rd_dir
+        ret     c
+        ld      a, (mn_off)
+        ld      e, a
+        ld      d, 0
+        ld      hl, DIRBUF
+        add     hl, de
+        push    hl
+        ld      a, (g_entsz)
+        ld      b, a
+        xor     a
+mn_ew_zero:
+        ld      (hl), a
+        inc     hl
+        djnz    mn_ew_zero
+        pop     hl
+        ld      de, (mn_entval)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      a, (g_ver)
+        cp      3
+        jr      nz, mn_ew_name
+        inc     hl                      ; v3 inode high
+        inc     hl                      ; (already zeroed)
+mn_ew_name:
+        ld      de, (mn_entval)
+        ld      a, d
+        or      e
+        jr      z, mn_ew_wr
+        ex      de, hl
+        ld      hl, mn_comp
+        ld      a, (mn_clen)
+        ld      c, a
+        ld      b, 0
+        ldir
+mn_ew_wr:
+        ld      de, (mn_bmrec)
+        call    mn_wr_dir
+        ret     c
+        ld      hl, (mn_eidx)
+        ld      de, (mn_nentries)
+        or      a
+        sbc     hl, de
+        jr      nz, mn_ew_done
+        ld      hl, (mn_dirino)
+        ld      (mn_curino), hl
+        call    mn_inode
+        ret     c
+        ld      a, (g_entsz)
+        call    mn_size_add
+        jp      mn_inode_write
+mn_ew_done:
+        or      a
+        ret
+        ENDIF
+        IF      MNX_MODE = 3 OR MNX_MODE = 5 OR MNX_MODE = 7
+; mn_insert: (mn_dirino) + mn_comp + hl = inode,
+; absent confirmed by mn_locate: deleted slot or
+; append.
+mn_insert:
+        push    hl
+        ld      hl, (mn_freeslot)
+        ld      a, h
+        and     l
+        inc     a
+        jr      nz, mn_ins_go
+        ld      a, (mn_appendok)
+        or      a
+        jr      nz, mn_ins_app
+        pop     hl
+        jp      mn_bad
+mn_ins_app:
+        ld      hl, (mn_nentries)
+mn_ins_go:
+        pop     de
+        jp      mn_entry_write
+        ENDIF
+        IF      MNX_MODE = 2 OR MNX_MODE = 5
+; mn_space_check: after an absent mn_locate, an
+; insert must have somewhere to go.
+mn_space_check:
+        ld      hl, (mn_freeslot)
+        ld      a, h
+        and     l
+        inc     a
+        jr      nz, mn_sc_ok
+        ld      a, (mn_appendok)
+        or      a
+        jp      z, mn_bad
+mn_sc_ok:
+        or      a
+        ret
+        ENDIF
+        IF      MNX_MODE = 2 OR MNX_MODE = 3
+; mn_need_zones: PB size -> (mn_need) zones.
+; Carry = larger than the medium.
+mn_need_zones:
+        ld      hl, FSMPB + PB_SIZE
+        ld      de, mn_tmp4
+        ld      bc, 4
+        ldir
+        xor     a
+        ld      (mn_remflag), a
+        ld      a, (g_logz)
+        add     a, 10
+        ld      b, a
+mn_nz_sh:
+        push    bc
+        ld      a, (mn_tmp4)
+        and     1
+        jr      z, mn_nz_norem
+        ld      (mn_remflag), a
+mn_nz_norem:
+        ld      hl, mn_tmp4 + 3
+        srl     (hl)
+        dec     hl
+        rr      (hl)
+        dec     hl
+        rr      (hl)
+        dec     hl
+        rr      (hl)
+        pop     bc
+        djnz    mn_nz_sh
+        ld      a, (mn_tmp4 + 2)
+        ld      hl, mn_tmp4 + 3
+        or      (hl)
+        jp      nz, mn_bad
+        ld      hl, (mn_tmp4)
+        ld      a, (mn_remflag)
+        or      a
+        jr      z, mn_nz_st
+        inc     hl
+mn_nz_st:
+        ld      (mn_need), hl
+        ld      hl, (g_zones)
+        ld      de, (g_first)
+        or      a
+        sbc     hl, de
+        ld      de, (mn_need)
+        or      a
+        sbc     hl, de
+        jp      c, mn_bad
+        or      a
+        ret
+        ENDIF
+        IF      MNX_MODE = 2
+; mn_indirect_need: (mn_need) -> hl = indirect
+; blocks a file of that many zones requires.
+mn_indirect_need:
+        ld      hl, (mn_need)
+        ld      de, 7
+        or      a
+        sbc     hl, de
+        jr      c, mn_in_zero
+        jr      z, mn_in_zero
+        ld      (mn_tmp), hl
+        call    mn_ppb_set
+        ld      hl, (mn_tmp)
+        ld      de, (mn_ppb)
+        or      a
+        sbc     hl, de
+        jr      c, mn_in_one
+        jr      z, mn_in_one
+        call    mn_isv1
+        jr      nz, mn_in_d256
+        ld      de, 511
+        add     hl, de
+        ld      b, 9
+        jr      mn_in_dsh
+mn_in_d256:
+        ld      de, 255
+        add     hl, de
+        ld      b, 8
+mn_in_dsh:
+        srl     h
+        rr      l
+        djnz    mn_in_dsh
+        inc     hl
+        inc     hl
+        or      a
+        ret
+mn_in_one:
+        ld      hl, 1
+        or      a
+        ret
+mn_in_zero:
+        ld      hl, 0
+        or      a
+        ret
+; mn_zscan: scan the zone bitmap.  Out:
+; (mn_freetot) clear bits, (mn_beststart)/
+; (mn_bestlen) longest clear run (zone numbers),
+; (mn_runstart) first run of at least (mn_need)
+; zones (0 = none; mn_need 0 = largest only).
+mn_zscan:
+        ld      hl, 0
+        ld      (mn_freetot), hl
+        ld      (mn_bestlen), hl
+        ld      (mn_beststart), hl
+        ld      (mn_runstart), hl
+        ld      (mn_curlen), hl
+        ld      hl, 1
+        ld      (mn_bit), hl
+mn_zs_lp:
+        ld      hl, (g_zones)
+        ld      de, (g_first)
+        or      a
+        sbc     hl, de
+        ld      de, (mn_bit)
+        or      a
+        sbc     hl, de
+        jr      c, mn_zs_done
+        call    mn_zmap_start
+        ld      hl, (mn_bit)
+        xor     a
+        call    mn_bm_bit
+        ret     c
+        or      a
+        jr      nz, mn_zs_used
+        ld      hl, (mn_freetot)
+        inc     hl
+        ld      (mn_freetot), hl
+        ld      hl, (mn_curlen)
+        ld      a, h
+        or      l
+        jr      nz, mn_zs_cur
+        ld      hl, (g_first)
+        ld      de, (mn_bit)
+        add     hl, de
+        dec     hl
+        ld      (mn_curstart), hl
+mn_zs_cur:
+        ld      hl, (mn_curlen)
+        inc     hl
+        ld      (mn_curlen), hl
+        ld      hl, (mn_runstart)
+        ld      a, h
+        or      l
+        jr      nz, mn_zs_nx
+        ld      hl, (mn_need)
+        ld      a, h
+        or      l
+        jr      z, mn_zs_nx
+        ld      de, (mn_curlen)
+        or      a
+        sbc     hl, de
+        jr      c, mn_zs_fit
+        jr      z, mn_zs_fit
+        jr      mn_zs_nx
+mn_zs_fit:
+        ld      hl, (mn_curstart)
+        ld      (mn_runstart), hl
+        jr      mn_zs_nx
+mn_zs_used:
+        call    mn_zs_close
+mn_zs_nx:
+        ld      hl, (mn_bit)
+        inc     hl
+        ld      (mn_bit), hl
+        jr      mn_zs_lp
+mn_zs_done:
+        call    mn_zs_close
+        or      a
+        ret
+mn_zs_close:
+        ld      hl, (mn_curlen)
+        ld      de, (mn_bestlen)
+        or      a
+        sbc     hl, de
+        jr      c, mn_zc_done
+        jr      z, mn_zc_done
+        ld      hl, (mn_curlen)
+        ld      (mn_bestlen), hl
+        ld      hl, (mn_curstart)
+        ld      (mn_beststart), hl
+mn_zc_done:
+        ld      hl, 0
+        ld      (mn_curlen), hl
+        ret
+        ENDIF
+        IF      MNX_MODE = 2
+; --- alloc ---
+mn_alloc:
+        call    mn_open
+        ret     c
+        call    mn_parent
+        ret     c
+        call    mn_wname
+        ret     c
+        ld      hl, 0
+        ld      (mn_oldino), hl
+        call    mn_locate
+        jr      nc, mn_al_found
+        ld      a, (mn_lerr)
+        or      a
+        jp      nz, mn_bad
+        call    mn_space_check
+        ret     c
+        jr      mn_al_size
+mn_al_found:
+        ld      hl, (mn_fndino)
+        ld      (mn_oldino), hl
+        call    mn_fnd_inode
+        ret     c
+        ld      a, (mn_mode + 1)
+        and     0f0h
+        cp      080h
+        jp      nz, mn_bad
+        ld      a, (mn_mode)
+        ld      (mn_oldmode), a
+        ld      a, (mn_mode + 1)
+        ld      (mn_oldmode + 1), a
+        call    mn_isv1
+        jr      nz, mn_al_ids2
+        ld      a, (INOCPY + 2)
+        ld      (mn_olduid), a
+        xor     a
+        ld      (mn_olduid + 1), a
+        ld      a, (INOCPY + 12)
+        ld      (mn_oldgid), a
+        xor     a
+        ld      (mn_oldgid + 1), a
+        jr      mn_al_size
+mn_al_ids2:
+        ld      hl, (INOCPY + 4)
+        ld      (mn_olduid), hl
+        ld      hl, (INOCPY + 6)
+        ld      (mn_oldgid), hl
+mn_al_size:
+        ld      a, (FSMPB + PB_FLAG)
+        and     2
+        jr      nz, mn_al_max
+        call    mn_need_zones
+        ret     c
+        call    mn_indirect_need
+        ld      (mn_indneed), hl
+        call    mn_zscan
+        ret     c
+        ld      hl, (mn_runstart)
+        ld      a, h
+        or      l
+        jp      z, mn_bad
+        ld      hl, (mn_freetot)
+        ld      de, (mn_need)
+        or      a
+        sbc     hl, de
+        jp      c, mn_bad
+        ld      de, (mn_indneed)
+        or      a
+        sbc     hl, de
+        jp      c, mn_bad
+        ld      hl, (mn_runstart)
+        ld      (mn_run), hl
+        ld      hl, (mn_need)
+        ld      (mn_res), hl
+        jr      mn_al_mark
+mn_al_max:
+        ld      hl, 0
+        ld      (mn_need), hl
+        call    mn_zscan
+        ret     c
+        ld      hl, (mn_beststart)
+        ld      (mn_run), hl
+        ld      hl, (mn_bestlen)
+        ld      (mn_res), hl
+mn_al_shrink:
+        ld      hl, (mn_res)
+        ld      (mn_need), hl
+        call    mn_indirect_need
+        ld      (mn_indneed), hl
+        ld      hl, (mn_freetot)
+        ld      de, (mn_res)
+        or      a
+        sbc     hl, de
+        ld      de, (mn_indneed)
+        or      a
+        sbc     hl, de
+        jr      nc, mn_al_mark
+        ld      hl, (mn_res)
+        ld      a, h
+        or      l
+        jp      z, mn_bad
+        dec     hl
+        ld      (mn_res), hl
+        jr      mn_al_shrink
+mn_al_mark:
+        ld      hl, (mn_res)
+        ld      a, h
+        or      l
+        jr      z, mn_al_pend
+        ld      hl, (mn_run)
+        ld      de, (g_first)
+        or      a
+        sbc     hl, de
+        inc     hl
+        ld      de, (mn_res)
+        push    hl
+        push    de
+        call    mn_zmap_start
+        pop     de
+        pop     hl
+        ld      a, 1
+        call    mn_bm_range
+        ret     c
+mn_al_pend:
+        ld      a, 'M'
+        ld      (FSMPB + PB_STATE), a
+        ld      hl, (mn_run)
+        ld      (FSMPB + PB_STATE + 1), hl
+        ld      hl, (mn_res)
+        ld      (FSMPB + PB_STATE + 3), hl
+        ld      hl, (mn_oldino)
+        ld      (FSMPB + PB_STATE + 5), hl
+        ld      a, (mn_oldmode)
+        ld      (FSMPB + PB_STATE + 7), a
+        ld      a, (mn_oldmode + 1)
+        ld      (FSMPB + PB_STATE + 8), a
+        ld      hl, (mn_olduid)
+        ld      (FSMPB + PB_STATE + 9), hl
+        ld      hl, (mn_oldgid)
+        ld      (FSMPB + PB_STATE + 11), hl
+        ; PB size = reserved zones * zone bytes
+        ld      hl, (mn_res)
+        ld      (mn_tmp4), hl
+        ld      hl, 0
+        ld      (mn_tmp4 + 2), hl
+        ld      a, (g_logz)
+        add     a, 10
+        ld      b, a
+mn_al_szsh:
+        push    bc
+        ld      hl, mn_tmp4
+        ld      b, 4
+        call    mn_shlmem
+        pop     bc
+        djnz    mn_al_szsh
+        ld      hl, mn_tmp4
+        ld      de, FSMPB + PB_SIZE
+        ld      bc, 4
+        ldir
+        ld      hl, (mn_res)
+        ld      a, h
+        or      l
+        ld      hl, (mn_run)
+        jr      nz, mn_al_rec
+        ld      hl, (g_first)
+mn_al_rec:
+        call    mn_zone_rec
+        ld      (FSMPB + PB_START), hl
+        ld      hl, 0
+        ld      (FSMPB + PB_START + 2), hl
+        ; hl = start record, de = reserved records
+        ld      hl, (mn_res)
+        ld      a, (g_logz)
+        add     a, 2
+        ld      b, a
+mn_al_rsh:
+        add     hl, hl
+        djnz    mn_al_rsh
+        ex      de, hl
+        ld      hl, (FSMPB + PB_START)
+        or      a
+        ret
+
+        ENDIF
+        IF      MNX_MODE = 3
+; --- commit ---
+mn_commit:
+        call    mn_open
+        ret     c
+        ld      a, (FSMPB + PB_STATE)
+        cp      'M'
+        jp      nz, mn_bad
+        ld      hl, (FSMPB + PB_STATE + 1)
+        ld      (mn_run), hl
+        ld      hl, (FSMPB + PB_STATE + 3)
+        ld      (mn_res), hl
+        ld      hl, (FSMPB + PB_STATE + 5)
+        ld      (mn_oldino), hl
+        call    mn_need_zones
+        ret     c
+        ld      hl, (mn_res)
+        ld      de, (mn_need)
+        or      a
+        sbc     hl, de
+        jp      c, mn_bad
+        call    mn_parent
+        ret     c
+        call    mn_wname
+        ret     c
+        call    mn_alloc_inode
+        ret     c
+        ld      (mn_newino), hl
+        ; mode / uid / gid
+        ld      hl, (mn_oldino)
+        ld      a, h
+        or      l
+        jr      z, mn_cm_newmode
+        ld      hl, (FSMPB + PB_STATE + 7)
+        ld      (INOCPY), hl
+        jr      mn_cm_ids
+mn_cm_newmode:
+        ld      a, (FSMPB + PB_ATTR)
+        and     2
+        jr      nz, mn_cm_ro
+        ld      a, 0a4h
+        jr      mn_cm_mst
+mn_cm_ro:
+        ld      a, 024h
+mn_cm_mst:
+        ld      (INOCPY), a
+        ld      a, 081h
+        ld      (INOCPY + 1), a
+mn_cm_ids:
+        call    mn_isv1
+        jr      nz, mn_cm_ids2
+        ld      a, (FSMPB + PB_STATE + 9)
+        ld      (INOCPY + 2), a
+        ld      a, (FSMPB + PB_STATE + 11)
+        ld      (INOCPY + 12), a
+        jr      mn_cm_fields
+mn_cm_ids2:
+        ld      hl, (FSMPB + PB_STATE + 9)
+        ld      (INOCPY + 4), hl
+        ld      hl, (FSMPB + PB_STATE + 11)
+        ld      (INOCPY + 6), hl
+mn_cm_fields:
+        ld      a, 1
+        call    mn_nlinks_set
+        call    mn_size_set_pb
+        call    mn_now
+        call    mn_times_set
+        ; zone map over the reserved run
+        ld      hl, 0
+        ld      (mn_bidx), hl
+mn_cm_zlp:
+        ld      hl, (mn_bidx)
+        ld      de, (mn_need)
+        or      a
+        sbc     hl, de
+        jr      nc, mn_cm_zdone
+        ld      hl, (mn_run)
+        ld      de, (mn_bidx)
+        add     hl, de
+        ex      de, hl
+        ld      hl, (mn_bidx)
+        call    mn_set_zone_at
+        ret     c
+        ld      hl, (mn_bidx)
+        inc     hl
+        ld      (mn_bidx), hl
+        jr      mn_cm_zlp
+mn_cm_zdone:
+        ld      hl, (mn_newino)
+        ld      (mn_curino), hl
+        call    mn_inode_write
+        ret     c
+        ; directory entry: replace or insert
+        call    mn_locate
+        jr      nc, mn_cm_have
+        ld      a, (mn_lerr)
+        or      a
+        jp      nz, mn_bad
+        ld      hl, (mn_newino)
+        call    mn_insert
+        ret     c
+        jr      mn_cm_tail
+mn_cm_have:
+        ld      hl, (mn_fndino)
+        ld      de, (mn_oldino)
+        or      a
+        sbc     hl, de
+        jp      nz, mn_bad
+        ld      hl, (mn_foundidx)
+        ld      de, (mn_newino)
+        call    mn_entry_write
+        ret     c
+mn_cm_tail:
+        ; free the reserved tail
+        ld      hl, (mn_res)
+        ld      de, (mn_need)
+        or      a
+        sbc     hl, de
+        ld      (mn_cnt), hl
+        ld      a, h
+        or      l
+        jr      z, mn_cm_drop
+        ld      hl, (mn_run)
+        ld      de, (mn_need)
+        add     hl, de
+        ld      de, (g_first)
+        or      a
+        sbc     hl, de
+        inc     hl
+        push    hl
+        call    mn_zmap_start
+        pop     hl
+        ld      de, (mn_cnt)
+        ld      a, 2
+        call    mn_bm_range
+        ret     c
+mn_cm_drop:
+        ld      hl, (mn_oldino)
+        ld      a, h
+        or      l
+        ret     z
+        jp      mn_drop_inode
+
+        ENDIF
+        IF      MNX_MODE = 4
+; --- delete ---
+mn_delete:
+        call    mn_open
+        ret     c
+        call    mn_parent
+        ret     c
+        call    mn_wname
+        ret     c
+        call    mn_locate
+        jp      c, mn_bad
+        ld      hl, (mn_fndino)
+        ld      (mn_oldino), hl
+        call    mn_fnd_inode
+        ret     c
+        ld      a, (mn_mode + 1)
+        and     0f0h
+        cp      040h
+        jp      z, mn_bad
+        ld      hl, (mn_foundidx)
+        ld      de, 0
+        call    mn_entry_write
+        ret     c
+        jp      mn_drop_inode
+
+        ENDIF
+        IF      MNX_MODE = 5
+; --- mkdir ---
+mn_mkdir:
+        call    mn_open
+        ret     c
+        call    mn_parent
+        ret     c
+        call    mn_wname
+        ret     c
+        call    mn_locate
+        jr      c, mn_mk_absent
+        jp      mn_bad
+mn_mk_absent:
+        ld      a, (mn_lerr)
+        or      a
+        jp      nz, mn_bad
+        call    mn_space_check
+        ret     c
+        ld      hl, (mn_parino)
+        ld      (mn_parsave), hl
+        call    mn_alloc_zone
+        ret     c
+        ld      (mn_tmp), hl
+        call    mn_zero_zone
+        ret     c
+        call    mn_alloc_inode
+        ret     c
+        ld      (mn_newino), hl
+        ld      a, (FSMPB + PB_ATTR)
+        and     2
+        jr      nz, mn_mk_ro
+        ld      a, 0edh
+        jr      mn_mk_mst
+mn_mk_ro:
+        ld      a, 06dh
+mn_mk_mst:
+        ld      (INOCPY), a
+        ld      a, 041h
+        ld      (INOCPY + 1), a
+        ld      a, 2
+        call    mn_nlinks_set
+        ld      a, (g_entsz)
+        add     a, a
+        ld      c, a
+        call    mn_isv1
+        ld      hl, INOCPY + 4
+        jr      z, mn_mk_size
+        ld      hl, INOCPY + 8
+mn_mk_size:
+        ld      (hl), c
+        ld      hl, (mn_tmp)            ; mn_now clobbers
+        push    hl                      ; mn_tmp
+        call    mn_now
+        call    mn_times_set
+        pop     hl
+        ld      (mn_tmp), hl
+        xor     a
+        call    mn_zone_set
+        ld      hl, (mn_newino)
+        ld      (mn_curino), hl
+        call    mn_inode_write
+        ret     c
+        ; "." and ".." entries in the new zone
+        ld      hl, (mn_tmp)
+        call    mn_zone_rec
+        ld      (mn_bmrec), hl
+        ex      de, hl
+        call    mn_rd_dir
+        ret     c
+        ld      hl, DIRBUF
+        ld      de, (mn_newino)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      a, (g_ver)
+        cp      3
+        jr      nz, mn_mk_dot
+        inc     hl
+        inc     hl
+mn_mk_dot:
+        ld      (hl), '.'
+        ld      a, (g_entsz)
+        ld      e, a
+        ld      d, 0
+        ld      hl, DIRBUF
+        add     hl, de
+        ld      de, (mn_parsave)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      a, (g_ver)
+        cp      3
+        jr      nz, mn_mk_ddot
+        inc     hl
+        inc     hl
+mn_mk_ddot:
+        ld      (hl), '.'
+        inc     hl
+        ld      (hl), '.'
+        ld      de, (mn_bmrec)
+        call    mn_wr_dir
+        ret     c
+        ; insert into the parent, parent nlinks++
+        ld      hl, (mn_parsave)
+        ld      (mn_dirino), hl
+        ld      hl, (mn_newino)
+        call    mn_insert
+        ret     c
+        ld      hl, (mn_parsave)
+        ld      (mn_fndino), hl
+        call    mn_fnd_inode
+        ret     c
+        ld      a, 1
+        call    mn_nlinks_add
+        ret     c
+        call    mn_now
+        call    mn_ctime_set
+        jp      mn_inode_write
+
+        ENDIF
+        IF      MNX_MODE = 4
+; --- rmdir ---
+mn_rmdir:
+        call    mn_open
+        ret     c
+        call    mn_parent
+        ret     c
+        call    mn_wname
+        ret     c
+        call    mn_locate
+        jp      c, mn_bad
+        ld      hl, (mn_fndino)
+        ld      (mn_oldino), hl
+        ld      de, 1
+        or      a
+        sbc     hl, de
+        jp      z, mn_bad
+        call    mn_fnd_inode
+        ret     c
+        ld      a, (mn_mode + 1)
+        and     0f0h
+        cp      040h
+        jp      nz, mn_bad
+        ; empty check: live entries other than . / ..
+        ld      hl, (mn_oldino)
+        ld      (mn_dirino), hl
+        ld      a, 1
+        ld      (mn_clen), a
+        ld      a, '.'
+        ld      (mn_comp), a
+        call    mn_locate
+        jp      c, mn_bad
+        ld      hl, (mn_nentries)
+        ld      (mn_tmp), hl
+        ld      hl, 0
+        ld      (mn_eidx), hl
+mn_rm_lp:
+        ld      hl, (mn_eidx)
+        ld      de, (mn_tmp)
+        or      a
+        sbc     hl, de
+        jr      nc, mn_rm_empty
+        ld      hl, (mn_eidx)
+        call    mn_dir_entry
+        ret     c
+        ld      hl, (mn_fndino)
+        ld      a, h
+        or      l
+        jr      z, mn_rm_nx
+        ld      a, (mn_cand)
+        cp      '.'
+        jp      nz, mn_bad
+        ld      a, (mn_cand + 1)
+        or      a
+        jr      z, mn_rm_nx
+        cp      '.'
+        jp      nz, mn_bad
+        ld      a, (mn_cand + 2)
+        or      a
+        jp      nz, mn_bad
+mn_rm_nx:
+        ld      hl, (mn_eidx)
+        inc     hl
+        ld      (mn_eidx), hl
+        jr      mn_rm_lp
+mn_rm_empty:
+        ; remove from the parent (re-locate: mn_comp
+        ; was clobbered by the empty check)
+        call    mn_parent
+        ret     c
+        call    mn_wname
+        ret     c
+        call    mn_locate
+        jp      c, mn_bad
+        ld      hl, (mn_foundidx)
+        ld      de, 0
+        call    mn_entry_write
+        ret     c
+        ; parent nlinks--
+        ld      hl, (mn_parino)
+        ld      (mn_fndino), hl
+        call    mn_fnd_inode
+        ret     c
+        ld      a, 0ffh
+        call    mn_nlinks_add
+        ret     c
+        call    mn_inode_write
+        ret     c
+        ; free the directory itself (nlinks 2)
+        ld      hl, (mn_oldino)
+        ld      (mn_fndino), hl
+        call    mn_fnd_inode
+        ret     c
+        call    mn_free_tree
+        ret     c
+        jp      mn_free_inode
+
+        ENDIF
+        IF      MNX_MODE = 5
+; --- link ---
+mn_link:
+        call    mn_open
+        ret     c
+        call    mn_parent
+        ret     c
+        call    mn_wname
+        ret     c
+        call    mn_locate
+        jp      c, mn_bad
+        ld      hl, (mn_fndino)
+        ld      (mn_oldino), hl
+        call    mn_fnd_inode
+        ret     c
+        ld      a, (mn_mode + 1)
+        and     0f0h
+        cp      040h
+        jp      z, mn_bad
+        ld      hl, (FSMPB + PB_PTR)
+        call    mn_ptr_comp
+        ret     c
+        call    mn_name_ok
+        ret     c
+        ld      hl, (FSMPB + PB_DIR2)
+        call    mn_parent_hl
+        ret     c
+        call    mn_locate
+        jr      c, mn_lk_absent
+        jp      mn_bad
+mn_lk_absent:
+        ld      a, (mn_lerr)
+        or      a
+        jp      nz, mn_bad
+        ld      hl, (mn_oldino)
+        call    mn_insert
+        ret     c
+        ld      hl, (mn_oldino)
+        ld      (mn_fndino), hl
+        call    mn_fnd_inode
+        ret     c
+        ld      a, 1
+        call    mn_nlinks_add
+        ret     c
+        call    mn_now
+        call    mn_ctime_set
+        jp      mn_inode_write
+
+        ENDIF
+        IF      MNX_MODE = 6
+; --- format (explicit ID 5: minix v2, 30-char
+; names, the host minixfs / mkfs.minix default) ---
+mn_format:
+        ld      a, (FSMPB + PB_STATE + 1)
+        cp      5
+        jp      nz, mn_bad
+        ld      hl, (FSMPB + PB_SIZE + 2)
+        ld      a, h
+        or      l
+        jp      nz, mn_bad
+        ld      hl, (FSMPB + PB_SIZE)
+        ld      a, h
+        or      l
+        jr      z, mn_fm_2d
+        ld      de, 1280
+        or      a
+        sbc     hl, de
+        jr      z, mn_fm_2d
+        ld      hl, (FSMPB + PB_SIZE)
+        ld      de, 2464
+        or      a
+        sbc     hl, de
+        jp      nz, mn_bad
+        ; 2HD: 616 blocks, 208 inodes, itab 13,
+        ; first data zone 17
+        ld      hl, 616
+        ld      (mn_zones2), hl
+        ld      hl, 208
+        ld      (mn_nino2), hl
+        ld      a, 13
+        ld      (mn_itab2), a
+        ld      a, 17
+        jr      mn_fm_go
+mn_fm_2d:
+        ; 2D: 320 blocks, 112 inodes, itab 7,
+        ; first data zone 11
+        ld      hl, 320
+        ld      (mn_zones2), hl
+        ld      hl, 112
+        ld      (mn_nino2), hl
+        ld      a, 7
+        ld      (mn_itab2), a
+        ld      a, 11
+mn_fm_go:
+        ld      (mn_first2), a
+        ; zero blocks 0..firstdata (boot, superblock,
+        ; bitmaps, inode table, root directory zone);
+        ; the TOSD descriptor record lies inside.
+        call    mn_zero_dirbuf
+        ld      hl, 0
+        ld      (mn_rec), hl
+mn_fm_zlp:
+        ld      a, (mn_first2)
+        add     a, a
+        add     a, a
+        add     a, 4
+        ld      e, a
+        ld      d, 0
+        ld      hl, (mn_rec)
+        or      a
+        sbc     hl, de
+        jr      nc, mn_fm_super
+        ld      de, (mn_rec)
+        call    mn_wr_dir
+        ret     c
+        ld      hl, (mn_rec)
+        inc     hl
+        ld      (mn_rec), hl
+        jr      mn_fm_zlp
+mn_fm_super:
+        ; superblock at block 1 (records 4..7)
+        call    mn_zero_dirbuf
+        ld      hl, (mn_nino2)
+        ld      (DIRBUF), hl
+        ld      a, 1
+        ld      (DIRBUF + 4), a         ; imap blocks
+        ld      (DIRBUF + 6), a         ; zmap blocks
+        ld      a, (mn_first2)
+        ld      (DIRBUF + 8), a
+        ld      hl, 0ffffh
+        ld      (DIRBUF + 12), hl
+        ld      hl, 07fffh
+        ld      (DIRBUF + 14), hl       ; max size
+        ld      hl, 02478h
+        ld      (DIRBUF + 16), hl       ; magic v2/30
+        ld      a, 1
+        ld      (DIRBUF + 18), a        ; state clean
+        ld      hl, (mn_zones2)
+        ld      (DIRBUF + 20), hl       ; zones
+        ld      de, 4
+        call    mn_wr_dir
+        ret     c
+        ; inode bitmap at block 2: bit0 + root inode,
+        ; padding bits set
+        ld      hl, (mn_nino2)
+        inc     hl
+        ld      a, 2
+        call    mn_fm_bitmap
+        ret     c
+        ; zone bitmap at block 3: bit0 + root zone,
+        ; padding bits set
+        ld      hl, (mn_zones2)
+        ld      de, (mn_first2)
+        ld      d, 0
+        or      a
+        sbc     hl, de
+        inc     hl
+        inc     hl
+        ld      a, 3
+        call    mn_fm_bitmap
+        ret     c
+        ; root inode (inode table block 4, record 16)
+        call    mn_zero_dirbuf
+        ld      a, 0edh
+        ld      (DIRBUF), a
+        ld      a, 041h
+        ld      (DIRBUF + 1), a
+        ld      a, 2
+        ld      (DIRBUF + 2), a          ; nlinks
+        ld      a, 64
+        ld      (DIRBUF + 8), a          ; size 2*32
+        call    mn_now
+        ld      hl, mn_epoch
+        ld      de, DIRBUF + 12
+        ld      bc, 4
+        ldir
+        ld      hl, DIRBUF + 12
+        ld      de, DIRBUF + 16
+        ld      bc, 8
+        ldir
+        ld      a, (mn_first2)
+        ld      (DIRBUF + 24), a         ; zone[0]
+        ld      de, 16
+        call    mn_wr_dir
+        ret     c
+        ; root directory zone: "." and ".."
+        call    mn_zero_dirbuf
+        ld      a, 1
+        ld      (DIRBUF), a
+        ld      (DIRBUF + 32), a
+        ld      a, '.'
+        ld      (DIRBUF + 2), a
+        ld      (DIRBUF + 34), a
+        ld      (DIRBUF + 35), a
+        ld      a, (mn_first2)
+        add     a, a
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        call    mn_wr_dir
+        ret
+
+; mn_fm_bitmap: a = bitmap block, hl = first
+; padding bit (< 2048 in both shapes).  Bit0 and
+; bit1 are used; padding bits are set.
+mn_fm_bitmap:
+        ld      (mn_rbblk), a
+        xor     a
+        ld      (mn_rbblk + 1), a
+        ld      (mn_bit), hl
+        call    mn_zero_dirbuf
+        ld      a, 3
+        ld      (DIRBUF), a
+        ld      hl, (mn_bit)
+        ld      b, 3
+mn_fmb_sh:
+        srl     h
+        rr      l
+        djnz    mn_fmb_sh
+        ld      de, DIRBUF
+        add     hl, de
+        ld      a, (mn_bit)
+        and     7
+        ld      b, a
+        ld      a, 0ffh
+        inc     b
+mn_fmb_mask:
+        dec     b
+        jr      z, mn_fmb_set
+        add     a, a
+        jr      mn_fmb_mask
+mn_fmb_set:
+        or      (hl)
+        ld      (hl), a
+        inc     hl
+mn_fmb_fill:
+        ld      de, DIRBUF + 256
+        push    hl
+        or      a
+        sbc     hl, de
+        pop     hl
+        jr      nc, mn_fmb_wr0
+        ld      (hl), 0ffh
+        inc     hl
+        jr      mn_fmb_fill
+mn_fmb_wr0:
+        ld      hl, (mn_rbblk)
+        add     hl, hl
+        add     hl, hl
+        ex      de, hl
+        call    mn_wr_dir
+        ret     c
+        ld      hl, DIRBUF
+        ld      b, 0
+        ld      a, 0ffh
+mn_fmb_ff:
+        ld      (hl), a
+        inc     hl
+        djnz    mn_fmb_ff
+        ld      a, 1
+        ld      (mn_rbq), a
+mn_fmb_lp:
+        ld      a, (mn_rbq)
+        cp      4
+        ret     nc
+        ld      hl, (mn_rbblk)
+        add     hl, hl
+        add     hl, hl
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ex      de, hl
+        call    mn_wr_dir
+        ret     c
+        ld      a, (mn_rbq)
+        inc     a
+        ld      (mn_rbq), a
+        jr      mn_fmb_lp
+
+        ENDIF
+        IF      MNX_MODE = 7
+; --- rename ---
+mn_rename:
+        call    mn_open
+        ret     c
+        call    mn_parent
+        ret     c
+        ld      hl, (mn_parino)
+        ld      (mn_parsave), hl
+        call    mn_wname
+        ret     c
+        call    mn_locate
+        jp      c, mn_bad
+        ld      hl, (mn_fndino)
+        ld      (mn_oldino), hl
+        ld      hl, (mn_foundidx)
+        ld      (mn_oldidx), hl
+        call    mn_fnd_inode
+        ret     c
+        ld      a, (mn_mode + 1)
+        and     0f0h
+        ld      (mn_oldtype), a
+        ; new name / parent
+        ld      hl, (FSMPB + PB_PTR)
+        call    mn_ptr_comp
+        ret     c
+        call    mn_name_ok
+        ret     c
+        ld      hl, (FSMPB + PB_DIR2)
+        call    mn_parent_hl
+        ret     c
+        ld      a, (mn_oldtype)
+        cp      040h
+        jr      nz, mn_rn_chk
+        ld      hl, (mn_parino)
+        ld      de, (mn_parsave)
+        or      a
+        sbc     hl, de
+        jp      nz, mn_bad
+mn_rn_chk:
+        call    mn_locate
+        jr      c, mn_rn_absent
+        jp      mn_bad
+mn_rn_absent:
+        ld      a, (mn_lerr)
+        or      a
+        jp      nz, mn_bad
+        ld      hl, (mn_oldino)
+        call    mn_insert
+        ret     c
+        ; remove the old entry
+        ld      hl, (mn_parsave)
+        ld      (mn_dirino), hl
+        call    mn_wname
+        ret     c
+        ld      hl, (mn_oldidx)
+        ld      de, 0
+        jp      mn_entry_write
+
+; --- rebuild: structural check + bitmap repair ---
+; mn_rb_set: hl = bit, (mn_rbbuf) base -> set.
+mn_rb_set:
+        ld      (mn_bit), hl
+        ld      b, 3
+mn_rbs_sh:
+        srl     h
+        rr      l
+        djnz    mn_rbs_sh
+        ld      de, (mn_rbbuf)
+        add     hl, de
+        ld      a, (mn_bit)
+        and     7
+        ld      b, a
+        ld      a, 1
+        inc     b
+mn_rbs_mask:
+        dec     b
+        jr      z, mn_rbs_go
+        add     a, a
+        jr      mn_rbs_mask
+mn_rbs_go:
+        or      (hl)
+        ld      (hl), a
+        ret
+mn_rebuild:
+        call    mn_open
+        ret     c
+        ld      hl, (FSMPB + PB_PTR)
+        ld      (mn_rbwork), hl
+        ; zero the 1024 B work buffer
+        ld      b, 4
+mn_rb_zpg:
+        push    bc
+        ld      b, 0
+        xor     a
+mn_rb_zlp:
+        ld      (hl), a
+        inc     hl
+        djnz    mn_rb_zlp
+        pop     bc
+        djnz    mn_rb_zpg
+        ; zmap image at +0 (128 B), imap image +128
+        ld      hl, (mn_rbwork)
+        ld      (mn_rbbuf), hl
+        ld      hl, 0
+        call    mn_rb_set
+        ld      hl, (mn_rbwork)
+        ld      de, 128
+        add     hl, de
+        ld      (mn_rbbuf), hl
+        ld      hl, 0
+        call    mn_rb_set
+        ld      hl, 1
+        ld      (mn_curino), hl
+mn_rb_iloop:
+        ld      hl, (mn_curino)
+        ld      de, (g_ninodes)
+        or      a
+        sbc     hl, de
+        jr      c, mn_rb_igo
+        jr      z, mn_rb_igo
+        jp      mn_rb_write
+mn_rb_igo:
+        ld      hl, (mn_curino)
+        ld      (mn_fndino), hl
+        call    mn_fnd_inode
+        ret     c
+        ld      a, (mn_mode)
+        ld      hl, mn_mode + 1
+        or      (hl)
+        jp      z, mn_rb_inext
+        ld      a, (mn_mode + 1)
+        and     0f0h
+        cp      080h
+        jr      z, mn_rb_used
+        cp      040h
+        jr      z, mn_rb_used
+        cp      0a0h
+        jr      z, mn_rb_used
+        cp      020h
+        jr      z, mn_rb_used
+        cp      060h
+        jr      z, mn_rb_used
+        cp      010h
+        jr      z, mn_rb_used
+        cp      0c0h
+        jp      nz, mn_bad
+mn_rb_used:
+        ld      hl, (mn_rbwork)
+        ld      de, 128
+        add     hl, de
+        ld      (mn_rbbuf), hl
+        ld      hl, (mn_curino)
+        call    mn_rb_set
+        ld      hl, (mn_rbwork)
+        ld      (mn_rbbuf), hl
+        ld      a, 2
+        ld      (mn_freemode), a
+        call    mn_free_tree
+        ret     c
+        ld      a, (mn_mode + 1)
+        and     0f0h
+        cp      040h
+        jr      nz, mn_rb_inext
+        ; directory: entry inode numbers in range
+        ld      hl, (mn_curino)
+        ld      (mn_dirino), hl
+        ld      a, 1
+        ld      (mn_clen), a
+        ld      a, '.'
+        ld      (mn_comp), a
+        call    mn_locate
+        jp      c, mn_bad
+        ld      hl, (mn_nentries)
+        ld      (mn_tmp), hl
+        ld      hl, 0
+        ld      (mn_eidx), hl
+mn_rb_dlp:
+        ld      hl, (mn_eidx)
+        ld      de, (mn_tmp)
+        or      a
+        sbc     hl, de
+        jr      nc, mn_rb_inext
+        ld      hl, (mn_eidx)
+        call    mn_dir_entry
+        ret     c
+        ld      hl, (mn_fndino)
+        ld      a, h
+        or      l
+        jr      z, mn_rb_dnx
+        ld      de, (g_ninodes)
+        or      a
+        sbc     hl, de
+        jr      c, mn_rb_dnx
+        jr      z, mn_rb_dnx
+        jp      mn_bad
+mn_rb_dnx:
+        ld      hl, (mn_eidx)
+        inc     hl
+        ld      (mn_eidx), hl
+        jr      mn_rb_dlp
+mn_rb_inext:
+        ld      hl, (mn_curino)
+        inc     hl
+        ld      (mn_curino), hl
+        jp      mn_rb_iloop
+mn_rb_write:
+        ; padding bits: imap ninodes+1..imapbits-1,
+        ; zmap zones-first+2..zmapbits-1
+        ld      hl, 4096                ; image bits
+        ld      (mn_bmmax), hl
+        ld      hl, (mn_rbwork)
+        ld      de, 128
+        add     hl, de
+        ld      (mn_rbbuf), hl
+        ld      hl, (g_ninodes)
+        inc     hl
+        ld      (mn_bit), hl
+mn_rb_ipad:
+        ld      hl, (mn_bit)
+        ld      de, (mn_bmmax)
+        or      a
+        sbc     hl, de
+        jr      nc, mn_rb_zpad0
+        call    mn_rb_set
+        ld      hl, (mn_bit)
+        inc     hl
+        ld      (mn_bit), hl
+        jr      mn_rb_ipad
+mn_rb_zpad0:
+        ld      hl, 1024                ; image bits
+        ld      (mn_bmmax), hl
+        ld      hl, (mn_rbwork)
+        ld      (mn_rbbuf), hl
+        ld      hl, (g_zones)
+        ld      de, (g_first)
+        or      a
+        sbc     hl, de
+        inc     hl
+        inc     hl
+        ld      (mn_bit), hl
+mn_rb_zpad:
+        ld      hl, (mn_bit)
+        ld      de, (mn_bmmax)
+        or      a
+        sbc     hl, de
+        jr      nc, mn_rb_flush
+        call    mn_rb_set
+        ld      hl, (mn_bit)
+        inc     hl
+        ld      (mn_bit), hl
+        jr      mn_rb_zpad
+mn_rb_flush:
+        ; write imap blocks, then zmap blocks
+        ld      hl, (mn_rbwork)
+        ld      de, 128
+        add     hl, de
+        ld      (mn_rbsrc), hl
+        ld      hl, 2
+        ld      (mn_rbblk), hl
+        ld      hl, (g_imap)
+        ld      (mn_cnt), hl
+        ld      hl, 512
+        ld      (mn_rbimglen), hl
+        call    mn_rb_wrblocks
+        ret     c
+        ld      hl, (mn_rbwork)
+        ld      (mn_rbsrc), hl
+        ld      hl, 2
+        ld      de, (g_imap)
+        add     hl, de
+        ld      (mn_rbblk), hl
+        ld      hl, (g_zmap)
+        ld      (mn_cnt), hl
+        ld      hl, 128
+        ld      (mn_rbimglen), hl
+        call    mn_rb_wrblocks
+        ret     c
+        ; free 256 B units from the rebuilt zmap
+        ld      hl, 0
+        ld      (mn_freetot), hl
+        ld      hl, 1
+        ld      (mn_bit), hl
+mn_rb_flp:
+        ld      hl, (g_zones)
+        ld      de, (g_first)
+        or      a
+        sbc     hl, de
+        ld      de, (mn_bit)
+        or      a
+        sbc     hl, de
+        jr      c, mn_rb_fdone
+        ld      hl, (mn_bit)
+        ld      b, 3
+mn_rb_fsh:
+        srl     h
+        rr      l
+        djnz    mn_rb_fsh
+        ld      de, (mn_rbwork)
+        add     hl, de
+        ld      a, (mn_bit)
+        and     7
+        ld      b, a
+        ld      a, 1
+        inc     b
+mn_rb_fmask:
+        dec     b
+        jr      z, mn_rb_ftest
+        add     a, a
+        jr      mn_rb_fmask
+mn_rb_ftest:
+        and     (hl)
+        jr      nz, mn_rb_fnx
+        ld      hl, (mn_freetot)
+        inc     hl
+        ld      (mn_freetot), hl
+mn_rb_fnx:
+        ld      hl, (mn_bit)
+        inc     hl
+        ld      (mn_bit), hl
+        jr      mn_rb_flp
+mn_rb_fdone:
+        ld      hl, (mn_freetot)
+        ld      a, (g_logz)
+        add     a, 2
+        ld      b, a
+mn_rb_ush:
+        add     hl, hl
+        djnz    mn_rb_ush
+        ld      (FSMPB + PB_MTIME), hl
+        ld      hl, 0
+        ld      (FSMPB + PB_MTIME + 2), hl
+        or      a
+        ret
+; mn_rb_wrblocks: (mn_rbsrc) image of
+; (mn_rbimglen) bytes -> (mn_rbblk) block,
+; (mn_cnt) blocks; records past the image are
+; padding (all ones).
+mn_rb_wrblocks:
+        xor     a
+        ld      (mn_rbq), a
+        ld      (mn_rboff), a
+        ld      (mn_rboff + 1), a
+mn_rb_wlp:
+        ld      hl, (mn_cnt)
+        ld      a, h
+        or      l
+        ret     z
+        ld      hl, (mn_rboff)
+        ld      de, (mn_rbimglen)
+        or      a
+        sbc     hl, de
+        jr      nc, mn_rb_wff
+        ; copy the image tail, FF-fill the rest
+        ld      hl, DIRBUF
+        ld      b, 0
+        ld      a, 0ffh
+mn_rb_wpre:
+        ld      (hl), a
+        inc     hl
+        djnz    mn_rb_wpre
+        ld      hl, (mn_rbimglen)
+        ld      de, (mn_rboff)
+        or      a
+        sbc     hl, de
+        ld      de, 256
+        or      a
+        sbc     hl, de
+        jr      c, mn_rb_wtail
+        ld      bc, 256
+        jr      mn_rb_wcopy
+mn_rb_wtail:
+        add     hl, de
+        ld      c, l
+        ld      b, h
+mn_rb_wcopy:
+        ld      hl, (mn_rbsrc)
+        ld      de, DIRBUF
+        ldir
+        ld      (mn_rbsrc), hl
+        jr      mn_rb_wwr
+mn_rb_wff:
+        ld      hl, DIRBUF
+        ld      b, 0
+        ld      a, 0ffh
+mn_rb_wfflp:
+        ld      (hl), a
+        inc     hl
+        djnz    mn_rb_wfflp
+mn_rb_wwr:
+        ld      hl, (mn_rbblk)
+        add     hl, hl
+        add     hl, hl
+        ld      a, (mn_rbq)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ex      de, hl
+        call    mn_wr_dir
+        ret     c
+        ld      hl, (mn_rboff)
+        ld      de, 256
+        add     hl, de
+        ld      (mn_rboff), hl
+        ld      a, (mn_rbq)
+        inc     a
+        and     3
+        ld      (mn_rbq), a
+        jr      nz, mn_rb_wlp
+        ld      hl, (mn_rbblk)
+        inc     hl
+        ld      (mn_rbblk), hl
+        ld      hl, (mn_cnt)
+        dec     hl
+        ld      (mn_cnt), hl
+        jp      mn_rb_wlp
+        ENDIF
+        ENDIF
+
 ; --- variables ---
 mn_broken:      db      0
 mn_skipf:       db      0
 g_ver:          db      0
 g_namelen:      db      0
-g_entsz:        db      0
 g_isz:          db      0
+g_entsz:        db      0
 g_logz:         db      0
 g_ninodes:      dw      0
 g_imap:         dw      0
@@ -2257,7 +5043,7 @@ g_totalrec:     dw      0
 mn_curino:      dw      0
 mn_dirino:      dw      0
 mn_fndino:      dw      0
-mn_parent:      dw      0
+mn_parino:      dw      0
 mn_mode:        dw      0
 mn_size:        ds      4
 mn_epoch:       ds      4
@@ -2267,13 +5053,16 @@ mn_off3:        db      0
 mn_clen:        db      0
 mn_candlen:     db      0
 mn_fold:        db      0
+        IF      MNX_MODE < 2
 mn_attrv:       db      0
 mn_start:       dw      0
+        ENDIF
 mn_bidx:        dw      0
 mn_idx:         dw      0
 mn_ppb:         dw      0
 mn_inner:       dw      0
 mn_outer:       dw      0
+        IF      MNX_MODE < 2
 mn_days:        dw      0
 mn_year:        dw      0
 mn_ylen:        dw      0
@@ -2289,8 +5078,8 @@ mn_divsor:      ds      3
 mn_divq:        ds      4
 mn_divr:        ds      3
 mn_divn:        db      0
-        IF      NOT DEFINED MNX_UTL
-mn_src:         dw      0
+        ENDIF
+        IF      MNX_MODE = 0
 mn_inter:       db      0
 mn_fflag:       db      0
 mn_ldepth:      db      0
@@ -2309,7 +5098,7 @@ mn_tgt          equ     mn_pbuf2       ; symlink target
                                         ; shares the splice
                                         ; buffer (see walk)
         ENDIF
-        IF      DEFINED MNX_UTL
+        IF      MNX_MODE = 1
 mn_skip:        dw      0
 mn_startidx:    dw      0
 mn_cap:         dw      0
@@ -2324,8 +5113,17 @@ mn_bcnt:        db      0
 mn_bval:        db      0
 mn_bitcnt:        db      0
         ENDIF
+        IF      MNX_MODE = 0
+mn_src:         dw      0
+        ENDIF
+mn_tmp:         dw      0
+        IF      MNX_MODE > 1
+mn_comp:        ds      16
+mn_cand:        ds      32
+        ELSE
 mn_comp:        ds      60
 mn_cand:        ds      60
+        ENDIF
 ; Tail cells live in the FSMSCR hole past SYNENT
 ; (+96..+140), not in the module body: the body may
 ; end near the seat top (0DF80h) and the call stack
@@ -2334,3 +5132,95 @@ mn_cand:        ds      60
 mn_rec          equ     FSMSCR + 96
 mn_ptr          equ     FSMSCR + 98
 mn_rem          equ     FSMSCR + 100
+
+        IF      MNX_MODE > 1
+mn_bmstart:     dw      0
+mn_bmmax:       dw      0
+mn_bmrec:       dw      0
+mn_bmoff:       db      0
+mn_bmmask:      db      0
+mn_bmop:        db      0
+mn_bit:         dw      0
+mn_cnt:         dw      0
+        IF      MNX_MODE = 3 OR MNX_MODE = 5 OR MNX_MODE = 6
+mn_rtbuf:       ds      8
+mn_days2:       dw      0
+mn_shift:       db      0
+        ENDIF
+        IF      MNX_MODE = 2 OR MNX_MODE = 3 OR MNX_MODE = 5 OR MNX_MODE = 6
+mn_tmp4:        ds      4
+        ENDIF
+        IF      MNX_MODE = 3 OR MNX_MODE = 4 OR MNX_MODE = 7
+mn_slot:        db      0
+        ENDIF
+mn_indzone:     dw      0
+mn_indzone2:    dw      0
+mn_innerzone:   dw      0
+        IF      MNX_MODE = 3 OR MNX_MODE = 4 OR MNX_MODE = 7
+mn_eidx2:       dw      0
+        ENDIF
+mn_zone2:       dw      0
+        IF      MNX_MODE = 7
+mn_freemode:    db      0
+        ENDIF
+        IF      MNX_MODE = 7
+mn_rbbuf:       dw      0
+        ENDIF
+        IF      MNX_MODE = 5 OR MNX_MODE = 7
+mn_parsave:     dw      0
+        ENDIF
+mn_lerr:        db      0
+mn_foundidx:    dw      0
+mn_freeslot:    dw      0
+mn_nentries:    dw      0
+mn_appendok:    db      0
+mn_entval:      dw      0
+        IF      MNX_MODE = 2 OR MNX_MODE = 3
+mn_need:        dw      0
+mn_remflag:     db      0
+        ENDIF
+        IF      MNX_MODE = 2
+mn_indneed:     dw      0
+        ENDIF
+        IF      MNX_MODE = 2 OR MNX_MODE = 7
+mn_freetot:     dw      0
+        ENDIF
+        IF      MNX_MODE = 2
+mn_beststart:   dw      0
+mn_bestlen:     dw      0
+mn_runstart:    dw      0
+mn_curstart:    dw      0
+mn_curlen:      dw      0
+        ENDIF
+        IF      MNX_MODE = 2 OR MNX_MODE = 3
+mn_run:         dw      0
+mn_res:         dw      0
+        ENDIF
+mn_oldino:      dw      0
+        IF      MNX_MODE = 3 OR MNX_MODE = 5
+mn_newino:      dw      0
+        ENDIF
+        IF      MNX_MODE = 2
+mn_oldmode:     dw      0
+mn_olduid:      dw      0
+mn_oldgid:      dw      0
+        ENDIF
+        IF      MNX_MODE = 7
+mn_oldidx:      dw      0
+mn_oldtype:     db      0
+        ENDIF
+        IF      MNX_MODE = 6
+mn_zones2:      dw      0
+mn_nino2:       dw      0
+mn_itab2:       db      0
+mn_first2:      db      0
+        ENDIF
+        IF      MNX_MODE = 6 OR MNX_MODE = 7
+mn_rbwork:      dw      0
+mn_rbsrc:       dw      0
+mn_rbblk:       dw      0
+mn_rbq:         db      0
+mn_rboff:       dw      0
+mn_rbimglen:    dw      0
+        ENDIF
+        ENDIF

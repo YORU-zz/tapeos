@@ -9,16 +9,35 @@
 ft_bad:
         scf
         ret
+ft_entry_ptr:
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, DIRBUF
+        add     hl, de
+        ret
 
 ; --- physical layer: de = record, hl = buffer (FD) ---
 ft_rd:
+        ld      a, (FSMPB + PB_DRV)
+        ld      b, a
         jp      C_DREAD
 ft_wr:
+        ld      a, (FSMPB + PB_DRV)
+        ld      b, a
         jp      C_DWRITE
 ft_rd_dir:
+        ld      a, (FSMPB + PB_DRV)
+        ld      b, a
         ld      hl, DIRBUF
         jp      C_DREAD
 ft_wr_dir:
+        ld      a, (FSMPB + PB_DRV)
+        ld      b, a
         ld      hl, DIRBUF
         jp      C_DWRITE
 ; ft_flush: FD flush assist (fmtprog flush0): the FAT
@@ -33,6 +52,8 @@ ft_flush:
         ld      (ft_fatsec + 1), a
         ld      de, 1000
         ld      hl, IDXBUF
+        ld      a, (FSMPB + PB_DRV)
+        ld      b, a
         call    C_DREAD
         or      a
         ret
@@ -669,15 +690,7 @@ it_load_clus:
 it_entry:
         ld      a, (it_slot)
         dec     a
-        add     a, a
-        add     a, a
-        add     a, a
-        add     a, a
-        add     a, a
-        ld      e, a
-        ld      d, 0
-        ld      hl, DIRBUF
-        add     hl, de
+        call    ft_entry_ptr
         ret
 it_next:
         ld      a, (it_slot)
@@ -686,15 +699,7 @@ it_next:
         inc     a
         ld      (it_slot), a
         dec     a
-        add     a, a
-        add     a, a
-        add     a, a
-        add     a, a
-        add     a, a
-        ld      e, a
-        ld      d, 0
-        ld      hl, DIRBUF
-        add     hl, de
+        call    ft_entry_ptr
         or      a
         ret
 it_nx_sec:
@@ -1480,15 +1485,7 @@ ft_delete:
         call    ft_rd_dir
         ret     c
         ld      a, (f_slot)
-        add     a, a
-        add     a, a
-        add     a, a
-        add     a, a
-        add     a, a
-        ld      e, a
-        ld      d, 0
-        ld      hl, DIRBUF
-        add     hl, de
+        call    ft_entry_ptr
         ld      (hl), 0e5h
         ld      de, (f_rec)
         call    ft_wr_dir
@@ -1673,15 +1670,7 @@ ft_rm_empty:
         call    ft_rd_dir
         ret     c
         ld      a, (f_slot)
-        add     a, a
-        add     a, a
-        add     a, a
-        add     a, a
-        add     a, a
-        ld      e, a
-        ld      d, 0
-        ld      hl, DIRBUF
-        add     hl, de
+        call    ft_entry_ptr
         ld      (hl), 0e5h
         ld      de, (f_rec)
         call    ft_wr_dir
@@ -1748,15 +1737,7 @@ ft_rn_go:
         call    ft_rd_dir
         ret     c
         ld      a, (ft_oldslot)
-        add     a, a
-        add     a, a
-        add     a, a
-        add     a, a
-        add     a, a
-        ld      e, a
-        ld      d, 0
-        ld      hl, DIRBUF
-        add     hl, de
+        call    ft_entry_ptr
         ex      de, hl
         ld      hl, MNAME
         ld      bc, 11
@@ -1787,15 +1768,7 @@ ft_rn_move:
         call    ft_rd_dir
         ret     c
         ld      a, (ft_oldslot)
-        add     a, a
-        add     a, a
-        add     a, a
-        add     a, a
-        add     a, a
-        ld      e, a
-        ld      d, 0
-        ld      hl, DIRBUF
-        add     hl, de
+        call    ft_entry_ptr
         ld      (hl), 0e5h
         ld      de, (ft_oldrec)
         call    ft_wr_dir

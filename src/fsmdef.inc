@@ -7,12 +7,22 @@
 FSM_ABI         equ     1               ; module header ABI
 FSM_CAP_HIER    equ     001h            ; hierarchy directories
 FSM_CAP_FMT     equ     002h            ; utility overlay row
-                                        ; (format/enum/rename/
-                                        ; rebuild entries)
+                                        ; (enum; format/rename/
+                                        ; rebuild fallback)
 FSM_CAP_FOREIGN equ     004h            ; probe w/o TOSD desc
 FSM_CAP_COMPAT  equ     008h            ; compat entries 10-12
 FSM_CAP_LINK    equ     010h            ; hard links
 FSM_CAP_MTIME   equ     020h            ; mtime stamps
+; Overlay-row caps are a dispatch-class encoding
+; (the veneer's fsm_clstab), not capability bits:
+FSM_CAP_WRT     equ     040h            ; alloc overlay row
+                                        ; (also the single
+                                        ; write-row fallback
+                                        ; for every write
+                                        ; class)
+FSM_CAP_CMT     equ     050h            ; commit overlay row
+FSM_CAP_DEL     equ     044h            ; delete/rmdir row
+FSM_CAP_MKL     equ     041h            ; mkdir/link row
 ; Module entry indices (JP table at seat + 8).
 FSM_E_PROBE     equ     0
 FSM_E_FIND      equ     1
@@ -65,3 +75,5 @@ FSM_T_FWSTART   equ     34
 FSM_T_FROVR     equ     36
 FSM_T_FRSTART   equ     38
 FSM_T_SIZE      equ     40
+FSM_CAP_FMTO    equ     080h            ; format overlay row
+FSM_CAP_RBO     equ     082h            ; rename/rebuild row

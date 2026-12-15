@@ -1274,6 +1274,9 @@ fsm_probe:
         ret
 fsm_pr_go:
         pop     af
+        ld      (fsm_gate), a   ; gate via cell: the
+                                ; trampoline's stack
+                                ; switch clobbers A
         ld      c, FSM_V_PROBE
         jr      fsm_tramp
 fsm_compat_find_entry:
@@ -1288,10 +1291,16 @@ fsm_compat_fw:
 fsm_compat_commit:
         ld      c, FSM_V_CPCOMMIT
         jr      fsm_tramp
-; fsm_ensure_default: boot-time preload of the default
-; format's main module (frontload.inc).
+; fsm_ensure_default: boot-time preload of the
+; default format's main module (frontload.inc).
+; Foreign formats are stashed on demand through
+; the stash-only FORMAT form (PB+44 explicit ID,
+; PB+45 <> 0; fsmven fsm_stash_rows), not at boot:
+; loading every module at boot costs ~5,000 frames
+; to the prompt in the emulator.
 fsm_ensure_default:
         ld      c, FSM_V_DEFAULT
+        ; fall through
 ; fsm_tramp: ensure the FSMVEN overlay resident, then
 ; jump to its entry with HL = core table, C = veneer
 ; entry index, A/B as the caller set them.
@@ -1305,12 +1314,63 @@ fsm_tramp:
         pop     af
         pop     bc
         ld      hl, fsm_core_tbl
-        jp      FSMVEN_SEAT + 8
+        push    hl
+        ld      a, (fsm_stackflag)
+        or      a
+        pop     hl
+        jp      nz, FSMVEN_SEAT + 8     ; nested: already
+                                        ; on scratch stack
+        ; Module loads / seat copies end at 0df80h,
+        ; inside the caller stack (0e000h down): run
+        ; the veneer (and the module it jumps to) on
+        ; a scratch stack at the top of memory
+        ; (0fff0h down, past the veneer seat) so
+        ; deep call chains survive and a compat load
+        ; into low memory cannot overwrite the stack
+        ; or the saved caller-stack top (0fe00h).
+        ld      a, 1
+        ld      (fsm_stackflag), a
+        ld      (fsm_save_sp), sp
+        push    bc
+        push    af
+        push    hl
+        ld      hl, 0df80h               ; caller stack top
+        ld      de, 0fe00h               ; above the module
+        ld      bc, 128                 ; seat: seat copies
+                                        ; overwrite it
+        ldir
+        pop     hl
+        pop     af
+        pop     bc
+        ld      sp, 0fff0h
+        call    FSMVEN_SEAT + 8
+        push    af                      ; veneer/module return
+        push    hl                      ; values (compat find
+        push    de                      ; hl, alloc hl/de)
+        push    bc                      ; survive the stack
+        ld      hl, 0fe00h              ; restore copy below
+        ld      de, 0df80h
+        ld      bc, 128
+        ldir
+        pop     bc
+        pop     de
+        pop     hl
+        pop     af
+        ld      sp, (fsm_save_sp)
+        push    af
+        xor     a
+        ld      (fsm_stackflag), a
+        pop     af
+        ret
 fsm_tr_fail:
         pop     af
         pop     bc
         scf
         ret
+fsm_stackflag:
+        db      0
+fsm_save_sp:
+        dw      0
 fsm_ensure_veneer:
         ld      hl, fsmven_name
         ld      de, FSMVEN_SEAT
@@ -1354,6 +1414,10 @@ fsm_ensure_cells:
         ld      hl, (fsm_ld_name)
         ld      de, NAMEBUF
         call    fsm_copy10
+        ld      hl, (fr_ovr)            ; module load must
+        ld      (fsm_save_ovr), hl      ; not consume the
+        ld      hl, 0                   ; caller's load
+        ld      (fr_ovr), hl            ; override
         ld      a, 1
         ld      (fsm_loading), a         ; no compat diversion
         call    fsm_try_load
@@ -1372,6 +1436,8 @@ fsm_ld_out:
         or      a
 fsm_ld_restore:
         push    af
+        ld      hl, (fsm_save_ovr)
+        ld      (fr_ovr), hl
         ld      hl, fsm_save_name
         ld      de, NAMEBUF
         call    fsm_copy10
@@ -1389,8 +1455,16 @@ fsm_copy10:
 ; fsm_try_load: one load attempt from (cur_drv), with the
 ; entry size/load-address pre-check.
 fsm_try_load:
-        call    fs_begin
-        ret     c
+        call    fs_begin                ; probe is skipped
+        ret     c                       ; while fsm_loading,
+                                        ; so this stands on
+                                        ; the resident layer
+                                        ; and restores the
+                                        ; old directory view
+                                        ; (fs_nblk) that a
+                                        ; module claim set
+                                        ; to 1: find_entry
+                                        ; below needs it
         call    find_entry
         ret     c
         ld      de, 12
@@ -1425,6 +1499,8 @@ fsm_magic_ok:
 
 fsm_loading     equ     FSMPB + 63      ; 1 while loading a module
 fsm_save_drv    equ     FSMPB + 62
+fsm_save_ovr:
+        dw      0
 fsm_ld_name     equ     FSMSCR + 16     ; loader cells in the scan
 fsm_ld_seat     equ     FSMSCR + 18     ; scratch (destroyed by any
 fsm_ld_magic    equ     FSMSCR + 20     ; module call, like RHIOBUF)

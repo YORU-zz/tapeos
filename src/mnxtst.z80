@@ -1,34 +1,40 @@
 ; mnxtst.z80 - MNXTST: minix-fs foreign-format module
-; check (spec 3.7.3 format ID 5 / 3.8), read-only
-; first stage.  TOSD program, load 0x4000 (X1).
+; check (spec 3.7.3 format ID 5 / 3.8).  TOSD
+; program, load 0x4000 (X1).
 ;
 ; DESTRUCTIVE: constructs a minix v2 (name 30) volume
-; directly on the FD with raw record writes (the
-; module itself cannot write: FORMAT and every write
-; entry are the defined failure this stage), so run
+; directly on the FD with raw record writes, so run
 ; only on a scratch copy of shell.d88 / fd.d88.
 ; Exercises the foreign-gate claim, FIND (size/mtime/
 ; attr), PATH (subdirectory, absolute and relative
 ; symlink follow, 19-character name), ENUM (root and
 ; subdirectory, free space), the compat entries
 ; (10-character truncated fallback, zone-following
-; load across the single-indirect boundary) and the
-; defined failures (ALLOC/DELETE/MKDIR/FORMAT ID 5/
-; RENAME/REBUILD) with the volume unchanged after.
-; Then it waits for a key: the harness swaps in a
-; host-created minix disk (tools/minixfs) and presses
-; a key, and the same resident module must claim and
-; read that volume (HOST.TXT, 5,000 B pattern, and
-; SUB/DEEP.TXT).  Evidence at 0xE680: "MNXM",
-; version, fail count, group flags +6 construct/
-; claim, +7 find/path/enum, +8 compat/defined
-; failures, +9 host-disk read after the swap.  The
-; constructed disk is left as a minix volume so the
-; host tool (tools/minixfs) and fsck.minix can verify
-; it.  Before constructing, a FORMAT dispatch with
-; explicit ID 5 loads and EMM-stashes MNXUTL from the
-; module disk (the foreign volume carries no module
-; files; ENUM restores the utility from the stash).
+; load across the single-indirect boundary), and the
+; write side through the entry-class overlays
+; (pre-stashed in EMM by the stash-only FORMAT
+; call at entry; the foreign volume carries
+; no module files): ALLOC/COMMIT new file and
+; copy-on-write overwrite of a hard-linked file
+; (the other name keeps the old content), MKDIR,
+; file in a subdirectory, LINK, RENAME, DELETE,
+; RMDIR (non-empty refused), compat write (veneer
+; alloc+stream+commit), an abandoned ALLOC reclaimed
+; by REBUILD.  FORMAT (explicit ID 5) then creates
+; a fresh v2 volume on the same disk, claimed and
+; written with one file (left for host verification).
+; Then it waits for a key: the harness
+; swaps in a host-created minix disk (tools/minixfs)
+; and presses a key, and the same resident module
+; must claim, read (HOST.TXT, 5,000 B pattern, and
+; SUB/DEEP.TXT) and write that volume (mkdir/alloc/
+; commit/delete/rmdir/rebuild, leaving it clean).
+; Evidence at 0xE680: "MNXM", version, fail count,
+; group flags +6 construct/claim, +7 find/path/enum,
+; +8 compat, +9 write, +10 host disk after the swap,
+; +11 format.
+; Both disks are left as minix volumes so the host
+; tool (tools/minixfs) and fsck.minix can verify.
 
 FRONT_SEPARATE  equ     1
         include "src/machine_x1.inc"
@@ -50,9 +56,23 @@ start:
         ld      de, STATUS
         ld      bc, 4
         ldir
-        ld      a, 1
+        ld      a, 2
         ld      (STATUS + 4), a
-        call    t_stash
+        ; Pre-stash MNXMOD + all minix overlays in EMM
+        ; while the module disk is still inserted
+        ; (stash-only FORMAT, PB+44 = 5, PB+45 = 1):
+        ; the constructed/foreign volume carries no
+        ; module files to load them from later.
+        call    pb_clear
+        ld      a, 5
+        ld      (F2PB + 44), a
+        ld      a, 1
+        ld      (F2PB + 45), a
+        rst     008h
+        db      SYS_FS2_FORMAT
+        jr      nc, stash_ok
+        call    fail
+stash_ok:
         call    t_construct
         jr      c, g1
         ld      a, 1
@@ -68,15 +88,25 @@ g2:
         ld      a, 1
         ld      (STATUS + 8), a
 g3:
+        call    t_write
+        jr      c, g4
+        ld      a, 1
+        ld      (STATUS + 9), a
+g4:
+        call    t_format
+        jr      c, g6
+        ld      a, 1
+        ld      (STATUS + 11), a
+g6:
         ld      hl, msg_swap
         rst     008h
         db      I_PRTMSG
         call    C_KEYIN                 ; wait for swap
         call    t_host
-        jr      c, g4
+        jr      c, g5
         ld      a, 1
-        ld      (STATUS + 9), a
-g4:
+        ld      (STATUS + 10), a
+g5:
         ld      a, (STATUS + 5)
         or      a
         jr      nz, t_bad
@@ -114,21 +144,11 @@ pb_name:
         ldir
         ret
 
-; t_stash: FORMAT with explicit ID 5 must be the
-; defined failure, and loads/stashes MNXUTL.
-t_stash:
-        call    pb_clear
-        ld      a, 5
-        ld      (F2PB + 44), a
-        rst     008h
-        db      SYS_FS2_FORMAT
-        jp      nc, fail
-        or      a
-        ret
-
 ; --- volume construction (raw record writes) ---
 ; wr: de = record, BUF = data.
 wr:
+        ld      a, (cur_drv)
+        ld      b, a
         ld      hl, BUF
         call    C_DWRITE
         jp      c, fail
@@ -610,43 +630,278 @@ tc_pat:
         ld      a, (LOADBUF + 19999)     ; record 78
         cp      78
         jp      nz, fail
-        ; defined failures: ALLOC / DELETE / MKDIR /
-        ; RENAME / REBUILD
-        ld      hl, nm_new
-        call    pb_name
-        ld      hl, 100
-        ld      (F2PB + 26), hl
-        rst     008h
-        db      SYS_FS2_ALLOC
-        jp      nc, fail
-        ld      hl, nm_readme
-        call    pb_name
-        rst     008h
-        db      SYS_FS2_DELETE
-        jp      nc, fail
-        ld      hl, nm_new
-        call    pb_name
-        rst     008h
-        db      SYS_FS2_MKDIR
-        jp      nc, fail
-        ld      hl, nm_readme
-        call    pb_name
-        ld      hl, nm_new
-        ld      (F2PB + 36), hl
-        rst     008h
-        db      SYS_FS2_RENAME
-        jp      nc, fail
-        call    pb_clear
-        ld      hl, LOADBUF
-        ld      (F2PB + 36), hl
-        rst     008h
-        db      SYS_FS2_REBUILD
-        jp      nc, fail
         ; volume unchanged: README.TXT still there
         ld      hl, nm_readme
         call    find_pb
         ret     c
         ld      de, 5000
+        jp      chk_size
+
+
+; --- write side (entry-class overlays) ---
+; alloc_pb: hl = name, de = dir handle, bc = size.
+; PB start = first record on return.
+alloc_pb:
+        push    bc
+        push    de
+        call    pb_name
+        pop     de
+        ld      (F2PB + 18), de
+        pop     bc
+        ld      (F2PB + 26), bc
+        rst     008h
+        db      SYS_FS2_ALLOC
+        jp      c, fail
+        or      a
+        ret
+; commit_pb: hl = actual size (PB state intact).
+commit_pb:
+        ld      (F2PB + 26), hl
+        ld      hl, 0
+        ld      (F2PB + 28), hl
+        rst     008h
+        db      SYS_FS2_COMMIT
+        jp      c, fail
+        or      a
+        ret
+; stream_pat: b = records from PB start, incrementing
+; byte pattern in BUF continuing across records.
+stream_pat:
+        ld      de, (F2PB + 22)
+        xor     a
+        ld      (t_pat), a
+        jp      wr_pat
+; absent_pb: hl = name, de = dir; FIND must fail.
+absent_pb:
+        push    de
+        call    pb_name
+        pop     de
+        ld      (F2PB + 18), de
+        rst     008h
+        db      SYS_FS2_FIND
+        jp      nc, fail
+        or      a
+        ret
+
+t_write:
+        ; ALLOC/COMMIT a new 5,000 B file
+        ld      hl, nm_new
+        ld      de, 0
+        ld      bc, 5000
+        call    alloc_pb
+        ret     c
+        ld      b, 20
+        call    stream_pat
+        ret     c
+        ld      hl, 5000
+        call    commit_pb
+        ret     c
+        ld      hl, nm_new
+        call    find_pb
+        ret     c
+        ld      de, 5000
+        call    chk_size
+        ret     c
+        ; copy-on-write overwrite of hard-linked
+        ; README.TXT: LINK.TXT keeps the old content
+        ld      hl, nm_readme
+        ld      de, 0
+        ld      bc, 100
+        call    alloc_pb
+        ret     c
+        ld      hl, BUF
+        ld      de, BUF + 1
+        ld      bc, 255
+        ld      (hl), 05ah
+        ldir
+        ld      de, (F2PB + 22)
+        call    wr
+        ret     c
+        ld      hl, 100
+        call    commit_pb
+        ret     c
+        ld      hl, nm_readme
+        call    find_pb
+        ret     c
+        ld      de, 100
+        call    chk_size
+        ret     c
+        ld      hl, nm_link
+        call    find_pb
+        ret     c
+        ld      de, 5000
+        call    chk_size
+        ret     c
+        ; MKDIR SUB, file inside it
+        ld      hl, nm_sub
+        call    pb_name
+        rst     008h
+        db      SYS_FS2_MKDIR
+        jp      c, fail
+        ld      hl, path_sub
+        call    path_pb
+        ret     c
+        ld      hl, (F2PB + 22)
+        ld      (t_handle), hl
+        ld      hl, nm_deep
+        ld      de, (t_handle)
+        ld      bc, 123
+        call    alloc_pb
+        ret     c
+        ld      b, 1
+        call    stream_pat
+        ret     c
+        ld      hl, 123
+        call    commit_pb
+        ret     c
+        ld      hl, path_subdeep
+        call    path_pb
+        ret     c
+        ld      de, 123
+        call    chk_size
+        ret     c
+        ; LINK NEW.TXT -> NEWLINK.TXT, RENAME it,
+        ; DELETE it; NEW.TXT survives
+        ld      hl, nm_new
+        call    pb_name
+        ld      hl, nm_newlink
+        ld      (F2PB + 36), hl
+        rst     008h
+        db      SYS_FS2_LINK
+        jp      c, fail
+        ld      hl, nm_newlink
+        call    find_pb
+        ret     c
+        ld      de, 5000
+        call    chk_size
+        ret     c
+        ld      hl, nm_newlink
+        call    pb_name
+        ld      hl, nm_renamed
+        ld      (F2PB + 36), hl
+        rst     008h
+        db      SYS_FS2_RENAME
+        jp      c, fail
+        ld      hl, nm_newlink
+        ld      de, 0
+        call    absent_pb
+        ret     c
+        ld      hl, nm_renamed
+        call    pb_name
+        rst     008h
+        db      SYS_FS2_DELETE
+        jp      c, fail
+        ld      hl, nm_new
+        call    find_pb
+        ret     c
+        ld      de, 5000
+        call    chk_size
+        ret     c
+        ; RMDIR non-empty refused; delete DEEP, rmdir
+        ld      hl, nm_sub
+        call    pb_name
+        rst     008h
+        db      SYS_FS2_RMDIR
+        jp      nc, fail
+        ld      hl, nm_deep
+        call    pb_name
+        ld      hl, (t_handle)
+        ld      (F2PB + 18), hl
+        rst     008h
+        db      SYS_FS2_DELETE
+        jp      c, fail
+        ld      hl, nm_sub
+        call    pb_name
+        rst     008h
+        db      SYS_FS2_RMDIR
+        jp      c, fail
+        ; compat write COMPAT.TXT (16 B) through the
+        ; veneer alloc+stream+commit synthesis
+        ld      hl, nm_compat10
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        ld      hl, pattern16
+        ld      (fw_addr), hl
+        ld      hl, 16
+        ld      (fw_len), hl
+        ld      hl, 1
+        ld      (fw_sec), hl
+        ld      hl, LOADBUF
+        ld      (fw_load), hl
+        rst     008h
+        db      SYS_FS_WRITE
+        jp      c, fail
+        rst     008h
+        db      SYS_FS_BEGIN
+        jp      c, fail
+        ld      hl, nm_compat
+        call    find_pb
+        ret     c
+        ld      de, 16
+        call    chk_size
+        ret     c
+        ; abandoned ALLOC reclaimed by REBUILD
+        ld      hl, nm_gone
+        ld      de, 0
+        ld      bc, 2048
+        call    alloc_pb
+        ret     c
+        call    pb_clear
+        ld      hl, LOADBUF
+        ld      (F2PB + 36), hl
+        rst     008h
+        db      SYS_FS2_REBUILD
+        jp      c, fail
+        ld      hl, (F2PB + 32)         ; free units > 0
+        ld      a, h
+        or      l
+        jp      z, fail
+        ld      hl, nm_gone
+        ld      de, 0
+        jp      absent_pb
+
+
+; --- format: explicit ID 5 creates a fresh volume ---
+t_format:
+        call    pb_clear
+        ld      a, 5
+        ld      (F2PB + 44), a
+        rst     008h
+        db      SYS_FS2_FORMAT
+        jp      c, fail
+        xor     a
+        ld      (cur_drv), a
+        rst     008h
+        db      SYS_FS_BEGIN
+        jp      c, fail
+        call    pb_clear
+        ld      hl, 8
+        ld      (F2PB + 26), hl
+        ld      hl, LOADBUF
+        ld      (F2PB + 36), hl
+        rst     008h
+        db      SYS_FS2_ENUM
+        jp      c, fail
+        ld      hl, (F2PB + 26)
+        ld      a, h
+        or      l
+        jp      nz, fail                ; empty volume
+        ld      hl, nm_fmt
+        ld      de, 0
+        ld      bc, 3000
+        call    alloc_pb
+        ret     c
+        ld      b, 12
+        call    stream_pat
+        ret     c
+        ld      hl, 3000
+        call    commit_pb
+        ret     c
+        ld      hl, nm_fmt
+        call    find_pb
+        ret     c
+        ld      de, 3000
         jp      chk_size
 
 ; --- host-created disk after the swap ---
@@ -681,6 +936,47 @@ t_host:
         ld      a, (LOADBUF + 4999)
         cp      087h            ; 4999 & 0ffh
         jp      nz, fail
+        ; write the host volume: mkdir/alloc/commit/
+        ; delete/rmdir/rebuild, leaving it clean
+        ld      hl, nm_hdir
+        call    pb_name
+        rst     008h
+        db      SYS_FS2_MKDIR
+        jp      c, fail
+        ld      hl, path_hdir
+        call    path_pb
+        ret     c
+        ld      hl, (F2PB + 22)
+        ld      (t_handle), hl
+        ld      hl, nm_hfile
+        ld      de, (t_handle)
+        ld      bc, 300
+        call    alloc_pb
+        ret     c
+        ld      b, 2
+        call    stream_pat
+        ret     c
+        ld      hl, 300
+        call    commit_pb
+        ret     c
+        ld      hl, nm_hfile
+        call    pb_name
+        ld      hl, (t_handle)
+        ld      (F2PB + 18), hl
+        rst     008h
+        db      SYS_FS2_DELETE
+        jp      c, fail
+        ld      hl, nm_hdir
+        call    pb_name
+        rst     008h
+        db      SYS_FS2_RMDIR
+        jp      c, fail
+        call    pb_clear
+        ld      hl, LOADBUF
+        ld      (F2PB + 36), hl
+        rst     008h
+        db      SYS_FS2_REBUILD
+        jp      c, fail
         or      a
         ret
 
@@ -693,6 +989,17 @@ nm_link:        db      "LINK.TXT        "
 nm_tool:        db      "TOOL.BIN        "
 nm_host:        db      "HOST.TXT        "
 nm_new:         db      "NEW.TXT         "
+nm_sub:         db      "SUB             "
+nm_deep:        db      "DEEP.TXT        "
+nm_newlink:     db      "NEWLINK.TXT     "
+nm_renamed:     db      "RENAMED.TXT     "
+nm_compat:      db      "COMPAT.TXT      "
+nm_gone:        db      "GONE.TXT        "
+nm_hdir:        db      "HDIR            "
+nm_hfile:       db      "HFILE.TXT       "
+nm_fmt:         db      "FMT.TXT         "
+nm_compat10:    db      "COMPAT.TXT"
+pattern16:      db      "0123456789ABCDEF"
 nm_long10:      db      "LONGFILENA"
 nm_readme10:    db      "README.TXT"
 nm_sym10:       db      "SYMLINK   "
@@ -702,6 +1009,9 @@ path_sym:       db      "FD0:/SYMLINK", 0
 path_relink:    db      "FD0:/BIN/RELINK", 0
 path_long:      db      "FD0:/LONGFILENAME123.TXT", 0
 path_deep:      db      "FD0:/SUB/DEEP.TXT", 0
+path_sub:       db      "FD0:/SUB", 0
+path_subdeep:   db      "FD0:/SUB/DEEP.TXT", 0
+path_hdir:      db      "FD0:/HDIR", 0
 tgt_relink:     db      "../README.TXT"
 tgt_sym:        db      "BIN/TOOL.BIN"
 t_pat:          db      0

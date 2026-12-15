@@ -213,13 +213,15 @@ lost group・記録サイズに対する容量を検査します。
 
 ### minixfs
 
-minix-fs 形式（interface-spec §3.8、MNXMOD／MNXUTL と
-同じ形状）のホスト側ツールです。v1（名前 14／30）／
-v2（名前 14／30）／v3（名前 60、blocksize 1024 のみ）に
-対応し、媒体は D88 2D（320 ブロック）／D88 2HD
-（616 ブロック）／raw イメージです。ゲスト側 MNXMOD は
-読み取り第一段でまだ書けないため、盤の作成・ファイル
-投入はこのツールで行います。形式不一致・不健全な
+minix-fs 形式（interface-spec §3.8、MNXMOD と
+オーバーレイ群と同じ形状）のホスト側ツールです。v1
+（名前 14／30）／v2（名前 14／30）／v3（名前 60、
+blocksize 1024 のみ）に対応し、媒体は D88 2D（320
+ブロック）／D88 2HD（616 ブロック）／raw イメージです。
+ゲスト側も書込み・作成・削除・整形・REBUILD に対応し、
+このツールは盤の作成・投入と両方向検証（ゲスト書込み盤の
+check／get、ホスト作成盤のゲスト書込み）に使います。
+形式不一致・不健全な
 superblock の像は全コマンド拒否し、書き換えません
 （保存は成功時のみ tmp＋rename の原子保存）。
 
@@ -247,8 +249,13 @@ inode 1）を作り、log_zone_size は 0 のみ作成します
 置換します（ハードリンク先にも反映）。check は
 superblock 整合、bitmap と実使用の一致、循環、
 `.`／`..` 整合、重複名、nlinks 数え上げ、zone 二重
-割当て等を検査します。mkfs.minix 製像の読取りと、
-minixfs 書込み後の fsck.minix clean を確認済みです。
+割当て等を検査します。mkfs.minix 製像の読取り、
+minixfs 書込み後の fsck.minix clean、ゲスト書込み盤の
+check／get バイト一致と fsck.minix clean、ホスト作成
+v1／v2／v3 盤へのゲスト書込み後の check clean を
+確認済みです。なおゲストの上書きは copy-on-write で
+ハードリンクを切断しますが、put は同一 inode 置換で
+ハードリンク先にも反映されます。
 
 ### putfont
 
