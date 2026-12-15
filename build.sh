@@ -202,9 +202,15 @@ PYEOF
 # fd.d88 only.
 "$PASMO" src/diff.z80 build/diff.bin build/diff.lst
 "$PASMO" src/patch.z80 build/patch.bin build/patch.lst
+# RCS (user request 2026-12-14): single-file
+# revision control (ci/co/log, archive FILE,V);
+# binary below the DIRBUF seat at 0x6800. The UNI
+# pair has no room, so it ships on shell.d88 /
+# fd.d88 only, like DIFF/PATCH.
+"$PASMO" src/rcs.z80 build/rcs.bin build/rcs.lst
 python3 - <<'PYEOF'
 import os
-for n in ("diff", "patch"):
+for n in ("diff", "patch", "rcs"):
     sz = os.path.getsize(f"build/{n}.bin")
     assert sz <= 0x2800, f"{n}.bin too big: {sz}"
     print(f"{n}.bin: {sz} bytes (cap 10240) PASS")
@@ -624,6 +630,7 @@ tools/putfiles build/shell.d88 --fs1 \
     build/cal.bin CAL 0x4000 \
     build/diff.bin DIFF 0x4000 \
     build/patch.bin PATCH 0x4000 \
+    build/rcs.bin RCS 0x4000 \
     src/PAGE.TXT PAGE.TXT 0
 tools/mkd88 build/bootstub.bin build/fd.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/fd.d88 --fs1 \
@@ -651,6 +658,7 @@ tools/putfiles build/fd.d88 --fs1 \
     build/cal.bin CAL 0x4000 \
     build/diff.bin DIFF 0x4000 \
     build/patch.bin PATCH 0x4000 \
+    build/rcs.bin RCS 0x4000 \
     build/argtest.bin ARGTEST 0x4000
 tools/mkd88 build/bootstub.bin build/mced.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/mced.d88 --fs1 \

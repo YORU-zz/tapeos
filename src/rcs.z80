@@ -1,0 +1,1856 @@
+; rcs.z80 - RCS: single-file revision control
+; (user request 2026-12-14: git came after cvs,
+; cvs after rcs; rcs might be feasible here).
+; TOSD program, load 0x4000, X1 only (native FS1
+; layer via fs1prog.inc, like DIFF/PATCH/DIR).
+;
+; One program with three subcommands, in the shape
+; of the original RCS ci/co/rlog:
+;   G 4000 [-v] [0|1] ci  FILE [-m MSG]
+;   G 4000 [-v] [0|1] co  FILE [REV] [-o OUT]
+;   G 4000 [-v] [0|1] log FILE
+; The optional 0/1 is the drive (0 = FD, 1 =
+; RAMDISK; default FD) for every file named.
+; ci appends the current FILE as a new revision of
+; the archive FILE,V (created on first check-in);
+; checking in content identical to the head
+; revision changes nothing (NO CHANGE, exit 1).
+; co writes revision REV (default: head) back to
+; FILE, or to OUT with -o, which is the DIFF/PATCH
+; link: co an old revision to OUT and DIFF OUT
+; FILE shows what changed since. log lists the
+; revisions with sizes and log messages. MSG is
+; one argument token (no spaces); the default log
+; message is "-". FILE is at most 8 characters so
+; FILE,V fits a TOSD name.
+;
+; Archive format (text, TRCS1): a header line
+; "TRCS1 FILE", then per revision a "rev N SIZE"
+; line, a "log MSG" line, SIZE content bytes and
+; one LF separator. Revisions are full snapshots,
+; not deltas (the original RCS stores reverse
+; deltas; at this scale snapshots keep co exact
+; for any revision and the archive stays readable
+; and diffable as text). The archive is validated
+; whole (magic, name, sequential revisions, sizes
+; inside the file) before anything is written; a
+; damaged archive is BAD ARCHIVE and untouched.
+; There is no locking: one user, one disk.
+;
+; Argument form (roadmap 82) completes with no
+; keystrokes and prints no banner: -v/--verbose
+; adds the banner and a one-line result, -V /
+; --version as the first argument prints the
+; banner only (veropt.inc). log output is the
+; real output and always prints. Errors are
+; always reported. With no arguments the run is
+; interactive (banner + DRIVE?/CMD?/FILE? and
+; per-command prompts; the interactive log
+; message may contain spaces).
+;
+; Exit codes (ARGBUF+63, spec 1.6): 0 = done,
+; 1 = NO CHANGE / NO SUCH REVISION, 2 = error.
+;
+; Limits: working file and archive each at most
+; 8192 bytes; a check-in whose archive would
+; exceed 8192 bytes is refused (ARCHIVE FULL).
+; Native formats only (TOSD legacy / FS1 /
+; RAMDISK); a legacy disk stays legacy and FS1
+; read-only mode 2 is refused for writing.
+; Writing follows the COPY reserve / commit
+; shape, so a failed write leaves the old file
+; intact.
+;
+; Memory: program below DIRBUF 0x6800; work file
+; 0x8000, archive 0xA000, output 0xC000 (8192
+; each). Assemble from the tapeos/ directory.
+
+IOCS_BASE       equ     0e400h
+DIRBUF          equ     06800h
+IDXBUF          equ     06900h
+SECBUF          equ     06a00h
+ABUF            equ     08000h
+BBUF            equ     0a000h
+OUTBUF          equ     0c000h
+MAXSIZE         equ     8192
+CMD_CI          equ     1
+CMD_CO          equ     2
+CMD_LOG         equ     3
+
+        org     04000h
+        jp      rc_main
+
+        include "src/fs1prog.inc"
+        include "src/arglib.inc"
+        include "src/veropt.inc"
+
+rc_main:
+        call    ver_check               ; -V/--version?
+        ret     c                       ; banner only
+        xor     a
+        ld      (rc_verb), a
+        ld      (rc_on), a
+        ld      (rc_drv), a
+        ld      (rc_outgiven), a
+        ld      (rc_poscnt), a
+        ld      (rc_cmd), a
+        ld      hl, 0
+        ld      (rc_rev), hl
+        ld      a, '-'
+        ld      (msgbuf), a
+        xor     a
+        ld      (msgbuf + 1), a
+        call    get_argc
+        or      a
+        jp      z, rc_inter
+        ld      (rc_argc), a
+        ld      a, 1
+        ld      (rc_on), a
+        call    rc_parse_args
+        jp      c, rc_usage
+        ld      hl, msg_banner
+        call    prt_verb
+        jp      rc_run
+rc_usage:
+        ld      hl, msg_usage
+        call    C_PRTMSG
+        ld      a, 2
+        jp      rc_exit
+
+; rc_exit: A = exit code -> ARGBUF+63 (spec 1.6)
+rc_exit:
+        push    af
+        call    C_ARGADR
+        ld      de, 63
+        add     hl, de
+        pop     af
+        ld      (hl), a
+        ret
+
+; prt_verb: print HL only when it may be shown
+; (interactive always, argument form only -v).
+prt_verb:
+        ld      a, (rc_on)
+        or      a
+        jr      z, pv_go
+        ld      a, (rc_verb)
+        or      a
+        ret     z
+pv_go:
+        jp      C_PRTMSG
+
+; ---------------------------------------------------------------
+; argument parsing
+; ---------------------------------------------------------------
+rc_parse_args:
+        xor     a
+        ld      (rc_idx), a
+rpa_lp:
+        ld      a, (rc_idx)
+        ld      hl, rc_argc
+        cp      (hl)
+        jp      nc, rpa_done
+        call    arg_nth                 ; hl = token
+        ret     c
+        ld      a, (hl)
+        cp      '-'
+        jp      nz, rpa_pos
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jp      z, rpa_pos               ; "-" alone: a name
+        cp      'v'
+        jp      z, rpa_verb
+        cp      'm'
+        jp      z, rpa_msg
+        cp      'o'
+        jp      z, rpa_out
+        cp      '-'
+        jp      nz, rpa_bad
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jp      z, rpa_next              ; "--": names follow
+        ld      a, (rc_idx)
+        call    arg_nth
+        ld      de, msg_verb_long
+        call    vc_eq
+        jp      nz, rpa_bad
+rpa_verb:
+        ld      a, (rc_idx)
+        call    arg_nth
+        ld      de, msg_verb_short
+        call    vc_eq
+        jp      z, rpa_verbset
+        ld      a, (rc_idx)
+        call    arg_nth
+        ld      de, msg_verb_long
+        call    vc_eq
+        jp      nz, rpa_bad
+rpa_verbset:
+        ld      a, 1
+        ld      (rc_verb), a
+        jp      rpa_next
+rpa_msg:
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jp      nz, rpa_bad              ; "-m" whole token
+        call    rpa_value               ; hl = next token
+        jp      c, rpa_bad
+        ld      de, msgbuf
+        ld      b, 39
+rpa_msgcp:
+        ld      a, (hl)
+        ld      (de), a
+        or      a
+        jp      z, rpa_next
+        inc     hl
+        inc     de
+        djnz    rpa_msgcp
+        ld      a, (hl)
+        or      a
+        jp      nz, rpa_bad              ; message too long
+        xor     a
+        ld      (de), a
+        jp      rpa_next
+rpa_out:
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jp      nz, rpa_bad
+        call    rpa_value
+        jp      c, rpa_bad
+        call    parse_name
+        jp      c, rpa_bad
+        ld      hl, NAMEBUF
+        ld      de, name_out
+        ld      bc, 10
+        ldir
+        ld      a, 1
+        ld      (rc_outgiven), a
+        jp      rpa_next
+; rpa_value: advance to the option value token.
+; -> hl = token, carry = missing.
+rpa_value:
+        ld      a, (rc_idx)
+        inc     a
+        ld      (rc_idx), a
+        ld      a, (rc_idx)
+        ld      hl, rc_argc
+        cp      (hl)
+        jp      nc, rpa_bad
+        call    arg_nth
+        ret
+rpa_pos:
+        ; drive token? "0"/"1" before any positional
+        ld      a, (rc_poscnt)
+        or      a
+        jp      nz, rpa_name
+        ld      a, (rc_idx)
+        call    arg_nth
+        ld      a, (hl)
+        cp      '0'
+        jp      z, rpa_maybedrv
+        cp      '1'
+        jp      nz, rpa_name
+rpa_maybedrv:
+        push    af
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jp      nz, rpa_notdrv
+        pop     af
+        sub     '0'
+        ld      (rc_drv), a
+        jp      rpa_next
+rpa_notdrv:
+        pop     af
+rpa_name:
+        ld      a, (rc_poscnt)
+        or      a
+        jp      z, rpa_cmd
+        cp      1
+        jp      z, rpa_file
+        cp      2
+        jp      z, rpa_rev
+        jp      rpa_bad
+rpa_cmd:
+        ld      a, (rc_idx)
+        call    arg_nth
+        ld      de, str_ci
+        call    tok_eq_ci
+        jp      z, rpa_cmd_ci
+        ld      a, (rc_idx)
+        call    arg_nth
+        ld      de, str_co
+        call    tok_eq_ci
+        jp      z, rpa_cmd_co
+        ld      a, (rc_idx)
+        call    arg_nth
+        ld      de, str_log
+        call    tok_eq_ci
+        jp      nz, rpa_bad
+        ld      a, CMD_LOG
+        jr      rpa_cmdset
+rpa_cmd_ci:
+        ld      a, CMD_CI
+        jr      rpa_cmdset
+rpa_cmd_co:
+        ld      a, CMD_CO
+rpa_cmdset:
+        ld      (rc_cmd), a
+        jp      rpa_posdone
+rpa_file:
+        ld      a, (rc_idx)
+        call    arg_nth
+        call    parse_name
+        jp      c, rpa_bad
+        ld      hl, NAMEBUF
+        ld      de, name_work
+        ld      bc, 10
+        ldir
+        jp      rpa_posdone
+rpa_rev:
+        ld      a, (rc_idx)
+        call    arg_nth
+        call    parse_rev_token         ; -> hl, carry bad
+        jp      c, rpa_bad
+        ld      (rc_rev), hl
+rpa_posdone:
+        ld      hl, rc_poscnt
+        inc     (hl)
+rpa_next:
+        ld      a, (rc_idx)
+        inc     a
+        ld      (rc_idx), a
+        jp      rpa_lp
+rpa_done:
+        ld      a, (rc_poscnt)
+        cp      2
+        jp      c, rpa_bad               ; need CMD FILE
+        ld      a, (rc_cmd)
+        cp      CMD_CI
+        jr      z, rpa_chk_ci
+        cp      CMD_CO
+        jr      z, rpa_chk_co
+        ; log: no REV, no -o, no -m (msgbuf default)
+        ld      a, (rc_poscnt)
+        cp      2
+        jp      nz, rpa_bad
+        ld      a, (rc_outgiven)
+        or      a
+        jp      nz, rpa_bad
+        jp      rpa_msgchk
+rpa_chk_ci:
+        ld      a, (rc_poscnt)
+        cp      2
+        jp      nz, rpa_bad               ; ci takes no REV
+        ld      a, (rc_outgiven)
+        or      a
+        jp      nz, rpa_bad
+        or      a
+        ret
+rpa_chk_co:
+        ld      a, (rc_poscnt)
+        cp      4
+        jp      nc, rpa_bad
+rpa_msgchk:
+        ; -m only for ci: msgbuf changed from "-"
+        ld      a, (msgbuf)
+        cp      '-'
+        jp      nz, rpa_bad
+        ld      a, (msgbuf + 1)
+        or      a
+        jp      nz, rpa_bad
+        or      a
+        ret
+rpa_bad:
+        scf
+        ret
+
+; tok_eq_ci: HL token vs DE string, case-insens.
+; -> Z if equal.
+tok_eq_ci:
+        ld      a, (de)
+        or      a
+        jr      z, tec_end
+        ld      a, (hl)
+        call    upcase
+        ld      c, a
+        ld      a, (de)
+        cp      c
+        ret     nz
+        inc     hl
+        inc     de
+        jr      tok_eq_ci
+tec_end:
+        ld      a, (hl)
+        or      a
+        ret
+
+; parse_rev_token: HL = digits -> HL value 1..9999
+parse_rev_token:
+        ld      de, 0
+        ld      b, 0                     ; digit count
+prt_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, prt_done
+        cp      '0'
+        jr      c, prt_bad
+        cp      '9' + 1
+        jr      nc, prt_bad
+        sub     '0'
+        ld      c, a
+        push    hl
+        push    bc
+        ex      de, hl                  ; hl = value
+        ld      d, h
+        ld      e, l
+        add     hl, hl
+        add     hl, hl
+        add     hl, de
+        add     hl, hl                   ; hl = value * 10
+        ld      e, c
+        ld      d, 0
+        add     hl, de
+        ex      de, hl                  ; de = new value
+        pop     bc
+        pop     hl
+        inc     hl
+        inc     b
+        ld      a, b
+        cp      5
+        jr      nc, prt_bad             ; at most 4 digits
+        jr      prt_lp
+prt_done:
+        ld      a, b
+        or      a
+        jr      z, prt_bad
+        ld      a, d
+        or      e
+        jr      z, prt_bad               ; revision 0
+        ex      de, hl
+        or      a
+        ret
+prt_bad:
+        scf
+        ret
+
+; ---------------------------------------------------------------
+; interactive form
+; ---------------------------------------------------------------
+rc_inter:
+        ld      hl, msg_banner
+        call    C_PRTMSG
+        ld      hl, msg_driveq
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 4
+        call    C_GETLIN
+        ld      a, (linebuf)
+        or      a
+        jr      z, rci_cmd
+        cp      '0'
+        jr      z, rci_cmd
+        cp      '1'
+        jp      nz, rc_usage
+        ld      a, 1
+        ld      (rc_drv), a
+rci_cmd:
+        ld      hl, msg_cmdq
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 8
+        call    C_GETLIN
+        ld      hl, linebuf
+        ld      de, str_ci
+        call    tok_eq_ci
+        jr      z, rci_ci
+        ld      hl, linebuf
+        ld      de, str_co
+        call    tok_eq_ci
+        jr      z, rci_co
+        ld      hl, linebuf
+        ld      de, str_log
+        call    tok_eq_ci
+        jp      nz, rc_usage
+        ld      a, CMD_LOG
+        jr      rci_cmdset
+rci_ci:
+        ld      a, CMD_CI
+        jr      rci_cmdset
+rci_co:
+        ld      a, CMD_CO
+rci_cmdset:
+        ld      (rc_cmd), a
+        ld      hl, msg_fileq
+        call    rci_ask
+        jp      c, rc_usage
+        ld      hl, NAMEBUF
+        ld      de, name_work
+        ld      bc, 10
+        ldir
+        ld      a, (rc_cmd)
+        cp      CMD_CI
+        jr      z, rci_msg
+        cp      CMD_CO
+        jp      nz, rc_run               ; log: done
+        ld      hl, msg_revq
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 8
+        call    C_GETLIN
+        ld      a, (linebuf)
+        or      a
+        jr      z, rci_out
+        ld      hl, linebuf
+        call    parse_rev_token
+        jp      c, rc_usage
+        ld      (rc_rev), hl
+rci_out:
+        ld      hl, msg_outq
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 39
+        call    C_GETLIN
+        ld      a, (linebuf)
+        or      a
+        jp      z, rc_run
+        ld      hl, linebuf
+        call    parse_name
+        jp      c, rc_usage
+        ld      hl, NAMEBUF
+        ld      de, name_out
+        ld      bc, 10
+        ldir
+        ld      a, 1
+        ld      (rc_outgiven), a
+        jp      rc_run
+rci_msg:
+        ld      hl, msg_logq
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 39
+        call    C_GETLIN
+        ld      a, (linebuf)
+        or      a
+        jp      z, rc_run               ; keep "-"
+        ld      hl, linebuf
+        ld      de, msgbuf
+        ld      bc, 40
+        ldir
+        jp      rc_run
+; rci_ask: HL = prompt -> NAMEBUF; carry = bad
+rci_ask:
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 39
+        call    C_GETLIN
+        ld      hl, linebuf
+        jp      parse_name
+
+; ---------------------------------------------------------------
+; run
+; ---------------------------------------------------------------
+rc_run:
+        call    build_arc_name          ; carry = name > 8
+        jr      nc, rcr_go
+        ld      hl, msg_nametoolong
+        call    C_PRTMSG
+        ld      a, 2
+        jp      rc_exit
+rcr_go:
+        ld      a, (rc_cmd)
+        cp      CMD_CI
+        jp      z, ci_run
+        cp      CMD_CO
+        jp      z, co_run
+        jp      log_run
+
+; build_arc_name: name_work -> name_arc = FILE,V
+build_arc_name:
+        ld      hl, name_work
+        ld      de, name_arc
+        ld      b, 10
+ban_lp:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, ban_tail
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    ban_lp
+        scf                             ; 10 chars: no room
+        ret
+ban_tail:
+        ; b = spaces left; need 2 for ",V"
+        ld      a, b
+        cp      2
+        jr      c, ban_bad
+        ld      a, ','
+        ld      (de), a
+        inc     de
+        ld      a, 'V'
+        ld      (de), a
+        inc     de
+        ld      a, b
+        sub     2
+        jr      z, ban_ok
+        ld      b, a
+ban_sp:
+        ld      a, ' '
+        ld      (de), a
+        inc     de
+        djnz    ban_sp
+ban_ok:
+        or      a
+        ret
+ban_bad:
+        scf
+        ret
+
+; may_print: Z = result line may be shown
+may_print:
+        ld      a, (rc_on)
+        or      a
+        ret     z                       ; interactive
+        ld      a, (rc_verb)
+        cp      1                       ; Z when -v
+        ret
+
+; ---------------------------------------------------------------
+; ci
+; ---------------------------------------------------------------
+ci_run:
+        ld      hl, name_work
+        ld      (ld_name), hl
+        ld      hl, ABUF
+        ld      (ld_buf), hl
+        call    load_or_die
+        ld      hl, (ld_size)
+        ld      (work_size), hl
+        ld      hl, name_arc
+        ld      (ld_name), hl
+        ld      hl, BBUF
+        ld      (ld_buf), hl
+        call    load_file
+        jr      nc, ci_have_arc
+        cp      2
+        jp      nz, load_err_die        ; A = reason
+        ; first check-in: new archive
+        ld      hl, 0
+        ld      (head_rev), hl
+        call    out_init_buf
+        ld      hl, str_magic
+        call    emit_str
+        ld      hl, name_work
+        call    emit_name10
+        ld      a, 0ah
+        call    emit_byte
+        jp      ci_append
+ci_have_arc:
+        ld      hl, (ld_size)
+        ld      (arc_size), hl
+        xor     a
+        ld      (scan_print), a
+        call    scan_archive
+        jp      c, bad_archive
+        ; identical to head?
+        ld      hl, (work_size)
+        ld      de, (head_size)
+        or      a
+        sbc     hl, de
+        jr      nz, ci_changed
+        ld      hl, (work_size)
+        ld      a, h
+        or      l
+        jr      z, ci_nochange
+        ld      bc, (work_size)
+        ld      hl, ABUF
+        ld      de, (head_ptr)
+ci_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, ci_changed
+        inc     hl
+        inc     de
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, ci_cmp
+ci_nochange:
+        ld      hl, msg_nochange
+        call    prt_verb
+        ld      a, 1
+        jp      rc_exit
+ci_changed:
+        call    out_init_buf
+        ld      hl, BBUF
+        ld      bc, (arc_size)
+        call    emit_mem
+ci_append:
+        ld      hl, str_rev
+        call    emit_str
+        ld      hl, (head_rev)
+        inc     hl
+        ld      (new_rev), hl
+        call    emit_dec
+        ld      a, ' '
+        call    emit_byte
+        ld      hl, (work_size)
+        call    emit_dec
+        ld      a, 0ah
+        call    emit_byte
+        ld      hl, str_logpfx
+        call    emit_str
+        ld      hl, msgbuf
+        call    emit_str
+        ld      a, 0ah
+        call    emit_byte
+        ld      hl, ABUF
+        ld      bc, (work_size)
+        call    emit_mem
+        ld      a, 0ah
+        call    emit_byte
+        ld      a, (out_err)
+        or      a
+        jr      z, ci_write
+        ld      hl, msg_arcfull
+        call    C_PRTMSG
+        ld      a, 2
+        jp      rc_exit
+ci_write:
+        ld      hl, name_arc
+        ld      (wr_name), hl
+        ld      hl, (out_ptr)
+        ld      de, OUTBUF
+        or      a
+        sbc     hl, de
+        ld      (wr_size), hl
+        ld      hl, 0
+        ld      (wr_load), hl
+        call    write_or_die
+        call    may_print
+        jr      nz, ci_done
+        call    out_init_screen
+        ld      hl, msg_ci_ok
+        call    emit_str
+        ld      hl, (new_rev)
+        call    emit_dec
+        ld      a, 0ah
+        call    emit_byte
+ci_done:
+        xor     a
+        jp      rc_exit
+
+; ---------------------------------------------------------------
+; co
+; ---------------------------------------------------------------
+co_run:
+        ld      hl, name_arc
+        ld      (ld_name), hl
+        ld      hl, BBUF
+        ld      (ld_buf), hl
+        call    load_or_die
+        ld      hl, (ld_size)
+        ld      (arc_size), hl
+        xor     a
+        ld      (scan_print), a
+        call    scan_archive
+        jp      c, bad_archive
+        ld      hl, (rc_rev)
+        ld      a, h
+        or      l
+        jr      nz, co_want
+        ld      hl, (head_rev)
+        ld      (rc_rev), hl
+        ld      hl, (head_ptr)
+        ld      (tgt_ptr), hl
+        ld      hl, (head_size)
+        ld      (tgt_size), hl
+        jr      co_write
+co_want:
+        ld      a, (tgt_found)
+        or      a
+        jr      nz, co_write
+        ld      hl, msg_norev
+        call    C_PRTMSG
+        ld      a, 1
+        jp      rc_exit
+co_write:
+        ld      hl, (tgt_ptr)
+        ld      de, OUTBUF
+        ld      bc, (tgt_size)
+        ld      a, b
+        or      c
+        jr      z, co_wr
+        ldir
+co_wr:
+        ld      a, (rc_outgiven)
+        or      a
+        ld      hl, name_work
+        jr      z, co_name
+        ld      hl, name_out
+co_name:
+        ld      (wr_name), hl
+        ld      hl, (tgt_size)
+        ld      (wr_size), hl
+        ld      hl, 0
+        ld      (wr_load), hl
+        call    write_or_die
+        call    may_print
+        jr      nz, co_done
+        call    out_init_screen
+        ld      hl, msg_co_ok
+        call    emit_str
+        ld      hl, (rc_rev)
+        call    emit_dec
+        ld      a, 0ah
+        call    emit_byte
+co_done:
+        xor     a
+        jp      rc_exit
+
+; ---------------------------------------------------------------
+; log
+; ---------------------------------------------------------------
+log_run:
+        ld      hl, name_arc
+        ld      (ld_name), hl
+        ld      hl, BBUF
+        ld      (ld_buf), hl
+        call    load_or_die
+        ld      hl, (ld_size)
+        ld      (arc_size), hl
+        xor     a
+        ld      (scan_print), a
+        call    scan_archive
+        jp      c, bad_archive
+        call    out_init_screen
+        ld      hl, name_arc
+        call    emit_name10
+        ld      hl, msg_colon
+        call    emit_str
+        ld      hl, (head_rev)
+        call    emit_dec
+        ld      hl, msg_revisions
+        call    emit_str
+        ld      a, 1
+        ld      (scan_print), a
+        call    scan_archive
+        jp      c, bad_archive
+        xor     a
+        jp      rc_exit
+
+bad_archive:
+        ld      hl, name_arc
+        call    print_name10
+        ld      hl, msg_colon
+        call    C_PRTMSG
+        ld      hl, msg_badarc
+        call    C_PRTMSG
+        ld      a, 2
+        jp      rc_exit
+
+; ---------------------------------------------------------------
+; archive scanning
+; ---------------------------------------------------------------
+; scan_archive: BBUF/(arc_size) validated whole.
+; Sets head_rev/head_ptr/head_size and, when
+; (rc_rev) names a revision, tgt_ptr/tgt_size/
+; tgt_found. With (scan_print) each revision is
+; also printed (log second pass). carry = bad.
+scan_archive:
+        ld      hl, BBUF
+        ld      (sc_ptr), hl
+        ld      de, (arc_size)
+        add     hl, de
+        ld      (sc_end), hl
+        xor     a
+        ld      (tgt_found), a
+        ld      hl, 0
+        ld      (head_rev), hl
+        ld      hl, str_magic
+        call    sc_expect
+        ret     c
+        ; archive name must match name_work
+        ld      hl, name_work
+        ld      (sc_name), hl
+sc_nm_lp:
+        ld      hl, (sc_name)
+        ld      a, (hl)
+        cp      ' '
+        jr      z, sc_nm_done
+        call    sc_expect_ch
+        ret     c
+        ld      hl, (sc_name)
+        inc     hl
+        ld      (sc_name), hl
+        jr      sc_nm_lp
+sc_nm_done:
+        ld      a, 0ah
+        call    sc_expect_ch
+        ret     c
+        ld      hl, 1
+        ld      (sc_expect_rev), hl
+sc_rev_lp:
+        ld      hl, (sc_ptr)
+        ld      de, (sc_end)
+        or      a
+        sbc     hl, de
+        jp      nc, sc_done             ; ptr >= end
+        ld      hl, str_rev
+        call    sc_expect
+        ret     c
+        call    sc_number               ; -> hl
+        ret     c
+        ld      de, (sc_expect_rev)
+        or      a
+        sbc     hl, de
+        jp      nz, sc_bad              ; not sequential
+        ld      a, ' '
+        call    sc_expect_ch
+        ret     c
+        call    sc_number
+        ret     c
+        ld      (cur_size), hl
+        ld      de, MAXSIZE + 1
+        or      a
+        sbc     hl, de
+        jp      nc, sc_bad              ; size too big
+        ld      a, 0ah
+        call    sc_expect_ch
+        ret     c
+        ld      hl, str_logpfx
+        call    sc_expect
+        ret     c
+        ld      hl, (sc_ptr)
+        ld      (cur_msg), hl
+sc_msg_lp:
+        ld      hl, (sc_ptr)
+        ld      de, (sc_end)
+        or      a
+        sbc     hl, de
+        jp      nc, sc_bad              ; no LF: bad
+        ld      hl, (sc_ptr)
+        ld      a, (hl)
+        inc     hl
+        ld      (sc_ptr), hl
+        cp      0ah
+        jr      nz, sc_msg_lp
+        ld      hl, (sc_ptr)
+        dec     hl
+        ld      de, (cur_msg)
+        or      a
+        sbc     hl, de
+        ld      (cur_msglen), hl
+        ; content: cur_size bytes + one LF
+        ld      hl, (sc_ptr)
+        ld      (cur_ptr), hl
+        ld      de, (cur_size)
+        add     hl, de
+        jp      c, sc_bad
+        ld      de, (sc_end)
+        or      a
+        sbc     hl, de
+        jp      nc, sc_bad               ; content past end
+        ld      hl, (cur_ptr)
+        ld      de, (cur_size)
+        add     hl, de
+        ld      a, (hl)
+        cp      0ah
+        jp      nz, sc_bad              ; separator
+        inc     hl
+        ld      (sc_ptr), hl
+        ; record head / target
+        ld      hl, (sc_expect_rev)
+        ld      (head_rev), hl
+        ld      hl, (cur_ptr)
+        ld      (head_ptr), hl
+        ld      hl, (cur_size)
+        ld      (head_size), hl
+        ld      hl, (rc_rev)
+        ld      de, (sc_expect_rev)
+        or      a
+        sbc     hl, de
+        jr      nz, sc_print
+        ld      hl, (cur_ptr)
+        ld      (tgt_ptr), hl
+        ld      hl, (cur_size)
+        ld      (tgt_size), hl
+        ld      a, 1
+        ld      (tgt_found), a
+sc_print:
+        ld      a, (scan_print)
+        or      a
+        jr      z, sc_next
+        call    out_init_screen
+        ld      hl, str_rev_cap
+        call    emit_str
+        ld      hl, (sc_expect_rev)
+        call    emit_dec
+        ld      hl, msg_bytes1
+        call    emit_str
+        ld      hl, (cur_size)
+        call    emit_dec
+        ld      hl, msg_bytes2
+        call    emit_str
+        ld      hl, (cur_msg)
+        ld      bc, (cur_msglen)
+        call    emit_mem
+        ld      a, 0ah
+        call    emit_byte
+sc_next:
+        ld      hl, (sc_expect_rev)
+        inc     hl
+        ld      (sc_expect_rev), hl
+        jp      sc_rev_lp
+sc_done:
+        ld      hl, (head_rev)
+        ld      a, h
+        or      l
+        jp      z, sc_bad               ; no revisions
+        or      a
+        ret
+sc_bad:
+        scf
+        ret
+
+; sc_expect: HL = string at (sc_ptr), advance.
+sc_expect:
+        ld      a, (hl)
+        or      a
+        ret     z
+        push    hl
+        call    sc_expect_ch
+        pop     hl
+        ret     c
+        inc     hl
+        jr      sc_expect
+; sc_expect_ch: A = byte at (sc_ptr), advance.
+sc_expect_ch:
+        ld      c, a
+        ld      hl, (sc_ptr)
+        ld      de, (sc_end)
+        push    hl
+        or      a
+        sbc     hl, de
+        pop     hl
+        jp      nc, sc_bad
+        ld      a, (hl)
+        cp      c
+        jp      nz, sc_bad
+        inc     hl
+        ld      (sc_ptr), hl
+        or      a
+        ret
+; sc_number: decimal at (sc_ptr) -> HL, advance.
+sc_number:
+        ld      hl, 0
+        ld      (sc_num), hl
+        xor     a
+        ld      (sc_ndig), a
+scn_lp:
+        ld      hl, (sc_ptr)
+        ld      de, (sc_end)
+        push    hl
+        or      a
+        sbc     hl, de
+        pop     hl
+        jr      nc, scn_done
+        ld      a, (hl)
+        cp      '0'
+        jr      c, scn_done
+        cp      '9' + 1
+        jr      nc, scn_done
+        sub     '0'
+        ld      c, a
+        ld      hl, (sc_num)
+        ld      de, 6554
+        or      a
+        sbc     hl, de
+        jp      nc, sc_bad              ; overflow guard
+        ld      hl, (sc_num)
+        ld      d, h
+        ld      e, l
+        add     hl, hl
+        add     hl, hl
+        add     hl, de
+        add     hl, hl
+        ld      e, c
+        ld      d, 0
+        add     hl, de
+        ld      (sc_num), hl
+        ld      hl, (sc_ptr)
+        inc     hl
+        ld      (sc_ptr), hl
+        ld      hl, sc_ndig
+        inc     (hl)
+        jr      scn_lp
+scn_done:
+        ld      a, (sc_ndig)
+        or      a
+        jp      z, sc_bad
+        ld      hl, (sc_num)
+        or      a
+        ret
+
+; ---------------------------------------------------------------
+; output helpers (screen or OUTBUF)
+; ---------------------------------------------------------------
+out_init_screen:
+        xor     a
+        ld      (out_mode), a
+        ld      (out_err), a
+        ret
+out_init_buf:
+        ld      a, 1
+        ld      (out_mode), a
+        xor     a
+        ld      (out_err), a
+        ld      hl, OUTBUF
+        ld      (out_ptr), hl
+        ret
+; emit_byte: A
+emit_byte:
+        push    bc
+        push    de
+        push    hl
+        ld      b, a
+        ld      a, (out_mode)
+        or      a
+        jr      z, eb_screen
+        ld      a, (out_err)
+        or      a
+        jr      nz, eb_done
+        ld      hl, (out_ptr)
+        ld      de, OUTBUF + MAXSIZE
+        push    hl
+        or      a
+        sbc     hl, de
+        pop     hl
+        jr      nc, eb_over
+        ld      (hl), b
+        inc     hl
+        ld      (out_ptr), hl
+        jr      eb_done
+eb_over:
+        ld      a, 1
+        ld      (out_err), a
+        jr      eb_done
+eb_screen:
+        ld      a, b
+        cp      0ah
+        jr      z, eb_lf
+        call    C_CONOUT
+        jr      eb_done
+eb_lf:
+        call    C_CRLF
+eb_done:
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+; emit_str: HL = NUL-terminated
+emit_str:
+        ld      a, (hl)
+        or      a
+        ret     z
+        push    hl
+        call    emit_byte
+        pop     hl
+        inc     hl
+        jr      emit_str
+; emit_mem: HL = bytes, BC = length
+emit_mem:
+        ld      a, b
+        or      c
+        ret     z
+        ld      a, (hl)
+        push    hl
+        push    bc
+        call    emit_byte
+        pop     bc
+        pop     hl
+        inc     hl
+        dec     bc
+        jr      emit_mem
+; emit_dec: HL = value, decimal, no leading zeros
+emit_dec:
+        xor     a
+        ld      (pd_started), a
+        ld      de, 10000
+        call    ed_digit
+        ld      de, 1000
+        call    ed_digit
+        ld      de, 100
+        call    ed_digit
+        ld      de, 10
+        call    ed_digit
+        ld      a, l
+        add     a, '0'
+        jp      emit_byte
+ed_digit:
+        ld      a, '0' - 1
+ed_lp:
+        inc     a
+        or      a
+        sbc     hl, de
+        jr      nc, ed_lp
+        add     hl, de
+        cp      '0'
+        jr      nz, ed_go
+        push    af
+        ld      a, (pd_started)
+        or      a
+        jr      nz, ed_go0
+        pop     af
+        ret
+ed_go0:
+        pop     af
+        ld      a, '0'
+ed_go:
+        push    hl
+        ld      b, a
+        ld      a, 1
+        ld      (pd_started), a
+        ld      a, b
+        call    emit_byte
+        pop     hl
+        ret
+; emit_name10: HL = 10-byte padded name, trimmed
+emit_name10:
+        ld      b, 10
+en_lp:
+        ld      a, (hl)
+        cp      ' '
+        ret     z
+        push    hl
+        push    bc
+        call    emit_byte
+        pop     bc
+        pop     hl
+        inc     hl
+        djnz    en_lp
+        ret
+
+; ---------------------------------------------------------------
+; file loading / writing (COPY reserve / commit
+; shape, as DIFF/PATCH)
+; ---------------------------------------------------------------
+load_file:
+        ld      a, (rc_drv)
+        ld      (fs_drv), a
+        call    fs_begin
+        jr      c, lf_notosd
+        ld      hl, (ld_name)
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        call    find_entry
+        jr      c, lf_notfound
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (ld_start), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (ld_size), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (ld_load), de
+        ld      hl, (ld_size)
+        ld      de, MAXSIZE + 1
+        or      a
+        sbc     hl, de
+        jr      nc, lf_toobig
+        ld      hl, (ld_size)
+        call    units_of
+        ld      (ld_units), hl
+        ld      hl, (ld_start)
+        ld      (t_rec), hl
+        ld      hl, (ld_buf)
+        ld      (t_buf), hl
+        ld      a, (ld_units)
+        ld      (t_chunk), a            ; units <= 32
+        call    move_chunk_read
+        jr      c, lf_ioerr
+        or      a
+        ret
+lf_notosd:
+        ld      a, 1
+        scf
+        ret
+lf_notfound:
+        ld      a, 2
+        scf
+        ret
+lf_toobig:
+        ld      a, 3
+        scf
+        ret
+lf_ioerr:
+        ld      a, 4
+        scf
+        ret
+
+; load_or_die: (ld_name)/(ld_buf) as load_file; on
+; error print "NAME: reason" and jump to exit 2.
+load_or_die:
+        call    load_file
+        ret     nc
+; load_err_die: A = load_file reason, (ld_name) set
+load_err_die:
+        push    af
+        ld      hl, (ld_name)
+        call    print_name10
+        ld      hl, msg_colon
+        call    C_PRTMSG
+        pop     af
+        cp      1
+        ld      hl, msg_notosd
+        jr      z, lod_prt
+        cp      2
+        ld      hl, msg_notfound
+        jr      z, lod_prt
+        cp      3
+        ld      hl, msg_toobig
+        jr      z, lod_prt
+        ld      hl, msg_ioerr
+lod_prt:
+        call    C_PRTMSG
+        ld      a, 2
+        jp      rc_exit
+
+; print_name10: HL = 10-byte space-padded name,
+; printed trimmed.
+print_name10:
+        ld      b, 10
+pn10_lp:
+        ld      a, (hl)
+        cp      ' '
+        ret     z
+        push    hl
+        push    bc
+        call    C_CONOUT
+        pop     bc
+        pop     hl
+        inc     hl
+        djnz    pn10_lp
+        ret
+
+; move_chunk_read / move_chunk_write: (t_chunk)
+; records between (rc_drv, t_rec) and (t_buf).
+move_chunk_read:
+        ld      a, (t_chunk)
+        or      a
+        ret     z
+        ld      b, a
+mcr_lp:
+        push    bc
+        ld      de, (t_rec)
+        ld      hl, (t_buf)
+        ld      a, (rc_drv)
+        call    sec_read
+        jr      c, mcr_err
+        call    t_advance
+        pop     bc
+        djnz    mcr_lp
+        or      a
+        ret
+mcr_err:
+        pop     bc
+        scf
+        ret
+move_chunk_write:
+        ld      a, (t_chunk)
+        or      a
+        ret     z
+        ld      b, a
+mcw_lp:
+        push    bc
+        ld      de, (t_rec)
+        ld      hl, (t_buf)
+        ld      a, (rc_drv)
+        call    sec_write
+        jr      c, mcw_err
+        call    t_advance
+        pop     bc
+        djnz    mcw_lp
+        or      a
+        ret
+mcw_err:
+        pop     bc
+        scf
+        ret
+t_advance:
+        ld      hl, (t_rec)
+        inc     hl
+        ld      (t_rec), hl
+        ld      hl, (t_buf)
+        ld      de, 256
+        add     hl, de
+        ld      (t_buf), hl
+        ret
+sec_read:
+        or      a
+        jp      nz, C_RREAD
+        jp      C_DREAD
+sec_write:
+        or      a
+        jp      nz, C_RWRITE
+        jp      C_DWRITE
+
+; units_of: HL = byte size -> HL = ceil(size / 256)
+units_of:
+        ld      a, l
+        or      a
+        ld      a, h
+        jr      z, uo_exact
+        inc     a
+uo_exact:
+        ld      l, a
+        ld      h, 0
+        ret
+
+; ---------------------------------------------------------------
+; file writing (COPY reserve / commit shape)
+; ---------------------------------------------------------------
+; write_file: (wr_name) -> 10-byte name, (wr_size),
+; (wr_load); data at OUTBUF. carry = error, A =
+; 1 no TOSD, 2 damaged, 3 directory full,
+; 4 disk full, 5 I/O. The old file stays intact
+; until the commit.
+write_file:
+        call    dst_prepare
+        ret     c
+        ld      hl, (wr_size)
+        call    units_of
+        ld      (wr_units), hl
+        ld      hl, (wr_start)
+        ld      (t_rec), hl
+        ld      hl, OUTBUF
+        ld      (t_buf), hl
+        ld      a, (wr_units)
+        ld      (t_chunk), a
+        call    move_chunk_write
+        jr      c, wf_abort
+        jp      dst_commit
+wf_abort:
+        call    dst_abort
+        ld      a, 5
+        scf
+        ret
+
+; write_or_die: write_file with the error printed
+; as "NAME: reason", exit 2 on failure.
+write_or_die:
+        call    write_file
+        ret     nc
+        push    af
+        ld      hl, (wr_name)
+        call    print_name10
+        ld      hl, msg_colon
+        call    C_PRTMSG
+        pop     af
+        cp      1
+        ld      hl, msg_notosd
+        jr      z, wod_prt
+        cp      2
+        ld      hl, msg_damaged
+        jr      z, wod_prt
+        cp      3
+        ld      hl, msg_dirfull
+        jr      z, wod_prt
+        cp      4
+        ld      hl, msg_diskfull
+        jr      z, wod_prt
+        ld      hl, msg_ioerr
+wod_prt:
+        call    C_PRTMSG
+        ld      a, 2
+        jp      rc_exit
+
+dst_prepare:
+        xor     a
+        ld      (wr_active), a
+        ld      (wr_old_exists), a
+        ld      a, (rc_drv)
+        ld      (fs_drv), a
+        call    fs_begin
+        jp      c, rcw_notosd
+        ld      a, (fs_mode)
+        ld      (dst_mode), a
+        cp      2
+        jp      z, rcw_damaged
+        ld      hl, (wr_name)
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        call    find_entry
+        jr      c, rcw_slot
+        ld      a, 1
+        ld      (wr_old_exists), a
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (wr_old_start), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (wr_old_size), de
+        jr      rcw_reserve
+rcw_slot:
+        call    find_free
+        jp      c, rcw_dirfull
+rcw_reserve:
+        ld      hl, (wr_size)
+        call    units_of
+        ld      (wr_units), hl
+        ld      a, h
+        or      l
+        jr      z, rcw_zero
+        ld      a, (dst_mode)
+        cp      1
+        jr      z, rcw_fs1
+        call    dir_load0
+        jp      c, rcw_ioerr
+        ld      hl, (DIRBUF + 6)
+        ld      (wr_start), hl
+        ld      de, (wr_units)
+        add     hl, de
+        jp      c, rcw_diskfull
+        ld      de, (fs_cap)
+        or      a
+        sbc     hl, de
+        jp      z, rcw_ok
+        jp      c, rcw_ok
+        jp      rcw_diskfull
+rcw_zero:
+        ld      hl, (fs_dstart)
+        ld      (wr_start), hl
+        jp      rcw_ok
+rcw_fs1:
+        ld      a, (IDXBUF + 4)
+        or      a
+        jp      z, rcw_diskfull
+        ld      b, a
+        ld      hl, IDXBUF + 8
+        ld      (rc_ptr), hl
+        ld      a, b
+        ld      (rc_left), a
+rcw_scan:
+        ld      hl, (rc_ptr)
+        inc     hl
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        ld      de, (wr_units)
+        or      a
+        sbc     hl, de
+        jr      nc, rcw_found
+        ld      hl, (rc_ptr)
+        ld      de, 4
+        add     hl, de
+        ld      (rc_ptr), hl
+        ld      a, (rc_left)
+        dec     a
+        ld      (rc_left), a
+        jr      nz, rcw_scan
+        jr      rcw_diskfull
+rcw_found:
+        ld      hl, (rc_ptr)
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (wr_start), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      hl, (wr_units)
+        or      a
+        sbc     hl, de
+        jr      z, rcw_remove
+        ld      hl, (rc_ptr)
+        ld      de, (wr_start)
+        push    hl
+        ld      hl, (wr_units)
+        add     hl, de
+        ex      de, hl
+        pop     hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        push    hl
+        inc     hl
+        ld      d, (hl)
+        dec     hl
+        ld      e, (hl)
+        ex      de, hl
+        ld      de, (wr_units)
+        or      a
+        sbc     hl, de
+        ex      de, hl
+        pop     hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        jr      rcw_idxsave
+rcw_remove:
+        ld      hl, (rc_ptr)
+        ld      a, (rc_left)
+        ld      b, a
+        call    ffe_remove
+rcw_idxsave:
+        call    idx_save
+        jr      c, rcw_ioerr
+rcw_ok:
+        ld      a, 1
+        ld      (wr_active), a
+        or      a
+        ret
+rcw_notosd:
+        ld      a, 1
+        scf
+        ret
+rcw_damaged:
+        ld      a, 2
+        scf
+        ret
+rcw_dirfull:
+        ld      a, 3
+        scf
+        ret
+rcw_diskfull:
+        ld      a, 4
+        scf
+        ret
+rcw_ioerr:
+        ld      a, 5
+        scf
+        ret
+
+dst_abort:
+        ld      a, (wr_active)
+        or      a
+        ret     z
+        xor     a
+        ld      (wr_active), a
+        ld      a, (dst_mode)
+        cp      1
+        ret     nz
+        ld      hl, (wr_units)
+        ld      a, h
+        or      l
+        ret     z
+        ld      a, (rc_drv)
+        ld      (fs_drv), a
+        call    fs_begin
+        ret     c
+        ld      de, (wr_units)
+        ld      hl, (wr_start)
+        call    fs_free_extent
+        jp      flush_fd
+
+dst_commit:
+        ld      a, (rc_drv)
+        ld      (fs_drv), a
+        call    fs_begin
+        jp      c, dc_err
+        ld      hl, (wr_name)
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        call    find_entry
+        jr      nc, dc_slot
+        call    find_free
+        jr      c, dc_err
+dc_slot:
+        ld      (rc_ptr), hl
+        ex      de, hl
+        ld      hl, (wr_name)
+        ld      bc, 10
+        ldir
+        ld      hl, (rc_ptr)
+        ld      de, 10
+        add     hl, de
+        ld      de, (wr_start)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (wr_size)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (wr_load)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        call    dir_save_n
+        jr      c, dc_err
+        xor     a
+        ld      (wr_active), a
+        ld      a, (dst_mode)
+        cp      1
+        jr      z, dc_fs1
+        ld      hl, (wr_units)
+        ld      a, h
+        or      l
+        jr      z, dc_done
+        call    dir_load0
+        jr      c, dc_err
+        ld      hl, (wr_start)
+        ld      de, (wr_units)
+        add     hl, de
+        ld      (DIRBUF + 6), hl
+        xor     a
+        ld      (dirblk), a
+        call    dir_save_n
+        jr      c, dc_err
+        jr      dc_done
+dc_fs1:
+        ld      a, (wr_old_exists)
+        or      a
+        jr      z, dc_done
+        ld      hl, (wr_old_size)
+        ld      a, h
+        or      l
+        jr      z, dc_done
+        call    units_of
+        ex      de, hl
+        ld      hl, (wr_old_start)
+        call    fs_free_extent
+dc_done:
+        call    flush_fd
+        or      a
+        ret
+dc_err:
+        ld      a, 5
+        scf
+        ret
+
+; ---------------------------------------------------------------
+; line indexing
+; ---------------------------------------------------------------
+; index_lines: (ix_buf), (ix_size), (ix_tab) ->
+; (ix_n) lines, (ix_noeol). Table entry = offset,
+; length (LF and a preceding CR excluded). carry
+; = more than MAXLINES lines.
+
+; ---------------------------------------------------------------
+; messages and variables
+; ---------------------------------------------------------------
+msg_verb_short: db      "-v", 0
+msg_verb_long:  db      "--verbose", 0
+msg_banner:     db      "RCS - REVISION CONTROL", 13, 10, 0
+msg_usage:      db      "USAGE: G 4000 [-v] [0|1] CI FILE [-m MSG]", 13, 10
+                db      "       G 4000 [-v] [0|1] CO FILE [REV] [-o OUT]", 13, 10
+                db      "       G 4000 [-v] [0|1] LOG FILE", 13, 10, 0
+msg_driveq:     db      "DRIVE (0=FD, 1=RAMDISK)? ", 0
+msg_cmdq:       db      "CMD (CI/CO/LOG)? ", 0
+msg_fileq:      db      "FILE? ", 0
+msg_revq:       db      "REV (EMPTY=HEAD)? ", 0
+msg_outq:       db      "OUTPUT (EMPTY=SAME FILE)? ", 0
+msg_logq:       db      "LOG (EMPTY=-)? ", 0
+msg_colon:      db      ": ", 0
+msg_notosd:     db      "NO TOSD DISK", 13, 10, 0
+msg_notfound:   db      "NO FILE", 13, 10, 0
+msg_toobig:     db      "TOO BIG (MAX 8192 BYTES)", 13, 10, 0
+msg_ioerr:      db      "DISK ERROR", 13, 10, 0
+msg_damaged:    db      "DAMAGED INDEX (READ-ONLY)", 13, 10, 0
+msg_dirfull:    db      "DIRECTORY FULL", 13, 10, 0
+msg_diskfull:   db      "DISK FULL", 13, 10, 0
+msg_nametoolong: db     "NAME TOO LONG (MAX 8 CHARS)", 13, 10, 0
+msg_nochange:   db      "NO CHANGE", 13, 10, 0
+msg_norev:      db      "NO SUCH REVISION", 13, 10, 0
+msg_badarc:     db      "BAD ARCHIVE", 13, 10, 0
+msg_arcfull:    db      "ARCHIVE FULL (MAX 8192 BYTES)", 13, 10, 0
+msg_ci_ok:      db      "CHECKED IN REV ", 0
+msg_co_ok:      db      "CHECKED OUT REV ", 0
+msg_revisions:  db      " REVISIONS", 0ah, 0
+msg_bytes1:     db      " (", 0
+msg_bytes2:     db      " BYTES) ", 0
+str_ci:         db      "CI", 0
+str_co:         db      "CO", 0
+str_log:        db      "LOG", 0
+str_magic:      db      "TRCS1 ", 0
+str_rev:        db      "rev ", 0
+str_rev_cap:    db      "REV ", 0
+str_logpfx:        db      "log ", 0
+
+rc_on:          db      0
+rc_verb:        db      0
+rc_drv:         db      0
+rc_argc:        db      0
+rc_idx:         db      0
+rc_poscnt:      db      0
+rc_outgiven:    db      0
+rc_cmd:         db      0
+rc_rev:         dw      0
+name_work:      ds      10
+name_arc:       ds      10
+name_out:       ds      10
+msgbuf:         ds      40
+linebuf:        ds      40
+work_size:      dw      0
+arc_size:       dw      0
+head_rev:       dw      0
+head_ptr:       dw      0
+head_size:      dw      0
+new_rev:        dw      0
+tgt_ptr:        dw      0
+tgt_size:       dw      0
+tgt_found:      db      0
+scan_print:     db      0
+sc_ptr:         dw      0
+sc_end:         dw      0
+sc_name:        dw      0
+sc_expect_rev:  dw      0
+sc_num:         dw      0
+sc_ndig:        db      0
+cur_size:       dw      0
+cur_ptr:        dw      0
+cur_msg:        dw      0
+cur_msglen:     dw      0
+ld_name:        dw      0
+ld_buf:         dw      0
+ld_start:       dw      0
+ld_size:        dw      0
+ld_load:        dw      0
+ld_units:       dw      0
+t_rec:          dw      0
+t_buf:          dw      0
+t_chunk:        db      0
+wr_name:        dw      0
+wr_size:       dw      0
+wr_load:        dw      0
+wr_units:       dw      0
+wr_start:       dw      0
+wr_active:      db      0
+wr_old_exists:  db      0
+wr_old_start:   dw      0
+wr_old_size:    dw      0
+dst_mode:       db      0
+rc_ptr:         dw      0
+rc_left:        db      0
+out_mode:       db      0
+out_err:        db      0
+out_ptr:        dw      0
+pd_started:     db      0
