@@ -106,7 +106,9 @@
 ; Callbacks into MDV (fixed addresses at the head of
 ; the MDV image; MDV is always resident while the
 ; overlay runs):
-CB_FS           equ     04003h          ; -> fs_begin
+CB_FS           equ     04003h          ; -> fs_begin_light
+                                        ; (read-only form,
+                                        ; 2026-12-15)
 CB_BLK          equ     04006h          ; -> blk_read
 CB_FIND         equ     04009h          ; HL = name -> find_entry
 CB_GETD         equ     0400fh          ; -> A = cur_drv
@@ -485,6 +487,24 @@ ovst_rd:
         ld      hl, DIRBUF
         call    CB_BLK
         jr      c, ovst_fail
+        ; (2026-12-15) a full record streams with an
+        ; 8-bit counter (the port's high byte in b rules
+        ; out OTIR and a b counter); only the short tail
+        ; keeps the 16-bit loop below
+        ld      a, (ov_sent)
+        or      a
+        jr      nz, ovst_slow           ; remainder 1..255
+        ld      hl, DIRBUF
+        ld      bc, 00d03h
+        ld      e, 0                    ; 256 bytes
+ovst_fl:
+        ld      a, (hl)
+        out     (c), a
+        inc     hl
+        dec     e
+        jr      nz, ovst_fl
+        jr      ovst_sent
+ovst_slow:
         ld      hl, (ov_sent)
         ld      (ov_ocnt), hl
         ld      hl, DIRBUF
@@ -499,6 +519,7 @@ ovst_ol:
         ld      a, d
         or      e
         jr      nz, ovst_ol
+ovst_sent:
         ld      hl, (ov_rem)
         ld      de, (ov_sent)
         or      a
@@ -882,13 +903,25 @@ ovf_gj:
         ld      a, (kf_ku)
         sub     85                      ; row 0..9
 ovf_idx:
-        ld      e, a
-        ld      d, 0
-        ld      hl, 0
-        ld      b, 94
-ovf_m94:
-        add     hl, de
-        djnz    ovf_m94                 ; hl = (ku-1) * 94
+        ; (2026-12-15) (ku-1) * 94 by shifts - the
+        ; repeated-add loop cost some 2000 T-states on
+        ; every glyph drawn: x*94 = x*128 - x*32 - x*2
+        ld      l, a
+        ld      h, 0                    ; hl = x
+        add     hl, hl                  ; 2x
+        ld      e, l
+        ld      d, h                    ; de = 2x
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; 32x
+        push    hl
+        add     hl, hl
+        add     hl, hl                  ; 128x
+        pop     bc                      ; bc = 32x
+        or      a
+        sbc     hl, bc                  ; 96x
+        sbc     hl, de                  ; hl = x * 94
         ld      a, (kf_ten)
         dec     a
         ld      e, a
@@ -984,39 +1017,38 @@ ovd_mk:
         ld      hl, ov_atr
         and     (hl)                    ; colour bit present?
         ld      (ov_m), a
-        xor     a
-        ld      (ov_r), a               ; glyph row 0..7
+        ; (2026-12-15) register form: bc is the GVRAM
+        ; port for glyph row 0 - ((j0 << 3) | cell >> 8,
+        ; cell & 0ffh) - and each following row's port
+        ; is the previous one with 8 added to the high
+        ; byte ((j0 + r) << 3 grows by 8 per row, and
+        ; the cell bits sit in the low three). hl walks
+        ; the glyph bytes, e counts the rows.
+        ld      hl, (ov_cell)
+        ld      a, (ov_j0)
+        add     a, a
+        add     a, a
+        add     a, a                    ; j0 << 3
+        or      h                       ; | cell >> 8
+        ld      b, a
+        ld      c, l
+        ld      hl, ov_gbuf
+        ld      e, 8                    ; glyph rows
 ovd_rl:
         ld      a, (ov_m)
         or      a
         jr      z, ovd_z
-        ld      a, (ov_r)
-        ld      e, a
-        ld      d, 0
-        ld      hl, ov_gbuf
-        add     hl, de
         ld      a, (hl)
         jr      ovd_o
 ovd_z:
         xor     a
 ovd_o:
-        ld      (ov_by), a
-        ld      a, (ov_j0)              ; port = ((j0 + r)
-        ld      hl, ov_r                ;   << 11) + cell
-        add     a, (hl)
-        add     a, a
-        add     a, a
-        add     a, a                    ; (j0 + r) << 3
-        ld      hl, (ov_cell)
-        or      h                       ; | cell >> 8
-        ld      b, a
-        ld      c, l
-        ld      a, (ov_by)
         out     (c), a
-        ld      a, (ov_r)
-        inc     a
-        ld      (ov_r), a
-        cp      8
+        inc     hl
+        ld      a, b
+        add     a, 8                    ; next row's block
+        ld      b, a
+        dec     e
         jr      nz, ovd_rl
         ld      a, (ov_pj)
         inc     a
@@ -1043,9 +1075,17 @@ ocr_j:
         or      h
         ld      b, a
         ld      c, l
-        ld      e, 40
-        xor     a
+        ld      e, 8                    ; 40 cells, unrolled
+        xor     a                       ; five at a time
 ocr_x:
+        out     (c), a
+        inc     bc
+        out     (c), a
+        inc     bc
+        out     (c), a
+        inc     bc
+        out     (c), a
+        inc     bc
         out     (c), a
         inc     bc
         dec     e

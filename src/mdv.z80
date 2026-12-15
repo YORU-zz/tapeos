@@ -56,7 +56,13 @@
 ;   06900h..06affh  link table (64 entries x 8)
 ;   06c00h..073ffh  line descriptors (256 x 8)
 ;   07400h..0785fh  anchor table (40 entries x 28)
+;   07860h..0787eh  document/view variables (in the gap
+;                   after the anchor table; see the equ
+;                   block at the end - moved out of the
+;                   program image for size, 2026-12-15)
 ;   07900h..07adf  reference table (24 entries x 20)
+;   07ae0h..07bd2h  history table and scratch variables
+;                   (gap after the reference table)
 ;   07c00h..07effh  work buffers (line, render, names)
 ;   08000h..0dfffh  file staging (24 KB); also the chain
 ;                   loader stub's home while it runs
@@ -207,7 +213,7 @@ OVL_EDSEL       equ     OVLBASE + 33    ; (227) editor select
         jp      mdv_start
 ; --- callbacks for the overlay (fixed addresses; the
 ; overlay calls back into the resident file layer) ---
-        jp      fs_begin                ; 04003h CB_FS
+        jp      fs_begin_light          ; 04003h CB_FS
         jp      blk_read                ; 04006h CB_BLK
         ld      (fe_name), hl           ; 04009h CB_FIND:
         jp      find_entry              ;   HL = name
@@ -236,6 +242,7 @@ st_emm_ok:
         ld      (lastkind), a
         ld      (msgptr), a
         ld      (msgptr + 1), a
+        call    fmt_show                ; do not wait blank
         ; resume from an edit round trip, if a state file
         ; with the resume flag is waiting
         call    state_try_resume
@@ -523,9 +530,26 @@ al_sum:
         ld      a, (hl)                 ; the byte
         inc     hl
         push    hl
-        ld      hl, (d_chk)
         ld      e, a
         ld      d, 0
+        ; (2026-12-15) note any SJIS lead byte in the
+        ; stored document: kj_font_init skips the font
+        ; load entirely when there is none. A trail byte
+        ; in the lead range is a false positive, which
+        ; only costs the load it would have done anyway.
+        cp      081h
+        jr      c, al_nosj
+        cp      0a0h
+        jr      c, al_sj
+        cp      0e0h
+        jr      c, al_nosj
+        cp      0fdh
+        jr      nc, al_nosj
+al_sj:
+        ld      a, 1
+        ld      (doc_sjis), a
+al_nosj:
+        ld      hl, (d_chk)
         add     hl, de
         ld      (d_chk), hl
         pop     hl
@@ -744,7 +768,21 @@ dir_save:
 ; fs_begin: read directory block 0 and validate it via
 ; MINFO (IOCS #31), then fs_setup derives the FS1 state.
 ; -> carry set: no readable TOSD directory.
+; fs_begin_light (2026-12-15): the read-only form. It
+; skips the free-index load and cross-check in fs_setup
+; (nine directory record reads - the dominant fixed cost
+; of every file open, measured 2026-12-15), because reads
+; never consult the index: on a damaged index the full
+; form already lets reads proceed (fs_mode 2). Every
+; write path re-validates in full: write_raw runs the
+; full fs_setup itself, delete_file uses fs_begin.
 fs_begin:
+        xor     a
+        jr      fs_beg2
+fs_begin_light:
+        ld      a, 1
+fs_beg2:
+        ld      (fs_light), a
         call    dir_load
         ret     c
         ld      a, (cur_drv)            ; MINFO: a = drive
@@ -803,10 +841,14 @@ fss_g2:
         ld      a, (fs_expblk)
         cp      b
         jr      nz, fss_ro
+        ld      a, (fs_light)
+        or      a
+        jr      nz, fss_fs1             ; read-only: no index
         call    idx_load
         jr      c, fss_ro
         call    idx_check
         jr      c, fss_ro
+fss_fs1:
         ld      a, 1
         ld      (fs_mode), a
         ret
@@ -1264,7 +1306,7 @@ str_tosd:
 ; read_file: NAMEBUF -> STAGE + (fs_size). Carry set if
 ; the file is missing or larger than one text area.
 read_file:
-        call    fs_begin
+        call    fs_begin_light
         jp      c, rf_notfound
         ld      hl, NAMEBUF
         ld      (fe_name), hl
@@ -1382,6 +1424,8 @@ wr_init:
         jp      c, wr_fail
         jr      wr_have
 wr_setup2:
+        xor     a
+        ld      (fs_light), a           ; writes validate fully
         call    fs_setup
         ld      a, (fs_mode)
         cp      2
@@ -2910,6 +2954,30 @@ cb_lp:
         jp      z, cb_scan
         jp      cb_nx
 cb_scan:
+        ; (2026-12-15) quick pre-scan: every link form
+        ; starts with '[', so a line without one cannot
+        ; register a link and the full inline scan (the
+        ; bulk of collect_all on a large document) is
+        ; skipped. A '[' trail byte or code-span bracket
+        ; is a false positive and scans as before.
+        ld      a, (blk_end)
+        ld      hl, blk_start
+        sub     (hl)
+        jp      z, cb_nx
+        ld      b, a
+        ld      hl, RLINE
+        ld      a, (blk_start)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+cb_pre:
+        ld      a, (hl)
+        cp      '['
+        jr      z, cb_doscan
+        inc     hl
+        djnz    cb_pre
+        jp      cb_nx
+cb_doscan:
         call    blk_base_attr
         ld      a, 1
         ld      (sc_collect), a
@@ -3689,6 +3757,18 @@ si_lk_emit:
 ; (foreground colour) are displayed safely.
 ; ---------------------------------------------------------------
 
+; fmt_show (2026-12-15): put "Formating now ..." on the
+; status row before a long operation (document open,
+; font load, editor chain), so the wait never happens
+; on an unchanged or blank screen. The one-shot message
+; is consumed by draw_status itself, so the next redraw
+; shows the normal status line again.
+fmt_show:
+        ld      hl, msg_fmt
+        ld      a, A_MSGOK
+        call    set_msg
+        jp      draw_status
+
 ; set_msg: hl = message (0-terminated), a = attribute.
 ; The message replaces the status line for one redraw.
 set_msg:
@@ -3830,8 +3910,55 @@ ss_none:
 ; redraw: the 24 text rows, the status row, the sig.
 redraw:
         call    sig_update
+        ; (2026-12-15) fence state at (top_line), cached:
+        ; fence_state_upto rescans from line 0 on every
+        ; redraw, which at a deep top line costs as much
+        ; as the drawing itself. The cache holds the
+        ; state at (fc_line); a top line equal to it, one
+        ; past it or one before it adjusts by the single
+        ; line crossed, anything else rescans in full.
+        ; open_doc invalidates it (fc_line = 08000h, a
+        ; value no top line can neighbour).
+        ld      hl, (top_line)
+        ld      de, (fc_line)
+        or      a
+        sbc     hl, de
+        jr      z, rd_fc_hit
+        ld      hl, (top_line)
+        ld      de, (fc_line)
+        inc     de
+        or      a
+        sbc     hl, de
+        jr      z, rd_fc_next
+        ld      hl, (top_line)
+        inc     hl
+        ld      de, (fc_line)
+        or      a
+        sbc     hl, de
+        jr      z, rd_fc_prev
         ld      hl, (top_line)
         call    fence_state_upto
+        jr      rd_fc_set
+rd_fc_hit:
+        ld      a, (fc_state)
+        jr      rd_fc_done
+rd_fc_next:
+        ld      hl, (fc_line)
+        jr      rd_fc_adj
+rd_fc_prev:
+        ld      hl, (top_line)
+rd_fc_adj:
+        call    line_fetch
+        call    is_fence_line
+        ld      a, (fc_state)
+        jr      nc, rd_fc_set
+        xor     1
+rd_fc_set:
+        ld      (fc_state), a
+        ld      hl, (top_line)
+        ld      (fc_line), hl
+        ld      a, (fc_state)
+rd_fc_done:
         ld      (fence_in), a
         ld      hl, (top_line)
         ld      (rd_idx), hl
@@ -4290,6 +4417,7 @@ ds_lp:
 ; the previous document is then untouched (the store is
 ; only rebuilt after the file has been read).
 open_doc:
+        call    fmt_show
         call    read_file
         jp      c, od_fail
         ld      hl, NAMEBUF
@@ -4305,6 +4433,9 @@ open_doc:
         xor     a
         ld      (d_trunc), a
         ld      (leftcol), a
+        ld      (doc_sjis), a
+        ld      hl, 08000h
+        ld      (fc_line), hl           ; fence cache invalid
         ld      hl, 0ffffh
         ld      (sel_idx), hl
         call    sel_sync
@@ -4376,6 +4507,22 @@ kjf_setup:
         ; prep lives there and needs no font
         ld      a, 1
         ld      (kj_ovl), a
+        ; (2026-12-15) a document with no SJIS lead byte
+        ; draws no glyphs, so the font setup - on first
+        ; use a 63 KB stream from disk, measured at some
+        ; 3400 frames, dwarfing everything else at
+        ; startup - is skipped entirely; clearing the
+        ; GVRAM residue of a previous document is all
+        ; that is needed. (kj_state) stays 0, which for
+        ; such a document renders and counts columns
+        ; exactly as the kanji path would. The overlay
+        ; stays resident for the editor chain.
+        ld      a, (doc_sjis)
+        or      a
+        jr      nz, kjf_full
+        call    OVL_CLRALL
+        jr      kjf_done
+kjf_full:
         call    OVL_SETUP
         jr      c, kjf_done
         ld      a, 1
@@ -5196,6 +5343,7 @@ sr_no:
 ; runs from a small stub at STUBHOME (the program area
 ; is overwritten while the stub works).
 chain_sced:
+        call    fmt_show
         ; (203) leave no glyph residue for the editor
         call    kj_clrall
         ; (227) editor selection: with the overlay
@@ -5209,7 +5357,7 @@ chain_sced:
         jp      c, cs_nosced
         jr      cs_have
 cs_legacy:
-        call    fs_begin
+        call    fs_begin_light
         jp      c, cs_nosced
         ld      hl, name_sced
         ld      (fe_name), hl
@@ -5351,6 +5499,7 @@ stubend:
 ; ---------------------------------------------------------------
 main_loop:
         call    redraw
+ml_wait:
         call    C_KEYIN
         ld      (key), a
         cp      009h                    ; TAB
@@ -5398,7 +5547,7 @@ ml_cmp:
         jp      z, key_drive
         cp      'q'
         jp      z, quit_mdv
-        jp      main_loop
+        jp      ml_wait                 ; unknown key: no redraw
 do_next_link_main:
         call    do_next_link
         jp      main_loop
@@ -5413,27 +5562,36 @@ do_back_main:
         jp      main_loop
 key_down:
         ld      hl, (top_line)
+        push    hl
         inc     hl
         call    clamp_top
-        ld      (top_line), hl
-        jp      main_loop
+        jp      kd_set
 key_up:
         ld      hl, (top_line)
         ld      a, h
         or      l
-        jp      z, main_loop
+        jp      z, ml_wait
         dec     hl
         ld      (top_line), hl
         jp      main_loop
 key_pgdn:
         ld      hl, (top_line)
+        push    hl
         ld      de, 24
         add     hl, de
         call    clamp_top
+kd_set:
         ld      (top_line), hl
+        pop     de
+        or      a
+        sbc     hl, de
+        jp      z, ml_wait              ; clamped: no redraw
         jp      main_loop
 key_pgup:
         ld      hl, (top_line)
+        ld      a, h
+        or      l
+        jp      z, ml_wait
         ld      de, 24
         or      a
         sbc     hl, de
@@ -5443,10 +5601,16 @@ kp_set:
         ld      (top_line), hl
         jp      main_loop
 key_top:
+        ld      hl, (top_line)
+        ld      a, h
+        or      l
+        jp      z, ml_wait
         ld      hl, 0
         ld      (top_line), hl
         jp      main_loop
 key_bottom:
+        ld      hl, (top_line)
+        push    hl
         ld      hl, (d_nlines)
         ld      de, 24
         or      a
@@ -5454,9 +5618,11 @@ key_bottom:
         jp      nc, kb_set
         ld      hl, 0
 kb_set:
-        ld      (top_line), hl
-        jp      main_loop
+        jp      kd_set
 key_left:
+        ld      a, (leftcol)
+        or      a
+        jp      z, ml_wait
         ld      a, (leftcol)
         cp      11
         jp      c, kl_zero
@@ -5469,6 +5635,8 @@ kl_set:
         jp      main_loop
 key_right:
         ld      a, (leftcol)
+        cp      40
+        jp      z, ml_wait
         add     a, 10
         cp      41
         jp      c, kr_set
@@ -5657,53 +5825,70 @@ fs_st:  ds      1
 dptr:   ds      2
 ds_src: ds      2
 
-d_nlines: ds    2
-d_nextoff: ds   2
-d_chk:  ds      2
-d_trunc: ds     1
-curfile: ds     10
-top_line: ds    2
-leftcol: ds     1
-sel_idx: ds     2
-sel_line: ds    2
-sel_ord: ds     1
-nlinks: ds      1
-nanch:  ds      1
-nrefs:  ds      1
-resumed: ds     1
-lastkind: ds    1
-histcnt: ds     1
-histtab: ds     MAXHIST * 15
+; (2026-12-15) the document/view variables, the history
+; table and the scratch below live in the fixed work
+; area's gaps (after the anchor and reference tables),
+; not in the program image: the image was 10 bytes under
+; the 10240 cap and the formatting display plus the
+; speed work needed the room. None of them relies on
+; the image's zero initialisation - each is written
+; before it is read on every path (histcnt/resumed/
+; lastkind are zeroed at entry, the rest are set by
+; open_doc / collect_all / state restore), which is
+; what makes the move safe.
+d_nlines        equ     07860h
+d_nextoff       equ     07862h
+d_chk           equ     07864h
+d_trunc         equ     07866h
+curfile         equ     07867h          ; 10 bytes
+top_line        equ     07871h
+leftcol         equ     07873h
+sel_idx         equ     07874h
+sel_line        equ     07876h
+sel_ord         equ     07878h
+nlinks          equ     07879h
+nanch           equ     0787ah
+nrefs           equ     0787bh
+resumed         equ     0787ch
+lastkind        equ     0787dh
+histcnt         equ     0787eh
+histtab         equ     07ae0h          ; MAXHIST * 15 bytes
 st_top: ds      2
 st_left: ds     1
 st_sel: ds      2
 st_flag: ds     1
-st_name: ds     10
+st_name         equ     07b94h          ; 10 bytes
 kj_state: ds    1                       ; (203) kanji available
 kj_ovl: ds      1                       ; (230) overlay resident
-kj_rowhit: ds   1                       ; row drew a glyph
-kj_ord: ds      1                       ; pair ordinal (draw)
-kj_trail: ds    1                       ; pair trail byte
-kj_lead: ds     1                       ; pair lead byte
-kp_posp: ds     2                       ; kj_pair position cell
-kp_tpos: ds     1                       ; kj_pair trail position
-kjf_drv: ds     1                       ; saved drive (init)
-fw_i:   ds      1
-fw_hp:  ds      1
-fw_flen: ds     1
-fw_si:  ds      1
-fw_e:   ds      1
-fw_nlen: ds     1
-fw_line: ds     2
-fw_dcol: ds     1
-fw_dend: ds     1
-frag_len: ds    1
-cs_ent: ds      2
-pr_len: ds      1
-pr_buf: ds      12
-po_b:   ds      1
-key:    ds      1
+kj_rowhit       equ     07baah          ; row drew a glyph
+kj_ord          equ     07babh          ; pair ordinal (draw)
+kj_trail        equ     07bach          ; pair trail byte
+kj_lead         equ     07badh          ; pair lead byte
+kp_posp         equ     07baeh          ; kj_pair position cell
+kp_tpos         equ     07bb0h          ; kj_pair trail position
+kjf_drv         equ     07bb1h          ; saved drive (init)
+fw_i            equ     07bb2h
+fw_hp           equ     07bb3h
+fw_flen         equ     07bb4h
+fw_si           equ     07bb5h
+fw_e            equ     07bb6h
+fw_nlen         equ     07bb7h
+fw_line         equ     07bb8h
+fw_dcol         equ     07bbah
+fw_dend         equ     07bbbh
+frag_len        equ     07bbch
+cs_ent          equ     07bbdh
+pr_len          equ     07bbfh
+pr_buf          equ     07bc0h          ; 12 bytes
+po_b            equ     07bcch
+key             equ     07bcdh
+doc_sjis        equ     07bceh          ; stored doc has SJIS
+fs_light        equ     07bcfh          ; read-only fs_begin
+fc_line         equ     07bd0h          ; fence cache line
+fc_state        equ     07bd2h          ; fence cache state
 
+msg_fmt:
+        db      "Formating now ...", 0
 msg_noemm:
         db      "EMM NOT FOUND", 00dh, 00ah, 0
 msg_notfound:
