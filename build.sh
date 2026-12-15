@@ -210,6 +210,15 @@ PYEOF
 "$PASMO" src/cat.z80 build/cat.bin build/cat.lst
 "$PASMO" src/more.z80 build/more.bin build/more.lst
 "$PASMO" src/less.z80 build/less.bin build/less.lst
+# TVI (tiny vi-like editor, user request 2026-12-14):
+# single buffer, no EMM; binary below DIRBUF 0x6800.
+"$PASMO" src/tvi.z80 build/tvi.bin build/tvi.lst
+python3 - <<'PYEOF2'
+import os
+n = os.path.getsize("build/tvi.bin")
+assert n <= 0x2800, f"tvi.bin too big: {n}"
+print(f"tvi.bin: {n} bytes (cap 10240) PASS")
+PYEOF2
 # TAR (roadmap 85): ustar + LZRC; the binary must stay
 # below the DIRBUF/IDXBUF seats at 0x7800/0x7900.
 "$PASMO" src/tar.z80 build/tar.bin build/tar.lst
@@ -556,6 +565,7 @@ tools/putfiles build/shell.d88 --fs1 \
     build/cat.bin CAT 0x4000 \
     build/more.bin MORE 0x4000 \
     build/less.bin LESS 0x4000 \
+    build/tvi.bin TVI 0x4000 \
     build/toslink.bin TOSLINK 0x4000 \
     src/PAGE.TXT PAGE.TXT 0
 tools/mkd88 build/bootstub.bin build/fd.d88 0x2000 0x2000 full tp=1c
@@ -575,6 +585,7 @@ tools/putfiles build/fd.d88 --fs1 \
     build/copy.bin COPY 0x4000 \
     build/ren.bin REN 0x4000 \
     build/newfile.bin NEWFILE 0x4000 \
+    build/tvi.bin TVI 0x4000 \
     build/toslink.bin TOSLINK 0x4000 \
     build/argtest.bin ARGTEST 0x4000
 tools/mkd88 build/bootstub.bin build/mced.d88 0x2000 0x2000 full tp=1c

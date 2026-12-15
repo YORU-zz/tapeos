@@ -60,6 +60,7 @@
 | CAT | CAT（0x4000）＋CFIO。サンプル PAGE.TXT / KANJI.TXT | CFIO が無いと `NO CFIO` で戻る。入力ファイルが無い場合は `NO FILE: 名前` で残りを表示 |
 | MORE | MORE（0x4000）＋CFIO。サンプル PAGE.TXT | 同上 |
 | LESS | LESS（0x4000）＋CFIO。サンプル PAGE.TXT | 同上。15,872バイト／1,024行超は先頭のみ（`TRUNC` 表示） |
+| TVI | TVI（0x4000）のみ。FS1 層内蔵、CFIO 不要 | 付随ファイル依存なし。ネイティブ形式（TOSD 旧形式／FS1／RAMDISK）のみ、12,288バイト超のファイルは開けない |
 
 ## ファイル・メディア系
 

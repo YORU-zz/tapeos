@@ -1,0 +1,2220 @@
+; tvi.z80 - TVI: tiny vi-like screen editor
+; (TOSD program, load 0x4000). User request
+; 2026-12-14 (vi/ed-class small editor).
+;
+; A single-buffer modal editor for a stock X1: no
+; EMM, no overlay, no other disk file needed. ASCII
+; text only (bytes >= 0x80 are preserved but shown
+; as '?'; use KSCED for Japanese). Unlike SCED
+; there is no per-line length limit and no line
+; count limit: the text is one contiguous buffer
+; of up to 12288 bytes at 0x8000 (the staging /
+; pool area, the COPY precedent - a resident pool
+; module at 0x9000 is overwritten), with a same-size
+; undo snapshot at 0xB000.
+;
+; Run: R TVI, then
+;   G 4000 [0|1] NAME   edit NAME (drive 0=FD,
+;                       1=RAMDISK, default FD;
+;                       a missing file starts
+;                       empty as [New])
+;   G 4000              prompt for drive and file
+;                       (empty file = scratch)
+; Argument form follows roadmap 82: the file named
+; by the arguments is opened with no prompt. -V /
+; --version prints the banner only. Editing itself
+; is interactive by nature.
+;
+; Modes: NORMAL / INSERT / command line (':' and
+; '/' search). Keys (no counts, no visual mode):
+;   move   h l j k w b 0 $ gg G, Ctrl-D/U half page
+;   edit   i a A I o O x D C J r{c} ~ dd yy p P u
+;   ZZ     write and quit
+;   :w [name]  :q  :q!  :wq  :x  :e[!] name
+;   /pat   search forward, n repeats (wraps)
+; Undo is a single whole-buffer snapshot taken
+; before each modifying command (entering INSERT
+; counts once); u swaps current and snapshot, so
+; u again redoes. Yank is one line (yy), p/P paste
+; it below/above as whole lines.
+;
+; Files: native formats only (TOSD legacy / FS1 /
+; RAMDISK) through the embedded fs1prog layer, the
+; COPY write pattern: reserve a fresh extent,
+; write the sectors, commit the entry, then free
+; the replaced extent (FS1) or advance next-free
+; (legacy, never migrated). A damaged FS1 index
+; (mode 2) is refused. Load accepts LF and CRLF;
+; save writes LF. The load address of an existing
+; file is preserved; a new file gets 0.
+;
+; Assemble from the tapeos/ directory.
+
+IOCS_BASE       equ     0e400h
+DIRBUF          equ     06800h
+IDXBUF          equ     06900h
+TEXT            equ     08000h
+UNDO            equ     0b000h
+TMAX            equ     03000h          ; 12288 bytes
+ROWS            equ     23              ; text rows
+
+        org     04000h
+        jp      tvi_main
+
+        include "src/fs1prog.inc"
+        include "src/arglib.inc"
+        include "src/veropt.inc"
+
+; IOCS seats fs1prog does not define
+C_KEYIN         equ     IOCS_BASE + 3 * 1
+C_CLRSCR        equ     IOCS_BASE + 3 * 6
+C_LOCATE        equ     IOCS_BASE + 3 * 7
+
+tvi_main:
+        call    ver_check               ; -V/--version?
+        ret     c                       ; banner only
+        xor     a
+        ld      (mode), a
+        ld      (dirty), a
+        ld      (pending), a
+        ld      (uvalid), a
+        ld      (hasname), a
+        ld      (fs_drv), a             ; default FD
+        ld      hl, 0
+        ld      (tlen), hl
+        ld      (cur), hl
+        ld      (top), hl
+        ld      (goal), hl
+        ld      hl, msg_none
+        ld      (msgptr), hl
+        call    get_argc
+        or      a
+        jp      z, tv_prompt
+        ; arguments: [drive] NAME
+        ld      (argc), a
+        xor     a
+        ld      (argi), a
+        ld      a, (argc)
+        cp      2
+        jp      c, tv_argname
+        xor     a
+        call    arg_nth                 ; argv[0]
+        ld      a, (hl)
+        cp      '0'
+        jp      z, tv_argdrv
+        cp      '1'
+        jp      nz, tv_argname
+tv_argdrv:
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jp      nz, tv_argname          ; not exactly 0/1
+        dec     hl
+        ld      a, (hl)
+        sub     '0'
+        ld      (fs_drv), a
+        ld      a, 1
+        ld      (argi), a
+tv_argname:
+        ld      a, (argi)
+        call    arg_nth                 ; hl = name
+        call    parse_name
+        jp      c, tv_badname
+        call    name_from_buf
+        call    load_file
+        jp      c, tv_loaderr           ; message printed
+        jp      tv_loop
+tv_prompt:
+        ld      hl, msg_banner
+        call    C_PRTMSG
+        ld      hl, msg_driveq
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 4
+        call    C_GETLIN
+        ld      a, (linebuf)
+        or      a
+        jp      z, tv_pfile
+        cp      '1'
+        jp      nz, tv_pfile
+        ld      a, 1
+        ld      (fs_drv), a
+tv_pfile:
+        ld      hl, msg_fileq
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 32
+        call    C_GETLIN
+        or      a
+        jp      z, tv_loop              ; scratch buffer
+        ld      hl, linebuf
+        call    parse_name
+        jp      c, tv_badname
+        call    name_from_buf
+        call    load_file
+        jp      c, tv_loaderr
+tv_loop:
+        call    redraw
+        call    C_KEYIN
+        ld      (key), a
+        ld      a, (mode)
+        or      a
+        jp      z, tv_normal
+        cp      1
+        jp      z, tv_insert
+        call    cmd_key                 ; mode 2: : or /
+        jp      tv_after
+tv_normal:
+        call    normal_key
+        jp      tv_after
+tv_insert:
+        call    insert_key
+tv_after:
+        ld      a, (quit)
+        or      a
+        jp      z, tv_loop
+        call    C_CLRSCR
+        ret
+tv_badname:
+        ld      hl, msg_badname
+        jp      C_PRTMSG
+tv_loaderr:
+        ret                             ; load_file printed
+
+; name_from_buf: NAMEBUF -> fname, hasname = 1
+name_from_buf:
+        ld      hl, NAMEBUF
+        ld      de, fname
+        ld      bc, 10
+        ldir
+        ld      a, 1
+        ld      (hasname), a
+        ret
+
+; ---------------------------------------------------------------
+; file load / save (fs1prog layer, COPY pattern)
+; ---------------------------------------------------------------
+
+; load_file: fname on (fs_drv) -> TEXT. Missing file
+; = empty buffer, [New] message. carry = fatal
+; (no TOSD disk, damaged index, too big, I/O error),
+; message printed.
+load_file:
+        xor     a
+        ld      (fexists), a
+        ld      hl, 0
+        ld      (fload), hl
+        ld      (tlen), hl
+        ld      (cur), hl
+        ld      (top), hl
+        ld      (dirty), a
+        ld      (uvalid), a
+        call    fs_begin
+        jp      c, lf_notosd
+        ld      a, (fs_mode)
+        cp      2
+        jp      z, lf_damaged
+        ld      hl, fname
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        call    find_entry
+        jp      c, lf_new
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (fstart), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (fsize), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (fload), de
+        ld      hl, (fsize)
+        ld      de, TMAX + 1
+        or      a
+        sbc     hl, de
+        jp      nc, lf_toobig
+        ld      a, 1
+        ld      (fexists), a
+        ; read sectors into TEXT
+        ld      hl, (fsize)
+        call    units_of
+        ld      (units), hl
+        ld      hl, (fstart)
+        ld      (t_rec), hl
+        ld      hl, TEXT
+        ld      (t_buf), hl
+lf_rd:
+        ld      hl, (units)
+        ld      a, h
+        or      l
+        jp      z, lf_done
+        dec     hl
+        ld      (units), hl
+        ld      de, (t_rec)
+        ld      hl, (t_buf)
+        ld      a, (fs_drv)
+        call    sec_read
+        jp      c, lf_ioerr
+        ld      hl, (t_rec)
+        inc     hl
+        ld      (t_rec), hl
+        ld      hl, (t_buf)
+        ld      de, 256
+        add     hl, de
+        ld      (t_buf), hl
+        jp      lf_rd
+lf_done:
+        ld      hl, (fsize)
+        ld      (tlen), hl
+        call    strip_cr
+        ld      hl, msg_none
+        ld      (msgptr), hl
+        or      a
+        ret
+lf_new:
+        ld      hl, msg_newfile
+        ld      (msgptr), hl
+        or      a
+        ret
+lf_notosd:
+        ld      hl, msg_notosd
+        jp      lf_err
+lf_damaged:
+        ld      hl, msg_damaged
+        jp      lf_err
+lf_toobig:
+        ld      hl, msg_toobig
+        jp      lf_err
+lf_ioerr:
+        ld      hl, msg_ioerr
+lf_err:
+        call    C_PRTMSG
+        scf
+        ret
+
+; strip_cr: remove CR bytes that precede LF (CRLF
+; files); a lone CR is kept. Compacts in place.
+strip_cr:
+        ld      hl, TEXT                ; src
+        ld      de, TEXT                ; dst
+        ld      bc, (tlen)
+        ld      a, b
+        or      c
+        ret     z
+sc_lp:
+        ld      a, (hl)
+        cp      0dh
+        jp      nz, sc_keep
+        ; CR: drop when next byte is LF
+        push    bc
+        ld      a, b
+        or      c
+        jp      z, sc_keepcr             ; (cannot: bc >= 1)
+        dec     bc
+        ld      a, b
+        or      c
+        jp      z, sc_keepcr             ; CR is last byte
+        inc     hl
+        ld      a, (hl)
+        dec     hl
+        cp      0ah
+        jp      nz, sc_keepcr
+        pop     bc
+        inc     hl                      ; skip CR
+        dec     bc
+        ld      a, b
+        or      c
+        jp      nz, sc_lp
+        jp      sc_done
+sc_keepcr:
+        pop     bc
+        ld      a, 0dh
+sc_keep:
+        ld      (de), a
+        inc     hl
+        inc     de
+        dec     bc
+        ld      a, b
+        or      c
+        jp      nz, sc_lp
+sc_done:
+        ex      de, hl
+        ld      de, TEXT
+        or      a
+        sbc     hl, de
+        ld      (tlen), hl
+        ret
+
+; save_file: TEXT -> fname on (fs_drv). carry =
+; error, message in msgptr. COPY pattern: reserve,
+; write, commit, free the old extent.
+save_file:
+        ld      a, (hasname)
+        or      a
+        jp      z, sf_noname
+        ld      hl, (tlen)
+        call    units_of
+        ld      (units), hl
+        xor     a
+        ld      (wr_active), a
+        ld      (wr_old_exists), a
+        call    fs_begin
+        jp      c, sf_notosd
+        ld      a, (fs_mode)
+        ld      (dst_mode), a
+        cp      2
+        jp      z, sf_damaged
+        ld      hl, fname
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        call    find_entry
+        jp      c, sf_slot
+        ld      a, 1
+        ld      (wr_old_exists), a
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (wr_old_start), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (wr_old_size), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (fload), de              ; preserve load addr
+        jp      sf_reserve
+sf_slot:
+        call    find_free
+        jp      c, sf_dirfull
+sf_reserve:
+        ld      hl, (units)
+        ld      a, h
+        or      l
+        jp      z, sf_zero
+        ld      a, (dst_mode)
+        cp      1
+        jp      z, sf_fs1
+        ; legacy: append at next-free
+        call    dir_load0
+        jp      c, sf_ioerr
+        ld      hl, (DIRBUF + 6)
+        ld      (wr_start), hl
+        ld      de, (units)
+        add     hl, de
+        jp      c, sf_diskfull
+        ld      de, (fs_cap)
+        or      a
+        sbc     hl, de
+        jp      z, sf_reserved
+        jp      c, sf_reserved
+        jp      sf_diskfull
+sf_zero:
+        ld      hl, (fs_dstart)
+        ld      (wr_start), hl
+        jp      sf_reserved
+sf_fs1:
+        ; first-fit free extent, len >= units
+        ld      a, (IDXBUF + 4)
+        or      a
+        jp      z, sf_diskfull
+        ld      (dp_left), a
+        ld      hl, IDXBUF + 8
+        ld      (dp_ptr), hl
+sf_scan:
+        ld      hl, (dp_ptr)
+        inc     hl
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                  ; de = extent len
+        ex      de, hl
+        ld      de, (units)
+        or      a
+        sbc     hl, de
+        jp      nc, sf_found
+        ld      hl, (dp_ptr)
+        ld      de, 4
+        add     hl, de
+        ld      (dp_ptr), hl
+        ld      a, (dp_left)
+        dec     a
+        ld      (dp_left), a
+        jp      nz, sf_scan
+        jp      sf_diskfull
+sf_found:
+        ld      hl, (dp_ptr)
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (wr_start), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                  ; de = extent len
+        ld      hl, (units)
+        or      a
+        sbc     hl, de                  ; units - len
+        jp      z, sf_remove
+        ; split the extent
+        ld      hl, (dp_ptr)
+        push    hl
+        ld      de, (wr_start)
+        ld      hl, (units)
+        add     hl, de
+        ex      de, hl                  ; de = new start
+        pop     hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        push    hl
+        inc     hl
+        ld      d, (hl)
+        dec     hl
+        ld      e, (hl)                  ; de = old len
+        ex      de, hl
+        ld      de, (units)
+        or      a
+        sbc     hl, de
+        ex      de, hl
+        pop     hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        jp      sf_idxsave
+sf_remove:
+        ld      hl, (dp_ptr)
+        ld      a, (dp_left)
+        ld      b, a
+        call    ffe_remove
+sf_idxsave:
+        call    idx_save
+        jp      c, sf_ioerr
+sf_reserved:
+        ld      a, 1
+        ld      (wr_active), a
+        ; zero the tail of the last sector
+        ld      hl, TEXT
+        ld      de, (tlen)
+        add     hl, de
+        ld      b, 0                     ; 256 bytes
+        xor     a
+sf_zpad:
+        ld      (hl), a
+        inc     hl
+        djnz    sf_zpad
+        ; write the sectors
+        ld      hl, (wr_start)
+        ld      (t_rec), hl
+        ld      hl, TEXT
+        ld      (t_buf), hl
+        ld      hl, (units)
+        ld      (wleft), hl
+sf_wr:
+        ld      hl, (wleft)
+        ld      a, h
+        or      l
+        jp      z, sf_commit
+        dec     hl
+        ld      (wleft), hl
+        ld      de, (t_rec)
+        ld      hl, (t_buf)
+        ld      a, (fs_drv)
+        call    sec_write
+        jp      c, sf_abort_io
+        ld      hl, (t_rec)
+        inc     hl
+        ld      (t_rec), hl
+        ld      hl, (t_buf)
+        ld      de, 256
+        add     hl, de
+        ld      (t_buf), hl
+        jp      sf_wr
+sf_commit:
+        call    fs_begin
+        jp      c, sf_abort_io
+        ld      hl, fname
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        call    find_entry
+        jp      nc, sf_cslot
+        call    find_free
+        jp      c, sf_abort_io
+sf_cslot:
+        ld      (dp_ptr), hl
+        ex      de, hl
+        ld      hl, fname
+        ld      bc, 10
+        ldir
+        ld      hl, (dp_ptr)
+        ld      de, 10
+        add     hl, de
+        ld      de, (wr_start)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (tlen)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (fload)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        call    dir_save_n
+        jp      c, sf_abort_io
+        xor     a
+        ld      (wr_active), a
+        ld      (dirty), a
+        ld      a, 1
+        ld      (fexists), a
+        ld      a, (dst_mode)
+        cp      1
+        jp      z, sf_freeold
+        ld      hl, (units)
+        ld      a, h
+        or      l
+        jp      z, sf_done
+        call    dir_load0
+        jp      c, sf_ioerr2
+        ld      hl, (wr_start)
+        ld      de, (units)
+        add     hl, de
+        ld      (DIRBUF + 6), hl
+        xor     a
+        ld      (dirblk), a
+        call    dir_save_n
+        jp      c, sf_ioerr2
+        jp      sf_done
+sf_freeold:
+        ld      a, (wr_old_exists)
+        or      a
+        jp      z, sf_done
+        ld      hl, (wr_old_size)
+        ld      a, h
+        or      l
+        jp      z, sf_done
+        call    units_of
+        ex      de, hl                  ; de = old units
+        ld      hl, (wr_old_start)
+        call    fs_free_extent
+sf_done:
+        call    flush_fd
+        ld      hl, msg_written
+        ld      (msgptr), hl
+        or      a
+        ret
+sf_abort_io:
+        call    save_abort
+sf_ioerr2:
+        ld      hl, msg_ioerr
+        jp      sf_fail
+sf_noname:
+        ld      hl, msg_noname
+        jp      sf_fail
+sf_notosd:
+        ld      hl, msg_notosd
+        jp      sf_fail
+sf_damaged:
+        ld      hl, msg_damaged
+        jp      sf_fail
+sf_dirfull:
+        ld      hl, msg_dirfull
+        jp      sf_fail
+sf_diskfull:
+        ld      hl, msg_diskfull
+        jp      sf_fail
+sf_ioerr:
+        ld      hl, msg_ioerr
+sf_fail:
+        ld      (msgptr), hl
+        scf
+        ret
+
+; save_abort: hand the reserved extent back (FS1)
+save_abort:
+        ld      a, (wr_active)
+        or      a
+        ret     z
+        xor     a
+        ld      (wr_active), a
+        ld      a, (dst_mode)
+        cp      1
+        ret     nz
+        ld      hl, (units)
+        ld      a, h
+        or      l
+        ret     z
+        call    fs_begin
+        ret     c
+        ld      de, (units)
+        ld      hl, (wr_start)
+        call    fs_free_extent
+        jp      flush_fd
+
+sec_read:
+        or      a
+        jp      nz, C_RREAD
+        jp      C_DREAD
+sec_write:
+        or      a
+        jp      nz, C_RWRITE
+        jp      C_DWRITE
+
+; units_of: HL = bytes -> HL = ceil(bytes / 256)
+units_of:
+        ld      a, l
+        or      a
+        ld      a, h
+        jp      z, uo_exact
+        inc     a
+uo_exact:
+        ld      l, a
+        ld      h, 0
+        ret
+
+; ---------------------------------------------------------------
+; text primitives (offsets into TEXT)
+; ---------------------------------------------------------------
+
+; line_start: HL = offset -> HL = start of its line
+line_start:
+        ld      a, h
+        or      l
+        ret     z
+        push    de
+        ld      de, TEXT
+        add     hl, de                  ; ptr
+ls_lp:
+        dec     hl
+        ld      a, (hl)
+        cp      0ah
+        jp      z, ls_found
+        ld      a, h
+        cp      TEXT >> 8
+        jp      nz, ls_lp
+        ld      a, l
+        or      a
+        jp      nz, ls_lp
+        pop     de
+        ld      hl, 0
+        ret
+ls_found:
+        inc     hl
+        ld      de, TEXT
+        or      a
+        sbc     hl, de
+        pop     de
+        ret
+
+; line_end: HL = offset -> HL = offset of the LF
+; ending its line, or tlen
+line_end:
+        push    de
+        ld      de, TEXT
+        add     hl, de
+        ld      de, (tlen)
+        push    hl
+        ld      hl, TEXT
+        add     hl, de
+        ex      de, hl                  ; de = end ptr
+        pop     hl
+le_lp:
+        ld      a, h
+        cp      d
+        jp      nz, le_chk
+        ld      a, l
+        cp      e
+        jp      z, le_done
+le_chk:
+        ld      a, (hl)
+        cp      0ah
+        jp      z, le_done
+        inc     hl
+        jp      le_lp
+le_done:
+        push    de
+        ld      de, TEXT
+        or      a
+        sbc     hl, de
+        pop     de
+        pop     de
+        ret
+
+; cur_col: -> HL = column of cur in its line
+cur_col:
+        ld      hl, (cur)
+        call    line_start
+        ex      de, hl
+        ld      hl, (cur)
+        or      a
+        sbc     hl, de
+        ret
+
+; set_goal: goal = current column
+set_goal:
+        call    cur_col
+        ld      (goal), hl
+        ret
+
+; move_lines: A = count, carry set = down, clear =
+; up. Cursor keeps the goal column, clamped to the
+; line length.
+move_lines:
+        ld      (mv_cnt), a
+        jp      c, mv_down
+mv_up:
+        ld      a, (mv_cnt)
+        or      a
+        jp      z, mv_place
+        dec     a
+        ld      (mv_cnt), a
+        ld      hl, (cur)
+        call    line_start
+        ld      a, h
+        or      l
+        jp      z, mv_place             ; already first
+        dec     hl                      ; the LF before
+        call    line_start
+        ld      (cur), hl
+        jp      mv_up
+mv_down:
+        ld      a, (mv_cnt)
+        or      a
+        jp      z, mv_place
+        dec     a
+        ld      (mv_cnt), a
+        ld      hl, (cur)
+        call    line_end                ; hl = LF or tlen
+        ld      de, (tlen)
+        or      a
+        push    hl
+        sbc     hl, de
+        pop     hl
+        jp      z, mv_place             ; last line
+        inc     hl
+        ld      (cur), hl
+        jp      mv_down
+mv_place:
+        ld      hl, (cur)
+        call    line_start
+        ld      (tmp16), hl             ; line start
+        call    line_end
+        ld      de, (tmp16)
+        or      a
+        sbc     hl, de                  ; hl = line length
+        ld      de, (goal)
+        or      a
+        push    hl
+        sbc     hl, de                  ; len - goal
+        pop     hl
+        jp      c, mv_clamp             ; goal past end
+        ld      hl, (goal)
+mv_clamp:
+        ld      de, (tmp16)
+        add     hl, de
+        ld      (cur), hl
+        ret
+
+; snapshot: TEXT -> UNDO, remember len/cur
+snapshot:
+        ld      hl, (tlen)
+        ld      (ulen), hl
+        ld      hl, (cur)
+        ld      (ucur), hl
+        ld      a, 1
+        ld      (uvalid), a
+        ld      bc, (tlen)
+        ld      a, b
+        or      c
+        ret     z
+        ld      hl, TEXT
+        ld      de, UNDO
+        ldir
+        ret
+
+; insert_byte: A at cur, cur advances. carry =
+; buffer full (message set).
+insert_byte:
+        ld      (ib_ch), a
+        ld      hl, (tlen)
+        ld      de, TMAX
+        or      a
+        sbc     hl, de
+        jp      nc, ib_full
+        ld      hl, (tlen)
+        ld      de, (cur)
+        or      a
+        sbc     hl, de                  ; bytes after cur
+        ld      a, h
+        or      l
+        jp      z, ib_store
+        ld      b, h
+        ld      c, l
+        ld      hl, TEXT
+        ld      de, (tlen)
+        add     hl, de
+        dec     hl                      ; last byte
+        ld      d, h
+        ld      e, l
+        inc     de
+        lddr
+ib_store:
+        ld      hl, TEXT
+        ld      de, (cur)
+        add     hl, de
+        ld      a, (ib_ch)
+        ld      (hl), a
+        ld      hl, (tlen)
+        inc     hl
+        ld      (tlen), hl
+        ld      hl, (cur)
+        inc     hl
+        ld      (cur), hl
+        ld      a, 1
+        ld      (dirty), a
+        or      a
+        ret
+ib_full:
+        ld      hl, msg_full
+        ld      (msgptr), hl
+        scf
+        ret
+
+; delete_range: HL = start offset, BC = length.
+; Caller fixes cur.
+delete_range:
+        ld      (dr_start), hl
+        ld      (dr_len), bc
+        ld      a, b
+        or      c
+        ret     z
+        ld      hl, (tlen)
+        ld      de, (dr_start)
+        or      a
+        sbc     hl, de
+        ld      de, (dr_len)
+        or      a
+        sbc     hl, de                  ; bytes after range
+        ld      a, h
+        or      l
+        jp      z, dr_shrink
+        ld      b, h
+        ld      c, l
+        ld      hl, TEXT
+        ld      de, (dr_start)
+        add     hl, de
+        ld      de, (dr_len)
+        add     hl, de                  ; src
+        ld      de, TEXT
+        push    hl
+        ld      hl, (dr_start)
+        add     hl, de
+        ex      de, hl                  ; de = dst
+        pop     hl
+        ldir
+dr_shrink:
+        ld      hl, (tlen)
+        ld      de, (dr_len)
+        or      a
+        sbc     hl, de
+        ld      (tlen), hl
+        ld      a, 1
+        ld      (dirty), a
+        ret
+
+; clamp_cur: cur <= tlen
+clamp_cur:
+        ld      hl, (cur)
+        ld      de, (tlen)
+        or      a
+        sbc     hl, de
+        ret     c
+        ret     z
+        ld      hl, (tlen)
+        ld      (cur), hl
+        ret
+
+; ---------------------------------------------------------------
+; redraw: 23 text rows + status row 24
+; ---------------------------------------------------------------
+redraw:
+        call    ensure_visible
+        call    cur_col
+        ld      (curcol), hl
+        ; horizontal offset follows the cursor
+        ld      hl, 0
+        ld      (hoff), hl
+        ld      hl, (curcol)
+        ld      de, 40
+        or      a
+        sbc     hl, de
+        jp      c, rd_hoff_done
+        ld      hl, (curcol)
+        ld      de, 39
+        or      a
+        sbc     hl, de
+        ld      (hoff), hl
+rd_hoff_done:
+        call    C_CLRSCR
+        ld      hl, (top)
+        ld      (rd_ptr), hl            ; line start offset
+        xor     a
+        ld      (rd_row), a
+rd_row_lp:
+        ld      a, (rd_row)
+        cp      ROWS
+        jp      nc, rd_status
+        ld      h, 0
+        ld      l, a
+        call    C_LOCATE
+        ld      hl, (rd_ptr)
+        ld      de, (tlen)
+        or      a
+        sbc     hl, de
+        jp      c, rd_line
+        jp      nz, rd_tilde
+        ; rd_ptr == tlen: a line only if text ends
+        ; with LF (or is empty)
+        ld      hl, (tlen)
+        ld      a, h
+        or      l
+        jp      z, rd_line              ; empty buffer
+        ld      hl, TEXT
+        ld      de, (tlen)
+        add     hl, de
+        dec     hl
+        ld      a, (hl)
+        cp      0ah
+        jp      z, rd_line
+rd_tilde:
+        ld      a, '~'
+        call    C_CONOUT
+        ld      b, 39
+        call    print_spaces
+        jp      rd_next
+rd_line:
+        call    draw_line               ; uses rd_ptr
+rd_next:
+        ; advance rd_ptr to the next line start
+        ld      hl, (rd_ptr)
+        call    line_end
+        ld      de, (tlen)
+        or      a
+        push    hl
+        sbc     hl, de
+        pop     hl
+        jp      z, rd_past
+        inc     hl
+        ld      (rd_ptr), hl
+        jp      rd_row_inc
+rd_past:
+        ld      hl, (tlen)
+        inc     hl
+        ld      (rd_ptr), hl            ; past end: '~'
+rd_row_inc:
+        ld      a, (rd_row)
+        inc     a
+        ld      (rd_row), a
+        jp      rd_row_lp
+rd_status:
+        ld      h, 0
+        ld      l, 24
+        call    C_LOCATE
+        xor     a
+        ld      (scol), a
+        ld      a, (mode)
+        or      a
+        jp      z, rd_st_name
+        cp      1
+        jp      z, rd_st_ins
+        ; command / search line: prompt + cmdbuf
+        ld      a, (cmdprompt)
+        call    st_char
+        ld      hl, cmdbuf
+        call    st_str
+        jp      rd_st_pad
+rd_st_ins:
+        ld      hl, msg_insert
+        call    st_str
+rd_st_name:
+        ld      a, (hasname)
+        or      a
+        jp      z, rd_st_noname
+        ld      hl, fname
+        ld      b, 10
+rd_st_fn:
+        ld      a, (hl)
+        cp      ' '
+        jp      z, rd_st_dirty
+        push    hl
+        push    bc
+        call    st_char
+        pop     bc
+        pop     hl
+        inc     hl
+        djnz    rd_st_fn
+        jp      rd_st_dirty
+rd_st_noname:
+        ld      hl, msg_scratch
+        call    st_str
+rd_st_dirty:
+        ld      a, (dirty)
+        or      a
+        jp      z, rd_st_msg
+        ld      hl, msg_modified
+        call    st_str
+rd_st_msg:
+        ld      a, ' '
+        call    st_char
+        ld      hl, (msgptr)
+        call    st_str
+rd_st_pad:
+        ld      a, (scol)
+        cp      40
+        jp      nc, rd_cursor
+        ld      b, a
+        ld      a, 40
+        sub     b
+        ld      b, a
+        call    print_spaces
+rd_cursor:
+        ; cursor row = lines from top to cursor line
+        ld      hl, (cur)
+        call    line_start
+        ld      (tmp16), hl
+        ld      hl, (top)
+        ld      (rd_ptr), hl
+        xor     a
+        ld      (rd_row), a
+rd_cur_lp:
+        ld      hl, (rd_ptr)
+        ld      de, (tmp16)
+        or      a
+        sbc     hl, de
+        jp      z, rd_cur_done
+        ld      hl, (rd_ptr)
+        call    line_end
+        inc     hl
+        ld      (rd_ptr), hl
+        ld      a, (rd_row)
+        inc     a
+        ld      (rd_row), a
+        jp      rd_cur_lp
+rd_cur_done:
+        ld      a, (mode)
+        cp      2
+        jp      z, rd_cur_cmd
+        ld      hl, (curcol)
+        ld      de, (hoff)
+        or      a
+        sbc     hl, de
+        ld      h, l                     ; x
+        ld      a, (rd_row)
+        ld      l, a                    ; y
+        jp      C_LOCATE
+rd_cur_cmd:
+        ld      a, (cmdlen)
+        inc     a
+        ld      h, a
+        ld      l, 24
+        jp      C_LOCATE
+
+; draw_line: print the line at rd_ptr, hoff-skipped,
+; padded to 40 columns
+draw_line:
+        ld      hl, (rd_ptr)
+        ld      de, (hoff)
+        add     hl, de                  ; start offset
+        ld      (dl_ptr), hl
+        xor     a
+        ld      (dl_col), a
+dl_lp:
+        ld      a, (dl_col)
+        cp      40
+        ret     nc
+        ld      hl, (dl_ptr)
+        ld      de, (tlen)
+        or      a
+        sbc     hl, de
+        jp      nc, dl_pad               ; at/past end
+        ld      hl, TEXT
+        ld      de, (dl_ptr)
+        add     hl, de
+        ld      a, (hl)
+        cp      0ah
+        jp      z, dl_pad
+        cp      09h
+        jp      z, dl_space
+        cp      20h
+        jp      c, dl_q
+        cp      7fh
+        jp      c, dl_put
+dl_q:
+        ld      a, '?'
+        jp      dl_put
+dl_space:
+        ld      a, ' '
+dl_put:
+        call    C_CONOUT
+        ld      hl, dl_ptr
+        inc     (hl)
+        jp      nz, dl_col_inc
+        inc     hl
+        inc     (hl)
+dl_col_inc:
+        ld      a, (dl_col)
+        inc     a
+        ld      (dl_col), a
+        jp      dl_lp
+dl_pad:
+        ld      a, (dl_col)
+        cp      40
+        ret     nc
+        ld      b, a
+        ld      a, 40
+        sub     b
+        ld      b, a
+        jp      print_spaces
+
+print_spaces:
+        ld      a, ' '
+ps_lp:
+        push    bc
+        call    C_CONOUT
+        pop     bc
+        djnz    ps_lp
+        ret
+
+; st_char / st_str: status printing with column count
+st_char:
+        push    af
+        ld      a, (scol)
+        cp      40
+        jp      nc, stc_skip
+        inc     a
+        ld      (scol), a
+        pop     af
+        jp      C_CONOUT
+stc_skip:
+        pop     af
+        ret
+st_str:
+        ld      a, (hl)
+        or      a
+        ret     z
+        push    hl
+        call    st_char
+        pop     hl
+        inc     hl
+        jp      st_str
+
+; ensure_visible: adjust top so the cursor line is
+; within ROWS of top
+ensure_visible:
+        ld      hl, (cur)
+        call    line_start
+        ld      (tmp16), hl             ; cursor line
+        ld      hl, (top)
+        ld      de, (tmp16)
+        or      a
+        sbc     hl, de
+        jp      c, ev_count             ; top above cursor
+        jp      z, ev_count
+        ld      hl, (tmp16)             ; cursor above top
+        ld      (top), hl
+        ret
+ev_count:
+        ld      hl, (top)
+        ld      (rd_ptr), hl
+        xor     a
+        ld      (rd_row), a
+ev_lp:
+        ld      hl, (rd_ptr)
+        ld      de, (tmp16)
+        or      a
+        sbc     hl, de
+        jp      z, ev_done
+        ld      hl, (rd_ptr)
+        call    line_end
+        inc     hl
+        ld      (rd_ptr), hl
+        ld      a, (rd_row)
+        inc     a
+        ld      (rd_row), a
+        jp      ev_lp
+ev_done:
+        ld      a, (rd_row)
+        cp      ROWS
+        ret     c
+        ; advance top by (row - ROWS + 1) lines
+        sub     ROWS - 1
+        ld      (mv_cnt), a
+ev_adv:
+        ld      a, (mv_cnt)
+        or      a
+        ret     z
+        dec     a
+        ld      (mv_cnt), a
+        ld      hl, (top)
+        call    line_end
+        inc     hl
+        ld      (top), hl
+        jp      ev_adv
+
+; ---------------------------------------------------------------
+; NORMAL mode
+; ---------------------------------------------------------------
+normal_key:
+        ld      hl, msg_none
+        ld      (msgptr), hl
+        ld      a, (pending)
+        or      a
+        jp      nz, nk_pending
+        ld      a, (key)
+        cp      'h'
+        jp      z, nk_left
+        cp      'l'
+        jp      z, nk_right
+        cp      'j'
+        jp      z, nk_down
+        cp      'k'
+        jp      z, nk_up
+        cp      '0'
+        jp      z, nk_home
+        cp      '$'
+        jp      z, nk_eol
+        cp      'w'
+        jp      z, nk_word
+        cp      'b'
+        jp      z, nk_back
+        cp      'G'
+        jp      z, nk_bottom
+        cp      04h                      ; Ctrl-D
+        jp      z, nk_halfdown
+        cp      15h                      ; Ctrl-U
+        jp      z, nk_halfup
+        cp      'i'
+        jp      z, nk_insert
+        cp      'a'
+        jp      z, nk_append
+        cp      'A'
+        jp      z, nk_append_eol
+        cp      'I'
+        jp      z, nk_insert_home
+        cp      'o'
+        jp      z, nk_open_below
+        cp      'O'
+        jp      z, nk_open_above
+        cp      'x'
+        jp      z, nk_del_char
+        cp      'D'
+        jp      z, nk_del_eol
+        cp      'C'
+        jp      z, nk_change_eol
+        cp      'J'
+        jp      z, nk_join
+        cp      '~'
+        jp      z, nk_tilde
+        cp      'u'
+        jp      z, nk_undo
+        cp      'p'
+        jp      z, nk_paste_below
+        cp      'P'
+        jp      z, nk_paste_above
+        cp      'n'
+        jp      z, nk_search_next
+        cp      ':'
+        jp      z, nk_cmdline
+        cp      '/'
+        jp      z, nk_searchline
+        ; pending operators: d y g r Z
+        cp      'd'
+        jp      z, nk_set_pending
+        cp      'y'
+        jp      z, nk_set_pending
+        cp      'g'
+        jp      z, nk_set_pending
+        cp      'r'
+        jp      z, nk_set_pending
+        cp      'Z'
+        jp      z, nk_set_pending
+        ret
+nk_set_pending:
+        ld      (pending), a
+        ret
+nk_left:
+        ld      hl, (cur)
+        call    line_start
+        ld      d, h
+        ld      e, l
+        ld      hl, (cur)
+        or      a
+        sbc     hl, de
+        ret     z                       ; at line start
+        ld      hl, (cur)
+        dec     hl
+        ld      (cur), hl
+        jp      set_goal
+nk_right:
+        ld      hl, (cur)
+        call    line_end
+        ld      de, (cur)
+        or      a
+        sbc     hl, de
+        ret     z                       ; at line end
+        ld      hl, (cur)
+        inc     hl
+        ld      (cur), hl
+        jp      set_goal
+nk_down:
+        ld      a, 1
+        scf
+        jp      move_lines
+nk_up:
+        ld      a, 1
+        or      a
+        jp      move_lines
+nk_home:
+        ld      hl, (cur)
+        call    line_start
+        ld      (cur), hl
+        jp      set_goal
+nk_eol:
+        ld      hl, (cur)
+        call    line_end
+        ld      (cur), hl
+        jp      set_goal
+nk_halfdown:
+        ld      a, 12
+        scf
+        jp      move_lines
+nk_halfup:
+        ld      a, 12
+        or      a
+        jp      move_lines
+nk_bottom:
+        ld      hl, (tlen)
+        ld      a, h
+        or      l
+        jp      z, nkb_set
+        dec     hl                      ; last byte; when
+        ld      (cur), hl               ; it is LF, the
+        call    byte_at_cur             ; last line with
+        cp      0ah                     ; content is above
+        jp      nz, nkb_ls
+        ld      hl, (cur)
+        ld      a, h
+        or      l
+        jp      z, nkb_set
+        dec     hl
+        ld      (cur), hl
+nkb_ls:
+        ld      hl, (cur)
+        call    line_start
+nkb_set:
+        ld      (cur), hl
+        jp      set_goal
+nk_word:
+        ; skip non-space, then space (LF is space)
+        ld      hl, (cur)
+nkw_1:
+        call    at_end
+        ret     c
+        call    byte_at_cur
+        cp      ' '
+        jp      z, nkw_2
+        cp      09h
+        jp      z, nkw_2
+        cp      0ah
+        jp      z, nkw_2
+        call    cur_inc
+        jp      nkw_1
+nkw_2:
+        call    at_end
+        ret     c
+        call    byte_at_cur
+        cp      ' '
+        jp      z, nkw_3
+        cp      09h
+        jp      z, nkw_3
+        cp      0ah
+        jp      nz, nkw_done
+nkw_3:
+        call    cur_inc
+        jp      nkw_2
+nkw_done:
+        jp      set_goal
+nk_back:
+        ld      hl, (cur)
+        ld      a, h
+        or      l
+        ret     z
+        call    cur_dec
+nkb_1:
+        ld      hl, (cur)
+        ld      a, h
+        or      l
+        jp      z, nkb_done
+        call    byte_at_cur
+        cp      ' '
+        jp      z, nkb_dec
+        cp      09h
+        jp      z, nkb_dec
+        cp      0ah
+        jp      nz, nkb_2
+nkb_dec:
+        call    cur_dec
+        jp      nkb_1
+nkb_2:
+        ld      hl, (cur)
+        ld      a, h
+        or      l
+        jp      z, nkb_done
+        call    cur_dec
+        call    byte_at_cur
+        cp      ' '
+        jp      z, nkb_fwd
+        cp      09h
+        jp      z, nkb_fwd
+        cp      0ah
+        jp      nz, nkb_2
+nkb_fwd:
+        call    cur_inc
+nkb_done:
+        jp      set_goal
+
+at_end:                                 ; carry = cur >= tlen
+        ld      hl, (cur)
+        ld      de, (tlen)
+        or      a
+        sbc     hl, de
+        ccf
+        ret
+byte_at_cur:
+        ld      hl, TEXT
+        ld      de, (cur)
+        add     hl, de
+        ld      a, (hl)
+        ret
+cur_inc:
+        ld      hl, (cur)
+        inc     hl
+        ld      (cur), hl
+        ret
+cur_dec:
+        ld      hl, (cur)
+        dec     hl
+        ld      (cur), hl
+        ret
+
+nk_insert:
+        call    snapshot
+        ld      a, 1
+        ld      (mode), a
+        ret
+nk_append:
+        call    nk_right
+        jp      nk_insert
+nk_append_eol:
+        call    nk_eol
+        jp      nk_insert
+nk_insert_home:
+        call    nk_home
+        jp      nk_insert
+nk_open_below:
+        call    snapshot
+        call    nk_eol
+        ld      a, 0ah
+        call    insert_byte
+        ld      a, 1
+        ld      (mode), a
+        jp      set_goal
+nk_open_above:
+        call    snapshot
+        call    nk_home
+        ld      a, 0ah
+        call    insert_byte
+        call    cur_dec                 ; start of new line
+        ld      a, 1
+        ld      (mode), a
+        jp      set_goal
+nk_del_char:
+        call    at_end
+        ret     c
+        call    snapshot
+        ld      hl, (cur)
+        ld      bc, 1
+        call    delete_range
+        jp      set_goal
+nk_del_eol:
+        call    snapshot
+        ld    hl, (cur)
+        call    line_end
+        ld      de, (cur)
+        or      a
+        sbc     hl, de
+        ld      b, h
+        ld      c, l
+        ld      hl, (cur)
+        call    delete_range
+        jp      set_goal
+nk_change_eol:
+        call    nk_del_eol
+        ld      a, 1
+        ld      (mode), a
+        ret
+nk_join:
+        ld      hl, (cur)
+        call    line_end                ; hl = LF offset
+        ld      de, (tlen)
+        or      a
+        push    hl
+        sbc     hl, de
+        pop     hl
+        ret     z                       ; no next line
+        call    snapshot
+        ld      (cur), hl
+        ld      bc, 1
+        call    delete_range            ; remove the LF
+        jp      set_goal
+nk_tilde:
+        call    at_end
+        ret     c
+        call    byte_at_cur
+        cp      'a'
+        jp      c, nkt_upper
+        cp      'z' + 1
+        jp      nc, nkt_move
+        call    snapshot
+        and     0dfh
+        jp      nkt_store
+nkt_upper:
+        cp      'A'
+        jp      c, nkt_move
+        cp      'Z' + 1
+        jp      nc, nkt_move
+        call    snapshot
+        or      20h
+nkt_store:
+        ld      hl, TEXT
+        ld      de, (cur)
+        add     hl, de
+        ld      (hl), a
+        ld      a, 1
+        ld      (dirty), a
+nkt_move:
+        jp      nk_right
+nk_undo:
+        ld      a, (uvalid)
+        or      a
+        jp      z, nku_none
+        ; swap TEXT <-> UNDO byte by byte
+        ld      hl, (tlen)
+        ld      de, (ulen)
+        or      a
+        sbc     hl, de
+        jp      nc, nku_len
+        ld      hl, (ulen)
+        jp      nku_swap
+nku_len:
+        ld      hl, (tlen)
+nku_swap:
+        ld      b, h
+        ld      c, l
+        ld      a, b
+        or      c
+        jp      z, nku_meta
+        ld      hl, TEXT
+        ld      de, UNDO
+nku_lp:
+        ld      a, (hl)
+        push    af
+        ld      a, (de)
+        ld      (hl), a
+        pop     af
+        ld      (de), a
+        inc     hl
+        inc     de
+        dec     bc
+        ld      a, b
+        or      c
+        jp      nz, nku_lp
+nku_meta:
+        ld      hl, (tlen)
+        ld      de, (ulen)
+        ld      (ulen), hl
+        ld      (tlen), de
+        ld      hl, (cur)
+        ld      de, (ucur)
+        ld      (ucur), hl
+        ld      (cur), de
+        call    clamp_cur
+        ld      a, 1
+        ld      (dirty), a
+        jp      set_goal
+nku_none:
+        ld      hl, msg_noundo
+        ld      (msgptr), hl
+        ret
+nk_paste_below:
+        ld      a, (yanklen)
+        or      a
+        ret     z
+        call    snapshot
+        call    nk_eol
+        ld      a, 0ah
+        call    insert_byte
+        jp      nk_paste_body
+nk_paste_above:
+        ld      a, (yanklen)
+        or      a
+        ret     z
+        call    snapshot
+        call    nk_home
+nk_paste_body:
+        ld      hl, yankbuf
+        ld      (tmp16), hl
+        ld      a, (yanklen)
+        ld      (mv_cnt), a
+nkp_lp:
+        ld      a, (mv_cnt)
+        or      a
+        jp      z, nkp_done
+        dec     a
+        ld      (mv_cnt), a
+        ld      hl, (tmp16)
+        ld      a, (hl)
+        inc     hl
+        ld      (tmp16), hl
+        push    af
+        call    insert_byte
+        pop     af
+        jp      nkp_lp
+nkp_done:
+        ; cursor to the start of the pasted line
+        ld      hl, (cur)
+        call    line_start
+        ld      (cur), hl
+        jp      set_goal
+nk_cmdline:
+        ld      a, ':'
+        jp      nk_cmdstart
+nk_searchline:
+        ld      a, '/'
+nk_cmdstart:
+        ld      (cmdprompt), a
+        xor     a
+        ld      (cmdlen), a
+        ld      hl, cmdbuf
+        ld      (hl), a
+        ld      a, 2
+        ld      (mode), a
+        ret
+nk_search_next:
+        ld      a, (patlen)
+        or      a
+        ret     z
+        jp      do_search
+
+; pending second key: dd yy gg r{c} ZZ
+nk_pending:
+        ld      b, a                    ; pending op
+        xor     a
+        ld      (pending), a
+        ld      a, (key)
+        cp      b
+        jp      z, nkp_double
+        ld      a, b
+        cp      'r'
+        jp      z, nkp_replace
+        ret                             ; cancelled
+nkp_double:
+        ld      a, b
+        cp      'd'
+        jp      z, nkp_dd
+        cp      'y'
+        jp      z, nkp_yy
+        cp      'g'
+        jp      z, nkp_gg
+        cp      'Z'
+        jp      z, nkp_zz
+        ret
+nkp_gg:
+        ld      hl, 0
+        ld      (cur), hl
+        jp      set_goal
+nkp_zz:
+        call    save_file
+        ret     c
+        ld      a, 1
+        ld      (quit), a
+        ret
+nkp_yy:
+        call    yank_line
+        ld      hl, msg_yanked
+        ld      (msgptr), hl
+        ret
+nkp_dd:
+        call    yank_line
+        call    snapshot
+        ld      hl, (cur)
+        call    line_start
+        ld      (tmp16), hl             ; line start
+        call    line_end                ; hl = LF / tlen
+        ld      de, (tlen)
+        or      a
+        push    hl
+        sbc     hl, de
+        pop     hl
+        jp      z, nkp_dd_last
+        inc     hl                      ; include the LF
+        jp      nkp_dd_del
+nkp_dd_last:
+        ; last line: also take the preceding LF
+        ld      hl, (tmp16)
+        ld      a, h
+        or      l
+        jp      z, nkp_dd_del0
+        dec     hl
+        ld      (tmp16), hl
+nkp_dd_del0:
+        ld      hl, (tlen)
+nkp_dd_del:
+        ld      de, (tmp16)
+        or      a
+        sbc     hl, de
+        ld      b, h
+        ld      c, l                   ; length
+        ld      hl, (tmp16)
+        call    delete_range
+        ld      hl, (tmp16)
+        ld      (cur), hl
+        call    clamp_cur
+        ld      hl, (cur)
+        call    line_start
+        ld      (cur), hl
+        jp      set_goal
+nkp_replace:
+        call    at_end
+        ret     c
+        call    byte_at_cur
+        cp      0ah
+        ret     z
+        ld      a, (key)
+        cp      20h
+        ret     c
+        cp      7fh
+        ret     nc
+        call    snapshot
+        ld      hl, TEXT
+        ld      de, (cur)
+        add     hl, de
+        ld      a, (key)
+        ld      (hl), a
+        ld      a, 1
+        ld      (dirty), a
+        ret
+
+; yank_line: current line text (no LF) -> yankbuf,
+; capped at 255 bytes
+yank_line:
+        ld      hl, (cur)
+        call    line_start
+        ld      (tmp16), hl
+        call    line_end
+        ld      de, (tmp16)
+        or      a
+        sbc     hl, de                  ; length
+        ld      a, h
+        or      a
+        jp      z, yl_len
+        ld      a, 255
+        jp      yl_set
+yl_len:
+        ld      a, l
+yl_set:
+        ld      (yanklen), a
+        or      a
+        ret     z
+        ld      c, a
+        ld      b, 0
+        ld      hl, TEXT
+        ld      de, (tmp16)
+        add     hl, de
+        ld      de, yankbuf
+        ldir
+        ret
+
+; ---------------------------------------------------------------
+; INSERT mode
+; ---------------------------------------------------------------
+insert_key:
+        ld      a, (key)
+        cp      1bh                     ; ESC
+        jp      z, ik_esc
+        cp      0dh
+        jp      z, ik_enter
+        cp      0ah
+        jp      z, ik_enter
+        cp      08h                     ; BS
+        jp      z, ik_bs
+        cp      7fh                     ; DEL acts as BS
+        jp      z, ik_bs
+        cp      09h                     ; TAB
+        jp      z, ik_put
+        cp      20h
+        ret     c
+        cp      7fh
+        ret     nc
+ik_put:
+        call    insert_byte
+        jp      set_goal
+ik_enter:
+        ld      a, 0ah
+        call    insert_byte
+        jp      set_goal
+ik_bs:
+        ld      hl, (cur)
+        ld      a, h
+        or      l
+        ret     z
+        call    cur_dec
+        ld      hl, (cur)
+        ld      bc, 1
+        call    delete_range
+        jp      set_goal
+ik_esc:
+        xor     a
+        ld      (mode), a
+        jp      nk_left                 ; vi: step back
+
+; ---------------------------------------------------------------
+; command / search line (mode 2)
+; ---------------------------------------------------------------
+cmd_key:
+        ld      a, (key)
+        cp      1bh
+        jp      z, ck_cancel
+        cp      0dh
+        jp      z, ck_exec
+        cp      0ah
+        jp      z, ck_exec
+        cp      08h
+        jp      z, ck_bs
+        cp      7fh
+        jp      z, ck_bs
+        cp      20h
+        ret     c
+        cp      7fh
+        ret     nc
+        ld      b, a
+        ld      a, (cmdlen)
+        cp      38
+        ret     nc
+        ld      hl, cmdbuf
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      (hl), b
+        inc     hl
+        ld      (hl), 0
+        ld      a, (cmdlen)
+        inc     a
+        ld      (cmdlen), a
+        ret
+ck_bs:
+        ld      a, (cmdlen)
+        or      a
+        jp      z, ck_cancel
+        dec     a
+        ld      (cmdlen), a
+        ld      hl, cmdbuf
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      (hl), 0
+        ret
+ck_cancel:
+        xor     a
+        ld      (mode), a
+        ret
+ck_exec:
+        xor     a
+        ld      (mode), a
+        ld      a, (cmdprompt)
+        cp      '/'
+        jp      z, ck_search
+        jp      exec_cmd
+ck_search:
+        ld      a, (cmdlen)
+        or      a
+        ret     z
+        ld      (patlen), a
+        ld      hl, cmdbuf
+        ld      de, patbuf
+        ld      bc, 39
+        ldir
+        jp      do_search
+
+; do_search: patbuf/patlen forward from cur+1, wrap
+do_search:
+        ld      hl, (cur)
+        inc     hl
+        ld      (srch_pos), hl
+        ld      a, 2
+        ld      (srch_pass), a
+ds_pass:
+        ld      hl, (srch_pos)
+        ld      (srch_i), hl
+ds_lp:
+        ld      hl, (srch_i)
+        ld      a, (patlen)
+        ld      e, a
+        ld      d, 0
+        add     hl, de                  ; end of match
+        ld      de, (tlen)
+        or      a
+        sbc     hl, de
+        jp      c, ds_try
+        jp      z, ds_try
+        jp      ds_wrap
+ds_try:
+        ld      hl, TEXT
+        ld      de, (srch_i)
+        add     hl, de
+        ld      de, patbuf
+        ld      a, (patlen)
+        ld      b, a
+ds_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jp      nz, ds_next
+        inc     hl
+        inc     de
+        djnz    ds_cmp
+        ld      hl, (srch_i)
+        ld      (cur), hl
+        jp      set_goal
+ds_next:
+        ld      hl, (srch_i)
+        inc     hl
+        ld      (srch_i), hl
+        jp      ds_lp
+ds_wrap:
+        ld      a, (srch_pass)
+        dec     a
+        ld      (srch_pass), a
+        jp      z, ds_notfound
+        ld      hl, 0
+        ld      (srch_pos), hl
+        jp      ds_pass
+ds_notfound:
+        ld      hl, msg_notfound
+        ld      (msgptr), hl
+        ret
+
+; exec_cmd: cmdbuf is the ':' command
+exec_cmd:
+        ld      hl, cmdbuf
+        ld      a, (hl)
+        cp      'w'
+        jp      z, ec_w
+        cp      'q'
+        jp      z, ec_q
+        cp      'x'
+        jp      z, ec_x
+        cp      'e'
+        jp      z, ec_e
+        jp      ec_unknown
+ec_w:
+        inc     hl
+        ld      a, (hl)
+        cp      'q'
+        jp      z, ec_wq
+        call    ec_optname              ; :w [name]
+        ret     c
+        jp      save_file
+ec_wq:
+        call    save_file
+        ret     c
+        ld      a, 1
+        ld      (quit), a
+        ret
+ec_x:
+        jp      ec_wq
+ec_q:
+        inc     hl
+        ld      a, (hl)
+        cp      '!'
+        jp      z, ec_quit
+        ld      a, (dirty)
+        or      a
+        jp      nz, ec_dirty
+ec_quit:
+        ld      a, 1
+        ld      (quit), a
+        ret
+ec_dirty:
+        ld      hl, msg_dirty
+        ld      (msgptr), hl
+        ret
+ec_e:
+        inc     hl
+        ld      a, (hl)
+        cp      '!'
+        jp      nz, ec_e_chk
+        inc     hl
+        jp      ec_e_name
+ec_e_chk:
+        ld      a, (dirty)
+        or      a
+        jp      nz, ec_dirty
+ec_e_name:
+        call    ec_skipsp
+        call    parse_name
+        jp      c, ec_badname
+        call    name_from_buf
+        call    load_file
+        ret     nc
+        ; load failed: keep editing (message shown
+        ; on the status line instead of printed)
+        ld      hl, msg_loaderr
+        ld      (msgptr), hl
+        ret
+ec_badname:
+        ld      hl, msg_badname2
+        ld      (msgptr), hl
+        ret
+ec_unknown:
+        ld      hl, msg_unknown
+        ld      (msgptr), hl
+        ret
+
+; ec_optname: HL points past 'w'; optional " name"
+; updates fname. carry = bad name (message set).
+ec_optname:
+        ld      a, (hl)
+        or      a
+        ret     z                       ; plain :w
+        call    ec_skipsp
+        ld      a, (hl)
+        or      a
+        ret     z
+        call    parse_name
+        jp      c, ec_on_bad
+        call    name_from_buf
+        or      a
+        ret
+ec_on_bad:
+        ld      hl, msg_badname2
+        ld      (msgptr), hl
+        scf
+        ret
+ec_skipsp:
+        ld      a, (hl)
+        cp      ' '
+        ret     nz
+        inc     hl
+        jp      ec_skipsp
+
+; ---------------------------------------------------------------
+msg_banner:     db      "TVI - TINY VI EDITOR", 13, 10, 0
+msg_driveq:     db      "DRIVE (0=FD, 1=RAMDISK)? ", 0
+msg_fileq:      db      "FILE? ", 0
+msg_badname:    db      "BAD NAME", 13, 10, 0
+msg_notosd:     db      "NO TOSD DISK", 13, 10, 0
+msg_damaged:    db      "INDEX DAMAGED - RUN REBUILD", 13, 10, 0
+msg_toobig:     db      "FILE TOO BIG (MAX 12288)", 13, 10, 0
+msg_ioerr:      db      "DISK ERROR", 13, 10, 0
+msg_none:       db      0
+msg_newfile:    db      "[New]", 0
+msg_written:    db      "WRITTEN", 0
+msg_noname:     db      "NO NAME - :w NAME", 0
+msg_dirfull:    db      "DIRECTORY FULL", 0
+msg_diskfull:   db      "DISK FULL", 0
+msg_full:       db      "BUFFER FULL", 0
+msg_noundo:     db      "NOTHING TO UNDO", 0
+msg_yanked:     db      "YANKED", 0
+msg_notfound:   db      "NOT FOUND", 0
+msg_dirty:      db      "MODIFIED - :q! TO QUIT", 0
+msg_unknown:    db      "UNKNOWN COMMAND", 0
+msg_badname2:   db      "BAD NAME", 0
+msg_loaderr:    db      "LOAD ERROR", 0
+msg_insert:     db      "-- INSERT -- ", 0
+msg_scratch:    db      "[Scratch]", 0
+msg_modified:   db      " [+]", 0
+
+mode:           db      0
+dirty:          db      0
+pending:        db      0
+quit:           db      0
+key:            db      0
+argc:           db      0
+argi:           db      0
+hasname:        db      0
+fexists:        db      0
+uvalid:         db      0
+mv_cnt:         db      0
+rd_row:         db      0
+dl_col:         db      0
+scol:           db      0
+cmdprompt:      db      0
+cmdlen:         db      0
+patlen:         db      0
+yanklen:        db      0
+srch_pass:      db      0
+ib_ch:          db      0
+dst_mode:       db      0
+wr_active:      db      0
+wr_old_exists:  db      0
+dp_left:        db      0
+tlen:           dw      0
+cur:            dw      0
+top:            dw      0
+goal:           dw      0
+curcol:         dw      0
+hoff:           dw      0
+rd_ptr:         dw      0
+dl_ptr:         dw      0
+tmp16:          dw      0
+ulen:           dw      0
+ucur:           dw      0
+fstart:         dw      0
+fsize:          dw      0
+fload:          dw      0
+units:          dw      0
+wleft:          dw      0
+t_rec:          dw      0
+t_buf:          dw      0
+wr_start:       dw      0
+wr_old_start:   dw      0
+wr_old_size:    dw      0
+dp_ptr:         dw      0
+dr_start:       dw      0
+dr_len:         dw      0
+srch_pos:       dw      0
+srch_i:         dw      0
+msgptr:         dw      0
+fname:          ds      10
+linebuf:        ds      40
+cmdbuf:         ds      40
+patbuf:         ds      40
+yankbuf:        ds      256

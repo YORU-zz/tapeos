@@ -414,6 +414,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 | GREP | テキスト検索 | shell.d88 | [programs/grep.md](programs/grep.md) |
 | WC | 行数・文字数・バイト数カウント | shell.d88 | [programs/wc.md](programs/wc.md) |
 | CAT／MORE／LESS | テキストファイル表示（流す／前進ページング／前後ページング） | shell.d88、uni.d88 | [programs/pager.md](programs/pager.md) |
+| TVI | 小さい vi 風スクリーンエディタ（単一バッファ、EMM 不要） | shell.d88、fd.d88 | [programs/tvi.md](programs/tvi.md) |
 | RMM／BLINK／KEYMON | 常駐モジュール基盤、行入力カーソル点滅、サンプル | shell.d88 | [programs/rmm.md](programs/rmm.md) |
 | IME | ローマ字→半角カタカナ入力（ESCトグル） | shell.d88 | [programs/ime.md](programs/ime.md) |
 | GRAMON／GRAMOFF | グラフィック面の表示切替（GVRAM表示規約） | shell.d88、uni.d88 | [programs/gramon.md](programs/gramon.md) |
@@ -483,6 +484,13 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 - 表示規則：CRLF／LF／単独CRは1改行、TABは8桁展開、長い行は40桁で折り返し、制御バイトは `^X`、0x80以上は1文字につき `?` 1つ（Shift_JISは `?` 1つ。日本語は MDV／KSCED で）。LESS は上限15,872バイト・1,024行まで読み込み、超えた分は `TRUNC` 表示で先頭のみです。
 - ファイル入出力は CFIO 経由（各コマンドがディスク上の `CFIO` を自分で読み込み、無ければ `NO CFIO` で戻ります）。TOSD／FS1・CP/M・FAT12・Hu-BASIC が読めます。X1 のみです。
 - 詳細：[programs/pager.md](programs/pager.md)
+
+### TVI：小さい vi 風スクリーンエディタ
+
+- 素の X1 で動く単一バッファのモーダルエディタです。`r tvi` → `g 4000 [0|1] NAME`（ドライブは 0=FD、1=RAMDISK）で質問なしに開き、引数なしは対話形式（DRIVE?／FILE?）です。EMM・オーバーレイ・付随ファイルは不要で、ASCII テキスト専用（12,288 バイトまで、行長・行数の上限なし）です。
+- NORMAL／INSERT／コマンド行の 3 モードで、`h l j k w b 0 $ gg G`、Ctrl-D／Ctrl-U、`i a A I o O x D C J r{文字} ~ dd yy p P u`、`ZZ`、`:w [name]`／`:q`／`:q!`／`:wq`／`:x`／`:e[!] name`、`/` 検索と `n` が使えます。数字カウントとビジュアルモードはありません。アンドゥは単一レベルの全体スナップショット方式です。
+- 対応はネイティブ形式（TOSD 旧形式／FS1／RAMDISK）のみ。保存は空き区間予約→書き込み→目録確定の順で、失敗時に元のファイルは壊れません。読込みは LF／CRLF 両対応、保存は LF です。
+- 詳細：[programs/tvi.md](programs/tvi.md)
 
 ### RMM／BLINK／KEYMON：常駐モジュール基盤
 
@@ -583,7 +591,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 
 | ディスク | 収録物 |
 |---|---|
-| fd.d88 | TOSBODY、DEL、REBUILD、FDIR、FCOPY、FNEW、MKTOSD、MKTAPE、TAR、COPY、REN、NEWFILE、TOSLINK |
+| fd.d88 | TOSBODY、DEL、REBUILD、FDIR、FCOPY、FNEW、MKTOSD、MKTAPE、TAR、COPY、REN、NEWFILE、TOSLINK、TVI |
 | font.d88 | TOSBODY、MISAKI8（フォントファイル）、KANJI |
 | ep56.d88 | TOSBODY、EP56TEST、HELP、KANJI |
 | dev.d88 | TOSBODY、EDAS |
