@@ -75,7 +75,7 @@ g 4000 DEMO1 DEMO1N
 ASM OK
 ```
 
-機上出力は pasmo 参照（＝EDAS 出力）とバイト完全一致します。RELOC ソース demo2 では、TOSR 出力が EDASR の機上出力とバイト完全一致します（279 バイト）。
+機上出力は pasmo 参照（＝EDAS 出力）とバイト完全一致します。RELOC ソース demo2 では、TOSR 出力が EDAS の機上出力とバイト完全一致します（279 バイト）。
 
 ## シンボル容量（ロードマップ190）
 
@@ -103,5 +103,4 @@ ASM OK
 ## 関連文書
 
 - [EDAS：行エディタ＋アセンブラ](edas.md)
-- [EDASR：EDAS の TOSR 版](edasr.md)
 - [完全コマンドリファレンス](../command-reference.md)（作成予定）

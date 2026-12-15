@@ -15,8 +15,8 @@
 #   tapeos-x1.tosr    the shell body as a TOSR relocatable image
 #                     (made by tools/mkreloc)
 #   tapeos-4800.bin   shell variant for 4800 bps tape access
-#   edas.bin          EDAS editor/assembler (TOSD program, load 0x4000)
-#   edasr.bin         EDAS, TOSR relocatable edition
+#   edas.bin          EDAS editor/assembler, unified edition
+#                     (RELOC + Z/EDIS overlay; TOSD, load 0x4000)
 #   newasm.bin        NEWASM on-machine assembler (TOSD program)
 #   sced.bin          SCED screen editor (TOSD program)
 #   ksced.bin         KSCED kanji-capable SCED build (roadmap 227,
@@ -124,7 +124,7 @@
 #   uni.d88/uni2.d88  Tiny UNI DISK (roadmap 254, two-disk set
 #                     since 2026-12-14): disk 1 has TSCMSH/TSCM/
 #                     SCED, the filter/pager family, the file/
-#                     media tools, MDV (+MISAKI8), EDAS/EDASR,
+#                     media tools, MDV (+MISAKI8), EDAS,
 #                     NEWASM, DISASM and sample docs; disk 2 has
 #                     SCC/SCI, TBC/TBI, YAHBI, CALC, MCED,
 #                     KSCED/KJDICT, TAR, RDBG, the S-OS and CP/M
@@ -176,7 +176,6 @@ PASMO="$PASMO" tools/mkreloc tapeos.z80 machine_x1.inc \
     src/gtledit.z80 build/gtledit-x1.bin
 "$PASMO" src/tapeos_4800.z80 build/tapeos-4800.bin build/tapeos-4800.lst
 "$PASMO" src/edas.z80 build/edas.bin build/edas.lst
-"$PASMO" src/edasr.z80 build/edasr.bin build/edasr.lst
 "$PASMO" src/del.z80 build/del.bin build/del.lst
 "$PASMO" src/rebuild.z80 build/rebuild.bin build/rebuild.lst
 "$PASMO" src/fdir.z80 build/fdir.bin build/fdir.lst
@@ -774,7 +773,7 @@ tools/putfiles build/ep56.d88 --fs1 \
 # 2026-12-14: everything fits across the pair.  Disk 1
 # (uni.d88) is the everyday disk: shell, Scheme, SCED, the
 # filter/pager family, file/media tools, MDV with MISAKI8
-# kanji, EDAS/EDASR, NEWASM, DISASM.  Disk 2 (uni2.d88)
+# kanji, EDAS, NEWASM, DISASM.  Disk 2 (uni2.d88)
 # carries SCC/SCI, TBC/TBI, YAHBI, CALC, MCED, KSCED with
 # KJDICT, TAR, RDBG, the S-OS / CP/M wrappers and PRT.
 # Both boot standalone.  KSCED's font (MISAKI8) lives on
@@ -836,7 +835,6 @@ tools/putfiles build/uni.d88 --fs1 \
     build/cfio.bin CFIO 0x9000 \
     build/edas.bin EDAS 0x4000 \
     build/edis.bin EDIS 0x9000 \
-    build/edasr.bin EDASR 0x4000 \
     build/newasm.bin NEWASM 0x4000 \
     build/disasm.bin DISASM 0x4000 \
     build/systst.bin SYSTST 0x4000 \

@@ -36,8 +36,8 @@
 ; single 0ffh terminator byte. Line numbers are positional
 ; (1-based) and implicit.
 ;
-; The Z command (standard edition only, roadmap item 60)
-; disassembles into the text buffer via the EDIS module
+; The Z command (roadmap item 60) disassembles into
+; the text buffer via the EDIS module
 ; (src/edis.z80): the DISASM decode core as a loadable
 ; module at 0x9000, since the core does not fit inside
 ; this binary. See the Z command block below.
@@ -51,30 +51,42 @@
 ; character literals keep their case. See README (M6) for the
 ; supported instruction set and the documented limitations.
 ;
-; File layer editions: the standard edition carries the
-; local FS1 layer; the TOSR edition (EDAS_TOSR, RELOC
-; support) cannot fit that layer under the 9216-byte cap
-; alongside RELOC, so on the separated-build machines
-; (X1 / PC-8801 / MZ-80B) it reaches FS1 through the
-; resident kernel's shell services instead (TOSW,
-; roadmap 110 - see the file-layer section). The MZ-80K
-; TOSR edition is a single-image build whose shared
-; cells have no fixed address, so it alone keeps the
-; pre-FS1 legacy layer (EDAS_MZ80K, defined by its
-; master src/edasr_mz80k.z80).
+; File layer: the unified edition carries RELOC support
+; resident and reaches FS1 through the resident kernel's
+; shell services (TOSW, roadmap 110) on the separated-
+; build machines (X1 / PC-8801 / MZ-80B) - the local FS1
+; layer of the former standard edition did not fit under
+; the 9216-byte cap alongside RELOC + Z, and the kernel
+; service layer is smaller.  The MZ-80K build is a
+; single-image build whose shared cells have no fixed
+; address, so it alone keeps the pre-FS1 legacy layer
+; (EDAS_MZ80K, defined by its master).  The Z command's
+; EDIS overlay is disk-loaded on first use and reused
+; resident from the 9000H pool seat while it survives
+; there (see ec_disasm).
 
 ; ---- edition flags ----
-        IF      DEFINED EDAS_TOSR
-ED_TOSR_F       equ     1
-        ELSE
-ED_TOSR_F       equ     0
+; Unified edition (EDAS/EDASR integration): RELOC support
+; is always resident and the Z command (EDIS overlay) is
+; always present; the former standard/TOSR split is gone.
+; EDAS_TOSR is defined here so the RELOC code paths and
+; the TOSW/legacy file-layer selection below stay as
+; written.  Masters only add machine flags now.
+        IF      !DEFINED EDAS_TOSR
+EDAS_TOSR       equ     1
         ENDIF
+ED_TOSR_F       equ     1
         IF      DEFINED EDAS_MZ80K
 ED_MZ80K_F      equ     1
         ELSE
 ED_MZ80K_F      equ     0
         ENDIF
 ED_TOSW_F       equ     ED_TOSR_F * (1 - ED_MZ80K_F)
+; Z command present except on MZ-80K: its legacy file
+; layer plus RELOC plus the Z loader exceeds the
+; 9216-byte frame (9441 measured), so that one build
+; keeps RELOC and drops Z.
+ED_Z_F          equ     1 - ED_MZ80K_F
 ED_LEGACY_F     equ     ED_TOSR_F - ED_TOSW_F
 
 ; ---- IOCS table (3 bytes per entry) ----
@@ -217,14 +229,14 @@ edas_start:
         xor     a
         call    arg_nth                 ; hl = argv[0]
         ld      a, (hl)
-        IF      !DEFINED EDAS_TOSR
+        IF      ED_Z_F
         cp      '-'
         jr      z, eda_zarg
         ENDIF
         ld      a, 1
         ld      (arg_state), a          ; step 1: R
         jr      ed_loop
-        IF      !DEFINED EDAS_TOSR
+        IF      ED_Z_F
 eda_zarg:
         ld      a, 3
         ld      (arg_state), a          ; Z runs, then exit
@@ -271,7 +283,7 @@ ed_loop:
         jp      z, ec_usedrv
         cp      'B'
         jp      z, ec_build
-        IF      !DEFINED EDAS_TOSR
+        IF      ED_Z_F
         cp      'Z'
         jp      z, ec_disasm
         ENDIF
@@ -1031,6 +1043,13 @@ find_entry:
         ld      hl, (svc_fn_find)
         jp      (hl)
 
+; dir_load: kernel DIRBUF <- directory block 0 (the Z
+; command refreshes after EDIS may have replaced it).
+dir_load:
+        xor     a
+        ld      (dirblk), a
+        ; fall through into dir_load_n
+
 ; dir_load_n: kernel DIRBUF <- directory block (dirblk)
 ; of the drive fs_begin established (the F listing).
 dir_load_n:
@@ -1146,6 +1165,10 @@ dir_save:
 ds_1:
         ld      hl, EDIRBUF
         jp      blk_write
+
+; (No legacy fs_begin: the MZ-80K build has no Z
+; command, and its R/F paths load the directory
+; directly.)
 
 ; dir_magic_ok: carry set if EDIRBUF lacks the "TOSD" magic
 dir_magic_ok:
@@ -2273,7 +2296,7 @@ wf_filled:
 ; Editor file commands: R / W / F / U
 ; ---------------------------------------------------------------
 
-        IF      !DEFINED EDAS_TOSR
+        IF      ED_Z_F
 ; ---------------------------------------------------------------
 ; Z command: built-in disassembler (roadmap item 60).
 ; Loads the EDIS module (TOSD file "EDIS": the DISASM
@@ -2283,10 +2306,10 @@ wf_filled:
 ; +0 / +2 carry the addresses of txt_lines / txt_used,
 ; so the module appends the disassembled source
 ; straight into the text buffer. A missing EDIS just
-; reports "?". Not present in the TOSR edition:
-; EDASR has under 100 bytes of headroom below its
-; 0x6400 bound (RELOC support is likewise
-; edition-specific, the other way round).
+; reports "?".  The unified edition carries this
+; loader alongside resident RELOC support (the former
+; standard/TOSR split, where each edition had only one
+; of the two, is abolished).
 ; ---------------------------------------------------------------
 ZMODBASE        equ     09000h
 ZPARM           equ     06e00h
@@ -2310,6 +2333,26 @@ ec_disasm:
         ld      de, ZPARM + 5
         ld      bc, 30
         ldir
+        ; Resident reuse (overlay cache): if the 9000H
+        ; pool header already says EDIS v1, the module is
+        ; still there from a previous Z - call it without
+        ; touching the disk.  If another pool resident
+        ; overwrote it, fall through to the disk load
+        ; (the reduced, no-cache path).
+        ld      hl, ZMODBASE + 24
+        ld      de, znm_edis
+        ld      b, 4
+z_res_lp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, z_load
+        inc     hl
+        inc     de
+        djnz    z_res_lp
+        ld      a, (ZMODBASE + 29)
+        dec     a
+        jr      z, z_call
+z_load:
         call    fs_begin
         jp      c, err_exit
         ld      hl, znm_edis
@@ -2351,6 +2394,7 @@ z_st:
         ld      (z_rem), hl
         jr      z_ldlp
 z_lddn:
+z_call:
         call    ZMODBASE
         call    dir_load                ; EDIS file mode may
                                         ; have replaced EDIRBUF
@@ -3562,12 +3606,19 @@ pl_label1:
         jr      c, pl_syntax
         jp      pl_stmt
 pl_equ:
-        ; NAME EQU expr : tok1 = name, rest of line = expr
+        ; NAME EQU expr : tok1 = name, rest of line = expr.
+        ; Evaluate first: eval_expr's read_ident overwrites
+        ; tok_buf with identifiers from the expression, so
+        ; copying the name there first would redefine the
+        ; referenced symbol instead (latent bug, fixed in
+        ; the EDAS/EDASR integration).
+        call    eval_expr               ; de = value
+        push    de
         ld      hl, tok1_buf
         ld      de, tok_buf
         ld      bc, 17
         ldir
-        call    eval_expr               ; de = value
+        pop     de
         IF      DEFINED EDAS_TOSR
         ld      a, (ev_attr)
         ld      (def_attr), a           ; EQU inherits the
@@ -5111,9 +5162,11 @@ h_im:
         ld      c, a
         ld      b, 0
         add     hl, bc
-        ld      a, 0edh
-        call    emit8
-        ld      a, (hl)
+        ld      a, (hl)                 ; fetch before emit8:
+        ld      c, a                    ; emit8 destroys HL
+        ld      a, 0edh                 ; (latent bug: the
+        call    emit8                   ; second byte used to
+        ld      a, c                    ; be output-area junk)
         jp      emit8
 
 ; ---- CB group: shifts and BIT/RES/SET ----
@@ -5870,7 +5923,7 @@ msg_help:
         db      "F: LIST FILES", 13, 10
         db      "U [D]: DRIVE (0=FD 1=RAMDISK)", 13, 10
         db      "B [NAME]: ASSEMBLE [AND SAVE]", 13, 10
-        IF      !DEFINED EDAS_TOSR
+        IF      ED_Z_F
         db      "Z: DISASSEMBLE TO TEXT (EDIS)", 13, 10
         ENDIF
         IF      DEFINED EDAS_TOSR

@@ -38,7 +38,6 @@ TapeOS のコマンド早見表です。詳細は [コマンドリファレン�
 | KANJI | `r kanji` → `g 4000` | 漢字表示デモ（X1専用） |
 | EP56TEST | `r ep56test` → `g 4000` | IOCS 診断テスト（X1専用） |
 | EDAS | `r edas` → `g 4000` | 行エディタ＋アセンブラ |
-| EDASR | `r edasr` → `g 4000` | EDAS の TOSR 版 |
 | NEWASM | `r newasm` → `g 4000` | アセンブラ単体 |
 | DISASM | `r disasm` → `g 4000` | 逆アセンブラ |
 | MCED | `r mced` → `g 4000` | モードレス Emacs 風エディタ |

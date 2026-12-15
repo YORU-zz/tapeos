@@ -25,7 +25,7 @@
 | エディタ／文書 | SCED、MDV＋MDVOVL＋MISAKI8（漢字表示）、INDEX.MD / GUIDE.MD / REF.MD / JIS.MD / KANJI.MD |
 | フィルター系 | AWK / SED / GREP / WC / CAT / MORE / LESS（＋サンプル SUM.AWK / RE.AWK / DATA.CSV / FRUIT.TXT / FIX.SED / VEG.TXT / KANJI.TXT / PAGE.TXT） |
 | ファイル・メディア系 | DEL / REBUILD / FDIR / FCOPY / FNEW / MKTOSD / MKTAPE / COPY / REN / NEWFILE |
-| 開発系 | EDAS＋EDIS、EDASR、NEWASM、DISASM |
+| 開発系 | EDAS＋EDIS、NEWASM、DISASM |
 | その他 | SYSTST、BLINK、IME、GRAMON、GRAMOFF、CAPSUM |
 
 MDV のチェーン先エディタ設定 `MDV.CFG` は1枚目には
@@ -80,7 +80,7 @@ SCMCORE のオート GC 化（ロードマップ151、+759バイト）で
 SYSTST（7ブロック）を入れ替えて収めています。Scheme フロントエンド（ロードマップ159）でオーバーレイが増えたため、KEYMON は2枚目から外しました（`images/shell.d88` には収録しています）。
 
 以前の1枚版で容量不足のため外していた CALC 一式、
-TBC／TBI、MCED、SCALC、EDASR、YAHBI、RDBG、PRT、
+TBC／TBI、MCED、SCALC、YAHBI、RDBG、PRT、
 KEYMON、TAR、MORE／LESS、KSCED＋KJOVL＋KJDICT、
 REN、NEWFILE、IME、CAPDET と、システムコール層
 （ロードマップ247）の際に外した FIX.SED は、2枚組化で

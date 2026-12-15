@@ -77,7 +77,6 @@
 | ファイル | プログラム |
 |---|---|
 | [edas.md](edas.md) | EDAS：行エディタ＋アセンブラ |
-| [edasr.md](edasr.md) | EDASR：EDAS の TOSR 版 |
 | [newasm.md](newasm.md) | NEWASM：アセンブラ単体 |
 | [disasm.md](disasm.md) | DISASM：逆アセンブラ |
 | [edis.md](edis.md) | EDIS：EDAS 内蔵の逆アセンブラ |

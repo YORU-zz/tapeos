@@ -113,7 +113,7 @@ TapeOS は「機械語モニタ＋α」（原作作中の自己評）――モ�
   担います。素の X1 が標準 WAV テープから CMT ブートする
   実演が可能です。
 - **同梱プログラム**（TOSD プログラムとしてシェルから読み込み）：
-  - EDAS ― エディタ／アセンブラ（`src/edas.z80`、TOSR リロケータブル版は `src/edasr.z80`）。`Z` コマンドで逆アセンブラを内蔵します（通常版のみ）。デコード部は単体版 DISASM と共有ソース（`src/disasm_core.inc`／`src/disasm_util.inc`）で、モジュール `EDIS`（`src/edis.z80`、0x9000 配置）を `Z` が読み込んで実行し、結果をテキストバッファへ直接追加します。そのまま編集して `B` で再アセンブルできます。起動引数 `g 4000 SRC [OUT]`（読込＋アセンブル）と `g 4000 -z ...`（Z の即実行）にも対応します
+  - EDAS ― エディタ／アセンブラ（`src/edas.z80`、統合版：RELOC 対応常駐＋`Z` コマンド）。`Z` コマンドで逆アセンブラを内蔵します。デコード部は単体版 DISASM と共有ソース（`src/disasm_core.inc`／`src/disasm_util.inc`）で、モジュール `EDIS`（`src/edis.z80`、0x9000 配置）を `Z` が読み込んで実行し、結果をテキストバッファへ直接追加します。そのまま編集して `B` で再アセンブルできます。起動引数 `g 4000 SRC [OUT]`（読込＋アセンブル）と `g 4000 -z ...`（Z の即実行）にも対応します
   - NEWASM ― オンマシンアセンブラ（`src/newasm.z80`）
   - SCED ― スクリーンエディタ（`src/sced.z80`）。テキストバッファ管理と表示層は MCED と共有のコア（`src/edcore.inc`）を使っており、モード付きのコマンドライン操作（`:e` / `:w` / `:q` など）が特徴です
   - KSCED ― 漢字表示対応 SCED（同じ `src/sced.z80` の `KJ_ED=1` ビルド、ロードマップ227）。SJIS 文書を漢字グリフで表示しペア単位で編集できます。NORMAL の `Z` で SKK ローマ字変換の出力先を全角ひらがな／全角カタカナへ切替でき（ロードマップ228）、INSERT で大文字から始める SKK 方式かな漢字変換（候補表示・送り仮名対応、ロードマップ229）で日本語文を入力できます。表示・入力・変換オーバーレイは `KJOVL`（`src/kjovl.z80`）で、フォントは MDV と EMM プールの名前確保を共有し、辞書 `KJDICT`（SKK-JISYO.S 由来の小辞書、GPL の別ライセンスデータ）は初回変換時に EMM プールへ遅延ロードして常駐します
@@ -205,7 +205,7 @@ newasm.bin、sced.bin、mced.bin など）とディスク／テープイメー�
 - `images/rdbg.d88` ― シェル起動ディスク＋ RDBG プログラムファイル入り。起動後に `r rdbg` / `g 4000` でデバッガが使えます（`L ファイル名` で対象を読み、`B`／`G`／`C`／`U`／`D`／`M`／`R`、`Q` でシェルへ戻ります。`g 4000 ファイル名` で対象を読み込んだ状態での起動も可能）
 - `images/edas.d88` ― シェル起動ディスク＋ EDAS と EDIS モジュール入り。起動後に `r edas` / `g 4000` で EDAS が使え、`Z` コマンドで逆アセンブルできます（SRC にファイル名、空ならメモリ範囲 FROM/TO、続いて DATA 範囲を聞かれます）
 - `images/fd.d88` ― シェル起動ディスク＋ FDIR／FCOPY／FNEW／MKTOSD／REN／NEWFILE／TVI 入り。CP/M（X1-2D）／FAT12／Hu-BASIC の外来形式ディスクを判定・一覧・コピー・改名・初期化でき、MKTOSD で起動可能 FD を、MKTAPE で起動可能テープを実機上で作成できます（shell.d88 にも収録）
-- `images/uni.d88`／`images/uni2.d88` ― Tiny UNI DISK（2枚組）。1枚目は TSCMSH／TSCM／SCED、フィルター系（AWK／SED／GREP／WC／CAT／MORE／LESS）、ファイル・メディア系（REN／NEWFILE／IME 含む）、MDV（漢字表示用 MISAKI8 入り）、EDAS／EDASR、NEWASM、DISASM とサンプル文書。2枚目は SCC／SCI、TBC／TBI、YAHBI、CALC、MCED、KSCED＋KJDICT、TAR、RDBG、S-OS／CP/M ラッパー、PRT。どちらも単体で起動できる全部入り FS1 ディスクです。収録物と入れ替え手順は `docs/uni-disk.md`、手組み用の依存一覧は `docs/disk-inclusion-guide.md`
+- `images/uni.d88`／`images/uni2.d88` ― Tiny UNI DISK（2枚組）。1枚目は TSCMSH／TSCM／SCED、フィルター系（AWK／SED／GREP／WC／CAT／MORE／LESS）、ファイル・メディア系（REN／NEWFILE／IME 含む）、MDV（漢字表示用 MISAKI8 入り）、EDAS、NEWASM、DISASM とサンプル文書。2枚目は SCC／SCI、TBC／TBI、YAHBI、CALC、MCED、KSCED＋KJDICT、TAR、RDBG、S-OS／CP/M ラッパー、PRT。どちらも単体で起動できる全部入り FS1 ディスクです。収録物と入れ替え手順は `docs/uni-disk.md`、手組み用の依存一覧は `docs/disk-inclusion-guide.md`
 - `images/tapeos.cmt` ― テープイメージ（IPL の CMT ブート用）
 - `images/tapeos.wav` ― `tapeos.cmt` を変換した WAV 版です。実機で再生して読み込ませる場合や、WAV のまま扱いたい場合はこちらを使ってください（ビット列は `.cmt` と同一です）
 - `images/tsboot.cmt` ― Tiny Scheme 2段階ブートテープ（ローダー＋スクリプトブロック＋ TapeOS ＋ TSDEMO）。IPL の CMT ブートで Tiny Scheme シェルが立ち上がり、`run 1` で TapeOS、`run 2` で TSDEMO が起動します
