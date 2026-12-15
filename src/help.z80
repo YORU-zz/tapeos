@@ -260,7 +260,7 @@ msg_help_full:
         db      "T [NAME]: LOAD FROM TAPE", 13, 10
         db      "S A L [NAME]: SAVE TO TAPE (NEW)", 13, 10
         db      "A A L [NAME]: APPEND TO TAPE", 13, 10
-        db      "F: LIST FILES (CURRENT DRIVE)", 13, 10
+        db      "F: LIST FILES (SPACE/ENTER/q PAGE)", 13, 10
         db      "W NAME A L: SAVE TO DRIVE", 13, 10
         db      "R NAME: LOAD FROM DRIVE", 13, 10
         db      "U [D]: DRIVE SELECT (0=FD 1=RAMDISK)", 13, 10

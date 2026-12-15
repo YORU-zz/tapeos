@@ -17,7 +17,7 @@
 # canonical X1 monitor builds. Offset = iocs_template address -
 # LOADADDR, taken from each build's pasmo listing.
 IOCS build/tapeos-shell.bin 6160 57e78a3341fb6e93c31a805786d12ad35733d1e2f9aa10aaad4c25ba695dcf15 108
-IOCS build/tapeos-4800.bin 6512 e230244e2c82d2b5fe8a43dadc94e4034ebcb649c0edd5a4333d9978e3eedbe0 108
+IOCS build/tapeos-4800.bin 6619 1ef9a64d680a2cdd384cdb4606e61b484d4020a3ed6fa7dcd000d48421fd8122 108
 
 # --- Interface constants (equates). Values in decimal.
 EQU src/common.inc I_INKEY 0

@@ -16,6 +16,17 @@
 ; first file-layer consumer migrated to the RST 08H
 ; system-call form (spec 12); the other commands still
 ; call through the service table (coexistence).
+; Page display (user request 2026-12-14): after
+; SCRH - 2 rows (the drive tag line counts as one) the
+; listing pauses with a MORE-style prompt before the
+; next entry is printed, so a listing that ends exactly
+; at a page boundary never prompts. SPACE = next page,
+; ENTER = one more line, q / Q / ESC = stop listing
+; (same keys as MORE, pager.inc). The prompt line stays
+; on screen (the console has no erase-line) and counts
+; as the first row of the next page. The minimal
+; monitor's F (cmd_media_x1.inc, at most 15 entries)
+; needs no paging and is unchanged.
 cmd_fdlist:
         rst     008h
         db      SYS_FS_BEGIN
@@ -33,6 +44,8 @@ fl_ok:
         ld      hl, msg_rdtag
 fl_tag:
         call    C_PRTMSG
+        ld      a, 1                    ; tag line = row 1
+        ld      (fl_rows), a
 fl_list:
         xor     a
         ld      (dirblk), a
@@ -46,6 +59,8 @@ fl_lp:
         ld      a, (hl)
         or      a
         jr      z, fl_next
+        call    fl_page                 ; pause if page full
+        jp      c, shell_loop           ; q: stop listing
         push    hl
         push    bc
         ld      b, 10                   ; name (trim at space)
@@ -100,6 +115,10 @@ fl_pad:
         call    C_CRLF
         pop     bc
         pop     hl
+        push    hl
+        ld      hl, fl_rows
+        inc     (hl)
+        pop     hl
 fl_next:
         ld      de, 16
         add     hl, de
@@ -113,6 +132,59 @@ fl_next:
         cp      b
         jp      c, fl_blk
         jp      shell_loop
+
+; fl_page: called before printing each entry, with
+; hl = entry and b = entries left in the block (both
+; preserved). Returns carry clear to print the entry;
+; when the page is full it prompts first (SPACE page,
+; ENTER one line) and returns carry set on q / Q / ESC
+; to stop the listing.
+fl_page:
+        ld      a, (fl_rows)
+        cp      SCRH - 2
+        jr      nc, fl_prompt           ; page full: prompt
+        or      a                       ; carry clear: print
+        ret
+fl_prompt:
+        push    hl
+        push    bc
+        ld      hl, msg_flmore
+        call    C_PRTMSG
+fl_key:
+        call    C_KEYIN
+        cp      ' '
+        jr      z, fl_pg
+        cp      00dh
+        jr      z, fl_ln
+        cp      'q'
+        jr      z, fl_quit
+        cp      'Q'
+        jr      z, fl_quit
+        cp      01bh
+        jr      z, fl_quit
+        jr      fl_key
+fl_pg:
+        ld      a, 1                    ; prompt line = row 1
+        jr      fl_done
+fl_ln:
+        ld      a, SCRH - 3             ; one entry, then prompt
+fl_done:
+        ld      (fl_rows), a
+        call    C_CRLF
+        pop     bc
+        pop     hl
+        or      a                       ; carry clear: print
+        ret
+fl_quit:
+        call    C_CRLF
+        pop     bc
+        pop     hl
+        scf                             ; carry set: stop
+        ret
+msg_flmore:
+        db      "--MORE-- SPACE/ENTER/q ", 0
+fl_rows:
+        db      0
 
 ; W name addr len - save a memory block as a disk file.
 ; The block's start address is recorded as the load address.
