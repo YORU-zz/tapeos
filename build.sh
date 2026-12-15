@@ -384,6 +384,14 @@ PYEOF
 "$PASMO" -I src src/fatmod.z80 build/fatmod.bin build/fatmod.lst
 "$PASMO" -I src src/fatutl.z80 build/fatutl.bin build/fatutl.lst
 "$PASMO" -I src src/fattst.z80 build/fattst.bin build/fattst.lst
+# SOSMOD / SOSUTL / SOSMTST (foreign S-OS format, spec
+# 3.7.3 ID 4 / 3.8 Hu-BASIC family): main + utility
+# modules on the FSMOD frame (registered before CPMOD:
+# the "Sys" signature claim is deterministic); SOSMTST
+# is the destructive-FD acceptance proof (scratch only).
+"$PASMO" -I src src/sosmod.z80 build/sosmod.bin build/sosmod.lst
+"$PASMO" -I src src/sosutl.z80 build/sosutl.bin build/sosutl.lst
+"$PASMO" -I src src/sosmtst.z80 build/sosmtst.bin build/sosmtst.lst
 "$PASMO" -I src src/fsmtst.z80 build/fsmtst.bin build/fsmtst.lst
 "$PASMO" -I src src/fsmprf.z80 build/fsmprf.bin build/fsmprf.lst
 python3 - <<'PYEOF'
@@ -391,7 +399,8 @@ import os, re, sys
 for name, cap in (("fsmven", 1632), ("fsmven-test", 1632),
                   ("fs2mod", 3968), ("fs2utl", 3968),
                   ("cpmod", 3968), ("fatmod", 3968),
-                  ("fatutl", 3968), ("fsmtst", 3968)):
+                  ("fatutl", 3968), ("sosmod", 3968),
+                  ("sosutl", 3968), ("fsmtst", 3968)):
     n = os.path.getsize(f"build/{name}.bin")
     if n > cap:
         sys.exit(f"{name}.bin {n} bytes exceeds its seat ({cap})")
@@ -402,14 +411,16 @@ for name, cap in (("fsmven", 1632), ("fsmven-test", 1632),
 # must immediately follow their main row, and the
 # veneer header must be FSMV/ABI 1.
 mods = {"FS2MOD": "fs2mod", "FS2UTL": "fs2utl", "CPMOD": "cpmod",
-        "FATMOD": "fatmod", "FATUTL": "fatutl", "FSMTST": "fsmtst"}
+        "FATMOD": "fatmod", "FATUTL": "fatutl",
+        "SOSMOD": "sosmod", "SOSUTL": "sosutl",
+        "FSMTST": "fsmtst"}
 src = open("src/fsmven.z80").read()
 rows = re.findall(r"db\s+(\d+|07fh),\s+(0[0-9a-f]+h),\s+(\d+),\s+"
                   r"(\d+),\s+(\d+),\s+(\d+)[^\n]*\n"
                   r"(?:\s*;[^\n]*\n)*"
                   r"\s+db\s+\"([A-Z0-9]+) *\"", src)
-if len(rows) != 6:
-    sys.exit(f"fsmven registry: {len(rows)} rows parsed, want 6")
+if len(rows) != 8:
+    sys.exit(f"fsmven registry: {len(rows)} rows parsed, want 8")
 prev = None
 for fid, caps, mode, mask, val, gen, name in rows:
     fid = 0x7f if fid == "07fh" else int(fid)
@@ -707,6 +718,9 @@ tools/putfiles build/shell.d88 --fs1 \
     build/fatmod.bin FATMOD 0xd000 \
     build/fatutl.bin FATUTL 0xd000 \
     build/fattst.bin FATTST 0x4000 \
+    build/sosmod.bin SOSMOD 0xd000 \
+    build/sosutl.bin SOSUTL 0xd000 \
+    build/sosmtst.bin SOSMTST 0x4000 \
     build/fs2utl.bin FS2UTL 0xd000 \
     build/fs2tst.bin FS2TST 0x4000 \
     build/gwdrv.bin GWDRV 0x9000 \
@@ -753,6 +767,9 @@ tools/putfiles build/fd.d88 --fs1 \
     build/fatmod.bin FATMOD 0xd000 \
     build/fatutl.bin FATUTL 0xd000 \
     build/fattst.bin FATTST 0x4000 \
+    build/sosmod.bin SOSMOD 0xd000 \
+    build/sosutl.bin SOSUTL 0xd000 \
+    build/sosmtst.bin SOSMTST 0x4000 \
     build/fs2utl.bin FS2UTL 0xd000 \
     build/fs2tst.bin FS2TST 0x4000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
@@ -797,6 +814,9 @@ tools/putfiles build/fsmod-test.d88 --fs1 \
     build/fatmod.bin FATMOD 0xd000 \
     build/fatutl.bin FATUTL 0xd000 \
     build/fattst.bin FATTST 0x4000 \
+    build/sosmod.bin SOSMOD 0xd000 \
+    build/sosutl.bin SOSUTL 0xd000 \
+    build/sosmtst.bin SOSMTST 0x4000 \
     build/fs2utl.bin FS2UTL 0xd000 \
     build/fs2tst.bin FS2TST 0x4000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
@@ -1110,6 +1130,9 @@ tools/putfiles build/uni3.d88 --fs1 \
     build/fatmod.bin FATMOD 0xd000 \
     build/fatutl.bin FATUTL 0xd000 \
     build/fattst.bin FATTST 0x4000 \
+    build/sosmod.bin SOSMOD 0xd000 \
+    build/sosutl.bin SOSUTL 0xd000 \
+    build/sosmtst.bin SOSMTST 0x4000 \
     build/fs2utl.bin FS2UTL 0xd000 \
     build/fs2tst.bin FS2TST 0x4000 \
     build/fsutil.bin FSUTIL 0x4000 \

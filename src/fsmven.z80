@@ -859,6 +859,17 @@ fsm_registry:
         db      "FATMOD    "
         db      3, 002h, 0, 0, 0, 0     ; its utility overlay
         db      "FATUTL    "
+        db      4, 02ch, 7, 0, 0, 0     ; S-OS (3.8, Hu-BASIC
+                                        ; family): foreign
+                                        ; claim + compat +
+                                        ; mtime, mode 7.
+                                        ; Before CP/M: the
+                                        ; "Sys" signature +
+                                        ; group-table claim
+                                        ; is deterministic
+        db      "SOSMOD    "
+        db      4, 002h, 0, 0, 0, 0     ; its utility overlay
+        db      "SOSUTL    "
         db      2, 00ch, 5, 0, 0, 0     ; CP/M (3.8 X1-2D):
                                         ; foreign claim +
                                         ; compat, mode 5

@@ -1,0 +1,60 @@
+; sosutl.z80 - SOSUTL: utility overlay of the S-OS
+; (Hu-BASIC family) FSMOD module (spec 3.7.3 format
+; ID 4, caps 02h).  FORMAT / ENUM / RENAME / REBUILD
+; only; the veneer dispatches those entries here
+; (main-module eviction to EMM page 40, as FS2UTL).
+; Body: src/sos_core.inc with SOS_UTL defined.
+; See sosmod.z80.
+IOCS_BASE       equ     0e400h
+DIRBUF          equ     0e500h
+IDXBUF          equ     0e700h          ; group table cache
+FSMPB           equ     0e9c0h
+FSMSCR          equ     0e933h
+C_DREAD         equ     IOCS_BASE + 3 * 15
+C_DWRITE        equ     IOCS_BASE + 3 * 16
+C_RTGET         equ     IOCS_BASE + 3 * 22
+
+PB_DRV          equ     0
+PB_FLAG         equ     1
+PB_NAME         equ     2
+PB_DIR          equ     18
+PB_START        equ     22
+PB_SIZE         equ     26
+PB_LOAD         equ     30
+PB_MTIME        equ     32
+PB_PTR          equ     36
+PB_DIR2         equ     38
+PB_ATTR         equ     42
+PB_STATE        equ     43
+
+SOS_TABREC      equ     14
+SOS_DIRREC      equ     16
+SOS_NGRP        equ     80
+
+RAWENT          equ     FSMSCR          ; 32 B raw entry copy
+ENTCPY          equ     FSMSCR + 32     ; 32 B synthetic entry
+; mname/oldname/candname live at FSMSCR+64/+80/+96
+; (16 B each, see the variable equates below).
+
+SOS_UTL         equ     1
+
+        org     0d000h
+        db      "FSMD", 1, 4, 002h, 16
+        jp      so_bad                  ; 0 probe
+        jp      so_bad                  ; 1 find
+        jp      so_bad                  ; 2 alloc
+        jp      so_bad                  ; 3 commit
+        jp      so_bad                  ; 4 delete
+        jp      so_bad                  ; 5 mkdir
+        jp      so_bad                  ; 6 rmdir
+        jp      so_bad                  ; 7 path
+        jp      so_bad                  ; 8 link
+        jp      so_format               ; 9 format
+        jp      so_bad                  ; 10 compat find
+        jp      so_bad                  ; 11 compat write
+        jp      so_bad                  ; 12 compat load
+        jp      so_enum                 ; 13 enum
+        jp      so_rename               ; 14 rename
+        jp      so_rebuild              ; 15 rebuild
+
+        include "src/sos_core.inc"

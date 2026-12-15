@@ -1,0 +1,137 @@
+; sosmod.z80 - SOSMOD: the S-OS (Hu-BASIC family)
+; foreign-format FSMOD module (spec 3.7.3, format
+; ID 4).  A TOSD file loaded by the FSMVEN veneer
+; into the driver resident area (0D000h, 3,968 usable
+; bytes) when an S-OS volume is claimed through the
+; foreign gate (no TOSD descriptor; the boot-header
+; signature decides) or when FORMAT is called with
+; explicit format ID 4.
+;
+; S-OS (SWORD) disks use the Hu-BASIC disk format
+; (spec 3.8, roadmap 56), so this module drives the
+; whole family: 256 B records x 1280, groups
+; (clusters) of 16 records (4 KB) x 80.  Group 0 is
+; the management track (boot header at record 0,
+; group table at record 14), group 1 is the
+; directory (records 16..31, 128 entries of 32 B),
+; data groups are 2..79.  The group table byte is
+; 00h = free, 02h..7Fh = next group, 80h..8Fh =
+; final group with code-80h+1 used sectors; the
+; system chain is table[0] = 01h, table[1] = 8Fh.
+; Entry: +0 type (01h Bin / 02h Bas / 04h Asc /
+; 80h directory, attribute bits 10h hidden / 20h
+; verify / 40h read-only; 00h deleted, FFh end of
+; directory), +1..13 name, +14..16 extension,
+; +17 password (20h = none), +18 size LE16 (not
+; recorded for Asc), +20 load, +22 exec, +24..28
+; date/time (BCD), +29..31 start group (7-bit
+; split; 2D uses +30 only).
+;
+; Claim: record 0 extension field "Sys" (the
+; hubsig.inc signature; S-OS system file SWORD.Sys
+; and Hu-BASIC disks both carry it) plus a valid
+; group table.  Signature matched but table invalid
+; is "mine but corrupt" (carry, A <> 0), so the
+; CP/M heuristic never gets to claim the volume;
+; this row is registered after FATMOD (BPB claim)
+; and before CPMOD (heuristic).  Disks formatted
+; without a boot header are not claimed (the
+; documented hubsig limitation).  FD only
+; (drive 0); the RAMDISK cannot hold the geometry.
+;
+; Names are 13+3.  The PB name (16 B) maps by a
+; dotted split (name 1..13, extension 1..3) or,
+; without a dot, positionally (13 + rest).  ENUM /
+; FIND present the dotted NAME.EXT form when it
+; fits the 16-character field (a 13+3 name needs
+; 17 with the dot, so that one case presents the
+; 16-character concatenation, which maps back
+; positionally).  The compat entry presents the
+; old 10-character concatenation, and compat
+; find/load fall back to matching that truncated
+; form (first wins).  Comparison folds case, so
+; "SWORD.Sys" finds the mixed-case system file;
+; writes store upper case.  The write type comes
+; from the extension (BAS = Bas; TXT/ASC/BAT/ASM/
+; RND = Asc; else Bin, the spec 3.8 table).
+; Asc size is the offset of the first 00h (S-OS)
+; or 1Ah (Hu-BASIC) byte in the chain; writes
+; append a 00h terminator (the S-OS rule; the
+; Hu-BASIC driver stops at either byte, so both
+; read each other's Asc files).  Bin/Bas size is
+; the 16-bit entry field, so files cap at
+; 65,535 B.  Load address is the entry field
+; (ALLOC takes it from PB+30, COMMIT records it
+; as both load and exec).  mtime converts the
+; BCD entry date/time to the FAT-packed PB form;
+; writes stamp it from the RTC (1980-01-01 when
+; no clock).  ALLOC reserves a contiguous group
+; run so the caller can stream 256 B records
+; sequentially (the FSMOD alloc/commit shape); a
+; fragmented volume can therefore refuse a large
+; allocation despite free groups, and a
+; pre-existing fragmented file is readable
+; through the compat load (which follows the
+; chain), not by sequential record reads from PB
+; start.  Overwrite is copy-on-write: the new run
+; excludes the old chain, which is freed only at
+; COMMIT.  Directory entries are listed and
+; reported (attribute bit0) but never entered;
+; MKDIR/RMDIR/LINK are the defined failure (flat
+; format, no hard links).  This connects the
+; S-OS compatibility set (51-53) to real S-OS
+; media at the file layer: SOSFIL still resolves
+; names on TOSD, while this module makes the
+; S-OS volume itself mountable.  FORMAT / ENUM / RENAME /
+; REBUILD live in the SOSUTL utility overlay
+; (shared body src/sos_core.inc).
+IOCS_BASE       equ     0e400h
+DIRBUF          equ     0e500h
+IDXBUF          equ     0e700h          ; group table cache
+FSMPB           equ     0e9c0h
+FSMSCR          equ     0e933h
+C_DREAD         equ     IOCS_BASE + 3 * 15
+C_DWRITE        equ     IOCS_BASE + 3 * 16
+C_RTGET         equ     IOCS_BASE + 3 * 22
+
+PB_DRV          equ     0
+PB_FLAG         equ     1
+PB_NAME         equ     2
+PB_DIR          equ     18
+PB_START        equ     22
+PB_SIZE         equ     26
+PB_LOAD         equ     30
+PB_MTIME        equ     32
+PB_PTR          equ     36
+PB_DIR2         equ     38
+PB_ATTR         equ     42
+PB_STATE        equ     43
+
+SOS_TABREC      equ     14
+SOS_DIRREC      equ     16
+SOS_NGRP        equ     80
+
+RAWENT          equ     FSMSCR          ; 32 B raw entry copy
+ENTCPY          equ     FSMSCR + 32     ; 32 B synthetic entry
+; mname/oldname/candname live at FSMSCR+64/+80/+96
+; (16 B each, see the variable equates below).
+
+        org     0d000h
+        db      "FSMD", 1, 4, 02ch, 16
+        jp      so_probe                ; 0 probe
+        jp      so_find                 ; 1 find
+        jp      so_alloc                ; 2 alloc
+        jp      so_commit               ; 3 commit
+        jp      so_delete               ; 4 delete
+        jp      so_bad                  ; 5 mkdir
+        jp      so_bad                  ; 6 rmdir
+        jp      so_path                 ; 7 path
+        jp      so_bad                  ; 8 link
+        jp      so_bad                  ; 9 format (SOSUTL)
+        jp      so_cfind                ; 10 compat find
+        jp      so_cwrite               ; 11 compat write
+        jp      so_cload                ; 12 compat load
+        jp      so_bad                  ; 13 enum (SOSUTL)
+        jp      so_bad                  ; 14 rename (SOSUTL)
+        jp      so_bad                  ; 15 rebuild (SOSUTL)
+        include "src/sos_core.inc"

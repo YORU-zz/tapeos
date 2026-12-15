@@ -184,6 +184,33 @@ PATH は `/` 区切りの 8.3 名（大文字化、`.`／`..` 解決）。
 クラスタ数は 4085 未満ですが、型文字列と 16 ビット
 エントリで FAT16 として扱います（§3.8 の割り切り）。
 
+### sosfs
+
+S-OS 形式（interface-spec §3.8、SOSMOD／SOSUTL と同じ
+Hu-BASIC 系形状）のホスト側最小ツールです。D88 2D 像のみで、
+raw 形式はありません。レコード 0 の `"Sys"` 署名か
+グループ表が構造検証を通らない像は check 以外拒否し、
+書き換えません。
+
+```
+tools/sosfs create <image> [--force]
+tools/sosfs info   <image>
+tools/sosfs dir    <image>
+tools/sosfs put    <image> <file> [NAME.EXT]
+tools/sosfs get    <image> <NAME.EXT> [outfile|-]
+tools/sosfs del    <image> <NAME.EXT>
+tools/sosfs check  <image>
+```
+
+名前は 13+3 大文字（照合は大小文字を畳みます）。書込み形式は
+拡張子で決まります（BAS＝Bas、TXT／ASC／BAT／ASM／RND＝Asc、
+他＝Bin）。Asc は 00h 終端を付け、読み取りは最初の 00h／1Ah
+までです。Bin／Bas は 65,535 バイト上限です。create は
+SOSMOD FORMAT と同じ初期状態（`TAPEOS.Sys` ヘッダ、空の
+グループ表・目次、レコード 32 消去）のデータ専用盤を作ります。
+check は署名・グループ表・チェーン循環／二重割当て・
+lost group・記録サイズに対する容量を検査します。
+
 ### putfont
 
 putfile の旧版で、ロードアドレスを持たないファイル

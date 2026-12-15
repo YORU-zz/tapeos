@@ -1,0 +1,636 @@
+#!/usr/bin/env python3
+"""sosfs - create and edit S-OS (Hu-BASIC family) volumes
+(spec 3.8).
+
+Minimal host-side tool for the S-OS disk format the SOSMOD
+FSMOD module drives on-machine (docs/interface-spec.md
+section 3.8), so an S-OS disk can be made and inspected on
+the host.  D88 2D images only; no raw form.
+
+Geometry: 256-byte records x 1280 in 4 KB groups x 80.
+Group 0 is the management track (record 0 boot header with
+extension "Sys", record 14 group table), group 1 is the
+directory (records 16..31, 32 bytes x 128 entries), data
+groups are 2..79.  The group table holds one byte per
+group: 00h free, 01h system, 8Fh directory, 02h..4Fh link
+to the next group, 80h..8Fh final group using
+(code - 7Fh) sectors.  Directory entries: type (01h Bin,
+02h Bas, 04h Asc, 80h directory, 00h deleted, FFh end),
+13-byte name, 3-byte extension, password byte, size
+(16-bit), load address, exec address, BCD date/time
+(YY, month<<4|weekday, DD, hh, mm), start group
+(14-bit at +30/+31).
+
+File type is decided by extension on put (the 3.8 table):
+BAS -> Bas; TXT/ASC/BAT/ASM/RND -> Asc; anything else ->
+Bin.  Asc size is the byte count up to the first 00h
+(S-OS rule; 1Ah also stops the scan, the Hu-BASIC rule);
+put appends a 00h terminator.  Bin/Bas size is the 16-bit
+directory field, so files cap at 65,535 bytes.  Names are
+13+3, stored upper-case, matched case-insensitively.
+create writes the same initial state as SOSMOD FORMAT
+(boot header "TAPEOS.Sys", empty table/directory, record
+32 erased): a data disk, no system files.
+
+usage:
+  sosfs create <image> [--force]
+  sosfs info   <image>
+  sosfs dir    <image>
+  sosfs put    <image> <file> [NAME.EXT]
+  sosfs get    <image> <NAME.EXT> [outfile|-]
+  sosfs del    <image> <NAME.EXT>
+  sosfs check  <image>
+
+put replaces an existing file of the same name; when the
+target name is omitted it is derived from the host file
+name (upper-cased, invalid characters replaced by _,
+truncated to 13.3).  The other commands refuse an image
+whose "Sys" signature or group table does not validate.
+"""
+import datetime
+import os
+import struct
+import sys
+import tempfile
+
+D88_HEADER_SIZE = 0x2B0
+REC = 256
+NREC = 1280
+NGRP = 80
+TABREC = 14
+DIRREC = 16
+NENT = 128
+BADCHARS = set(' .:,;=<>[]/\\|*?"')
+TYPE_NAMES = {1: "Bin", 2: "Bas", 4: "Asc", 0x80: "Dir"}
+
+
+def type_for_ext(ext):
+    ext = ext.upper()
+    if ext == "BAS":
+        return 2
+    if ext in ("TXT", "ASC", "BAT", "ASM", "RND"):
+        return 4
+    return 1
+
+
+def parse_spec(spec):
+    """'NAME.EXT' -> (13-byte name, 3-byte ext) padded."""
+    parts = spec.split(".")
+    if len(parts) > 2:
+        raise SystemExit("bad name %r (want NAME.EXT)" % spec)
+    name = parts[0].upper()
+    ext = parts[1].upper() if len(parts) == 2 else ""
+    if not (1 <= len(name) <= 13) or len(ext) > 3:
+        raise SystemExit("bad name %r (want 13.3)" % spec)
+    for ch in name + ext:
+        if not (0x21 <= ord(ch) <= 0x7E) or ch in BADCHARS:
+            raise SystemExit("bad character %r in name %r"
+                             % (ch, spec))
+    return (name.ljust(13).encode("ascii"),
+            ext.ljust(3).encode("ascii"))
+
+
+def derive_spec(host):
+    base = os.path.basename(host)
+    if base.startswith("."):
+        stem, ext = base[1:], ""
+    elif "." in base:
+        stem, ext = base.rsplit(".", 1)
+    else:
+        stem, ext = base, ""
+
+    def clean(s, n):
+        out = "".join(ch if 0x21 <= ord(ch) <= 0x7E
+                      and ch not in BADCHARS else "_"
+                      for ch in s.upper())
+        return out[:n]
+
+    stem, ext = clean(stem, 13), clean(ext, 3)
+    if not stem:
+        raise SystemExit("cannot derive an S-OS name from %r; "
+                         "give NAME.EXT explicitly" % host)
+    return (stem.ljust(13).encode("ascii"),
+            ext.ljust(3).encode("ascii"))
+
+
+def display_name(name13, ext3):
+    name = name13.decode("ascii", "replace").rstrip()
+    ext = ext3.decode("ascii", "replace").rstrip()
+    return name + ("." + ext if ext else "")
+
+
+def fold(b):
+    return bytes(c - 32 if 0x61 <= c <= 0x7A else c for c in b)
+
+
+class Volume:
+    def __init__(self, img, offs):
+        self.img = img
+        self.offs = offs
+
+    def read_rec(self, rec):
+        o = self.offs[rec]
+        return bytearray(self.img[o:o + REC])
+
+    def write_rec(self, rec, data):
+        assert len(data) == REC
+        o = self.offs[rec]
+        self.img[o:o + REC] = data
+
+    # -- validation (the SOSMOD claim) ------------------------
+    def validate(self):
+        """None if this is a structurally sound S-OS volume,
+        else a reason string."""
+        boot = self.read_rec(0)
+        if bytes(boot[14:17]) != b"Sys":
+            return "no \"Sys\" boot signature"
+        tab = self.table()
+        if tab[0] != 0x01 or tab[1] != 0x8F:
+            return "group table header %02xh %02xh" % (
+                tab[0], tab[1])
+        for g in range(2, NGRP):
+            v = tab[g]
+            if v == 0 or 0x80 <= v <= 0x8F:
+                continue
+            if 2 <= v < NGRP and v != g:
+                continue
+            return "group %d table byte %02xh" % (g, v)
+        return None
+
+    def table(self):
+        return bytearray(self.read_rec(TABREC)[:NGRP])
+
+    def write_table(self, tab):
+        sec = self.read_rec(TABREC)
+        sec[:NGRP] = tab
+        self.write_rec(TABREC, sec)
+
+    def chain(self, start):
+        """(groups, used sectors) following the chain;
+        raises ValueError on a loop or bad link."""
+        tab = self.table()
+        groups = []
+        seen = set()
+        g = start
+        while True:
+            if g in seen or not (2 <= g < NGRP):
+                raise ValueError("bad chain at group %d" % g)
+            seen.add(g)
+            groups.append(g)
+            v = tab[g]
+            if 0x80 <= v <= 0x8F:
+                return groups, (len(groups) - 1) * 16 + (v - 0x7F)
+            if not (2 <= v < NGRP):
+                raise ValueError("group %d link %02xh" % (g, v))
+            g = v
+
+    # -- directory ---------------------------------------------
+    def entries(self):
+        out = []
+        for rec in range(DIRREC, DIRREC + 16):
+            sec = self.read_rec(rec)
+            for slot in range(8):
+                out.append(bytearray(
+                    sec[slot * 32:(slot + 1) * 32]))
+        return out
+
+    def write_entry(self, idx, ent):
+        rec = DIRREC + idx // 8
+        sec = self.read_rec(rec)
+        slot = idx % 8
+        sec[slot * 32:(slot + 1) * 32] = ent
+        self.write_rec(rec, sec)
+
+    @staticmethod
+    def parse_entry(idx, e):
+        return {
+            "idx": idx,
+            "type": e[0],
+            "name13": bytes(e[1:14]),
+            "ext3": bytes(e[14:17]),
+            "size": struct.unpack_from("<H", e, 18)[0],
+            "load": struct.unpack_from("<H", e, 20)[0],
+            "exec": struct.unpack_from("<H", e, 22)[0],
+            "date": bytes(e[24:29]),
+            "start": (e[30] & 0x7F) | ((e[31] & 0x7F) << 7),
+        }
+
+    def live_entries(self):
+        out = []
+        for i, e in enumerate(self.entries()):
+            if e[0] == 0xFF:
+                break
+            if e[0] != 0:
+                out.append(self.parse_entry(i, e))
+        return out
+
+    def find(self, name13, ext3):
+        for ent in self.live_entries():
+            if (fold(ent["name13"]) == fold(name13)
+                    and fold(ent["ext3"]) == fold(ext3)):
+                return ent
+        return None
+
+    # -- file data ---------------------------------------------
+    def file_data(self, ent):
+        groups, secs = self.chain(ent["start"])
+        raw = bytearray()
+        left = secs
+        for g in groups:
+            for s in range(16):
+                if left == 0:
+                    break
+                raw += self.read_rec(g * 16 + s)
+                left -= 1
+        if ent["type"] == 4:            # Asc: terminator scan
+            for i, b in enumerate(raw):
+                if b in (0x00, 0x1A):
+                    return bytes(raw[:i])
+            return bytes(raw)
+        return bytes(raw[:ent["size"]])
+
+    def free_groups(self):
+        tab = self.table()
+        return [g for g in range(2, NGRP) if tab[g] == 0]
+
+    def put(self, name13, ext3, data, load=0):
+        if len(data) > 65535:
+            raise SystemExit("file too large (%d > 65535)"
+                             % len(data))
+        ext = ext3.decode("ascii").strip()
+        ftype = type_for_ext(ext)
+        payload = data + b"\x00" if ftype == 4 else data
+        secs = max(1, (len(payload) + REC - 1) // REC)
+        need = (secs + 15) // 16
+        old = self.find(name13, ext3)
+        if old is not None and old["type"] == 0x80:
+            raise SystemExit("%s is a directory entry"
+                             % display_name(name13, ext3))
+        free = self.free_groups()
+        if old is not None:
+            try:
+                free += self.chain(old["start"])[0]
+            except ValueError:
+                pass
+        # contiguous run preferred (SOSMOD alloc reserves
+        # one run); fall back to any free groups
+        run = None
+        for g in sorted(free):
+            cand = list(range(g, g + need))
+            if all(c in free for c in cand):
+                run = cand
+                break
+        if run is None:
+            if len(free) < need:
+                raise SystemExit("disk full (%d groups needed, "
+                                 "%d free)" % (need, len(free)))
+            run = sorted(free)[:need]
+        # claim a directory slot (deleted or terminator,
+        # pushing the FFh end marker one slot out)
+        ents = self.entries()
+        slot = None
+        for i, e in enumerate(ents):
+            if e[0] == 0xFF:
+                if i + 1 < NENT:
+                    term = bytearray(32)
+                    term[0] = 0xFF
+                    self.write_entry(i + 1, term)
+                slot = i
+                break
+            if e[0] == 0 and slot is None:
+                slot = i
+        if old is not None:
+            slot = old["idx"]
+        if slot is None:
+            raise SystemExit("directory full")
+        tab = self.table()
+        if old is not None:
+            try:
+                for g in self.chain(old["start"])[0]:
+                    tab[g] = 0
+            except ValueError:
+                pass
+        for j, g in enumerate(run):
+            if j + 1 < len(run):
+                tab[g] = run[j + 1]
+            else:
+                used = secs - 16 * (len(run) - 1)
+                tab[g] = 0x7F + used
+        self.write_table(tab)
+        padded = payload + bytes(
+            secs * REC - len(payload))
+        for j, g in enumerate(run):
+            for s in range(16):
+                k = (j * 16 + s) * REC
+                if k >= len(padded):
+                    break
+                self.write_rec(g * 16 + s, padded[k:k + REC])
+        ent = bytearray(32)
+        ent[0] = ftype
+        ent[1:14] = name13
+        ent[14:17] = ext3
+        ent[17] = 0x20                  # no password
+        struct.pack_into("<H", ent, 18,
+                         len(data) if ftype != 4 else 0)
+        struct.pack_into("<H", ent, 20, load)
+        struct.pack_into("<H", ent, 22, load)
+        ent[30] = run[0] & 0x7F
+        ent[31] = (run[0] >> 7) & 0x7F
+        now = datetime.datetime.now()
+
+        def bcd(v):
+            return ((v // 10) << 4) | (v % 10)
+        ent[24] = bcd(now.year % 100)
+        ent[25] = (now.month << 4) | ((now.weekday() + 1) % 7)
+        ent[26] = bcd(now.day)
+        ent[27] = bcd(now.hour)
+        ent[28] = bcd(now.minute)
+        self.write_entry(slot, ent)
+        return ftype, secs
+
+    def delete(self, name13, ext3):
+        ent = self.find(name13, ext3)
+        if ent is None:
+            raise SystemExit("%s: not found"
+                             % display_name(name13, ext3))
+        if ent["type"] == 0x80:
+            raise SystemExit("%s is a directory entry"
+                             % display_name(name13, ext3))
+        tab = self.table()
+        try:
+            for g in self.chain(ent["start"])[0]:
+                tab[g] = 0
+        except ValueError:
+            pass
+        self.write_table(tab)
+        raw = self.entries()[ent["idx"]]
+        raw[0] = 0
+        self.write_entry(ent["idx"], raw)
+
+    def format(self):
+        boot = bytearray(REC)
+        boot[0] = 0x01
+        boot[1:14] = b"TAPEOS".ljust(13, b" ")
+        boot[14:17] = b"Sys"
+        self.write_rec(0, boot)
+        tab = bytearray(NGRP)
+        tab[0] = 0x01
+        tab[1] = 0x8F
+        sec = self.read_rec(TABREC)
+        sec[:NGRP] = tab
+        for i in range(NGRP, REC):
+            sec[i] = 0
+        self.write_rec(TABREC, sec)
+        for rec in range(DIRREC, DIRREC + 16):
+            self.write_rec(rec, bytes(REC))
+        first = bytearray(REC)
+        first[0] = 0xFF
+        self.write_rec(DIRREC, first)
+        self.write_rec(32, bytes(REC))  # erase TOSD desc
+
+
+# -- image handling ---------------------------------------------
+def record_map(img):
+    offsets = {}
+    for unit in range(164):
+        base = struct.unpack_from("<I", img, 0x20 + 4 * unit)[0]
+        if base == 0:
+            continue
+        pos = base
+        if pos + 16 > len(img):
+            raise SystemExit("truncated D88 image (track %d)"
+                             % unit)
+        spt = struct.unpack_from("<H", img, pos + 4)[0]
+        for _ in range(spt):
+            if pos + 16 > len(img):
+                raise SystemExit("truncated D88 image (track %d)"
+                                 % unit)
+            c, h, r, _n = struct.unpack_from("<BBBB", img, pos)
+            dsize = struct.unpack_from("<H", img, pos + 14)[0]
+            if pos + 16 + dsize > len(img):
+                raise SystemExit("truncated D88 image (track %d)"
+                                 % unit)
+            if c < 40 and h < 2 and 1 <= r <= 16:
+                rec = (c * 2 + h) * 16 + (r - 1)
+                if dsize != REC:
+                    raise SystemExit(
+                        "record %d is %d bytes, not 256; "
+                        "not an X1-2D image" % (rec, dsize))
+                if rec in offsets:
+                    raise SystemExit("duplicate record %d in D88 "
+                                     "image" % rec)
+                offsets[rec] = pos + 16
+            pos += 16 + dsize
+    return offsets
+
+
+def load_image(path):
+    with open(path, "rb") as f:
+        img = bytearray(f.read())
+    if len(img) < D88_HEADER_SIZE:
+        raise SystemExit("%s: not a D88 image" % path)
+    if img[0x1B] != 0x00:
+        raise SystemExit(
+            "%s: D88 fd_type 0x%02x is not 2D; sosfs handles "
+            "X1-2D only" % (path, img[0x1B]))
+    offs = record_map(img)
+    missing = [r for r in range(NREC) if r not in offs]
+    if missing:
+        raise SystemExit(
+            "%s: %d of %d records missing (first: %d); "
+            "a full-format 2D image is required"
+            % (path, len(missing), NREC, missing[0]))
+    return Volume(img, offs)
+
+
+def save_image(path, vol):
+    target = os.path.realpath(path)
+    fd, tmp = tempfile.mkstemp(
+        dir=os.path.dirname(target) or ".",
+        prefix=".sosfs-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(vol.img)
+        if os.path.exists(target):
+            os.chmod(tmp, os.stat(target).st_mode & 0o7777)
+        else:
+            umask = os.umask(0)
+            os.umask(umask)
+            os.chmod(tmp, 0o666 & ~umask)
+        os.replace(tmp, target)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def make_blank_d88():
+    units, spt = 80, 16
+    header = bytearray(D88_HEADER_SIZE)
+    header[0x1B] = 0x00
+    img = bytearray(header)
+    offsets = []
+    for u in range(units):
+        offsets.append(len(img))
+        c, h = u // 2, u % 2
+        for r in range(1, spt + 1):
+            sec = bytearray(16 + REC)
+            sec[0], sec[1], sec[2], sec[3] = c, h, r, 1
+            sec[6] = 1
+            struct.pack_into("<H", sec, 4, spt)
+            struct.pack_into("<H", sec, 14, REC)
+            img += sec
+    struct.pack_into("<I", img, 0x1C, len(img))
+    for u, off in enumerate(offsets):
+        struct.pack_into("<I", img, 0x20 + 4 * u, off)
+    return Volume(img, record_map(img))
+
+
+def require_valid(vol, path):
+    why = vol.validate()
+    if why:
+        raise SystemExit("%s: not an S-OS volume (%s)"
+                         % (path, why))
+
+
+def fmt_date(d):
+    def dec(b):
+        return (b >> 4) * 10 + (b & 15)
+    yy, mo, dd, hh, mm = dec(d[0]), d[1] >> 4, dec(d[2]), \
+        dec(d[3]), dec(d[4])
+    if not (1 <= mo <= 12 and 1 <= dd <= 31):
+        return "---- -- -- --:--"
+    return "%04d-%02d-%02d %02d:%02d" % (
+        1900 + yy if yy >= 80 else 2000 + yy, mo, dd, hh, mm)
+
+
+def main(argv):
+    if len(argv) < 3:
+        print(__doc__, file=sys.stderr)
+        return 2
+    cmd, path = argv[1], argv[2]
+    args = argv[3:]
+    if cmd == "create":
+        if os.path.exists(path) and "--force" not in args:
+            raise SystemExit("%s exists (use --force)" % path)
+        vol = make_blank_d88()
+        vol.format()
+        save_image(path, vol)
+        print("%s: S-OS volume created (78 data groups, "
+              "128 directory entries)" % path)
+        return 0
+    vol = load_image(path)
+    if cmd == "info":
+        why = vol.validate()
+        print("format: S-OS (Hu-BASIC family)%s"
+              % ("" if why is None else " INVALID: " + why))
+        boot = vol.read_rec(0)
+        print("boot name: %s"
+              % display_name(bytes(boot[1:14]),
+                             bytes(boot[14:17])))
+        print("free groups: %d of 78 (%d bytes)"
+              % (len(vol.free_groups()),
+                 len(vol.free_groups()) * 4096))
+        print("files: %d" % len(vol.live_entries()))
+        return 0
+    if cmd == "check":
+        why = vol.validate()
+        if why:
+            print("FAIL: %s" % why)
+            return 1
+        bad = 0
+        owner = {}
+        for ent in vol.live_entries():
+            name = display_name(ent["name13"], ent["ext3"])
+            try:
+                groups, secs = vol.chain(ent["start"])
+            except ValueError as e:
+                print("FAIL: %s: %s" % (name, e))
+                bad += 1
+                continue
+            for g in groups:
+                if g in owner:
+                    print("FAIL: group %d in both %s and %s"
+                          % (g, owner[g], name))
+                    bad += 1
+                owner[g] = name
+            if ent["type"] != 4 and ent["size"] > secs * REC:
+                print("FAIL: %s size %d exceeds chain %d bytes"
+                      % (name, ent["size"], secs * REC))
+                bad += 1
+        tab = vol.table()
+        lost = [g for g in range(2, NGRP)
+                if tab[g] != 0 and g not in owner]
+        if lost:
+            print("FAIL: lost groups %s" % lost)
+            bad += 1
+        if bad:
+            print("check: %d problem(s)" % bad)
+            return 1
+        print("check: OK (%d files, %d groups free)"
+              % (len(vol.live_entries()),
+                 len(vol.free_groups())))
+        return 0
+    require_valid(vol, path)
+    if cmd == "dir":
+        for ent in vol.live_entries():
+            size = len(vol.file_data(ent)) \
+                if ent["type"] != 0x80 else 0
+            print("%-17s %s %6d  load %04X  %s"
+                  % (display_name(ent["name13"], ent["ext3"]),
+                     TYPE_NAMES.get(ent["type"],
+                                    "%02X" % ent["type"]),
+                     size, ent["load"], fmt_date(ent["date"])))
+        print("%d file(s), %d groups free"
+              % (len(vol.live_entries()),
+                 len(vol.free_groups())))
+        return 0
+    if cmd == "put":
+        if not args:
+            raise SystemExit("usage: sosfs put <image> <file> "
+                             "[NAME.EXT]")
+        with open(args[0], "rb") as f:
+            data = f.read()
+        name13, ext3 = parse_spec(args[1]) if len(args) > 1 \
+            else derive_spec(args[0])
+        ftype, secs = vol.put(name13, ext3, data)
+        save_image(path, vol)
+        print("%s: %d bytes (%s, %d sectors)"
+              % (display_name(name13, ext3), len(data),
+                 TYPE_NAMES[ftype], secs))
+        return 0
+    if cmd == "get":
+        if not args:
+            raise SystemExit("usage: sosfs get <image> "
+                             "<NAME.EXT> [outfile|-]")
+        name13, ext3 = parse_spec(args[0])
+        ent = vol.find(name13, ext3)
+        if ent is None:
+            raise SystemExit("%s: not found" % args[0])
+        data = vol.file_data(ent)
+        out = args[1] if len(args) > 1 else \
+            display_name(name13, ext3)
+        if out == "-":
+            sys.stdout.buffer.write(data)
+        else:
+            with open(out, "wb") as f:
+                f.write(data)
+            print("%s: %d bytes" % (out, len(data)))
+        return 0
+    if cmd == "del":
+        if not args:
+            raise SystemExit("usage: sosfs del <image> "
+                             "<NAME.EXT>")
+        name13, ext3 = parse_spec(args[0])
+        vol.delete(name13, ext3)
+        save_image(path, vol)
+        print("%s: deleted" % args[0].upper())
+        return 0
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -1,0 +1,419 @@
+; sosmtst.z80 - SOSMTST: S-OS foreign-format module
+; check (spec 3.7.3 format ID 4 / 3.8 Hu-BASIC family).
+; TOSD program, load 0x4000 (X1).
+;
+; DESTRUCTIVE: formats the FD as S-OS (explicit format
+; ID 4), so run only on a scratch copy of shell.d88 /
+; fd.d88.  Exercises FORMAT, ALLOC/COMMIT (a 40,000 B
+; Bin file with a load address), FIND, an Asc file
+; (terminator size scan), a 13+3 long name, PATH, ENUM,
+; RENAME, DELETE, REBUILD through the FS2 RST numbers,
+; then FS_BEGIN (foreign-gate claim) + the existing
+; FS_WRITE / FS_FIND / FS_LOAD interfaces on the S-OS
+; volume, including the 10-character compat fallback
+; for the long name.  Evidence at 0xE680: "SOSM",
+; version, fail count, group flags +6 format, +7
+; alloc/commit+find, +8 asc/long/path/enum, +9
+; rename/delete/rebuild, +10 compat.  The disk is left
+; as an S-OS volume holding BIG.BIN, NOTE.TXT,
+; LONGFILENAME.TXT and COMPAT10 so the host tool
+; (tools/sosfs) can verify it.
+
+FRONT_SEPARATE  equ     1
+        include "src/machine_x1.inc"
+        include "src/common.inc"
+
+STATUS          equ     0e680h
+BUF             equ     06000h
+LOADBUF         equ     06100h
+F2PB            equ     0e9c0h
+
+        org     04000h
+start:
+        ld      hl, STATUS
+        ld      de, STATUS + 1
+        ld      bc, 15
+        ld      (hl), 0
+        ldir
+        ld      hl, msg_magic
+        ld      de, STATUS
+        ld      bc, 4
+        ldir
+        ld      a, 1
+        ld      (STATUS + 4), a
+        call    t_format
+        jr      c, g1
+        ld      a, 1
+        ld      (STATUS + 6), a
+g1:
+        call    t_big
+        jr      c, g2
+        ld      a, 1
+        ld      (STATUS + 7), a
+g2:
+        call    t_asc_long
+        jr      c, g3
+        ld      a, 1
+        ld      (STATUS + 8), a
+g3:
+        call    t_rename_del
+        jr      c, g4
+        ld      a, 1
+        ld      (STATUS + 9), a
+g4:
+        call    t_compat
+        jr      c, g5
+        ld      a, 1
+        ld      (STATUS + 10), a
+g5:
+        ld      a, (STATUS + 5)
+        or      a
+        jr      nz, t_bad
+        ld      hl, msg_pass
+        rst     008h
+        db      I_PRTMSG
+        ret
+t_bad:
+        ld      hl, msg_fail
+        rst     008h
+        db      I_PRTMSG
+        ret
+fail:
+        ld      hl, STATUS + 5
+        inc     (hl)
+        scf
+        ret
+
+; pb_clear / pb_name: hl = 16 B name -> PB.
+pb_clear:
+        ld      hl, F2PB
+        ld      b, 64
+        xor     a
+pb_cl:
+        ld      (hl), a
+        inc     hl
+        djnz    pb_cl
+        ret
+pb_name:
+        push    hl
+        call    pb_clear
+        pop     hl
+        ld      de, F2PB + 2
+        ld      bc, 16
+        ldir
+        ret
+
+t_format:
+        call    pb_clear
+        ld      a, 4
+        ld      (F2PB + 44), a          ; explicit S-OS
+        rst     008h
+        db      05bh                    ; FS2_FORMAT
+        jp      c, fail
+        ; mount the fresh S-OS volume (foreign gate) so
+        ; the FS2 services dispatch to SOSMOD
+        xor     a
+        ld      (cur_drv), a
+        rst     008h
+        db      SYS_FS_BEGIN
+        jp      c, fail
+        or      a
+        ret
+
+; t_big: ALLOC 40,000 B (load 8000h), stream pattern
+; sectors, COMMIT, FIND (size + load address).
+t_big:
+        ld      hl, nm_big
+        call    pb_name
+        ld      hl, 40000
+        ld      (F2PB + 26), hl
+        ld      hl, 08000h
+        ld      (F2PB + 30), hl
+        rst     008h
+        db      054h                    ; FS2_ALLOC
+        jp      c, fail
+        ld      hl, (F2PB + 22)
+        ld      (t_rec), hl
+        ld      hl, 40000
+        ld      (t_rem), hl
+        xor     a
+        ld      (t_pat), a
+tb_lp:
+        ld      hl, (t_rem)
+        ld      a, h
+        or      l
+        jr      z, tb_commit
+        ld      hl, BUF
+        ld      b, 0
+        ld      a, (t_pat)
+tb_fill:
+        ld      (hl), a
+        inc     a
+        inc     hl
+        djnz    tb_fill
+        ld      (t_pat), a
+        ld      de, (t_rec)
+        ld      hl, BUF
+        call    C_DWRITE
+        jp      c, fail
+        ld      hl, (t_rec)
+        inc     hl
+        ld      (t_rec), hl
+        ld      hl, (t_rem)
+        ld      de, 256
+        or      a
+        sbc     hl, de
+        jr      nc, tb_sub
+        ld      hl, 0
+tb_sub:
+        ld      (t_rem), hl
+        jr      tb_lp
+tb_commit:
+        ld      hl, 40000
+        ld      (F2PB + 26), hl
+        ld      hl, 0
+        ld      (F2PB + 28), hl
+        rst     008h
+        db      055h                    ; FS2_COMMIT
+        jp      c, fail
+        ld      hl, nm_big
+        call    pb_name
+        rst     008h
+        db      053h                    ; FS2_FIND
+        jp      c, fail
+        ld      hl, (F2PB + 26)
+        ld      de, 40000
+        or      a
+        sbc     hl, de
+        jp      nz, fail
+        ld      hl, (F2PB + 30)
+        ld      de, 08000h
+        or      a
+        sbc     hl, de
+        jp      nz, fail
+        or      a
+        ret
+
+; write_small: hl = name, bc = size, a = fill byte.
+; ALLOC + one sector + COMMIT.
+write_small:
+        ld      (t_size), bc
+        ld      (t_pat), a
+        call    pb_name
+        ld      hl, (t_size)
+        ld      (F2PB + 26), hl
+        rst     008h
+        db      054h
+        jp      c, fail
+        ld      hl, BUF
+        ld      de, BUF + 1
+        ld      bc, 255
+        ld      a, (t_pat)
+        ld      (hl), a
+        ldir
+        ld      de, (F2PB + 22)
+        ld      hl, BUF
+        call    C_DWRITE
+        jp      c, fail
+        ld      hl, (t_size)
+        ld      (F2PB + 26), hl
+        ld      hl, 0
+        ld      (F2PB + 28), hl
+        rst     008h
+        db      055h
+        jp      c, fail
+        or      a
+        ret
+
+; find_size: hl = name -> hl = PB size; carry = fail.
+find_size:
+        call    pb_name
+        rst     008h
+        db      053h
+        jp      c, fail
+        ld      hl, (F2PB + 26)
+        or      a
+        ret
+
+t_asc_long:
+        ld      hl, nm_note
+        ld      bc, 5
+        ld      a, 'H'
+        call    write_small
+        ret     c
+        ld      hl, nm_note
+        call    find_size               ; Asc scan size
+        ret     c
+        ld      a, l
+        cp      5
+        jp      nz, fail
+        ld      a, h
+        or      a
+        jp      nz, fail
+        ld      hl, nm_long
+        ld      bc, 100
+        ld      a, 05ah
+        call    write_small
+        ret     c
+        ld      hl, nm_long
+        call    find_size
+        ret     c
+        ld      a, l
+        cp      100
+        jp      nz, fail
+        ; PATH form of BIG.BIN
+        call    pb_clear
+        ld      hl, path_big
+        ld      (F2PB + 36), hl
+        rst     008h
+        db      059h                    ; FS2_PATH
+        jp      c, fail
+        ld      a, (F2PB + 1)
+        and     1
+        jp      z, fail
+        ; ENUM root, capacity 8 at 7000h: 3 entries
+        call    pb_clear
+        ld      hl, 8
+        ld      (F2PB + 26), hl
+        ld      hl, 07000h
+        ld      (F2PB + 36), hl
+        rst     008h
+        db      05ch                    ; FS2_ENUM
+        jp      c, fail
+        ld      hl, (F2PB + 26)
+        ld      a, l
+        cp      3
+        jp      nz, fail
+        or      a
+        ret
+
+t_rename_del:
+        ld      hl, nm_note
+        call    pb_name
+        ld      hl, nm_memo
+        ld      (F2PB + 36), hl
+        rst     008h
+        db      05dh                    ; FS2_RENAME
+        jp      c, fail
+        ld      hl, nm_memo
+        call    find_size
+        ret     c
+        ld      a, l
+        cp      5
+        jp      nz, fail
+        ld      hl, nm_memo
+        call    pb_name
+        rst     008h
+        db      056h                    ; FS2_DELETE
+        jp      c, fail
+        ld      hl, nm_memo
+        call    pb_name
+        rst     008h
+        db      053h
+        jp      nc, fail                 ; must be gone
+        ; NOTE.TXT again for the host check
+        ld      hl, nm_note
+        ld      bc, 5
+        ld      a, 'H'
+        call    write_small
+        ret     c
+        call    pb_clear
+        ld      hl, 07000h
+        ld      (F2PB + 36), hl
+        rst     008h
+        db      05eh                    ; FS2_REBUILD
+        jp      c, fail
+        or      a
+        ret
+
+t_compat:
+        xor     a
+        ld      (cur_drv), a            ; FD
+        rst     008h
+        db      SYS_FS_BEGIN            ; foreign-gate claim
+        jp      c, fail
+        ld      hl, nm_compat10
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        ld      hl, pattern
+        ld      (fw_addr), hl
+        ld      hl, 16
+        ld      (fw_len), hl
+        ld      hl, 1
+        ld      (fw_sec), hl
+        ld      hl, LOADBUF
+        ld      (fw_load), hl
+        rst     008h
+        db      SYS_FS_WRITE
+        jp      c, fail
+        rst     008h
+        db      SYS_FS_BEGIN
+        jp      c, fail
+        ld      hl, nm_compat10
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        rst     008h
+        db      SYS_FS_FIND
+        jp      c, fail
+        push    hl
+        ld      de, 12
+        add     hl, de
+        ld      a, (hl)
+        cp      16
+        jr      nz, tc_fail
+        pop     hl
+        ld      hl, LOADBUF
+        ld      de, LOADBUF + 1
+        ld      bc, 255
+        ld      (hl), 0
+        ldir
+        ld      hl, nm_compat10
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        ld      hl, LOADBUF
+        ld      (fr_ovr), hl
+        rst     008h
+        db      SYS_FS_LOAD
+        jp      c, fail
+        ld      hl, pattern
+        ld      de, LOADBUF
+        ld      b, 16
+tc_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jp      nz, fail
+        inc     hl
+        inc     de
+        djnz    tc_cmp
+        ; 10-character fallback finds the 13+3 file
+        ld      hl, nm_long10
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        rst     008h
+        db      SYS_FS_FIND
+        jp      c, fail
+        or      a
+        ret
+tc_fail:
+        pop     hl
+        jp      fail
+
+msg_magic:      db      "SOSM"
+msg_pass:       db      "SOSMTST PASS", 0dh, 0ah, 0
+msg_fail:       db      "SOSMTST FAIL", 0dh, 0ah, 0
+nm_big:         db      "BIG.BIN         "
+nm_note:        db      "NOTE.TXT        "
+nm_memo:        db      "MEMO.TXT        "
+nm_long:        db      "LONGFILENAME.TXT"
+nm_compat10:    db      "COMPAT10  "
+nm_long10:      db      "LONGFILENA"
+path_big:       db      "FD0:/BIG.BIN", 0
+pattern:        db      "S-OS compat 16B!"
+t_rec:          dw      0
+t_rem:          dw      0
+t_size:         dw      0
+t_pat:          db      0
