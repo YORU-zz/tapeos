@@ -18,6 +18,29 @@
 ; the error bits in the final status are exact. Polling is
 ; also kept well under the core's lost-data threshold (the
 ; data register is touched within a few status reads).
+;
+; Media switching (roadmap 179): the FDC media selection
+; (2D at reset; reading port 0ffeh selects 2HD, 0fffh
+; selects 2D) gates every access in the core, so a true
+; 2HD medium is unreachable until the guest reads 0ffeh.
+; The guest cannot see the image type, so fd_xfer detects
+; it by access: try the current selection, on failure
+; switch the selection and retry, and on a second failure
+; switch back and try once more. The third attempt covers
+; a selection changed behind our back (a guest program
+; that read 0ffeh/0fffh itself, desynchronising fd_media):
+; the switch-back resynchronises fd_media with the FDC, so
+; that attempt runs with the selection fd_media records.
+; A media mismatch fails at SEEK, before any byte moves,
+; so retrying a write cannot duplicate or corrupt data;
+; a genuine error (no disk, write protect, CRC) simply
+; fails three times and the selection ends where it
+; started. On the success path nothing is read from
+; 0ffeh/0fffh, so a 2D medium sees exactly the access
+; sequence it saw before this change. The compatible IPL
+; never reads 0ffeh, so booting from a 2HD system disk
+; alone still stops in the IPL; what this enables is
+; 2HD data access after a 2D boot (and swapping back).
 ; ---------------------------------------------------------------
 
 ; DREAD (15): read one 256-byte sector.
@@ -584,9 +607,38 @@ ri2m_rb_fail:
         ENDIF
 
 ; fd_xfer: transfer the sector named by (fd_rec) to/from
-; (fd_buf) using command (fd_cmd). carry set on error.
-; destroys af, bc, de, hl.
+; (fd_buf) using command (fd_cmd), switching the FDC
+; media selection on failure (roadmap 179, see the header
+; comment). carry set on error. destroys af, bc, de, hl.
+; (fd_rec)/(fd_buf)/(fd_cmd) are inputs only, so a retry
+; re-runs the identical transfer.
 fd_xfer:
+        call    fd_xfer1
+        ret     nc              ; current selection works
+        call    fd_toggle       ; try the other medium
+        call    fd_xfer1
+        ret     nc              ; switched: keep selection
+        call    fd_toggle       ; restore (and resync)
+        jp      fd_xfer1        ; final attempt, carry out
+
+; fd_toggle: flip (fd_media) and apply it to the FDC by
+; reading 0ffeh (2HD) or 0fffh (2D). destroys af, bc.
+fd_toggle:
+        ld      a, (fd_media)
+        xor     001h
+        ld      (fd_media), a
+        ld      bc, 00ffeh      ; 2HD select
+        or      a
+        jr      nz, fdt_go
+        inc     c               ; 00fffh: 2D select
+fdt_go:
+        in      a, (c)
+        ret
+
+; fd_xfer1: one transfer attempt with the FDC media
+; selection as it stands. carry set on error.
+; destroys af, bc, de, hl.
+fd_xfer1:
         ; --- split the record: ((track*2 + side) << 4) | sec0 ---
         ld      hl, (fd_rec)
         ld      a, l

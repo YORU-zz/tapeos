@@ -71,6 +71,11 @@ fd_trk:
         db      0
 fd_bcnt:
         db      0
+fd_media:
+        db      0               ; FDC media selection as the
+                                ; driver last set it (roadmap
+                                ; 179): 0 = 2D (the reset
+                                ; state), 1 = 2HD
         IF      NOT DEFINED FRONT_SEPARATE
 rd_blocks:
         dw      0                       ; configured RAMDISK blocks

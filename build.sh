@@ -774,9 +774,13 @@ tools/putfiles build/ep56.d88 --fs1 \
 # disk 1 only: run MDV on disk 1 first so the font lands
 # in the EMM pool (MDVFONT), then swap disks and KSCED
 # reuses it.  See docs/uni-disk.md.  TOSLINK (roadmap
-# 189, 24 blocks) does not fit either disk (uni 0 free
-# blocks, uni2 3), so it ships on shell.d88 / fd.d88
-# only until a redistribution frees space.
+# 189, 24 blocks) does not fit either disk (uni 1 free
+# block, uni2 0), so it ships on shell.d88 / fd.d88
+# only until a redistribution frees space.  CAPDET moved
+# to disk 2 in roadmap 179: the shell body's media-switch
+# retry grew TOSBODY by one record and disk 1 overflowed;
+# CAPSUM/CAPDET are independent drivers, so the pair
+# splitting across the disks costs nothing.
 tools/mkd88 build/bootstub.bin build/uni.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/uni.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
@@ -833,8 +837,7 @@ tools/putfiles build/uni.d88 --fs1 \
     build/ime.bin IME 0x4000 \
     build/gramon.bin GRAMON 0x4000 \
     build/gramoff.bin GRAMOFF 0x4000 \
-    build/capsum.bin CAPSUM 0x4000 \
-    build/capdet.bin CAPDET 0x4000
+    build/capsum.bin CAPSUM 0x4000
 tools/mkd88 build/bootstub.bin build/uni2.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/uni2.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
@@ -892,7 +895,8 @@ tools/putfiles build/uni2.d88 --fs1 \
     build/rmm.bin RMM 0x4000 \
     build/stdiotst.bin STDIOTST 0x4000 \
     build/help.bin HELP 0x4000 \
-    build/kanji.bin KANJI 0x4000
+    build/kanji.bin KANJI 0x4000 \
+    build/capdet.bin CAPDET 0x4000
 # FS1 (roadmap 68): the tape image carries a shell body
 # assembled at 0x1C00 (the two-stage boot's base), so a
 # program loaded at 0x4000 cannot overwrite its tail.

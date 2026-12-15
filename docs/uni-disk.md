@@ -14,7 +14,7 @@
 （TSCMSH は `r tscmsh` / `g 4000`、MDV は `r mdv` /
 `g 4000` で INDEX.MD が開きます）。
 
-## 1枚目 uni.d88（56ファイル、空き0ブロック）
+## 1枚目 uni.d88（55ファイル、空き1ブロック）
 
 日常使いの1枚です。
 
@@ -26,7 +26,7 @@
 | フィルター系 | AWK / SED / GREP / WC / CAT / MORE / LESS（＋サンプル SUM.AWK / RE.AWK / DATA.CSV / FRUIT.TXT / FIX.SED / VEG.TXT / KANJI.TXT / PAGE.TXT） |
 | ファイル・メディア系 | DEL / REBUILD / FDIR / FCOPY / FNEW / MKTOSD / MKTAPE / COPY / REN / NEWFILE |
 | 開発系 | EDAS＋EDIS、EDASR、NEWASM、DISASM |
-| その他 | SYSTST、BLINK、IME、GRAMON、GRAMOFF、CAPSUM、CAPDET |
+| その他 | SYSTST、BLINK、IME、GRAMON、GRAMOFF、CAPSUM |
 
 MDV のチェーン先エディタ設定 `MDV.CFG` は1枚目には
 収録していないため、`e` キーでは素の SCED が開きます
@@ -44,7 +44,7 @@ MDV のチェーン先エディタ設定 `MDV.CFG` は1枚目には
 | 表計算 | CALC＋CALCCFG＋EXCALC / EXCSFX / EXCLAY（＋SAMPLE / SAMPLE.CSV） |
 | エディタ | MCED、KSCED＋KJOVL＋KJDICT（＋MDV.CFG） |
 | 互換ラッパー | SOSCRN / SOSFIL / SOSWRAP / SOSTST / SOSGST / SOSLD.SCM（S-OS）、CPMWRAP / CPMGST / CPMLD.SCM（CP/M） |
-| その他 | TAR、RDBG、PRT（＋PRTSMP.TXT / PRTSMP.BMP）、RMM、STDIOTST、HELP、KANJI |
+| その他 | TAR、RDBG、PRT（＋PRTSMP.TXT / PRTSMP.BMP）、RMM、STDIOTST、HELP、KANJI、CAPDET |
 
 ## ディスクの入れ替え方
 
@@ -68,8 +68,11 @@ MDV のチェーン先エディタ設定 `MDV.CFG` は1枚目には
 ## 容量について
 
 FS1 ディスクのデータ領域は1枚あたり 1232 ブロック
-（1ブロック=256バイト、約315KB）です。現在は両枚とも
-空き0ブロックです。ファイル操作系の無言化（-v オプション
+（1ブロック=256バイト、約315KB）です。現在は1枚目が
+空き1ブロック、2枚目が空き0ブロックです。ロードマップ
+179（2HD メディア切替）でシェル核が1ブロック分大きくなり
+1枚目が溢れたため、CAPDET を2枚目へ移しました（CAPSUM と
+CAPDET は互いに独立したドライバです）。ファイル操作系の無言化（-v オプション
 追加）で各プログラムが少し大きくなったため、HELP・
 KANJI・KEYMON は1枚目から2枚目へ移しました。さらに
 SCMCORE のオート GC 化（ロードマップ151、+759バイト）で

@@ -29,7 +29,17 @@
 ; The FD reader is the read-only half of the shell's
 ; fd_xfer (fd_x1.inc), with its variables moved into this
 ; core's own data area; the protocol (seek, DRQ-gated
-; programmed I/O, final status mask) is unchanged.
+; programmed I/O, final status mask) is unchanged. That
+; includes the media-switch retry (roadmap 179): a failed
+; read switches the FDC media selection (port 0ffeh =
+; 2HD, 0fffh = 2D) and retries, then switches back and
+; tries once more. The IPL that loaded this stub never
+; reads 0ffeh, so the stub normally runs on a 2D system
+; disk and the retry stays inert; it covers a medium
+; swapped after the IPL load and any future IPL that
+; does switch. Booting from a 2HD system disk alone
+; remains impossible with the compatible IPL: it cannot
+; read the system area to load this stub at all.
 
         org     00100h
 
@@ -361,11 +371,37 @@ cmp_str:
 ; ---------------------------------------------------------------
 ; dread: read one 256-byte FD sector.  de = record number,
 ; hl = buffer.  carry set on error.  destroys af, bc, de, hl.
-; (Read-only reduction of fd_xfer in fd_x1.inc.)
+; (Read-only reduction of fd_xfer in fd_x1.inc, including
+; the roadmap 179 media-switch retry.)
 ; ---------------------------------------------------------------
 dread:
         ld      (f_rec), de
         ld      (f_buf), hl
+        call    dread1
+        ret     nc              ; current selection works
+        call    f_toggle        ; try the other medium
+        call    dread1
+        ret     nc              ; switched: keep selection
+        call    f_toggle        ; restore (and resync)
+        jp      dread1          ; final attempt, carry out
+
+; f_toggle: flip (f_media) and apply it to the FDC by
+; reading 0ffeh (2HD) or 0fffh (2D). destroys af, bc.
+f_toggle:
+        ld      a, (f_media)
+        xor     001h
+        ld      (f_media), a
+        ld      bc, 00ffeh      ; 2HD select
+        or      a
+        jr      nz, ft_go
+        inc     c               ; 00fffh: 2D select
+ft_go:
+        in      a, (c)
+        ret
+
+; dread1: one read attempt with the FDC media selection
+; as it stands. (f_rec)/(f_buf) name the sector.
+dread1:
         ; --- split the record ---
         ld      hl, (f_rec)
         ld      a, l
@@ -532,3 +568,6 @@ f_trk:
         db      0
 f_bcnt:
         db      0
+f_media:
+        db      0               ; FDC media selection as last
+                                ; set here: 0 = 2D, 1 = 2HD
