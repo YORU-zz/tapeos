@@ -84,6 +84,7 @@ SIZE build/tar.bin 14336
 SIZE build/copy.bin 10240
 SIZE build/ren.bin 12288
 SIZE build/newfile.bin 10240
+SIZE build/toslink.bin 6144
 SIZE build/cat.bin 2048
 SIZE build/more.bin 2048
 SIZE build/less.bin 2048
@@ -111,6 +112,7 @@ HASH 49ef9cd7fc935982746388b3b9b2600b236a68264cfd3749de4580aa6660725c build/tar.
 HASH fc1b02f91b2d629c23482f320826831ca2a46a3bb9f4e5d1c8cf2a2298c727da build/copy.bin
 HASH 3a108023b8211552fbd1a7a0ccb370f0682f499dedd1530284358304c1ca61ea build/ren.bin
 HASH 41c862e846d52706d5f601ec661f5463014d2262969fe75728e235a0d3515162 build/newfile.bin
+HASH db047cfa5df6ddb10fa21814d57cd64431b259fb1a758d77ab0e39b2f6c4ec8c build/toslink.bin
 HASH 000cb053e100e8eb6c56d7b664dc4d06cb188aeaedf55765321f8bcfaffd58f7 build/cat.bin
 HASH e6921a8725e6410e7b9b6c8a270bddba21247b066168866b04d9cc352fba7401 build/more.bin
 HASH 62065fb9bf78a3f50745e437b3935256c744b5683062d06a2d3a823c13307b7f build/less.bin

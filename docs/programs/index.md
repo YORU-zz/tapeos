@@ -58,6 +58,7 @@
 | [copy.md](copy.md) | COPY：ファイルコピー／ディスク丸ごとコピー |
 | [ren.md](ren.md) | REN：ファイル名変更 |
 | [newfile.md](newfile.md) | NEWFILE：サイズ0ファイルの作成 |
+| [toslink.md](toslink.md) | TOSLINK：機上リンカー（TOSOBJ 1） |
 | [soscrn.md](soscrn.md) | SOSCRN：S-OS画面・キーコールのTOS実装 |
 | [sosfil.md](sosfil.md) | SOSFIL：S-OSファイルコールのTOS実装 |
 | [soswrap.md](soswrap.md) | SOSWRAP：TapeOS用S-OSラッパー（互換レイヤ＋ローダー） |

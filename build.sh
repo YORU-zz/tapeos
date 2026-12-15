@@ -94,6 +94,9 @@
 #   ren.bin           REN rename in place: TOSD legacy/FS1/
 #                     RAMDISK, CP/M, FAT12, Hu-BASIC
 #                     (TOSD program, load 0x4000)
+#   toslink.bin       TOSLINK on-machine linker for TOSOBJ 1
+#                     modules (TOSD program, load 0x4000;
+#                     roadmap 189)
 #   tapeos.d88        bootable disk image of the M1 program
 #   shell.d88         bootable disk image of the shell
 #   mced.d88          bootable shell disk with the MCED program file
@@ -235,6 +238,18 @@ import os
 n = os.path.getsize("build/ren.bin")
 assert n <= 0x3000, f"ren.bin too big: {n}"
 print(f"ren.bin: {n} bytes (cap 12288) PASS")
+PYEOF
+# TOSLINK (roadmap 189, on-machine TOSOBJ 1 linker):
+# the binary must stay below its DIRBUF seat at
+# 0x5800 (load 0x4000, cap 0x1800); the sector
+# buffers, symbol tables and the staged image share
+# 0x5800..0xCFFF (see src/toslink.z80).
+"$PASMO" src/toslink.z80 build/toslink.bin build/toslink.lst
+python3 - <<'PYEOF'
+import os
+n = os.path.getsize("build/toslink.bin")
+assert n <= 0x1800, f"toslink.bin too big: {n}"
+print(f"toslink.bin: {n} bytes (cap 6144) PASS")
 PYEOF
 # NEWFILE (roadmap 134, zero-size file creation): the
 # binary must stay below the DIRBUF/IDXBUF seats at
@@ -541,6 +556,7 @@ tools/putfiles build/shell.d88 --fs1 \
     build/cat.bin CAT 0x4000 \
     build/more.bin MORE 0x4000 \
     build/less.bin LESS 0x4000 \
+    build/toslink.bin TOSLINK 0x4000 \
     src/PAGE.TXT PAGE.TXT 0
 tools/mkd88 build/bootstub.bin build/fd.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/fd.d88 --fs1 \
@@ -559,6 +575,7 @@ tools/putfiles build/fd.d88 --fs1 \
     build/copy.bin COPY 0x4000 \
     build/ren.bin REN 0x4000 \
     build/newfile.bin NEWFILE 0x4000 \
+    build/toslink.bin TOSLINK 0x4000 \
     build/argtest.bin ARGTEST 0x4000
 tools/mkd88 build/bootstub.bin build/mced.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/mced.d88 --fs1 \
@@ -718,7 +735,10 @@ tools/putfiles build/ep56.d88 --fs1 \
 # Both boot standalone.  KSCED's font (MISAKI8) lives on
 # disk 1 only: run MDV on disk 1 first so the font lands
 # in the EMM pool (MDVFONT), then swap disks and KSCED
-# reuses it.  See docs/uni-disk.md.
+# reuses it.  See docs/uni-disk.md.  TOSLINK (roadmap
+# 189, 24 blocks) does not fit either disk (uni 0 free
+# blocks, uni2 3), so it ships on shell.d88 / fd.d88
+# only until a redistribution frees space.
 tools/mkd88 build/bootstub.bin build/uni.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/uni.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \

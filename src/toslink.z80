@@ -1,0 +1,2261 @@
+; toslink.z80 - TOSLINK: on-machine linker for
+; TOSOBJ 1 object files (TOSD program, load 0x4000).
+; Roadmap 189.
+;
+; Links relocatable / absolute TOSOBJ 1 modules (the
+; text object format of the host objasm / toslink,
+; OBJECT.md in the development tree) into one flat
+; binary file, on the machine: BASE REL modules are
+; packed sequentially from the base argument, BASE
+; absolute modules go to their own address, PUB/ABS
+; symbols resolve across modules, EXT must resolve,
+; and REL A16/H8/L8 records (including the @SEG
+; pseudo-symbol) are applied.  The output image spans
+; the lowest placed address to the highest end, gaps
+; zero-filled -- the same image semantics as the host
+; toslink, so the result compares byte-for-byte with
+; a host link of the same modules.  The output file's
+; TOSD load address is the lowest placed address.
+;
+; Run: R TOSLINK, then
+;   G 4000 [-v] [-d0|-d1] OUT BASE IN1 [IN2 ...]
+;   G 4000 [-v] [-d0|-d1] OUT BASE @LIST
+; OUT and INn are TOSD file names (<= 10 chars) on
+; one drive (-d0 = FD, the default; -d1 = RAMDISK);
+; BASE is the packing start for REL modules, in hex
+; (4000 or 0x4000).  Example:
+;   G 4000 PROG 4000 MAIN.OBJ SUB.OBJ
+; The direct form takes at most 6 inputs (the 64-byte
+; argument buffer holds 8 arguments).  The @LIST form
+; reads the input names from a list file on the same
+; drive, one module name per line (the first token of
+; the line; blank lines and lines starting with '#'
+; are skipped, the rest of a line is ignored), for up
+; to 12 modules.  @LIST must be the only input
+; operand.  A missing list file is NOT FOUND; an
+; empty list, a bad name or a 13th module is a usage
+; error.
+; Argument form follows the roadmap-82 convention:
+; with arguments the run completes with no
+; keystrokes.  With no arguments (or a malformed
+; command line) the usage is shown; there is no
+; interactive form.  Argument form is SILENT on
+; success (user rule, 2026-12-14, the DEL pattern):
+; no banner, no module lines, no summary.  A leading
+; -v (or --verbose) restores the banner, one
+; "NAME PLACED SIZE" line (hex) per module and a
+; final "LINKED OUT LO SIZE" line; errors and usage
+; are always shown.  -V / --version as the first
+; argument prints the banner only (veropt.inc).
+;
+; Placement mirrors the host toslink: modules are
+; placed in argument order; a REL module goes to the
+; packing pointer (initially BASE) and advances it
+; past itself; an absolute module goes to its BASE
+; address and, when at or above the pointer, advances
+; the pointer past itself too.  Overlapping modules,
+; duplicate PUB/ABS symbols and undefined EXT/REL
+; symbols are errors, reported by name.  On any error
+; no output is written and an existing OUT file is
+; left untouched (the write reserve/commit is the
+; TAR pattern: data sectors first, directory entry
+; last, the replaced extent freed after commit; a
+; legacy destination appends at next-free and the
+; replaced space is not reclaimed; a damaged FS1
+; index, mode 2, is refused).  OUT may name one of
+; the inputs: the inputs are fully consumed before
+; the output reserve is taken.
+;
+; Limits (all reported, never silent): at most 12
+; input modules (6 in the direct form, see above),
+; at most 320 PUB/ABS globals and 256 symbols in one
+; module (fixed 20-byte records, so the counts hold
+; for any name length up to the 18-character cap),
+; object lines at most 127 characters.  Memory map:
+; the program sits at 0x4000..0x57FF, the sector
+; buffers at 0x5800..0x5AFF (the reader and writer
+; sectors share 0x5A00; they are never live at the
+; same time), the global table at 0x5B00, then the
+; per-module local table (256 records reserved) and
+; the staged image, both placed dynamically right
+; after the actual globals.  The image span is at
+; most 0x5000 (20 KB) and the image end stays below
+; 0xD000 (the driver area; the IOCS/work pages are
+; untouched): with the full 320 globals the span
+; allowance is 0x4800, and it grows as the global
+; count drops (0x5000 up to about 218 globals).
+; Numbers in the object file follow the host parser:
+; 0x-prefixed is hex, bare is decimal, a leading '-'
+; negates (addends).
+;
+; The FS1 layer is the embedded fs1prog.inc copy
+; (the DEL / TAR pattern); no other disk file is
+; needed, so TOSLINK alone on a disk is enough
+; (disk-inclusion guide).  X1 / PC-8801 IOCS table
+; (0xE400) in this build; no MZ variant yet.
+;
+; Assemble from the tapeos/ directory.
+
+IOCS_BASE       equ     0e400h
+DIRBUF          equ     05800h
+IDXBUF          equ     05900h
+SECBUF          equ     05a00h  ; reader sector
+WRSEC           equ     05a00h  ; writer sector (shared:
+                                ; never live together)
+GTAB            equ     05b00h  ; globals: GMAX x 20
+GMAX            equ     320
+LMAX            equ     256     ; locals per module; the
+                                ; table base is dynamic
+                                ; (ltab_base, after the
+                                ; actual globals)
+SYMREC          equ     20      ; name[18] + value16
+IMGMAX          equ     05000h  ; span cap
+IMGEND          equ     0d000h  ; image end stays below
+MAXMOD          equ     12
+
+        org     04000h
+        jp      lk_main
+
+        include "src/fs1prog.inc"
+        include "src/arglib.inc"
+        include "src/veropt.inc"
+
+lk_main:
+        ld      (err_sp), sp
+        call    ver_check               ; -V/--version?
+        ret     c                       ; banner only
+        xor     a
+        ld      (lk_verb), a
+        ld      (fs_drv), a             ; default FD
+        call    parse_args              ; usage on error
+        ld      hl, msg_banner          ; arg form: silent
+        call    prt_verb                ; unless -v
+        call    pass_place              ; BASE/SIZE, place
+        call    pass_globals            ; PUB/ABS table
+        call    layout_image            ; LTAB/image bases
+        call    zero_image
+        call    pass_modules            ; locals/DATA/REL
+        call    write_out
+        call    verb_ok
+        ret     nc                      ; silent success
+        ld      hl, msg_linked
+        call    C_PRTMSG
+        ld      hl, out_name
+        call    print_name10
+        ld      a, ' '
+        call    C_CONOUT
+        ld      hl, (lk_lo)
+        call    C_HEX16
+        ld      a, ' '
+        call    C_CONOUT
+        ld      hl, (lk_span)
+        call    C_HEX16
+        jp      C_CRLF
+
+; ---------------------------------------------------------------
+; argument parsing: [-v] [-d0|-d1] OUT BASE IN1...
+; ---------------------------------------------------------------
+parse_args:
+        call    get_argc                ; a = argc
+        ld      (lk_argc), a
+        or      a
+        jp      z, fail_usage          ; no args: usage
+        xor     a
+        ld      (lk_idx), a
+pa_opt:
+        ld      a, (lk_idx)
+        ld      hl, lk_argc
+        cp      (hl)
+        jp      nc, fail_usage          ; options only
+        call    arg_nth                 ; hl = argv[idx]
+        ld      de, msg_verb_short
+        call    vc_eq                   ; "-v"?
+        jr      z, pa_verb
+        ld      a, (lk_idx)
+        call    arg_nth
+        ld      de, msg_verb_long
+        call    vc_eq                   ; "--verbose"?
+        jr      z, pa_verb
+        ld      a, (lk_idx)
+        call    arg_nth
+        ld      de, msg_d0
+        call    vc_eq                   ; "-d0"?
+        jr      z, pa_d0
+        ld      a, (lk_idx)
+        call    arg_nth
+        ld      de, msg_d1
+        call    vc_eq                   ; "-d1"?
+        jr      z, pa_d1
+        jr      pa_operands
+pa_verb:
+        ld      a, 1
+        ld      (lk_verb), a
+        jr      pa_adv
+pa_d0:
+        xor     a
+        ld      (fs_drv), a
+        jr      pa_adv
+pa_d1:
+        ld      a, 1
+        ld      (fs_drv), a
+pa_adv:
+        ld      hl, lk_idx
+        inc     (hl)
+        jr      pa_opt
+pa_operands:
+        ld      a, (lk_argc)
+        ld      hl, lk_idx
+        sub     (hl)                    ; operand count
+        cp      3
+        jp      c, fail_usage           ; need OUT BASE IN
+        sub     2
+        ld      (in_count), a
+        cp      MAXMOD + 1
+        jp      nc, fail_usage          ; too many inputs
+        ; OUT name
+        ld      a, (lk_idx)
+        call    arg_nth
+        call    parse_name
+        jp      c, fail_usage
+        ld      hl, NAMEBUF
+        ld      de, out_name
+        ld      bc, 10
+        ldir
+        ; BASE (hex)
+        ld      a, (lk_idx)
+        inc     a
+        call    arg_nth
+        call    parse_hex_arg
+        jp      c, fail_usage
+        ld      (lk_pointer), hl
+        ; @LIST form?  (sole input operand)
+        ld      a, (lk_idx)
+        add     a, 2
+        call    arg_nth
+        ld      a, (hl)
+        cp      '@'
+        jr      nz, pa_direct
+        ld      a, (in_count)
+        dec     a
+        jp      nz, fail_usage          ; @LIST stands alone
+        ld      a, (lk_idx)
+        add     a, 2
+        call    arg_nth
+        inc     hl                      ; past '@'
+        call    parse_name
+        jp      c, fail_usage
+        ld      hl, NAMEBUF
+        ld      de, list_name
+        ld      bc, 10
+        ldir
+        jp      read_list               ; tail: fills inputs
+pa_direct:
+        ; input names
+        xor     a
+        ld      (cur_i), a
+pa_in:
+        ld      a, (cur_i)
+        ld      hl, in_count
+        cp      (hl)
+        ret     nc
+        ld      a, (lk_idx)
+        add     a, 2
+        ld      hl, cur_i
+        add     a, (hl)
+        call    arg_nth
+        call    parse_name
+        jp      c, fail_usage
+        call    in_name_ptr             ; de = slot
+        ld      hl, NAMEBUF
+        ld      bc, 10
+        ldir
+        ld      hl, cur_i
+        inc     (hl)
+        jr      pa_in
+
+; read_list: expand @LIST into in_names / in_count.
+; One module name per line (first token); blank and
+; '#' lines skipped.  Missing file: NOT FOUND (the
+; reader's fail).  Empty list / bad name / more than
+; MAXMOD modules: usage.
+read_list:
+        ld      hl, list_name
+        ld      (cur_name10), hl
+        call    rd_open10
+        xor     a
+        ld      (in_count), a
+rlst_lp:
+        call    read_line
+        jr      c, rlst_done
+        call    tok_init
+        call    tok_next
+        jr      c, rlst_lp              ; blank line
+        ld      a, (hl)
+        cp      '#'
+        jr      z, rlst_lp              ; comment line
+        call    parse_name              ; hl = token
+        jp      c, fail_usage
+        ld      a, (in_count)
+        cp      MAXMOD
+        jp      nc, fail_usage          ; 13th module
+        ld      (cur_i), a
+        call    in_name_ptr             ; de = slot
+        ld      hl, NAMEBUF
+        ld      bc, 10
+        ldir
+        ld      hl, in_count
+        inc     (hl)
+        jr      rlst_lp
+rlst_done:
+        ld      a, (in_count)
+        or      a
+        jp      z, fail_usage           ; empty list
+        ret
+
+; in_name_ptr: (cur_i) -> DE = in_names + cur_i*10
+in_name_ptr:
+        ld      a, (cur_i)
+        ld      e, a
+        ld      d, 0
+        ex      de, hl                  ; hl = i
+        add     hl, hl                  ; 2i
+        ld      e, l
+        ld      d, h
+        add     hl, hl
+        add     hl, hl                  ; 8i
+        add     hl, de                  ; 10i
+        ld      de, in_names
+        add     hl, de
+        ex      de, hl
+        ret
+
+; parse_hex_arg: HL = string -> HL = value, carry = bad.
+; Optional 0x prefix, 1..4+ hex digits (value wraps
+; past 16 bits are rejected by digit count > 4 after
+; leading zeros are not special-cased: keep it simple
+; and require the value to fit by checking overflow).
+parse_hex_arg:
+        ld      a, (hl)
+        cp      '0'
+        jr      nz, ph_go
+        inc     hl
+        ld      a, (hl)
+        cp      'x'
+        jr      z, ph_skip
+        cp      'X'
+        jr      nz, ph_back
+ph_skip:
+        inc     hl
+        jr      ph_go
+ph_back:
+        dec     hl
+ph_go:
+        ld      de, 0                   ; de = value
+        xor     a
+        ld      (ph_cnt), a
+ph_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, ph_end
+        push    hl
+        push    de
+        call    hexval                  ; a = digit
+        jr      c, ph_bad
+        ld      c, a
+        pop     de
+        pop     hl
+        ; de = de*16 + c, overflow if de >= 0x1000
+        ld      a, d
+        cp      010h
+        jr      nc, ph_bad2
+        ex      de, hl                  ; hl = value
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        ld      a, l
+        or      c
+        ld      l, a
+        ex      de, hl                  ; de = value, hl = str
+        inc     hl
+        ld      a, (ph_cnt)
+        inc     a
+        ld      (ph_cnt), a
+        jr      ph_lp
+ph_bad:
+        pop     de
+        pop     hl
+ph_bad2:
+        scf
+        ret
+ph_end:
+        ld      a, (ph_cnt)
+        or      a
+        jr      z, ph_bad2              ; no digits
+        ex      de, hl
+        or      a
+        ret
+
+; hexval: A = char -> A = 0..15, carry = not hex
+hexval:
+        cp      '0'
+        jr      c, hv_bad
+        cp      '9' + 1
+        jr      c, hv_digit
+        cp      'a'
+        jr      c, hv_upper
+        cp      'f' + 1
+        jr      nc, hv_bad
+        sub     'a' - 10
+        ret
+hv_upper:
+        cp      'A'
+        jr      c, hv_bad
+        cp      'F' + 1
+        jr      nc, hv_bad
+        sub     'A' - 10
+        ret
+hv_digit:
+        sub     '0'
+        ret
+hv_bad:
+        scf
+        ret
+
+; prt_verb: print HL only with -v (argument form is
+; the only form; errors do not come through here).
+prt_verb:
+        call    verb_ok
+        ret     nc
+        jp      C_PRTMSG
+verb_ok:
+        ld      a, (lk_verb)
+        or      a
+        ret     z                       ; silent, carry clear
+        scf
+        ret
+
+; ---------------------------------------------------------------
+; pass 1: read BASE/SIZE of each module, place it
+; ---------------------------------------------------------------
+pass_place:
+        ld      hl, 0
+        ld      (lk_hi), hl
+        ld      (lk_lo), hl
+        xor     a
+        ld      (lk_lo_set), a
+        ld      (cur_i), a
+pp_mod:
+        ld      a, (cur_i)
+        ld      hl, in_count
+        cp      (hl)
+        jp      nc, pp_done
+        call    open_cur                ; reader on input
+        xor     a
+        ld      (seen_flags), a
+        ld      (m_kind), a             ; 0 = REL
+pp_line:
+        call    read_line
+        jp      c, pp_eof
+        call    tok_init
+        call    tok_next
+        jp      c, pp_line              ; blank line
+        ld      (tok_cur), hl
+        ld      de, kw_tosobj
+        call    head_is
+        jp      z, pp_tosobj
+        ld      a, (seen_flags)
+        and     1
+        jp      z, fail_badobj          ; TOSOBJ must lead
+        ld      de, kw_module
+        call    head_is
+        jp      z, pp_module
+        ld      de, kw_base
+        call    head_is
+        jp      z, pp_base
+        ld      de, kw_size
+        call    head_is
+        jp      z, pp_size
+        ld      de, kw_data
+        call    head_is
+        jp      z, pp_line
+        ld      de, kw_sym
+        call    head_is
+        jp      z, pp_line
+        ld      de, kw_ext
+        call    head_is
+        jp      z, pp_line
+        ld      de, kw_rel
+        call    head_is
+        jp      z, pp_line
+        ld      de, kw_end
+        call    head_is
+        jp      z, pp_end
+        jp      fail_badobj             ; unknown record
+pp_tosobj:
+        call    tok_next
+        jp      c, fail_badobj
+        ld      de, kw_one
+        call    vc_eq                   ; hl = token
+        jp      nz, fail_badobj         ; not version 1
+        ld      a, (seen_flags)
+        or      1
+        ld      (seen_flags), a
+        jp      pp_line
+pp_module:
+        call    tok_next
+        jp      c, fail_badobj
+        ld      a, (seen_flags)
+        or      2
+        ld      (seen_flags), a
+        jp      pp_line
+pp_base:
+        call    tok_next
+        jp      c, fail_badobj
+        ld      (tok_cur), hl
+        ld      de, kw_relmod
+        call    vc_eq
+        jp      z, pp_brel
+        ld      hl, (tok_cur)
+        call    parse_num_tok
+        jp      c, fail_badobj
+        ld      (m_baseaddr), hl
+        ld      a, 1
+        ld      (m_kind), a
+        jr      pp_bdone
+pp_brel:
+        xor     a
+        ld      (m_kind), a
+pp_bdone:
+        ld      a, (seen_flags)
+        or      4
+        ld      (seen_flags), a
+        jp      pp_line
+pp_size:
+        call    tok_next
+        jp      c, fail_badobj
+        call    parse_num_tok
+        jp      c, fail_badobj
+        ld      (m_size), hl
+        ld      a, (seen_flags)
+        or      8
+        ld      (seen_flags), a
+        jp      pp_line
+pp_end:
+        ld      a, (seen_flags)
+        or      16
+        ld      (seen_flags), a
+        jp      pp_line
+pp_eof:
+        ld      a, (seen_flags)
+        cp      31                       ; all five seen?
+        jp      nz, fail_badobj
+        ; placement
+        ld      a, (m_kind)
+        or      a
+        jp      nz, pp_abs
+        ld      hl, (lk_pointer)
+        jr      pp_placed
+pp_abs:
+        ld      hl, (m_baseaddr)
+pp_placed:
+        ld      (cur_placed), hl
+        ld      de, (m_size)
+        add     hl, de                  ; hl = end
+        jp      c, fail_toobig          ; wraps past 64K
+        ld      (cur_end), hl
+        ld      a, h
+        or      l
+        jp      nz, pp_endok
+        ld      hl, (m_size)            ; end == 0: only
+        ld      a, h                    ; legal if size 0
+        or      l
+        jp      nz, fail_toobig
+pp_endok:
+        call    check_overlap
+        ; store module record
+        call    mod_ptr                 ; hl = record
+        ld      de, (cur_placed)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (m_size)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ; pointer advance (host rule)
+        ld      hl, (cur_placed)
+        ld      de, (lk_pointer)
+        or      a
+        sbc     hl, de                  ; placed - pointer
+        jp      c, pp_noadv             ; placed < pointer
+        ld      hl, (cur_end)
+        ld      (lk_pointer), hl
+pp_noadv:
+        ; lo/hi over non-empty modules
+        ld      hl, (m_size)
+        ld      a, h
+        or      l
+        jp      z, pp_verb
+        ld      a, (lk_lo_set)
+        or      a
+        jp      nz, pp_lo
+        ld      a, 1
+        ld      (lk_lo_set), a
+        ld      hl, (cur_placed)
+        ld      (lk_lo), hl
+        jr      pp_hi
+pp_lo:
+        ld      hl, (cur_placed)
+        ld      de, (lk_lo)
+        or      a
+        sbc     hl, de
+        jp      nc, pp_hi                ; placed >= lo
+        ld      hl, (cur_placed)
+        ld      (lk_lo), hl
+pp_hi:
+        ld      hl, (cur_end)
+        ld      de, (lk_hi)
+        or      a
+        sbc     hl, de
+        jp      c, pp_verb               ; end < hi
+        ld      hl, (cur_end)
+        ld      (lk_hi), hl
+pp_verb:
+        call    verb_ok
+        jp      nc, pp_next
+        call    in_name_ptr             ; de = name slot
+        ex      de, hl
+        call    print_name10
+        ld      a, ' '
+        call    C_CONOUT
+        ld      hl, (cur_placed)
+        call    C_HEX16
+        ld      a, ' '
+        call    C_CONOUT
+        ld      hl, (m_size)
+        call    C_HEX16
+        call    C_CRLF
+pp_next:
+        ld      hl, cur_i
+        inc     (hl)
+        jp      pp_mod
+pp_done:
+        ld      a, (lk_lo_set)
+        or      a
+        jp      z, fail_empty           ; all modules empty
+        ld      hl, (lk_hi)
+        ld      de, (lk_lo)
+        or      a
+        sbc     hl, de
+        ld      (lk_span), hl
+        ld      de, IMGMAX + 1
+        or      a
+        sbc     hl, de
+        jp      nc, fail_toobig         ; span > 20 KB
+        ret
+
+; mod_ptr: (cur_i) -> HL = mod_tab + cur_i*4
+; record: placed16, size16
+mod_ptr:
+        ld      a, (cur_i)
+        add     a, a
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, mod_tab
+        add     hl, de
+        ret
+
+; check_overlap: [cur_placed,cur_end) vs earlier modules
+check_overlap:
+        ld      hl, (m_size)
+        ld      a, h
+        or      l
+        ret     z                       ; empty: no overlap
+        xor     a
+        ld      (ov_i), a
+co_lp:
+        ld      a, (ov_i)
+        ld      hl, cur_i
+        cp      (hl)
+        ret     nc                      ; all earlier checked
+        ld      a, (ov_i)
+        add     a, a
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, mod_tab
+        add     hl, de                  ; hl = record
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (ov_placed), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                  ; de = size
+        ld      a, d
+        or      e
+        jr      z, co_next
+        ld      hl, (ov_placed)
+        add     hl, de
+        ld      (ov_end), hl
+        ; overlap iff cur_placed < ov_end and
+        ; ov_placed < cur_end
+        ld      hl, (cur_placed)
+        ld      de, (ov_end)
+        or      a
+        sbc     hl, de
+        jr      nc, co_next             ; cur starts after
+        ld      hl, (ov_placed)
+        ld      de, (cur_end)
+        or      a
+        sbc     hl, de
+        jr      nc, co_next              ; ov starts after
+        jp      fail_overlap
+co_next:
+        ld      hl, ov_i
+        inc     (hl)
+        jr      co_lp
+
+; open_cur: reader on input (cur_i); sets cur_name10
+open_cur:
+        call    in_name_ptr             ; de = slot
+        ex      de, hl
+        ld      (cur_name10), hl
+        jp      rd_open10               ; carry handled by
+                                        ; caller via fail
+; (rd_open10 jumps to fail_nofile itself on error:
+; see the reader section.  open_cur is a tail call.)
+
+; load_cur: (cur_i) -> cur_placed / cur_size from table
+load_cur:
+        call    mod_ptr
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (cur_placed), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (cur_size), de
+        ret
+
+; ---------------------------------------------------------------
+; pass 1b: PUB/ABS symbols into the global table
+; ---------------------------------------------------------------
+pass_globals:
+        ld      hl, 0
+        ld      (g_count), hl
+        xor     a
+        ld      (cur_i), a
+pg_mod:
+        ld      a, (cur_i)
+        ld      hl, in_count
+        cp      (hl)
+        ret     nc
+        call    load_cur
+        call    open_cur
+pg_line:
+        call    read_line
+        jp      c, pg_next
+        call    tok_init
+        call    tok_next
+        jp      c, pg_line
+        ld      (tok_cur), hl
+        ld      de, kw_sym
+        call    head_is
+        jp      nz, pg_line
+        call    parse_sym_line          ; sym_name/val/kind
+        ld      a, (sym_kind)
+        cp      2
+        jp      z, pg_line              ; LOC: not global
+        call    sym_resolved_val        ; hl = final value
+        ld      (sym_val), hl
+        call    use_globals
+        xor     a
+        ld      (sym_dupmode), a        ; duplicate = error
+        call    sym_insert
+        jr      pg_line
+pg_next:
+        ld      hl, cur_i
+        inc     (hl)
+        jr      pg_mod
+
+; parse_sym_line: after "SYM": name value kind.
+; Sets (sym_name) token ptr, (sym_off), (sym_kind)
+; 0 = PUB, 1 = ABS, 2 = LOC.
+parse_sym_line:
+        call    tok_next
+        jp      c, fail_badobj
+        ld      (sym_name), hl
+        call    tok_next
+        jp      c, fail_badobj
+        call    parse_num_tok
+        jp      c, fail_badobj
+        ld      (sym_off), hl
+        call    tok_next
+        jp      c, fail_badobj
+        ld      (tok_cur), hl
+        ld      de, kw_pub
+        call    head_is
+        jr      z, psl_pub
+        ld      de, kw_abs
+        call    head_is
+        jr      z, psl_abs
+        ld      de, kw_loc
+        call    head_is
+        jr      z, psl_loc
+        jp      fail_badobj
+psl_pub:
+        xor     a
+        ld      (sym_kind), a
+        ret
+psl_abs:
+        ld      a, 1
+        ld      (sym_kind), a
+        ret
+psl_loc:
+        ld      a, 2
+        ld      (sym_kind), a
+        ret
+
+; sym_resolved_val: -> HL = ABS value, else
+; cur_placed + sym_off (16-bit wrap, the host masks
+; at the relocation field the same way).
+sym_resolved_val:
+        ld      hl, (sym_off)
+        ld      a, (sym_kind)
+        cp      1
+        ret     z                       ; ABS
+        ld      de, (cur_placed)
+        add     hl, de
+        ret
+
+; ---------------------------------------------------------------
+; image staging
+; ---------------------------------------------------------------
+; layout_image: place the local table right after the
+; actual globals and the staged image right after the
+; reserved local table; the image must end below
+; IMGEND (the span itself is already capped at IMGMAX
+; by pass_place).
+layout_image:
+        ld      hl, (g_count)
+        add     hl, hl
+        add     hl, hl                  ; 4c
+        ld      e, l
+        ld      d, h
+        add     hl, hl
+        add     hl, hl                  ; 16c
+        add     hl, de                  ; 20c
+        ld      de, GTAB
+        add     hl, de
+        ld      (ltab_base), hl
+        ld      de, LMAX * SYMREC
+        add     hl, de
+        ld      (img_base), hl
+        ex      de, hl                  ; de = img_base
+        ld      hl, IMGEND
+        or      a
+        sbc     hl, de                  ; hl = room
+        ld      de, (lk_span)
+        or      a
+        sbc     hl, de
+        jp      c, fail_toobig          ; span + tables
+        ret
+
+zero_image:
+        ld      hl, (img_base)
+        ld      (hl), 0
+        ld      de, (img_base)
+        inc     de
+        ld      bc, (lk_span)
+        dec     bc
+        ld      a, b
+        or      c
+        ret     z                       ; span 1
+        ldir
+        ret
+
+; img_ptr_of: HL = IMAGE + (cur_placed - lk_lo) + DE
+; (DE = offset within the module)
+img_ptr_of:
+        push    de
+        ld      hl, (cur_placed)
+        ld      de, (lk_lo)
+        or      a
+        sbc     hl, de
+        ld      de, (img_base)
+        add     hl, de
+        pop     de
+        add     hl, de
+        ret
+
+; ---------------------------------------------------------------
+; pass 2: per module locals, DATA, EXT/REL
+; ---------------------------------------------------------------
+pass_modules:
+        xor     a
+        ld      (cur_i), a
+pm_mod:
+        ld      a, (cur_i)
+        ld      hl, in_count
+        cp      (hl)
+        ret     nc
+        call    load_cur
+        call    mod_locals
+        call    mod_data
+        call    mod_reloc
+        ld      hl, cur_i
+        inc     (hl)
+        jr      pm_mod
+
+mod_locals:
+        ld      hl, 0
+        ld      (l_count), hl
+        call    open_cur
+ml_line:
+        call    read_line
+        ret     c
+        call    tok_init
+        call    tok_next
+        jp      c, ml_line
+        ld      (tok_cur), hl
+        ld      de, kw_sym
+        call    head_is
+        jp      nz, ml_line
+        call    parse_sym_line
+        call    sym_resolved_val
+        ld      (sym_val), hl
+        call    use_locals
+        ld      a, 1
+        ld      (sym_dupmode), a        ; overwrite (host
+        call    sym_insert              ; dict semantics)
+        jr      ml_line
+
+mod_data:
+        ld      hl, 0
+        ld      (data_off), hl
+        ld      de, 0
+        call    img_ptr_of
+        ld      (img_ptr), hl
+        call    open_cur
+md_line:
+        call    read_line
+        jp      c, md_done
+        call    tok_init
+        call    tok_next
+        jp      c, md_line
+        ld      (tok_cur), hl
+        ld      de, kw_data
+        call    head_is
+        jp      nz, md_line
+        call    tok_next                ; hex string
+        jp      c, fail_badobj
+        ld      (data_ptr), hl
+md_pair:
+        ld      hl, (data_ptr)
+        ld      a, (hl)
+        or      a
+        jp      z, md_line              ; line done
+        call    hexval
+        jp      c, fail_badobj
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        ld      (data_byte), a
+        ld      hl, (data_ptr)
+        inc     hl
+        ld      (data_ptr), hl
+        ld      a, (hl)
+        or      a
+        jp      z, fail_badobj          ; odd hex length
+        call    hexval
+        jp      c, fail_badobj
+        ld      hl, data_byte
+        or      (hl)
+        ld      (data_byte), a
+        ld      hl, (data_ptr)
+        inc     hl
+        ld      (data_ptr), hl
+        ; bounds: data_off < cur_size
+        ld      hl, (data_off)
+        ld      de, (cur_size)
+        or      a
+        sbc     hl, de
+        jp      nc, fail_badobj         ; DATA over SIZE
+        ld      a, (data_byte)
+        ld      hl, (img_ptr)
+        ld      (hl), a
+        inc     hl
+        ld      (img_ptr), hl
+        ld      hl, (data_off)
+        inc     hl
+        ld      (data_off), hl
+        jr      md_pair
+md_done:
+        ld      hl, (data_off)
+        ld      de, (cur_size)
+        or      a
+        sbc     hl, de
+        jp      nz, fail_badobj          ; DATA != SIZE
+        ret
+
+mod_reloc:
+        call    open_cur
+mr_line:
+        call    read_line
+        ret     c
+        call    tok_init
+        call    tok_next
+        jp      c, mr_line
+        ld      (tok_cur), hl
+        ld      de, kw_ext
+        call    head_is
+        jp      z, mr_ext
+        ld      de, kw_rel
+        call    head_is
+        jp      z, mr_rel
+        jr      mr_line
+mr_ext:
+        call    tok_next
+        jp      c, fail_badobj
+        ld      (sym_name), hl
+        call    resolve_sym             ; hl = value
+        jr      mr_line                 ; (undef fails)
+mr_rel:
+        call    tok_next                ; offset
+        jp      c, fail_badobj
+        call    parse_num_tok
+        jp      c, fail_badobj
+        ld      (rel_off), hl
+        call    tok_next                ; type
+        jp      c, fail_badobj
+        ld      (rel_type), hl
+        call    tok_next                ; symbol
+        jp      c, fail_badobj
+        ld      (sym_name), hl
+        call    tok_next                ; addend
+        jp      c, fail_badobj
+        call    parse_num_tok
+        jp      c, fail_badobj
+        ld      (rel_add), hl
+        call    resolve_sym             ; hl = value(sym)
+        ld      de, (rel_add)
+        add     hl, de
+        ld      (rel_val), hl           ; V
+        ; bounds: rel_off < cur_size
+        ld      hl, (rel_off)
+        ld      de, (cur_size)
+        or      a
+        sbc     hl, de
+        jp      nc, fail_badobj
+        ld      de, (rel_off)
+        call    img_ptr_of
+        ld      (img_ptr), hl
+        ld      hl, (rel_type)
+        ld      (tok_cur), hl
+        ld      de, kw_a16
+        call    head_is
+        jp      z, mr_a16
+        ld      de, kw_h8
+        call    head_is
+        jp      z, mr_h8
+        ld      de, kw_l8
+        call    head_is
+        jp      z, mr_l8
+        jp      fail_badobj
+mr_a16:
+        ld      hl, (rel_off)
+        inc     hl
+        ld      de, (cur_size)
+        or      a
+        sbc     hl, de
+        jp      nc, fail_badobj         ; A16 past end
+        ld      hl, (rel_val)
+        ld      de, (img_ptr)
+        ex      de, hl                  ; hl = ptr, de = V
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        jp      mr_line
+mr_h8:
+        ld      a, (rel_val + 1)
+        ld      hl, (img_ptr)
+        ld      (hl), a
+        jp      mr_line
+mr_l8:
+        ld      a, (rel_val)
+        ld      hl, (img_ptr)
+        ld      (hl), a
+        jp      mr_line
+
+; resolve_sym: (sym_name) -> HL = value.
+; @SEG = cur_placed; else module locals first, then
+; globals (the host order).  Undefined is fatal.
+resolve_sym:
+        ld      hl, (sym_name)
+        ld      de, kw_seg
+        call    vc_eq
+        jr      nz, rs_table
+        ld      hl, (cur_placed)
+        ret
+rs_table:
+        call    use_locals
+        call    sym_find
+        ret     nc
+        call    use_globals
+        call    sym_find
+        ret     nc
+        ld      hl, (sym_name)
+        jp      fail_undef
+
+; ---------------------------------------------------------------
+; symbol tables: 20-byte records, name[18] zero
+; padded + value16 at +18.
+; ---------------------------------------------------------------
+use_globals:
+        ld      hl, GTAB
+        ld      (sym_base), hl
+        ld      hl, g_count
+        ld      (sym_cntptr), hl
+        ld      hl, GMAX
+        ld      (sym_max), hl
+        ret
+use_locals:
+        ld      hl, (ltab_base)
+        ld      (sym_base), hl
+        ld      hl, l_count
+        ld      (sym_cntptr), hl
+        ld      hl, LMAX
+        ld      (sym_max), hl
+        ret
+
+; sym_name_len: (sym_name) length -> A; > 18 fatal
+sym_name_len:
+        ld      hl, (sym_name)
+        ld      b, 0
+snl_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, snl_done
+        inc     hl
+        inc     b
+        ld      a, b
+        cp      19
+        jr      c, snl_lp
+        ld      hl, (sym_name)
+        jp      fail_symlong
+snl_done:
+        ld      a, b
+        ret
+
+; sym_find: (sym_name) in current table ->
+; carry clear + HL = value, or carry set.
+sym_find:
+        call    sym_name_len
+        ld      hl, (sym_cntptr)
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      a, d
+        or      e
+        jr      z, sf_none
+        ld      (sf_left), de
+        ld      hl, (sym_base)
+        ld      (sf_ptr), hl
+sf_lp:
+        ld      hl, (sf_ptr)            ; entry
+        ld      de, (sym_name)
+        ld      b, 18
+sf_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, sf_next
+        or      a
+        jr      z, sf_hit               ; both NUL: match
+        inc     hl
+        inc     de
+        djnz    sf_cmp
+        jr      sf_hit                  ; 18 chars equal
+sf_next:
+        ld      hl, (sf_ptr)
+        ld      de, SYMREC
+        add     hl, de
+        ld      (sf_ptr), hl
+        ld      hl, (sf_left)
+        dec     hl
+        ld      (sf_left), hl
+        ld      a, h
+        or      l
+        jr      nz, sf_lp
+sf_none:
+        scf
+        ret
+sf_hit:
+        ld      hl, (sf_ptr)
+        ld      (sym_entry), hl
+        ld      de, 18
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        or      a
+        ret
+
+; sym_insert: (sym_name)/(sym_val) into current
+; table.  (sym_dupmode) 0 = duplicate is fatal,
+; 1 = overwrite the existing value.
+sym_insert:
+        call    sym_find
+        jr      c, si_new
+        ld      a, (sym_dupmode)
+        or      a
+        jr      nz, si_over
+        ld      hl, (sym_name)
+        jp      fail_dup
+si_over:
+        ld      hl, (sym_entry)
+        ld      de, 18
+        add     hl, de
+        ld      de, (sym_val)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ret
+si_new:
+        ld      hl, (sym_cntptr)
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                  ; de = count
+        ld      hl, (sym_max)
+        or      a
+        sbc     hl, de                  ; max - count
+        jp      c, fail_symfull
+        jp      z, fail_symfull
+        ; entry = base + count*20
+        ex      de, hl                  ; hl = count
+        add     hl, hl
+        add     hl, hl                  ; 4c
+        ld      e, l
+        ld      d, h
+        add     hl, hl
+        add     hl, hl                  ; 16c
+        add     hl, de                  ; 20c
+        ld      de, (sym_base)
+        add     hl, de
+        ld      (sym_entry), hl
+        ; zero the name field, copy the token
+        push    hl
+        ld      b, 18
+        xor     a
+si_zero:
+        ld      (hl), a
+        inc     hl
+        djnz    si_zero
+        pop     de                      ; de = entry
+        ld      hl, (sym_name)
+si_copy:
+        ld      a, (hl)
+        or      a
+        jr      z, si_val
+        ld      (de), a
+        inc     hl
+        inc     de
+        jr      si_copy
+si_val:
+        ld      hl, (sym_entry)
+        ld      de, 18
+        add     hl, de
+        ld      de, (sym_val)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      hl, (sym_cntptr)
+        inc     (hl)
+        ret     nz
+        inc     hl
+        inc     (hl)
+        ret
+
+; ---------------------------------------------------------------
+; line reader + tokenizer + numbers
+; ---------------------------------------------------------------
+; read_line: -> linebuf (NUL terminated, CR stripped),
+; carry = EOF with nothing read.  A final line with
+; no LF is returned.  Lines over 127 chars are fatal.
+read_line:
+        xor     a
+        ld      (ln_len), a
+        ld      hl, linebuf
+        ld      (ln_ptr), hl
+rl_lp:
+        call    rd_getc
+        jr      c, rl_eof
+        cp      10                      ; LF
+        jr      z, rl_done
+        cp      13                      ; CR: strip
+        jr      z, rl_lp
+        ld      b, a
+        ld      a, (ln_len)
+        cp      127
+        jp      nc, fail_badobj         ; line too long
+        inc     a
+        ld      (ln_len), a
+        ld      hl, (ln_ptr)
+        ld      (hl), b
+        inc     hl
+        ld      (ln_ptr), hl
+        jr      rl_lp
+rl_eof:
+        ld      a, (rd_err)
+        or      a
+        jp      nz, fail_ioerr
+        ld      a, (ln_len)
+        or      a
+        jr      z, rl_none
+rl_done:
+        ld      hl, (ln_ptr)
+        ld      (hl), 0
+        or      a
+        ret
+rl_none:
+        scf
+        ret
+
+tok_init:
+        ld      hl, linebuf
+        ld      (tok_ptr), hl
+        ret
+
+; tok_next: -> HL = token (NUL terminated in place),
+; carry = no more tokens.
+tok_next:
+        ld      hl, (tok_ptr)
+tn_skip:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, tn_adv
+        cp      9
+        jr      nz, tn_start
+tn_adv:
+        inc     hl
+        jr      tn_skip
+tn_start:
+        or      a
+        jr      z, tn_none
+        ld      (tok_start), hl
+tn_scan:
+        ld      a, (hl)
+        or      a
+        jr      z, tn_eol
+        cp      ' '
+        jr      z, tn_delim
+        cp      9
+        jr      z, tn_delim
+        inc     hl
+        jr      tn_scan
+tn_delim:
+        ld      (hl), 0
+        inc     hl
+        ld      (tok_ptr), hl
+        jr      tn_ok
+tn_eol:
+        ld      (tok_ptr), hl
+tn_ok:
+        ld      hl, (tok_start)
+        or      a
+        ret
+tn_none:
+        scf
+        ret
+
+; head_is: (tok_cur) vs DE string -> Z if equal
+head_is:
+        ld      hl, (tok_cur)
+        jp      vc_eq
+
+; parse_num_tok: HL = token -> HL = value (16-bit),
+; carry = bad.  Host rule: optional '-', 0x = hex,
+; bare = decimal.
+parse_num_tok:
+        xor     a
+        ld      (num_neg), a
+        ld      (num_hex), a
+        ld      (num_cnt), a
+        ld      a, (hl)
+        cp      '-'
+        jr      nz, nm_sign
+        ld      a, 1
+        ld      (num_neg), a
+        inc     hl
+nm_sign:
+        ld      a, (hl)
+        cp      '0'
+        jr      nz, nm_go
+        inc     hl
+        ld      a, (hl)
+        cp      'x'
+        jr      z, nm_hex
+        cp      'X'
+        jr      nz, nm_back
+nm_hex:
+        ld      a, 1
+        ld      (num_hex), a
+        inc     hl
+        jr      nm_go
+nm_back:
+        dec     hl
+nm_go:
+        ld      de, 0                   ; de = value
+nm_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, nm_end
+        push    hl
+        push    de
+        ld      a, (num_hex)
+        or      a
+        jr      nz, nm_hexd
+        pop     de
+        pop     hl
+        ld      a, (hl)
+        cp      '0'
+        jr      c, nm_bad
+        cp      '9' + 1
+        jr      nc, nm_bad
+        sub     '0'
+        ld      c, a
+        push    hl
+        push    de
+        ; de = de*10 + c
+        ex      de, hl
+        add     hl, hl                  ; 2v
+        ld      e, l
+        ld      d, h
+        add     hl, hl
+        add     hl, hl                  ; 8v
+        add     hl, de                  ; 10v
+        ld      e, c
+        ld      d, 0
+        add     hl, de
+        ex      de, hl
+        pop     hl                      ; discard saved de
+        pop     hl                      ; string ptr
+        jr      nm_adv
+nm_hexd:
+        pop     de
+        pop     hl
+        ld      a, (hl)
+        push    hl
+        push    de
+        call    hexval
+        jr      c, nm_badpop
+        ld      c, a
+        pop     de
+        ex      de, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        ld      a, l
+        or      c
+        ld      l, a
+        ex      de, hl
+        pop     hl
+nm_adv:
+        inc     hl
+        ld      a, (num_cnt)
+        inc     a
+        ld      (num_cnt), a
+        jr      nm_lp
+nm_badpop:
+        pop     de
+        pop     hl
+nm_bad:
+        scf
+        ret
+nm_end:
+        ld      a, (num_cnt)
+        or      a
+        jr      z, nm_bad                ; no digits
+        ex      de, hl                  ; hl = value
+        ld      a, (num_neg)
+        or      a
+        ret     z
+        ld      a, h
+        cpl
+        ld      h, a
+        ld      a, l
+        cpl
+        ld      l, a
+        inc     hl
+        or      a
+        ret
+
+; ---------------------------------------------------------------
+; sector reader (the TAR pattern)
+; ---------------------------------------------------------------
+; rd_open10: HL = name10 -> reader on that file.
+; Missing file / no disk is fatal (fail_nofile).
+rd_open10:
+        ld      (rd_name10), hl
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        call    fs_begin
+        jr      c, rd_nofile
+        call    find_entry
+        jr      c, rd_nofile
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (rd_rec), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (rd_remain), de
+        ld      hl, 256
+        ld      (rd_pos), hl
+        xor     a
+        ld      (rd_err), a
+        ret
+rd_nofile:
+        ld      hl, (rd_name10)
+        jp      fail_nofile
+
+; rd_getc: -> A = byte, carry = EOF / error
+rd_getc:
+        ld      hl, (rd_remain)
+        ld      a, h
+        or      l
+        jr      z, rg_eof
+        ld      hl, (rd_pos)
+        ld      de, 256
+        or      a
+        sbc     hl, de
+        jr      c, rg_have
+        ld      de, (rd_rec)
+        ld      hl, SECBUF
+        ld      a, (fs_drv)
+        or      a
+        jr      nz, rg_rd
+        call    C_DREAD
+        jr      rg_done
+rg_rd:
+        call    C_RREAD
+rg_done:
+        jr      c, rg_err
+        ld      hl, (rd_rec)
+        inc     hl
+        ld      (rd_rec), hl
+        ld      hl, 0
+        ld      (rd_pos), hl
+rg_have:
+        ld      hl, (rd_pos)
+        ld      de, SECBUF
+        add     hl, de
+        ld      a, (hl)
+        push    af
+        ld      hl, (rd_pos)
+        inc     hl
+        ld      (rd_pos), hl
+        ld      hl, (rd_remain)
+        dec     hl
+        ld      (rd_remain), hl
+        pop     af
+        or      a
+        ret
+rg_err:
+        ld      a, 1
+        ld      (rd_err), a
+rg_eof:
+        scf
+        ret
+
+; ---------------------------------------------------------------
+; output write: stream the staged image through the
+; TAR reserve/commit writer.
+; ---------------------------------------------------------------
+write_out:
+        ld      hl, out_name
+        ld      de, (lk_lo)             ; load address
+        call    wr_begin10
+        jp      c, fail_write
+        ld      hl, (img_base)
+        ld      (img_ptr), hl
+        ld      hl, (lk_span)
+        ld      (wr_left), hl
+wo_lp:
+        ld      hl, (wr_left)
+        ld      a, h
+        or      l
+        jr      z, wo_commit
+        ld      hl, (img_ptr)
+        ld      a, (hl)
+        inc     hl
+        ld      (img_ptr), hl
+        call    wr_putc
+        ld      hl, (wr_left)
+        dec     hl
+        ld      (wr_left), hl
+        jr      wo_lp
+wo_commit:
+        call    wr_commit
+        ret     nc
+        call    wr_abort
+        jp      fail_write
+
+; wr_begin10: HL = name10, DE = load address.
+; carry = error, (wr_err): 1 no disk, 2 damaged index.
+wr_begin10:
+        ld      (wr_load), de
+        ld      de, wr_name
+        ld      bc, 10
+        ldir
+        xor     a
+        ld      (io_err), a
+        ld      (wr_err), a
+        ld      (wr_old_exists), a
+        ld      hl, 0
+        ld      (wr_total), hl
+        ld      (wr_units), hl
+        ld      (wr_pos), hl
+        call    fs_begin
+        jp      c, wb_notosd
+        ld      a, (fs_mode)
+        cp      2
+        jp      z, wb_damaged
+        ld      hl, wr_name
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        call    find_entry
+        jr      c, wb_reserve
+        ld      a, 1
+        ld      (wr_old_exists), a
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (wr_old_start), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (wr_old_size), de
+wb_reserve:
+        ld      a, (fs_mode)
+        cp      1
+        jr      z, wb_fs1
+        ; legacy: append at next-free
+        call    dir_load0
+        jp      c, wb_notosd
+        ld      hl, (DIRBUF + 6)
+        ld      (wr_start), hl
+        ld      (wr_rec), hl
+        ld      de, (fs_cap)
+        ex      de, hl
+        or      a
+        sbc     hl, de
+        jr      nc, wb_cap
+        ld      hl, 0
+wb_cap:
+        ld      (wr_cap), hl
+        jp      wb_ok
+wb_fs1:
+        ; largest free extent in IDXBUF
+        xor     a
+        ld      (wb_best), a
+        ld      hl, 0
+        ld      (wb_bestlen), hl
+        ld      a, (IDXBUF + 4)
+        or      a
+        jp      z, wb_none
+        ld      b, a
+        xor     a
+        ld      (wb_i), a
+        ld      hl, IDXBUF + 8
+        ld      (wb_ptr), hl
+wb_scan:
+        push    bc
+        ld      hl, (wb_ptr)
+        inc     hl
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                  ; de = extent len
+        ld      hl, (wb_bestlen)
+        or      a
+        sbc     hl, de
+        jr      nc, wb_snx              ; best >= this
+        ld      (wb_bestlen), de
+        ld      a, (wb_i)
+        ld      (wb_best), a
+wb_snx:
+        ld      hl, (wb_ptr)
+        ld      de, 4
+        add     hl, de
+        ld      (wb_ptr), hl
+        ld      a, (wb_i)
+        inc     a
+        ld      (wb_i), a
+        pop     bc
+        djnz    wb_scan
+        ld      hl, (wb_bestlen)
+        ld      a, h
+        or      l
+        jr      z, wb_none
+        ld      a, (wb_best)
+        add     a, a
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, IDXBUF + 8
+        add     hl, de
+        ld      (wb_ptr), hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (wr_start), de
+        ld      (wr_rec), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (wr_cap), de
+        ld      a, (IDXBUF + 4)
+        ld      b, a
+        ld      a, (wb_best)
+        inc     a
+        ld      c, a
+        ld      a, b
+        sub     c                       ; extents after best
+        jr      z, wb_removed
+        add     a, a
+        add     a, a
+        ld      c, a
+        ld      b, 0
+        ld      hl, (wb_ptr)
+        ld      de, 4
+        add     hl, de                  ; src
+        ld      de, (wb_ptr)            ; dst
+        ldir
+wb_removed:
+        ld      a, (IDXBUF + 4)
+        dec     a
+        ld      (IDXBUF + 4), a
+        call    idx_save
+        jr      c, wb_notosd
+        jr      wb_ok
+wb_none:
+        ld      hl, (fs_dstart)
+        ld      (wr_start), hl
+        ld      (wr_rec), hl
+        ld      hl, 0
+        ld      (wr_cap), hl
+wb_ok:
+        ld      a, 1
+        ld      (wr_active), a
+        or      a
+        ret
+wb_notosd:
+        ld      a, 1
+        ld      (wr_err), a
+        scf
+        ret
+wb_damaged:
+        ld      a, 2
+        ld      (wr_err), a
+        scf
+        ret
+
+; wr_putc: A = byte (errors latch into io_err:
+; 1 = disk full, 2 = disk error)
+wr_putc:
+        ld      b, a
+        ld      a, (io_err)
+        or      a
+        ret     nz
+        ld      hl, (wr_total)
+        inc     hl
+        ld      a, h
+        or      l
+        jr      z, wp_full              ; 64K overflow
+        ld      (wr_total), hl
+        ld      hl, (wr_pos)
+        ld      de, WRSEC
+        add     hl, de
+        ld      (hl), b
+        ld      hl, (wr_pos)
+        inc     hl
+        ld      (wr_pos), hl
+        ld      de, 256
+        or      a
+        sbc     hl, de
+        ret     c
+        jp      wr_flush
+wp_full:
+        ld      a, 1
+        ld      (io_err), a
+        ret
+
+wr_flush:
+        ld      hl, (wr_units)
+        ld      de, (wr_cap)
+        or      a
+        sbc     hl, de
+        jr      nc, wp_full             ; reserve exhausted
+        ld      de, (wr_rec)
+        ld      hl, WRSEC
+        ld      a, (fs_drv)
+        or      a
+        jr      nz, wf_rd
+        call    C_DWRITE
+        jr      wf_done
+wf_rd:
+        call    C_RWRITE
+wf_done:
+        jr      c, wf_err
+        ld      hl, (wr_rec)
+        inc     hl
+        ld      (wr_rec), hl
+        ld      hl, (wr_units)
+        inc     hl
+        ld      (wr_units), hl
+        ld      hl, 0
+        ld      (wr_pos), hl
+        ret
+wf_err:
+        ld      a, 2
+        ld      (io_err), a
+        ret
+
+; wr_commit: finish the file.  carry = error.
+wr_commit:
+        ld      a, (io_err)
+        or      a
+        jp      nz, wc_fail
+        ld      hl, (wr_pos)
+        ld      a, h
+        or      l
+        jr      z, wc_entry
+        ld      de, WRSEC
+        add     hl, de
+        ld      a, (wr_pos)
+        ld      b, a
+        ld      a, 256
+        sub     b
+        ld      b, a
+        xor     a
+wc_pad:
+        ld      (hl), a
+        inc     hl
+        djnz    wc_pad
+        call    wr_flush
+        ld      a, (io_err)
+        or      a
+        jp      nz, wc_fail
+wc_entry:
+        call    fs_begin
+        jp      c, wc_fail
+        ld      hl, wr_name
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        call    find_entry
+        jr      nc, wc_slot
+        call    find_free
+        jp      c, wc_dirfull
+wc_slot:
+        ld      (wb_ptr), hl
+        ex      de, hl
+        ld      hl, wr_name
+        ld      bc, 10
+        ldir
+        ld      hl, (wb_ptr)
+        ld      de, 10
+        add     hl, de
+        ld      de, (wr_start)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (wr_total)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (wr_load)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        call    dir_save_n
+        jr      c, wc_fail
+        xor     a
+        ld      (wr_active), a          ; entry is live now
+        ld      a, (fs_mode)
+        cp      1
+        jr      z, wc_fs1
+        ; legacy: advance next-free
+        call    dir_load0
+        jr      c, wc_fail
+        ld      hl, (wr_start)
+        ld      de, (wr_units)
+        add     hl, de
+        ld      (DIRBUF + 6), hl
+        xor     a
+        ld      (dirblk), a
+        call    dir_save_n
+        jr      c, wc_fail
+        jr      wc_done
+wc_fs1:
+        ld      a, (wr_old_exists)
+        or      a
+        jr      z, wc_tail
+        ld      hl, (wr_old_size)
+        ld      a, h
+        or      l
+        jr      z, wc_tail
+        call    units_of
+        ex      de, hl
+        ld      hl, (wr_old_start)
+        call    fs_free_extent
+wc_tail:
+        ld      hl, (wr_cap)
+        ld      de, (wr_units)
+        or      a
+        sbc     hl, de
+        jr      z, wc_done
+        jr      c, wc_done
+        ex      de, hl                  ; de = tail units
+        ld      hl, (wr_start)
+        push    de
+        ld      de, (wr_units)
+        add     hl, de
+        pop     de
+        call    fs_free_extent
+wc_done:
+        call    flush_fd
+        xor     a
+        ld      (wr_active), a
+        or      a
+        ret
+wc_dirfull:
+        ld      a, 3
+        ld      (wr_err), a
+wc_fail:
+        scf
+        ret
+
+; units_of: HL = byte size -> HL = ceil(size / 256)
+units_of:
+        ld      a, l
+        or      a
+        ld      a, h
+        jr      z, uo_exact
+        inc     a
+uo_exact:
+        ld      l, a
+        ld      h, 0
+        ret
+
+; wr_abort: hand the reserve back, old file stands
+wr_abort:
+        ld      a, (wr_active)
+        or      a
+        ret     z
+        xor     a
+        ld      (wr_active), a
+        call    fs_begin
+        ret     c
+        ld      a, (fs_mode)
+        cp      1
+        ret     nz
+        ld      hl, (wr_cap)
+        ld      a, h
+        or      l
+        ret     z
+        ex      de, hl
+        ld      hl, (wr_start)
+        call    fs_free_extent
+        jp      flush_fd
+
+; ---------------------------------------------------------------
+; print helpers
+; ---------------------------------------------------------------
+print_str:                              ; HL = NUL string
+        ld      a, (hl)
+        or      a
+        ret     z
+        inc     hl
+        push    hl
+        call    C_CONOUT
+        pop     hl
+        jr      print_str
+
+print_name10:                           ; HL = name10
+        ld      (pnm_ptr), hl
+        ld      de, 9
+        add     hl, de
+        ld      b, 10
+pnm_trim:
+        ld      a, (hl)
+        cp      ' '
+        jr      nz, pnm_go
+        dec     hl
+        djnz    pnm_trim
+        ret
+pnm_go:
+        ld      hl, (pnm_ptr)
+pnm_lp:
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        push    bc
+        call    C_CONOUT
+        pop     bc
+        pop     hl
+        djnz    pnm_lp
+        ret
+
+; ---------------------------------------------------------------
+; fatal errors: restore the shell stack, report, return
+; ---------------------------------------------------------------
+fail_usage:
+        ld      sp, (err_sp)
+        ld      hl, msg_banner
+        call    C_PRTMSG
+        ld      hl, msg_usage
+        call    C_PRTMSG
+        ret
+fail_nofile:                            ; HL = name10
+        ld      sp, (err_sp)
+        call    print_name10
+        ld      hl, msg_notfound
+        call    C_PRTMSG
+        ret
+fail_badobj:
+        ld      sp, (err_sp)
+        ld      hl, (cur_name10)
+        call    print_name10
+        ld      hl, msg_badobj
+        call    C_PRTMSG
+        ret
+fail_overlap:
+        ld      sp, (err_sp)
+        ld      hl, (cur_name10)
+        call    print_name10
+        ld      hl, msg_overlap
+        call    C_PRTMSG
+        ret
+fail_undef:                             ; HL = symbol
+        ld      sp, (err_sp)
+        push    hl
+        ld      hl, msg_undef
+        call    C_PRTMSG
+        pop     hl
+        call    print_str
+        jp      C_CRLF
+fail_dup:                               ; HL = symbol
+        ld      sp, (err_sp)
+        push    hl
+        ld      hl, msg_dup
+        call    C_PRTMSG
+        pop     hl
+        call    print_str
+        jp      C_CRLF
+fail_symlong:                           ; HL = symbol
+        ld      sp, (err_sp)
+        push    hl
+        ld      hl, msg_symlong
+        call    C_PRTMSG
+        pop     hl
+        call    print_str
+        jp      C_CRLF
+fail_symfull:
+        ld      sp, (err_sp)
+        ld      hl, msg_symfull
+        call    C_PRTMSG
+        ret
+fail_toobig:
+        ld      sp, (err_sp)
+        ld      hl, msg_toobig
+        call    C_PRTMSG
+        ret
+fail_empty:
+        ld      sp, (err_sp)
+        ld      hl, msg_empty
+        call    C_PRTMSG
+        ret
+fail_ioerr:
+        ld      sp, (err_sp)
+        ld      hl, msg_ioerr
+        call    C_PRTMSG
+        ret
+fail_write:
+        ld      sp, (err_sp)
+        ld      a, (wr_err)
+        cp      1
+        jr      z, fw_notosd
+        cp      2
+        jr      z, fw_damaged
+        cp      3
+        jr      z, fw_dirfull
+        ld      a, (io_err)
+        cp      1
+        jr      z, fw_diskfull
+        ld      hl, msg_ioerr
+        jr      fw_print
+fw_notosd:
+        ld      hl, msg_notosd
+        jr      fw_print
+fw_damaged:
+        ld      hl, msg_damaged
+        jr      fw_print
+fw_dirfull:
+        ld      hl, msg_dirfull
+        jr      fw_print
+fw_diskfull:
+        ld      hl, msg_diskfull
+fw_print:
+        call    C_PRTMSG
+        ret
+
+msg_verb_short: db      "-v", 0
+msg_verb_long:  db      "--verbose", 0
+msg_d0:         db      "-d0", 0
+msg_d1:         db      "-d1", 0
+msg_banner:     db      "TOSLINK - TOSOBJ 1 LINKER", 13, 10, 0
+msg_usage:      db      "G 4000 [-v] [-d0|-d1] OUT BASE IN1 [IN2...]", 13, 10
+                db      "G 4000 [-v] [-d0|-d1] OUT BASE @LIST", 13, 10
+                db      "BASE = HEX PACKING START FOR REL MODULES", 13, 10, 0
+msg_linked:     db      "LINKED ", 0
+msg_notfound:   db      " NOT FOUND", 13, 10, 0
+msg_badobj:     db      " BAD OBJECT", 13, 10, 0
+msg_overlap:    db      " OVERLAP", 13, 10, 0
+msg_undef:      db      "UNDEFINED SYMBOL ", 0
+msg_dup:        db      "DUPLICATE SYMBOL ", 0
+msg_symlong:    db      "SYMBOL TOO LONG ", 0
+msg_symfull:    db      "SYMBOL TABLE FULL", 13, 10, 0
+msg_toobig:     db      "IMAGE TOO BIG (SPAN + SYMBOLS)", 13, 10, 0
+msg_empty:      db      "EMPTY IMAGE", 13, 10, 0
+msg_ioerr:      db      "DISK ERROR", 13, 10, 0
+msg_notosd:     db      "NO TOSD DISK", 13, 10, 0
+msg_damaged:    db      "INDEX DAMAGED - RUN REBUILD", 13, 10, 0
+msg_dirfull:    db      "DIRECTORY FULL", 13, 10, 0
+msg_diskfull:   db      "DISK FULL", 13, 10, 0
+
+kw_tosobj:      db      "TOSOBJ", 0
+kw_module:      db      "MODULE", 0
+kw_base:        db      "BASE", 0
+kw_size:        db      "SIZE", 0
+kw_data:        db      "DATA", 0
+kw_sym:         db      "SYM", 0
+kw_ext:         db      "EXT", 0
+kw_rel:         db      "REL", 0
+kw_end:         db      "END", 0
+kw_one:         db      "1", 0
+kw_relmod:      db      "REL", 0
+kw_pub:         db      "PUB", 0
+kw_abs:         db      "ABS", 0
+kw_loc:         db      "LOC", 0
+kw_a16:         db      "A16", 0
+kw_h8:          db      "H8", 0
+kw_l8:          db      "L8", 0
+kw_seg:         db      "@SEG", 0
+
+err_sp:         dw      0
+lk_argc:        db      0
+lk_idx:         db      0
+lk_verb:        db      0
+in_count:       db      0
+cur_i:          db      0
+ov_i:           db      0
+seen_flags:     db      0
+m_kind:         db      0
+lk_lo_set:      db      0
+ph_cnt:         db      0
+ln_len:         db      0
+num_neg:        db      0
+num_hex:        db      0
+num_cnt:        db      0
+sym_kind:       db      0
+sym_dupmode:    db      0
+data_byte:      db      0
+rd_err:         db      0
+io_err:         db      0
+wr_err:         db      0
+wr_active:      db      0
+wr_old_exists:  db      0
+wb_best:        db      0
+wb_i:           db      0
+lk_pointer:     dw      0
+lk_lo:          dw      0
+lk_hi:          dw      0
+lk_span:        dw      0
+m_baseaddr:     dw      0
+m_size:         dw      0
+cur_placed:     dw      0
+cur_size:       dw      0
+cur_end:        dw      0
+ov_placed:      dw      0
+ov_end:         dw      0
+cur_name10:     dw      0
+tok_ptr:        dw      0
+tok_start:      dw      0
+tok_cur:        dw      0
+ln_ptr:         dw      0
+sym_name:       dw      0
+sym_off:        dw      0
+sym_val:        dw      0
+sym_base:       dw      0
+sym_cntptr:     dw      0
+sym_max:        dw      0
+g_count:        dw      0
+l_count:        dw      0
+sf_left:        dw      0
+ltab_base:      dw      0
+img_base:       dw      0
+sym_entry:      dw      0
+sf_ptr:         dw      0
+data_off:       dw      0
+data_ptr:       dw      0
+img_ptr:        dw      0
+rel_off:        dw      0
+rel_type:       dw      0
+rel_add:        dw      0
+rel_val:        dw      0
+rd_name10:      dw      0
+rd_rec:         dw      0
+rd_remain:      dw      0
+rd_pos:         dw      0
+wr_load:        dw      0
+wr_total:       dw      0
+wr_units:       dw      0
+wr_pos:         dw      0
+wr_start:       dw      0
+wr_rec:         dw      0
+wr_cap:         dw      0
+wr_old_start:   dw      0
+wr_old_size:    dw      0
+wr_left:        dw      0
+wb_ptr:         dw      0
+wb_bestlen:     dw      0
+pnm_ptr:        dw      0
+out_name:       ds      10
+wr_name:        ds      10
+list_name:      ds      10
+in_names:       ds      MAXMOD * 10
+mod_tab:        ds      MAXMOD * 4
+linebuf:        ds      128
