@@ -107,7 +107,7 @@ GW_PAGES        equ     12
         org     09000h
         db      "GW", 1, 0              ; magic, version, err
         jp      gw_table_entry          ; +4
-        ds      18, 0                   ; +7..+23 reserved
+        ds      17, 0                   ; +7..+23 reserved
         db      "GWDR"                  ; +24 pool ID
         db      0                       ; +28 destructive flag
         db      1                       ; +29 pool header ver.

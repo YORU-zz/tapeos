@@ -494,6 +494,9 @@ PYEOF
 # redistribution (roadmap 19 judgement).
 "$PASMO" src/gramsv.z80 build/gramsv.bin build/gramsv.lst
 "$PASMO" src/grmtst.z80 build/grmtst.bin build/grmtst.lst
+# RDGTST (roadmap 194, GRAM composite RAMDISK proof):
+# run after I G 100; packed on uni3.d88 with GRAMSV/GWDRV.
+"$PASMO" src/rdgtst.z80 build/rdgtst.bin build/rdgtst.lst
 # STDIOTST (roadmap 103, stdio hook library demo):
 # src/stdiolib.inc interposes on the IOCS KEYIN/CONOUT
 # entries; the demo proves console/capture/feed/restore.
@@ -1243,6 +1246,7 @@ tools/putfiles build/uni3.d88 --fs1 \
     build/gwtst.bin GWTST 0x4000 \
     build/gramsv.bin GRAMSV 0x9000 \
     build/grmtst.bin GRMTST 0x4000 \
+    build/rdgtst.bin RDGTST 0x4000 \
     build/dir.bin DIR 0x4000 \
     build/tscmsh.bin TSCMSH 0x4000 \
     src/shbody.scm SHBODY.SCM 0

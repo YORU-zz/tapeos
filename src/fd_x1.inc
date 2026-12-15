@@ -221,12 +221,11 @@ rmf_done:
 ; (no transfer runs during RINIT, so the cell is idle).
 rd_mm_alloc:
         ld      a, h
-        or      l
-        jr      z, rma_bad              ; 0 blocks
-        ld      a, h
         or      a
         jr      nz, rma_bad             ; > 255
         ld      a, l
+        or      a
+        jr      z, rma_bad              ; 0 blocks
         cp      MEMMAXB + 1
         jr      nc, rma_bad             ; > 64
         ld      (rd_req), hl            ; countdown
@@ -279,8 +278,8 @@ rd_check:
         ld      a, h
         or      l
         jr      z, rdc_bad              ; unconfigured
-        or      a
         sbc     hl, de                  ; blocks - block
+                                        ; (or l cleared carry)
         jr      z, rdc_bad              ; block == blocks
         ret                             ; carry = (blocks < block)
 rdc_bad:
@@ -342,12 +341,37 @@ r_exit:
         pop     bc
         ret
         IF      DEFINED EXTIOCS
-; r_mm: the block lives in the pool chain (roadmap 178).
-; Resolve it and copy 256 bytes to/from main memory.
+; r_mm: the block lives in the pool chain (roadmap 178),
+; or in the GRAM composite (roadmap 194, rd_back = 2):
+; blocks 0..191 are the GRAM segment (48 KB, the whole
+; storage bank in GWDRV's page/line stream order, moved
+; directly at block granularity - the GWDRV window image
+; cannot stay resident because its 0x9000 seat is segment
+; B itself), blocks 192..255 are segment B, the whole
+; main-memory pool area 0x9000..0xCFFF mapped directly
+; (directory/FAT blocks included, so the segment is
+; exactly 64 blocks; the pool is uninitialised while the
+; composite is live - see ri2_gram). This is the
+; alternative composition GRAM 48 KB + pool area 16 KB =
+; 64 KB: the episode-19 split GRAM 32 KB + main 32 KB
+; does not fit the X1 classic memory map (spec 2.4).
 r_mm:
+        ld      a, (rd_back)
+        cp      2
+        jr      nz, r_mm_chain
+        ld      a, (rd_blk)             ; block < 256 (rd_check)
+        cp      192
+        jr      c, r_gram
+        sub     030h                    ; segment B page:
+                                        ; 90h + (block - 192)
+        ld      h, a
+        ld      l, 0
+        jr      r_mm_dir
+r_mm_chain:
         ld      de, (rd_blk)
         call    rd_mm_blkaddr           ; hl = block address
         jr      c, r_exit               ; chain broken
+r_mm_dir:
         ld      a, (rd_dir)
         or      a
         jr      z, r_mm_rd
@@ -361,6 +385,69 @@ r_mm_cp:
         ldir
         or      a                       ; carry clear
         jr      r_exit
+; r_gram: a = GRAM segment block (0..191). Port for the
+; block's first byte is ((8 + block/8) << 11) +
+; (block mod 8) * 256, the GWDRV stream mapping (page =
+; block/16, line pair within the page); the 256 bytes are
+; consecutive ports. The storage bank chosen at setup
+; (rd_gbank, from GWDRV info) is selected for the transfer
+; on turbo-class machines and the caller's screen-mode
+; byte restored; on a stock X1 the port is absent (0FFh)
+; and the display bank is the storage bank.
+r_gram:
+        ld      e, a                    ; block
+        ld      bc, 01fd0h              ; screen-mode port
+        in      a, (c)
+        ld      (rd_gsav), a
+        push    bc                      ; port for restore
+        cp      0ffh
+        jr      z, rg_port              ; stock X1: no port
+        and     0efh                    ; clear access bank
+        ld      d, a
+        ld      a, (rd_gbank)           ; 0 / 10h access bit
+        or      d
+        out     (c), a
+rg_port:
+        ld      a, e
+        and     0f8h
+        rrca
+        rrca
+        rrca                            ; line = block / 8
+        add     a, 8                    ; j = 8 + line
+        add     a, a
+        add     a, a
+        add     a, a                    ; j << 3
+        ld      b, a
+        ld      a, e
+        and     7                       ; cell high byte
+        add     a, b
+        ld      b, a                    ; bc = first port
+        ld      c, 0
+        ld      hl, (rd_buf)
+rg_lp:
+        ld      a, (rd_dir)
+        or      a
+        jr      nz, rg_wr
+        in      a, (c)                  ; (hl) <- GRAM
+        ld      (hl), a
+        jr      rg_next
+rg_wr:
+        ld      a, (hl)                 ; GRAM <- (hl)
+        out     (c), a
+rg_next:
+        inc     hl
+        inc     bc
+        ld      a, c
+        or      a
+        jr      nz, rg_lp               ; 256 ports (c wraps)
+        pop     bc
+        ld      a, (rd_gsav)
+        cp      0ffh
+        jr      z, rg_done
+        out     (c), a                  ; restore screen mode
+rg_done:
+        or      a                       ; carry clear
+        jp      r_exit                  ; (jp: jr range)
         ENDIF
 
 ; RINIT (26): configure the RAMDISK size (dynamic
@@ -390,11 +477,13 @@ i_rinit:
         push    de
         ld      a, h
         or      l
-        jr      z, ri2_query            ; hl = 0: report only
+        jp      z, ri2_query            ; hl = 0: report only
         IF      DEFINED EXTIOCS
         ld      a, (rd_reqback)
         cp      1
-        jr      z, ri2_mm               ; MM backing requested
+        jp      z, ri2_mm               ; MM backing requested
+        cp      2
+        jp      z, ri2_gram             ; GRAM composite (194)
         ; EMM requested: probe first. The MM chain, if any,
         ; is freed only after the probe succeeds, so a failed
         ; probe leaves the old backing intact.
@@ -447,6 +536,28 @@ ri2_probe:
         ld      a, (rd_mmstart)
         or      a
         call    nz, rd_mm_freechain     ; leaving MM backing
+        ld      a, (rd_back)
+        cp      2
+        jr      nz, ri2_emm_set
+        ; Leaving the GRAM composite (194): release the
+        ; plane here, at the RINIT reconciliation point.
+        ; GRAMSV cannot be reloaded for its release entry
+        ; while segment B occupies its 0x9000 seat, so the
+        ; kernel clears the documented GRAMST ownership
+        ; cells (owner 'R' only) and hides the plane, the
+        ; same end state as GRAMSV release.
+        ld      a, (0e6f0h)             ; GRAMST owner
+        cp      'R'
+        jr      nz, ri2_emm_set
+        xor     a
+        ld      hl, 0e6f0h
+        ld      (hl), a
+        inc     hl
+        ld      (hl), a
+        inc     hl
+        ld      (hl), a
+        call    disp_gram               ; hide (a = 0)
+ri2_emm_set:
         xor     a
         ld      (rd_back), a            ; live backing = EMM
         ENDIF
@@ -563,6 +674,39 @@ ri2m_rb_fail:
         pop     hl                      ; discard requested size
         jp      ri2_fail                ; (jp: this block grew
                                         ; past jr range)
+; ---------------------------------------------------------------
+; ri2_gram: RINIT on the GRAM composite (roadmap 194).
+; hl = requested blocks (clamped to 256). The caller must
+; already hold the plane through GRAMSV with owner token
+; 'R' (the I G setup does acquire + init + GWDRV probe
+; and sets rd_gbank); without that ownership this is a
+; defined failure and the live configuration is untouched.
+; Entering the composite uninitialises the main-memory
+; pool (mm_blocks = 0: segment B is the pool area, so
+; MDIR/MSTORE/MFREE fail and MINIT stays refused while
+; rd_back = 2) and drops any MM chain head. Leaving to
+; the MM backing directly therefore fails in rd_mm_alloc
+; (pool uninitialised) with the composite intact; the
+; route back is I <blocks> (EMM, releases the plane),
+; then N I, then I M.
+; ---------------------------------------------------------------
+ri2_gram:
+        ld      a, (0e6f0h)             ; GRAMST owner
+        cp      'R'
+        jp      nz, ri2_fail            ; not acquired via 193
+        ld      a, h
+        or      a
+        jr      z, ri2g_req
+        ld      hl, 256                 ; clamp to RDMAX
+ri2g_req:
+        ld      (rd_blocks), hl
+        xor     a
+        ld      (mm_blocks), a          ; pool uninitialised
+        ld      (mm_blocks + 1), a
+        ld      (rd_mmstart), a         ; no MM chain
+        ld      a, 2
+        ld      (rd_back), a            ; live backing = GRAM
+        jp      ri2_query
         ENDIF
 
 ; fd_xfer: transfer the sector named by (fd_rec) to/from

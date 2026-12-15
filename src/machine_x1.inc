@@ -103,6 +103,18 @@ fw_load         equ     FRONT_CELL + 32     ; FS_WRITE/ALLOC recorded load
 fr_ovr          equ     FRONT_CELL + 34     ; R load-address override
                                         ; (2B, roadmap 83; 0 = none)
 fs_mode         equ     FRONT_CELL + 36     ; mounted volume mode
+rd_gbank        equ     FRONT_CELL + 37     ; GRAM segment storage
+                                        ; bank access bit (0/10h,
+                                        ; roadmap 194; set by the
+                                        ; I G setup from GWDRV info)
+rd_gsav         equ     FRONT_CELL + 38     ; saved screen-mode byte
+                                        ; during a GRAM transfer
+cur_attr        equ     0e13eh             ; console attribute
+                                        ; (roadmap 194: shared
+                                        ; cell in the LASTCMD tail
+                                        ; hole so the front banner
+                                        ; can set the blue title;
+                                        ; boot initialises it to 7)
                                         ; (1B; >= 3 = FSMOD
                                         ; format, spec 3.7.3;
                                         ; shared so the front's

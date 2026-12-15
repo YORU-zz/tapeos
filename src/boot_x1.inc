@@ -27,6 +27,14 @@ clr1:
         ld      (POLLVEC), a            ; polling hook inactive
         ld      (POLLVEC + 1), a        ; (roadmap 104) and no
         ld      (GTLIN_ACT), a          ; GETLIN wait in progress
+        IF      DEFINED FRONT_SEPARATE
+        ld      a, 07h
+        ld      (cur_attr), a           ; white (194: shared cell)
+        xor     a
+        ld      (fd_media), a           ; 2D selection (194: cell
+                                        ; is a work-page hole in
+                                        ; the nucleus build)
+        ENDIF
 
         IF      DEFINED FRONT_SEPARATE
         ; --- initialise the shared cells (work RAM, 0E900h) ---
@@ -37,7 +45,7 @@ clr1:
         ; at +29..31 is cleared either way), then
         ; fs_nblk = 1.
         ld      hl, FRONT_CELL
-        ld      b, 37                   ; + fr_ovr, fs_mode
+        ld      b, 39                   ; + fr_ovr, fs_mode, rd_gbank/gsav
         xor     a
 clrc:
         ld      (hl), a
@@ -106,6 +114,7 @@ clrc:
         call    disp_gram               ; graphics plane hidden
         call    C_CLRSCR
 
+        IF      NOT DEFINED NUCLEUS
         ld      a, 01h                  ; blue (was red; user
                                         ; request 2026-11-25)
         ld      (cur_attr), a
@@ -116,6 +125,14 @@ clrc:
         ld      (cur_attr), a
         ld      hl, msg_sub
         call    C_PRTMSG
+        ENDIF
+        ; Roadmap 194: the separated nucleus is full, so the
+        ; banner strings and their printing moved to the
+        ; front image (front_start in shell.inc, which
+        ; already carried its own copy of the strings). The
+        ; single-image builds print here as before. When no
+        ; front is present the minimal monitor prompt now
+        ; appears without the banner.
 
         ; fall into the shell loop
 

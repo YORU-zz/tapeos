@@ -18,6 +18,21 @@
 ; error and falls back to its minimal monitor); the
 ; single-image builds keep the halt (svc_bad).
 front_start:
+        IF      DEFINED FRONT_SEPARATE
+        IF      DEFINED TARGET_X1
+        ; Roadmap 194: boot banner (moved from the nucleus,
+        ; which is full; front_start is the boot entry only,
+        ; front_reentry does not reprint it).
+        ld      a, 01h                  ; blue
+        ld      (cur_attr), a
+        ld      hl, msg_title
+        call    C_PRTMSG
+        ld      a, 07h                  ; white
+        ld      (cur_attr), a
+        ld      hl, msg_sub
+        call    C_PRTMSG
+        ENDIF
+        ENDIF
         xor     a
         ld      (SEQBUF), a             ; no pending ';' rest
         ld      hl, SVCTBL

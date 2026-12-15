@@ -48,7 +48,7 @@ MDV のチェーン先エディタ設定 `MDV.CFG` は1枚目には
 | 互換ラッパー | SOSCRN / SOSFIL / SOSWRAP / SOSTST / SOSGST / SOSLD.SCM（S-OS）、CPMWRAP / CPMGST / CPMLD.SCM（CP/M） |
 | その他 | TAR、RDBG、PRT（RMM／STDIOTST は3枚目へ移しました） |
 
-## 3枚目 uni3.d88（32ファイル、空き752ブロック）
+## 3枚目 uni3.d88（52ファイル、空き548ブロック）
 
 FS1 ver.1 と PATH／LIBPATH（interface-spec §3.7.4）の
 実務盤です。空きが大きいので、サンプルや自作プログラムを
@@ -59,7 +59,7 @@ FS1 ver.1 と PATH／LIBPATH（interface-spec §3.7.4）の
 | 起動系 | TOSBODY、SHELL、EPOOL、GTLEDIT、DBGOVL |
 | FS1 ver.1 | FSMVEN、FS2MOD、FS2UTL、FS2TST、FSUTIL（cd／pwd／path／libpath／which 含む）、PATHRUN、DIR |
 | シェル | TSCMSH＋SHBODY.SCM、TSHELL、TVI |
-| その他 | DATE、TIME、CAL、HELP、KANJI、KEYMON、BLINK、SYSTST、RMM、STDIOTST、DIFF、PATCH、RCS、TOSLINK、GWDRV、GWTST、GRAMSV、GRMTST |
+| その他 | DATE、TIME、CAL、HELP、KANJI、KEYMON、BLINK、SYSTST、RMM、STDIOTST、DIFF、PATCH、RCS、TOSLINK、GWDRV、GWTST、GRAMSV、GRMTST、RDGTST |
 
 ## ディスクの入れ替え方
 
@@ -85,7 +85,7 @@ FS1 ver.1 と PATH／LIBPATH（interface-spec §3.7.4）の
 FS1 ディスクのデータ領域は1枚あたり 1232 ブロック
 （1ブロック=256バイト、約315KB）です。現在は1枚目が
 空き13ブロック、2枚目が空き5ブロック、3枚目が空き
-752ブロックです。PATH／LIBPATH 対応（前面の PATHRUN
+548ブロックです。PATH／LIBPATH 対応（前面の PATHRUN
 フォールバック、TSCM プリミティブ）で1枚目が再び溢れた
 ため、2026-12-15 のユーザー決定で3枚組化し、DATE／
 TIME／CAL／HELP／KANJI を1枚目から、RMM／STDIOTST を

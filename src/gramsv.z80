@@ -86,7 +86,7 @@ SYS_GRF_CLEAR   equ     070h
         org     09000h
         db      "GR", 1, 0              ; magic, version, err
         jp      gr_table_entry          ; +4
-        ds      18, 0                   ; +7..+23 reserved
+        ds      17, 0                   ; +7..+23 reserved
         db      "GRSV"                  ; +24 pool ID
         db      0                       ; +28 destructive flag
         db      1                       ; +29 pool header ver.

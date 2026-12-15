@@ -585,10 +585,14 @@ cmd_raminit:
         ; (the same class of limitation as the hex-name rule
         ; of roadmap 121). Lowercase is accepted too.
         ld      a, (hl)
+        cp      'G'
+        jr      z, ri_g_tok             ; GRAM composite (194)
+        cp      'g'
+        jr      z, ri_g_tok
         cp      'M'
         jr      z, ri_mm
         cp      'm'
-        jr      nz, ri_notmm
+        jp      nz, ri_notmm
 ri_mm:
         ; peek the next char without consuming: the token
         ; must be exactly "M" (NUL) or "M ..." (space).
@@ -599,7 +603,7 @@ ri_mm:
         or      a
         jr      z, ri_mmgo              ; "I M": keep size
         cp      ' '
-        jr      nz, ri_notmm            ; "M..." is a name
+        jp      nz, ri_notmm            ; "M..." is a name
 ri_mmgo:
         inc     hl                      ; past 'M'
         call    skip_sp                 ; hl -> count or NUL
@@ -628,6 +632,198 @@ ri_mmset:
                                         ; RINIT leaves the live
                                         ; configuration untouched
         jp      ri_format               ; shared format + report
+; ---------------------------------------------------------------
+; Roadmap 194: "I G [n]" selects the GRAM composite
+; backing (GRAM 48 KB + main-memory pool area 16 KB =
+; 64 KB; spec 2.4). Setup goes through the resource layer
+; and the window driver, in that order: load GRAMSV,
+; acquire the plane (owner 'R'), initialise it hidden,
+; then load GWDRV (evicting GRAMSV; ownership survives in
+; the GRAMST cells), initialise it in display-bank-storage
+; mode and read back the storage bank / page count. Only
+; then does RINIT (rd_reqback = 2) make the composite
+; live; the kernel segment transfer itself is direct at
+; block granularity because the GWDRV image cannot stay
+; resident (its 0x9000 seat is segment B). GRAMSV/GWDRV
+; are loaded from drive 0 (the FD); a disk without them
+; is a defined failure. Loading them evicts the 0x9000
+; pool seat, so pool images are lost, and entering from
+; the MM backing is refused (the module loads would
+; destroy the live RAMDISK chain): go through EMM first.
+; A pool extent named "G" is no longer addressable here
+; (the same limitation as "M"). No count keeps the
+; current size, or 256 blocks when unconfigured.
+; ---------------------------------------------------------------
+ri_g_tok:
+        push    hl
+        inc     hl
+        ld      a, (hl)
+        pop     hl
+        or      a
+        jr      z, ri_g_go
+        cp      ' '
+        jp      nz, ri_notmm            ; "G..." is a name
+ri_g_go:
+        inc     hl                      ; past 'G'
+        call    skip_sp
+        ld      a, (hl)
+        or      a
+        jr      z, ri_g_keep
+        call    parse_hex               ; de = blocks
+        jp      c, err_exit
+        ld      a, d
+        or      e
+        jp      z, err_exit
+        ld      h, d
+        ld      l, e
+        jr      ri_g_have
+ri_g_keep:
+        ld      hl, (rd_blocks)
+        ld      a, h
+        or      l
+        jr      nz, ri_g_have
+        ld      hl, 256                 ; unconfigured: full
+ri_g_have:
+        ld      (ri_gcnt), hl
+        ld      a, (rd_back)
+        cp      1
+        jp      z, err_exit             ; MM live: via EMM first
+        cp      2
+        jr      z, ri_g_rinit           ; already composite
+        ; acquire + initialise through GRAMSV (193)
+        ld      hl, ri_g_gramsv
+        call    ri_g_load
+        jp      c, err_exit             ; no GRAMSV on drive 0
+        ld      a, 2
+        ld      (ri_gidx), a            ; acquire
+        ld      a, 'R'
+        call    ri_g_call
+        jp      c, err_exit             ; plane held by another
+        ld      a, 3
+        ld      (ri_gidx), a            ; init
+        ld      a, 'R'
+        ld      e, 1                    ; hide, then clear
+        call    ri_g_call
+        jr      c, ri_g_relerr
+        ; probe the storage form through GWDRV (192)
+        ld      hl, ri_g_gwdrv
+        call    ri_g_load
+        jr      c, ri_g_relerr          ; no GWDRV on drive 0
+        ld      a, 1
+        ld      (ri_gidx), a            ; init
+        ld      a, 1                    ; display-bank storage
+        call    ri_g_call
+        jr      c, ri_g_relerr
+        ld      a, 2
+        ld      (ri_gidx), a            ; info
+        call    ri_g_call               ; b = bank, c = pages
+        ld      a, c
+        cp      12
+        jr      nz, ri_g_relerr         ; no 48 KB storage
+        ld      a, b
+        or      a
+        jr      z, ri_g_bank0
+        ld      a, 010h                 ; access-bank bit
+ri_g_bank0:
+        ld      (rd_gbank), a
+ri_g_rinit:
+        ld      a, 2
+        ld      (rd_reqback), a
+        ld      hl, (ri_gcnt)
+        call    C_RINIT
+        jr      c, ri_g_relerr
+        jp      ri_format
+ri_g_relerr:
+        ; setup failed after acquiring: release through
+        ; GRAMSV (reloaded; segment B is not live yet).
+        ld      hl, ri_g_gramsv
+        call    ri_g_load
+        jp      c, err_exit
+        ld      a, 4
+        ld      (ri_gidx), a            ; release
+        ld      a, 'R'
+        call    ri_g_call
+        jp      err_exit
+; ri_g_load: hl = 10-byte name -> load the module from
+; drive 0 to its recorded address (0x9000), verify the
+; pool-module magic/ID the name record carries at +10
+; (2 magic bytes + 4 ID bytes), and register its service
+; table (gate at 0x9004) in ri_gtab. Carry = failure.
+ri_g_load:
+        ld      (ri_gname), hl
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        ld      hl, 0
+        ld      (fr_ovr), hl
+        ld      a, (cur_drv)
+        ld      (ri_gsavdrv), a
+        xor     a
+        ld      (cur_drv), a            ; drive 0: the FD
+        call    SVC_FS_LOAD
+        ld      a, (ri_gsavdrv)
+        ld      (cur_drv), a
+        ret     c
+        ld      hl, (ri_gname)
+        ld      de, 10
+        add     hl, de                  ; magic + ID record
+        ld      de, 09000h
+        ld      b, 2
+        call    ri_g_cmp
+        ret     c
+        ld      hl, (ri_gname)
+        ld      de, 12
+        add     hl, de
+        ld      de, 09000h + 24         ; pool ID
+        ld      b, 4
+        call    ri_g_cmp
+        ret     c
+        call    09004h                  ; gate: hl = table
+        ld      (ri_gtab), hl
+        or      a
+        ret
+ri_g_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, ri_g_bad
+        inc     hl
+        inc     de
+        djnz    ri_g_cmp
+        or      a
+        ret
+ri_g_bad:
+        scf
+        ret
+; ri_g_call: call service-table entry (ri_gidx) of the
+; module last loaded by ri_g_load. A/E inputs and A/B/C
+; outputs pass through; the gate call itself is made by
+; ri_g_load's caller sequence below (table in ri_gtab).
+ri_g_call:
+        push    af
+        ld      hl, (ri_gtab)
+        ld      a, (ri_gidx)
+        add     a, a
+        ld      c, a
+        ld      b, 0
+        add     hl, bc
+        inc     hl
+        inc     hl                      ; entry word
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)
+        ld      h, b
+        ld      l, c
+        pop     af
+        jp      (hl)
+ri_g_gramsv:
+        db      "GRAMSV    ", "GR", "GRSV"
+ri_g_gwdrv:
+        db      "GWDRV     ", "GW", "GWDR"
+ri_gtab:        dw      0
+ri_gidx:        db      0
+ri_gcnt:        dw      0
+ri_gname:       dw      0
+ri_gsavdrv:     db      0
 ri_notmm:
         ENDIF
         IF      DEFINED EMMPOOL
@@ -719,9 +915,12 @@ ri_have:
         IF      DEFINED EXTIOCS
         ld      a, (rd_back)
         or      a
-        ld      hl, msg_rdbmm
-        jr      nz, ri_backing
         ld      hl, msg_rdbem
+        jr      z, ri_backing
+        cp      2
+        ld      hl, msg_rdbgr
+        jr      z, ri_backing
+        ld      hl, msg_rdbmm
 ri_backing:
         call    C_PRTMSG
         ENDIF

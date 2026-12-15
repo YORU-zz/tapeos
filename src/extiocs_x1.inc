@@ -199,9 +199,8 @@ mcf_lp:
         jr      nz, mcf_next
         inc     bc
 mcf_next:
-        ld      a, (mm_b)
-        inc     a
-        ld      (mm_b), a
+        ld      hl, mm_b                ; (194: nucleus golf)
+        inc     (hl)
         jr      mcf_lp
 mcf_done:
         ld      h, b
@@ -221,9 +220,8 @@ ma_lp:
         ld      a, h
         or      l
         jr      z, ma_found
-        ld      a, (mm_b)
-        inc     a
-        ld      (mm_b), a
+        ld      hl, mm_b
+        inc     (hl)
         jr      ma_lp
 ma_found:
         ld      de, 0ffffh              ; mark it allocated at
@@ -517,8 +515,12 @@ mm_nptr:
 mm_src:
         dw      0
         ENDIF
+        IF      DEFINED NUCLEUS
+mm_len equ     0e476h
+        ELSE
 mm_len:
         dw      0
+        ENDIF
         IF      NOT DEFINED FRONT_SEPARATE
 mm_ent:
         dw      0
@@ -533,9 +535,21 @@ mm_b:
 mm_sub:
         db      0
         ENDIF
+        IF      DEFINED NUCLEUS
+mm_need equ     0e92fh
+        ELSE
 mm_need:
         db      0
+        ENDIF
+        IF      DEFINED NUCLEUS
+mm_prev equ     0e930h
+        ELSE
 mm_prev:
         db      0
+        ENDIF
+        IF      DEFINED NUCLEUS
+mm_first equ     0e931h
+        ELSE
 mm_first:
         db      0
+        ENDIF

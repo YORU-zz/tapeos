@@ -1,0 +1,174 @@
+; rdgtst.z80 - RDGTST: GRAM composite RAMDISK check
+; (roadmap 194, spec 2.4). TOSD program, load 0x4000
+; (X1 classic). The composite must be live first:
+;   I G 100        (GRAM 48 KB + pool area 16 KB)
+;   R RDGTST
+;   G 4000
+; Prints RDGTST PASS / FAIL and leaves an evidence
+; block at 0xE680: "RDGT", version, fail count, then
+; one pass flag per group:
+;   +6 state: rd_back = 2, 256 blocks, GRAMST owner 'R'
+;   +7 GRAM segment: blocks 8 and 191 (last GRAM block)
+;      pattern write/read
+;   +8 segment B: blocks 192 (first pool-area block)
+;      and 255 (last block) pattern write/read
+;   +9 bounds: block 256 read is refused (carry)
+; The pattern blocks are destroyed; reformat with
+; I G 100 afterwards before file use.
+;
+; Assemble from the tapeos/ directory.
+
+FRONT_SEPARATE  equ     1
+        include "src/machine_x1.inc"
+        include "src/common.inc"
+
+STATUS          equ     0e680h
+BUF             equ     05000h
+
+        org     04000h
+
+start:
+        ld      hl, STATUS
+        ld      de, STATUS + 1
+        ld      bc, 15
+        ld      (hl), 0
+        ldir
+        ld      hl, msg_magic
+        ld      de, STATUS
+        ld      bc, 4
+        ldir
+        ld      a, 1
+        ld      (STATUS + 4), a
+
+        call    t_state
+        jr      c, g1f
+        ld      a, 1
+        ld      (STATUS + 6), a
+g1f:
+        ld      de, 8
+        call    t_block
+        jr      c, g2f
+        ld      de, 191
+        call    t_block
+        jr      c, g2f
+        ld      a, 1
+        ld      (STATUS + 7), a
+g2f:
+        ld      de, 192
+        call    t_block
+        jr      c, g3f
+        ld      de, 255
+        call    t_block
+        jr      c, g3f
+        ld      a, 1
+        ld      (STATUS + 8), a
+g3f:
+        ld      de, 256
+        ld      hl, BUF
+        call    C_RREAD
+        jr      nc, g4f                 ; must be refused
+        ld      a, 1
+        ld      (STATUS + 9), a
+g4f:
+        ; fail count = groups without a pass flag
+        ld      b, 4
+        ld      hl, STATUS + 6
+        xor     a
+cnt_lp:
+        ld      c, a
+        ld      a, (hl)
+        or      a
+        ld      a, c
+        jr      nz, cnt_ok
+        inc     a
+cnt_ok:
+        inc     hl
+        djnz    cnt_lp
+        ld      (STATUS + 5), a
+        or      a
+        ld      hl, msg_pass
+        jr      z, finish
+        ld      hl, msg_fail
+finish:
+        call    C_PRTMSG
+        ret
+
+; t_state: composite live with the expected shape.
+t_state:
+        ld      a, (rd_back)
+        cp      2
+        jr      nz, ts_bad
+        ld      hl, (rd_blocks)
+        ld      a, h
+        cp      1
+        jr      nz, ts_bad
+        ld      a, l
+        or      a
+        jr      nz, ts_bad
+        ld      a, (0e6f0h)             ; GRAMST owner
+        cp      'R'
+        jr      nz, ts_bad
+        or      a
+        ret
+ts_bad:
+        scf
+        ret
+
+; t_block: de = block. Fill BUF with (index xor block),
+; RWRITE, clear BUF, RREAD, verify. Carry = failure.
+t_block:
+        ld      (t_blk), de
+        ld      a, e
+        call    t_fill
+        ld      de, (t_blk)
+        ld      hl, BUF
+        call    C_RWRITE
+        ret     c
+        xor     a
+        call    t_fill0
+        ld      de, (t_blk)
+        ld      hl, BUF
+        call    C_RREAD
+        ret     c
+        ld      hl, BUF
+        ld      b, 0                     ; index (wraps)
+        ld      a, (t_blk)
+        ld      c, a                    ; block low byte
+tv_lp:
+        ld      a, b
+        xor     c
+        cp      (hl)
+        jr      nz, ts_bad
+        inc     hl
+        inc     b
+        jr      nz, tv_lp
+        or      a
+        ret
+
+; t_fill: a = block low byte; BUF[i] = i xor a.
+t_fill:
+        ld      c, a
+        ld      hl, BUF
+        ld      b, 0
+tf_lp:
+        ld      a, b
+        xor     c
+        ld      (hl), a
+        inc     hl
+        inc     b
+        jr      nz, tf_lp
+        ret
+
+; t_fill0: BUF = 0.
+t_fill0:
+        ld      hl, BUF
+        ld      de, BUF + 1
+        ld      bc, 255
+        ld      (hl), 0
+        ldir
+        ret
+
+t_blk:          dw      0
+msg_magic:      db      "RDGT"
+msg_pass:       db      "RDGTST PASS", 13, 10, 0
+msg_fail:       db      "RDGTST FAIL", 13, 10, 0

@@ -902,11 +902,31 @@ gp_x1_out:
 gp_bad:
         scf
         ret
+        IF      DEFINED NUCLEUS
+gp_color equ     0e478h
+        ELSE
 gp_color:       db      0
+        ENDIF
+        IF      DEFINED NUCLEUS
+gp_mask equ     0e479h
+        ELSE
 gp_mask:        db      0
+        ENDIF
+        IF      DEFINED NUCLEUS
+gp_row equ     0e47ah
+        ELSE
 gp_row:         db      0
+        ENDIF
+        IF      DEFINED NUCLEUS
+gp_j equ     0e47bh
+        ELSE
 gp_j:           db      0
+        ENDIF
+        IF      DEFINED NUCLEUS
+gp_cell equ     0e47ch
+        ELSE
 gp_cell:        dw      0
+        ENDIF
 
         IF      DEFINED TARGET_PC88
 ; PC-8801 bank-window stubs, copied to GVTRAMP (low RAM)
@@ -1120,7 +1140,11 @@ pt_bit_l:
         ret     z
         add     a, a
         jr      pt_bit_l
+        IF      DEFINED NUCLEUS
+pt_ch equ     0e47eh
+        ELSE
 pt_ch:          db      0
+        ENDIF
         ELSE
         scf
         ret
@@ -1563,8 +1587,7 @@ env_clr:
         ld      hl, env_def_path
         ld      de, ENVST + 12
         ld      bc, 19
-        ldir
-        ld      hl, env_def_lib
+        ldir                    ; hl now at env_def_lib
         ld      de, ENVST + 44
         ld      bc, 19
         ldir
@@ -1650,20 +1673,13 @@ env_set_cwd:                            ; hl = LE32 src or 0
         ld      a, d
         or      e
         jr      z, env_cwd_root
-        ld      a, (de)
-        ld      (hl), a
-        inc     de
+        ld      b, 4                    ; LE32 copy (roadmap
+env_sc_lp:                              ; 194: looped to free
+        ld      a, (de)                 ; nucleus bytes; bc is
+        ld      (hl), a                 ; saved by the caller
+        inc     de                      ; frame above)
         inc     hl
-        ld      a, (de)
-        ld      (hl), a
-        inc     de
-        inc     hl
-        ld      a, (de)
-        ld      (hl), a
-        inc     de
-        inc     hl
-        ld      a, (de)
-        ld      (hl), a
+        djnz    env_sc_lp
         or      a
         pop     de
         pop     bc

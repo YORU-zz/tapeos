@@ -64,14 +64,10 @@ ph_loop:
         jr      ph_loop
 ph_end:
         ld      a, b
-        or      a
-        jr      z, ph_none
+        or      a                       ; carry clear if digits
         pop     bc
-        or      a                       ; clear carry
-        ret
-ph_none:
-        pop     bc
-        scf
+        ret     nz
+        scf                             ; no digits
         ret
 
 ; Roadmap 110 nucleus shrink (2026-12-13): parse_name /
