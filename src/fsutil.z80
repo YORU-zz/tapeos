@@ -9,9 +9,17 @@
 ;   G 4000 [-v] [0|1] mkdir PATH
 ;   G 4000 [-v] [0|1] rmdir PATH
 ;   G 4000 [-v] [0|1] link OLD NEW
+;   G 4000 [-v] [0|1] cd PATH     set cwd (spec 3.7.4)
+;   G 4000 [-v] [0|1] pwd         print cwd path
+;   G 4000 [-v] path [VALUE]      show/set PATH
+;   G 4000 [-v] libpath [VALUE]   show/set LIBPATH
+;   G 4000 [-v] [0|1] which NAME  PATH search
+;   G 4000 [-v] [0|1] lwhich NAME LIBPATH search
 ; Paths are ver.1 paths (FD0:/BIN/FOO form; a bare
-; name is in the root - there is no current-directory
-; state yet, that arrives with PATH/LIBPATH).
+; name is cwd-relative, the cwd being the per-drive
+; system state of spec 3.7.4).  cd/pwd/path/libpath
+; state lives in the ENV service block, so it survives
+; this program's return and is shared by every shell.
 ; Argument form is silent on success (-v restores the
 ; banner and DONE); errors always print.  No arguments
 ; runs the interactive prompts.  -V prints the banner.
@@ -24,15 +32,34 @@ IDXBUF          equ     06900h
 
         include "src/fs1prog.inc"
         include "src/fs2cons.inc"
+        include "src/pathlib.inc"
 
 fu_main:
         call    ver_check
-        ret     c
+        jr      c, fu_exit0
         call    fu_args
-        jp      c, fu_inter
+        jr      c, fu_inter_go
         ld      hl, msg_banner
         call    prt_verb
-        jp      fu_run
+        call    fu_run
+        jr      fu_exit
+fu_inter_go:
+        call    fu_inter
+fu_exit:                                ; carry -> exit code
+        ld      a, 0
+        jr      nc, fu_exit_set
+        inc     a
+fu_exit_set:
+        push    af
+        call    C_ARGADR
+        ld      de, 63
+        add     hl, de
+        pop     af
+        ld      (hl), a
+        ret
+fu_exit0:
+        or      a
+        jr      fu_exit
 fu_inter:
         ld      hl, msg_banner
         call    C_PRTMSG
@@ -82,11 +109,30 @@ fu_ask_new:
         or      a
         ret     z
 fu_run:
+        ; env commands default to the current drive
+        ld      a, (da_drvx)
+        or      a
+        jr      nz, fu_run_go
+        ld      a, (CUR_DRV)
+        ld      (fs_drv), a
+fu_run_go:
+        ; env commands need no ver.1 volume
+        ld      hl, cmdbuf
+        ld      a, (hl)
+        call    upcase
+        cp      'P'
+        jp      z, fu_pcmd
+        cp      'W'
+        jp      z, fu_which
+        cp      'C'
+        jp      z, fu_cd
+        cp      'L'
+        jp      z, fu_lcmd
         ld      a, (fs_drv)
         call    f2_is_ver1
         jp      c, fu_notver1
         ; dispatch on cmdbuf (case-insensitive first
-        ; two letters are enough: mk / rm / li)
+        ; two letters are enough: mk / rm / li / cd)
         ld      hl, cmdbuf
         ld      a, (hl)
         call    upcase
@@ -94,9 +140,33 @@ fu_run:
         jp      z, fu_mkdir
         cp      'R'
         jp      z, fu_rmdir
-        cp      'L'
-        jp      z, fu_link
         jp      fu_usage
+fu_pcmd:                                ; pwd / path
+        ld      a, (cmdbuf + 1)
+        call    upcase
+        cp      'W'
+        jp      z, fu_pwd
+        cp      'A'
+        jp      z, fu_pathcmd
+        jp      fu_usage
+fu_lcmd:                                ; link / libpath / lwhich
+        ld      a, (cmdbuf + 1)
+        call    upcase
+        cp      'I'
+        jr      nz, fu_lcmd_w
+        ld      a, (cmdbuf + 2)
+        call    upcase
+        cp      'B'
+        jp      z, fu_libpathcmd
+        jr      fu_lcmd_link
+fu_lcmd_w:
+        cp      'W'
+        jp      z, fu_lwhich
+fu_lcmd_link:
+        ld      a, (fs_drv)
+        call    f2_is_ver1
+        jp      c, fu_notver1
+        jp      fu_link
 fu_mkdir:
         ld      hl, pathbuf
         ld      a, (fs_drv)
@@ -167,6 +237,287 @@ fu_link:
         rst     008h
         db      05ah                    ; FS2_LINK
         jp      c, fu_ioerr
+        jp      fu_done
+
+; fu_cd: resolve pathbuf as a directory on fs_drv
+; (a drive prefix retargets), store its head block as
+; that drive's cwd through the ENV service.
+fu_cd:
+        ld      hl, pathbuf
+        ld      a, (fs_drv)
+        call    f2_path
+        jp      c, fu_notfound
+        ld      a, (F2PB + F2_FLAG)
+        and     2
+        jp      z, fu_notdir
+        ld      a, (F2PB + F2_NAME)
+        cp      '.'
+        jr      nz, fu_cd_find
+        ld      a, (F2PB + F2_NAME + 1)
+        cp      ' '
+        jr      nz, fu_cd_find
+        ; "." / empty: the directory itself is the parent
+        ld      hl, F2PB + F2_DIR
+        ld      de, fu_cwdblk
+        ld      bc, 4
+        ldir
+        jr      fu_cd_set
+fu_cd_find:
+        rst     008h
+        db      053h                    ; FS2_FIND
+        jp      c, fu_ioerr
+        ld      hl, F2PB + F2_START
+        ld      de, fu_cwdblk
+        ld      bc, 4
+        ldir
+fu_cd_set:
+        ; root head normalises to 0 in PB_DIR; a found
+        ; root entry (cd /) carries the real head, which
+        ; the PATH service also accepts as cwd.  Keep
+        ; the found value: pwd treats parent==self as
+        ; root.
+        ld      a, (F2PB + F2_DRV)
+        ld      b, a
+        ld      hl, fu_cwdblk
+        ld      a, 5
+        rst     008h
+        db      05fh                    ; ENV set cwd
+        jp      c, fu_ioerr
+        ld      a, (F2PB + F2_DRV)      ; cd also selects
+        ld      (CUR_DRV), a            ; the drive
+        jp      fu_done
+; fu_pwd: print FD0:/A/B for fs_drv's cwd, rebuilt by
+; walking ".." parents and ENUM-ing each parent for
+; the child's name (no display string is stored).
+fu_pwd:
+        ld      a, (fs_drv)
+        call    f2_is_ver1
+        jp      c, fu_notver1
+        ld      a, (fs_drv)
+        ld      b, a
+        call    pl_cwd                  ; hl = cwd cell
+        ld      de, fu_cwdblk
+        ld      bc, 4
+        ldir
+        xor     a
+        ld      (fu_depth), a
+fu_pwd_up:
+        ld      hl, (fu_cwdblk)
+        ld      a, h
+        or      l
+        jr      z, fu_pwd_print         ; root convention
+        ; parent of cwdblk via FS2_PATH ".."
+        call    f2_pb_clear
+        ld      a, (fs_drv)
+        ld      (F2PB + F2_DRV), a
+        ld      hl, fu_cwdblk
+        ld      de, F2PB + F2_DIR
+        ld      bc, 4
+        ldir
+        ld      hl, msg_dotdot
+        ld      (F2PB + F2_PTR), hl
+        rst     008h
+        db      059h                    ; FS2_PATH
+        jp      c, fu_ioerr
+        ld      hl, (F2PB + F2_START)    ; parent head
+        ld      de, (fu_cwdblk)
+        or      a
+        sbc     hl, de
+        jr      z, fu_pwd_print         ; parent == self: root
+        ld      hl, (F2PB + F2_START)
+        ld      (fu_parent), hl
+        ; ENUM parent, find entry with start == cwdblk
+        call    fu_enum_find
+        jp      c, fu_ioerr
+        ; push name (16B) on the component stack
+        ld      a, (fu_depth)
+        cp      8
+        jp      nc, fu_ioerr
+        inc     a
+        ld      (fu_depth), a
+        ld      hl, (fu_parent)
+        ld      (fu_cwdblk), hl
+        jp      fu_pwd_up
+fu_pwd_print:
+        ld      a, (fs_drv)
+        or      a
+        ld      hl, msg_fd0
+        jr      z, fu_pwd_drv
+        ld      hl, msg_rd0
+fu_pwd_drv:
+        call    C_PRTMSG
+        ld      a, (fu_depth)
+        or      a
+        jr      nz, fu_pwd_comps
+        ld      a, '/'
+        call    C_CONOUT
+        jr      fu_pwd_nl
+fu_pwd_comps:
+        ld      a, (fu_depth)
+        dec     a
+        ld      (fu_depth), a
+        ; component[a] at fu_stack + a*16
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        ld      de, fu_stack
+        add     hl, de
+        push    hl
+        ld      a, '/'
+        call    C_CONOUT
+        pop     hl
+        call    f2_print_name16
+        ld      a, (fu_depth)
+        or      a
+        jr      nz, fu_pwd_comps
+fu_pwd_nl:
+        call    C_CRLF
+        or      a
+        ret
+; fu_enum_find: ENUM (fu_parent) for start == cwdblk;
+; copy the name to fu_stack + depth*16.  Carry = fail.
+fu_enum_find:
+        xor     a
+        ld      (fu_idx), a
+        ld      (fu_idx + 1), a
+fu_ef_page:
+        call    f2_pb_clear
+        ld      a, (fs_drv)
+        ld      (F2PB + F2_DRV), a
+        ld      hl, (fu_parent)
+        ld      (F2PB + F2_DIR), hl
+        ld      hl, fu_enumbuf
+        ld      (F2PB + F2_PTR), hl
+        ld      hl, 7
+        ld      (F2PB + F2_SIZE), hl    ; capacity entries
+        ld      hl, (fu_idx)
+        ld      (F2PB + F2_START), hl   ; start index
+        rst     008h
+        db      05ch                    ; FS2_ENUM
+        ret     c
+        ld      a, (F2PB + F2_SIZE)     ; returned count
+        or      a
+        jr      z, fu_ef_no
+        ld      b, a
+        ld      hl, fu_enumbuf
+fu_ef_ent:
+        push    bc
+        push    hl
+        ld      de, 20
+        add     hl, de                  ; entry start LE32
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      hl, (fu_cwdblk)
+        or      a
+        sbc     hl, de
+        jr      nz, fu_ef_next
+        pop     hl
+        push    hl
+        ld      a, (fu_depth)
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        ld      de, fu_stack
+        add     hl, de
+        ex      de, hl
+        pop     hl
+        ld      bc, 16
+        ldir
+        pop     bc
+        or      a
+        ret
+fu_ef_next:
+        pop     hl
+        ld      de, 32
+        add     hl, de
+        pop     bc
+        djnz    fu_ef_ent
+        ld      hl, (F2PB + F2_START)   ; next index
+        ld      a, h
+        cp      0ffh
+        jr      z, fu_ef_no
+        ld      (fu_idx), hl
+        jp      fu_ef_page
+fu_ef_no:
+        scf
+        ret
+; fu_pathcmd / fu_libpathcmd: show (no value) or set.
+fu_pathcmd:
+        xor     a
+        jr      fu_envcmd
+fu_libpathcmd:
+        ld      a, 2
+fu_envcmd:                              ; a = ENV get fn
+        ld      (fu_envfn), a
+        ld      a, (pathbuf)
+        or      a
+        jr      z, fu_envshow
+        ld      a, (fu_envfn)
+        inc     a                       ; set function
+        ld      hl, pathbuf
+        rst     008h
+        db      05fh
+        jp      c, fu_ioerr
+        jp      fu_done
+fu_envshow:
+        ld      a, (fu_envfn)
+        or      a
+        jr      nz, fu_envshow_lib
+        call    pl_env_path
+        jr      fu_envprint
+fu_envshow_lib:
+        call    pl_env_lib
+fu_envprint:
+        call    C_PRTMSG
+        call    C_CRLF
+        or      a
+        ret
+; fu_which / fu_lwhich: search pathbuf as a bare name.
+fu_which:
+        xor     a
+        jr      fu_which_go
+fu_lwhich:
+        ld      a, 1
+fu_which_go:
+        ld      hl, pathbuf
+        ld      b, a
+        ld      a, (fs_drv)
+        ld      c, a
+        ld      a, b
+        ld      b, c
+        call    pl_search
+        jr      c, fu_notfound
+        ld      hl, pl_f_path
+        ld      a, (pl_f_ver1)
+        or      a
+        jr      nz, fu_which_print
+        ; ver.0 root hit: print drive + name
+        ld      a, (pl_f_drv)
+        or      a
+        ld      hl, msg_fd0
+        jr      z, fu_which_drv
+        ld      hl, msg_rd0
+fu_which_drv:
+        call    C_PRTMSG
+        ld      a, '/'
+        call    C_CONOUT
+        ld      hl, pl_f_name
+        call    f2_print_name16
+        call    C_CRLF
+        or      a
+        ret
+fu_which_print:
+        call    C_PRTMSG
+        call    C_CRLF
+        or      a
+        ret
 fu_done:
         ld      hl, msg_done
         call    prt_verb
@@ -211,6 +562,7 @@ fu_args:
         xor     a
         ld      (da_idx), a
         ld      (da_verb), a
+        ld      (da_drvx), a
         ld      (fs_drv), a
 fa_opt:
         ld      a, (da_idx)
@@ -247,15 +599,30 @@ fa_maybedrv:
         ld      a, (hl)
         or      a
         jp      nz, fa_notdrv
-        ; exactly 0/1: drive only if 2+ args follow
+        ; exactly 0/1: drive only if 2+ args follow,
+        ; or the single following arg is pwd
         ld      a, (da_cnt)
         ld      hl, da_idx
         sub     (hl)
         cp      3
-        jp      c, fa_notdrv
+        jp      nc, fa_drvok
+        cp      2
+        jp      nz, fa_notdrv
+        push    af
+        ld      a, (da_idx)
+        inc     a
+        call    arg_nth
+        ld      a, (hl)
+        call    upcase
+        cp      'P'
+        pop     af
+        jp      nz, fa_notdrv
+fa_drvok:
         pop     af
         sub     '0'
         ld      (fs_drv), a
+        ld      a, 1
+        ld      (da_drvx), a
         ld      a, (da_idx)
         inc     a
         ld      (da_idx), a
@@ -274,7 +641,27 @@ fa_cmd:
         ld      (da_idx), a
         ld      hl, da_cnt
         cp      (hl)
-        jp      nc, fu_usage
+        jr      c, fa_havepath
+        ; no PATH argument: only pwd/path/libpath allow it
+        ld      a, (cmdbuf)
+        call    upcase
+        cp      'P'
+        jr      z, fa_nopath
+        cp      'L'
+        jp      nz, fu_usage
+        ld      a, (cmdbuf + 1)
+        call    upcase
+        cp      'I'
+        jp      nz, fu_usage
+        ld      a, (cmdbuf + 2)
+        call    upcase
+        cp      'B'
+        jp      nz, fu_usage
+fa_nopath:
+        xor     a
+        ld      (pathbuf), a
+        jp      fa_done
+fa_havepath:
         call    arg_nth
         ld      de, pathbuf
         ld      b, 47
@@ -319,9 +706,14 @@ pv_go:
 
 msg_verb_short: db      "-v", 0
 msg_verb_long:  db      "--verbose", 0
-msg_banner:     db      "FSUTIL - FS1 VER.1 DIRECTORY/LINK", 13, 10, 0
-msg_usage:      db      "G 4000 [-v] [0|1] MKDIR|RMDIR PATH", 13, 10
-                db      "G 4000 [-v] [0|1] LINK OLD NEW", 13, 10, 0
+msg_banner:     db      "FSUTIL - FS1 VER.1 DIRECTORY/LINK/PATH", 13, 10, 0
+msg_usage:      db      "G 4000 [-v] [0|1] MKDIR|RMDIR|CD PATH", 13, 10
+                db      "G 4000 [-v] [0|1] LINK OLD NEW", 13, 10
+                db      "G 4000 [-v] [0|1] PWD|WHICH NAME|LWHICH NAME", 13, 10
+                db      "G 4000 [-v] PATH|LIBPATH [VALUE]", 13, 10, 0
+msg_dotdot:     db      "..", 0
+msg_fd0:        db      "FD0:", 0
+msg_rd0:        db      "RD0:", 0
 msg_driveq:     db      "DRIVE (0=FD, 1=RAMDISK)? ", 0
 msg_cmdq:       db      "COMMAND (MKDIR/RMDIR/LINK)? ", 0
 msg_pathq:      db      "PATH? ", 0
@@ -337,6 +729,7 @@ da_on:          db      0
 da_verb:        db      0
 da_idx:         db      0
 da_cnt:         db      0
+da_drvx:        db      0
 fu_olddir:      dw      0
 fu_newdir:      dw      0
 fu_oldname:     ds      16
@@ -345,3 +738,10 @@ cmdbuf:         ds      9
 pathbuf:        ds      48
 newbuf:         ds      48
 linebuf:        ds      40
+fu_cwdblk:      ds      4
+fu_parent:      dw      0
+fu_idx:         dw      0
+fu_depth:       db      0
+fu_envfn:       db      0
+fu_stack:       ds      8 * 16
+fu_enumbuf:     ds      7 * 32

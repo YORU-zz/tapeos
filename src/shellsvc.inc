@@ -158,6 +158,14 @@ svc_addr_list:
         dw      i_stub
         dw      i_stub
         ENDIF
+        IF      DEFINED TARGET_MZ80K
+        dw      i_stub                  ; 31: ENV excluded on the
+                                        ; 80K single image (body
+                                        ; zone); defined failure
+        ELSE
+        dw      svc_env                 ; 31: PATH/LIBPATH/cwd
+                                        ; state (spec 3.7.4)
+        ENDIF
 
 ; ---------------------------------------------------------------
 ; svc_exec_addr: launch a routine with arguments (entry 0).
@@ -385,7 +393,7 @@ i_argadr:
 ;   0x00-0x23: IOCS seats 0-35, entered through the
 ;     IOCS_BASE jump table itself (the JP there executes),
 ;     so a hooked/replaced seat is honoured.
-;   0x40-0x5E: shell services 0-30, taken straight from
+;   0x40-0x5F: shell services 0-31, taken straight from
 ;     svc_addr_list - no SHLSVC registration needed.
 ;   0x60/0x61, 0x70/0x71, 0x80-0x82, 0x90/0x91: the
 ;     display / graphic / PSG / PCG layers (roadmaps
@@ -394,7 +402,7 @@ i_argadr:
 ;     defined in this version, carry clear (0 = defined
 ;     but its backing absent occurs only on the MZ-80K
 ;     ROM form). BC/DE/HL preserved; Z reflects A == 0.
-;   0xF1 SYSVER: -> A = 6, carry clear. BC/DE/HL kept.
+;   0xF1 SYSVER: -> A = 7, carry clear. BC/DE/HL kept.
 ;   else: unimplemented - carry set, A and BC/DE/HL kept,
 ;     other flags kept (the i_stub convention, plus A).
 ; The MZ-80K body excludes this: its ROM owns 0008h and
@@ -421,7 +429,7 @@ syscall_entry:
         jp      c, sys_iocs
         cp      040h
         jp      c, sys_unimpl
-        cp      05fh
+        cp      060h
         jp      c, sys_svc
         ld      hl, sys_tab
         ld      b, 11
@@ -455,7 +463,7 @@ sys_cap_entry:
         jr      c, sys_cap_yes
         cp      040h
         jr      c, sys_cap_unk
-        cp      05fh
+        cp      060h
         jr      c, sys_cap_yes
         push    bc
         push    hl
@@ -484,7 +492,7 @@ sys_cap_yes:
         or      a
         ret
 sys_ver_entry:
-        ld      a, 6                    ; SYSVER: version 6
+        ld      a, 7                    ; SYSVER: version 7
         or      a                       ; carry clear
         ret
 sys_tab:
@@ -1422,6 +1430,189 @@ fsm_ld_seat     equ     FSMSCR + 18     ; scratch (destroyed by any
 fsm_ld_magic    equ     FSMSCR + 20     ; module call, like RHIOBUF)
 fsm_ld_cap      equ     FSMSCR + 22
 fsm_save_name   equ     FSMSCR + 24
+        ENDIF
+
+
+; ---------------------------------------------------------------
+; svc_env: PATH/LIBPATH/cwd state (entry 31, RST 5Fh,
+; spec 3.7.4).  State block ENVST (80 bytes, work page
+; past SEQBUF): +0 "EV", +2 version 1, +3 flags,
+; +4 cwd drive 0 LE32 (0 = root), +8 cwd drive 1 LE32,
+; +12 PATH string (32, NUL-terminated), +44 LIBPATH
+; string (32).  Lazily initialised on first use (magic
+; check), so no boot code and a reset simply re-defaults.
+;   A = 0: HL = PATH string.  A = 1: set PATH from HL
+;     text (truncated to 31 chars).
+;   A = 2/3: same for LIBPATH.
+;   A = 4: B = drive (0/1) -> HL = cwd LE32 cell.
+;   A = 5: B = drive, HL = LE32 source (0 = root).
+;   A = 6: reset to defaults (cwd root both drives).
+; Carry set = bad function/drive.  Register contract:
+; the get paths (0/2/4) preserve BC/DE and return HL;
+; the set paths (1/3/5) and reset (6, returns HL =
+; PATH string) destroy A/BC/DE/HL.
+; ---------------------------------------------------------------
+        IF      NOT DEFINED TARGET_MZ80K
+svc_env:
+        push    bc
+        push    de
+        push    hl
+        push    af
+        ld      hl, ENVST
+        ld      a, (hl)
+        cp      'E'
+        jr      nz, env_init
+        inc     hl
+        ld      a, (hl)
+        cp      'V'
+        jr      nz, env_init
+        inc     hl
+        ld      a, (hl)
+        cp      1
+        jr      z, env_ready
+env_init:
+        ld      hl, ENVST
+        ld      b, 76
+        xor     a
+env_clr:
+        ld      (hl), a
+        inc     hl
+        djnz    env_clr
+        ld      hl, ENVST
+        ld      (hl), 'E'
+        inc     hl
+        ld      (hl), 'V'
+        inc     hl
+        ld      (hl), 1
+        ld      hl, env_def_path
+        ld      de, ENVST + 12
+        ld      bc, 19
+        ldir
+        ld      hl, env_def_lib
+        ld      de, ENVST + 44
+        ld      bc, 19
+        ldir
+env_ready:
+        pop     af
+        pop     hl
+        pop     de
+        pop     bc
+        cp      7
+        jr      nc, env_bad
+        or      a
+        jr      z, env_get_path
+        cp      1
+        jr      z, env_set_path
+        cp      2
+        jr      z, env_get_lib
+        cp      3
+        jr      z, env_set_lib
+        cp      4
+        jr      z, env_get_cwd
+        cp      5
+        jr      z, env_set_cwd
+        ; 6: reset defaults (force re-init next call by
+        ; clearing the magic, then fall into a fresh call)
+        xor     a
+        ld      (ENVST), a
+        ld      a, 0
+        jp      svc_env
+env_bad:
+        scf
+        ret
+env_get_path:
+        ld      hl, ENVST + 12
+        or      a
+        ret
+env_get_lib:
+        ld      hl, ENVST + 44
+        or      a
+        ret
+env_set_path:
+        ld      de, ENVST + 12
+        jr      env_set_str
+env_set_lib:
+        ld      de, ENVST + 44
+env_set_str:                            ; hl = text, de = cell
+        ld      b, 31
+env_ss_lp:
+        ld      a, (hl)
+        ld      (de), a
+        or      a
+        ret     z
+        inc     hl
+        inc     de
+        djnz    env_ss_lp
+        xor     a
+        ld      (de), a
+        ret
+env_cwd_cell:                           ; b = drive -> hl = cell
+        ld      a, b
+        cp      2
+        jr      nc, env_bad
+        add     a, a
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, ENVST + 4
+        add     hl, de
+        ret
+env_get_cwd:
+        push    de
+        call    env_cwd_cell
+        pop     de
+        ret     c
+        or      a
+        ret
+env_set_cwd:                            ; hl = LE32 src or 0
+        push    bc
+        push    de
+        push    hl
+        call    env_cwd_cell            ; hl = cell (de used)
+        pop     de                      ; de = source
+        jr      c, env_sc_bad
+        ld      a, d
+        or      e
+        jr      z, env_cwd_root
+        ld      a, (de)
+        ld      (hl), a
+        inc     de
+        inc     hl
+        ld      a, (de)
+        ld      (hl), a
+        inc     de
+        inc     hl
+        ld      a, (de)
+        ld      (hl), a
+        inc     de
+        inc     hl
+        ld      a, (de)
+        ld      (hl), a
+        or      a
+        pop     de
+        pop     bc
+        ret
+env_sc_bad:
+        pop     de
+        pop     bc
+        scf
+        ret
+env_cwd_root:
+        xor     a
+        ld      (hl), a
+        inc     hl
+        ld      (hl), a
+        inc     hl
+        ld      (hl), a
+        inc     hl
+        ld      (hl), a
+        pop     de
+        pop     bc
+        ret
+env_def_path:
+        db      "FD0:/BIN;RD0:/BIN", 0
+env_def_lib:
+        db      "FD0:/LIB;RD0:/LIB", 0
         ENDIF
 
 ; ---------------------------------------------------------------

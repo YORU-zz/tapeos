@@ -364,8 +364,10 @@ cmd_fdwrite:
 ; <size> bytes land in memory (same semantics as tape TDAT).
 cmd_fdread:
         call    skip_sp
+        ld      (frd_tok), hl           ; token start (PATH
+                                        ; fallback, 3.7.4)
         call    parse_name
-        jp      c, err_exit
+        jr      c, frd_path             ; path form / long
         call    skip_sp
         call    parse_hex               ; optional override
         jr      c, frd_load
@@ -375,12 +377,140 @@ frd_load:
         jr      nc, frd_ok
         ld      hl, 0                   ; drop a stale override
         ld      (fr_ovr), hl
-        jp      err_exit
+        jr      frd_path                ; PATH/LIBPATH search
 frd_ok:
         call    prt_name
         ld      hl, msg_tload           ; " LOADED"
         call    C_PRTMSG
         jp      shell_loop
+
+
+; frd_path: PATH/LIBPATH fallback for `r` (spec
+; 3.7.4).  The legacy root load missed (or the token
+; is a path form); load PATHRUN from the current
+; drive root and queue `g 4000 -v TOKEN [OVR]` in
+; SEQBUF ahead of any pending segment.  Loading
+; PATHRUN overwrites the front, so SVC_FS_LOAD exits
+; through kern_return to the minimal monitor, whose
+; seq_take runs the queued segment; PATHRUN then
+; loads the found program and returns, restoring
+; the front.  No PATHRUN on the disk = plain error.
+frd_path:
+        ; token must be non-empty
+        ld      hl, (frd_tok)
+        ld      a, (hl)
+        or      a
+        jp      z, err_exit
+        cp      ' '
+        jp      z, err_exit
+        ; optional override after the token (path form
+        ; reaches here without parse_name having run)
+        ld      hl, (fr_ovr)
+        ld      a, h
+        or      l
+        jr      nz, frd_have_ovr
+        ld      hl, (frd_tok)
+frd_skip_tok:
+        ld      a, (hl)
+        or      a
+        jr      z, frd_have_ovr
+        cp      ' '
+        jr      z, frd_ovr_parse
+        inc     hl
+        jr      frd_skip_tok
+frd_ovr_parse:
+        call    skip_sp
+        call    parse_hex
+        jr      c, frd_have_ovr
+        ld      (fr_ovr), de
+frd_have_ovr:
+        ; build SEQBUF = "g 4000 -v " token [" " ovrhex]
+        ;                [";" old-SEQBUF]
+        ; stage old SEQBUF in LINEBUF tail (LINEBUF+48)
+        ld      hl, SEQBUF
+        ld      de, LINEBUF + 48
+        call    seq_copy
+        ld      hl, msg_frd_g
+        ld      de, SEQBUF
+        call    seq_copy                ; de past NUL
+        dec     de
+        ld      hl, (frd_tok)
+frd_tok_cp:
+        ld      a, (hl)
+        or      a
+        jr      z, frd_tok_done
+        cp      ' '
+        jr      z, frd_tok_done
+        cp      09h
+        jr      z, frd_tok_done
+        ld      (de), a
+        inc     hl
+        inc     de
+        jr      frd_tok_cp
+frd_tok_done:
+        ld      hl, (fr_ovr)
+        ld      a, h
+        or      l
+        jr      z, frd_seq_old
+        ld      a, ' '
+        ld      (de), a
+        inc     de
+        call    frd_hex16               ; hl -> de text
+frd_seq_old:
+        ld      hl, LINEBUF + 48
+        ld      a, (hl)
+        or      a
+        jr      z, frd_seq_nul
+        ld      a, ';'
+        ld      (de), a
+        inc     de
+        call    seq_copy                ; de past NUL
+        jr      frd_load_helper
+frd_seq_nul:
+        xor     a
+        ld      (de), a
+frd_load_helper:
+        ld      hl, 0
+        ld      (fr_ovr), hl
+        ld      hl, name_pathrun
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        call    SVC_FS_LOAD             ; overwrites front:
+        jp      c, err_exit             ; no PATHRUN here
+        jp      shell_loop              ; not reached when the
+                                        ; load overlapped (the
+                                        ; veneer exits to the
+                                        ; monitor); harmless
+                                        ; otherwise
+; frd_hex16: hl = value, de = dst -> 4 hex digits.
+frd_hex16:
+        ld      a, h
+        call    frd_hex8
+        ld      a, l
+frd_hex8:
+        push    af
+        rrca
+        rrca
+        rrca
+        rrca
+        call    frd_hex1
+        pop     af
+frd_hex1:
+        and     0fh
+        cp      10
+        jr      c, frd_hex_num
+        add     a, 'A' - 10
+        jr      frd_hex_put
+frd_hex_num:
+        add     a, '0'
+frd_hex_put:
+        ld      (de), a
+        inc     de
+        ret
+msg_frd_g:      db      "g 4000 -v ", 0
+name_pathrun:   db      "PATHRUN   "
+frd_tok:        dw      0
 
 ; ---------------------------------------------------------------
 ; U [drv] - select the current drive for F / W / R (M5).

@@ -5,19 +5,30 @@
 ; resident seat 0xD600 (see tshellboot.z80) so child
 ; programs can load at 0x4000 and return here.
 ;
-; Seat limit: children that overwrite 0xD600-0xDDFF
+; Seat limit: children that overwrite 0xD600-0xDF7F
 ; (EPOOL-seat users such as SCED/KSCED/MCED, or a very
 ; deep stack) break the return; that is the documented
 ; shrink behaviour of the small shell. TSCMSH remains
-; the shell for those.
+; the shell for those.  The seat grew 0xDE00 -> 0xDF80
+; for the PATH/LIBPATH consumer code (spec 3.7.4);
+; the stack top stays 0xE000.
 ;
 ; Language (TSCMSH command-line subset):
-;   cmd args...        external program (current drive)
+;   cmd args...        external program (cwd root of
+;                      the current drive, then the
+;                      PATH/LIBPATH search through
+;                      the PATHRUN helper)
 ;   ;  &&  ||          sequencing by exit code
 ;   echo TEXT          set [VAR value]   VAR=value
-;   drv [0|1]          exit [n]          help
+;   drv [0|1]          cd PATH           pwd
+;   exit [n]           help
 ;   $VAR  $?           expansion anywhere in the line
 ;   # comment          (script lines)
+; PATH / LIBPATH are the system environment (ENV
+; service, spec 3.7.4): set / VAR=value / $VAR read
+; and write the shared state, not the local envtab.
+; cd sets the shared per-drive cwd; pwd runs FSUTIL
+; (the path reconstruction lives there).
 ; Exit codes follow spec 1.6 (ARGBUF+63); not found = 127.
 ; Argument form (82): `g 4000 SCRIPT` runs the script
 ; file to completion with no interactive input;
@@ -36,7 +47,7 @@ C_RREAD equ     IOCS + 3 * 24
 C_ARGADR equ    IOCS + 3 * 32
 NAMEBUF equ     0e358h
 CUR_DRV equ     0e904h          ; shared cell cur_drv
-SEATEND equ     0de00h
+SEATEND equ     0df80h
 
 ; ---------------------------------------------------------------
 main:
@@ -75,7 +86,8 @@ help_only:
         ret
 
 script_mode:
-        ; hl = script name; load into scriptbuf (cap 160)
+        ; hl = script name; load into scriptbuf (cap 160;
+        ; PATH consumer code rides PATHRUN)
         call    set_namebuf
         jp      c, no_exec
         ld      hl, scriptbuf
@@ -287,6 +299,12 @@ rs_go:
         ld      hl, cmd_drv
         call    tok_eq
         jp      z, do_drv
+        ld      hl, cmd_cd
+        call    tok_eq
+        jp      z, do_cd
+        ld      hl, cmd_pwd
+        call    tok_eq
+        jp      z, do_pwd
         ld      hl, cmd_true
         call    tok_eq
         jp      z, do_true
@@ -409,8 +427,7 @@ ex_val:
         ld      a, (hl)
         or      a
         jr      z, ex_noval
-        ld      (de), a
-        inc     de
+        call    ex_put
         inc     hl
         jr      ex_val
 ex_noval:
@@ -424,10 +441,22 @@ ex_code:
         pop     hl
         jr      expand
 ex_copy:
-        ld      (de), a
-        inc     de
+        call    ex_put
         inc     hl
         jr      expand
+; ex_put: a -> (de), de advanced, bounded at
+; expbuf+79 (a $PATH expansion can exceed the line).
+ex_put:
+        push    hl
+        ld      hl, expbuf + 79
+        or      a
+        sbc     hl, de
+        pop     hl
+        ret     c
+        ret     z
+        ld      (de), a
+        inc     de
+        ret
 ex_done:
         xor     a
         ld      (de), a
@@ -494,8 +523,20 @@ pd_skip:
         ret
 
 ; ---------------------------------------------------------------
-; env: 4 slots x 24 bytes (name 8 NUL-term, value 16)
+; env: 4 slots x 20 bytes (name 8 NUL-term, value 12;
+; PATH/LIBPATH are system state, not slots)
 env_get:                                ; hl = name -> hl = val/0
+        push    hl
+        call    sys_env_fn              ; a = set fn / carry
+        pop     hl
+        jr      c, eg_local
+        dec     a                       ; get function
+        rst     008h
+        db      05fh                    ; ENV
+        ret     nc
+        ld      hl, 0                   ; old nucleus: unset
+        ret
+eg_local:
         ld      de, envtab
         ld      b, 4
 eg_loop:
@@ -508,7 +549,7 @@ eg_loop:
         pop     bc
         jr      z, eg_hit
         push    hl
-        ld      hl, 24
+        ld      hl, 20
         add     hl, de
         ex      de, hl
         pop     hl
@@ -546,7 +587,7 @@ es_find:
         or      a
         jr      z, es_slot
         push    bc
-        ld      bc, 24
+        ld      bc, 20
         add     hl, bc
         pop     bc
         djnz    es_find
@@ -563,7 +604,7 @@ es_slot:
 es_copyval:
         ex      de, hl
         ld      hl, (es_val)
-        ld      b, 15
+        ld      b, 11
         jp      copy_n
 ; copy_n: hl = src, de = dst, b = max chars; NUL-term.
 ; Stops at space or NUL in src.
@@ -593,6 +634,17 @@ copy_all:
         dec     b
         jr      nz, copy_all
         jr      cn_done
+
+; copy_all_z: hl = src, de = dst -> copy to NUL,
+; de at the NUL (append form).
+copy_all_z:
+        ld      a, (hl)
+        ld      (de), a
+        or      a
+        ret     z
+        inc     hl
+        inc     de
+        jr      copy_all_z
 
 ; ---------------------------------------------------------------
 do_echo:
@@ -640,6 +692,61 @@ drv_bad:
         ld      a, 1
         ld      (last_code), a
         ret
+
+; sys_env_fn: hl = name -> a = ENV set function (1
+; PATH / 3 LIBPATH), carry clear; carry set = local.
+sys_env_fn:
+        push    hl
+        ld      de, name_path
+        call    str_eq
+        pop     hl
+        jr      nz, sef_lib
+        ld      a, 1
+        or      a
+        ret
+sef_lib:
+        ld      de, name_libpath
+        call    str_eq
+        jr      nz, sef_no
+        ld      a, 3
+        or      a
+        ret
+sef_no:
+        scf
+        ret
+
+; do_cd / do_pwd: run FSUTIL through the PATHRUN
+; exec fallback (spec 3.7.4).  The ver.1 resolution
+; loads FS2MOD into the 0xD000 module seat, which
+; overlaps this shell's resident seat, so the work
+; must go through PATHRUN's save/restore path; the
+; state change itself is system state and survives.
+; The command text is staged in expbuf because
+; ext_pathrun stages "-x ..." in linebuf.
+do_cd:
+        ld      hl, (arg_ptr)           ; arg lives in expbuf:
+        ld      a, (hl)                 ; stage it in linebuf
+        or      a                       ; before overwriting
+        jr      nz, cd_arg_have
+        ld      hl, msg_root
+cd_arg_have:
+        ld      de, linebuf
+        call    copy_all_z
+        ld      hl, msg_cd_arg
+        ld      de, expbuf
+        call    copy_all_z
+        ld      hl, linebuf
+        call    copy_all_z
+        jr      cd_pwd_go
+do_pwd:
+        ld      hl, msg_pwd_arg
+        ld      de, expbuf
+        call    copy_all_z
+cd_pwd_go:
+        ld      hl, expbuf
+        ld      (cmd_ptr), hl
+        jp      ext_pathrun
+
 do_exit:
         ld      hl, (arg_ptr)
         call    parse_dec               ; a = value (0 if none)
@@ -673,8 +780,19 @@ do_assign:
         ; hl = '=' position; name = cmd_ptr..hl, val = hl+1
         ld      (hl), 0
         inc     hl
+        push    hl
+        ld      hl, (cmd_ptr)
+        call    sys_env_fn              ; a = set fn / carry
+        pop     hl
+        jr      c, da_local
+        rst     008h
+        db      05fh                    ; ENV set PATH/LIBPATH
+        xor     a
+        ld      (last_code), a
+        ret
+da_local:
         ld      de, valbuf
-        ld      b, 15
+        ld      b, 11
         push    hl
         call    copy_all
         pop     hl
@@ -699,8 +817,19 @@ do_set:
         inc     hl
         call    skip_sp
 set_noval:
+        push    hl
+        ld      hl, (cmd_ptr)
+        call    sys_env_fn
+        pop     hl
+        jr      c, ds_local
+        rst     008h
+        db      05fh                    ; ENV set PATH/LIBPATH
+        xor     a
+        ld      (last_code), a
+        ret
+ds_local:
         ld      de, valbuf
-        ld      b, 15
+        ld      b, 11
         call    copy_all
         ld      hl, (cmd_ptr)
         ld      de, valbuf
@@ -730,7 +859,7 @@ sl_loop:
         pop     bc
 sl_next:
         push    bc
-        ld      bc, 24
+        ld      bc, 20
         add     hl, bc
         pop     bc
         djnz    sl_loop
@@ -746,7 +875,7 @@ do_external:
         ld      hl, 04000h              ; load target checked
         ld      bc, SEATEND - 04000h    ; against seat below
         call    load_prog               ; -> hl = load addr
-        jr      c, ext_no
+        jr      c, ext_pathrun
         ld      (child_addr), hl
         ; build ARGBUF from arg_ptr text
         ld      hl, (arg_ptr)
@@ -754,6 +883,53 @@ do_external:
         ld      hl, (child_addr)
         call    call_hl
         ; exit code from ARGBUF+63
+        call    C_ARGADR
+        ld      de, 63
+        add     hl, de
+        ld      a, (hl)
+        ld      (last_code), a
+        ret
+ext_pathrun:
+        ; PATH/LIBPATH search through the PATHRUN helper
+        ; (spec 3.7.4): load PATHRUN from the current
+        ; drive root (FD fallback), then run it with
+        ; argv = [-x, name, args...] built from the
+        ; command text.  The helper loads and jumps to
+        ; the child; the child's RET lands back here.
+        ld      hl, name_pathrun
+        call    set_namebuf
+        jr      c, ext_no
+        call    load_prog
+        jr      nc, ext_pr_go
+        ld      a, (CUR_DRV)
+        or      a
+        jr      z, ext_no
+        ld      (ext_drv), a
+        xor     a
+        ld      (CUR_DRV), a
+        ld      hl, name_pathrun
+        call    set_namebuf
+        call    load_prog
+        push    af
+        ld      a, (ext_drv)
+        ld      (CUR_DRV), a
+        pop     af
+        jr      c, ext_no
+ext_pr_go:
+        ld      (child_addr), hl
+        ; argbuf text: "-x " + command token + args.
+        ; cmd_ptr.. is "name args" in expbuf already;
+        ; build_argbuf needs one text, so stage
+        ; "-x name args" in linebuf (dead during exec).
+        ld      hl, msg_dashx
+        ld      de, linebuf
+        call    copy_all_z
+        ld      hl, (cmd_ptr)
+        call    copy_all_z
+        ld      hl, linebuf
+        call    build_argbuf
+        ld      hl, (child_addr)
+        call    call_hl
         call    C_ARGADR
         ld      de, 63
         add     hl, de
@@ -1004,7 +1180,7 @@ msg_prompt:
 msg_noexec:
         db      "NO EXEC NAME", 0
 msg_help:
-        db      "echo set VAR=v drv exit help true false", 13, 10
+        db      "echo set VAR=v drv cd pwd exit help true false", 13, 10
         db      "cmd args ; && || $VAR $?", 13, 10, 0
 cmd_echo:       db "echo", 0
 cmd_set:        db "set", 0
@@ -1013,6 +1189,18 @@ cmd_help:       db "help", 0
 cmd_drv:        db "drv", 0
 cmd_true:       db "true", 0
 cmd_false:       db "false", 0
+cmd_cd:         db "cd", 0
+cmd_pwd:        db "pwd", 0
+cmd_fsutil:     db "FSUTIL", 0
+name_path:      db "PATH", 0
+name_libpath:   db "LIBPATH", 0
+name_pathrun:   db "PATHRUN", 0
+msg_dashx:      db "-x ", 0
+msg_root:       db "/", 0
+msg_fd0p:       db "FD0:"
+msg_rd0p:       db "RD0:"
+msg_pwd_arg:    db "FSUTIL pwd", 0
+msg_cd_arg:     db "FSUTIL cd ", 0
 
 argbuf:         dw 0
 seg_ptr:        dw 0
@@ -1036,11 +1224,14 @@ last_code:      db 0
 exit_flag:      db 0
 ba_argc:        db 0
 rs_sec:         db 0
+cd_path:        dw 0
+cd_blk:         ds 4
+ext_drv:        db 0
 namebuf2:       ds 9
-valbuf:         ds 16
+valbuf:         ds 12
 linebuf:        ds 72
 expbuf:         ds 80
-envtab:         ds 4 * 24
+envtab:         ds 4 * 20
 scriptbuf:      ds 161
 body_end:
         IF      body_end > SEATEND

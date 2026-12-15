@@ -16,8 +16,8 @@
 # --- IOCS jump-table templates (36 entries x JP = 108 bytes) in the
 # canonical X1 monitor builds. Offset = iocs_template address -
 # LOADADDR, taken from each build's pasmo listing.
-IOCS build/tapeos-shell.bin 5970 6a92340b31f01e368313e13de0c034dc7c29009fc78f6221e326a4b6b5f76ae3 108
-IOCS build/tapeos-4800.bin 6828 81329b8e58ac25f0a492bb11f900105c16fcca8cdd5098791b9ae0dc9de7a19e 108
+IOCS build/tapeos-shell.bin 5970 fcb2e569a83f5303fd5cfbe6ac9b00772d21ec61f966faa7760d0f649a7cdd1e 108
+IOCS build/tapeos-4800.bin 7024 65dfe335b18bcbf5900caeb9980cb194dcae92ea2e012ea117bb4ae4729e97c7 108
 
 # --- Interface constants (equates). Values in decimal.
 EQU src/common.inc I_INKEY 0
@@ -65,8 +65,8 @@ HASH c8d91a286d2997782e154dc79297139425a9c721c6c2e2b7493f6aa875c530c2 build/tape
 HASH 7f148c74ec1fd3eb19d563939e88994d5d0fb6939e0c877b4fa01bc19474881c build/edas.bin
 HASH 0f0e0623c435a75302231c2e8565e372e8fec6e5661648f49ab015c55ce1ca7b build/newasm.bin
 HASH 32c169759aa5388f6eb579f0f8d24ee6ae6ded09740cb5bf87f1c35e24e97f0e build/sced.bin
-HASH 48bda2a301c076108d67ce6a56d6c332dd1e37d4474ceb009d01629b90698fad build/del.bin
-HASH 8c5de1be5debe3c1e9725f8cd40ec3559f4e7379220ea9e7c75966e216172dd5 build/rebuild.bin
+HASH 23597bb8f73aa983b108df01c3fa7903e2ffe54e83200cb5c1b5637c4800edac build/del.bin
+HASH a90f857be8ec94eb19942d2aac8065bb0b1597ed3ec7db25c597310785bd62f2 build/rebuild.bin
 HASH bd1b915a807d344da921776145fe56e02278125cd8be0ccbd0bd130436d93944 tools/stub-template.bin
 
 # --- Component size caps (bytes, must be <=). Shell = FD system
@@ -89,7 +89,7 @@ SIZE build/more.bin 2048
 SIZE build/less.bin 2048
 SIZE build/tvi.bin 10240
 SIZE build/dir.bin 10240
-SIZE build/tshell.bin 2064
+SIZE build/tshell.bin 2560
 SIZE build/date.bin 10240
 SIZE build/time.bin 10240
 SIZE build/cal.bin 10240
@@ -99,6 +99,7 @@ SIZE build/rcs.bin 10240
 SIZE build/fs2mod.bin 3968
 SIZE build/fs2utl.bin 3968
 SIZE build/fsutil.bin 10240
+SIZE build/pathrun.bin 2048
 SIZE build/fsmven.bin 1632
 SIZE build/fsmven-test.bin 1632
 SIZE build/fsmtst.bin 3968
@@ -124,16 +125,16 @@ HASH 4d012fa083c101130a45fa6240956ffa0919c928dae53e47d397e29c23339c6b build/gram
 HASH 3a480c60e09b9a5cfdf6895a9967cf5b569985772eecb79fceaa51822f2c047e build/capsum.bin
 HASH 0bfe17e1f3a18a54ee1477c4b04aa749474818f9677e569f373690aaf4ce27de build/capdet.bin
 HASH f9f07500b97becaad82ba2beb2de338ccf0abfb76bd85f4c600afb861f3bf2d3 build/tar.bin
-HASH 29c6cd8b9096625c737a3c8b6290caec0c8296e4cada3c8e8aa47fe07e573b18 build/copy.bin
-HASH 696ba9caa14cda16714bd5c5fcba2a9d3a46dfeebd09a7568841dbcf27c3a44c build/ren.bin
+HASH 053b2cddcc36a48984afbd10d249a8801b45e9d6e8549856d334c9e910d44b44 build/copy.bin
+HASH 47cd2942f2e259ace1c5ee6014bef6a16a38d5ae38964a57df6e1591fb96bbac build/ren.bin
 HASH 371f3c3ee2f895ed766da82967ba37fce28c2acc1795b0274e51490fb912e490 build/newfile.bin
 HASH 34d421a58c993716eadb0d9a2bcf031db44086af740d0c4fbfccd8e3f179f7fc build/toslink.bin
 HASH 000cb053e100e8eb6c56d7b664dc4d06cb188aeaedf55765321f8bcfaffd58f7 build/cat.bin
 HASH e6921a8725e6410e7b9b6c8a270bddba21247b066168866b04d9cc352fba7401 build/more.bin
 HASH 62065fb9bf78a3f50745e437b3935256c744b5683062d06a2d3a823c13307b7f build/less.bin
 HASH ab604793e564232a9db23bd7c3a6bce0e90567b68e398fb71963646e2cc8c3a4 build/tvi.bin
-HASH 336777fb7a723181b11b4d1119fc3f14ee99b1a0422d4d601ff3d68ed5c7e3e1 build/dir.bin
-HASH b39432a24b5815074cef5243d5c9a0beb8bce199b4d95695815e721163343c7f build/tshell.bin
+HASH db2b2ba8ff64a237b7260439ccebb14b87a729a1b4136efa4d353156cb71265b build/dir.bin
+HASH 46137f414935dc7b2f2302c5f06cc0bb892879a6789c49cd60b92df0b4963f87 build/tshell.bin
 HASH 594b384fb027596fce2bc3221f7cc3fa044875fe89a77103e9fd7ea09558ad75 build/date.bin
 HASH a92d059ed64acfeb6dc78a8bfe69f1a2eebe24787a19a8e324fa5dfdc026c370 build/time.bin
 HASH f947edd732ae93b4ddbac7c14f6ac3b436288ac334cb2c79b8509120fbbe2b4d build/cal.bin
@@ -144,14 +145,15 @@ HASH 24293195e77af66cdb742f9008c1738237b8876d6fe03c823d4f92e3d50a990e build/stdi
 HASH 06a345d75730d6c7f734271987623e3ecf2f0460315c2fa2bc5d9690356f17a3 build/dbgovl.bin
 HASH 323b53dd5e319b68810caa7ca9d441780bfffdac75a8288898c3c08ecf54e9a2 build/ime.bin
 HASH 51f2fee6a6fd8b0f39f0fa6556c7a110b669472e6e20caf9aecb82c6bd8c233c build/imetest.bin
-HASH 913d37e259b12d4afec576cadff9a6ae7310cf61dd92bcb42a20a8978b83b13c build/systst.bin
+HASH 9132419a710eb7bdea5cf8ae03e6cd1a5890e076c62292e4ef8885fae65bc59b build/systst.bin
 HASH 33494923bb7493f429fdcabab598fceb1ce168ceb60663af61d2a210da4eca1d build/gwdrv.bin
 HASH c3fd4201c59aa0731501823d80d72199fce13cc985b5def8c214dfb7422056d7 build/gwtst.bin
 HASH 981e733f9976ba2b2f4409f36ebdc4b9d1a5330a01ad2746e01b077818171dc5 build/fs2mod.bin
 HASH 54341fe9946f005b95a22dbc03f32f791b726b5e2f853c6e6631398edbf02089 build/fs2utl.bin
-HASH 1630ab72e3a03b1e24bfa0b470f4b8d8436232d6b8ec9cb152c2c1c924dd6e98 build/fsutil.bin
+HASH b820f671829c0030092c92a24518fa2e993aa61f00b098de804e5bf334102167 build/fsutil.bin
 HASH 144beb6dc74b94d44f76b5beeb929488be183afcafb3df37b62181f59bc50926 build/fs2tst.bin
 HASH ca5d8cedc7d9910444280726179d8d326376bcc543eb0c83dd65d55e9863ec0a build/fsmven.bin
 HASH 503b1cf718e69686940edc17637ae965a2e711344c26ebfa0543eb0be0ea97df build/fsmven-test.bin
 HASH bcf1e91f9d841dfa30004a5a4547752bd54a4a8bcfa27ef8f9e9fa08d6953455 build/fsmtst.bin
 HASH 97bf8c2a12ab25e579f43e0cd65ba08682a6369b3a0bb0c2e94c0a98d9766bd2 build/fsmprf.bin
+HASH f7bf5139c5b440a136488ea5c4b2613e48e7961cd52aec594cdabf394b121f55 build/pathrun.bin

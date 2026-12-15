@@ -1,0 +1,14 @@
+; pathrunboot.z80 - PATHRUN relocator stub (spec
+; 3.7.4).  The file loads at 0x4000 (over the front /
+; over the caller's program area); the body is
+; assembled for the 0x9000 seat so it can load the
+; found program over 0x4000 without destroying
+; itself.  Body size is patched by build.sh through
+; the PATHRUN_SIZE equate (the tshellboot pattern).
+        org     04000h
+        ld      hl, 04010h
+        ld      de, 09000h
+        ld      bc, PATHRUN_SIZE
+        ldir
+        jp      09000h
+        ds      04010h - $

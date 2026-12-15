@@ -228,9 +228,9 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 - TOSD ディスク（FD／RAMDISK）のファイル一覧を表示します。外来形式専用の FDIR に対するネイティブ側の対です。引数形式 `g 4000 [-v] [0|1] [パターン]` でドライブと名前パターン（`*`／`?`）を指定でき、引数なしは対話形式（バナー＋`DRIVE?`）です。引数形式ではバナーを出さず一覧だけを表示します（`-v` でバナー表示、`-V` はバナーのみ）。末尾にファイル数と FS1 の空きブロック数を表示します。ディスクへは書き込みません。FS1 ver.1 では `BIN/`・`BIN/*.TXT` の目次付きパターン、名前 16 文字、サイズ 10 進 32 ビットに対応します。
 - 詳細：[programs/dir.md](programs/dir.md)
 
-### FSUTIL：FS1 ver.1 ディレクトリ／リンク操作
+### FSUTIL：FS1 ver.1 ディレクトリ／リンク／PATH 操作
 
-- `r fsutil` → `g 4000 [-v] [0|1] mkdir|rmdir PATH`／`g 4000 [-v] [0|1] link OLD NEW`。FS1 ver.1 のディレクトリ作成・空目次削除・ハードリンク作成を担います。パスは `FD0:/BIN/FOO` 形式（裸の名前はルート）。引数形式は成功時無言（`-v` で表示、`-V` はバナーのみ）、引数なしは対話形式です。cd／pwd は PATH／LIBPATH 項目で扱います。
+- `r fsutil` → `g 4000 [-v] [0|1] mkdir|rmdir|cd PATH`／`g 4000 [-v] [0|1] link OLD NEW`／`g 4000 [-v] [0|1] pwd|which NAME|lwhich NAME`／`g 4000 [-v] path|libpath [VALUE]`。FS1 ver.1 のディレクトリ作成・空目次削除・ハードリンク作成と、カレントディレクトリ／PATH／LIBPATH（interface-spec §3.7.4）の表示・設定・検索を担います。パスは `FD0:/BIN/FOO` 形式（裸の名前はカレントディレクトリ相対）。引数形式は成功時無言（表示系は本出力として常時表示。`-v` でバナー、`-V` はバナーのみ）、引数なしは対話形式です。
 - 詳細：[programs/fsutil.md](programs/fsutil.md)
 
 ### DATE／TIME／CAL：日時・カレンダー
@@ -439,7 +439,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 | WC | 行数・文字数・バイト数カウント | shell.d88 | [programs/wc.md](programs/wc.md) |
 | CAT／MORE／LESS | テキストファイル表示（流す／前進ページング／前後ページング） | shell.d88、uni.d88 | [programs/pager.md](programs/pager.md) |
 | TVI | 小さい vi 風スクリーンエディタ（単一バッファ、EMM 不要） | shell.d88、fd.d88 | [programs/tvi.md](programs/tvi.md) |
-| TSHELL | 小さいシェル（単純コマンドライン、EMM 不要） | shell.d88、fd.d88 | [programs/tshell.md](programs/tshell.md) |
+| TSHELL | 小さいシェル（単純コマンドライン、EMM 不要） | shell.d88、fd.d88、uni3.d88 | [programs/tshell.md](programs/tshell.md) |
 | RMM／BLINK／KEYMON | 常駐モジュール基盤、行入力カーソル点滅、サンプル | shell.d88 | [programs/rmm.md](programs/rmm.md) |
 | IME | ローマ字→半角カタカナ入力（ESCトグル） | shell.d88 | [programs/ime.md](programs/ime.md) |
 | GRAMON／GRAMOFF | グラフィック面の表示切替（GVRAM表示規約） | shell.d88、uni.d88 | [programs/gramon.md](programs/gramon.md) |
@@ -519,8 +519,8 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 
 ### TSHELL：小さいシェル
 
-- 素の X1 で動く単純コマンドラインだけの小さいシェルです。`r tshell` → `g 4000` で対話形式（`ts> `）、`g 4000 SCRIPT` でスクリプト実行（82規約、最大160バイト）、`-V` はバナーのみです。EMM・Scheme・付随ファイルは不要で、本体は常駐席 0xD600–0xDDFF へ自己再配置します。
-- 外部コマンド実行（引数・終了コード付き、無い場合は `NO EXEC NAME` で127）、`;`／`&&`／`||`、組み込み `echo`／`set`／`VAR=value`／`drv`／`exit`／`help`／`true`／`false`、環境変数4個と `$VAR`／`$?` 展開が使えます。制御文・引用符・リダイレクトはありません（TSCMSH の領分）。
+- 素の X1 で動く単純コマンドラインだけの小さいシェルです。`r tshell` → `g 4000` で対話形式（`ts> `）、`g 4000 SCRIPT` でスクリプト実行（82規約、最大160バイト）、`-V` はバナーのみです。EMM・Scheme は不要で、本体は常駐席 0xD600–0xDF7F へ自己再配置します（PATH 検索のフォールバックには PATHRUN ファイルが必要です）。
+- 外部コマンド実行（引数・終了コード付き、ルートで無ければ PATH→LIBPATH 検索、無い場合は `NO EXEC NAME` で127）、`;`／`&&`／`||`、組み込み `echo`／`set`／`VAR=value`／`drv`／`cd`／`pwd`／`exit`／`help`／`true`／`false`、環境変数4個と `$VAR`／`$?` 展開が使えます。`PATH`／`LIBPATH` はシステム共有状態です。制御文・引用符・リダイレクトはありません（TSCMSH の領分）。
 - 子が常駐席を上書きするプログラム（SCED／KSCED／MCED 等）からは戻れません。X1 のみです。
 - 詳細：[programs/tshell.md](programs/tshell.md)
 

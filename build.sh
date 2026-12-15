@@ -121,7 +121,7 @@
 #   ep56.d88          bootable shell disk with the two-layer remote
 #                     debugger kit (RSTUB, RHIO, RHFMT, RHDEMO,
 #                     RHDBG.TB, TBI, SCMCORE, KANJI, HELP, EP56TEST)
-#   uni.d88/uni2.d88  Tiny UNI DISK (roadmap 254, two-disk set
+#   uni.d88/uni2.d88/uni3.d88  Tiny UNI DISK (roadmap 254, three-disk set
 #                     since 2026-12-14): disk 1 has TSCMSH/TSCM/
 #                     SCED, the filter/pager family, the file/
 #                     media tools, MDV (+MISAKI8), EDAS,
@@ -259,17 +259,36 @@ PYEOF2
 # TSHELL (small shell, user request 2026-12-14): plain
 # command line only, no EMM. Two parts: relocator stub at
 # 0x4000 + body assembled at the resident seat 0xD600,
-# padded to the 2KB seat capacity, concatenated.
+# padded to the seat capacity (0xD600-0xDF7F), concatenated.
 "$PASMO" src/tshellboot.z80 build/tshellboot.bin
 "$PASMO" src/tshell.z80 build/tshell-body.bin build/tshell.lst
 python3 - <<'PYEOF3'
 body = open("build/tshell-body.bin", "rb").read()
-assert len(body) <= 0x800, f"tshell body too big: {len(body)}"
+assert len(body) <= 0x980, f"tshell body too big: {len(body)}"
 stub = open("build/tshellboot.bin", "rb").read()
 assert len(stub) == 16, f"tshell stub: {len(stub)}"
-open("build/tshell.bin", "wb").write(stub + body.ljust(0x800, b"\0"))
-print(f"tshell.bin: {16 + 0x800} bytes (body {len(body)}/2048) PASS")
+open("build/tshell.bin", "wb").write(stub + body.ljust(0x980, b"\0"))
+print(f"tshell.bin: {16 + 0x980} bytes (body {len(body)}/2432) PASS")
 PYEOF3
+# PATHRUN (spec 3.7.4): PATH/LIBPATH search loader.
+# Relocator stub at 0x4000 + body assembled at the
+# 0x9000 seat, concatenated (the TSHELL pattern).
+"$PASMO" src/pathrun.z80 build/pathrun-body.bin build/pathrun.lst
+python3 - <<'PYEOF4'
+import subprocess, os
+body = open("build/pathrun-body.bin", "rb").read()
+assert len(body) <= 0x800, f"pathrun body too big: {len(body)}"
+open("build/pathrunboot-gen.z80", "w").write(
+    "PATHRUN_SIZE equ %d\n" % len(body) +
+    open("src/pathrunboot.z80").read())
+subprocess.run([os.environ.get("PASMO", "pasmo"),
+                "build/pathrunboot-gen.z80",
+                "build/pathrunboot.bin"], check=True)
+stub = open("build/pathrunboot.bin", "rb").read()
+assert len(stub) == 16, f"pathrun stub: {len(stub)}"
+open("build/pathrun.bin", "wb").write(stub + body)
+print(f"pathrun.bin: {16 + len(body)} bytes (body {len(body)}/2048) PASS")
+PYEOF4
 # TAR (roadmap 85): ustar + LZRC; the binary must stay
 # below the DIRBUF/IDXBUF seats at 0x7800/0x7900.
 "$PASMO" src/tar.z80 build/tar.bin build/tar.lst
@@ -611,8 +630,8 @@ python3 - <<'PYEOF'
 import os
 for name in ("tscm", "tscmsh"):
     n = os.path.getsize("build/%s.bin" % name)
-    assert 0x4000 + n <= 0x9380, "%s overlaps cons arena: %d" % (name, n)
-    print("%s.bin: %d bytes (load 0x4000, cons arena 0x9380) PASS" % (name, n))
+    assert 0x4000 + n <= 0x9580, "%s overlaps cons arena: %d" % (name, n)
+    print("%s.bin: %d bytes (load 0x4000, cons arena 0x9580) PASS" % (name, n))
 PYEOF
 # YAHBI: the Hu-BASIC compatible interpreter (roadmap 57).
 # One source, two forms: the TOSD program (STANDALONE=0) and
@@ -694,6 +713,7 @@ tools/putfiles build/shell.d88 --fs1 \
     build/toslink.bin TOSLINK 0x4000 \
     build/dir.bin DIR 0x4000 \
     build/fsutil.bin FSUTIL 0x4000 \
+    build/pathrun.bin PATHRUN 0x4000 \
     build/date.bin DATE 0x4000 \
     build/time.bin TIME 0x4000 \
     build/cal.bin CAL 0x4000 \
@@ -727,6 +747,7 @@ tools/putfiles build/fd.d88 --fs1 \
     build/toslink.bin TOSLINK 0x4000 \
     build/dir.bin DIR 0x4000 \
     build/fsutil.bin FSUTIL 0x4000 \
+    build/pathrun.bin PATHRUN 0x4000 \
     build/date.bin DATE 0x4000 \
     build/time.bin TIME 0x4000 \
     build/cal.bin CAL 0x4000 \
@@ -983,12 +1004,7 @@ tools/putfiles build/uni.d88 --fs1 \
     build/gramon.bin GRAMON 0x4000 \
     build/gramoff.bin GRAMOFF 0x4000 \
     build/capsum.bin CAPSUM 0x4000 \
-    build/capdet.bin CAPDET 0x4000 \
-    build/date.bin DATE 0x4000 \
-    build/time.bin TIME 0x4000 \
-    build/cal.bin CAL 0x4000 \
-    build/help.bin HELP 0x4000 \
-    build/kanji.bin KANJI 0x4000
+    build/capdet.bin CAPDET 0x4000
 tools/mkd88 build/bootstub.bin build/uni2.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/uni2.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
@@ -1040,9 +1056,49 @@ tools/putfiles build/uni2.d88 --fs1 \
     build/cpmwrap.bin CPMWRAP 0x4000 \
     build/cpmgst.bin CPMGST 0x0100 \
     src/cpmld.scm CPMLD.SCM 0 \
-    build/prt.bin PRT 0x4000 \
+    build/prt.bin PRT 0x4000
+# Disk 3 (uni3.d88, 2026-12-15 user decision: three
+# disks are fine): the PATH/LIBPATH consumer growth
+# (front fallback, TSCM primitives) overflowed disk 1
+# again, so DATE/TIME/CAL/HELP/KANJI moved here from
+# disk 1 and RMM/STDIOTST from disk 2; the room also
+# takes the FS1 ver.1 set (FSMVEN/FS2MOD/FS2UTL/
+# FSUTIL/PATHRUN) and TSHELL/DIFF/PATCH/RCS/TOSLINK,
+# which never fit the two-disk set.  Boots standalone.
+tools/mkd88 build/bootstub.bin build/uni3.d88 0x2000 0x2000 full tp=1c
+tools/putfiles build/uni3.d88 --fs1 \
+    build/tapeos-x1.tosr TOSBODY 0x2000 \
+    build/shell-front.bin SHELL 0x4000 \
+    build/epool.bin EPOOL 0xd000 \
+    build/gtledit-x1.bin GTLEDIT 0xe180 \
+    build/dbgovl.bin DBGOVL 0xefa0 \
+    build/fsmven.bin FSMVEN 0xefa0 \
+    build/fs2mod.bin FS2MOD 0xd000 \
+    build/fs2utl.bin FS2UTL 0xd000 \
+    build/fs2tst.bin FS2TST 0x4000 \
+    build/fsutil.bin FSUTIL 0x4000 \
+    build/pathrun.bin PATHRUN 0x4000 \
+    build/tshell.bin TSHELL 0x4000 \
+    build/tvi.bin TVI 0x4000 \
+    build/date.bin DATE 0x4000 \
+    build/time.bin TIME 0x4000 \
+    build/cal.bin CAL 0x4000 \
+    build/help.bin HELP 0x4000 \
+    build/kanji.bin KANJI 0x4000 \
+    build/keymon.bin KEYMON 0x4000 \
+    build/blink.bin BLINK 0x4000 \
+    build/systst.bin SYSTST 0x4000 \
     build/rmm.bin RMM 0x4000 \
-    build/stdiotst.bin STDIOTST 0x4000
+    build/stdiotst.bin STDIOTST 0x4000 \
+    build/diff.bin DIFF 0x4000 \
+    build/patch.bin PATCH 0x4000 \
+    build/rcs.bin RCS 0x4000 \
+    build/toslink.bin TOSLINK 0x4000 \
+    build/gwdrv.bin GWDRV 0x9000 \
+    build/gwtst.bin GWTST 0x4000 \
+    build/dir.bin DIR 0x4000 \
+    build/tscmsh.bin TSCMSH 0x4000 \
+    src/shbody.scm SHBODY.SCM 0
 # FS1 (roadmap 68): the tape image carries a shell body
 # assembled at 0x1C00 (the two-stage boot's base), so a
 # program loaded at 0x4000 cannot overwrite its tail.

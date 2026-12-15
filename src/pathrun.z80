@@ -1,0 +1,401 @@
+; pathrun.z80 - PATHRUN: PATH/LIBPATH search loader
+; (spec 3.7.4).  Body assembled for the 0x9000 seat;
+; the file head (pathrunboot.z80) copies it there
+; from the 0x4000 load address, so the found program
+; can load over 0x4000 (and over the front) while
+; this loader survives at 0x9000.  A found program
+; whose load range overlaps the seat is refused.
+;
+;   G 4000 [-v] NAME [DESTHEX]   search PATH, then
+;     LIBPATH; load to the recorded address (or
+;     DESTHEX).  Exit code 0 / 127 not found / 1 error.
+;     Silent on success unless -v (prints the found
+;     candidate path).  This is the TMSH `r` fallback
+;     and the manual form for module loading.
+;   G 4000 -x NAME [ARGS...]     search and execute
+;     (ARGS become the child's argv; exit code in
+;     ARGBUF+63).  This is the TSHELL exec fallback:
+;     the ver.1 search loads FS2MOD into the 0xD000
+;     module seat, which overlaps TSHELL's resident
+;     seat 0xD600-0xDF7F, so -x saves the TSHELL
+;     state tail (0xDD60-0xDF5F) at 0x9800 before the
+;     search and, when the child returns, reloads the
+;     TSHELL body from disk and restores the state
+;     before returning to the caller.  A child whose
+;     load range overlaps 0x9800-0x99FF is refused.
+; Current drive for the search is the shared cur_drv
+; cell.  Argument form only (82 convention); no
+; arguments prints usage and exits 1.
+IOCS_BASE       equ     0e400h
+DIRBUF          equ     06800h
+C_CONOUT        equ     IOCS_BASE + 3 * 2
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+C_CRLF          equ     IOCS_BASE + 3 * 4
+C_DREAD         equ     IOCS_BASE + 3 * 15
+C_RREAD         equ     IOCS_BASE + 3 * 24
+C_MINFO         equ     IOCS_BASE + 3 * 31
+CUR_DRV         equ     0e904h
+
+        org     09000h
+        jp      pr_main
+
+        include "src/pathlib.inc"
+        include "src/arglib.inc"
+
+pr_main:
+        xor     a
+        ld      (pr_verb), a
+        ld      (pr_exec), a
+        ld      (pr_dest), a
+        ld      (pr_dest + 1), a
+        call    get_argc
+        ld      a, l
+        or      a
+        jp      z, pr_usage
+        ld      (pr_argc), a
+        xor     a
+        ld      (pr_idx), a
+pr_opts:
+        ld      a, (pr_idx)
+        ld      hl, pr_argc
+        cp      (hl)
+        jp      nc, pr_usage
+        call    arg_nth                 ; hl = argv[idx]
+        ld      a, (hl)
+        cp      '-'
+        jr      nz, pr_name
+        inc     hl
+        ld      a, (hl)
+        cp      'v'
+        jr      z, pr_opt_v
+        cp      'x'
+        jr      z, pr_opt_x
+        jp      pr_usage
+pr_opt_v:
+        ld      a, 1
+        ld      (pr_verb), a
+        jr      pr_opt_next
+pr_opt_x:
+        ld      a, 1
+        ld      (pr_exec), a
+pr_opt_next:
+        ld      a, (pr_idx)
+        inc     a
+        ld      (pr_idx), a
+        jr      pr_opts
+pr_name:
+        ld      (pr_name_ptr), hl
+        ld      a, (pr_idx)
+        inc     a
+        ld      (pr_idx), a
+        ; optional DESTHEX in load mode
+        ld      a, (pr_exec)
+        or      a
+        jr      nz, pr_search
+        ld      a, (pr_idx)
+        ld      hl, pr_argc
+        cp      (hl)
+        jr      nc, pr_search
+        call    arg_nth
+        call    pr_parse_hex            ; de = value
+        jp      c, pr_usage
+        ld      (pr_dest), de
+pr_search:
+        ld      a, (pr_exec)
+        or      a
+        jr      z, pr_search_go
+        ld      hl, 0dd60h              ; save TSHELL state
+        ld      de, 09800h
+        ld      bc, 512
+        ldir
+        xor     a                       ; TSHELL's seat load
+        ld      (0d000h), a             ; overwrote the FS2MOD
+                                        ; tail: force reload
+pr_search_go:
+        ld      hl, (pr_name_ptr)
+        xor     a                       ; PATH first
+        ld      a, (CUR_DRV)
+        ld      b, a
+        xor     a
+        call    pl_search
+        jr      nc, pr_found
+        ld      hl, (pr_name_ptr)
+        ld      a, (CUR_DRV)
+        ld      b, a
+        ld      a, 1                    ; then LIBPATH
+        call    pl_search
+        jr      nc, pr_found
+        ; root fallback: system commands live in the
+        ; drive roots even when PATH names only BIN/LIB
+        ld      hl, pr_fdroot
+        ld      de, pr_rootbuf
+        call    pr_copy_z
+        ld      hl, (pr_name_ptr)
+        call    pr_copy_z
+        ld      hl, pr_rootbuf
+        xor     a
+        ld      b, a
+        call    pl_search
+        jr      nc, pr_found
+        ld      hl, pr_rdroot
+        ld      de, pr_rootbuf
+        call    pr_copy_z
+        ld      hl, (pr_name_ptr)
+        call    pr_copy_z
+        ld      hl, pr_rootbuf
+        ld      a, 1
+        ld      b, a
+        xor     a
+        call    pl_search
+        jp      c, pr_notfound
+pr_found:
+        ld      a, (pr_verb)
+        or      a
+        jr      z, pr_load
+        ld      hl, pl_f_path
+        call    C_PRTMSG
+        call    C_CRLF
+pr_load:
+        ; pre-check: load range must not overlap the
+        ; 0x9000-0x97FF seat this loader runs from
+        ld      hl, (pr_dest)
+        ld      a, h
+        or      l
+        jr      nz, pr_dest_have
+        ld      hl, (pl_f_load)
+pr_dest_have:
+        ld      (pr_home), hl
+        ld      de, 09800h
+        or      a
+        sbc     hl, de
+        jr      nc, pr_do_load          ; dest >= seat end
+        ld      hl, (pr_home)
+        ld      de, (pl_f_size)
+        add     hl, de
+        jr      c, pr_do_load           ; wrapped past FFFF
+        ld      de, 09000h
+        or      a
+        sbc     hl, de
+        jp      nc, pr_error            ; overlaps seat
+        ld      a, (pr_exec)
+        or      a
+        jp      z, pr_do_load
+        ld      hl, (pr_home)           ; state save area
+        ld      de, 09a00h
+        or      a
+        sbc     hl, de
+        jr      nc, pr_do_load
+        ld      hl, (pr_home)
+        ld      de, (pl_f_size)
+        add     hl, de
+        jr      c, pr_do_load
+        ld      de, 09800h
+        or      a
+        sbc     hl, de
+        jp      nc, pr_error            ; overlaps save area
+pr_do_load:
+        ld      hl, (pr_dest)
+        ld      bc, 0ffffh
+        call    pl_load                 ; hl=size de=dest
+        jp      c, pr_error
+        ld      (pr_home), de
+pr_loaded:
+        ld      a, (pr_exec)
+        or      a
+        jr      z, pr_ok
+        ; exec: child argv = argv[idx..] (name dropped).
+        ; Switch to a stack below the state save area:
+        ; the caller's stack top (0xE000) pushes down
+        ; into the TSHELL seat the module load destroys.
+        call    pr_shift_argv
+        ld      (pr_savesp), sp
+        ld      sp, 09c00h
+        ld      hl, pr_restore
+        push    hl                      ; child RET -> here
+        ld      hl, (pr_home)
+        jp      (hl)
+; pr_restore: reload the TSHELL body (the FS2MOD
+; module seat overwrote it) and restore its state
+; tail, then return to PATHRUN's caller.
+pr_restore:
+        ld      sp, (pr_savesp)         ; back to caller stack
+pr_restore_body:
+        ld      hl, pr_tsname_fd
+        xor     a
+        ld      b, a
+        call    pl_search
+        jr      nc, pr_restore_load
+        ld      hl, pr_tsname_rd
+        ld      a, 1
+        ld      b, a
+        xor     a
+        call    pl_search
+        jr      c, pr_restore_state
+pr_restore_load:
+        ld      hl, 04000h
+        ld      bc, 04000h
+        call    pl_load
+        jr      c, pr_restore_state
+        ld      hl, 04010h              ; body after stub
+        ld      de, 0d600h
+        ld      bc, 2432
+        ldir
+pr_restore_state:
+        ld      hl, 09800h
+        ld      de, 0dd60h
+        ld      bc, 512
+        ldir
+        ret
+pr_tsname_fd:   db      "FD0:/TSHELL", 0
+pr_tsname_rd:   db      "RD0:/TSHELL", 0
+pr_ok:
+        xor     a
+        jp      pr_exit
+pr_notfound:
+        ld      hl, msg_notfound
+        call    C_PRTMSG
+        call    C_CRLF
+        ld      a, 127
+        jp      pr_exit
+pr_error:
+        ld      hl, msg_error
+        call    C_PRTMSG
+        call    C_CRLF
+        ld      a, 1
+        jp      pr_exit
+pr_usage:
+        ld      hl, msg_usage
+        call    C_PRTMSG
+        ld      a, 1
+pr_exit:
+        ld      (pr_code), a
+        call    C_ARGADR                ; hl = ARGBUF
+        ld      de, 63
+        add     hl, de
+        ld      a, (pr_code)
+        ld      (hl), a
+        ld      a, (pr_exec)            ; search may have
+        or      a                       ; loaded FS2MOD over
+        ret     z                       ; the TSHELL seat
+        jp      pr_restore_body
+; pr_copy_z: hl = src, de = dst -> de at the NUL
+pr_copy_z:
+        ld      a, (hl)
+        ld      (de), a
+        or      a
+        ret     z
+        inc     hl
+        inc     de
+        jr      pr_copy_z
+pr_fdroot:      db      "FD0:/", 0
+pr_rdroot:      db      "RD0:/", 0
+pr_rootbuf      equ     09a00h   ; scratch below stack
+
+; pr_shift_argv: drop argv[0..idx-1] (options + name)
+; so the child's argv starts at the first real
+; argument; clear the exit-code cell.
+pr_shift_argv:
+        call    get_argv                ; hl = argv table
+        ld      (pr_tab), hl
+        ld      a, (pr_argc)
+        ld      b, a
+        ld      a, (pr_idx)
+        ld      c, a
+        ld      a, b
+        sub     c
+        jr      nc, pr_sh_count
+        xor     a
+pr_sh_count:
+        ld      (pr_newargc), a
+        ; move pointers down by idx entries
+        ld      a, (pr_idx)
+        or      a
+        jr      z, pr_sh_done
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, (pr_tab)
+        add     hl, de                  ; src
+        ld      de, (pr_tab)            ; dst
+        ld      a, (pr_newargc)
+        or      a
+        jr      z, pr_sh_done           ; ldir bc=0 = 64KB!
+        add     a, a
+        ld      c, a
+        ld      b, 0
+        ldir
+pr_sh_done:
+        call    C_ARGADR                ; hl = ARGBUF
+        ld      a, (pr_newargc)
+        ld      (hl), a
+        ld      de, 63
+        add     hl, de
+        xor     a
+        ld      (hl), a
+        ret
+
+; pr_parse_hex: hl = text -> de = value, carry = bad.
+pr_parse_hex:
+        ld      de, 0
+        ld      b, 0
+pr_ph_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, pr_ph_done
+        cp      '0'
+        jr      c, pr_ph_bad
+        cp      '9' + 1
+        jr      c, pr_ph_num
+        call    pl_upcase
+        cp      'A'
+        jr      c, pr_ph_bad
+        cp      'F' + 1
+        jr      nc, pr_ph_bad
+        sub     'A' - 10
+        jr      pr_ph_acc
+pr_ph_num:
+        sub     '0'
+pr_ph_acc:
+        push    hl
+        ex      de, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ex      de, hl
+        pop     hl
+        inc     hl
+        inc     b
+        jr      pr_ph_lp
+pr_ph_done:
+        ld      a, b
+        or      a
+        jr      z, pr_ph_bad
+        or      a
+        ret
+pr_ph_bad:
+        scf
+        ret
+
+msg_usage:      db      "G 4000 [-v] NAME [DESTHEX]", 13, 10
+                db      "G 4000 -x NAME [ARGS...]", 13, 10, 0
+msg_notfound:   db      "NO EXEC NAME", 0
+msg_error:      db      "LOAD ERROR", 0
+pr_verb:        db      0
+pr_exec:        db      0
+pr_idx:         db      0
+pr_argc:        db      0
+pr_newargc:     db      0
+pr_code:        db      0
+pr_name_ptr:    dw      0
+pr_dest:        dw      0
+pr_home:        dw      0
+pr_tab:         dw      0
+pr_savesp:      dw      0
+pr_end:
+        IF      pr_end > 09800h
+        .error  "pathrun body exceeds seat"
+        ENDIF

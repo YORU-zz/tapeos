@@ -3,9 +3,9 @@
 ; Lists the current drive directory three columns to a
 ; page, 54 entries a page.  FS1 ver.0 (up to 127 entries,
 ; 10-character names) and FS1 ver.1 root (16-character
-; names; subdirectory entries are not listed, and Enter
-; cannot run a ver.1 file yet -- exec-program still reads
-; the ver.0 directory, so it reports "not run").
+; names; subdirectory entries are not listed.  Enter
+; runs a ver.1 root file through exec-program's ver.1
+; path resolution, spec 3.7.4).
 ;   h l j k   move the cursor (left right down up)
 ;   n p       next / previous page
 ;   Enter     run the selected program (loadpage > 0),

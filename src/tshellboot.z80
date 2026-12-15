@@ -9,7 +9,7 @@
         org     04000h
         ld      hl, 04010h              ; body follows stub
         ld      de, 0d600h
-        ld      bc, 00800h
+        ld      bc, 00980h
         ldir
         jp      0d600h
         ds      04010h - $

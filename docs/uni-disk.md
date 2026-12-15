@@ -1,20 +1,22 @@
-# Tiny UNI DISK（images/uni.d88＋images/uni2.d88、2枚組）
+# Tiny UNI DISK（images/uni.d88＋images/uni2.d88＋images/uni3.d88、3枚組）
 
 ロードマップ254。よく使うプログラム一式を FS1 ディスクに
-まとめた「全部入り」イメージです。2026-12-14 から2枚組に
-なりました。X1 無印互換の 2D ディスク（320KB）が容量の
-天井のため、1枚では入りきらなかった分を2枚目へ移し、
-以前は容量不足で外していたものも含めて収録しています。
-`./build.sh` で `build/uni.d88` と `build/uni2.d88` として
-生成され、同梱版が `images/uni.d88` と `images/uni2.d88`
-です。
+まとめた「全部入り」イメージです。2026-12-14 から2枚組、
+2026-12-15 から3枚組になりました（ユーザー決定「3枚組でも
+いい」）。X1 無印互換の 2D ディスク（320KB）が容量の
+天井のため、入りきらない分を次の盤へ移し、以前は容量不足で
+外していたものも含めて収録しています。3枚目は空きが大きく、
+サンプルを読み込んで変更して保存する作業盤としても使えます。
+`./build.sh` で `build/uni.d88`、`build/uni2.d88`、
+`build/uni3.d88` として生成され、同梱版が `images/` 配下の
+同名ファイルです。
 
-どちらも単体で起動でき、通常のシェルが立ち上がります。
+どれも単体で起動でき、通常のシェルが立ち上がります。
 各プログラムは `r 名前` / `g 4000` で起動します
 （TSCMSH は `r tscmsh` / `g 4000`、MDV は `r mdv` /
 `g 4000` で INDEX.MD が開きます）。
 
-## 1枚目 uni.d88（58ファイル、空き5ブロック）
+## 1枚目 uni.d88（53ファイル、空き13ブロック）
 
 日常使いの1枚です。
 
@@ -26,13 +28,13 @@
 | フィルター系 | AWK / SED / GREP / WC / CAT / MORE / LESS（＋サンプル SUM.AWK / RE.AWK / DATA.CSV / FRUIT.TXT / FIX.SED / VEG.TXT / KANJI.TXT / PAGE.TXT） |
 | ファイル・メディア系 | DEL / REBUILD / FDIR / FCOPY / FNEW / MKTOSD / MKTAPE / COPY / REN / NEWFILE |
 | 開発系 | EDAS＋EDIS、NEWASM、DISASM |
-| その他 | IME、GRAMON、GRAMOFF、CAPSUM、CAPDET、DATE、TIME、CAL、HELP、KANJI（SYSTST／BLINK は容量のため外しました。`images/shell.d88` には収録しています） |
+| その他 | IME、GRAMON、GRAMOFF、CAPSUM、CAPDET（DATE／TIME／CAL／HELP／KANJI は3枚目へ移しました） |
 
 MDV のチェーン先エディタ設定 `MDV.CFG` は1枚目には
 収録していないため、`e` キーでは素の SCED が開きます
 （KSCED は2枚目にあります）。
 
-## 2枚目 uni2.d88（52ファイル、空き1ブロック）
+## 2枚目 uni2.d88（50ファイル、空き5ブロック）
 
 言語・表計算・日本語編集・互換ラッパーの1枚です。
 
@@ -44,7 +46,20 @@ MDV のチェーン先エディタ設定 `MDV.CFG` は1枚目には
 | 表計算 | CALC＋CALCCFG＋EXCALC / EXCSFX / EXCLAY（＋SAMPLE / SAMPLE.CSV） |
 | エディタ | MCED、KSCED＋KJOVL＋KJDICT（＋MDV.CFG） |
 | 互換ラッパー | SOSCRN / SOSFIL / SOSWRAP / SOSTST / SOSGST / SOSLD.SCM（S-OS）、CPMWRAP / CPMGST / CPMLD.SCM（CP/M） |
-| その他 | TAR、RDBG、PRT、RMM、STDIOTST |
+| その他 | TAR、RDBG、PRT（RMM／STDIOTST は3枚目へ移しました） |
+
+## 3枚目 uni3.d88（32ファイル、空き752ブロック）
+
+FS1 ver.1 と PATH／LIBPATH（interface-spec §3.7.4）の
+実務盤です。空きが大きいので、サンプルや自作プログラムを
+置いて変更・保存する作業盤としても使えます。
+
+| 分類 | ファイル |
+|---|---|
+| 起動系 | TOSBODY、SHELL、EPOOL、GTLEDIT、DBGOVL |
+| FS1 ver.1 | FSMVEN、FS2MOD、FS2UTL、FS2TST、FSUTIL（cd／pwd／path／libpath／which 含む）、PATHRUN、DIR |
+| シェル | TSCMSH＋SHBODY.SCM、TSHELL、TVI |
+| その他 | DATE、TIME、CAL、HELP、KANJI、KEYMON、BLINK、SYSTST、RMM、STDIOTST、DIFF、PATCH、RCS、TOSLINK、GWDRV、GWTST |
 
 ## ディスクの入れ替え方
 
@@ -69,7 +84,15 @@ MDV のチェーン先エディタ設定 `MDV.CFG` は1枚目には
 
 FS1 ディスクのデータ領域は1枚あたり 1232 ブロック
 （1ブロック=256バイト、約315KB）です。現在は1枚目が
-空き5ブロック、2枚目が空き1ブロックです。ロードマップ
+空き13ブロック、2枚目が空き5ブロック、3枚目が空き
+752ブロックです。PATH／LIBPATH 対応（前面の PATHRUN
+フォールバック、TSCM プリミティブ）で1枚目が再び溢れた
+ため、2026-12-15 のユーザー決定で3枚組化し、DATE／
+TIME／CAL／HELP／KANJI を1枚目から、RMM／STDIOTST を
+2枚目から3枚目へ移しました。あわせて FS1 ver.1 一式
+（FSMVEN／FS2MOD／FS2UTL／FSUTIL／PATHRUN）と TSHELL／
+DIFF／PATCH／RCS／TOSLINK／GWDRV 等、2枚組に入らなかった
+ものも3枚目に収録しています。ロードマップ
 179（2HD メディア切替）でシェル核が1ブロック分大きくなり
 1枚目が溢れたため、CAPDET を2枚目へ移しました（CAPSUM と
 CAPDET は互いに独立したドライバです）。ファイル操作系の無言化（-v オプション
@@ -77,7 +100,7 @@ CAPDET は互いに独立したドライバです）。ファイル操作系の�
 KANJI・KEYMON は1枚目から2枚目へ移しました。さらに
 SCMCORE のオート GC 化（ロードマップ151、+759バイト）で
 2枚目が1ブロック溢れたため、RMM（6ブロック）と
-SYSTST（7ブロック）を入れ替えて収めています。Scheme フロントエンド（ロードマップ159）でオーバーレイが増えたため、KEYMON は2枚目から外しました（`images/shell.d88` には収録しています）。CALC モジュール自動読み込み（CALCCFG が3ブロック増）で2枚目が溢れたため、PRT のサンプル PRTSMP.TXT／PRTSMP.BMP（3ブロック）は2枚目から外しました（`images/prt.d88` には収録しています）。外字フォント読み込みで KJOVL が2ブロック増えて2枚目が再び溢れたため、CAPDET は1枚目へ戻しました（EDAS 統合で1枚目に空きが戻っていたためで、CAPSUM と再び同居します）。TSCM のストリーム原始手続き追加で TSCM が両盤とも4ブロック増えて2枚目が溢れたため、HELP・KANJI（8ブロック）は1枚目へ移しました。FS1 ver.1 消費者追随（標準シェル F の ENUM 一覧、TSCM `(dir-list)`、COPY／REN／DEL／REBUILD の ver.1 対応）で前面・TSCM・各コマンドが増えて1枚目が8ブロック溢れ、2枚目も空きが無かったため、実証・デモの SYSTST／BLINK（12ブロック）を1枚目から外しました（`images/shell.d88` には収録）。FSMVEN／FS2MOD／FS2UTL／FSUTIL は容量不足で UNI 2枚組には未収録です（shell.d88／fd.d88 に収録）。
+SYSTST（7ブロック）を入れ替えて収めています。Scheme フロントエンド（ロードマップ159）でオーバーレイが増えたため、KEYMON は2枚目から外しました（`images/shell.d88` には収録しています）。CALC モジュール自動読み込み（CALCCFG が3ブロック増）で2枚目が溢れたため、PRT のサンプル PRTSMP.TXT／PRTSMP.BMP（3ブロック）は2枚目から外しました（`images/prt.d88` には収録しています）。外字フォント読み込みで KJOVL が2ブロック増えて2枚目が再び溢れたため、CAPDET は1枚目へ戻しました（EDAS 統合で1枚目に空きが戻っていたためで、CAPSUM と再び同居します）。TSCM のストリーム原始手続き追加で TSCM が両盤とも4ブロック増えて2枚目が溢れたため、HELP・KANJI（8ブロック）は1枚目へ移しました。FS1 ver.1 消費者追随（標準シェル F の ENUM 一覧、TSCM `(dir-list)`、COPY／REN／DEL／REBUILD の ver.1 対応）で前面・TSCM・各コマンドが増えて1枚目が8ブロック溢れ、2枚目も空きが無かったため、実証・デモの SYSTST／BLINK（12ブロック）を1枚目から外しました（`images/shell.d88` には収録）。FSMVEN／FS2MOD／FS2UTL／FSUTIL は3枚目に収録しています。
 
 以前の1枚版で容量不足のため外していた CALC 一式、
 TBC／TBI、MCED、SCALC、YAHBI、RDBG、PRT、

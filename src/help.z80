@@ -262,7 +262,7 @@ msg_help_full:
         db      "A A L [NAME]: APPEND TO TAPE", 13, 10
         db      "F: LIST FILES (SPACE/ENTER/q PAGE)", 13, 10
         db      "W NAME A L: SAVE TO DRIVE", 13, 10
-        db      "R NAME: LOAD FROM DRIVE", 13, 10
+        db      "R NAME: LOAD (PATH SEARCH FALLBACK)", 13, 10
         db      "U [D]: DRIVE SELECT (0=FD 1=RAMDISK)", 13, 10
         db      "I [N]: INIT RAMDISK (N BLOCKS, HEX)", 13, 10
         db      "C: DATE AND TIME   V: VERSION", 13, 10

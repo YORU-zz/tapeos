@@ -50,6 +50,13 @@ I_NMADR         equ     35              ; name-reference service
                                         ; builds keep the stub
                                         ; (defined failure).
 ARG_MAX         equ     8               ; max argv tokens (roadmap 82)
+ENVST           equ     IOCS_BASE + 0b0h ; PATH/LIBPATH/cwd state
+                                        ; block (80 bytes, spec
+                                        ; 3.7.4): work page past
+                                        ; SEQBUF, survives front
+                                        ; restore / program return;
+                                        ; lazily initialised by the
+                                        ; ENV service (magic check)
 SEQBUF          equ     IOCS_BASE + 080h ; TMSH ';' sequential
                                         ; execution: pending rest
                                         ; of line (48 bytes, work
@@ -113,14 +120,16 @@ C_SPOLL         equ     IOCS_BASE + 3 * I_SPOLL
 ; per machine in machine_*.inc (X1: work-page RAM 0E900h,
 ; MZ: work-page RAM 0CC00h, PC-8801: image storage).
 ; ---------------------------------------------------------------
-SVC_VERSION     equ     6               ; table version 6 (FS2 utility
+SVC_VERSION     equ     7               ; table version 7 (entry 31
+                                        ; ENV: PATH/LIBPATH/cwd,
+                                        ; spec 3.7.4; v6 = FS2 utility
                                         ; entries 28-30 enum/rename/
                                         ; rebuild; v5 = entries 19-27
                                         ; FS2 services, FS1 ver.1;
                                         ; v4 = entries 17-18 FS
                                         ; alloc/commit, roadmap 110;
                                         ; v3 = entry 16 scheduler, 161)
-SVC_NENT        equ     31              ; entries in version 6
+SVC_NENT        equ     32              ; entries in version 7
 SVC_EXEC_ADDR   equ     SVCTBL + 3 + 3 * 0
 SVC_FS_LOAD     equ     SVCTBL + 3 + 3 * 1
 SVC_FS_BEGIN    equ     SVCTBL + 3 + 3 * 2
@@ -152,6 +161,12 @@ SVC_FS2_FORMAT  equ     SVCTBL + 3 + 3 * 27 ; FS1 ver.1 format (explicit)
 SVC_FS2_ENUM    equ     SVCTBL + 3 + 3 * 28 ; FS2 enumerate directory
 SVC_FS2_RENAME  equ     SVCTBL + 3 + 3 * 29 ; FS2 rename / move file
 SVC_FS2_REBUILD equ     SVCTBL + 3 + 3 * 30 ; FS2 rebuild free index
+SVC_ENV         equ     SVCTBL + 3 + 3 * 31 ; PATH/LIBPATH/cwd state
+                                        ; (spec 3.7.4): A = function
+                                        ; 0/1 get/set PATH, 2/3
+                                        ; get/set LIBPATH, 4/5
+                                        ; get/set cwd (B = drive),
+                                        ; 6 reset defaults
 
 
 ; ---------------------------------------------------------------
@@ -194,6 +209,7 @@ SYS_FS2_FORMAT  equ     05bh
 SYS_FS2_ENUM    equ     05ch            ; utility overlay entries
 SYS_FS2_RENAME  equ     05dh
 SYS_FS2_REBUILD equ     05eh
+SYS_ENV         equ     05fh            ; PATH/LIBPATH/cwd (3.7.4)
 
 ; ---------------------------------------------------------------
 ; Display / graphic layers (roadmap 248, spec 13): the

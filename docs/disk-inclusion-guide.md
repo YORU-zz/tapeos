@@ -61,7 +61,7 @@
 | MORE | MORE（0x4000）＋CFIO。サンプル PAGE.TXT | 同上 |
 | LESS | LESS（0x4000）＋CFIO。サンプル PAGE.TXT | 同上。15,872バイト／1,024行超は先頭のみ（`TRUNC` 表示） |
 | TVI | TVI（0x4000）のみ。FS1 層内蔵、CFIO 不要 | 付随ファイル依存なし。ネイティブ形式（TOSD 旧形式／FS1／RAMDISK）のみ、12,288バイト超のファイルは開けない |
-| TSHELL | TSHELL（0x4000）のみ。付随ファイル不要 | 無い場合は標準シェル TMSH／TSCMSH で代替可。子が常駐席 0xD600–0xDDFF を上書きすると戻れない |
+| TSHELL | TSHELL（0x4000）のみ。付随ファイル不要 | 無い場合は標準シェル TMSH／TSCMSH で代替可。子が常駐席 0xD600–0xDF7F を上書きすると戻れない。PATH 検索フォールバックには PATHRUN（0x4000）も置く |
 
 ## ファイル・メディア系
 
@@ -82,7 +82,7 @@
 | COPY | COPY（0x4000）のみ。FS1 層内蔵、CFIO 不要 | 付随ファイル依存なし。コピー先は初期化済み TOSD 媒体が必要（RAMDISK はシェル `I` で初期化） |
 | REN | REN（0x4000）のみ。FS1／外来形式層内蔵、CFIO 不要 | 付随ファイル依存なし。RAMDISK へ移せば FD を対象ディスクに差し替えて使える |
 | NEWFILE | NEWFILE（0x4000）のみ。FS1 層内蔵、CFIO 不要 | 付随ファイル依存なし。ネイティブ形式（TOSD 旧形式／FS1／RAMDISK）のみ。RAMDISK へ移せば FD を対象ディスクに差し替えて使える |
-| TOSLINK | TOSLINK（0x4000）のみ。FS1 層内蔵、CFIO 不要 | 付随ファイル依存なし。入力・出力は同一ドライブ（`-d1` で RAMDISK）。UNI 2枚組は容量不足で未収録（shell.d88／fd.d88 に収録） |
+| TOSLINK | TOSLINK（0x4000）のみ。FS1 層内蔵、CFIO 不要 | 付随ファイル依存なし。入力・出力は同一ドライブ（`-d1` で RAMDISK）。uni3.d88 と shell.d88／fd.d88 に収録 |
 | SOSCRN | SOSCRN（0x4000）のみ。X1専用 | 付随ファイル依存なし。ファイル系コールは未対応スタブ（ファイル担当は SOSFIL） |
 | SOSWRAP | SOSWRAP（0x4000）。検証ゲスト SOSGST（0x8000 記録）と Scheme 起動 SOSLD.SCM（TSCM 経由、EMM 要）も併録。X1専用 | SOSGST が無いと既定ゲスト実行が失敗する（ゲスト名引数で別プログラムを指定可）。セッション中は前面再ロード・EPOOL ロード不可 |
 | CPMWRAP | CPMWRAP（0x4000、BDOS/BIOS 本体内蔵）。検証ゲスト CPMGST（0x0100 記録）と Scheme 起動 CPMLD.SCM（TSCM 経由、EMM 要）も併録。核 TOSBODY が読めると TPA 約34KB、読めないと小 TPA。X1専用 | CPMGST が無いと既定ゲスト実行が失敗する（ゲスト名引数で別プログラムを指定可）。セッション中のディスク交換時はシェル復帰不可 |
@@ -120,7 +120,7 @@
 | CAPSUM / CAPDET | CAPSUM / CAPDET（各 0x4000、互いに独立） | 付随ファイル依存なし。CAPDETが無くてもCAPSUMのサマリ問い合わせは完結する（表示なし構成向け）。CAPSUMが無いとサマリは引けない |
 | STDIOTST | STDIOTST（0x4000） | 付随ファイル依存なし。stdio ライブラリ自体は `src/stdiolib.inc` として使うプログラムへ組み込む形で、ディスク上の付随ファイルは要らない |
 | SYSTST | SYSTST（0x4000） | 付随ファイル依存なし。番号形式のシステムコール層（ロードマップ247）を使うので新核必須。実行時にRAMDISKを64ブロックで再初期化・整形する |
-| GWDRV / GWTST | GWDRV（0x9000 プール席モジュール）/ GWTST（0x4000） | GWDRV は単体で完結（付随ファイル依存なし）。GWTST は GWDRV を先に読み込む必要がある。GWDRV は SCMCORE / CFIO / EDIS と同席で排他。uni 2枚組には未収録（容量のため shell.d88 のみ） |
+| GWDRV / GWTST | GWDRV（0x9000 プール席モジュール）/ GWTST（0x4000） | GWDRV は単体で完結（付随ファイル依存なし）。GWTST は GWDRV を先に読み込む必要がある。GWDRV は SCMCORE / CFIO / EDIS と同席で排他。uni3.d88 と shell.d88 に収録 |
 
 ## 容量の目安
 
@@ -130,4 +130,4 @@ TSCM／TSCMSH（各80）、YAHBI（78）、SCI（53）、SCC（52）、
 CALC（48）、FCOPY（46）あたりです。全部入りの実例（2枚組の配分と入れ替え手順）は
 [Tiny UNI DISK](uni-disk.md) にあります。
 
-| FSMVEN / FS2MOD / FS2UTL / FS2TST / FSUTIL | FSMVEN（0xEFA0、DBGOVL と相互退避）/ FS2MOD・FS2UTL（0xD000 ドライバ常駐域を共有、EPOOL と相互退避）/ FS2TST・FSUTIL（0x4000） | FSMOD 枠（interface-spec §3.7.3）と FS1 ver.1 形式（§3.7.2）。FSMVEN／FS2MOD／FS2UTL は遅延ロードされる付随ファイルで、データディスク交換前に常駐させるためシステムディスク側に置く。ver.1 には3点とも必要である（FS2UTL は FORMAT／ENUM／RENAME／REBUILD のユーティリティ・オーバーレイ。旧 FS2FMT の改名・拡張）。FSUTIL は mkdir／rmdir／link の消費者で、ver.1 操作には上記3点が要る。UNI 2枚組は容量不足で未収録（shell.d88／fd.d88 に収録）。FS2TST は検証プログラム（引数なし RAMDISK スイート、`FD` は FD を ver.1 整形する破壊的スイート、`CHK` は無傷確認）。テスト形式 FSMTST／FSMPRF は製品像に収録せず、検証像 `build/fsmod-test.d88` のみである |
+| FSMVEN / FS2MOD / FS2UTL / FS2TST / FSUTIL | FSMVEN（0xEFA0、DBGOVL と相互退避）/ FS2MOD・FS2UTL（0xD000 ドライバ常駐域を共有、EPOOL と相互退避）/ FS2TST・FSUTIL（0x4000） | FSMOD 枠（interface-spec §3.7.3）と FS1 ver.1 形式（§3.7.2）。FSMVEN／FS2MOD／FS2UTL は遅延ロードされる付随ファイルで、データディスク交換前に常駐させるためシステムディスク側に置く。ver.1 には3点とも必要である（FS2UTL は FORMAT／ENUM／RENAME／REBUILD のユーティリティ・オーバーレイ。旧 FS2FMT の改名・拡張）。FSUTIL は mkdir／rmdir／link／cd／pwd／path／libpath／which の消費者で、ver.1 操作には上記3点が要る。PATHRUN は PATH／LIBPATH 検索ローダー（interface-spec §3.7.4）で、標準シェル `r` と TSHELL の外部実行フォールバックが使う。UNI 3枚目 uni3.d88 と shell.d88／fd.d88 に収録。FS2TST は検証プログラム（引数なし RAMDISK スイート、`FD` は FD を ver.1 整形する破壊的スイート、`CHK` は無傷確認）。テスト形式 FSMTST／FSMPRF は製品像に収録せず、検証像 `build/fsmod-test.d88` のみである |

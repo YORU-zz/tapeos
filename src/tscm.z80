@@ -43,12 +43,19 @@
 ; Memory map (side effects, also in the public docs):
 ;   04000h..        this image (overwrites the shell
 ;                   front; returning reloads it)
-;   09380h..0b65fh  cons arena (2232 cells x 4 bytes;
+;   09300h..0b89fh  cons arena (2392 cells x 4 bytes;
 ;                   the base moved up from 09000h to fit
-;                   the stream primitives in the image)
-;   0b660h..0b8dfh  GC bitmaps (roadmap 69)
-;   0b8e0h..0c6bfh  atom arena (444 objects x 8 bytes)
-;   0c6c0h..0ce7fh  string arena (1984 bytes)
+;                   the stream primitives in the image;
+;                   the PATH/LIBPATH primitives were paid
+;                   for by moving the 512-byte load buffer
+;                   and the cfio_name/abi_table cells to
+;                   work-page scratch (0xE700 / 0xE640),
+;                   and the cons arena then grew into
+;                   string-arena slack SHBODY.SCM does
+;                   not use, measured at the ERR 5 point)
+;   0b8a0h..0bb1fh  GC bitmaps (roadmap 69)
+;   0bb20h..0c8dfh  atom arena (444 objects x 8 bytes)
+;   0c8e0h..0ce7fh  string arena (1440 bytes)
 ;   0ce80h..0cfffh  script / file buffer (384 bytes;
 ;                   roadmap 88 shrank the arenas and
 ;                   this buffer to fit the exec/guard/
@@ -148,7 +155,7 @@ C_ARGADR        equ     IOCS_BASE + 3 * 32
 C_EPADR         equ     IOCS_BASE + 3 * 34
 C_SHLSVC        equ     IOCS_BASE + 3 * 33
 
-CONS_BASE       equ     09380h
+CONS_BASE       equ     092a0h
 ; Roadmap 69: the GC bitmaps (610 bytes, cleared on
 ; every collect) moved out of the image into the top
 ; of the cons arena, freeing image room below 0x9000
@@ -157,15 +164,22 @@ CONS_BASE       equ     09380h
 ; 0x9000, so the arena base moved to 0x9300 and the
 ; cap fell to 2264 cells; the ver.1 script load
 ; (FILER.SCM from a ver.1 root) moved it to 0x9380
-; and the cap to 2232 cells.  The CFIO swap and the
+; and the cap to 2232 cells.  The PATH/LIBPATH
+; primitives (env-get/env-set/chdir + exec-program
+; path resolution, spec 3.7.4) were paid for by
+; moving tscm_loadbuf and cfio_name/abi_table to
+; work-page scratch (0xE700 / 0xE640) and growing
+; the cons arena into string-arena slack (string
+; cap 1984 -> 1440, cons cap 2232 -> 2392).
+; The CFIO swap and the
 ; exec-program snapshot both cover 0x9000..0xCFFF /
 ; 0x4000..0xCFFF whole, so the image tail past 0x9000
 ; is saved and restored with the arenas.
-CONS_END        equ     0b660h
-GC_MAP_BASE     equ     0b660h
-ATOM_BASE       equ     0b8e0h
-ATOM_END        equ     0c6c0h
-STR_BASE        equ     0c6c0h
+CONS_END        equ     0b8c0h
+GC_MAP_BASE     equ     0b8c0h
+ATOM_BASE       equ     0bae0h
+ATOM_END        equ     0c8e0h
+STR_BASE        equ     0c8e0h
 STR_END         equ     0ce80h
 CONS_CAP        equ     (CONS_END - CONS_BASE) / 4
 ATOM_CAP        equ     (ATOM_END - ATOM_BASE) / 8
@@ -4472,12 +4486,12 @@ pep_noargs:
         ld      hl, 0
         ld      (op_b), hl
 pep_have:
-        ; copy name / args text out of the arenas
+        ; copy name / args text out of the arenas; the
+        ; name may be a ver.1 path (spec 3.7.4), staged
+        ; in SCRBUF (dead during exec)
         ld      hl, (op_a)
-        call    need_str
-        ld      de, exec_name
-        ld      b, 11
-        call    str_copy
+        ld      de, SCRBUF
+        call    copy63
         jp      c, ret_false
         xor     a
         ld      (exec_args), a
@@ -4486,19 +4500,117 @@ pep_have:
         or      l
         jr      z, pep_find
         ld      hl, (op_b)
-        call    need_str
         ld      de, exec_args
-        ld      b, 63
-        call    str_copy
+        call    copy63
         jp      c, ret_false
 pep_find:
+        ; path form (contains / \ or :) resolves through
+        ; FS2_PATH; a bare name on a ver.1 volume is
+        ; cwd-relative the same way; a bare name on a
+        ; legacy volume keeps the embedded layer.
+        ld      hl, SCRBUF
+pep_scan:
+        ld      a, (hl)
+        or      a
+        jr      z, pep_bare
+        cp      '/'
+        jp      z, pep_path
+        cp      05ch
+        jp      z, pep_path
+        cp      ':'
+        jp      z, pep_path
+        inc     hl
+        jr      pep_scan
+pep_bare:
+        xor     a
+        ld      (exec_argc), a          ; root fallback stage
         ld      hl, (op_a)
         call    name_from_string
         jp      c, ret_false
         call    file_begin
-        jp      c, ret_false
+        jp      c, pep_root             ; unreadable: try roots
+        ld      a, (fs_mode)
+        cp      3
+        jp      nc, pep_path            ; ver.1: cwd-relative
         call    find_entry
+        jp      c, pep_root
+        jp      pep_entry
+pep_root:                               ; bare name: FD root,
+        ld      a, (exec_argc)          ; then RD root (system
+        inc     a                       ; commands live there
+        ld      (exec_argc), a          ; when cwd is elsewhere)
+        cp      3
+        jp      nc, ret_false
+        dec     a                       ; stage 1 = drive 0
+        ld      (fs_drv), a
+        ld      hl, (op_a)
+        call    name_from_string
         jp      c, ret_false
+        call    fs_begin                ; fs_drv = stage drive
+        jp      c, pep_root
+        ld      a, (fs_mode)
+        cp      3
+        jr      c, pep_root_find
+        ; ver.1 root: "FD0:/NAME" / "RD0:/NAME"
+        ld      hl, SCRBUF + 32
+        ld      a, (fs_drv)
+        or      a
+        ld      a, 'F'
+        jr      z, pep_root_pfx
+        ld      a, 'R'
+pep_root_pfx:
+        ld      (hl), a
+        inc     hl
+        ld      (hl), 'D'
+        inc     hl
+        ld      (hl), '0'
+        inc     hl
+        ld      (hl), ':'
+        inc     hl
+        ld      (hl), '/'
+        inc     hl
+        ex      de, hl
+        ld      hl, SCRBUF
+        ld      bc, 32
+        ldir
+        ld      hl, SCRBUF + 32
+        call    fs2_resolve
+        jp      c, pep_root
+        jp      pep_path_have
+pep_root_find:
+        call    find_entry
+        jp      c, pep_root
+        jp      pep_entry
+pep_path:
+        ld      hl, SCRBUF
+        call    fs2_resolve             ; PB filled, FIND done
+        jp      c, pep_root
+pep_path_have:
+        ld      a, (FSMPB + 1)          ; PB_FLAG
+        and     1
+        jp      z, ret_false
+        ld      a, (FSMPB + 1)
+        and     2
+        jp      nz, ret_false           ; directory: no exec
+        ld      a, (FSMPB)              ; resolved drive
+        ld      (fs_drv), a
+        ld      hl, (FSMPB + 22)        ; start (low 16)
+        ld      (exec_start), hl
+        ld      hl, (FSMPB + 24)
+        ld      a, h
+        or      l
+        jp      nz, ret_false           ; start beyond 64K blk
+        ld      hl, (FSMPB + 26)        ; size (low 16)
+        ld      (exec_size), hl
+        ld      hl, (FSMPB + 28)
+        ld      a, h
+        or      l
+        jp      nz, ret_false           ; over 64KB
+        ld      hl, (FSMPB + 30)        ; load address
+        ld      (exec_load), hl
+        ex      de, hl
+        jr      pep_validate
+pep_entry:
         ld      de, 10
         add     hl, de
         ld      e, (hl)
@@ -4515,6 +4627,7 @@ pep_find:
         inc     hl
         ld      d, (hl)
         ld      (exec_load), de
+pep_validate:
         ; validate: load in 0x4000..0xCFFF, end <= 0xD000
         ld      a, d
         cp      040h
@@ -4540,7 +4653,9 @@ pep_find:
         jp      c, ret_false
         ld      (exec_slot), a
         inc     a
-        ld      hl, 16                  ; pages
+        ld      hl, 20                  ; pages (snapshot
+                                        ; 0x4000-0xDFFF +
+                                        ; staged child)
         ld      c, 0
         push    af
         ld      a, 6                    ; allocate
@@ -4560,14 +4675,14 @@ pep_find:
         ld      (cfio_base), hl
         ld      a, (exec_base + 2)
         ld      (cfio_base + 2), a
-        ; stage the program image at extent+0x9000,
+        ; stage the program image at extent+0xA000,
         ; sector by sector through the load buffer
         ld      hl, (exec_size)
         ld      de, 255
         add     hl, de
         ld      a, h
         ld      (exec_sec), a
-        ld      hl, 09000h
+        ld      hl, 0a000h
         ld      (exec_off), hl
         ld      hl, (exec_start)
         ld      (exec_rec), hl
@@ -4602,10 +4717,12 @@ pep_rdchk:
         jr      pep_stage
 pep_staged:
         call    exec_argbuf
-        ; swap ourselves out
+        ; swap ourselves out (0x4000-0xDFFF: the child
+        ; may load FSMOD/TSHELL over the EPOOL driver
+        ; seat at 0xD000, PATHRUN -x for one)
         ld      hl, 04000h
         ld      de, 0
-        ld      bc, 09000h
+        ld      bc, 0a000h
         call    emm_write
         ; plant the trampoline and its data
         ld      hl, tramp_start
@@ -4683,6 +4800,186 @@ pep_uend_false:
         call    ep_call_a
         jp      ret_false
 exec_key:       db      "TSHX"
+
+
+fs2_resolve:
+        ld      (exec_argsrc), hl
+        ld      hl, FSMPB
+        ld      de, FSMPB + 1
+        ld      bc, 63
+        ld      (hl), 0
+        ldir
+        ld      a, (CUR_DRV)
+        ld      (FSMPB), a
+        ld      b, a
+        ld      hl, (exec_argsrc)
+        inc     hl                      ; check "D0:" tail
+        ld      a, (hl)
+        call    f2r_up
+        cp      'D'
+        jr      nz, f2r_cwd
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jr      nz, f2r_cwd
+        inc     hl
+        ld      a, (hl)
+        cp      ':'
+        jr      nz, f2r_cwd
+        ld      hl, (exec_argsrc)       ; first letter decides
+        ld      a, (hl)
+        call    f2r_up
+        cp      'F'
+        jr      z, f2r_fd
+        cp      'R'
+        jr      nz, f2r_cwd
+        ld      b, 1
+        ld      a, 1
+        ld      (FSMPB), a
+        jr      f2r_cwd
+f2r_fd:
+        ld      b, 0
+        xor     a
+        ld      (FSMPB), a
+f2r_cwd:
+        ld      a, 4
+        rst     008h
+        db      05fh                    ; ENV get cwd cell
+        jr      c, f2r_ptr
+        ld      de, FSMPB + 18
+        ld      bc, 4
+        ldir
+f2r_ptr:
+        ld      hl, (exec_argsrc)
+        ld      (FSMPB + 36), hl        ; PB_PTR
+        rst     008h
+        db      059h                    ; FS2_PATH
+        ret     c
+        rst     008h
+        db      053h                    ; FS2_FIND
+        ret
+f2r_up:
+        cp      'a'
+        ret     c
+        cp      'z' + 1
+        ret     nc
+        sub     32
+        ret
+
+; (env-get "PATH"|"LIBPATH") -> string or #f
+; (spec 3.7.4 system environment).
+p_envget:
+        call    pa_arg1
+        ld      (op_a), hl
+        call    pa_end
+        ld      hl, (op_a)
+        call    env_fn                  ; a = get fn / carry
+        jp      c, ret_false
+        rst     008h
+        db      05fh                    ; ENV
+        jp      c, ret_false
+        push    hl
+        call    strlen                  ; de = length
+        pop     hl
+        jp      make_string
+; (env-set "PATH"|"LIBPATH" "value") -> #t / #f
+p_envset:
+        call    pa_arg1
+        ld      (op_a), hl
+        ld      hl, (pa_rest)
+        call    pa_arg1
+        ld      (op_b), hl
+        call    pa_end
+        ld      hl, (op_a)
+        call    env_fn
+        jp      c, ret_false
+        inc     a                       ; set function
+        ld      (exec_code), a
+        ld      hl, (op_b)
+        ld      de, SCRBUF
+        call    copy63
+        jp      c, ret_false
+        ld      a, (exec_code)
+        ld      hl, SCRBUF
+        rst     008h
+        db      05fh                    ; ENV set
+        jp      c, ret_false
+        jp      ret_true
+env_fn:
+        ld      de, SCRBUF + 128
+        ld      b, 8
+        call    str_copy
+        jr      c, env_fn_no
+        ld      a, (SCRBUF + 128)
+        cp      'P'
+        jr      z, env_fn_path
+        cp      'L'
+        jr      nz, env_fn_no
+        ld      a, (SCRBUF + 128 + 7)
+        or      a
+        jr      nz, env_fn_no
+        ld      a, 2
+        or      a
+        ret
+env_fn_path:
+        ld      a, (SCRBUF + 128 + 4)
+        or      a
+        jr      nz, env_fn_no
+        xor     a
+        ret
+env_fn_no:
+        scf
+        ret
+copy63:                                 ; hl STR, de dest
+        call    need_str
+        ld      b, 63
+        jp      str_copy
+; (chdir "PATH") -> #t / #f: set the named drive's
+; cwd (spec 3.7.4).  "" / "/" = current drive root.
+p_chdir:
+        call    pa_arg1
+        ld      (op_a), hl
+        call    pa_end
+        ld      hl, (op_a)
+        ld      de, SCRBUF
+        call    copy63
+        jp      c, ret_false
+        ld      a, (SCRBUF)
+        or      a
+        jr      nz, pcd_go
+        ld      hl, 0002fh
+        ld      (SCRBUF), hl
+pcd_go:
+        ld      hl, SCRBUF
+        call    fs2_resolve
+        jp      c, ret_false
+        ld      a, (FSMPB + 1)
+        and     2
+        jp      z, ret_false            ; not a directory
+        ld      a, (FSMPB + 2)
+        cp      '.'
+        jr      nz, pcd_start
+        ld      a, (FSMPB + 3)
+        cp      ' '
+        jr      nz, pcd_start
+        ld      hl, FSMPB + 18          ; "." = parent head
+        jr      pcd_set
+pcd_start:
+        ld      hl, FSMPB + 22
+pcd_set:
+        ld      de, exec_start          ; reuse as blk cell
+        ld      bc, 4
+        ldir
+        ld      a, (FSMPB)
+        ld      b, a
+        ld      hl, exec_start
+        ld      a, 5
+        rst     008h
+        db      05fh                    ; ENV set cwd
+        jp      c, ret_false
+        ld      a, (FSMPB)              ; cd also selects
+        ld      (CUR_DRV), a            ; the drive
+        jp      ret_true
 
 ; str_copy: hl = STR value, de = dst, b = max chars.
 ; NUL-terminates.  Carry set = too long.
@@ -4804,7 +5101,7 @@ eab_done:
 tramp_start:
         ld      sp, (TRAMP + TD_HOSTSP)
         ld      hl, (TRAMP + TD_BASE)
-        ld      de, 09000h
+        ld      de, 0a000h
         add     hl, de
         ld      a, (TRAMP + TD_BASE2)
         adc     a, 0
@@ -4840,7 +5137,7 @@ tramp_restore:
         inc     c
         out     (c), a
         ld      hl, 04000h
-        ld      de, 09000h
+        ld      de, 0a000h
         ld      bc, 00d03h
 tramp_cp2:
         in      a, (c)
@@ -5108,7 +5405,7 @@ tscm_script_mode: db    0
 tscm_filelen:   ds      2
 tscm_fdest:     ds      2
 tscm_fcap:      ds      2
-tscm_loadbuf:   ds      512
+tscm_loadbuf    equ     0e700h ; IDXBUF+FNTBUF work-page scratch
 tscm_rd_save:   ds      4
 tscm_fstart:    ds      2
 tscm_fptr:      ds      2
@@ -5147,12 +5444,12 @@ cfio_svcptr:    ds      2
 ; exec-program writes exec_args fresh before launch and
 ; its whole-image snapshot restores the cell afterwards,
 ; so neither text is ever live across the other user.
-cfio_name:      ds      64
+cfio_name       equ     0e640h ; work-page gap scratch
 exec_args       equ     cfio_name
 abi_count:      ds      1
 abi_index:      ds      1
 abi_addr:       ds      2
-abi_table:      ds      64
+abi_table       equ     0e680h ; work-page gap scratch
 gc_on:          ds      1
 gc_old:         ds      1
 gc_retry:       ds      1
@@ -5207,8 +5504,8 @@ st_tmp3:        ds      2
 st_src:         ds      2
 st_wlen:        ds      2
 st_rem:         ds      2
-GC_CONS_MAP     equ     (CONS_END - CONS_BASE) / 4 / 8
-GC_ATOM_MAP     equ     (ATOM_END - ATOM_BASE) / 8 / 8
+GC_CONS_MAP     equ     (CONS_END - CONS_BASE) / 4 / 8 + 1
+GC_ATOM_MAP     equ     (ATOM_END - ATOM_BASE) / 8 / 8 + 1
 GC_STR_MAP      equ     (STR_END - STR_BASE) / 8
 GC_MAP_SIZE     equ     GC_CONS_MAP + GC_ATOM_MAP + GC_STR_MAP
 gc_cons_map     equ     GC_MAP_BASE
@@ -5236,6 +5533,7 @@ exec_argp:      ds      2
 exec_argdst:    ds      2
 exec_argsrc:    ds      2
 exec_argc:      ds      1
+exec_code:      ds      1
 auto_head:      ds      2
 auto_slot:      ds      1
 auto_base:      ds      3
@@ -5261,7 +5559,7 @@ sh_count:       ds      2
 sh_dst:         ds      2
 sh_out:         ds      2
 sh_code:        ds      1
-                ds      768            ; stack (was 3072; 128B
+                ds      640            ; stack (was 3072; 128B
                                         ; reclaimed for 161, a
                                         ; further 1408B for 88's
                                         ; exec/guard/autoload)

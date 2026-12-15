@@ -74,6 +74,9 @@ EXTRA = [
     ("shsplit", "shsplit", "sh-split"),
     ("shjoin", "shjoin", "sh-join"),
     ("shfind", "shfind", "sh-find"),
+    ("envget", "envget", "env-get"),
+    ("envset", "envset", "env-set"),
+    ("chdir", "chdir", "chdir"),
 ]
 
 MK_CONS = """mk_cons:

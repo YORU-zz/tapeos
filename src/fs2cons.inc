@@ -63,22 +63,75 @@ f2pc_lp:
         ret
 
 ; f2_path: hl = path string, a = drive.  PATH service
-; with cwd = root.  Out (spec 3.7.2): PB name/parent,
-; PB_FLAG bit0 exists / bit1 directory / bit2 trailing
-; slash, PB start/size/load/attr filled when present.
-; Carry set = absent (A = 0, parent/name still valid)
-; or error (A = 1).
+; with that drive's cwd (spec 3.7.4; a drive prefix in
+; the path selects that drive's cwd instead).  Out
+; (spec 3.7.2): PB name/parent, PB_FLAG bit0 exists /
+; bit1 directory / bit2 trailing slash, PB
+; start/size/load/attr filled when present.  Carry set
+; = absent (A = 0, parent/name still valid) or error
+; (A = 1).
 f2_path:
-        push    hl
-        push    af
+        ld      (f2p_ptr), hl
+        ld      (f2p_drv), a
+        ; drive prefix FD0:/RD0: selects the cwd drive
+        ld      a, (hl)
+        call    upcase
+        cp      'F'
+        jr      z, f2p_fd
+        cp      'R'
+        jr      nz, f2p_go
+        inc     hl
+        ld      a, (hl)
+        call    upcase
+        cp      'D'
+        jr      nz, f2p_go
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jr      nz, f2p_go
+        inc     hl
+        ld      a, (hl)
+        cp      ':'
+        jr      nz, f2p_go
+        ld      a, 1
+        ld      (f2p_drv), a
+        jr      f2p_go
+f2p_fd:
+        inc     hl
+        ld      a, (hl)
+        call    upcase
+        cp      'D'
+        jr      nz, f2p_go
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jr      nz, f2p_go
+        inc     hl
+        ld      a, (hl)
+        cp      ':'
+        jr      nz, f2p_go
+        xor     a
+        ld      (f2p_drv), a
+f2p_go:
         call    f2_pb_clear
-        pop     af
+        ld      a, (f2p_drv)
         ld      (F2PB + F2_DRV), a
-        pop     hl
+        ld      b, a
+        ld      a, 4
+        rst     008h
+        db      05fh                    ; ENV get cwd
+        jr      c, f2p_nocwd
+        ld      de, F2PB + F2_DIR
+        ld      bc, 4
+        ldir
+f2p_nocwd:
+        ld      hl, (f2p_ptr)
         ld      (F2PB + F2_PTR), hl
         rst     008h
         db      059h                    ; FS2_PATH
         ret
+f2p_ptr:        dw      0
+f2p_drv:        db      0
 
 ; f2_resolve_dir: hl = directory path string ("" or
 ; "/" = root), a = drive -> hl = directory head block
