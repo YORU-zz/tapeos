@@ -49,7 +49,9 @@
 ; colon, ; comments, ORG/EQU/DB/DW/DS/END, numbers in
 ; decimal / H-suffix hex / 0x hex / B-suffix binary, 'c'
 ; character literals, $ for the current PC, expressions
-; of terms joined by + and -. Plus the RELOC directive
+; of terms joined by + and - (roadmap 191 adds * / % at
+; term level, DS fill values and single-quoted DB strings).
+; Plus the RELOC directive
 ; (must head the source; optional operand = heap blocks)
 ; selecting TOSR output, with the same semantics as the
 ; stage-2 EDAS extension: ORG gives the file origin, user
@@ -68,8 +70,8 @@
 ;
 ; Documented limitations (this implementation):
 ;   - No IXH/IXL/IYH/IYL or undocumented opcodes, no
-;     macros or conditional assembly, no * or / in
-;     expressions (same expression limits as EDAS).
+;     macros or conditional assembly. * / % results are
+;     absolute, except label/256 (relocatable high byte).
 ;   - (IX+d) displacements are numeric literals only
 ;     (same as EDAS).
 ;   - Source lines up to 159 characters; symbol names up
@@ -1627,8 +1629,9 @@ te_lp:
 ; ---------------------------------------------------------------
 ; Expression evaluator (recursive descent).
 ;   expr := term { ('+'|'-') term }
-;   term := number | 'c' | '$' | ident | '(' expr ')'
-;           | '-' term | '+' term
+;   term := factor { ('*'|'/'|'%') factor }  (roadmap 191)
+;   factor := number | 'c' | '$' | ident | '(' expr ')'
+;           | '-' factor | '+' factor
 ; Returns HL = value and (ev_attr) = origin coefficient.
 ; Sets (ev_undef) when an undefined symbol was referenced
 ; (value 0, attr 0 in that case).
@@ -1680,7 +1683,127 @@ ee_add:
         ld      (ev_attr), a
         jr      ee_lp
 
+; eval_term: factor { ('*'|'/'|'%') factor } (roadmap
+; 191). Results are absolute (attr 0), except label/256
+; which carries attr 2 (relocatable high byte, recorded
+; as a fixup by emit8fix). A zero divisor
+; is BAD OPERAND, unless an undefined symbol is in play
+; (pass 1 forward reference: value settles later).
 eval_term:
+        call    eval_factor
+etm_lp:
+        push    hl
+        call    skipsp
+        call    peekch
+        cp      '*'
+        jr      z, etm_op
+        cp      '/'
+        jr      z, etm_op
+        cp      '%'
+        jr      z, etm_op
+        pop     hl
+        ret
+etm_op:
+        ld      (etm_opc), a
+        call    getch                   ; consume operator
+        ld      a, (ev_attr)
+        ld      (etm_lattr), a          ; left attr
+        pop     de                      ; DE = left value
+        push    de
+        call    eval_factor             ; HL = right value
+        pop     de
+        xor     a
+        ld      (etm_attr), a
+        ld      a, (etm_opc)
+        cp      '*'
+        jr      nz, etm_notmul
+        call    mul16
+        jr      etm_done
+etm_notmul:
+        ; / and %: DE / HL
+        ld      a, h
+        or      l
+        jr      nz, etm_div
+        ld      a, (ev_undef)
+        or      a
+        jr      nz, etm_zero
+        ld      hl, msg_badop
+        jp      err_exit
+etm_zero:
+        ld      hl, 0
+        jr      etm_done
+etm_div:
+        ; label/256 keeps a relocatable high byte: attr 2
+        ld      a, (etm_opc)
+        cp      '/'
+        jr      nz, etm_div2
+        ld      a, h
+        cp      1
+        jr      nz, etm_div2
+        ld      a, l
+        or      a
+        jr      nz, etm_div2
+        ld      a, (etm_lattr)
+        cp      1
+        jr      nz, etm_div2
+        ld      a, 2
+        ld      (etm_attr), a
+etm_div2:
+        call    divmod16                ; HL=quot, DE=rem
+        ld      a, (etm_opc)
+        cp      '%'
+        jr      nz, etm_done
+        ex      de, hl                  ; HL = remainder
+etm_done:
+        ld      a, (etm_attr)
+        ld      (ev_attr), a
+        jr      etm_lp
+
+; mul16: HL = DE * HL (unsigned).
+mul16:
+        ld      b, h
+        ld      c, l
+        ld      hl, 0
+        ld      a, 16
+mul_lp:
+        add     hl, hl
+        sla     e
+        rl      d
+        jr      nc, mul_sk
+        add     hl, bc
+mul_sk:
+        dec     a
+        jr      nz, mul_lp
+        ret
+
+; divmod16: DE / HL -> HL = quotient, DE = remainder.
+; Caller guarantees HL <> 0.
+divmod16:
+        ld      b, h
+        ld      c, l
+        ld      hl, 0
+        ld      a, 16
+div_lp:
+        sla     e
+        rl      d
+        adc     hl, hl
+        push    hl
+        or      a
+        sbc     hl, bc
+        jr      nc, div_ok
+        pop     hl
+        jr      div_nx
+div_ok:
+        inc     sp
+        inc     sp
+        inc     e
+div_nx:
+        dec     a
+        jr      nz, div_lp
+        ex      de, hl
+        ret
+
+eval_factor:
         call    skipsp
         call    peekch
         cp      '('
@@ -1736,7 +1859,7 @@ et_par:
         ret
 et_neg:
         call    getch
-        call    eval_term
+        call    eval_factor
         ; HL = -HL, attr = 0
         xor     a
         ld      (ev_attr), a
@@ -1750,7 +1873,7 @@ et_neg:
         ret
 et_pos:
         call    getch
-        jp      eval_term
+        jp      eval_factor
 et_chr:
         call    getch                   ; consume '
         call    getch                   ; the character
@@ -2033,8 +2156,8 @@ emit16:
         or      a
         jr      z, em16_hi
         ld      a, (em_attr)
-        or      a
-        jr      z, em16_hi
+        cp      1
+        jr      nz, em16_hi
         ; fixup offset = address of the high byte - origin
         ld      hl, (pc)
         ld      de, (origin)
@@ -2060,6 +2183,41 @@ em16_hi:
 em16_full:
         ld      hl, msg_fixfull
         jp      err_exit
+
+; emit8fix: emit byte A; when (em_attr) is 2 (label/256,
+; roadmap 191) and RELOC pass 2, record a fixup for this
+; byte so the stub adds the delta page to it.
+emit8fix:
+        ld      (em_byte), a
+        ld      a, (ev_pass)
+        cp      2
+        jr      nz, e8f_go
+        ld      a, (reloc)
+        or      a
+        jr      z, e8f_go
+        ld      a, (em_attr)
+        cp      2
+        jr      nz, e8f_go
+        ld      hl, (pc)
+        ld      de, (origin)
+        or      a
+        sbc     hl, de
+        ld      (fx_off), hl
+        ld      hl, (fix_ptr)
+        ld      de, POOL_END - 1
+        or      a
+        sbc     hl, de
+        jr      nc, em16_full
+        ld      hl, (fix_ptr)
+        ld      de, (fx_off)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      (fix_ptr), hl
+e8f_go:
+        ld      a, (em_byte)
+        jp      emit8a
 
 ; ---------------------------------------------------------------
 ; Operand parser. Descriptor block (7 bytes):
@@ -2807,15 +2965,15 @@ ld_r8:
         jp      nz, bad_op
         ld      a, (o2t)
         cp      OT_IBC
-        jr      z, ld_a_ibc
+        jp      z, ld_a_ibc
         cp      OT_IDE
-        jr      z, ld_a_ide
+        jp      z, ld_a_ide
         cp      OT_IND
-        jr      z, ld_a_ind
+        jp      z, ld_a_ind
         cp      OT_I
-        jr      z, ld_a_i
+        jp      z, ld_a_i
         cp      OT_R
-        jr      z, ld_a_r
+        jp      z, ld_a_r
         jp      bad_op
 ld_r8_r8:
         ld      a, (o1c)
@@ -2857,13 +3015,17 @@ ld_r8_imm:
         add     a, a
         add     a, 006h
         call    emit8a
+        ld      a, (o2a)
+        ld      (em_attr), a
         ld      a, (o2v)                ; low byte
-        jp      emit8a
+        jp      emit8fix
 ld_hl_imm:
         ld      a, 036h
         call    emit8a
+        ld      a, (o2a)
+        ld      (em_attr), a
         ld      a, (o2v)
-        jp      emit8a
+        jp      emit8fix
 ld_a_ibc:
         ld      a, 00ah
         jp      emit8a
@@ -2911,8 +3073,10 @@ ld_ixd_imm:
         call    emit8a
         ld      a, (o1d)
         call    emit8a
+        ld      a, (o2a)
+        ld      (em_attr), a
         ld      a, (o2v)
-        jp      emit8a
+        jp      emit8fix
 
 ; destination is a 16-bit register pair
 ld_rr:
@@ -3334,8 +3498,10 @@ alu_src_imm:
         add     a, a
         add     a, 0c6h
         call    emit8a
+        ld      a, (o1a)
+        ld      (em_attr), a
         ld      a, (o1v)
-        jp      emit8a
+        jp      emit8fix
 
 ; ---------------------------------------------------------------
 ; scan_cond: if the cursor is at "CC," (condition name +
@@ -3875,19 +4041,27 @@ db_lp:
         call    peekch
         cp      '"'
         jr      z, db_str
+        cp      027h                    ; ' string (191)
+        jr      z, db_str
         call    eval_expr
         call    chk_undef
+        ld      a, (ev_attr)
+        ld      (em_attr), a
         ld      a, l
-        call    emit8a
+        call    emit8fix
         jr      db_more
 db_str:
         call    getch                   ; opening quote
+        ld      (db_quote), a
 db_slp:
         call    getch
         or      a
         jr      z, db_unterm
-        cp      '"'
+        ld      b, a
+        ld      a, (db_quote)
+        cp      b
         jr      z, db_more
+        ld      a, b
         call    emit8a
         jr      db_slp
 db_more:
@@ -3918,13 +4092,27 @@ dw_lp:
 h_ds:
         call    eval_expr
         call    chk_undef
+        push    hl                      ; count
+        xor     a
+        ld      (ds_fill), a            ; default fill 0
+        call    skipsp
+        call    peekch
+        cp      ','
+        jr      nz, ds_go
+        call    getch                   ; consume ','
+        call    eval_expr               ; fill value (191)
+        call    chk_undef
+        ld      a, l
+        ld      (ds_fill), a
+ds_go:
+        pop     hl
 ds_lp:
         ld      a, h
         or      l
         ret     z
         dec     hl
         push    hl
-        xor     a
+        ld      a, (ds_fill)
         call    emit8a
         pop     hl
         jr      ds_lp
@@ -4546,6 +4734,11 @@ ev_undef:       ds      1
 ev_pass:        ds      1
 ee_opc:         ds      1
 ee_lattr:       ds      1
+etm_opc:        ds      1
+etm_lattr:      ds      1
+etm_attr:       ds      1
+ds_fill:        ds      1
+db_quote:       ds      1
 pn_tmp:         ds      2
 pc:             ds      2
 hi_pc:          ds      2
