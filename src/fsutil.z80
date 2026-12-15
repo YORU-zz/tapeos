@@ -1,0 +1,347 @@
+; fsutil.z80 - FSUTIL: FS1 ver.1 directory/link
+; utility (TOSD program, load 0x4000).  Consumer
+; follow-up for FS1 ver.1 (spec 3.7.2): the operations
+; that have no ver.0 counterpart live here, riding the
+; FSMOD services (MKDIR/RMDIR/LINK via PATH-resolved
+; parent/name pairs).
+;
+; Run: R FSUTIL, then
+;   G 4000 [-v] [0|1] mkdir PATH
+;   G 4000 [-v] [0|1] rmdir PATH
+;   G 4000 [-v] [0|1] link OLD NEW
+; Paths are ver.1 paths (FD0:/BIN/FOO form; a bare
+; name is in the root - there is no current-directory
+; state yet, that arrives with PATH/LIBPATH).
+; Argument form is silent on success (-v restores the
+; banner and DONE); errors always print.  No arguments
+; runs the interactive prompts.  -V prints the banner.
+IOCS_BASE       equ     0e400h
+DIRBUF          equ     06800h
+IDXBUF          equ     06900h
+
+        org     04000h
+        jp      fu_main
+
+        include "src/fs1prog.inc"
+        include "src/fs2cons.inc"
+
+fu_main:
+        call    ver_check
+        ret     c
+        call    fu_args
+        jp      c, fu_inter
+        ld      hl, msg_banner
+        call    prt_verb
+        jp      fu_run
+fu_inter:
+        ld      hl, msg_banner
+        call    C_PRTMSG
+        ld      hl, msg_driveq
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 4
+        call    C_GETLIN
+        ld      a, (linebuf)
+        or      a
+        jp      z, fu_drv0
+        cp      '0'
+        jp      z, fu_drv0
+        cp      '1'
+        jp      nz, fu_usage
+        ld      a, 1
+        jp      fu_drvset
+fu_drv0:
+        xor     a
+fu_drvset:
+        ld      (fs_drv), a
+        ld      hl, msg_cmdq
+        call    C_PRTMSG
+        ld      hl, cmdbuf
+        ld      b, 8
+        call    C_GETLIN
+        or      a
+        ret     z
+        ld      hl, msg_pathq
+        call    C_PRTMSG
+        ld      hl, pathbuf
+        ld      b, 47
+        call    C_GETLIN
+        or      a
+        ret     z
+        ld      a, (cmdbuf)
+        cp      'l'
+        jp      z, fu_ask_new
+        cp      'L'
+        jp      nz, fu_run
+fu_ask_new:
+        ld      hl, msg_newq
+        call    C_PRTMSG
+        ld      hl, newbuf
+        ld      b, 47
+        call    C_GETLIN
+        or      a
+        ret     z
+fu_run:
+        ld      a, (fs_drv)
+        call    f2_is_ver1
+        jp      c, fu_notver1
+        ; dispatch on cmdbuf (case-insensitive first
+        ; two letters are enough: mk / rm / li)
+        ld      hl, cmdbuf
+        ld      a, (hl)
+        call    upcase
+        cp      'M'
+        jp      z, fu_mkdir
+        cp      'R'
+        jp      z, fu_rmdir
+        cp      'L'
+        jp      z, fu_link
+        jp      fu_usage
+fu_mkdir:
+        ld      hl, pathbuf
+        ld      a, (fs_drv)
+        call    f2_path
+        jp      nc, fu_exists
+        or      a
+        jp      nz, fu_ioerr
+        ; absent: PB parent/name -> MKDIR
+        ld      a, (fs_drv)
+        ld      (F2PB + F2_DRV), a
+        rst     008h
+        db      057h                    ; FS2_MKDIR
+        jp      c, fu_ioerr
+        jp      fu_done
+fu_rmdir:
+        ld      hl, pathbuf
+        ld      a, (fs_drv)
+        call    f2_path
+        jp      c, fu_notfound
+        ld      a, (F2PB + F2_FLAG)
+        and     2
+        jp      z, fu_notdir
+        ld      a, (fs_drv)
+        ld      (F2PB + F2_DRV), a
+        rst     008h
+        db      058h                    ; FS2_RMDIR
+        jp      c, fu_ioerr
+        jp      fu_done
+fu_link:
+        ld      hl, pathbuf
+        ld      a, (fs_drv)
+        call    f2_path
+        jp      c, fu_notfound
+        ld      a, (F2PB + F2_FLAG)
+        and     2
+        jp      nz, fu_notdir
+        ld      hl, (F2PB + F2_DIR)
+        ld      (fu_olddir), hl
+        ld      hl, F2PB + F2_NAME
+        ld      de, fu_oldname
+        ld      bc, 16
+        ldir
+        ld      hl, newbuf
+        ld      a, (fs_drv)
+        call    f2_path
+        jp      nc, fu_exists
+        or      a
+        jp      nz, fu_ioerr
+        ld      hl, (F2PB + F2_DIR)
+        ld      (fu_newdir), hl
+        ld      hl, F2PB + F2_NAME
+        ld      de, fu_newname
+        ld      bc, 16
+        ldir
+        call    f2_pb_clear
+        ld      a, (fs_drv)
+        ld      (F2PB + F2_DRV), a
+        ld      hl, fu_oldname
+        ld      de, F2PB + F2_NAME
+        ld      bc, 16
+        ldir
+        ld      hl, (fu_olddir)
+        ld      (F2PB + F2_DIR), hl
+        ld      hl, fu_newname
+        ld      (F2PB + F2_PTR), hl
+        ld      hl, (fu_newdir)
+        ld      (F2PB + F2_DIR2), hl
+        rst     008h
+        db      05ah                    ; FS2_LINK
+        jp      c, fu_ioerr
+fu_done:
+        ld      hl, msg_done
+        call    prt_verb
+        or      a
+        ret
+fu_exists:
+        ld      hl, msg_exists
+        jp      fu_err
+fu_notfound:
+        ld      hl, msg_notfound
+        jp      fu_err
+fu_notdir:
+        ld      hl, msg_notdir
+        jp      fu_err
+fu_notver1:
+        ld      hl, msg_notver1
+        jp      fu_err
+fu_ioerr:
+        ld      hl, msg_ioerr
+fu_err:
+        call    C_PRTMSG
+        scf
+        ret
+fu_usage:
+        ld      hl, msg_usage
+        call    C_PRTMSG
+        scf
+        ret
+
+; fu_args: [-v] [0|1] CMD PATH [NEW].  Carry = no
+; arguments (interactive).  Fills fs_drv, cmdbuf,
+; pathbuf, newbuf, da_on/da_verb.
+fu_args:
+        call    get_argc
+        ld      a, l
+        or      a
+        scf
+        ret     z
+        ld      (da_cnt), a
+        ld      a, 1
+        ld      (da_on), a
+        xor     a
+        ld      (da_idx), a
+        ld      (da_verb), a
+        ld      (fs_drv), a
+fa_opt:
+        ld      a, (da_idx)
+        ld      hl, da_cnt
+        cp      (hl)
+        jp      nc, fu_usage
+        call    arg_nth
+        ld      de, msg_verb_short
+        call    vc_eq
+        jp      z, fa_verb
+        ld      a, (da_idx)
+        call    arg_nth
+        ld      de, msg_verb_long
+        call    vc_eq
+        jp      nz, fa_drvchk
+fa_verb:
+        ld      a, 1
+        ld      (da_verb), a
+        ld      a, (da_idx)
+        inc     a
+        ld      (da_idx), a
+        jp      fa_opt
+fa_drvchk:
+        ld      a, (da_idx)
+        call    arg_nth
+        ld      a, (hl)
+        cp      '0'
+        jp      z, fa_maybedrv
+        cp      '1'
+        jp      nz, fa_cmd
+fa_maybedrv:
+        push    af
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jp      nz, fa_notdrv
+        ; exactly 0/1: drive only if 2+ args follow
+        ld      a, (da_cnt)
+        ld      hl, da_idx
+        sub     (hl)
+        cp      3
+        jp      c, fa_notdrv
+        pop     af
+        sub     '0'
+        ld      (fs_drv), a
+        ld      a, (da_idx)
+        inc     a
+        ld      (da_idx), a
+        jp      fa_cmd
+fa_notdrv:
+        pop     af
+fa_cmd:
+        ld      a, (da_idx)
+        call    arg_nth
+        jp      c, fu_usage
+        ld      de, cmdbuf
+        ld      b, 8
+        call    fu_copy
+        ld      a, (da_idx)
+        inc     a
+        ld      (da_idx), a
+        ld      hl, da_cnt
+        cp      (hl)
+        jp      nc, fu_usage
+        call    arg_nth
+        ld      de, pathbuf
+        ld      b, 47
+        call    fu_copy
+        ld      a, (da_idx)
+        inc     a
+        ld      (da_idx), a
+        ld      hl, da_cnt
+        cp      (hl)
+        jp      nc, fa_done
+        call    arg_nth
+        ld      de, newbuf
+        ld      b, 47
+        call    fu_copy
+fa_done:
+        or      a
+        ret
+; fu_copy: hl = text, de = dest, b = max chars.
+fu_copy:
+        ld      a, (hl)
+        ld      (de), a
+        or      a
+        ret     z
+        inc     hl
+        inc     de
+        djnz    fu_copy
+        xor     a
+        ld      (de), a
+        ret
+prt_verb:
+        ld      a, (da_on)
+        or      a
+        jr      z, pv_go
+        ld      a, (da_verb)
+        or      a
+        ret     z
+pv_go:
+        jp      C_PRTMSG
+
+        include "src/arglib.inc"
+        include "src/veropt.inc"
+
+msg_verb_short: db      "-v", 0
+msg_verb_long:  db      "--verbose", 0
+msg_banner:     db      "FSUTIL - FS1 VER.1 DIRECTORY/LINK", 13, 10, 0
+msg_usage:      db      "G 4000 [-v] [0|1] MKDIR|RMDIR PATH", 13, 10
+                db      "G 4000 [-v] [0|1] LINK OLD NEW", 13, 10, 0
+msg_driveq:     db      "DRIVE (0=FD, 1=RAMDISK)? ", 0
+msg_cmdq:       db      "COMMAND (MKDIR/RMDIR/LINK)? ", 0
+msg_pathq:      db      "PATH? ", 0
+msg_newq:       db      "NEW PATH? ", 0
+msg_done:       db      "DONE", 13, 10, 0
+msg_exists:     db      "ALREADY EXISTS", 13, 10, 0
+msg_notfound:   db      "NOT FOUND", 13, 10, 0
+msg_notdir:     db      "NOT A DIRECTORY / IS A DIRECTORY", 13, 10, 0
+msg_notver1:    db      "NOT AN FS1 VER.1 VOLUME", 13, 10, 0
+msg_ioerr:      db      "DISK ERROR", 13, 10, 0
+
+da_on:          db      0
+da_verb:        db      0
+da_idx:         db      0
+da_cnt:         db      0
+fu_olddir:      dw      0
+fu_newdir:      dw      0
+fu_oldname:     ds      16
+fu_newname:     ds      16
+cmdbuf:         ds      9
+pathbuf:        ds      48
+newbuf:         ds      48
+linebuf:        ds      40

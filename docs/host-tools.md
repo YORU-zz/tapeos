@@ -13,22 +13,30 @@ Python 3 が必要です。一部は pasmo（Z80 アセンブラ）を呼びま�
 ### tostools
 
 既存の .d88 イメージをその場で編集する汎用 CLI（mtools 風）。
-旧形式・FS1 両対応。詳細は [tostools](tostools.md)。
+旧形式・FS1 ver.0・FS1 ver.1（§3.7.2）対応。詳細は
+[tostools](tostools.md)。
 
 ```
-tools/tostools dir    <image.d88>
+tools/tostools dir    <image.d88> [PATH]
 tools/tostools info   <image.d88>
-tools/tostools get    <image.d88> <NAME> [outfile|-]
-tools/tostools put    <image.d88> <file> [NAME] [--load 0x4000] [--replace]
-tools/tostools del    <image.d88> <NAME>
-tools/tostools create <image.d88> [--legacy] [--2hd] [--force]
+tools/tostools get    <image.d88> <NAME|PATH> [outfile|-]
+tools/tostools put    <image.d88> <file> [NAME|PATH] [--load 0x4000] [--replace]
+tools/tostools del    <image.d88> <NAME|PATH>
+tools/tostools create <image.d88> [--legacy|--ver1] [--2hd] [--label NAME] [--force]
 ```
 
-制限：名前は 1〜10 文字・大文字で保存。`create` は起動不可の
-データディスクを作ります（起動可能化はゲスト側 MKTOSD）。
-`--2hd` で 2HD 形状（総レコード数 2464）のデータディスクを
-作ります。既存イメージの編集は 2D／2HD どちらの形状でも
-可能です。
+制限：名前は旧形式・ver.0 で 1〜10 文字、ver.1 では
+`/` 区切り PATH の各成分 1〜16 文字（`dir` の PATH は
+ver.1 のみ、省略時はルート）。いずれも大文字で保存し、
+上書きには `--replace` が要ります。ver.1 の判定は記述子
+世代 3＋フラグ bit0/bit1＋`TOS1` スーパーブロックの三点で、
+主張しながら壊れた像は書き換えずに拒否します。ver.1 操作と
+`create --ver1` は同階層の `tools/fs1v1` を読み込んで委譲
+するため、tostools 単体コピーでは旧形式・ver.0 のみ動きます。
+`create` は起動不可のデータディスクを作ります（起動可能化は
+ゲスト側 MKTOSD）。`--2hd` で 2HD 形状（総レコード数 2464）の
+データディスクを作ります。既存イメージの編集は 2D／2HD
+どちらの形状でも可能です。
 
 ### mkd88
 
@@ -101,8 +109,8 @@ tools/fs1check <image.d88> data <NAME> <out.bin>
 
 FS1 ver.1（一般階層・名前16文字・日時・ハードリンク、
 interface-spec §3.7.2）のホスト側最小ツールです。検証用に
-ver.1 ボリュームを作成・編集・検査します。tostools の
-ver.1 追随は別項目です。
+ver.1 ボリュームを作成・編集・検査します。tostools も
+ver.1 に対応し（上記）、実処理はこの fs1v1 を再利用します。
 
 ```
 tools/fs1v1 create <image.d88> [--2hd] [--label NAME] [--force]
@@ -123,7 +131,7 @@ tools/fs1v1 rebuild <image>
 再計算との一致（ハードリンク重複占有の和集合、ディレクトリ・
 目次チェーン占有含む）を検査します。`put` は上書き COW
 （共有区間は差し替え）、ホスト mtime を FAT 形式へ変換します。
-旧 putfiles／tostools は ver.1 像を拒否して書き換えません。
+旧 putfiles は ver.1 像を拒否して書き換えません。
 
 ### putfont
 

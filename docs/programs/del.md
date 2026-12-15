@@ -102,4 +102,4 @@ DELETED
 - [シェルコマンド リファレンス](../shell-command-reference.md)（`F`：ファイル一覧、`I`：RAMDISK の初期化）
 - [完全コマンドリファレンス](../command-reference.md)（作成予定）
 
-- FS1 ver.1 ボリューム（interface-spec §3.7.2）は対象外です。開くと `FS1 VER.1 VOLUME - NOT DELETED` と表示して何も書き換えずに終了します。ver.1 の削除・目次再計算は消費者追随の別項目で、それまではホストツール `tools/fs1v1` を使ってください。**本対応以前の REBUILD バイナリを ver.1 ボリュームへ実行すると破壊します**（旧 REBUILD は破損 FS1 の修復として索引と記述子を書き直すため）。既配布像の旧 REBUILD は ver.1 に対して使わないでください。
+- FS1 ver.1 ボリューム（interface-spec §3.7.2）にも対応します。名前はパスで指定できます（例：`g 4000 0 BIN/FOO.TXT`、`FD0:/BIN/FOO.TXT`）。PATH サービスで解決し、FS2 DELETE で削除します。対話形式と `-v` では対象を表示し、対話形式では確認も行います。引数形式は無言原則どおりです。ディレクトリは削除できません（空目次の削除は [FSUTIL](fsutil.md) の `rmdir`）。ハードリンクは最後の参照でのみ領域が解放されます。**本対応以前の REBUILD バイナリを ver.1 ボリュームへ実行すると破壊します**（旧 REBUILD は破損 FS1 の修復として索引と記述子を書き直すため）。既配布像の旧 REBUILD は ver.1 に対して使わないでください。

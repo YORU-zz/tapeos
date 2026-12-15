@@ -54,6 +54,7 @@ IDXBUF          equ     06900h
         jp      del_main
 
         include "src/fs1prog.inc"
+        include "src/fs2cons.inc"
 
 del_main:
         call    ver_check               ; -V/--version?
@@ -185,15 +186,151 @@ del_notfound:
 del_notosd:
         ld      hl, msg_notosd
         call    C_PRTMSG
-        jr      del_exit
+        jp      del_exit
 del_damaged:
         ld      hl, msg_damaged
         call    C_PRTMSG
-        jr      del_exit
+        jp      del_exit
 del_ver1:
-        ld      hl, msg_ver1
+        jp      dv_loop
+; --- FS1 ver.1 path (spec 3.7.2): names are paths,
+; deletion rides the FS2 DELETE service (hard-link
+; aware; directories/read-only refused by the module).
+dv_loop:
+        ld      a, (da_on)
+        or      a
+        jp      nz, dv_aloop
+        ld      hl, msg_fileq
         call    C_PRTMSG
-        jr      del_exit
+        ld      hl, linebuf
+        ld      b, 39
+        call    C_GETLIN
+        or      a
+        jp      z, del_exit
+        ld      hl, linebuf
+        call    dv_one                  ; a = 0 ok, 1 not
+                                        ; found, 2 error
+        cp      1
+        jp      z, dv_notfound
+        cp      3
+        jp      z, dv_isdir
+        cp      2
+        jp      z, del_ioerr
+        ; confirm before deleting (interactive)
+        ld      hl, msg_confirm
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 4
+        call    C_GETLIN
+        ld      a, (linebuf)
+        cp      'Y'
+        jp      z, dv_do
+        cp      'y'
+        jp      z, dv_do
+        ld      hl, msg_skipped
+        call    C_PRTMSG
+        jp      dv_loop
+dv_do:
+        call    dv_delete
+        jp      c, del_ioerr
+        ld      hl, msg_deleted
+        call    C_PRTMSG
+        jp      dv_loop
+dv_notfound:
+        ld      hl, msg_notfound
+        call    C_PRTMSG
+        jp      dv_loop
+dv_isdir:
+        ld      hl, msg_isdir
+        call    C_PRTMSG
+        jp      dv_loop
+dv_aloop:
+        ld      a, (da_idx)
+        ld      hl, da_cnt
+        cp      (hl)
+        jp      nc, del_exit
+        call    arg_nth
+        jp      c, del_exit
+        call    dv_one
+        cp      1
+        jp      z, dv_a_notfound
+        cp      3
+        jp      z, dv_a_isdir
+        cp      2
+        jp      z, dv_a_err
+        call    dv_delete
+        jp      c, dv_a_err
+        ld      hl, msg_deleted
+        call    prt_verb
+        jp      dv_a_adv
+dv_a_notfound:
+        ld      hl, msg_notfound
+        call    C_PRTMSG
+        jp      dv_a_adv
+dv_a_isdir:
+        ld      hl, msg_isdir
+        call    C_PRTMSG
+        jp      dv_a_adv
+dv_a_err:
+        ld      hl, msg_ioerr
+        call    C_PRTMSG
+dv_a_adv:
+        ld      a, (da_idx)
+        inc     a
+        ld      (da_idx), a
+        jp      dv_aloop
+; dv_one: hl = path text.  Resolve via PATH; show the
+; entry when interactive or -v.  a = 0 resolved (PB
+; holds parent/name for dv_delete), 1 absent, 2 error
+; (including a directory target).
+dv_one:
+        ld      a, (fs_drv)
+        call    f2_path
+        jp      nc, dv_found
+        or      a
+        jp      nz, dv_err
+        ld      a, 1
+        ret
+dv_found:
+        ld      a, (F2PB + F2_FLAG)
+        and     2
+        jp      nz, dv_dir              ; directory
+        ld      a, (da_on)
+        or      a
+        jp      z, dv_show
+        ld      a, (da_verb)
+        or      a
+        jp      z, dv_ok
+dv_show:
+        ld      hl, F2PB + F2_NAME
+        call    f2_print_name16
+        ld      a, ' '
+        call    C_CONOUT
+        ld      hl, (F2PB + F2_SIZE)
+        call    C_HEX16
+        ld      a, ' '
+        call    C_CONOUT
+        ld      hl, (F2PB + F2_LOAD)
+        call    C_HEX16
+        call    C_CRLF
+dv_ok:
+        xor     a
+        ret
+dv_dir:
+        ld      a, 3
+        ret
+dv_err:
+        ld      a, 2
+        ret
+; dv_delete: FS2 DELETE on the PB parent/name.  The
+; drive cell is rewritten because PATH may have taken
+; a drive prefix from the path text.
+dv_delete:
+        ld      a, (fs_drv)
+        ld      (F2PB + F2_DRV), a
+        rst     008h
+        db      056h                    ; FS2_DELETE
+        ret
 del_ioerr:
         ld      hl, msg_ioerr
         call    C_PRTMSG
@@ -420,6 +557,8 @@ msg_badname:
         db      "BAD NAME", 13, 10, 0
 msg_notfound:
         db      "NOT FOUND", 13, 10, 0
+msg_isdir:
+        db      "IS A DIRECTORY", 13, 10, 0
 msg_notosd:
         db      "NO TOSD DISK", 13, 10, 0
 msg_damaged:

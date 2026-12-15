@@ -18,9 +18,10 @@
 ; veneer reloads FS2MOD), and all FS2 state that must survive
 ; eviction (the ALLOC/COMMIT pending state) lives in the
 ; parameter block in work-page RAM, not in the area.  The
-; formatter is a separate overlay (FS2FMT, this file with
-; FS2_FMT defined) loaded into the driver-area seat (0D000h)
-; for FS2_FORMAT only, so the hot body fits the area.
+; utility entries live in a separate overlay (FS2UTL,
+; this file with FS2_UTL defined plus fs2utl.inc) loaded
+; into the driver-area seat (0D000h) for FORMAT / ENUM /
+; RENAME / REBUILD only, so the hot body fits the area.
 ;
 ; The including file defines, before the include:
 ;   IOCS_BASE  IOCS table address (0E400h)
@@ -162,7 +163,6 @@ ldir_go:
         ldir
         ret
 
-        IF      NOT DEFINED FS2_FMT
 ; rd_tdir: read (w_blk) into DIRBUF and check the TDIR
 ; magic.  Carry = I/O error / corrupt.
 rd_tdir:
@@ -214,9 +214,7 @@ dcn_bad:
         ld      a, 1
         scf
         ret
-        ENDIF
 
-        IF      NOT DEFINED FS2_FMT
 ; ---------------------------------------------------------------
 ; v_open: validate the PB drive's volume as FS1 ver.1 (the
 ; three-point rule: descriptor generation 3 + non-compatible
@@ -365,7 +363,6 @@ gd_chk:
         ret
 gd_bad:
         jp      vo_bad
-        ENDIF
 
 ; set_pb_dir: PB_DIR = hl (LE32, high half zero).
 set_pb_dir:
@@ -461,7 +458,6 @@ nr_ok:
         or      a
         ret
 
-        IF      NOT DEFINED FS2_FMT
 ; ---------------------------------------------------------------
 ; Directory chain walking.  w_head = directory head block.
 ; find_in_dir: PB_NAME in (w_head).  Found: carry clear,
@@ -543,6 +539,7 @@ ent_to_pb:
         ldir
         ret
 
+        IF      NOT DEFINED FS2_UTL
 ; free_slot: (w_head) -> (e_blk)/(e_slot) of a free slot,
 ; extending the chain by one block when full.  Carry =
 ; corrupt / disk full.  Clobbers DIRBUF/IDXBUF.
@@ -613,6 +610,7 @@ fsl_extend:
         or      a
         ret
 
+        ENDIF
 ; write_entry: entcopy -> (e_blk)/(e_slot).  With A = 1 the
 ; slot is cleared instead.  Carry = I/O error.
 write_entry:
@@ -645,6 +643,7 @@ we_save:
         ld      de, (e_blk)
         jp      wr_dir
 
+        IF      NOT DEFINED FS2_UTL
 ; stamp_ent: entcopy mtime = now.
 stamp_ent:
         call    mtime_now
@@ -732,7 +731,6 @@ add_a_hl:
         add     hl, de
         ret
 
-        IF      NOT DEFINED FS2_FMT
 ; ---------------------------------------------------------------
 ; Free index (TOSG chain).  Extents are 8 bytes (start LE32,
 ; length LE32; high halves zero on current media), 29 per
@@ -797,6 +795,7 @@ ext_ptr:
         add     hl, de
         ret
 
+        IF      NOT DEFINED FS2_UTL
 ; alloc_blocks: hl = blocks wanted (> 0) -> hl = start.
 ; First-fit over the TOSG chain.  Carry = no fitting extent
 ; / corrupt index.  (t_want) holds the request.
@@ -1277,6 +1276,7 @@ ei_shift_n:
         lddr
         ret
 
+        ENDIF
 ; scan_refs: hl = start block -> a = number of live
 ; non-directory entries pointing at it (the hard-link
 ; reference count; there is no stored count).  Walks every
@@ -1532,6 +1532,7 @@ fs2_find:
         or      a
         ret
 
+        IF      NOT DEFINED FS2_UTL
 ; fs2_alloc: reserve an extent for PB name in PB dir.
 ; PB_SIZE = bytes to reserve, or PB_FLAG bit1 = reserve the
 ; largest extent; bit0 = no-reuse (always fresh, old entry
@@ -1904,7 +1905,7 @@ mdb_write:
         ld      de, (t_newblk)
         jp      wr_dir
 
-        IF      NOT DEFINED FS2_FMT
+        IF      NOT DEFINED FS2_UTL
 ; fs2_rmdir: PB drive/dir(parent)/name.  The directory
 ; must hold only "." and ".."; its chain blocks are freed.
 ; The root cannot be removed (it has no parent entry).
@@ -2287,7 +2288,7 @@ pc_bad:
         ret
 
         ENDIF
-        IF      DEFINED FS2_FMT
+        IF      DEFINED FS2_UTL
 ; fs2_format: explicitly format the PB drive as FS1 ver.1.
 ; PB_NAME = volume label, PB_SIZE low word = total blocks
 ; override (0 = take the total from MINFO; required for a
@@ -2485,11 +2486,11 @@ ff_deflabel:
 
         ELSE
 fs2_format:
-        scf                             ; in FS2FMT overlay
+        scf                             ; in FS2UTL overlay
         ret
         ENDIF
 
-        IF      NOT DEFINED FS2_FMT
+        IF      NOT DEFINED FS2_UTL
 ; ---------------------------------------------------------------
 ; Compatibility entries for the existing interfaces on a
 ; ver.1 volume (root directory only, 10-character names,

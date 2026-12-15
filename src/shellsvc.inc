@@ -141,10 +141,16 @@ svc_addr_list:
         dw      fsm_stub25
         dw      fsm_stub26
         dw      fsm_stub27
+        dw      fsm_stub28              ; 28-30: FS2 utility
+        dw      fsm_stub29              ; services (enum/rename/
+        dw      fsm_stub30              ; rebuild, utility ovl)
         ELSE
-        dw      i_stub                  ; 19-27: no ver.1 layer on
+        dw      i_stub                  ; 19-30: no ver.1 layer on
         dw      i_stub                  ; this target yet; the
         dw      i_stub                  ; defined failure
+        dw      i_stub
+        dw      i_stub
+        dw      i_stub
         dw      i_stub
         dw      i_stub
         dw      i_stub
@@ -379,7 +385,7 @@ i_argadr:
 ;   0x00-0x23: IOCS seats 0-35, entered through the
 ;     IOCS_BASE jump table itself (the JP there executes),
 ;     so a hooked/replaced seat is honoured.
-;   0x40-0x5B: shell services 0-27, taken straight from
+;   0x40-0x5E: shell services 0-30, taken straight from
 ;     svc_addr_list - no SHLSVC registration needed.
 ;   0x60/0x61, 0x70/0x71, 0x80-0x82, 0x90/0x91: the
 ;     display / graphic / PSG / PCG layers (roadmaps
@@ -388,7 +394,7 @@ i_argadr:
 ;     defined in this version, carry clear (0 = defined
 ;     but its backing absent occurs only on the MZ-80K
 ;     ROM form). BC/DE/HL preserved; Z reflects A == 0.
-;   0xF1 SYSVER: -> A = 5, carry clear. BC/DE/HL kept.
+;   0xF1 SYSVER: -> A = 6, carry clear. BC/DE/HL kept.
 ;   else: unimplemented - carry set, A and BC/DE/HL kept,
 ;     other flags kept (the i_stub convention, plus A).
 ; The MZ-80K body excludes this: its ROM owns 0008h and
@@ -415,7 +421,7 @@ syscall_entry:
         jp      c, sys_iocs
         cp      040h
         jp      c, sys_unimpl
-        cp      05ch
+        cp      05fh
         jp      c, sys_svc
         ld      hl, sys_tab
         ld      b, 11
@@ -449,7 +455,7 @@ sys_cap_entry:
         jr      c, sys_cap_yes
         cp      040h
         jr      c, sys_cap_unk
-        cp      05ch
+        cp      05fh
         jr      c, sys_cap_yes
         push    bc
         push    hl
@@ -478,7 +484,7 @@ sys_cap_yes:
         or      a
         ret
 sys_ver_entry:
-        ld      a, 5                    ; SYSVER: version 5
+        ld      a, 6                    ; SYSVER: version 6
         or      a                       ; carry clear
         ret
 sys_tab:
@@ -1231,6 +1237,15 @@ fsm_stub26:
         jr      fsm_dispatch
 fsm_stub27:
         ld      b, 9
+        jr      fsm_dispatch
+fsm_stub28:
+        ld      b, 13
+        jr      fsm_dispatch
+fsm_stub29:
+        ld      b, 14
+        jr      fsm_dispatch
+fsm_stub30:
+        ld      b, 15
         jr      fsm_dispatch
 ; fsm_dispatch: b = FSMOD entry index (1-9 services).
 fsm_dispatch:

@@ -43,7 +43,7 @@
 ; Memory map (side effects, also in the public docs):
 ;   04000h..        this image (overwrites the shell
 ;                   front; returning reloads it)
-;   09300h..0b65fh  cons arena (2264 cells x 4 bytes;
+;   09380h..0b65fh  cons arena (2232 cells x 4 bytes;
 ;                   the base moved up from 09000h to fit
 ;                   the stream primitives in the image)
 ;   0b660h..0b8dfh  GC bitmaps (roadmap 69)
@@ -148,14 +148,16 @@ C_ARGADR        equ     IOCS_BASE + 3 * 32
 C_EPADR         equ     IOCS_BASE + 3 * 34
 C_SHLSVC        equ     IOCS_BASE + 3 * 33
 
-CONS_BASE       equ     09300h
+CONS_BASE       equ     09380h
 ; Roadmap 69: the GC bitmaps (610 bytes, cleared on
 ; every collect) moved out of the image into the top
 ; of the cons arena, freeing image room below 0x9000
 ; for the dir-list primitive.  Cons cap 2616 -> 2456.
 ; The stream primitives then needed image room past
 ; 0x9000, so the arena base moved to 0x9300 and the
-; cap fell to 2264 cells.  The CFIO swap and the
+; cap fell to 2264 cells; the ver.1 script load
+; (FILER.SCM from a ver.1 root) moved it to 0x9380
+; and the cap to 2232 cells.  The CFIO swap and the
 ; exec-program snapshot both cover 0x9000..0xCFFF /
 ; 0x4000..0xCFFF whole, so the image tail past 0x9000
 ; is saved and restored with the arenas.
@@ -312,6 +314,8 @@ autoload:
         ret     c
         call    file_begin
         ret     c
+        call    fs_is_ver1              ; carry = ver.1
+        jp      c, autoload_v1
         call    find_entry
         ret     c
         ld      de, 10
@@ -325,6 +329,7 @@ autoload:
         inc     hl
         ld      d, (hl)
         ld      (exec_size), de
+autoload_have:
         ld      a, 1
         ld      (gc_on), a              ; loading churns
         IF      SHVARIANT_F
@@ -339,14 +344,59 @@ autoload:
         ld      (tscm_fdest), hl
         ld      hl, SCRPSIZE
         ld      (tscm_fcap), hl
+        ld      a, (fs_mode)
+        cp      3
+        jr      z, autoload_v1_rd       ; ver.1: direct read
         call    find_entry
         jp      c, autoload_fail
         call    file_read_data
         jp      c, autoload_fail
+        jr      autoload_eval
+autoload_v1_rd:
+        ld      hl, (exec_start)
+        ld      (tscm_fstart), hl
+        ld      hl, (exec_size)
+        ld      (tscm_filelen), hl
+        call    file_read_sectors
+        jp      c, autoload_fail
+autoload_eval:
         ld      hl, SCRBUF
         ld      de, (tscm_filelen)
         call    auto_eval
         jp      autoload_ok
+; autoload_v1: script file in the root of an FS1 ver.1
+; volume (FILER.SCM copied there, for one): FIND via
+; the FSMOD service (RST 08H 53h) fills PB start/size;
+; the sector reads below are then the same direct reads
+; as ver.0 (the extent is contiguous).  fs_mode = 3
+; marks the ver.1 form for the small-script read.
+autoload_v1:
+        call    fsm_pb0
+        ld      hl, NAMEBUF
+        ld      de, FSMPB + 2
+        ld      bc, 10
+        ldir
+        ld      hl, FSMPB + 12
+        ld      b, 6
+        ld      a, 32
+al_v1_pad:
+        ld      (hl), a
+        inc     hl
+        djnz    al_v1_pad
+        rst     008h
+        db      053h                    ; FSMOD FIND
+        ret     c
+        ld      hl, (FSMPB + 28)        ; size high half
+        ld      a, h
+        or      l
+        jp      nz, autoload_fail       ; > 64KB script
+        ld      hl, (FSMPB + 22)
+        ld      (exec_start), hl
+        ld      hl, (FSMPB + 26)
+        ld      (exec_size), hl
+        ld      a, 3
+        ld      (fs_mode), a
+        jp      autoload_have
 autoload_fail:
         xor     a
         ld      (tscm_script_mode), a
@@ -813,6 +863,10 @@ save_script_native:
 ; The current drive is the shell's shared cell cur_drv
 ; (FRONT_CELL+4 = 0xE904, interface-spec section 11).
 CUR_DRV         equ     0e904h
+; FS1 ver.1 (FSMOD frame, spec 3.7.2/3.7.3) services
+; take the parameter block FSMPB; dir-list / delete-file
+; use ENUM (RST 08H 5Ch) / DELETE (56h) on a ver.1 volume.
+FSMPB           equ     0e9c0h
 
         include "fs1prog.inc"
 
@@ -833,14 +887,13 @@ name_from_string:
         pop     hl
         call    str_obj_len
         ld      a, h
-        or      l
-        jp      z, nfs_bad
-        ld      a, h
         or      a
-        jp      nz, nfs_bad
+        jr      nz, nfs_bad
         ld      a, l
-        cp      11
-        jp      nc, nfs_bad
+        dec     a
+        cp      10
+        jr      nc, nfs_bad              ; length not 1..10
+        inc     a
         ld      b, a
         ld      hl, (nfs_addr)
         ld      de, tscm_namebuf
@@ -881,11 +934,15 @@ file_read_data:
         inc     hl
         ld      d, (hl)
         ld      (tscm_filelen), de
+; file_read_sectors: (tscm_fstart)/(tscm_filelen) preset
+; -> (tscm_fdest), cap (tscm_fcap).  Carry = failure.
+file_read_sectors:
+        ld      de, (tscm_filelen)
         ld      hl, (tscm_fcap)
         inc     hl
         or      a
         sbc     hl, de
-        jp      c, frd_big
+        jr      c, frd_big
         ; sectors = (len + 255) >> 8
         ld      hl, (tscm_filelen)
         ld      de, 255
@@ -906,9 +963,9 @@ frd_l:
         ld      hl, (tscm_fptr)
         ld      a, (fs_drv)
         or      a
-        jp      nz, frd_rd
+        jr      nz, frd_rd
         call    C_DREAD
-        jp      frd_chk
+        jr      frd_chk
 frd_rd:
         call    C_RREAD
 frd_chk:
@@ -920,7 +977,7 @@ frd_chk:
         ld      hl, (tscm_frec)
         inc     hl
         ld      (tscm_frec), hl
-        jp      frd_l
+        jr      frd_l
 frd_big:
         scf
         ret
@@ -993,12 +1050,12 @@ file_write_data:
         add     hl, de
         ld      a, h
         or      a
-        jp      nz, fwd_sec
+        jr      nz, fwd_sec
         ld      a, 1
 fwd_sec:
         ld      (tscm_wsec), a
         call    find_entry
-        jp      c, fwd_alloc
+        jr      c, fwd_alloc
         ld      (tscm_wentry), hl
         ; old sectors from old size at +12
         ld      de, 12
@@ -1008,19 +1065,19 @@ fwd_sec:
         ld      d, (hl)
         ld      a, d
         or      e
-        jp      z, fwd_old0
+        jr      z, fwd_old0
         dec     de
         ld      a, d
         inc     a
-        jp      fwd_oldsec
+        jr      fwd_oldsec
 fwd_old0:
         xor     a
 fwd_oldsec:
         ld      b, a
         ld      a, (tscm_wsec)
         cp      b
-        jp      c, fwd_reuse
-        jp      z, fwd_reuse
+        jr      c, fwd_reuse
+        jr      z, fwd_reuse
         ; free the old extent, clear the entry, allocate
         ld      hl, (tscm_wentry)
         ld      de, 10
@@ -1030,7 +1087,7 @@ fwd_oldsec:
         ld      d, (hl)                  ; de = old start
         ld      a, b
         or      a
-        jp      z, fwd_clr
+        jr      z, fwd_clr
         push    bc
         push    de
         ld      hl, (tscm_wentry)
@@ -1057,7 +1114,7 @@ fwd_clr:
         ld      (hl), 0                 ; free the slot
         call    dir_save_n
         ret     c
-        jp      fwd_alloc
+        jr      fwd_alloc
 fwd_reuse:
         ld      hl, (tscm_wentry)
         ld      de, 10
@@ -1088,8 +1145,8 @@ fwd_scan:
         ld      h, 0
         or      a
         sbc     hl, de                  ; needed - length
-        jp      c, fwd_fit
-        jp      z, fwd_fit
+        jr      c, fwd_fit
+        jr      z, fwd_fit
         pop     hl
         ld      de, 4
         add     hl, de
@@ -1373,21 +1430,32 @@ pfw_foreign:
 
 ; (delete-file "NAME") -> #t / #f (absent).  FS1 only for
 ; the space reclaim; the entry is cleared either way on
-; writable media.
+; writable media.  On an FS1 ver.1 volume (descriptor
+; generation 3 + flag bit1, fs_is_ver1) the root entry is
+; deleted through the FSMOD DELETE service (RST 08H 56h,
+; FSMPB name / directory 0 = root), which also reclaims
+; the extent; names up to 16 characters work there.  A
+; directory name fails in the service and returns #f.
 p_deletefile:
-        call    st_nowriter             ; writer owns index
+        call    st_nowriter             ; writer owns index/PB
         call    pa_arg1
-        push    hl
+        ld      (op_a), hl
         call    pa_end
-        pop     hl
-        call    file_find
+        call    file_begin
+        jp      c, ret_false
+        ld      hl, (op_a)
+        call    fs_is_ver1
+        jr      c, pdf_v1
+        call    name_from_string
+        jp      c, ret_false
+        call    find_entry
         jp      c, ret_false
         ld      (tscm_wentry), hl
         ld      a, (fs_mode)
         cp      2
         jp      z, throw_tape           ; read-only medium
         cp      1
-        jp      nz, pdf_clr
+        jr      nz, pdf_clr
         ld      hl, (tscm_wentry)
         ld      de, 10
         add     hl, de
@@ -1401,7 +1469,7 @@ p_deletefile:
         ld      d, (hl)
         ld      a, d
         or      e
-        jp      z, pdf_clr
+        jr      z, pdf_clr
         dec     de
         ld      a, d
         inc     a
@@ -1411,20 +1479,78 @@ p_deletefile:
                                         ; destroys de)
         ; clear the entry first (DIRBUF/dirblk are valid
         ; from find_entry), then free the extent
-        ld      hl, (tscm_wentry)
-        ld      (hl), 0
-        call    dir_save_n
-        jp      c, throw_tape
+        call    pdf_clrsave
         ld      hl, (tscm_wstart)
         pop     de
         call    fs_free_extent
         jp      ret_true
 pdf_clr:
+        call    pdf_clrsave
+        jp      ret_true
+pdf_clrsave:
         ld      hl, (tscm_wentry)
         ld      (hl), 0
         call    dir_save_n
         jp      c, throw_tape
+        ret
+
+; pdf_v1: hl = name STR on a ver.1 volume -> #t / #f via
+; FSMOD DELETE in the root directory.  The name is
+; uppercased and space-padded to the 16-byte PB field;
+; length outside 1..16 is absent (#f), a non-string
+; throws as in name_from_string.
+pdf_v1:
+        call    need_str
+        call    str_obj_len
+        ld      a, h
+        or      a
+        jp      nz, ret_false
+        ld      a, l
+        dec     a
+        cp      16
+        jp      nc, ret_false           ; length not 1..16
+        inc     a
+        push    af                      ; length
+        call    fsm_pb0
+        ld      hl, FSMPB + 2
+        ld      b, 16
+        ld      a, 32
+pdf_pad:
+        ld      (hl), a
+        inc     hl
+        djnz    pdf_pad
+        pop     af
+        ld      b, a
+        ld      hl, (op_a)
+        call    str_obj_addr
+        ld      de, FSMPB + 2
+pdf_cp:
+        ld      a, (hl)
+        call    upcase
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    pdf_cp
+        rst     008h
+        db      056h                    ; FSMOD DELETE
+        jp      c, ret_false
         jp      ret_true
+
+; fsm_pb0: FSMPB zeroed (flags / directory 0 = root /
+; reserved fields) with the current drive at +0.  The
+; whole block is cleared, so callers must hold no
+; ALLOC..COMMIT reservation in it (st_nowriter).
+fsm_pb0:
+        ld      hl, FSMPB
+        ld      b, 64
+        xor     a
+fsm_z:
+        ld      (hl), a
+        inc     hl
+        djnz    fsm_z
+        ld      a, (CUR_DRV)
+        ld      (FSMPB), a
+        ret
 
 
 ; (dir-list) -> list of (name sectors loadpage), one per
@@ -1440,12 +1566,38 @@ pdf_clr:
 ; list is built (the partial list is not a root); on an
 ; E_HEAP throw it stays off -- callers re-enable with
 ; (gc-mode #t).
+;
+; FS1 ver.1: the root directory is enumerated through
+; the FSMOD ENUM service (RST 08H 5Ch) in batches of 16
+; raw 32-byte entries staged in tscm_loadbuf, following
+; the next-index output until it reads FFFFh.  Names are
+; the 16-byte field with trailing spaces trimmed;
+; sectors saturates at 16383 (the fixnum ceiling, a file
+; past 4MB).  Directory entries are excluded -- the
+; (name sectors loadpage) shape has no directory marker,
+; and FILER cannot enter one; subdirectories are simply
+; not listed (documented limitation).  fs_mode is set to
+; 3 (the resident layer's module-format mode) for the
+; scan's own dispatch; every other primitive re-runs
+; file_begin before reading fs_mode.  ENUM needs FSMPB,
+; so an open stream writer (which owns the PB between
+; ALLOC and COMMIT) makes the ver.1 form throw E_TAPE,
+; like delete-file.  An ENUM failure before any entry
+; returns #f; mid-scan it returns the entries gathered
+; so far, mirroring a directory-block read failure.
 p_dirlist:
         ld      a, h
         or      l
         jp      nz, throw_arity
         call    file_begin
         jp      c, ret_false
+        call    fs_is_ver1              ; DIRBUF = descriptor
+        jr      nc, pdl_gc
+        call    st_nowriter             ; PB owns ALLOC state;
+                                        ; throw before GC off
+        ld      a, 3
+        ld      (fs_mode), a
+pdl_gc:
         ld      a, (gc_on)
         ld      (dl_gcon), a
         or      a
@@ -1456,6 +1608,9 @@ p_dirlist:
 pdl_go:
         ld      hl, 0
         ld      (dl_list), hl
+        ld      a, (fs_mode)
+        cp      3
+        jp      z, pdl_v1
         xor     a
         ld      (dirblk), a
 pdl_blk:
@@ -1496,34 +1651,42 @@ pdl_cut:
         dec     (hl)
         jr      pdl_trim
 pdl_fields:
+        ld      a, (fs_mode)
+        cp      3
+        jr      z, pdl_cons             ; ver.1 fields are
+                                        ; extracted in pdl_vlp
         ld      hl, (dl_ptr)
         ld      de, 12
         add     hl, de
-        ld      e, (hl)
+        ld      e, (hl)                 ; size low
         inc     hl
-        ld      d, (hl)
+        ld      d, (hl)                 ; size high
         inc     hl
         inc     hl
-        ld      a, (hl)
+        ld      a, (hl)                 ; load high byte
         ld      (dl_page), a
+        ld      l, d
+        ld      h, 0
         ld      a, e
         or      a
-        ld      a, d
         jr      z, pdl_sec
-        inc     a
+        inc     hl                      ; ceil(size / 256)
 pdl_sec:
-        ld      (dl_sec), a
+        ld      (dl_sec), hl
+pdl_cons:
+        ; page (0..255) and sectors (0..16383, clamped on
+        ; ver.1) are in fixnum range: encode directly.
         ld      a, (dl_page)
         ld      l, a
         ld      h, 0
-        call    fix_from_int
+        add     hl, hl
+        inc     hl
         ld      de, 0
         call    mk_cons
         push    hl
-        ld      a, (dl_sec)
-        ld      l, a
-        ld      h, 0
-        call    fix_from_int
+        ld      hl, (dl_sec)
+        add     hl, hl
+        inc     hl
         pop     de
         call    mk_cons
         push    hl
@@ -1538,18 +1701,19 @@ pdl_sec:
         call    mk_cons
         ld      (dl_list), hl
 pdl_adv:
+        ld      a, (fs_mode)
+        cp      3
+        jp      z, pdl_vadv
         ld      hl, (dl_ptr)
         ld      de, 16
         add     hl, de
         ld      (dl_ptr), hl
         jp      pdl_lp
 pdl_next:
-        ld      a, (dirblk)
-        inc     a
-        ld      (dirblk), a
-        ld      b, a
+        ld      hl, dirblk
+        inc     (hl)
         ld      a, (fs_nblk)
-        cp      b
+        cp      (hl)
         jr      c, pdl_done
         jr      z, pdl_done
         jp      pdl_blk
@@ -1558,6 +1722,95 @@ pdl_done:
         ld      (gc_on), a
         ld      hl, (dl_list)
         ret
+
+; pdl_vfail: ENUM failed; #f when nothing was gathered
+; yet, else the partial list (pdl_done).
+pdl_vfail:
+        ld      hl, (dl_list)
+        ld      a, h
+        or      l
+        jr      nz, pdl_done
+        ld      hl, 2                   ; #f
+        ld      (dl_list), hl
+        jr      pdl_done
+
+; pdl_v1: FS1 ver.1 root enumeration via ENUM batches.
+; dl_idx (the tscm_wentry cell, dead during dir-list)
+; holds the next start index between batches.
+pdl_v1:
+        ld      hl, 0
+        ld      (dl_idx), hl
+pdl_vb:
+        call    fsm_pb0                 ; drive, root dir
+        ld      hl, tscm_loadbuf
+        ld      (FSMPB + 36), hl        ; entry buffer
+        ld      (dl_ptr), hl
+        ld      a, 16
+        ld      (FSMPB + 26), a         ; capacity, entries
+        ld      hl, (dl_idx)
+        ld      (FSMPB + 22), hl        ; start index
+        rst     008h
+        db      05ch                    ; FSMOD ENUM
+        jr      c, pdl_vfail
+        ld      hl, (FSMPB + 22)
+        ld      (dl_idx), hl            ; next / FFFFh = end
+        ld      a, (FSMPB + 26)
+        ld      (dl_cnt), a             ; entries returned
+        or      a
+        jr      z, pdl_done             ; 0 = end of directory
+pdl_vlp:
+        ld      a, (dl_cnt)
+        or      a
+        jr      z, pdl_vnext
+        dec     a
+        ld      (dl_cnt), a
+        ld      hl, (dl_ptr)
+        ld      de, 16
+        add     hl, de
+        bit     0, (hl)                 ; attribute: directory
+        jr      nz, pdl_vadv            ; excluded (see head)
+        inc     hl
+        inc     hl
+        inc     hl                      ; +19 load high byte
+        ld      a, (hl)
+        ld      (dl_page), a
+        ld      de, 5
+        add     hl, de                  ; +24 size LE32
+        ld      a, (hl)                 ; size byte 0
+        inc     hl
+        ld      e, (hl)                 ; size byte 1
+        inc     hl
+        ld      d, (hl)                 ; size byte 2
+        inc     hl
+        ld      b, (hl)                 ; size byte 3
+        ex      de, hl                  ; hl = size >> 8
+        or      a
+        jr      z, pdl_vclamp
+        inc     hl                      ; ceil(size / 256)
+pdl_vclamp:
+        ld      a, h
+        and     0c0h                    ; sectors >= 16384,
+        or      b                       ; or size byte 3 set
+        jr      z, pdl_vstore
+        ld      hl, 03fffh              ; fixnum ceiling
+pdl_vstore:
+        ld      (dl_sec), hl
+        ld      a, 16
+        ld      (dl_nlen), a
+        jp      pdl_trim
+pdl_vnext:
+        ld      hl, (dl_idx)
+        inc     hl                      ; FFFFh wraps to 0
+        ld      a, h
+        or      l
+        jp      nz, pdl_vb
+        jp      pdl_done
+pdl_vadv:
+        ld      hl, (dl_ptr)
+        ld      de, 32
+        add     hl, de
+        ld      (dl_ptr), hl
+        jr      pdl_vlp
 
 
 ; ===============================================================
@@ -2429,10 +2682,10 @@ name_to_cfio:
         or      a
         jr      nz, ntc_bad
         ld      a, l
-        or      a
-        jr      z, ntc_bad
-        cp      64
-        jr      nc, ntc_bad
+        dec     a
+        cp      63
+        jr      nc, ntc_bad              ; length not 1..63
+        inc     a
         ld      b, a
         ld      hl, (nfs_addr)
         ld      de, cfio_name
@@ -4888,7 +5141,14 @@ cfio_len:       ds      2
 cfio_rem:       ds      2
 cfio_argp:      ds      2
 cfio_svcptr:    ds      2
+; cfio_name and exec_args share one 64-byte cell (image
+; size, roadmap 69's arena limit): a foreign operation
+; writes cfio_name fresh before every CFIO call, and
+; exec-program writes exec_args fresh before launch and
+; its whole-image snapshot restores the cell afterwards,
+; so neither text is ever live across the other user.
 cfio_name:      ds      64
+exec_args       equ     cfio_name
 abi_count:      ds      1
 abi_index:      ds      1
 abi_addr:       ds      2
@@ -4930,9 +5190,11 @@ dl_list:        ds      2
 dl_ptr:         ds      2
 dl_cnt:         ds      1
 dl_nlen:        ds      1
-dl_sec:         ds      1
+dl_sec:         ds      2
 dl_page:        ds      1
 dl_gcon:        ds      1
+dl_idx          equ     tscm_wentry     ; ENUM next index;
+                                        ; dead during dir-list
 st_table:       ds      32              ; 4 stream slots x 8
 st_ptr:         ds      2
 st_sd:          ds      1
@@ -4956,8 +5218,10 @@ guard_depth:    db      0
 guard_stack:    ds      8
 guard_fn:       ds      2
 guard_tmp:      ds      2
-exec_name:      ds      12
-exec_args:      ds      64
+; exec_name is only a length-checked copy (never read
+; back; pep_find re-parses op_a), so it overlays the
+; equally sized name scratch tscm_namebuf.
+exec_name       equ     tscm_namebuf
 exec_start:     ds      2
 exec_size:      ds      2
 exec_load:      ds      2

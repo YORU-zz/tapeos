@@ -1,0 +1,43 @@
+; fs2utl.z80 - FS2UTL: the FS1 ver.1 utility overlay
+; (spec 3.7.2), an FSMOD utility module (spec 3.7.3).
+; A TOSD file loaded by the FSMVEN veneer into the
+; driver-area seat (0D000h, shared with FS2MOD/EPOOL)
+; for the FORMAT / ENUM / RENAME / REBUILD services
+; only, so the hot FS2MOD body fits the driver
+; resident area.  (Formerly FS2FMT, formatter only;
+; renamed when the consumer-follow-up entries joined.)
+; Layout: +0 "FSMD", +4 ABI 1, +5 format ID 1, +6 caps
+; 02h (utility overlay), +7 entry count 16, +8 JP
+; table (entries 0-8 and 10-12 defined failure,
+; 9 format, 13 enum, 14 rename, 15 rebuild).
+IOCS_BASE       equ     0e400h
+DIRBUF          equ     0e500h
+IDXBUF          equ     0e700h
+FS2PB           equ     0e9c0h
+FSMSCR          equ     0e933h
+FS2_UTL         equ     1
+
+        org     0d000h
+        db      "FSMD", 1, 1, 002h, 16
+        jp      fs2_utl_bad             ; 0: probe
+        jp      fs2_utl_bad             ; 1: find
+        jp      fs2_utl_bad             ; 2: alloc
+        jp      fs2_utl_bad             ; 3: commit
+        jp      fs2_utl_bad             ; 4: delete
+        jp      fs2_utl_bad             ; 5: mkdir
+        jp      fs2_utl_bad             ; 6: rmdir
+        jp      fs2_utl_bad             ; 7: path
+        jp      fs2_utl_bad             ; 8: link
+        jp      fs2_format              ; 9: FS2_FORMAT (27)
+        jp      fs2_utl_bad             ; 10: compat find
+        jp      fs2_utl_bad             ; 11: compat write
+        jp      fs2_utl_bad             ; 12: compat load
+        jp      fs2_enum                ; 13: FS2_ENUM (28)
+        jp      fs2_rename              ; 14: FS2_RENAME (29)
+        jp      fs2_rebuild             ; 15: FS2_REBUILD (30)
+fs2_utl_bad:
+        scf
+        ret
+
+        include "src/fs2_core.inc"
+        include "src/fs2utl.inc"

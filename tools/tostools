@@ -6,39 +6,57 @@ the build-only putfile / putfiles, tostools works on an
 existing image in place - list its directory, extract files,
 add files, and delete files.
 
-Both on-disk forms are supported:
+All on-disk forms are supported:
 
   * legacy form: one directory block at record 32 (up to 15
     entries), files appended at the next-free pointer.
     Deleting clears the entry; the space is not reclaimed
     (run REBUILD on the guest, or use an FS1 disk).
-  * FS1 form (spec 3.7, the current default): 8 directory
+  * FS1 ver.0 form (spec 3.7, the current default): 8 directory
     blocks at records 32..39 (up to 127 entries) plus a
     free-extent index ("TOSF") at record 40.  Allocation is
     first-fit over the free extents; deleting returns the
     extent to the index (adjacent extents are merged).
+  * FS1 ver.1 form (spec 3.7.2): hierarchical directories,
+    16-character names, 32-bit sizes.  Detected by descriptor
+    generation 3 + flags bit0/bit1 + the "TOS1" superblock
+    (the same three-point rule as tools/fs1v1); a volume that
+    claims ver.1 but fails the check is refused untouched,
+    never treated as ver.0.  The ver.1 implementation itself
+    lives in the sibling tools/fs1v1 and is loaded from next
+    to this script, so ver.1 operations (and create --ver1)
+    need fs1v1 alongside tostools; legacy / ver.0 operations
+    work from a lone copy of this file as before.
 
-Directory entries are 16 bytes: name (10, space padded) /
-start record LE16 / size LE16 / load address LE16.  A record
-is 256 bytes; record = ((track * 2 + side) << 4) | (sector-1).
-File data normally starts at record 48; records 0..31 hold
-the boot/system area and are never touched by this tool.
+Directory entries (legacy / ver.0) are 16 bytes: name (10,
+space padded) / start record LE16 / size LE16 / load address
+LE16.  A record is 256 bytes; record = ((track * 2 + side)
+<< 4) | (sector-1).  File data normally starts at record 48;
+records 0..31 hold the boot/system area and are never touched
+by this tool.
 
 usage:
-  tostools dir    <image.d88>
+  tostools dir    <image.d88> [PATH]
   tostools info   <image.d88>
-  tostools get    <image.d88> <NAME> [outfile|-]
-  tostools put    <image.d88> <file> [NAME] [--load 0x4000]
-                     [--replace]
-  tostools del    <image.d88> <NAME>
-  tostools create <image.d88> [--legacy] [--2hd] [--force]
+  tostools get    <image.d88> <NAME|PATH> [outfile|-]
+  tostools put    <image.d88> <file> [NAME|PATH]
+                     [--load 0x4000] [--replace]
+  tostools del    <image.d88> <NAME|PATH>
+  tostools create <image.d88> [--legacy|--ver1] [--2hd]
+                     [--label NAME] [--force]
 
-NAME is 1..10 characters, stored upper-case.  For put, NAME
-defaults to the file's base name upper-cased; --load sets the
-recorded load address (default 0x4000).  create makes a blank
-full-format data disk (FS1 unless --legacy); it is not
-bootable - use MKTOSD on the guest for a bootable disk.
+NAME is 1..10 characters (legacy / ver.0) or a /-separated
+PATH of 1..16-character components (ver.1; dir takes an
+optional PATH, default the root), stored upper-case.  For
+put, NAME defaults to the file's base name upper-cased;
+--load sets the recorded load address (default 0x4000), and
+overwriting an existing file needs --replace in every form.
+create makes a blank full-format data disk (FS1 ver.0 unless
+--legacy or --ver1; --label sets the ver.1 volume label); it
+is not bootable - use MKTOSD on the guest for a bootable disk.
 """
+import importlib.machinery
+import importlib.util
 import os
 import struct
 import sys
@@ -95,6 +113,103 @@ def check_name(name):
     if any(not (33 <= ord(ch) <= 126) for ch in name):
         die("name %r contains unusable characters" % name)
     return name
+
+
+# -- FS1 ver.1 (spec 3.7.2) -------------------------------------
+# Detection follows fs1v1's open(): descriptor generation 3,
+# +5 == 0, flags bit0+bit1, and a "TOS1" superblock (format
+# version 1) at index+1.  The peek is read-only and runs before
+# any ver.0 handling, so a ver.1 (or unknown-generation) image
+# is never written by the ver.0 code path.  The volume logic
+# itself is tools/fs1v1's, loaded from beside this script
+# (it has no .py extension, hence SourceFileLoader).
+
+_fs1v1 = None
+
+
+def load_fs1v1():
+    global _fs1v1
+    if _fs1v1 is None:
+        here = os.path.dirname(os.path.realpath(__file__))
+        cand = os.path.join(here, "fs1v1")
+        if not os.path.isfile(cand):
+            die("FS1 ver.1 support needs the sibling fs1v1 next "
+                "to tostools (not found: %s); image unchanged"
+                % cand)
+        loader = importlib.machinery.SourceFileLoader("fs1v1", cand)
+        spec = importlib.util.spec_from_loader("fs1v1", loader)
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+        _fs1v1 = mod
+    return _fs1v1
+
+
+def peek_ver1(path):
+    """True if path is an FS1 ver.1 volume.  Refuses (without
+    writing anything) a volume that claims ver.1 or an unknown
+    generation but fails the three-point check, instead of
+    falling through to the ver.0 path.  Anything else returns
+    False and keeps the legacy / ver.0 behaviour, errors
+    included."""
+    if not os.path.isfile(path):
+        return False
+    img = open(path, "rb").read()
+    if len(img) < 0x2B0:
+        return False
+    offs = record_map(img)
+    if DIRREC not in offs:
+        return False
+    o = offs[DIRREC]
+    hdr = img[o:o + SECTOR]
+    if hdr[0:4] != b"TOSD":
+        return False
+    gen, flags = hdr[4], hdr[14]
+    if gen == 3 and flags & 3 == 3:
+        idx = struct.unpack_from("<H", hdr, 12)[0]
+        if hdr[5] != 0 or idx + 1 not in offs:
+            die("claims FS1 ver.1 but descriptor/superblock is "
+                "broken; refusing (image unchanged)")
+        so = offs[idx + 1]
+        sup = img[so:so + SECTOR]
+        if sup[0:4] != b"TOS1" or sup[4] != 1:
+            die("claims FS1 ver.1 but no TOS1 superblock; "
+                "refusing (image unchanged)")
+        return True
+    if gen > 2 or flags & 2:
+        die("unknown TOSD generation %d / flags %02x; refusing "
+            "(image unchanged)" % (gen, flags))
+    return False
+
+
+def open_ver1(path):
+    """(fs1v1 module, opened Volume); fs1v1's refusals are
+    re-raised with this tool's prefix.  Nothing is written
+    until save_ver1, so a refused operation leaves the image
+    byte-identical."""
+    mod = load_fs1v1()
+    try:
+        return mod, mod.load_image(path, False).open()
+    except SystemExit as e:
+        die(str(e.code))
+
+
+def save_ver1(path, vol):
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(vol.img)
+    os.replace(tmp, path)
+
+
+def ver1_call(fn, *args):
+    try:
+        return fn(*args)
+    except SystemExit as e:
+        die(str(e.code))
+
+
+def ver1_free(vol):
+    exts = ver1_call(vol.free_extents)
+    return exts, sum(ln for _st, ln, _b, _s in exts)
 
 
 class Disk:
@@ -270,7 +385,23 @@ class Disk:
             self.img[o:o + SECTOR] = chunk.ljust(SECTOR, b"\0")
 
 
-def cmd_dir(path):
+def cmd_dir(path, target=None):
+    if peek_ver1(path):
+        mod, vol = open_ver1(path)
+        _p, _n, _got, head = ver1_call(vol.resolve, target or "/")
+        if head is None:
+            die("%s: not a directory" % target)
+        ents = [ent for _b, _s, ent in ver1_call(vol.entries, head)
+                if ent["name"] not in (".", "..")]
+        for ent in ents:
+            name = ent["name"] + ("/" if ent["attr"] & mod.ATTR_DIR
+                                  else "")
+            print("%-17s %6d bytes  load 0x%04x  record %d"
+                  % (name, ent["size"], ent["load"], ent["start"]))
+        _exts, free = ver1_free(vol)
+        print("%d file(s), FS1 ver.1 form, %d free record(s) "
+              "(%d bytes)" % (len(ents), free, free * SECTOR))
+        return
     d = Disk(path)
     ents = d.entries()
     for name, start, size, load, _b, _e in ents:
@@ -282,6 +413,20 @@ def cmd_dir(path):
 
 
 def cmd_info(path):
+    if peek_ver1(path):
+        _mod, vol = open_ver1(path)
+        exts, free = ver1_free(vol)
+        print("%s: TOSD gen 3, FS1 ver.1 form" % path)
+        print("  label %s, root directory record %d"
+              % (vol.label or "(none)", vol.root))
+        print("  data start record %d, total records %d"
+              % (vol.dstart, vol.total))
+        print("  free index record %d, extents: %s"
+              % (vol.idx,
+                 ", ".join("%d+%d" % (st, ln)
+                           for st, ln, _b, _s in exts) or "(none)"))
+        print("  free: %d records (%d bytes)" % (free, free * SECTOR))
+        return
     d = Disk(path)
     print("%s: TOSD gen %d, %s form" %
           (path, d.gen, "FS1" if d.fs1 else "legacy"))
@@ -302,6 +447,18 @@ def cmd_info(path):
 
 
 def cmd_get(path, name, outfile):
+    if peek_ver1(path):
+        _mod, vol = open_ver1(path)
+        data, ent = ver1_call(vol.get, name)
+        if outfile == "-":
+            sys.stdout.buffer.write(data)
+        else:
+            out = outfile or ent["name"]
+            with open(out, "wb") as f:
+                f.write(data)
+            print("%s: %d bytes (load 0x%04x) -> %s"
+                  % (name.upper(), len(data), ent["load"], out))
+        return
     d = Disk(path)
     name = check_name(name)
     ent = d.find(name)
@@ -322,6 +479,17 @@ def cmd_put(path, file_path, name, load, replace):
     data = open(file_path, "rb").read()
     if name is None:
         name = os.path.basename(file_path)
+    if peek_ver1(path):
+        mod, vol = open_ver1(path)
+        _p, _n, got, _h = ver1_call(vol.resolve, name)
+        if got is not None and not replace:
+            die("%s already exists (use --replace)" % name.upper())
+        start = ver1_call(vol.put, data, name, load,
+                          os.path.getmtime(file_path))
+        save_ver1(path, vol)
+        print("%s: file '%s' (%d bytes, load 0x%04x) at record %d"
+              % (path, name.upper(), len(data), load, start))
+        return
     name = check_name(name)
     d = Disk(path)
     start = d.put(data, name, load, replace)
@@ -331,6 +499,12 @@ def cmd_put(path, file_path, name, load, replace):
 
 
 def cmd_del(path, name):
+    if peek_ver1(path):
+        _mod, vol = open_ver1(path)
+        ver1_call(vol.delete, name)
+        save_ver1(path, vol)
+        print("%s: deleted '%s'" % (path, name.upper()))
+        return
     name = check_name(name)
     d = Disk(path)
     ent = d.find(name)
@@ -349,9 +523,20 @@ def sector_block(c, h, r, data, spt=16):
     return hdr + data
 
 
-def cmd_create(path, legacy, force, is_2hd=False):
+def cmd_create(path, legacy, force, is_2hd=False, ver1=False,
+               label=""):
     if os.path.exists(path) and not force:
         die("%s exists (use --force)" % path)
+    if ver1:
+        if legacy:
+            die("--legacy and --ver1 are mutually exclusive")
+        mod = load_fs1v1()
+        vol = ver1_call(mod.make_blank_d88, path, is_2hd)
+        ver1_call(vol.format, label)
+        save_ver1(path, vol)
+        print("%s: created blank FS1 ver.1 data disk (%d bytes, "
+              "not bootable)" % (path, len(vol.img)))
+        return
     # full-format image: 80 track/side units (2HD: 154 units
     # x 26 sectors, guest records in sectors 1..16), all zero
     # except the directory (and FS1 index) sectors
@@ -416,7 +601,7 @@ def main(argv):
     cmd, path = argv[1], argv[2]
     args = argv[3:]
     if cmd == "dir":
-        cmd_dir(path)
+        cmd_dir(path, args[0] if args else None)
     elif cmd == "info":
         cmd_info(path)
     elif cmd == "get":
@@ -445,8 +630,21 @@ def main(argv):
             die("del needs a NAME")
         cmd_del(path, args[0])
     elif cmd == "create":
-        cmd_create(path, "--legacy" in args, "--force" in args,
-                   "--2hd" in args)
+        label = ""
+        rest = []
+        i = 0
+        while i < len(args):
+            if args[i] == "--label" and i + 1 < len(args):
+                label = args[i + 1]
+                i += 2
+            elif args[i].startswith("--label="):
+                label = args[i][len("--label="):]
+                i += 1
+            else:
+                rest.append(args[i])
+                i += 1
+        cmd_create(path, "--legacy" in rest, "--force" in rest,
+                   "--2hd" in rest, "--ver1" in rest, label)
     else:
         print(__doc__)
         return 2

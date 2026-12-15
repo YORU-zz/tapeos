@@ -94,6 +94,7 @@ DISKCHUNK       equ     64      ; disk copy chunk
         jp      copy_main
 
         include "src/fs1prog.inc"
+        include "src/fs2cons.inc"
         include "src/arglib.inc"
         include "src/veropt.inc"
 
@@ -160,12 +161,7 @@ cp_an_loop:
         cp      (hl)
         jp      nc, cp_summary
         call    arg_nth
-        call    parse_name
-        jr      c, cp_an_bad
-        ld      hl, NAMEBUF
-        ld      de, cp_name
-        ld      bc, 10
-        ldir
+        call    cp_set_path
         call    copy_one
         jr      c, cp_an_ng
         ld      hl, cp_ok
@@ -372,12 +368,7 @@ cp_i_loop:
         jp      z, cp_bulk_i
 cp_i_name:
         ld      hl, linebuf
-        call    parse_name
-        jr      c, cp_i_bad
-        ld      hl, NAMEBUF
-        ld      de, cp_name
-        ld      bc, 10
-        ldir
+        call    cp_set_path
         call    copy_one
         jr      c, cp_i_ng
         ld      hl, cp_ok
@@ -450,10 +441,13 @@ cp_bulk:
 cp_bulk_run:
         ld      a, (cp_swap)
         or      a
-        jr      z, cb_collect
+        jp      z, cb_collect
         ld      hl, msg_ins_src
         call    wait_enter
 cb_collect:
+        ld      a, (cp_src)
+        call    f2_is_ver1
+        jp      nc, cv_bulk_collect
         ld      a, (cp_src)
         ld      (fs_drv), a
         call    fs_begin
@@ -468,7 +462,7 @@ cb_blk:
 cb_ent:
         ld      a, (hl)
         or      a
-        jr      z, cb_next              ; free slot
+        jp      z, cb_next              ; free slot
         push    hl
         push    bc
         ld      a, (list_count)
@@ -502,7 +496,7 @@ cb_next:
         ld      (dirblk), a
         ld      hl, fs_nblk
         cp      (hl)
-        jr      c, cb_blk
+        jp      c, cb_blk
         ; copy each listed name
         xor     a
         ld      (cp_idx), a
@@ -523,11 +517,13 @@ cb_loop:
         ld      de, cp_name
         ld      bc, 10
         ldir
+        ld      hl, cp_name
+        call    cp_set_path10
         call    copy_one
-        jr      c, cb_ng
+        jp      c, cb_ng
         ld      hl, cp_ok
         inc     (hl)
-        jr      cb_adv
+        jp      cb_adv
 cb_ng:
         ld      hl, cp_ng
         inc     (hl)
@@ -535,7 +531,7 @@ cb_adv:
         ld      a, (cp_idx)
         inc     a
         ld      (cp_idx), a
-        jr      cb_loop
+        jp      cb_loop
 cb_notosd:
         ld      hl, msg_notosd_src
         call    C_PRTMSG
@@ -558,9 +554,43 @@ cb_ioerr:
 copy_one:
         ld      a, (cp_swap)
         or      a
-        jr      z, co_src
+        jp      z, co_probe
         ld      hl, msg_ins_src
         call    wait_enter
+co_probe:
+        xor     a
+        ld      (cv_sv1), a
+        ld      (cv_dv1), a
+        ld      a, (cp_src)
+        call    f2_is_ver1
+        jp      c, co_probe_dst
+        ld      a, 1
+        ld      (cv_sv1), a
+co_probe_dst:
+        ld      a, (cp_swap)
+        or      a
+        jp      nz, co_probe_done    ; dst disk not in yet
+        ld      a, (cp_dst)
+        call    f2_is_ver1
+        jp      c, co_probe_done
+        ld      a, 1
+        ld      (cv_dv1), a
+co_probe_done:
+        ld      a, (cv_sv1)
+        ld      hl, cv_dv1
+        or      (hl)
+        jp      nz, cv_copy
+        ld      a, (cp_swap)
+        or      a
+        jp      nz, cv_copy         ; dst may be ver.1:
+                                    ; decided after swap
+        ld      a, (cp_badname)
+        or      a
+        jp      z, co_src
+        ld      hl, msg_badname
+        call    C_PRTMSG
+        scf
+        ret
 co_src:
         ld      a, (cp_src)
         ld      (fs_drv), a
@@ -596,7 +626,7 @@ co_src:
         ld      (cp_units), hl
         ld      a, (cp_swap)
         or      a
-        jr      nz, co_swap
+        jp      nz, co_swap
         ; streaming form: prepare destination, then move
         ; the data in CHUNKREC-record chunks.
         call    dst_prepare
@@ -608,13 +638,13 @@ co_chunk:
         ld      de, (cp_done)
         or      a
         sbc     hl, de                  ; remaining units
-        jr      z, co_commit
+        jp      z, co_commit
         ld      a, h
         or      a
-        jr      nz, co_full_chunk
+        jp      nz, co_full_chunk
         ld      a, l
         cp      CHUNKREC + 1
-        jr      c, co_part_chunk
+        jp      c, co_part_chunk
 co_full_chunk:
         ld      a, CHUNKREC
 co_part_chunk:
@@ -647,7 +677,7 @@ co_part_chunk:
         ld      hl, (cp_done)
         add     hl, de
         ld      (cp_done), hl
-        jr      co_chunk
+        jp      co_chunk
 co_commit:
         call    dst_commit
         jp      c, co_ioerr
@@ -661,7 +691,7 @@ co_swap:
         ld      de, SWAPMAX + 1
         or      a
         sbc     hl, de
-        jr      nc, co_toobig
+        jp      nc, co_toobig
         ld      hl, (cp_start)
         ld      (t_rec), hl
         ld      hl, STAGE
@@ -671,11 +701,11 @@ co_swap:
         ld      a, (cp_units)
         ld      (cp_chunk), a            ; units <= 64 fits
         call    move_chunk_read
-        jr      c, co_ioerr
+        jp      c, co_ioerr
         ld      hl, msg_ins_dst
         call    wait_enter
         call    dst_prepare
-        jr      c, co_dst_err
+        jp      c, co_dst_err
         ld      hl, (wr_start)
         ld      (t_rec), hl
         ld      hl, STAGE
@@ -685,8 +715,8 @@ co_swap:
         ld      a, (cp_units)
         ld      (cp_chunk), a
         call    move_chunk_write
-        jr      c, co_io_abort
-        jr      co_commit
+        jp      c, co_io_abort
+        jp      co_commit
 co_toobig:
         ld      hl, msg_toobig
         call    C_PRTMSG
@@ -707,23 +737,23 @@ co_notfound:
 co_dst_err:
         ; A = dst_prepare error code
         cp      1
-        jr      z, co_e_notosd
+        jp      z, co_e_notosd
         cp      2
-        jr      z, co_e_damaged
+        jp      z, co_e_damaged
         cp      3
-        jr      z, co_e_dirfull
+        jp      z, co_e_dirfull
         cp      4
-        jr      z, co_e_diskfull
-        jr      co_ioerr
+        jp      z, co_e_diskfull
+        jp      co_ioerr
 co_e_notosd:
         ld      hl, msg_notosd_dst
-        jr      co_e_print
+        jp      co_e_print
 co_e_damaged:
         ld      hl, msg_damaged
-        jr      co_e_print
+        jp      co_e_print
 co_e_dirfull:
         ld      hl, msg_dirfull
-        jr      co_e_print
+        jp      co_e_print
 co_e_diskfull:
         ld      hl, msg_diskfull
 co_e_print:
@@ -737,6 +767,471 @@ co_ioerr:
         call    C_PRTMSG
         scf
         ret
+
+
+; ---------------------------------------------------------------
+; FS1 ver.1 copy path (spec 3.7.2), riding the FSMOD
+; services.  Source may be ver.1 (NAME is a path, the
+; destination name is its final component, placed in
+; the destination root), destination may be ver.1
+; (ALLOC/COMMIT streaming, no-reuse so a failed copy
+; leaves the old file intact; an abort reclaims the
+; reservation with the REBUILD service), or both.
+; A ver.0 destination still refuses names over 10
+; chars and files over 65,535 bytes.  Bulk (*) from a
+; ver.1 source lists the root only; directories are
+; skipped.
+; ---------------------------------------------------------------
+; cp_set_path: hl = raw name/path text -> cp_path,
+; cp_name/cp_badname via the ver.0 parser.
+cp_set_path:
+        push    hl
+        ld      de, cp_path
+        ld      b, 47
+csp_cp:
+        ld      a, (hl)
+        ld      (de), a
+        or      a
+        jr      z, csp_parse
+        inc     hl
+        inc     de
+        djnz    csp_cp
+        xor     a
+        ld      (de), a
+csp_parse:
+        pop     hl
+        call    parse_name
+        jr      c, csp_bad
+        ld      hl, NAMEBUF
+        ld      de, cp_name
+        ld      bc, 10
+        ldir
+        xor     a
+        ld      (cp_badname), a
+        ret
+csp_bad:
+        ld      a, 1
+        ld      (cp_badname), a
+        ret
+; cp_set_path10: hl = 10-byte padded name -> cp_path.
+cp_set_path10:
+        ld      de, cp_path
+        ld      b, 10
+csp10_lp:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, csp10_end
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    csp10_lp
+csp10_end:
+        xor     a
+        ld      (de), a
+        ld      (cp_badname), a
+        ret
+
+cv_copy:
+        ; --- resolve source ---
+        ld      a, (cv_sv1)
+        or      a
+        jp      z, cv_src_v0
+        ld      hl, cp_path
+        ld      a, (cp_src)
+        call    f2_path
+        jp      c, co_notfound
+        ld      a, (F2PB + F2_FLAG)
+        and     2
+        jp      nz, co_notfound     ; directory
+        ld      hl, (F2PB + F2_START)
+        ld      (cp_start), hl
+        ld      hl, F2PB + F2_SIZE
+        ld      de, cv_size
+        ld      bc, 4
+        ldir
+        ld      hl, (F2PB + F2_LOAD)
+        ld      (cp_load), hl
+        ld      hl, F2PB + F2_NAME
+        ld      de, cv_name16
+        ld      bc, 16
+        ldir
+        jp      cv_units
+cv_src_v0:
+        ld      a, (cp_badname)
+        or      a
+        jp      nz, cv_badname
+        ld      a, (cp_src)
+        ld      (fs_drv), a
+        call    fs_begin
+        jp      c, co_notosd_src
+        ld      hl, cp_name
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        call    find_entry
+        jp      c, co_notfound
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (cp_start), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (cv_size), de
+        ld      hl, 0
+        ld      (cv_size + 2), hl
+        ld      hl, (cp_name)
+        ; cv_name16 = cp_name padded to 16
+        ld      hl, cv_name16
+        ld      b, 16
+        ld      a, ' '
+cv_pad:
+        ld      (hl), a
+        inc     hl
+        djnz    cv_pad
+        ld      hl, cp_name
+        ld      de, cv_name16
+        ld      bc, 10
+        ldir
+        ; load address from the entry (re-find: hl lost)
+        ld      hl, cp_name
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        call    find_entry
+        jp      c, co_notfound
+        ld      de, 14
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (cp_load), de
+cv_units:
+        ; units = ceil(size / 256), 16-bit; size >= 16MB
+        ; cannot fit any current medium
+        ld      a, (cv_size + 3)
+        or      a
+        jp      nz, co_toobig
+        ld      hl, (cv_size + 1)
+        ld      a, (cv_size)
+        or      a
+        jp      z, cv_units_ok
+        inc     hl
+cv_units_ok:
+        ld      (cp_units), hl
+        ld      hl, (cv_size)
+        ld      (cp_size), hl
+        call    verb_ok
+        call    c, prt_cp_entry
+        ; --- swap staging first when FD -> FD ---
+        ld      a, (cp_swap)
+        or      a
+        jp      z, cv_dst
+        ld      hl, (cp_units)
+        ld      de, SWAPMAX + 1
+        or      a
+        sbc     hl, de
+        jp      nc, co_toobig
+        ld      hl, (cp_start)
+        ld      (t_rec), hl
+        ld      hl, STAGE
+        ld      (t_buf), hl
+        ld      a, (cp_src)
+        ld      (t_drv), a
+        ld      a, (cp_units)
+        ld      (cp_chunk), a
+        call    move_chunk_read
+        jp      c, co_ioerr
+        ld      hl, msg_ins_dst
+        call    wait_enter
+        ld      a, (cp_dst)
+        call    f2_is_ver1
+        jp      c, cv_dst
+        ld      a, 1
+        ld      (cv_dv1), a
+cv_dst:
+        ld      a, (cv_dv1)
+        or      a
+        jp      nz, cv_dst1
+        ; ver.0 destination: name <= 10, size <= 65535
+        ld      a, (cv_size + 2)
+        ld      hl, cv_size + 3
+        or      (hl)
+        jp      nz, co_toobig
+        ld      hl, cv_name16 + 10
+        ld      b, 6
+cv_nmchk:
+        ld      a, (hl)
+        cp      ' '
+        jp      nz, cv_badname
+        inc     hl
+        djnz    cv_nmchk
+        ld      hl, cv_name16
+        ld      de, cp_name
+        ld      bc, 10
+        ldir
+        call    dst_prepare
+        jp      c, co_dst_err
+        jp      cv_move
+cv_dst1:
+        call    f2_pb_clear
+        ld      a, (cp_dst)
+        ld      (F2PB + F2_DRV), a
+        ld      hl, cv_name16
+        ld      de, F2PB + F2_NAME
+        ld      bc, 16
+        ldir
+        ld      hl, cv_size
+        ld      de, F2PB + F2_SIZE
+        ld      bc, 4
+        ldir
+        ld      hl, (cp_load)
+        ld      (F2PB + F2_LOAD), hl
+        ld      a, 1                    ; no-reuse
+        ld      (F2PB + F2_FLAG), a
+        rst     008h
+        db      054h                    ; FS2_ALLOC
+        jp      c, co_e_diskfull
+        ld      hl, (F2PB + F2_START)
+        ld      (wr_start), hl
+cv_move:
+        ld      a, (cp_swap)
+        or      a
+        jp      nz, cv_move_swap
+        ld      hl, 0
+        ld      (cp_done), hl
+cv_chunk:
+        ld      hl, (cp_units)
+        ld      de, (cp_done)
+        or      a
+        sbc     hl, de
+        jp      z, cv_commit
+        ld      a, h
+        or      a
+        jp      nz, cv_full
+        ld      a, l
+        cp      CHUNKREC + 1
+        jp      c, cv_part
+cv_full:
+        ld      a, CHUNKREC
+cv_part:
+        ld      (cp_chunk), a
+        ld      hl, (cp_start)
+        ld      de, (cp_done)
+        add     hl, de
+        ld      (t_rec), hl
+        ld      hl, STAGE
+        ld      (t_buf), hl
+        ld      a, (cp_src)
+        ld      (t_drv), a
+        call    move_chunk_read
+        jp      c, cv_abort
+        ld      hl, (wr_start)
+        ld      de, (cp_done)
+        add     hl, de
+        ld      (t_rec), hl
+        ld      hl, STAGE
+        ld      (t_buf), hl
+        ld      a, (cp_dst)
+        ld      (t_drv), a
+        call    move_chunk_write
+        jp      c, cv_abort
+        ld      a, (cp_chunk)
+        ld      e, a
+        ld      d, 0
+        ld      hl, (cp_done)
+        add     hl, de
+        ld      (cp_done), hl
+        jp      cv_chunk
+cv_move_swap:
+        ld      hl, (wr_start)
+        ld      (t_rec), hl
+        ld      hl, STAGE
+        ld      (t_buf), hl
+        ld      a, (cp_dst)
+        ld      (t_drv), a
+        ld      a, (cp_units)
+        ld      (cp_chunk), a
+        call    move_chunk_write
+        jp      c, cv_abort
+cv_commit:
+        ld      a, (cv_dv1)
+        or      a
+        jp      z, cv_commit_v0
+        ; PB still holds the ALLOC pending state; only
+        ; size/load are read by COMMIT
+        ld      hl, cv_size
+        ld      de, F2PB + F2_SIZE
+        ld      bc, 4
+        ldir
+        ld      hl, (cp_load)
+        ld      (F2PB + F2_LOAD), hl
+        rst     008h
+        db      055h                    ; FS2_COMMIT
+        jp      c, co_ioerr
+        jp      cv_done
+cv_commit_v0:
+        call    dst_commit
+        jp      c, co_ioerr
+cv_done:
+        ld      hl, msg_copied
+        call    prt_verb
+        or      a
+        ret
+cv_abort:
+        ld      a, (cv_dv1)
+        or      a
+        jp      z, cv_abort_v0
+        ; reclaim the no-reuse reservation: recompute
+        ; the free index (the old file was never touched)
+        call    f2_pb_clear
+        ld      a, (cp_dst)
+        ld      (F2PB + F2_DRV), a
+        ld      hl, LISTBUF
+        ld      (F2PB + F2_PTR), hl
+        rst     008h
+        db      05eh                    ; FS2_REBUILD
+        jp      co_ioerr
+cv_abort_v0:
+        call    dst_abort
+        jp      co_ioerr
+cv_badname:
+        ld      hl, msg_badname
+        call    C_PRTMSG
+        scf
+        ret
+
+; cv_bulk_collect: enumerate the ver.1 source root
+; into LISTBUF as 16-byte names (files only), then
+; copy each by name through copy_one.
+cv_bulk_collect:
+        xor     a
+        ld      (list_count), a
+        ld      hl, 0
+        ld      (cv_index), hl
+cv_bc_chunk:
+        call    f2_pb_clear
+        ld      a, (cp_src)
+        ld      (F2PB + F2_DRV), a
+        ld      hl, SECBUF
+        ld      (F2PB + F2_PTR), hl
+        ld      hl, 8
+        ld      (F2PB + F2_SIZE), hl
+        ld      hl, (cv_index)
+        ld      (F2PB + F2_START), hl
+        rst     008h
+        db      05ch                    ; FS2_ENUM
+        jp      c, cb_ioerr
+        ld      a, (F2PB + F2_SIZE)
+        or      a
+        jp      z, cv_bc_run
+        ld      b, a
+        ld      hl, SECBUF
+cv_bc_ent:
+        push    hl
+        push    bc
+        ld      de, 16
+        add     hl, de
+        ld      a, (hl)                 ; attr
+        and     1
+        pop     bc
+        pop     hl
+        jp      nz, cv_bc_skip          ; directory
+        ld      a, (list_count)
+        cp      127
+        jp      nc, cv_bc_skip
+        push    hl
+        push    bc
+        ld      e, a
+        ld      d, 0
+        ex      de, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        ld      de, LISTBUF
+        add     hl, de
+        ex      de, hl
+        pop     bc
+        pop     hl
+        push    hl
+        push    bc
+        ld      bc, 16
+        ldir
+        pop     bc
+        pop     hl
+        ld      a, (list_count)
+        inc     a
+        ld      (list_count), a
+cv_bc_skip:
+        ld      de, 32
+        add     hl, de
+        djnz    cv_bc_ent
+        ld      a, (F2PB + F2_FLAG)
+        and     1
+        jp      z, cv_bc_run
+        ld      hl, (F2PB + F2_START)
+        ld      (cv_index), hl
+        jp      cv_bc_chunk
+cv_bc_run:
+        xor     a
+        ld      (cp_idx), a
+cv_bc_loop:
+        ld      a, (cp_idx)
+        ld      hl, list_count
+        cp      (hl)
+        ret     nc
+        ld      e, a
+        ld      d, 0
+        ex      de, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        ld      de, LISTBUF
+        add     hl, de                  ; hl = name16
+        ld      de, cv_name16
+        ld      bc, 16
+        ldir
+        ld      hl, cv_name16
+        ld      de, cp_path
+        ld      b, 16
+cv_bc_pcp:
+        ld      a, (hl)
+        cp      ' '
+        jp      z, cv_bc_pend
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    cv_bc_pcp
+cv_bc_pend:
+        xor     a
+        ld      (de), a
+        ld      (cp_badname), a
+        call    copy_one
+        jp      c, cv_bc_ng
+        ld      hl, cp_ok
+        inc     (hl)
+        jp      cv_bc_adv
+cv_bc_ng:
+        ld      hl, cp_ng
+        inc     (hl)
+cv_bc_adv:
+        ld      a, (cp_idx)
+        inc     a
+        ld      (cp_idx), a
+        jp      cv_bc_loop
+
+cv_sv1:      db      0
+cv_dv1:      db      0
+cp_badname:     db      0
+cv_index:       dw      0
+cv_size:        ds      4
+cv_name16:      ds      16
+cp_path:        ds      48
 
 ; move_chunk_read / move_chunk_write: (cp_chunk)
 ; records between (t_drv, t_rec) and (t_buf).

@@ -37,7 +37,7 @@ clr1:
         ; at +29..31 is cleared either way), then
         ; fs_nblk = 1.
         ld      hl, FRONT_CELL
-        ld      b, 36                   ; + fr_ovr (roadmap 83)
+        ld      b, 37                   ; + fr_ovr, fs_mode
         xor     a
 clrc:
         ld      (hl), a

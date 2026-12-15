@@ -46,6 +46,7 @@ IDXBUF          equ     06900h
         jp      dir_main
 
         include "src/fs1prog.inc"
+        include "src/fs2cons.inc"
 
 dir_main:
         call    ver_check               ; -V/--version?
@@ -61,6 +62,9 @@ dir_inter:
         call    ask_drive               ; -> (fs_drv)
         jp      c, dir_exit
 dir_beg:
+        ld      a, (fs_drv)
+        call    f2_is_ver1
+        jp      nc, dir_ver1
         call    fs_begin
         jp      c, dir_notosd
         xor     a
@@ -275,7 +279,8 @@ dr_match:
         ret     z                       ; no pattern
         ld      hl, (dr_entry)
         ld      (dm_name), hl
-        ld      b, 10
+        ld      a, (dm_max)
+        ld      b, a
         ld      c, 0
 dm_len:
         ld      a, (hl)
@@ -372,6 +377,250 @@ dm_nchar:
         ld      a, (hl)
         ret
 
+
+; ---------------------------------------------------------------
+; FS1 ver.1 listing (spec 3.7.2) over the FSMOD ENUM
+; service.  The pattern argument may carry a directory
+; path: "BIN/*.TXT" lists BIN filtered, "BIN/" lists
+; BIN, a bare pattern lists the root.  Entries print
+; as NAME (directories with a trailing /) SIZE LOAD,
+; size decimal 32-bit.
+; ---------------------------------------------------------------
+dir_ver1:
+        ld      a, 16
+        ld      (dm_max), a
+        ; split PATBUF at the last '/'
+        ld      hl, PATBUF
+        ld      de, 0                   ; last slash ptr
+dv_scan:
+        ld      a, (hl)
+        or      a
+        jr      z, dv_split
+        cp      '/'
+        jr      nz, dv_scan_nx
+        ld      d, h
+        ld      e, l
+dv_scan_nx:
+        inc     hl
+        jr      dv_scan
+dv_split:
+        ld      a, d
+        or      e
+        jr      z, dv_root              ; no slash: root
+        ex      de, hl                  ; hl = slash
+        ld      (hl), 0                 ; dir path ends here
+        inc     hl
+        ; pattern part -> dv_pat (may be empty = all)
+        ld      de, dv_pat
+        ld      b, 32
+dv_pcp:
+        ld      a, (hl)
+        ld      (de), a
+        or      a
+        jr      z, dv_resolve
+        inc     hl
+        inc     de
+        djnz    dv_pcp
+        xor     a
+        ld      (de), a
+dv_resolve:
+        ld      hl, PATBUF              ; dir path (may be
+                                        ; empty = root)
+        ld      a, (fs_drv)
+        call    f2_resolve_dir
+        jp      c, dir_notosd
+        ld      (dv_head), hl
+        ; pattern back into PATBUF for dr_match
+        ld      hl, dv_pat
+        ld      de, PATBUF
+        ld      b, 32
+dv_pback:
+        ld      a, (hl)
+        ld      (de), a
+        or      a
+        jr      z, dv_list
+        inc     hl
+        inc     de
+        djnz    dv_pback
+        jr      dv_list
+dv_root:
+        ld      hl, 0
+        ld      (dv_head), hl
+dv_list:
+        ld      hl, 0
+        ld      (dr_count), hl
+        ld      (dv_index), hl
+dv_chunk:
+        call    f2_pb_clear
+        ld      a, (fs_drv)
+        ld      (F2PB + F2_DRV), a
+        ld      hl, (dv_head)
+        ld      (F2PB + F2_DIR), hl
+        ld      hl, dv_buf
+        ld      (F2PB + F2_PTR), hl
+        ld      hl, 8
+        ld      (F2PB + F2_SIZE), hl
+        ld      hl, (dv_index)
+        ld      (F2PB + F2_START), hl
+        rst     008h
+        db      05ch                    ; FS2_ENUM
+        jp      c, dir_ioerr
+        ld      hl, (F2PB + F2_MTIME)
+        ld      (dr_free), hl
+        ld      a, (F2PB + F2_SIZE)
+        or      a
+        jr      z, dv_footer
+        ld      b, a
+        ld      hl, dv_buf
+dv_ent:
+        ld      (dr_entry), hl
+        push    bc
+        call    dr_match
+        jr      c, dv_skip
+        call    dv_prt_entry
+        ld      hl, (dr_count)
+        inc     hl
+        ld      (dr_count), hl
+dv_skip:
+        pop     bc
+        ld      hl, (dr_entry)
+        ld      de, 32
+        add     hl, de
+        djnz    dv_ent
+        ld      a, (F2PB + F2_FLAG)
+        and     1
+        jr      z, dv_footer
+        ld      hl, (F2PB + F2_START)
+        ld      (dv_index), hl
+        jr      dv_chunk
+dv_footer:
+        ld      hl, (dr_count)
+        call    prt_dec16
+        ld      hl, msg_files
+        call    C_PRTMSG
+        jp      dr_fprint
+
+; dv_prt_entry: 32-byte entry at (dr_entry).
+dv_prt_entry:
+        ld      hl, (dr_entry)
+        ld      b, 16
+        ld      c, 0
+dvp_nm:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, dvp_pad
+        inc     hl
+        push    hl
+        push    bc
+        call    C_CONOUT
+        pop     bc
+        pop     hl
+        inc     c
+        djnz    dvp_nm
+dvp_pad:
+        ld      hl, (dr_entry)
+        ld      de, 16
+        add     hl, de
+        ld      a, (hl)                 ; attr
+        and     1
+        jr      z, dvp_nodir
+        ld      a, '/'
+        push    bc
+        call    C_CONOUT
+        pop     bc
+        inc     c
+dvp_nodir:
+        ld      a, 18
+        sub     c
+        ld      b, a
+dvp_pl:
+        ld      a, ' '
+        push    bc
+        call    C_CONOUT
+        pop     bc
+        djnz    dvp_pl
+        ld      hl, (dr_entry)
+        ld      de, 24
+        add     hl, de
+        ld      de, dv_num
+        ld      bc, 4
+        ldir
+        call    prt_dec32
+        ld      a, ' '
+        call    C_CONOUT
+        ld      hl, (dr_entry)
+        ld      de, 18
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        call    C_HEX16
+        jp      C_CRLF
+
+; prt_dec32: print the LE32 at dv_num in decimal.
+prt_dec32:
+        ld      hl, dv_digits + 10
+        ld      (hl), 0
+pd32_lp:
+        push    hl
+        call    dv_div10                ; a = remainder
+        pop     hl
+        add     a, '0'
+        dec     hl
+        ld      (hl), a
+        push    hl
+        ld      hl, (dv_num)
+        ld      a, h
+        or      l
+        ld      hl, (dv_num + 2)
+        or      h
+        or      l
+        pop     hl
+        jr      nz, pd32_lp
+        jp      C_PRTMSG
+; dv_div10: dv_num /= 10, a = remainder.
+dv_div10:
+        ld      hl, dv_num + 3
+        ld      b, 4
+        xor     a                       ; remainder
+dvd_lp:
+        ld      c, (hl)
+        push    hl
+        push    bc
+        ; a:c = rem*256 + byte; divide by 10
+        ld      h, a
+        ld      l, c
+        ld      b, 0                    ; quotient
+dvd_sub:
+        ld      de, 10
+        or      a
+        sbc     hl, de
+        jr      c, dvd_done
+        inc     b
+        jr      dvd_sub
+dvd_done:
+        add     hl, de                  ; hl = remainder
+        ld      a, b
+        ld      (dv_q), a               ; quotient byte
+        ld      a, l                    ; remainder
+        pop     bc                      ; b = byte count
+        pop     hl
+        push    af
+        ld      a, (dv_q)
+        ld      (hl), a
+        pop     af
+        dec     hl
+        djnz    dvd_lp
+        ret
+dv_q:           db      0
+dv_head:        dw      0
+dv_index:       dw      0
+dv_num:         ds      4
+dv_digits:      ds      11
+dv_pat:         ds      33
+dv_buf          equ     06a00h
+
         include "src/arglib.inc"
         include "src/veropt.inc"
 
@@ -453,7 +702,7 @@ da_isdrv:
 da_pattern:
         ; hl = pattern text -> PATBUF (uppercased)
         ld      de, PATBUF
-        ld      b, 15
+        ld      b, 63
 da_pcp:
         ld      a, (hl)
         or      a
@@ -505,6 +754,7 @@ dr_count:       dw      0
 dr_free:        dw      0
 pd_started:     db      0
 dm_name:        dw      0
+dm_max:         db      10
 dm_nlen:        db      0
 dm_ni:          db      0
 dm_pi:          db      0
@@ -514,5 +764,5 @@ da_on:          db      0
 da_verb:        db      0
 da_idx:         db      0
 da_cnt:         db      0
-PATBUF:         ds      16
+PATBUF:         ds      64
 linebuf:        ds      40

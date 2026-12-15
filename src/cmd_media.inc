@@ -46,6 +46,10 @@ fl_tag:
         call    C_PRTMSG
         ld      a, 1                    ; tag line = row 1
         ld      (fl_rows), a
+        ld      a, (fs_mode)
+        cp      3
+        jp      nc, fl_ver1             ; module format:
+                                        ; ENUM listing
 fl_list:
         xor     a
         ld      (dirblk), a
@@ -132,6 +136,136 @@ fl_next:
         cp      b
         jp      c, fl_blk
         jp      shell_loop
+
+
+; fl_ver1: F listing on a module-format volume
+; (FS1 ver.1 today) over the FS2 ENUM service: root
+; entries, name16 (directories with a trailing /),
+; size hex32, load hex.  Paging as the ver.0 list.
+fl_ver1:
+        ld      hl, 0
+        ld      (fl_index), hl
+fl_v_chunk:
+        ld      hl, 0e9c0h              ; FSMPB
+        ld      b, 64
+        xor     a
+fl_v_clr:
+        ld      (hl), a
+        inc     hl
+        djnz    fl_v_clr
+        ld      a, (cur_drv)
+        ld      (0e9c0h), a
+        ld      hl, fl_buf
+        ld      (0e9c0h + 36), hl
+        ld      hl, 2
+        ld      (0e9c0h + 26), hl
+        ld      hl, (fl_index)
+        ld      (0e9c0h + 22), hl
+        rst     008h
+        db      05ch                    ; FS2_ENUM
+        jp      c, err_exit
+        ld      a, (0e9c0h + 26)
+        or      a
+        jp      z, shell_loop
+        ld      b, a
+        ld      hl, fl_buf
+fl_v_lp:
+        call    fl_page
+        jp      c, shell_loop
+        push    hl
+        push    bc
+        ld      b, 16
+        ld      c, 0
+fl_v_nm:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, fl_v_pad
+        inc     hl
+        push    hl
+        push    bc
+        call    C_CONOUT
+        pop     bc
+        pop     hl
+        inc     c
+        djnz    fl_v_nm
+fl_v_pad:
+        pop     bc
+        pop     hl
+        push    hl
+        push    bc
+        ld      de, 16
+        add     hl, de
+        ld      a, (hl)
+        and     1
+        jr      z, fl_v_nodir
+        ld      a, '/'
+        call    C_CONOUT
+        inc     c
+fl_v_nodir:
+        ld      a, 18
+        sub     c
+        ld      b, a
+fl_v_pl:
+        ld      a, ' '
+        push    bc
+        call    C_CONOUT
+        pop     bc
+        djnz    fl_v_pl
+        pop     bc
+        pop     hl
+        push    hl
+        push    bc
+        ld      de, 26                  ; size high
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        call    C_HEX16
+        pop     bc
+        pop     hl
+        push    hl
+        push    bc
+        ld      de, 24                  ; size low
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        call    C_HEX16
+        ld      a, ' '
+        call    C_CONOUT
+        pop     bc
+        pop     hl
+        push    hl
+        push    bc
+        ld      de, 18                  ; load
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        call    C_HEX16
+        call    C_CRLF
+        pop     bc
+        pop     hl
+        push    hl
+        ld      hl, fl_rows
+        inc     (hl)
+        pop     hl
+        ld      de, 32
+        add     hl, de
+        djnz    fl_v_lp
+        ld      a, (0e9c0h + 1)
+        and     1
+        jp      z, shell_loop
+        ld      hl, (0e9c0h + 22)
+        ld      (fl_index), hl
+        jp      fl_v_chunk
+fl_index:
+        dw      0
+fl_buf:
+        ds      64
 
 ; fl_page: called before printing each entry, with
 ; hl = entry and b = entries left in the block (both

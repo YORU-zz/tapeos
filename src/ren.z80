@@ -80,6 +80,7 @@ STAGE           equ     08000h
         jp      ren_main
 
         include "src/fs1prog.inc"
+        include "src/fs2cons.inc"
         include "src/hubsig.inc"
         include "src/fmtprog.inc"
 
@@ -92,15 +93,18 @@ ren_main:
         call    rn_input                ; drive + names
         ret     c                       ; aborted / usage
         ld      a, (rn_drv)
+        call    f2_is_ver1
+        jp      nc, ren_ver1
+        ld      a, (rn_drv)
         or      a
-        jr      nz, ren_tosd            ; RAMDISK
+        jp      nz, ren_tosd            ; RAMDISK
         call    fmt_detect              ; FD: classify
         jp      c, ren_ioerr
         ld      a, (fmt_kind)
         cp      1
-        jr      z, ren_tosd             ; TOSD legacy
+        jp      z, ren_tosd             ; TOSD legacy
         cp      2
-        jr      z, ren_tosd             ; TOSD FS1
+        jp      z, ren_tosd             ; TOSD FS1
         cp      3
         jp      z, ren_fat
         cp      5
@@ -109,6 +113,57 @@ ren_main:
         jp      z, ren_hub
         ld      hl, msg_unknown         ; 0 / 4: refuse
         jp      C_PRTMSG
+
+
+; ---------- FS1 ver.1 (spec 3.7.2) ----------
+; OLD and NEW are paths; the rename/move rides the
+; FS2 RENAME utility service (directories rename
+; within their parent only; never overwrite).
+ren_ver1:
+        ld      hl, oldbuf
+        ld      a, (rn_drv)
+        call    f2_path
+        jp      c, ren_notfound
+        ld      hl, (F2PB + F2_DIR)
+        ld      (rv_olddir), hl
+        ld      hl, F2PB + F2_NAME
+        ld      de, rv_oldname
+        ld      bc, 16
+        ldir
+        ld      hl, newbuf
+        ld      a, (rn_drv)
+        call    f2_path
+        jp      nc, ren_exists          ; destination taken
+        or      a
+        jp      nz, ren_ioerr           ; corrupt / bad path
+        ; absent: PB holds the new parent + name
+        ld      hl, (F2PB + F2_DIR)
+        ld      (rv_newdir), hl
+        ld      hl, F2PB + F2_NAME
+        ld      de, rv_newname
+        ld      bc, 16
+        ldir
+        call    f2_pb_clear
+        ld      a, (rn_drv)
+        ld      (F2PB + F2_DRV), a
+        ld      hl, rv_oldname
+        ld      de, F2PB + F2_NAME
+        ld      bc, 16
+        ldir
+        ld      hl, (rv_olddir)
+        ld      (F2PB + F2_DIR), hl
+        ld      hl, rv_newname
+        ld      (F2PB + F2_PTR), hl
+        ld      hl, (rv_newdir)
+        ld      (F2PB + F2_DIR2), hl
+        rst     008h
+        db      05dh                    ; FS2_RENAME
+        jp      c, ren_ioerr
+        jp      ren_done
+rv_olddir:      dw      0
+rv_newdir:      dw      0
+rv_oldname:     ds      16
+rv_newname:     ds      16
 
 ; ---------- TOSD (legacy / FS1 / RAMDISK) ----------
 ren_tosd:
@@ -251,7 +306,7 @@ ren_cpm:
         jp      c, ren_badname
         ld      a, (rn_explicit)
         or      a
-        jr      z, rn_cp_sameuser       ; no prefix: inherit
+        jp      z, rn_cp_sameuser       ; no prefix: inherit
         ld      a, (cpm_user)
         ld      hl, rn_user
         cp      (hl)
@@ -287,10 +342,10 @@ rn_cp_l:
         ld      c, a
         ld      a, (rn_user)
         cp      c
-        jr      nz, rn_cp_nx
+        jp      nz, rn_cp_nx
         inc     hl
         call    rn_cpm_match            ; hl = name, z=match
-        jr      nz, rn_cp_nx
+        jp      nz, rn_cp_nx
         ld      de, rn_new11
         ld      b, 11
 rn_cp_w:
@@ -330,10 +385,10 @@ rn_cs_l:
         ld      c, a
         ld      a, (rn_user)
         cp      c
-        jr      nz, rn_cs_nx
+        jp      nz, rn_cs_nx
         inc     hl
         call    rn_cpm_match
-        jr      nz, rn_cs_nx
+        jp      nz, rn_cs_nx
         ld      a, (rn_count)
         inc     a
         ld      (rn_count), a
@@ -361,7 +416,7 @@ rn_cm_l:
         ld      c, a
         ld      a, (de)
         cp      c
-        jr      nz, rn_cm_no
+        jp      nz, rn_cm_no
         inc     hl
         inc     de
         djnz    rn_cm_l
@@ -382,18 +437,18 @@ rn_parse_cpm:
         ld      (rn_ptr), hl
         ld      a, (hl)
         cp      '0'
-        jr      c, rn_pc_plain
+        jp      c, rn_pc_plain
         cp      '9' + 1
-        jr      nc, rn_pc_plain
+        jp      nc, rn_pc_plain
         ld      b, 0                    ; user value
 rn_pc_dig:
         ld      a, (hl)
         cp      ':'
-        jr      z, rn_pc_colon
+        jp      z, rn_pc_colon
         cp      '0'
-        jr      c, rn_pc_plain
+        jp      c, rn_pc_plain
         cp      '9' + 1
-        jr      nc, rn_pc_plain
+        jp      nc, rn_pc_plain
         sub     '0'
         ld      c, a
         ld      a, b
@@ -405,13 +460,13 @@ rn_pc_dig:
         add     a, c
         ld      b, a
         inc     hl
-        jr      rn_pc_dig
+        jp      rn_pc_dig
 rn_pc_colon:
         ld      a, 1
         ld      (rn_explicit), a
         ld      a, b
         cp      32
-        jr      nc, rn_pc_bad
+        jp      nc, rn_pc_bad
         ld      (cpm_user), a
         inc     hl                      ; past ':'
         call    parse83
@@ -520,16 +575,16 @@ ren_ioerr:
 rn_trail:
         ld      a, (hl)
         cp      ' '
-        jr      z, rn_tr_nx
+        jp      z, rn_tr_nx
         cp      09h
-        jr      z, rn_tr_nx
+        jp      z, rn_tr_nx
         or      a
         ret     z
         scf
         ret
 rn_tr_nx:
         inc     hl
-        jr      rn_trail
+        jp      rn_trail
 
 ; rn_trail0: hl = just past an 8.3 / Hu-BASIC token;
 ; it must be the end of the string (a '/' here means
@@ -549,13 +604,13 @@ rn_lastcomp:
 rn_lc_l:
         ld      a, (hl)
         or      a
-        jr      z, rn_lc_d
+        jp      z, rn_lc_d
         inc     hl
         cp      '/'
-        jr      nz, rn_lc_l
+        jp      nz, rn_lc_l
         ld      d, h
         ld      e, l                    ; past the slash
-        jr      rn_lc_l
+        jp      rn_lc_l
 rn_lc_d:
         ex      de, hl
         ret
@@ -566,7 +621,7 @@ rn_lc_d:
 rn_gate_ask:
         ld      a, (rn_gate)
         or      a
-        jr      nz, rn_ga_chk
+        jp      nz, rn_ga_chk
         ld      hl, msg_gate
         call    C_PRTMSG
         ld      hl, linebuf
@@ -575,9 +630,9 @@ rn_gate_ask:
         ld      a, (linebuf)
 rn_ga_chk:
         cp      'Y'
-        jr      z, rn_ga_ok
+        jp      z, rn_ga_ok
         cp      'y'
-        jr      z, rn_ga_ok
+        jp      z, rn_ga_ok
         ld      hl, msg_abort
         call    C_PRTMSG
         scf
@@ -614,7 +669,7 @@ rn_ps_loop:
         ret     c                       ; (cannot happen)
         ld      de, msg_verb_short
         call    vc_eq                   ; "-v"?
-        jr      z, rn_ps_set
+        jp      z, rn_ps_set
         ld      a, (rn_base)
         call    arg_nth
         ld      de, msg_verb_long
@@ -626,7 +681,7 @@ rn_ps_set:
         ld      a, (rn_base)
         inc     a
         ld      (rn_base), a
-        jr      rn_ps_loop
+        jp      rn_ps_loop
 
 ; prt_verb: print the message at HL only when it may
 ; be shown: always in interactive mode, in argument
@@ -657,13 +712,13 @@ rn_input:
         sub     (hl)                    ; operand count
         jp      z, rn_interactive       ; none (or -v only)
         cp      1
-        jr      z, rn_one
+        jp      z, rn_one
         cp      3
-        jr      c, rn_names             ; 2 operands: OLD NEW
+        jp      c, rn_names             ; 2 operands: OLD NEW
         ; 3+ operands: a leading exact 0/1 is the drive
         ld      a, (rn_idx)
         call    rn_arg_isdrv            ; carry = yes, a=drv
-        jr      nc, rn_names            ; OLD NEW [Y]
+        jp      nc, rn_names            ; OLD NEW [Y]
         ld      (rn_drv), a
         ld      a, (rn_idx)
         inc     a
@@ -688,7 +743,7 @@ rn_names:
         add     a, 2
         ld      hl, rn_argc
         cp      (hl)
-        jr      nc, rn_in_ok            ; no gate argument
+        jp      nc, rn_in_ok            ; no gate argument
         ld      de, linebuf
         call    rn_copy_arg
         jp      c, rn_usage
@@ -699,14 +754,14 @@ rn_names:
         add     a, 3
         ld      hl, rn_argc
         cp      (hl)
-        jr      c, rn_usage
+        jp      c, rn_usage
 rn_in_ok:
         or      a
         ret
 rn_one:
         ld      a, (rn_idx)
         call    rn_arg_isdrv
-        jr      nc, rn_one_old
+        jp      nc, rn_one_old
         ld      (rn_drv), a             ; lone 0/1: drive
         call    rn_ask_old
         ret     c
@@ -725,11 +780,11 @@ rn_interactive:
         call    get_line
         ld      a, (linebuf)
         or      a
-        jr      z, rn_i_old              ; empty: FD
+        jp      z, rn_i_old              ; empty: FD
         cp      '0'
-        jr      z, rn_i_old
+        jp      z, rn_i_old
         cp      '1'
-        jr      nz, rn_abort
+        jp      nz, rn_abort
         ld      a, 1
         ld      (rn_drv), a
 rn_i_old:
@@ -743,7 +798,7 @@ rn_ask_old:
         ld      b, 47
         call    get_line
         or      a
-        jr      z, rn_abort              ; empty: abort
+        jp      z, rn_abort              ; empty: abort
         or      a
         ret
 rn_ask_new:
@@ -753,7 +808,7 @@ rn_ask_new:
         ld      b, 47
         call    get_line
         or      a
-        jr      z, rn_abort
+        jp      z, rn_abort
         or      a
         ret
 rn_abort:
@@ -771,19 +826,19 @@ rn_usage:
 ; a = 0/1 when argv[a] is exactly "0" or "1".
 rn_arg_isdrv:
         call    arg_nth                 ; hl = string
-        jr      c, rn_ad_no
+        jp      c, rn_ad_no
         ld      a, (hl)
         cp      '0'
-        jr      z, rn_ad_maybe
+        jp      z, rn_ad_maybe
         cp      '1'
-        jr      nz, rn_ad_no
+        jp      nz, rn_ad_no
 rn_ad_maybe:
         sub     '0'
         ld      c, a                    ; the drive value
         inc     hl
         ld      a, (hl)
         or      a
-        jr      nz, rn_ad_no            ; longer than 1 char
+        jp      nz, rn_ad_no            ; longer than 1 char
         ld      a, c
         scf
         ret

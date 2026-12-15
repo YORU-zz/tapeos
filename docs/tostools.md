@@ -10,27 +10,32 @@ Python 3 があれば動きます（追加ライブラリ不要）。
 ## 使い方
 
 ```
-tools/tostools dir    <image.d88>
+tools/tostools dir    <image.d88> [PATH]
 tools/tostools info   <image.d88>
-tools/tostools get    <image.d88> <NAME> [outfile|-]
-tools/tostools put    <image.d88> <file> [NAME] [--load 0x4000] [--replace]
-tools/tostools del    <image.d88> <NAME>
-tools/tostools create <image.d88> [--legacy] [--2hd] [--force]
+tools/tostools get    <image.d88> <NAME|PATH> [outfile|-]
+tools/tostools put    <image.d88> <file> [NAME|PATH] [--load 0x4000] [--replace]
+tools/tostools del    <image.d88> <NAME|PATH>
+tools/tostools create <image.d88> [--legacy|--ver1] [--2hd] [--label NAME] [--force]
 ```
 
 - `dir`：目録一覧（名前・サイズ・ロードアドレス・開始レコード）と
-  空き容量を表示します。
+  空き容量を表示します。ver.1 では PATH で任意の目次を一覧でき
+  （`.`／`..` は非表示、ディレクトリは末尾 `/`）、省略時は
+  ルートです。
 - `info`：形式（FS1／旧形式）・目録ブロック数・空きエクステント
   などの詳細を表示します。
 - `get`：ファイルを取り出します。出力先を省略すると NAME の
   ファイル名で書き出し、`-` で標準出力へ出します。
-- `put`：ファイルを追加します。NAME は 1〜10 文字（大文字化して
+- `put`：ファイルを追加します。NAME は旧形式・ver.0 で 1〜10 文字、
+  ver.1 では `/` 区切り PATH の各成分 1〜16 文字（大文字化して
   格納）、省略時はファイル名を大文字化したもの。`--load` は
   記録するロードアドレス（既定 0x4000）、`--replace` は同名
   ファイルの置き換えを許可します。
 - `del`：ファイルを削除します。
 - `create`：空のデータディスク（全フォーマット済みイメージ）を
-  新規作成します。既定は FS1 形式、`--legacy` で旧形式、`--2hd` で
+  新規作成します。既定は FS1 ver.0 形式、`--legacy` で旧形式、
+  `--ver1` で FS1 ver.1（`--label NAME` でボリュームラベル、
+  `--legacy` との併用は拒否）、`--2hd` で
   2HD 形状（総レコード数 2464）。既存イメージの編集は
   2D／2HD どちらの形状でも可能です。
   起動可能ディスクではありません（起動用は実機側の MKTOSD、
@@ -46,6 +51,19 @@ tools/tostools create <image.d88> [--legacy] [--2hd] [--force]
 - **旧形式**（目録 1 ブロック・最大 15 件）：追加は次空き
   ポインタへの追記。削除は目録エントリを消すだけで空間は
   回収されません（回収は実機側の REBUILD で）。
+- **FS1 ver.1 形式**（一般階層・名前 16 文字・日時・
+  ハードリンク、interface-spec §3.7.2）：dir／info／get／
+  put／del がパス指定で動きます。判定は書込み前に読取りのみで
+  行い（記述子世代 3＋フラグ bit0/bit1＋`TOS1` スーパー
+  ブロックの三点）、主張しながら壊れた像は像を変えずに
+  拒否します。保存は一時ファイル＋置換の原子書込みで、
+  失敗時は像不変です。put の上書きは `--replace` が必須で、
+  ハードリンクの COW は保持されます。
+
+ver.1 操作と `create --ver1` は、実処理を隣接の
+`tools/fs1v1` に委譲するため、tostools と同じディレクトリに
+`fs1v1` が必要です。tostools 単体コピーでは旧形式・ver.0 のみ
+動き、ver.1 操作は明確なエラーで像を変えずに終わります。
 
 レコード 0〜31 の起動／システム領域には触れません。
 TOSD 目録を持たないイメージへの書き込みは拒否します。

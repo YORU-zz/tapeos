@@ -6,7 +6,9 @@
 ; 7Fh = test format (FSMTST, test veneer builds only).
 FSM_ABI         equ     1               ; module header ABI
 FSM_CAP_HIER    equ     001h            ; hierarchy directories
-FSM_CAP_FMT     equ     002h            ; formatter overlay row
+FSM_CAP_FMT     equ     002h            ; utility overlay row
+                                        ; (format/enum/rename/
+                                        ; rebuild entries)
 FSM_CAP_FOREIGN equ     004h            ; probe w/o TOSD desc
 FSM_CAP_COMPAT  equ     008h            ; compat entries 10-12
 FSM_CAP_LINK    equ     010h            ; hard links
@@ -25,6 +27,9 @@ FSM_E_FORMAT    equ     9
 FSM_E_CPFIND    equ     10
 FSM_E_CPWRITE   equ     11
 FSM_E_CPLOAD    equ     12
+FSM_E_ENUM      equ     13
+FSM_E_RENAME    equ     14
+FSM_E_REBUILD   equ     15
 ; Veneer overlay entries (index in C at the trampoline).
 FSM_V_DISPATCH  equ     0
 FSM_V_PROBE     equ     1

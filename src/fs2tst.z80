@@ -15,7 +15,8 @@
 ; at 0xE680: "FS2T", version, fail count, then one pass
 ; flag per group (+6 format/hierarchy, +7 path, +8 file
 ; round trip + mtime, +9 link/COW, +10 extent stress,
-; +11 compatibility).
+; +11 compatibility, +12 corruption refusal, +13 utility
+; overlay ENUM/RENAME/REBUILD).
 ;
 ; G 4000 FD instead formats the FD as ver.1 (DESTROYING
 ; its contents - run only on a scratch copy) and proves
@@ -60,9 +61,9 @@ start:
         inc     hl                      ; second character:
         ld      a, (hl)                 ; "FD" / "CHK" differ
         cp      'D'                     ; there
-        jr      z, fd_suite
+        jp      z, fd_suite
         cp      'H'
-        jr      z, chk_suite
+        jp      z, chk_suite
 ram_suite:
         ld      a, 6
         ld      (STATUS + 14), a
@@ -113,13 +114,20 @@ g6_fail:
         ld      a, 1
         ld      (STATUS + 12), a
 g7_fail:
-        jr      report
+        ld      a, 13
+        ld      (STATUS + 14), a
+        call    t_util
+        jr      c, g8_fail
+        ld      a, 1
+        ld      (STATUS + 13), a
+g8_fail:
+        jp      report
 chk_suite:
         call    t_chk
         jr      c, report
         ld      a, 1
         ld      (STATUS + 6), a
-        jr      report
+        jp      report
 fd_suite:
         call    t_fd
         jr      c, report
@@ -1066,6 +1074,196 @@ find_compat:
         db      SYS_FS2_FIND
         ret
 
+
+; ---------------------------------------------------------------
+; t_util: utility-overlay services (consumer follow-up):
+; ENUM paging over the root, RENAME of a file (same
+; directory, cross-directory move, existing-name
+; refusal) and of a directory (same parent only), and
+; REBUILD leaving the free count and contents intact.
+; ---------------------------------------------------------------
+t_util:
+        ld      a, 1
+        ld      (t_drv), a
+        ld      a, 1
+        ld      (STATUS + 15), a
+        ; a file to rename: /BIN/UTIL.TXT, 300 bytes
+        ld      hl, nm_util
+        ld      (t_name), hl
+        ld      hl, (bin_head)
+        ld      (t_dir), hl
+        ld      hl, 300
+        ld      (t_size), hl
+        ld      a, 033h
+        ld      (t_seed), a
+        call    write_file
+        ret     c
+        ld      a, 2
+        ld      (STATUS + 15), a
+        ; ENUM root one at a time: at least BIN + COMPAT,
+        ; paging must terminate with next = 0xFFFF
+        ld      hl, 0
+        ld      (t_index), hl
+        xor     a
+        ld      (t_count), a
+tu_enum:
+        call    pb_clear
+        ld      hl, 0
+        call    pb_dir
+        ld      hl, 07000h
+        ld      (FS2PB + 36), hl        ; buffer
+        ld      hl, 1
+        ld      (FS2PB + 26), hl        ; capacity 1
+        ld      hl, (t_index)
+        ld      (FS2PB + 22), hl        ; start index
+        rst     008h
+        db      SYS_FS2_ENUM
+        jp      c, fail
+        ld      a, (FS2PB + 26)
+        or      a
+        jr      z, tu_enum_done
+        ld      hl, t_count
+        inc     (hl)
+        ld      a, (t_count)
+        cp      20
+        jp      nc, fail                ; runaway paging
+        ld      a, (FS2PB + 1)
+        and     1
+        jr      z, tu_enum_done
+        ld      hl, (FS2PB + 22)
+        ld      (t_index), hl
+        jr      tu_enum
+tu_enum_done:
+        ld      a, (t_count)
+        cp      2
+        jp      c, fail
+        ld      hl, (FS2PB + 32)        ; free blocks > 0
+        ld      a, h
+        or      l
+        jp      z, fail
+        ld      (t_free), hl
+        ld      (STATUS + 16), hl       ; evidence: ENUM free
+        ld      a, 3
+        ld      (STATUS + 15), a
+        ; RENAME /BIN/UTIL.TXT -> /BIN/UTIL2.TXT
+        call    pb_clear
+        ld      hl, nm_util
+        call    pb_name
+        ld      hl, (bin_head)
+        call    pb_dir
+        ld      hl, nm_util2
+        ld      (FS2PB + 36), hl
+        ld      hl, (bin_head)
+        ld      (FS2PB + 38), hl
+        ld      hl, 0
+        ld      (FS2PB + 40), hl
+        rst     008h
+        db      SYS_FS2_RENAME
+        jp      c, fail
+        ld      hl, nm_util2
+        ld      (t_name), hl
+        call    verify_file
+        ret     c
+        ld      a, 4
+        ld      (STATUS + 15), a
+        ; RENAME onto an existing name must refuse
+        call    pb_clear
+        ld      hl, nm_util2
+        call    pb_name
+        ld      hl, (bin_head)
+        call    pb_dir
+        ld      hl, nm_compat16
+        ld      (FS2PB + 36), hl
+        ld      hl, 0
+        ld      (FS2PB + 38), hl
+        ld      (FS2PB + 40), hl
+        rst     008h
+        db      SYS_FS2_RENAME
+        jp      nc, fail
+        ld      a, 5
+        ld      (STATUS + 15), a
+        ; RENAME a directory across parents must refuse
+        call    pb_clear
+        ld      hl, nm_bin
+        call    pb_name
+        ld      hl, 0
+        call    pb_dir
+        ld      hl, nm_bin2
+        ld      (FS2PB + 36), hl
+        ld      hl, (bin_head)
+        ld      (FS2PB + 38), hl
+        ld      hl, 0
+        ld      (FS2PB + 40), hl
+        rst     008h
+        db      SYS_FS2_RENAME
+        jp      nc, fail
+        ld      a, 6
+        ld      (STATUS + 15), a
+        ; REBUILD: free count unchanged, file intact
+        call    pb_clear
+        ld      hl, 07000h
+        ld      (FS2PB + 36), hl        ; 1 KB work buffer
+        rst     008h
+        db      SYS_FS2_REBUILD
+        ld      (STATUS + 18), a        ; evidence: error code
+        jp      c, fail
+        ld      hl, (FS2PB + 32)
+        ld      (STATUS + 18), hl       ; evidence: REBUILD free
+        ld      de, (t_free)
+        or      a
+        sbc     hl, de
+        jp      nz, fail
+        ld      hl, nm_util2
+        ld      (t_name), hl
+        ld      hl, (bin_head)
+        ld      (t_dir), hl
+        call    verify_file
+        ret     c
+        ld      a, 7
+        ld      (STATUS + 15), a
+        ; RENAME a file across parents: BIN -> root -> BIN
+        call    pb_clear
+        ld      hl, nm_util2
+        call    pb_name
+        ld      hl, (bin_head)
+        call    pb_dir
+        ld      hl, nm_moved
+        ld      (FS2PB + 36), hl
+        ld      hl, 0
+        ld      (FS2PB + 38), hl
+        ld      (FS2PB + 40), hl
+        rst     008h
+        db      SYS_FS2_RENAME
+        jp      c, fail
+        ld      hl, nm_moved
+        ld      (t_name), hl
+        ld      hl, 0
+        ld      (t_dir), hl
+        call    verify_file
+        ret     c
+        call    pb_clear
+        ld      hl, nm_moved
+        call    pb_name
+        ld      hl, 0
+        call    pb_dir
+        ld      hl, nm_util2
+        ld      (FS2PB + 36), hl
+        ld      hl, (bin_head)
+        ld      (FS2PB + 38), hl
+        ld      hl, 0
+        ld      (FS2PB + 40), hl
+        rst     008h
+        db      SYS_FS2_RENAME
+        jp      c, fail
+        ld      hl, nm_util2
+        ld      (t_name), hl
+        ld      hl, (bin_head)
+        ld      (t_dir), hl
+        call    verify_file
+        ret     c
+        or      a
+        ret
+
 ; ---------------------------------------------------------------
 ; t_chk: the RAMDISK ver.1 volume left by the RAM suite is
 ; still intact (used after running the old DEL / REBUILD
@@ -1326,6 +1524,9 @@ nm_sub:         db      "SUB             "
 nm_hello:       db      "HELLO.TXT       "
 nm_hello2:      db      "HELLO2.TXT      "
 nm_tmp:         db      "TMP.TXT         "
+nm_util:        db      "UTIL.TXT        "
+nm_util2:       db      "UTIL2.TXT       "
+nm_moved:       db      "MOVED.TXT       "
 nm_big:         db      "BIGFILE.BIN     "
 nm_bigbin:      db      "BIG.BIN         "
 nm_big2bin:     db      "BIG2.BIN        "
@@ -1344,6 +1545,9 @@ t_seed:         db      0
 t_sec:          db      0
 t_sidx:         db      0
 t_i:            db      0
+t_count:        db      0
+t_index:        dw      0
+t_free:         dw      0
 t_name:         dw      0
 t_dir:          dw      0
 t_size:         dw      0

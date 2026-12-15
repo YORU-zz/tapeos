@@ -31,7 +31,7 @@ FSMSCR          equ     0e933h          ; shares RHIOBUF + hole
         jp      fs2_link                ; 8: FS2_LINK (26)
         jp      fs2_format              ; 9: FS2_FORMAT (27,
                                         ; defined failure here;
-                                        ; FS2FMT does it)
+                                        ; FS2UTL does it)
         jp      fs2_compat_find         ; 10: compat FS_FIND
         jp      fs2_compat_write        ; 11: compat FS_WRITE
         jp      fs2_compat_load         ; 12: compat FS_LOAD

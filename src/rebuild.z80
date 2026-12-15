@@ -54,6 +54,7 @@ RB_TBL          equ     06a00h          ; (start, units) x 127
         jp      rb_main
 
         include "src/fs1prog.inc"
+        include "src/fs2cons.inc"
 
 rb_main:
         call    ver_check               ; -V/--version?
@@ -63,10 +64,10 @@ rb_main:
         call    prt_verb                ; unless -v
         ld      a, (ra_on)
         or      a
-        jr      nz, rb_chk              ; yes: drive set
+        jp      nz, rb_chk              ; yes: drive set
         call    ask_drive               ; -> (fs_drv)
         jp      c, rb_exit
-        jr      rb_beg
+        jp      rb_beg
 rb_chk:
         ld      a, (fs_drv)
         inc     a
@@ -78,7 +79,7 @@ rb_beg:
         jp      c, rb_ver1
         ld      a, (fs_mode)
         or      a
-        jr      nz, rb_have             ; FS1 (1) or damaged (2)
+        jp      nz, rb_have             ; FS1 (1) or damaged (2)
         ; legacy medium
         ld      a, (fs_drv)
         or      a
@@ -93,7 +94,7 @@ rb_have:
         ld      a, (fs_drv)
         or      a
         ld      a, 8
-        jr      z, rb_nb
+        jp      z, rb_nb
         ld      a, 2
 rb_nb:
         ld      (fs_nblk), a
@@ -101,16 +102,16 @@ rb_nb:
         jp      c, rb_ioerr
         call    rb_sort
         call    rb_build                ; gaps -> IDXBUF
-        jr      c, rb_ioerr
+        jp      c, rb_ioerr
         call    idx_save
-        jr      c, rb_ioerr
+        jp      c, rb_ioerr
         call    rb_header               ; normalise block 0
-        jr      c, rb_ioerr
+        jp      c, rb_ioerr
         call    flush_fd
         ; summary (silent in the argument form unless
         ; -v; the warnings below always print)
         call    verb_on
-        jr      c, rb_w1
+        jp      c, rb_w1
         ld      hl, msg_files
         call    C_PRTMSG
         ld      hl, (rb_files)
@@ -130,7 +131,7 @@ rb_nb:
 rb_w1:
         ld      a, (rb_bad)
         or      a
-        jr      z, rb_w2
+        jp      z, rb_w2
         ld      hl, msg_bad
         call    C_PRTMSG
         ld      a, (rb_bad)
@@ -141,7 +142,7 @@ rb_w1:
 rb_w2:
         ld      a, (rb_trunc)
         or      a
-        jr      z, rb_exit
+        jp      z, rb_exit
         ld      hl, msg_trunc
         call    C_PRTMSG
 rb_exit:
@@ -149,19 +150,35 @@ rb_exit:
 rb_notosd:
         ld      hl, msg_notosd
         call    C_PRTMSG
-        jr      rb_exit
+        jp      rb_exit
 rb_ver1:
-        ld      hl, msg_ver1
+        ; FS1 ver.1: recompute the TOSG free index via
+        ; the FS2 REBUILD utility service (spec 3.7.2);
+        ; RB_TBL (1024B) is the work buffer.
+        call    f2_pb_clear
+        ld      a, (fs_drv)
+        ld      (F2PB + F2_DRV), a
+        ld      hl, RB_TBL
+        ld      (F2PB + F2_PTR), hl
+        rst     008h
+        db      05eh                    ; FS2_REBUILD
+        jp      c, rb_ioerr
+        call    verb_on
+        jp      c, rb_exit
+        ld      hl, msg_free
         call    C_PRTMSG
-        jr      rb_exit
+        ld      hl, (F2PB + F2_MTIME)
+        call    C_HEX16
+        call    C_CRLF
+        jp      rb_exit
 rb_legrd:
         ld      hl, msg_legrd
         call    C_PRTMSG
-        jr      rb_exit
+        jp      rb_exit
 rb_ioerr:
         ld      hl, msg_ioerr
         call    C_PRTMSG
-        jr      rb_exit
+        jp      rb_exit
 
 ; ask_drive: (same as DEL's) -> (fs_drv); carry = invalid.
 ask_drive:
@@ -360,7 +377,7 @@ rs_put:
 ; rb_ptri: hl = RB_TBL + (rb_i) * 4
 rb_ptri:
         ld      a, (rb_i)
-        jr      rb_ptra2
+        jp      rb_ptra2
 ; rb_ptra: hl = RB_TBL + a * 4 (a preserved)
 rb_ptra:
         push    af

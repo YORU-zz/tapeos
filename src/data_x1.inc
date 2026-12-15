@@ -119,7 +119,9 @@ fs_cap:
 dirblk:         db      0
         ENDIF
 fs_drv:         db      0
+        IF      NOT DEFINED FRONT_SEPARATE
 fs_mode:        db      0
+        ENDIF
 fsm_cur:        dw      0               ; mounted FSMOD registry
                                         ; row (spec 3.7.3; valid
                                         ; while fs_mode >= 3)

@@ -130,4 +130,4 @@ TSCM／TSCMSH（各80）、YAHBI（78）、SCI（53）、SCC（52）、
 CALC（48）、FCOPY（46）あたりです。全部入りの実例（2枚組の配分と入れ替え手順）は
 [Tiny UNI DISK](uni-disk.md) にあります。
 
-| FSMVEN / FS2MOD / FS2FMT / FS2TST | FSMVEN（0xEFA0、DBGOVL と相互退避）/ FS2MOD・FS2FMT（0xD000 ドライバ常駐域を共有、EPOOL と相互退避）/ FS2TST（0x4000） | FSMOD 枠（interface-spec §3.7.3）と FS1 ver.1 形式（§3.7.2）。FSMVEN／FS2MOD／FS2FMT は遅延ロードされる付随ファイルで、データディスク交換前に常駐させるためシステムディスク側に置く。ver.1 には3点とも必要である。UNI 2枚組は容量不足で未収録（shell.d88／fd.d88 に収録）。FS2TST は検証プログラム（引数なし RAMDISK スイート、`FD` は FD を ver.1 整形する破壊的スイート、`CHK` は無傷確認）。テスト形式 FSMTST／FSMPRF は製品像に収録せず、検証像 `build/fsmod-test.d88` のみである |
+| FSMVEN / FS2MOD / FS2UTL / FS2TST / FSUTIL | FSMVEN（0xEFA0、DBGOVL と相互退避）/ FS2MOD・FS2UTL（0xD000 ドライバ常駐域を共有、EPOOL と相互退避）/ FS2TST・FSUTIL（0x4000） | FSMOD 枠（interface-spec §3.7.3）と FS1 ver.1 形式（§3.7.2）。FSMVEN／FS2MOD／FS2UTL は遅延ロードされる付随ファイルで、データディスク交換前に常駐させるためシステムディスク側に置く。ver.1 には3点とも必要である（FS2UTL は FORMAT／ENUM／RENAME／REBUILD のユーティリティ・オーバーレイ。旧 FS2FMT の改名・拡張）。FSUTIL は mkdir／rmdir／link の消費者で、ver.1 操作には上記3点が要る。UNI 2枚組は容量不足で未収録（shell.d88／fd.d88 に収録）。FS2TST は検証プログラム（引数なし RAMDISK スイート、`FD` は FD を ver.1 整形する破壊的スイート、`CHK` は無傷確認）。テスト形式 FSMTST／FSMPRF は製品像に収録せず、検証像 `build/fsmod-test.d88` のみである |

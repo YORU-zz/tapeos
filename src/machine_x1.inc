@@ -102,6 +102,11 @@ fw_load         equ     FRONT_CELL + 32     ; FS_WRITE/ALLOC recorded load
                                         ; address (2B, roadmap 110)
 fr_ovr          equ     FRONT_CELL + 34     ; R load-address override
                                         ; (2B, roadmap 83; 0 = none)
+fs_mode         equ     FRONT_CELL + 36     ; mounted volume mode
+                                        ; (1B; >= 3 = FSMOD
+                                        ; format, spec 3.7.3;
+                                        ; shared so the front's
+                                        ; F can branch on it)
         ENDIF
 ; Roadmap 121: EMM pool. The driver body is a boot-loaded
 ; resident module at EP_DRVBASE (see epadr.inc / epool.z80);

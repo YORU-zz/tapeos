@@ -146,7 +146,10 @@ fsm_dispatch:
         ret     c
         ld      a, b
         cp      9
-        jr      nz, fd_normal
+        jr      z, fd_util
+        cp      13
+        jr      c, fd_normal
+fd_util:
         inc     hl
         ld      a, (hl)                 ; row caps
         dec     hl
@@ -245,6 +248,8 @@ fsm_sel_adj:
         ld      a, b
         cp      9
         jr      z, fsm_adj_chk
+        cp      13
+        jr      nc, fsm_adj_chk
         or      a
         ret
 fsm_adj_chk:
@@ -772,8 +777,8 @@ fsm_registry:
                                         ; mtime, claim gen3
                                         ; flags bit0+bit1
         db      "FS2MOD    "
-        db      1, 002h, 0, 0, 0, 0     ; its formatter
-        db      "FS2FMT    "
+        db      1, 002h, 0, 0, 0, 0     ; its utility overlay
+        db      "FS2UTL    "
         IF      DEFINED FSM_REG_TEST
         db      07fh, 00ch, 4, 0, 0, 0  ; test format: proof
         db      "FSMTST    "            ; that one row plus a

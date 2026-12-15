@@ -182,6 +182,8 @@ PASMO="$PASMO" tools/mkreloc tapeos.z80 machine_x1.inc \
 # DIR (user request 2026-12-14): TOSD directory listing,
 # the native counterpart of FDIR; binary below 0x6800.
 "$PASMO" src/dir.z80 build/dir.bin build/dir.lst
+# FSUTIL (FS1 ver.1 consumer follow-up): mkdir/rmdir/link.
+"$PASMO" src/fsutil.z80 build/fsutil.bin build/fsutil.lst
 python3 - <<'PYEOF'
 import os
 n = os.path.getsize("build/dir.bin")
@@ -336,7 +338,7 @@ PYEOF
 # SYSTST (roadmap 247): RST 08H system-call layer proof;
 # number-form IOCS + file-layer round trip, no SHLSVC.
 "$PASMO" src/systst.z80 build/systst.bin build/systst.lst
-# FSMVEN / FS2MOD / FS2FMT / FS2TST (FSMOD frame, spec
+# FSMVEN / FS2MOD / FS2UTL / FS2TST (FSMOD frame, spec
 # 3.7.3; FS1 ver.1, spec 3.7.2): the veneer overlay
 # (DBGOVL seat 0xEFA0, 1632 bytes; registry/probe/
 # dispatch/compat), the ver.1 module and its formatter
@@ -347,14 +349,14 @@ PYEOF
 "$PASMO" -I src src/fsmven.z80 build/fsmven.bin build/fsmven.lst
 "$PASMO" --equ FSM_REG_TEST=1 -I src src/fsmven.z80 build/fsmven-test.bin
 "$PASMO" -I src src/fs2mod.z80 build/fs2mod.bin build/fs2mod.lst
-"$PASMO" -I src src/fs2fmt.z80 build/fs2fmt.bin build/fs2fmt.lst
+"$PASMO" -I src src/fs2utl.z80 build/fs2utl.bin build/fs2utl.lst
 "$PASMO" -I src src/fs2tst.z80 build/fs2tst.bin build/fs2tst.lst
 "$PASMO" -I src src/fsmtst.z80 build/fsmtst.bin build/fsmtst.lst
 "$PASMO" -I src src/fsmprf.z80 build/fsmprf.bin build/fsmprf.lst
 python3 - <<'PYEOF'
 import os, re, sys
 for name, cap in (("fsmven", 1632), ("fsmven-test", 1632),
-                  ("fs2mod", 3968), ("fs2fmt", 3968),
+                  ("fs2mod", 3968), ("fs2utl", 3968),
                   ("fsmtst", 3968)):
     n = os.path.getsize(f"build/{name}.bin")
     if n > cap:
@@ -365,7 +367,7 @@ for name, cap in (("fsmven", 1632), ("fsmven-test", 1632),
 # header (magic/ABI/format ID/caps), formatter rows
 # must immediately follow their main row, and the
 # veneer header must be FSMV/ABI 1.
-mods = {"FS2MOD": "fs2mod", "FS2FMT": "fs2fmt", "FSMTST": "fsmtst"}
+mods = {"FS2MOD": "fs2mod", "FS2UTL": "fs2utl", "FSMTST": "fsmtst"}
 src = open("src/fsmven.z80").read()
 rows = re.findall(r"db\s+(\d+|07fh),\s+(0[0-9a-f]+h),\s+(\d+),\s+"
                   r"(\d+),\s+(\d+),\s+(\d+)[^\n]*\n"
@@ -609,8 +611,8 @@ python3 - <<'PYEOF'
 import os
 for name in ("tscm", "tscmsh"):
     n = os.path.getsize("build/%s.bin" % name)
-    assert 0x4000 + n <= 0x9300, "%s overlaps cons arena: %d" % (name, n)
-    print("%s.bin: %d bytes (load 0x4000, cons arena 0x9300) PASS" % (name, n))
+    assert 0x4000 + n <= 0x9380, "%s overlaps cons arena: %d" % (name, n)
+    print("%s.bin: %d bytes (load 0x4000, cons arena 0x9380) PASS" % (name, n))
 PYEOF
 # YAHBI: the Hu-BASIC compatible interpreter (roadmap 57).
 # One source, two forms: the TOSD program (STANDALONE=0) and
@@ -665,7 +667,7 @@ tools/putfiles build/shell.d88 --fs1 \
     build/systst.bin SYSTST 0x4000 \
     build/fsmven.bin FSMVEN 0xefa0 \
     build/fs2mod.bin FS2MOD 0xd000 \
-    build/fs2fmt.bin FS2FMT 0xd000 \
+    build/fs2utl.bin FS2UTL 0xd000 \
     build/fs2tst.bin FS2TST 0x4000 \
     build/gwdrv.bin GWDRV 0x9000 \
     build/gwtst.bin GWTST 0x4000 \
@@ -691,6 +693,7 @@ tools/putfiles build/shell.d88 --fs1 \
     build/tshell.bin TSHELL 0x4000 \
     build/toslink.bin TOSLINK 0x4000 \
     build/dir.bin DIR 0x4000 \
+    build/fsutil.bin FSUTIL 0x4000 \
     build/date.bin DATE 0x4000 \
     build/time.bin TIME 0x4000 \
     build/cal.bin CAL 0x4000 \
@@ -704,7 +707,7 @@ tools/putfiles build/fd.d88 --fs1 \
     build/shell-front.bin SHELL 0x4000 \
     build/fsmven.bin FSMVEN 0xefa0 \
     build/fs2mod.bin FS2MOD 0xd000 \
-    build/fs2fmt.bin FS2FMT 0xd000 \
+    build/fs2utl.bin FS2UTL 0xd000 \
     build/fs2tst.bin FS2TST 0x4000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
     build/dbgovl.bin DBGOVL 0xefa0 \
@@ -723,6 +726,7 @@ tools/putfiles build/fd.d88 --fs1 \
     build/tshell.bin TSHELL 0x4000 \
     build/toslink.bin TOSLINK 0x4000 \
     build/dir.bin DIR 0x4000 \
+    build/fsutil.bin FSUTIL 0x4000 \
     build/date.bin DATE 0x4000 \
     build/time.bin TIME 0x4000 \
     build/cal.bin CAL 0x4000 \
@@ -741,7 +745,7 @@ tools/putfiles build/fsmod-test.d88 --fs1 \
     build/fsmtst.bin FSMTST 0xd000 \
     build/fsmprf.bin FSMPRF 0x4000 \
     build/fs2mod.bin FS2MOD 0xd000 \
-    build/fs2fmt.bin FS2FMT 0xd000 \
+    build/fs2utl.bin FS2UTL 0xd000 \
     build/fs2tst.bin FS2TST 0x4000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
     build/dbgovl.bin DBGOVL 0xefa0
@@ -920,6 +924,11 @@ tools/putfiles build/ep56.d88 --fs1 \
 # with CAPSUM.  The TSCM stream primitives grew TSCM
 # by 4 blocks on both disks and disk 2 overflowed
 # again, so HELP/KANJI (8 blocks) moved to disk 1.
+# FS1 ver.1 consumer follow-up grew the front (F ENUM
+# listing), TSCM (dir-list) and COPY/REN/DEL/REBUILD;
+# disk 1 overflowed by 8 blocks with disk 2 full, so
+# SYSTST/BLINK (proof/demo, 12 blocks) left disk 1;
+# they remain on shell.d88.
 tools/mkd88 build/bootstub.bin build/uni.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/uni.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
@@ -970,8 +979,6 @@ tools/putfiles build/uni.d88 --fs1 \
     build/edis.bin EDIS 0x9000 \
     build/newasm.bin NEWASM 0x4000 \
     build/disasm.bin DISASM 0x4000 \
-    build/systst.bin SYSTST 0x4000 \
-    build/blink.bin BLINK 0x4000 \
     build/ime.bin IME 0x4000 \
     build/gramon.bin GRAMON 0x4000 \
     build/gramoff.bin GRAMOFF 0x4000 \

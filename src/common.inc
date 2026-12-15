@@ -113,12 +113,14 @@ C_SPOLL         equ     IOCS_BASE + 3 * I_SPOLL
 ; per machine in machine_*.inc (X1: work-page RAM 0E900h,
 ; MZ: work-page RAM 0CC00h, PC-8801: image storage).
 ; ---------------------------------------------------------------
-SVC_VERSION     equ     5               ; table version 5 (FS1 ver.1:
-                                        ; entries 19-27 FS2 services;
+SVC_VERSION     equ     6               ; table version 6 (FS2 utility
+                                        ; entries 28-30 enum/rename/
+                                        ; rebuild; v5 = entries 19-27
+                                        ; FS2 services, FS1 ver.1;
                                         ; v4 = entries 17-18 FS
                                         ; alloc/commit, roadmap 110;
                                         ; v3 = entry 16 scheduler, 161)
-SVC_NENT        equ     28              ; entries in version 5
+SVC_NENT        equ     31              ; entries in version 6
 SVC_EXEC_ADDR   equ     SVCTBL + 3 + 3 * 0
 SVC_FS_LOAD     equ     SVCTBL + 3 + 3 * 1
 SVC_FS_BEGIN    equ     SVCTBL + 3 + 3 * 2
@@ -147,14 +149,17 @@ SVC_FS2_RMDIR   equ     SVCTBL + 3 + 3 * 24 ; FS1 ver.1 rmdir
 SVC_FS2_PATH    equ     SVCTBL + 3 + 3 * 25 ; FS1 ver.1 path resolve
 SVC_FS2_LINK    equ     SVCTBL + 3 + 3 * 26 ; FS1 ver.1 hard link
 SVC_FS2_FORMAT  equ     SVCTBL + 3 + 3 * 27 ; FS1 ver.1 format (explicit)
+SVC_FS2_ENUM    equ     SVCTBL + 3 + 3 * 28 ; FS2 enumerate directory
+SVC_FS2_RENAME  equ     SVCTBL + 3 + 3 * 29 ; FS2 rename / move file
+SVC_FS2_REBUILD equ     SVCTBL + 3 + 3 * 30 ; FS2 rebuild free index
 
 
 ; ---------------------------------------------------------------
 ; System-call layer (roadmap 247, spec 12): RST 08H followed
 ; by an inline DB number. 0x00-0x23 are the IOCS seats 0-35
 ; themselves (dispatched through the IOCS_BASE table, so a
-; replaced JP operand - a hook - is honoured); 0x40-0x5B are
-; shell services 0-27 (the SVC_* order above, reached
+; replaced JP operand - a hook - is honoured); 0x40-0x5E are
+; shell services 0-30 (the SVC_* order above, reached
 ; without SHLSVC registration except on the MZ-80K, whose
 ; ROM dispatcher goes through the registered SVCTBL);
 ; 0xF0 SYSCAP / 0xF1 SYSVER are the layer's own queries.
@@ -186,6 +191,9 @@ SYS_FS2_RMDIR   equ     058h
 SYS_FS2_PATH    equ     059h
 SYS_FS2_LINK    equ     05ah
 SYS_FS2_FORMAT  equ     05bh
+SYS_FS2_ENUM    equ     05ch            ; utility overlay entries
+SYS_FS2_RENAME  equ     05dh
+SYS_FS2_REBUILD equ     05eh
 
 ; ---------------------------------------------------------------
 ; Display / graphic layers (roadmap 248, spec 13): the

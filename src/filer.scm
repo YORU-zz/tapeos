@@ -1,7 +1,11 @@
 ; FILER.SCM - simple file manager / launcher (roadmap 69)
 ; Run:  r tscm / g 4000 FILER.SCM
-; Lists the current drive directory (FS1, up to 127
-; entries) three columns to a page, 54 entries a page.
+; Lists the current drive directory three columns to a
+; page, 54 entries a page.  FS1 ver.0 (up to 127 entries,
+; 10-character names) and FS1 ver.1 root (16-character
+; names; subdirectory entries are not listed, and Enter
+; cannot run a ver.1 file yet -- exec-program still reads
+; the ver.0 directory, so it reports "not run").
 ;   h l j k   move the cursor (left right down up)
 ;   n p       next / previous page
 ;   Enter     run the selected program (loadpage > 0),
@@ -32,7 +36,7 @@
 (define (sc e) (car (cdr e)))
 (define (lp e) (car (cdr (cdr e))))
 (define (sp k) (if (> k 0) (begin (display " ") (sp (- k 1)))))
-(define (pd s) (display s) (sp (- 10 (string-length s))))
+(define (pd s) (display s) (sp (- 16 (string-length s))))
 (define (cl i e)
   (display (if (= i cu) "[" " "))
   (pd (nm e))
@@ -80,9 +84,9 @@
       (if (= (lp (en cu)) 0)
           (set! ms "data file (load=0): not run")
           (begin (clear)
-                 (exec-program (nm (en cu)) "")
-                 (ld)
-                 (set! ms "returned")))))
+                 (set! ms (if (exec-program (nm (en cu)) "")
+                              "returned" "not run"))
+                 (ld)))))
 (define (dl)
   (if (= nn 0) (set! ms "no file") (dl2)))
 (define (dl2)
@@ -92,8 +96,9 @@
   (dl3 (read-key)))
 (define (dl3 k)
   (if (or (= k 121) (= k 89))
-      (begin (delete-file (nm (en cu))) (ld)
-             (set! ms "deleted"))
+      (begin (set! ms (if (delete-file (nm (en cu)))
+                          "deleted" "delete failed"))
+             (ld))
       (set! ms "kept")))
 (define (ky k)
   (if (or (= k 113) (= k 81)) 'quit (ky2 k)))
