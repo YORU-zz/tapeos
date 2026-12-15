@@ -121,6 +121,7 @@
 | STDIOTST | STDIOTST（0x4000） | 付随ファイル依存なし。stdio ライブラリ自体は `src/stdiolib.inc` として使うプログラムへ組み込む形で、ディスク上の付随ファイルは要らない |
 | SYSTST | SYSTST（0x4000） | 付随ファイル依存なし。番号形式のシステムコール層（ロードマップ247）を使うので新核必須。実行時にRAMDISKを64ブロックで再初期化・整形する |
 | GWDRV / GWTST | GWDRV（0x9000 プール席モジュール）/ GWTST（0x4000） | GWDRV は単体で完結（付随ファイル依存なし）。GWTST は GWDRV を先に読み込む必要がある。GWDRV は SCMCORE / CFIO / EDIS と同席で排他。uni3.d88 と shell.d88 に収録 |
+| GRAMSV / GRMTST | GRAMSV（0x9000 プール席モジュール）/ GRMTST（0x4000） | GRAMSV は単体で完結。GRMTST は GRAMSV を先に読み込む必要がある。GWDRV / SCMCORE / CFIO / EDIS と同席で排他（所有状態はワークページに残る）。uni3.d88 に収録（shell.d88 は満杯のため未収録） |
 
 ## 容量の目安
 

@@ -446,7 +446,8 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 | CAPSUM／CAPDET | 能力サマリ／詳細表ドライバ（3値問い合わせ） | shell.d88、uni.d88 | [programs/capability.md](programs/capability.md) |
 | STDIOTST | stdio ライブラリ実証（入出力切り替え） | shell.d88 | [programs/stdio.md](programs/stdio.md) |
 | SYSTST | システムコール層（RST 08H）実証 | shell.d88 | [syscall.md](syscall.md) |
-| GWDRV／GWTST | GRAM 窓ドライバ（4KB窓越し読み書き）と実証 | shell.d88 | [programs/gwdrv.md](programs/gwdrv.md) |
+| GWDRV／GWTST | GRAM 窓ドライバ（4KB窓越し読み書き）と実証 | shell.d88、uni3.d88 | [programs/gwdrv.md](programs/gwdrv.md) |
+| GRAMSV／GRMTST | GRAM リソース管理層（所有・調停）と実証 | uni3.d88 | [programs/gramsv.md](programs/gramsv.md) |
 
 ### TinyBASIC（TBI／TBC）
 
@@ -568,6 +569,12 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 - turbo 系では保存は非表示バンクで画面無干渉、素の X1 では表示バンク保存を明示有効化した場合のみ使えます。形はフラグで報告されます。
 - `r gwdrv` → `r gwtst` → `g 4000` で6群の実証が走り `GWTST PASS` と表示します。GRAM の中身は破壊されます。
 - 詳細：[programs/gwdrv.md](programs/gwdrv.md)
+
+### GRAMSV／GRMTST：GRAM リソース管理層
+
+- GRAM の所有・調停を行う薄いサービス層です（ロードマップ193）。状態取得・取得・初期化・解放・機能情報のみを持ち、描画はグラフィック層と将来のグラフィックドライバ（42）の領分です。`r gramsv` で `0x9000` プール席へ読み込み、サービス表経由で呼びます。GWDRV／SCMCORE／CFIO／EDIS と排他ですが、所有状態はワークページに置かれるため GWDRV ロードで退避されても残ります。
+- `r gramsv` → `r grmtst` → `g 4000` で4群の実証が走り `GRMTST PASS` と表示します。GRAM の中身は破壊されます。
+- 詳細：[programs/gramsv.md](programs/gramsv.md)
 
 ### CALC：表計算
 

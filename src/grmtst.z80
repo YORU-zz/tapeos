@@ -1,0 +1,363 @@
+; grmtst.z80 - GRMTST: GRAM resource layer check
+; (roadmap 193, spec 13.4). TOSD program, load 0x4000
+; (X1 classic). GRAMSV must be loaded first:
+;   R GRAMSV       (loads to its recorded 0x9000)
+;   R GRMTST
+;   G 4000
+; Prints GRMTST PASS / FAIL and leaves an evidence
+; block at 0xE680: "GRMT", version, fail count, then
+; one pass flag per group:
+;   +6 query/info/state: 12 pages, 40x25 plane,
+;      state free at the start (any stale owner from
+;      an earlier run is released first)
+;   +7 acquire/arbitration: owner A takes it, state
+;      shows in-use + owner + count, owner B is
+;      refused (code 10, D = A), A re-acquires to
+;      count 2, token 0 is refused (code 2)
+;   +8 init: non-owner init refused and the plane
+;      untouched, owner init mode 1 hides + clears
+;      (a drawn point is gone), state initialised,
+;      bad mode refused (code 2)
+;   +9 release: non-owner release refused, count
+;      2 -> 1 keeps ownership, 1 -> 0 frees and the
+;      state reads free again
+; GRAM contents are destroyed (init clears the plane).
+;
+; Assemble from the tapeos/ directory.
+
+FRONT_SEPARATE  equ     1
+        include "src/machine_x1.inc"
+        include "src/common.inc"
+
+STATUS          equ     0e680h
+GRBASE          equ     09000h
+
+        org     04000h
+
+start:
+        ld      hl, STATUS
+        ld      de, STATUS + 1
+        ld      bc, 15
+        ld      (hl), 0
+        ldir
+        ld      hl, msg_magic
+        ld      de, STATUS
+        ld      bc, 4
+        ldir
+        ld      a, 1
+        ld      (STATUS + 4), a
+        ; GRAMSV resident?
+        ld      a, (GRBASE)
+        cp      'G'
+        jp      nz, finish
+        ld      a, (GRBASE + 1)
+        cp      'R'
+        jp      nz, finish
+        call    GRBASE + 4              ; -> HL = table
+        ld      (grtab), hl
+        ld      a, (hl)
+        cp      1                        ; table version
+        jp      nz, finish
+        inc     hl
+        ld      a, (hl)
+        cp      6                        ; entry count
+        jp      nz, finish
+
+        call    t_query
+        jr      c, g1f
+        ld      a, 1
+        ld      (STATUS + 6), a
+g1f:
+        call    t_acquire
+        jr      c, g2f
+        ld      a, 1
+        ld      (STATUS + 7), a
+g2f:
+        call    t_init
+        jr      c, g3f
+        ld      a, 1
+        ld      (STATUS + 8), a
+g3f:
+        call    t_release
+        jr      c, finish
+        ld      a, 1
+        ld      (STATUS + 9), a
+finish:
+        ld      hl, STATUS + 6
+        ld      b, 4
+        xor     a
+fin_lp:
+        ld      c, a
+        ld      a, (hl)
+        or      a
+        jr      nz, fin_ok
+        inc     c
+fin_ok:
+        ld      a, c
+        inc     hl
+        djnz    fin_lp
+        ld      (STATUS + 5), a
+        or      a
+        jr      nz, fin_fail
+        ld      hl, msg_pass
+        call    C_PRTMSG
+        ret
+fin_fail:
+        ld      hl, msg_fail
+        call    C_PRTMSG
+        ret
+
+fail:
+        scf
+        ret
+
+; gr_entry / gr_go: the GWTST call pattern. A = entry
+; index to gr_entry; service registers set after it.
+gr_entry:
+        ld      hl, (grtab)
+        inc     hl
+        inc     hl
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        ld      (grvec), hl
+        ret
+gr_go:
+        push    hl
+        ld      hl, (grvec)
+        ex      (sp), hl
+        ret
+
+; t_query: query/info shapes; drain any stale owner,
+; then state must read free.
+t_query:
+        ld      a, 0                    ; query
+        call    gr_entry
+        call    gr_go
+        jp      c, fail
+        cp      1                       ; version
+        jp      nz, fail
+        ld      a, h
+        or      a
+        jp      nz, fail
+        ld      a, l
+        cp      12                      ; pages
+        jp      nz, fail
+        ld      a, d
+        cp      010h                    ; DE = 4096
+        jp      nz, fail
+        ld      a, e
+        or      a
+        jp      nz, fail
+        ld      a, 5                    ; info
+        call    gr_entry
+        call    gr_go
+        jp      c, fail
+        cp      007h                    ; plane+palette+window
+        jp      nz, fail
+        ld      a, b
+        cp      12
+        jp      nz, fail
+        ld      a, c
+        cp      1                       ; banks known
+        jp      nz, fail
+        ld      a, d
+        cp      40                      ; width / 8
+        jp      nz, fail
+        ld      a, e
+        cp      25                      ; height / 8
+        jp      nz, fail
+        ; drain a stale owner (earlier aborted run)
+tq_drain:
+        ld      a, 1                    ; state
+        call    gr_entry
+        call    gr_go
+        jp      c, fail
+        bit     1, a                    ; in use?
+        jr      z, tq_free
+        ld      a, 4                    ; release as owner D
+        call    gr_entry
+        ld      a, d
+        call    gr_go
+        jp      c, fail
+        jr      tq_drain
+tq_free:
+        cp      001h                    ; plane only
+        jp      nz, fail
+        ld      a, d
+        or      a                       ; owner 0
+        jp      nz, fail
+        ld      a, e
+        or      a                       ; count 0
+        jp      nz, fail
+        ld      a, b
+        cp      12
+        jp      nz, fail
+        or      a
+        ret
+
+; t_acquire: A takes it twice, B is refused, 0 refused.
+t_acquire:
+        ld      a, 2                    ; acquire
+        call    gr_entry
+        ld      a, 'A'
+        call    gr_go
+        jp      c, fail
+        cp      'A'
+        jp      nz, fail
+        ld      a, 1                    ; state: in use, A, 1
+        call    gr_entry
+        call    gr_go
+        jp      c, fail
+        cp      003h                    ; plane + in use
+        jp      nz, fail
+        ld      a, d
+        cp      'A'
+        jp      nz, fail
+        ld      a, e
+        cp      1
+        jp      nz, fail
+        ld      a, 2                    ; B refused
+        call    gr_entry
+        ld      a, 'B'
+        call    gr_go
+        jp      nc, fail
+        cp      10                      ; owner busy
+        jp      nz, fail
+        ld      a, d
+        cp      'A'                     ; D = owner
+        jp      nz, fail
+        ld      a, 2                    ; A again: count 2
+        call    gr_entry
+        ld      a, 'A'
+        call    gr_go
+        jp      c, fail
+        ld      a, 1
+        call    gr_entry
+        call    gr_go
+        jp      c, fail
+        ld      a, e
+        cp      2
+        jp      nz, fail
+        ld      a, 2                    ; token 0 refused
+        call    gr_entry
+        xor     a
+        call    gr_go
+        jp      nc, fail
+        cp      2
+        jp      nz, fail
+        or      a
+        ret
+
+; t_init: draw a point, non-owner init refused (point
+; survives), owner init mode 1 clears it, bad mode
+; refused, state initialised.
+t_init:
+        rst     008h
+        db      SYS_GRF_CLEAR
+        jp      c, fail
+        ld      hl, 0
+        ld      de, 0
+        ld      a, 7
+        rst     008h
+        db      SYS_GRF_POINT
+        jp      c, fail
+        ld      bc, 8 * 2048             ; B plane, cell 0
+        in      a, (c)
+        cp      080h
+        jp      nz, fail
+        ld      a, 3                    ; init as B: refused
+        call    gr_entry
+        ld      a, 'B'
+        ld      e, 1
+        call    gr_go
+        jp      nc, fail
+        cp      10
+        jp      nz, fail
+        ld      bc, 8 * 2048             ; point untouched
+        in      a, (c)
+        cp      080h
+        jp      nz, fail
+        ld      a, 3                    ; init as A, mode 1
+        call    gr_entry
+        ld      a, 'A'
+        ld      e, 1
+        call    gr_go
+        jp      c, fail
+        or      a
+        jp      nz, fail
+        ld      bc, 8 * 2048             ; point cleared
+        in      a, (c)
+        or      a
+        jp      nz, fail
+        ld      a, 1                    ; state initialised
+        call    gr_entry
+        call    gr_go
+        jp      c, fail
+        cp      007h                    ; plane+in use+init
+        jp      nz, fail
+        ld      a, 3                    ; bad mode refused
+        call    gr_entry
+        ld      a, 'A'
+        ld      e, 2
+        call    gr_go
+        jp      nc, fail
+        cp      2
+        jp      nz, fail
+        or      a
+        ret
+
+; t_release: B refused, A 2 -> 1 -> 0, state free.
+t_release:
+        ld      a, 4                    ; release as B
+        call    gr_entry
+        ld      a, 'B'
+        call    gr_go
+        jp      nc, fail
+        cp      10
+        jp      nz, fail
+        ld      a, d
+        cp      'A'
+        jp      nz, fail
+        ld      a, 4                    ; A: 2 -> 1
+        call    gr_entry
+        ld      a, 'A'
+        call    gr_go
+        jp      c, fail
+        cp      1
+        jp      nz, fail
+        ld      a, 1                    ; still in use
+        call    gr_entry
+        call    gr_go
+        jp      c, fail
+        bit     1, a
+        jp      z, fail
+        ld      a, 4                    ; A: 1 -> 0, freed
+        call    gr_entry
+        ld      a, 'A'
+        call    gr_go
+        jp      c, fail
+        or      a
+        jp      nz, fail
+        ld      a, 1                    ; state free again
+        call    gr_entry
+        call    gr_go
+        jp      c, fail
+        cp      001h
+        jp      nz, fail
+        ld      a, d
+        or      a
+        jp      nz, fail
+        or      a
+        ret
+
+grtab:          dw      0
+grvec:          dw      0
+msg_magic:      db      "GRMT"
+msg_pass:       db      "GRMTST PASS", 13, 10, 0
+msg_fail:       db      "GRMTST FAIL", 13, 10, 0
