@@ -263,6 +263,11 @@ PYEOF
 # SYSTST (roadmap 247): RST 08H system-call layer proof;
 # number-form IOCS + file-layer round trip, no SHLSVC.
 "$PASMO" src/systst.z80 build/systst.bin build/systst.lst
+# GWDRV / GWTST (roadmap 192, GRAM window driver):
+# pool-seat module at 0x9000 (4 KB window in image)
+# plus its proof program.
+"$PASMO" src/gwdrv.z80 build/gwdrv.bin build/gwdrv.lst
+"$PASMO" src/gwtst.z80 build/gwtst.bin build/gwtst.lst
 # STDIOTST (roadmap 103, stdio hook library demo):
 # src/stdiolib.inc interposes on the IOCS KEYIN/CONOUT
 # entries; the demo proves console/capture/feed/restore.
@@ -516,6 +521,8 @@ tools/putfiles build/shell.d88 --fs1 \
     build/capdet.bin CAPDET 0x4000 \
     build/stdiotst.bin STDIOTST 0x4000 \
     build/systst.bin SYSTST 0x4000 \
+    build/gwdrv.bin GWDRV 0x9000 \
+    build/gwtst.bin GWTST 0x4000 \
     build/mktosd.bin MKTOSD 0x4000 \
     build/mktape.bin MKTAPE 0x4000 \
     build/soscrn.bin SOSCRN 0x4000 \

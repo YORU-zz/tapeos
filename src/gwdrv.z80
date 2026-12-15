@@ -1,0 +1,729 @@
+; gwdrv.z80 - GWDRV: GRAM window driver (roadmap 192,
+; design gram-window-driver-design-20261210, spec 2.4).
+; TOSD file, load 0x9000 (the 9000H pool-module seat,
+; the CFIO / SCMCORE pattern), X1 only.
+;
+; The X1 GRAM is a cell-addressed port space, not a
+; linear store: port = (j << 11) + cell, j = 8..31
+; (B/R/G planes x 8 rows), cell 0..2047, 48 KB a bank.
+; This driver cuts one bank into twelve 4 KB pages
+; (page p = lines 2p and 2p+1, line = plane*8 + row)
+; and moves pages through a 4 KB window buffer held in
+; the driver image (design judgement 2, option a).
+; Write-back with an explicit FLUSH / DISCARD pair
+; (judgement 3); a single window (design 2.2).
+;
+; Bank handling (judgement 4/7, measured on the core):
+; the screen-mode port 1FD0h (bit3 display bank, bit4
+; access bank) exists only on turbo-class machines;
+; on a stock X1 it reads 0FFh and there is no second
+; bank to switch to - the only GRAM is the display
+; bank. Init therefore probes: port present and the
+; banks really distinct -> storage is the non-display
+; bank (12 pages, the screen is never touched). Port
+; absent (stock X1) -> storage pages exist only when
+; the caller explicitly enables display-bank storage
+; (init mode 1, the episode-19 monochrome form); the
+; plane is hidden by the palette convention (spec
+; 2.11) while stored data sits in it, and GRAMON /
+; KANJI drawing will show / overwrite it. GW_INFO
+; reports which form is live, honestly (flags bit2).
+; The access bank is saved and restored around every
+; transfer; the display bank is never written.
+;
+; Interface (the 121 form, judgement 6: no IOCS seat
+; is burned for GRAM): the gate at +4 returns the
+; service table address; the table is version byte,
+; count byte, then words, exactly like EPADR's.
+;   0 query     -> HL = storage pages, DE = 4096,
+;                  A = version. Auto-inits mode 0.
+;   1 init      A = mode (0 = non-display bank only,
+;                  1 = display-bank storage allowed)
+;                  -> A = flags
+;   2 info      -> A = flags, B = storage bank,
+;                  C = pages, D = current page
+;                  (0FFh = none), E = dirty,
+;                  HL = window address
+;   3 open      A = page -> HL = window address.
+;                  A dirty different page is flushed
+;                  first; opening the current page is
+;                  a no-op.
+;   4 flush     write the window back if dirty.
+;   5 discard   drop the window without writing.
+;   6 read      HL = dst, DE = offset, BC = length
+;                  -> HL = bytes moved (clamped to
+;                  the page end; the 121 byte-unit
+;                  form). Needs an open page.
+;   7 write     HL = src, DE = offset, BC = length
+;                  -> HL = bytes moved; sets dirty.
+;   8 update    A = page, HL = src, DE = offset,
+;                  BC = length -> HL = bytes moved.
+;                  Open + write + flush in one call;
+;                  the page stays open, clean.
+;   9 prov_read   HL = transfer descriptor (the 121
+;  10 prov_write  16-byte form: +0 start page LE16,
+;                  +2 bytes, +4 memory address,
+;                  +6 stream offset LE16, +8 flags
+;                  (bit0 set = id form = error 9),
+;                  +10 trigger/reserved 4 bytes
+;                  (must be 0, else error 9))
+;                  -> HL = bytes moved. The stream is
+;                  the storage pages laid end to end
+;                  (pages * 4096 bytes); transfers
+;                  cross page seams through the
+;                  window and clamp at the end. This
+;                  is the page-provider form a pool
+;                  front registers (design 4.2); the
+;                  descriptor is byte-identical to
+;                  the EMM pool's, so one front can
+;                  dispatch to either provider.
+;  11 prov_info -> HL = pages, DE = 4096, A = flags,
+;                  B = storage bank, C = pages.
+;                  The GW_INFO form the graphic
+;                  capability table (roadmap 42)
+;                  consumes.
+; Flags: bit0 initialised, bit1 bank 1 present and
+; switchable, bit2 storage is the display bank,
+; bit3 display-bank storage was enabled by config.
+; Errors: carry set + A = code (the 121 codes):
+; 1 no storage pages, 2 bad argument, 8 not
+; initialised, 9 unsupported.
+;
+; Ownership: the module occupies 0x9000..0xA4FF in the
+; pool area and is mutually exclusive with SCMCORE /
+; CFIO / EDIS there (spec 2.13 pool header, ID
+; "GWDR"). Who may use GRAM when is the resource
+; layer's business (roadmap 193); RAMDISK backing is
+; roadmap 194. Cooperative use only: a caller drawing
+; into GRAM through the access bank must not run
+; concurrently with a transfer (design 2.2).
+;
+; Assemble from the tapeos/ directory.
+
+IOCS_BASE       equ     0e400h
+SCRN_PORT       equ     01fd0h          ; screen mode (turbo)
+GW_PAGES        equ     12
+
+        org     09000h
+        db      "GW", 1, 0              ; magic, version, err
+        jp      gw_table_entry          ; +4
+        ds      18, 0                   ; +7..+23 reserved
+        db      "GWDR"                  ; +24 pool ID
+        db      0                       ; +28 destructive flag
+        db      1                       ; +29 pool header ver.
+        ds      2, 0                    ; +30 reserved
+
+gw_table:
+        db      1, 12
+        dw      gw_query, gw_init, gw_info, gw_open
+        dw      gw_flush, gw_discard, gw_read, gw_write
+        dw      gw_update, gw_prov_read, gw_prov_write
+        dw      gw_prov_info
+
+gw_table_entry:
+        ld      hl, gw_table
+        ld      a, 1
+        or      a
+        ret
+
+; ---- state ----
+gw_flags:       db      0
+gw_bank:        db      0               ; storage bank
+gw_cur:         db      0ffh            ; open page / none
+gw_dirty:       db      0
+gw_mode:        db      0
+gw_tmp:         db      0
+gw_tmp2:        db      0
+gw_ptr:         dw      0
+gw_len:         dw      0
+gw_off:         dw      0
+gw_done:        dw      0
+
+gw_err1:
+        ld      a, 1
+        scf
+        ret
+gw_err2:
+        ld      a, 2
+        scf
+        ret
+gw_err8:
+        ld      a, 8
+        scf
+        ret
+gw_err9:
+        ld      a, 9
+        scf
+        ret
+
+gw_ckinit:
+        ld      a, (gw_flags)
+        bit     0, a
+        ret     nz
+        ld      a, 8
+        scf
+        ret
+
+; gw_pages: -> A = storage pages (0 or 12). Storage
+; exists when bank 1 is switchable (non-display bank)
+; or display-bank storage was enabled by config.
+gw_pages:
+        ld      a, (gw_flags)
+        bit     1, a
+        jr      nz, gwp_12
+        bit     3, a
+        jr      nz, gwp_12
+        xor     a
+        ret
+gwp_12:
+        ld      a, GW_PAGES
+        ret
+
+; ---- GRAM byte / page transfer ----
+; gw_setbank: A = access bank (0/1). No-op when the
+; screen-mode port is absent. Destroys AF, BC.
+gw_setbank:
+        ld      bc, SCRN_PORT
+        in      a, (c)
+        cp      0ffh
+        ret     z                       ; stock X1: no port
+        ld      a, (gw_tmp2)            ; wanted bank
+        or      a
+        jr      z, gwsb_0
+        in      a, (c)
+        or      010h                    ; ACCESSVRAM = 1
+        out     (c), a
+        ret
+gwsb_0:
+        in      a, (c)
+        and     0efh                    ; ACCESSVRAM = 0
+        out     (c), a
+        ret
+
+; gw_bank_of: A = bank -> select it for access,
+; preserving the caller's screen-mode byte in
+; gw_savscrn (0FFh = port absent). Destroys AF, BC.
+gw_savscrn:     db      0ffh
+gw_bank_of:
+        ld      (gw_tmp2), a
+        ld      bc, SCRN_PORT
+        in      a, (c)
+        ld      (gw_savscrn), a
+        jp      gw_setbank
+
+; gw_bank_restore: put the saved screen-mode byte
+; back (access bank restored; display bank was never
+; changed). Destroys AF, BC.
+gw_bank_restore:
+        ld      a, (gw_savscrn)
+        cp      0ffh
+        ret     z
+        ld      bc, SCRN_PORT
+        out     (c), a
+        ret
+
+; gw_xfer: move the open page between GRAM and the
+; window. A = 0 read (GRAM -> window), 1 write.
+; The storage bank is selected and restored here.
+; Destroys AF, BC, DE, HL.
+gw_xfer:
+        ld      (gw_tmp), a
+        ld      a, (gw_bank)
+        call    gw_bank_of
+        ld      a, (gw_cur)
+        add     a, a                    ; line = 2 * page
+        add     a, 8                    ; j = 8 + line
+        ld      hl, gw_window
+        call    gw_line
+        ld      a, (gw_cur)
+        add     a, a
+        inc     a
+        add     a, 8                    ; second line
+        call    gw_line                 ; hl continues
+        jp      gw_bank_restore
+
+; gw_line: A = j (8..31), HL = window pointer.
+; Moves 2048 bytes; HL advances by 2048.
+gw_line:
+        add     a, a
+        add     a, a
+        add     a, a                    ; b = j << 3
+        ld      b, a
+        ld      c, 0
+        ld      de, 2048
+gwl_lp:
+        ld      a, (gw_tmp)
+        or      a
+        jr      nz, gwl_wr
+        in      a, (c)
+        ld      (hl), a
+        jr      gwl_nx
+gwl_wr:
+        ld      a, (hl)
+        out     (c), a
+gwl_nx:
+        inc     hl
+        inc     bc                      ; next cell port
+        dec     de
+        ld      a, d
+        or      e
+        jr      nz, gwl_lp
+        ret
+
+; gw_probe: detect the screen-mode port and a real
+; second bank (write -> read back, both banks'
+; original bytes restored). Sets gw_flags bit1 and
+; gw_bank (the non-display bank) when switchable;
+; otherwise bank 0. Destroys AF, BC, DE, HL.
+gw_probe:
+        ld      bc, SCRN_PORT
+        in      a, (c)
+        cp      0ffh
+        jr      z, gwp_stock
+        ; display bank = bit3; storage = the other one
+        and     008h
+        jr      z, gwp_disp0
+        xor     a                       ; display 1, store 0
+        ld      (gw_bank), a
+        jr      gwp_test
+gwp_disp0:
+        ld      a, 1                    ; display 0, store 1
+        ld      (gw_bank), a
+gwp_test:
+        ; save bank0 byte (j=8, cell 0 -> port 4000h)
+        xor     a
+        call    gw_bank_of
+        ld      bc, 04000h
+        in      a, (c)
+        ld      (gw_sv0), a
+        ld      a, 1
+        call    gw_bank_of
+        ld      bc, 04000h
+        in      a, (c)
+        ld      (gw_sv1), a
+        ld      a, 0a5h
+        out     (c), a                  ; write bank 1
+        xor     a
+        call    gw_bank_of
+        ld      bc, 04000h
+        in      a, (c)
+        cp      0a5h
+        jr      z, gwp_alias             ; same memory
+        ld      a, 1
+        call    gw_bank_of
+        ld      bc, 04000h
+        in      a, (c)
+        cp      0a5h
+        jr      nz, gwp_alias
+        ; distinct banks: restore both bytes
+        ld      a, (gw_sv1)
+        out     (c), a
+        xor     a
+        call    gw_bank_of
+        ld      bc, 04000h
+        ld      a, (gw_sv0)
+        out     (c), a
+        call    gw_bank_restore
+        ld      a, (gw_flags)
+        or      002h                    ; bit1: switchable
+        ld      (gw_flags), a
+        ret
+gwp_alias:
+        ; restore the one byte that was overwritten
+        ld      bc, 04000h
+        ld      a, (gw_sv0)
+        out     (c), a
+        call    gw_bank_restore
+gwp_stock:
+        xor     a
+        ld      (gw_bank), a
+        ret
+gw_sv0:         db      0
+gw_sv1:         db      0
+
+; ---- services ----
+gw_query:
+        ld      a, (gw_flags)
+        bit     0, a
+        jr      nz, gwq_go
+        xor     a
+        call    gw_init
+        ret     c
+gwq_go:
+        call    gw_pages
+        ld      l, a
+        ld      h, 0
+        ld      de, 4096
+        ld      a, 1
+        or      a
+        ret
+
+gw_init:
+        cp      2
+        jp      nc, gw_err2
+        ld      (gw_mode), a
+        ; flush a dirty window under the old config
+        ld      a, (gw_flags)
+        bit     0, a
+        jr      z, gwi_fresh
+        call    gw_flush
+gwi_fresh:
+        ld      a, 0ffh
+        ld      (gw_cur), a
+        xor     a
+        ld      (gw_dirty), a
+        ld      (gw_flags), a
+        call    gw_probe
+        ld      a, (gw_flags)
+        or      001h                    ; initialised
+        ld      (gw_flags), a
+        ld      a, (gw_mode)
+        or      a
+        jr      z, gwi_dispchk
+        ld      a, (gw_flags)
+        or      008h                    ; config: display ok
+        ld      (gw_flags), a
+gwi_dispchk:
+        ; storage is the display bank when not switchable
+        ld      a, (gw_flags)
+        bit     1, a
+        jr      nz, gwi_out
+        or      004h
+        ld      (gw_flags), a
+gwi_out:
+        ld      a, (gw_flags)
+        or      a
+        ret
+
+gw_info:
+        call    gw_ckinit
+        ret     c
+        call    gw_pages
+        ld      c, a
+        ld      a, (gw_bank)
+        ld      b, a
+        ld      a, (gw_cur)
+        ld      d, a
+        ld      a, (gw_dirty)
+        ld      e, a
+        ld      hl, gw_window
+        ld      a, (gw_flags)
+        or      a
+        ret
+
+gw_prov_info:
+        call    gw_ckinit
+        ret     c
+        call    gw_pages
+        ld      c, a
+        ld      l, a
+        ld      h, 0
+        ld      a, (gw_bank)
+        ld      b, a
+        ld      de, 4096
+        ld      a, (gw_flags)
+        or      a
+        ret
+
+gw_open:
+        ld      (gw_tmp), a             ; wanted page
+        call    gw_ckinit
+        ret     c
+        call    gw_pages
+        or      a
+        jp      z, gw_err1
+        ld      a, (gw_tmp)
+        cp      GW_PAGES
+        jp      nc, gw_err2
+        ld      a, (gw_cur)
+        ld      b, a
+        ld      a, (gw_tmp)
+        cp      b
+        jr      z, gwo_done             ; already open
+        push    af                      ; wanted page
+        call    gw_flush                ; auto-flush
+        pop     af
+        ld      (gw_cur), a
+        xor     a
+        ld      (gw_dirty), a
+        call    gw_xfer                 ; A=0: read page
+gwo_done:
+        ld      hl, gw_window
+        xor     a
+        ret
+
+gw_flush:
+        ld      a, (gw_cur)
+        cp      0ffh
+        jr      z, gwf_done
+        ld      a, (gw_dirty)
+        or      a
+        jr      z, gwf_done
+        ld      a, 1
+        call    gw_xfer                 ; write back
+        xor     a
+        ld      (gw_dirty), a
+gwf_done:
+        xor     a
+        ret
+
+gw_discard:
+        ld      a, 0ffh
+        ld      (gw_cur), a
+        xor     a
+        ld      (gw_dirty), a
+        ret
+
+; gw_clamp: DE = offset, BC = length -> BC = clamped
+; length, carry + error 2 when offset >= 4096.
+gw_clamp:
+        ld      a, d
+        cp      010h
+        jr      nc, gwc_bad
+        ; room = 4096 - offset
+        ld      hl, 4096
+        or      a
+        sbc     hl, de                  ; hl = room
+        ; bc = min(bc, hl)
+        ld      a, b
+        cp      h
+        jr      c, gwc_ok               ; bc < room (hi)
+        jr      nz, gwc_room
+        ld      a, c
+        cp      l
+        jr      c, gwc_ok
+        jr      z, gwc_ok
+gwc_room:
+        ld      b, h
+        ld      c, l
+gwc_ok:
+        or      a
+        ret
+gwc_bad:
+        ld      a, 2
+        scf
+        ret
+
+gw_read:
+        ld      (gw_ptr), hl
+        ld      (gw_off), de
+        ld      (gw_len), bc
+        call    gw_ckinit
+        ret     c
+        ld      a, (gw_cur)
+        cp      0ffh
+        jp      z, gw_err8
+        ld      de, (gw_off)
+        ld      bc, (gw_len)
+        call    gw_clamp
+        ret     c
+        ld      (gw_len), bc
+        ld      hl, gw_window
+        ld      de, (gw_off)
+        add     hl, de
+        ld      de, (gw_ptr)
+        ld      bc, (gw_len)
+        ld      a, b
+        or      c
+        jr      z, gwr_done
+        ldir
+gwr_done:
+        ld      hl, (gw_len)
+        xor     a
+        ret
+
+gw_write:
+        ld      (gw_ptr), hl
+        ld      (gw_off), de
+        ld      (gw_len), bc
+        call    gw_ckinit
+        ret     c
+        ld      a, (gw_cur)
+        cp      0ffh
+        jp      z, gw_err8
+        ld      de, (gw_off)
+        ld      bc, (gw_len)
+        call    gw_clamp
+        ret     c
+        ld      (gw_len), bc
+        ld      hl, (gw_ptr)
+        ld      de, gw_window
+        push    hl
+        ld      hl, (gw_off)
+        add     hl, de
+        ex      de, hl
+        pop     hl
+        ld      bc, (gw_len)
+        ld      a, b
+        or      c
+        jr      z, gww_done
+        ldir
+        ld      a, 1
+        ld      (gw_dirty), a
+gww_done:
+        ld      hl, (gw_len)
+        xor     a
+        ret
+
+gw_update:
+        push    hl
+        push    de
+        push    bc
+        call    gw_open                 ; A = page
+        pop     bc
+        pop     de
+        pop     hl
+        ret     c
+        call    gw_write
+        ret     c
+        push    hl
+        call    gw_flush
+        pop     hl
+        xor     a
+        ret
+
+; ---- page-provider form (121 descriptor) ----
+; gw_prov: A = 0 read / 1 write, HL = descriptor.
+gw_prov_read:
+        xor     a
+        jr      gw_prov
+gw_prov_write:
+        ld      a, 1
+gw_prov:
+        ld      (gw_pdir), a
+        ld      (gw_desc), hl
+        call    gw_ckinit
+        ret     c
+        call    gw_pages
+        or      a
+        jp      z, gw_err1
+        ld      hl, (gw_desc)
+        ld      bc, 8
+        add     hl, bc
+        ld      a, (hl)                  ; flags
+        bit     0, a
+        jp      nz, gw_err9             ; id form: no
+        inc     hl
+        inc     hl                       ; +10 trigger
+        ld      b, 4
+gwp_trl:
+        ld      a, (hl)
+        or      a
+        jp      nz, gw_err9
+        inc     hl
+        djnz    gwp_trl
+        ld      hl, (gw_desc)
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (gw_ppage), de          ; start page
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (gw_plen), de            ; bytes wanted
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (gw_pptr), de            ; memory
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (gw_poff), de            ; stream offset
+        ; stream position = start*4096 + offset; both
+        ; are validated against pages*4096 by clamping
+        ; the byte count page by page below. A start
+        ; page beyond the storage is error 2.
+        ld      a, (gw_ppage + 1)
+        or      a
+        jp      nz, gw_err2
+        ld      a, (gw_ppage)
+        cp      GW_PAGES
+        jp      nc, gw_err2
+        ld      hl, 0
+        ld      (gw_done), hl
+gwp_loop:
+        ld      hl, (gw_plen)
+        ld      a, h
+        or      l
+        jr      z, gwp_done
+        ld      a, (gw_ppage)
+        cp      GW_PAGES
+        jr      nc, gwp_done            ; clamp at end
+        ; offset within the page = gw_poff & 0FFFh, and
+        ; whole pages in gw_poff advance the page first
+        ld      a, (gw_poff + 1)
+        and     0f0h
+        jr      z, gwp_chunk
+        ; offset >= 4096: fold into the page number
+        ld      a, (gw_poff + 1)
+        srl     a
+        srl     a
+        srl     a
+        srl     a
+        ld      b, a
+        ld      a, (gw_ppage)
+        add     a, b
+        ld      (gw_ppage), a
+        ld      a, (gw_poff + 1)
+        and     00fh
+        ld      (gw_poff + 1), a
+        jp      gwp_loop
+gwp_chunk:
+        ld      a, (gw_ppage)
+        call    gw_open
+        ret     c
+        ld      hl, (gw_pptr)
+        ld      de, (gw_poff)
+        ld      bc, (gw_plen)
+        ld      a, (gw_pdir)
+        or      a
+        jr      nz, gwp_wr
+        call    gw_read
+        jr      gwp_adv
+gwp_wr:
+        call    gw_write
+gwp_adv:
+        ret     c
+        ; hl = moved; advance ptr / done, shrink len,
+        ; next page at offset 0
+        ld      (gw_moved), hl
+        ld      de, (gw_pptr)
+        add     hl, de
+        ld      (gw_pptr), hl
+        ld      hl, (gw_done)
+        ld      de, (gw_moved)
+        add     hl, de
+        ld      (gw_done), hl
+        ld      hl, (gw_plen)
+        or      a
+        sbc     hl, de
+        ld      (gw_plen), hl
+        ld      hl, 0
+        ld      (gw_poff), hl
+        ld      a, (gw_ppage)
+        inc     a
+        ld      (gw_ppage), a
+        jp      gwp_loop
+gwp_done:
+        ld      a, (gw_pdir)
+        or      a
+        jr      z, gwp_out
+        call    gw_flush                ; write form lands
+gwp_out:
+        ld      hl, (gw_done)
+        xor     a
+        ret
+gw_pdir:        db      0
+gw_desc:        dw      0
+gw_ppage:       dw      0
+gw_moved:       dw      0
+gw_plen:        dw      0
+gw_pptr:        dw      0
+gw_poff:        dw      0
+
+        ds      4096, 0                 ; the window
+gw_window_end:
+gw_window       equ     gw_window_end - 4096

@@ -414,6 +414,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 | CAPSUM／CAPDET | 能力サマリ／詳細表ドライバ（3値問い合わせ） | shell.d88、uni.d88 | [programs/capability.md](programs/capability.md) |
 | STDIOTST | stdio ライブラリ実証（入出力切り替え） | shell.d88 | [programs/stdio.md](programs/stdio.md) |
 | SYSTST | システムコール層（RST 08H）実証 | shell.d88 | [syscall.md](syscall.md) |
+| GWDRV／GWTST | GRAM 窓ドライバ（4KB窓越し読み書き）と実証 | shell.d88 | [programs/gwdrv.md](programs/gwdrv.md) |
 
 ### TinyBASIC（TBI／TBC）
 
@@ -514,6 +515,13 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 - 核サービスは `RST 08H`＋番号バイトでも呼べます（ロードマップ247。IOCS 席は番号そのまま、シェルサービスは `40H`＋入口番号、ファイル層は `41H`–`48H`／`51H`／`52H`、ディスプレイ／グラフィック層は `60H`–`61H`／`70H`–`71H`（248）、PSG／PCG層は `80H`–`82H`／`90H`–`91H`（250）、`F0H` SYSCAP、`F1H` SYSVER＝3）。既存のアドレス表直呼びと共存し、シェルの `F` コマンドは番号形式へ移行済みです。
 - `r systst` → `g 4000` で同値性・フック・ファイル層往復を実証し `SYSTST PASS` と表示します。RAMDISK を64ブロックで再初期化・整形するので従来内容は失われます。
 - 詳細：[syscall.md](syscall.md)
+
+### GWDRV／GWTST：GRAM 窓ドライバ
+
+- GRAM を4KBページ×12に切り、ドライバ像内の窓バッファ越しに読み書きするモジュールです（ロードマップ192）。`r gwdrv` で `0x9000` プール席へ読み込み、利用プログラムがサービス表経由で呼びます。SCMCORE／CFIO／EDIS と排他です。
+- turbo 系では保存は非表示バンクで画面無干渉、素の X1 では表示バンク保存を明示有効化した場合のみ使えます。形はフラグで報告されます。
+- `r gwdrv` → `r gwtst` → `g 4000` で6群の実証が走り `GWTST PASS` と表示します。GRAM の中身は破壊されます。
+- 詳細：[programs/gwdrv.md](programs/gwdrv.md)
 
 ### CALC：表計算
 
