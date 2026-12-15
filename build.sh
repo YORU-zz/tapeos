@@ -550,6 +550,13 @@ tools/mktscm src/tscore.inc build/tscm-gen.inc
 # with SHVARIANT=1; SHBODY.SCM (src/shbody.scm) is the
 # mandatory auto-load shell body.
 "$PASMO" --equ SHVARIANT=1 -I src -I build src/tscm.z80 build/tscmsh.bin build/tscmsh.lst
+python3 - <<'PYEOF'
+import os
+for name in ("tscm", "tscmsh"):
+    n = os.path.getsize("build/%s.bin" % name)
+    assert 0x4000 + n <= 0x9300, "%s overlaps cons arena: %d" % (name, n)
+    print("%s.bin: %d bytes (load 0x4000, cons arena 0x9300) PASS" % (name, n))
+PYEOF
 # YAHBI: the Hu-BASIC compatible interpreter (roadmap 57).
 # One source, two forms: the TOSD program (STANDALONE=0) and
 # the interpreter for the one-load package (STANDALONE=1,
@@ -832,7 +839,9 @@ tools/putfiles build/ep56.d88 --fs1 \
 # font loading grew KJOVL by 2 blocks and disk 2
 # overflowed once more, so CAPDET returned to disk 1
 # (which EDAS unification had freed up), reuniting it
-# with CAPSUM.
+# with CAPSUM.  The TSCM stream primitives grew TSCM
+# by 4 blocks on both disks and disk 2 overflowed
+# again, so HELP/KANJI (8 blocks) moved to disk 1.
 tools/mkd88 build/bootstub.bin build/uni.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/uni.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
@@ -892,7 +901,9 @@ tools/putfiles build/uni.d88 --fs1 \
     build/capdet.bin CAPDET 0x4000 \
     build/date.bin DATE 0x4000 \
     build/time.bin TIME 0x4000 \
-    build/cal.bin CAL 0x4000
+    build/cal.bin CAL 0x4000 \
+    build/help.bin HELP 0x4000 \
+    build/kanji.bin KANJI 0x4000
 tools/mkd88 build/bootstub.bin build/uni2.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/uni2.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
@@ -946,9 +957,7 @@ tools/putfiles build/uni2.d88 --fs1 \
     src/cpmld.scm CPMLD.SCM 0 \
     build/prt.bin PRT 0x4000 \
     build/rmm.bin RMM 0x4000 \
-    build/stdiotst.bin STDIOTST 0x4000 \
-    build/help.bin HELP 0x4000 \
-    build/kanji.bin KANJI 0x4000
+    build/stdiotst.bin STDIOTST 0x4000
 # FS1 (roadmap 68): the tape image carries a shell body
 # assembled at 0x1C00 (the two-stage boot's base), so a
 # program loaded at 0x4000 cannot overwrite its tail.
