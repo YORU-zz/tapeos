@@ -65,7 +65,8 @@ IOCS_BASE       equ     0e400h          ; for arglib (item 82)
 
 ; ---- constants ----
 DIRREC          equ     32              ; directory record
-FDMAXREC        equ     1280            ; FD records (320 KB)
+; (no FDMAXREC: FD capacity is MINFO's media total,
+; 1280 on 2D / 2464 on 2HD - roadmap 180)
 DIRBUF          equ     06800h
 SECBUF          equ     06900h
 OUTBUF          equ     06a00h

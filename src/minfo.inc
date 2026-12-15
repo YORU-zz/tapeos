@@ -11,9 +11,18 @@
 ;        invariants sane) keeps its stored fields; a legacy
 ;        disk gets +8..15 filled with the drive's
 ;        conventional values (data start / total / no free
-;        index / no flags). carry = error (bad drive, read
-;        error, RAMDISK not configured, no "TOSD" magic,
-;        broken descriptor invariants).
+;        index / no flags). The FD total is media-driven
+;        (roadmap 180): on the X1 the FD driver's media
+;        selection (fd_media, roadmap 179 - settled by the
+;        directory read itself) picks MAXREC (2D) or
+;        MAXREC2HD (2HD), so MINFO is the capacity
+;        authority every format/migrate path reads. Even
+;        when the FD read fails or the magic is absent
+;        (blank medium), +8..15 are completed the same
+;        way before carry is returned, so a formatter can
+;        take the total from the buffer. carry = error
+;        (bad drive, read error, RAMDISK not configured,
+;        no "TOSD" magic, broken descriptor invariants).
 ;   bc / de / hl preserved. Read-only: never writes.
 ; The drive number is kept in b throughout.
 
@@ -21,6 +30,7 @@ i_minfo:
         push    bc
         push    de
         push    hl
+        ld      (mn_buf), hl            ; for the blank fill
         ld      b, a                    ; b = drive
         ld      de, 32                  ; FD directory record
         or      a
@@ -33,13 +43,13 @@ i_minfo:
 mn_rd:
         call    i_dread
 mn_got:
-        jr      c, mn_fail
+        jr      c, mn_blank             ; read error: still fill
         ld      de, dir_magic           ; "TOSD"
         ld      c, 4
 mn_mg:
         ld      a, (de)
         cp      (hl)
-        jr      nz, mn_fail
+        jr      nz, mn_blank            ; no magic: blank medium
         inc     de
         inc     hl
         dec     c
@@ -48,7 +58,20 @@ mn_mg:
         ld      a, (hl)
         cp      2
         jr      nc, mn_desc             ; +4 >= 2: descriptor
-        ; fall through: legacy disk
+        jr      mn_legacy               ; legacy disk
+
+; blank / unreadable FD: complete +8..15 (media total)
+; in the buffer, then fail - the formatter's capacity
+; source (roadmap 180). RAMDISK keeps the plain failure.
+mn_blank:
+        ld      a, b
+        or      a
+        jr      nz, mn_fail
+        ld      hl, (mn_buf)
+        ld      de, 8
+        add     hl, de                  ; hl -> +8
+        call    mn_fill
+        jr      mn_fail
 
 ; legacy disk: fill +8..15 with conventional values
 mn_legacy:
@@ -56,6 +79,12 @@ mn_legacy:
         inc     hl
         inc     hl
         inc     hl                      ; hl -> +8
+        call    mn_fill
+        jr      mn_ok
+
+; mn_fill: hl -> +8, b = drive; write +8..15 conventional
+; values. Clobbers a / bc / de / hl.
+mn_fill:
         ld      a, b
         or      a
         jr      z, mn_lfd
@@ -64,7 +93,13 @@ mn_legacy:
         jr      mn_lst
 mn_lfd:
         ld      de, DATAREC0            ; FD data start (48)
-        ld      bc, MAXREC              ; FD total (1280)
+        ld      bc, MAXREC              ; FD total: 2D 1280
+        IF      DEFINED TARGET_X1
+        ld      a, (fd_media)           ; 179 media selection,
+        or      a                       ; settled by the read
+        jr      z, mn_lst
+        ld      bc, MAXREC2HD           ; 2HD: 2464 (180)
+        ENDIF
 mn_lst:
         ld      (hl), e
         inc     hl
@@ -80,7 +115,7 @@ mn_lz:
         ld      (hl), a                 ; +12..15 = 0
         inc     hl
         djnz    mn_lz
-        jr      mn_ok
+        ret
 mn_fail:
         scf
         jr      mn_pop
@@ -133,6 +168,8 @@ mn_dm:
         jr      nc, mn_fail             ; index pos >= total
         jr      mn_ok
 
+mn_buf:
+        dw      0
 mn_ds:
         dw      0
 mn_tot:

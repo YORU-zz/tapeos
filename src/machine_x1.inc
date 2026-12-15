@@ -148,7 +148,9 @@ FDDR            equ     00ffbh          ; FDC data register
 FDNO            equ     00ffch          ; drive / side / motor select
 DIRREC          equ     32              ; directory record number
 DATAREC0        equ     48              ; first file-data record
-MAXREC          equ     1280            ; 80 units x 16 records (320 KB)
+MAXREC          equ     1280            ; 2D: 80 units x 16 records (320 KB)
+MAXREC2HD       equ     2464            ; 2HD: 77 cyl x 32 records reachable
+                                        ; (roadmap 180; spec 3.7.1)
 SCRW            equ     40
 SCRH            equ     25
 

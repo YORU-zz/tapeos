@@ -132,7 +132,8 @@ MAXREF          equ     24
 MAXHIST         equ     12
 AREASZ          equ     06000h          ; 24 KB per EMM area
 DIRREC          equ     32
-FDMAXREC        equ     1280
+; (no FDMAXREC: FD capacity is MINFO's media total,
+; 1280 on 2D / 2464 on 2HD - roadmap 180)
 RDDATA0         equ     1
 FDDATA0         equ     48
 EMID_TEXT       equ     000h            ; EMM 010000h
@@ -692,10 +693,15 @@ blk_write:
 
 ; setcap: (cap_units) = unit capacity of current drive.
 setcap:
-        ld      hl, FDMAXREC
         ld      a, (cur_drv)
         or      a
-        jp      z, scap_st
+        jr      nz, scap_rd
+        xor     a                       ; FD: MINFO is the
+        ld      hl, DIRBUF              ; capacity authority
+        call    C_MINFO                 ; (media total in +10,
+        ld      hl, (DIRBUF + 10)       ; even blank, 180)
+        jr      scap_st
+scap_rd:
         ld      hl, 0
         call    C_RINIT                 ; hl = current blocks
 scap_st:
@@ -778,12 +784,8 @@ fss_e1:
         ld      (fs_nblk), a
         ld      a, (cur_drv)
         or      a
-        jr      nz, fss_g1r
-        ld      hl, FDDATA0
-        ld      (fs_dstart), hl
-        ld      hl, FDMAXREC
-        ld      (fs_cap), hl
-        jr      fss_leg
+        jr      z, fss_leg              ; FD: MINFO fields stand
+                                        ; (media total, 180)
 fss_g1r:
         ld      hl, RDDATA0
         ld      (fs_dstart), hl
@@ -1195,6 +1197,8 @@ z256_lp:
 ; the full-free index in MIDXBUF (the caller saves
 ; both). Sets the fs_* variables to the FS1 values.
 dir_init:
+        ld      hl, (DIRBUF + 10)       ; MINFO blank-fill total
+        ld      (fs_cap), hl            ; (media-driven, 180)
         ld      hl, DIRBUF
         call    zero256
         ld      hl, str_tosd
@@ -1210,8 +1214,6 @@ dir_init:
         ld      (fs_nblk), a            ; 127 entries
         ld      hl, FDDATA0
         ld      (fs_dstart), hl
-        ld      hl, FDMAXREC
-        ld      (fs_cap), hl
         ld      hl, DIRREC + 8
         ld      (fs_idxrec), hl
         jr      di_hdr

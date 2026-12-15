@@ -136,7 +136,8 @@ KBPREV          equ     0e352h
 
 ; ---- fixed scratch for the shared core / L ----
 DIRREC          equ     32              ; directory record
-FDMAXREC        equ     1280            ; FD records
+; (no FDMAXREC: FD capacity is MINFO's media total,
+; 1280 on 2D / 2464 on 2HD - roadmap 180)
 SECBUF          equ     0ed00h          ; 256-aligned
 OUTBUF          equ     0ed00h          ; (file-out unused)
 DIRBUF          equ     0ee00h

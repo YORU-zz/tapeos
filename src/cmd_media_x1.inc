@@ -71,11 +71,18 @@ fs_write:
         jp      z, C_DWRITE
         jp      C_RWRITE
 
-; fs_setcap: refresh (fs_cap) = last usable record/block
-; index of the current drive (FD: MAXREC; RAMDISK: the
+; fs_setcap: refresh (fs_cap) = total records/blocks of
+; the current drive (FD: media-driven MAXREC/MAXREC2HD
+; via fd_media, roadmap 180 - call after a directory
+; access so the selection is settled; RAMDISK: the
 ; configured block count).
 fs_setcap:
         ld      hl, MAXREC
+        ld      a, (fd_media)
+        or      a
+        jr      z, fsc_drv
+        ld      hl, MAXREC2HD
+fsc_drv:
         ld      a, (cur_drv)
         or      a
         jr      z, fsc_st
@@ -273,10 +280,11 @@ cmd_fdwrite:
         ld      h, 0
         inc     hl
         ld      (fw_sec), hl
-        call    fs_setcap               ; capacity of current drive
         ; directory: load it, or format a fresh one in memory
         call    dir_load
         jp      c, err_exit
+        call    fs_setcap               ; capacity (media settled
+                                        ; by the load, 180)
         call    dir_magic_ok
         jr      c, fw_init
         jr      fw_have

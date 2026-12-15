@@ -141,7 +141,8 @@ TS_STUB_LEN     equ     109             ; TOSR self-relocation
         ENDIF
 MAXLINE         equ     72              ; max source line length
 DIRREC          equ     32              ; FD directory record
-FDMAXREC        equ     1280            ; FD records (320 KB)
+; (no FDMAXREC: FD capacity is MINFO's media total,
+; 1280 on 2D / 2464 on 2HD - roadmap 180)
 RDDATA0         equ     1               ; RAMDISK data from block 1
 FDDATA0         equ     48              ; FD data from record 48
 
@@ -1240,13 +1241,19 @@ ff_ok:
         ret
 
 ; ed_setcap: (e_cap) = capacity (record/block count) of the
-; current drive. FD: FDMAXREC. RAMDISK: RINIT query; a count
+; current drive. FD: MINFO media total (180). RAMDISK:
+; RINIT query; a count
 ; of 0 (not initialised) leaves (e_cap) = 0.
 ed_setcap:
-        ld      hl, FDMAXREC
         ld      a, (ed_drv)
         or      a
-        jr      z, esc_st
+        jr      nz, esc_rd
+        xor     a                       ; FD: MINFO is the
+        ld      hl, EDIRBUF             ; capacity authority
+        call    C_MINFO                 ; (media total in +10,
+        ld      hl, (EDIRBUF + 10)      ; even blank, 180)
+        jr      esc_st
+esc_rd:
         ld      hl, 0
         call    C_RINIT                 ; hl = current blocks
 esc_st:
@@ -1523,12 +1530,8 @@ fss_e1:
         ld      (fs_nblk), a
         ld      a, (ed_drv)
         or      a
-        jr      nz, fss_g1r
-        ld      hl, FDDATA0
-        ld      (fs_dstart), hl
-        ld      hl, FDMAXREC
-        ld      (fs_cap), hl
-        jr      fss_leg
+        jr      z, fss_leg              ; FD: MINFO fields stand
+                                        ; (media total, 180)
 fss_g1r:
         ld      hl, RDDATA0
         ld      (fs_dstart), hl
@@ -1852,13 +1855,19 @@ ff_ok:
         ret
 
 ; ed_setcap: (e_cap) = capacity (record/block count) of
-; the current drive. FD: FDMAXREC. RAMDISK: RINIT query;
+; the current drive. FD: MINFO media total (180).
+; RAMDISK: RINIT query;
 ; a count of 0 (not initialised) leaves (e_cap) = 0.
 ed_setcap:
-        ld      hl, FDMAXREC
         ld      a, (ed_drv)
         or      a
-        jr      z, esc_st
+        jr      nz, esc_rd
+        xor     a                       ; FD: MINFO is the
+        ld      hl, EDIRBUF             ; capacity authority
+        call    C_MINFO                 ; (media total in +10,
+        ld      hl, (EDIRBUF + 10)      ; even blank, 180)
+        jr      esc_st
+esc_rd:
         ld      hl, 0
         call    C_RINIT                 ; hl = current blocks
 esc_st:
@@ -1879,6 +1888,8 @@ z256_lp:
 ; the full-free index in EIDXBUF (the caller saves
 ; both). Sets the fs_* variables to the FS1 values.
 dir_init:
+        ld      hl, (EDIRBUF + 10)      ; MINFO blank-fill total
+        ld      (fs_cap), hl            ; (media-driven, 180)
         ld      hl, EDIRBUF
         call    zero256
         ld      hl, dir_magic
@@ -1894,8 +1905,6 @@ dir_init:
         ld      (fs_nblk), a            ; 127 entries
         ld      hl, FDDATA0
         ld      (fs_dstart), hl
-        ld      hl, FDMAXREC
-        ld      (fs_cap), hl
         ld      hl, DIRREC + 8
         ld      (fs_idxrec), hl
         jr      di_hdr

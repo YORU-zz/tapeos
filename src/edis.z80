@@ -80,7 +80,8 @@ C_DWRITE        equ     IOCS_BASE + 030h
 
 ; ---- constants ----
 DIRREC          equ     32              ; directory record
-FDMAXREC        equ     1280            ; FD records (320 KB)
+; (no FDMAXREC: capacity comes from MINFO, media-
+; driven - roadmap 180)
 DIRBUF          equ     06400h          ; = EDAS's EDIRBUF
 SECBUF          equ     0af00h          ; must be 256-aligned
 OUTBUF          equ     0af00h          ; file-out is unused here

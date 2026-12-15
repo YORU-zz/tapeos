@@ -82,7 +82,9 @@ del_beg:
         jr      nz, del_leg_rd          ; legacy RAMDISK
         call    fs_migrate              ; legacy FD: migrate
         jp      c, del_ioerr
-        call    flush_fd
+        call    flush_fd                ; (clobbers IDXBUF)
+        call    idx_load                ; reload the new index
+        jp      c, del_ioerr
         ld      hl, msg_migrated
         call    prt_verb
         jp      del_toloop

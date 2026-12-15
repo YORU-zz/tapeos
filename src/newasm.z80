@@ -124,7 +124,8 @@ OUTMAX          equ     0e000h          ; emit guard: high (excl)
 ORGDEF          equ     08000h          ; default ORG / origin
 STUB_LEN        equ     109             ; TOSR stub length
 DIRREC          equ     32              ; FD directory record
-FDMAXREC        equ     1280            ; FD records (320 KB)
+; (no FDMAXREC: FD capacity is MINFO's media total,
+; 1280 on 2D / 2464 on 2HD - roadmap 180)
 FDDATA0         equ     48              ; FD data from record 48
 MAXLINE         equ     159             ; max source line length
 MAXNAME         equ     16              ; max symbol name length
@@ -501,7 +502,8 @@ dl_bad:
 ; (both drives, roadmap 256); generation 1 has no +5
 ; semantics and counts as 1 block, with MINFO having
 ; filled +8..15 with the drive's conventional values
-; (FD data 48 / 1280, RAMDISK data 1 / RINIT count).
+; (FD data 48 / MINFO media total, RAMDISK data 1 /
+; RINIT count).
 fs_setup:
         ld      hl, (NDIRBUF + 8)
         ld      (fs_dstart), hl

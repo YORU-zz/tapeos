@@ -530,7 +530,14 @@ dir_init:
         jr      nz, di_rd
         ld      hl, DATAREC0
         ld      (fs_dstart), hl
-        ld      hl, MAXREC
+        ld      hl, MAXREC              ; 2D total
+        IF      DEFINED TARGET_X1
+        ld      a, (fd_media)           ; blank-medium format:
+        or      a                       ; the failed MINFO read
+        jr      z, di_cap               ; settled the selection
+        ld      hl, MAXREC2HD           ; 2HD total (180)
+di_cap:
+        ENDIF
         ld      (fs_cap), hl
         ld      hl, 40
         ld      (fs_idxrec), hl

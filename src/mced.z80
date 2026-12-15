@@ -123,7 +123,8 @@ MAXLEN          equ     80
 FLMAX           equ     64
 AREASZ          equ     06000h          ; 24 KB per buffer
 DIRREC          equ     32
-FDMAXREC        equ     1280
+; (no FDMAXREC: capacity comes from MINFO / kernel
+; services, media-driven - roadmap 180)
 RDDATA0         equ     1
 FDDATA0         equ     48
 

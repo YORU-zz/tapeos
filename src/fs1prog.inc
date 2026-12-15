@@ -33,7 +33,6 @@ C_RWRITE        equ     IOCS_BASE + 3 * 25
 C_MINFO         equ     IOCS_BASE + 3 * 31
 DIRREC          equ     32
 DATAREC0        equ     48
-MAXREC          equ     1280
 
 ; dir_load_n: DIRBUF <- directory block (dirblk) of (fs_drv)
 dir_load_n:
@@ -342,7 +341,10 @@ ixc_enx:
 ; for the emulator core's deferred disk write-back (the
 ; same read-record-0 trick SCED/MDV/CALC use): after a
 ; batch of saves, read record 0 into IDXBUF so pending
-; writes reach the image. No-op on RAMDISK.
+; writes reach the image. No-op on RAMDISK. WARNING:
+; IDXBUF is clobbered - reload the index (idx_load)
+; before any further FS1 allocation/free in the same
+; session (DEL's migrate path does; roadmap 180).
 flush_fd:
         ld      a, (fs_drv)
         or      a
@@ -352,9 +354,11 @@ flush_fd:
         jp      C_DREAD
 
 ; fs_migrate: legacy FD -> FS1 in place (spec 3.7).
-; (fs_drv) must be 0. Zeroes directory blocks 1..7, builds
+; (fs_drv) must be 0 and fs_begin must have run: the
+; total comes from (fs_cap), i.e. MINFO's media-driven
+; legacy completion (1280 on 2D, 2464 on 2HD, 180). Zeroes directory blocks 1..7, builds
 ; the index at record 40 with the single extent
-; [old +6, MAXREC), rewrites the header (+4=2, +5=8,
+; [old +6, (fs_cap)), rewrites the header (+4=2, +5=8,
 ; descriptor, +6 pinned). FS1 state set. carry = error.
 ; (Same code as the 2026-12-02 spike's resident version;
 ; the resident layer no longer carries it - see the file
@@ -402,7 +406,7 @@ fm_built:
         ld      (IDXBUF + 4), a
         ld      hl, (fw_start)
         ld      (IDXBUF + 8), hl
-        ld      hl, MAXREC
+        ld      hl, (fs_cap)
         ld      de, (fw_start)
         or      a
         sbc     hl, de
@@ -418,7 +422,7 @@ fm_built:
         ld      (DIRBUF + 5), a
         ld      hl, DATAREC0
         ld      (DIRBUF + 8), hl
-        ld      hl, MAXREC
+        ld      hl, (fs_cap)
         ld      (DIRBUF + 10), hl
         ld      (DIRBUF + 6), hl        ; +6 pinned to the end
         ld      hl, 40
@@ -436,8 +440,6 @@ fm_built:
         ld      (fs_nblk), a
         ld      hl, DATAREC0
         ld      (fs_dstart), hl
-        ld      hl, MAXREC
-        ld      (fs_cap), hl
         ld      hl, 40
         ld      (fs_idxrec), hl
         or      a

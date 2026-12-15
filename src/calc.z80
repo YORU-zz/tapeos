@@ -254,7 +254,10 @@ OH_A            equ     FORMBUF + 125
 OH_B            equ     FORMBUF + 126
 SIGBLK          equ     0e680h          ; verification block
 
-FDMAXREC        equ     1280            ; FD records (setcap)
+FDMAXREC        equ     1280            ; setcap FD dummy: the real
+                                        ; capacity bound is the
+                                        ; kernel FS_ALLOC reserve
+                                        ; (media-driven, 180)
 
 ; cell types
 T_FREE          equ     0

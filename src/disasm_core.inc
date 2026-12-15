@@ -7,7 +7,7 @@
 ;
 ; Expects the including file to have defined the C_* IOCS
 ; entries, the work-area EQUs (SECBUF / OUTBUF / LINEBUF /
-; LABTAB / LABMAX / FDBITS / DRTAB / DRMAX / FDMAXREC /
+; LABTAB / LABMAX / FDBITS / DRTAB / DRMAX /
 ; DIRREC) and the E_* error codes, and to provide: err,
 ; dir_begin, find_entry, find_free (the last three via
 ; disasm_util.inc).
@@ -571,7 +571,7 @@ oo_slot:
         ld      hl, (DIRBUF + 6)
         ld      (out_rec), hl
         ld      (out_rec0), hl
-        ld      hl, FDMAXREC
+        ld      hl, (fs_cap)            ; MINFO media total (180)
         ld      (out_limit), hl
         jp      oo_init
 oo_fs1:

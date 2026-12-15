@@ -80,7 +80,8 @@ labtab          equ     07f00h          ; LABMAX * 2
 ORIGIN          equ     08000h
 STUB_LEN        equ     109
 DIRREC          equ     32              ; FD directory record
-FDMAXREC        equ     1280            ; FD records (320 KB)
+; (no FDMAXREC: FD capacity is MINFO's media total,
+; 1280 on 2D / 2464 on 2HD - roadmap 180)
 STBLK           equ     0e640h          ; status block
 
 ; ---- tokens ----

@@ -53,7 +53,7 @@ WHITELIST = [
     # patched file name, and share the file-layer state.
     "load_ovl", "name_ovl", "LINEBUF", "C_DWRITE", "MACEXP",
     "fs_mode", "dirblk", "dir_load_n", "capstk",
-    "bodysize", "DIRREC", "FDMAXREC", "src_off", "fs_nblk",
+    "bodysize", "DIRREC", "src_off", "fs_nblk",
 ]
 
 # Symbols the second overlay (SCIOVL2, roadmap 142) may
@@ -73,7 +73,7 @@ WHITELIST_TB = [
     "C_CONOUT", "C_PRTMSG", "C_CRLF", "C_GETLIN", "C_DREAD",
     "C_DWRITE", "C_MINFO",
     # scratch / ABI equates
-    "ORIGIN", "DIRBUF", "DIRREC", "FDMAXREC", "OVLBASE",
+    "ORIGIN", "DIRBUF", "DIRREC", "OVLBASE",
     "OVLSIZE", "OVL2BASE", "OVL2SIZE", "FRAGCODE",
     "FRAGLIT", "VECTAB", "FRAGBUF", "STUBS_RAM", "LINETAB",
     "LINEMAX", "FRANGE", "EDITSAVE",

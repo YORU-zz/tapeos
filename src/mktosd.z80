@@ -284,6 +284,11 @@ mk_finx:
         ret
         ; ---- write the target ----
 mk_write:
+        xor     a                       ; target capacity from
+        ld      hl, DIRBUF              ; MINFO (media total,
+        call    C_MINFO                 ; blank fill incl., 180)
+        ld      hl, (DIRBUF + 10)
+        ld      (fs_cap), hl
         ld      hl, msg_writing
         call    prt_verb
         ld      hl, STAGE
@@ -350,7 +355,7 @@ mk_wdir:
         ld      hl, (mk_used)           ; first free record
         ld      (IDXBUF + 8), hl
         ld      de, (mk_used)
-        ld      hl, MAXREC
+        ld      hl, (fs_cap)            ; target media total
         or      a
         sbc     hl, de
         ld      (IDXBUF + 10), hl
@@ -535,11 +540,11 @@ build_dir:
         ld      (DIRBUF + 4), a         ; descriptor gen
         ld      a, 8
         ld      (DIRBUF + 5), a         ; directory blocks
-        ld      hl, MAXREC
+        ld      hl, (fs_cap)            ; target media total
         ld      (DIRBUF + 6), hl        ; +6 pinned to end
         ld      hl, DATAREC0
         ld      (DIRBUF + 8), hl
-        ld      hl, MAXREC
+        ld      hl, (fs_cap)            ; target media total
         ld      (DIRBUF + 10), hl
         ld      hl, 40
         ld      (DIRBUF + 12), hl       ; free index record
