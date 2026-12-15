@@ -332,6 +332,13 @@ if n > 0x660:
 print(f"dbgovl.bin: {n} bytes (seat 1632)")
 PY
 "$PASMO" src/newasm.z80 build/newasm.bin build/newasm.lst
+python3 - <<'PY'
+import os, sys
+n = os.path.getsize("build/newasm.bin")
+if n >= 9216:
+    sys.exit(f"newasm.bin {n} bytes exceeds the 0x4000-0x6400 frame (9216, roadmap 190)")
+print(f"newasm.bin: {n} bytes (frame 9216)")
+PY
 "$PASMO" -I src src/sced.z80 build/sced.bin build/sced.lst
 "$PASMO" --equ KJ_ED=1 -I src src/sced.z80 build/ksced.bin build/ksced.lst
 "$PASMO" src/kjovl.z80 build/kjovl.bin build/kjovl.lst

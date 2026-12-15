@@ -16,7 +16,7 @@ images/tapeos.wav	c462813d5943c786a1a5149270e7d55e779936d39f18a9cd3181d666a487a6
 images/tinybasic.d88	6298fcadd4e05be8aab0f253761c30096699b72f1cdd504851b523aa1353275c	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 images/tsboot.cmt	1a3ffbfc4ae1459cf76886c613db683faaa4c5a774013dae1004955051eefaee	本リポジトリのソースから生成したテープイメージ	MIT	自家生成
 images/tsboot.wav	816e584f1dd43789a92df4d22c3953364af0a379582ee353cd090b41808b6704	テープイメージを tools/wavclean で正規 WAV 化したもの	MIT	自家生成
-images/uni.d88	098bb7c4cb7e98dc4bc2b4c76ec8482417454f5a915e561b3557a6cc9ef5dfac	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny UNI DISK 1枚目）。MISAKI8 として美咲フォント由来のグリフデータを含みます	MIT（グリフ部分は美咲フォントのライセンス条件に従います。misaki.txt を参照）	自家生成（グリフは美咲フォント BDF 由来）
+images/uni.d88	b953ac7ed8c6842d53f1f022dd35f829c2660fd32d8236301531696db43b6069	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny UNI DISK 1枚目）。MISAKI8 として美咲フォント由来のグリフデータを含みます	MIT（グリフ部分は美咲フォントのライセンス条件に従います。misaki.txt を参照）	自家生成（グリフは美咲フォント BDF 由来）
 images/uni2.d88	3b765648ad252dc37e9f537bccea5bf9d431f2616f75b26870e754897bc625be	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny UNI DISK 2枚目）。KJDICT として SKK-JISYO.S 由来のかな漢字変換辞書を含みます	MIT（辞書部分は GPL-2.0-or-later。dict/COPYING.GPL-2.0 を参照）	自家生成（辞書は SKK-JISYO.S 由来）
 images/yahbi.d88	0d0f340d1fd37fd6ccc504052643cc3000120b399dc582adeb32c455ab001cb3	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 src/PRTSMP.BMP	f9d736d1ef122ff3ed7257d4fb3bbd27d4031f4bcd4a8e42bd3ab75747463a52	PRT のサンプルビットマップ（タグ付きビットマップ形式で自家作成）	MIT	自家生成

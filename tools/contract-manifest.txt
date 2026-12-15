@@ -64,7 +64,7 @@ TEXT src/sced.z80 org     04000h
 HASH c8d91a286d2997782e154dc79297139425a9c721c6c2e2b7493f6aa875c530c2 build/tapeos.bin
 HASH db4b8cd435f00d237d96e38197c06c70094f9b15fa422018b0adb0c472f8492a build/edas.bin
 HASH 44880fd9e95866979514fcde4012c9109895d5db378d278b9693c2496bdbf50a build/edasr.bin
-HASH b9a685b91e1141b02c70e49c8ef83e55d77145cef39e0e0a438d0fa77eb94bf9 build/newasm.bin
+HASH 0afb6e9f892389ee2d30b39b7b26763fa86053725141476e067f7a8f36b84040 build/newasm.bin
 HASH 64b8e8e71f108f64c7bfbda5cdc9ccc2e16c00c2bd5c61a2fb480aae2d65387a build/sced.bin
 HASH 48b00970cf054086b1e549c42f4a0ede8861a12bcc2a70776021d7f83493b9e5 build/del.bin
 HASH 38f8e65139535276e3d56dec21a4ce88c617b7ede22a8c15a87a2be2a9d1d3b3 build/rebuild.bin
@@ -72,12 +72,13 @@ HASH bd1b915a807d344da921776145fe56e02278125cd8be0ccbd0bd130436d93944 tools/stub
 
 # --- Component size caps (bytes, must be <=). Shell = FD system
 # area 31 records x 256; EDAS/EDASR gate is 0x4000+n < 0x6400, i.e.
-# n <= 9215; NEWASM/SCED gates are n < 10240, i.e. n <= 10239.
+# n <= 9215; NEWASM gate is the same 0x6400 frame since roadmap 190
+# (n <= 9215); SCED gate is n < 10240, i.e. n <= 10239.
 SIZE build/bootstub.bin 7936
 SIZE build/tapeos-shell.bin 9216
 SIZE build/edas.bin 9215
 SIZE build/edasr.bin 9215
-SIZE build/newasm.bin 10239
+SIZE build/newasm.bin 9215
 SIZE build/sced.bin 10239
 SIZE build/ksced.bin 10239
 SIZE build/tar.bin 14336

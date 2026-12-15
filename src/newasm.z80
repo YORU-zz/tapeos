@@ -75,12 +75,27 @@
 ;   - Source lines up to 159 characters; symbol names up
 ;     to 16 characters.
 ;
-; Memory map:
-;   04000h..        this program (code + strings + vars)
-;   06800h          NDIRBUF: TOSD directory sector (256 B)
-;   06900h          NSECBUF: source sector buffer (256 B)
-;   06c00h..07bffh  symbol arena (bump allocated)
-;   07c00h..07fffh  fixup list (up to 1024 LE16 entries)
+; Memory map (roadmap 190: arena expansion):
+;   04000h..063ffh  this program (code + strings + vars);
+;                   the frame is capped at 9216 B, the same
+;                   0x4000..0x6400 frame EDAS lives in, so
+;                   the work areas below start at fixed
+;                   seats with ~1 KB of growth headroom
+;   06400h          NDIRBUF: TOSD directory sector (256 B)
+;   06500h          NSECBUF: source sector buffer (256 B)
+;   06600h          NIDXBUF: FS1 free index sector (256 B)
+;   06700h..07fffh  shared pool (6400 B): the symbol arena
+;                   bump-allocates upward from 06700h and
+;                   the fixup list (LE16 entries, RELOC
+;                   pass 2 only) starts right after the
+;                   arena high-water mark. The combined
+;                   limit is arena_bytes + 2*fixups <= 6400;
+;                   either side alone may use nearly the
+;                   whole pool. (Before 190 the two were
+;                   separately capped: arena 4096 B at
+;                   06c00h..07bffh, fixups 1024 entries at
+;                   07c00h..07fffh, and 06800h..06bffh sat
+;                   mostly idle between program and arena.)
 ;   output staging is the target memory itself, guarded
 ;   to [08000h, OUTMAX) exactly as in EDAS.
 
@@ -103,13 +118,14 @@ C_RWRITE        equ     IOCS_BASE + 3 * 25
 C_MINFO         equ     IOCS_BASE + 3 * 31
 
 ; ---- fixed work areas (RAM only, not part of the binary) ----
-NDIRBUF         equ     06800h          ; TOSD directory sector
-NIDXBUF         equ     06a00h          ; FS1 free index sector
-NSECBUF         equ     06900h          ; source sector buffer
-ARENA           equ     06c00h          ; symbol arena base
-ARENA_END       equ     07c00h          ; symbol arena limit
-FIXB            equ     07c00h          ; fixup list base
-FIXEND          equ     08000h          ; fixup list limit
+NDIRBUF         equ     06400h          ; TOSD directory sector
+NSECBUF         equ     06500h          ; source sector buffer
+NIDXBUF         equ     06600h          ; FS1 free index sector
+ARENA           equ     06700h          ; symbol arena base
+POOL_END        equ     08000h          ; arena+fixup pool limit
+; The fixup list has no fixed base since roadmap 190: it
+; starts at the arena high-water mark (fix_base, set at
+; each pass start) and grows to POOL_END.
 
 OUTMIN          equ     08000h          ; emit guard: low
         IF      DEFINED NEWASM_PC88
@@ -1361,6 +1377,26 @@ sl_none:
 ; sym_create: create an undefined entry for tokbuf.
 ;   -> HL = entry.
 sym_create:
+        ; pool limit pre-check (roadmap 190): the entry is
+        ; 6 header bytes + name + NUL; refuse before writing
+        ; anything, so an overflow never scribbles into the
+        ; fixup list or the output staging at 08000h.
+        ld      hl, (arena_ptr)
+        ld      de, 7                   ; header + NUL
+        add     hl, de
+        ld      de, tokbuf
+sc_len:
+        ld      a, (de)
+        or      a
+        jr      z, sc_chk
+        inc     hl
+        inc     de
+        jr      sc_len
+sc_chk:
+        ld      de, POOL_END + 1
+        or      a
+        sbc     hl, de
+        jr      nc, sc_full             ; end would pass pool
         ld      hl, (arena_ptr)
         push    hl                      ; entry address
         ld      de, (sym_head)
@@ -1385,12 +1421,8 @@ sc_cp:
         inc     de
         or      a
         jr      nz, sc_cp
-        ; HL = new arena pointer; check the limit
+        ; HL = new arena pointer (limit pre-checked above)
         ld      (arena_ptr), hl
-        ld      de, ARENA_END
-        or      a
-        sbc     hl, de
-        jr      nc, sc_full
         pop     hl                      ; HL = entry
         ld      (sym_head), hl          ; push onto the list
         ret
@@ -2010,9 +2042,9 @@ emit16:
         sbc     hl, de
         ld      (fx_off), hl
         ld      hl, (fix_ptr)
-        ld      de, FIXEND
-        or      a
-        sbc     hl, de
+        ld      de, POOL_END - 1        ; need 2 bytes: the
+        or      a                        ; arena high-water
+        sbc     hl, de                  ; mark may be odd
         jr      nc, em16_full
         ld      hl, (fix_ptr)
         ld      de, (fx_off)
@@ -4072,7 +4104,12 @@ run_pass:
         ld      (started), a
         ld      (end_flag), a
         ld      (emitted), a
-        ld      hl, FIXB
+        ; fixup list base = arena high-water mark (190).
+        ; In pass 1 no fixups are recorded; by pass 2 the
+        ; arena is final (a pass-2 sym_create means an
+        ; undefined symbol, which aborts before saving).
+        ld      hl, (arena_ptr)
+        ld      (fix_base), hl
         ld      (fix_ptr), hl
         call    src_open
 rp_lp:
@@ -4273,7 +4310,7 @@ ct_zlp:
         jr      ct_zlp
 ct_zdn:
         ; set the bitmap bits from the fixup list
-        ld      hl, FIXB
+        ld      hl, (fix_base)
 ct_flp:
         ld      de, (fix_ptr)
         or      a
@@ -4520,6 +4557,7 @@ em_val:         ds      2
 em_attr:        ds      1
 fx_off:         ds      2
 fix_ptr:        ds      2
+fix_base:       ds      2
 po_desc:        ds      2
 po_save:        ds      2
 po_key:         ds      2
