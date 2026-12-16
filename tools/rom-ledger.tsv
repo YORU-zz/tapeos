@@ -1,6 +1,6 @@
 path	sha256	provenance	license	source
 images/calc.d88	be18d1c523cb4965d796f215b3d39b6d5a21c32bad3e0c633f8cd7751d6e9d44	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
-images/cc.d88	f7e2a1cdb939cd691ede3676a2573870bd8bdb1267ec1d8786fd2760ccf981f4	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（CC 専用盤）	MIT	自家生成
+images/cc.d88	e4afdcdbe894fa808a8f15cfbfd2a665ecec8875e2e0c9ae2123c26e281eda0e	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（CC 専用盤）	MIT	自家生成
 images/disasm.d88	41c426ec01eaf372602c64f74d8ccab513abc737e51b7c7e46c650faa618cc38	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 images/edas.d88	f2be372d07af13364c47e2a9a2b4675453f626046707e62f4a1cdd80e3579eb8	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 images/ep56.d88	d1b0de087c5928a35d6009ba452c16ef4bbe7179ac6d611bd37748dcb459d1cb	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
