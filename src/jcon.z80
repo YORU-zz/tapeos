@@ -15,31 +15,36 @@
 ; Arguments follow the roadmap-82 convention; no
 ; interactive input in any form.
 ;
-; Width: 40 columns only. The glyph geometry is the
-; reason, not just the shadow: a fullwidth pair is
-; two 8px cells = a 16px glyph in the 320px GRAM
-; plane, and in 80-column mode two text cells are
-; 8px, so pairs cannot align with the plane at any
-; shadow size. Installing in 80-column mode is
-; therefore refused explicitly (WIDTH 40 first;
-; QUERY / OFF still work). If the width is switched
-; to 80 while installed, the stages degrade instead
-; of writing y*40 cells onto an 80-stride screen:
-; CONOUT passes through to the next stage (ASCII /
-; halfwidth kana only, SJIS pairs are dropped by the
-; nucleus), KEYIN passes keys unmarked, and GETLIN
-; becomes a plain append/backspace input with no
-; SKK conversion or candidate line. Switching back
-; to 40 resumes full operation (the shadow is stale
-; after the mode switch's screen clear; scroll
-; redraws may show pre-switch lines until they
-; scroll off -- reinstall to resync).
+; Width: 40 and 80 columns both work. The glyph
+; geometry is the same at either width: GRAM is
+; cell-addressed (one byte per text cell, port
+; (j << 11) + cell), so a fullwidth pair is two
+; GRAM bytes = a 16-dot glyph under two text cells
+; in 40-column mode (320-dot plane) and in
+; 80-column mode (640-dot plane) alike. This was
+; verified pixel-wise in the emulator at WIDTH 80
+; with MDV (2026-12-17): kanji pitch 16 surface
+; pixels = two 8-pixel cells, glyph inside, no
+; overlap with neighbours. An earlier note here
+; claimed two 80-column cells are 8 dots and the
+; 16-dot glyph could not align; that was wrong
+; (it priced the 80-column plane at 320 dots), and
+; the install refusal / degrade paths built on it
+; are removed. What does follow the width is the
+; shadow stride, the cell offset, the right edge,
+; scroll / redraw and the candidate line; the
+; shadow segment is sized for 80x25 either way.
+; Switching width while installed is detected at
+; the next CONOUT (DISP_INFO vs the recorded
+; width) and resyncs: shadow zeroed, glyph plane
+; cleared (DISP_MODE already cleared the text
+; plane and homed the cursor).
 ;
-; Display model: 40x25 cells. ASCII and halfwidth
+; Display model: 40x25 or 80x25 cells. ASCII and halfwidth
 ; katakana are one cell; an SJIS pair is TWO cells,
 ; drawn as a Misaki 8x8 glyph doubled horizontally
 ; (16x8) into GVRAM under two blank text cells.
-; A shadow buffer (40x25 code pairs) is the truth
+; A shadow buffer (80x25 code pairs) is the truth
 ; for scroll / redraw; it lives in its own named
 ; segment ("JCONSHDW"): an EMM-pool segment when
 ; the EMM pool answers, else a main-memory-pool
@@ -136,6 +141,7 @@ JC_W0           equ     37
 JC_W1           equ     39
 JC_W2           equ     98
 JC_W3           equ     100
+JC_WID          equ     105             ; current width 40/80
 JC_GBUF         equ     48
 JC_EBUF         equ     56
 
@@ -160,17 +166,8 @@ jc_main:
         call    get_argc
         or      a
         jp      nz, jc_usage
-        ; 40 columns only (see header): refuse before
-        ; touching GRAM or the pool
-        rst     008h
-        db      061h                    ; DISP_INFO: b = cols
-        ld      a, b
-        cp      40
-        jr      z, jc_width_ok
-        ld      hl, msg_width
-        call    C_PRTMSG
-        ret
-jc_width_ok:
+        ; either width installs (see header); the
+        ; resident stages read DISP_INFO per entry
         ; HOOKSV must be resident (JCON is a registrant)
         call    hook_base
         jp      c, jc_nohook
@@ -357,10 +354,14 @@ gc_init:
         ld      (GRAMST + 4), a
         ret
 
-; jc_shadow: ensure the shadow segment. EMM tier
-; first (kind 1, 16 blocks = one page), else MM
-; tier (kind 0, 8 blocks). Records kind + address
-; in the body and zeroes a fresh segment.
+; jc_shadow: ensure the shadow segment, sized for
+; 80x25 pairs (4000 bytes = 16 blocks) at either
+; width. EMM tier first (kind 1, 16 blocks = one
+; page), else MM tier (kind 0, 16 blocks). A
+; segment left by the old 40-column-only build
+; (MM tier, 8 blocks) is freed and re-ensured at
+; the new size. Records kind + address in the
+; body and zeroes the segment.
 jc_shadow:
         ld      hl, shdw_name
         ld      a, 1
@@ -371,17 +372,47 @@ jc_shadow:
         ld      (jc_shdw_new), a
         ld      a, 1
         ld      (jc_shdw_emm), a
+        call    jcs_size_ok
+        jr      c, jcs_mm
         jr      jcs_record
 jcs_mm:
         ld      hl, shdw_name
         xor     a
-        ld      de, 8
+        ld      de, 16
         call    nm_ensure
         ret     c
         ld      (jc_shdw), hl
         ld      (jc_shdw_new), a
         xor     a
         ld      (jc_shdw_emm), a
+        call    jcs_size_ok
+        ret     c
+        jr      jcs_record
+; jcs_size_ok: DE = segment blocks from nm_ensure,
+; (jc_shdw) / (jc_shdw_emm) already recorded.
+; An undersized existing segment (the old MM
+; tier's 8 blocks) is freed and re-ensured at 16
+; blocks, updating (jc_shdw). Carry set when
+; that fails. Destroys AF / BC / DE / HL.
+jcs_size_ok:
+        ld      a, d
+        or      a
+        ret     nz
+        ld      a, e
+        cp      16
+        ret     nc
+        ld      hl, shdw_name
+        ld      a, (jc_shdw_emm)
+        call    nm_free
+        ld      hl, shdw_name
+        ld      a, (jc_shdw_emm)
+        ld      de, 16
+        call    nm_ensure
+        ret     c
+        ld      (jc_shdw), hl
+        ld      (jc_shdw_new), a
+        or      a
+        ret
 jcs_record:
         ld      hl, (jc_base)
         ld      de, JC_SHDW
@@ -404,12 +435,12 @@ jcs_zero:
         ; always zero at install: a reused segment may
         ; hold a previous session's shadow, and the
         ; plane is cleared in jc_plane_on to match
-        ; zero 2000 bytes
+        ; zero 4000 bytes (80x25 pairs)
         ld      a, (jc_shdw_emm)
         or      a
         jr      nz, jcs_zero_emm
         ld      hl, (jc_shdw)
-        ld      de, 2000
+        ld      de, 4000
 jcs_zmm:
         ld      (hl), 0
         inc     hl
@@ -422,7 +453,7 @@ jcs_zero_emm:
         ld      hl, (jc_shdw)
         call    emm_setbase             ; ports at payload
         ld      bc, 00d03h
-        ld      de, 2000
+        ld      de, 4000
 jcs_zem:
         xor     a
         out     (c), a
@@ -433,7 +464,10 @@ jcs_zem:
         jp      jc_snapshot
 
 ; jc_snapshot: seed the shadow from the text plane
-; already on screen (singles only: printable ASCII
+; already on screen (all 2000 cells; the stride
+; interpretation follows the width at install, and
+; a later width switch resyncs). Singles only:
+; printable ASCII
 ; and halfwidth katakana; anything else blank).
 ; Scroll redraws from the shadow, so pre-install
 ; text must be in it. Attributes are not kept:
@@ -458,10 +492,10 @@ jsn_mm:
         inc     de
         inc     hl
         ld      a, h
-        cp      3
+        cp      7
         jr      nz, jsn_mm
         ld      a, l
-        cp      0e8h
+        cp      0d0h
         jr      nz, jsn_mm
         or      a
         ret
@@ -484,10 +518,10 @@ jsn_em:
         pop     hl
         inc     hl
         ld      a, h
-        cp      3
+        cp      7
         jr      nz, jsn_em
         ld      a, l
-        cp      0e8h
+        cp      0d0h
         jr      nz, jsn_em
         or      a
         ret
@@ -717,7 +751,8 @@ jc_plane_on:
         ld      (GRAMST + 2), a         ; initialised flag
         ret
 jc_plane_off:
-        ; zero all GVRAM rows (25 x 40 cells, j 8..31)
+        ; zero all GVRAM rows (25 x 80 cells, j 8..31;
+        ; covers either width)
         ld      hl, 0
         ld      (jc_cell), hl
 jpo_row:
@@ -732,7 +767,7 @@ jpo_j:
         or      h
         ld      b, a
         ld      c, l
-        ld      e, 40
+        ld      e, 80
         xor     a
 jpo_x:
         out     (c), a
@@ -745,10 +780,10 @@ jpo_x:
         cp      32
         jr      nz, jpo_j
         ld      hl, (jc_cell)
-        ld      de, 40
+        ld      de, 80
         add     hl, de
         ld      (jc_cell), hl
-        ld      de, 1000
+        ld      de, 2000
         or      a
         sbc     hl, de
         jr      nz, jpo_row
@@ -782,7 +817,6 @@ msg_nohook:     db      "JCON: HOOKSV REQUIRED", 13, 10, 0
 msg_grambusy:   db      "JCON: GRAM HELD BY ", 0
 msg_regerr:     db      "JCON: REGISTER ERR ", 0
 msg_usage:      db      "USAGE: G 4000 [OFF|QUERY]", 13, 10, 0
-msg_width:      db      "JCON: 40-COLUMN MODE ONLY (WIDTH 40 FIRST)", 13, 10, 0
 jc_base:        dw      0
 jc_shdw:        dw      0
 jc_shdw_new:    db      0
@@ -995,9 +1029,9 @@ inst_patches:
         dw      p199 + 1 - inst_body
         dw      p201 + 1 - inst_body
         dw      p202 + 1 - inst_body
-        dw      p203 + 1 - inst_body
-        dw      p204 + 1 - inst_body
-        dw      p205 + 1 - inst_body
+        dw      p206 + 1 - inst_body
+        dw      p207 + 1 - inst_body
+        dw      p208 + 1 - inst_body
         dw      0
 
 inst_name:      db      "JCON      "
@@ -1059,26 +1093,18 @@ jc_s1:
         add     hl, de
         push    hl
         pop     ix
-        ; 80-column degrade: pass the character to the
-        ; next stage untouched (stack: af, ix, hl, de,
-        ; bc). No y*40 cell is written at 80 stride.
+        ; width follows DISP_INFO at either setting;
+        ; a switch since the last entry resyncs the
+        ; shadow / plane (see header). The character
+        ; is still on the stack (af, ix, hl, de, bc).
         rst     008h
         db      061h                    ; DISP_INFO: b = cols
         ld      a, b
-        cp      40
-        jr      z, jco_40
-        xor     a
-        ld      (ix + JC_PEND), a
-        ld      l, (ix + JC_NEXT)
-        ld      h, (ix + JC_NEXT + 1)
-        pop     af                      ; the character
-        pop     ix
-        ex      (sp), hl                ; hl = caller's,
-                                        ; (sp) = next stage
-        pop     de
-        pop     bc
-        ret                             ; tail-jump to next
-jco_40:
+        cp      (ix + JC_WID)
+        jr      z, jco_wid
+        ld      (ix + JC_WID), a
+p206:        call    jc_resync
+jco_wid:
         pop     af
         ld      (ix + JC_CH), a
         ld      a, (CUR_X)
@@ -1191,7 +1217,7 @@ jc_cursor:
 jc_advance1:
         ld      a, (ix + JC_X)
         inc     a
-        cp      40
+        cp      (ix + JC_WID)
         jr      c, ja1_set
         xor     a
         ld      (ix + JC_X), a
@@ -1203,7 +1229,7 @@ p013:        jp      jc_cursor
 jc_advance2:
         ld      a, (ix + JC_X)
         add     a, 2
-        cp      40
+        cp      (ix + JC_WID)
         jr      c, ja2_set
         xor     a
         ld      (ix + JC_X), a
@@ -1259,8 +1285,9 @@ p023:        jp      glyph_clear
 ; cells, then advance two. Right edge: blank the
 ; last cell, wrap, draw on the next line.
 jc_put_pair:
-        ld      a, (ix + JC_X)
-        cp      39
+        ld      a, (ix + JC_WID)
+        dec     a
+        cp      (ix + JC_X)
         jr      nz, jpp_draw
         ld      a, ' '
         ld      (ix + JC_TMP), a
@@ -1292,23 +1319,9 @@ p031:        jp      jc_advance2
 ; bytes: code/lead + trail (0 single, 0FFh in the
 ; second byte marks a continuation cell).
 ; ---------------------------------------------------------------
-; sh_offset: -> HL = (y*40+x)*2
+; sh_offset: -> HL = (y*width+x)*2
 sh_offset:
-        ld      a, (ix + JC_Y)
-        ld      l, a
-        ld      h, 0
-        add     hl, hl
-        add     hl, hl
-        add     hl, hl
-        ld      e, l
-        ld      d, h
-        add     hl, hl
-        add     hl, hl
-        add     hl, de
-        ld      a, (ix + JC_X)
-        ld      e, a
-        ld      d, 0
-        add     hl, de
+p207:        call    cell_offset
         add     hl, hl
         ret
 
@@ -1418,7 +1431,8 @@ sh_emm_addr:
 ; ---------------------------------------------------------------
 ; Text cell + glyph drawing.
 ; ---------------------------------------------------------------
-; cell_offset: -> HL = JC_Y*40 + JC_X
+; cell_offset: -> HL = JC_Y*width + JC_X
+; (y*40, doubled at width 80)
 cell_offset:
         ld      a, (ix + JC_Y)
         ld      l, a
@@ -1431,6 +1445,11 @@ cell_offset:
         add     hl, hl
         add     hl, hl
         add     hl, de
+        ld      a, (ix + JC_WID)
+        cp      80
+        jr      nz, co_x
+        add     hl, hl
+co_x:
         ld      a, (ix + JC_X)
         ld      e, a
         ld      d, 0
@@ -1796,28 +1815,9 @@ jc_scroll:
 p196:        jp      jsc_shadow
         ds      4
 jsc_shadow:
-        ; shadow shift: bytes 80..1999 -> 0..1919
-        bit     2, (ix + JC_FLAGS)
-        jr      nz, jsc_sh_emm
-        ld      e, (ix + JC_SHDW)
-        ld      d, (ix + JC_SHDW + 1)
-        push    de
-        pop     hl
-        ld      bc, 80
-        add     hl, bc
-        ld      bc, 1920
-        ldir
-        ld      hl, 1920
-        add     hl, de
-        ld      b, 80
-jsc_sh_z:
-        ld      (hl), 0
-        inc     hl
-        djnz    jsc_sh_z
-        jr      jsc_redraw
-jsc_sh_emm:
-        ; byte loop through sh_read/sh_write by cell:
-        ; rows 1..24 -> 0..23
+        ; cell loop through sh_read/sh_write (both
+        ; shadow tiers, either width): rows 1..24
+        ; -> 0..23, bottom row zeroed
         xor     a
         ld      (ix + 85), a            ; dst row
 jsc_er:
@@ -1840,7 +1840,7 @@ p047:        call    sh_read
 p048:        call    sh_write
         inc     (ix + 86)
         ld      a, (ix + 86)
-        cp      40
+        cp      (ix + JC_WID)
         jr      nz, jsc_ex
         inc     (ix + 85)
         ld      a, (ix + 85)
@@ -1858,7 +1858,7 @@ jsc_ez:
 p049:        call    sh_write
         inc     (ix + 86)
         ld      a, (ix + 86)
-        cp      40
+        cp      (ix + JC_WID)
         jr      nz, jsc_ez
 jsc_redraw:
 p050:        jp      jc_redraw_all
@@ -1927,7 +1927,7 @@ p059:        call    glyph_clear
 jrr_next:
         inc     (ix + 86)
         ld      a, (ix + 86)
-        cp      40
+        cp      (ix + JC_WID)
         jr      nz, jrr_x
         ret
 
@@ -1961,13 +1961,12 @@ jc_s2:
 p061:        call    jc_ki_call
         pop     ix
         ld      (ix + JC_CH), a
-        ; 80-column degrade: no SKK markers / trigger
-        ; recording; the key passes as-is
+        ; record the current width (either setting
+        ; runs the full marker / trigger logic)
         rst     008h
         db      061h                    ; DISP_INFO: b = cols
         ld      a, b
-        cp      40
-p204:        jp      nz, jki_ret
+        ld      (ix + JC_WID), a
         ; IME present and kana mode on?
         ld      l, (ix + 41)
         ld      h, (ix + 42)
@@ -2092,13 +2091,12 @@ jc_s3:
         xor     a
         ld      (ix + JC_GLLEN), a
         ld      (ix + JC_CONV), a
-        ; 80-column degrade: plain append/backspace
-        ; input (jgl80), no conversion / candidate line
+        ; record the current width; conversion and
+        ; the candidate line run at either setting
         rst     008h
         db      061h                    ; DISP_INFO: b = cols
         ld      a, b
-        cp      40
-p205:        jp      nz, jgl80
+        ld      (ix + JC_WID), a
         xor     a
         ld      (ix + 40), a
         ld      (ix + 47), a
@@ -3109,7 +3107,7 @@ p146:        call    txt_write
 p147:        call    glyph_clear
         inc     (ix + 86)
         ld      a, (ix + 86)
-        cp      40
+        cp      (ix + JC_WID)
         jr      nz, ccr_lp
         ret
 
@@ -3120,9 +3118,11 @@ p155:        jp      cand_put_ascii2
 
 ; cand_put_pair: JC_LEAD/JC_TRAIL, advance two.
 cand_put_pair:
-        ld      a, (ix + JC_X)
-        cp      39
-        ret     nc
+        ld      a, (ix + JC_WID)
+        dec     a
+        cp      (ix + JC_X)
+        ret     c
+        ret     z
 p148:        call    pair_draw
         inc     (ix + JC_X)
         inc     (ix + JC_X)
@@ -3213,7 +3213,7 @@ p152:        call    cand_put_ascii2
 ; cand_put_ascii2: JC_CH at JC_X/JC_Y, advance one.
 cand_put_ascii2:
         ld      a, (ix + JC_X)
-        cp      40
+        cp      (ix + JC_WID)
         ret     nc
         ld      a, (ix + JC_CH)
 p153:        call    txt_write
@@ -3239,73 +3239,92 @@ hdr_buf:        ds      64
 cand_buf:       ds      272
 okuri_buf:      ds      32
 
-; jgl80: GETLIN in 80-column degrade. Append /
-; backspace only; echo goes through the IOCS CONOUT
-; entry so the chain above (IME kana, width-aware)
-; and the JCON bypass below handle the display.
-; Kana bytes are stored as received (no fullwidth
-; conversion, no SKK). Same return contract as
-; jc_getlin: A = length, HL = buffer, BC/DE kept.
-jgl80:
+; jc_resync: the width changed since the last
+; CONOUT. DISP_MODE cleared the text plane and
+; homed the cursor; zero the shadow (4000 bytes,
+; either tier) and clear the glyph plane over
+; 25 x width cells so no stale glyph shows.
+; Preserves the stack; destroys AF / BC / DE / HL.
+jc_resync:
         xor     a
-        ld      (ix + 40), a            ; marker flag off
-        ld      (ix + 102), a           ; trigger replay off
-jgl80_loop:
-p203:        call    jc_gl_keyin
-        cp      00dh
-        jr      z, jgl80_done
-        cp      008h
-        jr      z, jgl80_bs
-        cp      007fh
-        jr      z, jgl80_bs
-        cp      020h
-        jr      c, jgl80_loop
-        ld      (ix + JC_CH), a
-        ld      a, (ix + JC_GLLEN)
-        cp      (ix + JC_GLMAX)
-        jr      nc, jgl80_loop
+        ld      (ix + JC_PEND), a
+        bit     2, (ix + JC_FLAGS)
+        jr      nz, jrs_emm
+        ld      e, (ix + JC_SHDW)
+        ld      d, (ix + JC_SHDW + 1)
+        ex      de, hl
+        ld      bc, 4000
+jrs_zmm:
+        ld      (hl), 0
+        inc     hl
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, jrs_zmm
+        jr      jrs_plane
+jrs_emm:
+        xor     a
+        ld      (ix + JC_W3), a
+        ld      (ix + JC_W3 + 1), a
+p208:        call    sh_emm_addr
+        ld      bc, 00d03h
+        ld      de, 4000
+jrs_zem:
+        xor     a
+        out     (c), a
+        dec     de
+        ld      a, d
+        or      e
+        jr      nz, jrs_zem
+jrs_plane:
+        ld      hl, 0
+        ld      (ix + 91), l
+        ld      (ix + 92), h
+jrs_row:
+        ld      a, 8
+        ld      (ix + 93), a
+jrs_j:
+        ld      a, (ix + 93)
+        add     a, a
+        add     a, a
+        add     a, a
+        or      (ix + 92)
+        ld      b, a
+        ld      a, (ix + 91)
+        ld      c, a
+        ld      a, (ix + JC_WID)
+        ld      e, a
+        xor     a
+jrs_x:
+        out     (c), a
+        inc     bc
+        dec     e
+        jr      nz, jrs_x
+        inc     (ix + 93)
+        ld      a, (ix + 93)
+        cp      32
+        jr      nz, jrs_j
+        ld      l, (ix + 91)
+        ld      h, (ix + 92)
+        ld      a, (ix + JC_WID)
         ld      e, a
         ld      d, 0
-        ld      l, (ix + JC_GLBUF)
-        ld      h, (ix + JC_GLBUF + 1)
         add     hl, de
-        ld      a, (ix + JC_CH)
-        ld      (hl), a
-        inc     (ix + JC_GLLEN)
-        call    0e406h                  ; IOCS CONOUT (echo)
-        jr      jgl80_loop
-jgl80_bs:
-        ld      a, (ix + JC_GLLEN)
-        or      a
-        jr      z, jgl80_loop
-        dec     a
-        ld      (ix + JC_GLLEN), a
-        ld      a, 008h
-        call    0e406h
-        ld      a, ' '
-        call    0e406h
-        ld      a, 008h
-        call    0e406h
-        jr      jgl80_loop
-jgl80_done:
-        ld      a, (ix + JC_GLLEN)
-        ld      e, a
-        ld      d, 0
-        ld      l, (ix + JC_GLBUF)
-        ld      h, (ix + JC_GLBUF + 1)
-        add     hl, de
-        xor     a
-        ld      (hl), a                 ; NUL terminate
-        ld      a, 00dh
-        call    0e406h
-        ld      a, 00ah
-        call    0e406h
-        ld      a, (ix + JC_GLLEN)
-        ld      l, (ix + JC_GLBUF)
-        ld      h, (ix + JC_GLBUF + 1)
-        pop     ix
-        pop     de
-        pop     bc
+        ld      (ix + 91), l
+        ld      (ix + 92), h
+        ld      a, h
+        cp      7
+        jr      nz, jrs_more
+        ld      a, l
+        cp      0d0h
+        ret     z
+jrs_more:
+        ld      a, h
+        cp      3
+        jr      nz, jrs_row
+        ld      a, l
+        cp      0e8h
+        jr      nz, jrs_row
         ret
 
 inst_body_end:

@@ -12,8 +12,9 @@
 ;   +7 pair output: an SJIS pair advances the cursor
 ;      two cells and the shadow holds lead/trail +
 ;      continuation marker
-;   +8 right edge: a pair at column 39 blanks that
-;      cell and wraps to the next line
+;   +8 right edge: a pair at the last column
+;      (39 or 79, current width) blanks that cell
+;      and wraps to the next line
 ;   +9 backspace: BS over a pair moves two cells
 ;   +10 ASCII: two ASCII chars advance one cell
 ;      each and land in the shadow
@@ -45,6 +46,10 @@ STATUS          equ     0e680h
         include "src/nmlib.inc"
 
 start:
+        rst     008h
+        db      061h                    ; DISP_INFO: b = cols
+        ld      a, b
+        ld      (t_wid), a
         ld      hl, STATUS
         ld      de, STATUS + 1
         ld      bc, 15
@@ -181,6 +186,11 @@ sh_cell:
         add     hl, hl
         add     hl, hl
         add     hl, de
+        ld      a, (t_wid)
+        cp      80
+        jr      nz, shc_x
+        add     hl, hl
+shc_x:
         ld      a, (t_x)
         ld      e, a
         ld      d, 0
@@ -294,7 +304,9 @@ t_pair:
         ret
 
 t_edge:
-        ld      h, 39
+        ld      a, (t_wid)
+        dec     a
+        ld      h, a
         ld      l, 6
         call    C_LOCATE
         ld      a, 082h
@@ -432,4 +444,5 @@ t_off:          dw      0
 t_ebase:        ds      3
 t_b0:           db      0
 t_len:          db      0
+t_wid:          db      40
 t_buf:          ds      64

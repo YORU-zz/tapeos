@@ -93,7 +93,11 @@
 ; entries that need it. The glyph draw itself takes a
 ; cell offset from the caller, and the GVRAM port scheme
 ; (j << 11) + cell is cell-addressed, so a pair is two
-; cells at either width.)
+; cells at either width. Verified pixel-wise at
+; WIDTH 80 in the emulator, 2026-12-17: kanji pitch
+; 16 surface pixels = two 8-pixel cells, the doubled
+; 16-dot glyph inside, no neighbour overlap; the
+; 80-column plane is 640 dots, not 320.)
 ; SJIS pair is TWO display cells, the same width as
 ; the legacy fallback's two halfwidth glyphs. Both
 ; text cells are blanked and the Misaki 8x8 glyph,

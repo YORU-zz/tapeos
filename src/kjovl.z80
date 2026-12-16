@@ -90,7 +90,8 @@
 ; width (ov_width). The glyph draw takes a cell offset
 ; from the caller and the GVRAM port scheme
 ; (j << 11) + cell is cell-addressed, so a pair is two
-; cells at either width.
+; cells at either width (pixel-verified at WIDTH 80
+; with MDV, 2026-12-17; see mdvovl.z80).
 ;
 ; Pair rule (shared with the editor body's pair-unit
 ; editing): a lead byte (081h..09fh, 0e0h..0fch)
