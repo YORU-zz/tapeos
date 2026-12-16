@@ -39,8 +39,8 @@
 
 | コマンド | 必要ファイル | 無い場合の縮小動作 |
 |---|---|---|
-| TSCM | TSCM（0x4000）。任意：AUTO.SCM（起動時自動評価）、.CFIO（0x9000、外来形式アクセス用）、.EPOOL | .CFIO／.EPOOL が欠けると外来形式操作はエラー（`file-exists?` は `#f`）。FS1／旧形式の通常動作は不変。EMM が無いと大きいスクリプト読み込み・外部実行が失敗する |
-| TSCMSH | TSCMSH（0x4000）＋**.SHBODY（0、必須）**。任意：AUTO.SCM / AUTO.SH | .SHBODY が無いと `NO .SHBODY` で終了する |
+| TSCM | TSCM（0x4000）＋**.TSCMOVL（0、必須）**。任意：AUTO.SCM（起動時自動評価）、.CFIO（0x9000、外来形式アクセス用）、.EPOOL | .TSCMOVL が無いとオーバーレイ原始手続き（数値塔・ファイル・ストリーム等）が失敗する。.CFIO／.EPOOL が欠けると外来形式操作はエラー（`file-exists?` は `#f`）。EMM が無いと大きいスクリプト読み込み・外部実行が失敗する（オーバーレイ自体はGRAM／ディスク再読込みへ縮退） |
+| TSCMSH | TSCMSH（0x4000）＋**.SHBODY（0、必須）**＋**.TSCMOVL（0、必須）**。任意：AUTO.SCM / AUTO.SH | .SHBODY が無いと `NO .SHBODY` で終了する。.TSCMOVL が無いとシェル本体の原始手続きが失敗する |
 | SCALC | SCALC.SCM（0）＋TSCM（0x4000）。`r tscm` / `g 4000 SCALC.SCM` | TSCM が無ければ実行できない。保存機能自体がない |
 | FILER | FILER.SCM（0）＋TSCM（0x4000）。`r tscm` / `g 4000 FILER.SCM` | TSCM が無ければ実行できない |
 | OBASE | OBASE.SCM（0）＋TSCM（0x4000）。`r tscm` / `g 4000 OBASE.SCM`。テーブルファイル `NAME.OB` は利用者が作る | TSCM が無ければ実行できない。テーブルは384バイト上限の小テーブル専用 |
@@ -147,7 +147,7 @@
 
 FS1 ディスクのデータ領域は 1232 ブロック（約315KB）です。
 大きいのは .MISAKI8（247ブロック）、.KJDICT（169）、
-TSCM／TSCMSH（各80）、YAHBI（78）、SCI（53）、SCC（52）、
+TSCM／TSCMSH（各72）＋.TSCMOVL（51）、YAHBI（78）、SCI（53）、SCC（52）、
 CALC（48）、FCOPY（46）あたりです。全部入りの実例（2枚組の配分と入れ替え手順）は
 [Tiny UNI DISK](uni-disk.md) にあります。
 

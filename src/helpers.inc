@@ -29,12 +29,9 @@ hv_letter:
         call    upcase
         cp      'A'
         ret     c
-        cp      'F' + 1
-        jr      c, hv_ok
-        scf
-        ret
-hv_ok:
         sub     'A' - 10
+        cp      16
+        ccf
         ret
 
 ; parse_hex: hl = text -> de = value, a = digit count,

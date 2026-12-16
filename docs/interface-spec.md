@@ -1171,7 +1171,7 @@ EMM へ戻る際は核が面を非表示化する。
   `bigint?` `integer?` `exact?` `inexact?` `->byte`
   `->word` `->long` `->single` `->bigint`
   `char->integer` `integer->char` `/`）。組込みアリーナは
-  cons 160／atom 160／string 160、TSCM cons容量は1,000（stdio結線で像が増えた分、GCビットマップの余白を詰めて確保）。
+  cons 160／atom 160／string 160、TSCM cons容量は3,067（下記オーバーレイ退避で確保）。
   Single／BCD／Doubleは型予約のみでリテラル・演算は
   E_BIG。設計書§13との偏差（正直な明記）：Singleのコア常駐は未実施、FP5格納は未実施です。BCD／Doubleは型予約のみで後続、組込み版のBigIntも後続です。存在しない演算を前提にしないでください。
 
@@ -2609,11 +2609,19 @@ FD0:/NAME、RD0:/NAME のルートへフォールバックする。
 PATHRUN `-x` は TSHELL 常駐席の保存／復元を前提とし、
 TSCM `(exec-program)` 経由でも無害である（TSCM の
 退避範囲は 0x4000–0xDFFF で EPOOL 席も復元する）。
-TSCM のアリーナは cons 0x92A0–0xB8BF（2432 セル）、
-GC ビットマップ 0xB8C0–0xBADF、atom 0xBAE0–0xC8DF
-（448 オブジェクト）、文字列 0xC8E0–0xCE7F（1440
-バイト）へ再配分した（loadbuf／cfio_name／abi_table は
-ワークページのスクラッチ 0xE700／0xE640／0xE680）。
+TSCM のアリーナは cons 0x8780–0xB76B（3,067 セル）、
+GC ビットマップ 0xB76C–0xB9AF、atom 0xB9B0–0xCADF
+（550 オブジェクト）、文字列 0xCAE0–0xCE7F（928
+バイト）である（2026-12-16 アリーナ拡大）。冷たい
+コードは `.TSCMOVL` のセグメント裏付けオーバーレイ
+12本（数値塔・外来形式・SEGADR／ABI・外部実行・
+初期化・ストリーム・ファイル・雑多・スケジューラ）
+へ退避し、席0xEFA0（DBGOVL／FSMVENと相互退避）へ
+署名検査付きで差し替える。裏付け段階はEMMプール
+区画→GRAM（GRAMSV所有者トークン`S`）→`.TSCMOVL`
+ディスク再読込みで、TSCM／TSCMSHは同一レイアウト・
+同一モジュール集合を共有する。`.TSCMOVL` は両者の
+必須付随ファイルである。
 
 **LIBPATH のブートストラップ例外**：FSMOD モジュール
 （.FS2MOD／.FS2UTL）自体は ver.1 サブディレクトリから読む

@@ -836,7 +836,11 @@ fw_alloc_core:
 fw_opset:
         ld      (fw_op), a
         ENDIF
-        call    fs_begin
+        push    af                      ; fw_op aliases the
+        call    fs_begin                ; fr_load scratch:
+        pop     bc                      ; a module load in
+        ld      a, b                    ; the probe clobbers
+        ld      (fw_op), a              ; it (carry kept)
         jr      nc, fw_have0
         ; MINFO failed: blank medium (no magic) -> format;
         ; a medium with the magic but a broken descriptor

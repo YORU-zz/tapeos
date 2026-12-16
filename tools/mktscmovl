@@ -1,0 +1,323 @@
+#!/usr/bin/env python3
+"""Build the TSCM overlay modules (.TSCMOVL).
+
+Cold code (numeric tower, exec-program, foreign-format
+layer, SEGADR/ABI, scheduler) is evicted from the resident
+image into segment-backed overlay modules loaded one at a
+time into the 0xEFA0 seat (the DBGOVL/FSMVEN seat, 4192
+bytes).  This frees main memory for the cons arena, which
+is what lets TSCMSH load .SHBODY again after SCMCORE v2.
+
+Modules (id = index+1):
+  1 nt-a    numtower helpers
+  2 nt-b    numtower mk/format/print/pred/convert/equal
+  3 nt-c    numtower arith/parse/tostr
+  4 foreign CFIO swap layer
+  5 seg     SEGADR + primitive ABI
+  6 exec-a  exec-program preparation
+  7 exec-b  exec io / trampoline / env / chdir
+  8 init    backing-stage setup (EMM/GRAM/disk)
+  9 stream  stream primitives
+ 10 file    file primitives
+ 11 misc    arena-info / command-line / exit / sh-*
+ 12 sched   cooperative scheduler primitives
+
+Each module image starts with db "TO", id, then a JP table
+(one entry per exported label, in manifest order).  The
+resident stubs (build/tscm-ovl-stubs.inc) carry the entry
+labels themselves; a stub loads the module id and entry
+offset and jumps to ovl_call in the packaging, which
+ensures the module is in the seat (signature-checked,
+reloaded from the backing segment when evicted), calls
+it, and restores the caller's module afterwards.  Cross-
+module references therefore resolve to the resident stub
+addresses, exactly like resident references.
+
+Usage:
+  mktscmovl stubs     emit build/tscm-ovl-stubs.inc,
+                      build/nt-a.inc, nt-b.inc, nt-c.inc,
+                      build/nt-bss.inc
+  mktscmovl modules   read build/tscm.lst (resident
+                      symbols), emit build/ovl-*.z80
+  mktscmovl pack      pack build/ovl-*.bin into
+                      build/tscmovl.bin (.TSCMOVL file:
+                      header sector + module images)
+"""
+import re
+import sys
+import os
+
+SEAT = 0xEFA0
+SEAT_SIZE = 0x10000 - SEAT
+
+# (name, source include, exported entry labels)
+MODULES = [
+    ("nt-a", "build/nt-a.inc", None),   # entries: computed
+    ("nt-b", "build/nt-b.inc", None),
+    ("nt-c", "build/nt-c.inc", None),
+    ("foreign", "src/tscm-ovl-foreign.inc",
+     ["foreign_kind", "name_to_cfio", "foreign_read",
+      "foreign_exists", "foreign_write", "foreign_loadbuf"]),
+    ("seg", "src/tscm-ovl-seg.inc",
+     ["pv_seg", "p_segadr", "p_segadrp", "p_pairedaddr",
+      "p_segpeek", "p_segpoke", "p_segplus", "abi_dispatch",
+      "p_primitive", "mk_seg", "need_seg"]),
+    ("exec-a", "src/tscm-ovl-exec-a.inc",
+     ["p_execprogram", "exec_base_calc", "eb_noio"]),
+    ("exec-b", "src/tscm-ovl-exec-b.inc",
+     ["io_stage_file", "io_plant", "io_write_outfile",
+      "fs2_resolve", "p_envget", "p_envset", "p_chdir", "p_str2sym",
+      "exec_argbuf", "copy63", "plant_tramp"]),
+    ("init", "src/tscm-ovl-init.inc",
+     ["ovl_stage_all", "ovl_gram_rel"]),
+    ("stream", "src/tscm-ovl-stream.inc",
+     ["p_streamopen", "p_streamreadline",
+      "p_streamwriteline", "p_streamclose",
+      "st_close_writer", "st_nowriter"]),
+    ("file", "src/tscm-ovl-file.inc",
+     ["p_load", "p_fileexists", "p_fileread",
+      "p_filewrite", "p_deletefile", "p_dirlist",
+      "fsm_pb0"]),
+    ("misc", "src/tscm-ovl-misc.inc",
+     ["p_arenainfo", "p_cmdline", "p_exit",
+      "p_shsplit", "p_shjoin", "p_shfind",
+      "p_exitcode", "p_guard", "p_lasterror"]),
+    ("sched", "src/tscm-ovl-sched.inc",
+     ["p_schedinit", "p_spawn", "p_yield", "p_semnew",
+      "p_semwait", "p_semsignal", "p_runtasks",
+      "p_taskstats", "sched_loop"]),
+]
+
+NT_ENTRIES = ["num_parse", "num_print", "num_arith",
+              "num_pred", "num_convert", "num_equal",
+              "num_tostr", "num_isbox"]
+
+
+def strip_no_single(lines):
+    """NUM_NO_SINGLE is defined for TSCM: keep the IF
+    branch, drop ELSE branches (FP5/Single bodies), so
+    entry computation sees only live labels."""
+    out = []
+    i = 0
+    while i < len(lines):
+        if re.match(r"\s*IF\s+DEFINED NUM_NO_SINGLE\s*$",
+                    lines[i]):
+            depth = 1
+            j = i + 1
+            else_at = None
+            while j < len(lines):
+                if re.match(r"\s*IF\b", lines[j]):
+                    depth += 1
+                elif re.match(r"\s*ENDIF\b", lines[j]):
+                    depth -= 1
+                    if depth == 0:
+                        break
+                elif depth == 1 and re.match(
+                        r"\s*ELSE\b", lines[j]):
+                    else_at = j
+                j += 1
+            if else_at is not None:
+                out.extend(lines[i + 1:else_at])
+            else:
+                out.extend(lines[i + 1:j])
+            i = j + 1
+        else:
+            out.append(lines[i])
+            i += 1
+    return "".join(out)
+
+
+def split_numtower():
+    """Split the full numtower build into three module
+    sources plus the resident BSS block.  The full build
+    is the ELSE branch of NUM_INT32_ONLY (line 1295 in
+    src/numtower.inc); part boundaries are nt_mk_forced
+    and num_arith; the work areas at the tail become
+    resident BSS (they must survive module switches)."""
+    lines = open("src/numtower.inc").read().splitlines(True)
+    # find full-build start: ELSE after NUM_INT32_ONLY
+    start = None
+    for i, l in enumerate(lines):
+        if l.startswith("        ELSE") and i > 1000:
+            start = i + 1
+            break
+    assert start is not None
+    def find(label):
+        for i in range(start, len(lines)):
+            if lines[i].startswith(label + ":"):
+                return i
+        raise AssertionError(label)
+    b = find("nt_mk_forced")
+    # back up over its comment block
+    while b > start and lines[b - 1].startswith(";"):
+        b -= 1
+    c = find("num_arith")
+    while c > start and lines[c - 1].startswith(";"):
+        c -= 1
+    # BSS: "; ---- work areas ----" to the final ENDIFs
+    w = None
+    for i in range(start, len(lines)):
+        if lines[i].startswith("; ---- work areas ----"):
+            w = i
+    assert w is not None
+    # resident BSS excludes the trailing ENDIF lines
+    bss = lines[w:]
+    while bss and bss[-1].strip() == "":
+        bss.pop()
+    # drop only the outermost ENDIF (full-build branch)
+    if bss and bss[-1].strip() == "ENDIF":
+        bss.pop()
+    bss.append("\n")
+    parts = {
+        "build/nt-a.inc": lines[start:b],
+        "build/nt-b.inc": lines[b:c],
+        "build/nt-c.inc": lines[c:w],
+        "build/nt-bss.inc": bss,
+    }
+    for path, chunk in parts.items():
+        chunk = strip_no_single(chunk)
+        parts[path] = chunk
+        with open(path, "w") as f:
+            f.write("; GENERATED by tools/mktscmovl from "
+                    "src/numtower.inc -- do not edit.\n")
+            if path == "build/nt-bss.inc":
+                f.write("NT_MAX equ 32\nNT_BUFSZ equ 36\n")
+            f.write(chunk)
+    return parts
+
+
+def defined_labels(path):
+    text = open(path).read()
+    labs = set(re.findall(r"^([A-Za-z_][\w]*):", text, re.M))
+    labs |= set(re.findall(r"^([A-Za-z_][\w]*)\s+equ\b",
+                           text, re.M))
+    return labs
+
+
+def nt_entries():
+    """Entry labels per numtower part: the num_* surface
+    plus every label referenced from another part."""
+    parts = ["build/nt-a.inc", "build/nt-b.inc",
+             "build/nt-c.inc"]
+    texts = [open(p).read() for p in parts]
+    defs = [defined_labels(p) for p in parts]
+    out = []
+    for i in range(3):
+        others = "".join(texts[j] for j in range(3) if j != i)
+        equ = set(re.findall(
+            r"^([A-Za-z_][\w]*)\s+equ\b", texts[i], re.M))
+        entries = [l for l in sorted(defs[i] - equ)
+                   if re.search(r"\b" + re.escape(l) + r"\b",
+                                others)]
+        for l in NT_ENTRIES:
+            if l in defs[i] and l not in entries:
+                entries.append(l)
+        out.append(entries)
+    return out
+
+
+def manifest():
+    split_numtower()
+    nte = nt_entries()
+    mods = []
+    for i, (name, src, entries) in enumerate(MODULES):
+        if entries is None:
+            entries = nte[i]
+        mods.append((name, src, entries))
+    return mods
+
+
+def cmd_stubs():
+    mods = manifest()
+    with open("build/tscm-ovl-stubs.inc", "w") as f:
+        f.write("; GENERATED by tools/mktscmovl -- "
+                "resident overlay entry stubs.\n")
+        f.write("; Each stub: a = module id, hl = entry "
+                "offset in the seat image.\n")
+        for i, (name, src, entries) in enumerate(mods):
+            for j, lab in enumerate(entries):
+                assert j < 32, (name, lab)
+                f.write("%s:\n" % lab)
+                f.write("        call    ovl_call\n")
+                f.write("        db      %d, %d\n" % (i + 1, j))
+    print("mktscmovl: %d modules, %d stubs" %
+          (len(mods), sum(len(m[2]) for m in mods)))
+
+
+def resident_symbols():
+    syms = {}
+    for line in open("build/tscm.lst"):
+        m = re.match(r"(\S+)\s+EQU 0([0-9A-F]+)H", line)
+        if m:
+            syms[m.group(1)] = int(m.group(2), 16)
+    return syms
+
+
+def cmd_modules():
+    mods = manifest()
+    syms = resident_symbols()
+    assert syms, "no symbols in build/tscm.lst"
+    for i, (name, src, entries) in enumerate(mods):
+        own = defined_labels(src)
+        with open("build/ovl-%s.z80" % name, "w") as f:
+            f.write("; GENERATED by tools/mktscmovl\n")
+            f.write("        org     0%04xh\n" % SEAT)
+            # external equates: resident symbols not
+            # defined in this module
+            for lab in sorted(syms):
+                if lab in own:
+                    continue
+                if not re.match(r"^[A-Za-z_][\w]*$", lab):
+                    continue
+                f.write("%s equ 0%04xh\n" % (lab, syms[lab]))
+            f.write('        db      "TO", %d\n' % (i + 1))
+            for lab in entries:
+                f.write("        jp      %s\n" % lab)
+            f.write('        include "%s"\n' % src)
+    print("mktscmovl: module sources emitted")
+
+
+def cmd_pack():
+    mods = manifest()
+    images = []
+    for name, src, entries in mods:
+        data = open("build/ovl-%s.bin" % name, "rb").read()
+        assert len(data) <= SEAT_SIZE, \
+            "%s module %d bytes exceeds seat %d" % (
+                name, len(data), SEAT_SIZE)
+        assert data[0:2] == b"TO", name
+        images.append(data)
+        print("ovl-%s.bin: %d bytes (seat %d) PASS" %
+              (name, len(data), SEAT_SIZE))
+    # header sector: "TOVL", count, then per module
+    # offset/size words (offset from file start)
+    header = bytearray(256)
+    header[0:4] = b"TOVL"
+    header[4] = len(images)
+    off = 256
+    body = bytearray()
+    for i, data in enumerate(images):
+        header[8 + 4 * i:10 + 4 * i] = off.to_bytes(2, "little")
+        header[10 + 4 * i:12 + 4 * i] = \
+            len(data).to_bytes(2, "little")
+        body += data
+        pad = (-len(data)) % 256
+        body += bytes(pad)
+        off += len(data) + pad
+    with open("build/tscmovl.bin", "wb") as f:
+        f.write(header)
+        f.write(body)
+    print("tscmovl.bin: %d bytes (.TSCMOVL)" %
+          (256 + len(body)))
+
+
+if __name__ == "__main__":
+    cmd = sys.argv[1]
+    if cmd == "stubs":
+        cmd_stubs()
+    elif cmd == "modules":
+        cmd_modules()
+    elif cmd == "pack":
+        cmd_pack()
+    else:
+        sys.exit("usage: mktscmovl stubs|modules|pack")

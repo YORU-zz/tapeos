@@ -934,7 +934,16 @@ PYEOF
 # source through the generated full variant (tools/mktscm);
 # packaging in src/tscm.z80 (load 0x4000).
 tools/mktscm src/tscore.inc build/tscm-gen.inc
+tools/mktscmovl stubs
 "$PASMO" -I src -I build src/tscm.z80 build/tscm.bin build/tscm.lst
+# Overlay modules (.TSCMOVL): cold code evicted to
+# segment-backed modules in the 0xEFA0 seat; assembled
+# against the resident symbol table, then packed.
+tools/mktscmovl modules
+for m in nt-a nt-b nt-c foreign seg exec-a exec-b init stream file misc sched; do
+    "$PASMO" -I src -I build build/ovl-$m.z80 build/ovl-$m.bin build/ovl-$m.lst
+done
+tools/mktscmovl pack
 # TSCMSH: the extended shell (roadmap 88).  Same source
 # with SHVARIANT=1; .SHBODY (src/shbody.scm) is the
 # mandatory auto-load shell body.
@@ -943,8 +952,8 @@ python3 - <<'PYEOF'
 import os
 for name in ("tscm", "tscmsh"):
     n = os.path.getsize("build/%s.bin" % name)
-    assert 0x4000 + n <= 0xab00, "%s overlaps cons arena: %d" % (name, n)
-    print("%s.bin: %d bytes (load 0x4000, cons arena 0xab00) PASS" % (name, n))
+    assert 0x4000 + n <= 0x8780, "%s overlaps cons arena: %d" % (name, n)
+    print("%s.bin: %d bytes (load 0x4000, cons arena 0x8780) PASS" % (name, n))
 PYEOF
 # YAHBI: the Hu-BASIC compatible interpreter (roadmap 57).
 # One source, two forms: the TOSD program (STANDALONE=0) and
@@ -990,6 +999,7 @@ tools/putfiles build/shell.d88 --fs1 \
     build/cfio.bin .CFIO 0x9000 \
     build/tscm.bin TSCM 0x4000 \
     build/tscmsh.bin TSCMSH 0x4000 \
+    build/tscmovl.bin .TSCMOVL 0 \
     src/shbody.scm .SHBODY 0 \
     build/awk.bin AWK 0x4000 \
     src/SUM.AWK SUM.AWK 0 \
@@ -1393,6 +1403,7 @@ tools/putfiles build/uni.d88 --fs1 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
     build/dbgovl.bin .DBGOVL 0xefa0 \
     build/tscmsh.bin TSCMSH 0x4000 \
+    build/tscmovl.bin .TSCMOVL 0 \
     src/shbody.scm .SHBODY 0 \
     build/tscm.bin TSCM 0x4000 \
     build/sced.bin SCED 0x4000 \
@@ -1442,6 +1453,7 @@ tools/putfiles build/uni2.d88 --fs1 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
     build/dbgovl.bin .DBGOVL 0xefa0 \
     build/tscm.bin TSCM 0x4000 \
+    build/tscmovl.bin .TSCMOVL 0 \
     build/scmcore.bin .SCMCORE 0x9000 \
     build/cfio.bin .CFIO 0x9000 \
     build/scc.bin SCC 0x4000 \
@@ -1478,8 +1490,7 @@ tools/putfiles build/uni2.d88 --fs1 \
     build/rdbg.tosr RDBG 0x4000 \
     build/cpmwrap.bin CPMWRAP 0x4000 \
     build/cpmgst.bin CPMGST 0x0100 \
-    src/cpmld.scm CPMLD.SCM 0 \
-    build/prt.bin PRT 0x4000
+    src/cpmld.scm CPMLD.SCM 0
 # Disk 3 (uni3.d88, 2026-12-15 user decision: three
 # disks are fine): the PATH/LIBPATH consumer growth
 # (front fallback, TSCM primitives) overflowed disk 1
@@ -1564,6 +1575,7 @@ tools/putfiles build/uni3.d88 --fs1 \
     build/width.bin WIDTH 0x4000 \
     build/rgcs.bin RGCS 0x4000 \
     build/tscmsh.bin TSCMSH 0x4000 \
+    build/tscmovl.bin .TSCMOVL 0 \
     build/disasm.bin DISASM 0x4000 \
     build/gramon.bin GRAMON 0x4000 \
     build/gramoff.bin GRAMOFF 0x4000 \
@@ -1575,6 +1587,7 @@ tools/putfiles build/uni3.d88 --fs1 \
     src/sosld.scm SOSLD.SCM 0 \
     build/scmcore.bin .SCMCORE 0x9000 \
     build/scmcore2.bin .SCMCORE2 0xc800 \
+    build/prt.bin PRT 0x4000 \
     src/shbody.scm .SHBODY 0
 # FS1 (roadmap 68): the tape image carries a shell body
 # assembled at 0x1C00 (the two-stage boot's base), so a

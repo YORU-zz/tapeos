@@ -79,8 +79,7 @@ su_loop:
         ld      d, h
         jr      nc, su_clr
         inc     d                       ; de = width * 25
-su_clr:
-        jp      clr_range
+su_clr:                         ; fall into clr_range
 
 ; clr_range: blank cells [hl, de) with SPACE_CODE / attr 7.
 ; Shared by scroll_up and CLRSCR (console.inc).
