@@ -20,7 +20,8 @@
 ; undisplayable), so SCED writes text VRAM cells directly
 ; through the same port scheme the OS uses internally
 ; (char plane page 030h, attribute plane page 020h, cell
-; offset = y*40 + x; see vram_x1.inc). In the fiction the
+; offset = y*(current width) + x; see vram_x1.inc).
+; In the fiction the
 ; katakana expansion likewise lived on the display-output
 ; side, not in the editor proper.
 ;
@@ -141,8 +142,11 @@ WLINE           equ     07c00h          ; current line copy
 RLINE           equ     07c60h          ; render/scratch line
 YANK            equ     07cc0h          ; yank register
 ULINE           equ     07d20h          ; undo line text
-CMDBUF          equ     07d80h          ; command line
-STATBUF         equ     07dc0h          ; status line build
+CMDBUF          equ     07d80h          ; command line (48)
+STATBUF         equ     07db0h          ; status line build
+                                        ; (80: a full 80-col
+                                        ; status row; CMDBUF
+                                        ; shrank from 64)
 NAMEBUF         equ     07e00h          ; parsed file name
 STAGE           equ     08000h          ; file staging
 SIGBLK          equ     0e680h          ; verification block
@@ -4570,7 +4574,6 @@ ostate: ds      SSIZE
 
 save_sp: ds     2
 probe_sv: ds    1
-emm_cnt: ds     1
         if      KJ_ED_F
         else
 emm_ram: ds     1                       ; 1 = RAM text fallback
@@ -4629,15 +4632,18 @@ ls_osum: ds     2
 ls_nsum: ds     2
 dla_i:  ds      2
 dla_sum: ds     2
-ds_off: ds      2
-ds_src: ds      2
-rd_idx: ds      2
-rd_off: ds      2
-rd_len: ds      1
-rd_row: ds      1
-rd_x:   ds      1
-rd_pos: ds      1
-rd_ch:  ds      1
+ds_off          equ     07e19h          ; status draw cell
+; redraw state in the free gap after NAMEBUF
+; (07e10h..07e17h, before TMPBUF), not in the image:
+; every cell is written before it is read in redraw,
+; and the KSCED image is within bytes of the cap.
+rd_idx          equ     07e10h
+rd_off          equ     07e12h
+rd_len          equ     07e14h
+rd_row          equ     07e15h
+rd_x            equ     07e16h
+rd_pos          equ     07e17h
+rd_ch           equ     07e18h
 du_rlen: ds     1
 jla_i:  ds      2
 jla_alen: ds    1

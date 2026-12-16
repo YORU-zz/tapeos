@@ -88,10 +88,11 @@ emm_seek:
         ret
 
 ; emm_read: de = text offset, hl = RAM dest, b = count (>0)
-; Destroys af, bc, hl. Preserves de. The byte count is
-; kept in memory: with bc = the EMM data port, b is the
-; port's high byte and must not double as a counter
-; (the trap fd_x1.inc documents for the IOCS itself).
+; Destroys af, bc, hl. Preserves de. The byte count rides
+; in e during the loop (bc is the EMM data port, so b
+; must not double as a counter - the trap fd_x1.inc
+; documents for the IOCS itself); de is stacked around
+; it, which also keeps the offset for emm_seek.
 emm_read:
         if      KJ_ED_F
         else
@@ -99,18 +100,19 @@ emm_read:
         or      a                       ; text at (b_emid<<8)+off
         jr      nz, er_ram
         endif
-        ld      a, b                    ; count first: emm_seek
-        ld      (emm_cnt), a            ; destroys bc (b = 0dh)
-        call    emm_seek
+        push    de
+        push    bc                      ; count: emm_seek
+        call    emm_seek                ; destroys bc
+        pop     bc
+        ld      e, b
         ld      bc, 00d03h
 er_lp:
         in      a, (c)
         ld      (hl), a
         inc     hl
-        ld      a, (emm_cnt)
-        dec     a
-        ld      (emm_cnt), a
+        dec     e
         jp      nz, er_lp
+        pop     de
         ret
         if      KJ_ED_F
         else
@@ -136,18 +138,19 @@ emm_write:
         or      a
         jr      nz, ew_ram
         endif
-        ld      a, b                    ; count first (see above)
-        ld      (emm_cnt), a
+        push    de
+        push    bc                      ; count (see above)
         call    emm_seek
+        pop     bc
+        ld      e, b
         ld      bc, 00d03h
 ew_lp:
         ld      a, (hl)
         out     (c), a
         inc     hl
-        ld      a, (emm_cnt)
-        dec     a
-        ld      (emm_cnt), a
+        dec     e
         jp      nz, ew_lp
+        pop     de
         ret
         if      KJ_ED_F
         else
@@ -868,8 +871,11 @@ commit_cur_line:
 ; ---------------------------------------------------------------
 ; Screen rendering. Text VRAM is written directly through
 ; ports (char plane page 030h, attr plane page 020h, cell
-; offset = y*40 + x) - the OS's own internal scheme. Only
-; attribute values 000h..007h are used (foreground colour;
+; offset = y*(scr_w) + x, scr_w = the current text
+; width 40/80 from DISP_INFO, refreshed at every
+; redraw; the 80-column consumer follow-up of roadmap
+; 232) - the OS's own internal scheme. Only attribute
+; values 000h..007h are used (foreground colour;
 ; higher bits hide or blink the cell on this hardware, as
 ; verified by a probe program - see ../sced.md).
 ; ---------------------------------------------------------------
@@ -893,21 +899,60 @@ set_msg:
         ret
 
 ; putcell: hl = cell offset, a = char, attr in (cattr).
-; Destroys bc.
+; Destroys bc, de, af; hl is preserved. (The attribute
+; port is the char port minus 01000h, so the second
+; address is one subtract, not a recomputation.)
 putcell:
-        push    af
+        ld      d, a
         ld      c, l
         ld      a, h
         add     a, 030h
         ld      b, a
-        pop     af
+        ld      a, d
         out     (c), a                  ; char plane
-        ld      c, l
-        ld      a, h
-        add     a, 020h
+        ld      a, b
+        sub     010h
         ld      b, a
         ld      a, (cattr)
         out     (c), a                  ; attribute plane
+        ret
+
+; scr_w: current text width in cells (40 or 80).
+; Initialised to 40 so a status draw before the first
+; redraw (MCED echo area) is still the legacy layout;
+; redraw refreshes it from DISP_INFO (RST 08H, DB 61H,
+; B = columns; an old kernel answers carry and the
+; width stays 40).
+scr_w:  db      40
+
+; row_off: a = row -> hl = row * (scr_w), the row's
+; first cell. Destroys af, de.
+row_off:
+        ld      l, a
+        ld      h, 0
+        add     hl, hl                  ; *2
+        add     hl, hl                  ; *4
+        add     hl, hl                  ; *8
+        ld      e, l
+        ld      d, h
+        add     hl, hl                  ; *16
+        add     hl, hl                  ; *32
+        add     hl, de                  ; *40
+        ld      a, (scr_w)
+        cp      41
+        ret     c                       ; 40 columns
+        add     hl, hl                  ; *80
+        ret
+
+; stat_end: hl = STATBUF + (scr_w), one past the status
+; line's last cell. Destroys af, bc; preserves de (the
+; callers' build pointer).
+stat_end:
+        ld      hl, STATBUF
+        ld      a, (scr_w)
+        ld      c, a
+        ld      b, 0
+        add     hl, bc
         ret
 
 ; cell_cursor: hl = cell offset, a = attribute. Rewrites
@@ -945,7 +990,7 @@ desc_next:
 
 ; adjust_view: scroll (b_top)/(b_left) so the cursor is
 ; visible: rows 0..23 show lines top..top+23, cols show
-; left..left+39.
+; left..left+(scr_w)-1.
 adjust_view:
         ld      hl, (b_line)
         ld      de, (b_top)
@@ -987,14 +1032,17 @@ av_h:
         ret
 av_h2:
         sub     b                       ; a = col - left
-        cp      40
+        ld      hl, scr_w
+        cp      (hl)
         ret     c
         if      KJ_ED_F
         call    kj_cur_dcol
         else
         ld      a, (b_col)
         endif
-        sub     39
+        ld      hl, scr_w
+        sub     (hl)
+        inc     a                       ; left = col-(w-1)
         ld      (b_left), a
         ret
 
@@ -1191,7 +1239,8 @@ dc_wr:
         djnz    dc_wr
         ret
 
-; stat_build: build the 40-char status line in STATBUF
+; stat_build: build the (scr_w)-char status line in
+; STATBUF (80 bytes of work area; see the shells' map)
         if ED_MCED
 ; and set (stat_attr). A one-shot message (set_msg)
 ; replaces the status for one redraw; otherwise the
@@ -1214,7 +1263,8 @@ stat_build:
         ld      a, (msgattr)
         ld      (stat_attr), a
         ld      de, STATBUF
-        ld      b, 40
+        ld      a, (scr_w)
+        ld      b, a
 sb_msg_lp:
         ld      a, (hl)
         or      a
@@ -1260,11 +1310,15 @@ sb_clp:
         djnz    sb_clp
 sb_cpad:
 sb_cpad2:
-        ; pad from de to STATBUF+40
-        ld      hl, STATBUF + 40
+        ; pad from de to STATBUF+(scr_w); a full command
+        ; line (':' + 40 chars) already overruns a 40-cell
+        ; row, so an overrun pads nothing instead of
+        ; wrapping the count
+        call    stat_end
         or      a
         sbc     hl, de
         ret     z
+        ret     c
         ld      b, l
 sb_cpl:
         ld      a, ' '
@@ -1402,7 +1456,7 @@ sb_fill:
         call    pad_stat
         else
 sb_fill:
-        ld      hl, STATBUF + 40
+        call    stat_end
         or      a
         sbc     hl, de
         jp      z, sb_done
@@ -1434,7 +1488,8 @@ str_mrk:
         db      " MRK"
         endif
 
-; draw_status: write STATBUF (40 chars) to row 24 with
+; draw_status: write STATBUF ((scr_w) chars) to
+; row 24 with
         if ED_MCED
 ; (stat_attr).
         else
@@ -1453,27 +1508,26 @@ draw_status:
         ld      (msgptr), hl            ; consumed
         ret
         else
-        ld      hl, 24 * 40
+        ld      a, 24
+        call    row_off
         ld      (ds_off), hl
-        ld      hl, STATBUF
-        ld      (ds_src), hl
         ld      a, (stat_attr)
         ld      (cattr), a
-        ld      b, 40
+        ld      hl, STATBUF
+        ld      a, (scr_w)
+        ld      b, a
 ds_lp:
-        push    bc
-        ld      hl, (ds_src)
         ld      a, (hl)
         inc     hl
-        ld      (ds_src), hl
+        push    hl
+        push    bc
         ld      hl, (ds_off)
-        push    af
         call    putcell
-        pop     af
         ld      hl, (ds_off)
         inc     hl
         ld      (ds_off), hl
         pop     bc
+        pop     hl
         djnz    ds_lp
         ; one-shot message consumed
         ld      hl, 0
@@ -1485,7 +1539,11 @@ ds_lp:
         inc     a                       ; past the ':'
         ld      l, a
         ld      h, 0
-        ld      de, 24 * 40
+        push    hl
+        ld      a, 24
+        call    row_off
+        ex      de, hl
+        pop     hl
         add     hl, de
         ld      a, 002h
         jp      cell_cursor
@@ -1494,6 +1552,12 @@ ds_lp:
 ; redraw: full redraw of the text area (rows 0..23),
 ; the status row, and the cursor cell.
 redraw:
+        rst     008h
+        db      061h                    ; DISP_INFO: B = cols
+        jr      c, rd_wkeep             ; old kernel: keep 40
+        ld      a, b
+        ld      (scr_w), a
+rd_wkeep:
         call    adjust_view
         call    sig_update
         ld      hl, (b_top)
@@ -1504,17 +1568,8 @@ rd_lp:
         ld      a, (rd_row)
         cp      24
         jp      z, rd_status
-        ; offset = row * 40
-        ld      l, a
-        ld      h, 0
-        add     hl, hl                  ; *2
-        add     hl, hl                  ; *4
-        add     hl, hl                  ; *8
-        ld      (rd_off), hl
-        add     hl, hl                  ; *16
-        add     hl, hl                  ; *32
-        ld      de, (rd_off)
-        add     hl, de                  ; *40
+        ; offset = row * (scr_w)
+        call    row_off
         ld      (rd_off), hl
         ; valid line?
         ld      hl, (rd_idx)
@@ -1537,14 +1592,15 @@ rd_lp:
         jp      rd_row_done
 rd_legacy:
         endif
-        ; draw 40 cells from leftcol
+        ; draw (scr_w) cells from leftcol
         ld      a, 007h
         ld      (cattr), a
         xor     a
         ld      (rd_x), a
 rd_cell_lp:
         ld      a, (rd_x)
-        cp      40
+        ld      hl, scr_w
+        cp      (hl)
         jp      z, rd_row_done
         ld      a, (b_left)
         ld      b, a
@@ -1629,6 +1685,7 @@ rd_row_done:
         ld      hl, (rd_idx)
         call    desc_next
         ld      (rd_idx), hl
+rd_adv:
         ld      a, (rd_row)
         inc     a
         ld      (rd_row), a
@@ -1644,22 +1701,22 @@ rd_tilde:
         call    putcell
         ld      a, 007h
         ld      (cattr), a
-        ld      b, 39
-rd_tl_lp:
-        push    bc
+        ld      a, (scr_w)
+        dec     a
+        ld      b, a                    ; cells after '~'
         ld      hl, (rd_off)
+rd_tl_lp:
         inc     hl
-        ld      (rd_off), hl
-        ld      a, ' '                  ; putcell clobbers a
+        ld      a, ' '
+        push    bc
+        push    hl
         call    putcell
+        pop     hl
         pop     bc
         djnz    rd_tl_lp
         ld      hl, 0ffffh
         ld      (rd_idx), hl
-        ld      a, (rd_row)
-        inc     a
-        ld      (rd_row), a
-        jp      rd_lp
+        jr      rd_adv
 rd_status:
         if      KJ_ED_F
         ld      a, 18                   ; (229) OVL_STAT: the

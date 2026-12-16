@@ -51,8 +51,13 @@
 SUBCPU          equ     01900h
 PPIB            equ     01a01h
 PPIC            equ     01a02h
-SCRW            equ     40
-SCRH            equ     25
+SCRW            equ     40              ; fixed: this loader
+SCRH            equ     25              ; owns the bare
+                                        ; machine (no TOS
+                                        ; kernel, no DISP_MODE);
+                                        ; start forces the
+                                        ; 40-column CRTC/PPI
+                                        ; state explicitly
 
 CONS_BASE       equ     06000h
 CONS_END        equ     08000h
@@ -94,6 +99,7 @@ start:
         di
         ld      sp, STKTOP
         ld      (save_sp), sp
+        call    width40
         call    clrscr
         ld      hl, msg_title
         call    con_puts
@@ -230,6 +236,36 @@ menu_halt:
 ; console (text VRAM via ports; 40 x 25, offset = y*40 + x)
 ; ===============================================================
         include "vram_x1.inc"
+
+; width40: force the 40-column text mode (CRTC R0-R3
+; standard values + 8255 port C bit6 set by BSR, the
+; same sequence as the TOS nucleus DISP_MODE, spec
+; 13.5). The IPL normally leaves the machine at 40,
+; but this loader's console is 40-fixed by design, so
+; it states the mode instead of assuming it -- a warm
+; start out of an 80-column session cannot leave the
+; y*40 cell writes on an 80-stride screen.
+width40:
+        ld      hl, w40_tab
+        ld      e, 0                    ; CRTC register number
+w40_lp:
+        ld      bc, 01800h              ; CRTC address port
+        ld      a, e
+        out     (c), a
+        inc     bc                      ; 1801h: data port
+        ld      a, (hl)
+        out     (c), a
+        inc     hl
+        inc     e
+        ld      a, e
+        cp      4
+        jr      nz, w40_lp
+        ld      bc, 01a03h              ; 8255 control: BSR
+        ld      a, (hl)                 ; PC6 set = 40 cols
+        out     (c), a
+        ret
+w40_tab:
+        db      037h, 028h, 02dh, 034h, 00dh
 
 ; clrscr: fill text screen with spaces, cursor home.
 clrscr:

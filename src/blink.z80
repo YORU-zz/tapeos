@@ -12,6 +12,12 @@
 ; blink - the reduced-operation form. The memory pool
 ; must be initialised (N I) before either installer.
 ;
+; The cell offset follows the current text width
+; (DISP_INFO, spec 13.5): the width at activation is
+; kept with the saved cell, so a WIDTH switch between
+; GETLIN sessions (which clears the screen) cannot
+; make the restore land on a wrong-stride cell.
+;
 ; The module polls the GETLIN notification cells
 ; (GTLIN_ACT / GTLIN_X / GTLIN_Y): while GETLIN waits
 ; it repaints the cursor cell with a solid block and
@@ -119,7 +125,6 @@ inst_patches:
         dw      bp11 + 1 - inst_body
         dw      bp12 + 1 - inst_body
         dw      bp13 + 1 - inst_body
-        dw      bp14 + 1 - inst_body
         dw      0
 
 inst_name:      db      "BLINK     "
@@ -129,7 +134,8 @@ inst_magic:     db      "BLK"
 ; Resident body (relocatable, one pool block).
 ;   +0..2 "BLK", +3 version, +4 phase (0 off,
 ;   1 hidden, 2 shown), +5 saved char, +6..7 poll
-;   countdown, +8/+9 cursor cell x/y, entry at +16.
+;   countdown, +8/+9 cursor cell x/y, +10 width of
+;   the saved cell (40/80), entry at +16.
 ; ---------------------------------------------------------------
 inst_body:
 blk_body:
@@ -138,7 +144,8 @@ blk_body:
         db      0                       ; saved char
         dw      0                       ; countdown
         db      0, 0                    ; cell x, y
-        ds      6
+        db      40                      ; saved-cell width
+        ds      5
 blk_entry:
         push    af
         push    bc
@@ -158,10 +165,11 @@ bk_self:
         ld      a, (ix + 4)             ; phase
         or      a
         jr      z, bk_activate
-        ld      a, (GTLIN_X)
+        ld      hl, (GTLIN_X)           ; l = x, h = y
+        ld      a, l
         cp      (ix + 8)
         jr      nz, bk_moved
-        ld      a, (GTLIN_Y)
+        ld      a, h
         cp      (ix + 9)
         jr      nz, bk_moved
         ; same cell: count down to the next toggle
@@ -198,10 +206,13 @@ bp5:        call    bk_read                 ; a = char there
 bp6:        call    bk_restore
         ; fall through to activate at the new cell
 bk_activate:
-        ld      a, (GTLIN_X)
-        ld      (ix + 8), a
-        ld      a, (GTLIN_Y)
-        ld      (ix + 9), a
+        ld      hl, (GTLIN_X)           ; l = x, h = y
+        ld      (ix + 8), l
+        ld      (ix + 9), h
+        rst     008h
+        db      061h                    ; DISP_INFO: b = cols
+        ld      a, b
+        ld      (ix + 10), a
 bp7:        call    bk_cell
 bp8:        call    bk_read
         ld      (ix + 5), a             ; saved char
@@ -232,7 +243,8 @@ bk_done:
         pop     af
         ret
 
-; bk_cell: -> hl = y * 40 + x of the saved cell.
+; bk_cell: -> hl = y * width + x of the saved cell
+; (width kept at activation, +10).
 bk_cell:
         ld      a, (ix + 9)
         ld      l, a
@@ -245,6 +257,11 @@ bk_cell:
         add     hl, hl
         add     hl, hl                  ; y * 32
         add     hl, de                  ; y * 40
+        ld      a, (ix + 10)
+        cp      80
+        jr      nz, bk_c40
+        add     hl, hl                  ; y * 80
+bk_c40:
         ld      a, (ix + 8)
         ld      e, a
         ld      d, 0
@@ -272,13 +289,20 @@ bk_write:
         out     (c), a
         ret
 
+; bk_paint / bk_restore: write the block glyph /
+; the saved char at the saved cell. The db 001h
+; (ld bc, nn) skips the restore load's first two
+; bytes on the paint path; its last byte (dec b)
+; is harmless because bk_write reloads b. This
+; keeps the body inside one pool block.
 bk_paint:
-bp13:        call    bk_cell
         ld      a, 087h                 ; solid block glyph
-        jr      bk_write
+        db      001h
 bk_restore:
-bp14:        call    bk_cell
         ld      a, (ix + 5)
+        push    af
+bp13:        call    bk_cell
+        pop     af
         jr      bk_write
 
 inst_body_end:

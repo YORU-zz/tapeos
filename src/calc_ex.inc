@@ -448,7 +448,14 @@ EX_FMT_SRC      equ     07503h  ; fmt_num input: pointer
 ; load) and at start-up. The visible column count
 ; (EX_CFG_VISC) is recomputed by the body from
 ; the widths at (EX_LEFT_COL): columns fitting
-; the 37-char grid width, at least one.
+; the grid width (EX_SCRW-3 chars: 37 in
+; 40-column mode, 77 in 80-column mode, roadmap
+; 232), at least one. EX_SCRW is the body's
+; DISP_INFO probe result (40 or 80), refreshed at
+; every draw_all / emit_row; modules that draw
+; through the body services (draw_all, row24_msg)
+; need no width logic of their own, and no
+; module writes text VRAM directly.
 ;
 ; Cell format: record offset EX_R_FMT, zero at
 ; allocation and preserved across re-entry of
@@ -468,6 +475,7 @@ EX_COLWID       equ     0c640h  ; 26 pitch bytes
 EX_ED_PROMPT    equ     07637h  ; line_input prompt ptr
 EX_LI_PRE       equ     07642h  ; line_input prefill ptr
 EX_CFG_PITCH    equ     07692h  ; config pitch (default)
+EX_SCRW         equ     0c65dh  ; (232) text columns 40/80
 
 ; --- LOADCSV / LOADIF (211) --------------------------------------
 ; The LOADCSV / LOADIF button forms moved from

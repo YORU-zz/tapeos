@@ -48,6 +48,16 @@
 ; save writes LF. The load address of an existing
 ; file is preserved; a new file gets 0.
 ;
+; The screen width follows the console mode
+; (roadmap 232): redraw probes DISP_INFO (RST 08H
+; + DB 61H) into (scrw), 40 or 80, and the line
+; window, horizontal scroll, status line and
+; command/search line all use it. 40-column mode
+; draws exactly the old screen (see redraw for
+; the one deliberate exception: the old padding
+; wrote the last cell of row 24, which wraps and
+; scrolls the whole screen in the console layer).
+;
 ; Assemble from the tapeos/ directory.
 
 IOCS_BASE       equ     0e400h
@@ -955,20 +965,41 @@ clamp_cur:
 ; ---------------------------------------------------------------
 ; redraw: 23 text rows + status row 24
 ; ---------------------------------------------------------------
+
+; probe_scrw (232): (scrw) = current text columns
+; from DISP_INFO (RST 08H + DB 61H, B = columns).
+; Anything but a clean 80 answer means 40.
+; Clobbers a/bc/de.
+probe_scrw:
+        rst     008h
+        db      061h                    ; DISP_INFO
+        jp      c, psw_40
+        ld      a, b
+        cp      80
+        jp      z, psw_st
+psw_40:
+        ld      a, 40
+psw_st:
+        ld      (scrw), a
+        ret
 redraw:
+        call    probe_scrw              ; (232) 40 / 80
         call    ensure_visible
         call    cur_col
         ld      (curcol), hl
-        ; horizontal offset follows the cursor
+        ; horizontal offset follows the cursor: the
+        ; window is (scrw) columns wide
         ld      hl, 0
         ld      (hoff), hl
+        ld      a, (scrw)
+        ld      e, a
+        ld      d, 0
         ld      hl, (curcol)
-        ld      de, 40
         or      a
         sbc     hl, de
         jp      c, rd_hoff_done
         ld      hl, (curcol)
-        ld      de, 39
+        dec     de                      ; scrw - 1
         or      a
         sbc     hl, de
         ld      (hoff), hl
@@ -1007,8 +1038,6 @@ rd_row_lp:
 rd_tilde:
         ld      a, '~'
         call    C_CONOUT
-        ld      b, 39
-        call    print_spaces
         jp      rd_next
 rd_line:
         call    draw_line               ; uses rd_ptr
@@ -1050,7 +1079,7 @@ rd_status:
         call    st_char
         ld      hl, cmdbuf
         call    st_str
-        jp      rd_st_pad
+        jp      rd_cursor
 rd_st_ins:
         ld      hl, msg_insert
         call    st_str
@@ -1086,15 +1115,6 @@ rd_st_msg:
         call    st_char
         ld      hl, (msgptr)
         call    st_str
-rd_st_pad:
-        ld      a, (scol)
-        cp      40
-        jp      nc, rd_cursor
-        ld      b, a
-        ld      a, 40
-        sub     b
-        ld      b, a
-        call    print_spaces
 rd_cursor:
         ; cursor row = lines from top to cursor line
         ld      hl, (cur)
@@ -1138,7 +1158,15 @@ rd_cur_cmd:
         jp      C_LOCATE
 
 ; draw_line: print the line at rd_ptr, hoff-skipped,
-; padded to 40 columns
+; at most (scrw) columns. No padding to the right
+; edge: redraw starts from CLRSCR and LOCATEs every
+; row, so the cells past the text are already blank
+; and the next row's position does not depend on
+; how much this row printed. The old pad-to-40
+; spent up to 40 CONOUT calls a row (each one a
+; keyboard poll + offset computation in the
+; console layer) writing spaces over blanks; in
+; 80-column mode it would have spent 80.
 draw_line:
         ld      hl, (rd_ptr)
         ld      de, (hoff)
@@ -1147,20 +1175,22 @@ draw_line:
         xor     a
         ld      (dl_col), a
 dl_lp:
-        ld      a, (dl_col)
-        cp      40
-        ret     nc
+        ld      a, (scrw)
+        ld      hl, dl_col
+        cp      (hl)
+        ret     z
+        ret     c
         ld      hl, (dl_ptr)
         ld      de, (tlen)
         or      a
         sbc     hl, de
-        jp      nc, dl_pad               ; at/past end
+        ret     nc                      ; at/past end
         ld      hl, TEXT
         ld      de, (dl_ptr)
         add     hl, de
         ld      a, (hl)
         cp      0ah
-        jp      z, dl_pad
+        ret     z
         cp      09h
         jp      z, dl_space
         cp      20h
@@ -1184,31 +1214,21 @@ dl_col_inc:
         inc     a
         ld      (dl_col), a
         jp      dl_lp
-dl_pad:
-        ld      a, (dl_col)
-        cp      40
-        ret     nc
-        ld      b, a
-        ld      a, 40
-        sub     b
-        ld      b, a
-        jp      print_spaces
 
-print_spaces:
-        ld      a, ' '
-ps_lp:
-        push    bc
-        call    C_CONOUT
-        pop     bc
-        djnz    ps_lp
-        ret
-
-; st_char / st_str: status printing with column count
+; st_char / st_str: status printing with column
+; count, capped at scrw-1: writing the last cell
+; of row 24 wraps in the console layer and scrolls
+; the whole screen, which the old pad-to-40 status
+; line did on every redraw.
 st_char:
         push    af
+        ld      a, (scrw)
+        dec     a
+        ld      hl, scol
+        cp      (hl)
+        jp      z, stc_skip
+        jp      c, stc_skip
         ld      a, (scol)
-        cp      40
-        jp      nc, stc_skip
         inc     a
         ld      (scol), a
         pop     af
@@ -1926,9 +1946,13 @@ cmd_key:
         cp      7fh
         ret     nc
         ld      b, a
+        ld      a, (scrw)
+        sub     2                       ; prompt + text
+        ld      hl, cmdlen              ; stay off the
+        cp      (hl)                    ; last cell
+        ret     z
+        ret     c
         ld      a, (cmdlen)
-        cp      38
-        ret     nc
         ld      hl, cmdbuf
         ld      e, a
         ld      d, 0
@@ -1970,7 +1994,7 @@ ck_search:
         ld      (patlen), a
         ld      hl, cmdbuf
         ld      de, patbuf
-        ld      bc, 39
+        ld      bc, 79
         ldir
         jp      do_search
 
@@ -2214,7 +2238,8 @@ srch_pos:       dw      0
 srch_i:         dw      0
 msgptr:         dw      0
 fname:          ds      10
+scrw:           db      40              ; (232) text columns
 linebuf:        ds      40
-cmdbuf:         ds      40
-patbuf:         ds      40
+cmdbuf:         ds      80              ; (232) 80-col cmd line
+patbuf:         ds      80
 yankbuf:        ds      256

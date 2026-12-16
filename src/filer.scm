@@ -1,7 +1,10 @@
 ; FILER.SCM - simple file manager / launcher (roadmap 69)
 ; Run:  r tscm / g 4000 FILER.SCM
 ; Lists the current drive directory three columns to a
-; page, 54 entries a page.  FS1 ver.0 (up to 127 entries,
+; page, 54 entries a page (four columns, 72 a page,
+; in the 80-column mode of roadmap 232: each cell is
+; 18 wide - bracket, 16-char name field, bracket -
+; so 4 x 18 = 72 fits the 80 columns).  FS1 ver.0 (up to 127 entries,
 ; 10-character names) and FS1 ver.1 root (16-character
 ; names; subdirectory entries are not listed.  Enter
 ; runs a ver.1 root file through exec-program's ver.1
@@ -20,6 +23,18 @@
 (gc-mode #t)
 (define es (list)) (define nn 0) (define cu 0)
 (define pg 0) (define ms "")
+(define nc 3) (define pp 54)
+; wd: follow the console width. TSCM has no width
+; primitive, so peek the console layer's scr_w cell
+; (X1 0e47fh, interface-spec 13.5); only an exact
+; 80 widens the grid, anything else keeps the old
+; 3-column page, so other machines / old kernels
+; draw exactly as before. Re-probed at every draw:
+; a program run with Enter may switch the mode.
+(define (wd)
+  (set! nc (if (= (peek 58495) 80) 4 3))
+  (set! pp (* nc 18))
+  (set! pg (quotient cu pp)))
 (define (rv xs ac)
   (if (null? xs) ac (rv (cdr xs) (cons (car xs) ac))))
 (define (ld)
@@ -28,7 +43,7 @@
   (set! es (rv (dir-list) (list)))
   (set! nn (length es))
   (if (>= cu nn) (set! cu (if (> nn 0) (- nn 1) 0)))
-  (set! pg (quotient cu 54)))
+  (set! pg (quotient cu pp)))
 (define (nt xs i)
   (if (= i 0) (car xs) (nt (cdr xs) (- i 1))))
 (define (en i) (nt es i))
@@ -44,9 +59,9 @@
 (define (dp xs k)
   (if (or (= k 0) (null? xs)) xs (dp (cdr xs) (- k 1))))
 (define (wk xs i)
-  (if (and (pair? xs) (< i (+ (* pg 54) 54)))
+  (if (and (pair? xs) (< i (+ (* pg pp) pp)))
       (begin (cl i (car xs))
-             (if (= (remainder i 3) 2) (newline))
+             (if (= (remainder i nc) (- nc 1)) (newline))
              (wk (cdr xs) (+ i 1)))))
 (define (ft)
   (if (> nn 0)
@@ -61,24 +76,25 @@
   (display "hjkl n/p Enter=run d=del q=quit")
   (newline))
 (define (dr)
+  (wd)
   (clear)
   (display "FILER  ") (display nn) (display " files  page ")
   (display (+ pg 1)) (display "/")
-  (display (+ (quotient (+ nn 53) 54) 0)) (newline)
-  (wk (dp es (* pg 54)) (* pg 54)) (newline) (ft))
+  (display (+ (quotient (+ nn (- pp 1)) pp) 0)) (newline)
+  (wk (dp es (* pg pp)) (* pg pp)) (newline) (ft))
 (define (mv d)
   (set! cu (+ cu d))
   (if (< cu 0) (set! cu 0))
   (if (>= cu nn) (set! cu (if (> nn 0) (- nn 1) 0)))
-  (set! pg (quotient cu 54)) (set! ms ""))
+  (set! pg (quotient cu pp)) (set! ms ""))
 (define (np d)
   (set! pg (+ pg d))
   (if (< pg 0) (set! pg 0))
-  (if (> (* pg 54) (- nn 1))
-      (set! pg (quotient (if (> nn 0) (- nn 1) 0) 54)))
-  (set! cu (* pg 54))
+  (if (> (* pg pp) (- nn 1))
+      (set! pg (quotient (if (> nn 0) (- nn 1) 0) pp)))
+  (set! cu (* pg pp))
   (if (>= cu nn) (set! cu (if (> nn 0) (- nn 1) 0)))
-  (set! pg (quotient cu 54)) (set! ms ""))
+  (set! pg (quotient cu pp)) (set! ms ""))
 (define (rn)
   (if (= nn 0) (set! ms "no file")
       (if (= (lp (en cu)) 0)
@@ -105,8 +121,8 @@
 (define (ky2 k)
   (if (= k 104) (begin (mv -1) #f)
       (if (= k 108) (begin (mv 1) #f)
-          (if (= k 106) (begin (mv 3) #f)
-              (if (= k 107) (begin (mv -3) #f) (ky3 k))))))
+          (if (= k 106) (begin (mv nc) #f)
+              (if (= k 107) (begin (mv (- 0 nc)) #f) (ky3 k))))))
 (define (ky3 k)
   (if (= k 110) (begin (np 1) #f)
       (if (= k 112) (begin (np -1) #f)

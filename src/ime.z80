@@ -34,7 +34,11 @@
 ; roadmap 139 item 5, so input and echo both work
 ; before TOS-V). GETLIN is replaced by a simple
 ; append/backspace line input that accepts kana
-; codes (the nucleus GETLIN drops >= 07Fh); GTLEDIT
+; codes (the nucleus GETLIN drops >= 07Fh); the
+; direct cell write and its wrap follow the current
+; text width (DISP_INFO, spec 13.5), so kana echo
+; lands on the right cell in 80-column mode too.
+; GTLEDIT
 ; in-line editing is unavailable while installed.
 ; With kana mode off, KEYIN/CONOUT pass through to
 ; the saved originals unchanged (ESC excepted).
@@ -1121,6 +1125,10 @@ im_s2:
         add     hl, sp
         ld      a, (hl)
         ld      (ix + IME_CH), a
+        rst     008h
+        db      061h                    ; DISP_INFO: b = cols
+        ld      a, b
+        ld      (ix + IME_TMP), a       ; width for below
         ld      a, (CUR_Y)
         ld      l, a
         ld      h, 0
@@ -1131,7 +1139,12 @@ im_s2:
         ld      d, h
         add     hl, hl
         add     hl, hl
-        add     hl, de
+        add     hl, de                  ; y * 40
+        ld      a, (ix + IME_TMP)
+        cp      80
+        jr      nz, im_co_40
+        add     hl, hl                  ; y * 80
+im_co_40:
         ld      a, (CUR_X)
         ld      e, a
         ld      d, 0
@@ -1144,7 +1157,7 @@ im_s2:
         out     (c), a
         ld      a, (CUR_X)
         inc     a
-        cp      40
+        cp      (ix + IME_TMP)          ; wrap at width
         jr      c, im_co_setx
         xor     a
         ld      (CUR_X), a

@@ -46,6 +46,16 @@
 ; collisions: the first file seen wins, later ones are
 ; skipped in searches (user decision 2026-11-26).
 ; Drives: A: = FD (TOS drive 0), B: = RAMDISK (1).
+;
+; The guest console is a 40x25 specification (shadow
+; cursor, katakana cell writes at y*40+x), so the
+; session forces the host text width to 40 at
+; cpm_init (DISP_MODE, spec 13.5) and restores the
+; previous width in warm_return, the single exit
+; path (guest RET / WBOOT / load failures). The
+; wr_stuck halt (TOSBODY unreadable) and a guest that
+; never returns leave the host at 40; WIDTH 80
+; re-selects after a reset.
 
 IOCS_BASE       equ     0e400h
 C_INKEY         equ     IOCS_BASE + 3 * 0
@@ -111,6 +121,7 @@ st_user:        db      0
 st_iobyte:      db      0
 st_rst08:       ds      3               ; saved 0008h vector
                                         ; (roadmap 247)
+st_prevw:       db      40              ; host width at init
 
 ; ---------------------------------------------------------------
 ; Session init (called by the loader after this body
@@ -121,6 +132,7 @@ st_rst08:       ds      3               ; saved 0008h vector
 ; ---------------------------------------------------------------
 cpm_init:
         ld      sp, 0cff0h
+        call    width_force40           ; guest screen is 40
         call    svc_register
         call    C_CLRSCR
         xor     a
@@ -203,6 +215,50 @@ ci_ioerr:
         call    C_PRTMSG
         call    C_CRLF
         jp      warm_return
+
+; width_force40: save the host text width and switch
+; to 40 when it is not (DISP_INFO / DISP_MODE, spec
+; 13.5). Page zero is not laid yet, so the RST 08H
+; vector still holds the TapeOS handler -- but in
+; relocated mode its target is the home nucleus,
+; which is TPA now; disp_call therefore enters the
+; handler copy that is actually resident.
+width_force40:
+        ld      a, 061h                 ; DISP_INFO
+        ld      (disp_num), a
+        call    disp_call               ; b = cols
+        ld      a, b
+        ld      (st_prevw), a
+        cp      40
+        ret     z
+        ld      a, 062h                 ; DISP_MODE
+        ld      (disp_num), a
+        ld      a, 40
+        jp      disp_call
+
+; disp_call: (disp_num) = system-call number, A =
+; argument. Simulates RST 08H + DB number against
+; the resident handler: the return address pushed
+; is the number byte itself, which the handler
+; reads and steps over, landing on the ret after
+; it. Destroys DE/HL; other registers follow the
+; called service's own contract.
+disp_call:
+        push    af                      ; argument
+        ld      hl, (00009h)            ; RST 08H JP target
+        ld      a, (st_reloc)
+        or      a
+        jr      z, dc_go
+        ld      de, NUC_DELTA
+        add     hl, de                  ; relocated copy
+dc_go:
+        pop     af
+        ld      de, disp_num
+        push    de
+        jp      (hl)
+disp_num:
+        db      0
+        ret
 
 msg_banner:
         db      "TapeOS CP/M wrapper (BDOS 2.2)", 0
@@ -366,6 +422,16 @@ wr_frame:
         ld      de, 00008h
         ld      bc, 3
         ldir
+        ; restore the host text width saved at init
+        ; (the nucleus and the RST 08H vector are home
+        ; again; DISP_MODE clears the screen and the
+        ; shell prompt is redrawn on return)
+        ld      a, (st_prevw)
+        cp      40
+        jr      z, wr_width_done
+        rst     008h
+        db      062h                    ; DISP_MODE prev
+wr_width_done:
         ld      a, (st_curdrv)
         ld      (K_CURDRV), a
         ld      sp, (st_savesp)

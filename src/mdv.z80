@@ -17,7 +17,10 @@
 ; layer (byte-for-byte the EDAS/WICS scheme, so SCED /
 ; MCED / EDAS documents open unchanged), and direct text
 ; VRAM rendering (char plane page 030h, attribute plane
-; page 020h, cell = y*40 + x; CONOUT drops codes >= 07fh
+; page 020h, cell = y*(current width) + x, the width
+; 40/80 taken from DISP_INFO at startup - the 80-column
+; consumer follow-up of roadmap 232; CONOUT drops codes
+; >= 07fh
 ; and cannot do per-cell attributes).
 ;
 ; The one deliberate simplification against SCED: MDV is
@@ -242,6 +245,14 @@ st_emm_ok:
         ld      (lastkind), a
         ld      (msgptr), a
         ld      (msgptr + 1), a
+        ld      a, 40
+        ld      (scr_w), a
+        rst     008h
+        db      061h                    ; DISP_INFO: B = cols
+        jr      c, st_wkeep             ; old kernel: keep 40
+        ld      a, b
+        ld      (scr_w), a
+st_wkeep:
         call    fmt_show                ; do not wait blank
         ; resume from an edit round trip, if a state file
         ; with the resume flag is waiting
@@ -361,40 +372,42 @@ emm_seek:
         ret
 
 ; emm_read: de = offset, hl = RAM dest, b = count (>0).
-; Destroys af, bc, hl. Preserves de. The byte count is
-; kept in memory: with bc = the EMM data port, b is the
-; port's high byte and must not double as a counter
-; (the trap SCED documented from fd_x1.inc).
+; Destroys af, bc, hl. Preserves de. The byte count rides
+; in e during the loop (bc is the EMM data port, so b
+; must not double as a counter - the trap SCED documented
+; from fd_x1.inc); de is stacked around it.
 emm_read:
-        ld      a, b                    ; count first: emm_seek
-        ld      (emm_cnt), a            ; destroys bc (b = 0dh)
-        call    emm_seek
+        push    de
+        push    bc                      ; count: emm_seek
+        call    emm_seek                ; destroys bc
+        pop     bc
+        ld      e, b
         ld      bc, 00d03h
 er_lp:
         in      a, (c)
         ld      (hl), a
         inc     hl
-        ld      a, (emm_cnt)
-        dec     a
-        ld      (emm_cnt), a
+        dec     e
         jp      nz, er_lp
+        pop     de
         ret
 
 ; emm_write: de = offset, hl = RAM src, b = count (>0).
 ; Destroys af, bc, hl. Preserves de.
 emm_write:
-        ld      a, b                    ; count first (see above)
-        ld      (emm_cnt), a
+        push    de
+        push    bc                      ; count (see above)
         call    emm_seek
+        pop     bc
+        ld      e, b
         ld      bc, 00d03h
 ew_lp:
         ld      a, (hl)
         out     (c), a
         inc     hl
-        ld      a, (emm_cnt)
-        dec     a
-        ld      (emm_cnt), a
+        dec     e
         jp      nz, ew_lp
+        pop     de
         ret
 
 ; ---------------------------------------------------------------
@@ -3749,7 +3762,7 @@ si_lk_emit:
 ; ---------------------------------------------------------------
 ; Rendering. Direct text VRAM writes, as in SCED: char
 ; plane page 030h, attribute plane page 020h, cell
-; offset = y*40 + x; only the low 3 attribute bits
+; offset = y*(scr_w) + x; only the low 3 attribute bits
 ; (foreground colour) are displayed safely.
 ; ---------------------------------------------------------------
 
@@ -3773,21 +3786,31 @@ set_msg:
         ret
 
 ; putcell: hl = cell offset, a = char, attr in (cattr).
-; Destroys bc.
+; Destroys bc, de, af; hl is preserved. (The attribute
+; port is the char port minus 01000h.)
 putcell:
-        push    af
+        ld      d, a
         ld      c, l
         ld      a, h
         add     a, 030h
         ld      b, a
-        pop     af
+        ld      a, d
         out     (c), a                  ; char plane
-        ld      c, l
-        ld      a, h
-        add     a, 020h
+        ld      a, b
+        sub     010h
         ld      b, a
         ld      a, (cattr)
         out     (c), a                  ; attribute plane
+        ret
+
+; row24: hl = 24 * (scr_w), the status row's first
+; cell. Destroys af.
+row24:
+        ld      hl, 24 * 40
+        ld      a, (scr_w)
+        cp      41
+        ret     c                       ; 40 columns
+        add     hl, hl                  ; 24 * 80
         ret
 
 ; cell_cursor: hl = cell offset, a = attribute. Rewrites
@@ -3974,6 +3997,11 @@ rd_lp:
         add     hl, hl
         ld      de, (rd_off)
         add     hl, de                  ; row * 40
+        ld      a, (scr_w)
+        cp      41
+        jr      c, rd_w40
+        add     hl, hl                  ; row * 80
+rd_w40:
         ld      (rd_off), hl
         ; (203) kanji: clear this row's stale GVRAM
         ; glyphs when the overlay's dirty flags say the
@@ -4007,14 +4035,17 @@ rd_tilde:
         call    putcell
         ld      a, A_BASE
         ld      (cattr), a
-        ld      b, 39
-rd_tl_lp:
-        push    bc
+        ld      a, (scr_w)
+        dec     a
+        ld      b, a                    ; cells after '~'
         ld      hl, (rd_off)
+rd_tl_lp:
         inc     hl
-        ld      (rd_off), hl
         ld      a, ' '
+        push    bc
+        push    hl
         call    putcell
+        pop     hl
         pop     bc
         djnz    rd_tl_lp
 rd_next:
@@ -4075,7 +4106,8 @@ drc_win0:
         ld      (rd_x), a
 drc_win:
         ld      a, (rd_x)
-        cp      40
+        ld      hl, scr_w
+        cp      (hl)
         ret     z
         ld      a, (leftcol)
         ld      hl, rd_x
@@ -4109,7 +4141,9 @@ drc_win:
         ; re-blanks the marker cell, leaving the
         ; glyph's right half in GVRAM untouched)
         ld      a, (rd_x)
-        cp      39
+        inc     a
+        ld      hl, scr_w
+        cp      (hl)                     ; head on last cell?
         jr      z, drc_wblank
         ; kanji pair: the overlay blanks both text
         ; cells and draws the doubled glyph into
@@ -4169,24 +4203,23 @@ drc_refdef:
         ld      (cp_attr), a
         jp      drc_copy
 drc_fill:
-        xor     a
-        ld      (rd_x), a
-drc_fl_lp:
-        ld      a, (rd_x)
-        cp      40
-        ret     z
         ld      a, (cp_attr)
         ld      (cattr), a
+        ld      a, (scr_w)
+        ld      b, a
+        ld      hl, (rd_off)
         ld      a, (cp_ch)
-        ld      hl, (rd_off)
+drc_fl_lp:
+        push    bc
+        push    af
+        push    hl
         call    putcell
-        ld      hl, (rd_off)
+        pop     hl
         inc     hl
-        ld      (rd_off), hl
-        ld      a, (rd_x)
-        inc     a
-        ld      (rd_x), a
-        jp      drc_fl_lp
+        pop     af
+        pop     bc
+        djnz    drc_fl_lp
+        ret
 drc_copy:
         ld      a, (kj_state)
         or      a
@@ -4211,7 +4244,8 @@ drc_cp_legacy:
         ld      (rd_x), a
 drc_cp_lp:
         ld      a, (rd_x)
-        cp      40
+        ld      hl, scr_w
+        cp      (hl)
         ret     z
         ld      a, (leftcol)
         ld      hl, rd_x
@@ -4390,29 +4424,47 @@ draw_status:
         ret
 
 ; blit_status: copy STATBUF to row 24 with (stat_attr).
+; STATBUF holds the 40-cell status build (sb_pad); in
+; 80-column mode the row's second half is blank-filled
+; with the same attribute, so no stale cells survive
+; there. (The status text itself does not grow: it is
+; name, position and link count, all short.)
 blit_status:
-        ld      hl, 24 * 40
+        call    row24
         ld      (rd_off), hl
-        ld      hl, STATBUF
-        ld      (ds_src), hl
         ld      a, (stat_attr)
         ld      (cattr), a
+        ld      hl, STATBUF
         ld      b, 40
 ds_lp:
-        push    bc
-        ld      hl, (ds_src)
         ld      a, (hl)
         inc     hl
-        ld      (ds_src), hl
+        push    hl
+        push    bc
         ld      hl, (rd_off)
-        push    af
         call    putcell
-        pop     af
         ld      hl, (rd_off)
         inc     hl
         ld      (rd_off), hl
         pop     bc
+        pop     hl
         djnz    ds_lp
+        ld      a, (scr_w)
+        cp      41
+        ret     c                       ; 40 columns: done
+        ld      b, 40
+        ld      a, ' '
+ds_lp2:
+        push    bc
+        push    af
+        ld      hl, (rd_off)
+        call    putcell
+        ld      hl, (rd_off)
+        inc     hl
+        ld      (rd_off), hl
+        pop     af
+        pop     bc
+        djnz    ds_lp2
         ret
 
 ; ---------------------------------------------------------------
@@ -5014,10 +5066,14 @@ dl_horiz:
         jr      c, dl_hl                ; starts left of
                                         ; the window
         sub     (hl)                    ; dcol - leftcol
-        cp      39
-        ret     c                       ; head visible
+        inc     a
+        ld      hl, scr_w
+        cp      (hl)
+        ret     c                       ; head visible with
+                                        ; pair room (x < w-1)
         ld      a, (fw_dend)            ; dend > dcol >=
-        sub     40                      ; leftcol + 39, so
+        ld      hl, scr_w
+        sub     (hl)                    ; leftcol + w - 1, so
         ld      hl, fw_dcol             ; this cannot wrap;
         cp      (hl)                    ; but a link longer
         jr      c, dl_hs                ; than the window
@@ -5122,7 +5178,10 @@ po_pad:
         add     a, 6
         ld      l, a
         ld      h, 0
-        ld      de, 24 * 40
+        push    hl
+        call    row24
+        ex      de, hl
+        pop     hl
         add     hl, de
         ld      a, 002h
         call    cell_cursor
@@ -5644,13 +5703,21 @@ kl_set:
         ld      (leftcol), a
         jp      main_loop
 key_right:
+        ; the scroll cap is 80 - (scr_w): a rendered line
+        ; is at most 80 cells, so in 80-column mode the
+        ; whole line is already visible and l does
+        ; nothing (leftcol stays 0)
+        ld      a, 80
+        ld      hl, scr_w
+        sub     (hl)
+        ld      b, a                    ; b = max leftcol
         ld      a, (leftcol)
-        cp      40
+        cp      b
         jp      z, ml_wait
         add     a, 10
-        cp      41
+        cp      b
         jp      c, kr_set
-        ld      a, 40
+        ld      a, b
 kr_set:
         ld      (leftcol), a
         jp      main_loop
@@ -5688,7 +5755,6 @@ kd_msg:
 
 save_sp: ds     2
 probe_sv: ds    1
-emm_cnt: ds     1
 emid_cur: ds    1
 lr_dest: ds     2
 al_len: ds      1
@@ -5833,7 +5899,6 @@ fs_n:   ds      2
 fs_i:   ds      2
 fs_st:  ds      1
 dptr:   ds      2
-ds_src: ds      2
 
 ; (2026-12-15) the document/view variables, the history
 ; table and the scratch below live in the fixed work
@@ -5896,6 +5961,9 @@ doc_sjis        equ     07bceh          ; stored doc has SJIS
 fs_light        equ     07bcfh          ; read-only fs_begin
 fc_line         equ     07bd0h          ; fence cache line
 fc_state        equ     07bd2h          ; fence cache state
+scr_w           equ     07bd3h          ; current text width
+                                        ; 40/80 (DISP_INFO at
+                                        ; startup)
 
 msg_fmt:
         db      "Formating now ...", 0

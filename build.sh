@@ -547,7 +547,9 @@ PYEOF
 # GRAMSV / GRMTST (roadmap 193, GRAM resource layer):
 # pool-seat module at 0x9000 plus its proof program.
 # Packed on uni3.d88 only: shell.d88 is exactly full
-# (1280 records with PAGE.TXT), as with GWDRV's first
+# (1280 records; PAGE.TXT sample moved off shell.d88
+# in the 80-column consumer follow-up, still on uni.d88),
+# as with GWDRV's first
 # landing the UNI set is the carrier until a
 # redistribution (roadmap 19 judgement).
 "$PASMO" src/gramsv.z80 build/gramsv.bin build/gramsv.lst
@@ -603,9 +605,9 @@ def sym(name):
     m = re.search(rf"^{name}\s+EQU\s+([0-9A-F]+)H", lst, re.M)
     return int(m.group(1), 16)
 body = sym("inst_body_end") - sym("inst_body")
-if body > 18 * 256:
-    sys.exit(f"jcon resident body {body} bytes exceeds 18 pool blocks (4608)")
-print(f"jcon resident body: {body} bytes (18 pool blocks)")
+if body > 19 * 256:
+    sys.exit(f"jcon resident body {body} bytes exceeds 19 pool blocks (4864)")
+print(f"jcon resident body: {body} bytes (19 pool blocks)")
 PY
 # RDGTST (roadmap 194, GRAM composite RAMDISK proof):
 # run after I G 100; packed on uni3.d88 with GRAMSV/GWDRV.
@@ -992,8 +994,7 @@ tools/putfiles build/shell.d88 --fs1 \
     build/cal.bin CAL 0x4000 \
     build/diff.bin DIFF 0x4000 \
     build/patch.bin PATCH 0x4000 \
-    build/rcs.bin RCS 0x4000 \
-    src/PAGE.TXT PAGE.TXT 0
+    build/rcs.bin RCS 0x4000
 tools/mkd88 build/bootstub.bin build/fd.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/fd.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \

@@ -23,12 +23,14 @@
 ; X1 only in v1 (CFIO is X1-only; same constraint as
 ; TinyAWK 128, sed 220 and grep 219).
 ;
-; Display rules (40-column console, CONOUT):
+; Display rules (current console width, 40 or 80
+; columns via DISP_INFO, CONOUT):
 ;   - CRLF, LF and lone CR are all one newline.
 ;   - TAB expands to the next multiple-of-8 column;
-;     a tab that would cross column 40 wraps to the
-;     next row and is consumed there.
-;   - Long lines hard-wrap at column 40 (no marker).
+;     a tab that would cross the right edge wraps to
+;     the next row and is consumed there.
+;   - Long lines hard-wrap at the right edge (no
+;     marker).
 ;   - Control bytes print as ^X (DEL as ^?), so a
 ;     binary file stays readable as text.
 ;   - Bytes >= 0x80 print as one '?' per character:
@@ -74,6 +76,11 @@ STATUS          equ     0e680h          ; test signature
         include "src/veropt.inc"
 
 pager_main:
+        rst     008h
+        db      061h                    ; DISP_INFO: B = columns
+        ld      a, b
+        inc     a
+        ld      (scr_lim), a            ; wrap limit = width + 1
         xor     a
         ld      (files_ok), a
         ld      (files_missing), a
@@ -348,7 +355,8 @@ li_lp:
         ; normal unit, width in b
         ld      a, (scan_col)
         add     a, b
-        cp      41
+        ld      hl, scr_lim
+        cp      (hl)
         jr      c, li_col
         ; wrap before this unit
         call    idx_add_pre
@@ -360,7 +368,8 @@ li_tab:
         ld      a, (scan_col)
         and     0f8h
         add     a, 8
-        cp      41
+        ld      hl, scr_lim
+        cp      (hl)
         jr      c, li_col
         ; tab crosses the edge: wrap, tab consumed;
         ; next row starts after the tab byte
@@ -676,7 +685,8 @@ emit_unit:
         ld      a, (col)
         ld      hl, unit_b
         add     a, (hl)
-        cp      41
+        ld      hl, scr_lim
+        cp      (hl)
         jr      c, eu_put
         call    eu_wrap
         ld      a, (quit_flag)
@@ -714,7 +724,8 @@ eu_tab:
         ld      a, (col)
         and     0f8h
         add     a, 8
-        cp      41
+        ld      hl, scr_lim
+        cp      (hl)
         jr      c, eu_tab_go
         ; crosses the edge: wrap, tab consumed
         jp      eu_wrap
@@ -1084,5 +1095,7 @@ pre_ptr:
         dw      0
 scan_col:
         db      0
+scr_lim:
+        db      41                      ; width + 1 (40-col default)
 namebuf:
         ds      64

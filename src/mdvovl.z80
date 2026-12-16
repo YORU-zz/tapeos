@@ -81,6 +81,13 @@
 ;
 ; Display model (from the KANJI demo, roadmap 26; the
 ; two-cell form aligns MDV with JCON, 2026-12-16): an
+; (80-column follow-up, roadmap 232: the window width,
+; the GVRAM row clear and the all-rows stride follow
+; DISP_INFO's current width, queried by ov_width at the
+; entries that need it. The glyph draw itself takes a
+; cell offset from the caller, and the GVRAM port scheme
+; (j << 11) + cell is cell-addressed, so a pair is two
+; cells at either width.)
 ; SJIS pair is TWO display cells, the same width as
 ; the legacy fallback's two halfwidth glyphs. Both
 ; text cells are blanked and the Misaki 8x8 glyph,
@@ -1138,7 +1145,23 @@ ov_nibtab:
 ; GVRAM. Port for block offset j of cell c is
 ; (j << 11) + c, j = 8..31 (the KANJI demo's scheme).
 ; ---------------------------------------------------------------
+
+; ov_width: refresh (scr_w) from DISP_INFO (RST 08H,
+; DB 61H, B = columns 40/80). An old kernel answers
+; carry and the width stays as it was (40 at load).
+; Destroys af, bc, de.
+ov_width:
+        rst     008h
+        db      061h
+        ret     c
+        ld      a, b
+        ld      (scr_w), a
+        ret
+
 ovl_clrrow:
+        push    hl
+        call    ov_width
+        pop     hl
         ld      (ov_cc), hl
         ld      a, 8
         ld      (ov_j), a
@@ -1151,8 +1174,13 @@ ocr_j:
         or      h
         ld      b, a
         ld      c, l
+        ld      a, (scr_w)
+        cp      41
         ld      e, 8                    ; 40 cells, unrolled
-        xor     a                       ; five at a time
+        jr      c, ocr_n                ; five at a time
+        ld      e, 16                   ; 80 cells
+ocr_n:
+        xor     a
 ocr_x:
         out     (c), a
         inc     bc
@@ -1174,6 +1202,7 @@ ocr_x:
         ret
 
 ovl_clrall:
+        call    ov_width
         xor     a
         ld      (ov_rc), a
         ld      hl, 0
@@ -1182,7 +1211,9 @@ oca_lp:
         ld      hl, (ov_rw)
         call    ovl_clrrow
         ld      hl, (ov_rw)
-        ld      de, 40
+        ld      a, (scr_w)
+        ld      e, a
+        ld      d, 0
         add     hl, de
         ld      (ov_rw), hl
         ld      a, (ov_rc)
@@ -1269,7 +1300,8 @@ ovfp_mk:
 ; A = leftcol, B = line length, C = attribute, HL =
 ; first cell. Walks the line in display cells (an SJIS
 ; pair is two cells, as in the inline path), draws the
-; window [leftcol, leftcol+40), and returns A = 1 when
+; window [leftcol, leftcol+(scr_w)), and returns
+; A = 1 when
 ; any glyph was drawn. A pair straddling either window
 ; edge is not split: its one visible cell is blanked.
 ; Control bytes (< 020h, 07Fh) draw blank, as in MDV's
@@ -1278,6 +1310,11 @@ ovfp_mk:
 ; ---------------------------------------------------------------
 ovl_copyrow:
         ld      (ov_cc), hl             ; window cell cursor
+        push    af
+        push    bc
+        call    ov_width
+        pop     bc
+        pop     af
         ld      (ov_win0), a            ; leftcol
         ld      a, b
         ld      (ov_len), a
@@ -1293,7 +1330,8 @@ ovcp_lp:
         cp      (hl)
         jr      c, ovcp_go              ; left of the window
         sub     (hl)
-        cp      40
+        ld      hl, scr_w
+        cp      (hl)
         jp      nc, ovcp_done           ; window filled
 ovcp_go:
         ld      a, (ov_src)
@@ -1359,7 +1397,9 @@ ovcp_kjg:
                                         ; left edge: blank it
 ovcp_kjwin:
         sub     (hl)                    ; cx - leftcol
-        cp      39
+        inc     a
+        ld      hl, scr_w
+        cp      (hl)
         jr      z, ovcp_kjblank         ; head at the right
                                         ; edge: blank it
         ld      a, 1
@@ -1453,17 +1493,17 @@ ovil_yes:
 ; ov_putc: A = char, HL = cell: write the text cell
 ; with (ov_atr) - the same port scheme as MDV's putcell
 ; (char plane page 030h, attribute plane page 020h).
+; Destroys bc, de, af; hl is preserved.
 ov_putc:
-        push    af
+        ld      d, a
         ld      c, l
         ld      a, h
         add     a, 030h
         ld      b, a
-        pop     af
+        ld      a, d
         out     (c), a
-        ld      c, l
-        ld      a, h
-        add     a, 020h
+        ld      a, b
+        sub     010h
         ld      b, a
         ld      a, (ov_atr)
         out     (c), a
@@ -1884,3 +1924,4 @@ ov_esc:         db      0
 ov_pn:          db      0
 ov_pi:          db      0
 ov_pc:          db      0
+scr_w:          db      40               ; current text width

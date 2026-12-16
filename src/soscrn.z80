@@ -55,6 +55,15 @@
 ;   1B ESC   ignored on output
 ;   1C/1D/1E/1F  cursor right/left/up/down (clamped)
 ;   others   ignored
+; The guest screen is a 40x25 specification (#WIDTH
+; reports 40, #WIDCH stays 40), so the session forces
+; the host text width to 40 at install (DISP_MODE,
+; spec 13.5) and restores the previous width in
+; sos_restore -- the single exit path, also used by
+; #HOT/#COLD and by the SOSWRAP loader generated from
+; this source. A guest that never returns (reset /
+; hang) leaves the host at 40; WIDTH 80 re-selects.
+;
 ; The wrapper keeps a shadow cursor (sos_xy) because
 ; TOS IOCS has LOCATE (set) but no cursor read; CSR
 ; answers from the shadow.  The installer clears the
@@ -121,9 +130,21 @@ msg_done:
 test_mode:
         db      0
 
-; sos_install: save the overwritten band, lay the work
-; area and jump table, clear the screen (shadow sync).
+; sos_install: force 40 columns (before the band is
+; overwritten, while the nucleus is intact), save the
+; overwritten band, lay the work area and jump table,
+; clear the screen (shadow sync).
 sos_install:
+        rst     008h
+        db      061h                    ; DISP_INFO: b = cols
+        ld      a, b
+        ld      (sos_prevw), a
+        cp      40
+        jr      z, si_40
+        ld      a, 40
+        rst     008h
+        db      062h                    ; DISP_MODE 40
+si_40:
         ld      hl, SOS_LO
         ld      de, save_buf
         ld      bc, SOS_LEN
@@ -209,12 +230,20 @@ fj_done:
         pop     de
         ret
 
-; sos_restore: put the saved nucleus bytes back.
+; sos_restore: put the saved nucleus bytes back,
+; then restore the host text width saved at install
+; (DISP_MODE clears the screen; the shell prompt is
+; redrawn on return). No switch when it was 40.
 sos_restore:
         ld      hl, save_buf
         ld      de, SOS_LO
         ld      bc, SOS_LEN
         ldir
+        ld      a, (sos_prevw)
+        cp      40
+        ret     z
+        rst     008h
+        db      062h                    ; DISP_MODE prev
         ret
 
 ; #HOT / #COLD in this advance work: restore the
@@ -914,9 +943,10 @@ sl_y:
         ret
 
 ; #WIDCH (2030): A <= 40 -> 40 columns, else 80.
-; TOS is fixed at 40 columns, so 80 is accepted but
-; the screen stays 40 and #WIDTH keeps reporting 40
-; (the reduced-operation form).
+; The guest screen is 40 columns (the session forces
+; the host to 40, see sos_install), so 80 is accepted
+; but the screen stays 40 and #WIDTH keeps reporting
+; 40 (the reduced-operation form).
 sos_widch:
         push    bc
         push    de
@@ -1110,6 +1140,8 @@ sos_prcnt:
         dw      0
 sos_brk:
         db      0
+sos_prevw:
+        db      40                      ; host width at install
 sos_kbbuf:
         ds      128
 save_buf:

@@ -16,8 +16,11 @@
 ; TOSW kernel file services (roadmap 110: FS1 and legacy
 ; media alike, files interchange with SCED / EDAS), direct text
 ; VRAM rendering (char plane page 030h, attribute plane
-; page 020h, cell = y*40 + x - the TapeOS text screen is
-; 40 x 25), and a verification block at 0e680h.
+; page 020h, cell = y*SCRW + x - the TapeOS text screen
+; is 40 x 25, or 80 x 25 in the 80-column mode of
+; roadmap 232; SCRW is probed through DISP_INFO and
+; every stride / visible-column computation follows
+; it), and a verification block at 0e680h.
 ;
 ; Unlike SCED/MDV, CALC needs no EMM: the cell store lives
 ; in main RAM, so it also runs on a stock core. When an
@@ -64,8 +67,8 @@
 ;   stack: own, top at 08000h (set at entry)
 ;
 ; Grid: columns A..Z (26), rows 1..99. Column display
-; width 9 by default (8 chars + 1 gap), 4 columns and
-; 22 rows visible in the 40 x 25 window. Per-column
+; width 9 by default (8 chars + 1 gap), 4 columns (8 in
+; 80-column mode) and 22 rows visible in the window. Per-column
 ; widths (211, '/' W) and per-cell alignment / colour
 ; (211, '/' F, format byte in record offset 15) are
 ; session layout state: the drawing honours them in
@@ -192,6 +195,11 @@ COLWID          equ     0c640h
 DG_FLDW         equ     0c65ah          ; current field width
 DG_FMT          equ     0c65bh          ; current format byte
 DG_X            equ     0c65ch          ; running field x offset
+SCRW            equ     0c65dh          ; (232) text columns,
+                                        ; 40 or 80 (DISP_INFO);
+                                        ; layout-state tail,
+                                        ; modules read it as
+                                        ; EX_SCRW (calc_ex.inc)
 NAMECNT         equ     0c680h
 NAMETAB         equ     0c681h
 NAME_MAX        equ     32
@@ -395,6 +403,7 @@ calc_start:
         xor     a                       ; (240) swap registry
         ld      (SW_STATE), a           ; unprobed
         call    cfg_load                ; .CALC.CFG, if any
+        call    probe_scrw              ; (232) 40 / 80 cols
         call    arg_startup
         call    adjust_view             ; config start cell
         call    recalc_all
@@ -942,7 +951,8 @@ av_c:
 av_c1:
         ; (211) scroll right until the cursor column
         ; fits: the pitches from (left_col) to the
-        ; cursor must sum to at most 37.
+        ; cursor must sum to at most SCRW-3 (37 in
+        ; 40-column mode, 77 in 80-column mode).
         ld      a, (left_col)
         ld      c, a                    ; c = column
         ld      d, 0                    ; d = width sum
@@ -957,9 +967,12 @@ av_lp:
         inc     c
         jr      av_lp
 av_fit:
-        ld      a, d
-        cp      38
-        jr      c, visc_recompute        ; fits (<= 37)
+        ld      a, (SCRW)
+        sub     2                       ; fits iff the
+        cp      d                       ; sum < SCRW-2
+        jr      z, av_scroll
+        jr      nc, visc_recompute
+av_scroll:
         ld      hl, left_col
         inc     (hl)
         jr      av_c1
@@ -1014,10 +1027,11 @@ col_pitch:
         ret
 
 ; visc_recompute (211): (cfg_visc) = how many
-; columns from (left_col) fit the 37-char grid
-; width (40 - 3 gutter), at least one. The EXCSFX
-; GOTO clamp reads (cfg_visc) as before; with
-; uniform widths this is the old 37/pitch.
+; columns from (left_col) fit the SCRW-3-char grid
+; width (37 / 77; SCRW less the 3-char gutter),
+; at least one. The EXCSFX GOTO clamp reads
+; (cfg_visc) as before; with uniform widths the
+; 40-column count is the old 37/pitch.
 visc_recompute:
         ld      a, (left_col)
         ld      c, a                    ; c = column
@@ -1029,9 +1043,12 @@ vr_lp:
         jr      z, vr_dn
         call    col_pitch
         add     a, d
-        cp      38
-        jr      nc, vr_dn               ; sum > 37: stop
         ld      d, a
+        ld      a, (SCRW)
+        sub     2
+        cp      d
+        jr      z, vr_dn                ; sum >= SCRW-2:
+        jr      c, vr_dn                ; stop
         inc     b
         inc     c
         jr      vr_lp
@@ -4344,8 +4361,10 @@ nm_close:
 ; ---------------------------------------------------------------
 ; Rendering. Direct text VRAM writes, as in SCED/MDV:
 ; char plane page 030h, attribute plane page 020h,
-; cell offset = y*40 + x; only the low 3 attribute
-; bits (foreground colour) are displayed safely.
+; cell offset = y*SCRW + x (SCRW = 40 or 80, probed
+; from DISP_INFO; roadmap 232); only the low 3
+; attribute bits (foreground colour) are displayed
+; safely.
 ; ---------------------------------------------------------------
 A_BASE          equ     7               ; white
 A_DIM           equ     1               ; blue
@@ -4355,21 +4374,42 @@ A_BTN           equ     3               ; magenta
 A_ERR           equ     2               ; red
 A_OK            equ     6               ; yellow
 
+; probe_scrw (232): refresh (SCRW) from DISP_INFO
+; (RST 08H + DB 61H, B = current text columns).
+; Anything but a clean 80 answer (carry set on a
+; kernel without the service, B = 40) means 40, so
+; the 40-column behaviour is exactly the old one.
+; Clobbers a/bc/de; hl preserved (DISP_INFO contract).
+probe_scrw:
+        rst     008h
+        db      061h                    ; DISP_INFO
+        jr      c, psw_40
+        ld      a, b
+        cp      80
+        jr      z, psw_st
+psw_40:
+        ld      a, 40
+psw_st:
+        ld      (SCRW), a
+        ret
+
 ; putcell: hl = cell offset, a = char, attr in (cattr).
+; The offset is below 2048 (80 x 25 = 2000), so its
+; high byte is 0..7 and the plane pages are single
+; bits on it: set 5+4 gives the char plane (030h+h),
+; res 4 the attribute plane (020h+h). That drops the
+; push/pop af and the second port computation of the
+; old form: 79 T-states a cell against 106, and the
+; flags now survive (out/ld/set/res touch none).
 putcell:
-        push    af
         ld      c, l
-        ld      a, h
-        add     a, 030h
-        ld      b, a
-        pop     af
-        out     (c), a                  ; char plane
-        ld      c, l
-        ld      a, h
-        add     a, 020h
-        ld      b, a
+        ld      b, h
+        set     5, b
+        set     4, b                    ; char plane port
+        out     (c), a
+        res     4, b                    ; attribute plane
         ld      a, (cattr)
-        out     (c), a                  ; attribute plane
+        out     (c), a
         ret
 
 ; set_msg: hl = message (0-terminated), a = attr.
@@ -4379,9 +4419,14 @@ set_msg:
         ret
 
 ; emit_row: (er_row) = screen row, hl = text (NUL
-; terminated), a = attr. Writes exactly 40 cells.
+; terminated), a = attr. Writes exactly SCRW cells
+; (232: the width is re-probed here, so a module
+; that switched the mode cannot leave a stale
+; stride behind; draw_all probes before its
+; adjust_view for the same reason).
 emit_row:
         ld      (cattr), a
+        call    probe_scrw              ; hl preserved
         ex      de, hl                  ; de = text
         ld      a, (er_row)
         ld      l, a
@@ -4394,7 +4439,12 @@ emit_row:
         add     hl, hl
         add     hl, hl
         add     hl, bc                  ; row * 40
-        ld      b, 40
+        ld      a, (SCRW)
+        cp      80
+        jr      nz, er_cnt
+        add     hl, hl                  ; row * 80
+er_cnt:
+        ld      b, a                    ; SCRW cells
 er_lp:
         ld      a, (de)
         or      a
@@ -4489,6 +4539,7 @@ sig_magic:
 
 ; draw_all: status row, header row, grid, message row.
 draw_all:
+        call    probe_scrw      ; (232) current columns
         call    adjust_view     ; (211) width changes and
                                 ; module cursor moves can
                                 ; leave the cursor outside
@@ -4661,7 +4712,8 @@ dc_lp:
 draw_header:
         ld      hl, CELLBUF
         ld      (ds_p), hl
-        ld      b, 40
+        ld      a, (SCRW)
+        ld      b, a
         ld      a, ' '
 dh_f:
         call    ds_ch
@@ -4708,8 +4760,10 @@ dh_c:
         ld      (ds_p2), a
         jr      dh_c
 dh_emit:
+        ld      hl, CELLBUF
+        ld      a, (SCRW)
+        call    hl_add_a
         xor     a
-        ld      hl, CELLBUF + 40
         ld      (hl), a
         ld      a, 1
         ld      (er_row), a
@@ -4739,7 +4793,8 @@ dh_h2:
         dec     a
         srl     a                       ; (fldw-1)/2
         add     a, d
-        add     a, 40                   ; row 1
+        ld      hl, SCRW
+        add     a, (hl)                 ; row 1 offset
         ld      l, a
         ld      h, 0
         ld      a, (cfg_chdc)
@@ -4752,7 +4807,10 @@ dh_h2:
 draw_grid:
         xor     a
         ld      (dg_v), a
-        ld      hl, 80                  ; row 2 offset
+        ld      a, (SCRW)
+        add     a, a                    ; row 2 offset
+        ld      l, a
+        ld      h, 0
         ld      (dg_off), hl
 dg_lp:
         ld      a, (dg_v)
@@ -4760,7 +4818,9 @@ dg_lp:
         ret     z
         call    draw_grow
         ld      hl, (dg_off)
-        ld      de, 40
+        ld      a, (SCRW)
+        ld      e, a
+        ld      d, 0
         add     hl, de
         ld      (dg_off), hl
         ld      a, (dg_v)
@@ -4827,12 +4887,41 @@ dg_cl:
         ld      b, a
         ld      a, (dg_c)
         cp      b
-        ret     z
+        jr      z, dg_pad
         call    draw_gcell
         ld      a, (dg_c)
         inc     a
         ld      (dg_c), a
         jr      dg_cl
+; dg_pad (232): in 80-column mode blank the cells
+; right of the last visible column, so shell text
+; does not survive beside the grid. 40-column mode
+; returns at once: the old drawing is untouched.
+dg_pad:
+        ld      a, (SCRW)
+        cp      80
+        ret     nz
+        ld      b, a
+        ld      a, (DG_X)
+        cp      b
+        ret     nc                      ; grid fills row
+        ld      c, a                    ; c = DG_X
+        ld      a, b
+        sub     c
+        ld      b, a                    ; b = cells to blank
+        ld      a, A_BASE
+        ld      (cattr), a
+        ld      hl, (dg_off)
+        ld      a, c
+        call    hl_add_a                ; hl = first blank
+dg_pl:
+        push    bc
+        ld      a, ' '
+        call    putcell                 ; hl preserved
+        pop     bc
+        inc     hl
+        djnz    dg_pl
+        ret
 ; draw_gcell: the cell at (dg_row, left_col + dg_c),
 ; written at (dg_off) + (DG_X), this column's field
 ; width chars + gap (211: per-column widths, and the

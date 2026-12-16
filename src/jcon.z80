@@ -15,6 +15,26 @@
 ; Arguments follow the roadmap-82 convention; no
 ; interactive input in any form.
 ;
+; Width: 40 columns only. The glyph geometry is the
+; reason, not just the shadow: a fullwidth pair is
+; two 8px cells = a 16px glyph in the 320px GRAM
+; plane, and in 80-column mode two text cells are
+; 8px, so pairs cannot align with the plane at any
+; shadow size. Installing in 80-column mode is
+; therefore refused explicitly (WIDTH 40 first;
+; QUERY / OFF still work). If the width is switched
+; to 80 while installed, the stages degrade instead
+; of writing y*40 cells onto an 80-stride screen:
+; CONOUT passes through to the next stage (ASCII /
+; halfwidth kana only, SJIS pairs are dropped by the
+; nucleus), KEYIN passes keys unmarked, and GETLIN
+; becomes a plain append/backspace input with no
+; SKK conversion or candidate line. Switching back
+; to 40 resumes full operation (the shadow is stale
+; after the mode switch's screen clear; scroll
+; redraws may show pre-switch lines until they
+; scroll off -- reinstall to resync).
+;
 ; Display model: 40x25 cells. ASCII and halfwidth
 ; katakana are one cell; an SJIS pair is TWO cells,
 ; drawn as a Misaki 8x8 glyph doubled horizontally
@@ -58,7 +78,7 @@
 ; Assemble from the tapeos/ directory.
 
 IOCS_BASE       equ     0e400h
-INST_BLOCKS     equ     18              ; resident body blocks
+INST_BLOCKS     equ     19              ; resident body blocks
 JCON_ID         equ     'J'
 CUR_X           equ     0e900h
 CUR_Y           equ     0e901h
@@ -140,6 +160,17 @@ jc_main:
         call    get_argc
         or      a
         jp      nz, jc_usage
+        ; 40 columns only (see header): refuse before
+        ; touching GRAM or the pool
+        rst     008h
+        db      061h                    ; DISP_INFO: b = cols
+        ld      a, b
+        cp      40
+        jr      z, jc_width_ok
+        ld      hl, msg_width
+        call    C_PRTMSG
+        ret
+jc_width_ok:
         ; HOOKSV must be resident (JCON is a registrant)
         call    hook_base
         jp      c, jc_nohook
@@ -751,6 +782,7 @@ msg_nohook:     db      "JCON: HOOKSV REQUIRED", 13, 10, 0
 msg_grambusy:   db      "JCON: GRAM HELD BY ", 0
 msg_regerr:     db      "JCON: REGISTER ERR ", 0
 msg_usage:      db      "USAGE: G 4000 [OFF|QUERY]", 13, 10, 0
+msg_width:      db      "JCON: 40-COLUMN MODE ONLY (WIDTH 40 FIRST)", 13, 10, 0
 jc_base:        dw      0
 jc_shdw:        dw      0
 jc_shdw_new:    db      0
@@ -963,6 +995,9 @@ inst_patches:
         dw      p199 + 1 - inst_body
         dw      p201 + 1 - inst_body
         dw      p202 + 1 - inst_body
+        dw      p203 + 1 - inst_body
+        dw      p204 + 1 - inst_body
+        dw      p205 + 1 - inst_body
         dw      0
 
 inst_name:      db      "JCON      "
@@ -1024,6 +1059,26 @@ jc_s1:
         add     hl, de
         push    hl
         pop     ix
+        ; 80-column degrade: pass the character to the
+        ; next stage untouched (stack: af, ix, hl, de,
+        ; bc). No y*40 cell is written at 80 stride.
+        rst     008h
+        db      061h                    ; DISP_INFO: b = cols
+        ld      a, b
+        cp      40
+        jr      z, jco_40
+        xor     a
+        ld      (ix + JC_PEND), a
+        ld      l, (ix + JC_NEXT)
+        ld      h, (ix + JC_NEXT + 1)
+        pop     af                      ; the character
+        pop     ix
+        ex      (sp), hl                ; hl = caller's,
+                                        ; (sp) = next stage
+        pop     de
+        pop     bc
+        ret                             ; tail-jump to next
+jco_40:
         pop     af
         ld      (ix + JC_CH), a
         ld      a, (CUR_X)
@@ -1906,6 +1961,13 @@ jc_s2:
 p061:        call    jc_ki_call
         pop     ix
         ld      (ix + JC_CH), a
+        ; 80-column degrade: no SKK markers / trigger
+        ; recording; the key passes as-is
+        rst     008h
+        db      061h                    ; DISP_INFO: b = cols
+        ld      a, b
+        cp      40
+p204:        jp      nz, jki_ret
         ; IME present and kana mode on?
         ld      l, (ix + 41)
         ld      h, (ix + 42)
@@ -2030,6 +2092,14 @@ jc_s3:
         xor     a
         ld      (ix + JC_GLLEN), a
         ld      (ix + JC_CONV), a
+        ; 80-column degrade: plain append/backspace
+        ; input (jgl80), no conversion / candidate line
+        rst     008h
+        db      061h                    ; DISP_INFO: b = cols
+        ld      a, b
+        cp      40
+p205:        jp      nz, jgl80
+        xor     a
         ld      (ix + 40), a
         ld      (ix + 47), a
         ld      (ix + 102), a
@@ -3168,5 +3238,74 @@ key_buf:        ds      33
 hdr_buf:        ds      64
 cand_buf:       ds      272
 okuri_buf:      ds      32
+
+; jgl80: GETLIN in 80-column degrade. Append /
+; backspace only; echo goes through the IOCS CONOUT
+; entry so the chain above (IME kana, width-aware)
+; and the JCON bypass below handle the display.
+; Kana bytes are stored as received (no fullwidth
+; conversion, no SKK). Same return contract as
+; jc_getlin: A = length, HL = buffer, BC/DE kept.
+jgl80:
+        xor     a
+        ld      (ix + 40), a            ; marker flag off
+        ld      (ix + 102), a           ; trigger replay off
+jgl80_loop:
+p203:        call    jc_gl_keyin
+        cp      00dh
+        jr      z, jgl80_done
+        cp      008h
+        jr      z, jgl80_bs
+        cp      007fh
+        jr      z, jgl80_bs
+        cp      020h
+        jr      c, jgl80_loop
+        ld      (ix + JC_CH), a
+        ld      a, (ix + JC_GLLEN)
+        cp      (ix + JC_GLMAX)
+        jr      nc, jgl80_loop
+        ld      e, a
+        ld      d, 0
+        ld      l, (ix + JC_GLBUF)
+        ld      h, (ix + JC_GLBUF + 1)
+        add     hl, de
+        ld      a, (ix + JC_CH)
+        ld      (hl), a
+        inc     (ix + JC_GLLEN)
+        call    0e406h                  ; IOCS CONOUT (echo)
+        jr      jgl80_loop
+jgl80_bs:
+        ld      a, (ix + JC_GLLEN)
+        or      a
+        jr      z, jgl80_loop
+        dec     a
+        ld      (ix + JC_GLLEN), a
+        ld      a, 008h
+        call    0e406h
+        ld      a, ' '
+        call    0e406h
+        ld      a, 008h
+        call    0e406h
+        jr      jgl80_loop
+jgl80_done:
+        ld      a, (ix + JC_GLLEN)
+        ld      e, a
+        ld      d, 0
+        ld      l, (ix + JC_GLBUF)
+        ld      h, (ix + JC_GLBUF + 1)
+        add     hl, de
+        xor     a
+        ld      (hl), a                 ; NUL terminate
+        ld      a, 00dh
+        call    0e406h
+        ld      a, 00ah
+        call    0e406h
+        ld      a, (ix + JC_GLLEN)
+        ld      l, (ix + JC_GLBUF)
+        ld      h, (ix + JC_GLBUF + 1)
+        pop     ix
+        pop     de
+        pop     bc
+        ret
 
 inst_body_end:

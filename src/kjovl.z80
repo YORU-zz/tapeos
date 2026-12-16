@@ -78,6 +78,14 @@
 ;                   when the font is live, '??'
 ;                   without).
 ;
+; 80-column follow-up (roadmap 232): the row window,
+; the GVRAM row clear / all-rows stride and the
+; conversion status row follow DISP_INFO's current
+; width (ov_width). The glyph draw takes a cell offset
+; from the caller and the GVRAM port scheme
+; (j << 11) + cell is cell-addressed, so a pair is two
+; cells at either width.
+;
 ; Pair rule (shared with the editor body's pair-unit
 ; editing): a lead byte (081h..09fh, 0e0h..0fch)
 ; followed by a trail byte in 040h..0fch except 07fh
@@ -948,6 +956,7 @@ ovd_f:
         ld      a, (ov_trail)           ; pair = fullwidth
         ld      (ov_wide), a
         call    ov_fetch                ; glyph -> ov_gbuf
+        call    ov_expand               ; -> ov_ebuf pairs
         ld      hl, (ov_cell)
         ld      a, ' '
         call    ov_putc                 ; blank text cell
@@ -981,58 +990,58 @@ ovd_mk:
         ld      hl, ov_atr
         and     (hl)                    ; colour bit present?
         ld      (ov_m), a
-        xor     a
-        ld      (ov_r), a               ; glyph row 0..7
+        ; register form (MDVOVL's, roadmap 203 speed
+        ; work): bc is the GVRAM port for glyph row 0 -
+        ; ((j0 << 3) | cell >> 8, cell & 0ffh) - and each
+        ; following row's port is the previous one with
+        ; 8 added to the high byte. The second cell's
+        ; port is bc + 1. hl walks the expanded byte
+        ; pairs, e counts the rows. A dangling glyph
+        ; writes only the left byte of each pair.
+        ld      hl, (ov_cell)
+        ld      a, (ov_j0)
+        add     a, a
+        add     a, a
+        add     a, a                    ; j0 << 3
+        or      h                       ; | cell >> 8
+        ld      b, a
+        ld      c, l
+        ld      hl, ov_ebuf
+        ld      e, 8                    ; glyph rows
 ovd_rl:
         ld      a, (ov_m)
         or      a
         jr      z, ovd_z
-        ld      a, (ov_r)
-        ld      e, a
-        ld      d, 0
-        ld      hl, ov_gbuf
-        add     hl, de
-        ld      a, (hl)
-        jr      ovd_o
-ovd_z:
-        xor     a
-ovd_o:
-        ld      (ov_by), a
-        ld      a, (ov_j0)              ; port = ((j0 + r)
-        ld      hl, ov_r                ;   << 11) + cell
-        add     a, (hl)
-        add     a, a
-        add     a, a
-        add     a, a                    ; (j0 + r) << 3
-        ld      hl, (ov_cell)
-        or      h                       ; | cell >> 8
-        ld      b, a
-        ld      c, l                    ; BC = GVRAM port
+        ld      a, (hl)                 ; left byte
+        out     (c), a
+        inc     hl
         ld      a, (ov_wide)
         or      a
-        jr      z, ovd_out1
-        ld      a, (ov_by)              ; left cell: high
-        rrca                            ; nibble, bits doubled
-        rrca
-        rrca
-        rrca
-        and     00fh
-        call    ov_nib
+        jr      z, ovd_nx1              ; dangling: one cell
+        inc     bc
+        ld      a, (hl)                 ; right byte
         out     (c), a
-        inc     bc                      ; right cell: low
-        ld      a, (ov_by)              ; nibble, bits doubled
-        and     00fh
-        call    ov_nib
+        dec     bc
+ovd_nx1:
+        inc     hl
+        jr      ovd_nx
+ovd_z:
+        xor     a
         out     (c), a
-        jr      ovd_rnx
-ovd_out1:
-        ld      a, (ov_by)
+        inc     hl
+        inc     hl
+        ld      a, (ov_wide)
+        or      a
+        jr      z, ovd_nx
+        inc     bc
+        xor     a
         out     (c), a
-ovd_rnx:
-        ld      a, (ov_r)
-        inc     a
-        ld      (ov_r), a
-        cp      8
+        dec     bc
+ovd_nx:
+        ld      a, b
+        add     a, 8                    ; next row's block
+        ld      b, a
+        dec     e
         jr      nz, ovd_rl
         ld      a, (ov_pj)
         inc     a
@@ -1041,14 +1050,62 @@ ovd_rnx:
         jp      nz, ovd_pl
         ret
 
-; ov_nib: A = nibble 0..15 -> A = its bits doubled
-; (JCON's glyph_expand table). Preserves BC.
-ov_nib:
+; ov_expand: ov_gbuf (8 rows of 8 dots) -> ov_ebuf
+; (8 rows of byte pairs). A pair glyph's bits are
+; doubled horizontally (16x8, JCON's nibble-table
+; expansion); a dangling glyph's left byte is the
+; glyph byte itself and the right byte is unused.
+ov_expand:
+        ld      hl, ov_gbuf
+        ld      de, ov_ebuf
+        ld      b, 8
+ovx_lp:
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        push    bc
+        ld      c, a
+        ld      a, (ov_wide)
+        or      a
+        jr      z, ovx_1
+        ld      a, c
+        rrca
+        rrca
+        rrca
+        rrca
+        and     00fh                    ; high nibble: left
+        call    ovx_nib
+        ld      (de), a
+        inc     de
+        ld      a, c
+        and     00fh                    ; low nibble: right
+        call    ovx_nib
+        ld      (de), a
+        inc     de
+        jr      ovx_nx
+ovx_1:
+        ld      a, c
+        ld      (de), a
+        inc     de
+        xor     a
+        ld      (de), a
+        inc     de
+ovx_nx:
+        pop     bc
+        pop     hl
+        djnz    ovx_lp
+        ret
+; ovx_nib: A = nibble -> A = doubled byte; keeps DE, HL.
+ovx_nib:
+        push    hl
+        push    de
         ld      e, a
         ld      d, 0
         ld      hl, ov_nibtab
         add     hl, de
         ld      a, (hl)
+        pop     de
+        pop     hl
         ret
 ov_nibtab:
         db      000h,003h,00ch,00fh,030h,033h,03ch,03fh
@@ -1059,10 +1116,36 @@ ov_nibtab:
 ; GVRAM. Port for block offset j of cell c is
 ; (j << 11) + c, j = 8..31 (the KANJI demo's scheme).
 ; ---------------------------------------------------------------
+
+; ov_width: refresh (scr_w) from DISP_INFO (RST 08H,
+; DB 61H, B = columns 40/80). An old kernel answers
+; carry and the width stays as it was (40 at load).
+; Destroys af, bc, de.
+ov_width:
+        rst     008h
+        db      061h
+        ret     c
+        ld      a, b
+        ld      (scr_w), a
+        ret
+
+; ov_row24: hl = 24 * (scr_w), the status row's first
+; cell. Destroys af; preserves bc, de.
+ov_row24:
+        ld      hl, 24 * 40
+        ld      a, (scr_w)
+        cp      41
+        ret     c
+        add     hl, hl
+        ret
+
 ovl_clrrow_de:
         ex      de, hl                  ; entry: DE = cell
 ovl_clrrow:
         ld      (ov_cc), hl
+        push    hl
+        call    ov_width
+        pop     hl
         ld      a, 8
         ld      (ov_j), a
 ocr_j:
@@ -1074,7 +1157,8 @@ ocr_j:
         or      h
         ld      b, a
         ld      c, l
-        ld      e, 40
+        ld      a, (scr_w)
+        ld      e, a
         xor     a
 ocr_x:
         out     (c), a
@@ -1089,6 +1173,7 @@ ocr_x:
         ret
 
 ovl_clrall:
+        call    ov_width
         xor     a
         ld      (ov_rc), a
         ld      hl, 0
@@ -1097,7 +1182,9 @@ oca_lp:
         ld      hl, (ov_rw)
         call    ovl_clrrow
         ld      hl, (ov_rw)
-        ld      de, 40
+        ld      a, (scr_w)
+        ld      e, a
+        ld      d, 0
         add     hl, de
         ld      (ov_rw), hl
         ld      a, (ov_rc)
@@ -1192,7 +1279,8 @@ ovfp_mk:
 ; than a split half-glyph; the cursor character is
 ; kept whole inside the window by the body's
 ; kj_cur_dcol, so only other rows can straddle.
-; Draws the window [left, left+40), blank-fills the
+; Draws the window [left, left+(scr_w)), blank-fills
+; the
 ; tail, and maintains the row's GVRAM dirty flag.
 ; Control bytes (< 020h, 07fh) draw blank, as in
 ; the legacy renderer; halfwidth katakana go to
@@ -1200,6 +1288,13 @@ ovfp_mk:
 ; ---------------------------------------------------------------
 ovl_drawrow:
         ld      (ov_row), a
+        push    bc
+        push    de
+        push    hl
+        call    ov_width
+        pop     hl
+        pop     de
+        pop     bc
         ld      a, b
         ld      (ov_len), a
         ld      a, c
@@ -1216,13 +1311,14 @@ ovl_drawrow:
         ld      a, (ov_row)
         call    ovl_rowpre              ; HL = first cell
 ovdr_lp:
-        ; window filled? (cx >= left and cx - left >= 40)
+        ; window filled? (cx-left >= (scr_w))
         ld      a, (ov_cx)
         ld      hl, ov_win0
         cp      (hl)
         jr      c, ovdr_go              ; cx < left: skip on
         sub     (hl)
-        cp      40
+        ld      hl, scr_w
+        cp      (hl)
         jp      nc, ovdr_done
 ovdr_go:
         ld      a, (ov_src)
@@ -1305,11 +1401,13 @@ ovdr_kjg:
         cp      (hl)
         jr      c, ovdr_kjleft          ; head left of window
         sub     (hl)                    ; x = cx - left
-        cp      39
+        inc     a
+        ld      hl, scr_w
+        cp      (hl)
         jr      nz, ovdr_kjdraw         ; fits whole
         ld      a, (ov_plen)
         cp      2
-        jr      nz, ovdr_kjdraw         ; dangling at x=39
+        jr      nz, ovdr_kjdraw         ; dangling at last x
         jr      ovdr_kjblank            ; pair at right edge
 ovdr_kjleft:
         ld      a, (ov_plen)
@@ -1490,16 +1588,15 @@ ovil_yes:
 ; putcell (char plane page 030h, attribute plane page
 ; 020h).
 ov_putc:
-        push    af
+        ld      d, a
         ld      c, l
         ld      a, h
         add     a, 030h
         ld      b, a
-        pop     af
+        ld      a, d
         out     (c), a
-        ld      c, l
-        ld      a, h
-        add     a, 020h
+        ld      a, b
+        sub     010h
         ld      b, a
         ld      a, (ov_atr)
         out     (c), a
@@ -1556,13 +1653,13 @@ ov_kbase:       db      0
 kf_ku:          db      0
 kf_ten:         db      0
 ov_gbuf:        ds      8
+ov_ebuf:        ds      16              ; expanded glyph rows
+scr_w:          db      40              ; current text width
 ov_cell:        dw      0
 ov_atr:         db      0
 ov_pj:          db      0
 ov_j0:          db      0
 ov_m:           db      0
-ov_r:           db      0
-ov_by:          db      0
 ov_cc:          dw      0
 ov_j:           db      0
 ov_rc:          db      0
@@ -3064,6 +3161,7 @@ dks_fail:
 ; its message and clears status-row glyph residue.
 ; ---------------------------------------------------------------
 ovl_stat:
+        call    ov_width
         ld      a, (cv_state)
         or      a
         jr      z, cvs_idle
@@ -3090,7 +3188,7 @@ cvs_clrgly:
         ret     z
         xor     a
         ld      (cv_glydirty), a
-        ld      hl, 960                 ; status row cells
+        call    ov_row24                ; status row cells
         jp      ovl_clrrow
 cvs_build:
         xor     a
@@ -3136,7 +3234,9 @@ cvs_clp:
         cp      (hl)
         jr      nc, cvs_cdone
         ld      a, (cv_spos)
-        cp      33
+        add     a, 7
+        ld      hl, scr_w
+        cp      (hl)
         jr      nc, cvs_cdone           ; keep room for n/m
         ld      a, ' '
         call    cv_sput
@@ -3196,7 +3296,7 @@ cvs_term:
         ld      a, (KJ_STATE)           ; glyphs need the font
         or      a
         jp      z, cvs_clrgly
-        ld      hl, 960
+        call    ov_row24
         call    ovl_clrrow
         ld      a, 1
         ld      (cv_glydirty), a
@@ -3224,7 +3324,7 @@ cvs_glp:
         ld      a, (cv_gcell)
         ld      e, a
         ld      d, 0
-        ld      hl, 960
+        call    ov_row24
         add     hl, de
         ld      a, (cv_gtrail)
         ld      b, a
@@ -3254,11 +3354,12 @@ cv_set_msgptr:                          ; (msgptr) = DE,
         ld      (hl), 006h
         ret
 
-; cv_sput: append A to the status buffer (cap 40).
+; cv_sput: append A to the status buffer (cap (scr_w)).
 cv_sput:
         ld      (cv_tmp), a
         ld      a, (cv_spos)
-        cp      40
+        ld      hl, scr_w
+        cp      (hl)
         ret     nc
         ld      e, a
         ld      d, 0
@@ -3344,8 +3445,10 @@ cvsm_ascii:
 ; the caller's blank cells still mark its place.
 cv_gadd:
         ld      a, (cv_spos)
-        cp      39
-        ret     nc
+        inc     a
+        ld      hl, scr_w
+        cp      (hl)
+        ret     nc                       ; pair at last cell
         ld      a, (cv_glycnt)
         cp      40
         ret     nc
@@ -3484,7 +3587,7 @@ cv_keybuf:      ds      32
 cv_pendbuf:     ds      5
 cv_cbuf:        ds      64
 cv_coff:        ds      192
-cv_statbuf:     ds      41
+cv_statbuf:     ds      81              ; (scr_w) cells + NUL
 cv_gly:         ds      120
 dk_ready:       db      0
 dk_base:        ds      3
