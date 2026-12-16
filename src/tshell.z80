@@ -1759,7 +1759,17 @@ sr_hooks:
 sr_in_hook:
         ld      a, (redir_in)
         or      a
+        jr      nz, sr_feed
+        ; capture only: console GETLIN stays, but its
+        ; echo is not program output and must not be
+        ; captured (cat - > FILE would double lines)
+        ld      a, c
+        or      a
         ret     z
+        ld      hl, echo_getlin
+        ld      (C_GETLIN + 1), hl
+        ret
+sr_feed:
         ld      hl, feed_keyin
         ld      (C_KEYIN + 1), hl
         ld      hl, feed_getlin
@@ -1848,9 +1858,36 @@ fk_eof:
         pop     hl
         ret
 
-; feed_getlin: HL = buf, B = max.  One line from the
-; input buffer, LF/CR stripped, NUL terminated; an
-; empty line at EOF (cat - ends there).
+; echo_getlin: console GETLIN with the capture
+; lifted for the call, so line echo (and GTLEDIT
+; redraw) reaches the screen instead of the
+; redirected output.  Same contract as GETLIN.
+echo_getlin:
+        push    bc
+        push    de
+        push    hl
+        ld      hl, (sv_conout)
+        ld      (C_CONOUT + 1), hl
+        ld      hl, (sv_getlin)
+        ld      (eg_call + 1), hl
+        pop     hl
+        pop     de
+        pop     bc
+eg_call:
+        call    0                       ; original GETLIN
+        push    af
+        push    hl
+        ld      hl, cap_conout
+        ld      (C_CONOUT + 1), hl
+        pop     hl
+        pop     af
+        ret
+
+; feed_getlin: HL = buf, B = max -> A = length,
+; HL = buf (the GETLIN contract, spec IOCS 5).
+; One line from the input buffer, LF/CR stripped,
+; NUL terminated; an empty line at EOF (cat -
+; ends there).
 feed_getlin:
         push    bc
         push    de
@@ -1886,7 +1923,11 @@ fg_cr_done:
         pop     hl
 fg_done:
         ld      (hl), 0
-        pop     hl
+        pop     de                      ; de = buf
+        or      a
+        sbc     hl, de                  ; hl = length
+        ld      a, l
+        ex      de, hl                  ; hl = buf again
         pop     de
         pop     bc
         ret

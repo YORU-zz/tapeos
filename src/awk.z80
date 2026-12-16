@@ -40,6 +40,11 @@
 ; Without a CFIO file on the disk AWK refuses with
 ; NO CFIO and returns to the shell.
 ;
+; Exit code (ARGBUF+63, spec 1.6): 0 = done,
+; 1 = error. Standard output is data only (user
+; rule 2026-12-16); fatal errors still print,
+; since no data stream exists then, and never
+; enter the OUTPUT file.
 ; Assemble from the tapeos/ directory.
 
 IOCS_BASE       equ     0e400h
@@ -228,26 +233,41 @@ awk_end:
         call    run_rules_kind
         ld      a, (out_file)
         or      a
-        ret     z
+        jr      z, awk_ok
         call    CFIO_BASE + 7           ; close
-        ret     nc
+        jr      nc, awk_ok
         ld      hl, msg_outerr
-        jp      C_PRTMSG
+        call    C_PRTMSG
+        ld      a, 1
+        jp      set_exit
+awk_ok:
+        xor     a
+        jp      set_exit
 awk_nocfio:
         ld      hl, msg_nocfio
-        jp      C_PRTMSG
+        call    C_PRTMSG
+        ld      a, 1
+        jp      set_exit
 awk_noscript:
         ld      hl, msg_noscript
-        jp      C_PRTMSG
+        call    C_PRTMSG
+        ld      a, 1
+        jp      set_exit
 awk_noinput:
         ld      hl, msg_noinput
-        jp      C_PRTMSG
+        call    C_PRTMSG
+        ld      a, 1
+        jp      set_exit
 awk_nooutput:
         ld      hl, msg_nooutput
-        jp      C_PRTMSG
+        call    C_PRTMSG
+        ld      a, 1
+        jp      set_exit
 awk_usage:
         ld      hl, msg_usage
-        jp      C_PRTMSG
+        call    C_PRTMSG
+        ld      a, 1
+        jp      set_exit
 
 ; awk_error: HL = message. Aborts the run (no END),
 ; closing the output file if one is open.
@@ -261,8 +281,21 @@ awk_error:
         call    C_CRLF
         ld      a, (out_file)
         or      a
-        ret     z
-        jp      CFIO_BASE + 7
+        jr      z, awk_err_exit
+        call    CFIO_BASE + 7           ; close
+awk_err_exit:
+        ld      a, 1
+        jp      set_exit
+
+; set_exit: a = exit code -> ARGBUF+63 (spec 1.6)
+set_exit:
+        push    af
+        call    C_ARGADR                ; hl = ARGBUF
+        pop     af
+        ld      de, 63
+        add     hl, de
+        ld      (hl), a
+        ret
 
 ; ---------------------------------------------------------------
 ; CFIO loading (the tblib x_scmload pattern): find the

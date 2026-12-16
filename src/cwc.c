@@ -2,7 +2,8 @@
  * docs/programs/c-tools.md).  Same counts as Z80 WC
  * / WICS WWC: lines, words, characters (Shift_JIS
  * double-byte = 1), bytes.  No -o output, no
- * keyboard input (WICS scope). */
+ * keyboard input (WICS scope).  Missing file is
+ * silent (exit code 1; no stderr channel). */
 #include "stdio.h"
 #include "string.h"
 
@@ -86,8 +87,7 @@ int main(int argc, char **argv)
         int c, inw, skip, last;
         f = fopen(argv[i], "r");
         if (f == NULL) {
-            fprintf(stderr, "NO FILE: %s\r\n", argv[i]);
-            err = 1;
+            err = 1;    /* silent: exit code only */
             continue;
         }
         l = w = m = b = 0;
@@ -122,7 +122,7 @@ int main(int argc, char **argv)
         n++;
         print_counts(l, w, m, b, argv[i]);
     }
-    if (n >= 2)
+    if (files >= 2)
         print_counts(tl, tw, tm, tb, "total");
     return err;
 }

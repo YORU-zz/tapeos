@@ -9,11 +9,33 @@
 ;
 ; Run: R CAT (etc.), then
 ;   G 4000 FILE...   argument form (roadmap 82)
-;   G 4000           interactive FILE? prompt
-; With more than one file CAT/MORE print a
-; "==> NAME <==" header line per file; LESS shows
-; the name in its status line. A missing file prints
-; NO FILE: name and the rest still run.
+;   G 4000           CAT: standard input (below);
+;                    MORE/LESS: interactive FILE?
+;
+; CAT is a filter (user rule 2026-12-16: a filter's
+; standard output is data only): file bytes go to
+; CONOUT exactly as stored - no "==> NAME <=="
+; header, no display conversion (^X, '?', TAB
+; expansion, wrap CRLF), no added trailing newline,
+; no newline normalisation - so TISH/TSCMSH
+; redirection and pipes capture the file itself.
+; "-" as an operand, and no operand at all, read
+; standard input line by line through GETLIN
+; (GTLEDIT in-line editing applies on the console;
+; an empty line ends it, the CCAT convention, since
+; GETLIN has no EOF code). Each line is written
+; with a CRLF. "--" ends option parsing. A missing
+; file is silent and sets exit code 1 (ARGBUF+63);
+; the rest still run. TapeOS has no stderr channel,
+; so a diagnostic in the data stream would corrupt
+; redirected output: partial errors go to the exit
+; code only, fatal errors (NO CFIO) still print.
+; CFIO is loaded lazily at the first file operand,
+; so "cat -" works on a disk without .CFIO.
+;
+; MORE/LESS are interactive display, not filters:
+; they keep the display rules below, the header
+; (MORE) / status line (LESS) and NO FILE display.
 ;
 ; File I/O goes through CFIO (roadmap 118), loaded
 ; by this program itself to 0x9000 when not resident
@@ -23,8 +45,8 @@
 ; X1 only in v1 (CFIO is X1-only; same constraint as
 ; TinyAWK 128, sed 220 and grep 219).
 ;
-; Display rules (current console width, 40 or 80
-; columns via DISP_INFO, CONOUT):
+; Display rules, MORE/LESS only (current console
+; width, 40 or 80 columns via DISP_INFO, CONOUT):
 ;   - CRLF, LF and lone CR are all one newline.
 ;   - TAB expands to the next multiple-of-8 column;
 ;     a tab that would cross the right edge wraps to
@@ -37,9 +59,10 @@
 ;     a Shift_JIS pair is consumed as one '?', a
 ;     half-width kana byte as one '?'. The console
 ;     cannot show kanji; use MDV/KSCED for Japanese
-;     text. This matches the other filter commands.
+;     text.
 ;   - A final line without a newline gets one, so
 ;     the shell prompt starts on its own line.
+; (CAT does none of this; see above.)
 ; MORE pages 23 rows at a time; the prompt line
 ; stays on screen (the console has no erase-line).
 ; LESS buffers the file at 0x5000 (cap 15872 bytes;
@@ -92,27 +115,83 @@ pager_main:
         ld      (less_nrows), hl
         call    ver_check               ; -V / --version only
         ret     c
-        call    cfio_ensure
-        jp      c, pager_nocfio
+        xor     a
+        ld      (cfio_ready), a
+        IF      PAGER_MODE
+        call    cfio_ensure             ; MORE/LESS need CFIO
+        jp      c, pager_nocfio         ; for any operand
+        ld      a, 1
+        ld      (cfio_ready), a
+        ENDIF
         call    get_argc
         or      a
         jr      z, pager_inter
         ld      (nfiles), a
         xor     a
         ld      (file_idx), a
+        IF      PAGER_MODE = 0
+        ; "--" as the first operand ends option parsing
+        call    arg_nth                 ; a = 0
+        ld      a, (hl)
+        cp      '-'
+        jr      nz, pager_file_loop
+        inc     hl
+        ld      a, (hl)
+        cp      '-'
+        jr      nz, pager_file_loop
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      nz, pager_file_loop
+        ld      a, 1
+        ld      (file_idx), a
+        ld      a, (nfiles)              ; header count n/a,
+        dec     a                       ; keep nfiles honest
+        ld      (nfiles), a
+        or      a
+        jr      z, pager_stdin          ; "cat --": stdin
+        ENDIF
 pager_file_loop:
         ld      a, (file_idx)
         call    arg_nth
         jr      c, pager_done
         ld      (cur_name), hl
+        IF      PAGER_MODE = 0
+        ld      a, (hl)                 ; "-" = standard input
+        cp      '-'
+        jr      nz, pfl_file
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      nz, pfl_file
+        call    do_stdin
+        jr      pfl_next
+pfl_file:
+        ld      a, (cfio_ready)
+        or      a
+        jr      nz, pfl_go
+        call    cfio_ensure             ; lazy: cat - needs
+        jp      c, pager_nocfio         ; no .CFIO at all
+        ld      a, 1
+        ld      (cfio_ready), a
+pfl_go:
+        ENDIF
         call    do_file
         ld      a, (quit_flag)
         or      a
         jr      nz, pager_done
+        IF      PAGER_MODE = 0
+pfl_next:
+        ENDIF
         ld      hl, file_idx
         inc     (hl)
         jr      pager_file_loop
 pager_inter:
+        IF      PAGER_MODE = 0
+pager_stdin:
+        call    do_stdin                ; no operand: stdin
+        jr      pager_done
+        ELSE
         ld      a, 1
         ld      (nfiles), a
         ld      hl, msg_fileq
@@ -125,14 +204,55 @@ pager_inter:
         ld      hl, namebuf
         ld      (cur_name), hl
         call    do_file
+        ENDIF
 pager_done:
         call    write_status
-        ret
+        ld      a, (files_missing)
+        or      a
+        ld      a, 0
+        jr      z, pager_exit
+        inc     a                       ; missing file: 1
+pager_exit:
+        jp      set_exit
 pager_nocfio:
         ld      hl, msg_nocfio
         call    C_PRTMSG
         call    write_status
+        ld      a, 1
+        jp      set_exit
+
+; set_exit: a = exit code -> ARGBUF+63 (spec 1.6)
+set_exit:
+        push    af
+        call    C_ARGADR                ; hl = ARGBUF
+        pop     af
+        ld      de, 63
+        add     hl, de
+        ld      (hl), a
         ret
+
+        IF      PAGER_MODE = 0
+; do_stdin: standard input, one GETLIN line at a
+; time (console: GTLEDIT editing applies; shell
+; redirection feeds GETLIN instead). An empty line
+; ends it and is not output (the CCAT convention;
+; GETLIN has no EOF code to tell a blank line from
+; end of feed). Lines go out with a CRLF.
+do_stdin:
+        ld      hl, files_ok
+        inc     (hl)
+ds_lp:
+        ld      hl, namebuf
+        ld      b, 127
+        call    C_GETLIN
+        ld      a, (namebuf)
+        or      a
+        ret     z                       ; empty line: end
+        ld      hl, namebuf
+        call    print_str
+        call    C_CRLF
+        jr      ds_lp
+        ENDIF
 
 ; do_file: display (cur_name) per PAGER_MODE.
 do_file:
@@ -145,6 +265,7 @@ do_file:
         IF      PAGER_MODE = 2
         jp      less_load
         ELSE
+        IF      PAGER_MODE = 1
         ld      a, (nfiles)
         cp      2
         jr      c, df_stream
@@ -155,16 +276,26 @@ do_file:
         ld      hl, msg_hdr2
         call    print_str
         call    C_CRLF
+        ENDIF
 df_stream:
+        IF      PAGER_MODE = 0
+        ; CAT: bytes exactly as stored, nothing added
+df_raw:
+        call    CFIO_BASE + 10          ; getc
+        ld      a, h
+        cp      0ffh
+        jr      z, df_close
+        ld      a, l
+        call    C_CONOUT
+        jr      df_raw
+df_close:
+        jp      CFIO_BASE + 7           ; close
+        ELSE
         xor     a
         ld      (col), a
         ld      (rows_page), a
         ld      (prev_cr), a
-        IF      PAGER_MODE = 1
         ld      a, PAGE_ROWS
-        ELSE
-        xor     a
-        ENDIF
         ld      (page_limit), a
 df_lp:
         call    next_unit
@@ -181,14 +312,19 @@ df_eof:
 df_close:
         jp      CFIO_BASE + 7           ; close
         ENDIF
+        ENDIF
 df_missing:
         ld      hl, files_missing
         inc     (hl)
+        IF      PAGER_MODE = 0
+        ret                             ; silent: exit code
+        ELSE
         ld      hl, msg_nofile
         call    print_str
         ld      hl, (cur_name)
         call    print_str
         jp      C_CRLF
+        ENDIF
 
         IF      PAGER_MODE = 2
 ; ---------------------------------------------------------------
@@ -535,8 +671,10 @@ lr_keys:
         jp      print_str
         ENDIF
 
+        IF      PAGER_MODE
 ; ---------------------------------------------------------------
-; unit layer: next_unit / emit_unit
+; unit layer: next_unit / emit_unit (MORE/LESS only;
+; CAT streams raw bytes and carries none of this)
 ; ---------------------------------------------------------------
 ; next_unit: read one display unit.
 ;   carry set: EOF
@@ -789,7 +927,8 @@ pc_quit:
         ld      (quit_flag), a
         jp      C_CRLF
         ELSE
-        ret
+        ret                     ; LESS: no prompt
+        ENDIF
         ENDIF
 
 ; print_str: hl = NUL-terminated string
@@ -803,6 +942,7 @@ print_str:
         inc     hl
         jr      print_str
 
+        IF      PAGER_MODE
 ; print_name: hl = file name, at most 10 chars
 ; (status/prompt lines must not wrap)
 print_name:
@@ -858,6 +998,8 @@ d10_done:
         ld      h, b
         ld      l, c
         ret
+
+        ENDIF
 
 ; write_status: test signature at STATUS
 write_status:
@@ -1032,16 +1174,20 @@ msg_less2:
 msg_trunc:
         db      " TRUNC", 0
         ENDIF
+        IF      PAGER_MODE
 msg_fileq:
         db      "FILE? ", 0
-msg_nocfio:
-        db      "NO CFIO", 0dh, 0ah, 0
 msg_nofile:
         db      "NO FILE: ", 0
+        ENDIF
+msg_nocfio:
+        db      "NO CFIO", 0dh, 0ah, 0
+        IF      PAGER_MODE = 1
 msg_hdr1:
         db      "==> ", 0
 msg_hdr2:
         db      " <==", 0
+        ENDIF
         IF      PAGER_MODE = 1
 msg_more1:
         db      "--MORE-- ", 0
@@ -1097,5 +1243,7 @@ scan_col:
         db      0
 scr_lim:
         db      41                      ; width + 1 (40-col default)
+cfio_ready:
+        db      0
 namebuf:
-        ds      64
+        ds      128                     ; CAT stdin line / FILE?

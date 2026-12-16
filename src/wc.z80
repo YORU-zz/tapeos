@@ -28,8 +28,14 @@
 ; partial line when the input does not end with LF.
 ; Words are runs separated by space, tab, CR or LF.
 ; With more than one file a "total" line follows.
-; A missing file prints "NO FILE: name" on the
-; screen and the rest still run. Keyboard lines are
+; "-" as a file operand reads standard input.
+; A missing file is silent - standard output is
+; data only (user rule 2026-12-16) and TapeOS has
+; no stderr channel - and the rest still run.
+; Exit code (ARGBUF+63, spec 1.6): 0 = all counted,
+; 1 = error (missing file, NO CFIO, usage, output
+; failure). Fatal errors still print, since no
+; data stream exists then. Keyboard lines are
 ; counted with one trailing LF each.
 ;
 ; File I/O goes through CFIO (roadmap 118), loaded by
@@ -75,6 +81,7 @@ wc_main:
         jp      c, wc_nocfio
         xor     a
         ld      (out_file), a
+        ld      (missing_flag), a
         ld      (sel_l), a
         ld      (sel_w), a
         ld      (sel_m), a
@@ -292,13 +299,20 @@ wfl_inter:
         ld      hl, (inter_name)
 wfl_have:
         ld      (cur_name), hl
+        ld      a, (hl)                 ; "-" = standard input
+        cp      '-'
+        jr      nz, wfl_file
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      nz, wfl_file
+        call    count_keyboard
+        jr      wfl_ok
+wfl_file:
         call    count_file              ; carry = no file
         jr      nc, wfl_ok
-        ld      hl, msg_nofile
-        call    C_PRTMSG
-        ld      hl, (cur_name)
-        call    print_screen
-        call    C_CRLF
+        ld      a, 1
+        ld      (missing_flag), a       ; silent: exit code 1
         jr      wfl_next
 wfl_ok:
         call    add_totals
@@ -321,7 +335,7 @@ wfl_total:
 wc_flush:
         ld      a, (out_file)
         or      a
-        ret     z
+        jr      z, wc_exit
         ld      hl, (arg_output)
         ld      a, 'w'
         call    CFIO_BASE + 4
@@ -342,18 +356,39 @@ wf_lp:
         jr      wf_lp
 wf_done:
         call    CFIO_BASE + 7           ; close
-        ret     nc
+        jr      nc, wc_exit
         ld      hl, msg_outerr
-        jp      C_PRTMSG
+        call    C_PRTMSG
+        ld      a, 1
+        jp      set_exit
+wc_exit:
+        ld      a, (missing_flag)
+        jp      set_exit
 wc_nocfio:
         ld      hl, msg_nocfio
-        jp      C_PRTMSG
+        call    C_PRTMSG
+        ld      a, 1
+        jp      set_exit
 wc_nooutput:
         ld      hl, msg_nooutput
-        jp      C_PRTMSG
+        call    C_PRTMSG
+        ld      a, 1
+        jp      set_exit
 wc_usage:
         ld      hl, msg_usage
-        jp      C_PRTMSG
+        call    C_PRTMSG
+        ld      a, 1
+        jp      set_exit
+
+; set_exit: a = exit code -> ARGBUF+63 (spec 1.6)
+set_exit:
+        push    af
+        call    C_ARGADR                ; hl = ARGBUF
+        pop     af
+        ld      de, 63
+        add     hl, de
+        ld      (hl), a
+        ret
 
 ; wc_error: HL = message. Aborts the run; buffered
 ; -o output is discarded (nothing is written).
@@ -364,7 +399,9 @@ wc_error:
         call    C_PRTMSG
         pop     hl
         call    C_PRTMSG
-        jp      C_CRLF
+        call    C_CRLF
+        ld      a, 1
+        jp      set_exit
 
 ; ---------------------------------------------------------------
 ; counting
@@ -662,17 +699,6 @@ d10_next:
         ld      a, l
         ret
 
-; print_screen: HL = NUL-terminated string to screen
-print_screen:
-        ld      a, (hl)
-        or      a
-        ret     z
-        push    hl
-        call    C_CONOUT
-        pop     hl
-        inc     hl
-        jr      print_screen
-
 ; ---------------------------------------------------------------
 ; CFIO loading (the TinyAWK pattern, shared with
 ; sed and grep)
@@ -855,8 +881,6 @@ msg_usage:
         db      "USAGE: G 4000 [-LWMCV] [-O OUTPUT] FILE...", 13, 10, 0
 msg_nocfio:
         db      "NO CFIO", 13, 10, 0
-msg_nofile:
-        db      "NO FILE: ", 0
 msg_nooutput:
         db      "NO OUTPUT", 13, 10, 0
 msg_outerr:
@@ -884,6 +908,7 @@ file_i:         db      0
 nfiles:         db      0
 inter_file:     db      0
 out_file:       db      0
+missing_flag:   db      0
 sel_l:          db      0
 sel_w:          db      0
 sel_m:          db      0

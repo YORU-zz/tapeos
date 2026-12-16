@@ -23,9 +23,15 @@
 ; value attached (-oOUT.TXT) or separate. With more
 ; than one input file each output line is prefixed
 ; "NAME:" (and "NAME:NUM:" with -n; -c prints
-; "NAME:COUNT"). A missing input file prints
-; "NO FILE: name" on the screen and the rest still
-; run. The pattern is the shared regex.inc subset
+; "NAME:COUNT"). "-" as a file operand reads
+; standard input (GETLIN lines, empty line ends).
+; A missing input file is silent - standard output
+; is data only (user rule 2026-12-16) and TapeOS
+; has no stderr channel - and the rest still run.
+; Exit code (ARGBUF+63, spec 1.6): 0 = a line was
+; selected, 1 = none, 2 = error (missing file,
+; NO CFIO, usage, output failure). Fatal errors
+; still print, since no data stream exists then. The pattern is the shared regex.inc subset
 ; (literal, ., *, ^, $, character classes), the same
 ; engine as TinyAWK and sed.
 ;
@@ -76,6 +82,8 @@ grep_main:
         xor     a
         ld      (out_file), a
         ld      (in_kbd), a
+        ld      (missing_flag), a
+        ld      (any_selected), a
         ld      (nflag), a
         ld      (vflag), a
         ld      (cflag), a
@@ -318,15 +326,27 @@ gfl_inter:
         ld      hl, namebuf2
 gfl_have:
         ld      (cur_name), hl
+        ld      a, (hl)                 ; "-" = standard input
+        cp      '-'
+        jr      nz, gfl_file
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      nz, gfl_file
+        ld      a, 1
+        ld      (in_kbd), a
+        call    process_input
+        xor     a
+        ld      (in_kbd), a
+        jr      gfl_next
+gfl_file:
+        ld      hl, (cur_name)
         ld      de, INBUF
         ld      bc, INMAX
         call    read_whole
         jr      nc, gfl_ok
-        ld      hl, msg_nofile
-        call    C_PRTMSG
-        ld      hl, (cur_name)
-        call    print_screen
-        call    C_CRLF
+        ld      a, 1
+        ld      (missing_flag), a       ; silent: exit code 2
         jr      gfl_next
 gfl_ok:
         ld      hl, INBUF
@@ -339,7 +359,7 @@ gfl_next:
 grep_flush:
         ld      a, (out_file)
         or      a
-        ret     z
+        jr      z, grep_exit
         ld      hl, (arg_output)
         ld      a, 'w'
         call    CFIO_BASE + 4
@@ -360,18 +380,47 @@ gf_lp:
         jr      gf_lp
 gf_done:
         call    CFIO_BASE + 7           ; close
-        ret     nc
+        jr      nc, grep_exit
         ld      hl, msg_outerr
-        jp      C_PRTMSG
+        call    C_PRTMSG
+        ld      a, 2
+        jp      set_exit
+grep_exit:
+        ld      a, (missing_flag)
+        or      a
+        ld      a, 2
+        jr      nz, set_exit
+        ld      a, (any_selected)
+        or      a
+        ld      a, 0
+        jr      nz, set_exit
+        inc     a                       ; no line selected: 1
+        jp      set_exit
 grep_nocfio:
         ld      hl, msg_nocfio
-        jp      C_PRTMSG
+        call    C_PRTMSG
+        ld      a, 2
+        jp      set_exit
 grep_nooutput:
         ld      hl, msg_nooutput
-        jp      C_PRTMSG
+        call    C_PRTMSG
+        ld      a, 2
+        jp      set_exit
 grep_usage:
         ld      hl, msg_usage
-        jp      C_PRTMSG
+        call    C_PRTMSG
+        ld      a, 2
+        jp      set_exit
+
+; set_exit: a = exit code -> ARGBUF+63 (spec 1.6)
+set_exit:
+        push    af
+        call    C_ARGADR                ; hl = ARGBUF
+        pop     af
+        ld      de, 63
+        add     hl, de
+        ld      (hl), a
+        ret
 
 ; grep_error: HL = message. Aborts the run; buffered
 ; -o output is discarded (nothing is written).
@@ -382,7 +431,9 @@ grep_error:
         call    C_PRTMSG
         pop     hl
         call    C_PRTMSG
-        jp      C_CRLF
+        call    C_CRLF
+        ld      a, 2
+        jp      set_exit
 
 ; process_input: scan the current input (INBUF via
 ; in_ptr, or the keyboard) line by line.
@@ -398,6 +449,8 @@ pi_loop:
         ld      (lineno), hl
         call    line_matches            ; Z = selected
         jr      nz, pi_loop
+        ld      a, 1
+        ld      (any_selected), a
         ld      a, (cflag)
         or      a
         jr      z, pi_print
@@ -488,17 +541,6 @@ sf_store:
         inc     hl
         inc     de
         jr      strcpy_fold
-
-; print_screen: HL = NUL-terminated string to screen
-print_screen:
-        ld      a, (hl)
-        or      a
-        ret     z
-        push    hl
-        call    C_CONOUT
-        pop     hl
-        inc     hl
-        jr      print_screen
 
 ; out_decimal: HL = value, printed in decimal
 out_decimal:
@@ -816,8 +858,6 @@ msg_usage:
         db      "USAGE: G 4000 [-NVCI] [-O OUTPUT] PATTERN FILE...", 13, 10, 0
 msg_nocfio:
         db      "NO CFIO", 13, 10, 0
-msg_nofile:
-        db      "NO FILE: ", 0
 msg_nooutput:
         db      "NO OUTPUT", 13, 10, 0
 msg_outerr:
@@ -847,6 +887,8 @@ multi:          db      0
 inter_file:     db      0
 out_file:       db      0
 in_kbd:         db      0
+missing_flag:   db      0
+any_selected:   db      0
 nflag:          db      0
 vflag:          db      0
 cflag:          db      0

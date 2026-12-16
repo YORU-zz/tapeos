@@ -24,10 +24,11 @@ static int cat_file(char *name)
     FILE *f;
     int c;
     f = fopen(name, "r");
-    if (f == NULL) {
-        fprintf(stderr, "NO FILE: %s\r\n", name);
-        return 1;
-    }
+    if (f == NULL)
+        return 1;       /* silent: exit code only.
+                         * No stderr channel exists;
+                         * a message would corrupt
+                         * redirected output. */
     while ((c = fgetc(f)) != EOF)
         putchar(c);
     fclose(f);

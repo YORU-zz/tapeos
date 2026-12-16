@@ -2,7 +2,8 @@
  * docs/programs/c-tools.md).  Literal substring
  * match like WICS WGREP; the Z80 GREP has regex,
  * this one does not.  No -o output, no keyboard
- * input (WICS scope). */
+ * input (WICS scope).  Missing file is silent
+ * (exit code 2; no stderr channel exists). */
 #include "stdio.h"
 #include "string.h"
 
@@ -67,7 +68,7 @@ int main(int argc, char **argv)
             else {
                 fprintf(stderr,
                     "USAGE: CGREP [-nvciV] PATTERN FILE...\r\n");
-                return 1;
+                return 2;
             }
         }
         i++;
@@ -75,7 +76,7 @@ int main(int argc, char **argv)
     if (argc - i < 2) {
         fprintf(stderr,
             "USAGE: CGREP [-nvciV] PATTERN FILE...\r\n");
-        return 1;
+        return 2;
     }
     pattern = argv[i++];
     patlen = strlen(pattern);
@@ -88,8 +89,7 @@ int main(int argc, char **argv)
         long no, cnt;
         f = fopen(argv[i], "r");
         if (f == NULL) {
-            fprintf(stderr, "NO FILE: %s\r\n", argv[i]);
-            err = 1;
+            err = 1;    /* silent: exit code 2 */
             continue;
         }
         no = 0;
@@ -135,6 +135,6 @@ int main(int argc, char **argv)
         }
     }
     if (err)
-        return 1;
+        return 2;
     return any ? 0 : 1;
 }
