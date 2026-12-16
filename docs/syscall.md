@@ -159,7 +159,7 @@ bit6 の BSR 切替を核が実行）。PC-8801／MZ-80B は
 定義済み失敗（キャリセット）で、MZ-80K／C は
 40 桁のまま対象外です。操作口は外部コマンド
 `WIDTH`（[programs/width.md](programs/width.md)）で、
-標準シェル TMSH／TSHELL／TSCMSH のいずれからも
+標準シェル TMSH／TISH／TSCMSH のいずれからも
 同じ状態を切り替えます（シェルごとには状態を
 持ちません）。シェルの行入力長やエディタ等の
 消費者追随は別項目です。

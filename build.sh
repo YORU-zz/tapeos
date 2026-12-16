@@ -338,19 +338,21 @@ n = os.path.getsize("build/tvi.bin")
 assert n <= 0x2800, f"tvi.bin too big: {n}"
 print(f"tvi.bin: {n} bytes (cap 10240) PASS")
 PYEOF2
-# TSHELL (small shell, user request 2026-12-14): plain
-# command line only, no EMM. Two parts: relocator stub at
-# 0x4000 + body assembled at the resident seat 0xD600,
-# padded to the seat capacity (0xD600-0xDF7F), concatenated.
+# TISH (small shell, ex-TSHELL; user request 2026-12-14,
+# enhanced 2026-12-16): plain command line only, no EMM.
+# Two parts: relocator stub at 0x4000 + body assembled at
+# the resident seat 0xC600, padded to the seat capacity
+# (0xC600-0xDF7F), concatenated.  Included as TISH with
+# a TSHELL compatibility alias (same file).
 "$PASMO" src/tshellboot.z80 build/tshellboot.bin
 "$PASMO" src/tshell.z80 build/tshell-body.bin build/tshell.lst
 python3 - <<'PYEOF3'
 body = open("build/tshell-body.bin", "rb").read()
-assert len(body) <= 0x980, f"tshell body too big: {len(body)}"
+assert len(body) <= 0x1980, f"tish body too big: {len(body)}"
 stub = open("build/tshellboot.bin", "rb").read()
 assert len(stub) == 34, f"tshell stub: {len(stub)}"
-open("build/tshell.bin", "wb").write(stub + body.ljust(0x980, b"\0"))
-print(f"tshell.bin: {34 + 0x980} bytes (body {len(body)}/2432) PASS")
+open("build/tshell.bin", "wb").write(stub + body.ljust(0x1980, b"\0"))
+print(f"tshell.bin: {34 + 0x1980} bytes (body {len(body)}/6528) PASS")
 PYEOF3
 # TMAKE (Tiny Make, user request 2026-12-15): dependency-
 # driven rebuilds for on-machine self-builds. Same seat
@@ -1118,7 +1120,6 @@ tools/putfiles build/shell.d88 --fs1 \
     build/mnxmkl.bin .MNXMKL 0xd000 \
     build/mnxfmt.bin .MNXFMT 0xd000 \
     build/mnxrb.bin .MNXRB 0xd000 \
-    build/mnxtst.bin MNXTST 0x4000 \
     build/fs2utl.bin .FS2UTL 0xd000 \
     build/fs2tst.bin FS2TST 0x4000 \
     build/gwdrv.bin GWDRV 0x9000 \
@@ -1141,7 +1142,7 @@ tools/putfiles build/shell.d88 --fs1 \
     build/more.bin MORE 0x4000 \
     build/less.bin LESS 0x4000 \
     build/tvi.bin TVI 0x4000 \
-    build/tshell.bin TSHELL 0x4000 \
+    build/tshell.bin TISH 0x4000 \
     build/tlink.bin TLINK 0x4000 \
     build/fsutil.bin FSUTIL 0x4000 \
     build/pathrun.bin PATHRUN 0x4000 \
@@ -1189,6 +1190,7 @@ tools/putfiles build/fd.d88 --fs1 \
     build/ren.bin REN 0x4000 \
     build/newfile.bin NEWFILE 0x4000 \
     build/tvi.bin TVI 0x4000 \
+    build/tshell.bin TISH 0x4000 \
     build/tshell.bin TSHELL 0x4000 \
     build/tlink.bin TLINK 0x4000 \
     build/sar.bin SAR 0x4000 \
@@ -1619,12 +1621,11 @@ tools/putfiles build/uni3.d88 --fs1 \
     build/mnxmkl.bin .MNXMKL 0xd000 \
     build/mnxfmt.bin .MNXFMT 0xd000 \
     build/mnxrb.bin .MNXRB 0xd000 \
-    build/mnxtst.bin MNXTST 0x4000 \
     build/fs2utl.bin .FS2UTL 0xd000 \
     build/fs2tst.bin FS2TST 0x4000 \
     build/fsutil.bin FSUTIL 0x4000 \
     build/pathrun.bin PATHRUN 0x4000 \
-    build/tshell.bin TSHELL 0x4000 \
+    build/tshell.bin TISH 0x4000 \
     src/HELLO.TSH HELLO.TSH 0 \
     build/tvi.bin TVI 0x4000 \
     build/date.bin DATE 0x4000 \
@@ -1643,7 +1644,6 @@ tools/putfiles build/uni3.d88 --fs1 \
     build/sar.bin SAR 0x4000 \
     build/tmake.bin TMAKE 0x4000 \
     build/gwdrv.bin GWDRV 0x9000 \
-    build/gwtst.bin GWTST 0x4000 \
     build/gramsv.bin GRAMSV 0x9000 \
     build/grmtst.bin GRMTST 0x4000 \
     build/rdgtst.bin RDGTST 0x4000 \

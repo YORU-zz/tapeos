@@ -1,4 +1,4 @@
-; tshell.z80 - TSHELL: tiny shell for stock X1.
+; tshell.z80 - TISH: tiny shell for stock X1 (ex-TSHELL).
 ; User request 2026-12-14: TSCMSH grew into a full
 ; Scheme shell; this is the small one - a plain command
 ; line only, no EMM, no Scheme. It relocates to the
@@ -34,7 +34,7 @@
 ; file to completion with no interactive input;
 ; `g 4000 -V` prints the banner only.
 
-        org     0d600h
+        org     0c600h
 
 IOCS    equ     0e400h
 C_KEYIN equ     IOCS + 3 * 1
@@ -48,6 +48,12 @@ C_ARGADR equ    IOCS + 3 * 32
 NAMEBUF equ     0e358h
 CUR_DRV equ     0e904h          ; shared cell cur_drv
 SEATEND equ     0df80h
+SEATSTART equ   0c600h
+C_DWRITE equ    IOCS + 3 * 16
+C_RWRITE equ    IOCS + 3 * 25
+FW_ADDR equ     0e907h
+FW_LEN  equ     0e909h
+FW_SEC  equ     0e90bh
 
 ; ---------------------------------------------------------------
 main:
@@ -91,28 +97,32 @@ script_mode:
         call    set_namebuf
         jp      c, no_exec
         ld      hl, scriptbuf
-        ld      bc, 160
+        ld      bc, 768
         call    load_file               ; -> hl = size
         jp      c, no_exec
         ld      de, scriptbuf
         add     hl, de
         ld      (hl), 0                 ; NUL terminate
+        call    run_script
+        jp      finish
+; run_script: scriptbuf holds NUL-terminated text.
+run_script:
         ld      hl, scriptbuf
         ld      (script_ptr), hl
 script_loop:
         ld      hl, (script_ptr)
         ld      a, (hl)
         or      a
-        jp      z, finish
+        ret     z
         ; copy one line to linebuf
         ld      de, linebuf
-        ld      b, 71
+        ld      b, 143
 sl_copy:
         ld      a, (hl)
         or      a
         jr      z, sl_eol
         cp      10
-        jr      z, sl_eol
+        jr      z, sl_lf
         cp      13
         jr      z, sl_skip
         ld      (de), a
@@ -130,6 +140,17 @@ sl_full:                                ; skip to EOL
         jr      z, sl_eol
         inc     hl
         jr      sl_full
+sl_lf:
+        push    hl
+        dec     de
+        ld      a, (de)
+        cp      92                      ; backslash: join lines
+        pop     hl
+        jr      nz, sl_eol_keep
+        inc     hl                      ; past LF, keep copying
+        jr      sl_copy
+sl_eol_keep:
+        inc     de
 sl_eol:
         xor     a
         ld      (de), a
@@ -140,11 +161,28 @@ sl_eol:
 sl_last:
         ld      (script_ptr), hl
         ld      hl, linebuf
+        ld      (el_line), hl
         call    exec_line
+        xor     a
+        ld      (break_flag), a
+        ld      a, (goto_flag)
+        or      a
+        jr      nz, sl_goto
         ld      a, (exit_flag)
         or      a
-        jr      nz, finish
+        ret     nz
         jr      script_loop
+sl_goto:
+        xor     a
+        ld      (goto_flag), a
+        call    find_label
+        jr      c, sl_goto_bad
+        ld      (script_ptr), hl
+        jr      script_loop
+sl_goto_bad:
+        ld      a, 1
+        ld      (last_code), a
+        ret
 finish:
         ld      a, (last_code)
         call    set_exit_cell
@@ -161,15 +199,68 @@ interactive:
         ld      hl, msg_banner
         call    C_PRTMSG
         call    C_CRLF
+        ; .TSHRC: shell-local startup script (resident
+        ; loading is init's INITRC, not this file)
+        ld      hl, name_tshrc
+        call    set_namebuf
+        jr      c, iloop
+        ld      hl, scriptbuf
+        ld      bc, 768
+        call    load_file
+        jr      c, iloop
+        ld      de, scriptbuf
+        add     hl, de
+        ld      (hl), 0
+        call    run_script
+        xor     a
+        ld      (exit_flag), a
+        ld      (goto_flag), a
+        ld      (break_flag), a
 iloop:
         ld      hl, msg_prompt
         call    C_PRTMSG
         ld      hl, linebuf
-        ld      b, 71
+        ld      (il_dst), hl
+        ld      a, 143
+        ld      (il_max), a
+il_read:
+        ld      hl, (il_dst)
+        ld      a, (il_max)
+        ld      b, a
         call    C_GETLIN
         call    C_CRLF
+        ld      hl, (il_dst)
+il_scan:
+        ld      a, (hl)
+        or      a
+        jr      z, il_scanned
+        inc     hl
+        jr      il_scan
+il_scanned:
+        ld      de, linebuf
+        or      a
+        sbc     hl, de
+        jr      z, il_exec
+        add     hl, de
+        dec     hl
+        ld      a, (hl)
+        cp      92
+        jr      nz, il_exec
+        ld      (il_dst), hl
+        ld      a, (il_max)
+        sub     8
+        jr      c, il_exec
+        ld      (il_max), a
+        ld      hl, msg_cont
+        call    C_PRTMSG
+        jr      il_read
+il_exec:
         ld      hl, linebuf
+        ld      (el_line), hl
         call    exec_line
+        xor     a
+        ld      (break_flag), a
+        ld      (goto_flag), a
         ld      a, (exit_flag)
         or      a
         jr      z, iloop
@@ -188,6 +279,16 @@ set_exit_cell:
 ; exec_line: hl = line. Splits on ; && || and runs each
 ; segment subject to the previous exit code.
 exec_line:
+        ; save caller segment state (block/while recurse)
+        ld      hl, (seg_ptr)
+        push    hl
+        ld      hl, (seg_start)
+        push    hl
+        ld      a, (seg_cond)
+        push    af
+        ld      a, (seg_next_cond)
+        push    af
+        ld      hl, (el_line)
         ld      (seg_ptr), hl
         xor     a
         ld      (seg_cond), a           ; 0 always,1 if ok,2 if ng
@@ -195,18 +296,41 @@ el_loop:
         ; find segment end, note separator kind
         ld      hl, (seg_ptr)
         ld      (seg_start), hl
+        xor     a
+        ld      (seg_depth), a
 el_scan:
         ld      a, (hl)
         or      a
-        jr      z, el_last
+        jp      z, el_last
+        cp      '{'
+        jr      z, el_open
+        cp      '}'
+        jr      z, el_close
+        ld      a, (seg_depth)
+        or      a
+        jr      nz, el_next             ; inside {}: no split
+        ld      a, (hl)
         cp      ';'
         jr      z, el_semi
         cp      '&'
         jr      z, el_amp
         cp      '|'
         jr      z, el_bar
+el_next:
         inc     hl
         jr      el_scan
+el_open:
+        ld      a, (seg_depth)
+        inc     a
+        ld      (seg_depth), a
+        jr      el_next
+el_close:
+        ld      a, (seg_depth)
+        or      a
+        jr      z, el_next
+        dec     a
+        ld      (seg_depth), a
+        jr      el_next
 el_amp:
         inc     hl
         ld      a, (hl)
@@ -219,7 +343,11 @@ el_bar:
         inc     hl
         ld      a, (hl)
         cp      '|'
-        jr      nz, el_scan
+        jr      z, el_or
+        dec     hl
+        ld      a, 3                     ; single | = pipe
+        jr      el_cut
+el_or:
         dec     hl
         ld      a, 2
         jr      el_cut
@@ -227,23 +355,58 @@ el_semi:
         xor     a
 el_cut:
         ld      (seg_next_cond), a
+        ld      a, (hl)
+        ld      (seg_end_ch), a
+        ld      (seg_end_ptr), hl
         ld      (hl), 0                 ; terminate segment
         inc     hl
         ld      a, (seg_next_cond)
-        or      a
-        jr      z, el_ptr
+        cp      1
+        jr      z, el_ptr2
+        cp      2
+        jr      nz, el_ptr
+el_ptr2:
         inc     hl                      ; second & or |
 el_ptr:
         ld      (seg_ptr), hl
+        xor     a
+        ld      (pipe_out), a
+        ld      a, (seg_next_cond)
+        cp      3
+        jr      nz, el_run
+        ld      a, 1
+        ld      (pipe_out), a
+el_run:
         call    run_segment
+        ld      hl, (seg_end_ptr)       ; restore separator
+        ld      a, (seg_end_ch)          ; (while re-runs text)
+        ld      (hl), a
         ld      a, (seg_next_cond)
         ld      (seg_cond), a
         ld      a, (exit_flag)
         or      a
-        ret     nz
-        jr      el_loop
+        jp      nz, el_exit
+        ld      a, (break_flag)
+        or      a
+        jp      nz, el_exit
+        ld      a, (goto_flag)
+        or      a
+        jp      nz, el_exit
+        jp      el_loop
 el_last:
-        ; fall through: run final segment
+        xor     a
+        ld      (pipe_out), a
+        call    run_segment
+el_exit:
+        pop     af
+        ld      (seg_next_cond), a
+        pop     af
+        ld      (seg_cond), a
+        pop     hl
+        ld      (seg_start), hl
+        pop     hl
+        ld      (seg_ptr), hl
+        ret
 run_segment:
         ld      a, (seg_cond)
         cp      1
@@ -268,17 +431,44 @@ rs_go:
         ret     z
         cp      '#'
         ret     z
-        ; expand $VAR / $? into expbuf
-        ld      de, expbuf
-        call    expand
-        ld      hl, expbuf
-        call    skip_sp
+        cp      '{'
+        jp      z, do_block
         ld      (cmd_ptr), hl
-        ; first token end -> tok_end, rest -> arg_ptr
+        call    is_label                ; LABEL: alone
+        ret     c
+        ld      hl, (cmd_ptr)
         call    token_end
         ld      (tok_end), hl
         call    skip_sp
         ld      (arg_ptr), hl
+        ld      hl, cmd_while
+        call    tok_eq
+        jp      z, do_while
+        ld      hl, cmd_loop
+        call    tok_eq
+        jp      z, do_loop
+        ; expand $VAR / $? into expbuf
+        ld      hl, (seg_start)
+        call    skip_sp
+        ld      de, expbuf
+        call    expand
+        call    parse_redir
+        ld      hl, expbuf
+        call    skip_sp
+        ld      (cmd_ptr), hl
+        call    token_end
+        ld      (tok_end), hl
+        call    skip_sp
+        ld      (arg_ptr), hl
+        call    setup_redir
+        jr      c, rs_redir_fail
+        call    dispatch_cmd
+        jp      finish_redir
+rs_redir_fail:
+        ld      a, 1
+        ld      (last_code), a
+        ret
+dispatch_cmd:
         ; VAR=value ?
         ld      hl, (cmd_ptr)
         call    find_eq                 ; carry = has = in token
@@ -311,6 +501,12 @@ rs_go:
         ld      hl, cmd_false
         call    tok_eq
         jp      z, do_false
+        ld      hl, cmd_goto
+        call    tok_eq
+        jp      z, do_goto
+        ld      hl, cmd_break
+        call    tok_eq
+        jp      z, do_break
         jp      do_external
 
 ; skip_sp: hl -> first non-space
@@ -448,7 +644,7 @@ ex_copy:
 ; expbuf+79 (a $PATH expansion can exceed the line).
 ex_put:
         push    hl
-        ld      hl, expbuf + 79
+        ld      hl, expbuf + 159
         or      a
         sbc     hl, de
         pop     hl
@@ -549,7 +745,7 @@ eg_loop:
         pop     bc
         jr      z, eg_hit
         push    hl
-        ld      hl, 20
+        ld      hl, 26
         add     hl, de
         ex      de, hl
         pop     hl
@@ -587,7 +783,7 @@ es_find:
         or      a
         jr      z, es_slot
         push    bc
-        ld      bc, 20
+        ld      bc, 26
         add     hl, bc
         pop     bc
         djnz    es_find
@@ -604,7 +800,7 @@ es_slot:
 es_copyval:
         ex      de, hl
         ld      hl, (es_val)
-        ld      b, 11
+        ld      b, 16
         jp      copy_n
 ; copy_n: hl = src, de = dst, b = max chars; NUL-term.
 ; Stops at space or NUL in src.
@@ -792,7 +988,7 @@ do_assign:
         ret
 da_local:
         ld      de, valbuf
-        ld      b, 11
+        ld      b, 16
         push    hl
         call    copy_all
         pop     hl
@@ -829,7 +1025,7 @@ set_noval:
         ret
 ds_local:
         ld      de, valbuf
-        ld      b, 11
+        ld      b, 16
         call    copy_all
         ld      hl, (cmd_ptr)
         ld      de, valbuf
@@ -859,7 +1055,7 @@ sl_loop:
         pop     bc
 sl_next:
         push    bc
-        ld      bc, 20
+        ld      bc, 26
         add     hl, bc
         pop     bc
         djnz    sl_loop
@@ -898,6 +1094,13 @@ ext_direct:
         ld      (last_code), a
         ret
 ext_pathrun:
+        ld      a, (hook_active)
+        or      a
+        jr      z, ext_pr_entry
+        call    restore_hooks
+        ld      a, 1
+        ld      (redir_broken), a
+ext_pr_entry:
         ; PATH/LIBPATH search through the PATHRUN helper
         ; (spec 3.7.4): load PATHRUN from the current
         ; drive root (FD fallback), then run it with
@@ -1008,9 +1211,14 @@ load_prog:
         push    hl
         add     hl, bc
         jr      c, lp_badpop
-        ld      a, h
-        cp      SEATEND / 256
-        jr      nc, lp_badpop
+        push    de                      ; start record
+        ld      de, SEATSTART
+        or      a
+        sbc     hl, de
+        pop     de
+        jr      c, lp_endok
+        jr      nz, lp_badpop
+lp_endok:
         pop     hl
         push    hl
         call    read_sectors            ; de=start bc=size hl=dst
@@ -1181,15 +1389,638 @@ ba_done:
         ret
 
 ; ---------------------------------------------------------------
+; ---------------------------------------------------------------
+; Control constructs (2026-12-16 user list): block,
+; while/loop, label/goto, break.  Text is executed in
+; place; the splitter restores separator bytes, and
+; do_block/do_while restore their delimiters, so a
+; while body can re-run.  Nested while/loop save and
+; restore the wh_* globals.
+is_label:                               ; hl = token start
+        ld      b, 0                    ; carry = LABEL:
+isl_scan:
+        ld      a, (hl)
+        or      a
+        jr      z, isl_end
+        cp      ' '
+        jr      z, isl_end
+        ld      c, a
+        inc     hl
+        inc     b
+        jr      isl_scan
+isl_end:
+        ld      a, b
+        cp      2
+        jr      c, isl_no
+        ld      a, c
+        cp      ':'
+        jr      nz, isl_no
+        xor     a
+        ld      (last_code), a
+        scf
+        ret
+isl_no:
+        or      a
+        ret
+
+; find_close: hl = just after '{' -> hl = matching '}'
+; or 0.
+find_close:
+        ld      b, 1
+fc_loop:
+        ld      a, (hl)
+        or      a
+        jr      z, fc_none
+        cp      '{'
+        jr      z, fc_open
+        cp      '}'
+        jr      z, fc_shut
+        inc     hl
+        jr      fc_loop
+fc_open:
+        inc     b
+        inc     hl
+        jr      fc_loop
+fc_shut:
+        dec     b
+        jr      z, fc_found
+        inc     hl
+        jr      fc_loop
+fc_found:
+        ret
+fc_none:
+        ld      hl, 0
+        ret
+
+syn_err:
+        ld      a, 1
+        ld      (last_code), a
+        ret
+
+do_block:                               ; hl = '{'
+        inc     hl
+        ld      (wh_body), hl
+        call    find_close
+        ld      a, h
+        or      l
+        jp      z, syn_err
+        ld      (wh_close), hl
+        ld      (hl), 0
+        ld      hl, (wh_body)
+        ld      (el_line), hl
+        call    exec_line
+        ld      hl, (wh_close)
+        ld      (hl), '}'
+        ret
+
+; do_while: arg_ptr = "COND { BODY }"; cond is a
+; command list whose exit code gates the body.
+; do_loop: arg_ptr = "{ BODY }", unconditional.
+do_loop:
+        xor     a
+        ld      (wh_hascond), a
+        jr      wh_parse
+do_while:
+        ld      a, 1
+        ld      (wh_hascond), a
+wh_parse:
+        ld      hl, (wh_cond)
+        push    hl
+        ld      hl, (wh_brace)
+        push    hl
+        ld      hl, (wh_body)
+        push    hl
+        ld      hl, (wh_close)
+        push    hl
+        ld      a, (wh_hascond)
+        push    af
+        ld      hl, (arg_ptr)
+        ld      (wh_cond), hl
+wh_find_brace:
+        ld      a, (hl)
+        or      a
+        jr      z, wh_syn
+        cp      '{'
+        jr      z, wh_brace_found
+        inc     hl
+        jr      wh_find_brace
+wh_brace_found:
+        ld      (wh_brace), hl
+        inc     hl
+        ld      (wh_body), hl
+        call    find_close
+        ld      a, h
+        or      l
+        jr      z, wh_syn
+        ld      (wh_close), hl
+wh_iter:
+        ld      a, (wh_hascond)
+        or      a
+        jr      z, wh_body_go
+        ld      hl, (wh_brace)
+        ld      (hl), 0
+        ld      hl, (wh_cond)
+        ld      (el_line), hl
+        call    exec_line
+        ld      hl, (wh_brace)
+        ld      (hl), '{'
+        call    wh_stop
+        jr      c, wh_done
+        ld      a, (last_code)
+        or      a
+        jr      nz, wh_done
+wh_body_go:
+        ld      hl, (wh_close)
+        ld      (hl), 0
+        ld      hl, (wh_body)
+        ld      (el_line), hl
+        call    exec_line
+        ld      hl, (wh_close)
+        ld      (hl), '}'
+        ld      a, (break_flag)
+        or      a
+        jr      z, wh_check
+        xor     a
+        ld      (break_flag), a
+        jr      wh_done
+wh_check:
+        call    wh_stop
+        jr      c, wh_done
+        jr      wh_iter
+wh_syn:
+        call    syn_err
+wh_done:
+        pop     af
+        ld      (wh_hascond), a
+        pop     hl
+        ld      (wh_close), hl
+        pop     hl
+        ld      (wh_body), hl
+        pop     hl
+        ld      (wh_brace), hl
+        pop     hl
+        ld      (wh_cond), hl
+        ret
+wh_stop:                                ; carry = stop loop
+        ld      a, (exit_flag)
+        or      a
+        jr      nz, whs_yes
+        ld      a, (goto_flag)
+        or      a
+        jr      nz, whs_yes
+        or      a
+        ret
+whs_yes:
+        scf
+        ret
+
+do_goto:
+        ld      hl, (arg_ptr)
+        ld      de, goto_buf
+        ld      b, 16
+        call    copy_n
+        ld      a, (goto_buf)
+        or      a
+        jp      z, syn_err
+        ld      a, 1
+        ld      (goto_flag), a
+        xor     a
+        ld      (last_code), a
+        ret
+do_break:
+        ld      a, 1
+        ld      (break_flag), a
+        xor     a
+        ld      (last_code), a
+        ret
+
+; ---------------------------------------------------------------
+; Redirection and pipe.  parse_redir scans expbuf for
+; > FILE, >> FILE, < FILE, blanks them out of the
+; command text, and records the names.  setup_redir
+; installs CONOUT capture (pipe_out or >) and/or
+; KEYIN/GETLIN feeding (< or pipe-in) by patching the
+; IOCS table entries; finish_redir restores them and
+; writes the capture.  Capture/feed buffers are 768B.
+; A PATHRUN fallback cannot run under the hooks (the
+; module seat overwrites this shell), so ext_pathrun
+; drops them and marks redir_broken.
+parse_redir:
+        xor     a
+        ld      (redir_out), a
+        ld      (redir_in), a
+        ld      (redir_app), a
+        ld      hl, expbuf
+pr_scan:
+        ld      a, (hl)
+        or      a
+        ret     z
+        cp      '>'
+        jr      z, pr_out
+        cp      '<'
+        jr      z, pr_in
+        inc     hl
+        jr      pr_scan
+pr_out:
+        ld      (hl), ' '
+        inc     hl
+        ld      a, (hl)
+        cp      '>'
+        jr      nz, pr_out_name
+        ld      a, 1
+        ld      (redir_app), a
+        ld      (hl), ' '
+        inc     hl
+pr_out_name:
+        ld      de, out_name
+        call    pr_name
+        ld      a, 1
+        ld      (redir_out), a
+        jr      pr_scan
+pr_in:
+        ld      (hl), ' '
+        inc     hl
+        ld      de, in_name
+        call    pr_name
+        ld      a, 1
+        ld      (redir_in), a
+        jr      pr_scan
+; pr_name: hl = after operator, de = dst (17B).
+; Skips spaces, copies the name, blanks it in place.
+pr_name:
+        ld      a, (hl)
+        cp      ' '
+        jr      nz, prn_copy
+        inc     hl
+        jr      pr_name
+prn_copy:
+        ld      b, 16
+prn_loop:
+        ld      a, (hl)
+        or      a
+        jr      z, prn_done
+        cp      ' '
+        jr      z, prn_done
+        cp      '>'
+        jr      z, prn_done
+        cp      '<'
+        jr      z, prn_done
+        ld      (de), a
+        inc     de
+        ld      (hl), ' '
+        inc     hl
+        dec     b
+        jr      nz, prn_loop
+prn_done:
+        xor     a
+        ld      (de), a
+        ret
+
+setup_redir:                            ; carry = fail
+        xor     a
+        ld      (redir_broken), a
+        ld      (hook_active), a
+        ; pipe-in: previous capture becomes input
+        ld      a, (seg_cond)
+        cp      3
+        jr      nz, sr_in_file
+        ld      hl, capbuf
+        ld      de, inbuf
+        ld      bc, (cap_len)
+        ld      a, b
+        or      c
+        jr      z, sr_pipe_empty
+        ldir
+sr_pipe_empty:
+        ld      hl, inbuf
+        ld      (in_ptr), hl
+        ld      de, (cap_len)
+        add     hl, de
+        ld      (in_end), hl
+        ld      a, 2
+        ld      (redir_in), a
+        jr      sr_capture
+sr_in_file:
+        ld      a, (redir_in)
+        or      a
+        jr      z, sr_capture
+        ld      hl, in_name
+        call    set_namebuf
+        ret     c
+        ld      hl, inbuf
+        ld      bc, 768
+        call    load_file               ; hl = size
+        ret     c
+        ld      de, inbuf
+        ld      (in_ptr), de
+        add     hl, de
+        ld      (in_end), hl
+sr_capture:
+        ld      a, (pipe_out)
+        ld      b, a
+        ld      a, (redir_out)
+        or      b
+        jr      z, sr_hooks
+        ld      hl, 0
+        ld      (cap_len), hl
+        ld      a, (redir_app)
+        or      a
+        jr      z, sr_hooks
+        ld      hl, out_name            ; append: preload
+        call    set_namebuf
+        jr      c, sr_hooks
+        ld      hl, capbuf
+        ld      bc, 768
+        call    load_file
+        jr      c, sr_hooks             ; no file: start empty
+        ld      (cap_len), hl
+sr_hooks:
+        ld      a, (pipe_out)
+        ld      b, a
+        ld      a, (redir_out)
+        or      b
+        ld      c, a                     ; c = capture?
+        ld      a, (redir_in)
+        or      c
+        ret     z                       ; nothing to hook
+        ld      a, 1
+        ld      (hook_active), a
+        ld      hl, (C_CONOUT + 1)
+        ld      (sv_conout), hl
+        ld      hl, (C_KEYIN + 1)
+        ld      (sv_keyin), hl
+        ld      hl, (C_GETLIN + 1)
+        ld      (sv_getlin), hl
+        ld      a, c
+        or      a
+        jr      z, sr_in_hook
+        ld      hl, cap_conout
+        ld      (C_CONOUT + 1), hl
+sr_in_hook:
+        ld      a, (redir_in)
+        or      a
+        ret     z
+        ld      hl, feed_keyin
+        ld      (C_KEYIN + 1), hl
+        ld      hl, feed_getlin
+        ld      (C_GETLIN + 1), hl
+        ret
+
+restore_hooks:
+        ld      a, (hook_active)
+        or      a
+        ret     z
+        xor     a
+        ld      (hook_active), a
+        ld      hl, (sv_conout)
+        ld      (C_CONOUT + 1), hl
+        ld      hl, (sv_keyin)
+        ld      (C_KEYIN + 1), hl
+        ld      hl, (sv_getlin)
+        ld      (C_GETLIN + 1), hl
+        ret
+
+finish_redir:
+        call    restore_hooks
+        ld      a, (redir_broken)
+        or      a
+        jr      nz, fr_broken
+        ld      a, (redir_out)
+        or      a
+        ret     z
+        call    write_out
+        ret     nc
+        ld      a, 1
+        ld      (last_code), a
+        ret
+fr_broken:
+        ld      hl, msg_redir
+        call    C_PRTMSG
+        call    C_CRLF
+        ld      a, 1
+        ld      (last_code), a
+        ret
+
+cap_conout:                             ; A = char, keep regs
+        push    hl
+        push    de
+        push    bc
+        push    af
+        ld      hl, (cap_len)
+        ld      de, 768
+        or      a
+        sbc     hl, de
+        jr      nc, cc_full
+        ld      hl, capbuf
+        ld      de, (cap_len)
+        add     hl, de
+        pop     af
+        push    af
+        ld      (hl), a
+        ld      hl, (cap_len)
+        inc     hl
+        ld      (cap_len), hl
+cc_full:
+        pop     af
+        pop     bc
+        pop     de
+        pop     hl
+        ret
+
+feed_keyin:                             ; -> A = byte / 26 EOF
+        push    hl
+        push    de
+        ld      hl, (in_ptr)
+        ld      de, (in_end)
+        or      a
+        sbc     hl, de
+        jr      nc, fk_eof
+        ld      hl, (in_ptr)
+        ld      a, (hl)
+        inc     hl
+        ld      (in_ptr), hl
+        pop     de
+        pop     hl
+        ret
+fk_eof:
+        ld      a, 26
+        pop     de
+        pop     hl
+        ret
+
+; feed_getlin: HL = buf, B = max.  One line from the
+; input buffer, LF/CR stripped, NUL terminated; an
+; empty line at EOF (cat - ends there).
+feed_getlin:
+        push    bc
+        push    de
+        push    hl
+fg_loop:
+        ld      a, b
+        or      a
+        jr      z, fg_done
+        push    hl
+        push    bc
+        call    feed_keyin
+        pop     bc
+        pop     hl
+        cp      26
+        jr      z, fg_done
+        cp      10
+        jr      z, fg_done
+        cp      13
+        jr      z, fg_cr
+        ld      (hl), a
+        inc     hl
+        dec     b
+        jr      fg_loop
+fg_cr:                                  ; swallow a following LF
+        push    hl
+        ld      hl, (in_ptr)
+        ld      a, (hl)
+        cp      10
+        jr      nz, fg_cr_done
+        inc     hl
+        ld      (in_ptr), hl
+fg_cr_done:
+        pop     hl
+fg_done:
+        ld      (hl), 0
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+
+; write_out: capbuf[0..cap_len) -> out_name on the
+; current drive (FS_ALLOC no-reuse + sector write +
+; FS_COMMIT, staged at 0x4000 below the module seat).
+write_out:
+        ld      hl, capbuf
+        ld      de, 04000h
+        ld      bc, (cap_len)
+        ld      a, b
+        or      c
+        jr      z, wo_staged
+        ldir
+wo_staged:
+        ld      hl, out_name
+        call    set_namebuf
+        ret     c
+        ld      hl, (cap_len)
+        ld      de, 255
+        add     hl, de
+        ld      a, h
+        or      a
+        jr      nz, wo_sec
+        ld      a, 1
+wo_sec:
+        ld      (wo_nsec), a
+        ld      l, a
+        ld      h, 0
+        ld      (FW_SEC), hl
+        ld      hl, 0
+        ld      (0e920h), hl            ; fw_load
+        ld      a, 1                    ; no-reuse
+        rst     008h
+        db      051h                    ; FS_ALLOC
+        ret     c
+        ld      (wo_rec), hl
+        ld      hl, 04000h
+        ld      (wo_src), hl
+wo_loop:
+        ld      a, (wo_nsec)
+        or      a
+        jr      z, wo_commit
+        dec     a
+        ld      (wo_nsec), a
+        ld      hl, (wo_src)
+        ld      de, (wo_rec)
+        ld      a, (CUR_DRV)
+        or      a
+        jr      nz, wo_ram
+        call    C_DWRITE
+        jr      wo_chk
+wo_ram:
+        call    C_RWRITE
+wo_chk:
+        jr      c, wo_fail0
+        ld      hl, (wo_src)
+        ld      de, 256
+        add     hl, de
+        ld      (wo_src), hl
+        ld      hl, (wo_rec)
+        inc     hl
+        ld      (wo_rec), hl
+        jr      wo_loop
+wo_fail0:
+        ld      hl, 0
+        ld      (FW_LEN), hl
+        jr      wo_com
+wo_commit:
+        ld      hl, (cap_len)
+        ld      (FW_LEN), hl
+wo_com:
+        ld      hl, 0
+        ld      (0e920h), hl
+        rst     008h
+        db      052h                    ; FS_COMMIT
+        ret
+
 msg_banner:
-        db      "TSHELL 1.0", 0
+        db      "TISH 1.0", 0
+; find_label: goto_buf = name -> hl = line start in
+; scriptbuf, carry = not found.  A label line is
+; optional spaces, the name, then ':'.
+find_label:
+        ld      hl, scriptbuf
+fl_line:
+        ld      a, (hl)
+        or      a
+        jr      z, fl_none
+        push    hl                      ; line start
+        call    skip_sp
+        ld      de, goto_buf
+fl_cmp:
+        ld      a, (de)
+        or      a
+        jr      z, fl_colon
+        cp      (hl)
+        jr      nz, fl_next
+        inc     hl
+        inc     de
+        jr      fl_cmp
+fl_colon:
+        ld      a, (hl)
+        cp      ':'
+        jr      nz, fl_next
+        pop     hl
+        or      a
+        ret
+fl_next:
+        pop     hl
+fl_skip:
+        ld      a, (hl)
+        or      a
+        jr      z, fl_none
+        inc     hl
+        cp      10
+        jr      nz, fl_skip
+        jr      fl_line
+fl_none:
+        scf
+        ret
+
+msg_cont:       db "> ", 0
+name_tshrc:     db ".TSHRC", 0
 msg_prompt:
         db      "ts> ", 0
+msg_redir:      db "REDIR: PATHRUN UNSUPPORTED", 0
 msg_noexec:
         db      "NO EXEC NAME", 0
 msg_help:
         db      "echo set VAR=v drv cd pwd exit help true false", 13, 10
-        db      "cmd args ; && || $VAR $?", 13, 10, 0
+        db      "goto break while loop { } ; && || | > >> <", 13, 10
+        db      "cmd args $VAR $? LABEL: \\ continuation", 13, 10, 0
 cmd_echo:       db "echo", 0
 cmd_set:        db "set", 0
 cmd_exit:       db "exit", 0
@@ -1199,6 +2030,10 @@ cmd_true:       db "true", 0
 cmd_false:       db "false", 0
 cmd_cd:         db "cd", 0
 cmd_pwd:        db "pwd", 0
+cmd_while:      db "while", 0
+cmd_loop:       db "loop", 0
+cmd_goto:       db "goto", 0
+cmd_break:      db "break", 0
 cmd_fsutil:     db "FSUTIL", 0
 name_path:      db "PATH", 0
 name_libpath:   db "LIBPATH", 0
@@ -1226,6 +2061,37 @@ rs_rec:         dw 0
 rs_dst:         dw 0
 ba_src:         dw 0
 ba_dst:         dw 0
+el_line:        dw 0
+seg_end_ptr:    dw 0
+seg_depth:      db 0
+seg_end_ch:     db 0
+pipe_out:       db 0
+break_flag:     db 0
+goto_flag:      db 0
+wh_cond:        dw 0
+wh_brace:       dw 0
+wh_body:        dw 0
+wh_close:       dw 0
+wh_hascond:     db 0
+redir_out:      db 0
+redir_in:       db 0
+redir_app:      db 0
+redir_broken:   db 0
+hook_active:    db 0
+cap_len:        dw 0
+in_ptr:         dw 0
+in_end:         dw 0
+sv_conout:      dw 0
+sv_keyin:       dw 0
+sv_getlin:      dw 0
+wo_rec:         dw 0
+wo_nsec:        db 0
+wo_src:         dw 0
+out_name:       ds 17
+in_name:        ds 17
+goto_buf:       ds 17
+il_dst:         dw 0
+il_max:         db 0
 seg_cond:       db 0
 seg_next_cond:  db 0
 last_code:      db 0
@@ -1236,11 +2102,13 @@ cd_path:        dw 0
 cd_blk:         ds 4
 ext_drv:        db 0
 namebuf2:       ds 9
-valbuf:         ds 12
-linebuf:        ds 72
-expbuf:         ds 80
-envtab:         ds 4 * 20
-scriptbuf:      ds 161
+valbuf:         ds 17
+linebuf:        ds 144
+expbuf:         ds 160
+envtab:         ds 4 * 26
+scriptbuf:      ds 769
+capbuf:         ds 768
+inbuf:          ds 768
 body_end:
         IF      body_end > SEATEND
         .error  "tshell body exceeds seat"

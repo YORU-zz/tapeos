@@ -39,7 +39,7 @@
 | [wc.md](wc.md) | WC：行数・文字数・バイト数カウント |
 | [pager.md](pager.md) | CAT／MORE／LESS：テキストファイル表示 |
 | [tvi.md](tvi.md) | TVI：小さい vi 風スクリーンエディタ |
-| [tshell.md](tshell.md) | TSHELL：小さいシェル |
+| [tshell.md](tshell.md) | TISH：小さいシェル |
 | [rmm.md](rmm.md) | RMM：常駐モジュール基盤と BLINK／KEYMON |
 | [ime.md](ime.md) | IME：ローマ字→半角カタカナ入力 |
 | [gramon.md](gramon.md) | GRAMON／GRAMOFF：グラフィック面の表示切替 |

@@ -6,10 +6,10 @@
 リンクの手順を Makefile に書いて回す用途を想定しています。
 X1 専用で、`images/uni3.d88` に収録しています。
 
-本体は常駐席 0xD600–0xDF7F（TSHELL と共有、同時使用不可）へ
+本体は常駐席 0xD600–0xDF7F（TISH と共有、同時使用不可）へ
 自己再配置するので、レシピのプログラムを 0x4000 に読み込んで
 実行し、戻ってこられます。子プログラムが常駐席を上書きすると
-戻れません（TSHELL と同じ制限）。
+戻れません（TISH と同じ制限）。
 
 ## 起動形式
 
@@ -46,7 +46,7 @@ TARGET: DEP1 DEP2 ...
 - レシピ行はタブまたは空白で字下げします。シェル構文は
   無く、外部プログラム名と引数だけです。プログラムは
   カレントドライブのルートから読み込みます（PATH 検索は
-  v1 では未対応。PATHRUN の `-x` 実行形式は TSHELL の席を
+  v1 では未対応。PATHRUN の `-x` 実行形式は TISH の席を
   復元する契約のため TMAKE では使えません。道具はビルド
   ディスクのルートに置いてください）。
 - `$@` はターゲット名に展開されます。
@@ -100,5 +100,5 @@ HELLO: HELLO.S
 
 - [newasm.md](newasm.md)（NEWASM：アセンブラ）
 - [tlink.md](tlink.md)（TLINK：機上リンカー）
-- [tshell.md](tshell.md)（TSHELL：常駐席を共有する小さいシェル）
+- [tshell.md](tshell.md)（TISH：常駐席を共有する小さいシェル）
 - [../interface-spec.md](../interface-spec.md) §1.6（引数規約）、§3.7.2（FS1 ver.1 と mtime）

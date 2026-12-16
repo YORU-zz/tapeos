@@ -296,7 +296,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 
 ### TMAKE：Tiny Make（依存関係による再ビルド）
 
-- `r tmake` → `g 4000 [-n] [-f MAKEFILE] [TARGET]`。Makefile（既定名 `MAKEFILE`、カレントドライブのルート直下、4,095バイト以内）の `ターゲット: 依存...` と字下げレシピ行を読み、依存を深さ優先（最大6）で処理して、古くなったターゲットのレシピだけ実行します。`-n` は表示のみ。時刻は FS1 ver.1 の mtime で比較し、ver.0／時刻不明では安全側に再ビルドします。レシピは外部プログラムのみ（カレントドライブのルートから読み込み、PATH 検索は v1 未対応）、`$@` 展開あり。引数規約適合、バナーは `-V` のみ、レシピは実行前に表示します。本体は常駐席 0xD600–0xDF7F へ自己再配置します（TSHELL と共有）。
+- `r tmake` → `g 4000 [-n] [-f MAKEFILE] [TARGET]`。Makefile（既定名 `MAKEFILE`、カレントドライブのルート直下、4,095バイト以内）の `ターゲット: 依存...` と字下げレシピ行を読み、依存を深さ優先（最大6）で処理して、古くなったターゲットのレシピだけ実行します。`-n` は表示のみ。時刻は FS1 ver.1 の mtime で比較し、ver.0／時刻不明では安全側に再ビルドします。レシピは外部プログラムのみ（カレントドライブのルートから読み込み、PATH 検索は v1 未対応）、`$@` 展開あり。引数規約適合、バナーは `-V` のみ、レシピは実行前に表示します。本体は常駐席 0xD600–0xDF7F へ自己再配置します（TISH 席 0xC600–0xDF7F の後半と共有）。
 - 詳細：[programs/tmake.md](programs/tmake.md)
 
 ### CC：フル K&R C コンパイラ
@@ -463,7 +463,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | WC | 行数・文字数・バイト数カウント | shell.d88 | [programs/wc.md](programs/wc.md) |
 | CAT／MORE／LESS | テキストファイル表示（流す／前進ページング／前後ページング） | shell.d88、uni.d88 | [programs/pager.md](programs/pager.md) |
 | TVI | 小さい vi 風スクリーンエディタ（単一バッファ、EMM 不要） | shell.d88、fd.d88 | [programs/tvi.md](programs/tvi.md) |
-| TSHELL | 小さいシェル（単純コマンドライン、EMM 不要） | shell.d88、fd.d88、uni3.d88 | [programs/tshell.md](programs/tshell.md) |
+| TISH | 小さいシェル（単純コマンドライン、EMM 不要） | shell.d88、fd.d88、uni3.d88 | [programs/tshell.md](programs/tshell.md) |
 | RMM／BLINK／KEYMON | 常駐モジュール基盤、行入力カーソル点滅、サンプル | shell.d88 | [programs/rmm.md](programs/rmm.md) |
 | IME | ローマ字→半角カタカナ入力（ESCトグル） | shell.d88、uni.d88、uni3.d88 | [programs/ime.md](programs/ime.md) |
 | GRAMON／GRAMOFF | グラフィック面の表示切替（GVRAM表示規約） | shell.d88、uni.d88 | [programs/gramon.md](programs/gramon.md) |
@@ -555,10 +555,10 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 - 対応はネイティブ形式（TOSD 旧形式／FS1／RAMDISK）のみ。保存は空き区間予約→書き込み→目録確定の順で、失敗時に元のファイルは壊れません。読込みは LF／CRLF 両対応、保存は LF です。
 - 詳細：[programs/tvi.md](programs/tvi.md)
 
-### TSHELL：小さいシェル
+### TISH：小さいシェル
 
-- 素の X1 で動く単純コマンドラインだけの小さいシェルです。`r tshell` → `g 4000` で対話形式（`ts> `）、`g 4000 SCRIPT` でスクリプト実行（82規約、最大160バイト）、`-V` はバナーのみです。EMM・Scheme は不要で、本体は常駐席 0xD600–0xDF7F へ自己再配置します（PATH 検索のフォールバックには PATHRUN ファイルが必要です）。
-- 外部コマンド実行（引数・終了コード付き、ルートで無ければ PATH→LIBPATH 検索、無い場合は `NO EXEC NAME` で127）、`;`／`&&`／`||`、組み込み `echo`／`set`／`VAR=value`／`drv`／`cd`／`pwd`／`exit`／`help`／`true`／`false`、環境変数4個と `$VAR`／`$?` 展開が使えます。`PATH`／`LIBPATH` はシステム共有状態です。制御文・引用符・リダイレクトはありません（TSCMSH の領分）。
+- 素の X1 で動く小さいシェルです（旧 TSHELL、2026-12-16 改名。旧名エイリアスは fd.d88 のみ）。`r tish` → `g 4000` で対話形式（`ts> `、起動時に `.TSHRC` を実行）、`g 4000 SCRIPT` でスクリプト実行（82規約、最大768バイト・1行143文字）、`-V` はバナーのみです。EMM・Scheme は不要で、本体は常駐席 0xC600–0xDF7F へ自己再配置します（PATH 検索のフォールバックには PATHRUN ファイルが必要です）。
+- 外部コマンド実行（引数・終了コード付き、ルートで無ければ PATH→LIBPATH 検索、無い場合は `NO EXEC NAME` で127）、`;`／`&&`／`||`、ブロック `{ }`、`while 条件 { }`／`loop { }`／`break`、ラベル＋`goto`、行末 `\` 継続行、リダイレクト `>`／`>>`／`<` と単段パイプ `|`（各768バイト上限、PATHRUN 経由解決のコマンドには不可）、組み込み `echo`／`set`／`VAR=value`／`drv`／`cd`／`pwd`／`exit`／`help`／`true`／`false`、環境変数4個（値16文字）と `$VAR`／`$?` 展開が使えます。`PATH`／`LIBPATH` はシステム共有状態です。引用符はありません。
 - 子が常駐席を上書きするプログラム（SCED／KSCED／MCED 等）からは戻れません。X1 のみです。
 - 詳細：[programs/tshell.md](programs/tshell.md)
 
@@ -584,14 +584,14 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 
 ### WIDTH：テキスト桁数の切替
 
-- `r width` → `g 4000 80` で 80 桁、`g 4000 40` で 40 桁へ戻ります。引数なしは現在の桁数を表示し、引数形式は無言、`-V` はバナーです（ロードマップ232）。状態はコンソール層が保持し、標準シェル TMSH／TSHELL／TSCMSH で共通です。切替時は画面が消去されます。
+- `r width` → `g 4000 80` で 80 桁、`g 4000 40` で 40 桁へ戻ります。引数なしは現在の桁数を表示し、引数形式は無言、`-V` はバナーです（ロードマップ232）。状態はコンソール層が保持し、標準シェル TMSH／TISH／TSCMSH で共通です。切替時は画面が消去されます。
 - 実体は X1 のみで、他機種は定義済み失敗です。標準シェルの行入力長やエディタ等の消費者追随は別項目です。
 - 詳細：[programs/width.md](programs/width.md)
 
 ### RESCTL：リソース管理（i／n／z の外部コマンド版）
 
-- 標準シェル TMSH の `i`（RAMDISK 裏付け）／`n`（常駐イメージ）／`z`（EMM プール名前層）と同じ管理を外部コマンド化したものです。TSHELL／TSCMSH からも同じに実行でき、`.tshrc` の常駐読み込み行にも通常の外部プログラムとして書けます。標準シェルの内蔵 `i`／`n`／`z` は残っています。
-- `r resctl` → `g 4000 i 40` の形で使います（TSHELL では `resctl i 40`）。引数なしは i／n／z の現況要約、一覧・現況表示以外は無言、`-V` はバナー、エラーは `RESCTL: ...` 1行＋終了コード1です。数値は16進です。
+- 標準シェル TMSH の `i`（RAMDISK 裏付け）／`n`（常駐イメージ）／`z`（EMM プール名前層）と同じ管理を外部コマンド化したものです。TISH／TSCMSH からも同じに実行でき、`.tshrc` の常駐読み込み行にも通常の外部プログラムとして書けます。標準シェルの内蔵 `i`／`n`／`z` は残っています。
+- `r resctl` → `g 4000 i 40` の形で使います（TISH では `resctl i 40`）。引数なしは i／n／z の現況要約、一覧・現況表示以外は無言、`-V` はバナー、エラーは `RESCTL: ...` 1行＋終了コード1です。数値は16進です。
 - 詳細：[programs/resctl.md](programs/resctl.md)
 
 ### RGCS：PCG／外字エディタ
@@ -741,7 +741,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 
 | ディスク | 収録物 |
 |---|---|
-| fd.d88 | .TOSBODY、DEL、REBUILD、DIR、DATE、TIME、CAL、FDIR、FCOPY、FNEW、MKTOSD、MKTAPE、FS1T、TAR、COPY、REN、NEWFILE、TLINK、TVI、TSHELL |
+| fd.d88 | .TOSBODY、DEL、REBUILD、DIR、DATE、TIME、CAL、FDIR、FCOPY、FNEW、MKTOSD、MKTAPE、FS1T、TAR、COPY、REN、NEWFILE、TLINK、TVI、TISH |
 | font.d88 | .TOSBODY、MISAKI8（フォントファイル）、KANJI |
 | ep56.d88 | .TOSBODY、EP56TEST、HELP、KANJI |
 | dev.d88 | .TOSBODY、EDAS |

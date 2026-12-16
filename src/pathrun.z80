@@ -108,9 +108,9 @@ pr_search:
         ld      a, (pr_exec)
         or      a
         jr      z, pr_search_go
-        ld      hl, 0dd60h              ; save TSHELL state
+        ld      hl, 0c600h              ; save TISH seat
         ld      de, 0a000h
-        ld      bc, 512
+        ld      bc, 0x1960
         ldir
         xor     a                       ; TSHELL's seat load
         ld      (0d000h), a             ; overwrote the FS2MOD
@@ -190,7 +190,7 @@ pr_dest_have:
         or      a
         jp      z, pr_do_load
         ld      hl, (pr_home)           ; state save area
-        ld      de, 0a200h
+        ld      de, 0b960h
         or      a
         sbc     hl, de
         jr      nc, pr_do_load
@@ -211,7 +211,7 @@ pr_do_load:
 pr_loaded:
         ld      a, (pr_exec)
         or      a
-        jr      z, pr_ok
+        jp      z, pr_ok
         call    pr_classify             ; carry = refuse
         jp      c, pr_error
         jp      z, pr_shebang           ; z = #! script
@@ -240,6 +240,17 @@ pr_exec_sp:
 pr_restore:
         ld      sp, (pr_savesp)         ; back to caller stack
 pr_restore_body:
+        ld      hl, pr_tiname_fd
+        xor     a
+        ld      b, a
+        call    pl_search
+        jr      nc, pr_restore_load
+        ld      hl, pr_tiname_rd
+        ld      a, 1
+        ld      b, a
+        xor     a
+        call    pl_search
+        jr      nc, pr_restore_load
         ld      hl, pr_tsname_fd
         xor     a
         ld      b, a
@@ -257,15 +268,17 @@ pr_restore_load:
         call    pl_load
         jr      c, pr_restore_state
         ld      hl, 04022h              ; body after hdr+stub
-        ld      de, 0d600h
-        ld      bc, 2432
+        ld      de, 0c600h
+        ld      bc, 6528
         ldir
 pr_restore_state:
         ld      hl, 0a000h
-        ld      de, 0dd60h
-        ld      bc, 512
+        ld      de, 0c600h
+        ld      bc, 0x1960
         ldir
         ret
+pr_tiname_fd:   db      "FD0:/TISH", 0
+pr_tiname_rd:   db      "RD0:/TISH", 0
 pr_tsname_fd:   db      "FD0:/TSHELL", 0
 pr_tsname_rd:   db      "RD0:/TSHELL", 0
 pr_ok:
