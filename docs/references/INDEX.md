@@ -11,3 +11,4 @@ TapeOS 開発・利用のための参考資料集です。
   ハードウェア資料。
 - [IOCS および拡張 IOCS 解説](iocs.md) ― 接口の案内。
   正本は [interface-spec](../interface-spec.md)。
+- [用語集](glossary.md) ― 概念・形式・命名の早見表。

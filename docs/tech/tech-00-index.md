@@ -17,3 +17,8 @@ TapeOS の各構成モジュールについて、実装の要点と、原作小�
 - tech-13-ramdisk.md — RAMDISKとセルアドレス方式：GRAMをそのまま線形ストアに使えない理由と、EMM／GRAM合成裏付けの仕組みの解説です
 
 読み方の目安：全体像は01→02→03→04の順が土台で、言語系（05〜07）とツール系（08）は独立に読めます。09と10は互いに関連します。
+- tech-14-cc-toolchain.md — CCとツールチェーン：K&R C、オーバーレイ構成、TLINK／SAR／TMAKEです
+- tech-15-wics.md — WICS：インタープリタとコンパイラ、RST 28H面とツール変換です
+- tech-16-fs1-ver1.md — FS1 ver.1と外来形式：階層化、FSMOD差し替え、PATH／LIBPATH、CFIO並行オープンです
+- tech-17-jcon-hook.md — 日本語コンソールとフック管理：JCON、HOOKSV、JPリソースの一般化です
+- tech-18-kernel-shell.md — カーネルとシェルの概念整理：二層モデル、システムコール、KernelConfigです
