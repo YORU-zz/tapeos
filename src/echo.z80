@@ -1,0 +1,91 @@
+; echo.z80 - ECHO: print arguments (TOSD program,
+; load 0x4000).  External-command form of the TISH
+; built-in echo (user request 2026-12-16): TMAKE
+; recipes can only run external programs, so the
+; script staples echo / true / false need disk
+; programs of their own.  Printing is the whole job,
+; so ECHO is the stated exception to the filter
+; silence rule (spec 2.12): its standard output is
+; the data.
+;
+; Run: G 4000 [-n] [TEXT ...]
+; Arguments are printed joined by single spaces,
+; followed by a newline unless -n is the first
+; argument.  -V / --version as the first argument
+; prints the banner only (veropt.inc).  Exit code
+; is always 0.  No arguments prints an empty line.
+IOCS_BASE       equ     0e400h
+C_CONOUT        equ     IOCS_BASE + 3 * 2
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+C_CRLF          equ     IOCS_BASE + 3 * 4
+
+        org     04000h
+        jp      ec_main
+
+ec_main:
+        call    ver_check               ; -V/--version?
+        jr      c, ec_exit0             ; banner only
+        xor     a
+        ld      (ec_idx), a
+        ld      (ec_nonl), a
+        call    get_argc
+        ld      a, l
+        ld      (ec_cnt), a
+        or      a
+        jr      z, ec_newline           ; no args: blank line
+        xor     a
+        call    arg_nth                 ; argv[0] = "-n"?
+        ld      de, msg_n
+        call    vc_eq
+        jr      nz, ec_loop
+        ld      a, 1
+        ld      (ec_nonl), a
+        ld      (ec_idx), a
+ec_loop:
+        ld      a, (ec_idx)
+        ld      hl, ec_cnt
+        cp      (hl)
+        jr      nc, ec_newline
+        ; separator between arguments
+        ld      a, (ec_idx)
+        or      a
+        jr      z, ec_first
+        ld      a, (ec_nonl)
+        or      a
+        jr      z, ec_sep
+        ld      a, (ec_idx)
+        cp      1
+        jr      z, ec_first             ; first after -n
+ec_sep:
+        ld      a, ' '
+        call    C_CONOUT
+ec_first:
+        ld      a, (ec_idx)
+        call    arg_nth                 ; hl = argv[idx]
+        call    C_PRTMSG
+        ld      a, (ec_idx)
+        inc     a
+        ld      (ec_idx), a
+        jr      ec_loop
+ec_newline:
+        ld      a, (ec_nonl)
+        or      a
+        call    z, C_CRLF
+ec_exit0:
+        xor     a                       ; exit code 0
+        push    af
+        call    C_ARGADR
+        ld      de, 63
+        add     hl, de
+        pop     af
+        ld      (hl), a
+        ret
+
+        include "src/arglib.inc"
+        include "src/veropt.inc"
+
+msg_n:          db      "-n", 0
+msg_banner:     db      "ECHO - PRINT ARGUMENTS", 13, 10, 0
+ec_idx:         db      0
+ec_cnt:         db      0
+ec_nonl:        db      0

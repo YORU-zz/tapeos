@@ -267,6 +267,27 @@ PYEOF
 "$PASMO" src/date.z80 build/date.bin build/date.lst
 "$PASMO" src/time.z80 build/time.bin build/time.lst
 "$PASMO" src/cal.z80 build/cal.bin build/cal.lst
+# TOUCH / ECHO / TRUE / FALSE (user request
+# 2026-12-16): UNIX staples as external commands.
+# TOUCH creates an absent file / re-stamps the FS1
+# ver.1 mtime (TMAKE's rebuild input); ECHO/TRUE/
+# FALSE are the external forms of the TISH
+# built-ins, for TMAKE recipes (external programs
+# only).  Packed on uni3.d88 (with TMAKE) and
+# fd.d88; ECHO/TRUE/FALSE also on cc.d88 (TOUCH
+# does not fit there).  CFIOTST moved uni3 -> fd
+# to make room on uni3.
+"$PASMO" src/touch.z80 build/touch.bin build/touch.lst
+"$PASMO" src/echo.z80 build/echo.bin build/echo.lst
+"$PASMO" src/true.z80 build/true.bin build/true.lst
+"$PASMO" src/false.z80 build/false.bin build/false.lst
+python3 - <<'PYEOF'
+import os
+for n in ("touch", "echo", "true", "false"):
+    sz = os.path.getsize(f"build/{n}.bin")
+    assert sz <= 0x2800, f"{n}.bin too big: {sz}"
+    print(f"{n}.bin: {sz} bytes (cap 10240) PASS")
+PYEOF
 # DIFF / PATCH (user request 2026-12-14): unified diff
 # create/apply sharing src/diffpatch.inc; binaries
 # below the DIRBUF seat at 0x6800 (cap 0x2800). The
@@ -892,7 +913,7 @@ assert n <= 0x2B00, f"cfio.bin too big: {n}"
 print(f"cfio.bin: {n} bytes (cap 11008) PASS")
 PYEOF
 # CFIOTST: CFIO parallel-open proof (version 3 gate).
-# Packed on uni3.d88 with CFIO.
+# Packed on fd.d88 (moved off uni3 for TOUCH et al.).
 "$PASMO" src/cfiotst.z80 build/cfiotst.bin build/cfiotst.lst
 tools/mkclibtab src/clib.z80 "$PASMO" build
 "$PASMO" -I src -I build src/scc.z80 build/scc.bin build/scc.lst
@@ -1206,7 +1227,12 @@ tools/putfiles build/fd.d88 --fs1 \
     build/argtest.bin ARGTEST 0x4000 \
     build/mon.bin MON 0x4000 \
     build/capsum.bin CAPSUM 0x4000 \
-    build/capdet.bin CAPDET 0x4000
+    build/capdet.bin CAPDET 0x4000 \
+    build/touch.bin TOUCH 0x4000 \
+    build/echo.bin ECHO 0x4000 \
+    build/true.bin TRUE 0x4000 \
+    build/false.bin FALSE 0x4000 \
+    build/cfiotst.bin CFIOTST 0x4000
 # FSMOD frame proof image (spec 3.7.3): product nucleus
 # and front, test-registry veneer, test module/program.
 # Not a published image; run FSMPRF on it in the harness.
@@ -1397,7 +1423,10 @@ tools/putfiles build/cc.d88 --fs1 \
     build/cc/CGREP CGREP 0x4000 \
     build/tlink.bin TLINK 0x4000 \
     build/sar.bin SAR 0x4000 \
-    build/tmake.bin TMAKE 0x4000
+    build/tmake.bin TMAKE 0x4000 \
+    build/echo.bin ECHO 0x4000 \
+    build/true.bin TRUE 0x4000 \
+    build/false.bin FALSE 0x4000
 tools/mkd88 build/bootstub.bin build/yahbi.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/yahbi.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
@@ -1599,6 +1628,8 @@ tools/putfiles build/uni2.d88 --fs1 \
 # which never fit the two-disk set.  Boots standalone.
 # HOOKSV v2 growth overflowed it again, so KEYMON
 # (sample module, still on shell.d88) came off uni3.
+# TOUCH/ECHO/TRUE/FALSE (with TMAKE) overflowed it
+# again, so CFIOTST (proof, now on fd.d88) came off.
 tools/mkd88 build/bootstub.bin build/uni3.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/uni3.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
@@ -1645,6 +1676,10 @@ tools/putfiles build/uni3.d88 --fs1 \
     build/tlink.bin TLINK 0x4000 \
     build/sar.bin SAR 0x4000 \
     build/tmake.bin TMAKE 0x4000 \
+    build/touch.bin TOUCH 0x4000 \
+    build/echo.bin ECHO 0x4000 \
+    build/true.bin TRUE 0x4000 \
+    build/false.bin FALSE 0x4000 \
     build/gwdrv.bin GWDRV 0x9000 \
     build/gramsv.bin GRAMSV 0x9000 \
     build/grmtst.bin GRMTST 0x4000 \
@@ -1653,7 +1688,6 @@ tools/putfiles build/uni3.d88 --fs1 \
     build/wics.bin WICS 0x4000 \
     build/wicsc.bin WICSC 0x4000 \
     build/cfio.bin .CFIO 0x9000 \
-    build/cfiotst.bin CFIOTST 0x4000 \
     src/SAMPLE.WIC SAMPLE.WIC 0 \
     src/WCAT.WIC WCAT.WIC 0 \
     src/WWC.WIC WWC.WIC 0 \

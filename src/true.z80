@@ -1,0 +1,28 @@
+; true.z80 - TRUE: succeed (TOSD program, load
+; 0x4000).  External-command form of the TISH
+; built-in true (user request 2026-12-16): TMAKE
+; recipes can only run external programs.  Prints
+; nothing and exits with code 0; arguments are
+; ignored, except -V / --version as the first
+; argument, which prints the banner only.
+IOCS_BASE       equ     0e400h
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+
+        org     04000h
+        jp      tr_main
+
+tr_main:
+        call    ver_check               ; -V/--version?
+        xor     a                       ; exit code 0 either way
+        push    af
+        call    C_ARGADR
+        ld      de, 63
+        add     hl, de
+        pop     af
+        ld      (hl), a
+        ret
+
+        include "src/arglib.inc"
+        include "src/veropt.inc"
+
+msg_banner:     db      "TRUE - SUCCEED", 13, 10, 0

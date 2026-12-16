@@ -1,0 +1,614 @@
+; touch.z80 - TOUCH: create a file if absent, else
+; update its modification time (TOSD program, load
+; 0x4000).  User request 2026-12-16 ("touch ga nai"):
+; the UNIX staple, and the companion of TMAKE -
+; touching a dependency or a target moves its FS1
+; ver.1 mtime to now, which is what TMAKE's rebuild
+; decision reads.
+;
+; Run: R TOUCH, then G 4000 [-v] [0|1] FILE [FILE ...]
+; A leading single-char "0"/"1" is the drive
+; (default FD) only when a name follows it, so a
+; lone "0"/"1" still touches a file of that name on
+; the FD (the NEWFILE rule).  "--" ends option
+; parsing.  Argument form is SILENT on success
+; (user rule, 2026-12-14): -v / --verbose restores
+; the banner and a per-file TOUCHED line; errors
+; are always reported, the remaining files still
+; run, and the exit code is 1 when any file failed
+; (0 when all succeeded).  -V / --version as the
+; first argument prints the banner only.  With no
+; arguments TOUCH is interactive (drive prompt,
+; then FILE? until an empty line).
+;
+; Media and formats (native only, like DEL/NEWFILE;
+; foreign formats are out of scope):
+;   FS1 ver.1 (FD or RAMDISK): FILE is a path
+;     (FD0:/BIN/FOO form; a drive prefix selects the
+;     drive, a bare name is cwd-relative).  An
+;     absent file is created empty with the current
+;     mtime.  An existing file keeps its contents,
+;     size, load address and attributes; only the
+;     mtime is re-stamped.  There is no stamp
+;     service, so the re-stamp rides ALLOC/COMMIT
+;     at the same size: an unshared extent is reused
+;     in place (data untouched), a hard-linked file
+;     gets a fresh extent with the data copied
+;     across (copy-on-write, so the other link
+;     keeps the old contents and old mtime).
+;     Directories and read-only files are refused.
+;     Without an RTC the stamp is 0 (unknown), and
+;     TMAKE then rebuilds on the safe side.
+;   FS1 ver.0 / legacy: FILE is a plain 10-char
+;     name in the root.  The format has no mtime
+;     field, so an existing file is a successful
+;     no-op (TMAKE cannot compare times there and
+;     rebuilds anyway); an absent file is created
+;     empty (the NEWFILE entry form).  A legacy
+;     medium is NOT migrated (the REN rule).  A
+;     disk whose FS1 index fails the guards
+;     (fs_mode 2) is refused: run REBUILD first.
+IOCS_BASE       equ     0e400h
+DIRBUF          equ     06800h
+IDXBUF          equ     06900h
+STAGE           equ     08000h          ; 1-record copy buffer
+
+        org     04000h
+        jp      to_main
+
+        include "src/fs1prog.inc"
+        include "src/fs2cons.inc"
+
+to_main:
+        call    ver_check               ; -V/--version?
+        jr      c, to_exit              ; banner only, code 0
+        call    ta_start                ; argument mode?
+        jr      c, to_inter             ; no: interactive
+        ld      hl, msg_banner          ; arg form: silent
+        call    prt_verb                ; unless -v
+        ; operands must remain
+        ld      a, (ta_idx)
+        ld      hl, ta_cnt
+        cp      (hl)
+        jr      c, to_aloop
+        ld      hl, msg_usage
+        call    C_PRTMSG
+        ld      a, 1
+        ld      (to_code), a
+        jr      to_exit
+to_inter:
+        ld      hl, msg_banner
+        call    C_PRTMSG
+        call    ask_drive               ; -> (fs_drv)
+        jr      c, to_badexit
+to_loop:
+        ld      hl, msg_fileq
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 47
+        call    C_GETLIN
+        or      a
+        jr      z, to_exit              ; empty line: quit
+        ld      hl, linebuf
+        call    to_one
+        jr      nc, to_loop
+        ld      a, 1
+        ld      (to_code), a
+        jr      to_loop
+to_badexit:
+        ld      a, 1
+        ld      (to_code), a
+to_exit:
+        ld      a, (to_code)
+        push    af
+        call    C_ARGADR
+        ld      de, 63
+        add     hl, de
+        pop     af
+        ld      (hl), a                 ; exit code (spec 1.6)
+        ret
+to_aloop:
+        ld      a, (ta_idx)
+        ld      hl, ta_cnt
+        cp      (hl)
+        jr      nc, to_exit             ; no names left
+        call    arg_nth                 ; hl = the name/path
+        jr      c, to_exit              ; (cannot happen)
+        call    to_one
+        jr      nc, to_a_adv
+        ld      a, 1
+        ld      (to_code), a
+to_a_adv:
+        ld      a, (ta_idx)
+        inc     a
+        ld      (ta_idx), a
+        jr      to_aloop
+
+; to_one: hl = path text.  Copy it to pathbuf (the
+; argument buffer is not ours to lean on across FS
+; services), pick the drive (FD0:/RD0: prefix wins
+; over the default), and dispatch on the volume
+; form.  Carry set = failed (already reported).
+to_one:
+        ld      de, pathbuf
+        ld      b, 47
+to_cp:
+        ld      a, (hl)
+        ld      (de), a
+        or      a
+        jr      z, to_cp_done
+        inc     hl
+        inc     de
+        djnz    to_cp
+        xor     a
+        ld      (de), a
+to_cp_done:
+        ld      a, (pathbuf)
+        or      a
+        jp      z, to_badname
+        ; drive prefix?
+        ld      a, (fs_drv)
+        ld      (to_drv), a             ; default drive
+        ld      hl, pathbuf
+        ld      a, (hl)
+        call    upcase
+        cp      'F'
+        jr      z, to_pfx_fd
+        cp      'R'
+        jr      nz, to_pfx_chk
+        inc     hl
+        ld      a, (hl)
+        call    upcase
+        cp      'D'
+        jr      nz, to_pfx_chk
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jr      nz, to_pfx_chk
+        inc     hl
+        ld      a, (hl)
+        cp      ':'
+        jr      nz, to_pfx_chk
+        ld      a, 1
+        ld      (to_drv), a
+        jr      to_dispatch
+to_pfx_fd:
+        inc     hl
+        ld      a, (hl)
+        call    upcase
+        cp      'D'
+        jr      nz, to_pfx_chk
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jr      nz, to_pfx_chk
+        inc     hl
+        ld      a, (hl)
+        cp      ':'
+        jr      nz, to_pfx_chk
+        xor     a
+        ld      (to_drv), a
+        jr      to_dispatch
+to_pfx_chk:
+        ; any other XXn: prefix is an unsupported drive
+        ld      a, (pathbuf + 3)
+        cp      ':'
+        jp      z, to_badname
+to_dispatch:
+        ld      a, (to_drv)
+        call    f2_is_ver1              ; carry clear = ver.1
+        jp      nc, to_ver1
+        jp      to_ver0
+
+; --- FS1 ver.1 path -------------------------------------------
+to_ver1:
+        ld      hl, pathbuf
+        ld      a, (to_drv)
+        call    f2_path                 ; resolve (cwd-aware)
+        jr      nc, tv_exists
+        or      a
+        jp      nz, to_ioerr            ; malformed / corrupt
+        ; absent: PB parent/name/drive are ready to create
+        ld      a, (F2PB + F2_DRV)
+        ld      (to_drv), a
+        xor     a
+        ld      (F2PB + F2_FLAG), a
+        ld      (F2PB + F2_ATTR), a
+        ld      hl, 0
+        ld      (F2PB + F2_SIZE), hl
+        ld      (F2PB + F2_SIZE + 2), hl
+        ld      hl, 04000h              ; NEWFILE load convention
+        ld      (F2PB + F2_LOAD), hl
+        rst     008h
+        db      054h                    ; FS2_ALLOC (size 0)
+        jp      c, to_ioerr
+        ld      hl, 0
+        ld      (F2PB + F2_SIZE), hl
+        ld      (F2PB + F2_SIZE + 2), hl
+        ld      hl, 04000h
+        ld      (F2PB + F2_LOAD), hl
+        rst     008h
+        db      055h                    ; FS2_COMMIT (stamps mtime)
+        jp      c, to_ioerr
+        jp      to_done
+tv_exists:
+        ld      a, (F2PB + F2_FLAG)
+        and     2
+        jp      nz, to_isdir            ; directory: no stamp svc
+        ld      a, (F2PB + F2_ATTR)
+        and     2
+        jp      nz, to_readonly
+        ld      a, (F2PB + F2_SIZE + 3)
+        or      a
+        jp      nz, to_toobig           ; >= 16MB: no such medium
+        ; save size / load / start / drive; PB name+parent
+        ; stay in place for ALLOC
+        ld      hl, F2PB + F2_SIZE
+        ld      de, to_size
+        ld      bc, 4
+        ldir
+        ld      hl, (F2PB + F2_LOAD)
+        ld      (to_load), hl
+        ld      hl, (F2PB + F2_START)
+        ld      (to_oldstart), hl
+        ld      a, (F2PB + F2_DRV)
+        ld      (to_drv), a
+        xor     a
+        ld      (F2PB + F2_FLAG), a     ; reuse allowed
+        rst     008h
+        db      054h                    ; FS2_ALLOC (same size)
+        jp      c, to_ioerr             ; e.g. disk full (linked)
+        ld      hl, (F2PB + F2_START)
+        ld      (to_newstart), hl
+        ; fresh extent (hard-linked)? copy the data across
+        ld      a, (to_size)
+        ld      hl, to_size + 1
+        or      (hl)
+        inc     hl
+        or      (hl)
+        jr      z, tv_commit            ; empty: nothing to copy
+        ld      hl, (to_newstart)
+        ld      de, (to_oldstart)
+        or      a
+        sbc     hl, de
+        jr      z, tv_commit            ; reused in place
+        call    tv_copy
+        jr      c, tv_abort
+tv_commit:
+        ; PB still holds the ALLOC pending state; only
+        ; size/load are read by COMMIT (the COPY pattern)
+        ld      hl, to_size
+        ld      de, F2PB + F2_SIZE
+        ld      bc, 4
+        ldir
+        ld      hl, (to_load)
+        ld      (F2PB + F2_LOAD), hl
+        rst     008h
+        db      055h                    ; FS2_COMMIT (re-stamps mtime)
+        jp      c, to_ioerr
+        jp      to_done
+tv_abort:
+        ; reclaim the fresh reservation; the old file was
+        ; never touched (the COPY abort pattern)
+        call    f2_pb_clear
+        ld      a, (to_drv)
+        ld      (F2PB + F2_DRV), a
+        ld      hl, STAGE
+        ld      (F2PB + F2_PTR), hl     ; 1024B work buffer
+        rst     008h
+        db      05eh                     ; FS2_REBUILD
+        jp      to_ioerr
+
+; tv_copy: copy ceil(to_size/256) records from
+; to_oldstart to to_newstart on to_drv, one record
+; at a time through STAGE.  Carry = I/O error.
+; Raw IOCS sector I/O only: no FS2 service may run
+; between ALLOC and COMMIT.
+tv_copy:
+        ld      hl, (to_size + 1)       ; size >> 8
+        ld      a, (to_size)
+        or      a
+        jr      z, tvc_units
+        inc     hl
+tvc_units:
+        ld      (to_units), hl
+        ld      hl, 0
+        ld      (to_done_units), hl
+tvc_loop:
+        ld      hl, (to_units)
+        ld      de, (to_done_units)
+        or      a
+        sbc     hl, de
+        ret     z                       ; all copied, carry clear
+        ld      hl, (to_oldstart)
+        add     hl, de
+        ex      de, hl                   ; de = source record
+        ld      hl, STAGE
+        ld      a, (to_drv)
+        call    sec_read
+        ret     c
+        ld      hl, (to_newstart)
+        ld      de, (to_done_units)
+        add     hl, de
+        ex      de, hl                   ; de = dest record
+        ld      hl, STAGE
+        ld      a, (to_drv)
+        call    sec_write
+        ret     c
+        ld      hl, (to_done_units)
+        inc     hl
+        ld      (to_done_units), hl
+        jr      tvc_loop
+sec_read:                               ; a = drive, de = record
+        or      a
+        jp      nz, C_RREAD
+        jp      C_DREAD
+sec_write:
+        or      a
+        jp      nz, C_RWRITE
+        jp      C_DWRITE
+
+; --- FS1 ver.0 / legacy path ----------------------------------
+to_ver0:
+        ; a path separator means the caller wanted ver.1
+        ld      hl, pathbuf
+tv0_scan:
+        ld      a, (hl)
+        or      a
+        jr      z, tv0_go
+        cp      '/'
+        jp      z, to_notver1
+        cp      05ch
+        jp      z, to_notver1
+        inc     hl
+        jr      tv0_scan
+tv0_go:
+        ld      a, (to_drv)
+        ld      (fs_drv), a
+        call    fs_begin
+        jp      c, to_notosd
+        ld      a, (fs_mode)
+        cp      2
+        jp      z, to_damaged
+        ld      hl, pathbuf
+        call    parse_name              ; -> NAMEBUF
+        jp      c, to_badname
+        call    find_entry
+        jr      nc, to_done             ; exists: no mtime field,
+                                        ; successful no-op
+        call    find_free               ; hl = free entry
+        jp      c, to_dirfull
+        ex      de, hl                  ; de = entry
+        ld      hl, NAMEBUF
+        ld      bc, 10
+        ldir                            ; name, de = entry + 10
+        ld      hl, (fs_dstart)         ; start (owns no extent)
+        ld      a, l
+        ld      (de), a
+        inc     de
+        ld      a, h
+        ld      (de), a
+        inc     de
+        xor     a                       ; size 0
+        ld      (de), a
+        inc     de
+        ld      (de), a
+        inc     de
+        ld      (de), a                 ; load 0x4000
+        inc     de
+        ld      a, 040h
+        ld      (de), a
+        call    dir_save_n
+        jp      c, to_ioerr
+        call    flush_fd
+        jp      to_done
+
+; --- outcomes ---------------------------------------------------
+to_done:
+        call    verb_ok                 ; success line?
+        ret     nc                      ; silent arg form
+        ld      hl, pathbuf
+        call    C_PRTMSG
+        ld      hl, msg_touched
+        call    C_PRTMSG
+        or      a
+        ret
+to_badname:
+        ld      hl, msg_badname
+        jr      to_err
+to_notver1:
+        ld      hl, msg_notver1
+        jr      to_err
+to_isdir:
+        ld      hl, msg_isdir
+        jr      to_err
+to_readonly:
+        ld      hl, msg_readonly
+        jr      to_err
+to_toobig:
+        ld      hl, msg_toobig
+        jr      to_err
+to_notosd:
+        ld      hl, msg_notosd
+        jr      to_err
+to_damaged:
+        ld      hl, msg_damaged
+        jr      to_err
+to_dirfull:
+        ld      hl, msg_dirfull
+        jr      to_err
+to_ioerr:
+        ld      hl, msg_ioerr
+to_err:                                 ; hl = message
+        push    hl
+        ld      hl, pathbuf
+        call    C_PRTMSG
+        ld      a, ' '
+        call    C_CONOUT
+        pop     hl
+        call    C_PRTMSG
+        scf
+        ret
+
+; ask_drive: drive prompt (empty = FD); carry = bad answer.
+ask_drive:
+        ld      hl, msg_driveq
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 4
+        call    C_GETLIN
+        ld      a, (linebuf)
+        or      a
+        jr      z, ad_fd
+        cp      '0'
+        jr      z, ad_fd
+        cp      '1'
+        jr      nz, ad_bad
+        ld      a, 1
+        ld      (fs_drv), a
+        or      a
+        ret
+ad_fd:
+        xor     a
+        ld      (fs_drv), a
+        ret
+ad_bad:
+        scf
+        ret
+
+        include "src/arglib.inc"
+        include "src/veropt.inc"
+
+; --- argument mode (roadmap 82, the NEWFILE pattern) ---
+; ta_start: [-v] [--] [0|1] FILE...  Carry set = no
+; arguments (interactive).  The drive digit counts
+; only when a name follows it.
+ta_start:
+        xor     a
+        ld      (ta_on), a
+        ld      (ta_verb), a
+        ld      (to_code), a
+        call    get_argc
+        ld      a, l
+        or      a
+        scf
+        ret     z                       ; no args
+        ld      (ta_cnt), a
+        ld      a, 1
+        ld      (ta_on), a
+        xor     a
+        ld      (ta_idx), a
+        ld      (ta_verb), a
+        ld      (fs_drv), a             ; default FD
+ta_optloop:
+        ld      a, (ta_idx)
+        ld      hl, ta_cnt
+        cp      (hl)
+        jr      nc, ta_done
+        call    arg_nth
+        jr      c, ta_done
+        ld      de, msg_dd
+        call    vc_eq                   ; "--"?
+        jr      z, ta_dd
+        ld      a, (ta_idx)
+        call    arg_nth
+        ld      de, msg_verb_short
+        call    vc_eq
+        jr      z, ta_verbset
+        ld      a, (ta_idx)
+        call    arg_nth
+        ld      de, msg_verb_long
+        call    vc_eq
+        jr      nz, ta_drivechk
+ta_verbset:
+        ld      a, 1
+        ld      (ta_verb), a
+        ld      a, (ta_idx)
+        inc     a
+        ld      (ta_idx), a
+        jr      ta_optloop
+ta_dd:
+        ld      a, (ta_idx)
+        inc     a
+        ld      (ta_idx), a
+        jr      ta_done                  ; operands follow as-is
+ta_drivechk:
+        ld      a, (ta_cnt)
+        ld      hl, ta_idx
+        sub     (hl)                    ; remaining arguments
+        cp      2
+        jr      c, ta_done               ; lone name: no drive
+        ld      a, (ta_idx)
+        call    arg_nth
+        jr      c, ta_done
+        ld      a, (hl)
+        cp      '0'
+        jr      z, ta_maybedrv
+        cp      '1'
+        jr      nz, ta_done
+ta_maybedrv:
+        push    af
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      z, ta_isdrv              ; exactly "0"/"1"
+        pop     af
+        jr      ta_done                  ; a file name
+ta_isdrv:
+        pop     af
+        sub     '0'
+        ld      (fs_drv), a
+        ld      a, (ta_idx)
+        inc     a
+        ld      (ta_idx), a
+ta_done:
+        or      a                       ; carry clear
+        ret
+
+prt_verb:
+        call    verb_ok
+        ret     nc
+        jp      C_PRTMSG
+verb_ok:                                ; carry = may show success
+        ld      a, (ta_on)
+        or      a
+        jr      z, vo_yes               ; interactive
+        ld      a, (ta_verb)
+        or      a
+        ret     z                       ; silent, carry clear
+vo_yes:
+        scf
+        ret
+
+msg_verb_short: db      "-v", 0
+msg_verb_long:  db      "--verbose", 0
+msg_dd:         db      "--", 0
+msg_banner:     db      "TOUCH - CREATE FILE / UPDATE MTIME", 13, 10, 0
+msg_usage:      db      "USAGE: TOUCH [-v] [0|1] FILE [FILE ...]", 13, 10, 0
+msg_driveq:     db      "DRIVE (0=FD, 1=RAMDISK)? ", 0
+msg_fileq:      db      "FILE? ", 0
+msg_touched:    db      " TOUCHED", 13, 10, 0
+msg_badname:    db      "BAD NAME", 13, 10, 0
+msg_notver1:    db      "NOT AN FS1 VER.1 VOLUME", 13, 10, 0
+msg_isdir:      db      "IS A DIRECTORY", 13, 10, 0
+msg_readonly:   db      "READ ONLY", 13, 10, 0
+msg_toobig:     db      "TOO BIG", 13, 10, 0
+msg_notosd:     db      "NO TOSD DISK", 13, 10, 0
+msg_damaged:    db      "INDEX DAMAGED - RUN REBUILD", 13, 10, 0
+msg_dirfull:    db      "DIRECTORY FULL", 13, 10, 0
+msg_ioerr:      db      "DISK ERROR", 13, 10, 0
+
+ta_on:          db      0
+ta_verb:        db      0
+ta_idx:         db      0
+ta_cnt:         db      0
+to_code:        db      0
+to_drv:         db      0
+to_size:        ds      4
+to_load:        dw      0
+to_oldstart:    dw      0
+to_newstart:    dw      0
+to_units:       dw      0
+to_done_units:  dw      0
+pathbuf:        ds      48
+linebuf:        ds      48

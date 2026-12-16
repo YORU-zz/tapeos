@@ -1,0 +1,32 @@
+; false.z80 - FALSE: fail (TOSD program, load
+; 0x4000).  External-command form of the TISH
+; built-in false (user request 2026-12-16): TMAKE
+; recipes can only run external programs.  Prints
+; nothing and exits with code 1; arguments are
+; ignored, except -V / --version as the first
+; argument, which prints the banner only and
+; exits 0 (a version query is not a failure).
+IOCS_BASE       equ     0e400h
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+
+        org     04000h
+        jp      fa_main
+
+fa_main:
+        call    ver_check               ; -V/--version?
+        ld      a, 1                    ; exit code 1
+        jr      nc, fa_exit
+        xor     a                       ; banner only: 0
+fa_exit:
+        push    af
+        call    C_ARGADR
+        ld      de, 63
+        add     hl, de
+        pop     af
+        ld      (hl), a
+        ret
+
+        include "src/arglib.inc"
+        include "src/veropt.inc"
+
+msg_banner:     db      "FALSE - FAIL", 13, 10, 0

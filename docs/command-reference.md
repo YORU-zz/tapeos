@@ -199,6 +199,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | TLINK | TOSOBJ 1 モジュール／TOSAR 1 アーカイブの機上リンク | shell.d88、fd.d88、uni3.d88、cc.d88 | [programs/tlink.md](programs/tlink.md) |
 | SAR | TOSAR 1 オブジェクトアーカイブ（Small AR） | fd.d88、uni3.d88、cc.d88 | [programs/sar.md](programs/sar.md) |
 | TMAKE | Tiny Make（依存関係による再ビルド） | uni3.d88、cc.d88 | [programs/tmake.md](programs/tmake.md) |
+| TOUCH／ECHO／TRUE／FALSE | UNIX 定番の外部コマンド（作成／mtime更新・表示・成否） | uni3.d88、fd.d88（ECHO／TRUE／FALSE は cc.d88 にも） | [programs/touch.md](programs/touch.md) |
 | CC | フル K&R C コンパイラ（常駐＋オーバーレイ11本） | cc.d88 | [programs/cc.md](programs/cc.md)、[lang-cc.md](lang-cc.md) |
 | SOSCRN | S-OS画面・キーコールのTOS実装（X1専用） | shell.d88 | [programs/soscrn.md](programs/soscrn.md) |
 | SOSFIL | S-OSファイルコールのTOS実装（X1専用） | shell.d88 | [programs/sosfil.md](programs/sosfil.md) |
@@ -293,6 +294,12 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 
 - `r sar` → `g 4000 [-v] [-d0|-d1] r ARCHIVE.A MEM.OBJ...`（作成・置換）、`t`（一覧。データ出力、`-v` でサイズ付き）、`x ARCHIVE.A [MEM...]`（取り出し）、`d ARCHIVE.A MEM...`（削除）。形式は TOSAR 1 テキスト（`MEMBER 名前 サイズ`＋TOSOBJ 1 本体）。メンバー名は10文字以内、メンバー指定は最大6件、アーカイブ・メンバーとも 64KB 未満。書き換えは予約＋確定方式で、エラー時は元のアーカイブが残ります。引数規約適合、引数なしは使い方表示、成功時無言（`t` の一覧と `-v` を除く）。CC ライブラリは `CLIB.A` としてこの形式です。付随ファイル不要。shell.d88 は満杯のため未収録です。
 - 詳細：[programs/sar.md](programs/sar.md)
+
+### TOUCH／ECHO／TRUE／FALSE：UNIX 定番の外部コマンド
+
+- TOUCH は `r touch` → `g 4000 [-v] [0|1] FILE [FILE ...]`。無いファイルは空ファイルを作成し、あるファイルは FS1 ver.1 の mtime を現在時刻へ進めます（内容・サイズ・ロードアドレス・属性は不変、ハードリンクはコピーオンライトで他方に影響なし）。ver.1 ではパス指定可、ディレクトリと読取り専用は拒否。ver.0／旧形式には mtime 欄が無いため、あるファイルは成功する無操作、無いファイルは空作成です。成功時無言（`-v` で表示）、エラーは表示して続行、終了コードは失敗があれば 1。TMAKE の再ビルド判定（mtime 比較）の相方です。
+- ECHO は `g 4000 [-n] [TEXT ...]` で引数を空白1つでつないで表示します（出すのが仕事なので無言原則の例外）。TRUE／FALSE は何も表示せず終了コード 0／1 で終わります。TISH 組み込みの外部版で、TMAKE レシピから使えます。いずれも `-V` はバナーのみです。
+- 詳細：[programs/touch.md](programs/touch.md)
 
 ### TMAKE：Tiny Make（依存関係による再ビルド）
 
@@ -481,7 +488,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | HDDRV／HDDTST | SASI HDD ブロックドライバ（256バイトブロック、容量約16MBまで）と実証 | uni3.d88 | [programs/hddrv.md](programs/hddrv.md) |
 | MMLDRV／MMLTST | MML音楽ドライバ（PSG 3チャンネル、CTC割込み／ポーリング駆動）と実証 | uni3.d88 | [programs/mmldrv.md](programs/mmldrv.md) |
 | MATCH3 | Match 3 tiles Unlimited（マッチスリー、PCG／MML最初の消費者） | uni3.d88 | [programs/match3.md](programs/match3.md) |
-| .CFIO／CFIOTST | 共通ファイルサービス（版3：上限指定可能な並行オープン）と実証 | uni3.d88 ほか | [programs/cfiotst.md](programs/cfiotst.md) |
+| .CFIO／CFIOTST | 共通ファイルサービス（版3：上限指定可能な並行オープン）と実証 | fd.d88 ほか | [programs/cfiotst.md](programs/cfiotst.md) |
 | RDGTST | GRAM 合成 RAMDISK（`i g`）の境界ブロック実証 | uni3.d88 | [programs/rdgtst.md](programs/rdgtst.md) |
 | RAYDEMO | bf16 演算ライブラリ（原作第41話）のレイトレーシング・デモと自己検証 | uni3.d88 | [programs/raydemo.md](programs/raydemo.md) |
 | WICS／WICSC | 整数インタープリタ／コンパイラ互換サブセット（原作第14話） | uni3.d88 | [programs/wics.md](programs/wics.md)、[programs/wicsc.md](programs/wicsc.md)、[lang-wics.md](lang-wics.md) |
