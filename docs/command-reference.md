@@ -471,6 +471,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | HOOKSV／HOOKTST | フック管理者（KEYIN／CONOUT チェーン＋GETLIN 単一所有）と実証 | uni3.d88 | [programs/hooksv.md](programs/hooksv.md) |
 | JCON／JCONTST | 日本語コンソールドライバ（全角2セル表示＋SKK変換）と実証 | uni3.d88 | [programs/jcon.md](programs/jcon.md) |
 | HDDRV／HDDTST | SASI HDD ブロックドライバ（256バイトブロック、容量約16MBまで）と実証 | uni3.d88 | [programs/hddrv.md](programs/hddrv.md) |
+| MMLDRV／MMLTST | MML音楽ドライバ（PSG 3チャンネル、CTC割込み／ポーリング駆動）と実証 | uni3.d88 | [programs/mmldrv.md](programs/mmldrv.md) |
 | .CFIO／CFIOTST | 共通ファイルサービス（版3：上限指定可能な並行オープン）と実証 | uni3.d88 ほか | [programs/cfiotst.md](programs/cfiotst.md) |
 | RDGTST | GRAM 合成 RAMDISK（`i g`）の境界ブロック実証 | uni3.d88 | [programs/rdgtst.md](programs/rdgtst.md) |
 | RAYDEMO | bf16 演算ライブラリ（原作第41話）のレイトレーシング・デモと自己検証 | uni3.d88 | [programs/raydemo.md](programs/raydemo.md) |
@@ -656,6 +657,13 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 - エミュレータ側で `XMIL_HDD_IMAGE` にイメージ（`tools/hddimg create` で作成、`tools/fs1v1 --raw` で FS1 ver.1 整形可）を接続し、`n i` → `r hddrv` → `g 4000` で導入・プローブ、`g 4000 INFO` で容量表示です。デバイス無しでは `NO HDD` です。
 - `r hddtst` → `g 4000` で6群の実証が走り `HDDTST PASS` と表示します（末尾3ブロックはスクラッチとして壊れます）。
 - 詳細：[programs/hddrv.md](programs/hddrv.md)
+
+### MMLDRV／MMLTST：MML音楽ドライバ
+
+- PSG 3チャンネルのMMLインタープリタ／スケジューラです（仕様 §2.18）。モジュール側常駐（RMM型）で核は不変、PSGアクセスはコアサービス層（§14.1）経由のみです。ティックは公称60Hzで、CTCが応答すればチャンネル0のIM 2割込み駆動、無ければ消費者がフレームペースで呼ぶポーリング駆動に落ちます（自動選択）。CTC確保中はチャンネル0とIM 2ベクタを排他所有し、`EI` は消費者の責任です。
+- `n i` → `r mmldrv` → `g 4000` で導入、`g 4000 PLAY` でデモ曲、`g 4000 INFO` で照会、`g 4000 STOP` で全停止＋CTC解放です。消費者接口は `src/mmllib.inc`（play／stop／tick／status／setmode）です。
+- `r mmltst` → `g 4000` で6群の実証が走り `MMLTST PASS` と表示します。
+- 詳細：[programs/mmldrv.md](programs/mmldrv.md)
 
 ### CALC：表計算
 

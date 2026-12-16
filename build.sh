@@ -91,6 +91,10 @@
 #   rgcs.bin          RGCS PCG / gaiji editor (GAIJI8)
 #                     (TOSD program, load 0x4000;
 #                     roadmap 232)
+#   mmldrv.bin        MMLDRV MML music driver installer
+#                     (TOSD program, load 0x4000; resident
+#                     body in the MM pool, spec 2.18)
+#   mmltst.bin        MMLTST MML driver proof
 #   systst.bin        SYSTST RST 08H system-call layer
 #                     proof (TOSD program, load 0x4000;
 #                     roadmap 247)
@@ -603,6 +607,26 @@ body = sym("inst_body_end") - sym("inst_body")
 if body > 768:
     sys.exit(f"hddrv resident body {body} bytes exceeds 3 pool blocks (768)")
 print(f"hddrv resident body: {body} bytes (3 pool blocks)")
+PY
+# MMLDRV / MMLTST (MML music driver, spec 2.18):
+# module-side MML interpreter/scheduler for the
+# three PSG channels over the PSG core-service
+# layer (250); CTC channel 0 IM 2 tick when the
+# CTC answers, consumer polling tick otherwise.
+# RMM shape, nucleus untouched, plus its proof.
+# Packed on uni3.d88 with HOOKSV.
+"$PASMO" src/mmldrv.z80 build/mmldrv.bin build/mmldrv.lst
+"$PASMO" src/mmltst.z80 build/mmltst.bin build/mmltst.lst
+python3 - <<'PY'
+import re, sys
+lst = open("build/mmldrv.lst").read()
+def sym(name):
+    m = re.search(rf"^{name}\s+EQU\s+([0-9A-F]+)H", lst, re.M)
+    return int(m.group(1), 16)
+body = sym("inst_body_end") - sym("inst_body")
+if body > 8 * 256:
+    sys.exit(f"mmldrv resident body {body} bytes exceeds 8 pool blocks (2048)")
+print(f"mmldrv resident body: {body} bytes (8 pool blocks)")
 PY
 # JCON / JCONTST (Japanese console driver): HOOKSV
 # registrant (CONOUT stage + GETLIN ownership +
@@ -1507,6 +1531,8 @@ tools/putfiles build/uni3.d88 --fs1 \
     build/hooktst.bin HOOKTST 0x4000 \
     build/hddrv.bin HDDRV 0x4000 \
     build/hddtst.bin HDDTST 0x4000 \
+    build/mmldrv.bin MMLDRV 0x4000 \
+    build/mmltst.bin MMLTST 0x4000 \
     build/jcon.bin JCON 0x4000 \
     build/jcontst.bin JCONTST 0x4000 \
     build/ime.bin IME 0x4000 \

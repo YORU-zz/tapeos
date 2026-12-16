@@ -1,0 +1,1372 @@
+; mmldrv.z80 - MMLDRV: MML music driver installer +
+; resident body (interface-spec section 2.18). TOSD
+; program, load 0x4000, X1 classic only (the MM pool
+; and the name service are X1-only, like HOOKSV).
+; The driver interprets MML text for the three PSG
+; tone channels on top of the PSG core-service layer
+; (section 14.1) and schedules notes at a nominal
+; 60 Hz tick: CTC channel 0 timer interrupts (IM 2,
+; turbo / protagonist configuration) when the CTC
+; answers detection, consumer-called polling ticks
+; otherwise (the stock X1 has neither CTC nor a
+; readable V-Sync; the novel wires V-Sync into a
+; CTC as a hardware mod, ep.49/68/74). The nucleus
+; is not touched (kernel +/-0 bytes); the body is a
+; named MM-pool resident (RMM shape, spec 2.9).
+; First consumer: Match 3 tiles Unlimited.
+;
+; Run: N I first (memory pool), R MMLDRV, then
+;   G 4000          install + auto drive mode
+;                   (CTC when present, else poll)
+;   G 4000 INFO     print mode / playing mask
+;   G 4000 PLAY     install + play the demo tune
+;                   to the end (no keystrokes)
+;   G 4000 STOP     stop all channels, release CTC
+;   G 4000 -V       banner only
+; Argument form follows the roadmap-82 convention.
+; Updating the body is explicit: STOP, free the
+; area (N F MMLDRV), install again.
+;
+; Assemble from the tapeos/ directory.
+
+IOCS_BASE       equ     0e400h
+INST_BLOCKS     equ     8               ; resident body blocks
+
+        org     04000h
+        jp      md_main
+
+        include "src/arglib.inc"
+        include "src/nmlib.inc"
+        include "src/mmllib.inc"
+        include "src/rmminst.inc"
+        include "src/veropt.inc"
+
+md_main:
+        call    ver_check
+        ret     c                       ; banner printed
+        ld      hl, word_info
+        call    inst_arg_is
+        jr      z, md_info_cmd
+        ld      hl, word_stop
+        call    inst_arg_is
+        jr      z, md_stop_cmd
+        ld      hl, word_play
+        call    inst_arg_is
+        jr      z, md_play_cmd
+        call    get_argc
+        or      a
+        jr      nz, md_usage
+        call    md_install
+        ret     c
+        jp      md_print_mode
+md_usage:
+        ld      hl, msg_usage
+        jp      C_PRTMSG
+
+; md_install: ensure the resident body and select
+; the auto drive mode. Carry set when install
+; failed (message printed).
+md_install:
+        call    inst_ensure             ; hl = body base
+        jr      c, md_inst_err
+        ld      de, msg_title
+        call    inst_ready
+        ld      b, MML_AUTO
+        call    mml_setmode
+        or      a
+        ret
+md_inst_err:
+        call    inst_err
+        scf
+        ret
+
+md_print_mode:
+        call    mml_query               ; b = mode, c = mask
+        ld      a, b
+        or      a
+        ld      hl, msg_poll
+        jr      z, md_pm_go
+        ld      hl, msg_ctc
+md_pm_go:
+        jp      C_PRTMSG
+
+md_info_cmd:
+        call    mml_query
+        jr      c, md_no_drv
+        push    bc
+        ld      hl, msg_mode
+        call    C_PRTMSG
+        pop     bc
+        push    bc
+        ld      a, b
+        add     a, '0'
+        call    C_CONOUT
+        ld      hl, msg_mask
+        call    C_PRTMSG
+        pop     bc
+        ld      a, c
+        add     a, '0'
+        call    C_CONOUT
+        jp      C_CRLF
+md_no_drv:
+        ld      hl, msg_nodrv
+        jp      C_PRTMSG
+
+md_stop_cmd:
+        call    mml_query
+        jr      c, md_no_drv
+        di
+        ld      b, 0ffh
+        call    mml_stop
+        ld      b, MML_POLL
+        call    mml_setmode             ; release CTC
+        ld      hl, msg_stopped
+        jp      C_PRTMSG
+
+md_play_cmd:
+        call    md_install
+        ret     c
+        call    md_print_mode
+        ld      b, 0
+        ld      c, 0
+        ld      hl, demo_ch0
+        call    mml_play
+        ld      b, 1
+        ld      c, 0
+        ld      hl, demo_ch1
+        call    mml_play
+        ld      b, 2
+        ld      c, 0
+        ld      hl, demo_ch2
+        call    mml_play
+        call    mml_query               ; b = mode
+        ld      a, b
+        ld      (md_mode), a
+        or      a
+        jr      z, md_wait
+        ei                              ; CTC drive: the
+                                        ; consumer EIs
+md_wait:
+        ld      hl, 60 * 30             ; 30 s bound
+md_wait_lp:
+        push    hl
+        ld      a, (md_mode)
+        or      a
+        jr      nz, md_wait_delay
+        call    mml_tick                ; polling drive
+md_wait_delay:
+        ld      bc, 2560                ; ~1/60 s busy wait
+md_delay_lp:
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, md_delay_lp
+        call    mml_query               ; c = playing mask
+        ld      a, c
+        or      a
+        jr      z, md_play_done
+        pop     hl
+        dec     hl
+        ld      a, h
+        or      l
+        jr      nz, md_wait_lp
+        jr      md_play_done2
+md_play_done:
+        pop     hl
+md_play_done2:
+        di
+        ld      b, 0ffh
+        call    mml_stop
+        ld      hl, msg_done
+        jp      C_PRTMSG
+
+msg_banner:     db      "MMLDRV 1.0 MML MUSIC DRIVER", 13, 10, 0
+word_info:      db      "INFO", 0
+word_stop:      db      "STOP", 0
+word_play:      db      "PLAY", 0
+msg_title:      db      "MMLDRV ", 0
+msg_poll:       db      "MODE POLL", 13, 10, 0
+msg_ctc:        db      "MODE CTC", 13, 10, 0
+msg_mode:       db      "MML MODE ", 0
+msg_mask:       db      " MASK ", 0
+msg_nodrv:      db      "NO MMLDRV", 13, 10, 0
+msg_stopped:    db      "MMLDRV STOPPED", 13, 10, 0
+msg_done:       db      "MML DONE", 13, 10, 0
+msg_usage:      db      "USAGE: G 4000 [INFO|PLAY|STOP]", 13, 10, 0
+md_mode:        db      0
+
+; Demo tune: three channels, same total length.
+demo_ch0:       db      "T132 L8 O5 V12 C E G >C <B G E C "
+                db      "D F A >D <C A F D E G B >E <D B G E "
+                db      "C2 R2", 0
+demo_ch1:       db      "T132 L4 O3 V10 C G A F C G A F "
+                db      "C G A F C2 R2", 0
+demo_ch2:       db      "T132 L16 O6 V7 C E G E C E G E "
+                db      "D F A F D F A F E G B G E G B G "
+                db      "C2 R2", 0
+
+inst_patches:
+        dw      mp0 + 1 - inst_body
+        dw      mp1 + 1 - inst_body
+        dw      mp2 + 1 - inst_body
+        dw      mp3 + 1 - inst_body
+        dw      mp4 + 1 - inst_body
+        dw      mp5 + 1 - inst_body
+        dw      mp6 + 1 - inst_body
+        dw      mp7 + 1 - inst_body
+        dw      mp8 + 1 - inst_body
+        dw      mp9 + 1 - inst_body
+        dw      mp10 + 1 - inst_body
+        dw      mp11 + 1 - inst_body
+        dw      mp12 + 1 - inst_body
+        dw      mp13 + 1 - inst_body
+        dw      mp14 + 1 - inst_body
+        dw      mp15 + 1 - inst_body
+        dw      mp16 + 1 - inst_body
+        dw      mp17 + 1 - inst_body
+        dw      mp18 + 1 - inst_body
+        dw      mp19 + 1 - inst_body
+        dw      mp20 + 1 - inst_body
+        dw      mp21 + 1 - inst_body
+        dw      mp22 + 1 - inst_body
+        dw      mp23 + 1 - inst_body
+        dw      mp24 + 1 - inst_body
+        dw      mp25 + 1 - inst_body
+        dw      mp26 + 1 - inst_body
+        dw      mp27 + 1 - inst_body
+        dw      mp28 + 1 - inst_body
+        dw      mp29 + 1 - inst_body
+        dw      mp30 + 1 - inst_body
+        dw      mp31 + 1 - inst_body
+        dw      mp32 + 1 - inst_body
+        dw      mp33 + 1 - inst_body
+        dw      mp34 + 1 - inst_body
+        dw      mp35 + 1 - inst_body
+        dw      mp36 + 1 - inst_body
+        dw      mp37 + 1 - inst_body
+        dw      mp38 + 1 - inst_body
+        dw      mp39 + 1 - inst_body
+        dw      mp40 + 1 - inst_body
+        dw      mp41 + 1 - inst_body
+        dw      mp42 + 1 - inst_body
+        dw      mp43 + 1 - inst_body
+        dw      mp44 + 1 - inst_body
+        dw      mp45 + 1 - inst_body
+        dw      mp46 + 1 - inst_body
+        dw      mp47 + 1 - inst_body
+        dw      mp48 + 1 - inst_body
+        dw      mp49 + 1 - inst_body
+        dw      mp50 + 1 - inst_body
+        dw      mp51 + 1 - inst_body
+        dw      mp52 + 1 - inst_body
+        dw      mp53 + 1 - inst_body
+        dw      mp54 + 1 - inst_body
+        dw      mp55 + 1 - inst_body
+        dw      mp56 + 1 - inst_body
+        dw      mp57 + 1 - inst_body
+        dw      mp58 + 1 - inst_body
+        dw      mp59 + 1 - inst_body
+        dw      mp60 + 1 - inst_body
+        dw      mp61 + 1 - inst_body
+        dw      mp62 + 1 - inst_body
+        dw      mp63 + 1 - inst_body
+        dw      mp64 + 1 - inst_body
+        dw      mp65 + 1 - inst_body
+        dw      mp66 + 1 - inst_body
+        dw      mp67 + 1 - inst_body
+        dw      mp68 + 1 - inst_body
+        dw      mp69 + 1 - inst_body
+        dw      mp70 + 1 - inst_body
+        dw      mp71 + 1 - inst_body
+        dw      mp72 + 1 - inst_body
+        dw      mp73 + 1 - inst_body
+        dw      mp74 + 1 - inst_body
+        dw      mp75 + 1 - inst_body
+        dw      mp76 + 1 - inst_body
+        dw      mp77 + 1 - inst_body
+        dw      mp78 + 1 - inst_body
+        dw      mp79 + 1 - inst_body
+        dw      mp80 + 1 - inst_body
+        dw      mp81 + 1 - inst_body
+        dw      mp82 + 1 - inst_body
+        dw      mp83 + 1 - inst_body
+        dw      mp84 + 1 - inst_body
+        dw      mp85 + 1 - inst_body
+        dw      mp86 + 1 - inst_body
+        dw      mp87 + 1 - inst_body
+        dw      mp88 + 1 - inst_body
+        dw      mp89 + 1 - inst_body
+        dw      0
+
+inst_name:      db      "MMLDRV    "
+inst_magic:     db      "MML"
+
+; ---------------------------------------------------------------
+; Resident body (relocatable, <= INST_BLOCKS*256).
+; Layout: mmllib.inc. Internal absolute call/jp
+; operands are relocated by the installer patch
+; table; the base is recovered from the call stack
+; into IX, the channel state pointer is IY.
+; PSG access goes through the core-service layer
+; (RST 08H 80H PSG_REG / 81H PSG_TONE), never ports.
+; ---------------------------------------------------------------
+inst_body:
+mm_body:
+        db      "MML", 1                ; magic + version
+        db      0                       ; +4 mode
+        db      0                       ; +5 playing mask
+        db      0                       ; +6 CTC presence
+        db      0                       ; +7 busy guard
+        dw      0                       ; +8 tick counter
+        db      0                       ; +10 saved I
+        db      0                       ; +11 CTC claimed
+        db      0                       ; +12 last error
+        db      0                       ; +13 current channel
+        db      0                       ; +14 saved interrupt flag
+        db      0                       ; +15 number overflow
+        ds      16                      ; +16..31 reserved
+; Interface entry (+32).
+mm_iface_stub:
+mp0:    jp      mm_iface
+        ds      29                      ; +35..63 reserved
+; Channel state (+64): 3 x 16 bytes.
+mm_chans:
+        ds      48
+; IM 2 vector slots (+112): 8 candidate words; the
+; claim code picks the 8-aligned one at run time.
+mm_vecslots:
+        ds      16
+
+mm_iface:
+        push    ix
+        push    iy
+        push    af
+        push    bc
+        push    de
+        push    hl
+mp1:    call    mm_self
+mm_self:
+        pop     hl
+        ld      de, 65536 - (mm_self - mm_body)
+        add     hl, de
+        push    hl
+        pop     ix                      ; ix = body base
+        pop     hl
+        pop     de
+        pop     bc
+        pop     af
+        or      a
+        jr      z, mm_fn_query
+        cp      1
+mp66:   jp      z, mm_fn_play
+        cp      2
+mp67:   jp      z, mm_fn_stop
+        cp      3
+mp70:   jp      z, mm_fn_tick
+        cp      4
+mp68:   jp      z, mm_fn_status
+        cp      5
+mp69:   jp      z, mm_fn_setmode
+        ld      a, 5
+        jr      mm_err
+mm_ok:
+        xor     a
+        pop     iy
+        pop     ix
+        ret
+mm_err:
+        scf
+        pop     iy
+        pop     ix
+        ret
+; mm_ret: return with registers as set, carry clear.
+mm_ret:
+        or      a
+        pop     iy
+        pop     ix
+        ret
+
+mm_fn_query:
+        ld      a, 1                    ; version
+        ld      b, (ix + 4)
+        ld      c, (ix + 5)
+        ld      d, (ix + 6)
+        jr      mm_ret
+
+; mm_chan_ptr: B = channel -> IY = state pointer.
+; Destroys AF/DE/HL.
+mm_chan_ptr:
+        push    ix
+        pop     hl
+        ld      de, 64
+        add     hl, de
+        ld      a, b
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a                    ; ch * 16
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        push    hl
+        pop     iy
+        ret
+
+; mm_mask: recompute the playing mask at +5.
+; Destroys AF/BC/DE/HL/IY.
+mm_mask:
+        ld      b, 0
+        ld      c, 0                    ; mask
+        ld      d, 1                    ; bit
+mm_mask_lp:
+        push    bc
+        push    de
+mp2:    call    mm_chan_ptr
+        pop     de
+        pop     bc
+        ld      a, (iy + 10)
+        and     1
+        jr      z, mm_mask_next
+        ld      a, c
+        or      d
+        ld      c, a
+mm_mask_next:
+        sla     d
+        inc     b
+        ld      a, b
+        cp      3
+        jr      nz, mm_mask_lp
+        ld      (ix + 5), c
+        ret
+
+; mm_mute: silence channel (ix+13) via PSG_REG
+; volume register. Preserves BC/DE/HL.
+mm_mute:
+        push    bc
+        push    de
+        push    hl
+        ld      a, (ix + 13)
+        add     a, 8
+        ld      e, 0
+        rst     008h
+        db      080h                    ; PSG_REG
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+
+mm_fn_play:
+        ld      a, b
+        cp      3
+        jr      nc, mm_bad
+        ld      a, c
+        and     0feh
+        jr      nz, mm_bad
+        ld      a, h
+        or      l
+        jr      z, mm_bad
+        ld      a, (ix + 7)
+        or      a
+        jr      nz, mm_busy
+        ld      (ix + 7), 1
+        ld      (ix + 13), b
+        push    bc
+        push    hl
+mp3:    call    mm_chan_ptr
+        pop     hl
+        pop     bc
+        ld      (iy + 0), l
+        ld      (iy + 1), h
+        ld      (iy + 11), l
+        ld      (iy + 12), h
+        ld      (iy + 2), 0
+        ld      (iy + 3), 0
+        ld      (iy + 4), 0
+        ld      (iy + 5), 0
+        ld      (iy + 6), 4             ; octave
+        ld      (iy + 7), 4             ; default length
+        ld      (iy + 8), 12            ; volume
+        ld      (iy + 9), 120           ; tempo
+        ld      a, c
+        and     1
+        add     a, a                    ; loop -> bit1
+        or      1                       ; playing
+        ld      (iy + 10), a
+        ld      (iy + 13), 0
+        ld      (iy + 14), 0
+mp4:    call    mm_advance
+mp5:    call    mm_mask
+        ld      (ix + 7), 0
+mp49:   jp      mm_ok
+mm_bad:
+        ld      a, 2
+mp50:   jp      mm_err
+mm_busy:
+        ld      a, 4
+mp51:   jp      mm_err
+
+mm_fn_stop:
+        ld      a, (ix + 7)
+        or      a
+        jr      nz, mm_busy
+        ld      a, b
+        cp      0ffh
+        jr      z, mm_stop_all
+        cp      3
+        jr      nc, mm_bad
+        ld      (ix + 7), 1
+mp6:    call    mm_stop_one
+mp7:    call    mm_mask
+        ld      (ix + 7), 0
+mp52:   jp      mm_ok
+mm_stop_all:
+        ld      (ix + 7), 1
+        ld      b, 0
+mm_stop_lp:
+        push    bc
+mp8:    call    mm_stop_one
+        pop     bc
+        inc     b
+        ld      a, b
+        cp      3
+        jr      nz, mm_stop_lp
+mp9:    call    mm_mask
+        ld      (ix + 7), 0
+mp53:   jp      mm_ok
+
+; mm_stop_one: B = channel. Destroys AF/DE/HL/IY.
+mm_stop_one:
+        ld      (ix + 13), b
+        push    bc
+mp10:   call    mm_chan_ptr
+        pop     bc
+        ld      a, (iy + 10)
+        and     0feh
+        ld      (iy + 10), a
+        ld      (iy + 2), 0
+        ld      (iy + 3), 0
+mp11:   jp      mm_mute
+
+mm_fn_status:
+        ld      a, b
+        cp      3
+        jr      nc, mm_bad
+mp12:   call    mm_chan_ptr
+        ld      a, (iy + 10)
+        ld      l, (iy + 2)
+        ld      h, (iy + 3)
+mp54:   jp      mm_ret
+
+mm_fn_tick:
+mp13:   call    mm_tick_core
+mp55:   jp      mm_ok
+
+; mm_tick_core: advance every playing channel by
+; one tick. Drops the tick when busy (a CTC tick
+; interrupting play/stop/tick). Destroys AF/BC/DE/
+; HL/IY; IX = body base.
+mm_tick_core:
+        ld      a, (ix + 7)
+        or      a
+        ret     nz
+        ld      (ix + 7), 1
+        ld      l, (ix + 8)
+        ld      h, (ix + 9)
+        inc     hl
+        ld      (ix + 8), l
+        ld      (ix + 9), h
+        ld      b, 0
+mm_tick_lp:
+        ld      (ix + 13), b
+        push    bc
+mp14:   call    mm_chan_ptr
+        ld      a, (iy + 10)
+        and     1
+        jr      z, mm_tick_next
+        ; remaining--
+        ld      l, (iy + 2)
+        ld      h, (iy + 3)
+        dec     hl
+        ld      (iy + 2), l
+        ld      (iy + 3), h
+        ; gate--
+        ld      l, (iy + 4)
+        ld      h, (iy + 5)
+        ld      a, h
+        or      l
+        jr      z, mm_tick_gate0
+        dec     hl
+        ld      (iy + 4), l
+        ld      (iy + 5), h
+        ld      a, h
+        or      l
+        jr      nz, mm_tick_rem
+        ; gate reached 0: mute unless the note ends now
+        ld      a, (iy + 2)
+        or      (iy + 3)
+        jr      z, mm_tick_rem
+mp15:   call    mm_mute
+        jr      mm_tick_rem
+mm_tick_gate0:
+mm_tick_rem:
+        ld      a, (iy + 2)
+        or      (iy + 3)
+        jr      nz, mm_tick_next
+mp16:   call    mm_advance
+mm_tick_next:
+        pop     bc
+        inc     b
+        ld      a, b
+        cp      3
+        jr      nz, mm_tick_lp
+mp17:   call    mm_mask
+        ld      (ix + 7), 0
+        ret
+
+; ---------------------------------------------------------------
+; MML parser / scheduler. IY = channel state,
+; (ix+13) = channel. mm_advance parses commands
+; until the next sounding event (note / rest /
+; noise), sets remaining/gate ticks and returns;
+; end of string stops or loops the channel.
+; ---------------------------------------------------------------
+mm_advance:
+        ld      l, (iy + 0)
+        ld      h, (iy + 1)             ; hl = MML ptr
+        ld      (ix + 16), 0            ; loop-restarted flag
+mm_adv_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, mm_adv_end
+        inc     hl
+        cp      ' '
+        jr      z, mm_adv_lp
+        cp      ','
+        jr      z, mm_adv_lp
+        cp      'a'
+        jr      c, mm_adv_upper
+        cp      'z' + 1
+        jr      nc, mm_adv_upper
+        sub     020h                    ; to upper case
+mm_adv_upper:
+        cp      'O'
+mp71:   jp      z, mm_cmd_octave
+        cp      '<'
+mp72:   jp      z, mm_cmd_octdn
+        cp      '>'
+mp73:   jp      z, mm_cmd_octup
+        cp      'L'
+mp74:   jp      z, mm_cmd_len
+        cp      'T'
+mp75:   jp      z, mm_cmd_tempo
+        cp      'V'
+mp76:   jp      z, mm_cmd_vol
+        cp      '&'
+mp77:   jp      z, mm_cmd_tie
+        cp      'R'
+mp78:   jp      z, mm_ev_rest
+        cp      'X'
+mp79:   jp      z, mm_ev_noise
+        cp      'A'
+        jr      c, mm_adv_err
+        cp      'G' + 1
+        jr      nc, mm_adv_err
+mp80:   jp      mm_ev_note
+
+mm_adv_end:
+        ld      a, (iy + 10)
+        and     2                       ; loop flag
+        jr      z, mm_adv_stop
+        ld      a, (ix + 16)
+        or      a
+        jr      nz, mm_adv_stop         ; already restarted
+        ld      (ix + 16), 1
+        ld      l, (iy + 11)
+        ld      h, (iy + 12)
+        jr      mm_adv_lp
+mm_adv_stop:
+        ld      a, (iy + 10)
+        and     0feh
+        ld      (iy + 10), a
+        ld      (iy + 0), l
+        ld      (iy + 1), h
+        ld      (iy + 2), 0
+        ld      (iy + 3), 0
+mp18:   jp      mm_mute
+mm_adv_err:
+        ld      a, (iy + 10)
+        and     0feh
+        or      010h                    ; error bit
+        ld      (iy + 10), a
+        ld      (ix + 12), 6
+        dec     hl                      ; point at the bad char
+        ld      (iy + 0), l
+        ld      (iy + 1), h
+        ld      (iy + 2), 0
+        ld      (iy + 3), 0
+mp19:   jp      mm_mute
+
+mm_cmd_octave:
+mp20:   call    mm_number
+        jr      c, mm_adv_err
+        or      a
+        jr      z, mm_adv_err
+        cp      9
+        jr      nc, mm_adv_err
+        ld      (iy + 6), a
+mp81:   jp      mm_adv_lp
+mm_cmd_octdn:
+        ld      a, (iy + 6)
+        cp      2
+mp82:   jp      c, mm_adv_lp
+        dec     a
+        ld      (iy + 6), a
+mp83:   jp      mm_adv_lp
+mm_cmd_octup:
+        ld      a, (iy + 6)
+        cp      8
+mp84:   jp      nc, mm_adv_lp
+        inc     a
+        ld      (iy + 6), a
+mp85:   jp      mm_adv_lp
+mm_cmd_len:
+mp21:   call    mm_number
+        jr      c, mm_adv_err
+        or      a
+        jr      z, mm_adv_err
+        cp      65
+        jr      nc, mm_adv_err
+        ld      (iy + 7), a
+mp86:   jp      mm_adv_lp
+mm_cmd_tempo:
+mp22:   call    mm_number
+        jr      c, mm_adv_err
+        cp      32
+        jr      c, mm_adv_err
+        ld      (iy + 9), a
+mp87:   jp      mm_adv_lp
+mm_cmd_vol:
+mp23:   call    mm_number
+        jr      c, mm_adv_err
+        cp      16
+        jr      nc, mm_adv_err
+        ld      (iy + 8), a
+mp88:   jp      mm_adv_lp
+mm_cmd_tie:
+        ld      a, (iy + 10)
+        or      4                        ; tie pending
+        ld      (iy + 10), a
+mp89:   jp      mm_adv_lp
+
+; mm_number: parse a decimal number at HL.
+; -> A = value (0..255), HL past the digits, carry
+; clear; carry set when no digit or value > 255.
+; Destroys BC/DE.
+mm_number:
+        ld      b, 0                    ; value
+        ld      c, 0                    ; digit count
+        ld      (ix + 15), 0            ; overflow flag
+mm_num_lp:
+        ld      a, (hl)
+        cp      '0'
+        jr      c, mm_num_done
+        cp      '9' + 1
+        jr      nc, mm_num_done
+        inc     hl
+        inc     c
+        sub     '0'
+        ld      d, a
+        ld      a, b
+        cp      26
+        jr      nc, mm_num_ovf          ; *10 would overflow
+        add     a, a
+        ld      e, a
+        add     a, a
+        add     a, a
+        add     a, e                    ; value * 10
+        add     a, d
+        jr      c, mm_num_ovf
+        ld      b, a
+        jr      mm_num_lp
+mm_num_ovf:
+        ld      (ix + 15), 1
+        jr      mm_num_lp
+mm_num_done:
+        ld      a, c
+        or      a
+        jr      z, mm_num_none
+        ld      a, (ix + 15)
+        or      a
+        jr      nz, mm_num_none
+        ld      a, b
+        or      a
+        ret
+mm_num_none:
+        scf
+        ret
+
+; mm_duration: optional length + dots at HL.
+; -> DE = ticks (>= 1), HL past length/dots.
+; Destroys AF/BC.
+mm_duration:
+        push    hl
+mp24:   call    mm_number
+        jr      c, mm_dur_default
+        or      a
+        jr      z, mm_dur_bad
+        cp      65
+        jr      nc, mm_dur_bad
+        pop     bc                      ; discard saved ptr
+        jr      mm_dur_calc
+mm_dur_default:
+        pop     hl                      ; no length: rewind
+        ld      a, (iy + 7)
+mm_dur_calc:
+        ; ticks = 14400 / (tempo * length), rounded
+        push    hl
+        ld      b, a                    ; length
+        ld      a, (iy + 9)             ; tempo
+        ld      e, a
+        ld      d, 0
+        ld      hl, 0
+mm_mul_lp:
+        add     hl, de
+        djnz    mm_mul_lp               ; hl = tempo*length
+        ex      de, hl                  ; de = divisor
+        push    de
+        srl     d
+        rr      e                       ; divisor / 2
+        ld      hl, 14400
+        add     hl, de
+        pop     de
+mp25:   call    mm_div16                ; hl = ticks
+        ld      a, h
+        or      l
+        jr      nz, mm_dur_min
+        inc     hl
+mm_dur_min:
+        ex      de, hl                  ; de = ticks
+        pop     hl                      ; MML ptr
+        ; dots: each adds half of the previous addition
+        push    de
+        pop     bc                      ; bc = addition base
+mm_dot_lp:
+        ld      a, (hl)
+        cp      '.'
+        jr      nz, mm_dur_done
+        inc     hl
+        srl     b
+        rr      c                       ; addition /= 2
+        ld      a, b
+        or      c
+        jr      z, mm_dot_lp
+        push    hl
+        ex      de, hl
+        add     hl, bc
+        ex      de, hl
+        pop     hl
+        jr      mm_dot_lp
+mm_dur_done:
+        or      a
+        ret
+mm_dur_bad:
+        pop     bc
+        scf
+        ret
+
+; mm_div16: HL / DE -> HL quotient. Destroys AF/BC.
+mm_div16:
+        ld      b, 16
+        ld      c, 0                    ; remainder in C:A? use
+        xor     a                       ; 16-bit remainder in
+        ld      (ix + 17), a            ; scratch +17/+18
+        ld      (ix + 18), a
+mm_div_lp:
+        add     hl, hl
+        ld      a, (ix + 17)
+        rla
+        ld      (ix + 17), a
+        ld      a, (ix + 18)
+        rla
+        ld      (ix + 18), a
+        ; remainder >= divisor?
+        push    hl
+        ld      l, (ix + 17)
+        ld      h, (ix + 18)
+        or      a
+        sbc     hl, de
+        jr      c, mm_div_small
+        ld      (ix + 17), l
+        ld      (ix + 18), h
+        pop     hl
+        inc     l                       ; quotient bit
+        jr      mm_div_next
+mm_div_small:
+        pop     hl
+mm_div_next:
+        djnz    mm_div_lp
+        ret
+
+; mm_set_event: HL = MML ptr past the event; the
+; remaining ticks are already in the state. Derives
+; the gate (full duration when a '&' ties), stores
+; the ptr. Destroys AF/BC/DE.
+mm_set_event:
+        ld      e, (iy + 2)
+        ld      d, (iy + 3)             ; de = duration ticks
+        ld      a, (hl)
+        cp      '&'
+        jr      nz, mm_se_gate
+        inc     hl
+        ld      a, (iy + 10)
+        or      4
+        ld      (iy + 10), a
+        ld      (iy + 4), e
+        ld      (iy + 5), d
+        jr      mm_se_store
+mm_se_gate:
+        push    hl
+        push    de
+        ex      de, hl
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l                       ; duration / 8
+        ex      de, hl
+        pop     hl                      ; duration
+        or      a
+        sbc     hl, de                  ; gate ticks
+        ld      (iy + 4), l
+        ld      (iy + 5), h
+        pop     hl
+mm_se_store:
+        ld      (iy + 0), l
+        ld      (iy + 1), h
+        ret
+
+; The event parsers below store remaining ticks
+; into the state before mm_set_event (which only
+; derives the gate), to keep register pressure low.
+
+mm_ev_rest:
+        ld      a, (iy + 10)
+        and     0f3h                    ; clear tie + noise
+        ld      (iy + 10), a
+mp26:   call    mm_duration
+mp56:   jp      c, mm_adv_err
+        ld      (iy + 2), e
+        ld      (iy + 3), d
+mp27:   call    mm_mute
+mp28:   jp      mm_set_event
+
+mm_ev_noise:
+        ld      a, (iy + 10)
+        and     0fbh                    ; clear tie
+        or      8                       ; noise flag
+        ld      (iy + 10), a
+mp29:   call    mm_duration
+mp57:   jp      c, mm_adv_err
+        ld      (iy + 2), e
+        ld      (iy + 3), d
+        push    hl
+        ; noise period register 6 from the octave
+        ld      a, (iy + 6)
+        add     a, a
+        ld      e, a
+        ld      a, 24
+        sub     e
+        ld      e, a
+        ld      a, 6
+        rst     008h
+        db      080h                    ; PSG_REG
+        ; volume register
+        ld      a, (ix + 13)
+        add     a, 8
+        ld      e, (iy + 8)
+        rst     008h
+        db      080h
+        ; mixer: tone off + noise on for this channel,
+        ; tone on for other playing non-noise channels
+mp30:   call    mm_mixer
+        ld      e, a
+        ld      a, 7
+        rst     008h
+        db      080h
+        pop     hl
+mp31:   jp      mm_set_event
+
+; mm_mixer: -> A = mixer register value reflecting
+; the playing flags. Destroys BC/DE/HL (IY kept).
+mm_mixer:
+        push    iy
+        ld      a, 03fh                 ; all disabled
+        ld      (ix + 19), a
+        ld      b, 0
+        ld      d, 1                    ; tone bit
+mm_mix_lp:
+        push    bc
+        push    de
+mp32:   call    mm_chan_ptr
+        pop     de
+        pop     bc
+        ld      a, (iy + 10)
+        and     1
+        jr      z, mm_mix_next
+        ld      a, (iy + 10)
+        and     8
+        jr      nz, mm_mix_noise
+        ld      a, d
+        cpl
+        ld      e, a
+        ld      a, (ix + 19)
+        and     e                       ; tone enable
+        ld      (ix + 19), a
+        jr      mm_mix_next
+mm_mix_noise:
+        ld      a, d
+        add     a, a
+        add     a, a
+        add     a, a                    ; noise bit
+        cpl
+        ld      e, a
+        ld      a, (ix + 19)
+        and     e                       ; noise enable
+        ld      (ix + 19), a
+mm_mix_next:
+        sla     d
+        inc     b
+        ld      a, b
+        cp      3
+        jr      nz, mm_mix_lp
+        pop     iy
+        ld      a, (ix + 19)
+        ret
+
+mm_ev_note:
+        ; A = note letter; semitone base via table
+        sub     'A'
+        ld      e, a
+        ld      d, 0
+        push    hl
+        push    ix
+        pop     hl
+        ld      bc, mm_semitones - mm_body
+        add     hl, bc
+        add     hl, de
+        ld      a, (hl)                 ; semitone 0..11
+        pop     hl
+        ld      (ix + 20), a            ; semitone scratch
+        ; accidental
+        ld      a, (hl)
+        cp      '#'
+        jr      z, mm_note_sharp
+        cp      '+'
+        jr      z, mm_note_sharp
+        cp      '-'
+        jr      z, mm_note_flat
+        jr      mm_note_len
+mm_note_sharp:
+        inc     hl
+        ld      a, (ix + 20)
+        inc     a
+        ld      (ix + 20), a
+        jr      mm_note_len
+mm_note_flat:
+        inc     hl
+        ld      a, (ix + 20)
+        dec     a
+        ld      (ix + 20), a
+mm_note_len:
+mp33:   call    mm_duration
+mp58:   jp      c, mm_adv_err
+        ld      (iy + 2), e
+        ld      (iy + 3), d
+        push    hl
+        ld      a, (ix + 20)
+        cp      255
+        jr      nz, mm_note_idx0
+        ld      a, (iy + 6)
+        cp      1
+        jr      nz, mm_note_idx0
+        ld      (ix + 20), 0            ; C- below range: C
+mm_note_idx0:
+        ; period index = (octave-1)*12 + semitone,
+        ; clamped to 0..95
+        ld      a, (iy + 6)
+        dec     a
+        ld      b, a
+        add     a, a
+        add     a, a
+        ld      c, a
+        add     a, a
+        add     a, c                    ; (oct-1)*12
+        add     a, (ix + 20)
+        cp      96
+        jr      c, mm_note_idx
+        ld      a, 95
+mm_note_idx:
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        push    ix
+        pop     hl
+        ld      bc, mm_periods - mm_body
+        add     hl, bc
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = period
+        ; tie handling
+        ld      a, (iy + 10)
+        and     4
+        jr      z, mm_note_sound
+        ld      a, (iy + 10)
+        and     0fbh
+        ld      (iy + 10), a
+        ld      a, (iy + 13)
+        cp      e
+        jr      nz, mm_note_sound
+        ld      a, (iy + 14)
+        cp      d
+        jr      nz, mm_note_sound
+        ; tied: restore volume only, no retrigger
+        ld      a, (ix + 13)
+        add     a, 8
+        ld      e, (iy + 8)
+        rst     008h
+        db      080h                    ; PSG_REG volume
+        jr      mm_note_done
+mm_note_sound:
+        ld      (iy + 13), e
+        ld      (iy + 14), d
+        ld      a, (iy + 10)
+        and     0f7h                    ; clear noise flag
+        ld      (iy + 10), a
+        ex      de, hl                  ; hl = period
+        ld      a, (ix + 13)
+        ld      e, (iy + 8)
+        rst     008h
+        db      081h                    ; PSG_TONE
+mm_note_done:
+        pop     hl
+mp34:   jp      mm_set_event
+
+mm_semitones:
+        db      9, 11, 0, 2, 4, 5, 7    ; A B C D E F G
+mm_periods:
+        ; 96 words, O1 C .. O8 B (PSG clock
+        ; 2 MHz, period = 125000 / freq)
+        dw      3822, 3608, 3405, 3214, 3034, 2863, 2703, 2551, 2408, 2273, 2145, 2025  ; O1
+        dw      1911, 1804, 1703, 1607, 1517, 1432, 1351, 1276, 1204, 1136, 1073, 1012  ; O2
+        dw      956, 902, 851, 804, 758, 716, 676, 638, 602, 568, 536, 506  ; O3
+        dw      478, 451, 426, 402, 379, 358, 338, 319, 301, 284, 268, 253  ; O4
+        dw      239, 225, 213, 201, 190, 179, 169, 159, 150, 142, 134, 127  ; O5
+        dw      119, 113, 106, 100, 95, 89, 84, 80, 75, 71, 67, 63  ; O6
+        dw      60, 56, 53, 50, 47, 45, 42, 40, 38, 36, 34, 32  ; O7
+        dw      30, 28, 27, 25, 24, 22, 21, 20, 19, 18, 17, 16  ; O8
+
+; ---------------------------------------------------------------
+; Drive mode: polling / CTC claim / release.
+; ---------------------------------------------------------------
+mm_fn_setmode:
+        ld      a, b
+        cp      3
+        jr      nc, mm_bad2
+        ld      a, (ix + 7)
+        or      a
+        jr      nz, mm_busy2
+        ld      (ix + 7), 1
+        ld      a, b
+        or      a
+        jr      z, mm_mode_poll
+        cp      1
+        jr      z, mm_mode_ctc
+        ; auto
+        ld      a, (ix + 11)
+        or      a
+        jr      nz, mm_mode_ctc_done
+mp35:   call    mm_ctc_detect
+        jr      c, mm_mode_poll         ; absent: polling
+mp36:   call    mm_ctc_claim
+        ld      (ix + 7), 0
+        ld      a, 1
+mp59:   jp      mm_ret
+mm_mode_ctc:
+        ld      a, (ix + 11)
+        or      a
+        jr      nz, mm_mode_ctc_done     ; already claimed
+mp37:   call    mm_ctc_detect
+        jr      c, mm_mode_noctc
+mp38:   call    mm_ctc_claim
+mm_mode_ctc_done:
+        ld      (ix + 7), 0
+        ld      a, 1
+mp60:   jp      mm_ret
+mm_mode_noctc:
+        ld      (ix + 7), 0
+        ld      a, 3
+mp61:   jp      mm_err
+mm_mode_poll:
+mp39:   call    mm_ctc_release
+        ld      (ix + 4), 0
+        ld      (ix + 7), 0
+        xor     a
+mp62:   jp      mm_ret
+mm_bad2:
+        ld      a, 2
+mp63:   jp      mm_err
+mm_busy2:
+        ld      a, 4
+mp64:   jp      mm_err
+
+; mm_int_save: record IFF2 in (ix+14), then DI.
+mm_int_save:
+        ld      a, i
+mp65:   jp      po, mm_is_off
+        ld      (ix + 14), 1
+        di
+        ret
+mm_is_off:
+        ld      (ix + 14), 0
+        di
+        ret
+; mm_int_restore: EI when it was enabled at save.
+mm_int_restore:
+        ld      a, (ix + 14)
+        or      a
+        ret     z
+        ei
+        ret
+
+; mm_ctc_detect: probe CTC channel 0 (1FA0h) with
+; two time constants read back in range. Sets the
+; presence flag; carry set when absent. Claims
+; channel 0 for the probe (reset afterwards).
+mm_ctc_detect:
+        ld      a, (ix + 11)
+        or      a
+        ret     nz                      ; claimed = present
+mp40:   call    mm_int_save
+        ld      bc, 01fa0h
+        ld      a, 025h                 ; timer, /256, TC follows
+        out     (c), a
+        ld      a, 05ah
+        out     (c), a
+        in      a, (c)
+        cp      05ah + 1
+        jr      nc, mm_det_absent
+        cp      05ah - 3
+        jr      c, mm_det_absent
+        ld      a, 025h
+        out     (c), a
+        ld      a, 0a5h
+        out     (c), a
+        in      a, (c)
+        cp      0a5h + 1
+        jr      nc, mm_det_absent
+        cp      0a5h - 3
+        jr      c, mm_det_absent
+        ld      a, 003h                 ; channel reset
+        out     (c), a
+        ld      (ix + 6), 1
+mp41:   call    mm_int_restore
+        or      a
+        ret
+mm_det_absent:
+        ld      bc, 01fa0h
+        ld      a, 003h
+        out     (c), a
+        ld      (ix + 6), 2
+mp42:   call    mm_int_restore
+        scf
+        ret
+
+; mm_ctc_claim: take CTC channel 0 + IM 2 vector.
+; Caller detected presence. Does not EI beyond
+; restoring the entry interrupt state.
+mm_ctc_claim:
+mp43:   call    mm_int_save
+        ld      a, i
+        ld      (ix + 10), a            ; saved I
+        ; pick the 8-aligned vector slot
+        push    ix
+        pop     hl
+        ld      de, mm_vecslots - mm_body
+        add     hl, de                  ; hl = slot candidate
+mm_claim_slot:
+        ld      a, l
+        and     7
+        jr      z, mm_claim_found
+        inc     hl
+        inc     hl
+        jr      mm_claim_slot
+mm_claim_found:
+        push    hl                      ; slot address
+        push    ix
+        pop     de
+        ld      hl, mm_handler - mm_body
+        add     hl, de                  ; hl = handler
+        ex      de, hl
+        pop     hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        dec     hl                      ; hl = slot address
+        ld      a, h
+        ld      i, a
+        ld      a, l
+        and     0f8h                    ; vector base
+        ld      bc, 01fa0h
+        out     (c), a                  ; vector register
+        ld      a, 0a5h                 ; int on, timer, /256,
+        out     (c), a                  ; TC follows
+        ld      a, 255                  ; 4MHz/(256*255)
+        out     (c), a                  ; = 61.3 Hz tick
+        im      2
+        ld      (ix + 11), 1
+        ld      (ix + 4), 1
+mp44:   jp      mm_int_restore
+
+; mm_ctc_release: reset the channel, restore the
+; saved I with IM 1. No-op when not claimed.
+mm_ctc_release:
+        ld      a, (ix + 11)
+        or      a
+        ret     z
+mp45:   call    mm_int_save
+        ld      bc, 01fa0h
+        ld      a, 003h                 ; channel reset
+        out     (c), a
+        ld      a, (ix + 10)
+        ld      i, a
+        im      1
+        ld      (ix + 11), 0
+mp46:   jp      mm_int_restore
+
+; CTC interrupt handler (IM 2, channel 0 vector).
+mm_handler:
+        push    af
+        push    bc
+        push    de
+        push    hl
+        push    ix
+        push    iy
+mp47:   call    mm_h_self
+mm_h_self:
+        pop     hl
+        ld      de, 65536 - (mm_h_self - mm_body)
+        add     hl, de
+        push    hl
+        pop     ix
+mp48:   call    mm_tick_core
+        pop     iy
+        pop     ix
+        pop     hl
+        pop     de
+        pop     bc
+        pop     af
+        ei
+        reti
+inst_body_end:

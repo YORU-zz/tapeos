@@ -1,0 +1,363 @@
+; mmltst.z80 - MMLTST: MML driver check
+; (interface-spec section 2.18). TOSD program, load
+; 0x4000 (X1 classic). MMLDRV must be installed
+; first:
+;   N I            (memory pool)
+;   R MMLDRV / G 4000
+;   R MMLTST / G 4000
+; Prints MMLTST PASS / FAIL and leaves an evidence
+; block at 0xE680: "MMLT", version, fail count,
+; then one pass flag per group:
+;   +6 query + polling mode selection
+;   +7 single note: period/volume registers, gate
+;      mute before the end, finish at the tick
+;      count (T120 L4 = 30 ticks)
+;   +8 sequence: eighth, dotted eighth, rest,
+;      tied quarters (112 ticks total, volume
+;      held across the tie boundary)
+;   +9 three channels at once incl. noise (mixer
+;      noise bit, playing mask 7), stop all
+;   +10 loop flag keeps playing, invalid MML stops
+;      with the error bit, bad channel/mode refused
+;   +11 CTC auto mode: when the CTC answers, notes
+;      advance under interrupt with EI and no
+;      manual ticks, then release to polling
+;      (flag 2 = polling fallback, no CTC found)
+; +12 holds the auto-selected mode (0 poll, 1 CTC).
+; Without MMLDRV resident every group fails cleanly
+; (defined failure, no hang).
+;
+; Assemble from the tapeos/ directory.
+
+IOCS_BASE       equ     0e400h
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+STATUS          equ     0e680h
+PSG_LATCH       equ     01c00h
+PSG_DATA        equ     01b00h
+
+        org     04000h
+        jp      start
+
+        include "src/nmlib.inc"
+        include "src/mmllib.inc"
+
+start:
+        ld      hl, STATUS
+        ld      de, STATUS + 1
+        ld      bc, 15
+        ld      (hl), 0
+        ldir
+        ld      hl, msg_magic
+        ld      de, STATUS
+        ld      bc, 4
+        ldir
+        ld      a, 1
+        ld      (STATUS + 4), a
+        call    t_query
+        jr      c, finish
+        ld      a, 1
+        ld      (STATUS + 6), a
+        call    t_note
+        jr      c, g2f
+        ld      a, 1
+        ld      (STATUS + 7), a
+g2f:
+        call    t_seq
+        jr      c, g3f
+        ld      a, 1
+        ld      (STATUS + 8), a
+g3f:
+        call    t_three
+        jr      c, g4f
+        ld      a, 1
+        ld      (STATUS + 9), a
+g4f:
+        call    t_loop_err
+        jr      c, g5f
+        ld      a, 1
+        ld      (STATUS + 10), a
+g5f:
+        call    t_ctc
+        jr      c, finish
+        ld      (STATUS + 11), a        ; 1 CTC, 2 fallback
+finish:
+        ld      b, 6
+        ld      hl, STATUS + 6
+        ld      c, 0
+fin_lp:
+        ld      a, (hl)
+        or      a
+        jr      nz, fin_next
+        inc     c
+fin_next:
+        inc     hl
+        djnz    fin_lp
+        ld      a, c
+        ld      (STATUS + 5), a
+        or      a
+        jr      nz, fin_fail
+        ld      hl, msg_pass
+        jp      C_PRTMSG
+fin_fail:
+        ld      hl, msg_fail
+        jp      C_PRTMSG
+
+; psg_read: A = register -> A = value.
+psg_read:
+        ld      bc, PSG_LATCH
+        out     (c), a
+        ld      bc, PSG_DATA
+        in      a, (c)
+        ret
+
+; tick_n: B = tick count.
+tick_n:
+        push    bc
+        call    mml_tick
+        pop     bc
+        djnz    tick_n
+        ret
+
+; stop_all: silence every channel.
+stop_all:
+        ld      b, 0ffh
+        jp      mml_stop
+
+t_query:
+        call    mml_query
+        ret     c
+        cp      1                       ; version
+        jp      nz, t_fail
+        ld      b, MML_POLL
+        call    mml_setmode
+        ret     c
+        or      a                       ; mode 0
+        jp      nz, t_fail
+        call    stop_all
+        or      a
+        ret
+t_fail:
+        scf
+        ret
+
+t_note:
+        ld      b, 0
+        ld      c, 0
+        ld      hl, mml_c4
+        call    mml_play
+        ret     c
+        xor     a
+        call    psg_read                ; period low
+        ld      (STATUS + 16), a
+        cp      0deh                    ; O4 C = 478 = 01DEh
+        jp      nz, t_fail
+        ld      a, 1
+        call    psg_read                ; period high
+        ld      (STATUS + 17), a
+        cp      1
+        jp      nz, t_fail
+        ld      a, 8
+        call    psg_read                ; volume
+        ld      (STATUS + 18), a
+        cp      12
+        jp      nz, t_fail
+        ld      b, 26
+        call    tick_n
+        ld      a, 8
+        call    psg_read
+        ld      (STATUS + 19), a
+        cp      12                      ; still sounding
+        jp      nz, t_fail
+        ld      b, 1
+        call    tick_n                  ; gate mute at 27
+        ld      a, 8
+        call    psg_read
+        ld      (STATUS + 20), a
+        or      a
+        jp      nz, t_fail
+        ld      b, 3
+        call    tick_n                  ; ends at 30
+        call    mml_query
+        ld      a, c
+        or      a
+        jp      nz, t_fail
+        or      a
+        ret
+
+t_seq:
+        ld      b, 0
+        ld      c, 0
+        ld      hl, mml_seq
+        call    mml_play
+        ret     c
+        ld      b, 81
+        call    tick_n
+        ld      a, 8
+        call    psg_read
+        or      a
+        jp      z, t_fail                ; tie holds volume
+        ld      b, 1
+        call    tick_n                  ; tie boundary
+        ld      a, 8
+        call    psg_read
+        or      a
+        jp      z, t_fail
+        ld      b, 30
+        call    tick_n                  ; 112 total: done
+        call    mml_query
+        ld      a, c
+        or      a
+        jp      nz, t_fail
+        or      a
+        ret
+
+t_three:
+        ld      b, 0
+        ld      c, 0
+        ld      hl, mml_c4
+        call    mml_play
+        ret     c
+        ld      b, 1
+        ld      c, 0
+        ld      hl, mml_e4
+        call    mml_play
+        ret     c
+        ld      b, 2
+        ld      c, 0
+        ld      hl, mml_noise
+        call    mml_play
+        ret     c
+        call    mml_query
+        ld      a, c
+        cp      7
+        jp      nz, t_fail
+        ld      a, 7
+        call    psg_read                ; mixer
+        and     024h                    ; ch2 tone off (bit2),
+        cp      004h                    ; noise on (bit5 = 0)
+        jp      nz, t_fail
+        call    stop_all
+        call    mml_query
+        ld      a, c
+        or      a
+        jp      nz, t_fail
+        or      a
+        ret
+
+t_loop_err:
+        ld      b, 0
+        ld      c, MML_LOOP
+        ld      hl, mml_fast
+        call    mml_play
+        ret     c
+        ld      b, 20
+        call    tick_n
+        call    mml_query
+        ld      a, c
+        and     1
+        jp      z, t_fail                ; still looping
+        call    stop_all
+        ld      b, 0
+        ld      c, 0
+        ld      hl, mml_bad
+        call    mml_play
+        ret     c
+        ld      b, 40
+        call    tick_n
+        ld      b, 0
+        call    mml_status               ; a = flags
+        and     010h                    ; error bit
+        jp      z, t_fail
+        call    mml_query
+        ld      a, c
+        or      a
+        jp      nz, t_fail
+        ld      b, 3                    ; bad channel
+        ld      c, 0
+        ld      hl, mml_c4
+        call    mml_play
+        jp      nc, t_fail
+        ld      b, 3                    ; bad mode
+        call    mml_setmode
+        jp      nc, t_fail
+        or      a
+        ret
+
+t_ctc:
+        ld      b, MML_AUTO
+        call    mml_setmode
+        ret     c
+        ld      (STATUS + 12), a
+        or      a
+        jr      z, t_ctc_fallback
+        ; CTC claimed: play under interrupt, no ticks
+        call    mml_base
+        ret     c
+        ld      de, 8
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (t_ticks0), de
+        ld      b, 0
+        ld      c, 0
+        ld      hl, mml_fast4
+        call    mml_play
+        ret     c
+        ei
+        ld      hl, 0                   ; wait bound
+t_ctc_wait:
+        push    hl
+        call    mml_query
+        ld      a, c
+        or      a
+        jr      z, t_ctc_done
+        pop     hl
+        dec     hl
+        ld      a, h
+        or      l
+        jr      nz, t_ctc_wait
+        di
+        call    stop_all
+        jp      t_fail
+t_ctc_done:
+        pop     hl
+        di
+        call    mml_base
+        ret     c
+        ld      de, 8
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      hl, (t_ticks0)
+        or      a
+        ex      de, hl
+        sbc     hl, de                  ; tick delta
+        ld      a, h
+        or      l
+        jp      z, t_fail                ; no interrupts ran
+        ld      b, MML_POLL
+        call    mml_setmode             ; release CTC
+        ret     c
+        or      a
+        jp      nz, t_fail
+        ld      a, 1
+        or      a
+        ret
+t_ctc_fallback:
+        ld      a, 2
+        or      a
+        ret
+
+msg_magic:      db      "MMLT"
+msg_pass:       db      "MMLTST PASS", 13, 10, 0
+msg_fail:       db      "MMLTST FAIL", 13, 10, 0
+t_ticks0:       dw      0
+mml_c4:         db      "T120 L4 O4 V12 C", 0
+mml_e4:         db      "T120 L4 O4 V10 E", 0
+mml_noise:      db      "T120 L4 O4 V12 X", 0
+mml_seq:        db      "T120 L8 O4 V12 C C. R8 C4&C4", 0
+mml_fast:       db      "T240 L16 O5 V10 C", 0
+mml_fast4:      db      "T240 L16 O5 V10 C C C C", 0
+mml_bad:        db      "T120 L4 O4 C Z", 0

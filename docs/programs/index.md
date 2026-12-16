@@ -48,6 +48,7 @@
 | [hooksv.md](hooksv.md) | HOOKSV／HOOKTST：フック管理者（KEYIN／CONOUT チェーン＋GETLIN 単一所有）と実証 |
 | [jcon.md](jcon.md) | JCON／JCONTST：日本語コンソールドライバ（全角2セル表示＋SKK変換）と実証 |
 | [hddrv.md](hddrv.md) | HDDRV／HDDTST：SASI HDD ブロックドライバと実証 |
+| [mmldrv.md](mmldrv.md) | MMLDRV／MMLTST：MML音楽ドライバ（PSG 3チャンネル、CTC割込み／ポーリング）と実証 |
 | [rdgtst.md](rdgtst.md) | RDGTST：GRAM 合成 RAMDISK の実証 |
 | [raydemo.md](raydemo.md) | RAYDEMO：bf16 レイトレーシング・デモと自己検証（原作第41話） |
 | [wics.md](wics.md) | WICS：整数インタープリタ互換サブセット（原作第14話） |
