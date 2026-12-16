@@ -472,6 +472,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | JCON／JCONTST | 日本語コンソールドライバ（全角2セル表示＋SKK変換）と実証 | uni3.d88 | [programs/jcon.md](programs/jcon.md) |
 | HDDRV／HDDTST | SASI HDD ブロックドライバ（256バイトブロック、容量約16MBまで）と実証 | uni3.d88 | [programs/hddrv.md](programs/hddrv.md) |
 | MMLDRV／MMLTST | MML音楽ドライバ（PSG 3チャンネル、CTC割込み／ポーリング駆動）と実証 | uni3.d88 | [programs/mmldrv.md](programs/mmldrv.md) |
+| MATCH3 | Match 3 tiles Unlimited（マッチスリー、PCG／MML最初の消費者） | uni3.d88 | [programs/match3.md](programs/match3.md) |
 | .CFIO／CFIOTST | 共通ファイルサービス（版3：上限指定可能な並行オープン）と実証 | uni3.d88 ほか | [programs/cfiotst.md](programs/cfiotst.md) |
 | RDGTST | GRAM 合成 RAMDISK（`i g`）の境界ブロック実証 | uni3.d88 | [programs/rdgtst.md](programs/rdgtst.md) |
 | RAYDEMO | bf16 演算ライブラリ（原作第41話）のレイトレーシング・デモと自己検証 | uni3.d88 | [programs/raydemo.md](programs/raydemo.md) |
@@ -664,6 +665,13 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 - `n i` → `r mmldrv` → `g 4000` で導入、`g 4000 PLAY` でデモ曲、`g 4000 INFO` で照会、`g 4000 STOP` で全停止＋CTC解放です。消費者接口は `src/mmllib.inc`（play／stop／tick／status／setmode）です。
 - `r mmltst` → `g 4000` で6群の実証が走り `MMLTST PASS` と表示します。
 - 詳細：[programs/mmldrv.md](programs/mmldrv.md)
+
+### MATCH3：Match 3 tiles Unlimited
+
+- マッチスリー系パズルです。12×10フィールドに重ねた2×2セルタイルを最大7枚のタワーへ取り、同じ柄3枚連続で消してスコア、連鎖ボーナスあり。ステージは解が存在する形で自動生成され、進むほど柄・枚数・重なりが増えます。
+- PCG層とMMLドライバの最初の消費者です。タイル四分画は `PCG_DEF` で定義を試み、素のX1（定義済み失敗）では内蔵グリフ＋色の代替表示に落ちます。MMLDRV常駐時はBGM＋効果音、無ければ無音です。
+- `r match3` → `g 4000` で起動、`g 4000 TEST` で自己検証（`MATCH3 TEST PASS`、証拠0xE680「M3T1」）です。
+- 詳細：[programs/match3.md](programs/match3.md)
 
 ### CALC：表計算
 

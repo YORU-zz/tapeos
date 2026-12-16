@@ -1,0 +1,2098 @@
+; match3.z80 - Match 3 tiles Unlimited (user spec
+; 2026-12-13, queue q-20261215-151529-990).
+; TOSD program, load 0x4000, X1 only.
+;
+; A match-three tile puzzle: 2x2-cell tiles are stacked
+; on a 12x10 field; picking the top tile of a cell puts
+; it into a tower of at most 7 tiles (inserted next to
+; the same kind); three of a kind in a row in the tower
+; clear for score, with a chain bonus for consecutive
+; triples picked without interleaving.  Stages are
+; auto-generated (reverse placement of grouped triples,
+; so a solution always exists) and difficulty rises
+; with the stage (kinds, tile count, stack depth).
+;
+; First PCG consumer: tile quadrants are defined
+; through the PCG core-service layer (PCG_INFO /
+; PCG_DEF, RST 08H 90H/91H, spec 14.2) and displayed
+; with the PCG attribute bit when definition succeeds.
+; On the stock X1 PCG_DEF is a defined failure (the
+; raster-sync writer is later work), so the game falls
+; back to built-in block/symbol glyphs in colour; the
+; tile geometry and rules are identical either way.
+;
+; Sound goes through the MML driver module (MMLDRV,
+; spec 2.18): BGM on channels 0/1 (loop), effects on
+; channel 2.  Without MMLDRV resident the game is
+; silent.  Polling tick from the frame loop; in CTC
+; mode the game enables interrupts (the driver's
+; contract) and disables them again on exit.
+;
+; Run: R MATCH3, then G 4000.  G 4000 TEST runs the
+; self-test (logic checks + evidence block at 0xE680
+; "M3T1") and returns.  -V prints the banner only.
+; Keys: h/j/k/l or arrows move, SPACE/ENTER pick,
+; U undo (3 per stage), R restart stage, M mute,
+; Q/ESC quit.
+;
+; Assemble from the tapeos/ directory.
+
+IOCS_BASE       equ     0e400h
+C_INKEY         equ     IOCS_BASE + 3 * 0
+C_KEYIN         equ     IOCS_BASE + 3 * 1
+C_CONOUT        equ     IOCS_BASE + 3 * 2
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+C_CRLF          equ     IOCS_BASE + 3 * 4
+C_CLRSCR        equ     IOCS_BASE + 3 * 6
+C_ARGADR        equ     IOCS_BASE + 3 * 32
+SYS_DISP_INFO   equ     061h
+SYS_DISP_MODE   equ     062h
+SYS_PCG_DEF     equ     090h
+SYS_PCG_INFO    equ     091h
+EVID            equ     0e680h
+FIELD_W         equ     12
+FIELD_H         equ     10
+FIELD_N         equ     120
+MAX_DEPTH       equ     4
+TOWER_MAX       equ     7
+PCG_BASE        equ     0a0h            ; first tile code
+
+        org     04000h
+        jp      m3_main
+
+        include "src/arglib.inc"
+        include "src/veropt.inc"
+        include "src/nmlib.inc"
+        include "src/mmllib.inc"
+
+m3_main:
+        call    ver_check               ; -V/--version?
+        ret     c                       ; banner only
+        call    get_argc
+        or      a
+        jp      z, m3_play
+        cp      1
+        jr      nz, m3_usage
+        xor     a
+        call    arg_nth                 ; hl = argv[0]
+        ld      de, word_test
+        call    vc_eq                   ; (veropt.inc)
+        jp      z, m3_test
+        xor     a
+        call    arg_nth
+        ld      de, word_test_lc
+        call    vc_eq
+        jp      z, m3_test
+m3_usage:
+        ld      hl, msg_usage
+        call    C_PRTMSG
+        ld      a, 1
+        jp      set_exit
+word_test:      db      "TEST", 0
+word_test_lc:   db      "test", 0
+msg_usage:      db      "USAGE: MATCH3 [TEST]", 13, 10, 0
+msg_banner:     db      "MATCH3 - MATCH 3 TILES UNLIMITED", 13, 10, 0
+
+; set_exit: a = exit code -> ARGBUF+63, then ret.
+set_exit:
+        push    af
+        call    C_ARGADR
+        ld      de, 63
+        add     hl, de
+        pop     af
+        ld      (hl), a
+        ret
+
+; ---------------------------------------------------------------
+; Interactive game
+; ---------------------------------------------------------------
+m3_play:
+        call    setup_screen
+        call    pcg_setup
+        call    music_setup
+        ld      hl, 1
+        ld      (stage), hl
+        ld      hl, 0
+        ld      (score), hl
+        call    title_screen            ; carry = quit
+        jr      c, m3_exit
+m3_stage:
+        ld      hl, (score)
+        ld      (stage_score), hl
+        call    gen_stage
+        call    render_all
+m3_loop:
+        call    frame_wait              ; pace + MML tick
+        call    C_INKEY
+        ld      b, a
+        ld      a, (prev_key)
+        cp      b
+        jr      z, m3_loop              ; held / no key
+        ld      a, b
+        ld      (prev_key), a
+        or      a
+        jr      z, m3_loop
+        call    handle_key              ; carry = quit
+        jr      c, m3_exit
+        jr      m3_loop
+m3_exit:
+        call    music_stop_all
+        ld      a, (ei_done)
+        or      a
+        jr      z, m3_noei
+        di
+        xor     a
+        ld      (ei_done), a
+m3_noei:
+        ld      a, (prev_width)
+        cp      40
+        jr      z, m3_same_w
+        rst     008h
+        db      SYS_DISP_MODE           ; restore width
+m3_same_w:
+        call    C_CLRSCR
+        ld      hl, msg_final
+        call    C_PRTMSG
+        ld      hl, (score)
+        call    print_num5
+        call    C_CRLF
+        xor     a
+        jp      set_exit
+msg_final:      db      "MATCH3 SCORE ", 0
+
+; setup_screen: remember width, force 40 columns.
+setup_screen:
+        rst     008h
+        db      SYS_DISP_INFO           ; b = columns
+        ld      a, b
+        ld      (prev_width), a
+        cp      40
+        ret     z
+        ld      a, 40
+        rst     008h
+        db      SYS_DISP_MODE
+        ret
+
+; title_screen: draw title, wait SPACE/ENTER (seed
+; from wait loops).  Carry set = quit (Q/ESC).
+title_screen:
+        call    clear_cells
+        ld      a, 6
+        ld      (txt_attr), a
+        ld      de, 0202h               ; x=2,y=2 (d=x,e=y)
+        ld      hl, msg_title
+        call    put_str
+        ld      a, 7
+        ld      (txt_attr), a
+        ld      de, 0205h
+        ld      hl, msg_how1
+        call    put_str
+        ld      de, 0206h
+        ld      hl, msg_how2
+        call    put_str
+        ld      de, 0207h
+        ld      hl, msg_how3
+        call    put_str
+        ld      de, 0209h
+        ld      hl, msg_keys
+        call    put_str
+        ld      de, 020bh
+        ld      hl, msg_start
+        call    put_str
+        ld      a, (music_ok)
+        or      a
+        jr      nz, ts_drain
+        ld      de, 020dh
+        ld      hl, msg_nomml
+        call    put_str
+ts_drain:
+        call    drain_keys              ; launch Enter
+ts_wait:
+        call    frame_wait
+        ld      hl, (rng)
+        inc     hl
+        ld      (rng), hl
+        call    C_INKEY
+        cp      'q'
+        jr      z, ts_quit
+        cp      'Q'
+        jr      z, ts_quit
+        cp      01bh
+        jr      z, ts_quit
+        cp      ' '
+        jr      z, ts_go
+        cp      00dh
+        jr      nz, ts_wait
+ts_go:
+        ld      a, ' '
+        ld      (prev_key), a           ; held start key
+        ld      hl, (rng)
+        ld      a, h
+        or      l
+        jr      nz, ts_seed_ok
+        ld      hl, 0ace1h
+        ld      (rng), hl
+ts_seed_ok:
+        call    music_bgm
+        or      a                       ; carry clear
+        ret
+ts_quit:
+        scf
+        ret
+msg_title:      db      "MATCH 3 TILES UNLIMITED", 0
+msg_how1:       db      "PICK TILES FROM THE 12X10 FIELD.", 0
+msg_how2:       db      "THEY STACK IN A TOWER OF 7.", 0
+msg_how3:       db      "THREE OF A KIND IN A ROW CLEAR.", 0
+msg_keys:       db      "HJKL/ARROW:MOVE SPACE:PICK U:UNDO", 0
+msg_start:      db      "PRESS SPACE TO START, Q TO QUIT", 0
+msg_nomml:      db      "(NO MMLDRV: SILENT. RUN MMLDRV FIRST)", 0
+
+; drain_keys: wait until no key is down / buffered.
+drain_keys:
+        call    frame_wait
+        call    C_INKEY
+        or      a
+        jr      nz, drain_keys
+        ret
+
+; handle_key: a = key.  Carry set = quit.
+handle_key:
+        ld      c, a
+        ld      a, (game_state)
+        or      a
+        jp      nz, hk_end_state
+        ld      a, c
+        cp      'q'
+        jr      z, hk_quit
+        cp      'Q'
+        jr      z, hk_quit
+        cp      01bh
+        jr      z, hk_quit
+        cp      'h'
+        jr      z, hk_left
+        cp      'H'
+        jr      z, hk_left
+        cp      01dh
+        jr      z, hk_left
+        cp      'l'
+        jr      z, hk_right
+        cp      'L'
+        jr      z, hk_right
+        cp      01ch
+        jr      z, hk_right
+        cp      'k'
+        jr      z, hk_up
+        cp      'K'
+        jr      z, hk_up
+        cp      01eh
+        jr      z, hk_up
+        cp      'j'
+        jr      z, hk_down
+        cp      'J'
+        jr      z, hk_down
+        cp      01fh
+        jr      z, hk_down
+        cp      ' '
+        jr      z, hk_pick
+        cp      00dh
+        jr      z, hk_pick
+        cp      'u'
+        jr      z, hk_undo
+        cp      'U'
+        jr      z, hk_undo
+        cp      'r'
+        jr      z, hk_restart
+        cp      'R'
+        jr      z, hk_restart
+        cp      'm'
+        jr      z, hk_mute
+        cp      'M'
+        jr      z, hk_mute
+        or      a
+        ret
+hk_quit:
+        scf
+        ret
+hk_left:
+        ld      a, (cursor_x)
+        or      a
+        jr      z, hk_redraw
+        dec     a
+        ld      (cursor_x), a
+        jr      hk_redraw
+hk_right:
+        ld      a, (cursor_x)
+        cp      FIELD_W - 1
+        jr      nc, hk_redraw
+        inc     a
+        ld      (cursor_x), a
+        jr      hk_redraw
+hk_up:
+        ld      a, (cursor_y)
+        or      a
+        jr      z, hk_redraw
+        dec     a
+        ld      (cursor_y), a
+        jr      hk_redraw
+hk_down:
+        ld      a, (cursor_y)
+        cp      FIELD_H - 1
+        jr      nc, hk_redraw
+        inc     a
+        ld      (cursor_y), a
+hk_redraw:
+        call    render_all
+        or      a
+        ret
+hk_pick:
+        call    pick_tile
+        call    render_all
+        or      a
+        ret
+hk_undo:
+        call    undo_pick
+        call    render_all
+        or      a
+        ret
+hk_restart:
+        ld      hl, (stage_score)
+        ld      (score), hl
+        call    gen_stage
+        call    render_all
+        or      a
+        ret
+hk_mute:
+        ld      a, (muted)
+        xor     1
+        ld      (muted), a
+        or      a
+        jr      z, hk_unmute
+        call    music_stop_all
+        jr      hk_redraw
+hk_unmute:
+        call    music_bgm
+        jr      hk_redraw
+; stage clear (1) / game over (2): SPACE/ENTER =
+; next stage / retry, R = retry, Q/ESC = quit.
+hk_end_state:
+        ld      a, c
+        cp      'q'
+        jr      z, hk_quit
+        cp      'Q'
+        jr      z, hk_quit
+        cp      01bh
+        jr      z, hk_quit
+        cp      'r'
+        jr      z, hk_retry
+        cp      'R'
+        jr      z, hk_retry
+        cp      ' '
+        jr      z, hk_advance
+        cp      00dh
+        jr      z, hk_advance
+        or      a
+        ret
+hk_advance:
+        ld      a, (game_state)
+        cp      1
+        jr      nz, hk_retry
+        ld      hl, (stage)
+        inc     hl
+        ld      (stage), hl
+        ld      hl, (score)
+        ld      (stage_score), hl
+        call    gen_stage
+        call    render_all
+        or      a
+        ret
+hk_retry:
+        ld      hl, (stage_score)
+        ld      (score), hl
+        call    gen_stage
+        call    render_all
+        or      a
+        ret
+
+; ---------------------------------------------------------------
+; Stage generation (solvable by construction)
+; ---------------------------------------------------------------
+; gen_stage: parameters from (stage); build sequence
+; of grouped triples, place in reverse onto stacks.
+gen_stage:
+        xor     a
+        ld      (tower_n), a
+        ld      (chain), a
+        ld      (chain_active), a
+        ld      (run_count), a
+        ld      (game_state), a
+        ld      (undo_valid), a
+        ld      a, 0ffh
+        ld      (run_kind), a
+        ld      a, 3
+        ld      (undo_left), a
+        ld      a, 5
+        ld      (cursor_x), a
+        ld      a, 4
+        ld      (cursor_y), a
+        ; kinds = min(4 + (stage-1)/2, 8)
+        ld      hl, (stage)
+        dec     hl
+        ld      a, l
+        srl     a
+        add     a, 4
+        cp      9
+        jr      c, gs_kinds
+        ld      a, 8
+gs_kinds:
+        ld      (kinds), a
+        ; triples = min(10 + stage*2, 30)
+        ld      hl, (stage)
+        ld      a, l
+        add     a, a
+        add     a, 10
+        cp      31
+        jr      c, gs_triples
+        ld      a, 30
+gs_triples:
+        ld      (triples), a
+        ; depth_cap = min(2 + stage/3, 4)
+        ld      hl, (stage)
+        ld      a, l
+        ld      b, 0
+gs_div3:
+        cp      3
+        jr      c, gs_div3_done
+        sub     3
+        inc     b
+        jr      gs_div3
+gs_div3_done:
+        ld      a, b
+        add     a, 2
+        cp      MAX_DEPTH + 1
+        jr      c, gs_cap
+        ld      a, MAX_DEPTH
+gs_cap:
+        ld      (depth_cap), a
+        ; clear field
+        ld      hl, field_depth
+        ld      bc, FIELD_N + FIELD_N * MAX_DEPTH
+        ld      d, 0
+gs_clear:
+        ld      (hl), d
+        inc     hl
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, gs_clear
+        ; sequence: triples of one kind each
+        ld      hl, seq
+        ld      a, (triples)
+        ld      b, a
+gs_seq:
+        push    bc
+        push    hl
+        ld      a, (kinds)
+        call    rand_mod                ; a = kind
+        pop     hl
+        ld      (hl), a
+        inc     hl
+        ld      (hl), a
+        inc     hl
+        ld      (hl), a
+        inc     hl
+        pop     bc
+        djnz    gs_seq
+        ; total tiles
+        ld      a, (triples)
+        ld      b, a
+        add     a, a
+        add     a, b                    ; *3
+        ld      (left_tiles), a
+        ld      (total_tiles), a
+        ; place in reverse solution order
+        ld      a, (total_tiles)
+        ld      b, a
+gs_place:
+        push    bc
+        ld      a, b
+        dec     a
+        ld      hl, seq
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, (hl)
+        ld      (tmp_kind), a
+        call    place_one
+        pop     bc
+        djnz    gs_place
+        ret
+
+; place_one: push (tmp_kind) on a random cell whose
+; depth is below the cap (bounded retries, then scan).
+place_one:
+        ld      b, 64
+po_try:
+        push    bc
+        ld      a, FIELD_N
+        call    rand_mod
+        ld      (tmp_cell), a
+        call    cell_depth              ; a = depth
+        ld      hl, depth_cap
+        cp      (hl)
+        jr      c, po_put
+        pop     bc
+        djnz    po_try
+        ; scan for any cell below cap
+        xor     a
+        ld      (tmp_cell), a
+po_scan:
+        call    cell_depth
+        ld      hl, depth_cap
+        cp      (hl)
+        jr      c, po_put2
+        ld      a, (tmp_cell)
+        inc     a
+        cp      FIELD_N
+        jr      c, po_scan_next
+        ret                             ; full (cannot)
+po_scan_next:
+        ld      (tmp_cell), a
+        jr      po_scan
+po_put:
+        pop     bc
+po_put2:
+        ld      a, (tmp_cell)
+        call    stack_ptr               ; hl = stack base
+        push    hl
+        call    cell_depth              ; a = depth
+        pop     hl
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, (tmp_kind)
+        ld      (hl), a
+        ld      a, (tmp_cell)
+        ld      hl, field_depth
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        inc     (hl)
+        ret
+
+; cell_depth: (tmp_cell) -> a = depth.  Preserves bc.
+cell_depth:
+        push    bc
+        ld      a, (tmp_cell)
+        ld      hl, field_depth
+        ld      c, a
+        ld      b, 0
+        add     hl, bc
+        ld      a, (hl)
+        pop     bc
+        ret
+
+; stack_ptr: a = cell -> hl = field_stack + cell*4.
+stack_ptr:
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        ld      de, field_stack
+        add     hl, de
+        ret
+
+; cursor_cell -> a = cursor_y*12 + cursor_x
+cursor_cell:
+        ld      a, (cursor_y)
+        ld      b, a
+        add     a, a
+        add     a, a
+        add     a, b                    ; *5? no: a=4y+y
+        add     a, a                    ; 10y
+        add     a, b
+        add     a, b                    ; 12y
+        ld      b, a
+        ld      a, (cursor_x)
+        add     a, b
+        ret
+
+; ---------------------------------------------------------------
+; Pick / tower / match
+; ---------------------------------------------------------------
+pick_tile:
+        call    cursor_cell
+        ld      (tmp_cell), a
+        call    cell_depth
+        or      a
+        jr      nz, pk_have
+        ld      hl, mml_se_bad
+        call    music_se
+        ret
+pk_have:
+        call    snapshot_undo
+        ld      a, (tmp_cell)
+        call    stack_ptr
+        push    hl
+        call    cell_depth
+        dec     a
+        ld      e, a
+        ld      d, 0
+        pop     hl
+        add     hl, de
+        ld      a, (hl)
+        ld      (tmp_kind), a
+        ; depth--, left--
+        ld      a, (tmp_cell)
+        ld      hl, field_depth
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        dec     (hl)
+        ld      hl, left_tiles
+        dec     (hl)
+        ; run tracking
+        ld      a, (tmp_kind)
+        ld      hl, run_kind
+        cp      (hl)
+        jr      nz, pk_new_run
+        ld      hl, run_count
+        inc     (hl)
+        jr      pk_insert
+pk_new_run:
+        ld      (hl), a
+        ld      a, 1
+        ld      (run_count), a
+pk_insert:
+        call    tower_insert
+        ld      hl, mml_se_pick
+        call    music_se
+        call    tower_match             ; carry = matched
+        jr      nc, pk_no_match
+        ; score with chain
+        ld      a, (run_count)
+        cp      3
+        jr      c, pk_chain1
+        ld      a, (chain_active)
+        or      a
+        jr      z, pk_chain_start
+        ld      hl, chain
+        inc     (hl)
+        jr      pk_score
+pk_chain_start:
+        ld      a, 1
+        ld      (chain), a
+        ld      (chain_active), a
+        jr      pk_score
+pk_chain1:
+        ld      a, 1
+        ld      (chain), a
+        xor     a
+        ld      (chain_active), a
+pk_score:
+        ld      a, (chain)
+        ld      b, a
+        ld      hl, (score)
+pk_add100:
+        ld      de, 100
+        add     hl, de
+        djnz    pk_add100
+        ld      (score), hl
+        ld      a, 0ffh
+        ld      (run_kind), a
+        xor     a
+        ld      (run_count), a
+        ld      hl, mml_se_match
+        call    music_se
+pk_no_match:
+        ; end states
+        ld      a, (left_tiles)
+        or      a
+        jr      nz, pk_check_full
+        ld      a, (tower_n)
+        or      a
+        jr      nz, pk_over             ; stuck remainder
+        ld      a, 1
+        ld      (game_state), a
+        ld      hl, mml_se_clear
+        call    music_se
+        ret
+pk_check_full:
+        ld      a, (tower_n)
+        cp      TOWER_MAX
+        ret     c
+pk_over:
+        ld      a, 2
+        ld      (game_state), a
+        ld      hl, mml_se_over
+        call    music_se
+        ret
+
+; tower_insert: insert (tmp_kind) after the last tile
+; of the same kind, else append.  tower_n++.
+tower_insert:
+        ld      a, (tower_n)
+        or      a
+        jr      z, ti_append
+        ld      b, a                    ; scan from end
+ti_scan:
+        dec     b
+        ld      hl, tower
+        ld      e, b
+        ld      d, 0
+        add     hl, de
+        ld      a, (tmp_kind)
+        cp      (hl)
+        jr      z, ti_found
+        ld      a, b
+        or      a
+        jr      nz, ti_scan
+        jr      ti_append
+ti_found:
+        inc     b                       ; insert position
+        ld      a, b
+        ld      (tmp_pos), a
+        jr      ti_shift
+ti_append:
+        ld      a, (tower_n)
+        ld      (tmp_pos), a
+ti_shift:
+        ; shift tower[pos..n-1] right by one
+        ld      a, (tower_n)
+        ld      b, a
+ti_shift_loop:
+        ld      a, (tmp_pos)
+        cp      b
+        jr      nc, ti_store            ; pos >= b: done
+        dec     b
+        ld      hl, tower
+        ld      e, b
+        ld      d, 0
+        add     hl, de
+        ld      a, (hl)
+        inc     hl
+        ld      (hl), a
+        jr      ti_shift_loop
+ti_store:
+        ld      a, (tmp_pos)
+        ld      hl, tower
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, (tmp_kind)
+        ld      (hl), a
+        ld      hl, tower_n
+        inc     (hl)
+        ret
+
+; tower_match: if three consecutive equal kinds exist,
+; remove them (tower_n -= 3) and return carry set.
+tower_match:
+        ld      a, (tower_n)
+        cp      3
+        jr      c, tm_none
+        sub     2
+        ld      b, a                    ; positions to check
+        xor     a
+        ld      (tmp_pos), a
+tm_scan:
+        ld      a, (tmp_pos)
+        ld      hl, tower
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, (hl)
+        inc     hl
+        cp      (hl)
+        jr      nz, tm_next
+        inc     hl
+        cp      (hl)
+        jr      nz, tm_next
+        ; remove tower[pos..pos+2]
+        ld      a, (tower_n)
+        sub     3
+        ld      (tower_n), a
+        ld      b, a                    ; new n
+        ld      a, (tmp_pos)
+        ld      c, a                    ; i = pos
+tm_shift:
+        ld      a, c
+        cp      b
+        jr      nc, tm_done
+        ld      hl, tower
+        ld      e, c
+        ld      d, 0
+        add     hl, de
+        push    hl
+        ld      de, 3
+        add     hl, de
+        ld      a, (hl)
+        pop     hl
+        ld      (hl), a
+        inc     c
+        jr      tm_shift
+tm_done:
+        scf
+        ret
+tm_next:
+        ld      hl, tmp_pos
+        inc     (hl)
+        djnz    tm_scan
+tm_none:
+        or      a
+        ret
+
+; snapshot_undo / undo_pick: one level, 3 per stage.
+snapshot_undo:
+        ld      a, (tmp_cell)
+        ld      (undo_cell), a
+        ld      a, (tower_n)
+        ld      (undo_n), a
+        ld      hl, (score)
+        ld      (undo_score), hl
+        ld      a, (chain)
+        ld      (undo_chain), a
+        ld      a, (chain_active)
+        ld      (undo_cact), a
+        ld      a, (run_kind)
+        ld      (undo_run), a
+        ld      a, (run_count)
+        ld      (undo_runc), a
+        ld      hl, tower
+        ld      de, undo_tower
+        ld      bc, TOWER_MAX
+        ldir
+        ld      a, 1
+        ld      (undo_valid), a
+        ret
+
+undo_pick:
+        ld      a, (undo_valid)
+        or      a
+        ret     z
+        ld      a, (undo_left)
+        or      a
+        ret     z
+        dec     a
+        ld      (undo_left), a
+        xor     a
+        ld      (undo_valid), a
+        ld      (game_state), a
+        ; restore tower / score / chain / run
+        ld      hl, undo_tower
+        ld      de, tower
+        ld      bc, TOWER_MAX
+        ldir
+        ld      a, (undo_n)
+        ld      (tower_n), a
+        ld      hl, (undo_score)
+        ld      (score), hl
+        ld      a, (undo_chain)
+        ld      (chain), a
+        ld      a, (undo_cact)
+        ld      (chain_active), a
+        ld      a, (undo_run)
+        ld      (run_kind), a
+        ld      a, (undo_runc)
+        ld      (run_count), a
+        ; put the tile back: kind is the one that was
+        ; picked; recover it from the snapshot cell top
+        ; slot (depth was decremented, value remains).
+        ld      a, (undo_cell)
+        ld      (tmp_cell), a
+        call    cell_depth              ; a = depth now
+        ld      b, a
+        ld      a, (undo_cell)
+        call    stack_ptr
+        ld      e, b
+        ld      d, 0
+        add     hl, de
+        ld      a, (hl)
+        ld      (tmp_kind), a
+        ld      a, (undo_cell)
+        ld      hl, field_depth
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        inc     (hl)
+        ld      hl, left_tiles
+        inc     (hl)
+        ld      hl, mml_se_pick
+        call    music_se
+        ret
+
+; ---------------------------------------------------------------
+; Rendering (direct text VRAM: char port 0x3000+off,
+; attribute port 0x2000+off, 40-column stride)
+; ---------------------------------------------------------------
+; put_cell: d = x, e = y, a = char, c = attr.
+; Preserves bc/de/hl.
+put_cell:
+        ld      (pc_char), a
+        ld      a, c
+        ld      (pc_attr), a
+        push    bc
+        push    de
+        push    hl
+        ld      l, e
+        ld      h, 0
+        add     hl, hl                  ; 2y
+        add     hl, hl                  ; 4y
+        add     hl, hl                  ; 8y
+        push    hl
+        add     hl, hl                  ; 16y
+        add     hl, hl                  ; 32y
+        pop     bc
+        add     hl, bc                  ; 40y
+        ld      b, 0
+        ld      c, d
+        add     hl, bc                  ; offset
+        ld      a, h
+        add     a, 030h
+        ld      b, a
+        ld      c, l
+        ld      a, (pc_char)
+        out     (c), a
+        ld      a, h
+        add     a, 020h
+        ld      b, a
+        ld      a, (pc_attr)
+        out     (c), a
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+
+; put_str: d = x, e = y, hl = NUL-terminated string,
+; attribute in (txt_attr).  Preserves de.
+put_str:
+        push    de
+ps_loop:
+        ld      a, (hl)
+        or      a
+        jr      z, ps_done
+        push    hl
+        ld      a, (txt_attr)
+        ld      c, a
+        pop     hl
+        ld      a, (hl)
+        call    put_cell
+        inc     hl
+        inc     d
+        jr      ps_loop
+ps_done:
+        pop     de
+        ret
+
+; put_num: (see above)
+put_num:
+        push    de
+        ld      a, b
+        ld      (tmp_pos), a
+        ld      (pn_digits), a
+pn_div:
+        call    div10                   ; hl = q, a = rem
+        add     a, '0'
+        push    af
+        ld      a, (tmp_pos)
+        dec     a
+        ld      (tmp_pos), a
+        jr      nz, pn_div
+        ld      a, (pn_digits)
+        ld      b, a
+pn_out:
+        pop     af                      ; a = digit char
+        push    bc
+        ld      c, a
+        ld      a, (txt_attr)
+        ld      b, a
+        ld      a, c
+        ld      c, b                    ; c = attr
+        call    put_cell
+        inc     d
+        pop     bc
+        djnz    pn_out
+        pop     de
+        ret
+
+; div10: hl -> hl / 10, a = remainder.  Preserves bc/de.
+div10:
+        push    bc
+        push    de
+        ld      bc, 0                    ; quotient
+        ld      de, 10
+d10_loop:
+        ld      a, h
+        or      a
+        jr      nz, d10_sub
+        ld      a, l
+        cp      10
+        jr      c, d10_done
+d10_sub:
+        or      a
+        sbc     hl, de
+        inc     bc
+        jr      d10_loop
+d10_done:
+        ld      a, l
+        ld      h, b
+        ld      l, c
+        pop     de
+        pop     bc
+        ret
+
+; print_num5: hl = value -> 5 digits via CONOUT.
+print_num5:
+        ld      b, 5
+pn5_div:
+        call    div10
+        add     a, '0'
+        push    af
+        djnz    pn5_div
+        ld      b, 5
+pn5_out:
+        pop     af
+        push    bc
+        call    C_CONOUT
+        pop     bc
+        djnz    pn5_out
+        ret
+
+clear_cells:
+        ld      e, 0
+cc_row:
+        ld      d, 0
+cc_col:
+        ld      a, ' '
+        ld      c, 7
+        call    put_cell
+        inc     d
+        ld      a, d
+        cp      40
+        jr      c, cc_col
+        inc     e
+        ld      a, e
+        cp      25
+        jr      c, cc_row
+        ret
+
+; draw_tile: d = screen x, e = screen y, a = kind,
+; b = depth, c = cursor flag (0/1).  2x2 cells.
+draw_tile:
+        ld      (dt_kind), a
+        ld      a, b
+        ld      (dt_depth), a
+        ld      a, c
+        ld      (dt_cursor), a
+        push    de
+        ; colour
+        ld      a, (dt_kind)
+        ld      hl, kind_colors
+        ld      c, a
+        ld      b, 0
+        add     hl, bc
+        ld      a, (hl)
+        ld      (dt_attr), a
+        ld      a, (dt_cursor)
+        or      a
+        jr      z, dt_attr_done
+        ld      a, (dt_attr)
+        or      008h                    ; reverse
+        ld      (dt_attr), a
+dt_attr_done:
+        xor     a
+        ld      (dt_q), a               ; quadrant 0..3
+dt_loop:
+        ; char for quadrant
+        ld      a, (pcg_ok)
+        or      a
+        jr      nz, dt_pcg_char
+        ld      a, (dt_kind)
+        add     a, a
+        add     a, a                    ; kind*4
+        ld      hl, kind_chars
+        ld      c, a
+        ld      b, 0
+        add     hl, bc
+        ld      a, (dt_q)
+        ld      c, a
+        add     hl, bc
+        ld      a, (hl)
+        ld      (dt_char), a
+        ld      a, (dt_attr)
+        ld      (dt_cattr), a
+        jr      dt_depth_digit
+dt_pcg_char:
+        ld      a, (dt_kind)
+        add     a, a
+        add     a, a
+        ld      b, a
+        ld      a, (dt_q)
+        add     a, b
+        add     a, PCG_BASE
+        ld      (dt_char), a
+        ld      a, (dt_attr)
+        or      020h                    ; PCG attribute
+        ld      (dt_cattr), a
+dt_depth_digit:
+        ; bottom-right quadrant shows stack depth > 1
+        ld      a, (dt_q)
+        cp      3
+        jr      nz, dt_put
+        ld      a, (dt_depth)
+        cp      2
+        jr      c, dt_put
+        add     a, '0'
+        ld      (dt_char), a
+        ld      a, (dt_attr)
+        ld      (dt_cattr), a
+dt_put:
+        pop     de
+        push    de
+        ld      a, (dt_q)
+        and     1
+        add     a, d
+        ld      d, a
+        ld      a, (dt_q)
+        srl     a
+        add     a, e
+        ld      e, a
+        ld      a, (dt_cattr)
+        ld      c, a
+        ld      a, (dt_char)
+        call    put_cell
+        ld      a, (dt_q)
+        inc     a
+        ld      (dt_q), a
+        cp      4
+        jr      c, dt_loop
+        pop     de
+        ret
+
+; draw_empty: d = x, e = y, c = cursor flag.
+draw_empty:
+        push    de
+        ld      a, c
+        or      a
+        ld      a, 1
+        jr      z, de_attr
+        ld      a, 7 + 8
+de_attr:
+        ld      (dt_cattr), a
+        pop     de
+        push    de
+        ld      a, (dt_cattr)
+        ld      c, a
+        ld      a, ' '
+        call    put_cell
+        inc     d
+        ld      a, '.'
+        call    put_cell
+        pop     de
+        push    de
+        inc     e
+        ld      a, (dt_cattr)
+        ld      c, a
+        ld      a, '.'
+        call    put_cell
+        inc     d
+        ld      a, ' '
+        call    put_cell
+        pop     de
+        ret
+
+render_all:
+        call    clear_cells
+        ; header
+        ld      a, 6
+        ld      (txt_attr), a
+        ld      de, 0000h
+        ld      hl, msg_hdr
+        call    put_str
+        ld      a, 7
+        ld      (txt_attr), a
+        ld      de, 0a00h               ; x=10,y=0
+        ld      hl, msg_stage
+        call    put_str
+        ld      de, 1000h               ; x=16
+        ld      hl, (stage)
+        ld      b, 2
+        call    put_num
+        ld      de, 1300h               ; x=19
+        ld      hl, msg_score
+        call    put_str
+        ld      de, 1a00h               ; x=26
+        ld      hl, (score)
+        ld      b, 5
+        call    put_num
+        ld      de, 2000h               ; x=32
+        ld      hl, msg_left
+        call    put_str
+        ld      de, 2500h               ; x=37
+        ld      a, (left_tiles)
+        ld      l, a
+        ld      h, 0
+        ld      b, 3
+        call    put_num
+        ; field
+        xor     a
+        ld      (rnd_y), a
+rf_row:
+        xor     a
+        ld      (rnd_x), a
+rf_col:
+        ld      a, (rnd_y)
+        ld      b, a
+        add     a, a
+        add     a, a
+        add     a, b
+        add     a, a
+        add     a, b
+        add     a, b                    ; 12y
+        ld      b, a
+        ld      a, (rnd_x)
+        add     a, b
+        ld      (tmp_cell), a
+        ; screen pos: x = 1 + 2*fx, y = 2 + 2*fy
+        ld      a, (rnd_x)
+        add     a, a
+        inc     a
+        ld      d, a
+        ld      a, (rnd_y)
+        add     a, a
+        add     a, 2
+        ld      e, a
+        push    de
+        call    cell_depth
+        pop     de
+        or      a
+        jr      z, rf_empty
+        ld      (dt_depth2), a
+        ; top kind
+        push    de
+        ld      a, (tmp_cell)
+        call    stack_ptr
+        ld      a, (dt_depth2)
+        dec     a
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, (hl)
+        ld      (tmp_kind), a
+        pop     de
+        call    is_cursor              ; c = flag
+        ld      a, c
+        ld      (dt_cur2), a
+        ld      a, (dt_depth2)
+        ld      b, a
+        ld      a, (dt_cur2)
+        ld      c, a
+        ld      a, (tmp_kind)
+        call    draw_tile
+        jr      rf_next
+rf_empty:
+        call    is_cursor
+        call    draw_empty
+rf_next:
+        ld      a, (rnd_x)
+        inc     a
+        ld      (rnd_x), a
+        cp      FIELD_W
+        jr      c, rf_col
+        ld      a, (rnd_y)
+        inc     a
+        ld      (rnd_y), a
+        cp      FIELD_H
+        jr      c, rf_row
+        ; tower
+        ld      a, 6
+        ld      (txt_attr), a
+        ld      de, 1b02h               ; x=27,y=2
+        ld      hl, msg_tower
+        call    put_str
+        xor     a
+        ld      (rnd_x), a
+rt_loop:
+        ld      a, (rnd_x)
+        add     a, a
+        add     a, 26
+        ld      d, a
+        ld      e, 4
+        ld      a, (rnd_x)
+        ld      hl, tower_n
+        cp      (hl)
+        jr      nc, rt_empty
+        ld      hl, tower
+        ld      c, a
+        ld      b, 0
+        add     hl, bc
+        ld      a, (hl)
+        ld      b, 1                     ; depth 1
+        ld      c, 0
+        call    draw_tile
+        jr      rt_num
+rt_empty:
+        ld      c, 0
+        call    draw_empty
+rt_num:
+        ld      a, (rnd_x)
+        add     a, a
+        add     a, 26
+        ld      d, a
+        ld      e, 6
+        ld      a, (rnd_x)
+        add     a, '1'
+        ld      c, 7
+        call    put_cell
+        ld      a, (rnd_x)
+        inc     a
+        ld      (rnd_x), a
+        cp      TOWER_MAX
+        jr      c, rt_loop
+        ; side panel
+        ld      a, 7
+        ld      (txt_attr), a
+        ld      de, 1b08h               ; x=27,y=8
+        ld      hl, msg_chain
+        call    put_str
+        ld      de, 2208h               ; x=34,y=8
+        ld      a, (chain)
+        ld      l, a
+        ld      h, 0
+        ld      b, 2
+        call    put_num
+        ld      de, 1b09h
+        ld      hl, msg_undo
+        call    put_str
+        ld      de, 2209h
+        ld      a, (undo_left)
+        ld      l, a
+        ld      h, 0
+        ld      b, 1
+        call    put_num
+        ld      de, 1b0bh
+        ld      hl, msg_pcg
+        call    put_str
+        ld      a, (pcg_ok)
+        or      a
+        ld      hl, msg_pcg_fb
+        jr      z, rp_pcg
+        ld      hl, msg_pcg_on
+rp_pcg:
+        ld      de, 1b0ch
+        call    put_str
+        ld      a, (music_ok)
+        or      a
+        jr      nz, rp_help
+        ld      de, 1b0eh
+        ld      hl, msg_nomml2
+        call    put_str
+rp_help:
+        ld      de, 0017h               ; x=0,y=23
+        ld      hl, msg_help
+        call    put_str
+        ; end-state overlay
+        ld      a, (game_state)
+        or      a
+        ret     z
+        ld      a, 6 + 8
+        ld      (txt_attr), a
+        ld      a, (game_state)
+        cp      1
+        ld      hl, msg_clear
+        jr      z, rp_over
+        ld      hl, msg_over
+rp_over:
+        ld      de, 0810h               ; x=8,y=16
+        call    put_str
+        ret
+
+; is_cursor: (rnd_x,rnd_y) vs cursor -> c = 1 if same.
+; Preserves de.
+is_cursor:
+        ld      a, (rnd_x)
+        ld      hl, cursor_x
+        cp      (hl)
+        jr      nz, ic_no
+        ld      a, (rnd_y)
+        ld      hl, cursor_y
+        cp      (hl)
+        jr      nz, ic_no
+        ld      c, 1
+        ret
+ic_no:
+        ld      c, 0
+        ret
+
+msg_hdr:        db      "MATCH3", 0
+msg_stage:      db      "STAGE", 0
+msg_score:      db      "SCORE", 0
+msg_left:       db      "LEFT", 0
+msg_tower:      db      "TOWER", 0
+msg_chain:      db      "CHAIN", 0
+msg_undo:       db      "UNDO", 0
+msg_pcg:        db      "PCG:", 0
+msg_pcg_on:     db      "DEFINED", 0
+msg_pcg_fb:     db      "FALLBACK", 0
+msg_nomml2:     db      "NO MMLDRV", 0
+msg_help:       db      "HJKL MOVE SPACE PICK U UNDO R M Q", 0
+msg_clear:      db      " STAGE CLEAR! SPACE=NEXT ", 0
+msg_over:       db      " GAME OVER  SPACE=RETRY ", 0
+
+; ---------------------------------------------------------------
+; PCG definition through the core-service layer
+; ---------------------------------------------------------------
+pcg_setup:
+        xor     a
+        ld      (pcg_ok), a
+        rst     008h
+        db      SYS_PCG_INFO            ; a = flags
+        bit     1, a
+        ret     z                       ; no definition path
+        ; define 8 kinds x 4 quadrants
+        xor     a
+        ld      (tmp_pos), a            ; index 0..31
+ps_def_loop:
+        ld      a, (tmp_pos)
+        add     a, PCG_BASE
+        ld      hl, pcg_patterns
+        ld      e, a
+        ld      a, (tmp_pos)
+        add     a, a
+        add     a, a
+        add     a, a                    ; index*8
+        ld      c, a
+        ld      b, 0
+        add     hl, bc
+        ld      a, e                    ; a = code
+        rst     008h
+        db      SYS_PCG_DEF
+        ret     c                       ; defined failure
+        ld      a, (tmp_pos)
+        inc     a
+        ld      (tmp_pos), a
+        cp      32
+        jr      c, ps_def_loop
+        ld      a, 1
+        ld      (pcg_ok), a
+        ret
+
+; ---------------------------------------------------------------
+; Music through MMLDRV (spec 2.18)
+; ---------------------------------------------------------------
+music_setup:
+        xor     a
+        ld      (music_ok), a
+        ld      (muted), a
+        ld      (ei_done), a
+        call    mml_query               ; carry = absent
+        ret     c
+        ld      a, b                    ; mode
+        ld      (mml_mode), a
+        ld      a, 1
+        ld      (music_ok), a
+        ld      a, (mml_mode)
+        cp      1
+        ret     nz                      ; polling
+        ei                              ; CTC interrupt drive
+        ld      a, 1
+        ld      (ei_done), a
+        ret
+
+music_bgm:
+        ld      a, (music_ok)
+        or      a
+        ret     z
+        ld      a, (muted)
+        or      a
+        ret     nz
+        ld      b, 0
+        ld      c, MML_LOOP
+        ld      hl, mml_bgm0
+        call    mml_play
+        ld      b, 1
+        ld      c, MML_LOOP
+        ld      hl, mml_bgm1
+        jp      mml_play
+
+; music_se: hl = MML string (channel 2)
+music_se:
+        ld      a, (music_ok)
+        or      a
+        ret     z
+        ld      a, (muted)
+        or      a
+        ret     nz
+        ld      b, 2
+        ld      c, 0
+        jp      mml_play
+
+music_stop_all:
+        ld      a, (music_ok)
+        or      a
+        ret     z
+        ld      b, 0ffh
+        jp      mml_stop
+
+; frame_wait: ~1/60 s pace + one MML tick (polling
+; drive; harmless in CTC mode).
+frame_wait:
+        ld      a, (music_ok)
+        or      a
+        jr      z, fw_delay
+        call    mml_tick
+fw_delay:
+        ld      bc, 2600
+fw_loop:
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, fw_loop
+        ret
+
+mml_bgm0:       db      "T132 L8 O5 V10 C E G E A G E C D F A F G E D R", 0
+mml_bgm1:       db      "T132 L8 O3 V9 C R G R A R G R F R C R G R B R", 0
+mml_se_pick:    db      "T200 L16 O6 V11 C", 0
+mml_se_bad:     db      "T200 L16 O3 V11 C", 0
+mml_se_match:   db      "T200 L16 O6 V13 C E G >C", 0
+mml_se_clear:   db      "T160 L8 O5 V13 C E G >C <G >C E2", 0
+mml_se_over:    db      "T120 L8 O4 V12 G E C <G2", 0
+
+; ---------------------------------------------------------------
+; RNG (xorshift16)
+; ---------------------------------------------------------------
+rand16:
+        ld      hl, (rng)
+        ld      a, h
+        or      l
+        jr      nz, r16_go
+        ld      hl, 0ace1h
+r16_go:
+        ; hl ^= hl << 7
+        push    hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        pop     de
+        ld      a, h
+        xor     d
+        ld      h, a
+        ld      a, l
+        xor     e
+        ld      l, a
+        ; hl ^= hl >> 9
+        ld      a, h
+        srl     a
+        xor     l
+        ld      l, a
+        ; hl ^= hl << 8
+        ld      a, h
+        xor     l
+        ld      h, a
+        ld      (rng), hl
+        ret
+
+; rand_mod: a = modulus (1..255) -> a = rand % modulus
+rand_mod:
+        ld      (tmp_mod), a
+        call    rand16                  ; hl = value
+        ld      a, (tmp_mod)
+        ld      c, a
+        ld      b, 0
+        ; hl % bc by repeated subtraction (hl < 65536,
+        ; modulus >= 4 in practice; bounded and simple)
+rm_loop:
+        ld      a, h
+        or      a
+        jr      nz, rm_sub
+        ld      a, l
+        cp      c
+        jr      c, rm_done
+rm_sub:
+        or      a
+        sbc     hl, bc
+        jr      rm_loop
+rm_done:
+        ld      a, l
+        ret
+
+; ---------------------------------------------------------------
+; Self-test (MATCH3 TEST)
+; ---------------------------------------------------------------
+m3_test:
+        call    setup_screen
+        call    pcg_setup
+        xor     a
+        ld      (music_ok), a           ; silent in test
+        ld      (muted), a
+        ld      (ei_done), a
+        ld      hl, 0
+        ld      (score), hl
+        ld      (stage_score), hl
+        ld      hl, 1
+        ld      (stage), hl
+        ld      hl, 12345
+        ld      (rng), hl
+        ; evidence block
+        ld      hl, EVID
+        ld      (hl), 'M'
+        inc     hl
+        ld      (hl), '3'
+        inc     hl
+        ld      (hl), 'T'
+        inc     hl
+        ld      (hl), '1'
+        inc     hl
+        ld      (hl), 0                 ; +4 fail count
+        inc     hl
+        ld      (hl), 0                 ; +5 group flags
+        inc     hl
+        ld      a, (pcg_ok)
+        ld      (hl), a                 ; +6 pcg_ok
+        ; group 1: generation counts
+        call    gen_stage
+        ld      a, (left_tiles)
+        ld      hl, total_tiles
+        cp      (hl)
+        jr      nz, t1_fail
+        ; sum of depths == left, each kind count %3==0
+        call    count_field             ; carry = bad
+        jr      c, t1_fail
+        ld      a, 1
+        call    t_flag
+        jr      t2
+t1_fail:
+        call    t_fail
+t2:
+        ; group 2: tower grouping + match + score
+        xor     a
+        ld      (tower_n), a
+        ld      (chain), a
+        ld      (chain_active), a
+        ld      (run_count), a
+        ld      a, 0ffh
+        ld      (run_kind), a
+        ld      hl, 0
+        ld      (score), hl
+        ; insert 1,2,1,2,1 -> match of 1s, tower=2
+        ld      a, 1
+        call    test_insert
+        ld      a, 2
+        call    test_insert
+        ld      a, 1
+        call    test_insert
+        ld      a, 2
+        call    test_insert
+        ld      a, 1
+        call    test_insert
+        ld      a, (tower_n)
+        cp      2
+        jr      nz, t2_fail
+        ld      hl, (score)
+        ld      a, h
+        or      a
+        jr      nz, t2_fail
+        ld      a, l
+        cp      100
+        jr      nz, t2_fail
+        ld      a, 2
+        call    t_flag
+        jr      t3
+t2_fail:
+        call    t_fail
+t3:
+        ; group 3: chain bonus (two consecutive triples)
+        xor     a
+        ld      (tower_n), a
+        ld      (chain), a
+        ld      (chain_active), a
+        ld      (run_count), a
+        ld      a, 0ffh
+        ld      (run_kind), a
+        ld      hl, 0
+        ld      (score), hl
+        ld      b, 3
+t3_a:
+        push    bc
+        ld      a, 3
+        call    test_insert
+        pop     bc
+        djnz    t3_a
+        ld      b, 3
+t3_b:
+        push    bc
+        ld      a, 4
+        call    test_insert
+        pop     bc
+        djnz    t3_b
+        ld      a, (tower_n)
+        or      a
+        jr      nz, t3_fail
+        ld      hl, (score)             ; 100 + 200
+        ld      de, 300
+        or      a
+        sbc     hl, de
+        ld      a, h
+        or      l
+        jr      nz, t3_fail
+        ld      a, 3
+        call    t_flag
+        jr      t4
+t3_fail:
+        call    t_fail
+t4:
+        ; group 4: difficulty parameters rise
+        ld      hl, 9
+        ld      (stage), hl
+        call    gen_stage
+        ld      a, (kinds)
+        cp      8
+        jr      nz, t4_fail
+        ld      a, (triples)
+        cp      28
+        jr      nz, t4_fail
+        ld      a, (depth_cap)
+        cp      4
+        jr      nz, t4_fail
+        call    count_field
+        jr      c, t4_fail
+        ld      a, 4
+        call    t_flag
+        jr      t5
+t4_fail:
+        call    t_fail
+t5:
+        ; group 5: solvable order exists -- simulate
+        ; picking in generated sequence order on a fresh
+        ; stage-1 field must clear without game over.
+        ; (Sequence order is the construction order;
+        ; verify tower never exceeds 7 and ends empty
+        ; by replaying seq through the tower alone.)
+        xor     a
+        ld      (tower_n), a
+        ld      (chain), a
+        ld      (chain_active), a
+        ld      (run_count), a
+        ld      a, 0ffh
+        ld      (run_kind), a
+        ld      hl, 1
+        ld      (stage), hl
+        ld      hl, 777
+        ld      (rng), hl
+        call    gen_stage
+        ld      a, (total_tiles)
+        ld      b, a
+        ld      hl, seq
+t5_loop:
+        push    bc
+        push    hl
+        ld      a, (hl)
+        call    test_insert
+        ld      a, (tower_n)
+        cp      TOWER_MAX + 1
+        jr      nc, t5_bad
+        pop     hl
+        inc     hl
+        pop     bc
+        djnz    t5_loop
+        ld      a, (tower_n)
+        or      a
+        jr      nz, t5_fail
+        ld      a, 5
+        call    t_flag
+        jr      t_done
+t5_bad:
+        pop     hl
+        pop     bc
+t5_fail:
+        call    t_fail
+t_done:
+        ; render the stage-1 field as visual evidence
+        xor     a
+        ld      (tower_n), a
+        ld      (game_state), a
+        ld      (chain), a
+        ld      hl, 0
+        ld      (score), hl
+        call    render_all
+        ld      a, (EVID + 4)
+        or      a
+        jr      nz, t_report_fail
+        ld      a, 6 + 8
+        ld      (txt_attr), a
+        ld      de, 0818h               ; x=8,y=24
+        ld      hl, msg_tpass
+        call    put_str
+        xor     a
+        jp      set_exit
+t_report_fail:
+        ld      a, 2 + 8
+        ld      (txt_attr), a
+        ld      de, 0818h
+        ld      hl, msg_tfail
+        call    put_str
+        ld      a, 1
+        jp      set_exit
+msg_tpass:      db      "MATCH3 TEST PASS", 0
+msg_tfail:      db      "MATCH3 TEST FAIL", 0
+
+t_flag:                                 ; a = group number
+        ld      b, a
+        ld      a, 1
+t_flag_shift:
+        dec     b
+        jr      z, t_flag_set
+        add     a, a
+        jr      t_flag_shift
+t_flag_set:
+        ld      hl, EVID + 5
+        or      (hl)
+        ld      (hl), a
+        ret
+t_fail:
+        ld      hl, EVID + 4
+        inc     (hl)
+        ret
+
+; test_insert: a = kind; run tracking + insert + match
+; + score, mirroring pick_tile without the field.
+test_insert:
+        ld      (tmp_kind), a
+        ld      hl, run_kind
+        cp      (hl)
+        jr      nz, ti_new_run
+        ld      hl, run_count
+        inc     (hl)
+        jr      ti_go
+ti_new_run:
+        ld      (hl), a
+        ld      a, 1
+        ld      (run_count), a
+ti_go:
+        call    tower_insert
+        call    tower_match
+        ret     nc
+        ld      a, (run_count)
+        cp      3
+        jr      c, ti_chain1
+        ld      a, (chain_active)
+        or      a
+        jr      z, ti_chain_start
+        ld      hl, chain
+        inc     (hl)
+        jr      ti_score
+ti_chain_start:
+        ld      a, 1
+        ld      (chain), a
+        ld      (chain_active), a
+        jr      ti_score
+ti_chain1:
+        ld      a, 1
+        ld      (chain), a
+        xor     a
+        ld      (chain_active), a
+ti_score:
+        ld      a, (chain)
+        ld      b, a
+        ld      hl, (score)
+ti_add:
+        ld      de, 100
+        add     hl, de
+        djnz    ti_add
+        ld      (score), hl
+        ld      a, 0ffh
+        ld      (run_kind), a
+        xor     a
+        ld      (run_count), a
+        ret
+
+; count_field: carry set if depth sum != left_tiles or
+; any kind count is not a multiple of 3.
+count_field:
+        ld      hl, kind_counts
+        ld      b, 8
+        xor     a
+cf_zero:
+        ld      (hl), a
+        inc     hl
+        djnz    cf_zero
+        xor     a
+        ld      (tmp_cell), a
+        ld      (cf_sum), a
+cf_cell:
+        call    cell_depth
+        ld      b, a
+        ld      a, (cf_sum)
+        add     a, b
+        ld      (cf_sum), a
+        ld      a, b
+        or      a
+        jr      z, cf_next
+        ld      a, (tmp_cell)
+        call    stack_ptr               ; hl = stack
+        ld      a, b
+        ld      (cf_depth), a
+cf_stack:
+        ld      a, (hl)
+        push    hl
+        ld      hl, kind_counts
+        ld      c, a
+        ld      b, 0
+        add     hl, bc
+        inc     (hl)
+        pop     hl
+        inc     hl
+        ld      a, (cf_depth)
+        dec     a
+        ld      (cf_depth), a
+        jr      nz, cf_stack
+cf_next:
+        ld      a, (tmp_cell)
+        inc     a
+        ld      (tmp_cell), a
+        cp      FIELD_N
+        jr      c, cf_cell
+        ld      a, (cf_sum)
+        ld      hl, left_tiles
+        cp      (hl)
+        jr      nz, cf_bad
+        ld      hl, kind_counts
+        ld      b, 8
+cf_mod:
+        ld      a, (hl)
+cf_mod_loop:
+        cp      3
+        jr      c, cf_mod_check
+        sub     3
+        jr      cf_mod_loop
+cf_mod_check:
+        or      a
+        jr      nz, cf_bad
+        inc     hl
+        djnz    cf_mod
+        or      a
+        ret
+cf_bad:
+        scf
+        ret
+
+; ---------------------------------------------------------------
+; Data
+; ---------------------------------------------------------------
+kind_colors:    db      6, 2, 3, 5, 1, 4, 7, 6
+kind_chars:
+        db      '*', 087h, 087h, '*'
+        db      '+', 087h, 087h, '+'
+        db      'o', 087h, 087h, 'o'
+        db      'x', 087h, 087h, 'x'
+        db      '#', 087h, 087h, '#'
+        db      '@', 087h, 087h, '@'
+        db      '%', 087h, 087h, '%'
+        db      '&', 087h, 087h, '&'
+
+pcg_patterns:
+        ; kind 0
+        db      0ffh,080h,080h,080h,081h,082h,084h,088h
+        db      0ffh,001h,001h,001h,081h,041h,021h,011h
+        db      088h,084h,082h,081h,080h,080h,080h,0ffh
+        db      011h,021h,041h,081h,001h,001h,001h,0ffh
+        ; kind 1
+        db      0ffh,080h,080h,080h,081h,081h,081h,08fh
+        db      0ffh,001h,001h,001h,081h,081h,081h,0f1h
+        db      08fh,081h,081h,081h,080h,080h,080h,0ffh
+        db      0f1h,081h,081h,081h,001h,001h,001h,0ffh
+        ; kind 2
+        db      0ffh,080h,080h,080h,083h,084h,088h,088h
+        db      0ffh,001h,001h,001h,0c1h,021h,011h,011h
+        db      088h,088h,084h,083h,080h,080h,080h,0ffh
+        db      011h,011h,021h,0c1h,001h,001h,001h,0ffh
+        ; kind 3
+        db      0ffh,080h,080h,080h,088h,084h,082h,081h
+        db      0ffh,001h,001h,001h,011h,021h,041h,081h
+        db      081h,082h,084h,088h,080h,080h,080h,0ffh
+        db      081h,041h,021h,011h,001h,001h,001h,0ffh
+        ; kind 4
+        db      0ffh,080h,080h,080h,08fh,088h,08bh,08ah
+        db      0ffh,001h,001h,001h,0f1h,011h,0d1h,051h
+        db      08ah,08bh,088h,08fh,080h,080h,080h,0ffh
+        db      051h,0d1h,011h,0f1h,001h,001h,001h,0ffh
+        ; kind 5
+        db      0ffh,080h,080h,080h,081h,082h,082h,084h
+        db      0ffh,001h,001h,001h,081h,041h,041h,021h
+        db      084h,088h,08fh,080h,080h,080h,080h,0ffh
+        db      021h,011h,0f1h,001h,001h,001h,001h,0ffh
+        ; kind 6
+        db      0ffh,080h,080h,080h,08dh,08dh,08dh,08dh
+        db      0ffh,001h,001h,001h,0b1h,0b1h,0b1h,0b1h
+        db      08dh,08dh,08dh,08dh,080h,080h,080h,0ffh
+        db      0b1h,0b1h,0b1h,0b1h,001h,001h,001h,0ffh
+        ; kind 7
+        db      0ffh,080h,080h,080h,08ch,08ch,083h,083h
+        db      0ffh,001h,001h,001h,0c1h,0c1h,031h,031h
+        db      08ch,08ch,083h,083h,080h,080h,080h,0ffh
+        db      0c1h,0c1h,031h,031h,001h,001h,001h,0ffh
+
+; state
+stage:          dw      1
+score:          dw      0
+stage_score:    dw      0
+rng:            dw      0ace1h
+kinds:          db      4
+triples:        db      12
+depth_cap:      db      2
+total_tiles:    db      0
+left_tiles:     db      0
+tower_n:        db      0
+chain:          db      0
+chain_active:   db      0
+run_kind:       db      0ffh
+run_count:      db      0
+cursor_x:       db      5
+cursor_y:       db      4
+game_state:     db      0
+prev_key:       db      0
+prev_width:     db      40
+pcg_ok:         db      0
+music_ok:       db      0
+muted:          db      0
+ei_done:        db      0
+mml_mode:       db      0
+undo_valid:     db      0
+undo_left:      db      3
+undo_cell:      db      0
+undo_n:         db      0
+undo_score:     dw      0
+undo_chain:     db      0
+undo_cact:      db      0
+undo_run:       db      0ffh
+undo_runc:      db      0
+txt_attr:       db      7
+pc_char:        db      0
+pc_attr:        db      0
+dt_kind:        db      0
+dt_depth:       db      0
+dt_depth2:      db      0
+dt_cursor:      db      0
+dt_cur2:        db      0
+dt_attr:        db      0
+dt_cattr:       db      0
+dt_char:        db      0
+dt_q:           db      0
+rnd_x:          db      0
+rnd_y:          db      0
+tmp_kind:       db      0
+tmp_cell:       db      0
+tmp_pos:        db      0
+tmp_mod:        db      0
+pn_digits:      db      0
+cf_sum:         db      0
+cf_depth:       db      0
+kind_counts:    ds      8
+tower:          ds      TOWER_MAX
+undo_tower:     ds      TOWER_MAX
+seq:            ds      90
+field_depth:    ds      FIELD_N
+field_stack:    ds      FIELD_N * MAX_DEPTH

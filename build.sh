@@ -95,6 +95,9 @@
 #                     (TOSD program, load 0x4000; resident
 #                     body in the MM pool, spec 2.18)
 #   mmltst.bin        MMLTST MML driver proof
+#   match3.bin        MATCH3 Match 3 tiles Unlimited
+#                     (TOSD program, load 0x4000;
+#                     first PCG/MML consumer)
 #   systst.bin        SYSTST RST 08H system-call layer
 #                     proof (TOSD program, load 0x4000;
 #                     roadmap 247)
@@ -617,6 +620,9 @@ PY
 # Packed on uni3.d88 with HOOKSV.
 "$PASMO" src/mmldrv.z80 build/mmldrv.bin build/mmldrv.lst
 "$PASMO" src/mmltst.z80 build/mmltst.bin build/mmltst.lst
+# MATCH3 (Match 3 tiles Unlimited): first PCG-layer
+# and MMLDRV consumer.  Packed on uni3.d88 with MMLDRV.
+"$PASMO" src/match3.z80 build/match3.bin build/match3.lst
 python3 - <<'PY'
 import re, sys
 lst = open("build/mmldrv.lst").read()
@@ -1533,6 +1539,7 @@ tools/putfiles build/uni3.d88 --fs1 \
     build/hddtst.bin HDDTST 0x4000 \
     build/mmldrv.bin MMLDRV 0x4000 \
     build/mmltst.bin MMLTST 0x4000 \
+    build/match3.bin MATCH3 0x4000 \
     build/jcon.bin JCON 0x4000 \
     build/jcontst.bin JCONTST 0x4000 \
     build/ime.bin IME 0x4000 \

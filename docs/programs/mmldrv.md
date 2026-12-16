@@ -5,7 +5,8 @@ PSG 3チャンネルのMML（Music Macro Language）
 モジュール側常駐（RMM型）で核は不変です。PSGへの
 アクセスはコアサービス層（§14.1、RST 08H
 80H〜82H）経由のみで、ポートを直接触りません。
-最初の消費者は Match 3 tiles Unlimited です。
+最初の消費者は Match 3 tiles Unlimited
+（[match3.md](match3.md)、uni3.d88収録）です。
 
 ## 形式
 
