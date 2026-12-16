@@ -3051,7 +3051,7 @@ cc_cfe_blkread:
         jp      z, C_DREAD
         jp      C_RREAD
 
-__cc_cfio_open:                 ; (name, mode) -> 1/0
+__cc_cfio_open:                 ; (name, mode) -> handle/0
         push    ix
         ld      ix, 0
         add     ix, sp
@@ -3072,6 +3072,55 @@ __cc_cfio_close:
         call    cc_cfio_resident
         jp      c, cc_fail
         jp      09007h
+; __cc_cfio_setup: (cap, workspace) -> 1/0.  Ensures
+; CFIO is resident and, when it is version 3 or
+; later, sets the parallel-open cap and the context
+; workspace ((cap - 1) slots of 2755 bytes).  An
+; older CFIO returns 0 and the library falls back to
+; single-open behaviour.
+__cc_cfio_setup:
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        call    cc_cfio_ensure
+        jr      c, cfs_none
+        ld      a, (09002h)
+        cp      3
+        jr      c, cfs_none
+        ld      l, (ix + 6)             ; workspace
+        ld      h, (ix + 7)
+        ld      e, (ix + 4)             ; cap
+        ld      d, 0
+        ld      a, 1                    ; cf_ctl setws
+        call    09016h
+        jr      c, cfs_none
+        ld      hl, 1
+        jr      cfs_done
+cfs_none:
+        ld      hl, 0
+cfs_done:
+        ld      sp, ix
+        pop     ix
+        ret
+; __cc_cfio_select: (handle) -> handle / -1.
+__cc_cfio_select:
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        call    cc_cfio_resident
+        jr      c, cfsl_fail
+        ld      e, (ix + 4)
+        ld      d, 0
+        xor     a                       ; cf_ctl select
+        call    09016h
+        jr      c, cfsl_fail
+        jr      cfsl_done
+cfsl_fail:
+        ld      hl, 0ffffh
+cfsl_done:
+        ld      sp, ix
+        pop     ix
+        ret
 __cc_cfio_getc:
         call    cc_cfio_resident
         jp      c, cc_fail

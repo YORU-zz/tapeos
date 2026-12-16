@@ -4,26 +4,49 @@
 ; A TOSD file loaded at 0x9000 by the language runtime
 ; (the SCMCORE pattern, roadmap 61) before main runs.
 ; It wraps the foreign-format layer (fmtprog.inc,
-; spec 3.8) plus TOSD/FS1 streaming in a single-open-
-; file byte stream gate:
+; spec 3.8) plus TOSD/FS1 streaming in a byte stream
+; gate.  Version 3 (CFIO parallel open) allows up to
+; a consumer-specified cap of files open at once
+; (UNIX-style, cap 1..8; the default cap is 1, which
+; is exactly the version 2 behaviour).  One handle is
+; "current" at a time: getc/putc/close/kind act on
+; the current handle, open makes the new handle
+; current, and cf_ctl selects another open handle.
+; The non-current handles' contexts (driver state,
+; stream buffer and, for a TOSD write, its staging
+; area) live in a consumer-supplied workspace of
+; (cap - 1) context slots; the consumer pays the
+; memory, so the module seat does not grow per cap.
 ;
-;   +0  "CF" magic, +2 version (2), +3 last error
+;   +0  "CF" magic, +2 version (3), +3 last error
 ;   +4  JP cf_open   HL = name (NUL term.), A = 'r'/'w'
-;                    -> HL = 1 (handle) / 0, carry = err
-;   +7  JP cf_close  -> HL = 0 / -1, carry = err
+;                    -> HL = handle (1..cap) / 0,
+;                       carry = err (6 = cap reached)
+;   +7  JP cf_close  close the current handle
+;                    -> HL = 0 / -1, carry = err
 ;   +10 JP cf_getc   -> HL = byte / -1 (EOF or error)
 ;   +13 JP cf_putc   A = byte -> HL = byte / -1
-;   +16 JP cf_kind   -> HL = fmt_kind of the open file
-;                    (0 when nothing is open)
+;   +16 JP cf_kind   -> HL = fmt_kind of the current
+;                    file (0 when nothing is current)
 ;   +19 JP cf_detect -> HL = fmt_kind of the FD medium
-;                    (read-only detection, nothing opened;
-;                    version 2 addition for roadmap 116:
-;                    TSCM checks the kind before it lets a
-;                    write fall through to this layer, so a
-;                    legacy TOSD disk keeps its native
-;                    refusal instead of gaining a staged
-;                    write by the back door)
-;   +22 reserved (2 bytes, zero)
+;                    (read-only detection; version 2
+;                    addition for roadmap 116.  While a
+;                    file is open this returns that
+;                    medium's kind without touching the
+;                    open contexts)
+;   +22 JR cf_ctl    A = function:
+;                      0 select: DE = handle
+;                        -> HL = handle / 0, carry = err
+;                      1 set cap/workspace (nothing open):
+;                        DE = cap (1..8), HL = workspace
+;                        base ((cap-1) context slots;
+;                        may be 0 when cap is 1)
+;                        -> HL = cap / 0, carry = err
+;                      2 query: -> HL = cap,
+;                        DE = context slot size,
+;                        C = open count
+;                      3 current: -> HL = current handle
+;                        (0 = none)
 ;   +24 9000H pool header (roadmap 105, spec 2.13):
 ;       "CFIO" ID, +28 destructive-load flag (the loader
 ;       sets it when this load overwrote a different
@@ -52,8 +75,10 @@
 ; the staging cap is 2048 bytes.  Foreign writes
 ; stream without a cap.  Reads stream everywhere.
 ;
-; The module occupies 0x9000..0xC4FF (code below the
-; buffer block at 0xB900).  It is mutually exclusive
+; The module occupies 0x9000..0xC6FF (code below the
+; buffer block at 0xBB00; the seat grew by 512 bytes
+; in version 3 for the multi-open logic, still inside
+; the 0x9000 pool).  It is mutually exclusive
 ; with SCMCORE at the same base: the runtime loader
 ; refuses to load over a live "SC" magic, and the
 ; Scheme loader runs first, so a program using both
@@ -62,38 +87,66 @@
 ; Assemble from the tapeos/ directory.
 
 IOCS_BASE       equ     0e400h
-DIRBUF          equ     0b900h
-IDXBUF          equ     0ba00h
-SECBUF          equ     0bb00h
-SECBUF2         equ     0bc00h
-; FATBUF and CPMDIR share one 2 KB area: only one
-; format is open at a time, and no driver touches
-; the other format's cache.
-FATBUF          equ     0bd00h
-CPMDIR          equ     0bd00h
+FMT_MINIMAL     equ     1       ; fmtprog: drop the
+                                ; print/append helpers
+                                ; CFIO never calls
+DIRBUF          equ     0bb00h
+IDXBUF          equ     0bc00h
+SECBUF          equ     0bd00h
+SECBUF2         equ     0be00h
+; FATBUF and CPMDIR share one 2 KB area: all handles
+; sit on the same FD medium, so the format caches
+; stay shared and coherent across handles; no driver
+; touches the other format's cache.  STAGE (the TOSD
+; write staging) shares the area too, but a staged
+; TOSD write is per-handle state: it is saved into
+; the handle's context slot whenever another handle
+; becomes current.
+FATBUF          equ     0bf00h
+CPMDIR          equ     0bf00h
 STAGE           equ     FATBUF          ; TOSD write staging
 STAGE_MAX       equ     2048            ; FATBUF..CPMDIR end
 
         org     09000h
-        db      "CF", 2, 0
+        db      "CF", 3, 0
         jp      cf_open
         jp      cf_close
         jp      cf_getc
         jp      cf_putc
         jp      cf_kind
         jp      cf_detect
-        ds      2, 0                    ; +22 reserved
+        jr      cf_ctl_tramp            ; +22 (version 3)
         db      "CFIO"                  ; +24 pool ID
         db      0                       ; +28 destructive flag
         db      1                       ; +29 pool header ver.
         ds      2, 0                    ; +30 reserved
+cf_ctl_tramp:
+        jp      cf_ctl
 
         include "src/fs1prog.inc"
         include "src/hubsig.inc"
         include "src/fmtprog.inc"
 
 ; -------------------------------------------------
-; state
+; multi-open management state (not per-handle)
+cf_cur:         db      0               ; current handle
+cf_cap:         db      1               ; open cap (1..8)
+cf_ws:          dw      0               ; context workspace
+cf_htab:        ds      8               ; per handle: 0 free,
+                                        ; 0ffh current, else
+                                        ; storage slot + 1
+cf_tmp_h:       db      0               ; handle being opened
+cf_tmp_s:       db      0               ; displaced slot / 0ffh
+cf_op_name:     dw      0
+cf_op_mode:     db      0
+cf_sw_slot:     dw      0
+cf_sw_glob:     dw      0
+cf_sw_len:      dw      0
+cf_sw_stage:    db      0
+
+; per-handle live state (context region 1).  The
+; scratch names after cf_buf are only used inside a
+; single open call and are not part of the context.
 cf_isopen:      db      0
 cf_mode:        db      0               ; 'r' / 'w'
 cf_fkind:       db      0
@@ -104,10 +157,21 @@ cf_cpmrec:      dw      0               ; CP/M next 128B record
 cf_wlen:        dw      0               ; write buffer fill
 cf_stage:       dw      0               ; TOSD staged bytes
 cf_name10:      ds      10              ; TOSD name (for close)
+cf_buf:         ds      256
+cf_live_end:
 SRCNAM:         ds      64              ; explicit name copy
 cf_alt:         ds      16              ; mapped "NAME.EXT" text
-cf_buf:         ds      256
 cf_line:        ds      8               ; gate answer
+
+; context slot layout: region 1 (above), region 2
+; (fmtprog layer variables fmt_kind..hoa_pos),
+; region 3 (fs1prog layer variables dirblk..NAMEBUF),
+; then the 2048-byte TOSD write staging area (only
+; meaningful for a TOSD write handle).
+CF_CTX1         equ     cf_live_end - cf_isopen
+CF_CTX2         equ     hoa_pos + 2 - fmt_kind
+CF_CTX3         equ     idx_magic - dirblk
+CF_CTXSZ        equ     CF_CTX1 + CF_CTX2 + CF_CTX3 + 2048
 
 cf_kind:
         ld      a, (cf_isopen)
@@ -122,14 +186,47 @@ cfk_none:
         ret
 
 ; cf_detect: read-only medium classification (fmt_detect)
-; -> HL = fmt_kind, carry = unreadable.
+; -> HL = fmt_kind, carry = unreadable.  While a file
+; is open the medium is already classified and
+; fmt_detect would clobber the open context's driver
+; state, so the open file's kind is returned instead.
 cf_detect:
+        call    cf_open_count
+        or      a
+        jr      z, cfd_go
+        ld      a, (cf_cur)
+        or      a
+        jr      z, cfd_slot
+        ld      a, (cf_fkind)
+        jr      cfd_ret
+cfd_slot:
+        ; current is none but a stored handle is open:
+        ; its kind byte sits at slot + 2
+        ld      hl, cf_htab
+        ld      b, 8
+cfd_scan:
+        ld      a, (hl)
+        or      a
+        jr      nz, cfd_found
+        inc     hl
+        djnz    cfd_scan
+        jr      cfd_go                  ; cannot happen
+cfd_found:
+        dec     a                       ; storage slot
+        call    cf_slot_addr            ; hl = slot
+        inc     hl
+        inc     hl
+        ld      a, (hl)
+cfd_ret:
+        ld      l, a
+        ld      h, 0
+        or      a
+        ret
+cfd_go:
         call    fmt_detect
         ret     c
         ld      a, (fmt_kind)
-        ld      l, a
-        ld      h, 0
-        ret
+        jr      cfd_ret
 
 ; cf_err: A = error code -> HL = 0, carry set.
 cf_err:
@@ -139,13 +236,60 @@ cf_err:
         ret
 
 ; -------------------------------------------------
-; cf_open: HL = name, A = 'r' / 'w'.
+; cf_open: HL = name, A = 'r' / 'w'.  Allocates a
+; handle (error 6 when the cap is reached), displaces
+; the current handle into a storage slot, and makes
+; the new handle current.  A failed open restores the
+; displaced handle as current, untouched.
 cf_open:
-        ld      (cf_mode), a
-        ld      a, (cf_isopen)
+        ld      (cf_op_name), hl
+        ld      (cf_op_mode), a
+        call    cf_open_count
+        ld      hl, cf_cap
+        cp      (hl)
+        ld      a, 6                    ; cap reached
+        jr      nc, cf_err
+        ; find a free handle
+        ld      hl, cf_htab
+        ld      b, 1
+cfo_hscan:
+        ld      a, (hl)
         or      a
-        ld      a, 6                    ; already open
-        jr      nz, cf_err
+        jr      z, cfo_hfound
+        inc     hl
+        inc     b
+        jr      cfo_hscan
+cfo_hfound:
+        ld      a, b
+        ld      (cf_tmp_h), a
+        ld      a, (cf_cur)
+        or      a
+        jr      z, cfo_nocur
+        ; displace the current handle into a free slot
+        call    cf_free_slot            ; a = slot
+        ld      (cf_tmp_s), a
+        call    cf_slot_addr            ; hl = slot
+        ex      de, hl
+        call    cf_save_ctx
+        ld      a, (cf_cur)
+        dec     a
+        ld      e, a
+        ld      d, 0
+        ld      hl, cf_htab
+        add     hl, de
+        ld      a, (cf_tmp_s)
+        inc     a
+        ld      (hl), a
+        jr      cfo_begin
+cfo_nocur:
+        ld      a, 0ffh
+        ld      (cf_tmp_s), a
+cfo_begin:
+        xor     a
+        ld      (cf_isopen), a
+        ld      a, (cf_op_mode)
+        ld      (cf_mode), a
+        ld      hl, (cf_op_name)
         ; copy the name into SRCNAM (max 63 + NUL)
         ld      de, SRCNAM
         ld      b, 63
@@ -163,24 +307,24 @@ cfo_cpd:
         ld      a, (SRCNAM)
         or      a
         ld      a, 4                    ; bad name
-        jr      z, cf_err
+        jp      z, cf_open_err
         call    fmt_detect              ; read-only
         ld      a, 1                    ; I/O
-        jr      c, cf_err
+        jp      c, cf_open_err
         ld      a, (fmt_kind)
         ld      (cf_fkind), a
         cp      1
-        jr      z, cfo_tosd
+        jp      z, cfo_tosd
         cp      2
-        jr      z, cfo_tosd
+        jp      z, cfo_tosd
         cp      3
-        jr      z, cfo_fat
+        jp      z, cfo_fat
         cp      5
         jp      z, cfo_cpm
         cp      6
         jp      z, cfo_hub
         ld      a, 2                    ; unknown / undecided
-        jr      cf_err
+        jp      cf_open_err
 
 cfo_ok:
         ld      a, 1
@@ -192,16 +336,51 @@ cfo_ok:
         ld      (cf_len), hl
         ld      (cf_wlen), hl
         ld      (cf_stage), hl
-        ld      hl, 1
+        ld      a, (cf_tmp_h)
+        ld      (cf_cur), a
+        dec     a
+        ld      e, a
+        ld      d, 0
+        ld      hl, cf_htab
+        add     hl, de
+        ld      (hl), 0ffh
+        ld      a, (cf_tmp_h)
+        ld      l, a
+        ld      h, 0
         or      a
         ret
+
+; cf_open_err: A = error code.  Roll back a failed
+; open: the displaced handle (if any) becomes current
+; again with its context restored.
+cf_open_err:
+        push    af
+        ld      a, (cf_tmp_s)
+        cp      0ffh
+        jr      z, cfoe_idle
+        call    cf_slot_addr            ; hl = slot
+        call    cf_load_ctx
+        ld      a, (cf_cur)
+        dec     a
+        ld      e, a
+        ld      d, 0
+        ld      hl, cf_htab
+        add     hl, de
+        ld      (hl), 0ffh
+        jr      cfoe_done
+cfoe_idle:
+        xor     a
+        ld      (cf_isopen), a
+cfoe_done:
+        pop     af
+        jp      cf_err
 
 ; --- TOSD / FS1 ---
 cfo_tosd:
         ld      hl, SRCNAM
         call    parse_name              ; -> NAMEBUF
         ld      a, 4
-        jr      c, cf_err
+        jp      c, cf_open_err
         xor     a
         ld      (fs_drv), a             ; FD
         ld      hl, NAMEBUF
@@ -210,36 +389,36 @@ cfo_tosd:
         ldir
         ld      a, (cf_mode)
         cp      'w'
-        jr      z, cfo_ok               ; staged; close commits
+        jp      z, cfo_ok               ; staged; close commits
         cp      'r'
         ld      a, 4
-        jp      nz, cf_err
+        jp      nz, cf_open_err
         call    tsd_read_open
         ld      a, 3                    ; not found / error
-        jp      c, cf_err
-        jr      cfo_ok
+        jp      c, cf_open_err
+        jp      cfo_ok
 
 ; --- FAT ---
 cfo_fat:
         call    fat_begin
         ld      a, 1
-        jp      c, cf_err
+        jp      c, cf_open_err
         ld      a, (cf_mode)
         cp      'w'
         jr      z, cfo_fatw
         cp      'r'
         ld      a, 4
-        jp      nz, cf_err
+        jp      nz, cf_open_err
         ld      hl, SRCNAM
         call    fat_open_read
-        jr      nc, cfo_ok
+        jp      nc, cfo_ok
         call    cf_map_alt              ; TOSD-style name?
         ld      a, 3
-        jp      c, cf_err
+        jp      c, cf_open_err
         ld      hl, cf_alt
         call    fat_open_read
         ld      a, 3
-        jp      c, cf_err
+        jp      c, cf_open_err
         jp      cfo_ok
 cfo_fatw:
         ld      hl, SRCNAM
@@ -247,11 +426,11 @@ cfo_fatw:
         jp      nc, cfo_ok
         call    cf_map_alt
         ld      a, 1
-        jp      c, cf_err
+        jp      c, cf_open_err
         ld      hl, cf_alt
         call    fat_create_path
         ld      a, 1
-        jp      c, cf_err
+        jp      c, cf_open_err
         jp      cfo_ok
 
 ; cf_map_alt: SRCNAM as a TOSD name -> cf_alt text
@@ -315,7 +494,7 @@ cfo_cpm:
         jr      z, cfo_cpm_gate
         cp      'r'
         ld      a, 4
-        jp      nz, cf_err
+        jp      nz, cf_open_err
         jr      cfo_cpm_parse
 cfo_cpm_gate:
         ; the write gate comes first (spec 3.8), before
@@ -331,7 +510,7 @@ cfo_cpm_gate:
         cp      'y'
         jr      z, cfo_cpm_parse
         ld      a, 5                    ; gate refused
-        jp      cf_err
+        jp      cf_open_err
 cfo_cpm_parse:
         call    parse_cpm_name          ; SRCNAM -> user+8.3
         jr      nc, cfo_cpm_dir
@@ -339,23 +518,23 @@ cfo_cpm_parse:
         ld      hl, SRCNAM
         call    parse_name
         ld      a, 4
-        jp      c, cf_err
+        jp      c, cf_open_err
         call    map_from_tosd
         ld      a, 4
-        jp      c, cf_err
+        jp      c, cf_open_err
         xor     a
         ld      (cpm_user), a
 cfo_cpm_dir:
         call    cpm_load_dir
         ld      a, 1
-        jp      c, cf_err
+        jp      c, cf_open_err
         ld      a, (cf_mode)
         cp      'w'
         jr      z, cfo_cpm_create
         call    cpm_build_bm
         call    cpm_ext_list
         ld      a, 3
-        jp      c, cf_err
+        jp      c, cf_open_err
         ld      hl, 0
         ld      (cf_cpmrec), hl
         ; remaining = frecs*128 - trailing 0x1A of the
@@ -385,7 +564,7 @@ cfo_shr:
         ld      hl, cf_buf
         call    cpm_read_128
         ld      a, 1
-        jp      c, cf_err
+        jp      c, cf_open_err
         ld      hl, cf_buf + 128
         ld      b, 128
         ld      c, 0
@@ -468,16 +647,16 @@ cfo_hub:
         ld      hl, SRCNAM
         call    parse_hub_name
         ld      a, 4
-        jp      c, cf_err
+        jp      c, cf_open_err
         ld      a, (cf_mode)
         cp      'w'
         jr      z, cfo_hubw
         cp      'r'
         ld      a, 4
-        jp      nz, cf_err
+        jp      nz, cf_open_err
         call    hub_open_read
         ld      a, 3
-        jp      c, cf_err
+        jp      c, cf_open_err
         jp      cfo_ok
 cfo_hubw:
         call    hub_ext_type
@@ -486,7 +665,7 @@ cfo_hubw:
         ld      (hw_exec), hl
         call    hub_create
         ld      a, 1
-        jp      c, cf_err
+        jp      c, cf_open_err
         jp      cfo_ok
 
 ; hub_ext_type: HUBEXT -> (hw_type) (spec 3.8 mapping,
@@ -835,7 +1014,7 @@ cf_close:
         cp      2
         jr      z, cfc_tosd
         call    cf_flush
-        jr      c, cfc_err
+        jr      c, cfc_err2
         ld      a, (cf_fkind)
         cp      3
         jr      z, cfc_fat
@@ -849,14 +1028,31 @@ cfc_fat:
 cfc_cpm:
         call    cpm_close
 cfc_fin:
-        jr      c, cfc_err
+        jr      c, cfc_err2
 cfc_ok:
+        call    cf_close_done
         ld      hl, 0
         or      a
         ret
+cfc_err2:
+        call    cf_close_done
 cfc_err:
         ld      hl, -1
         scf
+        ret
+; cf_close_done: unregister the current handle.
+cf_close_done:
+        ld      a, (cf_cur)
+        or      a
+        ret     z
+        dec     a
+        ld      e, a
+        ld      d, 0
+        ld      hl, cf_htab
+        add     hl, de
+        ld      (hl), 0
+        xor     a
+        ld      (cf_cur), a
         ret
 cfc_tosd:
         ; commit the staged bytes with the exact size
@@ -870,7 +1066,7 @@ cfc_tosd:
         ld      (tsd_load), hl
         ld      de, (cf_stage)
         call    tsd_write_begin
-        jr      c, cfc_err
+        jr      c, cfc_err2
         ld      hl, STAGE
         ld      (cfc_ptr), hl
         ld      hl, (cf_stage)
@@ -891,7 +1087,7 @@ cfc_twr:
         ld      hl, (cfc_ptr)
         call    tsd_write_rec
         pop     bc
-        jr      c, cfc_err
+        jr      c, cfc_err2
         ld      hl, (cfc_ptr)
         add     hl, bc
         ld      (cfc_ptr), hl
@@ -902,11 +1098,346 @@ cfc_twr:
         jr      cfc_tw
 cfc_tend:
         call    tsd_write_end
-        jr      c, cfc_err
-        jr      cfc_ok
+        jr      c, cfc_err2
+        jp      cfc_ok
 cfc_ptr:        dw      0
 cfc_left:       dw      0
 
+
+; -------------------------------------------------
+; multi-open control and context switching
+
+; cf_open_count: -> A = number of open handles.
+cf_open_count:
+        ld      hl, cf_htab
+        ld      b, 8
+        xor     a
+cfoc_l:
+        ld      c, a
+        ld      a, (hl)
+        or      a
+        ld      a, c
+        jr      z, cfoc_n
+        inc     a
+cfoc_n:
+        inc     hl
+        djnz    cfoc_l
+        ret
+
+; cf_free_slot: -> A = a storage slot index not in
+; use.  The caller guarantees one exists (open count
+; below cap with a current handle implies cap >= 2,
+; so at most cap - 2 of the cap - 1 slots are used).
+cf_free_slot:
+        xor     a                       ; candidate
+cffs_try:
+        ld      c, a
+        inc     a                       ; htab value
+        ld      hl, cf_htab
+        ld      b, 8
+cffs_scan:
+        cp      (hl)
+        jr      z, cffs_next
+        inc     hl
+        djnz    cffs_scan
+        ld      a, c
+        ret
+cffs_next:
+        ld      a, c
+        inc     a
+        jr      cffs_try
+
+; cf_slot_addr: A = storage slot -> HL = slot base.
+cf_slot_addr:
+        ld      hl, (cf_ws)
+        or      a
+        ret     z
+        ld      b, a
+        ld      de, CF_CTXSZ
+cfsa_l:
+        add     hl, de
+        djnz    cfsa_l
+        ret
+
+; cf_tosd_write: carry set when the current globals
+; are a staged TOSD write (staging area is live).
+cf_tosd_write:
+        ld      a, (cf_isopen)
+        or      a
+        ret     z
+        ld      a, (cf_mode)
+        cp      'w'
+        ret     nz
+        ld      a, (cf_fkind)
+        cp      1
+        jr      z, cftw_yes
+        cp      2
+        ret     nz
+cftw_yes:
+        scf
+        ret
+
+; cf_save_ctx: DE = slot base.  Globals -> slot.
+cf_save_ctx:
+        ld      hl, cf_isopen
+        ld      bc, CF_CTX1
+        ldir
+        ld      hl, fmt_kind
+        ld      bc, CF_CTX2
+        ldir
+        ld      hl, dirblk
+        ld      bc, CF_CTX3
+        ldir
+        call    cf_tosd_write
+        ret     nc
+        ld      hl, STAGE
+        ld      bc, 2048
+        ldir
+        ret
+
+; cf_load_ctx: HL = slot base.  Slot -> globals.
+cf_load_ctx:
+        ld      de, cf_isopen
+        ld      bc, CF_CTX1
+        ldir
+        ld      de, fmt_kind
+        ld      bc, CF_CTX2
+        ldir
+        ld      de, dirblk
+        ld      bc, CF_CTX3
+        ldir
+        call    cf_tosd_write
+        ret     nc
+        ld      de, STAGE
+        ld      bc, 2048
+        ldir
+        ret
+
+; cf_swap_ctx: HL = slot base.  Exchange the globals
+; with the slot, in 256-byte chunks through SECBUF2
+; (scratch at gate boundaries).  The staging area is
+; exchanged when either side is a staged TOSD write.
+cf_swap_ctx:
+        ld      (cf_sw_slot), hl
+        ; either side a TOSD write?
+        call    cf_tosd_write
+        jr      c, cfsw_stage
+        ld      hl, (cf_sw_slot)
+        ld      a, (hl)                 ; isopen
+        or      a
+        jr      z, cfsw_nostage
+        inc     hl
+        ld      a, (hl)                 ; mode
+        cp      'w'
+        jr      nz, cfsw_nostage
+        inc     hl
+        ld      a, (hl)                 ; kind
+        cp      1
+        jr      z, cfsw_stage
+        cp      2
+        jr      nz, cfsw_nostage
+cfsw_stage:
+        ld      a, 1
+        jr      cfsw_go
+cfsw_nostage:
+        xor     a
+cfsw_go:
+        ld      (cf_sw_stage), a        ; stage flag
+        ld      hl, cf_isopen
+        ld      (cf_sw_glob), hl
+        ld      hl, CF_CTX1
+        call    cf_swap_region
+        ld      hl, fmt_kind
+        ld      (cf_sw_glob), hl
+        ld      hl, CF_CTX2
+        call    cf_swap_region
+        ld      hl, dirblk
+        ld      (cf_sw_glob), hl
+        ld      hl, CF_CTX3
+        call    cf_swap_region
+        ld      a, (cf_sw_stage)
+        or      a
+        ret     z
+        ld      hl, STAGE
+        ld      (cf_sw_glob), hl
+        ld      hl, 2048
+        jp      cf_swap_region
+
+; cf_swap_region: HL = length; (cf_sw_glob) and
+; (cf_sw_slot) point at the two regions and advance
+; past them.
+cf_swap_region:
+        ld      (cf_sw_len), hl
+cfswr_l:
+        ld      hl, (cf_sw_len)
+        ld      a, h
+        or      l
+        ret     z
+        ld      bc, 256
+        ld      de, 256
+        or      a
+        sbc     hl, de
+        jr      nc, cfswr_n             ; >= 256 left
+        ld      bc, (cf_sw_len)
+cfswr_n:
+        ld      hl, (cf_sw_glob)
+        ld      de, SECBUF2
+        push    bc
+        ldir                            ; globals -> tmp
+        pop     bc
+        ld      hl, (cf_sw_slot)
+        ld      de, (cf_sw_glob)
+        push    bc
+        ldir                            ; slot -> globals
+        pop     bc
+        ld      hl, SECBUF2
+        ld      de, (cf_sw_slot)
+        push    bc
+        ldir                            ; tmp -> slot
+        pop     bc
+        ld      hl, (cf_sw_glob)
+        add     hl, bc
+        ld      (cf_sw_glob), hl
+        ld      hl, (cf_sw_slot)
+        add     hl, bc
+        ld      (cf_sw_slot), hl
+        ld      hl, (cf_sw_len)
+        or      a
+        sbc     hl, bc
+        ld      (cf_sw_len), hl
+        jr      cfswr_l
+
+; cf_ctl: A = function (see the header comment).
+cf_ctl:
+        or      a
+        jr      z, cf_ctl_select
+        cp      1
+        jr      z, cf_ctl_setws
+        cp      2
+        jr      z, cf_ctl_query
+        cp      3
+        jr      z, cf_ctl_current
+cf_ctl_err:
+        ld      a, 7                    ; bad argument
+        jp      cf_err
+
+cf_ctl_current:
+        ld      a, (cf_cur)
+        ld      l, a
+        ld      h, 0
+        or      a
+        ret
+
+cf_ctl_query:
+        call    cf_open_count
+        ld      c, a
+        ld      b, 0
+        ld      de, CF_CTXSZ
+        ld      a, (cf_cap)
+        ld      l, a
+        ld      h, 0
+        or      a
+        ret
+
+cf_ctl_setws:
+        ld      a, d
+        or      a
+        jr      nz, cf_ctl_err
+        ld      a, e
+        or      a
+        jr      z, cf_ctl_err
+        cp      9
+        jr      nc, cf_ctl_err
+        cp      1
+        jr      z, cfcw_ok               ; cap 1: ws unused
+        ld      a, h
+        or      l
+        jr      z, cf_ctl_err           ; cap > 1 needs ws
+cfcw_ok:
+        push    hl
+        push    de
+        call    cf_open_count
+        or      a
+        pop     de
+        pop     hl
+        jr      nz, cf_ctl_err           ; busy
+        ld      a, e
+        ld      (cf_cap), a
+        ld      (cf_ws), hl
+        xor     a
+        ld      (cf_cur), a
+        ld      (cf_isopen), a
+        ld      hl, cf_htab
+        ld      b, 8
+cfcw_zero:
+        ld      (hl), a
+        inc     hl
+        djnz    cfcw_zero
+        ld      a, (cf_cap)
+        ld      l, a
+        ld      h, 0
+        or      a
+        ret
+
+cf_ctl_select:
+        ld      a, d
+        or      a
+        jr      nz, cf_ctl_err
+        ld      a, e
+        or      a
+        jr      z, cf_ctl_err
+        cp      9
+        jr      nc, cf_ctl_err
+        ld      (cf_tmp_h), a
+        dec     a
+        ld      e, a
+        ld      d, 0
+        ld      hl, cf_htab
+        add     hl, de
+        ld      a, (hl)
+        or      a
+        jr      z, cf_ctl_err           ; not open
+        cp      0ffh
+        jr      z, cfcs_done             ; already current
+        dec     a                       ; storage slot
+        ld      (cf_tmp_s), a
+        ld      a, (cf_cur)
+        or      a
+        jr      z, cfcs_load
+        ; swap current globals with the target slot
+        ld      a, (cf_tmp_s)
+        call    cf_slot_addr
+        call    cf_swap_ctx
+        ld      a, (cf_cur)
+        dec     a
+        ld      e, a
+        ld      d, 0
+        ld      hl, cf_htab
+        add     hl, de
+        ld      a, (cf_tmp_s)
+        inc     a
+        ld      (hl), a
+        jr      cfcs_setcur
+cfcs_load:
+        ld      a, (cf_tmp_s)
+        call    cf_slot_addr
+        call    cf_load_ctx
+cfcs_setcur:
+        ld      a, (cf_tmp_h)
+        ld      (cf_cur), a
+        dec     a
+        ld      e, a
+        ld      d, 0
+        ld      hl, cf_htab
+        add     hl, de
+        ld      (hl), 0ffh
+cfcs_done:
+        ld      a, (cf_tmp_h)
+        ld      l, a
+        ld      h, 0
+        or      a
+        ret
+
         ; the code must end below the buffer block
-        ; (0xB900); the build gate checks the size
+        ; (0xBB00); the build gate checks the size
         end

@@ -165,7 +165,7 @@ CC（`images/cc.d88` 収録、[programs/cc.md](programs/cc.md)）
 ## 制限のまとめ
 
 - 浮動小数点演算は未実装（型予約のみ）。
-- ファイルは同時に1本まで（CFIO 単一オープン）。
+- ファイルは同時に `FOPEN_MAX`（4）本まで（CFIO 版3以降。旧版では1本）。
 - `system`／`exec` は成功時に戻らない。
 - `signal` は SIGINT のみ、キー入力時のみ、HOOKSV 必須。
 - 構造体引数は不可。

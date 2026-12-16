@@ -69,6 +69,7 @@ flush0:
         ld      hl, SECBUF2
         jp      C_DREAD
 
+        IF      NOT DEFINED FMT_MINIMAL
 ; --- decimal printing ---
 ; dv32 (4 bytes LE) /= 10 in place; a = remainder.
 div32_10:
@@ -155,6 +156,7 @@ ph_out:
         jp      C_CONOUT
 
 ; --- format detection ---
+        ENDIF
 ; fmt_detect: classify the FD in drive 0. Reads only;
 ; never writes. Sets (fmt_kind) and, for FAT, the BPB
 ; fields. Uses DIRBUF, SECBUF, SECBUF2, CPMDIR.
@@ -593,6 +595,7 @@ heu_rc:         db      0
 ; (first 8 = name, rest = ext); characters outside the
 ; foreign-legal set make the name unmappable (carry).
 
+        IF      NOT DEFINED FMT_MINIMAL
 ; map_to_tosd: FNAME8/FEXT3 -> NAMEBUF.
 map_to_tosd:
         ld      hl, NAMEBUF
@@ -630,6 +633,7 @@ mt_cp:
 mt_left:        db      0
 
 ; map_from_tosd: NAMEBUF -> FNAME8/FEXT3.
+        ENDIF
 ; carry = unmappable name.
 map_from_tosd:
         ; find the token length (to the first space)
@@ -860,6 +864,7 @@ p83_bad:
         scf
         ret
 
+        IF      NOT DEFINED FMT_MINIMAL
 ; prt_83: print the 8.3 name at hl (name 8 bytes then
 ; ext 3 bytes, the FAT layout; for CP/M entries call
 ; with hl = entry + 1).
@@ -894,6 +899,7 @@ p83_p:
         ret
 
 ; --- CP/M driver (X1-2D DPB) ---
+        ENDIF
 ; The 2 KB directory is cached in CPMDIR; writes go
 ; through the cache and cpm_save_dir. The allocation
 ; bitmap CPMBM (152 bits) is rebuilt by cpm_build_bm.
@@ -4564,6 +4570,7 @@ get_line:
         pop     hl
         ret
 
+        IF      NOT DEFINED FMT_MINIMAL
 ; fat_open_append: hl = full path of an existing FAT
 ; file. Sets the write state (fw_*) to append at its
 ; current size; the entry slot is (fw_esec)/(fw_eoff)
@@ -4669,3 +4676,4 @@ foa_dir:
         ret
 
 foa_sz:         ds      4
+        ENDIF

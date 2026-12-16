@@ -462,6 +462,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 | GRAMSV／GRMTST | GRAM リソース管理層（所有・調停）と実証 | uni3.d88 | [programs/gramsv.md](programs/gramsv.md) |
 | HOOKSV／HOOKTST | フック管理者（KEYIN／CONOUT チェーン＋GETLIN 単一所有）と実証 | uni3.d88 | [programs/hooksv.md](programs/hooksv.md) |
 | JCON／JCONTST | 日本語コンソールドライバ（全角2セル表示＋SKK変換）と実証 | uni3.d88 | [programs/jcon.md](programs/jcon.md) |
+| CFIO／CFIOTST | 共通ファイルサービス（版3：上限指定可能な並行オープン）と実証 | uni3.d88 ほか | [programs/cfiotst.md](programs/cfiotst.md) |
 | RDGTST | GRAM 合成 RAMDISK（`i g`）の境界ブロック実証 | uni3.d88 | [programs/rdgtst.md](programs/rdgtst.md) |
 | RAYDEMO | bf16 演算ライブラリ（原作第41話）のレイトレーシング・デモと自己検証 | uni3.d88 | [programs/raydemo.md](programs/raydemo.md) |
 | WICS／WICSC | 整数インタープリタ／コンパイラ互換サブセット（原作第14話） | uni3.d88 | [programs/wics.md](programs/wics.md)、[programs/wicsc.md](programs/wicsc.md)、[lang-wics.md](lang-wics.md) |

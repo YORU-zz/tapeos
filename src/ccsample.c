@@ -24,6 +24,8 @@ int main(int argc, char **argv)
     struct flags f;
     union u un;
     FILE *fp;
+    FILE *fa;
+    FILE *fb;
     char buf[64];
     int i, sum, fails;
     long big;
@@ -60,6 +62,37 @@ int main(int argc, char **argv)
         else printf("readback: %s", buf);
         if (strcmp(buf, "file 42 data\r\n") != 0) fails++;
         fclose(fp);
+    }
+    /* parallel open (CFIO version 3): two writes and
+       the readback file open at once, interleaved */
+    fa = fopen("OUTA.TXT", "w");
+    fb = fopen("OUTB.TXT", "w");
+    fp = fopen("OUT.TXT", "r");
+    if (fa == NULL || fb == NULL || fp == NULL) {
+        printf("PARALLEL FOPEN FAIL\r\n");
+        fails++;
+    } else {
+        for (i = 0; i < 100; i++) {
+            fputc('A' + (i % 26), fa);
+            fputc('a' + (i % 26), fb);
+        }
+        if (fgets(buf, 64, fp) == NULL) fails++;
+        else if (strcmp(buf, "file 42 data\r\n") != 0)
+            fails++;
+        if (fclose(fa) != 0) fails++;
+        if (fclose(fb) != 0) fails++;
+        fclose(fp);
+        fa = fopen("OUTA.TXT", "r");
+        fb = fopen("OUTB.TXT", "r");
+        if (fa == NULL || fb == NULL) fails++;
+        else {
+            for (i = 0; i < 100; i++) {
+                if (fgetc(fa) != 'A' + (i % 26)) fails++;
+                if (fgetc(fb) != 'a' + (i % 26)) fails++;
+            }
+            fclose(fa);
+            fclose(fb);
+        }
     }
     printf("fails=%d\r\n", fails);
     if (fails == 0) printf("CC SAMPLE OK\r\n");

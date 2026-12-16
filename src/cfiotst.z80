@@ -1,0 +1,706 @@
+; cfiotst.z80 - CFIOTST: CFIO parallel-open check
+; (version 3 gate).  TOSD program, load 0x4000
+; (X1 classic).  Loads CFIO itself (the filter
+; pattern) and runs six groups on the inserted
+; TOSD/FS1 medium, writing CFIOT1.TXT, CFIOT2.TXT
+; and CFIOT3.TXT:
+;   +6 legacy cap 1: a second open fails with
+;      error 6; write/read round trip (600 bytes)
+;   +7 set cap 4 with a consumer workspace; query
+;      reports cap 4, context slot 2755, count 0
+;   +8 parallel: two staged TOSD writes and one
+;      read interleaved byte by byte through
+;      cf_ctl select; contents verified afterwards
+;   +9 cap enforcement: four opens succeed (the
+;      same file twice), the fifth fails with
+;      error 6, selecting handle 9 or a closed
+;      handle fails with error 7, a freed handle
+;      can be opened again
+;   +10 failed open rollback: opening a missing
+;      file while a read is current fails and the
+;      read continues where it left off
+;   +11 detect while open returns the medium kind
+;      and does not disturb the open read
+; Prints CFIOTST PASS / FAIL and leaves an evidence
+; block at 0xE680: "CFVT", version, fail count,
+; then one pass flag per group, +12 the last CFIO
+; error byte, +13 the group 1 stage reached.  -V prints the
+; banner only (roadmap 82 argument form).
+;
+; Assemble from the tapeos/ directory.
+
+IOCS_BASE       equ     0e400h
+C_CONOUT        equ     IOCS_BASE + 3 * 2
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+C_CRLF          equ     IOCS_BASE + 3 * 4
+C_DREAD         equ     IOCS_BASE + 3 * 15
+C_MINFO         equ     IOCS_BASE + 3 * 31
+CFIO_BASE       equ     09000h
+DIRBUF          equ     08e00h
+STATUS          equ     0e680h
+CTXSZ           equ     2755
+
+        org     04000h
+        jp      start
+
+        include "src/arglib.inc"
+        include "src/veropt.inc"
+
+start:
+        call    ver_check               ; -V only
+        ret     c
+        ld      hl, STATUS
+        ld      de, STATUS + 1
+        ld      bc, 15
+        ld      (hl), 0
+        ldir
+        ld      hl, msg_magic
+        ld      de, STATUS
+        ld      bc, 4
+        ldir
+        ld      a, 1
+        ld      (STATUS + 4), a
+        call    cfio_ensure
+        jp      c, finish
+        ld      a, (CFIO_BASE + 2)
+        cp      3
+        jp      c, finish               ; need version 3
+        call    t_legacy
+        jr      c, g1f
+        ld      a, 1
+        ld      (STATUS + 6), a
+g1f:
+        call    t_setws
+        jr      c, g2f
+        ld      a, 1
+        ld      (STATUS + 7), a
+g2f:
+        call    t_parallel
+        jr      c, g3f
+        ld      a, 1
+        ld      (STATUS + 8), a
+g3f:
+        call    t_cap
+        jr      c, g4f
+        ld      a, 1
+        ld      (STATUS + 9), a
+g4f:
+        call    t_rollback
+        jr      c, g5f
+        ld      a, 1
+        ld      (STATUS + 10), a
+g5f:
+        call    t_detect
+        jr      c, g6f
+        ld      a, 1
+        ld      (STATUS + 11), a
+g6f:
+        call    t_cleanup
+        ld      a, (CFIO_BASE + 3)
+        ld      (STATUS + 12), a
+finish:
+        ld      hl, STATUS + 6
+        ld      b, 6
+        ld      c, 0
+fin_l:
+        ld      a, (hl)
+        or      a
+        jr      nz, fin_n
+        inc     c
+fin_n:
+        inc     hl
+        djnz    fin_l
+        ld      a, c
+        ld      (STATUS + 5), a
+        or      a
+        ld      hl, msg_pass
+        jr      z, fin_p
+        ld      hl, msg_fail
+fin_p:
+        call    C_PRTMSG
+        ret
+
+; -------------------------------------------------
+; gate helpers
+; t_open: HL = name, A = mode -> A = handle, carry err
+t_open:
+        call    CFIO_BASE + 4
+        ret     c
+        ld      a, l
+        or      a
+        ret
+; t_select: A = handle -> carry err
+t_select:
+        ld      e, a
+        ld      d, 0
+        xor     a
+        call    CFIO_BASE + 22
+        ret
+; t_close_cur: close current, carry err
+t_close_cur:
+        call    CFIO_BASE + 7
+        ret
+; t_setws: A = cap, HL = workspace -> carry err
+t_setws_gate:
+        ld      e, a
+        ld      d, 0
+        ld      a, 1
+        call    CFIO_BASE + 22
+        ret
+; pat: HL = index, A = seed -> A = pattern byte
+pat:
+        xor     l
+        xor     h
+        ret
+
+; write_pat: current handle, HL = count, A = seed.
+; carry = error.
+write_pat:
+        ld      (t_count), hl
+        ld      (t_seed), a
+        ld      hl, 0
+        ld      (t_idx), hl
+wp_l:
+        ld      hl, (t_idx)
+        ld      de, (t_count)
+        or      a
+        sbc     hl, de
+        ret     nc                      ; done
+        ld      hl, (t_idx)
+        ld      a, (t_seed)
+        call    pat
+        call    CFIO_BASE + 13          ; putc
+        ret     c
+        ld      hl, (t_idx)
+        inc     hl
+        ld      (t_idx), hl
+        jr      wp_l
+
+; read_pat: current handle, HL = count, A = seed.
+; Verifies count pattern bytes then EOF.
+; carry = mismatch / error.
+read_pat:
+        ld      (t_count), hl
+        ld      (t_seed), a
+        ld      hl, 0
+        ld      (t_idx), hl
+rp_l:
+        ld      hl, (t_idx)
+        ld      de, (t_count)
+        or      a
+        sbc     hl, de
+        jr      nc, rp_eof
+        call    CFIO_BASE + 10          ; getc
+        ret     c
+        ld      b, a
+        push    bc
+        ld      hl, (t_idx)
+        ld      a, (t_seed)
+        call    pat
+        pop     bc
+        cp      b
+        jr      nz, rp_bad
+        ld      hl, (t_idx)
+        inc     hl
+        ld      (t_idx), hl
+        jr      rp_l
+rp_eof:
+        call    CFIO_BASE + 10
+        jr      nc, rp_bad              ; EOF expected
+        or      a
+        ret
+rp_bad:
+        scf
+        ret
+
+; -------------------------------------------------
+; group 1: legacy cap 1
+t_legacy:
+        ld      a, 1
+        ld      hl, 0
+        call    t_setws_gate
+        ret     c
+        ld      a, 1
+        ld      (STATUS + 13), a
+        ld      hl, name_t1
+        ld      a, 'w'
+        call    t_open
+        ret     c
+        ld      a, 2
+        ld      (STATUS + 13), a
+        ld      (t_h1), a
+        ld      hl, name_t2
+        ld      a, 'w'
+        call    t_open
+        jp      nc, tl_bad              ; must fail
+        ld      a, (CFIO_BASE + 3)
+        cp      6
+        jp      nz, tl_bad
+        ld      hl, 600
+        ld      a, 011h
+        call    write_pat
+        ret     c
+        ld      a, 3
+        ld      (STATUS + 13), a
+        call    t_close_cur
+        ret     c
+        ld      a, 4
+        ld      (STATUS + 13), a
+        ld      hl, name_t1
+        ld      a, 'r'
+        call    t_open
+        ret     c
+        ld      a, 5
+        ld      (STATUS + 13), a
+        ld      hl, 600
+        ld      a, 011h
+        call    read_pat
+        ret     c
+        ld      a, 6
+        ld      (STATUS + 13), a
+        jp      t_close_cur
+tl_bad:
+        scf
+        ret
+
+; group 2: set cap 4 + query
+t_setws:
+        ld      a, 4
+        ld      hl, t_ws
+        call    t_setws_gate
+        ret     c
+        ld      a, l
+        cp      4
+        jp      nz, tl_bad
+        ld      a, 2                     ; query
+        call    CFIO_BASE + 22
+        ret     c
+        ld      a, l
+        cp      4
+        jp      nz, tl_bad
+        ld      hl, CTXSZ
+        or      a
+        sbc     hl, de
+        jp      nz, tl_bad
+        ld      a, c                     ; open count
+        or      a
+        jp      nz, tl_bad
+        or      a
+        ret
+
+; group 3: parallel interleaved write/write/read
+t_parallel:
+        ld      hl, name_t2
+        ld      a, 'w'
+        call    t_open
+        ret     c
+        ld      (t_h1), a
+        ld      hl, name_t3
+        ld      a, 'w'
+        call    t_open
+        ret     c
+        ld      (t_h2), a
+        ld      hl, name_t1
+        ld      a, 'r'
+        call    t_open
+        ret     c
+        ld      (t_h3), a
+        ld      hl, 0
+        ld      (t_idx), hl
+tp_l:
+        ld      hl, (t_idx)
+        ld      de, 300
+        or      a
+        sbc     hl, de
+        jr      nc, tp_close
+        ; write W1 byte
+        ld      a, (t_h1)
+        call    t_select
+        ret     c
+        ld      hl, (t_idx)
+        ld      a, 022h
+        call    pat
+        call    CFIO_BASE + 13
+        ret     c
+        ; write W2 byte
+        ld      a, (t_h2)
+        call    t_select
+        ret     c
+        ld      hl, (t_idx)
+        ld      a, 077h
+        call    pat
+        call    CFIO_BASE + 13
+        ret     c
+        ; read T1 byte and verify
+        ld      a, (t_h3)
+        call    t_select
+        ret     c
+        call    CFIO_BASE + 10
+        ret     c
+        ld      b, a
+        push    bc
+        ld      hl, (t_idx)
+        ld      a, 011h
+        call    pat
+        pop     bc
+        cp      b
+        jp      nz, tl_bad
+        ld      hl, (t_idx)
+        inc     hl
+        ld      (t_idx), hl
+        jr      tp_l
+tp_close:
+        ld      a, (t_h2)
+        call    t_select
+        ret     c
+        call    t_close_cur
+        ret     c
+        ld      a, (t_h1)
+        call    t_select
+        ret     c
+        call    t_close_cur
+        ret     c
+        ld      a, (t_h3)
+        call    t_select
+        ret     c
+        call    t_close_cur
+        ret     c
+        ; verify W1 and W2 contents
+        ld      hl, name_t2
+        ld      a, 'r'
+        call    t_open
+        ret     c
+        ld      hl, 300
+        ld      a, 022h
+        call    read_pat
+        ret     c
+        call    t_close_cur
+        ret     c
+        ld      hl, name_t3
+        ld      a, 'r'
+        call    t_open
+        ret     c
+        ld      hl, 300
+        ld      a, 077h
+        call    read_pat
+        ret     c
+        jp      t_close_cur
+
+; group 4: cap enforcement and handle errors
+t_cap:
+        ld      hl, name_t1
+        ld      a, 'r'
+        call    t_open
+        ret     c
+        ld      (t_h1), a
+        ld      hl, name_t2
+        ld      a, 'r'
+        call    t_open
+        ret     c
+        ld      (t_h2), a
+        ld      hl, name_t3
+        ld      a, 'r'
+        call    t_open
+        ret     c
+        ld      (t_h3), a
+        ld      hl, name_t1
+        ld      a, 'r'
+        call    t_open                   ; same file twice
+        ret     c
+        ld      (t_h4), a
+        ld      hl, name_t2
+        ld      a, 'r'
+        call    t_open                   ; fifth: must fail
+        jp      nc, tl_bad
+        ld      a, (CFIO_BASE + 3)
+        cp      6
+        jp      nz, tl_bad
+        ld      a, 9                     ; bad handle
+        call    t_select
+        jp      nc, tl_bad
+        ld      a, (CFIO_BASE + 3)
+        cp      7
+        jp      nz, tl_bad
+        ; close h4 (current), then selecting it fails
+        call    t_close_cur
+        ret     c
+        ld      a, (t_h4)
+        call    t_select
+        jp      nc, tl_bad
+        ; a freed handle can be opened again
+        ld      hl, name_t2
+        ld      a, 'r'
+        call    t_open
+        ret     c
+        ld      (t_h4), a
+        ; close all four
+        ld      a, (t_h1)
+        call    t_select
+        ret     c
+        call    t_close_cur
+        ret     c
+        ld      a, (t_h2)
+        call    t_select
+        ret     c
+        call    t_close_cur
+        ret     c
+        ld      a, (t_h3)
+        call    t_select
+        ret     c
+        call    t_close_cur
+        ret     c
+        ld      a, (t_h4)
+        call    t_select
+        ret     c
+        jp      t_close_cur
+
+; group 5: failed open rollback
+t_rollback:
+        ld      hl, name_t1
+        ld      a, 'r'
+        call    t_open
+        ret     c
+        ld      (t_h1), a
+        ld      hl, 0
+        ld      (t_idx), hl
+tr_rd10:
+        ld      hl, (t_idx)
+        ld      a, l
+        cp      10
+        jr      z, tr_try
+        call    CFIO_BASE + 10
+        ret     c
+        ld      b, a
+        push    bc
+        ld      hl, (t_idx)
+        ld      a, 011h
+        call    pat
+        pop     bc
+        cp      b
+        jp      nz, tl_bad
+        ld      hl, (t_idx)
+        inc     hl
+        ld      (t_idx), hl
+        jr      tr_rd10
+tr_try:
+        ld      hl, name_no
+        ld      a, 'r'
+        call    t_open
+        jp      nc, tl_bad              ; must fail
+        ld      a, 3                     ; current?
+        call    CFIO_BASE + 22
+        ret     c
+        ld      a, (t_h1)
+        cp      l
+        jp      nz, tl_bad
+        ; read continues at index 10
+        call    CFIO_BASE + 10
+        ret     c
+        ld      b, a
+        ld      hl, 10
+        ld      a, 011h
+        call    pat
+        cp      b
+        jp      nz, tl_bad
+        jp      t_close_cur
+
+; group 6: detect while open
+t_detect:
+        ld      hl, name_t1
+        ld      a, 'r'
+        call    t_open
+        ret     c
+        call    CFIO_BASE + 10          ; one byte
+        ret     c
+        call    CFIO_BASE + 19          ; detect
+        ret     c
+        ld      a, l
+        or      a
+        jp      z, tl_bad               ; kind must be known
+        call    CFIO_BASE + 10          ; second byte
+        ret     c
+        ld      b, a
+        ld      hl, 1
+        ld      a, 011h
+        call    pat
+        cp      b
+        jp      nz, tl_bad
+        jp      t_close_cur
+
+; close anything left open; back to cap 1
+t_cleanup:
+        ld      b, 1
+tc_l:
+        push    bc
+        ld      a, b
+        call    t_select
+        jr      c, tc_n
+        call    t_close_cur
+tc_n:
+        pop     bc
+        inc     b
+        ld      a, b
+        cp      9
+        jr      nz, tc_l
+        ld      a, 1
+        ld      hl, 0
+        jp      t_setws_gate
+
+; -------------------------------------------------
+; CFIO loading (the TinyAWK/GREP pattern)
+cfio_ensure:
+        ld      hl, cfe_id
+        call    pool_resident
+        ret     nc
+        ld      hl, cfe_id
+        call    pool_destr
+        ld      (cfe_dflag), a
+        xor     a
+        ld      (CFIO_BASE), a
+        ld      (CFIO_BASE + 1), a
+        xor     a                       ; drive 0 = FD
+        ld      hl, DIRBUF
+        call    C_MINFO
+        ret     c
+        ld      a, (DIRBUF + 5)
+        ld      (cfe_nblk), a
+        xor     a
+        ld      (cfe_cur), a
+cfe_blk:
+        ld      a, (cfe_cur)
+        ld      e, a
+        ld      d, 0
+        ld      hl, 32
+        add     hl, de
+        ex      de, hl
+        ld      hl, DIRBUF
+        call    C_DREAD
+        ret     c
+        ld      hl, DIRBUF + 16
+        ld      b, 15
+        ld      a, (cfe_cur)
+        or      a
+        jr      z, cfe_lp
+        ld      hl, DIRBUF
+        ld      b, 16
+cfe_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, cfe_nx
+        push    hl
+        push    bc
+        ld      de, cfe_name
+        ld      b, 10
+cfe_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, cfe_dif
+        inc     hl
+        inc     de
+        djnz    cfe_cmp
+        pop     bc
+        pop     hl
+        jr      cfe_fd
+cfe_dif:
+        pop     bc
+        pop     hl
+cfe_nx:
+        ld      de, 16
+        add     hl, de
+        djnz    cfe_lp
+        ld      a, (cfe_cur)
+        inc     a
+        ld      (cfe_cur), a
+        ld      hl, cfe_nblk
+        cp      (hl)
+        jr      c, cfe_blk
+        scf
+        ret
+cfe_fd:
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)
+        ld      a, c
+        or      a
+        ld      a, b
+        jr      z, cfe_nc
+        inc     a
+cfe_nc:
+        ld      b, a
+        ld      hl, CFIO_BASE
+cfe_rd:
+        push    bc
+        push    de
+        push    hl
+        call    C_DREAD
+        pop     hl
+        pop     de
+        pop     bc
+        ret     c
+        inc     de
+        inc     h
+        djnz    cfe_rd
+        ld      hl, cfe_id
+        call    pool_resident
+        jr      c, cfe_bad
+        ld      a, (cfe_dflag)
+        call    pool_apply
+        or      a
+        ret
+cfe_bad:
+        scf
+        ret
+cfe_id:
+        db      "CFIO"
+cfe_dflag:
+        db      0
+cfe_name:
+        db      "CFIO      "
+cfe_nblk:
+        db      0
+cfe_cur:
+        db      0
+
+        include "src/poolhdr.inc"
+
+; -------------------------------------------------
+msg_banner:
+        db      "CFIOTST - CFIO PARALLEL OPEN CHECK", 0dh, 0ah, 0
+msg_magic:
+        db      "CFVT"
+msg_pass:
+        db      "CFIOTST PASS", 0dh, 0ah, 0
+msg_fail:
+        db      "CFIOTST FAIL", 0dh, 0ah, 0
+name_t1:
+        db      "CFIOT1.TXT", 0
+name_t2:
+        db      "CFIOT2.TXT", 0
+name_t3:
+        db      "CFIOT3.TXT", 0
+name_no:
+        db      "CFIONOPE.TXT", 0
+t_h1:
+        db      0
+t_h2:
+        db      0
+t_h3:
+        db      0
+t_h4:
+        db      0
+t_seed:
+        db      0
+t_idx:
+        dw      0
+t_count:
+        dw      0
+t_ws:
+        ds      CTXSZ * 3               ; cap 4 workspace
+
+        end

@@ -1,5 +1,9 @@
 /* stdio.c - CC library stdio (see stdio.h).
- * One CFIO file at a time; console is separate. */
+ * Up to FOPEN_MAX CFIO files at a time with CFIO
+ * version 3 (one with an older CFIO); the console
+ * streams are separate.  CFIO keeps one handle
+ * current, so the library selects the target handle
+ * before each operation and caches the selection. */
 #include "stdio.h"
 
 int __cc_conout(int c);
@@ -9,13 +13,20 @@ int __cc_cfio_open(char *name, int mode);
 int __cc_cfio_close(void);
 int __cc_cfio_getc(void);
 int __cc_cfio_putc(int c);
+int __cc_cfio_setup(int cap, char *ws);
+int __cc_cfio_select(int handle);
 
 int errno;
 
-static FILE stdin_file = {3, 0, 0};
-static FILE stdout_file = {4, 0, 0};
-static FILE stderr_file = {4, 0, 0};
-static FILE file_slot;
+static FILE stdin_file = {3, 0, 0, 0};
+static FILE stdout_file = {4, 0, 0, 0};
+static FILE stderr_file = {4, 0, 0, 0};
+static FILE file_slots[FOPEN_MAX];
+/* CFIO context workspace: (FOPEN_MAX - 1) slots of
+ * 2755 bytes (interface-spec 11.2). */
+static char cfio_ws[(FOPEN_MAX - 1) * 2755];
+static int cfio_cap;    /* 0 = not set up yet */
+static int cfio_cur;    /* selected handle, 0 = none */
 FILE *stdin = &stdin_file;
 FILE *stdout = &stdout_file;
 FILE *stderr = &stderr_file;
@@ -50,11 +61,46 @@ int getchar(void)
     return in_line[in_pos++] & 255;
 }
 
+static int cfio_setup(void)
+{
+    if (cfio_cap == 0) {
+        if (__cc_cfio_setup(FOPEN_MAX, cfio_ws))
+            cfio_cap = FOPEN_MAX;
+        else
+            cfio_cap = 1;       /* older CFIO */
+        cfio_cur = 0;
+    }
+    return cfio_cap;
+}
+
+static int cfio_select(FILE *f)
+{
+    if (cfio_cap <= 1)
+        return 0;
+    if (cfio_cur == f->handle)
+        return 0;
+    if (__cc_cfio_select(f->handle) < 0)
+        return -1;
+    cfio_cur = f->handle;
+    return 0;
+}
+
 FILE *fopen(char *name, char *mode)
 {
     int m;
-    if (file_slot.mode != 0) {
-        errno = 6;      /* CFIO single-open */
+    int i;
+    int h;
+    FILE *slot;
+    cfio_setup();
+    slot = NULL;
+    for (i = 0; i < cfio_cap; i++) {
+        if (file_slots[i].mode == 0) {
+            slot = &file_slots[i];
+            break;
+        }
+    }
+    if (slot == NULL) {
+        errno = 6;      /* open cap reached */
         return NULL;
     }
     if (mode[0] == 'r')
@@ -73,15 +119,18 @@ FILE *fopen(char *name, char *mode)
         errno = 4;
         return NULL;
     }
-    if (__cc_cfio_open(name, m) == 0) {
+    h = __cc_cfio_open(name, m);
+    if (h == 0) {
         errno = 3;
         return NULL;
     }
-    file_slot.mode = m == 'r' ? 1 : 2;
-    file_slot.eof = 0;
-    file_slot.err = 0;
+    slot->mode = m == 'r' ? 1 : 2;
+    slot->eof = 0;
+    slot->err = 0;
+    slot->handle = h;
+    cfio_cur = h;       /* open makes it current */
     errno = 0;
-    return &file_slot;
+    return slot;
 }
 
 int fclose(FILE *f)
@@ -91,8 +140,13 @@ int fclose(FILE *f)
         return EOF;
     if (f->mode >= 3)
         return 0;       /* console: nothing to do */
+    if (cfio_select(f) < 0) {
+        errno = 1;
+        return EOF;
+    }
     r = __cc_cfio_close();
     f->mode = 0;
+    cfio_cur = 0;
     if (r != 0) {
         errno = 1;
         return EOF;
@@ -100,12 +154,20 @@ int fclose(FILE *f)
     return 0;
 }
 
-/* for exit(): close the CFIO file if one is open */
+/* for exit(): close every open CFIO file */
 int _libc_close_all(void)
 {
-    if (file_slot.mode == 1 || file_slot.mode == 2)
-        return fclose(&file_slot);
-    return 0;
+    int i;
+    int r;
+    r = 0;
+    for (i = 0; i < FOPEN_MAX; i++) {
+        if (file_slots[i].mode == 1 ||
+            file_slots[i].mode == 2) {
+            if (fclose(&file_slots[i]) != 0)
+                r = EOF;
+        }
+    }
+    return r;
 }
 
 int fgetc(FILE *f)
@@ -117,6 +179,10 @@ int fgetc(FILE *f)
         return getchar();
     if (f->mode != 1)
         return EOF;
+    if (cfio_select(f) < 0) {
+        f->err = 1;
+        return EOF;
+    }
     c = __cc_cfio_getc();
     if (c < 0) {
         f->eof = 1;
@@ -133,6 +199,11 @@ int fputc(int c, FILE *f)
         return putchar(c);
     if (f->mode != 2)
         return EOF;
+    if (cfio_select(f) < 0) {
+        f->err = 1;
+        errno = 1;
+        return EOF;
+    }
     if (__cc_cfio_putc(c & 255) < 0) {
         f->err = 1;
         errno = 1;

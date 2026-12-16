@@ -2428,10 +2428,10 @@ stcw_go:
 ; native-only (the CFIO gate has no delete entry).
 ;
 ; Extent payload layout (offsets from head*4096+16):
-;   +0x0000 CFIO image (0x2900 cap)
-;   +0x2900 arena save (0x4000)
-;   +0x6900 staging (0x1000)
-CFIO_STAGE      equ     06900h
+;   +0x0000 CFIO image (0x2B00 cap, version 3)
+;   +0x2B00 arena save (0x4000)
+;   +0x6B00 staging (0x1000)
+CFIO_STAGE      equ     06b00h
 
 ; ep_call: a = service index; other regs per service.
 ; The table is version byte, count byte, then words.
@@ -2559,7 +2559,7 @@ cfio_init:
         jr      c, cfi_free
         ld      hl, 09000h
         ld      (tscm_fdest), hl
-        ld      hl, 02900h
+        ld      hl, 02b00h
         ld      (tscm_fcap), hl
         call    find_entry
         jr      c, cfi_free
@@ -2577,7 +2577,7 @@ cfio_init:
         jr      c, cfi_free              ; need cf_detect
         ld      hl, 09000h
         ld      de, 0
-        ld      bc, 02900h
+        ld      bc, 02b00h
         call    emm_write
         ld      a, 1
         ld      (cfio_ready), a
@@ -2638,16 +2638,16 @@ cfio_fini:
 ; swap_in / swap_out: arenas <-> extent, CFIO in.
 swap_in:
         ld      hl, 09000h
-        ld      de, 02900h
+        ld      de, 02b00h
         ld      bc, 04000h
         call    emm_write
         ld      hl, 09000h
         ld      de, 0
-        ld      bc, 02900h
+        ld      bc, 02b00h
         jp      emm_read
 swap_out:
         ld      hl, 09000h
-        ld      de, 02900h
+        ld      de, 02b00h
         ld      bc, 04000h
         jp      emm_read
 

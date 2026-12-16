@@ -696,14 +696,19 @@ assert syms.get("vec_op") == 0xCE60, syms.get("vec_op")
 print("TBI driver var window canary: PASS")
 PYEOF
 # CFIO (roadmap 118): code must end below its buffer
-# block at 0xB900, so the image cap is 0x2900 bytes.
+# block at 0xBB00, so the image cap is 0x2B00 bytes
+# (version 3 multi-open; TSCM's extent layout carries
+# the same cap).
 "$PASMO" src/cfio.z80 build/cfio.bin build/cfio.lst
 python3 - <<'PYEOF'
 import os
 n = os.path.getsize("build/cfio.bin")
-assert n <= 0x2900, f"cfio.bin too big: {n}"
-print(f"cfio.bin: {n} bytes (cap 10496) PASS")
+assert n <= 0x2B00, f"cfio.bin too big: {n}"
+print(f"cfio.bin: {n} bytes (cap 11008) PASS")
 PYEOF
+# CFIOTST: CFIO parallel-open proof (version 3 gate).
+# Packed on uni3.d88 with CFIO.
+"$PASMO" src/cfiotst.z80 build/cfiotst.bin build/cfiotst.lst
 tools/mkclibtab src/clib.z80 "$PASMO" build
 "$PASMO" -I src -I build src/scc.z80 build/scc.bin build/scc.lst
 "$PASMO" -I src -I build src/sci.z80 build/sci.bin build/sci.lst
@@ -1429,6 +1434,7 @@ tools/putfiles build/uni3.d88 --fs1 \
     build/wics.bin WICS 0x4000 \
     build/wicsc.bin WICSC 0x4000 \
     build/cfio.bin CFIO 0x9000 \
+    build/cfiotst.bin CFIOTST 0x4000 \
     src/SAMPLE.WIC SAMPLE.WIC 0 \
     src/WCAT.WIC WCAT.WIC 0 \
     src/WWC.WIC WWC.WIC 0 \

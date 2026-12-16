@@ -3,10 +3,11 @@
  * File I/O goes through the CFIO module at the 0x9000
  * pool seat (interface-spec 11.2), loaded from the FD
  * (then RAMDISK) root by the library when not resident.
- * CFIO is a single-open-file byte stream, so at most
- * ONE fopen'ed file may be open at a time: a second
- * fopen fails with NULL until fclose.  stdin/stdout/
- * stderr are the console and do not count.
+ * With CFIO version 3 or later, up to FOPEN_MAX files
+ * may be open at once (the library supplies CFIO's
+ * context workspace); an older CFIO falls back to one
+ * open file at a time.  stdin/stdout/stderr are the
+ * console and do not count.
  *
  * Names are TOSD root names: optional FD0:/RD0: prefix,
  * optional leading '/', 1..10 characters, stored
@@ -30,12 +31,14 @@
 #define NULL 0
 #define EOF (-1)
 #define BUFSIZ 256
+#define FOPEN_MAX 4
 
 typedef struct FILE {
     int mode;   /* 0 closed, 1 read, 2 write,
                    3 stdin, 4 stdout/stderr */
     int eof;
     int err;
+    int handle; /* CFIO handle (mode 1/2 only) */
 } FILE;
 
 extern FILE *stdin;
