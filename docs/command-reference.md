@@ -452,6 +452,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 | JCON／JCONTST | 日本語コンソールドライバ（全角2セル表示＋SKK変換）と実証 | uni3.d88 | [programs/jcon.md](programs/jcon.md) |
 | RDGTST | GRAM 合成 RAMDISK（`i g`）の境界ブロック実証 | uni3.d88 | [programs/rdgtst.md](programs/rdgtst.md) |
 | RAYDEMO | bf16 演算ライブラリ（原作第41話）のレイトレーシング・デモと自己検証 | uni3.d88 | [programs/raydemo.md](programs/raydemo.md) |
+| WICS | 整数インタープリタ互換サブセット（原作第14話） | uni3.d88 | [programs/wics.md](programs/wics.md)、[lang-wics.md](lang-wics.md) |
 
 ### TinyBASIC（TBI／TBC）
 
@@ -585,6 +586,13 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 - `r raydemo` → `g 4000` で球2個と市松模様の床を 160×100 レイで描画します（ディスプレイ／グラフィック層 §13 経由、アナログパレット無し前提の8色ディザ。面が無ければテキスト陰影表示へ縮退）。キー待ちの後、面を非表示へ戻します。
 - `g 4000 -t` で自己検証6群と実測1フレームを引数形式で実行し、結果1行（演算回数と RTC 秒数）と終了コード（失敗群数）を返します。証跡ブロックは 0xE680（`"RAYD"`）です。
 - 詳細：[programs/raydemo.md](programs/raydemo.md)
+
+### WICS：整数インタープリタ
+
+- 原作第14話で主人公が X1 へ移植する WICS の互換サブセットです。行番号・16ビット整数のみ・`DIM`／`DIM8` ポインタ配列・REPEAT-UNTIL・PRMODE・USR 関数を持ち、WHILE-WEND は味付け追加です。詳細構文は再現側の再構成として言語仕様に明記しています。
+- `r wics` → `g 4000` で対話形式（行番号編集、RUN／LIST／NEW／VLIST／LOAD／SAVE／BYE）、`g 4000 SAMPLE.WIC` でソースファイルを実行して戻ります（引数形式、バナーなし、終了コードつき）。`g 4000 -t` は自己検証です。
+- 実行中は RST 28H 面（C＝機能番号 0〜27 → IOCS、§1.4）を X1 側に新設して設置し、終了時に旧ベクタへ復帰します。
+- 詳細：[programs/wics.md](programs/wics.md)、言語仕様は [lang-wics.md](lang-wics.md)
 
 ### GRAMSV／GRMTST：GRAM リソース管理層
 

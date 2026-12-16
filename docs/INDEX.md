@@ -63,6 +63,7 @@ TapeOS の公開文書の一覧です。目的別に並べています。
 - [TinyBASIC 言語仕様（TBI／TBC）](lang-tinybasic.md)
 - [SmallC 言語仕様（SCC／SCI）](lang-smallc.md)
 - [Tiny Scheme 言語仕様](lang-tiny-scheme.md)
+- [WICS 言語仕様（互換サブセット）](lang-wics.md)
 
 ## 技術解説
 
