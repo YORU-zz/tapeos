@@ -1,5 +1,6 @@
 ; scmcore.z80 - Tiny Scheme embedded core (SCMCORE),
-; roadmap id 61; gate v6 by roadmap 151 (auto-GC).
+; roadmap id 61; gate v7 by roadmap 249 (unified
+; Scheme call ABI: S-expression strings + argv).
 ; ---------------------------------------------------------------
 ; The Tiny Scheme core (src/tscore.inc, shared with the
 ; standalone TSLOAD build) packaged as a TOSD file that the
@@ -20,11 +21,11 @@
 ; Memory map (fixed; the host program must stay below
 ; SCMBASE when it uses Scheme -- the language drivers enforce
 ; this with their E_BIG / layout checks):
-;   09000h..0b7ffh  this image (gate + core code + data,
-;                   incl. the 168-byte GC mark bitmap)
-;   0b800h..0bc7fh  cons arena (288 cells x 4 bytes)
-;   0bc80h..0c17fh  atom arena (160 objects x 8 bytes)
-;   0c180h..0c4ffh  string arena (896 bytes)
+;   09000h..0b8cfh  this image (gate + core code + data,
+;                   incl. the 138-byte GC mark bitmap)
+;   0b8d0h..0bd7fh  cons arena (300 cells x 4 bytes)
+;   0bd80h..0c27fh  atom arena (160 objects x 8 bytes)
+;   0c280h..0c4ffh  string arena (640 bytes)
 ;   0c500h..0c7ffh  reader token buffer (256 bytes at
 ;                   0c500h, doubling as the host-service
 ;                   string-argument buffer) + gate private
@@ -34,7 +35,14 @@
 ; atom 192->160, string 1024->896 -- to fund the collector
 ; inside the image; scheme_init itself consumes cons 160 /
 ; atom 111 / string 363, and auto-GC below is on by default
-; to make the smaller arenas go further than the old ones.)
+; to make the smaller arenas go further than the old ones.
+; Roadmap 249 shrank the string arena 896->640 to fund
+; gate v7 inside the same frame (cons 224 was measured
+; too small: scheme_init + ordinary definitions hit
+; E_HEAP; the surplus went to cons 288->300); atom/
+; stack and the 09000h..0c7ffh
+; destructive range are unchanged, as is the frontend
+; partition.)
 ; Auto-GC (gate v6, roadmap 151): a non-moving mark-sweep
 ; collector, the TSCM mechanism (roadmap 89) adapted to the
 ; context partitions.  When an arena fills and auto-GC is
@@ -55,7 +63,7 @@
 ; has no reference to it).
 ;
 ; Gate header (at SCMBASE):
-;   +0  "SC" magic          +2  gate version (4)
+;   +0  "SC" magic          +2  gate version (7)
 ;   +3  last-error byte     +4  JP gate_init
 ;   +7  JP gate_eval        +10 JP gate_call
 ;   +13 JP gate_eval_print  +16 conout vector (host-writable)
@@ -73,7 +81,8 @@
 ;   +53 JP gate_bind        +56 JP gate_unbind (v4)
 ;   +59 JP gate_ctx_setup   +62 JP gate_ctx_select (v5)
 ;   +65 JP gate_ctx_info    +68 JP gate_gc (v6)
-;   +71 gate code
+;   +71 JP gate_eval_sexpr  +74 JP gate_call_argv (v7)
+;   +77 gate code
 ; Version 2 (roadmap 87) appended gate_eval_print and the
 ; conout vector after the version 1 entries.  Version 3
 ; (roadmap 154; the brief's "version 2" predates 87, so the
@@ -189,6 +198,30 @@
 ;   (reinit) is the reset.  (The weak-symbol pressure
 ;   valve of the v2 study 13.14 did not fit this image;
 ;   see the 151 report.)
+; gate_eval_sexpr (v7, roadmap 249): like gate_eval, but
+;   the last value is rendered as a write-form
+;   S-expression string (numbers, strings, symbols,
+;   lists, #t/#f/nil round-trip through read) and
+;   returned through the result descriptor (+18/+20),
+;   HL = length, exactly like gate_eval_str -- the bytes
+;   are a real Scheme string kept as a GC root until the
+;   next gate entry.  Procedures render as #<closure> /
+;   #<primitive> (not readable).  A text with no forms
+;   yields "()" (the gate_eval nil initial value).  A
+;   rendering too long for the string arena is E_HEAP.
+; gate_call_argv (v7): HL = procedure name, DE = argv
+;   (char* array in FORWARD order, argv[0] first --
+;   unlike gate_call's reverse slots), BC = argc (0..8,
+;   more is E_ARITY).  Each argv string is read as one
+;   datum (42 number, "hi" string, foo symbol, (1 2)
+;   list, #t/#f/() as themselves; empty or trailing
+;   data is E_READ) and passed as that datum.  The
+;   result is the S-expression string, as above.
+;   During the call, Scheme code may use the primitives
+;   (get-argc) and (get-argv) for the argument count /
+;   the argument list itself (not a copy); outside a
+;   gate_call_argv they return 0 / ().  The reference
+;   is dropped at the next gate entry.
 ; Error byte: 0 = OK; 1..10 = the core's E_* codes;
 ;   0FCh = a host int outside the fixnum range -16384..16383
 ;   (E_RANGE); 0FDh = the Scheme result is not convertible
@@ -207,11 +240,11 @@
         org     09000h
 
 SCMBASE         equ     09000h
-CONS_BASE       equ     0b800h
-CONS_END        equ     0bc80h
-ATOM_BASE       equ     0bc80h
-ATOM_END        equ     0c180h
-STR_BASE        equ     0c180h
+CONS_BASE       equ     0b8d0h
+CONS_END        equ     0bd80h
+ATOM_BASE       equ     0bd80h
+ATOM_END        equ     0c280h
+STR_BASE        equ     0c280h
 STR_END         equ     0c500h
 SCRBUF          equ     0c500h          ; dead-code target only
 SCRPSIZE        equ     256
@@ -245,7 +278,7 @@ E_CTX           equ     0f9h
 
 ; ---- gate header ----
         db      "SC"                    ; +0 magic
-        db      6                       ; +2 gate version
+        db      7                       ; +2 gate version
 gate_err:
         db      0                       ; +3 last-error byte
         jp      gate_init               ; +4
@@ -276,6 +309,8 @@ gate_res_len:
         jp      gate_ctx_select         ; +62
         jp      gate_ctx_info           ; +65
         jp      gate_gc                 ; +68 (gate v6, roadmap 151)
+        jp      gate_eval_sexpr         ; +71 (gate v7, roadmap 249)
+        jp      gate_call_argv          ; +74
 
 ; ---- gate prologue / epilogue ----
 ; Every entry: clear the error byte, save the host's IX/IY on
@@ -324,13 +359,47 @@ gate_fail:                              ; A = gate error code
         ld      (gate_err), a
         jr      gate_epierr
 
-; gate_clrdesc: clear the result descriptor (host side of
-; the prologue; clobbers HL).
+; gate_clrdesc: clear the result descriptor, the
+; get-argv reference and the fresh-string GC root
+; (host side of the prologue; clobbers HL).  The GC
+; root must not survive a gate entry: it points into
+; the current context's string arena, and marking it
+; under the other context would write mark bits far
+; outside that context's bitmap (roadmap 249 found
+; this corrupting a primitive name in the image).
 gate_clrdesc:
         ld      hl, 0
         ld      (gate_res_addr), hl
         ld      (gate_res_len), hl
+        ld      (gate_arglist), hl
+        ld      (gate_sexptr), hl
+        ld      (gc_root_addr), hl
+        ld      (gc_root_len), hl
         ret
+
+; strlen_hl: DE = length of the NUL-terminated string
+; at HL, HL preserved (roadmap 249 funding outline).
+strlen_hl:
+        push    hl
+        call    strlen
+        pop     hl
+        ret
+
+; gate_begin: the shared entry prologue (roadmap 249
+; funding outline): clear the error byte and descriptor,
+; then switch to the private stack.  Called as
+; "call gate_begin" with the gate body following; the
+; jp into gate_prolog makes it pop that body's address
+; as its return-into-the-gate, exactly as a direct
+; call gate_prolog did.
+gate_begin:
+        call    gate_clrerr
+        jp      gate_prolog
+; gate_clrerr: clear error byte + descriptor/arglist.
+gate_clrerr:
+        xor     a
+        ld      (gate_err), a
+        jp      gate_clrdesc
 
 ; ---- gate_init ----
 gate_init:
@@ -359,17 +428,21 @@ gi_set0:
         ld      (ctx_init0), a
 gi_done:
         ld      hl, 0
-        jr      gate_epok
+        jp      gate_epok
 
 ; ---- gate_eval family ----
-; gate_mode: 0 int result, 1 string result, 2 fill result.
-; gate_print: 1 = print each top-level value (eval_print).
+; gate_mode: 0 int, 1 string, 2 fill, 3 S-expression
+; string result.  gate_print: 1 = print each top-level
+; value (eval_print).
 gate_eval:
         xor     a
-        ld      (gate_mode), a
-        jr      gev_pr0
+        jr      gev_mode
 gate_eval_str:
         ld      a, 1
+        jr      gev_mode
+gate_eval_sexpr:
+        ld      a, 3
+gev_mode:
         ld      (gate_mode), a
         jr      gev_pr0
 gate_eval_fill:
@@ -384,15 +457,10 @@ gate_eval_print:
         ld      a, 1
 gev_go:
         ld      (gate_print), a
-        xor     a
-        ld      (gate_err), a
         ld      (gate_text), hl
-        call    gate_clrdesc
-        call    gate_prolog
+        call    gate_begin
         ld      hl, (gate_text)
-        push    hl
-        call    strlen                  ; DE = length
-        pop     hl
+        call    strlen_hl               ; DE = length
         call    rd_init
         ld      hl, 0
         ld      (gate_result), hl
@@ -424,10 +492,18 @@ gev_conv:
         jp      gate_convert
 
 ; ---- gate_call family ----
-; gate_typed: 0 = plain int argv, 1 = typed 4-byte entries.
+; gate_typed: 0 = plain int argv (reverse), 1 = typed
+; 4-byte entries (reverse), 2 = char* argv read as data
+; (forward, gate_call_argv).
+gate_call_argv:
+        ld      a, 2
+        ld      (gate_typed), a
+        ld      a, 3
+        jr      gc_mode
 gate_call:
         xor     a
         ld      (gate_typed), a
+gc_mode:
         ld      (gate_mode), a
         jr      gc_go
 gate_call_typed:
@@ -447,13 +523,10 @@ gc_typed:
         ld      a, 1
         ld      (gate_typed), a
 gc_go:
-        xor     a
-        ld      (gate_err), a
         ld      (gate_name), hl
         ld      (gate_argv), de
         ld      (gate_argc), bc
-        call    gate_clrdesc
-        call    gate_prolog
+        call    gate_begin
         ; at most 8 arguments; more is an arity error
         ld      hl, (gate_argc)
         ld      a, h
@@ -480,12 +553,23 @@ gc_bld:
         ld      de, (gate_argc)
         or      a
         sbc     hl, de
-        jr      nc, gc_form             ; idx == argc: done
+        jp      nc, gc_form             ; idx == argc: done
         ld      hl, (gate_idx)
+        ld      a, (gate_typed)
+        cp      2
+        jr      nz, gc_idx
+        ; forward argv: consing argv[argc-1-idx] in idx
+        ; order builds the list in source order
+        ld      hl, (gate_argc)
+        dec     hl
+        ld      de, (gate_idx)
+        or      a
+        sbc     hl, de
+gc_idx:
         add     hl, hl                  ; 2 * idx
         ld      a, (gate_typed)
-        or      a
-        jr      z, gc_ptr
+        cp      1
+        jr      nz, gc_ptr
         add     hl, hl                  ; 4 * idx (typed)
 gc_ptr:
         ld      de, (gate_argv)
@@ -493,8 +577,8 @@ gc_ptr:
         xor     a
         ld      (gate_tag), a
         ld      a, (gate_typed)
-        or      a
-        jr      z, gc_val
+        cp      1
+        jr      nz, gc_val
         ld      a, (hl)                 ; tag low byte
         ld      (gate_tag), a
         inc     hl
@@ -507,6 +591,9 @@ gc_val:
         inc     hl
         ld      d, (hl)
         ex      de, hl                  ; HL = raw value word
+        ld      a, (gate_typed)
+        cp      2
+        jr      z, gc_read
         ld      a, (gate_tag)
         or      a
         jr      z, gc_int
@@ -514,9 +601,7 @@ gc_val:
         jr      nz, gc_badtag
         ; string argument: copy the host's NUL-terminated
         ; bytes into the string arena
-        push    hl
-        call    strlen                  ; DE = length
-        pop     hl
+        call    strlen_hl               ; DE = length
         call    make_string             ; HL = string value
         jr      gc_cons
 gc_badtag:
@@ -531,28 +616,49 @@ gc_int:
         pop     hl
         call    fix_from_int            ; exact for in-range
 gc_cons:
+        ld      (gate_elem), hl         ; GC root for car
         ld      de, (gate_list)
         call    mk_cons
         ld      (gate_list), hl
         ld      hl, (gate_idx)
         inc     hl
         ld      (gate_idx), hl
-        jr      gc_bld
+        jp      gc_bld
 gc_range:
         pop     hl
         ld      a, E_RANGE
         jp      gate_fail
-gc_form:
-        ld      hl, (gate_name)
+; gc_read: HL = argv string; read exactly one datum.
+gc_read:
+        call    strlen_hl               ; DE = length
+        call    rd_init
+        call    read_expr
+        or      a
+        jp      nz, throw_read          ; empty / ) / .
         push    hl
-        call    strlen                  ; DE = length
+        call    read_expr
+        cp      1
+        jp      nz, throw_read          ; trailing datum
         pop     hl
+        jr      gc_cons
+gc_form:
+        ld      hl, (gate_list)
+        ld      (gate_arglist), hl      ; get-argc/get-argv
+        ld      hl, (gate_name)
+        call    strlen_hl               ; DE = length
         call    intern                  ; HL = symbol
-        ld      de, (gate_list)
-        call    mk_cons                 ; HL = (name . args)
         ld      de, (genv)
-        call    eval
-        ; fall into gate_convert
+        call    lookup                  ; HL = procedure
+        ld      de, (gate_list)
+        call    apply_proc
+        ; fall into gate_convert.  Direct application
+        ; (not eval of a (name . args) form) so that
+        ; gate_call_argv data -- lists, symbols -- is
+        ; passed as data, never evaluated; int/string
+        ; arguments of the older forms are
+        ; self-evaluating, so their behaviour is
+        ; unchanged.  Special-form names are not
+        ; procedures and are E_UNBOUND here.
 
 ; ---- result conversion: HL = Scheme value ----
 ; gate_mode selects int (0), string descriptor (1) or
@@ -563,7 +669,9 @@ gate_convert:
         cp      1
         jr      z, gcv_str
         cp      2
-        jr      z, gcv_fill
+        jp      z, gcv_fill
+        cp      3
+        jp      z, gcv_sexpr
         ld      hl, (gate_result)
         call    gcv_elem                ; HL = host int
         jp      gate_epok
@@ -615,6 +723,39 @@ gcv_str:
 gcv_bad:
         ld      a, E_RESULT
         jp      gate_fail
+
+; S-expression result (v7): render the value in write
+; form through print_val with con_putc captured (see
+; con_putc): a counting pass, allocate the string
+; arena bytes, a storing pass, then wrap the bytes as
+; a Scheme string so the GC root in gate_result keeps
+; them alive until the next gate entry.
+gcv_sexpr:
+        ld      hl, 1
+        ld      (gate_sexptr), hl       ; 1 = count only
+        ld      hl, 0
+        ld      (gate_sexlen), hl
+        call    gcv_print
+        ld      de, (gate_sexlen)
+        call    str_alloc               ; HL = bytes addr
+        ld      (gate_res_addr), hl
+        ld      (gate_sexptr), hl
+        ld      hl, 0
+        ld      (gate_sexlen), hl
+        call    gcv_print
+        ld      hl, 0
+        ld      (gate_sexptr), hl       ; capture off
+        ld      de, (gate_sexlen)
+        ld      (gate_res_len), de
+        ld      hl, (gate_res_addr)
+        call    obj_string              ; HL = string value
+        ld      (gate_result), hl
+        ld      hl, (gate_sexlen)
+        jp      gate_epok
+gcv_print:
+        ld      hl, (gate_result)
+        ld      a, 1                    ; write mode
+        jp      print_val
 
 ; fill result: validate the whole list first (proper list,
 ; int-convertible elements), then capacity, then write --
@@ -682,10 +823,7 @@ gfl_done:
 
 ; ---- gate_mark / gate_release (checkpoint) ----
 gate_mark:
-        xor     a
-        ld      (gate_err), a
-        call    gate_clrdesc
-        call    gate_prolog
+        call    gate_begin
         ; ck_cons..ck_genv mirrors cons_ptr..genv (the core
         ; globals block order), so one ldir takes the mark
         ld      hl, cons_ptr
@@ -698,10 +836,7 @@ gate_mark:
         jp      gate_epok
 
 gate_release:
-        xor     a
-        ld      (gate_err), a
-        call    gate_clrdesc
-        call    gate_prolog
+        call    gate_begin
         ld      a, (ck_valid)
         or      a
         jr      z, grl_bad
@@ -762,10 +897,7 @@ grl_bad:
 gate_bind:
         ld      (hb_name), hl
         ld      (hb_desc), de
-        xor     a
-        ld      (gate_err), a
-        call    gate_clrdesc
-        call    gate_prolog
+        call    gate_begin
         ; validate descriptor (packed sig)
         ld      hl, (hb_desc)
         inc     hl
@@ -779,9 +911,7 @@ gate_bind:
         cp      3
         jp      nc, gb_bad
         ld      hl, (hb_name)
-        push    hl
-        call    strlen                  ; DE = length
-        pop     hl
+        call    strlen_hl               ; DE = length
         ld      a, d
         or      a
         jp      nz, gb_bad
@@ -899,14 +1029,9 @@ gb_bad:
 
 gate_unbind:
         ld      (hb_name), hl
-        xor     a
-        ld      (gate_err), a
-        call    gate_clrdesc
-        call    gate_prolog
+        call    gate_begin
         ld      hl, (hb_name)
-        push    hl
-        call    strlen
-        pop     hl
+        call    strlen_hl
         ld      a, d
         or      a
         jr      nz, gu_none
@@ -1189,9 +1314,7 @@ hd_range:
         jp      err_throw
 hd_rstr:
         ld      hl, (hb_val)
-        push    hl
-        call    strlen                  ; DE = length
-        pop     hl
+        call    strlen_hl               ; DE = length
         jp      make_string
 hd_err:
         jp      err_throw               ; A = host E_* code
@@ -1211,6 +1334,25 @@ con_putc:
         push    de
         push    bc
         push    af
+        ld      hl, (gate_sexptr)
+        ld      a, h
+        or      l
+        jr      z, cpc_con              ; capture off
+        ld      hl, (gate_sexlen)
+        inc     hl
+        ld      (gate_sexlen), hl
+        ld      hl, (gate_sexptr)
+        ld      a, l
+        dec     a
+        or      h
+        jr      z, cpc_done             ; count-only pass
+        pop     af
+        push    af
+        ld      (hl), a
+        inc     hl
+        ld      (gate_sexptr), hl
+        jr      cpc_done
+cpc_con:
         ld      hl, (gate_conout)
         ld      a, h
         or      l
@@ -1240,29 +1382,40 @@ con_crlf:
         call    con_putc
         ld      a, 10
         jr      con_putc
-clrscr:
+
+; ---- get-argc / get-argv (v7, roadmap 249) ----
+; Embedded-only primitives 49/50 (the generator appends
+; their names and table entries; bodies live here).
+; ga_noargs: arity check for both.
+ga_noargs:
+        ld      hl, (pa_args)
+        ld      a, h
+        or      l
+        jp      nz, throw_arity
         ret
-kb_getkey:
-        xor     a
-        ret
-getline:
-        xor     a
-        ret
-load_file_n:
-        ret
-scan_files:
-        ret
-record_tape:
-        ret
-save_script_native:
-        ret
-menu:
+p_getargc:
+        call    ga_noargs
+        ld      hl, (gate_arglist)
+        ld      de, 0
+ga_len:
+        ld      a, h
+        or      l
+        jr      z, ga_done
+        inc     de
+        call    cdr_hl
+        jr      ga_len
+ga_done:
+        ex      de, hl
+        jp      fix_from_int
+p_getargv:
+        call    ga_noargs
+        ld      hl, (gate_arglist)
         ret
 
 ; ---- gate_ctx_* (v5, roadmap 150): context separation ----
 ; Two worlds share one evaluator.  Context 0 (module) is
-; the partition at the fixed addresses above (cons 288 /
-; atom 160 / string 896B since roadmap 151).  Context 1
+; the partition at the fixed addresses above (cons 300 /
+; atom 160 / string 640B since roadmap 151).  Context 1
 ; (frontend) is a larger partition (cons 2048 / atom 512 /
 ; string 2048B, plus the 576-byte GC mark bitmap at its
 ; tail, 14912B total) in host-supplied contiguous memory:
@@ -1294,9 +1447,7 @@ menu:
 ;   space only -- GC free-list cells are not counted).
 gate_ctx_setup:
         ld      (ctx_tmp), hl
-        xor     a
-        ld      (gate_err), a
-        call    gate_clrdesc
+        call    gate_clrerr
         ld      a, (ctx_id)
         or      a
         jr      nz, gcx_bad
@@ -1363,13 +1514,12 @@ gcx_bad:
         ret
 gate_ctx_select:
         ld      (ctx_tmp), a
-        xor     a
-        ld      (gate_err), a
-        call    gate_clrdesc
+        call    gate_clrerr
         ; transient roots belong to the outgoing context
         ld      hl, 0
         ld      (gate_result), hl
         ld      (gate_list), hl
+        ld      (gate_arglist), hl
         ld      (pa_args), hl
         ld      a, (ctx_tmp)
         cp      2
@@ -1480,9 +1630,7 @@ sr_l:
         djnz    sr_l
         ret
 gate_ctx_info:
-        xor     a
-        ld      (gate_err), a
-        call    gate_clrdesc
+        call    gate_clrerr
         ld      hl, (ctx_str_end)
         ld      de, (str_ptr)
         or      a
@@ -1522,19 +1670,18 @@ gate_ctx_info:
 ; scans filter by range + cell alignment (the frontend
 ; partition may sit anywhere, so a stray stack word must
 ; not be able to mark a misaligned "cell").  Mark bits
-; live in the partition bitmap (module: 168B in the image;
+; live in the partition bitmap (module: 138B in the image;
 ; frontend: 496B at the partition tail); sweep builds
 ; free lists (cons/atom) and a first-fit free-block list
 ; for the string arena.  Symbols are never swept: symtab
 ; is a root (see gate_gc in the header notes).
 gate_gc:
         ld      (ctx_tmp), a
-        xor     a
-        ld      (gate_err), a
-        call    gate_clrdesc
+        call    gate_clrerr
         ld      hl, 0
         ld      (gate_result), hl       ; S1 window ends
         ld      (gate_list), hl
+        ld      (gate_arglist), hl
         ld      a, (ctx_tmp)
         cp      2
         jr      z, gg_collect
@@ -1595,6 +1742,7 @@ gc_reset_state:
         ld      (pa_args), hl
         ld      (gate_result), hl
         ld      (gate_list), hl
+        ld      (gate_arglist), hl
         ld      (gc_root_addr), hl
         ld      (gc_root_len), hl
         xor     a
@@ -1706,9 +1854,10 @@ gcc_swatom:
         jr      nz, gcc_atom_next
         push    hl
         ld      de, (atom_free)
-        inc     hl
-        inc     hl
-        ld      (hl), e
+        ld      (hl), 0                 ; dead type: a stale
+        inc     hl                      ; conservative root
+        inc     hl                      ; must not traverse
+        ld      (hl), e                 ; the link as bytes
         inc     hl
         ld      (hl), d
         pop     hl
@@ -1805,9 +1954,13 @@ gcs_l:
         ex      de, hl
         call    gc_mark_maybe
         pop     hl
-        inc     hl
-        inc     hl
-        jr      gcs_l
+        inc     hl                      ; byte step: core
+        jr      gcs_l                   ; globals are not
+                                        ; all word-aligned
+                                        ; to the scan start
+                                        ; (1-byte fields),
+                                        ; a word step would
+                                        ; split live roots
 
 ; gc_mark_maybe: hl = candidate word (conservative root)
 gc_mark_maybe:
@@ -1883,10 +2036,10 @@ gc_mark:
         pop     hl
         push    hl
         call    car_hl
-        call    gc_mark
+        call    gc_mark_maybe
         pop     hl
         call    cdr_hl
-        jr      gc_mark
+        jp      gc_mark_maybe
 gm_obj:
         push    hl
         dec     hl
@@ -1927,22 +2080,40 @@ gm_b_l:
         ret     z
         dec     de
         ld      (gc_blen), de
+        ; A stale conservative root can reach a dead
+        ; sym/str atom whose payload is a free-list link;
+        ; marking its "bytes" unchecked writes mark bits
+        ; outside the bitmap (roadmap 249: this flipped a
+        ; code operand byte).  Only mark inside the arena.
+        ld      de, (ctx_str_base)
+        or      a
+        push    hl
+        sbc     hl, de
+        pop     hl
+        jr      c, gm_b_skip
+        ld      de, (ctx_str_end)
+        or      a
+        push    hl
+        sbc     hl, de
+        pop     hl
+        jr      nc, gm_b_skip
         push    hl
         call    gc_str_setmark
         pop     hl
+gm_b_skip:
         inc     hl
         jr      gm_b_l
 gm_clo:
         push    hl
         call    car_hl
-        call    gc_mark
+        call    gc_mark_maybe
         pop     hl
         push    hl
         call    cdr_hl
-        call    gc_mark
+        call    gc_mark_maybe
         pop     hl
         call    obj_word4
-        jr      gc_mark
+        jp      gc_mark_maybe
 
 ; bitmap helpers.  Cons index = (addr-base)/4, atom
 ; index = (addr-base)/8, string index = addr-base; the
@@ -2154,6 +2325,9 @@ gate_cur:       ds      2
 gate_cnt:       ds      2
 gate_dst:       ds      2
 gate_elem:      ds      2
+gate_arglist:   ds      2
+gate_sexptr:    ds      2
+gate_sexlen:    ds      2
 gate_print:     ds      1
 gate_mode:      ds      1
 gate_typed:     ds      1
@@ -2197,10 +2371,10 @@ cons_free:      ds      2
 atom_free:      ds      2
 str_free:       ds      2
 gc_on:          db      1               ; auto-GC default on
-gc_map_size:    dw      168
+gc_map_size:    dw      138
 gc_cons_map:    dw      gc_bitmap
-gc_atom_map:    dw      gc_bitmap + 36
-gc_str_map:     dw      gc_bitmap + 56
+gc_atom_map:    dw      gc_bitmap + 38
+gc_str_map:     dw      gc_bitmap + 58
 ctx_slots:      ds      96              ; 2 x 48-byte slots
 gc_retry:       ds      1
 gc_freed:       ds      1
@@ -2217,8 +2391,8 @@ sff_cur:        ds      2
 sff_rem:        ds      2
 sff_new:        ds      2
 sa_want:        ds      2
-gc_bitmap:      ds      168             ; cons 36 + atom 20
-                                        ; + string 112
+gc_bitmap:      ds      138             ; cons 38 + atom 20
+                                        ; + string 80
 
 ; ---- the core itself (generated embedded variant) ----
         include "../build/scmcore-gen.inc"

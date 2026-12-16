@@ -3377,3 +3377,36 @@ cc_stub_ret:
 cc_stub_halt:
         jr      cc_stub_halt
 cc_stub_end:
+
+; ---- SCMCORE gate call (roadmap 249, library only) ----
+; __cc_scm_gate(offset, hl, de, bc): call 09000h+offset
+; with HL/DE/BC loaded; HL = gate result (0 on carry;
+; the gate error byte at 09003h tells the story).
+; Arguments: offset IX+4, hl IX+6, de IX+8, bc IX+10
+; (CC pushes arguments in source order).
+__cc_scm_gate:
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        ld      l, (ix + 4)
+        ld      h, (ix + 5)
+        ld      de, 09000h
+        add     hl, de
+        ld      (cc_call_target), hl
+        ld      c, (ix + 10)
+        ld      b, (ix + 11)
+        ld      e, (ix + 8)
+        ld      d, (ix + 9)
+        ld      l, (ix + 6)
+        ld      h, (ix + 7)
+        push    ix
+        push    iy
+        call    cc_call_ptr
+        pop     iy
+        pop     ix
+        jr      nc, csg_out
+        ld      hl, 0
+csg_out:
+        ld      sp, ix
+        pop     ix
+        ret

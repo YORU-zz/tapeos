@@ -9,8 +9,8 @@ WICS 版（[WCAT／WWC／WGREP](wics-tools.md)）はそのまま
 対象はまず WICS 版と揃えた3本です。ソースは
 `src/ccat.c`／`src/cwc.c`／`src/cgrep.c` で、専用盤
 `images/cc.d88` に実行ファイル `CCAT`／`CWC`／`CGREP`
-（0x4000 ロード）とソース `CCAT.C`／`CWC.C`／`CGREP.C`
-を収録しています。機上でも CC＋TLINK で再生成できます
+（0x4000 ロード）を収録しています（ソースは容量のため
+同盤には入っていません）。機上でも CC＋TLINK で再生成できます
 （`CCRT.OBJ`＋各オブジェクト＋`CLIB.A`）。
 
 引数規約は現行のままです（`argc` は実引数の個数、

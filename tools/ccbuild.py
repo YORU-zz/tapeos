@@ -120,7 +120,7 @@ def main():
         [f"{SRC}/hostplat.c"])
     tus = [f"cc{i:02d}" for i in range(35)] + \
         ["tosplat", "toscold", "ccovl", "stdio", "printf",
-         "string", "stdlib"]
+         "string", "stdlib", "scheme"]
     for tu in tus:
         run([f"{OUT}/cc_host", f"{SRC}/{tu}.c",
              f"{OBJ}/{tu}.obj"])
@@ -129,7 +129,7 @@ def main():
     # C versions of the small filter tools, beside
     # the Z80 and WICS versions (docs/programs/
     # c-tools.md); linked below once CLIB.A exists.
-    for tu in ["ccat", "cwc", "cgrep"]:
+    for tu in ["ccat", "cwc", "cgrep", "scmsamp"]:
         run([f"{OUT}/cc_host", f"{SRC}/{tu}.c",
              f"{OBJ}/{tu}.obj"])
     # ccrt full (library) and truncated (CC resident:
@@ -306,7 +306,8 @@ def main():
     # TLINK pulls only the members a program needs
     # (docs/programs/sar.md).  The member order is the
     # dependency order stdio -> printf -> string ->
-    # stdlib, though TLINK rescans until fixpoint.
+    # stdlib -> scheme, though TLINK rescans until
+    # fixpoint.
     shutil.copy(f"{OBJ}/ccrt.obj",
                 os.path.join(OUT, "CCRT.OBJ"))
     with open(os.path.join(OUT, "CLIB.A"), "wb") as f:
@@ -314,7 +315,8 @@ def main():
         for src_name, dst in [("stdio", "STDIO.OBJ"),
                               ("printf", "PRINTF.OBJ"),
                               ("string", "STRING.OBJ"),
-                              ("stdlib", "STDLIB.OBJ")]:
+                              ("stdlib", "STDLIB.OBJ"),
+                              ("scheme", "SCHEME.OBJ")]:
             body = open(f"{OBJ}/{src_name}.obj",
                         "rb").read()
             if not body.endswith(b"\n"):
@@ -323,6 +325,8 @@ def main():
                      % (dst, len(body))).encode())
             f.write(body)
         f.write(b"END\n")
+    assert os.path.getsize(os.path.join(OUT, "CLIB.A")) \
+        <= 65535, "CLIB.A over the 64 KB file limit"
     # TLINK @LIST form: the direct form's command
     # line exceeds the 64-byte shell arg buffer.
     open(os.path.join(OUT, "LINK.LST"), "w").write(
@@ -331,7 +335,8 @@ def main():
     # pull), the same shape an on-machine build makes
     tool_sizes = {}
     for tu, name in [("ccat", "CCAT"), ("cwc", "CWC"),
-                     ("cgrep", "CGREP")]:
+                     ("cgrep", "CGREP"),
+                     ("scmsamp", "SCMSAMP")]:
         run([sys.executable, TLINK, "--out",
              f"{OUT}/{name}", "--map",
              f"{OUT}/{tu}.map", "--base", "0x4000",

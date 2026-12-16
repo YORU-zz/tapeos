@@ -860,10 +860,10 @@ tools/mkscmcore src/tscore.inc build/scmcore-gen.inc
 python3 - <<'PYEOF'
 import os
 n = os.path.getsize("build/scmcore.bin")
-assert n <= 0x2800, "scmcore overlaps the cons arena: %d" % n
+assert n <= 0x28d0, "scmcore overlaps the cons arena: %d" % n
 d = open("build/scmcore.bin", "rb").read()
-assert d[0:2] == b"SC" and d[2] == 6, "bad gate header"
-print("scmcore.bin: %d bytes (load 0x9000, cons arena 0xb800) PASS" % n)
+assert d[0:2] == b"SC" and d[2] == 7, "bad gate header"
+print("scmcore.bin: %d bytes (load 0x9000, cons arena 0xb8d0) PASS" % n)
 PYEOF
 # TSCM: the standalone Tiny Scheme (roadmap 89).  Same core
 # source through the generated full variant (tools/mktscm);
@@ -979,14 +979,12 @@ tools/putfiles build/shell.d88 --fs1 \
     src/scalc.scm SCALC.SCM 0 \
     src/filer.scm FILER.SCM 0 \
     src/obase.scm OBASE.SCM 0 \
-    build/copy.bin COPY 0x4000 \
     build/cat.bin CAT 0x4000 \
     build/more.bin MORE 0x4000 \
     build/less.bin LESS 0x4000 \
     build/tvi.bin TVI 0x4000 \
     build/tshell.bin TSHELL 0x4000 \
     build/tlink.bin TLINK 0x4000 \
-    build/dir.bin DIR 0x4000 \
     build/fsutil.bin FSUTIL 0x4000 \
     build/pathrun.bin PATHRUN 0x4000 \
     build/date.bin DATE 0x4000 \
@@ -1022,7 +1020,6 @@ tools/putfiles build/fd.d88 --fs1 \
     build/fs2tst.bin FS2TST 0x4000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
     build/dbgovl.bin DBGOVL 0xefa0 \
-    build/del.bin DEL 0x4000 \
     build/rebuild.bin REBUILD 0x4000 \
     build/fdir.bin FDIR 0x4000 \
     build/fcopy.bin FCOPY 0x4000 \
@@ -1030,14 +1027,12 @@ tools/putfiles build/fd.d88 --fs1 \
     build/mktosd.bin MKTOSD 0x4000 \
     build/mktape.bin MKTAPE 0x4000 \
     build/tar.bin TAR 0x4000 \
-    build/copy.bin COPY 0x4000 \
     build/ren.bin REN 0x4000 \
     build/newfile.bin NEWFILE 0x4000 \
     build/tvi.bin TVI 0x4000 \
     build/tshell.bin TSHELL 0x4000 \
     build/tlink.bin TLINK 0x4000 \
     build/sar.bin SAR 0x4000 \
-    build/dir.bin DIR 0x4000 \
     build/fsutil.bin FSUTIL 0x4000 \
     build/pathrun.bin PATHRUN 0x4000 \
     build/date.bin DATE 0x4000 \
@@ -1187,9 +1182,11 @@ tools/putfiles build/smallc.d88 --fs1 \
 # invisible), EPOOL (EMM overlay cache; without it overlay
 # switching falls back to slow FD sector loads), CFIO
 # (the library's file I/O), HOOKSV (signal), the C
-# tools CCAT/CWC/CGREP with sources (TVI dropped to
-# make room) and a small work set (DIR/COPY/DEL/
-# REBUILD).  CC and
+# tools CCAT/CWC/CGREP (binaries only), SCHEME.H/
+# SCMSAMP.C/SCMCORE for the Scheme-call sample
+# (roadmap 249; TVI, the C-tool sources and the
+# DIR/COPY/DEL/REBUILD work set were dropped to make
+# room).  CC and
 # CC1.OVL..CCB.OVL must sit on the shell current drive at
 # launch.  The set is over 90KB for CC alone, so it gets
 # its own disk instead of uni3.d88.
@@ -1224,19 +1221,15 @@ tools/putfiles build/cc.d88 --fs1 \
     src/string.h STRING.H 0 \
     src/stdlib.h STDLIB.H 0 \
     src/ccsample.c SAMPLE.C 0 \
+    src/scheme.h SCHEME.H 0 \
+    src/scmsamp.c SCMSAMP.C 0 \
+    build/scmcore.bin SCMCORE 0x9000 \
     build/cc/CCAT CCAT 0x4000 \
     build/cc/CWC CWC 0x4000 \
     build/cc/CGREP CGREP 0x4000 \
-    src/ccat.c CCAT.C 0 \
-    src/cwc.c CWC.C 0 \
-    src/cgrep.c CGREP.C 0 \
     build/tlink.bin TLINK 0x4000 \
     build/sar.bin SAR 0x4000 \
-    build/tmake.bin TMAKE 0x4000 \
-    build/dir.bin DIR 0x4000 \
-    build/copy.bin COPY 0x4000 \
-    build/del.bin DEL 0x4000 \
-    build/rebuild.bin REBUILD 0x4000
+    build/tmake.bin TMAKE 0x4000
 tools/mkd88 build/bootstub.bin build/yahbi.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/yahbi.d88 --fs1 \
     build/yahbi-x1.tosr TOSBODY 0x2000 \
@@ -1342,14 +1335,12 @@ tools/putfiles build/uni.d88 --fs1 \
     build/more.bin MORE 0x4000 \
     build/less.bin LESS 0x4000 \
     src/PAGE.TXT PAGE.TXT 0 \
-    build/del.bin DEL 0x4000 \
     build/rebuild.bin REBUILD 0x4000 \
     build/fdir.bin FDIR 0x4000 \
     build/fcopy.bin FCOPY 0x4000 \
     build/fnew.bin FNEW 0x4000 \
     build/mktosd.bin MKTOSD 0x4000 \
     build/mktape.bin MKTAPE 0x4000 \
-    build/copy.bin COPY 0x4000 \
     build/ren.bin REN 0x4000 \
     build/newfile.bin NEWFILE 0x4000 \
     build/mdv.bin MDV 0x4000 \
@@ -1502,7 +1493,6 @@ tools/putfiles build/uni3.d88 --fs1 \
     build/ime.bin IME 0x4000 \
     build/imetest.bin IMETEST 0x4000 \
     build/width.bin WIDTH 0x4000 \
-    build/dir.bin DIR 0x4000 \
     build/tscmsh.bin TSCMSH 0x4000 \
     src/shbody.scm SHBODY.SCM 0
 # FS1 (roadmap 68): the tape image carries a shell body

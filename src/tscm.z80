@@ -3620,9 +3620,10 @@ gcc_swatom:
         jp      nz, gcc_atom_next
         push    hl
         ld      de, (atom_free)
-        inc     hl
-        inc     hl
-        ld      (hl), e
+        ld      (hl), 0                 ; dead type: a stale
+        inc     hl                      ; conservative root
+        inc     hl                      ; must not traverse
+        ld      (hl), e                 ; the link as bytes
         inc     hl
         ld      (hl), d
         pop     hl
@@ -3719,9 +3720,10 @@ gcs_l:
         ex      de, hl
         call    gc_mark_maybe
         pop     hl
-        inc     hl
-        inc     hl
-        jp      gcs_l
+        inc     hl                      ; byte step: core
+        jp      gcs_l                   ; globals are not
+                                        ; all word-aligned
+                                        ; to the scan start
 
 ; gc_mark_maybe: hl = candidate word
 gc_mark_maybe:
@@ -3787,10 +3789,10 @@ gc_mark:
         pop     hl
         push    hl
         call    car_hl
-        call    gc_mark
+        call    gc_mark_maybe
         pop     hl
         call    cdr_hl
-        jp      gc_mark
+        jp      gc_mark_maybe
 gm_obj:
         push    hl
         dec     hl
@@ -3831,22 +3833,40 @@ gm_b_l:
         ret     z
         dec     de
         ld      (gc_blen), de
+        ; A stale conservative root can reach a dead
+        ; sym/str atom whose payload is a free-list link;
+        ; marking its "bytes" unchecked writes mark bits
+        ; outside the bitmap (roadmap 249).  Only mark
+        ; inside the arena.
+        ld      de, STR_BASE
+        or      a
+        push    hl
+        sbc     hl, de
+        pop     hl
+        jp      c, gm_b_skip
+        ld      de, STR_END
+        or      a
+        push    hl
+        sbc     hl, de
+        pop     hl
+        jp      nc, gm_b_skip
         push    hl
         call    gc_str_setmark
         pop     hl
+gm_b_skip:
         inc     hl
         jp      gm_b_l
 gm_clo:
         push    hl
         call    car_hl
-        call    gc_mark
+        call    gc_mark_maybe
         pop     hl
         push    hl
         call    cdr_hl
-        call    gc_mark
+        call    gc_mark_maybe
         pop     hl
         call    obj_word4
-        jp      gc_mark
+        jp      gc_mark_maybe
 
 ; bitmap helpers.  Cons index = (addr-CONS_BASE)/4,
 ; atom index = (addr-ATOM_BASE)/8, string index =

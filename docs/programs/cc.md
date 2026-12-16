@@ -14,12 +14,14 @@ UNI DISK 3枚目（`images/uni3.d88`）の空きに収まらないため、
 cc.d88 には CC と `CC1.OVL`〜`CCB.OVL`、ランタイム
 `CCRT.OBJ` とライブラリアーカイブ `CLIB.A`
 （`STDIO.OBJ`／`PRINTF.OBJ`／`STRING.OBJ`／
-`STDLIB.OBJ` のメンバー）とヘッダ（`STDIO.H`／
-`STRING.H`／`STDLIB.H`）、サンプル `SAMPLE.C`、TLINK、
+`STDLIB.OBJ`／`SCHEME.OBJ` のメンバー）とヘッダ
+（`STDIO.H`／`STRING.H`／`STDLIB.H`／`SCHEME.H`）、
+サンプル `SAMPLE.C`／`SCMSAMP.C` と SCMCORE、TLINK、
 SAR、TMAKE、FSMVEN／FS2MOD／FS2UTL（FS1 目録走査）、EPOOL、
-CFIO、HOOKSV、作業用の DIR／COPY／DEL／REBUILD、C版ツール
-[CCAT／CWC／CGREP](c-tools.md)（実行ファイルと
-ソース `CCAT.C`／`CWC.C`／`CGREP.C`）が入っています。
+CFIO、HOOKSV、C版ツール
+[CCAT／CWC／CGREP](c-tools.md)（実行ファイルのみ。
+容量のためソースと作業用 DIR／COPY／DEL／REBUILD は
+roadmap 249 で外しました）が入っています。
 そのまま作業盤として使えます。
 
 ## 起動形式
@@ -155,7 +157,7 @@ CC のソースは `src/cc00.c`〜`src/cc34.c` と `src/cc.h`、
 `src/hostplat.c`（ホスト）、オーバーレイ管理
 `src/ccovl.c`、ランタイム `src/ccrt.z80`、ライブラリ
 `src/stdio.c`／`src/printf.c`／`src/string.c`／
-`src/stdlib.c` とヘッダ3本です。
+`src/stdlib.c`／`src/scheme.c` とヘッダ4本です。
 
 第一世代はホストでのクロスビルドです。`tools/ccbuild.py`
 が gcc でホスト版 CC を作り、その CC で全翻訳単位を

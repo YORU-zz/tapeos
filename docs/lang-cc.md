@@ -96,11 +96,12 @@ CC（`images/cc.d88` 収録、[programs/cc.md](programs/cc.md)）
 
 ## ライブラリ
 
-ヘッダは `STDIO.H`／`STRING.H`／`STDLIB.H` の3本です。
-ランタイムは `CCRT.OBJ`（明示リンク）、ライブラリは
-TOSAR 1 アーカイブ `CLIB.A`（STDIO／PRINTF／STRING／
-STDLIB メンバー）で、TLINK が必要なメンバーだけを
-引き込みます（cc.d88 の `LINK.LST`、programs/sar.md）。
+ヘッダは `STDIO.H`／`STRING.H`／`STDLIB.H`／`SCHEME.H`
+の4本です。ランタイムは `CCRT.OBJ`（明示リンク）、
+ライブラリは TOSAR 1 アーカイブ `CLIB.A`（STDIO／
+PRINTF／STRING／STDLIB／SCHEME メンバー）で、TLINK が
+必要なメンバーだけを引き込みます（cc.d88 の
+`LINK.LST`、programs/sar.md）。
 
 ### stdio
 
@@ -129,6 +130,32 @@ STDLIB メンバー）で、TLINK が必要なメンバーだけを
   `- 0 +` 空白 `#`、フィールド幅、精度（最小桁数／
   文字列の最大長）、`long` 用の `%l` 形式
   （`%ld`／`%lu`／`%lx`）です。
+
+### scheme（Tiny Scheme 呼び出し、roadmap 249）
+
+- `scmeval(text)`／`scmcall(name, argc, ...)`／
+  `scmerr()` は SmallC と同名・同意味論です（整数返し、
+  引数は最大8個、エラー時は 0）。CC の可変長呼び出しは
+  個数を運ばないため、`scmcall` は argc を明示します。
+- 統一 ABI 版 `scmeval_sexpr(text, buf, cap)`／
+  `scmcall_argv(name, argc, argv, buf, cap)` は、任意の
+  Scheme データを write 形式 S 式文字列で `buf` へ複写し
+  （NUL 終端）、長さを返します。`argv` の各文字列は
+  1個のデータとして read されます（`42` は数値、
+  `"\"hi\""` は文字列、`foo` はシンボル、`(1 2)` は
+  リスト）。Scheme 側では `(get-argc)`／`(get-argv)` が
+  使えます。`cap` に収まらなければ複写せず -1 を返し、
+  `scmerr()` は 254 です。
+- SCMCORE は CFIO と 0x9000 席を共有するため、ファイル
+  入出力とは相互排他です。初回呼び出し時に FD ルート、
+  次いで RAMDISK ルートから SCMCORE を読み込んで初期化
+  します（0x9000–0xC7FF を破壊します）。常駐 CFIO の上に
+  は読み込みません。見つからなければ各関数は 0／-1 を
+  返し、`scmerr()` は 251 で、プログラムは止まりません。
+  定義はプログラム実行中ずっと保持されます。統一 ABI 版
+  はゲート版数7以上が必要で、旧コア常駐時は -1／251 に
+  縮退します（整数版は使えます）。サンプルは cc.d88 の
+  `SCMSAMP.C` です（SCMCORE も同盤に収録しています）。
 
 ### string
 
