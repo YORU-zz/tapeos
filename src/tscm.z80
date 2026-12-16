@@ -159,7 +159,14 @@ C_EPADR         equ     IOCS_BASE + 3 * 34
 C_SHLSVC        equ     IOCS_BASE + 3 * 33
 
 NUM_NO_SINGLE   equ     1       ; SCMCORE v2: Single/BCD/Double reserved, honest E_BIG
-CONS_BASE       equ     0a700h
+CONS_BASE       equ     0ab00h
+; TSCMSH stdio wiring (2026-12-16): the exec-program
+; redirect/pipe body (handler template + file-direct
+; capture/feed) was paid for by raising the cons base
+; 0xa700 -> 0xab00 and packing the GC bitmap slack:
+; cons cap 1136 -> 1000 cells, atom cap 448 -> 410.
+; (SHBODY startup already exceeds the post-SCMCORE-v2
+; cons cap; the arena-expansion item follows this one.)
 ; Roadmap 69: the GC bitmaps (610 bytes, cleared on
 ; every collect) moved out of the image into the top
 ; of the cons arena, freeing image room below 0x9000
@@ -184,9 +191,9 @@ CONS_BASE       equ     0a700h
 ; exec-program snapshot both cover 0x9000..0xCFFF /
 ; 0x4000..0xCFFF whole, so the image tail past 0x9000
 ; is saved and restored with the arenas.
-CONS_END        equ     0b8c0h
-GC_MAP_BASE     equ     0b8c0h
-ATOM_BASE       equ     0bae0h
+CONS_END        equ     0baa0h
+GC_MAP_BASE     equ     0baa0h
+ATOM_BASE       equ     0bc10h
 ATOM_END        equ     0c8e0h
 STR_BASE        equ     0c8e0h
 STR_END         equ     0ce80h
@@ -4487,27 +4494,74 @@ p_lasterror:
         jp      fix_from_int
 
 ; ===============================================================
-; (exec-program "NAME" ["ARGS"]) -> exit code or #f
-; (roadmap 88).  Run a TOSD program from the current
-; drive and return to Scheme afterwards.  The program
-; loads over this image (both live at 0x4000), so the
-; whole 0x4000-0xCFFF span (image + arenas + script
-; buffer) is swapped out to a 16-page EMM pool extent
-; and restored by a trampoline in the work page
-; (0xE640, the free gap before KFSIG).  Without EMM /
-; the pool driver / a loadable file it returns #f --
-; the shrink behaviour, never a half-launch.  ARGBUF is
-; built from ARGS (82 convention) and the exit-code
-; cell cleared before launch, read after return.
+; (exec-program "NAME" ["ARGS" [INFILE OUTFILE APPEND]])
+; -> exit code, (code . status) when OUTFILE is given,
+; or #f (roadmap 88; INFILE/OUTFILE/APPEND are the
+; TSCMSH stdio wiring, 2026-12-16).  Run a TOSD program
+; from the current drive and return to Scheme
+; afterwards.  The program loads over this image (both
+; live at 0x4000), so the whole 0x4000-0xCFFF span
+; (image + arenas + script buffer) is swapped out to an
+; EMM pool extent and restored by a trampoline in the
+; work page (0xE640, the free gap before KFSIG).
+; Without EMM / the pool driver / a loadable file it
+; returns #f -- the shrink behaviour, never a
+; half-launch.  ARGBUF is built from ARGS (82
+; convention) and the exit-code cell cleared before
+; launch, read after return.
+;
+; Redirection (the receiving end is the stdio idea of
+; roadmap 103 / spec 2.12, file-direct form): INFILE
+; (#f or a native name on the current drive) is staged
+; into the exec extent (8KB cap) and fed through the
+; KEYIN entry; OUTFILE captures CONOUT into the extent
+; (8KB cap, APPEND pre-stages the old content) and is
+; written back through FS_ALLOC/FS_COMMIT after the
+; child returns.  Status is 0, 1 = capture overflowed
+; (file holds the first 8KB), 2 = outfile write failed.
+; The handler is planted at 0xCE00 (script-buffer tail,
+; inside the snapshot, restored with it) and the two
+; IOCS entries are patched for the child only, so the
+; IME/JCON local stages are bypassed exactly like the
+; stdio priority-200 stage; the entries are restored
+; in exec_back before anything prints.  A child whose
+; image would reach 0xCE00 is refused (#f) when
+; redirection is requested, and a child that itself
+; overwrites 0xCE00-0xCFFF breaks its own redirection
+; (the TSHELL-seat class of limitation).  KEYIN feed
+; exhaustion falls back to the keyboard (KEYIN has no
+; EOF code, as in stdiolib).  Foreign-format media are
+; refused for OUTFILE, as with the stream writer.
 ; ===============================================================
 TRAMP           equ     0e640h
-TD_BASE         equ     112
-TD_BASE2        equ     114
-TD_LOAD         equ     115
-TD_PSIZE        equ     117
-TD_HOSTSP       equ     119
-TD_SAVEDSP      equ     121
-TD_CONT         equ     123
+TD_BASE         equ     120
+TD_BASE2        equ     122
+TD_LOAD         equ     123
+TD_PSIZE        equ     125
+TD_HOSTSP       equ     127
+TD_SAVEDSP      equ     129
+TD_CONT         equ     131
+TD_IOFLAG       equ     133
+TD_OUTLEN       equ     134
+TD_OVF          equ     136
+IOSEAT          equ     0ce00h
+; io state cells overlay autoload / sh-split scratch,
+; both dead while exec-program runs.
+io_in_val       equ     auto_head
+io_out_val      equ     auto_base
+io_app          equ     auto_slot
+io_flags        equ     auto_state
+io_inlen        equ     auto_off
+io_outlen       equ     auto_rem
+io_status       equ     auto_print
+io_drv          equ     auto_depth
+io_argn         equ     auto_left
+io_orig_co      equ     auto_have
+io_orig_ki      equ     auto_take
+io_rec          equ     sh_src
+io_sec          equ     sh_len
+io_off          equ     sh_i
+io_dir          equ     sh_code
 ; exec_base_calc: hl = extent head -> exec_base
 ; (head*4096 + 16, 24-bit), as in cfio_init.
 exec_base_calc:
@@ -4536,20 +4590,80 @@ exec_base_calc:
         ret
 
 p_execprogram:
+        push    hl                      ; args list
+        ld      hl, 2                   ; #f
+        ld      (io_in_val), hl
+        ld      (io_out_val), hl
+        xor     a
+        ld      (io_app), a
+        ld      (io_flags), a
+        ld      (io_status), a
+        ld      a, (CUR_DRV)
+        ld      (io_drv), a
+        pop     hl
         call    pa_arg1
         ld      (op_a), hl
         ld      hl, (pa_rest)
         ld      a, h
         or      l
         jr      z, pep_noargs
+        ld      hl, (pa_rest)
         call    pa_arg1
         ld      (op_b), hl
-        call    pa_end
-        jr      pep_have
+        xor     a
+        ld      (io_argn), a
+pep_ioloop:
+        ld      hl, (pa_rest)
+        ld      a, h
+        or      l
+        jr      z, pep_have
+        ld      a, (io_argn)
+        cp      3
+        jp      nc, throw_arity
+        ld      hl, (pa_rest)
+        call    pa_arg1                 ; hl = value
+        ld      a, (io_argn)
+        or      a
+        jr      nz, pep_io1
+        ld      (io_in_val), hl
+        jr      pep_ionext
+pep_io1:
+        dec     a
+        jr      nz, pep_io2
+        ld      (io_out_val), hl
+        jr      pep_ionext
+pep_io2:
+        ld      a, l
+        cp      2                       ; #f?
+        jr      z, pep_ionext
+        ld      a, 1
+        ld      (io_app), a
+pep_ionext:
+        ld      a, (io_argn)
+        inc     a
+        ld      (io_argn), a
+        jr      pep_ioloop
 pep_noargs:
         ld      hl, 0
         ld      (op_b), hl
 pep_have:
+        ; io flags from the infile/outfile values
+        ld      hl, (io_in_val)
+        ld      a, l
+        cp      2
+        jr      z, pep_iof1
+        ld      a, (io_flags)
+        or      2
+        ld      (io_flags), a
+pep_iof1:
+        ld      hl, (io_out_val)
+        ld      a, l
+        cp      2
+        jr      z, pep_iof2
+        ld      a, (io_flags)
+        or      1
+        ld      (io_flags), a
+pep_iof2:
         ; copy name / args text out of the arenas; the
         ; name may be a ver.1 path (spec 3.7.4), staged
         ; in SCRBUF (dead during exec)
@@ -4562,11 +4676,37 @@ pep_have:
         ld      hl, (op_b)
         ld      a, h
         or      l
-        jr      z, pep_find
+        jr      z, pep_ioval
         ld      hl, (op_b)
         ld      de, exec_args
         call    copy63
         jp      c, ret_false
+pep_ioval:
+        ; validate redirect names before anything runs;
+        ; outfile on a foreign medium is refused, as
+        ; with the stream writer.  foreign_kind swaps
+        ; the arenas, so it runs before the extent is
+        ; allocated and cfio_base is switched.
+        ld      a, (io_flags)
+        and     2
+        jr      z, pep_ioval2
+        ld      hl, (io_in_val)
+        call    name_from_string
+        jp      c, ret_false
+pep_ioval2:
+        ld      a, (io_flags)
+        and     1
+        jr      z, pep_find
+        ld      hl, (io_out_val)
+        call    name_from_string
+        jp      c, ret_false
+        call    foreign_kind
+        cp      3
+        jp      z, ret_false
+        cp      5
+        jp      z, ret_false
+        cp      6
+        jp      z, ret_false
 pep_find:
         ; path form (contains / \ or :) resolves through
         ; FS2_PATH; a bare name on a ver.1 volume is
@@ -4705,6 +4845,22 @@ pep_validate:
         ld      a, h
         cp      0d0h
         jp      nc, ret_false
+        ; with redirection the handler seat at 0xCE00
+        ; must survive the child image load
+        ld      a, (io_flags)
+        or      a
+        jr      z, pep_valok
+        ld      a, d
+        cp      0ceh
+        jp      nc, ret_false
+        ld      a, h
+        cp      0ceh
+        jr      c, pep_valok
+        jp      nz, ret_false
+        ld      a, l
+        or      a
+        jp      nz, ret_false
+pep_valok:
         ; EMM + pool driver
         call    emm_present
         jp      c, ret_false
@@ -4719,7 +4875,16 @@ pep_validate:
         inc     a
         ld      hl, 20                  ; pages (snapshot
                                         ; 0x4000-0xDFFF +
-                                        ; staged child)
+                                        ; staged child; +4
+                                        ; for the io areas
+                                        ; at +0x13000)
+        ld      c, a
+        ld      a, (io_flags)
+        or      a
+        ld      a, c
+        jr      z, pep_pages
+        ld      hl, 24
+pep_pages:
         ld      c, 0
         push    af
         ld      a, 6                    ; allocate
@@ -4780,6 +4945,39 @@ pep_rdchk:
         ld      (exec_rec), hl
         jr      pep_stage
 pep_staged:
+        ; redirection prep: stage infile / append prefix
+        ; into the extent io areas, then plant the
+        ; handler and patch the IOCS entries.  Failures
+        ; before the plant go through pep_fail with the
+        ; entries untouched.
+        ld      a, (io_flags)
+        or      a
+        jr      z, pep_argbuf
+        ld      hl, 0
+        ld      (io_inlen), hl
+        ld      (io_outlen), hl
+        and     2
+        jr      z, pep_prep_out
+        ld      hl, (io_in_val)
+        ld      de, 03000h
+        call    io_stage_file
+        jp      c, pep_fail
+        ld      (io_inlen), hl
+pep_prep_out:
+        ld      a, (io_flags)
+        and     1
+        jr      z, pep_plant
+        ld      a, (io_app)
+        or      a
+        jr      z, pep_plant
+        ld      hl, (io_out_val)
+        ld      de, 05000h
+        call    io_stage_file
+        jr      c, pep_plant             ; absent: fresh
+        ld      (io_outlen), hl
+pep_plant:
+        call    io_plant
+pep_argbuf:
         call    exec_argbuf
         ; swap ourselves out (0x4000-0xDFFF: the child
         ; may load FSMOD/TSHELL over the EPOOL driver
@@ -4805,6 +5003,8 @@ pep_staged:
         ld      (TRAMP + TD_HOSTSP), hl
         ld      hl, exec_back
         ld      (TRAMP + TD_CONT), hl
+        ld      a, (io_flags)
+        ld      (TRAMP + TD_IOFLAG), a
         call    exec_launch
         ; exec_back jumps here with hl = exit code (the
         ; snapshot predates exec_launch's return address,
@@ -4817,9 +5017,41 @@ exec_launch:
 exec_back:
         inc     sp
         inc     sp
-        ; image + arenas restored; cfio_base currently
-        ; holds our extent base (as saved), put CFIO's
-        ; back, free the extent, read the exit code.
+        ; image + arenas restored.  With redirection the
+        ; IOCS entries still point at the handler seat
+        ; (whose state the snapshot just rolled back), so
+        ; restore them first, before anything can print;
+        ; the trampoline saved the capture length and
+        ; overflow flag in its data area.
+        ld      a, (io_flags)
+        or      a
+        jr      z, eb_noio
+        ld      hl, (io_orig_co)
+        ld      (C_CONOUT + 1), hl
+        ld      hl, (io_orig_ki)
+        ld      (C_KEYIN + 1), hl
+        ld      hl, (TRAMP + TD_OUTLEN)
+        ld      (io_outlen), hl
+        ld      a, (TRAMP + TD_OVF)
+        or      a
+        jr      z, eb_noio
+        ld      a, 1
+        ld      (io_status), a
+eb_noio:
+        call    C_ARGADR
+        ld      de, 63
+        add     hl, de
+        ld      a, (hl)
+        ld      (exec_code), a
+        ld      a, (io_flags)
+        and     1
+        jr      z, eb_free
+        call    io_write_outfile        ; before the free:
+                                        ; capture is in the
+                                        ; extent
+eb_free:
+        ; cfio_base currently holds our extent base (as
+        ; saved), put CFIO's back and free the extent.
         ld      hl, (exec_oldbase)
         ld      (cfio_base), hl
         ld      a, (exec_oldbase + 2)
@@ -4837,10 +5069,22 @@ exec_back:
         ld      (cfio_svc), a
         pop     af
         call    ep_call_a
-        call    C_ARGADR
-        ld      de, 63
-        add     hl, de
-        ld      l, (hl)
+        ld      a, (io_flags)
+        and     1
+        jr      z, eb_code
+        ld      a, (io_status)
+        ld      l, a
+        ld      h, 0
+        call    fix_from_int
+        ex      de, hl
+        ld      a, (exec_code)
+        ld      l, a
+        ld      h, 0
+        call    fix_from_int
+        jp      mk_cons                 ; (code . status)
+eb_code:
+        ld      a, (exec_code)
+        ld      l, a
         ld      h, 0
         jp      pep_cont
 pep_fail:
@@ -4864,6 +5108,351 @@ pep_uend_false:
         call    ep_call_a
         jp      ret_false
 exec_key:       db      "TSHX"
+
+; io_seek: hl = position, de = io area low offset
+; (0x3000 feed / 0x5000 capture; the areas sit at
+; extent +0x13000 / +0x15000).  Positions the EMM
+; byte stream; bc = 0x0D03 on return.
+io_seek:
+        add     hl, de
+        ld      de, (exec_base)
+        add     hl, de
+        ld      a, (exec_base + 2)
+        adc     a, 1
+        ld      bc, 00d00h
+        out     (c), l
+        inc     c
+        out     (c), h
+        inc     c
+        out     (c), a
+        inc     c
+        ret
+
+; io_xfer: move (io_sec) sectors between the disk
+; (records from (io_rec) on drive (io_argn)) and the
+; extent io area at low offset (io_off).  io_dir 0 =
+; disk -> EMM, 1 = EMM -> disk.  Carry = IO failure.
+io_xfer:
+        ld      a, (io_sec)
+        or      a
+        ret     z
+        dec     a
+        ld      (io_sec), a
+        ld      a, (io_dir)
+        or      a
+        jr      nz, iox_out
+        ld      de, (io_rec)
+        ld      hl, tscm_loadbuf
+        ld      a, (io_argn)
+        or      a
+        jr      nz, iox_rr
+        call    C_DREAD
+        jr      iox_chk
+iox_rr:
+        call    C_RREAD
+iox_chk:
+        ret     c
+        ld      hl, 0
+        ld      de, (io_off)
+        call    io_seek
+        ld      hl, tscm_loadbuf
+        ld      de, 256
+iox_wl:
+        ld      a, (hl)
+        out     (c), a
+        inc     hl
+        dec     de
+        ld      a, d
+        or      e
+        jr      nz, iox_wl
+        jr      iox_next
+iox_out:
+        ld      hl, 0
+        ld      de, (io_off)
+        call    io_seek
+        ld      hl, tscm_loadbuf
+        ld      de, 256
+iox_rl:
+        in      a, (c)
+        ld      (hl), a
+        inc     hl
+        dec     de
+        ld      a, d
+        or      e
+        jr      nz, iox_rl
+        ld      de, (io_rec)
+        ld      hl, tscm_loadbuf
+        ld      a, (io_argn)
+        or      a
+        jr      nz, iox_rw
+        call    C_DWRITE
+        jr      iox_wchk
+iox_rw:
+        call    C_RWRITE
+iox_wchk:
+        ret     c
+iox_next:
+        ld      hl, (io_rec)
+        inc     hl
+        ld      (io_rec), hl
+        ld      hl, (io_off)
+        ld      de, 256
+        add     hl, de
+        ld      (io_off), hl
+        jp      io_xfer
+
+; io_stage_file: hl = name value, de = io area low
+; offset.  Stage the native file into the extent io
+; area; hl = size on return.  Carry = missing, over
+; the 8KB cap, or IO failure.
+io_stage_file:
+        ld      (io_off), de
+        call    file_find               ; hl = entry
+        ret     c
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (io_rec), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (sh_acc), de            ; size
+        ld      a, d
+        cp      020h
+        jr      c, ios_ok
+        jr      nz, ios_big
+        ld      a, e
+        or      a
+        jr      z, ios_ok
+ios_big:
+        scf
+        ret
+ios_ok:
+        ld      hl, (sh_acc)
+        ld      de, 255
+        add     hl, de
+        ld      a, h
+        ld      (io_sec), a
+        xor     a
+        ld      (io_dir), a
+        ld      a, (fs_drv)
+        ld      (io_argn), a
+        call    io_xfer
+        ret     c
+        ld      hl, (sh_acc)
+        or      a
+        ret
+
+; io_plant: copy the handler template to its seat,
+; fill its state, patch the KEYIN / CONOUT entries.
+io_plant:
+        ld      hl, ioh_start
+        ld      de, IOSEAT
+        ld      bc, ioh_end - ioh_start
+        ldir
+        ld      a, (io_flags)
+        ld      (IOSEAT + ioh_flags - ioh_start), a
+        xor     a
+        ld      (IOSEAT + ioh_ovf - ioh_start), a
+        ld      hl, (io_outlen)
+        ld      (IOSEAT + ioh_outlen - ioh_start), hl
+        ld      hl, (io_inlen)
+        ld      (IOSEAT + ioh_inlen - ioh_start), hl
+        ld      hl, 0
+        ld      (IOSEAT + ioh_inpos - ioh_start), hl
+        ld      hl, (exec_base)
+        ld      (IOSEAT + ioh_base - ioh_start), hl
+        ld      a, (exec_base + 2)
+        ld      (IOSEAT + ioh_base + 2 - ioh_start), a
+        ld      hl, (C_CONOUT + 1)
+        ld      (io_orig_co), hl
+        ld      (IOSEAT + ioh_orig_co + 1 - ioh_start), hl
+        ld      hl, (C_KEYIN + 1)
+        ld      (io_orig_ki), hl
+        ld      (IOSEAT + ioh_orig_ki + 1 - ioh_start), hl
+        ld      hl, IOSEAT
+        ld      (C_CONOUT + 1), hl
+        ld      hl, IOSEAT + ioh_keyin - ioh_start
+        ld      (C_KEYIN + 1), hl
+        ret
+
+; io_write_outfile: write the capture area back to
+; the outfile through FS_ALLOC / FS_COMMIT (the
+; stream writer's pair, no-reuse).  Failure sets
+; io_status = 2; the reservation is always committed
+; (length 0 on a sector failure) so nothing leaks.
+io_write_outfile:
+        ld      hl, (io_out_val)
+        call    name_from_string
+        jr      c, iow_fail
+        ld      hl, NAMEBUF
+        ld      de, K_NAMEBUF
+        ld      bc, 10
+        ldir
+        ld      a, (io_drv)
+        ld      (CUR_DRV), a
+        ld      hl, (io_outlen)
+        ld      de, 255
+        add     hl, de
+        ld      a, h
+        or      a
+        jr      nz, iow_sec
+        inc     a
+iow_sec:
+        ld      (io_sec), a
+        ld      l, a
+        ld      h, 0
+        ld      (K_FW_SEC), hl
+        ld      hl, 0
+        ld      (K_FW_LOAD), hl
+        ld      a, 1                    ; no-reuse
+        rst     008h
+        db      051h                    ; FS_ALLOC
+        jr      c, iow_fail
+        ld      (io_rec), hl            ; start record
+        ld      a, d
+        or      a
+        jr      nz, iow_xfer            ; reserved >= 256
+        ld      a, (io_sec)
+        cp      e
+        jr      c, iow_xfer
+        jr      z, iow_xfer
+        jr      iow_commit0             ; short reserve
+iow_xfer:
+        ld      hl, 05000h
+        ld      (io_off), hl
+        ld      a, 1
+        ld      (io_dir), a
+        ld      a, (io_drv)
+        ld      (io_argn), a
+        call    io_xfer
+        jr      c, iow_commit0
+        ld      hl, (io_outlen)
+        ld      (K_FW_LEN), hl
+        jr      iow_commit
+iow_commit0:
+        ld      hl, 0
+        ld      (K_FW_LEN), hl
+        ld      a, 2
+        ld      (io_status), a
+iow_commit:
+        ld      hl, 0
+        ld      (K_FW_LOAD), hl
+        rst     008h
+        db      052h                    ; FS_COMMIT
+        ret     nc
+iow_fail:
+        ld      a, 2
+        ld      (io_status), a
+        ret
+
+; The redirect handler template, copied to IOSEAT
+; before launch.  All state references are IOSEAT-
+; relative; internal calls are absolute to the seat.
+; CONOUT preserves every register; KEYIN returns the
+; fed code in A preserving BC/DE/HL.  Capture and
+; feed go through the EMM byte-stream ports, so the
+; data survives the snapshot restore.
+ioh_start:
+        push    af
+        ld      a, (IOSEAT + ioh_flags - ioh_start)
+        and     1
+        jr      nz, ioh_cap
+        pop     af
+        jp      IOSEAT + ioh_orig_co - ioh_start
+ioh_cap:
+        push    bc
+        push    de
+        push    hl
+        ld      hl, 7
+        add     hl, sp
+        ld      a, (hl)                 ; saved char
+        ld      (IOSEAT + ioh_char - ioh_start), a
+        ld      hl, (IOSEAT + ioh_outlen - ioh_start)
+        ld      a, h
+        cp      020h
+        jr      nc, ioh_ovfset
+        ld      de, 05000h
+        call    IOSEAT + ioh_seek - ioh_start
+        ld      a, (IOSEAT + ioh_char - ioh_start)
+        out     (c), a
+        ld      hl, (IOSEAT + ioh_outlen - ioh_start)
+        inc     hl
+        ld      (IOSEAT + ioh_outlen - ioh_start), hl
+        jr      ioh_codone
+ioh_ovfset:
+        ld      a, 1
+        ld      (IOSEAT + ioh_ovf - ioh_start), a
+ioh_codone:
+        pop     hl
+        pop     de
+        pop     bc
+        pop     af
+        ret
+ioh_keyin:
+        push    af
+        ld      a, (IOSEAT + ioh_flags - ioh_start)
+        and     2
+        jr      nz, ioh_feed
+        pop     af
+        jp      IOSEAT + ioh_orig_ki - ioh_start
+ioh_feed:
+        push    bc
+        push    de
+        push    hl
+        ld      hl, (IOSEAT + ioh_inpos - ioh_start)
+        ld      de, (IOSEAT + ioh_inlen - ioh_start)
+        or      a
+        sbc     hl, de
+        jr      nc, ioh_eof
+        ld      hl, (IOSEAT + ioh_inpos - ioh_start)
+        ld      de, 03000h
+        call    IOSEAT + ioh_seek - ioh_start
+        in      a, (c)
+        ld      (IOSEAT + ioh_char - ioh_start), a
+        ld      hl, (IOSEAT + ioh_inpos - ioh_start)
+        inc     hl
+        ld      (IOSEAT + ioh_inpos - ioh_start), hl
+        pop     hl
+        pop     de
+        pop     bc
+        inc     sp
+        inc     sp                      ; drop saved AF
+        ld      a, (IOSEAT + ioh_char - ioh_start)
+        ret
+ioh_eof:
+        pop     hl
+        pop     de
+        pop     bc
+        pop     af
+        jp      IOSEAT + ioh_orig_ki - ioh_start
+ioh_seek:
+        add     hl, de
+        ld      de, (IOSEAT + ioh_base - ioh_start)
+        add     hl, de
+        ld      a, (IOSEAT + ioh_base + 2 - ioh_start)
+        adc     a, 1
+        ld      bc, 00d00h
+        out     (c), l
+        inc     c
+        out     (c), h
+        inc     c
+        out     (c), a
+        inc     c
+        ret
+ioh_flags:      db      0
+ioh_ovf:        db      0
+ioh_char:       db      0
+ioh_outlen:     dw      0
+ioh_inlen:      dw      0
+ioh_inpos:      dw      0
+ioh_base:       ds      3
+ioh_orig_co:    jp      0
+ioh_orig_ki:    jp      0
+ioh_end:
 
 
 fs2_resolve:
@@ -5161,7 +5750,7 @@ eab_done:
 
 ; trampoline: copied to TRAMP (0xE640) before launch.
 ; All internal references are TRAMP-relative; data at
-; fixed offsets TD_* (code padded to 112 bytes).
+; fixed offsets TD_* (code padded to 120 bytes).
 tramp_start:
         ld      sp, (TRAMP + TD_HOSTSP)
         ld      hl, (TRAMP + TD_BASE)
@@ -5191,6 +5780,14 @@ tramp_cp1:
         ld      hl, (TRAMP + TD_LOAD)
         jp      (hl)
 tramp_restore:
+        ld      a, (TRAMP + TD_IOFLAG)
+        or      a
+        jr      z, tramp_noio
+        ld      hl, (IOSEAT + ioh_outlen - ioh_start)
+        ld      (TRAMP + TD_OUTLEN), hl
+        ld      a, (IOSEAT + ioh_ovf - ioh_start)
+        ld      (TRAMP + TD_OVF), a
+tramp_noio:
         ld      sp, (TRAMP + TD_HOSTSP)
         ld      hl, (TRAMP + TD_BASE)
         ld      a, (TRAMP + TD_BASE2)
@@ -5215,8 +5812,8 @@ tramp_cp2:
         ld      hl, (TRAMP + TD_CONT)
         jp      (hl)
 tramp_code_end:
-        ds      112 - (tramp_code_end - tramp_start)
-        ds      13                      ; TD_* data area
+        ds      120 - (tramp_code_end - tramp_start)
+        ds      17                      ; TD_* data area
 tramp_data_end:
 
 ; (string->symbol "name")

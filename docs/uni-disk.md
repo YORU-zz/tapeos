@@ -98,7 +98,7 @@ FS1 ディスクのデータ領域は1枚あたり 1232 ブロック
 `.SCMCORE2`はshell／tinybasic／smallc／yahbi／ep56／
 uni3に収録し、cc／uni／uni2には収録していません
 （uni／uni2の標準シェルLでは数値塔モジュールなしです）。
-RCSはshell.d88から外し、uni3にあります。PATH／LIBPATH 対応（前面の PATHRUN
+RCSはshell.d88から外し、uni3にあります。TSCMSH stdio結線（2026-12-16）でTSCM／TSCMSH／.SHBODYが増えてshell.d88が溢れたため、PATCHはshell.d88から外しました（fd.d88とUNI集合には収録）。PATH／LIBPATH 対応（前面の PATHRUN
 フォールバック、TSCM プリミティブ）で1枚目が再び溢れた
 ため、2026-12-15 のユーザー決定で3枚組化し、DATE／
 TIME／CAL／HELP／KANJI を1枚目から、RMM／STDIOTST を

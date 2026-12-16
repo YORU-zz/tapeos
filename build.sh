@@ -943,8 +943,8 @@ python3 - <<'PYEOF'
 import os
 for name in ("tscm", "tscmsh"):
     n = os.path.getsize("build/%s.bin" % name)
-    assert 0x4000 + n <= 0xa700, "%s overlaps cons arena: %d" % (name, n)
-    print("%s.bin: %d bytes (load 0x4000, cons arena 0xa700) PASS" % (name, n))
+    assert 0x4000 + n <= 0xab00, "%s overlaps cons arena: %d" % (name, n)
+    print("%s.bin: %d bytes (load 0x4000, cons arena 0xab00) PASS" % (name, n))
 PYEOF
 # YAHBI: the Hu-BASIC compatible interpreter (roadmap 57).
 # One source, two forms: the TOSD program (STANDALONE=0) and
@@ -976,6 +976,9 @@ PASMO="$PASMO" python3 tools/ccbuild.py
 echo "== disk / tape images =="
 tools/mkd88 build/tapeos.bin build/tapeos.d88
 tools/mkd88 build/bootstub.bin build/shell.d88 0x2000 0x2000 full tp=1c
+# PATCH moved off shell.d88 (TSCMSH stdio wiring grew
+# TSCM/TSCMSH/.SHBODY past the 1280-record cap); it
+# remains on fd.d88 and the UNI set.
 tools/putfiles build/shell.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
@@ -1057,8 +1060,7 @@ tools/putfiles build/shell.d88 --fs1 \
     build/date.bin DATE 0x4000 \
     build/time.bin TIME 0x4000 \
     build/cal.bin CAL 0x4000 \
-    build/diff.bin DIFF 0x4000 \
-    build/patch.bin PATCH 0x4000
+    build/diff.bin DIFF 0x4000
 tools/mkd88 build/bootstub.bin build/fd.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/fd.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
