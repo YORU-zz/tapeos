@@ -27,3 +27,4 @@ src/SAMPLE	7615344dc8d5ed4f5b77731bc81ecbdc5b2134eb47e6bb88b8c752069a46aee4	CALC
 tools/stub-template.bin	bd1b915a807d344da921776145fe56e02278125cd8be0ccbd0bd130436d93944	TOSR 自己再配置スタブのテンプレート（EDAS／NEWASM が逐語的に内蔵します。interface-spec §5.6）	MIT	自家生成
 build/	-	build.sh が本リポジトリのソースから生成する中間・最終生成物。外部由来のバイナリは含みません（代表成果物のバイト同一性は契約チェックが管理します）	MIT	自家生成
 dict/kjdict-s.bin	130dc5c11c64c5be9e9a1062ffd1d642e61bfee6130ad0c68fa1bf1cd2e8007b	SKK-JISYO.S（skk-dev/dict 0a164e6）から tools/mkkjdict で生成した KJDICT 形式のかな漢字変換辞書。生成元 dict/SKK-JISYO.S と GPL 本文 dict/COPYING.GPL-2.0 を同梱	GPL-2.0-or-later	skk-dev/dict
+images/tos-ipl.bin	245eff9a0f9e68bc1eed7e36bb1aa92f21f36488555697e786f430a5bada390f	本リポジトリのソース src/ipl_x1.z80 から build.sh で生成した自作IPL ROM（FDD 2D/2HD自動切替＋CMTフォールバック）	MIT	自家生成

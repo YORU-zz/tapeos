@@ -10,6 +10,9 @@
 # Outputs (in build/):
 #   tapeos.bin        M1 minimal boot program
 #   tapeos-shell.bin  TapeOS monitor shell (the OS body)
+#   ipl.bin           custom IPL ROM (src/ipl_x1.z80, MIT): FDD
+#                     2D/2HD auto-switch boot + CMT fallback;
+#                     install as IPLROM.X1 (docs/boot-and-ipl.md)
 #   bootstub.bin      two-stage boot stub (roadmap 50): loaded by
 #                     the IPL from the FD system area, it loads the
 #                     shell body (the TOSBODY file, a TOSR image)
@@ -180,6 +183,7 @@ echo "== assemble =="
 tools/address_ledger check build/tapeos-shell.lst build/epool.lst
 # Two-stage boot (roadmap 50): the stub the IPL loads, and the
 # shell body packaged as a TOSR relocatable image (TOSBODY).
+"$PASMO" src/ipl_x1.z80 build/ipl.bin build/ipl.lst
 "$PASMO" src/bootstub_core.z80 build/bootstub-core.bin
 "$PASMO" -I build src/bootstub_x1.z80 build/bootstub.bin build/bootstub.lst
 PASMO="$PASMO" tools/mkreloc tapeos.z80 machine_x1.inc \

@@ -1,0 +1,484 @@
+; ipl_x1.z80 - TapeOS custom IPL ROM for the X1 (MIT).
+;
+; A from-scratch minimal IPL whose one job the compatible
+; IPL (meister68k, CC0, unmodified) cannot do: boot a 2HD
+; system disk on its own.  The core gates every FDC access
+; on the guest-selected media type, which starts at 2D and
+; switches to 2HD only when the guest reads port 0xffe
+; (0xfff reads switch back).  The compatible IPL never
+; reads 0xffe, so it cannot even read the system area of
+; a 2HD disk (roadmap 179).  This IPL tries the current
+; selection, toggles it on failure, and toggles back for a
+; final attempt - the same failure-driven retry the FD
+; driver and the boot stub already use.
+;
+; Scope (deliberately narrow, see docs/boot-and-ipl.md):
+;   - FDD drive 0 boot, 2D and 2HD, HuBASIC boot header
+;     (interface-spec 3.5): record 0 to 0xfe00, then size
+;     bytes (rounded up to sectors) from the start record
+;     to the load address, ROM detached, jump to exec.
+;   - CMT boot as the fallback when the FDD path fails:
+;     info block + data block at the classic speed, same
+;     header fields.  No menu: FDD first, tape second.
+;   - No monitor, no EMM/BASIC-ROM boot, no other drives.
+;     For those, keep using the compatible IPL.
+;
+; The ROM is mapped at 0x0000 on reset; writes land in the
+; RAM underneath, so all variables live in RAM at 0xff00+.
+; Assemble: pasmo src/ipl_x1.z80 build/ipl.bin
+; Install: copy the binary as IPLROM.X1 in the core's
+; system directory (xmil: system/xmil/IPLROM.X1).
+
+        org     00000h
+
+HDR     equ     0fe00h          ; boot header buffer
+VARS    equ     0ff00h          ; RAM variables
+v_media equ     VARS+0          ; 0 = 2D selected, 1 = 2HD
+v_rec   equ     VARS+2          ; current record (LE16)
+v_buf   equ     VARS+4          ; current buffer (LE16)
+v_sec   equ     VARS+6
+v_side  equ     VARS+7
+v_trk   equ     VARS+8
+v_bcnt  equ     VARS+9
+v_size  equ     VARS+10         ; load size (LE16)
+v_load  equ     VARS+12         ; load address (LE16)
+v_exec  equ     VARS+14         ; exec address (LE16)
+v_nsec  equ     VARS+16         ; sectors left (LE16)
+v_byte  equ     VARS+18         ; tape byte assembly
+v_try   equ     VARS+19         ; FDD attempt counter
+
+FDCR    equ     00ff8h          ; FDC command/status
+FDSR    equ     00ffah          ; FDC sector register
+FDDR    equ     00ffbh          ; FDC data register
+FDNO    equ     00ffch          ; drive/side/motor select
+SUBCPU  equ     01900h          ; 80C49 data port
+PPIB    equ     01a01h          ; 8255 port B (bit1 tape in,
+                                ; bit6 sub-CPU busy)
+
+start:
+        di
+        ld      sp, 0e000h
+        xor     a
+        ld      (v_media), a    ; reset selection is 2D
+
+; ---------------------------------------------------------------
+; FDD boot: read record 0, validate the header, load, jump.
+; The whole attempt repeats with the media selection toggled
+; (2D -> 2HD -> 2D) before falling back to tape.
+; ---------------------------------------------------------------
+        ld      a, 3
+        ld      (v_try), a
+fdd_try:
+        ld      de, 0
+        ld      hl, HDR
+        call    dread1
+        jr      c, fdd_next
+        ld      a, (HDR)        ; boot flag must be 01h
+        dec     a
+        jr      nz, fdd_next
+        ld      hl, (HDR+012h)
+        ld      (v_size), hl
+        ld      a, h
+        or      l
+        jr      z, fdd_next     ; size 0 is not bootable
+        ld      hl, (HDR+014h)
+        ld      (v_load), hl
+        ld      hl, (HDR+016h)
+        ld      (v_exec), hl
+        ; sectors = ceil(size / 256)
+        ld      hl, (v_size)
+        ld      a, l
+        or      a
+        ld      a, h
+        jr      z, fdd_nsec
+        inc     a
+fdd_nsec:
+        ld      l, a
+        ld      h, 0
+        ld      (v_nsec), hl
+        ; start record = header +1eh/+1fh (LE16)
+        ld      hl, (HDR+01eh)
+        ld      (v_rec), hl
+        ld      hl, (v_load)
+        ld      (v_buf), hl
+fdd_load:
+        ld      hl, (v_nsec)
+        ld      a, h
+        or      l
+        jr      z, boot_go
+        dec     hl
+        ld      (v_nsec), hl
+        ld      de, (v_rec)
+        ld      hl, (v_buf)
+        call    dread1
+        jr      c, fdd_next     ; mid-load failure: next try
+        ld      hl, (v_rec)
+        inc     hl
+        ld      (v_rec), hl
+        ld      hl, (v_buf)
+        ld      de, 256
+        add     hl, de
+        ld      (v_buf), hl
+        jr      fdd_load
+fdd_next:
+        ld      a, (v_try)
+        dec     a
+        ld      (v_try), a
+        jp      z, cmt_boot
+        call    f_toggle
+        jr      fdd_try
+
+boot_go:
+        ld      bc, 01e00h      ; detach ROM (all RAM)
+        xor     a
+        out     (c), a
+        ld      hl, (v_exec)
+        jp      (hl)
+
+; f_toggle: flip the FDC media selection by reading 0ffeh
+; (2HD) or 0fffh (2D).  destroys af, bc.
+f_toggle:
+        ld      a, (v_media)
+        xor     001h
+        ld      (v_media), a
+        ld      bc, 00ffeh
+        or      a
+        jr      nz, ft_go
+        inc     c               ; 00fffh
+ft_go:
+        in      a, (c)
+        ret
+
+; dread1: read one 256-byte sector, de = record, hl = buffer.
+; carry set on error.  destroys af, bc, de, hl.
+; (Same protocol as the boot stub's dread1, which is the
+; read-only half of the shell FD driver.)
+dread1:
+        ld      (v_rec_tmp), de
+        ld      (v_buf), hl
+        ld      a, e
+        and     00fh
+        inc     a
+        ld      (v_sec), a      ; sector 1..16
+        ld      hl, (v_rec_tmp)
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l               ; hl = record >> 4
+        ld      a, l
+        and     001h
+        ld      (v_side), a
+        srl     l
+        ld      a, l
+        ld      (v_trk), a      ; track = record >> 5
+        ld      a, (v_side)
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        or      080h            ; motor on, drive 0
+        ld      bc, FDNO
+        out     (c), a
+        ld      bc, FDDR
+        ld      a, (v_trk)
+        out     (c), a
+        ld      bc, FDCR
+        ld      a, 01eh         ; seek
+        out     (c), a
+        call    fd_wait
+        jr      c, dr_fail
+        in      a, (c)
+        and     098h            ; NOTREADY/SEEKERR/CRCERR
+        jr      nz, dr_fail
+        ld      bc, FDSR
+        ld      a, (v_sec)
+        out     (c), a
+        call    fd_wait
+        jr      c, dr_fail
+        ld      hl, (v_buf)
+        xor     a
+        ld      (v_bcnt), a
+        ld      bc, FDCR
+        ld      a, 080h         ; READ
+        out     (c), a
+dr_byte:
+        ld      de, 0           ; DRQ timeout
+dr_poll:
+        dec     de
+        ld      a, d
+        or      e
+        jr      z, dr_fail
+        in      a, (c)
+        rrca
+        jr      nc, dr_fail     ; BUSY gone mid-sector
+        rrca
+        jr      nc, dr_poll     ; DRQ not yet
+        ld      c, 0fbh
+        in      a, (c)
+        ld      (hl), a
+        inc     hl
+        ld      c, 0f8h
+        ld      a, (v_bcnt)
+        inc     a
+        ld      (v_bcnt), a
+        jr      nz, dr_byte
+        in      a, (c)
+        and     09ch            ; NRDY/LOST/CRC/RNF
+        jr      nz, dr_fail
+        xor     a               ; motor off, carry = 0
+        ld      bc, FDNO
+        out     (c), a
+        ret
+dr_fail:
+        xor     a
+        ld      bc, FDNO
+        out     (c), a
+        scf
+        ret
+
+v_rec_tmp equ   VARS+20
+
+; fd_wait: wait until (status & 081h) == 0, bounded.
+; bc = FDCR on exit, carry set on timeout.
+fd_wait:
+        ld      bc, FDCR
+        ld      de, 0
+fdw_lp:
+        dec     de
+        ld      a, d
+        or      e
+        jr      z, fdw_to
+        in      a, (c)
+        and     081h
+        jr      nz, fdw_lp
+        or      a
+        ret
+fdw_to:
+        scf
+        ret
+
+; ---------------------------------------------------------------
+; CMT boot fallback: info block (32B + 2B checksum) then the
+; data block, classic speed.  Bit format and block framing
+; are the ones the shell tape IOCS reads (tape_x1.inc):
+; every bit cell starts with a rising edge, the level about
+; 185us later decides the bit; byte = start bit 1 + 8 bits
+; MSB first; info = leader 1s, 40 zeros, 41 ones, 34 bytes;
+; data = leader 1s, 20 zeros, 21 ones, payload.
+; ---------------------------------------------------------------
+cmt_boot:
+        ld      a, 2            ; PLAY
+        call    tp_ctrl
+        call    tp_skip1s
+        jr      c, ipl_halt
+        ld      d, 39
+        call    tp_skip0
+        jr      c, ipl_halt
+        ld      d, 41
+        call    tp_skip1
+        jr      c, ipl_halt
+        ld      hl, HDR
+        ld      de, 34
+        call    tp_readblk
+        jr      c, ipl_halt
+        ld      a, 1            ; STOP
+        call    tp_ctrl
+        ld      a, (HDR)
+        dec     a
+        jr      nz, ipl_halt
+        ld      hl, (HDR+012h)
+        ld      (v_size), hl
+        ld      a, h
+        or      l
+        jr      z, ipl_halt
+        ld      hl, (HDR+014h)
+        ld      (v_load), hl
+        ld      hl, (HDR+016h)
+        ld      (v_exec), hl
+        ld      a, 2            ; PLAY
+        call    tp_ctrl
+        call    tp_skip1s
+        jr      c, ipl_halt
+        ld      d, 19
+        call    tp_skip0
+        jr      c, ipl_halt
+        ld      d, 21
+        call    tp_skip1
+        jr      c, ipl_halt
+        ld      hl, (v_load)
+        ld      de, (v_size)
+        call    tp_readblk
+        jr      c, ipl_halt
+        ld      a, 1            ; STOP
+        call    tp_ctrl
+        jp      boot_go
+
+ipl_halt:
+        ld      a, 1            ; STOP (best effort)
+        call    tp_ctrl
+halt_lp:
+        di
+        jr      halt_lp
+
+; tp_ctrl: deck command a via the sub-CPU (0e9h + arg),
+; with the double ready-wait the deck needs.
+tp_ctrl:
+        push    af
+        ei
+        call    tp_waitwr
+        ld      bc, SUBCPU
+        ld      a, 0e9h
+        out     (c), a
+        call    tp_waitwr
+        di
+        call    tp_waitwr
+        ld      bc, SUBCPU
+        pop     af
+        out     (c), a
+        ret
+
+tp_waitwr:
+        ld      bc, PPIB
+tpw_w:
+        in      a, (c)
+        and     040h
+        jr      nz, tpw_w
+        ret
+
+; tp_edge: wait low then rising edge on PPIB bit1.
+; hl = timeout in polls (0 = about 1.1s), carry = timeout.
+tp_edge:
+        ld      bc, PPIB
+tpe_wl:
+        in      a, (c)
+        and     002h
+        jr      z, tpe_wr
+        dec     hl
+        ld      a, h
+        or      l
+        jr      nz, tpe_wl
+        scf
+        ret
+tpe_wr:
+        in      a, (c)
+        and     002h
+        jr      nz, tpe_ok
+        dec     hl
+        ld      a, h
+        or      l
+        jr      nz, tpe_wr
+        scf
+        ret
+tpe_ok:
+        or      a
+        ret
+
+; tp_rdbit: one bit -> a = 0/1, carry = error.
+tp_rdbit:
+        ld      hl, 0
+        call    tp_edge
+        ret     c
+        ld      a, 40           ; sample about 185us later
+tprd_d:
+        dec     a
+        jr      nz, tprd_d
+        ld      bc, PPIB
+        in      a, (c)
+        and     002h
+        jr      nz, tprd_1
+        xor     a
+        ret
+tprd_1:
+        ld      a, 1
+        ret
+
+; tp_rdbyte: one byte -> a, carry = error.  preserves hl.
+tp_rdbyte:
+        push    hl
+        call    tp_rdbit        ; start bit must be 1
+        jr      c, tprb_x
+        or      a
+        jr      nz, tprb_go
+        scf
+        jr      tprb_x
+tprb_go:
+        xor     a
+        ld      (v_byte), a
+        ld      b, 8
+tprb_l:
+        ld      a, (v_byte)
+        add     a, a
+        ld      (v_byte), a
+        push    bc
+        call    tp_rdbit
+        pop     bc
+        jr      c, tprb_x
+        ld      c, a
+        ld      a, (v_byte)
+        or      c
+        ld      (v_byte), a
+        djnz    tprb_l
+        ld      a, (v_byte)
+        and     a
+tprb_x:
+        pop     hl
+        ret
+
+; tp_skip1s: skip a leader of >=255 ones and any further
+; ones up to and including the first 0.  carry = error.
+tp_skip1s:
+        ld      d, 0ffh
+tps1_l:
+        call    tp_rdbit
+        ret     c
+        or      a
+        jr      z, tps1_r
+        dec     d
+        jr      nz, tps1_l
+tps1_r:
+        call    tp_rdbit
+        ret     c
+        or      a
+        jr      nz, tps1_r
+        ret
+
+; tp_skip0 / tp_skip1: skip exactly d more 0s / 1s.
+tp_skip0:
+        call    tp_rdbit
+        ret     c
+        or      a
+        jr      nz, tps_err
+        dec     d
+        jr      nz, tp_skip0
+        ret
+tp_skip1:
+        call    tp_rdbit
+        ret     c
+        or      a
+        jr      z, tps_err
+        dec     d
+        jr      nz, tp_skip1
+        ret
+tps_err:
+        scf
+        ret
+
+; tp_readblk: de bytes to hl.  carry = error.
+tp_readblk:
+        call    tp_rdbyte
+        ret     c
+        ld      (hl), a
+        inc     hl
+        dec     de
+        ld      a, d
+        or      e
+        jr      nz, tp_readblk
+        and     a
+        ret
+
+        db      "TOS-IPL 1"
+ipl_end:
