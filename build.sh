@@ -88,6 +88,7 @@
 #   capdet.bin        CAPDET capability detail driver
 #                     (TOSD program, load 0x4000; roadmap 94)
 #   width.bin         WIDTH text column switch 40/80
+#   rgcs.bin          RGCS PCG / gaiji editor (GAIJI8)
 #                     (TOSD program, load 0x4000;
 #                     roadmap 232)
 #   systst.bin        SYSTST RST 08H system-call layer
@@ -408,6 +409,18 @@ PYEOF
 # WIDTH (roadmap 232): text column mode switch 40/80 via
 # SYS_DISP_MODE; no argument reports the current width.
 "$PASMO" src/width.z80 build/width.bin build/width.lst
+# RGCS (user request 2026-12-15): PCG / gaiji editor.
+# Edits the GAIJI8 file on the machine (ku 85..94);
+# raw-dump import/export links tools/mkgaiji.
+# Packed on uni3.d88 and mdv.d88 (the gaiji consumer
+# disk); shell.d88 is exactly full.
+"$PASMO" src/rgcs.z80 build/rgcs.bin build/rgcs.lst
+python3 - <<'PYEOF'
+import os
+n = os.path.getsize("build/rgcs.bin")
+assert n <= 0x2800, f"rgcs.bin too big: {n}"
+print(f"rgcs.bin: {n} bytes (cap 10240) PASS")
+PYEOF
 # CAPSUM / CAPDET (roadmap 94): capability summary/detail
 # drivers, independent of each other (src/capdef.inc).
 "$PASMO" src/capsum.z80 build/capsum.bin build/capsum.lst
@@ -1109,7 +1122,8 @@ tools/putfiles build/mdv.d88 --fs1 \
     src/GUIDE.MD GUIDE.MD 0 \
     src/REF.MD REF.MD 0 \
     src/JIS.MD JIS.MD 0 \
-    src/KANJI.MD KANJI.MD 0
+    src/KANJI.MD KANJI.MD 0 \
+    build/rgcs.bin RGCS 0x4000
 tools/mkd88 build/bootstub.bin build/calc.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/calc.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
@@ -1498,6 +1512,7 @@ tools/putfiles build/uni3.d88 --fs1 \
     build/ime.bin IME 0x4000 \
     build/imetest.bin IMETEST 0x4000 \
     build/width.bin WIDTH 0x4000 \
+    build/rgcs.bin RGCS 0x4000 \
     build/tscmsh.bin TSCMSH 0x4000 \
     build/disasm.bin DISASM 0x4000 \
     build/gramon.bin GRAMON 0x4000 \

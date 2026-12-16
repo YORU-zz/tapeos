@@ -1,0 +1,1719 @@
+; rgcs.z80 - RGCS: PCG / gaiji editor (TOSD program,
+; load 0x4000). User request 2026-12-15: after the
+; GAIJI8 gaiji-font loading landed, the RGCS-series
+; PCG editor is needed to create and edit GAIJI8 on
+; the machine, linked with tools/mkgaiji.
+;
+; The protagonist's PCG editor (novel ep.7, HuBASIC,
+; 40-column screen, all 256 PCG characters) is the
+; reproduction target in spirit; this TapeOS form is
+; the gaiji editor the exhibit set needs: it edits
+; the GAIJI8 file itself (JIS ku 85..94, ten 1..94,
+; 8x8 glyphs, 7,536 bytes with the GAI8 header that
+; MDV / KSCED / JCON load), so a glyph drawn here is
+; usable by the kanji display with no conversion.
+; The mkgaiji link runs both ways: a raw glyph dump
+; (8 bytes per glyph, 7,520 bytes, the mkgaiji input
+; shape) named on the command line is imported, and
+; the E key exports the glyph area as RGCS.PCG in
+; that same raw shape for tools/mkgaiji on the host.
+;
+; Run: R RGCS, then
+;   G 4000 [0|1] [NAME]  edit NAME (drive 0 = FD,
+;                        1 = RAMDISK, default FD;
+;                        default name GAIJI8; a
+;                        missing file starts as a
+;                        new empty GAIJI8)
+; Argument form follows roadmap 82; -V / --version
+; prints the banner only. Editing is interactive.
+;
+; Keys:
+;   h l j k / arrows  move in the 8x8 grid
+;   SPACE / x         toggle pixel
+;   1 / 0             set / clear pixel
+;   n / p             next / previous slot (ten,
+;                     wrapping into ku)
+;   N / P             ten +10 / -10
+;   ] / [             ku +1 / -1
+;   g                 go to ku/ten (prompt)
+;   c / v             copy glyph / paste glyph
+;   u                 undo last glyph change (swap)
+;   C                 clear glyph
+;   i                 invert glyph
+;   < > ^ _           shift glyph left/right/up/
+;                     down (wrapping)
+;   s                 save (GAIJI8 form)
+;   e                 export raw dump RGCS.PCG
+;   q / ESC           quit (asks again when dirty)
+;
+; Files: native formats only (TOSD legacy / FS1
+; ver.0 through the embedded fs1prog layer, the TVI
+; COPY write pattern; FS1 ver.1 through the FSMOD
+; FS2 services, the COPY pattern). A damaged FS1
+; index (mode 2) is refused. The buffer is the
+; staging area at 0x8000 (7,536 bytes); a resident
+; pool module at 0x9000 is not touched. X1 only.
+;
+; Assemble from the tapeos/ directory.
+
+IOCS_BASE       equ     0e400h
+DIRBUF          equ     06800h
+IDXBUF          equ     06900h
+GBUF            equ     08000h
+GSIZE           equ     7536
+RAW_SIZE        equ     7520
+KU_FIRST        equ     85
+KU_MAX          equ     94
+TEN_MAX         equ     94
+
+        org     04000h
+        jp      rg_main
+
+        include "src/fs1prog.inc"
+        include "src/fs2cons.inc"
+        include "src/arglib.inc"
+        include "src/veropt.inc"
+
+C_KEYIN         equ     IOCS_BASE + 3 * 1
+C_CLRSCR        equ     IOCS_BASE + 3 * 6
+C_LOCATE        equ     IOCS_BASE + 3 * 7
+
+rg_main:
+        call    ver_check               ; -V/--version?
+        ret     c                       ; banner only
+        xor     a
+        ld      (fs_drv), a             ; default FD
+        ld      (dirty), a
+        ld      (quit), a
+        ld      (quit_arm), a
+        ld      (cx), a
+        ld      (cy), a
+        ld      a, KU_FIRST
+        ld      (ku), a
+        ld      a, 1
+        ld      (ten), a
+        ld      hl, msg_none
+        ld      (msgptr), hl
+        ; default name GAIJI8
+        ld      hl, def_name
+        ld      de, fname
+        ld      bc, 10
+        ldir
+        call    get_argc
+        or      a
+        jp      z, rg_load
+        ld      (argc), a
+        xor     a
+        ld      (argi), a
+        ld      a, (argc)
+        cp      2
+        jp      c, rg_argname
+        xor     a
+        call    arg_nth                 ; argv[0]
+        ld      a, (hl)
+        cp      '0'
+        jp      z, rg_argdrv
+        cp      '1'
+        jp      nz, rg_argname
+rg_argdrv:
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jp      nz, rg_argname          ; not exactly 0/1
+        dec     hl
+        ld      a, (hl)
+        sub     '0'
+        ld      (fs_drv), a
+        ld      a, 1
+        ld      (argi), a
+        ld      a, (argc)
+        cp      2
+        jp      c, rg_load               ; drive only
+rg_argname:
+        ld      a, (argi)
+        call    arg_nth                 ; hl = name
+        call    parse_name
+        jp      c, rg_badname
+        ld      hl, NAMEBUF
+        ld      de, fname
+        ld      bc, 10
+        ldir
+rg_load:
+        call    load_file
+        jp      c, rg_loaderr           ; message printed
+rg_loop:
+        call    redraw
+        call    C_KEYIN
+        call    handle_key
+        ld      a, (quit)
+        or      a
+        jp      z, rg_loop
+        call    C_CLRSCR
+        ret
+rg_badname:
+        ld      hl, msg_badname
+        jp      C_PRTMSG
+rg_loaderr:
+        ret                             ; load_file printed
+
+def_name:       db      "GAIJI8    "
+
+; ---------------------------------------------------------------
+; glyph addressing
+; ---------------------------------------------------------------
+
+; glyph_ptr: -> HL = current glyph (8 bytes in GBUF)
+glyph_ptr:
+        ld      a, (ku)
+        sub     KU_FIRST                ; 0..9
+        ld      l, a
+        ld      h, 0
+        ; hl = (ku-85) * 94 = *64 + *16 + *8 + *4 + *2
+        add     hl, hl                  ; *2
+        push    hl
+        add     hl, hl                  ; *4
+        push    hl
+        add     hl, hl                  ; *8
+        push    hl
+        add     hl, hl                  ; *16
+        push    hl
+        add     hl, hl
+        add     hl, hl                  ; *64
+        pop     de
+        add     hl, de                  ; +16
+        pop     de
+        add     hl, de                  ; +8
+        pop     de
+        add     hl, de                  ; +4
+        pop     de
+        add     hl, de                  ; +2 = *94
+        ld      a, (ten)
+        dec     a
+        ld      e, a
+        ld      d, 0
+        add     hl, de                  ; slot index
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; *8 bytes
+        ld      de, GBUF + 16
+        add     hl, de
+        ret
+
+; pixel_bit: -> A = bit mask for (cx)
+pixel_bit:
+        ld      a, (cx)
+        ld      b, a
+        ld      a, 080h
+        inc     b
+pb_lp:
+        dec     b
+        ret     z
+        rrca
+        jp      pb_lp
+
+; snapshot: current glyph -> undobuf (before a change)
+snapshot:
+        call    glyph_ptr
+        ld      de, undobuf
+        ld      bc, 8
+        ldir
+        ret
+
+mark_dirty:
+        ld      a, 1
+        ld      (dirty), a
+        xor     a
+        ld      (quit_arm), a
+        ret
+
+; ---------------------------------------------------------------
+; keys
+; ---------------------------------------------------------------
+
+handle_key:
+        ld      (key), a
+        cp      'q'
+        jp      z, hk_quit
+        cp      01bh                    ; ESC
+        jp      z, hk_quit
+        ; any other key disarms the quit confirm
+        xor     a
+        ld      (quit_arm), a
+        ld      a, (key)
+        cp      'h'
+        jp      z, hk_left
+        cp      01dh                    ; left arrow
+        jp      z, hk_left
+        cp      'l'
+        jp      z, hk_right
+        cp      01ch                    ; right arrow
+        jp      z, hk_right
+        cp      'k'
+        jp      z, hk_up
+        cp      01eh                    ; up arrow
+        jp      z, hk_up
+        cp      'j'
+        jp      z, hk_down
+        cp      01fh                    ; down arrow
+        jp      z, hk_down
+        cp      ' '
+        jp      z, hk_toggle
+        cp      'x'
+        jp      z, hk_toggle
+        cp      00dh                    ; ENTER toggles too
+        jp      z, hk_toggle
+        cp      '1'
+        jp      z, hk_set
+        cp      '0'
+        jp      z, hk_clear_px
+        cp      'n'
+        jp      z, hk_next
+        cp      'p'
+        jp      z, hk_prev
+        cp      'N'
+        jp      z, hk_next10
+        cp      'P'
+        jp      z, hk_prev10
+        cp      ']'
+        jp      z, hk_ku_up
+        cp      '['
+        jp      z, hk_ku_dn
+        cp      'g'
+        jp      z, hk_goto
+        cp      'c'
+        jp      z, hk_copy
+        cp      'v'
+        jp      z, hk_paste
+        cp      'u'
+        jp      z, hk_undo
+        cp      'C'
+        jp      z, hk_clear
+        cp      'i'
+        jp      z, hk_invert
+        cp      '<'
+        jp      z, hk_shl
+        cp      '>'
+        jp      z, hk_shr
+        cp      '^'
+        jp      z, hk_shu
+        cp      '_'
+        jp      z, hk_shd
+        cp      's'
+        jp      z, hk_save
+        cp      'e'
+        jp      z, hk_export
+        ret
+
+hk_quit:
+        ld      a, (dirty)
+        or      a
+        jp      z, hk_quit_go
+        ld      a, (quit_arm)
+        or      a
+        jp      nz, hk_quit_go
+        ld      a, 1
+        ld      (quit_arm), a
+        ld      hl, msg_dirty_q
+        ld      (msgptr), hl
+        ret
+hk_quit_go:
+        ld      a, 1
+        ld      (quit), a
+        ret
+
+hk_left:
+        ld      a, (cx)
+        or      a
+        ret     z
+        dec     a
+        ld      (cx), a
+        ret
+hk_right:
+        ld      a, (cx)
+        cp      7
+        ret     nc
+        inc     a
+        ld      (cx), a
+        ret
+hk_up:
+        ld      a, (cy)
+        or      a
+        ret     z
+        dec     a
+        ld      (cy), a
+        ret
+hk_down:
+        ld      a, (cy)
+        cp      7
+        ret     nc
+        inc     a
+        ld      (cy), a
+        ret
+
+; cur_row: -> HL = current glyph row byte address,
+; A = pixel mask
+cur_row:
+        call    glyph_ptr
+        ld      a, (cy)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        push    hl
+        call    pixel_bit
+        pop     hl
+        ret
+
+hk_toggle:
+        call    snapshot
+        call    cur_row
+        xor     (hl)
+        ld      (hl), a
+        jp      mark_dirty
+hk_set:
+        call    snapshot
+        call    cur_row
+        or      (hl)
+        ld      (hl), a
+        jp      mark_dirty
+hk_clear_px:
+        call    snapshot
+        call    cur_row
+        cpl
+        and     (hl)
+        ld      (hl), a
+        jp      mark_dirty
+
+hk_next:
+        ld      a, (ten)
+        cp      TEN_MAX
+        jp      z, hk_next_ku
+        inc     a
+        ld      (ten), a
+        ret
+hk_next_ku:
+        ld      a, (ku)
+        cp      KU_MAX
+        ret     z                       ; last slot
+        inc     a
+        ld      (ku), a
+        ld      a, 1
+        ld      (ten), a
+        ret
+hk_prev:
+        ld      a, (ten)
+        cp      1
+        jp      z, hk_prev_ku
+        dec     a
+        ld      (ten), a
+        ret
+hk_prev_ku:
+        ld      a, (ku)
+        cp      KU_FIRST
+        ret     z                       ; first slot
+        dec     a
+        ld      (ku), a
+        ld      a, TEN_MAX
+        ld      (ten), a
+        ret
+hk_next10:
+        ld      b, 10
+hk_n10_lp:
+        push    bc
+        call    hk_next
+        pop     bc
+        djnz    hk_n10_lp
+        ret
+hk_prev10:
+        ld      b, 10
+hk_p10_lp:
+        push    bc
+        call    hk_prev
+        pop     bc
+        djnz    hk_p10_lp
+        ret
+hk_ku_up:
+        ld      a, (ku)
+        cp      KU_MAX
+        ret     z
+        inc     a
+        ld      (ku), a
+        ret
+hk_ku_dn:
+        ld      a, (ku)
+        cp      KU_FIRST
+        ret     z
+        dec     a
+        ld      (ku), a
+        ret
+
+; hk_goto: prompt "KU TEN" on the message row
+hk_goto:
+        ld      h, 0
+        ld      l, 23
+        call    C_LOCATE
+        ld      hl, msg_goto
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 12
+        call    C_GETLIN
+        or      a
+        ret     z
+        ld      hl, linebuf
+        call    parse_dec               ; -> A, HL past
+        ret     c
+        ld      (tmp_ku), a
+        call    skip_sp
+        call    parse_dec
+        ret     c
+        ld      (tmp_ten), a
+        ld      a, (tmp_ku)
+        cp      KU_FIRST
+        ret     c
+        cp      KU_MAX + 1
+        ret     nc
+        ld      a, (tmp_ten)
+        or      a
+        ret     z
+        cp      TEN_MAX + 1
+        ret     nc
+        ld      a, (tmp_ku)
+        ld      (ku), a
+        ld      a, (tmp_ten)
+        ld      (ten), a
+        ret
+
+skip_sp:
+        ld      a, (hl)
+        cp      ' '
+        ret     nz
+        inc     hl
+        jp      skip_sp
+
+; parse_dec: HL = text -> A = value (0..255),
+; HL past the digits. carry = no digit / overflow.
+parse_dec:
+        ld      c, 0                    ; value
+        ld      b, 0                    ; digit count
+pd_lp:
+        ld      a, (hl)
+        cp      '0'
+        jp      c, pd_done
+        cp      '9' + 1
+        jp      nc, pd_done
+        sub     '0'
+        ld      e, a
+        ld      a, c
+        ; c = c*10 + e, refuse > 255
+        push    hl
+        ld      l, c
+        ld      h, 0
+        add     hl, hl
+        push    hl
+        add     hl, hl
+        add     hl, hl
+        pop     de
+        add     hl, de                  ; *10
+        ld      a, e
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, h
+        or      a
+        pop     hl
+        jp      nz, pd_bad
+        ld      a, l
+        ld      c, a
+        inc     hl
+        inc     b
+        jp      pd_lp
+pd_done:
+        ld      a, b
+        or      a
+        jp      z, pd_bad
+        ld      a, c
+        or      a
+        ret
+pd_bad:
+        scf
+        ret
+
+hk_copy:
+        call    glyph_ptr
+        ld      de, clipbuf
+        ld      bc, 8
+        ldir
+        ld      hl, msg_copied
+        ld      (msgptr), hl
+        ret
+hk_paste:
+        call    snapshot
+        call    glyph_ptr
+        ex      de, hl
+        ld      hl, clipbuf
+        ld      bc, 8
+        ldir
+        jp      mark_dirty
+hk_undo:
+        call    glyph_ptr
+        ld      de, tmpbuf
+        ld      bc, 8
+        ldir                            ; tmp = current
+        call    glyph_ptr
+        ex      de, hl
+        ld      hl, undobuf
+        ld      bc, 8
+        ldir                            ; current = undo
+        ld      hl, tmpbuf
+        ld      de, undobuf
+        ld      bc, 8
+        ldir                            ; undo = tmp (redo)
+        jp      mark_dirty
+hk_clear:
+        call    snapshot
+        call    glyph_ptr
+        ld      b, 8
+        xor     a
+hk_cl_lp:
+        ld      (hl), a
+        inc     hl
+        djnz    hk_cl_lp
+        jp      mark_dirty
+hk_invert:
+        call    snapshot
+        call    glyph_ptr
+        ld      b, 8
+hk_iv_lp:
+        ld      a, (hl)
+        cpl
+        ld      (hl), a
+        inc     hl
+        djnz    hk_iv_lp
+        jp      mark_dirty
+hk_shl:
+        call    snapshot
+        call    glyph_ptr
+        ld      b, 8
+hk_sl_lp:
+        ld      a, (hl)
+        rlca
+        ld      (hl), a
+        inc     hl
+        djnz    hk_sl_lp
+        jp      mark_dirty
+hk_shr:
+        call    snapshot
+        call    glyph_ptr
+        ld      b, 8
+hk_sr_lp:
+        ld      a, (hl)
+        rrca
+        ld      (hl), a
+        inc     hl
+        djnz    hk_sr_lp
+        jp      mark_dirty
+hk_shu:
+        call    snapshot
+        call    glyph_ptr
+        push    hl
+        ld      a, (hl)                  ; top row wraps
+        ld      (tmpbuf), a
+        pop     hl
+        push    hl
+        inc     hl
+        pop     de                      ; de = glyph
+        ld      bc, 7
+        ldir                            ; rows 1..7 up
+        ld      a, (tmpbuf)
+        ld      (de), a                 ; de = glyph+7
+        jp      mark_dirty
+hk_shd:
+        call    snapshot
+        call    glyph_ptr
+        ld      de, 7
+        add     hl, de
+        ld      a, (hl)                  ; bottom row wraps
+        ld      (tmpbuf), a
+        ld      d, h
+        ld      e, l                    ; de = glyph+7
+        dec     hl                      ; hl = glyph+6
+        ld      bc, 7
+        lddr                            ; rows 0..6 down
+        inc     de                      ; de = glyph
+        ld      a, (tmpbuf)
+        ld      (de), a
+        jp      mark_dirty
+
+hk_save:
+        ld      hl, fname
+        ld      (sv_name), hl
+        ld      hl, GBUF
+        ld      (sv_addr), hl
+        ld      hl, GSIZE
+        ld      (sv_len), hl
+        call    save_buffer
+        jp      c, hk_save_err
+        xor     a
+        ld      (dirty), a
+        ld      hl, msg_saved
+        ld      (msgptr), hl
+        ret
+hk_save_err:
+        ret                             ; msgptr set
+hk_export:
+        ld      hl, exp_name
+        ld      (sv_name), hl
+        ld      hl, GBUF + 16
+        ld      (sv_addr), hl
+        ld      hl, RAW_SIZE
+        ld      (sv_len), hl
+        call    save_buffer
+        jp      c, hk_save_err
+        ld      hl, msg_exported
+        ld      (msgptr), hl
+        ret
+exp_name:       db      "RGCS.PCG  "
+
+; ---------------------------------------------------------------
+; screen
+; ---------------------------------------------------------------
+
+; locate: H = x, L = y (preserves BC/DE/HL)
+locate:
+        push    bc
+        push    de
+        push    hl
+        call    C_LOCATE
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+
+; putc: A = char (preserves BC/DE/HL)
+putc:
+        push    bc
+        push    de
+        push    hl
+        call    C_CONOUT
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+
+; puts: HL = NUL-terminated string
+puts:
+        ld      a, (hl)
+        or      a
+        ret     z
+        push    hl
+        call    putc
+        pop     hl
+        inc     hl
+        jp      puts
+
+; prt_dec2: A = 0..99 as two digits
+prt_dec2:
+        ld      b, '0' - 1
+pd2_lp:
+        inc     b
+        sub     10
+        jp      nc, pd2_lp
+        add     a, 10 + '0'
+        push    af
+        ld      a, b
+        call    putc
+        pop     af
+        jp      putc
+
+; prt_dec: HL = value, decimal, no padding
+prt_dec:
+        ld      de, 1000
+        call    prt_digit
+        ld      de, 100
+        call    prt_digit
+        ld      de, 10
+        call    prt_digit
+        ld      a, l
+        add     a, '0'
+        jp      putc
+; prt_digit: HL, DE = place; prints one digit when
+; the value reaches the place or a digit was printed
+prt_digit:
+        ld      a, (dec_started)
+        or      a
+        jp      nz, prd_go
+        push    hl
+        or      a
+        sbc     hl, de
+        pop     hl
+        ret     c                       ; below place
+prd_go:
+        ld      a, 1
+        ld      (dec_started), a
+        ld      b, '0' - 1
+prd_lp:
+        inc     b
+        or      a
+        sbc     hl, de
+        jp      nc, prd_lp
+        add     hl, de
+        ld      a, b
+        push    hl
+        call    putc
+        pop     hl
+        ret
+
+prt_hex2:
+        push    af
+        rrca
+        rrca
+        rrca
+        rrca
+        call    prt_hex1
+        pop     af
+prt_hex1:
+        and     00fh
+        cp      10
+        jp      c, ph_num
+        add     a, 'A' - 10
+        jp      putc
+ph_num:
+        add     a, '0'
+        jp      putc
+
+; held_count: -> HL = slots with a non-zero glyph
+held_count:
+        ld      hl, GBUF + 16
+        ld      bc, 940                 ; slots left
+        ld      de, 0                   ; held
+hc_lp:
+        push    bc
+        push    hl
+        ld      b, 8
+        xor     a
+hc_row:
+        or      (hl)
+        inc     hl
+        djnz    hc_row
+        pop     hl
+        pop     bc
+        or      a
+        jp      z, hc_next
+        inc     de
+hc_next:
+        push    bc
+        ld      bc, 8
+        add     hl, bc
+        pop     bc
+        dec     bc
+        ld      a, b
+        or      c
+        jp      nz, hc_lp
+        ex      de, hl
+        ret
+
+redraw:
+        call    C_CLRSCR
+        ; title row
+        ld      hl, msg_title
+        call    puts
+        ld      hl, fname
+        call    prt_name10
+        ld      a, (dirty)
+        or      a
+        jp      z, rd_nodirty
+        ld      hl, msg_dirty_mark
+        call    puts
+rd_nodirty:
+        ; slot row
+        ld      h, 0
+        ld      l, 1
+        call    locate
+        ld      hl, msg_ku
+        call    puts
+        ld      a, (ku)
+        call    prt_dec2
+        ld      hl, msg_ten
+        call    puts
+        ld      a, (ten)
+        call    prt_dec2
+        ld      hl, msg_held
+        call    puts
+        call    held_count
+        xor     a
+        ld      (dec_started), a
+        call    prt_dec
+        ld      hl, msg_held2
+        call    puts
+        ; grid + preview
+        xor     a
+        ld      (draw_y), a
+rd_row:
+        call    glyph_ptr
+        ld      a, (draw_y)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, (hl)
+        ld      (rowbyte), a
+        xor     a
+        ld      (draw_x), a
+rd_cell:
+        ; locate grid cell: x = 2 + draw_x*3, y = 3+draw_y
+        ld      a, (draw_x)
+        add     a, a
+        ld      b, a
+        ld      a, (draw_x)
+        add     a, b
+        add     a, 2
+        ld      h, a
+        ld      a, (draw_y)
+        add     a, 3
+        ld      l, a
+        call    locate
+        ; cursor brackets?
+        ld      a, (draw_x)
+        ld      b, a
+        ld      a, (cx)
+        cp      b
+        jp      nz, rd_nocur
+        ld      a, (draw_y)
+        ld      b, a
+        ld      a, (cy)
+        cp      b
+        jp      nz, rd_nocur
+        ld      a, '<'
+        call    putc
+        call    rd_pixel
+        ld      a, '>'
+        call    putc
+        jp      rd_cell_next
+rd_nocur:
+        ld      a, ' '
+        call    putc
+        call    rd_pixel
+        ld      a, ' '
+        call    putc
+rd_cell_next:
+        ld      a, (draw_x)
+        inc     a
+        ld      (draw_x), a
+        cp      8
+        jp      nz, rd_cell
+        ; preview at x=30: 8 pixels, 1 char each
+        ld      h, 30
+        ld      a, (draw_y)
+        add     a, 3
+        ld      l, a
+        call    locate
+        ld      a, (rowbyte)
+        ld      (tmpbyte), a
+        ld      b, 8
+rd_pv:
+        ld      a, (tmpbyte)
+        rlca
+        ld      (tmpbyte), a
+        jp      c, rd_pv_on
+        ld      a, '.'
+        jp      rd_pv_put
+rd_pv_on:
+        ld      a, '#'
+rd_pv_put:
+        push    bc
+        call    putc
+        pop     bc
+        djnz    rd_pv
+        ld      a, (draw_y)
+        inc     a
+        ld      (draw_y), a
+        cp      8
+        jp      nz, rd_row
+        ; hex row
+        ld      h, 2
+        ld      l, 12
+        call    locate
+        call    glyph_ptr
+        ld      b, 8
+rd_hex:
+        ld      a, (hl)
+        push    hl
+        push    bc
+        call    prt_hex2
+        ld      a, ' '
+        call    putc
+        pop     bc
+        pop     hl
+        inc     hl
+        djnz    rd_hex
+        ; help rows
+        ld      h, 0
+        ld      l, 14
+        call    locate
+        ld      hl, msg_help1
+        call    puts
+        ld      h, 0
+        ld      l, 15
+        call    locate
+        ld      hl, msg_help2
+        call    puts
+        ld      h, 0
+        ld      l, 16
+        call    locate
+        ld      hl, msg_help3
+        call    puts
+        ld      h, 0
+        ld      l, 17
+        call    locate
+        ld      hl, msg_help4
+        call    puts
+        ; message row
+        ld      h, 0
+        ld      l, 23
+        call    locate
+        ld      hl, (msgptr)
+        call    puts
+        ; park the cursor on the grid cell
+        ld      a, (cx)
+        add     a, a
+        ld      b, a
+        ld      a, (cx)
+        add     a, b
+        add     a, 3
+        ld      h, a
+        ld      a, (cy)
+        add     a, 3
+        ld      l, a
+        jp      locate
+
+; rd_pixel: print '#' or '.' for (draw_x, draw_y)
+rd_pixel:
+        ld      a, (draw_x)
+        ld      b, a
+        ld      a, 080h
+        inc     b
+rdp_lp:
+        dec     b
+        jp      z, rdp_test
+        rrca
+        jp      rdp_lp
+rdp_test:
+        ld      b, a
+        ld      a, (rowbyte)
+        and     b
+        jp      z, rdp_off
+        ld      a, '#'
+        jp      putc
+rdp_off:
+        ld      a, '.'
+        jp      putc
+
+; prt_name10: HL = 10-byte space-padded name
+prt_name10:
+        ld      b, 10
+pn10_lp:
+        ld      a, (hl)
+        cp      ' '
+        ret     z
+        push    hl
+        push    bc
+        call    putc
+        pop     bc
+        pop     hl
+        inc     hl
+        djnz    pn10_lp
+        ret
+
+; ---------------------------------------------------------------
+; file load / save (fs1prog layer, TVI/COPY pattern;
+; FS1 ver.1 through the FSMOD FS2 services)
+; ---------------------------------------------------------------
+
+; name_str: fname (10B padded) -> namestr (NUL term.)
+name_str:
+        ld      hl, fname
+        ld      de, namestr
+        ld      b, 10
+ns_lp:
+        ld      a, (hl)
+        cp      ' '
+        jp      z, ns_done
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    ns_lp
+ns_done:
+        xor     a
+        ld      (de), a
+        ret
+
+; write_header: GAI8 header at GBUF (mkgaiji shape)
+write_header:
+        ld      hl, gai8_hdr
+        ld      de, GBUF
+        ld      bc, 16
+        ldir
+        ret
+gai8_hdr:       db      "GAI8", 1, 8, 10, 94, 8, 16
+                ds      6, 0
+
+; zero_glyphs: clear the glyph area
+zero_glyphs:
+        ld      hl, GBUF + 16
+        ld      de, GBUF + 17
+        ld      bc, RAW_SIZE - 1
+        ld      (hl), 0
+        ldir
+        ret
+
+; load_file: fname on (fs_drv) -> GBUF. Missing =
+; new empty GAIJI8. A 7,520-byte raw dump is
+; imported (mkgaiji input shape). carry = fatal,
+; message printed.
+load_file:
+        xor     a
+        ld      (fexists), a
+        ld      (dirty), a
+        ld      hl, 0
+        ld      (fload), hl
+        ld      a, (fs_drv)
+        call    f2_is_ver1
+        jp      nc, lf_ver1
+        ; ver.0 / legacy path
+        call    fs_begin
+        jp      c, lf_notosd
+        call    fs_is_ver1
+        jp      c, lf_damaged           ; never touch ver.1
+        ld      a, (fs_mode)
+        cp      2
+        jp      z, lf_damaged
+        ld      hl, fname
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        call    find_entry
+        jp      c, lf_new
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (fstart), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (fsize), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (fload), de
+        jp      lf_check_size
+lf_ver1:
+        call    name_str
+        ld      hl, namestr
+        ld      a, (fs_drv)
+        call    f2_path
+        jp      c, lf_v1_absent
+        ld      a, (F2PB + F2_FLAG)
+        and     2
+        jp      nz, lf_badfmt           ; directory
+        ld      hl, (F2PB + F2_START)
+        ld      (fstart), hl
+        ld      hl, (F2PB + F2_SIZE)
+        ld      (fsize), hl
+        ld      a, (F2PB + F2_SIZE + 2)
+        or      a
+        jp      nz, lf_badfmt           ; > 64KB
+        ld      a, (F2PB + F2_SIZE + 3)
+        or      a
+        jp      nz, lf_badfmt
+        ld      hl, (F2PB + F2_LOAD)
+        ld      (fload), hl
+        ; remember the parent directory for save
+        ld      hl, F2PB + F2_DIR
+        ld      de, v1dir
+        ld      bc, 4
+        ldir
+        jp      lf_check_size
+lf_v1_absent:
+        or      a                       ; A=0 absent, 1 error
+        jp      nz, lf_ioerr
+        ; parent directory is still in the PB
+        ld      hl, F2PB + F2_DIR
+        ld      de, v1dir
+        ld      bc, 4
+        ldir
+        jp      lf_new
+lf_check_size:
+        ld      hl, (fsize)
+        ld      de, GSIZE
+        or      a
+        sbc     hl, de
+        jp      z, lf_read
+        ld      hl, (fsize)
+        ld      de, RAW_SIZE
+        or      a
+        sbc     hl, de
+        jp      nz, lf_badfmt
+lf_read:
+        ld      a, 1
+        ld      (fexists), a
+        ld      hl, (fsize)
+        call    units_of
+        ld      (units), hl
+        ld      hl, (fstart)
+        ld      (t_rec), hl
+        ld      hl, GBUF
+        ld      (t_buf), hl
+lf_rd:
+        ld      hl, (units)
+        ld      a, h
+        or      l
+        jp      z, lf_done
+        dec     hl
+        ld      (units), hl
+        ld      de, (t_rec)
+        ld      hl, (t_buf)
+        ld      a, (fs_drv)
+        call    sec_read
+        jp      c, lf_ioerr
+        ld      hl, (t_rec)
+        inc     hl
+        ld      (t_rec), hl
+        ld      hl, (t_buf)
+        ld      de, 256
+        add     hl, de
+        ld      (t_buf), hl
+        jp      lf_rd
+lf_done:
+        ld      hl, (fsize)
+        ld      de, RAW_SIZE
+        or      a
+        sbc     hl, de
+        jp      z, lf_raw
+        ; GAIJI8 form: check the magic
+        ld      hl, GBUF
+        ld      de, gai8_hdr
+        ld      b, 4
+lf_mg:
+        ld      a, (de)
+        cp      (hl)
+        jp      nz, lf_badfmt
+        inc     hl
+        inc     de
+        djnz    lf_mg
+        ld      hl, msg_loaded
+        ld      (msgptr), hl
+        or      a
+        ret
+lf_raw:
+        ; shift the glyph area up past the header
+        ld      hl, GBUF + RAW_SIZE - 1
+        ld      de, GBUF + GSIZE - 1
+        ld      bc, RAW_SIZE
+        lddr
+        call    write_header
+        ld      a, 1
+        ld      (dirty), a               ; save converts
+        ld      hl, msg_raw
+        ld      (msgptr), hl
+        or      a
+        ret
+lf_new:
+        call    zero_glyphs
+        call    write_header
+        ld      hl, msg_newfile
+        ld      (msgptr), hl
+        or      a
+        ret
+lf_notosd:
+        ld      hl, msg_notosd
+        jp      lf_err
+lf_damaged:
+        ld      hl, msg_damaged
+        jp      lf_err
+lf_badfmt:
+        ld      hl, msg_badfmt
+        jp      lf_err
+lf_ioerr:
+        ld      hl, msg_ioerr
+lf_err:
+        call    C_PRTMSG
+        scf
+        ret
+
+; save_buffer: (sv_addr)/(sv_len) -> (sv_name) 10B
+; name on (fs_drv), load address 0. carry = error,
+; message in msgptr. COPY pattern: reserve, write,
+; commit, free the old extent.
+save_buffer:
+        ld      hl, (sv_len)
+        call    units_of
+        ld      (units), hl
+        xor     a
+        ld      (wr_active), a
+        ld      (wr_old_exists), a
+        ld      (sv_ver1), a
+        ld      a, (fs_drv)
+        call    f2_is_ver1
+        jp      nc, sv_ver1_path
+        call    fs_begin
+        jp      c, sf_notosd
+        call    fs_is_ver1
+        jp      c, sf_damaged
+        ld      a, (fs_mode)
+        ld      (dst_mode), a
+        cp      2
+        jp      z, sf_damaged
+        ld      hl, (sv_name)
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        call    find_entry
+        jp      c, sf_slot
+        ld      a, 1
+        ld      (wr_old_exists), a
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (wr_old_start), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (wr_old_size), de
+        jp      sf_reserve
+sf_slot:
+        call    find_free
+        jp      c, sf_dirfull
+sf_reserve:
+        ld      hl, (units)
+        ld      a, (dst_mode)
+        cp      1
+        jp      z, sf_fs1
+        ; legacy: append at next-free
+        call    dir_load0
+        jp      c, sf_ioerr
+        ld      hl, (DIRBUF + 6)
+        ld      (wr_start), hl
+        ld      de, (units)
+        add     hl, de
+        jp      c, sf_diskfull
+        ld      de, (fs_cap)
+        or      a
+        sbc     hl, de
+        jp      z, sf_reserved
+        jp      c, sf_reserved
+        jp      sf_diskfull
+sf_fs1:
+        ; first-fit free extent, len >= units
+        ld      a, (IDXBUF + 4)
+        or      a
+        jp      z, sf_diskfull
+        ld      (dp_left), a
+        ld      hl, IDXBUF + 8
+        ld      (dp_ptr), hl
+sf_scan:
+        ld      hl, (dp_ptr)
+        inc     hl
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                  ; de = extent len
+        ex      de, hl
+        ld      de, (units)
+        or      a
+        sbc     hl, de
+        jp      nc, sf_found
+        ld      hl, (dp_ptr)
+        ld      de, 4
+        add     hl, de
+        ld      (dp_ptr), hl
+        ld      a, (dp_left)
+        dec     a
+        ld      (dp_left), a
+        jp      nz, sf_scan
+        jp      sf_diskfull
+sf_found:
+        ld      hl, (dp_ptr)
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (wr_start), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                  ; de = extent len
+        ld      hl, (units)
+        or      a
+        sbc     hl, de                  ; units - len
+        jp      z, sf_remove
+        ; split the extent
+        ld      hl, (dp_ptr)
+        push    hl
+        ld      de, (wr_start)
+        ld      hl, (units)
+        add     hl, de
+        ex      de, hl                  ; de = new start
+        pop     hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        push    hl
+        inc     hl
+        ld      d, (hl)
+        dec     hl
+        ld      e, (hl)                  ; de = old len
+        ex      de, hl
+        ld      de, (units)
+        or      a
+        sbc     hl, de
+        ex      de, hl
+        pop     hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        jp      sf_idxsave
+sf_remove:
+        ld      hl, (dp_ptr)
+        ld      a, (dp_left)
+        ld      b, a
+        call    ffe_remove
+sf_idxsave:
+        call    idx_save
+        jp      c, sf_ioerr
+sf_reserved:
+        ld      a, 1
+        ld      (wr_active), a
+        call    write_sectors
+        jp      c, sf_abort_io
+sf_commit:
+        call    fs_begin
+        jp      c, sf_abort_io
+        ld      hl, (sv_name)
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        call    find_entry
+        jp      nc, sf_cslot
+        call    find_free
+        jp      c, sf_abort_io
+sf_cslot:
+        ld      (dp_ptr), hl
+        ex      de, hl
+        ld      hl, (sv_name)
+        ld      bc, 10
+        ldir
+        ld      hl, (dp_ptr)
+        ld      de, 10
+        add     hl, de
+        ld      de, (wr_start)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (sv_len)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        xor     a                       ; load address 0
+        ld      (hl), a
+        inc     hl
+        ld      (hl), a
+        call    dir_save_n
+        jp      c, sf_abort_io
+        xor     a
+        ld      (wr_active), a
+        ld      a, (dst_mode)
+        cp      1
+        jp      z, sf_freeold
+        call    dir_load0
+        jp      c, sf_ioerr2
+        ld      hl, (wr_start)
+        ld      de, (units)
+        add     hl, de
+        ld      (DIRBUF + 6), hl
+        xor     a
+        ld      (dirblk), a
+        call    dir_save_n
+        jp      c, sf_ioerr2
+        jp      sf_done
+sf_freeold:
+        ld      a, (wr_old_exists)
+        or      a
+        jp      z, sf_done
+        ld      hl, (wr_old_size)
+        ld      a, h
+        or      l
+        jp      z, sf_done
+        call    units_of
+        ex      de, hl                  ; de = old units
+        ld      hl, (wr_old_start)
+        call    fs_free_extent
+sf_done:
+        call    flush_fd
+        or      a
+        ret
+sf_abort_io:
+        call    save_abort
+sf_ioerr2:
+        ld      hl, msg_ioerr
+        jp      sf_fail
+sf_notosd:
+        ld      hl, msg_notosd
+        jp      sf_fail
+sf_damaged:
+        ld      hl, msg_damaged
+        jp      sf_fail
+sf_dirfull:
+        ld      hl, msg_dirfull
+        jp      sf_fail
+sf_diskfull:
+        ld      hl, msg_diskfull
+        jp      sf_fail
+sf_ioerr:
+        ld      hl, msg_ioerr
+sf_fail:
+        ld      (msgptr), hl
+        scf
+        ret
+
+; save_abort: hand the reserved extent back (FS1)
+save_abort:
+        ld      a, (wr_active)
+        or      a
+        ret     z
+        xor     a
+        ld      (wr_active), a
+        ld      a, (dst_mode)
+        cp      1
+        ret     nz
+        ld      hl, (units)
+        ld      a, h
+        or      l
+        ret     z
+        call    fs_begin
+        ret     c
+        ld      de, (units)
+        ld      hl, (wr_start)
+        call    fs_free_extent
+        jp      flush_fd
+
+; sv_ver1_path: FS1 ver.1 save through FS2_ALLOC /
+; FS2_COMMIT (no-reuse, the COPY pattern). The
+; parent directory is the one load resolved (root
+; for the export name, which load never resolved:
+; exports go to the root).
+sv_ver1_path:
+        ld      a, 1
+        ld      (sv_ver1), a
+        call    f2_pb_clear
+        ld      a, (fs_drv)
+        ld      (F2PB + F2_DRV), a
+        ; name16 = sv_name padded to 16
+        ld      hl, F2PB + F2_NAME
+        ld      b, 16
+        ld      a, ' '
+sv_pad:
+        ld      (hl), a
+        inc     hl
+        djnz    sv_pad
+        ld      hl, (sv_name)
+        ld      de, F2PB + F2_NAME
+        ld      bc, 10
+        ldir
+        ; directory: only for the edited file itself
+        ld      hl, (sv_name)
+        ld      de, fname
+        or      a
+        sbc     hl, de
+        jp      nz, sv_v1_dir_done
+        ld      hl, v1dir
+        ld      de, F2PB + F2_DIR
+        ld      bc, 4
+        ldir
+sv_v1_dir_done:
+        ld      hl, (sv_len)
+        ld      (F2PB + F2_SIZE), hl
+        ld      hl, 0
+        ld      (F2PB + F2_SIZE + 2), hl
+        ld      (F2PB + F2_LOAD), hl
+        ld      a, 1                    ; no-reuse
+        ld      (F2PB + F2_FLAG), a
+        rst     008h
+        db      054h                    ; FS2_ALLOC
+        jp      c, sf_diskfull
+        ld      hl, (F2PB + F2_START)
+        ld      (wr_start), hl
+        ld      a, 1
+        ld      (wr_active), a
+        call    write_sectors
+        jp      c, sv_v1_abort
+        ; PB still holds the ALLOC pending state
+        ld      hl, (sv_len)
+        ld      (F2PB + F2_SIZE), hl
+        ld      hl, 0
+        ld      (F2PB + F2_SIZE + 2), hl
+        ld      (F2PB + F2_LOAD), hl
+        rst     008h
+        db      055h                    ; FS2_COMMIT
+        jp      c, sf_ioerr
+        xor     a
+        ld      (wr_active), a
+        or      a
+        ret
+sv_v1_abort:
+        ; reclaim the reservation by rebuilding the
+        ; free index (the old file was never touched)
+        call    f2_pb_clear
+        ld      a, (fs_drv)
+        ld      (F2PB + F2_DRV), a
+        ld      hl, IDXBUF
+        ld      (F2PB + F2_PTR), hl
+        rst     008h
+        db      05eh                    ; FS2_REBUILD
+        jp      sf_ioerr
+
+; write_sectors: (sv_addr) -> (wr_start), (units)
+; sectors on (fs_drv). The tail of the last sector
+; is zeroed in the buffer first (past sv_len; the
+; buffer area is ours).
+write_sectors:
+        ld      hl, (sv_addr)
+        ld      de, (sv_len)
+        add     hl, de
+        ld      b, 0                     ; 256 bytes
+        xor     a
+ws_zpad:
+        ld      (hl), a
+        inc     hl
+        djnz    ws_zpad
+        ld      hl, (wr_start)
+        ld      (t_rec), hl
+        ld      hl, (sv_addr)
+        ld      (t_buf), hl
+        ld      hl, (units)
+        ld      (wleft), hl
+ws_wr:
+        ld      hl, (wleft)
+        ld      a, h
+        or      l
+        ret     z
+        dec     hl
+        ld      (wleft), hl
+        ld      de, (t_rec)
+        ld      hl, (t_buf)
+        ld      a, (fs_drv)
+        call    sec_write
+        ret     c
+        ld      hl, (t_rec)
+        inc     hl
+        ld      (t_rec), hl
+        ld      hl, (t_buf)
+        ld      de, 256
+        add     hl, de
+        ld      (t_buf), hl
+        jp      ws_wr
+
+sec_read:
+        or      a
+        jp      nz, C_RREAD
+        jp      C_DREAD
+sec_write:
+        or      a
+        jp      nz, C_RWRITE
+        jp      C_DWRITE
+
+; units_of: HL = bytes -> HL = ceil(bytes / 256)
+units_of:
+        ld      a, l
+        or      a
+        ld      a, h
+        jp      z, uo_exact
+        inc     a
+uo_exact:
+        ld      l, a
+        ld      h, 0
+        ret
+
+; ---------------------------------------------------------------
+; messages and state
+; ---------------------------------------------------------------
+
+msg_banner:     db      "RGCS - PCG / GAIJI EDITOR", 13, 10, 0
+msg_title:      db      "RGCS PCG EDITOR  ", 0
+msg_dirty_mark: db      " *", 0
+msg_ku:         db      "KU ", 0
+msg_ten:        db      " TEN ", 0
+msg_held:       db      "  HELD ", 0
+msg_held2:      db      "/940", 0
+msg_help1:      db      "HJKL MOVE SPACE TOGGLE 1/0 SET/CLR", 0
+msg_help2:      db      "N/P SLOT SHIFT+N/P TEN+-10 [/] KU G GOTO", 0
+msg_help3:      db      "C COPY V PASTE U UNDO SHIFT+C CLEAR I INV", 0
+msg_help4:      db      "<>^_ SHIFT S SAVE E EXPORT Q QUIT", 0
+msg_goto:       db      "KU TEN? ", 0
+msg_none:       db      0
+msg_loaded:     db      "LOADED", 0
+msg_newfile:    db      "[NEW GAIJI8]", 0
+msg_raw:        db      "RAW DUMP IMPORTED - S SAVES GAIJI8", 0
+msg_saved:      db      "SAVED", 0
+msg_exported:   db      "EXPORTED RGCS.PCG (MKGAIJI INPUT)", 0
+msg_copied:     db      "GLYPH COPIED", 0
+msg_dirty_q:    db      "UNSAVED - Q AGAIN TO QUIT", 0
+msg_badname:    db      "BAD NAME", 13, 10, 0
+msg_notosd:     db      "NO TOSD DISK", 13, 10, 0
+msg_damaged:    db      "FS DAMAGED - RUN REBUILD", 13, 10, 0
+msg_badfmt:     db      "NOT GAIJI8 / RAW DUMP", 13, 10, 0
+msg_ioerr:      db      "I/O ERROR", 0
+msg_dirfull:    db      "DIRECTORY FULL", 0
+msg_diskfull:   db      "DISK FULL", 0
+
+argc:           db      0
+argi:           db      0
+key:            db      0
+ku:             db      85
+ten:            db      1
+cx:             db      0
+cy:             db      0
+dirty:          db      0
+quit:           db      0
+quit_arm:       db      0
+draw_x:         db      0
+draw_y:         db      0
+rowbyte:        db      0
+tmpbyte:        db      0
+tmp_ku:         db      0
+tmp_ten:        db      0
+dec_started:    db      0
+fexists:        db      0
+fstart:         dw      0
+fsize:          dw      0
+fload:          dw      0
+units:          dw      0
+wleft:          dw      0
+t_rec:          dw      0
+t_buf:          dw      0
+sv_name:        dw      0
+sv_addr:        dw      0
+sv_len:         dw      0
+sv_ver1:        db      0
+dst_mode:       db      0
+wr_active:      db      0
+wr_old_exists:  db      0
+wr_start:       dw      0
+wr_old_start:   dw      0
+wr_old_size:    dw      0
+dp_ptr:         dw      0
+dp_left:        db      0
+msgptr:         dw      msg_none
+fname:          ds      10
+namestr:        ds      11
+v1dir:          ds      4
+clipbuf:        ds      8
+undobuf:        ds      8
+tmpbuf:         ds      8
+linebuf:        ds      16

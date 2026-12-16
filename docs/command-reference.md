@@ -462,6 +462,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | IME | ローマ字→半角カタカナ入力（ESCトグル） | shell.d88、uni.d88、uni3.d88 | [programs/ime.md](programs/ime.md) |
 | GRAMON／GRAMOFF | グラフィック面の表示切替（GVRAM表示規約） | shell.d88、uni.d88 | [programs/gramon.md](programs/gramon.md) |
 | WIDTH | テキスト桁数の切替（40／80）・現在桁数の表示 | shell.d88、uni3.d88 | [programs/width.md](programs/width.md) |
+| RGCS | PCG／外字エディタ（GAIJI8 作成・編集、生ダンプ入出力） | uni3.d88、mdv.d88 | [programs/rgcs.md](programs/rgcs.md) |
 | CAPSUM／CAPDET | 能力サマリ／詳細表ドライバ（3値問い合わせ） | shell.d88、uni.d88 | [programs/capability.md](programs/capability.md) |
 | STDIOTST | stdio ライブラリ実証（入出力切り替え） | uni3.d88 | [programs/stdio.md](programs/stdio.md) |
 | SYSTST | システムコール層（RST 08H）実証 | shell.d88 | [syscall.md](syscall.md) |
@@ -576,6 +577,11 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 - `r width` → `g 4000 80` で 80 桁、`g 4000 40` で 40 桁へ戻ります。引数なしは現在の桁数を表示し、引数形式は無言、`-V` はバナーです（ロードマップ232）。状態はコンソール層が保持し、標準シェル TMSH／TSHELL／TSCMSH で共通です。切替時は画面が消去されます。
 - 実体は X1 のみで、他機種は定義済み失敗です。標準シェルの行入力長やエディタ等の消費者追随は別項目です。
 - 詳細：[programs/width.md](programs/width.md)
+
+### RGCS：PCG／外字エディタ
+
+- `r rgcs` → `g 4000` で外字フォント `GAIJI8`（区85〜94）を機上で編集します。引数は `[0|1] [NAME]`、生ダンプ（7,520バイト）の取り込みと `e` キーでの `RGCS.PCG` 書き出しで `tools/mkgaiji` と連携します。
+- 詳細：[programs/rgcs.md](programs/rgcs.md)
 
 ### CAPSUM／CAPDET：能力問い合わせ
 
