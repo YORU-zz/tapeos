@@ -185,7 +185,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | DIR | TOSD ディスクの一覧（ドライブ・パターン指定可） | shell.d88、fd.d88 | [programs/dir.md](programs/dir.md) |
 | DATE／TIME／CAL | 日時・時刻・カレンダー表示（RTC、X1専用） | shell.d88、fd.d88、uni.d88 | [programs/datetime.md](programs/datetime.md) |
 | DIFF／PATCH | unified diff の作成と適用（GNU diff/patch と相互運用） | shell.d88、fd.d88 | [programs/diffpatch.md](programs/diffpatch.md) |
-| RCS | 単一ファイルの版管理（ci/co/log、アーカイブ FILE,V） | shell.d88、fd.d88 | [programs/rcs.md](programs/rcs.md) |
+| RCS | 単一ファイルの版管理（ci/co/log、アーカイブ FILE,V） | fd.d88、uni3.d88 | [programs/rcs.md](programs/rcs.md) |
 | FDIR | 外来形式ディスクの一覧（FAT／CP/M／Hu-BASIC） | fd.d88 | [programs/fdir.md](programs/fdir.md) |
 | FCOPY | 外来形式⇔TOSD のファイル複写 | fd.d88 | [programs/fcopy.md](programs/fcopy.md) |
 | FNEW | 外来ディスクの新規フォーマット（CP/M／FAT12） | fd.d88 | [programs/fnew.md](programs/fnew.md) |
@@ -249,7 +249,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 
 ### RCS：単一ファイルの版管理
 
-- 原作 RCS の ci/co/rlog 形のサブコマンドです。`g 4000 [-v] [0|1] ci FILE [-m MSG]` で現在の FILE をアーカイブ `FILE,V` へ新しい版として追加し（初回は作成、ヘッドと同一内容は `NO CHANGE` で終了コード1）、`g 4000 [-v] [0|1] co FILE [REV] [-o OUT]` で版 REV（省略時はヘッド）を FILE（`-o` で別ファイル）へ書き戻し、`g 4000 [0|1] log FILE` で版の一覧（サイズとログ）を表示します。旧版を `-o` で取り出して DIFF に掛けるのが差分確認の手順です。FILE は8文字までです。アーカイブはテキスト形式（TRCS1）で各版はスナップショット保存、全体を検証してから書くため壊れたアーカイブは `BAD ARCHIVE` で無傷のまま終わります。引数形式ではバナーを出さず（`-v` でバナーと結果、`-V` はバナーのみ）、引数なしは対話形式です。終了コードは 0＝完了／1＝NO CHANGE・NO SUCH REVISION／2＝エラーです。作業ファイルとアーカイブは各 8,192 バイトまでです。
+- 原作 RCS の ci/co/rlog 形のサブコマンドです。`g 4000 [-v] [0|1] ci FILE [-m MSG]` で現在の FILE をアーカイブ `FILE,V` へ新しい版として追加し（初回は作成、ヘッドと同一内容は `NO CHANGE` で終了コード1）、`g 4000 [-v] [0|1] co FILE [REV] [-o OUT]` で版 REV（省略時はヘッド）を FILE（`-o` で別ファイル）へ書き戻し、`g 4000 [0|1] log FILE` で版の一覧（サイズとログ）を表示します。旧版を `-o` で取り出して DIFF に掛けるのが差分確認の手順です。FILE は8文字までです。アーカイブはテキスト形式（TRCS1）で各版はスナップショット保存、全体を検証してから書くため壊れたアーカイブは `BAD ARCHIVE` で無傷のまま終わります。引数形式ではバナーを出さず（`-v` でバナーと結果、`-V` はバナーのみ）、引数なしは対話形式です。終了コードは 0＝完了／1＝NO CHANGE・NO SUCH REVISION／2＝エラーです。アーカイブは 65,535 バイトまで（目録のサイズ欄の上限）で、セクタ単位ストリーミング転送のため旧来の 8,192 バイト固定バッファ上限はありません。
 - 詳細：[programs/rcs.md](programs/rcs.md)
 
 ### FCOPY：外来形式⇔TOSD のファイル複写
