@@ -134,6 +134,33 @@ tools/fs1v1 rebuild <image>
 旧 putfiles は ver.1 像を拒否して書き換えません。
 
 
+### fs1t
+
+FS1T テープ・ブロックデバイス（interface-spec §4.7）の容器
+（クラシック速度 .cmt ビット列）と raw FS1 ver.1 イメージの
+相互変換です。WAV との変換は `tools/wavclean` 経由です。
+
+```
+tools/fs1t create <out.cmt> [--blocks=N | --2d | --2hd] [--label=NAME] [--force]
+tools/fs1t pack <in.raw> <out.cmt> [--blocks=N] [--force]
+tools/fs1t extract <in.cmt> <out.raw> [--force]
+tools/fs1t info <in.cmt>
+tools/fs1t check <in.cmt>
+tools/fs1t rewrite <in.cmt> <block> <datafile> [-o <out.cmt>]
+```
+
+- 既定容量は 80 ブロック（2D 相当）、`--2hd` は 154 ブロック
+  （2HD 相当）、`--blocks=N` は 2–1024 です。1 ブロックは
+  256B レコード×16 で、ボリュームの中身は raw 幾何の FS1
+  ver.1 イメージそのものです。
+- `check` は情報ブロックのチェックサム、ヘッダ項目、連番、
+  総数、データ CRC-16 を検査し、さらに隣接する
+  `tools/fs1v1 check --raw` で ver.1 構造も検査します。
+- `extract` した raw イメージは `tools/fs1v1 --raw` でそのまま
+  操作でき、`pack` でテープ容器へ戻せます。
+- `rewrite` は 1 ブロック（4096B）だけを差し替えて再符号化
+  します。他ブロックは不変です。
+
 ### hddimg
 
 SASI HDD イメージ（interface-spec §2.17）の作成・

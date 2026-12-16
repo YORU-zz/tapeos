@@ -1,0 +1,2393 @@
+; fs1t.z80 - FS1T: tape block-device command (TOSD
+; program, load 0x4000; spec 4.7).  FS1T is a block-device
+; layer, not a filesystem: the tape is a sequence of fixed
+; 4 KiB blocks (16 x 256-byte records) carried as ordinary
+; tape programs over IOCS entries 10-14, with an FS1 ver.1
+; volume in raw geometry (spec 3.7.2) on those records.
+; The block layer is src/fs1t.inc; this command is its
+; consumer.  Nothing is added to the nucleus (it has no
+; room) and MINFO gains no tape kind: `info` here is the
+; tape-side query instead (spec 4.7 gives the reasoning).
+; File operations ride the existing boundaries: `load`
+; stages the whole volume into the RAMDISK, where DIR /
+; COPY and the FSMOD services work on it unchanged, and
+; `save` writes it back; `get` copies one tape file into
+; a ver.1 RAMDISK root and `put` copies one ver.1 RAMDISK
+; root file onto the tape, both updating allocation,
+; free index and directory directly on the ver.1 raw
+; geometry (new files only, so no copy-on-write case;
+; no FS2 service dependency, so MZ works too).  `put`
+; writes
+; by rewriting only the affected tape blocks in place
+; (data blocks, then the free-index block, then the
+; directory block as the commit point).  In-place rewrite
+; is a real-deck operation: in the xmil core a REC that
+; does not directly follow a REC starts a fresh tape, so
+; `put` must not be run against an emulator tape image
+; (it warns and asks first).  The host-side equivalent is
+; tools/fs1t rewrite.  (Reproduction-side seasoning: the
+; novel does not specify a tape block device.)
+;
+; Run: R FS1T, then
+;   G 4000 [-v] info            volume info (header scan)
+;   G 4000 [-v] check           CRC-check every block
+;   G 4000 [-v] dir [PATH]      FS1 ver.1 listing on tape
+;   G 4000 [-v] format N [Y]    empty volume, N tape blocks
+;                               (2..256; 80 = 2D equivalent,
+;                               154 = 2HD equivalent)
+;   G 4000 [-v] load [Y]        tape -> RAMDISK (whole
+;                               volume; RAMDISK must hold it)
+;   G 4000 [-v] save [Y]        RAMDISK ver.1 -> tape
+;   G 4000 [-v] get PATH        tape file -> RAMDISK ver.1
+;                               root (basename)
+;   G 4000 [-v] put NAME [Y]    RAMDISK ver.1 root file ->
+;                               tape root (new file only,
+;                               in-place block rewrite)
+; Argument form follows the roadmap-82 convention and is
+; silent on success (-v restores banner/progress, -V the
+; banner only); info/dir/check output is the purpose of
+; the run and always prints.  Write commands keep the
+; MKTAPE media rule: INSERT TAPE ENTER always waits, and
+; the overwrite SURE is asked unless Y was given.  With
+; no arguments FS1T prompts for command and operand.
+; Speed is whatever the running IOCS uses: format/save at
+; 4800 bps make a tape the IPL cannot boot (spec 4.4);
+; FS1T tapes are data tapes and are never IPL-booted.
+; Machines: X1, and MZ-80B/K via the FS1T_MZ variant
+; (tape IOCS at 0xC400).  PC-8801 has no tape IOCS.
+; Assemble from the tapeos/ directory.
+
+        IF      DEFINED FS1T_MZ
+IOCS_BASE       equ     0c400h
+        ELSE
+IOCS_BASE       equ     0e400h
+        ENDIF
+DIRBUF          equ     06800h
+IDXBUF          equ     06900h
+SECBUF          equ     06a00h
+T1_STAGE        equ     08000h
+T1_SCRATCH      equ     09000h
+IDXCHAIN        equ     0a000h  ; up to 8 TOSG records
+C_RINIT         equ     IOCS_BASE + 3 * 26
+
+        org     04000h
+        jp      ft_main
+
+        include "src/fs1prog.inc"
+        include "src/fs2cons.inc"
+        include "src/fs1t.inc"
+
+ft_main:
+        call    ver_check               ; -V/--version?
+        jr      c, ft_exit0
+        xor     a
+        ld      (ft_verb), a
+        ld      (ft_sure), a
+        ld      (ft_argmode), a
+        call    t1_invalidate
+        xor     a
+        ld      (t1_total), a
+        ld      (t1_total + 1), a
+        call    ft_args                 ; carry = interactive
+        jr      c, ft_inter
+        ld      hl, msg_banner
+        call    prt_verb
+        call    ft_dispatch
+        jr      ft_exit
+ft_inter:
+        ld      hl, msg_banner
+        call    C_PRTMSG
+        ld      hl, msg_usage
+        call    C_PRTMSG
+        ld      hl, msg_cmdq
+        call    C_PRTMSG
+        ld      hl, cmdbuf
+        ld      b, 15
+        call    C_GETLIN
+        or      a
+        jr      z, ft_exit0
+        ld      hl, msg_opq
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 47
+        call    C_GETLIN
+        call    ft_split_ops
+        call    ft_dispatch
+        jr      ft_exit
+ft_exit0:
+        or      a
+ft_exit:                                ; carry -> exit code
+        ld      a, 0
+        jr      nc, ft_exit_set
+        inc     a
+ft_exit_set:
+        push    af
+        call    C_ARGADR
+        ld      de, 63
+        add     hl, de
+        pop     af
+        ld      (hl), a
+        ret
+
+; ft_args: fill cmdbuf/op1buf/op2buf from argv.
+; carry = no arguments (interactive).
+ft_args:
+        call    get_argc
+        or      a
+        jr      z, fta_inter
+        ld      (ft_argc), a
+        ld      a, 1
+        ld      (ft_argmode), a
+        xor     a
+        ld      (ft_base), a
+        xor     a
+        call    arg_nth                 ; argv[0]
+        ld      de, msg_verb_short
+        call    vc_eq
+        jr      z, fta_verb
+        xor     a
+        call    arg_nth
+        ld      de, msg_verb_long
+        call    vc_eq
+        jr      nz, fta_cmd
+fta_verb:
+        ld      a, 1
+        ld      (ft_verb), a
+        ld      (ft_base), a
+fta_cmd:
+        ld      a, (ft_base)
+        call    arg_nth
+        jr      c, fta_usage            ; lone -v
+        ld      de, cmdbuf
+        ld      b, 15
+        call    copy_str
+        ld      a, (ft_base)
+        inc     a
+        call    arg_nth
+        jr      c, fta_noop1
+        ld      de, op1buf
+        ld      b, 47
+        call    copy_str
+        jr      fta_op2
+fta_noop1:
+        xor     a
+        ld      (op1buf), a
+fta_op2:
+        ld      a, (ft_base)
+        add     a, 2
+        call    arg_nth
+        jr      c, fta_noop2
+        ld      de, op2buf
+        ld      b, 15
+        call    copy_str
+        jr      fta_done
+fta_noop2:
+        xor     a
+        ld      (op2buf), a
+fta_done:
+        or      a
+        ret
+fta_usage:
+        ld      hl, msg_usage
+        call    C_PRTMSG
+        scf
+        ret
+fta_inter:
+        scf
+        ret
+
+; ft_split_ops: linebuf "OP1 OP2" -> op1buf/op2buf
+ft_split_ops:
+        ld      hl, linebuf
+        ld      de, op1buf
+        ld      b, 47
+fso_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, fso_end1
+        cp      ' '
+        jr      z, fso_sp
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    fso_lp
+fso_end1:
+        xor     a
+        ld      (de), a
+        ld      (op2buf), a
+        ret
+fso_sp:
+        xor     a
+        ld      (de), a
+fso_skip:
+        inc     hl
+        ld      a, (hl)
+        cp      ' '
+        jr      z, fso_skip
+        ld      de, op2buf
+        ld      b, 15
+        jp      copy_str
+
+; copy_str: hl = src, de = dest, b = max chars; NUL ends
+copy_str:
+        ld      a, (hl)
+        ld      (de), a
+        or      a
+        ret     z
+        inc     hl
+        inc     de
+        djnz    copy_str
+        xor     a
+        ld      (de), a
+        ret
+
+; ft_dispatch: cmdbuf first two letters (case-insensitive)
+ft_dispatch:
+        ld      a, (cmdbuf)
+        call    upcase
+        ld      (ft_c0), a
+        ld      a, (cmdbuf + 1)
+        call    upcase
+        ld      (ft_c1), a
+        ld      a, (ft_c0)
+        cp      'I'
+        jp      z, cmd_info
+        cp      'C'
+        jp      z, cmd_check
+        cp      'D'
+        jp      z, cmd_dir
+        cp      'F'
+        jp      z, cmd_format
+        cp      'L'
+        jp      z, cmd_load
+        cp      'S'
+        jp      z, cmd_save
+        cp      'G'
+        jp      z, cmd_get
+        cp      'P'
+        jp      z, cmd_put
+        ld      hl, msg_usage
+        call    C_PRTMSG
+        scf
+        ret
+
+; ---------------------------------------------------------------
+; shared helpers
+; ---------------------------------------------------------------
+
+verb_ok:
+        ld      a, (ft_argmode)
+        or      a
+        jr      z, vo_yes
+        ld      a, (ft_verb)
+        or      a
+        ret     z
+vo_yes:
+        scf
+        ret
+
+prt_verb:
+        push    hl
+        call    verb_ok
+        pop     hl
+        ret     nc
+        jp      C_PRTMSG
+
+; prt_dec16: hl in decimal, no leading spaces
+prt_dec16:
+        xor     a
+        ld      (pd_started), a
+        ld      de, 10000
+        call    pd_digit
+        ld      de, 1000
+        call    pd_digit
+        ld      de, 100
+        call    pd_digit
+        ld      de, 10
+        call    pd_digit
+        ld      a, l
+        add     a, '0'
+        jp      C_CONOUT
+pd_digit:
+        ld      a, '0' - 1
+pd_lp:
+        inc     a
+        or      a
+        sbc     hl, de
+        jr      nc, pd_lp
+        add     hl, de
+        cp      '0'
+        jr      nz, pd_go
+        ld      a, (pd_started)
+        or      a
+        ret     z
+        ld      a, '0'
+pd_go:
+        push    hl
+        ld      b, a
+        ld      a, 1
+        ld      (pd_started), a
+        ld      a, b
+        call    C_CONOUT
+        pop     hl
+        ret
+
+; prt_dec32: ft_size32 (LE32) in decimal
+prt_dec32:
+        ld      hl, ft_size32
+        ld      de, pd32_work
+        ld      bc, 4
+        ldir
+        ld      hl, pd32_digits + 10
+        ld      (hl), 0
+        ld      (pd32_ptr), hl
+        ld      b, 10
+pd32_lp:
+        push    bc
+        call    pd32_div10              ; a = remainder digit
+        add     a, '0'
+        ld      hl, (pd32_ptr)
+        dec     hl
+        ld      (pd32_ptr), hl
+        ld      (hl), a
+        pop     bc
+        djnz    pd32_lp
+        ld      hl, (pd32_ptr)
+        ; skip leading zeros, keep at least one digit
+        ld      b, 9
+pd32_skip:
+        ld      a, (hl)
+        cp      '0'
+        jr      nz, pd32_prt
+        inc     hl
+        djnz    pd32_skip
+pd32_prt:
+        jp      C_PRTMSG
+; pd32_div10: pd32_work /= 10 -> a = remainder.
+; Byte-wise from the top: cur = rem*256 + byte (< 2560),
+; quotient byte by repeated subtraction.
+pd32_div10:
+        xor     a
+        ld      (pd32_rem), a
+        ld      hl, pd32_work + 3
+        ld      b, 4
+pd32d_lp:
+        ld      a, (pd32_rem)
+        ld      d, a
+        ld      e, (hl)                 ; de = cur
+        push    hl
+        push    bc
+        ld      c, 0                    ; quotient
+pd32d_sub:
+        ld      a, d
+        or      a
+        jr      nz, pd32d_ge
+        ld      a, e
+        cp      10
+        jr      c, pd32d_done
+pd32d_ge:
+        ld      a, e
+        sub     10
+        ld      e, a
+        ld      a, d
+        sbc     a, 0
+        ld      d, a
+        inc     c
+        jr      pd32d_sub
+pd32d_done:
+        ld      a, e
+        ld      (pd32_rem), a
+        ld      a, c
+        pop     bc
+        pop     hl
+        ld      (hl), a
+        dec     hl
+        djnz    pd32d_lp
+        ld      a, (pd32_rem)
+        ret
+
+; parse_dec: hl = string -> hl = value, carry = bad/empty
+parse_dec:
+        ld      de, 0
+        ld      (pd_val), de
+        ld      a, (hl)
+        or      a
+        jr      z, pdc_bad
+pdc_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, pdc_done
+        cp      '0'
+        jr      c, pdc_bad
+        cp      '9' + 1
+        jr      nc, pdc_bad
+        sub     '0'
+        ld      (pd_digitv), a
+        push    hl
+        ld      hl, (pd_val)
+        ld      d, h
+        ld      e, l
+        add     hl, hl
+        add     hl, hl
+        add     hl, de
+        add     hl, hl                  ; *10
+        ld      a, (pd_digitv)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      (pd_val), hl
+        pop     hl
+        inc     hl
+        jr      pdc_lp
+pdc_done:
+        ld      hl, (pd_val)
+        or      a
+        ret
+pdc_bad:
+        scf
+        ret
+
+; is_y: hl = string -> carry clear when Y/y-leading
+is_y:
+        ld      a, (hl)
+        cp      'Y'
+        jr      z, isy_ok
+        cp      'y'
+        jr      z, isy_ok
+        scf
+        ret
+isy_ok:
+        or      a
+        ret
+
+; insert_prompt: media handling, always waits (MKTAPE rule)
+insert_prompt:
+        ld      hl, msg_insert
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 4
+        jp      C_GETLIN
+
+; confirm_sure: (ft_sure) set or ask.  carry = refused
+confirm_sure:
+        ld      a, (ft_sure)
+        or      a
+        jr      nz, cs_ok
+        ld      hl, msg_sure
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 4
+        call    C_GETLIN
+        ld      hl, linebuf
+        call    is_y
+        jr      c, cs_no
+cs_ok:
+        or      a
+        ret
+cs_no:
+        ld      hl, msg_abort
+        call    C_PRTMSG
+        scf
+        ret
+
+; err_tape: report (t1_err)/(t1_errblk), return carry set
+err_tape:
+        ld      hl, msg_tapeerr
+        call    C_PRTMSG
+        ld      a, (t1_err)
+        add     a, '0'
+        call    C_CONOUT
+        ld      hl, msg_block
+        call    C_PRTMSG
+        ld      hl, (t1_errblk)
+        call    prt_dec16
+        call    C_CRLF
+        scf
+        ret
+
+err_msg:                                ; hl = message
+        call    C_PRTMSG
+        scf
+        ret
+
+; read_block0: block 0 -> T1_STAGE, validate the FS1 ver.1
+; descriptor/superblock, fill ft_records/ft_root/ft_label.
+; carry = error (message printed).
+read_block0:
+        xor     a
+        ld      (t1_total), a
+        ld      (t1_total + 1), a
+        call    t1_invalidate
+        ld      hl, 0
+        ld      de, T1_STAGE
+        xor     a
+        call    t1_read_block
+        jp      c, err_tape
+        ld      hl, T1_STAGE
+        ld      de, msg_tosd
+        ld      b, 4
+rb0_magic:
+        ld      a, (de)
+        cp      (hl)
+        jp      nz, rb0_notver1
+        inc     hl
+        inc     de
+        djnz    rb0_magic
+        ld      a, (T1_STAGE + 4)        ; generation 3
+        cp      3
+        jp      nz, rb0_notver1
+        ld      a, (T1_STAGE + 14)       ; flag bit1 = ver.1
+        and     2
+        jp      z, rb0_notver1
+        ld      hl, (T1_STAGE + 10)
+        ld      (ft_records), hl
+        ld      hl, (T1_STAGE + 12)
+        ld      (ft_idxrec), hl
+        ; superblock at record 9
+        ld      hl, T1_STAGE + 2304
+        ld      de, msg_tos1
+        ld      b, 4
+rb0_sup:
+        ld      a, (de)
+        cp      (hl)
+        jp      nz, rb0_notver1
+        inc     hl
+        inc     de
+        djnz    rb0_sup
+        ld      hl, (T1_STAGE + 2304 + 12)
+        ld      (ft_root), hl
+        ld      hl, T1_STAGE + 2304 + 16
+        ld      de, ft_label
+        ld      bc, 16
+        ldir
+        xor     a
+        ld      (ft_label + 16), a
+        or      a
+        ret
+rb0_notver1:
+        ld      hl, msg_notver1
+        jp      err_msg
+
+; free_records: sum the TOSG chain -> (ft_free) low 16 bits
+free_records:
+        ld      hl, 0
+        ld      (ft_free), hl
+        ld      hl, (ft_idxrec)
+        ld      (ft_chain), hl
+        ld      a, 32
+        ld      (ft_guard), a
+fr_lp:
+        ld      hl, (ft_chain)
+        ld      a, h
+        or      l
+        jr      z, fr_done
+        ld      de, SECBUF
+        call    t1_read_rec
+        jr      c, fr_done              ; best effort for info
+        ld      a, (SECBUF + 4)
+        cp      30
+        jr      nc, fr_done
+        or      a
+        jr      z, fr_next
+        ld      b, a
+        ld      hl, SECBUF + 20          ; first extent length
+fr_ext:
+        push    bc
+        push    hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      hl, (ft_free)
+        add     hl, de
+        ld      (ft_free), hl
+        pop     hl
+        ld      de, 8
+        add     hl, de
+        pop     bc
+        djnz    fr_ext
+fr_next:
+        ld      hl, (SECBUF + 8)        ; next chain block
+        ld      (ft_chain), hl
+        ld      a, (ft_guard)
+        dec     a
+        ld      (ft_guard), a
+        jr      nz, fr_lp
+fr_done:
+        ret
+
+; scan_blocks: a bit0 = ignore CRC.  Read blocks
+; 1..total-1 (block 0 already read) discarding into
+; T1_STAGE; -v progress per block.  carry = tape error.
+scan_blocks:
+        ld      (ft_scanflags), a
+        ld      hl, 1
+        ld      (ft_blk), hl
+sb_lp:
+        ld      hl, (ft_blk)
+        ld      de, (t1_total)
+        or      a
+        sbc     hl, de
+        jr      nc, sb_done
+        call    verb_ok
+        jr      nc, sb_read
+        ld      hl, msg_blkpfx
+        call    C_PRTMSG
+        ld      hl, (ft_blk)
+        call    prt_dec16
+        call    C_CRLF
+sb_read:
+        ld      hl, (ft_blk)
+        ld      de, T1_STAGE
+        ld      a, (ft_scanflags)
+        call    t1_read_block
+        jp      c, err_tape
+        ld      hl, (ft_blk)
+        inc     hl
+        ld      (ft_blk), hl
+        jr      sb_lp
+sb_done:
+        or      a
+        ret
+
+; ---------------------------------------------------------------
+; info / check
+; ---------------------------------------------------------------
+cmd_info:
+        call    read_block0
+        ret     c
+        ld      a, 1                    ; headers only
+        call    scan_blocks
+        ret     c
+        call    free_records
+        ld      hl, msg_fs1t
+        call    C_PRTMSG
+        ld      hl, (t1_total)
+        call    prt_dec16
+        ld      hl, msg_blocks
+        call    C_PRTMSG
+        ld      hl, (ft_records)
+        call    prt_dec16
+        ld      hl, msg_records
+        call    C_PRTMSG
+        ld      hl, ft_label
+        call    print_trim16
+        ld      hl, msg_free
+        call    C_PRTMSG
+        ld      hl, (ft_free)
+        call    prt_dec16
+        ld      hl, msg_records
+        call    C_PRTMSG
+        jp      C_CRLF
+
+cmd_check:
+        call    read_block0
+        ret     c
+        xor     a                       ; CRC every block
+        call    scan_blocks
+        ret     c
+        ld      hl, msg_checkok
+        call    C_PRTMSG
+        ld      hl, (t1_total)
+        call    prt_dec16
+        ld      hl, msg_blocks
+        call    C_PRTMSG
+        jp      C_CRLF
+
+; print_trim16: hl = 16-byte space-padded -> print trimmed
+print_trim16:
+        ld      b, 16
+pt16_lp:
+        ld      a, (hl)
+        cp      ' '
+        ret     z
+        or      a
+        ret     z
+        push    hl
+        push    bc
+        call    C_CONOUT
+        pop     bc
+        pop     hl
+        inc     hl
+        djnz    pt16_lp
+        ret
+
+; ---------------------------------------------------------------
+; directory walk (read-only FS1 ver.1 over t1_read_rec)
+; ---------------------------------------------------------------
+
+; resolve_path: op1buf path ("" or "/" = root) ->
+; (ft_dirhead) = directory head record for dir listing, or
+; with (ft_wantfile) = 1, entbuf = the file entry.
+; carry = not found / not a directory (message printed).
+resolve_path:
+        call    read_block0
+        ret     c
+        ld      hl, (ft_root)
+        ld      (ft_dirhead), hl
+        ; copy op1buf to pathbuf, upper-cased, '/' -> 0
+        ld      hl, op1buf
+        ld      de, pathbuf
+        ld      b, 47
+rp_cp:
+        ld      a, (hl)
+        or      a
+        jr      z, rp_cpend
+        cp      '/'
+        jr      z, rp_slash
+        cp      05ch
+        jr      z, rp_slash
+        call    upcase
+        jr      rp_store
+rp_slash:
+        xor     a
+rp_store:
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    rp_cp
+rp_cpend:
+        xor     a
+        ld      (de), a
+        ld      (de), a                 ; double NUL terminator
+        inc     de
+        ld      (de), a
+        ld      hl, pathbuf
+        ld      (ft_comp), hl
+rp_comp:
+        ; skip empty components
+        ld      hl, (ft_comp)
+        ld      a, (hl)
+        or      a
+        jr      nz, rp_have
+        inc     hl
+        ld      (ft_comp), hl
+        ld      de, pathbuf + 48
+        or      a
+        sbc     hl, de
+        jr      c, rp_comp
+        jr      rp_root                 ; no components
+rp_have:
+        ; is there a further component after this one?
+        ld      hl, (ft_comp)
+rp_scan:
+        ld      a, (hl)
+        inc     hl
+        or      a
+        jr      nz, rp_scan
+        ; hl = start of next component (may be empty/end)
+        ld      (ft_nextcomp), hl
+        ld      a, (hl)
+        or      a
+        jr      nz, rp_mid              ; more path follows
+        ; last component
+        ld      a, (ft_wantfile)
+        or      a
+        jr      nz, rp_file
+        ; directory listing target: find it, must be a dir
+        call    find_in_dir
+        jr      c, rp_notfound
+        ld      a, (entbuf + 16)
+        and     1
+        jr      z, rp_notdir
+        ld      hl, (entbuf + 20)
+        ld      (ft_dirhead), hl
+        or      a
+        ret
+rp_file:
+        call    find_in_dir
+        jr      c, rp_notfound
+        ld      a, (entbuf + 16)
+        and     1
+        jr      nz, rp_notdir
+        or      a
+        ret
+rp_mid:
+        call    find_in_dir
+        jr      c, rp_notfound
+        ld      a, (entbuf + 16)
+        and     1
+        jr      z, rp_notdir
+        ld      hl, (entbuf + 20)
+        ld      (ft_dirhead), hl
+        ld      hl, (ft_nextcomp)
+        ld      (ft_comp), hl
+        jr      rp_comp
+rp_root:
+        ld      a, (ft_wantfile)
+        or      a
+        jr      nz, rp_notfound
+        or      a
+        ret
+rp_notfound:
+        ld      hl, msg_notfound
+        jp      err_msg
+rp_notdir:
+        ld      hl, msg_notdir
+        jp      err_msg
+
+; find_in_dir: component at (ft_comp) in directory
+; (ft_dirhead) -> entbuf copy, carry = absent/tape error.
+; Also records (ft_entrec)/(ft_entslot) for put.
+find_in_dir:
+        ; name16 = component padded
+        ld      hl, name16
+        ld      b, 16
+        ld      a, ' '
+fid_pad:
+        ld      (hl), a
+        inc     hl
+        djnz    fid_pad
+        ld      hl, (ft_comp)
+        ld      de, name16
+        ld      b, 16
+fid_cp:
+        ld      a, (hl)
+        or      a
+        jr      z, fid_go
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    fid_cp
+fid_go:
+        ld      hl, (ft_dirhead)
+        ld      (ft_chain), hl
+        ld      a, 64
+        ld      (ft_guard), a
+fid_blk:
+        ld      hl, (ft_chain)
+        ld      a, h
+        or      l
+        jr      z, fid_absent
+        ld      (ft_entrec), hl
+        ld      de, SECBUF
+        call    rec_read
+        jp      c, err_tape
+        ld      a, (SECBUF)
+        cp      'T'
+        jr      nz, fid_absent
+        ld      hl, SECBUF + 32
+        ld      b, 7
+        xor     a
+        ld      (ft_entslot), a
+fid_ent:
+        ld      a, (hl)
+        or      a
+        jr      z, fid_next
+        push    hl
+        push    bc
+        ld      de, name16
+        ld      b, 16
+fid_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, fid_dif
+        inc     hl
+        inc     de
+        djnz    fid_cmp
+        pop     bc
+        pop     hl
+        ; copy entry to entbuf
+        ld      de, entbuf
+        ld      bc, 32
+        ldir
+        or      a
+        ret
+fid_dif:
+        pop     bc
+        pop     hl
+fid_next:
+        ld      de, 32
+        add     hl, de
+        ld      a, (ft_entslot)
+        inc     a
+        ld      (ft_entslot), a
+        djnz    fid_ent
+        ld      hl, (SECBUF + 4)        ; next dir block
+        ld      (ft_chain), hl
+        ld      a, (ft_guard)
+        dec     a
+        ld      (ft_guard), a
+        jr      nz, fid_blk
+fid_absent:
+        scf
+        ret
+
+cmd_dir:
+        xor     a
+        ld      (ft_wantfile), a
+        call    resolve_path
+        ret     c
+        call    free_records
+        ld      hl, 0
+        ld      (ft_count), hl
+        ld      hl, (ft_dirhead)
+        ld      (ft_chain), hl
+        ld      a, 64
+        ld      (ft_guard), a
+cd_blk:
+        ld      hl, (ft_chain)
+        ld      a, h
+        or      l
+        jr      z, cd_footer
+        ld      de, SECBUF
+        call    t1_read_rec
+        jp      c, err_tape
+        ld      hl, SECBUF + 32
+        ld      b, 7
+cd_ent:
+        ld      a, (hl)
+        or      a
+        jr      z, cd_next
+        cp      '.'
+        jr      z, cd_next              ; . and ..
+        push    hl
+        push    bc
+        ld      de, entbuf
+        ld      bc, 32
+        ldir
+        call    print_entry
+        ld      hl, (ft_count)
+        inc     hl
+        ld      (ft_count), hl
+        pop     bc
+        pop     hl
+cd_next:
+        ld      de, 32
+        add     hl, de
+        djnz    cd_ent
+        ld      hl, (SECBUF + 4)
+        ld      (ft_chain), hl
+        ld      a, (ft_guard)
+        dec     a
+        ld      (ft_guard), a
+        jr      nz, cd_blk
+cd_footer:
+        ld      hl, (ft_count)
+        call    prt_dec16
+        ld      hl, msg_files
+        call    C_PRTMSG
+        ld      hl, (ft_free)
+        call    prt_dec16
+        ld      hl, msg_freerec
+        call    C_PRTMSG
+        jp      C_CRLF
+
+; print_entry: entbuf -> "NAME[/] SIZE LOAD"
+print_entry:
+        ld      hl, entbuf
+        call    print_trim16
+        ld      a, (entbuf + 16)
+        and     1
+        jr      z, pe_size
+        ld      a, '/'
+        call    C_CONOUT
+pe_size:
+        ld      a, ' '
+        call    C_CONOUT
+        ld      hl, entbuf + 24
+        ld      de, ft_size32
+        ld      bc, 4
+        ldir
+        call    prt_dec32
+        ld      a, ' '
+        call    C_CONOUT
+        ld      hl, (entbuf + 18)
+        call    C_HEX16
+        jp      C_CRLF
+
+; ---------------------------------------------------------------
+; format
+; ---------------------------------------------------------------
+cmd_format:
+        ld      hl, op1buf
+        call    parse_dec
+        jp      c, cf_usage
+        ld      (t1_total), hl
+        ld      de, 2
+        or      a
+        sbc     hl, de
+        jp      c, cf_usage             ; < 2 blocks
+        ld      hl, (t1_total)
+        ld      de, 257
+        or      a
+        sbc     hl, de
+        jp      nc, cf_usage            ; > 256 blocks
+        ld      hl, op2buf
+        call    is_y
+        jr      c, cf_prompt
+        ld      a, 1
+        ld      (ft_sure), a
+cf_prompt:
+        call    insert_prompt
+        call    confirm_sure
+        ret     c
+        ; build block 0 in T1_STAGE
+        call    build_block0
+        xor     a
+        call    C_TCTRL                 ; EJECT: fresh tape
+        ld      hl, 0
+        ld      de, T1_STAGE
+        call    t1_write_block
+        ; zero blocks 1..total-1
+        ld      hl, T1_STAGE
+        ld      bc, 4096
+cf_zero:
+        ld      (hl), 0
+        inc     hl
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, cf_zero
+        ld      hl, 1
+        ld      (ft_blk), hl
+cf_lp:
+        ld      hl, (ft_blk)
+        ld      de, (t1_total)
+        or      a
+        sbc     hl, de
+        jr      nc, cf_verify
+        call    verb_ok
+        jr      nc, cf_write
+        ld      hl, msg_blkpfx
+        call    C_PRTMSG
+        ld      hl, (ft_blk)
+        call    prt_dec16
+        call    C_CRLF
+cf_write:
+        ld      hl, (ft_blk)
+        ld      de, T1_STAGE
+        call    t1_write_block
+        ld      hl, (ft_blk)
+        inc     hl
+        ld      (ft_blk), hl
+        jr      cf_lp
+cf_verify:
+        ld      hl, msg_verify
+        call    prt_verb
+        call    t1_rew
+        ld      hl, 0
+        ld      (ft_blk), hl
+cf_vlp:
+        ld      hl, (ft_blk)
+        ld      de, (t1_total)
+        or      a
+        sbc     hl, de
+        jr      nc, cf_done
+        ld      hl, (ft_blk)
+        ld      de, T1_STAGE
+        xor     a
+        call    t1_read_block
+        jp      c, err_tape
+        ld      hl, (ft_blk)
+        inc     hl
+        ld      (ft_blk), hl
+        jr      cf_vlp
+cf_done:
+        ld      hl, msg_done
+        call    prt_verb
+        or      a
+        ret
+cf_usage:
+        ld      hl, msg_usage
+        jp      err_msg
+
+; build_block0: empty FS1 ver.1 raw volume head in
+; T1_STAGE for (t1_total) tape blocks (records = total*16,
+; descriptor rec 0, TOSG rec 8, TOS1 rec 9, root rec 10).
+build_block0:
+        ld      hl, T1_STAGE
+        ld      bc, 4096
+bb_zero:
+        ld      (hl), 0
+        inc     hl
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, bb_zero
+        ; records = total * 16
+        ld      hl, (t1_total)
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        ld      (ft_records), hl
+        ; descriptor at rec 0
+        ld      hl, msg_tosd
+        ld      de, T1_STAGE
+        ld      bc, 4
+        ldir
+        ld      a, 3
+        ld      (T1_STAGE + 4), a
+        xor     a
+        ld      (T1_STAGE + 5), a       ; ver.0 guard fails
+        ld      hl, (ft_records)
+        ld      (T1_STAGE + 6), hl      ; pinned at the end
+        ld      hl, 10
+        ld      (T1_STAGE + 8), hl      ; data start
+        ld      hl, (ft_records)
+        ld      (T1_STAGE + 10), hl
+        ld      hl, 8
+        ld      (T1_STAGE + 12), hl     ; free index
+        ld      a, 3
+        ld      (T1_STAGE + 14), a
+        ; TOSG at rec 8: one extent [11, records-11)
+        ld      hl, msg_tosg
+        ld      de, T1_STAGE + 2048
+        ld      bc, 4
+        ldir
+        ld      a, 1
+        ld      (T1_STAGE + 2048 + 4), a
+        ld      hl, 11
+        ld      (T1_STAGE + 2048 + 16), hl
+        ld      hl, (ft_records)
+        ld      de, 11
+        or      a
+        sbc     hl, de
+        ld      (T1_STAGE + 2048 + 20), hl
+        ; TOS1 at rec 9
+        ld      hl, msg_tos1
+        ld      de, T1_STAGE + 2304
+        ld      bc, 4
+        ldir
+        ld      a, 1
+        ld      (T1_STAGE + 2304 + 4), a
+        ld      hl, (ft_records)
+        ld      (T1_STAGE + 2304 + 8), hl
+        ld      hl, 10
+        ld      (T1_STAGE + 2304 + 12), hl
+        ld      hl, msg_label
+        ld      de, T1_STAGE + 2304 + 16
+        ld      bc, 4
+        ldir
+        ld      hl, T1_STAGE + 2304 + 20
+        ld      b, 12
+        ld      a, ' '
+bb_labpad:
+        ld      (hl), a
+        inc     hl
+        djnz    bb_labpad
+        ; root TDIR at rec 10, . and .. -> itself
+        ld      hl, msg_tdir
+        ld      de, T1_STAGE + 2560
+        ld      bc, 4
+        ldir
+        ld      hl, 10
+        ld      (T1_STAGE + 2560 + 8), hl
+        ; entry "." at +32, ".." at +64
+        ld      a, '.'
+        ld      (T1_STAGE + 2560 + 32), a
+        ld      (T1_STAGE + 2560 + 64), a
+        ld      (T1_STAGE + 2560 + 65), a
+        ld      hl, T1_STAGE + 2560 + 33
+        ld      b, 15
+        ld      a, ' '
+bb_pad1:
+        ld      (hl), a
+        inc     hl
+        djnz    bb_pad1
+        ld      hl, T1_STAGE + 2560 + 66
+        ld      b, 14
+        ld      a, ' '
+bb_pad2:
+        ld      (hl), a
+        inc     hl
+        djnz    bb_pad2
+        ld      a, 1                    ; directory attribute
+        ld      (T1_STAGE + 2560 + 32 + 16), a
+        ld      (T1_STAGE + 2560 + 64 + 16), a
+        ld      hl, 10                  ; start = root record
+        ld      (T1_STAGE + 2560 + 32 + 20), hl
+        ld      (T1_STAGE + 2560 + 64 + 20), hl
+        ld      hl, 256                 ; size = one record
+        ld      (T1_STAGE + 2560 + 32 + 24), hl
+        ld      (T1_STAGE + 2560 + 64 + 24), hl
+        ret
+
+; ---------------------------------------------------------------
+; load (tape -> RAMDISK) / save (RAMDISK -> tape)
+; ---------------------------------------------------------------
+cmd_load:
+        ld      hl, op1buf
+        call    is_y
+        jr      c, cl_go
+        ld      a, 1
+        ld      (ft_sure), a
+cl_go:
+        call    read_block0             ; T1_STAGE = block 0
+        ret     c
+        ld      hl, (ft_records)
+        call    C_RINIT                 ; size the RAMDISK to
+                                        ; the volume; hl = got
+        jp      c, cl_nord
+        ld      de, (ft_records)
+        or      a
+        sbc     hl, de
+        jp      c, cl_small
+        call    confirm_sure
+        ret     c
+        ; block 0 is already in T1_STAGE
+        ld      hl, 0
+        ld      (ft_blk), hl
+cl_lp:
+        call    verb_ok
+        jr      nc, cl_write
+        ld      hl, msg_blkpfx
+        call    C_PRTMSG
+        ld      hl, (ft_blk)
+        call    prt_dec16
+        call    C_CRLF
+cl_write:
+        ; RWRITE records blk*16 .. blk*16+15 from T1_STAGE
+        ld      a, 16
+        ld      (ft_recs), a
+        ld      hl, (ft_blk)
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        ld      (ft_rec), hl
+        ld      hl, T1_STAGE
+        ld      (ft_ptr), hl
+cl_rec:
+        ld      hl, (ft_ptr)
+        ld      de, (ft_rec)
+        call    C_RWRITE
+        jr      c, cl_ioerr
+        ld      hl, (ft_ptr)
+        ld      de, 256
+        add     hl, de
+        ld      (ft_ptr), hl
+        ld      hl, (ft_rec)
+        inc     hl
+        ld      (ft_rec), hl
+        ld      a, (ft_recs)
+        dec     a
+        ld      (ft_recs), a
+        jr      nz, cl_rec
+        ld      hl, (ft_blk)
+        inc     hl
+        ld      (ft_blk), hl
+        ld      de, (t1_total)
+        or      a
+        sbc     hl, de
+        jr      nc, cl_done
+        ld      hl, (ft_blk)
+        ld      de, T1_STAGE
+        xor     a
+        call    t1_read_block
+        jp      c, err_tape
+        jr      cl_lp
+cl_done:
+        ld      hl, msg_done
+        call    prt_verb
+        or      a
+        ret
+cl_nord:
+        ld      hl, msg_nord
+        jp      err_msg
+cl_small:
+        ld      hl, msg_rdsmall
+        jp      err_msg
+cl_ioerr:
+        ld      hl, msg_ioerr
+        jp      err_msg
+
+cmd_save:
+        ld      hl, op1buf
+        call    is_y
+        jr      c, csav_go
+        ld      a, 1
+        ld      (ft_sure), a
+csav_go:
+        ld      a, 1
+        call    f2_is_ver1              ; RAMDISK ver.1?
+        jp      c, csav_notver1
+        ld      hl, (DIRBUF + 10)       ; total records
+        ld      (ft_records), hl
+        ld      a, h
+        or      l
+        jp      z, csav_notver1
+        ; blocks = ceil(records / 16)
+        ld      de, 15
+        add     hl, de
+        ld      a, h
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        ld      b, a
+        ld      a, l
+        rrca
+        rrca
+        rrca
+        rrca
+        and     00fh
+        or      b
+        ld      l, a
+        ld      h, 0
+        ld      (t1_total), hl
+        ld      de, 257
+        or      a
+        sbc     hl, de
+        jp      nc, csav_big
+        call    insert_prompt
+        call    confirm_sure
+        ret     c
+        xor     a
+        call    C_TCTRL                 ; EJECT: fresh tape
+        ld      hl, 0
+        ld      (ft_blk), hl
+csav_lp:
+        ld      hl, (ft_blk)
+        ld      de, (t1_total)
+        or      a
+        sbc     hl, de
+        jr      nc, csav_verify
+        call    verb_ok
+        jr      nc, csav_stage
+        ld      hl, msg_blkpfx
+        call    C_PRTMSG
+        ld      hl, (ft_blk)
+        call    prt_dec16
+        call    C_CRLF
+csav_stage:
+        ; zero T1_STAGE, RREAD up to 16 records into it
+        ld      hl, T1_STAGE
+        ld      bc, 4096
+csav_zero:
+        ld      (hl), 0
+        inc     hl
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, csav_zero
+        ld      hl, (ft_blk)
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        ld      (ft_rec), hl
+        ld      hl, T1_STAGE
+        ld      (ft_ptr), hl
+        ld      a, 16
+        ld      (ft_recs), a
+csav_rec:
+        ld      hl, (ft_rec)
+        ld      de, (ft_records)
+        or      a
+        sbc     hl, de
+        jr      nc, csav_write           ; past the volume
+        ld      hl, (ft_ptr)
+        ld      de, (ft_rec)
+        call    C_RREAD
+        jp      c, cl_ioerr
+        ld      hl, (ft_ptr)
+        ld      de, 256
+        add     hl, de
+        ld      (ft_ptr), hl
+        ld      hl, (ft_rec)
+        inc     hl
+        ld      (ft_rec), hl
+        ld      a, (ft_recs)
+        dec     a
+        ld      (ft_recs), a
+        jr      nz, csav_rec
+csav_write:
+        ld      hl, (ft_blk)
+        ld      de, T1_STAGE
+        call    t1_write_block
+        ld      hl, (ft_blk)
+        inc     hl
+        ld      (ft_blk), hl
+        jp      csav_lp
+csav_verify:
+        ld      hl, msg_verify
+        call    prt_verb
+        call    t1_rew
+        ld      hl, 0
+        ld      (ft_blk), hl
+csav_vlp:
+        ld      hl, (ft_blk)
+        ld      de, (t1_total)
+        or      a
+        sbc     hl, de
+        jr      nc, csav_done
+        ld      hl, (ft_blk)
+        ld      de, T1_STAGE
+        xor     a
+        call    t1_read_block
+        jp      c, err_tape
+        ld      hl, (ft_blk)
+        inc     hl
+        ld      (ft_blk), hl
+        jr      csav_vlp
+csav_done:
+        ld      hl, msg_done
+        call    prt_verb
+        or      a
+        ret
+csav_notver1:
+        ld      hl, msg_rdnotver1
+        jp      err_msg
+csav_big:
+        ld      hl, msg_toobig
+        jp      err_msg
+
+; rec_read: hl = record, de = dest (256).  Source is the
+; tape (ft_recsrc = 0, through the block cache) or the
+; RAMDISK (ft_recsrc = 1, RREAD).  The directory/index
+; walkers above are shared between the two sides; both
+; carry the same FS1 ver.1 raw geometry.
+rec_read:
+        ld      a, (ft_recsrc)
+        or      a
+        jp      z, t1_read_rec
+        ex      de, hl                  ; hl = dest, de = rec
+        jp      C_RREAD
+
+; rd_open: RAMDISK must claim FS1 ver.1; sets
+; ft_rdroot/ft_rdidx.  carry = not ver.1 (message printed
+; by caller paths that need it).
+rd_open:
+        ld      a, 1
+        call    f2_is_ver1              ; MINFO claim test
+        ret     c
+        ld      hl, (DIRBUF + 12)
+        ld      (ft_rdidx), hl
+        ld      de, 9                   ; superblock record
+        ld      hl, SECBUF
+        call    C_RREAD
+        ret     c
+        ld      hl, (SECBUF + 12)
+        ld      (ft_rdroot), hl
+        or      a
+        ret
+
+; ---------------------------------------------------------------
+; get (tape file -> RAMDISK ver.1 root, new file only;
+; allocation/index/directory updated directly on the
+; ver.1 raw geometry, commit point = directory record)
+; ---------------------------------------------------------------
+cmd_get:
+        ld      a, (op1buf)
+        or      a
+        jp      z, cf_usage
+        ld      a, 1
+        ld      (ft_wantfile), a
+        xor     a
+        ld      (ft_recsrc), a          ; tape side
+        call    resolve_path            ; entbuf = tape entry
+        ret     c
+        ; save the tape entry (entbuf is reused below)
+        ld      hl, entbuf
+        ld      de, srcname
+        ld      bc, 16
+        ldir
+        ld      hl, (entbuf + 20)
+        ld      (ft_srcrec), hl
+        ld      hl, entbuf + 24
+        ld      de, ft_size32
+        ld      bc, 4
+        ldir
+        ld      hl, (entbuf + 18)
+        ld      (ft_load), hl
+        ld      a, (ft_size32 + 3)
+        or      a
+        jp      nz, csav_big
+        ld      hl, (ft_size32 + 1)
+        ld      a, (ft_size32)
+        or      a
+        jr      z, cg_units
+        inc     hl
+cg_units:
+        ld      (ft_units), hl
+        ; RAMDISK side: ver.1, absent name, free slot, alloc
+        call    rd_open
+        jp      c, csav_notver1
+        ld      a, 1
+        ld      (ft_recsrc), a
+        ld      hl, (ft_rdroot)
+        ld      (ft_dirhead), hl
+        ld      (ft_root), hl
+        ld      hl, srcname
+        ld      de, compbuf
+        ld      b, 16
+cg_trim:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, cg_trimend
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    cg_trim
+cg_trimend:
+        xor     a
+        ld      (de), a
+        ld      hl, compbuf
+        ld      (ft_comp), hl
+        call    find_in_dir
+        jp      nc, cp_exists_rd
+        call    find_free_slot
+        jp      c, cp_dirfull
+        ld      hl, (ft_rdidx)
+        ld      (ft_idxrec), hl
+        call    tape_alloc              ; shared walker,
+        jp      c, cp_full              ; RAMDISK source
+        ; data records tape -> RAMDISK
+        xor     a
+        ld      (ft_recsrc), a
+        ld      hl, 0
+        ld      (ft_done), hl
+cg_lp:
+        ld      hl, (ft_units)
+        ld      de, (ft_done)
+        or      a
+        sbc     hl, de
+        jr      z, cg_index
+        ld      hl, (ft_srcrec)
+        ld      de, (ft_done)
+        add     hl, de
+        ld      de, SECBUF
+        call    t1_read_rec
+        jp      c, err_tape
+        ld      hl, (ft_dstrec)
+        ld      de, (ft_done)
+        add     hl, de
+        ex      de, hl
+        ld      hl, SECBUF
+        call    C_RWRITE
+        jp      c, cl_ioerr
+        ld      hl, (ft_done)
+        inc     hl
+        ld      (ft_done), hl
+        jr      cg_lp
+cg_index:
+        ; updated TOSG chain records back to the RAMDISK
+        xor     a
+        ld      (ft_ci), a
+cg_ilp:
+        ld      a, (ft_ci)
+        ld      hl, ft_nchain
+        cp      (hl)
+        jr      nc, cg_dir
+        ld      e, a
+        ld      d, 0
+        ld      hl, ft_chainrecs
+        add     hl, de
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                  ; de = chain record
+        ld      a, (ft_ci)
+        ld      h, a
+        ld      l, 0
+        push    de
+        ld      de, IDXCHAIN
+        add     hl, de
+        pop     de
+        call    C_RWRITE
+        jp      c, cl_ioerr
+        ld      a, (ft_ci)
+        inc     a
+        ld      (ft_ci), a
+        jr      cg_ilp
+cg_dir:
+        ; directory record last (commit point)
+        ld      hl, SECBUF
+        ld      de, (ft_entrec)
+        call    C_RREAD
+        jp      c, cl_ioerr
+        ld      a, (ft_entslot)
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, SECBUF + 32
+        add     hl, de
+        ld      (ft_ptr), hl
+        ld      b, 32
+        xor     a
+cg_zero:
+        ld      (hl), a
+        inc     hl
+        djnz    cg_zero
+        ld      hl, srcname
+        ld      de, (ft_ptr)
+        ld      bc, 16
+        ldir
+        ld      hl, (ft_ptr)
+        ld      de, 18
+        add     hl, de
+        ld      de, (ft_load)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (ft_dstrec)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      (hl), 0
+        inc     hl
+        ld      (hl), 0
+        inc     hl
+        ex      de, hl
+        ld      hl, ft_size32
+        ld      bc, 4
+        ldir
+        ld      hl, SECBUF
+        ld      de, (ft_entrec)
+        call    C_RWRITE
+        jp      c, cl_ioerr
+        ld      hl, msg_done
+        call    prt_verb
+        or      a
+        ret
+cp_exists_rd:
+        ld      hl, msg_exists_rd
+        jp      err_msg
+
+; ---------------------------------------------------------------
+; put (RAMDISK ver.1 root file -> tape root, new file,
+; in-place block rewrite; real deck only, see header)
+; ---------------------------------------------------------------
+cmd_put:
+        ld      a, (op1buf)
+        or      a
+        jp      z, cf_usage
+        ld      hl, op2buf
+        call    is_y
+        jr      c, cp_go
+        ld      a, 1
+        ld      (ft_sure), a
+cp_go:
+        ; source: RAMDISK ver.1 root file, read directly
+        ; on the raw geometry (no FS2 service dependency)
+        call    rd_open
+        jp      c, csav_notver1
+        ld      a, 1
+        ld      (ft_recsrc), a
+        ld      hl, (ft_rdroot)
+        ld      (ft_dirhead), hl
+        ; component = op1buf upper-cased
+        ld      hl, op1buf
+        ld      de, compbuf
+        ld      b, 16
+cp_up:
+        ld      a, (hl)
+        or      a
+        jr      z, cp_upend
+        call    upcase
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    cp_up
+cp_upend:
+        xor     a
+        ld      (de), a
+        ld      hl, compbuf
+        ld      (ft_comp), hl
+        call    find_in_dir
+        jp      c, cp_notfound
+        ld      a, (entbuf + 16)
+        and     1
+        jp      nz, cp_notfound         ; directory
+        ld      hl, entbuf
+        ld      de, srcname
+        ld      bc, 16
+        ldir
+        ld      hl, (entbuf + 20)
+        ld      (ft_srcrec), hl
+        ld      hl, entbuf + 24
+        ld      de, ft_size32
+        ld      bc, 4
+        ldir
+        ld      hl, (entbuf + 18)
+        ld      (ft_load), hl
+        ld      a, (ft_size32 + 3)
+        or      a
+        jp      nz, csav_big
+        ld      hl, (ft_size32 + 1)
+        ld      a, (ft_size32)
+        or      a
+        jr      z, cp_units
+        inc     hl
+cp_units:
+        ld      (ft_units), hl
+        xor     a
+        ld      (ft_recsrc), a          ; tape side from here
+        ; tape side: volume, absent name, free slot, alloc
+        call    read_block0
+        ret     c
+        ld      hl, (ft_root)
+        ld      (ft_dirhead), hl
+        ; component = srcname trimmed into compbuf
+        ld      hl, srcname
+        ld      de, compbuf
+        ld      b, 16
+cp_trim:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, cp_trimend
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    cp_trim
+cp_trimend:
+        xor     a
+        ld      (de), a
+        ld      hl, compbuf
+        ld      (ft_comp), hl
+        call    find_in_dir
+        jp      nc, cp_exists
+        call    find_free_slot          ; ft_entrec/ft_entslot
+        jp      c, cp_dirfull
+        call    tape_alloc              ; ft_dstrec, chain copy
+        jp      c, cp_full
+        ; all checks done: warn, insert, confirm
+        ld      hl, msg_rewrite_warn
+        call    C_PRTMSG
+        call    insert_prompt
+        call    confirm_sure
+        ret     c
+        ; 1. data blocks
+        call    put_data_blocks
+        ret     c
+        ; 2. free-index block(s)
+        call    put_index_blocks
+        ret     c
+        ; 3. directory block (commit point)
+        call    put_dir_block
+        ret     c
+        ld      hl, msg_done
+        call    prt_verb
+        or      a
+        ret
+cp_notfound:
+        ld      hl, msg_notfound
+        jp      err_msg
+cp_exists:
+        ld      hl, msg_exists
+        jp      err_msg
+cp_dirfull:
+        ld      hl, msg_dirfull
+        jp      err_msg
+cp_full:
+        ld      hl, msg_full
+        jp      err_msg
+
+; find_free_slot: root chain free entry ->
+; (ft_entrec)/(ft_entslot), carry = none
+find_free_slot:
+        ld      hl, (ft_root)
+        ld      (ft_chain), hl
+        ld      a, 64
+        ld      (ft_guard), a
+ffs_blk:
+        ld      hl, (ft_chain)
+        ld      a, h
+        or      l
+        jr      z, ffs_none
+        ld      (ft_entrec), hl
+        ld      de, SECBUF
+        call    rec_read
+        jp      c, err_tape
+        ld      hl, SECBUF + 32
+        ld      b, 7
+        xor     a
+        ld      (ft_entslot), a
+ffs_ent:
+        ld      a, (hl)
+        or      a
+        jr      z, ffs_ok
+        ld      de, 32
+        add     hl, de
+        ld      a, (ft_entslot)
+        inc     a
+        ld      (ft_entslot), a
+        djnz    ffs_ent
+        ld      hl, (SECBUF + 4)
+        ld      (ft_chain), hl
+        ld      a, (ft_guard)
+        dec     a
+        ld      (ft_guard), a
+        jr      nz, ffs_blk
+ffs_none:
+        scf
+        ret
+ffs_ok:
+        or      a
+        ret
+
+; tape_alloc: load the TOSG chain (<= 8 records) into
+; IDXCHAIN, first-fit (ft_units) records, update the chain
+; copy in place.  -> (ft_dstrec), (ft_nchain),
+; (ft_chainrecs) table; carry = no extent / chain too long.
+tape_alloc:
+        ld      hl, (ft_idxrec)
+        ld      (ft_chain), hl
+        xor     a
+        ld      (ft_nchain), a
+ta_load:
+        ld      hl, (ft_chain)
+        ld      a, h
+        or      l
+        jr      z, ta_loaded
+        ld      a, (ft_nchain)
+        cp      8
+        jp      nc, ta_toolong
+        ; record table entry
+        ld      e, a
+        ld      d, 0
+        ld      hl, ft_chainrecs
+        add     hl, de
+        add     hl, de
+        ld      de, (ft_chain)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ; dest = IDXCHAIN + nchain*256
+        ld      a, (ft_nchain)
+        ld      h, a
+        ld      l, 0
+        ld      de, IDXCHAIN
+        add     hl, de
+        ex      de, hl
+        ld      hl, (ft_chain)
+        push    de
+        call    rec_read
+        pop     hl
+        jp      c, err_tape
+        ld      a, (hl)
+        cp      'T'
+        jp      nz, ta_bad
+        push    hl
+        ld      de, 8
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (ft_chain), de
+        pop     hl
+        ld      a, (ft_nchain)
+        inc     a
+        ld      (ft_nchain), a
+        jr      ta_load
+ta_loaded:
+        ; first-fit scan over the chain copy
+        xor     a
+        ld      (ft_ci), a
+ta_ci:
+        ld      a, (ft_ci)
+        ld      hl, ft_nchain
+        cp      (hl)
+        jp      nc, ta_none
+        ld      h, a
+        ld      l, 0
+        ld      de, IDXCHAIN
+        add     hl, de
+        ld      (ft_cbase), hl
+        ld      de, 4
+        add     hl, de
+        ld      a, (hl)                  ; extent count
+        cp      30
+        jp      nc, ta_bad
+        or      a
+        jp      z, ta_cnext
+        ld      (ft_ecount), a
+        xor     a
+        ld      (ft_ei), a
+ta_ei:
+        ; extent ptr = cbase + 16 + ei*8
+        ld      a, (ft_ei)
+        add     a, a
+        add     a, a
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, (ft_cbase)
+        add     hl, de
+        ld      de, 16
+        add     hl, de
+        ld      (ft_eptr), hl
+        ; length LE32 at +4: high bytes nonzero = huge
+        ld      de, 6
+        add     hl, de
+        ld      a, (hl)
+        inc     hl
+        or      (hl)
+        jr      nz, ta_fit
+        ld      hl, (ft_eptr)
+        ld      de, 4
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                  ; de = length
+        ld      hl, (ft_units)
+        or      a
+        sbc     hl, de
+        jr      z, ta_fit
+        jr      c, ta_fit
+        jr      ta_enext
+ta_fit:
+        ; dstrec = extent start (low 16; tape is small)
+        ld      hl, (ft_eptr)
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (ft_dstrec), de
+        ; start += units, length -= units (32-bit fields,
+        ; low 16 arithmetic with carry into byte 2)
+        ld      hl, (ft_eptr)
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        push    hl
+        ex      de, hl
+        ld      de, (ft_units)
+        add     hl, de
+        ex      de, hl
+        pop     hl
+        ld      (hl), d
+        dec     hl
+        ld      (hl), e
+        jr      nc, ta_len
+        ld      hl, (ft_eptr)
+        inc     hl
+        inc     hl
+        inc     (hl)
+ta_len:
+        ld      hl, (ft_eptr)
+        ld      de, 4
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        push    hl
+        ex      de, hl
+        ld      de, (ft_units)
+        or      a
+        sbc     hl, de
+        ex      de, hl
+        pop     hl
+        ld      (hl), d
+        dec     hl
+        ld      (hl), e
+        jr      nc, ta_maybe_remove
+        ld      hl, (ft_eptr)
+        ld      de, 6
+        add     hl, de
+        dec     (hl)
+ta_maybe_remove:
+        ; length zero (all 4 bytes) -> remove the extent
+        ld      hl, (ft_eptr)
+        ld      de, 4
+        add     hl, de
+        ld      a, (hl)
+        inc     hl
+        or      (hl)
+        inc     hl
+        or      (hl)
+        inc     hl
+        or      (hl)
+        jr      nz, ta_ok
+        ; shift following extents up within this record
+        ld      a, (ft_ecount)
+        ld      hl, ft_ei
+        sub     (hl)
+        dec     a                       ; extents after this
+        jr      z, ta_count
+        add     a, a
+        add     a, a
+        add     a, a                    ; bytes to move
+        ld      c, a
+        ld      b, 0
+        ld      hl, (ft_eptr)
+        ld      d, h
+        ld      e, l
+        ld      hl, 8
+        add     hl, de
+        ldir
+ta_count:
+        ld      hl, (ft_cbase)
+        ld      de, 4
+        add     hl, de
+        dec     (hl)
+ta_ok:
+        or      a
+        ret
+ta_enext:
+        ld      a, (ft_ei)
+        inc     a
+        ld      (ft_ei), a
+        ld      hl, ft_ecount
+        cp      (hl)
+        jp      c, ta_ei
+ta_cnext:
+        ld      a, (ft_ci)
+        inc     a
+        ld      (ft_ci), a
+        jp      ta_ci
+ta_none:
+        scf
+        ret
+ta_toolong:
+        ld      hl, msg_chainlong
+        jp      err_msg
+ta_bad:
+        ld      hl, msg_badindex
+        jp      err_msg
+
+; put_data_blocks: merge the source records into the tape
+; blocks covering [ft_dstrec, ft_dstrec+ft_units) and
+; rewrite each block in place.
+put_data_blocks:
+        ld      hl, (ft_units)
+        ld      a, h
+        or      l
+        ret     z                       ; empty file: no data
+        ; first/last tape block
+        ld      hl, (ft_dstrec)
+        call    rec_to_blk
+        ld      (ft_blk), hl
+        ld      hl, (ft_dstrec)
+        ld      de, (ft_units)
+        add     hl, de
+        dec     hl
+        call    rec_to_blk
+        ld      (ft_lastblk), hl
+pdb_lp:
+        ld      hl, (ft_blk)
+        ld      de, T1_STAGE
+        xor     a
+        call    t1_read_block
+        jp      c, err_tape
+        ; merge records of this block that are in range
+        ld      a, 16
+        ld      (ft_recs), a
+        ld      hl, (ft_blk)
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        ld      (ft_rec), hl            ; first rec of block
+        ld      hl, T1_STAGE
+        ld      (ft_ptr), hl
+pdb_rec:
+        ld      hl, (ft_rec)
+        ld      de, (ft_dstrec)
+        or      a
+        sbc     hl, de
+        jr      c, pdb_skip              ; before the extent
+        ld      hl, (ft_rec)
+        ld      de, (ft_dstrec)
+        or      a
+        sbc     hl, de                  ; offset in file
+        ld      de, (ft_units)
+        or      a
+        sbc     hl, de
+        jr      nc, pdb_skip             ; past the extent
+        ; source record = ft_srcrec + offset
+        ld      hl, (ft_rec)
+        ld      de, (ft_dstrec)
+        or      a
+        sbc     hl, de
+        ld      de, (ft_srcrec)
+        add     hl, de
+        ex      de, hl
+        ld      hl, SECBUF
+        call    C_RREAD
+        jp      c, cl_ioerr
+        ld      hl, SECBUF
+        ld      de, (ft_ptr)
+        ld      bc, 256
+        ldir
+pdb_skip:
+        ld      hl, (ft_ptr)
+        ld      de, 256
+        add     hl, de
+        ld      (ft_ptr), hl
+        ld      hl, (ft_rec)
+        inc     hl
+        ld      (ft_rec), hl
+        ld      a, (ft_recs)
+        dec     a
+        ld      (ft_recs), a
+        jr      nz, pdb_rec
+        ld      hl, (ft_blk)
+        ld      de, T1_STAGE
+        call    t1_rewrite_block
+        ret     c
+        ld      hl, (ft_blk)
+        ld      de, (ft_lastblk)
+        or      a
+        sbc     hl, de
+        jr      nc, pdb_done
+        ld      hl, (ft_blk)
+        inc     hl
+        ld      (ft_blk), hl
+        jp      pdb_lp
+pdb_done:
+        or      a
+        ret
+
+; rec_to_blk: hl = record -> hl = tape block (rec < 4096)
+rec_to_blk:
+        ld      a, h
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        ld      b, a
+        ld      a, l
+        rrca
+        rrca
+        rrca
+        rrca
+        and     00fh
+        or      b
+        ld      l, a
+        ld      h, 0
+        ret
+
+; put_index_blocks: write the updated TOSG chain records
+; back (each into its tape block, rewritten in place).
+put_index_blocks:
+        xor     a
+        ld      (ft_ci), a
+pib_lp:
+        ld      a, (ft_ci)
+        ld      hl, ft_nchain
+        cp      (hl)
+        jr      nc, pib_done
+        ; chain record number
+        ld      e, a
+        ld      d, 0
+        ld      hl, ft_chainrecs
+        add     hl, de
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (ft_rec), de
+        ex      de, hl
+        call    rec_to_blk
+        ld      (ft_blk), hl
+        ld      de, T1_STAGE
+        xor     a
+        call    t1_read_block
+        jp      c, err_tape
+        ; copy updated record into the block image
+        ld      a, (ft_ci)
+        ld      h, a
+        ld      l, 0
+        ld      de, IDXCHAIN
+        add     hl, de                  ; source record
+        push    hl
+        ld      a, (ft_rec)
+        and     00fh
+        ld      h, a
+        ld      l, 0
+        ld      de, T1_STAGE
+        add     hl, de
+        ex      de, hl                  ; dest in block
+        pop     hl
+        ld      bc, 256
+        ldir
+        ld      hl, (ft_blk)
+        ld      de, T1_STAGE
+        call    t1_rewrite_block
+        ret     c
+        ld      a, (ft_ci)
+        inc     a
+        ld      (ft_ci), a
+        jr      pib_lp
+pib_done:
+        or      a
+        ret
+
+; put_dir_block: insert the entry at (ft_entrec)/
+; (ft_entslot) and rewrite that tape block (commit point).
+put_dir_block:
+        ld      hl, (ft_entrec)
+        call    rec_to_blk
+        ld      (ft_blk), hl
+        ld      de, T1_STAGE
+        xor     a
+        call    t1_read_block
+        jp      c, err_tape
+        ; entry address in block image
+        ld      a, (ft_entrec)
+        and     00fh
+        ld      h, a
+        ld      l, 0
+        ld      de, T1_STAGE + 32
+        add     hl, de
+        ld      a, (ft_entslot)
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a                    ; slot * 32
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      (ft_ptr), hl
+        ; zero the entry, then fill it
+        ld      b, 32
+        xor     a
+pdb_zero:
+        ld      (hl), a
+        inc     hl
+        djnz    pdb_zero
+        ld      hl, srcname
+        ld      de, (ft_ptr)
+        ld      bc, 16
+        ldir
+        ld      hl, (ft_ptr)
+        ld      de, 18
+        add     hl, de
+        ld      de, (ft_load)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl                      ; start LE32 (high 0)
+        ld      de, (ft_dstrec)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      (hl), 0
+        inc     hl
+        ld      (hl), 0
+        inc     hl                      ; size LE32
+        ex      de, hl
+        ld      hl, ft_size32
+        ld      bc, 4
+        ldir
+        ld      hl, (ft_blk)
+        ld      de, T1_STAGE
+        jp      t1_rewrite_block
+
+        include "src/arglib.inc"
+        include "src/veropt.inc"
+
+msg_verb_short: db      "-v", 0
+msg_verb_long:  db      "--verbose", 0
+msg_banner:
+        db      "FS1T - TAPE BLOCK DEVICE", 13, 10, 0
+msg_usage:
+        db      "USAGE: FS1T [-v] INFO|CHECK|DIR [PATH]|"
+        db      "FORMAT N [Y]|LOAD [Y]|SAVE [Y]|"
+        db      "GET PATH|PUT NAME [Y]", 13, 10, 0
+msg_cmdq:       db      "COMMAND? ", 0
+msg_opq:        db      "OPERAND? ", 0
+msg_insert:
+        db      "INSERT TAPE, PRESS ENTER", 13, 10, 0
+msg_sure:
+        db      "TAPE/RAMDISK IS OVERWRITTEN. SURE (Y/N)? ", 0
+msg_abort:      db      "ABORTED", 13, 10, 0
+msg_verify:     db      "VERIFYING...", 13, 10, 0
+msg_done:       db      "DONE", 13, 10, 0
+msg_blkpfx:     db      "BLOCK ", 0
+msg_fs1t:       db      "FS1T ", 0
+msg_blocks:     db      " BLOCKS ", 0
+msg_records:    db      " RECORDS ", 0
+msg_free:       db      " FREE ", 0
+msg_freerec:    db      " FREE RECORDS", 0
+msg_files:      db      " FILES ", 0
+msg_checkok:    db      "FS1T CHECK OK ", 0
+msg_tapeerr:    db      "FS1T TAPE ERROR ", 0
+msg_block:      db      " BLOCK ", 0
+msg_notver1:
+        db      "NOT AN FS1 VER.1 VOLUME ON TAPE", 13, 10, 0
+msg_rdnotver1:
+        db      "RAMDISK IS NOT FS1 VER.1", 13, 10, 0
+msg_notfound:   db      "NOT FOUND", 13, 10, 0
+msg_notdir:     db      "NOT A DIRECTORY", 13, 10, 0
+msg_exists:     db      "ALREADY EXISTS ON TAPE", 13, 10, 0
+msg_exists_rd:  db      "ALREADY EXISTS ON RAMDISK", 13, 10, 0
+msg_dirfull:    db      "TAPE DIRECTORY FULL", 13, 10, 0
+msg_full:       db      "NO FREE SPACE", 13, 10, 0
+msg_nord:       db      "NO RAMDISK", 13, 10, 0
+msg_rdsmall:
+        db      "RAMDISK TOO SMALL FOR VOLUME", 13, 10, 0
+msg_ioerr:      db      "I/O ERROR", 13, 10, 0
+msg_toobig:     db      "TOO BIG", 13, 10, 0
+msg_chainlong:
+        db      "FREE INDEX CHAIN TOO LONG", 13, 10, 0
+msg_badindex:
+        db      "FREE INDEX DAMAGED", 13, 10, 0
+msg_rewrite_warn:
+        db      "WARNING: IN-PLACE BLOCK REWRITE "
+        db      "(REAL DECK ONLY)", 13, 10, 0
+msg_tosd:       db      "TOSD"
+msg_tos1:       db      "TOS1"
+msg_tosg:       db      "TOSG"
+msg_tdir:       db      "TDIR"
+msg_label:      db      "FS1T"
+
+cmdbuf:         ds      16
+op1buf:         ds      48
+op2buf:         ds      16
+linebuf:        ds      48
+pathbuf:        ds      50
+compbuf:        ds      17
+name16:         ds      16
+srcname:        ds      16
+entbuf:         ds      32
+ft_label:       ds      17
+ft_size32:      ds      4
+pd32_work:      ds      4
+pd32_digits:    ds      11
+ft_chainrecs:   ds      16
+ft_verb:        db      0
+ft_sure:        db      0
+ft_argmode:     db      0
+ft_argc:        db      0
+ft_base:        db      0
+ft_c0:          db      0
+ft_c1:          db      0
+ft_wantfile:    db      0
+ft_recsrc:      db      0
+ft_scanflags:   db      0
+ft_recs:        db      0
+ft_guard:       db      0
+ft_entslot:     db      0
+ft_nchain:      db      0
+ft_ci:          db      0
+ft_ei:          db      0
+ft_ecount:      db      0
+pd_started:     db      0
+pd_digitv:      db      0
+pd32_rem:       db      0
+pd32_ptr:       dw      0
+ft_records:     dw      0
+ft_root:        dw      0
+ft_idxrec:      dw      0
+ft_free:        dw      0
+ft_chain:       dw      0
+ft_dirhead:     dw      0
+ft_comp:        dw      0
+ft_nextcomp:    dw      0
+ft_entrec:      dw      0
+ft_blk:         dw      0
+ft_lastblk:     dw      0
+ft_rec:         dw      0
+ft_ptr:         dw      0
+ft_count:       dw      0
+ft_srcrec:      dw      0
+ft_dstrec:      dw      0
+ft_units:       dw      0
+ft_done:        dw      0
+ft_load:        dw      0
+ft_cbase:       dw      0
+ft_rdroot:      dw      0
+ft_rdidx:       dw      0
+ft_eptr:        dw      0
+pd_val:         dw      0
+ft_end:

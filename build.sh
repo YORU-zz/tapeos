@@ -54,6 +54,8 @@
 #   fdir.bin          FDIR foreign-disk list (CP/M / FAT, TOSD program, 0x4000)
 #   fcopy.bin         FCOPY TOSD <-> foreign copy (TOSD program, 0x4000)
 #   fnew.bin          FNEW foreign format init (TOSD program, 0x4000)
+#   fs1t.bin          FS1T tape block-device command
+#                     (TOSD program, load 0x4000; spec 4.7)
 #   tsload.bin        Tiny Scheme stage-1 tape loader (IPL loadable)
 #   scmcore.bin       SCMCORE embedded Tiny Scheme core (TOSD file,
 #                     loaded by TinyBASIC/SmallC programs at start)
@@ -255,6 +257,18 @@ PYEOF
 "$PASMO" src/mktosd.z80 build/mktosd.bin build/mktosd.lst
 "$PASMO" src/mktosd_pc88.z80 build/mktosd-pc88.bin
 "$PASMO" src/mktape.z80 build/mktape.bin build/mktape.lst
+# FS1T (tape block device, spec 4.7): external command +
+# library form (src/fs1t.inc); binary below the DIRBUF
+# seat at 0x6800 (load 0x4000, cap 0x2800).  Packed on
+# fd.d88 (shell.d88 / UNI set are full).
+"$PASMO" src/fs1t.z80 build/fs1t.bin build/fs1t.lst
+"$PASMO" src/fs1t_mz.z80 build/fs1t-mz.bin
+python3 - <<'PYEOF'
+import os
+n = os.path.getsize("build/fs1t.bin")
+assert n <= 0x2800, f"fs1t.bin too big: {n}"
+print(f"fs1t.bin: {n} bytes (cap 10240) PASS")
+PYEOF
 "$PASMO" src/mktape_mz80b.z80 build/mktape-mz80b.bin
 "$PASMO" src/mktape_mz80k.z80 build/mktape-mz80k.bin
 "$PASMO" src/soscrn.z80 build/soscrn.bin build/soscrn.lst
@@ -1078,6 +1092,7 @@ tools/putfiles build/fd.d88 --fs1 \
     build/fnew.bin FNEW 0x4000 \
     build/mktosd.bin MKTOSD 0x4000 \
     build/mktape.bin MKTAPE 0x4000 \
+    build/fs1t.bin FS1T 0x4000 \
     build/tar.bin TAR 0x4000 \
     build/ren.bin REN 0x4000 \
     build/newfile.bin NEWFILE 0x4000 \
@@ -1573,6 +1588,11 @@ tools/mktape --loader build/tsload.bin \
     --script src/stage2.scm --out build/tsboot.cmt \
     --file "TAPEOS:Bin:2000:build/tapeos-shell.bin" \
     --file "TSDEMO:Bin:8000:build/tsdemo.bin"
+
+# FS1T sample container (spec 4.7): empty 16-block volume
+# (256 records, RAMDISK-sized) for host/guest verification.
+tools/fs1t create build/fs1t.cmt --blocks=16 --force
+tools/fs1t check build/fs1t.cmt
 
 echo "== done =="
 ls -l build/

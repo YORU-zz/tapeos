@@ -1,0 +1,476 @@
+#!/usr/bin/env python3
+"""fs1t - FS1T tape block-device container tool (spec 4.7).
+
+FS1T is a block-device layer, not a filesystem: a tape is a
+sequence of fixed 4 KiB blocks (16 x 256-byte records), each
+carried as one ordinary tape program (32-byte info block +
+4096-byte data block, spec 4.1), and an FS1 ver.1 volume in
+raw geometry (spec 3.7.2, tools/fs1v1 --raw) lives on those
+records unchanged.  The info block header carries the block
+number, the total block count and a CRC-16 of the data, so a
+reader can scan headers to find its position (head seek),
+detect a damaged block, and rewrite a single block without
+touching its neighbours.  The 800-one leaders before the info
+and data blocks are the guard interval that absorbs the
+start offset of an in-place rewrite on a real deck.
+
+This tool works on the classic-speed .cmt bitstream container
+(the same container tools/mkcmt writes and tools/lstape
+reads).  WAV conversion goes through tools/wavclean, as for
+every other tape image.  4800 bps tapes share the logical
+form; only the physical timing differs (spec 4.4), and this
+container does not record timing.
+
+Info block layout (32 bytes, HuBASIC header shape, spec 3.5):
+  +0x00 flag 0x01
+  +0x01 name "FS1T" + block number as 4 decimal digits,
+        space-padded to 13
+  +0x0E ext "T1 "
+  +0x11 format version (1)
+  +0x12 size LE16 = 4096
+  +0x14 load address LE16 = 0x8000 (staging; an old shell T
+        command loads a block there harmlessly)
+  +0x16 exec address LE16 = 0x8000 (not bootable; do not
+        IPL-boot an FS1T tape)
+  +0x18 block number LE16
+  +0x1A total blocks LE16
+  +0x1C CRC-16/CCITT-FALSE of the 4096 data bytes, LE16
+  +0x1E magic "FT"
+The 2-byte info checksum (byte sum, LE) follows as usual.
+
+usage:
+  fs1t create <out.cmt> [--blocks=N | --2d | --2hd]
+                        [--label=NAME] [--force]
+       empty FS1 ver.1 volume; default 80 blocks (2D
+       equivalent, 1280 records); --2hd = 154 blocks
+       (2464 records)
+  fs1t pack <in.raw> <out.cmt> [--blocks=N] [--force]
+       wrap a raw FS1 image (multiple of 4096, or padded
+       with zero blocks up to --blocks)
+  fs1t extract <in.cmt> <out.raw> [--force]
+       unwrap to the raw FS1 image (CRC verified)
+  fs1t info <in.cmt>
+  fs1t check <in.cmt>
+       header sequence + CRCs, then the extracted raw image
+       is checked as FS1 ver.1 by the adjacent tools/fs1v1
+       when present
+  fs1t rewrite <in.cmt> <block> <datafile> [-o <out.cmt>]
+       replace one 4 KiB block (the host-side form of the
+       block-unit rewrite; other blocks are re-encoded
+       bit-identically)
+"""
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+
+BLK = 4096
+REC = 256
+LOAD_ADDR = 0x8000
+VERSION = 1
+
+
+def crc16(data):
+    crc = 0xFFFF
+    for b in data:
+        crc ^= b << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x1021) & 0xFFFF if crc & 0x8000 \
+                else (crc << 1) & 0xFFFF
+    return crc
+
+
+def info_block(blk, total, data):
+    info = bytearray(32)
+    info[0] = 0x01
+    info[1:14] = ("FS1T%04d" % blk).encode().ljust(13, b" ")
+    info[14:17] = b"T1 "
+    info[17] = VERSION
+    struct.pack_into("<H", info, 18, BLK)
+    struct.pack_into("<H", info, 20, LOAD_ADDR)
+    struct.pack_into("<H", info, 22, LOAD_ADDR)
+    struct.pack_into("<H", info, 24, blk)
+    struct.pack_into("<H", info, 26, total)
+    struct.pack_into("<H", info, 28, crc16(data))
+    info[30:32] = b"FT"
+    return bytes(info)
+
+
+def parse_info(info):
+    """Validate one 32-byte info block; return (blk, total, crc)."""
+    if info[0] != 0x01:
+        raise ValueError("bad flag %02x" % info[0])
+    if info[1:5] != b"FS1T":
+        raise ValueError("not an FS1T block (name %r)"
+                         % info[1:14].decode("ascii", "replace"))
+    if info[14:17] != b"T1 ":
+        raise ValueError("bad ext %r" % info[14:17])
+    if info[17] != VERSION:
+        raise ValueError("unsupported FS1T version %d" % info[17])
+    size, load, _exec = struct.unpack_from("<HHH", info, 18)
+    if size != BLK:
+        raise ValueError("block size %d != 4096" % size)
+    blk, total, crc = struct.unpack_from("<HHH", info, 24)
+    if info[30:32] != b"FT":
+        raise ValueError("magic FT missing")
+    name_blk = info[5:9].decode("ascii", "replace")
+    if name_blk != "%04d" % blk:
+        raise ValueError("name block %s != header block %d"
+                         % (name_blk, blk))
+    return blk, total, crc
+
+
+# -- .cmt bitstream (classic speed, tools/mkcmt layout) -----------
+
+def byte_bits(b):
+    return [1] + [(b >> (7 - i)) & 1 for i in range(8)]
+
+
+def encode(blocks):
+    """blocks: list of 4096-byte data blocks -> .cmt bytes."""
+    total = len(blocks)
+    bits = []
+    for blk, data in enumerate(blocks):
+        assert len(data) == BLK
+        info = info_block(blk, total, data)
+        info34 = info + struct.pack("<H", sum(info) & 0xFFFF)
+        bits += [1] * 800 + [0] * 40 + [1] * 41
+        for b in info34:
+            bits += byte_bits(b)
+        bits += [1] * 800 + [0] * 20 + [1] * 21
+        for b in data:
+            bits += byte_bits(b)
+    while len(bits) % 8:
+        bits.append(1)
+    out = bytearray()
+    for i in range(0, len(bits), 8):
+        v = 0
+        for bit in bits[i:i + 8]:
+            v = (v << 1) | bit
+        out.append(v)
+    return bytes(out)
+
+
+class Reader:
+    """Leader/sync/byte reader mirroring tools/lstape."""
+
+    def __init__(self, data):
+        self.bits = []
+        for byte in data:
+            for k in range(8):
+                self.bits.append((byte >> (7 - k)) & 1)
+        self.i = 0
+
+    def leader(self):
+        run = 0
+        while self.i < len(self.bits):
+            b = self.bits[self.i]
+            self.i += 1
+            if b:
+                run += 1
+            else:
+                if run >= 255:
+                    return True
+                run = 0
+        return False
+
+    def sync(self, total_zeros):
+        for _ in range(total_zeros - 1):
+            if self.i >= len(self.bits) or self.bits[self.i] != 0:
+                raise ValueError("bad sync: zero run short")
+            self.i += 1
+        for _ in range(total_zeros + 1):
+            if self.i >= len(self.bits) or self.bits[self.i] != 1:
+                raise ValueError("bad sync: one run short")
+            self.i += 1
+
+    def byte(self):
+        if self.i + 9 > len(self.bits):
+            raise EOFError("unexpected end of tape")
+        start = self.bits[self.i]
+        self.i += 1
+        if start != 1:
+            raise ValueError("bad start bit at %d" % self.i)
+        v = 0
+        for _ in range(8):
+            v = (v << 1) | self.bits[self.i]
+            self.i += 1
+        return v
+
+    def block(self, n):
+        return bytes(self.byte() for _ in range(n))
+
+
+def decode(path):
+    """-> list of (blk, total, crc, data); raises ValueError."""
+    r = Reader(open(path, "rb").read())
+    out = []
+    while True:
+        if not r.leader():
+            break
+        r.sync(40)
+        info34 = r.block(34)
+        info = info34[:32]
+        ck = struct.unpack_from("<H", info34, 32)[0]
+        if ck != (sum(info) & 0xFFFF):
+            raise ValueError("info checksum mismatch at block %d"
+                             % len(out))
+        blk, total, crc = parse_info(info)
+        if not r.leader():
+            raise ValueError("no data leader for block %d" % blk)
+        r.sync(20)
+        data = r.block(BLK)
+        out.append((blk, total, crc, data))
+    if not out:
+        raise ValueError("no FS1T blocks found")
+    return out
+
+
+def verify_sequence(blocks):
+    """Header sequence + totals + CRCs.  Returns total."""
+    total = blocks[0][1]
+    if total == 0:
+        raise ValueError("total blocks is 0")
+    seen = set()
+    for blk, tot, crc, data in blocks:
+        if tot != total:
+            raise ValueError("block %d total %d != %d"
+                             % (blk, tot, total))
+        if blk in seen:
+            raise ValueError("duplicate block %d" % blk)
+        seen.add(blk)
+        if crc16(data) != crc:
+            raise ValueError("CRC mismatch at block %d" % blk)
+    missing = [b for b in range(total) if b not in seen]
+    if missing:
+        raise ValueError("missing blocks %s" % missing[:8])
+    if len(blocks) != total:
+        raise ValueError("%d blocks present, total says %d"
+                         % (len(blocks), total))
+    return total
+
+
+def raw_of(blocks):
+    verify_sequence(blocks)
+    ordered = sorted(blocks, key=lambda t: t[0])
+    return b"".join(data for _, _, _, data in ordered)
+
+
+# -- empty FS1 ver.1 raw volume (tools/fs1v1 raw geometry) --------
+
+def empty_volume(total_records, label):
+    img = bytearray(total_records * REC)
+
+    def put(rec, data):
+        img[rec * REC:(rec + 1) * REC] = data.ljust(REC, b"\0")
+
+    hdr = bytearray(REC)
+    hdr[0:4] = b"TOSD"
+    hdr[4] = 3                      # descriptor generation 3
+    hdr[5] = 0                      # ver.0 guard must fail
+    struct.pack_into("<H", hdr, 6, min(total_records, 0xFFFF))
+    struct.pack_into("<H", hdr, 8, 10)          # data start
+    struct.pack_into("<H", hdr, 10, min(total_records, 0xFFFF))
+    struct.pack_into("<H", hdr, 12, 8)          # free index
+    hdr[14] = 3                     # bit0 index + bit1 ver.1
+    put(0, hdr)
+    idx = bytearray(REC)
+    idx[0:4] = b"TOSG"
+    idx[4] = 1
+    struct.pack_into("<II", idx, 16, 11, total_records - 11)
+    put(8, idx)
+    sup = bytearray(REC)
+    sup[0:4] = b"TOS1"
+    sup[4] = 1
+    sup[5] = 0                      # mtime not trusted
+    struct.pack_into("<I", sup, 8, total_records)
+    struct.pack_into("<I", sup, 12, 10)         # root
+    sup[16:32] = (label or "FS1T").upper().encode(
+        "ascii", "replace")[:16].ljust(16, b" ")
+    put(9, sup)
+    root = bytearray(REC)
+    root[0:4] = b"TDIR"
+    struct.pack_into("<I", root, 8, 10)         # parent = itself
+    for slot, nm in ((0, "."), (1, "..")):
+        e = bytearray(32)
+        e[0:16] = nm.encode().ljust(16, b" ")
+        e[16] = 1                   # directory
+        struct.pack_into("<I", e, 20, 10)
+        struct.pack_into("<I", e, 24, REC)
+        root[32 + 32 * slot:64 + 32 * slot] = e
+    put(10, root)
+    return bytes(img)
+
+
+def volume_label_free(raw):
+    """(label, free records) from an FS1 ver.1 raw image, or
+    (None, None) when it does not claim ver.1."""
+    if len(raw) < 11 * REC:
+        return None, None
+    hdr = raw[0:REC]
+    if hdr[0:4] != b"TOSD" or hdr[4] != 3 or not (hdr[14] & 2):
+        return None, None
+    sup = raw[9 * REC:10 * REC]
+    label = None
+    if sup[0:4] == b"TOS1":
+        label = sup[16:32].decode("ascii", "replace").rstrip(" \0")
+    free = 0
+    blk = struct.unpack_from("<H", hdr, 12)[0]
+    seen = set()
+    while blk and blk not in seen and (blk + 1) * REC <= len(raw):
+        seen.add(blk)
+        sec = raw[blk * REC:(blk + 1) * REC]
+        if sec[0:4] != b"TOSG":
+            break
+        for i in range(min(sec[4], 29)):
+            free += struct.unpack_from("<I", sec, 20 + 8 * i)[0]
+        blk = struct.unpack_from("<I", sec, 8)[0]
+    return label, free
+
+
+# -- commands -------------------------------------------------------
+
+def parse_opts(args):
+    opts, pos = {}, []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "-o" and i + 1 < len(args):
+            opts["o"] = args[i + 1]
+            i += 2
+        elif a.startswith("--") and "=" in a:
+            k, v = a[2:].split("=", 1)
+            opts[k] = v
+            i += 1
+        elif a.startswith("--"):
+            opts[a[2:]] = True
+            i += 1
+        else:
+            pos.append(a)
+            i += 1
+    return opts, pos
+
+
+def guard_overwrite(path, opts):
+    if os.path.exists(path) and not opts.get("force"):
+        raise SystemExit("%s exists; use --force" % path)
+
+
+def blocks_of_raw(raw, want_blocks):
+    if len(raw) % BLK:
+        if want_blocks is None:
+            raise SystemExit(
+                "raw image %d bytes is not a multiple of 4096; "
+                "pass --blocks=N to pad" % len(raw))
+        raw = raw.ljust(want_blocks * BLK, b"\0")
+    blocks = [raw[i:i + BLK] for i in range(0, len(raw), BLK)]
+    if want_blocks is not None:
+        if len(blocks) > want_blocks:
+            raise SystemExit("raw image needs %d blocks > --blocks=%d"
+                             % (len(blocks), want_blocks))
+        blocks += [bytes(BLK)] * (want_blocks - len(blocks))
+    if not blocks:
+        raise SystemExit("empty raw image")
+    return blocks
+
+
+def main(argv):
+    if len(argv) < 3:
+        print(__doc__)
+        return 2
+    cmd = argv[1]
+    opts, pos = parse_opts(argv[2:])
+    try:
+        if cmd == "create":
+            out = pos[0]
+            guard_overwrite(out, opts)
+            if opts.get("2hd"):
+                n = 154
+            elif opts.get("2d"):
+                n = 80
+            else:
+                n = int(opts.get("blocks", "80"), 0)
+            if not (2 <= n <= 1024):
+                raise SystemExit("blocks must be 2..1024")
+            raw = empty_volume(n * 16, opts.get("label", ""))
+            blocks = blocks_of_raw(raw, n)
+            open(out, "wb").write(encode(blocks))
+            print("%s: FS1T volume, %d blocks (%d records), "
+                  "empty FS1 ver.1" % (out, n, n * 16))
+        elif cmd == "pack":
+            raw = open(pos[0], "rb").read()
+            out = pos[1]
+            guard_overwrite(out, opts)
+            want = int(opts["blocks"], 0) if "blocks" in opts else None
+            blocks = blocks_of_raw(raw, want)
+            open(out, "wb").write(encode(blocks))
+            print("%s: packed %d blocks" % (out, len(blocks)))
+        elif cmd == "extract":
+            blocks = decode(pos[0])
+            raw = raw_of(blocks)
+            guard_overwrite(pos[1], opts)
+            open(pos[1], "wb").write(raw)
+            print("%s: extracted %d blocks (%d bytes)"
+                  % (pos[1], len(blocks), len(raw)))
+        elif cmd == "info":
+            blocks = decode(pos[0])
+            total = verify_sequence(blocks)
+            raw = raw_of(blocks)
+            label, free = volume_label_free(raw)
+            print("%s: FS1T %d blocks (%d records) label=%s "
+                  "free=%s records" % (pos[0], total, total * 16,
+                                       label, free))
+        elif cmd == "check":
+            blocks = decode(pos[0])
+            total = verify_sequence(blocks)
+            raw = raw_of(blocks)
+            print("%s: FS1T headers+CRC PASS (%d blocks)"
+                  % (pos[0], total))
+            fs1v1 = os.path.join(os.path.dirname(
+                os.path.abspath(__file__)), "fs1v1")
+            if os.path.isfile(fs1v1):
+                with tempfile.NamedTemporaryFile(
+                        suffix=".raw", delete=False) as f:
+                    f.write(raw)
+                    tmp = f.name
+                try:
+                    r = subprocess.run(
+                        [sys.executable, fs1v1, "check", tmp, "--raw"],
+                        capture_output=True, text=True)
+                    sys.stdout.write(r.stdout)
+                    sys.stderr.write(r.stderr)
+                    if r.returncode != 0:
+                        return 1
+                finally:
+                    os.unlink(tmp)
+            else:
+                print("fs1v1 not found beside fs1t; "
+                      "FS1 ver.1 check skipped")
+        elif cmd == "rewrite":
+            blocks = decode(pos[0])
+            total = verify_sequence(blocks)
+            blk = int(pos[1], 0)
+            data = open(pos[2], "rb").read()
+            if len(data) != BLK:
+                raise SystemExit("replacement data must be 4096 bytes")
+            if not (0 <= blk < total):
+                raise SystemExit("block %d out of range 0..%d"
+                                 % (blk, total - 1))
+            ordered = [d for _, _, _, d in
+                       sorted(blocks, key=lambda t: t[0])]
+            ordered[blk] = data
+            out = opts.get("o", pos[0])
+            open(out, "wb").write(encode(ordered))
+            print("%s: block %d rewritten" % (out, blk))
+        else:
+            print(__doc__)
+            return 2
+    except (ValueError, EOFError) as e:
+        print("fs1t: FAIL: %s" % e)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
