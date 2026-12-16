@@ -90,3 +90,4 @@ g 4000 [SCRIPT [ARGS...]]
 
 - [TSCM：単体版 Tiny Scheme](tscm.md)
 - [Tiny Scheme 言語仕様](../lang-tiny-scheme.md)
+- [独自拡張シェル作成規約](../shell-convention.md)
