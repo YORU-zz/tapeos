@@ -18,7 +18,7 @@ COPY は TOSD 同士専用です。ホスト側 CLI の tostools とも
 
 ## 起動形式
 
-シェルで次のように起動します。ロードアドレスは 0x4000 です。
+標準シェルで次のように起動します。ロードアドレスは 0x4000 です。
 
 ```
 r copy
@@ -142,7 +142,7 @@ COPIED 1 FAILED 0
 ## 注意・制限
 
 - コピー先は、すでに TOSD 媒体である必要があります
-  （RAMDISK はシェルの `I` コマンドで初期化済みであること）。
+  （RAMDISK は標準シェルの `I` コマンドで初期化済みであること）。
   COPY はフォーマットしません。新しい FD を保存用にする場合は、
   先に MKTOSD 等で TOSD ディスク化してください。
 - コピー先が FS1／旧形式のどちらでも書けます。FS1 では
@@ -211,6 +211,6 @@ X1・PC-8801 は 0xE400 です。対話・メッセージ・挙動は
 - [FCOPY：外来形式⇔TOSD のファイル複写](fcopy.md)
 - [MKTOSD：起動可能FDの作成](mktosd.md)
 - [REBUILD：空き目次の再構築](rebuild.md)
-- [シェルコマンド リファレンス](../shell-command-reference.md)
+- [標準シェルコマンド リファレンス](../shell-command-reference.md)
   （`I`：RAMDISK の初期化、`U`：ドライブ切替、`F`：ファイル一覧）
 - [完全コマンドリファレンス](../command-reference.md)

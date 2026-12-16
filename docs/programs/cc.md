@@ -10,7 +10,7 @@ TLINK が行います。言語仕様は [../lang-cc.md](../lang-cc.md)
 収録は専用盤 `images/cc.d88` です。CC 一式（常駐 32,729
 バイト＋オーバーレイ11本 58,959 バイト、合計 90KB 超）が
 UNI DISK 3枚目（`images/uni3.d88`）の空きに収まらないため、
-シェル起動可能な専用イメージとして切り出しています。
+標準シェル起動可能な専用イメージとして切り出しています。
 cc.d88 には CC と `.CC1.OVL`〜`.CCB.OVL`、ランタイム
 `CCRT.OBJ` とライブラリアーカイブ `CLIB.A`
 （`STDIO.OBJ`／`PRINTF.OBJ`／`STRING.OBJ`／
@@ -63,10 +63,10 @@ g 4000
 
 `LINK.LST` は `CCRT.OBJ`／`SAMPLE.OBJ`／`CLIB.A` の
 一覧です。TLINK は `CLIB.A` から必要なメンバーだけを
-引き込みます（[sar.md](sar.md)）。直接形式はシェルの
+引き込みます（[sar.md](sar.md)）。直接形式は標準シェルの
 64バイト引数バッファに収まらないため `@LIST` 形式を
 使います。生成プログラムは 0x4000
-ロードで、`main(argc, argv)` にシェルの引数が渡ります。
+ロードで、`main(argc, argv)` に標準シェルの引数が渡ります。
 サンプルは再帰・構造体・ビットフィールド・共用体・列挙型・
 `long`・文字列・ファイル書き込みと読み戻しを自己検証し、
 最後に `CC SAMPLE OK` と表示します。
@@ -147,7 +147,7 @@ g 4000
 - `stdlib`：`atoi`／`abs`／`exit`／`system`／`exec`／
   `signal`。`system`／`exec` は成功すると戻りません
   （子プログラムが呼び出し側を上書きし、終了コードは
-  シェルへ直接渡ります）。`signal` は SIGINT のみで、
+  標準シェルへ直接渡ります）。`signal` は SIGINT のみで、
   HOOKSV が常駐している場合だけ使えます。
 
 ## 自己再生成とビルド

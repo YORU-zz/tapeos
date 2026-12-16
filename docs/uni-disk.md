@@ -11,7 +11,7 @@
 `build/uni3.d88` として生成され、同梱版が `images/` 配下の
 同名ファイルです。
 
-どれも単体で起動でき、通常のシェルが立ち上がります。
+どれも単体で起動でき、通常の標準シェルが立ち上がります。
 各プログラムは `r 名前` / `g 4000` で起動します
 （TSCMSH は `r tscmsh` / `g 4000`、MDV は `r mdv` /
 `g 4000` で INDEX.MD が開きます）。
@@ -22,7 +22,7 @@
 
 | 分類 | ファイル |
 |---|---|
-| 起動系 | .TOSBODY（シェル核）、.SHELL（CLI前面）、.EPOOL（EMMプール）、.GTLEDIT（行編集）、.DBGOVL（デバッグスタブ対話部） |
+| 起動系 | .TOSBODY（標準シェル核）、.SHELL（CLI前面）、.EPOOL（EMMプール）、.GTLEDIT（行編集）、.DBGOVL（デバッグスタブ対話部） |
 | Scheme | TSCMSH＋.SHBODY（拡張シェル）、TSCM（単体版 Tiny Scheme）、.SCMCORE（組み込みコア）、.CFIO |
 | エディタ／文書 | SCED、MDV＋.MDVOVL＋.MISAKI8（漢字表示）、INDEX.MD / GUIDE.MD / REF.MD / JIS.MD / KANJI.MD |
 | フィルター系 | AWK / SED / GREP / WC / CAT / MORE / LESS（＋サンプル SUM.AWK / RE.AWK / DATA.CSV / FRUIT.TXT / FIX.SED / VEG.TXT / KANJI.TXT / PAGE.TXT） |
@@ -59,20 +59,20 @@ FS1 ver.1 と PATH／LIBPATH（interface-spec §3.7.4）の
 | 起動系 | .TOSBODY、.SHELL、.EPOOL、.GTLEDIT、.DBGOVL |
 | FS1 ver.1 | .FSMVEN、.FS2MOD、.FS2UTL、FS2TST、FSUTIL（cd／pwd／path／libpath／which 含む）、PATHRUN、DIR |
 | シェル | TSCMSH＋.SHBODY、TSHELL、TVI |
-| Scheme | .SCMCORE＋.SCMCORE2（数値塔モジュール、席0xC800。シェルLが自動読込） |
+| Scheme | .SCMCORE＋.SCMCORE2（数値塔モジュール、席0xC800。標準シェルLが自動読込） |
 | その他 | DATE、TIME、CAL、HELP、KANJI、KEYMON、BLINK、SYSTST、RMM、STDIOTST、DIFF、PATCH、RCS、TLINK、SAR、TMAKE、GWDRV、GWTST、GRAMSV、GRMTST、RDGTST、RAYDEMO、HOOKSV、HOOKTST、JCON、JCONTST、HDDRV、HDDTST、IME、IMETEST、WIDTH、DISASM、GRAMON、GRAMOFF、SOSCRN／SOSFIL／SOSWRAP／SOSTST／SOSGST／SOSLD.SCM（S-OS系）、WICS＋WICSC＋SAMPLE.WIC＋WCAT.WIC＋WWC.WIC＋WGREP.WIC＋.CFIO＋CFIOTST |
 
 CC（フル K&R C コンパイラ）は3枚目にも収録していません。
 常駐＋オーバーレイ11本＋ライブラリ一式で 90KB 超あり、
 3枚目の空きに収まらないためです。専用盤
-`images/cc.d88`（シェル起動可能、CC 一式＋TLINK＋
+`images/cc.d88`（標準シェル起動可能、CC 一式＋TLINK＋
 TMAKE 収録）を使ってください。詳細は
 [programs/cc.md](programs/cc.md) を参照してください。
 
 ## ディスクの入れ替え方
 
 - 2枚目だけでも起動できます。1枚目で起動してから
-  ディスクを差し替えても、シェルはそのまま使えます
+  ディスクを差し替えても、標準シェルはそのまま使えます
   （プログラムの読み込みは差し替え後のディスクから
   行われます）。
 - **KSCED の漢字フォント `.MISAKI8` は1枚目にだけ
@@ -97,7 +97,7 @@ FS1 ディスクのデータ領域は1枚あたり 1232 ブロック
 3枚目へ、S-OS系を2枚目から3枚目へ移しました。
 `.SCMCORE2`はshell／tinybasic／smallc／yahbi／ep56／
 uni3に収録し、cc／uni／uni2には収録していません
-（uni／uni2のシェルLでは数値塔モジュールなしです）。
+（uni／uni2の標準シェルLでは数値塔モジュールなしです）。
 RCSはshell.d88から外し、uni3にあります。PATH／LIBPATH 対応（前面の PATHRUN
 フォールバック、TSCM プリミティブ）で1枚目が再び溢れた
 ため、2026-12-15 のユーザー決定で3枚組化し、DATE／
@@ -106,7 +106,7 @@ TIME／CAL／HELP／KANJI を1枚目から、RMM／STDIOTST を
 （.FSMVEN／.FS2MOD／.FS2UTL／FSUTIL／PATHRUN）と TSHELL／
 DIFF／PATCH／RCS／TLINK／GWDRV 等、2枚組に入らなかった
 ものも3枚目に収録しています。ロードマップ
-179（2HD メディア切替）でシェル核が1ブロック分大きくなり
+179（2HD メディア切替）で標準シェル核が1ブロック分大きくなり
 1枚目が溢れたため、CAPDET を2枚目へ移しました（CAPSUM と
 CAPDET は互いに独立したドライバです）。ファイル操作系の無言化（-v オプション
 追加）で各プログラムが少し大きくなったため、HELP・

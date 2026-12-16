@@ -37,5 +37,5 @@ TBI LOADED
 
 ## 関連文書
 
-- [シェルコマンド リファレンス](../command-reference.md)
+- [標準シェルコマンド リファレンス](../command-reference.md)
 - [G：実行](shell-g.md)

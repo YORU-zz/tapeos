@@ -16,7 +16,7 @@
 ロードアドレスは `tools/putfiles` に渡す記録値です。
 `0` は「直接実行せず、プログラムがファイルとして読む
 データ／モジュール」を意味します。プログラム本体そのものが
-無い場合、シェルの `r 名前` は `?` になります。
+無い場合、標準シェルの `r 名前` は `?` になります。
 
 0x9000 へロードされるモジュール（.SCMCORE／.CFIO／.EDIS）は
 互いに排他的です。住人はプールヘッダの ID（+24）で判定
@@ -29,10 +29,10 @@
 | ファイル | ロード | 何か | 無い場合 |
 |---|---|---|---|
 | （システム領域のブートスタブ） | ― | IPL が読む2段階ブートの第1段。`tools/mkd88` が書き込む | 起動しない |
-| .TOSBODY | 0x2000 | シェル核の TOSR イメージ（実配置は標準 0x1C00） | ブートスタブが停止する |
-| .SHELL | 0x4000 | シェルの CLI 前面 | 最小モニタで起動する |
+| .TOSBODY | 0x2000 | TMSH核の TOSR イメージ（実配置は標準 0x1C00） | ブートスタブが停止する |
+| .SHELL | 0x4000 | 標準シェルの CLI 前面 | 最小モニタで起動する |
 | .EPOOL | 0xD000 | EMM プールドライバ | EMM プールなしで起動。プール依存機能（MDV/KSCED の漢字表示、CALC モジュールの同時常駐、TSCM の外来形式アクセス等）が縮小する |
-| .DBGOVL | 0xEFA0 | デバッグスタブ対話部（シェル `x` で読込） | `x` が `NO DBGOVL` になりスタブに入れない（常駐核の捕捉・メールボックス署名は残る）。現在ドライブが RAMDISK の時は FD へフォールバックする |
+| .DBGOVL | 0xEFA0 | デバッグスタブ対話部（標準シェル `x` で読込） | `x` が `NO DBGOVL` になりスタブに入れない（常駐核の捕捉・メールボックス署名は残る）。現在ドライブが RAMDISK の時は FD へフォールバックする |
 | .GTLEDIT | 0xE180 | 行内編集エンジン | 行入力が末尾追加＋BS のみになる |
 
 ## Scheme 系
@@ -44,7 +44,7 @@
 | SCALC | SCALC.SCM（0）＋TSCM（0x4000）。`r tscm` / `g 4000 SCALC.SCM` | TSCM が無ければ実行できない。保存機能自体がない |
 | FILER | FILER.SCM（0）＋TSCM（0x4000）。`r tscm` / `g 4000 FILER.SCM` | TSCM が無ければ実行できない |
 | OBASE | OBASE.SCM（0）＋TSCM（0x4000）。`r tscm` / `g 4000 OBASE.SCM`。テーブルファイル `NAME.OB` は利用者が作る | TSCM が無ければ実行できない。テーブルは384バイト上限の小テーブル専用 |
-| シェル `l` | .SCMCORE（0x9000、ゲートv8）＋.SCMCORE2（0xC800、数値塔モジュール2KB、Lが自動読込。SCI／TBIオーバーレイ席と競合） | `NO SCMCORE` でシェルへ戻る。SCMCORE2収録はshell／tinybasic／smallc／yahbi／ep56／uni3（cc／uni／uni2には無し） |
+| 標準シェル `l` | .SCMCORE（0x9000、ゲートv8）＋.SCMCORE2（0xC800、数値塔モジュール2KB、Lが自動読込。SCI／TBIオーバーレイ席と競合） | `NO SCMCORE` で標準シェルへ戻る。SCMCORE2収録はshell／tinybasic／smallc／yahbi／ep56／uni3（cc／uni／uni2には無し） |
 
 ## エディタ・文書系
 
@@ -83,9 +83,9 @@
 | FCOPY | FCOPY（0x4000）のみ | 付随ファイル依存なし |
 | FNEW | FNEW（0x4000）のみ | 付随ファイル依存なし |
 | MKTOSD | MKTOSD（0x4000）。源ディスクに .TOSBODY＋.SHELL（必須）、.EPOOL / .GTLEDIT / MKTOSD 自身（任意） | .TOSBODY／.SHELL が無い源では書き込み前に中止。任意ファイルは入らなければ `SKIPPED` で省略 |
-| MKTAPE | MKTAPE（0x4000）。源ディスクの条件は MKTOSD と同じ | 同上。4800bps 版シェルから書いたテープは IPL 起動不可 |
+| MKTAPE | MKTAPE（0x4000）。源ディスクの条件は MKTOSD と同じ | 同上。4800bps 版TMSHから書いたテープは IPL 起動不可 |
 | TAR | TAR（0x4000）のみ。LZRC コーデック内蔵、CFIO 不要 | 付随ファイル依存なし。アーカイブと対象ファイルは同じドライブ（`-d1` で RAMDISK） |
-| COPY | COPY（0x4000）のみ。FS1 層内蔵、CFIO 不要 | 付随ファイル依存なし。コピー先は初期化済み TOSD 媒体が必要（RAMDISK はシェル `I` で初期化） |
+| COPY | COPY（0x4000）のみ。FS1 層内蔵、CFIO 不要 | 付随ファイル依存なし。コピー先は初期化済み TOSD 媒体が必要（RAMDISK は標準シェル `I` で初期化） |
 | REN | REN（0x4000）のみ。FS1／外来形式層内蔵、CFIO 不要 | 付随ファイル依存なし。RAMDISK へ移せば FD を対象ディスクに差し替えて使える |
 | NEWFILE | NEWFILE（0x4000）のみ。FS1 層内蔵、CFIO 不要 | 付随ファイル依存なし。ネイティブ形式（TOSD 旧形式／FS1／RAMDISK）のみ。RAMDISK へ移せば FD を対象ディスクに差し替えて使える |
 | TLINK | TLINK（0x4000）のみ。FS1 層内蔵、CFIO 不要 | 付随ファイル依存なし。入力・出力は同一ドライブ（`-d1` で RAMDISK）。TOSAR 1 アーカイブ入力対応（未定義シンボルを定義するメンバーだけ引き込む）。uni3.d88 と shell.d88／fd.d88／cc.d88 に収録 |
@@ -93,7 +93,7 @@
 | TMAKE | TMAKE（0x4000）のみ。付随ファイル不要 | Makefile とレシピのプログラムはカレントドライブのルートに置く。常駐席 0xD600–0xDF7F は TSHELL と共有（同時使用不可）。uni3.d88／cc.d88 に収録 |
 | SOSCRN | SOSCRN（0x4000）のみ。X1専用 | 付随ファイル依存なし。S-OS系はuni3.d88に収録（uni2.d88からは移動）。ファイル系コールは未対応スタブ（ファイル担当は SOSFIL） |
 | SOSWRAP | SOSWRAP（0x4000）。検証ゲスト SOSGST（0x8000 記録）と Scheme 起動 SOSLD.SCM（TSCM 経由、EMM 要）も併録。X1専用 | SOSGST が無いと既定ゲスト実行が失敗する（ゲスト名引数で別プログラムを指定可）。セッション中は前面再ロード・.EPOOL ロード不可 |
-| CPMWRAP | CPMWRAP（0x4000、BDOS/BIOS 本体内蔵）。検証ゲスト CPMGST（0x0100 記録）と Scheme 起動 CPMLD.SCM（TSCM 経由、EMM 要）も併録。核 .TOSBODY が読めると TPA 約34KB、読めないと小 TPA。X1専用 | CPMGST が無いと既定ゲスト実行が失敗する（ゲスト名引数で別プログラムを指定可）。セッション中のディスク交換時はシェル復帰不可 |
+| CPMWRAP | CPMWRAP（0x4000、BDOS/BIOS 本体内蔵）。検証ゲスト CPMGST（0x0100 記録）と Scheme 起動 CPMLD.SCM（TSCM 経由、EMM 要）も併録。核 .TOSBODY が読めると TPA 約34KB、読めないと小 TPA。X1専用 | CPMGST が無いと既定ゲスト実行が失敗する（ゲスト名引数で別プログラムを指定可）。セッション中のディスク交換時は標準シェル復帰不可 |
 | SOSFIL | SOSFIL（0x4000）。サンプルの検証対象として SOSTST（0x8000 記録）も併録。X1専用 | SOSTST が無いとサンプルのロード・実行検証が失敗する（モジュール自体は付随ファイル依存なし）。セッション中は前面再ロード・.EPOOL ロード不可（テーブル帯の退避・復元方式のため） |
 
 ## 言語系
@@ -122,8 +122,8 @@
 | CALCCFG | CALCCFG（0x4000）。編集対象 .CALC.CFG は無くてもよい | 対象が無い／壊れている場合は既定値から開始 |
 | HELP | HELP（0x4000）のみ | 付随ファイル依存なし |
 | KANJI | KANJI（0x4000）＋.MISAKI8（FD ドライブ0上） | フォントが無い／形式が違うと `<名前> FONT NOT FOUND ON DISK` で終了。RAMDISK 上の .MISAKI8 は読まない |
-| RMM / BLINK / KEYMON | RMM / BLINK / KEYMON（各 0x4000）。事前にシェルの `n i` でプール初期化 | プール未初期化は `NO MEMORY POOL (N I FIRST)`。RMM 未常駐で登録すると `NO RMM (INSTALL RMM FIRST)`。BLINK 未インストール時はカーソル点滅なし |
-| IME | IME（0x4000）。事前にシェルの `n i` でプール初期化、HOOKSV 導入推奨（登録者として働く。無ければ旧方式フォールバック） | プール未初期化は `NO MEMORY POOL (N I FIRST)`。EMMが無い場合は辞書のEMMコピーなしで変換のみ働く（`IME ON (NO EMM DICT)`）。JCON 併用は HOOKSV→JCON→IME→JCON 再導入の順。shell.d88／uni3.d88 に収録（uni.d88からは3枚目へ移動） |
+| RMM / BLINK / KEYMON | RMM / BLINK / KEYMON（各 0x4000）。事前に標準シェルの `n i` でプール初期化 | プール未初期化は `NO MEMORY POOL (N I FIRST)`。RMM 未常駐で登録すると `NO RMM (INSTALL RMM FIRST)`。BLINK 未インストール時はカーソル点滅なし |
+| IME | IME（0x4000）。事前に標準シェルの `n i` でプール初期化、HOOKSV 導入推奨（登録者として働く。無ければ旧方式フォールバック） | プール未初期化は `NO MEMORY POOL (N I FIRST)`。EMMが無い場合は辞書のEMMコピーなしで変換のみ働く（`IME ON (NO EMM DICT)`）。JCON 併用は HOOKSV→JCON→IME→JCON 再導入の順。shell.d88／uni3.d88 に収録（uni.d88からは3枚目へ移動） |
 | PRT | PRT（0x4000）。サンプル PRTSMP.TXT / PRTSMP.BMP | 指定ファイルが無いと `NO FILE`。RAMDISK 上ファイルは読めない |
 | GRAMON / GRAMOFF | GRAMON / GRAMOFF（各 0x4000） | 付随ファイル依存なし。uni3.d88に収録（uni.d88からは移動）。無い場合はグラフィック面の表示切替ができない（デフォルト非表示のまま。K／MDV／KSCED の表示は各プログラムが自分で有効化する） |
 | WIDTH | WIDTH（0x4000） | 付随ファイル依存なし。テキスト桁数 40／80 の切替と現在桁数の表示（ロードマップ232、DISP_MODE 使用のため新核必須）。無い場合は 40 桁のまま。shell.d88／uni3.d88 に収録 |

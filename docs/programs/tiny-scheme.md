@@ -12,7 +12,7 @@ Z80 ネイティブな小さな Scheme コアです。利用形態はテープ�
 
 ## 起動形式
 
-- **単体版**：テープから IPL ブートすると、第 2 段スクリプトが起動し、プロンプト `TS>` のセレクタシェルに入ります。シェルから `r`／`g` で起動する TOSD プログラムではありません。起動バナーは「TINY SCHEME 2-STAGE BOOT」です。
+- **単体版**：テープから IPL ブートすると、第 2 段スクリプトが起動し、プロンプト `TS>` のセレクタシェルに入ります。標準シェルから `r`／`g` で起動する TOSD プログラムではありません。起動バナーは「TINY SCHEME 2-STAGE BOOT」です。
 - **組み込み版**：TOSD ファイル `.SCMCORE` です。利用者が直接起動するものではなく、ホストプログラム（TBI／TBC／SCC／SCI／YAHBI）の開始時に自動で 0x9000 へ読み込まれます。単体で `r scmcore` → `g` する使い方はありません。
 - **TSCM**：ディスク上の外部コマンドとしての単体版です。詳細は[TSCM](tscm.md)を参照してください。
 
@@ -90,7 +90,7 @@ TS> (sq 9)
 ## 関連文書へのリンク
 
 - [言語仕様書：Tiny Scheme](../lang-tiny-scheme.md)
-- [シェルコマンド リファレンス](../command-reference.md)
+- [標準シェルコマンド リファレンス](../command-reference.md)
 - [TinyBASIC](tinybasic.md)（.SCMCORE の利用側）
 - [SmallC](smallc.md)（.SCMCORE の利用側）
 - [YAHBI](yahbi.md)（.SCMCORE の利用側）

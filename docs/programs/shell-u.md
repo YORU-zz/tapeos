@@ -37,8 +37,8 @@ DRIVE 0: FD
 
 ## 関連文書
 
-- [シェルコマンド リファレンス](../command-reference.md)
-- [シェルの最低限コマンド](../shell-commands.md)
+- [標準シェルコマンド リファレンス](../command-reference.md)
+- [標準シェルの最低限コマンド](../shell-commands.md)
 - [I：RAMDISK の初期化](shell-i.md)
 - [F：ファイル一覧](shell-f.md)
 - [W：ファイルの保存](shell-w.md)

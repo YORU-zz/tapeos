@@ -42,7 +42,7 @@ SAVED TO TAPE
 
 ## 関連文書
 
-- [シェルコマンド リファレンス](../command-reference.md)
-- [シェルの最低限コマンド](../shell-commands.md)
+- [標準シェルコマンド リファレンス](../command-reference.md)
+- [標準シェルの最低限コマンド](../shell-commands.md)
 - [A：テープへの追加保存](shell-a.md)
 - [T：テープからの読み込み](shell-t.md)

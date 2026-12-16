@@ -31,7 +31,7 @@ RAMDISK 0040 BLOCKS (X256 BYTES)
 ## 注意・制限
 
 - 全機種・全ビルドで使えます。
-- **`i 0` はエラー**（`?`）になります。`RINIT` 自体は 0 を「照会」と解釈しますが、シェルの `I` は 0 を呼び出し前に拒否します。
+- **`i 0` はエラー**（`?`）になります。`RINIT` 自体は 0 を「照会」と解釈しますが、TMSHの `I` は 0 を呼び出し前に拒否します。
 - 引数を省略すると現在の設定を表示します。
   - 未初期化（`rd_blocks`＝0）の場合：`RAMDISK NOT INITIALIZED` に続けて `MAX XXXX BLOCKS (X256 BYTES)`（取得可能な最大ブロック数。ロードマップ 251）
   - 初期化済みの場合：`RAMDISK XXXX BLOCKS (X256 BYTES)`（XXXX は16進4桁）
@@ -54,7 +54,7 @@ RAMDISK 0040 BLOCKS (X256 BYTES)
 
 ## 関連文書
 
-- [シェルコマンド リファレンス](../command-reference.md)
-- [シェルの最低限コマンド](../shell-commands.md)
+- [標準シェルコマンド リファレンス](../command-reference.md)
+- [標準シェルの最低限コマンド](../shell-commands.md)
 - [U：ドライブ選択](shell-u.md)
 - [F：ファイル一覧](shell-f.md)

@@ -2,7 +2,7 @@
 
 ## 用途
 
-シェルのバージョン表示文字列を表示します。
+TMSHのバージョン表示文字列を表示します。
 
 ## 形式
 
@@ -35,5 +35,5 @@ TAPEOS M5 - OUROBO/ROS REPRO PROJECT
 
 ## 関連文書
 
-- [シェルコマンド リファレンス](../command-reference.md)
-- [シェルの最低限コマンド](../shell-commands.md)
+- [標準シェルコマンド リファレンス](../command-reference.md)
+- [標準シェルの最低限コマンド](../shell-commands.md)

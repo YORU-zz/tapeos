@@ -43,7 +43,7 @@ d [アドレス]
 
 ## 関連文書
 
-- [シェルコマンド リファレンス](../command-reference.md)
-- [シェルの最低限コマンド](../shell-commands.md)
+- [標準シェルコマンド リファレンス](../command-reference.md)
+- [標準シェルの最低限コマンド](../shell-commands.md)
 - [E：バイトの検査・変更](shell-e.md)
 - [M：バイト列の書き込み](shell-m.md)

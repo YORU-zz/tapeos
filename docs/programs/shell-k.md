@@ -28,7 +28,7 @@ JAPANESE BY MISAKI FONT (ON FD)
 
 ## 注意・制限
 
-- **MZ-80B／MZ-80K／PC-8801 でのみシェル組み込みです。X1 にはありません。** X1 ではディスクプログラム `KANJI`（`r kanji` → `g 4000`）に移行済みです（ロードマップ26）。X1 で `k` を打つと `?` になります。
+- **MZ-80B／MZ-80K／PC-8801 でのみ標準シェル組み込みです。X1 にはありません。** X1 ではディスクプログラム `KANJI`（`r kanji` → `g 4000`）に移行済みです（ロードマップ26）。X1 で `k` を打つと `?` になります。
 - 読み込み対象は常に FD（ドライブ0）で、現在のドライブ選択（`U`）には従いません。
 - 成功時は `JAPANESE BY MISAKI FONT (ON FD)` と表示し、成功マーカー `MSK8-OK` を `KFSIG`（X1／PC-8801＝0xE6D0、MZ＝0xC6D0）に書きます。
 - フォントファイルが無い場合、または先頭セクタが `MSK8` で始まらない場合は `MISAKI8 FONT NOT FOUND ON DISK` と表示します。
@@ -38,5 +38,5 @@ JAPANESE BY MISAKI FONT (ON FD)
 
 ## 関連文書
 
-- [シェルコマンド リファレンス](../command-reference.md)
-- [シェルの最低限コマンド](../shell-commands.md)
+- [標準シェルコマンド リファレンス](../command-reference.md)
+- [標準シェルの最低限コマンド](../shell-commands.md)

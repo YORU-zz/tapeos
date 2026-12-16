@@ -73,7 +73,7 @@ tools/putfiles <image.d88> [--fs1] [--append] [--rawname] [--total=N] \
   それ以外は 1280）。`--total=N` で明示指定もできます。
 - `--rawname`：名前をそのまま保存します。無指定時は大文字化
   します（既定）。注意：TOS 側の名前解決には大文字折り畳みが
-  前提の経路があり、小文字名のファイルはシェルから名前で
+  前提の経路があり、小文字名のファイルは標準シェルから名前で
   辿れない場合があります。`--rawname` は完全一致スキャンで
   読む消費者（.SCMCORE ローダ等）向けの例外口です。
 
@@ -342,7 +342,7 @@ tools/wavclean in.wav out.cmt [--4800]
 
 | ツール | 用途 | 呼び出し形 |
 |---|---|---|
-| mkreloc | 核／シェルの TOSR 再配置イメージ生成（多重 ORG 差分法） | `tools/mkreloc <entry.z80> <machine.inc> <std.bin> <out.tosr>`（tapeos/ から実行、PASMO 環境変数可） |
+| mkreloc | 核／TMSHの TOSR 再配置イメージ生成（多重 ORG 差分法） | `tools/mkreloc <entry.z80> <machine.inc> <std.bin> <out.tosr>`（tapeos/ から実行、PASMO 環境変数可） |
 | mkrdbg | RDBG スタンドアロンデバッガの TOSR 化＋自己検証 | `tools/mkrdbg`（引数なし、build/ へ出力） |
 | mklibtab | TinyBASIC ライブラリ表 libtab.inc 生成 | `tools/mklibtab <tblib.z80> <pasmo> <outdir>` |
 | mkclibtab | Small-C ライブラリ表 libtab.inc 生成 | `tools/mkclibtab <clib.z80> <pasmo> <outdir>` |

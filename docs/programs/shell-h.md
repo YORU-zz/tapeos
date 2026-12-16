@@ -2,7 +2,7 @@
 
 ## 用途
 
-シェルに常駐している簡易ヘルプを表示します。
+TMSHに常駐している簡易ヘルプを表示します。
 
 ## 形式
 
@@ -36,5 +36,5 @@ KANJI IS THE 'KANJI' PROGRAM ON DISK
 
 ## 関連文書
 
-- [シェルコマンド リファレンス](../command-reference.md)
-- [シェルの最低限コマンド](../shell-commands.md)
+- [標準シェルコマンド リファレンス](../command-reference.md)
+- [標準シェルの最低限コマンド](../shell-commands.md)

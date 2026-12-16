@@ -6,7 +6,7 @@
 > されることがあります。
 >
 > 本版でできること:
-> - 本リポジトリの X1 版シェルと、FS1 ファイルシステム
+> - 本リポジトリの X1 版標準シェルと、FS1 ファイルシステム
 >   （FD 127 エントリ、空き領域索引、従来形式との相互運用）。
 >   プロジェクト内では MZ-80B／MZ-80K／PC-8801 版も
 >   同じ仕様で動作します。
@@ -84,7 +84,7 @@ TapeOS は「機械語モニタ＋α」（原作作中の自己評）――モ�
 中心に、IOCS（入出力コールインタフェース）、FD／テープ／RAMDISK の
 メディア層、TOSD ファイルシステムを持つ小さな OS です。
 
-- **標準シェル TMSH**（TOSカーネルの一部として組み込まれたシェル。
+- **標準シェル TMSH**（TOSカーネルの一部として組み込まれた標準シェル。
   `src/tapeos.z80` → `src/shell.inc` ほか）：メモリ操作、
   ロード／実行、メディア操作などのコマンド群。拡張 IOCS による
   メモリ管理（EP.31 由来）や常駐デバッグスタブも含まれます。
@@ -94,7 +94,7 @@ TapeOS は「機械語モニタ＋α」（原作作中の自己評）――モ�
   拡張されています。X1 系には RS-232C ボード経由のシリアル
   入出力（SIN／SOUT／SPOLL）があり、BEEP、リアルタイム
   クロック取得（RTGET）、ブレーク検出（BREAK）の本体を持ち
-  ます。シェルには日付時刻を表示する C コマンドがあります。
+  ます。標準シェルには日付時刻を表示する C コマンドがあります。
   席 31 は MINFO（デバイス記述子の照会：目録ヘッダの自己
   記述を実効値で返す読み取り専用コール）、席 32 は ARGADR
   （コマンドライン引数バッファのアドレス返却）、席 33 は
@@ -112,7 +112,7 @@ TapeOS は「機械語モニタ＋α」（原作作中の自己評）――モ�
   変動・極性反転・ノイズ）の正規化と `.cmt`⇔WAV 変換を
   担います。素の X1 が標準 WAV テープから CMT ブートする
   実演が可能です。
-- **同梱プログラム**（TOSD プログラムとしてシェルから読み込み）：
+- **同梱プログラム**（TOSD プログラムとして標準シェルから読み込み）：
   - EDAS ― エディタ／アセンブラ（`src/edas.z80`、統合版：RELOC 対応常駐＋`Z` コマンド）。`Z` コマンドで逆アセンブラを内蔵します。デコード部は単体版 DISASM と共有ソース（`src/disasm_core.inc`／`src/disasm_util.inc`）で、モジュール `.EDIS`（`src/edis.z80`、0x9000 配置）を `Z` が読み込んで実行し、結果をテキストバッファへ直接追加します。そのまま編集して `B` で再アセンブルできます。起動引数 `g 4000 SRC [OUT]`（読込＋アセンブル）と `g 4000 -z ...`（Z の即実行）にも対応します
   - NEWASM ― オンマシンアセンブラ（`src/newasm.z80`）
   - SCED ― スクリーンエディタ（`src/sced.z80`）。テキストバッファ管理と表示層は MCED と共有のコア（`src/edcore.inc`）を使っており、モード付きのコマンドライン操作（`:e` / `:w` / `:q` など）が特徴です
@@ -129,19 +129,19 @@ TapeOS は「機械語モニタ＋α」（原作作中の自己評）――モ�
   - SCC / SCI ― Small-C コンパイラ／インタープリタ（`src/scc.z80`、`src/sci.z80`、共有コア `src/sccore.inc`、X1 ライブラリ `src/clib.z80`）。Small-C サブセット（int/char、1段ポインタ、配列、再帰、構造化制御、#include/#define、printf/getchar など）。SCC は TOSR 実行ファイルを出力し、SCI は関数単位の遅延 JIT で即実行する（コンパイラと実行結果は完全一致）。TinyBASIC との双方向変換ツール `tools/bascvt` 付き（共通サブセット外は変換不可として報告される）。ファイル入出力は共通モジュール CFIO（`src/cfio.z80`、TOSD ファイルとして 0x9000 へ自動ロード。SCMCORE と相互排他）経由で `fopen`／`fclose`／`fgetc`／`fputc` が使え、TOSD／FS1・CP/M・FAT12・Hu-BASIC の各形式ディスクを読み書きできます（CP/M 書き込みはコンソール確認ゲート付き。サンプル `src/fio.c`）。SCI 対話モードの `/s` では Scheme 駆動フロントエンド（ロードマップ158、ドライバ `src/scdrvcore.inc` 等、サンプル `src/fe0.scm`）が使えます。サンプルは `src/fib.c` / `src/calc.c` / `src/game.c` など、変換 corpus は `src/cvsum.tb`＋`src/cvsum.c` ほかの対照ペア
   - DISASM ― Z80 逆アセンブラ（`src/disasm.z80`、デコード部は EDIS と共有の `src/disasm_core.inc`／`src/disasm_util.inc`）。TOSD ファイルまたはメモリ範囲を、NEWASM／EDAS で再アセンブル可能なソースへ変換します。全命令（CB／ED／DD／FD プレフィックス含む）に対応し、範囲内の制御フロー飛び先には自動でラベルを生成します。コード／データの区別は DATA 範囲の指定によります。再アセンブルでバイト一致しない非正規エンコーディングは DB として出力する方針で、出力は常に対象とバイト一致します
   - RDBG ― 単独デバッガ（`src/rdbg.z80`、ビルドは `tools/mkrdbg`）。TOSR 形式の自己再配置プログラムで、ディレクトリのロードアドレスを変えれば任意のページ境界アドレスで動作します。メモリ表示／変更、全レジスタ表示、RST 方式のワンショットブレークポイント（元バイトの退避・復元つき）、対象プログラムのロードと実行／継続、実行中の Ctrl+F2 キーによる捕獲停止を備えます。逆アセンブル表示（`U` コマンド）は DISASM／.EDIS と共有のデコード部を使います。モニタ埋め込みのデバッグスタブとはページ0ベクタの受け渡しで共存し、終了後はスタブもそのまま使えます
-  - 二層リモートデバッガ（第56話）― ターゲット側の最小スタブ RSTUB（`src/rstub.z80`）と、ホスト側の TinyBASIC プログラム RHDBG（`src/rhdbg.tb`）を、RS-232C（i8251）越しのプロトコル RDXP/1 でつなぐ二層構成です。プロトコル仕様は `docs/remote-debug-protocol.md` にあります。バイナリ転送、実行、ブレークポイント停止、レジスタ／スタック表示、リンク越しのメモリ書き換え、再開ができます。フレーム処理は機械語ヘルパ RHIO（`src/rhio.z80`、0xD000 配置）が、16進ダンプの整形は RHFMT（`src/rhfmt.z80`、シェルのカーソル表示用予約領域に配置）が担い、RHDBG からは Scheme ゲートの `(call)` で呼びます。自己書き換えを行う検証用デモは `src/rhdemo.z80`、SmallC による代替実装の試作は `src/rhdbg.c` です。キット一式は `images/ep56.d88` に入っています
-  - KANJI / HELP ― シェルの K コマンド（漢字表示）と詳細ヘルプを、シェルの世代交代で TOSD プログラムへ移したものです（`src/kanji.z80` / `src/help.z80`）。シェル本体の H は簡約版になりました
+  - 二層リモートデバッガ（第56話）― ターゲット側の最小スタブ RSTUB（`src/rstub.z80`）と、ホスト側の TinyBASIC プログラム RHDBG（`src/rhdbg.tb`）を、RS-232C（i8251）越しのプロトコル RDXP/1 でつなぐ二層構成です。プロトコル仕様は `docs/remote-debug-protocol.md` にあります。バイナリ転送、実行、ブレークポイント停止、レジスタ／スタック表示、リンク越しのメモリ書き換え、再開ができます。フレーム処理は機械語ヘルパ RHIO（`src/rhio.z80`、0xD000 配置）が、16進ダンプの整形は RHFMT（`src/rhfmt.z80`、標準シェルのカーソル表示用予約領域に配置）が担い、RHDBG からは Scheme ゲートの `(call)` で呼びます。自己書き換えを行う検証用デモは `src/rhdemo.z80`、SmallC による代替実装の試作は `src/rhdbg.c` です。キット一式は `images/ep56.d88` に入っています
+  - KANJI / HELP ― 標準シェルの K コマンド（漢字表示）と詳細ヘルプを、標準シェルの世代交代で TOSD プログラムへ移したものです（`src/kanji.z80` / `src/help.z80`）。標準シェル本体の H は簡約版になりました
   - Tiny Scheme 2段階ブートローダー ― テープ先頭ローダー（`src/tsload.z80`、最終ロード用チャンク `src/ldfin.z80`）が Tiny Scheme（Z80 アセンブラ製コア、原始手続き 67 個、うち `(random n)`、IOCS RTGET 受け口の `(date)`／`(time)`、機械語ブリッジ `(call addr [hl])` を含む）を内蔵し、直後の固定長スクリプトブロックを検証して評価する。第2段スクリプト（`src/stage2.scm`）が Scheme 自身によるセレクタ／シェルで、スクリプトの保存（テープ全体の再生成）でブート手順が自己進化する。検証用プローブは `src/probe-rand.scm`、テープ作成／解析は `tools/mktape` / `tools/lstape`
-  - TSCM ― 単体版 Tiny Scheme（`src/tscm.z80`、コアは `src/tscore.inc` 共有、単体変種の生成は `tools/mktscm`）。`r tscm` / `g 4000 [SCRIPT]` でスクリプト実行または REPL。共通コア67個に加え、ファイル入出力（load／file-read／file-write／delete-file／stream-open・stream-readline・stream-writeline・stream-close（行単位処理）。外来形式ディスク CP/M／FAT12／Hu-BASIC は CFIO を EMM 経由でスワップして対応、ロードマップ116）、SEGADR アドレッシング（4MB空間、EMM 対応）、機械語手続き登録 ABI、明示／自動 GC、協調型スケジューラ、拡張シェル向けシステム機能（外部実行・エラー捕捉・終了コード）の38個を追加した全部入り版です（合計105個）。シェルディスク `images/shell.d88` に収録。詳細は `docs/programs/tscm.md`
-  - TSCMSH ― 拡張シェル（TSCM のコピーリネームビルド＋Scheme 製シェル本体 `.SHBODY`、ソース `src/shbody.scm`）。`r tscmsh` / `g 4000 [SCRIPT]` で、起動シーケンス（AUTO.SCM→AUTO.SH→引数スクリプト／対話ループ）、`;`／`&&`／`||`、`if`／`while`、`calc` による演算・比較、環境変数、終了コード、エラーバッファ、組み込みリダイレクト、ダイアログ受け口を提供します。シェルディスク `images/shell.d88` に収録。詳細は `docs/programs/tscmsh.md`
-  - SCALC ― Scheme 製表計算デモ（作中準拠、数式は RPN、ソース `src/scalc.scm`）。`r tscm` / `g 4000 SCALC.SCM` で起動し、Lotus 1-2-3 式「/」コマンド、参照の伝播、循環参照検出、コマンド履歴を提供します。シェルディスク `images/shell.d88` に収録。詳細は `docs/programs/scalc.md`
-  - FILER ― 簡易ファイルマネージャー（ソース `src/filer.scm`）。`r tscm` / `g 4000 FILER.SCM` で起動し、目録（最大127件）を3列表示して選択実行・削除ができます。目録取得は TSCM の `(dir-list)` 原始手続き。シェルディスク `images/shell.d88` に収録。詳細は `docs/programs/filer.md`
-  - OBASE ― OUROBase 小さいデータベース（ソース `src/obase.scm`、ロードマップ84）。`r tscm` / `g 4000 OBASE.SCM` で起動し、dBASE 風ドットプロンプトと S 式の両方で作成・挿入・検索・更新・削除ができます。1テーブル＝1ファイル `NAME.OB`（行指向テキスト、384バイト上限の小テーブル専用）、`.export` で CALC 向け CSV 書き出しの受け口付き。シェルディスク `images/shell.d88` に収録。詳細は `docs/programs/obase.md`
-  - AWK ― TinyAWK（`src/awk.z80`、正規表現エンジン `src/regex.inc` は SED と共有（SED／GREP とも共有））。CSV／テキスト処理の小さい AWK で、BEGIN／パターン／END、`$0`〜`$NF`、NF／NR／FS／OFS、print・代入・四則と比較・連結・if／while／for・next、正規表現の小さいサブセット（リテラル・`.`・`*`・`^`・`$`・文字クラス）を持ちます。数値は16ビット整数のみ。ファイル入出力は CFIO 経由（AWK が自分で読み込みます）で、`FS=","` の CSV 集計（クォート付きフィールド対応）が一級で動きます。`r awk` / `g 4000 SCRIPT INPUT [OUTPUT]`、インライン形式と対話形式もあります。シェルディスク `images/shell.d88` にサンプル（SUM.AWK／RE.AWK／DATA.CSV）とともに収録。詳細は `docs/programs/awk.md`、言語仕様は `docs/lang-tinyawk.md`
-  - SED ― 小さいストリームエディタ（`src/sed.z80`、正規表現は TinyAWK と共有の `src/regex.inc`）。アドレス指定（行番号／`$`／パターン、範囲、`!` 反転）と `s///`（`g`／`p` フラグ、`&`、任意の区切り文字）・`d`・`p`・`y///`・`q`・`=`、`-n` に対応します。ファイル入出力は CFIO 経由（SED が自分で読み込みます）。`r sed` / `g 4000 [-n] SCRIPT INPUT [OUTPUT]`、インライン形式（`g 4000 s/old/new/ INPUT`）と対話形式もあります。シェルディスク `images/shell.d88` にサンプル（FRUIT.TXT／FIX.SED）とともに収録。詳細は `docs/programs/sed.md`、言語仕様は `docs/lang-sed.md`
-  - GREP ― テキスト検索（`src/grep.z80`、正規表現は TinyAWK／SED と共有の `src/regex.inc`）。`r grep` / `g 4000 [-nvc i] [-o OUTPUT] PATTERN FILE...` で、行番号・反転・件数・大文字小文字無視、複数ファイル時のファイル名接頭辞に対応します。ファイル入出力は CFIO 経由（GREP が自分で読み込みます）。シェルディスク `images/shell.d88` にサンプル（FRUIT.TXT／VEG.TXT）とともに収録。詳細は `docs/programs/grep.md`
-  - WC ― 行数・文字数・バイト数カウント（`src/wc.z80`）。`r wc` / `g 4000 [-lwmc] [-o OUTPUT] FILE...` で、既定は行数・文字数・バイト数の3値、文字数は Shift_JIS の2バイト文字を1文字と数えます。複数ファイル時は合計行も出します。ファイル入出力は CFIO 経由（WC が自分で読み込みます）。シェルディスク `images/shell.d88` にサンプル（KANJI.TXT）とともに収録。詳細は `docs/programs/wc.md`
-  - CAT／MORE／LESS ― テキストファイル表示（共通本体 `src/pager.inc`）。`r cat` / `g 4000 FILE...` でそのまま流し、MORE は23行ページング（SPACE／ENTER／q）、LESS は前後ページング（SPACE／b／j／k／g／G／q、検索なし、上限15,872バイト・1,024行）。表示規則は CRLF／LF／CR 統一、TAB 8桁展開、40桁折り返し、制御バイト `^X`、0x80以上は1文字 `?` 1つ（日本語は MDV／KSCED で）。ファイル入出力は CFIO 経由（自分で読み込みます）で外来形式も読めます。シェルディスク `images/shell.d88` にサンプル（PAGE.TXT）とともに収録、CAT／MORE／LESS は `images/uni.d88` にも収録。詳細は `docs/programs/pager.md`
+  - TSCM ― 単体版 Tiny Scheme（`src/tscm.z80`、コアは `src/tscore.inc` 共有、単体変種の生成は `tools/mktscm`）。`r tscm` / `g 4000 [SCRIPT]` でスクリプト実行または REPL。共通コア67個に加え、ファイル入出力（load／file-read／file-write／delete-file／stream-open・stream-readline・stream-writeline・stream-close（行単位処理）。外来形式ディスク CP/M／FAT12／Hu-BASIC は CFIO を EMM 経由でスワップして対応、ロードマップ116）、SEGADR アドレッシング（4MB空間、EMM 対応）、機械語手続き登録 ABI、明示／自動 GC、協調型スケジューラ、拡張シェル向けシステム機能（外部実行・エラー捕捉・終了コード）の38個を追加した全部入り版です（合計105個）。標準シェルディスク `images/shell.d88` に収録。詳細は `docs/programs/tscm.md`
+  - TSCMSH ― 拡張シェル（TSCM のコピーリネームビルド＋Scheme 製シェル本体 `.SHBODY`、ソース `src/shbody.scm`）。`r tscmsh` / `g 4000 [SCRIPT]` で、起動シーケンス（AUTO.SCM→AUTO.SH→引数スクリプト／対話ループ）、`;`／`&&`／`||`、`if`／`while`、`calc` による演算・比較、環境変数、終了コード、エラーバッファ、組み込みリダイレクト、ダイアログ受け口を提供します。標準シェルディスク `images/shell.d88` に収録。詳細は `docs/programs/tscmsh.md`
+  - SCALC ― Scheme 製表計算デモ（作中準拠、数式は RPN、ソース `src/scalc.scm`）。`r tscm` / `g 4000 SCALC.SCM` で起動し、Lotus 1-2-3 式「/」コマンド、参照の伝播、循環参照検出、コマンド履歴を提供します。標準シェルディスク `images/shell.d88` に収録。詳細は `docs/programs/scalc.md`
+  - FILER ― 簡易ファイルマネージャー（ソース `src/filer.scm`）。`r tscm` / `g 4000 FILER.SCM` で起動し、目録（最大127件）を3列表示して選択実行・削除ができます。目録取得は TSCM の `(dir-list)` 原始手続き。標準シェルディスク `images/shell.d88` に収録。詳細は `docs/programs/filer.md`
+  - OBASE ― OUROBase 小さいデータベース（ソース `src/obase.scm`、ロードマップ84）。`r tscm` / `g 4000 OBASE.SCM` で起動し、dBASE 風ドットプロンプトと S 式の両方で作成・挿入・検索・更新・削除ができます。1テーブル＝1ファイル `NAME.OB`（行指向テキスト、384バイト上限の小テーブル専用）、`.export` で CALC 向け CSV 書き出しの受け口付き。標準シェルディスク `images/shell.d88` に収録。詳細は `docs/programs/obase.md`
+  - AWK ― TinyAWK（`src/awk.z80`、正規表現エンジン `src/regex.inc` は SED と共有（SED／GREP とも共有））。CSV／テキスト処理の小さい AWK で、BEGIN／パターン／END、`$0`〜`$NF`、NF／NR／FS／OFS、print・代入・四則と比較・連結・if／while／for・next、正規表現の小さいサブセット（リテラル・`.`・`*`・`^`・`$`・文字クラス）を持ちます。数値は16ビット整数のみ。ファイル入出力は CFIO 経由（AWK が自分で読み込みます）で、`FS=","` の CSV 集計（クォート付きフィールド対応）が一級で動きます。`r awk` / `g 4000 SCRIPT INPUT [OUTPUT]`、インライン形式と対話形式もあります。標準シェルディスク `images/shell.d88` にサンプル（SUM.AWK／RE.AWK／DATA.CSV）とともに収録。詳細は `docs/programs/awk.md`、言語仕様は `docs/lang-tinyawk.md`
+  - SED ― 小さいストリームエディタ（`src/sed.z80`、正規表現は TinyAWK と共有の `src/regex.inc`）。アドレス指定（行番号／`$`／パターン、範囲、`!` 反転）と `s///`（`g`／`p` フラグ、`&`、任意の区切り文字）・`d`・`p`・`y///`・`q`・`=`、`-n` に対応します。ファイル入出力は CFIO 経由（SED が自分で読み込みます）。`r sed` / `g 4000 [-n] SCRIPT INPUT [OUTPUT]`、インライン形式（`g 4000 s/old/new/ INPUT`）と対話形式もあります。標準シェルディスク `images/shell.d88` にサンプル（FRUIT.TXT／FIX.SED）とともに収録。詳細は `docs/programs/sed.md`、言語仕様は `docs/lang-sed.md`
+  - GREP ― テキスト検索（`src/grep.z80`、正規表現は TinyAWK／SED と共有の `src/regex.inc`）。`r grep` / `g 4000 [-nvc i] [-o OUTPUT] PATTERN FILE...` で、行番号・反転・件数・大文字小文字無視、複数ファイル時のファイル名接頭辞に対応します。ファイル入出力は CFIO 経由（GREP が自分で読み込みます）。標準シェルディスク `images/shell.d88` にサンプル（FRUIT.TXT／VEG.TXT）とともに収録。詳細は `docs/programs/grep.md`
+  - WC ― 行数・文字数・バイト数カウント（`src/wc.z80`）。`r wc` / `g 4000 [-lwmc] [-o OUTPUT] FILE...` で、既定は行数・文字数・バイト数の3値、文字数は Shift_JIS の2バイト文字を1文字と数えます。複数ファイル時は合計行も出します。ファイル入出力は CFIO 経由（WC が自分で読み込みます）。標準シェルディスク `images/shell.d88` にサンプル（KANJI.TXT）とともに収録。詳細は `docs/programs/wc.md`
+  - CAT／MORE／LESS ― テキストファイル表示（共通本体 `src/pager.inc`）。`r cat` / `g 4000 FILE...` でそのまま流し、MORE は23行ページング（SPACE／ENTER／q）、LESS は前後ページング（SPACE／b／j／k／g／G／q、検索なし、上限15,872バイト・1,024行）。表示規則は CRLF／LF／CR 統一、TAB 8桁展開、40桁折り返し、制御バイト `^X`、0x80以上は1文字 `?` 1つ（日本語は MDV／KSCED で）。ファイル入出力は CFIO 経由（自分で読み込みます）で外来形式も読めます。標準シェルディスク `images/shell.d88` にサンプル（PAGE.TXT）とともに収録、CAT／MORE／LESS は `images/uni.d88` にも収録。詳細は `docs/programs/pager.md`
   - TVI ― 小さい vi 風スクリーンエディタ（`src/tvi.z80`）。`r tvi` / `g 4000 [0|1] NAME`。EMM・付随ファイル不要の単一バッファ（12,288バイトまで、行長・行数上限なし）、ASCII 専用。NORMAL／INSERT／コマンド行、`dd yy p P u`、`/` 検索、`:w`／`:q`／`:wq` 等。ネイティブ形式（TOSD 旧形式／FS1／RAMDISK）のみ。`images/shell.d88`、`images/fd.d88`、`images/uni3.d88` に収録。詳細は `docs/programs/tvi.md`
   - DIR ― TOSD ディスクの一覧（`src/dir.z80`）。`r dir` / `g 4000 [-v] [0|1] [パターン]`。外来形式専用 FDIR のネイティブ側の対で、ドライブ指定・名前パターン（`*`／`?`）・空きブロック表示付き。引数形式はバナー無言。`images/shell.d88`、`images/fd.d88`、`images/uni3.d88` に収録。詳細は `docs/programs/dir.md`
   - DATE／TIME／CAL ― 日時・カレンダー（共通本体 `src/datetime.inc`）。`r date` / `g 4000` で `2026-12-15 TUE 14:06:06`、`r time` / `g 4000` で時刻のみ、`r cal` / `g 4000 [MM [YYYY]|YYYY]` で月／年カレンダー（今日に `*`）。時計の源は IOCS RTGET 席（X1 のサブ CPU RTC）で、RTC の無い機種では `NO RTC`（終了コード1、CAL の年月明示は可）。バナーは `-v` のときだけ。`images/shell.d88`、`images/fd.d88`、`images/uni.d88` に収録。詳細は `docs/programs/datetime.md`
@@ -149,28 +149,28 @@ TapeOS は「機械語モニタ＋α」（原作作中の自己評）――モ�
   - RCS ― 単一ファイルの版管理（`src/rcs.z80`）。`r rcs` / `g 4000 ci FILE [-m MSG]` でアーカイブ `FILE,V` へ版を追加、`g 4000 co FILE [REV] [-o OUT]` で書き戻し、`g 4000 log FILE` で一覧。旧版を `-o` で取り出して DIFF に掛ける形で DIFF/PATCH と連携します。アーカイブはテキスト形式（TRCS1）のスナップショット保存で、全体検証後に書くため壊れたアーカイブは無傷で終わります。引数形式ではバナーを出さず、引数なしは対話形式。作業ファイルとアーカイブは各 8,192 バイトまで、FILE は8文字まで。`images/shell.d88`、`images/fd.d88`、`images/uni3.d88` に収録。詳細は `docs/programs/rcs.md`
   - TSHELL ― 小さいシェル（`src/tshell.z80`＋再配置スタブ `src/tshellboot.z80`）。`r tshell` / `g 4000 [SCRIPT|-V|-h]`。EMM・Scheme 不要の単純コマンドライン（外部実行と PATH／LIBPATH 検索、`cd`／`pwd`、`;`／`&&`／`||`、`echo`／`set`／`VAR=value`／`drv`／`exit`、環境変数4個、`$VAR`／`$?`）。本体は常駐席 0xD600–0xDF7F へ自己再配置。`images/shell.d88`、`images/fd.d88`、`images/uni3.d88` に収録。詳細は `docs/programs/tshell.md`
   - FSUTIL／PATHRUN ― FS1 ver.1 のディレクトリ／リンク操作と、カレントディレクトリ／PATH／LIBPATH の表示・設定・検索（`src/fsutil.z80`、`src/pathrun.z80`。interface-spec §3.7.4）。`r fsutil` / `g 4000 [-v] [0|1] mkdir|rmdir|cd|pwd|which ...`、`r pathrun` / `g 4000 [-v] NAME [DESTHEX]`（PATH→LIBPATH 順に探してロード。標準シェル `r` と TSHELL 外部実行のフォールバック）。`images/shell.d88`、`images/fd.d88`、`images/uni3.d88` に収録。詳細は `docs/programs/fsutil.md`
-  - TAR ― ustar アーカイバ（ロードマップ85、`src/tar.z80`、LZRC コーデック `src/lzrc.inc`）。`r tar` / `g 4000 c[z] ARCHIVE FILE...`（作成、`FILE` に `*` で全ファイル）、`t[z]`（一覧）、`x[z]`（展開）、`-d1` で RAMDISK。形式は ustar 互換でホスト GNU tar と相互運用でき、TOSD ロードアドレスは uname 欄の `tosd:XXXX` で往復します。`z` は tar ストリーム全体を LZRC プロファイル0（ACoward 氏の圧縮形式、Unlicense、二次創作コラボ第3弾）で圧縮する形式で、参照実装 `lzrc c0`／`lzrc d` と互換、一覧・展開は自動判別します。FS1／旧形式の両方へ書け、付随ファイル不要です。シェルディスク `images/shell.d88` と `images/fd.d88` に収録（UNI ディスクは容量不足で未収録）。詳細は `docs/programs/tar.md`
-  - COPY ― ファイルコピー／ディスク丸ごとコピー（`src/copy.z80`）。`r copy` / `g 4000 元 先 ファイル名 ...`（ドライブは 0=FD、1=RAMDISK、`*` で全ファイル一括）、`g 4000 d [Y]` で FD 丸ごと複写（交換転送＋読み戻し照合、結果は元と同一で起動可能）。名前・サイズ・ロードアドレスを保存し、コピー先は FS1／旧形式の両対応。容量不足・目録満杯・空き目次破損はコピー先を壊さず失敗します。想定運用は起動ディスクを RAMDISK へ移し、FD を保存用に差し替えて結果を書き戻す形です。付随ファイル不要。シェルディスク `images/shell.d88`、`images/fd.d88`、`images/uni.d88` に収録。詳細は `docs/programs/copy.md`
+  - TAR ― ustar アーカイバ（ロードマップ85、`src/tar.z80`、LZRC コーデック `src/lzrc.inc`）。`r tar` / `g 4000 c[z] ARCHIVE FILE...`（作成、`FILE` に `*` で全ファイル）、`t[z]`（一覧）、`x[z]`（展開）、`-d1` で RAMDISK。形式は ustar 互換でホスト GNU tar と相互運用でき、TOSD ロードアドレスは uname 欄の `tosd:XXXX` で往復します。`z` は tar ストリーム全体を LZRC プロファイル0（ACoward 氏の圧縮形式、Unlicense、二次創作コラボ第3弾）で圧縮する形式で、参照実装 `lzrc c0`／`lzrc d` と互換、一覧・展開は自動判別します。FS1／旧形式の両方へ書け、付随ファイル不要です。標準シェルディスク `images/shell.d88` と `images/fd.d88` に収録（UNI ディスクは容量不足で未収録）。詳細は `docs/programs/tar.md`
+  - COPY ― ファイルコピー／ディスク丸ごとコピー（`src/copy.z80`）。`r copy` / `g 4000 元 先 ファイル名 ...`（ドライブは 0=FD、1=RAMDISK、`*` で全ファイル一括）、`g 4000 d [Y]` で FD 丸ごと複写（交換転送＋読み戻し照合、結果は元と同一で起動可能）。名前・サイズ・ロードアドレスを保存し、コピー先は FS1／旧形式の両対応。容量不足・目録満杯・空き目次破損はコピー先を壊さず失敗します。想定運用は起動ディスクを RAMDISK へ移し、FD を保存用に差し替えて結果を書き戻す形です。付随ファイル不要。標準シェルディスク `images/shell.d88`、`images/fd.d88`、`images/uni.d88` に収録。詳細は `docs/programs/copy.md`
   - REN ― ファイル名変更（`src/ren.z80`）。`r ren` / `g 4000 [0|1] 旧名 新名 [Y]`（ドライブは 0=FD、1=RAMDISK。引数なしは対話形式）。TOSD 旧形式／FS1／RAMDISK に加え、CP/M（ユーザー領域・属性ビット保持、書込み前確認）／FAT12（サブディレクトリ内改名可）／Hu-BASIC（型は不変）の外来形式ディスクも自動判定して改名します。ディレクトリ情報だけを書き換え、内容・日時・ロードアドレスは不変、同名宛先への上書きはしません。付随ファイル不要。`images/fd.d88` に収録（UNI ディスクは容量不足で未収録）。詳細は `docs/programs/ren.md`
   - NEWFILE ― サイズ0ファイルの作成（ロードマップ134、`src/newfile.z80`）。`r newfile` / `g 4000 [0|1] 名前 ...`（ドライブは 0=FD、1=RAMDISK。引数なしは対話形式）。ディレクトリエントリを事前に予約する用途で、データ領域は確保しません（サイズ0・ロードアドレス 0x4000）。対応はネイティブ形式（TOSD 旧形式／FS1／RAMDISK）のみ、旧形式は移行せず旧目録のまま作成。同名ファイルは上書きせず、目録満杯（旧形式15件／FS1 127件）でも綺麗に失敗します。付随ファイル不要。`images/fd.d88` に収録（UNI ディスクは容量不足で未収録）。詳細は `docs/programs/newfile.md`
   - TLINK ― 機上リンカー（ロードマップ189、`src/tlink.z80`）。TOSOBJ 1 テキストオブジェクトをホスト側 tlink と同じ意味論で機上でリンクします。`r tlink` / `g 4000 [-v] [-d0|-d1] OUT BASE IN1 [IN2 ...]`（入力最大6モジュール）、`@LIST` のリストファイル形式で最大12モジュール。REL は BASE から逐次配置、絶対モジュールは自アドレス、PUB／ABS 解決、EXT 未定義はエラーで出力ファイルを書き換えません。引数なしは使い方表示、成功時無言（`-v` で要約）。付随ファイル不要。`images/shell.d88`、`images/fd.d88`、`images/uni3.d88`、`images/cc.d88` に収録。TOSAR 1 アーカイブ入力にも対応し、未定義シンボルを定義するメンバーだけを引き込みます。詳細は `docs/programs/tlink.md`
   - SAR ― Small AR（`src/sar.z80`）。TOSOBJ 1 オブジェクトをまとめる TOSAR 1 アーカイブ（`.a` 相当）の作成・一覧・取り出し・削除。`r sar` / `g 4000 [-v] [-d0|-d1] r|t|x|d ARCHIVE.A [MEM...]`。CC ライブラリはこの形式の `CLIB.A` です。引数なしは使い方表示、成功時無言（`t` の一覧を除く）。`images/fd.d88`、`images/uni3.d88`、`images/cc.d88` に収録（shell.d88 は満杯のため未収録）。詳細は `docs/programs/sar.md`
   - TMAKE ― Tiny Make（`src/tmake.z80`＋再配置スタブ `src/tmakeboot.z80`）。`r tmake` / `g 4000 [-n] [-f MAKEFILE] [TARGET]`。Makefile の依存関係を深さ優先で処理し、古くなったターゲットのレシピだけ実行します（時刻は FS1 ver.1 の mtime、ver.0／時刻不明では安全側に再ビルド）。NEWASM／TLINK と組み合わせる機上セルフビルド用。本体は常駐席 0xD600–0xDF7F へ自己再配置（TSHELL と共有）。`images/uni3.d88`、`images/cc.d88` に収録。詳細は `docs/programs/tmake.md`
-  - RMM／BLINK／KEYMON ― キーボードポーリングで駆動される常駐モジュール基盤（ロードマップ104、`src/rmm.z80`／`src/blink.z80`／`src/keymon.z80`、消費者ライブラリ `src/rmmlib.inc`）。`n i` でメインメモリプールを初期化し、`r rmm` / `g 4000` でディスパッチャを常駐させてから各モジュールを登録します。BLINK は行入力カーソルの点滅（ロードマップ173の核内暫定単位から移行）、KEYMON はポーリング／押下カウントと Ctrl+T の印トグルを持つサンプルです。RMM 未常駐・停止中は従来挙動と同一です。シェルディスク `images/shell.d88` に収録。詳細は `docs/programs/rmm.md`
+  - RMM／BLINK／KEYMON ― キーボードポーリングで駆動される常駐モジュール基盤（ロードマップ104、`src/rmm.z80`／`src/blink.z80`／`src/keymon.z80`、消費者ライブラリ `src/rmmlib.inc`）。`n i` でメインメモリプールを初期化し、`r rmm` / `g 4000` でディスパッチャを常駐させてから各モジュールを登録します。BLINK は行入力カーソルの点滅（ロードマップ173の核内暫定単位から移行）、KEYMON はポーリング／押下カウントと Ctrl+T の印トグルを持つサンプルです。RMM 未常駐・停止中は従来挙動と同一です。標準シェルディスク `images/shell.d88` に収録。詳細は `docs/programs/rmm.md`
   - HOOKSV／HOOKTST ― IOCS KEYIN／CONOUT 変換チェーンと GETLIN 単一所有のフック管理者（仕様 §2.15、`src/hooksv.z80`、消費者ライブラリ `src/hooklib.inc`）。モジュール側常駐で核は不変。登録・解除は順序自由で、旧方式の解除順序違反による黙った孤児化を防ぎます。`n i` → `r hooksv` / `g 4000` で導入し、`g 4000 LIST`／`g 4000 STOP` で照会・停止。IME（優先度100）／stdio（優先度200）／JCON（優先度50）は登録者として移行済み。uni3.d88 に収録。詳細は `docs/programs/hooksv.md`
   - JCON／JCONTST ― 日本語コンソールドライバ（仕様 §2.16、`src/jcon.z80`）。HOOKSV の登録者として SJIS ペアを全角2セルで表示し（.MISAKI8 横倍角、漢字 ROM は当面不使用）、GETLIN 行入力で SKK 方式のかな漢字変換ができます。IME は吸収せずチェーンの下流として利用します。フォント／辞書は共有 EMM 割当て MDVFONT／.KJDICT の再利用のみ。`n i` → HOOKSV 導入後 `r jcon` / `g 4000` で導入、`g 4000 QUERY`／`g 4000 OFF` で照会・解除。uni3.d88 に収録。詳細は `docs/programs/jcon.md`
   - HDDRV／HDDTST ― SASI HDD ブロックドライバ（仕様 §2.17、`src/hddrv.z80`、消費者ライブラリ `src/hddlib.inc`）。原作第128話 X1turbo SASI-IF の延長で、I/O ページ 0x0E のホストアダプタ（xmil コア側デバイス、イメージは `XMIL_HDD_IMAGE`）へ 256 バイトブロック読み書きと容量照会を提供します。モジュール側常駐で核は不変。`n i` → `r hddrv` / `g 4000` で導入・プローブ。FS1 ver.1 は `tools/hddimg`＋`tools/fs1v1 --raw` でイメージへ整形でき、ファイル層の消費者（`HD0:`）は後続項目です。uni3.d88 に収録。詳細は `docs/programs/hddrv.md`
-  - IME ― ローマ字→半角カタカナ入力（ロードマップ139、`src/ime.z80`、問合せライブラリ `src/imelib.inc`）。`n i` と HOOKSV 導入後 `r ime` / `g 4000` で常駐し（HOOKSV 無しでは旧方式フォールバック）、ESCでかなモードをトグル。シェル行入力でもKEYINプログラムでも変換が働き、CONOUT段と GETLIN 所有（空いている場合）で半角カタカナの表示と取り込みも可能です。変換表はEMM名前領域 `IMEDICT` へも書かれます。`images/shell.d88`／`images/uni.d88`／`images/uni3.d88` に収録。詳細は `docs/programs/ime.md`
-  - GRAMON／GRAMOFF ― グラフィック面の表示切替（ロードマップ86、GVRAM表示規約。`src/gramon.z80`／`src/gramoff.z80`、共通本体 `src/gramctl.inc`）。グラフィック面は非表示がデフォルトで、GRAM へ描画するプログラムが自分で有効化し終了時に非表示へ戻します（MDV／KSCED はその作法、K／KANJI は表示デモのため有効のまま）。`r gramon` / `g 4000` で表示、`r gramoff` / `g 4000` で非表示。シェルディスク `images/shell.d88` と `images/uni.d88` に収録。詳細は `docs/programs/gramon.md`
+  - IME ― ローマ字→半角カタカナ入力（ロードマップ139、`src/ime.z80`、問合せライブラリ `src/imelib.inc`）。`n i` と HOOKSV 導入後 `r ime` / `g 4000` で常駐し（HOOKSV 無しでは旧方式フォールバック）、ESCでかなモードをトグル。標準シェル行入力でもKEYINプログラムでも変換が働き、CONOUT段と GETLIN 所有（空いている場合）で半角カタカナの表示と取り込みも可能です。変換表はEMM名前領域 `IMEDICT` へも書かれます。`images/shell.d88`／`images/uni.d88`／`images/uni3.d88` に収録。詳細は `docs/programs/ime.md`
+  - GRAMON／GRAMOFF ― グラフィック面の表示切替（ロードマップ86、GVRAM表示規約。`src/gramon.z80`／`src/gramoff.z80`、共通本体 `src/gramctl.inc`）。グラフィック面は非表示がデフォルトで、GRAM へ描画するプログラムが自分で有効化し終了時に非表示へ戻します（MDV／KSCED はその作法、K／KANJI は表示デモのため有効のまま）。`r gramon` / `g 4000` で表示、`r gramoff` / `g 4000` で非表示。標準シェルディスク `images/shell.d88` と `images/uni.d88` に収録。詳細は `docs/programs/gramon.md`
   - WIDTH ― テキスト桁数 40／80 の切替（ロードマップ232、TOS-V までの繋ぎ。`src/width.z80`）。状態はコンソール層が保持し DISP_MODE（`RST 08H`＋`DB 62H`、SYSVER 8）で切り替えます。`r width` / `g 4000 80` で 80 桁、`g 4000 40` で復帰、引数なしで現在桁数を表示します。実体は X1 のみ（他機種は定義済み失敗）。`images/shell.d88` と `images/uni3.d88` に収録。詳細は `docs/programs/width.md`
   - CAPSUM／CAPDET ― 能力サマリ／詳細表ドライバ（ロードマップ94。`src/capsum.z80`／`src/capdet.z80`、共通定義 `src/capdef.inc`）。サマリと詳細表は独立ドライバで、表示機能のない構成では CAPSUM だけを入れることもできます（`images/shell.d88` には両方、`images/uni.d88` には CAPSUM、`images/uni2.d88` には CAPDET を収録）。値は YES／NO／UNKNOWN の3値。`r capsum` / `g 4000 [ID]`。詳細は `docs/programs/capability.md`
-  - SYSTST ― システムコール層（`RST 08H`＋番号、ロードマップ247）の実証プログラム。IOCS／ファイル層を番号形式だけで呼び、`SYSTST PASS` を表示します（RAMDISKを再初期化します）。シェルの `F` コマンドは番号形式へ移行済みです。詳細は `docs/syscall.md`
+  - SYSTST ― システムコール層（`RST 08H`＋番号、ロードマップ247）の実証プログラム。IOCS／ファイル層を番号形式だけで呼び、`SYSTST PASS` を表示します（RAMDISKを再初期化します）。標準シェルの `F` コマンドは番号形式へ移行済みです。詳細は `docs/syscall.md`
   - STDIOTST ― stdio ライブラリ実証（ロードマップ103。ライブラリは `src/stdiolib.inc`）。HOOKSV へ優先度200で登録され（不在時はフォールバック）、入力・出力をコンソール／バッファ／カスタムハンドラへ独立に切り替えます。リダイレクトの受け口で、シェル側意味論は TSCMSH の領分。`r stdiotst` / `g 4000`。`images/uni3.d88` に収録。詳細は `docs/programs/stdio.md`
   - RAYDEMO ― bf16 レイトレーシング・デモと自己検証（原作第41話。ライブラリは `src/bf16.inc`、本体 `src/raydemo.z80`）。乗算16KBテーブル・逆数128バイト・平方根256バイトの表を `bf_init` が生成し、球2個と市松模様の床を 160×100 レイで描画（グラフィック層経由、8色ディザ、面が無ければテキスト陰影へ縮退）。`r raydemo` / `g 4000`、`g 4000 -t` で自己検証6群＋実測1行。`images/uni3.d88` に収録。詳細は `docs/programs/raydemo.md`
   - WICS／WICSC ― 整数インタープリタ／コンパイラ互換サブセット（原作第14話。`src/wics.z80`／`src/wicsc.z80`＋ランタイム `src/wicsrt.z80`）。行番号・16ビット整数・DIM/DIM8・REPEAT-UNTIL・PRMODE・USR 関数と、X1 側 RST 28H 面（C＝機能番号 0〜27 → IOCS、終了時に旧ベクタ復帰）。`r wics` / `g 4000` 対話、`g 4000 SAMPLE.WIC` ファイル実行、`r wicsc` / `g 4000 SAMPLE.WIC SAMPLE` でランタイム込み単体実行ファイルを生成（1対1コード生成、`ASM` 埋め込み可、2回コンパイルでバイト一致）。各 `g 4000 -t` 自己検証。`images/uni3.d88` に .CFIO・SAMPLE.WIC・WICS版ツール（WCAT.WIC／WWC.WIC／WGREP.WIC）と収録。詳細は `docs/programs/wics.md`、`docs/programs/wicsc.md`、言語仕様は `docs/lang-wics.md`
   - CC ― フル K&R C コンパイラ（`src/cc00.c`〜`src/cc34.c`＋`src/cc.h`、プラットフォーム層 `src/tosplat.c`／`src/hostplat.c`、ランタイム `src/ccrt.z80`、ライブラリ `src/stdio.c`／`src/printf.c`／`src/string.c`／`src/stdlib.c`）。K&R 第1版＋`enum`／`void`、ビットフィールド入り、浮動小数点は型予約のみ。`r cc` / `g 4000 SRC.C OUT.OBJ` で TOSOBJ 1 オブジェクトを出力し、TLINK でリンクします（`g 4000 SAMPLE 4000 @LINK.LST`）。常駐 32,731 バイト＋オーバーレイ11本（`.CC1.OVL`〜`.CCB.OVL`、席 0xC000）で合計 90KB 超のため、収録は専用盤 `images/cc.d88` のみです。作業バッファに GRAM 48KB を使うため JCON／GRAM RAMDISK と併用できず、EMM が無いとオーバーレイ切り替えが遅くなります。第一世代はホスト gcc によるクロスビルド（`tools/ccbuild.py`）で、機上 CC による自己再生成の第一歩（翻訳単位のバイト一致）まで確認済みです。詳細は `docs/programs/cc.md`、言語仕様は `docs/lang-cc.md`
-  - SCMCORE ― TinyBASIC／SmallC から Tiny Scheme を呼ぶための組み込みコア（`src/scmcore.z80`、コア本体は単体版と共有の `src/tscore.inc`、組み込み変種の生成は `tools/mkscmcore`）。TOSD ファイルとしてディスクに置かれ、言語側のプログラム開始時に自動で読み込まれます。TinyBASIC では `seval("式")`／`scall("名前", 引数...)`／`scmerr()`、SmallC では `scmeval`／`scmcall`／`scmerr` で Scheme の手続きを呼び、整数の結果を受け取ります。サンプルは `src/scm.tb` / `src/scm.c` です。ゲート版数3では文字列返し・文字列引数・配列フィル・マーク／リリースの経路も用意されています（言語関数の消費者は後続項目です）。シェルの `L` コマンドからも直接使えます（`l 式` で一度だけ評価、引数なしで REPL。`(reinit)` で初期化。詳細は `docs/programs/shell-l.md`）
-  - YAHBI ― Hu-BASIC 互換インタープリタ（Yet Another Hu-BASIC Interpreter、愛称ヤービくん。`src/yahbi.z80`、言語コア `src/ybcore.inc`／`src/ybstmt.inc`、ファイル層 `src/ybfile.inc`、浮動小数点 `src/ybfp.inc`／`src/ybfp2.inc`）。公開仕様のみからクリーンルームで実装した逐次解釈インタープリタで、JIT は行いません。X1 Hu-BASIC の共通言語コア（5バイト浮動小数点、文字列、配列、FOR／WHILE／GOSUB／ON、DATA／READ、DEF FN、PRINT USING を除く書式なし印刷、INPUT$／INKEY$）を備え、ディスク命令は TOSD（旧形式／FS1）／RAMDISK／Hu-BASIC 形式（仕様 §3.8）に、テープは CSAVE／CLOAD に対応します。Scheme 連携は任意拡張で、`SEVAL("式")`／`SCALL("名前", 引数...)`／`SCMERR` が SCMCORE を遅延ロードして使います（.SCMCORE が無いディスクでも単体で完全に動作します）。形態は2つ：TOSD プログラム版（`r yahbi` / `g 4000`）と、シェル同梱で1回のロードで BASIC プロンプトに到達する単体パッケージ版（`images/yahbi.d88`）。グラフィック描画命令、MUSIC／PLAY、漢字命令、逐次ファイル（OPEN／PRINT#／INPUT#）、トークン形式 Bas の LOAD／SAVE は未対応です。サンプルは `src/fib.bas` / `src/guess.bas`
+  - SCMCORE ― TinyBASIC／SmallC から Tiny Scheme を呼ぶための組み込みコア（`src/scmcore.z80`、コア本体は単体版と共有の `src/tscore.inc`、組み込み変種の生成は `tools/mkscmcore`）。TOSD ファイルとしてディスクに置かれ、言語側のプログラム開始時に自動で読み込まれます。TinyBASIC では `seval("式")`／`scall("名前", 引数...)`／`scmerr()`、SmallC では `scmeval`／`scmcall`／`scmerr` で Scheme の手続きを呼び、整数の結果を受け取ります。サンプルは `src/scm.tb` / `src/scm.c` です。ゲート版数3では文字列返し・文字列引数・配列フィル・マーク／リリースの経路も用意されています（言語関数の消費者は後続項目です）。標準シェルの `L` コマンドからも直接使えます（`l 式` で一度だけ評価、引数なしで REPL。`(reinit)` で初期化。詳細は `docs/programs/shell-l.md`）
+  - YAHBI ― Hu-BASIC 互換インタープリタ（Yet Another Hu-BASIC Interpreter、愛称ヤービくん。`src/yahbi.z80`、言語コア `src/ybcore.inc`／`src/ybstmt.inc`、ファイル層 `src/ybfile.inc`、浮動小数点 `src/ybfp.inc`／`src/ybfp2.inc`）。公開仕様のみからクリーンルームで実装した逐次解釈インタープリタで、JIT は行いません。X1 Hu-BASIC の共通言語コア（5バイト浮動小数点、文字列、配列、FOR／WHILE／GOSUB／ON、DATA／READ、DEF FN、PRINT USING を除く書式なし印刷、INPUT$／INKEY$）を備え、ディスク命令は TOSD（旧形式／FS1）／RAMDISK／Hu-BASIC 形式（仕様 §3.8）に、テープは CSAVE／CLOAD に対応します。Scheme 連携は任意拡張で、`SEVAL("式")`／`SCALL("名前", 引数...)`／`SCMERR` が SCMCORE を遅延ロードして使います（.SCMCORE が無いディスクでも単体で完全に動作します）。形態は2つ：TOSD プログラム版（`r yahbi` / `g 4000`）と、標準シェル同梱で1回のロードで BASIC プロンプトに到達する単体パッケージ版（`images/yahbi.d88`）。グラフィック描画命令、MUSIC／PLAY、漢字命令、逐次ファイル（OPEN／PRINT#／INPUT#）、トークン形式 Bas の LOAD／SAVE は未対応です。サンプルは `src/fib.bas` / `src/guess.bas`
 
 ### 設計：機種依存部と共通部の分離
 
@@ -206,19 +206,19 @@ newasm.bin、sced.bin、mced.bin など）とディスク／テープイメー�
 ビルド済みイメージは `images/` にも同梱してあるので、ビルド
 なしでもそのまま試せます。
 
-- `images/shell.d88` ― TapeOS シェルの起動ディスクイメージ（埋め込み Scheme コア .SCMCORE、ファイル入出力モジュール .CFIO、単体版 Tiny Scheme TSCM、拡張シェル TSCMSH＋.SHBODY、TinyAWK（AWK＋サンプル）と SED（＋サンプル）入り。`l (+ 40 2)` のようにシェルから直接 Scheme が使え、`r tscm` / `g 4000` で単体版も起動できます）
-- `images/mced.d88` ― シェル起動ディスク＋ MCED プログラムファイル入り。起動後に `r mced` / `g 4000` で MCED が使えます
-- `images/mdv.d88` ― シェル起動ディスク＋ MDV / SCED / KSCED プログラムファイルとサンプル文書（INDEX.MD / GUIDE.MD / REF.MD / JIS.MD / KANJI.MD）入り。漢字表示用の EPOOL / MDVOVL / KJOVL / .MISAKI8、かな漢字変換辞書 KJDICT と、チェーン先設定 MDV.CFG（内容は KSCED）も収録。起動後に `r mdv` / `g 4000` で INDEX.MD が開きます
-- `images/calc.d88` ― シェル起動ディスク＋ CALC／CALCCFG プログラムファイル、EMM プール用 .EPOOL、.EXCALC 標準モジュール、.EXCSFX 副作用系特殊形式モジュール、.EXCLAY レイアウト設定モジュールとサンプル（SAMPLE シート / SAMPLE.CSV）入り。起動後に `r calc` / `g 4000` で起動します
-- `images/prt.d88` ― シェル起動ディスク＋ PRT プログラムファイルとサンプル（PRTSMP.TXT / PRTSMP.BMP）入り。起動後に `r prt` / `g 4000` で起動し、ファイル名を聞かれるので印刷したいファイル名を入力します
-- `images/tinybasic.d88` ― シェル起動ディスク＋ TBC / TBI とサンプル（FIB.TB / CALC.TB / GAME.TB / SCM.TB / FIO.TB）、Scheme 組み込みコア SCMCORE と共通ファイルサービスモジュール CFIO 入り。起動後に `r tbc` / `g 4000` でコンパイル（SRC/OUT を聞かれます）、`r tbi` / `g 4000` で即実行できます
-- `images/smallc.d88` ― シェル起動ディスク＋ SCC / SCI とサンプル（FIB.C / CALC.C / GAME.C / SCM.C / FIO.C / LIT.C / SCDRV.C）、Scheme 組み込みコア .SCMCORE、ファイル入出力モジュール .CFIO、Scheme 駆動フロントエンド用 .SCIOVL4／.SCIOVL5／.EPOOL／FE0.SCM・FEA.SCM・FEB.SCM 入り。起動後に `r scc` / `g 4000` でコンパイル（SRC/OUT を聞かれます）、`r sci` / `g 4000` で即実行できます。SCI 対話モードで `SCDRV.C` を登録して `/s` と打つと Scheme フロントエンドに入ります
-- `images/cc.d88` ― シェル起動ディスク＋ CC（フル K&R C コンパイラ）一式（常駐＋オーバーレイ `.CC1.OVL`〜`.CCB.OVL`、ランタイム `CCRT.OBJ`＋ライブラリアーカイブ `CLIB.A`／ヘッダ、`SAMPLE.C`、`LINK.LST`）、TLINK、SAR、TMAKE、.FSMVEN／.FS2MOD／.FS2UTL、.EPOOL、.CFIO、HOOKSV、作業用の DIR／COPY／DEL／REBUILD、C版ツール CCAT／CWC／CGREP（ソース CCAT.C／CWC.C／CGREP.C 付き、詳細は `docs/programs/c-tools.md`）入り。起動後に `r cc` / `g 4000 SAMPLE.C SAMPLE.OBJ`、`r tlink` / `g 4000 SAMPLE 4000 @LINK.LST`、`r sample` / `g 4000` でサンプルが走り `CC SAMPLE OK` と表示します。作業盤です
-- `images/yahbi.d88` ― YAHBI（Hu-BASIC 互換インタープリタ）の単体パッケージ。起動するとシェルを経ずにそのまま BASIC プロンプト（Ready）になります。SCMCORE とサンプル（FIB / GUESS）入り。`BYE` で YAHBI を再初期化します
-- `images/disasm.d88` ― シェル起動ディスク＋ DISASM プログラムファイル入り。起動後に `r disasm` / `g 4000` で逆アセンブルできます（SRC/BASE、またはメモリ範囲 FROM/TO、DATA 範囲、OUT を聞かれます）
-- `images/rdbg.d88` ― シェル起動ディスク＋ RDBG プログラムファイル入り。起動後に `r rdbg` / `g 4000` でデバッガが使えます（`L ファイル名` で対象を読み、`B`／`G`／`C`／`U`／`D`／`M`／`R`、`Q` でシェルへ戻ります。`g 4000 ファイル名` で対象を読み込んだ状態での起動も可能）
-- `images/edas.d88` ― シェル起動ディスク＋ EDAS と EDIS モジュール入り。起動後に `r edas` / `g 4000` で EDAS が使え、`Z` コマンドで逆アセンブルできます（SRC にファイル名、空ならメモリ範囲 FROM/TO、続いて DATA 範囲を聞かれます）
-- `images/fd.d88` ― シェル起動ディスク＋ FDIR／FCOPY／FNEW／MKTOSD／REN／NEWFILE／TVI 入り。CP/M（X1-2D）／FAT12／Hu-BASIC の外来形式ディスクを判定・一覧・コピー・改名・初期化でき、MKTOSD で起動可能 FD を、MKTAPE で起動可能テープを実機上で作成できます（shell.d88 にも収録）
+- `images/shell.d88` ― TapeOS 標準シェルの起動ディスクイメージ（埋め込み Scheme コア .SCMCORE、ファイル入出力モジュール .CFIO、単体版 Tiny Scheme TSCM、拡張シェル TSCMSH＋.SHBODY、TinyAWK（AWK＋サンプル）と SED（＋サンプル）入り。`l (+ 40 2)` のように標準シェルから直接 Scheme が使え、`r tscm` / `g 4000` で単体版も起動できます）
+- `images/mced.d88` ― 標準シェル起動ディスク＋ MCED プログラムファイル入り。起動後に `r mced` / `g 4000` で MCED が使えます
+- `images/mdv.d88` ― 標準シェル起動ディスク＋ MDV / SCED / KSCED プログラムファイルとサンプル文書（INDEX.MD / GUIDE.MD / REF.MD / JIS.MD / KANJI.MD）入り。漢字表示用の EPOOL / MDVOVL / KJOVL / .MISAKI8、かな漢字変換辞書 KJDICT と、チェーン先設定 MDV.CFG（内容は KSCED）も収録。起動後に `r mdv` / `g 4000` で INDEX.MD が開きます
+- `images/calc.d88` ― 標準シェル起動ディスク＋ CALC／CALCCFG プログラムファイル、EMM プール用 .EPOOL、.EXCALC 標準モジュール、.EXCSFX 副作用系特殊形式モジュール、.EXCLAY レイアウト設定モジュールとサンプル（SAMPLE シート / SAMPLE.CSV）入り。起動後に `r calc` / `g 4000` で起動します
+- `images/prt.d88` ― 標準シェル起動ディスク＋ PRT プログラムファイルとサンプル（PRTSMP.TXT / PRTSMP.BMP）入り。起動後に `r prt` / `g 4000` で起動し、ファイル名を聞かれるので印刷したいファイル名を入力します
+- `images/tinybasic.d88` ― 標準シェル起動ディスク＋ TBC / TBI とサンプル（FIB.TB / CALC.TB / GAME.TB / SCM.TB / FIO.TB）、Scheme 組み込みコア SCMCORE と共通ファイルサービスモジュール CFIO 入り。起動後に `r tbc` / `g 4000` でコンパイル（SRC/OUT を聞かれます）、`r tbi` / `g 4000` で即実行できます
+- `images/smallc.d88` ― 標準シェル起動ディスク＋ SCC / SCI とサンプル（FIB.C / CALC.C / GAME.C / SCM.C / FIO.C / LIT.C / SCDRV.C）、Scheme 組み込みコア .SCMCORE、ファイル入出力モジュール .CFIO、Scheme 駆動フロントエンド用 .SCIOVL4／.SCIOVL5／.EPOOL／FE0.SCM・FEA.SCM・FEB.SCM 入り。起動後に `r scc` / `g 4000` でコンパイル（SRC/OUT を聞かれます）、`r sci` / `g 4000` で即実行できます。SCI 対話モードで `SCDRV.C` を登録して `/s` と打つと Scheme フロントエンドに入ります
+- `images/cc.d88` ― 標準シェル起動ディスク＋ CC（フル K&R C コンパイラ）一式（常駐＋オーバーレイ `.CC1.OVL`〜`.CCB.OVL`、ランタイム `CCRT.OBJ`＋ライブラリアーカイブ `CLIB.A`／ヘッダ、`SAMPLE.C`、`LINK.LST`）、TLINK、SAR、TMAKE、.FSMVEN／.FS2MOD／.FS2UTL、.EPOOL、.CFIO、HOOKSV、作業用の DIR／COPY／DEL／REBUILD、C版ツール CCAT／CWC／CGREP（ソース CCAT.C／CWC.C／CGREP.C 付き、詳細は `docs/programs/c-tools.md`）入り。起動後に `r cc` / `g 4000 SAMPLE.C SAMPLE.OBJ`、`r tlink` / `g 4000 SAMPLE 4000 @LINK.LST`、`r sample` / `g 4000` でサンプルが走り `CC SAMPLE OK` と表示します。作業盤です
+- `images/yahbi.d88` ― YAHBI（Hu-BASIC 互換インタープリタ）の単体パッケージ。起動すると標準シェルを経ずにそのまま BASIC プロンプト（Ready）になります。SCMCORE とサンプル（FIB / GUESS）入り。`BYE` で YAHBI を再初期化します
+- `images/disasm.d88` ― 標準シェル起動ディスク＋ DISASM プログラムファイル入り。起動後に `r disasm` / `g 4000` で逆アセンブルできます（SRC/BASE、またはメモリ範囲 FROM/TO、DATA 範囲、OUT を聞かれます）
+- `images/rdbg.d88` ― 標準シェル起動ディスク＋ RDBG プログラムファイル入り。起動後に `r rdbg` / `g 4000` でデバッガが使えます（`L ファイル名` で対象を読み、`B`／`G`／`C`／`U`／`D`／`M`／`R`、`Q` で標準シェルへ戻ります。`g 4000 ファイル名` で対象を読み込んだ状態での起動も可能）
+- `images/edas.d88` ― 標準シェル起動ディスク＋ EDAS と EDIS モジュール入り。起動後に `r edas` / `g 4000` で EDAS が使え、`Z` コマンドで逆アセンブルできます（SRC にファイル名、空ならメモリ範囲 FROM/TO、続いて DATA 範囲を聞かれます）
+- `images/fd.d88` ― 標準シェル起動ディスク＋ FDIR／FCOPY／FNEW／MKTOSD／REN／NEWFILE／TVI 入り。CP/M（X1-2D）／FAT12／Hu-BASIC の外来形式ディスクを判定・一覧・コピー・改名・初期化でき、MKTOSD で起動可能 FD を、MKTAPE で起動可能テープを実機上で作成できます（shell.d88 にも収録）
 - `images/uni.d88`／`images/uni2.d88`／`images/uni3.d88` ― Tiny UNI DISK（3枚組）。1枚目は TSCMSH／TSCM／SCED、フィルター系（AWK／SED／GREP／WC／CAT／MORE／LESS）、ファイル・メディア系（REN／NEWFILE／IME 含む）、MDV（漢字表示用 MISAKI8 入り）、EDAS、NEWASM、DISASM とサンプル文書。2枚目は SCC／SCI、TBC／TBI、YAHBI、CALC、MCED、KSCED＋.KJDICT、TAR、RDBG、S-OS／CP/M ラッパー、PRT。3枚目は FS1 ver.1 一式（.FSMVEN／.FS2MOD／.FS2UTL／FSUTIL／PATHRUN）と TSHELL／DIFF／PATCH／RCS／TLINK／SAR 等で、空きが大きく作業盤としても使えます。どれも単体で起動できる全部入り FS1 ディスクです。収録物と入れ替え手順は `docs/uni-disk.md`、手組み用の依存一覧は `docs/disk-inclusion-guide.md`
 - `images/tapeos.cmt` ― テープイメージ（IPL の CMT ブート用）
 - `images/tapeos.wav` ― `tapeos.cmt` を変換した WAV 版です。実機で再生して読み込ませる場合や、WAV のまま扱いたい場合はこちらを使ってください（ビット列は `.cmt` と同一です）
@@ -227,10 +227,10 @@ newasm.bin、sced.bin、mced.bin など）とディスク／テープイメー�
 - `images/font.d88` ― 漢字フォント（美咲フォント由来）のディスク
 
 なお、FD 起動ディスクは2段階ブートになりました。IPL がシステム
-領域から小さなブートスタブを読み、スタブがシェル本体（TOSD
+領域から小さなブートスタブを読み、スタブが標準シェル本体（TOSD
 ファイル .TOSBODY、再配置可能な TOSR 形式）をデータ領域から
-読み込んで配置します。シェル本体が FD システム領域の容量制限
-から解放されたための構造変更で、シェルの機能・操作は従来と
+読み込んで配置します。標準シェル本体が FD システム領域の容量制限
+から解放されたための構造変更で、標準シェルの機能・操作は従来と
 同一です（仕様 §5.7）。テープイメージは従来どおり本体を直接
 読み込みます。
 
@@ -246,7 +246,7 @@ EMM／RAMDISK は、素の xmil には無い機能を使うため）。
    参照してください。
 2. libretro フロントエンド（RetroArch 等）でコアを読み、
    `images/shell.d88` をフロッピーディスクとして起動します。
-   IPL が FD から TapeOS を読み込み、シェルのプロンプトが
+   IPL が FD から TapeOS を読み込み、標準シェルのプロンプトが
    出れば起動成功です（`h` コマンドでヘルプが表示されます）。
 3. テープ起動を試す場合は、`images/tapeos.cmt` をテープとして
    セットし、IPL メニューから CMT ブートを選んでください。
@@ -262,7 +262,7 @@ README の案内（meister68k 氏の X1 互換フォント配布）に従って
 TapeOS というもの自体については `docs/about-tapeos.md` に
 まとめています。
 起動時の IPL-ROM の動き（ブートデバイス選択や内蔵モニタ）については
-`docs/boot-and-ipl.md` に、シェルの最低限のコマンドについては
+`docs/boot-and-ipl.md` に、標準シェルの最低限のコマンドについては
 `docs/shell-commands.md` にまとめています。
 実装の技術解説（モジュール別の設計と実装、原作との技術的差異、メモリマップ）は
 `docs/tech/tech-00-index.md` から始まるシリーズにまとめています。
@@ -291,12 +291,12 @@ ROM 台帳チェック（`tools/check-rom-ledger`）は CI でも実行
   検証用自作テストバイナリ `SOSTST` も併録しています。
 
 - `SOSWRAP`：両モジュールを同時常駐させる互換レイヤ＋ローダー。
-  ゲストを名前指定ロードして実行し、シェルへ復帰します
+  ゲストを名前指定ロードして実行し、標準シェルへ復帰します
   （[docs/programs/soswrap.md](docs/programs/soswrap.md)）。
   検証用自作ゲスト `SOSGST` と Scheme 起動スクリプト
   `SOSLD.SCM` も併録しています。
 - `CPMWRAP`：TapeOS用CP/Mラッパー。CP/M 2.2 の BDOS/BIOS 規約を
-  翻訳し、TPA 約34KB でゲストを実行してシェルへ復帰します
+  翻訳し、TPA 約34KB でゲストを実行して標準シェルへ復帰します
   （[docs/programs/cpmwrap.md](docs/programs/cpmwrap.md)）。
   主人公が開発の息抜きに CP/M のゲームで遊ぶ為の改造で、CP/M
   本体は含みません。検証用自作ゲスト `CPMGST` と Scheme 起動

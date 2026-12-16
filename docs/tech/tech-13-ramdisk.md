@@ -194,7 +194,7 @@ TapeOS の EMM デバイス裏付けは 16MB（エミュレータ側の拡張で
   （ロードマップ 110）で、CALC や SCC/TBC など保存機能を
   持つコマンドは RAMDISK へも保存できます。
 
-使い方は[シェルコマンド リファレンス](../shell-command-reference.md)の
+使い方は[標準シェルコマンド リファレンス](../shell-command-reference.md)の
 `i` コマンドの項を、契約としての仕様は interface-spec §2.4 を
 参照してください。
 
