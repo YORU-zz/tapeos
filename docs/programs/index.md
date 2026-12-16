@@ -27,6 +27,7 @@
 | [shell-k.md](shell-k.md) | K：漢字デモ |
 | [shell-l.md](shell-l.md) | L：埋め込み Scheme（ESCM） |
 | [tscm.md](tscm.md) | TSCM：単体版 Tiny Scheme |
+| [escm-tscm-tsload.md](escm-tscm-tsload.md) | ESCM＋TSCM と TSLOAD の機能差分一覧 |
 | [tscmsh.md](tscmsh.md) | TSCMSH：拡張シェル（TSCMSH＋.SHBODY） |
 | [scalc.md](scalc.md) | SCALC：Scheme 製表計算デモ（scalc、RPN式） |
 | [filer.md](filer.md) | FILER：簡易ファイルマネージャー（FILER.SCM、TSCM上） |

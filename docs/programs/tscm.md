@@ -180,4 +180,5 @@ TSCM は大きなプログラムで、実行中は以下の領域を使います
 - [Tiny Scheme 言語仕様](../lang-tiny-scheme.md)
 - [TSCMSH：拡張シェル](tscmsh.md)
 - [L：埋め込み Scheme（ESCM）](shell-l.md)
+- [ESCM＋TSCM と TSLOAD の機能差分一覧](escm-tscm-tsload.md)
 - [標準シェルコマンド リファレンス](../command-reference.md)
