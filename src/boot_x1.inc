@@ -101,6 +101,7 @@ clrc2:
         ld      hl, dbg_int
         ld      (00067h), hl
         xor     a
+        ld      (0ea08h), a             ; fe_tier1 = tier 1 invalid
         ld      (0ea00h), a             ; MB_FLAG = idle
         ld      (0ea01h), a             ; MB_STATE = shell
         ld      (0ea02h), a             ; MB_OLEN = 0

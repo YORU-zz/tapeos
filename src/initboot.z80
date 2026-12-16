@@ -1,0 +1,36 @@
+; initboot.z80 - front header + relocator stub for INIT.
+; The ".INIT" file is a front image: 04000h jp boot entry,
+; 04003h jp restore entry, 04006h the service table
+; (99 bytes, version 7), then this stub. The stub
+; registers the table, copies the INIT body (src/init.z80,
+; assembled at the 08000h seat, appended after this stub
+; by build.sh) to the seat, and jumps there. Both entries
+; take the same path: the body distinguishes boot,
+; script continuation, and shell exit by its phase cell.
+        org     04000h
+        jp      stub_boot
+        jp      stub_reentry
+        ds      3 + 3 * 32      ; service table (v7, 32 entries)
+stub_reentry:
+        ld      a, (0ea0bh)     ; state magic present?
+        cp      'I'
+        jr      z, stub_go
+stub_boot:
+        ld      hl, 0ea09h
+        ld      (hl), 0         ; phase = script
+        inc     hl
+        ld      (hl), 0         ; line index = 0
+        inc     hl
+        ld      (hl), 'I'       ; state magic
+stub_go:
+        ld      hl, 04006h
+        ld      a, 7            ; SVC_VERSION
+        ld      b, 32           ; SVC_NENT
+        call    0e400h + 3 * 33 ; C_SHLSVC
+        ret     c               ; mismatch: nucleus monitor
+        ld      hl, body_src
+        ld      de, 08000h
+        ld      bc, INIT_BODY_SIZE
+        ldir
+        jp      08000h
+body_src:

@@ -17,11 +17,12 @@ TapeOS を xmil コアで起動した時に、画面の向こうで何が起き�
 2. IPL はフロッピーディスク（.d88）から TapeOS を読み込みます。
 3. 読み込みが終わると TapeOS のバナーが出て、標準シェルのプロンプト `>` が表示されます。ここから先が TapeOS です。
 
-概念上の段取りは IPL → カーネル → init → シェル → プロンプトです
-（[interface-spec](interface-spec.md) §11.0）。現行実装はカーネル
-（常駐核 TOSBODY）と標準シェル TMSH（前面ファイル SHELL）を
-パッケージングした形で、init の役（常駐読み込み・環境確立・
-シェル起動・復帰管理）は核ブートと TMSH 起動部が兼任しています。
+段取りは IPL → カーネル → init → シェル → プロンプトです
+（[interface-spec](interface-spec.md) §11.0）。X1 classic では
+init は外部ファイル `.INIT` で、核は `.INIT` を先に試し、無ければ
+標準シェル TMSH（前面ファイル `.SHELL`）を直接読みます。
+`.INIT` は起動スクリプト `INITRC` で常駐読み込みと初期シェル
+選択を行います（[programs/init.md](programs/init.md)）。
 構成の選択（KernelConfig）はビルド段階で決まっており、起動時に
 設定ファイルを読むわけではありません。
 

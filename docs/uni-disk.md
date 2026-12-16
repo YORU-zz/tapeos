@@ -22,13 +22,13 @@
 
 | 分類 | ファイル |
 |---|---|
-| 起動系 | .TOSBODY（標準シェル核）、.SHELL（CLI前面）、.EPOOL（EMMプール）、.GTLEDIT（行編集）、.DBGOVL（デバッグスタブ対話部） |
+| 起動系 | .TOSBODY（標準シェル核）、.INIT＋INITRC（外部init・起動スクリプト）、.SHELL（CLI前面）、.EPOOL（EMMプール）、.GTLEDIT（行編集）、.DBGOVL（デバッグスタブ対話部）。2枚目・3枚目には .INIT は入っておらず、標準シェルが直接起動します |
 | Scheme | TSCMSH＋.SHBODY（拡張シェル）、TSCM（単体版 Tiny Scheme）、.TSCMOVL（TSCM／TSCMSH必須オーバーレイ）、.SCMCORE（組み込みコア）、.CFIO |
 | エディタ／文書 | SCED、MDV＋.MDVOVL＋.MISAKI8（漢字表示）、INDEX.MD / GUIDE.MD / REF.MD / JIS.MD / KANJI.MD |
 | フィルター系 | AWK / SED / GREP / WC / CAT / MORE / LESS（＋サンプル SUM.AWK / RE.AWK / DATA.CSV / FRUIT.TXT / FIX.SED / VEG.TXT / KANJI.TXT / PAGE.TXT） |
 | ファイル・メディア系 | DEL / REBUILD / FDIR / FCOPY / FNEW / MKTOSD / MKTAPE / COPY / REN / NEWFILE |
 | 開発系 | EDAS＋.EDIS、NEWASM（DISASMは3枚目へ移しました） |
-| その他 | CAPSUM、CAPDET、RDBG（IME／GRAMON／GRAMOFF／DATE／TIME／CAL／HELP／KANJI は3枚目へ移しました。RDBG はロードマップ777で2枚目から移しました） |
+| その他 | RDBG（CAPSUM／CAPDET は init 分離の容量確保で fd.d88 へ移しました。IME／GRAMON／GRAMOFF／DATE／TIME／CAL／HELP／KANJI は3枚目へ移しました。RDBG はロードマップ777で2枚目から移しました） |
 
 MDV のチェーン先エディタ設定 `MDV.CFG` は1枚目には
 収録していないため、`e` キーでは素の SCED が開きます

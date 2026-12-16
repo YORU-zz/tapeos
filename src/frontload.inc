@@ -51,7 +51,7 @@ kern_boot_front:
         IF      DEFINED EMMPOOL
         call    c, epool_load           ; EMM pool driver
         ENDIF
-        call    front_load
+        call    front_load_any
         jp      c, kern_monitor
         call    front_evict_emm         ; golden copy (failure is
                                         ; tolerated: the media tier
@@ -62,12 +62,23 @@ fe_go_front:
         jp      FRONT_ENTRY
 
 ; ---------------------------------------------------------------
-; front_load: load the TOSD file "SHELL" to its recorded load
-; address (04000h). -> carry clear: loaded, (front_len) set,
-; (front_loaded) = 1. carry set: failure (front_loaded = 0).
+; front_load_any: load the front image, trying ".INIT" first
+; (init separation: the external init file is the front, and
+; it launches the selected shell) and falling back to
+; ".SHELL" (the standard shell TMSH direct, the pre-init
+; boot form; disks without .INIT boot exactly as before).
+; front_load: hl = 10-byte name record; load that TOSD file
+; to its recorded load address (04000h). -> carry clear:
+; loaded, (front_len) set, (front_loaded) = 1. carry set:
+; failure (front_loaded = 0).
 ; ---------------------------------------------------------------
-front_load:
+front_load_any:
+        ld      hl, fe_initname
+        call    front_load
+        ret     nc
         ld      hl, fe_name
+        ; fall into front_load
+front_load:
         ld      de, NAMEBUF
         call    fsm_copy10
         call    fr_load_byname
@@ -83,12 +94,8 @@ front_load:
         ld      (front_loaded), a
         xor     a
         ld      (fe_prog), a            ; the front is resident again
-        ld      a, (FRONT_BASE)
-        cp      0c3h
-        jr      nz, frl_bad
-        ld      a, (FRONT_BASE + 3)
-        cp      0c3h
-        jr      nz, frl_bad
+        call    fe_imgok                ; the two entry JPs?
+        jr      c, frl_bad
         or      a                       ; carry clear
         ret
 frl_bad:
@@ -152,12 +159,8 @@ front_evict:
         push    bc
         push    de
         push    hl
-        ld      a, (FRONT_BASE)
-        cp      0c3h
-        jr      nz, fev_done
-        ld      a, (FRONT_BASE + 3)
-        cp      0c3h
-        jr      nz, fev_done
+        call    fe_imgok
+        jr      c, fev_done
         ld      a, (FRONT_BASE + 6)
         cp      'S'
         jr      nz, fev_done
@@ -167,6 +170,8 @@ front_evict:
         call    fe_room                 ; b = k, de = N, hl = base
         jr      c, fev_done
         call    fe_wrblocks
+        ld      a, 1
+        ld      (fe_tier1), a           ; tier 1 holds this front
 fev_done:
         pop     hl
         pop     de
@@ -195,6 +200,13 @@ front_restore:
                                         ; copy a RAMDISK block
                                         ; over the program at
                                         ; FRONT_BASE
+        ld      a, (fe_tier1)
+        or      a
+        jr      z, frs_emm              ; tier 1 stale/absent:
+                                        ; init clears this before
+                                        ; launching a shell or a
+                                        ; resident, so a stale
+                                        ; image never bypasses it
         call    fe_room
         jr      c, frs_emm              ; no room: skip tier 1
         call    fe_rdblocks
@@ -215,7 +227,7 @@ frs_media:
         push    af                      ; save the drive
         xor     a
         ld      (cur_drv), a            ; drive 0 (FD)
-        call    front_load
+        call    front_load_any
         pop     bc                      ; b = saved drive (pop af
         ld      a, b                    ; would clobber front_load's
         ld      (cur_drv), a            ; carry with the saved flags:
@@ -329,7 +341,7 @@ mon_g:
         call    svc_exec_addr           ; arg_build parses the text
         jr      mon_loop                ; (safe fallback)
 mon_f:
-        call    front_load
+        call    front_load_any
         jr      c, mon_q
         call    front_evict_emm         ; refresh the golden copy
         jp      fe_go_front
@@ -530,6 +542,14 @@ fe_dir          equ     0e367h         ; block-copy direction
                                         ; (rt_buf tail byte;
                                         ; RTGET scratch is not
                                         ; live across an eviction)
+fe_tier1        equ     0ea08h         ; 1 = RAMDISK tier holds the
+                                        ; current front (boot-cleared
+                                        ; mailbox hole cell, boot-
+                                        ; cleared; init clears it
+                                        ; before a launch that must
+                                        ; return to init, spec 11.0)
+fe_initname:
+        db      ".INIT     "
 fe_name:
         db      ".SHELL    "
         IF      DEFINED EMMPOOL
@@ -571,7 +591,7 @@ fe_epname:
 msg_frontfail:
         db      "SVC MISMATCH", 13, 10, 0
 msg_mon:
-        db      "NO FRONT - MONITOR", 13, 10, 0
+        db      "NO FRONT", 13, 10, 0
 ; The monitor prompt is byte-identical to the shell front's
 ; (CRLF + "> ", data_x1.inc msg_prompt), and msg_monq /
 ; msg_monhelp carry no trailing CRLF like the front's

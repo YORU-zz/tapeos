@@ -92,6 +92,11 @@
 #   width.bin         WIDTH text column switch 40/80
 #   resctl.bin        RESCTL resource control (TMSH i/n/z
 #                     as an external command, X1 classic)
+#   init.bin          INIT external init front image
+#                     (.INIT; stub at 0x4000 + body at
+#                     the 08000h seat; runs INITRC
+#                     resident loading, then launches
+#                     the selected shell)
 #   mon.bin           MON standalone machine-language
 #                     monitor (TMSH E/M externalised;
 #                     D/E/M/U/G/Q, U = shared decode
@@ -478,6 +483,24 @@ n = os.path.getsize("build/mon.bin")
 assert n <= 0x2800, f"mon.bin too big: {n} (tool zone)"
 print(f"mon.bin: {n} bytes (cap 10240) PASS")
 PYEOF
+# INIT (init separation): front header + relocator stub
+# (src/initboot.z80) + body assembled at the 08000h seat
+# (src/init.z80), concatenated at exact size. The nucleus
+# loads .INIT as the front when present, else .SHELL.
+"$PASMO" src/init.z80 build/init-body.bin build/init.lst
+python3 - <<'PYEOF_INIT'
+import os, subprocess
+body = open("build/init-body.bin", "rb").read()
+assert len(body) <= 0x800, f"init body too big: {len(body)}"
+subprocess.run([os.environ.get("PASMO", "pasmo"),
+                "--equ", f"INIT_BODY_SIZE={len(body)}",
+                "src/initboot.z80", "build/initboot.bin"],
+               check=True)
+stub = open("build/initboot.bin", "rb").read()
+open("build/init.bin", "wb").write(stub + body)
+print(f"init.bin: {len(stub) + len(body)} bytes "
+      f"(stub {len(stub)} + body {len(body)}/2048) PASS")
+PYEOF_INIT
 python3 - <<'PYEOF'
 import os
 n = os.path.getsize("build/resctl.bin")
@@ -1045,6 +1068,8 @@ tools/mkd88 build/bootstub.bin build/shell.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/shell.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
+    build/init.bin .INIT 0x4000 \
+    src/INITRC INITRC 0 \
     build/epool.bin .EPOOL 0xd000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
     build/dbgovl.bin .DBGOVL 0xefa0 \
@@ -1075,8 +1100,6 @@ tools/putfiles build/shell.d88 --fs1 \
     build/gramoff.bin GRAMOFF 0x4000 \
     build/width.bin WIDTH 0x4000 \
     build/resctl.bin RESCTL 0x4000 \
-    build/capsum.bin CAPSUM 0x4000 \
-    build/capdet.bin CAPDET 0x4000 \
     build/fsmven.bin .FSMVEN 0xefa0 \
     build/fs2mod.bin .FS2MOD 0xd000 \
     build/cpmod.bin .CPMOD 0xd000 \
@@ -1130,6 +1153,8 @@ tools/mkd88 build/bootstub.bin build/fd.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/fd.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
+    build/init.bin .INIT 0x4000 \
+    src/INITRC INITRC 0 \
     build/fsmven.bin .FSMVEN 0xefa0 \
     build/fs2mod.bin .FS2MOD 0xd000 \
     build/cpmod.bin .CPMOD 0xd000 \
@@ -1176,7 +1201,9 @@ tools/putfiles build/fd.d88 --fs1 \
     build/patch.bin PATCH 0x4000 \
     build/rcs.bin RCS 0x4000 \
     build/argtest.bin ARGTEST 0x4000 \
-    build/mon.bin MON 0x4000
+    build/mon.bin MON 0x4000 \
+    build/capsum.bin CAPSUM 0x4000 \
+    build/capdet.bin CAPDET 0x4000
 # FSMOD frame proof image (spec 3.7.3): product nucleus
 # and front, test-registry veneer, test module/program.
 # Not a published image; run FSMPRF on it in the harness.
@@ -1457,11 +1484,16 @@ tools/putfiles build/ep56.d88 --fs1 \
 # grew .TSCMOVL by 7 blocks (file-primitive paths) and
 # OBASE.SCM grew on disk 2, so RDBG (40 blocks,
 # independent) moved from disk 2 to disk 1, whose free
-# tail it exactly fills.
+# tail it exactly fills.  Init separation: CAPSUM/CAPDET
+# left shell.d88 and disk 1 for fd.d88, freeing the
+# records .INIT + INITRC need on the boot disks; the
+# pair remains available on fd.d88.
 tools/mkd88 build/bootstub.bin build/uni.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/uni.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
+    build/init.bin .INIT 0x4000 \
+    src/INITRC INITRC 0 \
     build/epool.bin .EPOOL 0xd000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
     build/dbgovl.bin .DBGOVL 0xefa0 \
@@ -1506,8 +1538,6 @@ tools/putfiles build/uni.d88 --fs1 \
     build/edas.bin EDAS 0x4000 \
     build/edis.bin .EDIS 0x9000 \
     build/newasm.bin NEWASM 0x4000 \
-    build/capsum.bin CAPSUM 0x4000 \
-    build/capdet.bin CAPDET 0x4000 \
     build/rdbg.tosr RDBG 0x4000
 tools/mkd88 build/bootstub.bin build/uni2.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/uni2.d88 --fs1 \

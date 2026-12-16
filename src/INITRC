@@ -1,0 +1,8 @@
+# INITRC - init startup script (docs/programs/init.md)
+# Resident loading runs before the shell, e.g.:
+# POOL
+# HOOKSV
+# JCON
+# Initial shell: TMSH (standard) or an extension
+# shell program name such as TSHELL / TSCMSH.
+SHELL=TMSH

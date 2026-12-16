@@ -131,7 +131,8 @@
 | WIDTH | WIDTH（0x4000） | 付随ファイル依存なし。テキスト桁数 40／80 の切替と現在桁数の表示（ロードマップ232、DISP_MODE 使用のため新核必須）。無い場合は 40 桁のまま。shell.d88／uni3.d88 に収録 |
 | MON | MON（0x4000） | 付随ファイル依存なし。単独機械語モニタ（D／E／M／U／G／Q、U は共有デコード部で逆アセンブル）。標準シェル内蔵だった E／M の分離先で、内蔵は D＋G／J の最小救急用に縮小。fd.d88 に収録（shell.d88 は空き3レコード、UNI セットは空き0で未収録）。詳細は [programs/mon.md](programs/mon.md) |
 | RESCTL | RESCTL（0x4000） | 付随ファイル依存なし。標準シェル `i`／`n`／`z` 相当のリソース管理（RAMDISK裏付け・常駐イメージ・EMM名前層）の外部コマンド版で、TSHELL／TSCMSH からも実行できます。`i g` にはドライブ0の GRAMSV／GWDRV が必要です。shell.d88／uni3.d88 に収録（uni.d88 は満杯で未収録）。収録に伴い SYSTST／IMETEST は uni3.d88 から uni2.d88 へ移動しました |
-| CAPSUM / CAPDET | CAPSUM / CAPDET（各 0x4000、互いに独立） | 付随ファイル依存なし。CAPDETが無くてもCAPSUMのサマリ問い合わせは完結する（表示なし構成向け）。CAPSUMが無いとサマリは引けない |
+| CAPSUM / CAPDET | CAPSUM / CAPDET（各 0x4000、互いに独立） | 付随ファイル依存なし。CAPDETが無くてもCAPSUMのサマリ問い合わせは完結する（表示なし構成向け）。CAPSUMが無いとサマリは引けない。fd.d88 に収録（init 分離で .INIT＋INITRC の容量を確保するため shell.d88／uni.d88 から移動） |
+| .INIT / INITRC | .INIT（0x4000 前面像）＋INITRC（起動スクリプト、任意） | 外部 init。核は .INIT を先に試し、無ければ .SHELL を直接読むため、.INIT が無くても従来どおり起動する。常駐読み込み行の対象プログラムと .EPOOL は同じディスクにあることが前提。shell.d88／fd.d88／uni.d88（1枚目）に収録。詳細は [programs/init.md](programs/init.md) |
 | STDIOTST | STDIOTST（0x4000） | 付随ファイル依存なし。stdio ライブラリ自体は `src/stdiolib.inc` として使うプログラムへ組み込む形（要 `src/nmlib.inc`／`src/hooklib.inc` 先行インクルード）で、ディスク上の付随ファイルは要らない。HOOKSV 導入後なら管理者経路、無ければフォールバック経路で実証する |
 | SYSTST | SYSTST（0x4000） | 付随ファイル依存なし。番号形式のシステムコール層（ロードマップ247）を使うので新核必須。実行時にRAMDISKを64ブロックで再初期化・整形する。uni2.d88 に収録（RESCTL 収録に伴い uni3.d88 から移動。TLINK のアーカイブ対応で shell.d88 が溢れたため shell.d88 からは外した経緯があります） |
 | GWDRV / GWTST | GWDRV（0x9000 プール席モジュール）/ GWTST（0x4000） | GWDRV は単体で完結（付随ファイル依存なし）。GWTST は GWDRV を先に読み込む必要がある。GWDRV は .SCMCORE / .CFIO / .EDIS と同席で排他。uni3.d88 と shell.d88 に収録 |

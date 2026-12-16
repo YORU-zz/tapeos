@@ -1,0 +1,634 @@
+; init.z80 - INIT body (init separation, kernel/shell
+; concept study judgements 4/5/7, 2026-12-16).
+;
+; The external init file ".INIT" is the front image the
+; nucleus loads at boot when present (frontload.inc tries
+; .INIT first, then .SHELL). Its head (src/initboot.z80)
+; is the front header (two JPs + service table); this body
+; is assembled at the staging seat 08000h and copied
+; there by the stub, so it can load programs at 04000h
+; and survive until they return. The driver resident
+; area (0D000h-0DFFFh, EPOOL/FS2MOD module seat) is
+; deliberately avoided: a resident installer that loads
+; a driver module would overwrite an init body seated
+; there, and the re-entry body copy would in turn
+; corrupt the module. The staging area is program
+; scratch only; a program that uses it destroys this
+; copy, which the stub re-copies on every entry. An
+; image ending past the seat (e.g. TSCMSH as the
+; extension shell) is finished by a trampoline copied
+; to DIRBUF, so the load never overwrites running code.
+; A program return restores the .INIT front image (EMM
+; golden copy, or the media tier) and re-enters here; the
+; phase/line/shell state lives in work-page hole cells
+; (boot-cleared), never in this image.
+;
+; Work, in order:
+;   1. load the GTLEDIT line-editing engine to its seat
+;      (resident loading is init's job; TMSH gl_boot then
+;      reloads the same engine harmlessly, and an
+;      extension shell gets line editing from the start);
+;   2. run the startup script INITRC (root of drive 0,
+;      at most 512 bytes; absent = defaults). Each line:
+;        # comment / empty     skipped
+;        SHELL=name            initial shell selection
+;                              (TMSH or .SHELL = the
+;                              standard shell; any other
+;                              name = that external
+;                              program, e.g. TSHELL)
+;        NAME [args...]        load NAME (root, drive 0)
+;                              and run it with args
+;                              (resident loading)
+;      The script is re-read on every continuation, so a
+;      resident that overwrites this seat cannot lose it.
+;   3. launch the selected shell. The standard shell is
+;      the .SHELL front image (front_start). An extension
+;      shell's exit returns here (phase 1) and init then
+;      launches the standard shell (phase 2); a later
+;      return to init relaunches the standard shell at
+;      its restore entry. Shell-local settings stay in
+;      each shell's rc (.tshrc etc.), not in INITRC.
+;
+; Before every launch that must return to init, the
+; RAMDISK-tier validity cell fe_tier1 is cleared, so a
+; stale tier image can never bypass init (frontload.inc).
+; X1 classic only; other machines keep the packaged form.
+        org     08000h
+
+IOCS    equ     0e400h
+C_CONOUT equ    IOCS + 3 * 2
+C_PRTMSG equ    IOCS + 3 * 3
+C_CRLF  equ     IOCS + 3 * 4
+C_DREAD equ     IOCS + 3 * 15
+C_RREAD equ     IOCS + 3 * 24
+C_MINIT equ     IOCS + 3 * 17   ; memory pool init (hl=blocks)
+NAMEBUF equ     0e358h
+CUR_DRV equ     0e904h          ; shared cell cur_drv
+FS_DRV  equ     0e932h          ; fs layer drive cell (fs_begin
+                                ; reads this, not cur_drv; a
+                                ; resident installer may leave
+                                ; it pointing at the RAMDISK)
+FE_TIER1 equ    0ea08h          ; frontload tier-1 validity
+PHASE   equ     0ea09h          ; 0 script, 1 ext shell, 2 std
+LINEIDX equ     0ea0ah          ; next INITRC physical line
+; (0EA08h-0EA0Bh are the debug-mailbox hole cells; the
+; stub owns the magic byte at 0EA0Bh. The selected shell
+; name is not persistent state: every entry re-scans the
+; script prefix for SHELL= lines, so it lives in the seat
+; scratch below.)
+SCRIPTBUF equ   08800h          ; INITRC buffer (512B cap)
+SHELLNM equ     SCRIPTBUF + 512 ; selected shell name (10B)
+CURLINE equ     SCRIPTBUF + 522 ; parse scratch (physical line)
+ARGSPTR equ     SCRIPTBUF + 523 ; parse scratch (args text, 2B)
+LINEPTR equ     SCRIPTBUF + 525 ; parse scratch (next line, 2B)
+lp_args equ     SCRIPTBUF + 527
+lp_start equ    SCRIPTBUF + 529
+lp_size equ     SCRIPTBUF + 531
+lp_target equ   SCRIPTBUF + 533
+lp_below equ    SCRIPTBUF + 535
+lf_dst  equ     SCRIPTBUF + 537
+lf_cap  equ     SCRIPTBUF + 539
+rs_rec  equ     SCRIPTBUF + 541
+rs_dst  equ     SCRIPTBUF + 543
+rs_sec  equ     SCRIPTBUF + 545
+GTLED_SEAT equ  0e180h
+
+init_main:
+        ld      a, (PHASE)
+        dec     a
+        jp      z, std_first    ; 1: extension shell exited
+        dec     a
+        jp      z, launch_std_reentry ; 2: standard shell
+        xor     a
+        ld      (SHELLNM), a    ; default until SHELL= is seen
+        ld      a, (LINEIDX)
+        or      a
+        call    z, load_gtledit ; first entry only
+        ; read INITRC (absent = defaults)
+        ld      hl, name_initrc
+        call    set_namebuf
+        call    load_scriptbuf  ; hl = size, carry = absent
+        jp      c, finish_script
+        ld      de, SCRIPTBUF
+        add     hl, de
+        ld      (hl), 0         ; NUL-terminate the script
+        ld      hl, SCRIPTBUF
+        xor     a
+        ld      (CURLINE), a
+        ; Lines before LINEIDX are re-scanned for SHELL=
+        ; only, so the selection survives resident
+        ; launches without persistent name state.
+parse_lp:
+        call    skip_sp
+        ld      a, (hl)
+        or      a
+        jp      z, finish_script
+        cp      ' ' + 1
+        jp      c, parse_next   ; CR / LF / control
+        cp      '#'
+        jp      z, parse_next
+        ; SHELL= selection?
+        push    hl
+        ld      de, kw_shell
+        ld      b, 6
+        call    match_b
+        jr      nz, kw_no
+        pop     bc              ; discard line start
+        call    set_namebuf     ; hl = name -> NAMEBUF
+        jp      c, parse_next
+        ld      hl, NAMEBUF
+        ld      de, SHELLNM
+        ld      bc, 10
+        ldir
+        jp      parse_next
+kw_no:
+        pop     hl
+        ; POOL [blocks] builtin: initialise the main-memory
+        ; pool (the TMSH N I equivalent). Resident
+        ; installers (RMM / HOOKSV / JCON) ENSURE named
+        ; pool areas and misbehave on an uninitialised
+        ; pool, so INITRC runs this before them. Only on
+        ; the executing pass: re-running it on a script
+        ; re-scan would reformat the pool under the
+        ; residents already installed.
+        push    hl
+        ld      de, kw_pool
+        ld      b, 4
+        call    match_b
+        jr      nz, kwp_no
+        ld      a, (hl)
+        cp      ' ' + 1
+        jr      c, kwp_yes
+kwp_no:
+        pop     hl
+        jr      prog_line
+kwp_yes:
+        pop     bc              ; discard line start
+        call    done_check
+        jp      c, parse_next   ; already run: do not reformat
+kwp_run:
+        push    hl              ; line pointer survives MINIT
+        ld      hl, 64          ; MEMMAXB
+        call    C_MINIT
+        pop     hl
+        jp      parse_next
+prog_line:
+        call    done_check
+        jp      c, parse_next   ; already run in an earlier entry
+        ; program line: NAME [args...]
+        call    set_namebuf     ; NAMEBUF set, hl = rest
+        jp      c, parse_next
+        call    skip_sp
+        ld      (ARGSPTR), hl
+        call    term_line       ; NUL at CR/LF, LINEPTR = next
+        ld      a, (CURLINE)
+        inc     a
+        ld      (LINEIDX), a    ; resume after this line
+        ld      de, (ARGSPTR)
+        ld      ix, 0           ; entry = load address
+        call    load_prog       ; hl = load address
+        jr      c, prog_fail
+        ld      de, (ARGSPTR)
+        jp      exec_hl
+prog_fail:
+        call    print_no
+        ld      hl, (LINEPTR)
+        jr      parse_inc
+parse_next:
+        call    next_line
+        jr      c, finish_script
+parse_inc:
+        ld      a, (CURLINE)
+        inc     a
+        ld      (CURLINE), a
+        jp      parse_lp
+
+; done_check: carry = current line already run.
+done_check:
+        ld      a, (LINEIDX)
+        ld      b, a
+        ld      a, (CURLINE)
+        cp      b
+        ret
+
+finish_script:
+        ; selected shell: empty / TMSH / .SHELL = standard
+        ld      a, (SHELLNM)
+        or      a
+        jr      z, std_first
+        ld      hl, name_tmsh
+        call    set_namebuf
+        ld      hl, SHELLNM
+        ld      de, NAMEBUF
+        call    name_eq
+        jr      z, std_first
+        ld      hl, name_shell
+        call    set_namebuf
+        ld      hl, SHELLNM
+        ld      de, NAMEBUF
+        call    name_eq
+        jr      z, std_first
+        ld      a, 1
+        ld      (PHASE), a
+        ld      hl, SHELLNM
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        ld      de, empty_args
+        ld      ix, 0
+        call    load_prog
+        jr      c, shell_fail
+        ld      de, empty_args
+        jp      exec_hl
+shell_fail:
+        call    print_no
+std_first:
+        ld      a, 2
+        ld      (PHASE), a
+launch_std_start:
+        ld      bc, 04000h      ; front_start
+        jr      launch_std
+launch_std_reentry:
+        ld      bc, 04003h      ; front_reentry
+launch_std:
+        push    bc
+        pop     ix              ; entry = front_start/reentry
+        push    bc
+        ld      hl, name_shell
+        call    set_namebuf
+        ld      de, empty_args
+        call    load_prog
+        pop     hl              ; entry address
+        ret     c               ; no .SHELL: nucleus monitor
+        ld      de, empty_args
+        ; fall into exec_hl
+exec_hl:
+        ; hl = target, de = args text. Clear tier-1 validity
+        ; so the return restores .INIT (golden/media), not a
+        ; stale RAMDISK-tier image.
+        xor     a
+        ld      (FE_TIER1), a
+        rst     008h
+        db      040h            ; EXEC_ADDR; RET -> kern_return
+
+load_gtledit:
+        ld      hl, name_gtledit
+        call    set_namebuf
+        call    load_scriptbuf  ; hl = size (352 expected)
+        ret     c
+        ld      a, h
+        dec     a
+        ret     nz
+        ld      a, l
+        cp      96
+        ret     nz
+        ld      hl, SCRIPTBUF
+        ld      de, name_gtledit + 1    ; "GTLE"
+        ld      b, 4
+        call    match_b
+        ret     nz
+        ld      hl, SCRIPTBUF
+        ld      de, GTLED_SEAT
+        ld      bc, 352
+        ldir
+        ld      hl, 0e900h      ; cur_x shared cell
+        ld      (GTLED_SEAT + 8), hl
+        ret
+
+; print_no: "INIT: NAME" + CRLF (NAMEBUF, spaces trimmed).
+print_no:
+        ld      hl, msg_init
+        call    C_PRTMSG
+        ld      hl, NAMEBUF
+pn_lp:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, pn_done
+        call    C_CONOUT
+        inc     hl
+        jr      pn_lp
+pn_done:
+        jp      C_CRLF
+
+; name_eq: hl, de = 10-byte names -> zero flag if equal.
+name_eq:
+        ld      b, 10
+; match_b: hl, de, b = byte count -> zero flag if equal,
+; hl/de advanced past the matched bytes.
+match_b:
+        ld      a, (de)
+        cp      (hl)
+        ret     nz
+        inc     hl
+        inc     de
+        djnz    match_b
+        ret
+
+; set_namebuf: hl = name text -> NAMEBUF (10, space
+; padded, uppercased), hl = rest. Carry = bad name.
+set_namebuf:
+        ld      de, NAMEBUF
+        ld      b, 10
+sn_lp:
+        ld      a, (hl)
+        cp      ' ' + 1
+        jr      c, sn_pad       ; terminator / control / space
+        cp      'a'
+        jr      c, sn_store
+        cp      'z' + 1
+        jr      nc, sn_store
+        sub     32
+sn_store:
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    sn_lp
+        ld      a, (hl)         ; 11th char must terminate
+        cp      ' ' + 1
+        jr      c, sn_ok
+        scf
+        ret
+sn_pad:
+        ld      a, b
+        cp      10
+        jr      z, sn_bad       ; empty name
+        ld      a, ' '
+sn_padlp:
+        ld      (de), a
+        inc     de
+        djnz    sn_padlp
+sn_ok:
+        or      a
+        ret
+sn_bad:
+        scf
+        ret
+
+skip_sp:
+        ld      a, (hl)
+        cp      ' '
+        ret     nz
+        inc     hl
+        jr      skip_sp
+
+; next_line: hl = line -> hl = next line start.
+; Carry = no next line (end of script).
+next_line:
+        ld      a, (hl)
+        or      a
+        jr      z, nl_end
+        inc     hl
+        cp      10
+        jr      z, nl_ok
+        cp      13
+        jr      nz, next_line
+        jr      nl_crlf         ; CR: swallow a following LF
+; term_line: hl = args text; NUL-terminate at CR/LF/NUL
+; and record the next line start in LINEPTR.
+term_line:
+        ld      a, (hl)
+        or      a
+        jr      z, tl_end
+        cp      13
+        jr      z, tl_cut
+        cp      10
+        jr      z, tl_cut
+        inc     hl
+        jr      term_line
+tl_cut:
+        ld      (hl), 0
+        inc     hl
+nl_crlf:
+        ld      a, (hl)
+        cp      10
+        jr      nz, tl_set
+        inc     hl
+tl_set:
+        ld      (LINEPTR), hl
+nl_ok:
+        or      a
+        ret
+tl_end:
+        ld      (LINEPTR), hl
+        ret
+nl_end:
+        scf
+        ret
+
+; load_prog: NAMEBUF set, de = args text, ix = entry
+; override (0 = load address). Validate the recorded
+; load address and read the file there.
+; -> hl = load address, carry = failure. An image
+; ending past the seat never returns here: the DIRBUF
+; trampoline finishes the load and launches it.
+load_prog:
+        ld      (lp_args), de
+        call    find_file       ; de=start bc=size hl=load
+        ret     c
+        ld      (lp_start), de
+        ld      (lp_size), bc
+        ld      (lp_target), hl
+        ld      a, h
+        cp      040h
+        jp      c, lp_bad
+        cp      080h
+        jp      nc, lp_bad      ; target at/past the seat
+        ld      a, l
+        or      a
+        jp      nz, lp_bad      ; page-aligned targets only
+        add     hl, bc          ; hl = end
+        jp      c, lp_bad
+        ld      a, h
+        cp      0e0h
+        jp      nc, lp_bad      ; end into the work page
+        cp      080h
+        jr      c, lp_normal
+        jr      nz, lp_large
+        ld      a, l
+        or      a
+        jr      z, lp_normal    ; ends exactly at the seat
+lp_large:
+        ; copy args text to DIRBUF+128 (the script buffer
+        ; is inside the image span; bytes past the NUL
+        ; are copied harmlessly, the cap NUL bounds it)
+        ld      hl, (lp_args)
+        ld      de, 0e580h
+        ld      bc, 63
+        ldir
+        xor     a
+        ld      (de), a
+        ; copy the trampoline to DIRBUF
+        ld      hl, tramp_start
+        ld      de, 0e500h
+        ld      bc, tramp_end - tramp_start
+        ldir
+        ; read the part below the seat
+        ld      hl, 08000h
+        ld      de, (lp_target)
+        or      a
+        sbc     hl, de          ; hl = bytes below the seat
+        ld      b, h
+        ld      c, l
+        ld      (lp_below), hl
+        ld      de, (lp_start)
+        ld      hl, (lp_target)
+        call    read_sectors
+        ret     c
+        ; trampoline cells: record, dst, sectors, entry
+        ld      hl, (lp_below)
+        ld      a, h             ; sectors below = bytes/256
+        ld      e, a
+        ld      d, 0
+        ld      hl, (lp_start)
+        add     hl, de
+        ld      (0e5f0h), hl    ; next record
+        ld      hl, 08000h
+        ld      (0e5f2h), hl    ; dst
+        ld      hl, (lp_size)
+        ld      de, 255
+        add     hl, de
+        ld      a, h             ; total sectors
+        ld      hl, (lp_below)
+        sub     h               ; remaining sectors
+        ld      (0e5f4h), a
+        push    ix
+        pop     hl
+        ld      a, h
+        or      l
+        jr      nz, lp_entry
+        ld      hl, (lp_target)
+lp_entry:
+        ld      (0e5f6h), hl
+        jp      0e500h          ; trampoline: load + launch
+lp_normal:
+        ld      de, (lp_start)
+        ld      bc, (lp_size)
+        ld      hl, (lp_target)
+        push    hl
+        call    read_sectors
+        pop     hl
+        ret
+lp_bad:
+        scf
+        ret
+
+; Trampoline copied to DIRBUF (0E500h) for images
+; ending past the seat. Position-independent except
+; for the fixed DIRBUF cells; args text at 0E580h.
+tramp_start:
+        ld      a, (0e5f4h)     ; sectors remaining
+        or      a
+        jr      z, tr_exec
+        dec     a
+        ld      (0e5f4h), a
+        ld      hl, (0e5f2h)    ; dst
+        ld      de, (0e5f0h)    ; record
+        call    C_DREAD
+        jr      c, tr_fail
+        ld      hl, (0e5f2h)
+        inc     h               ; dst is page-aligned
+        ld      (0e5f2h), hl
+        ld      hl, (0e5f0h)
+        inc     hl
+        ld      (0e5f0h), hl
+        jr      tramp_start
+tr_exec:
+        xor     a
+        ld      (FE_TIER1), a
+        ld      hl, (0e5f6h)    ; entry
+        ld      de, 0e580h       ; args text
+        rst     008h
+        db      040h            ; EXEC_ADDR
+tr_fail:
+        ret                     ; nucleus monitor
+tramp_end:
+
+; load_scriptbuf: NAMEBUF set -> SCRIPTBUF, cap 512.
+load_scriptbuf:
+        ld      hl, SCRIPTBUF
+        ld      bc, 512
+        ; fall into load_file
+; load_file: hl = dst, bc = cap. NAMEBUF set.
+; -> hl = actual size, carry = failure / too big.
+load_file:
+        push    hl
+        push    bc
+        call    find_file
+        pop     hl              ; cap
+        jr      c, lf_fail
+        or      a
+        sbc     hl, bc
+        jr      c, lf_fail2
+        pop     hl              ; dst
+        push    bc
+        call    read_sectors
+        pop     hl              ; size
+        ret
+lf_fail2:
+        pop     hl
+        scf
+        ret
+lf_fail:
+        pop     hl
+        scf
+        ret
+
+; find_file: FS_BEGIN + FS_FIND on drive 0 (RST 08H).
+; -> de = start record, bc = size, hl = load address.
+find_file:
+        xor     a
+        ld      (CUR_DRV), a    ; boot disk (fs_begin copies
+                                ; cur_drv to the fs layer)
+        rst     008h
+        db      042h            ; FS_BEGIN
+        ret     c
+        rst     008h
+        db      047h            ; FS_FIND (NAMEBUF)
+        ret     c
+        push    hl
+        pop     ix
+        ld      e, (ix + 10)
+        ld      d, (ix + 11)
+        ld      c, (ix + 12)
+        ld      b, (ix + 13)
+        ld      l, (ix + 14)
+        ld      h, (ix + 15)
+        or      a
+        ret
+
+; read_sectors: de = start, bc = size, hl = dst (drive 0).
+read_sectors:
+        ld      a, b
+        or      c
+        ret     z
+        ld      a, c
+        or      a
+        jr      z, rs_go
+        inc     b               ; b = sector count
+rs_go:
+        push    bc
+        push    de
+        push    hl
+        call    C_DREAD
+        pop     hl
+        pop     de
+        pop     bc
+        ret     c
+        inc     de
+        inc     h               ; dst is page-aligned
+        djnz    rs_go
+        or      a
+        ret
+
+kw_shell:       db      "SHELL="
+kw_pool:        db      "POOL"
+name_initrc:    db      "INITRC", 0
+name_shell:     db      ".SHELL", 0
+name_tmsh:      db      "TMSH", 0
+name_gtledit:   db      ".GTLEDIT", 0
+msg_init:       db      "INIT: ", 0
+empty_args      equ     msg_init + 6    ; the NUL above
+init_end:
+        IF      init_end > SCRIPTBUF
+        .error  "init body overlaps script buffer"
+        ENDIF
