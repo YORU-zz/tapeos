@@ -196,6 +196,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 | REN | ファイル名変更（TOSD／RAMDISK／CP/M／FAT12／Hu-BASIC） | fd.d88 | [programs/ren.md](programs/ren.md) |
 | NEWFILE | サイズ0ファイルの作成（TOSD／RAMDISK） | fd.d88 | [programs/newfile.md](programs/newfile.md) |
 | TOSLINK | TOSOBJ 1 モジュールの機上リンク | shell.d88、fd.d88 | [programs/toslink.md](programs/toslink.md) |
+| TMAKE | Tiny Make（依存関係による再ビルド） | uni3.d88 | [programs/tmake.md](programs/tmake.md) |
 | SOSCRN | S-OS画面・キーコールのTOS実装（X1専用） | shell.d88 | [programs/soscrn.md](programs/soscrn.md) |
 | SOSFIL | S-OSファイルコールのTOS実装（X1専用） | shell.d88 | [programs/sosfil.md](programs/sosfil.md) |
 | SOSWRAP | TapeOS用S-OSラッパー（互換レイヤ＋ローダー、X1専用） | shell.d88 | [programs/soswrap.md](programs/soswrap.md) |
@@ -284,6 +285,11 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 
 - `r toslink` → `g 4000 [-v] [-d0|-d1] OUT BASE IN1 [IN2 ...]` または `g 4000 [-v] [-d0|-d1] OUT BASE @LIST`（BASE は16進の配置開始アドレス、入力は直接形式で最大6モジュール、`@LIST` のリストファイル形式（1行1モジュール名）で最大12モジュール、入出力は同一ドライブ）。TOSOBJ 1 テキストオブジェクトをホスト側 toslink と同じ意味論でリンクします（REL は BASE から逐次配置、絶対モジュールは自アドレス、PUB／ABS 解決、EXT 未定義はエラー、REL A16／H8／L8・`@SEG` 適用、隙間ゼロ埋め、出力ロードアドレス＝最小配置アドレス）。引数規約適合、引数なしは使い方表示（対話形式なし）、成功時無言（`-v` でモジュール配置と要約、`-V` でバナーのみ）。エラー時は出力ファイルを書き換えません。PUB／ABS 最大320件、1モジュール最大256シンボル。出力スパン上限 0x5000（20KB、PUB／ABS 320件フルでは 0x4800）。付随ファイル不要。UNI 2枚組は容量不足で未収録です。
 - 詳細：[programs/toslink.md](programs/toslink.md)
+
+### TMAKE：Tiny Make（依存関係による再ビルド）
+
+- `r tmake` → `g 4000 [-n] [-f MAKEFILE] [TARGET]`。Makefile（既定名 `MAKEFILE`、カレントドライブのルート直下、4,095バイト以内）の `ターゲット: 依存...` と字下げレシピ行を読み、依存を深さ優先（最大6）で処理して、古くなったターゲットのレシピだけ実行します。`-n` は表示のみ。時刻は FS1 ver.1 の mtime で比較し、ver.0／時刻不明では安全側に再ビルドします。レシピは外部プログラムのみ（カレントドライブのルートから読み込み、PATH 検索は v1 未対応）、`$@` 展開あり。引数規約適合、バナーは `-V` のみ、レシピは実行前に表示します。本体は常駐席 0xD600–0xDF7F へ自己再配置します（TSHELL と共有）。
+- 詳細：[programs/tmake.md](programs/tmake.md)
 
 ### MKTOSD：起動可能FDの作成
 

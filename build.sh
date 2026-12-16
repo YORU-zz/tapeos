@@ -270,6 +270,20 @@ assert len(stub) == 16, f"tshell stub: {len(stub)}"
 open("build/tshell.bin", "wb").write(stub + body.ljust(0x980, b"\0"))
 print(f"tshell.bin: {16 + 0x980} bytes (body {len(body)}/2432) PASS")
 PYEOF3
+# TMAKE (Tiny Make, user request 2026-12-15): dependency-
+# driven rebuilds for on-machine self-builds. Same seat
+# pattern as TSHELL (relocator stub at 0x4000 + body at
+# the resident seat 0xD600, shared with TSHELL).
+"$PASMO" src/tmakeboot.z80 build/tmakeboot.bin
+"$PASMO" src/tmake.z80 build/tmake-body.bin build/tmake.lst
+python3 - <<'PYEOF3B'
+body = open("build/tmake-body.bin", "rb").read()
+assert len(body) <= 0x980, f"tmake body too big: {len(body)}"
+stub = open("build/tmakeboot.bin", "rb").read()
+assert len(stub) == 16, f"tmake stub: {len(stub)}"
+open("build/tmake.bin", "wb").write(stub + body.ljust(0x980, b"\0"))
+print(f"tmake.bin: {16 + 0x980} bytes (body {len(body)}/2432) PASS")
+PYEOF3B
 # PATHRUN (spec 3.7.4): PATH/LIBPATH search loader.
 # Relocator stub at 0x4000 + body assembled at the
 # 0x9000 seat, concatenated (the TSHELL pattern).
@@ -1329,6 +1343,7 @@ tools/putfiles build/uni3.d88 --fs1 \
     build/patch.bin PATCH 0x4000 \
     build/rcs.bin RCS 0x4000 \
     build/toslink.bin TOSLINK 0x4000 \
+    build/tmake.bin TMAKE 0x4000 \
     build/gwdrv.bin GWDRV 0x9000 \
     build/gwtst.bin GWTST 0x4000 \
     build/gramsv.bin GRAMSV 0x9000 \

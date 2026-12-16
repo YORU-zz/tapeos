@@ -1,0 +1,1178 @@
+; tmake.z80 - Tiny Make: dependency-driven rebuilds for
+; on-machine self-builds (user request 2026-12-15).
+; Body assembled at the resident seat 0xD600 (shared
+; with TSHELL, not concurrent); src/tmakeboot.z80 is
+; the 0x4000 relocator stub packed in front of it, so
+; recipe programs load at 0x4000 and return here.
+; X1 only in v1. The makefile is read from the current
+; drive root through the FS layer (name at most 10
+; characters, at most 4095 bytes).
+;
+; Run: R TMAKE, then
+;   G 4000 [-n] [-f MAKEFILE] [TARGET]
+; No TARGET builds the first rule. -n prints the
+; recipes that would run and runs nothing. Recipes
+; are echoed as they run. Argument form follows the
+; roadmap-82 convention (no keystrokes); no banner
+; unless -V / --version is the first argument.
+;
+; Makefile format (default file name MAKEFILE):
+;   # comment
+;   TARGET: DEP1 DEP2 ...
+;   <TAB or spaces>COMMAND args...
+; Recipe lines are collected in dependency order
+; (depth-first, depth at most 6) before anything
+; runs, then executed one by one; a recipe whose
+; exit code is non-zero stops the build and that
+; code becomes TMAKE's exit code. $@ expands to the
+; target name.
+;
+; Rebuild decision: a target is rebuilt when it is
+; missing, when a dependency was (or will be)
+; rebuilt, or when a dependency is newer than the
+; target. Times are the FS1 ver.1 mtime (FAT pack,
+; spec 3.7.2) read through FS2_PATH; on ver.0 /
+; legacy media, or when either time is unknown (0,
+; e.g. no RTC), the comparison cannot be made and
+; the target is rebuilt (safe side for self-builds;
+; preview with -n). A dependency with no rule must
+; exist as a file. A target with no rule but an
+; existing file is up to date.
+;
+; Recipes run external programs only (no shell
+; syntax), loaded from the current drive root (the
+; PATHRUN -x fallback reloads the TSHELL body into
+; this seat, so it cannot serve TMAKE in v1; put
+; the tools on the build disk root). Children
+; that overwrite the seat 0xD600-0xDF7F do not
+; return (the TSHELL limitation).
+;
+; Assemble from the tapeos/ directory.
+
+IOCS_BASE       equ     0e400h
+C_CONOUT        equ     IOCS_BASE + 3 * 2
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+C_CRLF          equ     IOCS_BASE + 3 * 4
+C_DREAD         equ     IOCS_BASE + 3 * 15
+C_RREAD         equ     IOCS_BASE + 3 * 24
+C_MINFO         equ     IOCS_BASE + 3 * 31
+NAMEBUF         equ     0e358h
+CUR_DRV         equ     0e904h
+DIRBUF          equ     08e00h
+MFBUF           equ     08000h
+MFMAX           equ     0fffh
+SEATEND         equ     0df80h
+F2PB            equ     0e9c0h
+
+        org     0d600h
+        jp      tm_main
+
+        include "src/arglib.inc"
+        include "src/veropt.inc"
+
+; ---------------------------------------------------------------
+; main
+; ---------------------------------------------------------------
+tm_main:
+        call    ver_check               ; -V / --version only
+        ret     c
+        xor     a
+        ld      (flag_n), a
+        ld      (lvl), a
+        ld      (cmdbuf), a
+        ld      hl, cmdbuf
+        ld      (cmd_ptr), hl
+        ld      hl, msg_makefile
+        ld      (mf_name), hl
+        ld      hl, msg_empty
+        ld      (tgt_arg), hl
+        xor     a
+        ld      (arg_idx), a
+tm_arg_loop:
+        ld      a, (arg_idx)
+        call    arg_nth
+        jr      c, tm_args_done
+        ld      a, (hl)
+        cp      '-'
+        jr      nz, tm_arg_target
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      z, tm_usage
+tm_opt_chars:
+        ld      a, (hl)
+        or      a
+        jr      z, tm_arg_next
+        cp      'n'
+        jr      nz, tm_o_f
+        ld      a, 1
+        ld      (flag_n), a
+        jr      tm_o_adv
+tm_o_f:
+        cp      'f'
+        jr      nz, tm_o_h
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      nz, tm_o_fhave           ; -fFILE
+        ld      a, (arg_idx)
+        inc     a
+        call    arg_nth                 ; -f FILE
+        jr      c, tm_usage
+        ld      (mf_name), hl
+        ld      hl, arg_idx
+        inc     (hl)
+        jr      tm_arg_next
+tm_o_fhave:
+        ld      (mf_name), hl
+        jr      tm_arg_next
+tm_o_h:
+        cp      'h'
+        jr      nz, tm_usage
+        ld      hl, msg_usage
+        jp      C_PRTMSG
+tm_o_adv:
+        inc     hl
+        jr      tm_opt_chars
+tm_arg_target:
+        ld      a, (tgt_set)
+        or      a
+        jr      nz, tm_usage             ; one target only
+        ld      a, 1
+        ld      (tgt_set), a
+        ld      (tgt_arg), hl
+tm_arg_next:
+        ld      hl, arg_idx
+        inc     (hl)
+        jr      tm_arg_loop
+tm_usage:
+        ld      hl, msg_usage
+        call    C_PRTMSG
+        ld      a, 2
+        jp      set_exit
+tm_args_done:
+        call    read_makefile           ; errors jump out
+        ld      hl, (tgt_arg)
+        call    decide                  ; collect recipes
+        ; execute (or print) the collected recipes
+        ld      hl, cmdbuf
+        ld      (exec_ptr), hl
+tm_exec_loop:
+        ld      hl, (exec_ptr)
+        ld      a, (hl)
+        or      a
+        jr      z, tm_exec_done
+        ld      hl, (exec_ptr)
+        call    print_str
+        call    C_CRLF
+tm_exec_run:
+        ld      a, (flag_n)
+        or      a
+        jr      nz, tm_exec_next
+        ld      hl, (exec_ptr)
+        call    exec_cmd                ; a = exit code
+        or      a
+        jr      z, tm_exec_next
+        ld      (exit_code), a
+        ld      hl, msg_failed
+        call    C_PRTMSG
+        ld      a, (exit_code)
+        jp      set_exit
+tm_exec_next:
+        ld      hl, (exec_ptr)
+tm_exec_skip:
+        ld      a, (hl)
+        inc     hl
+        or      a
+        jr      nz, tm_exec_skip
+        ld      (exec_ptr), hl
+        jr      tm_exec_loop
+tm_exec_done:
+        ld      a, (cmdbuf)
+        or      a
+        ret     nz                      ; something ran/printed
+        ld      hl, lvl_names            ; level 0 target name
+        call    print_str
+        ld      hl, msg_uptodate
+        jp      C_PRTMSG
+
+; set_exit: a = code -> ARGBUF+63, return to shell
+set_exit:
+        ld      b, a
+        call    C_ARGADR
+        ld      de, 63
+        add     hl, de
+        ld      (hl), b
+        ret
+
+; tm_error: hl = message, de = name or 0. Prints and
+; exits with code 1 (never returns).
+tm_error:
+        push    de
+        push    hl
+        ld      hl, msg_errpfx
+        call    C_PRTMSG
+        pop     hl
+        call    C_PRTMSG
+        pop     hl
+        ld      a, h
+        or      l
+        jr      z, tm_err_nl
+        call    print_str
+tm_err_nl:
+        call    C_CRLF
+        ld      a, 1
+        jp      set_exit
+
+; ---------------------------------------------------------------
+; makefile reading (FS_LOAD into MFBUF)
+; ---------------------------------------------------------------
+read_makefile:
+        ld      hl, (mf_name)
+        call    set_namebuf
+        jr      c, rm_nomf
+        rst     008h
+        db      042h                    ; FS_BEGIN
+        jr      c, rm_nomf
+        rst     008h
+        db      047h                    ; FS_FIND
+        jr      c, rm_nomf
+        ld      de, 12
+        add     hl, de
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)                  ; bc = size
+        ld      hl, MFMAX + 1
+        or      a
+        sbc     hl, bc
+        jr      c, rm_big               ; size > MFMAX
+        ld      hl, MFBUF               ; zero the buffer so
+        ld      de, MFBUF + 1           ; the text is NUL-
+        ld      bc, MFMAX               ; terminated
+        ld      (hl), 0
+        ldir
+        ld      hl, MFBUF
+        ld      (0e922h), hl            ; fr_ovr override
+        rst     008h
+        db      041h                    ; FS_LOAD
+        ret     nc
+rm_nomf:
+        ld      hl, msg_nomf
+        ld      de, (mf_name)
+        jp      tm_error
+rm_big:
+        ld      hl, msg_mfbig
+        ld      de, (mf_name)
+        jp      tm_error
+
+; ---------------------------------------------------------------
+; decide: hl = target name (may be empty = first rule).
+; Collects recipes into cmdbuf; ret_dirty = 1 when any
+; recipe was collected for this target's subtree.
+; Errors jump to tm_error. Recursion via lvl.
+; ---------------------------------------------------------------
+decide:
+        ld      (dec_name), hl
+        call    lvl_name_ptr            ; de = level name buf
+        ld      hl, (dec_name)
+        call    copy_token              ; name -> level buf
+        call    find_rule               ; hl = header or 0
+        ld      a, h
+        or      l
+        jr      nz, dec_rule
+        ; no rule: existing file is up to date
+        call    lvl_name_ptr
+        ex      de, hl
+        call    stat_file
+        jr      nc, dec_clean
+        ld      hl, msg_norule
+        call    lvl_name_ptr            ; de = name buf
+        jp      tm_error
+dec_clean:
+        xor     a
+        ld      (ret_dirty), a
+        ret
+dec_rule:
+        ld      (dec_hdr), hl
+        ; stat the target itself
+        call    lvl_name_ptr
+        ex      de, hl
+        call    stat_file               ; carry = missing
+        ld      a, 1
+        jr      nc, dec_exists
+        xor     a
+dec_exists:
+        call    lvl_exists_ptr
+        ld      (hl), a
+        ; save mtime into level slot
+        call    lvl_mtime_ptr
+        ex      de, hl
+        ld      hl, stat_mtime
+        ld      bc, 4
+        ldir
+        call    lvl_dirty_ptr
+        ld      (hl), 0
+        ; dependency tokens after the ':'
+        ld      hl, (dec_hdr)
+dec_colon:
+        ld      a, (hl)
+        cp      ':'
+        jr      z, dec_deps
+        inc     hl
+        jr      dec_colon
+dec_deps:
+        inc     hl
+        ld      (dep_ptr), hl
+dec_dep_loop:
+        ld      hl, (dep_ptr)
+        call    skip_sp
+        ld      a, (hl)
+        or      a
+        jp      z, dec_collect
+        cp      13
+        jp      z, dec_collect
+        cp      10
+        jp      z, dec_collect
+        cp      '#'
+        jp      z, dec_collect
+        ld      (dep_ptr), hl           ; token start in MFBUF
+dec_dep_go:
+        ld      hl, (dep_ptr)
+        ld      (dep_tok), hl
+        ; copy token to depbuf, advance dep_ptr
+        ld      hl, (dep_ptr)
+        ld      de, depbuf
+        call    copy_token              ; hl = past token
+        ld      (dep_ptr), hl
+        ; recurse
+        ld      a, (lvl)
+        cp      5
+        jr      c, dec_recurse
+        ld      hl, msg_deep
+        ld      de, depbuf
+        jp      tm_error
+dec_recurse:
+        ld      hl, (dec_hdr)
+        push    hl
+        ld      hl, (dep_ptr)
+        push    hl
+        ld      hl, (dep_tok)
+        push    hl
+        ld      hl, lvl
+        inc     (hl)
+        ld      hl, depbuf
+        call    decide
+        ld      hl, lvl
+        dec     (hl)
+        pop     hl
+        ld      (dep_tok), hl
+        pop     hl
+        ld      (dep_ptr), hl
+        pop     hl
+        ld      (dec_hdr), hl
+        ld      a, (ret_dirty)
+        or      a
+        jr      z, dec_dep_stat
+        call    lvl_dirty_ptr
+        ld      (hl), 1
+dec_dep_stat:
+        ; depbuf was reused below: copy the token again
+        ; (dep_ptr already past it; rescan from token
+        ; start saved in dep_tok)
+        ld      hl, (dep_tok)
+        ld      de, depbuf
+        call    copy_token
+        ld      hl, depbuf
+        call    stat_file
+        jr      c, dec_dep_missing
+        ; compare dep mtime with target mtime
+        call    lvl_exists_ptr
+        ld      a, (hl)
+        or      a
+        jr      z, dec_dep_next          ; target missing: dirty
+        call    lvl_mtime_ptr           ; hl = target mtime
+        call    mtime_cmp               ; a = 1: rebuild
+        or      a
+        jr      z, dec_dep_next         ; dep older: clean
+        call    lvl_dirty_ptr
+        ld      (hl), 1
+        jr      dec_dep_next
+dec_dep_missing:
+        ; will be built (recipes collected) or an error
+        ; was already raised below; either way dirty
+        call    lvl_dirty_ptr
+        ld      (hl), 1
+dec_dep_next:
+        jp      dec_dep_loop
+dec_collect:
+        call    lvl_exists_ptr
+        ld      a, (hl)
+        or      a
+        jr      nz, dec_chk_dirty
+        call    lvl_dirty_ptr
+        ld      (hl), 1                 ; missing target
+dec_chk_dirty:
+        call    lvl_dirty_ptr
+        ld      a, (hl)
+        ld      (ret_dirty), a
+        or      a
+        ret     z
+        ; append recipe lines following the header
+        ld      hl, (dec_hdr)
+        call    next_line               ; hl = first recipe line
+dec_rec_loop:
+        ld      a, h
+        or      l
+        ret     z
+        ld      a, (hl)
+        cp      9
+        jr      z, dec_rec_line
+        cp      ' '
+        ret     nz                      ; next rule / comment
+dec_rec_line:
+        push    hl
+        call    skip_sp                 ; recipe text
+        ld      a, (hl)
+        or      a
+        jr      z, dec_rec_next
+        cp      13
+        jr      z, dec_rec_next
+        cp      10
+        jr      z, dec_rec_next
+        cp      '#'
+        jr      z, dec_rec_next
+        call    append_recipe           ; hl = text
+dec_rec_next:
+        pop     hl
+        call    next_line
+        jr      dec_rec_loop
+
+; append_recipe: hl = recipe text in MFBUF. Expands
+; $@ (level target name),
+; appends to cmdbuf NUL-terminated.
+append_recipe:
+        ld      (ar_src), hl
+ar_lp:
+        ld      hl, (ar_src)
+        ld      a, (hl)
+        or      a
+        jr      z, ar_done
+        cp      13
+        jr      z, ar_done
+        cp      10
+        jr      z, ar_done
+        cp      '$'
+        jr      nz, ar_char
+        inc     hl
+        ld      a, (hl)
+        cp      '@'
+        jr      z, ar_at
+        ld      hl, (ar_src)
+        inc     hl
+        ld      (ar_src), hl
+        ld      a, '$'
+        call    cmd_putc
+        jr      ar_lp
+ar_at:
+        inc     hl
+        ld      (ar_src), hl
+        call    lvl_name_ptr
+        ex      de, hl
+        call    cmd_puts
+        jr      ar_lp
+ar_char:
+        ld      a, (hl)
+        inc     hl
+        ld      (ar_src), hl
+        call    cmd_putc
+        jr      ar_lp
+ar_done:
+        xor     a
+        jp      cmd_putc                ; NUL terminator
+
+; cmd_putc: a = byte appended at cmd_ptr (bounded)
+cmd_putc:
+        push    hl
+        push    de
+        ld      hl, (cmd_ptr)
+        ld      (hl), a
+        inc     hl
+        ld      (cmd_ptr), hl
+        ld      de, cmdbuf + 255
+        or      a
+        sbc     hl, de
+        jr      c, cmd_putc_ok
+        ld      hl, msg_cmdbuf
+        ld      de, 0
+        jp      tm_error
+cmd_putc_ok:
+        pop     de
+        pop     hl
+        ret
+
+; cmd_puts: hl = NUL-terminated string
+cmd_puts:
+        ld      a, (hl)
+        or      a
+        ret     z
+        push    hl
+        call    cmd_putc
+        pop     hl
+        inc     hl
+        jr      cmd_puts
+
+; cmd_put_token: hl = token in MFBUF (space/LF ended)
+cmd_put_token:
+        ld      a, (hl)
+        or      a
+        ret     z
+        cp      ' '
+        ret     z
+        cp      9
+        ret     z
+        cp      13
+        ret     z
+        cp      10
+        ret     z
+        push    hl
+        call    cmd_putc
+        pop     hl
+        inc     hl
+        jr      cmd_put_token
+
+; ---------------------------------------------------------------
+; rule lookup
+; ---------------------------------------------------------------
+; find_rule: level name buf holds the target (empty =
+; first rule; the name is then filled in).
+; -> hl = header line ptr in MFBUF, or 0.
+find_rule:
+        ld      hl, MFBUF
+        ld      (fr_ptr), hl
+fr_lp:
+        ld      hl, (fr_ptr)
+        ld      a, (hl)
+        or      a
+        jr      z, fr_none
+        cp      9
+        jr      z, fr_skip              ; recipe line
+        cp      ' '
+        jr      z, fr_skip
+        cp      '#'
+        jr      z, fr_skip
+        cp      13
+        jr      z, fr_skip
+        cp      10
+        jr      z, fr_skip
+        ; rule line? token then optional spaces then ':'
+        ld      (fr_line), hl
+        call    scan_token              ; hl past token
+        ld      (fr_tokend), hl
+        call    skip_sp
+        ld      a, (hl)
+        cp      ':'
+        jr      nz, fr_skip
+        ; compare target token with level name
+        call    lvl_name_ptr            ; de = name buf
+        ld      a, (de)
+        or      a
+        jr      z, fr_first             ; default: first rule
+        ld      hl, (fr_line)
+        call    token_eq                ; z = equal
+        jr      nz, fr_skip
+        ld      hl, (fr_line)
+        ret
+fr_first:
+        ld      hl, (fr_line)
+        call    lvl_name_ptr            ; de = name buf
+        call    copy_token              ; fill in the name
+        ld      hl, (fr_line)
+        ret
+fr_skip:
+        ld      hl, (fr_ptr)
+        call    next_line
+        ld      a, h
+        or      l
+        jr      z, fr_none
+        ld      (fr_ptr), hl
+        jr      fr_lp
+fr_none:
+        ld      hl, 0
+        ret
+
+; next_line: hl = line start -> hl = next line or 0
+next_line:
+        ld      a, (hl)
+        or      a
+        jr      z, nl_none
+        inc     hl
+        cp      10
+        jr      nz, next_line
+        ld      a, (hl)
+        or      a
+        jr      z, nl_none
+        ret
+nl_none:
+        ld      hl, 0
+        ret
+
+; scan_token: hl = token start -> hl past token
+scan_token:
+        ld      a, (hl)
+        or      a
+        ret     z
+        cp      ' '
+        ret     z
+        cp      9
+        ret     z
+        cp      13
+        ret     z
+        cp      10
+        ret     z
+        cp      ':'
+        ret     z
+        inc     hl
+        jr      scan_token
+
+; token_eq: hl = token in MFBUF, de = NUL-terminated
+; name -> z when equal (case-insensitive)
+token_eq:
+        ld      a, (de)
+        or      a
+        jr      z, te_end
+        call    upcase
+        ld      b, a
+        ld      a, (hl)
+        call    upcase
+        cp      b
+        ret     nz
+        inc     hl
+        inc     de
+        jr      token_eq
+te_end:
+        ld      a, (hl)                 ; token must end here
+        cp      ' '
+        ret     z
+        cp      9
+        ret     z
+        cp      ':'
+        ret     z
+        cp      13
+        ret     z
+        cp      10
+        ret     z
+        or      a
+        ret
+
+; copy_token: hl = token, de = dst (NUL-terminated,
+; at most 15 chars) -> hl past token
+copy_token:
+        ld      b, 15
+ct_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, ct_done
+        cp      ' '
+        jr      z, ct_done
+        cp      9
+        jr      z, ct_done
+        cp      13
+        jr      z, ct_done
+        cp      10
+        jr      z, ct_done
+        cp      ':'
+        jr      z, ct_done
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    ct_lp
+ct_done:
+        xor     a
+        ld      (de), a
+        ret
+
+; skip_sp: hl -> past spaces/tabs
+skip_sp:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, ss_adv
+        cp      9
+        ret     nz
+ss_adv:
+        inc     hl
+        jr      skip_sp
+
+; upcase: a -> upper case
+upcase:
+        cp      'a'
+        ret     c
+        cp      'z' + 1
+        ret     nc
+        sub     32
+        ret
+
+; ---------------------------------------------------------------
+; level state pointers (lvl = recursion depth 0..5)
+; ---------------------------------------------------------------
+lvl_name_ptr:                           ; -> de = name buf
+        ld      a, (lvl)
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a                    ; *16
+        ld      e, a
+        ld      d, 0
+        ld      hl, lvl_names
+        add     hl, de
+        ex      de, hl
+        ret
+lvl_mtime_ptr:                          ; -> hl = mtime slot
+        ld      a, (lvl)
+        add     a, a
+        add     a, a                    ; *4
+        ld      e, a
+        ld      d, 0
+        ld      hl, lvl_mtimes
+        add     hl, de
+        ret
+lvl_dirty_ptr:
+        ld      a, (lvl)
+        ld      e, a
+        ld      d, 0
+        ld      hl, lvl_dirty
+        add     hl, de
+        ret
+lvl_exists_ptr:
+        ld      a, (lvl)
+        ld      e, a
+        ld      d, 0
+        ld      hl, lvl_exists
+        add     hl, de
+        ret
+; mtime_cmp: stat_mtime (dep) vs hl (target, 4B LE).
+; -> a = 1 when the target must be rebuilt: dep newer
+; than target, or either time unknown (0).
+mtime_cmp:
+        ld      (mc_tgt), hl
+        ld      hl, stat_mtime
+        call    is_zero4
+        jr      z, mc_dirty
+        ld      hl, (mc_tgt)
+        call    is_zero4
+        jr      z, mc_dirty
+        ld      hl, stat_mtime
+        ld      de, (mc_tgt)
+        ld      b, 4
+        or      a
+mc_lp:
+        ld      a, (de)
+        sbc     a, (hl)                 ; target - dep
+        inc     hl
+        inc     de
+        djnz    mc_lp
+        jr      c, mc_dirty             ; target < dep
+        xor     a                       ; dep older/equal
+        ret
+mc_dirty:
+        ld      a, 1
+        ret
+is_zero4:                               ; z = all zero
+        ld      a, (hl)
+        inc     hl
+        or      (hl)
+        inc     hl
+        or      (hl)
+        inc     hl
+        or      (hl)
+        ret
+
+; ---------------------------------------------------------------
+; stat_file: hl = name -> carry set = missing;
+; stat_mtime filled (0 = unknown). FS1 ver.1 volumes
+; go through FS2_PATH (mtime); other media use the
+; legacy root find (existence only).
+; ---------------------------------------------------------------
+stat_file:
+        ld      (st_name), hl
+        ld      hl, stat_mtime
+        ld      b, 4
+        xor     a
+st_zero:
+        ld      (hl), a
+        inc     hl
+        djnz    st_zero
+        ld      a, (CUR_DRV)
+        ld      hl, DIRBUF
+        call    C_MINFO
+        jr      c, st_legacy
+        ld      a, (DIRBUF + 4)
+        cp      3
+        jr      nz, st_legacy
+        ld      a, (DIRBUF + 14)
+        and     2
+        jr      z, st_legacy
+        ; ver.1: FS2_PATH with cwd
+        ld      hl, F2PB
+        ld      b, 64
+        xor     a
+st_pbzero:
+        ld      (hl), a
+        inc     hl
+        djnz    st_pbzero
+        ld      a, (CUR_DRV)
+        ld      (F2PB), a
+        ld      b, a
+        ld      a, 4
+        rst     008h
+        db      05fh                    ; ENV get cwd
+        jr      c, st_nocwd
+        ld      de, F2PB + 18
+        ld      bc, 4
+        ldir
+st_nocwd:
+        ld      hl, (st_name)
+        ld      (F2PB + 36), hl
+        rst     008h
+        db      059h                    ; FS2_PATH
+        ret     c                       ; absent / error
+        ld      a, (F2PB + 1)
+        and     1
+        jr      z, st_missing
+        ld      hl, F2PB + 32
+        ld      de, stat_mtime
+        ld      bc, 4
+        ldir
+        or      a
+        ret
+st_missing:
+        scf
+        ret
+st_legacy:
+        ld      hl, (st_name)
+        call    set_namebuf             ; NAMEBUF, 10 chars
+        ret     c                       ; too long / path: missing
+        rst     008h
+        db      042h                    ; FS_BEGIN
+        ret     c
+        rst     008h
+        db      047h                    ; FS_FIND
+        ret
+
+; ---------------------------------------------------------------
+; recipe execution (the TSHELL external pattern)
+; ---------------------------------------------------------------
+; exec_cmd: hl = command text -> a = exit code
+exec_cmd:
+        ld      (ec_cmd), hl
+        ld      de, progbuf
+        call    copy_token              ; program name
+        call    skip_sp
+        ld      (ec_args), hl
+        ld      hl, progbuf
+        call    set_namebuf
+        jr      c, ec_noexec
+        call    load_prog
+        jr      c, ec_noexec
+        ld      (child_addr), hl
+        ld      hl, (ec_args)
+        call    build_argbuf
+        ld      hl, (child_addr)
+        call    call_hl
+        call    C_ARGADR
+        ld      de, 63
+        add     hl, de
+        ld      a, (hl)
+        ret
+ec_noexec:
+        ld      hl, msg_noexec
+        call    C_PRTMSG
+        ld      hl, progbuf
+        call    print_str
+        call    C_CRLF
+        ld      a, 127
+        ret
+
+; load_prog: NAMEBUF set -> hl = load address,
+; carry = failure. Validates 0x4000..seat.
+load_prog:
+        rst     008h
+        db      042h                    ; FS_BEGIN
+        ret     c
+        rst     008h
+        db      047h                    ; FS_FIND
+        ret     c
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                  ; de = start record
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)                  ; bc = size
+        inc     hl
+        push    bc
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)
+        ld      h, b
+        ld      l, c                    ; hl = load address
+        pop     bc
+        ld      a, h
+        cp      040h
+        jr      c, lp_bad
+        push    hl
+        add     hl, bc
+        jr      c, lp_badpop
+        ld      a, h
+        cp      SEATEND / 256
+        jr      nc, lp_badpop
+        pop     hl
+        push    hl
+        call    read_sectors
+        pop     hl
+        ret
+lp_badpop:
+        pop     hl
+lp_bad:
+        scf
+        ret
+
+; read_sectors: de = start, bc = size, hl = dst
+read_sectors:
+        ld      a, b
+        or      c
+        ret     z
+        ld      (rs_rec), de
+        ld      (rs_dst), hl
+        ld      hl, 255
+        add     hl, bc
+        ld      a, h
+        ld      (rs_sec), a
+rs_lp:
+        ld      a, (rs_sec)
+        or      a
+        jr      z, rs_ok
+        dec     a
+        ld      (rs_sec), a
+        ld      hl, (rs_dst)
+        ld      de, (rs_rec)
+        ld      a, (CUR_DRV)
+        or      a
+        jr      nz, rs_ram
+        call    C_DREAD
+        jr      rs_chk
+rs_ram:
+        call    C_RREAD
+rs_chk:
+        ret     c
+        ld      hl, (rs_dst)
+        ld      de, 256
+        add     hl, de
+        ld      (rs_dst), hl
+        ld      hl, (rs_rec)
+        inc     hl
+        ld      (rs_rec), hl
+        jr      rs_lp
+rs_ok:
+        or      a
+        ret
+
+call_hl:
+        jp      (hl)
+
+; set_namebuf: hl = name text -> NAMEBUF (10, space
+; pad, upper-cased). Carry = bad (empty / too long /
+; path separator).
+set_namebuf:
+        ld      de, NAMEBUF
+        ld      b, 10
+sn_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, sn_pad
+        cp      ' '
+        jr      z, sn_pad
+        cp      '/'
+        jr      z, sn_bad
+        cp      ':'
+        jr      z, sn_bad
+        call    upcase
+        ld      (de), a
+        inc     hl
+        inc     de
+        dec     b
+        jr      nz, sn_lp
+        ld      a, (hl)
+        or      a
+        jr      z, sn_ok
+        cp      ' '
+        jr      z, sn_ok
+        jr      sn_bad
+sn_pad:
+        ld      a, b
+        cp      10
+        jr      z, sn_bad               ; empty name
+sn_padlp:
+        ld      a, ' '
+        ld      (de), a
+        inc     de
+        dec     b
+        jr      nz, sn_padlp
+sn_ok:
+        or      a
+        ret
+sn_bad:
+        scf
+        ret
+
+; build_argbuf: hl = args text (spec 1.6, max 8 tokens)
+build_argbuf:
+        ld      (ba_src), hl
+        call    C_ARGADR
+        ld      (argbuf), hl
+        ld      b, 64
+        xor     a
+ba_clear:
+        ld      (hl), a
+        inc     hl
+        djnz    ba_clear
+        ld      hl, (argbuf)
+        ld      de, 17
+        add     hl, de
+        ld      (ba_dst), hl
+        xor     a
+        ld      (ba_argc), a
+ba_tok:
+        ld      hl, (ba_src)
+        call    skip_sp
+        ld      a, (hl)
+        or      a
+        jr      z, ba_done
+        ld      a, (ba_argc)
+        cp      8
+        jr      nc, ba_done
+        ld      (ba_src), hl
+        ld      hl, (argbuf)
+        inc     hl
+        ld      a, (ba_argc)
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      de, (ba_dst)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      hl, (ba_src)
+        ld      de, (ba_dst)
+ba_copy:
+        ld      a, (hl)
+        or      a
+        jr      z, ba_tokend
+        cp      ' '
+        jr      z, ba_tokend
+        cp      9
+        jr      z, ba_tokend
+        ld      (de), a
+        inc     hl
+        inc     de
+        jr      ba_copy
+ba_tokend:
+        xor     a
+        ld      (de), a
+        inc     de
+        ld      (ba_dst), de
+        ld      (ba_src), hl
+        ld      hl, ba_argc
+        inc     (hl)
+        jr      ba_tok
+ba_done:
+        ld      hl, (argbuf)
+        ld      a, (ba_argc)
+        ld      (hl), a
+        ret
+
+; print_str: hl = NUL-terminated string to screen
+print_str:
+        ld      a, (hl)
+        or      a
+        ret     z
+        push    hl
+        call    C_CONOUT
+        pop     hl
+        inc     hl
+        jr      print_str
+
+; ---------------------------------------------------------------
+; messages and work areas
+; ---------------------------------------------------------------
+msg_banner:
+        db      "TMAKE - TINY MAKE", 13, 10, 0
+msg_usage:
+        db      "USAGE: G 4000 [-N] [-F FILE] [TARGET]", 13, 10, 0
+msg_makefile:
+        db      "MAKEFILE", 0
+msg_empty:
+        db      0
+msg_errpfx:
+        db      "TMAKE ERR: ", 0
+msg_nomf:
+        db      "NO MAKEFILE: ", 0
+msg_mfbig:
+        db      "MAKEFILE TOO LARGE: ", 0
+msg_norule:
+        db      "NO RULE FOR ", 0
+msg_deep:
+        db      "TOO DEEP: ", 0
+msg_cmdbuf:
+        db      "RECIPES TOO LARGE", 0
+msg_failed:
+        db      "TMAKE: RECIPE FAILED", 13, 10, 0
+msg_noexec:
+        db      "NO EXEC ", 0
+msg_uptodate:
+        db      " UP TO DATE", 13, 10, 0
+
+mf_name:        dw      0
+tgt_arg:        dw      0
+dec_name:       dw      0
+dec_hdr:        dw      0
+dep_ptr:        dw      0
+dep_tok:        dw      0
+ar_src:         dw      0
+fr_ptr:         dw      0
+fr_line:        dw      0
+fr_tokend:      dw      0
+mc_tgt:         dw      0
+st_name:        dw      0
+ec_cmd:         dw      0
+ec_args:        dw      0
+child_addr:     dw      0
+rs_rec:         dw      0
+rs_dst:         dw      0
+argbuf:         dw      0
+ba_src:         dw      0
+ba_dst:         dw      0
+cmd_ptr:        dw      0
+exec_ptr:       dw      0
+arg_idx:        db      0
+tgt_set:        db      0
+flag_n:         db      0
+lvl:            db      0
+ret_dirty:      db      0
+exit_code:      db      0
+ba_argc:        db      0
+rs_sec:         db      0
+stat_mtime:     ds      4
+depbuf:         ds      16
+progbuf:        ds      16
+lvl_names:      ds      6 * 16
+lvl_mtimes:     ds      6 * 4
+lvl_dirty:      ds      6
+lvl_exists:     ds      6
+cmdbuf:         ds      256
+body_end:
+        IF      body_end > SEATEND
+        .error  "tmake body exceeds seat"
+        ENDIF

@@ -1,0 +1,17 @@
+; tmakeboot.z80 - relocator stub for TMAKE (Tiny Make).
+; Loaded at 0x4000 as the head of the TMAKE file; copies
+; the fixed-size body image that follows it to the
+; resident seat 0xD600 (shared with TSHELL, not
+; concurrent) and jumps there. The body (src/tmake.z80)
+; is assembled at 0xD600 so it can launch recipe
+; programs at 0x4000 and survive their return, with no
+; EMM needed (stock X1). Copy length is the seat
+; capacity; the build pads the body to exactly that
+; size.
+        org     04000h
+        ld      hl, 04010h              ; body follows stub
+        ld      de, 0d600h
+        ld      bc, 00980h
+        ldir
+        jp      0d600h
+        ds      04010h - $
