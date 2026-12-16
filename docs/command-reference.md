@@ -449,6 +449,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 | GWDRV／GWTST | GRAM 窓ドライバ（4KB窓越し読み書き）と実証 | shell.d88、uni3.d88 | [programs/gwdrv.md](programs/gwdrv.md) |
 | GRAMSV／GRMTST | GRAM リソース管理層（所有・調停）と実証 | uni3.d88 | [programs/gramsv.md](programs/gramsv.md) |
 | HOOKSV／HOOKTST | フック管理者（KEYIN／CONOUT チェーン＋GETLIN 単一所有）と実証 | uni3.d88 | [programs/hooksv.md](programs/hooksv.md) |
+| JCON／JCONTST | 日本語コンソールドライバ（全角2セル表示＋SKK変換）と実証 | uni3.d88 | [programs/jcon.md](programs/jcon.md) |
 | RDGTST | GRAM 合成 RAMDISK（`i g`）の境界ブロック実証 | uni3.d88 | [programs/rdgtst.md](programs/rdgtst.md) |
 
 ### TinyBASIC（TBI／TBC）
@@ -589,6 +590,14 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 - `n i` → `r hooksv` → `g 4000` で導入、`g 4000 LIST` で照会表示、`g 4000 STOP` で停止（登録保持）。旧方式の層（現行 IME／stdio）より先に導入してください。
 - `r hooktst` → `g 4000` でダミー登録者による8群の実証が走り `HOOKTST PASS` と表示します。IME／stdio の管理者経由化は消費者追随として別途行われます。
 - 詳細：[programs/hooksv.md](programs/hooksv.md)
+
+### JCON／JCONTST：日本語コンソールドライバ
+
+- HOOKSV の登録者として働く日本語コンソールドライバです（仕様 §2.16）。SJIS ペアを全角2セルで表示し（MISAKI8 横倍角。漢字 ROM は当面不使用で、これは主人公構成とのズレです）、GETLIN 行入力で SKK 方式のかな漢字変換ができます。IME は吸収せずチェーンの下流として利用します。
+- `n i` → `r hooksv` → `g 4000` → `r jcon` → `g 4000` で導入、`g 4000 QUERY` で照会、`g 4000 OFF` で解除（照会・解除の前に毎回 `r jcon`）。HOOKSV が無い環境では導入を拒否し、GRAM 他所有時も所有者を表示して拒否します。
+- フォント／辞書は共有 EMM 割当て `MDVFONT`／`KJDICT` の再利用のみで、ファイル読み込みは未実装です。先に MDV／KSCED で割当てを作ってください。無ければ〓表示・かな確定のみに縮退します。IME 併用時の導入順序は HOOKSV→JCON→IME→JCON 再導入です。
+- `r jcontst` → `g 4000` で6群の実証が走り `JCONTST PASS` と表示します（引数 `SKK` で変換確定も検査）。
+- 詳細：[programs/jcon.md](programs/jcon.md)
 
 ### CALC：表計算
 

@@ -512,6 +512,24 @@ if body > 1024:
     sys.exit(f"hooksv resident body {body} bytes exceeds 4 pool blocks (1024)")
 print(f"hooksv resident body: {body} bytes (4 pool blocks)")
 PY
+# JCON / JCONTST (Japanese console driver): HOOKSV
+# registrant (CONOUT stage + GETLIN ownership +
+# KEYIN marker stage), shadow segment, MISAKI8
+# two-cell glyphs, SKK over the shared KJDICT.
+# Packed on uni3.d88 with HOOKSV.
+"$PASMO" src/jcon.z80 build/jcon.bin build/jcon.lst
+"$PASMO" src/jcontst.z80 build/jcontst.bin build/jcontst.lst
+python3 - <<'PY'
+import re, sys
+lst = open("build/jcon.lst").read()
+def sym(name):
+    m = re.search(rf"^{name}\s+EQU\s+([0-9A-F]+)H", lst, re.M)
+    return int(m.group(1), 16)
+body = sym("inst_body_end") - sym("inst_body")
+if body > 18 * 256:
+    sys.exit(f"jcon resident body {body} bytes exceeds 18 pool blocks (4608)")
+print(f"jcon resident body: {body} bytes (18 pool blocks)")
+PY
 # RDGTST (roadmap 194, GRAM composite RAMDISK proof):
 # run after I G 100; packed on uni3.d88 with GRAMSV/GWDRV.
 "$PASMO" src/rdgtst.z80 build/rdgtst.bin build/rdgtst.lst
@@ -1267,6 +1285,8 @@ tools/putfiles build/uni3.d88 --fs1 \
     build/rdgtst.bin RDGTST 0x4000 \
     build/hooksv.bin HOOKSV 0x4000 \
     build/hooktst.bin HOOKTST 0x4000 \
+    build/jcon.bin JCON 0x4000 \
+    build/jcontst.bin JCONTST 0x4000 \
     build/dir.bin DIR 0x4000 \
     build/tscmsh.bin TSCMSH 0x4000 \
     src/shbody.scm SHBODY.SCM 0

@@ -1,0 +1,3172 @@
+; jcon.z80 - JCON: Japanese console driver (the
+; pre-TOS-V subset, exhibit-freeze rethink item 3).
+; TOSD program, load 0x4000, X1 classic only (MM
+; pool + GRAM + text VRAM seats are X1 shapes).
+;
+; Run: N I first (memory pool), HOOKSV installed,
+; then R JCON and
+;   G 4000          install: register the CONOUT
+;                   stage (priority 50) and take
+;                   GETLIN single ownership with
+;                   the hook manager (spec 2.15)
+;   G 4000 OFF      unregister / release, restore
+;                   the text-only screen
+;   G 4000 QUERY    print JCON state
+; Arguments follow the roadmap-82 convention; no
+; interactive input in any form.
+;
+; Display model: 40x25 cells. ASCII and halfwidth
+; katakana are one cell; an SJIS pair is TWO cells,
+; drawn as a Misaki 8x8 glyph doubled horizontally
+; (16x8) into GVRAM under two blank text cells.
+; A shadow buffer (40x25 code pairs) is the truth
+; for scroll / redraw; it lives in its own named
+; segment ("JCONSHDW"): an EMM-pool segment when
+; the EMM pool answers, else a main-memory-pool
+; segment (segment tiers, not a fixed EMM home).
+; The font is the shared MDVFONT EMM allocation
+; (MISAKI8) and the optional GAIJI8 allocation,
+; reused by name when present; without them pairs
+; draw the built-in geta pattern and input / storage
+; stay SJIS. The kanji ROM is NOT used: the novel's
+; protagonist machine carries one, and this
+; divergence is recorded in the documents (user
+; decision 2026-12-16) - MISAKI8 gives the same
+; display on every machine.
+;
+; GRAM ownership: token 'J' in the documented
+; GRAMST cells (spec 13.4). GRAMSV's image cannot
+; be loaded while the MM pool (and with it HOOKSV
+; and this body) is live - both are 0x9000-seat
+; residents (spec 2.13) - so the installer performs
+; the same acquire / release arbitration against
+; the GRAMST state cells, the shape the nucleus
+; itself uses for release in 194. A plane held by
+; another owner refuses the install with the owner
+; shown; there is no silent degradation.
+;
+; Line input: JCON owns GETLIN and does NOT absorb
+; the IME. Romaji conversion stays the KEYIN
+; chain's downstream stage (139 IME, priority 100);
+; JCON converts the halfwidth katakana it receives
+; to fullwidth kana and offers SKK conversion over
+; the shared KJDICT dictionary, candidates borrowing
+; the bottom line only while converting. On a
+; future serial session the local stages (IME, JCON)
+; are bypassed as a set (spec 2.15 session premise).
+;
+; Assemble from the tapeos/ directory.
+
+IOCS_BASE       equ     0e400h
+INST_BLOCKS     equ     18              ; resident body blocks
+JCON_ID         equ     'J'
+CUR_X           equ     0e900h
+CUR_Y           equ     0e901h
+CUR_ATTR        equ     0e13eh
+GRAMST          equ     0e6f0h
+
+; Resident body layout (offsets from body base).
+; State stays inside IX+127; buffers sit after it.
+;   +0..2 "JCN", +3 version
+;   +4 flags: bit0 active, bit1 font live,
+;      bit2 shadow in EMM, bit3 gaiji live,
+;      bit4 SKK dictionary live
+;   +5 pending SJIS lead (0 = none)
+;   +6 next CONOUT trampoline (2)
+;   +8 shadow segment: MM address or EMM head (2)
+;   +10 font EMM base (3), +13 gaiji EMM base (3)
+;   +16 dictionary EMM base (3)
+;   +19 scratch ch, +20 scratch cnt, +21 tmp
+;   +22 cell x, +23 cell y, +24 attr
+;   +25 pair lead, +26 pair trail
+;   +27 GETLIN buffer (2), +29 max, +30 len,
+;       +31 pos, +32 start x, +33 start y
+;   +34 reading length, +35 candidate index,
+;       +36 conversion state
+;   +37..47 scratch words
+;   +48 glyph buffer (8), +56 expanded rows (16)
+;   +72..127 reserved / scratch
+;   +128 JP conout, +131 JP getlin, +134 JP query
+;   +137.. code, tables, line/reading buffers
+JC_FLAGS        equ     4
+JC_PEND         equ     5
+JC_NEXT         equ     6
+JC_SHDW         equ     8
+JC_FONT         equ     10
+JC_GAIJI        equ     13
+JC_DICT         equ     16
+JC_CH           equ     19
+JC_CNT          equ     20
+JC_TMP          equ     21
+JC_X            equ     22
+JC_Y            equ     23
+JC_ATTR         equ     24
+JC_LEAD         equ     25
+JC_TRAIL        equ     26
+JC_GLBUF        equ     27
+JC_GLMAX        equ     29
+JC_GLLEN        equ     30
+JC_GLPOS        equ     31
+JC_GLX          equ     32
+JC_GLY          equ     33
+JC_RDLEN        equ     34
+JC_CAND         equ     35
+JC_CONV         equ     36
+JC_W0           equ     37
+JC_W1           equ     39
+JC_W2           equ     98
+JC_W3           equ     100
+JC_GBUF         equ     48
+JC_EBUF         equ     56
+
+        org     04000h
+        jp      jc_main
+
+        include "src/arglib.inc"
+        include "src/nmlib.inc"
+        include "src/hooklib.inc"
+        include "src/rmminst.inc"
+
+C_KEYIN         equ     IOCS_BASE + 3 * 1
+C_GETLIN        equ     IOCS_BASE + 3 * 5
+
+jc_main:
+        ld      hl, word_off
+        call    inst_arg_is
+        jp      z, jc_off
+        ld      hl, word_query
+        call    inst_arg_is
+        jp      z, jc_query
+        call    get_argc
+        or      a
+        jp      nz, jc_usage
+        ; HOOKSV must be resident (JCON is a registrant)
+        call    hook_base
+        jp      c, jc_nohook
+        ; GRAM arbitration first: refuse before touching
+        ; anything when another owner holds the plane
+        call    gram_acquire
+        jp      c, jc_gram_busy
+        call    inst_ensure             ; hl = body base
+        jp      c, jc_err_rel
+        ld      (jc_base), hl
+        call    jc_shadow               ; segment ensure
+        jp      c, jc_err_rel
+        call    jc_font                 ; MDVFONT/GAIJI8 reuse
+        call    jc_dict                 ; KJDICT reuse
+        call    jc_register
+        jp      c, jc_reg_err
+        call    jc_plane_on
+        ld      hl, msg_on
+        call    C_PRTMSG
+        ld      a, (jc_font_ok)
+        or      a
+        jr      nz, jc_on_done
+        ld      hl, msg_nofont
+        call    C_PRTMSG
+jc_on_done:
+        ret
+jc_err_rel:
+        push    af
+        call    gram_release
+        pop     af
+        call    inst_err
+        ret
+jc_reg_err:
+        push    af
+        call    gram_release
+        pop     af
+        ld      (jc_errcode), a
+        ld      hl, msg_regerr
+        call    C_PRTMSG
+        ld      a, (jc_errcode)
+        add     a, '0'
+        cp      '9' + 1
+        jr      c, jc_re_out
+        add     a, 'A' - '9' - 1
+jc_re_out:
+        call    C_CONOUT
+        jp      C_CRLF
+jc_nohook:
+        ld      hl, msg_nohook
+        call    C_PRTMSG
+        ret
+jc_gram_busy:
+        ld      (jc_owner), a
+        ld      hl, msg_grambusy
+        call    C_PRTMSG
+        ld      a, (jc_owner)
+        call    C_CONOUT
+        jp      C_CRLF
+jc_usage:
+        ld      hl, msg_usage
+        call    C_PRTMSG
+        ret
+
+jc_off:
+        ld      hl, inst_name
+        xor     a
+        call    nm_find
+        jp      c, jc_absent
+        ld      (jc_base), hl
+        ; unregister + release (order-free via manager)
+        ld      b, JCON_ID
+        ld      c, 1
+        call    hook_unregister
+        ld      b, JCON_ID
+        ld      c, 0
+        call    hook_unregister
+        ld      b, JCON_ID
+        call    hook_gl_release
+        ; clear glyph residue, hide plane, release GRAM
+        call    jc_plane_off
+        call    gram_release
+        ld      hl, (jc_base)
+        ld      de, JC_FLAGS
+        add     hl, de
+        res     0, (hl)
+        ld      hl, msg_off
+        call    C_PRTMSG
+        ret
+jc_absent:
+        ld      hl, msg_absent
+        call    C_PRTMSG
+        ret
+
+jc_query:
+        ld      hl, inst_name
+        xor     a
+        call    nm_find
+        jp      c, jc_absent
+        ld      (jc_base), hl
+        ld      de, JC_FLAGS
+        add     hl, de
+        ld      a, (hl)
+        ld      (jc_flags), a
+        bit     0, a
+        jr      z, jc_q_off
+        ld      hl, msg_q_on
+        call    C_PRTMSG
+        ld      a, (jc_flags)
+        bit     2, a
+        ld      hl, msg_q_mm
+        jr      z, jc_q_seg
+        ld      hl, msg_q_emm
+jc_q_seg:
+        call    C_PRTMSG
+        ld      a, (jc_flags)
+        bit     4, a
+        ld      hl, msg_q_nodict
+        jr      z, jc_q_dict
+        ld      hl, msg_q_dict
+jc_q_dict:
+        call    C_PRTMSG
+        ld      a, (jc_flags)
+        bit     1, a
+        ret     nz
+        ld      hl, msg_nofont
+        call    C_PRTMSG
+        ret
+jc_q_off:
+        ld      hl, msg_q_off
+        call    C_PRTMSG
+        ret
+
+; gram_acquire: GRAMST arbitration, token 'J'.
+; Carry set + A = current owner when held by another.
+; Re-acquire by 'J' keeps the count at 1 (install is
+; idempotent, not a nested acquire).
+gram_acquire:
+        call    gram_cells
+        ld      a, (GRAMST)
+        or      a
+        jr      z, ga_take
+        cp      'J'
+        jr      z, ga_ok
+        scf
+        ret
+ga_take:
+        ld      a, 'J'
+        ld      (GRAMST), a
+        ld      a, 1
+        ld      (GRAMST + 1), a
+        xor     a
+        ld      (GRAMST + 2), a
+ga_ok:
+        or      a
+        ret
+
+; gram_release: only our own ownership.
+gram_release:
+        call    gram_cells
+        ld      a, (GRAMST)
+        cp      'J'
+        ret     nz
+        xor     a
+        ld      (GRAMST), a
+        ld      (GRAMST + 1), a
+        ld      (GRAMST + 2), a
+        ret
+
+gram_cells:
+        ld      a, (GRAMST + 3)
+        cp      'G'
+        jr      nz, gc_init
+        ld      a, (GRAMST + 4)
+        cp      'R'
+        ret     z
+gc_init:
+        xor     a
+        ld      (GRAMST), a
+        ld      (GRAMST + 1), a
+        ld      (GRAMST + 2), a
+        ld      a, 'G'
+        ld      (GRAMST + 3), a
+        ld      a, 'R'
+        ld      (GRAMST + 4), a
+        ret
+
+; jc_shadow: ensure the shadow segment. EMM tier
+; first (kind 1, 16 blocks = one page), else MM
+; tier (kind 0, 8 blocks). Records kind + address
+; in the body and zeroes a fresh segment.
+jc_shadow:
+        ld      hl, shdw_name
+        ld      a, 1
+        ld      de, 16
+        call    nm_ensure
+        jr      c, jcs_mm
+        ld      (jc_shdw), hl
+        ld      (jc_shdw_new), a
+        ld      a, 1
+        ld      (jc_shdw_emm), a
+        jr      jcs_record
+jcs_mm:
+        ld      hl, shdw_name
+        xor     a
+        ld      de, 8
+        call    nm_ensure
+        ret     c
+        ld      (jc_shdw), hl
+        ld      (jc_shdw_new), a
+        xor     a
+        ld      (jc_shdw_emm), a
+jcs_record:
+        ld      hl, (jc_base)
+        ld      de, JC_SHDW
+        add     hl, de
+        ld      de, (jc_shdw)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      hl, (jc_base)
+        ld      de, JC_FLAGS
+        add     hl, de
+        ld      a, (jc_shdw_emm)
+        or      a
+        jr      z, jcs_mm_flag
+        set     2, (hl)
+        jr      jcs_zero
+jcs_mm_flag:
+        res     2, (hl)
+jcs_zero:
+        ; always zero at install: a reused segment may
+        ; hold a previous session's shadow, and the
+        ; plane is cleared in jc_plane_on to match
+        ; zero 2000 bytes
+        ld      a, (jc_shdw_emm)
+        or      a
+        jr      nz, jcs_zero_emm
+        ld      hl, (jc_shdw)
+        ld      de, 2000
+jcs_zmm:
+        ld      (hl), 0
+        inc     hl
+        dec     de
+        ld      a, d
+        or      e
+        jr      nz, jcs_zmm
+        jp      jc_snapshot
+jcs_zero_emm:
+        ld      hl, (jc_shdw)
+        call    emm_setbase             ; ports at payload
+        ld      bc, 00d03h
+        ld      de, 2000
+jcs_zem:
+        xor     a
+        out     (c), a
+        dec     de
+        ld      a, d
+        or      e
+        jr      nz, jcs_zem
+        jp      jc_snapshot
+
+; jc_snapshot: seed the shadow from the text plane
+; already on screen (singles only: printable ASCII
+; and halfwidth katakana; anything else blank).
+; Scroll redraws from the shadow, so pre-install
+; text must be in it. Attributes are not kept:
+; redraw uses the current attribute.
+jc_snapshot:
+        ld      a, (jc_shdw_emm)
+        or      a
+        jr      nz, jsn_emm
+        ld      de, (jc_shdw)
+        ld      hl, 0
+jsn_mm:
+        ld      c, l
+        ld      a, h
+        add     a, 030h
+        ld      b, a
+        in      a, (c)
+        call    jsn_filter
+        ld      (de), a
+        inc     de
+        xor     a
+        ld      (de), a
+        inc     de
+        inc     hl
+        ld      a, h
+        cp      3
+        jr      nz, jsn_mm
+        ld      a, l
+        cp      0e8h
+        jr      nz, jsn_mm
+        or      a
+        ret
+jsn_emm:
+        ld      hl, (jc_shdw)
+        call    emm_setbase
+        ld      hl, 0
+jsn_em:
+        ld      c, l
+        ld      a, h
+        add     a, 030h
+        ld      b, a
+        in      a, (c)
+        call    jsn_filter
+        push    hl
+        ld      bc, 00d03h
+        out     (c), a
+        xor     a
+        out     (c), a
+        pop     hl
+        inc     hl
+        ld      a, h
+        cp      3
+        jr      nz, jsn_em
+        ld      a, l
+        cp      0e8h
+        jr      nz, jsn_em
+        or      a
+        ret
+jsn_filter:
+        cp      020h
+        jr      c, jsn_zero
+        cp      07fh
+        ret     c
+        cp      0a1h
+        jr      c, jsn_zero
+        cp      0e0h
+        ret     c
+jsn_zero:
+        xor     a
+        ret
+
+; emm_setbase: HL = head page -> EMM address ports
+; at payload base (head * 4096 + 16); also returns
+; the 3-byte base in jc_emmbase.
+emm_setbase:
+        ld      a, 010h
+        ld      (jc_emmbase), a
+        ld      a, l
+        and     00fh
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        ld      (jc_emmbase + 1), a
+        ld      a, l
+        srl     a
+        srl     a
+        srl     a
+        srl     a
+        ld      e, a
+        ld      a, h
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        or      e
+        ld      (jc_emmbase + 2), a
+        ld      bc, 00d00h
+        ld      a, (jc_emmbase)
+        out     (c), a
+        inc     c
+        ld      a, (jc_emmbase + 1)
+        out     (c), a
+        inc     c
+        ld      a, (jc_emmbase + 2)
+        out     (c), a
+        ret
+
+; jc_font / jc_dict: reuse named EMM allocations by
+; name when present (MDV/KSCED load them). Absence
+; is degradation, not an install failure.
+jc_font:
+        xor     a
+        ld      (jc_font_ok), a
+        ld      hl, font_name
+        ld      a, 1
+        call    nm_find
+        jr      c, jf_gaiji
+        call    emm_setbase
+        ld      hl, (jc_base)
+        ld      de, JC_FONT
+        add     hl, de
+        ex      de, hl
+        ld      hl, jc_emmbase
+        ld      bc, 3
+        ldir
+        ld      hl, (jc_base)
+        ld      de, JC_FLAGS
+        add     hl, de
+        set     1, (hl)
+        ld      a, 1
+        ld      (jc_font_ok), a
+jf_gaiji:
+        ld      hl, gaiji_name
+        ld      a, 1
+        call    nm_find
+        ret     c
+        call    emm_setbase
+        ld      hl, (jc_base)
+        ld      de, JC_GAIJI
+        add     hl, de
+        ex      de, hl
+        ld      hl, jc_emmbase
+        ld      bc, 3
+        ldir
+        ld      hl, (jc_base)
+        ld      de, JC_FLAGS
+        add     hl, de
+        set     3, (hl)
+        ret
+
+jc_dict:
+        ld      hl, dict_name
+        ld      a, 1
+        call    nm_find
+        ret     c
+        call    emm_setbase
+        ld      hl, (jc_base)
+        ld      de, JC_DICT
+        add     hl, de
+        ex      de, hl
+        ld      hl, jc_emmbase
+        ld      bc, 3
+        ldir
+        ld      hl, (jc_base)
+        ld      de, JC_FLAGS
+        add     hl, de
+        set     4, (hl)
+        ret
+
+; jc_register: CONOUT stage priority 50 + GETLIN
+; ownership. Duplicate registration (re-install)
+; is success: unregister first, then register, so
+; the next trampoline is always fresh.
+jc_register:
+        ; resolve the IME body (mode byte at +4) for
+        ; the KEYIN marker stage; absent is fine
+        ld      hl, ime_name
+        xor     a
+        call    nm_find
+        jr      c, jcr_noime
+        ex      de, hl
+        ld      hl, (jc_base)
+        ld      bc, 41
+        add     hl, bc
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        jr      jcr_reg
+jcr_noime:
+        ld      hl, (jc_base)
+        ld      bc, 41
+        add     hl, bc
+        ld      (hl), 0
+        inc     hl
+        ld      (hl), 0
+jcr_reg:
+        ld      b, JCON_ID
+        ld      c, 1
+        call    hook_unregister
+        ld      b, JCON_ID
+        ld      c, 0
+        call    hook_unregister
+        ld      hl, (jc_base)
+        ld      de, 128
+        add     hl, de
+        ld      b, JCON_ID
+        ld      c, 1
+        ld      d, 50
+        call    hook_register
+        ret     c
+        ; hl = next trampoline: record in body
+        ex      de, hl
+        ld      hl, (jc_base)
+        ld      bc, JC_NEXT
+        add     hl, bc
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ; KEYIN marker stage below the IME (priority
+        ; 50 < IME 100): sees raw keys, records SKK
+        ; uppercase markers, lowercases for the IME
+        ld      hl, (jc_base)
+        ld      de, 134
+        add     hl, de
+        ld      b, JCON_ID
+        ld      c, 0
+        ld      d, 50
+        call    hook_register
+        jr      c, jcr_glfail
+        ex      de, hl
+        ld      hl, (jc_base)
+        ld      bc, 37
+        add     hl, bc
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      b, JCON_ID
+        ld      hl, (jc_base)
+        ld      de, 131
+        add     hl, de
+        call    hook_gl_acquire
+        jr      c, jcr_glfail
+        ld      hl, (jc_base)
+        ld      de, JC_FLAGS
+        add     hl, de
+        set     0, (hl)
+        xor     a
+        ld      (jc_base_pend), a
+        ld      hl, (jc_base)
+        ld      de, JC_PEND
+        add     hl, de
+        ld      (hl), 0
+        or      a
+        ret
+jcr_glfail:
+        push    af
+        ld      b, JCON_ID
+        ld      c, 1
+        call    hook_unregister
+        ld      b, JCON_ID
+        ld      c, 0
+        call    hook_unregister
+        pop     af
+        scf
+        ret
+
+; jc_plane_on / off: graphics palette (roadmap 86
+; convention) + glyph clear on off.
+jc_plane_on:
+        call    jc_plane_off            ; clear residue first
+        ld      bc, 01000h
+        ld      a, 0aah
+        out     (c), a
+        inc     b
+        ld      a, 0cch
+        out     (c), a
+        inc     b
+        ld      a, 0f0h
+        out     (c), a
+        ld      a, 1
+        ld      (GRAMST + 2), a         ; initialised flag
+        ret
+jc_plane_off:
+        ; zero all GVRAM rows (25 x 40 cells, j 8..31)
+        ld      hl, 0
+        ld      (jc_cell), hl
+jpo_row:
+        ld      a, 8
+        ld      (jc_j), a
+jpo_j:
+        ld      a, (jc_j)
+        add     a, a
+        add     a, a
+        add     a, a
+        ld      hl, (jc_cell)
+        or      h
+        ld      b, a
+        ld      c, l
+        ld      e, 40
+        xor     a
+jpo_x:
+        out     (c), a
+        inc     bc
+        dec     e
+        jr      nz, jpo_x
+        ld      a, (jc_j)
+        inc     a
+        ld      (jc_j), a
+        cp      32
+        jr      nz, jpo_j
+        ld      hl, (jc_cell)
+        ld      de, 40
+        add     hl, de
+        ld      (jc_cell), hl
+        ld      de, 1000
+        or      a
+        sbc     hl, de
+        jr      nz, jpo_row
+        xor     a
+        ld      bc, 01000h
+        out     (c), a
+        inc     b
+        out     (c), a
+        inc     b
+        out     (c), a
+        ret
+
+word_off:       db      "OFF", 0
+word_query:     db      "QUERY", 0
+shdw_name:      db      "JCONSHDW  "
+font_name:      db      "MDVFONT   "
+gaiji_name:     db      "GAIJI8    "
+dict_name:      db      "KJDICT    "
+ime_name:       db      "IME       "
+msg_on:         db      "JCON ON", 13, 10, 0
+msg_nofont:     db      "JCON: NO MISAKI8 FONT (GETA)", 13, 10, 0
+msg_off:        db      "JCON OFF", 13, 10, 0
+msg_absent:     db      "JCON ABSENT", 13, 10, 0
+msg_q_on:       db      "JCON ON", 13, 10, 0
+msg_q_off:      db      "JCON OFF", 13, 10, 0
+msg_q_emm:      db      "SHADOW: EMM SEGMENT", 13, 10, 0
+msg_q_mm:       db      "SHADOW: MM SEGMENT", 13, 10, 0
+msg_q_dict:     db      "DICT: KJDICT", 13, 10, 0
+msg_q_nodict:   db      "DICT: NONE", 13, 10, 0
+msg_nohook:     db      "JCON: HOOKSV REQUIRED", 13, 10, 0
+msg_grambusy:   db      "JCON: GRAM HELD BY ", 0
+msg_regerr:     db      "JCON: REGISTER ERR ", 0
+msg_usage:      db      "USAGE: G 4000 [OFF|QUERY]", 13, 10, 0
+jc_base:        dw      0
+jc_shdw:        dw      0
+jc_shdw_new:    db      0
+jc_shdw_emm:    db      0
+jc_font_ok:     db      0
+jc_owner:       db      0
+jc_errcode:     db      0
+jc_flags:       db      0
+jc_base_pend:   db      0
+jc_cell:        dw      0
+jc_j:           db      0
+jc_emmbase:     ds      3
+
+inst_patches:
+        dw      p001 + 1 - inst_body
+        dw      p002 + 1 - inst_body
+        dw      p003 + 1 - inst_body
+        dw      p004 + 1 - inst_body
+        dw      p005 + 1 - inst_body
+        dw      p006 + 1 - inst_body
+        dw      p007 + 1 - inst_body
+        dw      p008 + 1 - inst_body
+        dw      p009 + 1 - inst_body
+        dw      p010 + 1 - inst_body
+        dw      p011 + 1 - inst_body
+        dw      p012 + 1 - inst_body
+        dw      p013 + 1 - inst_body
+        dw      p014 + 1 - inst_body
+        dw      p015 + 1 - inst_body
+        dw      p016 + 1 - inst_body
+        dw      p017 + 1 - inst_body
+        dw      p018 + 1 - inst_body
+        dw      p019 + 1 - inst_body
+        dw      p020 + 1 - inst_body
+        dw      p021 + 1 - inst_body
+        dw      p022 + 1 - inst_body
+        dw      p023 + 1 - inst_body
+        dw      p024 + 1 - inst_body
+        dw      p025 + 1 - inst_body
+        dw      p026 + 1 - inst_body
+        dw      p027 + 1 - inst_body
+        dw      p028 + 1 - inst_body
+        dw      p029 + 1 - inst_body
+        dw      p030 + 1 - inst_body
+        dw      p031 + 1 - inst_body
+        dw      p032 + 1 - inst_body
+        dw      p033 + 1 - inst_body
+        dw      p034 + 1 - inst_body
+        dw      p035 + 1 - inst_body
+        dw      p036 + 1 - inst_body
+        dw      p037 + 1 - inst_body
+        dw      p038 + 1 - inst_body
+        dw      p039 + 1 - inst_body
+        dw      p040 + 1 - inst_body
+        dw      p041 + 1 - inst_body
+        dw      p042 + 1 - inst_body
+        dw      p043 + 1 - inst_body
+        dw      p044 + 1 - inst_body
+        dw      p045 + 1 - inst_body
+        dw      p046 + 1 - inst_body
+        dw      p047 + 1 - inst_body
+        dw      p048 + 1 - inst_body
+        dw      p049 + 1 - inst_body
+        dw      p050 + 1 - inst_body
+        dw      p054 + 1 - inst_body
+        dw      p055 + 1 - inst_body
+        dw      p056 + 1 - inst_body
+        dw      p057 + 1 - inst_body
+        dw      p058 + 1 - inst_body
+        dw      p059 + 1 - inst_body
+        dw      p060 + 1 - inst_body
+        dw      p061 + 1 - inst_body
+        dw      p062 + 1 - inst_body
+        dw      p063 + 1 - inst_body
+        dw      p064 + 1 - inst_body
+        dw      p065 + 1 - inst_body
+        dw      p066 + 1 - inst_body
+        dw      p067 + 1 - inst_body
+        dw      p068 + 1 - inst_body
+        dw      p069 + 1 - inst_body
+        dw      p070 + 1 - inst_body
+        dw      p071 + 1 - inst_body
+        dw      p072 + 1 - inst_body
+        dw      p073 + 1 - inst_body
+        dw      p074 + 1 - inst_body
+        dw      p075 + 1 - inst_body
+        dw      p076 + 1 - inst_body
+        dw      p077 + 1 - inst_body
+        dw      p078 + 1 - inst_body
+        dw      p079 + 1 - inst_body
+        dw      p080 + 1 - inst_body
+        dw      p081 + 1 - inst_body
+        dw      p082 + 1 - inst_body
+        dw      p083 + 1 - inst_body
+        dw      p084 + 1 - inst_body
+        dw      p085 + 1 - inst_body
+        dw      p086 + 1 - inst_body
+        dw      p087 + 1 - inst_body
+        dw      p088 + 1 - inst_body
+        dw      p089 + 1 - inst_body
+        dw      p090 + 1 - inst_body
+        dw      p091 + 1 - inst_body
+        dw      p092 + 1 - inst_body
+        dw      p093 + 1 - inst_body
+        dw      p094 + 1 - inst_body
+        dw      p095 + 1 - inst_body
+        dw      p096 + 1 - inst_body
+        dw      p097 + 1 - inst_body
+        dw      p098 + 1 - inst_body
+        dw      p099 + 1 - inst_body
+        dw      p100 + 1 - inst_body
+        dw      p101 + 1 - inst_body
+        dw      p102 + 1 - inst_body
+        dw      p103 + 1 - inst_body
+        dw      p104 + 1 - inst_body
+        dw      p105 + 1 - inst_body
+        dw      p106 + 1 - inst_body
+        dw      p107 + 1 - inst_body
+        dw      p108 + 1 - inst_body
+        dw      p109 + 1 - inst_body
+        dw      p110 + 1 - inst_body
+        dw      p111 + 1 - inst_body
+        dw      p112 + 1 - inst_body
+        dw      p113 + 1 - inst_body
+        dw      p114 + 1 - inst_body
+        dw      p115 + 1 - inst_body
+        dw      p116 + 1 - inst_body
+        dw      p117 + 1 - inst_body
+        dw      p118 + 1 - inst_body
+        dw      p119 + 1 - inst_body
+        dw      p120 + 1 - inst_body
+        dw      p121 + 1 - inst_body
+        dw      p122 + 1 - inst_body
+        dw      p123 + 1 - inst_body
+        dw      p124 + 1 - inst_body
+        dw      p125 + 1 - inst_body
+        dw      p126 + 1 - inst_body
+        dw      p127 + 1 - inst_body
+        dw      p128 + 1 - inst_body
+        dw      p129 + 1 - inst_body
+        dw      p130 + 1 - inst_body
+        dw      p131 + 1 - inst_body
+        dw      p132 + 1 - inst_body
+        dw      p133 + 1 - inst_body
+        dw      p134 + 1 - inst_body
+        dw      p135 + 1 - inst_body
+        dw      p136 + 1 - inst_body
+        dw      p137 + 1 - inst_body
+        dw      p138 + 1 - inst_body
+        dw      p139 + 1 - inst_body
+        dw      p140 + 1 - inst_body
+        dw      p141 + 1 - inst_body
+        dw      p142 + 1 - inst_body
+        dw      p143 + 1 - inst_body
+        dw      p144 + 1 - inst_body
+        dw      p145 + 1 - inst_body
+        dw      p146 + 1 - inst_body
+        dw      p147 + 1 - inst_body
+        dw      p155 + 1 - inst_body
+        dw      p148 + 1 - inst_body
+        dw      p149 + 1 - inst_body
+        dw      p150 + 1 - inst_body
+        dw      p151 + 1 - inst_body
+        dw      p152 + 1 - inst_body
+        dw      p153 + 1 - inst_body
+        dw      p154 + 1 - inst_body
+        dw      p156 + 1 - inst_body
+        dw      p157 + 1 - inst_body
+        dw      p158 + 1 - inst_body
+        dw      p159 + 1 - inst_body
+        dw      p160 + 1 - inst_body
+        dw      p161 + 1 - inst_body
+        dw      p162 + 1 - inst_body
+        dw      p163 + 1 - inst_body
+        dw      p164 + 1 - inst_body
+        dw      p165 + 1 - inst_body
+        dw      p166 + 1 - inst_body
+        dw      p167 + 1 - inst_body
+        dw      p168 + 1 - inst_body
+        dw      p169 + 1 - inst_body
+        dw      p170 + 1 - inst_body
+        dw      p171 + 1 - inst_body
+        dw      p172 + 1 - inst_body
+        dw      p173 + 1 - inst_body
+        dw      p174 + 1 - inst_body
+        dw      p175 + 1 - inst_body
+        dw      p176 + 1 - inst_body
+        dw      p177 + 1 - inst_body
+        dw      p178 + 1 - inst_body
+        dw      p179 + 1 - inst_body
+        dw      p180 + 1 - inst_body
+        dw      p181 + 1 - inst_body
+        dw      p182 + 1 - inst_body
+        dw      p183 + 1 - inst_body
+        dw      p184 + 1 - inst_body
+        dw      p185 + 1 - inst_body
+        dw      p186 + 1 - inst_body
+        dw      p187 + 1 - inst_body
+        dw      p188 + 1 - inst_body
+        dw      p189 + 1 - inst_body
+        dw      p190 + 1 - inst_body
+        dw      p191 + 1 - inst_body
+        dw      p192 + 1 - inst_body
+        dw      p193 + 1 - inst_body
+        dw      p194 + 1 - inst_body
+        dw      p195 + 1 - inst_body
+        dw      p196 + 1 - inst_body
+        dw      p197 + 1 - inst_body
+        dw      p198 + 1 - inst_body
+        dw      p199 + 1 - inst_body
+        dw      p201 + 1 - inst_body
+        dw      p202 + 1 - inst_body
+        dw      0
+
+inst_name:      db      "JCON      "
+inst_magic:     db      "JCN"
+
+; ---------------------------------------------------------------
+; Resident body. Position-independent: entries recover
+; the base into IX (call/pop), state is IX-relative,
+; absolute call/jp/ld operands are relocated through
+; inst_patches (pNNN labels, listed at the end).
+; ---------------------------------------------------------------
+inst_body:
+        db      "JCN", 1
+        db      0                       ; flags
+        db      0                       ; pending lead
+        dw      0                       ; next CONOUT
+        dw      0                       ; shadow segment
+        ds      3                       ; font base
+        ds      3                       ; gaiji base
+        ds      3                       ; dict base
+        ds      9                       ; ch cnt tmp x y attr lead trail
+        dw      0                       ; getlin buffer
+        db      0, 0, 0, 0, 0           ; max len pos startx starty
+        db      0, 0, 0                 ; rdlen cand conv
+        dw      0                       ; +37 next KEYIN
+        db      0, 0                    ; +39 marker letter/flag
+        dw      0                       ; +41 IME body base
+        db      0, 0, 0, 0, 0, 0        ; +43 rd_start okuri_pos
+                                        ; cand_n okuri_init
+                                        ; okuri_on keylen
+        ds      8                       ; glyph buffer +48
+        ds      16                      ; expanded rows +56
+        ds      56                      ; reserved to +128
+p001:        jp      jc_conout
+p002:        jp      jc_getlin
+p003:        jp      jc_keyin
+
+; base recovery: call jc_sN / jc_sN: pop hl / sub
+; (jc_sN - inst_body) -> ix = base. Each entry has
+; its own stub because the offset differs.
+
+; ---------------------------------------------------------------
+; CONOUT stage (priority 50): A = char, BC/DE/HL
+; preserved. SJIS pairs are two cells; ASCII and
+; halfwidth katakana one cell; control semantics
+; follow the nucleus (CR home, LF advance/scroll,
+; BS move left pair-aware, other controls ignored).
+; ---------------------------------------------------------------
+jc_conout:
+        push    bc
+        push    de
+        push    hl
+        push    ix
+        push    af
+p004:        call    jc_s1
+jc_s1:
+        pop     hl
+        ld      de, 65536 - (jc_s1 - inst_body)
+        add     hl, de
+        push    hl
+        pop     ix
+        pop     af
+        ld      (ix + JC_CH), a
+        ld      a, (CUR_X)
+        ld      (ix + JC_X), a
+        ld      a, (CUR_Y)
+        ld      (ix + JC_Y), a
+        ld      a, (CUR_ATTR)
+        ld      (ix + JC_ATTR), a
+        ld      a, (ix + JC_PEND)
+        or      a
+        jr      nz, jco_trail
+        ld      a, (ix + JC_CH)
+        cp      00dh
+        jr      z, jco_cr
+        cp      00ah
+        jr      z, jco_lf
+        cp      008h
+        jr      z, jco_bs
+        cp      020h
+p156:        jp      c, jco_done
+        cp      07fh
+        jr      c, jco_single
+        cp      081h
+p157:        jp      c, jco_done
+        cp      0a0h
+        jr      c, jco_lead
+        cp      0e0h
+        jr      c, jco_single           ; halfwidth kana
+        cp      0fdh
+        jr      c, jco_lead
+p158:        jp      jco_done
+jco_lead:
+        ld      (ix + JC_PEND), a
+        jr      jco_done
+jco_cr:
+        xor     a
+        ld      (ix + JC_X), a
+p005:        call    jc_cursor
+        jr      jco_done
+jco_lf:
+p006:        call    jc_linefeed
+        jr      jco_done
+jco_bs:
+p007:        call    jc_backspace
+        jr      jco_done
+jco_single:
+        ld      a, (ix + JC_CH)
+        ld      (ix + JC_LEAD), a
+        xor     a
+        ld      (ix + JC_TRAIL), a
+p008:        call    jc_put_single
+p009:        call    jc_advance1
+        jr      jco_done
+jco_trail:
+        ld      a, (ix + JC_CH)
+        cp      040h
+        jr      c, jco_bad_trail
+        cp      07fh
+        jr      z, jco_bad_trail
+        cp      0fdh
+        jr      nc, jco_bad_trail
+        ld      (ix + JC_TRAIL), a
+        ld      a, (ix + JC_PEND)
+        ld      (ix + JC_LEAD), a
+        xor     a
+        ld      (ix + JC_PEND), a
+p010:        call    jc_put_pair
+        jr      jco_done
+jco_bad_trail:
+        ; dangling lead: geta pair, then reprocess byte
+        ld      a, (ix + JC_PEND)
+        ld      (ix + JC_LEAD), a
+        xor     a
+        ld      (ix + JC_TRAIL), a
+        ld      (ix + JC_PEND), a
+p011:        call    jc_put_pair
+        ld      a, (ix + JC_CH)
+        cp      00dh
+        jr      z, jco_cr
+        cp      00ah
+        jr      z, jco_lf
+        cp      008h
+        jr      z, jco_bs
+        cp      020h
+        jr      c, jco_done
+        cp      07fh
+        jr      c, jco_single
+        cp      081h
+        jr      c, jco_done
+        cp      0a0h
+        jr      c, jco_lead
+        cp      0e0h
+        jr      c, jco_single
+        cp      0fdh
+p159:        jp      c, jco_lead
+jco_done:
+        pop     ix
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+
+jc_cursor:
+        ld      a, (ix + JC_X)
+        ld      (CUR_X), a
+        ld      a, (ix + JC_Y)
+        ld      (CUR_Y), a
+        ret
+
+jc_advance1:
+        ld      a, (ix + JC_X)
+        inc     a
+        cp      40
+        jr      c, ja1_set
+        xor     a
+        ld      (ix + JC_X), a
+p012:        jp      jc_linefeed
+ja1_set:
+        ld      (ix + JC_X), a
+p013:        jp      jc_cursor
+
+jc_advance2:
+        ld      a, (ix + JC_X)
+        add     a, 2
+        cp      40
+        jr      c, ja2_set
+        xor     a
+        ld      (ix + JC_X), a
+p014:        jp      jc_linefeed
+ja2_set:
+        ld      (ix + JC_X), a
+p015:        jp      jc_cursor
+
+jc_linefeed:
+        ld      a, (ix + JC_Y)
+        cp      24
+        jr      nc, jlf_scroll
+        inc     a
+        ld      (ix + JC_Y), a
+p016:        jp      jc_cursor
+jlf_scroll:
+p017:        call    jc_scroll
+        ld      a, 24
+        ld      (ix + JC_Y), a
+p018:        jp      jc_cursor
+
+jc_backspace:
+        ld      a, (ix + JC_X)
+        or      a
+        ret     z
+        dec     a
+        ld      (ix + JC_X), a
+        ; continuation cell? then step over the pair
+p019:        call    sh_read
+        or      a
+        jr      nz, jbs_set
+        ld      a, b
+        cp      0ffh
+        jr      nz, jbs_set
+        ld      a, (ix + JC_X)
+        or      a
+        jr      z, jbs_set
+        dec     a
+        ld      (ix + JC_X), a
+jbs_set:
+p020:        jp      jc_cursor
+
+; jc_put_single: JC_LEAD = code at JC_X/JC_Y.
+jc_put_single:
+        ld      a, (ix + JC_LEAD)
+        ld      b, 0
+p021:        call    sh_write
+        ld      a, (ix + JC_LEAD)
+p022:        call    txt_write
+p023:        jp      glyph_clear
+
+; jc_put_pair: JC_LEAD/JC_TRAIL at cursor, two
+; cells, then advance two. Right edge: blank the
+; last cell, wrap, draw on the next line.
+jc_put_pair:
+        ld      a, (ix + JC_X)
+        cp      39
+        jr      nz, jpp_draw
+        ld      a, ' '
+        ld      (ix + JC_TMP), a
+        push    ix
+        ld      a, 0
+        ld      b, 0
+p024:        call    sh_write
+        ld      a, ' '
+p025:        call    txt_write
+p026:        call    glyph_clear
+        pop     ix
+        xor     a
+        ld      (ix + JC_X), a
+p027:        call    jc_linefeed
+jpp_draw:
+        ld      a, (ix + JC_LEAD)
+        ld      b, (ix + JC_TRAIL)
+p028:        call    sh_write
+        inc     (ix + JC_X)
+        xor     a
+        ld      b, 0ffh
+p029:        call    sh_write
+        dec     (ix + JC_X)
+p030:        call    pair_draw
+p031:        jp      jc_advance2
+
+; ---------------------------------------------------------------
+; Shadow segment access. Cell (JC_X, JC_Y), two
+; bytes: code/lead + trail (0 single, 0FFh in the
+; second byte marks a continuation cell).
+; ---------------------------------------------------------------
+; sh_offset: -> HL = (y*40+x)*2
+sh_offset:
+        ld      a, (ix + JC_Y)
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        ld      e, l
+        ld      d, h
+        add     hl, hl
+        add     hl, hl
+        add     hl, de
+        ld      a, (ix + JC_X)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        add     hl, hl
+        ret
+
+; sh_write: A = byte0, B = byte1 at JC_X/JC_Y.
+sh_write:
+        ld      (ix + JC_W2), a
+        ld      a, b
+        ld      (ix + JC_W2 + 1), a
+p032:        call    sh_offset
+        ld      (ix + JC_W3), l
+        ld      (ix + JC_W3 + 1), h
+        bit     2, (ix + JC_FLAGS)
+        jr      nz, shw_emm
+        ld      e, (ix + JC_SHDW)
+        ld      d, (ix + JC_SHDW + 1)
+        add     hl, de
+        ld      a, (ix + JC_W2)
+        ld      (hl), a
+        inc     hl
+        ld      a, (ix + JC_W2 + 1)
+        ld      (hl), a
+        ret
+shw_emm:
+p033:        call    sh_emm_addr
+        ld      bc, 00d03h
+        ld      a, (ix + JC_W2)
+        out     (c), a
+        ld      a, (ix + JC_W2 + 1)
+        out     (c), a
+        ret
+
+; sh_read: -> A = byte0, B = byte1 at JC_X/JC_Y.
+sh_read:
+p034:        call    sh_offset
+        ld      (ix + JC_W3), l
+        ld      (ix + JC_W3 + 1), h
+        bit     2, (ix + JC_FLAGS)
+        jr      nz, shr_emm
+        ld      e, (ix + JC_SHDW)
+        ld      d, (ix + JC_SHDW + 1)
+        add     hl, de
+        ld      a, (hl)
+        inc     hl
+        ld      b, (hl)
+        ret
+shr_emm:
+p035:        call    sh_emm_addr
+        ld      bc, 00d03h
+        in      a, (c)
+        ld      (ix + JC_W2), a
+        in      a, (c)
+        ld      b, a
+        ld      a, (ix + JC_W2)
+        ret
+
+; sh_emm_addr: EMM ports <- shadow payload base +
+; (JC_W3 offset). Head page in JC_SHDW.
+sh_emm_addr:
+        ld      l, (ix + JC_SHDW)
+        ld      h, (ix + JC_SHDW + 1)
+        ; base = head*4096+16, three bytes in JC_W0..
+        ; (JC_W0 is next-KEYIN; use stack instead)
+        push    hl
+        ld      a, 010h
+        ld      (ix + 72), a
+        ld      a, l
+        and     00fh
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        ld      (ix + 73), a
+        ld      a, l
+        srl     a
+        srl     a
+        srl     a
+        srl     a
+        ld      e, a
+        ld      a, h
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        or      e
+        ld      (ix + 74), a
+        pop     hl
+        ld      a, (ix + 72)
+        add     a, (ix + JC_W3)
+        ld      (ix + 72), a
+        ld      a, (ix + 73)
+        adc     a, (ix + JC_W3 + 1)
+        ld      (ix + 73), a
+        ld      a, (ix + 74)
+        adc     a, 0
+        ld      (ix + 74), a
+        ld      bc, 00d00h
+        ld      a, (ix + 72)
+        out     (c), a
+        inc     c
+        ld      a, (ix + 73)
+        out     (c), a
+        inc     c
+        ld      a, (ix + 74)
+        out     (c), a
+        ret
+
+; ---------------------------------------------------------------
+; Text cell + glyph drawing.
+; ---------------------------------------------------------------
+; cell_offset: -> HL = JC_Y*40 + JC_X
+cell_offset:
+        ld      a, (ix + JC_Y)
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        ld      e, l
+        ld      d, h
+        add     hl, hl
+        add     hl, hl
+        add     hl, de
+        ld      a, (ix + JC_X)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ret
+
+; txt_write: A = char at JC_X/JC_Y with JC_ATTR.
+txt_write:
+        ld      (ix + JC_TMP), a
+p036:        call    cell_offset
+        ld      c, l
+        ld      a, h
+        add     a, 030h
+        ld      b, a
+        ld      a, (ix + JC_TMP)
+        out     (c), a
+        ld      a, h
+        add     a, 020h
+        ld      b, a
+        ld      a, (ix + JC_ATTR)
+        out     (c), a
+        ret
+
+; glyph_clear: zero the GVRAM cell at JC_X/JC_Y.
+glyph_clear:
+p037:        call    cell_offset
+        ld      (ix + JC_W3), l
+        ld      (ix + JC_W3 + 1), h
+        ld      a, 1
+        ld      (ix + JC_CNT), a
+gc_j:
+        ld      a, (ix + JC_CNT)
+        add     a, 7                   ; j = 8..31 via cnt 8..31
+        add     a, a
+        add     a, a
+        add     a, a
+        or      (ix + JC_W3 + 1)
+        ld      b, a
+        ld      a, (ix + JC_W3)
+        ld      c, a
+        xor     a
+        out     (c), a
+        inc     (ix + JC_CNT)
+        ld      a, (ix + JC_CNT)
+        cp      25
+        jr      nz, gc_j
+        ret
+
+; pair_draw: draw JC_LEAD/JC_TRAIL as a two-cell
+; glyph at JC_X/JC_Y (text cells blanked). No
+; shadow update, no cursor move.
+pair_draw:
+        ld      a, ' '
+p038:        call    txt_write
+        inc     (ix + JC_X)
+        ld      a, ' '
+p039:        call    txt_write
+        dec     (ix + JC_X)
+p040:        call    glyph_fetch
+p041:        call    glyph_expand
+        ; three planes, two cells
+        xor     a
+        ld      (ix + 75), a            ; plane
+pd_plane:
+        ld      a, (ix + 75)
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, 8
+        ld      (ix + 76), a            ; j0
+        ld      a, (ix + 75)
+        ld      b, a
+        ld      a, 1
+        inc     b
+pd_sh:
+        dec     b
+        jr      z, pd_mk
+        add     a, a
+        jr      pd_sh
+pd_mk:
+        and     (ix + JC_ATTR)
+        ld      (ix + 77), a            ; colour mask
+        xor     a
+        ld      (ix + 78), a            ; row
+pd_row:
+p042:        call    cell_offset
+        ld      a, (ix + 76)
+        add     a, (ix + 78)
+        add     a, a
+        add     a, a
+        add     a, a
+        or      h
+        ld      b, a
+        ld      c, l
+        ; expanded byte pair for this row
+        push    ix
+        pop     hl
+        ld      de, JC_EBUF
+        add     hl, de
+        ld      a, (ix + 78)
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, (ix + 77)
+        or      a
+        jr      z, pd_zero
+        ld      a, (hl)
+        out     (c), a
+        inc     bc
+        inc     hl
+        ld      a, (hl)
+        out     (c), a
+        jr      pd_next
+pd_zero:
+        xor     a
+        out     (c), a
+        inc     bc
+        out     (c), a
+pd_next:
+        inc     (ix + 78)
+        ld      a, (ix + 78)
+        cp      8
+        jr      nz, pd_row
+        inc     (ix + 75)
+        ld      a, (ix + 75)
+        cp      3
+        jr      nz, pd_plane
+        ret
+
+; glyph_expand: JC_GBUF 8 rows -> JC_EBUF 16 bytes
+; (each bit doubled horizontally).
+glyph_expand:
+        xor     a
+        ld      (ix + JC_CNT), a
+ge_row:
+        push    ix
+        pop     hl
+        ld      de, JC_GBUF
+        add     hl, de
+        ld      a, (ix + JC_CNT)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, (hl)
+        ld      (ix + JC_TMP), a
+        ; high nibble -> left byte, low -> right
+        rrca
+        rrca
+        rrca
+        rrca
+        and     00fh
+p043:        call    ge_nibble
+        ld      (ix + 79), a
+        ld      a, (ix + JC_TMP)
+        and     00fh
+p044:        call    ge_nibble
+        ld      (ix + 80), a
+        push    ix
+        pop     hl
+        ld      de, JC_EBUF
+        add     hl, de
+        ld      a, (ix + JC_CNT)
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, (ix + 79)
+        ld      (hl), a
+        inc     hl
+        ld      a, (ix + 80)
+        ld      (hl), a
+        inc     (ix + JC_CNT)
+        ld      a, (ix + JC_CNT)
+        cp      8
+        jr      nz, ge_row
+        ret
+ge_nibble:
+        ld      e, a
+        ld      d, 0
+p045:        ld      hl, nib_tab
+        add     hl, de
+        ld      a, (hl)
+        ret
+nib_tab:
+        db      000h,003h,00ch,00fh,030h,033h,03ch,03fh
+        db      0c0h,0c3h,0cch,0cfh,0f0h,0f3h,0fch,0ffh
+geta_pat:
+        db      0ffh,081h,0a5h,099h,099h,0a5h,081h,0ffh
+
+; glyph_fetch: JC_LEAD/JC_TRAIL -> JC_GBUF.
+; SJIS -> ku/ten, Misaki fetch from the font EMM
+; segment (gaiji ku 85..94 from GAIJI8 when live);
+; anything unheld draws the built-in geta.
+glyph_fetch:
+        ld      a, (ix + JC_TRAIL)
+        or      a
+p160:        jp      z, gf_geta
+        cp      040h
+p161:        jp      c, gf_geta
+        cp      07fh
+p162:        jp      z, gf_geta
+        ld      a, (ix + JC_LEAD)
+        cp      0a0h
+        jr      c, gf_r1
+        sub     0e0h
+        add     a, a
+        add     a, 62
+        jr      gf_bs
+gf_r1:
+        sub     081h
+        add     a, a
+gf_bs:
+        ld      (ix + 81), a            ; ku base
+        ld      a, (ix + JC_TRAIL)
+        cp      09fh
+        jr      nc, gf_even
+        cp      080h
+        jr      nc, gf_odd2
+        sub     03fh
+        jr      gf_ten
+gf_odd2:
+        sub     040h
+        jr      gf_ten
+gf_even:
+        sub     09eh
+        ld      (ix + 82), a
+        ld      a, (ix + 81)
+        add     a, 2
+        ld      (ix + 81), a
+        ld      a, (ix + 82)
+        jr      gf_ku
+gf_ten:
+        ld      (ix + 82), a
+        ld      a, (ix + 81)
+        inc     a
+        ld      (ix + 81), a
+gf_ku:
+        ld      a, (ix + 82)
+        or      a
+p163:        jp      z, gf_geta
+        cp      95
+p164:        jp      nc, gf_geta
+        ld      a, (ix + 81)
+        or      a
+p165:        jp      z, gf_geta
+        cp      85
+        jr      c, gf_font
+        cp      95
+p166:        jp      nc, gf_geta
+        bit     3, (ix + JC_FLAGS)
+p167:        jp      z, gf_geta
+        sub     85
+        ld      (ix + 81), a
+        ld      a, JC_GAIJI
+        jr      gf_fetch
+gf_font:
+        bit     1, (ix + JC_FLAGS)
+        jr      z, gf_geta
+        dec     (ix + 81)
+        ld      a, JC_FONT
+gf_fetch:
+        ld      (ix + 83), a            ; base offset in body
+        ; index = ku_row * 94 + (ten - 1), offset =
+        ; 16 + index * 8
+        ld      a, (ix + 81)
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        ld      e, l
+        ld      d, h
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        push    hl
+        add     hl, hl
+        add     hl, hl
+        pop     bc
+        or      a
+        sbc     hl, bc
+        sbc     hl, de                  ; x * 94
+        ld      a, (ix + 82)
+        dec     a
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        ld      de, 16
+        add     hl, de
+        ld      (ix + JC_W3), l
+        ld      (ix + JC_W3 + 1), h
+        ; EMM address = body[base..base+2] + offset
+        push    ix
+        pop     hl
+        ld      a, (ix + 83)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, (hl)
+        add     a, (ix + JC_W3)
+        ld      (ix + 72), a
+        inc     hl
+        ld      a, (hl)
+        adc     a, (ix + JC_W3 + 1)
+        ld      (ix + 73), a
+        inc     hl
+        ld      a, (hl)
+        adc     a, 0
+        ld      (ix + 74), a
+        ld      bc, 00d00h
+        ld      a, (ix + 72)
+        out     (c), a
+        inc     c
+        ld      a, (ix + 73)
+        out     (c), a
+        inc     c
+        ld      a, (ix + 74)
+        out     (c), a
+        push    ix
+        pop     hl
+        ld      de, JC_GBUF
+        add     hl, de
+        ld      bc, 00d03h
+        ld      e, 8
+gf_rd:
+        in      a, (c)
+        ld      (hl), a
+        inc     hl
+        dec     e
+        jr      nz, gf_rd
+        ret
+gf_geta:
+        push    ix
+        pop     de
+        push    de
+        ld      hl, JC_GBUF
+        add     hl, de
+        ex      de, hl
+p046:        ld      hl, geta_pat
+        ld      bc, 8
+        ldir
+        pop     de
+        ret
+
+; ---------------------------------------------------------------
+; Scroll: text plane + shadow shift up, bottom row
+; cleared, glyphs redrawn from the shadow.
+; ---------------------------------------------------------------
+jc_scroll:
+        ; Scroll by shadow shift + full redraw. The
+        ; text plane is NOT copied cell by cell: on
+        ; this core a tight text-VRAM read/write loop
+        ; returns swapped chr/attr bytes (measured
+        ; 2026-12-16; nucleus scroll with the plane
+        ; hidden works, JCON scroll after glyph
+        ; drawing does not), so the shadow is the
+        ; only truth and every cell is rewritten
+        ; from it. Install snapshots the pre-existing
+        ; text into the shadow (singles only).
+p196:        jp      jsc_shadow
+        ds      4
+jsc_shadow:
+        ; shadow shift: bytes 80..1999 -> 0..1919
+        bit     2, (ix + JC_FLAGS)
+        jr      nz, jsc_sh_emm
+        ld      e, (ix + JC_SHDW)
+        ld      d, (ix + JC_SHDW + 1)
+        push    de
+        pop     hl
+        ld      bc, 80
+        add     hl, bc
+        ld      bc, 1920
+        ldir
+        ld      hl, 1920
+        add     hl, de
+        ld      b, 80
+jsc_sh_z:
+        ld      (hl), 0
+        inc     hl
+        djnz    jsc_sh_z
+        jr      jsc_redraw
+jsc_sh_emm:
+        ; byte loop through sh_read/sh_write by cell:
+        ; rows 1..24 -> 0..23
+        xor     a
+        ld      (ix + 85), a            ; dst row
+jsc_er:
+        xor     a
+        ld      (ix + 86), a            ; x
+jsc_ex:
+        ld      a, (ix + 86)
+        ld      (ix + JC_X), a
+        ld      a, (ix + 85)
+        inc     a
+        ld      (ix + JC_Y), a
+p047:        call    sh_read
+        ld      (ix + 87), a
+        ld      a, b
+        ld      (ix + 88), a
+        ld      a, (ix + 85)
+        ld      (ix + JC_Y), a
+        ld      a, (ix + 87)
+        ld      b, (ix + 88)
+p048:        call    sh_write
+        inc     (ix + 86)
+        ld      a, (ix + 86)
+        cp      40
+        jr      nz, jsc_ex
+        inc     (ix + 85)
+        ld      a, (ix + 85)
+        cp      24
+        jr      nz, jsc_er
+        ld      a, 24
+        ld      (ix + JC_Y), a
+        xor     a
+        ld      (ix + 86), a
+jsc_ez:
+        ld      a, (ix + 86)
+        ld      (ix + JC_X), a
+        xor     a
+        ld      b, 0
+p049:        call    sh_write
+        inc     (ix + 86)
+        ld      a, (ix + 86)
+        cp      40
+        jr      nz, jsc_ez
+jsc_redraw:
+p050:        jp      jc_redraw_all
+
+; jc_redraw_all: rewrite every row from the shadow.
+jc_redraw_all:
+        ld      a, (CUR_X)
+        ld      (ix + 89), a
+        ld      a, (CUR_Y)
+        ld      (ix + 90), a
+        xor     a
+        ld      (ix + 85), a
+jra_row:
+        ld      a, (ix + 85)
+        ld      (ix + JC_Y), a
+p197:        call    jc_redraw_row
+        inc     (ix + 85)
+        ld      a, (ix + 85)
+        cp      25
+        jr      nz, jra_row
+        ld      a, (ix + 89)
+        ld      (ix + JC_X), a
+        ld      a, (ix + 90)
+        ld      (ix + JC_Y), a
+        ret
+        ds      53
+
+; jc_redraw_row: redraw row JC_Y from the shadow
+; (bottom-line borrow restore). Text cells of
+; single/blank cells are rewritten too.
+jc_redraw_row:
+        xor     a
+        ld      (ix + 86), a
+jrr_x:
+        ld      a, (ix + 86)
+        ld      (ix + JC_X), a
+p054:        call    sh_read
+        or      a
+        jr      z, jrr_blank
+        ld      (ix + JC_LEAD), a
+        ld      a, b
+        or      a
+        jr      z, jrr_single
+        cp      0ffh
+        jr      z, jrr_next
+        ld      (ix + JC_TRAIL), a
+        ld      a, (CUR_ATTR)
+        ld      (ix + JC_ATTR), a
+p055:        call    pair_draw
+        jr      jrr_next
+jrr_single:
+        ld      a, (ix + JC_LEAD)
+        ld      (ix + JC_TMP), a
+        ld      a, (CUR_ATTR)
+        ld      (ix + JC_ATTR), a
+        ld      a, (ix + JC_TMP)
+p056:        call    txt_write
+p057:        call    glyph_clear
+        jr      jrr_next
+jrr_blank:
+        ld      a, (CUR_ATTR)
+        ld      (ix + JC_ATTR), a
+        ld      a, ' '
+p058:        call    txt_write
+p059:        call    glyph_clear
+jrr_next:
+        inc     (ix + 86)
+        ld      a, (ix + 86)
+        cp      40
+        jr      nz, jrr_x
+        ret
+
+; ---------------------------------------------------------------
+; KEYIN marker stage (priority 50, below the IME at
+; 100): sees raw keys before romaji conversion.
+; An uppercase letter while IME kana mode is on is
+; an SKK marker: record it (lowercased) and pass the
+; lowercase letter down to the IME. ESC during a
+; conversion becomes ^G (cancel) instead of toggling
+; the IME. Everything else passes unchanged, so
+; uppercase commands work with kana mode off.
+; ---------------------------------------------------------------
+jc_keyin:
+        push    bc
+        push    de
+        push    hl
+        push    ix
+p060:        call    jc_s2
+jc_s2:
+        pop     hl
+        ld      de, 65536 - (jc_s2 - inst_body)
+        add     hl, de
+        push    hl
+        pop     ix
+        ld      l, (ix + 37)
+        ld      h, (ix + 38)
+        ld      (ix + 91), l
+        ld      (ix + 92), h
+        push    ix
+p061:        call    jc_ki_call
+        pop     ix
+        ld      (ix + JC_CH), a
+        ; IME present and kana mode on?
+        ld      l, (ix + 41)
+        ld      h, (ix + 42)
+        ld      a, h
+        or      l
+        jr      z, jki_ret
+        ld      de, 4
+        add     hl, de
+        ld      a, (hl)
+        or      a
+        jr      z, jki_ret
+        ; Conversion trigger keys (space/tab/enter/
+        ; BS/^G) can be eaten by the IME as romaji
+        ; terminators (a pending n flushes to kana
+        ; and the space never returns). Record the
+        ; raw trigger; GETLIN replays it after
+        ; capturing the flushed kana.
+        ld      a, (ix + JC_CONV)
+        or      a
+        jr      z, jki_esc
+        ld      a, (ix + JC_CH)
+        cp      ' '
+        jr      z, jki_trig
+        cp      009h
+        jr      z, jki_trig
+        cp      00dh
+        jr      z, jki_trig
+        cp      008h
+        jr      z, jki_trig
+        cp      07fh
+        jr      z, jki_trig
+        cp      007h
+        jr      nz, jki_esc
+jki_trig:
+        ld      a, (ix + JC_CH)
+        ld      (ix + 102), a
+jki_esc:
+        ld      a, (ix + JC_CH)
+        cp      01bh
+        jr      nz, jki_upper
+        ld      a, (ix + JC_CONV)
+        or      a
+        jr      z, jki_ret
+        ld      a, 007h                 ; ^G cancel
+        ld      (ix + JC_CH), a
+        jr      jki_ret
+jki_upper:
+        ld      a, (ix + JC_CH)
+        cp      'A'
+        jr      c, jki_ret
+        cp      'Z' + 1
+        jr      nc, jki_ret
+        add     a, 020h
+        ld      (ix + 39), a            ; marker letter
+        ld      a, 1
+        ld      (ix + 40), a            ; marker flag
+        ld      a, (ix + JC_CH)
+        add     a, 020h
+        ld      (ix + JC_CH), a
+jki_ret:
+        ld      a, (ix + JC_CH)
+        pop     ix
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+jc_ki_call:
+        ld      l, (ix + 91)
+        ld      h, (ix + 92)
+        jp      (hl)
+
+; jc_gl_keyin: GETLIN's key source. With the IME
+; resident, call its KEYIN entry (body + 32)
+; directly: the IME pulls raw keys through the
+; manager chain, where this driver's marker stage
+; (priority 50, below the IME) records uppercase
+; SKK markers and lowercases them, and the IME
+; returns halfwidth kana. Calling the IOCS KEYIN
+; entry instead would either bypass the IME (the
+; manager re-patches the entry on registration,
+; clobbering the legacy IME patch) or bypass the
+; marker stage, depending on install order. After
+; the IME migrates to a manager registration
+; (consumer follow-up), the direct call and the
+; chain call become equivalent.
+jc_gl_keyin:
+        ld      l, (ix + 41)
+        ld      h, (ix + 42)
+        ld      a, h
+        or      l
+        jp      z, C_KEYIN
+        ld      de, 32
+        add     hl, de
+        jp      (hl)
+
+; ---------------------------------------------------------------
+; GETLIN owner: HL = buffer, B = max -> A = length,
+; HL = buffer, BC/DE preserved. Append/backspace
+; editing, pair-aware. Halfwidth katakana from the
+; IME becomes fullwidth hiragana; SKK conversion
+; with uppercase markers, candidates on the borrowed
+; bottom line (space/tab next, BS previous, Enter
+; confirm, ^G cancel, ^U kill line).
+; ---------------------------------------------------------------
+jc_getlin:
+        push    bc
+        push    de
+        push    ix
+        push    hl
+p062:        call    jc_s3
+jc_s3:
+        pop     hl
+        ld      de, 65536 - (jc_s3 - inst_body)
+        add     hl, de
+        push    hl
+        pop     ix
+        pop     hl
+        ld      (ix + JC_GLBUF), l
+        ld      (ix + JC_GLBUF + 1), h
+        ld      a, b
+        ld      (ix + JC_GLMAX), a
+        xor     a
+        ld      (ix + JC_GLLEN), a
+        ld      (ix + JC_CONV), a
+        ld      (ix + 40), a
+        ld      (ix + 47), a
+        ld      (ix + 102), a
+        ld      (ix + 104), a
+        ld      a, (CUR_X)
+        ld      (ix + JC_GLX), a
+        ld      a, (CUR_Y)
+        ld      (ix + JC_GLY), a
+jgl_loop:
+        ld      a, (ix + 102)
+        or      a
+        jr      z, jgl_key
+        ld      (ix + JC_CH), a
+        ld      (ix + 104), a           ; suppress the
+                                        ; IME-queued copy
+        xor     a
+        ld      (ix + 102), a
+        jr      jgl_dispatch
+jgl_key:
+p198:        call    jc_gl_keyin
+        ld      (ix + JC_CH), a
+        ld      a, (ix + 104)
+        or      a
+        jr      z, jgl_trig_chk
+        cp      (ix + JC_CH)
+        jr      nz, jgl_trig_chk
+        xor     a
+        ld      (ix + 104), a
+        ld      (ix + 102), a
+p201:        jp      jgl_loop
+jgl_trig_chk:
+        ; trigger returned as itself: no replay
+        ld      a, (ix + 102)
+        cp      (ix + JC_CH)
+        jr      nz, jgl_dispatch
+        xor     a
+        ld      (ix + 102), a
+jgl_dispatch:
+        ld      a, (ix + JC_CONV)
+        cp      2
+p168:        jp      z, jgl_cand_key
+        ld      a, (ix + JC_CH)
+        cp      00dh
+        jr      z, jgl_enter
+        cp      008h
+        jr      z, jgl_bs
+        cp      07fh
+        jr      z, jgl_bs
+        cp      007h
+p169:        jp      z, jgl_cancel
+        cp      015h
+p170:        jp      z, jgl_kill
+        cp      ' '
+        jr      z, jgl_space
+        cp      0a1h
+        jr      c, jgl_ascii
+        cp      0e0h
+p171:        jp      c, jgl_kana
+jgl_ascii:
+        xor     a
+        ld      (ix + 40), a
+        ld      a, (ix + JC_CH)
+        cp      020h
+        jr      c, jgl_loop
+        cp      07fh
+        jr      nc, jgl_loop
+        ld      a, (ix + JC_CONV)
+        or      a
+        jr      z, jgl_ins_ascii
+        xor     a                       ; reading abandoned
+        ld      (ix + JC_CONV), a
+        ld      (ix + 47), a
+jgl_ins_ascii:
+        ld      a, (ix + JC_CH)
+p063:        call    gl_put_byte
+p202:        jp      jgl_loop
+jgl_space:
+        ld      a, (ix + JC_CONV)
+        cp      1
+p172:        jp      z, jgl_convert
+        xor     a
+        ld      (ix + 40), a
+        ld      a, ' '
+p064:        call    gl_put_byte
+p199:        jp      jgl_loop
+jgl_enter:
+        ld      l, (ix + JC_GLBUF)
+        ld      h, (ix + JC_GLBUF + 1)
+        ld      a, (ix + JC_GLLEN)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      (hl), 0
+        ld      a, 00dh
+p065:        call    jc_conout
+        ld      a, 00ah
+p066:        call    jc_conout
+        ld      a, (ix + JC_GLLEN)
+        ld      l, (ix + JC_GLBUF)
+        ld      h, (ix + JC_GLBUF + 1)
+        pop     ix
+        pop     de
+        pop     bc
+        ret
+jgl_bs:
+        ld      a, (ix + JC_GLLEN)
+        or      a
+p173:        jp      z, jgl_loop
+        ld      a, (ix + JC_CONV)
+        cp      1
+        jr      nz, jgl_bs_del
+        ld      a, (ix + JC_GLLEN)
+        cp      (ix + 43)                ; rd_start
+        jr      nz, jgl_bs_rd
+        ; at reading start: cancel reading, erase mark
+        xor     a
+        ld      (ix + JC_CONV), a
+        ld      (ix + 47), a
+p067:        call    gl_erase_pair
+p174:        jp      jgl_loop
+jgl_bs_rd:
+        ld      a, (ix + JC_RDLEN)
+        or      a
+        jr      z, jgl_bs_del
+        dec     a
+        ld      (ix + JC_RDLEN), a
+jgl_bs_del:
+p068:        call    gl_delete_unit
+p175:        jp      jgl_loop
+jgl_cancel:
+        ld      a, (ix + JC_CONV)
+        or      a
+p176:        jp      z, jgl_loop
+        xor     a
+        ld      (ix + JC_CONV), a
+        ld      (ix + 47), a
+p177:        jp      jgl_loop
+jgl_kill:
+        ld      a, (ix + JC_GLLEN)
+        or      a
+        jr      z, jgl_kill_done
+p069:        call    gl_delete_unit
+        jr      jgl_kill
+jgl_kill_done:
+        ld      a, (ix + JC_CONV)
+        or      a
+p178:        jp      z, jgl_loop
+        xor     a
+        ld      (ix + JC_CONV), a
+        ld      (ix + 47), a
+p070:        call    gl_erase_pair
+p179:        jp      jgl_loop
+jgl_convert:
+p071:        call    skk_lookup
+        jr      c, jgl_notfound
+        ld      a, 2
+        ld      (ix + JC_CONV), a
+        xor     a
+        ld      (ix + JC_CAND), a
+p072:        call    cand_display
+p180:        jp      jgl_loop
+jgl_notfound:
+p073:        call    cand_msg_notfound
+p181:        jp      jgl_loop
+jgl_cand_key:
+        ld      a, (ix + JC_CH)
+        cp      ' '
+        jr      z, jgl_cand_next
+        cp      009h
+        jr      z, jgl_cand_next
+        cp      008h
+        jr      z, jgl_cand_prev
+        cp      07fh
+        jr      z, jgl_cand_prev
+        cp      00dh
+        jr      z, jgl_cand_confirm
+        cp      007h
+        jr      z, jgl_cand_cancel
+p182:        jp      jgl_loop
+jgl_cand_next:
+        ld      a, (ix + JC_CAND)
+        inc     a
+        cp      (ix + 45)               ; cand_n
+        jr      c, jgl_cn_set
+        xor     a
+jgl_cn_set:
+        ld      (ix + JC_CAND), a
+p074:        call    cand_display
+p183:        jp      jgl_loop
+jgl_cand_prev:
+        ld      a, (ix + JC_CAND)
+        or      a
+        jr      nz, jgl_cp_dec
+        ld      a, (ix + 45)
+jgl_cp_dec:
+        dec     a
+        ld      (ix + JC_CAND), a
+p075:        call    cand_display
+p184:        jp      jgl_loop
+jgl_cand_cancel:
+        xor     a
+        ld      (ix + JC_CONV), a
+        ld      (ix + 47), a
+p076:        call    cand_restore
+p185:        jp      jgl_loop
+jgl_cand_confirm:
+p077:        call    skk_confirm
+p186:        jp      jgl_loop
+
+; jgl_kana: halfwidth katakana in JC_CH.
+jgl_kana:
+        ld      a, (ix + JC_CH)
+        ld      (ix + 103), a           ; kana code (marker
+                                        ; echo clobbers JC_CH)
+        ld      a, (ix + 40)            ; marker?
+        or      a
+        jr      z, jgk_capture
+        xor     a
+        ld      (ix + 40), a
+        ld      a, (ix + JC_CONV)
+        or      a
+        jr      nz, jgk_okuri_mark
+        ; start reading
+        ld      a, (ix + JC_GLLEN)
+        ld      (ix + 43), a            ; rd_start
+        xor     a
+        ld      (ix + JC_RDLEN), a
+        ld      (ix + 47), a            ; okuri_on
+        ld      a, 1
+        ld      (ix + JC_CONV), a
+        ld      a, 081h
+p078:        call    jc_conout
+        ld      a, 0a4h                  ; white triangle
+p079:        call    jc_conout
+        jr      jgk_capture
+jgk_okuri_mark:
+        ld      a, (ix + 47)
+        or      a
+        jr      nz, jgk_capture
+        ld      a, 1
+        ld      (ix + 47), a
+        ld      a, (ix + JC_GLLEN)
+        ld      (ix + 44), a            ; okuri_pos
+        ld      a, (ix + 39)
+        ld      (ix + 46), a            ; okuri initial
+jgk_capture:
+        ld      a, (ix + JC_CONV)
+        cp      1
+        jr      nz, jgk_convert
+        ld      a, (ix + 47)
+        or      a
+        jr      nz, jgk_convert          ; okuri not in key
+        ld      a, (ix + JC_RDLEN)
+        cp      31
+        jr      nc, jgk_convert
+        ld      e, a
+        ld      d, 0
+        push    ix
+        pop     hl
+p080:        ld      bc, rd_buf - inst_body
+        add     hl, bc
+        add     hl, de
+        ld      a, (ix + 103)
+        ld      (hl), a
+        inc     (ix + JC_RDLEN)
+jgk_convert:
+        ld      a, (ix + 103)
+        ld      (ix + JC_CH), a
+        cp      0deh
+        jr      z, jgk_voiced
+        cp      0dfh
+        jr      z, jgk_voiced
+        sub     0a1h
+        add     a, a
+        ld      e, a
+        ld      d, 0
+p081:        ld      hl, kn_tab_hira
+        add     hl, de
+        ld      a, (hl)
+        ld      (ix + JC_LEAD), a
+        inc     hl
+        ld      a, (hl)
+        ld      (ix + JC_TRAIL), a
+p082:        call    gl_put_pair
+p187:        jp      jgl_loop
+jgk_voiced:
+p083:        call    gl_voice
+p188:        jp      nc, jgl_loop
+        ; unvoiceable: fullwidth mark pair
+        ld      a, 081h
+        ld      (ix + JC_LEAD), a
+        ld      a, 04ah
+        ld      b, a
+        ld      a, (ix + JC_CH)
+        cp      0dfh
+        jr      nz, jgk_mark
+        ld      b, 04bh
+jgk_mark:
+        ld      a, b
+        ld      (ix + JC_TRAIL), a
+p084:        call    gl_put_pair
+p189:        jp      jgl_loop
+
+; gl_put_byte: A = byte; append + echo if room.
+gl_put_byte:
+        ld      (ix + JC_TMP), a
+        ld      a, (ix + JC_GLLEN)
+        cp      (ix + JC_GLMAX)
+        ret     nc
+        ld      e, a
+        ld      d, 0
+        ld      l, (ix + JC_GLBUF)
+        ld      h, (ix + JC_GLBUF + 1)
+        add     hl, de
+        ld      a, (ix + JC_TMP)
+        ld      (hl), a
+        inc     (ix + JC_GLLEN)
+        ld      a, (ix + JC_TMP)
+p085:        jp      jc_conout
+
+; gl_put_pair: JC_LEAD/JC_TRAIL append + echo.
+gl_put_pair:
+        ld      a, (ix + JC_GLLEN)
+        inc     a
+        cp      (ix + JC_GLMAX)
+        ret     nc
+        dec     a
+        ld      e, a
+        ld      d, 0
+        ld      l, (ix + JC_GLBUF)
+        ld      h, (ix + JC_GLBUF + 1)
+        add     hl, de
+        ld      a, (ix + JC_LEAD)
+        ld      (hl), a
+        inc     hl
+        ld      a, (ix + JC_TRAIL)
+        ld      (hl), a
+        inc     (ix + JC_GLLEN)
+        inc     (ix + JC_GLLEN)
+        ld      a, (ix + JC_LEAD)
+p086:        call    jc_conout
+        ld      a, (ix + JC_TRAIL)
+p087:        jp      jc_conout
+
+; gl_delete_unit: delete last byte or SJIS pair
+; from the buffer and erase its display cells.
+gl_delete_unit:
+        ld      a, (ix + JC_GLLEN)
+        or      a
+        ret     z
+        cp      2
+        jr      c, gdu_single
+        sub     2
+        ld      e, a
+        ld      d, 0
+        ld      l, (ix + JC_GLBUF)
+        ld      h, (ix + JC_GLBUF + 1)
+        add     hl, de
+        ld      a, (hl)
+        cp      081h
+        jr      c, gdu_single
+        cp      0a0h
+        jr      c, gdu_pair
+        cp      0e0h
+        jr      c, gdu_single
+        cp      0fdh
+        jr      nc, gdu_single
+gdu_pair:
+        dec     (ix + JC_GLLEN)
+        dec     (ix + JC_GLLEN)
+p088:        jp      gl_erase_pair
+gdu_single:
+        dec     (ix + JC_GLLEN)
+        ld      a, 008h
+p089:        call    jc_conout
+        ld      a, ' '
+p090:        call    jc_conout
+        ld      a, 008h
+p091:        jp      jc_conout
+
+gl_erase_pair:
+        ld      a, 008h
+p092:        call    jc_conout
+        ld      a, ' '
+p093:        call    jc_conout
+        ld      a, ' '
+p094:        call    jc_conout
+        ld      a, 008h
+p095:        call    jc_conout
+        ld      a, 008h
+p096:        jp      jc_conout
+
+; gl_voice: dakuten/handakuten in JC_CH voices the
+; last pair in the buffer. Carry clear if voiced
+; (display redrawn), carry set if not voiceable.
+gl_voice:
+        ld      a, (ix + JC_GLLEN)
+        cp      2
+        jr      c, gv_no
+        sub     2
+        ld      e, a
+        ld      d, 0
+        ld      l, (ix + JC_GLBUF)
+        ld      h, (ix + JC_GLBUF + 1)
+        add     hl, de
+        ld      (ix + 91), l
+        ld      (ix + 92), h
+        ld      a, (hl)
+        cp      082h
+        jr      nz, gv_no
+        inc     hl
+        ld      a, (hl)
+        ld      (ix + JC_TRAIL), a
+        ld      a, (ix + JC_CH)
+        cp      0dfh
+        jr      z, gv_hand
+        ld      a, (ix + JC_TRAIL)
+        cp      0a4h
+        jr      nz, gv_h1
+        ld      a, 0f4h
+        jr      gv_set
+gv_h1:
+        cp      0a9h
+        jr      c, gv_no
+        cp      0c7h
+        jr      nc, gv_hha
+        cp      0c1h
+        jr      z, gv_no
+        inc     a
+        jr      gv_set
+gv_hha:
+        ld      b, 0cdh
+p097:        call    kn_hagyo
+        jr      nc, gv_no
+        ld      a, (ix + JC_TRAIL)
+        inc     a
+        jr      gv_set
+gv_hand:
+        ld      a, (ix + JC_TRAIL)
+        ld      b, 0cdh
+p098:        call    kn_hagyo
+        jr      nc, gv_no
+        ld      a, (ix + JC_TRAIL)
+        add     a, 2
+gv_set:
+        ld      (ix + JC_TRAIL), a
+        ld      l, (ix + 91)
+        ld      h, (ix + 92)
+        inc     hl
+        ld      (hl), a
+        ; redraw the pair cell
+        ld      a, 008h
+p099:        call    jc_conout
+        ld      a, 082h
+p100:        call    jc_conout
+        ld      a, (ix + JC_TRAIL)
+p101:        call    jc_conout
+        or      a
+        ret
+gv_no:
+        scf
+        ret
+
+kn_hagyo:
+        sub     b
+        jr      c, kh_no
+        cp      13
+        jr      nc, kh_no
+kh_lp:
+        cp      3
+        jr      c, kh_end
+        sub     3
+        jr      kh_lp
+kh_end:
+        or      a
+        jr      nz, kh_no
+        scf
+        ret
+kh_no:
+        or      a
+        ret
+
+; ---------------------------------------------------------------
+; SKK dictionary lookup over the shared KJDICT EMM
+; segment. Sequential scan of the entry body (the
+; EMM data port auto-increments): the whole 43 KB
+; real dictionary scans in well under a second, and
+; the code stays small enough for a resident body.
+; Key = reading halfwidth kana + okuri initial.
+; Up to 8 candidates are collected.
+; ---------------------------------------------------------------
+skk_lookup:
+        bit     4, (ix + JC_FLAGS)
+p190:        jp      z, skl_no
+        ; build key
+        push    ix
+        pop     hl
+p102:        ld      bc, rd_buf - inst_body
+        add     hl, bc
+        push    hl
+        pop     de
+        push    ix
+        pop     hl
+p103:        ld      bc, key_buf - inst_body
+        add     hl, bc
+        ex      de, hl
+        ld      a, (ix + JC_RDLEN)
+        ld      (ix + 95), a            ; key length
+        or      a
+        jr      z, skl_key_okuri
+        ld      c, a
+        ld      b, 0
+        ldir
+skl_key_okuri:
+        ld      a, (ix + 47)
+        or      a
+        jr      z, skl_header
+        push    ix
+        pop     hl
+p104:        ld      bc, key_buf - inst_body
+        add     hl, bc
+        ld      a, (ix + 95)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, (ix + 46)
+        ld      (hl), a
+        inc     (ix + 95)
+skl_header:
+        ld      hl, 0
+p105:        call    dict_seek
+        push    ix
+        pop     hl
+p106:        ld      bc, hdr_buf - inst_body
+        add     hl, bc
+        ld      b, 64
+skl_hdr_rd:
+p107:        call    dict_read
+        ld      (hl), a
+        inc     hl
+        djnz    skl_hdr_rd
+        push    ix
+        pop     hl
+p108:        ld      bc, hdr_buf - inst_body
+        add     hl, bc
+        ld      a, (hl)
+        cp      'K'
+p191:        jp      nz, skl_no
+        inc     hl
+        ld      a, (hl)
+        cp      'J'
+p192:        jp      nz, skl_no
+        inc     hl
+        ld      a, (hl)
+        cp      'D'
+p193:        jp      nz, skl_no
+        inc     hl
+        ld      a, (hl)
+        cp      'C'
+p194:        jp      nz, skl_no
+        ; total entries = ari + nasi (low 16 bits)
+        push    ix
+        pop     hl
+p109:        ld      bc, hdr_buf - inst_body + 8
+        add     hl, bc
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        push    de
+        push    ix
+        pop     hl
+p110:        ld      bc, hdr_buf - inst_body + 12
+        add     hl, bc
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        pop     hl
+        add     hl, de
+        ld      (ix + 91), l
+        ld      (ix + 92), h            ; entries left
+        ; seek entry body
+        push    ix
+        pop     hl
+p111:        ld      bc, hdr_buf - inst_body + 28
+        add     hl, bc
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+p112:        call    dict_seek
+skl_entry:
+        ld      a, (ix + 91)
+        or      (ix + 92)
+p195:        jp      z, skl_no
+        ld      l, (ix + 91)
+        ld      h, (ix + 92)
+        dec     hl
+        ld      (ix + 91), l
+        ld      (ix + 92), h
+p113:        call    dict_read               ; reading length
+        ld      (ix + 93), a
+        cp      (ix + 95)
+        jr      nz, skl_skip_reading
+        ; compare reading bytes
+        xor     a
+        ld      (ix + 94), a
+skl_cmp:
+p114:        call    dict_read
+        ld      (ix + JC_TMP), a
+        push    ix
+        pop     hl
+p115:        ld      bc, key_buf - inst_body
+        add     hl, bc
+        ld      a, (ix + 94)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, (hl)
+        cp      (ix + JC_TMP)
+        jr      nz, skl_cmp_bad
+        inc     (ix + 94)
+        ld      a, (ix + 94)
+        cp      (ix + 93)
+        jr      nz, skl_cmp
+        jr      skl_match
+skl_cmp_bad:
+        ; skip the rest of this reading
+        ld      a, (ix + 94)
+        inc     a
+        ld      (ix + 94), a
+        cp      (ix + 93)
+        jr      nc, skl_skip_cands
+skl_skip_rest:
+p116:        call    dict_read
+        inc     (ix + 94)
+        ld      a, (ix + 94)
+        cp      (ix + 93)
+        jr      nz, skl_skip_rest
+        jr      skl_skip_cands
+skl_skip_reading:
+        ld      a, (ix + 93)
+        or      a
+        jr      z, skl_skip_cands
+        ld      b, a
+skl_sr_lp:
+p117:        call    dict_read
+        djnz    skl_sr_lp
+skl_skip_cands:
+p118:        call    dict_read               ; candidate count
+        ld      (ix + 94), a
+skl_sc_lp:
+        ld      a, (ix + 94)
+        or      a
+        jr      z, skl_entry
+        dec     a
+        ld      (ix + 94), a
+p119:        call    dict_read               ; candidate length
+        or      a
+        jr      z, skl_sc_lp
+        ld      b, a
+skl_sc_bytes:
+p120:        call    dict_read
+        djnz    skl_sc_bytes
+        jr      skl_sc_lp
+skl_match:
+p121:        call    dict_read               ; candidate count
+        ld      (ix + 94), a
+        xor     a
+        ld      (ix + 45), a            ; cand_n
+skl_cand:
+        ld      a, (ix + 94)
+        or      a
+        jr      z, skl_found
+        dec     a
+        ld      (ix + 94), a
+p122:        call    dict_read               ; length
+        ld      (ix + 93), a
+        ld      a, (ix + 45)
+        cp      8
+        jr      nc, skl_cand_skip
+        ; store into cand_buf slot (stride 34)
+        ld      a, (ix + 45)
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        ld      e, l
+        ld      d, h
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, de                  ; slot * 34
+        push    ix
+        pop     de
+        push    hl
+p123:        ld      hl, cand_buf - inst_body
+        add     hl, de
+        pop     de
+        add     hl, de
+        ld      a, (ix + 93)
+        cp      33
+        jr      c, skl_cand_len
+        ld      a, 32
+skl_cand_len:
+        ld      (hl), a
+        ld      (ix + 96), a            ; stored length
+        inc     hl
+        ld      a, (ix + 93)
+        or      a
+        jr      z, skl_cand_done
+        ld      b, a
+        ld      a, (ix + 96)
+        ld      (ix + 97), a
+skl_cand_bytes:
+        push    bc
+        push    hl
+p124:        call    dict_read
+        pop     hl
+        pop     bc
+        ld      e, a
+        ld      a, (ix + 97)
+        or      a
+        jr      z, skl_cb_skip
+        dec     a
+        ld      (ix + 97), a
+        ld      a, e
+        ld      (hl), a
+        inc     hl
+skl_cb_skip:
+        djnz    skl_cand_bytes
+skl_cand_done:
+        inc     (ix + 45)
+        jr      skl_cand
+skl_cand_skip:
+        ld      a, (ix + 93)
+        or      a
+        jr      z, skl_cand
+        ld      b, a
+skl_cs_lp:
+p125:        call    dict_read
+        djnz    skl_cs_lp
+        jr      skl_cand
+skl_found:
+        ld      a, (ix + 45)
+        or      a
+        jr      z, skl_no
+        or      a
+        ret
+skl_no:
+        scf
+        ret
+
+dict_read:
+        push    bc
+        ld      bc, 00d03h
+        in      a, (c)
+        pop     bc
+        ret
+
+; dict_seek: HL = file offset -> EMM ports at
+; dictionary base + offset.
+dict_seek:
+        ld      (ix + JC_W3), l
+        ld      (ix + JC_W3 + 1), h
+        ld      a, (ix + JC_DICT)
+        add     a, l
+        ld      (ix + 72), a
+        ld      a, (ix + JC_DICT + 1)
+        adc     a, h
+        ld      (ix + 73), a
+        ld      a, (ix + JC_DICT + 2)
+        adc     a, 0
+        ld      (ix + 74), a
+        ld      bc, 00d00h
+        ld      a, (ix + 72)
+        out     (c), a
+        inc     c
+        ld      a, (ix + 73)
+        out     (c), a
+        inc     c
+        ld      a, (ix + 74)
+        out     (c), a
+        ret
+
+; skk_confirm: replace reading+okuri in the buffer
+; with the selected candidate + okurigana, redraw
+; the line tail, restore the bottom line.
+skk_confirm:
+        ; save okurigana bytes
+        xor     a
+        ld      (ix + 95), a            ; okuri byte count
+        ld      a, (ix + 47)
+        or      a
+        jr      z, skc_erase
+        ld      a, (ix + JC_GLLEN)
+        sub     (ix + 44)
+        ld      (ix + 95), a
+        or      a
+        jr      z, skc_erase
+        ld      e, a
+        ld      d, 0
+        push    de
+        ld      a, (ix + 44)
+        ld      e, a
+        ld      d, 0
+        ld      l, (ix + JC_GLBUF)
+        ld      h, (ix + JC_GLBUF + 1)
+        add     hl, de
+        push    ix
+        pop     de
+        push    hl
+p126:        ld      hl, okuri_buf - inst_body
+        add     hl, de
+        ex      de, hl
+        pop     hl
+        pop     bc
+        ldir
+skc_erase:
+        ; erase marker + reading/okuri pairs on screen
+        ld      a, (ix + JC_GLLEN)
+        sub     (ix + 43)
+        srl     a
+        inc     a                       ; + marker pair
+        ld      (ix + 94), a
+skc_er_lp:
+p127:        call    gl_erase_pair
+        dec     (ix + 94)
+        jr      nz, skc_er_lp
+        ; truncate to rd_start, append candidate
+        ld      a, (ix + 43)
+        ld      (ix + JC_GLLEN), a
+        ld      a, (ix + JC_CAND)
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        ld      e, l
+        ld      d, h
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, de
+        push    ix
+        pop     de
+        push    hl
+p128:        ld      hl, cand_buf - inst_body
+        add     hl, de
+        pop     de
+        add     hl, de
+        ld      a, (hl)
+        ld      (ix + 94), a
+        inc     hl
+        ld      (ix + 91), l
+        ld      (ix + 92), h
+skc_cand_lp:
+        ld      a, (ix + 94)
+        or      a
+        jr      z, skc_okuri
+        dec     a
+        ld      (ix + 94), a
+        ld      l, (ix + 91)
+        ld      h, (ix + 92)
+        ld      a, (hl)
+        inc     hl
+        ld      (ix + 91), l
+        ld      (ix + 92), h
+p129:        call    gl_put_byte
+        jr      skc_cand_lp
+skc_okuri:
+        xor     a
+        ld      (ix + 93), a
+skc_ok_lp:
+        ld      a, (ix + 93)
+        cp      (ix + 95)
+        jr      nc, skc_done
+        push    ix
+        pop     hl
+p130:        ld      bc, okuri_buf - inst_body
+        add     hl, bc
+        ld      a, (ix + 93)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, (hl)
+        inc     (ix + 93)
+p131:        call    gl_put_byte
+        jr      skc_ok_lp
+skc_done:
+        xor     a
+        ld      (ix + JC_CONV), a
+        ld      (ix + 47), a
+p132:        jp      cand_restore
+
+; ---------------------------------------------------------------
+; Candidate display on the borrowed bottom line.
+; Direct cell writes (shadow untouched); restore
+; redraws row 24 from the shadow.
+; ---------------------------------------------------------------
+cand_display:
+        ld      a, (CUR_X)
+        ld      (ix + 96), a
+        ld      a, (CUR_Y)
+        ld      (ix + 97), a
+p133:        call    cand_clear_row
+        xor     a
+        ld      (ix + JC_X), a
+        ld      a, 24
+        ld      (ix + JC_Y), a
+        ld      a, (CUR_ATTR)
+        ld      (ix + JC_ATTR), a
+        ld      a, 081h
+        ld      (ix + JC_LEAD), a
+        ld      a, 0a5h
+        ld      (ix + JC_TRAIL), a
+p134:        call    cand_put_pair
+        ; selected candidate bracketed, then the rest
+        xor     a
+        ld      (ix + 93), a            ; shown index
+cd_lp:
+        ld      a, (ix + 93)
+        cp      (ix + JC_CAND)
+        jr      nz, cd_cand
+        ld      a, '['
+p135:        call    cand_put_ascii
+cd_cand:
+        ld      a, (ix + 93)
+p136:        call    cand_put_slot
+        ld      a, (ix + 93)
+        cp      (ix + JC_CAND)
+        jr      nz, cd_space
+        ld      a, ']'
+p137:        call    cand_put_ascii
+cd_space:
+        ld      a, ' '
+p138:        call    cand_put_ascii
+        inc     (ix + 93)
+        ld      a, (ix + 93)
+        cp      (ix + 45)
+        jr      c, cd_lp
+        ld      a, (ix + JC_CAND)
+        inc     a
+        add     a, '0'
+p139:        call    cand_put_ascii
+        ld      a, '/'
+p140:        call    cand_put_ascii
+        ld      a, (ix + 45)
+        add     a, '0'
+p141:        call    cand_put_ascii
+        ld      a, (ix + 96)
+        ld      (CUR_X), a
+        ld      (ix + JC_X), a
+        ld      a, (ix + 97)
+        ld      (CUR_Y), a
+        ld      (ix + JC_Y), a
+        ret
+
+cand_msg_notfound:
+        ld      a, (CUR_X)
+        ld      (ix + 96), a
+        ld      a, (CUR_Y)
+        ld      (ix + 97), a
+p142:        call    cand_clear_row
+        xor     a
+        ld      (ix + JC_X), a
+        ld      a, 24
+        ld      (ix + JC_Y), a
+        ld      a, (CUR_ATTR)
+        ld      (ix + JC_ATTR), a
+p143:        ld      hl, msg_notfound
+p144:        call    cand_put_str
+        ld      a, (ix + 96)
+        ld      (CUR_X), a
+        ld      a, (ix + 97)
+        ld      (CUR_Y), a
+        ret
+msg_notfound:
+        db      "NOT FOUND / NO DICT", 0
+
+cand_restore:
+        ld      a, (CUR_X)
+        ld      (ix + 96), a
+        ld      a, (CUR_Y)
+        ld      (ix + 97), a
+        ld      a, 24
+        ld      (ix + JC_Y), a
+p145:        call    jc_redraw_row
+        ld      a, (ix + 96)
+        ld      (CUR_X), a
+        ld      (ix + JC_X), a
+        ld      a, (ix + 97)
+        ld      (CUR_Y), a
+        ld      (ix + JC_Y), a
+        ret
+
+cand_clear_row:
+        ld      a, 24
+        ld      (ix + JC_Y), a
+        xor     a
+        ld      (ix + 86), a
+ccr_lp:
+        ld      a, (ix + 86)
+        ld      (ix + JC_X), a
+        ld      a, (CUR_ATTR)
+        ld      (ix + JC_ATTR), a
+        ld      a, ' '
+p146:        call    txt_write
+p147:        call    glyph_clear
+        inc     (ix + 86)
+        ld      a, (ix + 86)
+        cp      40
+        jr      nz, ccr_lp
+        ret
+
+; cand_put_ascii: A at JC_X/JC_Y, advance one.
+cand_put_ascii:
+        ld      (ix + JC_CH), a
+p155:        jp      cand_put_ascii2
+
+; cand_put_pair: JC_LEAD/JC_TRAIL, advance two.
+cand_put_pair:
+        ld      a, (ix + JC_X)
+        cp      39
+        ret     nc
+p148:        call    pair_draw
+        inc     (ix + JC_X)
+        inc     (ix + JC_X)
+        ret
+
+; cand_put_slot: A = candidate index; print its
+; bytes as pairs/ascii on the bottom line.
+cand_put_slot:
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        ld      e, l
+        ld      d, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, de
+        push    ix
+        pop     de
+        push    hl
+p149:        ld      hl, cand_buf - inst_body
+        add     hl, de
+        pop     de
+        add     hl, de
+        ld      a, (hl)
+        ld      (ix + 94), a
+        inc     hl
+        ld      (ix + 91), l
+        ld      (ix + 92), h
+cps_lp:
+        ld      a, (ix + 94)
+        or      a
+        ret     z
+        ld      l, (ix + 91)
+        ld      h, (ix + 92)
+        ld      a, (hl)
+        inc     hl
+        ld      (ix + 91), l
+        ld      (ix + 92), h
+        dec     (ix + 94)
+        cp      081h
+        jr      c, cps_ascii
+        cp      0a0h
+        jr      c, cps_pair
+        cp      0e0h
+        jr      c, cps_ascii
+        cp      0fdh
+        jr      nc, cps_ascii
+cps_pair:
+        ld      (ix + JC_LEAD), a
+        ld      a, (ix + 94)
+        or      a
+        ret     z
+        dec     a
+        ld      (ix + 94), a
+        ld      l, (ix + 91)
+        ld      h, (ix + 92)
+        ld      a, (hl)
+        inc     hl
+        ld      (ix + 91), l
+        ld      (ix + 92), h
+        ld      (ix + JC_TRAIL), a
+p150:        call    cand_put_pair
+        jr      cps_lp
+cps_ascii:
+        ld      (ix + JC_CH), a
+p151:        call    cand_put_ascii2
+        jr      cps_lp
+
+; cand_put_str: HL = 0-terminated ascii string.
+cand_put_str:
+        ld      (ix + 91), l
+        ld      (ix + 92), h
+cpst_lp:
+        ld      l, (ix + 91)
+        ld      h, (ix + 92)
+        ld      a, (hl)
+        or      a
+        ret     z
+        inc     hl
+        ld      (ix + 91), l
+        ld      (ix + 92), h
+        ld      (ix + JC_CH), a
+p152:        call    cand_put_ascii2
+        jr      cpst_lp
+
+; cand_put_ascii2: JC_CH at JC_X/JC_Y, advance one.
+cand_put_ascii2:
+        ld      a, (ix + JC_X)
+        cp      40
+        ret     nc
+        ld      a, (ix + JC_CH)
+p153:        call    txt_write
+p154:        call    glyph_clear
+        inc     (ix + JC_X)
+        ret
+
+; fullwidth hiragana table (kjovl kn_tab_hira),
+; indexed by halfwidth code - 0a1h.
+kn_tab_hira:
+        db      081h,042h,081h,075h,081h,076h,081h,041h,081h,045h,082h,0f0h,082h,09fh,082h,0a1h
+        db      082h,0a3h,082h,0a5h,082h,0a7h,082h,0e1h,082h,0e3h,082h,0e5h,082h,0c1h,081h,05bh
+        db      082h,0a0h,082h,0a2h,082h,0a4h,082h,0a6h,082h,0a8h,082h,0a9h,082h,0abh,082h,0adh
+        db      082h,0afh,082h,0b1h,082h,0b3h,082h,0b5h,082h,0b7h,082h,0b9h,082h,0bbh,082h,0bdh
+        db      082h,0bfh,082h,0c2h,082h,0c4h,082h,0c6h,082h,0c8h,082h,0c9h,082h,0cah,082h,0cbh
+        db      082h,0cch,082h,0cdh,082h,0d0h,082h,0d3h,082h,0d6h,082h,0d9h,082h,0dch,082h,0ddh
+        db      082h,0deh,082h,0dfh,082h,0e0h,082h,0e2h,082h,0e4h,082h,0e6h,082h,0e7h,082h,0e8h
+        db      082h,0e9h,082h,0eah,082h,0ebh,082h,0edh,082h,0f1h,081h,04ah,081h,04bh
+
+rd_buf:         ds      32
+key_buf:        ds      33
+hdr_buf:        ds      64
+cand_buf:       ds      272
+okuri_buf:      ds      32
+
+inst_body_end:
