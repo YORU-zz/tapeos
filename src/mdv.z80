@@ -209,6 +209,7 @@ OVL_EMITINIT    equ     OVLBASE + 27    ; reset emit ordinal
 OVL_CHAIN       equ     OVLBASE + 30    ; (230) SCED chain
                                         ; return-route prep
 OVL_EDSEL       equ     OVLBASE + 33    ; (227) editor select
+OVL_RELEASE     equ     OVLBASE + 36    ; (203) clear + GRAM release
                                         ; (MDV.CFG config)
 
         org     04000h
@@ -288,13 +289,14 @@ st_prompt:
 
 ; quit path: drop the state file so the next start is
 ; fresh, clear the screen via IOCS, return to the shell.
-; kj_clrall (203): clear all GVRAM glyph residue when
+; kj_clrall (203): clear all GVRAM glyph residue and
+; release GRAM ownership (token 'M', spec 13.4) when
 ; the kanji overlay is live. Shared by the exit paths.
 kj_clrall:
         ld      a, (kj_state)
         or      a
         ret     z
-        jp      OVL_CLRALL
+        jp      OVL_RELEASE
 
 quit_mdv:
         ; (203) leave no glyph residue for the shell

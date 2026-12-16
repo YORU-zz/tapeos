@@ -1211,14 +1211,15 @@ kj_clrrow_tilde:
         ld      a, 6                    ; OVL_CLRROW
         jp      kj_call
 
-; kj_quit_clr: clear all glyph residue on exit when
+; kj_quit_clr: clear all glyph residue and release GRAM
+; ownership (token 'K', spec 13.4) on exit when
 ; the overlay is resident. (When KJOVL was removed
 ; mid-session the residue can outlive the editor;
 ; the next kanji program's setup clears it. Drawing
 ; never happens without the overlay, so the fallback
 ; itself stays clean from a cold start.)
 kj_quit_clr:
-        ld      a, 9                    ; OVL_CLRALL
+        ld      a, 21                   ; OVL_RELEASE (203)
         jp      kj_call
 
 ; kj_init: (re)load the KJOVL overlay into staging
@@ -1298,7 +1299,7 @@ kji_done:
         ld      a, (kj_state)
         or      a
         ret     nz                      ; still live
-        ld      a, 9                    ; fell back: clean up
+        ld      a, 21                   ; fell back: clean up+release
         jp      kj_call                 ; (no-op if ovl gone)
 
 ; (kj_reload, just above kj_init, is the after-file-

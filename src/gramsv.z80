@@ -14,8 +14,10 @@
 ; the MDV kanji consumer's business. Mode switching
 ; itself stays DISP_GRAM (spec 13.1) - the owner's
 ; tool; this layer does not police legacy direct
-; users (GRAMON, K, the MDV/KSCED overlays), who are
-; the migration backlog exactly as in spec 13.1.
+; users (GRAMON, K), who are the migration backlog
+; exactly as in spec 13.1. The MDV/KSCED overlays
+; became consumers (tokens 'M'/'K', cell arbitration
+; like JCON) in the 203 follow-up.
 ;
 ; Interface (the 121 form: no IOCS seat is burned;
 ; the nucleus is full, so the layer is a pool-seat

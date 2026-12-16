@@ -77,6 +77,12 @@
 ;                   in GVRAM under blank text cells
 ;                   when the font is live, '??'
 ;                   without).
+;   +21 OVL_RELEASE (203 consumer follow-up) exit entry:
+;                   clear all GVRAM, hide the plane and
+;                   release GRAM ownership (token 'K',
+;                   spec 13.4). SETUP acquires; held by
+;                   another owner, SETUP fails and KSCED
+;                   keeps its legacy rendering.
 ;
 ; 80-column follow-up (roadmap 232): the row window,
 ; the GVRAM row clear / all-rows stride and the
@@ -147,6 +153,7 @@ GJ_BLOCKS       equ     30              ; ledger size (256B blocks)
         jp      ovl_kana
         jp      ovl_key
         jp      ovl_stat
+        jp      ovl_release
 
 ; ---------------------------------------------------------------
 ; EMM pool access (driver services via EPADR).
@@ -528,6 +535,8 @@ ovst_fail:
 ; ---------------------------------------------------------------
 ovl_setup:
         ld      (ov_cbtab), hl          ; (228) callbacks
+        call    gr_acquire             ; (203) GRAMSV layer
+        jp      c, ovs_fail            ; held by another: fallback
         xor     a
         ld      (ov_tab), a
         ld      (ov_tab + 1), a
@@ -644,6 +653,8 @@ ovs_ready:
         call    gj_ensure               ; optional GAIJI8;
                                         ; absence is fine
         call    ovl_clrall
+        ld      a, 1                   ; (203) GRAMST initialised
+        ld      (GRAMST + 2), a
         ; GRAM display convention (roadmap 86): the
         ; overlay is live and will draw glyphs, so turn
         ; the graphics plane on (default graphics
@@ -662,6 +673,7 @@ ovs_ready:
         or      a
         ret
 ovs_fail:
+        call    gr_release             ; (203) ours only
         scf
         ret
 
@@ -1172,7 +1184,99 @@ ocr_x:
         jr      nz, ocr_j
         ret
 
+
+; ---------------------------------------------------------------
+; GRAM resource layer arbitration (roadmap 203 consumer
+; follow-up, spec 13.4): token 'K'. The GRAMSV image
+; sits in the 0x9000 pool seat, which this overlay cannot
+; load without evicting pool residents, so - the JCON
+; shape - acquisition / release arbitrate directly
+; against the documented GRAMST state cells. Held by
+; another owner (JCON 'J', RAMDISK 'R', CC 'C', TSCM
+; segment 'S', ...): SETUP fails and the caller keeps
+; its legacy rendering; the plane is never drawn on or
+; cleared behind the owner's back. Re-acquire by our own
+; token is idempotent (count stays 1): SETUP runs on
+; every document open / overlay reload.
+; ---------------------------------------------------------------
+GRAMST          equ     0e6f0h
+GR_TOKEN        equ     'K'
+
+gr_cells:
+        ld      a, (GRAMST + 3)
+        cp      'G'
+        jr      nz, gr_cells_init
+        ld      a, (GRAMST + 4)
+        cp      'R'
+        ret     z
+gr_cells_init:
+        xor     a
+        ld      (GRAMST), a
+        ld      (GRAMST + 1), a
+        ld      (GRAMST + 2), a
+        ld      a, 'G'
+        ld      (GRAMST + 3), a
+        ld      a, 'R'
+        ld      (GRAMST + 4), a
+        ret
+
+; gr_acquire: carry set (+ A = owner) when another owner
+; holds the plane. Destroys A.
+gr_acquire:
+        call    gr_cells
+        ld      a, (GRAMST)
+        or      a
+        jr      z, gr_take
+        cp      GR_TOKEN
+        jr      z, gr_ok
+        scf
+        ret
+gr_take:
+        ld      a, GR_TOKEN
+        ld      (GRAMST), a
+        ld      a, 1
+        ld      (GRAMST + 1), a
+        xor     a
+        ld      (GRAMST + 2), a
+gr_ok:
+        or      a
+        ret
+
+; gr_release: free the plane only when it is ours.
+; Destroys A.
+gr_release:
+        call    gr_cells
+        ld      a, (GRAMST)
+        cp      GR_TOKEN
+        ret     nz
+        xor     a
+        ld      (GRAMST), a
+        ld      (GRAMST + 1), a
+        ld      (GRAMST + 2), a
+        ret
+
+; gr_mayclear: carry set when another owner holds the
+; plane (clearing / hiding it would stomp them). Free
+; or ours: carry clear. Destroys A.
+gr_mayclear:
+        call    gr_cells
+        ld      a, (GRAMST)
+        or      a
+        ret     z
+        cp      GR_TOKEN
+        ret     z
+        scf
+        ret
+
+; ovl_release: exit entry - clear all glyph residue,
+; hide the plane (ovl_clrall) and release ownership.
+ovl_release:
+        call    ovl_clrall
+        jp      gr_release
+
 ovl_clrall:
+        call    gr_mayclear            ; (203) another owner's
+        ret     c                      ; plane is not ours to clear
         call    ov_width
         xor     a
         ld      (ov_rc), a
