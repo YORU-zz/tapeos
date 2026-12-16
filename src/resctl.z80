@@ -1,0 +1,1365 @@
+; resctl.z80 - RESCTL: resource management command
+; (TMSH i / n / z as an external program). TOSD program,
+; load 0x4000, X1 classic only.
+;
+; The i (RAMDISK backing), n (main-memory pool images)
+; and z (EMM pool name layer) commands manage resources,
+; not the monitor; they live in TMSH for historical
+; reasons. RESCTL is the same management as an ordinary
+; disk program, so every shell front reaches it the same
+; way: TMSH by r + g 4000 (or by name when PATH covers
+; it), TSHELL / TSCMSH by their external-command launch
+; (and from .tshrc resident loading lines, like any
+; other program). The TMSH
+; built-ins stay as they are (compatibility, tape
+; single-image, rescue); RESCTL adds no kernel bytes.
+;
+;   resctl                 i / n / z current state
+;   resctl i               RAMDISK configuration
+;   resctl i BLOCKS        EMM backing, hex blocks
+;   resctl i m [BLOCKS]    main-memory pool backing
+;   resctl i g [BLOCKS]    GRAM composite backing
+;   resctl i NAME          EMM named extent backing
+;   resctl n               list pool images + free
+;   resctl n i [BLOCKS]    initialise pool (hex)
+;   resctl n s NAME A L    store memory A..A+L-1
+;   resctl n r NAME        load + call (HL = entry)
+;   resctl n w NAME A      write back to A, do not run
+;   resctl n f NAME        free image
+;   resctl z               list name ledger + free
+;   resctl z NAME BLOCKS   allocate named extent (hex)
+;   resctl z f NAME        free named extent
+;
+; Argument form only (roadmap 82): listings print, every
+; change is silent on success (the argument-form silence
+; rule; TMSH prints a report instead). -V / --version as
+; the first argument prints the banner only. Errors are
+; one "..." line and exit code 1 in ARGBUF+63;
+; success is exit code 0. Numbers are hex, as in TMSH.
+;
+; Everything here is a client of documented interfaces:
+; IOCS seats MINIT/MDIR/MSTORE/MFREE/RINIT/EPADR, the
+; RST 08H services EXEC_ADDR/FS_LOAD/FS_INIT/MM_* (spec
+; 11/12), the shared cells (spec 11: rd_blocks 0xE902,
+; cur_drv 0xE904, rd_base 0xE91B, rd_back 0xE91D,
+; rd_reqback 0xE91F, fr_ovr 0xE922, rd_gbank 0xE925,
+; mm_* 0xE90D..), the pool directory layout (spec 2.5)
+; and the EMM pool ledger layout (spec 2.4). The z name
+; layer registers the same "SHEL" owner key as TMSH, so
+; extents made by either side are the same extents.
+; n r goes through EXEC_ADDR: the image's RET returns
+; through the kernel restore entry to the standard
+; shell front, exactly as TMSH n r does; RESCTL does
+; not regain control after n r.
+
+IOCS_BASE       equ     0e400h
+C_CONOUT        equ     IOCS_BASE + 3 * 2
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+C_CRLF          equ     IOCS_BASE + 3 * 4
+C_HEX16         equ     IOCS_BASE + 3 * 9
+C_MINIT         equ     IOCS_BASE + 3 * 17
+C_MDIR          equ     IOCS_BASE + 3 * 18
+C_MSTORE        equ     IOCS_BASE + 3 * 19
+C_RINIT         equ     IOCS_BASE + 3 * 26
+C_MFREE         equ     IOCS_BASE + 3 * 27
+C_EPADR         equ     IOCS_BASE + 3 * 34
+SYS_EXEC_ADDR   equ     040h
+SYS_FS_LOAD     equ     041h
+SYS_FS_INIT     equ     045h
+SYS_MM_FREE     equ     049h
+SYS_MM_FIND     equ     04ah
+SYS_MM_BLK      equ     04bh
+SYS_MM_FAT      equ     04ch
+NAMEBUF         equ     0e358h          ; shared name cell
+ARGBUF          equ     0e600h
+EXITCODE        equ     ARGBUF + 63
+RDSIG           equ     0e6e0h          ; harness signature
+RD_BLOCKS       equ     0e902h          ; shared cells (spec 11)
+CUR_DRV         equ     0e904h
+MM_SRC          equ     0e90fh
+MM_ENT          equ     0e911h
+MM_B            equ     0e913h
+MM_REM          equ     0e914h
+MM_PTR          equ     0e916h
+MM_TGT          equ     0e918h
+MM_SUB          equ     0e91ah
+RD_BASE         equ     0e91bh
+RD_BACK         equ     0e91dh
+RD_REQBACK      equ     0e91fh
+FR_OVR          equ     0e922h
+RD_GBANK        equ     0e925h
+MEMDIR          equ     09000h          ; pool directory (2.5)
+MEMMAXB         equ     64
+RDMAX           equ     256
+EP_XTAB         equ     0ece0h          ; extent table (2.4)
+EP_NTAB         equ     0ee60h          ; name ledger (2.4)
+EP_MAXEXT       equ     32
+EP_MAXLED       equ     16
+
+        org     04000h
+        jp      rc_main
+
+        include "src/arglib.inc"
+        include "src/veropt.inc"
+
+; --- small helpers (helpers.inc semantics, local copy) ---
+upcase:
+        cp      'a'
+        ret     c
+        cp      'z' + 1
+        ret     nc
+        sub     020h
+        ret
+hexval:
+        cp      '0'
+        ret     c
+        cp      '9' + 1
+        jr      nc, hv_letter
+        sub     '0'
+        ret
+hv_letter:
+        call    upcase
+        cp      'A'
+        ret     c
+        sub     'A' - 10
+        cp      16
+        ccf
+        ret
+; parse_hex: hl = text -> de = value, hl past digits,
+; carry = no digits. Preserves bc.
+parse_hex:
+        push    bc
+        ld      de, 0
+        ld      b, 0
+ph_loop:
+        ld      a, (hl)
+        call    hexval
+        jr      c, ph_end
+        inc     hl
+        inc     b
+        push    hl
+        ex      de, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ex      de, hl
+        pop     hl
+        jr      ph_loop
+ph_end:
+        ld      a, b
+        or      a
+        pop     bc
+        ret     nz
+        scf
+        ret
+; parse_name: hl = text -> NAMEBUF (10, space padded,
+; uppercased), hl past token. Carry = empty / >10 / bad.
+parse_name:
+        push    hl
+        ld      hl, NAMEBUF
+        ld      b, 10
+        ld      a, ' '
+pn_sp:
+        ld      (hl), a
+        inc     hl
+        djnz    pn_sp
+        pop     hl
+        ld      de, NAMEBUF
+        ld      c, 0
+pn_lp:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, pn_end
+        or      a
+        jr      z, pn_end
+        cp      09h
+        jr      z, pn_end
+        cp      20h
+        jr      c, pn_bad
+        cp      7fh
+        jr      z, pn_bad
+        ld      a, c
+        cp      10
+        jr      nc, pn_bad
+        ld      a, (hl)
+        call    upcase
+        ld      (de), a
+        inc     hl
+        inc     de
+        inc     c
+        jr      pn_lp
+pn_end:
+        ld      a, c
+        or      a
+        jr      z, pn_bad
+        or      a
+        ret
+pn_bad:
+        scf
+        ret
+; prt_name: print NAMEBUF up to the first space.
+prt_name:
+        ld      hl, NAMEBUF
+        ld      b, 10
+prn_lp:
+        ld      a, (hl)
+        cp      ' '
+        ret     z
+        inc     hl
+        push    hl
+        push    bc
+        call    C_CONOUT
+        pop     bc
+        pop     hl
+        djnz    prn_lp
+        ret
+
+; --- exit paths ---
+rc_ok:
+        xor     a
+        ld      (EXITCODE), a
+        ret
+; rc_err: hl = message (already "..." shaped)
+rc_err:
+        push    hl
+        ld      hl, msg_prefix
+        call    C_PRTMSG
+        pop     hl
+        call    C_PRTMSG
+        ld      a, 1
+        ld      (EXITCODE), a
+        ret
+rc_usage:
+        ld      hl, msg_usage
+        jr      rc_err
+rc_badarg:
+        ld      hl, msg_badarg
+        jr      rc_err
+
+; tok: a = index -> hl = argv[a] (caller checked argc)
+tok:
+        jp      arg_nth
+; tok_is: hl = token, a = uppercase letter -> Z if the
+; token is exactly that letter (either case).
+tok_is:
+        ld      c, a
+        ld      a, (hl)
+        call    upcase
+        cp      c
+        ret     nz
+        inc     hl
+        ld      a, (hl)
+        or      a
+        ret
+; tok_hex: a = index -> de = hex value, carry = bad
+; (not hex, or trailing junk in the token).
+tok_hex:
+        call    tok
+        call    parse_hex
+        ret     c
+        ld      a, (hl)
+        or      a
+        ret     z
+        scf
+        ret
+; tok_name: a = index -> NAMEBUF, carry = bad name.
+tok_name:
+        call    tok
+        call    parse_name
+        ret     c
+        ld      a, (hl)
+        or      a
+        ret     z
+        scf
+        ret
+
+rc_main:
+        call    ver_check               ; -V/--version?
+        jp      c, rc_ok                ; banner only
+        call    get_argc
+        ld      a, l
+        ld      (rc_argc), a
+        or      a
+        jr      z, rc_summary
+        xor     a
+        call    tok
+        ld      a, 'I'
+        call    tok_is
+        jp      z, cmd_i
+        xor     a
+        call    tok
+        ld      a, 'N'
+        call    tok_is
+        jp      z, cmd_n
+        xor     a
+        call    tok
+        ld      a, 'Z'
+        call    tok_is
+        jp      z, cmd_z
+        jp      rc_usage
+
+; no argument: i configuration, n list, z list. A part
+; that is not set up prints its "NO ..." line and the
+; summary still succeeds.
+rc_summary:
+        call    ri_show
+        call    cmn_list
+        call    zp_list
+        jp      rc_ok
+
+; =====================================================
+; i - RAMDISK backing (cmd_media.inc cmd_raminit port)
+; =====================================================
+cmd_i:
+        ld      a, (rc_argc)
+        cp      1
+        jp      z, ri_show_ok
+        cp      2
+        jp      z, ci_two
+        cp      3
+        jp      z, ci_three
+        jp      rc_usage
+ci_two:
+        ld      a, 1
+        call    tok
+        ld      a, 'M'
+        call    tok_is
+        jp      z, ri_mmkeep
+        ld      a, 1
+        call    tok
+        ld      a, 'G'
+        call    tok_is
+        jp      z, ri_g_keep
+        ; hex-only token = size form, else a pool name
+        ; (a name of hex digits only reads as a size,
+        ; the same rule as TMSH i; spec 2.4)
+        ld      a, 1
+        call    tok
+ci_scan:
+        ld      a, (hl)
+        or      a
+        jr      z, ci_size
+        call    hexval
+        jp      c, ci_name
+        inc     hl
+        jr      ci_scan
+ci_size:
+        ld      a, 1
+        call    tok_hex
+        jp      c, rc_badarg
+        ld      a, d
+        or      e
+        jp      z, rc_badarg             ; 0 is the query
+        ld      hl, 0
+        ld      (RD_BASE), hl            ; classic base
+        xor     a
+        ld      (RD_REQBACK), a         ; EMM backing
+        ex      de, hl
+        call    C_RINIT
+        jp      c, ri_fail
+        jp      ri_format
+ci_name:
+        ld      hl, (RD_BASE)
+        ld      (zp_oldbase), hl
+        ld      a, 1
+        call    tok_name
+        jp      c, rc_badarg
+        call    ep_lfindf
+        jp      c, ri_nfail
+        ld      de, 14
+        add     hl, de                  ; +14 head page
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl                      ; +16 size blocks
+        ld      a, (hl)
+        ld      (zp_tmp), a
+        inc     hl
+        ld      a, (hl)
+        ld      (zp_tmp + 1), a
+        ex      de, hl                  ; head page
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; page * 16 = base
+        ld      (RD_BASE), hl
+        xor     a
+        ld      (RD_REQBACK), a
+        ld      hl, (zp_tmp)
+        call    C_RINIT
+        jp      c, ri_nfail
+        jp      ri_format
+ri_nfail:
+        ld      hl, (zp_oldbase)
+        ld      (RD_BASE), hl
+        jp      ri_fail
+ci_three:
+        ld      a, 1
+        call    tok
+        ld      a, 'M'
+        call    tok_is
+        jp      z, ci_mm3
+        ld      a, 1
+        call    tok
+        ld      a, 'G'
+        call    tok_is
+        jp      z, ri_g_arg
+        jp      rc_usage
+ci_mm3:
+        ld      a, 2
+        call    tok_hex
+        jp      c, rc_badarg
+        ld      a, d
+        or      e
+        jp      z, rc_badarg
+        ex      de, hl
+        jr      ri_mmset
+ri_mmkeep:
+        ld      hl, (RD_BLOCKS)          ; keep current size
+        ld      a, h
+        or      l
+        jp      z, ri_fail              ; nothing to keep
+ri_mmset:
+        ld      a, 1
+        ld      (RD_REQBACK), a         ; MM backing
+        call    C_RINIT
+        jp      c, ri_fail
+        jp      ri_format
+; i g: GRAM composite (roadmap 194 setup, ported from
+; cmd_media.inc ri_g_*): load GRAMSV from drive 0,
+; acquire + initialise the plane hidden, load GWDRV,
+; initialise display-bank storage, read bank/pages,
+; then RINIT with rd_reqback = 2. Entering from the MM
+; backing is refused (the module loads would destroy
+; the live RAMDISK chain); go through EMM first.
+ri_g_arg:
+        ld      a, 2
+        call    tok_hex
+        jp      c, rc_badarg
+        ld      a, d
+        or      e
+        jp      z, rc_badarg
+        ex      de, hl
+        jp      ri_g_have
+ri_g_keep:
+        ld      hl, (RD_BLOCKS)
+        ld      a, h
+        or      l
+        jr      nz, ri_g_have
+        ld      hl, 256                 ; unconfigured: full
+ri_g_have:
+        ld      (ri_gcnt), hl
+        ld      a, (RD_BACK)
+        cp      1
+        jp      z, ri_gmm               ; MM live: via EMM
+        cp      2
+        jp      z, ri_g_rinit           ; already composite
+        ld      hl, ri_g_gramsv
+        call    ri_g_load
+        jp      c, ri_gfail             ; no GRAMSV drive 0
+        ld      a, 2
+        ld      (ri_gidx), a            ; acquire
+        ld      a, 'R'
+        call    ri_g_call
+        jp      c, ri_gfail             ; plane held
+        ld      a, 3
+        ld      (ri_gidx), a            ; init
+        ld      a, 'R'
+        ld      e, 1                    ; hide, then clear
+        call    ri_g_call
+        jr      c, ri_g_relerr
+        ld      hl, ri_g_gwdrv
+        call    ri_g_load
+        jr      c, ri_g_relerr          ; no GWDRV drive 0
+        ld      a, 1
+        ld      (ri_gidx), a            ; init
+        ld      a, 1                    ; display-bank storage
+        call    ri_g_call
+        jr      c, ri_g_relerr
+        ld      a, 2
+        ld      (ri_gidx), a            ; info
+        call    ri_g_call               ; b = bank, c = pages
+        ld      a, c
+        cp      12
+        jr      nz, ri_g_relerr         ; no 48 KB storage
+        ld      a, b
+        or      a
+        jr      z, ri_g_bank0
+        ld      a, 010h                 ; access-bank bit
+ri_g_bank0:
+        ld      (RD_GBANK), a
+ri_g_rinit:
+        ld      a, 2
+        ld      (RD_REQBACK), a
+        ld      hl, (ri_gcnt)
+        call    C_RINIT
+        jr      c, ri_g_relerr
+        jp      ri_format
+ri_g_relerr:
+        ld      hl, ri_g_gramsv
+        call    ri_g_load
+        jp      c, ri_gfail
+        ld      a, 4
+        ld      (ri_gidx), a            ; release
+        ld      a, 'R'
+        call    ri_g_call
+        jp      ri_gfail
+; ri_g_load: hl = 10-byte name record (+ magic/ID) ->
+; load from drive 0 to the recorded address (0x9000),
+; verify magic/ID, register the service table (gate at
+; 0x9004) in ri_gtab. Carry = failure.
+ri_g_load:
+        ld      (ri_gname), hl
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        ld      hl, 0
+        ld      (FR_OVR), hl
+        ld      a, (CUR_DRV)
+        ld      (ri_gsavdrv), a
+        xor     a
+        ld      (CUR_DRV), a            ; drive 0: the FD
+        rst     008h
+        db      SYS_FS_LOAD
+        ld      a, (ri_gsavdrv)
+        ld      (CUR_DRV), a
+        ret     c
+        ld      hl, (ri_gname)
+        ld      de, 10
+        add     hl, de
+        ld      de, 09000h
+        ld      b, 2
+        call    ri_g_cmp
+        ret     c
+        ld      hl, (ri_gname)
+        ld      de, 12
+        add     hl, de
+        ld      de, 09000h + 24         ; pool ID
+        ld      b, 4
+        call    ri_g_cmp
+        ret     c
+        call    09004h                  ; gate: hl = table
+        ld      (ri_gtab), hl
+        or      a
+        ret
+ri_g_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, ri_g_bad
+        inc     hl
+        inc     de
+        djnz    ri_g_cmp
+        or      a
+        ret
+ri_g_bad:
+        scf
+        ret
+ri_g_call:
+        push    af
+        ld      hl, (ri_gtab)
+        ld      a, (ri_gidx)
+        add     a, a
+        ld      c, a
+        ld      b, 0
+        add     hl, bc
+        inc     hl
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)
+        ld      h, b
+        ld      l, c
+        pop     af
+        jp      (hl)
+ri_g_gramsv:
+        db      "GRAMSV    ", "GR", "GRSV"
+ri_g_gwdrv:
+        db      "GWDRV     ", "GW", "GWDR"
+ri_gtab:        dw      0
+ri_gidx:        db      0
+ri_gcnt:        dw      0
+ri_gname:       dw      0
+ri_gsavdrv:     db      0
+; ri_format: format the RAMDISK (FS_INIT follows
+; cur_drv), write the harness signature, stay silent.
+ri_format:
+        ld      a, (CUR_DRV)
+        ld      (ri_savdrv), a
+        ld      a, 1
+        ld      (CUR_DRV), a
+        rst     008h
+        db      SYS_FS_INIT
+        jr      c, ri_initfail
+        ld      a, (ri_savdrv)
+        ld      (CUR_DRV), a
+        ld      hl, rd_sigtext
+        ld      de, RDSIG
+        ld      bc, 5
+        ldir
+        ld      hl, (RD_BLOCKS)
+        ld      (RDSIG + 5), hl
+        jp      rc_ok
+ri_initfail:
+        ld      a, (ri_savdrv)
+        ld      (CUR_DRV), a
+        jp      ri_fail
+ri_fail:
+        ld      hl, msg_rdfail
+        jp      rc_err
+ri_gfail:
+        ld      hl, msg_rdgfail
+        jp      rc_err
+ri_gmm:
+        ld      hl, msg_rdgmm
+        jp      rc_err
+ri_savdrv:      db      0
+rd_sigtext:     db      "RD-OK"
+ri_show_ok:
+        call    ri_show
+        jp      rc_ok
+; ri_show: print the RAMDISK configuration (TMSH i
+; with no argument). Always succeeds.
+ri_show:
+        ld      hl, (RD_BLOCKS)
+        ld      a, h
+        or      l
+        jr      nz, ri_have
+        ld      hl, msg_rdnone
+        call    C_PRTMSG
+        ld      hl, msg_rdmax
+        call    C_PRTMSG
+        ld      hl, RDMAX
+        call    C_HEX16
+        ld      hl, msg_rdsuf
+        jp      C_PRTMSG
+ri_have:
+        ld      hl, msg_rdpre
+        call    C_PRTMSG
+        ld      hl, (RD_BLOCKS)
+        call    C_HEX16
+        ld      hl, msg_rdsuf
+        call    C_PRTMSG
+        ld      a, (RD_BACK)
+        or      a
+        ld      hl, msg_rdbem
+        jr      z, ri_backing
+        cp      2
+        ld      hl, msg_rdbgr
+        jr      z, ri_backing
+        ld      hl, msg_rdbmm
+ri_backing:
+        jp      C_PRTMSG
+
+; =====================================================
+; n - main-memory pool images (cmd_mem.inc port)
+; =====================================================
+cmd_n:
+        ld      a, (rc_argc)
+        cp      1
+        jp      z, cn_list
+        ld      a, 1
+        call    tok
+        ld      a, 'I'
+        call    tok_is
+        jp      z, cmn_init
+        ld      a, 1
+        call    tok
+        ld      a, 'S'
+        call    tok_is
+        jp      z, cmn_store
+        ld      a, 1
+        call    tok
+        ld      a, 'R'
+        call    tok_is
+        jp      z, cmn_run
+        ld      a, 1
+        call    tok
+        ld      a, 'W'
+        call    tok_is
+        jp      z, cmn_write
+        ld      a, 1
+        call    tok
+        ld      a, 'F'
+        call    tok_is
+        jp      z, cmn_free
+        jp      rc_usage
+cn_list:
+        call    cmn_list
+        jp      c, rc_err1
+        jp      rc_ok
+rc_err1:
+        ld      a, 1
+        ld      (EXITCODE), a
+        ret
+; cmn_list: list images + free blocks. Carry set (and
+; "NO MEMORY POOL" printed) when not initialised.
+cmn_list:
+        call    C_MDIR
+        jr      c, cmn_none
+        rst     008h
+        db      SYS_MM_FREE             ; hl = free blocks
+        push    hl
+        ld      hl, MEMDIR + 16
+        ld      b, 8
+cmnl_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, cmnl_next
+        push    bc
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        call    prt_name                ; hl = entry + 10
+        ld      a, ' '
+        call    C_CONOUT
+        inc     hl
+        inc     hl                      ; +12 size
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        call    C_HEX16
+        ld      a, ' '
+        call    C_CONOUT
+        ex      de, hl                  ; entry + 13
+        inc     hl                      ; +14 load address
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        call    C_HEX16
+        call    C_CRLF
+        pop     bc
+        ex      de, hl                  ; entry + 15
+        inc     hl
+        djnz    cmnl_lp
+        jr      cmnl_tail
+cmnl_next:
+        ld      de, 16
+        add     hl, de
+        djnz    cmnl_lp
+cmnl_tail:
+        pop     hl                      ; free blocks
+        push    hl
+        ld      hl, msg_mmpre
+        call    C_PRTMSG
+        pop     hl
+        call    C_HEX16
+        ld      hl, msg_rdsuf
+        call    C_PRTMSG
+        or      a
+        ret
+cmn_none:
+        ld      hl, msg_mmnone
+        call    C_PRTMSG
+        scf
+        ret
+cmn_init:
+        ld      a, (rc_argc)
+        cp      2
+        jp      z, cmni_def
+        cp      3
+        jp      nz, rc_usage
+        ld      a, 2
+        call    tok_hex
+        jp      c, rc_badarg
+        ex      de, hl
+        jr      cmni_go
+cmni_def:
+        ld      hl, MEMMAXB
+cmni_go:
+        call    C_MINIT
+        jp      c, cmn_fail
+        jp      rc_ok                   ; silent change
+cmn_store:
+        ld      a, (rc_argc)
+        cp      5
+        jp      nz, rc_usage
+        ld      a, 2
+        call    tok_name
+        jp      c, rc_badarg
+        ld      a, 3
+        call    tok_hex                 ; address
+        jp      c, rc_badarg
+        ld      (MM_SRC), de
+        ld      a, 4
+        call    tok_hex                 ; length
+        jp      c, rc_badarg
+        ld      b, d
+        ld      c, e
+        ld      de, (MM_SRC)
+        ld      hl, NAMEBUF
+        call    C_MSTORE
+        jp      c, cmn_fail
+        jp      rc_ok
+cmn_free:
+        ld      a, (rc_argc)
+        cp      3
+        jp      nz, rc_usage
+        ld      a, 2
+        call    tok_name
+        jp      c, rc_badarg
+        ld      hl, NAMEBUF
+        call    C_MFREE
+        jp      c, cmn_fail
+        jp      rc_ok
+cmn_write:
+        ld      a, (rc_argc)
+        cp      4
+        jp      nz, rc_usage
+        ld      a, 2
+        call    tok_name
+        jp      c, rc_badarg
+        ld      a, 3
+        call    tok_hex                 ; address
+        jp      c, rc_badarg
+        ld      (MM_SRC), de
+        ld      a, 'W'
+        ld      (MM_SUB), a
+        jr      cmnr_common
+cmn_run:
+        ld      a, (rc_argc)
+        cp      3
+        jp      nz, rc_usage
+        ld      a, 2
+        call    tok_name
+        jp      c, rc_badarg
+        ld      a, 'R'
+        ld      (MM_SUB), a
+cmnr_common:
+        call    C_MDIR
+        jp      c, cmn_fail
+        ld      hl, NAMEBUF
+        rst     008h
+        db      SYS_MM_FIND
+        jp      c, cmn_fail
+        ld      (MM_ENT), hl
+        ld      de, 10
+        add     hl, de
+        ld      a, (hl)                 ; start block
+        ld      (MM_B), a
+        inc     hl
+        inc     hl                      ; +12 size
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (MM_REM), de
+        inc     hl                      ; +14 load address
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (MM_PTR), de
+        ld      (MM_TGT), de
+        ld      a, (MM_SUB)
+        cp      'W'
+        jr      nz, cmnr_dst
+        ld      de, (MM_SRC)            ; write-back target
+        ld      (MM_PTR), de
+        ld      (MM_TGT), de
+cmnr_dst:
+cmnr_lp:
+        ld      hl, (MM_REM)
+        ld      a, h
+        or      a
+        jr      nz, cmnr_full
+        ld      b, h
+        ld      c, l
+        jr      cmnr_cp
+cmnr_full:
+        ld      bc, 256
+cmnr_cp:
+        push    bc
+        ld      a, (MM_B)
+        rst     008h
+        db      SYS_MM_BLK              ; hl = source block
+        ld      de, (MM_PTR)
+        ldir
+        ld      (MM_PTR), de
+        pop     bc
+        ld      hl, (MM_REM)
+        or      a
+        sbc     hl, bc
+        ld      (MM_REM), hl
+        ld      a, h
+        or      l
+        jr      z, cmnr_go
+        ld      a, (MM_B)
+        rst     008h
+        db      SYS_MM_FAT              ; hl = FAT value
+        ld      a, h
+        cp      080h
+        jp      nz, cmn_fail            ; chain too short
+        ld      a, l
+        ld      (MM_B), a
+        jr      cmnr_lp
+cmnr_go:
+        ld      a, (MM_SUB)
+        cp      'W'
+        jp      z, rc_ok                ; written, not run
+        xor     a
+        ld      (ARGBUF), a             ; argc = 0 for image
+        ld      hl, (MM_TGT)            ; HL = entry address
+        ld      de, ARGBUF              ; empty argument text
+        rst     008h
+        db      SYS_EXEC_ADDR           ; RET returns via the
+                                        ; kernel restore entry
+                                        ; to the front
+        jp      rc_ok                   ; not reached normally
+cmn_fail:
+        ld      hl, msg_mmfail
+        jp      rc_err
+
+; =====================================================
+; z - EMM pool name layer (cmd_pool.inc port)
+; =====================================================
+cmd_z:
+        ld      a, (rc_argc)
+        cp      1
+        jp      z, cz_list
+        cp      3
+        jp      nz, rc_usage
+        ld      a, 1
+        call    tok
+        ld      a, 'F'
+        call    tok_is
+        jp      z, zp_fcmd
+        ; allocate: z NAME BLOCKS
+        ld      a, 1
+        call    tok_name
+        jp      c, rc_badarg
+        ld      a, 2
+        call    tok_hex
+        jp      c, rc_badarg
+        ld      (zp_size), de
+        call    ep_lfindf
+        jp      nc, zp_dup
+        ld      a, (zp_lempty)
+        cp      0ffh
+        jp      z, zp_full
+        ld      (zp_lslot), a
+        call    zp_getown
+        jp      c, zp_noemm_e
+        ld      hl, (zp_size)           ; pages = ceil(/16)
+        ld      a, l
+        and     0fh
+        ld      (zp_tmp), a
+        ld      b, 4
+zp_pg:
+        srl     h
+        rr      l
+        djnz    zp_pg
+        ld      a, (zp_tmp)
+        or      a
+        jr      z, zp_pg2
+        inc     hl
+zp_pg2:
+        ld      (zp_pages), hl
+        ld      a, 6                    ; allocate
+        call    zp_svc
+        jp      c, zp_noemm_e
+        ld      hl, (zp_pages)
+        ld      a, (zp_own)
+        ld      c, 0
+        call    zp_call                 ; hl page, de id
+        jp      c, zp_err
+        ld      (zp_head), hl
+        ld      a, (zp_lslot)
+        call    zp_nptrf
+        ex      de, hl                  ; de = ledger entry
+        ld      hl, NAMEBUF
+        ld      bc, 10
+        ldir                            ; name
+        ld      hl, NAMEBUF
+        ld      bc, 4
+        ldir                            ; key = name[0..3]
+        ld      hl, (zp_head)
+        ex      de, hl                  ; entry + 14
+        ld      (hl), e                 ; head page
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      a, (zp_size)
+        ld      (hl), a                 ; size blocks
+        inc     hl
+        ld      a, (zp_size + 1)
+        ld      (hl), a
+        inc     hl
+        xor     a
+        ld      (hl), a                 ; flags
+        inc     hl                      ; +19 extent slot
+        push    hl
+        call    zp_xfind
+        pop     hl
+        ld      (hl), a
+        ld      (zp_xslot), a
+        call    zp_xptrf               ; patch extent entry
+        ld      de, 5
+        add     hl, de                  ; +5 flags
+        ld      a, (hl)
+        or      04h                     ; NAMED
+        ld      (hl), a
+        ld      de, 3
+        add     hl, de                  ; +8 ledger index
+        ld      a, (zp_lslot)
+        ld      (hl), a
+        jp      rc_ok                   ; silent change
+zp_xfind:
+        xor     a
+        ld      b, EP_MAXEXT
+zpxf_w:
+        push    af
+        push    bc
+        call    zp_xptrf
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      hl, (zp_head)
+        or      a
+        sbc     hl, de
+        jr      z, zpxf_hit
+        pop     bc
+        pop     af
+        inc     a
+        djnz    zpxf_w
+        ld      a, 0ffh
+        ret
+zpxf_hit:
+        pop     bc
+        pop     af
+        ret
+zp_fcmd:
+        ld      a, 2
+        call    tok_name
+        jp      c, rc_badarg
+        call    ep_lfindf
+        jp      c, zp_nf6
+        ld      (zp_lent), hl
+        ld      de, 18
+        add     hl, de                  ; +18 flags
+        ld      a, (hl)
+        bit     0, a
+        jp      nz, zp_rsv7             ; reserved name
+        inc     hl
+        ld      a, (hl)                 ; +19 extent slot
+        ld      (zp_xslot), a
+        ld      hl, (zp_lent)
+        ld      de, 14
+        add     hl, de                  ; +14 head page
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (zp_head), de
+        ld      a, (zp_xslot)
+        call    zp_xptrf
+        ld      de, 5
+        add     hl, de
+        ld      a, (hl)
+        and     0fbh                    ; clear NAMED
+        ld      (hl), a
+        ld      a, 7                    ; free by page
+        call    zp_svc
+        jp      c, zp_noemm_e
+        xor     a                       ; mode 0: by page
+        ld      hl, (zp_head)
+        call    zp_call
+        jp      c, zp_err
+        ld      hl, (zp_lent)
+        ld      (hl), 0                 ; clear the name
+        jp      rc_ok
+cz_list:
+        call    zp_list
+        jp      c, rc_err1
+        jp      rc_ok
+; zp_list: ledger + free summary. Carry set (and
+; "NO EMM POOL" printed) when there is no pool.
+zp_list:
+        ld      a, 2                    ; report
+        call    zp_svc
+        jr      c, zp_noemm
+        call    zp_call                 ; hl free, bc largest
+        jr      c, zp_noemm
+        ld      (zp_rfree), hl
+        ld      h, b
+        ld      l, c
+        ld      (zp_rlarg), hl
+        ld      hl, EP_NTAB
+        ld      (zp_tmp), hl
+        ld      b, EP_MAXLED
+zp_w:
+        push    bc
+        ld      hl, (zp_tmp)
+        ld      a, (hl)
+        or      a
+        jr      z, zp_wn
+        ld      b, 10
+zp_nc:
+        ld      a, (hl)
+        push    bc
+        push    hl
+        call    C_CONOUT
+        pop     hl
+        pop     bc
+        inc     hl
+        djnz    zp_nc
+        ld      a, ' '
+        call    C_CONOUT
+        ld      hl, (zp_tmp)
+        ld      de, 14
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        call    C_HEX16
+        ld      a, ' '
+        call    C_CONOUT
+        ld      hl, (zp_tmp)
+        ld      de, 16
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        call    C_HEX16
+        call    C_CRLF
+zp_wn:
+        ld      hl, (zp_tmp)
+        ld      de, 20
+        add     hl, de
+        ld      (zp_tmp), hl
+        pop     bc
+        djnz    zp_w
+        ld      hl, msg_zfree
+        call    C_PRTMSG
+        ld      hl, (zp_rfree)
+        call    C_HEX16
+        ld      hl, msg_zlarg
+        call    C_PRTMSG
+        ld      hl, (zp_rlarg)
+        call    C_HEX16
+        call    C_CRLF
+        or      a
+        ret
+zp_noemm:
+        ld      hl, msg_znoemm
+        call    C_PRTMSG
+        scf
+        ret
+zp_noemm_e:
+        ld      hl, msg_znoemm_e
+        jp      rc_err
+zp_dup:
+        ld      hl, msg_zdup
+        jp      rc_err
+zp_full:
+        ld      a, 4
+        jr      zp_err
+zp_nf6:
+        ld      a, 6
+        jr      zp_err
+zp_rsv7:
+        ld      a, 7
+zp_err:                                 ; a = pool error code
+        cp      3
+        jr      z, zp_e3
+        cp      4
+        jr      z, zp_e3
+        cp      5
+        jr      z, zp_e5
+        cp      6
+        jr      z, zp_e6
+        cp      7
+        jr      z, zp_e7
+        ld      hl, msg_zfail
+        jp      rc_err
+zp_e3:
+        ld      hl, msg_zfull
+        jp      rc_err
+zp_e5:
+        ld      hl, msg_zdup
+        jp      rc_err
+zp_e6:
+        ld      hl, msg_znf
+        jp      rc_err
+zp_e7:
+        ld      hl, msg_zrsv
+        jp      rc_err
+
+; --- EMM pool name-layer plumbing (cmd_pool.inc port) ---
+ep_tab:
+        ld      hl, (zp_tab)
+        ld      a, h
+        or      l
+        ret     nz
+        call    C_EPADR
+        ret     c
+        ld      (zp_tab), hl
+        or      a
+        ret
+ep_ent:
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        inc     hl
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        ret
+zp_call:
+        push    hl
+        ld      hl, (zp_fn)
+        ex      (sp), hl
+        ret
+zp_svc:
+        ld      (zp_svix), a
+        call    ep_tab
+        ret     c
+        ld      hl, (zp_tab)
+        ld      a, (zp_svix)
+        call    ep_ent
+        ld      (zp_fn), hl
+        or      a
+        ret
+zp_getown:
+        ld      a, (zp_own)
+        or      a
+        ret     nz
+        ld      a, 4                    ; user start
+        call    zp_svc
+        ret     c
+        ld      hl, zp_key
+        call    zp_call                 ; a = user slot
+        ret     c
+        inc     a                       ; owner = slot + 1
+        ld      (zp_own), a
+        or      a
+        ret
+zp_key:
+        db      "SHEL"
+zp_nptrf:
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        ld      e, l
+        ld      d, h
+        add     hl, hl
+        add     hl, hl
+        add     hl, de                  ; *20
+        ld      de, EP_NTAB
+        add     hl, de
+        ret
+zp_xptrf:
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        ld      e, l
+        ld      d, h
+        add     hl, hl
+        add     hl, de                  ; *12
+        ld      de, EP_XTAB
+        add     hl, de
+        ret
+; ep_lfindf: NAMEBUF in the ledger -> carry clear,
+; hl = entry, a = slot; carry set = not found and
+; (zp_lempty) = first empty slot or 0FFh. Carry set
+; also when there is no pool (ep_tab fails first, so
+; the cold init has registered the RAMDISK entry
+; before any ledger write).
+ep_lfindf:
+        call    ep_tab
+        ret     c
+        ld      a, 0ffh
+        ld      (zp_lempty), a
+        xor     a
+        ld      (zp_lcur), a
+        ld      b, EP_MAXLED
+eplf_w:
+        push    bc
+        ld      a, (zp_lcur)
+        call    zp_nptrf
+        ld      a, (hl)
+        or      a
+        jr      z, eplf_e
+        ld      de, NAMEBUF
+        ld      b, 10
+eplf_c:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, eplf_n
+        inc     hl
+        inc     de
+        djnz    eplf_c
+        pop     bc
+        ld      a, (zp_lcur)
+        call    zp_nptrf
+        ld      a, (zp_lcur)
+        or      a
+        ret
+eplf_e:
+        ld      a, (zp_lempty)
+        cp      0ffh
+        jr      nz, eplf_n
+        ld      a, (zp_lcur)
+        ld      (zp_lempty), a
+eplf_n:
+        pop     bc
+        ld      a, (zp_lcur)
+        inc     a
+        ld      (zp_lcur), a
+        djnz    eplf_w
+        scf
+        ret
+
+rc_argc:        db      0
+zp_tab:         dw      0
+zp_fn:          dw      0
+zp_svix:        db      0
+zp_own:         db      0
+zp_size:        dw      0
+zp_pages:       dw      0
+zp_head:        dw      0
+zp_tmp:         dw      0
+zp_oldbase:     dw      0
+zp_rfree:       dw      0
+zp_rlarg:       dw      0
+zp_lempty:      db      0
+zp_lcur:        db      0
+zp_lslot:       db      0
+zp_lent:        dw      0
+zp_xslot:       db      0
+
+msg_prefix:     db      "RESCTL: ", 0
+msg_banner:     db      "RESCTL - RESOURCE CONTROL (I/N/Z)", 13, 10, 0
+msg_usage:      db      "USAGE RESCTL [I|N|Z ...]", 13, 10, 0
+msg_badarg:     db      "BAD ARGUMENT", 13, 10, 0
+msg_rdfail:     db      "RAMDISK INIT FAILED", 13, 10, 0
+msg_rdgfail:    db      "GRAM SETUP FAILED (DRIVE 0 GRAMSV/GWDRV?)", 13, 10, 0
+msg_rdgmm:      db      "MM LIVE - GO VIA EMM FIRST", 13, 10, 0
+msg_rdnone:     db      "RAMDISK NOT INITIALIZED", 13, 10, 0
+msg_rdmax:     db      "MAX ", 0
+msg_rdpre:      db      "RAMDISK ", 0
+msg_rdsuf:      db      " BLOCKS (X256 BYTES)", 13, 10, 0
+msg_rdbem:      db      "BACKING: EMM", 13, 10, 0
+msg_rdbmm:      db      "BACKING: MEM", 13, 10, 0
+msg_rdbgr:      db      "BACKING: GRAM+MEM", 13, 10, 0
+msg_mmpre:      db      "MEMORY ", 0
+msg_mmnone:     db      "NO MEMORY POOL", 13, 10, 0
+msg_mmfail:     db      "MEMORY POOL FAILED", 13, 10, 0
+msg_zfree:      db      "FREE ", 0
+msg_zlarg:      db      " LARGEST ", 0
+msg_zfull:      db      "POOL FULL", 13, 10, 0
+msg_zdup:       db      "DUP NAME", 13, 10, 0
+msg_znf:        db      "NOT FOUND", 13, 10, 0
+msg_zrsv:       db      "RESERVED", 13, 10, 0
+msg_zfail:      db      "EMM POOL FAILED", 13, 10, 0
+msg_znoemm:     db      "NO EMM POOL", 13, 10, 0
+msg_znoemm_e:   db      "NO EMM POOL", 13, 10, 0

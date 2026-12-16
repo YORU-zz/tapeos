@@ -129,3 +129,4 @@ n f 名前
 - [標準シェルの最低限コマンド](../shell-commands.md)
 - [G：実行](shell-g.md)
 - [I：RAMDISK の初期化](shell-i.md)
+- [RESCTL：リソース管理（i／n／z の外部コマンド版）](resctl.md)

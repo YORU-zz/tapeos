@@ -56,5 +56,6 @@ RAMDISK 0040 BLOCKS (X256 BYTES)
 
 - [標準シェルコマンド リファレンス](../command-reference.md)
 - [標準シェルの最低限コマンド](../shell-commands.md)
+- [RESCTL：リソース管理（i／n／z の外部コマンド版）](resctl.md)
 - [U：ドライブ選択](shell-u.md)
 - [F：ファイル一覧](shell-f.md)

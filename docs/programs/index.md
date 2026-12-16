@@ -44,6 +44,7 @@
 | [ime.md](ime.md) | IME：ローマ字→半角カタカナ入力 |
 | [gramon.md](gramon.md) | GRAMON／GRAMOFF：グラフィック面の表示切替 |
 | [width.md](width.md) | WIDTH：テキスト桁数の切替（40／80） |
+| [resctl.md](resctl.md) | RESCTL：リソース管理（標準シェル i／n／z の外部コマンド版） |
 | [rgcs.md](rgcs.md) | RGCS：PCG／外字エディタ（GAIJI8 作成・編集） |
 | [gwdrv.md](gwdrv.md) | GWDRV／GWTST：GRAM 窓ドライバと実証 |
 | [gramsv.md](gramsv.md) | GRAMSV／GRMTST：GRAM リソース管理層と実証 |

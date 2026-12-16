@@ -468,10 +468,11 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | IME | ローマ字→半角カタカナ入力（ESCトグル） | shell.d88、uni.d88、uni3.d88 | [programs/ime.md](programs/ime.md) |
 | GRAMON／GRAMOFF | グラフィック面の表示切替（GVRAM表示規約） | shell.d88、uni.d88 | [programs/gramon.md](programs/gramon.md) |
 | WIDTH | テキスト桁数の切替（40／80）・現在桁数の表示 | shell.d88、uni3.d88 | [programs/width.md](programs/width.md) |
+| RESCTL | リソース管理（標準シェル i／n／z 相当：RAMDISK裏付け・常駐イメージ・EMM名前層） | shell.d88、uni3.d88 | [programs/resctl.md](programs/resctl.md) |
 | RGCS | PCG／外字エディタ（GAIJI8 作成・編集、生ダンプ入出力） | uni3.d88、mdv.d88 | [programs/rgcs.md](programs/rgcs.md) |
 | CAPSUM／CAPDET | 能力サマリ／詳細表ドライバ（3値問い合わせ） | shell.d88、uni.d88 | [programs/capability.md](programs/capability.md) |
 | STDIOTST | stdio ライブラリ実証（入出力切り替え） | uni3.d88 | [programs/stdio.md](programs/stdio.md) |
-| SYSTST | システムコール層（RST 08H）実証 | shell.d88 | [syscall.md](syscall.md) |
+| SYSTST | システムコール層（RST 08H）実証 | uni2.d88 | [syscall.md](syscall.md) |
 | GWDRV／GWTST | GRAM 窓ドライバ（4KB窓越し読み書き）と実証 | shell.d88、uni3.d88 | [programs/gwdrv.md](programs/gwdrv.md) |
 | GRAMSV／GRMTST | GRAM リソース管理層（所有・調停）と実証 | uni3.d88 | [programs/gramsv.md](programs/gramsv.md) |
 | HOOKSV／HOOKTST | フック管理者（KEYIN／CONOUT チェーン＋GETLIN 単一所有）と実証 | uni3.d88 | [programs/hooksv.md](programs/hooksv.md) |
@@ -585,6 +586,12 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 - `r width` → `g 4000 80` で 80 桁、`g 4000 40` で 40 桁へ戻ります。引数なしは現在の桁数を表示し、引数形式は無言、`-V` はバナーです（ロードマップ232）。状態はコンソール層が保持し、標準シェル TMSH／TSHELL／TSCMSH で共通です。切替時は画面が消去されます。
 - 実体は X1 のみで、他機種は定義済み失敗です。標準シェルの行入力長やエディタ等の消費者追随は別項目です。
 - 詳細：[programs/width.md](programs/width.md)
+
+### RESCTL：リソース管理（i／n／z の外部コマンド版）
+
+- 標準シェル TMSH の `i`（RAMDISK 裏付け）／`n`（常駐イメージ）／`z`（EMM プール名前層）と同じ管理を外部コマンド化したものです。TSHELL／TSCMSH からも同じに実行でき、`.tshrc` の常駐読み込み行にも通常の外部プログラムとして書けます。標準シェルの内蔵 `i`／`n`／`z` は残っています。
+- `r resctl` → `g 4000 i 40` の形で使います（TSHELL では `resctl i 40`）。引数なしは i／n／z の現況要約、一覧・現況表示以外は無言、`-V` はバナー、エラーは `RESCTL: ...` 1行＋終了コード1です。数値は16進です。
+- 詳細：[programs/resctl.md](programs/resctl.md)
 
 ### RGCS：PCG／外字エディタ
 

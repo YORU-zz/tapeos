@@ -90,6 +90,8 @@
 #   capdet.bin        CAPDET capability detail driver
 #                     (TOSD program, load 0x4000; roadmap 94)
 #   width.bin         WIDTH text column switch 40/80
+#   resctl.bin        RESCTL resource control (TMSH i/n/z
+#                     as an external command, X1 classic)
 #   rgcs.bin          RGCS PCG / gaiji editor (GAIJI8)
 #                     (TOSD program, load 0x4000;
 #                     roadmap 232)
@@ -430,6 +432,19 @@ PYEOF
 # WIDTH (roadmap 232): text column mode switch 40/80 via
 # SYS_DISP_MODE; no argument reports the current width.
 "$PASMO" src/width.z80 build/width.bin build/width.lst
+# RESCTL: TMSH i/n/z (RAMDISK backing / MM pool images /
+# EMM pool name layer) as an external command, so TSHELL
+# and TSCMSH reach the same resource management. The
+# TMSH built-ins stay. Packed on shell.d88 and uni3.d88
+# (with GRAMSV/GWDRV/HOOKSV); uni.d88 is exactly full.
+# SYSTST/IMETEST moved uni3 -> uni2 to make room.
+"$PASMO" src/resctl.z80 build/resctl.bin build/resctl.lst
+python3 - <<'PYEOF'
+import os
+n = os.path.getsize("build/resctl.bin")
+assert n <= 2816, f"resctl.bin too big: {n} (11 records)"
+print(f"resctl.bin: {n} bytes (cap 2816) PASS")
+PYEOF
 # RGCS (user request 2026-12-15): PCG / gaiji editor.
 # Edits the GAIJI8 file on the machine (ku 85..94);
 # raw-dump import/export links tools/mkgaiji.
@@ -1020,6 +1035,7 @@ tools/putfiles build/shell.d88 --fs1 \
     build/gramon.bin GRAMON 0x4000 \
     build/gramoff.bin GRAMOFF 0x4000 \
     build/width.bin WIDTH 0x4000 \
+    build/resctl.bin RESCTL 0x4000 \
     build/capsum.bin CAPSUM 0x4000 \
     build/capdet.bin CAPDET 0x4000 \
     build/fsmven.bin .FSMVEN 0xefa0 \
@@ -1497,6 +1513,8 @@ tools/putfiles build/uni2.d88 --fs1 \
     build/tar.bin TAR 0x4000 \
     build/cpmwrap.bin CPMWRAP 0x4000 \
     build/cpmgst.bin CPMGST 0x0100 \
+    build/systst.bin SYSTST 0x4000 \
+    build/imetest.bin IMETEST 0x4000 \
     src/cpmld.scm CPMLD.SCM 0
 # Disk 3 (uni3.d88, 2026-12-15 user decision: three
 # disks are fine): the PATH/LIBPATH consumer growth
@@ -1546,7 +1564,6 @@ tools/putfiles build/uni3.d88 --fs1 \
     build/kanji.bin KANJI 0x4000 \
     build/keymon.bin KEYMON 0x4000 \
     build/blink.bin BLINK 0x4000 \
-    build/systst.bin SYSTST 0x4000 \
     build/rmm.bin RMM 0x4000 \
     build/stdiotst.bin STDIOTST 0x4000 \
     build/diff.bin DIFF 0x4000 \
@@ -1579,8 +1596,8 @@ tools/putfiles build/uni3.d88 --fs1 \
     build/jcon.bin JCON 0x4000 \
     build/jcontst.bin JCONTST 0x4000 \
     build/ime.bin IME 0x4000 \
-    build/imetest.bin IMETEST 0x4000 \
     build/width.bin WIDTH 0x4000 \
+    build/resctl.bin RESCTL 0x4000 \
     build/rgcs.bin RGCS 0x4000 \
     build/tscmsh.bin TSCMSH 0x4000 \
     build/tscmovl.bin .TSCMOVL 0 \
