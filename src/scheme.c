@@ -33,7 +33,7 @@ static int load_from(int drv)
     char *dst;
     char *nm;
     old = __cc_peek(K_CURDRV);
-    nm = "SCMCORE   ";
+    nm = ".SCMCORE  ";
     dst = (char *)K_NAMEBUF;
     while (*nm)
         *dst++ = *nm++;

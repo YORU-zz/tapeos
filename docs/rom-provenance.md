@@ -34,7 +34,7 @@ sha256 と実物が違えば失敗」を判定するものです。バイナリ�
   と NOTICE を参照してください）。
 - `src/misaki8.fnt`：同じ変換で得たフォントデータの単体ファイル
   です。MDV の漢字表示用に `images/mdv.d88` と `images/uni.d88` へ
-  `MISAKI8` として収録します。条件は上記グリフと同じです。
+  `.MISAKI8` として収録します。条件は上記グリフと同じです。
 - `tools/stub-template.bin`：TOSR 自己再配置スタブのテンプレート
   （本プロジェクトのソース由来、MIT）。
 - `dict/kjdict-s.bin`：SKK-JISYO.S（skk-dev/dict）から
@@ -42,8 +42,8 @@ sha256 と実物が違えば失敗」を判定するものです。バイナリ�
   です。ライセンスは GPL-2.0-or-later で、生成元テキスト
   `dict/SKK-JISYO.S` と GPL 本文 `dict/COPYING.GPL-2.0` を
   同梱します（NOTICE 参照）。同じ辞書は `images/mdv.d88` 内に
-  `KJDICT` ファイルとして収録されています（同じ辞書は
-  `images/uni2.d88` にも `KJDICT` として収録されています。その部分の条件は
+  `.KJDICT` ファイルとして収録されています（同じ辞書は
+  `images/uni2.d88` にも `.KJDICT` として収録されています。その部分の条件は
   GPL-2.0-or-later です）。
 - `build/` 配下：`build.sh` がソースから生成する中間・最終生成物
   です。外部由来のバイナリは含みません。

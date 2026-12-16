@@ -1,4 +1,4 @@
-# CFIO／CFIOTST：共通ファイルサービスと並行オープンの実証
+# .CFIO／CFIOTST：共通ファイルサービスと並行オープンの実証
 
 CFIO は 0x9000 席の共通ファイルサービスです。外来形式
 （FAT／CP/M／Hu-BASIC、[interface-spec §3.8](../interface-spec.md)）と

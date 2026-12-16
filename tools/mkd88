@@ -56,7 +56,7 @@ is treated as the two-stage boot stub: the byte after the
 configuration, default 0xff = use the TOSR trailer's origin
 page) is patched to page XX (hex) before imaging, so the
 stub will relocate the shell body to page XX when it loads
-it from the TOSD file "TOSBODY" on the disk.
+it from the TOSD file ".TOSBODY" on the disk.
 """
 import struct
 import sys

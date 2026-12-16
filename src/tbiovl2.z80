@@ -711,8 +711,8 @@ w2s_reload:
 w2s_fail:
         scf
         ret
-w2_nm_tbiovl:   db      "TBIOVL    "
-w2_nm_drv:      db      "TBIOVL3   "
+w2_nm_tbiovl:   db      ".TBIOVL   "
+w2_nm_drv:      db      ".TBIOVL3  "
 
 msg_edp: db     ": ", 0
 msg_edt: db     "> ", 0

@@ -119,7 +119,7 @@ dbg_noovl:
 dbg_msg_noovl:
         db      "NO DBGOVL", 13, 10, 0
 dbg_ovl_name:
-        db      "DBGOVL    "            ; NAMEBUF form (10, padded)
+        db      ".DBGOVL   "            ; NAMEBUF form (10, padded)
 
 ; ---------------------------------------------------------------
 ; dbg_load_ovl: load DBGOVL to DBG_SEAT from the current

@@ -2400,7 +2400,7 @@ z_call:
                                         ; have replaced EDIRBUF
         jp      ed_loop
 znm_edis:
-        db      "EDIS      "
+        db      ".EDIS     "
 z_rec:          dw      0
 z_rem:          dw      0
 z_dst:          dw      0

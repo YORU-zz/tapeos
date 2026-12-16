@@ -766,7 +766,7 @@ word_query:     db      "QUERY", 0
 shdw_name:      db      "JCONSHDW  "
 font_name:      db      "MDVFONT   "
 gaiji_name:     db      "GAIJI8    "
-dict_name:      db      "KJDICT    "
+dict_name:      db      ".KJDICT   "
 ime_name:       db      "IME       "
 msg_on:         db      "JCON ON", 13, 10, 0
 msg_nofont:     db      "JCON: NO MISAKI8 FONT (GETA)", 13, 10, 0

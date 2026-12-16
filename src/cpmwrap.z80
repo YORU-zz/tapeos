@@ -577,7 +577,7 @@ rn_fail:
         ret
 
 name_tosbody:
-        db      "TOSBODY   "
+        db      ".TOSBODY  "
 
 svc_ensure:
         ld      hl, svc_table

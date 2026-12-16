@@ -20,8 +20,8 @@ HOST_VARS_SIZE  equ     0d500h - frag_len
         org     capstk
         include "scdrvswap.inc"
 host_ovl_name:
-        db      "TBIOVL    "
+        db      ".TBIOVL   "
 drv_ovl_name:
-        db      "TBIOVL3   "
+        db      ".TBIOVL3  "
 
         end

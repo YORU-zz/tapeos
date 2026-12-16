@@ -15,7 +15,7 @@
 #                     install as IPLROM.X1 (docs/boot-and-ipl.md)
 #   bootstub.bin      two-stage boot stub (roadmap 50): loaded by
 #                     the IPL from the FD system area, it loads the
-#                     shell body (the TOSBODY file, a TOSR image)
+#                     shell body (the .TOSBODY file, a TOSR image)
 #                     from the TOSD data area and relocates it
 #   tapeos-x1.tosr    the shell body as a TOSR relocatable image
 #                     (made by tools/mkreloc)
@@ -185,7 +185,7 @@ echo "== assemble =="
 # (tools/address-ledger.json); drift fails the build.
 tools/address_ledger check build/tapeos-shell.lst build/epool.lst
 # Two-stage boot (roadmap 50): the stub the IPL loads, and the
-# shell body packaged as a TOSR relocatable image (TOSBODY).
+# shell body packaged as a TOSR relocatable image (.TOSBODY).
 "$PASMO" src/ipl_x1.z80 build/ipl.bin build/ipl.lst
 "$PASMO" src/bootstub_core.z80 build/bootstub-core.bin
 "$PASMO" -I build src/bootstub_x1.z80 build/bootstub.bin build/bootstub.lst
@@ -879,7 +879,7 @@ PYEOF
 tools/mktscm src/tscore.inc build/tscm-gen.inc
 "$PASMO" -I src -I build src/tscm.z80 build/tscm.bin build/tscm.lst
 # TSCMSH: the extended shell (roadmap 88).  Same source
-# with SHVARIANT=1; SHBODY.SCM (src/shbody.scm) is the
+# with SHVARIANT=1; .SHBODY (src/shbody.scm) is the
 # mandatory auto-load shell body.
 "$PASMO" --equ SHVARIANT=1 -I src -I build src/tscm.z80 build/tscmsh.bin build/tscmsh.lst
 python3 - <<'PYEOF'
@@ -919,17 +919,17 @@ echo "== disk / tape images =="
 tools/mkd88 build/tapeos.bin build/tapeos.d88
 tools/mkd88 build/bootstub.bin build/shell.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/shell.d88 --fs1 \
-    build/tapeos-x1.tosr TOSBODY 0x2000 \
-    build/shell-front.bin SHELL 0x4000 \
-    build/epool.bin EPOOL 0xd000 \
-    build/gtledit-x1.bin GTLEDIT 0xe180 \
-    build/dbgovl.bin DBGOVL 0xefa0 \
-    build/scmcore.bin SCMCORE 0x9000 \
-    build/scmcore2.bin SCMCORE2 0xc800 \
-    build/cfio.bin CFIO 0x9000 \
+    build/tapeos-x1.tosr .TOSBODY 0x2000 \
+    build/shell-front.bin .SHELL 0x4000 \
+    build/epool.bin .EPOOL 0xd000 \
+    build/gtledit-x1.bin .GTLEDIT 0xe180 \
+    build/dbgovl.bin .DBGOVL 0xefa0 \
+    build/scmcore.bin .SCMCORE 0x9000 \
+    build/scmcore2.bin .SCMCORE2 0xc800 \
+    build/cfio.bin .CFIO 0x9000 \
     build/tscm.bin TSCM 0x4000 \
     build/tscmsh.bin TSCMSH 0x4000 \
-    src/shbody.scm SHBODY.SCM 0 \
+    src/shbody.scm .SHBODY 0 \
     build/awk.bin AWK 0x4000 \
     src/SUM.AWK SUM.AWK 0 \
     src/RE.AWK RE.AWK 0 \
@@ -951,26 +951,26 @@ tools/putfiles build/shell.d88 --fs1 \
     build/width.bin WIDTH 0x4000 \
     build/capsum.bin CAPSUM 0x4000 \
     build/capdet.bin CAPDET 0x4000 \
-    build/fsmven.bin FSMVEN 0xefa0 \
-    build/fs2mod.bin FS2MOD 0xd000 \
-    build/cpmod.bin CPMOD 0xd000 \
+    build/fsmven.bin .FSMVEN 0xefa0 \
+    build/fs2mod.bin .FS2MOD 0xd000 \
+    build/cpmod.bin .CPMOD 0xd000 \
     build/cpmtst.bin CPMTST 0x4000 \
-    build/fatmod.bin FATMOD 0xd000 \
-    build/fatutl.bin FATUTL 0xd000 \
+    build/fatmod.bin .FATMOD 0xd000 \
+    build/fatutl.bin .FATUTL 0xd000 \
     build/fattst.bin FATTST 0x4000 \
-    build/sosmod.bin SOSMOD 0xd000 \
-    build/sosutl.bin SOSUTL 0xd000 \
+    build/sosmod.bin .SOSMOD 0xd000 \
+    build/sosutl.bin .SOSUTL 0xd000 \
     build/sosmtst.bin SOSMTST 0x4000 \
-    build/mnxmod.bin MNXMOD 0xd000 \
-    build/mnxutl.bin MNXUTL 0xd000 \
-    build/mnxwrt.bin MNXWRT 0xd000 \
-    build/mnxcmt.bin MNXCMT 0xd000 \
-    build/mnxdel.bin MNXDEL 0xd000 \
-    build/mnxmkl.bin MNXMKL 0xd000 \
-    build/mnxfmt.bin MNXFMT 0xd000 \
-    build/mnxrb.bin MNXRB 0xd000 \
+    build/mnxmod.bin .MNXMOD 0xd000 \
+    build/mnxutl.bin .MNXUTL 0xd000 \
+    build/mnxwrt.bin .MNXWRT 0xd000 \
+    build/mnxcmt.bin .MNXCMT 0xd000 \
+    build/mnxdel.bin .MNXDEL 0xd000 \
+    build/mnxmkl.bin .MNXMKL 0xd000 \
+    build/mnxfmt.bin .MNXFMT 0xd000 \
+    build/mnxrb.bin .MNXRB 0xd000 \
     build/mnxtst.bin MNXTST 0x4000 \
-    build/fs2utl.bin FS2UTL 0xd000 \
+    build/fs2utl.bin .FS2UTL 0xd000 \
     build/fs2tst.bin FS2TST 0x4000 \
     build/gwdrv.bin GWDRV 0x9000 \
     build/gwtst.bin GWTST 0x4000 \
@@ -1003,31 +1003,31 @@ tools/putfiles build/shell.d88 --fs1 \
     build/patch.bin PATCH 0x4000
 tools/mkd88 build/bootstub.bin build/fd.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/fd.d88 --fs1 \
-    build/tapeos-x1.tosr TOSBODY 0x2000 \
-    build/shell-front.bin SHELL 0x4000 \
-    build/fsmven.bin FSMVEN 0xefa0 \
-    build/fs2mod.bin FS2MOD 0xd000 \
-    build/cpmod.bin CPMOD 0xd000 \
+    build/tapeos-x1.tosr .TOSBODY 0x2000 \
+    build/shell-front.bin .SHELL 0x4000 \
+    build/fsmven.bin .FSMVEN 0xefa0 \
+    build/fs2mod.bin .FS2MOD 0xd000 \
+    build/cpmod.bin .CPMOD 0xd000 \
     build/cpmtst.bin CPMTST 0x4000 \
-    build/fatmod.bin FATMOD 0xd000 \
-    build/fatutl.bin FATUTL 0xd000 \
+    build/fatmod.bin .FATMOD 0xd000 \
+    build/fatutl.bin .FATUTL 0xd000 \
     build/fattst.bin FATTST 0x4000 \
-    build/sosmod.bin SOSMOD 0xd000 \
-    build/sosutl.bin SOSUTL 0xd000 \
+    build/sosmod.bin .SOSMOD 0xd000 \
+    build/sosutl.bin .SOSUTL 0xd000 \
     build/sosmtst.bin SOSMTST 0x4000 \
-    build/mnxmod.bin MNXMOD 0xd000 \
-    build/mnxutl.bin MNXUTL 0xd000 \
-    build/mnxwrt.bin MNXWRT 0xd000 \
-    build/mnxcmt.bin MNXCMT 0xd000 \
-    build/mnxdel.bin MNXDEL 0xd000 \
-    build/mnxmkl.bin MNXMKL 0xd000 \
-    build/mnxfmt.bin MNXFMT 0xd000 \
-    build/mnxrb.bin MNXRB 0xd000 \
+    build/mnxmod.bin .MNXMOD 0xd000 \
+    build/mnxutl.bin .MNXUTL 0xd000 \
+    build/mnxwrt.bin .MNXWRT 0xd000 \
+    build/mnxcmt.bin .MNXCMT 0xd000 \
+    build/mnxdel.bin .MNXDEL 0xd000 \
+    build/mnxmkl.bin .MNXMKL 0xd000 \
+    build/mnxfmt.bin .MNXFMT 0xd000 \
+    build/mnxrb.bin .MNXRB 0xd000 \
     build/mnxtst.bin MNXTST 0x4000 \
-    build/fs2utl.bin FS2UTL 0xd000 \
+    build/fs2utl.bin .FS2UTL 0xd000 \
     build/fs2tst.bin FS2TST 0x4000 \
-    build/gtledit-x1.bin GTLEDIT 0xe180 \
-    build/dbgovl.bin DBGOVL 0xefa0 \
+    build/gtledit-x1.bin .GTLEDIT 0xe180 \
+    build/dbgovl.bin .DBGOVL 0xefa0 \
     build/rebuild.bin REBUILD 0x4000 \
     build/fdir.bin FDIR 0x4000 \
     build/fcopy.bin FCOPY 0x4000 \
@@ -1055,55 +1055,55 @@ tools/putfiles build/fd.d88 --fs1 \
 # Not a published image; run FSMPRF on it in the harness.
 tools/mkd88 build/bootstub.bin build/fsmod-test.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/fsmod-test.d88 --fs1 \
-    build/tapeos-x1.tosr TOSBODY 0x2000 \
-    build/shell-front.bin SHELL 0x4000 \
-    build/fsmven-test.bin FSMVEN 0xefa0 \
-    build/fsmtst.bin FSMTST 0xd000 \
+    build/tapeos-x1.tosr .TOSBODY 0x2000 \
+    build/shell-front.bin .SHELL 0x4000 \
+    build/fsmven-test.bin .FSMVEN 0xefa0 \
+    build/fsmtst.bin .FSMTST 0xd000 \
     build/fsmprf.bin FSMPRF 0x4000 \
-    build/fs2mod.bin FS2MOD 0xd000 \
-    build/cpmod.bin CPMOD 0xd000 \
+    build/fs2mod.bin .FS2MOD 0xd000 \
+    build/cpmod.bin .CPMOD 0xd000 \
     build/cpmtst.bin CPMTST 0x4000 \
-    build/fatmod.bin FATMOD 0xd000 \
-    build/fatutl.bin FATUTL 0xd000 \
+    build/fatmod.bin .FATMOD 0xd000 \
+    build/fatutl.bin .FATUTL 0xd000 \
     build/fattst.bin FATTST 0x4000 \
-    build/sosmod.bin SOSMOD 0xd000 \
-    build/sosutl.bin SOSUTL 0xd000 \
+    build/sosmod.bin .SOSMOD 0xd000 \
+    build/sosutl.bin .SOSUTL 0xd000 \
     build/sosmtst.bin SOSMTST 0x4000 \
-    build/mnxmod.bin MNXMOD 0xd000 \
-    build/mnxutl.bin MNXUTL 0xd000 \
-    build/mnxwrt.bin MNXWRT 0xd000 \
-    build/mnxcmt.bin MNXCMT 0xd000 \
-    build/mnxdel.bin MNXDEL 0xd000 \
-    build/mnxmkl.bin MNXMKL 0xd000 \
-    build/mnxfmt.bin MNXFMT 0xd000 \
-    build/mnxrb.bin MNXRB 0xd000 \
+    build/mnxmod.bin .MNXMOD 0xd000 \
+    build/mnxutl.bin .MNXUTL 0xd000 \
+    build/mnxwrt.bin .MNXWRT 0xd000 \
+    build/mnxcmt.bin .MNXCMT 0xd000 \
+    build/mnxdel.bin .MNXDEL 0xd000 \
+    build/mnxmkl.bin .MNXMKL 0xd000 \
+    build/mnxfmt.bin .MNXFMT 0xd000 \
+    build/mnxrb.bin .MNXRB 0xd000 \
     build/mnxtst.bin MNXTST 0x4000 \
-    build/fs2utl.bin FS2UTL 0xd000 \
+    build/fs2utl.bin .FS2UTL 0xd000 \
     build/fs2tst.bin FS2TST 0x4000 \
-    build/gtledit-x1.bin GTLEDIT 0xe180 \
-    build/dbgovl.bin DBGOVL 0xefa0
+    build/gtledit-x1.bin .GTLEDIT 0xe180 \
+    build/dbgovl.bin .DBGOVL 0xefa0
 tools/mkd88 build/bootstub.bin build/mced.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/mced.d88 --fs1 \
-    build/tapeos-x1.tosr TOSBODY 0x2000 \
-    build/shell-front.bin SHELL 0x4000 \
-    build/gtledit-x1.bin GTLEDIT 0xe180 \
-    build/dbgovl.bin DBGOVL 0xefa0 \
+    build/tapeos-x1.tosr .TOSBODY 0x2000 \
+    build/shell-front.bin .SHELL 0x4000 \
+    build/gtledit-x1.bin .GTLEDIT 0xe180 \
+    build/dbgovl.bin .DBGOVL 0xefa0 \
     build/mced.bin MCED 0x4000
 tools/mkd88 build/bootstub.bin build/mdv.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/mdv.d88 --fs1 \
-    build/tapeos-x1.tosr TOSBODY 0x2000 \
-    build/shell-front.bin SHELL 0x4000 \
-    build/epool.bin EPOOL 0xd000 \
-    build/gtledit-x1.bin GTLEDIT 0xe180 \
-    build/dbgovl.bin DBGOVL 0xefa0 \
+    build/tapeos-x1.tosr .TOSBODY 0x2000 \
+    build/shell-front.bin .SHELL 0x4000 \
+    build/epool.bin .EPOOL 0xd000 \
+    build/gtledit-x1.bin .GTLEDIT 0xe180 \
+    build/dbgovl.bin .DBGOVL 0xefa0 \
     build/mdv.bin MDV 0x4000 \
-    build/mdvovl.bin MDVOVL 0x8000 \
+    build/mdvovl.bin .MDVOVL 0x8000 \
     build/sced.bin SCED 0x4000 \
     build/ksced.bin KSCED 0x4000 \
-    build/kjovl.bin KJOVL 0x8000 \
-    dict/kjdict-s.bin KJDICT 0 \
+    build/kjovl.bin .KJOVL 0x8000 \
+    dict/kjdict-s.bin .KJDICT 0 \
     src/MDV.CFG MDV.CFG 0 \
-    src/misaki8.fnt MISAKI8 0 \
+    src/misaki8.fnt .MISAKI8 0 \
     src/INDEX.MD INDEX.MD 0 \
     src/GUIDE.MD GUIDE.MD 0 \
     src/REF.MD REF.MD 0 \
@@ -1111,43 +1111,43 @@ tools/putfiles build/mdv.d88 --fs1 \
     src/KANJI.MD KANJI.MD 0
 tools/mkd88 build/bootstub.bin build/calc.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/calc.d88 --fs1 \
-    build/tapeos-x1.tosr TOSBODY 0x2000 \
-    build/shell-front.bin SHELL 0x4000 \
-    build/epool.bin EPOOL 0xd000 \
-    build/gtledit-x1.bin GTLEDIT 0xe180 \
-    build/dbgovl.bin DBGOVL 0xefa0 \
+    build/tapeos-x1.tosr .TOSBODY 0x2000 \
+    build/shell-front.bin .SHELL 0x4000 \
+    build/epool.bin .EPOOL 0xd000 \
+    build/gtledit-x1.bin .GTLEDIT 0xe180 \
+    build/dbgovl.bin .DBGOVL 0xefa0 \
     build/calc.bin CALC 0x4000 \
     build/calccfg.bin CALCCFG 0x4000 \
-    build/excalc.bin EXCALC 0 \
-    build/exsfx.bin EXCSFX 0 \
-    build/exclay.bin EXCLAY 0 \
+    build/excalc.bin .EXCALC 0 \
+    build/exsfx.bin .EXCSFX 0 \
+    build/exclay.bin .EXCLAY 0 \
     src/SAMPLE SAMPLE 0 \
     src/SAMPLE.CSV SAMPLE.CSV 0
 tools/mkd88 build/bootstub.bin build/prt.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/prt.d88 --fs1 \
-    build/tapeos-x1.tosr TOSBODY 0x2000 \
-    build/shell-front.bin SHELL 0x4000 \
-    build/gtledit-x1.bin GTLEDIT 0xe180 \
-    build/dbgovl.bin DBGOVL 0xefa0 \
+    build/tapeos-x1.tosr .TOSBODY 0x2000 \
+    build/shell-front.bin .SHELL 0x4000 \
+    build/gtledit-x1.bin .GTLEDIT 0xe180 \
+    build/dbgovl.bin .DBGOVL 0xefa0 \
     build/prt.bin PRT 0x4000 \
     src/PRTSMP.TXT PRTSMP.TXT 0 \
     src/PRTSMP.BMP PRTSMP.BMP 0
 tools/mkd88 build/bootstub.bin build/tinybasic.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/tinybasic.d88 --fs1 \
-    build/tapeos-x1.tosr TOSBODY 0x2000 \
-    build/shell-front.bin SHELL 0x4000 \
-    build/gtledit-x1.bin GTLEDIT 0xe180 \
-    build/dbgovl.bin DBGOVL 0xefa0 \
+    build/tapeos-x1.tosr .TOSBODY 0x2000 \
+    build/shell-front.bin .SHELL 0x4000 \
+    build/gtledit-x1.bin .GTLEDIT 0xe180 \
+    build/dbgovl.bin .DBGOVL 0xefa0 \
     build/tbc.bin TBC 0x4000 \
     build/tbi.bin TBI 0x4000 \
-    build/tbiovl.bin TBIOVL 0xC800 \
-    build/tbiovl2.bin TBIOVL2 0x7000 \
-    build/tbiovl3.bin TBIOVL3 0xC800 \
-    build/tbiovl4.bin TBIOVL4 0xD800 \
-    build/epool.bin EPOOL 0xd000 \
-    build/scmcore.bin SCMCORE 0x9000 \
-    build/scmcore2.bin SCMCORE2 0xc800 \
-    build/cfio.bin CFIO 0x9000 \
+    build/tbiovl.bin .TBIOVL 0xC800 \
+    build/tbiovl2.bin .TBIOVL2 0x7000 \
+    build/tbiovl3.bin .TBIOVL3 0xC800 \
+    build/tbiovl4.bin .TBIOVL4 0xD800 \
+    build/epool.bin .EPOOL 0xd000 \
+    build/scmcore.bin .SCMCORE 0x9000 \
+    build/scmcore2.bin .SCMCORE2 0xc800 \
+    build/cfio.bin .CFIO 0x9000 \
     src/scdrv.tb SCDRV.TB 0x8000 \
     src/fedrv.scm FEDRV.SCM 0 \
     src/fe1.scm FE1.SCM 0 \
@@ -1158,21 +1158,21 @@ tools/putfiles build/tinybasic.d88 --fs1 \
     src/fio.tb FIO.TB 0x8000
 tools/mkd88 build/bootstub.bin build/smallc.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/smallc.d88 --fs1 \
-    build/tapeos-x1.tosr TOSBODY 0x2000 \
-    build/shell-front.bin SHELL 0x4000 \
-    build/gtledit-x1.bin GTLEDIT 0xe180 \
-    build/dbgovl.bin DBGOVL 0xefa0 \
+    build/tapeos-x1.tosr .TOSBODY 0x2000 \
+    build/shell-front.bin .SHELL 0x4000 \
+    build/gtledit-x1.bin .GTLEDIT 0xe180 \
+    build/dbgovl.bin .DBGOVL 0xefa0 \
     build/scc.bin SCC 0x4000 \
     build/sci.bin SCI 0x4000 \
-    build/sciovl.bin SCIOVL 0xC800 \
-    build/sciovl2.bin SCIOVL2 0xC800 \
-    build/sciovl3.bin SCIOVL3 0xC800 \
-    build/sciovl4.bin SCIOVL4 0xC800 \
-    build/sciovl5.bin SCIOVL5 0xD000 \
-    build/epool.bin EPOOL 0xd000 \
-    build/scmcore.bin SCMCORE 0x9000 \
-    build/scmcore2.bin SCMCORE2 0xc800 \
-    build/cfio.bin CFIO 0x9000 \
+    build/sciovl.bin .SCIOVL 0xC800 \
+    build/sciovl2.bin .SCIOVL2 0xC800 \
+    build/sciovl3.bin .SCIOVL3 0xC800 \
+    build/sciovl4.bin .SCIOVL4 0xC800 \
+    build/sciovl5.bin .SCIOVL5 0xD000 \
+    build/epool.bin .EPOOL 0xd000 \
+    build/scmcore.bin .SCMCORE 0x9000 \
+    build/scmcore2.bin .SCMCORE2 0xc800 \
+    build/cfio.bin .CFIO 0x9000 \
     src/fib.c FIB.C 0x8000 \
     src/calc.c CALC.C 0x8000 \
     src/game.c GAME.C 0x8000 \
@@ -1188,7 +1188,7 @@ tools/putfiles build/smallc.d88 --fs1 \
 # CC disk: shell + CC resident/overlays + library objects
 # and headers + SAMPLE.C + TLINK/TMAKE, plus FSMVEN/
 # FS2MOD/FS2UTL (FS1 directory scan beyond the legacy
-# 15 entries; without them CC8.OVL and later files are
+# 15 entries; without them .CC8.OVL and later files are
 # invisible), EPOOL (EMM overlay cache; without it overlay
 # switching falls back to slow FD sector loads), CFIO
 # (the library's file I/O), HOOKSV (signal), the C
@@ -1197,33 +1197,33 @@ tools/putfiles build/smallc.d88 --fs1 \
 # (roadmap 249; TVI, the C-tool sources and the
 # DIR/COPY/DEL/REBUILD work set were dropped to make
 # room).  CC and
-# CC1.OVL..CCB.OVL must sit on the shell current drive at
+# .CC1.OVL...CCB.OVL must sit on the shell current drive at
 # launch.  The set is over 90KB for CC alone, so it gets
 # its own disk instead of uni3.d88.
 tools/mkd88 build/bootstub.bin build/cc.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/cc.d88 --fs1 \
-    build/tapeos-x1.tosr TOSBODY 0x2000 \
-    build/shell-front.bin SHELL 0x4000 \
-    build/gtledit-x1.bin GTLEDIT 0xe180 \
-    build/dbgovl.bin DBGOVL 0xefa0 \
-    build/fsmven.bin FSMVEN 0xefa0 \
-    build/fs2mod.bin FS2MOD 0xd000 \
-    build/fs2utl.bin FS2UTL 0xd000 \
-    build/epool.bin EPOOL 0xd000 \
-    build/cfio.bin CFIO 0x9000 \
+    build/tapeos-x1.tosr .TOSBODY 0x2000 \
+    build/shell-front.bin .SHELL 0x4000 \
+    build/gtledit-x1.bin .GTLEDIT 0xe180 \
+    build/dbgovl.bin .DBGOVL 0xefa0 \
+    build/fsmven.bin .FSMVEN 0xefa0 \
+    build/fs2mod.bin .FS2MOD 0xd000 \
+    build/fs2utl.bin .FS2UTL 0xd000 \
+    build/epool.bin .EPOOL 0xd000 \
+    build/cfio.bin .CFIO 0x9000 \
     build/hooksv.bin HOOKSV 0x4000 \
     build/cc/CC CC 0x4000 \
-    build/cc/CC1.OVL CC1.OVL 0xc000 \
-    build/cc/CC2.OVL CC2.OVL 0xc000 \
-    build/cc/CC3.OVL CC3.OVL 0xc000 \
-    build/cc/CC4.OVL CC4.OVL 0xc000 \
-    build/cc/CC5.OVL CC5.OVL 0xc000 \
-    build/cc/CC6.OVL CC6.OVL 0xc000 \
-    build/cc/CC7.OVL CC7.OVL 0xc000 \
-    build/cc/CC8.OVL CC8.OVL 0xc000 \
-    build/cc/CC9.OVL CC9.OVL 0xc000 \
-    build/cc/CCA.OVL CCA.OVL 0xc000 \
-    build/cc/CCB.OVL CCB.OVL 0xc000 \
+    build/cc/CC1.OVL .CC1.OVL 0xc000 \
+    build/cc/CC2.OVL .CC2.OVL 0xc000 \
+    build/cc/CC3.OVL .CC3.OVL 0xc000 \
+    build/cc/CC4.OVL .CC4.OVL 0xc000 \
+    build/cc/CC5.OVL .CC5.OVL 0xc000 \
+    build/cc/CC6.OVL .CC6.OVL 0xc000 \
+    build/cc/CC7.OVL .CC7.OVL 0xc000 \
+    build/cc/CC8.OVL .CC8.OVL 0xc000 \
+    build/cc/CC9.OVL .CC9.OVL 0xc000 \
+    build/cc/CCA.OVL .CCA.OVL 0xc000 \
+    build/cc/CCB.OVL .CCB.OVL 0xc000 \
     build/cc/CCRT.OBJ CCRT.OBJ 0 \
     build/cc/CLIB.A CLIB.A 0 \
     build/cc/LINK.LST LINK.LST 0 \
@@ -1233,7 +1233,7 @@ tools/putfiles build/cc.d88 --fs1 \
     src/ccsample.c SAMPLE.C 0 \
     src/scheme.h SCHEME.H 0 \
     src/scmsamp.c SCMSAMP.C 0 \
-    build/scmcore.bin SCMCORE 0x9000 \
+    build/scmcore.bin .SCMCORE 0x9000 \
     build/cc/CCAT CCAT 0x4000 \
     build/cc/CWC CWC 0x4000 \
     build/cc/CGREP CGREP 0x4000 \
@@ -1242,45 +1242,45 @@ tools/putfiles build/cc.d88 --fs1 \
     build/tmake.bin TMAKE 0x4000
 tools/mkd88 build/bootstub.bin build/yahbi.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/yahbi.d88 --fs1 \
-    build/yahbi-x1.tosr TOSBODY 0x2000 \
-    build/dbgovl.bin DBGOVL 0xefa0 \
+    build/yahbi-x1.tosr .TOSBODY 0x2000 \
+    build/dbgovl.bin .DBGOVL 0xefa0 \
     build/yahbi_sa.bin YAHBI 0x4000 \
-    build/scmcore.bin SCMCORE 0x9000 \
-    build/scmcore2.bin SCMCORE2 0xc800 \
+    build/scmcore.bin .SCMCORE 0x9000 \
+    build/scmcore2.bin .SCMCORE2 0xc800 \
     src/fib.bas FIB 0x8000 \
     src/guess.bas GUESS 0x8000
 tools/mkd88 build/bootstub.bin build/disasm.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/disasm.d88 --fs1 \
-    build/tapeos-x1.tosr TOSBODY 0x2000 \
-    build/shell-front.bin SHELL 0x4000 \
-    build/gtledit-x1.bin GTLEDIT 0xe180 \
-    build/dbgovl.bin DBGOVL 0xefa0 \
+    build/tapeos-x1.tosr .TOSBODY 0x2000 \
+    build/shell-front.bin .SHELL 0x4000 \
+    build/gtledit-x1.bin .GTLEDIT 0xe180 \
+    build/dbgovl.bin .DBGOVL 0xefa0 \
     build/disasm.bin DISASM 0x4000
 tools/mkd88 build/bootstub.bin build/rdbg.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/rdbg.d88 --fs1 \
-    build/tapeos-x1.tosr TOSBODY 0x2000 \
-    build/shell-front.bin SHELL 0x4000 \
-    build/gtledit-x1.bin GTLEDIT 0xe180 \
-    build/dbgovl.bin DBGOVL 0xefa0 \
+    build/tapeos-x1.tosr .TOSBODY 0x2000 \
+    build/shell-front.bin .SHELL 0x4000 \
+    build/gtledit-x1.bin .GTLEDIT 0xe180 \
+    build/dbgovl.bin .DBGOVL 0xefa0 \
     build/rdbg.tosr RDBG 0x4000
 tools/mkd88 build/bootstub.bin build/edas.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/edas.d88 --fs1 \
-    build/tapeos-x1.tosr TOSBODY 0x2000 \
-    build/shell-front.bin SHELL 0x4000 \
-    build/gtledit-x1.bin GTLEDIT 0xe180 \
-    build/dbgovl.bin DBGOVL 0xefa0 \
+    build/tapeos-x1.tosr .TOSBODY 0x2000 \
+    build/shell-front.bin .SHELL 0x4000 \
+    build/gtledit-x1.bin .GTLEDIT 0xe180 \
+    build/dbgovl.bin .DBGOVL 0xefa0 \
     build/edas.bin EDAS 0x4000 \
-    build/edis.bin EDIS 0x9000
+    build/edis.bin .EDIS 0x9000
 tools/mkd88 build/bootstub.bin build/ep56.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/ep56.d88 --fs1 \
-    build/tapeos-x1.tosr TOSBODY 0x2000 \
-    build/shell-front.bin SHELL 0x4000 \
-    build/gtledit-x1.bin GTLEDIT 0xe180 \
-    build/dbgovl.bin DBGOVL 0xefa0 \
+    build/tapeos-x1.tosr .TOSBODY 0x2000 \
+    build/shell-front.bin .SHELL 0x4000 \
+    build/gtledit-x1.bin .GTLEDIT 0xe180 \
+    build/dbgovl.bin .DBGOVL 0xefa0 \
     build/rstub.bin RSTUB 0x4000 \
     build/tbi.bin TBI 0x4000 \
-    build/scmcore.bin SCMCORE 0x9000 \
-    build/scmcore2.bin SCMCORE2 0xc800 \
+    build/scmcore.bin .SCMCORE 0x9000 \
+    build/scmcore2.bin .SCMCORE2 0xc800 \
     build/rhio.bin RHIO 0xD000 \
     build/rhfmt.bin RHFMT "$(cat build/fmtorg.txt)" \
     build/rhdemo.bin RHDEMO 0x8F00 \
@@ -1323,13 +1323,13 @@ tools/putfiles build/ep56.d88 --fs1 \
 # they remain on shell.d88.
 tools/mkd88 build/bootstub.bin build/uni.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/uni.d88 --fs1 \
-    build/tapeos-x1.tosr TOSBODY 0x2000 \
-    build/shell-front.bin SHELL 0x4000 \
-    build/epool.bin EPOOL 0xd000 \
-    build/gtledit-x1.bin GTLEDIT 0xe180 \
-    build/dbgovl.bin DBGOVL 0xefa0 \
+    build/tapeos-x1.tosr .TOSBODY 0x2000 \
+    build/shell-front.bin .SHELL 0x4000 \
+    build/epool.bin .EPOOL 0xd000 \
+    build/gtledit-x1.bin .GTLEDIT 0xe180 \
+    build/dbgovl.bin .DBGOVL 0xefa0 \
     build/tscmsh.bin TSCMSH 0x4000 \
-    src/shbody.scm SHBODY.SCM 0 \
+    src/shbody.scm .SHBODY 0 \
     build/tscm.bin TSCM 0x4000 \
     build/sced.bin SCED 0x4000 \
     build/awk.bin AWK 0x4000 \
@@ -1356,40 +1356,40 @@ tools/putfiles build/uni.d88 --fs1 \
     build/ren.bin REN 0x4000 \
     build/newfile.bin NEWFILE 0x4000 \
     build/mdv.bin MDV 0x4000 \
-    build/mdvovl.bin MDVOVL 0x8000 \
-    src/misaki8.fnt MISAKI8 0 \
+    build/mdvovl.bin .MDVOVL 0x8000 \
+    src/misaki8.fnt .MISAKI8 0 \
     src/INDEX.MD INDEX.MD 0 \
     src/GUIDE.MD GUIDE.MD 0 \
     src/REF.MD REF.MD 0 \
     src/JIS.MD JIS.MD 0 \
     src/KANJI.MD KANJI.MD 0 \
-    build/scmcore.bin SCMCORE 0x9000 \
-    build/cfio.bin CFIO 0x9000 \
+    build/scmcore.bin .SCMCORE 0x9000 \
+    build/cfio.bin .CFIO 0x9000 \
     build/edas.bin EDAS 0x4000 \
-    build/edis.bin EDIS 0x9000 \
+    build/edis.bin .EDIS 0x9000 \
     build/newasm.bin NEWASM 0x4000 \
     build/capsum.bin CAPSUM 0x4000 \
     build/capdet.bin CAPDET 0x4000
 tools/mkd88 build/bootstub.bin build/uni2.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/uni2.d88 --fs1 \
-    build/tapeos-x1.tosr TOSBODY 0x2000 \
-    build/shell-front.bin SHELL 0x4000 \
-    build/epool.bin EPOOL 0xd000 \
-    build/gtledit-x1.bin GTLEDIT 0xe180 \
-    build/dbgovl.bin DBGOVL 0xefa0 \
+    build/tapeos-x1.tosr .TOSBODY 0x2000 \
+    build/shell-front.bin .SHELL 0x4000 \
+    build/epool.bin .EPOOL 0xd000 \
+    build/gtledit-x1.bin .GTLEDIT 0xe180 \
+    build/dbgovl.bin .DBGOVL 0xefa0 \
     build/tscm.bin TSCM 0x4000 \
-    build/scmcore.bin SCMCORE 0x9000 \
-    build/cfio.bin CFIO 0x9000 \
+    build/scmcore.bin .SCMCORE 0x9000 \
+    build/cfio.bin .CFIO 0x9000 \
     build/scc.bin SCC 0x4000 \
     build/sci.bin SCI 0x4000 \
-    build/sciovl.bin SCIOVL 0xC800 \
-    build/sciovl2.bin SCIOVL2 0xC800 \
-    build/sciovl3.bin SCIOVL3 0xC800 \
+    build/sciovl.bin .SCIOVL 0xC800 \
+    build/sciovl2.bin .SCIOVL2 0xC800 \
+    build/sciovl3.bin .SCIOVL3 0xC800 \
     src/fib.c FIB.C 0x8000 \
     build/tbc.bin TBC 0x4000 \
     build/tbi.bin TBI 0x4000 \
-    build/tbiovl.bin TBIOVL 0xC800 \
-    build/tbiovl2.bin TBIOVL2 0x7000 \
+    build/tbiovl.bin .TBIOVL 0xC800 \
+    build/tbiovl2.bin .TBIOVL2 0x7000 \
     src/fib.tb FIB.TB 0x8000 \
     src/calc.tb CALC.TB 0x8000 \
     build/yahbi.bin YAHBI 0x4000 \
@@ -1397,9 +1397,9 @@ tools/putfiles build/uni2.d88 --fs1 \
     src/guess.bas GUESS 0x8000 \
     build/calc.bin CALC 0x4000 \
     build/calccfg.bin CALCCFG 0x4000 \
-    build/excalc.bin EXCALC 0 \
-    build/exsfx.bin EXCSFX 0 \
-    build/exclay.bin EXCLAY 0 \
+    build/excalc.bin .EXCALC 0 \
+    build/exsfx.bin .EXCSFX 0 \
+    build/exclay.bin .EXCLAY 0 \
     src/SAMPLE SAMPLE 0 \
     src/SAMPLE.CSV SAMPLE.CSV 0 \
     src/scalc.scm SCALC.SCM 0 \
@@ -1407,8 +1407,8 @@ tools/putfiles build/uni2.d88 --fs1 \
     src/obase.scm OBASE.SCM 0 \
     build/mced.bin MCED 0x4000 \
     build/ksced.bin KSCED 0x4000 \
-    build/kjovl.bin KJOVL 0x8000 \
-    dict/kjdict-s.bin KJDICT 0 \
+    build/kjovl.bin .KJOVL 0x8000 \
+    dict/kjdict-s.bin .KJDICT 0 \
     src/MDV.CFG MDV.CFG 0 \
     build/tar.bin TAR 0x4000 \
     build/rdbg.tosr RDBG 0x4000 \
@@ -1426,31 +1426,31 @@ tools/putfiles build/uni2.d88 --fs1 \
 # which never fit the two-disk set.  Boots standalone.
 tools/mkd88 build/bootstub.bin build/uni3.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/uni3.d88 --fs1 \
-    build/tapeos-x1.tosr TOSBODY 0x2000 \
-    build/shell-front.bin SHELL 0x4000 \
-    build/epool.bin EPOOL 0xd000 \
-    build/gtledit-x1.bin GTLEDIT 0xe180 \
-    build/dbgovl.bin DBGOVL 0xefa0 \
-    build/fsmven.bin FSMVEN 0xefa0 \
-    build/fs2mod.bin FS2MOD 0xd000 \
-    build/cpmod.bin CPMOD 0xd000 \
+    build/tapeos-x1.tosr .TOSBODY 0x2000 \
+    build/shell-front.bin .SHELL 0x4000 \
+    build/epool.bin .EPOOL 0xd000 \
+    build/gtledit-x1.bin .GTLEDIT 0xe180 \
+    build/dbgovl.bin .DBGOVL 0xefa0 \
+    build/fsmven.bin .FSMVEN 0xefa0 \
+    build/fs2mod.bin .FS2MOD 0xd000 \
+    build/cpmod.bin .CPMOD 0xd000 \
     build/cpmtst.bin CPMTST 0x4000 \
-    build/fatmod.bin FATMOD 0xd000 \
-    build/fatutl.bin FATUTL 0xd000 \
+    build/fatmod.bin .FATMOD 0xd000 \
+    build/fatutl.bin .FATUTL 0xd000 \
     build/fattst.bin FATTST 0x4000 \
-    build/sosmod.bin SOSMOD 0xd000 \
-    build/sosutl.bin SOSUTL 0xd000 \
+    build/sosmod.bin .SOSMOD 0xd000 \
+    build/sosutl.bin .SOSUTL 0xd000 \
     build/sosmtst.bin SOSMTST 0x4000 \
-    build/mnxmod.bin MNXMOD 0xd000 \
-    build/mnxutl.bin MNXUTL 0xd000 \
-    build/mnxwrt.bin MNXWRT 0xd000 \
-    build/mnxcmt.bin MNXCMT 0xd000 \
-    build/mnxdel.bin MNXDEL 0xd000 \
-    build/mnxmkl.bin MNXMKL 0xd000 \
-    build/mnxfmt.bin MNXFMT 0xd000 \
-    build/mnxrb.bin MNXRB 0xd000 \
+    build/mnxmod.bin .MNXMOD 0xd000 \
+    build/mnxutl.bin .MNXUTL 0xd000 \
+    build/mnxwrt.bin .MNXWRT 0xd000 \
+    build/mnxcmt.bin .MNXCMT 0xd000 \
+    build/mnxdel.bin .MNXDEL 0xd000 \
+    build/mnxmkl.bin .MNXMKL 0xd000 \
+    build/mnxfmt.bin .MNXFMT 0xd000 \
+    build/mnxrb.bin .MNXRB 0xd000 \
     build/mnxtst.bin MNXTST 0x4000 \
-    build/fs2utl.bin FS2UTL 0xd000 \
+    build/fs2utl.bin .FS2UTL 0xd000 \
     build/fs2tst.bin FS2TST 0x4000 \
     build/fsutil.bin FSUTIL 0x4000 \
     build/pathrun.bin PATHRUN 0x4000 \
@@ -1480,7 +1480,7 @@ tools/putfiles build/uni3.d88 --fs1 \
     build/raydemo.bin RAYDEMO 0x4000 \
     build/wics.bin WICS 0x4000 \
     build/wicsc.bin WICSC 0x4000 \
-    build/cfio.bin CFIO 0x9000 \
+    build/cfio.bin .CFIO 0x9000 \
     build/cfiotst.bin CFIOTST 0x4000 \
     src/SAMPLE.WIC SAMPLE.WIC 0 \
     src/WCAT.WIC WCAT.WIC 0 \
@@ -1505,9 +1505,9 @@ tools/putfiles build/uni3.d88 --fs1 \
     build/soswrap.bin SOSWRAP 0x4000 \
     build/sosgst.bin SOSGST 0x8000 \
     src/sosld.scm SOSLD.SCM 0 \
-    build/scmcore.bin SCMCORE 0x9000 \
-    build/scmcore2.bin SCMCORE2 0xc800 \
-    src/shbody.scm SHBODY.SCM 0
+    build/scmcore.bin .SCMCORE 0x9000 \
+    build/scmcore2.bin .SCMCORE2 0xc800 \
+    src/shbody.scm .SHBODY 0
 # FS1 (roadmap 68): the tape image carries a shell body
 # assembled at 0x1C00 (the two-stage boot's base), so a
 # program loaded at 0x4000 cannot overwrite its tail.

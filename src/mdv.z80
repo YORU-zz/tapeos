@@ -4594,7 +4594,7 @@ kjf_done:
         ldir
         ret
 name_ovl:
-        db      "MDVOVL    "
+        db      ".MDVOVL   "
 
 ; clamp_top: hl = desired top line -> hl clamped to
 ; [0, nlines-1] (0 for an empty document).

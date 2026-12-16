@@ -382,7 +382,7 @@ lo_init:
         or      a                       ; carry clear
         ret
 
-name_ovl: db    "TBIOVL    "            ; 10 bytes, padded
+name_ovl: db    ".TBIOVL   "            ; 10 bytes, padded
 
 ; ---------------------------------------------------------------
 ; Session drive dispatch (roadmap 144). drv_cur is the

@@ -56,8 +56,8 @@
 ;   +32 argument string (24 bytes, NUL-terminated,
 ;       command mode)
 ;   +56 caller name (10 bytes): the overlay to reload
-;       on the way back ("SCIOVL    " from SCIOVL,
-;       "SCIOVL3   " from SCIOVL3); swap_call copies
+;       on the way back (".SCIOVL   " from SCIOVL,
+;       ".SCIOVL3  " from SCIOVL3); swap_call copies
 ;       it from name_ovl, which names the resident
 ;       overlay at rest
 ;

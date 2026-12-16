@@ -349,9 +349,9 @@ scm_id:
 scm_dflag:
         db      0
 scm_name:
-        db      "SCMCORE", 0
+        db      ".SCMCORE", 0
 scm2_name:
-        db      "SCMCORE2", 0
+        db      ".SCMCORE2", 0
 
         include "src/poolhdr.inc"
 msg_scmprm:

@@ -22,12 +22,12 @@
 
 | 分類 | ファイル |
 |---|---|
-| 起動系 | TOSBODY（シェル核）、SHELL（CLI前面）、EPOOL（EMMプール）、GTLEDIT（行編集）、DBGOVL（デバッグスタブ対話部） |
-| Scheme | TSCMSH＋SHBODY.SCM（拡張シェル）、TSCM（単体版 Tiny Scheme）、SCMCORE（組み込みコア）、CFIO |
-| エディタ／文書 | SCED、MDV＋MDVOVL＋MISAKI8（漢字表示）、INDEX.MD / GUIDE.MD / REF.MD / JIS.MD / KANJI.MD |
+| 起動系 | .TOSBODY（シェル核）、.SHELL（CLI前面）、.EPOOL（EMMプール）、.GTLEDIT（行編集）、.DBGOVL（デバッグスタブ対話部） |
+| Scheme | TSCMSH＋.SHBODY（拡張シェル）、TSCM（単体版 Tiny Scheme）、.SCMCORE（組み込みコア）、.CFIO |
+| エディタ／文書 | SCED、MDV＋.MDVOVL＋.MISAKI8（漢字表示）、INDEX.MD / GUIDE.MD / REF.MD / JIS.MD / KANJI.MD |
 | フィルター系 | AWK / SED / GREP / WC / CAT / MORE / LESS（＋サンプル SUM.AWK / RE.AWK / DATA.CSV / FRUIT.TXT / FIX.SED / VEG.TXT / KANJI.TXT / PAGE.TXT） |
 | ファイル・メディア系 | DEL / REBUILD / FDIR / FCOPY / FNEW / MKTOSD / MKTAPE / COPY / REN / NEWFILE |
-| 開発系 | EDAS＋EDIS、NEWASM（DISASMは3枚目へ移しました） |
+| 開発系 | EDAS＋.EDIS、NEWASM（DISASMは3枚目へ移しました） |
 | その他 | CAPSUM、CAPDET（IME／GRAMON／GRAMOFF／DATE／TIME／CAL／HELP／KANJI は3枚目へ移しました） |
 
 MDV のチェーン先エディタ設定 `MDV.CFG` は1枚目には
@@ -40,11 +40,11 @@ MDV のチェーン先エディタ設定 `MDV.CFG` は1枚目には
 
 | 分類 | ファイル |
 |---|---|
-| 起動系 | TOSBODY、SHELL、EPOOL、GTLEDIT、DBGOVL |
-| Scheme | TSCM、SCMCORE、CFIO、SCALC.SCM、FILER.SCM、OBASE.SCM |
-| 言語 | SCC / SCI＋SCIOVL / SCIOVL2 / SCIOVL3（＋FIB.C。Scheme 駆動フロントエンド用 SCIOVL4／SCIOVL5／FE0.SCM 等は容量の都合で未収録のため `/s` は使えません。`images/smallc.d88` を使ってください）、TBC / TBI＋TBIOVL / TBIOVL2（＋FIB.TB / CALC.TB）、YAHBI（＋FIB / GUESS） |
-| 表計算 | CALC＋CALCCFG＋EXCALC / EXCSFX / EXCLAY（＋SAMPLE / SAMPLE.CSV） |
-| エディタ | MCED、KSCED＋KJOVL＋KJDICT（＋MDV.CFG） |
+| 起動系 | .TOSBODY、.SHELL、.EPOOL、.GTLEDIT、.DBGOVL |
+| Scheme | TSCM、.SCMCORE、.CFIO、SCALC.SCM、FILER.SCM、OBASE.SCM |
+| 言語 | SCC / SCI＋.SCIOVL / .SCIOVL2 / .SCIOVL3（＋FIB.C。Scheme 駆動フロントエンド用 .SCIOVL4／.SCIOVL5／FE0.SCM 等は容量の都合で未収録のため `/s` は使えません。`images/smallc.d88` を使ってください）、TBC / TBI＋.TBIOVL / .TBIOVL2（＋FIB.TB / CALC.TB）、YAHBI（＋FIB / GUESS） |
+| 表計算 | CALC＋CALCCFG＋.EXCALC / .EXCSFX / .EXCLAY（＋SAMPLE / SAMPLE.CSV） |
+| エディタ | MCED、KSCED＋.KJOVL＋.KJDICT（＋MDV.CFG） |
 | 互換ラッパー | CPMWRAP / CPMGST / CPMLD.SCM（CP/M）。S-OS系（SOSCRN／SOSFIL／SOSWRAP／SOSTST／SOSGST／SOSLD.SCM）は3枚目へ移しました |
 | その他 | TAR、RDBG、PRT（RMM／STDIOTST は3枚目へ移しました） |
 
@@ -56,11 +56,11 @@ FS1 ver.1 と PATH／LIBPATH（interface-spec §3.7.4）の
 
 | 分類 | ファイル |
 |---|---|
-| 起動系 | TOSBODY、SHELL、EPOOL、GTLEDIT、DBGOVL |
-| FS1 ver.1 | FSMVEN、FS2MOD、FS2UTL、FS2TST、FSUTIL（cd／pwd／path／libpath／which 含む）、PATHRUN、DIR |
-| シェル | TSCMSH＋SHBODY.SCM、TSHELL、TVI |
-| Scheme | SCMCORE＋SCMCORE2（数値塔モジュール、席0xC800。シェルLが自動読込） |
-| その他 | DATE、TIME、CAL、HELP、KANJI、KEYMON、BLINK、SYSTST、RMM、STDIOTST、DIFF、PATCH、RCS、TLINK、SAR、TMAKE、GWDRV、GWTST、GRAMSV、GRMTST、RDGTST、RAYDEMO、HOOKSV、HOOKTST、JCON、JCONTST、HDDRV、HDDTST、IME、IMETEST、WIDTH、DISASM、GRAMON、GRAMOFF、SOSCRN／SOSFIL／SOSWRAP／SOSTST／SOSGST／SOSLD.SCM（S-OS系）、WICS＋WICSC＋SAMPLE.WIC＋WCAT.WIC＋WWC.WIC＋WGREP.WIC＋CFIO＋CFIOTST |
+| 起動系 | .TOSBODY、.SHELL、.EPOOL、.GTLEDIT、.DBGOVL |
+| FS1 ver.1 | .FSMVEN、.FS2MOD、.FS2UTL、FS2TST、FSUTIL（cd／pwd／path／libpath／which 含む）、PATHRUN、DIR |
+| シェル | TSCMSH＋.SHBODY、TSHELL、TVI |
+| Scheme | .SCMCORE＋.SCMCORE2（数値塔モジュール、席0xC800。シェルLが自動読込） |
+| その他 | DATE、TIME、CAL、HELP、KANJI、KEYMON、BLINK、SYSTST、RMM、STDIOTST、DIFF、PATCH、RCS、TLINK、SAR、TMAKE、GWDRV、GWTST、GRAMSV、GRMTST、RDGTST、RAYDEMO、HOOKSV、HOOKTST、JCON、JCONTST、HDDRV、HDDTST、IME、IMETEST、WIDTH、DISASM、GRAMON、GRAMOFF、SOSCRN／SOSFIL／SOSWRAP／SOSTST／SOSGST／SOSLD.SCM（S-OS系）、WICS＋WICSC＋SAMPLE.WIC＋WCAT.WIC＋WWC.WIC＋WGREP.WIC＋.CFIO＋CFIOTST |
 
 CC（フル K&R C コンパイラ）は3枚目にも収録していません。
 常駐＋オーバーレイ11本＋ライブラリ一式で 90KB 超あり、
@@ -75,7 +75,7 @@ TMAKE 収録）を使ってください。詳細は
   ディスクを差し替えても、シェルはそのまま使えます
   （プログラムの読み込みは差し替え後のディスクから
   行われます）。
-- **KSCED の漢字フォント `MISAKI8` は1枚目にだけ
+- **KSCED の漢字フォント `.MISAKI8` は1枚目にだけ
   入っています。** KSCED で漢字表示・かな漢字変換の
   候補字形まで使う場合は、先に1枚目で MDV を一度
   起動してください。フォントが EMM プールの名前付き
@@ -92,10 +92,10 @@ TMAKE 収録）を使ってください。詳細は
 
 FS1 ディスクのデータ領域は1枚あたり 1232 ブロック
 （1ブロック=256バイト、約315KB）です。SCMCORE第2版
-（数値塔）でTSCM／SCMCOREが大きくなり、`SCMCORE2`が
+（数値塔）でTSCM／SCMCOREが大きくなり、`.SCMCORE2`が
 増えたため、DISASM／IME／GRAMON／GRAMOFFを1枚目から
 3枚目へ、S-OS系を2枚目から3枚目へ移しました。
-`SCMCORE2`はshell／tinybasic／smallc／yahbi／ep56／
+`.SCMCORE2`はshell／tinybasic／smallc／yahbi／ep56／
 uni3に収録し、cc／uni／uni2には収録していません
 （uni／uni2のシェルLでは数値塔モジュールなしです）。
 RCSはshell.d88から外し、uni3にあります。PATH／LIBPATH 対応（前面の PATHRUN
@@ -103,7 +103,7 @@ RCSはshell.d88から外し、uni3にあります。PATH／LIBPATH 対応（前�
 ため、2026-12-15 のユーザー決定で3枚組化し、DATE／
 TIME／CAL／HELP／KANJI を1枚目から、RMM／STDIOTST を
 2枚目から3枚目へ移しました。あわせて FS1 ver.1 一式
-（FSMVEN／FS2MOD／FS2UTL／FSUTIL／PATHRUN）と TSHELL／
+（.FSMVEN／.FS2MOD／.FS2UTL／FSUTIL／PATHRUN）と TSHELL／
 DIFF／PATCH／RCS／TLINK／GWDRV 等、2枚組に入らなかった
 ものも3枚目に収録しています。ロードマップ
 179（2HD メディア切替）でシェル核が1ブロック分大きくなり
@@ -111,13 +111,13 @@ DIFF／PATCH／RCS／TLINK／GWDRV 等、2枚組に入らなかった
 CAPDET は互いに独立したドライバです）。ファイル操作系の無言化（-v オプション
 追加）で各プログラムが少し大きくなったため、HELP・
 KANJI・KEYMON は1枚目から2枚目へ移しました。さらに
-SCMCORE のオート GC 化（ロードマップ151、+759バイト）で
+.SCMCORE のオート GC 化（ロードマップ151、+759バイト）で
 2枚目が1ブロック溢れたため、RMM（6ブロック）と
-SYSTST（7ブロック）を入れ替えて収めています。Scheme フロントエンド（ロードマップ159）でオーバーレイが増えたため、KEYMON は2枚目から外しました（`images/shell.d88` には収録しています）。CALC モジュール自動読み込み（CALCCFG が3ブロック増）で2枚目が溢れたため、PRT のサンプル PRTSMP.TXT／PRTSMP.BMP（3ブロック）は2枚目から外しました（`images/prt.d88` には収録しています）。外字フォント読み込みで KJOVL が2ブロック増えて2枚目が再び溢れたため、CAPDET は1枚目へ戻しました（EDAS 統合で1枚目に空きが戻っていたためで、CAPSUM と再び同居します）。TSCM のストリーム原始手続き追加で TSCM が両盤とも4ブロック増えて2枚目が溢れたため、HELP・KANJI（8ブロック）は1枚目へ移しました。FS1 ver.1 消費者追随（標準シェル F の ENUM 一覧、TSCM `(dir-list)`、COPY／REN／DEL／REBUILD の ver.1 対応）で前面・TSCM・各コマンドが増えて1枚目が8ブロック溢れ、2枚目も空きが無かったため、実証・デモの SYSTST／BLINK（12ブロック）を1枚目から外しました（`images/shell.d88` には収録）。FSMVEN／FS2MOD／FS2UTL／FSUTIL は3枚目に収録しています。
+SYSTST（7ブロック）を入れ替えて収めています。Scheme フロントエンド（ロードマップ159）でオーバーレイが増えたため、KEYMON は2枚目から外しました（`images/shell.d88` には収録しています）。CALC モジュール自動読み込み（CALCCFG が3ブロック増）で2枚目が溢れたため、PRT のサンプル PRTSMP.TXT／PRTSMP.BMP（3ブロック）は2枚目から外しました（`images/prt.d88` には収録しています）。外字フォント読み込みで .KJOVL が2ブロック増えて2枚目が再び溢れたため、CAPDET は1枚目へ戻しました（EDAS 統合で1枚目に空きが戻っていたためで、CAPSUM と再び同居します）。TSCM のストリーム原始手続き追加で TSCM が両盤とも4ブロック増えて2枚目が溢れたため、HELP・KANJI（8ブロック）は1枚目へ移しました。FS1 ver.1 消費者追随（標準シェル F の ENUM 一覧、TSCM `(dir-list)`、COPY／REN／DEL／REBUILD の ver.1 対応）で前面・TSCM・各コマンドが増えて1枚目が8ブロック溢れ、2枚目も空きが無かったため、実証・デモの SYSTST／BLINK（12ブロック）を1枚目から外しました（`images/shell.d88` には収録）。.FSMVEN／.FS2MOD／.FS2UTL／FSUTIL は3枚目に収録しています。
 
 以前の1枚版で容量不足のため外していた CALC 一式、
 TBC／TBI、MCED、SCALC、YAHBI、RDBG、PRT、
-KEYMON、TAR、MORE／LESS、KSCED＋KJOVL＋KJDICT、
+KEYMON、TAR、MORE／LESS、KSCED＋.KJOVL＋.KJDICT、
 REN、NEWFILE、IME、CAPDET と、システムコール層
 （ロードマップ247）の際に外した FIX.SED は、2枚組化で
 すべて収録しました。専用キット（EP56 の二層デバッガ

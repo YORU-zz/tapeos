@@ -1847,7 +1847,7 @@ ov_lname:
 ov_key:
         db      "MDVF"
 ov_fname:
-        db      "MISAKI8   "
+        db      ".MISAKI8  "
 ov_magicstr:
         db      "MSK8"
 gj_lname:

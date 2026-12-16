@@ -16,8 +16,8 @@ HOST_VARS_SIZE  equ     160
         org     capstk
         include "scdrvswap.inc"
 host_ovl_name:
-        db      "SCIOVL    "
+        db      ".SCIOVL   "
 drv_ovl_name:
-        db      "SCIOVL4   "
+        db      ".SCIOVL4  "
 
         end

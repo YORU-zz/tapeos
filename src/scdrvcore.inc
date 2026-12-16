@@ -678,8 +678,8 @@ IF DEFINED SCDRV_TBI
 ELSE
         db      "FE0.SCM", 0
 ENDIF
-name_epool:     db      "EPOOL", 0
-name_scmcore:   db      "SCMCORE", 0
+name_epool:     db      ".EPOOL", 0
+name_scmcore:   db      ".SCMCORE", 0
 name_dispatch:  db      "dispatch", 0
 name_prompt:    db      "prompt", 0
 msg_prompt:     db      "SCM> ", 0
@@ -692,9 +692,9 @@ msg_noaux:      db      "AUX NG", 13, 10, 0
 msg_bind:       db      "SETUP NG", 13, 10, 0
 name_aux:
 IF DEFINED SCDRV_TBI
-        db      "TBIOVL4", 0
+        db      ".TBIOVL4", 0
 ELSE
-        db      "SCIOVL5", 0
+        db      ".SCIOVL5", 0
 ENDIF
 
 bind_tab:

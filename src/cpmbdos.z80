@@ -607,7 +607,7 @@ rn_bad:
         ret
 
 name_tosbody:
-        db      "TOSBODY   "
+        db      ".TOSBODY  "
 
 ; svc_register: register scratch service table, keep
 ; FS_ALLOC (17) / FS_COMMIT (18) entry points.

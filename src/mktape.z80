@@ -951,21 +951,21 @@ ext_sys:
 name_tapeos:
         db      "TAPEOS       "
 name_shell:
-        db      "SHELL        "
+        db      ".SHELL       "
 name_epool:
-        db      "EPOOL        "
+        db      ".EPOOL       "
 name_gtledit:
-        db      "GTLEDIT      "
+        db      ".GTLEDIT     "
 name_mktape:
         db      "MKTAPE       "
 fname_tosbody:
-        db      "TOSBODY   "
+        db      ".TOSBODY  "
 fname_shell:
-        db      "SHELL     "
+        db      ".SHELL    "
 fname_epool:
-        db      "EPOOL     "
+        db      ".EPOOL    "
 fname_gtledit:
-        db      "GTLEDIT   "
+        db      ".GTLEDIT  "
 fname_mktape:
         db      "MKTAPE    "
 

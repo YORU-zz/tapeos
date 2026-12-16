@@ -295,7 +295,7 @@ kf_xlo:
 kf_gbuf:
         db      0, 0, 0, 0, 0, 0, 0, 0
 kf_name:
-        db      "MISAKI8   "
+        db      ".MISAKI8  "
 kf_magic:
         db      "MSK8"
 kf_sig:

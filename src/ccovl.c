@@ -1,6 +1,6 @@
 /* ccovl.c - CC overlay manager, resident part.
    ovl_init() runs before cc_main (tosplat main):
-   it locates every CCn.OVL file on the drive CC
+   it locates every .CCn.OVL file on the drive CC
    was launched from and caches start record/size
    in the asm manager's tables.  Later overlay
    loads are pure sector reads (DREAD/RREAD into
@@ -59,15 +59,15 @@ int ovl_init(void)
     __ovl_cur = 0;
     id = 1;
     while (id <= __ovl_n) {
-        name10[0] = 'C';
+        name10[0] = '.';
         name10[1] = 'C';
-        name10[2] = id < 10 ? '0' + id
+        name10[2] = 'C';
+        name10[3] = id < 10 ? '0' + id
                             : 'A' + id - 10;
-        name10[3] = '.';
-        name10[4] = 'O';
-        name10[5] = 'V';
-        name10[6] = 'L';
-        name10[7] = ' ';
+        name10[4] = '.';
+        name10[5] = 'O';
+        name10[6] = 'V';
+        name10[7] = 'L';
         name10[8] = ' ';
         name10[9] = ' ';
         old = __cc_peek(K_CURDRV);
@@ -83,8 +83,8 @@ int ovl_init(void)
             ent = __cc_fs_find();
         __cc_poke(K_CURDRV, old);
         if (ent == 0) {
-            ovl_puts("CC: NO CC");
-            __cc_conout(name10[2] & 255);
+            ovl_puts("CC: NO .CC");
+            __cc_conout(name10[3] & 255);
             ovl_puts(".OVL\r\n");
             return -1;
         }

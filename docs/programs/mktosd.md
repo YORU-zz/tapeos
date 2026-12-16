@@ -12,8 +12,8 @@
 複写されるのは、システム領域（IPL ヘッダ＋2段階ブート
 スタブ、レコード 0〜31）と、起動に要るファイルです。
 
-- 必須：`TOSBODY`（シェル本体）、`SHELL`（シェル前面）
-- あれば複写：`EPOOL`（EMM プール）、`GTLEDIT`（行編集
+- 必須：`.TOSBODY`（シェル本体）、`.SHELL`（シェル前面）
+- あれば複写：`.EPOOL`（EMM プール）、`.GTLEDIT`（行編集
   エンジン）、`MKTOSD` 自身（新しいディスクでも次が作れます）
 
 対象ディスクには、FS1 形式（現在の標準）の目録を新規に
@@ -61,7 +61,7 @@ REINSERT SOURCE, OR BOOT THE NEW DISK
 
 1. 源ディスクのシステム領域と起動ファイルを読み込みます。
    源が2段階ブートディスクでない場合（ブートスタブが無い、
-   `TOSBODY`／`SHELL` が無い）は、書き込む前に中止します。
+   `.TOSBODY`／`.SHELL` が無い）は、書き込む前に中止します。
 2. `INSERT TARGET DISK, PRESS ENTER` — 対象ディスクに
    差し替えて ENTER を押します。
 3. `TARGET DISK IS ERASED. SURE (Y/N)?` — **対象ディスクの
@@ -78,7 +78,7 @@ REINSERT SOURCE, OR BOOT THE NEW DISK
 - システム領域はそのまま複写します。機種を跨いだ変換は
   しません（X1 で作れば X1 用、PC-8801 で作れば PC-8801 用）。
 - 起動ファイルが大きくなって RAM 退避域（0x6000〜0xBFFF）に
-  入らない場合、任意ファイル（EPOOL／GTLEDIT／MKTOSD）は
+  入らない場合、任意ファイル（.EPOOL／.GTLEDIT／MKTOSD）は
   `SKIPPED (NO ROOM)` と表示して省略します。必須ファイルが
   入らない場合は中止します。
 - 書込み・照合で失敗した場合は対象ディスクが不完全である旨を

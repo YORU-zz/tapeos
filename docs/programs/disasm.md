@@ -78,7 +78,7 @@ g 4000 DEMO1 8000 DEMO1D
 - メモリモードでは、対象範囲が自ゾーン [0x4000, 0x7C40) と重なる指定をエラーにします。
 - **ラベラの弱点**：データ参照はラベル化されません。改善はロードマップ 119（登録のみ、未着手）です。
 - 検証：ラウンドトリップ（逆アセンブル→再アセンブル→バイト一致）を demo1／OPCOV（全命令カバレッジ corpus 1,349 バイト）／NEWASM 本体／メモリモードで確認しています。EDAS での再アセンブル実演は、EDAS 側の上限（シンボル 128 件ほか）のため行っていません。
-- ソースの所在：`tapeos/src/` には無く、`disasm/src/disasm.z80` が正本です。共有デコード核は `tapeos/src/disasm_core.inc`／`disasm_util.inc`（EDIS／RDBG と共有。デコード実装は 1 つだけです）。
+- ソースの所在：`tapeos/src/` には無く、`disasm/src/disasm.z80` が正本です。共有デコード核は `tapeos/src/disasm_core.inc`／`disasm_util.inc`（.EDIS／RDBG と共有。デコード実装は 1 つだけです）。
 
 ## 機種差
 

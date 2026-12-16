@@ -943,20 +943,20 @@ msg_verr:
 dir_magic_tosd:
         db      "TOSD"
 name_tosbody:
-        db      "TOSBODY   "
+        db      ".TOSBODY  "
 
 ; filetab: name(10) size(2) load(2) stage(2) per file.
 ; size 0 = absent. First two are required.
 filetab:
-        db      "TOSBODY   "
+        db      ".TOSBODY  "
         dw      0, 0, 0
-        db      "SHELL     "
+        db      ".SHELL    "
         dw      0, 0, 0
-        db      "EPOOL     "
+        db      ".EPOOL    "
         dw      0, 0, 0
-        db      "GTLEDIT   "
+        db      ".GTLEDIT  "
         dw      0, 0, 0
-        db      "DBGOVL    "
+        db      ".DBGOVL   "
         dw      0, 0, 0
         db      "MKTOSD    "
         dw      0, 0, 0

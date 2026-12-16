@@ -11,14 +11,14 @@ TLINK が行います。言語仕様は [../lang-cc.md](../lang-cc.md)
 バイト＋オーバーレイ11本 58,959 バイト、合計 90KB 超）が
 UNI DISK 3枚目（`images/uni3.d88`）の空きに収まらないため、
 シェル起動可能な専用イメージとして切り出しています。
-cc.d88 には CC と `CC1.OVL`〜`CCB.OVL`、ランタイム
+cc.d88 には CC と `.CC1.OVL`〜`.CCB.OVL`、ランタイム
 `CCRT.OBJ` とライブラリアーカイブ `CLIB.A`
 （`STDIO.OBJ`／`PRINTF.OBJ`／`STRING.OBJ`／
 `STDLIB.OBJ`／`SCHEME.OBJ` のメンバー）とヘッダ
 （`STDIO.H`／`STRING.H`／`STDLIB.H`／`SCHEME.H`）、
-サンプル `SAMPLE.C`／`SCMSAMP.C` と SCMCORE（ゲートv8。数値塔モジュール`SCMCORE2`はcc.d88に収録していません）、TLINK、
-SAR、TMAKE、FSMVEN／FS2MOD／FS2UTL（FS1 目録走査）、EPOOL、
-CFIO、HOOKSV、C版ツール
+サンプル `SAMPLE.C`／`SCMSAMP.C` と SCMCORE（ゲートv8。数値塔モジュール`.SCMCORE2`はcc.d88に収録していません）、TLINK、
+SAR、TMAKE、.FSMVEN／.FS2MOD／FS2UTL（FS1 目録走査）、.EPOOL、
+.CFIO、HOOKSV、C版ツール
 [CCAT／CWC／CGREP](c-tools.md)（実行ファイルのみ。
 容量のためソースと作業用 DIR／COPY／DEL／REBUILD は
 roadmap 249 で外しました）が入っています。
@@ -46,9 +46,9 @@ g 4000 -V
 - 終了コード：成功 0、コンパイルエラー・使い方・作業
   バッファ取得失敗（GRAM モードでの GRAM 競合など）は
   1 です。
-- CC 本体と `CC1.OVL`〜`CCB.OVL` の11本は、起動時の
+- CC 本体と `.CC1.OVL`〜`.CCB.OVL` の11本は、起動時の
   カレントドライブのルートに揃っている必要があります。
-  欠けていると `CC: NO CCn.OVL` と表示して起動しません。
+  欠けていると `CC: NO .CCn.OVL` と表示して起動しません。
 
 サンプルのコンパイル→リンク→実行は次のとおりです。
 
@@ -80,7 +80,7 @@ g 4000
   プラットフォームコードはオーバーレイ側の翻訳単位
   （`src/toscold.c`）にあります。
 - 残りの翻訳単位は11本のオーバーレイ
-  （`CC1.OVL`〜`CCB.OVL`、合計 58,959バイト）に分かれ、
+  （`.CC1.OVL`〜`.CCB.OVL`、合計 58,959バイト）に分かれ、
   席 0xC000〜0xD7FF（容量 6,144バイト）へ読み替えて
   実行します。スタックは 0xD800〜0xDFFF です。
 - EMM がある環境では、起動時に全オーバーレイを EMM

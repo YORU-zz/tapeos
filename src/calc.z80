@@ -7949,7 +7949,7 @@ csv_noexc:
         scf
         ret
 str_excalc:
-        db      "EXCALC    "
+        db      ".EXCALC   "
 msg_noexc:
         db      "NO EXCALC", 0
 
@@ -8036,7 +8036,7 @@ lay_noexc:
         ld      a, 0ffh                 ; unavailable
         ret
 str_exclay:
-        db      "EXCLAY    "
+        db      ".EXCLAY   "
 msg_noexclay:
         db      "NO EXCLAY", 0
 

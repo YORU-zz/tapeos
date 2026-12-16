@@ -14,7 +14,7 @@ r tbi
 g 4000
 ```
 
-- `f` でディスクの中身（TBI、FIB.TB、CALC.TB、GAME.TB、SCM.TB、SCMCORE など）を確認します
+- `f` でディスクの中身（TBI、FIB.TB、CALC.TB、GAME.TB、SCM.TB、.SCMCORE など）を確認します
 - `r tbi` でインタープリタを読み込み、`g 4000` で実行します
 - `SRC:` と聞かれたら、実行したいファイル名（例：`FIB.TB`）を入力します
 
@@ -143,6 +143,6 @@ func int Main()
 endfunc
 ```
 
-- ディスクに `SCMCORE` がある場合に使えます（tinybasic.d88 には入っています）
+- ディスクに `.SCMCORE` がある場合に使えます（tinybasic.d88 には入っています）
 - 結果は 144 と表示されます。エラーの有無は `scmerr()` で確認できます
 - 完全な例は同梱サンプルの SCM.TB です

@@ -1946,7 +1946,7 @@ lo2_out:
         ld      (drv_cur), a
         pop     af
         ret
-name_ovl2: db   "TBIOVL2   "            ; 10 bytes, padded
+name_ovl2: db   ".TBIOVL2  "            ; 10 bytes, padded
 
 ; rp_editparse: parse "n <text>" starting at HL into
 ; (ed_line) / (ed_text) / (ed_tlen). Carry when

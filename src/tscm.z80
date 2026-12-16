@@ -736,7 +736,7 @@ auto_scan_done:
         ld      hl, (auto_cut)
         ret
         IF      SHVARIANT_F
-autoname:       db      "SHBODY.SCM", 0
+autoname:       db      ".SHBODY", 0
         ELSE
 autoname:       db      "AUTO.SCM", 0
         ENDIF
@@ -2895,7 +2895,7 @@ foreign_loadbuf:
         jp      emm_read
 
 cfio_key:       db      "TSCM"
-cfio_fname:     db      "CFIO", 0
+cfio_fname:     db      ".CFIO", 0
 
 ; ===============================================================
 ; SEGADR addressing
@@ -5459,7 +5459,7 @@ msg_banner:     db      "TSCM - TINY SCHEME (STANDALONE)", 10, 0
         ENDIF
 msg_prompt:     db      "tscm> ", 0
 msg_nofile:     db      "NO FILE", 10, 0
-msg_noshbody:   db      "NO SHBODY.SCM", 10, 0
+msg_noshbody:   db      "NO .SHBODY", 10, 0
 tscm_msg_err:        db      "ERR ", 0
 str_segpre:     db      "#<segadr ", 0
 

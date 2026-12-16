@@ -378,7 +378,7 @@ lo_init:
         or      a                       ; carry clear
         ret
 
-name_ovl: db    "SCIOVL    "            ; 10 bytes, padded
+name_ovl: db    ".SCIOVL   "            ; 10 bytes, padded
 
 ; ---------------------------------------------------------------
 ; jit_go: A = function index. Entered by a JP from the

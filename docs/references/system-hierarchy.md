@@ -37,7 +37,7 @@ subgraph L5["第5層 言語"]
 TBI["TinyBASIC TBI/TBC"]
 SCI["SmallC SCC/SCI"]
 TSCM["TSCM 単体Tiny Scheme<br/>プリミティブ100個"]
-TSCMSH["TSCMSH 拡張シェル<br/>SHBODY.SCM"]
+TSCMSH["TSCMSH 拡張シェル<br/>.SHBODY"]
 YAHBI["YAHBI Hu-BASIC互換"]
 EDIT["SCED/MCED<br/>KSCED段1漢字表示段2"]
 ASM["EDAS/EDIS/NEWASM/DISASM"]
@@ -93,7 +93,7 @@ CALC(+EXCALC/EXCLAY/EXCSFX) MDV/MDV awk/sed/grep/wc
 CFIO(外来形式の共通ファイル接口) seval/scall(Scheme呼出)
 bascvt(BASIC<->C)
 第5層 言語
-TinyBASIC(TBI/TBC) SmallC(SCC/SCI) TSCM TSCMSH(+SHBODY.SCM)
+TinyBASIC(TBI/TBC) SmallC(SCC/SCI) TSCM TSCMSH(+.SHBODY)
 YAHBI(Hu-BASIC互換) SCED/MCED/KSCED(段1済・段2進行中)
 EDAS/EDIS/NEWASM/DISASM
 第4層 互換レイヤ
@@ -141,7 +141,7 @@ CONOUT は 0x7F 以上無視（漢字表示は MDV/KSCED が GRAM 直描きで
 揃った。TSCMSH で Scheme 製シェル前面も成立。KSCED は段1
 （漢字表示）済み、段2（全角かな）進行中、段3（SKK 変換）予定。
 - **第6層 バインディング**：CFIO で外来形式ディスク対応を
-言語横断で共有（SCMCORE と 0x9000 相互排他）。Scheme 呼出は
+言語横断で共有（.SCMCORE と 0x9000 相互排他）。Scheme 呼出は
 言語ごとに返り値取得が不統一（249 の動機）。
 - **第7層 アプリ**：CALC（モジュール群込み）、MDV、フィルター族、
 ファイル操作系が済み。ワープロ 45 は登録のみ。

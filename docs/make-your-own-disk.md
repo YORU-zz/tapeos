@@ -95,13 +95,13 @@ tools/putfile mydisk.d88 build/mced.bin MCED 0x4000
 
 ## 漢字フォントについて
 
-漢字表示（KANJI プログラム）は、FD 上の `MISAKI8` という名前の
+漢字表示（KANJI プログラム）は、FD 上の `.MISAKI8` という名前の
 フォントファイルを読みます。
 
 - 手っ取り早い方法：同梱の `images/font.d88` を使うことです。
   MISAKI8 と KANJI が入っています。
 - 自分用ディスクに漢字も入れたい場合：フォントデータを
-  `MISAKI8`（ロードアドレス 0）として、KANJI プログラム
+  `.MISAKI8`（ロードアドレス 0）として、KANJI プログラム
   （0x4000）と一緒に手順2で入れてください。フォントデータは
   `tools/mkfont` で美咲フォントの BDF から生成できます
   （生成物は約63KB）。
@@ -157,7 +157,7 @@ r mktosd
 g 4000
 ```
 
-システム領域と起動ファイル（TOSBODY／SHELL など）が複写され、
+システム領域と起動ファイル（.TOSBODY／.SHELL など）が複写され、
 読み戻し照合まで行われます。詳細は
 [programs/mktosd.md](programs/mktosd.md) を参照してください。
 自分のファイルを入れたディスクを作りたい場合は、上の
@@ -176,8 +176,8 @@ r mktape
 g 4000
 ```
 
-シェル本体（源ディスクの `TOSBODY` から 0x1C00 配置へ
-再配置）と `SHELL` などがプログラム列として書かれ、
+シェル本体（源ディスクの `.TOSBODY` から 0x1C00 配置へ
+再配置）と `.SHELL` などがプログラム列として書かれ、
 巻き戻して読み戻し照合まで行われます。標準速度の
 シェルから実行してください。詳細は
 [programs/mktape.md](programs/mktape.md) を参照してください。

@@ -7,12 +7,18 @@
 [自分用のディスクイメージを作る](make-your-own-disk.md)、
 全部入りの一例は [Tiny UNI DISK](uni-disk.md) を参照してください。
 
+単体で起動せず、利用者が名前で直接指定もしない
+オーバーレイ系モジュール（核・前面・ドライバ・言語
+オーバーレイ等）のファイル名は、先頭に「.」を付けます
+（ロードマップ195、常設規則。新規モジュールも最初から
+この形で命名します）。一覧表示で隠す機能はありません。
+
 ロードアドレスは `tools/putfiles` に渡す記録値です。
 `0` は「直接実行せず、プログラムがファイルとして読む
 データ／モジュール」を意味します。プログラム本体そのものが
 無い場合、シェルの `r 名前` は `?` になります。
 
-0x9000 へロードされるモジュール（SCMCORE／CFIO／EDIS）は
+0x9000 へロードされるモジュール（.SCMCORE／.CFIO／.EDIS）は
 互いに排他的です。住人はプールヘッダの ID（+24）で判定
 され、異なる住人を上書きしたロードは破壊ロードフラグ
 （+28）に記録されます（仕様 §2.13）。旧モジュール
@@ -23,43 +29,43 @@
 | ファイル | ロード | 何か | 無い場合 |
 |---|---|---|---|
 | （システム領域のブートスタブ） | ― | IPL が読む2段階ブートの第1段。`tools/mkd88` が書き込む | 起動しない |
-| TOSBODY | 0x2000 | シェル核の TOSR イメージ（実配置は標準 0x1C00） | ブートスタブが停止する |
-| SHELL | 0x4000 | シェルの CLI 前面 | 最小モニタで起動する |
-| EPOOL | 0xD000 | EMM プールドライバ | EMM プールなしで起動。プール依存機能（MDV/KSCED の漢字表示、CALC モジュールの同時常駐、TSCM の外来形式アクセス等）が縮小する |
-| DBGOVL | 0xEFA0 | デバッグスタブ対話部（シェル `x` で読込） | `x` が `NO DBGOVL` になりスタブに入れない（常駐核の捕捉・メールボックス署名は残る）。現在ドライブが RAMDISK の時は FD へフォールバックする |
-| GTLEDIT | 0xE180 | 行内編集エンジン | 行入力が末尾追加＋BS のみになる |
+| .TOSBODY | 0x2000 | シェル核の TOSR イメージ（実配置は標準 0x1C00） | ブートスタブが停止する |
+| .SHELL | 0x4000 | シェルの CLI 前面 | 最小モニタで起動する |
+| .EPOOL | 0xD000 | EMM プールドライバ | EMM プールなしで起動。プール依存機能（MDV/KSCED の漢字表示、CALC モジュールの同時常駐、TSCM の外来形式アクセス等）が縮小する |
+| .DBGOVL | 0xEFA0 | デバッグスタブ対話部（シェル `x` で読込） | `x` が `NO DBGOVL` になりスタブに入れない（常駐核の捕捉・メールボックス署名は残る）。現在ドライブが RAMDISK の時は FD へフォールバックする |
+| .GTLEDIT | 0xE180 | 行内編集エンジン | 行入力が末尾追加＋BS のみになる |
 
 ## Scheme 系
 
 | コマンド | 必要ファイル | 無い場合の縮小動作 |
 |---|---|---|
-| TSCM | TSCM（0x4000）。任意：AUTO.SCM（起動時自動評価）、CFIO（0x9000、外来形式アクセス用）、EPOOL | CFIO／EPOOL が欠けると外来形式操作はエラー（`file-exists?` は `#f`）。FS1／旧形式の通常動作は不変。EMM が無いと大きいスクリプト読み込み・外部実行が失敗する |
-| TSCMSH | TSCMSH（0x4000）＋**SHBODY.SCM（0、必須）**。任意：AUTO.SCM / AUTO.SH | SHBODY.SCM が無いと `NO SHBODY.SCM` で終了する |
+| TSCM | TSCM（0x4000）。任意：AUTO.SCM（起動時自動評価）、.CFIO（0x9000、外来形式アクセス用）、.EPOOL | .CFIO／.EPOOL が欠けると外来形式操作はエラー（`file-exists?` は `#f`）。FS1／旧形式の通常動作は不変。EMM が無いと大きいスクリプト読み込み・外部実行が失敗する |
+| TSCMSH | TSCMSH（0x4000）＋**.SHBODY（0、必須）**。任意：AUTO.SCM / AUTO.SH | .SHBODY が無いと `NO .SHBODY` で終了する |
 | SCALC | SCALC.SCM（0）＋TSCM（0x4000）。`r tscm` / `g 4000 SCALC.SCM` | TSCM が無ければ実行できない。保存機能自体がない |
 | FILER | FILER.SCM（0）＋TSCM（0x4000）。`r tscm` / `g 4000 FILER.SCM` | TSCM が無ければ実行できない |
 | OBASE | OBASE.SCM（0）＋TSCM（0x4000）。`r tscm` / `g 4000 OBASE.SCM`。テーブルファイル `NAME.OB` は利用者が作る | TSCM が無ければ実行できない。テーブルは384バイト上限の小テーブル専用 |
-| シェル `l` | SCMCORE（0x9000、ゲートv8）＋SCMCORE2（0xC800、数値塔モジュール2KB、Lが自動読込。SCI／TBIオーバーレイ席と競合） | `NO SCMCORE` でシェルへ戻る。SCMCORE2収録はshell／tinybasic／smallc／yahbi／ep56／uni3（cc／uni／uni2には無し） |
+| シェル `l` | .SCMCORE（0x9000、ゲートv8）＋.SCMCORE2（0xC800、数値塔モジュール2KB、Lが自動読込。SCI／TBIオーバーレイ席と競合） | `NO SCMCORE` でシェルへ戻る。SCMCORE2収録はshell／tinybasic／smallc／yahbi／ep56／uni3（cc／uni／uni2には無し） |
 
 ## エディタ・文書系
 
 | コマンド | 必要ファイル | 無い場合の縮小動作 |
 |---|---|---|
 | SCED | SCED（0x4000）のみ。EMM ハードウェア必須 | EMM が無いと `EMM NOT FOUND` で起動しない |
-| KSCED | KSCED（0x4000）＋KJOVL（0x8000、漢字表示・全角かな・SKK変換）＋KJDICT（0、SKK辞書）＋MISAKI8（0、フォント）＋EPOOL。EMM 必須 | KJOVL／MISAKI8／EPOOL のいずれかが無いと半角2セル表示（編集・保存は継続）。KJOVL が無いと全角かな切替・SKK変換が始まらない。KJDICT が無いと変換時に `NO DICT`（かな確定は可能）。MISAKI8 が無くても入力・変換は働き候補字形は `?`。任意：GAIJI8（0、外字フォント。無いと外字は〓表示） |
+| KSCED | KSCED（0x4000）＋.KJOVL（0x8000、漢字表示・全角かな・SKK変換）＋.KJDICT（0、SKK辞書）＋.MISAKI8（0、フォント）＋.EPOOL。EMM 必須 | .KJOVL／.MISAKI8／.EPOOL のいずれかが無いと半角2セル表示（編集・保存は継続）。.KJOVL が無いと全角かな切替・SKK変換が始まらない。.KJDICT が無いと変換時に `NO DICT`（かな確定は可能）。.MISAKI8 が無くても入力・変換は働き候補字形は `?`。任意：GAIJI8（0、外字フォント。無いと外字は〓表示） |
 | MCED | MCED（0x4000）のみ。EMM 領域を使用 | 付随ファイル依存なし |
-| MDV | MDV（0x4000）＋MDVOVL（0x8000、漢字描画と MDV.CFG 読み取り）＋MISAKI8（0）＋EPOOL。任意：MDV.CFG（0、チェーン先エディタ選択）、INDEX.MD（0、既定文書）、チェーン先 SCED または KSCED | MDVOVL／MISAKI8／EPOOL が揃わないと漢字は半角2セル表示。MDV.CFG が無いとチェーン先は SCED。指定エディタが無いと `NO EDITOR` で閲覧継続。INDEX.MD が無いと `OPEN:` プロンプト。任意：GAIJI8（0、外字フォント。無いと外字は〓表示） |
+| MDV | MDV（0x4000）＋.MDVOVL（0x8000、漢字描画と MDV.CFG 読み取り）＋.MISAKI8（0）＋.EPOOL。任意：MDV.CFG（0、チェーン先エディタ選択）、INDEX.MD（0、既定文書）、チェーン先 SCED または KSCED | .MDVOVL／.MISAKI8／.EPOOL が揃わないと漢字は半角2セル表示。MDV.CFG が無いとチェーン先は SCED。指定エディタが無いと `NO EDITOR` で閲覧継続。INDEX.MD が無いと `OPEN:` プロンプト。任意：GAIJI8（0、外字フォント。無いと外字は〓表示） |
 
-## フィルター系（全て CFIO 必須）
+## フィルター系（全て .CFIO 必須）
 
 | コマンド | 必要ファイル | 無い場合の縮小動作 |
 |---|---|---|
-| AWK | AWK（0x4000）＋CFIO（0x9000）。サンプル SUM.AWK / RE.AWK / DATA.CSV | CFIO が無いと `NO CFIO` で戻る |
-| SED | SED（0x4000）＋CFIO。サンプル FRUIT.TXT / FIX.SED | 同上 |
-| GREP | GREP（0x4000）＋CFIO。サンプル FRUIT.TXT / VEG.TXT | 同上。入力ファイルが無い場合は `NO FILE: 名前` で残りを検索 |
-| WC | WC（0x4000）＋CFIO。サンプル KANJI.TXT | 同上。入力ファイルが無い場合は `NO FILE: 名前` で残りを数える |
-| CAT | CAT（0x4000）＋CFIO。サンプル PAGE.TXT / KANJI.TXT | CFIO が無いと `NO CFIO` で戻る。入力ファイルが無い場合は `NO FILE: 名前` で残りを表示 |
-| MORE | MORE（0x4000）＋CFIO。サンプル PAGE.TXT | 同上 |
-| LESS | LESS（0x4000）＋CFIO。サンプル PAGE.TXT | 同上。15,872バイト／1,024行超は先頭のみ（`TRUNC` 表示） |
+| AWK | AWK（0x4000）＋.CFIO（0x9000）。サンプル SUM.AWK / RE.AWK / DATA.CSV | .CFIO が無いと `NO CFIO` で戻る |
+| SED | SED（0x4000）＋.CFIO。サンプル FRUIT.TXT / FIX.SED | 同上 |
+| GREP | GREP（0x4000）＋.CFIO。サンプル FRUIT.TXT / VEG.TXT | 同上。入力ファイルが無い場合は `NO FILE: 名前` で残りを検索 |
+| WC | WC（0x4000）＋.CFIO。サンプル KANJI.TXT | 同上。入力ファイルが無い場合は `NO FILE: 名前` で残りを数える |
+| CAT | CAT（0x4000）＋.CFIO。サンプル PAGE.TXT / KANJI.TXT | .CFIO が無いと `NO CFIO` で戻る。入力ファイルが無い場合は `NO FILE: 名前` で残りを表示 |
+| MORE | MORE（0x4000）＋.CFIO。サンプル PAGE.TXT | 同上 |
+| LESS | LESS（0x4000）＋.CFIO。サンプル PAGE.TXT | 同上。15,872バイト／1,024行超は先頭のみ（`TRUNC` 表示） |
 | TVI | TVI（0x4000）のみ。FS1 層内蔵、CFIO 不要 | 付随ファイル依存なし。ネイティブ形式（TOSD 旧形式／FS1／RAMDISK）のみ、12,288バイト超のファイルは開けない |
 | TSHELL | TSHELL（0x4000）のみ。付随ファイル不要 | 無い場合は標準シェル TMSH／TSCMSH で代替可。子が常駐席 0xD600–0xDF7F を上書きすると戻れない。PATH 検索フォールバックには PATHRUN（0x4000）も置く |
 
@@ -70,13 +76,13 @@
 | DEL | DEL（0x4000）のみ。修復用に REBUILD 併録がおすすめ | FS1 空き目次が壊れていると `INDEX DAMAGED - RUN REBUILD` で削除しない |
 | REBUILD | REBUILD（0x4000）のみ | 記述子自体が壊れたディスクは `NO TOSD DISK` で修復範囲外 |
 | DIR | DIR（0x4000）のみ。FS1 層内蔵、CFIO 不要 | 付随ファイル依存なし。無い場合は標準シェルの `F` で代替可（ドライブ・パターン指定と空き表示なし） |
-| DATE／TIME／CAL | 各プログラム（0x4000）のみ。CFIO 不要 | 付随ファイル依存なし。無い場合は標準シェルの `C` で日時表示のみ代替可（スクリプト実行とカレンダーなし）。RTC の無い機種では `NO RTC`（CAL の年月明示は可） |
-| DIFF／PATCH | 各プログラム（0x4000）のみ。CFIO 不要 | 付随ファイル依存なし。unified diff 形式で GNU diff/patch と相互運用。uni3.d88に収録 |
-| RCS | RCS（0x4000）のみ。CFIO 不要 | 付随ファイル依存なし。アーカイブは対象ファイルと同じドライブの `FILE,V`。DIFF 併録がおすすめ（旧版との差分確認）。uni3.d88に収録（shell.d88からは外しました） |
+| DATE／TIME／CAL | 各プログラム（0x4000）のみ。.CFIO 不要 | 付随ファイル依存なし。無い場合は標準シェルの `C` で日時表示のみ代替可（スクリプト実行とカレンダーなし）。RTC の無い機種では `NO RTC`（CAL の年月明示は可） |
+| DIFF／PATCH | 各プログラム（0x4000）のみ。.CFIO 不要 | 付随ファイル依存なし。unified diff 形式で GNU diff/patch と相互運用。uni3.d88に収録 |
+| RCS | RCS（0x4000）のみ。.CFIO 不要 | 付随ファイル依存なし。アーカイブは対象ファイルと同じドライブの `FILE,V`。DIFF 併録がおすすめ（旧版との差分確認）。uni3.d88に収録（shell.d88からは外しました） |
 | FDIR | FDIR（0x4000）のみ | 付随ファイル依存なし |
 | FCOPY | FCOPY（0x4000）のみ | 付随ファイル依存なし |
 | FNEW | FNEW（0x4000）のみ | 付随ファイル依存なし |
-| MKTOSD | MKTOSD（0x4000）。源ディスクに TOSBODY＋SHELL（必須）、EPOOL / GTLEDIT / MKTOSD 自身（任意） | TOSBODY／SHELL が無い源では書き込み前に中止。任意ファイルは入らなければ `SKIPPED` で省略 |
+| MKTOSD | MKTOSD（0x4000）。源ディスクに .TOSBODY＋.SHELL（必須）、.EPOOL / .GTLEDIT / MKTOSD 自身（任意） | .TOSBODY／.SHELL が無い源では書き込み前に中止。任意ファイルは入らなければ `SKIPPED` で省略 |
 | MKTAPE | MKTAPE（0x4000）。源ディスクの条件は MKTOSD と同じ | 同上。4800bps 版シェルから書いたテープは IPL 起動不可 |
 | TAR | TAR（0x4000）のみ。LZRC コーデック内蔵、CFIO 不要 | 付随ファイル依存なし。アーカイブと対象ファイルは同じドライブ（`-d1` で RAMDISK） |
 | COPY | COPY（0x4000）のみ。FS1 層内蔵、CFIO 不要 | 付随ファイル依存なし。コピー先は初期化済み TOSD 媒体が必要（RAMDISK はシェル `I` で初期化） |
@@ -86,24 +92,24 @@
 | SAR | SAR（0x4000）のみ。FS1 層内蔵、CFIO 不要 | TOSAR 1 オブジェクトアーカイブ（Small AR）の作成・一覧・取り出し・削除。付随ファイル依存なし。fd.d88／uni3.d88／cc.d88 に収録（shell.d88 は満杯のため未収録） |
 | TMAKE | TMAKE（0x4000）のみ。付随ファイル不要 | Makefile とレシピのプログラムはカレントドライブのルートに置く。常駐席 0xD600–0xDF7F は TSHELL と共有（同時使用不可）。uni3.d88／cc.d88 に収録 |
 | SOSCRN | SOSCRN（0x4000）のみ。X1専用 | 付随ファイル依存なし。S-OS系はuni3.d88に収録（uni2.d88からは移動）。ファイル系コールは未対応スタブ（ファイル担当は SOSFIL） |
-| SOSWRAP | SOSWRAP（0x4000）。検証ゲスト SOSGST（0x8000 記録）と Scheme 起動 SOSLD.SCM（TSCM 経由、EMM 要）も併録。X1専用 | SOSGST が無いと既定ゲスト実行が失敗する（ゲスト名引数で別プログラムを指定可）。セッション中は前面再ロード・EPOOL ロード不可 |
-| CPMWRAP | CPMWRAP（0x4000、BDOS/BIOS 本体内蔵）。検証ゲスト CPMGST（0x0100 記録）と Scheme 起動 CPMLD.SCM（TSCM 経由、EMM 要）も併録。核 TOSBODY が読めると TPA 約34KB、読めないと小 TPA。X1専用 | CPMGST が無いと既定ゲスト実行が失敗する（ゲスト名引数で別プログラムを指定可）。セッション中のディスク交換時はシェル復帰不可 |
-| SOSFIL | SOSFIL（0x4000）。サンプルの検証対象として SOSTST（0x8000 記録）も併録。X1専用 | SOSTST が無いとサンプルのロード・実行検証が失敗する（モジュール自体は付随ファイル依存なし）。セッション中は前面再ロード・EPOOL ロード不可（テーブル帯の退避・復元方式のため） |
+| SOSWRAP | SOSWRAP（0x4000）。検証ゲスト SOSGST（0x8000 記録）と Scheme 起動 SOSLD.SCM（TSCM 経由、EMM 要）も併録。X1専用 | SOSGST が無いと既定ゲスト実行が失敗する（ゲスト名引数で別プログラムを指定可）。セッション中は前面再ロード・.EPOOL ロード不可 |
+| CPMWRAP | CPMWRAP（0x4000、BDOS/BIOS 本体内蔵）。検証ゲスト CPMGST（0x0100 記録）と Scheme 起動 CPMLD.SCM（TSCM 経由、EMM 要）も併録。核 .TOSBODY が読めると TPA 約34KB、読めないと小 TPA。X1専用 | CPMGST が無いと既定ゲスト実行が失敗する（ゲスト名引数で別プログラムを指定可）。セッション中のディスク交換時はシェル復帰不可 |
+| SOSFIL | SOSFIL（0x4000）。サンプルの検証対象として SOSTST（0x8000 記録）も併録。X1専用 | SOSTST が無いとサンプルのロード・実行検証が失敗する（モジュール自体は付随ファイル依存なし）。セッション中は前面再ロード・.EPOOL ロード不可（テーブル帯の退避・復元方式のため） |
 
 ## 言語系
 
 | コマンド | 必要ファイル | 無い場合の縮小動作 |
 |---|---|---|
-| SCC / SCI | SCC（0x4000）、SCI（0x4000）＋SCIOVL / SCIOVL2 / SCIOVL3（各 0xC800、SCI 対話モード用）。Scheme 駆動フロントエンド（`/s`、ロードマップ158）用に SCIOVL4（0xC800）／SCIOVL5（0xD000）／EPOOL（0xD000）／FE1.SCM（フロントエンド本体、TBI共用）・FE0.SCM・FEA.SCM・FEB.SCM（チャンク）と SCDRV.C。プログラム機能用に SCMCORE（0x9000、Scheme 呼び出し）＋SCMCORE2（0xC800、数値塔。SCIオーバーレイ席と競合）と CFIO（0x9000、ファイル入出力）は相互排他。サンプル FIB.C 等（0x8000 記録） | CFIO が無いと `fopen` が 0 を返す（止まらない）。SCMCORE が無いと `scmeval`／`scmcall` が 0、`scmerr()` が 251 を返す（止まらない）。両方使うプログラムでは Scheme 側が優先され `fopen` は 0。SCIOVL4／SCIOVL5／EPOOL／チャンクが無いと `/s` だけが使えません（対話モード自体は動きます） |
-| TBC / TBI | TBC（0x4000）、TBI（0x4000）＋TBIOVL（0xC800、対話基盤）＋TBIOVL2（0x7000、編集モード等）。Scheme 駆動フロントエンド（`/s`、ロードマップ159）用に TBIOVL3（0xC800）／TBIOVL4（0xD800）／EPOOL（0xD000）／FE1.SCM（SCI共用）。SCMCORE＋SCMCORE2（0xC800、TBIオーバーレイ席と競合）／CFIO は SCC 側と同じ。サンプル FIB.TB 等 | 従来形は TBIOVL なしでも動作。対話モードで TBIOVL が無いとエラー7。TBIOVL2 が無いと該当コマンドだけ `NG`。SCMCORE が無いと Scheme 関数は 0、`scmerr()` は 251 |
-| YAHBI | YAHBI（0x4000）。任意：SCMCORE（0x9000、SEVAL／SCALL 用）＋SCMCORE2（0xC800、数値塔） | SCMCORE が無くても全機能動作。SEVAL／SCALL は 0、`SCMERR` は 251 |
-| CC | CC（0x4000、常駐 32,731 バイト）＋CC1.OVL〜CCB.OVL（各 0xC000 記録、席容量 6,144 バイト）＋ランタイム CCRT.OBJ＋ライブラリアーカイブ CLIB.A（STDIO／PRINTF／STRING／STDLIB メンバー）＋ヘッダ STDIO.H／STRING.H／STDLIB.H＋LINK.LST。リンク用に TLINK、アーカイブ保守用に SAR、分割コンパイル用に TMAKE。FSMVEN／FS2MOD／FS2UTL（FS1 目録走査。無いと旧形式15件までしか見えず CC8.OVL 以降が見つからない）、EPOOL（EMM オーバーレイ先読み）、CFIO（生成プログラムのファイル入出力）、HOOKSV（`signal`）も併録が前提 | オーバーレイが欠けると `CC: NO CCn.OVL` で起動しない。CC と全オーバーレイは起動時のカレントドライブのルートに揃える。EPOOL／EMM が無いとオーバーレイ切り替えが FD セクタ読み込みになりかなり遅い。GRAM を作業バッファに使うため JCON／GRAM RAMDISK と併用不可（`CC: NO GRAM`）。一式 90KB 超で UNI DISK には入らないため専用盤 cc.d88 に収録。SCMCOREは同盤にありますがSCMCORE2は収録していません |
+| SCC / SCI | SCC（0x4000）、SCI（0x4000）＋.SCIOVL / .SCIOVL2 / .SCIOVL3（各 0xC800、SCI 対話モード用）。Scheme 駆動フロントエンド（`/s`、ロードマップ158）用に .SCIOVL4（0xC800）／.SCIOVL5（0xD000）／.EPOOL（0xD000）／FE1.SCM（フロントエンド本体、TBI共用）・FE0.SCM・FEA.SCM・FEB.SCM（チャンク）と SCDRV.C。プログラム機能用に .SCMCORE（0x9000、Scheme 呼び出し）＋.SCMCORE2（0xC800、数値塔。SCIオーバーレイ席と競合）と .CFIO（0x9000、ファイル入出力）は相互排他。サンプル FIB.C 等（0x8000 記録） | .CFIO が無いと `fopen` が 0 を返す（止まらない）。.SCMCORE が無いと `scmeval`／`scmcall` が 0、`scmerr()` が 251 を返す（止まらない）。両方使うプログラムでは Scheme 側が優先され `fopen` は 0。.SCIOVL4／.SCIOVL5／.EPOOL／チャンクが無いと `/s` だけが使えません（対話モード自体は動きます） |
+| TBC / TBI | TBC（0x4000）、TBI（0x4000）＋.TBIOVL（0xC800、対話基盤）＋.TBIOVL2（0x7000、編集モード等）。Scheme 駆動フロントエンド（`/s`、ロードマップ159）用に .TBIOVL3（0xC800）／.TBIOVL4（0xD800）／.EPOOL（0xD000）／FE1.SCM（SCI共用）。.SCMCORE＋.SCMCORE2（0xC800、TBIオーバーレイ席と競合）／.CFIO は SCC 側と同じ。サンプル FIB.TB 等 | 従来形は .TBIOVL なしでも動作。対話モードで .TBIOVL が無いとエラー7。.TBIOVL2 が無いと該当コマンドだけ `NG`。.SCMCORE が無いと Scheme 関数は 0、`scmerr()` は 251 |
+| YAHBI | YAHBI（0x4000）。任意：.SCMCORE（0x9000、SEVAL／SCALL 用）＋.SCMCORE2（0xC800、数値塔） | .SCMCORE が無くても全機能動作。SEVAL／SCALL は 0、`SCMERR` は 251 |
+| CC | CC（0x4000、常駐 32,731 バイト）＋.CC1.OVL〜.CCB.OVL（各 0xC000 記録、席容量 6,144 バイト）＋ランタイム CCRT.OBJ＋ライブラリアーカイブ CLIB.A（STDIO／PRINTF／STRING／STDLIB メンバー）＋ヘッダ STDIO.H／STRING.H／STDLIB.H＋LINK.LST。リンク用に TLINK、アーカイブ保守用に SAR、分割コンパイル用に TMAKE。.FSMVEN／.FS2MOD／.FS2UTL（FS1 目録走査。無いと旧形式15件までしか見えず .CC8.OVL 以降が見つからない）、.EPOOL（EMM オーバーレイ先読み）、.CFIO（生成プログラムのファイル入出力）、HOOKSV（`signal`）も併録が前提 | オーバーレイが欠けると `CC: NO .CCn.OVL` で起動しない。CC と全オーバーレイは起動時のカレントドライブのルートに揃える。.EPOOL／EMM が無いとオーバーレイ切り替えが FD セクタ読み込みになりかなり遅い。GRAM を作業バッファに使うため JCON／GRAM RAMDISK と併用不可（`CC: NO GRAM`）。一式 90KB 超で UNI DISK には入らないため専用盤 cc.d88 に収録。.SCMCOREは同盤にありますが.SCMCORE2は収録していません |
 
 ## 開発系
 
 | コマンド | 必要ファイル | 無い場合の縮小動作 |
 |---|---|---|
-| EDAS | EDAS（0x4000）＋EDIS（0x9000、`Z` 逆アセンブル用） | EDIS が無いと `Z` は `?` 表示。編集・アセンブルは継続 |
+| EDAS | EDAS（0x4000）＋.EDIS（0x9000、`Z` 逆アセンブル用） | .EDIS が無いと `Z` は `?` 表示。編集・アセンブルは継続 |
 | NEWASM | NEWASM（0x4000）のみ | 付随ファイル依存なし。ソース／出力は FD・RAMDISK 混在可（名前の前に `0`／`1`） |
 | DISASM | DISASM（0x4000）のみ | 入力ファイルが無い場合はエラー7。uni3.d88に収録（uni.d88からは移動） |
 | RDBG | RDBG（0x4000 記録、TOSR 自己再配置）のみ | 対象ファイルが無い場合は `ERR 7` でプロンプト継続 |
@@ -112,10 +118,10 @@
 
 | コマンド | 必要ファイル | 無い場合の縮小動作 |
 |---|---|---|
-| CALC | CALC（0x4000）。任意モジュール EXCALC / EXCSFX / EXCLAY（各 0 記録）。複数モジュール同時使用には EPOOL＋EMM。任意設定 .CALC.CFG。サンプル SAMPLE / SAMPLE.CSV | モジュールなしでも本体は完結。EXCALC が無いと MIN／MAX 等は `#ERR`、CSV は `NO EXCALC`。EXCSFX が無いとボタン形式は `ERROR`／`#ERR`。EXCLAY が無いと列幅・書式・Ctrl+Y は `NO EXCLAY`（貼り付けは原文に縮小）。EMM／EPOOL が無いとモジュールは同時1つだけ常駐。設定が無い／壊れている場合は内蔵既定値 |
+| CALC | CALC（0x4000）。任意モジュール .EXCALC / .EXCSFX / .EXCLAY（各 0 記録）。複数モジュール同時使用には .EPOOL＋EMM。任意設定 .CALC.CFG。サンプル SAMPLE / SAMPLE.CSV | モジュールなしでも本体は完結。.EXCALC が無いと MIN／MAX 等は `#ERR`、CSV は `NO EXCALC`。.EXCSFX が無いとボタン形式は `ERROR`／`#ERR`。.EXCLAY が無いと列幅・書式・Ctrl+Y は `NO EXCLAY`（貼り付けは原文に縮小）。EMM／.EPOOL が無いとモジュールは同時1つだけ常駐。設定が無い／壊れている場合は内蔵既定値 |
 | CALCCFG | CALCCFG（0x4000）。編集対象 .CALC.CFG は無くてもよい | 対象が無い／壊れている場合は既定値から開始 |
 | HELP | HELP（0x4000）のみ | 付随ファイル依存なし |
-| KANJI | KANJI（0x4000）＋MISAKI8（FD ドライブ0上） | フォントが無い／形式が違うと `<名前> FONT NOT FOUND ON DISK` で終了。RAMDISK 上の MISAKI8 は読まない |
+| KANJI | KANJI（0x4000）＋.MISAKI8（FD ドライブ0上） | フォントが無い／形式が違うと `<名前> FONT NOT FOUND ON DISK` で終了。RAMDISK 上の .MISAKI8 は読まない |
 | RMM / BLINK / KEYMON | RMM / BLINK / KEYMON（各 0x4000）。事前にシェルの `n i` でプール初期化 | プール未初期化は `NO MEMORY POOL (N I FIRST)`。RMM 未常駐で登録すると `NO RMM (INSTALL RMM FIRST)`。BLINK 未インストール時はカーソル点滅なし |
 | IME | IME（0x4000）。事前にシェルの `n i` でプール初期化、HOOKSV 導入推奨（登録者として働く。無ければ旧方式フォールバック） | プール未初期化は `NO MEMORY POOL (N I FIRST)`。EMMが無い場合は辞書のEMMコピーなしで変換のみ働く（`IME ON (NO EMM DICT)`）。JCON 併用は HOOKSV→JCON→IME→JCON 再導入の順。shell.d88／uni3.d88 に収録（uni.d88からは3枚目へ移動） |
 | PRT | PRT（0x4000）。サンプル PRTSMP.TXT / PRTSMP.BMP | 指定ファイルが無いと `NO FILE`。RAMDISK 上ファイルは読めない |
@@ -124,21 +130,21 @@
 | CAPSUM / CAPDET | CAPSUM / CAPDET（各 0x4000、互いに独立） | 付随ファイル依存なし。CAPDETが無くてもCAPSUMのサマリ問い合わせは完結する（表示なし構成向け）。CAPSUMが無いとサマリは引けない |
 | STDIOTST | STDIOTST（0x4000） | 付随ファイル依存なし。stdio ライブラリ自体は `src/stdiolib.inc` として使うプログラムへ組み込む形（要 `src/nmlib.inc`／`src/hooklib.inc` 先行インクルード）で、ディスク上の付随ファイルは要らない。HOOKSV 導入後なら管理者経路、無ければフォールバック経路で実証する |
 | SYSTST | SYSTST（0x4000） | 付随ファイル依存なし。番号形式のシステムコール層（ロードマップ247）を使うので新核必須。実行時にRAMDISKを64ブロックで再初期化・整形する。UNI DISK 側に収録（TLINK のアーカイブ対応で shell.d88 が溢れたため shell.d88 からは外した） |
-| GWDRV / GWTST | GWDRV（0x9000 プール席モジュール）/ GWTST（0x4000） | GWDRV は単体で完結（付随ファイル依存なし）。GWTST は GWDRV を先に読み込む必要がある。GWDRV は SCMCORE / CFIO / EDIS と同席で排他。uni3.d88 と shell.d88 に収録 |
-| GRAMSV / GRMTST | GRAMSV（0x9000 プール席モジュール）/ GRMTST（0x4000） | GRAMSV は単体で完結。GRMTST は GRAMSV を先に読み込む必要がある。GWDRV / SCMCORE / CFIO / EDIS と同席で排他（所有状態はワークページに残る）。uni3.d88 に収録（shell.d88 は満杯のため未収録）。WICS版ツール WCAT.WIC／WWC.WIC／WGREP.WIC も uni3.d88 に収録 |
+| GWDRV / GWTST | GWDRV（0x9000 プール席モジュール）/ GWTST（0x4000） | GWDRV は単体で完結（付随ファイル依存なし）。GWTST は GWDRV を先に読み込む必要がある。GWDRV は .SCMCORE / .CFIO / .EDIS と同席で排他。uni3.d88 と shell.d88 に収録 |
+| GRAMSV / GRMTST | GRAMSV（0x9000 プール席モジュール）/ GRMTST（0x4000） | GRAMSV は単体で完結。GRMTST は GRAMSV を先に読み込む必要がある。GWDRV / .SCMCORE / .CFIO / .EDIS と同席で排他（所有状態はワークページに残る）。uni3.d88 に収録（shell.d88 は満杯のため未収録）。WICS版ツール WCAT.WIC／WWC.WIC／WGREP.WIC も uni3.d88 に収録 |
 | RDGTST | RDGTST（0x4000） | GRAM 合成 RAMDISK の実証。先に `i g 100` が必要で、そのためドライブ 0 に GRAMSV / GWDRV が必要。対象ブロックを破壊するので実行後は `i g 100` で再フォーマットする。uni3.d88 に収録 |
 | RAYDEMO | RAYDEMO（0x4000）のみ。bf16 ライブラリは `src/bf16.inc` として組み込み済みで、表は実行時に生成する | 付随ファイル依存なし。グラフィック面が無い／層呼出し失敗時はテキスト陰影表示へ縮退。uni3.d88 に収録（shell.d88 は満杯のため未収録） |
-| WICS / WICSC | WICS（0x4000）＋WICSC（0x4000）＋SAMPLE.WIC＋CFIO（0x9000、ファイル入出力用） | CFIO が無いディスクでは WICS は対話と自己検証のみ、WICSC は自己検証のみで、ファイル実行・コンパイルは失敗します。生成プログラムはランタイム込み単体で、ファイル入出力を使う場合のみ CFIO が要ります。uni3.d88 に収録（shell.d88 は満杯のため未収録） |
+| WICS / WICSC | WICS（0x4000）＋WICSC（0x4000）＋SAMPLE.WIC＋.CFIO（0x9000、ファイル入出力用） | .CFIO が無いディスクでは WICS は対話と自己検証のみ、WICSC は自己検証のみで、ファイル実行・コンパイルは失敗します。生成プログラムはランタイム込み単体で、ファイル入出力を使う場合のみ .CFIO が要ります。uni3.d88 に収録（shell.d88 は満杯のため未収録） |
 | HOOKSV / HOOKTST | HOOKSV（0x4000 インストーラ、常駐体は MM プール）/ HOOKTST（0x4000） | HOOKSV は単体で完結（要 `n i`）。HOOKTST は HOOKSV 導入後に実行する。uni3.d88 に収録 |
-| JCON / JCONTST | JCON（0x4000 インストーラ、常駐体は MM プール）/ JCONTST（0x4000） | JCON は HOOKSV 必須（無いと導入拒否）。フォント／辞書は共有 EMM 割当て MDVFONT／KJDICT の再利用のみでファイル読み込み未実装のため、SKK 変換と実グリフには MDV／KSCED 系ディスクで先に割当てを作る必要がある。IME 併用時は HOOKSV→JCON→IME→JCON 再導入の順（IME は uni3.d88 にも収録。KJDICT／MISAKI8 は未収録） |
+| JCON / JCONTST | JCON（0x4000 インストーラ、常駐体は MM プール）/ JCONTST（0x4000） | JCON は HOOKSV 必須（無いと導入拒否）。フォント／辞書は共有 EMM 割当て MDVFONT／.KJDICT の再利用のみでファイル読み込み未実装のため、SKK 変換と実グリフには MDV／KSCED 系ディスクで先に割当てを作る必要がある。IME 併用時は HOOKSV→JCON→IME→JCON 再導入の順（IME は uni3.d88 にも収録。.KJDICT／.MISAKI8 は未収録） |
 | HDDRV / HDDTST | HDDRV（0x4000 インストーラ、常駐体は MM プール）/ HDDTST（0x4000） | HDDRV は単体で完結（要 `n i`）。SASI HDD デバイス（xmil コア、`XMIL_HDD_IMAGE`）が無い環境では `NO HDD`。HDDTST は HDDRV 導入後、FS1 ver.1 整形済みイメージ接続時に実行する（末尾3ブロック破壊）。uni3.d88 に収録 |
 
 ## 容量の目安
 
 FS1 ディスクのデータ領域は 1232 ブロック（約315KB）です。
-大きいのは MISAKI8（247ブロック）、KJDICT（169）、
+大きいのは .MISAKI8（247ブロック）、.KJDICT（169）、
 TSCM／TSCMSH（各80）、YAHBI（78）、SCI（53）、SCC（52）、
 CALC（48）、FCOPY（46）あたりです。全部入りの実例（2枚組の配分と入れ替え手順）は
 [Tiny UNI DISK](uni-disk.md) にあります。
 
-| FSMVEN / FS2MOD / FS2UTL / FATMOD / FATUTL / FATTST / SOSMOD / SOSUTL / SOSMTST / MNXMOD / MNXUTL / MNXWRT / MNXCMT / MNXDEL / MNXMKL / MNXFMT / MNXRB / MNXTST / CPMOD / CPMTST / FS2TST / FSUTIL | FSMVEN（0xEFA0、DBGOVL と相互退避）/ FS2MOD・FS2UTL・FATMOD・FATUTL・SOSMOD・SOSUTL・MNXMOD・MNXUTL・MNXWRT・MNXCMT・MNXDEL・MNXMKL・MNXFMT・MNXRB・CPMOD（0xD000 ドライバ常駐域を共有、EPOOL と相互退避）/ FS2TST・FATTST・SOSMTST・MNXTST・CPMTST・FSUTIL（0x4000） | FSMOD 枠（interface-spec §3.7.3）と FS1 ver.1 形式（§3.7.2）。FSMVEN／FS2MOD／FS2UTL は遅延ロードされる付随ファイルで、データディスク交換前に常駐させるためシステムディスク側に置く。ver.1 には3点とも必要である（FS2UTL は FORMAT／ENUM／RENAME／REBUILD のユーティリティ・オーバーレイ。旧 FS2FMT の改名・拡張）。FSUTIL は mkdir／rmdir／link／cd／pwd／path／libpath／which の消費者で、ver.1 操作には上記3点が要る。PATHRUN は PATH／LIBPATH 検索ローダー（interface-spec §3.7.4）で、標準シェル `r` と TSHELL の外部実行フォールバックが使う。UNI 3枚目 uni3.d88 と shell.d88／fd.d88 に収録。FS2TST は検証プログラム（引数なし RAMDISK スイート、`FD` は FD を ver.1 整形する破壊的スイート、`CHK` は無傷確認）。FATMOD／FATUTL は DOS-FAT16 外来形式（形式 ID 3、§3.8 TOSFAT16）の主／ユーティリティ・モジュールで、FAT16 ボリューム主張時に遅延ロードされる（ユーティリティは FORMAT／ENUM／RENAME／REBUILD）。FATTST はその破壊的 FD 検証プログラム（スクラッチ像専用、FAT16 整形する）。SOSMOD／SOSUTL は S-OS 外来形式（形式 ID 4、§3.8 Hu-BASIC 系）の主／ユーティリティ・モジュールで、S-OS ボリューム主張時に遅延ロードされる（ユーティリティは FORMAT／ENUM／RENAME／REBUILD）。SOSMTST はその破壊的 FD 検証プログラム（スクラッチ像専用、S-OS 整形する）。MNXMOD は minix-fs 外来形式（形式 ID 5、§3.8）の主モジュール、MNXUTL／MNXWRT／MNXCMT／MNXDEL／MNXMKL／MNXFMT／MNXRB は入口クラス別オーバーレイ（ENUM／ALLOC／COMMIT／DELETE・RMDIR／MKDIR・LINK／FORMAT／RENAME・REBUILD）で、minix ボリューム主張・書込み時に遅延ロードされる。外来盤へ交換する前には退避のみ FORMAT（interface-spec §3.7.3）で事前退避が要る。MNXTST はその破壊的 FD 検証プログラム（スクラッチ像専用。minix ボリュームを生書き込みで構築して読み書き・整形し、ディスク交換後にホスト作成盤も読み書きする）。CPMOD は CP/M 外来形式（形式 ID 2、§3.8）の主モジュールで、CP/M ボリューム主張時に遅延ロードされる。CPMTST はその破壊的 FD 検証プログラム（スクラッチ像専用、CP/M 整形する）。テスト形式 FSMTST／FSMPRF は製品像に収録せず、検証像 `build/fsmod-test.d88` のみである |
+| .FSMVEN / .FS2MOD / .FS2UTL / .FATMOD / .FATUTL / FATTST / .SOSMOD / .SOSUTL / SOSMTST / .MNXMOD / .MNXUTL / .MNXWRT / .MNXCMT / .MNXDEL / .MNXMKL / .MNXFMT / .MNXRB / MNXTST / .CPMOD / CPMTST / FS2TST / FSUTIL | .FSMVEN（0xEFA0、.DBGOVL と相互退避）/ .FS2MOD・.FS2UTL・.FATMOD・.FATUTL・.SOSMOD・.SOSUTL・.MNXMOD・.MNXUTL・.MNXWRT・.MNXCMT・.MNXDEL・.MNXMKL・.MNXFMT・.MNXRB・.CPMOD（0xD000 ドライバ常駐域を共有、.EPOOL と相互退避）/ FS2TST・FATTST・SOSMTST・MNXTST・CPMTST・FSUTIL（0x4000） | FSMOD 枠（interface-spec §3.7.3）と FS1 ver.1 形式（§3.7.2）。.FSMVEN／.FS2MOD／.FS2UTL は遅延ロードされる付随ファイルで、データディスク交換前に常駐させるためシステムディスク側に置く。ver.1 には3点とも必要である（.FS2UTL は FORMAT／ENUM／RENAME／REBUILD のユーティリティ・オーバーレイ。旧 FS2FMT の改名・拡張）。FSUTIL は mkdir／rmdir／link／cd／pwd／path／libpath／which の消費者で、ver.1 操作には上記3点が要る。PATHRUN は PATH／LIBPATH 検索ローダー（interface-spec §3.7.4）で、標準シェル `r` と TSHELL の外部実行フォールバックが使う。UNI 3枚目 uni3.d88 と shell.d88／fd.d88 に収録。FS2TST は検証プログラム（引数なし RAMDISK スイート、`FD` は FD を ver.1 整形する破壊的スイート、`CHK` は無傷確認）。.FATMOD／.FATUTL は DOS-FAT16 外来形式（形式 ID 3、§3.8 TOSFAT16）の主／ユーティリティ・モジュールで、FAT16 ボリューム主張時に遅延ロードされる（ユーティリティは FORMAT／ENUM／RENAME／REBUILD）。FATTST はその破壊的 FD 検証プログラム（スクラッチ像専用、FAT16 整形する）。.SOSMOD／.SOSUTL は S-OS 外来形式（形式 ID 4、§3.8 Hu-BASIC 系）の主／ユーティリティ・モジュールで、S-OS ボリューム主張時に遅延ロードされる（ユーティリティは FORMAT／ENUM／RENAME／REBUILD）。SOSMTST はその破壊的 FD 検証プログラム（スクラッチ像専用、S-OS 整形する）。.MNXMOD は minix-fs 外来形式（形式 ID 5、§3.8）の主モジュール、.MNXUTL／.MNXWRT／.MNXCMT／.MNXDEL／.MNXMKL／.MNXFMT／.MNXRB は入口クラス別オーバーレイ（ENUM／ALLOC／COMMIT／DELETE・RMDIR／MKDIR・LINK／FORMAT／RENAME・REBUILD）で、minix ボリューム主張・書込み時に遅延ロードされる。外来盤へ交換する前には退避のみ FORMAT（interface-spec §3.7.3）で事前退避が要る。MNXTST はその破壊的 FD 検証プログラム（スクラッチ像専用。minix ボリュームを生書き込みで構築して読み書き・整形し、ディスク交換後にホスト作成盤も読み書きする）。.CPMOD は CP/M 外来形式（形式 ID 2、§3.8）の主モジュールで、CP/M ボリューム主張時に遅延ロードされる。CPMTST はその破壊的 FD 検証プログラム（スクラッチ像専用、CP/M 整形する）。テスト形式 FSMTST／FSMPRF は製品像に収録せず、検証像 `build/fsmod-test.d88` のみである |

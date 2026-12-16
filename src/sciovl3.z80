@@ -512,7 +512,7 @@ swstub3_img:
 swstub3_end:
 
 nm_ovl2b:
-        db      "SCIOVL2   "
+        db      ".SCIOVL2  "
 
 ; ed_op8: HL = line number (bit 15 set = delete the
 ; line), FRAGBUF = the replacement text.  Swaps to

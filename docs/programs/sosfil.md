@@ -134,7 +134,7 @@ S-OS 名は13＋3（名前＋拡張子、IB 内ではドット無し）、TOSD �
   （名前が6文字以下なら名前全体）。拡張子が無ければ名前の先頭10文字。
   例：`SOSTMP.BIN` → `SOSTMP.BIN`、`LONGFILENAME.TXT` → `LONGFI.TXT`。
 - TOSD → S-OS：10文字内の最後のドットで名前／拡張子に分割。
-  例：`SHBODY.SCM` → 名前 `SHBODY`、拡張子 `SCM`。
+  例：`.SHBODY` → 名前 `SHBODY`、拡張子 `SCM`。
 
 デバイスは `A`＝FD、`E`＝RAMDISK に対応付けます（原典のデバイス名は
 T／S テープ、A–D ディスク、E–F RAMディスク予約）。それ以外は

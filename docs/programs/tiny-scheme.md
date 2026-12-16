@@ -5,7 +5,7 @@
 Z80 ネイティブな小さな Scheme コアです。利用形態はテープブート単体版（TSLOAD）、単体版TSCM、組み込み版SCMCOREの3つです。SCMCORE第2版で数値塔が入りました（下記）。
 
 - **単体版（テープブート）**：テープ先頭のローダー TSLOAD がコアを内蔵し、続くスクリプトブロック（第 2 段スクリプト）を評価して、Scheme だけでも動く環境（セレクタシェル）を構成します。
-- **組み込み版（SCMCORE）**：TOSD ファイル `SCMCORE` としてディスクに置かれ、TinyBASIC／SmallC／YAHBI のプログラムから読み込まれて使われます。対話環境はなく、ホストプログラムからの呼び出し専用です。
+- **組み込み版（.SCMCORE）**：TOSD ファイル `.SCMCORE` としてディスクに置かれ、TinyBASIC／SmallC／YAHBI のプログラムから読み込まれて使われます。対話環境はなく、ホストプログラムからの呼び出し専用です。
 - コアは両形態で共通です。ただし組み込み版では、画面・キーボード・テープなどを直接扱う原始手続きが外されています（ホストプログラムと競合するためです）。外された名前を呼ぶと未束縛エラー（E_UNBOUND）になります。
 - 評価器は末尾位置でループする実装で、末尾呼び出しはスタックを消費しません。
 - GC は単体版 TSCM と組み込み版 SCMCORE（ゲート v8、既定オン）にあります。テープブート単体版 TSLOAD にはなく、バンプ確保のみで使い切るとエラー（E_HEAP）になります。
@@ -13,7 +13,7 @@ Z80 ネイティブな小さな Scheme コアです。利用形態はテープ�
 ## 起動形式
 
 - **単体版**：テープから IPL ブートすると、第 2 段スクリプトが起動し、プロンプト `TS>` のセレクタシェルに入ります。シェルから `r`／`g` で起動する TOSD プログラムではありません。起動バナーは「TINY SCHEME 2-STAGE BOOT」です。
-- **組み込み版**：TOSD ファイル `SCMCORE` です。利用者が直接起動するものではなく、ホストプログラム（TBI／TBC／SCC／SCI／YAHBI）の開始時に自動で 0x9000 へ読み込まれます。単体で `r scmcore` → `g` する使い方はありません。
+- **組み込み版**：TOSD ファイル `.SCMCORE` です。利用者が直接起動するものではなく、ホストプログラム（TBI／TBC／SCC／SCI／YAHBI）の開始時に自動で 0x9000 へ読み込まれます。単体で `r scmcore` → `g` する使い方はありません。
 - **TSCM**：ディスク上の外部コマンドとしての単体版です。詳細は[TSCM](tscm.md)を参照してください。
 
 収録イメージは `tsboot.cmt`（テープイメージ）です。
@@ -34,13 +34,13 @@ Z80 ネイティブな小さな Scheme コアです。利用形態はテープ�
 
 ## 言語の特殊形式・原始手続き
 
-- 値と型：数値塔（Byte／Word／Long／Char／BigInt。単体版TSCM／TSLOADはBigInt上限32バイトmagnitude・約77桁まで、組込み版は`SCMCORE2`経由でLongまで）。Single／BCD／Doubleは型予約のみでリテラル・演算はE_BIG、結果は最小型へ正規化されます。真偽値 `#t`／`#f`、空リスト `()`、ペア、シンボル、文字列、クロージャ、原始手続きがあります。文字リテラル `#\a` はCharacter型です（破壊的変更。従来の整数ではありません）。設計書§13との偏差（正直な明記）：Singleのコア常駐は未実施、FP5格納は未実施です。BCD／Doubleは型予約のみで後続、組込み版のBigIntも後続です。存在しない演算を前提にしないでください。
+- 値と型：数値塔（Byte／Word／Long／Char／BigInt。単体版TSCM／TSLOADはBigInt上限32バイトmagnitude・約77桁まで、組込み版は`.SCMCORE2`経由でLongまで）。Single／BCD／Doubleは型予約のみでリテラル・演算はE_BIG、結果は最小型へ正規化されます。真偽値 `#t`／`#f`、空リスト `()`、ペア、シンボル、文字列、クロージャ、原始手続きがあります。文字リテラル `#\a` はCharacter型です（破壊的変更。従来の整数ではありません）。設計書§13との偏差（正直な明記）：Singleのコア常駐は未実施、FP5格納は未実施です。BCD／Doubleは型予約のみで後続、組込み版のBigIntも後続です。存在しない演算を前提にしないでください。
 - 読み取り構文：コメントは `;` から行末までです。`'式` は `(quote 式)` の省略形です。ドット対 `(a . b)` が書けます。数値は 10 進整数のほか `#x` で 16 進（例：`#xE400`）で、範囲で型が決まります（巻き戻し廃止）。文字列は `"…"` でエスケープが使えます（`\n`、`\t` など）。シンボルは大文字・小文字を区別します。
 - 特殊形式：`(quote 式)`、`(if テスト 式1 式2)`（式 2 を省略すると、テストが偽のとき空リストを返します）、`(define 名前 式)`、`(define (名前 引数...) 本体...)`、`(set! 名前 式)`、`(lambda (引数...) 本体...)`（本体は複数の式が書け、環境を捕捉する＝クロージャです）、`(let ((名前 式)...) 本体...)`（束縛の式は並行に評価されます）、`(let* ((名前 式)...) 本体...)`（束縛を順に評価します）、`(begin 式...)`、`(cond (テスト 式...)... (else 式...))`、`(and 式...)`／`(or 式...)`（短絡評価します）、`(when テスト 式...)` です。
 - 原始手続き（単体版：数値塔の新17個を含む）：リスト `cons`・`car`・`cdr`・`set-car!`・`set-cdr!`・`pair?`・`null?`・`length`・`list`・`apply`。述語・等価 `symbol?`・`string?`・`number?`・`procedure?`・`eq?`・`equal?`・`not`・`zero?`。数値 `+`・`-`・`*`・`quotient`・`remainder`・`=`・`<`・`>`・`<=`・`>=`・`abs`・`random`。文字列 `string-length`・`string-ref`・`substring`・`string-append`・`string->list`・`list->string`・`number->string`・`string->number`・`symbol->string`・`string=?`・`read-from-string`。入出力 `display`・`write`・`newline`・`read-line`・`read-key`・`clear`（`display` はそのまま読める形、`write` は引用符やエスケープを付けた形で出力します。`read-line` はキーボードから 1 行読んで文字列で返します。`read-key` は 1 キーを返します。`clear` は画面を消去します）。評価 `eval`。機械語・メモリ `call`・`peek`・`poke`（`(call アドレス)`／`(call アドレス 値)`：第 2 引数（省略時は 0）が HL に入って呼ばれ、相手が RET で戻ると、キャリが立っていれば `#f`、なければ戻り HL を整数として返します。IOCS テーブル（0xE400）も呼べます。`peek`／`poke` はバイト単位のメモリ読み書きです）。日付・時刻 `date`・`time`（`(date)` は（年 月 日）のリスト、`(time)` は（時 分 秒）のリストを返します。取得できない場合はどちらも `#f` です）。テープ・スクリプト `tape-scan`・`boot`・`load-string`・`script-text`・`script-len`・`script-save`・`script-save-current`・`exit-menu`。スクリプト編集 `block-ref`・`block-set!`・`block-splice!`・`block-find`・`block-line-start`（スクリプト本文バッファに対するネイティブな編集操作です。通常は第 2 段のラッパ経由で使います）。
 - 数値の手続きについて：`quotient` と `remainder` は整数の商と剰余です。ゼロで割るとエラー（E_DIV0）です。`(random n)` は 0..n-1 の整数を返します。n は正の整数でなければならず、0 以下や非数値はエラー（E_TYPE）です。生成器は xorshift16（周期 65535）で、種はキー待ち時間の揺らぎから取ります。軽い用途（ゲームなど）向けで、本格的なシミュレーションには向きません。
 
-## 組み込み版（SCMCORE）で外される手続き
+## 組み込み版（.SCMCORE）で外される手続き
 
 次の 18 個は組み込み版にはありません（呼ぶと E_UNBOUND になります）。
 
@@ -48,7 +48,7 @@ Z80 ネイティブな小さな Scheme コアです。利用形態はテープ�
 - `tape-scan`・`boot`・`script-text`・`script-save`・`script-len`・`script-save-current`・`exit-menu`
 - `block-ref`・`block-set!`・`block-splice!`・`block-find`・`block-line-start`
 
-残り（リスト操作、数値、文字列、`eval`、`call`、`peek`、`poke`、`random`、`date`、`time` など）は組み込み版でも使えます。数値手続きは遅延束縛で、実体は`SCMCORE2`（席0xC800、2KB、SCI／TBIオーバーレイ席と競合）です。ただし組み込み版の `random` は、キー待ちの揺らぎが無いため実質的に決定的な系列になります。
+残り（リスト操作、数値、文字列、`eval`、`call`、`peek`、`poke`、`random`、`date`、`time` など）は組み込み版でも使えます。数値手続きは遅延束縛で、実体は`.SCMCORE2`（席0xC800、2KB、SCI／TBIオーバーレイ席と競合）です。ただし組み込み版の `random` は、キー待ちの揺らぎが無いため実質的に決定的な系列になります。
 
 ## 変数とメモリモデル
 
@@ -91,6 +91,6 @@ TS> (sq 9)
 
 - [言語仕様書：Tiny Scheme](../lang-tiny-scheme.md)
 - [シェルコマンド リファレンス](../command-reference.md)
-- [TinyBASIC](tinybasic.md)（SCMCORE の利用側）
-- [SmallC](smallc.md)（SCMCORE の利用側）
-- [YAHBI](yahbi.md)（SCMCORE の利用側）
+- [TinyBASIC](tinybasic.md)（.SCMCORE の利用側）
+- [SmallC](smallc.md)（.SCMCORE の利用側）
+- [YAHBI](yahbi.md)（.SCMCORE の利用側）

@@ -1780,7 +1780,7 @@ scp_hub:
         ld      (scm_src), a
 scp_ret:
         ret
-scp_name: db "SCMCORE", 0
+scp_name: db ".SCMCORE", 0
 scm_avail: db 0
 scm_src: db 0
 scm_start: dw 0

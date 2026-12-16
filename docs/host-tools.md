@@ -75,7 +75,7 @@ tools/putfiles <image.d88> [--fs1] [--append] [--rawname] [--total=N] \
   します（既定）。注意：TOS 側の名前解決には大文字折り畳みが
   前提の経路があり、小文字名のファイルはシェルから名前で
   辿れない場合があります。`--rawname` は完全一致スキャンで
-  読む消費者（SCMCORE ローダ等）向けの例外口です。
+  読む消費者（.SCMCORE ローダ等）向けの例外口です。
 
 ### putfile
 
@@ -152,7 +152,7 @@ tools/fs1v1 create <image> --raw --total=<blocks>
 
 ### cpmfs
 
-CP/M X1-2D 形式（interface-spec §3.8、CPMOD と同じ形状）の
+CP/M X1-2D 形式（interface-spec §3.8、.CPMOD と同じ形状）の
 ホスト側最小ツールです。D88 2D 像のみで、raw 形式はありません。
 目次がヒューリスティクス判定を通らない像は check 以外拒否します。
 
@@ -173,7 +173,7 @@ check は目次ヒューリスティクスと二重割当てブロックを検�
 
 ### fatfs
 
-DOS-FAT16 形式（interface-spec §3.8 TOSFAT16、FATMOD／
+DOS-FAT16 形式（interface-spec §3.8 TOSFAT16、.FATMOD／
 FATUTL と同じ形状）のホスト側最小ツールです。D88 2D／2HD
 像のみで、raw 形式はありません。EBPB 型文字列が
 `"FAT16   "` でない像（FS1／CP/M／FAT12 等）は全コマンド
@@ -203,7 +203,7 @@ PATH は `/` 区切りの 8.3 名（大文字化、`.`／`..` 解決）。
 
 ### sosfs
 
-S-OS 形式（interface-spec §3.8、SOSMOD／SOSUTL と同じ
+S-OS 形式（interface-spec §3.8、.SOSMOD／.SOSUTL と同じ
 Hu-BASIC 系形状）のホスト側最小ツールです。D88 2D 像のみで、
 raw 形式はありません。レコード 0 の `"Sys"` 署名か
 グループ表が構造検証を通らない像は check 以外拒否し、
@@ -230,7 +230,7 @@ lost group・記録サイズに対する容量を検査します。
 
 ### minixfs
 
-minix-fs 形式（interface-spec §3.8、MNXMOD と
+minix-fs 形式（interface-spec §3.8、.MNXMOD と
 オーバーレイ群と同じ形状）のホスト側ツールです。v1
 （名前 14／30）／v2（名前 14／30）／v3（名前 60、
 blocksize 1024 のみ）に対応し、媒体は D88 2D（320
@@ -348,7 +348,7 @@ tools/wavclean in.wav out.cmt [--4800]
 | mkclibtab | Small-C ライブラリ表 libtab.inc 生成 | `tools/mkclibtab <clib.z80> <pasmo> <outdir>` |
 | mkovlbase | オーバーレイ用シンボル等価 inc 生成 | `tools/mkovlbase [--tbi\|--sciovl\|--ovl2] <base.sym> <out.inc>` |
 | genstub | 再配置スタブの db 行生成 | `tools/genstub <stub-template.bin> <out.inc>` |
-| mkscmcore | 組み込み版 Scheme 核（SCMCORE）の生成変種 | `tools/mkscmcore <src/tscore.inc> <build/scmcore-gen.inc>` |
+| mkscmcore | 組み込み版 Scheme 核（.SCMCORE）の生成変種 | `tools/mkscmcore <src/tscore.inc> <build/scmcore-gen.inc>` |
 | mktscm | 単体版 Scheme（TSCM）の生成変種 | `tools/mktscm <src/tscore.inc> <build/tscm-gen.inc>` |
 | mksoswrap | SOSWRAP（SOSCRN＋SOSFIL＋ローダー）生成 | `tools/mksoswrap src/soscrn.z80 src/sosfil.z80 build/soswrap.z80` |
 | mkfont | 美咲フォント BDF → MISAKI8 フォントファイル変換 | `tools/mkfont <misaki_gothic.bdf> [out.fnt]` |

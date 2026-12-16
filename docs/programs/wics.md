@@ -12,7 +12,7 @@ REPEAT-UNTIL・PRMODE・USR 関数）は公開仕様の再現、
 [lang-wics.md](../lang-wics.md) を参照してください。
 
 `images/uni3.d88` に `WICS`（0x4000）とサンプル
-`SAMPLE.WIC`、ファイル入出力用の `CFIO` を収録して
+`SAMPLE.WIC`、ファイル入出力用の `.CFIO` を収録して
 います。X1 のみです（v1）。
 
 ## 使い方

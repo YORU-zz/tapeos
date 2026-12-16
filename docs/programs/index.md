@@ -27,7 +27,7 @@
 | [shell-k.md](shell-k.md) | K：漢字デモ |
 | [shell-l.md](shell-l.md) | L：埋め込み Scheme（ESCM） |
 | [tscm.md](tscm.md) | TSCM：単体版 Tiny Scheme |
-| [tscmsh.md](tscmsh.md) | TSCMSH：拡張シェル（TSCMSH＋SHBODY.SCM） |
+| [tscmsh.md](tscmsh.md) | TSCMSH：拡張シェル（TSCMSH＋.SHBODY） |
 | [scalc.md](scalc.md) | SCALC：Scheme 製表計算デモ（scalc、RPN式） |
 | [filer.md](filer.md) | FILER：簡易ファイルマネージャー（FILER.SCM、TSCM上） |
 | [obase.md](obase.md) | OBASE：OUROBase 小さいデータベース（OBASE.SCM、TSCM上） |
@@ -121,4 +121,4 @@
 
 | ファイル | 内容 |
 |---|---|
-| [diagnostics.md](diagnostics.md) | TAPEDMO／FDDEMO／DEMO1／EXTDEMO／EXTTEST／FNTTST／GRAMTST／TPDIAG／TPDIAG2／DBGDEMO／BOOT／BOOTSTUB／TOSBODY |
+| [diagnostics.md](diagnostics.md) | TAPEDMO／FDDEMO／DEMO1／EXTDEMO／EXTTEST／FNTTST／GRAMTST／TPDIAG／TPDIAG2／DBGDEMO／BOOT／BOOTSTUB／.TOSBODY |

@@ -41,7 +41,7 @@ an escape hatch for consumers that scan the directory for an
 exact match (e.g. the SCMCORE loader).
 
 With --append the image must already carry a TOSD directory
-(e.g. a two-stage shell disk holding TOSBODY): the files are
+(e.g. a two-stage shell disk holding .TOSBODY): the files are
 added to it - at the next-free pointer on a legacy disk, by
 first-fit over the free index on an FS1 disk - instead of
 requiring a blank directory. Duplicate names are refused.

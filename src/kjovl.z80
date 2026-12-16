@@ -1610,7 +1610,7 @@ ov_lname:
 ov_key:
         db      "MDVF"
 ov_fname:
-        db      "MISAKI8   "
+        db      ".MISAKI8  "
 ov_magicstr:
         db      "MSK8"
 gj_lname:
@@ -3533,11 +3533,11 @@ cvsc_nx:
 ; Stage 3 data and work area.
 ; ---------------------------------------------------------------
 dk_lname:
-        db      "KJDICT    "
+        db      ".KJDICT   "
 dk_key:
         db      "KJDC"
 dk_fname:
-        db      "KJDICT    "
+        db      ".KJDICT   "
 dk_magicstr:
         db      "KJDC"
 cv_msg_nodict:

@@ -442,7 +442,10 @@ fsm_ensure_row:
         push    hl
         xor     a
         ld      (FSM_SEAT), a           ; force reload
-        ld      de, fsm_namebuf         ; kept by caps
+        ld      hl, fsm_namebuf         ; roadmap 195:
+        ld      (hl), '.'               ; module files
+        inc     hl                      ; are dot-prefixed
+        ex      de, hl
         call    fsm_row_caps
         jr      z, fsm_er_main
         push    hl                      ; overlay: main
@@ -466,9 +469,12 @@ fsm_er_main:
         ld      bc, 6
         ldir
 fsm_er_sp0:
-        ld      hl, 2020h
-        ld      (fsm_namebuf + 6), hl
-        ld      (fsm_namebuf + 8), hl
+        ld      a, ' '                  ; de = namebuf+7
+        ld      (de), a
+        inc     de
+        ld      (de), a
+        inc     de
+        ld      (de), a
         ld      hl, fsm_namebuf
         ld      de, FSM_SEAT
         ld      bc, fsm_magic

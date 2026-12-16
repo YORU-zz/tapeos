@@ -828,7 +828,7 @@ RTB_22:
         ld      de, xsl_id              ; self-ref (diff)
         jp      X_POOLLOAD
 xsl_name:
-        defb    "SCMCORE   "
+        defb    ".SCMCORE  "
 xsl_id:
         db      "SCMC"
 
@@ -968,7 +968,7 @@ xfl_go:
         ld      de, xfl_id              ; self-ref (diff)
         jp      X_POOLLOAD
 xfl_name:
-        defb    "CFIO      "
+        defb    ".CFIO     "
 xfl_id:
         db      "CFIO"
 

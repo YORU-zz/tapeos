@@ -812,7 +812,7 @@ xpl_sc:
 xpl_tmem:
         db      "TMEM"
 xsl_name:
-        defb    "SCMCORE   "
+        defb    ".SCMCORE  "
 xsl_id:
         db      "SCMC"
 
@@ -1045,7 +1045,7 @@ RTB_31:
         ld      a, 1
         jp      X_SCMLOAD               ; shared pool loader
 xcl_name:
-        defb    "CFIO      "
+        defb    ".CFIO     "
 xcl_id:
         db      "CFIO"
 

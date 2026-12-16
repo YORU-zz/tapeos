@@ -1476,7 +1476,7 @@ fsm_ensure_veneer:
         ld      ix, 1632
         jr      fsm_ensure_raw
 fsmven_name:
-        db      "FSMVEN    "
+        db      ".FSMVEN   "
 fsmven_magic:
         db      "FSMV"
 ; Core table handed to the veneer (fsmdef.inc offsets):

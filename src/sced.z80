@@ -1307,7 +1307,7 @@ kji_done:
 ; startup does not trigger a double load.)
 
 name_kjovl:
-        db      "KJOVL     "
+        db      ".KJOVL    "
 
 ; (228) fullwidth kana wiring. kj_kana: 0 = halfwidth
 ; katakana output (legacy), 1 = fullwidth hiragana,

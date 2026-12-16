@@ -1524,7 +1524,7 @@ cfe_id:
 cfe_dflag:
         db      0
 cfe_name:
-        db      "CFIO      "
+        db      ".CFIO     "
 cfe_nblk:
         db      0
 cfe_cur:

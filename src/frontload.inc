@@ -531,7 +531,7 @@ fe_dir          equ     0e367h         ; block-copy direction
                                         ; RTGET scratch is not
                                         ; live across an eviction)
 fe_name:
-        db      "SHELL     "
+        db      ".SHELL    "
         IF      DEFINED EMMPOOL
 ; ---------------------------------------------------------------
 ; epool_load: load the TOSD file "EPOOL" (the EMM pool
@@ -566,7 +566,7 @@ epl_bad:
 ep_drvtab       equ     0e2e5h         ; EPOOL service table (2B,
                                         ; 232 shrink hole cell)
 fe_epname:
-        db      "EPOOL     "
+        db      ".EPOOL    "
         ENDIF
 msg_frontfail:
         db      "SVC MISMATCH", 13, 10, 0

@@ -13,7 +13,7 @@ X1 の標準 BASIC だった Hu-BASIC（V1.0／V2.0 共通の言語コア）の�
 1. **TOSD プログラム**：通常の TOSD ディスク上の `YAHBI` ファイルです。シェルから `R YAHBI` → `G 4000` で起動します（他の言語と同じ作法です）。FD 上に SCMCORE があれば自動で読み込みます。終了コマンド BYE はシェルへ戻ります（RET）。
 2. **単体パッケージ**：`yahbi.d88` です。当初の設計（Hu-BASIC 形式ディスク＋ブートヘッダで本体を直接 0x4000 へロード）は実測で不成立でした（IPL は本体を正しくロードしますが、その経路では TapeOS の IOCS 常駐層（0xE400）が存在せず YAHBI が起動直後に止まります）。そのためパッケージは「標準ブートスタブ＋自動実行付きシェル変種 TOSBODY＋YAHBI（単体形態）＋SCMCORE＋サンプル」の FS1 起動ディスクに変更しました。変種シェルは正本 tapeos ソースに自動実行ブロックを挿した `tapeos_yahbi.z80` で、正本のビルド成果物は一切変更していません（本体 9,160B ≤ FS1 枠 9,216B）。電源投入→TapeOS バナー→自動で YAHBI 読込→BASIC プロンプト、まで利用者操作なしで到達します。BYE は YAHBI 自身を初期化し直します（戻る先のシェルが存在しないためです）。
 
-プロンプトは `Ready` です。本体は 0x4000–0x8Cxx（約 19.7KB、SCMCORE ゾーン 0x9000 に抵触しません）。プログラムテキストは本体末尾から、変数はその上へ、文字列ヒープは himem=0xD000 から下向きに置かれます。上限（HIMEM）は、SCMCORE 在席時は 0x9000（ゲートの占有域 0x9000〜0xC800 を避けます）、不在時は 0xE000（IOCS テーブル 0xE400 の手前）です。本家 X1 のフリーエリア約 20KB と同程度の規模感です。
+プロンプトは `Ready` です。本体は 0x4000–0x8Cxx（約 19.7KB、.SCMCORE ゾーン 0x9000 に抵触しません）。プログラムテキストは本体末尾から、変数はその上へ、文字列ヒープは himem=0xD000 から下向きに置かれます。上限（HIMEM）は、.SCMCORE 在席時は 0x9000（ゲートの占有域 0x9000〜0xC800 を避けます）、不在時は 0xE000（IOCS テーブル 0xE400 の手前）です。本家 X1 のフリーエリア約 20KB と同程度の規模感です。
 
 ## 基本操作・コマンド一覧
 
@@ -31,7 +31,7 @@ X1 の標準 BASIC だった Hu-BASIC（V1.0／V2.0 共通の言語コア）の�
 - 文：`REM`、`LET`（省略可）、`PRINT`（`;` `,` `TAB(` `SPC(`）、`INPUT`、`LINPUT`、`GOTO`、`GOSUB`、`RETURN`、`ON…GOTO`／`GOSUB`、`IF…THEN…ELSE`、`FOR…TO…STEP`／`NEXT`、`WHILE…WEND`、`DATA`／`READ`／`RESTORE`、`DIM`、`DEF FN`、`END`、`STOP`、`CONT`、`NEW`、`LIST`、`DELETE`、`RUN`、`CLEAR`、`LOAD`、`SAVE`、`FILES`、`CLOAD`、`CSAVE`、`LOCATE`、`CLS`、`COLOR`（構文のみ受け付け、色指定は TOS のテキスト画面に作用しません）、`BEEP`、`POKE`、`CALL`、`SWAP` です。SEVAL 文は置かず関数形です（下記）。
 - 関数：`ABS`、`SGN`、`INT`、`SQR`、`SIN`、`COS`、`TAN`、`ATN`、`EXP`、`LOG`、`RND`、`PEEK`、`LEN`、`ASC`、`CHR$`、`STR$`、`VAL`、`LEFT$`、`RIGHT$`、`MID$`、`STRING$`、`HEX$`、`INKEY$`、`FRE`、`PAI`、`FN`（利用者定義）、`SEVAL`（文字列→Scheme 評価）、`SCALL`（名前＋引数→Scheme 呼出し）、`SCMERR`（直近のゲートエラー。変数として読みます）。
 - 演算子：`+` `−` `*` `/` `^` `MOD`、`=` `<` `>` `<=` `>=` `<>`、`AND` `OR` `NOT`、文字列の `+`（連結）と比較です。
-- Scheme 呼び出し：実体はロードマップ 61 のゲート（SCMBASE 0x9000、ヘッダ "SC"、gate_init／gate_eval／gate_call）をそのまま使います。SCMCORE のロードは遅延です（初回 SEVAL／SCALL 時）。起動時はディレクトリ検索で在庫だけ確認します。ロード後は var_limit=0x9000／heap_floor=0xC800 に制限を切り替えます。**SCMCORE が無くても YAHBI の全機能はそのまま動きます**。SEVAL／SCALL は 0 を返し SCMERR が 251（0FBh）になります（TinyBASIC の scmnc セッションと同じ作法です）。値の受け渡し：SEVAL(文字列) は gate_eval（テキスト評価→整数）、SCALL(名前$, 引数…) は gate_call です。Scheme ゲートの値変換はゲート側の規約（fixnum −16384〜16383）に従うため、SEVAL／SCALL の引数・戻り値はこの範囲で検査します（範囲外は SCMERR に 0FCh／結果が整数化できない場合は 0FDh。兄弟実装と同じ作法です）。SCMCORE ゲートは版数8になり（数値塔実体`SCMCORE2`、席0xC800、yahbi.d88に収録。組込み数値はByte／Word／Long／Charまで、BigIntは後続）、文字列返し・文字列引数・配列フィル・マーク／リリースに加え、全データを S 式文字列で往復できる統一 ABI（roadmap 249）がコア側に用意されました。YAHBI 消費者（SEVAL$／SCALL$ 等）は後続項目で、SEVAL／SCALL の挙動は変わりません。なお、実装レポートの別箇所には「SCMERR=−251（0xFB）」という記述もありますが、これは同じバイトを符号付きで読んだ表示の違いで、0FBh＝251 として読むのが整合的です。
+- Scheme 呼び出し：実体はロードマップ 61 のゲート（SCMBASE 0x9000、ヘッダ "SC"、gate_init／gate_eval／gate_call）をそのまま使います。SCMCORE のロードは遅延です（初回 SEVAL／SCALL 時）。起動時はディレクトリ検索で在庫だけ確認します。ロード後は var_limit=0x9000／heap_floor=0xC800 に制限を切り替えます。**SCMCORE が無くても YAHBI の全機能はそのまま動きます**。SEVAL／SCALL は 0 を返し SCMERR が 251（0FBh）になります（TinyBASIC の scmnc セッションと同じ作法です）。値の受け渡し：SEVAL(文字列) は gate_eval（テキスト評価→整数）、SCALL(名前$, 引数…) は gate_call です。Scheme ゲートの値変換はゲート側の規約（fixnum −16384〜16383）に従うため、SEVAL／SCALL の引数・戻り値はこの範囲で検査します（範囲外は SCMERR に 0FCh／結果が整数化できない場合は 0FDh。兄弟実装と同じ作法です）。SCMCORE ゲートは版数8になり（数値塔実体`.SCMCORE2`、席0xC800、yahbi.d88に収録。組込み数値はByte／Word／Long／Charまで、BigIntは後続）、文字列返し・文字列引数・配列フィル・マーク／リリースに加え、全データを S 式文字列で往復できる統一 ABI（roadmap 249）がコア側に用意されました。YAHBI 消費者（SEVAL$／SCALL$ 等）は後続項目で、SEVAL／SCALL の挙動は変わりません。なお、実装レポートの別箇所には「SCMERR=−251（0xFB）」という記述もありますが、これは同じバイトを符号付きで読んだ表示の違いで、0FBh＝251 として読むのが整合的です。
 
 ## 引数・オプション
 
@@ -74,4 +74,4 @@ RUN
 
 - [シェルコマンド リファレンス](../command-reference.md)
 - [TinyBASIC](tinybasic.md)（行番号なしの別言語）
-- [Tiny Scheme](tiny-scheme.md)（SCMCORE による Scheme 呼び出しについて）
+- [Tiny Scheme](tiny-scheme.md)（.SCMCORE による Scheme 呼び出しについて）

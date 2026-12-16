@@ -2827,7 +2827,7 @@ cc_cfe_drv:     db      0
 cc_cfe_nblk:    db      0
 cc_cfe_cur:     db      0
 cc_cfe_dflag:   db      0
-cc_cfe_name:    db      "CFIO      "
+cc_cfe_name:    db      ".CFIO     "
 
 cc_cfio_resident:               ; carry clear = CF
         ld      a, (09000h)

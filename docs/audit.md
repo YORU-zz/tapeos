@@ -23,7 +23,7 @@
    両者の期待値は一致しています。
 2. **全スイート回帰**：機種別ビルド（X1／MZ-80B／MZ-80K／
    PC-8801）と、言語系（TinyBASIC／SmallC／Tiny Scheme）、
-   ツール系（EDAS／NEWASM／SCED／MCED／DISASM／EDIS）、
+   ツール系（EDAS／NEWASM／SCED／MCED／DISASM／.EDIS）、
    テープ相互運用、二層リモートデバッガ等の各テストスイートを
    一括実行し、全ユニットの合格を確認します。エミュレータ上で
    の実際の動作・画面表示・タイミングはこの層でのみ確認され

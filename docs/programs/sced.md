@@ -69,7 +69,7 @@ g 4000
 - 行長上限 80 文字、1 バッファ 256 行です。
 - 2026-11-26 の edcore 切り出し以降、共通核は `tapeos/src/edcore.inc`（MCED と共有。`ED_MCED equ 0` で組み立てます）。
 
-## EDAS／MCED／EDIS との違い
+## EDAS／MCED／.EDIS との違い
 
 EDAS は行エディタ（コマンド 1 文字＋引数）です。SCED は画面エディタ（モーダル vim 風）です。MCED は画面エディタ（モードレス Emacs 風）です。EDIS はエディタではなく逆アセンブラモジュールです。SCED／MCED は edcore.inc を共有しますが、コマンド層とモード表示が異なります。
 

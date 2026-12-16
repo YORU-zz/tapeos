@@ -206,4 +206,4 @@ glb_vlp:
         ld      (GTLED_SEAT + 8), hl    ; engine's cur_x pointer
         ret
 gl_name:
-        db      "GTLEDIT", 0
+        db      ".GTLEDIT", 0

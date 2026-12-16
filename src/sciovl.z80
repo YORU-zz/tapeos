@@ -517,7 +517,7 @@ swap_call:
         jp      capstk
 
 nm_ovl2:
-        db      "SCIOVL2   "
+        db      ".SCIOVL2  "
 
 ; cmd_name: copy the command argument (FRAGBUF+3) to
 ; namebuf in the lexer's format (case preserved, NUL

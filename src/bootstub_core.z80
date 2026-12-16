@@ -94,7 +94,7 @@ nb_done:
         xor     a
         ld      (v_block), a
 
-        ; --- scan the directory for TOSBODY ---
+        ; --- scan the directory for .TOSBODY ---
 scan_block:
         ld      a, (v_block)
         or      a
@@ -516,7 +516,7 @@ fdw_to:
 str_tosd:
         db      'T','O','S','D'
 str_bodyname:
-        db      'T','O','S','B','O','D','Y',' ',' ',' '
+        db      '.','T','O','S','B','O','D','Y',' ',' '
 
 v_nblocks:
         db      0
