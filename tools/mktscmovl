@@ -77,6 +77,7 @@ MODULES = [
     ("file", "src/tscm-ovl-file.inc",
      ["p_load", "p_fileexists", "p_fileread",
       "p_filewrite", "p_deletefile", "p_dirlist",
+      "p_renamefile", "p_copyfile",
       "fsm_pb0"]),
     ("misc", "src/tscm-ovl-misc.inc",
      ["p_arenainfo", "p_cmdline", "p_exit",

@@ -1394,7 +1394,14 @@ tools/putfiles build/ep56.d88 --fs1 \
 # listing), TSCM (dir-list) and COPY/REN/DEL/REBUILD;
 # disk 1 overflowed by 8 blocks with disk 2 full, so
 # SYSTST/BLINK (proof/demo, 12 blocks) left disk 1;
-# they remain on shell.d88.
+# they remain on shell.d88.  Roadmap 777: COBASE
+# (C OBASE, 56 blocks) joined disk 2 beside
+# OBASE.SCM; SCALC.SCM (demo, also on shell.d88)
+# left disk 2 to make room.  Roadmap 777 (FILER side)
+# grew .TSCMOVL by 7 blocks (file-primitive paths) and
+# OBASE.SCM grew on disk 2, so RDBG (40 blocks,
+# independent) moved from disk 2 to disk 1, whose free
+# tail it exactly fills.
 tools/mkd88 build/bootstub.bin build/uni.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/uni.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
@@ -1444,7 +1451,8 @@ tools/putfiles build/uni.d88 --fs1 \
     build/edis.bin .EDIS 0x9000 \
     build/newasm.bin NEWASM 0x4000 \
     build/capsum.bin CAPSUM 0x4000 \
-    build/capdet.bin CAPDET 0x4000
+    build/capdet.bin CAPDET 0x4000 \
+    build/rdbg.tosr RDBG 0x4000
 tools/mkd88 build/bootstub.bin build/uni2.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/uni2.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
@@ -1478,16 +1486,15 @@ tools/putfiles build/uni2.d88 --fs1 \
     build/exclay.bin .EXCLAY 0 \
     src/SAMPLE SAMPLE 0 \
     src/SAMPLE.CSV SAMPLE.CSV 0 \
-    src/scalc.scm SCALC.SCM 0 \
     src/filer.scm FILER.SCM 0 \
     src/obase.scm OBASE.SCM 0 \
+    build/cc/COBASE COBASE 0x4000 \
     build/mced.bin MCED 0x4000 \
     build/ksced.bin KSCED 0x4000 \
     build/kjovl.bin .KJOVL 0x8000 \
     dict/kjdict-s.bin .KJDICT 0 \
     src/MDV.CFG MDV.CFG 0 \
     build/tar.bin TAR 0x4000 \
-    build/rdbg.tosr RDBG 0x4000 \
     build/cpmwrap.bin CPMWRAP 0x4000 \
     build/cpmgst.bin CPMGST 0x0100 \
     src/cpmld.scm CPMLD.SCM 0

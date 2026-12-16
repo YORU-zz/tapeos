@@ -129,7 +129,8 @@ def main():
     # C versions of the small filter tools, beside
     # the Z80 and WICS versions (docs/programs/
     # c-tools.md); linked below once CLIB.A exists.
-    for tu in ["ccat", "cwc", "cgrep", "scmsamp"]:
+    for tu in ["ccat", "cwc", "cgrep", "scmsamp",
+               "cobase", "cobase2"]:
         run([f"{OUT}/cc_host", f"{SRC}/{tu}.c",
              f"{OBJ}/{tu}.obj"])
     # ccrt full (library) and truncated (CC resident:
@@ -336,12 +337,17 @@ def main():
     tool_sizes = {}
     for tu, name in [("ccat", "CCAT"), ("cwc", "CWC"),
                      ("cgrep", "CGREP"),
-                     ("scmsamp", "SCMSAMP")]:
+                     ("scmsamp", "SCMSAMP"),
+                     ("cobase", "COBASE")]:
+        # COBASE is two TUs (cobase + cobase2):
+        # one TU hit CC's relocation cap
+        extra = [f"{OBJ}/cobase2.obj"] \
+            if tu == "cobase" else []
         run([sys.executable, TLINK, "--out",
              f"{OUT}/{name}", "--map",
              f"{OUT}/{tu}.map", "--base", "0x4000",
-             f"{OBJ}/ccrt.obj", f"{OBJ}/{tu}.obj",
-             os.path.join(OUT, "CLIB.A")])
+             f"{OBJ}/ccrt.obj", f"{OBJ}/{tu}.obj"] +
+            extra + [os.path.join(OUT, "CLIB.A")])
         tool_sizes[name] = os.path.getsize(
             f"{OUT}/{name}")
     # size table + size checks (resident cap, seat cap)

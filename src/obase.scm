@@ -5,10 +5,18 @@
 ; line, fields separated by spaces (LF line ends).
 ; Values are numbers or short strings without spaces
 ; or commas.  NAME is at most 6 chars so NAME.OB and
-; NAME.CSV fit TOSD names.  file-read/file-write cap
-; at 384 bytes, so a table file must stay within 384
-; bytes: this is a small-table database.  Mutations
-; flush to file on .close/.quit/.open/.create.
+; NAME.CSV fit TOSD names.  Table I/O is line-streamed
+; (stream-open/readline/writeline), so the old 384-byte
+; file-read/file-write cap no longer applies; the
+; in-memory cap is 384 bytes of header+rows: the
+; string arena (928 bytes, ~457 free after this
+; script loads) is the real wall, and the cap keeps
+; flush/export inside it (measured 2026-12-17:
+; 375 bytes flush+export fine; a 448-byte cap
+; exhausts the arena on flush after export and
+; loses data).  ERR big past the cap.  The C
+; version COBASE lifts this.  Mutations flush to
+; file on .close/.quit/.open/.create.
 ; Dot commands and S-expressions
 ; both work at the obase> prompt (DECL SYNTAX
 ; switching and BLOB/MEMO side files are future work,
@@ -35,12 +43,15 @@
 ; the first char code (rest 0), measured 2026-12-13.
 (define (scl s i) (if (= i (string-length s)) (list)
   (cons (string-ref s i) (scl s (+ i 1))))) (define (al xs ys)
-  (if (null? xs) ys (cons (car xs) (al (cdr xs) ys)))) (define (rc r)
-  (if (null? r) (list) (al (scl (car r) 0) (cons 10 (rc (cdr r))))))
-  (define (cc r) (if (null? r) (list) (al (mp (scl (car r) 0)
-  (lambda (ch) (if (= ch 32) 44 ch))) (cons 10 (cc (cdr r))))))
-  (define (sr c r s) (list->string (al (scl (if (string=? s " ") (sh-join c)
-  (jn c s)) 0) (cons 10 (if (string=? s ",") (cc r) (rc r))))))
+  (if (null? xs) ys (cons (car xs) (al (cdr xs) ys)))) (define (rv xs ac) (if (null? xs) ac
+  (rv (cdr xs) (cons (car xs) ac)))) (define (cv s)
+  (list->string (mp (scl s 0)
+  (lambda (ch) (if (= ch 32) 44 ch)))))
+  (define (wr sd xs f) (if (null? xs) #t (begin
+  (stream-writeline sd (f (car xs))) (wr sd (cdr xs) f))))
+  (define (rd sd ac) ((lambda (ln) (if ln
+  (rd sd (cons (cp ln) ac)) (rv ac (list))))
+  (stream-readline sd)))
   (define (nt xs i) (if (= i 0) (car xs) (nt (cdr xs) (- i 1))))
   (define (rp xs i v) (if (= i 0) (cons v (cdr xs))
   (cons (car xs) (rp (cdr xs) (- i 1) v)))) (define (ap xs x)
@@ -61,16 +72,22 @@
   (define (s3 r) (if (null? r) 0
   (+ (string-length (car r)) 1 (s3 (cdr r))))) (define (cm r n)
   (if (> (+ (sl cs) (length cs) (s3 r)) 384) (er "big")
-  (begin (set! rs r) n))) (define (sv n c r) ((lambda (t)
-  (if (> (string-length t) 384) (er "big")
-  (begin (file-write (string-append n ".OB") t) #t))) (sr c r " ")))
+  (begin (set! rs r) n))) (define (sv n c r) ((lambda (g) (if g (car g)
+  (er "file?"))) (guard (lambda () (list ((lambda (sd)
+  (stream-writeline sd (sh-join c)) (wr sd r (lambda (x) x))
+  (stream-close sd) #t)
+  (stream-open (string-append n ".OB") "w")))))))
   (define (fl8) (if tn (sv tn cs rs) #t))
 ; copy strings out of the file-read buffer: split
 ; pieces left as views get truncated after GC
 (define (cp s) (list->string (scl s 0))) (define (ld n)
-  (if (file-exists? (string-append n ".OB")) ((lambda (ls)
+  (if (file-exists? (string-append n ".OB")) ((lambda (g)
+  (if (not g) (er "file?") ((lambda (ls)
   (if (null? ls) (er "file?") (cons (mp (sh-split (car ls) 32) cp)
-  (mp (cdr ls) cp)))) (sh-split (file-read (string-append n ".OB")) 10))
+  (cdr ls)))) (car g))))
+  (guard (lambda () (list ((lambda (sd) ((lambda (ls)
+  (stream-close sd) ls) (rd sd (list))))
+  (stream-open (string-append n ".OB") "r"))))))
   (er "no tbl"))) (define (cr8 n c) (if (not (ok n)) (er "name?")
   (if (or (null? c) (not (vc c))) (er "cols?")
   (if (file-exists? (string-append n ".OB")) (er "exists")
@@ -106,10 +123,14 @@
   (string=? (substring s (sh-find s 46) (string-length s)) ".OB"))
   (begin (display (substring s 0 (sh-find s 46)))
   (newline) (tb2 (cdr xs) (+ n 1))) (tb2 (cdr xs) n))) (car (car xs)))))
-  (define (ex8 n) (if (not (ok n)) (er "name?") ((lambda (d) (if d
-  ((lambda (t) (if (> (string-length t) 384) (er "big") (begin
-  (file-write (string-append n ".CSV") t) (display (string-append n ".CSV"))
-  (newline) 'ok))) (sr (car d) (cdr d) ",")) #f))
+  (define (ex9 n d) ((lambda (g) (if g (begin
+  (display (string-append n ".CSV")) (newline) 'ok)
+  (er "file?"))) (guard (lambda () (list ((lambda (sd)
+  (stream-writeline sd (jn (car d) ",")) (wr sd (cdr d) cv)
+  (stream-close sd) #t)
+  (stream-open (string-append n ".CSV") "w")))))))
+  (define (ex8 n) (if (not (ok n)) (er "name?")
+  ((lambda (d) (if d (ex9 n d) #f))
   (if (and tn (string=? n tn)) (cons cs rs) (ld n))))) (define (hp)
   (display ".create N c.. .open N .insert v..\n")
   (display ".select [c v] .update c v w x\n")

@@ -28,7 +28,7 @@
 | フィルター系 | AWK / SED / GREP / WC / CAT / MORE / LESS（＋サンプル SUM.AWK / RE.AWK / DATA.CSV / FRUIT.TXT / FIX.SED / VEG.TXT / KANJI.TXT / PAGE.TXT） |
 | ファイル・メディア系 | DEL / REBUILD / FDIR / FCOPY / FNEW / MKTOSD / MKTAPE / COPY / REN / NEWFILE |
 | 開発系 | EDAS＋.EDIS、NEWASM（DISASMは3枚目へ移しました） |
-| その他 | CAPSUM、CAPDET（IME／GRAMON／GRAMOFF／DATE／TIME／CAL／HELP／KANJI は3枚目へ移しました） |
+| その他 | CAPSUM、CAPDET、RDBG（IME／GRAMON／GRAMOFF／DATE／TIME／CAL／HELP／KANJI は3枚目へ移しました。RDBG はロードマップ777で2枚目から移しました） |
 
 MDV のチェーン先エディタ設定 `MDV.CFG` は1枚目には
 収録していないため、`e` キーでは素の SCED が開きます
@@ -41,12 +41,12 @@ MDV のチェーン先エディタ設定 `MDV.CFG` は1枚目には
 | 分類 | ファイル |
 |---|---|
 | 起動系 | .TOSBODY、.SHELL、.EPOOL、.GTLEDIT、.DBGOVL |
-| Scheme | TSCM＋.TSCMOVL（必須オーバーレイ）、.SCMCORE、.CFIO、SCALC.SCM、FILER.SCM、OBASE.SCM |
+| Scheme | TSCM＋.TSCMOVL（必須オーバーレイ）、.SCMCORE、.CFIO、FILER.SCM、OBASE.SCM＋COBASE（C版。SCALC.SCM は容量の都合で2枚目から外しました。shell.d88 にはあります） |
 | 言語 | SCC / SCI＋.SCIOVL / .SCIOVL2 / .SCIOVL3（＋FIB.C。Scheme 駆動フロントエンド用 .SCIOVL4／.SCIOVL5／FE0.SCM 等は容量の都合で未収録のため `/s` は使えません。`images/smallc.d88` を使ってください）、TBC / TBI＋.TBIOVL / .TBIOVL2（＋FIB.TB / CALC.TB）、YAHBI（＋FIB / GUESS） |
 | 表計算 | CALC＋CALCCFG＋.EXCALC / .EXCSFX / .EXCLAY（＋SAMPLE / SAMPLE.CSV） |
 | エディタ | MCED、KSCED＋.KJOVL＋.KJDICT（＋MDV.CFG） |
 | 互換ラッパー | CPMWRAP / CPMGST / CPMLD.SCM（CP/M）。S-OS系（SOSCRN／SOSFIL／SOSWRAP／SOSTST／SOSGST／SOSLD.SCM）は3枚目へ移しました |
-| その他 | TAR、RDBG（RMM／STDIOTST／PRT は3枚目へ移しました。.TSCMOVL 収録で2枚目が溢れたためです） |
+| その他 | TAR（RMM／STDIOTST／PRT は3枚目、RDBG は1枚目へ移しました。.TSCMOVL の成長で2枚目が溢れたためです） |
 
 ## 3枚目 uni3.d88
 

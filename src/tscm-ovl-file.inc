@@ -131,25 +131,40 @@ pfw_foreign:
         jp      c, throw_tape
         jp      ret_true
 
-; (delete-file "NAME") -> #t / #f (absent).  FS1 only for
+; (delete-file "PATH") -> #t / #f (absent).  FS1 only for
 ; the space reclaim; the entry is cleared either way on
 ; writable media.  On an FS1 ver.1 volume (descriptor
-; generation 3 + flag bit1, fs_is_ver1) the root entry is
-; deleted through the FSMOD DELETE service (RST 08H 56h,
-; FSMPB name / directory 0 = root), which also reclaims
-; the extent; names up to 16 characters work there.  A
-; directory name fails in the service and returns #f.
+; generation 3 + flag bit1, fs_is_ver1) the path is
+; resolved with the FSMOD PATH service (RST 08H 59h,
+; spec 3.7.2/3.7.4: absolute, or relative to the drive's
+; cwd; a bare name is cwd-relative there) and the entry
+; is deleted through DELETE (56h) in its parent
+; directory, which also reclaims the extent; names up
+; to 16 characters work there.  A directory path is #f
+; (directories are not deleted here).  On ver.0 / legacy
+; media only a bare root name (10 characters) is taken;
+; a path with separators is #f.  A drive prefix naming
+; the current drive (FD0:/RD0:) is accepted and stripped
+; in both forms; another drive is #f (fp_stripdrv).
+; Roadmap 777 (FILER side) widened the ver.1 form from
+; the root to any directory.
 p_deletefile:
         call    st_nowriter             ; writer owns index/PB
         call    pa_arg1
         ld      (op_a), hl
         call    pa_end
+        ld      hl, (op_a)
+        ld      de, linebuf
+        call    fp_strcpy
+        jp      c, ret_false
         call    file_begin
         jp      c, ret_false
-        ld      hl, (op_a)
         call    fs_is_ver1
         jr      c, pdf_v1
-        call    name_from_string
+        ld      hl, linebuf
+        call    fp_stripdrv
+        jp      c, ret_false
+        call    fp_bare                 ; NAMEBUF = bare name
         jp      c, ret_false
         call    find_entry
         jp      c, ret_false
@@ -197,43 +212,19 @@ pdf_clrsave:
         jp      c, throw_tape
         ret
 
-; pdf_v1: hl = name STR on a ver.1 volume -> #t / #f via
-; FSMOD DELETE in the root directory.  The name is
-; uppercased and space-padded to the 16-byte PB field;
-; length outside 1..16 is absent (#f), a non-string
-; throws as in name_from_string.
+; pdf_v1: path text in linebuf on a ver.1 volume ->
+; #t / #f via PATH resolution + FSMOD DELETE in the
+; parent directory (the PB name/directory fields PATH
+; filled are exactly DELETE's input).
 pdf_v1:
-        call    need_str
-        call    str_obj_len
-        ld      a, h
-        or      a
+        ld      hl, linebuf
+        call    fp_stripdrv
+        jp      c, ret_false
+        call    fp_path
+        jp      c, ret_false            ; absent / error
+        ld      a, (FSMPB + 1)
+        and     6                       ; directory / trailing /
         jp      nz, ret_false
-        ld      a, l
-        dec     a
-        cp      16
-        jp      nc, ret_false           ; length not 1..16
-        inc     a
-        push    af                      ; length
-        call    fsm_pb0
-        ld      hl, FSMPB + 2
-        ld      b, 16
-        ld      a, 32
-pdf_pad:
-        ld      (hl), a
-        inc     hl
-        djnz    pdf_pad
-        pop     af
-        ld      b, a
-        ld      hl, (op_a)
-        call    str_obj_addr
-        ld      de, FSMPB + 2
-pdf_cp:
-        ld      a, (hl)
-        call    upcase
-        ld      (de), a
-        inc     hl
-        inc     de
-        djnz    pdf_cp
         call    svc_wrap
         db      056h                    ; FSMOD DELETE
         jp      c, ret_false
@@ -255,6 +246,299 @@ fsm_z:
         ld      (FSMPB), a
         ret
 
+; ---- path helpers (roadmap 777, FILER side) ----
+; Path texts live in linebuf / linebuf+64 (128-byte core
+; line buffer, dead while a primitive runs; each half
+; holds at most 63 characters + NUL).  Cross-service
+; state lives in the resident fp_* cells, because
+; svc_wrap evicts and reloads this module around every
+; kernel service call.
+
+; fp_strcpy: hl = STR value, de = 64-byte destination.
+; Copies the string NUL-terminated; carry = longer than
+; 63 characters.  A non-string throws E_TYPE, as in
+; name_from_string.
+fp_strcpy:
+        push    de
+        call    need_str
+        push    hl
+        call    str_obj_len
+        ld      a, h
+        or      a
+        jr      nz, fps_bad
+        ld      a, l
+        cp      64
+        jr      nc, fps_bad             ; length over 63
+        ld      b, a
+        pop     hl
+        call    str_obj_addr
+        pop     de
+        ld      a, b
+        or      a
+        jr      z, fps_nul
+fps_cp:
+        ld      a, (hl)
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    fps_cp
+fps_nul:
+        xor     a
+        ld      (de), a
+        ret
+fps_bad:
+        pop     hl
+        pop     de
+        scf
+        ret
+
+; fp_stripdrv: hl = path text -> hl past an FD0:/RD0:
+; prefix naming the current drive; carry = the prefix
+; names the other drive (these primitives are
+; current-drive only).  No prefix: hl unchanged.  The
+; NUL terminator breaks the pattern test on short
+; strings, so no length check is needed.
+fp_stripdrv:
+        ld      a, (hl)
+        call    upcase
+        cp      'F'
+        jr      z, fsd_fd
+        cp      'R'
+        jr      nz, fsd_none
+        ld      c, 1                    ; RD0: = drive 1
+        jr      fsd_rest
+fsd_fd:
+        ld      c, 0                    ; FD0: = drive 0
+fsd_rest:
+        inc     hl
+        ld      a, (hl)
+        call    upcase
+        cp      'D'
+        jr      nz, fsd_back1
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jr      nz, fsd_back2
+        inc     hl
+        ld      a, (hl)
+        cp      ':'
+        jr      nz, fsd_back3
+        inc     hl                      ; past the prefix
+        ld      a, (CUR_DRV)
+        cp      c
+        ret     z                       ; current drive: ok
+        scf                             ; other drive
+        ret
+fsd_back3:
+        dec     hl
+fsd_back2:
+        dec     hl
+fsd_back1:
+        dec     hl
+fsd_none:
+        or      a
+        ret
+
+; fp_path: hl = path text -> FSMOD PATH service
+; (RST 08H 59h, spec 3.7.2) with the current drive's
+; cwd (ENV service 5Fh function 4, spec 3.7.4) as the
+; relative-resolution base; no ENV (old kernel) leaves
+; the base at the root.  Out: PB name/parent, flag
+; bit0 exists / bit1 directory / bit2 trailing slash,
+; start/size/load/attr when present.  Carry set =
+; absent (A = 0, name/parent still valid) or error
+; (A = 1), exactly the service contract.
+fp_path:
+        push    hl
+        call    fsm_pb0
+        ld      a, (CUR_DRV)
+        ld      b, a
+        ld      a, 4                    ; ENV get cwd
+        call    svc_wrap
+        db      05fh
+        jr      c, fpp_go               ; no ENV: root base
+        ld      de, FSMPB + 18
+        ld      bc, 4
+        ldir                            ; cwd LE32 -> PB dir
+fpp_go:
+        pop     hl
+        ld      (FSMPB + 36), hl        ; path string pointer
+        call    svc_wrap
+        db      059h                    ; FSMOD PATH
+        ret
+
+; fp_bare: hl = path text -> NAMEBUF via parse_name,
+; carry = not a bare ver.0 root name (empty, over 10
+; characters, or containing a separator / drive colon /
+; space, which parse_name alone would let through or
+; silently truncate at).
+fp_bare:
+        push    hl
+fpb_scan:
+        ld      a, (hl)
+        or      a
+        jr      z, fpb_parse
+        cp      '/'
+        jr      z, fpb_bad
+        cp      05ch                    ; backslash
+        jr      z, fpb_bad
+        cp      ':'
+        jr      z, fpb_bad
+        cp      ' '
+        jr      z, fpb_bad
+        cp      09h
+        jr      z, fpb_bad
+        inc     hl
+        jr      fpb_scan
+fpb_bad:
+        pop     hl
+        scf
+        ret
+fpb_parse:
+        pop     hl
+        jp      parse_name
+
+; fp_save_name / fp_save_name2: PB name field (16 bytes)
+; -> fp_name / fp_name2, before the next service call
+; overwrites the PB.
+fp_save_name:
+        ld      de, fp_name
+        jr      fp_svname
+fp_save_name2:
+        ld      de, fp_name2
+fp_svname:
+        ld      hl, FSMPB + 2
+        ld      bc, 16
+        ldir
+        ret
+
+; fp_save_dir / fp_save_dir2: PB parent field (LE32)
+; -> fp_dir / fp_dir2.
+fp_save_dir:
+        ld      de, fp_dir
+        jr      fp_svdir
+fp_save_dir2:
+        ld      de, fp_dir2
+fp_svdir:
+        ld      hl, FSMPB + 18
+        ld      bc, 4
+        ldir
+        ret
+
+; fp_args2: hl = two-argument list -> op_a/op_b and
+; the path texts in linebuf / linebuf+64; carry = a
+; path over 63 characters.
+fp_args2:
+        call    pa_arg1
+        ld      (op_a), hl
+        ld      hl, (pa_rest)
+        call    pa_arg1
+        ld      (op_b), hl
+        call    pa_end
+        ld      hl, (op_a)
+        ld      de, linebuf
+        call    fp_strcpy
+        ret     c
+        ld      hl, (op_b)
+        ld      de, linebuf + 64
+        jp      fp_strcpy
+
+; fp_prep: rename/copy prologue -- writer check, two
+; path arguments, layer established; failures return
+; #f from the primitive directly.  Carry = ver.1.
+fp_prep:
+        call    st_nowriter
+        call    fp_args2
+        jp      c, ret_false
+        call    file_begin
+        jp      c, ret_false
+        jp      fs_is_ver1
+
+; fp_pb_namedir: zeroed PB with fp_name / fp_dir in
+; the name and directory fields (RENAME / ALLOC).
+fp_pb_namedir:
+        call    fsm_pb0
+        ld      hl, fp_name
+        ld      de, FSMPB + 2
+        ld      bc, 16
+        ldir
+        ld      hl, fp_dir
+        ld      de, FSMPB + 18
+        ld      bc, 4
+        ldir
+        ret
+
+; fp_units_calc: fp_size (LE32) -> fp_units =
+; ceil(size / 256); carry = size at or past 16MB, whose
+; sector count the 16-bit IOCS record addressing cannot
+; name (the medium-capacity limit of copy-file).
+fp_units_calc:
+        ld      a, (fp_size + 3)
+        or      a
+        jr      nz, fpu_bad
+        ld      hl, (fp_size + 1)       ; size >> 8, low 16
+        ld      a, (fp_size)
+        or      a
+        jr      z, fpu_store
+        inc     hl
+        ld      a, h
+        or      l
+        jr      z, fpu_bad              ; wrapped past 65535
+fpu_store:
+        ld      (fp_units), hl
+        or      a
+        ret
+fpu_bad:
+        scf
+        ret
+
+; fp_xfer: copy fp_units sectors from record fp_start
+; to record fp_dst on the current drive, one sector at
+; a time through tscm_loadbuf (DIRBUF's 256 bytes;
+; IDXBUF at +256 is preserved for the ver.0 index).
+; Carry = I/O error.  The FSMPB ALLOC reservation is
+; untouched, as in COPY's streaming form.
+fp_xfer:
+        ld      hl, 0
+        ld      (fp_done), hl
+fpx_lp:
+        ld      hl, (fp_units)
+        ld      de, (fp_done)
+        or      a
+        sbc     hl, de
+        ret     z                       ; all sectors moved
+        ld      hl, (fp_start)
+        add     hl, de
+        ex      de, hl                  ; de = source record
+        ld      hl, tscm_loadbuf
+        ld      a, (fs_drv)
+        or      a
+        jr      nz, fpx_rd
+        call    C_DREAD
+        jr      fpx_rchk
+fpx_rd:
+        call    C_RREAD
+fpx_rchk:
+        ret     c
+        ld      hl, (fp_dst)
+        ld      de, (fp_done)
+        add     hl, de
+        ex      de, hl                  ; de = dest record
+        ld      hl, tscm_loadbuf
+        ld      a, (fs_drv)
+        or      a
+        jr      nz, fpx_wr
+        call    C_DWRITE
+        jr      fpx_wchk
+fpx_wr:
+        call    C_RWRITE
+fpx_wchk:
+        ret     c
+        ld      hl, (fp_done)
+        inc     hl
+        ld      (fp_done), hl
+        jr      fpx_lp
+
 
 ; (dir-list) -> list of (name sectors loadpage), one per
 ; directory entry on the current drive, in reverse
@@ -270,16 +554,26 @@ fsm_z:
 ; E_HEAP throw it stays off -- callers re-enable with
 ; (gc-mode #t).
 ;
-; FS1 ver.1: the root directory is enumerated through
-; the FSMOD ENUM service (RST 08H 5Ch) in batches of 16
-; raw 32-byte entries staged in tscm_loadbuf, following
-; the next-index output until it reads FFFFh.  Names are
-; the 16-byte field with trailing spaces trimmed;
-; sectors saturates at 16383 (the fixnum ceiling, a file
-; past 4MB).  Directory entries are excluded -- the
-; (name sectors loadpage) shape has no directory marker,
-; and FILER cannot enter one; subdirectories are simply
-; not listed (documented limitation).  fs_mode is set to
+; (dir-list "PATH") (roadmap 777, FILER side) lists the
+; named directory instead, directory entries included,
+; each entry four elements (name sectors loadpage dir?)
+; with dir? #t for a subdirectory.  The no-argument
+; form is unchanged: root, files only, three elements.
+; On FS1 ver.1 the path resolves through PATH (59h,
+; absolute or cwd-relative) + FIND (53h) to the
+; directory head block ENUM then walks; "." names the
+; cwd itself.  On ver.0 / legacy media only "/" is a
+; directory (the root, dir? always #f); any other path
+; is #f -- there is no hierarchy to list.
+;
+; FS1 ver.1: the directory is enumerated through the
+; FSMOD ENUM service (RST 08H 5Ch) in batches of 16 raw
+; 32-byte entries staged in tscm_loadbuf, following the
+; next-index output until it reads FFFFh; the PB
+; directory field (+18, LE32, 0 = root) is the resolved
+; head block.  Names are the 16-byte field with trailing
+; spaces trimmed; sectors saturates at 16383 (the
+; fixnum ceiling, a file past 4MB).  fs_mode is set to
 ; 3 (the resident layer's module-format mode) for the
 ; scan's own dispatch; every other primitive re-runs
 ; file_begin before reading fs_mode.  ENUM needs FSMPB,
@@ -291,15 +585,81 @@ fsm_z:
 p_dirlist:
         ld      a, h
         or      l
-        jp      nz, throw_arity
+        jr      z, pdl_noarg
+        call    pa_arg1
+        ld      (op_a), hl
+        call    pa_end
+        ld      hl, (op_a)
+        ld      de, linebuf
+        call    fp_strcpy
+        jp      c, ret_false
+        ld      a, 1
+        ld      (dl_four), a
+        jr      pdl_begin
+pdl_noarg:
+        xor     a
+        ld      (dl_four), a
+pdl_begin:
         call    file_begin
         jp      c, ret_false
         call    fs_is_ver1              ; DIRBUF = descriptor
-        jr      nc, pdl_gc
+        jr      nc, pdl_v0chk
         call    st_nowriter             ; PB owns ALLOC state;
                                         ; throw before GC off
         ld      a, 3
         ld      (fs_mode), a
+        ld      hl, 0
+        ld      (fp_dir), hl            ; root until resolved
+        ld      (fp_dir + 2), hl
+        ld      a, (dl_four)
+        or      a
+        jr      z, pdl_gc               ; no-arg: root
+        ld      hl, linebuf
+        call    fp_stripdrv
+        jp      c, ret_false
+        call    fp_path
+        jp      c, ret_false            ; absent / error
+        ld      a, (FSMPB + 1)
+        and     3                       ; exists + directory
+        cp      3
+        jp      nz, ret_false           ; not a directory
+        ; "." names the directory itself: its head is
+        ; the parent field; otherwise FIND the entry
+        ; (the fs2cons f2_resolve_dir shape).
+        ld      a, (FSMPB + 2)
+        cp      '.'
+        jr      nz, pdl_find
+        ld      a, (FSMPB + 3)
+        cp      ' '
+        jr      nz, pdl_find
+        ld      hl, FSMPB + 18
+        ld      de, fp_dir
+        ld      bc, 4
+        ldir
+        jr      pdl_gc
+pdl_find:
+        call    svc_wrap
+        db      053h                    ; FSMOD FIND
+        jp      c, ret_false
+        ld      hl, FSMPB + 22          ; directory head
+        ld      de, fp_dir
+        ld      bc, 4
+        ldir
+        jr      pdl_gc
+pdl_v0chk:
+        ld      a, (dl_four)
+        or      a
+        jr      z, pdl_gc               ; no-arg: root
+        ld      hl, linebuf
+        call    fp_stripdrv
+        jp      c, ret_false
+        ld      a, (hl)
+        cp      '/'
+        jp      nz, ret_false           ; only "/" on ver.0
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jp      nz, ret_false
 pdl_gc:
         ld      a, (gc_on)
         ld      (dl_gcon), a
@@ -332,7 +692,7 @@ pdl_lp:
         ld      hl, (dl_ptr)
         ld      a, (hl)
         or      a
-        jr      z, pdl_adv
+        jp      z, pdl_adv
         ld      a, 10
         ld      (dl_nlen), a
 pdl_trim:
@@ -358,6 +718,8 @@ pdl_fields:
         cp      3
         jr      z, pdl_cons             ; ver.1 fields are
                                         ; extracted in pdl_vlp
+        xor     a
+        ld      (dl_isdir), a           ; ver.0 has no dirs
         ld      hl, (dl_ptr)
         ld      de, 12
         add     hl, de
@@ -379,12 +741,26 @@ pdl_sec:
 pdl_cons:
         ; page (0..255) and sectors (0..16383, clamped on
         ; ver.1) are in fixnum range: encode directly.
+        ; The path form conses dir? (#t = 4, #f = 2) as
+        ; the fourth element first.
+        ld      de, 0
+        ld      a, (dl_four)
+        or      a
+        jr      z, pdl_cpage
+        ld      hl, 2                   ; #f
+        ld      a, (dl_isdir)
+        or      a
+        jr      z, pdl_cdir
+        ld      hl, 4                   ; #t
+pdl_cdir:
+        call    mk_cons
+        ex      de, hl                  ; de = (dir?)
+pdl_cpage:
         ld      a, (dl_page)
         ld      l, a
         ld      h, 0
         add     hl, hl
         inc     hl
-        ld      de, 0
         call    mk_cons
         push    hl
         ld      hl, (dl_sec)
@@ -437,14 +813,19 @@ pdl_vfail:
         ld      (dl_list), hl
         jr      pdl_done
 
-; pdl_v1: FS1 ver.1 root enumeration via ENUM batches.
+; pdl_v1: FS1 ver.1 enumeration via ENUM batches of the
+; directory whose head block is in fp_dir (0 = root).
 ; dl_idx (the tscm_wentry cell, dead during dir-list)
 ; holds the next start index between batches.
 pdl_v1:
         ld      hl, 0
         ld      (dl_idx), hl
 pdl_vb:
-        call    fsm_pb0                 ; drive, root dir
+        call    fsm_pb0                 ; drive, zeroed PB
+        ld      hl, fp_dir
+        ld      de, FSMPB + 18
+        ld      bc, 4
+        ldir                            ; directory LE32
         ld      hl, tscm_loadbuf
         ld      (FSMPB + 36), hl        ; entry buffer
         ld      (dl_ptr), hl
@@ -470,8 +851,14 @@ pdl_vlp:
         ld      hl, (dl_ptr)
         ld      de, 16
         add     hl, de
-        bit     0, (hl)                 ; attribute: directory
-        jr      nz, pdl_vadv            ; excluded (see head)
+        ld      a, (hl)                 ; attribute
+        and     1                       ; directory bit
+        ld      (dl_isdir), a
+        jr      z, pdl_vfile
+        ld      a, (dl_four)
+        or      a
+        jr      z, pdl_vadv             ; no-arg form excludes
+pdl_vfile:
         inc     hl
         inc     hl
         inc     hl                      ; +19 load high byte
@@ -515,4 +902,749 @@ pdl_vadv:
         ld      (dl_ptr), hl
         jr      pdl_vlp
 
+
+
+; (rename-file "OLD" "NEW") -> #t / #f (roadmap 777,
+; FILER side).  FS1 ver.1: both paths resolve through
+; PATH (absolute or cwd-relative); the RENAME service
+; (RST 08H 5Dh) then renames within the parent or moves
+; a file to another directory -- a directory may only
+; be renamed inside its own parent (the service refuses
+; a cross-parent directory move).  An existing NEW is
+; #f, as are an absent OLD and a trailing slash.  On
+; ver.0 / legacy media both names must be bare root
+; names (10 characters); the entry name field is
+; rewritten in place.  Read-only media is #f here
+; (delete-file's E_TAPE throw is its own older shape).
+p_renamefile:
+        call    fp_prep
+        jr      c, prn_v1
+        ld      a, (fs_mode)
+        cp      2
+        jp      z, ret_false            ; read-only medium
+        ; new name first: it must be absent (this also
+        ; refuses OLD = NEW), and NAMEBUF is saved before
+        ; the old lookup overwrites it.
+        ld      hl, linebuf + 64
+        call    fp_stripdrv
+        jp      c, ret_false
+        call    fp_bare
+        jp      c, ret_false
+        ld      hl, NAMEBUF
+        ld      de, fp_name
+        ld      bc, 10
+        ldir
+        call    find_entry
+        jp      nc, ret_false           ; NEW exists
+        ld      hl, linebuf
+        call    fp_stripdrv
+        jp      c, ret_false
+        call    fp_bare
+        jp      c, ret_false
+        call    find_entry
+        jp      c, ret_false            ; OLD absent
+        ex      de, hl                  ; de = entry
+        ld      hl, fp_name
+        ld      bc, 10
+        ldir                            ; entry name = NEW
+        call    dir_save_n
+        jp      c, ret_false
+        jp      ret_true
+prn_v1:
+        ld      hl, linebuf
+        call    fp_stripdrv
+        jp      c, ret_false
+        call    fp_path
+        jp      c, ret_false            ; OLD absent / error
+        ld      a, (FSMPB + 1)
+        and     4                       ; trailing slash
+        jp      nz, ret_false
+        call    fp_save_name            ; old name
+        call    fp_save_dir             ; old parent
+        ld      hl, linebuf + 64
+        call    fp_stripdrv
+        jp      c, ret_false
+        call    fp_path
+        jp      nc, ret_false           ; NEW exists
+        or      a
+        jp      nz, ret_false           ; A = 1: error
+        ld      a, (FSMPB + 1)
+        and     4
+        jp      nz, ret_false
+        call    fp_save_name2           ; new name
+        call    fp_save_dir2            ; new parent
+        call    fp_pb_namedir
+        ld      hl, fp_name2
+        ld      (FSMPB + 36), hl        ; new name pointer
+        ld      hl, fp_dir2
+        ld      de, FSMPB + 38          ; new parent LE32
+        ld      bc, 4
+        ldir
+        call    svc_wrap
+        db      05dh                    ; FSMOD RENAME
+        jp      c, ret_false
+        jp      ret_true
+
+; (copy-file "SRC" "DST") -> #t / #f (roadmap 777,
+; FILER side).  Binary copy within the current drive;
+; an existing DST file is replaced, the load address is
+; preserved, the attribute byte is not (the new entry
+; is plain).  A directory on either side is #f.
+;
+; FS1 ver.1: SRC/DST are paths (absolute or
+; cwd-relative).  The destination extent is reserved
+; with ALLOC no-reuse, the sectors stream across, and
+; COMMIT publishes the entry -- a failure before COMMIT
+; leaves the old destination file intact (COPY's
+; shape).  On a mid-transfer I/O failure the reserved
+; extent is reclaimed with the REBUILD service when a
+; 1,024-byte work buffer fits in the cons-arena tail
+; past cons_ptr; otherwise the reservation leaks until
+; the next REBUILD (the destination is still intact).
+; Sizes at or past 16MB are #f (16-bit record
+; addressing; no current medium reaches it).
+;
+; Ver.0 / legacy: bare root names (10 characters).
+; FS1 reserves a first-fit free extent, legacy appends
+; at next-free; either way the directory entry is
+; committed only after the data sectors are written,
+; so a failure leaves the destination entry untouched
+; and a reserved extent is handed back.  Read-only
+; media is #f.
+p_copyfile:
+        call    fp_prep
+        jp      c, pcp_v1
+        ld      a, (fs_mode)
+        cp      2
+        jp      z, ret_false            ; read-only medium
+        ; --- source entry ---
+        ld      hl, linebuf
+        call    fp_stripdrv
+        jp      c, ret_false
+        call    fp_bare
+        jp      c, ret_false
+        call    find_entry
+        jp      c, ret_false            ; SRC absent
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (fp_start), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (fp_size), de
+        push    hl
+        ld      hl, 0
+        ld      (fp_size + 2), hl
+        pop     hl
+        inc     hl                      ; entry +14: load
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (fp_load), de
+        ; --- destination name / old entry ---
+        ld      hl, linebuf + 64
+        call    fp_stripdrv
+        jp      c, ret_false
+        call    fp_bare
+        jp      c, ret_false
+        ld      hl, NAMEBUF
+        ld      de, fp_name
+        ld      bc, 10
+        ldir
+        xor     a
+        ld      (fp_flag), a            ; DST absent so far
+        ld      hl, 0
+        ld      (fp_oldunits), hl
+        call    find_entry
+        jr      c, pcp_slot
+        ld      a, 1
+        ld      (fp_flag), a            ; DST exists
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (fp_oldstart), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                  ; de = old size
+        ld      a, d
+        or      e
+        jr      z, pcp_load
+        dec     de
+        ld      a, d
+        inc     a
+        ld      e, a
+        ld      d, 0
+        ld      (fp_oldunits), de       ; ceil(old / 256)
+        jr      pcp_load
+pcp_slot:
+        call    find_free               ; a new name needs
+        jp      c, ret_false            ; a directory slot
+pcp_load:
+        call    fp_units_calc
+        jp      c, ret_false
+        ; --- reserve the destination extent ---
+        ld      hl, (fp_units)
+        ld      a, h
+        or      l
+        jr      z, pcp_zero
+        ld      a, (fs_mode)
+        cp      1
+        jr      z, pcp_fs1
+        ; legacy: append at next-free
+        call    dir_load0
+        jp      c, ret_false
+        ld      hl, (DIRBUF + 6)
+        ld      (fp_dst), hl
+        ld      de, (fp_units)
+        add     hl, de                  ; end record
+        jp      c, ret_false
+        ld      de, (fs_cap)
+        or      a
+        sbc     hl, de
+        jp      z, pcp_xfer             ; exactly to the end
+        jp      c, pcp_xfer
+        jp      ret_false               ; disk full
+pcp_zero:
+        ld      hl, (fs_dstart)
+        ld      (fp_dst), hl
+        jp      pcp_xfer
+pcp_fs1:
+        ; first-fit free extent with length >= units
+        ; (COPY's dst_prepare shape; IDXBUF is live from
+        ; file_begin and the transfer preserves it)
+        ld      a, (IDXBUF + 4)
+        or      a
+        jp      z, ret_false            ; disk full
+        ld      b, a
+        ld      hl, IDXBUF + 8
+        ld      (tscm_wentry), hl       ; extent pointer
+        ld      a, b
+        ld      (tscm_wsec), a          ; extents remaining
+pcp_scan:
+        ld      hl, (tscm_wentry)
+        inc     hl
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                  ; de = extent length
+        ex      de, hl
+        ld      de, (fp_units)
+        or      a
+        sbc     hl, de
+        jr      nc, pcp_found           ; length >= units
+        ld      hl, (tscm_wentry)
+        ld      de, 4
+        add     hl, de
+        ld      (tscm_wentry), hl
+        ld      a, (tscm_wsec)
+        dec     a
+        ld      (tscm_wsec), a
+        jr      nz, pcp_scan
+        jp      ret_false               ; disk full
+pcp_found:
+        ld      hl, (tscm_wentry)
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (fp_dst), de            ; extent start
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                  ; de = extent length
+        ld      hl, (fp_units)
+        or      a
+        sbc     hl, de                  ; units - length
+        jr      z, pcp_remove           ; exact fit
+        ; split: extent start += units, length -= units
+        ld      hl, (tscm_wentry)
+        ld      de, (fp_dst)
+        push    hl
+        ld      hl, (fp_units)
+        add     hl, de
+        ex      de, hl                  ; de = new start
+        pop     hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl                      ; hl = length field
+        push    hl
+        inc     hl
+        ld      d, (hl)
+        dec     hl
+        ld      e, (hl)                  ; de = old length
+        ex      de, hl
+        ld      de, (fp_units)
+        or      a
+        sbc     hl, de                  ; hl = new length
+        ex      de, hl
+        pop     hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        jr      pcp_idxsave
+pcp_remove:
+        ; remove the extent at (tscm_wentry) with the
+        ; resident helper; (tscm_wsec) extents remain
+        ; from there, which is ffe_remove's b contract
+        ld      hl, (tscm_wentry)
+        ld      a, (tscm_wsec)
+        ld      b, a
+        call    ffe_remove
+pcp_idxsave:
+        call    idx_save
+        jp      c, ret_false
+pcp_xfer:
+        call    fp_xfer
+        jr      nc, pcp_commit
+        ; hand the reservation back (FS1); the
+        ; destination entry was never touched
+        ld      a, (fs_mode)
+        cp      1
+        jp      nz, ret_false
+        ld      hl, (fp_units)
+        ld      a, h
+        or      l
+        jp      z, ret_false
+        ld      de, (fp_units)
+        ld      hl, (fp_dst)
+        call    fs_free_extent
+        jp      ret_false
+pcp_commit:
+        ld      hl, fp_name
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        call    find_entry
+        jr      nc, pcp_entry
+        call    find_free
+        jp      c, ret_false            ; pre-checked; leak
+pcp_entry:
+        ld      (tscm_wentry), hl
+        ex      de, hl
+        ld      hl, fp_name
+        ld      bc, 10
+        ldir
+        ld      hl, (tscm_wentry)
+        ld      de, 10
+        add     hl, de
+        ld      de, (fp_dst)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (fp_size)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (fp_load)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        call    dir_save_n
+        jp      c, ret_false
+        ld      a, (fs_mode)
+        cp      1
+        jr      z, pcp_freeold
+        ; legacy: advance next-free past the new data
+        ld      hl, (fp_units)
+        ld      a, h
+        or      l
+        jr      z, pcp_done
+        call    dir_load0
+        jp      c, ret_false
+        ld      hl, (fp_dst)
+        ld      de, (fp_units)
+        add     hl, de
+        ld      (DIRBUF + 6), hl
+        xor     a
+        ld      (dirblk), a
+        call    dir_save_n
+        jp      c, ret_false
+        jr      pcp_done
+pcp_freeold:
+        ld      a, (fp_flag)
+        or      a
+        jr      z, pcp_done
+        ld      hl, (fp_oldunits)
+        ld      a, h
+        or      l
+        jr      z, pcp_done
+        ex      de, hl                  ; de = old sectors
+        ld      hl, (fp_oldstart)
+        call    fs_free_extent
+pcp_done:
+        call    flush_fd
+        jp      ret_true
+
+; pcp_v1: ver.1 copy through ALLOC (no-reuse) /
+; streaming / COMMIT (see the head comment).
+pcp_v1:
+        ld      hl, linebuf
+        call    fp_stripdrv
+        jp      c, ret_false
+        call    fp_path
+        jp      c, ret_false            ; SRC absent / error
+        ld      a, (FSMPB + 1)
+        and     6                       ; directory / trailing
+        jp      nz, ret_false
+        ld      hl, (FSMPB + 24)        ; start high half
+        ld      a, h
+        or      l
+        jp      nz, ret_false           ; past record space
+        ld      hl, (FSMPB + 22)
+        ld      (fp_start), hl
+        ld      hl, FSMPB + 26
+        ld      de, fp_size
+        ld      bc, 4
+        ldir
+        ld      hl, (FSMPB + 30)
+        ld      (fp_load), hl
+        call    fp_units_calc
+        jp      c, ret_false
+        ld      hl, linebuf + 64
+        call    fp_stripdrv
+        jp      c, ret_false
+        call    fp_path
+        jr      c, pcp_v1_absent
+        ld      a, (FSMPB + 1)
+        and     6                       ; existing directory
+        jp      nz, ret_false           ; or trailing slash
+        jr      pcp_v1_dst
+pcp_v1_absent:
+        or      a
+        jp      nz, ret_false           ; A = 1: error
+        ld      a, (FSMPB + 1)
+        and     4
+        jp      nz, ret_false
+pcp_v1_dst:
+        call    fp_save_name            ; destination name
+        call    fp_save_dir             ; destination parent
+        call    fp_pb_namedir
+        ld      a, 1
+        ld      (FSMPB + 1), a           ; ALLOC no-reuse
+        ld      hl, fp_size
+        ld      de, FSMPB + 26
+        ld      bc, 4
+        ldir
+        ld      hl, (fp_load)
+        ld      (FSMPB + 30), hl
+        call    svc_wrap
+        db      054h                    ; FSMOD ALLOC
+        jp      c, ret_false            ; disk full etc.
+        ld      hl, (FSMPB + 24)
+        ld      a, h
+        or      l
+        jr      nz, pcp_v1_abort        ; past record space
+        ld      hl, (FSMPB + 22)
+        ld      (fp_dst), hl
+        call    fp_xfer
+        jr      c, pcp_v1_abort
+        ; PB still holds the ALLOC pending state; only
+        ; size/load are read by COMMIT (COPY's shape)
+        ld      hl, fp_size
+        ld      de, FSMPB + 26
+        ld      bc, 4
+        ldir
+        ld      hl, (fp_load)
+        ld      (FSMPB + 30), hl
+        call    svc_wrap
+        db      055h                    ; FSMOD COMMIT
+        jp      c, ret_false
+        jp      ret_true
+pcp_v1_abort:
+        ; reclaim the no-reuse reservation by recomputing
+        ; the free index (the old destination file was
+        ; never touched) when a 1,024-byte REBUILD work
+        ; buffer fits past cons_ptr; otherwise the
+        ; reservation leaks until the next REBUILD.
+        ld      hl, CONS_END
+        ld      de, (cons_ptr)
+        or      a
+        sbc     hl, de                  ; arena tail bytes
+        ld      de, 1024
+        or      a
+        sbc     hl, de
+        jp      c, ret_false            ; no room: leak
+        call    fsm_pb0
+        ld      hl, (cons_ptr)
+        ld      (FSMPB + 36), hl        ; work buffer
+        call    svc_wrap
+        db      05eh                    ; FSMOD REBUILD
+        jp      ret_false
+; file_write_data moved here from the resident image
+; (roadmap 777): its only caller is p_filewrite above,
+; and the resident headroom paid for the rename-file /
+; copy-file primitive registrations.
+; file_write_data: NAMEBUF set, hl = source, de = length.
+; FS1 media only (fs_mode 1): first-fit allocation from
+; the free index, existing entry reused when it fits,
+; otherwise the old extent is freed and a new one taken.
+; Legacy / read-only media fail honestly (carry set).
+file_write_data:
+        ld      (tscm_wsrc), hl
+        ld      (tscm_wlen), de
+        call    file_begin
+        ret     c
+        ld      a, (fs_mode)
+        cp      1
+        jp      nz, fwd_fail
+        ; sectors needed
+        ld      hl, (tscm_wlen)
+        ld      de, 255
+        add     hl, de
+        ld      a, h
+        or      a
+        jr      nz, fwd_sec
+        ld      a, 1
+fwd_sec:
+        ld      (tscm_wsec), a
+        call    find_entry
+        jr      c, fwd_alloc
+        ld      (tscm_wentry), hl
+        ; old sectors from old size at +12
+        ld      de, 12
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      a, d
+        or      e
+        jr      z, fwd_old0
+        dec     de
+        ld      a, d
+        inc     a
+        jr      fwd_oldsec
+fwd_old0:
+        xor     a
+fwd_oldsec:
+        ld      b, a
+        ld      a, (tscm_wsec)
+        cp      b
+        jr      c, fwd_reuse
+        jr      z, fwd_reuse
+        ; free the old extent, clear the entry, allocate
+        ld      hl, (tscm_wentry)
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                  ; de = old start
+        ld      a, b
+        or      a
+        jr      z, fwd_clr
+        push    bc
+        push    de
+        ld      hl, (tscm_wentry)
+        ld      de, 12
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        dec     de
+        ld      a, d
+        inc     a
+        ld      e, a
+        ld      d, 0                     ; de = old sectors
+        pop     hl                      ; hl = old start
+        call    fs_free_extent
+        pop     bc
+        ; reload the directory block (index ops keep DIRBUF,
+        ; but be safe) and find the entry again
+        call    find_entry
+        ret     c
+        ld      (tscm_wentry), hl
+fwd_clr:
+        ld      hl, (tscm_wentry)
+        ld      (hl), 0                 ; free the slot
+        call    dir_save_n
+        ret     c
+        jr      fwd_alloc
+fwd_reuse:
+        ld      hl, (tscm_wentry)
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (tscm_wstart), de
+        jp      fwd_write
+fwd_alloc:
+        ; first-fit in the free index (IDXBUF: count at +4,
+        ; extents of 4 bytes from +8: start, length)
+        ld      a, (IDXBUF + 4)
+        or      a
+        jp      z, fwd_fail
+        ld      b, a
+        ld      hl, IDXBUF + 8
+fwd_scan:
+        push    bc
+        push    hl
+        inc     hl
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                  ; de = extent length
+        ld      a, (tscm_wsec)
+        ld      l, a
+        ld      h, 0
+        or      a
+        sbc     hl, de                  ; needed - length
+        jr      c, fwd_fit
+        jr      z, fwd_fit
+        pop     hl
+        ld      de, 4
+        add     hl, de
+        pop     bc
+        djnz    fwd_scan
+        jp      fwd_fail
+fwd_fit:
+        pop     hl                      ; extent pointer
+        pop     bc
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (tscm_wstart), de
+        ; shrink the extent from the front
+        push    hl
+        ld      a, (tscm_wsec)
+        ld      l, a
+        ld      h, 0
+        add     hl, de
+        ex      de, hl                   ; de = new start
+        pop     hl
+        dec     hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl                      ; hl = length field
+        push    hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                  ; de = extent length
+        ld      a, (tscm_wsec)
+        ld      l, a
+        ld      h, 0
+        ex      de, hl
+        or      a
+        sbc     hl, de                  ; length - needed
+        ex      de, hl                  ; de = new length
+        pop     hl                      ; hl = length field
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ; an emptied extent stays as length 0; idx_check
+        ; would reject it, so remove it if length hit 0
+        ld      a, d
+        or      e
+        jp      nz, fwd_idxsave
+        ; remove extent at hl-3: shift the tail down
+        dec     hl
+        dec     hl
+        dec     hl                      ; hl = extent ptr
+        ld      a, (IDXBUF + 4)
+        dec     a
+        ld      (IDXBUF + 4), a
+        ; bytes to move: (count_after) * 4; compute from
+        ; the position: tail = IDXBUF+8+count*4 - (hl+4)
+        push    hl
+        ld      a, (IDXBUF + 4)
+        add     a, a
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, IDXBUF + 8
+        add     hl, de                  ; hl = new end
+        pop     de                      ; de = extent ptr
+        or      a
+        sbc     hl, de                  ; hl = tail bytes
+        ld      b, h
+        ld      c, l
+        ld      a, b
+        or      c
+        jp      z, fwd_idxsave
+        ex      de, hl                  ; hl = extent ptr
+        push    hl
+        ld      de, 4
+        add     hl, de                  ; hl = source
+        pop     de                      ; de = dest
+        ldir
+fwd_idxsave:
+        call    idx_save
+        ret     c
+        call    find_free
+        ret     c
+        ld      (tscm_wentry), hl
+        ; fill the entry: name, start, size, load 0
+        ex      de, hl
+        ld      hl, NAMEBUF
+        ld      bc, 10
+        ldir
+        ex      de, hl
+        ld      de, (tscm_wstart)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (tscm_wlen)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        xor     a
+        ld      (hl), a
+        inc     hl
+        ld      (hl), a
+fwd_write:
+        ld      hl, (tscm_wsrc)
+        ld      (tscm_fptr), hl
+        ld      hl, (tscm_wstart)
+        ld      (tscm_frec), hl
+        ld      a, (tscm_wsec)
+        ld      (tscm_fsec), a
+fwd_wl:
+        ld      a, (tscm_fsec)
+        or      a
+        jp      z, fwd_upd
+        dec     a
+        ld      (tscm_fsec), a
+        ld      de, (tscm_frec)
+        ld      hl, (tscm_fptr)
+        ld      a, (fs_drv)
+        or      a
+        jp      nz, fwd_wrd
+        call    C_DWRITE
+        jp      fwd_wchk
+fwd_wrd:
+        call    C_RWRITE
+fwd_wchk:
+        ret     c
+        ld      hl, (tscm_fptr)
+        ld      de, 256
+        add     hl, de
+        ld      (tscm_fptr), hl
+        ld      hl, (tscm_frec)
+        inc     hl
+        ld      (tscm_frec), hl
+        jp      fwd_wl
+fwd_upd:
+        ; update size in the entry (reuse path) and flush
+        ld      hl, (tscm_wentry)
+        ld      de, 12
+        add     hl, de
+        ld      de, (tscm_wlen)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        jp      dir_save_n
+fwd_fail:
+        scf
+        ret
 

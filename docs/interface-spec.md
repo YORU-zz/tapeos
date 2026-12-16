@@ -2284,7 +2284,20 @@ FS2_REBUILD を呼ぶ。mkdir／rmdir／link は新設 FSUTIL
 標準シェル F は ENUM でルート一覧（名前 16＋`/`、サイズ
 16 進 32 ビット、ページ表示あり）。TSCM `(dir-list)` は
 ver.1 ルートを `(name sectors loadpage)` リストで返し、
-FILER.SCM は ver.1 でも一覧・削除できる。ホスト tostools は
+FILER.SCM は ver.1 でも一覧・削除できる。ロードマップ
+777（FILER 側、2026-12-17）で TSCM 原始手続きを拡張し
+た：`(dir-list PATH)` は指定ディレクトリを
+`(name sectors loadpage dir?)` リストで返し（PATH 解決
+＋ENUM のディレクトリ欄、ver.0／旧形式は `"/"` のみ）、
+`(delete-file PATH)` はサブディレクトリ内も削除でき、
+`(rename-file OLD NEW)`（RENAME サービス、ファイル移動
+可・ディレクトリは同一親内のみ）と `(copy-file SRC
+DST)`（同一ドライブ内、ALLOC no-reuse→転送→COMMIT で
+失敗時は宛先無傷）を追加した。FILER.SCM は階層表示・
+Enter で入る／BS で親へ・fdclone 風 `v`／`e`／`c`／
+`r`／`d` を備える（子プログラム MDV／CAT／TVI 等の
+ファイル引数は現行ルート名前提のため、サブディレクト
+リ内の表示／編集は子側パス対応が前提）。ホスト tostools は
 dir／info／get／put／del と `create --ver1` が ver.1 に対応する
 （実処理は隣接 `tools/fs1v1` を再利用するため、単体ファイル
 配布では ver.1 操作に同ディレクトリの `fs1v1` が必要。

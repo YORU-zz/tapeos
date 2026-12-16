@@ -81,6 +81,11 @@ EXTRA = [
     ("envget", "envget", "env-get"),
     ("envset", "envset", "env-set"),
     ("chdir", "chdir", "chdir"),
+    # roadmap 777 (FILER side): appended so the existing
+    # primitive indices do not move.  84 + 43 = 127, one
+    # below the 128 ABI-registration threshold.
+    ("renamefile", "renamefile", "rename-file"),
+    ("copyfile", "copyfile", "copy-file"),
 ]
 
 MK_CONS = """mk_cons:

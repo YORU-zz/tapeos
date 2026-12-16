@@ -32,6 +32,7 @@
 | [scalc.md](scalc.md) | SCALC：Scheme 製表計算デモ（scalc、RPN式） |
 | [filer.md](filer.md) | FILER：簡易ファイルマネージャー（FILER.SCM、TSCM上） |
 | [obase.md](obase.md) | OBASE：OUROBase 小さいデータベース（OBASE.SCM、TSCM上） |
+| [cobase.md](cobase.md) | COBASE：OUROBase 小さいデータベース C版（形式互換、2048バイト上限） |
 | [awk.md](awk.md) | AWK：TinyAWK（小さい AWK） |
 | [sed.md](sed.md) | SED：ストリームエディタ |
 | [grep.md](grep.md) | GREP：テキスト検索 |
