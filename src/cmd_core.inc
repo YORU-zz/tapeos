@@ -176,6 +176,17 @@ scm_eval:
 scm_ensure:
         call    scm_check
         ret     nc                      ; resident already
+        ; pool-seat guard (cmd_media.inc): loading SCMCORE
+        ; to 09000h under live HOOKSV/JCON/IME/RMM seats
+        ; would destroy their bodies and the prompt with
+        ; them; refuse explicitly instead
+        call    hook_pool_live
+        jr      nc, scm_load
+        ld      hl, msg_hooklive
+        call    C_PRTMSG
+        scf
+        ret
+scm_load:
         ld      hl, scm_id
         call    pool_destr              ; occupant judgement
         ld      (scm_dflag), a

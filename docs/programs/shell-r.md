@@ -53,6 +53,7 @@ TBI LOADED
 - サイズ 0 のファイルは、読み込みバイト数 0 で ` LOADED` になります（エラーにはなりません）。
 - 読み込みが終わると、名前＋` LOADED` と表示します。
 - 標準シェル組み込みの削除コマンドはありません。ファイルの削除はディスクプログラム `DEL`（`r del` → `g 4000`）で行います。
+- プール席ガード：HOOKSV／JCON／IME／RMM 等の常駐体が生きていて IOCS 席（KEYIN／CONOUT／GETLIN）、cursor_hook 席、POLLVEC のいずれかがメインメモリプール（0x9000〜0xCFFF）を指している間は、ロード範囲がプールと重なるファイル（CC 常駐像等）の読み込みを `HOOK LIVE IN POOL: OFF/STOP FIRST` と表示して拒否します（PATH フォールバックへは進みません）。先に JCON／IME を OFF、HOOKSV を STOP してください。プールと重ならない小さいプログラムの読み込みと、存在しない名前の PATH 検索は従来どおりです。
 
 ## 関連文書
 

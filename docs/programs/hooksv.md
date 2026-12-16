@@ -34,6 +34,19 @@ g 4000
 - `g 4000 STOP`：入口を元の飛び先へ戻します
   （登録は保持。`g 4000` で再開）。
 
+プール席ガード：KEYIN／CONOUT／GETLIN の IOCS 席、
+cursor_hook 席、POLLVEC のいずれかがメインメモリ
+プール（0x9000〜0xCFFF）を指している間、標準
+シェルの `r` はプールと重なる像（CC 常駐像等）の
+ロードを `HOOK LIVE IN POOL: OFF/STOP FIRST` と
+表示して明示拒否します。`l`（SCMCORE）と `i g`
+（GRAMSV／GWDRV）も同様です。常駐体を上書きして
+プロンプトに戻らなくなる事故の防止で、共存では
+ありません。登録者が居ない HOOKSV 単独では席は
+底を指すためロードは通りますが、常駐体自体は
+上書きされるので、再利用には `n i` からの
+再導入が要ります。
+
 IME／stdio／JCON は登録者として移行済みです
 （IME 優先度100、stdio 優先度200、JCON
 CONOUT 優先度50）。HOOKSV より先に旧方式で

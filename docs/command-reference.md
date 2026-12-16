@@ -91,6 +91,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 - 形式：`r 名前 [アドレス]`
 - 現在のドライブからファイルを読み込みます。読み込み先は、そのファイルに記録されたロードアドレスです（`w` で保存した時に決まります）。アドレス（16進）を指定すると記録外のそのアドレスへ読み込みます（ロードマップ 83。`0` は指定なし扱い）。
 - 例：`r tbi`（TinyBASIC の読み込み。実行は続けて `g 4000`）
+- HOOKSV／JCON／IME／RMM 等の常駐体が生きている間は、メインメモリプール（0x9000〜0xCFFF）と重なる像（CC 等）の読み込みを `HOOK LIVE IN POOL: OFF/STOP FIRST` で明示拒否します。
 - 詳細：[programs/shell-r.md](programs/shell-r.md)
 
 ### W：ファイルの保存
@@ -308,7 +309,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 
 ### CC：フル K&R C コンパイラ
 
-- `r cc` → `g 4000 SRC.C OUT.OBJ`（`-V` でバナーのみ）。K&R 第1版＋`enum`／`void`、ビットフィールド入り、浮動小数点は型予約のみの C をコンパイルして TOSOBJ 1 オブジェクトを出力します。リンクは TLINK です（例：`g 4000 SAMPLE 4000 @LINK.LST`）。常駐 32,731 バイト＋オーバーレイ `.CC1.OVL`〜`.CCB.OVL`（席 0xC000、容量 6,144 バイト）が起動時のカレントドライブのルートに揃っている必要があり、作業バッファに GRAM 48KB を使うため JCON／GRAM RAMDISK とは併用できません。EMM があればオーバーレイを先読みして高速化し、無ければ FD セクタ読み込みに落ちてかなり遅くなります。ライブラリは最小 stdio（.CFIO 経由、同時オープン1本）／string／stdlib で、`system`／`exec` は成功時に戻らず、`signal` は SIGINT のみ（HOOKSV 必須）です。一式が 90KB 超のため収録は専用盤 `images/cc.d88` のみです。
+- `r cc` → `g 4000 SRC.C OUT.OBJ`（`-V` でバナーのみ）。K&R 第1版＋`enum`／`void`、ビットフィールド入り、浮動小数点は型予約のみの C をコンパイルして TOSOBJ 1 オブジェクトを出力します。リンクは TLINK です（例：`g 4000 SAMPLE 4000 @LINK.LST`）。常駐 32,731 バイト＋オーバーレイ `.CC1.OVL`〜`.CCB.OVL`（席 0xC000、容量 6,144 バイト）が起動時のカレントドライブのルートに揃っている必要があり、作業バッファに GRAM 48KB を使うため GRAM モードでは JCON／GRAM RAMDISK と併用できません。EMM モードでも JCON 等の常駐体と席が重なるため、導入中の `r cc` は `HOOK LIVE IN POOL: OFF/STOP FIRST` で明示拒否されます（先に OFF／STOP）。EMM があればオーバーレイを先読みして高速化し、無ければ FD セクタ読み込みに落ちてかなり遅くなります。ライブラリは最小 stdio（.CFIO 経由、同時オープン1本）／string／stdlib で、`system`／`exec` は成功時に戻らず、`signal` は SIGINT のみ（HOOKSV 必須）です。一式が 90KB 超のため収録は専用盤 `images/cc.d88` のみです。
 - 詳細：[programs/cc.md](programs/cc.md)、言語仕様：[lang-cc.md](lang-cc.md)
 
 ### MKTOSD：起動可能FDの作成
@@ -668,7 +669,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 ### JCON／JCONTST：日本語コンソールドライバ
 
 - HOOKSV の登録者として働く日本語コンソールドライバです（仕様 §2.16）。SJIS ペアを全角2セルで表示し（.MISAKI8 横倍角。漢字 ROM は当面不使用で、これは主人公構成とのズレです）、GETLIN 行入力で SKK 方式のかな漢字変換ができます。IME は吸収せずチェーンの下流として利用します。
-- `n i` → `r hooksv` → `g 4000` → `r jcon` → `g 4000` で導入、`g 4000 QUERY` で照会、`g 4000 OFF` で解除（照会・解除の前に毎回 `r jcon`）。HOOKSV が無い環境では導入を拒否し、GRAM 他所有時も所有者を表示して拒否します。
+- `n i` → `r hooksv` → `g 4000` → `r jcon` → `g 4000` で導入、`g 4000 QUERY` で照会、`g 4000 OFF` で解除（照会・解除の前に毎回 `r jcon`）。HOOKSV が無い環境では導入を拒否し、GRAM 他所有時も所有者を表示して拒否します。導入中はプールと重なる像の `r` ロード（CC 等）と `l`／`i g` が `HOOK LIVE IN POOL: OFF/STOP FIRST` で明示拒否されます。
 - フォント／辞書は共有 EMM 割当て `MDVFONT`／`.KJDICT` の再利用のみで、ファイル読み込みは未実装です。先に MDV／KSCED で割当てを作ってください。無ければ〓表示・かな確定のみに縮退します。IME 併用時の導入順序は HOOKSV→JCON→IME→JCON 再導入です（GETLIN は JCON が所有し、IME は変換段として登録されます。再導入は IME 本体解決のため）。
 - `r jcontst` → `g 4000` で6群の実証が走り `JCONTST PASS` と表示します（引数 `SKK` で変換確定も検査）。
 - 詳細：[programs/jcon.md](programs/jcon.md)

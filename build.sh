@@ -274,8 +274,8 @@ PYEOF
 # FALSE are the external forms of the TISH
 # built-ins, for TMAKE recipes (external programs
 # only).  Packed on uni3.d88 (with TMAKE) and
-# fd.d88; ECHO/TRUE/FALSE also on cc.d88 (TOUCH
-# does not fit there).  CFIOTST moved uni3 -> fd
+# fd.d88; ECHO/TRUE also on cc.d88 (TOUCH/FALSE do
+# not fit there).  CFIOTST moved uni3 -> fd
 # to make room on uni3.
 "$PASMO" src/touch.z80 build/touch.bin build/touch.lst
 "$PASMO" src/echo.z80 build/echo.bin build/echo.lst
@@ -1089,6 +1089,9 @@ tools/mkd88 build/bootstub.bin build/shell.d88 0x2000 0x2000 full tp=1c
 # PATCH moved off shell.d88 (TSCMSH stdio wiring grew
 # TSCM/TSCMSH/.SHBODY past the 1280-record cap); it
 # remains on fd.d88 and the UNI set.
+# KEYMON moved off shell.d88 (the pool-seat load guard
+# grew the front by one record); the sample module now
+# ships on fd.d88 with RMM/BLINK.
 tools/putfiles build/shell.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
@@ -1118,7 +1121,6 @@ tools/putfiles build/shell.d88 --fs1 \
     build/tar.bin TAR 0x4000 \
     build/rmm.bin RMM 0x4000 \
     build/blink.bin BLINK 0x4000 \
-    build/keymon.bin KEYMON 0x4000 \
     build/ime.bin IME 0x4000 \
     build/gramon.bin GRAMON 0x4000 \
     build/gramoff.bin GRAMOFF 0x4000 \
@@ -1232,6 +1234,9 @@ tools/putfiles build/fd.d88 --fs1 \
     build/echo.bin ECHO 0x4000 \
     build/true.bin TRUE 0x4000 \
     build/false.bin FALSE 0x4000 \
+    build/rmm.bin RMM 0x4000 \
+    build/blink.bin BLINK 0x4000 \
+    build/keymon.bin KEYMON 0x4000 \
     build/cfiotst.bin CFIOTST 0x4000
 # FSMOD frame proof image (spec 3.7.3): product nucleus
 # and front, test-registry veneer, test module/program.
@@ -1425,8 +1430,9 @@ tools/putfiles build/cc.d88 --fs1 \
     build/sar.bin SAR 0x4000 \
     build/tmake.bin TMAKE 0x4000 \
     build/echo.bin ECHO 0x4000 \
-    build/true.bin TRUE 0x4000 \
-    build/false.bin FALSE 0x4000
+    build/true.bin TRUE 0x4000
+# FALSE left cc.d88 (the pool-seat load guard grew the
+# front by one record); it remains on uni3.d88 / fd.d88.
 tools/mkd88 build/bootstub.bin build/yahbi.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/yahbi.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
@@ -1563,7 +1569,6 @@ tools/putfiles build/uni.d88 --fs1 \
     src/INDEX.MD INDEX.MD 0 \
     src/GUIDE.MD GUIDE.MD 0 \
     src/REF.MD REF.MD 0 \
-    src/JIS.MD JIS.MD 0 \
     src/KANJI.MD KANJI.MD 0 \
     build/scmcore.bin .SCMCORE 0x9000 \
     build/cfio.bin .CFIO 0x9000 \

@@ -92,7 +92,7 @@
 | TLINK | TLINK（0x4000）のみ。FS1 層内蔵、CFIO 不要 | 付随ファイル依存なし。入力・出力は同一ドライブ（`-d1` で RAMDISK）。TOSAR 1 アーカイブ入力対応（未定義シンボルを定義するメンバーだけ引き込む）。uni3.d88 と shell.d88／fd.d88／cc.d88 に収録 |
 | SAR | SAR（0x4000）のみ。FS1 層内蔵、CFIO 不要 | TOSAR 1 オブジェクトアーカイブ（Small AR）の作成・一覧・取り出し・削除。付随ファイル依存なし。fd.d88／uni3.d88／cc.d88 に収録（shell.d88 は満杯のため未収録） |
 | TMAKE | TMAKE（0x4000）のみ。付随ファイル不要 | Makefile とレシピのプログラムはカレントドライブのルートに置く。常駐席 0xD600–0xDF7F は TISH と共有（同時使用不可）。uni3.d88／cc.d88 に収録 |
-| TOUCH／ECHO／TRUE／FALSE | 各プログラム（0x4000）のみ。付随ファイル不要 | TOUCH は FS1 ver.1 の mtime 更新（ver.0 では空作成のみ）と TMAKE の相方。ECHO／TRUE／FALSE は TISH 組み込みの外部版でレシピ用。uni3.d88／fd.d88 に収録、ECHO／TRUE／FALSE は cc.d88 にも収録（TOUCH は cc.d88 に収まらない） |
+| TOUCH／ECHO／TRUE／FALSE | 各プログラム（0x4000）のみ。付随ファイル不要 | TOUCH は FS1 ver.1 の mtime 更新（ver.0 では空作成のみ）と TMAKE の相方。ECHO／TRUE／FALSE は TISH 組み込みの外部版でレシピ用。uni3.d88／fd.d88 に収録、ECHO／TRUE は cc.d88 にも収録（TOUCH／FALSE は cc.d88 に収まらない） |
 | SOSCRN | SOSCRN（0x4000）のみ。X1専用 | 付随ファイル依存なし。S-OS系はuni3.d88に収録（uni2.d88からは移動）。ファイル系コールは未対応スタブ（ファイル担当は SOSFIL） |
 | SOSWRAP | SOSWRAP（0x4000）。検証ゲスト SOSGST（0x8000 記録）と Scheme 起動 SOSLD.SCM（TSCM 経由、EMM 要）も併録。X1専用 | SOSGST が無いと既定ゲスト実行が失敗する（ゲスト名引数で別プログラムを指定可）。セッション中は前面再ロード・.EPOOL ロード不可 |
 | CPMWRAP | CPMWRAP（0x4000、BDOS/BIOS 本体内蔵）。検証ゲスト CPMGST（0x0100 記録）と Scheme 起動 CPMLD.SCM（TSCM 経由、EMM 要）も併録。核 .TOSBODY が読めると TPA 約34KB、読めないと小 TPA。X1専用 | CPMGST が無いと既定ゲスト実行が失敗する（ゲスト名引数で別プログラムを指定可）。セッション中のディスク交換時は標準シェル復帰不可 |
@@ -124,7 +124,7 @@
 | CALCCFG | CALCCFG（0x4000）。編集対象 .CALC.CFG は無くてもよい | 対象が無い／壊れている場合は既定値から開始 |
 | HELP | HELP（0x4000）のみ | 付随ファイル依存なし |
 | KANJI | KANJI（0x4000）＋.MISAKI8（FD ドライブ0上） | フォントが無い／形式が違うと `<名前> FONT NOT FOUND ON DISK` で終了。RAMDISK 上の .MISAKI8 は読まない |
-| RMM / BLINK / KEYMON | RMM / BLINK / KEYMON（各 0x4000）。事前に標準シェルの `n i` でプール初期化 | プール未初期化は `NO MEMORY POOL (N I FIRST)`。RMM 未常駐で登録すると `NO RMM (INSTALL RMM FIRST)`。BLINK 未インストール時はカーソル点滅なし |
+| RMM / BLINK / KEYMON | RMM / BLINK / KEYMON（各 0x4000。KEYMON は fd.d88 のみ、RMM／BLINK は shell.d88／fd.d88／uni3.d88）。事前に標準シェルの `n i` でプール初期化 | プール未初期化は `NO MEMORY POOL (N I FIRST)`。RMM 未常駐で登録すると `NO RMM (INSTALL RMM FIRST)`。BLINK 未インストール時はカーソル点滅なし |
 | IME | IME（0x4000）。事前に標準シェルの `n i` でプール初期化、HOOKSV 導入推奨（登録者として働く。無ければ旧方式フォールバック） | プール未初期化は `NO MEMORY POOL (N I FIRST)`。EMMが無い場合は辞書のEMMコピーなしで変換のみ働く（`IME ON (NO EMM DICT)`）。JCON 併用は HOOKSV→JCON→IME→JCON 再導入の順。shell.d88／uni3.d88 に収録（uni.d88からは3枚目へ移動） |
 | PRT | PRT（0x4000）。サンプル PRTSMP.TXT / PRTSMP.BMP | 指定ファイルが無いと `NO FILE`。RAMDISK 上ファイルは読めない |
 | GRAMON / GRAMOFF | GRAMON / GRAMOFF（各 0x4000） | 付随ファイル依存なし。uni3.d88に収録（uni.d88からは移動）。無い場合はグラフィック面の表示切替ができない（デフォルト非表示のまま。K／MDV／KSCED の表示は各プログラムが自分で有効化する） |

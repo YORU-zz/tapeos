@@ -52,8 +52,17 @@ SKK マーカーを付けず素通し、GETLIN は
 CC（[cc.md](cc.md)）は EMM モードでは GRAM を
 占有しないため、GRAM 所有の競合では拒否され
 ません。ただし JCON／HOOKSV 常駐体（0x9000 席）は
-CC 常駐像と重なるため、JCON 導入中に CC を
-ロードすると常駐体が上書きされます（未解決）。
+CC 常駐像と重なるため、JCON 導入中の `r cc` は
+標準シェルがロード前に
+`HOOK LIVE IN POOL: OFF/STOP FIRST` と表示して
+明示拒否します（以前は常駐体が上書きされ
+プロンプトに戻りませんでした）。CC を使う前に
+`r jcon` → `g 4000 OFF` → `r hooksv` →
+`g 4000 STOP` としてから `r cc` してください。
+終了後は `n i` → HOOKSV 再導入 → JCON 再導入で
+戻ります。同じガードで、導入中の `l`（SCMCORE
+ロード）と `i g`（GRAMSV／GWDRV ロード）も
+明示拒否されます。
 
 ## 表示
 

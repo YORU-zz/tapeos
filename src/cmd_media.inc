@@ -373,11 +373,19 @@ cmd_fdread:
         jr      c, frd_load
         ld      (fr_ovr), de
 frd_load:
+        call    frd_guard               ; pool-seat guard
+        jr      c, frd_refuse
         call    SVC_FS_LOAD
         jr      nc, frd_ok
         ld      hl, 0                   ; drop a stale override
         ld      (fr_ovr), hl
         jr      frd_path                ; PATH/LIBPATH search
+frd_refuse:
+        ld      hl, 0                   ; drop the override
+        ld      (fr_ovr), hl
+        ld      hl, msg_hooklive
+        call    C_PRTMSG
+        jp      shell_loop
 frd_ok:
         call    prt_name
         ld      hl, msg_tload           ; " LOADED"
@@ -511,6 +519,124 @@ frd_hex_put:
 msg_frd_g:      db      "g 4000 -v ", 0
 name_pathrun:   db      "PATHRUN   "
 frd_tok:        dw      0
+
+; ---------------------------------------------------------------
+; Pool-seat load guard (JCON/HOOKSV vs CC seat conflict).
+; The MM pool (09000h..0cfffh) holds the HOOKSV/JCON/IME/RMM
+; resident bodies, and the IOCS KEYIN/CONOUT/GETLIN seats,
+; the cursor_hook JP seat and POLLVEC point into it while
+; those stages are live.  A load whose range overlaps the
+; pool (CC's resident image 04000h..0bfd8h is the measured
+; case) overwrites the bodies under the live seats, and the
+; very next prompt print jumps into the loaded image: the
+; shell never returns.  There is no free seat to move the
+; bodies to (the address ledger is full outside the program
+; area), so the load is refused explicitly instead: turn
+; the stages off (JCON/IME OFF, or HOOKSV STOP) first, load
+; and run, then re-initialise the pool and re-install.
+; hook_pool_live: carry set iff a seat operand points into
+; the pool.  Clobbers AF/HL.
+; ---------------------------------------------------------------
+hook_pool_live:
+        ld      hl, C_KEYIN + 1
+        call    hpl_word
+        ret     c
+        ld      hl, C_CONOUT + 1
+        call    hpl_word
+        ret     c
+        ld      hl, C_GETLIN + 1
+        call    hpl_word
+        ret     c
+        ld      hl, POLLVEC
+        call    hpl_word
+        ret     c
+        ; cursor_hook ledger seat: probe the assembled
+        ; address first, then the relocated one, exactly
+        ; as the HOOKSV installer does (spec 2.15)
+        ld      hl, 036e8h
+        ld      a, (hl)
+        cp      0c3h
+        jr      z, hpl_cur
+        ld      hl, 032e8h
+        ld      a, (hl)
+        cp      0c3h
+        jr      nz, hpl_none
+hpl_cur:
+        inc     hl                      ; operand address
+        jp      hpl_word
+hpl_none:
+        or      a
+        ret
+; hpl_word: hl = address of a word; carry set iff the word
+; lies in 09000h..0cfffh (only the high byte decides).
+hpl_word:
+        inc     hl
+        ld      a, (hl)
+        cp      090h
+        jr      c, hpl_no
+        cp      0d0h
+        jr      nc, hpl_no
+        scf
+        ret
+hpl_no:
+        or      a
+        ret
+msg_hooklive:
+        db      "HOOK LIVE IN POOL: OFF/STOP FIRST", 13, 10, 0
+
+; frd_guard: carry set = refuse this R load (live pool
+; seats and the file's load range overlaps the pool).
+; When the file cannot be inspected here (no such file,
+; unreadable medium) the guard passes and the load/PATH
+; fallback reports as before.  NAMEBUF is preserved by
+; the begin/find services for the load that follows.
+frd_guard:
+        call    hook_pool_live
+        ret     nc                      ; no live seats
+        call    SVC_FS_BEGIN
+        jr      c, frd_g_ok
+        call    SVC_FS_FIND             ; hl = entry
+        jr      c, frd_g_ok
+        ld      de, 12
+        add     hl, de                  ; entry + 12: size
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl                      ; entry + 14: load
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a                    ; hl = load, de = size
+        ld      a, d
+        or      e
+        jr      z, frd_g_ok             ; size 0: no overwrite
+        push    de
+        ld      de, (fr_ovr)            ; R name addr override
+        ld      a, d
+        or      e
+        jr      z, frd_g_keep
+        ex      de, hl                  ; hl = override load
+frd_g_keep:
+        pop     de
+        ld      a, h
+        cp      0d0h
+        jr      nc, frd_g_ok            ; load at/past pool end
+        add     hl, de                  ; hl = end (exclusive)
+        jr      c, frd_g_refuse         ; wrapped: overlaps
+        ld      a, h
+        cp      091h
+        jr      nc, frd_g_refuse        ; end past 090ffh
+        cp      090h
+        jr      c, frd_g_ok             ; end below the pool
+        ld      a, l
+        or      a
+        jr      z, frd_g_ok             ; end exactly 09000h
+frd_g_refuse:
+        scf
+        ret
+frd_g_ok:
+        or      a
+        ret
 
 ; ---------------------------------------------------------------
 ; U [drv] - select the current drive for F / W / R (M5).
@@ -690,6 +816,16 @@ ri_g_have:
         jp      z, err_exit             ; MM live: via EMM first
         cp      2
         jr      z, ri_g_rinit           ; already composite
+        ; pool-seat guard: GRAMSV/GWDRV load to 09000h, so
+        ; live HOOKSV/JCON/IME/RMM seats refuse explicitly
+        ; (the acquire check alone would come after the
+        ; load that destroys their bodies)
+        call    hook_pool_live
+        jr      nc, ri_g_acquire
+        ld      hl, msg_hooklive
+        call    C_PRTMSG
+        jp      shell_loop
+ri_g_acquire:
         ; acquire + initialise through GRAMSV (193)
         ld      hl, ri_g_gramsv
         call    ri_g_load
