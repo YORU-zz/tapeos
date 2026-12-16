@@ -1,0 +1,1012 @@
+; hooksv.z80 - HOOKSV hook manager installer +
+; resident body (interface-spec section 2.15).
+; TOSD program, load 0x4000, X1 classic only in v1
+; (the MM pool and the name service are X1-only,
+; like RMM 104). The manager is the module-side
+; generalisation of the IOCS KEYIN / CONOUT hook
+; chains and the GETLIN single ownership: it alone
+; patches those three IOCS entries, registrants
+; (IME, stdio, JCON, a future serial session stage)
+; join priority chains through src/hooklib.inc and
+; can unregister in any order. The nucleus is not
+; touched (kernel +/-0 bytes).
+;
+; Run: N I first (memory pool), R HOOKSV, then
+;   G 4000          install / re-arm (captures the
+;                   original IOCS targets on first
+;                   install; re-running only
+;                   re-patches per registrations
+;                   and never destroys them)
+;   G 4000 LIST     show chains, GETLIN owner and
+;                   the saved originals
+;   G 4000 STOP     restore the original entries
+;                   (registrations kept; a plain
+;                   G 4000 resumes)
+; Argument form follows the roadmap-82 convention:
+; with arguments the run completes with no
+; keystrokes, and the no-argument form is the
+; install itself.
+;
+; Install HOOKSV before any legacy self-patching
+; layer (IME / stdio in their pre-migration form):
+; the originals captured at first install are the
+; chain bottom, and a legacy layer installed first
+; would be captured as that bottom and could still
+; orphan the manager by unhooking out of order.
+; LIST shows the captured originals so this state
+; is visible. Before freeing the area (N F HOOKSV)
+; run STOP first, and unregister a stage before
+; freeing its body: the manager cannot detect a
+; freed stage (RMM obligation, spec 2.9).
+;
+; Assemble from the tapeos/ directory.
+
+IOCS_BASE       equ     0e400h
+INST_BLOCKS     equ     4               ; resident body blocks
+
+        org     04000h
+        jp      hk_main
+
+        include "src/arglib.inc"
+        include "src/nmlib.inc"
+        include "src/hooklib.inc"
+        include "src/rmminst.inc"
+
+C_HEXOUT        equ     IOCS_BASE + 3 * 8
+HK_KEYIN_E      equ     IOCS_BASE + 3 * 1
+HK_CONOUT_E     equ     IOCS_BASE + 3 * 2
+HK_GETLIN_E     equ     IOCS_BASE + 3 * 5
+
+hk_main:
+        ld      hl, word_stop
+        call    inst_arg_is
+        jr      z, hk_stop
+        ld      hl, word_list
+        call    inst_arg_is
+        jr      z, hk_list
+        call    get_argc
+        or      a
+        jr      nz, hk_usage
+        call    inst_ensure             ; hl = body base
+        jr      c, hk_err
+        ld      (hk_base), hl
+        ; first install? originals still zero
+        ld      de, 8
+        add     hl, de
+        ld      a, (hl)
+        inc     hl
+        or      (hl)
+        jr      nz, hk_rearm
+        ; capture the original IOCS targets
+        ld      hl, (hk_base)
+        ld      de, 8
+        add     hl, de
+        ex      de, hl                  ; de = orig slots
+        ld      hl, (HK_KEYIN_E + 1)
+        ex      de, hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (HK_CONOUT_E + 1)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (HK_GETLIN_E + 1)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+hk_rearm:
+        call    hook_start              ; re-patch per state
+        ld      hl, (hk_base)
+        ld      de, msg_title
+        call    inst_ready
+        ret
+hk_err:
+        call    inst_err
+        ret
+hk_stop:
+        call    hook_stop
+        jr      c, hk_nohsv
+        ld      hl, msg_stopped
+        call    C_PRTMSG
+        ret
+hk_usage:
+        ld      hl, msg_usage
+        call    C_PRTMSG
+        ret
+hk_nohsv:
+        ld      hl, msg_nohsv
+        call    C_PRTMSG
+        ret
+
+; hk_list: print chains (head first), GETLIN owner,
+; saved originals.
+hk_list:
+        call    hook_base
+        jr      c, hk_nohsv
+        ld      (hk_base), hl
+        ld      a, 0
+        call    hk_list_chain
+        ld      a, 1
+        call    hk_list_chain
+        ld      hl, msg_getlin
+        call    C_PRTMSG
+        ld      hl, (hk_base)
+        ld      de, 14
+        add     hl, de
+        ld      a, (hl)
+        call    C_HEXOUT
+        call    C_CRLF
+        ld      hl, msg_orig
+        call    C_PRTMSG
+        ld      hl, (hk_base)
+        ld      de, 8
+        add     hl, de
+        ld      b, 3
+hkl_orig:
+        push    bc
+        push    hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        call    C_HEX16
+        ld      a, ' '
+        call    C_CONOUT
+        pop     hl
+        inc     hl
+        inc     hl
+        pop     bc
+        djnz    hkl_orig
+        jp      C_CRLF
+
+; hk_list_chain: A = chain (0 KEYIN, 1 CONOUT).
+hk_list_chain:
+        ld      (hk_chain), a
+        or      a
+        ld      hl, msg_keyin
+        jr      z, hklc_msg
+        ld      hl, msg_conout
+hklc_msg:
+        call    C_PRTMSG
+        ; head slot
+        ld      hl, (hk_base)
+        ld      de, 18
+        add     hl, de
+        ld      a, (hk_chain)
+        or      a
+        jr      z, hklc_head
+        inc     hl
+hklc_head:
+        ld      a, (hl)
+        cp      0ffh
+        jr      z, hklc_empty
+hklc_loop:
+        ld      (hk_slot_ix), a
+        call    hk_slot_ptr             ; hl = slot
+        push    hl
+        ld      a, (hl)                 ; id
+        call    C_HEXOUT
+        ld      a, '/'
+        call    C_CONOUT
+        pop     hl
+        push    hl
+        inc     hl
+        ld      a, (hl)                 ; priority
+        call    C_HEXOUT
+        ld      a, '@'
+        call    C_CONOUT
+        pop     hl
+        push    hl
+        inc     hl
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        call    C_HEX16                 ; entry
+        ld      a, ' '
+        call    C_CONOUT
+        pop     hl
+        ld      de, 4
+        add     hl, de
+        ld      a, (hl)                 ; next slot
+        cp      0ffh
+        jr      nz, hklc_loop
+        jp      C_CRLF
+hklc_empty:
+        ld      hl, msg_empty
+        jp      C_PRTMSG
+
+; hk_slot_ptr: A = slot, hk_chain set ->
+; HL = slot address in the resident body.
+hk_slot_ptr:
+        ld      c, a
+        add     a, a
+        add     a, a
+        add     a, c                    ; a = slot * 5
+        ld      e, a
+        ld      d, 0
+        ld      hl, (hk_base)
+        add     hl, de
+        ld      de, 20
+        add     hl, de
+        ld      a, (hk_chain)
+        or      a
+        ret     z
+        ld      de, 20
+        add     hl, de
+        ret
+
+word_stop:      db      "STOP", 0
+word_list:      db      "LIST", 0
+msg_title:      db      "HOOKSV ", 0
+msg_stopped:    db      "HOOKSV STOPPED", 13, 10, 0
+msg_usage:      db      "USAGE: G 4000 [LIST|STOP]", 13, 10, 0
+msg_nohsv:      db      "NO HOOKSV", 13, 10, 0
+msg_keyin:      db      "KEYIN: ", 0
+msg_conout:     db      "CONOUT: ", 0
+msg_getlin:     db      "GETLIN OWNER: ", 0
+msg_orig:       db      "ORIG: ", 0
+msg_empty:      db      "(EMPTY)", 13, 10, 0
+hk_base:        dw      0
+hk_chain:       db      0
+hk_slot_ix:        db      0
+
+inst_patches:
+        dw      hp1 + 1 - inst_body
+        dw      hp2 + 1 - inst_body
+        dw      hp3 + 1 - inst_body
+        dw      hp4 + 1 - inst_body
+        dw      hp5 + 1 - inst_body
+        dw      hp6 + 1 - inst_body
+        dw      hp7 + 1 - inst_body
+        dw      hp8 + 1 - inst_body
+        dw      hp9 + 1 - inst_body
+        dw      hp10 + 1 - inst_body
+        dw      hp11 + 1 - inst_body
+        dw      hp12 + 1 - inst_body
+        dw      hp13 + 1 - inst_body
+        dw      hp14 + 1 - inst_body
+        dw      hp15 + 1 - inst_body
+        dw      hp16 + 1 - inst_body
+        dw      hp17 + 1 - inst_body
+        dw      hp18 + 1 - inst_body
+        dw      hp19 + 1 - inst_body
+        dw      hp20 + 1 - inst_body
+        dw      hp21 + 1 - inst_body
+        dw      hp22 + 1 - inst_body
+        dw      hp23 + 1 - inst_body
+        dw      hp24 + 1 - inst_body
+        dw      hp25 + 1 - inst_body
+        dw      hp26 + 1 - inst_body
+        dw      hp27 + 1 - inst_body
+        dw      hp28 + 1 - inst_body
+        dw      hp29 + 1 - inst_body
+        dw      hp30 + 1 - inst_body
+        dw      hp31 + 1 - inst_body
+        dw      hp32 + 1 - inst_body
+        dw      hp33 + 1 - inst_body
+        dw      hp34 + 1 - inst_body
+        dw      hp35 + 1 - inst_body
+        dw      hp36 + 1 - inst_body
+        dw      hp37 + 1 - inst_body
+        dw      hp38 + 1 - inst_body
+        dw      hp39 + 1 - inst_body
+        dw      hp40 + 1 - inst_body
+        dw      hp41 + 1 - inst_body
+        dw      hp42 + 1 - inst_body
+        dw      hp43 + 1 - inst_body
+        dw      hp44 + 1 - inst_body
+        dw      hp45 + 1 - inst_body
+        dw      hp46 + 1 - inst_body
+        dw      hp47 + 1 - inst_body
+        dw      hp48 + 1 - inst_body
+        dw      hp49 + 1 - inst_body
+        dw      hp50 + 1 - inst_body
+        dw      hp51 + 1 - inst_body
+        dw      hp52 + 1 - inst_body
+        dw      hp53 + 1 - inst_body
+        dw      hp54 + 1 - inst_body
+        dw      hp55 + 1 - inst_body
+        dw      hp56 + 1 - inst_body
+        dw      hp57 + 1 - inst_body
+        dw      hp58 + 1 - inst_body
+        dw      0
+
+inst_name:      db      "HOOKSV    "
+inst_magic:     db      "HKV"
+
+; ---------------------------------------------------------------
+; Resident body (relocatable, <= 1024 bytes).
+; Layout: hooklib.inc. Internal absolute call/jp
+; operands are relocated by the installer patch
+; table; the base is recovered from the call stack.
+; ---------------------------------------------------------------
+inst_body:
+hk_body:
+        db      "HKV", 1                ; magic + version
+        db      1                       ; +4 active
+        ds      3                       ; +5..7 scratch
+        ds      6                       ; +8..13 originals
+        db      0                       ; +14 GETLIN owner
+        ds      3                       ; +15..17 owner entry
+        db      0ffh, 0ffh              ; +18/19 chain heads
+        ds      20                      ; +20 KEYIN table
+        ds      20                      ; +40 CONOUT table
+        jp      0                       ; +60 head KEYIN
+        jp      0                       ; +63 head CONOUT
+        jp      0                       ; +66 head GETLIN
+        jp      0                       ; +69 KEYIN next x4
+        jp      0
+        jp      0
+        jp      0
+        jp      0                       ; +81 CONOUT next x4
+        jp      0
+        jp      0
+        jp      0
+        ds      3                       ; +93..95 reserved
+
+; Interface entry (+96): hooklib.inc contract.
+hk_iface:
+        push    ix
+        push    iy
+        push    af
+        push    bc
+        push    de
+        push    hl
+hp1:    call    hk_self
+hk_self:
+        pop     hl
+        ld      de, 65536 - (hk_self - hk_body)
+        add     hl, de
+        push    hl
+        pop     ix                      ; ix = body base
+        pop     hl
+        pop     de
+        pop     bc
+        pop     af
+        or      a
+hp2:    jp      z, hk_query
+        cp      1
+hp3:    jp      z, hk_reg
+        cp      2
+hp4:    jp      z, hk_unreg
+        cp      3
+hp5:    jp      z, hk_gl_acq
+        cp      4
+hp6:    jp      z, hk_gl_rel
+        cp      5
+hp7:    jp      z, hk_stop_fn
+        cp      6
+hp8:    jp      z, hk_start_fn
+        ld      a, 2
+hp9:    jp      hk_if_err
+hk_if_ok:
+        xor     a
+hk_if_out:
+        pop     iy
+        pop     ix
+        ret
+hk_if_err:
+        scf
+        pop     iy
+        pop     ix
+        ret
+hk_e2:
+        ld      a, 2
+hp10:   jp      hk_if_err
+
+hk_stop_fn:
+        ld      (ix + 4), 0
+hp11:   call    hk_recompute
+hp12:   jp      hk_if_ok
+hk_start_fn:
+        ld      (ix + 4), 1
+hp13:   call    hk_recompute
+hp14:   jp      hk_if_ok
+
+; hk_query: A=version B=slots C=KEYIN count
+; D=CONOUT count E=GETLIN owner.
+hk_query:
+        ld      c, 0
+        push    ix
+        pop     hl
+        ld      de, 20
+        add     hl, de
+        ld      b, 4
+hq_k:
+        ld      a, (hl)
+        or      a
+        jr      z, hq_k_next
+        inc     c
+hq_k_next:
+        ld      de, 5
+        add     hl, de
+        djnz    hq_k
+        ld      d, 0
+        ld      b, 4
+hq_c:
+        ld      a, (hl)
+        or      a
+        jr      z, hq_c_next
+        inc     d
+hq_c_next:
+        inc     hl                      ; step 5 without
+        inc     hl                      ; destroying D
+        inc     hl                      ; (the count)
+        inc     hl
+        inc     hl
+        djnz    hq_c
+        ld      e, (ix + 14)
+        ld      b, 4
+        ld      a, 1
+        or      a
+hp15:   jp      hk_if_out
+
+; --- helpers (ix = base) ---
+
+; hk_tab: C = chain -> HL = table address.
+; Destroys DE. Preserves BC.
+hk_tab:
+        push    ix
+        pop     hl
+        ld      de, 20
+        add     hl, de
+        ld      a, c
+        or      a
+        ret     z
+        ld      de, 20
+        add     hl, de
+        ret
+
+; hk_slot: HL = table, A = slot -> HL = slot addr.
+; Destroys DE.
+hk_slot:
+        push    bc
+        ld      c, a
+        add     a, a
+        add     a, a
+        add     a, c
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        pop     bc
+        ret
+
+; hk_find: B = id, C = chain -> HL = slot, A = slot
+; index, carry clear; or carry set (not found).
+; Preserves BC.
+hk_find:
+hp16:   call    hk_tab
+        ld      a, 0
+hf_loop:
+        push    af
+        push    hl
+        ld      a, (hl)
+        cp      b
+        jr      z, hf_hit
+        pop     hl
+        ld      de, 5
+        add     hl, de
+        pop     af
+        inc     a
+        cp      4
+        jr      c, hf_loop
+        scf
+        ret
+hf_hit:
+        pop     hl
+        pop     af
+        or      a
+        ret
+
+; hk_valid_id_entry: B = id, HL = entry; carry set
+; when invalid. Preserves BC/HL.
+hk_valid:
+        ld      a, b
+        or      a
+        jr      z, hv_bad
+        cp      255
+        jr      z, hv_bad
+        ld      a, h
+        or      l
+        jr      z, hv_bad
+        ld      a, h
+        and     l
+        cp      0ffh
+        jr      z, hv_bad
+        or      a
+        ret
+hv_bad:
+        scf
+        ret
+
+; hk_reg: B = id, C = chain, D = priority,
+; HL = entry -> HL = next trampoline.
+hk_reg:
+        ld      a, c
+        cp      2
+hp17:   jp      nc, hk_e2
+hp18:   call    hk_valid
+hp19:   jp      c, hk_e2
+        ld      (ix + 5), b             ; id
+        ld      (ix + 6), c             ; chain
+        ld      (ix + 7), d             ; priority
+        push    hl                      ; entry
+hp20:   call    hk_find
+        jr      nc, hr_dup
+        ; find an empty slot
+hp21:   call    hk_tab
+        ld      a, 0
+hr_scan:
+        push    af
+        push    hl
+        ld      a, (hl)
+        or      a
+        jr      z, hr_empty
+        pop     hl
+        ld      de, 5
+        add     hl, de
+        pop     af
+        inc     a
+        cp      4
+        jr      c, hr_scan
+        pop     hl                      ; entry
+        ld      a, 4
+hp22:   jp      hk_if_err
+hr_dup:
+        pop     hl
+        ld      a, 5
+hp23:   jp      hk_if_err
+hr_empty:
+        pop     hl                      ; slot address
+        pop     af                      ; slot index
+        ld      (ix + 5), a             ; reuse: slot index
+        ; fill the slot (id in B; D was destroyed
+        ; by hk_tab, priority is in ix+7)
+        ld      d, (ix + 7)
+        ld      (hl), b
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        pop     de                      ; entry
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      (hl), 0ffh              ; next = none yet
+        ; insert into the chain, priority descending,
+        ; after existing equals (stable)
+        ; iy = previous slot address or 0
+        ld      iy, 0
+        push    ix
+        pop     hl
+        ld      de, 18
+        add     hl, de
+        ld      a, c
+        or      a
+        jr      z, hr_head
+        inc     hl
+hr_head:
+        push    hl                      ; head cell address
+        ld      a, (hl)                 ; current slot
+hr_walk:
+        cp      0ffh
+        jr      z, hr_splice
+        push    af                      ; current slot index
+hp24:   call    hk_tab
+        pop     af
+        push    af
+hp25:   call    hk_slot                 ; hl = current slot
+        pop     af
+        inc     hl
+        ld      a, (hl)                 ; current priority
+        dec     hl
+        ld      d, (ix + 7)             ; new priority
+        cp      d                       ; current - new
+        jr      c, hr_splice_cur        ; current < new: insert here
+        ; step: prev = current, current = next
+        push    hl
+        pop     iy
+        ld      de, 4
+        add     hl, de
+        ld      a, (hl)
+        jr      hr_walk
+hr_splice_cur:
+        ; a = current slot index is on... recover it:
+        ; it was popped into af before hk_slot; the
+        ; priority compare overwrote a. Recompute
+        ; from hl (current slot address) instead.
+        push    hl
+hp26:   call    hk_tab
+        ex      de, hl                  ; de = table
+        pop     hl
+        or      a
+        sbc     hl, de                  ; hl = offset
+        ld      a, 0
+hr_div:
+        ld      de, 5
+        or      a
+        sbc     hl, de
+        jr      c, hr_splice
+        inc     a
+        jr      hr_div
+hr_splice:
+        ; a = slot to insert before (0FFh = tail);
+        ; iy = previous slot address or 0;
+        ; head cell address on stack.
+        ld      (ix + 7), a             ; reuse: insert-before
+        ; new slot's next = insert-before
+hp27:   call    hk_tab
+        ld      a, (ix + 5)
+hp28:   call    hk_slot
+        ld      de, 4
+        add     hl, de
+        ld      a, (ix + 7)
+        ld      (hl), a
+        ; link predecessor or head to the new slot
+        push    iy
+        pop     hl
+        ld      a, h
+        or      l
+        jr      z, hr_link_head
+        ld      de, 4
+        add     hl, de
+        ld      a, (ix + 5)
+        ld      (hl), a
+        pop     hl                      ; discard head cell
+        jr      hr_done
+hr_link_head:
+        pop     hl                      ; head cell
+        ld      a, (ix + 5)
+        ld      (hl), a
+hr_done:
+hp29:   call    hk_recompute
+        ; return HL = next trampoline of the new slot
+        push    ix
+        pop     hl
+        ld      de, 69
+        add     hl, de
+        ld      a, (ix + 6)             ; chain (C was
+        or      a                       ; destroyed by
+        jr      z, hr_ret               ; hk_recompute)
+        ld      de, 12
+        add     hl, de
+hr_ret:
+        ld      a, (ix + 5)
+        ld      e, a
+        add     a, e
+        add     a, e                    ; a = slot * 3
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        xor     a
+hp30:   jp      hk_if_out
+
+; hk_unreg: B = id, C = chain.
+hk_unreg:
+        ld      a, c
+        cp      2
+hp31:   jp      nc, hk_e2
+hp32:   call    hk_find
+        jr      c, hu_none
+        ; a = slot, hl = slot address
+        ld      (ix + 5), a
+        ld      de, 4
+        add     hl, de
+        ld      a, (hl)                 ; next slot
+        ld      (ix + 6), a
+        ; unlink: walk from head
+        ld      iy, 0
+        push    ix
+        pop     hl
+        ld      de, 18
+        add     hl, de
+        ld      a, c
+        or      a
+        jr      z, hu_head
+        inc     hl
+hu_head:
+        push    hl                      ; head cell
+        ld      a, (hl)
+hu_walk:
+        cp      (ix + 5)
+        jr      z, hu_splice
+        push    af
+hp33:   call    hk_tab
+        pop     af
+hp34:   call    hk_slot
+        push    hl
+        pop     iy                      ; prev = current
+        ld      de, 4
+        add     hl, de
+        ld      a, (hl)
+        jr      hu_walk
+hu_splice:
+        push    iy
+        pop     hl
+        ld      a, h
+        or      l
+        jr      z, hu_link_head
+        ld      de, 4
+        add     hl, de
+        ld      a, (ix + 6)
+        ld      (hl), a
+        pop     hl
+        jr      hu_clear
+hu_link_head:
+        pop     hl
+        ld      a, (ix + 6)
+        ld      (hl), a
+hu_clear:
+hp35:   call    hk_tab
+        ld      a, (ix + 5)
+hp36:   call    hk_slot
+        ld      (hl), 0                 ; id = empty
+hp37:   call    hk_recompute
+hp38:   jp      hk_if_ok
+hu_none:
+        ld      a, 6
+hp39:   jp      hk_if_err
+
+; hk_gl_acq: B = id, HL = entry.
+hk_gl_acq:
+hp40:   call    hk_valid
+hp41:   jp      c, hk_e2
+        ld      a, (ix + 14)
+        or      a
+        jr      z, hga_take
+        cp      b
+        jr      z, hga_take
+        ld      d, a                    ; owner
+        ld      a, 10
+hp42:   jp      hk_if_err
+hga_take:
+        ld      (ix + 14), b
+        ld      (ix + 15), l
+        ld      (ix + 16), h
+hp43:   call    hk_recompute
+hp44:   jp      hk_if_ok
+
+; hk_gl_rel: B = id.
+hk_gl_rel:
+        ld      a, b
+        or      a
+hp45:   jp      z, hk_e2
+        cp      255
+hp46:   jp      z, hk_e2
+        ld      a, (ix + 14)
+        or      a
+        jr      z, hgr_none
+        cp      b
+        jr      nz, hgr_other
+        ld      (ix + 14), 0
+hp47:   call    hk_recompute
+hp48:   jp      hk_if_ok
+hgr_none:
+        ld      a, 6
+hp49:   jp      hk_if_err
+hgr_other:
+        ld      d, a
+        ld      a, 10
+hp50:   jp      hk_if_err
+
+; hk_recompute: rewrite every trampoline operand
+; and patch / restore the three IOCS entries from
+; the registration state. ix = base. Destroys
+; AF/BC/DE/HL/IY.
+hk_recompute:
+        ld      c, 0
+hp51:   call    hk_recomp_chain
+        ld      c, 1
+hp52:   call    hk_recomp_chain
+        ; GETLIN
+        push    ix
+        pop     hl
+        ld      de, 67                  ; head GETLIN operand
+        add     hl, de
+        ld      a, (ix + 14)
+        or      a
+        jr      z, hrc_gl_orig
+        ld      e, (ix + 15)
+        ld      d, (ix + 16)
+        jr      hrc_gl_set
+hrc_gl_orig:
+        ld      e, (ix + 12)
+        ld      d, (ix + 13)
+hrc_gl_set:
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ; IOCS GETLIN target
+        ld      a, (ix + 4)
+        or      a
+        jr      z, hrc_gl_restore
+        ld      a, (ix + 14)
+        or      a
+        jr      z, hrc_gl_restore
+        push    ix
+        pop     hl
+        ld      de, 66
+        add     hl, de
+        ld      (HK_GETLIN_E + 1), hl
+        ret
+hrc_gl_restore:
+        ld      l, (ix + 12)
+        ld      h, (ix + 13)
+        ld      (HK_GETLIN_E + 1), hl
+        ret
+
+; hk_recomp_chain: C = chain.
+hk_recomp_chain:
+        ; original target -> iy
+        push    ix
+        pop     hl
+        ld      de, 8
+        add     hl, de
+        ld      a, c
+        or      a
+        jr      z, hcc_orig
+        inc     hl
+        inc     hl
+hcc_orig:
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        push    de
+        pop     iy                      ; iy = original
+        ; head trampoline operand
+        push    ix
+        pop     hl
+        ld      de, 61                  ; head KEYIN operand
+        add     hl, de
+        ld      a, c
+        or      a
+        jr      z, hcc_head_tramp
+        ld      de, 3
+        add     hl, de
+hcc_head_tramp:
+        push    hl                      ; operand address
+        ; head slot
+        push    ix
+        pop     hl
+        ld      de, 18
+        add     hl, de
+        ld      a, c
+        or      a
+        jr      z, hcc_head
+        inc     hl
+hcc_head:
+        ld      a, (hl)
+        cp      0ffh
+        jr      z, hcc_head_orig
+        push    af
+hp53:   call    hk_tab
+        pop     af
+hp54:   call    hk_slot
+        inc     hl
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = head entry
+        jr      hcc_head_set
+hcc_head_orig:
+        push    iy
+        pop     de
+hcc_head_set:
+        pop     hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ; per-slot next trampolines
+        ld      b, 0                    ; slot index
+hcc_slots:
+        push    bc
+hp55:   call    hk_tab
+        ld      a, b
+hp56:   call    hk_slot                 ; hl = slot
+        ld      a, (hl)
+        or      a
+        jr      z, hcc_slot_next        ; empty: leave operand
+        ld      de, 4
+        add     hl, de
+        ld      a, (hl)                 ; next slot
+        cp      0ffh
+        jr      z, hcc_next_orig
+        push    af
+hp57:   call    hk_tab
+        pop     af
+hp58:   call    hk_slot
+        inc     hl
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        jr      hcc_next_set
+hcc_next_orig:
+        push    iy
+        pop     de
+hcc_next_set:
+        ; operand address = ix + 70 + 12*c + 3*slot
+        push    de
+        push    ix
+        pop     hl
+        ld      de, 70
+        add     hl, de
+        ld      a, c
+        or      a
+        jr      z, hcc_op
+        ld      de, 12
+        add     hl, de
+hcc_op:
+        pop     de
+        push    de
+        ld      a, b
+        ld      e, a
+        add     a, e
+        add     a, e
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        pop     de
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+hcc_slot_next:
+        pop     bc
+        inc     b
+        ld      a, b
+        cp      4
+        jr      c, hcc_slots
+        ; IOCS entry target
+        ld      a, (ix + 4)
+        or      a
+        jr      z, hcc_restore
+        push    ix
+        pop     hl
+        ld      de, 18
+        add     hl, de
+        ld      a, c
+        or      a
+        jr      z, hcc_chk_head
+        inc     hl
+hcc_chk_head:
+        ld      a, (hl)
+        cp      0ffh
+        jr      z, hcc_restore
+        push    ix
+        pop     hl
+        ld      de, 60
+        add     hl, de
+        ld      a, c
+        or      a
+        jr      z, hcc_patch
+        ld      de, 3
+        add     hl, de
+hcc_patch:
+        ld      a, c
+        or      a
+        jr      z, hcc_patch_k
+        ld      (HK_CONOUT_E + 1), hl
+        ret
+hcc_patch_k:
+        ld      (HK_KEYIN_E + 1), hl
+        ret
+hcc_restore:
+        push    iy
+        pop     hl
+        ld      a, c
+        or      a
+        jr      z, hcc_rest_k
+        ld      (HK_CONOUT_E + 1), hl
+        ret
+hcc_rest_k:
+        ld      (HK_KEYIN_E + 1), hl
+        ret
+
+inst_body_end:
+
+        end

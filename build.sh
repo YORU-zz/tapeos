@@ -494,6 +494,24 @@ PYEOF
 # redistribution (roadmap 19 judgement).
 "$PASMO" src/gramsv.z80 build/gramsv.bin build/gramsv.lst
 "$PASMO" src/grmtst.z80 build/grmtst.bin build/grmtst.lst
+# HOOKSV / HOOKTST (hook manager v1, spec 2.15):
+# module-side KEYIN/CONOUT chain + GETLIN single
+# ownership manager (RMM shape, nucleus untouched)
+# plus its dummy-registrant proof. Packed on
+# uni3.d88 with RMM/GRAMSV.
+"$PASMO" src/hooksv.z80 build/hooksv.bin build/hooksv.lst
+"$PASMO" src/hooktst.z80 build/hooktst.bin build/hooktst.lst
+python3 - <<'PY'
+import re, sys
+lst = open("build/hooksv.lst").read()
+def sym(name):
+    m = re.search(rf"^{name}\s+EQU\s+([0-9A-F]+)H", lst, re.M)
+    return int(m.group(1), 16)
+body = sym("inst_body_end") - sym("inst_body")
+if body > 1024:
+    sys.exit(f"hooksv resident body {body} bytes exceeds 4 pool blocks (1024)")
+print(f"hooksv resident body: {body} bytes (4 pool blocks)")
+PY
 # RDGTST (roadmap 194, GRAM composite RAMDISK proof):
 # run after I G 100; packed on uni3.d88 with GRAMSV/GWDRV.
 "$PASMO" src/rdgtst.z80 build/rdgtst.bin build/rdgtst.lst
@@ -1247,6 +1265,8 @@ tools/putfiles build/uni3.d88 --fs1 \
     build/gramsv.bin GRAMSV 0x9000 \
     build/grmtst.bin GRMTST 0x4000 \
     build/rdgtst.bin RDGTST 0x4000 \
+    build/hooksv.bin HOOKSV 0x4000 \
+    build/hooktst.bin HOOKTST 0x4000 \
     build/dir.bin DIR 0x4000 \
     build/tscmsh.bin TSCMSH 0x4000 \
     src/shbody.scm SHBODY.SCM 0

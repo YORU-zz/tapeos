@@ -123,6 +123,7 @@
 | GWDRV / GWTST | GWDRV（0x9000 プール席モジュール）/ GWTST（0x4000） | GWDRV は単体で完結（付随ファイル依存なし）。GWTST は GWDRV を先に読み込む必要がある。GWDRV は SCMCORE / CFIO / EDIS と同席で排他。uni3.d88 と shell.d88 に収録 |
 | GRAMSV / GRMTST | GRAMSV（0x9000 プール席モジュール）/ GRMTST（0x4000） | GRAMSV は単体で完結。GRMTST は GRAMSV を先に読み込む必要がある。GWDRV / SCMCORE / CFIO / EDIS と同席で排他（所有状態はワークページに残る）。uni3.d88 に収録（shell.d88 は満杯のため未収録） |
 | RDGTST | RDGTST（0x4000） | GRAM 合成 RAMDISK の実証。先に `i g 100` が必要で、そのためドライブ 0 に GRAMSV / GWDRV が必要。対象ブロックを破壊するので実行後は `i g 100` で再フォーマットする。uni3.d88 に収録 |
+| HOOKSV / HOOKTST | HOOKSV（0x4000 インストーラ、常駐体は MM プール）/ HOOKTST（0x4000） | HOOKSV は単体で完結（要 `n i`）。HOOKTST は HOOKSV 導入後に実行する。uni3.d88 に収録 |
 
 ## 容量の目安
 

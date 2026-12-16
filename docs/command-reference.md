@@ -448,6 +448,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 | SYSTST | システムコール層（RST 08H）実証 | shell.d88 | [syscall.md](syscall.md) |
 | GWDRV／GWTST | GRAM 窓ドライバ（4KB窓越し読み書き）と実証 | shell.d88、uni3.d88 | [programs/gwdrv.md](programs/gwdrv.md) |
 | GRAMSV／GRMTST | GRAM リソース管理層（所有・調停）と実証 | uni3.d88 | [programs/gramsv.md](programs/gramsv.md) |
+| HOOKSV／HOOKTST | フック管理者（KEYIN／CONOUT チェーン＋GETLIN 単一所有）と実証 | uni3.d88 | [programs/hooksv.md](programs/hooksv.md) |
 | RDGTST | GRAM 合成 RAMDISK（`i g`）の境界ブロック実証 | uni3.d88 | [programs/rdgtst.md](programs/rdgtst.md) |
 
 ### TinyBASIC（TBI／TBC）
@@ -581,6 +582,13 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 - GRAM の所有・調停を行う薄いサービス層です（ロードマップ193）。状態取得・取得・初期化・解放・機能情報のみを持ち、描画はグラフィック層と将来のグラフィックドライバ（42）の領分です。`r gramsv` で `0x9000` プール席へ読み込み、サービス表経由で呼びます。GWDRV／SCMCORE／CFIO／EDIS と排他ですが、所有状態はワークページに置かれるため GWDRV ロードで退避されても残ります。
 - `r gramsv` → `r grmtst` → `g 4000` で4群の実証が走り `GRMTST PASS` と表示します。GRAM の中身は破壊されます。
 - 詳細：[programs/gramsv.md](programs/gramsv.md)
+
+### HOOKSV／HOOKTST：フック管理者
+
+- IOCS KEYIN／CONOUT の変換チェーンと GETLIN 単一所有の管理者です（仕様 §2.15）。モジュール側常駐（RMM 型）で核は不変。登録者は優先度付きチェーンへ入り、登録時に渡される「次」トランポリンで下流へ届きます。登録・解除は順序自由で、旧方式の解除順序違反による黙った孤児化を防ぎます。
+- `n i` → `r hooksv` → `g 4000` で導入、`g 4000 LIST` で照会表示、`g 4000 STOP` で停止（登録保持）。旧方式の層（現行 IME／stdio）より先に導入してください。
+- `r hooktst` → `g 4000` でダミー登録者による8群の実証が走り `HOOKTST PASS` と表示します。IME／stdio の管理者経由化は消費者追随として別途行われます。
+- 詳細：[programs/hooksv.md](programs/hooksv.md)
 
 ### CALC：表計算
 

@@ -1,0 +1,671 @@
+; hooktst.z80 - HOOKTST: hook manager check
+; (interface-spec section 2.15). TOSD program, load
+; 0x4000 (X1 classic). HOOKSV must be installed
+; first:
+;   N I            (memory pool)
+;   R HOOKSV / G 4000
+;   R HOOKTST / G 4000
+; Prints HOOKTST PASS / FAIL and leaves an evidence
+; block at 0xE680: "HKVT", version, fail count,
+; then one pass flag per group:
+;   +6 query: version 1, 4 slots, empty chains,
+;      no GETLIN owner (stale dummy registrations
+;      from an earlier run are removed first)
+;   +7 CONOUT chain: two dummy stages (priority
+;      200 outer, 100 inner) run outer-first and
+;      transform downstream characters
+;   +8 non-LIFO unregister: removing the first
+;      registered stage leaves the later stage
+;      working; removing the last restores the
+;      original CONOUT entry
+;   +9 KEYIN chain: inner dummy returns 'k'
+;      without calling next, outer dummy calls
+;      next and uppercases to 'K'
+;   +10 GETLIN single ownership: owner dummy
+;      serves a line, a second acquire and a
+;      non-owner release are refused (code 10,
+;      D = owner), release restores the entry
+;   +11 errors: duplicate id (5), bad id / chain
+;      (2), unknown unregister (6), chain full (4)
+;   +12 stop / start: stop restores the original
+;      entry with registrations kept, start
+;      re-patches to the head trampoline
+;   +13 fallback self-patch: install / remove
+;      round trip, and removal refused (code 11)
+;      while a later patcher sits on top, instead
+;      of silently orphaning it
+; Dummy stages live in this program; everything is
+; unregistered / released before returning.
+;
+; Assemble from the tapeos/ directory.
+
+IOCS_BASE       equ     0e400h
+C_KEYIN         equ     IOCS_BASE + 3 * 1
+C_CONOUT        equ     IOCS_BASE + 3 * 2
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+C_CRLF          equ     IOCS_BASE + 3 * 4
+C_GETLIN        equ     IOCS_BASE + 3 * 5
+STATUS          equ     0e680h
+
+        org     04000h
+        jp      start
+
+        include "src/nmlib.inc"
+        include "src/hooklib.inc"
+
+start:
+        ld      hl, STATUS
+        ld      de, STATUS + 1
+        ld      bc, 15
+        ld      (hl), 0
+        ldir
+        ld      hl, msg_magic
+        ld      de, STATUS
+        ld      bc, 4
+        ldir
+        ld      a, 1
+        ld      (STATUS + 4), a
+        call    hook_base
+        jp      c, finish
+        ld      (t_base), hl
+        ld      de, 8
+        add     hl, de
+        ld      de, t_orig_keyin
+        ld      bc, 6
+        ldir                            ; saved originals
+        call    t_cleanup
+        call    t_query
+        jr      c, g1f
+        ld      a, 1
+        ld      (STATUS + 6), a
+g1f:
+        call    t_conout
+        jr      c, g2f
+        ld      a, 1
+        ld      (STATUS + 7), a
+g2f:
+        call    t_nonlifo
+        jr      c, g3f
+        ld      a, 1
+        ld      (STATUS + 8), a
+g3f:
+        call    t_keyin
+        jr      c, g4f
+        ld      a, 1
+        ld      (STATUS + 9), a
+g4f:
+        call    t_getlin
+        jr      c, g5f
+        ld      a, 1
+        ld      (STATUS + 10), a
+g5f:
+        call    t_errors
+        jr      c, g6f
+        ld      a, 1
+        ld      (STATUS + 11), a
+g6f:
+        call    t_stopstart
+        jr      c, g7f
+        ld      a, 1
+        ld      (STATUS + 12), a
+g7f:
+        call    t_fallback
+        jr      c, g8f
+        ld      a, 1
+        ld      (STATUS + 13), a
+g8f:
+        call    t_cleanup
+finish:
+        ld      hl, STATUS + 6
+        ld      b, 8
+        ld      c, 0
+fin_loop:
+        ld      a, (hl)
+        or      a
+        jr      nz, fin_next
+        inc     c
+fin_next:
+        inc     hl
+        djnz    fin_loop
+        ld      a, c
+        ld      (STATUS + 5), a
+        or      a
+        ld      hl, msg_pass
+        jr      z, fin_print
+        ld      hl, msg_fail
+fin_print:
+        call    C_PRTMSG
+        ret
+
+; t_cleanup: remove every dummy registration.
+t_cleanup:
+        ld      b, 0a1h
+        ld      c, 1
+        call    hook_unregister
+        ld      b, 0a2h
+        ld      c, 1
+        call    hook_unregister
+        ld      b, 0a3h
+        ld      c, 0
+        call    hook_unregister
+        ld      b, 0a4h
+        ld      c, 0
+        call    hook_unregister
+        ld      b, 0a5h
+        call    hook_gl_release
+        ld      b, 0b1h
+        ld      c, 1
+        call    hook_unregister
+        ld      b, 0b2h
+        ld      c, 1
+        call    hook_unregister
+        ld      b, 0b3h
+        ld      c, 1
+        call    hook_unregister
+        ld      b, 0b4h
+        ld      c, 1
+        call    hook_unregister
+        call    hook_start
+        ret
+
+t_query:
+        call    hook_query
+        ret     c
+        cp      1
+        jr      nz, tq_fail
+        ld      a, b
+        cp      4
+        jr      nz, tq_fail
+        ld      a, c
+        or      a
+        jr      nz, tq_fail
+        ld      a, d
+        or      a
+        jr      nz, tq_fail
+        ld      a, e
+        or      a
+        jr      nz, tq_fail
+        or      a
+        ret
+tq_fail:
+        scf
+        ret
+
+; register dummy A (a1, CONOUT, prio 100) then
+; dummy B (a2, CONOUT, prio 200)
+t_reg_ab:
+        ld      b, 0a1h
+        ld      c, 1
+        ld      d, 100
+        ld      hl, dummy_a
+        call    hook_register
+        ret     c
+        ld      (next_a), hl
+        ld      b, 0a2h
+        ld      c, 1
+        ld      d, 200
+        ld      hl, dummy_b
+        call    hook_register
+        ret     c
+        ld      (next_b), hl
+        or      a
+        ret
+
+t_conout:
+        call    t_reg_ab
+        ret     c
+        call    log_clear
+        ld      a, 'a'
+        call    C_CONOUT
+        ; log must be "BA", downstream char 'A'
+        ld      a, (log_buf)
+        cp      'B'
+        jr      nz, tc_fail
+        ld      a, (log_buf + 1)
+        cp      'A'
+        jr      nz, tc_fail
+        ld      a, (seen_a)
+        cp      'A'
+        jr      nz, tc_fail
+        call    log_clear
+        ld      a, 'b'
+        call    C_CONOUT
+        ld      a, (seen_a)              ; B turned b->B
+        cp      'B'
+        jr      nz, tc_fail
+        or      a
+        ret
+tc_fail:
+        scf
+        ret
+
+t_nonlifo:
+        ; A was registered first; remove it while B
+        ; (registered later) stays: B must keep
+        ; working (the legacy orphan case)
+        ld      b, 0a1h
+        ld      c, 1
+        call    hook_unregister
+        ret     c
+        call    log_clear
+        xor     a
+        ld      (seen_b), a
+        ld      a, 'b'
+        call    C_CONOUT
+        ld      a, (log_buf)
+        cp      'B'
+        jr      nz, tn_fail
+        ld      a, (log_buf + 1)
+        or      a
+        jr      nz, tn_fail
+        ld      a, (seen_b)
+        cp      'B'
+        jr      nz, tn_fail
+        ; remove B: original entry restored
+        ld      b, 0a2h
+        ld      c, 1
+        call    hook_unregister
+        ret     c
+        ld      hl, (C_CONOUT + 1)
+        ld      de, (t_orig_conout)
+        or      a
+        sbc     hl, de
+        jr      nz, tn_fail
+        or      a
+        ret
+tn_fail:
+        scf
+        ret
+
+t_keyin:
+        ld      b, 0a3h
+        ld      c, 0
+        ld      d, 100
+        ld      hl, dummy_kin
+        call    hook_register
+        ret     c
+        ld      (next_kin), hl
+        ld      b, 0a4h
+        ld      c, 0
+        ld      d, 200
+        ld      hl, dummy_kout
+        call    hook_register
+        ret     c
+        ld      (next_kout), hl
+        call    C_KEYIN
+        ld      (STATUS + 14), a        ; diagnostic
+        cp      'K'
+        jr      nz, tk_fail
+        ; unregister inner first, then outer
+        ld      b, 0a3h
+        ld      c, 0
+        call    hook_unregister
+        ret     c
+        ld      b, 0a4h
+        ld      c, 0
+        call    hook_unregister
+        ret     c
+        ld      hl, (C_KEYIN + 1)
+        ld      de, (t_orig_keyin)
+        or      a
+        sbc     hl, de
+        jr      nz, tk_fail
+        or      a
+        ret
+tk_fail:
+        scf
+        ret
+
+t_getlin:
+        ld      b, 0a5h
+        ld      hl, dummy_gl
+        call    hook_gl_acquire
+        ret     c
+        ld      hl, gl_buf
+        ld      b, 16
+        call    C_GETLIN
+        cp      2
+        jr      nz, tg_fail
+        ld      a, (gl_buf)
+        cp      'H'
+        jr      nz, tg_fail
+        ld      a, (gl_buf + 1)
+        cp      'I'
+        jr      nz, tg_fail
+        ; second acquire refused, D = owner
+        ld      b, 0a6h
+        ld      hl, dummy_gl
+        call    hook_gl_acquire
+        jr      nc, tg_fail
+        cp      10
+        jr      nz, tg_fail
+        ld      a, d
+        cp      0a5h
+        jr      nz, tg_fail
+        ; non-owner release refused
+        ld      b, 0a6h
+        call    hook_gl_release
+        jr      nc, tg_fail
+        cp      10
+        jr      nz, tg_fail
+        ; owner release restores the entry
+        ld      b, 0a5h
+        call    hook_gl_release
+        ret     c
+        ld      hl, (C_GETLIN + 1)
+        ld      de, (t_orig_getlin)
+        or      a
+        sbc     hl, de
+        jr      nz, tg_fail
+        or      a
+        ret
+tg_fail:
+        scf
+        ret
+
+t_errors:
+        ld      b, 0b1h
+        ld      c, 1
+        ld      d, 10
+        ld      hl, dummy_a
+        call    hook_register
+        ret     c
+        ld      (next_a), hl
+        ; duplicate id -> 5
+        ld      b, 0b1h
+        ld      c, 1
+        ld      d, 20
+        ld      hl, dummy_b
+        call    hook_register
+        jr      nc, te_fail
+        cp      5
+        jr      nz, te_fail
+        ; bad id -> 2
+        ld      b, 0
+        ld      c, 1
+        ld      d, 20
+        ld      hl, dummy_b
+        call    hook_register
+        jr      nc, te_fail
+        cp      2
+        jr      nz, te_fail
+        ; bad chain -> 2
+        ld      b, 0b2h
+        ld      c, 2
+        ld      d, 20
+        ld      hl, dummy_b
+        call    hook_register
+        jr      nc, te_fail
+        cp      2
+        jr      nz, te_fail
+        ; unknown unregister -> 6
+        ld      b, 0b9h
+        ld      c, 1
+        call    hook_unregister
+        jr      nc, te_fail
+        cp      6
+        jr      nz, te_fail
+        ; fill the chain (b2..b4), fifth -> 4
+        ld      b, 0b2h
+        ld      c, 1
+        ld      d, 20
+        ld      hl, dummy_b
+        call    hook_register
+        ret     c
+        ld      (next_b), hl
+        ld      b, 0b3h
+        ld      c, 1
+        ld      d, 30
+        ld      hl, dummy_a
+        call    hook_register
+        ret     c
+        ld      b, 0b4h
+        ld      c, 1
+        ld      d, 40
+        ld      hl, dummy_b
+        call    hook_register
+        ret     c
+        ld      b, 0b5h
+        ld      c, 1
+        ld      d, 50
+        ld      hl, dummy_a
+        call    hook_register
+        jr      nc, te_fail
+        cp      4
+        jr      nz, te_fail
+        or      a
+        ret
+te_fail:
+        scf
+        ret
+
+t_stopstart:
+        ; b1..b4 still registered from t_errors
+        ld      a, 1
+        ld      (STATUS + 15), a        ; diagnostic stage
+        call    hook_stop
+        ret     c
+        ld      a, 2
+        ld      (STATUS + 15), a
+        ld      hl, (C_CONOUT + 1)
+        ld      de, (t_orig_conout)
+        or      a
+        sbc     hl, de
+        jr      nz, ts_fail
+        ld      a, 3
+        ld      (STATUS + 15), a
+        call    hook_query              ; kept?
+        ret     c
+        ld      a, d
+        add     a, 10
+        ld      (STATUS + 15), a        ; diagnostic: D+10
+        ld      a, d
+        cp      4
+        jr      nz, ts_fail
+        call    hook_start
+        ret     c
+        ld      a, 5
+        ld      (STATUS + 15), a
+        ld      hl, (t_base)
+        ld      de, 63                  ; head CONOUT tramp
+        add     hl, de
+        ld      de, (C_CONOUT + 1)
+        or      a
+        sbc     hl, de
+        jr      nz, ts_fail
+        or      a
+        ret
+ts_fail:
+        scf
+        ret
+
+t_fallback:
+        ; chain must be empty first
+        call    t_cleanup
+        ld      hl, (C_CONOUT + 1)
+        ld      (t_fb_orig), hl
+        ld      hl, 0
+        ld      de, dummy_fb
+        call    hook_fb_install
+        ret     c
+        xor     a
+        ld      (fb_count), a
+        ld      a, 'z'
+        call    C_CONOUT
+        ld      a, (fb_count)
+        cp      1
+        jr      nz, tf_fail
+        ; a later patcher sits on top: removal must
+        ; refuse (11) and leave the entry untouched
+        ld      hl, dummy_fb2
+        ld      (C_CONOUT + 1), hl
+        call    hook_fb_remove
+        jr      nc, tf_fail
+        cp      11
+        jr      nz, tf_fail
+        ld      hl, (C_CONOUT + 1)
+        ld      de, dummy_fb2
+        or      a
+        sbc     hl, de
+        jr      nz, tf_fail
+        ; later patcher leaves (restores our entry),
+        ; now removal succeeds and restores original
+        ld      hl, dummy_fb
+        ld      (C_CONOUT + 1), hl
+        call    hook_fb_remove
+        ret     c
+        ld      hl, (C_CONOUT + 1)
+        ld      de, (t_fb_orig)
+        or      a
+        sbc     hl, de
+        jr      nz, tf_fail
+        or      a
+        ret
+tf_fail:
+        scf
+        ret
+
+; --- dummy stages (preserve BC/DE/HL) ---
+
+log_clear:
+        xor     a
+        ld      (log_len), a
+        ld      hl, log_buf
+        ld      de, log_buf + 1
+        ld      bc, 15
+        ld      (hl), 0
+        ldir
+        ret
+
+dummy_a:
+        push    bc
+        push    de
+        push    hl
+        push    af
+        ld      a, 'A'
+        call    log_tag
+        pop     af
+        cp      'a'
+        jr      nz, da_pass
+        ld      a, 'A'
+da_pass:
+        ld      (seen_a), a
+        pop     hl
+        pop     de
+        pop     bc
+        push    hl
+        ld      hl, (next_a)
+        ex      (sp), hl
+        ret                             ; tail-call next
+
+dummy_b:
+        push    bc
+        push    de
+        push    hl
+        push    af
+        ld      a, 'B'
+        call    log_tag
+        pop     af
+        cp      'b'
+        jr      nz, db_pass
+        ld      a, 'B'
+db_pass:
+        ld      (seen_b), a
+        pop     hl
+        pop     de
+        pop     bc
+        push    hl
+        ld      hl, (next_b)
+        ex      (sp), hl
+        ret
+
+; log_tag: A = tag; destroys AF/BC/HL
+log_tag:
+        ld      c, a
+        ld      a, (log_len)
+        ld      hl, log_buf
+        push    bc
+        ld      b, 0
+        ld      c, a
+        add     hl, bc
+        pop     bc
+        ld      (hl), c
+        ld      a, (log_len)
+        inc     a
+        ld      (log_len), a
+        ret
+
+dummy_kin:
+        ld      a, 'k'                  ; consume: no next
+        ret
+
+dummy_kout:
+        push    bc
+        push    de
+        push    hl
+        ld      hl, (next_kout)
+        call    call_hl
+        pop     hl
+        pop     de
+        pop     bc
+        cp      'k'
+        ret     nz
+        ld      a, 'K'
+        ret
+
+call_hl:
+        jp      (hl)
+
+dummy_gl:
+        push    hl
+        ld      (hl), 'H'
+        inc     hl
+        ld      (hl), 'I'
+        inc     hl
+        ld      (hl), 0
+        pop     hl
+        ld      a, 2
+        ret
+
+dummy_fb:
+        push    bc
+        push    de
+        push    hl
+        push    af
+        ld      a, (fb_count)
+        inc     a
+        ld      (fb_count), a
+        pop     af
+        pop     hl
+        pop     de
+        pop     bc
+        push    hl
+        ld      hl, (hook_fb_orig_out)
+        ex      (sp), hl
+        ret
+
+dummy_fb2:
+        ret                             ; later patcher
+
+msg_magic:      db      "HKVT"
+msg_pass:       db      "HOOKTST PASS", 13, 10, 0
+msg_fail:       db      "HOOKTST FAIL", 13, 10, 0
+
+t_base:         dw      0
+; saved originals, copied from the manager body
+t_orig_keyin:   dw      0
+t_orig_conout:  dw      0
+t_orig_getlin:  dw      0
+t_fb_orig:      dw      0
+next_a:         dw      0
+next_b:         dw      0
+next_kin:       dw      0
+next_kout:      dw      0
+seen_a:         db      0
+seen_b:         db      0
+fb_count:       db      0
+log_len:        db      0
+log_buf:        ds      16
+gl_buf:         ds      32
+
+        end
