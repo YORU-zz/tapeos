@@ -763,11 +763,13 @@ s_int:
         ld      a, (sd_runf)
         or      a
         jr      z, si_fwd
-        ld      a, (sd_key)
-        or      a                       ; Ctrl+F2: code 0 ...
-        jr      nz, si_fwd
         ld      a, e
-        and     081h                    ; ... function+ctrl down?
+        and     081h                    ; Ctrl+F2: function+ctrl?
+        jr      nz, si_fwd
+        ld      a, (sd_key)
+        cp      'Q'                     ; kana F1..F5: q..z/Q..Z
+        jr      nc, si_stop
+        or      a                       ; ctrl table: code 0
         jr      z, si_stop
 si_fwd:
         ; Not a break: forward the key into the shell's
@@ -777,18 +779,17 @@ si_fwd:
         or      a
         jr      z, si_ret
         ld      (KBPREV), a
-        ld      a, (KBHEAD)
-        inc     a
-        and     00fh
-        ld      c, a                    ; C = next head
-        ld      a, (KBTAIL)
-        cp      c
-        jr      z, si_ret               ; ring full: drop
-        ld      a, (KBHEAD)
         ld      hl, KBBUF
+        ld      a, (KBHEAD)
         ld      e, a
         ld      d, 0
         add     hl, de
+        inc     a
+        and     00fh
+        ld      c, a                    ; c = next head candidate
+        ld      a, (KBTAIL)
+        cp      c
+        jr      z, si_ret                ; ring full: drop
         ld      a, (sd_key)
         ld      (hl), a
         ld      a, c
@@ -815,17 +816,17 @@ si_stop:
 ; raising the interrupt, so no waits are needed.
 ; First byte = function/flags, inverted (bit7 function
 ; key, bit0 ctrl; 0 = active) -> E; second = ASCII -> A.
-; Ctrl+F2 (roadmap 145) is code 0 with function+ctrl
-; active; the sub-CPU ctrl table maps every F key to
-; code 0, so Ctrl+F1..F5 all break (F2 is nominal).
+; Ctrl+F2 (roadmap 145) is function+ctrl active; the
+; sub-CPU ctrl table maps every F key to code 0, so
+; Ctrl+F1..F5 all break (F2 is nominal). In kana mode
+; the kana table wins and F1..F5 report q..z/Q..Z, so
+; the test accepts code 0 or >= 'Q'.
 ; ESC forwards to the target like any other key.
 sd_rd_txn:
-        push    bc
-        ld      bc, SUBCPU
-        in      a, (c)
+        ld      bc, SUBCPU              ; bc destroyed (caller
+        in      a, (c)                  ; pushed it already)
         ld      e, a                    ; flags (inverted)
         in      a, (c)
-        pop     bc
         ret
 
 ; ===============================================================

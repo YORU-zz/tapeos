@@ -198,19 +198,20 @@ dbg_drain:
 ; transaction has been fully read). First byte = function /
 ; shift flags, inverted (bit7 function key, bit6 key down,
 ; bit0 ctrl; 0 = active) -> e; second = ASCII code -> a.
-; Ctrl+F2 (roadmap 145) arrives as code 0 with the function
-; and ctrl bits active: the sub-CPU ctrl table maps every
-; F key to code 0, so Ctrl+F1..F5 are indistinguishable on
-; this channel and any of them breaks; F2 is the nominal
-; trigger. ESC now forwards to the target like any key.
+; Ctrl+F2 (roadmap 145) arrives with the function and ctrl
+; bits active: the sub-CPU ctrl table maps every F key to
+; code 0, so Ctrl+F1..F5 are indistinguishable on this
+; channel and any of them breaks; F2 is the nominal
+; trigger. In kana mode the kana table wins over ctrl and
+; F1..F5 report q..z (Q..Z with caps/shift) instead, so
+; the break test accepts code 0 or >= 'Q' under
+; function+ctrl. ESC forwards like any key.
 ; ---------------------------------------------------------------
 dbg_rd_txn:
-        push    bc
-        ld      bc, SUBCPU
-        in      a, (c)
+        ld      bc, SUBCPU              ; bc destroyed (caller
+        in      a, (c)                  ; pushed it already)
         ld      e, a                    ; flags (inverted)
         in      a, (c)
-        pop     bc
         ret
 
 ; ---------------------------------------------------------------
@@ -239,11 +240,13 @@ dbg_int:
         ld      a, (DBG_RUNF)
         or      a
         jr      z, di_fwd
-        ld      a, (DBG_KEY)
-        or      a                       ; Ctrl+F2: code 0 ...
-        jr      nz, di_fwd
         ld      a, e
-        and     081h                    ; ... function+ctrl down?
+        and     081h                    ; Ctrl+F2: function+ctrl?
+        jr      nz, di_fwd
+        ld      a, (DBG_KEY)
+        cp      'Q'                     ; kana F1..F5: q..z/Q..Z
+        jr      nc, di_stop
+        or      a                       ; ctrl table: code 0
         jr      z, di_stop
 di_fwd:
         ; Not a break: forward the key into the ring buffer
@@ -253,18 +256,17 @@ di_fwd:
         or      a
         jr      z, di_ret
         ld      (KBPREV), a
+        ld      hl, KBBUF
         ld      a, (KBHEAD)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
         inc     a
         and     00fh
         ld      c, a                    ; c = next head candidate
         ld      a, (KBTAIL)
         cp      c
-        jr      z, di_ret               ; ring full: drop
-        ld      a, (KBHEAD)
-        ld      hl, KBBUF
-        ld      e, a
-        ld      d, 0
-        add     hl, de
+        jr      z, di_ret                ; ring full: drop
         ld      a, (DBG_KEY)
         ld      (hl), a
         ld      a, c
