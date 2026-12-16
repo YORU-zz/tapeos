@@ -451,6 +451,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 | HOOKSV／HOOKTST | フック管理者（KEYIN／CONOUT チェーン＋GETLIN 単一所有）と実証 | uni3.d88 | [programs/hooksv.md](programs/hooksv.md) |
 | JCON／JCONTST | 日本語コンソールドライバ（全角2セル表示＋SKK変換）と実証 | uni3.d88 | [programs/jcon.md](programs/jcon.md) |
 | RDGTST | GRAM 合成 RAMDISK（`i g`）の境界ブロック実証 | uni3.d88 | [programs/rdgtst.md](programs/rdgtst.md) |
+| RAYDEMO | bf16 演算ライブラリ（原作第41話）のレイトレーシング・デモと自己検証 | uni3.d88 | [programs/raydemo.md](programs/raydemo.md) |
 
 ### TinyBASIC（TBI／TBC）
 
@@ -577,6 +578,13 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 
 - `i g 100` で GRAM 合成裏付けを初期化した後、`r rdgtst` → `g 4000` で合成状態、GRAM セグメントとセグメント B の境界ブロック往復、範囲外ブロック拒否を検証し `RDGTST PASS` と表示します。対象ブロックは破壊されるため、後で `i g 100` を再実行してください。
 - 詳細：[programs/rdgtst.md](programs/rdgtst.md)
+
+### RAYDEMO：bf16 レイトレーシング
+
+- 原作第41話の精度を削った浮動小数点（実質 bf16）演算ライブラリ `src/bf16.inc` と、そのデモです。乗算は7ビット×7ビットの16KBテーブル、除算は逆数テーブル128バイト、平方根はテーブル256バイトで、表は `bf_init` が実行時に生成します。形式は HL に指数部（バイアス127）と符号＋小数部7ビットで、オーバーフローは飽和、アンダーフローはゼロへフラッシュします。原作の「符号込み7ビット」との差異（小数部7ビットを符号と分離）は個別文書に明記しています。
+- `r raydemo` → `g 4000` で球2個と市松模様の床を 160×100 レイで描画します（ディスプレイ／グラフィック層 §13 経由、アナログパレット無し前提の8色ディザ。面が無ければテキスト陰影表示へ縮退）。キー待ちの後、面を非表示へ戻します。
+- `g 4000 -t` で自己検証6群と実測1フレームを引数形式で実行し、結果1行（演算回数と RTC 秒数）と終了コード（失敗群数）を返します。証跡ブロックは 0xE680（`"RAYD"`）です。
+- 詳細：[programs/raydemo.md](programs/raydemo.md)
 
 ### GRAMSV／GRMTST：GRAM リソース管理層
 

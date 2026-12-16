@@ -1,0 +1,1510 @@
+; raydemo.z80 - RAYDEMO: bf16 raytracing demo and
+; self-check (ep.41 of the source novel: the reduced
+; precision float library, src/bf16.inc, put to the use
+; it was built for).  TOSD program, load 0x4000 (X1).
+;
+;   R RAYDEMO
+;   G 4000          render two spheres and a chequered
+;                   floor, wait for a key
+;   G 4000 -V       banner only
+;   G 4000 -t       self-check plus one measured frame,
+;                   one result line, exit code = fail
+;                   count (argument form, roadmap 82:
+;                   no interactive input)
+;
+; Rendering goes through the display/graphic layers
+; (roadmap 248, interface-spec section 13): DISP_INFO
+; for the plane size, GRF_CLEAR, DISP_GRAM to show,
+; GRF_POINT per pixel.  The stock X1 has no analogue
+; palette, so shading is 8 colours with 2x2 Bayer
+; dithering between the black/blue/cyan/white stops
+; (the degradation the novel's low-resolution dither
+; remark anticipates).  Rays are cast at 160x100, each
+; covering a 2x2 pixel block.  With no graphics plane
+; (or a failed layer call) the demo degrades to a text
+; shading picture at text resolution.
+;
+; Memory: the program image occupies 0x4000 up to the
+; table area; the bf16 tables live at 0x4E80..0x8FFF
+; (multiplication 16 KB, reciprocal 128 B, root
+; 256 B), inside the program area and clear of the
+; main-memory pool at 0x9000, so resident modules are
+; untouched.  build.sh checks the image fits below
+; 0x4E80.
+;
+; Evidence block at 0xE680 (GRMTST form), 48 bytes:
+;   +0  "RAYD", +4 version (1), +5 fail count,
+;   +6  mode (0 gram render, 1 test, 2 text render),
+;   +7  graphics plane used (0/1)
+;   +8..+13  pass flags, test groups 1..6
+;   +14 rays (16-bit LE)
+;   +16 mul, +19 add, +22 sub, +25 div, +28 sqrt,
+;   +31 points drawn (each 24-bit LE, demo-level call
+;       counts for the measured frame; 0 outside -t)
+;   +34 render seconds (RTC, 255 = RTC unavailable),
+;   +35 table-generation seconds (same convention)
+;   +36..+47 zero
+;
+; Assemble from the tapeos/ directory.
+
+FRONT_SEPARATE  equ     1
+        include "src/machine_x1.inc"
+        include "src/common.inc"
+
+BF_MUL_TAB      equ     04e80h
+BF_REC_TAB      equ     08e80h
+BF_SQRT_TAB     equ     08f00h
+STATUS          equ     0e680h
+
+        org     04000h
+
+start:
+        ld      hl, STATUS
+        ld      de, STATUS + 1
+        ld      bc, 47
+        ld      (hl), 0
+        ldir
+        ld      hl, 04152h              ; "RA"
+        ld      (STATUS), hl
+        ld      hl, 04459h              ; "YD"
+        ld      (STATUS + 2), hl
+        ld      a, 1
+        ld      (STATUS + 4), a
+        ; argument buffer via ARGADR (spec 1.6):
+        ; argc at +0, argv pointers at +1
+        call    C_ARGADR
+        ld      a, (hl)
+        or      a
+        jp      z, do_render
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl                  ; HL = argv[0]
+        ld      a, (hl)
+        cp      '-'
+        jr      nz, usage
+        inc     hl
+        ld      a, (hl)
+        ld      b, a
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      nz, usage
+        ld      a, b
+        cp      'V'
+        jr      z, banner
+        cp      't'
+        jp      z, do_test
+        jr      usage
+banner:
+        ld      hl, msg_banner
+        call    C_PRTMSG
+        ret
+usage:
+        ld      hl, msg_usage
+        call    C_PRTMSG
+        ld      a, 1
+        jp      set_exit_ret
+
+; ---- shared setup ----
+init_common:                            ; A = mode byte
+        ld      (mode_byte), a
+        xor     a
+        ld      (cnt_on), a
+        ld      (gram_ok), a
+        ld      (fail_cnt), a
+        ; fall through
+; init_all: generate the bf16 tables, timing it by RTC.
+init_all:
+        call    rtc_now                 ; HL = total sec
+        ld      (rtc_start), hl
+        ld      a, (rtc_err)
+        ld      (rtc_err0), a
+        call    bf_init
+        call    rtc_now
+        ld      de, (rtc_start)
+        call    rtc_elapsed             ; A = seconds/255
+        ld      (init_sec), a
+        ret
+
+; rtc_now: HL = minute*60+second; rtc_err = 1 when the
+; RTC call fails (then HL is meaningless).
+rtc_now:
+        ld      hl, rtc_buf
+        call    C_RTGET
+        jr      c, rtc_fail
+        xor     a
+        ld      (rtc_err), a
+        ld      a, (rtc_buf + 4)        ; minute
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl                  ; 4m
+        ld      d, h
+        ld      e, l
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; 64m
+        or      a
+        sbc     hl, de                  ; minute * 60
+        ld      a, (rtc_buf + 5)        ; second
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ret
+rtc_fail:
+        ld      a, 1
+        ld      (rtc_err), a
+        ld      hl, 0
+        ret
+
+; rtc_elapsed: HL = end total, DE = start total ->
+; A = elapsed seconds (mod 3600, capped 254), or 255
+; when either RTC read failed.
+rtc_elapsed:
+        ld      (rtc_end), hl
+        ld      a, (rtc_err)
+        ld      b, a
+        ld      a, (rtc_err0)
+        or      b
+        jr      nz, rtc_unknown
+        ld      hl, (rtc_end)
+        or      a
+        sbc     hl, de
+        jr      nc, rtc_pos
+        ld      de, 3600
+        add     hl, de                  ; hour wrap
+rtc_pos:
+        ld      a, h
+        or      a
+        jr      nz, rtc_cap
+        ld      a, l
+        cp      255
+        ret     c
+rtc_cap:
+        ld      a, 254
+        ret
+rtc_unknown:
+        ld      a, 255
+        ret
+
+; probe_disp: DISP_INFO into disp_* vars.
+probe_disp:
+        rst     008h
+        db      SYS_DISP_INFO
+        jr      nc, pd_store
+        ld      bc, 25 * 256 + 40       ; old kernel: no
+        ld      de, 0                   ; display layer,
+        xor     a                       ; assume 40x25 text
+pd_store:
+        ld      (disp_flags), a
+        ld      a, b
+        ld      (disp_cols), a
+        ld      a, c
+        ld      (disp_rows), a
+        ld      a, d
+        ld      (disp_gw), a
+        ld      a, e
+        ld      (disp_gh), a
+        ret
+
+; probe_gram: DISP_INFO, clear and show the graphics
+; plane, set gram_ok/out_mode/dims.  Carry set when
+; there is no usable plane (caller degrades).
+probe_gram:
+        call    probe_disp
+        ld      a, (disp_flags)
+        and     001h
+        jr      z, pg_fail
+        rst     008h
+        db      SYS_GRF_CLEAR
+        jr      c, pg_fail
+        ld      a, 1
+        rst     008h
+        db      SYS_DISP_GRAM
+        jr      c, pg_fail
+        ld      a, 1
+        ld      (gram_ok), a
+        xor     a
+        ld      (out_mode), a           ; gram
+        call    setup_gram_dims
+        or      a                       ; carry clear
+        ret
+pg_fail:
+        scf
+        ret
+
+; setup_gram_dims: RW/RH and offsets from disp_gw/gh,
+; capped at 160x100 rays (2x2 blocks).
+setup_gram_dims:
+        ld      a, (disp_gw)
+        add     a, a
+        add     a, a                    ; gw * 4
+        cp      161
+        jr      c, sg_rw
+        ld      a, 160
+sg_rw:
+        ld      (rw), a
+        ld      a, (disp_gh)
+        add     a, a
+        add     a, a
+        cp      101
+        jr      c, sg_rh
+        ld      a, 100
+sg_rh:
+        ld      (rh), a
+        ld      a, (rw)
+        ld      (sg_rays), a
+        ld      a, (disp_gw)            ; xoff=(gw*8-rw*2)/2
+        call    sg_offset
+        ld      (xoff), hl
+        ld      a, (rh)
+        ld      (sg_rays), a
+        ld      a, (disp_gh)
+        call    sg_offset
+        ld      (yoff), hl
+        ret
+; sg_offset: A = plane cells/8, sg_rays = ray count
+; -> HL = (A*8 - sg_rays*2) / 2.
+sg_offset:
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; cells
+        push    hl
+        ld      a, (sg_rays)
+        ld      l, a
+        ld      h, 0
+        add     hl, hl                  ; rays * 2 (16-bit)
+        ex      de, hl
+        pop     hl
+        or      a
+        sbc     hl, de
+        srl     h
+        rr      l
+        ret
+
+; setup_ku_kv: ku = 1.6/RW, kv = 1/RH.
+setup_ku_kv:
+        ld      a, (rw)
+        ld      hl, 07f4dh              ; 1.6
+        call    ku_kv_one
+        ld      (ku), hl
+        ld      a, (rh)
+        ld      hl, 07f00h              ; 1.0
+        call    ku_kv_one
+        ld      (kv), hl
+        ret
+ku_kv_one:                              ; HL / A -> HL
+        push    hl
+        ld      l, a
+        ld      h, 0
+        call    bf_from_int
+        ex      de, hl
+        pop     hl
+        jp      bf_div
+
+; ---- render mode ----
+do_render:
+        xor     a
+        call    init_common
+        call    probe_gram
+        jr      c, render_text
+        call    C_CLRSCR
+        call    setup_ku_kv
+        call    render_frame
+        call    write_evidence
+        call    C_KEYIN
+        jp      hide_gram
+render_text:
+        ld      a, 2
+        ld      (mode_byte), a
+        ld      a, 1
+        ld      (out_mode), a           ; text
+        ld      hl, (disp_cols)         ; cols, rows
+        dec     h
+        ld      (rw), hl                ; rw=cols, rh=rows-1
+        call    setup_ku_kv
+        call    C_CLRSCR
+        call    render_frame
+        call    write_evidence
+        call    C_KEYIN
+        ret
+
+hide_gram:
+        xor     a
+        rst     008h
+        db      SYS_DISP_GRAM
+        ret
+
+; ---- test mode ----
+do_test:
+        ld      a, 1
+        call    init_common
+        call    test_g1
+        call    test_g2
+        call    test_g3
+        call    test_g4
+        call    test_g5
+        ; measured frame: draw when a plane is there,
+        ; compute-only at the same resolution otherwise
+        ld      a, 2
+        ld      (out_mode), a           ; compute only
+        ld      hl, 100 * 256 + 160
+        ld      (rw), hl                ; rw=160, rh=100
+        call    probe_gram
+test_frame:
+        call    setup_ku_kv
+        call    zero_counters
+        ld      a, 1
+        ld      (cnt_on), a
+        call    rtc_now
+        ld      (rtc_start), hl
+        ld      a, (rtc_err)
+        ld      (rtc_err0), a
+        call    render_frame
+        call    rtc_now
+        ld      de, (rtc_start)
+        call    rtc_elapsed
+        ld      (render_sec), a
+        xor     a
+        ld      (cnt_on), a
+        ld      a, (gram_ok)
+        or      a
+        call    nz, hide_gram
+test_g6:
+        xor     a
+        ld      (grp_fail), a
+        ld      a, (rw)
+        ld      e, a
+        ld      d, 0
+        ld      a, (rh)
+        ld      b, a
+        ld      hl, 0
+tg6_mul:
+        add     hl, de
+        djnz    tg6_mul                 ; HL = rw * rh
+        ld      de, (rays)
+        or      a
+        sbc     hl, de
+        jr      z, tg6_rays_ok
+        ld      a, 1
+        ld      (grp_fail), a
+tg6_rays_ok:
+        ld      hl, (cnt_mul)
+        ld      a, h
+        or      l
+        ld      b, a
+        ld      a, (cnt_mul + 2)
+        or      b
+        jr      nz, tg6_done
+        ld      a, 1
+        ld      (grp_fail), a
+tg6_done:
+        ld      a, 6
+        call    group_done
+        call    write_evidence
+        call    print_result
+        ld      a, (fail_cnt)
+        jp      set_exit_ret
+
+; group_done: A = group number; records grp_fail.
+group_done:
+        ld      e, a
+        ld      d, 0
+        ld      hl, STATUS + 7           ; +8 = group 1
+        add     hl, de
+        ld      a, (grp_fail)
+        or      a
+        jr      nz, gd_fail
+        ld      (hl), 1
+        ret
+gd_fail:
+        ld      (hl), 0
+        ld      a, (fail_cnt)
+        inc     a
+        ld      (fail_cnt), a
+        ret
+
+write_evidence:
+        ld      a, (fail_cnt)
+        ld      (STATUS + 5), a
+        ld      a, (mode_byte)
+        ld      (STATUS + 6), a
+        ld      a, (gram_ok)
+        ld      (STATUS + 7), a
+        ld      hl, (rays)
+        ld      (STATUS + 14), hl
+        ld      hl, cnt_mul
+        ld      de, STATUS + 16
+        ld      bc, 18                  ; 6 counters x 3
+        ldir
+        ld      a, (render_sec)
+        ld      (STATUS + 34), a
+        ld      a, (init_sec)
+        ld      (STATUS + 35), a
+        ret
+
+; set_exit_ret: A = exit code -> argument buffer cell
+; +63 (interface-spec 1.6), then return to the shell.
+set_exit_ret:
+        ld      (exit_code), a
+        call    C_ARGADR
+        ld      de, 63
+        add     hl, de
+        ld      a, (exit_code)
+        ld      (hl), a
+        ret
+
+print_result:
+        ld      a, (fail_cnt)
+        or      a
+        jr      nz, pr_fail
+        ld      hl, msg_pass
+        call    C_PRTMSG
+        jr      pr_counts
+pr_fail:
+        ld      hl, msg_fail
+        call    C_PRTMSG
+        ld      a, (fail_cnt)
+        call    prt_dec8
+pr_counts:
+        ld      hl, msg_rays
+        call    C_PRTMSG
+        ld      hl, (rays)
+        call    prt_dec16
+        ld      ix, pr_table
+        ld      b, 6
+pr_lp:
+        push    bc
+        ld      l, (ix+0)
+        ld      h, (ix+1)
+        call    C_PRTMSG
+        ld      l, (ix+2)
+        ld      h, (ix+3)
+        call    prt_dec24
+        ld      de, 4
+        add     ix, de
+        pop     bc
+        djnz    pr_lp
+        ld      hl, msg_sec
+        call    C_PRTMSG
+        ld      a, (render_sec)
+        call    prt_dec8
+        call    C_CRLF
+        ret
+pr_table:
+        dw      msg_mul, cnt_mul
+        dw      msg_add, cnt_add
+        dw      msg_sub, cnt_sub
+        dw      msg_div, cnt_div
+        dw      msg_sqrt, cnt_sqrt
+        dw      msg_pts, cnt_points
+
+; ---- decimal printing ----
+prt_dec16:                              ; HL
+        ld      (digval), hl
+        xor     a
+        ld      (digval + 2), a
+        jr      prt_dec_go
+prt_dec8:                               ; A
+        ld      (digval), a
+        xor     a
+        ld      (digval + 1), a
+        ld      (digval + 2), a
+        jr      prt_dec_go
+prt_dec24:                              ; HL = ptr, 3B LE
+        ld      de, digval
+        ld      bc, 3
+        ldir
+prt_dec_go:
+        push    ix                      ; div10_24 uses IX
+        ld      b, 0                    ; digit count
+pd_lp:
+        push    bc
+        call    div10_24                ; A = remainder
+        pop     bc
+        push    af
+        inc     b
+        ld      a, (digval)
+        ld      c, a
+        ld      a, (digval + 1)
+        or      c
+        ld      c, a
+        ld      a, (digval + 2)
+        or      c
+        jr      nz, pd_lp
+pd_out:
+        pop     af
+        add     a, '0'
+        push    bc
+        call    C_CONOUT
+        pop     bc
+        djnz    pd_out
+        pop     ix
+        ret
+
+; div10_24: digval (3B LE) /= 10, A = remainder.
+div10_24:
+        ld      ix, digval + 2
+        ld      b, 3
+        xor     a                       ; remainder
+d10_byte:
+        ld      h, a
+        ld      l, (ix+0)
+        ld      de, 10
+        ld      c, 0
+d10_sub:
+        or      a
+        sbc     hl, de
+        jr      c, d10_done
+        inc     c
+        jr      d10_sub
+d10_done:
+        add     hl, de
+        ld      a, l
+        ld      (ix+0), c
+        dec     ix
+        djnz    d10_byte
+        ret
+
+; ---- counting wrappers (demo-level call counts) ----
+zero_counters:
+        ld      hl, cnt_mul
+        ld      de, cnt_mul + 1
+        ld      bc, 19                  ; counters + rays
+        ld      (hl), 0
+        ldir
+        ret
+
+cnt_inc:                                ; HL = counter ptr
+        inc     (hl)
+        ret     nz
+        inc     hl
+        inc     (hl)
+        ret     nz
+        inc     hl
+        inc     (hl)
+        ret
+
+cmul:
+        ld      a, (cnt_on)
+        or      a
+        jp      z, bf_mul
+        push    hl
+        ld      hl, cnt_mul
+        call    cnt_inc
+        pop     hl
+        jp      bf_mul
+cadd:
+        ld      a, (cnt_on)
+        or      a
+        jp      z, bf_add
+        push    hl
+        ld      hl, cnt_add
+        call    cnt_inc
+        pop     hl
+        jp      bf_add
+csub:
+        ld      a, (cnt_on)
+        or      a
+        jp      z, bf_sub
+        push    hl
+        ld      hl, cnt_sub
+        call    cnt_inc
+        pop     hl
+        jp      bf_sub
+cdiv:
+        ld      a, (cnt_on)
+        or      a
+        jp      z, bf_div
+        push    hl
+        ld      hl, cnt_div
+        call    cnt_inc
+        pop     hl
+        jp      bf_div
+csqrt:
+        ld      a, (cnt_on)
+        or      a
+        jp      z, bf_sqrt
+        push    hl
+        ld      hl, cnt_sqrt
+        call    cnt_inc
+        pop     hl
+        jp      bf_sqrt
+
+; coord: B = index, C = dimension, DE = step ->
+; HL = (2*index - dim + 1) * step (bf16).
+coord:
+        push    de
+        ld      a, b
+        add     a, a
+        ld      l, a
+        ld      h, 0
+        ld      a, c
+        ld      e, a
+        ld      d, 0
+        or      a
+        sbc     hl, de
+        inc     hl
+        call    bf_from_int
+        pop     de
+        jp      cmul
+
+; ---- frame rendering ----
+render_frame:
+        call    zero_counters           ; counters + rays
+        ; column table: u for the left half of the
+        ; columns (the right half mirrors by negation;
+        ; rw is always even)
+        xor     a
+        ld      (x_cur), a
+col_lp:
+        ld      a, (x_cur)
+        ld      b, a
+        ld      a, (rw)
+        ld      c, a
+        ld      de, (ku)
+        call    coord                   ; u
+        ld      (tmp_u), hl
+        ld      a, (x_cur)
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        ld      de, coltab
+        add     hl, de
+        ld      de, (tmp_u)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      hl, x_cur
+        inc     (hl)
+        ld      a, (rw)
+        srl     a                       ; rw / 2
+        cp      (hl)
+        jr      nz, col_lp
+        ; rows
+        xor     a
+        ld      (y_cur), a
+row_lp:
+        ld      a, (y_cur)
+        ld      b, a
+        ld      a, (rh)
+        ld      c, a
+        ld      de, (kv)
+        call    coord
+        call    bf_neg                  ; v = -(2y-rh+1)*kv
+        ld      (cur_v), hl
+        ld      d, h
+        ld      e, l
+        call    cmul
+        ld      (cur_v2), hl
+        call    row_setup
+        xor     a
+        ld      (x_cur), a
+pix_lp:
+        call    shade_at
+        ld      (level), a
+        call    output_pixel
+        ld      hl, (rays)
+        inc     hl
+        ld      (rays), hl
+        ld      hl, x_cur
+        inc     (hl)
+        ld      a, (rw)
+        cp      (hl)
+        jr      nz, pix_lp
+        ld      a, (out_mode)
+        cp      1
+        jr      nz, row_next
+        call    C_CRLF
+row_next:
+        ld      hl, y_cur
+        inc     (hl)
+        ld      a, (rh)
+        cp      (hl)
+        jp      nz, row_lp
+        ret
+
+; row_setup: sky shade, floor t, per-sphere row terms.
+row_setup:
+        ld      hl, (cur_v)
+        ld      a, h
+        or      a
+        jr      z, rs_sky0              ; v = 0
+        bit     7, l
+        jr      nz, rs_neg              ; v < 0: floor
+        ld      de, 07d00h              ; v > 0: sky grad.
+        call    cmul
+        ld      de, 07b24h
+        call    cadd
+        ld      (sky_shade), hl
+        xor     a
+        ld      (floor_ok), a
+        jr      rs_spheres
+rs_neg:
+        ld      hl, 07b24h
+        ld      (sky_shade), hl
+        ld      hl, (cur_v)
+        ld      d, h
+        ld      e, l
+        ld      hl, 07f80h
+        call    cdiv                    ; t = -1/v > 0
+        ld      (floor_t), hl
+        ld      a, 1
+        ld      (floor_ok), a
+        jr      rs_spheres
+rs_sky0:
+        ld      hl, 07b24h
+        ld      (sky_shade), hl
+        xor     a
+        ld      (floor_ok), a
+rs_spheres:
+        ld      ix, sph1
+        call    row_term
+        ld      (row_b1), hl
+        ld      ix, sph2
+        call    row_term
+        ld      (row_b2), hl
+        ret
+
+; row_term: IX = sphere -> HL = v*ocy + ocz
+row_term:
+        ld      hl, (cur_v)
+        ld      e, (ix+8)
+        ld      d, (ix+9)
+        call    cmul
+        ld      e, (ix+10)
+        ld      d, (ix+11)
+        jp      cadd
+
+; shade_at: x_cur + row vars -> A = level 0..31
+shade_at:
+        ld      a, (rw)
+        srl     a
+        ld      b, a                    ; rw / 2
+        ld      a, (x_cur)
+        cp      b
+        jr      c, sa_left
+        ld      a, (rw)                 ; mirror index
+        dec     a
+        ld      hl, x_cur
+        sub     (hl)                    ; rw-1-x
+        call    sa_fetch
+        call    bf_neg
+        jr      sa_have_u
+sa_left:
+        ld      a, (x_cur)
+        call    sa_fetch
+sa_have_u:
+        ld      (cur_u), hl
+        ld      d, h
+        ld      e, l
+        call    cmul                    ; u^2
+        ld      (cur_u2), hl
+        ld      de, (cur_v2)
+        call    cadd
+        ld      de, 07f00h
+        call    cadd
+        ld      (ray_a), hl
+        ld      hl, 08548h
+        ld      (best_t), hl
+        xor     a
+        ld      (best_kind), a
+        ld      ix, sph1
+        ld      a, 1
+        call    sph_test
+        ld      ix, sph2
+        ld      a, 2
+        call    sph_test
+        ld      a, (floor_ok)
+        or      a
+        jr      z, shade_kind
+        ld      hl, (floor_t)
+        ld      de, (best_t)
+        call    bf_cmp
+        jr      nc, shade_kind          ; floor behind
+        ld      (best_t), hl
+        ld      a, 3
+        ld      (best_kind), a
+shade_kind:
+        ld      a, (best_kind)
+        or      a
+        jr      z, shade_sky
+        cp      3
+        jp      z, shade_floor
+        jp      shade_sphere
+shade_sky:
+        ld      hl, (sky_shade)
+        jp      shade_level
+
+; sa_fetch: A = column index (< rw/2) -> HL = u
+sa_fetch:
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        ld      de, coltab
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        ret
+
+; sph_test: IX = sphere, A = kind.  Updates best_t /
+; best_kind when this sphere is hit nearer.
+sph_test:
+        ld      (tmp_kind), a
+        ld      hl, (cur_u)
+        ld      e, (ix+6)               ; ocx
+        ld      d, (ix+7)
+        call    cmul
+        push    hl
+        ld      a, (tmp_kind)
+        cp      1
+        jr      nz, st_row2
+        ld      de, (row_b1)
+        jr      st_row_done
+st_row2:
+        ld      de, (row_b2)
+st_row_done:
+        pop     hl
+        call    cadd                    ; b = d . oc
+        ld      (tmp_b), hl
+        ld      d, h
+        ld      e, l
+        call    cmul                    ; b^2
+        push    hl
+        ld      hl, (ray_a)
+        ld      e, (ix+12)              ; c0
+        ld      d, (ix+13)
+        call    cmul                    ; a*c0
+        ex      de, hl
+        pop     hl
+        call    csub                    ; disc
+        bit     7, l
+        ret     nz                      ; disc < 0: miss
+        call    csqrt
+        ld      (tmp_sq), hl
+        ld      hl, (tmp_b)
+        call    bf_neg
+        ld      de, (tmp_sq)
+        call    csub
+        ld      de, (ray_a)
+        call    cdiv                    ; near root t
+        ld      a, h
+        or      a
+        jr      z, st_far
+        bit     7, l
+        jr      z, st_check
+st_far:
+        ld      hl, (tmp_b)
+        call    bf_neg
+        ld      de, (tmp_sq)
+        call    cadd
+        ld      de, (ray_a)
+        call    cdiv                    ; far root t
+        ld      a, h
+        or      a
+        ret     z
+        bit     7, l
+        ret     nz
+st_check:
+        ld      de, (best_t)
+        call    bf_cmp
+        ret     nc                      ; not nearer
+        ld      (best_t), hl
+        ld      a, (tmp_kind)
+        ld      (best_kind), a
+        ret
+
+shade_sphere:
+        ld      a, (best_kind)
+        cp      1
+        jr      nz, ss_sph2
+        ld      ix, sph1
+        jr      ss_go
+ss_sph2:
+        ld      ix, sph2
+ss_go:
+        ld      hl, (best_t)
+        ld      de, (cur_u)
+        call    cmul
+        ld      (px), hl
+        ld      hl, (best_t)
+        ld      de, (cur_v)
+        call    cmul
+        ld      (py), hl
+        ; ndl = sum over axes of ((p-c)*invr)*light
+        ld      hl, (px)
+        ld      de, 07de6h
+        ld      b, 0                    ; cx offset
+        call    ss_comp
+        ld      (tmp_ndl), hl
+        ld      hl, (py)
+        ld      de, 07e40h
+        ld      b, 2                    ; cy offset
+        call    ss_comp
+        ld      de, (tmp_ndl)
+        call    cadd
+        ld      (tmp_ndl), hl
+        ld      hl, (best_t)
+        ld      de, 07dfah
+        ld      b, 4                    ; cz offset
+        call    ss_comp
+        ld      de, (tmp_ndl)
+        call    cadd
+        bit     7, l
+        jr      z, ss_pos
+        ld      hl, 0                   ; clamp diffuse
+ss_pos:
+        ld      de, 07e61h
+        call    cmul
+        ld      de, 07b76h
+        call    cadd
+        ld      e, (ix+16)              ; tint
+        ld      d, (ix+17)
+        call    cmul
+        jp      shade_level
+
+; ss_comp: HL = p component, DE = light component,
+; B = centre offset in the sphere record (IX).
+; -> HL = ((p-c)*invr)*light
+ss_comp:
+        push    de
+        push    ix
+        ld      e, b
+        ld      d, 0
+        add     ix, de
+        ld      e, (ix+0)
+        ld      d, (ix+1)
+        pop     ix
+        call    csub
+        ld      e, (ix+14)
+        ld      d, (ix+15)
+        call    cmul
+        pop     de
+        jp      cmul
+
+shade_floor:
+        ld      hl, (best_t)
+        ld      de, (cur_u)
+        call    cmul                    ; px = t*u
+        call    bf_to_int
+        ld      a, l
+        ld      (tmp_chk), a
+        ld      hl, (best_t)            ; pz = t
+        call    bf_to_int
+        ld      a, l
+        ld      b, a
+        ld      a, (tmp_chk)
+        add     a, b
+        and     001h
+        ld      hl, 07c61h
+        jr      z, sf_base
+        ld      hl, 07e00h
+sf_base:
+        push    hl
+        ld      hl, (best_t)
+        ld      de, 07b0fh
+        call    cmul
+        ld      de, 07f00h
+        call    cadd                    ; 1 + k*t
+        ex      de, hl
+        ld      hl, 07f00h
+        call    cdiv                    ; attenuation
+        pop     de
+        call    cmul
+        ld      de, 07976h
+        call    cadd
+        jp      shade_level
+
+shade_level:                            ; HL = shade
+        ld      de, 08378h
+        call    cmul
+        call    bf_to_int
+        ld      a, h
+        or      a
+        jr      z, sl_small
+        bit     7, h
+        jr      nz, sl_zero
+        ld      a, 31
+        ret
+sl_small:
+        ld      a, l
+        cp      32
+        ret     c
+        ld      a, 31
+        ret
+sl_zero:
+        xor     a
+        ret
+
+; output_pixel: level at (x_cur, y_cur) per out_mode.
+output_pixel:
+        ld      a, (out_mode)
+        cp      2
+        ret     z                       ; compute only
+        cp      1
+        jp      z, out_text
+        ; gram: 2x2 Bayer dither between ramp stops
+        ld      a, (level)
+        srl     a
+        srl     a
+        srl     a                       ; seg = level >> 3
+        ld      e, a
+        ld      d, 0
+        ld      hl, ramp
+        add     hl, de
+        ld      a, (hl)
+        ld      (col_lo), a
+        inc     hl
+        ld      a, (hl)
+        ld      (col_hi), a
+        xor     a
+        ld      (dy_cur), a
+out_dy:
+        xor     a
+        ld      (dx_cur), a
+out_dx:
+        ld      a, (dy_cur)
+        add     a, a
+        ld      b, a
+        ld      a, (dx_cur)
+        add     a, b                    ; dy*2+dx
+        ld      e, a
+        ld      d, 0
+        ld      hl, bayer
+        add     hl, de
+        ld      a, (level)
+        and     007h                    ; frac
+        cp      (hl)
+        jr      c, out_lo               ; frac <= thr: lo
+        jr      z, out_lo
+        ld      a, (col_hi)
+        jr      out_point
+out_lo:
+        ld      a, (col_lo)
+out_point:
+        ld      (col_cur), a
+        ld      a, (cnt_on)
+        or      a
+        jr      z, out_no_count
+        ld      hl, cnt_points
+        call    cnt_inc
+out_no_count:
+        ld      a, (x_cur)
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        ld      de, (xoff)
+        add     hl, de
+        ld      a, (dx_cur)
+        ld      e, a
+        ld      d, 0
+        add     hl, de                  ; HL = px
+        push    hl
+        ld      a, (y_cur)
+        add     a, a
+        ld      l, a
+        ld      h, 0
+        ld      de, (yoff)
+        add     hl, de
+        ld      a, (dy_cur)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ex      de, hl                  ; DE = py
+        pop     hl
+        ld      a, (col_cur)
+        rst     008h
+        db      SYS_GRF_POINT
+        ld      a, (dx_cur)
+        inc     a
+        ld      (dx_cur), a
+        cp      2
+        jp      nz, out_dx
+        ld      a, (dy_cur)
+        inc     a
+        ld      (dy_cur), a
+        cp      2
+        jp      nz, out_dy
+        ret
+out_text:
+        ld      a, (level)
+        srl     a                       ; 0..15
+        ld      e, a
+        ld      d, 0
+        ld      hl, ramp_txt
+        add     hl, de
+        ld      a, (hl)
+        jp      C_CONOUT
+
+; ---- self-check groups ----
+; Table-driven: each entry is op, a, b, expected (and
+; hi for the range entries).  Ops: 0 from_int(a),
+; 1 to_int(a), 2 add, 3 sub, 4 mul, 5 div, 6 sqrt(a),
+; 7 neg(a), 8 abs(a).  Range entries check
+; lo <= result <= hi instead of exact equality.
+; Group 6 (measured frame) lives in do_test.
+
+; run_group: IX = table, B = entry count, A = group
+; number.  Entry op bit 7 marks a range entry (9
+; bytes, lo/hi) instead of exact (7 bytes).
+run_group:
+        ld      (grp_num), a
+        xor     a
+        ld      (grp_fail), a
+rg_lp:
+        push    bc
+        ld      a, (ix+0)
+        ld      c, 7
+        bit     7, a
+        jr      z, rg_size
+        ld      c, 9
+rg_size:
+        and     07fh
+        ld      (t_op), a
+        ld      a, c
+        ld      (t_size), a
+        ld      l, (ix+1)
+        ld      h, (ix+2)
+        ld      (t_a), hl
+        ld      e, (ix+3)
+        ld      d, (ix+4)
+        ld      (t_b), de
+        call    t_exec                  ; HL = result
+        ld      a, (t_size)
+        cp      9
+        jr      z, rg_range
+        ld      e, (ix+5)
+        ld      d, (ix+6)
+        call    t_eq
+        jr      rg_next
+rg_range:
+        ld      e, (ix+5)
+        ld      d, (ix+6)
+        ld      c, (ix+7)
+        ld      b, (ix+8)
+        call    t_between
+rg_next:
+        pop     bc
+        ld      a, (t_size)
+        ld      e, a
+        ld      d, 0
+        add     ix, de
+        djnz    rg_lp
+        ld      a, (grp_num)
+        jp      group_done
+
+; t_exec: t_op/t_a/t_b -> HL
+t_exec:
+        ld      hl, (t_a)
+        ld      de, (t_b)
+        ld      a, (t_op)
+        or      a
+        jp      z, bf_from_int
+        dec     a
+        jp      z, bf_to_int
+        dec     a
+        jp      z, bf_add
+        dec     a
+        jp      z, bf_sub
+        dec     a
+        jp      z, bf_mul
+        dec     a
+        jp      z, bf_div
+        dec     a
+        jp      z, bf_sqrt
+        dec     a
+        jp      z, bf_neg
+        jp      bf_abs
+
+; t_eq: HL actual vs DE expected (exact); sets grp_fail.
+t_eq:
+        ld      a, h
+        cp      d
+        jr      nz, t_bad
+        ld      a, l
+        cp      e
+        ret     z
+t_bad:
+        ld      a, 1
+        ld      (grp_fail), a
+        ret
+
+; t_between: HL value, DE lo, BC hi (inclusive).
+t_between:
+        push    hl
+        push    bc
+        call    bf_cmp                  ; value vs lo
+        pop     bc
+        pop     hl
+        jr      c, t_bad
+        ld      d, b
+        ld      e, c
+        call    bf_cmp                  ; value vs hi
+        ret     c
+        ret     z
+        jr      t_bad
+
+test_g1:                                ; conversions
+        ld      ix, tg1_tab
+        ld      b, 13
+        ld      a, 1
+        jp      run_group
+test_g2:                                ; add / subtract
+        ld      ix, tg2_tab
+        ld      b, 6
+        ld      a, 2
+        jp      run_group
+test_g3:                                ; multiply / divide
+        ld      ix, tg3_tab
+        ld      b, 6
+        ld      a, 3
+        jp      run_group
+test_g4:                                ; square root
+        ld      ix, tg4_tab
+        ld      b, 5
+        ld      a, 4
+        jp      run_group
+test_g5:                                ; saturation etc.
+        ld      ix, tg5_tab
+        ld      b, 9
+        ld      a, 5
+        call    run_group
+        ; compare checks (flags, not values)
+        xor     a
+        ld      (grp_fail2), a
+        ld      hl, 07f80h              ; -1 < 1
+        ld      de, 07f00h
+        call    bf_cmp
+        jr      c, tg5_c1
+        ld      a, 1
+        ld      (grp_fail2), a
+tg5_c1:
+        ld      hl, 08000h              ; 2 = 2
+        ld      de, 08000h
+        call    bf_cmp
+        jr      z, tg5_c2
+        ld      a, 1
+        ld      (grp_fail2), a
+tg5_c2:
+        ld      hl, 0                   ; 0 > -0.5
+        ld      de, 07e80h
+        call    bf_cmp
+        jr      c, tg5_c3bad
+        jr      nz, tg5_c3
+tg5_c3bad:
+        ld      a, 1
+        ld      (grp_fail2), a
+tg5_c3:
+        ld      a, (grp_fail2)
+        or      a
+        ret     z
+        ; fold into group 5: rerun accounting by hand
+        ld      a, (STATUS + 12)        ; group 5 flag
+        or      a
+        ret     z                       ; already failed
+        xor     a
+        ld      (STATUS + 12), a
+        ld      a, (fail_cnt)
+        inc     a
+        ld      (fail_cnt), a
+        ret
+
+; op, a, b, expected
+tg1_tab:
+        db      0
+        dw      0, 0, 0
+        db      0
+        dw      1, 0, 07f00h
+        db      0
+        dw      -1, 0, 07f80h
+        db      0
+        dw      100, 0, 08548h
+        db      0
+        dw      1000, 0, 0887ah
+        db      0
+        dw      08000h, 0, 08e80h       ; -32768
+        db      0
+        dw      32767, 0, 08e00h        ; rounds to 32768
+        db      1
+        dw      07f40h, 0, 1            ; 1.5 -> 1
+        db      1
+        dw      07fc0h, 0, -1           ; -1.5 -> -1
+        db      1
+        dw      07e00h, 0, 0            ; 0.5 -> 0
+        db      1
+        dw      08548h, 0, 100
+        db      1
+        dw      0fe7fh, 0, 32767       ; saturate
+        db      1
+        dw      0feffh, 0, 08000h       ; saturate
+tg2_tab:
+        db      2
+        dw      07f40h, 08010h, 08070h  ; 1.5+2.25=3.75
+        db      3
+        dw      08070h, 08010h, 07f40h  ; 3.75-2.25=1.5
+        db      2
+        dw      07f40h, 07fc0h, 0       ; cancel
+        db      3
+        dw      07f00h, 08000h, 07f80h  ; 1-2=-1
+        db      2
+        dw      0, 07f40h, 07f40h
+        db      082h
+        dw      08548h, 07f00h, 08548h, 0854ch  ; 100+1
+tg3_tab:
+        db      4
+        dw      08040h, 08160h, 08328h  ; 3*7=21
+        db      4
+        dw      07fc0h, 08000h, 080c0h  ; -1.5*2=-3
+        db      5
+        dw      08160h, 08000h, 08060h  ; 7/2=3.5
+        db      4
+        dw      0, 08140h, 0            ; 0*5
+        db      085h
+        dw      07f00h, 08040h, 07d29h, 07d2dh  ; 1/3
+        db      085h
+        dw      08330h, 08160h, 08047h, 0804bh  ; 22/7
+tg4_tab:
+        db      6
+        dw      07d00h, 0, 07e00h       ; sqrt(0.25)=0.5
+        db      6
+        dw      08100h, 0, 08000h       ; sqrt(4)=2
+        db      6
+        dw      0, 0, 0
+        db      6
+        dw      07f80h, 0, 0            ; sqrt(-1)=0
+        db      086h
+        dw      08000h, 0, 07f33h, 07f37h        ; sqrt(2)
+tg5_tab:
+        db      4
+        dw      0c800h, 0c800h, 0fe7fh  ; big*big saturates
+        db      4
+        dw      03c00h, 03c00h, 0       ; tiny*tiny=0
+        db      5
+        dw      07f00h, 0, 0fe7fh       ; 1/0 saturates
+        db      5
+        dw      07f80h, 0, 0feffh       ; -1/0 saturates
+        db      5
+        dw      0, 0, 0                 ; 0/0=0
+        db      2
+        dw      0fe7fh, 0fe7fh, 0fe7fh  ; max+max saturates
+        db      7
+        dw      07f40h, 0, 07fc0h       ; neg
+        db      8
+        dw      07fc0h, 0, 07f40h       ; abs
+        db      7
+        dw      0, 0, 0                 ; neg 0
+
+; ---- data ----
+msg_banner:     db      "RAYDEMO", 13, 10
+msg_usage:      db      "usage:g 4000 [-t|-V]", 13, 10, 0
+msg_pass:       db      "RAYDEMO PASS", 0
+msg_fail:       db      "RAYDEMO FAIL ", 0
+msg_rays:       db      " ray=", 0
+msg_mul:        db      " mul=", 0
+msg_add:        db      " add=", 0
+msg_sub:        db      " sub=", 0
+msg_div:        db      " div=", 0
+msg_sqrt:       db      " sq=", 0
+msg_pts:        db      " pt=", 0
+msg_sec:        db      " sec=", 0
+
+ramp:           db      0, 1, 5, 7, 7     ; black blue cyan white
+bayer:          db      0, 4, 6, 2
+ramp_txt:       db      " .`':,;~-_=+*#%@"
+
+; scene constants are immediates at the use sites
+; (bf16 words; see docs/programs/raydemo.md).
+
+; sphere records: cx cy cz ocx ocy ocz c0 invr tint
+; (oc = -c, c0 = oc.oc - r^2, invr = 1/r)
+sph1:           dw      07e9ah, 07b4dh, 0805ah   ; c (-0.6,0.1,3.4)
+                dw      07e1ah, 07bcdh, 080dah   ; oc
+                dw      0822ch, 07e69h, 07f00h   ; c0 invr tint
+sph2:           dw      07f40h, 07de6h, 0811ah   ; c (1.5,-0.45,4.8)
+                dw      07fc0h, 07d66h, 0819ah   ; oc
+                dw      08348h, 07f37h, 07e40h   ; c0 invr tint
+
+; ---- variables ----
+mode_byte:      db      0
+out_mode:       db      0
+cnt_on:         db      0
+gram_ok:        db      0
+fail_cnt:       db      0
+grp_fail:       db      0
+grp_fail2:      db      0
+grp_num:        db      0
+t_op:           db      0
+t_size:         db      0
+t_a:            dw      0
+t_b:            dw      0
+exit_code:      db      0
+init_sec:       db      255
+render_sec:     db      255
+rtc_err:        db      0
+rtc_err0:       db      0
+disp_flags:     db      0
+disp_cols:      db      0
+disp_rows:      db      0
+disp_gw:        db      0
+disp_gh:        db      0
+rw:             db      0
+rh:             db      0
+x_cur:          db      0
+y_cur:          db      0
+dx_cur:         db      0
+dy_cur:         db      0
+level:          db      0
+col_lo:         db      0
+col_hi:         db      0
+col_cur:        db      0
+best_kind:      db      0
+tmp_kind:       db      0
+tmp_chk:        db      0
+floor_ok:       db      0
+sg_rays:        db      0
+xoff:           dw      0
+yoff:           dw      0
+rtc_start:      dw      0
+rtc_end:        dw      0
+ku:             dw      0
+kv:             dw      0
+rtc_buf:        ds      6
+digval:         ds      3
+cnt_mul:        ds      3
+cnt_add:        ds      3
+cnt_sub:        ds      3
+cnt_div:        ds      3
+cnt_sqrt:       ds      3
+cnt_points:     ds      3
+rays:           ds      2
+; coltab and the render-only variables overlay the
+; self-check tables (281 bytes): the tables are read
+; before the measured frame, and render mode never
+; reads them.  This keeps the image below the table
+; area without a separate BSS block.
+coltab          equ     tg1_tab
+cur_u           equ     tg1_tab + 160
+cur_u2          equ     tg1_tab + 162
+cur_v           equ     tg1_tab + 164
+cur_v2          equ     tg1_tab + 166
+ray_a           equ     tg1_tab + 168
+best_t          equ     tg1_tab + 170
+tmp_u           equ     tg1_tab + 172
+tmp_b           equ     tg1_tab + 174
+tmp_sq          equ     tg1_tab + 176
+tmp_ndl         equ     tg1_tab + 178
+px              equ     tg1_tab + 180
+py              equ     tg1_tab + 182
+sky_shade       equ     tg1_tab + 184
+floor_t         equ     tg1_tab + 186
+row_b1          equ     tg1_tab + 188
+row_b2          equ     tg1_tab + 190
+
+        include "src/bf16.inc"

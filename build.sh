@@ -548,6 +548,19 @@ PY
 # manager path, non-LIFO removal not orphaning a
 # later stage.
 "$PASMO" src/stdiotst.z80 build/stdiotst.bin build/stdiotst.lst
+# RAYDEMO (ep.41 bf16 raytrace library, src/bf16.inc):
+# demo + self-check at 0x4000; its bf16 tables occupy
+# 0x4E80..0x8FFF at run time, so the image must fit
+# below 0x4E80 (3712 bytes).  Packed on uni3.d88 only
+# (shell.d88 is exactly full).
+"$PASMO" src/raydemo.z80 build/raydemo.bin build/raydemo.lst
+python3 - <<'PY'
+import os, sys
+n = os.path.getsize("build/raydemo.bin")
+if n > 0xe80:
+    sys.exit(f"raydemo.bin {n} bytes exceeds the 0x4E80 table area (3712)")
+print(f"raydemo.bin: {n} bytes (below the 0x4E80 table area)")
+PY
 # DBGOVL (roadmap 109): the debug stub's loaded part.  The
 # resident core stays in the nucleus; the overlay is loaded
 # to its seat 0xEFA0 when X starts the stub.  It must fit
@@ -1293,6 +1306,7 @@ tools/putfiles build/uni3.d88 --fs1 \
     build/gramsv.bin GRAMSV 0x9000 \
     build/grmtst.bin GRMTST 0x4000 \
     build/rdgtst.bin RDGTST 0x4000 \
+    build/raydemo.bin RAYDEMO 0x4000 \
     build/hooksv.bin HOOKSV 0x4000 \
     build/hooktst.bin HOOKTST 0x4000 \
     build/jcon.bin JCON 0x4000 \

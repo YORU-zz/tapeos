@@ -46,6 +46,7 @@
 | [hooksv.md](hooksv.md) | HOOKSV／HOOKTST：フック管理者（KEYIN／CONOUT チェーン＋GETLIN 単一所有）と実証 |
 | [jcon.md](jcon.md) | JCON／JCONTST：日本語コンソールドライバ（全角2セル表示＋SKK変換）と実証 |
 | [rdgtst.md](rdgtst.md) | RDGTST：GRAM 合成 RAMDISK の実証 |
+| [raydemo.md](raydemo.md) | RAYDEMO：bf16 レイトレーシング・デモと自己検証（原作第41話） |
 | [capability.md](capability.md) | CAPSUM／CAPDET：能力サマリ／詳細表ドライバ |
 | [stdio.md](stdio.md) | stdio ライブラリ（STDIOTST）：標準入出力の切り替え |
 
