@@ -1,5 +1,6 @@
 /* hostplat.c - host (stage 0) platform for CC.
-   Not compiled by CC itself. */
+   Not compiled by CC itself.  Big buffers use
+   the EMM-mode layout and limits (cc.h). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,13 +27,25 @@ int fld_type[MAXFIELD];
 int fld_off[MAXFIELD];
 int fld_bit[MAXFIELD];
 
-static unsigned char bigbuf[49152];
-static int region_base[6] = {0, 20480, 32768, 35840, 41984, 44032};
+static unsigned char bigbuf[89088];
+static int region_base[6] =
+    {0, 31744, 56320, 64512, 76800, 80896};
 static FILE *rd_fp;
 static FILE *rd_stack[4];
 static FILE *wr_fp;
 
-int pf_init(void) { return 0; }
+int pf_init(void)
+{
+    /* host always runs at the EMM-mode limits so
+       it is never the bottleneck */
+    pp_max = PP_MAX_EMM;
+    code_max = CODE_MAX_EMM;
+    data_max = DATA_MAX_EMM;
+    pool_max = POOL_MAX_EMM;
+    label_max = MAXLABEL_EMM;
+    reloc_max = MAXRELOC_EMM;
+    return 0;
+}
 
 int pf_read_open(char *name)
 {

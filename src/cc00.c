@@ -4,6 +4,12 @@
    BSS at zero. */
 #include "cc.h"
 
+int pp_max;
+int code_max;
+int data_max;
+int pool_max;
+int label_max;
+int reloc_max;
 int nsym;
 int ntype;
 int nstruct;

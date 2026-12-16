@@ -258,7 +258,7 @@ int find_macro(char *name)
 
 void pp_putc(int c)
 {
-    if (pp_len >= PP_MAX) {
+    if (pp_len >= pp_max) {
         error("preprocessed text too big");
         return;
     }

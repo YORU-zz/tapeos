@@ -96,6 +96,21 @@ int ovl_init(void)
     return 0;
 }
 
+/* Big-buffer placement shared with tosplat.c:
+   cc_big_emm != 0 means the buffers live in the
+   EMM extent after the cached overlays, at the
+   per-region 24-bit addresses below, and GRAM is
+   left alone (JCON can stay resident). */
+int cc_big_emm;
+unsigned int cc_big_lo[6];
+char cc_big_hi[6];
+
+/* EMM big-buffer region sizes, RG_PP..RG_POOL
+   order; total 89,088 bytes (cc.h *_EMM limits). */
+static int big_size[6] =
+    {31744, 24576, 8192, 12288, 4096, 8192};
+#define BIG_TOTAL 89088
+
 /* Cache every overlay in an EMM pool extent when
    one is available: a cross-overlay call then
    copies from EMM instead of re-reading ~25 FD
@@ -105,26 +120,43 @@ int ovl_init(void)
    before any overlay load overwrites the driver
    at 0xD000; afterwards the manager reaches the
    cache by direct EMM port access.  Without EMM
-   the FD/RAMDISK sector loader remains. */
+   the FD/RAMDISK sector loader remains.
+   The big buffers ride the same extent when it
+   fits overlays + buffers (tried first, since
+   __ovl_emm_alloc reaps the previous extent on
+   every call); if only the overlays fit, the
+   buffers stay in GRAM as before. */
 static void ovl_emm_preload(void)
 {
     unsigned int total;
     unsigned int cum;
     unsigned int low;
+    unsigned int lo;
     int pages;
     int head;
     int id;
     int eff;
+    int hi;
+    int r;
     total = 0;
     id = 1;
     while (id <= __ovl_n) {
         total += __ovl_size[id - 1];
         id++;
     }
-    pages = (total + 16 + 4095) / 4096;
+    /* 16-bit unsigned arithmetic: add the buffer
+       pages (BIG_TOTAL = 21 pages + 3072 bytes,
+       rounded up with slack) separately */
+    pages = (total + 16 + 4095) / 4096 + 22;
     head = __ovl_emm_alloc(pages);
-    if (head < 0)
-        return;
+    if (head >= 0)
+        cc_big_emm = 1;
+    else {
+        pages = (total + 16 + 4095) / 4096;
+        head = __ovl_emm_alloc(pages);
+        if (head < 0)
+            return;
+    }
     cum = 0;
     id = 1;
     while (id <= __ovl_n) {
@@ -140,6 +172,24 @@ static void ovl_emm_preload(void)
         __ovl_emm_put(id);
         cum += __ovl_size[id - 1];
         id++;
+    }
+    if (cc_big_emm) {
+        /* buffers start right after the overlays;
+           walk the regions accumulating the 24-bit
+           address with explicit carry */
+        low = 16 + total;
+        eff = head + (low >> 12);
+        lo = ((eff & 15) << 12) | (low & 4095);
+        hi = eff >> 4;
+        r = 0;
+        while (r < 6) {
+            cc_big_lo[r] = lo;
+            cc_big_hi[r] = hi;
+            if (lo > 65535 - big_size[r])
+                hi++;
+            lo += big_size[r];
+            r++;
+        }
     }
     __ovl_emm = 1;
     __ovl_loads = 0;

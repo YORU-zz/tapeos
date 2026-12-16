@@ -162,7 +162,7 @@ int new_label(void)
     if (gen_off)
         return 0;
     int lab;
-    if (nlabel >= MAXLABEL) {
+    if (nlabel >= label_max) {
         error("too many labels");
         return 0;
     }
@@ -241,7 +241,7 @@ void add_reloc(int off, int sym, int add, int kind)
             flags = 1;
         sym = sym_name[sym] + 10000;
     }
-    if (nreloc >= MAXRELOC) {
+    if (nreloc >= reloc_max) {
         error("too many relocations");
         return;
     }
@@ -258,7 +258,7 @@ void emit(int b)
 {
     if (gen_off)
         return;
-    if (code_len >= CODE_MAX) {
+    if (code_len >= code_max) {
         error("code too big");
         return;
     }

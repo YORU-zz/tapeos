@@ -5,7 +5,12 @@
  * helpers appended to ccrt.z80 (fixed 0x4000 base;
  * the TOSOBJ asm path has no internal relocation).
  *
- * Big buffers live in GRAM (48 KB, one bank):
+ * Big buffers (89,088 bytes) live in EMM when the
+ * overlay preload (ccovl.c) could reserve an extent
+ * holding every overlay plus the buffers; GRAM is
+ * then not touched at all, so JCON / GRAM RAMDISK
+ * can stay resident.  Without such an extent the
+ * buffers fall back to GRAM (48 KB, one bank):
  * port = ((8 + (off >> 11)) << 11) | (off & 2047).
  * On turbo-class machines the storage bank is the
  * non-display bank (screen-mode port 1FD0h bit4
@@ -14,12 +19,15 @@
  * the display bank is the storage and the plane is
  * hidden by the palette convention (spec 2.11), so
  * the screen is not garbled while compiling.
- * Ownership is the GRAMST cell arbitration
+ * GRAM ownership is the GRAMST cell arbitration
  * (spec 13.4) with token 'C': another owner (JCON
  * 'J', RAMDISK GRAM backing 'R', ...) makes pf_init
- * fail.  main() below releases ownership and hides
- * the plane on every exit path, including -V and
- * usage errors (cc_main calls pf_init first).
+ * fail in GRAM mode.  main() below releases ownership
+ * and hides the plane on every exit path, including
+ * -V and usage errors (cc_main calls pf_init first).
+ * Cold file open/close code lives in toscold.c (an
+ * overlay TU) to keep the resident image in cap;
+ * the read/write state below stays resident.
  *
  * Files are TOSD root files through the legacy shell
  * services (spec 11.1): FS_BEGIN + FS_FIND + sector
@@ -87,29 +95,46 @@ int __cc_blk_read(int drv, int rec, char *buf);
 int __cc_blk_write(int drv, int rec, char *buf);
 
 /* kernel shared cells (X1, spec 2.2 / 11.1) */
-#define K_NAMEBUF 0xE358
-#define K_CURDRV 0xE904
-#define K_FWLEN 0xE909
-#define K_FWSEC 0xE90B
-#define K_FWLOAD 0xE920
 #define K_GRAMST 0xE6F0
 
 static unsigned int region_base[6] =
     {0, 20480, 32768, 35840, 41984, 44032};
 static int gram_held;
 
+/* EMM big-buffer placement, decided by the overlay
+   preload in ccovl.c before cc_main runs: per-region
+   24-bit start addresses (lo16 + hi byte). */
+extern int cc_big_emm;
+extern unsigned int cc_big_lo[];
+extern char cc_big_hi[];
+int __ovl_big_get(int lo, int hi);
+int __ovl_big_put(int lo, int hi, int v);
+
 int big_get(int region, int idx)
 {
-    unsigned int off;
-    off = region_base[region] + idx;
-    return __cc_gram_get((int)off);
+    unsigned int lo;
+    if (cc_big_emm) {
+        lo = cc_big_lo[region];
+        return __ovl_big_get((int)(lo + idx),
+            (cc_big_hi[region] & 255) +
+            (lo > 65535 - idx ? 1 : 0));
+    }
+    return __cc_gram_get(
+        (int)(region_base[region] + idx));
 }
 
 void big_put(int region, int idx, int v)
 {
-    unsigned int off;
-    off = region_base[region] + idx;
-    __cc_gram_put((int)off, v & 255);
+    unsigned int lo;
+    if (cc_big_emm) {
+        lo = cc_big_lo[region];
+        __ovl_big_put((int)(lo + idx),
+            (cc_big_hi[region] & 255) +
+            (lo > 65535 - idx ? 1 : 0), v & 255);
+        return;
+    }
+    __cc_gram_put((int)(region_base[region] + idx),
+                  v & 255);
 }
 
 void pf_con_putc(int c)
@@ -117,12 +142,38 @@ void pf_con_putc(int c)
     __cc_conout(c & 255);
 }
 
+static void set_limits(int emm)
+{
+    if (emm) {
+        pp_max = PP_MAX_EMM;
+        code_max = CODE_MAX_EMM;
+        data_max = DATA_MAX_EMM;
+        pool_max = POOL_MAX_EMM;
+        label_max = MAXLABEL_EMM;
+        reloc_max = MAXRELOC_EMM;
+    } else {
+        pp_max = PP_MAX;
+        code_max = CODE_MAX;
+        data_max = DATA_MAX;
+        pool_max = POOL_MAX;
+        label_max = MAXLABEL;
+        reloc_max = MAXRELOC;
+    }
+}
+
 int pf_init(void)
 {
-    if (gram_held)
-        return 0;
     if (__cc_svc_check() != 0)
         return -1;
+    if (cc_big_emm) {
+        /* EMM buffers: GRAM stays with its owner
+           (JCON etc.), no GRAMST token taken. */
+        set_limits(1);
+        return 0;
+    }
+    set_limits(0);
+    if (gram_held)
+        return 0;
     /* GRAMST signature "GR" at +3/+4; absent means
        boot garbage, initialise to free (spec 13.4) */
     if (__cc_peek(K_GRAMST + 3) != 'G' ||
@@ -171,128 +222,14 @@ int main(int argc, char **argv)
     return r;
 }
 
-/* Parse a TOSD root name into name10 (space padded,
-   upper case).  *drv in: default drive, out: chosen
-   drive.  Returns 0 or -1. */
-static int upcase(int c)
-{
-    if (c >= 'a' && c <= 'z')
-        return c - 32;
-    return c;
-}
-
-static int parse_name(char *name, char *name10,
-                      int *drv)
-{
-    int i;
-    int c;
-    /* drive prefix ?D<digit>: ; only FD0:/RD0: live */
-    if (name[0] && upcase(name[1] & 255) == 'D' &&
-        name[2] >= '0' && name[2] <= '9' &&
-        name[3] == ':') {
-        if (upcase(name[0] & 255) == 'F' &&
-            name[2] == '0')
-            *drv = 0;
-        else if (upcase(name[0] & 255) == 'R' &&
-                 name[2] == '0')
-            *drv = 1;
-        else
-            return -1;
-        name += 4;
-    }
-    if (name[0] == '/')
-        name++;
-    i = 0;
-    while (name[i]) {
-        c = name[i] & 255;
-        if (i >= 10 || c <= 32 || c == 127 ||
-            c == '/' || c == '\\' || c == ':')
-            return -1;
-        name10[i] = upcase(c);
-        i++;
-    }
-    if (i == 0)
-        return -1;
-    while (i < 10)
-        name10[i++] = ' ';
-    return 0;
-}
-
-static int cur_drive(void)
-{
-    int d;
-    d = __cc_peek(K_CURDRV);
-    return d == 1 ? 1 : 0;
-}
-
-static void set_namebuf(char *name10)
-{
-    int i;
-    for (i = 0; i < 10; i++)
-        __cc_poke(K_NAMEBUF + i, name10[i] & 255);
-}
-
 /* ---- file reading (state 0 = current, 1..4 saved) */
-static int rd_open;
-static int rd_drv[5];
-static int rd_rec[5];
-static unsigned int rd_left[5];
-static int rd_pos[5];
-static int rd_len[5];
-static char rd_buf[1280];
-
-static void rd_copy(int dst, int src)
-{
-    int i;
-    rd_drv[dst] = rd_drv[src];
-    rd_rec[dst] = rd_rec[src];
-    rd_left[dst] = rd_left[src];
-    rd_pos[dst] = rd_pos[src];
-    rd_len[dst] = rd_len[src];
-    for (i = 0; i < 256; i++)
-        rd_buf[dst * 256 + i] = rd_buf[src * 256 + i];
-}
-
-void pf_read_save(int slot)
-{
-    if (slot >= 0 && slot < 4)
-        rd_copy(slot + 1, 0);
-}
-
-void pf_read_restore(int slot)
-{
-    if (slot >= 0 && slot < 4) {
-        rd_copy(0, slot + 1);
-        rd_open = 1;
-    }
-}
-
-int pf_read_open(char *name)
-{
-    char name10[10];
-    int drv;
-    int old;
-    int ent;
-    drv = cur_drive();
-    if (parse_name(name, name10, &drv) != 0)
-        return -1;
-    old = __cc_peek(K_CURDRV);
-    set_namebuf(name10);
-    __cc_poke(K_CURDRV, drv);
-    ent = 0;
-    if (__cc_fs_begin() == 0)
-        ent = __cc_fs_find();
-    __cc_poke(K_CURDRV, old);
-    if (ent == 0)
-        return -1;
-    rd_drv[0] = drv;
-    rd_rec[0] = __cc_peek16(ent + 10);
-    rd_left[0] = (unsigned int)__cc_peek16(ent + 12);
-    rd_pos[0] = 0;
-    rd_len[0] = 0;
-    rd_open = 1;
-    return 0;
-}
+int rd_open;
+int rd_drv[5];
+int rd_rec[5];
+unsigned int rd_left[5];
+int rd_pos[5];
+int rd_len[5];
+char rd_buf[1280];
 
 int pf_read_getc(void)
 {
@@ -316,24 +253,19 @@ int pf_read_getc(void)
     return rd_buf[rd_pos[0]++] & 255;
 }
 
-void pf_read_close(void)
-{
-    rd_open = 0;
-}
-
 /* ---- file writing (streaming ALLOC/COMMIT) ---- */
-static int wr_open;
-static int wr_drv;
-static int wr_rec;
-static int wr_sec_left;
-static int wr_reserved;
-static int wr_pos;
-static int wr_err;
-static unsigned int wr_total;
-static char wr_name10[10];
-static char wr_buf[256];
+int wr_open;
+int wr_drv;
+int wr_rec;
+int wr_sec_left;
+int wr_reserved;
+int wr_pos;
+int wr_err;
+unsigned int wr_total;
+char wr_name10[10];
+char wr_buf[256];
 
-static void wr_flush(void)
+void wr_flush(void)
 {
     if (wr_err) {
         wr_pos = 0;
@@ -354,37 +286,6 @@ static void wr_flush(void)
     wr_pos = 0;
 }
 
-int pf_write_open(char *name)
-{
-    int drv;
-    int old;
-    int out[2];
-    drv = cur_drive();
-    if (parse_name(name, wr_name10, &drv) != 0)
-        return -1;
-    old = __cc_peek(K_CURDRV);
-    set_namebuf(wr_name10);
-    __cc_poke(K_CURDRV, drv);
-    __cc_poke16(K_FWSEC, 0);    /* reserve-max */
-    __cc_poke16(K_FWLOAD, 0);
-    out[0] = 0;
-    out[1] = 0;
-    if (__cc_fs_alloc(0, out) != 0) {
-        __cc_poke(K_CURDRV, old);
-        return -1;
-    }
-    __cc_poke(K_CURDRV, old);
-    wr_drv = drv;
-    wr_rec = out[0];
-    wr_sec_left = out[1];
-    wr_reserved = out[1];
-    wr_pos = 0;
-    wr_err = 0;
-    wr_total = 0;
-    wr_open = 1;
-    return 0;
-}
-
 void pf_write_putc(int c)
 {
     if (!wr_open)
@@ -394,39 +295,4 @@ void pf_write_putc(int c)
     wr_buf[wr_pos++] = c & 255;
     if (wr_pos >= 256)
         wr_flush();
-}
-
-int pf_write_close(void)
-{
-    int old;
-    int commit_len;
-    int flushed;
-    int bad;
-    if (!wr_open)
-        return -1;
-    if (wr_pos > 0) {
-        while (wr_pos < 256)
-            wr_buf[wr_pos++] = 0;
-        wr_flush();
-    }
-    flushed = (wr_reserved - wr_sec_left) * 256;
-    if (wr_err || wr_total > 65535) {
-        commit_len = flushed;
-        if (commit_len > 65535)
-            commit_len = 65535;
-        bad = 1;
-    } else {
-        commit_len = (int)wr_total;
-        bad = 0;
-    }
-    old = __cc_peek(K_CURDRV);
-    set_namebuf(wr_name10);
-    __cc_poke(K_CURDRV, wr_drv);
-    __cc_poke16(K_FWLEN, commit_len);
-    __cc_poke16(K_FWLOAD, 0);
-    if (__cc_fs_commit() != 0)
-        bad = 1;
-    __cc_poke(K_CURDRV, old);
-    wr_open = 0;
-    return bad ? -1 : 0;
 }

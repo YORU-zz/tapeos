@@ -10,9 +10,9 @@
    globals.  Function declarations live at the top of
    each ccNN.c, listing only what that TU calls. */
 #define MAXSYM 320
-#define MAXTYPE 192
-#define MAXSTRUCT 32
-#define MAXFIELD 128
+#define MAXTYPE 256
+#define MAXSTRUCT 40
+#define MAXFIELD 160
 #define MAXLABEL 512
 #define MAXRELOC 768
 #define MAXMACRO 96
@@ -29,6 +29,16 @@
 #define CODE_MAX 12288
 #define DATA_MAX 3072
 #define POOL_MAX 4096
+/* EMM-backed big buffer (89,088 bytes total):
+   each region stays below 32768 because lengths
+   and indices are 16-bit ints.  The host build
+   always uses these limits. */
+#define PP_MAX_EMM 31744
+#define CODE_MAX_EMM 24576
+#define DATA_MAX_EMM 8192
+#define POOL_MAX_EMM 8192
+#define MAXLABEL_EMM 1024
+#define MAXRELOC_EMM 1536
 
 /* type kinds */
 #define TY_VOID 0
@@ -131,6 +141,12 @@ extern int fld_bit[];
 
 /* compiler globals: defined once in cc00.c */
 /* core / lexer / preprocessor state */
+extern int pp_max;
+extern int code_max;
+extern int data_max;
+extern int pool_max;
+extern int label_max;
+extern int reloc_max;
 extern int nsym;
 extern int ntype;
 extern int nstruct;

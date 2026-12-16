@@ -46,7 +46,7 @@ int data_add(int b)
     if (gen_off)
         return data_len;
     int off;
-    if (data_len >= DATA_MAX) {
+    if (data_len >= data_max) {
         error("data too big");
         return 0;
     }

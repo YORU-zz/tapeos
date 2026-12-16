@@ -89,7 +89,7 @@ int pool_add(char *s)
     off = pool_len;
     i = 0;
     while (s[i]) {
-        if (pool_len >= POOL_MAX - 1) {
+        if (pool_len >= pool_max - 1) {
             error("string pool full");
             return off;
         }

@@ -320,6 +320,51 @@ ovl_put_lp:
         pop     ix
         ret
 
+; __ovl_big_get(lo, hi) / __ovl_big_put(lo, hi, v):
+; one big-buffer byte at 24-bit EMM address
+; (hi << 16) | lo, direct port access like the
+; overlay cache copy.  Resident so big_get/big_put
+; in tosplat.c reach it without an overlay switch.
+__ovl_big_get:
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        ld      a, (ix + 4)
+        ld      bc, 00d00h
+        out     (c), a
+        ld      a, (ix + 5)
+        inc     bc
+        out     (c), a
+        ld      a, (ix + 6)
+        inc     bc
+        out     (c), a
+        inc     bc
+        in      a, (c)
+        ld      l, a
+        ld      h, 0
+        pop     ix
+        ret
+__ovl_big_put:
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        ld      a, (ix + 4)
+        ld      bc, 00d00h
+        out     (c), a
+        ld      a, (ix + 5)
+        inc     bc
+        out     (c), a
+        ld      a, (ix + 6)
+        inc     bc
+        out     (c), a
+        ld      a, (ix + 8)
+        inc     bc
+        out     (c), a
+        ld      l, a
+        ld      h, 0
+        pop     ix
+        ret
+
 ; __ovl_emm_alloc(pages) -> head page / -1.
 ; Reserves an EMM pool extent under owner key
 ; "CCOV" (reaping any extent a previous CC run

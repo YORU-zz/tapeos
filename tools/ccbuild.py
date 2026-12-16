@@ -42,7 +42,7 @@ GROUPS = [
     ["cc09", "cc10", "cc11"],
     ["cc19", "cc22", "cc23"],
     ["cc14", "cc21"],
-    ["cc05", "cc08"],
+    ["cc05", "cc08", "toscold"],
     ["cc12", "cc26", "cc30"],
 ]
 SEAT = 0xC000              # overlay seat 0xC000..0xD7FF
@@ -119,7 +119,7 @@ def main():
         [f"{SRC}/cc{i:02d}.c" for i in range(35)] +
         [f"{SRC}/hostplat.c"])
     tus = [f"cc{i:02d}" for i in range(35)] + \
-        ["tosplat", "ccovl", "stdio", "printf",
+        ["tosplat", "toscold", "ccovl", "stdio", "printf",
          "string", "stdlib"]
     for tu in tus:
         run([f"{OUT}/cc_host", f"{SRC}/{tu}.c",
@@ -202,7 +202,8 @@ def main():
                      "__ovl_loads", "__ovl_minsp", "__ovl_sp",
                      "__ovl_emm", "__ovl_emm_addr",
                      "__ovl_emm_alloc", "__ovl_load_c",
-                     "__ovl_emm_put"]
+                     "__ovl_emm_put", "__ovl_big_get",
+                     "__ovl_big_put"]
     mkobj(f"{OUT}/ccovl_gen.bin", f"{OUT}/ccovl_gen.lst",
           f"{OBJ}/ccovl_mgr.obj", "ccovl_mgr",
           base=manager_org, extra=mgr_syms_list)
