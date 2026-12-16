@@ -131,6 +131,8 @@ REN、NEWFILE、IME、CAPDET と、システムコール層
 であることは [展示セット定義](exhibit-sets.md) を参照して
 ください。
 
+階層配置のツール盤は [tools.d88](tools-disk.md)（FS1 ver.1、標準ディレクトリ配置）を参照してください。UNI セット自体は起動可能な ver.0 平置きのままです。
+
 自分用に組み替えたくなったら
 [コマンド別 .d88 収録ガイド](disk-inclusion-guide.md) と
 [自分用のディスクイメージを作る](make-your-own-disk.md) を

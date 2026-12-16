@@ -11,6 +11,12 @@
 //    byte is used as the RETROK code directly (printable ASCII
 //    codes match RETROK values, 0x08 = RETROK_BACKSPACE).
 //
+// Disk swap: set DUALRUN_SWAP_IMAGE=<path> and
+// DUALRUN_SWAP_FRAME=<n> to eject drive 0 at frame n and
+// insert the given image instead (libretro disk control).
+// This is how a ver.1 data disk (e.g. images/tools.d88) is
+// verified: boot a system disk, swap, then type commands.
+//
 // usage: harness core.so game.d88 sysdir [frames] [fb.ppm] [needle]
 //        [dumpaddr] [keysfile|-] [key_start] [key_hold] [key_gap]
 //        [dumpaddr2|-] [dumpaddr3|-]
@@ -29,7 +35,15 @@ static uint8_t *fb_copy = NULL;
 static unsigned fb_w = 0, fb_h = 0;
 static int frames = 0;
 
+static struct retro_disk_control_callback disk_cb;
+static int disk_cb_set = 0;
+
 static bool env_cb(unsigned cmd, void *data) {
+  if (cmd == RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE) {
+    disk_cb = *(struct retro_disk_control_callback*)data;
+    disk_cb_set = 1;
+    return true;
+  }
   switch (cmd) {
     case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY: *(const char**)data = sysdir; return true;
     case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT: pixfmt = *(const unsigned*)data; return true;
@@ -209,7 +223,21 @@ int main(int argc, char **argv) {
   uint8_t *ram0 = getmem(RETRO_MEMORY_SYSTEM_RAM);
   size_t ramsz0 = getmemsize(RETRO_MEMORY_SYSTEM_RAM);
   long flagframe = -1;
+  const char *swap_image = getenv("DUALRUN_SWAP_IMAGE");
+  long swap_frame = getenv("DUALRUN_SWAP_FRAME")
+      ? strtol(getenv("DUALRUN_SWAP_FRAME"), NULL, 0) : -1;
   for (int i = 0; i < run_frames; i++) {
+    if (swap_image && i == swap_frame) {
+      if (!disk_cb_set) { printf("swap_failed=no_disk_control\n"); }
+      else {
+        struct retro_game_info si = {0};
+        si.path = swap_image;
+        disk_cb.set_eject_state(true);
+        int ok = disk_cb.replace_image_index(0, &si);
+        disk_cb.set_eject_state(false);
+        printf("swapped=%s frame=%d ok=%d\n", swap_image, i, ok);
+      }
+    }
     rrun();
     if (flagaddr != (unsigned)-1 && ram0 && flagaddr < ramsz0 &&
         ram0[flagaddr] == (uint8_t)flagvalue) { flagframe = frames; break; }

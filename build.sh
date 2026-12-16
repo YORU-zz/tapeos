@@ -1725,6 +1725,86 @@ tools/putfiles build/uni3.d88 --fs1 \
     build/scmcore2.bin .SCMCORE2 0xc800 \
     build/prt.bin PRT 0x4000 \
     src/shbody.scm .SHBODY 0
+# Standard directory layout disk (2026-12-17): images/tools.d88
+# is an FS1 ver.1 data disk (not bootable; system disks stay
+# ver.0, spec 3.7.2/3.7.6) carrying the standard layout:
+# /BIN commands, /LIB library archive + headers, /DOC docs,
+# /SAMPLE samples.  Root keeps only the bootstrap exceptions
+# (PATHRUN, .SHELL for front restore after -x, .FSMVEN/
+# .FS2MOD/.FS2UTL, .CFIO, .EPOOL, TSCM set) that consumers
+# still load from the root.  Boot from a UNI disk, swap this
+# in as FD0:, and the default PATH=FD0:/BIN;RD0:/BIN finds
+# the commands.  SOURCE_DATE_EPOCH pins every mtime so the
+# image is byte-reproducible.
+tools/mkd88 build/bootstub.bin build/tools.d88 0x2000 0x2000 full tp=1c
+SOURCE_DATE_EPOCH=1797433200 tools/fs1v1 create build/tools.d88 --label=TOOLS --force
+for d in BIN LIB DOC SAMPLE; do
+    SOURCE_DATE_EPOCH=1797433200 tools/fs1v1 mkdir build/tools.d88 /$d
+done
+while read -r host dest load; do
+    SOURCE_DATE_EPOCH=1797433200 tools/fs1v1 put build/tools.d88 \
+        "$host" "$dest" --load="$load" >/dev/null
+done <<'EOF'
+build/pathrun.bin /PATHRUN 0x4000
+build/shell-front.bin /.SHELL 0x4000
+build/fsmven.bin /.FSMVEN 0xefa0
+build/fs2mod.bin /.FS2MOD 0xd000
+build/fs2utl.bin /.FS2UTL 0xd000
+build/cfio.bin /.CFIO 0x9000
+build/epool.bin /.EPOOL 0xd000
+build/tscm.bin /TSCM 0x4000
+build/tscmovl.bin /.TSCMOVL 0
+src/filer.scm /FILER.SCM 0
+src/obase.scm /OBASE.SCM 0
+build/dir.bin /BIN/DIR 0x4000
+build/fsutil.bin /BIN/FSUTIL 0x4000
+build/cat.bin /BIN/CAT 0x4000
+build/grep.bin /BIN/GREP 0x4000
+build/wc.bin /BIN/WC 0x4000
+build/sed.bin /BIN/SED 0x4000
+build/awk.bin /BIN/AWK 0x4000
+build/more.bin /BIN/MORE 0x4000
+build/less.bin /BIN/LESS 0x4000
+build/diff.bin /BIN/DIFF 0x4000
+build/patch.bin /BIN/PATCH 0x4000
+build/rcs.bin /BIN/RCS 0x4000
+build/tar.bin /BIN/TAR 0x4000
+build/copy.bin /BIN/COPY 0x4000
+build/ren.bin /BIN/REN 0x4000
+build/del.bin /BIN/DEL 0x4000
+build/rebuild.bin /BIN/REBUILD 0x4000
+build/newfile.bin /BIN/NEWFILE 0x4000
+build/tlink.bin /BIN/TLINK 0x4000
+build/sar.bin /BIN/SAR 0x4000
+build/tmake.bin /BIN/TMAKE 0x4000
+build/touch.bin /BIN/TOUCH 0x4000
+build/echo.bin /BIN/ECHO 0x4000
+build/true.bin /BIN/TRUE 0x4000
+build/false.bin /BIN/FALSE 0x4000
+build/date.bin /BIN/DATE 0x4000
+build/time.bin /BIN/TIME 0x4000
+build/cal.bin /BIN/CAL 0x4000
+build/tshell.bin /BIN/TISH 0x4000
+build/cc/CLIB.A /LIB/CLIB.A 0
+src/stdio.h /LIB/STDIO.H 0
+src/string.h /LIB/STRING.H 0
+src/stdlib.h /LIB/STDLIB.H 0
+src/scheme.h /LIB/SCHEME.H 0
+src/INDEX.MD /DOC/INDEX.MD 0
+src/GUIDE.MD /DOC/GUIDE.MD 0
+src/REF.MD /DOC/REF.MD 0
+src/KANJI.MD /DOC/KANJI.MD 0
+src/SUM.AWK /SAMPLE/SUM.AWK 0
+src/RE.AWK /SAMPLE/RE.AWK 0
+src/DATA.CSV /SAMPLE/DATA.CSV 0
+src/FRUIT.TXT /SAMPLE/FRUIT.TXT 0
+src/FIX.SED /SAMPLE/FIX.SED 0
+src/VEG.TXT /SAMPLE/VEG.TXT 0
+src/KANJI.TXT /SAMPLE/KANJI.TXT 0
+src/PAGE.TXT /SAMPLE/PAGE.TXT 0
+src/HELLO.TSH /SAMPLE/HELLO.TSH 0
+EOF
+tools/fs1v1 check build/tools.d88
 # FS1 (roadmap 68): the tape image carries a shell body
 # assembled at 0x1C00 (the two-stage boot's base), so a
 # program loaded at 0x4000 cannot overwrite its tail.

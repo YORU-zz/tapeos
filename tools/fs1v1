@@ -33,6 +33,11 @@ usage:
   fs1v1 check  <image> [--raw]
   fs1v1 rebuild <image> [--raw]
 
+If SOURCE_DATE_EPOCH is set, all mtimes written (create /
+mkdir / put) use that epoch in UTC instead of the host clock /
+file mtime, so a built image is byte-reproducible (build.sh
+uses this for images/tools.d88).
+
 PATH is /-separated from the root (a leading / is optional);
 components are stored upper-case, at most 16 characters, and may
 not contain / \\ : or control characters.  put replaces an
@@ -51,8 +56,20 @@ ATTR_RO = 2
 ATTR_HIDDEN = 4
 
 
+_SDE = os.environ.get("SOURCE_DATE_EPOCH")
+SDE = int(_SDE) if _SDE else None
+
+
+def now_epoch():
+    return SDE if SDE is not None else time.time()
+
+
 def fat_pack(mtime):
-    t = time.localtime(mtime)
+    if SDE is not None:
+        mtime = SDE
+        t = time.gmtime(mtime)
+    else:
+        t = time.localtime(mtime)
     if t.tm_year < 1980:
         return 0
     date = ((t.tm_year - 1980) << 9) | (t.tm_mon << 5) | t.tm_mday
@@ -435,7 +452,7 @@ class Volume:
         struct.pack_into("<I", sup, 8, total)
         struct.pack_into("<I", sup, 12, root)
         sup[16:32] = pad_name(check_name(label) if label else "FS1V1")
-        now = fat_pack(time.time())
+        now = fat_pack(now_epoch())
         struct.pack_into("<I", sup, 32, now)
         struct.pack_into("<I", sup, 36, now)
         self.write(idx + 1, sup)
@@ -468,7 +485,7 @@ class Volume:
         if got:
             raise SystemExit("%s already exists" % name)
         head = self.alloc(1)
-        now = fat_pack(time.time())
+        now = fat_pack(now_epoch())
         sec = bytearray(BLK)
         sec[0:4] = b"TDIR"
         struct.pack_into("<I", sec, 8, parent)
@@ -524,7 +541,7 @@ class Volume:
         if ent["start"] == 0:
             ent = {"name": name, "attr": ent["attr"] & ~ATTR_DIR,
                    "load": ent["load"], "start": 0, "size": 0,
-                   "mtime": fat_pack(time.time())}
+                   "mtime": fat_pack(now_epoch())}
         else:
             ent["name"] = name
         blk, slot = self.free_slot(parent)

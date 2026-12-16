@@ -131,7 +131,7 @@ tools/fs1v1 rebuild <image>
 再計算との一致（ハードリンク重複占有の和集合、ディレクトリ・
 目次チェーン占有含む）を検査します。`put` は上書き COW
 （共有区間は差し替え）、ホスト mtime を FAT 形式へ変換します。
-旧 putfiles は ver.1 像を拒否して書き換えません。
+旧 putfiles は ver.1 像を拒否して書き換えません。`SOURCE_DATE_EPOCH` を設定すると create／mkdir／put の mtime がその epoch（UTC）に固定され、像がバイト再現可能になります（build.sh の tools.d88 生成で使用）。
 
 
 ### fs1t

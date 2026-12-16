@@ -108,13 +108,42 @@ pr_search:
         ld      a, (pr_exec)
         or      a
         jr      z, pr_search_go
+        ; TISH's seat load overwrites the FS2MOD tail,
+        ; so a destroyed module header means TISH is
+        ; resident: save its seat and force a module
+        ; reload.  When the header is intact (invoked
+        ; from TMSH, FS2MOD resident) TISH cannot be
+        ; resident, so skip both: on a ver.1 data disk
+        ; the reload cannot read the module file back
+        ; (claim needs the module) and the seat save
+        ; itself disturbs the ver.1 search, so -x from
+        ; /BIN failed with NO EXEC NAME (standard
+        ; layout, spec 3.7.6).
+        ld      hl, 0d000h
+        ld      a, (hl)
+        cp      'F'
+        jr      nz, pr_kill_mod
+        inc     hl
+        ld      a, (hl)
+        cp      'S'
+        jr      nz, pr_kill_mod
+        inc     hl
+        ld      a, (hl)
+        cp      'M'
+        jr      nz, pr_kill_mod
+        inc     hl
+        ld      a, (hl)
+        cp      'D'
+        jr      z, pr_search_go
+pr_kill_mod:
         ld      hl, 0c600h              ; save TISH seat
         ld      de, 0a000h
         ld      bc, 0x1960
         ldir
-        xor     a                       ; TSHELL's seat load
-        ld      (0d000h), a             ; overwrote the FS2MOD
-                                        ; tail: force reload
+        ld      a, 1
+        ld      (pr_saved), a
+        xor     a
+        ld      (0d000h), a             ; force reload
 pr_search_go:
         ld      hl, (pr_name_ptr)
         xor     a                       ; PATH first
@@ -239,7 +268,20 @@ pr_exec_sp:
 ; tail, then return to PATHRUN's caller.
 pr_restore:
         ld      sp, (pr_savesp)         ; back to caller stack
+        ld      a, (pr_saved)
+        or      a
+        ret     z                       ; no TISH seat saved
 pr_restore_body:
+        ld      hl, pr_tibin_fd
+        xor     a
+        ld      b, a
+        call    pl_search
+        jr      nc, pr_restore_load
+        ld      hl, pr_tibin_rd
+        ld      a, 1
+        ld      b, a
+        call    pl_search
+        jr      nc, pr_restore_load
         ld      hl, pr_tiname_fd
         xor     a
         ld      b, a
@@ -277,6 +319,8 @@ pr_restore_state:
         ld      bc, 0x1960
         ldir
         ret
+pr_tibin_fd:    db      "FD0:/BIN/TISH", 0
+pr_tibin_rd:    db      "RD0:/BIN/TISH", 0
 pr_tiname_fd:   db      "FD0:/TISH", 0
 pr_tiname_rd:   db      "RD0:/TISH", 0
 pr_tsname_fd:   db      "FD0:/TSHELL", 0
@@ -307,9 +351,9 @@ pr_exit:
         add     hl, de
         ld      a, (pr_code)
         ld      (hl), a
-        ld      a, (pr_exec)            ; search may have
-        or      a                       ; loaded FS2MOD over
-        ret     z                       ; the TSHELL seat
+        ld      a, (pr_saved)           ; seat saved only
+        or      a                       ; when TISH resident
+        ret     z
         jp      pr_restore_body
 ; pr_copy_z: hl = src, de = dst -> de at the NUL
 pr_copy_z:
@@ -657,6 +701,7 @@ msg_notfound:   db      "NO EXEC NAME", 0
 msg_error:      db      "LOAD ERROR", 0
 pr_verb:        db      0
 pr_exec:        db      0
+pr_saved:       db      0
 pr_idx:         db      0
 pr_argc:        db      0
 pr_newargc:     db      0
