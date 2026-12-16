@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""hddimg - create and inspect TapeOS SASI HDD images
+(spec 2.17).
+
+The image is a raw file of 256-byte sectors (one
+TapeOS block per sector), attached to the xmil core
+with XMIL_HDD_IMAGE=<path>. A filesystem rides on it
+with the existing host tools, using the raw geometry
+(descriptor block 0, free index 8, superblock 9,
+data 10..):
+
+  tools/hddimg create hdd.img 10
+  tools/fs1v1 create hdd.img --raw --total=40960
+  tools/fs1v1 put hdd.img FILE.TXT --raw
+  XMIL_HDD_IMAGE=hdd.img <emulator>
+
+usage:
+  hddimg create <image> <MB> [--force]
+  hddimg info <image>
+"""
+import os
+import sys
+
+BLK = 256
+MAX_BLOCKS = 65535
+
+
+def die(msg):
+    print(f"hddimg: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def create(path, mb, force):
+    if mb <= 0:
+        die("size must be positive")
+    blocks = mb * 1024 * 1024 // BLK
+    if blocks > MAX_BLOCKS:
+        die(f"{mb}MB exceeds the {MAX_BLOCKS}-block "
+            f"(16MB) driver limit")
+    if os.path.exists(path) and not force:
+        die(f"{path} exists (use --force to overwrite)")
+    with open(path, "wb") as f:
+        f.truncate(blocks * BLK)
+    print(f"{path}: {blocks} blocks ({mb}MB)")
+
+
+def info(path):
+    if not os.path.exists(path):
+        die(f"{path} not found")
+    size = os.path.getsize(path)
+    blocks = size // BLK
+    print(f"{path}: {size} bytes, {blocks} blocks")
+    if size % BLK:
+        print("  warning: size is not a multiple of 256")
+    if blocks > MAX_BLOCKS:
+        print(f"  warning: exceeds the {MAX_BLOCKS}-block "
+              f"driver limit; capacity is capped")
+    with open(path, "rb") as f:
+        head = f.read(BLK)
+        if head[:4] == b"TOSD":
+            gen = head[4]
+            total = head[10] | (head[11] << 8)
+            print(f"  TOSD descriptor: generation {gen}, "
+                  f"total {total} blocks")
+            f.seek(9 * BLK)
+            if f.read(4) == b"TOS1":
+                print("  FS1 ver.1 superblock at block 9")
+        else:
+            print("  no TOSD descriptor (blank image)")
+
+
+def main(argv):
+    if len(argv) >= 2 and argv[1] == "create":
+        force = "--force" in argv
+        args = [a for a in argv[2:] if a != "--force"]
+        if len(args) != 2:
+            die("usage: hddimg create <image> <MB> [--force]")
+        try:
+            mb = int(args[1])
+        except ValueError:
+            die("size must be an integer number of MB")
+        create(args[0], mb, force)
+    elif len(argv) == 3 and argv[1] == "info":
+        info(argv[2])
+    else:
+        die(__doc__.strip().splitlines()[-3].strip()
+            + "\n  hddimg info <image>")
+
+
+if __name__ == "__main__":
+    main(sys.argv)

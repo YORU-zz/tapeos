@@ -19,7 +19,7 @@ images/tsboot.cmt	0ea15fafce0635fb30ca95d5c4da548ce63077dbc2a6c0d1c835c55f577317
 images/tsboot.wav	a43a6496ec6d1f95c5884a241ea5f2ca744fd5579874de73a7e5c9ba091aeb9c	テープイメージを tools/wavclean で正規 WAV 化したもの	MIT	自家生成
 images/uni.d88	2a7c568a47dae0d604a5f1eae68764a031c0c50c6349236f91384df53c3c1f30	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny UNI DISK 1枚目）。MISAKI8 として美咲フォント由来のグリフデータを含みます	MIT（グリフ部分は美咲フォントのライセンス条件に従います。misaki.txt を参照）	自家生成（グリフは美咲フォント BDF 由来）
 images/uni2.d88	f4642a7f7221c4b5525072147285a31ffe30238b26e4bbac33d5cad7526a42c9	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny UNI DISK 2枚目）。KJDICT として SKK-JISYO.S 由来のかな漢字変換辞書を含みます	MIT（辞書部分は GPL-2.0-or-later。dict/COPYING.GPL-2.0 を参照）	自家生成（辞書は SKK-JISYO.S 由来）
-images/uni3.d88	8b471aabacc65f5c99ddfd5bcafcaaadd7180ff7590a66d66c4ab2f5caf09705	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny UNI DISK 3枚目）	MIT	自家生成
+images/uni3.d88	4617b3c829da38d54e40ca31e6b6dd45548877862c1cc8ef9547536e9dfcadc8	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny UNI DISK 3枚目）	MIT	自家生成
 images/yahbi.d88	b6df9c95788b2d5bb13515ba974ba1a9055ee03fcede37955a2322f4e3dfca46	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 src/PRTSMP.BMP	f9d736d1ef122ff3ed7257d4fb3bbd27d4031f4bcd4a8e42bd3ab75747463a52	PRT のサンプルビットマップ（タグ付きビットマップ形式で自家作成）	MIT	自家生成
 src/misaki8.fnt	e9745a8208c150064326aaecfb5436505d87bd87250252a9f40b73d5f94325de	美咲フォントの BDF から tools/mkfont で変換したフォントデータ。MDV の漢字表示用に images/mdv.d88 へ MISAKI8 として収録します	美咲フォントのライセンス条件に従います（misaki.txt を参照）	美咲フォント BDF（littlelimit.net、門真なむ氏）

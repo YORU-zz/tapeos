@@ -130,6 +130,7 @@
 | WICS / WICSC | WICS（0x4000）＋WICSC（0x4000）＋SAMPLE.WIC＋CFIO（0x9000、ファイル入出力用） | CFIO が無いディスクでは WICS は対話と自己検証のみ、WICSC は自己検証のみで、ファイル実行・コンパイルは失敗します。生成プログラムはランタイム込み単体で、ファイル入出力を使う場合のみ CFIO が要ります。uni3.d88 に収録（shell.d88 は満杯のため未収録） |
 | HOOKSV / HOOKTST | HOOKSV（0x4000 インストーラ、常駐体は MM プール）/ HOOKTST（0x4000） | HOOKSV は単体で完結（要 `n i`）。HOOKTST は HOOKSV 導入後に実行する。uni3.d88 に収録 |
 | JCON / JCONTST | JCON（0x4000 インストーラ、常駐体は MM プール）/ JCONTST（0x4000） | JCON は HOOKSV 必須（無いと導入拒否）。フォント／辞書は共有 EMM 割当て MDVFONT／KJDICT の再利用のみでファイル読み込み未実装のため、SKK 変換と実グリフには MDV／KSCED 系ディスクで先に割当てを作る必要がある。IME 併用時は HOOKSV→JCON→IME→JCON 再導入の順（IME は uni3.d88 にも収録。KJDICT／MISAKI8 は未収録） |
+| HDDRV / HDDTST | HDDRV（0x4000 インストーラ、常駐体は MM プール）/ HDDTST（0x4000） | HDDRV は単体で完結（要 `n i`）。SASI HDD デバイス（xmil コア、`XMIL_HDD_IMAGE`）が無い環境では `NO HDD`。HDDTST は HDDRV 導入後、FS1 ver.1 整形済みイメージ接続時に実行する（末尾3ブロック破壊）。uni3.d88 に収録 |
 
 ## 容量の目安
 

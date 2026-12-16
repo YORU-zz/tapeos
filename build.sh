@@ -560,6 +560,25 @@ if body > 1024:
     sys.exit(f"hooksv resident body {body} bytes exceeds 4 pool blocks (1024)")
 print(f"hooksv resident body: {body} bytes (4 pool blocks)")
 PY
+# HDDRV / HDDTST (SASI HDD driver layer, spec
+# 2.17): module-side block driver for the I/O page
+# 0x0E SASI host adapter (xmil device, image via
+# XMIL_HDD_IMAGE), RMM shape, nucleus untouched,
+# plus its pattern/range/FS1/marker proof. Packed
+# on uni3.d88 with HOOKSV.
+"$PASMO" src/hddrv.z80 build/hddrv.bin build/hddrv.lst
+"$PASMO" src/hddtst.z80 build/hddtst.bin build/hddtst.lst
+python3 - <<'PY'
+import re, sys
+lst = open("build/hddrv.lst").read()
+def sym(name):
+    m = re.search(rf"^{name}\s+EQU\s+([0-9A-F]+)H", lst, re.M)
+    return int(m.group(1), 16)
+body = sym("inst_body_end") - sym("inst_body")
+if body > 768:
+    sys.exit(f"hddrv resident body {body} bytes exceeds 3 pool blocks (768)")
+print(f"hddrv resident body: {body} bytes (3 pool blocks)")
+PY
 # JCON / JCONTST (Japanese console driver): HOOKSV
 # registrant (CONOUT stage + GETLIN ownership +
 # KEYIN marker stage), shadow segment, MISAKI8
@@ -1464,6 +1483,8 @@ tools/putfiles build/uni3.d88 --fs1 \
     src/WGREP.WIC WGREP.WIC 0 \
     build/hooksv.bin HOOKSV 0x4000 \
     build/hooktst.bin HOOKTST 0x4000 \
+    build/hddrv.bin HDDRV 0x4000 \
+    build/hddtst.bin HDDTST 0x4000 \
     build/jcon.bin JCON 0x4000 \
     build/jcontst.bin JCONTST 0x4000 \
     build/ime.bin IME 0x4000 \

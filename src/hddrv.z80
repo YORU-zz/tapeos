@@ -1,0 +1,477 @@
+; hddrv.z80 - HDDRV: SASI hard-disk block driver
+; installer + resident body (interface-spec section
+; 2.17). TOSD program, load 0x4000, X1 classic only
+; (the MM pool and the name service are X1-only,
+; like HOOKSV). The novel's HDD is the X1turbo
+; SASI-IF (ep.128, SHARP-spec, IPL-bootable there);
+; TapeOS on the stock X1 has no such board in the
+; novel, so this is the reproduction-side extension
+; of that layer: a SASI host adapter at I/O page
+; 0x0E (a reproduction-side choice, like the
+; RS-232C board at 0x0C) with 256-byte sectors, one
+; TapeOS block per sector. The nucleus is not
+; touched (kernel +/-0 bytes); the driver body is a
+; named MM-pool resident (RMM shape, spec 2.9) and
+; the file layer rides on it in a later consumer
+; item (drive HD0:, FS1 ver.1 / minix-fs volumes).
+;
+; Run: N I first (memory pool), R HDDRV, then
+;   G 4000          install + probe; prints the
+;                   capacity in blocks, or NO HDD
+;   G 4000 INFO     print capacity of the resident
+;                   driver (NO HDDRV / NO HDD)
+;   G 4000 -V       banner only
+; Argument form follows the roadmap-82 convention:
+; with arguments the run completes with no
+; keystrokes. Updating the body is explicit: free
+; the area (N F HDDRV) and install again.
+;
+; Assemble from the tapeos/ directory.
+
+IOCS_BASE       equ     0e400h
+INST_BLOCKS     equ     3               ; resident body blocks
+
+        org     04000h
+        jp      hd_main
+
+        include "src/arglib.inc"
+        include "src/nmlib.inc"
+        include "src/hddlib.inc"
+        include "src/rmminst.inc"
+        include "src/veropt.inc"
+
+hd_main:
+        call    ver_check
+        ret     c                       ; banner printed
+        ld      hl, word_info
+        call    inst_arg_is
+        jr      z, hd_info_cmd
+        call    get_argc
+        or      a
+        jr      nz, hd_usage
+        call    inst_ensure             ; hl = body base
+        jr      c, hd_err
+        ld      (hd_base), hl
+        ld      de, msg_title
+        call    inst_ready
+        ; probe through the resident entry (A = 0 info)
+        ld      hl, (hd_base)
+        ld      de, HDD_IFACE_OFF
+        add     hl, de
+        ld      (hd_ent), hl
+        xor     a
+        call    hd_call_ent             ; hl = capacity
+        jr      c, hd_nohdd
+        jp      hd_print_cap
+hd_err:
+        call    inst_err
+        ret
+hd_usage:
+        ld      hl, msg_usage
+        jp      C_PRTMSG
+hd_nohdd:
+        ld      hl, msg_nohdd
+        jp      C_PRTMSG
+
+hd_info_cmd:
+        call    hdd_base
+        jr      c, hd_nohddrv
+        call    hdd_info                ; hl = capacity
+        jr      c, hd_nohdd
+        jp      hd_print_cap
+hd_nohddrv:
+        ld      hl, msg_nohddrv
+        jp      C_PRTMSG
+
+; hd_print_cap: HL = capacity in blocks.
+hd_print_cap:
+        push    hl
+        ld      hl, msg_blocks
+        call    C_PRTMSG
+        pop     hl
+        call    C_HEX16
+        jp      C_CRLF
+
+; hd_call_ent: call the resident entry in (hd_ent)
+; with A = function (info here: returns HL).
+hd_call_ent:
+        push    hl
+        ld      hl, (hd_ent)
+        ex      (sp), hl
+        ret
+
+msg_banner:     db      "HDDRV 1.0 SASI HDD DRIVER", 13, 10, 0
+word_info:      db      "INFO", 0
+msg_title:      db      "HDDRV ", 0
+msg_blocks:     db      "HDD BLOCKS ", 0
+msg_nohdd:      db      "NO HDD", 13, 10, 0
+msg_nohddrv:    db      "NO HDDRV", 13, 10, 0
+msg_usage:      db      "USAGE: G 4000 [INFO]", 13, 10, 0
+hd_base:        dw      0
+hd_ent:         dw      0
+
+inst_patches:
+        dw      hp1 + 1 - inst_body
+        dw      hp2 + 1 - inst_body
+        dw      hp3 + 1 - inst_body
+        dw      hp4 + 1 - inst_body
+        dw      hp5 + 1 - inst_body
+        dw      hp6 + 1 - inst_body
+        dw      hp7 + 1 - inst_body
+        dw      hp8 + 1 - inst_body
+        dw      hp9 + 1 - inst_body
+        dw      hp10 + 1 - inst_body
+        dw      hp11 + 1 - inst_body
+        dw      hp12 + 1 - inst_body
+        dw      hp13 + 1 - inst_body
+        dw      hp14 + 1 - inst_body
+        dw      hp15 + 1 - inst_body
+        dw      hp16 + 1 - inst_body
+        dw      hp17 + 1 - inst_body
+        dw      hp18 + 1 - inst_body
+        dw      hp19 + 1 - inst_body
+        dw      hp20 + 1 - inst_body
+        dw      hp21 + 1 - inst_body
+        dw      hp22 + 1 - inst_body
+        dw      0
+
+inst_name:      db      "HDDRV     "
+inst_magic:     db      "HDD"
+
+; ---------------------------------------------------------------
+; Resident body (relocatable, <= 768 bytes).
+; Layout: hddlib.inc. Internal absolute call/jp
+; operands are relocated by the installer patch
+; table; the base is recovered from the call stack
+; into IX. SASI ports: 0x0E00 DATA, 0x0E01 STATUS
+; (bit0 REQ, bit1 BSY, bit2 C/D, bit3 I/O, bit4 MSG,
+; bit5 PRESENT), 0x0E02 CTRL (bit0 SEL, bit1 RST).
+; ---------------------------------------------------------------
+inst_body:
+hd_body:
+        db      "HDD", 1                ; magic + version
+        dw      0                       ; +4 capacity cache
+        db      0                       ; +6 present
+        db      0                       ; +7 last status
+        ds      10                      ; +8..17 CDB scratch
+        dw      0                       ; +18 buffer ptr
+        db      0                       ; +20 length code
+        db      0                       ; +21 direction
+        ds      2                       ; +22..23 reserved
+
+; Interface entry (+24): hddlib.inc contract.
+hd_iface:
+        push    ix
+        push    iy
+        push    af
+        push    bc
+        push    de
+        push    hl
+hp1:    call    hd_self
+hd_self:
+        pop     hl
+        ld      de, 65536 - (hd_self - hd_body)
+        add     hl, de
+        push    hl
+        pop     ix                      ; ix = body base
+        pop     hl
+        pop     de
+        pop     bc
+        pop     af
+        or      a
+        jr      z, hd_fn_info
+        cp      1
+        jr      z, hd_fn_read
+        cp      2
+        jr      z, hd_fn_write
+        cp      3
+        jr      z, hd_fn_probe
+        ld      a, 5
+        jr      hd_if_err
+hd_if_ok:
+        xor     a
+        pop     iy
+        pop     ix
+        ret
+hd_if_err:
+        scf
+        pop     iy
+        pop     ix
+        ret
+
+; info: HL = capacity. Preserves BC/DE.
+hd_fn_info:
+        push    bc
+        push    de
+hp2:    call    hd_ensure_cap
+        jr      c, hd_info_err
+        ld      l, (ix + 4)
+        ld      h, (ix + 5)
+        pop     de
+        pop     bc
+        jr      hd_if_ok
+hd_info_err:
+        pop     de
+        pop     bc
+        jr      hd_if_err
+
+; probe: TEST UNIT READY. Preserves BC/DE/HL.
+hd_fn_probe:
+        push    bc
+        push    de
+        push    hl
+        ld      (ix + 8), 0             ; opcode 00
+        ld      (ix + 20), 0            ; no data phase
+hp3:    call    hd_txn
+        jr      c, hd_probe_err
+        ld      (ix + 6), 1
+        pop     hl
+        pop     de
+        pop     bc
+hp14:   jp      hd_if_ok
+hd_probe_err:
+        pop     hl
+        pop     de
+        pop     bc
+hp15:   jp      hd_if_err
+
+hd_fn_read:
+        ld      a, 008h                 ; READ
+        ld      (ix + 21), 1            ; target -> initiator
+        jr      hd_fn_rw
+hd_fn_write:
+        ld      a, 00ah                 ; WRITE
+        ld      (ix + 21), 0            ; initiator -> target
+hd_fn_rw:
+        ld      (ix + 8), a             ; CDB opcode
+        push    bc
+        push    de
+        push    hl
+hp4:    call    hd_ensure_cap
+        jr      c, hd_rw_err
+        ; range: DE (block) < capacity?
+        ld      l, (ix + 4)
+        ld      h, (ix + 5)
+        or      a
+        sbc     hl, de                  ; capacity - block
+        jr      c, hd_rw_range
+        jr      z, hd_rw_range
+        ; CDB: op, 0, block hi, block lo, 1, 0
+        ld      (ix + 9), 0
+        ld      (ix + 10), d
+        ld      (ix + 11), e
+        ld      (ix + 12), 1
+        ld      (ix + 13), 0
+        pop     hl                      ; buffer
+        push    hl
+        ld      (ix + 18), l
+        ld      (ix + 19), h
+        ld      (ix + 20), 1            ; 256-byte phase
+hp5:    call    hd_txn
+        jr      c, hd_rw_err
+        pop     hl
+        pop     de
+        pop     bc
+hp16:   jp      hd_if_ok
+hd_rw_range:
+        ld      a, 2
+hd_rw_err:
+        pop     hl
+        pop     de
+        pop     bc
+hp17:   jp      hd_if_err
+
+; hd_ensure_cap: fill the capacity cache when empty.
+; Destroys AF/BC/DE/HL. Carry + A = error code.
+hd_ensure_cap:
+        ld      a, (ix + 6)
+        or      a
+        jr      z, hd_cap_go
+        ld      a, (ix + 4)
+        or      (ix + 5)
+        ret     nz                      ; cached (carry clear)
+hd_cap_go:
+        ld      (ix + 8), 025h          ; READ CAPACITY
+        ld      b, 9
+        push    ix
+        pop     hl
+        ld      de, 9
+        add     hl, de
+hd_cap_zero:
+        ld      (hl), 0
+        inc     hl
+        djnz    hd_cap_zero
+        push    ix
+        pop     hl
+        ld      de, 8
+        add     hl, de                  ; reply into CDB area
+        ld      (ix + 18), l
+        ld      (ix + 19), h
+        ld      (ix + 20), 2            ; 8-byte phase
+        ld      (ix + 21), 1
+hp6:    call    hd_txn
+        jr      c, hd_cap_err
+        ; last LBA BE32 at +8..11; capacity = last + 1,
+        ; capped at 65535 blocks (16-bit block numbers)
+        ld      a, (ix + 8)
+        or      (ix + 9)
+        jr      nz, hd_cap_max
+        ld      h, (ix + 10)
+        ld      l, (ix + 11)
+        inc     hl
+        ld      a, h
+        or      l
+        jr      nz, hd_cap_store
+hd_cap_max:
+        ld      hl, 0ffffh
+hd_cap_store:
+        ld      (ix + 4), l
+        ld      (ix + 5), h
+        ld      (ix + 6), 1
+        or      a
+        ret
+hd_cap_err:
+        ld      (ix + 6), 0
+        ld      (ix + 4), 0
+        ld      (ix + 5), 0
+        ret                             ; carry + A from txn
+
+; hd_txn: one SASI transaction. CDB at +8, length
+; code +20 (0 none, 1 = 256 bytes, 2 = 8 bytes),
+; direction +21, buffer +18. Destroys AF/BC/DE/HL.
+; Carry + A: 1 no device, 3 timeout, 4 CHECK
+; CONDITION (status byte at +7).
+hd_txn:
+        ld      bc, 00e01h
+        in      a, (c)
+        bit     5, a                    ; PRESENT
+        jr      nz, hd_txn_sel
+        ld      a, 1
+        scf
+        ret
+hd_txn_sel:
+        ld      d, 002h                 ; wait BSY = 0
+        ld      e, 0
+hp7:    call    hd_wait
+hp18:   jp      c, hd_txn_timeout
+        ld      bc, 00e02h
+        ld      a, 1                    ; SEL
+        out     (c), a
+        ld      d, 01dh                 ; REQ+C/D, I/O=MSG=0
+        ld      e, 005h
+hp8:    call    hd_wait
+hp19:   jp      c, hd_txn_timeout
+        ; send CDB (6 bytes, 10 for READ CAPACITY)
+        ld      a, (ix + 8)
+        cp      025h
+        ld      b, 6
+        jr      nz, hd_txn_cdb
+        ld      b, 10
+hd_txn_cdb:
+        push    ix
+        pop     hl
+        ld      de, 8
+        add     hl, de                  ; hl = CDB
+hd_txn_cdb_lp:
+        push    bc
+        push    hl
+        ld      d, 001h                 ; wait REQ
+        ld      e, 001h
+hp9:    call    hd_wait
+        jr      c, hd_txn_to2
+        pop     hl
+        ld      a, (hl)
+        inc     hl
+        ld      bc, 00e00h
+        out     (c), a
+        pop     bc
+        djnz    hd_txn_cdb_lp
+        ; data phase?
+        ld      a, (ix + 20)
+        or      a
+        jr      z, hd_txn_status
+        ld      d, 005h                 ; REQ, C/D = 0
+        ld      e, 001h
+hp10:   call    hd_wait
+hp20:   jp      c, hd_txn_timeout
+        ld      l, (ix + 18)
+        ld      h, (ix + 19)            ; hl = buffer
+        ld      a, (ix + 20)
+        cp      2
+        ld      b, 0                     ; 256 bytes
+        jr      nz, hd_txn_data
+        ld      b, 8
+hd_txn_data:
+        push    bc
+        push    hl
+        ld      d, 001h
+        ld      e, 001h
+hp11:   call    hd_wait
+        jr      c, hd_txn_to2
+        pop     hl
+        ld      a, (ix + 21)
+        or      a
+        jr      z, hd_txn_out
+        ld      bc, 00e00h
+        in      a, (c)
+        ld      (hl), a
+        jr      hd_txn_next
+hd_txn_out:
+        ld      a, (hl)
+        ld      bc, 00e00h
+        out     (c), a
+hd_txn_next:
+        inc     hl
+        pop     bc
+        djnz    hd_txn_data
+hd_txn_status:
+        ld      d, 01dh                 ; REQ+C/D+I/O, MSG=0
+        ld      e, 00dh
+hp12:   call    hd_wait
+hp21:   jp      c, hd_txn_timeout
+        ld      bc, 00e00h
+        in      a, (c)
+        ld      (ix + 7), a             ; status byte
+        ld      d, 01dh                 ; message phase
+        ld      e, 01dh
+hp13:   call    hd_wait
+hp22:   jp      c, hd_txn_timeout
+        ld      bc, 00e00h
+        in      a, (c)                  ; message byte, discard
+        ld      a, (ix + 7)
+        or      a
+        jr      nz, hd_txn_check
+        xor     a
+        ret
+hd_txn_check:
+        ld      a, 4
+        scf
+        ret
+hd_txn_to2:
+        pop     hl
+        pop     bc
+hd_txn_timeout:
+        ld      bc, 00e02h
+        ld      a, 2                    ; bus reset
+        out     (c), a
+        ld      a, 3
+        scf
+        ret
+
+; hd_wait: D = status mask, E = wanted value.
+; Destroys AF/BC/HL. Carry set on timeout.
+hd_wait:
+        ld      hl, 0
+hd_wait_lp:
+        ld      bc, 00e01h
+        in      a, (c)
+        and     d
+        cp      e
+        ret     z                       ; carry clear
+        dec     hl
+        ld      a, h
+        or      l
+        jr      nz, hd_wait_lp
+        scf
+        ret
+inst_body_end:

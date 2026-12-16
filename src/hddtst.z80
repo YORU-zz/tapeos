@@ -1,0 +1,304 @@
+; hddtst.z80 - HDDTST: SASI HDD driver check
+; (interface-spec section 2.17). TOSD program, load
+; 0x4000 (X1 classic). HDDRV must be installed first
+; and a HDD image attached (XMIL_HDD_IMAGE):
+;   N I            (memory pool)
+;   R HDDRV / G 4000
+;   R HDDTST / G 4000
+; Prints HDDTST PASS / FAIL and leaves an evidence
+; block at 0xE680: "HDDT", version, fail count,
+; then one pass flag per
+; group:
+;   +6 info: capacity at least 4096 blocks (1MB)
+;   +7 write/read pattern at the last block (far
+;      beyond any FD record count)
+;   +8 write/read a different pattern at
+;      capacity-3, first pattern still intact
+;   +9 out-of-range read and write (block =
+;      capacity) refused with carry
+;   +10 FS1 ver.1 rides on the driver: block 0
+;       carries the "TOSD" descriptor and block 9
+;       the "TOS1" superblock (image prepared on
+;       the host with tools/fs1v1 --raw)
+;   +11 persistence marker at capacity-2: read,
+;       increment and write back "HDDTST-MARK"
+;       plus a counter (low byte at +12); a second
+;       run sees the incremented counter, and the
+;       host can find the marker in the image file.
+;       Capacity in blocks is LE16 at +13
+; The last three blocks are scratch: the test
+; destroys their previous contents. With no device
+; attached the info group fails cleanly (defined
+; failure, no hang) and HDDTST FAIL is printed.
+;
+; Assemble from the tapeos/ directory.
+
+IOCS_BASE       equ     0e400h
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+STATUS          equ     0e680h
+
+        org     04000h
+        jp      start
+
+        include "src/nmlib.inc"
+        include "src/hddlib.inc"
+
+start:
+        ld      hl, STATUS
+        ld      de, STATUS + 1
+        ld      bc, 15
+        ld      (hl), 0
+        ldir
+        ld      hl, msg_magic
+        ld      de, STATUS
+        ld      bc, 4
+        ldir
+        ld      a, 1
+        ld      (STATUS + 4), a
+        call    t_info
+        jr      c, finish
+        ld      a, 1
+        ld      (STATUS + 6), a
+        call    t_last
+        jr      c, g2f
+        ld      a, 1
+        ld      (STATUS + 7), a
+g2f:
+        call    t_second
+        jr      c, g3f
+        ld      a, 1
+        ld      (STATUS + 8), a
+g3f:
+        call    t_range
+        jr      c, g4f
+        ld      a, 1
+        ld      (STATUS + 9), a
+g4f:
+        call    t_fs1
+        jr      c, g5f
+        ld      a, 1
+        ld      (STATUS + 10), a
+g5f:
+        call    t_marker
+        jr      c, finish
+        ld      a, 1
+        ld      (STATUS + 11), a
+finish:
+        ld      b, 6
+        ld      hl, STATUS + 6
+        ld      c, 0                     ; fail count
+fin_lp:
+        ld      a, (hl)
+        or      a
+        jr      nz, fin_next
+        inc     c
+fin_next:
+        inc     hl
+        djnz    fin_lp
+        ld      a, c
+        ld      (STATUS + 5), a
+        or      a
+        jr      nz, fin_fail
+        ld      hl, msg_pass
+        jp      C_PRTMSG
+fin_fail:
+        ld      hl, msg_fail
+        jp      C_PRTMSG
+
+; t_info: capacity >= 4096; store capacity.
+t_info:
+        call    hdd_info
+        ret     c
+        ld      (t_cap), hl
+        ld      (STATUS + 13), hl
+        ld      de, 4096
+        or      a
+        sbc     hl, de
+        ret     nc                      ; carry clear: ok
+        scf
+        ret
+
+; t_fill: A = seed -> buf filled with seed+i.
+t_fill:
+        ld      hl, t_buf
+        ld      b, 0
+        ld      c, a
+tf_lp:
+        ld      a, c
+        ld      (hl), a
+        inc     hl
+        inc     c
+        djnz    tf_lp
+        ret
+
+; t_check: A = seed -> carry set when buf differs.
+t_check:
+        ld      hl, t_buf
+        ld      b, 0
+        ld      c, a
+tc_lp:
+        ld      a, (hl)
+        cp      c
+        jr      nz, tc_bad
+        inc     hl
+        inc     c
+        djnz    tc_lp
+        or      a
+        ret
+tc_bad:
+        scf
+        ret
+
+; t_blk: A = back-count (1 = last) -> DE = block.
+t_blk:
+        ld      hl, (t_cap)
+        ld      e, a
+        ld      d, 0
+        or      a
+        sbc     hl, de
+        ex      de, hl
+        ret
+
+; t_last: pattern at capacity-1 round trip.
+t_last:
+        ld      a, 0a5h
+        call    t_fill
+        ld      a, 1
+        call    t_blk
+        ld      hl, t_buf
+        call    hdd_write
+        ret     c
+        xor     a
+        call    t_fill                  ; scramble buf
+        ld      a, 1
+        call    t_blk
+        ld      hl, t_buf
+        call    hdd_read
+        ret     c
+        ld      a, 0a5h
+        jp      t_check
+
+; t_second: pattern at capacity-3, last intact.
+t_second:
+        ld      a, 03ch
+        call    t_fill
+        ld      a, 3
+        call    t_blk
+        ld      hl, t_buf
+        call    hdd_write
+        ret     c
+        xor     a
+        call    t_fill
+        ld      a, 3
+        call    t_blk
+        ld      hl, t_buf
+        call    hdd_read
+        ret     c
+        ld      a, 03ch
+        call    t_check
+        ret     c
+        ld      a, 1
+        call    t_blk
+        ld      hl, t_buf
+        call    hdd_read
+        ret     c
+        ld      a, 0a5h
+        jp      t_check
+
+; t_range: block = capacity refused both ways.
+t_range:
+        ld      de, (t_cap)
+        ld      hl, t_buf
+        call    hdd_read
+        jr      nc, tr_bad
+        ld      de, (t_cap)
+        ld      hl, t_buf
+        call    hdd_write
+        jr      nc, tr_bad
+        or      a
+        ret
+tr_bad:
+        scf
+        ret
+
+; t_fs1: block 0 "TOSD", block 9 "TOS1".
+t_fs1:
+        ld      de, 0
+        ld      hl, t_buf
+        call    hdd_read
+        ret     c
+        ld      hl, t_buf
+        ld      de, magic_tosd
+        call    t_magic4
+        ret     c
+        ld      de, 9
+        ld      hl, t_buf
+        call    hdd_read
+        ret     c
+        ld      hl, t_buf
+        ld      de, magic_tos1
+        jp      t_magic4
+
+; t_magic4: HL = buffer, DE = 4-byte magic.
+t_magic4:
+        ld      b, 4
+tm_lp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, tm_bad
+        inc     hl
+        inc     de
+        djnz    tm_lp
+        or      a
+        ret
+tm_bad:
+        scf
+        ret
+
+; t_marker: counter at capacity-2, incremented.
+t_marker:
+        ld      a, 2
+        call    t_blk
+        ld      hl, t_buf
+        call    hdd_read
+        jr      c, tmk_new
+        ld      hl, t_buf
+        ld      de, msg_marker
+        ld      b, 11
+tmk_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, tmk_new
+        inc     hl
+        inc     de
+        djnz    tmk_cmp
+        ld      a, (t_buf + 11)
+        inc     a
+        jr      tmk_write
+tmk_new:
+        ld      hl, t_buf
+        ld      de, t_buf + 1
+        ld      bc, 255
+        ld      (hl), 0
+        ldir
+        ld      hl, msg_marker
+        ld      de, t_buf
+        ld      bc, 11
+        ldir
+        ld      a, 1
+tmk_write:
+        ld      (t_buf + 11), a
+        ld      (STATUS + 12), a
+        ld      a, 2
+        call    t_blk
+        ld      hl, t_buf
+        jp      hdd_write
+
+msg_magic:      db      "HDDT"
+magic_tosd:     db      "TOSD"
+magic_tos1:     db      "TOS1"
+msg_marker:     db      "HDDTST-MARK"
+msg_pass:       db      "HDDTST PASS", 13, 10, 0
+msg_fail:       db      "HDDTST FAIL", 13, 10, 0
+t_cap:          dw      0
+t_buf:          ds      256

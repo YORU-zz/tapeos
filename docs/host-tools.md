@@ -133,6 +133,23 @@ tools/fs1v1 rebuild <image>
 （共有区間は差し替え）、ホスト mtime を FAT 形式へ変換します。
 旧 putfiles は ver.1 像を拒否して書き換えません。
 
+
+### hddimg
+
+SASI HDD イメージ（interface-spec §2.17）の作成・
+照会ツールです。イメージは 256 バイトセクタの
+生ファイルで、xmil コアへ `XMIL_HDD_IMAGE` で
+接続します。FS1 ver.1 を載せる場合は fs1v1 の
+raw 形状で整形します。
+
+```
+tools/hddimg create <image> <MB> [--force]
+tools/hddimg info <image>
+tools/fs1v1 create <image> --raw --total=<blocks>
+```
+
+容量上限は 65,535 ブロック（約 16MB）です。
+
 ### cpmfs
 
 CP/M X1-2D 形式（interface-spec §3.8、CPMOD と同じ形状）の

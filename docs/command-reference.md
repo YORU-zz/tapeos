@@ -468,6 +468,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 | GRAMSV／GRMTST | GRAM リソース管理層（所有・調停）と実証 | uni3.d88 | [programs/gramsv.md](programs/gramsv.md) |
 | HOOKSV／HOOKTST | フック管理者（KEYIN／CONOUT チェーン＋GETLIN 単一所有）と実証 | uni3.d88 | [programs/hooksv.md](programs/hooksv.md) |
 | JCON／JCONTST | 日本語コンソールドライバ（全角2セル表示＋SKK変換）と実証 | uni3.d88 | [programs/jcon.md](programs/jcon.md) |
+| HDDRV／HDDTST | SASI HDD ブロックドライバ（256バイトブロック、容量約16MBまで）と実証 | uni3.d88 | [programs/hddrv.md](programs/hddrv.md) |
 | CFIO／CFIOTST | 共通ファイルサービス（版3：上限指定可能な並行オープン）と実証 | uni3.d88 ほか | [programs/cfiotst.md](programs/cfiotst.md) |
 | RDGTST | GRAM 合成 RAMDISK（`i g`）の境界ブロック実証 | uni3.d88 | [programs/rdgtst.md](programs/rdgtst.md) |
 | RAYDEMO | bf16 演算ライブラリ（原作第41話）のレイトレーシング・デモと自己検証 | uni3.d88 | [programs/raydemo.md](programs/raydemo.md) |
@@ -635,6 +636,13 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 - フォント／辞書は共有 EMM 割当て `MDVFONT`／`KJDICT` の再利用のみで、ファイル読み込みは未実装です。先に MDV／KSCED で割当てを作ってください。無ければ〓表示・かな確定のみに縮退します。IME 併用時の導入順序は HOOKSV→JCON→IME→JCON 再導入です（GETLIN は JCON が所有し、IME は変換段として登録されます。再導入は IME 本体解決のため）。
 - `r jcontst` → `g 4000` で6群の実証が走り `JCONTST PASS` と表示します（引数 `SKK` で変換確定も検査）。
 - 詳細：[programs/jcon.md](programs/jcon.md)
+
+### HDDRV／HDDTST：SASI HDD ブロックドライバ
+
+- SASI ハードディスク（原作第128話 X1turbo SASI-IF の延長、I/O ページ 0x0E は再現側選定）のブロックデバイスドライバ層です（仕様 §2.17）。モジュール側常駐（RMM 型）で核は不変。256 バイトブロック読み書きと容量照会を提供し、ファイル層の消費者（`HD0:`）は後続項目です。
+- エミュレータ側で `XMIL_HDD_IMAGE` にイメージ（`tools/hddimg create` で作成、`tools/fs1v1 --raw` で FS1 ver.1 整形可）を接続し、`n i` → `r hddrv` → `g 4000` で導入・プローブ、`g 4000 INFO` で容量表示です。デバイス無しでは `NO HDD` です。
+- `r hddtst` → `g 4000` で6群の実証が走り `HDDTST PASS` と表示します（末尾3ブロックはスクラッチとして壊れます）。
+- 詳細：[programs/hddrv.md](programs/hddrv.md)
 
 ### CALC：表計算
 
