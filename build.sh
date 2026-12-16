@@ -897,12 +897,13 @@ printf 'STANDALONE equ 0\n        include "src/yahbi.z80"\n' > build/yahbi-tosd.
 "$PASMO" -I src build/yahbi-tosd.z80 build/yahbi.bin build/yahbi.lst
 printf 'STANDALONE equ 1\n        include "src/yahbi.z80"\n' > build/yahbi-sa.z80
 "$PASMO" -I src build/yahbi-sa.z80 build/yahbi_sa.bin
-# The package's shell variant: the canonical shell sources
-# with an autorun block (src/tapeos_yahbi.z80) that loads
-# YAHBI at boot, so one disk load reaches the BASIC prompt.
-"$PASMO" src/tapeos_yahbi.z80 build/yahbi-shell.bin
-PASMO="$PASMO" tools/mkreloc tapeos_yahbi.z80 machine_x1.inc \
-    build/yahbi-shell.bin build/yahbi-x1.tosr
+# The package's front variant (roadmap 185): the separated
+# form -- the standard nucleus (TOSBODY) plus this front
+# variant as .SHELL, whose boot entry queues the YAHBI
+# autorun (src/front_yahbi.z80), so one disk load reaches
+# the BASIC prompt. The old single-image variant body
+# outgrew the 9,216-byte FS1 shell frame.
+"$PASMO" src/front_yahbi.z80 build/yahbi-front.bin
 # CC: full K&R C compiler (K&R 1st edition + enum/void,
 # bitfields; floating point is type-reserved only).  First
 # generation is a host cross-build (gcc builds a host CC from
@@ -1242,7 +1243,9 @@ tools/putfiles build/cc.d88 --fs1 \
     build/tmake.bin TMAKE 0x4000
 tools/mkd88 build/bootstub.bin build/yahbi.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/yahbi.d88 --fs1 \
-    build/yahbi-x1.tosr .TOSBODY 0x2000 \
+    build/tapeos-x1.tosr .TOSBODY 0x2000 \
+    build/yahbi-front.bin .SHELL 0x4000 \
+    build/gtledit-x1.bin .GTLEDIT 0xe180 \
     build/dbgovl.bin .DBGOVL 0xefa0 \
     build/yahbi_sa.bin YAHBI 0x4000 \
     build/scmcore.bin .SCMCORE 0x9000 \

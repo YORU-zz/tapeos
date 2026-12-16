@@ -50,6 +50,32 @@ front_ok:
 ; end of this file). Boot falls in here; the command handlers
 ; return to shell_loop below, not to this call.
         call    gl_boot
+        IF      DEFINED YAHBI_AUTORUN
+; Roadmap 185: YAHBI standalone-package front variant
+; (front_yahbi.z80). Queue "r YAHBI;g 4000" for the shell
+; loop's ';' handling: the r load overwrites this front
+; and exits through the nucleus monitor, which runs the
+; g segment. Existence is checked first so a disk without
+; YAHBI boots to a usable shell instead of queueing a
+; g into the front's own bytes. Boot entry only:
+; front_reentry does not pass here, so a program return
+; does not re-run the autorun.
+        ld      hl, ar_yahbi_name
+        call    parse_name              ; NAMEBUF = "YAHBI"
+        jr      c, shell_loop
+        call    SVC_FS_BEGIN
+        jr      c, shell_loop
+        call    SVC_FS_FIND
+        jr      c, shell_loop
+        ld      hl, ar_yahbi_cmd
+        ld      de, SEQBUF
+        call    seq_copy
+        jr      shell_loop
+ar_yahbi_name:
+        db      "YAHBI", 0
+ar_yahbi_cmd:
+        db      "r YAHBI;g 4000", 0
+        ENDIF
 
 ; ---------------------------------------------------------------
 ; Shell main loop

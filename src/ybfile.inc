@@ -1819,7 +1819,9 @@ sce_load:
         cp      2
         jr      z, sce_hub
         ; TOSD: ceil(size/256) records from (scm_start)
-        ; to 9000h, capped at the cons arena (37 records).
+        ; to 9000h, capped at the SCMCORE seat end 0C800h (56 records;
+        ; roadmap 185: the gate v7/v8 image outgrew the old
+        ; 37-record cap and was silently truncated).
         ; (Roadmap 154: this was a fixed 36 records, which
         ; silently truncated the 87/105-era 9,319-byte image;
         ; the gate v3 image is smaller again, but the loader
@@ -1833,9 +1835,9 @@ sce_load:
         jr      z, sce_rc
         inc     h
 sce_rc: ld      a, h
-        cp      38
+        cp      57
         jr      c, sce_rk
-        ld      a, 37
+        ld      a, 56
 sce_rk: ld      (sce_recs), a
         ld      hl, (scm_start)
         ld      (ld_rec), hl

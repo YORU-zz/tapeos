@@ -2,7 +2,7 @@
 ; Moved here from serial_x1.inc in roadmap 163-S2: cmd_date is
 ; a front command (it only speaks IOCS seats), so it belongs
 ; in the front image. The front master (front_x1.z80) and the
-; single-image builds (tapeos_4800.z80, tapeos_yahbi.z80)
+; single-image build (tapeos_4800.z80) and the YAHBI front variant (front_yahbi.z80, via front_x1.z80)
 ; include this file; the nucleus master (tapeos.z80) does not.
 ; ---------------------------------------------------------------
 ; C - print the date and time (shell command, X1 only).

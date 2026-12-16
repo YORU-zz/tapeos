@@ -1,0 +1,29 @@
+; front_yahbi.z80 - YAHBI standalone-package front variant
+; (roadmap 185).
+;
+; The separated form (roadmap 163): the package disk boots
+; the STANDARD nucleus (TOSBODY, tapeos.z80) and this front
+; variant as the .SHELL file. The only difference from the
+; standard front (front_x1.z80) is YAHBI_AUTORUN: at boot
+; entry (front_start, shell.inc) the front queues
+; "r YAHBI;g 4000" so one disk load reaches the BASIC
+; prompt. The r load overwrites the front and exits through
+; the nucleus monitor, whose ';' handling runs the g segment
+; (the same path as a hand-typed "r name;g addr"). If YAHBI
+; is absent the queue is skipped and the disk boots to a
+; usable shell. Program return restores this front through
+; front_reentry, which does not re-run the autorun.
+;
+; This replaces the old single-image variant body
+; (tapeos_yahbi.z80: nucleus + front + autorun in one TOSR
+; image), which outgrew the 9,216-byte FS1 shell frame as
+; the shell grew (12,426 bytes at the 185 measurement).
+; In the separated form the nucleus keeps the frame and
+; the front is an ordinary file, so no capacity is shared.
+;
+; Assemble from the tapeos/ directory, like front_x1.z80:
+;   pasmo src/front_yahbi.z80 build/yahbi-front.bin
+; ---------------------------------------------------------------
+YAHBI_AUTORUN   equ     1               ; shell.inc queues the
+                                        ; YAHBI autorun at boot
+        include "src/front_x1.z80"
