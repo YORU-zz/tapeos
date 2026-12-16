@@ -1155,8 +1155,10 @@ tools/putfiles build/smallc.d88 --fs1 \
 # 15 entries; without them CC8.OVL and later files are
 # invisible), EPOOL (EMM overlay cache; without it overlay
 # switching falls back to slow FD sector loads), CFIO
-# (the library's file I/O), HOOKSV (signal) and a small
-# work set (TVI/DIR/COPY/DEL/REBUILD).  CC and
+# (the library's file I/O), HOOKSV (signal), the C
+# tools CCAT/CWC/CGREP with sources (TVI dropped to
+# make room) and a small work set (DIR/COPY/DEL/
+# REBUILD).  CC and
 # CC1.OVL..CCB.OVL must sit on the shell current drive at
 # launch.  The set is over 90KB for CC alone, so it gets
 # its own disk instead of uni3.d88.
@@ -1191,10 +1193,15 @@ tools/putfiles build/cc.d88 --fs1 \
     src/string.h STRING.H 0 \
     src/stdlib.h STDLIB.H 0 \
     src/ccsample.c SAMPLE.C 0 \
+    build/cc/CCAT CCAT 0x4000 \
+    build/cc/CWC CWC 0x4000 \
+    build/cc/CGREP CGREP 0x4000 \
+    src/ccat.c CCAT.C 0 \
+    src/cwc.c CWC.C 0 \
+    src/cgrep.c CGREP.C 0 \
     build/tlink.bin TLINK 0x4000 \
     build/sar.bin SAR 0x4000 \
     build/tmake.bin TMAKE 0x4000 \
-    build/tvi.bin TVI 0x4000 \
     build/dir.bin DIR 0x4000 \
     build/copy.bin COPY 0x4000 \
     build/del.bin DEL 0x4000 \

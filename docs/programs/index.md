@@ -50,6 +50,7 @@
 | [wics.md](wics.md) | WICS：整数インタープリタ互換サブセット（原作第14話） |
 | [wicsc.md](wicsc.md) | WICSC：WICSコンパイラ互換サブセット（原作第14話） |
 | [wics-tools.md](wics-tools.md) | WICS版ツール WCAT／WWC／WGREP |
+| [c-tools.md](c-tools.md) | C版ツール CCAT／CWC／CGREP |
 | [capability.md](capability.md) | CAPSUM／CAPDET：能力サマリ／詳細表ドライバ |
 | [stdio.md](stdio.md) | stdio ライブラリ（STDIOTST）：標準入出力の切り替え |
 

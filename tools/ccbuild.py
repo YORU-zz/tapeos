@@ -126,6 +126,12 @@ def main():
              f"{OBJ}/{tu}.obj"])
     run([f"{OUT}/cc_host", f"{SRC}/ccsample.c",
          f"{OBJ}/ccsample.obj"])
+    # C versions of the small filter tools, beside
+    # the Z80 and WICS versions (docs/programs/
+    # c-tools.md); linked below once CLIB.A exists.
+    for tu in ["ccat", "cwc", "cgrep"]:
+        run([f"{OUT}/cc_host", f"{SRC}/{tu}.c",
+             f"{OBJ}/{tu}.obj"])
     # ccrt full (library) and truncated (CC resident:
     # cut the CFIO/signal/exec tail, library-only)
     run([PASMO, f"{SRC}/ccrt.z80", f"{OUT}/ccrt.bin",
@@ -321,6 +327,18 @@ def main():
     # line exceeds the 64-byte shell arg buffer.
     open(os.path.join(OUT, "LINK.LST"), "w").write(
         "CCRT.OBJ\nSAMPLE.OBJ\nCLIB.A\n")
+    # link the C tools at 0x4000 (CCRT + tool + CLIB.A
+    # pull), the same shape an on-machine build makes
+    tool_sizes = {}
+    for tu, name in [("ccat", "CCAT"), ("cwc", "CWC"),
+                     ("cgrep", "CGREP")]:
+        run([sys.executable, TLINK, "--out",
+             f"{OUT}/{name}", "--map",
+             f"{OUT}/{tu}.map", "--base", "0x4000",
+             f"{OBJ}/ccrt.obj", f"{OBJ}/{tu}.obj",
+             os.path.join(OUT, "CLIB.A")])
+        tool_sizes[name] = os.path.getsize(
+            f"{OUT}/{name}")
     # size table + size checks (resident cap, seat cap)
     with open(f"{OUT}/cc-sizes.txt", "w") as f:
         f.write("resident CC: %d bytes "
@@ -346,6 +364,9 @@ def main():
         f.write("overlay total %d, resident+overlay %d\n" %
                 (sum(group_sizes),
                  resident_end - 0x4000 + sum(group_sizes)))
+        for name in sorted(tool_sizes):
+            f.write("C tool %-8s %6d\n" %
+                    (name, tool_sizes[name]))
     print(open(f"{OUT}/cc-sizes.txt").read())
     print("ccbuild: resident %d/%d, overlays %d files, "
           "max %d/%d PASS" %

@@ -17,9 +17,10 @@ cc.d88 には CC と `CC1.OVL`〜`CCB.OVL`、ランタイム
 `STDLIB.OBJ` のメンバー）とヘッダ（`STDIO.H`／
 `STRING.H`／`STDLIB.H`）、サンプル `SAMPLE.C`、TLINK、
 SAR、TMAKE、FSMVEN／FS2MOD／FS2UTL（FS1 目録走査）、EPOOL、
-CFIO、HOOKSV、作業用の TVI／DIR／COPY／DEL／REBUILD が
-入っています。空きは約90KBあり、そのまま
-作業盤として使えます。
+CFIO、HOOKSV、作業用の DIR／COPY／DEL／REBUILD、C版ツール
+[CCAT／CWC／CGREP](c-tools.md)（実行ファイルと
+ソース `CCAT.C`／`CWC.C`／`CGREP.C`）が入っています。
+そのまま作業盤として使えます。
 
 ## 起動形式
 
