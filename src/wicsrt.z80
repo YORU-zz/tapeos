@@ -19,7 +19,7 @@
 ;   400D exit_code  program exit code (word; the low
 ;                   byte reaches the arg-buffer cell)
 ;   400F reserved, zero
-;   4010 JP table, 40 entries of 3 bytes (see below)
+;   4010 JP table, 44 entries of 3 bytes (see below)
 ;
 ; DATA is a sequence of 16-bit words between data_addr
 ; and data_end.  The heap grows upward from heap_addr;
@@ -136,6 +136,10 @@ exit_code:
         jp      rt_for_next              ; 37 HL var, DE lim, BC step
         jp      rt_print_space           ; 38
         jp      rt_set_line              ; 39 HL -> line_no
+        jp      rt_argc                  ; 40 -> HL = argc
+        jp      rt_argch                 ; 41 HL = n, DE = i
+        jp      rt_fopena                ; 42 HL = n, A mode
+        jp      rt_exitn                 ; 43 HL = exit code
 
 ; ---------------------------------------------------------------
 ; entry / exit
@@ -816,6 +820,97 @@ rt_restore:                             ; HL = DATA index (0-based)
         add     hl, de
         ld      (data_ptr), hl
         ret
+
+; ---------------------------------------------------------------
+; command-line arguments (spec 1.6, roadmap 82).
+; Added for the WICS tool conversions: a compiled
+; tool reads its arguments with ARGC / ARGCH and
+; opens a named file with FOPENA.  The interpreter
+; presents the same view (its source name is hidden).
+; ---------------------------------------------------------------
+rt_argc:                                ; -> HL = argc
+        push    bc
+        push    de
+        call    C_ARGADR
+        ld      l, (hl)
+        ld      h, 0
+        pop     de
+        pop     bc
+        ret
+; arg_ptr_rt: HL = n -> HL = argv[n] or 0.
+; BC/DE preserved.
+arg_ptr_rt:
+        push    bc
+        push    de
+        ld      a, h
+        or      a
+        jr      nz, apr_none
+        ld      b, l                    ; n
+        call    C_ARGADR                ; HL = ARGBUF
+        ld      a, (hl)                 ; argc
+        cp      b
+        jr      c, apr_none             ; argc < n
+        jr      z, apr_none             ; argc == n
+        ld      a, b
+        add     a, a
+        ld      c, a
+        ld      b, 0
+        inc     hl
+        add     hl, bc
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        jr      apr_done
+apr_none:
+        ld      hl, 0
+apr_done:
+        pop     de
+        pop     bc
+        ret
+rt_argch:                               ; HL = n, DE = i
+        push    bc                      ; -> HL = char / 0
+        call    arg_ptr_rt              ; DE preserved
+        ld      a, h
+        or      l
+        jr      z, rach_done
+        ld      a, d
+        or      a
+        jr      nz, rach_none
+rach_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, rach_done_ch
+        ld      a, e
+        or      a
+        jr      z, rach_done_ch
+        inc     hl
+        dec     e
+        jr      rach_lp
+rach_done_ch:
+        ld      l, (hl)
+        ld      h, 0
+        jr      rach_done
+rach_none:
+        ld      hl, 0
+rach_done:
+        pop     bc
+        ret
+rt_fopena:                              ; HL = n, A mode
+        push    af                      ; -> HL = 1 / 0
+        call    arg_ptr_rt
+        ld      a, h
+        or      l
+        jr      z, rfoa_fail
+        pop     af
+        jp      rt_fopen                ; HL name, A mode
+rfoa_fail:
+        pop     af
+        ld      hl, 0
+        ret
+rt_exitn:                               ; HL = exit code
+        ld      (exit_code), hl         ; never returns
+        jp      rt_unwind
 
 ; ---------------------------------------------------------------
 ; files (CFIO, single open) and PRMODE

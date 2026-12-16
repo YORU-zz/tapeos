@@ -48,6 +48,11 @@ JP リソースとして WICS ランタイム所有と明記し、
 HOOKSV v2 で登録形式へ寄せる前提です
 （interface-spec §1.4・§2.15）。
 
+引数接口 `ARGC`／`ARGCH`／`FOPENA`／`EXIT` が
+使えます。ソースファイル実行時はソース名を隠し、
+コンパイル版と同じ引数が見えます。WICS 版ツール
+（[wics-tools.md](wics-tools.md)）が利用者です。
+
 ## 制限
 
 - ソース上限 8KB（0x7000–0x8FFF）。変数は64個まで、

@@ -132,6 +132,10 @@ RT_BEEP         equ     36
 RT_FOR_NEXT     equ     37
 RT_PRINT_SPACE  equ     38
 RT_SET_LINE     equ     39
+RT_ARGC         equ     40
+RT_ARGCH        equ     41
+RT_FOPENA       equ     42
+RT_EXITN        equ     43
 
         org     04000h
         jp      wicsc_main
@@ -867,6 +871,8 @@ stmt_table:
         dw      st_beep
         db      5, "VLIST"
         dw      st_vlist
+        db      4, "EXIT"
+        dw      pf_exit
         db      0
 kw_else:
         db      4, "ELSE"
@@ -2167,6 +2173,18 @@ pp_name:
         ld      hl, fn_fput
         call    name_is
         jp      c, pf_fput
+        ld      hl, fn_argc
+        call    name_is
+        jp      c, pf_argc
+        ld      hl, fn_argch
+        call    name_is
+        jp      c, pf_argch
+        ld      hl, fn_fopena
+        call    name_is
+        jp      c, pf_fopena
+        ld      hl, fn_exit
+        call    name_is
+        jp      c, pf_exit
         ; variable or array element
         call    find_slot               ; A = index
         push    af
@@ -2383,6 +2401,58 @@ pf_fput:
         call    fn_arg1
         ld      a, RT_FPUT
         jp      emit_call_rt
+pf_argc:
+        call    opt_empty_parens
+        ld      a, RT_ARGC
+        jp      emit_call_rt
+pf_argch:
+        call    skip_sp
+        cp      '('
+        jp      nz, pp_err
+        call    getch
+        call    parse_expr              ; n -> HL
+        ld      a, 0e5h                 ; PUSH HL
+        call    emit_b
+        call    expect_comma
+        call    parse_expr              ; i -> HL
+        call    skip_sp
+        cp      ')'
+        jp      nz, pp_err
+        call    getch
+        ld      a, 0ebh                 ; EX DE,HL (DE=i)
+        call    emit_b
+        ld      a, 0e1h                 ; POP HL (n)
+        call    emit_b
+        ld      a, RT_ARGCH
+        jp      emit_call_rt
+pf_exit:
+        call    fn_arg1
+        ld      a, RT_EXITN
+        jp      emit_call_rt
+; FOPENA(n,"r"|"w"): open argv[n] (spec 1.6).
+pf_fopena:
+        call    skip_sp
+        cp      '('
+        jp      nz, pp_err
+        call    getch
+        call    parse_expr              ; n -> HL
+        ld      a, 0e5h                 ; PUSH HL
+        call    emit_b
+        call    expect_comma
+        ld      de, modebuf
+        call    parse_string_arg
+        call    skip_sp
+        cp      ')'
+        jp      nz, pp_err
+        call    getch
+        ld      a, 0e1h                 ; POP HL (n)
+        call    emit_b
+        ld      a, 03eh                 ; LD A,mode
+        call    emit_b
+        ld      a, (modebuf)
+        call    emit_b
+        ld      a, RT_FOPENA
+        jp      emit_call_rt
 ; FOPEN("name","r"|"w"): HL = name, A = mode char.
 pf_fopen:
         call    skip_sp
@@ -2478,6 +2548,14 @@ fn_fget:
         db      "FGET", 0
 fn_fput:
         db      "FPUT", 0
+fn_argc:
+        db      "ARGC", 0
+fn_argch:
+        db      "ARGCH", 0
+fn_fopena:
+        db      "FOPENA", 0
+fn_exit:
+        db      "EXIT", 0
 
 ; name_is: HL = NUL-terminated name; carry if namebuf
 ; equals it.
@@ -3571,6 +3649,8 @@ test_src:
         db      "220 INPUT R,A(2)", 0ah
         db      "230 ASM 3E 41", 0ah
         db      "240 VLIST:REM comment", 0ah
+        db      "245 R=ARGC+ARGCH(0,0)+FOPENA(0,", 22h, "r", 22h, ")", 0ah
+        db      "246 IF R<0 THEN EXIT(1)", 0ah
         db      "250 END", 0ah
         db      "300 R=R+10:RETURN", 0ah
 test_src_end:

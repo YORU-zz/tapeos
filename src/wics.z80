@@ -106,6 +106,7 @@ wics_main:
         call    vars_clear
         xor     a
         ld      (exit_code), a
+        ld      (arg_base), a
         ld      (prmode), a
         ld      (file_open), a
         ld      (prt_open), a
@@ -145,6 +146,7 @@ usage_err:
 ; argument form: load and run the named source file.
 run_file_arg:
         ld      a, 1
+        ld      (arg_base), a            ; argv[0] is the source
         ld      (STATUS + 6), a
         ld      a, 0
         call    arg_nth
@@ -1045,6 +1047,8 @@ stmt_table:
         dw      st_beep
         db      5, "VLIST"
         dw      st_vlist
+        db      4, "EXIT"
+        dw      pf_exit
         db      0
 
 st_end:
@@ -2147,12 +2151,14 @@ pe_lp:
         pop     de
         ld      a, h
         or      l
+        jr      nz, pe_one
         ld      a, d
         or      e
-        or      a
+        jr      nz, pe_one
         ld      hl, 0
-        ret     z
-        inc     hl
+        jr      pe_lp
+pe_one:
+        ld      hl, 1
         jr      pe_lp
 kw_or:
         db      2, "OR"
@@ -2498,6 +2504,18 @@ pp_name:
         ld      hl, fn_fput
         call    name_is
         jp      c, pf_fput
+        ld      hl, fn_argc
+        call    name_is
+        jp      c, pf_argc
+        ld      hl, fn_argch
+        call    name_is
+        jp      c, pf_argch
+        ld      hl, fn_fopena
+        call    name_is
+        jp      c, pf_fopena
+        ld      hl, fn_exit
+        call    name_is
+        jp      c, pf_exit
         ; variable or array element
         call    find_slot               ; HL = slot
         ld      (for_slot), hl
@@ -2706,6 +2724,113 @@ pf_fput:
         ret     z
         ld      a, e
         jp      CFIO_BASE + 13
+pf_argc:
+        call    opt_empty_parens
+        call    get_argc                ; HL = argc
+        ld      a, (arg_base)
+        ld      e, a
+        ld      d, 0
+        or      a
+        sbc     hl, de
+        ret     nc
+        ld      hl, 0
+        ret
+; arg_ptr: HL = n -> HL = argv[n + arg_base] or 0.
+; The interpreter's own source name is argv[0] in
+; argument form, so arg_base = 1 there and a tool
+; sees the same arguments interpreted or compiled.
+arg_ptr:
+        ld      a, h
+        or      a
+        jr      nz, ap_none
+        ld      a, (arg_base)
+        add     a, l
+        jr      c, ap_none
+        call    arg_nth                 ; carry = out of range
+        ret     nc
+ap_none:
+        ld      hl, 0
+        ret
+pf_argch:
+        call    skip_sp
+        cp      '('
+        jp      nz, pp_err
+        call    getch
+        call    parse_expr              ; n
+        push    hl
+        call    expect_comma
+        call    parse_expr              ; i
+        ld      (arg_i), hl
+        call    skip_sp
+        cp      ')'
+        jp      nz, pp_err
+        call    getch
+        pop     hl
+        call    arg_ptr
+        ld      a, h
+        or      l
+        ret     z                       ; no such argument
+        ld      de, (arg_i)
+        ld      a, d
+        or      a
+        jr      nz, pach_none           ; index too large
+pach_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, pach_done            ; end of string
+        ld      a, e
+        or      a
+        jr      z, pach_done
+        inc     hl
+        dec     e
+        jr      pach_lp
+pach_done:
+        ld      l, (hl)
+        ld      h, 0
+        ret
+pach_none:
+        ld      hl, 0
+        ret
+pf_fopena:
+        call    skip_sp
+        cp      '('
+        jp      nz, pp_err
+        call    getch
+        call    parse_expr              ; n
+        push    hl
+        call    expect_comma
+        call    parse_string_arg2       ; modebuf
+        call    skip_sp
+        cp      ')'
+        jp      nz, pp_err
+        call    getch
+        pop     hl
+        call    arg_ptr
+        ld      a, h
+        or      l
+        jr      z, pfo_fail
+        ld      (arg_name), hl
+        ld      a, (file_open)
+        or      a
+        jr      nz, pfo_fail
+        ld      a, (prt_open)
+        or      a
+        jr      nz, pfo_fail
+        call    cfio_ensure
+        jr      c, pfo_fail
+        ld      hl, (arg_name)
+        ld      a, (modebuf)
+        call    CFIO_BASE + 4
+        jr      c, pfo_fail
+        ld      a, 1
+        ld      (file_open), a
+        ld      hl, 1
+        ret
+pf_exit:
+        call    fn_arg1
+        ld      a, l
+        ld      (exit_code), a
+        jp      prog_end                ; never returns here
 pf_fopen:
         call    skip_sp
         cp      '('
@@ -2801,6 +2926,14 @@ fn_fget:
         db      "FGET", 0
 fn_fput:
         db      "FPUT", 0
+fn_argc:
+        db      "ARGC", 0
+fn_argch:
+        db      "ARGCH", 0
+fn_fopena:
+        db      "FOPENA", 0
+fn_exit:
+        db      "EXIT", 0
 
 ; name_is: HL = NUL-terminated name; carry if namebuf
 ; equals it (namebuf is zero padded to 12).
@@ -3598,6 +3731,8 @@ test_src:
         db      "120 R=0:GOTO 150", 0ah
         db      "130 R=0:GOTO 150", 0ah
         db      "140 R=R+5+(17 MOD 5)-2", 0ah
+        db      "145 IF ARGC<>1 OR ARGCH(0,0)<>45 THEN R=0", 0ah
+        db      "146 IF R=0 OR R=110 THEN R=R ELSE R=0", 0ah
         db      "150 PRINT ", 22h, "WICS", 22h, ";R", 0ah
         db      "160 END", 0ah
         db      "200 R=R+10:RETURN", 0ah
@@ -3648,6 +3783,12 @@ run_sp:
         dw      0
 exit_code:
         db      0
+arg_base:
+        db      0
+arg_i:
+        dw      0
+arg_name:
+        dw      0
 err_code:
         db      0
 prmode:

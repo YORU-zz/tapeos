@@ -1339,6 +1339,9 @@ tools/putfiles build/uni3.d88 --fs1 \
     build/wicsc.bin WICSC 0x4000 \
     build/cfio.bin CFIO 0x9000 \
     src/SAMPLE.WIC SAMPLE.WIC 0 \
+    src/WCAT.WIC WCAT.WIC 0 \
+    src/WWC.WIC WWC.WIC 0 \
+    src/WGREP.WIC WGREP.WIC 0 \
     build/hooksv.bin HOOKSV 0x4000 \
     build/hooktst.bin HOOKTST 0x4000 \
     build/jcon.bin JCON 0x4000 \

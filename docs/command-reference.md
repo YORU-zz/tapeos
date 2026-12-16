@@ -593,6 +593,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 - `r wics` → `g 4000` で対話形式（行番号編集、RUN／LIST／NEW／VLIST／LOAD／SAVE／BYE）、`g 4000 SAMPLE.WIC` でソースファイルを実行して戻ります（引数形式、バナーなし、終了コードつき）。`g 4000 -t` は自己検証です。
 - 実行中は RST 28H 面（C＝機能番号 0〜27 → IOCS、§1.4）を X1 側に新設して設置し、終了時に旧ベクタへ復帰します。
 - `r wicsc` → `g 4000 SAMPLE.WIC SAMPLE` でランタイム込み単体実行ファイルを生成します（文と1対1コード生成、最適化なし、同一ソース2回コンパイルでバイト一致）。`ASM` 文で機械語バイト列を埋め込めます。引数形式は無言で終了コードつき、`g 4000 -t` は自己検証です。セルフコンパイル段3は後置です。
+- WICS版ツール WCAT.WIC／WWC.WIC／WGREP.WIC（CAT／WC／GREPのWICSソース変換、引数接口 ARGC／ARGCH／FOPENA／EXIT を追加）も uni3.d88 に収録しています。詳細：[programs/wics-tools.md](programs/wics-tools.md)
 - 詳細：[programs/wics.md](programs/wics.md)、[programs/wicsc.md](programs/wicsc.md)、言語仕様は [lang-wics.md](lang-wics.md)
 
 ### GRAMSV／GRMTST：GRAM リソース管理層
