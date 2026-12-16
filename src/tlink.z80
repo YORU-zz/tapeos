@@ -1,9 +1,9 @@
-; toslink.z80 - TOSLINK: on-machine linker for
+; tlink.z80 - TLINK: on-machine linker for
 ; TOSOBJ 1 object files (TOSD program, load 0x4000).
 ; Roadmap 189.
 ;
 ; Links relocatable / absolute TOSOBJ 1 modules (the
-; text object format of the host objasm / toslink,
+; text object format of the host objasm / tlink,
 ; OBJECT.md in the development tree) into one flat
 ; binary file, on the machine: BASE REL modules are
 ; packed sequentially from the base argument, BASE
@@ -13,11 +13,11 @@
 ; pseudo-symbol) are applied.  The output image spans
 ; the lowest placed address to the highest end, gaps
 ; zero-filled -- the same image semantics as the host
-; toslink, so the result compares byte-for-byte with
+; tlink, so the result compares byte-for-byte with
 ; a host link of the same modules.  The output file's
 ; TOSD load address is the lowest placed address.
 ;
-; Run: R TOSLINK, then
+; Run: R TLINK, then
 ;   G 4000 [-v] [-d0|-d1] OUT BASE IN1 [IN2 ...]
 ;   G 4000 [-v] [-d0|-d1] OUT BASE @LIST
 ; OUT and INn are TOSD file names (<= 10 chars) on
@@ -48,7 +48,7 @@
 ; are always shown.  -V / --version as the first
 ; argument prints the banner only (veropt.inc).
 ;
-; Placement mirrors the host toslink: modules are
+; Placement mirrors the host tlink: modules are
 ; placed in argument order; a REL module goes to the
 ; packing pointer (initially BASE) and advances it
 ; past itself; an absolute module goes to its BASE
@@ -90,7 +90,7 @@
 ;
 ; The FS1 layer is the embedded fs1prog.inc copy
 ; (the DEL / TAR pattern); no other disk file is
-; needed, so TOSLINK alone on a disk is enough
+; needed, so TLINK alone on a disk is enough
 ; (disk-inclusion guide).  X1 / PC-8801 IOCS table
 ; (0xE400) in this build; no MZ variant yet.
 ;
@@ -2136,7 +2136,7 @@ msg_verb_short: db      "-v", 0
 msg_verb_long:  db      "--verbose", 0
 msg_d0:         db      "-d0", 0
 msg_d1:         db      "-d1", 0
-msg_banner:     db      "TOSLINK - TOSOBJ 1 LINKER", 13, 10, 0
+msg_banner:     db      "TLINK - TOSOBJ 1 LINKER", 13, 10, 0
 msg_usage:      db      "G 4000 [-v] [-d0|-d1] OUT BASE IN1 [IN2...]", 13, 10
                 db      "G 4000 [-v] [-d0|-d1] OUT BASE @LIST", 13, 10
                 db      "BASE = HEX PACKING START FOR REL MODULES", 13, 10, 0

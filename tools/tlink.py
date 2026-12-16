@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# toslink.py -- the TapeOS linker (roadmap 77).
+# tlink.py -- the TapeOS linker (roadmap 77).
 #
 # Links TOSOBJ modules (objasm.py / bin2obj.py) into one flat
 # binary: places each module's segment, resolves PUBLIC symbols
@@ -18,7 +18,7 @@
 #                 at or above the pointer advances it too)
 #
 # Usage:
-#   toslink.py --out out.bin [--map map.txt] [--sym sym.txt]
+#   tlink.py --out out.bin [--map map.txt] [--sym sym.txt]
 #              [--base ADDR] [--at ADDR mod.obj]... mod.obj...
 #
 # Relocation semantics: for REL off TYPE SYM ADDEND the linker
@@ -212,7 +212,7 @@ def main(argv):
                 pointer = addr + len(mod.data)
         image, globals_ = link(modules, placements)
     except LinkError as e:
-        sys.stderr.write("toslink: %s\n" % e)
+        sys.stderr.write("tlink: %s\n" % e)
         return 1
     lo, hi = min(image), max(image)
     blob = bytes(image.get(a, 0) for a in range(lo, hi + 1))
@@ -227,7 +227,7 @@ def main(argv):
                            len(mod.data), mod.path))
     if sym_path:
         with open(sym_path, "w", encoding="utf-8") as f:
-            f.write("; toslink symbol file for %s\n" % out)
+            f.write("; tlink symbol file for %s\n" % out)
             for name in sorted(globals_):
                 f.write("%s = 0x%04x\n" % (name, globals_[name]))
             for mod in modules:

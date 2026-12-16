@@ -2,7 +2,7 @@
 
 機上セルフビルド用の小さい make です。依存関係をたどり、
 古くなったターゲットだけレシピ（外部プログラムの実行）を
-走らせます。NEWASM／TOSLINK と組み合わせて、アセンブルと
+走らせます。NEWASM／TLINK と組み合わせて、アセンブルと
 リンクの手順を Makefile に書いて回す用途を想定しています。
 X1 専用で、`images/uni3.d88` に収録しています。
 
@@ -99,6 +99,6 @@ HELLO: HELLO.S
 ## 関連文書
 
 - [newasm.md](newasm.md)（NEWASM：アセンブラ）
-- [toslink.md](toslink.md)（TOSLINK：機上リンカー）
+- [tlink.md](tlink.md)（TLINK：機上リンカー）
 - [tshell.md](tshell.md)（TSHELL：常駐席を共有する小さいシェル）
 - [../interface-spec.md](../interface-spec.md) §1.6（引数規約）、§3.7.2（FS1 ver.1 と mtime）

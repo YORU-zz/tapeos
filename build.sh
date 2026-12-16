@@ -96,7 +96,7 @@
 #   ren.bin           REN rename in place: TOSD legacy/FS1/
 #                     RAMDISK, CP/M, FAT12, Hu-BASIC
 #                     (TOSD program, load 0x4000)
-#   toslink.bin       TOSLINK on-machine linker for TOSOBJ 1
+#   tlink.bin       TLINK on-machine linker for TOSOBJ 1
 #                     modules (TOSD program, load 0x4000;
 #                     roadmap 189)
 #   cc/CC             CC full K&R C compiler, resident image
@@ -105,7 +105,7 @@
 #   cc/CC1.OVL..CCB.OVL  CC overlay files (11, seat 0xC000,
 #                     cap 6144 bytes each)
 #   cc/CCRT.OBJ etc.  CC library objects (CCRT/STDIO/PRINTF/
-#                     STRING/STDLIB) and LINK.LST for TOSLINK
+#                     STRING/STDLIB) and LINK.LST for TLINK
 #   tapeos.d88        bootable disk image of the M1 program
 #   shell.d88         bootable disk image of the shell
 #   mced.d88          bootable shell disk with the MCED program file
@@ -122,7 +122,7 @@
 #   smallc.d88        bootable shell disk with SCC/SCI and samples
 #   cc.d88            bootable shell disk with CC + overlays,
 #                     library objects/headers, SAMPLE.C,
-#                     TOSLINK and TMAKE (the CC set alone is
+#                     TLINK and TMAKE (the CC set alone is
 #                     over 90KB, so it does not fit uni3.d88)
 #   yahbi.d88         one-load YAHBI (Hu-BASIC interpreter) package:
 #                     boots straight to the BASIC prompt, with
@@ -345,17 +345,17 @@ n = os.path.getsize("build/ren.bin")
 assert n <= 0x3000, f"ren.bin too big: {n}"
 print(f"ren.bin: {n} bytes (cap 12288) PASS")
 PYEOF
-# TOSLINK (roadmap 189, on-machine TOSOBJ 1 linker):
+# TLINK (roadmap 189, on-machine TOSOBJ 1 linker):
 # the binary must stay below its DIRBUF seat at
 # 0x5800 (load 0x4000, cap 0x1800); the sector
 # buffers, symbol tables and the staged image share
-# 0x5800..0xCFFF (see src/toslink.z80).
-"$PASMO" src/toslink.z80 build/toslink.bin build/toslink.lst
+# 0x5800..0xCFFF (see src/tlink.z80).
+"$PASMO" src/tlink.z80 build/tlink.bin build/tlink.lst
 python3 - <<'PYEOF'
 import os
-n = os.path.getsize("build/toslink.bin")
-assert n <= 0x1800, f"toslink.bin too big: {n}"
-print(f"toslink.bin: {n} bytes (cap 6144) PASS")
+n = os.path.getsize("build/tlink.bin")
+assert n <= 0x1800, f"tlink.bin too big: {n}"
+print(f"tlink.bin: {n} bytes (cap 6144) PASS")
 PYEOF
 # NEWFILE (roadmap 134, zero-size file creation): the
 # binary must stay below the DIRBUF/IDXBUF seats at
@@ -852,7 +852,7 @@ PASMO="$PASMO" tools/mkreloc tapeos_yahbi.z80 machine_x1.inc \
 # generation is a host cross-build (gcc builds a host CC from
 # src/cc00.c..cc34.c + src/hostplat.c, the host CC compiles
 # every TU, pasmo assembles src/ccrt.z80 and the overlay
-# manager, tools/toslink.py links); from the second
+# manager, tools/tlink.py links); from the second
 # generation the on-machine CC regenerates itself.  Resident
 # cap 32768 bytes (0x4000..0xBFFF), overlay seat 0xC000 cap
 # 6144 bytes; tools/ccbuild.py checks both and fails the
@@ -937,7 +937,7 @@ tools/putfiles build/shell.d88 --fs1 \
     build/less.bin LESS 0x4000 \
     build/tvi.bin TVI 0x4000 \
     build/tshell.bin TSHELL 0x4000 \
-    build/toslink.bin TOSLINK 0x4000 \
+    build/tlink.bin TLINK 0x4000 \
     build/dir.bin DIR 0x4000 \
     build/fsutil.bin FSUTIL 0x4000 \
     build/pathrun.bin PATHRUN 0x4000 \
@@ -988,7 +988,7 @@ tools/putfiles build/fd.d88 --fs1 \
     build/newfile.bin NEWFILE 0x4000 \
     build/tvi.bin TVI 0x4000 \
     build/tshell.bin TSHELL 0x4000 \
-    build/toslink.bin TOSLINK 0x4000 \
+    build/tlink.bin TLINK 0x4000 \
     build/dir.bin DIR 0x4000 \
     build/fsutil.bin FSUTIL 0x4000 \
     build/pathrun.bin PATHRUN 0x4000 \
@@ -1133,7 +1133,7 @@ tools/putfiles build/smallc.d88 --fs1 \
     src/fea.scm FEA.SCM 0 \
     src/feb.scm FEB.SCM 0
 # CC disk: shell + CC resident/overlays + library objects
-# and headers + SAMPLE.C + TOSLINK/TMAKE, plus FSMVEN/
+# and headers + SAMPLE.C + TLINK/TMAKE, plus FSMVEN/
 # FS2MOD/FS2UTL (FS1 directory scan beyond the legacy
 # 15 entries; without them CC8.OVL and later files are
 # invisible), EPOOL (EMM overlay cache; without it overlay
@@ -1177,7 +1177,7 @@ tools/putfiles build/cc.d88 --fs1 \
     src/string.h STRING.H 0 \
     src/stdlib.h STDLIB.H 0 \
     src/ccsample.c SAMPLE.C 0 \
-    build/toslink.bin TOSLINK 0x4000 \
+    build/tlink.bin TLINK 0x4000 \
     build/tmake.bin TMAKE 0x4000 \
     build/tvi.bin TVI 0x4000 \
     build/dir.bin DIR 0x4000 \
@@ -1241,7 +1241,7 @@ tools/putfiles build/ep56.d88 --fs1 \
 # Both boot standalone.  KSCED's font (MISAKI8) lives on
 # disk 1 only: run MDV on disk 1 first so the font lands
 # in the EMM pool (MDVFONT), then swap disks and KSCED
-# reuses it.  See docs/uni-disk.md.  TOSLINK (roadmap
+# reuses it.  See docs/uni-disk.md.  TLINK (roadmap
 # 189, 24 blocks) does not fit either disk (uni 1 free
 # block, uni2 0), so it ships on shell.d88 / fd.d88
 # only until a redistribution frees space.  CAPDET moved
@@ -1376,7 +1376,7 @@ tools/putfiles build/uni2.d88 --fs1 \
 # again, so DATE/TIME/CAL/HELP/KANJI moved here from
 # disk 1 and RMM/STDIOTST from disk 2; the room also
 # takes the FS1 ver.1 set (FSMVEN/FS2MOD/FS2UTL/
-# FSUTIL/PATHRUN) and TSHELL/DIFF/PATCH/RCS/TOSLINK,
+# FSUTIL/PATHRUN) and TSHELL/DIFF/PATCH/RCS/TLINK,
 # which never fit the two-disk set.  Boots standalone.
 tools/mkd88 build/bootstub.bin build/uni3.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/uni3.d88 --fs1 \
@@ -1423,7 +1423,7 @@ tools/putfiles build/uni3.d88 --fs1 \
     build/diff.bin DIFF 0x4000 \
     build/patch.bin PATCH 0x4000 \
     build/rcs.bin RCS 0x4000 \
-    build/toslink.bin TOSLINK 0x4000 \
+    build/tlink.bin TLINK 0x4000 \
     build/tmake.bin TMAKE 0x4000 \
     build/gwdrv.bin GWDRV 0x9000 \
     build/gwtst.bin GWTST 0x4000 \

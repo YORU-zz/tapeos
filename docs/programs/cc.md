@@ -4,7 +4,7 @@ TapeOS 上で動く C コンパイラです。SmallC（SCC／SCI）と違い、
 構造体・共用体・列挙型・ビットフィールド・`long`・関数
 ポインタ・可変長引数まで扱う、ほぼフルセットの C を
 コンパイルして TOSOBJ 1 オブジェクトを出力します。リンクは
-TOSLINK が行います。言語仕様は [../lang-cc.md](../lang-cc.md)
+TLINK が行います。言語仕様は [../lang-cc.md](../lang-cc.md)
 を参照してください。
 
 収録は専用盤 `images/cc.d88` です。CC 一式（常駐 32,729
@@ -14,7 +14,7 @@ UNI DISK 3枚目（`images/uni3.d88`）の空きに収まらないため、
 cc.d88 には CC と `CC1.OVL`〜`CCB.OVL`、ライブラリ
 オブジェクト（`CCRT.OBJ`／`STDIO.OBJ`／`PRINTF.OBJ`／
 `STRING.OBJ`／`STDLIB.OBJ`）とヘッダ（`STDIO.H`／
-`STRING.H`／`STDLIB.H`）、サンプル `SAMPLE.C`、TOSLINK、
+`STRING.H`／`STDLIB.H`）、サンプル `SAMPLE.C`、TLINK、
 TMAKE、FSMVEN／FS2MOD／FS2UTL（FS1 目録走査）、EPOOL、
 CFIO、HOOKSV、作業用の TVI／DIR／COPY／DEL／REBUILD が
 入っています。空きは約90KBあり、そのまま
@@ -51,7 +51,7 @@ g 4000 -V
 ```
 r cc
 g 4000 SAMPLE.C SAMPLE.OBJ
-r toslink
+r tlink
 g 4000 SAMPLE 4000 @LINK.LST
 r sample
 g 4000
@@ -153,7 +153,7 @@ CC のソースは `src/cc00.c`〜`src/cc34.c` と `src/cc.h`、
 第一世代はホストでのクロスビルドです。`tools/ccbuild.py`
 が gcc でホスト版 CC を作り、その CC で全翻訳単位を
 コンパイルし、pasmo でランタイムとオーバーレイ管理者を
-アセンブルし、`tools/toslink.py` でリンクします。
+アセンブルし、`tools/tlink.py` でリンクします。
 `./build.sh` の一部として実行され、常駐上限（32,768
 バイト）とオーバーレイ席容量（6,144バイト）を検査して、
 超えればビルドを失敗させます。ホスト側の前提は gcc
@@ -188,9 +188,9 @@ CC のソースは `src/cc00.c`〜`src/cc34.c` と `src/cc.h`、
   満杯などで書き込みが途中で終わっても、現状は成功と
   区別が付かない場合があります。
 - サンプルの機上リンクは、CFIO 版3で大きくなった
-  stdio を含むと TOSLINK の出力スパン上限を超え、
+  stdio を含むと TLINK の出力スパン上限を超え、
   `IMAGE TOO BIG (SPAN + SYMBOLS)` になります（実測。
-  ホスト側 `tools/toslink.py` ではリンクでき、生成
+  ホスト側 `tools/tlink.py` ではリンクでき、生成
   プログラムは機上で `CC SAMPLE OK` まで動きます）。
 - 実機での動作、FD のみ（EMM 無し）でのフルコンパイル
   所要時間、深い再帰を含むソースでのスタック消費は
@@ -201,7 +201,7 @@ CC のソースは `src/cc00.c`〜`src/cc34.c` と `src/cc.h`、
 ## 関連文書
 
 - [../lang-cc.md](../lang-cc.md)（CC 言語仕様とライブラリ）
-- [toslink.md](toslink.md)（TOSLINK：機上リンカー）
+- [tlink.md](tlink.md)（TLINK：機上リンカー）
 - [tmake.md](tmake.md)（TMAKE：依存関係による再ビルド）
 - [smallc.md](smallc.md)（SmallC：SCC／SCI。CC とは別系統）
 - [jcon.md](jcon.md)（JCON：日本語コンソール。CC は EMM モードで GRAM 競合なし、常駐席は競合）

@@ -83,7 +83,7 @@ CC（`images/cc.d88` 収録、[programs/cc.md](programs/cc.md)）
 
 - CC は1回の起動で1つのソースファイルをコンパイルし、
   TOSOBJ 1 オブジェクトを1つ出力します。分割コンパイルは
-  翻訳単位ごとに CC を回し、TOSLINK でまとめる形です
+  翻訳単位ごとに CC を回し、TLINK でまとめる形です
   （TMAKE で依存関係を書けます）。
 - 生成プログラムの入口は `main` です。`main(argc, argv)`
   の形ではシェルの引数が渡ります（`argv` は `char **`）。
@@ -184,6 +184,6 @@ CC（`images/cc.d88` 収録、[programs/cc.md](programs/cc.md)）
 ## 関連文書
 
 - [programs/cc.md](programs/cc.md)（CC の起動形式と構成）
-- [programs/toslink.md](programs/toslink.md)（TOSLINK）
+- [programs/tlink.md](programs/tlink.md)（TLINK）
 - [programs/tmake.md](programs/tmake.md)（TMAKE）
 - [lang-smallc.md](lang-smallc.md)（SmallC 言語仕様）

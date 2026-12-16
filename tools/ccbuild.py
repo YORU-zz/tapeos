@@ -6,7 +6,7 @@
 # a host CC, that host CC compiles every TU (compiler,
 # platform layer, library, sample) into TOSOBJ 1 objects,
 # pasmo assembles the runtime (src/ccrt.z80) and the overlay
-# manager (tools/ccovl.z80.tmpl), and tools/toslink.py links
+# manager (tools/ccovl.z80.tmpl), and tools/tlink.py links
 # the resident image (CC, load 0x4000) and the 11 overlay
 # files (CC1.OVL..CCB.OVL, seat 0xC000, cap 6144 bytes).
 # From the second generation on, the on-machine CC is the
@@ -26,7 +26,7 @@ ROOT = os.path.dirname(os.path.dirname(
 SRC = os.path.join(ROOT, "src")
 OUT = os.path.join(ROOT, "build", "cc")
 OBJ = os.path.join(OUT, "obj")
-TOSLINK = os.path.join(ROOT, "tools", "toslink.py")
+TLINK = os.path.join(ROOT, "tools", "tlink.py")
 TMPL = os.path.join(ROOT, "tools", "ccovl.z80.tmpl")
 PASMO = os.environ.get("PASMO", "pasmo")
 GCC = os.environ.get("GCC", "gcc")
@@ -252,7 +252,7 @@ def main():
     open(f"{OBJ}/ccstubs.obj", "w").write("\n".join(lines) + "\n")
 
     # resident link
-    cmd = [sys.executable, TOSLINK, "--out", f"{OUT}/CC",
+    cmd = [sys.executable, TLINK, "--out", f"{OUT}/CC",
            "--map", f"{OUT}/cc-resident.map",
            "--sym", f"{OUT}/cc-resident.sym",
            "--base", "0x4000", f"{OBJ}/ccrt_cc.obj",
@@ -288,12 +288,12 @@ def main():
             "\n".join(lines) + "\n")
         name = "CC%s.OVL" % (gi if gi < 10
                              else chr(ord('A') + gi - 10))
-        run([sys.executable, TOSLINK, "--out", f"{OUT}/{name}",
+        run([sys.executable, TLINK, "--out", f"{OUT}/{name}",
              "--map", f"{OUT}/cc-ovl{gi}.map",
              "--at", hex(SEAT), f"{OBJ}/ccabs{gi}.obj",
              "--base", hex(SEAT)] +
             [f"{OBJ}/{tu}.obj" for tu in grp])
-    # library staging for on-machine TOSLINK
+    # library staging for on-machine TLINK
     for src_name, dst in [("ccrt", "CCRT.OBJ"),
                           ("stdio", "STDIO.OBJ"),
                           ("printf", "PRINTF.OBJ"),
@@ -301,7 +301,7 @@ def main():
                           ("stdlib", "STDLIB.OBJ")]:
         shutil.copy(f"{OBJ}/{src_name}.obj",
                     os.path.join(OUT, dst))
-    # TOSLINK @LIST form: the direct form's command
+    # TLINK @LIST form: the direct form's command
     # line exceeds the 64-byte shell arg buffer.
     open(os.path.join(OUT, "LINK.LST"), "w").write(
         "CCRT.OBJ\nSAMPLE.OBJ\nSTDIO.OBJ\n"
