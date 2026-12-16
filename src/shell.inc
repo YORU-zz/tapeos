@@ -121,10 +121,9 @@ seq_dispatch:
         jp      z, cmd_help
         cp      'D'
         jp      z, cmd_dump
-        cp      'E'
-        jp      z, cmd_exam
-        cp      'M'
-        jp      z, cmd_mod
+        ; E/M (examine/modify, byte write) moved to the
+        ; external MON command; the built-in monitor is
+        ; the minimal rescue pair D + G/J only.
         cp      'G'
         jp      z, cmd_go
         cp      'J'

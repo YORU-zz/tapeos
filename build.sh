@@ -92,6 +92,11 @@
 #   width.bin         WIDTH text column switch 40/80
 #   resctl.bin        RESCTL resource control (TMSH i/n/z
 #                     as an external command, X1 classic)
+#   mon.bin           MON standalone machine-language
+#                     monitor (TMSH E/M externalised;
+#                     D/E/M/U/G/Q, U = shared decode
+#                     core; packed on fd.d88 - shell.d88
+#                     and the UNI set have no room)
 #   rgcs.bin          RGCS PCG / gaiji editor (GAIJI8)
 #                     (TOSD program, load 0x4000;
 #                     roadmap 232)
@@ -462,6 +467,17 @@ PYEOF
 # (with GRAMSV/GWDRV/HOOKSV); uni.d88 is exactly full.
 # SYSTST/IMETEST moved uni3 -> uni2 to make room.
 "$PASMO" src/resctl.z80 build/resctl.bin build/resctl.lst
+# MON: standalone monitor. TMSH keeps only D + G/J
+# (minimal rescue); E/M moved here, U disassembles
+# through the shared decode core. Packed on fd.d88
+# only for now (shell.d88 free 3 records, UNI set 0).
+"$PASMO" src/mon.z80 build/mon.bin build/mon.lst
+python3 - <<'PYEOF'
+import os
+n = os.path.getsize("build/mon.bin")
+assert n <= 0x2800, f"mon.bin too big: {n} (tool zone)"
+print(f"mon.bin: {n} bytes (cap 10240) PASS")
+PYEOF
 python3 - <<'PYEOF'
 import os
 n = os.path.getsize("build/resctl.bin")
@@ -1159,7 +1175,8 @@ tools/putfiles build/fd.d88 --fs1 \
     build/diff.bin DIFF 0x4000 \
     build/patch.bin PATCH 0x4000 \
     build/rcs.bin RCS 0x4000 \
-    build/argtest.bin ARGTEST 0x4000
+    build/argtest.bin ARGTEST 0x4000 \
+    build/mon.bin MON 0x4000
 # FSMOD frame proof image (spec 3.7.3): product nucleus
 # and front, test-registry veneer, test module/program.
 # Not a published image; run FSMPRF on it in the harness.

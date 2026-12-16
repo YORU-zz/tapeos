@@ -384,9 +384,9 @@ msg_ver:
         db      "TAPEOS M5 - OUROBO/ROS REPRO PROJECT", 0
 msg_help:
         IF      DEFINED EMMPOOL
-        db      "H D E M G T S A F W R U I C X V N Z L", 13, 10
+        db      "H D G T S A F W R U I C X V N Z L", 13, 10
         ELSE
-        db      "H D E M G T S A F W R U I C X V N L", 13, 10
+        db      "H D G T S A F W R U I C X V N L", 13, 10
         ENDIF
         db      "; SEPARATES COMMANDS ON ONE LINE", 13, 10
         db      "FULL HELP IS THE 'HELP' PROGRAM ON DISK", 13, 10

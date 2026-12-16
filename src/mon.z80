@@ -1,0 +1,451 @@
+; mon.z80 - MON: standalone machine-language monitor
+; (external command). The monitor work that used to be
+; built into TMSH (memory examine / modify, byte write)
+; lives here; TMSH itself keeps only the minimal rescue
+; pair D (dump) and G/J (launch), and the nucleus
+; minimal monitor (front absent) keeps R/G/J/F/H, so a
+; disk that cannot be read still reaches a prompt that
+; can start a program. Decision: kernel/shell concept
+; study, judgement 3 (2026-12-16).
+;
+; Run: R MON, then G 4000. Interactive prompt "MON> ".
+; Commands (addresses and bytes are hex):
+;   D [addr]     dump 128 bytes (hex + ASCII);
+;                omitted addr continues
+;   E addr       examine / modify bytes: per byte
+;                "XXXX: XX " then a line - empty =
+;                next, hex byte = write + next,
+;                "." = quit
+;   M addr b..   write bytes
+;   U [addr]     disassemble 96 bytes of live memory
+;                with the shared decode core
+;                (disasm_core.inc, the same core as
+;                DISASM / EDIS / RDBG); omitted addr
+;                continues
+;   G addr [..]  launch a routine with arguments
+;   J addr [..]  (EXEC_ADDR syscall, RST 08H + 40H;
+;                the routine's RET returns to TMSH,
+;                not to MON - the front is restored)
+;   H or ?       help
+;   Q            quit to TMSH
+;
+; Argument form (roadmap 82): G 4000 D 8000 runs one
+; command and returns without reading keys. E in
+; argument form prints the one byte and returns.
+; -V / --version prints the banner only.
+;
+; Memory map (the classic tool zone):
+;   04000h..        this program (front + shared core)
+;   06800h          DIRBUF (core file layer, unused)
+;   06900h          SECBUF (core sector cache, unused)
+;   06a00h          OUTBUF (core output buffer, unused)
+;   06b00h          INBUF  (command line)
+;   06b80h          LINEBUF (core line assembly)
+;   06c00h..073ffh  LABTAB (1024 labels x 2 bytes)
+;   07400h..07bffh  FDBITS (forced-DB bitset)
+;   07c00h          DRTAB  (data ranges, unused: dr_cnt
+;                   is always 0)
+; U reads live memory in place, so it can disassemble
+; MON itself; the work areas above are overwritten by
+; each U and hold no state between commands.
+
+        org     04000h
+
+; ---- IOCS entries (X1 table at 0xE400) ----
+IOCS_BASE       equ     0e400h
+C_CONOUT        equ     IOCS_BASE + 3 * 2
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+C_CRLF          equ     IOCS_BASE + 3 * 4
+C_GETLIN        equ     IOCS_BASE + 3 * 5
+C_HEXOUT        equ     IOCS_BASE + 3 * 8
+C_HEX16         equ     IOCS_BASE + 3 * 9
+C_DREAD         equ     IOCS_BASE + 3 * 15
+C_DWRITE        equ     IOCS_BASE + 3 * 16
+C_MINFO         equ     IOCS_BASE + 3 * 31
+SYS_EXEC_ADDR   equ     040h
+
+; ---- shared-core work areas / constants ----
+DIRREC          equ     32
+DIRBUF          equ     06800h
+SECBUF          equ     06900h
+OUTBUF          equ     06a00h
+INBUF           equ     06b00h
+LINEBUF         equ     06b80h
+LABTAB          equ     06c00h
+LABMAX          equ     1024
+FDBITS          equ     07400h
+DRTAB           equ     07c00h
+DRMAX           equ     16
+UWIND           equ     96              ; U window bytes
+RANGEMAX        equ     16384           ; core input cap
+
+; ---- error codes (shared core) ----
+E_BIG           equ     6
+E_FILE          equ     7
+E_RANGE         equ     20
+E_LAB           equ     21
+E_NUM           equ     22
+E_DR            equ     23
+E_DIR           equ     24
+
+        jp      mon_start
+
+        include "src/arglib.inc"
+
+mon_start:
+        ld      (saved_sp), sp
+        call    ver_check               ; -V/--version?
+        ret     c                       ; banner only
+        call    get_argc
+        or      a
+        jr      z, mon_loop             ; interactive
+        ; ---- argument form: join argv into INBUF ----
+        ld      a, 1
+        ld      (oneshot), a
+        ld      de, INBUF
+        ld      b, 0                    ; argv index
+mj_lp:
+        ld      a, b
+        push    bc
+        push    de
+        call    arg_nth                 ; hl = argv[b]
+        pop     de
+        pop     bc
+        jr      c, mj_done
+        push    bc
+mj_cp:
+        ld      a, (hl)
+        or      a
+        jr      z, mj_sp
+        ld      (de), a
+        inc     hl
+        inc     de
+        jr      mj_cp
+mj_sp:
+        ld      a, ' '
+        ld      (de), a
+        inc     de
+        pop     bc
+        inc     b
+        jr      mj_lp
+mj_done:
+        xor     a
+        ld      (de), a
+        jp      mon_exec
+
+; ver_check: -V / --version as argv[0] prints the
+; banner only (carry set). Own copy: veropt.inc wants
+; msg_banner, which the shared core already defines
+; for DISASM.
+ver_check:
+        call    get_argc
+        or      a
+        ret     z
+        xor     a
+        call    arg_nth
+        ret     c
+        ld      a, (hl)
+        cp      '-'
+        jr      nz, vc_no
+        inc     hl
+        ld      a, (hl)
+        cp      'V'
+        jr      z, vc_yes
+        cp      '-'
+        jr      nz, vc_no
+vc_yes:
+        ld      hl, mon_banner
+        call    C_PRTMSG
+        scf
+        ret
+vc_no:
+        or      a
+        ret
+
+; ---------------------------------------------------------------
+; Interactive loop
+; ---------------------------------------------------------------
+mon_loop:
+        ld      hl, msg_prompt
+        call    C_PRTMSG
+        call    read_line               ; INBUF, a = length
+        or      a
+        jr      z, mon_loop
+mon_exec:
+        ld      hl, INBUF
+        ld      (txtptr), hl
+        call    skip_sp
+        ld      hl, (txtptr)
+        ld      a, (hl)
+        or      a
+        jp      z, mon_done
+        inc     hl
+        ld      (txtptr), hl
+        call    upcase_a
+        cp      'D'
+        jp      z, c_dump
+        cp      'E'
+        jp      z, c_exam
+        cp      'M'
+        jp      z, c_mod
+        cp      'U'
+        jp      z, c_u
+        cp      'G'
+        jp      z, c_go
+        cp      'J'
+        jp      z, c_go
+        cp      'H'
+        jp      z, c_help
+        cp      '?'
+        jp      z, c_help
+        cp      'Q'
+        jp      z, c_quit
+        ld      hl, msg_q
+        call    C_PRTMSG
+mon_done:
+        ld      a, (oneshot)
+        or      a
+        jr      nz, c_quit
+        jp      mon_loop
+c_quit:
+        ld      sp, (saved_sp)
+        ret
+c_help:
+        ld      hl, msg_help
+        call    C_PRTMSG
+        jp      mon_done
+
+; upcase_a: A = letter -> upper case.
+upcase_a:
+        cp      'a'
+        ret     c
+        cp      'z' + 1
+        ret     nc
+        sub     'a' - 'A'
+        ret
+
+; parse_opt: optional hex address at txtptr.
+; -> carry clear: HL = value; carry set: none given.
+parse_opt:
+        call    skip_sp
+        jp      parse_hex               ; util (txtptr form)
+
+; ---------------------------------------------------------------
+; D [addr] - dump 128 bytes (hex + ASCII), as the old
+; TMSH built-in did; the continuation pointer is ours.
+; ---------------------------------------------------------------
+c_dump:
+        call    parse_opt
+        jr      c, cd_use
+        ld      (dump_ptr), hl
+cd_use:
+        ld      hl, (dump_ptr)
+        ld      b, 8                    ; 8 lines x 16 bytes
+cd_line:
+        push    bc
+        call    C_HEX16                 ; address (hl kept)
+        ld      a, ':'
+        call    C_CONOUT
+        ld      a, ' '
+        call    C_CONOUT
+        push    hl                      ; line start
+        ld      b, 16
+cd_hex:
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        push    bc
+        call    C_HEXOUT
+        ld      a, ' '
+        call    C_CONOUT
+        pop     bc
+        pop     hl
+        djnz    cd_hex
+        pop     hl                      ; line start
+        ld      b, 16
+cd_asc:
+        ld      a, (hl)
+        inc     hl
+        cp      020h
+        jr      c, cd_dot
+        cp      07fh
+        jr      c, cd_ok
+cd_dot:
+        ld      a, '.'
+cd_ok:
+        push    hl
+        push    bc
+        call    C_CONOUT
+        pop     bc
+        pop     hl
+        djnz    cd_asc
+        call    C_CRLF
+        pop     bc
+        djnz    cd_line
+        ld      (dump_ptr), hl
+        jp      mon_done
+
+; ---------------------------------------------------------------
+; E addr - examine/modify bytes interactively (the old
+; TMSH built-in UX). Argument form prints one byte.
+; ---------------------------------------------------------------
+c_exam:
+        call    parse_opt
+        jp      c, mon_err
+ce_loop:
+        push    hl
+        call    C_HEX16
+        ld      a, ':'
+        call    C_CONOUT
+        ld      a, ' '
+        call    C_CONOUT
+        pop     hl
+        push    hl
+        ld      a, (hl)
+        call    C_HEXOUT
+        ld      a, (oneshot)
+        or      a
+        jr      nz, ce_one
+        ld      a, ' '
+        call    C_CONOUT
+        call    read_line               ; a = length
+        pop     hl                      ; hl = address
+        or      a
+        jr      z, ce_next              ; empty -> next
+        ld      a, (INBUF)
+        cp      '.'
+        jp      z, mon_done
+        push    hl                      ; save address
+        ld      hl, INBUF
+        ld      (txtptr), hl
+        call    parse_hex
+        pop     de                      ; de = address
+        jr      c, ce_bad
+        ld      a, l
+        ld      (de), a
+        ex      de, hl
+        jr      ce_next
+ce_bad:
+        ex      de, hl
+        jr      ce_loop                 ; re-prompt same addr
+ce_one:
+        pop     hl
+        call    C_CRLF
+        jp      mon_done
+ce_next:
+        inc     hl
+        jr      ce_loop
+
+; ---------------------------------------------------------------
+; M addr bb [bb ...] - write bytes (old TMSH built-in).
+; ---------------------------------------------------------------
+c_mod:
+        call    parse_opt
+        jp      c, mon_err
+        ld      (mod_ptr), hl
+cm_loop:
+        call    parse_opt
+        jp      c, mon_done             ; no more bytes
+        ld      a, l
+        ld      hl, (mod_ptr)
+        ld      (hl), a
+        inc     hl
+        ld      (mod_ptr), hl
+        jr      cm_loop
+
+; ---------------------------------------------------------------
+; U [addr] - disassemble UWIND bytes of live memory
+; with the shared decode core (memory mode, screen
+; sink), as RDBG's U does.
+; ---------------------------------------------------------------
+c_u:
+        call    parse_opt
+        jr      c, cu_go
+        ld      (u_ptr), hl
+cu_go:
+        xor     a
+        ld      (dr_cnt), a
+        ld      (lab_cnt), a
+        ld      (lab_cnt + 1), a
+        ld      (out_mode), a           ; 0 = screen
+        ld      a, 1
+        ld      (src_mode), a           ; 1 = memory
+        ld      hl, (u_ptr)
+        ld      (src_base), hl
+        ld      hl, UWIND
+        ld      (src_size), hl
+        ld      hl, 0
+        ld      (out_len), hl
+        ld      (out_len + 2), hl
+        ld      hl, 0ffffh
+        ld      (cache_rec), hl
+        call    pass1
+        call    pass15
+        call    pass2
+        ld      hl, (u_ptr)
+        ld      de, UWIND
+        add     hl, de
+        ld      (u_ptr), hl
+        jp      mon_done
+
+; ---------------------------------------------------------------
+; G/J addr [args...] - launch via EXEC_ADDR. The
+; routine's RET returns to TMSH (front restored), not
+; to MON; MON is gone once the target runs, exactly as
+; when TMSH launches a program over its own front.
+; ---------------------------------------------------------------
+c_go:
+        call    parse_opt
+        jp      c, mon_err
+        ex      de, hl                  ; de = target
+        ld      hl, (txtptr)
+        call    skip_sp                 ; txtptr -> args text
+        ld      hl, (txtptr)
+        ex      de, hl                  ; hl = target, de = args
+        rst     008h
+        db      SYS_EXEC_ADDR
+        jp      mon_done                ; safe fallback
+
+mon_err:
+        ld      hl, msg_q
+        call    C_PRTMSG
+        jp      mon_done
+
+; err: shared-core error entry (A = code). MON's U is
+; memory-mode screen output, so the only reachable
+; core errors are label overflow; report and return
+; to the prompt instead of leaving MON.
+err:
+        ld      (err_code), a
+        ld      hl, msg_err
+        call    C_PRTMSG
+        ld      a, (err_code)
+        ld      l, a
+        ld      h, 0
+        call    print_dec
+        call    C_CRLF
+        jp      mon_done
+
+; ---------------------------------------------------------------
+; Data
+; ---------------------------------------------------------------
+oneshot:        db      0
+dump_ptr:       dw      04000h
+u_ptr:          dw      04000h
+mod_ptr:        dw      0
+mon_banner:     db      "MON - MACHINE LANGUAGE MONITOR", 13, 10, 0
+msg_prompt:     db      "MON> ", 0
+msg_q:          db      "?", 13, 10, 0
+msg_help:
+        db      "D [A]: DUMP 128  E A: EXAMINE/MODIFY", 13, 10
+        db      "M A B..: WRITE   U [A]: DISASSEMBLE", 13, 10
+        db      "G/J A [..]: GO (RET TO TMSH)  Q: QUIT", 13, 10, 0
+
+; ---------------------------------------------------------------
+; Shared layers: utility + decode core, verbatim with
+; DISASM / EDIS / RDBG.
+; ---------------------------------------------------------------
+        include "src/disasm_util.inc"
+        include "src/disasm_core.inc"
+
+        end

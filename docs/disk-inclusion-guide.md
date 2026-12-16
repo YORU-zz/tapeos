@@ -129,6 +129,7 @@
 | GRAMON / GRAMOFF | GRAMON / GRAMOFF（各 0x4000） | 付随ファイル依存なし。uni3.d88に収録（uni.d88からは移動）。無い場合はグラフィック面の表示切替ができない（デフォルト非表示のまま。K／MDV／KSCED の表示は各プログラムが自分で有効化する） |
 | RGCS | RGCS（0x4000） | 付随ファイル依存なし。外字フォント GAIJI8（0、任意。無ければ新規作成）の作成・編集。生ダンプ RGCS.PCG の書き出しは tools/mkgaiji の入力。uni3.d88／mdv.d88 に収録（shell.d88 は満杯で未収録） |
 | WIDTH | WIDTH（0x4000） | 付随ファイル依存なし。テキスト桁数 40／80 の切替と現在桁数の表示（ロードマップ232、DISP_MODE 使用のため新核必須）。無い場合は 40 桁のまま。shell.d88／uni3.d88 に収録 |
+| MON | MON（0x4000） | 付随ファイル依存なし。単独機械語モニタ（D／E／M／U／G／Q、U は共有デコード部で逆アセンブル）。標準シェル内蔵だった E／M の分離先で、内蔵は D＋G／J の最小救急用に縮小。fd.d88 に収録（shell.d88 は空き3レコード、UNI セットは空き0で未収録）。詳細は [programs/mon.md](programs/mon.md) |
 | RESCTL | RESCTL（0x4000） | 付随ファイル依存なし。標準シェル `i`／`n`／`z` 相当のリソース管理（RAMDISK裏付け・常駐イメージ・EMM名前層）の外部コマンド版で、TSHELL／TSCMSH からも実行できます。`i g` にはドライブ0の GRAMSV／GWDRV が必要です。shell.d88／uni3.d88 に収録（uni.d88 は満杯で未収録）。収録に伴い SYSTST／IMETEST は uni3.d88 から uni2.d88 へ移動しました |
 | CAPSUM / CAPDET | CAPSUM / CAPDET（各 0x4000、互いに独立） | 付随ファイル依存なし。CAPDETが無くてもCAPSUMのサマリ問い合わせは完結する（表示なし構成向け）。CAPSUMが無いとサマリは引けない |
 | STDIOTST | STDIOTST（0x4000） | 付随ファイル依存なし。stdio ライブラリ自体は `src/stdiolib.inc` として使うプログラムへ組み込む形（要 `src/nmlib.inc`／`src/hooklib.inc` 先行インクルード）で、ディスク上の付随ファイルは要らない。HOOKSV 導入後なら管理者経路、無ければフォールバック経路で実証する |

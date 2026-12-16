@@ -469,6 +469,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | GRAMON／GRAMOFF | グラフィック面の表示切替（GVRAM表示規約） | shell.d88、uni.d88 | [programs/gramon.md](programs/gramon.md) |
 | WIDTH | テキスト桁数の切替（40／80）・現在桁数の表示 | shell.d88、uni3.d88 | [programs/width.md](programs/width.md) |
 | RESCTL | リソース管理（標準シェル i／n／z 相当：RAMDISK裏付け・常駐イメージ・EMM名前層） | shell.d88、uni3.d88 | [programs/resctl.md](programs/resctl.md) |
+| MON | 単独機械語モニタ（D／E／M／U／G／Q、標準シェル E／M の分離先） | fd.d88 | [programs/mon.md](programs/mon.md) |
 | RGCS | PCG／外字エディタ（GAIJI8 作成・編集、生ダンプ入出力） | uni3.d88、mdv.d88 | [programs/rgcs.md](programs/rgcs.md) |
 | CAPSUM／CAPDET | 能力サマリ／詳細表ドライバ（3値問い合わせ） | shell.d88、uni.d88 | [programs/capability.md](programs/capability.md) |
 | STDIOTST | stdio ライブラリ実証（入出力切り替え） | uni3.d88 | [programs/stdio.md](programs/stdio.md) |

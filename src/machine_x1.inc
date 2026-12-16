@@ -8,7 +8,7 @@ KEYLOGN         equ     0e13fh          ; 1 byte: logged key count
 KEYLOG          equ     0e140h          ; 64 bytes: accepted key codes
 GTLED_SEAT      equ     0e180h          ; GTLEDIT engine seat (roadmap 175): 0e180h..0e2ffh
 LINEBUF         equ     0e300h          ; shell line input buffer
-SUBBUF          equ     0e380h          ; E-command input buffer
+SUBBUF          equ     0e380h          ; scratch (tape info block)
 STACKTOP        equ     0e000h
 SUBCPU          equ     01900h          ; 80C49 data port
 PPIB            equ     01a01h          ; 8255 port B
