@@ -177,14 +177,37 @@ PASMO="${PASMO:-pasmo}"
 
 mkdir -p build
 
+# KernelConfig (build-stage configuration selection, spec
+# 11.0): KCFG names a preset in config/; kcgen validates it
+# and generates build/kcfg.sh (+ kcfg.inc/kcfg.json).  The
+# default preset reproduces the classic build byte for byte.
+# Persona presets are defined and validated, but their bodies
+# are follow-up items, so a persona build refuses here rather
+# than silently producing the default image.
+KCFG="${KCFG:-config/default.kcfg}"
+python3 tools/kcgen.py --config "$KCFG" --outdir build
+. ./build/kcfg.sh
+if [ "$KCFG_TAPE_BAUD" != "1200" ]; then
+    echo "build.sh: TAPE_BAUD=$KCFG_TAPE_BAUD nucleus shifts" >&2
+    echo "contract seats (address ledger); a ledger variant is" >&2
+    echo "a follow-up item, refusing to build" >&2
+    exit 1
+fi
+if [ "$KCFG_PERSONA" != "none" ]; then
+    echo "build.sh: persona preset '$KCFG_NAME' is defined but" >&2
+    echo "its body is a follow-up item; refusing to build" >&2
+    exit 1
+fi
+echo "== KernelConfig: $KCFG_NAME (front=$KCFG_FRONT tape=${KCFG_TAPE_BAUD}bps) =="
+
 echo "== assemble =="
 "$PASMO" src/boot.z80 build/tapeos.bin build/tapeos.lst
-"$PASMO" src/tapeos.z80 build/tapeos-shell.bin build/tapeos-shell.lst
+"$PASMO" "$KCFG_NUCLEUS_SRC" build/tapeos-shell.bin build/tapeos-shell.lst
 # Shell front (roadmap 163-S2): the CLI front as a separate
 # plain binary (the TOSD file SHELL at 0x4000); the nucleus
 # above loads it at boot.  Packed on every bootable shell
 # disk below (disks without it boot to the minimal monitor).
-"$PASMO" src/front_x1.z80 build/shell-front.bin build/shell-front.lst
+"$PASMO" "$KCFG_FRONT_SRC" build/shell-front.bin build/shell-front.lst
 # EMM pool driver (roadmap 121): independent TOSD file EPOOL,
 # loaded by the nucleus to the 0xD000 driver area at boot;
 # packed on the shell disk below (canonical build.sh packs it
@@ -201,7 +224,7 @@ tools/address_ledger check build/tapeos-shell.lst build/epool.lst
 "$PASMO" src/ipl_x1.z80 build/ipl.bin build/ipl.lst
 "$PASMO" src/bootstub_core.z80 build/bootstub-core.bin
 "$PASMO" -I build src/bootstub_x1.z80 build/bootstub.bin build/bootstub.lst
-PASMO="$PASMO" tools/mkreloc tapeos.z80 machine_x1.inc \
+PASMO="$PASMO" tools/mkreloc "$(basename "$KCFG_NUCLEUS_SRC")" machine_x1.inc \
     build/tapeos-shell.bin build/tapeos-x1.tosr
 # GTLEDIT line-editing engine (roadmap 175): position-fixed
 # overlay the shell loads into its work-page seat at boot;

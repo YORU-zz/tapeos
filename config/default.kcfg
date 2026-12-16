@@ -1,0 +1,11 @@
+# KernelConfig preset: default (the standard packaged build).
+# Kernel (TOSBODY) + standard shell TMSH front, 1200 bps tape.
+# This is the configuration build.sh has always produced;
+# selecting it must stay byte-identical.
+NAME = default
+MACHINE = x1
+SHELL = tmsh
+FRONT = tmsh
+TAPE_BAUD = 1200
+PERSONA = none
+MODULES = gtledit epool

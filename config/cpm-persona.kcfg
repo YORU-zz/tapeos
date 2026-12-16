@@ -1,0 +1,11 @@
+# KernelConfig preset: CP/M persona (defined, body is a
+# follow-up item).  Compressed build for foreign-OS execution:
+# no packaged shell, return is by reboot.  See
+# persona-study-20261215 (TPA about 34KB -> about 54KB target).
+NAME = cpm-persona
+MACHINE = x1
+SHELL = none
+FRONT = none
+TAPE_BAUD = 1200
+PERSONA = cpm
+MODULES = epool fsmven

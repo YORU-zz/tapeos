@@ -1,0 +1,13 @@
+# KernelConfig preset: tape single-image at 4800 bps.
+# The tape machine's single packaged image is one KernelConfig
+# configuration (interface-spec 11.0), here with the 4800 bps
+# tape nucleus variant.  NOTE: selecting this preset is
+# currently refused by build.sh -- the 4800 nucleus shifts
+# contract seats and needs an address-ledger variant first.
+NAME = tape4800
+MACHINE = x1
+SHELL = tmsh
+FRONT = tmsh
+TAPE_BAUD = 4800
+PERSONA = none
+MODULES = gtledit
