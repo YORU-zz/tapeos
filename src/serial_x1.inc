@@ -110,9 +110,8 @@ i_spoll:
         ld      bc, SER_CTL
         in      a, (c)
         and     002h                    ; RxRDY
-        ld      a, 0
-        jr      z, ispo_dn
-        inc     a
+        jr      z, ispo_dn              ; a = 0, not ready
+        ld      a, 1
 ispo_dn:
         pop     bc
         or      a                       ; carry clear
@@ -262,7 +261,8 @@ beep_w:
         pop     hl
         pop     de
         pop     bc
-        ret
+cursor_ret:                             ; shared bare RET: the
+        ret                             ; cursor_hook JP bottom
 
 beep_seq:
         db      0, 08eh, 1, 0, 7, 03eh, 8, 00fh
@@ -318,9 +318,20 @@ i_break:
 ; GETLIN brackets its wait with the GTLIN_ACT / GTLIN_X /
 ; GTLIN_Y notification cells instead of calling the unit
 ; directly. The seat keeps only the cursor_hook entry.
+;
+; HOOKSV v2 (spec 2.15): the entry is a JP instruction,
+; i.e. a JP resource the hook manager can chain stages
+; onto (resource 4). Its bottom is the shared bare RET
+; at cursor_ret, so the unmanaged behaviour is exactly
+; the old bare-RET seat. The address is a ledger seat
+; (tools/address-ledger.json, cursor-hook); HOOKSV
+; pre-registers it from that contract address, so a
+; move updates the ledger, this comment's seat and
+; src/hooksv.z80 in the same change. RHFMT's origin is
+; the byte after this JP (ledger size 3).
 ; ---------------------------------------------------------------
 cursor_hook:
-        ret
+        jp      cursor_ret
 
 ; ---------------------------------------------------------------
 ; Resident Scheme seat (wishes 22/24) was here: 128 bytes of

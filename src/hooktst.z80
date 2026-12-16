@@ -7,10 +7,12 @@
 ;   R HOOKTST / G 4000
 ; Prints HOOKTST PASS / FAIL and leaves an evidence
 ; block at 0xE680: "HKVT", version, fail count,
-; then one pass flag per group:
-;   +6 query: version 1, 4 slots, empty chains,
-;      no GETLIN owner (stale dummy registrations
-;      from an earlier run are removed first)
+; then one pass flag per group (+6..17, diagnostics
+; at +18 on):
+;   +6 query: version 2, 16 shared pool slots,
+;      empty chains, no GETLIN owner (stale dummy
+;      registrations from an earlier run are
+;      removed first)
 ;   +7 CONOUT chain: two dummy stages (priority
 ;      200 outer, 100 inner) run outer-first and
 ;      transform downstream characters
@@ -26,7 +28,8 @@
 ;      non-owner release are refused (code 10,
 ;      D = owner), release restores the entry
 ;   +11 errors: duplicate id (5), bad id / chain
-;      (2), unknown unregister (6), chain full (4)
+;      (2), unknown unregister (6), shared pool
+;      full at 16 stages (4)
 ;   +12 stop / start: stop restores the original
 ;      entry with registrations kept, start
 ;      re-patches to the head trampoline
@@ -34,6 +37,16 @@
 ;      round trip, and removal refused (code 11)
 ;      while a later patcher sits on top, instead
 ;      of silently orphaning it
+;   +14 resource query: POLLVEC declared owner
+;      'R', cursor chain, address search
+;   +15 cursor chain: a stage on the cursor seat
+;      runs per CONOUT character; unregistering
+;      restores the seat bottom
+;   +16 own JP seat chain: resource registration,
+;      priority stages, unregister; duplicate (5),
+;      non-JP (2) and below-0100h (2) refusals
+;   +17 own JP seat single ownership: acquire,
+;      conflict (10), release restores the bottom
 ; Dummy stages live in this program; everything is
 ; unregistered / released before returning.
 ;
@@ -56,14 +69,14 @@ STATUS          equ     0e680h
 start:
         ld      hl, STATUS
         ld      de, STATUS + 1
-        ld      bc, 15
+        ld      bc, 23
         ld      (hl), 0
         ldir
         ld      hl, msg_magic
         ld      de, STATUS
         ld      bc, 4
         ldir
-        ld      a, 1
+        ld      a, 2
         ld      (STATUS + 4), a
         call    hook_base
         jp      c, finish
@@ -114,10 +127,30 @@ g7f:
         ld      a, 1
         ld      (STATUS + 13), a
 g8f:
+        call    t_res_query
+        jr      c, g9f
+        ld      a, 1
+        ld      (STATUS + 14), a
+g9f:
+        call    t_cursor
+        jr      c, g10f
+        ld      a, 1
+        ld      (STATUS + 15), a
+g10f:
+        call    t_grp_seat_chain
+        jr      c, g11f
+        ld      a, 1
+        ld      (STATUS + 16), a
+g11f:
+        call    t_grp_seat_single
+        jr      c, g12f
+        ld      a, 1
+        ld      (STATUS + 17), a
+g12f:
         call    t_cleanup
 finish:
         ld      hl, STATUS + 6
-        ld      b, 8
+        ld      b, 12
         ld      c, 0
 fin_loop:
         ld      a, (hl)
@@ -153,28 +186,54 @@ t_cleanup:
         call    hook_unregister
         ld      b, 0a5h
         call    hook_gl_release
-        ld      b, 0b1h
+        ld      a, 0b1h                 ; pool-fill ids
+        ld      (t_tmp), a
+tcl_pool:
+        ld      a, (t_tmp)
+        ld      b, a
         ld      c, 1
         call    hook_unregister
-        ld      b, 0b2h
-        ld      c, 1
-        call    hook_unregister
-        ld      b, 0b3h
-        ld      c, 1
-        call    hook_unregister
-        ld      b, 0b4h
-        ld      c, 1
-        call    hook_unregister
+        ld      a, (t_tmp)
+        inc     a
+        ld      (t_tmp), a
+        cp      0c1h
+        jr      nz, tcl_pool
+        ld      b, 0d1h                 ; cursor stage
+        ld      c, HOOK_RES_CURSOR
+        call    hook_unstage
+        ; own-seat stages from an earlier run: find
+        ; the resources by address and clear them
+        ld      hl, t_seat_chain
+        ld      c, 0ffh
+        call    hook_res_query
+        jr      c, tcl_single
+        ld      a, c
+        ld      (t_tmp), a
+        ld      b, 0d2h
+        ld      c, a
+        call    hook_unstage
+        ld      a, (t_tmp)
+        ld      b, 0d3h
+        ld      c, a
+        call    hook_unstage
+tcl_single:
+        ld      hl, t_seat_single
+        ld      c, 0ffh
+        call    hook_res_query
+        jr      c, tcl_done
+        ld      b, 0d4h
+        call    hook_unstage
+tcl_done:
         call    hook_start
         ret
 
 t_query:
         call    hook_query
         ret     c
-        cp      1
+        cp      2
         jr      nz, tq_fail
         ld      a, b
-        cp      4
+        cp      16
         jr      nz, tq_fail
         ld      a, c
         or      a
@@ -293,7 +352,7 @@ t_keyin:
         ret     c
         ld      (next_kout), hl
         call    C_KEYIN
-        ld      (STATUS + 14), a        ; diagnostic
+        ld      (STATUS + 18), a        ; diagnostic
         cp      'K'
         jr      nz, tk_fail
         ; unregister inner first, then outer
@@ -405,27 +464,25 @@ t_errors:
         jr      nc, te_fail
         cp      6
         jr      nz, te_fail
-        ; fill the chain (b2..b4), fifth -> 4
-        ld      b, 0b2h
+        ; fill the shared pool: b1 plus b2..c0 is
+        ; 16 stages, the 17th registration -> 4
+        ld      a, 0b2h
+        ld      (t_tmp), a
+te_fill:
+        ld      a, (t_tmp)
+        ld      b, a
         ld      c, 1
-        ld      d, 20
-        ld      hl, dummy_b
-        call    hook_register
-        ret     c
-        ld      (next_b), hl
-        ld      b, 0b3h
-        ld      c, 1
-        ld      d, 30
+        ld      d, a                    ; priority = id
         ld      hl, dummy_a
         call    hook_register
         ret     c
-        ld      b, 0b4h
-        ld      c, 1
-        ld      d, 40
-        ld      hl, dummy_b
-        call    hook_register
-        ret     c
-        ld      b, 0b5h
+        ld      (next_a), hl
+        ld      a, (t_tmp)
+        inc     a
+        ld      (t_tmp), a
+        cp      0c1h
+        jr      nz, te_fill
+        ld      b, 0c1h
         ld      c, 1
         ld      d, 50
         ld      hl, dummy_a
@@ -440,32 +497,32 @@ te_fail:
         ret
 
 t_stopstart:
-        ; b1..b4 still registered from t_errors
+        ; b1..c0 still registered from t_errors
         ld      a, 1
-        ld      (STATUS + 15), a        ; diagnostic stage
+        ld      (STATUS + 19), a        ; diagnostic stage
         call    hook_stop
         ret     c
         ld      a, 2
-        ld      (STATUS + 15), a
+        ld      (STATUS + 19), a
         ld      hl, (C_CONOUT + 1)
         ld      de, (t_orig_conout)
         or      a
         sbc     hl, de
         jr      nz, ts_fail
         ld      a, 3
-        ld      (STATUS + 15), a
+        ld      (STATUS + 19), a
         call    hook_query              ; kept?
         ret     c
         ld      a, d
         add     a, 10
-        ld      (STATUS + 15), a        ; diagnostic: D+10
+        ld      (STATUS + 19), a        ; diagnostic: D+10
         ld      a, d
-        cp      4
+        cp      16
         jr      nz, ts_fail
         call    hook_start
         ret     c
         ld      a, 5
-        ld      (STATUS + 15), a
+        ld      (STATUS + 19), a
         ld      hl, (t_base)
         ld      de, 63                  ; head CONOUT tramp
         add     hl, de
@@ -522,6 +579,299 @@ t_fallback:
         or      a
         ret
 tf_fail:
+        scf
+        ret
+
+; group 9: resource query (declared POLLVEC,
+; cursor chain, address search, out of range)
+t_res_query:
+        ld      c, HOOK_RES_POLLVEC
+        call    hook_res_query
+        ret     c
+        cp      HOOK_KIND_DECLARED
+        jr      nz, trq_fail
+        ld      a, b                    ; owner 'R'
+        cp      'R'
+        jr      nz, trq_fail
+        ld      a, c
+        cp      HOOK_RES_POLLVEC
+        jr      nz, trq_fail
+        push    de                      ; bottom = cell
+        ld      de, 0e353h
+        or      a
+        sbc     hl, de                  ; address
+        pop     de
+        jr      nz, trq_fail
+        ld      hl, (0e353h)            ; current value
+        or      a
+        sbc     hl, de
+        jr      nz, trq_fail
+        ld      c, HOOK_RES_CURSOR
+        call    hook_res_query
+        ret     c
+        cp      HOOK_KIND_CHAIN
+        jr      nz, trq_fail
+        ld      a, c
+        cp      HOOK_RES_CURSOR
+        jr      nz, trq_fail
+        ld      (t_cursor_seat), hl
+        push    de
+        ld      de, HOOK_CURSOR_SEAT
+        or      a
+        sbc     hl, de
+        jr      z, trq_seat_ok
+        ld      hl, (t_cursor_seat)     ; relocated nucleus
+        ld      de, HOOK_CURSOR_SEAT - 0400h
+        or      a
+        sbc     hl, de
+        jr      nz, trq_fail_pop
+trq_seat_ok:
+        pop     de
+        ld      a, d                    ; bottom captured
+        or      e
+        jr      z, trq_fail
+        ld      hl, 0e406h              ; search CONOUT
+        ld      c, 0ffh
+        call    hook_res_query
+        ret     c
+        cp      HOOK_KIND_CHAIN
+        jr      nz, trq_fail
+        ld      a, c
+        cp      HOOK_RES_CONOUT
+        jr      nz, trq_fail
+        ld      hl, (t_cursor_seat)     ; search cursor
+        ld      c, 0ffh
+        call    hook_res_query
+        ret     c
+        ld      a, c
+        cp      HOOK_RES_CURSOR
+        jr      nz, trq_fail
+        ld      c, 8                    ; out of range
+        call    hook_res_query
+        jr      nc, trq_fail
+        cp      6
+        jr      nz, trq_fail
+        or      a
+        ret
+trq_fail_pop:
+        pop     de
+trq_fail:
+        scf
+        ret
+
+; group 10: cursor chain stage runs per CONOUT
+; character; unregister restores the bottom
+t_cursor:
+        ld      c, HOOK_RES_CURSOR
+        call    hook_res_query
+        ret     c
+        ld      (t_cursor_bottom), de
+        ld      (t_cursor_seat), hl
+        ld      b, 0d1h
+        ld      c, HOOK_RES_CURSOR
+        ld      d, 100
+        ld      hl, dummy_cursor
+        call    hook_stage
+        ret     c
+        ld      (next_cursor), hl
+        xor     a
+        ld      (cursor_count), a
+        ld      a, 'x'
+        call    C_CONOUT
+        ld      a, (cursor_count)
+        cp      1
+        jr      nz, tcu_fail
+        ld      b, 0d1h
+        ld      c, HOOK_RES_CURSOR
+        call    hook_unstage
+        ret     c
+        ld      hl, (t_cursor_seat)
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        ld      de, (t_cursor_bottom)
+        or      a
+        sbc     hl, de
+        jr      nz, tcu_fail2
+        or      a
+        ret
+tcu_fail:
+        ld      b, 0d1h
+        ld      c, HOOK_RES_CURSOR
+        call    hook_unstage
+tcu_fail2:
+        scf
+        ret
+
+; group 11: own JP seat as a chain resource
+t_grp_seat_chain:
+        ld      hl, t_seat_chain
+        ld      c, HOOK_KIND_CHAIN
+        ld      b, 0
+        call    hook_res_register
+        jr      nc, tsc_have
+        cp      5                       ; earlier run
+        jp      nz, tsc_fail
+        ld      hl, t_seat_chain
+        ld      c, 0ffh
+        call    hook_res_query
+        ret     c
+tsc_have:
+        ld      a, c
+        ld      (t_res_chain), a
+        ld      b, 0d2h                 ; stale stages
+        ld      c, a
+        call    hook_unstage
+        ld      a, (t_res_chain)
+        ld      b, 0d3h
+        ld      c, a
+        call    hook_unstage
+        ld      a, (t_res_chain)
+        ld      b, 0d2h
+        ld      c, a
+        ld      d, 100
+        ld      hl, dummy_seat_a
+        call    hook_stage
+        ret     c
+        ld      (next_seat_a), hl
+        ld      a, (t_res_chain)
+        ld      b, 0d3h
+        ld      c, a
+        ld      d, 200
+        ld      hl, dummy_seat_b
+        call    hook_stage
+        ret     c
+        ld      (next_seat_b), hl
+        call    log_clear
+        xor     a
+        ld      (seat_count), a
+        call    t_seat_chain
+        ld      a, (log_buf)            ; outer first
+        cp      'B'
+        jr      nz, tsc_fail
+        ld      a, (log_buf + 1)
+        cp      'A'
+        jr      nz, tsc_fail
+        ld      a, (seat_count)
+        cp      1
+        jr      nz, tsc_fail
+        ld      a, (t_res_chain)        ; remove inner
+        ld      b, 0d2h
+        ld      c, a
+        call    hook_unstage
+        ret     c
+        call    log_clear
+        call    t_seat_chain
+        ld      a, (log_buf)
+        cp      'B'
+        jr      nz, tsc_fail
+        ld      a, (log_buf + 1)
+        or      a
+        jr      nz, tsc_fail
+        ld      a, (seat_count)
+        cp      2
+        jr      nz, tsc_fail
+        ld      a, (t_res_chain)
+        ld      b, 0d3h
+        ld      c, a
+        call    hook_unstage
+        ret     c
+        ld      hl, (t_seat_chain + 1)   ; bottom back
+        ld      de, t_seat_bottom
+        or      a
+        sbc     hl, de
+        jr      nz, tsc_fail
+        ld      hl, t_seat_chain        ; duplicate
+        ld      c, HOOK_KIND_CHAIN
+        call    hook_res_register
+        jr      nc, tsc_fail
+        cp      5
+        jr      nz, tsc_fail
+        ld      hl, t_seat_bottom       ; not a JP seat
+        ld      c, HOOK_KIND_CHAIN
+        call    hook_res_register
+        jr      nc, tsc_fail
+        cp      2
+        jr      nz, tsc_fail
+        ld      hl, 0038h               ; below 0100h
+        ld      c, HOOK_KIND_CHAIN
+        call    hook_res_register
+        jr      nc, tsc_fail
+        cp      2
+        jr      nz, tsc_fail
+        or      a
+        ret
+tsc_fail:
+        scf
+        ret
+
+; group 12: own JP seat single ownership
+t_grp_seat_single:
+        ld      hl, t_seat_single
+        ld      c, HOOK_KIND_SINGLE
+        ld      b, 0
+        call    hook_res_register
+        jr      nc, tss_have
+        cp      5                       ; earlier run
+        jr      nz, tss_fail
+        ld      hl, t_seat_single
+        ld      c, 0ffh
+        call    hook_res_query
+        ret     c
+tss_have:
+        ld      a, c
+        ld      (t_res_single), a
+        ld      b, 0d4h                 ; stale owner
+        ld      c, a
+        call    hook_unstage
+        ld      a, (t_res_single)
+        ld      b, 0d4h
+        ld      c, a
+        ld      d, 0
+        ld      hl, dummy_single
+        call    hook_stage
+        ret     c
+        ld      (next_single), hl       ; head trampoline
+        call    t_seat_single
+        cp      'S'
+        jr      nz, tss_fail
+        ld      a, (t_res_single)       ; competitor
+        ld      b, 0d5h
+        ld      c, a
+        ld      d, 0
+        ld      hl, dummy_single
+        call    hook_stage
+        jr      nc, tss_fail
+        cp      10
+        jr      nz, tss_fail
+        ld      a, d                    ; owner id
+        cp      0d4h
+        jr      nz, tss_fail
+        ld      a, (t_res_single)       ; non-owner
+        ld      b, 0d5h                 ; release
+        ld      c, a
+        call    hook_unstage
+        jr      nc, tss_fail
+        cp      10
+        jr      nz, tss_fail
+        ld      a, (t_res_single)       ; owner release
+        ld      b, 0d4h
+        ld      c, a
+        call    hook_unstage
+        ret     c
+        ld      hl, (t_seat_single + 1) ; bottom back
+        ld      de, t_seat_single_bottom
+        or      a
+        sbc     hl, de
+        jr      nz, tss_fail
+        call    t_seat_single
+        cp      'o'
+        jr      nz, tss_fail
+        or      a
+        ret
+tss_fail:
         scf
         ret
 
@@ -647,6 +997,76 @@ dummy_fb:
 dummy_fb2:
         ret                             ; later patcher
 
+dummy_cursor:
+        push    bc
+        push    de
+        push    hl
+        push    af
+        ld      a, (cursor_count)
+        inc     a
+        ld      (cursor_count), a
+        pop     af
+        pop     hl
+        pop     de
+        pop     bc
+        push    hl
+        ld      hl, (next_cursor)
+        ex      (sp), hl
+        ret                             ; tail-call next
+
+dummy_seat_a:
+        push    bc
+        push    de
+        push    hl
+        push    af
+        ld      a, 'A'
+        call    log_tag
+        pop     af
+        pop     hl
+        pop     de
+        pop     bc
+        push    hl
+        ld      hl, (next_seat_a)
+        ex      (sp), hl
+        ret
+
+dummy_seat_b:
+        push    bc
+        push    de
+        push    hl
+        push    af
+        ld      a, 'B'
+        call    log_tag
+        pop     af
+        pop     hl
+        pop     de
+        pop     bc
+        push    hl
+        ld      hl, (next_seat_b)
+        ex      (sp), hl
+        ret
+
+dummy_single:
+        ld      a, 'S'
+        ret
+
+; own JP seats for groups 11 and 12; the bottoms
+; deliberately do not start with a JP opcode
+t_seat_chain:
+        jp      t_seat_bottom
+t_seat_bottom:
+        push    af
+        ld      a, (seat_count)
+        inc     a
+        ld      (seat_count), a
+        pop     af
+        ret
+t_seat_single:
+        jp      t_seat_single_bottom
+t_seat_single_bottom:
+        ld      a, 'o'
+        ret
+
 msg_magic:      db      "HKVT"
 msg_pass:       db      "HOOKTST PASS", 13, 10, 0
 msg_fail:       db      "HOOKTST FAIL", 13, 10, 0
@@ -661,6 +1081,17 @@ next_a:         dw      0
 next_b:         dw      0
 next_kin:       dw      0
 next_kout:      dw      0
+next_cursor:    dw      0
+next_seat_a:    dw      0
+next_seat_b:    dw      0
+next_single:    dw      0
+t_cursor_bottom: dw     0
+t_cursor_seat:  dw      0
+t_tmp:          db      0
+t_res_chain:    db      0
+t_res_single:   db      0
+cursor_count:   db      0
+seat_count:     db      0
 seen_a:         db      0
 seen_b:         db      0
 fb_count:       db      0

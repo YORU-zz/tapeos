@@ -394,9 +394,8 @@ tp_wrbyte:
         ld      b, 8
 tpwb_l:
         sla     c
-        ld      a, 0
-        jr      nc, tpwb_s
-        ld      a, 1
+        sbc     a, a                    ; a = 0FFh if bit set
+        and     1                       ; a = bit (0/1)
 tpwb_s:
         call    tp_wrbit
         djnz    tpwb_l

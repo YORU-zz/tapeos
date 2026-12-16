@@ -667,11 +667,12 @@ PYEOF
 # redistribution (roadmap 19 judgement).
 "$PASMO" src/gramsv.z80 build/gramsv.bin build/gramsv.lst
 "$PASMO" src/grmtst.z80 build/grmtst.bin build/grmtst.lst
-# HOOKSV / HOOKTST (hook manager v1, spec 2.15):
-# module-side KEYIN/CONOUT chain + GETLIN single
-# ownership manager (RMM shape, nucleus untouched)
-# plus its dummy-registrant proof. Packed on
-# uni3.d88 with RMM/GRAMSV.
+# HOOKSV / HOOKTST (hook manager v2, spec 2.15):
+# module-side JP-resource manager (8 descriptors,
+# 16 shared stage slots; KEYIN/CONOUT/cursor
+# chains, GETLIN single ownership, POLLVEC
+# declared RMM-owned) plus its dummy-registrant
+# proof. Packed on uni3.d88 with RMM/GRAMSV.
 "$PASMO" src/hooksv.z80 build/hooksv.bin build/hooksv.lst
 "$PASMO" src/hooktst.z80 build/hooktst.bin build/hooktst.lst
 python3 - <<'PY'
@@ -681,9 +682,9 @@ def sym(name):
     m = re.search(rf"^{name}\s+EQU\s+([0-9A-F]+)H", lst, re.M)
     return int(m.group(1), 16)
 body = sym("inst_body_end") - sym("inst_body")
-if body > 1024:
-    sys.exit(f"hooksv resident body {body} bytes exceeds 4 pool blocks (1024)")
-print(f"hooksv resident body: {body} bytes (4 pool blocks)")
+if body > 1536:
+    sys.exit(f"hooksv resident body {body} bytes exceeds 6 pool blocks (1536)")
+print(f"hooksv resident body: {body} bytes (6 pool blocks)")
 PY
 # HDDRV / HDDTST (SASI HDD driver layer, spec
 # 2.17): module-side block driver for the I/O page
@@ -1596,6 +1597,8 @@ tools/putfiles build/uni2.d88 --fs1 \
 # takes the FS1 ver.1 set (FSMVEN/FS2MOD/FS2UTL/
 # FSUTIL/PATHRUN) and TSHELL/DIFF/PATCH/RCS/TLINK,
 # which never fit the two-disk set.  Boots standalone.
+# HOOKSV v2 growth overflowed it again, so KEYMON
+# (sample module, still on shell.d88) came off uni3.
 tools/mkd88 build/bootstub.bin build/uni3.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/uni3.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
@@ -1633,7 +1636,6 @@ tools/putfiles build/uni3.d88 --fs1 \
     build/cal.bin CAL 0x4000 \
     build/help.bin HELP 0x4000 \
     build/kanji.bin KANJI 0x4000 \
-    build/keymon.bin KEYMON 0x4000 \
     build/blink.bin BLINK 0x4000 \
     build/rmm.bin RMM 0x4000 \
     build/stdiotst.bin STDIOTST 0x4000 \

@@ -476,7 +476,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | SYSTST | システムコール層（RST 08H）実証 | uni2.d88 | [syscall.md](syscall.md) |
 | GWDRV／GWTST | GRAM 窓ドライバ（4KB窓越し読み書き）と実証 | shell.d88、uni3.d88 | [programs/gwdrv.md](programs/gwdrv.md) |
 | GRAMSV／GRMTST | GRAM リソース管理層（所有・調停）と実証 | uni3.d88 | [programs/gramsv.md](programs/gramsv.md) |
-| HOOKSV／HOOKTST | フック管理者（KEYIN／CONOUT チェーン＋GETLIN 単一所有）と実証 | uni3.d88 | [programs/hooksv.md](programs/hooksv.md) |
+| HOOKSV／HOOKTST | フック管理者（JP リソース汎用化 v2）と実証 | uni3.d88 | [programs/hooksv.md](programs/hooksv.md) |
 | JCON／JCONTST | 日本語コンソールドライバ（全角2セル表示＋SKK変換）と実証 | uni3.d88 | [programs/jcon.md](programs/jcon.md) |
 | HDDRV／HDDTST | SASI HDD ブロックドライバ（256バイトブロック、容量約16MBまで）と実証 | uni3.d88 | [programs/hddrv.md](programs/hddrv.md) |
 | MMLDRV／MMLTST | MML音楽ドライバ（PSG 3チャンネル、CTC割込み／ポーリング駆動）と実証 | uni3.d88 | [programs/mmldrv.md](programs/mmldrv.md) |
@@ -653,9 +653,9 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 
 ### HOOKSV／HOOKTST：フック管理者
 
-- IOCS KEYIN／CONOUT の変換チェーンと GETLIN 単一所有の管理者です（仕様 §2.15）。モジュール側常駐（RMM 型）で核は不変。登録者は優先度付きチェーンへ入り、登録時に渡される「次」トランポリンで下流へ届きます。登録・解除は順序自由で、旧方式の解除順序違反による黙った孤児化を防ぎます。
+- JP リソース（特定アドレスの JP 命令）の管理者です（仕様 §2.15、v2）。事前登録は KEYIN／CONOUT／cursor チェーン、GETLIN 単一所有、POLLVEC（RMM 所有の宣言済み）で、任意の JP 命令も登録できます。モジュール側常駐（RMM 型）。登録者は優先度付きチェーン（共有16段）へ入り、登録時に渡される「次」トランポリンで下流へ届きます。登録・解除は順序自由で、旧方式の解除順序違反による黙った孤児化を防ぎます。
 - `n i` → `r hooksv` → `g 4000` で導入、`g 4000 LIST` で照会表示、`g 4000 STOP` で停止（登録保持）。IME／stdio／JCON は登録者として移行済みです。旧方式で自前パッチした層より先に導入してください。
-- `r hooktst` → `g 4000` でダミー登録者による8群の実証が走り `HOOKTST PASS` と表示します。
+- `r hooktst` → `g 4000` でダミー登録者による12群の実証が走り `HOOKTST PASS` と表示します。
 - 詳細：[programs/hooksv.md](programs/hooksv.md)
 
 ### JCON／JCONTST：日本語コンソールドライバ

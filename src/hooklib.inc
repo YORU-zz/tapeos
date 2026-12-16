@@ -1,95 +1,173 @@
 ; hooklib.inc - hook-manager (HOOKSV) client library
 ; for TOSD programs (interface-spec section 2.15).
 ; HOOKSV is the module-side manager (RMM shape, spec
-; 2.9) for the IOCS KEYIN / CONOUT transformation
-; chains and the GETLIN single ownership: the manager
-; is the only patcher of those three IOCS entries,
-; registrants join a priority chain and call the
-; "next" trampoline they were handed at registration
-; to reach the downstream stage (the next registrant
-; or the saved original entry). Registration and
-; unregistration are order-free: removing a stage
-; re-links the chain, so the legacy self-patch
-; failure (unhooking out of LIFO order silently
-; orphans the stages installed after you) cannot
-; happen between manager registrants.
+; 2.9) for JP resources: a resource is one specific
+; JP instruction (3 bytes, C3 lo hi) at one specific
+; address. The manager alone patches managed seats;
+; registrants join a priority chain (or take single
+; ownership) through this library and can unregister
+; in any order: removing a stage re-links the chain,
+; so the legacy self-patch failure (unhooking out of
+; LIFO order silently orphans the stages installed
+; after you) cannot happen between registrants.
+;
+; Pre-registered resources (version 2):
+;   0 KEYIN       IOCS E403h, chain
+;   1 CONOUT      IOCS E406h, chain
+;   2 GETLIN      IOCS E40Fh, single ownership
+;   3 POLLVEC     E353h, declared single ownership
+;                 by RMM (owner 'R'); the manager
+;                 never patches it, query only.
+;                 POLLVEC is an address cell, not a
+;                 JP seat; its query "bottom" is
+;                 the cell's current value.
+;   4 cursor_hook 036E8h, chain. The seat is a
+;                 ledger seat (台帳席) in the
+;                 nucleus: a JP the nucleus calls
+;                 once per CONOUT character. On a
+;                 nucleus without the JP seat this
+;                 resource is empty instead.
+;   5..7          free for function-7 registration
+; Further JP seats can be registered at run time
+; (function 7). Addresses below 0100h are refused:
+; RST entries and interrupt vectors are not yet
+; resources (they are to become resources later;
+; until then their owners are spec-declared only).
 ;
 ; The including program defines, before the include:
 ;   IOCS_BASE   IOCS table address (0xE400 / 0xC400)
 ; and includes src/nmlib.inc before this file.
 ;
-; Resident body layout (name "HOOKSV", MM pool):
-;   +0..2   magic "HKV", +3 version (1)
-;   +4      active flag (1 = entries patched per
+; Resident body layout (name "HOOKSV", MM pool,
+; six 256-byte blocks in version 2):
+;   +0..2   magic "HKV", +3 version (2)
+;   +4      active flag (1 = seats patched per
 ;           registrations, 0 = stopped)
 ;   +5..7   scratch
-;   +8      saved original KEYIN target (2)
+;   +8      saved original KEYIN target (2, mirror
+;           of resource 0 bottom)
 ;   +10     saved original CONOUT target (2)
 ;   +12     saved original GETLIN target (2)
-;   +14     GETLIN owner id (0 = none)
+;   +14     GETLIN owner id (0 = none, mirror)
 ;   +15     GETLIN owner entry (2), +17 reserved
-;   +18     KEYIN chain head slot (0FFh = empty)
-;   +19     CONOUT chain head slot
-;   +20     KEYIN table: 4 slots x 5 bytes
-;           (id, priority, entry lo, entry hi,
-;           next slot or 0FFh); id 0 = empty
-;   +40     CONOUT table, same shape
-;   +60     head trampolines JP x3 (KEYIN/CONOUT/
-;           GETLIN): the IOCS entries point here
-;           while a chain / owner exists
-;   +69     KEYIN next trampolines JP x4 (per slot)
-;   +81     CONOUT next trampolines JP x4
+;   +18     KEYIN chain head slot (0FFh = empty,
+;           mirror)
+;   +19     CONOUT chain head slot (mirror)
+;   +20     shared stage-slot pool, slots 0..7:
+;           5 bytes each (id, priority, entry lo,
+;           entry hi, next byte); id 0 = empty.
+;           Next byte: low 4 bits = next slot,
+;           bits 4..6 = owning resource number,
+;           0FFh = no next (test before masking)
+;   +60     head trampolines JP x3 (resources
+;           0/1/2): managed seats point here while
+;           a chain / owner exists
+;   +69     next trampolines JP x8 (slots 0..7)
 ;   +96     interface entry
-; The body fits four 256-byte pool blocks
+;   after the interface code: the resource
+;   descriptor table (8 x 8 bytes: JP address 2,
+;   bottom 2, kind 1, head slot / owner id 1,
+;   owner entry 2), stage slots 8..15, head
+;   trampolines for resources 3..7 and next
+;   trampolines for slots 8..15. Those offsets are
+;   internal (label differences), not an ABI; use
+;   the interface functions to inspect resources.
+; Kinds: 0 empty, 1 chain, 2 single ownership,
+; 3 declared single ownership (manager never
+; patches the seat; owner is fixed).
 ;
 ; Interface entry (called at base + 96):
-;   A = function, B = id, C = chain (0 KEYIN,
-;   1 CONOUT), D = priority, HL = entry address
-;   0 query    -> A = version, B = slots per chain,
-;                 C = KEYIN registrants,
-;                 D = CONOUT registrants,
-;                 E = GETLIN owner id (0 = none)
-;   1 register   B/C/D/HL as above ->
-;                 HL = next trampoline address
-;                 (call it to reach downstream;
-;                 it stays valid across other
-;                 registrations / unregistrations)
+;   A = function, B = id, C = chain / resource,
+;   D = priority, HL = entry / address
+;   0 query    -> A = version (2), B = shared pool
+;                 stage slots (16), C = KEYIN
+;                 registrants, D = CONOUT
+;                 registrants, E = GETLIN owner
+;   1 register   B = id, C = chain (0 KEYIN,
+;                 1 CONOUT), D = priority,
+;                 HL = entry -> HL = next
+;                 trampoline (call it to reach
+;                 downstream; it stays valid across
+;                 other registrations)
 ;   2 unregister B = id, C = chain
 ;   3 GETLIN acquire  B = id, HL = entry
 ;   4 GETLIN release  B = id
-;   5 stop       restore the three IOCS entries to
-;                the saved originals (registrations
-;                and ownership are kept)
+;   5 stop       restore every managed seat to its
+;                bottom (registrations and
+;                ownership are kept; declared
+;                resources are not touched)
 ;   6 start      re-patch per registrations (also
 ;                the re-arm after a legacy patcher
-;                clobbered an entry)
+;                clobbered a seat)
+;   7 resource register  HL = JP seat address,
+;                C = kind (1/2/3), B = owner id
+;                (kind 3 only, required; ignored
+;                otherwise) -> C = resource number.
+;                The bottom is captured from the
+;                seat operand (kind 3: bottom 0,
+;                never patched). Refused (2):
+;                address 0000/FFFF or below 0100h,
+;                bad kind, kind 1/2 seat not a JP
+;                instruction, bad declared owner;
+;                duplicate address (5); descriptor
+;                table full (4).
+;   8 resource query  C = resource number, or
+;                C = 0FFh with HL = seat address to
+;                search -> A = kind, B = owner id
+;                (single/declared) or stage count
+;                (chain), C = resource number,
+;                HL = JP address, DE = bottom
+;                (declared: the cell's current
+;                value). Empty / not found: carry
+;                + A = 6. (D is the high byte of
+;                the bottom in DE; the stage count
+;                is in B.)
+;   9 stage register / single acquire
+;                C = resource, B = id,
+;                D = priority, HL = entry.
+;                Chain: inserted priority-descending
+;                (after existing equals), returns
+;                HL = next trampoline. Single:
+;                takes ownership, returns HL = head
+;                trampoline (reaches the bottom);
+;                conflict is 10 with D = owner.
+;                Declared / empty resource: 2.
+;   10 stage unregister / single release
+;                C = resource, B = id. Chain:
+;                re-links. Single: owner only
+;                (another id is 10 with D = owner,
+;                no owner is 6). Declared / empty
+;                resource: 2.
 ;   Errors: carry set, A = code (spec 2.7 numbering
 ;   shared with RMM): 2 bad argument (id 0/255,
 ;   chain not 0/1, address 0000/FFFF, unknown
-;   function), 4 chain full, 5 duplicate id in the
-;   chain, 6 no such id, 10 GETLIN owned by another
-;   (D = owner id; GRAMSV arbitration shape).
-;   Success: carry clear, A = 0 (query / register
-;   returns excepted). Destroys AF/BC/DE/HL,
-;   preserves IX/IY.
+;   function, declared/empty resource), 4 full
+;   (stage pool / descriptor table), 5 duplicate
+;   (id in the chain / resource address), 6 no such
+;   id / resource, 10 owned by another (D = owner
+;   id; GRAMSV arbitration shape).
+;   Success: carry clear, A = 0 (query returns
+;   excepted). Destroys AF/BC/DE/HL, preserves
+;   IX/IY.
 ;
 ; Registrant entry contract: the entry is called
-; exactly as the IOCS entry it stands in for
-; (KEYIN: return A = code, preserve BC/DE/HL;
-; CONOUT: A = character, preserve BC/DE/HL;
-; GETLIN: HL = buffer, B = max length, return
-; A = length, HL = buffer). Calling the next
+; exactly as the seat it stands in for (KEYIN:
+; return A = code, preserve BC/DE/HL; CONOUT:
+; A = character, preserve BC/DE/HL; GETLIN:
+; HL = buffer, B = max length, return A = length,
+; HL = buffer; cursor_hook: A = character,
+; preserve AF/BC/DE/HL). Calling the next
 ; trampoline invokes the downstream stage under
 ; the same contract. A stage may transform,
 ; consume (not call next) or multiply calls.
 ; Priority: larger runs earlier (outer). Guide
 ; values: session layer (stdio) 200, IME 100,
 ; display rendering (JCON CONOUT) 50. Equal
-; priorities run in slot order; use distinct
-; values when order matters. A KEYIN stage that
-; waits by itself must keep driving POLLVEC
-; (spec 2.9 obligation); calling next into the
-; nucleus KEYIN discharges it.
+; priorities run in registration order; use
+; distinct values when order matters. A KEYIN
+; stage that waits by itself must keep driving
+; POLLVEC (spec 2.9 obligation); calling next into
+; the nucleus KEYIN discharges it.
 ;
 ; Library routines (destroy AF/BC/DE/HL; errors
 ; carry set + A = code, 1 = no HOOKSV resident):
@@ -100,6 +178,10 @@
 ;   hook_gl_acquire B = id, HL = entry
 ;   hook_gl_release B = id
 ;   hook_stop / hook_start
+;   hook_res_register  HL/C/B as function 7
+;   hook_res_query     C/HL as function 8
+;   hook_stage         B/C/D/HL as function 9
+;   hook_unstage       B/C as function 10
 ;
 ; Fallback (manager absent, e.g. no name service /
 ; no MM pool on this machine): hook_fb_install
@@ -117,9 +199,29 @@
 ; same save / check / restore discipline itself.
 
 HOOK_IFACE_OFF  equ     96
-HOOK_SLOTS      equ     4
+HOOK_SLOTS      equ     16              ; shared pool stages
 HOOK_KEYIN      equ     0
 HOOK_CONOUT     equ     1
+HOOK_RES_KEYIN  equ     0
+HOOK_RES_CONOUT equ     1
+HOOK_RES_GETLIN equ     2
+HOOK_RES_POLLVEC equ    3
+HOOK_RES_CURSOR equ     4
+HOOK_RES_MAX    equ     8
+HOOK_KIND_EMPTY equ     0
+HOOK_KIND_CHAIN equ     1
+HOOK_KIND_SINGLE equ    2
+HOOK_KIND_DECLARED equ  3
+; cursor_hook seat: ledger seat (台帳席) in the
+; nucleus, a JP called once per CONOUT character.
+; This is the assembled (2000h-base) ledger address;
+; product disks relocate the nucleus to 1C00h, so
+; the runtime seat is 0400h lower (032E8h). The
+; HOOKSV installer probes both and registers the
+; runtime address as resource 4 - consumers should
+; query resource 4 for the address, not assume this
+; constant is the runtime seat.
+HOOK_CURSOR_SEAT equ    036e8h
 
 hook_name:
         db      "HOOKSV    "            ; 10 bytes
@@ -177,6 +279,20 @@ hook_stop:
         jr      hook_call
 hook_start:
         ld      a, 6
+        jr      hook_call
+hook_res_register:
+        ld      a, 7
+        jr      hook_call
+hook_res_query:
+        ld      a, 8
+        jr      hook_call
+hook_stage:
+hook_res_stage:
+        ld      a, 9
+        jr      hook_call
+hook_unstage:
+hook_res_unregister:
+        ld      a, 10
         jr      hook_call
 
 hook_fn:        db      0

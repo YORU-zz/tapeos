@@ -40,8 +40,9 @@ TapeOS の文書で使う用語の早見表です。接口の正本は
 - **TOSOBJ／TOSAR** ― オブジェクト形式とアーカイブ形式。
   CLIB.A がアーカイブの実例です。
 - **PATH／LIBPATH** ― コマンド検索パスとモジュール検索パス。
-- **HOOKSV** ― フック管理者。KEYIN／CONOUT チェーンと
-  GETLIN 単一所有を管理します。
+- **HOOKSV** ― フック管理者。特定アドレスの JP 命令を
+  リソースとして管理します（KEYIN／CONOUT／cursor
+  チェーン、GETLIN 単一所有、POLLVEC 宣言済み等）。
 - **JCON** ― 日本語コンソール。全角2セル表示と SKK 行入力を
   HOOKSV 登録者として提供します。
 - **GRAMSV** ― GRAM の所有権（単一所有者＋参照カウント）を
