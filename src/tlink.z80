@@ -83,14 +83,19 @@
 ; buffers at 0x5E00..0x60FF (the reader and writer
 ; sectors share 0x6000; they are never live at the
 ; same time), the global table at 0x6100, then the
-; per-module local table (256 records reserved) and
-; the staged image, both placed dynamically right
-; after the actual globals.  The image span is at
-; most 0x5000 (20 KB) and the image end stays below
-; 0xD000 (the driver area; the IOCS/work pages are
-; untouched): with the full 320 globals the span
-; allowance is 0x4200, and it grows as the global
-; count drops (0x5000 up to about 141 globals).
+; per-module local table and the staged image, both
+; placed dynamically right after the actual globals.
+; The local table reserves only the largest module's
+; actual symbol count (counted in pass_globals, at
+; most 256 records), not the full 256.  The staged
+; image end stays below 0xD000 (the driver area; the
+; IOCS/work pages are untouched), so the span
+; allowance is whatever room the actual tables leave:
+; 0x4200 with the full 320 globals and a 256-symbol
+; module, growing as either count drops (the CC
+; sample, 176 globals and a 140-symbol module, fits
+; its 21,092-byte span).  IMGMAX is only the absolute
+; ceiling (0xD000 - 0x6100, no tables at all).
 ; Numbers in the object file follow the host parser:
 ; 0x-prefixed is hex, bare is decimal, a leading '-'
 ; negates (addends).
@@ -128,7 +133,9 @@ LMAX            equ     256     ; locals per module; the
                                 ; (ltab_base, after the
                                 ; actual globals)
 SYMREC          equ     20      ; name[18] + value16
-IMGMAX          equ     05000h  ; span cap
+IMGMAX          equ     06f00h  ; absolute span ceiling
+                                ; (IMGEND - GTAB); the
+                                ; real limit is layout
 IMGEND          equ     0d000h  ; image end stays below
 
         org     04000h
@@ -1083,7 +1090,7 @@ pp_done:
         ld      de, IMGMAX + 1
         or      a
         sbc     hl, de
-        jp      nc, fail_toobig         ; span > 20 KB
+        jp      nc, fail_toobig         ; span > IMGMAX
         ret
 
 ; mod_ptr: (cur_i) -> HL = mod_tab + cur_i*4
@@ -1227,6 +1234,7 @@ load_cur:
 pass_globals:
         ld      hl, 0
         ld      (g_count), hl
+        ld      (pg_symmax), hl
         xor     a
         ld      (cur_i), a
 pg_mod:
@@ -1234,6 +1242,8 @@ pg_mod:
         ld      hl, in_count
         cp      (hl)
         ret     nc
+        ld      hl, 0
+        ld      (pg_symcnt), hl
         call    load_cur
         call    open_cur
 pg_line:
@@ -1247,6 +1257,9 @@ pg_line:
         call    head_is
         jp      nz, pg_line
         call    parse_sym_line          ; sym_name/val/kind
+        ld      hl, (pg_symcnt)         ; count every SYM:
+        inc     hl                      ; mod_locals tables
+        ld      (pg_symcnt), hl         ; them all
         ld      a, (sym_kind)
         cp      2
         jp      z, pg_line              ; LOC: not global
@@ -1258,6 +1271,21 @@ pg_line:
         call    sym_insert
         jr      pg_line
 pg_next:
+        ld      hl, (pg_symcnt)         ; cap at LMAX (a
+        ld      de, LMAX                ; duplicate-heavy
+        or      a                       ; module may still
+        sbc     hl, de                  ; fit the table)
+        jr      c, pg_capok
+        ld      hl, LMAX
+        ld      (pg_symcnt), hl
+pg_capok:
+        ld      hl, (pg_symmax)
+        ld      de, (pg_symcnt)
+        or      a
+        sbc     hl, de                  ; max - cnt
+        jr      nc, pg_maxok
+        ld      (pg_symmax), de
+pg_maxok:
         ld      hl, cur_i
         inc     (hl)
         jr      pg_mod
@@ -1317,9 +1345,11 @@ sym_resolved_val:
 ; ---------------------------------------------------------------
 ; layout_image: place the local table right after the
 ; actual globals and the staged image right after the
-; reserved local table; the image must end below
-; IMGEND (the span itself is already capped at IMGMAX
-; by pass_place).
+; local table (reserved at the largest module's actual
+; symbol count, pg_symmax, not the full LMAX); the
+; image must end below IMGEND.  This room check is
+; the real span limit (pass_place only caps at the
+; absolute IMGMAX ceiling).
 layout_image:
         ld      hl, (g_count)
         add     hl, hl
@@ -1332,7 +1362,15 @@ layout_image:
         ld      de, GTAB
         add     hl, de
         ld      (ltab_base), hl
-        ld      de, LMAX * SYMREC
+        ld      hl, (pg_symmax)
+        add     hl, hl
+        add     hl, hl                  ; 4c
+        ld      e, l
+        ld      d, h
+        add     hl, hl
+        add     hl, hl                  ; 16c
+        add     hl, de                  ; 20c
+        ld      de, (ltab_base)
         add     hl, de
         ld      (img_base), hl
         ex      de, hl                  ; de = img_base
@@ -2742,6 +2780,8 @@ sym_cntptr:     dw      0
 sym_max:        dw      0
 g_count:        dw      0
 l_count:        dw      0
+pg_symcnt:      dw      0
+pg_symmax:      dw      0
 sf_left:        dw      0
 ltab_base:      dw      0
 img_base:       dw      0
