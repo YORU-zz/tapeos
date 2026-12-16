@@ -10,7 +10,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install pasmo (Z80 assembler, version-pinned)
+      - name: Install pasmo (Z80 assembler, version-pinned) and gcc
+        # gcc is the host compiler for the CC first-generation
+        # cross-build (tools/ccbuild.py).  The runner image
+        # ships one, but install it explicitly so the build
+        # does not depend on the image contents.  Its output
+        # is only the host CC binary; the published objects
+        # are produced by that CC, not by gcc directly.
         # Pinned toolchain: Pasmo 0.5.3, Ubuntu 24.04 (noble)
         # package pasmo=0.5.3-7 (upstream release 0.5.3;
         # pasmo_0.5.3.orig.tar.gz sha256
@@ -21,7 +27,7 @@ jobs:
         # "Build" section.
         run: |
           sudo apt-get update
-          sudo apt-get install -y pasmo=0.5.3-7
+          sudo apt-get install -y pasmo=0.5.3-7 gcc
           banner="$(pasmo 2>&1 | head -1)"
           echo "$banner"
           case "$banner" in

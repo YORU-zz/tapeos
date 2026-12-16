@@ -1,0 +1,68 @@
+/* stdio.h - CC library: minimal stdio for TapeOS.
+ *
+ * File I/O goes through the CFIO module at the 0x9000
+ * pool seat (interface-spec 11.2), loaded from the FD
+ * (then RAMDISK) root by the library when not resident.
+ * CFIO is a single-open-file byte stream, so at most
+ * ONE fopen'ed file may be open at a time: a second
+ * fopen fails with NULL until fclose.  stdin/stdout/
+ * stderr are the console and do not count.
+ *
+ * Names are TOSD root names: optional FD0:/RD0: prefix,
+ * optional leading '/', 1..10 characters, stored
+ * upper-case.  Longer names and subdirectories are
+ * refused (NULL), never truncated.  Modes: "r" and "w"
+ * ("rb"/"wb" accepted, same thing); append and update
+ * modes are refused.  TOSD writes are staged by CFIO
+ * (2048-byte cap on TOSD/FS1 media; foreign formats
+ * stream) and committed at fclose, so fclose can fail.
+ *
+ * getchar/fgets on stdin are line-cooked through IOCS
+ * GETLIN (echo and editing come from the kernel).
+ * _getch is the raw KEYIN extension: one key, no echo.
+ * putchar writes through IOCS CONOUT; '\n' is sent
+ * as-is (CONOUT handles LF; use "\r\n" for a fresh
+ * line start if the column matters).
+ */
+#ifndef STDIO_H
+#define STDIO_H
+
+#define NULL 0
+#define EOF (-1)
+#define BUFSIZ 256
+
+typedef struct FILE {
+    int mode;   /* 0 closed, 1 read, 2 write,
+                   3 stdin, 4 stdout/stderr */
+    int eof;
+    int err;
+} FILE;
+
+extern FILE *stdin;
+extern FILE *stdout;
+extern FILE *stderr;
+extern int errno;
+
+FILE *fopen(char *name, char *mode);
+int fclose(FILE *f);
+int fgetc(FILE *f);
+int fputc(int c, FILE *f);
+char *fgets(char *buf, int n, FILE *f);
+int fputs(char *s, FILE *f);
+int feof(FILE *f);
+int ferror(FILE *f);
+
+int getchar(void);
+int putchar(int c);
+int puts(char *s);
+int _getch(void);
+
+int printf(char *fmt, ...);
+int fprintf(FILE *f, char *fmt, ...);
+int sprintf(char *buf, char *fmt, ...);
+/* printf family: %d %i %u %x %X %c %s %%, optional
+   flags - 0 + space, field width, .precision
+   (min digits / max string length), and l for
+   long %ld %lu %lx.  No floating point. */
+
+#endif

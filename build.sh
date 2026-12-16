@@ -2,7 +2,9 @@
 # TapeOS (Sharp X1) build — provisional publication tree
 #
 # Assembles the X1 targets with pasmo and builds the disk/tape
-# images. Requires: pasmo (Z80 cross assembler) and python3.
+# images. Requires: pasmo (Z80 cross assembler), python3 and a
+# host C compiler (gcc, for the CC first-generation cross-build
+# in tools/ccbuild.py; override with GCC=/path/to/cc).
 # Override the assembler location with e.g.  PASMO=/path/to/pasmo ./build.sh
 #
 # Outputs (in build/):
@@ -97,6 +99,13 @@
 #   toslink.bin       TOSLINK on-machine linker for TOSOBJ 1
 #                     modules (TOSD program, load 0x4000;
 #                     roadmap 189)
+#   cc/CC             CC full K&R C compiler, resident image
+#                     (TOSD program, load 0x4000; built by
+#                     tools/ccbuild.py, see docs/programs/cc.md)
+#   cc/CC1.OVL..CCB.OVL  CC overlay files (11, seat 0xC000,
+#                     cap 6144 bytes each)
+#   cc/CCRT.OBJ etc.  CC library objects (CCRT/STDIO/PRINTF/
+#                     STRING/STDLIB) and LINK.LST for TOSLINK
 #   tapeos.d88        bootable disk image of the M1 program
 #   shell.d88         bootable disk image of the shell
 #   mced.d88          bootable shell disk with the MCED program file
@@ -111,6 +120,10 @@
 #   prt.d88           bootable shell disk with PRT and samples
 #   tinybasic.d88     bootable shell disk with TBC/TBI and samples
 #   smallc.d88        bootable shell disk with SCC/SCI and samples
+#   cc.d88            bootable shell disk with CC + overlays,
+#                     library objects/headers, SAMPLE.C,
+#                     TOSLINK and TMAKE (the CC set alone is
+#                     over 90KB, so it does not fit uni3.d88)
 #   yahbi.d88         one-load YAHBI (Hu-BASIC interpreter) package:
 #                     boots straight to the BASIC prompt, with
 #                     SCMCORE and the FIB / GUESS samples
@@ -829,6 +842,17 @@ printf 'STANDALONE equ 1\n        include "src/yahbi.z80"\n' > build/yahbi-sa.z8
 "$PASMO" src/tapeos_yahbi.z80 build/yahbi-shell.bin
 PASMO="$PASMO" tools/mkreloc tapeos_yahbi.z80 machine_x1.inc \
     build/yahbi-shell.bin build/yahbi-x1.tosr
+# CC: full K&R C compiler (K&R 1st edition + enum/void,
+# bitfields; floating point is type-reserved only).  First
+# generation is a host cross-build (gcc builds a host CC from
+# src/cc00.c..cc34.c + src/hostplat.c, the host CC compiles
+# every TU, pasmo assembles src/ccrt.z80 and the overlay
+# manager, tools/toslink.py links); from the second
+# generation the on-machine CC regenerates itself.  Resident
+# cap 32768 bytes (0x4000..0xBFFF), overlay seat 0xC000 cap
+# 6144 bytes; tools/ccbuild.py checks both and fails the
+# build on overflow.  See docs/programs/cc.md.
+PASMO="$PASMO" python3 tools/ccbuild.py
 
 echo "== disk / tape images =="
 tools/mkd88 build/tapeos.bin build/tapeos.d88
@@ -1103,6 +1127,58 @@ tools/putfiles build/smallc.d88 --fs1 \
     src/fe0.scm FE0.SCM 0 \
     src/fea.scm FEA.SCM 0 \
     src/feb.scm FEB.SCM 0
+# CC disk: shell + CC resident/overlays + library objects
+# and headers + SAMPLE.C + TOSLINK/TMAKE, plus FSMVEN/
+# FS2MOD/FS2UTL (FS1 directory scan beyond the legacy
+# 15 entries; without them CC8.OVL and later files are
+# invisible), EPOOL (EMM overlay cache; without it overlay
+# switching falls back to slow FD sector loads), CFIO
+# (the library's file I/O), HOOKSV (signal) and a small
+# work set (TVI/DIR/COPY/DEL/REBUILD).  CC and
+# CC1.OVL..CCB.OVL must sit on the shell current drive at
+# launch.  The set is over 90KB for CC alone, so it gets
+# its own disk instead of uni3.d88.
+tools/mkd88 build/bootstub.bin build/cc.d88 0x2000 0x2000 full tp=1c
+tools/putfiles build/cc.d88 --fs1 \
+    build/tapeos-x1.tosr TOSBODY 0x2000 \
+    build/shell-front.bin SHELL 0x4000 \
+    build/gtledit-x1.bin GTLEDIT 0xe180 \
+    build/dbgovl.bin DBGOVL 0xefa0 \
+    build/fsmven.bin FSMVEN 0xefa0 \
+    build/fs2mod.bin FS2MOD 0xd000 \
+    build/fs2utl.bin FS2UTL 0xd000 \
+    build/epool.bin EPOOL 0xd000 \
+    build/cfio.bin CFIO 0x9000 \
+    build/hooksv.bin HOOKSV 0x4000 \
+    build/cc/CC CC 0x4000 \
+    build/cc/CC1.OVL CC1.OVL 0xc000 \
+    build/cc/CC2.OVL CC2.OVL 0xc000 \
+    build/cc/CC3.OVL CC3.OVL 0xc000 \
+    build/cc/CC4.OVL CC4.OVL 0xc000 \
+    build/cc/CC5.OVL CC5.OVL 0xc000 \
+    build/cc/CC6.OVL CC6.OVL 0xc000 \
+    build/cc/CC7.OVL CC7.OVL 0xc000 \
+    build/cc/CC8.OVL CC8.OVL 0xc000 \
+    build/cc/CC9.OVL CC9.OVL 0xc000 \
+    build/cc/CCA.OVL CCA.OVL 0xc000 \
+    build/cc/CCB.OVL CCB.OVL 0xc000 \
+    build/cc/CCRT.OBJ CCRT.OBJ 0 \
+    build/cc/STDIO.OBJ STDIO.OBJ 0 \
+    build/cc/PRINTF.OBJ PRINTF.OBJ 0 \
+    build/cc/STRING.OBJ STRING.OBJ 0 \
+    build/cc/STDLIB.OBJ STDLIB.OBJ 0 \
+    build/cc/LINK.LST LINK.LST 0 \
+    src/stdio.h STDIO.H 0 \
+    src/string.h STRING.H 0 \
+    src/stdlib.h STDLIB.H 0 \
+    src/ccsample.c SAMPLE.C 0 \
+    build/toslink.bin TOSLINK 0x4000 \
+    build/tmake.bin TMAKE 0x4000 \
+    build/tvi.bin TVI 0x4000 \
+    build/dir.bin DIR 0x4000 \
+    build/copy.bin COPY 0x4000 \
+    build/del.bin DEL 0x4000 \
+    build/rebuild.bin REBUILD 0x4000
 tools/mkd88 build/bootstub.bin build/yahbi.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/yahbi.d88 --fs1 \
     build/yahbi-x1.tosr TOSBODY 0x2000 \

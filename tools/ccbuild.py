@@ -1,0 +1,340 @@
+#!/usr/bin/env python3
+# ccbuild.py - CC (full K&R C compiler) packaging pipeline.
+#
+# First generation is a host cross-build: gcc compiles the
+# compiler sources (src/cc00.c..cc34.c + src/hostplat.c) into
+# a host CC, that host CC compiles every TU (compiler,
+# platform layer, library, sample) into TOSOBJ 1 objects,
+# pasmo assembles the runtime (src/ccrt.z80) and the overlay
+# manager (tools/ccovl.z80.tmpl), and tools/toslink.py links
+# the resident image (CC, load 0x4000) and the 11 overlay
+# files (CC1.OVL..CCB.OVL, seat 0xC000, cap 6144 bytes).
+# From the second generation on, the on-machine CC is the
+# canonical compiler (self-regeneration; see
+# docs/programs/cc.md).
+#
+# Requirements: python3, a host C compiler (gcc; override
+# with $GCC) and pasmo (override with $PASMO, as build.sh
+# does).  Outputs go to build/cc/ (CC, CCn.OVL, library
+# objects/headers staging, LINK.LST, cc-sizes.txt).
+# Grouping: resident TUs + overlay groups chosen from the
+# dynamic call graph.
+import os, re, shutil, subprocess, sys
+
+ROOT = os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__)))
+SRC = os.path.join(ROOT, "src")
+OUT = os.path.join(ROOT, "build", "cc")
+OBJ = os.path.join(OUT, "obj")
+TOSLINK = os.path.join(ROOT, "tools", "toslink.py")
+TMPL = os.path.join(ROOT, "tools", "ccovl.z80.tmpl")
+PASMO = os.environ.get("PASMO", "pasmo")
+GCC = os.environ.get("GCC", "gcc")
+
+RESIDENT_TUS = ["cc01", "cc02", "cc03", "cc04", "cc13"]
+GROUPS = [
+    ["cc31", "cc34"],
+    ["cc18", "cc27"],
+    ["cc06", "cc32", "cc33"],
+    ["cc25", "cc28", "cc29"],
+    ["cc15", "cc16", "cc17"],
+    ["cc07", "cc20", "cc24"],
+    ["cc09", "cc10", "cc11"],
+    ["cc19", "cc22", "cc23"],
+    ["cc14", "cc21"],
+    ["cc05", "cc08"],
+    ["cc12", "cc26", "cc30"],
+]
+SEAT = 0xC000              # overlay seat 0xC000..0xD7FF
+SEAT_TOP = 0xD800          # stack 0xD800..0xDFFF
+SEAT_CAP = SEAT_TOP - SEAT  # 6144
+RESIDENT_CAP = SEAT - 0x4000
+
+def run(cmd, **kw):
+    print("+", " ".join(cmd))
+    subprocess.run(cmd, check=True, **kw)
+
+def parse_obj(path):
+    txt = open(path).read()
+    size = int(re.search(r"^SIZE (\d+)", txt, re.M).group(1))
+    pub = {m.group(1): int(m.group(2)) for m in
+           re.finditer(r"^SYM (\S+) (\d+) PUB", txt, re.M)}
+    ext = re.findall(r"^EXT (\S+)", txt, re.M)
+    return size, pub, ext
+
+def lst_syms(lstpath):
+    syms = {}
+    for line in open(lstpath):
+        parts = line.split()
+        if len(parts) >= 3 and parts[1] == "EQU":
+            try:
+                syms[parts[0]] = int(parts[2].rstrip("Hh"), 16)
+            except ValueError:
+                pass
+    return syms
+
+def mkobj(binpath, lstpath, outpath, module, base=0x4000,
+          extra=()):
+    # Wrap an assembled binary as TOSOBJ 1.  With the
+    # default base, exports are labels starting with "__"
+    # plus extra names; symbols >= 0x9000 are emitted ABS
+    # (scratch tables) and crt_main_call becomes EXT main +
+    # REL.  With an explicit base, only extra names export.
+    data = open(binpath, "rb").read()
+    syms = lst_syms(lstpath)
+    lines = ["TOSOBJ 1", "MODULE " + module,
+             "BASE 0x%04x" % base, "SIZE %d" % len(data)]
+    for i in range(0, len(data), 32):
+        lines.append("DATA " + data[i:i + 32].hex().upper())
+    if base == 0x4000:
+        for name in sorted(syms):
+            if name.startswith("__") or name in extra:
+                addr = syms[name]
+                if addr >= 0x9000:
+                    lines.append("SYM %s %d ABS" % (name, addr))
+                elif 0x4000 <= addr < 0x4000 + len(data):
+                    lines.append("SYM %s %d PUB"
+                                 % (name, addr - 0x4000))
+        if "crt_main_call" in syms:
+            lines.append("EXT main")
+            lines.append("REL %d A16 main 0"
+                         % (syms["crt_main_call"] - 0x4000 + 1))
+    else:
+        for name in sorted(extra):
+            if name not in syms:
+                raise SystemExit("ccbuild: no symbol " + name)
+            addr = syms[name]
+            if not (base <= addr < base + len(data)):
+                raise SystemExit(
+                    "ccbuild: %s outside image" % name)
+            lines.append("SYM %s %d PUB" % (name, addr - base))
+    lines.append("END")
+    open(outpath, "w").write("\n".join(lines) + "\n")
+    print(outpath, len(data))
+
+def main():
+    os.makedirs(OBJ, exist_ok=True)
+    # host compiler (first generation)
+    run([GCC, "-O1", "-w", "-o", f"{OUT}/cc_host"] +
+        [f"{SRC}/cc{i:02d}.c" for i in range(35)] +
+        [f"{SRC}/hostplat.c"])
+    tus = [f"cc{i:02d}" for i in range(35)] + \
+        ["tosplat", "ccovl", "stdio", "printf",
+         "string", "stdlib"]
+    for tu in tus:
+        run([f"{OUT}/cc_host", f"{SRC}/{tu}.c",
+             f"{OBJ}/{tu}.obj"])
+    run([f"{OUT}/cc_host", f"{SRC}/ccsample.c",
+         f"{OBJ}/ccsample.obj"])
+    # ccrt full (library) and truncated (CC resident:
+    # cut the CFIO/signal/exec tail, library-only)
+    run([PASMO, f"{SRC}/ccrt.z80", f"{OUT}/ccrt.bin",
+         f"{OUT}/ccrt.lst"])
+    mkobj(f"{OUT}/ccrt.bin", f"{OUT}/ccrt.lst",
+          f"{OBJ}/ccrt.obj", "ccrt")
+    lines = open(f"{SRC}/ccrt.z80").read().splitlines(True)
+    cut = next(i for i, l in enumerate(lines)
+               if "CFIO loader" in l)
+    open(f"{OUT}/ccrt_cc.z80", "w").write(
+        "".join(lines[:cut - 1]))
+    run([PASMO, f"{OUT}/ccrt_cc.z80",
+         f"{OUT}/ccrt_cc.bin", f"{OUT}/ccrt_cc.lst"])
+    mkobj(f"{OUT}/ccrt_cc.bin", f"{OUT}/ccrt_cc.lst",
+          f"{OBJ}/ccrt_cc.obj", "ccrt_cc")
+
+    objs = {tu: parse_obj(f"{OBJ}/{tu}.obj")
+            for tu in tus + ["ccrt_cc", "ccrt"]}
+    owner = {}
+    for tu, (size, pub, ext) in objs.items():
+        for s in pub:
+            owner[s] = tu
+    group_of = {}
+    for gi, grp in enumerate(GROUPS, 1):
+        for tu in grp:
+            group_of[tu] = gi
+    resident_mods = ["ccrt_cc", "tosplat", "cc00"] + \
+        RESIDENT_TUS + ["ccovl"]
+    # cross-overlay functions: defined in a group,
+    # referenced from resident or another group
+    cross = {}          # name -> group id
+    def scan(tu, mygroup):
+        for s in objs[tu][2]:
+            o = owner.get(s)
+            if o in group_of and group_of[o] != mygroup:
+                cross[s] = group_of[o]
+    for tu in resident_mods:
+        if tu in objs:
+            scan(tu, 0)
+    for tu, gi in group_of.items():
+        scan(tu, gi)
+    print("cross-overlay functions:", len(cross))
+
+    # resident layout
+    addr = 0x4000
+    layout = {}
+    for mod in resident_mods:
+        layout[mod] = addr
+        addr += objs[mod][0]
+    manager_org = addr
+    tmpl = open(TMPL).read()
+    def assemble_manager(org, seat):
+        src = tmpl.replace("@ORG@", "0%04xh" % org) \
+                  .replace("@SEAT@", "0%04xh" % seat) \
+                  .replace("@NOVL@", str(len(GROUPS)))
+        open(f"{OUT}/ccovl_gen.z80", "w").write(src)
+        run([PASMO, f"{OUT}/ccovl_gen.z80",
+             f"{OUT}/ccovl_gen.bin",
+             f"{OUT}/ccovl_gen.lst"])
+        return os.path.getsize(f"{OUT}/ccovl_gen.bin")
+    mgr_size = assemble_manager(manager_org, SEAT)
+    stub_org = manager_org + mgr_size
+    stub_size = 8 * len(cross)
+    resident_end = stub_org + stub_size
+    print("manager %d stubs %d resident_end 0x%04x "
+          "seat 0x%04x cap %d" %
+          (mgr_size, stub_size, resident_end, SEAT, SEAT_CAP))
+    if resident_end > SEAT:
+        raise SystemExit(
+            "resident CC %d bytes > cap %d (0x4000..0x%04x)"
+            % (resident_end - 0x4000, RESIDENT_CAP, SEAT - 1))
+    mgr_syms_list = ["__ovl_call", "__ovl_rec", "__ovl_size",
+                     "__ovl_drv", "__ovl_cur", "__ovl_n",
+                     "__ovl_loads", "__ovl_minsp", "__ovl_sp",
+                     "__ovl_emm", "__ovl_emm_addr",
+                     "__ovl_emm_alloc", "__ovl_load_c",
+                     "__ovl_emm_put"]
+    mkobj(f"{OUT}/ccovl_gen.bin", f"{OUT}/ccovl_gen.lst",
+          f"{OBJ}/ccovl_mgr.obj", "ccovl_mgr",
+          base=manager_org, extra=mgr_syms_list)
+    mgr_syms = lst_syms(f"{OUT}/ccovl_gen.lst")
+    ovl_call = mgr_syms["__ovl_call"]
+
+    # overlay layout: function addresses
+    func_addr = {}
+    group_sizes = []
+    for gi, grp in enumerate(GROUPS, 1):
+        off = SEAT
+        for tu in grp:
+            for s, o in objs[tu][1].items():
+                func_addr[s] = off + o
+            off += objs[tu][0]
+        group_sizes.append(off - SEAT)
+        if off - SEAT > SEAT_CAP:
+            raise SystemExit(
+                "group %d size %d > seat cap %d" %
+                (gi, off - SEAT, SEAT_CAP))
+    # stubs
+    stub_names = sorted(cross)
+    stub_addr = {s: stub_org + 8 * i
+                 for i, s in enumerate(stub_names)}
+    with open(f"{OUT}/ccstubs.z80", "w") as f:
+        f.write("        org     0%04xh\n" % stub_org)
+        for s in stub_names:
+            f.write("stub_%s:\n" % s)
+            f.write("        ld      a, %d\n" % cross[s])
+            f.write("        ld      hl, 0%04xh\n"
+                    % func_addr[s])
+            f.write("        jp      0%04xh\n" % ovl_call)
+    run([PASMO, f"{OUT}/ccstubs.z80",
+         f"{OUT}/ccstubs.bin", f"{OUT}/ccstubs.lst"])
+    assert os.path.getsize(f"{OUT}/ccstubs.bin") == stub_size
+    # stub obj with PUB names = function names
+    data = open(f"{OUT}/ccstubs.bin", "rb").read()
+    lines = ["TOSOBJ 1", "MODULE ccstubs",
+             "BASE 0x%04x" % stub_org,
+             "SIZE %d" % len(data)]
+    for i in range(0, len(data), 32):
+        lines.append("DATA " + data[i:i+32].hex().upper())
+    for s in stub_names:
+        lines.append("SYM %s %d PUB" % (s, stub_addr[s] - stub_org))
+    lines.append("END")
+    open(f"{OBJ}/ccstubs.obj", "w").write("\n".join(lines) + "\n")
+
+    # resident link
+    cmd = [sys.executable, TOSLINK, "--out", f"{OUT}/CC",
+           "--map", f"{OUT}/cc-resident.map",
+           "--sym", f"{OUT}/cc-resident.sym",
+           "--base", "0x4000", f"{OBJ}/ccrt_cc.obj",
+           "--base", hex(layout["tosplat"])]
+    for mod in resident_mods[1:]:
+        cmd.append(f"{OBJ}/{mod}.obj")
+    cmd += ["--at", hex(manager_org), f"{OBJ}/ccovl_mgr.obj",
+            "--at", hex(stub_org), f"{OBJ}/ccstubs.obj"]
+    run(cmd)
+    # resident symbol addresses for overlay ABS module
+    res_syms = {}
+    for mod in resident_mods:
+        for s, o in objs[mod][1].items():
+            res_syms[s] = layout[mod] + o
+    for s in mgr_syms_list:
+        res_syms[s] = mgr_syms[s]
+    # overlay links
+    for gi, grp in enumerate(GROUPS, 1):
+        abs_syms = dict(res_syms)
+        for s in stub_names:
+            if cross[s] != gi:
+                abs_syms[s] = stub_addr[s]
+        # drop anything the group itself defines
+        for tu in grp:
+            for s in objs[tu][1]:
+                abs_syms.pop(s, None)
+        lines = ["TOSOBJ 1", "MODULE ccabs%d" % gi,
+                 "BASE REL", "SIZE 0"]
+        for s in sorted(abs_syms):
+            lines.append("SYM %s %d ABS" % (s, abs_syms[s]))
+        lines.append("END")
+        open(f"{OBJ}/ccabs{gi}.obj", "w").write(
+            "\n".join(lines) + "\n")
+        name = "CC%s.OVL" % (gi if gi < 10
+                             else chr(ord('A') + gi - 10))
+        run([sys.executable, TOSLINK, "--out", f"{OUT}/{name}",
+             "--map", f"{OUT}/cc-ovl{gi}.map",
+             "--at", hex(SEAT), f"{OBJ}/ccabs{gi}.obj",
+             "--base", hex(SEAT)] +
+            [f"{OBJ}/{tu}.obj" for tu in grp])
+    # library staging for on-machine TOSLINK
+    for src_name, dst in [("ccrt", "CCRT.OBJ"),
+                          ("stdio", "STDIO.OBJ"),
+                          ("printf", "PRINTF.OBJ"),
+                          ("string", "STRING.OBJ"),
+                          ("stdlib", "STDLIB.OBJ")]:
+        shutil.copy(f"{OBJ}/{src_name}.obj",
+                    os.path.join(OUT, dst))
+    # TOSLINK @LIST form: the direct form's command
+    # line exceeds the 64-byte shell arg buffer.
+    open(os.path.join(OUT, "LINK.LST"), "w").write(
+        "CCRT.OBJ\nSAMPLE.OBJ\nSTDIO.OBJ\n"
+        "PRINTF.OBJ\nSTRING.OBJ\nSTDLIB.OBJ\n")
+    # size table + size checks (resident cap, seat cap)
+    with open(f"{OUT}/cc-sizes.txt", "w") as f:
+        f.write("resident CC: %d bytes "
+                "(0x4000..0x%04x, cap %d)\n" %
+                (resident_end - 0x4000, resident_end - 1,
+                 RESIDENT_CAP))
+        for mod in resident_mods:
+            f.write("  %-10s 0x%04x %6d\n" %
+                    (mod, layout[mod], objs[mod][0]))
+        f.write("  %-10s 0x%04x %6d\n" %
+                ("manager", manager_org, mgr_size))
+        f.write("  %-10s 0x%04x %6d (%d stubs)\n" %
+                ("stubs", stub_org, stub_size, len(cross)))
+        f.write("overlay seat 0x%04x..0x%04x cap %d, "
+                "stack 0x%04x..0xDFFF\n" %
+                (SEAT, SEAT_TOP - 1, SEAT_CAP, SEAT_TOP))
+        for gi, grp in enumerate(GROUPS, 1):
+            name = "CC%s.OVL" % (gi if gi < 10 else
+                                 chr(ord('A') + gi - 10))
+            f.write("  %-8s %6d  %s\n" %
+                    (name, group_sizes[gi - 1],
+                     " ".join(grp)))
+        f.write("overlay total %d, resident+overlay %d\n" %
+                (sum(group_sizes),
+                 resident_end - 0x4000 + sum(group_sizes)))
+    print(open(f"{OUT}/cc-sizes.txt").read())
+    print("ccbuild: resident %d/%d, overlays %d files, "
+          "max %d/%d PASS" %
+          (resident_end - 0x4000, RESIDENT_CAP, len(GROUPS),
+           max(group_sizes), SEAT_CAP))
+
+if __name__ == "__main__":
+    main()

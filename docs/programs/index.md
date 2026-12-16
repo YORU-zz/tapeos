@@ -106,6 +106,7 @@
 |---|---|
 | [tinybasic.md](tinybasic.md) | TinyBASIC（TBI／TBC） |
 | [smallc.md](smallc.md) | SmallC（SCC／SCI） |
+| [cc.md](cc.md) | CC：フル K&R C コンパイラ（専用盤 cc.d88） |
 | [tiny-scheme.md](tiny-scheme.md) | Tiny Scheme（TSCM。計画中） |
 | [yahbi.md](yahbi.md) | YAHBI：Hu-BASIC 互換インタープリタ |
 | [calc.md](calc.md) | CALC：表計算 |

@@ -1,0 +1,76 @@
+/* sample.c - CC generated-program sample */
+#include "stdio.h"
+#include "string.h"
+#include "stdlib.h"
+
+struct point { int x; int y; };
+struct flags {
+    unsigned int a : 3;
+    unsigned int b : 5;
+    unsigned int c : 8;
+};
+union u { int i; char c[2]; };
+enum color { RED, GREEN = 5, BLUE };
+
+static int fib(int n)
+{
+    if (n < 2) return n;
+    return fib(n - 1) + fib(n - 2);
+}
+
+int main(int argc, char **argv)
+{
+    struct point p;
+    struct flags f;
+    union u un;
+    FILE *fp;
+    char buf[64];
+    int i, sum, fails;
+    long big;
+    char *ev;
+    fails = 0;
+    p.x = 17; p.y = 25;
+    f.a = 5; f.b = 17; f.c = 200;
+    un.i = 0x1234;
+    sum = 0;
+    for (i = 1; i <= 100; i++) sum += i;
+    big = 123456L * 100L + 78L;
+    printf("CC SAMPLE argc=%d\r\n", argc);
+    printf("fib(15)=%d sum=%d point=%d\r\n", fib(15), sum, p.x * p.y);
+    printf("bits a=%u b=%u c=%u enum=%d union=%x\r\n",
+           f.a, f.b, f.c, BLUE, un.i);
+    printf("long=%ld hex=%lx str=%s len=%d\r\n",
+           big, big, "hello", (int)strlen("hello"));
+    if (fib(15) != 610) fails++;
+    if (sum != 5050) fails++;
+    if (p.x * p.y != 425) fails++;
+    if (f.a != 5 || f.b != 17 || f.c != 200) fails++;
+    if (BLUE != 6) fails++;
+    if (big != 12345678L) fails++;
+    fp = fopen("OUT.TXT", "w");
+    if (fp == NULL) { printf("FOPEN W FAIL\r\n"); fails++; }
+    else {
+        fprintf(fp, "file %d %s\r\n", 42, "data");
+        if (fclose(fp) != 0) { printf("FCLOSE FAIL\r\n"); fails++; }
+    }
+    fp = fopen("OUT.TXT", "r");
+    if (fp == NULL) { printf("FOPEN R FAIL\r\n"); fails++; }
+    else {
+        if (fgets(buf, 64, fp) == NULL) fails++;
+        else printf("readback: %s", buf);
+        if (strcmp(buf, "file 42 data\r\n") != 0) fails++;
+        fclose(fp);
+    }
+    printf("fails=%d\r\n", fails);
+    if (fails == 0) printf("CC SAMPLE OK\r\n");
+#ifdef __CC__
+    {
+        ev = (char *)0xE680;
+        ev[0] = 'C'; ev[1] = 'C'; ev[2] = 'O'; ev[3] = 'K';
+        ev[4] = fails;
+        ev[5] = fib(15) & 255;
+        ev[6] = (fib(15) >> 8) & 255;
+    }
+#endif
+    return fails;
+}

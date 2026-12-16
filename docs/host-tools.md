@@ -338,6 +338,8 @@ tools/wavclean in.wav out.cmt [--4800]
 | mkgaiji | RGCS シリーズ PCG エディタのデータ → GAIJI8 外字フォントファイル変換（区 85〜94） | `tools/mkgaiji [--planes] [--start-ku N] [--start-ten N] <pcg-data> [out.fnt]` |
 | mkkjdict | SKK 辞書／TSV → KJDICT 辞書バイナリ生成・検証 | `tools/mkkjdict <input> <output.kjd> [--source-id N] [--license-id N]` / `tools/mkkjdict --verify <file.kjd> [--probe READING ...]` |
 | address_ledger | ビルド座席アドレスの台帳照合・取得 | `tools/address_ledger check [listing ...]` / `get <seat>` / `emit-rhio <listing> <outdir>` / `check-size <listing> <start> <end> <seat>` |
+| ccbuild.py | CC（フル K&R C）の第一世代クロスビルド：gcc でホスト版 CC を作り全翻訳単位をコンパイル、常駐＋オーバーレイ11本とライブラリを `build/cc/` へ生成（常駐上限・席容量検査付き） | `python3 tools/ccbuild.py`（引数なし。`$GCC`／`$PASMO` 可） |
+| toslink.py | TOSOBJ 1 モジュールのホスト側リンカー（機上 TOSLINK と同じ意味論。ccbuild.py が使う） | `python3 tools/toslink.py --out OUT [--map MAP] [--sym SYM] [--base ADDR] [--at ADDR mod.obj]... mod.obj...` |
 
 mkkjdict の入力辞書データは各自のライセンスに従います
 （SKK-JISYO.S 由来の KJDICT は GPL-2.0-or-later として
@@ -424,3 +426,5 @@ tools/contract-check.sh
 - `tools/rom-ledger.tsv` ― バイナリ出自台帳。
 - `tools/stub-template.bin` ― genstub の入力テンプレート。
 - `tools/dualrun.c` ― dualdrive が使う xmil 起動用 C ソース。
+- `tools/ccovl.z80.tmpl` ― CC オーバーレイ管理者の
+  アセンブリ雛形（ccbuild.py が席アドレス等を埋めて使う）。

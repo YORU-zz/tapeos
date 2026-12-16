@@ -1,0 +1,3330 @@
+; ccrt.z80 - CC runtime: crt0 + arithmetic helpers.
+; Linked first at 0x4000 (BASE 4000). Internal
+; references are absolute for that placement.
+; Calling convention: args pushed right-to-left,
+; caller cleans, return HL (long DE:HL).
+        org     04000h
+        jp      crt_start
+
+C_CONOUT        equ     0e406h
+C_KEYIN         equ     0e403h
+C_INKEY         equ     0e400h
+C_GETLIN        equ     0e40fh
+C_ARGADR        equ     0e460h
+
+crt_start:
+        ld      (crt_sp), sp    ; shell return slot,
+                                ; for __exit
+        call    C_ARGADR        ; hl = argbuf
+        ld      (crt_argbuf), hl
+        ld      a, (hl)         ; argc
+        ld      e, a
+        ld      d, 0
+        inc     hl              ; argv table
+        push    hl              ; argv
+        push    de              ; argc
+crt_main_call:
+        call    main
+        pop     bc
+        pop     bc
+        ld      a, l
+        ld      hl, (crt_argbuf)
+        ld      de, 63
+        add     hl, de
+        ld      (hl), a         ; exit code cell
+        ret
+main            equ     0
+crt_argbuf:     dw      0
+crt_sp:         dw      0
+
+; __argbuf: -> HL = argbuf address
+__argbuf:
+        ld      hl, (crt_argbuf)
+        ret
+
+; __conout: A = char (C arg in HL: l = char)
+__conout:
+        ld      a, l
+        push    ix
+        push    iy
+        call    C_CONOUT
+        pop     iy
+        pop     ix
+        ret
+
+; __keyin / __inkey: -> HL = key
+__keyin:
+        push    ix
+        push    iy
+        call    C_KEYIN
+        pop     iy
+        pop     ix
+        ld      l, a
+        ld      h, 0
+        ret
+__inkey:
+        push    ix
+        push    iy
+        call    C_INKEY
+        pop     iy
+        pop     ix
+        ld      l, a
+        ld      h, 0
+        ret
+
+; __getlin: HL = buffer, DE = max -> HL = length
+__getlin:
+        ld      b, e
+        push    ix
+        push    iy
+        call    C_GETLIN
+        pop     iy
+        pop     ix
+        ld      l, a
+        ld      h, 0
+        ret
+
+__callhl:
+        jp      (hl)
+
+; __enter: call __enter / dw frame_size.
+; Pushes IX, sets IX to the saved-IX slot (return
+; address at IX+2, first arg at IX+4) and allocates
+; frame_size bytes below it.
+__enter:
+        pop     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        pop     bc
+        push    bc
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        ld      b, d
+        ld      c, e
+        ex      de, hl
+        ld      hl, 0
+        or      a
+        sbc     hl, bc
+        add     hl, sp
+        ld      sp, hl
+        ex      de, hl
+        jp      (hl)
+
+; __leave: tear down the frame and return to the
+; caller of the function that called __enter.
+__leave:
+        ld      sp, ix
+        pop     ix
+        ret
+
+; __memcpy: DE = dst, HL = src, BC = count -> HL = dst
+__memcpy:
+        push    de
+        ld      a, b
+        or      c
+        jr      z, mc_done
+        ldir
+mc_done:
+        pop     hl
+        ret
+
+; __memset: DE = dst, L = byte, BC = count -> HL = dst
+__memset:
+        push    de
+        ld      a, b
+        or      c
+        jr      z, ms_done
+        ld      a, l
+ms_lp:
+        ld      (de), a
+        inc     de
+        dec     bc
+        ld      h, a
+        ld      a, b
+        or      c
+        ld      a, h
+        jr      nz, ms_lp
+ms_done:
+        pop     hl
+        ret
+
+; __agetw: DE = base, HL = index -> HL = word elem
+__agetw:
+        add     hl, hl
+        add     hl, de
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a
+        ret
+
+; __agetb: DE = base, HL = index -> HL = char elem
+; sign-extended
+__agetb:
+        add     hl, de
+        ld      a, (hl)
+        ld      l, a
+        add     a, a
+        sbc     a, a
+        ld      h, a
+        ret
+
+; __agetu: DE = base, HL = index -> HL = uchar elem
+__agetu:
+        add     hl, de
+        ld      l, (hl)
+        ld      h, 0
+        ret
+
+; __aputw: DE = base, HL = index, value on stack
+; -> HL = value, stack value consumed
+__aputw:
+        pop     bc
+        ld      (aput_ret), bc
+        pop     bc
+        add     hl, hl
+        add     hl, de
+        ld      (hl), c
+        inc     hl
+        ld      (hl), b
+        ld      h, b
+        ld      l, c
+        ld      bc, (aput_ret)
+        push    bc
+        ret
+aput_ret:       dw      0
+
+; __aputb: DE = base, HL = index, value on stack
+; -> HL = value, stack value consumed
+__aputb:
+        pop     bc
+        ld      (aput_ret), bc
+        pop     bc
+        add     hl, de
+        ld      (hl), c
+        ld      h, b
+        ld      l, c
+        ld      bc, (aput_ret)
+        push    bc
+        ret
+
+; IX-relative load/store helpers: call __ixld / db disp
+; (disp is a signed byte after the call). These turn
+; the 6-byte ld l,(ix+d)/ld h,(ix+d+1) pair into a
+; 4-byte call+disp. All preserve the other registers
+; except AF (and BC in the store forms).
+__ixld:
+        pop     hl
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        call    ix_addr
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a
+        ret
+; __ixldde/__ixldbde/__ixldude: DE = local,
+; HL preserved (the subscript path holds the
+; index in HL across the base load).
+__ixldde:
+        ex      (sp), hl
+        ld      a, (hl)
+        inc     hl
+        ex      (sp), hl
+        push    hl
+        call    ix_addr
+        ld      a, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      e, a
+        pop     hl
+        ret
+__ixldb:
+        pop     hl
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        call    ix_addr
+        ld      a, (hl)
+        ld      l, a
+        add     a, a
+        sbc     a, a
+        ld      h, a
+        ret
+__ixldbde:
+        ex      (sp), hl
+        ld      a, (hl)
+        inc     hl
+        ex      (sp), hl
+        push    hl
+        call    ix_addr
+        ld      a, (hl)
+        ld      e, a
+        add     a, a
+        sbc     a, a
+        ld      d, a
+        pop     hl
+        ret
+__ixldu:
+        pop     hl
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        call    ix_addr
+        ld      l, (hl)
+        ld      h, 0
+        ret
+__ixldude:
+        ex      (sp), hl
+        ld      a, (hl)
+        inc     hl
+        ex      (sp), hl
+        push    hl
+        call    ix_addr
+        ld      a, (hl)
+        ld      e, a
+        ld      d, 0
+        pop     hl
+        ret
+__ixldl:
+        pop     hl
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        call    ix_addr
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      h, b
+        ld      l, c
+        ret
+; ix_addr: A = signed disp -> HL = IX + disp.
+; Preserves BC and DE: several multi-disp helpers
+; (ixp_load, ixg_bin_load, ...) hold their return
+; address in BC across ix_addr calls.
+ix_addr:
+        ld      l, a
+        add     a, a
+        sbc     a, a
+        ld      h, a
+        push    de
+        push    ix
+        pop     de
+        add     hl, de
+        pop     de
+        ret
+__ixst:
+        pop     bc
+        ld      a, (bc)
+        inc     bc
+        push    bc
+        push    hl
+        call    ix_addr
+        pop     bc
+        ld      (hl), c
+        inc     hl
+        ld      (hl), b
+        ld      h, b
+        ld      l, c
+        ret
+__ixstl:
+        pop     bc
+        ld      a, (bc)
+        inc     bc
+        push    bc
+        ld      (ixst_tmp), hl
+        ld      (ixst_tmp+2), de
+        call    ix_addr
+        ld      bc, (ixst_tmp)
+        ld      (hl), c
+        inc     hl
+        ld      (hl), b
+        inc     hl
+        ld      bc, (ixst_tmp+2)
+        ld      (hl), c
+        inc     hl
+        ld      (hl), b
+        ld      hl, (ixst_tmp)
+        ld      de, (ixst_tmp+2)
+        ret
+ixst_tmp:       dw      0, 0, 0
+
+; __ixtest: db disp -> flags from word at IX+disp
+__ixtest:
+        pop     hl
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        call    ix_addr
+        ld      a, (hl)
+        inc     hl
+        or      (hl)
+        ret
+__ixtestl:
+        pop     hl
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        call    ix_addr
+        ld      a, (hl)
+        inc     hl
+        or      (hl)
+        inc     hl
+        or      (hl)
+        inc     hl
+        or      (hl)
+        ret
+; __ixinc/__ixdec: db disp, word at IX+disp ++/--
+__ixinc:
+        pop     hl
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        call    ix_addr
+        inc     (hl)
+        ret     nz
+        inc     hl
+        inc     (hl)
+        ret
+__ixdec:
+        pop     hl
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        call    ix_addr
+        ld      a, (hl)
+        or      a
+        jr      nz, ixdec1
+        inc     hl
+        dec     (hl)
+        dec     hl
+ixdec1:
+        dec     (hl)
+        ret
+; __ixincv/__ixdecv: db disp -> HL = old value, mem ++/--
+__ixincv:
+        pop     hl
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        call    ix_addr
+        ld      a, (hl)
+        inc     (hl)
+        jr      nz, ixincv1
+        inc     hl
+        inc     (hl)
+        dec     hl
+ixincv1:
+        inc     hl
+        ld      h, (hl)
+        ld      l, a
+        ret
+__ixdecv:
+        pop     hl
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        call    ix_addr
+        ld      a, (hl)
+        or      a
+        jr      nz, ixdecv1
+        inc     hl
+        dec     (hl)
+        dec     hl
+ixdecv1:
+        dec     (hl)
+        ld      a, (hl)
+        inc     a
+        inc     hl
+        ld      h, (hl)
+        ld      l, a
+        ret
+; __ixincp/__ixdecp: db disp -> HL = new value, mem ++/--
+__ixincp:
+        pop     hl
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        call    ix_addr
+        inc     (hl)
+        jr      nz, ixincp1
+        inc     hl
+        inc     (hl)
+        dec     hl
+ixincp1:
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a
+        ret
+__ixdecp:
+        pop     hl
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        call    ix_addr
+        ld      a, (hl)
+        or      a
+        jr      nz, ixdecp1
+        inc     hl
+        dec     (hl)
+        dec     hl
+ixdecp1:
+        dec     (hl)
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a
+        ret
+; __ixcpy: db dst, db src (word); __ixcpyb byte;
+; __ixcpyl long. HL = copied value (word forms)
+__ixcpy:
+        pop     hl
+        ld      a, (hl)
+        inc     hl
+        ld      (ixst_tmp), a
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        call    ix_addr
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a
+        push    hl
+        ld      a, (ixst_tmp)
+        call    ix_addr
+        pop     bc
+        ld      (hl), c
+        inc     hl
+        ld      (hl), b
+        ld      h, b
+        ld      l, c
+        ret
+__ixcpyb:
+        pop     hl
+        ld      a, (hl)
+        inc     hl
+        ld      (ixst_tmp), a
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        call    ix_addr
+        ld      a, (hl)
+        push    af
+        ld      a, (ixst_tmp)
+        call    ix_addr
+        pop     af
+        ld      (hl), a
+        ld      l, a
+        add     a, a
+        sbc     a, a
+        ld      h, a
+        ret
+__ixcpyl:
+        pop     hl
+        ld      a, (hl)
+        inc     hl
+        ld      (ixst_tmp), a
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        call    ix_addr
+        ld      de, ixst_tmp+2
+        ld      bc, 4
+        ldir
+        ld      a, (ixst_tmp)
+        call    ix_addr
+        ex      de, hl
+        ld      hl, ixst_tmp+2
+        ld      bc, 4
+        ldir
+        ld      hl, (ixst_tmp+2)
+        ld      de, (ixst_tmp+4)
+        ret
+; __ixzero: db disp; __ixset: db disp, dw value
+__ixzero:
+        pop     hl
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        call    ix_addr
+        ld      (hl), 0
+        inc     hl
+        ld      (hl), 0
+        ld      hl, 0
+        ret
+__ixset:
+        pop     hl
+        ld      a, (hl)
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        push    hl
+        push    de
+        call    ix_addr
+        pop     bc
+        ld      (hl), c
+        inc     hl
+        ld      (hl), b
+        ld      h, b
+        ld      l, c
+        ret
+
+; __ixagetw/b/u: HL = index, db disp -> elem of
+; local array at IX+disp. __ixaputw/b: value on stack.
+__ixagetw:
+        pop     bc
+        ld      a, (bc)
+        inc     bc
+        push    bc
+        add     hl, hl
+        push    hl
+        call    ix_addr
+        pop     bc
+        add     hl, bc
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a
+        ret
+__ixagetb:
+        pop     bc
+        ld      a, (bc)
+        inc     bc
+        push    bc
+        push    hl
+        call    ix_addr
+        pop     bc
+        add     hl, bc
+        ld      a, (hl)
+        ld      l, a
+        add     a, a
+        sbc     a, a
+        ld      h, a
+        ret
+__ixagetu:
+        pop     bc
+        ld      a, (bc)
+        inc     bc
+        push    bc
+        push    hl
+        call    ix_addr
+        pop     bc
+        add     hl, bc
+        ld      l, (hl)
+        ld      h, 0
+        ret
+__ixaputw:
+        pop     bc
+        ld      a, (bc)
+        inc     bc
+        ld      (ixst_tmp), bc
+        add     hl, hl
+        push    hl
+        call    ix_addr
+        pop     bc
+        add     hl, bc
+        pop     bc
+        ld      (hl), c
+        inc     hl
+        ld      (hl), b
+        ld      h, b
+        ld      l, c
+        ld      bc, (ixst_tmp)
+        push    bc
+        ret
+__ixaputb:
+        pop     bc
+        ld      a, (bc)
+        inc     bc
+        ld      (ixst_tmp), bc
+        push    hl
+        call    ix_addr
+        pop     bc
+        add     hl, bc
+        pop     bc
+        ld      (hl), c
+        ld      h, b
+        ld      l, c
+        ld      bc, (ixst_tmp)
+        push    bc
+        ret
+
+; __ixpush: db disp -> push word at IX+disp
+; __ixpushb: push char sign-extended; __ixpushl: long
+__ixpush:
+        pop     hl
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        call    ix_addr
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a
+        pop     bc
+        push    hl
+        push    bc
+        ret
+__ixpushb:
+        pop     hl
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        call    ix_addr
+        ld      a, (hl)
+        ld      l, a
+        add     a, a
+        sbc     a, a
+        ld      h, a
+        pop     bc
+        push    hl
+        push    bc
+        ret
+__ixpushl:
+        pop     hl
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        call    ix_addr
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      h, b
+        ld      l, c
+        pop     bc
+        push    de
+        push    hl
+        push    bc
+        ret
+; __ixbin: db code, db left, db right -> HL = left op right
+; __ixeq:  db code, db dst, db src -> dst op= src, HL = dst
+; code as in __lop (0+ 1- 2* ... +16 unsigned)
+__ixbin:
+        pop     hl
+        ld      a, (hl)
+        inc     hl
+        ld      (ixbin_code), a
+        ld      a, (hl)
+        inc     hl
+        ld      (ixbin_left), a
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        ld      (ixbin_right), a
+        xor     a
+        ld      (ixbin_store), a
+        jr      ixbin_go
+__ixeq:
+        pop     hl
+        ld      a, (hl)
+        inc     hl
+        ld      (ixbin_code), a
+        ld      a, (hl)
+        inc     hl
+        ld      (ixbin_left), a
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        ld      (ixbin_right), a
+        ld      a, 1
+        ld      (ixbin_store), a
+ixbin_go:
+        ld      a, (ixbin_right)
+        call    ix_addr
+        ld      a, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      e, a
+        push    de
+        ld      a, (ixbin_left)
+        call    ix_addr
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a
+        pop     de
+        ld      a, (ixbin_code)
+        call    ixbin_op
+        ld      a, (ixbin_store)
+        or      a
+        ret     z
+        push    hl
+        ld      a, (ixbin_left)
+        call    ix_addr
+        pop     bc
+        ld      (hl), c
+        inc     hl
+        ld      (hl), b
+        ld      h, b
+        ld      l, c
+        ret
+ixbin_code:     db      0
+ixbin_left:     db      0
+ixbin_right:    db      0
+ixbin_store:    db      0
+; ixbin_op: A = code, HL = left, DE = right -> HL
+ixbin_op:
+        or      a
+        jr      nz, ixop1
+        add     hl, de
+        ret
+ixop1:
+        cp      1
+        jr      nz, ixop2
+        or      a
+        sbc     hl, de
+        ret
+ixop2:
+        cp      13
+        jr      nz, ixop3
+        ld      a, l
+        and     e
+        ld      l, a
+        ld      a, h
+        and     d
+        ld      h, a
+        ret
+ixop3:
+        cp      14
+        jr      nz, ixop4
+        ld      a, l
+        or      e
+        ld      l, a
+        ld      a, h
+        or      d
+        ld      h, a
+        ret
+ixop4:
+        cp      15
+        jr      nz, ixop5
+        ld      a, l
+        xor     e
+        ld      l, a
+        ld      a, h
+        xor     d
+        ld      h, a
+        ret
+ixop5:
+        cp      2
+        jp      z, __mul
+        cp      3
+        jp      z, __div
+        cp      4
+        jp      z, __mod
+        cp      5
+        jp      z, __eq
+        cp      6
+        jp      z, __ne
+        cp      7
+        jp      z, __lt
+        cp      8
+        jp      z, __le
+        cp      9
+        jp      z, __gt
+        cp      10
+        jp      z, __ge
+        cp      11
+        jp      z, __shl
+        cp      12
+        jp      z, __shr
+        cp      19
+        jp      z, __udiv
+        cp      20
+        jp      z, __umod
+        cp      23
+        jp      z, __ult
+        cp      24
+        jp      z, __ule
+        cp      25
+        jp      z, __ugt
+        cp      26
+        jp      z, __uge
+        jp      __ushr
+
+; __ixcmp: db code, db left, db right -> HL = 0/1,
+; flags from HL. __ixcmpimm: db code, db left, dw const
+__ixcmp:
+        pop     hl
+        ld      a, (hl)
+        inc     hl
+        ld      (ixbin_code), a
+        ld      a, (hl)
+        inc     hl
+        ld      (ixbin_left), a
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        ld      (ixbin_right), a
+        xor     a
+        ld      (ixbin_store), a
+        call    ixbin_go
+        ld      a, h
+        or      l
+        ret
+__ixcmpimm:
+        pop     hl
+        ld      a, (hl)
+        inc     hl
+        ld      (ixbin_code), a
+        ld      a, (hl)
+        inc     hl
+        ld      (ixbin_left), a
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        push    hl
+        push    de
+        ld      a, (ixbin_left)
+        call    ix_addr
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a
+        pop     de
+        ld      a, (ixbin_code)
+        call    ixbin_op
+        ld      a, h
+        or      l
+        ret
+; __ixeqimm: db code, db dst, dw const -> dst op= const
+; __ixgeq: db code, db dst, dw addr -> dst op= *(addr)
+__ixeqimm:
+        pop     hl
+        ld      a, (hl)
+        inc     hl
+        ld      (ixbin_code), a
+        ld      a, (hl)
+        inc     hl
+        ld      (ixbin_left), a
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        push    hl
+        jr      ixeq_de
+__ixgeq:
+        pop     hl
+        ld      a, (hl)
+        inc     hl
+        ld      (ixbin_code), a
+        ld      a, (hl)
+        inc     hl
+        ld      (ixbin_left), a
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        push    hl
+        ex      de, hl
+        ld      a, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      e, a
+ixeq_de:
+        push    de
+        ld      a, (ixbin_left)
+        call    ix_addr
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a
+        pop     de
+        ld      a, (ixbin_code)
+        call    ixbin_op
+        push    hl
+        ld      a, (ixbin_left)
+        call    ix_addr
+        pop     bc
+        ld      (hl), c
+        inc     hl
+        ld      (hl), b
+        ld      h, b
+        ld      l, c
+        ret
+
+; subscript with local index:
+; __ixgagetw/b/u: db idxdisp, dw base
+; __ixixagetw/b/u: db basedisp, db idxdisp
+; __ixpagetw/b/u: db idxdisp, db ptrdisp
+; aput forms: value on stack, same operands
+__ixgagetw:
+        call    ixg_load
+        jp      __agetw
+__ixgagetb:
+        call    ixg_load
+        jp      __agetb
+__ixgagetu:
+        call    ixg_load
+        jp      __agetu
+__ixgaputw:
+        call    ixg_load
+        jp      __aputw
+__ixgaputb:
+        call    ixg_load
+        jp      __aputb
+; ixg_load: return addr points at db idx, dw base;
+; -> HL = index, DE = base, return addr advanced
+ixg_load:
+        pop     bc
+        pop     hl
+        ld      a, (hl)
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        push    hl
+        push    de
+        call    ix_addr
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a
+        pop     de
+        push    bc
+        ret
+__ixixagetw:
+        call    ixix_load
+        jp      __agetw
+__ixixagetb:
+        call    ixix_load
+        jp      __agetb
+__ixixagetu:
+        call    ixix_load
+        jp      __agetu
+__ixixaputw:
+        call    ixix_load
+        jp      __aputw
+__ixixaputb:
+        call    ixix_load
+        jp      __aputb
+; ixix_load: db basedisp, db idxdisp -> DE = IX+base,
+; HL = index
+ixix_load:
+        pop     bc
+        pop     hl
+        ld      a, (hl)
+        inc     hl
+        ld      (ixbin_left), a
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        call    ix_addr
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a
+        push    hl
+        ld      a, (ixbin_left)
+        call    ix_addr
+        ex      de, hl
+        pop     hl
+        push    bc
+        ret
+__ixpagetw:
+        call    ixp_load
+        jp      __agetw
+__ixpagetb:
+        call    ixp_load
+        jp      __agetb
+__ixpagetu:
+        call    ixp_load
+        jp      __agetu
+__ixpaputw:
+        call    ixp_load
+        jp      __aputw
+__ixpaputb:
+        call    ixp_load
+        jp      __aputb
+; ixp_load: db idxdisp, db ptrdisp -> HL = index,
+; DE = *(IX+ptrdisp)
+ixp_load:
+        pop     bc
+        pop     hl
+        ld      a, (hl)
+        inc     hl
+        ld      (ixbin_left), a
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        call    ix_addr
+        ld      a, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      e, a
+        push    de
+        ld      a, (ixbin_left)
+        call    ix_addr
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a
+        pop     de
+        push    bc
+        ret
+
+; __ixgbin: db code, db disp, dw addr -> HL = local op global
+; __ixgcmp: same, flags from HL (compare codes)
+; __gixeq: db code, dw addr, db disp -> global op= local
+; __gixcmp: db code, dw addr, db disp
+__ixgbin:
+        call    ixg_bin_load
+        jp      ixbin_op
+__ixgcmp:
+        call    ixg_bin_load
+        call    ixbin_op
+        ld      a, h
+        or      l
+        ret
+ixg_bin_load:
+        pop     bc
+        pop     hl
+        ld      a, (hl)
+        inc     hl
+        ld      (ixbin_code), a
+        ld      a, (hl)
+        inc     hl
+        ld      (ixbin_left), a
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        push    hl
+        ex      de, hl
+        ld      a, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      e, a
+        push    de
+        ld      a, (ixbin_left)
+        call    ix_addr
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a
+        pop     de
+        ld      a, (ixbin_code)
+        push    bc
+        ret
+__gixeq:
+        pop     hl
+        ld      a, (hl)
+        inc     hl
+        ld      (ixbin_code), a
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ld      (ixbin_left), de
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        call    ix_addr
+        ld      a, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      e, a
+        push    de
+        ld      hl, (ixbin_left)
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a
+        pop     de
+        ld      a, (ixbin_code)
+        call    ixbin_op
+        ld      de, (ixbin_left)
+        ex      de, hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ex      de, hl
+        ret
+__gixcmp:
+        pop     hl
+        ld      a, (hl)
+        inc     hl
+        ld      (ixbin_code), a
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        push    de
+        call    ix_addr
+        ld      a, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      e, a
+        pop     hl
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a
+        ld      a, (ixbin_code)
+        call    ixbin_op
+        ld      a, h
+        or      l
+        ret
+; __gixcpy: dw src, db dst -> local = global, HL = value
+; __ixgcpy: db src, dw dst -> global = local, HL = value
+__gixcpy:
+        pop     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        push    de
+        call    ix_addr
+        pop     de
+        ex      de, hl
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a
+        ex      de, hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ex      de, hl
+        ret
+__ixgcpy:
+        pop     hl
+        ld      a, (hl)
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        push    hl
+        push    de
+        call    ix_addr
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a
+        pop     de
+        ex      de, hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ex      de, hl
+        ret
+
+; __ldhl: HL = *(HL) word; __ldhlb char; __ldhll long
+__ldhl:
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a
+        ret
+__ldhlb:
+        ld      a, (hl)
+        ld      l, a
+        add     a, a
+        sbc     a, a
+        ld      h, a
+        ret
+__ldhll:
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a
+        ex      de, hl
+        ret
+; __gldb: dw addr -> HL = char at addr sign-extended
+; __gldu uchar; de forms load DE
+__gldb:
+        pop     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        push    hl
+        ex      de, hl
+        jp      __ldhlb
+__gldu:
+        pop     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        push    hl
+        ex      de, hl
+        ld      l, (hl)
+        ld      h, 0
+        ret
+__gldbde:
+        pop     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        push    hl
+        ex      de, hl
+        ld      a, (hl)
+        ld      e, a
+        add     a, a
+        sbc     a, a
+        ld      d, a
+        ret
+__gldude:
+        pop     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        push    hl
+        ex      de, hl
+        ld      a, (hl)
+        ld      e, a
+        ld      d, 0
+        ret
+; __swcmp: dw value -> flags Z if HL == value, HL kept
+__swcmp:
+        pop     bc
+        ld      a, (bc)
+        inc     bc
+        ld      e, a
+        ld      a, (bc)
+        inc     bc
+        ld      d, a
+        push    bc
+        push    hl
+        or      a
+        sbc     hl, de
+        pop     hl
+        ret
+
+__neg:
+        ld      a, h
+        cpl
+        ld      h, a
+        ld      a, l
+        cpl
+        ld      l, a
+        inc     hl
+        ret
+
+__not:
+        ld      a, h
+        or      l
+        jr      z, nt_one
+        ld      hl, 0
+        ret
+nt_one:
+        ld      hl, 1
+        ret
+
+__and:
+        ld      a, l
+        and     e
+        ld      l, a
+        ld      a, h
+        and     d
+        ld      h, a
+        ret
+__or:
+        ld      a, l
+        or      e
+        ld      l, a
+        ld      a, h
+        or      d
+        ld      h, a
+        ret
+__xor:
+        ld      a, l
+        xor     e
+        ld      l, a
+        ld      a, h
+        xor     d
+        ld      h, a
+        ret
+
+; __mul: HL * DE -> HL
+__mul:
+        ld      b, h
+        ld      c, l
+        ld      hl, 0
+        ld      a, 16
+mul_lp:
+        add     hl, hl
+        sla     c
+        rl      b
+        jr      nc, mul_no
+        add     hl, de
+mul_no:
+        dec     a
+        jr      nz, mul_lp
+        ret
+
+; unsigned divide core: HL / DE -> HL quot, BC rem
+; DE = 0 -> quot 0, rem = HL
+udiv_core:
+        ld      a, d
+        or      e
+        jr      nz, ud_go
+        ld      b, h
+        ld      c, l
+        ld      hl, 0
+        ret
+ud_go:
+        ld      bc, 0
+        ld      a, 16
+ud_lp:
+        add     hl, hl
+        rl      c
+        rl      b
+        push    hl
+        ld      h, b
+        ld      l, c
+        or      a
+        sbc     hl, de
+        jr      c, ud_small
+        ld      b, h
+        ld      c, l
+        pop     hl
+        inc     hl
+        jr      ud_next
+ud_small:
+        pop     hl
+ud_next:
+        dec     a
+        jr      nz, ud_lp
+        ret
+
+__udiv:
+        jp      udiv_core
+__umod:
+        call    udiv_core
+        ld      h, b
+        ld      l, c
+        ret
+
+; signed div/mod: sign handling around udiv_core
+; div_sign: A bit0 = negate quot, bit1 = negate rem
+div_sign:       db      0
+__div:
+        xor     a
+        ld      (div_sign), a
+        bit     7, h
+        jr      z, dv_a
+        push    de
+        call    __neg
+        pop     de
+        ld      a, 3
+        ld      (div_sign), a
+dv_a:
+        bit     7, d
+        jr      z, dv_b
+        ld      a, d
+        cpl
+        ld      d, a
+        ld      a, e
+        cpl
+        ld      e, a
+        inc     de
+        ld      a, (div_sign)
+        xor     1
+        ld      (div_sign), a
+dv_b:
+        call    udiv_core
+        ld      a, (div_sign)
+        bit     0, a
+        ret     z
+        jp      __neg
+__mod:
+        xor     a
+        ld      (div_sign), a
+        bit     7, h
+        jr      z, md_a
+        push    de
+        call    __neg
+        pop     de
+        ld      a, 2
+        ld      (div_sign), a
+md_a:
+        bit     7, d
+        jr      z, md_b
+        ld      a, d
+        cpl
+        ld      d, a
+        ld      a, e
+        cpl
+        ld      e, a
+        inc     de
+md_b:
+        call    udiv_core
+        ld      h, b
+        ld      l, c
+        ld      a, (div_sign)
+        bit     1, a
+        ret     z
+        jp      __neg
+
+__shl:
+        ld      a, e
+        and     15
+        ret     z
+        ld      b, a
+shl_lp:
+        add     hl, hl
+        djnz    shl_lp
+        ret
+__ushr:
+        ld      a, e
+        and     15
+        ret     z
+        ld      b, a
+ushr_lp:
+        srl     h
+        rr      l
+        djnz    ushr_lp
+        ret
+__shr:
+        ld      a, e
+        and     15
+        ret     z
+        ld      b, a
+shr_lp:
+        sra     h
+        rr      l
+        djnz    shr_lp
+        ret
+
+; comparisons: HL vs DE -> HL = 1/0
+__eq:
+        or      a
+        sbc     hl, de
+        jr      z, cmp_one
+        ld      hl, 0
+        ret
+__ne:
+        or      a
+        sbc     hl, de
+        jr      nz, cmp_one
+        ld      hl, 0
+        ret
+cmp_one:
+        ld      hl, 1
+        ret
+; signed: HL < DE  <=>  sign(HL-DE) xor overflow
+__lt:
+        or      a
+        sbc     hl, de
+        jp      pe, lt_ov
+        jp      m, cmp_one
+        ld      hl, 0
+        ret
+lt_ov:
+        jp      p, cmp_one
+        ld      hl, 0
+        ret
+__ge:
+        or      a
+        sbc     hl, de
+        jp      pe, ge_ov
+        jp      p, cmp_one
+        ld      hl, 0
+        ret
+ge_ov:
+        jp      m, cmp_one
+        ld      hl, 0
+        ret
+__gt:
+        ex      de, hl
+        jp      __lt
+__le:
+        ex      de, hl
+        jp      __ge
+__ult:
+        or      a
+        sbc     hl, de
+        jr      c, cmp_one
+        ld      hl, 0
+        ret
+__uge:
+        or      a
+        sbc     hl, de
+        jr      nc, cmp_one
+        ld      hl, 0
+        ret
+__ugt:
+        ex      de, hl
+        jp      __ult
+__ule:
+        ex      de, hl
+        jp      __uge
+
+; ---- long (32-bit) operations ----
+; __lop:    A = op, left long on stack (push de,hl),
+;           right long DE:HL
+; __lop_i:  A = op, B = left unsigned, left int on
+;           stack, right long DE:HL
+; __lop_ri: A = op, B = right unsigned, left long on
+;           stack, right int HL
+; op: 0+ 1- 2* 3/ 4% 5== 6!= 7< 8<= 9> 10>=
+;     11<< 12>> 13& 14| 15^  (+16 = unsigned form)
+lop_left:       ds      4
+lop_right:      ds      4
+lop_res:        ds      4
+lop_op:         db      0
+lop_ret:        dw      0
+
+__lop:
+        ld      (lop_op), a
+        ld      (lop_right), hl
+        ld      (lop_right + 2), de
+        pop     bc
+        ld      (lop_ret), bc
+        pop     hl
+        ld      (lop_left), hl
+        pop     hl
+        ld      (lop_left + 2), hl
+        jp      lop_main
+__lop_i:
+        ld      (lop_op), a
+        ld      (lop_right), hl
+        ld      (lop_right + 2), de
+        pop     de
+        ld      (lop_ret), de
+        pop     hl
+        ld      (lop_left), hl
+        ld      a, b
+        or      a
+        jr      nz, lpi_zero
+        ld      a, h
+        add     a, a
+        sbc     a, a
+        ld      h, a
+        ld      l, a
+        jr      lpi_store
+lpi_zero:
+        ld      hl, 0
+lpi_store:
+        ld      (lop_left + 2), hl
+        jp      lop_main
+__lop_ri:
+        ld      (lop_op), a
+        ld      (lop_right), hl
+        ld      a, b
+        or      a
+        jr      nz, lpr_zero
+        ld      a, h
+        add     a, a
+        sbc     a, a
+        ld      h, a
+        ld      l, a
+        jr      lpr_store
+lpr_zero:
+        ld      hl, 0
+lpr_store:
+        ld      (lop_right + 2), hl
+        pop     bc
+        ld      (lop_ret), bc
+        pop     hl
+        ld      (lop_left), hl
+        pop     hl
+        ld      (lop_left + 2), hl
+        jp      lop_main
+
+lop_done:
+        ld      hl, (lop_ret)
+        push    hl
+        ld      hl, (lop_res)
+        ld      de, (lop_res + 2)
+        ret
+lop_done_int:
+        ld      (lop_res), hl
+        ld      hl, 0
+        ld      (lop_res + 2), hl
+        jp      lop_done
+
+; copy left to res
+lop_copy_left:
+        ld      hl, (lop_left)
+        ld      (lop_res), hl
+        ld      hl, (lop_left + 2)
+        ld      (lop_res + 2), hl
+        ret
+
+lop_main:
+        ld      a, (lop_op)
+        and     15
+        cp      0
+        jp      z, lop_add
+        cp      1
+        jp      z, lop_sub
+        cp      2
+        jp      z, lop_mul
+        cp      3
+        jp      z, lop_div
+        cp      4
+        jp      z, lop_mod
+        cp      5
+        jp      z, lop_eq
+        cp      6
+        jp      z, lop_ne
+        cp      7
+        jp      z, lop_lt
+        cp      8
+        jp      z, lop_le
+        cp      9
+        jp      z, lop_gt
+        cp      10
+        jp      z, lop_ge
+        cp      11
+        jp      z, lop_shl
+        cp      12
+        jp      z, lop_shr
+        cp      13
+        jp      z, lop_and
+        cp      14
+        jp      z, lop_or
+        ; xor
+        ld      hl, lop_left
+        ld      de, lop_right
+        ld      bc, lop_res
+        ld      a, 4
+lop_xor_lp:
+        push    af
+        ld      a, (de)
+        xor     (hl)
+        ld      (bc), a
+        inc     hl
+        inc     de
+        inc     bc
+        pop     af
+        dec     a
+        jr      nz, lop_xor_lp
+        jp      lop_done
+lop_and:
+        ld      hl, lop_left
+        ld      de, lop_right
+        ld      bc, lop_res
+        ld      a, 4
+lop_and_lp:
+        push    af
+        ld      a, (de)
+        and     (hl)
+        ld      (bc), a
+        inc     hl
+        inc     de
+        inc     bc
+        pop     af
+        dec     a
+        jr      nz, lop_and_lp
+        jp      lop_done
+lop_or:
+        ld      hl, lop_left
+        ld      de, lop_right
+        ld      bc, lop_res
+        ld      a, 4
+lop_or_lp:
+        push    af
+        ld      a, (de)
+        or      (hl)
+        ld      (bc), a
+        inc     hl
+        inc     de
+        inc     bc
+        pop     af
+        dec     a
+        jr      nz, lop_or_lp
+        jp      lop_done
+lop_add:
+        ld      hl, (lop_left)
+        ld      de, (lop_right)
+        add     hl, de
+        ld      (lop_res), hl
+        ld      hl, (lop_left + 2)
+        ld      de, (lop_right + 2)
+        adc     hl, de
+        ld      (lop_res + 2), hl
+        jp      lop_done
+lop_sub:
+        ld      hl, (lop_left)
+        ld      de, (lop_right)
+        or      a
+        sbc     hl, de
+        ld      (lop_res), hl
+        ld      hl, (lop_left + 2)
+        ld      de, (lop_right + 2)
+        sbc     hl, de
+        ld      (lop_res + 2), hl
+        jp      lop_done
+
+; compare left vs right: carry set if left < right
+; (unsigned), zero if equal. A bit4 of op = unsigned.
+lop_cmp:
+        ld      hl, (lop_left + 2)
+        ld      de, (lop_right + 2)
+        ld      a, (lop_op)
+        bit     4, a
+        jr      nz, lcmp_u
+        ; signed hi compare: flip sign bits
+        ld      a, h
+        xor     80h
+        ld      h, a
+        ld      a, d
+        xor     80h
+        ld      d, a
+lcmp_u:
+        or      a
+        sbc     hl, de
+        ret     nz
+        ld      hl, (lop_left)
+        ld      de, (lop_right)
+        or      a
+        sbc     hl, de
+        ret
+lop_eq:
+        call    lop_cmp
+        jr      z, lop_true
+        jr      lop_false
+lop_ne:
+        call    lop_cmp
+        jr      nz, lop_true
+        jr      lop_false
+lop_lt:
+        call    lop_cmp
+        jr      c, lop_true
+        jr      lop_false
+lop_ge:
+        call    lop_cmp
+        jr      nc, lop_true
+        jr      lop_false
+lop_gt:
+        call    lop_cmp
+        jr      z, lop_false
+        jr      nc, lop_true
+        jr      lop_false
+lop_le:
+        call    lop_cmp
+        jr      z, lop_true
+        jr      c, lop_true
+        jr      lop_false
+lop_true:
+        ld      hl, 1
+        jp      lop_done_int
+lop_false:
+        ld      hl, 0
+        jp      lop_done_int
+
+lop_shl:
+        call    lop_copy_left
+        ld      a, (lop_right)
+        and     31
+        jr      z, lop_sh_done
+        ld      b, a
+lop_shl_lp:
+        ld      hl, lop_res
+        sla     (hl)
+        inc     hl
+        rl      (hl)
+        inc     hl
+        rl      (hl)
+        inc     hl
+        rl      (hl)
+        djnz    lop_shl_lp
+lop_sh_done:
+        jp      lop_done
+lop_shr:
+        call    lop_copy_left
+        ld      a, (lop_right)
+        and     31
+        jr      z, lop_sh_done
+        ld      b, a
+        ld      a, (lop_op)
+        bit     4, a
+        jr      nz, lop_ushr_lp
+lop_shr_lp:
+        ld      hl, lop_res + 3
+        sra     (hl)
+        dec     hl
+        rr      (hl)
+        dec     hl
+        rr      (hl)
+        dec     hl
+        rr      (hl)
+        djnz    lop_shr_lp
+        jp      lop_done
+lop_ushr_lp:
+        ld      hl, lop_res + 3
+        srl     (hl)
+        dec     hl
+        rr      (hl)
+        dec     hl
+        rr      (hl)
+        dec     hl
+        rr      (hl)
+        djnz    lop_ushr_lp
+        jp      lop_done
+
+lop_mul:
+        ld      hl, 0
+        ld      (lop_res), hl
+        ld      (lop_res + 2), hl
+        ld      b, 32
+lop_mul_lp:
+        ; res <<= 1
+        ld      hl, lop_res
+        sla     (hl)
+        inc     hl
+        rl      (hl)
+        inc     hl
+        rl      (hl)
+        inc     hl
+        rl      (hl)
+        ; left <<= 1, carry = next bit
+        ld      hl, lop_left
+        sla     (hl)
+        inc     hl
+        rl      (hl)
+        inc     hl
+        rl      (hl)
+        inc     hl
+        rl      (hl)
+        jr      nc, lop_mul_no
+        ld      hl, (lop_res)
+        ld      de, (lop_right)
+        add     hl, de
+        ld      (lop_res), hl
+        ld      hl, (lop_res + 2)
+        ld      de, (lop_right + 2)
+        adc     hl, de
+        ld      (lop_res + 2), hl
+lop_mul_no:
+        djnz    lop_mul_lp
+        jp      lop_done
+
+; unsigned 32/32: left/right -> res quot, lop_rem
+lop_rem:        ds      4
+lop_udiv:
+        ld      hl, 0
+        ld      (lop_res), hl
+        ld      (lop_res + 2), hl
+        ld      (lop_rem), hl
+        ld      (lop_rem + 2), hl
+        ; right == 0 -> quot 0, rem = left
+        ld      hl, (lop_right)
+        ld      a, h
+        or      l
+        ld      hl, (lop_right + 2)
+        or      h
+        or      l
+        jr      nz, lud_go
+        ld      hl, (lop_left)
+        ld      (lop_rem), hl
+        ld      hl, (lop_left + 2)
+        ld      (lop_rem + 2), hl
+        ret
+lud_go:
+        ld      b, 32
+lud_lp:
+        ; rem:left <<= 1
+        ld      hl, lop_left
+        sla     (hl)
+        inc     hl
+        rl      (hl)
+        inc     hl
+        rl      (hl)
+        inc     hl
+        rl      (hl)
+        ld      hl, lop_rem
+        rl      (hl)
+        inc     hl
+        rl      (hl)
+        inc     hl
+        rl      (hl)
+        inc     hl
+        rl      (hl)
+        ; if rem >= right: rem -= right, quot bit
+        ld      hl, (lop_rem + 2)
+        ld      de, (lop_right + 2)
+        or      a
+        sbc     hl, de
+        jr      c, lud_small
+        jr      nz, lud_sub
+        ld      hl, (lop_rem)
+        ld      de, (lop_right)
+        or      a
+        sbc     hl, de
+        jr      c, lud_small
+lud_sub:
+        ld      hl, (lop_rem)
+        ld      de, (lop_right)
+        or      a
+        sbc     hl, de
+        ld      (lop_rem), hl
+        ld      hl, (lop_rem + 2)
+        ld      de, (lop_right + 2)
+        sbc     hl, de
+        ld      (lop_rem + 2), hl
+        ld      hl, lop_res
+        set     0, (hl)
+lud_small:
+        ; res <<= 1 except after last iteration:
+        ; we set bit0 then shift at loop top instead.
+        ; Restructure: shift res here if not last.
+        ld      a, b
+        cp      1
+        jr      z, lud_last
+        ld      hl, lop_res
+        sla     (hl)
+        inc     hl
+        rl      (hl)
+        inc     hl
+        rl      (hl)
+        inc     hl
+        rl      (hl)
+lud_last:
+        djnz    lud_lp
+        ret
+
+; negate 4-byte value at HL
+lop_neg4:
+        push    hl
+        ld      b, 4
+        or      a
+lng_lp:
+        ld      a, 0
+        sbc     a, (hl)
+        ld      (hl), a
+        inc     hl
+        djnz    lng_lp
+        pop     hl
+        ret
+
+lop_div:
+        ld      a, (lop_op)
+        bit     4, a
+        jr      nz, ldiv_u
+        xor     a
+        ld      (div_sign), a
+        ld      a, (lop_left + 3)
+        bit     7, a
+        jr      z, ldiv_a
+        ld      hl, lop_left
+        call    lop_neg4
+        ld      a, 3
+        ld      (div_sign), a
+ldiv_a:
+        ld      a, (lop_right + 3)
+        bit     7, a
+        jr      z, ldiv_b
+        ld      hl, lop_right
+        call    lop_neg4
+        ld      a, (div_sign)
+        xor     1
+        ld      (div_sign), a
+ldiv_b:
+        call    lop_udiv
+        ld      a, (div_sign)
+        bit     0, a
+        jr      z, ldiv_done
+        ld      hl, lop_res
+        call    lop_neg4
+ldiv_done:
+        jp      lop_done
+ldiv_u:
+        call    lop_udiv
+        jp      lop_done
+lop_mod:
+        ld      a, (lop_op)
+        bit     4, a
+        jr      nz, lmod_u
+        xor     a
+        ld      (div_sign), a
+        ld      a, (lop_left + 3)
+        bit     7, a
+        jr      z, lmod_a
+        ld      hl, lop_left
+        call    lop_neg4
+        ld      a, 2
+        ld      (div_sign), a
+lmod_a:
+        ld      a, (lop_right + 3)
+        bit     7, a
+        jr      z, lmod_b
+        ld      hl, lop_right
+        call    lop_neg4
+lmod_b:
+        call    lop_udiv
+        ld      hl, (lop_rem)
+        ld      (lop_res), hl
+        ld      hl, (lop_rem + 2)
+        ld      (lop_res + 2), hl
+        ld      a, (div_sign)
+        bit     1, a
+        jr      z, lmod_done
+        ld      hl, lop_res
+        call    lop_neg4
+lmod_done:
+        jp      lop_done
+lmod_u:
+        call    lop_udiv
+        ld      hl, (lop_rem)
+        ld      (lop_res), hl
+        ld      hl, (lop_rem + 2)
+        ld      (lop_res + 2), hl
+        jp      lop_done
+
+__lneg:
+        ld      a, h
+        cpl
+        ld      h, a
+        ld      a, l
+        cpl
+        ld      l, a
+        inc     hl
+        ld      a, h
+        or      l
+        ret     nz
+        dec     de
+        ret
+__lnot:
+        ld      a, h
+        or      l
+        or      d
+        or      e
+        jr      z, lnt_one
+        ld      hl, 0
+        ld      de, 0
+        ret
+lnt_one:
+        ld      hl, 1
+        ld      de, 0
+        ret
+
+; __lstore_post: stack [ret][old_lo][old_hi][addr],
+; DE:HL = new value. Store, return old DE:HL.
+__lstore_post:
+        pop     bc
+        ld      (lop_ret), bc
+        pop     bc
+        ld      (lop_res), bc
+        pop     bc
+        ld      (lop_res + 2), bc
+        pop     bc
+        ld      a, l
+        ld      (bc), a
+        inc     bc
+        ld      a, h
+        ld      (bc), a
+        inc     bc
+        ld      a, e
+        ld      (bc), a
+        inc     bc
+        ld      a, d
+        ld      (bc), a
+        jp      lop_done
+
+; ---- bitfields ----
+; params DE/BC = bitpos + width*16
+; __bf_get: HL = addr, DE = params -> HL = field
+__bf_get:
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a
+        ld      a, e
+        and     15
+        jr      z, bfg_mask
+        ld      b, a
+bfg_shift:
+        srl     h
+        rr      l
+        djnz    bfg_shift
+bfg_mask:
+        ld      a, e
+        srl     a
+        srl     a
+        srl     a
+        srl     a
+        ld      b, a
+        ld      de, 0
+bfg_mlp:
+        sla     e
+        rl      d
+        inc     e
+        djnz    bfg_mlp
+        ld      a, l
+        and     e
+        ld      l, a
+        ld      a, h
+        and     d
+        ld      h, a
+        ret
+
+; __bf_put: DE = addr, HL = value, BC = params
+; preserves HL
+__bf_put:
+        ld      (bf_addr), de
+        ld      (bf_val), hl
+        ld      (bf_par), bc
+        call    bf_put_core
+        ld      hl, (bf_val)
+        ret
+; core: bf_addr/bf_val/bf_par set by the caller;
+; plain call/ret, no stack arguments.
+bf_addr:        dw      0
+bf_val:         dw      0
+bf_par:         dw      0
+bf_put_core:
+        ; mask in DE, shifted value in HL
+        ld      a, (bf_par)
+        srl     a
+        srl     a
+        srl     a
+        srl     a
+        ld      b, a
+        ld      de, 0
+bfp_mlp:
+        sla     e
+        rl      d
+        inc     e
+        djnz    bfp_mlp
+        ld      hl, (bf_val)
+        ld      a, l
+        and     e
+        ld      l, a
+        ld      a, h
+        and     d
+        ld      h, a
+        ld      a, (bf_par)
+        and     15
+        jr      z, bfp_noshift
+        ld      b, a
+        push    bc
+bfp_shl:
+        add     hl, hl
+        sla     e
+        rl      d
+        djnz    bfp_shl
+        pop     bc
+bfp_noshift:
+        ; unit = (unit & ~mask) | value
+        push    hl
+        push    de
+        ld      hl, (bf_addr)
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a
+        pop     de
+        ld      a, e
+        cpl
+        and     l
+        ld      l, a
+        ld      a, d
+        cpl
+        and     h
+        ld      h, a
+        pop     de
+        ld      a, l
+        or      e
+        ld      l, a
+        ld      a, h
+        or      d
+        ld      h, a
+        ld      de, (bf_addr)
+        ld      a, l
+        ld      (de), a
+        inc     de
+        ld      a, h
+        ld      (de), a
+        ret
+
+; __bf_put2: stack [ret][old][addr], HL = new,
+; BC = params -> HL = old, cleans 4 bytes
+__bf_put2:
+        ld      (bf_val), hl
+        ld      (bf_par), bc
+        pop     bc
+        ld      (lop_ret), bc
+        pop     bc
+        push    bc
+        pop     hl
+        ld      (lop_res), hl
+        ld      hl, 0
+        ld      (lop_res + 2), hl
+        pop     hl
+        ld      (bf_addr), hl
+        call    bf_put_core
+        jp      lop_done
+
+; =================================================
+; CC platform / library system helpers (__cc_*).
+; These live in ccrt (fixed 0x4000 base) because the
+; TOSOBJ asm path (mkobj.py) has no internal
+; relocation: a separate ccsys module could not hold
+; absolute references to its own data.  All helpers
+; take C stack arguments (arg1 at IX+4 after the
+; frame push, arg2 at IX+6, ...), return HL, clobber
+; AF/BC/DE/HL and preserve IX.  X1 addresses only.
+; =================================================
+
+C_DREAD         equ     0e42dh
+C_DWRITE        equ     0e430h
+C_RREAD         equ     0e448h
+C_RWRITE        equ     0e44bh
+C_MINFO         equ     0e45dh
+C_SHLSVC        equ     0e463h
+C_NMADR         equ     0e469h
+
+; __exit: C exit(code) tail.  Writes the exit-code
+; cell and returns through the shell return slot
+; saved at crt_start, abandoning the C stack.
+__exit:
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        ld      a, (ix + 4)
+        ld      hl, (crt_argbuf)
+        ld      de, 63
+        add     hl, de
+        ld      (hl), a
+        ld      sp, (crt_sp)
+        ret
+
+; cc_call_ptr: call the address in cc_call_target,
+; preserving HL (and BC/DE/AF as loaded by caller).
+cc_call_target: dw      0
+cc_call_ptr:
+        push    hl
+        ld      hl, (cc_call_target)
+        ex      (sp), hl
+        ret
+
+; ---- absolute memory cells ----
+__cc_peek:
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        ld      l, (ix + 4)
+        ld      h, (ix + 5)
+        ld      l, (hl)
+        ld      h, 0
+        ld      sp, ix
+        pop     ix
+        ret
+__cc_poke:
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        ld      l, (ix + 4)
+        ld      h, (ix + 5)
+        ld      a, (ix + 6)
+        ld      (hl), a
+        ld      l, a
+        ld      h, 0
+        ld      sp, ix
+        pop     ix
+        ret
+__cc_peek16:
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        ld      l, (ix + 4)
+        ld      h, (ix + 5)
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a
+        ld      sp, ix
+        pop     ix
+        ret
+__cc_poke16:
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        ld      l, (ix + 4)
+        ld      h, (ix + 5)
+        ld      a, (ix + 6)
+        ld      (hl), a
+        inc     hl
+        ld      a, (ix + 7)
+        ld      (hl), a
+        ld      l, (ix + 6)
+        ld      h, (ix + 7)
+        ld      sp, ix
+        pop     ix
+        ret
+
+; ---- console ----
+__cc_conout:
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        ld      a, (ix + 4)
+        push    ix
+        push    iy
+        call    C_CONOUT
+        pop     iy
+        pop     ix
+        ld      l, (ix + 4)
+        ld      h, 0
+        ld      sp, ix
+        pop     ix
+        ret
+__cc_keyin:
+        push    ix
+        push    iy
+        call    C_KEYIN
+        pop     iy
+        pop     ix
+        ld      l, a
+        ld      h, 0
+        ret
+; __cc_getlin(buf, max) -> length (GETLIN echoes)
+__cc_getlin:
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        ld      l, (ix + 4)
+        ld      h, (ix + 5)
+        ld      b, (ix + 6)
+        push    ix
+        push    iy
+        call    C_GETLIN
+        pop     iy
+        pop     ix
+        ld      l, a
+        ld      h, 0
+        ld      sp, ix
+        pop     ix
+        ret
+
+; ---- GRAM ----
+; cc_gram_bank: 0FFh = stock X1 (display bank is the
+; only bank), else the non-display storage bank.
+cc_gram_bank:   db      0ffh
+cc_scrn:        db      0ffh
+cc_bank_want:   db      0
+cc_gsv0:        db      0
+cc_gsv1:        db      0
+
+; cc_setbank: A = access bank.  No-op when the turbo
+; screen-mode port 1FD0h is absent.  Destroys AF, BC.
+cc_setbank:
+        ld      (cc_bank_want), a
+        ld      bc, 01fd0h
+        in      a, (c)
+        cp      0ffh
+        ret     z
+        ld      d, a
+        ld      a, (cc_bank_want)
+        or      a
+        ld      a, d
+        jr      z, csb_0
+        or      010h            ; ACCESSVRAM = 1
+        out     (c), a
+        ret
+csb_0:
+        and     0efh            ; ACCESSVRAM = 0
+        out     (c), a
+        ret
+
+cc_scrn_restore:
+        ld      a, (cc_scrn)
+        cp      0ffh
+        ret     z
+        ld      bc, 01fd0h
+        out     (c), a
+        ret
+
+; __cc_gram_probe -> -1 stock / storage bank 0,1.
+; Turbo form follows GWDRV: port present, display
+; bank from bit3, storage is the other bank, and the
+; two banks are verified distinct (both original
+; bytes restored).  Aliased banks degrade to stock.
+__cc_gram_probe:
+        ld      bc, 01fd0h
+        in      a, (c)
+        cp      0ffh
+        jr      z, gp_stock
+        ld      (cc_scrn), a
+        and     008h
+        jr      z, gp_disp0
+        xor     a               ; display 1, store 0
+        jr      gp_bank
+gp_disp0:
+        ld      a, 1            ; display 0, store 1
+gp_bank:
+        ld      (cc_gram_bank), a
+        xor     a
+        call    cc_setbank
+        ld      bc, 04000h
+        in      a, (c)
+        ld      (cc_gsv0), a
+        ld      a, 1
+        call    cc_setbank
+        ld      bc, 04000h
+        in      a, (c)
+        ld      (cc_gsv1), a
+        ld      a, 0a5h
+        out     (c), a
+        xor     a
+        call    cc_setbank
+        ld      bc, 04000h
+        in      a, (c)
+        cp      0a5h
+        jr      z, gp_alias
+        ld      a, 1
+        call    cc_setbank
+        ld      bc, 04000h
+        in      a, (c)
+        cp      0a5h
+        jr      nz, gp_alias
+        ld      a, (cc_gsv1)     ; bank 1 selected
+        out     (c), a
+        xor     a
+        call    cc_setbank
+        ld      bc, 04000h
+        ld      a, (cc_gsv0)
+        out     (c), a
+        call    cc_scrn_restore
+        ld      a, (cc_gram_bank)
+        ld      l, a
+        ld      h, 0
+        ret
+gp_alias:
+        ld      a, 1
+        call    cc_setbank
+        ld      bc, 04000h
+        ld      a, (cc_gsv1)
+        out     (c), a
+        xor     a
+        call    cc_setbank
+        ld      bc, 04000h
+        ld      a, (cc_gsv0)
+        out     (c), a
+        call    cc_scrn_restore
+gp_stock:
+        ld      a, 0ffh
+        ld      (cc_gram_bank), a
+        ld      hl, 0ffffh
+        ret
+
+; cc_gram_pre/post: select the storage bank around
+; one port access, restoring the caller's screen
+; mode byte after.  Pre preserves BC (the GRAM port).
+cc_gram_pre:
+        ld      a, (cc_gram_bank)
+        cp      0ffh
+        ret     z
+        push    bc
+        ld      bc, 01fd0h
+        in      a, (c)
+        ld      (cc_scrn), a
+        ld      a, (cc_gram_bank)
+        call    cc_setbank
+        pop     bc
+        ret
+cc_gram_post:
+        ld      a, (cc_gram_bank)
+        cp      0ffh
+        ret     z
+        jp      cc_scrn_restore
+
+; __cc_gram_get(off) / __cc_gram_put(off, val):
+; off is unsigned 0..49151.  Port BC: B = (off>>8)
+; + 40h, C = off&0FFh, which is ((8+(off>>11))<<11)
+; | (off&2047) (GWDRV cell form).
+__cc_gram_get:
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        ld      l, (ix + 4)
+        ld      h, (ix + 5)
+        ld      a, h
+        add     a, 040h
+        ld      b, a
+        ld      c, l
+        call    cc_gram_pre
+        in      a, (c)
+        ld      l, a
+        ld      h, 0
+        push    hl
+        call    cc_gram_post
+        pop     hl
+        ld      sp, ix
+        pop     ix
+        ret
+__cc_gram_put:
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        ld      l, (ix + 4)
+        ld      h, (ix + 5)
+        ld      a, h
+        add     a, 040h
+        ld      b, a
+        ld      c, l
+        ld      e, (ix + 6)
+        call    cc_gram_pre
+        ld      a, e
+        out     (c), a
+        call    cc_gram_post
+        ld      l, (ix + 6)
+        ld      h, 0
+        ld      sp, ix
+        pop     ix
+        ret
+
+; __cc_gram_hide: palette ports to zero (spec 2.11
+; non-display default).
+__cc_gram_hide:
+        xor     a
+        ld      bc, 01000h
+        out     (c), a
+        ld      bc, 01100h
+        out     (c), a
+        ld      bc, 01200h
+        out     (c), a
+        ld      hl, 0
+        ret
+
+; Kernel/IOCS services may clobber IX/IY (the FS
+; module at 0xD000 does); every wrapper below
+; preserves both around the service call, since
+; compiled code keeps its frame in IX.
+; ---- shell services (SHLSVC registration) ----
+; Register a private table once (version 4, capacity
+; 19: entries 0..18) and keep the JP targets, the
+; CALC/TSCM pattern (spec 11.1).
+cc_svc_tbl:     ds      60
+cc_svc_ready:   db      0
+cc_svc_exec:    dw      0
+cc_svc_begin:   dw      0
+cc_svc_find:    dw      0
+cc_svc_alloc:   dw      0
+cc_svc_commit:  dw      0
+
+cc_svc_ensure:                  ; carry = too old
+        ld      a, (cc_svc_ready)
+        or      a
+        ret     nz
+        ld      hl, cc_svc_tbl
+        ld      a, 4
+        ld      b, 19
+        push    ix
+        push    iy
+        call    C_SHLSVC
+        pop     iy
+        pop     ix
+        ret     c
+        ld      hl, (cc_svc_tbl + 3 + 1)
+        ld      (cc_svc_exec), hl
+        ld      hl, (cc_svc_tbl + 3 + 6 + 1)
+        ld      (cc_svc_begin), hl
+        ld      hl, (cc_svc_tbl + 3 + 21 + 1)
+        ld      (cc_svc_find), hl
+        ld      hl, (cc_svc_tbl + 3 + 51 + 1)
+        ld      (cc_svc_alloc), hl
+        ld      hl, (cc_svc_tbl + 3 + 54 + 1)
+        ld      (cc_svc_commit), hl
+        ld      a, 1
+        ld      (cc_svc_ready), a
+        or      a
+        ret
+
+__cc_svc_check:
+        call    cc_svc_ensure
+        jr      c, cc_fail
+        ld      hl, 0
+        ret
+__cc_fs_begin:
+        call    cc_svc_ensure
+        jr      c, cc_fail
+        ld      hl, (cc_svc_begin)
+        ld      (cc_call_target), hl
+        push    ix
+        push    iy
+        call    cc_call_ptr
+        pop     iy
+        pop     ix
+        jr      c, cc_fail
+        ld      hl, 0
+        ret
+cc_fail:
+        ld      hl, 0ffffh
+        ret
+__cc_fs_find:                   ; -> entry addr / 0
+        call    cc_svc_ensure
+        jr      c, cff_none
+        ld      hl, (cc_svc_find)
+        ld      (cc_call_target), hl
+        push    ix
+        push    iy
+        call    cc_call_ptr
+        pop     iy
+        pop     ix
+        ret     nc              ; hl = entry
+cff_none:
+        ld      hl, 0
+        ret
+; __cc_fs_alloc(flags, out): out[0]=start record,
+; out[1]=reserved sectors.  NAMEBUF/cur_drv/fw_sec/
+; fw_load cells are the caller's to set (spec 11.1).
+__cc_fs_alloc:
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        call    cc_svc_ensure
+        jr      c, cfa_fail
+        ld      hl, (cc_svc_alloc)
+        ld      (cc_call_target), hl
+        ld      a, (ix + 4)
+        push    ix
+        push    iy
+        call    cc_call_ptr     ; hl=start, de=sectors
+        pop     iy
+        pop     ix
+        jr      c, cfa_fail
+        push    hl
+        push    de
+        ld      l, (ix + 6)
+        ld      h, (ix + 7)
+        pop     de              ; sectors
+        inc     hl
+        inc     hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        dec     hl
+        dec     hl
+        dec     hl
+        pop     de              ; start
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      hl, 0
+        jr      cfa_done
+cfa_fail:
+        ld      hl, 0ffffh
+cfa_done:
+        ld      sp, ix
+        pop     ix
+        ret
+__cc_fs_commit:
+        call    cc_svc_ensure
+        jr      c, cc_fail
+        ld      hl, (cc_svc_commit)
+        ld      (cc_call_target), hl
+        push    ix
+        push    iy
+        call    cc_call_ptr
+        pop     iy
+        pop     ix
+        jr      c, cc_fail
+        ld      hl, 0
+        ret
+
+; ---- block read/write by drive (for tosplat) ----
+; __cc_blk_read(drv, rec, buf) / _write: 0 / -1.
+__cc_blk_read:
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        ld      e, (ix + 6)
+        ld      d, (ix + 7)
+        ld      l, (ix + 8)
+        ld      h, (ix + 9)
+        ld      a, (ix + 4)
+        or      a
+        jr      nz, cbr_rd
+        push    ix
+        push    iy
+        call    C_DREAD
+        pop     iy
+        pop     ix
+        jr      cbr_done
+cbr_rd:
+        push    ix
+        push    iy
+        call    C_RREAD
+        pop     iy
+        pop     ix
+cbr_done:
+        jr      c, cbr_fail
+        ld      hl, 0
+        jr      cbr_out
+cbr_fail:
+        ld      hl, 0ffffh
+cbr_out:
+        ld      sp, ix
+        pop     ix
+        ret
+__cc_blk_write:
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        ld      e, (ix + 6)
+        ld      d, (ix + 7)
+        ld      l, (ix + 8)
+        ld      h, (ix + 9)
+        ld      a, (ix + 4)
+        or      a
+        jr      nz, cbw_rd
+        push    ix
+        push    iy
+        call    C_DWRITE
+        pop     iy
+        pop     ix
+        jr      cbw_done
+cbw_rd:
+        push    ix
+        push    iy
+        call    C_RWRITE
+        pop     iy
+        pop     ix
+cbw_done:
+        jr      c, cbw_fail
+        ld      hl, 0
+        jr      cbw_out
+cbw_fail:
+        ld      hl, 0ffffh
+cbw_out:
+        ld      sp, ix
+        pop     ix
+        ret
+
+; ---- CFIO loader and gate (spec 11.2) ----
+; The wics cfio_ensure pattern, generalised to try
+; the RAMDISK after the FD.  Directory scan is the
+; legacy layout (first block entries at +16, then
+; 16 per block), so CFIO must sit in a ver.0 root.
+cc_dirbuf:      ds      256
+cc_cfe_drv:     db      0
+cc_cfe_nblk:    db      0
+cc_cfe_cur:     db      0
+cc_cfe_dflag:   db      0
+cc_cfe_name:    db      "CFIO      "
+
+cc_cfio_resident:               ; carry clear = CF
+        ld      a, (09000h)
+        cp      'C'
+        jr      nz, ccr_no
+        ld      a, (09001h)
+        cp      'F'
+        ret     z
+ccr_no:
+        scf
+        ret
+
+; cc_pool_destr: A = 1 if loading CFIO over the
+; 0x9000 occupant destroys a recognised other
+; module/pool (poolhdr.inc rule, own ID "CFIO").
+cc_pool_destr:
+        ld      hl, 09000h
+        ld      de, cc_tmem
+        call    cc_cmp4
+        jr      z, cpd_1
+        ld      a, (0901dh)
+        cp      1
+        jr      nz, cpd_legacy
+        ld      hl, 09018h
+        ld      b, 4
+cpd_pl:
+        ld      a, (hl)
+        cp      021h
+        jr      c, cpd_legacy
+        cp      07fh
+        jr      nc, cpd_legacy
+        inc     hl
+        djnz    cpd_pl
+        ld      hl, 09018h
+        ld      de, cc_cfe_name
+        call    cc_cmp4
+        jr      z, cpd_0
+        jr      cpd_1
+cpd_legacy:
+        ld      a, (09000h)
+        cp      'C'
+        jr      nz, cpd_sc
+        ld      a, (09001h)
+        cp      'F'
+        jr      z, cpd_0
+cpd_sc:
+        ld      a, (09000h)
+        cp      'S'
+        jr      nz, cpd_0
+        ld      a, (09001h)
+        cp      'C'
+        jr      nz, cpd_0
+cpd_1:
+        ld      a, 1
+        ret
+cpd_0:
+        xor     a
+        ret
+cc_tmem:
+        db      "TMEM"
+; cc_cmp4: HL, DE -> Z if 4 bytes equal.
+cc_cmp4:
+        ld      b, 4
+cc_c4:
+        ld      a, (de)
+        cp      (hl)
+        ret     nz
+        inc     hl
+        inc     de
+        djnz    cc_c4
+        ret
+
+cc_cfio_ensure:                 ; carry = unavailable
+        call    cc_cfio_resident
+        ret     nc
+        ld      a, (09000h)     ; refuse over SCMCORE
+        cp      'S'
+        jr      nz, cfe_try
+        ld      a, (09001h)
+        cp      'C'
+        jr      z, cfe_fail
+cfe_try:
+        xor     a
+        ld      (cc_cfe_drv), a
+        call    cc_cfe_drive
+        ret     nc
+        ld      a, 1
+        ld      (cc_cfe_drv), a
+        call    cc_cfe_drive
+        ret     nc
+cfe_fail:
+        scf
+        ret
+
+; cc_cfe_drive: load CFIO from cc_cfe_drv root.
+cc_cfe_drive:
+        call    cc_pool_destr
+        ld      (cc_cfe_dflag), a
+        xor     a
+        ld      (09000h), a
+        ld      (09001h), a
+        ld      a, (cc_cfe_drv)
+        ld      hl, cc_dirbuf
+        call    C_MINFO
+        ret     c
+        ld      a, (cc_dirbuf + 5)
+        or      a
+        jr      nz, cfd_nb
+        ld      a, 1
+cfd_nb:
+        ld      (cc_cfe_nblk), a
+        xor     a
+        ld      (cc_cfe_cur), a
+cfd_blk:
+        ld      a, (cc_cfe_cur)
+        ld      e, a
+        ld      d, 0
+        ld      a, (cc_cfe_drv)
+        or      a
+        jr      nz, cfd_rd
+        ld      hl, 32
+        add     hl, de
+        ex      de, hl
+cfd_rd:
+        ld      hl, cc_dirbuf
+        call    cc_cfe_blkread
+        ret     c
+        ld      hl, cc_dirbuf + 16
+        ld      b, 15
+        ld      a, (cc_cfe_cur)
+        or      a
+        jr      z, cfd_lp
+        ld      hl, cc_dirbuf
+        ld      b, 16
+cfd_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, cfd_nx
+        push    hl
+        push    bc
+        ld      de, cc_cfe_name
+        ld      b, 10
+cfd_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, cfd_dif
+        inc     hl
+        inc     de
+        djnz    cfd_cmp
+        pop     bc
+        pop     hl
+        jr      cfd_found
+cfd_dif:
+        pop     bc
+        pop     hl
+cfd_nx:
+        ld      de, 16
+        add     hl, de
+        djnz    cfd_lp
+        ld      a, (cc_cfe_cur)
+        inc     a
+        ld      (cc_cfe_cur), a
+        ld      hl, cc_cfe_nblk
+        cp      (hl)
+        jr      c, cfd_blk
+        scf
+        ret
+cfd_found:
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)          ; start record
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ld      c, (hl)          ; size
+        inc     hl
+        ld      b, (hl)
+        ld      a, c
+        or      a
+        ld      a, b
+        jr      z, cfd_nc
+        inc     a
+cfd_nc:                         ; a = sectors
+        or      a
+        jr      z, cfd_bad
+        cp      036h            ; seat cap 0x3600
+        jr      nc, cfd_bad
+        ld      b, a
+        ld      hl, 09000h
+cfd_load:
+        push    bc
+        push    de
+        push    hl
+        call    cc_cfe_blkread
+        pop     hl
+        pop     de
+        pop     bc
+        ret     c
+        inc     de
+        inc     h
+        djnz    cfd_load
+        call    cc_cfio_resident
+        jr      c, cfd_bad
+        ld      a, (cc_cfe_dflag)
+        or      a
+        ret     z
+        ld      a, (0901dh)
+        cp      1
+        ret     nz
+        ld      a, 1
+        ld      (0901ch), a
+        or      a
+        ret
+cfd_bad:
+        scf
+        ret
+; cc_cfe_blkread: DE = record, HL = buffer.
+cc_cfe_blkread:
+        ld      a, (cc_cfe_drv)
+        or      a
+        jp      z, C_DREAD
+        jp      C_RREAD
+
+__cc_cfio_open:                 ; (name, mode) -> 1/0
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        call    cc_cfio_ensure
+        jr      c, cfo_none
+        ld      l, (ix + 4)
+        ld      h, (ix + 5)
+        ld      a, (ix + 6)
+        call    09004h
+        jr      cfo_done
+cfo_none:
+        ld      hl, 0
+cfo_done:
+        ld      sp, ix
+        pop     ix
+        ret
+__cc_cfio_close:
+        call    cc_cfio_resident
+        jp      c, cc_fail
+        jp      09007h
+__cc_cfio_getc:
+        call    cc_cfio_resident
+        jp      c, cc_fail
+        jp      0900ah
+__cc_cfio_putc:
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        call    cc_cfio_resident
+        jr      c, cfp_fail
+        ld      a, (ix + 4)
+        call    0900dh
+        jr      cfp_done
+cfp_fail:
+        ld      hl, 0ffffh
+cfp_done:
+        ld      sp, ix
+        pop     ix
+        ret
+
+; ---- signal: HOOKSV KEYIN stage (spec 2.15) ----
+cc_sig_next:    dw      0
+cc_sig_handler: dw      0
+cc_sig_mode:    db      0        ; 0 handler, 1 ignore
+cc_sig_active:  db      0
+cc_sig_key:     db      0
+cc_hook_name:   db      "HOOKSV    "
+
+; cc_hook_iface: -> HL = interface entry, carry =
+; no HOOKSV / no name service.
+cc_hook_iface:
+        call    C_NMADR
+        ret     c
+        inc     hl              ; skip version/count
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        ld      (cc_call_target), hl
+        ld      hl, cc_hook_name
+        xor     a               ; kind 0 = MM pool
+        call    cc_call_ptr     ; nm_find -> hl = base
+        ret     c
+        ld      de, 96
+        add     hl, de
+        or      a
+        ret
+
+cc_sig_unreg:                   ; carry = failure
+        call    cc_hook_iface
+        ret     c
+        ld      (cc_call_target), hl
+        ld      a, 2            ; unregister
+        ld      b, 'C'
+        ld      c, 0            ; KEYIN chain
+        ld      hl, 0
+        call    cc_call_ptr
+        ret
+
+; __cc_sig_install(handler, mode) -> 0 / -1
+__cc_sig_install:
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        ld      a, (cc_sig_active)
+        or      a
+        jr      z, csi_reg
+        call    cc_sig_unreg
+        xor     a
+        ld      (cc_sig_active), a
+csi_reg:
+        ld      l, (ix + 4)
+        ld      h, (ix + 5)
+        ld      (cc_sig_handler), hl
+        ld      a, (ix + 6)
+        ld      (cc_sig_mode), a
+        call    cc_hook_iface
+        jr      c, csi_fail
+        ld      (cc_call_target), hl
+        ld      a, 1            ; register
+        ld      b, 'C'
+        ld      c, 0            ; KEYIN chain
+        ld      d, 150          ; priority
+        ld      hl, cc_sig_stage
+        call    cc_call_ptr     ; hl = next trampoline
+        jr      c, csi_fail
+        ld      (cc_sig_next), hl
+        ld      a, 1
+        ld      (cc_sig_active), a
+        ld      hl, 0
+        jr      csi_done
+csi_fail:
+        ld      hl, 0ffffh
+csi_done:
+        ld      sp, ix
+        pop     ix
+        ret
+
+__cc_sig_remove:
+        ld      a, (cc_sig_active)
+        or      a
+        jr      z, csr_ok
+        call    cc_sig_unreg
+        push    af
+        xor     a
+        ld      (cc_sig_active), a
+        pop     af
+        jp      c, cc_fail
+csr_ok:
+        ld      hl, 0
+        ret
+
+; KEYIN stage: preserve BC/DE/HL, return A = key.
+; ESC / Ctrl-C invoke the C handler (or are consumed
+; in ignore mode); other keys pass through.
+cc_sig_stage:
+        push    bc
+        push    de
+        push    hl
+        ld      hl, (cc_sig_next)
+        ld      (cc_call_target), hl
+        pop     hl
+        push    hl
+        call    cc_call_ptr     ; next KEYIN
+        cp      01bh
+        jr      z, css_hit
+        cp      003h
+        jr      z, css_hit
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+css_hit:
+        ld      (cc_sig_key), a
+        ld      a, (cc_sig_mode)
+        or      a
+        jr      nz, css_ignore
+        ld      hl, 2           ; SIGINT argument
+        push    hl
+        ld      hl, (cc_sig_handler)
+        ld      (cc_call_target), hl
+        pop     hl
+        push    hl
+        call    cc_call_ptr
+        pop     bc              ; drop argument
+        ld      a, (cc_sig_key)
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+css_ignore:
+        pop     hl
+        pop     de
+        pop     bc
+        jp      cc_sig_stage
+
+; ---- exec launch stub ----
+; __cc_exec_stub(drv, start, size, load, argtext):
+; copies the stub to the 0x9000 seat, loads the
+; child over the caller and launches it through
+; SVC_EXEC_ADDR.  Never returns on success (the
+; child's RET goes to the kernel return entry);
+; returns -1 only when refused before the copy.
+__cc_exec_stub:
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        call    cc_svc_ensure
+        jr      c, ces_fail
+        ld      hl, cc_stub_tmpl
+        ld      de, 09000h
+        ld      bc, cc_stub_end - cc_stub_tmpl
+        ldir
+        ld      a, (ix + 4)
+        ld      (09080h), a     ; drive
+        ld      l, (ix + 6)
+        ld      h, (ix + 7)
+        ld      (09081h), hl    ; start record
+        ld      l, (ix + 8)     ; size -> sectors
+        ld      h, (ix + 9)
+        ld      a, l
+        or      a
+        ld      a, h
+        jr      z, ces_sec
+        inc     a
+ces_sec:
+        ld      (09083h), a
+        ld      l, (ix + 10)
+        ld      h, (ix + 11)
+        ld      (09084h), hl    ; load address
+        ld      hl, (cc_svc_exec)
+        ld      (09086h), hl
+        ld      l, (ix + 12)    ; argument text
+        ld      h, (ix + 13)
+        ld      de, 09088h
+        ld      b, 40
+ces_arg:
+        ld      a, (hl)
+        ld      (de), a
+        or      a
+        jr      z, ces_go
+        inc     hl
+        inc     de
+        djnz    ces_arg
+        xor     a
+        ld      (de), a
+ces_go:
+        jp      09000h
+ces_fail:
+        ld      hl, 0ffffh
+        ld      sp, ix
+        pop     ix
+        ret
+
+; Stub template: position-independent except the
+; data block at 0x9080 and IOCS addresses.  A sector
+; error mid-load halts: the caller image may already
+; be partly overwritten, so returning is unsafe.
+cc_stub_tmpl:
+        ld      sp, 0e000h
+        ld      hl, (09084h)
+        ld      de, (09081h)
+        ld      a, (09083h)
+        ld      b, a
+cc_stub_lp:
+        push    bc
+        push    de
+        push    hl
+        ld      a, (09080h)
+        or      a
+        jr      nz, cc_stub_rd
+        call    C_DREAD
+        jr      cc_stub_d1
+cc_stub_rd:
+        call    C_RREAD
+cc_stub_d1:
+        pop     hl
+        pop     de
+        pop     bc
+        jr      c, cc_stub_halt
+        inc     de
+        inc     h
+        djnz    cc_stub_lp
+        ld      hl, (09084h)
+        ld      de, 09088h
+        ld      bc, 09000h + (cc_stub_ret - cc_stub_tmpl)
+        push    bc
+        ld      bc, (09086h)
+        push    bc
+        ret                     ; SVC_EXEC_ADDR
+cc_stub_ret:
+        jr      cc_stub_ret     ; single-image only
+cc_stub_halt:
+        jr      cc_stub_halt
+cc_stub_end:

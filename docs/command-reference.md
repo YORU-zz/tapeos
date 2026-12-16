@@ -195,8 +195,9 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 | COPY | TOSD ファイルのドライブ間複写と FD 丸ごと複写 | shell.d88、fd.d88、uni.d88 | [programs/copy.md](programs/copy.md) |
 | REN | ファイル名変更（TOSD／RAMDISK／CP/M／FAT12／Hu-BASIC） | fd.d88 | [programs/ren.md](programs/ren.md) |
 | NEWFILE | サイズ0ファイルの作成（TOSD／RAMDISK） | fd.d88 | [programs/newfile.md](programs/newfile.md) |
-| TOSLINK | TOSOBJ 1 モジュールの機上リンク | shell.d88、fd.d88 | [programs/toslink.md](programs/toslink.md) |
-| TMAKE | Tiny Make（依存関係による再ビルド） | uni3.d88 | [programs/tmake.md](programs/tmake.md) |
+| TOSLINK | TOSOBJ 1 モジュールの機上リンク | shell.d88、fd.d88、uni3.d88、cc.d88 | [programs/toslink.md](programs/toslink.md) |
+| TMAKE | Tiny Make（依存関係による再ビルド） | uni3.d88、cc.d88 | [programs/tmake.md](programs/tmake.md) |
+| CC | フル K&R C コンパイラ（常駐＋オーバーレイ11本） | cc.d88 | [programs/cc.md](programs/cc.md)、[lang-cc.md](lang-cc.md) |
 | SOSCRN | S-OS画面・キーコールのTOS実装（X1専用） | shell.d88 | [programs/soscrn.md](programs/soscrn.md) |
 | SOSFIL | S-OSファイルコールのTOS実装（X1専用） | shell.d88 | [programs/sosfil.md](programs/sosfil.md) |
 | SOSWRAP | TapeOS用S-OSラッパー（互換レイヤ＋ローダー、X1専用） | shell.d88 | [programs/soswrap.md](programs/soswrap.md) |
@@ -290,6 +291,11 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 
 - `r tmake` → `g 4000 [-n] [-f MAKEFILE] [TARGET]`。Makefile（既定名 `MAKEFILE`、カレントドライブのルート直下、4,095バイト以内）の `ターゲット: 依存...` と字下げレシピ行を読み、依存を深さ優先（最大6）で処理して、古くなったターゲットのレシピだけ実行します。`-n` は表示のみ。時刻は FS1 ver.1 の mtime で比較し、ver.0／時刻不明では安全側に再ビルドします。レシピは外部プログラムのみ（カレントドライブのルートから読み込み、PATH 検索は v1 未対応）、`$@` 展開あり。引数規約適合、バナーは `-V` のみ、レシピは実行前に表示します。本体は常駐席 0xD600–0xDF7F へ自己再配置します（TSHELL と共有）。
 - 詳細：[programs/tmake.md](programs/tmake.md)
+
+### CC：フル K&R C コンパイラ
+
+- `r cc` → `g 4000 SRC.C OUT.OBJ`（`-V` でバナーのみ）。K&R 第1版＋`enum`／`void`、ビットフィールド入り、浮動小数点は型予約のみの C をコンパイルして TOSOBJ 1 オブジェクトを出力します。リンクは TOSLINK です（例：`g 4000 SAMPLE 4000 @LINK.LST`）。常駐 32,731 バイト＋オーバーレイ `CC1.OVL`〜`CCB.OVL`（席 0xC000、容量 6,144 バイト）が起動時のカレントドライブのルートに揃っている必要があり、作業バッファに GRAM 48KB を使うため JCON／GRAM RAMDISK とは併用できません。EMM があればオーバーレイを先読みして高速化し、無ければ FD セクタ読み込みに落ちてかなり遅くなります。ライブラリは最小 stdio（CFIO 経由、同時オープン1本）／string／stdlib で、`system`／`exec` は成功時に戻らず、`signal` は SIGINT のみ（HOOKSV 必須）です。一式が 90KB 超のため収録は専用盤 `images/cc.d88` のみです。
+- 詳細：[programs/cc.md](programs/cc.md)、言語仕様：[lang-cc.md](lang-cc.md)
 
 ### MKTOSD：起動可能FDの作成
 

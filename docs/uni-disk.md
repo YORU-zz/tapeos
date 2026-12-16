@@ -61,6 +61,13 @@ FS1 ver.1 と PATH／LIBPATH（interface-spec §3.7.4）の
 | シェル | TSCMSH＋SHBODY.SCM、TSHELL、TVI |
 | その他 | DATE、TIME、CAL、HELP、KANJI、KEYMON、BLINK、SYSTST、RMM、STDIOTST、DIFF、PATCH、RCS、TOSLINK、TMAKE、GWDRV、GWTST、GRAMSV、GRMTST、RDGTST、RAYDEMO、HOOKSV、HOOKTST、JCON、JCONTST、IME、IMETEST、WICS＋WICSC＋SAMPLE.WIC＋WCAT.WIC＋WWC.WIC＋WGREP.WIC＋CFIO |
 
+CC（フル K&R C コンパイラ）は3枚目にも収録していません。
+常駐＋オーバーレイ11本＋ライブラリ一式で 90KB 超あり、
+3枚目の空きに収まらないためです。専用盤
+`images/cc.d88`（シェル起動可能、CC 一式＋TOSLINK＋
+TMAKE 収録）を使ってください。詳細は
+[programs/cc.md](programs/cc.md) を参照してください。
+
 ## ディスクの入れ替え方
 
 - 2枚目だけでも起動できます。1枚目で起動してから
