@@ -860,10 +860,18 @@ tools/mkscmcore src/tscore.inc build/scmcore-gen.inc
 python3 - <<'PYEOF'
 import os
 n = os.path.getsize("build/scmcore.bin")
-assert n <= 0x28d0, "scmcore overlaps the cons arena: %d" % n
+assert n <= 0x2d40, "scmcore overlaps the cons arena: %d" % n
 d = open("build/scmcore.bin", "rb").read()
-assert d[0:2] == b"SC" and d[2] == 7, "bad gate header"
-print("scmcore.bin: %d bytes (load 0x9000, cons arena 0xb8d0) PASS" % n)
+assert d[0:2] == b"SC" and d[2] == 8, "bad gate header"
+print("scmcore.bin: %d bytes (load 0x9000, cons arena 0xbd40) PASS" % n)
+PYEOF
+# SCMCORE2: numeric-tower module (SCMCORE v2, gate v8 dispatch).
+"$PASMO" -I src src/scmcore2.z80 build/scmcore2.bin
+python3 - <<'PYEOF'
+import os
+n = os.path.getsize("build/scmcore2.bin")
+assert n <= 0x800, "scmcore2 exceeds its 0xc800 seat: %d" % n
+print("scmcore2.bin: %d bytes (load 0xc800) PASS" % n)
 PYEOF
 # TSCM: the standalone Tiny Scheme (roadmap 89).  Same core
 # source through the generated full variant (tools/mktscm);
@@ -878,8 +886,8 @@ python3 - <<'PYEOF'
 import os
 for name in ("tscm", "tscmsh"):
     n = os.path.getsize("build/%s.bin" % name)
-    assert 0x4000 + n <= 0x9580, "%s overlaps cons arena: %d" % (name, n)
-    print("%s.bin: %d bytes (load 0x4000, cons arena 0x9580) PASS" % (name, n))
+    assert 0x4000 + n <= 0xa700, "%s overlaps cons arena: %d" % (name, n)
+    print("%s.bin: %d bytes (load 0x4000, cons arena 0xa700) PASS" % (name, n))
 PYEOF
 # YAHBI: the Hu-BASIC compatible interpreter (roadmap 57).
 # One source, two forms: the TOSD program (STANDALONE=0) and
@@ -917,6 +925,7 @@ tools/putfiles build/shell.d88 --fs1 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
     build/dbgovl.bin DBGOVL 0xefa0 \
     build/scmcore.bin SCMCORE 0x9000 \
+    build/scmcore2.bin SCMCORE2 0xc800 \
     build/cfio.bin CFIO 0x9000 \
     build/tscm.bin TSCM 0x4000 \
     build/tscmsh.bin TSCMSH 0x4000 \
@@ -991,8 +1000,7 @@ tools/putfiles build/shell.d88 --fs1 \
     build/time.bin TIME 0x4000 \
     build/cal.bin CAL 0x4000 \
     build/diff.bin DIFF 0x4000 \
-    build/patch.bin PATCH 0x4000 \
-    build/rcs.bin RCS 0x4000
+    build/patch.bin PATCH 0x4000
 tools/mkd88 build/bootstub.bin build/fd.d88 0x2000 0x2000 full tp=1c
 tools/putfiles build/fd.d88 --fs1 \
     build/tapeos-x1.tosr TOSBODY 0x2000 \
@@ -1138,6 +1146,7 @@ tools/putfiles build/tinybasic.d88 --fs1 \
     build/tbiovl4.bin TBIOVL4 0xD800 \
     build/epool.bin EPOOL 0xd000 \
     build/scmcore.bin SCMCORE 0x9000 \
+    build/scmcore2.bin SCMCORE2 0xc800 \
     build/cfio.bin CFIO 0x9000 \
     src/scdrv.tb SCDRV.TB 0x8000 \
     src/fedrv.scm FEDRV.SCM 0 \
@@ -1162,6 +1171,7 @@ tools/putfiles build/smallc.d88 --fs1 \
     build/sciovl5.bin SCIOVL5 0xD000 \
     build/epool.bin EPOOL 0xd000 \
     build/scmcore.bin SCMCORE 0x9000 \
+    build/scmcore2.bin SCMCORE2 0xc800 \
     build/cfio.bin CFIO 0x9000 \
     src/fib.c FIB.C 0x8000 \
     src/calc.c CALC.C 0x8000 \
@@ -1236,6 +1246,7 @@ tools/putfiles build/yahbi.d88 --fs1 \
     build/dbgovl.bin DBGOVL 0xefa0 \
     build/yahbi_sa.bin YAHBI 0x4000 \
     build/scmcore.bin SCMCORE 0x9000 \
+    build/scmcore2.bin SCMCORE2 0xc800 \
     src/fib.bas FIB 0x8000 \
     src/guess.bas GUESS 0x8000
 tools/mkd88 build/bootstub.bin build/disasm.d88 0x2000 0x2000 full tp=1c
@@ -1269,6 +1280,7 @@ tools/putfiles build/ep56.d88 --fs1 \
     build/rstub.bin RSTUB 0x4000 \
     build/tbi.bin TBI 0x4000 \
     build/scmcore.bin SCMCORE 0x9000 \
+    build/scmcore2.bin SCMCORE2 0xc800 \
     build/rhio.bin RHIO 0xD000 \
     build/rhfmt.bin RHFMT "$(cat build/fmtorg.txt)" \
     build/rhdemo.bin RHDEMO 0x8F00 \
@@ -1356,10 +1368,6 @@ tools/putfiles build/uni.d88 --fs1 \
     build/edas.bin EDAS 0x4000 \
     build/edis.bin EDIS 0x9000 \
     build/newasm.bin NEWASM 0x4000 \
-    build/disasm.bin DISASM 0x4000 \
-    build/ime.bin IME 0x4000 \
-    build/gramon.bin GRAMON 0x4000 \
-    build/gramoff.bin GRAMOFF 0x4000 \
     build/capsum.bin CAPSUM 0x4000 \
     build/capdet.bin CAPDET 0x4000
 tools/mkd88 build/bootstub.bin build/uni2.d88 0x2000 0x2000 full tp=1c
@@ -1404,12 +1412,6 @@ tools/putfiles build/uni2.d88 --fs1 \
     src/MDV.CFG MDV.CFG 0 \
     build/tar.bin TAR 0x4000 \
     build/rdbg.tosr RDBG 0x4000 \
-    build/soscrn.bin SOSCRN 0x4000 \
-    build/sosfil.bin SOSFIL 0x4000 \
-    build/sostst.bin SOSTST 0x8000 \
-    build/soswrap.bin SOSWRAP 0x4000 \
-    build/sosgst.bin SOSGST 0x8000 \
-    src/sosld.scm SOSLD.SCM 0 \
     build/cpmwrap.bin CPMWRAP 0x4000 \
     build/cpmgst.bin CPMGST 0x0100 \
     src/cpmld.scm CPMLD.SCM 0 \
@@ -1494,6 +1496,17 @@ tools/putfiles build/uni3.d88 --fs1 \
     build/imetest.bin IMETEST 0x4000 \
     build/width.bin WIDTH 0x4000 \
     build/tscmsh.bin TSCMSH 0x4000 \
+    build/disasm.bin DISASM 0x4000 \
+    build/gramon.bin GRAMON 0x4000 \
+    build/gramoff.bin GRAMOFF 0x4000 \
+    build/soscrn.bin SOSCRN 0x4000 \
+    build/sosfil.bin SOSFIL 0x4000 \
+    build/sostst.bin SOSTST 0x8000 \
+    build/soswrap.bin SOSWRAP 0x4000 \
+    build/sosgst.bin SOSGST 0x8000 \
+    src/sosld.scm SOSLD.SCM 0 \
+    build/scmcore.bin SCMCORE 0x9000 \
+    build/scmcore2.bin SCMCORE2 0xc800 \
     src/shbody.scm SHBODY.SCM 0
 # FS1 (roadmap 68): the tape image carries a shell body
 # assembled at 0x1C00 (the two-stage boot's base), so a

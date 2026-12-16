@@ -16,7 +16,7 @@
 （TSCMSH は `r tscmsh` / `g 4000`、MDV は `r mdv` /
 `g 4000` で INDEX.MD が開きます）。
 
-## 1枚目 uni.d88（53ファイル、空き13ブロック）
+## 1枚目 uni.d88
 
 日常使いの1枚です。
 
@@ -27,14 +27,14 @@
 | エディタ／文書 | SCED、MDV＋MDVOVL＋MISAKI8（漢字表示）、INDEX.MD / GUIDE.MD / REF.MD / JIS.MD / KANJI.MD |
 | フィルター系 | AWK / SED / GREP / WC / CAT / MORE / LESS（＋サンプル SUM.AWK / RE.AWK / DATA.CSV / FRUIT.TXT / FIX.SED / VEG.TXT / KANJI.TXT / PAGE.TXT） |
 | ファイル・メディア系 | DEL / REBUILD / FDIR / FCOPY / FNEW / MKTOSD / MKTAPE / COPY / REN / NEWFILE |
-| 開発系 | EDAS＋EDIS、NEWASM、DISASM |
-| その他 | IME、GRAMON、GRAMOFF、CAPSUM、CAPDET（DATE／TIME／CAL／HELP／KANJI は3枚目へ移しました） |
+| 開発系 | EDAS＋EDIS、NEWASM（DISASMは3枚目へ移しました） |
+| その他 | CAPSUM、CAPDET（IME／GRAMON／GRAMOFF／DATE／TIME／CAL／HELP／KANJI は3枚目へ移しました） |
 
 MDV のチェーン先エディタ設定 `MDV.CFG` は1枚目には
 収録していないため、`e` キーでは素の SCED が開きます
 （KSCED は2枚目にあります）。
 
-## 2枚目 uni2.d88（50ファイル、空き5ブロック）
+## 2枚目 uni2.d88
 
 言語・表計算・日本語編集・互換ラッパーの1枚です。
 
@@ -45,10 +45,10 @@ MDV のチェーン先エディタ設定 `MDV.CFG` は1枚目には
 | 言語 | SCC / SCI＋SCIOVL / SCIOVL2 / SCIOVL3（＋FIB.C。Scheme 駆動フロントエンド用 SCIOVL4／SCIOVL5／FE0.SCM 等は容量の都合で未収録のため `/s` は使えません。`images/smallc.d88` を使ってください）、TBC / TBI＋TBIOVL / TBIOVL2（＋FIB.TB / CALC.TB）、YAHBI（＋FIB / GUESS） |
 | 表計算 | CALC＋CALCCFG＋EXCALC / EXCSFX / EXCLAY（＋SAMPLE / SAMPLE.CSV） |
 | エディタ | MCED、KSCED＋KJOVL＋KJDICT（＋MDV.CFG） |
-| 互換ラッパー | SOSCRN / SOSFIL / SOSWRAP / SOSTST / SOSGST / SOSLD.SCM（S-OS）、CPMWRAP / CPMGST / CPMLD.SCM（CP/M） |
+| 互換ラッパー | CPMWRAP / CPMGST / CPMLD.SCM（CP/M）。S-OS系（SOSCRN／SOSFIL／SOSWRAP／SOSTST／SOSGST／SOSLD.SCM）は3枚目へ移しました |
 | その他 | TAR、RDBG、PRT（RMM／STDIOTST は3枚目へ移しました） |
 
-## 3枚目 uni3.d88（66ファイル、空き約350ブロック）
+## 3枚目 uni3.d88
 
 FS1 ver.1 と PATH／LIBPATH（interface-spec §3.7.4）の
 実務盤です。空きが大きいので、サンプルや自作プログラムを
@@ -59,7 +59,8 @@ FS1 ver.1 と PATH／LIBPATH（interface-spec §3.7.4）の
 | 起動系 | TOSBODY、SHELL、EPOOL、GTLEDIT、DBGOVL |
 | FS1 ver.1 | FSMVEN、FS2MOD、FS2UTL、FS2TST、FSUTIL（cd／pwd／path／libpath／which 含む）、PATHRUN、DIR |
 | シェル | TSCMSH＋SHBODY.SCM、TSHELL、TVI |
-| その他 | DATE、TIME、CAL、HELP、KANJI、KEYMON、BLINK、SYSTST、RMM、STDIOTST、DIFF、PATCH、RCS、TLINK、SAR、TMAKE、GWDRV、GWTST、GRAMSV、GRMTST、RDGTST、RAYDEMO、HOOKSV、HOOKTST、JCON、JCONTST、HDDRV、HDDTST、IME、IMETEST、WIDTH、WICS＋WICSC＋SAMPLE.WIC＋WCAT.WIC＋WWC.WIC＋WGREP.WIC＋CFIO＋CFIOTST |
+| Scheme | SCMCORE＋SCMCORE2（数値塔モジュール、席0xC800。シェルLが自動読込） |
+| その他 | DATE、TIME、CAL、HELP、KANJI、KEYMON、BLINK、SYSTST、RMM、STDIOTST、DIFF、PATCH、RCS、TLINK、SAR、TMAKE、GWDRV、GWTST、GRAMSV、GRMTST、RDGTST、RAYDEMO、HOOKSV、HOOKTST、JCON、JCONTST、HDDRV、HDDTST、IME、IMETEST、WIDTH、DISASM、GRAMON、GRAMOFF、SOSCRN／SOSFIL／SOSWRAP／SOSTST／SOSGST／SOSLD.SCM（S-OS系）、WICS＋WICSC＋SAMPLE.WIC＋WCAT.WIC＋WWC.WIC＋WGREP.WIC＋CFIO＋CFIOTST |
 
 CC（フル K&R C コンパイラ）は3枚目にも収録していません。
 常駐＋オーバーレイ11本＋ライブラリ一式で 90KB 超あり、
@@ -90,9 +91,14 @@ TMAKE 収録）を使ってください。詳細は
 ## 容量について
 
 FS1 ディスクのデータ領域は1枚あたり 1232 ブロック
-（1ブロック=256バイト、約315KB）です。現在は1枚目が
-空き13ブロック、2枚目が空き5ブロック、3枚目が空き
-548ブロックです。PATH／LIBPATH 対応（前面の PATHRUN
+（1ブロック=256バイト、約315KB）です。SCMCORE第2版
+（数値塔）でTSCM／SCMCOREが大きくなり、`SCMCORE2`が
+増えたため、DISASM／IME／GRAMON／GRAMOFFを1枚目から
+3枚目へ、S-OS系を2枚目から3枚目へ移しました。
+`SCMCORE2`はshell／tinybasic／smallc／yahbi／ep56／
+uni3に収録し、cc／uni／uni2には収録していません
+（uni／uni2のシェルLでは数値塔モジュールなしです）。
+RCSはshell.d88から外し、uni3にあります。PATH／LIBPATH 対応（前面の PATHRUN
 フォールバック、TSCM プリミティブ）で1枚目が再び溢れた
 ため、2026-12-15 のユーザー決定で3枚組化し、DATE／
 TIME／CAL／HELP／KANJI を1枚目から、RMM／STDIOTST を

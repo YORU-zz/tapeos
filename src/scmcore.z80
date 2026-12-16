@@ -1,6 +1,7 @@
 ; scmcore.z80 - Tiny Scheme embedded core (SCMCORE),
 ; roadmap id 61; gate v7 by roadmap 249 (unified
-; Scheme call ABI: S-expression strings + argv).
+; Scheme call ABI: S-expression strings + argv);
+; gate v8 by SCMCORE v2 (numeric tower module).
 ; ---------------------------------------------------------------
 ; The Tiny Scheme core (src/tscore.inc, shared with the
 ; standalone TSLOAD build) packaged as a TOSD file that the
@@ -12,22 +13,24 @@
 ;
 ; The build assembles a generated variant of the core
 ; (tools/mkscmcore.py): the primitive table holds the 49
-; computation primitives -- the standalone program's console /
-; tape / script / block-editor primitives are absent, so their
-; names are simply unbound here -- the loader-only data areas
-; are shrunk to stubs, and the unreachable bodies are stripped
+; computation primitives plus get-argc/get-argv -- the
+; standalone program's console / tape / script / block-editor
+; primitives are absent, so their names are simply unbound
+; here, and every primitive binds lazily on first
+; lookup -- the loader-only data areas are shrunk to
+; stubs, and the unreachable bodies are stripped
 ; (roadmap 154, funded by the roadmap 196 measurement).
 ;
 ; Memory map (fixed; the host program must stay below
 ; SCMBASE when it uses Scheme -- the language drivers enforce
 ; this with their E_BIG / layout checks):
-;   09000h..0b8cfh  this image (gate + core code + data,
-;                   incl. the 138-byte GC mark bitmap)
-;   0b8d0h..0bd7fh  cons arena (300 cells x 4 bytes)
-;   0bd80h..0c27fh  atom arena (160 objects x 8 bytes)
-;   0c280h..0c4ffh  string arena (640 bytes)
-;   0c500h..0c7ffh  reader token buffer (256 bytes at
-;                   0c500h, doubling as the host-service
+;   09000h..0bd3fh  this image (gate + core code + data,
+;                   incl. the 60-byte GC mark bitmap)
+;   0bd40h..0bfbfh  cons arena (160 cells x 4 bytes)
+;   0bfc0h..0c4bfh  atom arena (160 objects x 8 bytes)
+;   0c4c0h..0c55fh  string arena (160 bytes)
+;   0c560h..0c7ffh  reader token buffer (160 bytes at
+;                   0c560h, doubling as the host-service
 ;                   string-argument buffer) + gate private
 ;                   stack (grows down from SCM_STKTOP; the
 ;                   usable stack budget is 0c600h..0c800h).
@@ -42,7 +45,34 @@
 ; E_HEAP; the surplus went to cons 288->300); atom/
 ; stack and the 09000h..0c7ffh
 ; destructive range are unchanged, as is the frontend
-; partition.)
+; partition.  SCMCORE v2 (gate v8) first shrank cons
+; 300->268 cells and string 640->512 bytes, but the
+; image still overran the frame by 929 bytes and
+; scheme_init consumption had grown with the 17 new
+; primitives to cons 217 / atom 149 / string 480 --
+; margins of only cons 51 / atom 11 / string 32.  The
+; funding that actually fits the frame is in the
+; generator (tools/mkscmcore point 7): init symbols
+; point at the names in the image (no string-arena
+; copies), the symbol table is a chain through the
+; symbol atoms (no cons per symbol), and no primitive
+; is bound at init: all 68 bind lazily on first lookup
+; (their names are interned at init, pointing into
+; the image).  scheme_init then consumes cons 0 /
+; atom 81 / string 0, so the arenas above leave
+; post-init margins of cons 160 / atom 79 /
+; string 160; using every primitive spends a further
+; cons 136 / atom 68 (genv pairs + prim objects, paid
+; only for primitives actually touched), leaving
+; cons 24 / atom 11 / string 160.  Cons below the old
+; 268 is justified by that measured init drop, not
+; by squeezing the working margin: the post-init
+; cons margin is far larger than the 51 the 268-cell
+; layout had, and a workload touching few primitives
+; keeps most of it.  The token buffer shrank 256->160
+; (tok_put caps tokens at 154; the host-service
+; string buffer overlaying it needs 128); the stack
+; budget and the frontend partition are unchanged.)
 ; Auto-GC (gate v6, roadmap 151): a non-moving mark-sweep
 ; collector, the TSCM mechanism (roadmap 89) adapted to the
 ; context partitions.  When an arena fills and auto-GC is
@@ -68,7 +98,9 @@
 ;   +7  JP gate_eval        +10 JP gate_call
 ;   +13 JP gate_eval_print  +16 conout vector (host-writable)
 ;   +18 result descriptor: dw bytes address, dw length
-;   +22 reserved (2 bytes, zero)
+;   +22 num_dispatch pointer (v8; 0 = no numeric
+;       tower module registered, boxed numbers and
+;       float/BigInt literals are E_BIG)
 ;   +24 9000H pool header (roadmap 105, spec 2.13):
 ;       "SCMC" ID, +28 destructive-load flag (the loader
 ;       sets it when this load overwrote a different
@@ -82,7 +114,8 @@
 ;   +59 JP gate_ctx_setup   +62 JP gate_ctx_select (v5)
 ;   +65 JP gate_ctx_info    +68 JP gate_gc (v6)
 ;   +71 JP gate_eval_sexpr  +74 JP gate_call_argv (v7)
-;   +77 gate code
+;   +77 JP gate_module (v8)
+;   +80 gate code
 ; Version 2 (roadmap 87) appended gate_eval_print and the
 ; conout vector after the version 1 entries.  Version 3
 ; (roadmap 154; the brief's "version 2" predates 87, so the
@@ -222,6 +255,28 @@
 ;   the argument list itself (not a copy); outside a
 ;   gate_call_argv they return 0 / ().  The reference
 ;   is dropped at the next gate entry.
+; gate_module (v8, SCMCORE v2): HL = numeric-tower
+;   module descriptor {db "S2", db 1 (descriptor
+;   version), dw dispatch table, dw init}.  Validates
+;   the descriptor, stores the dispatch table at +22
+;   and calls init with HL = the helper table (15 JP
+;   entries: obj_new, intern, make_string, err_throw,
+;   con_putc, con_puts, car_hl, cdr_hl, val_type,
+;   fix_decode, fix_from_int, pa_arg1, pa_end,
+;   need_fix, str_alloc).  The dispatch table is 8 JP
+;   entries in numtower.inc order: num_parse,
+;   num_print, num_arith, num_pred, num_convert,
+;   num_equal, num_tostr, num_isbox; the core's
+;   numeric stubs jump through +22 + 3*index.  The
+;   module (SCMCORE2) lives at 0c800h -- the SCI/TBI
+;   overlay seat -- so registering is the loader's
+;   job after every gate_init (gate_init clears +22:
+;   a fresh world starts module-less, and a stale
+;   dispatch into an overwritten overlay seat can
+;   never be followed).  A bad descriptor or an init
+;   returning carry is E_BIND with +22 cleared
+;   (fail-closed).  Runs on the host stack; IX/IY are
+;   preserved.  HL is not promised on return.
 ; Error byte: 0 = OK; 1..10 = the core's E_* codes;
 ;   0FCh = a host int outside the fixnum range -16384..16383
 ;   (E_RANGE); 0FDh = the Scheme result is not convertible
@@ -240,21 +295,35 @@
         org     09000h
 
 SCMBASE         equ     09000h
-CONS_BASE       equ     0b8d0h
-CONS_END        equ     0bd80h
-ATOM_BASE       equ     0bd80h
-ATOM_END        equ     0c280h
-STR_BASE        equ     0c280h
-STR_END         equ     0c500h
-SCRBUF          equ     0c500h          ; dead-code target only
-SCRPSIZE        equ     256
-STAGE           equ     0c500h          ; dead-code target only
+CONS_BASE       equ     0bd40h
+CONS_END        equ     0bfc0h
+ATOM_BASE       equ     0bfc0h
+ATOM_END        equ     0c4c0h
+STR_BASE        equ     0c4c0h
+STR_END         equ     0c560h
+SCRBUF          equ     0c560h          ; dead-code target only
+SCRPSIZE        equ     160
+STAGE           equ     0c560h          ; dead-code target only
 SCM_STKTOP      equ     0c800h
 
 T_SYM           equ     1
 T_STR           equ     2
 T_CLO           equ     3
 T_PRIM          equ     4
+T_SEG           equ     5
+; SCMCORE v2 numeric tower (atom payload at value+0..5;
+; BigInt: +0 bytes addr, +2 length, +4 sign 0/1, the
+; bytes are a little-endian magnitude in the string
+; arena).  T_BCD / T_DOUBLE are type reservations only:
+; operations on them fail honestly (E_BIG) for now.
+T_BYTE          equ     6
+T_WORD          equ     7
+T_LONG          equ     8
+T_SINGLE        equ     9
+T_CHAR          equ     10
+T_BIGINT        equ     11
+T_BCD           equ     12
+T_DOUBLE        equ     13
 
 ; error codes (same numbering as the standalone core)
 E_UNBOUND       equ     1
@@ -278,7 +347,7 @@ E_CTX           equ     0f9h
 
 ; ---- gate header ----
         db      "SC"                    ; +0 magic
-        db      7                       ; +2 gate version
+        db      8                       ; +2 gate version
 gate_err:
         db      0                       ; +3 last-error byte
         jp      gate_init               ; +4
@@ -291,7 +360,8 @@ gate_res_addr:
         dw      0                       ; +18 result bytes addr
 gate_res_len:
         dw      0                       ; +20 result length
-        ds      2, 0                    ; +22 reserved
+gate_numdisp:
+        dw      0                       ; +22 num_dispatch (v8)
         db      "SCMC"                  ; +24 pool ID
         db      0                       ; +28 destructive flag
         db      1                       ; +29 pool header ver.
@@ -311,6 +381,7 @@ gate_res_len:
         jp      gate_gc                 ; +68 (gate v6, roadmap 151)
         jp      gate_eval_sexpr         ; +71 (gate v7, roadmap 249)
         jp      gate_call_argv          ; +74
+        jp      gate_module             ; +77 (gate v8, SCMCORE v2)
 
 ; ---- gate prologue / epilogue ----
 ; Every entry: clear the error byte, save the host's IX/IY on
@@ -385,6 +456,42 @@ strlen_hl:
         pop     hl
         ret
 
+; stw_hl: (hl) = de, hl left at the second byte
+; (v2 golf outline; the generated core uses it too).
+stw_hl:
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ret
+; ldw_de: de = word at (hl), hl at the second byte.
+ldw_de:
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ret
+; shr_hl: hl >>= 1 (logical).
+shr_hl:
+        srl     h
+        rr      l
+        ret
+; inc2_ldw: hl = word at (hl + 2).
+inc2_ldw:
+        inc     hl
+        inc     hl
+        jp      ldw_hl
+; epok0: gate success return with HL = 0.
+epok0:
+        ld      hl, 0
+        jp      gate_epok
+; cmp_hl_de: flags of hl - de, hl preserved
+; (v2 golf outline; the generated core uses it too).
+cmp_hl_de:
+        or      a
+        push    hl
+        sbc     hl, de
+        pop     hl
+        ret
+
 ; gate_begin: the shared entry prologue (roadmap 249
 ; funding outline): clear the error byte and descriptor,
 ; then switch to the private stack.  Called as
@@ -394,18 +501,102 @@ strlen_hl:
 ; call gate_prolog did.
 gate_begin:
         call    gate_clrerr
-        jp      gate_prolog
+        jr      gate_prolog
 ; gate_clrerr: clear error byte + descriptor/arglist.
 gate_clrerr:
         xor     a
         ld      (gate_err), a
-        jp      gate_clrdesc
+        jr      gate_clrdesc
+
+; ---- gate_module (v8, SCMCORE v2) ----
+; HL = descriptor {db "S2", db 1, dw dispatch, dw init}.
+; See the header notes.  Fail-closed: +22 is cleared
+; before validation, so a bad descriptor (or an init
+; returning carry) leaves the core module-less (E_BIG
+; on boxed numbers), never pointing into a half-loaded
+; or overwritten 0c800h seat.  Host stack; IX/IY kept.
+gate_module:
+        push    ix
+        push    iy
+        xor     a
+        ld      (gate_err), a
+        ld      de, 0
+        ld      (gate_numdisp), de
+        ld      a, (hl)
+        cp      'S'
+        jr      nz, gm_bad
+        inc     hl
+        ld      a, (hl)
+        cp      '2'
+        jr      nz, gm_bad
+        inc     hl
+        ld      a, (hl)
+        dec     a                       ; descriptor version 1
+        jr      nz, gm_bad
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; DE = dispatch table
+        ld      a, d
+        or      e
+        jr      z, gm_bad
+        ld      (gate_numdisp), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; DE = init
+        ld      a, d
+        or      e
+        jr      z, gm_unreg
+        ld      hl, gm_ret
+        push    hl
+        push    de
+        ld      hl, gate_helpers
+        ret                             ; -> init (HL = helpers)
+gm_ret:
+        jr      nc, gm_ok
+gm_unreg:
+        ld      hl, 0
+        ld      (gate_numdisp), hl
+gm_bad:
+        ld      a, E_BIND
+        ld      (gate_err), a
+        pop     iy
+        pop     ix
+        scf
+        ret
+gm_ok:
+        pop     iy
+        pop     ix
+        or      a
+        ret
+
+; gate_helpers: the helper table handed to the module
+; init (15 JP entries, this order is the ABI).
+gate_helpers:
+        jp      obj_new
+        jp      intern
+        jp      make_string
+        jp      err_throw
+        jp      con_putc
+        jp      con_puts
+        jp      car_hl
+        jp      cdr_hl
+        jp      val_type
+        jp      fix_decode
+        jp      fix_from_int
+        jp      pa_arg1
+        jp      pa_end
+        jp      need_fix
+        jp      str_alloc
 
 ; ---- gate_init ----
 gate_init:
         xor     a
         ld      (gate_err), a
         ld      (ck_valid), a
+        ld      hl, 0                   ; fresh world: no tower
+        ld      (gate_numdisp), hl      ; module (see gate_module)
         ld      hl, hb_table + 5        ; clear used flags
         ld      b, 6
 gi_hb:
@@ -427,8 +618,7 @@ gi_hb:
 gi_set0:
         ld      (ctx_init0), a
 gi_done:
-        ld      hl, 0
-        jp      gate_epok
+        jp      epok0
 
 ; ---- gate_eval family ----
 ; gate_mode: 0 int, 1 string, 2 fill, 3 S-expression
@@ -485,8 +675,7 @@ gev_done:
         ld      a, (gate_print)
         or      a
         jr      z, gev_conv
-        ld      hl, 0
-        jp      gate_epok
+        jp      epok0
 gev_conv:
         ld      hl, (gate_result)
         jp      gate_convert
@@ -587,9 +776,7 @@ gc_ptr:
         jr      nz, gc_badtag
         inc     hl
 gc_val:
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
+        call    ldw_de
         ex      de, hl                  ; HL = raw value word
         ld      a, (gate_typed)
         cp      2
@@ -671,7 +858,7 @@ gate_convert:
         cp      2
         jp      z, gcv_fill
         cp      3
-        jp      z, gcv_sexpr
+        jr      z, gcv_sexpr
         ld      hl, (gate_result)
         call    gcv_elem                ; HL = host int
         jp      gate_epok
@@ -808,9 +995,7 @@ gfl_wl:
         call    gcv_elem                ; HL = host int
         ex      de, hl
         ld      hl, (gate_dst)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
+        call    stw_hl
         inc     hl
         ld      (gate_dst), hl
         ld      hl, (gate_cur)
@@ -832,8 +1017,7 @@ gate_mark:
         ldir
         ld      a, 1
         ld      (ck_valid), a
-        ld      hl, 0
-        jp      gate_epok
+        jp      epok0
 
 gate_release:
         call    gate_begin
@@ -862,8 +1046,7 @@ gate_release:
         ld      bc, 10
         ldir
         call    gc_clear_free           ; no double-alloc
-        ld      hl, 0
-        jp      gate_epok
+        jp      epok0
 grl_bad:
         ld      a, E_MARK
         jp      gate_fail
@@ -933,9 +1116,7 @@ gb_have:
         ld      (hb_slot), hl
         ; copy descriptor fields
         ld      hl, (hb_desc)
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
+        call    ldw_de
         inc     hl
         ld      a, (hl)                 ; sig low
         ld      (hb_tmp2), a
@@ -952,9 +1133,7 @@ gb_have:
         ld      a, (hl)
         ld      (hb_tmp3), a            ; rettype
         ld      hl, (hb_slot)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
+        call    stw_hl
         inc     hl
         ld      a, (hb_tmp)
         ld      (hl), a
@@ -1056,8 +1235,7 @@ gate_unbind:
         ld      de, 2                   ; #f
         ld      (bg_val), de
         call    bind_global
-        ld      hl, 0
-        jp      gate_epok
+        jp      epok0
 gu_none:
         ld      a, E_UNBOUND
         jp      gate_fail
@@ -1215,7 +1393,7 @@ hd_str:
         call    str_obj_addr
         ld      (hb_src), hl
         ; dest = hb_strbuf + i * 32 (hb_strbuf overlays
-        ; the reader token buffer at 0c500h: host-service
+        ; the reader token buffer at 0c560h: host-service
         ; string copies and reader tokens are never live
         ; at the same time -- dispatch happens during
         ; evaluation, tokenising during reading, and the
@@ -1256,9 +1434,7 @@ hd_store:
         ld      hl, hb_argv
         add     hl, de
         ld      de, (hb_val)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
+        call    stw_hl
         ld      a, (hb_i)
         inc     a
         ld      (hb_i), a
@@ -1274,9 +1450,7 @@ hd_done:
         cp      (hl)
         jp      nz, throw_arity
         ld      hl, (hb_slot)
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
+        call    ldw_de
         ex      de, hl
         ld      (hb_addr), hl
         ld      hl, hd_ret
@@ -1414,8 +1588,8 @@ p_getargv:
 
 ; ---- gate_ctx_* (v5, roadmap 150): context separation ----
 ; Two worlds share one evaluator.  Context 0 (module) is
-; the partition at the fixed addresses above (cons 300 /
-; atom 160 / string 640B since roadmap 151).  Context 1
+; the partition at the fixed addresses above (cons 160 /
+; atom 160 / string 160B since SCMCORE v2).  Context 1
 ; (frontend) is a larger partition (cons 2048 / atom 512 /
 ; string 2048B, plus the 576-byte GC mark bitmap at its
 ; tail, 14912B total) in host-supplied contiguous memory:
@@ -1621,9 +1795,7 @@ sr_l:
         call    init_intern
         ex      de, hl
         ld      hl, (init_vp)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
+        call    stw_hl
         inc     hl
         ld      (init_vp), hl
         pop     bc
@@ -1641,12 +1813,9 @@ gate_ctx_info:
         ld      de, (atom_ptr)
         or      a
         sbc     hl, de
-        srl     h
-        rr      l
-        srl     h
-        rr      l
-        srl     h
-        rr      l
+        call    shr_hl
+        call    shr_hl
+        call    shr_hl
         ex      de, hl                   ; DE = atom left
         ld      hl, (ctx_cons_end)
         push    de
@@ -1654,8 +1823,7 @@ gate_ctx_info:
         or      a
         sbc     hl, de
         pop     de
-        srl     h
-        rr      l
+        call    shr_hl
         srl     h
         rr      l                         ; HL = cons left
         or      a
@@ -1670,8 +1838,8 @@ gate_ctx_info:
 ; scans filter by range + cell alignment (the frontend
 ; partition may sit anywhere, so a stray stack word must
 ; not be able to mark a misaligned "cell").  Mark bits
-; live in the partition bitmap (module: 138B in the image;
-; frontend: 496B at the partition tail); sweep builds
+; live in the partition bitmap (module: 60B in the image;
+; frontend: 576B at the partition tail); sweep builds
 ; free lists (cons/atom) and a first-fit free-block list
 ; for the string arena.  Symbols are never swept: symtab
 ; is a root (see gate_gc in the header notes).
@@ -1770,18 +1938,24 @@ gcc_clr:
         ld      a, b
         or      c
         jr      nz, gcc_clr
-        ; roots: genv, symtab, checkpoint heads
+        ; roots: genv, symtab chain, checkpoint heads.
+        ; The symbol table is a chain through the symbol
+        ; atoms (next at value+4, generator point 7), so
+        ; it is walked iteratively here: gc_mark on a
+        ; symbol marks its atom and name bytes only and
+        ; does not follow the chain (a recursive follow
+        ; would overflow the private stack).
         ld      hl, (genv)
         call    gc_mark
         ld      hl, (symtab)
-        call    gc_mark
+        call    gc_mark_syms
         ld      a, (ck_valid)
         or      a
         jr      z, gcc_nock
         ld      hl, (ck_genv)
         call    gc_mark
         ld      hl, (ck_symtab)
-        call    gc_mark
+        call    gc_mark_syms
 gcc_nock:
         ; freshly allocated string bytes (obj_string/intern)
         ld      hl, (gc_root_addr)
@@ -1809,10 +1983,7 @@ gcc_nock:
         ld      hl, (ctx_cons_base)
 gcc_swcons:
         ld      de, (cons_ptr)
-        or      a
-        push    hl
-        sbc     hl, de
-        pop     hl
+        call    cmp_hl_de
         jr      nc, gcc_swatoms
         push    hl
         call    gc_cons_marked
@@ -1823,9 +1994,7 @@ gcc_swcons:
         ld      de, (cons_free)
         inc     hl
         inc     hl
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
+        call    stw_hl
         pop     hl
         ld      (cons_free), hl
         ld      a, 1
@@ -1843,10 +2012,7 @@ gcc_swatoms:
         ld      hl, (ctx_atom_base)
 gcc_swatom:
         ld      de, (atom_ptr)
-        or      a
-        push    hl
-        sbc     hl, de
-        pop     hl
+        call    cmp_hl_de
         jr      nc, gcc_swstr
         push    hl
         call    gc_atom_marked
@@ -1875,10 +2041,7 @@ gcc_swstr:
         ld      hl, (ctx_str_base)
 gcc_str_l:
         ld      de, (str_ptr)
-        or      a
-        push    hl
-        sbc     hl, de
-        pop     hl
+        call    cmp_hl_de
         ret     nc
         push    hl
         call    gc_str_marked
@@ -1890,10 +2053,7 @@ gcc_str_free:
         ld      (gc_run_start), hl
 gcc_str_run:
         ld      de, (str_ptr)
-        or      a
-        push    hl
-        sbc     hl, de
-        pop     hl
+        call    cmp_hl_de
         jr      nc, gcc_str_end
         push    hl
         call    gc_str_marked
@@ -1920,14 +2080,10 @@ gcc_str_big:
         ld      (gc_run_len), hl
         ld      hl, (gc_run_start)
         ld      de, (str_free)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
+        call    stw_hl
         inc     hl
         ld      de, (gc_run_len)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
+        call    stw_hl
         ld      hl, (gc_run_start)
         ld      (str_free), hl
         ld      a, 1
@@ -1936,21 +2092,30 @@ gcc_str_next:
         pop     hl
         jr      gcc_str_l
 
+; gc_mark_syms: hl = symbol chain head; mark every
+; symbol on the chain (iterative, see gc_collect).
+gc_mark_syms:
+        ld      a, h
+        or      l
+        ret     z
+        push    hl
+        call    gc_mark
+        pop     hl
+        inc     hl
+        inc     hl
+        call    inc2_ldw
+        jr      gc_mark_syms
+
 ; gc_scan: hl = start, de = end; mark every word that
 ; looks like a heap value of the current context.
 gc_scan:
         ld      (gc_scan_end), de
 gcs_l:
         ld      de, (gc_scan_end)
-        or      a
-        push    hl
-        sbc     hl, de
-        pop     hl
+        call    cmp_hl_de
         ret     nc
         push    hl
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
+        call    ldw_de
         ex      de, hl
         call    gc_mark_maybe
         pop     hl
@@ -1977,16 +2142,10 @@ gc_mark_maybe:
         and     3
         ret     nz
         ld      de, (ctx_cons_base)
-        or      a
-        push    hl
-        sbc     hl, de
-        pop     hl
+        call    cmp_hl_de
         ret     c
         ld      de, (cons_ptr)
-        or      a
-        push    hl
-        sbc     hl, de
-        pop     hl
+        call    cmp_hl_de
         ret     nc
         jr      gc_mark
 gmm_obj:
@@ -1999,16 +2158,10 @@ gmm_obj:
         dec     hl
         dec     hl
         ld      de, (ctx_atom_base)
-        or      a
-        push    hl
-        sbc     hl, de
-        pop     hl
+        call    cmp_hl_de
         jr      c, gmm_no
         ld      de, (atom_ptr)
-        or      a
-        push    hl
-        sbc     hl, de
-        pop     hl
+        call    cmp_hl_de
         jr      nc, gmm_no
         inc     hl
         inc     hl
@@ -2039,7 +2192,7 @@ gc_mark:
         call    gc_mark_maybe
         pop     hl
         call    cdr_hl
-        jp      gc_mark_maybe
+        jr      gc_mark_maybe
 gm_obj:
         push    hl
         dec     hl
@@ -2062,7 +2215,9 @@ gm_obj:
         jr      z, gm_bytes
         cp      T_STR
         jr      z, gm_bytes
-        cp      T_CLO
+        cp      T_BIGINT                ; v2: magnitude bytes
+        jr      z, gm_bytes             ; (+0 addr, +2 len,
+        cp      T_CLO                   ; as STR/SYM)
         jr      z, gm_clo
         ret
 gm_bytes:
@@ -2086,16 +2241,10 @@ gm_b_l:
         ; outside the bitmap (roadmap 249: this flipped a
         ; code operand byte).  Only mark inside the arena.
         ld      de, (ctx_str_base)
-        or      a
-        push    hl
-        sbc     hl, de
-        pop     hl
+        call    cmp_hl_de
         jr      c, gm_b_skip
         ld      de, (ctx_str_end)
-        or      a
-        push    hl
-        sbc     hl, de
-        pop     hl
+        call    cmp_hl_de
         jr      nc, gm_b_skip
         push    hl
         call    gc_str_setmark
@@ -2129,10 +2278,8 @@ gc_cons_idx:
         ld      de, (ctx_cons_base)
         or      a
         sbc     hl, de
-        srl     h
-        rr      l
-        srl     h
-        rr      l
+        call    shr_hl
+        call    shr_hl
         ld      de, (gc_cons_map)
         ret
 gc_atom_marked:
@@ -2145,12 +2292,9 @@ gc_atom_idx:
         ld      de, (ctx_atom_base)
         or      a
         sbc     hl, de
-        srl     h
-        rr      l
-        srl     h
-        rr      l
-        srl     h
-        rr      l
+        call    shr_hl
+        call    shr_hl
+        call    shr_hl
         ld      de, (gc_atom_map)
         ret
 gc_str_marked:
@@ -2171,12 +2315,9 @@ gc_bit_addr:
         ld      a, l
         and     7
         ld      b, a
-        srl     h
-        rr      l
-        srl     h
-        rr      l
-        srl     h
-        rr      l
+        call    shr_hl
+        call    shr_hl
+        call    shr_hl
         add     hl, de
         ret
 gc_bit_test:
@@ -2229,9 +2370,7 @@ sff_l:
         jr      z, sff_fit
         ld      hl, (sff_cur)
         ld      (sff_prev), hl
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
+        call    ldw_de
         ex      de, hl
         jr      sff_l
 sff_fit:
@@ -2259,22 +2398,16 @@ sff_split:
         inc     hl
         ld      d, (hl)                  ; de = next
         ld      hl, (sff_new)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
+        call    stw_hl
         inc     hl
         ld      de, (sff_rem)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
+        call    stw_hl
         ld      hl, (sff_prev)
         ld      a, h
         or      l
         jr      z, sff_head2
         ld      de, (sff_new)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
+        call    stw_hl
         jr      sff_ret
 sff_head2:
         ld      hl, (sff_new)
@@ -2289,9 +2422,7 @@ sff_whole:
         ld      a, h
         or      l
         jr      z, sff_head
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
+        call    stw_hl
         jr      sff_ret
 sff_head:
         ex      de, hl
@@ -2349,11 +2480,12 @@ hb_tmp3:        ds      1
 gate_scan_end:
 hb_argv:        ds      8
 hb_table:       ds      108             ; 6 slots x 18
-hb_strbuf       equ     0c500h         ; 4 x 32, over tokbuf
+hb_strbuf       equ     0c560h         ; 4 x 32, over tokbuf
 ctx_id:         db      0
 ctx_init0:      db      0
 ctx_init1:      db      0
-ctx_tmp:        ds      2               ; word: setup stores HL
+ctx_tmp         equ     gate_text       ; ctx/gc entries only;
+                                        ; gate_text is dead then
 ; context state block (38 bytes, saved/restored as one):
 ctx_cons_base:  dw      CONS_BASE
 ctx_cons_end:   dw      CONS_END
@@ -2371,10 +2503,10 @@ cons_free:      ds      2
 atom_free:      ds      2
 str_free:       ds      2
 gc_on:          db      1               ; auto-GC default on
-gc_map_size:    dw      138
+gc_map_size:    dw      60
 gc_cons_map:    dw      gc_bitmap
-gc_atom_map:    dw      gc_bitmap + 38
-gc_str_map:     dw      gc_bitmap + 58
+gc_atom_map:    dw      gc_bitmap + 20
+gc_str_map:     dw      gc_bitmap + 40
 ctx_slots:      ds      96              ; 2 x 48-byte slots
 gc_retry:       ds      1
 gc_freed:       ds      1
@@ -2386,13 +2518,14 @@ gc_blen:        ds      2
 gc_scan_end:    ds      2
 gc_run_start:   ds      2
 gc_run_len:     ds      2
-sff_prev:       ds      2
-sff_cur:        ds      2
-sff_rem:        ds      2
-sff_new:        ds      2
+sff_prev        equ     gc_baddr        ; str_free_fit only;
+sff_cur         equ     gc_blen         ; the gc_* cells are
+sff_rem         equ     gc_scan_end     ; collect-only, and a
+sff_new         equ     gc_run_start    ; collect reinitialises
+                                        ; both sides
 sa_want:        ds      2
-gc_bitmap:      ds      138             ; cons 38 + atom 20
-                                        ; + string 80
+gc_bitmap:      ds      60              ; cons 20 + atom 20
+                                        ; + string 20
 
 ; ---- the core itself (generated embedded variant) ----
         include "../build/scmcore-gen.inc"

@@ -211,6 +211,7 @@ cmd_scm:
         ld      (scm_args), hl          ; argument text (or NUL)
         call    scm_ensure
         jp      c, shell_loop           ; message already shown
+        call    scm2_ensure             ; numeric tower module
         ld      hl, C_CONOUT
         ld      (09010h), hl            ; gate conout vector
         ld      hl, (scm_args)
@@ -283,12 +284,74 @@ scm_bad:
         scf
         ret
 
+; scm2_ensure (SCMCORE v2, gate v8): load the SCMCORE2
+; numeric-tower module to its seat at 0c800h and
+; register it through gate_module (+77), when the
+; resident core is gate v8+ and the file is on the
+; current drive.  No file (or an older core) keeps the
+; previous behaviour: boxed numbers / float / BigInt
+; literals are E_BIG.  The file must carry 0c800h as
+; its TOSD load address.  SEAT CONFLICT: 0c800h is
+; also the SCI/TBI overlay seat (OVLBASE) -- the
+; module and a language overlay cannot be resident at
+; once.  Reloading + re-registering on every L entry
+; heals an overwritten seat (gate_init clears the
+; dispatch pointer, so registration must follow
+; scm_ensure); when the file is absent but the seat
+; still holds the module from an earlier load, the
+; registration is kept, and when the seat no longer
+; holds it the dispatch pointer is cleared instead of
+; being followed into overlay code.  Never fails the
+; L command: carry is ignored by the caller.
+scm2_ensure:
+        ld      a, (09002h)             ; gate version
+        cp      8
+        ret     c                       ; old core: no module
+        ld      hl, scm2_name
+        call    parse_name              ; NAMEBUF = "SCMCORE2"
+        call    SVC_FS_LOAD             ; to 0c800h (file header)
+        jr      c, scm2_absent
+        call    scm2_check
+        jr      c, scm2_clr             ; wrong file at the seat
+        ld      hl, 0c800h              ; descriptor
+        jp      0904dh                  ; gate_module (+77)
+scm2_absent:
+        call    scm2_check
+        ret     nc                      ; still resident: keep
+scm2_clr:
+        ld      hl, 0
+        ld      (09016h), hl            ; +22 num_dispatch = 0
+        ret
+
+; scm2_check: carry clear iff the SCMCORE2 descriptor
+; ("S2", version 1) sits at 0c800h.
+scm2_check:
+        ld      hl, 0c800h
+        ld      a, (hl)
+        cp      'S'
+        jr      nz, scm2_no
+        inc     hl
+        ld      a, (hl)
+        cp      '2'
+        jr      nz, scm2_no
+        inc     hl
+        ld      a, (hl)
+        dec     a                       ; descriptor version 1
+        jr      nz, scm2_no
+        or      a
+        ret
+scm2_no:
+        scf
+        ret
+
 scm_id:
         db      "SCMC"
 scm_dflag:
         db      0
 scm_name:
         db      "SCMCORE", 0
+scm2_name:
+        db      "SCMCORE2", 0
 
         include "src/poolhdr.inc"
 msg_scmprm:

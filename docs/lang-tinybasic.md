@@ -154,7 +154,7 @@ CFIO が無い場合 `fopen` は 0 を返します。CFIO と SCMCORE は 0x9000
 
 受け渡せる整数は Scheme の fixnum 範囲（-16384..16383）のみです。SCMCORE が無い場合、これらの関数は 0 を返し、`scmerr()` が 251 を返します（エラーで止まることはありません）。範囲外は 252、結果を整数にできない場合は 253 です。定義だけを行いたい場合は `(begin (define ...) 0)` の形にしてください。
 
-なお、SCMCORE のゲートは版数7になり、文字列返し・文字列引数・配列フィル・マーク／リリースに加え、全データを S 式文字列で往復できる統一 ABI（`gate_eval_sexpr`／`gate_call_argv` と Scheme 側 `get-argc`／`get-argv`、roadmap 249）がコア側に用意されました。TinyBASIC の言語関数としてこれらを使う形（SEVAL$ 等）は後続項目の範囲で、現時点の `seval`／`scall` の挙動は変わりません。エラーコード 254（容量超過）と 255（チェックポイントなし）は新経路でのみ現れます。
+なお、SCMCORE のゲートは版数8になり（版数7で統一 ABI、版数8で数値塔入口 `num_dispatch`／`gate_module`＋helper表。数値塔実体は `SCMCORE2`、席0xC800でTBIオーバーレイ席と競合、tinybasic.d88に収録。組込み数値はByte／Word／Long／Charまで、BigIntは後続）、文字列返し・文字列引数・配列フィル・マーク／リリースに加え、全データを S 式文字列で往復できる統一 ABI（`gate_eval_sexpr`／`gate_call_argv` と Scheme 側 `get-argc`／`get-argv`、roadmap 249）がコア側に用意されました。TinyBASIC の言語関数としてこれらを使う形（SEVAL$ 等）は後続項目の範囲で、現時点の `seval`／`scall` の挙動は変わりません。エラーコード 254（容量超過）と 255（チェックポイントなし）は新経路でのみ現れます。
 
 ## エラー
 

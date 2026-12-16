@@ -147,8 +147,15 @@ SCMCORE を 0x9000 へ読み込んで常駐させ、ゲートは v2
 でゲートは v3 になり、+18 結果記述子（文字列返しのアドレス＋
 長さ）と +32 以降の入口（gate_eval_str／gate_eval_fill／
 gate_call_typed 系／gate_mark／gate_release）が追加された。
-既存オフセットは不変で、v1／v2 ホストは無影響である。新入口を
-使うホストは版数バイト >= 3 を確認する）。
+その後 v4（ホストサービス登録）／v5（コンテキスト分離）／
+v6（オートGC）／v7（統一ABI）を経て、SCMCORE第2版で
+**ゲートv8**になった。v8は数値塔の入口として+22
+`num_dispatch`、+77 `gate_module`とhelper表を追加する。
+既存オフセットは不変で、旧ホストは無影響である。新入口を
+使うホストは版数バイトが当該版以上であることを確認する
+（v8入口は>=8）。数値塔の実体は別モジュール`SCMCORE2`
+（席0xC800、2KB、`NUM_INT32_ONLY`）で、シェルLが自動
+読込する。席0xC800はSCI／TBIオーバーレイ席と競合する）。
 
 ### 1.4 RST 28H ラッパー（MZ-80B／MZ-80K、X1 は WICS 実行中）
 
@@ -1047,7 +1054,8 @@ EMM へ戻る際は核が面を非表示化する。
   +0 の `JP` 入口、SCMCORE／CFIO はマジック＋版＋
   エラー byte＋`JP` 表）、続く **+24 から 8 バイトが
   プールヘッダ**、実コードは +32 から（SCMCORE はゲート
-  入口表が +32〜+76 を占め、実コードは +77 から。v7 で
+  入口表が +32〜+76 を占め、v8で+77に`gate_module`と
+  helper表が置かれる（+22は`num_dispatch`）。v7 で
   統一 ABI 入口 gate_eval_sexpr（+71）／gate_call_argv
   （+74）が末尾追加され、Scheme 側 get-argc／get-argv と
   合わせて全データを S 式文字列で往復できる。v3 は
@@ -1126,6 +1134,21 @@ EMM へ戻る際は核が面を非表示化する。
   ロードでき、フラグ記録だけが欠ける。呼出し側の
   高速チェック（言語ライブラリのマジック確認等）は
   従来どおりでよい。
+
+- **数値塔（SCMCORE第2版、ゲートv8）**: 単体版TSCM／
+  TSLOADはByte／Word／Long／Char／BigInt（上限32バイト
+  magnitude、約77桁）。組込み版は`SCMCORE2`（席0xC800、
+  2KB、SCI／TBIオーバーレイ席と競合）経由でByte／Word／
+  Long／Charまで（`NUM_INT32_ONLY`）、遅延束縛。リーダーは
+  範囲で型を決定し巻き戻しは廃止、`#x`可、`#\c`は
+  Character（破壊的変更）。結果は最小型へ正規化する。
+  新prim17個（`byte?` `word?` `long?` `single?` `char?`
+  `bigint?` `integer?` `exact?` `inexact?` `->byte`
+  `->word` `->long` `->single` `->bigint`
+  `char->integer` `integer->char` `/`）。組込みアリーナは
+  cons 160／atom 160／string 160、TSCM cons容量は1,120。
+  Single／BCD／Doubleは型予約のみでリテラル・演算は
+  E_BIG。設計書§13との偏差（正直な明記）：Singleのコア常駐は未実施、FP5格納は未実施です。BCD／Doubleは型予約のみで後続、組込み版のBigIntも後続です。存在しない演算を前提にしないでください。
 
 ### 2.14 IME（ロードマップ 139、X1 classic のみ）
 

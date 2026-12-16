@@ -14,7 +14,11 @@ is never modified, so TSLOAD stays byte-identical:
      the embedded build those would fight the host program for
      the console and the tape; calling one of the names is a
      plain unbound-variable error (E_UNBOUND), the honest
-     Scheme answer.  PRIM_COUNT drops 67 -> 49.
+     Scheme answer.  The 17 numeric-tower primitives
+     appended by SCMCORE v2 (byte? .. /) are likewise
+     absent from the tables.  No primitive is bound at
+     init at all: all 68 (49 + get-argc/get-argv + 17
+     numeric) bind lazily on first lookup (point 7).
   2. Three loader-only data areas shrink to stubs (their only
      users are the removed primitives): ftab (the tape file
      table), infobuf, linebuf.
@@ -51,11 +55,56 @@ is never modified, so TSLOAD stays byte-identical:
 
   5. Gate v7 (roadmap 249): two embedded-only primitives,
      get-argc / get-argv, are appended to the primitive
-     table (49 -> 51).  Their bodies (p_getargc /
-     p_getargv) live in the gate wrapper; the names are
-     appended after pn_reinit so the scheme_init name
-     walk binds them last.  TSLOAD / TSCM / TSCMSH do
-     not have them (they have no gate_call_argv).
+     table (49 -> 51 entries).  Their bodies
+     (p_getargc / p_getargv) live in the gate wrapper;
+     the names sit after pn_reinit, before the numeric
+     names, so the lazy-binding name order is the
+     primitive index order.  TSLOAD / TSCM / TSCMSH do not have them
+     (they have no gate_call_argv).
+
+  6. SCMCORE v2 numeric tower: the core delegates boxed
+     numbers to num_* entries.  The generated variant is
+     prefixed with NUM_EMBEDDED equ 1, which makes the
+     core tail emit dispatch stubs through the gate+22
+     num_dispatch JP table (SCMCORE2 module) instead of
+     including numtower.inc -- the tower body is stripped
+     from the embedded image entirely.  With no module
+     (table = 0) the stubs fail boxed/float/BigInt work
+     with E_BIG and parse_number falls back to a
+     fixnum-only parser, so the fixnum fast paths and
+     plain integer literals keep working module-free.
+
+  7. SCMCORE v2 frame funding (the image must fit
+     0x9000..CONS_BASE inside the fixed 0x9000-0xc7ff
+     destructive range): scheme_init no longer copies
+     the special-form / primitive names into the string
+     arena -- init symbols point at the plain
+     NUL-terminated names in the image itself (the GC
+     byte marker already bounds-checks the arena, so
+     image-resident name bytes are simply not marked),
+     and the symbol table is a chain through the spare
+     word (+4 from the value) of each symbol atom
+     instead of a cons list.  No primitive is bound at
+     init at all: scheme_init only interns the 68
+     primitive names (plus the 13 special forms), and
+     lookup / lookup_pair fall back to a name search
+     over pn_cons..pn_div and materialise the binding
+     in genv on first use (so define shadowing, set!
+     and eq? identity behave as for an init-bound
+     primitive from then on; the one visible difference
+     is that gate_unbind of a primitive name lets the
+     lazy binding resurrect it on next lookup).
+     prim_apply dispatches the numeric indices 51..67
+     by selector arithmetic instead of 17 stub bodies +
+     table entries.  Together these cut scheme_init
+     arena consumption from cons 217 / atom 149 /
+     string 480 to cons 0 / atom 81 / string 0 (using
+     every primitive brings it to cons 136 / atom 149 /
+     string 0, paid only for primitives actually
+     touched), which is what lets the module arenas
+     shrink to cons 160 / atom 160 / string 160 while
+     keeping a larger post-init working margin than
+     the cons 268 / atom 160 / string 512 layout had.
 
 usage: mkscmcore.py <src/tscore.inc> <build/scmcore-gen.inc>
 """
@@ -69,6 +118,13 @@ EXCLUDED = {
     "scriptlen", "scriptsavecur", "exitmenu",
     "blockref", "blockset", "blocksplice", "blockfind",
     "blockls",
+    # SCMCORE v2 numeric primitives: lazily bound (point 7);
+    # their pn_* names stay in the image as the lazy table,
+    # only the prim_table / prim_name_ptrs entries go.
+    "bytep", "wordp", "longp", "singlep", "charp",
+    "bigintp", "integerp", "exactp", "inexactp",
+    "tobyte", "toword", "tolong", "tosingle", "tobigint",
+    "chartoint", "inttochar", "div",
 }
 
 SHRINK = [
@@ -109,6 +165,13 @@ DEAD = {
     "cur_attr", "cur_x", "cur_y", "lt_pair",
     "nfiles", "save_err", "tp_byte", "tp_shadow",
     "tp_zcnt", "ts_i", "want_idx",
+    # numeric prim stub bodies: prim_apply selector
+    # dispatch replaces them (point 7)
+    "p_bytep", "p_wordp", "p_longp", "p_singlep",
+    "p_charp", "p_bigintp", "p_integerp", "p_exactp",
+    "p_inexactp", "p_tobyte", "p_toword", "p_tolong",
+    "p_tosingle", "p_tobigint", "p_chartoint",
+    "p_inttochar", "p_div",
 }
 
 # --- roadmap 151: GC free-list allocators -------------------
@@ -319,7 +382,7 @@ def strip_dead(lines, wrapper_path):
             c = re.sub(r"^[A-Za-z_][A-Za-z0-9_]*:\s*", "", c)
             if c:
                 codes.append(c)
-        if codes and all(re.match(r"^(db|dw|ds)\b", c)
+        if codes and all(re.match(r"^(db|dw|ds|\w+\s+equ)\b", c)
                          for c in codes):
             continue                      # pure data
         last = codes[-1] if codes else ""
@@ -377,7 +440,7 @@ def filter_table(lines, start_label, prefix):
             break
         entries.extend(items)
         i += 1
-    assert len(entries) == 67, "%s: expected 67 entries, got %d" % (
+    assert len(entries) == 84, "%s: expected 84 entries, got %d" % (
         start_label, len(entries))
     for e in entries:
         suffix = e[len(prefix):]
@@ -402,14 +465,19 @@ def main():
     assert len(kept_names) == len(kept_bodies) == 49
     # Roadmap 249: append get-argc / get-argv (see
     # docstring point 5).  Table entries go after the
-    # last kept entry; names after pn_reinit, in the
-    # same order, so the packed-name walk in
-    # scheme_init binds indices 49 and 50.
+    # last table entry (p_reinit); names after
+    # pn_reinit, in the same order, so the lazy-binding
+    # name sequence pn_cons..pn_div is index order
+    # (get-argc/get-argv = 49/50, numeric = 51..67).
     text0 = "\n".join(lines) + "\n"
-    assert text0.count("p_call, p_reinit\n") == 1
+    # filter_table rewraps 5 per line; 49 kept entries
+    # leave the last four on the final table line
+    old_tail = "        dw      p_date, p_time, p_call, p_reinit\n"
+    assert text0.count(old_tail) == 1
     text0 = text0.replace(
-        "p_call, p_reinit\n",
-        "p_call, p_reinit, p_getargc, p_getargv\n")
+        old_tail,
+        "        dw      p_date, p_time, p_call, p_reinit, "
+        "p_getargc, p_getargv\n")
     assert text0.count('pn_reinit:      db      "reinit", 0\n') == 1
     text0 = text0.replace(
         'pn_reinit:      db      "reinit", 0\n',
@@ -419,7 +487,7 @@ def main():
     lines = text0.splitlines()
 
     text = "\n".join(lines) + "\n"
-    text, n = re.subn(r"^PRIM_COUNT\s+equ\s+67\s*$",
+    text, n = re.subn(r"^PRIM_COUNT\s+equ\s+84\s*$",
                       "PRIM_COUNT      equ     51", text,
                       flags=re.M)
     assert n == 1, "PRIM_COUNT not rewritten"
@@ -428,20 +496,49 @@ def main():
     # them to the wrapper's host_dispatch (same shape as
     # TSCM's abi_dispatch).  tscore.inc itself is
     # untouched, so TSLOAD/TSCM stay byte-identical.
-    old_pa = """prim_apply:
-        ld      (pa_args), de
-        call    car_hl                  ; index (word at +0)
-        ld      a, l
-        ld      hl, prim_table"""
-    new_pa = """prim_apply:
+    # prim_apply also dispatches the lazy numeric
+    # primitives (indices 51..67) by selector arithmetic
+    # (point 7): 51..59 pred_prim 0..8, 60..66
+    # num_convert 0..6, 67 num_arith /.
+    text = replace_block(text, "prim_apply:", "eval:", """\
+prim_apply:
         ld      (pa_args), de
         call    car_hl                  ; index (word at +0)
         ld      a, l
         cp      128
         jp      nc, host_dispatch
-        ld      hl, prim_table"""
-    assert text.count(old_pa) == 1, "prim_apply not patched"
-    text = text.replace(old_pa, new_pa)
+        cp      51
+        jr      nc, pa_numprim
+        ld      hl, prim_table
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        add     hl, de
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a                    ; target address
+        push    hl
+        ld      hl, (pa_args)
+        ret                             ; jump to the primitive
+pa_numprim:
+        sub     51
+        cp      9
+        jr      c, pa_pred
+        sub     9
+        cp      7
+        jr      c, pa_conv
+        ld      a, 3                    ; num_arith /
+        ld      hl, (pa_args)
+        jp      num_arith
+pa_pred:
+        ld      hl, (pa_args)
+        jp      pred_prim
+pa_conv:
+        ld      hl, (pa_args)
+        jp      num_convert
+
+""")
     # Roadmap 151: GC free-list allocators (see MK_CONS /
     # OBJ_NEW / STR_ALLOC above), the gc_root anchors for
     # freshly allocated string bytes (obj_string / intern
@@ -485,6 +582,198 @@ def main():
              "init_sym:       ds      2\ngc_glob_end:\n")]:
         assert text.count(old) == 1, "151 patch missed: %r" % old[:40]
         text = text.replace(old, new)
+    # SCMCORE v2 frame funding (point 7): symbol table
+    # as a chain through the symbol atom spare word,
+    # and lazy binding of all primitives.
+    # intern walks (symtab) as a symbol chain (next at
+    # value+4); no cons per symbol.  lookup shares
+    # lk_scan for env and genv, then falls back to
+    # lazy_prim, which materialises a primitive
+    # binding in genv on first use (throwing E_UNBOUND
+    # for any other name, which is also what f_set
+    # would do with lookup_pair's old 0 return).
+    text = replace_block(text, "intern:", "rd_init:", """\
+intern:
+        ld      (tmp_car), hl
+        ld      (tmp_cdr), de
+        ld      hl, (symtab)
+int_walk:
+        ld      a, h
+        or      l
+        jr      z, int_new
+        ld      (tmp_sym), hl
+        call    str_obj_len
+        ld      de, (tmp_cdr)
+        or      a
+        sbc     hl, de
+        jr      nz, int_next
+        ld      hl, (tmp_sym)
+        call    str_obj_addr
+        ld      (tmp_np), hl
+        ld      hl, (tmp_np)
+        ld      de, (tmp_car)
+        ld      bc, (tmp_cdr)
+        ld      a, b
+        or      c
+        jr      z, int_found
+int_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, int_next
+        inc     hl
+        inc     de
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, int_cmp
+int_found:
+        ld      hl, (tmp_sym)
+        ret
+int_next:
+        ld      hl, (tmp_sym)
+        inc     hl
+        inc     hl
+        inc     hl
+        inc     hl
+        call    ldw_hl
+        jr      int_walk
+int_new:
+        ld      hl, (tmp_car)
+        ld      de, (tmp_cdr)
+        call    str_alloc
+        ld      (tmp_dst), hl
+        ex      de, hl
+        ld      hl, (tmp_car)
+        ld      bc, (tmp_cdr)
+        ld      a, b
+        or      c
+        jr      z, int_mk
+        ldir
+int_mk:
+        ld      hl, (tmp_dst)
+        ld      (gc_root_addr), hl
+        ld      hl, (tmp_cdr)
+        ld      (gc_root_len), hl
+        ld      a, T_SYM
+        call    obj_new
+        ld      (tmp_sym), hl
+        jp      sym_finish
+
+; ===============================================================
+; reader
+; ===============================================================
+; rd_init: hl = ptr, de = length
+""")
+    text = replace_block(text, "lookup:", "; lookup_pair", """\
+lookup:
+        ld      (lk_sym), hl
+        ld      (lk_cur), de
+        push    de
+        call    lk_both
+        jr      nz, lk_found
+        call    lazy_prim
+        pop     de
+        ret
+lk_found:
+        call    cdr_hl
+        pop     de
+        ret
+; lazy_prim: (lk_sym) is a primitive name
+; (pn_cons..pn_div, indices 0..67): create its prim
+; object, bind it in genv, return it.  Any other name
+; is E_UNBOUND.  Clobbers de; callers preserve it.
+; (bg_val) is preserved: f_set holds the set! value
+; there across lookup_pair.
+lazy_prim:
+        ld      hl, (bg_val)
+        push    hl
+        ld      hl, (lk_sym)
+        call    str_obj_len
+        ld      (tmp_cdr), hl
+        ld      hl, (lk_sym)
+        call    str_obj_addr
+        ld      (tmp_car), hl
+        ld      hl, pn_cons
+        ld      (tmp_np), hl
+        xor     a
+        ld      (tmp_dig), a
+lz_l:
+        ld      hl, (tmp_np)
+        ld      de, (tmp_car)
+        ld      bc, (tmp_cdr)
+        ld      a, b
+        or      c
+        jr      z, lz_end
+lz_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, lz_next
+        inc     hl
+        inc     de
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, lz_cmp
+lz_end:
+        ld      a, (hl)
+        or      a
+        jr      z, lz_hit
+lz_next:
+        ld      hl, (tmp_np)
+lz_skip:
+        ld      a, (hl)
+        inc     hl
+        or      a
+        jr      nz, lz_skip
+        ld      (tmp_np), hl
+        ld      a, (tmp_dig)
+        inc     a
+        ld      (tmp_dig), a
+        cp      68
+        jr      nz, lz_l
+        jp      throw_unbound
+lz_hit:
+        ld      a, T_PRIM
+        call    obj_new
+        ld      (bg_val), hl
+        ld      de, (obj_addr)
+        inc     de
+        inc     de
+        ld      a, (tmp_dig)
+        ld      (de), a
+        inc     de
+        xor     a
+        ld      (de), a
+        ld      hl, (lk_sym)
+        call    bind_global
+        ld      hl, (bg_val)
+        pop     de
+        ld      (bg_val), de
+        ret
+
+""")
+    text = replace_block(text, "lookup_pair:", "; lk_scan", """\
+lookup_pair:
+        ld      (lk_sym), hl
+        ld      (lk_cur), de
+        push    de
+        call    lk_both
+        jr      nz, lkp_done
+        call    lazy_prim
+        ld      hl, (genv)
+        ld      (lk_cur), hl
+        call    lk_scan
+lkp_done:
+        pop     de
+        ret
+; lk_both: lk_scan the env in (lk_cur), then genv.
+lk_both:
+        call    lk_scan
+        ret     nz
+        ld      hl, (genv)
+        ld      (lk_cur), hl
+        jp      lk_scan
+""")
     # Roadmap 151 funding: size-golf rewrites of the
     # generated copy only (the collector + bitmap must fit
     # the image frame; measured in the 151 report).  Shared
@@ -494,53 +783,9 @@ def main():
     # Semantics are unchanged except that (date)/(time)
     # build their list through one loop; error precedence
     # (arity vs type) is preserved at every site.
-    text = replace_block(text, "p_numeq:", "p_zerop:", """\
-; cmp_args: two fixnum arguments -> (op_a), (op_b),
-; arity checked (151 golf: shared by = < > <= >=).
-cmp_args:
-        call    pa_arg1
-        call    need_fix
-        ld      (op_a), hl
-        call    pa_next
-        call    need_fix
-        ld      (op_b), hl
-        jp      pa_end
-p_numeq:
-        call    cmp_args
-        ld      hl, (op_a)
-        ld      de, (op_b)
-        or      a
-        sbc     hl, de
-        jp      bool_zt
-p_lt:
-        call    cmp_args
-        ld      hl, (op_a)
-        ld      de, (op_b)
-        call    cmp_sgn                 ; carry iff a < b
-        jp      c, ret_true
-        jp      ret_false
-p_gt:
-        call    cmp_args
-        ld      hl, (op_b)
-        ld      de, (op_a)
-        call    cmp_sgn                 ; carry iff b < a
-        jp      c, ret_true
-        jp      ret_false
-p_le:
-        call    cmp_args
-        ld      hl, (op_b)
-        ld      de, (op_a)
-        call    cmp_sgn                 ; a <= b iff not b < a
-        jp      c, ret_false
-        jp      ret_true
-p_ge:
-        call    cmp_args
-        ld      hl, (op_a)
-        ld      de, (op_b)
-        call    cmp_sgn                 ; a < b -> false
-        jp      c, ret_false
-        jp      ret_true
-""")
+    # (The five numeric comparisons already share cmp_args
+    # in the core since the v2 delegation; the pa_next
+    # outline below still applies inside cmp_args.)
     text = replace_block(text, "p_setcar:", "p_pairp:", """\
 ; set_args: pair + value arguments -> hl = pair,
 ; de = value, (op_b) = value (151 golf).
@@ -623,10 +868,10 @@ rtc_l:
     for old, new, want in [
             ("        call    pa_arg1\n        push    hl\n"
              "        call    pa_end\n        pop     hl\n",
-             "        call    arg1_end\n", 13),
+             "        call    arg1_end\n", 14),  # +1: pred_prim
             ("        push    hl\n        call    pa_end\n"
              "        pop     hl\n",
-             "        call    pa_end_keep\n", 7),
+             "        call    pa_end_keep\n", 6),
             ("        ld      hl, (pa_rest)\n"
              "        call    pa_arg1\n",
              "        call    pa_next\n", 14)]:
@@ -669,7 +914,7 @@ pa_end_keep:
     # change fails the build instead of silently drifting.
     text = replace_block(text, "p_pairp:", "p_procp:", """\
 ; pred_zt: a = value class; sole argument -> #t iff its
-; class matches (151 golf: pair?/symbol?/string?/number?)
+; class matches (151 golf: pair?/symbol?/string?)
 pred_zt:
         ld      b, a
         call    val_type
@@ -693,9 +938,8 @@ p_strp:
         ld      a, 5
         jr      pred_zt
 p_nump:
-        call    arg1_end
-        ld      a, 1
-        jr      pred_zt
+        ld      a, 9                    ; num_pred number?
+        jr      pred_prim
 """)
     for old, new, want in [
             # evaluator reload of (cur_expr)/(cur_env)
@@ -709,12 +953,7 @@ p_nump:
              "        ld      l, a\n        ld      a, h\n"
              "        cpl\n        ld      h, a\n"
              "        inc     hl\n",
-             "        call    neg_hl\n", 5),
-            ("        ld      a, l                    ; negate hl\n"
-             "        cpl\n        ld      l, a\n"
-             "        ld      a, h\n        cpl\n"
-             "        ld      h, a\n        inc     hl\n",
-             "        call    neg_hl\n", 1),
+             "        call    neg_hl\n", 6),  # +1: parse fallback negate
             ("        call    val_type\n        cp      3\n"
              "        jp      nz, throw_type\n",
              "        call    need_pair\n", 4),
@@ -729,26 +968,43 @@ p_nump:
             new.strip(), got, want)
         text = text.replace(old, new)
     # quotient/remainder share their argument+divide body
+    # (v2: boxed arguments and the -16384/-1 quotient
+    # delegate to num_arith; pa_next outline applied here
+    # directly because this block replaces the core text
+    # the outline pass would have rewritten)
     text = replace_block(text, "p_quot:", "cmp_args:", """\
-; sd_args: two fixnum arguments into (sd_a)/(sd_b),
-; arity checked, then sdiv16 (151 golf).
-sd_args:
+p_quot:
+        ld      a, 4
+        jr      p_qr
+p_rem:
+        ld      a, 5
+p_qr:
+        ld      (tmp_dig), a
         call    pa_arg1
-        call    need_fix
+        bit     0, l
+        jr      z, qr_del
+        call    fix_decode
         ld      (sd_a), hl
         call    pa_next
-        call    need_fix
+        bit     0, l
+        jr      z, qr_del
+        call    fix_decode
         ld      (sd_b), hl
         call    pa_end
-        jp      sdiv16
-p_quot:
-        call    sd_args
+        call    sdiv16
+        ld      a, (tmp_dig)
+        cp      4
+        jr      nz, qr_rem
         ld      hl, (sd_q)
+        call    acc_fixp
+        jr      c, qr_del
         jp      fix_from_int
-p_rem:
-        call    sd_args
+qr_rem:
         ld      hl, (sd_r)
         jp      fix_from_int
+qr_del:
+        ld      a, (tmp_dig)
+        jp      num_del
 """)
     for old, new, want in [
             ("        ld      a, (hl)\n        inc     hl\n"
@@ -901,7 +1157,8 @@ p_readfromstr:
     # (enclosing label, target, occurrence among jp to that
     # target under that label).  The assembler verifies the
     # range on every build.
-    jr_sites = {("bind_global", "set_cdr_of", 0),
+    jr_sites = {("add_del_pop", "num_del", 0),
+                ("bind_global", "set_cdr_of", 0),
                 ("apply_proc", "throw_notproc", 0),
                 ("pa_next", "pa_arg1", 0),
                 ("eqv_cons", "equal_val", 0),
@@ -926,51 +1183,93 @@ p_readfromstr:
                 done.add((enc, m.group(4), o))
     assert done == jr_sites, "jr sites missed: %r" % (jr_sites - done)
     text = "".join(lines)
-    # Packed primitive/special-form names lose their NUL:
-    # the last character carries the high bit instead
-    # (151 golf, 62 bytes in the kept tables).  scheme_init
-    # walks them through init_intern, which copies the
-    # plain name to tokbuf and interns from there, so the
-    # arena copies and every later comparison stay plain.
-    def pack_name(m):
-        name = m.group(2)
-        last = ord(name[-1]) | 0x80
-        if len(name) == 1:
-            return "%s0%02xh" % (m.group(1), last)
-        return '%s"%s", 0%02xh' % (m.group(1), name[:-1], last)
-    text, n = re.subn(r'^((?:pn|sn)_\w+:\s+db\s+)"([^"]+)", 0$',
-                      pack_name, text, flags=re.M)
-    assert n == 82, "packed names: %d != 82" % n
+    # Primitive/special-form names stay plain
+    # NUL-terminated in the image (point 7): init_intern
+    # creates the symbol pointing at the image bytes
+    # itself, so scheme_init spends no string arena on
+    # names.  An existing symbol with the same image
+    # name address is returned as-is (spec_reintern in
+    # the gate wrapper relies on this after a context
+    # switch; user symbols always copy their name into
+    # the arena, so an address match can only be the
+    # init symbol for that name).
     anchor = "\nscheme_init:\n"
     assert text.count(anchor) == 1, "scheme_init anchor missed"
     text = text.replace(anchor, """
-; init_intern: intern the next packed name at (init_np)
-; (high-bit terminated, see the generator), advance
-; (init_np); hl = symbol.  The plain name is staged in
-; tokbuf so intern sees ordinary bytes.
+; init_intern: intern the next plain name at (init_np)
+; as an image-resident symbol (see the generator),
+; advance (init_np); hl = symbol.
 init_intern:
         ld      hl, (init_np)
-        ld      de, tokbuf
-ii_l:
-        ld      a, (hl)
-        inc     hl
-        bit     7, a
-        jr      nz, ii_last
-        ld      (de), a
-        inc     de
-        jr      ii_l
-ii_last:
-        and     07fh
-        ld      (de), a
-        inc     de
-        ld      (init_np), hl
-        ex      de, hl
-        ld      de, tokbuf
+        ld      (tmp_dst), hl
+        ld      hl, (symtab)
+ii_walk:
+        ld      a, h
+        or      l
+        jr      z, ii_new
+        ld      (tmp_sym), hl
+        call    str_obj_addr
+        ld      de, (tmp_dst)
         or      a
         sbc     hl, de
+        jr      z, ii_found
+        ld      hl, (tmp_sym)
+        inc     hl
+        inc     hl
+        inc     hl
+        inc     hl
+        call    ldw_hl
+        jr      ii_walk
+ii_found:
+        call    ii_adv
+        ld      hl, (tmp_sym)
+        ret
+ii_new:
+        ld      hl, (tmp_dst)
+        call    strlen
+        ld      (tmp_cdr), de
+        ld      a, T_SYM
+        call    obj_new
+        ld      (tmp_sym), hl
+        call    sym_finish
+        call    ii_adv
+        ld      hl, (tmp_sym)
+        ret
+; sym_finish: fill the new symbol in (tmp_sym) from
+; (tmp_dst) name addr / (tmp_cdr) length and push it
+; on the symtab chain; hl = symbol.  Shared by intern
+; and init_intern (v2 golf).
+sym_finish:
+        ld      de, (obj_addr)
+        inc     de
+        inc     de
+        ld      hl, (tmp_dst)
         ex      de, hl
-        ld      hl, tokbuf
-        jp      intern
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (tmp_cdr)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (symtab)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      hl, (tmp_sym)
+        ld      (symtab), hl
+        ret
+ii_adv:
+        ld      hl, (tmp_dst)
+ii_adv_l:
+        ld      a, (hl)
+        inc     hl
+        or      a
+        jr      nz, ii_adv_l
+        ld      (init_np), hl
+        ret
 scheme_init:
 """)
     # Roadmap 150: context separation.  Arena bounds become
@@ -978,9 +1277,11 @@ scheme_init:
     # so the frontend partition can live in host-supplied
     # memory; the module partition keeps the historical
     # addresses as its initial values.  tokbuf moves out of
-    # the image to the gate-stack bottom (0c500h), funding
-    # the context code; the private-stack budget is then
-    # 512 bytes (0c600h..0c800h).  (The allocator end bounds
+    # the image to just below the gate stack (0c560h,
+    # 160 bytes since SCMCORE v2; tok_put caps tokens at
+    # 154), funding the context code; the private-stack
+    # budget is 512 bytes (0c600h..0c800h).
+    # (The allocator end bounds
     # already read the variables in the 151 bodies above;
     # only scheme_init's base loads remain to patch.)
     for old, new in [
@@ -993,12 +1294,18 @@ scheme_init:
         assert text.count(old) == 1, "arena bound not patched: %s" % old
         text = text.replace(old, new)
     text, n = re.subn(r"^tokbuf:\s+ds\s+256\s*$",
-                      "tokbuf          equ     0c500h", text,
+                      "tokbuf          equ     0c560h", text,
                       flags=re.M)
     assert n == 1, "tokbuf not relocated"
+    # tok_put bound follows the 160-byte tokbuf (the
+    # host-service string buffer overlaying it needs
+    # 4 x 32 = 128 of those bytes)
+    assert text.count("        ld      de, 250\n") == 1
+    text = text.replace("        ld      de, 250\n",
+                        "        ld      de, 154\n")
     # Roadmap 150 funding (continued): the name-pointer
     # tables (prim 98B, spec 52B) are dropped; scheme_init
-    # walks the packed NUL-terminated names in order and
+    # walks the plain NUL-terminated names in order and
     # the contiguous sym_* variables.  Name order in the
     # source is the table order (asserted by the session
     # signatures: a mis-ordered walk binds wrong indices).
@@ -1071,10 +1378,136 @@ scheme_init:
         ld      a, (init_i)""")]:
         assert text.count(old) == 1, "name walk not patched: %s" % old[:40]
         text = text.replace(old, new)
+    # v2 golf outlines: stw_hl / cmp_hl_de live in the
+    # gate wrapper; every exact site is asserted.
+    for old, new, want in [
+            ("        ld      (hl), e\n"
+             "        inc     hl\n"
+             "        ld      (hl), d\n",
+             "        call    stw_hl\n", 8),
+            ("        or      a\n"
+             "        push    hl\n"
+             "        sbc     hl, de\n"
+             "        pop     hl\n",
+             "        call    cmp_hl_de\n", 3),
+            ("        ld      e, (hl)\n"
+             "        inc     hl\n"
+             "        ld      d, (hl)\n",
+             "        call    ldw_de\n", 2),
+            ("        srl     h\n"
+             "        rr      l\n",
+             "        call    shr_hl\n", 1),
+            ("        inc     hl\n"
+             "        inc     hl\n"
+             "        call    ldw_hl\n",
+             "        call    inc2_ldw\n", 5)]:
+        got = text.count(old)
+        assert got == want, "v2 outline %r: %d != %d" % (
+            new.strip(), got, want)
+        text = text.replace(old, new)
+    # v2 golf variable overlays: init_* (scheme_init /
+    # spec_reintern only), eqv_* (equal_val), sa_*
+    # (string-append) and pk_addr (poke/peek) are never
+    # live while numbuf (print_int / number->string)
+    # is, and none of them is live across a nested call
+    # that uses numbuf, so they share its 8 bytes.  The
+    # aliases sit inside the GC globals scan range via
+    # numbuf itself, exactly as the ds cells did.
+    for old, new in [
+            ("init_np:        ds      2",
+             "init_np         equ     numbuf"),
+            ("init_vp:        ds      2",
+             "init_vp         equ     numbuf + 2"),
+            ("init_i:         ds      1",
+             "init_i          equ     numbuf + 4"),
+            ("init_sym:       ds      2",
+             "init_sym        equ     numbuf + 5"),
+            ("eqv_t:          ds      1",
+             "eqv_t           equ     numbuf"),
+            ("eqv_n:          ds      2",
+             "eqv_n           equ     numbuf + 1"),
+            ("sa_total:       ds      2",
+             "sa_total        equ     numbuf"),
+            ("sa_dst:         ds      2",
+             "sa_dst          equ     numbuf + 2"),
+            ("pk_addr:        ds      2",
+             "pk_addr         equ     numbuf"),
+            # acc_i (+,-,* prims), rtc_buf (date/time),
+            # cl_addr (call) and rnd_n (random) likewise
+            # never coexist with numbuf or each other;
+            # sd_sq/sd_sr (sdiv16 signs) neither.
+            ("acc_i:          ds      2",
+             "acc_i           equ     numbuf"),
+            ("rtc_buf:        ds      6",
+             "rtc_buf         equ     numbuf"),
+            ("cl_addr:        ds      2",
+             "cl_addr         equ     numbuf"),
+            ("rnd_n:          ds      2",
+             "rnd_n           equ     numbuf"),
+            ("sd_sq:          ds      1",
+             "sd_sq           equ     numbuf"),
+            ("sd_sr:          ds      1",
+             "sd_sr           equ     numbuf + 1"),
+            # mul16u and divmod16u never run nested
+            # (p_mul finishes its divmod overflow check
+            # before mul16u), and sdiv16 writes sd_q/sd_r
+            # only after its divmod, so they share.
+            ("mul_a:          ds      2",
+             "mul_a           equ     div_num"),
+            ("mul_b:          ds      2",
+             "mul_b           equ     div_div"),
+            ("mul_r:          ds      2",
+             "mul_r           equ     div_quot"),
+            ("sd_q:           ds      2",
+             "sd_q            equ     div_num"),
+            ("sd_r:           ds      2",
+             "sd_r            equ     div_div"),
+            # tmp_type (obj_new), prt_mode (print_val)
+            # and err_code (err_throw landing) never
+            # coexist with tmp_any (parse fallback).
+            ("tmp_type:       ds      1",
+             "tmp_type        equ     tmp_any"),
+            ("prt_mode:       ds      1",
+             "prt_mode        equ     tmp_any"),
+            ("err_code:       ds      1",
+             "err_code        equ     tmp_any")]:
+        assert text.count(old) == 1, "overlay missed: %s" % old
+        text = text.replace(old, new)
+    # Lazy binding (point 7): scheme_init interns the
+    # 68 primitive names but binds none of them; the
+    # first lookup of each materialises its genv pair.
+    text = replace_block(
+        text, "        ; bind the primitives into the global env",
+        "run_source:", """\
+; intern the primitive names (lazy binding: no genv
+; pairs or prim objects until first lookup)
+        ld      hl, pn_cons
+        ld      (init_np), hl
+        ld      b, 68
+si_prim:
+        push    bc
+        call    init_intern
+        pop     bc
+        djnz    si_prim
+        ret
+
+; ===============================================================
+; scheme_init / run_source
+; ===============================================================
+""")
     for label, old, new in SHRINK:
         pat = r"^(%s:\s+ds\s+)%s\s*$" % (label, old)
         text, n = re.subn(pat, "\\g<1>" + new, text, flags=re.M)
         assert n == 1, "shrink for %s not applied" % label
+    # pasmo opens an include even inside a false IF
+    # branch, so the numtower include line itself is
+    # stripped here: the embedded image must not depend
+    # on src/numtower.inc existing (NUM_EMBEDDED stubs
+    # replace the body).
+    assert text.count('        include "numtower.inc"\n') == 1
+    text = text.replace(
+        '        include "numtower.inc"\n',
+        '; (numtower.inc stripped: NUM_EMBEDDED stubs)\n')
     import os
     wrapper = os.path.join(os.path.dirname(sys.argv[1]),
                            "scmcore.z80")
@@ -1084,13 +1517,16 @@ scheme_init:
     with open(sys.argv[2], "w") as f:
         f.write("; GENERATED by tools/mkscmcore.py from "
                 "src/tscore.inc -- do not edit.\n")
-        f.write("; Embedded build: 51 primitives (18 standalone-"
-                "only removed, get-argc/get-argv added), "
-                "loader data areas shrunk.\n")
+        f.write("; Embedded build: 68 primitives lazily bound "
+                "(18 standalone-only removed, get-argc/get-argv "
+                "added), "
+                "loader data areas shrunk, numeric tower "
+                "via gate+22 dispatch stubs (NUM_EMBEDDED).\n")
+        f.write("NUM_EMBEDDED    equ     1\n")
         f.write(text)
-    print("mkscmcore: 67 -> %d primitives (%d excluded, "
-          "+2 gate v7), PRIM_COUNT=51, data areas shrunk, "
-          "%d dead regions stripped"
+    print("mkscmcore: 84 -> %d table primitives (%d excluded, "
+          "+2 gate v7, all 68 lazy), PRIM_COUNT=51, "
+          "data areas shrunk, %d dead regions stripped"
           % (len(kept_names), len(drop_names), len(DEAD)))
 
 

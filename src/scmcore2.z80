@@ -1,0 +1,134 @@
+; scmcore2.z80 - SCMCORE2 numeric-tower module for the
+; embedded Tiny Scheme core (SCMCORE v2, gate v8).
+; ---------------------------------------------------------------
+; The integer tower + BigInt half of src/numtower.inc
+; (NUM_INT32_ONLY build: BigInt/Single/BCD/Double operations
+; fail honestly with E_BIG; the standalone TSCM/TSLOAD
+; carry the full tower in-image and need no module).
+; The shell L command loads this file (TOSD load
+; address 0c800h) after SCMCORE and registers it
+; through gate_module (+77); without the file the core
+; behaves as before (boxed numbers / float / BigInt
+; literals are E_BIG).
+;
+; Seat warning: 0c800h..0cfffh (2 KB) is also the
+; SCI/TBI overlay seat (OVLBASE).  SCMCORE2 and a
+; language overlay cannot be resident at once: running
+; SCI/TBI overwrites this module, and loading this
+; module overwrites their overlay (they reload it on
+; demand).  gate_init clears the core's dispatch
+; pointer, and the shell loader re-loads + re-registers
+; this module on every L entry, so a stale dispatch
+; into an overwritten seat is never followed.
+;
+; Layout at 0c800h:
+;   +0  descriptor {db "S2", db 1, dw dispatch, dw init}
+;   +7  dispatch table: 8 JP entries in numtower.inc
+;       order (num_parse, num_print, num_arith,
+;       num_pred, num_convert, num_equal, num_tostr,
+;       num_isbox); the core stubs jump through the
+;       gate +22 pointer + 3*index.
+;   then init, the helper thunks, throw_* shims, and
+;   the numtower body (its work area is ds in-image).
+; Init (called by gate_module with HL = the core's
+; 15-entry JP helper table) copies that table over the
+; thunk area below, so numtower's calls to obj_new /
+; intern / ... land in the core.  The file image
+; carries zeros there: the thunks are only valid after
+; gate_module registration, which is also the only way
+; the core reaches this module.  Re-registration (the
+; loader reloads the file each L entry) simply copies
+; the table again.
+; ---------------------------------------------------------------
+
+        org     0c800h
+
+; type constants (same numbering as the core)
+T_SYM           equ     1
+T_STR           equ     2
+T_CLO           equ     3
+T_PRIM          equ     4
+T_SEG           equ     5
+T_BYTE          equ     6
+T_WORD          equ     7
+T_LONG          equ     8
+T_SINGLE        equ     9
+T_CHAR          equ     10
+T_BIGINT        equ     11
+T_BCD           equ     12
+T_DOUBLE        equ     13
+
+; error codes (same numbering as the core)
+E_UNBOUND       equ     1
+E_TYPE          equ     2
+E_ARITY         equ     3
+E_READ          equ     4
+E_HEAP          equ     5
+E_TAPE          equ     6
+E_NOTPROC       equ     7
+E_BIG           equ     8
+E_DIV0          equ     9
+E_FORM          equ     10
+
+; ---- descriptor (gate_module argument) ----
+        db      "S2"                    ; magic
+        db      1                       ; descriptor version
+        dw      s2_dispatch             ; dispatch table
+        dw      s2_init                 ; init entry
+
+; ---- dispatch table (8 JP entries, numtower order) ----
+s2_dispatch:
+        jp      num_parse               ; +0
+        jp      num_print               ; +3
+        jp      num_arith               ; +6
+        jp      num_pred                ; +9
+        jp      num_convert             ; +12
+        jp      num_equal               ; +15
+        jp      num_tostr               ; +18
+        jp      num_isbox               ; +21
+
+; s2_init: HL = helper table (15 JP entries).  Copy it
+; over the thunk area; carry clear on success.  IX/IY
+; preserved (gate_module also preserves them).
+s2_init:
+        ld      de, obj_new             ; thunk area base
+        ld      bc, 45                  ; 15 entries x 3
+        ldir
+        or      a
+        ret
+
+; ---- helper thunks (filled by s2_init) ----
+; Label order = the gate helper-table ABI order.
+obj_new:        ds      3
+intern:         ds      3
+make_string:    ds      3
+err_throw:      ds      3
+con_putc:       ds      3
+con_puts:       ds      3
+car_hl:         ds      3
+cdr_hl:         ds      3
+val_type:       ds      3
+fix_decode:     ds      3
+fix_from_int:   ds      3
+pa_arg1:        ds      3
+pa_end:         ds      3
+need_fix:       ds      3
+str_alloc:      ds      3
+
+; ---- throw_* shims (numtower wrapper contract) ----
+throw_type:
+        ld      a, E_TYPE
+        jp      err_throw
+throw_arity:
+        ld      a, E_ARITY
+        jp      err_throw
+throw_heap:
+        ld      a, E_HEAP
+        jp      err_throw
+throw_big:
+        ld      a, E_BIG
+        jp      err_throw
+
+; ---- the numeric tower (integer + BigInt) ----
+NUM_INT32_ONLY  equ     1
+        include "numtower.inc"

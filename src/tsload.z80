@@ -25,7 +25,10 @@
 ;
 ; Memory map:
 ;   02000h..        this image (code + embedded final chunk)
-;   06000h..07fffh  cons arena (2048 cells x 4 bytes)
+;   06800h..07fffh  cons arena (1536 cells x 4 bytes;
+;                   base raised from 06000h for the
+;                   SCMCORE v2 numeric tower image growth,
+;                   cons cap 2048 -> 1536)
 ;   08000h..08fffh  atom arena (512 objects x 8 bytes)
 ;   09000h..09fffh  string arena (symbol names, string bytes)
 ;   0a000h..0afffh  script payload buffer (4096 bytes)
@@ -59,7 +62,8 @@ SCRH            equ     25              ; owns the bare
                                         ; 40-column CRTC/PPI
                                         ; state explicitly
 
-CONS_BASE       equ     06000h
+NUM_NO_SINGLE   equ     1       ; SCMCORE v2: Single/BCD/Double reserved, honest E_BIG
+CONS_BASE       equ     06800h
 CONS_END        equ     08000h
 ATOM_BASE       equ     08000h
 ATOM_END        equ     09000h
@@ -77,6 +81,16 @@ T_SYM           equ     1
 T_STR           equ     2
 T_CLO           equ     3
 T_PRIM          equ     4
+T_SEG           equ     5               ; TSCM only; reserved
+; numeric tower (SCMCORE v2; BCD/Double reserved)
+T_BYTE          equ     6
+T_WORD          equ     7
+T_LONG          equ     8
+T_SINGLE        equ     9
+T_CHAR          equ     10
+T_BIGINT        equ     11
+T_BCD           equ     12
+T_DOUBLE        equ     13
 
 ; error codes
 E_UNBOUND       equ     1

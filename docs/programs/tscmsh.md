@@ -80,6 +80,7 @@ g 4000 [SCRIPT [ARGS...]]
 - `for`、`test`／`[`、`help`、`env`、`unset`、`export`、
   `true`／`false`、`scm` 組み込みはありません
   （比較は `calc`、真偽は終了コードで表します）。
+- 数値塔（SCMCORE第2版）：TSCMと共通でByte／Word／Long／Char／BigInt（約77桁まで）が使え、結果は最小型へ正規化されます。Single／BCD／Doubleは型予約のみでE_BIG、`#\c`はCharacter型です（破壊的変更）。`calc`でも同じです。cons容量は1,120セルです。
 - TSCM の言語サブセットの注意：名前付き `let` と `letrec`
   は無く、`cond` は使えません（入れ子 `if` で書きます）。
   `let` の束縛値がクロージャ呼び出しの場合も壊れるため、

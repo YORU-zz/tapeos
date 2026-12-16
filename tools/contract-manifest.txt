@@ -17,7 +17,7 @@
 # canonical X1 monitor builds. Offset = iocs_template address -
 # LOADADDR, taken from each build's pasmo listing.
 IOCS build/tapeos-shell.bin 6076 428483a08500fd27c52486ddef993b9b0c04597c9d02076f3866c7d4d3830cd3 108
-IOCS build/tapeos-4800.bin 7054 17dd4166935afe231245c7d4d24973f9ec1a4c13e24a1dbe0d0e96f403464945 108
+IOCS build/tapeos-4800.bin 7128 2f3430337f1f49be828fa98591ac2443b63a985abc4c6b8a00e1b6acad524637 108
 
 # --- Interface constants (equates). Values in decimal.
 EQU src/common.inc I_INKEY 0
@@ -197,3 +197,5 @@ HASH acd289333614335812fc8fd94712ed680c40d64c441166122f19b42f599eb430 build/mnxm
 HASH 810d15440cec054c676475d49058298dda7141147e3005e8a71798ae79cc45ad build/mnxfmt.bin
 HASH 097806062e04d62446b419ce67fe0e72af8ce30cc91512723781b669610b98b2 build/mnxrb.bin
 HASH 647c5e942d6a087dbf9b3794fe6874bac88d59ec6546dafbd4adce607ac8088d build/mnxtst.bin
+SIZE build/scmcore2.bin 2048
+HASH 55aebfa704b5611d4b5ad2240cafe81e247d1ec18f38d92f07370bb36244022b build/scmcore2.bin
