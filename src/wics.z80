@@ -2699,11 +2699,12 @@ pf_fget:
         jp      CFIO_BASE + 10          ; HL = byte / -1
 pf_fput:
         call    fn_arg1
-        ld      a, (file_open)
-        or      a
+        ld      e, l                    ; save byte before
+        ld      a, (file_open)          ; HL is overwritten
+        or      a                       ; by the fail value
         ld      hl, 0ffffh
         ret     z
-        ld      a, l
+        ld      a, e
         jp      CFIO_BASE + 13
 pf_fopen:
         call    skip_sp

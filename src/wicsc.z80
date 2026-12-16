@@ -1,0 +1,3725 @@
+; wicsc.z80 - WICSC: WICS compiler (compatible subset),
+; TOSD program, load 0x4000 (X1 only, v1).
+;
+; Clean-room companion to the WICS interpreter
+; (src/wics.z80): same language (docs/lang-wics.md),
+; compiled 1-to-1 with no optimisation to a native
+; image at 0x4000 made of the WICS runtime
+; (src/wicsrt.z80, assembled by build.sh BEFORE this
+; file and embedded below with incbin) followed by
+; generated code, the variable area (2 bytes each,
+; zero initialised), the DATA area (2 bytes each)
+; and the heap.  WHILE-WEND is the added flavour,
+; ASM is compiler-only (hex bytes embedded as-is).
+;
+;   R WICSC
+;   G 4000 SRC.WIC [OUT]  silent compile (roadmap 82
+;                         argument form, no banner,
+;                         no output on success,
+;                         exit code 0/1; OUT defaults
+;                         to SRC without extension)
+;   G 4000                SRC:/OUT: prompts
+;   G 4000 -V             banner only
+;   G 4000 -h             usage
+;   G 4000 -t             self-check: compile the
+;                         built-in source twice,
+;                         byte-compare, check the
+;                         image header, print
+;                         "WICSC PASS" + size;
+;                         no file is saved
+;
+; Memory: image 0x4000.. below 0x6E00 (DIRBUF scratch
+; for the CFIO loader / service table), source text
+; 0x7000-0x8FFF (8 KB, read through CFIO the same way
+; as wics.z80 load_source), compiler tables at
+; 0x9000-0x9FFF (variable/line/DATA/control tables;
+; this overwrites the CFIO pool seat AFTER the source
+; has been loaded - saving goes through SVC_FS_WRITE
+; and needs no CFIO), output image buffer
+; 0xA000-0xD5FF with generated addresses tracked from
+; the 0x4000 base; overflow is error 4.
+;
+; Generated code calls the runtime through the JP
+; table at 0x4010 (CALL 0x4010+3*n).  Every source
+; line starts with a set_line call so runtime errors
+; can name the line.  Three passes over the source:
+; collect (variables, lines, DATA), measure (code
+; size, line addresses, undefined-line check), emit.
+; The same source therefore compiles byte-identically
+; every time.
+;
+; Evidence block at 0xE680, 32 bytes:
+;   +0 "WICC", +4 version (1), +5 fail count,
+;   +6 mode (0 prompt, 1 argument, 2 test),
+;   +7 last error code, +8..+9 generated size,
+;   +10..+31 zero
+;
+; Assemble from the tapeos/ directory; build.sh must
+; assemble src/wicsrt.z80 to build/wicsrt.bin first.
+
+IOCS_BASE       equ     0e400h
+C_CONOUT        equ     IOCS_BASE + 3 * 2
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+C_CRLF          equ     IOCS_BASE + 3 * 4
+C_GETLIN        equ     IOCS_BASE + 3 * 5
+C_DREAD         equ     IOCS_BASE + 3 * 15
+C_MINFO         equ     IOCS_BASE + 3 * 31
+C_SHLSVC        equ     IOCS_BASE + 3 * 33
+CFIO_BASE       equ     09000h
+DIRBUF          equ     06e00h        ; loader/svc scratch
+SRCBUF          equ     07000h
+SRCMAX          equ     02000h        ; 8 KB source cap
+OUTBUF          equ     0a000h
+OUTCAP          equ     03600h        ; 0xA000-0xD5FF
+STATUS          equ     0e680h
+; compiler tables (scratch, after source load)
+VARTAB          equ     09000h        ; 64 x 16 bytes
+LINETAB         equ     09400h        ; 512 x 4 bytes
+DATATAB         equ     09c00h        ; 256 x 2 bytes
+SEGTAB          equ     09e00h        ; 64 x 4 bytes
+CSTACK          equ     09f00h        ; 32 x 8 bytes
+NVARS           equ     64
+SLOT            equ     16
+MAXLINES        equ     512
+MAXDATA         equ     256
+MAXSEG          equ     64
+MAXCTRL         equ     32
+MAXFOR          equ     32
+; error codes (docs/lang-wics.md)
+E_SYNTAX        equ     1
+E_NOLINE        equ     2
+E_NOMEM         equ     4
+E_STACK         equ     5
+E_FILE          equ     6
+E_TYPE          equ     10
+; runtime JP table indices (0x4010 + 3*n)
+RT_PRINT_INT    equ     0
+RT_PRINT_STR    equ     1
+RT_PRINT_CHAR   equ     2
+RT_CRLF         equ     3
+RT_INPUT_INT    equ     4
+RT_MUL          equ     5
+RT_DIV          equ     6
+RT_MOD          equ     7
+RT_EQ           equ     8
+RT_NE           equ     9
+RT_LT           equ     10
+RT_LE           equ     11
+RT_GT           equ     12
+RT_GE           equ     13
+RT_AND          equ     14
+RT_OR           equ     15
+RT_NOT          equ     16
+RT_NEG          equ     17
+RT_ALLOC16      equ     18
+RT_ALLOC8       equ     19
+RT_READ_DATA    equ     20
+RT_RESTORE      equ     21
+RT_FOPEN        equ     22
+RT_FCLOSE       equ     23
+RT_FGET         equ     24
+RT_FPUT         equ     25
+RT_PRMODE       equ     26
+RT_RND          equ     27
+RT_ABS          equ     28
+RT_SGN          equ     29
+RT_EXIT         equ     31
+RT_INKEY        equ     32
+RT_GETKEY       equ     33
+RT_LOCATE       equ     34
+RT_CLS          equ     35
+RT_BEEP         equ     36
+RT_FOR_NEXT     equ     37
+RT_PRINT_SPACE  equ     38
+RT_SET_LINE     equ     39
+
+        org     04000h
+        jp      wicsc_main
+
+        include "src/arglib.inc"
+
+; ---------------------------------------------------------------
+; entry / argument handling (roadmap 82)
+; ---------------------------------------------------------------
+wicsc_main:
+        ld      (save_sp), sp
+        ld      hl, STATUS
+        ld      de, STATUS + 1
+        ld      bc, 31
+        ld      (hl), 0
+        ldir
+        ld      hl, 04957h              ; "WI"
+        ld      (STATUS), hl
+        ld      hl, 04343h              ; "CC"
+        ld      (STATUS + 2), hl
+        ld      a, 1
+        ld      (STATUS + 4), a
+        xor     a
+        ld      (exit_code), a
+        ld      (curline), a
+        ld      (curline + 1), a
+        ld      hl, OUTBUF
+        ld      (out_phys), hl
+        ld      hl, OUTCAP
+        ld      (out_cap), hl
+        call    get_argc
+        or      a
+        jp      z, prompt_mode
+        ld      a, 0
+        call    arg_nth                 ; HL = argv[0]
+        ld      a, (hl)
+        cp      '-'
+        jr      nz, arg_mode
+        inc     hl
+        ld      a, (hl)
+        cp      'V'
+        jr      z, banner_only
+        cp      't'
+        jp      z, self_test
+        cp      'h'
+        jr      z, usage_only
+        jr      usage_err
+banner_only:
+        ld      hl, msg_banner
+        call    C_PRTMSG
+        jp      wicsc_exit
+usage_only:
+        ld      hl, msg_usage
+        call    C_PRTMSG
+        jp      wicsc_exit
+usage_err:
+        ld      hl, msg_usage
+        call    C_PRTMSG
+        ld      a, 1
+        ld      (exit_code), a
+        jp      wicsc_exit
+
+; argument form: SRC.WIC [OUT], silent on success.
+arg_mode:
+        ld      a, 1
+        ld      (STATUS + 6), a
+        ld      a, 0
+        call    arg_nth
+        call    copy_token              ; -> src_name
+        ld      a, 1
+        call    arg_nth
+        jr      c, arg_derive
+        ld      de, name_out
+        call    name_copy
+        jr      do_compile_save
+arg_derive:
+        call    derive_out
+        jr      do_compile_save
+
+; no arguments: SRC:/OUT: prompts (TBC form).  An
+; empty SRC returns to the shell; an empty OUT
+; derives the name from SRC.
+prompt_mode:
+        ld      hl, msg_srcp
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 80
+        call    C_GETLIN
+        or      a
+        jp      z, wicsc_exit
+        ld      hl, linebuf
+        call    copy_token
+        ld      hl, msg_outp
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 80
+        call    C_GETLIN
+        or      a
+        jr      z, prompt_derive
+        ld      hl, linebuf
+        ld      de, name_out
+        call    name_copy
+        jr      do_compile_save
+prompt_derive:
+        call    derive_out
+
+; load, compile, save.  Carry = failure (already
+; reported); success prints nothing.
+do_compile_save:
+        ld      hl, src_name
+        call    load_source             ; carry = fail
+        jr      c, file_fail
+        call    compile_program         ; carry = error
+        jr      c, compile_fail
+        xor     a
+        ld      (curline), a
+        ld      (curline + 1), a
+        ld      hl, save_done
+        push    hl                      ; error trap return
+        ld      (run_sp), sp
+        call    save_file               ; may unwind here
+save_done:
+        jr      c, compile_fail
+        jp      wicsc_exit
+file_fail:
+        ld      hl, msg_nofile
+        call    print_str
+        ld      hl, src_name
+        call    print_str
+        call    C_CRLF
+compile_fail:
+        ld      a, 1
+        ld      (exit_code), a
+        jp      wicsc_exit
+
+; wicsc_exit: record fail count, set the exit-code
+; cell (spec 1.6), return to the shell.
+wicsc_exit:
+        ld      sp, (save_sp)
+        ld      a, (exit_code)
+        ld      (STATUS + 5), a
+        call    C_ARGADR
+        ld      de, 63
+        add     hl, de
+        ld      a, (exit_code)
+        ld      (hl), a
+        ret
+
+; copy_token: HL = string -> src_name (15 chars max,
+; stops at space/NUL, as typed for CFIO).
+copy_token:
+        ld      de, src_name
+        ld      b, 15
+ct_lp:
+        ld      a, (hl)
+        cp      021h
+        jr      c, ct_done
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    ct_lp
+ct_done:
+        xor     a
+        ld      (de), a
+        ret
+
+; name_copy: HL = string -> 11-byte field at DE:
+; upper-case, truncate to 10, space pad, NUL after
+; (the tbcore.inc form, for SVC_FS_WRITE).
+name_copy:
+        ld      b, 10
+nc_lp:
+        ld      a, (hl)
+        cp      021h
+        jr      c, nc_pad
+        call    upcase
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    nc_lp
+        jr      nc_dn
+nc_pad:
+        ld      a, ' '
+nc_pl:
+        ld      (de), a
+        inc     de
+        djnz    nc_pl
+nc_dn:
+        xor     a
+        ld      (de), a
+        ret
+
+; derive_out: name_out = src_name without extension
+; (up to the first '.'), upper-case, space padded.
+derive_out:
+        ld      hl, src_name
+        ld      de, name_out
+        ld      b, 10
+do_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, do_pad
+        cp      '.'
+        jr      z, do_pad
+        cp      021h
+        jr      c, do_pad
+        call    upcase
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    do_lp
+        jr      do_dn
+do_pad:
+        ld      a, b
+        cp      10
+        jr      nz, do_pl
+        ; empty base name: use OUT
+        ld      a, 'O'
+        ld      (de), a
+        inc     de
+        ld      a, 'U'
+        ld      (de), a
+        inc     de
+        ld      a, 'T'
+        ld      (de), a
+        inc     de
+        ld      b, 7
+do_pl:
+        ld      a, ' '
+        ld      (de), a
+        inc     de
+        djnz    do_pl
+do_dn:
+        xor     a
+        ld      (de), a
+        ret
+
+; ---------------------------------------------------------------
+; compile_program: three passes over SRCBUF.
+;   pass 0 collect: variables, line numbers, DATA
+;   pass 1 measure: code size, line addresses,
+;                   undefined-line check, layout
+;   pass 2 emit:    runtime copy + code + variable
+;                   zeros + DATA values, header patch
+; Carry = error (already reported as ERR n IN line).
+; Result: (total_size) bytes at (out_phys).
+; ---------------------------------------------------------------
+compile_program:
+        ld      (run_sp), sp            ; error trap
+        ; clear tables
+        ld      hl, VARTAB
+        ld      de, VARTAB + 1
+        ld      bc, NVARS * SLOT - 1
+        ld      (hl), 0
+        ldir
+        xor     a
+        ld      (nvars), a
+        ld      (nlines), a
+        ld      (nlines + 1), a
+        ld      (ndata), a
+        ld      (ndata + 1), a
+        ld      (nseg), a
+        ld      (var_base), a
+        ld      (var_base + 1), a
+        ld      (pass), a               ; 0 = collect
+        call    parse_program
+        ld      a, 1
+        ld      (pass), a               ; 1 = measure
+        call    parse_program
+        ; layout: code end -> variables -> DATA -> heap
+        ld      hl, (gen_addr)
+        ld      (var_base), hl
+        ld      a, (for_count)
+        add     a, a                    ; hidden FOR vars
+        ld      e, a
+        ld      a, (nvars)
+        add     a, e                    ; total var slots
+        ld      (nslots), a
+        ld      l, a
+        ld      h, 0
+        add     hl, hl                  ; 2 bytes each
+        ld      de, (var_base)
+        add     hl, de
+        ld      (data_addr), hl
+        ld      hl, (ndata)
+        add     hl, hl
+        ld      de, (data_addr)
+        add     hl, de
+        ld      (data_end), hl          ; = heap_addr
+        ld      de, 04000h
+        or      a
+        sbc     hl, de
+        ld      (total_size), hl
+        ld      de, (out_cap)
+        or      a
+        sbc     hl, de
+        jr      c, cp_fits
+        jr      z, cp_fits
+        ld      a, E_NOMEM
+        jp      prog_error
+cp_fits:
+        ld      a, 2
+        ld      (pass), a               ; 2 = emit
+        ; copy the runtime image to the output buffer
+        ld      hl, rt_start
+        ld      de, (out_phys)
+        ld      bc, rt_end - rt_start
+        ldir
+        call    parse_program
+        ; variable area: zeros (nslots x 2)
+        ld      a, (nslots)
+        or      a
+        jr      z, cp_data
+        ld      b, a
+cp_vz:
+        xor     a
+        call    emit_b
+        xor     a
+        call    emit_b
+        djnz    cp_vz
+cp_data:
+        ; DATA area: collected values
+        ld      hl, (ndata)
+        ld      a, h
+        or      l
+        jr      z, cp_patch
+        ld      bc, (ndata)
+        ld      hl, DATATAB
+cp_dl:
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        push    bc
+        call    emit_b
+        pop     bc
+        pop     hl
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        push    bc
+        call    emit_b
+        pop     bc
+        pop     hl
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, cp_dl
+cp_patch:
+        ; header: +3 code_addr, +5 heap_addr,
+        ; +7 data_addr, +9 data_end, +B/+D/+F zero
+        ld      hl, (out_phys)
+        ld      de, 3
+        add     hl, de
+        ld      de, 04000h + (rt_end - rt_start)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (data_end)          ; heap = data end
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (data_addr)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (data_end)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        xor     a
+        ld      (hl), a                 ; line_no lo
+        inc     hl
+        ld      (hl), a
+        inc     hl
+        ld      (hl), a                 ; exit_code lo
+        inc     hl
+        ld      (hl), a
+        inc     hl
+        ld      (hl), a                 ; +0F reserved
+        ld      hl, (total_size)
+        ld      (STATUS + 8), hl
+        or      a                       ; success
+        ret
+
+; parse_program: one pass over the source.  Every
+; non-empty line must carry a line number.
+parse_program:
+        xor     a
+        ld      (for_count), a
+        ld      (seq_branch), a
+        ld      (line_idx), a
+        ld      (line_idx + 1), a
+        ld      hl, CSTACK
+        ld      (csp), hl
+        ld      hl, 04000h + (rt_end - rt_start)
+        ld      (gen_addr), hl
+        ld      hl, SRCBUF
+pp_line:
+        ld      (line_start), hl
+        ld      de, (src_end)
+        or      a
+        push    hl
+        sbc     hl, de
+        pop     hl
+        jp      nc, pp_done             ; at/past end
+        ld      a, (hl)
+        or      a
+        jp      z, pp_done
+        ld      (txtptr), hl
+        call    skip_sp
+        or      a
+        jp      z, pp_done
+        cp      0ah
+        jr      z, pp_blank
+        call    is_digit
+        jr      nc, pp_nonum
+        ld      hl, (txtptr)
+        call    parse_dec_hl            ; HL = number
+        ld      (curline), hl
+        ex      de, hl
+        ld      (txtptr), hl            ; past the number
+        ld      hl, (curline)
+        ld      a, h
+        or      l
+        jr      z, pp_nonum             ; line 0 invalid
+        ; line table bookkeeping per pass
+        ld      a, (pass)
+        or      a
+        jr      z, pp_collect
+        cp      1
+        jr      nz, pp_emitline
+        ; measure: record this line's address
+        call    line_entry              ; HL = entry
+        inc     hl
+        inc     hl
+        ld      de, (gen_addr)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        jr      pp_nextidx
+pp_collect:
+        call    add_line
+        jr      pp_setline
+pp_emitline:
+pp_nextidx:
+        ld      hl, (line_idx)
+        inc     hl
+        ld      (line_idx), hl
+pp_setline:
+        ; set_line(curline) at every line head
+        ld      hl, (curline)
+        call    emit_ld_hl_nn
+        ld      a, RT_SET_LINE
+        call    emit_call_rt
+        xor     a
+        ld      (seq_branch), a
+        call    parse_seq
+        ; advance to the next line
+        ld      hl, (txtptr)
+pp_adv:
+        ld      a, (hl)
+        or      a
+        jp      z, pp_done
+        inc     hl
+        cp      0ah
+        jr      nz, pp_adv
+        jp      pp_line
+pp_blank:
+        ld      hl, (txtptr)
+        inc     hl
+        jp      pp_line
+pp_nonum:
+        xor     a
+        ld      (curline), a
+        ld      (curline + 1), a
+        ld      a, E_SYNTAX
+        jp      prog_error
+pp_done:
+        ; unbalanced FOR/REPEAT/WHILE is a syntax error
+        ld      hl, (csp)
+        ld      de, CSTACK
+        or      a
+        sbc     hl, de
+        jr      z, pp_exit
+        ld      a, E_SYNTAX
+        jp      prog_error
+pp_exit:
+        ; falling off the end exits the program
+        ld      a, RT_EXIT
+        jp      emit_call_rt
+
+; line_entry: HL = LINETAB + line_idx*4
+line_entry:
+        ld      hl, (line_idx)
+        add     hl, hl
+        add     hl, hl
+        ld      de, LINETAB
+        add     hl, de
+        ret
+
+; add_line: append (curline, 0) in the collect pass.
+add_line:
+        ld      hl, (nlines)
+        ld      de, MAXLINES
+        or      a
+        push    hl
+        sbc     hl, de
+        pop     hl
+        jr      c, al_ok
+        ld      a, E_NOMEM
+        jp      prog_error
+al_ok:
+        add     hl, hl
+        add     hl, hl
+        ld      de, LINETAB
+        add     hl, de
+        ld      de, (curline)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        xor     a
+        ld      (hl), a
+        inc     hl
+        ld      (hl), a
+        ld      hl, (nlines)
+        inc     hl
+        ld      (nlines), hl
+        ret
+
+; find_line: HL = line number -> HL = code address,
+; carry set when the line does not exist.  First
+; definition wins (as in the interpreter).
+find_line:
+        ld      (find_no), hl
+        ld      hl, LINETAB
+        ld      bc, (nlines)
+fl_lp:
+        ld      a, b
+        or      c
+        jr      z, fl_none
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        push    hl
+        ld      hl, (find_no)
+        or      a
+        sbc     hl, de
+        pop     hl
+        jr      z, fl_hit
+        inc     hl
+        inc     hl
+        dec     bc
+        jr      fl_lp
+fl_hit:
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        or      a
+        ret
+fl_none:
+        scf
+        ret
+
+; line_addr_checked: HL = line number -> HL = address.
+; Undefined line is error 2, except in the collect
+; pass where the table is still incomplete (dummy 0,
+; same code size).
+line_addr_checked:
+        call    find_line
+        ret     nc
+        ld      a, (pass)
+        or      a
+        jr      nz, lac_err
+        ld      hl, 0
+        ret
+lac_err:
+        ld      a, E_NOLINE
+        jp      prog_error
+
+; ---------------------------------------------------------------
+; parse_seq: compile statements until end of line.
+; seq_branch=1 inside an IF branch: stops at ELSE
+; (carry set, txtptr past ELSE) and a bare line
+; number compiles to a jump.  Carry clear at EOL.
+; ---------------------------------------------------------------
+parse_seq:
+ps_lp:
+        call    skip_sp
+        or      a
+        jr      z, ps_eol
+        cp      0ah
+        jr      z, ps_eol
+        cp      ':'
+        jr      z, ps_colon
+        ld      a, (seq_branch)
+        or      a
+        jr      z, ps_stmt
+        ld      hl, kw_else
+        call    match_word
+        ret     c                       ; ELSE: carry set
+        call    skip_sp
+        call    is_digit
+        jr      nc, ps_stmt
+        ; bare line number in a branch: GOTO
+        call    parse_line_ref          ; HL = address
+        call    emit_jp_hl
+        jr      ps_lp
+ps_colon:
+        call    getch
+        jr      ps_lp
+ps_stmt:
+        ld      hl, stmt_table
+        call    match_table
+        jr      c, ps_call
+        call    skip_sp
+        call    is_alpha
+        jr      c, ps_assign
+        cp      '?'
+        jr      z, ps_printq
+        ld      a, E_SYNTAX
+        jp      prog_error
+ps_call:
+        call    call_hl                 ; handler in HL
+        jr      ps_lp
+ps_assign:
+        call    st_assign
+        jr      ps_lp
+ps_printq:
+        call    getch                   ; consume '?'
+        call    st_print
+        jr      ps_lp
+ps_eol:
+        or      a                       ; carry clear
+        ret
+call_hl:
+        jp      (hl)
+
+; parse_line_ref: parse a literal line number at
+; txtptr -> HL = target code address (checked).
+parse_line_ref:
+        call    skip_sp
+        call    is_digit
+        jr      nc, plr_err
+        ld      hl, (txtptr)
+        call    parse_dec_hl
+        ex      de, hl
+        ld      (txtptr), hl
+        ex      de, hl
+        push    hl
+        ld      hl, (txtptr)
+        ld      a, (hl)
+        call    is_alnum
+        jr      c, plr_err_pop
+        pop     hl
+        jp      line_addr_checked
+plr_err_pop:
+        pop     hl
+plr_err:
+        ld      a, E_SYNTAX
+        jp      prog_error
+
+stmt_table:
+        db      5, "PRINT"
+        dw      st_print
+        db      5, "INPUT"
+        dw      st_input
+        db      2, "IF"
+        dw      st_if
+        db      4, "THEN"
+        dw      st_then
+        db      4, "ELSE"
+        dw      st_else
+        db      3, "FOR"
+        dw      st_for
+        db      4, "NEXT"
+        dw      st_next
+        db      6, "REPEAT"
+        dw      st_repeat
+        db      5, "UNTIL"
+        dw      st_until
+        db      5, "WHILE"
+        dw      st_while
+        db      4, "WEND"
+        dw      st_wend
+        db      4, "GOTO"
+        dw      st_goto
+        db      5, "GOSUB"
+        dw      st_gosub
+        db      6, "RETURN"
+        dw      st_return
+        db      2, "ON"
+        dw      st_on
+        db      3, "END"
+        dw      st_end
+        db      4, "STOP"
+        dw      st_end
+        db      3, "REM"
+        dw      st_rem
+        db      4, "POKE"
+        dw      st_poke
+        db      3, "OUT"
+        dw      st_out
+        db      6, "PRMODE"
+        dw      st_prmode
+        db      4, "DATA"
+        dw      st_data
+        db      4, "READ"
+        dw      st_read
+        db      7, "RESTORE"
+        dw      st_restore
+        db      4, "DIM8"
+        dw      st_dim8
+        db      3, "DIM"
+        dw      st_dim
+        db      4, "CALL"
+        dw      st_call
+        db      3, "ASM"
+        dw      st_asm
+        db      3, "LET"
+        dw      st_assign
+        db      3, "CLS"
+        dw      st_cls
+        db      6, "LOCATE"
+        dw      st_locate
+        db      4, "BEEP"
+        dw      st_beep
+        db      5, "VLIST"
+        dw      st_vlist
+        db      0
+kw_else:
+        db      4, "ELSE"
+kw_then:
+        db      4, "THEN"
+kw_chr:
+        db      3, "CHR"
+kw_to:
+        db      2, "TO"
+kw_step:
+        db      4, "STEP"
+kw_goto:
+        db      4, "GOTO"
+kw_gosub:
+        db      5, "GOSUB"
+kw_or:
+        db      2, "OR"
+kw_and:
+        db      3, "AND"
+kw_mod:
+        db      3, "MOD"
+kw_not:
+        db      3, "NOT"
+
+; ---------------------------------------------------------------
+; statement handlers.  Each compiles its statement and
+; returns with txtptr at ':', ELSE, or end of line.
+; ---------------------------------------------------------------
+st_end:
+        ld      a, RT_EXIT
+        jp      emit_call_rt
+st_rem:
+        jp      skip_eol
+st_then:
+        ret                             ; no-op
+st_else:
+        jp      skip_eol                ; skip rest of line
+st_cls:
+        ld      a, RT_CLS
+        jp      emit_call_rt
+st_beep:
+        ld      a, RT_BEEP
+        jp      emit_call_rt
+
+; skip_eol: advance txtptr to LF/NUL.
+skip_eol:
+        ld      hl, (txtptr)
+se_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, se_done
+        cp      0ah
+        jr      z, se_done
+        inc     hl
+        jr      se_lp
+se_done:
+        ld      (txtptr), hl
+        ret
+
+; ASM: hex byte tokens to end of line, embedded
+; as-is.  Example: ASM 3E 41 CD 12 40
+st_asm:
+sa_lp:
+        call    skip_sp
+        or      a
+        ret     z
+        cp      0ah
+        ret     z
+        ld      hl, 0                   ; value
+        ld      b, 0                    ; digit count
+sa_dig:
+        push    hl
+        push    bc
+        ld      hl, (txtptr)
+        ld      a, (hl)
+        call    hex_val                 ; carry + value
+        pop     bc
+        pop     hl
+        jr      nc, sa_tok
+        inc     b
+        ld      (sa_digit), a           ; hex value
+        ld      a, b
+        cp      3
+        jr      nc, sa_err              ; over 2 digits
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        ld      a, (sa_digit)
+        or      l
+        ld      l, a
+        push    hl
+        push    bc
+        call    getch
+        pop     bc
+        pop     hl
+        jr      sa_dig
+sa_tok:
+        ld      a, b
+        or      a
+        jr      z, sa_err               ; not a hex token
+        ld      a, l
+        call    emit_b
+        jr      sa_lp
+sa_err:
+        ld      a, E_SYNTAX
+        jp      prog_error
+
+; DATA: collect signed constants in pass 0, then skip
+; the rest of the line in every pass (the interpreter
+; also leaves the line here).
+st_data:
+        ld      a, (pass)
+        or      a
+        jp      nz, skip_eol
+        ; segment record: (curline, ndata)
+        ld      a, (nseg)
+        cp      MAXSEG
+        jr      c, sd_seg
+        ld      a, E_NOMEM
+        jp      prog_error
+sd_seg:
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        ld      de, SEGTAB
+        add     hl, de
+        ld      de, (curline)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (ndata)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      a, (nseg)
+        inc     a
+        ld      (nseg), a
+sd_lp:
+        call    skip_sp
+        or      a
+        jp      z, skip_eol
+        cp      0ah
+        jp      z, skip_eol
+        cp      ':'
+        jp      z, skip_eol
+        ; optional sign, then a literal
+        ld      b, 0                    ; sign flag
+        cp      '-'
+        jr      nz, sd_plus
+        ld      b, 1
+        call    getch
+        jr      sd_val
+sd_plus:
+        cp      '+'
+        jr      nz, sd_val
+        call    getch
+sd_val:
+        push    bc
+        call    parse_literal           ; HL = value
+        pop     bc
+        ld      a, b
+        or      a
+        jr      z, sd_store
+        call    neg_hl
+sd_store:
+        push    hl
+        ld      hl, (ndata)
+        ld      de, MAXDATA
+        or      a
+        push    hl
+        sbc     hl, de
+        pop     hl
+        jr      c, sd_room
+        pop     hl
+        ld      a, E_NOMEM
+        jp      prog_error
+sd_room:
+        add     hl, hl
+        ld      de, DATATAB
+        add     hl, de
+        pop     de                      ; value
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      hl, (ndata)
+        inc     hl
+        ld      (ndata), hl
+        call    skip_sp
+        cp      ','
+        jp      nz, skip_eol
+        call    getch
+        jr      sd_lp
+
+; VLIST: compile-time expansion - for every variable
+; known after the collect pass, print "NAME=" and its
+; value.  (Pass 0 emits a dummy of whatever size;
+; measure and emit see the full table.)
+st_vlist:
+        xor     a
+        ld      (vl_i), a
+sv_lp:
+        ld      a, (vl_i)
+        ld      hl, nvars
+        cp      (hl)
+        ret     nc
+        ; build "NAME=" in strbuf
+        ld      a, (vl_i)
+        call    slot_ptr                ; HL = slot
+        ld      de, strbuf
+        ld      b, 12
+sv_nm:
+        ld      a, (hl)
+        or      a
+        jr      z, sv_eq
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    sv_nm
+sv_eq:
+        ld      a, '='
+        ld      (de), a
+        inc     de
+        xor     a
+        ld      (de), a
+        ld      hl, strbuf
+        call    emit_inline_str         ; LD HL,"NAME="
+        ld      a, RT_PRINT_STR
+        call    emit_call_rt
+        ld      a, (vl_i)
+        call    var_addr                ; HL = address
+        call    emit_ld_hl_ind          ; LD HL,(nn)
+        ld      a, RT_PRINT_INT
+        call    emit_call_rt
+        ld      a, RT_CRLF
+        call    emit_call_rt
+        ld      a, (vl_i)
+        inc     a
+        ld      (vl_i), a
+        jr      sv_lp
+
+st_locate:
+        call    parse_expr              ; x -> HL
+        ld      a, 0e5h                 ; PUSH HL
+        call    emit_b
+        call    expect_comma
+        call    parse_expr              ; y -> HL
+        ld      a, 0ebh                 ; EX DE,HL (DE=y)
+        call    emit_b
+        ld      a, 0e1h                 ; POP HL (x)
+        call    emit_b
+        ld      a, RT_LOCATE
+        jp      emit_call_rt
+
+; PRINT [item[;|,]...] / ? : string, CHR$(expr), expr.
+; ';' suppresses the newline, ',' prints one space.
+st_print:
+        ld      a, 1
+        ld      (print_nl), a
+sp_lp:
+        call    skip_sp
+        or      a
+        jp      z, sp_done
+        cp      0ah
+        jp      z, sp_done
+        cp      ':'
+        jp      z, sp_done
+        cp      ';'
+        jp      z, sp_semi
+        cp      ','
+        jp      z, sp_comma
+        ; inside an IF branch, ELSE ends the PRINT
+        ld      a, (seq_branch)
+        or      a
+        jr      z, sp_item
+        call    peek_else
+        jp      c, sp_done
+sp_item:
+        call    skip_sp
+        cp      '"'
+        jr      z, sp_str
+        ld      hl, kw_chr
+        call    match_word
+        jr      c, sp_chr
+        call    parse_expr
+        ld      a, RT_PRINT_INT
+        call    emit_call_rt
+        ld      a, 1
+        ld      (print_nl), a
+        jr      sp_lp
+sp_chr:
+        call    skip_sp
+        cp      '$'
+        jr      nz, sp_chr_no
+        call    getch
+sp_chr_no:
+        call    fn_arg1                 ; (expr) -> HL
+        ld      a, 7dh                  ; LD A,L
+        call    emit_b
+        ld      a, RT_PRINT_CHAR
+        call    emit_call_rt
+        ld      a, 1
+        ld      (print_nl), a
+        jr      sp_lp
+sp_str:
+        call    getch                   ; opening quote
+        ; JP over the inline string, LD HL,str, CALL
+        call    emit_jp_patch           ; HL = patch addr
+        push    hl
+        ld      hl, (gen_addr)
+        ld      (str_addr), hl
+sp_str_lp:
+        ld      hl, (txtptr)
+        ld      a, (hl)
+        or      a
+        jr      z, sp_str_end
+        cp      0ah
+        jr      z, sp_str_end
+        cp      '"'
+        jr      z, sp_str_q
+        push    af
+        call    getch
+        pop     af
+        call    emit_b
+        jr      sp_str_lp
+sp_str_q:
+        call    getch                   ; closing quote
+sp_str_end:
+        xor     a
+        call    emit_b                  ; NUL
+        pop     hl
+        call    patch_here
+        ld      hl, (str_addr)
+        call    emit_ld_hl_nn
+        ld      a, RT_PRINT_STR
+        call    emit_call_rt
+        ld      a, 1
+        ld      (print_nl), a
+        jp      sp_lp
+sp_semi:
+        call    getch
+        xor     a
+        ld      (print_nl), a
+        jp      sp_lp
+sp_comma:
+        call    getch
+        ld      a, RT_PRINT_SPACE
+        call    emit_call_rt
+        xor     a
+        ld      (print_nl), a
+        jp      sp_lp
+sp_done:
+        ld      a, (print_nl)
+        or      a
+        ret     z
+        ld      a, RT_CRLF
+        jp      emit_call_rt
+
+; peek_else: carry set if ELSE is next (txtptr kept,
+; apart from skipped spaces).
+peek_else:
+        ld      hl, (txtptr)
+        push    hl
+        ld      hl, kw_else
+        call    match_word
+        pop     hl
+        ld      (txtptr), hl
+        ret
+
+st_input:
+si_lp:
+        call    parse_lvalue            ; HL addr emitted
+        ld      a, 0e5h                 ; PUSH HL
+        call    emit_b
+        ld      a, RT_INPUT_INT
+        call    emit_call_rt
+        call    emit_store
+        call    skip_sp
+        cp      ','
+        ret     nz
+        call    getch
+        jr      si_lp
+
+; IF expr [THEN] branch [ELSE branch]
+; branch = statement sequence to ELSE/EOL, or a bare
+; line number (jump).  Nested IF binds its own ELSE.
+st_if:
+        call    parse_expr
+        call    emit_test_jp_z          ; HL = patch addr
+        push    hl                      ; else/end patch
+        call    skip_sp
+        ld      hl, kw_then
+        call    match_word              ; THEN optional
+        ld      a, (seq_branch)
+        push    af
+        ld      a, 1
+        ld      (seq_branch), a
+        call    parse_seq               ; carry = ELSE
+        ld      a, 0
+        jr      nc, sif_noelse
+        ld      a, 1
+sif_noelse:
+        ld      (if_found), a
+        pop     af
+        ld      (seq_branch), a
+        ld      a, (if_found)
+        or      a
+        jr      z, sif_end
+        ; ELSE present: jump over it, patch the test
+        call    emit_jp_patch
+        ex      (sp), hl                ; stack: end patch
+        call    patch_here              ; test -> here
+        ld      a, (seq_branch)
+        push    af
+        ld      a, 1
+        ld      (seq_branch), a
+        call    parse_seq               ; else branch
+        jr      nc, sif_else_done
+        call    skip_eol                ; second ELSE: skip
+sif_else_done:
+        pop     af
+        ld      (seq_branch), a
+sif_end:
+        pop     hl
+        jp      patch_here
+
+; emit_test_jp_z: LD A,H / OR L / JP Z,patch
+; -> HL = patch address of the JP operand.
+emit_test_jp_z:
+        ld      a, 7ch                  ; LD A,H
+        call    emit_b
+        ld      a, 0b5h                 ; OR L
+        call    emit_b
+        ld      a, 0cah                 ; JP Z,nn
+        jp      emit_op_patch
+
+; emit_jp_patch: JP patch -> HL = patch address.
+emit_jp_patch:
+        ld      a, 0c3h
+        jp      emit_op_patch
+
+; emit_op_patch: A = opcode, emit opcode + 0000,
+; HL = address of the operand word.
+emit_op_patch:
+        call    emit_b
+        ld      hl, (gen_addr)
+        push    hl
+        xor     a
+        call    emit_b
+        xor     a
+        call    emit_b
+        pop     hl
+        ret
+
+; FOR var = expr TO expr [STEP expr]
+; Limit/step go to hidden variables unique to this
+; FOR statement; NEXT calls for_next.
+st_for:
+        call    parse_var               ; A = var index
+        ld      (for_var), a
+        call    expect_eq
+        call    parse_expr
+        ld      a, (for_var)
+        call    var_addr
+        call    emit_ld_ind_hl          ; LD (var),HL
+        ld      hl, kw_to
+        call    expect_word
+        ; allocate the hidden pair
+        ld      a, (for_count)
+        cp      MAXFOR
+        jr      c, sf_alloc
+        ld      a, E_STACK
+        jp      prog_error
+sf_alloc:
+        ld      (for_hidden), a
+        inc     a
+        ld      (for_count), a
+        call    parse_expr              ; limit
+        ld      a, (for_hidden)
+        ld      b, 0
+        call    hidden_addr
+        call    emit_ld_ind_hl
+        call    skip_sp
+        ld      hl, kw_step
+        call    match_word
+        jr      nc, sf_step1
+        call    parse_expr              ; step
+        jr      sf_step_store
+sf_step1:
+        ld      hl, 1
+        call    emit_ld_hl_nn
+sf_step_store:
+        ld      a, (for_hidden)
+        ld      b, 1
+        call    hidden_addr
+        call    emit_ld_ind_hl
+        ; push control entry: type, loop addr, var, hidden
+        ld      a, 1                    ; FOR
+        call    ctrl_push               ; HL = entry
+        inc     hl
+        ld      de, (gen_addr)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      a, (for_var)
+        ld      (hl), a
+        inc     hl
+        ld      a, (for_hidden)
+        ld      (hl), a
+        ret
+
+; NEXT [var]: for_next(var, limit, step), loop while
+; it returns non-zero.  The optional name is consumed
+; and ignored, as in the interpreter.
+st_next:
+        call    skip_sp
+        call    is_alpha
+        jr      nc, sn_go
+        call    parse_name              ; consume only
+sn_go:
+        call    ctrl_pop                ; HL = entry
+        ld      a, (hl)
+        cp      1
+        jr      z, sn_for
+        ld      a, E_SYNTAX
+        jp      prog_error
+sn_for:
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (loop_addr), de
+        inc     hl
+        ld      a, (hl)
+        ld      (for_var), a
+        inc     hl
+        ld      a, (hl)
+        ld      (for_hidden), a
+        ld      a, (for_var)
+        call    var_addr
+        call    emit_ld_hl_nn           ; HL = var address
+        ld      a, (for_hidden)
+        ld      b, 0
+        call    hidden_addr
+        call    emit_ld_de_ind          ; LD DE,(limit)
+        ld      a, (for_hidden)
+        ld      b, 1
+        call    hidden_addr
+        call    emit_ld_bc_ind          ; LD BC,(step)
+        ld      a, RT_FOR_NEXT
+        call    emit_call_rt
+        ld      a, 7ch                  ; LD A,H
+        call    emit_b
+        ld      a, 0b5h                 ; OR L
+        call    emit_b
+        ld      a, 0c2h                 ; JP NZ,nn
+        call    emit_b
+        ld      hl, (loop_addr)
+        jp      emit_w
+
+st_repeat:
+        ld      a, 3                    ; REPEAT
+        call    ctrl_push
+        inc     hl
+        ld      de, (gen_addr)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ret
+st_until:
+        call    parse_expr
+        call    ctrl_pop
+        ld      a, (hl)
+        cp      3
+        jr      z, su_ok
+        ld      a, E_SYNTAX
+        jp      prog_error
+su_ok:
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (loop_addr), de
+        ld      a, 7ch
+        call    emit_b
+        ld      a, 0b5h
+        call    emit_b
+        ld      a, 0cah                 ; JP Z,repeat
+        call    emit_b
+        ld      hl, (loop_addr)
+        jp      emit_w
+
+; WHILE expr ... WEND (added flavour).  The loop
+; head re-emits set_line so errors in the condition
+; name the WHILE line on every iteration.
+st_while:
+        ld      a, 4                    ; WHILE
+        call    ctrl_push
+        inc     hl
+        ld      de, (gen_addr)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        push    hl                      ; entry+2
+        ld      hl, (curline)
+        call    emit_ld_hl_nn
+        ld      a, RT_SET_LINE
+        call    emit_call_rt
+        call    parse_expr
+        call    emit_test_jp_z          ; HL = patch
+        ex      de, hl
+        pop     hl                      ; entry+2
+        inc     hl
+        inc     hl
+        inc     hl                      ; entry+5 patch
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ret
+st_wend:
+        call    ctrl_pop
+        ld      a, (hl)
+        cp      4
+        jr      z, sw_ok
+        ld      a, E_SYNTAX
+        jp      prog_error
+sw_ok:
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (loop_addr), de
+        inc     hl
+        inc     hl
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        push    de                      ; patch address
+        ld      a, 0c3h                 ; JP while-head
+        call    emit_b
+        ld      hl, (loop_addr)
+        call    emit_w
+        pop     hl
+        jp      patch_here
+
+st_goto:
+        call    parse_line_ref
+        jp      emit_jp_hl
+st_gosub:
+        call    parse_line_ref
+        jp      emit_call_hl
+st_return:
+        ld      a, 0c9h                 ; RET
+        jp      emit_b
+
+; ON expr GOTO|GOSUB n,n,...  Out-of-range falls
+; through, as in the interpreter.
+st_on:
+        call    parse_expr              ; index -> HL
+        call    skip_sp
+        ld      hl, kw_gosub
+        call    match_word
+        ld      a, 0
+        jr      nc, so_goto_kw
+        ld      a, 1
+so_goto_kw:
+        ld      (on_gosub), a
+        or      a
+        jr      nz, so_list
+        ld      hl, kw_goto
+        call    expect_word
+so_list:
+        xor     a
+        ld      (on_i), a
+        ld      (on_np), a              ; end patches
+so_lp:
+        ld      a, (on_i)
+        inc     a
+        ld      (on_i), a
+        cp      17
+        jr      c, so_target
+        ld      a, E_SYNTAX             ; over 16 targets
+        jp      prog_error
+so_target:
+        call    parse_line_ref          ; HL = address
+        ld      (on_addr), hl
+        ; PUSH HL / LD DE,i / OR A / SBC HL,DE /
+        ; POP HL / JP NZ,next / JP|CALL target
+        ld      a, 0e5h
+        call    emit_b
+        ld      a, 011h                 ; LD DE,nn
+        call    emit_b
+        ld      a, (on_i)
+        ld      l, a
+        ld      h, 0
+        call    emit_w
+        ld      a, 0b7h                 ; OR A
+        call    emit_b
+        ld      a, 0edh                 ; SBC HL,DE
+        call    emit_b
+        ld      a, 052h
+        call    emit_b
+        ld      a, 0e1h                 ; POP HL
+        call    emit_b
+        ld      a, 0c2h                 ; JP NZ,patch
+        call    emit_op_patch
+        push    hl
+        ld      hl, (on_addr)
+        ld      a, (on_gosub)
+        or      a
+        jr      z, so_jp
+        call    emit_call_hl           ; CALL target
+        call    emit_jp_patch           ; JP end (patch)
+        ; record the end patch
+        ld      a, (on_np)
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        push    hl
+        ld      hl, on_patches
+        add     hl, de
+        pop     de
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      a, (on_np)
+        inc     a
+        ld      (on_np), a
+        jr      so_next
+so_jp:
+        call    emit_jp_hl
+so_next:
+        pop     hl
+        call    patch_here              ; JP NZ -> here
+        call    skip_sp
+        cp      ','
+        jr      nz, so_done
+        call    getch
+        jr      so_lp
+so_done:
+        ; patch GOSUB end jumps
+        ld      a, (on_np)
+        or      a
+        ret     z
+        ld      b, a
+        ld      hl, on_patches
+so_pl:
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        push    hl
+        push    bc
+        ex      de, hl
+        call    patch_here
+        pop     bc
+        pop     hl
+        djnz    so_pl
+        ret
+
+st_poke:
+        call    parse_expr              ; address
+        ld      a, 0e5h                 ; PUSH HL
+        call    emit_b
+        call    expect_comma
+        call    parse_expr              ; value
+        ld      a, 7dh                  ; LD A,L
+        call    emit_b
+        ld      a, 0e1h                 ; POP HL
+        call    emit_b
+        ld      a, 077h                 ; LD (HL),A
+        jp      emit_b
+st_out:
+        call    parse_expr              ; port
+        ld      a, 0e5h
+        call    emit_b
+        call    expect_comma
+        call    parse_expr              ; value
+        ld      a, 7dh                  ; LD A,L
+        call    emit_b
+        ld      a, 0c1h                 ; POP BC
+        call    emit_b
+        ld      a, 0edh                 ; OUT (C),A
+        call    emit_b
+        ld      a, 079h
+        jp      emit_b
+
+; CALL adr[,arg] / USR(adr[,arg]): HL = arg (0 when
+; omitted), call adr.  Shared tail: generated code
+; holds arg in HL and adr on the stack top... the
+; sequence below expects HL=arg, DE=adr.
+st_call:
+        call    parse_expr              ; address
+        ld      a, 0e5h                 ; PUSH HL
+        call    emit_b
+        ld      hl, 0
+        call    emit_ld_hl_nn           ; default arg 0
+        call    skip_sp
+        cp      ','
+        jr      nz, sc_go
+        call    getch
+        call    parse_expr              ; arg (overwrites)
+sc_go:
+        ld      a, 0d1h                 ; POP DE (address)
+        call    emit_b
+        jp      emit_call_de
+
+; emit_call_de: generated HL=arg, DE=address.
+;   PUSH DE / POP IX / LD DE,ret / PUSH DE / JP (IX)
+; ret:
+emit_call_de:
+        ld      hl, (gen_addr)
+        ld      de, 9
+        add     hl, de
+        ld      (tmp_ret), hl
+        ld      a, 0d5h                 ; PUSH DE
+        call    emit_b
+        ld      a, 0ddh                 ; POP IX
+        call    emit_b
+        ld      a, 0e1h
+        call    emit_b
+        ld      a, 011h                 ; LD DE,ret
+        call    emit_b
+        ld      hl, (tmp_ret)
+        call    emit_w
+        ld      a, 0d5h                 ; PUSH DE
+        call    emit_b
+        ld      a, 0ddh                 ; JP (IX)
+        call    emit_b
+        ld      a, 0e9h
+        jp      emit_b
+
+st_prmode:
+        call    parse_expr
+        ld      a, RT_PRMODE
+        jp      emit_call_rt
+
+; DIM name(expr)[,...] / DIM8: runtime alloc16/alloc8
+; takes the DIM argument (max index) and returns a
+; zeroed block; the variable holds its address.
+st_dim:
+        xor     a
+        ld      (dim_kind), a           ; 0 = 16-bit
+        jr      dim_common
+st_dim8:
+        ld      a, 1
+        ld      (dim_kind), a           ; 1 = 8-bit
+dim_common:
+dc_lp:
+        call    parse_var               ; A = index
+        push    af
+        ; record the element kind in the slot
+        call    slot_ptr                ; HL = slot (A idx)
+        ld      de, 12
+        add     hl, de
+        ld      a, (dim_kind)
+        inc     a                       ; 1=arr16 2=arr8
+        ld      (hl), a
+        call    skip_sp
+        cp      '('
+        jr      nz, dc_err_pop
+        call    getch
+        call    parse_expr              ; size
+        push    hl
+        call    skip_sp
+        cp      ')'
+        jr      nz, dc_err_pop2
+        call    getch
+        pop     hl
+        ld      a, (dim_kind)
+        or      a
+        ld      a, RT_ALLOC16
+        jr      z, dc_alloc
+        ld      a, RT_ALLOC8
+dc_alloc:
+        call    emit_call_rt
+        pop     af                      ; var index
+        call    var_addr
+        call    emit_ld_ind_hl          ; LD (var),HL
+        call    skip_sp
+        cp      ','
+        ret     nz
+        call    getch
+        jr      dc_lp
+dc_err_pop2:
+        pop     hl
+dc_err_pop:
+        pop     af
+        ld      a, E_SYNTAX
+        jp      prog_error
+
+st_read:
+srd_lp:
+        call    parse_lvalue
+        ld      a, 0e5h                 ; PUSH HL
+        call    emit_b
+        ld      a, RT_READ_DATA
+        call    emit_call_rt
+        call    emit_store
+        call    skip_sp
+        cp      ','
+        ret     nz
+        call    getch
+        jr      srd_lp
+
+; RESTORE [line]: HL = DATA index of the first DATA
+; segment at or after the line (0 with no argument,
+; end of DATA when there is none), CALL restore.
+st_restore:
+        call    skip_sp
+        call    is_digit
+        jr      nc, srs_all
+        ld      hl, (txtptr)
+        call    parse_dec_hl
+        ex      de, hl
+        ld      (txtptr), hl
+        ex      de, hl
+        ld      (find_no), hl           ; target line
+        ; scan segments (complete after collect pass;
+        ; in pass 0 this is a dummy of the same size)
+        ld      hl, SEGTAB
+        ld      a, (nseg)
+        ld      b, a
+        or      a
+        jr      z, srs_end
+srs_lp:
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        push    hl
+        push    bc
+        ld      hl, (find_no)
+        or      a
+        sbc     hl, de                  ; target - segline
+        pop     bc
+        pop     hl
+        jr      z, srs_hit
+        jr      c, srs_hit              ; segline > target
+        inc     hl
+        inc     hl
+        djnz    srs_lp
+        jr      srs_end
+srs_hit:
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl                  ; HL = data index
+        jr      srs_emit
+srs_end:
+        ld      hl, (ndata)
+        jr      srs_emit
+srs_all:
+        ld      hl, 0
+srs_emit:
+        call    emit_ld_hl_nn
+        ld      a, RT_RESTORE
+        jp      emit_call_rt
+
+; assignment / LET: lvalue = expr
+st_assign:
+        call    parse_lvalue
+        ld      a, 0e5h                 ; PUSH HL (address)
+        call    emit_b
+        call    expect_eq
+        call    parse_expr              ; value -> HL
+        jp      emit_store
+
+; emit_store: generated HL = value, address pushed.
+; Kind from lval_kind (0 = 16-bit, 1 = 8-bit).
+emit_store:
+        ld      a, 0d1h                 ; POP DE
+        call    emit_b
+        ld      a, (lval_kind)
+        or      a
+        jr      nz, es_byte
+        ld      a, 0ebh                 ; EX DE,HL
+        call    emit_b
+        ld      a, 073h                 ; LD (HL),E
+        call    emit_b
+        ld      a, 023h                 ; INC HL
+        call    emit_b
+        ld      a, 072h                 ; LD (HL),D
+        jp      emit_b
+es_byte:
+        ld      a, 7dh                  ; LD A,L
+        call    emit_b
+        ld      a, 012h                 ; LD (DE),A
+        jp      emit_b
+
+; ---------------------------------------------------------------
+; expression compiler.  Generated code leaves the
+; value in HL.  Binary operators: left, PUSH HL,
+; right, POP DE, EX DE,HL (HL=left, DE=right), then
+; the runtime entry computes HL op DE.
+; Precedence: unary, * / MOD, + -, comparison,
+; AND, OR (docs/lang-wics.md).
+; ---------------------------------------------------------------
+parse_expr:                             ; OR level
+        call    parse_and
+pe_lp:
+        call    skip_sp
+        ld      hl, kw_or
+        call    match_word
+        ret     nc
+        call    emit_push_hl
+        call    parse_and
+        call    emit_pop_ex
+        ld      a, RT_OR
+        call    emit_call_rt
+        jr      pe_lp
+parse_and:
+        call    parse_cmp
+pa_lp:
+        call    skip_sp
+        ld      hl, kw_and
+        call    match_word
+        ret     nc
+        call    emit_push_hl
+        call    parse_cmp
+        call    emit_pop_ex
+        ld      a, RT_AND
+        call    emit_call_rt
+        jr      pa_lp
+parse_cmp:
+        call    parse_add
+        call    skip_sp
+        cp      '='
+        jr      z, pc_eq
+        cp      '<'
+        jr      z, pc_lt
+        cp      '>'
+        jr      z, pc_gt
+        ret
+pc_eq:
+        call    getch
+        ld      a, RT_EQ
+        jr      pc_rhs
+pc_lt:
+        call    getch
+        call    skip_sp
+        cp      '='
+        jr      z, pc_le
+        cp      '>'
+        jr      z, pc_ne
+        ld      a, RT_LT
+        jr      pc_rhs
+pc_le:
+        call    getch
+        ld      a, RT_LE
+        jr      pc_rhs
+pc_ne:
+        call    getch
+        ld      a, RT_NE
+        jr      pc_rhs
+pc_gt:
+        call    getch
+        call    skip_sp
+        cp      '='
+        jr      z, pc_ge
+        ld      a, RT_GT
+        jr      pc_rhs
+pc_ge:
+        call    getch
+        ld      a, RT_GE
+pc_rhs:
+        push    af                      ; runtime index
+        call    emit_push_hl
+        call    parse_add
+        call    emit_pop_ex
+        pop     af
+        jp      emit_call_rt
+parse_add:
+        call    parse_mul
+pad_lp:
+        call    skip_sp
+        cp      '+'
+        jr      z, pad_add
+        cp      '-'
+        jr      z, pad_sub
+        ret
+pad_add:
+        call    getch
+        call    emit_push_hl
+        call    parse_mul
+        call    emit_pop_ex
+        ld      a, 019h                 ; ADD HL,DE
+        call    emit_b
+        jr      pad_lp
+pad_sub:
+        call    getch
+        call    emit_push_hl
+        call    parse_mul
+        call    emit_pop_ex
+        ld      a, 0b7h                 ; OR A
+        call    emit_b
+        ld      a, 0edh                 ; SBC HL,DE
+        call    emit_b
+        ld      a, 052h
+        call    emit_b
+        jr      pad_lp
+parse_mul:
+        call    parse_unary
+pm_lp:
+        call    skip_sp
+        cp      '*'
+        jr      z, pm_mul
+        cp      '/'
+        jr      z, pm_div
+        ld      hl, kw_mod
+        call    match_word
+        jr      c, pm_mod
+        ret
+pm_mul:
+        call    getch
+        ld      a, RT_MUL
+        jr      pm_rhs
+pm_div:
+        call    getch
+        ld      a, RT_DIV
+        jr      pm_rhs
+pm_mod:
+        ld      a, RT_MOD
+pm_rhs:
+        push    af
+        call    emit_push_hl
+        call    parse_unary
+        call    emit_pop_ex
+        pop     af
+        call    emit_call_rt
+        jr      pm_lp
+parse_unary:
+        call    skip_sp
+        cp      '-'
+        jr      z, pu_neg
+        cp      '+'
+        jr      z, pu_plus
+        ld      hl, kw_not
+        call    match_word
+        jr      c, pu_not
+        jp      parse_primary
+pu_neg:
+        call    getch
+        call    parse_unary
+        ld      a, RT_NEG
+        jp      emit_call_rt
+pu_plus:
+        call    getch
+        jp      parse_unary
+pu_not:
+        call    parse_unary
+        ld      a, RT_NOT
+        jp      emit_call_rt
+
+emit_push_hl:
+        ld      a, 0e5h                 ; PUSH HL
+        jp      emit_b
+emit_pop_ex:
+        ld      a, 0d1h                 ; POP DE
+        call    emit_b
+        ld      a, 0ebh                 ; EX DE,HL
+        jp      emit_b
+
+parse_primary:
+        call    skip_sp
+        cp      '('
+        jr      z, pp_paren
+        cp      '&'
+        jr      z, pp_literal
+        cp      '$'
+        jr      z, pp_literal
+        cp      27h
+        jr      z, pp_literal
+        call    is_digit
+        jr      c, pp_literal
+        call    is_alpha
+        jp      c, pp_name
+        ld      a, E_SYNTAX
+        jp      prog_error
+pp_paren:
+        call    getch
+        call    parse_expr
+        call    skip_sp
+        cp      ')'
+        jr      nz, pp_err
+        jp      getch
+pp_err:
+        ld      a, E_SYNTAX
+        jp      prog_error
+pp_literal:
+        call    parse_literal           ; HL = value
+        jp      emit_ld_hl_nn
+
+; parse_literal: decimal, &H/$ hex, 'c' char at
+; txtptr -> HL = value.  Syntax error when absent.
+parse_literal:
+        call    skip_sp
+        cp      '&'
+        jr      z, pl_amp
+        cp      '$'
+        jr      z, pl_dollar
+        cp      27h
+        jr      z, pl_char
+        call    is_digit
+        jr      nc, pp_err
+        ld      hl, (txtptr)
+        call    parse_dec_hl            ; HL val, DE past
+        ex      de, hl
+        ld      (txtptr), hl
+        ex      de, hl
+        ret
+pl_amp:
+        call    getch
+        call    skip_sp
+        cp      'H'
+        jr      z, pl_amp_go
+        cp      'h'
+        jr      nz, pp_err
+pl_amp_go:
+        call    getch
+        jr      pl_hex
+pl_dollar:
+        call    getch
+pl_hex:
+        ld      hl, 0
+plh_lp:
+        push    hl
+        ld      hl, (txtptr)
+        ld      a, (hl)
+        call    hex_val
+        pop     hl
+        ret     nc
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        or      l
+        ld      l, a
+        push    hl
+        call    getch
+        pop     hl
+        jr      plh_lp
+pl_char:
+        call    getch                   ; opening '
+        ld      hl, (txtptr)
+        ld      a, (hl)
+        ld      l, a
+        ld      h, 0
+        push    hl
+        call    getch
+        call    skip_sp
+        cp      27h
+        jr      nz, pl_char_done
+        call    getch
+pl_char_done:
+        pop     hl
+        ret
+
+pp_name:
+        call    parse_name              ; namebuf filled
+        ld      hl, fn_peek
+        call    name_is
+        jp      c, pf_peek
+        ld      hl, fn_inp
+        call    name_is
+        jp      c, pf_inp
+        ld      hl, fn_abs
+        call    name_is
+        jp      c, pf_abs
+        ld      hl, fn_sgn
+        call    name_is
+        jp      c, pf_sgn
+        ld      hl, fn_rnd
+        call    name_is
+        jp      c, pf_rnd
+        ld      hl, fn_usr
+        call    name_is
+        jp      c, pf_usr
+        ld      hl, fn_inkey
+        call    name_is
+        jp      c, pf_inkey
+        ld      hl, fn_get
+        call    name_is
+        jp      c, pf_get
+        ld      hl, fn_fopen
+        call    name_is
+        jp      c, pf_fopen
+        ld      hl, fn_fclose
+        call    name_is
+        jp      c, pf_fclose
+        ld      hl, fn_fget
+        call    name_is
+        jp      c, pf_fget
+        ld      hl, fn_fput
+        call    name_is
+        jp      c, pf_fput
+        ; variable or array element
+        call    find_slot               ; A = index
+        push    af
+        call    skip_sp
+        cp      '('
+        jr      z, pp_array
+        pop     af
+        call    var_addr                ; A = index
+        jp      emit_ld_hl_ind          ; LD HL,(var)
+pp_array:
+        pop     af
+        call    array_lvalue            ; A = index in,
+                                        ; addr emitted,
+                                        ; lval_kind set
+        ; load the element
+        ld      a, (lval_kind)
+        or      a
+        jr      nz, pp_arr8
+        ld      a, 05eh                 ; LD E,(HL)
+        call    emit_b
+        ld      a, 023h                 ; INC HL
+        call    emit_b
+        ld      a, 056h                 ; LD D,(HL)
+        call    emit_b
+        ld      a, 0ebh                 ; EX DE,HL
+        jp      emit_b
+pp_arr8:
+        ld      a, 06eh                 ; LD L,(HL)
+        call    emit_b
+        ld      a, 026h                 ; LD H,0
+        call    emit_b
+        xor     a
+        jp      emit_b
+
+; array_lvalue: A = var index, txtptr at '('.
+; Compiles the index and the element-address
+; computation (HL = element address), sets lval_kind
+; (0 = 16-bit, 1 = 8-bit).  A subscripted variable
+; that is never DIMmed is error 10 (checked after
+; the collect pass, so a later DIM still counts).
+array_lvalue:
+        push    af                      ; var index
+        call    slot_ptr                ; HL = slot
+        ld      de, 12
+        add     hl, de
+        ld      a, (hl)                 ; kind+1 or 0
+        or      a
+        jr      nz, al_kind
+        ld      a, (pass)
+        or      a
+        jr      z, al_assume16
+        ld      a, E_TYPE
+        jp      prog_error
+al_assume16:
+        ld      a, 1
+al_kind:
+        dec     a                       ; 0=16bit 1=8bit
+        ld      b, a
+        pop     af                      ; var index
+        push    bc                      ; B = kind
+        push    af                      ; var index
+        call    getch                   ; '('
+        call    parse_expr              ; index -> HL
+        call    skip_sp
+        cp      ')'
+        jr      nz, al_err
+        call    getch
+        pop     af                      ; var index
+        ld      (tmp_idx), a
+        pop     bc                      ; B = kind
+        ld      a, b
+        ld      (lval_kind), a
+        or      a
+        jr      nz, al_addr
+        ld      a, 029h                 ; ADD HL,HL
+        call    emit_b
+al_addr:
+        ; PUSH HL / LD HL,(var) / POP DE / ADD HL,DE
+        ld      a, 0e5h                 ; PUSH HL
+        call    emit_b
+        ld      a, (tmp_idx)
+        call    var_addr
+        call    emit_ld_hl_ind          ; LD HL,(var)
+        ld      a, 0d1h                 ; POP DE
+        call    emit_b
+        ld      a, 019h                 ; ADD HL,DE
+        jp      emit_b
+al_err:
+        pop     af
+        pop     bc
+        ld      a, E_SYNTAX
+        jp      prog_error
+
+; parse_lvalue: compile the address of a variable or
+; array element into HL; lval_kind set.
+parse_lvalue:
+        call    parse_var               ; A = index
+        push    af
+        call    skip_sp
+        cp      '('
+        jr      z, plv_array
+        pop     af
+        ld      b, a
+        xor     a
+        ld      (lval_kind), a
+        ld      a, b
+        jp      var_addr_emit
+plv_array:
+        pop     af
+        jp      array_lvalue
+
+; var_addr_emit: A = index -> emit LD HL,varaddr.
+var_addr_emit:
+        call    var_addr
+        jp      emit_ld_hl_nn
+
+; ---------------------------------------------------------------
+; functions
+; ---------------------------------------------------------------
+; fn_arg1: compile (expr), value in HL.
+fn_arg1:
+        call    skip_sp
+        cp      '('
+        jp      nz, pp_err
+        call    getch
+        call    parse_expr
+        call    skip_sp
+        cp      ')'
+        jp      nz, pp_err
+        jp      getch
+pf_peek:
+        call    fn_arg1
+        ld      a, 06eh                 ; LD L,(HL)
+        call    emit_b
+        ld      a, 026h                 ; LD H,0
+        call    emit_b
+        xor     a
+        jp      emit_b
+pf_inp:
+        call    fn_arg1
+        ld      a, 04dh                 ; LD C,L
+        call    emit_b
+        ld      a, 0edh                 ; IN A,(C)
+        call    emit_b
+        ld      a, 078h
+        call    emit_b
+        ld      a, 06fh                 ; LD L,A
+        call    emit_b
+        ld      a, 026h
+        call    emit_b
+        xor     a
+        jp      emit_b
+pf_abs:
+        call    fn_arg1
+        ld      a, RT_ABS
+        jp      emit_call_rt
+pf_sgn:
+        call    fn_arg1
+        ld      a, RT_SGN
+        jp      emit_call_rt
+pf_rnd:
+        call    fn_arg1
+        ld      a, RT_RND
+        jp      emit_call_rt
+pf_usr:
+        call    skip_sp
+        cp      '('
+        jp      nz, pp_err
+        call    getch
+        call    parse_expr              ; address
+        ld      a, 0e5h                 ; PUSH HL
+        call    emit_b
+        ld      hl, 0
+        call    emit_ld_hl_nn           ; default arg
+        call    skip_sp
+        cp      ','
+        jr      nz, pf_usr_go
+        call    getch
+        call    parse_expr              ; arg
+pf_usr_go:
+        call    skip_sp
+        cp      ')'
+        jp      nz, pp_err
+        call    getch
+        ld      a, 0d1h                 ; POP DE
+        call    emit_b
+        jp      emit_call_de
+pf_inkey:
+        call    opt_empty_parens
+        ld      a, RT_INKEY
+        jp      emit_call_rt
+pf_get:
+        call    opt_empty_parens
+        ld      a, RT_GETKEY
+        jp      emit_call_rt
+pf_fclose:
+        call    opt_empty_parens
+        ld      a, RT_FCLOSE
+        jp      emit_call_rt
+pf_fget:
+        call    opt_empty_parens
+        ld      a, RT_FGET
+        jp      emit_call_rt
+opt_empty_parens:
+        call    skip_sp
+        cp      '('
+        ret     nz
+        call    getch
+        call    skip_sp
+        cp      ')'
+        jp      nz, pp_err
+        jp      getch
+pf_fput:
+        call    fn_arg1
+        ld      a, RT_FPUT
+        jp      emit_call_rt
+; FOPEN("name","r"|"w"): HL = name, A = mode char.
+pf_fopen:
+        call    skip_sp
+        cp      '('
+        jp      nz, pp_err
+        call    getch
+        ld      de, fnamebuf
+        call    parse_string_arg
+        call    expect_comma
+        ld      de, modebuf
+        call    parse_string_arg
+        call    skip_sp
+        cp      ')'
+        jp      nz, pp_err
+        call    getch
+        ld      hl, fnamebuf
+        call    emit_inline_str         ; LD HL,name
+        ld      a, 03eh                 ; LD A,mode
+        call    emit_b
+        ld      a, (modebuf)
+        call    emit_b
+        ld      a, RT_FOPEN
+        jp      emit_call_rt
+
+; parse_string_arg: DE = buffer (32 bytes).  Parse a
+; quoted string into it, NUL terminated, truncated
+; to 31 chars as in the interpreter.
+parse_string_arg:
+        push    de
+        call    skip_sp
+        cp      '"'
+        jr      nz, psa_err
+        call    getch
+        pop     de
+        ld      b, 31
+psa_lp:
+        ld      hl, (txtptr)
+        ld      a, (hl)
+        or      a
+        jr      z, psa_done
+        cp      0ah
+        jr      z, psa_done
+        cp      '"'
+        jr      z, psa_end
+        ld      a, b
+        or      a
+        jr      z, psa_skip
+        ld      a, (hl)
+        ld      (de), a
+        inc     de
+        dec     b
+psa_skip:
+        push    de
+        push    bc
+        call    getch
+        pop     bc
+        pop     de
+        jr      psa_lp
+psa_end:
+        push    de
+        call    getch
+        pop     de
+psa_done:
+        xor     a
+        ld      (de), a
+        ret
+psa_err:
+        pop     de
+        ld      a, E_SYNTAX
+        jp      prog_error
+
+fn_peek:
+        db      "PEEK", 0
+fn_inp:
+        db      "INP", 0
+fn_abs:
+        db      "ABS", 0
+fn_sgn:
+        db      "SGN", 0
+fn_rnd:
+        db      "RND", 0
+fn_usr:
+        db      "USR", 0
+fn_inkey:
+        db      "INKEY", 0
+fn_get:
+        db      "GET", 0
+fn_fopen:
+        db      "FOPEN", 0
+fn_fclose:
+        db      "FCLOSE", 0
+fn_fget:
+        db      "FGET", 0
+fn_fput:
+        db      "FPUT", 0
+
+; name_is: HL = NUL-terminated name; carry if namebuf
+; equals it.
+name_is:
+        ld      de, namebuf
+ni_lp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, ni_no
+        or      a
+        jr      z, ni_yes
+        inc     hl
+        inc     de
+        jr      ni_lp
+ni_yes:
+        scf
+        ret
+ni_no:
+        or      a
+        ret
+
+; ---------------------------------------------------------------
+; variables.  Slot: name 12 bytes (zero padded),
+; +12 kind (0 scalar, 1 array16, 2 array8), pad.
+; Generated variable area holds 2 bytes per variable
+; in slot order, then the hidden FOR pairs.
+; ---------------------------------------------------------------
+; parse_name: txtptr at a name -> namebuf (upper
+; case, zero padded, 12 chars kept), txtptr past it.
+parse_name:
+        call    skip_sp
+        ld      hl, namebuf
+        ld      b, 12
+pn_clear:
+        ld      (hl), 0
+        inc     hl
+        djnz    pn_clear
+        ld      de, namebuf
+        ld      b, 12
+pn_lp:
+        ld      hl, (txtptr)
+        ld      a, (hl)
+        call    is_alnum
+        jr      nc, pn_done
+        ld      a, b
+        or      a
+        jr      z, pn_skip
+        ld      a, (hl)
+        call    upcase
+        ld      (de), a
+        inc     de
+        dec     b
+pn_skip:
+        push    de
+        push    bc
+        call    getch
+        pop     bc
+        pop     de
+        jr      pn_lp
+pn_done:
+        ld      a, (namebuf)
+        or      a
+        ret     nz
+        ld      a, E_SYNTAX
+        jp      prog_error
+
+; find_slot: namebuf -> A = var index (created when
+; new; over 64 variables is error 4).
+find_slot:
+        ld      hl, VARTAB
+        ld      b, NVARS
+        ld      c, 0                    ; index
+fs_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, fs_create
+        push    hl
+        push    bc
+        ld      de, namebuf
+        ld      b, 12
+fs_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, fs_diff
+        inc     hl
+        inc     de
+        djnz    fs_cmp
+        pop     bc
+        pop     hl
+        ld      a, c
+        ret
+fs_diff:
+        pop     bc
+        pop     hl
+        ld      de, SLOT
+        add     hl, de
+        inc     c
+        djnz    fs_lp
+        ld      a, E_NOMEM
+        jp      prog_error
+fs_create:
+        push    hl
+        push    bc
+        ld      de, namebuf
+        ex      de, hl
+        ld      bc, 12
+        ldir
+        pop     bc
+        pop     hl
+        ld      a, c
+        inc     a
+        ld      (nvars), a
+        ld      a, c
+        ret
+
+; parse_var: parse a name -> A = var index.
+parse_var:
+        call    parse_name
+        jp      find_slot
+
+; slot_ptr: A = index -> HL = slot.  A preserved.
+slot_ptr:
+        push    af
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; index * 16
+        ld      de, VARTAB
+        add     hl, de
+        pop     af
+        ret
+
+; var_addr: A = index -> HL = generated address.
+; (var_base is 0 until layout, so earlier passes emit
+; dummy addresses of the same size.)
+var_addr:
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        ld      de, (var_base)
+        add     hl, de
+        ret
+
+; hidden_addr: A = FOR index, B = 0 limit / 1 step
+; -> HL = generated address, after the user variables.
+hidden_addr:
+        add     a, a
+        add     a, b
+        ld      e, a
+        ld      a, (nvars)
+        add     a, e
+        jp      var_addr
+
+; ---------------------------------------------------------------
+; emit helpers.  gen_addr tracks the generated
+; address (0x4000 base); bytes are written to
+; out_phys + (gen_addr - 0x4000) in the emit pass
+; only.  Overflow of the output buffer is error 4.
+; emit_b / emit_w preserve HL, DE, BC.
+; ---------------------------------------------------------------
+emit_b:
+        ld      (emit_tmp), a
+        push    hl
+        push    de
+        ld      hl, (gen_addr)
+        ld      de, 04000h
+        or      a
+        sbc     hl, de                  ; offset
+        ld      de, (out_cap)
+        push    hl
+        or      a
+        sbc     hl, de
+        pop     hl
+        jr      c, eb_room
+        pop     de
+        pop     hl
+        ld      a, E_NOMEM
+        jp      prog_error
+eb_room:
+        ld      a, (pass)
+        cp      2
+        jr      nz, eb_adv
+        ld      de, (out_phys)
+        add     hl, de
+        ld      a, (emit_tmp)
+        ld      (hl), a
+eb_adv:
+        ld      hl, (gen_addr)
+        inc     hl
+        ld      (gen_addr), hl
+        pop     de
+        pop     hl
+        ret
+emit_w:                                 ; HL = word
+        push    hl
+        ld      a, l
+        call    emit_b
+        pop     hl
+        push    hl
+        ld      a, h
+        call    emit_b
+        pop     hl
+        ret
+; emit_call_rt: A = runtime table index.
+emit_call_rt:
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        ld      e, a
+        ld      d, 0
+        add     hl, de                  ; 3*n
+        ld      de, 04010h
+        add     hl, de
+        push    hl
+        ld      a, 0cdh                 ; CALL nn
+        call    emit_b
+        pop     hl
+        jp      emit_w
+emit_ld_hl_nn:                          ; HL = value
+        push    hl
+        ld      a, 021h                 ; LD HL,nn
+        call    emit_b
+        pop     hl
+        jp      emit_w
+emit_ld_hl_ind:                         ; HL = address
+        push    hl
+        ld      a, 02ah                 ; LD HL,(nn)
+        call    emit_b
+        pop     hl
+        jp      emit_w
+emit_ld_ind_hl:                         ; HL = address
+        push    hl
+        ld      a, 022h                 ; LD (nn),HL
+        call    emit_b
+        pop     hl
+        jp      emit_w
+emit_ld_de_ind:                         ; HL = address
+        push    hl
+        ld      a, 0edh                 ; LD DE,(nn)
+        call    emit_b
+        ld      a, 05bh
+        call    emit_b
+        pop     hl
+        jp      emit_w
+emit_ld_bc_ind:                         ; HL = address
+        push    hl
+        ld      a, 0edh                 ; LD BC,(nn)
+        call    emit_b
+        ld      a, 04bh
+        call    emit_b
+        pop     hl
+        jp      emit_w
+emit_jp_hl:                             ; HL = address
+        push    hl
+        ld      a, 0c3h                 ; JP nn
+        call    emit_b
+        pop     hl
+        jp      emit_w
+emit_call_hl:                           ; HL = address
+        push    hl
+        ld      a, 0cdh                 ; CALL nn
+        call    emit_b
+        pop     hl
+        jp      emit_w
+
+; patch_here: HL = operand address to fill with the
+; current gen_addr (emit pass only).
+patch_here:
+        ld      de, (gen_addr)
+        ; fall through
+; patch_w: HL = generated address, DE = value.
+patch_w:
+        ld      a, (pass)
+        cp      2
+        ret     nz
+        push    de
+        ld      de, 04000h
+        or      a
+        sbc     hl, de
+        ld      de, (out_phys)
+        add     hl, de
+        pop     de
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ret
+
+; emit_inline_str: HL = NUL-terminated string in
+; compiler memory.  Emits JP over the string bytes
+; and LD HL,string-address.
+emit_inline_str:
+        ld      (str_src), hl
+        call    emit_jp_patch
+        push    hl                      ; patch address
+        ld      hl, (gen_addr)
+        ld      (str_addr), hl
+        ld      hl, (str_src)
+eis_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, eis_end
+        push    hl
+        call    emit_b
+        pop     hl
+        inc     hl
+        jr      eis_lp
+eis_end:
+        xor     a
+        call    emit_b
+        pop     hl
+        call    patch_here
+        ld      hl, (str_addr)
+        jp      emit_ld_hl_nn
+
+; ---------------------------------------------------------------
+; compile-time control stack, 8-byte entries:
+;   +0 type (1 FOR, 3 REPEAT, 4 WHILE)
+;   +1..2 loop address, +3 var index,
+;   +4 hidden index, +5..6 patch address, +7 pad
+; ---------------------------------------------------------------
+ctrl_push:                              ; A = type
+        ld      hl, (csp)
+        ld      de, CSTACK + MAXCTRL * 8
+        push    af
+        or      a
+        push    hl
+        sbc     hl, de
+        pop     hl
+        jr      nc, cp_full
+        pop     af
+        ld      (hl), a
+        push    hl
+        ld      de, 8
+        add     hl, de
+        ld      (csp), hl
+        pop     hl
+        ret
+cp_full:
+        pop     af
+        ld      a, E_STACK
+        jp      prog_error
+ctrl_pop:                               ; -> HL = entry
+        ld      hl, (csp)
+        ld      de, CSTACK
+        or      a
+        push    hl
+        sbc     hl, de
+        pop     hl
+        jr      z, cpop_empty
+        ld      de, 8
+        or      a
+        sbc     hl, de
+        ld      (csp), hl
+        ret
+cpop_empty:
+        ld      a, E_SYNTAX
+        jp      prog_error
+
+; ---------------------------------------------------------------
+; text helpers (interpreter forms)
+; ---------------------------------------------------------------
+skip_sp:                                ; -> A = char
+        push    hl
+        ld      hl, (txtptr)
+        call    skip_sp_hl
+        ld      (txtptr), hl
+        ld      a, (hl)
+        pop     hl
+        ret
+skip_sp_hl:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, ssh_adv
+        cp      09h
+        ret     nz
+ssh_adv:
+        inc     hl
+        jr      skip_sp_hl
+getch:                                  ; consume a char
+        push    hl
+        ld      hl, (txtptr)
+        ld      a, (hl)
+        or      a
+        jr      z, getch_done
+        inc     hl
+        ld      (txtptr), hl
+getch_done:
+        pop     hl
+        ret
+is_digit:                               ; carry if 0-9
+        cp      '0'
+        jr      c, id_no
+        cp      '9' + 1
+        jr      nc, id_no
+        scf
+        ret
+id_no:
+        or      a
+        ret
+is_alpha:                               ; carry if A-Z/a-z
+        cp      'A'
+        jr      c, ia_lower
+        cp      'Z' + 1
+        jr      nc, ia_lower
+        scf
+        ret
+ia_lower:
+        cp      'a'
+        jr      c, id_no
+        cp      'z' + 1
+        jr      nc, id_no
+        scf
+        ret
+is_alnum:
+        push    af
+        call    is_digit
+        jr      c, ian_yes
+        pop     af
+        jp      is_alpha
+ian_yes:
+        pop     af
+        scf
+        ret
+upcase:
+        cp      'a'
+        ret     c
+        cp      'z' + 1
+        ret     nc
+        sub     20h
+        ret
+hex_val:                                ; carry + value
+        call    upcase
+        cp      '0'
+        jr      c, id_no
+        cp      '9' + 1
+        jr      c, hv_digit
+        cp      'A'
+        jr      c, id_no
+        cp      'F' + 1
+        jr      nc, id_no
+        sub     'A' - 10
+        scf
+        ret
+hv_digit:
+        sub     '0'
+        scf
+        ret
+; parse_dec_hl: HL at digits -> HL = value, DE = past
+parse_dec_hl:
+        ld      de, 0
+        push    de
+pd_lp:
+        ld      a, (hl)
+        call    is_digit
+        jr      nc, pd_done
+        sub     '0'
+        ld      c, a
+        pop     de
+        push    hl
+        ld      h, d
+        ld      l, e
+        add     hl, hl
+        ld      b, h
+        ld      a, l
+        add     hl, hl
+        add     hl, hl
+        ld      e, a
+        ld      d, b
+        add     hl, de                  ; *10
+        ld      e, c
+        ld      d, 0
+        add     hl, de
+        ex      de, hl
+        pop     hl
+        inc     hl
+        push    de
+        jr      pd_lp
+pd_done:
+        ex      de, hl
+        pop     hl
+        ret
+; match_word: HL = db len,"NAME".  Carry and txtptr
+; advanced on a word-boundary match, else unchanged.
+match_word:
+        ld      b, (hl)
+        inc     hl
+        ld      de, (txtptr)
+        push    de
+mw_lp:
+        ld      a, (de)
+        call    upcase
+        cp      (hl)
+        jr      nz, mw_no
+        inc     hl
+        inc     de
+        djnz    mw_lp
+        ld      a, (de)
+        call    is_alnum
+        jr      c, mw_no
+        ex      de, hl
+        ld      (txtptr), hl
+        pop     de
+        scf
+        ret
+mw_no:
+        pop     de
+        or      a
+        ret
+; match_table: HL = table of db len,"NAME",dw handler
+; ended by db 0.  Carry + HL = handler.
+match_table:
+        ld      a, (hl)
+        or      a
+        jr      z, mt_none
+        push    hl
+        call    match_word
+        pop     hl
+        jr      c, mt_hit
+        ld      b, (hl)
+        ld      de, 3
+        add     hl, de
+        ld      e, b
+        ld      d, 0
+        add     hl, de
+        jr      match_table
+mt_hit:
+        ld      b, (hl)
+        inc     hl
+        ld      e, b
+        ld      d, 0
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        scf
+        ret
+mt_none:
+        or      a
+        ret
+expect_comma:
+        call    skip_sp
+        cp      ','
+        jr      nz, ex_err
+        jp      getch
+expect_eq:
+        call    skip_sp
+        cp      '='
+        jr      nz, ex_err
+        jp      getch
+expect_word:                            ; HL = word entry
+        push    hl
+        call    skip_sp
+        pop     hl
+        call    match_word
+        ret     c
+ex_err:
+        ld      a, E_SYNTAX
+        jp      prog_error
+
+; ---------------------------------------------------------------
+; error report and decimal output
+; ---------------------------------------------------------------
+; prog_error: A = error code.  Prints "ERR n IN line"
+; (line omitted when zero) and returns with carry to
+; the compile_program caller through run_sp.
+prog_error:
+        ld      (err_code), a
+        ld      (STATUS + 7), a
+        ld      hl, msg_err
+        call    print_str
+        ld      a, (err_code)
+        ld      l, a
+        ld      h, 0
+        call    print_dec
+        ld      hl, (curline)
+        ld      a, h
+        or      l
+        jr      z, pe_nl
+        ld      hl, msg_in
+        call    print_str
+        ld      hl, (curline)
+        call    print_dec
+pe_nl:
+        call    C_CRLF
+        ld      sp, (run_sp)
+        scf
+        ret
+print_str:                              ; HL, NUL ended
+        ld      a, (hl)
+        or      a
+        ret     z
+        push    hl
+        call    C_CONOUT
+        pop     hl
+        inc     hl
+        jr      print_str
+print_dec:                              ; HL signed
+        call    fmt_dec_buf
+        ld      hl, decbuf
+        jp      print_str
+fmt_dec_buf:
+        ld      de, decbuf
+        bit     7, h
+        jr      z, fdb_pos
+        ld      a, '-'
+        ld      (de), a
+        inc     de
+        call    neg_hl
+fdb_pos:
+        call    fmt_dec_de
+        xor     a
+        ld      (de), a
+        ret
+fmt_dec_de:                             ; HL unsigned
+        ld      (fmt_dest), de
+        xor     a
+        ld      (fmt_cnt), a
+fdd_lp:
+        ld      de, 10
+        call    divmod_unsigned
+        ld      a, e
+        add     a, '0'
+        push    af
+        ld      a, (fmt_cnt)
+        inc     a
+        ld      (fmt_cnt), a
+        ld      a, h
+        or      l
+        jr      nz, fdd_lp
+        ld      de, (fmt_dest)
+fdd_out:
+        pop     af
+        ld      (de), a
+        inc     de
+        ld      a, (fmt_cnt)
+        dec     a
+        ld      (fmt_cnt), a
+        jr      nz, fdd_out
+        ret
+; divmod_unsigned: HL / DE -> HL = quot, DE = rem
+divmod_unsigned:
+        ld      bc, 0
+        ld      a, 16
+dmu_lp:
+        add     hl, hl
+        rl      c
+        rl      b
+        push    hl
+        ld      h, b
+        ld      l, c
+        or      a
+        sbc     hl, de
+        jr      c, dmu_no
+        ld      b, h
+        ld      c, l
+        pop     hl
+        inc     l
+        jr      dmu_next
+dmu_no:
+        pop     hl
+dmu_next:
+        dec     a
+        jr      nz, dmu_lp
+        ld      d, b
+        ld      e, c
+        ret
+neg_hl:
+        ld      a, h
+        cpl
+        ld      h, a
+        ld      a, l
+        cpl
+        ld      l, a
+        inc     hl
+        ret
+
+; ---------------------------------------------------------------
+; source load through CFIO (wics.z80 load_source form)
+; ---------------------------------------------------------------
+; load_source: HL = name.  Carry = fail.  CRLF/CR
+; normalise to LF; trailing LF ensured; NUL after.
+load_source:
+        ld      (load_name), hl
+        call    cfio_ensure
+        ret     c
+        ld      hl, (load_name)
+        ld      a, 'r'
+        call    CFIO_BASE + 4           ; open
+        ret     c
+        ld      hl, SRCBUF
+        ld      (src_end), hl
+        xor     a
+        ld      (prev_cr), a
+ls_lp:
+        call    CFIO_BASE + 10          ; getc -> HL
+        ld      a, h
+        cp      0ffh
+        jr      z, ls_done
+        ld      a, l
+        cp      0dh
+        jr      z, ls_cr
+        cp      0ah
+        jr      z, ls_lf
+        xor     a
+        ld      (prev_cr), a
+        ld      a, l
+        call    src_putc
+        jr      c, ls_full
+        jr      ls_lp
+ls_cr:
+        ld      a, 1
+        ld      (prev_cr), a
+        ld      a, 0ah
+        call    src_putc
+        jr      c, ls_full
+        jr      ls_lp
+ls_lf:
+        ld      a, (prev_cr)
+        or      a
+        jr      nz, ls_lf_skip
+        ld      a, 0ah
+        call    src_putc
+        jr      c, ls_full
+ls_lf_skip:
+        xor     a
+        ld      (prev_cr), a
+        jr      ls_lp
+ls_full:
+        call    CFIO_BASE + 7           ; close
+        scf
+        ret
+ls_done:
+        call    CFIO_BASE + 7
+        ld      hl, (src_end)
+        ld      de, SRCBUF
+        or      a
+        sbc     hl, de
+        jr      z, ls_empty
+        ld      hl, (src_end)
+        dec     hl
+        ld      a, (hl)
+        cp      0ah
+        jr      z, ls_term
+        ld      a, 0ah
+        call    src_putc
+ls_term:
+        ld      hl, (src_end)
+        ld      (hl), 0
+        or      a
+        ret
+ls_empty:
+        ld      hl, SRCBUF
+        ld      (hl), 0
+        or      a
+        ret
+src_putc:                               ; A, carry = full
+        push    hl
+        ld      hl, (src_end)
+        push    de
+        ld      de, SRCBUF + SRCMAX - 1
+        or      a
+        push    hl
+        sbc     hl, de
+        pop     hl
+        pop     de
+        jr      nc, sp_full
+        ld      (hl), a
+        inc     hl
+        ld      (src_end), hl
+        pop     hl
+        or      a
+        ret
+sp_full:
+        pop     hl
+        scf
+        ret
+
+; CFIO loading (the filter pattern, as in wics.z80)
+cfio_ensure:
+        ld      hl, cfe_id
+        call    pool_resident
+        ret     nc
+        ld      hl, cfe_id
+        call    pool_destr
+        ld      (cfe_dflag), a
+        xor     a
+        ld      (CFIO_BASE), a
+        ld      (CFIO_BASE + 1), a
+        xor     a                       ; drive 0 = FD
+        ld      hl, DIRBUF
+        call    C_MINFO
+        ret     c
+        ld      a, (DIRBUF + 5)
+        ld      (cfe_nblk), a
+        xor     a
+        ld      (cfe_cur), a
+cfe_blk:
+        ld      a, (cfe_cur)
+        ld      e, a
+        ld      d, 0
+        ld      hl, 32
+        add     hl, de
+        ex      de, hl
+        ld      hl, DIRBUF
+        call    C_DREAD
+        ret     c
+        ld      hl, DIRBUF + 16
+        ld      b, 15
+        ld      a, (cfe_cur)
+        or      a
+        jr      z, cfe_lp
+        ld      hl, DIRBUF
+        ld      b, 16
+cfe_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, cfe_nx
+        push    hl
+        push    bc
+        ld      de, cfe_name
+        ld      b, 10
+cfe_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, cfe_dif
+        inc     hl
+        inc     de
+        djnz    cfe_cmp
+        pop     bc
+        pop     hl
+        jr      cfe_fd
+cfe_dif:
+        pop     bc
+        pop     hl
+cfe_nx:
+        ld      de, 16
+        add     hl, de
+        djnz    cfe_lp
+        ld      a, (cfe_cur)
+        inc     a
+        ld      (cfe_cur), a
+        ld      hl, cfe_nblk
+        cp      (hl)
+        jr      c, cfe_blk
+        scf
+        ret
+cfe_fd:
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)
+        ld      a, c
+        or      a
+        ld      a, b
+        jr      z, cfe_nc
+        inc     a
+cfe_nc:
+        ld      b, a
+        ld      hl, CFIO_BASE
+cfe_rd:
+        push    bc
+        push    de
+        push    hl
+        call    C_DREAD
+        pop     hl
+        pop     de
+        pop     bc
+        ret     c
+        inc     de
+        inc     h
+        djnz    cfe_rd
+        ld      hl, cfe_id
+        call    pool_resident
+        jr      c, cfe_bad
+        ld      a, (cfe_dflag)
+        call    pool_apply
+        or      a
+        ret
+cfe_bad:
+        scf
+        ret
+cfe_id:
+        db      "CFIO"
+cfe_dflag:
+        db      0
+cfe_name:
+        db      "CFIO      "
+cfe_nblk:
+        db      0
+cfe_cur:
+        db      0
+
+        include "src/poolhdr.inc"
+
+; ---------------------------------------------------------------
+; save_file: write the generated image to name_out
+; with load address 0x4000, through the shell
+; nucleus SVC_FS_WRITE (service table entry 4, the
+; tbc.z80 save_file form; roadmap 110).  The table
+; sits in DIRBUF scratch; shared cells are the X1
+; separated-build addresses; cur_drv fixed to 0.
+; Failure is error 6 through prog_error.
+; ---------------------------------------------------------------
+TOS_NAMEBUF     equ     0e358h
+TOS_CURDRV      equ     0e904h
+TOS_FWADDR      equ     0e907h
+TOS_FWLEN       equ     0e909h
+TOS_FWSEC       equ     0e90bh
+TOS_FWLOAD      equ     0e920h
+save_file:
+        ld      hl, DIRBUF
+        ld      a, 4                    ; need table v4
+        ld      b, 19                   ; entry capacity
+        call    C_SHLSVC
+        ld      a, E_FILE
+        jp      c, prog_error           ; core too old
+        ld      hl, (DIRBUF + 3 + 3 * 4 + 1)
+        ld      (tos_fn), hl            ; entry 4 target
+        ld      hl, name_out
+        ld      de, TOS_NAMEBUF
+        ld      bc, 10
+        ldir                            ; name (padded)
+        xor     a
+        ld      (TOS_CURDRV), a         ; FD fixed
+        ld      hl, (out_phys)
+        ld      (TOS_FWADDR), hl
+        ld      hl, (total_size)
+        ld      (TOS_FWLEN), hl
+        ld      de, 255
+        add     hl, de
+        ld      l, h
+        ld      h, 0                    ; ceil(len / 256)
+        ld      (TOS_FWSEC), hl
+        ld      hl, 04000h
+        ld      (TOS_FWLOAD), hl
+        call    tos_jp                  ; SVC_FS_WRITE
+        ret     nc
+        ld      a, E_FILE
+        jp      prog_error
+tos_jp: db      0c3h                    ; JP (patched)
+tos_fn: dw      0
+
+; ---------------------------------------------------------------
+; self-check (-t): compile the built-in source twice,
+; byte-compare the images, check the header, print
+; "WICSC PASS" and the size.  No file is saved.
+; ---------------------------------------------------------------
+self_test:
+        ld      a, 2
+        ld      (STATUS + 6), a
+        ld      hl, test_src
+        ld      de, SRCBUF
+        ld      bc, test_src_end - test_src
+        ldir
+        ld      (src_end), de
+        xor     a
+        ld      (de), a
+        call    compile_program
+        jp      c, st_fail
+        ld      hl, (total_size)
+        ld      (test_size), hl
+        ; the copy of the first image sits right after
+        ; it in the output buffer; require 2*size fit
+        add     hl, hl
+        ld      de, OUTCAP
+        or      a
+        sbc     hl, de
+        jr      c, st_copy
+        jr      z, st_copy
+        jp      st_fail
+st_copy:
+        ld      hl, OUTBUF
+        ld      de, (total_size)
+        add     hl, de
+        ex      de, hl                  ; DE = copy dest
+        ld      hl, OUTBUF
+        ld      bc, (total_size)
+        push    de
+        ; copy backwards (dest above source)
+        add     hl, bc
+        dec     hl
+        ex      de, hl
+        add     hl, bc
+        dec     hl
+        ex      de, hl                  ; HL src end, DE dst end
+        lddr
+        pop     de                      ; copy base
+        ld      (test_copy), de
+        call    compile_program         ; second compile
+        jr      c, st_fail
+        ld      hl, (total_size)
+        ld      de, (test_size)
+        or      a
+        sbc     hl, de
+        jr      nz, st_fail
+        ; byte compare
+        ld      hl, OUTBUF
+        ld      de, (test_copy)
+        ld      bc, (total_size)
+st_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, st_fail
+        inc     hl
+        inc     de
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, st_cmp
+        ; header: JP at +0, code_addr in range,
+        ; data_addr <= data_end = heap_addr
+        ld      a, (OUTBUF)
+        cp      0c3h
+        jr      nz, st_fail
+        ld      hl, (OUTBUF + 3)        ; code_addr
+        ld      de, 04000h
+        or      a
+        sbc     hl, de
+        jr      z, st_fail
+        jr      c, st_fail
+        ld      hl, (OUTBUF + 3)
+        ld      de, (total_size)
+        ld      bc, 04000h
+        ex      de, hl
+        add     hl, bc                  ; image end
+        ex      de, hl
+        or      a
+        sbc     hl, de
+        jr      nc, st_fail             ; code_addr >= end
+        ld      hl, (OUTBUF + 7)        ; data_addr
+        ld      de, (OUTBUF + 9)        ; data_end
+        or      a
+        sbc     hl, de
+        jr      c, st_heap
+        jr      z, st_heap
+        jr      st_fail
+st_heap:
+        ld      hl, (OUTBUF + 5)        ; heap_addr
+        ld      de, (OUTBUF + 9)
+        or      a
+        sbc     hl, de
+        jr      nz, st_fail
+        ld      hl, msg_testpass
+        call    print_str
+        ld      hl, (total_size)
+        call    print_dec
+        call    C_CRLF
+        xor     a
+        ld      (STATUS + 5), a
+        ld      (exit_code), a
+        jp      wicsc_exit
+st_fail:
+        ld      a, 1
+        ld      (STATUS + 5), a
+        ld      (exit_code), a
+        ld      hl, msg_testfail
+        call    print_str
+        call    C_CRLF
+        jp      wicsc_exit
+
+test_src:
+        db      "10 R=0:A=3:B=-4", 0ah
+        db      "20 FOR I=1 TO 10 STEP 2:R=R+I:NEXT I", 0ah
+        db      "30 WHILE R<60 AND NOT R=59:R=R+1:WEND", 0ah
+        db      "40 REPEAT:R=R+2:UNTIL R>=70 OR R<0", 0ah
+        db      "50 DIM A(3),C(2):A(0)=5:A(1)=PEEK(&H4000)", 0ah
+        db      "60 DIM8 B(3):B(0)=65:R=R+B(0)-60", 0ah
+        db      "70 GOSUB 300", 0ah
+        db      "80 DATA 3,-4,$10,'A'", 0ah
+        db      "90 READ X,Y:RESTORE 80:READ X", 0ah
+        db      "100 IF R=104 THEN R=R+1 ELSE R=R+2", 0ah
+        db      "110 ON 2 GOTO 130,140", 0ah
+        db      "120 R=0:GOTO 150", 0ah
+        db      "130 R=0:GOTO 150", 0ah
+        db      "140 R=R+5+(17 MOD 5)-ABS(-2)+SGN(9)", 0ah
+        db      "150 PRINT ", 22h, "WICSC", 22h, ";R,CHR$(33)", 0ah
+        db      "160 ?R;", 0ah
+        db      "170 LOCATE 1,2:CLS:BEEP:PRMODE 0", 0ah
+        db      "180 POKE &H5000,1:OUT 0,1:CALL &H4000,1", 0ah
+        db      "190 R=USR(&H4000,1)+INP(0)+RND(10)", 0ah
+        db      "200 R=INKEY+GET+FGET+FCLOSE", 0ah
+        db      "210 R=FOPEN(", 22h, "T.TXT", 22h, ",", 22h, "w", 22h, "):R=FPUT(65)", 0ah
+        db      "220 INPUT R,A(2)", 0ah
+        db      "230 ASM 3E 41", 0ah
+        db      "240 VLIST:REM comment", 0ah
+        db      "250 END", 0ah
+        db      "300 R=R+10:RETURN", 0ah
+test_src_end:
+
+; ---------------------------------------------------------------
+; messages and state
+; ---------------------------------------------------------------
+msg_banner:
+        db      "WICSC - WICS COMPILER", 0dh, 0ah, 0
+msg_usage:
+        db      "USAGE: G 4000 [SRC.WIC [OUT]|-V|-t]", 0dh, 0ah, 0
+msg_srcp:
+        db      "SRC: ", 0
+msg_outp:
+        db      "OUT: ", 0
+msg_nofile:
+        db      "NO FILE: ", 0
+msg_err:
+        db      "ERR ", 0
+msg_in:
+        db      " IN ", 0
+msg_testpass:
+        db      "WICSC PASS ", 0
+msg_testfail:
+        db      "WICSC FAIL", 0
+
+; the WICS runtime image, assembled by build.sh from
+; src/wicsrt.z80 before this file is assembled
+rt_start:
+        incbin  "build/wicsrt.bin"
+rt_end:
+
+save_sp:
+        dw      0
+run_sp:
+        dw      0
+exit_code:
+        db      0
+err_code:
+        db      0
+pass:
+        db      0
+seq_branch:
+        db      0
+print_nl:
+        db      0
+if_found:
+        db      0
+dim_kind:
+        db      0
+lval_kind:
+        db      0
+tmp_idx:
+        db      0
+for_var:
+        db      0
+for_hidden:
+        db      0
+for_count:
+        db      0
+on_gosub:
+        db      0
+on_i:
+        db      0
+on_np:
+        db      0
+nvars:
+        db      0
+nslots:
+        db      0
+nseg:
+        db      0
+vl_i:
+        db      0
+prev_cr:
+        db      0
+emit_tmp:
+        db      0
+sa_digit:
+        db      0
+fmt_cnt:
+        db      0
+curline:
+        dw      0
+txtptr:
+        dw      0
+line_start:
+        dw      0
+src_end:
+        dw      0
+load_name:
+        dw      0
+gen_addr:
+        dw      0
+out_phys:
+        dw      0
+out_cap:
+        dw      0
+var_base:
+        dw      0
+data_addr:
+        dw      0
+data_end:
+        dw      0
+total_size:
+        dw      0
+test_size:
+        dw      0
+test_copy:
+        dw      0
+loop_addr:
+        dw      0
+on_addr:
+        dw      0
+str_addr:
+        dw      0
+str_src:
+        dw      0
+tmp_ret:
+        dw      0
+find_no:
+        dw      0
+fmt_dest:
+        dw      0
+nlines:
+        dw      0
+line_idx:
+        dw      0
+ndata:
+        dw      0
+csp:
+        dw      0
+on_patches:
+        defs    32
+namebuf:
+        defs    12
+fnamebuf:
+        defs    32
+modebuf:
+        defs    32
+strbuf:
+        defs    16
+src_name:
+        defs    16
+name_out:
+        defs    11
+decbuf:
+        defs    8
+linebuf:
+        defs    82
+
+        end

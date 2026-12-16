@@ -48,6 +48,7 @@
 | [rdgtst.md](rdgtst.md) | RDGTST：GRAM 合成 RAMDISK の実証 |
 | [raydemo.md](raydemo.md) | RAYDEMO：bf16 レイトレーシング・デモと自己検証（原作第41話） |
 | [wics.md](wics.md) | WICS：整数インタープリタ互換サブセット（原作第14話） |
+| [wicsc.md](wicsc.md) | WICSC：WICSコンパイラ互換サブセット（原作第14話） |
 | [capability.md](capability.md) | CAPSUM／CAPDET：能力サマリ／詳細表ドライバ |
 | [stdio.md](stdio.md) | stdio ライブラリ（STDIOTST）：標準入出力の切り替え |
 

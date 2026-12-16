@@ -574,6 +574,21 @@ if n > 0x2e00:
     sys.exit(f"wics.bin {n} bytes exceeds the 0x6E00 scratch area (11776)")
 print(f"wics.bin: {n} bytes (below the 0x6E00 scratch area)")
 PY
+# WICSC (ep.14 WICS compiler): the runtime template
+# (src/wicsrt.z80, assembled for 0x4000) is incbin'ed
+# into the compiler, which prepends it to every
+# generated program.  Compiler image also capped
+# below the 0x6E00 scratch area.  uni3.d88 only.
+"$PASMO" src/wicsrt.z80 build/wicsrt.bin build/wicsrt.lst
+"$PASMO" src/wicsc.z80 build/wicsc.bin build/wicsc.lst
+python3 - <<'PY'
+import os, sys
+n = os.path.getsize("build/wicsc.bin")
+if n > 0x2e00:
+    sys.exit(f"wicsc.bin {n} bytes exceeds the 0x6E00 scratch area (11776)")
+r = os.path.getsize("build/wicsrt.bin")
+print(f"wicsc.bin: {n} bytes (runtime template {r} bytes, below the 0x6E00 scratch area)")
+PY
 # DBGOVL (roadmap 109): the debug stub's loaded part.  The
 # resident core stays in the nucleus; the overlay is loaded
 # to its seat 0xEFA0 when X starts the stub.  It must fit
@@ -1321,6 +1336,7 @@ tools/putfiles build/uni3.d88 --fs1 \
     build/rdgtst.bin RDGTST 0x4000 \
     build/raydemo.bin RAYDEMO 0x4000 \
     build/wics.bin WICS 0x4000 \
+    build/wicsc.bin WICSC 0x4000 \
     build/cfio.bin CFIO 0x9000 \
     src/SAMPLE.WIC SAMPLE.WIC 0 \
     build/hooksv.bin HOOKSV 0x4000 \

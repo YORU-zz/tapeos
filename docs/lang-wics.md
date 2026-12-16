@@ -1,7 +1,8 @@
 # WICS 言語仕様（互換サブセット）
 
-WICS インタープリタ（[programs/wics.md](programs/wics.md)）
-の言語仕様です。実在 WICS の公開仕様の骨格を再現し、
+WICS インタープリタ（[programs/wics.md](programs/wics.md)）と
+コンパイラ（[programs/wicsc.md](programs/wicsc.md)）共通の
+言語仕様です。実在 WICS の公開仕様の骨格を再現し、
 詳細構文は再現側の再構成として明記します。
 WHILE-WEND は追加の味付けです。
 
@@ -50,8 +51,9 @@ HL 戻り値）、`INKEY`（無ければ 0）、`GET`（キー待ち）、
 - `POKE adr,値`、`OUT port,値`、`CALL adr[,arg]`
 - `PRMODE 0|1`（1 で PRINT を `PRT.TXT` へ写像）
 - `CLS`、`LOCATE x,y`、`BEEP`、`VLIST`
-- `REM`、`END`、`STOP`、`ASM`（インタープリタでは
-  エラー 9。コンパイラ専用）
+- `REM`、`END`、`STOP`、`ASM 16進バイト列…`
+  （コンパイラ専用で機械語をそのまま埋め込む。
+  インタープリタではエラー 9）
 
 ## エラー
 

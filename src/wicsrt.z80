@@ -1,0 +1,1219 @@
+; wicsrt.z80 - WICS compiled-program runtime (X1 only).
+;
+; Clean-room implementation: the semantics follow the
+; WICS interpreter in src/wics.z80 and docs/lang-wics.md
+; (published descriptions only, no original source).
+; The compiler emits this runtime at 0x4000, patches
+; the header cells below, and appends the generated
+; code, its DATA words and its strings after it.
+;
+; Header (fixed interface, do not move):
+;   4000 JP rt_start
+;   4003 code_addr  generated-code entry (patched by
+;                   the compiler; the image default is
+;                   rt_exit, so the bare runtime exits)
+;   4005 heap_addr  first heap byte (patched)
+;   4007 data_addr  first DATA word (patched)
+;   4009 data_end   one past the last DATA word
+;   400B line_no    current source line (set_line)
+;   400D exit_code  program exit code (word; the low
+;                   byte reaches the arg-buffer cell)
+;   400F reserved, zero
+;   4010 JP table, 40 entries of 3 bytes (see below)
+;
+; DATA is a sequence of 16-bit words between data_addr
+; and data_end.  The heap grows upward from heap_addr;
+; an allocation that would pass 0xD600 is error 4.
+; heap_addr / data_addr are initial values: rt_start
+; copies them to internal pointers, so re-running the
+; image in memory starts from the same heap and DATA.
+;
+; Generated code calls the JP table entries and RETs
+; when done (or calls exit_program / error).  Unless
+; an entry says otherwise, BC and DE are preserved and
+; the result is in HL; A and the flags are clobbered.
+; print_* honour PRMODE (entry 26): with PRMODE on,
+; output goes to PRT.TXT through CFIO instead of the
+; screen.  Error messages and the INPUT prompt always
+; go to the screen, as in the interpreter.
+;
+; While the program runs, RST 28H dispatches
+; C = 0..27 to the IOCS table (the interpreter's face,
+; interface-spec 1.4); the old vector is restored on
+; exit.  File I/O uses CFIO at its 0x9000 pool seat,
+; loaded on demand by cfio_ensure (the filter
+; pattern); its loader scratch is DIRBUF at 0x6E00,
+; so generated code and heap data must not live
+; across a first file open at 0x6E00..0x6EFF, and a
+; heap that grows into the CFIO seat (0x9000..) is
+; overwritten when CFIO loads.  Both are the
+; compiler's placement responsibility; the runtime
+; only enforces the 0xD600 heap ceiling.
+;
+; Error numbers match the interpreter: 3 zero
+; division, 4 memory, 6 file, 7 DATA exhausted.
+; (6 is not raised by this runtime: fopen / prmode
+; report failure in HL instead, as their contracts
+; below state.)
+;
+; Assemble from the tapeos/ directory:
+;   pasmo src/wicsrt.z80 build/wicsrt.bin
+
+IOCS_BASE       equ     0e400h
+C_INKEY         equ     IOCS_BASE + 3 * 0
+C_KEYIN         equ     IOCS_BASE + 3 * 1
+C_CONOUT        equ     IOCS_BASE + 3 * 2
+C_CRLF          equ     IOCS_BASE + 3 * 4
+C_GETLIN        equ     IOCS_BASE + 3 * 5
+C_CLRSCR        equ     IOCS_BASE + 3 * 6
+C_LOCATE        equ     IOCS_BASE + 3 * 7
+C_DREAD         equ     IOCS_BASE + 3 * 15
+C_BEEP          equ     IOCS_BASE + 3 * 21
+C_BREAK         equ     IOCS_BASE + 3 * 23
+C_MINFO         equ     IOCS_BASE + 3 * 31
+C_ARGADR        equ     IOCS_BASE + 3 * 32
+CFIO_BASE       equ     09000h
+DIRBUF          equ     06e00h        ; CFIO loader scratch
+HEAPTOP         equ     0d600h        ; alloc ceiling
+E_DIV0          equ     3
+E_NOMEM         equ     4
+E_DATA          equ     7
+
+        org     04000h
+        jp      rt_start                ; 4000
+code_addr:
+        dw      rt_exit                 ; 4003
+heap_addr:
+        dw      0                       ; 4005
+data_addr:
+        dw      0                       ; 4007
+data_end:
+        dw      0                       ; 4009
+line_no:
+        dw      0                       ; 400B
+exit_code:
+        dw      0                       ; 400D
+        db      0                       ; 400F reserved
+
+; JP table at 4010, entry n at 4010 + 3*n.
+        jp      rt_print_int            ; 0  HL signed
+        jp      rt_print_str            ; 1  HL, NUL term.
+        jp      rt_print_char           ; 2  A
+        jp      rt_crlf                 ; 3
+        jp      rt_input_int            ; 4  -> HL
+        jp      rt_mul                  ; 5  HL = HL * DE
+        jp      rt_div                  ; 6  HL = HL / DE
+        jp      rt_mod                  ; 7  HL = HL MOD DE
+        jp      rt_eq                   ; 8  HL = DE ?
+        jp      rt_ne                   ; 9  HL <> DE ?
+        jp      rt_lt                   ; 10 HL < DE ?
+        jp      rt_le                   ; 11 HL <= DE ?
+        jp      rt_gt                   ; 12 HL > DE ?
+        jp      rt_ge                   ; 13 HL >= DE ?
+        jp      rt_and                  ; 14 HL AND DE
+        jp      rt_or                   ; 15 HL OR DE
+        jp      rt_not                  ; 16 NOT HL
+        jp      rt_neg                  ; 17 HL = -HL
+        jp      rt_alloc16              ; 18 HL = n -> block
+        jp      rt_alloc8               ; 19 HL = n -> block
+        jp      rt_read_data            ; 20 -> HL
+        jp      rt_restore               ; 21 HL = DATA index
+        jp      rt_fopen                 ; 22 HL name, A mode
+        jp      rt_fclose                ; 23 -> HL = 1
+        jp      rt_fget                  ; 24 -> HL byte / -1
+        jp      rt_fput                  ; 25 HL byte -> 1 / 0
+        jp      rt_prmode                ; 26 HL = 0 / 1
+        jp      rt_rnd                   ; 27 HL = n -> 0..n-1
+        jp      rt_abs                  ; 28 HL = ABS(HL)
+        jp      rt_sgn                  ; 29 HL = SGN(HL)
+        jp      rt_error                 ; 30 A = code, no return
+        jp      rt_exit                  ; 31 exit 0, no return
+        jp      rt_inkey                ; 32 -> HL, 0 if none
+        jp      rt_getkey                ; 33 -> HL, waits
+        jp      rt_locate                ; 34 HL = x, DE = y
+        jp      rt_cls                   ; 35
+        jp      rt_beep                  ; 36
+        jp      rt_for_next              ; 37 HL var, DE lim, BC step
+        jp      rt_print_space           ; 38
+        jp      rt_set_line              ; 39 HL -> line_no
+
+; ---------------------------------------------------------------
+; entry / exit
+; ---------------------------------------------------------------
+rt_start:
+        ld      (save_sp), sp
+        call    rst28_install
+        ld      hl, (heap_addr)
+        ld      (heap_ptr), hl
+        ld      hl, (data_addr)
+        ld      (data_ptr), hl
+        xor     a
+        ld      (prt_mode), a
+        ld      (file_open), a
+        ld      (prt_open), a
+        ld      (err_code), a
+        ld      hl, 0
+        ld      (line_no), hl
+        ld      (exit_code), hl
+        ld      hl, 12345
+        ld      (rnd_seed), hl
+        call    C_BREAK                 ; discard stale flag
+        ld      hl, (code_addr)
+        ld      a, h
+        or      l
+        jr      nz, rts_go
+        ld      hl, rt_exit             ; unpatched: just exit
+rts_go:
+        call    call_hl                 ; generated code
+        ; fall through: normal return, exit_code as left
+rt_unwind:
+        ld      sp, (save_sp)
+        call    close_all_files
+        call    rst28_restore
+        call    C_ARGADR                ; HL = arg buffer
+        ld      de, 63                  ; exit-code cell (1.6)
+        add     hl, de
+        ld      a, (exit_code)
+        ld      (hl), a
+        ret                             ; to the shell
+call_hl:
+        jp      (hl)
+
+; exit_program: exit code 0, no return.  Also the
+; image default for code_addr.
+rt_exit:
+        ld      hl, 0
+        ld      (exit_code), hl
+        jp      rt_unwind
+
+close_all_files:
+        ld      a, (file_open)
+        or      a
+        jr      nz, caf_close
+        ld      a, (prt_open)
+        or      a
+        ret     z
+caf_close:
+        xor     a
+        ld      (file_open), a
+        ld      (prt_open), a
+        ld      (prt_mode), a
+        jp      CFIO_BASE + 7           ; close
+
+; ---------------------------------------------------------------
+; RST 28H face: C = function 0-27 -> IOCS dispatch.
+; The dispatch preserves AF, BC, DE, HL and IX; the
+; called entry keeps its own contract (spec 1.4).
+; Out-of-range numbers return at once.
+; ---------------------------------------------------------------
+rst28_install:
+        ld      hl, 00028h
+        ld      de, rst28_old
+        ld      bc, 3
+        ldir
+        ld      a, 0c3h                 ; JP
+        ld      (00028h), a
+        ld      hl, rst28_entry
+        ld      (00029h), hl
+        ret
+rst28_restore:
+        ld      hl, rst28_old
+        ld      de, 00028h
+        ld      bc, 3
+        ldir
+        ret
+rst28_entry:
+        push    af
+        push    hl
+        push    bc
+        ld      a, c
+        cp      28
+        jr      nc, r28_out
+        ld      l, a
+        ld      h, 0
+        add     hl, hl                  ; 2 * func
+        ld      b, 0
+        ld      c, a
+        add     hl, bc                  ; 3 * func
+        ld      bc, IOCS_BASE
+        add     hl, bc                  ; HL = IOCS seat
+        ld      (rst28_seat), hl
+        pop     bc                      ; caller's BC, HL, AF
+        pop     hl
+        pop     af
+        push    ix
+        ld      ix, (rst28_seat)
+        ex      (sp), ix                ; IX restored, seat
+        ret                             ;   on stack: jump there
+r28_out:
+        pop     bc
+        pop     hl
+        pop     af
+        ret
+
+; ---------------------------------------------------------------
+; output (PRMODE sink unless noted)
+; ---------------------------------------------------------------
+; out_char: A, honours PRMODE.  Preserves HL, BC, DE.
+out_char:
+        push    hl
+        push    bc
+        push    de
+        ld      b, a
+        ld      a, (prt_mode)
+        or      a
+        jr      z, oc_screen
+        ld      a, b
+        call    CFIO_BASE + 13          ; putc
+        jr      oc_done
+oc_screen:
+        ld      a, b
+        call    C_CONOUT
+oc_done:
+        pop     de
+        pop     bc
+        pop     hl
+        ret
+
+rt_print_char:                          ; A
+        jp      out_char
+rt_print_space:
+        ld      a, ' '
+        jp      out_char
+rt_crlf:
+        ld      a, 0dh
+        call    out_char
+        ld      a, 0ah
+        jp      out_char
+
+; sink_str: HL = NUL-terminated, PRMODE sink.
+; Preserves BC, DE; HL ends at the terminator.
+sink_str:
+        ld      a, (hl)
+        or      a
+        ret     z
+        push    hl
+        call    out_char
+        pop     hl
+        inc     hl
+        jr      sink_str
+
+rt_print_str:                           ; HL preserved
+        push    hl
+        call    sink_str
+        pop     hl
+        ret
+
+rt_print_int:                           ; HL signed, preserved
+        push    hl
+        push    bc
+        push    de
+        call    fmt_dec_buf
+        ld      hl, decbuf
+        call    sink_str
+        pop     de
+        pop     bc
+        pop     hl
+        ret
+
+; screen_str: HL = NUL-terminated, screen always.
+; Preserves BC, DE; HL ends at the terminator.
+screen_str:
+        ld      a, (hl)
+        or      a
+        ret     z
+        push    hl
+        call    C_CONOUT
+        pop     hl
+        inc     hl
+        jr      screen_str
+
+; print_dec_screen: HL signed, screen always.
+print_dec_screen:
+        push    bc
+        push    de
+        call    fmt_dec_buf
+        ld      hl, decbuf
+        call    screen_str
+        pop     de
+        pop     bc
+        ret
+
+; fmt_dec_buf: HL signed -> decbuf, NUL terminated.
+; Clobbers A, BC, DE, HL.
+fmt_dec_buf:
+        ld      de, decbuf
+        bit     7, h
+        jr      z, fdb_pos
+        ld      a, '-'
+        ld      (de), a
+        inc     de
+        call    neg_hl
+fdb_pos:
+        ld      (fmt_dest), de
+        xor     a
+        ld      (fmt_cnt), a
+fdd_lp:
+        ld      de, 10
+        call    divmod_unsigned         ; DE = remainder
+        ld      a, e
+        add     a, '0'
+        push    af
+        ld      a, (fmt_cnt)
+        inc     a
+        ld      (fmt_cnt), a
+        ld      a, h
+        or      l
+        jr      nz, fdd_lp
+        ld      de, (fmt_dest)
+fdd_out:
+        pop     af
+        ld      (de), a
+        inc     de
+        ld      a, (fmt_cnt)
+        dec     a
+        ld      (fmt_cnt), a
+        jr      nz, fdd_out
+        xor     a
+        ld      (de), a
+        ret
+
+; ---------------------------------------------------------------
+; input
+; ---------------------------------------------------------------
+; input_int: "? " prompt (screen), one GETLIN line,
+; signed decimal -> HL.  Leading blanks and one sign
+; are accepted; parsing stops at the first non-digit
+; and a line with no digits reads as 0.  Overflow
+; wraps modulo 65536, as expression arithmetic does.
+rt_input_int:
+        push    bc
+        push    de
+        ld      hl, msg_q
+        call    screen_str
+        ld      hl, inbuf
+        ld      b, 60
+        call    C_GETLIN
+        ld      de, inbuf               ; DE = text pointer
+        ld      c, 0                    ; C = negative flag
+ii_skip:
+        ld      a, (de)
+        cp      ' '
+        jr      z, ii_adv
+        cp      09h
+        jr      nz, ii_sign
+ii_adv:
+        inc     de
+        jr      ii_skip
+ii_sign:
+        cp      '-'
+        jr      nz, ii_plus
+        ld      c, 1
+        inc     de
+        jr      ii_digits
+ii_plus:
+        cp      '+'
+        jr      nz, ii_digits
+        inc     de
+ii_digits:
+        ld      hl, 0                   ; HL = accumulator
+ii_lp:
+        ld      a, (de)
+        sub     '0'
+        cp      10
+        jr      nc, ii_done
+        inc     de
+        push    de
+        ld      d, h
+        ld      e, l
+        add     hl, hl                  ; 2x
+        add     hl, hl                  ; 4x
+        add     hl, de                  ; 5x
+        add     hl, hl                  ; 10x
+        ld      e, a
+        ld      d, 0
+        add     hl, de                  ; + digit
+        pop     de
+        jr      ii_lp
+ii_done:
+        ld      a, c
+        or      a
+        call    nz, neg_hl
+        pop     de
+        pop     bc
+        ret
+
+rt_inkey:
+        push    bc
+        push    de
+        call    C_INKEY
+        pop     de
+        pop     bc
+        ld      l, a
+        ld      h, 0
+        ret
+rt_getkey:
+        push    bc
+        push    de
+        call    C_KEYIN
+        pop     de
+        pop     bc
+        ld      l, a
+        ld      h, 0
+        ret
+
+; ---------------------------------------------------------------
+; arithmetic and logic.  HL op DE -> HL, DE preserved.
+; ---------------------------------------------------------------
+rt_mul:
+        push    bc
+        call    mul16
+        pop     bc
+        ret
+mul16:                                  ; HL = HL * DE (low 16)
+        ld      b, h                    ; clobbers A, BC
+        ld      c, l
+        ld      hl, 0
+        ld      a, 16
+m16_lp:
+        add     hl, hl
+        sla     c
+        rl      b
+        jr      nc, m16_no
+        add     hl, de
+m16_no:
+        dec     a
+        jr      nz, m16_lp
+        ret
+
+rt_div:
+        ld      a, d
+        or      e
+        jr      z, err_div0
+        push    bc
+        push    de
+        call    divmod_signed           ; HL = quotient
+        pop     de
+        pop     bc
+        ret
+rt_mod:
+        ld      a, d
+        or      e
+        jr      z, err_div0
+        push    bc
+        push    de
+        call    divmod_signed           ; DE = remainder
+        ex      de, hl
+        pop     de
+        pop     bc
+        ret
+err_div0:
+        ld      a, E_DIV0
+        jp      rt_error
+
+; divmod_unsigned: HL / DE -> HL = quot, DE = rem.
+; Clobbers A, BC.  DE = 0 is error 3.
+divmod_unsigned:
+        ld      a, d
+        or      e
+        jr      z, err_div0
+        ld      bc, 0                   ; BC = remainder
+        ld      a, 16
+dmu_lp:
+        add     hl, hl
+        rl      c
+        rl      b
+        push    hl
+        ld      h, b
+        ld      l, c
+        or      a
+        sbc     hl, de
+        jr      c, dmu_no
+        ld      b, h
+        ld      c, l
+        pop     hl
+        inc     l
+        jr      dmu_next
+dmu_no:
+        pop     hl
+dmu_next:
+        dec     a
+        jr      nz, dmu_lp
+        ld      d, b
+        ld      e, c
+        ret
+
+; divmod_signed: HL / DE -> HL = quot, DE = rem
+; (truncation toward zero, remainder takes the
+; dividend's sign).  Clobbers A, BC.
+divmod_signed:
+        ld      a, h
+        xor     d
+        ld      (div_qsign), a
+        ld      a, h
+        ld      (div_rsign), a
+        bit     7, h
+        jr      z, dms_de
+        call    neg_hl
+dms_de:
+        bit     7, d
+        jr      z, dms_go
+        ex      de, hl
+        call    neg_hl
+        ex      de, hl
+dms_go:
+        call    divmod_unsigned
+        ld      a, (div_qsign)
+        bit     7, a
+        jr      z, dms_rem
+        call    neg_hl
+dms_rem:
+        ld      a, (div_rsign)
+        bit     7, a
+        ret     z
+        ex      de, hl
+        call    neg_hl
+        ex      de, hl
+        ret
+
+rt_neg:
+neg_hl:
+        ld      a, h
+        cpl
+        ld      h, a
+        ld      a, l
+        cpl
+        ld      l, a
+        inc     hl
+        ret
+
+rt_abs:
+        bit     7, h
+        ret     z
+        jp      neg_hl                  ; -32768 stays -32768
+rt_sgn:
+        ld      a, h
+        or      l
+        ret     z
+        bit     7, h
+        ld      hl, 1
+        ret     z
+        dec     hl
+        dec     hl
+        ret
+
+; cmp_signed: HL vs DE -> carry if HL < DE, zero if
+; equal.  HL destroyed, DE and BC preserved.
+cmp_signed:
+        ld      a, h
+        xor     d
+        jp      p, cs_same
+        bit     7, h
+        jr      nz, cs_less
+        or      a                       ; HL >= 0 > DE
+        ld      a, 1                    ; nonzero, flags kept
+        ret
+cs_less:
+        scf
+        ld      a, 1
+        ret
+cs_same:
+        or      a
+        sbc     hl, de
+        ret
+
+rt_eq:
+        or      a
+        sbc     hl, de
+        ld      hl, 0
+        ret     nz
+        inc     hl
+        ret
+rt_ne:
+        or      a
+        sbc     hl, de
+        ld      hl, 0
+        ret     z
+        inc     hl
+        ret
+rt_lt:
+        call    cmp_signed
+        ld      hl, 0
+        ret     nc
+        inc     hl
+        ret
+rt_le:
+        call    cmp_signed
+        ld      hl, 0
+        jr      c, cmp_true
+        ret     nz
+cmp_true:
+        inc     hl
+        ret
+rt_gt:
+        push    de
+        ex      de, hl
+        call    cmp_signed              ; carry if DE < HL
+        pop     de
+        ld      hl, 0
+        ret     nc
+        inc     hl
+        ret
+rt_ge:
+        push    de
+        ex      de, hl
+        call    cmp_signed
+        pop     de
+        ld      hl, 0
+        jr      c, cmp_true
+        ret     nz
+        jr      cmp_true
+
+rt_and:
+        ld      a, h
+        or      l
+        jr      z, logic_false
+        ld      a, d
+        or      e
+        jr      z, logic_false
+        ld      hl, 1
+        ret
+rt_or:
+        ld      a, h
+        or      l
+        jr      nz, logic_true
+        ld      a, d
+        or      e
+        jr      z, logic_false
+logic_true:
+        ld      hl, 1
+        ret
+logic_false:
+        ld      hl, 0
+        ret
+rt_not:
+        ld      a, h
+        or      l
+        ld      hl, 0
+        ret     nz
+        inc     hl
+        ret
+
+rt_rnd:                                 ; HL = n -> 0..n-1
+        ld      a, h
+        or      l
+        jr      z, rnd_zero
+        bit     7, h
+        jr      nz, rnd_zero            ; n <= 0 reads as 0
+        push    bc
+        push    de
+        push    hl                      ; n
+        ld      hl, (rnd_seed)
+        ld      de, 25173
+        call    mul16
+        ld      de, 13849
+        add     hl, de
+        ld      (rnd_seed), hl
+        pop     de                      ; DE = n
+        call    divmod_unsigned         ; DE = seed MOD n
+        ex      de, hl
+        pop     de
+        pop     bc
+        ret
+rnd_zero:
+        ld      hl, 0
+        ret
+
+; ---------------------------------------------------------------
+; heap and DATA
+; ---------------------------------------------------------------
+rt_alloc16:                             ; HL = n (max index)
+        bit     7, h
+        jr      nz, err_nomem           ; n < 0
+        inc     hl                      ; elements = n + 1
+        add     hl, hl                  ; 16-bit elements
+        jr      alloc_bytes
+rt_alloc8:
+        bit     7, h
+        jr      nz, err_nomem           ; n < 0
+        inc     hl
+        ; fall through
+; alloc_bytes: HL = byte count -> HL = zero-filled
+; block.  Passing HEAPTOP (or wrapping) is error 4;
+; a zero count returns the heap pointer unchanged.
+alloc_bytes:
+        push    bc
+        push    de
+        ld      de, (heap_ptr)
+        ld      a, d
+        or      e
+        jr      z, err_nomem            ; heap not patched
+        push    de                      ; base
+        add     hl, de                  ; HL = new heap top
+        jr      c, err_nomem
+        ld      de, HEAPTOP + 1
+        or      a
+        sbc     hl, de
+        jr      nc, err_nomem           ; top > HEAPTOP
+        add     hl, de                  ; restore top
+        ld      (heap_ptr), hl
+        pop     de                      ; DE = base
+        push    de
+        or      a
+        sbc     hl, de                  ; HL = byte count
+        ld      b, h
+        ld      c, l
+        pop     hl                      ; HL = base
+        push    hl
+        ld      a, b
+        or      c
+        jr      z, alloc_done
+        ld      (hl), 0
+        dec     bc
+        ld      a, b
+        or      c
+        jr      z, alloc_done
+        ld      d, h
+        ld      e, l
+        inc     de
+        ldir
+alloc_done:
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+err_nomem:
+        ld      a, E_NOMEM
+        jp      rt_error
+
+rt_read_data:                           ; -> HL, error 7 at end
+        push    bc
+        push    de
+        ld      hl, (data_ptr)
+        ld      de, (data_end)
+        push    hl
+        inc     hl                      ; need a whole word:
+        or      a                       ;   ptr + 1 < data_end
+        sbc     hl, de
+        pop     hl
+        jr      nc, err_data
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ld      (data_ptr), hl
+        ex      de, hl
+        pop     de
+        pop     bc
+        ret
+err_data:
+        ld      a, E_DATA
+        jp      rt_error
+
+rt_restore:                             ; HL = DATA index (0-based)
+        add     hl, hl                  ; word offset
+        ld      de, (data_addr)
+        add     hl, de
+        ld      (data_ptr), hl
+        ret
+
+; ---------------------------------------------------------------
+; files (CFIO, single open) and PRMODE
+; ---------------------------------------------------------------
+rt_fopen:                               ; HL name, A 'r'/'w'
+        push    bc                      ; -> HL = 1 / 0
+        push    de
+        ld      (fopen_name), hl
+        ld      (fopen_mode), a
+        ld      a, (file_open)
+        or      a
+        jr      nz, rfo_fail            ; already open
+        ld      a, (prt_open)
+        or      a
+        jr      nz, rfo_fail            ; PRT.TXT holds CFIO
+        call    cfio_ensure
+        jr      c, rfo_fail
+        ld      hl, (fopen_name)
+        ld      a, (fopen_mode)
+        call    CFIO_BASE + 4           ; open
+        jr      c, rfo_fail
+        ld      a, 1
+        ld      (file_open), a
+        ld      hl, 1
+        jr      rfo_done
+rfo_fail:
+        ld      hl, 0
+rfo_done:
+        pop     de
+        pop     bc
+        ret
+
+rt_fclose:                              ; -> HL = 1
+        push    bc
+        push    de
+        ld      a, (file_open)
+        or      a
+        jr      z, rfc_done             ; nothing to close;
+        xor     a                       ;   PRT.TXT is not
+        ld      (file_open), a          ;   fclose's to close
+        call    CFIO_BASE + 7           ; close
+rfc_done:
+        ld      hl, 1
+        pop     de
+        pop     bc
+        ret
+
+rt_fget:                                ; -> HL byte / -1
+        ld      a, (file_open)
+        or      a
+        ld      hl, 0ffffh
+        ret     z
+        push    bc
+        push    de
+        call    CFIO_BASE + 10          ; getc
+        pop     de
+        pop     bc
+        ret
+
+rt_fput:                                ; HL byte -> 1 / 0
+        push    bc
+        push    de
+        ld      e, l                    ; save byte before
+        ld      a, (file_open)          ; HL is overwritten
+        or      a                       ; by the fail value
+        ld      hl, 0
+        jr      z, rfp_done
+        ld      a, e
+        call    CFIO_BASE + 13          ; putc -> byte / -1
+        ld      a, h
+        cp      0ffh
+        ld      hl, 0
+        jr      z, rfp_done
+        inc     hl
+rfp_done:
+        pop     de
+        pop     bc
+        ret
+
+; prmode: HL = 0 screen, nonzero = PRINT to PRT.TXT.
+; -> HL = 1 if the requested state holds, 0 if it
+; could not be entered (a user file is open, or CFIO
+; / the PRT.TXT open failed); the previous state is
+; kept then.  PRMODE 0 with PRT.TXT open closes it.
+rt_prmode:
+        push    bc
+        push    de
+        ld      a, h
+        or      l
+        jr      z, rpm_off
+        ld      a, (prt_open)
+        or      a
+        jr      nz, rpm_ok              ; already on
+        ld      a, (file_open)
+        or      a
+        jr      nz, rpm_fail            ; disabled while open
+        call    cfio_ensure
+        jr      c, rpm_fail
+        ld      hl, msg_prtfile
+        ld      a, 'w'
+        call    CFIO_BASE + 4           ; open
+        jr      c, rpm_fail
+        ld      a, 1
+        ld      (prt_open), a
+        ld      (prt_mode), a
+        jr      rpm_ok
+rpm_off:
+        ld      a, (prt_open)
+        or      a
+        jr      z, rpm_ok               ; already off
+        xor     a
+        ld      (prt_open), a
+        ld      (prt_mode), a
+        call    CFIO_BASE + 7           ; close
+rpm_ok:
+        ld      hl, 1
+        jr      rpm_done
+rpm_fail:
+        ld      hl, 0
+rpm_done:
+        pop     de
+        pop     bc
+        ret
+
+; ---------------------------------------------------------------
+; screen miscellany, FOR/NEXT step, line tracking
+; ---------------------------------------------------------------
+rt_locate:                              ; HL = x, DE = y
+        push    hl
+        push    de
+        push    bc
+        ld      h, l                    ; IOCS: H = x, L = y
+        ld      l, e
+        call    C_LOCATE
+        pop     bc
+        pop     de
+        pop     hl
+        ret
+rt_cls:
+        push    hl
+        push    bc
+        push    de
+        call    C_CLRSCR
+        pop     de
+        pop     bc
+        pop     hl
+        ret
+rt_beep:
+        push    hl
+        push    bc
+        push    de
+        call    C_BEEP
+        pop     de
+        pop     bc
+        pop     hl
+        ret
+
+; for_next: HL = variable address, DE = limit,
+; BC = step.  Adds the step to the variable, then
+; HL = 1 while the loop continues (step >= 0: value
+; <= limit; step < 0: value >= limit), else 0.
+; DE and BC are preserved.
+rt_for_next:
+        push    de                      ; limit
+        push    bc                      ; step
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        dec     hl
+        ex      de, hl                  ; HL = value, DE = addr
+        add     hl, bc                  ; value += step
+        ex      de, hl                  ; HL = addr, DE = value
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ex      de, hl                  ; HL = value
+        pop     bc                      ; step
+        pop     de                      ; limit
+        bit     7, b
+        jr      nz, rfn_down
+        call    cmp_signed              ; value vs limit
+        ld      hl, 0
+        jr      c, rfn_yes
+        ret     nz
+rfn_yes:
+        inc     hl
+        ret
+rfn_down:
+        push    de
+        ex      de, hl
+        call    cmp_signed              ; limit vs value
+        pop     de
+        ld      hl, 0
+        jr      c, rfn_yes
+        ret     nz
+        jr      rfn_yes
+
+rt_set_line:                            ; HL -> line_no
+        ld      (line_no), hl
+        ret
+
+; ---------------------------------------------------------------
+; error: A = code.  "ERR n IN line" on the screen
+; (the IN part is omitted while line_no is 0, as in
+; the interpreter), exit code 1, no return.
+; ---------------------------------------------------------------
+rt_error:
+        ld      (err_code), a
+        ld      hl, 1
+        ld      (exit_code), hl
+        ld      hl, msg_err
+        call    screen_str
+        ld      a, (err_code)
+        ld      l, a
+        ld      h, 0
+        call    print_dec_screen
+        ld      hl, (line_no)
+        ld      a, h
+        or      l
+        jr      z, rte_nl
+        ld      hl, msg_in
+        call    screen_str
+        ld      hl, (line_no)
+        call    print_dec_screen
+rte_nl:
+        call    C_CRLF
+        jp      rt_unwind
+
+; ---------------------------------------------------------------
+; CFIO loading (the filter pattern, as in wics.z80)
+; ---------------------------------------------------------------
+cfio_ensure:
+        ld      hl, cfe_id
+        call    pool_resident
+        ret     nc
+        ld      hl, cfe_id
+        call    pool_destr
+        ld      (cfe_dflag), a
+        xor     a
+        ld      (CFIO_BASE), a
+        ld      (CFIO_BASE + 1), a
+        xor     a                       ; drive 0 = FD
+        ld      hl, DIRBUF
+        call    C_MINFO
+        ret     c
+        ld      a, (DIRBUF + 5)
+        ld      (cfe_nblk), a
+        xor     a
+        ld      (cfe_cur), a
+cfe_blk:
+        ld      a, (cfe_cur)
+        ld      e, a
+        ld      d, 0
+        ld      hl, 32
+        add     hl, de
+        ex      de, hl
+        ld      hl, DIRBUF
+        call    C_DREAD
+        ret     c
+        ld      hl, DIRBUF + 16
+        ld      b, 15
+        ld      a, (cfe_cur)
+        or      a
+        jr      z, cfe_lp
+        ld      hl, DIRBUF
+        ld      b, 16
+cfe_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, cfe_nx
+        push    hl
+        push    bc
+        ld      de, cfe_name
+        ld      b, 10
+cfe_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, cfe_dif
+        inc     hl
+        inc     de
+        djnz    cfe_cmp
+        pop     bc
+        pop     hl
+        jr      cfe_fd
+cfe_dif:
+        pop     bc
+        pop     hl
+cfe_nx:
+        ld      de, 16
+        add     hl, de
+        djnz    cfe_lp
+        ld      a, (cfe_cur)
+        inc     a
+        ld      (cfe_cur), a
+        ld      hl, cfe_nblk
+        cp      (hl)
+        jr      c, cfe_blk
+        scf
+        ret
+cfe_fd:
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)
+        ld      a, c
+        or      a
+        ld      a, b
+        jr      z, cfe_nc
+        inc     a
+cfe_nc:
+        ld      b, a
+        ld      hl, CFIO_BASE
+cfe_rd:
+        push    bc
+        push    de
+        push    hl
+        call    C_DREAD
+        pop     hl
+        pop     de
+        pop     bc
+        ret     c
+        inc     de
+        inc     h
+        djnz    cfe_rd
+        ld      hl, cfe_id
+        call    pool_resident
+        jr      c, cfe_bad
+        ld      a, (cfe_dflag)
+        call    pool_apply
+        or      a
+        ret
+cfe_bad:
+        scf
+        ret
+cfe_id:
+        db      "CFIO"
+cfe_dflag:
+        db      0
+cfe_name:
+        db      "CFIO      "
+cfe_nblk:
+        db      0
+cfe_cur:
+        db      0
+
+        include "src/poolhdr.inc"
+
+; ---------------------------------------------------------------
+; messages and state
+; ---------------------------------------------------------------
+msg_err:
+        db      "ERR ", 0
+msg_in:
+        db      " IN ", 0
+msg_q:
+        db      "? ", 0
+msg_prtfile:
+        db      "PRT.TXT", 0
+
+save_sp:
+        dw      0
+heap_ptr:
+        dw      0
+data_ptr:
+        dw      0
+rnd_seed:
+        dw      12345
+fopen_name:
+        dw      0
+fmt_dest:
+        dw      0
+rst28_seat:
+        dw      0
+err_code:
+        db      0
+prt_mode:
+        db      0
+file_open:
+        db      0
+prt_open:
+        db      0
+fopen_mode:
+        db      0
+div_qsign:
+        db      0
+div_rsign:
+        db      0
+fmt_cnt:
+        db      0
+rst28_old:
+        ds      3
+decbuf:
+        ds      8
+inbuf:
+        ds      64
+rt_end:
