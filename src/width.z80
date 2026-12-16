@@ -1,0 +1,106 @@
+; width.z80 - WIDTH: text column mode switch (roadmap
+; 232, interface-spec 13.5). TOSD program, load 0x4000.
+;
+; Run: R WIDTH, then G 4000 [40|80]. With no argument it
+; prints the current column count (the DISP_INFO query).
+; With 40 or 80 it switches through SYS_DISP_MODE
+; (RST 08H + DB 62H): the console layer owns the mode
+; state, the screen is cleared and the cursor homed by
+; the kernel, and this program prints nothing on success
+; (the argument-form silence rule). -V / --version as
+; the first argument prints the banner only (veropt.inc).
+; On a machine without a width mode the kernel answers
+; the defined failure and WIDTH reports it.
+;
+; The command is an ordinary disk program, so every
+; shell front reaches it the same way: TMSH by name
+; through PATH, TSHELL / TSCMSH likewise (their external
+; command launch). No shell carries its own switch.
+;
+; Assemble from the tapeos/ directory. Machine variants
+; define WIDTH_MZ to switch the IOCS table to 0xC400.
+
+        IF      DEFINED WIDTH_MZ
+IOCS_BASE       equ     0c400h
+        ELSE
+IOCS_BASE       equ     0e400h
+        ENDIF
+C_CONOUT        equ     IOCS_BASE + 3 * 2
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+C_CRLF          equ     IOCS_BASE + 3 * 4
+SYS_DISP_INFO   equ     061h
+SYS_DISP_MODE   equ     062h
+
+        org     04000h
+        jp      width_main
+
+        include "src/arglib.inc"
+        include "src/veropt.inc"
+
+width_main:
+        call    ver_check               ; -V/--version?
+        ret     c                       ; banner only
+        call    get_argc
+        or      a
+        jr      z, width_query          ; no arg: report
+        cp      1
+        jr      nz, width_usage         ; exactly one arg
+        xor     a
+        call    arg_nth                 ; hl = argv[0]
+        ld      a, (hl)
+        cp      '4'
+        jr      z, width_40
+        cp      '8'
+        jr      nz, width_usage
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jr      nz, width_usage
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      nz, width_usage
+        ld      a, 80
+        jr      width_set
+width_40:
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jr      nz, width_usage
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      nz, width_usage
+        ld      a, 40
+width_set:
+        rst     008h
+        db      SYS_DISP_MODE
+        ret     nc                      ; switched, silent
+        ld      hl, msg_nomode
+        call    C_PRTMSG
+        ret
+width_query:
+        rst     008h
+        db      SYS_DISP_INFO           ; B = current columns
+        ld      a, b
+        ld      b, '0' - 1              ; tens digit
+width_tens:
+        inc     b
+        sub     10
+        jr      nc, width_tens
+        add     a, 10 + '0'             ; ones digit
+        push    af
+        ld      a, b
+        call    C_CONOUT
+        pop     af
+        call    C_CONOUT
+        call    C_CRLF
+        ret
+width_usage:
+        ld      hl, msg_usage
+        call    C_PRTMSG
+        ret
+
+msg_banner:     db      "WIDTH - TEXT COLUMNS 40/80", 13, 10, 0
+msg_usage:      db      "USAGE: WIDTH [40|80]", 13, 10, 0
+msg_nomode:     db      "WIDTH: NO WIDTH MODE ON THIS MACHINE", 13, 10, 0

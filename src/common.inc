@@ -218,7 +218,7 @@ SYS_ENV         equ     05fh            ; PATH/LIBPATH/cwd (3.7.4)
 ; dimensions, palette; the graphic layer (0x70-0x7F) owns
 ; drawing primitives into the graphics plane. Numbers not
 ; listed here are reserved for their layer (palette/mode
-; control in 0x62-0x6F, line/blit/glyph in 0x72-0x7F, the
+; control in 0x63-0x6F, line/blit/glyph in 0x72-0x7F, the
 ; graphic-driver roadmap 42 / font roadmap 136 territory)
 ; and answer SYSCAP 2 until implemented. SYSVER is 2 from
 ; this wave; a v1 kernel answers SYSCAP 2 for all of these.
@@ -227,6 +227,15 @@ SYS_DISP_GRAM   equ     060h            ; A = 0 hide / 1 show
                                         ; graphics plane;
                                         ; carry = no plane /
                                         ; bad argument.
+                                        ; BC/DE/HL preserved
+SYS_DISP_MODE   equ     062h            ; A = 40 / 80 text
+                                        ; columns (roadmap 232,
+                                        ; spec 13.5); clears the
+                                        ; screen, cursor home.
+                                        ; -> A = 0, carry clear;
+                                        ; bad argument / machine
+                                        ; without the mode:
+                                        ; carry set, A kept.
                                         ; BC/DE/HL preserved
 SYS_DISP_INFO   equ     061h            ; -> B = text cols,
                                         ; C = text rows,

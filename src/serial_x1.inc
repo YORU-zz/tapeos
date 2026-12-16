@@ -338,6 +338,12 @@ cursor_hook:
 ; ---------------------------------------------------------------
 ; Work area (inside the shell body, like the other X1 vars)
 ; ---------------------------------------------------------------
+        IF      DEFINED NUCLEUS
+ser_ready       equ     0e2e7h         ; 232 shrink hole cells
+brk_flag        equ     0e2e8h         ; (GTLEDIT seat tail,
+rt_ptr          equ     0e2f2h         ; boot-cleared) and the
+rt_buf          equ     0e362h         ; NAMEBUF tail hole (6B)
+        ELSE
 ser_ready:
         db      0
 brk_flag:
@@ -346,4 +352,5 @@ rt_ptr:
         dw      0
 rt_buf:
         ds      6
+        ENDIF
 ; (date_buf moved to cmd_date.inc in roadmap 163-S2.)

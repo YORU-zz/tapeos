@@ -202,7 +202,8 @@ i_conout:
         call    wr_cell
         ld      a, (cur_x)
         inc     a
-        cp      SCRW
+        ld      hl, scr_w               ; wrap at the current
+        cp      (hl)                    ; width (40/80, 232)
         jr      c, co_setx
         xor     a
         ld      (cur_x), a
@@ -374,17 +375,23 @@ i_clrscr:
         ld      hl, 0
         ld      de, 2048
         call    clr_range
-        xor     a
-        ld      (cur_x), a
-        ld      (cur_y), a
+        ld      hl, 0                   ; cursor home (cur_y
+        ld      (cur_x), hl             ; is cur_x + 1)
         pop     hl
         pop     de
         pop     bc
         ret
 
-; LOCATE (7): set the cursor. h = x (0..39), l = y (0..24)
+; LOCATE (7): set the cursor. h = x (0..width-1; values
+; past the current width clamp to the last column,
+; roadmap 232), l = y (0..24)
 i_locate:
+        ld      a, (scr_w)
+        dec     a
+        cp      h
+        jr      c, il_x                 ; clamp: A = width-1
         ld      a, h
+il_x:
         ld      (cur_x), a
         ld      a, l
         ld      (cur_y), a

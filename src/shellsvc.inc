@@ -402,7 +402,7 @@ i_argadr:
 ;     defined in this version, carry clear (0 = defined
 ;     but its backing absent occurs only on the MZ-80K
 ;     ROM form). BC/DE/HL preserved; Z reflects A == 0.
-;   0xF1 SYSVER: -> A = 7, carry clear. BC/DE/HL kept.
+;   0xF1 SYSVER: -> A = 8, carry clear. BC/DE/HL kept.
 ;   else: unimplemented - carry set, A and BC/DE/HL kept,
 ;     other flags kept (the i_stub convention, plus A).
 ; The MZ-80K body excludes this: its ROM owns 0008h and
@@ -428,11 +428,11 @@ syscall_entry:
         cp      024h
         jp      c, sys_iocs
         cp      040h
-        jp      c, sys_unimpl
+        jr      c, sys_unimpl
         cp      060h
         jp      c, sys_svc
         ld      hl, sys_tab
-        ld      b, 11
+        ld      b, 12
 sys_tab_lp:
         cp      (hl)
         jr      z, sys_tab_hit
@@ -468,7 +468,7 @@ sys_cap_entry:
         push    bc
         push    hl
         ld      hl, sys_tab
-        ld      b, 11
+        ld      b, 12
 sys_cap_lp:
         cp      (hl)
         jr      z, sys_cap_hit
@@ -492,7 +492,7 @@ sys_cap_yes:
         or      a
         ret
 sys_ver_entry:
-        ld      a, 7                    ; SYSVER: version 7
+        ld      a, 8                    ; SYSVER: version 8
         or      a                       ; carry clear
         ret
 sys_tab:
@@ -500,6 +500,8 @@ sys_tab:
         dw      disp_gram
         db      SYS_DISP_INFO
         dw      disp_info
+        db      SYS_DISP_MODE
+        dw      disp_mode
         db      SYS_GRF_CLEAR
         dw      grf_clear
         db      SYS_GRF_POINT
@@ -636,11 +638,13 @@ dg_bad:
 ; rows, D = gram width / 8, E = gram height / 8,
 ; A = flags (bit0: graphics plane present, bit1:
 ; palette ports), carry clear. HL preserved. Dimensions
-; are the logical TapeOS screen (40x25 text everywhere;
-; the PC-8801 CRTC's physical 80 columns are mapped to
-; the logical 40, display_pc88.inc).
+; are the logical TapeOS screen (40x25 text, or 80x25
+; after SYS_DISP_MODE on machines that carry it, roadmap
+; 232; the PC-8801 CRTC's physical 80 columns are still
+; mapped to the logical 40, display_pc88.inc).
 disp_info:
-        ld      b, SCRW
+        ld      a, (scr_w)              ; current columns
+        ld      b, a                    ; (40/80, roadmap 232)
         ld      c, SCRH
         IF      DEFINED TARGET_PC88
         ld      de, 80 * 256 + 25       ; 640x200
@@ -656,6 +660,67 @@ disp_info:
         ENDIF
         or      a                       ; carry clear
         ret
+
+; disp_mode: SYS_DISP_MODE (roadmap 232, spec 13.5).
+; A = 40 or 80 text columns. The console layer owns the
+; state (scr_w); switching clears the screen and homes
+; the cursor, so no stale 40-stride cells survive into
+; the 80-stride layout (or back). -> A = 0, carry clear;
+; bad argument or a machine without the mode: carry set,
+; A kept. BC/DE/HL preserved. X1: CRTC R0-R3 take the
+; standard 40/80 values and the 8255 port C bit6 width
+; line is driven by BSR through the control port, so the
+; tape-out / strobe bits sharing port C are undisturbed
+; (the printer's BSR precedent, prt_core.inc). The other
+; machines answer the defined failure until their
+; consumer-side width work lands (PC-8801 / MZ-80B are
+; physically 80-capable; MZ-80K/C stay 40).
+disp_mode:
+        IF      DEFINED TARGET_X1
+        cp      40
+        jr      z, dm_ok
+        cp      80
+        jr      nz, dg_bad              ; scf / ret, A kept
+dm_ok:
+        push    bc
+        push    de
+        push    hl
+        ld      (scr_w), a
+        ld      hl, dm_tab40
+        cp      80
+        jr      nz, dm_go
+        ld      hl, dm_tab80
+dm_go:
+        ld      e, 0                    ; CRTC register number
+dm_lp:
+        ld      bc, 01800h              ; CRTC address port
+        ld      a, e
+        out     (c), a
+        inc     bc                      ; 1801h: data port
+        ld      a, (hl)
+        out     (c), a
+        inc     hl
+        inc     e
+        ld      a, e
+        cp      4
+        jr      nz, dm_lp
+        ld      bc, 01a03h              ; 8255 control: BSR
+        ld      a, (hl)                 ; PC6 set (40) / reset
+        out     (c), a                  ; (80), table's 5th byte
+        call    C_CLRSCR                ; blank + cursor home
+        pop     hl
+        pop     de
+        pop     bc
+        xor     a                       ; A = 0, carry clear
+        ret
+dm_tab40:
+        db      037h, 028h, 02dh, 034h, 00dh
+dm_tab80:
+        db      06fh, 050h, 059h, 038h, 00ch
+        ELSE
+        scf                             ; no width mode here
+        ret
+        ENDIF
 
 ; grf_clear: SYS_GRF_CLEAR. Zero the whole graphics
 ; plane (all planes/pages the display switch can show).
@@ -844,14 +909,16 @@ gp_x1_mask:
         srl     a
         srl     a
         srl     a                       ; y / 8 (0..24)
-        ld      b, a
-        ld      hl, 0
-        ld      de, 40
-        or      a
-        jr      z, gp_x1_cell
-gp_x1_ylp:
-        add     hl, de
-        djnz    gp_x1_ylp
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; (y/8) * 8
+        ld      d, h
+        ld      e, l
+        add     hl, hl
+        add     hl, hl                  ; (y/8) * 32
+        add     hl, de                  ; (y/8) * 40
 gp_x1_cell:
         pop     de
         add     hl, de                  ; cell
@@ -1391,16 +1458,23 @@ fsm_tr_fail:
         pop     bc
         scf
         ret
+        IF      DEFINED NUCLEUS
+fsm_stackflag   equ     0e10fh         ; 232 shrink hole cells
+fsm_save_sp     equ     0e4fch         ; (SIGADDR tail / ENVST
+                                        ; tail; scratch, written
+                                        ; before read)
+        ELSE
 fsm_stackflag:
         db      0
 fsm_save_sp:
         dw      0
+        ENDIF
 fsm_ensure_veneer:
         ld      hl, fsmven_name
         ld      de, FSMVEN_SEAT
         ld      bc, fsmven_magic
         ld      ix, 1632
-        jp      fsm_ensure_raw
+        jr      fsm_ensure_raw
 fsmven_name:
         db      "FSMVEN    "
 fsmven_magic:
@@ -1512,7 +1586,7 @@ fsm_try_load:
         jr      nz, fsm_ld_bad          ; wrong load address
         call    fr_load_byname          ; NAMEBUF still set
         ret     c
-        jp      fsm_magic_ok
+        jr      fsm_magic_ok
 fsm_ld_bad:
         scf
         ret
@@ -1523,8 +1597,12 @@ fsm_magic_ok:
 
 fsm_loading     equ     FSMPB + 63      ; 1 while loading a module
 fsm_save_drv    equ     FSMPB + 62
+        IF      DEFINED NUCLEUS
+fsm_save_ovr    equ     0e4feh         ; ENVST tail hole (232)
+        ELSE
 fsm_save_ovr:
         dw      0
+        ENDIF
 fsm_ld_name     equ     FSMSCR + 16     ; loader cells in the scan
 fsm_ld_seat     equ     FSMSCR + 18     ; scratch (destroyed by any
 fsm_ld_magic    equ     FSMSCR + 20     ; module call, like RHIOBUF)
@@ -1600,31 +1678,30 @@ env_ready:
         jr      nc, env_bad
         or      a
         jr      z, env_get_path
-        cp      1
+        dec     a
         jr      z, env_set_path
-        cp      2
+        dec     a
         jr      z, env_get_lib
-        cp      3
+        dec     a
         jr      z, env_set_lib
-        cp      4
+        dec     a
         jr      z, env_get_cwd
-        cp      5
+        dec     a
         jr      z, env_set_cwd
         ; 6: reset defaults (force re-init next call by
         ; clearing the magic, then fall into a fresh call)
         xor     a
         ld      (ENVST), a
-        ld      a, 0
-        jp      svc_env
+        jr      svc_env                 ; A = 0: get PATH
 env_bad:
         scf
         ret
-env_get_path:
-        ld      hl, ENVST + 12
-        or      a
-        ret
 env_get_lib:
         ld      hl, ENVST + 44
+        jr      env_get_ret
+env_get_path:
+        ld      hl, ENVST + 12
+env_get_ret:
         or      a
         ret
 env_set_path:
@@ -1691,13 +1768,11 @@ env_sc_bad:
         ret
 env_cwd_root:
         xor     a
+        ld      b, 4
+env_cr_lp:
         ld      (hl), a
         inc     hl
-        ld      (hl), a
-        inc     hl
-        ld      (hl), a
-        inc     hl
-        ld      (hl), a
+        djnz    env_cr_lp
         pop     de
         pop     bc
         ret

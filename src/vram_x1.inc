@@ -8,28 +8,28 @@
 ;   all destroy bc only (a as documented)
 ; ---------------------------------------------------------------
 rd_chr:
-        ld      e, 030h
+        ld      b, 030h
         jr      rd_cell
 rd_att:
-        ld      e, 020h
+        ld      b, 020h
 rd_cell:
         ld      c, l
         ld      a, h
-        add     a, e
+        add     a, b
         ld      b, a
         in      a, (c)
         ret
 
 wr_chr2:
-        ld      e, 030h
+        ld      b, 030h
         jr      wr_raw
 wr_att2:
-        ld      e, 020h
+        ld      b, 020h
 wr_raw:
         push    af
         ld      c, l
         ld      a, h
-        add     a, e
+        add     a, b
         ld      b, a
         pop     af
         out     (c), a

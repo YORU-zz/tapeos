@@ -56,6 +56,7 @@ kern_boot_front:
         call    front_evict_emm         ; golden copy (failure is
                                         ; tolerated: the media tier
                                         ; still works)
+fe_go_front:
         ld      hl, kern_front_failed
         push    hl
         jp      FRONT_ENTRY
@@ -331,9 +332,7 @@ mon_f:
         call    front_load
         jr      c, mon_q
         call    front_evict_emm         ; refresh the golden copy
-        ld      hl, kern_front_failed
-        push    hl
-        jp      FRONT_ENTRY
+        jp      fe_go_front
 mon_h:
         ld      hl, msg_monhelp
         jr      mon_print
@@ -341,7 +340,7 @@ mon_q:
         ld      hl, msg_monq
 mon_print:
         call    C_PRTMSG
-        jp      mon_loop
+        jr      mon_loop
 
 ; mon_name: parse a file name (up to 10 chars, upcased,
 ; space-padded) into NAMEBUF. HL = rest of line. Carry =
@@ -359,10 +358,8 @@ mn_go:
         ld      b, 10
 mn_lp:
         ld      a, (hl)
-        or      a
-        jr      z, mn_pad
-        cp      ' '
-        jr      z, mn_pad
+        cp      ' ' + 1                 ; NUL / space / control
+        jr      c, mn_pad               ; ends the name
         call    upcase
         ld      (de), a
         inc     hl
@@ -446,6 +443,12 @@ fe_blks:
                                         ; a 0 count would make djnz loop 256x)
         ret
 fe_wrblk:
+        xor     a                       ; direction: write
+        jr      feb_blk
+fe_rdblk:
+        ld      a, 1                    ; direction: read
+feb_blk:
+        ld      (fe_dir), a
         push    bc
         push    de
         push    hl
@@ -453,34 +456,23 @@ fe_wrblk:
         ld      bc, EMM_D
         xor     a
         ld      (fe_cnt), a
-fwb_lp:
+feb_lp1:
+        ld      a, (fe_dir)
+        or      a
+        jr      nz, feb_rd
         ld      a, (hl)
         inc     hl
         out     (c), a
-        ld      a, (fe_cnt)
-        inc     a
-        ld      (fe_cnt), a
-        jr      nz, fwb_lp
-        pop     hl
-        pop     de
-        pop     bc
-        ret
-fe_rdblk:
-        push    bc
-        push    de
-        push    hl
-        call    emm_setblk
-        ld      bc, EMM_D
-        xor     a
-        ld      (fe_cnt), a
-frb_lp:
+        jr      feb_nxt
+feb_rd:
         in      a, (c)
         ld      (hl), a
         inc     hl
+feb_nxt:
         ld      a, (fe_cnt)
         inc     a
         ld      (fe_cnt), a
-        jr      nz, frb_lp
+        jr      nz, feb_lp1
         pop     hl
         pop     de
         pop     bc
@@ -518,28 +510,26 @@ fei_bad:
 
 ; ---------------------------------------------------------------
 ; Data (nucleus-private; the front never touches these).
+; Roadmap 232 nucleus shrink: the state cells live in the
+; GTLEDIT seat tail hole (boot-cleared, boot_x1.inc), like
+; the 194 scratch-cell moves. fe_prog = 1 while a program
+; is resident at FRONT_BASE (the front was overwritten by
+; an overlapping R load); the nucleus must NOT restore
+; the front yet - the user runs the program with G from
+; the monitor, and the front is restored when the program
+; returns (roadmap 163-S2).
 ; ---------------------------------------------------------------
-front_len:
-        dw      0                       ; front image length (bytes)
-front_loaded:
-        db      0                       ; 1 = a front is loaded
-fe_prog:
-        db      0                       ; 1 = a program is resident at
-                                        ; FRONT_BASE (the front was
-                                        ; overwritten by an overlapping
-                                        ; R load); the nucleus must
-                                        ; NOT restore the front yet -
-                                        ; the user runs the program
-                                        ; with G from the monitor, and
-                                        ; the front is restored when
-                                        ; the program returns (roadmap
-                                        ; 163-S2)
-fe_emmok:
-        db      0                       ; 1 = EMM golden copy present
-fe_nblk:
-        dw      0                       ; RAMDISK eviction start block
+front_len       equ     0e2e0h         ; front image length (2B)
+front_loaded    equ     0e2e2h         ; 1 = a front is loaded
+fe_prog         equ     0e2e3h
+fe_emmok        equ     0e2e4h         ; 1 = EMM golden copy present
+fe_nblk         equ     0e2f4h         ; RAMDISK eviction start (2B)
 fe_cnt:
         db      0                       ; EMM block-copy byte counter
+fe_dir          equ     0e367h         ; block-copy direction
+                                        ; (rt_buf tail byte;
+                                        ; RTGET scratch is not
+                                        ; live across an eviction)
 fe_name:
         db      "SHELL     "
         IF      DEFINED EMMPOOL
@@ -573,15 +563,15 @@ epool_load:
 epl_bad:
         scf
         ret
-ep_drvtab:
-        dw      0                       ; EPOOL service table
+ep_drvtab       equ     0e2e5h         ; EPOOL service table (2B,
+                                        ; 232 shrink hole cell)
 fe_epname:
         db      "EPOOL     "
         ENDIF
 msg_frontfail:
         db      "SVC MISMATCH", 13, 10, 0
 msg_mon:
-        db      "NO FRONT - MINIMAL MONITOR", 13, 10, 0
+        db      "NO FRONT - MONITOR", 13, 10, 0
 ; The monitor prompt is byte-identical to the shell front's
 ; (CRLF + "> ", data_x1.inc msg_prompt), and msg_monq /
 ; msg_monhelp carry no trailing CRLF like the front's
@@ -592,6 +582,6 @@ msg_mon:
 msg_monprompt:
         db      13, 10, "> ", 0
 msg_monhelp:
-        db      "R name: load + run, G/J addr [args]: run, F: retry front, H: help", 0
+        db      "R name, G/J addr, F front, H help", 0
 msg_monq:
         db      "?", 0

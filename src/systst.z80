@@ -25,6 +25,10 @@
 ;      geometry, PSG_TONE register readback, PSG_REG
 ;      bad register, PSG_MUTE, PCG_DEF defined failure,
 ;      register keeping
+;   +13 text width mode (roadmap 232): DISP_MODE bad
+;      argument, 80-column switch + DISP_INFO, cell
+;      placement / wrap / scroll / LOCATE clamp at the
+;      80 stride, 40-column restore
 ; The RAMDISK is re-initialised (64 blocks) and formatted;
 ; its previous contents are lost.
 ;
@@ -90,6 +94,11 @@ t6_fail:
         ld      a, 1
         ld      (STATUS + 12), a
 t7_fail:
+        call    t_width
+        jr      c, t8_fail
+        ld      a, 1
+        ld      (STATUS + 13), a
+t8_fail:
         xor     a
         ld      (cur_drv), a            ; back to FD
         ld      a, (STATUS + 5)
@@ -155,7 +164,7 @@ t_query:
         rst     008h
         db      SYS_SYSVER
         jp      c, fail
-        cp      7                        ; ENV entry (PATH/LIBPATH)
+        cp      8                        ; DISP_MODE (232)
         jp      nz, fail
         call    chk_regs
         jp      c, fail
@@ -724,6 +733,142 @@ t_psgpcg:
         or      a
         ret
 
+; ---------------------------------------------------------------
+; t_width: text width mode (roadmap 232, X1 form).
+; Leaves the console back in 40-column mode.
+; ---------------------------------------------------------------
+t_width:
+        ; bad argument: carry set, A kept, mode unchanged
+        ld      a, 41
+        rst     008h
+        db      SYS_DISP_MODE
+        jp      nc, fail
+        cp      41
+        jp      nz, fail
+        ; switch to 80: A = 0, registers kept
+        call    set_regs
+        ld      a, 80
+        rst     008h
+        db      SYS_DISP_MODE
+        jp      c, fail
+        or      a
+        jp      nz, fail
+        call    chk_regs
+        jp      c, fail
+        ; DISP_INFO reports 80x25 now
+        rst     008h
+        db      SYS_DISP_INFO
+        jp      c, fail
+        ld      a, b
+        cp      80
+        jp      nz, fail
+        ld      a, c
+        cp      25
+        jp      nz, fail
+        ; cell placement at the 80 stride: (79,0) and (0,1)
+        ld      hl, 79 * 256 + 0
+        call    C_LOCATE
+        ld      a, 'X'
+        call    C_CONOUT
+        ld      hl, 0 * 256 + 1
+        call    C_LOCATE
+        ld      a, 'Y'
+        call    C_CONOUT
+        ld      hl, 79
+        ld      a, 'X'
+        call    chk_cell
+        ld      hl, 80
+        ld      a, 'Y'
+        call    chk_cell
+        ; wrap at column 80: ABCD from (78,2)
+        ld      hl, 78 * 256 + 2
+        call    C_LOCATE
+        ld      hl, msg_abcd
+        call    C_PRTMSG
+        ld      hl, 2 * 80 + 78
+        ld      a, 'A'
+        call    chk_cell
+        ld      hl, 2 * 80 + 79
+        ld      a, 'B'
+        call    chk_cell
+        ld      hl, 3 * 80
+        ld      a, 'C'
+        call    chk_cell
+        ld      hl, 3 * 80 + 1
+        ld      a, 'D'
+        call    chk_cell
+        ; LOCATE clamps x to the last column (79)
+        ld      hl, 100 * 256 + 0
+        call    C_LOCATE
+        ld      a, 'Z'
+        call    C_CONOUT
+        ld      hl, 79
+        ld      a, 'Z'
+        call    chk_cell
+        ; scroll at the 80 stride: S on the last line
+        ; moves up one line on LF, last line blanked
+        ld      hl, 0 * 256 + 24
+        call    C_LOCATE
+        ld      a, 'S'
+        call    C_CONOUT
+        call    C_CRLF
+        ld      hl, 23 * 80
+        ld      a, 'S'
+        call    chk_cell
+        ld      hl, 24 * 80
+        ld      a, ' '
+        call    chk_cell
+        ld      hl, 24 * 80 + 79
+        ld      a, ' '
+        call    chk_cell
+        ; restore 40 and verify the old stride is back
+        ld      a, 40
+        rst     008h
+        db      SYS_DISP_MODE
+        jp      c, fail
+        rst     008h
+        db      SYS_DISP_INFO
+        jp      c, fail
+        ld      a, b
+        cp      40
+        jp      nz, fail
+        ld      hl, 38 * 256 + 1
+        call    C_LOCATE
+        ld      hl, msg_abc
+        call    C_PRTMSG
+        ld      hl, 1 * 40 + 38
+        ld      a, 'A'
+        call    chk_cell
+        ld      hl, 1 * 40 + 39
+        ld      a, 'B'
+        call    chk_cell
+        ld      hl, 2 * 40
+        ld      a, 'C'
+        call    chk_cell
+        ld      hl, msg_width
+        call    C_PRTMSG
+        or      a
+        ret
+
+; chk_cell: hl = text cell offset, a = expected char.
+; Mismatch records the failure and returns from t_width
+; with carry set (the chk_cell return address is dropped).
+chk_cell:
+        push    bc
+        push    de
+        ld      e, a
+        ld      bc, 03000h              ; text VRAM port base
+        add     hl, bc
+        ld      c, l
+        ld      b, h
+        in      a, (c)
+        cp      e
+        pop     de
+        pop     bc
+        ret     z
+        pop     hl                      ; drop return address
+        jp      fail
+
 ; psg_rd: a = register -> a = value (latch 1c00h, data
 ; 1b00h). Destroys bc.
 psg_rd:
@@ -738,13 +883,16 @@ pcg_pat:        db      0ffh, 081h, 081h, 081h
 msg_magic:      db      "SYST"
 msg_pass:       db      "SYSTST PASS", 13, 10, 0
 msg_fail:       db      "SYSTST FAIL", 13, 10, 0
+msg_abcd:       db      "ABCD", 0
+msg_abc:        db      "ABC", 0
+msg_width:      db      13, 10, "WIDTH80 OK", 13, 10, 0
 msg_c:          db      "C", 0
 msg_d:          db      "D", 0
-cap_yes:        db      002h, 023h, 040h, 042h, 052h, 060h, 061h
+cap_yes:        db      002h, 023h, 040h, 042h, 052h, 060h, 061h, 062h
                 db      053h, 055h, 05bh, 05ch, 05eh, 05fh ; FS2 + ENV
                 db      070h, 071h, 080h, 081h, 082h, 090h, 091h
                 db      0f0h, 0f1h, 0ffh
-cap_unk:        db      024h, 03fh, 062h, 06fh, 072h, 07fh
+cap_unk:        db      024h, 03fh, 063h, 06fh, 072h, 07fh
                 db      083h, 08fh, 092h, 09fh
                 db      0efh, 0f2h, 0feh, 0ffh
 fname:          db      "SYSDAT    "

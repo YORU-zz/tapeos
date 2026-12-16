@@ -87,6 +87,9 @@
 #                     (TOSD program, load 0x4000; roadmap 94)
 #   capdet.bin        CAPDET capability detail driver
 #                     (TOSD program, load 0x4000; roadmap 94)
+#   width.bin         WIDTH text column switch 40/80
+#                     (TOSD program, load 0x4000;
+#                     roadmap 232)
 #   systst.bin        SYSTST RST 08H system-call layer
 #                     proof (TOSD program, load 0x4000;
 #                     roadmap 247)
@@ -402,6 +405,9 @@ PYEOF
 "$PASMO" src/imetest.z80 build/imetest.bin build/imetest.lst
 "$PASMO" src/gramon.z80 build/gramon.bin build/gramon.lst
 "$PASMO" src/gramoff.z80 build/gramoff.bin build/gramoff.lst
+# WIDTH (roadmap 232): text column mode switch 40/80 via
+# SYS_DISP_MODE; no argument reports the current width.
+"$PASMO" src/width.z80 build/width.bin build/width.lst
 # CAPSUM / CAPDET (roadmap 94): capability summary/detail
 # drivers, independent of each other (src/capdef.inc).
 "$PASMO" src/capsum.z80 build/capsum.bin build/capsum.lst
@@ -931,6 +937,7 @@ tools/putfiles build/shell.d88 --fs1 \
     build/ime.bin IME 0x4000 \
     build/gramon.bin GRAMON 0x4000 \
     build/gramoff.bin GRAMOFF 0x4000 \
+    build/width.bin WIDTH 0x4000 \
     build/capsum.bin CAPSUM 0x4000 \
     build/capdet.bin CAPDET 0x4000 \
     build/fsmven.bin FSMVEN 0xefa0 \
@@ -1493,6 +1500,7 @@ tools/putfiles build/uni3.d88 --fs1 \
     build/jcontst.bin JCONTST 0x4000 \
     build/ime.bin IME 0x4000 \
     build/imetest.bin IMETEST 0x4000 \
+    build/width.bin WIDTH 0x4000 \
     build/dir.bin DIR 0x4000 \
     build/tscmsh.bin TSCMSH 0x4000 \
     src/shbody.scm SHBODY.SCM 0

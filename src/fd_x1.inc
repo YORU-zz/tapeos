@@ -722,7 +722,7 @@ fd_xfer:
         call    fd_xfer1
         ret     nc              ; switched: keep selection
         call    fd_toggle       ; restore (and resync)
-        jp      fd_xfer1        ; final attempt, carry out
+        jr      fd_xfer1        ; final attempt, carry out
 
 ; fd_toggle: flip (fd_media) and apply it to the FDC by
 ; reading 0ffeh (2HD) or 0fffh (2D). destroys af, bc.

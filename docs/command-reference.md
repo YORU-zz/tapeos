@@ -461,6 +461,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 | RMM／BLINK／KEYMON | 常駐モジュール基盤、行入力カーソル点滅、サンプル | shell.d88 | [programs/rmm.md](programs/rmm.md) |
 | IME | ローマ字→半角カタカナ入力（ESCトグル） | shell.d88、uni.d88、uni3.d88 | [programs/ime.md](programs/ime.md) |
 | GRAMON／GRAMOFF | グラフィック面の表示切替（GVRAM表示規約） | shell.d88、uni.d88 | [programs/gramon.md](programs/gramon.md) |
+| WIDTH | テキスト桁数の切替（40／80）・現在桁数の表示 | shell.d88、uni3.d88 | [programs/width.md](programs/width.md) |
 | CAPSUM／CAPDET | 能力サマリ／詳細表ドライバ（3値問い合わせ） | shell.d88、uni.d88 | [programs/capability.md](programs/capability.md) |
 | STDIOTST | stdio ライブラリ実証（入出力切り替え） | uni3.d88 | [programs/stdio.md](programs/stdio.md) |
 | SYSTST | システムコール層（RST 08H）実証 | shell.d88 | [syscall.md](syscall.md) |
@@ -570,6 +571,12 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 - `r gramon` → `g 4000` で表示、`r gramoff` → `g 4000` で非表示に戻します。引数は取りません。シェルへ戻った後も状態が残るのがこの2コマンドの目的です。
 - 詳細：[programs/gramon.md](programs/gramon.md)
 
+### WIDTH：テキスト桁数の切替
+
+- `r width` → `g 4000 80` で 80 桁、`g 4000 40` で 40 桁へ戻ります。引数なしは現在の桁数を表示し、引数形式は無言、`-V` はバナーです（ロードマップ232）。状態はコンソール層が保持し、標準シェル TMSH／TSHELL／TSCMSH で共通です。切替時は画面が消去されます。
+- 実体は X1 のみで、他機種は定義済み失敗です。シェルの行入力長やエディタ等の消費者追随は別項目です。
+- 詳細：[programs/width.md](programs/width.md)
+
 ### CAPSUM／CAPDET：能力問い合わせ
 
 - `r capsum` → `g 4000` で能力サマリ、`r capdet` → `g 4000` で詳細表を表示します。引数にID（0〜7）を渡すと1件だけ表示します。値は `YES`／`NO`／`UNKNOWN` の3値で、不明は無に丸めません。
@@ -584,7 +591,7 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 
 ### SYSTST：システムコール層の実証
 
-- 核サービスは `RST 08H`＋番号バイトでも呼べます（ロードマップ247。IOCS 席は番号そのまま、シェルサービスは `40H`＋入口番号、ファイル層は `41H`–`48H`／`51H`／`52H`、ディスプレイ／グラフィック層は `60H`–`61H`／`70H`–`71H`（248）、PSG／PCG層は `80H`–`82H`／`90H`–`91H`（250）、`F0H` SYSCAP、`F1H` SYSVER＝3）。既存のアドレス表直呼びと共存し、シェルの `F` コマンドは番号形式へ移行済みです。
+- 核サービスは `RST 08H`＋番号バイトでも呼べます（ロードマップ247。IOCS 席は番号そのまま、シェルサービスは `40H`＋入口番号、ファイル層は `41H`–`48H`／`51H`／`52H`、ディスプレイ／グラフィック層は `60H`–`62H`／`70H`–`71H`（248・232）、PSG／PCG層は `80H`–`82H`／`90H`–`91H`（250）、`F0H` SYSCAP、`F1H` SYSVER＝8）。既存のアドレス表直呼びと共存し、シェルの `F` コマンドは番号形式へ移行済みです。
 - `r systst` → `g 4000` で同値性・フック・ファイル層往復を実証し `SYSTST PASS` と表示します。RAMDISK を64ブロックで再初期化・整形するので従来内容は失われます。
 - 詳細：[syscall.md](syscall.md)
 

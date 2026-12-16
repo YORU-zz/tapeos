@@ -222,23 +222,45 @@ fs_cap:
         IF      NOT DEFINED FRONT_SEPARATE
 dirblk:         db      0
         ENDIF
+        IF      DEFINED NUCLEUS
+fs_drv          equ     0e932h         ; 232 shrink hole cell
+                                        ; (shared-cell tail;
+                                        ; fs_begin writes it
+                                        ; before any read)
+        ELSE
 fs_drv:         db      0
+        ENDIF
         IF      NOT DEFINED FRONT_SEPARATE
 fs_mode:        db      0
         ENDIF
-fsm_cur:        dw      0               ; mounted FSMOD registry
-                                        ; row (spec 3.7.3; valid
-                                        ; while fs_mode >= 3)
-fsm_pend:       dw      0               ; FSMOD row of a pending
-                                        ; compat ALLOC, 0 = none
-fsm_gate:       db      0               ; fsm_probe gate in flight
+        IF      DEFINED NUCLEUS
+fsm_cur         equ     0e2e9h         ; mounted FSMOD registry
+                                        ; row (2B, spec 3.7.3;
+                                        ; valid while fs_mode
+                                        ; >= 3; 232 hole cell)
+fsm_pend        equ     0e2ebh         ; FSMOD row of a pending
+                                        ; compat ALLOC (2B),
+                                        ; 0 = none
+fsm_gate        equ     0e2edh         ; fsm_probe gate in flight
+        ELSE
+fsm_cur:        dw      0
+fsm_pend:       dw      0
+fsm_gate:       db      0
+        ENDIF
         IF      NOT DEFINED FRONT_SEPARATE
 fs_nblk:        db      1
         ENDIF
 fs_expblk:      db      8
+        IF      DEFINED NUCLEUS
+fs_dstart       equ     0e2eeh         ; 232 shrink hole cells
+fs_idxrec       equ     0e2f0h         ; (GTLEDIT seat tail)
+fw_eblk         equ     0e6ffh         ; GRAMST/fr tail hole;
+                                        ; written before read
+        ELSE
 fs_dstart:      dw      0
 fs_idxrec:      dw      0
 fw_eblk:        db      0
+        ENDIF
         IF      NOT DEFINED NUCLEUS
 ri_savdrv:
         db      0

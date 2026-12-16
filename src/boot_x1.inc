@@ -27,6 +27,8 @@ clr1:
         ld      (POLLVEC), a            ; polling hook inactive
         ld      (POLLVEC + 1), a        ; (roadmap 104) and no
         ld      (GTLIN_ACT), a          ; GETLIN wait in progress
+        ld      a, SCRW                 ; text columns: 40 at
+        ld      (scr_w), a              ; boot (roadmap 232)
         IF      DEFINED FRONT_SEPARATE
         ld      a, 07h
         ld      (cur_attr), a           ; white (194: shared cell)
@@ -51,6 +53,17 @@ clrc:
         ld      (hl), a
         inc     hl
         djnz    clrc
+        ; Roadmap 232 nucleus shrink: state cells moved to
+        ; the GTLEDIT seat tail hole (0E2E0h..0E2FFh; the
+        ; engine file is 352 bytes in the 384-byte X1 seat
+        ; span, so the tail is never loaded over). Clear
+        ; them like the shared cells above.
+        ld      hl, 0e2e0h
+        ld      b, 32
+clrc2:
+        ld      (hl), a
+        inc     hl
+        djnz    clrc2
         ld      a, 1
         ld      (fs_nblk), a
         ENDIF

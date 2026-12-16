@@ -195,4 +195,12 @@ MAXREC2HD       equ     2464            ; 2HD: 77 cyl x 32 records reachable
                                         ; (roadmap 180; spec 3.7.1)
 SCRW            equ     40
 SCRH            equ     25
+scr_w           equ     0e47fh          ; current text columns
+                                        ; (40 or 80, roadmap 232,
+                                        ; spec 13.5): console-layer
+                                        ; state in the IOCS-table
+                                        ; tail hole (pt_ch at
+                                        ; 0E47Eh, SEQBUF at
+                                        ; 0E480h); boot sets 40,
+                                        ; SYS_DISP_MODE switches
 

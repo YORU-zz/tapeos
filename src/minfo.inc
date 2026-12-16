@@ -161,6 +161,13 @@ mn_dm:
         jr      nc, mn_fail             ; index pos >= total
         jr      mn_ok
 
+        IF      DEFINED NUCLEUS
+mn_buf          equ     0e2f6h         ; 232 shrink hole cells
+mn_ds           equ     0e2f8h         ; (GTLEDIT seat tail,
+mn_tot          equ     0e2fah         ; boot-cleared; every cell
+mn_pos          equ     0e2fch         ; is written before read
+mn_min          equ     0e2feh         ; within one MINFO call)
+        ELSE
 mn_buf:
         dw      0
 mn_ds:
@@ -171,3 +178,4 @@ mn_pos:
         dw      0
 mn_min:
         dw      0
+        ENDIF
