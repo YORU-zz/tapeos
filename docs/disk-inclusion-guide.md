@@ -114,17 +114,17 @@
 | HELP | HELP（0x4000）のみ | 付随ファイル依存なし |
 | KANJI | KANJI（0x4000）＋MISAKI8（FD ドライブ0上） | フォントが無い／形式が違うと `<名前> FONT NOT FOUND ON DISK` で終了。RAMDISK 上の MISAKI8 は読まない |
 | RMM / BLINK / KEYMON | RMM / BLINK / KEYMON（各 0x4000）。事前にシェルの `n i` でプール初期化 | プール未初期化は `NO MEMORY POOL (N I FIRST)`。RMM 未常駐で登録すると `NO RMM (INSTALL RMM FIRST)`。BLINK 未インストール時はカーソル点滅なし |
-| IME | IME（0x4000）。事前にシェルの `n i` でプール初期化 | プール未初期化は `NO MEMORY POOL (N I FIRST)`。EMMが無い場合は辞書のEMMコピーなしで変換のみ働く（`IME ON (NO EMM DICT)`） |
+| IME | IME（0x4000）。事前にシェルの `n i` でプール初期化、HOOKSV 導入推奨（登録者として働く。無ければ旧方式フォールバック） | プール未初期化は `NO MEMORY POOL (N I FIRST)`。EMMが無い場合は辞書のEMMコピーなしで変換のみ働く（`IME ON (NO EMM DICT)`）。JCON 併用は HOOKSV→JCON→IME→JCON 再導入の順。shell.d88／uni.d88／uni3.d88 に収録 |
 | PRT | PRT（0x4000）。サンプル PRTSMP.TXT / PRTSMP.BMP | 指定ファイルが無いと `NO FILE`。RAMDISK 上ファイルは読めない |
 | GRAMON / GRAMOFF | GRAMON / GRAMOFF（各 0x4000） | 付随ファイル依存なし。無い場合はグラフィック面の表示切替ができない（デフォルト非表示のまま。K／MDV／KSCED の表示は各プログラムが自分で有効化する） |
 | CAPSUM / CAPDET | CAPSUM / CAPDET（各 0x4000、互いに独立） | 付随ファイル依存なし。CAPDETが無くてもCAPSUMのサマリ問い合わせは完結する（表示なし構成向け）。CAPSUMが無いとサマリは引けない |
-| STDIOTST | STDIOTST（0x4000） | 付随ファイル依存なし。stdio ライブラリ自体は `src/stdiolib.inc` として使うプログラムへ組み込む形で、ディスク上の付随ファイルは要らない |
+| STDIOTST | STDIOTST（0x4000） | 付随ファイル依存なし。stdio ライブラリ自体は `src/stdiolib.inc` として使うプログラムへ組み込む形（要 `src/nmlib.inc`／`src/hooklib.inc` 先行インクルード）で、ディスク上の付随ファイルは要らない。HOOKSV 導入後なら管理者経路、無ければフォールバック経路で実証する |
 | SYSTST | SYSTST（0x4000） | 付随ファイル依存なし。番号形式のシステムコール層（ロードマップ247）を使うので新核必須。実行時にRAMDISKを64ブロックで再初期化・整形する |
 | GWDRV / GWTST | GWDRV（0x9000 プール席モジュール）/ GWTST（0x4000） | GWDRV は単体で完結（付随ファイル依存なし）。GWTST は GWDRV を先に読み込む必要がある。GWDRV は SCMCORE / CFIO / EDIS と同席で排他。uni3.d88 と shell.d88 に収録 |
 | GRAMSV / GRMTST | GRAMSV（0x9000 プール席モジュール）/ GRMTST（0x4000） | GRAMSV は単体で完結。GRMTST は GRAMSV を先に読み込む必要がある。GWDRV / SCMCORE / CFIO / EDIS と同席で排他（所有状態はワークページに残る）。uni3.d88 に収録（shell.d88 は満杯のため未収録） |
 | RDGTST | RDGTST（0x4000） | GRAM 合成 RAMDISK の実証。先に `i g 100` が必要で、そのためドライブ 0 に GRAMSV / GWDRV が必要。対象ブロックを破壊するので実行後は `i g 100` で再フォーマットする。uni3.d88 に収録 |
 | HOOKSV / HOOKTST | HOOKSV（0x4000 インストーラ、常駐体は MM プール）/ HOOKTST（0x4000） | HOOKSV は単体で完結（要 `n i`）。HOOKTST は HOOKSV 導入後に実行する。uni3.d88 に収録 |
-| JCON / JCONTST | JCON（0x4000 インストーラ、常駐体は MM プール）/ JCONTST（0x4000） | JCON は HOOKSV 必須（無いと導入拒否）。フォント／辞書は共有 EMM 割当て MDVFONT／KJDICT の再利用のみでファイル読み込み未実装のため、SKK 変換と実グリフには MDV／KSCED 系ディスクで先に割当てを作る必要がある。IME 併用時は HOOKSV→JCON→IME→JCON 再導入の順。uni3.d88 に収録（IME／KJDICT／MISAKI8 は作業盤の空きを保つため未収録） |
+| JCON / JCONTST | JCON（0x4000 インストーラ、常駐体は MM プール）/ JCONTST（0x4000） | JCON は HOOKSV 必須（無いと導入拒否）。フォント／辞書は共有 EMM 割当て MDVFONT／KJDICT の再利用のみでファイル読み込み未実装のため、SKK 変換と実グリフには MDV／KSCED 系ディスクで先に割当てを作る必要がある。IME 併用時は HOOKSV→JCON→IME→JCON 再導入の順（IME は uni3.d88 にも収録。KJDICT／MISAKI8 は未収録） |
 
 ## 容量の目安
 

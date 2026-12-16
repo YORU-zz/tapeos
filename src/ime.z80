@@ -4,9 +4,16 @@
 ; 0x4000, X1 classic only (main-memory pool + EMM pool
 ; + text VRAM seats are X1 shapes, like RMM 104).
 ;
-; Run: N I first (memory pool), R IME, then
-;   G 4000          install the resident body and hook
-;                   IOCS KEYIN / CONOUT / GETLIN
+; Run: N I first (memory pool), HOOKSV installed
+; (recommended), R IME, then
+;   G 4000          install the resident body and
+;                   register with the hook manager
+;                   (spec 2.15): KEYIN / CONOUT
+;                   stages at priority 100 (id 'I')
+;                   plus GETLIN single ownership
+;                   when free. Without HOOKSV the
+;                   legacy self-patch fallback is
+;                   used (LIFO-checked on OFF).
 ;   G 4000 OFF      unhook (body and dictionary stay;
 ;                   G 4000 re-hooks)
 ;   G 4000 QUERY    print IME state (absent / off / on)
@@ -57,9 +64,12 @@ CUR_Y           equ     0e901h          ; separated front cells)
 ; Resident body layout (offsets from body base):
 ;   +0..2 "IME", +3 version, +4 mode (0 off, 1 kana),
 ;   +5 pend_len, +6 out_len, +7 out_pos,
-;   +8 orig KEYIN, +10 orig CONOUT, +12 orig GETLIN,
+;   +8 next/original KEYIN, +10 next/original
+;   CONOUT, +12 original GETLIN (fallback only),
 ;   +14 pend_buf (4), +18 out_buf (8),
-;   +26 dict head page (2), +28 flags (bit0 EMM dict),
+;   +26 dict head page (2), +28 flags (bit0 EMM
+;   dict, bit1 manager-hooked, bit2 GETLIN owned,
+;   bit3 fallback-hooked),
 ;   +29 scratch ch, +30 scratch cnt, +31 scratch tmp,
 ;   +32 JP keyin hook, +35 JP conout hook,
 ;   +38 JP getlin hook, +41..63 reserved,
@@ -89,6 +99,7 @@ IME_TAB_LEN     equ     446
 
         include "src/arglib.inc"
         include "src/nmlib.inc"
+        include "src/hooklib.inc"
         include "src/rmminst.inc"
 
 ime_main:
@@ -106,16 +117,38 @@ ime_main:
         ld      (ime_base), hl
         call    ime_dict                ; EMM dictionary copy
         call    ime_hook
+        jp      c, im_hook_err
         ld      a, (ime_emm_ok)
         or      a
-        jp      z, im_noemm
+        jr      z, im_noemm
         ld      hl, msg_on
         call    C_PRTMSG
-        ret
+        jr      im_gl_note
 im_noemm:
         ld      hl, msg_on_noemm
         call    C_PRTMSG
-        ret
+im_gl_note:
+        ld      a, (ime_gl_owner)
+        or      a
+        ret     z
+        push    af
+        ld      hl, msg_gl_owned
+        call    C_PRTMSG
+        pop     af
+        call    C_CONOUT
+        jp      C_CRLF
+im_hook_err:
+        push    af
+        ld      hl, msg_hook_err
+        call    C_PRTMSG
+        pop     af
+        add     a, '0'
+        cp      '9' + 1
+        jr      c, im_he_out
+        add     a, 'A' - '9' - 1
+im_he_out:
+        call    C_CONOUT
+        jp      C_CRLF
 im_err:
         call    inst_err
         ret
@@ -124,16 +157,146 @@ im_usage:
         call    C_PRTMSG
         ret
 
-; ime_hook: save originals (only when not already
-; pointing at this body) and patch the three entries.
+; im_flags_hl: -> HL = &body flags byte.
+im_flags_hl:
+        ld      hl, (ime_base)
+        ld      de, IME_FLAGS
+        add     hl, de
+        ret
+
+; im_entry_is: HL = IOCS entry slot, DE = body
+; offset -> Z when the entry points at base+offset.
+im_entry_is:
+        push    hl
+        ld      hl, (ime_base)
+        add     hl, de
+        ex      de, hl                  ; de = base+offset
+        pop     hl
+        ld      a, (hl)
+        cp      e
+        ret     nz
+        inc     hl
+        ld      a, (hl)
+        cp      d
+        ret
+
+; ime_hook: register with HOOKSV when resident
+; (KEYIN/CONOUT priority 100, GETLIN ownership when
+; free - an existing owner such as JCON keeps it and
+; the IME stages serve its GETLIN through the KEYIN
+; chain). Without HOOKSV, legacy self-patch of the
+; three entries. Carry + A = error code on failure.
+; ime_gl_owner = GETLIN owner id when not ours.
+IME_ID          equ     'I'
 ime_hook:
+        xor     a
+        ld      (ime_gl_owner), a
+        call    im_flags_hl
+        bit     1, (hl)
+        ret     nz                      ; manager-hooked
+        bit     3, (hl)
+        ret     nz                      ; fallback-hooked
+        ld      hl, C_KEYIN_E + 1
+        ld      de, 32
+        call    im_entry_is
+        ret     z                       ; legacy body hooked
+        ; KEYIN stage
         ld      hl, (ime_base)
         ld      de, 32
-        add     hl, de                  ; hl = keyin hook
-        ld      de, (C_KEYIN_E + 1)
+        add     hl, de
+        ld      b, IME_ID
+        ld      c, HOOK_KEYIN
+        ld      d, 100
+        call    hook_register
+        jr      c, ih_reg_err
+        ld      (ime_next_in), hl
+        ; CONOUT stage
+        ld      hl, (ime_base)
+        ld      de, 35
+        add     hl, de
+        ld      b, IME_ID
+        ld      c, HOOK_CONOUT
+        ld      d, 100
+        call    hook_register
+        jr      c, ih_conout_err
+        ld      (ime_next_out), hl
+        ; store next trampolines in the orig slots:
+        ; the resident code calls them exactly where
+        ; it called the saved originals
+        ld      hl, (ime_base)
+        ld      de, IME_ORIGIN
+        add     hl, de
+        ld      de, (ime_next_in)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (ime_next_out)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        call    im_flags_hl
+        set     1, (hl)
+        ; GETLIN ownership when free
+        ld      hl, (ime_base)
+        ld      de, 38
+        add     hl, de
+        ld      b, IME_ID
+        call    hook_gl_acquire
+        jr      c, ih_gl_busy
+        call    im_flags_hl
+        set     2, (hl)
         or      a
-        sbc     hl, de
-        ret     z                       ; already hooked
+        ret
+ih_gl_busy:
+        cp      10
+        jr      nz, ih_gl_err
+        ld      a, d                    ; owner id
+        ld      (ime_gl_owner), a
+        or      a                       ; chains are live;
+        ret                             ; owner keeps GETLIN
+ih_gl_err:
+        ; roll the chains back out
+        push    af
+        ld      b, IME_ID
+        ld      c, HOOK_KEYIN
+        call    hook_unregister
+        ld      b, IME_ID
+        ld      c, HOOK_CONOUT
+        call    hook_unregister
+        call    im_flags_hl
+        res     1, (hl)
+        pop     af
+        scf
+        ret
+ih_conout_err:
+        push    af
+        ld      b, IME_ID
+        ld      c, HOOK_KEYIN
+        call    hook_unregister
+        pop     af
+        scf
+        ret
+ih_reg_err:
+        cp      5
+        jr      z, ih_already           ; duplicate: live
+        cp      1
+        jr      nz, ih_fail
+        jp      ime_hook_fb             ; no manager
+ih_already:
+        call    im_flags_hl
+        set     1, (hl)
+        or      a
+        ret
+ih_fail:
+        scf
+        ret
+
+; ime_hook_fb: legacy self-patch (manager absent).
+; Save originals, patch the three entries to
+; base+32/+35/+38. OFF verifies all three still
+; point here before restoring (LIFO made explicit).
+ime_hook_fb:
         ld      hl, (ime_base)
         ld      de, IME_ORIGIN
         add     hl, de
@@ -153,7 +316,6 @@ ime_hook:
         ld      (hl), e
         inc     hl
         ld      (hl), d
-        ; patch entries to base+32/+35/+38
         ld      hl, (ime_base)
         ld      de, 32
         add     hl, de
@@ -163,6 +325,9 @@ ime_hook:
         ld      (C_CONOUT_E + 1), hl
         add     hl, de
         ld      (C_GETLIN_E + 1), hl
+        call    im_flags_hl
+        set     3, (hl)
+        or      a
         ret
 
 im_off:
@@ -171,12 +336,25 @@ im_off:
         call    nm_find
         jp      c, im_absent
         ld      (ime_base), hl
+        call    im_flags_hl
+        bit     1, (hl)
+        jr      nz, im_off_mgr
+        ; fallback / legacy: all three entries must
+        ; still point at this body, else a later
+        ; patcher sits on top and restoring would
+        ; orphan it - refuse instead
+        ld      hl, C_KEYIN_E + 1
         ld      de, 32
-        add     hl, de
-        ld      de, (C_KEYIN_E + 1)
-        or      a
-        sbc     hl, de
+        call    im_entry_is
         jp      nz, im_already_off
+        ld      hl, C_CONOUT_E + 1
+        ld      de, 35
+        call    im_entry_is
+        jp      nz, im_off_refused
+        ld      hl, C_GETLIN_E + 1
+        ld      de, 38
+        call    im_entry_is
+        jp      nz, im_off_refused
         ld      hl, (ime_base)
         ld      de, IME_ORIGIN
         add     hl, de
@@ -199,11 +377,33 @@ im_off:
         ld      d, (hl)
         ex      de, hl
         ld      (C_GETLIN_E + 1), hl
+        call    im_flags_hl
+        res     3, (hl)
+        jr      im_off_done
+im_off_mgr:
+        ; order-free unregistration via the manager
+        ld      b, IME_ID
+        ld      c, HOOK_KEYIN
+        call    hook_unregister
+        ld      b, IME_ID
+        ld      c, HOOK_CONOUT
+        call    hook_unregister
+        ld      b, IME_ID
+        call    hook_gl_release          ; error ignored:
+                                        ; may not own it
+        call    im_flags_hl
+        res     1, (hl)
+        res     2, (hl)
+im_off_done:
         ld      hl, (ime_base)
         ld      de, IME_MODE
         add     hl, de
         ld      (hl), 0
         ld      hl, msg_off
+        call    C_PRTMSG
+        ret
+im_off_refused:
+        ld      hl, msg_off_refused
         call    C_PRTMSG
         ret
 im_already_off:
@@ -221,18 +421,22 @@ im_query:
         call    nm_find
         jp      c, im_absent
         ld      (ime_base), hl
+        call    im_flags_hl
+        bit     1, (hl)
+        jr      nz, im_q_hooked
+        bit     3, (hl)
+        jr      nz, im_q_hooked
+        ld      hl, C_KEYIN_E + 1
         ld      de, 32
-        add     hl, de
-        ld      de, (C_KEYIN_E + 1)
-        or      a
-        sbc     hl, de
+        call    im_entry_is
         jp      nz, im_already_off
+im_q_hooked:
         ld      hl, (ime_base)
         ld      de, IME_MODE
         add     hl, de
         ld      a, (hl)
         or      a
-        jp      z, im_q_off
+        jr      z, im_q_off
         ld      hl, msg_q_on
         call    C_PRTMSG
         ret
@@ -335,9 +539,16 @@ msg_absent:     db      "IME ABSENT", 13, 10, 0
 msg_q_on:       db      "IME KANA ON", 13, 10, 0
 msg_q_off:      db      "IME KANA OFF", 13, 10, 0
 msg_usage:      db      "USAGE: G 4000 [OFF|QUERY]", 13, 10, 0
+msg_gl_owned:   db      "IME GETLIN OWNED BY ", 0
+msg_hook_err:   db      "IME HOOK ERROR ", 0
+msg_off_refused:
+                db      "IME OFF REFUSED: LATER HOOK ON TOP", 13, 10, 0
 ime_base:       dw      0
 ime_head:       dw      0
 ime_emm_ok:     db      0
+ime_gl_owner:   db      0
+ime_next_in:    dw      0
+ime_next_out:   dw      0
 
 inst_patches:
         dw      ip1 + 1 - inst_body
@@ -372,13 +583,6 @@ inst_patches:
         dw      ip30 + 1 - inst_body
         dw      ip31 + 1 - inst_body
         dw      ip32 + 1 - inst_body
-        dw      ip33 + 1 - inst_body
-        dw      ip34 + 1 - inst_body
-        dw      ip35 + 1 - inst_body
-        dw      ip36 + 1 - inst_body
-        dw      ip37 + 1 - inst_body
-        dw      ip38 + 1 - inst_body
-        dw      ip39 + 1 - inst_body
         dw      0
 
 inst_name:      db      "IME       "
@@ -389,7 +593,7 @@ inst_magic:     db      "IME"
 ; the base into IX (call/pop), state is IX-relative,
 ; tables sit at fixed offsets, branches are relative.
 ; Absolute call/jp operands are relocated through
-; inst_patches (39 entries).
+; inst_patches (32 entries).
 ; ---------------------------------------------------------------
 inst_body:
         db      "IME", 1
@@ -998,7 +1202,7 @@ im_s4:
         xor     a
         ld      (ix + GL_LEN_OFF), a
 im_gl_loop:
-ip33:        call    im_keyin
+ip33:        call    C_KEYIN_E
         cp      00dh
         jr      z, im_gl_done
         cp      008h
@@ -1019,7 +1223,7 @@ ip33:        call    im_keyin
         ld      a, (ix + IME_CH)
         ld      (hl), a
         inc     (ix + GL_LEN_OFF)
-ip34:        call    im_conout
+ip34:        call    C_CONOUT_E
         jr      im_gl_loop
 im_gl_bs:
         ld      a, (ix + GL_LEN_OFF)
@@ -1028,11 +1232,11 @@ im_gl_bs:
         dec     a
         ld      (ix + GL_LEN_OFF), a
         ld      a, 008h
-ip35:        call    im_conout
+ip35:        call    C_CONOUT_E
         ld      a, ' '
-ip36:        call    im_conout
+ip36:        call    C_CONOUT_E
         ld      a, 008h
-ip37:        call    im_conout
+ip37:        call    C_CONOUT_E
         jr      im_gl_loop
 im_gl_done:
         ld      a, (ix + GL_LEN_OFF)
@@ -1043,9 +1247,9 @@ im_gl_done:
         add     hl, de
         ld      (hl), 0
         ld      a, 00dh
-ip38:        call    im_conout
+ip38:        call    C_CONOUT_E
         ld      a, 00ah
-ip39:        call    im_conout
+ip39:        call    C_CONOUT_E
         ld      a, (ix + GL_LEN_OFF)
         ld      l, (ix + GL_BUF_OFF)
         ld      h, (ix + GL_BUF_OFF + 1)

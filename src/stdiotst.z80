@@ -7,11 +7,19 @@
 ; the screen), print the captured bytes back in console
 ; mode, feed two key codes through KEYIN and echo
 ; them, then restore the IOCS entries and verify they
-; match the saved originals. Status signature "STDIO"
-; plus flag bytes is written at 0xE680 for the harness:
+; match the pre-init entries. When HOOKSV is resident
+; (spec 2.15) a dummy CONOUT stage is registered
+; after stdio and stdio_exit runs first: the dummy
+; must still fire afterwards (non-LIFO removal does
+; not orphan later stages - the legacy defect this
+; migration removes). Status signature "STDIO" plus
+; flag bytes is written at 0xE680 for the harness:
 ;   +5 console print done, +6 capture length,
 ;   +7 captured first byte, +8/+9 fed codes,
-;   +10 entries restored (1 = yes)
+;   +10 entries restored (1 = yes),
+;   +11 via HOOKSV (1) / fallback patch (0),
+;   +12 dummy stage fired after stdio_exit (1 = yes,
+;       manager path only; 0 on the fallback path)
 
 IOCS_BASE       equ     0e400h
 C_KEYIN         equ     IOCS_BASE + 3 * 1
@@ -35,7 +43,13 @@ st_main:
         ld      bc, 5
         ldir
 
+        ld      hl, (C_KEYIN + 1)
+        ld      (st_pre_in), hl
+        ld      hl, (C_CONOUT + 1)
+        ld      (st_pre_out), hl
         call    stdio_init
+        ld      a, (stdio_via_hook)
+        ld      (STATUS + 11), a
         ; console mode through the hook
         ld      hl, msg_console
         call    C_PRTMSG
@@ -95,15 +109,39 @@ st_replayed:
         call    C_CONOUT
         call    C_CRLF
 
-        ; restore and verify both entries
+        ; non-LIFO proof (manager path): register a
+        ; dummy CONOUT stage AFTER stdio, exit stdio
+        ; first, and check the dummy still fires.
+        ld      a, (stdio_via_hook)
+        or      a
+        jr      z, st_restore
+        ld      b, 'T'
+        ld      c, HOOK_CONOUT
+        ld      d, 150
+        ld      hl, st_dummy
+        call    hook_register
+        jr      c, st_restore
+        ld      (st_dummy_next), hl
         call    stdio_exit
+        ld      a, '!'
+        call    C_CONOUT
+        ld      a, (st_dummy_cnt)
+        ld      (STATUS + 12), a
+        ld      b, 'T'
+        ld      c, HOOK_CONOUT
+        call    hook_unregister
+        jr      st_verify
+st_restore:
+        call    stdio_exit
+st_verify:
+        ; verify both entries match the pre-init ones
         ld      hl, (C_KEYIN + 1)
-        ld      de, (stdio_orig_in)
+        ld      de, (st_pre_in)
         or      a
         sbc     hl, de
         jr      nz, st_done
         ld      hl, (C_CONOUT + 1)
-        ld      de, (stdio_orig_out)
+        ld      de, (st_pre_out)
         or      a
         sbc     hl, de
         jr      nz, st_done
@@ -123,4 +161,22 @@ msg_feed:       db      "FEED:", 0
 msg_done:       db      "STDIO DONE", 0
 feed_text:      db      "xy"
 
+        include "src/nmlib.inc"
+        include "src/hooklib.inc"
         include "src/stdiolib.inc"
+
+; dummy CONOUT stage for the non-LIFO proof
+st_dummy:
+        push    af
+        push    hl
+        ld      a, (st_dummy_cnt)
+        inc     a
+        ld      (st_dummy_cnt), a
+        ld      hl, (st_dummy_next)
+        ex      (sp), hl
+        pop     af
+        ret                             ; tail-jump to next
+st_dummy_cnt:   db      0
+st_dummy_next:  dw      0
+st_pre_in:      dw      0
+st_pre_out:     dw      0

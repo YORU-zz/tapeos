@@ -9,13 +9,23 @@
 ; stay with the shell.
 ;
 ; Insertion point (decided 2026-12-14, see the report):
-; the IOCS jump table itself. The table lives in RAM
-; (X1/PC-8801 0xE400, MZ 0xC400) as 3-byte JP entries,
-; so stdio_init saves the KEYIN (1) and CONOUT (2)
-; targets and patches the two entries to the library
-; trampolines; stdio_exit restores them. PRTMSG, CRLF
-; and GETLIN call through the same table, so they are
-; redirected together with the primitive entries.
+; the IOCS jump table itself. Since the hook-manager
+; consumer migration (2026-12-16, spec 2.15) the
+; library registers its KEYIN / CONOUT trampolines
+; with HOOKSV as a priority-200 stage (id 'S', the
+; outermost session layer: file input/output does not
+; pass the IME / JCON local stages) and console mode
+; calls the "next" trampoline. Registration and
+; unregistration are order-free, so stdio_exit can
+; no longer orphan a stage installed after it (the
+; legacy self-patch LIFO defect). When HOOKSV is not
+; resident (no name service / MM pool, e.g. MZ), the
+; hooklib fallback self-patches the two entries and
+; stdio_exit refuses with carry + A = 11 while a
+; later patcher sits on top, instead of silently
+; orphaning it. PRTMSG, CRLF and GETLIN call through
+; the same table, so they are redirected together
+; with the primitive entries.
 ; This is a different layer from the RMM polling hook
 ; (roadmap 104, spec 2.9): that hook lives inside the
 ; nucleus KEYIN wait loop, and console mode here calls
@@ -25,6 +35,8 @@
 ;
 ; The including program defines, before the include:
 ;   IOCS_BASE   IOCS table address (0xE400 / 0xC400)
+; and includes src/nmlib.inc and src/hooklib.inc
+; before this file (the hook-manager client).
 ;
 ; Modes (input and output independently):
 ;   0 console   original IOCS entry (default)
@@ -40,12 +52,20 @@
 ;               A = code, preserve BC/DE/HL.
 ;
 ; Routines (destroy AF/BC/DE/HL unless noted):
-;   stdio_init      save + patch entries, modes =
+;   stdio_init      register with HOOKSV (or the
+;                   fallback self-patch), modes =
 ;                   console, buffers empty. Calling
-;                   it again while active is a no-op
-;                   (the trampolines are never saved
-;                   as the "originals").
-;   stdio_exit      restore entries and modes.
+;                   it again while active is a no-op.
+;                   Carry + A = code when registration
+;                   fails for a reason other than an
+;                   absent manager (duplicate id /
+;                   chain full); nothing is patched
+;                   then and stdio stays inactive.
+;   stdio_exit      unregister / restore, modes
+;                   reset. Carry + A = 11 when the
+;                   fallback path cannot restore
+;                   because a later patcher is on
+;                   top (stdio stays active).
 ;   stdio_set_out   A = mode, HL = handler (mode 2)
 ;   stdio_set_in    A = mode, HL = handler (mode 2)
 ;   stdio_feed      HL = source, BC = length: copy
@@ -61,18 +81,54 @@
 STDIO_KEYIN     equ     IOCS_BASE + 3 * 1
 STDIO_CONOUT    equ     IOCS_BASE + 3 * 2
 
+STDIO_ID        equ     'S'
+STDIO_PRIO      equ     200
+
 stdio_init:
         ld      a, (stdio_active)
         or      a
         ret     nz                      ; already installed
-        ld      hl, (STDIO_KEYIN + 1)
-        ld      (stdio_orig_in), hl
-        ld      hl, (STDIO_CONOUT + 1)
-        ld      (stdio_orig_out), hl
+        ; KEYIN stage first; on failure nothing sticks
+        ld      b, STDIO_ID
+        ld      c, HOOK_KEYIN
+        ld      d, STDIO_PRIO
         ld      hl, stdio_keyin
-        ld      (STDIO_KEYIN + 1), hl
+        call    hook_register
+        jr      c, si_reg_err
+        ld      (stdio_orig_in), hl     ; next trampoline
+        ld      b, STDIO_ID
+        ld      c, HOOK_CONOUT
+        ld      d, STDIO_PRIO
         ld      hl, stdio_conout
-        ld      (STDIO_CONOUT + 1), hl
+        call    hook_register
+        jr      c, si_conout_err
+        ld      (stdio_orig_out), hl
+        ld      a, 1
+        ld      (stdio_via_hook), a
+        jr      si_done
+si_conout_err:
+        push    af
+        ld      b, STDIO_ID
+        ld      c, HOOK_KEYIN
+        call    hook_unregister         ; roll back
+        pop     af
+        scf
+        ret
+si_reg_err:
+        cp      1
+        jr      nz, si_fail             ; real error: report
+        ; no HOOKSV resident: fallback self-patch.
+        ; hook_fb_orig_* become the console targets.
+        ld      hl, stdio_keyin
+        ld      de, stdio_conout
+        call    hook_fb_install
+        ld      hl, (hook_fb_orig_in)
+        ld      (stdio_orig_in), hl
+        ld      hl, (hook_fb_orig_out)
+        ld      (stdio_orig_out), hl
+        xor     a
+        ld      (stdio_via_hook), a
+si_done:
         xor     a
         ld      (stdio_in_mode), a
         ld      (stdio_out_mode), a
@@ -82,18 +138,37 @@ stdio_init:
         ld      (stdio_ovf), a
         inc     a
         ld      (stdio_active), a
+        or      a                       ; carry clear
+        ret
+si_fail:
+        scf
         ret
 
 stdio_exit:
         ld      a, (stdio_active)
         or      a
         ret     z
-        ld      hl, (stdio_orig_in)
-        ld      (STDIO_KEYIN + 1), hl
-        ld      hl, (stdio_orig_out)
-        ld      (STDIO_CONOUT + 1), hl
+        ld      a, (stdio_via_hook)
+        or      a
+        jr      z, se_fallback
+        ; manager path: order-free unregistration
+        ld      b, STDIO_ID
+        ld      c, HOOK_KEYIN
+        call    hook_unregister
+        ld      b, STDIO_ID
+        ld      c, HOOK_CONOUT
+        call    hook_unregister
+        jr      se_done
+se_fallback:
+        call    hook_fb_remove
+        ret     c                       ; A = 11: a later
+                                        ; patcher is on top;
+                                        ; stay active, do not
+                                        ; orphan it
+se_done:
         xor     a
         ld      (stdio_active), a
+        ld      (stdio_via_hook), a
         ld      (stdio_in_mode), a
         ld      (stdio_out_mode), a
         ret
@@ -236,6 +311,8 @@ ski_eof:
 
 ; --- state + the 128-byte buffer array ---
 stdio_active:   db      0
+stdio_via_hook: db      0               ; 1 = HOOKSV stage,
+                                        ; 0 = fallback patch
 stdio_in_mode:  db      0
 stdio_out_mode: db      0
 stdio_in_len:   db      0

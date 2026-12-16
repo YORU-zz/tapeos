@@ -441,10 +441,10 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 | TVI | 小さい vi 風スクリーンエディタ（単一バッファ、EMM 不要） | shell.d88、fd.d88 | [programs/tvi.md](programs/tvi.md) |
 | TSHELL | 小さいシェル（単純コマンドライン、EMM 不要） | shell.d88、fd.d88、uni3.d88 | [programs/tshell.md](programs/tshell.md) |
 | RMM／BLINK／KEYMON | 常駐モジュール基盤、行入力カーソル点滅、サンプル | shell.d88 | [programs/rmm.md](programs/rmm.md) |
-| IME | ローマ字→半角カタカナ入力（ESCトグル） | shell.d88 | [programs/ime.md](programs/ime.md) |
+| IME | ローマ字→半角カタカナ入力（ESCトグル） | shell.d88、uni.d88、uni3.d88 | [programs/ime.md](programs/ime.md) |
 | GRAMON／GRAMOFF | グラフィック面の表示切替（GVRAM表示規約） | shell.d88、uni.d88 | [programs/gramon.md](programs/gramon.md) |
 | CAPSUM／CAPDET | 能力サマリ／詳細表ドライバ（3値問い合わせ） | shell.d88、uni.d88 | [programs/capability.md](programs/capability.md) |
-| STDIOTST | stdio ライブラリ実証（入出力切り替え） | shell.d88 | [programs/stdio.md](programs/stdio.md) |
+| STDIOTST | stdio ライブラリ実証（入出力切り替え） | uni3.d88 | [programs/stdio.md](programs/stdio.md) |
 | SYSTST | システムコール層（RST 08H）実証 | shell.d88 | [syscall.md](syscall.md) |
 | GWDRV／GWTST | GRAM 窓ドライバ（4KB窓越し読み書き）と実証 | shell.d88、uni3.d88 | [programs/gwdrv.md](programs/gwdrv.md) |
 | GRAMSV／GRMTST | GRAM リソース管理層（所有・調停）と実証 | uni3.d88 | [programs/gramsv.md](programs/gramsv.md) |
@@ -538,8 +538,8 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 
 ### IME：ローマ字→半角カタカナ入力
 
-- `n i` でプール初期化後、`r ime` → `g 4000` で常駐し、ESC（Ctrl+ESCも同コード）でかなモードをトグルします。かなモードではシェルの行入力でも KEYIN を使うプログラムでもローマ字が半角カタカナ（0xA1〜0xDF）になります。`g 4000 off` でフック解除、`g 4000 query` で状態表示です。引数規約適合です。
-- CONOUT／GETLIN もフックし、半角カタカナの表示（VRAM直書き）と行入力への取り込みを可能にします。インストール中は GTLEDIT の行内編集は使えず、ESC は消費されます。変換表は EMM 名前領域 `IMEDICT` へも書かれます（EMM無しでも変換は働きます）。X1 classic のみです。
+- `n i` でプール初期化し HOOKSV 導入後、`r ime` → `g 4000` で常駐し（HOOKSV 無しでは旧方式フォールバック）、ESC（Ctrl+ESCも同コード）でかなモードをトグルします。かなモードではシェルの行入力でも KEYIN を使うプログラムでもローマ字が半角カタカナ（0xA1〜0xDF）になります。`g 4000 off` でフック解除、`g 4000 query` で状態表示です。引数規約適合です。
+- HOOKSV の KEYIN／CONOUT 段（優先度100）として登録され、GETLIN は空いていれば単一所有します（JCON 所有時は段のみ登録し所有者を表示）。半角カタカナの表示（VRAM直書き）と行入力への取り込みが可能です。GETLIN 所有中は GTLEDIT の行内編集は使えず、ESC は消費されます。変換表は EMM 名前領域 `IMEDICT` へも書かれます（EMM無しでも変換は働きます）。X1 classic のみです。
 - 詳細：[programs/ime.md](programs/ime.md)
 
 ### GRAMON／GRAMOFF：グラフィック面の表示切替
@@ -556,8 +556,8 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 
 ### STDIOTST：標準入出力の切り替え
 
-- stdio ライブラリ（ロードマップ103、`src/stdiolib.inc`）は IOCS の KEYIN／CONOUT 入口を差し替え、入力・出力を独立にコンソール／バッファ／カスタムハンドラへ切り替えます。リダイレクトの受け口で、シェル側意味論は TSCMSH の領分です。
-- `r stdiotst` → `g 4000` でコンソール表示・捕捉・再生・供給・復帰確認を一続きで実行します。
+- stdio ライブラリ（ロードマップ103、`src/stdiolib.inc`）は HOOKSV へ優先度200で登録され（不在時はフォールバック自前パッチ、解除時の LIFO 違反はエラー11で拒否）、入力・出力を独立にコンソール／バッファ／カスタムハンドラへ切り替えます。リダイレクトの受け口で、シェル側意味論は TSCMSH の領分です。
+- `r stdiotst` → `g 4000` でコンソール表示・捕捉・再生・供給・復帰確認を実行します。HOOKSV 導入後なら非 LIFO 解除で後続段が孤児化しないことも確認します。
 - 詳細：[programs/stdio.md](programs/stdio.md)
 
 ### SYSTST：システムコール層の実証
@@ -587,15 +587,15 @@ TapeOS のシェル組み込みコマンドと、ディスク上の全プログ�
 ### HOOKSV／HOOKTST：フック管理者
 
 - IOCS KEYIN／CONOUT の変換チェーンと GETLIN 単一所有の管理者です（仕様 §2.15）。モジュール側常駐（RMM 型）で核は不変。登録者は優先度付きチェーンへ入り、登録時に渡される「次」トランポリンで下流へ届きます。登録・解除は順序自由で、旧方式の解除順序違反による黙った孤児化を防ぎます。
-- `n i` → `r hooksv` → `g 4000` で導入、`g 4000 LIST` で照会表示、`g 4000 STOP` で停止（登録保持）。旧方式の層（現行 IME／stdio）より先に導入してください。
-- `r hooktst` → `g 4000` でダミー登録者による8群の実証が走り `HOOKTST PASS` と表示します。IME／stdio の管理者経由化は消費者追随として別途行われます。
+- `n i` → `r hooksv` → `g 4000` で導入、`g 4000 LIST` で照会表示、`g 4000 STOP` で停止（登録保持）。IME／stdio／JCON は登録者として移行済みです。旧方式で自前パッチした層より先に導入してください。
+- `r hooktst` → `g 4000` でダミー登録者による8群の実証が走り `HOOKTST PASS` と表示します。
 - 詳細：[programs/hooksv.md](programs/hooksv.md)
 
 ### JCON／JCONTST：日本語コンソールドライバ
 
 - HOOKSV の登録者として働く日本語コンソールドライバです（仕様 §2.16）。SJIS ペアを全角2セルで表示し（MISAKI8 横倍角。漢字 ROM は当面不使用で、これは主人公構成とのズレです）、GETLIN 行入力で SKK 方式のかな漢字変換ができます。IME は吸収せずチェーンの下流として利用します。
 - `n i` → `r hooksv` → `g 4000` → `r jcon` → `g 4000` で導入、`g 4000 QUERY` で照会、`g 4000 OFF` で解除（照会・解除の前に毎回 `r jcon`）。HOOKSV が無い環境では導入を拒否し、GRAM 他所有時も所有者を表示して拒否します。
-- フォント／辞書は共有 EMM 割当て `MDVFONT`／`KJDICT` の再利用のみで、ファイル読み込みは未実装です。先に MDV／KSCED で割当てを作ってください。無ければ〓表示・かな確定のみに縮退します。IME 併用時の導入順序は HOOKSV→JCON→IME→JCON 再導入です。
+- フォント／辞書は共有 EMM 割当て `MDVFONT`／`KJDICT` の再利用のみで、ファイル読み込みは未実装です。先に MDV／KSCED で割当てを作ってください。無ければ〓表示・かな確定のみに縮退します。IME 併用時の導入順序は HOOKSV→JCON→IME→JCON 再導入です（GETLIN は JCON が所有し、IME は変換段として登録されます。再導入は IME 本体解決のため）。
 - `r jcontst` → `g 4000` で6群の実証が走り `JCONTST PASS` と表示します（引数 `SKK` で変換確定も検査）。
 - 詳細：[programs/jcon.md](programs/jcon.md)
 

@@ -344,8 +344,12 @@ PYEOF
 "$PASMO" src/blink.z80 build/blink.bin build/blink.lst
 "$PASMO" src/keymon.z80 build/keymon.bin build/keymon.lst
 # IME (roadmap 139, romaji -> halfwidth katakana):
-# resident body in the named MM pool, IOCS KEYIN /
-# CONOUT / GETLIN hooks, dictionary copy in EMM.
+# resident body in the named MM pool, HOOKSV
+# registrant (KEYIN/CONOUT priority 100 + GETLIN
+# ownership when free; legacy self-patch fallback
+# without HOOKSV), dictionary copy in EMM. Packed
+# on shell.d88 / uni.d88 (fallback path) and
+# uni3.d88 (with HOOKSV/JCON).
 "$PASMO" src/ime.z80 build/ime.bin build/ime.lst
 "$PASMO" src/imetest.z80 build/imetest.bin build/imetest.lst
 "$PASMO" src/gramon.z80 build/gramon.bin build/gramon.lst
@@ -534,8 +538,15 @@ PY
 # run after I G 100; packed on uni3.d88 with GRAMSV/GWDRV.
 "$PASMO" src/rdgtst.z80 build/rdgtst.bin build/rdgtst.lst
 # STDIOTST (roadmap 103, stdio hook library demo):
-# src/stdiolib.inc interposes on the IOCS KEYIN/CONOUT
-# entries; the demo proves console/capture/feed/restore.
+# packed on uni3.d88 only since the hook-consumer
+# migration (IME/STDIOTST growth overflowed the
+# exactly-full shell.d88; the fallback path is
+# exercised by running it before HOOKSV install).
+# src/stdiolib.inc registers with HOOKSV (priority
+# 200, fallback self-patch without it); the demo
+# proves console/capture/feed/restore plus, on the
+# manager path, non-LIFO removal not orphaning a
+# later stage.
 "$PASMO" src/stdiotst.z80 build/stdiotst.bin build/stdiotst.lst
 # DBGOVL (roadmap 109): the debug stub's loaded part.  The
 # resident core stays in the nucleus; the overlay is loaded
@@ -798,7 +809,6 @@ tools/putfiles build/shell.d88 --fs1 \
     build/gramoff.bin GRAMOFF 0x4000 \
     build/capsum.bin CAPSUM 0x4000 \
     build/capdet.bin CAPDET 0x4000 \
-    build/stdiotst.bin STDIOTST 0x4000 \
     build/systst.bin SYSTST 0x4000 \
     build/fsmven.bin FSMVEN 0xefa0 \
     build/fs2mod.bin FS2MOD 0xd000 \
@@ -1287,6 +1297,8 @@ tools/putfiles build/uni3.d88 --fs1 \
     build/hooktst.bin HOOKTST 0x4000 \
     build/jcon.bin JCON 0x4000 \
     build/jcontst.bin JCONTST 0x4000 \
+    build/ime.bin IME 0x4000 \
+    build/imetest.bin IMETEST 0x4000 \
     build/dir.bin DIR 0x4000 \
     build/tscmsh.bin TSCMSH 0x4000 \
     src/shbody.scm SHBODY.SCM 0
