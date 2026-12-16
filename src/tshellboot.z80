@@ -1,15 +1,22 @@
 ; tshellboot.z80 - relocator stub for TSHELL (small shell).
 ; Loaded at 0x4000 as the head of the TSHELL file; copies
 ; the fixed-size body image that follows it to the resident
-; seat 0xD800 and jumps there. The body (src/tshell.z80)
-; is assembled at 0xD800 so it can launch child programs
+; seat 0xD600 and jumps there. The body (src/tshell.z80)
+; is assembled at 0xD600 so it can launch child programs
 ; at 0x4000 and survive their return, with no EMM needed
 ; (stock X1). Copy length is the seat capacity; the build
 ; pads the body to exactly that size.
+; Head is the spec 3.7.5 exec header (18 bytes, kind
+; TSHE): jr +16 lands on the relocator, so a loader
+; that knows nothing of the header still runs it.
         org     04000h
-        ld      hl, 04010h              ; body follows stub
+        jr      tsb_go
+        db      'A', 1, "TSHE", 0, 0
+        ds      8, 0
+tsb_go:
+        ld      hl, 04022h              ; body follows stub
         ld      de, 0d600h
         ld      bc, 00980h
         ldir
         jp      0d600h
-        ds      04010h - $
+        ds      04022h - $

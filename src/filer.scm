@@ -41,7 +41,7 @@
 (define (ex pg2 ar) (clear) ((lambda (r) (if r (begin (set! ms "back") (ld))) r) (exec-program pg2 ar)))
 (define (no) (set! ms "none"))
 (define (di) (set! ms "dir"))
-(define (rn) (if (= nn 0) (no) (if (dy (ce)) (begin (set! cp (jp (cn))) (set! cu 0) (set! ms "") (ld)) (if (= (lp (ce)) 0) (set! ms "data: not run") (if (ex (pa (cn)) "") #f (set! ms "not run"))))))
+(define (rn) (if (= nn 0) (no) (if (dy (ce)) (begin (set! cp (jp (cn))) (set! cu 0) (set! ms "") (ld)) (if (= (lp (ce)) 0) (if (ex "PATHRUN" (sa "-x " (pa (cn)))) #f (set! ms "data: not run")) (if (ex (pa (cn)) "") #f (set! ms "not run"))))))
 (define (up) (if (string=? cp "/") (set! ms "root") (begin (set! cp (pr cp)) (set! cu 0) (set! ms "") (ld))))
 (define (gd f) (if (= nn 0) (no) (if (dy (ce)) (di) (f (pa (cn))))))
 (define (vw) (gd vw2))

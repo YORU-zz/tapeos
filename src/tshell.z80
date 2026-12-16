@@ -871,12 +871,20 @@ sl_next:
 do_external:
         ld      hl, (cmd_ptr)
         call    set_namebuf
-        jr      c, ext_no
+        jp      c, ext_no
         ld      hl, 04000h              ; load target checked
         ld      bc, SEATEND - 04000h    ; against seat below
         call    load_prog               ; -> hl = load addr
-        jr      c, ext_pathrun
+        jp      c, ext_pathrun
         ld      (child_addr), hl
+        ld      a, (hl)                 ; #! script: let
+        cp      '#'                     ; PATHRUN dispatch
+        jr      nz, ext_direct          ; to its interpreter
+        inc     hl
+        ld      a, (hl)
+        cp      '!'
+        jr      z, ext_pathrun
+ext_direct:
         ; build ARGBUF from arg_ptr text
         ld      hl, (arg_ptr)
         call    build_argbuf

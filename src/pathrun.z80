@@ -13,16 +13,20 @@
 ;     candidate path).  This is the TMSH `r` fallback
 ;     and the manual form for module loading.
 ;   G 4000 -x NAME [ARGS...]     search and execute
-;     (ARGS become the child's argv; exit code in
+;     (spec 3.7.5: a #! first line dispatches to the
+;     named interpreter with argv [fixed?] script
+;     ARGS...; an unknown exec-header version is
+;     refused; legacy flat binaries run as before.
+;     ARGS become the child's argv; exit code in
 ;     ARGBUF+63).  This is the TSHELL exec fallback:
 ;     the ver.1 search loads FS2MOD into the 0xD000
 ;     module seat, which overlaps TSHELL's resident
 ;     seat 0xD600-0xDF7F, so -x saves the TSHELL
-;     state tail (0xDD60-0xDF5F) at 0x9800 before the
+;     state tail (0xDD60-0xDF5F) at 0xA000 before the
 ;     search and, when the child returns, reloads the
 ;     TSHELL body from disk and restores the state
 ;     before returning to the caller.  A child whose
-;     load range overlaps 0x9800-0x99FF is refused.
+;     load range overlaps 0xA000-0xA1FF is refused.
 ; Current drive for the search is the shared cur_drv
 ; cell.  Argument form only (82 convention); no
 ; arguments prints usage and exits 1.
@@ -105,7 +109,7 @@ pr_search:
         or      a
         jr      z, pr_search_go
         ld      hl, 0dd60h              ; save TSHELL state
-        ld      de, 09800h
+        ld      de, 0a000h
         ld      bc, 512
         ldir
         xor     a                       ; TSHELL's seat load
@@ -157,15 +161,20 @@ pr_found:
         call    C_CRLF
 pr_load:
         ; pre-check: load range must not overlap the
-        ; 0x9000-0x97FF seat this loader runs from
+        ; 0x9000-0x9FFF seat this loader runs from
         ld      hl, (pr_dest)
         ld      a, h
         or      l
         jr      nz, pr_dest_have
         ld      hl, (pl_f_load)
+        ld      a, h
+        or      l
+        jr      nz, pr_dest_have
+        ld      hl, 04000h              ; load 0 = data /
+                                        ; script: scratch
 pr_dest_have:
         ld      (pr_home), hl
-        ld      de, 09800h
+        ld      de, 0a000h
         or      a
         sbc     hl, de
         jr      nc, pr_do_load          ; dest >= seat end
@@ -181,7 +190,7 @@ pr_dest_have:
         or      a
         jp      z, pr_do_load
         ld      hl, (pr_home)           ; state save area
-        ld      de, 09a00h
+        ld      de, 0a200h
         or      a
         sbc     hl, de
         jr      nc, pr_do_load
@@ -189,12 +198,12 @@ pr_dest_have:
         ld      de, (pl_f_size)
         add     hl, de
         jr      c, pr_do_load
-        ld      de, 09800h
+        ld      de, 0a000h
         or      a
         sbc     hl, de
         jp      nc, pr_error            ; overlaps save area
 pr_do_load:
-        ld      hl, (pr_dest)
+        ld      hl, (pr_home)
         ld      bc, 0ffffh
         call    pl_load                 ; hl=size de=dest
         jp      c, pr_error
@@ -203,13 +212,24 @@ pr_loaded:
         ld      a, (pr_exec)
         or      a
         jr      z, pr_ok
+        call    pr_classify             ; carry = refuse
+        jp      c, pr_error
+        jp      z, pr_shebang           ; z = #! script
+pr_exec_go:
         ; exec: child argv = argv[idx..] (name dropped).
         ; Switch to a stack below the state save area:
         ; the caller's stack top (0xE000) pushes down
         ; into the TSHELL seat the module load destroys.
+        ld      a, (pr_sh_pend)
+        or      a
+        jr      z, pr_exec_shift
+        call    pr_build_sh_argv
+        jr      pr_exec_sp
+pr_exec_shift:
         call    pr_shift_argv
+pr_exec_sp:
         ld      (pr_savesp), sp
-        ld      sp, 09c00h
+        ld      sp, 0a400h
         ld      hl, pr_restore
         push    hl                      ; child RET -> here
         ld      hl, (pr_home)
@@ -236,12 +256,12 @@ pr_restore_load:
         ld      bc, 04000h
         call    pl_load
         jr      c, pr_restore_state
-        ld      hl, 04010h              ; body after stub
+        ld      hl, 04022h              ; body after hdr+stub
         ld      de, 0d600h
         ld      bc, 2432
         ldir
 pr_restore_state:
-        ld      hl, 09800h
+        ld      hl, 0a000h
         ld      de, 0dd60h
         ld      bc, 512
         ldir
@@ -289,7 +309,7 @@ pr_copy_z:
         jr      pr_copy_z
 pr_fdroot:      db      "FD0:/", 0
 pr_rdroot:      db      "RD0:/", 0
-pr_rootbuf      equ     09a00h   ; scratch below stack
+pr_rootbuf:     ds      64
 
 ; pr_shift_argv: drop argv[0..idx-1] (options + name)
 ; so the child's argv starts at the first real
@@ -380,6 +400,244 @@ pr_ph_bad:
         scf
         ret
 
+; pr_classify: inspect the loaded file head (spec
+; 3.7.5).  Carry = refuse (unknown header version);
+; zero = #! script; non-zero = binary (header form
+; A version 1, or legacy flat).  Files under 18
+; bytes cannot carry a header and run as legacy.
+pr_classify:
+        ld      hl, (pl_f_size + 2)
+        ld      a, h
+        or      l
+        jr      nz, pr_cl_big
+        ld      hl, (pl_f_size)
+        ld      a, h
+        or      a
+        jr      nz, pr_cl_big
+        ld      a, l
+        cp      2
+        jr      c, pr_cl_legacy
+pr_cl_big:
+        ld      hl, (pr_home)
+        ld      a, (hl)
+        cp      '#'
+        jr      nz, pr_cl_hdr
+        inc     hl
+        ld      a, (hl)
+        cp      '!'
+        jr      nz, pr_cl_legacy
+        xor     a                       ; z, carry clear
+        ret
+pr_cl_hdr:
+        ld      hl, (pl_f_size + 2)
+        ld      a, h
+        or      l
+        jr      nz, pr_cl_hdr_go
+        ld      hl, (pl_f_size)
+        ld      a, h
+        or      a
+        jr      nz, pr_cl_hdr_go
+        ld      a, l
+        cp      18
+        jr      c, pr_cl_legacy
+pr_cl_hdr_go:
+        ld      hl, (pr_home)
+        ld      a, (hl)
+        cp      018h                    ; jr +16
+        jr      nz, pr_cl_legacy
+        inc     hl
+        ld      a, (hl)
+        cp      010h
+        jr      nz, pr_cl_legacy
+        inc     hl
+        ld      a, (hl)
+        cp      'A'                     ; format id
+        jr      nz, pr_cl_legacy
+        inc     hl
+        ld      a, (hl)                 ; version
+        cp      1
+        jr      z, pr_cl_legacy          ; known: binary
+        scf                             ; unknown version
+        ret
+pr_cl_legacy:
+        ld      a, 1
+        or      a                       ; nz, carry clear
+        ret
+
+; pr_shebang: parse "#!INTERP [FIXED]" and re-enter
+; the search for the interpreter.  One level only:
+; an interpreter that is itself a script is refused.
+; The interpreter argv is built in pr_build_sh_argv
+; as [FIXED?] script-path original-args... (82 form,
+; at most 8 tokens).
+pr_shebang:
+        ld      a, (pr_sh_seen)
+        or      a
+        jp      nz, pr_error
+        ld      a, 1
+        ld      (pr_sh_seen), a
+        ld      (pr_sh_pend), a
+        xor     a
+        ld      (pr_sh_fixed), a
+        ld      hl, (pr_home)
+        inc     hl
+        inc     hl
+        call    pr_sh_skip
+        ld      de, pr_interp
+        ld      b, 31
+        call    pr_sh_token
+        jp      c, pr_error
+        call    pr_sh_skip
+        ld      a, (hl)
+        or      a
+        jr      z, pr_sh_args
+        cp      13
+        jr      z, pr_sh_args
+        cp      10
+        jr      z, pr_sh_args
+        ld      de, pr_fixed
+        ld      b, 31
+        call    pr_sh_token
+        jp      c, pr_error
+        ld      a, 1
+        ld      (pr_sh_fixed), a
+        call    pr_sh_skip
+        ld      a, (hl)
+        or      a
+        jr      z, pr_sh_args
+        cp      13
+        jr      z, pr_sh_args
+        cp      10
+        jp      nz, pr_error             ; extra token
+pr_sh_args:
+        ld      a, (pr_argc)
+        ld      hl, pr_idx
+        sub     (hl)
+        ld      (pr_sh_n), a
+        inc     a                       ; + script path
+        ld      hl, pr_sh_fixed
+        add     a, (hl)
+        cp      9
+        jp      nc, pr_error            ; argv over 8
+        ld      hl, pl_f_path           ; script path as
+        ld      de, pr_script           ; found (candidate)
+        call    pr_copy_z
+        ; save original child arg pointers
+        call    get_argv
+        ld      a, (pr_idx)
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      de, pr_argptrs
+        ld      a, (pr_sh_n)
+        or      a
+        jr      z, pr_sh_search
+        add     a, a
+        ld      c, a
+        ld      b, 0
+        ldir
+pr_sh_search:
+        ld      hl, pr_interp
+        ld      (pr_name_ptr), hl
+        ld      hl, 0
+        ld      (pr_dest), hl           ; recorded load
+        jp      pr_search_go
+
+; pr_sh_skip: hl past spaces/tabs.
+pr_sh_skip:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, pr_sh_skip1
+        cp      9
+        ret     nz
+pr_sh_skip1:
+        inc     hl
+        jr      pr_sh_skip
+
+; pr_sh_token: hl = src, de = dst, b = max chars.
+; Copies one token, NUL-terminates.  Carry = empty
+; or too long.  hl ends at the delimiter.
+pr_sh_token:
+        ld      c, 0
+pr_sh_tok_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, pr_sh_tok_done
+        cp      ' '
+        jr      z, pr_sh_tok_done
+        cp      9
+        jr      z, pr_sh_tok_done
+        cp      13
+        jr      z, pr_sh_tok_done
+        cp      10
+        jr      z, pr_sh_tok_done
+        ld      a, b
+        or      a
+        jr      z, pr_sh_tok_bad
+        ld      a, (hl)
+        ld      (de), a
+        inc     hl
+        inc     de
+        dec     b
+        inc     c
+        jr      pr_sh_tok_lp
+pr_sh_tok_done:
+        xor     a
+        ld      (de), a
+        ld      a, c
+        or      a
+        ret     nz
+pr_sh_tok_bad:
+        scf
+        ret
+
+; pr_build_sh_argv: argv = [FIXED?] script args...
+pr_build_sh_argv:
+        call    get_argv
+        ld      (pr_tab), hl
+        ex      de, hl                  ; de = table dst
+        ld      a, (pr_sh_fixed)
+        or      a
+        jr      z, pr_bsa_script
+        ld      hl, pr_fixed
+        call    pr_bsa_put
+pr_bsa_script:
+        ld      hl, pr_script
+        call    pr_bsa_put
+        ld      hl, pr_argptrs
+        ld      a, (pr_sh_n)
+        or      a
+        jr      z, pr_bsa_done
+        add     a, a
+        ld      c, a
+        ld      b, 0
+        ldir
+pr_bsa_done:
+        ld      a, (pr_sh_n)
+        inc     a
+        ld      hl, pr_sh_fixed
+        add     a, (hl)
+        ld      (pr_newargc), a
+        call    C_ARGADR
+        ld      a, (pr_newargc)
+        ld      (hl), a
+        ld      de, 63
+        add     hl, de
+        xor     a
+        ld      (hl), a
+        ret
+; pr_bsa_put: hl = string, de = table dst -> de + 2
+pr_bsa_put:
+        ld      a, l
+        ld      (de), a
+        inc     de
+        ld      a, h
+        ld      (de), a
+        inc     de
+        ret
+
+
 msg_usage:      db      "G 4000 [-v] NAME [DESTHEX]", 13, 10
                 db      "G 4000 -x NAME [ARGS...]", 13, 10, 0
 msg_notfound:   db      "NO EXEC NAME", 0
@@ -395,7 +653,15 @@ pr_dest:        dw      0
 pr_home:        dw      0
 pr_tab:         dw      0
 pr_savesp:      dw      0
+pr_sh_seen:     db      0
+pr_sh_pend:     db      0
+pr_sh_fixed:    db      0
+pr_sh_n:        db      0
+pr_interp:      ds      32
+pr_fixed:       ds      32
+pr_script:      ds      64
+pr_argptrs:     ds      16
 pr_end:
-        IF      pr_end > 09800h
+        IF      pr_end > 0a000h
         .error  "pathrun body exceeds seat"
         ENDIF

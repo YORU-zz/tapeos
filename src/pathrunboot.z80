@@ -5,10 +5,17 @@
 ; found program over 0x4000 without destroying
 ; itself.  Body size is patched by build.sh through
 ; the PATHRUN_SIZE equate (the tshellboot pattern).
+; Head is the spec 3.7.5 exec header (18 bytes):
+; jr +16 lands on the relocator, so a loader that
+; knows nothing of the header still runs the file.
         org     04000h
-        ld      hl, 04010h
+        jr      prb_go
+        db      'A', 1, "TOSX", 0, 0
+        ds      8, 0
+prb_go:
+        ld      hl, 04022h
         ld      de, 09000h
         ld      bc, PATHRUN_SIZE
         ldir
         jp      09000h
-        ds      04010h - $
+        ds      04022h - $

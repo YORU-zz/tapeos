@@ -313,9 +313,9 @@ python3 - <<'PYEOF3'
 body = open("build/tshell-body.bin", "rb").read()
 assert len(body) <= 0x980, f"tshell body too big: {len(body)}"
 stub = open("build/tshellboot.bin", "rb").read()
-assert len(stub) == 16, f"tshell stub: {len(stub)}"
+assert len(stub) == 34, f"tshell stub: {len(stub)}"
 open("build/tshell.bin", "wb").write(stub + body.ljust(0x980, b"\0"))
-print(f"tshell.bin: {16 + 0x980} bytes (body {len(body)}/2432) PASS")
+print(f"tshell.bin: {34 + 0x980} bytes (body {len(body)}/2432) PASS")
 PYEOF3
 # TMAKE (Tiny Make, user request 2026-12-15): dependency-
 # driven rebuilds for on-machine self-builds. Same seat
@@ -338,7 +338,7 @@ PYEOF3B
 python3 - <<'PYEOF4'
 import subprocess, os
 body = open("build/pathrun-body.bin", "rb").read()
-assert len(body) <= 0x800, f"pathrun body too big: {len(body)}"
+assert len(body) <= 0x1000, f"pathrun body too big: {len(body)}"
 open("build/pathrunboot-gen.z80", "w").write(
     "PATHRUN_SIZE equ %d\n" % len(body) +
     open("src/pathrunboot.z80").read())
@@ -346,9 +346,9 @@ subprocess.run([os.environ.get("PASMO", "pasmo"),
                 "build/pathrunboot-gen.z80",
                 "build/pathrunboot.bin"], check=True)
 stub = open("build/pathrunboot.bin", "rb").read()
-assert len(stub) == 16, f"pathrun stub: {len(stub)}"
+assert len(stub) == 34, f"pathrun stub: {len(stub)}"
 open("build/pathrun.bin", "wb").write(stub + body)
-print(f"pathrun.bin: {16 + len(body)} bytes (body {len(body)}/2048) PASS")
+print(f"pathrun.bin: {34 + len(body)} bytes (body {len(body)}/4096) PASS")
 PYEOF4
 # TAR (roadmap 85): ustar + LZRC; the binary must stay
 # below the DIRBUF/IDXBUF seats at 0x7800/0x7900.
@@ -1537,6 +1537,7 @@ tools/putfiles build/uni3.d88 --fs1 \
     build/fsutil.bin FSUTIL 0x4000 \
     build/pathrun.bin PATHRUN 0x4000 \
     build/tshell.bin TSHELL 0x4000 \
+    src/HELLO.TSH HELLO.TSH 0 \
     build/tvi.bin TVI 0x4000 \
     build/date.bin DATE 0x4000 \
     build/time.bin TIME 0x4000 \
