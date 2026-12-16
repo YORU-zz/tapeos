@@ -97,15 +97,20 @@
 #                     RAMDISK, CP/M, FAT12, Hu-BASIC
 #                     (TOSD program, load 0x4000)
 #   tlink.bin       TLINK on-machine linker for TOSOBJ 1
-#                     modules (TOSD program, load 0x4000;
-#                     roadmap 189)
+#                     modules and TOSAR 1 archives (TOSD
+#                     program, load 0x4000; roadmap 189)
+#   sar.bin         SAR (Small AR) TOSAR 1 object
+#                     archiver (TOSD program, load 0x4000)
 #   cc/CC             CC full K&R C compiler, resident image
 #                     (TOSD program, load 0x4000; built by
 #                     tools/ccbuild.py, see docs/programs/cc.md)
 #   cc/CC1.OVL..CCB.OVL  CC overlay files (11, seat 0xC000,
 #                     cap 6144 bytes each)
-#   cc/CCRT.OBJ etc.  CC library objects (CCRT/STDIO/PRINTF/
-#                     STRING/STDLIB) and LINK.LST for TLINK
+#   cc/CCRT.OBJ       CC runtime object (linked explicitly)
+#   cc/CLIB.A         CC library archive (STDIO/PRINTF/
+#                     STRING/STDLIB members; TLINK pulls
+#                     only what a program needs)
+#   cc/LINK.LST       TLINK @LIST for the sample
 #   tapeos.d88        bootable disk image of the M1 program
 #   shell.d88         bootable disk image of the shell
 #   mced.d88          bootable shell disk with the MCED program file
@@ -121,8 +126,8 @@
 #   tinybasic.d88     bootable shell disk with TBC/TBI and samples
 #   smallc.d88        bootable shell disk with SCC/SCI and samples
 #   cc.d88            bootable shell disk with CC + overlays,
-#                     library objects/headers, SAMPLE.C,
-#                     TLINK and TMAKE (the CC set alone is
+#                     CCRT.OBJ/CLIB.A/headers, SAMPLE.C,
+#                     TLINK, SAR and TMAKE (the CC set alone is
 #                     over 90KB, so it does not fit uni3.d88)
 #   yahbi.d88         one-load YAHBI (Hu-BASIC interpreter) package:
 #                     boots straight to the BASIC prompt, with
@@ -345,17 +350,29 @@ n = os.path.getsize("build/ren.bin")
 assert n <= 0x3000, f"ren.bin too big: {n}"
 print(f"ren.bin: {n} bytes (cap 12288) PASS")
 PYEOF
-# TLINK (roadmap 189, on-machine TOSOBJ 1 linker):
-# the binary must stay below its DIRBUF seat at
-# 0x5800 (load 0x4000, cap 0x1800); the sector
-# buffers, symbol tables and the staged image share
-# 0x5800..0xCFFF (see src/tlink.z80).
+# TLINK (roadmap 189, on-machine TOSOBJ 1 linker;
+# TOSAR 1 archive pull added with SAR): the binary
+# must stay below its DIRBUF seat at 0x5E00 (load
+# 0x4000, cap 0x1E00); the sector buffers, symbol
+# tables and the staged image share 0x5E00..0xCFFF
+# (see src/tlink.z80).
 "$PASMO" src/tlink.z80 build/tlink.bin build/tlink.lst
 python3 - <<'PYEOF'
 import os
 n = os.path.getsize("build/tlink.bin")
-assert n <= 0x1800, f"tlink.bin too big: {n}"
-print(f"tlink.bin: {n} bytes (cap 6144) PASS")
+assert n <= 0x1E00, f"tlink.bin too big: {n}"
+print(f"tlink.bin: {n} bytes (cap 7680) PASS")
+PYEOF
+# SAR (Small AR, TOSAR 1 object archiver): the binary
+# must stay below its DIRBUF seat at 0x6000 (load
+# 0x4000, cap 0x2000); reader/writer sector buffers
+# sit at 0x6200/0x6300 (see src/sar.z80).
+"$PASMO" src/sar.z80 build/sar.bin build/sar.lst
+python3 - <<'PYEOF'
+import os
+n = os.path.getsize("build/sar.bin")
+assert n <= 0x2000, f"sar.bin too big: {n}"
+print(f"sar.bin: {n} bytes (cap 8192) PASS")
 PYEOF
 # NEWFILE (roadmap 134, zero-size file creation): the
 # binary must stay below the DIRBUF/IDXBUF seats at
@@ -893,7 +910,6 @@ tools/putfiles build/shell.d88 --fs1 \
     build/gramoff.bin GRAMOFF 0x4000 \
     build/capsum.bin CAPSUM 0x4000 \
     build/capdet.bin CAPDET 0x4000 \
-    build/systst.bin SYSTST 0x4000 \
     build/fsmven.bin FSMVEN 0xefa0 \
     build/fs2mod.bin FS2MOD 0xd000 \
     build/cpmod.bin CPMOD 0xd000 \
@@ -989,6 +1005,7 @@ tools/putfiles build/fd.d88 --fs1 \
     build/tvi.bin TVI 0x4000 \
     build/tshell.bin TSHELL 0x4000 \
     build/tlink.bin TLINK 0x4000 \
+    build/sar.bin SAR 0x4000 \
     build/dir.bin DIR 0x4000 \
     build/fsutil.bin FSUTIL 0x4000 \
     build/pathrun.bin PATHRUN 0x4000 \
@@ -1168,16 +1185,14 @@ tools/putfiles build/cc.d88 --fs1 \
     build/cc/CCA.OVL CCA.OVL 0xc000 \
     build/cc/CCB.OVL CCB.OVL 0xc000 \
     build/cc/CCRT.OBJ CCRT.OBJ 0 \
-    build/cc/STDIO.OBJ STDIO.OBJ 0 \
-    build/cc/PRINTF.OBJ PRINTF.OBJ 0 \
-    build/cc/STRING.OBJ STRING.OBJ 0 \
-    build/cc/STDLIB.OBJ STDLIB.OBJ 0 \
+    build/cc/CLIB.A CLIB.A 0 \
     build/cc/LINK.LST LINK.LST 0 \
     src/stdio.h STDIO.H 0 \
     src/string.h STRING.H 0 \
     src/stdlib.h STDLIB.H 0 \
     src/ccsample.c SAMPLE.C 0 \
     build/tlink.bin TLINK 0x4000 \
+    build/sar.bin SAR 0x4000 \
     build/tmake.bin TMAKE 0x4000 \
     build/tvi.bin TVI 0x4000 \
     build/dir.bin DIR 0x4000 \
@@ -1424,6 +1439,7 @@ tools/putfiles build/uni3.d88 --fs1 \
     build/patch.bin PATCH 0x4000 \
     build/rcs.bin RCS 0x4000 \
     build/tlink.bin TLINK 0x4000 \
+    build/sar.bin SAR 0x4000 \
     build/tmake.bin TMAKE 0x4000 \
     build/gwdrv.bin GWDRV 0x9000 \
     build/gwtst.bin GWTST 0x4000 \

@@ -96,10 +96,11 @@ CC（`images/cc.d88` 収録、[programs/cc.md](programs/cc.md)）
 
 ## ライブラリ
 
-ヘッダは `STDIO.H`／`STRING.H`／`STDLIB.H` の3本、
-オブジェクトは `CCRT.OBJ`（ランタイム）／`STDIO.OBJ`／
-`PRINTF.OBJ`／`STRING.OBJ`／`STDLIB.OBJ` です。
-通常は全部リンクします（cc.d88 の `LINK.LST`）。
+ヘッダは `STDIO.H`／`STRING.H`／`STDLIB.H` の3本です。
+ランタイムは `CCRT.OBJ`（明示リンク）、ライブラリは
+TOSAR 1 アーカイブ `CLIB.A`（STDIO／PRINTF／STRING／
+STDLIB メンバー）で、TLINK が必要なメンバーだけを
+引き込みます（cc.d88 の `LINK.LST`、programs/sar.md）。
 
 ### stdio
 

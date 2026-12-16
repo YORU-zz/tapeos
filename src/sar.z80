@@ -1,0 +1,1851 @@
+; sar.z80 - SAR (Small AR): TOSAR 1 object archives
+; (TOSD program, load 0x4000).
+;
+; SAR bundles TOSOBJ 1 object files into a TOSAR 1
+; archive (the .a form, e.g. CLIB.A); TLINK pulls only
+; the members that define a currently-undefined symbol.
+; The format is text, like TOSOBJ itself:
+;   TOSAR 1
+;   MEMBER <name> <size>
+;   <size bytes of TOSOBJ 1 text>
+;   ...
+;   END
+; Member names are TOSD file names (<= 10 characters).
+;
+; Run: R SAR, then
+;   G 4000 [-v] [-d0|-d1] r ARCHIVE.A MEM1.OBJ [...]
+;   G 4000 [-v] [-d0|-d1] t ARCHIVE.A
+;   G 4000 [-v] [-d0|-d1] x ARCHIVE.A [MEMBER ...]
+;   G 4000 [-v] [-d0|-d1] d ARCHIVE.A MEMBER [...]
+; r creates or replaces members (the archive is created
+; when missing; replaced members move to the end, the
+; UNIX ar order), t lists member names (with -v also
+; sizes; the list is the data output), x extracts (all
+; members when none are named), d deletes members.
+; -d0/-d1 selects the drive (0 = FD, the default;
+; 1 = RAMDISK); archive and members are on one drive.
+; Argument form follows the roadmap-82 convention: with
+; arguments the run completes with no keystrokes, and
+; success is silent except for t output (-v reports one
+; line per member touched, -V/--version the banner
+; only).  With no arguments (or a malformed command
+; line) the usage is shown; there is no interactive
+; form.  At most 6 member operands (the 64-byte
+; argument buffer holds 8 arguments).
+;
+; Rewrites (r/d) use the TAR reserve/commit pattern:
+; the new archive is written into a fresh extent and
+; the directory entry is committed last, so on any
+; error the old archive stands untouched.  Member
+; bodies are copied byte for byte; r validates the
+; TOSOBJ 1 head line and appends a final LF when the
+; object lacks one (the stored size includes it).
+; Archive and member sizes are under 64 KB (the TOSD
+; file-size limit).  The FS1 layer is the embedded
+; fs1prog.inc copy; no other disk file is needed.
+; X1 / PC-8801 IOCS table (0xE400) in this build.
+;
+; Assemble from the tapeos/ directory.
+
+IOCS_BASE       equ     0e400h
+MAXMEM          equ     6
+DIRBUF          equ     06000h
+IDXBUF          equ     06100h
+SECBUF          equ     06200h  ; reader sector
+WRSEC           equ     06300h  ; writer sector (the
+                                ; copy streams through
+                                ; both at once)
+
+        org     04000h
+        jp      sar_main
+
+        include "src/fs1prog.inc"
+        include "src/arglib.inc"
+        include "src/veropt.inc"
+
+sar_main:
+        ld      (err_sp), sp
+        call    ver_check               ; -V/--version?
+        ret     c                       ; banner only
+        xor     a
+        ld      (sar_verb), a
+        ld      (fs_drv), a             ; default FD
+        ld      (wr_active), a
+        call    parse_args              ; usage on error
+        ld      a, (sar_op)
+        cp      't'
+        jp      z, op_list
+        cp      'x'
+        jp      z, op_extract
+        cp      'd'
+        jp      z, op_delete
+        jp      op_replace              ; 'r'
+
+; ---------------------------------------------------------------
+; argument parsing: [-v] [-d0|-d1] OP ARCHIVE [MEM...]
+; ---------------------------------------------------------------
+parse_args:
+        call    get_argc
+        ld      (sar_argc), a
+        or      a
+        jp      z, fail_usage
+        xor     a
+        ld      (sar_idx), a
+pa_opt:
+        ld      a, (sar_idx)
+        ld      hl, sar_argc
+        cp      (hl)
+        jp      nc, fail_usage
+        call    arg_nth
+        ld      de, msg_verb_short
+        call    vc_eq
+        jr      z, pa_verb
+        ld      a, (sar_idx)
+        call    arg_nth
+        ld      de, msg_verb_long
+        call    vc_eq
+        jr      z, pa_verb
+        ld      a, (sar_idx)
+        call    arg_nth
+        ld      de, msg_d0
+        call    vc_eq
+        jr      z, pa_d0
+        ld      a, (sar_idx)
+        call    arg_nth
+        ld      de, msg_d1
+        call    vc_eq
+        jr      z, pa_d1
+        jr      pa_operands
+pa_verb:
+        ld      a, 1
+        ld      (sar_verb), a
+        jr      pa_adv
+pa_d0:
+        xor     a
+        ld      (fs_drv), a
+        jr      pa_adv
+pa_d1:
+        ld      a, 1
+        ld      (fs_drv), a
+pa_adv:
+        ld      hl, sar_idx
+        inc     (hl)
+        jr      pa_opt
+pa_operands:
+        ld      a, (sar_argc)
+        ld      hl, sar_idx
+        sub     (hl)                    ; operand count
+        cp      2
+        jp      c, fail_usage           ; need OP ARCHIVE
+        sub     2
+        ld      (mem_count), a
+        cp      MAXMEM + 1
+        jp      nc, fail_usage
+        ; OP: one letter r/t/x/d, optional leading '-'
+        ld      a, (sar_idx)
+        call    arg_nth
+        ld      a, (hl)
+        cp      '-'
+        jr      nz, pa_op
+        inc     hl
+        ld      a, (hl)
+pa_op:
+        ld      (sar_op), a
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jp      nz, fail_usage          ; op is one letter
+        ld      a, (sar_op)
+        cp      'r'
+        jr      z, pa_op_ok
+        cp      't'
+        jr      z, pa_op_ok
+        cp      'x'
+        jr      z, pa_op_ok
+        cp      'd'
+        jp      nz, fail_usage
+pa_op_ok:
+        ; ARCHIVE name
+        ld      a, (sar_idx)
+        inc     a
+        call    arg_nth
+        call    parse_name
+        jp      c, fail_usage
+        ld      hl, NAMEBUF
+        ld      de, ar_name
+        ld      bc, 10
+        ldir
+        ; member names
+        xor     a
+        ld      (cur_i), a
+pa_mem:
+        ld      a, (cur_i)
+        ld      hl, mem_count
+        cp      (hl)
+        ret     nc
+        ld      a, (sar_idx)
+        add     a, 2
+        ld      hl, cur_i
+        add     a, (hl)
+        call    arg_nth
+        call    parse_name
+        jp      c, fail_usage
+        ld      a, (cur_i)
+        ld      hl, mem_names
+        call    slot10_ptr
+        ld      hl, NAMEBUF
+        ld      bc, 10
+        ldir
+        ld      hl, cur_i
+        inc     (hl)
+        jr      pa_mem
+
+; slot10_ptr: A = index, HL = base -> DE = base + A*10
+slot10_ptr:
+        ld      e, a
+        ld      d, 0
+        push    hl
+        ex      de, hl
+        add     hl, hl
+        ld      e, l
+        ld      d, h
+        add     hl, hl
+        add     hl, hl
+        add     hl, de
+        pop     de
+        add     hl, de
+        ex      de, hl
+        ret
+
+; mem_name_ptr: (cur_i) -> HL = mem_names slot
+mem_name_ptr:
+        ld      a, (cur_i)
+        ld      hl, mem_names
+        call    slot10_ptr
+        ex      de, hl
+        ret
+
+; name10_eq: HL vs DE name10 -> Z if equal
+name10_eq:
+        ld      b, 10
+n10_lp:
+        ld      a, (de)
+        cp      (hl)
+        ret     nz
+        inc     hl
+        inc     de
+        djnz    n10_lp
+        ret
+
+; in_mem_list: HL = name10 -> carry set if named in
+; the member operands.
+in_mem_list:
+        ld      (iml_ptr), hl
+        xor     a
+        ld      (iml_i), a
+iml_lp:
+        ld      a, (iml_i)
+        ld      hl, mem_count
+        cp      (hl)
+        jr      nc, iml_no
+        ld      a, (iml_i)
+        ld      hl, mem_names
+        call    slot10_ptr              ; de = slot
+        ld      hl, (iml_ptr)
+        call    name10_eq
+        jr      z, iml_yes
+        ld      hl, iml_i
+        inc     (hl)
+        jr      iml_lp
+iml_yes:
+        scf
+        ret
+iml_no:
+        or      a
+        ret
+
+; ---------------------------------------------------------------
+; archive enumeration.  ar_open validates the TOSAR 1
+; head and sets ar_first; enum_next reads the next
+; member header at ar_pos (reopening the archive each
+; time, so a writer may be active meanwhile) and sets
+; mem_disp/mem_off/mem_len/ar_next.  Carry = END.
+; ---------------------------------------------------------------
+ar_open:
+        ld      hl, ar_name
+        ld      (cur_name10), hl
+        call    rd_open10
+        call    read_line
+        jp      c, fail_badarc
+        call    tok_init
+        call    tok_next
+        jp      c, fail_badarc
+        ld      (tok_cur), hl
+        ld      de, kw_tosar
+        call    head_is
+        jp      nz, fail_badarc
+        call    tok_next
+        jp      c, fail_badarc
+        ld      de, kw_one
+        call    vc_eq
+        jp      nz, fail_badarc
+        call    rd_filepos
+        ld      (ar_first), hl
+        ld      (ar_pos), hl
+        ret
+
+; ar_try_open: like ar_open, carry set if no archive.
+ar_try_open:
+        ld      hl, ar_name
+        ld      (cur_name10), hl
+        call    rd_try_open10
+        ret     c
+        call    read_line
+        jp      c, fail_badarc
+        call    tok_init
+        call    tok_next
+        jp      c, fail_badarc
+        ld      (tok_cur), hl
+        ld      de, kw_tosar
+        call    head_is
+        jp      nz, fail_badarc
+        call    tok_next
+        jp      c, fail_badarc
+        ld      de, kw_one
+        call    vc_eq
+        jp      nz, fail_badarc
+        call    rd_filepos
+        ld      (ar_first), hl
+        ld      (ar_pos), hl
+        or      a
+        ret
+
+enum_next:
+        ld      hl, ar_name
+        ld      (cur_name10), hl
+        call    rd_open10
+        ld      hl, (rd_total)
+        ld      de, (ar_pos)
+        or      a
+        sbc     hl, de
+        ex      de, hl
+        ld      hl, (ar_pos)
+        call    rd_seek
+        call    read_line
+        jp      c, fail_badarc
+        call    tok_init
+        call    tok_next
+        jp      c, fail_badarc
+        ld      (tok_cur), hl
+        ld      de, kw_end
+        call    head_is
+        jr      z, en_end
+        ld      de, kw_member
+        call    head_is
+        jp      nz, fail_badarc
+        call    tok_next
+        jp      c, fail_badarc
+        call    parse_name
+        jp      c, fail_badarc
+        ld      hl, NAMEBUF
+        ld      de, mem_disp
+        ld      bc, 10
+        ldir
+        call    tok_next
+        jp      c, fail_badarc
+        call    parse_num_tok
+        jp      c, fail_badarc
+        ld      (mem_len), hl
+        call    rd_filepos
+        ld      (mem_off), hl
+        ld      de, (mem_len)
+        add     hl, de
+        jp      c, fail_badarc
+        ld      (ar_next), hl
+        or      a
+        ret
+en_end:
+        scf
+        ret
+
+enum_advance:
+        ld      hl, (ar_next)
+        ld      (ar_pos), hl
+        ret
+
+; open_member_body: reader on the current member body.
+open_member_body:
+        ld      hl, ar_name
+        ld      (cur_name10), hl
+        call    rd_open10
+        ld      hl, (mem_off)
+        ld      de, (mem_len)
+        jp      rd_seek
+
+; copy_body: (copy_len) bytes reader -> writer.
+copy_body:
+        ld      hl, (copy_len)
+        ld      a, h
+        or      l
+        ret     z
+cb_lp:
+        call    rd_getc
+        jp      c, fail_badarc
+        call    wr_putc
+        ld      hl, (copy_len)
+        dec     hl
+        ld      (copy_len), hl
+        ld      a, h
+        or      l
+        jr      nz, cb_lp
+        ret
+
+; wr_puts: HL = NUL string -> writer
+wr_puts:
+        ld      a, (hl)
+        or      a
+        ret     z
+        inc     hl
+        push    hl
+        call    wr_putc
+        pop     hl
+        jr      wr_puts
+
+; wr_name10: HL = name10 -> writer, trailing spaces cut
+wr_name10:
+        ld      (pnm_ptr), hl
+        ld      de, 9
+        add     hl, de
+        ld      b, 10
+wn_trim:
+        ld      a, (hl)
+        cp      ' '
+        jr      nz, wn_go
+        dec     hl
+        djnz    wn_trim
+        ret
+wn_go:
+        ld      hl, (pnm_ptr)
+wn_lp:
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        push    bc
+        call    wr_putc
+        pop     bc
+        pop     hl
+        djnz    wn_lp
+        ret
+
+; wr_dec: HL = value -> writer, decimal
+wr_dec:
+        ld      de, 10000
+        call    wd_digit
+        ld      de, 1000
+        call    wd_digit
+        ld      de, 100
+        call    wd_digit
+        ld      de, 10
+        call    wd_digit
+        ld      a, l
+        add     a, '0'
+        jp      wr_putc
+wd_digit:
+        xor     a
+        ld      (wd_cnt), a
+wd_lp:
+        push    hl
+        or      a
+        sbc     hl, de
+        jr      c, wd_out
+        pop     bc                      ; discard value
+        push    hl                      ; hl = value - place
+        ld      a, (wd_cnt)
+        inc     a
+        ld      (wd_cnt), a
+        pop     hl
+        jr      wd_lp
+wd_out:
+        pop     hl
+        ld      a, (wd_started)
+        or      a
+        jr      nz, wd_print
+        ld      a, (wd_cnt)
+        or      a
+        ret     z                       ; leading zero: skip
+wd_print:
+        ld      a, 1
+        ld      (wd_started), a
+        ld      a, (wd_cnt)
+        add     a, '0'
+        push    hl
+        push    de
+        call    wr_putc
+        pop     de
+        pop     hl
+        ret
+
+; print_dec: HL = value -> console, decimal
+print_dec:
+        ld      de, 10000
+        call    pd_digit
+        ld      de, 1000
+        call    pd_digit
+        ld      de, 100
+        call    pd_digit
+        ld      de, 10
+        call    pd_digit
+        ld      a, l
+        add     a, '0'
+        jp      C_CONOUT
+pd_digit:
+        xor     a
+        ld      (wd_cnt), a
+pd_lp:
+        push    hl
+        or      a
+        sbc     hl, de
+        jr      c, pd_out
+        pop     bc                      ; discard value
+        push    hl                      ; hl = value - place
+        ld      a, (wd_cnt)
+        inc     a
+        ld      (wd_cnt), a
+        pop     hl
+        jr      pd_lp
+pd_out:
+        pop     hl
+        ld      a, (wd_started)
+        or      a
+        jr      nz, pd_print
+        ld      a, (wd_cnt)
+        or      a
+        ret     z
+pd_print:
+        ld      a, 1
+        ld      (wd_started), a
+        ld      a, (wd_cnt)
+        add     a, '0'
+        push    hl
+        push    de
+        call    C_CONOUT
+        pop     de
+        pop     hl
+        ret
+
+; verb_line: A = op letter, HL = name10; -v only.
+verb_line:
+        ld      b, a
+        ld      a, (sar_verb)
+        or      a
+        ret     z
+        ld      a, b
+        push    hl
+        call    C_CONOUT
+        ld      a, ' '
+        call    C_CONOUT
+        pop     hl
+        call    print_name10
+        jp      C_CRLF
+
+; ---------------------------------------------------------------
+; t: list members
+; ---------------------------------------------------------------
+op_list:
+        ld      a, (mem_count)
+        or      a
+        jp      nz, fail_usage
+        call    ar_open
+ol_lp:
+        call    enum_next
+        ret     c                       ; END
+        ld      hl, mem_disp
+        call    print_name10
+        ld      a, (sar_verb)
+        or      a
+        jr      z, ol_nl
+        ld      a, ' '
+        call    C_CONOUT
+        xor     a
+        ld      (wd_started), a
+        ld      hl, (mem_len)
+        call    print_dec
+ol_nl:
+        call    C_CRLF
+        call    enum_advance
+        jr      ol_lp
+
+; ---------------------------------------------------------------
+; x: extract members (all, or the named ones)
+; ---------------------------------------------------------------
+op_extract:
+        call    ar_open
+        ld      a, (mem_count)
+        or      a
+        jr      z, ox_all
+        ; named: one archive scan per requested member
+        xor     a
+        ld      (cur_i), a
+ox_req:
+        ld      a, (cur_i)
+        ld      hl, mem_count
+        cp      (hl)
+        ret     nc
+        call    ar_open
+ox_scan:
+        call    enum_next
+        jr      c, ox_missing
+        call    mem_name_ptr            ; hl = wanted
+        ld      de, mem_disp
+        call    name10_eq
+        jr      z, ox_found
+        call    enum_advance
+        jr      ox_scan
+ox_missing:
+        call    mem_name_ptr
+        jp      fail_nomember
+ox_found:
+        call    extract_one
+        ld      hl, cur_i
+        inc     (hl)
+        jr      ox_req
+ox_all:
+        call    enum_next
+        ret     c
+        call    extract_one
+        call    enum_advance
+        jr      ox_all
+
+; extract_one: write the current member to its file.
+extract_one:
+        ld      hl, mem_disp
+        ld      de, ar_name
+        call    name10_eq
+        jp      z, fail_same            ; would eat archive
+        call    open_member_body
+        ld      hl, mem_disp
+        ld      de, 0                   ; load address 0
+        call    wr_begin10
+        jp      c, fail_write
+        ld      hl, (mem_len)
+        ld      (copy_len), hl
+        call    copy_body
+        call    wr_commit
+        jr      nc, xo_ok
+        call    wr_abort
+        jp      fail_write
+xo_ok:
+        ld      a, 'x'
+        ld      hl, mem_disp
+        jp      verb_line
+
+; ---------------------------------------------------------------
+; d: delete members (rewrite without them)
+; ---------------------------------------------------------------
+op_delete:
+        ld      a, (mem_count)
+        or      a
+        jp      z, fail_usage
+        ; pre-check: every named member exists
+        xor     a
+        ld      (cur_i), a
+od_chk:
+        ld      a, (cur_i)
+        ld      hl, mem_count
+        cp      (hl)
+        jr      nc, od_go
+        call    ar_open
+od_scan:
+        call    enum_next
+        jr      c, od_missing
+        call    mem_name_ptr
+        ld      de, mem_disp
+        call    name10_eq
+        jr      z, od_found
+        call    enum_advance
+        jr      od_scan
+od_missing:
+        call    mem_name_ptr
+        jp      fail_nomember
+od_found:
+        ld      hl, cur_i
+        inc     (hl)
+        jr      od_chk
+od_go:
+        call    rewrite_begin
+        call    ar_open
+od_lp:
+        call    enum_next
+        jr      c, od_done
+        ld      hl, mem_disp
+        call    in_mem_list
+        jr      c, od_skip              ; deleted
+        call    copy_member
+od_skip:
+        call    enum_advance
+        jr      od_lp
+od_done:
+        call    rewrite_end
+        xor     a
+        ld      (cur_i), a
+od_verb:
+        ld      a, (cur_i)
+        ld      hl, mem_count
+        cp      (hl)
+        ret     nc
+        call    mem_name_ptr
+        ld      a, 'd'
+        call    verb_line
+        ld      hl, cur_i
+        inc     (hl)
+        jr      od_verb
+
+; ---------------------------------------------------------------
+; r: create / replace members
+; ---------------------------------------------------------------
+op_replace:
+        ld      a, (mem_count)
+        or      a
+        jp      z, fail_usage
+        ; no duplicates, none equal to the archive name
+        xor     a
+        ld      (cur_i), a
+or_chk:
+        ld      a, (cur_i)
+        ld      hl, mem_count
+        cp      (hl)
+        jr      nc, or_go
+        call    mem_name_ptr
+        ld      de, ar_name
+        call    name10_eq
+        jp      z, fail_same
+        ld      a, (cur_i)
+        inc     a
+        ld      (iml_i), a
+or_dup:
+        ld      a, (iml_i)
+        ld      hl, mem_count
+        cp      (hl)
+        jr      nc, or_next
+        ld      a, (iml_i)
+        ld      hl, mem_names
+        call    slot10_ptr              ; de = other
+        ld      (iml_ptr), de
+        call    mem_name_ptr            ; hl = this
+        ld      de, (iml_ptr)
+        call    name10_eq
+        jp      z, fail_usage           ; duplicate member
+        ld      hl, iml_i
+        inc     (hl)
+        jr      or_dup
+or_next:
+        ld      hl, cur_i
+        inc     (hl)
+        jr      or_chk
+or_go:
+        call    rewrite_begin
+        call    ar_try_open
+        jr      c, or_append            ; fresh archive
+or_lp:
+        call    enum_next
+        jr      c, or_append
+        ld      hl, mem_disp
+        call    in_mem_list
+        jr      c, or_skip              ; replaced below
+        call    copy_member
+or_skip:
+        call    enum_advance
+        jr      or_lp
+or_append:
+        xor     a
+        ld      (cur_i), a
+or_app:
+        ld      a, (cur_i)
+        ld      hl, mem_count
+        cp      (hl)
+        jr      nc, or_done
+        call    append_member
+        ld      hl, cur_i
+        inc     (hl)
+        jr      or_app
+or_done:
+        call    rewrite_end
+        xor     a
+        ld      (cur_i), a
+or_verb:
+        ld      a, (cur_i)
+        ld      hl, mem_count
+        cp      (hl)
+        ret     nc
+        call    mem_name_ptr
+        ld      a, 'r'
+        call    verb_line
+        ld      hl, cur_i
+        inc     (hl)
+        jr      or_verb
+
+; append_member: member file (cur_i) -> archive writer.
+; Validates the TOSOBJ 1 head; appends a final LF when
+; the object lacks one.
+append_member:
+        call    mem_name_ptr
+        ld      (cur_name10), hl
+        call    rd_open10               ; fatal if missing
+        ld      hl, (rd_total)
+        ld      (mem_len), hl
+        ld      a, h
+        or      l
+        jp      z, fail_badobj
+        call    read_line
+        jp      c, fail_badobj
+        call    tok_init
+        call    tok_next
+        jp      c, fail_badobj
+        ld      (tok_cur), hl
+        ld      de, kw_tosobj
+        call    head_is
+        jp      nz, fail_badobj
+        call    tok_next
+        jp      c, fail_badobj
+        ld      de, kw_one
+        call    vc_eq
+        jp      nz, fail_badobj
+        ; last byte LF?
+        call    mem_name_ptr
+        call    rd_open10
+        ld      hl, (mem_len)
+        dec     hl
+        ld      de, 1
+        call    rd_seek
+        call    rd_getc
+        jp      c, fail_badobj
+        cp      10
+        ld      a, 0
+        jr      z, am_size
+        ld      a, 1                     ; needs final LF
+am_size:
+        ld      (am_pad), a
+        ld      hl, (mem_len)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        jp      c, fail_badobj          ; 64K overflow
+        ld      (am_tot), hl
+        ; MEMBER header
+        ld      hl, msg_member
+        call    wr_puts
+        call    mem_name_ptr
+        call    wr_name10
+        ld      a, ' '
+        call    wr_putc
+        xor     a
+        ld      (wd_started), a
+        ld      hl, (am_tot)
+        call    wr_dec
+        ld      a, 10
+        call    wr_putc
+        ; body
+        call    mem_name_ptr
+        call    rd_open10
+        ld      hl, (mem_len)
+        ld      (copy_len), hl
+        call    copy_body
+        ld      a, (am_pad)
+        or      a
+        ret     z
+        ld      a, 10
+        jp      wr_putc
+
+; copy_member: current archive member -> writer.
+copy_member:
+        ld      hl, msg_member
+        call    wr_puts
+        ld      hl, mem_disp
+        call    wr_name10
+        ld      a, ' '
+        call    wr_putc
+        xor     a
+        ld      (wd_started), a
+        ld      hl, (mem_len)
+        call    wr_dec
+        ld      a, 10
+        call    wr_putc
+        call    open_member_body
+        ld      hl, (mem_len)
+        ld      (copy_len), hl
+        jp      copy_body
+
+; rewrite_begin / rewrite_end: archive writer framing.
+rewrite_begin:
+        ld      hl, ar_name
+        ld      de, 0
+        call    wr_begin10
+        jp      c, fail_write
+        ld      hl, msg_tosar
+        jp      wr_puts
+rewrite_end:
+        ld      hl, msg_end
+        call    wr_puts
+        call    wr_commit
+        ret     nc
+        call    wr_abort
+        jp      fail_write
+
+
+; ---------------------------------------------------------------
+; line reader + tokenizer + numbers
+; ---------------------------------------------------------------
+; read_line: -> linebuf (NUL terminated, CR stripped),
+; carry = EOF with nothing read.  A final line with
+; no LF is returned.  Lines over 127 chars are fatal.
+read_line:
+        xor     a
+        ld      (ln_len), a
+        ld      hl, linebuf
+        ld      (ln_ptr), hl
+rl_lp:
+        call    rd_getc
+        jr      c, rl_eof
+        cp      10                      ; LF
+        jr      z, rl_done
+        cp      13                      ; CR: strip
+        jr      z, rl_lp
+        ld      b, a
+        ld      a, (ln_len)
+        cp      127
+        jp      nc, fail_badobj         ; line too long
+        inc     a
+        ld      (ln_len), a
+        ld      hl, (ln_ptr)
+        ld      (hl), b
+        inc     hl
+        ld      (ln_ptr), hl
+        jr      rl_lp
+rl_eof:
+        ld      a, (rd_err)
+        or      a
+        jp      nz, fail_ioerr
+        ld      a, (ln_len)
+        or      a
+        jr      z, rl_none
+rl_done:
+        ld      hl, (ln_ptr)
+        ld      (hl), 0
+        or      a
+        ret
+rl_none:
+        scf
+        ret
+
+tok_init:
+        ld      hl, linebuf
+        ld      (tok_ptr), hl
+        ret
+
+; tok_next: -> HL = token (NUL terminated in place),
+; carry = no more tokens.
+tok_next:
+        ld      hl, (tok_ptr)
+tn_skip:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, tn_adv
+        cp      9
+        jr      nz, tn_start
+tn_adv:
+        inc     hl
+        jr      tn_skip
+tn_start:
+        or      a
+        jr      z, tn_none
+        ld      (tok_start), hl
+tn_scan:
+        ld      a, (hl)
+        or      a
+        jr      z, tn_eol
+        cp      ' '
+        jr      z, tn_delim
+        cp      9
+        jr      z, tn_delim
+        inc     hl
+        jr      tn_scan
+tn_delim:
+        ld      (hl), 0
+        inc     hl
+        ld      (tok_ptr), hl
+        jr      tn_ok
+tn_eol:
+        ld      (tok_ptr), hl
+tn_ok:
+        ld      hl, (tok_start)
+        or      a
+        ret
+tn_none:
+        scf
+        ret
+
+; head_is: (tok_cur) vs DE string -> Z if equal
+head_is:
+        ld      hl, (tok_cur)
+        jp      vc_eq
+
+; parse_num_tok: HL = token -> HL = value (16-bit),
+; carry = bad.  Host rule: optional '-', 0x = hex,
+; bare = decimal.
+parse_num_tok:
+        xor     a
+        ld      (num_neg), a
+        ld      (num_hex), a
+        ld      (num_cnt), a
+        ld      a, (hl)
+        cp      '-'
+        jr      nz, nm_sign
+        ld      a, 1
+        ld      (num_neg), a
+        inc     hl
+nm_sign:
+        ld      a, (hl)
+        cp      '0'
+        jr      nz, nm_go
+        inc     hl
+        ld      a, (hl)
+        cp      'x'
+        jr      z, nm_hex
+        cp      'X'
+        jr      nz, nm_back
+nm_hex:
+        ld      a, 1
+        ld      (num_hex), a
+        inc     hl
+        jr      nm_go
+nm_back:
+        dec     hl
+nm_go:
+        ld      de, 0                   ; de = value
+nm_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, nm_end
+        push    hl
+        push    de
+        ld      a, (num_hex)
+        or      a
+        jr      nz, nm_hexd
+        pop     de
+        pop     hl
+        ld      a, (hl)
+        cp      '0'
+        jr      c, nm_bad
+        cp      '9' + 1
+        jr      nc, nm_bad
+        sub     '0'
+        ld      c, a
+        push    hl
+        push    de
+        ; de = de*10 + c
+        ex      de, hl
+        add     hl, hl                  ; 2v
+        ld      e, l
+        ld      d, h
+        add     hl, hl
+        add     hl, hl                  ; 8v
+        add     hl, de                  ; 10v
+        ld      e, c
+        ld      d, 0
+        add     hl, de
+        ex      de, hl
+        pop     hl                      ; discard saved de
+        pop     hl                      ; string ptr
+        jr      nm_adv
+nm_hexd:
+        pop     de
+        pop     hl
+        ld      a, (hl)
+        push    hl
+        push    de
+        call    hexval
+        jr      c, nm_badpop
+        ld      c, a
+        pop     de
+        ex      de, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        ld      a, l
+        or      c
+        ld      l, a
+        ex      de, hl
+        pop     hl
+nm_adv:
+        inc     hl
+        ld      a, (num_cnt)
+        inc     a
+        ld      (num_cnt), a
+        jr      nm_lp
+nm_badpop:
+        pop     de
+        pop     hl
+nm_bad:
+        scf
+        ret
+nm_end:
+        ld      a, (num_cnt)
+        or      a
+        jr      z, nm_bad                ; no digits
+        ex      de, hl                  ; hl = value
+        ld      a, (num_neg)
+        or      a
+        ret     z
+        ld      a, h
+        cpl
+        ld      h, a
+        ld      a, l
+        cpl
+        ld      l, a
+        inc     hl
+        or      a
+        ret
+
+
+; ---------------------------------------------------------------
+; sector reader (the TAR pattern)
+; ---------------------------------------------------------------
+; rd_open10: HL = name10 -> reader on that file.
+; Missing file / no disk is fatal (fail_nofile).
+rd_open10:
+        call    rd_try_open10
+        ret     nc
+        ld      hl, (rd_name10)
+        jp      fail_nofile
+; rd_try_open10: HL = name10 -> carry set if missing.
+rd_try_open10:
+        ld      (rd_name10), hl
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        call    fs_begin
+        jr      c, rd_nofile
+        call    find_entry
+        jr      c, rd_nofile
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (rd_rec), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (rd_remain), de
+        ld      (rd_total), de
+        ld      hl, (rd_rec)
+        ld      (rd_start), hl
+        ld      hl, 256
+        ld      (rd_pos), hl
+        xor     a
+        ld      (rd_err), a
+        ld      (rd_skip), a
+        ret
+rd_nofile:
+        scf
+        ret
+
+; rd_getc: -> A = byte, carry = EOF / error
+rd_getc:
+        ld      hl, (rd_remain)
+        ld      a, h
+        or      l
+        jr      z, rg_eof
+        ld      hl, (rd_pos)
+        ld      de, 256
+        or      a
+        sbc     hl, de
+        jr      c, rg_have
+        ld      de, (rd_rec)
+        ld      hl, SECBUF
+        ld      a, (fs_drv)
+        or      a
+        jr      nz, rg_rd
+        call    C_DREAD
+        jr      rg_done
+rg_rd:
+        call    C_RREAD
+rg_done:
+        jr      c, rg_err
+        ld      hl, (rd_rec)
+        inc     hl
+        ld      (rd_rec), hl
+        ld      a, (rd_skip)            ; seek landing
+        ld      l, a
+        ld      h, 0
+        ld      (rd_pos), hl
+        xor     a
+        ld      (rd_skip), a
+rg_have:
+        ld      hl, (rd_pos)
+        ld      de, SECBUF
+        add     hl, de
+        ld      a, (hl)
+        push    af
+        ld      hl, (rd_pos)
+        inc     hl
+        ld      (rd_pos), hl
+        ld      hl, (rd_remain)
+        dec     hl
+        ld      (rd_remain), hl
+        pop     af
+        or      a
+        ret
+rg_err:
+        ld      a, 1
+        ld      (rd_err), a
+rg_eof:
+        scf
+        ret
+
+; rd_seek: HL = offset in the open file, DE = length to
+; read from there (archive member window).
+rd_seek:
+        ld      (rd_remain), de
+        ld      a, l
+        ld      (rd_skip), a
+        ld      e, h
+        ld      d, 0
+        ld      hl, (rd_start)
+        add     hl, de
+        ld      (rd_rec), hl
+        ld      hl, 256
+        ld      (rd_pos), hl
+        xor     a
+        ld      (rd_err), a
+        ret
+
+; rd_filepos: -> HL = bytes consumed of the open file
+rd_filepos:
+        ld      hl, (rd_total)
+        ld      de, (rd_remain)
+        or      a
+        sbc     hl, de
+        ret
+
+
+; wr_begin10: HL = name10, DE = load address.
+; carry = error, (wr_err): 1 no disk, 2 damaged index.
+wr_begin10:
+        ld      (wr_load), de
+        ld      de, wr_name
+        ld      bc, 10
+        ldir
+        xor     a
+        ld      (io_err), a
+        ld      (wr_err), a
+        ld      (wr_old_exists), a
+        ld      hl, 0
+        ld      (wr_total), hl
+        ld      (wr_units), hl
+        ld      (wr_pos), hl
+        call    fs_begin
+        jp      c, wb_notosd
+        ld      a, (fs_mode)
+        cp      2
+        jp      z, wb_damaged
+        ld      hl, wr_name
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        call    find_entry
+        jr      c, wb_reserve
+        ld      a, 1
+        ld      (wr_old_exists), a
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (wr_old_start), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (wr_old_size), de
+wb_reserve:
+        ld      a, (fs_mode)
+        cp      1
+        jr      z, wb_fs1
+        ; legacy: append at next-free
+        call    dir_load0
+        jp      c, wb_notosd
+        ld      hl, (DIRBUF + 6)
+        ld      (wr_start), hl
+        ld      (wr_rec), hl
+        ld      de, (fs_cap)
+        ex      de, hl
+        or      a
+        sbc     hl, de
+        jr      nc, wb_cap
+        ld      hl, 0
+wb_cap:
+        ld      (wr_cap), hl
+        jp      wb_ok
+wb_fs1:
+        ; largest free extent in IDXBUF
+        xor     a
+        ld      (wb_best), a
+        ld      hl, 0
+        ld      (wb_bestlen), hl
+        ld      a, (IDXBUF + 4)
+        or      a
+        jp      z, wb_none
+        ld      b, a
+        xor     a
+        ld      (wb_i), a
+        ld      hl, IDXBUF + 8
+        ld      (wb_ptr), hl
+wb_scan:
+        push    bc
+        ld      hl, (wb_ptr)
+        inc     hl
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                  ; de = extent len
+        ld      hl, (wb_bestlen)
+        or      a
+        sbc     hl, de
+        jr      nc, wb_snx              ; best >= this
+        ld      (wb_bestlen), de
+        ld      a, (wb_i)
+        ld      (wb_best), a
+wb_snx:
+        ld      hl, (wb_ptr)
+        ld      de, 4
+        add     hl, de
+        ld      (wb_ptr), hl
+        ld      a, (wb_i)
+        inc     a
+        ld      (wb_i), a
+        pop     bc
+        djnz    wb_scan
+        ld      hl, (wb_bestlen)
+        ld      a, h
+        or      l
+        jr      z, wb_none
+        ld      a, (wb_best)
+        add     a, a
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, IDXBUF + 8
+        add     hl, de
+        ld      (wb_ptr), hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (wr_start), de
+        ld      (wr_rec), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (wr_cap), de
+        ld      a, (IDXBUF + 4)
+        ld      b, a
+        ld      a, (wb_best)
+        inc     a
+        ld      c, a
+        ld      a, b
+        sub     c                       ; extents after best
+        jr      z, wb_removed
+        add     a, a
+        add     a, a
+        ld      c, a
+        ld      b, 0
+        ld      hl, (wb_ptr)
+        ld      de, 4
+        add     hl, de                  ; src
+        ld      de, (wb_ptr)            ; dst
+        ldir
+wb_removed:
+        ld      a, (IDXBUF + 4)
+        dec     a
+        ld      (IDXBUF + 4), a
+        call    idx_save
+        jr      c, wb_notosd
+        jr      wb_ok
+wb_none:
+        ld      hl, (fs_dstart)
+        ld      (wr_start), hl
+        ld      (wr_rec), hl
+        ld      hl, 0
+        ld      (wr_cap), hl
+wb_ok:
+        ld      a, 1
+        ld      (wr_active), a
+        or      a
+        ret
+wb_notosd:
+        ld      a, 1
+        ld      (wr_err), a
+        scf
+        ret
+wb_damaged:
+        ld      a, 2
+        ld      (wr_err), a
+        scf
+        ret
+
+; wr_putc: A = byte (errors latch into io_err:
+; 1 = disk full, 2 = disk error)
+wr_putc:
+        ld      b, a
+        ld      a, (io_err)
+        or      a
+        ret     nz
+        ld      hl, (wr_total)
+        inc     hl
+        ld      a, h
+        or      l
+        jr      z, wp_full              ; 64K overflow
+        ld      (wr_total), hl
+        ld      hl, (wr_pos)
+        ld      de, WRSEC
+        add     hl, de
+        ld      (hl), b
+        ld      hl, (wr_pos)
+        inc     hl
+        ld      (wr_pos), hl
+        ld      de, 256
+        or      a
+        sbc     hl, de
+        ret     c
+        jp      wr_flush
+wp_full:
+        ld      a, 1
+        ld      (io_err), a
+        ret
+
+wr_flush:
+        ld      hl, (wr_units)
+        ld      de, (wr_cap)
+        or      a
+        sbc     hl, de
+        jr      nc, wp_full             ; reserve exhausted
+        ld      de, (wr_rec)
+        ld      hl, WRSEC
+        ld      a, (fs_drv)
+        or      a
+        jr      nz, wf_rd
+        call    C_DWRITE
+        jr      wf_done
+wf_rd:
+        call    C_RWRITE
+wf_done:
+        jr      c, wf_err
+        ld      hl, (wr_rec)
+        inc     hl
+        ld      (wr_rec), hl
+        ld      hl, (wr_units)
+        inc     hl
+        ld      (wr_units), hl
+        ld      hl, 0
+        ld      (wr_pos), hl
+        ret
+wf_err:
+        ld      a, 2
+        ld      (io_err), a
+        ret
+
+; wr_commit: finish the file.  carry = error.
+wr_commit:
+        ld      a, (io_err)
+        or      a
+        jp      nz, wc_fail
+        ld      hl, (wr_pos)
+        ld      a, h
+        or      l
+        jr      z, wc_entry
+        ld      de, WRSEC
+        add     hl, de
+        ld      a, (wr_pos)
+        ld      b, a
+        ld      a, 256
+        sub     b
+        ld      b, a
+        xor     a
+wc_pad:
+        ld      (hl), a
+        inc     hl
+        djnz    wc_pad
+        call    wr_flush
+        ld      a, (io_err)
+        or      a
+        jp      nz, wc_fail
+wc_entry:
+        call    fs_begin
+        jp      c, wc_fail
+        ld      hl, wr_name
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        call    find_entry
+        jr      nc, wc_slot
+        call    find_free
+        jp      c, wc_dirfull
+wc_slot:
+        ld      (wb_ptr), hl
+        ex      de, hl
+        ld      hl, wr_name
+        ld      bc, 10
+        ldir
+        ld      hl, (wb_ptr)
+        ld      de, 10
+        add     hl, de
+        ld      de, (wr_start)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (wr_total)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (wr_load)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        call    dir_save_n
+        jr      c, wc_fail
+        xor     a
+        ld      (wr_active), a          ; entry is live now
+        ld      a, (fs_mode)
+        cp      1
+        jr      z, wc_fs1
+        ; legacy: advance next-free
+        call    dir_load0
+        jr      c, wc_fail
+        ld      hl, (wr_start)
+        ld      de, (wr_units)
+        add     hl, de
+        ld      (DIRBUF + 6), hl
+        xor     a
+        ld      (dirblk), a
+        call    dir_save_n
+        jr      c, wc_fail
+        jr      wc_done
+wc_fs1:
+        ld      a, (wr_old_exists)
+        or      a
+        jr      z, wc_tail
+        ld      hl, (wr_old_size)
+        ld      a, h
+        or      l
+        jr      z, wc_tail
+        call    units_of
+        ex      de, hl
+        ld      hl, (wr_old_start)
+        call    fs_free_extent
+wc_tail:
+        ld      hl, (wr_cap)
+        ld      de, (wr_units)
+        or      a
+        sbc     hl, de
+        jr      z, wc_done
+        jr      c, wc_done
+        ex      de, hl                  ; de = tail units
+        ld      hl, (wr_start)
+        push    de
+        ld      de, (wr_units)
+        add     hl, de
+        pop     de
+        call    fs_free_extent
+wc_done:
+        call    flush_fd
+        xor     a
+        ld      (wr_active), a
+        or      a
+        ret
+wc_dirfull:
+        ld      a, 3
+        ld      (wr_err), a
+wc_fail:
+        scf
+        ret
+
+; units_of: HL = byte size -> HL = ceil(size / 256)
+units_of:
+        ld      a, l
+        or      a
+        ld      a, h
+        jr      z, uo_exact
+        inc     a
+uo_exact:
+        ld      l, a
+        ld      h, 0
+        ret
+
+; wr_abort: hand the reserve back, old file stands
+wr_abort:
+        ld      a, (wr_active)
+        or      a
+        ret     z
+        xor     a
+        ld      (wr_active), a
+        call    fs_begin
+        ret     c
+        ld      a, (fs_mode)
+        cp      1
+        ret     nz
+        ld      hl, (wr_cap)
+        ld      a, h
+        or      l
+        ret     z
+        ex      de, hl
+        ld      hl, (wr_start)
+        call    fs_free_extent
+        jp      flush_fd
+
+
+; ---------------------------------------------------------------
+; print helpers
+; ---------------------------------------------------------------
+print_str:                              ; HL = NUL string
+        ld      a, (hl)
+        or      a
+        ret     z
+        inc     hl
+        push    hl
+        call    C_CONOUT
+        pop     hl
+        jr      print_str
+
+print_name10:                           ; HL = name10
+        ld      (pnm_ptr), hl
+        ld      de, 9
+        add     hl, de
+        ld      b, 10
+pnm_trim:
+        ld      a, (hl)
+        cp      ' '
+        jr      nz, pnm_go
+        dec     hl
+        djnz    pnm_trim
+        ret
+pnm_go:
+        ld      hl, (pnm_ptr)
+pnm_lp:
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        push    bc
+        call    C_CONOUT
+        pop     bc
+        pop     hl
+        djnz    pnm_lp
+        ret
+
+
+; hexval: A = char -> A = 0..15, carry = not hex
+hexval:
+        cp      '0'
+        jr      c, hv_bad
+        cp      '9' + 1
+        jr      c, hv_digit
+        cp      'a'
+        jr      c, hv_upper
+        cp      'f' + 1
+        jr      nc, hv_bad
+        sub     'a' - 10
+        ret
+hv_upper:
+        cp      'A'
+        jr      c, hv_bad
+        cp      'F' + 1
+        jr      nc, hv_bad
+        sub     'A' - 10
+        ret
+hv_digit:
+        sub     '0'
+        ret
+hv_bad:
+        scf
+        ret
+
+
+; ---------------------------------------------------------------
+; fatal errors: abort any active writer (the old file
+; stands), restore the shell stack, report, return.
+; ---------------------------------------------------------------
+fail_usage:
+        ld      sp, (err_sp)
+        ld      hl, msg_banner
+        call    C_PRTMSG
+        ld      hl, msg_usage
+        call    C_PRTMSG
+        ret
+fail_nofile:                            ; HL = name10
+        ld      (cur_name10), hl
+        call    wr_abort
+        ld      sp, (err_sp)
+        ld      hl, (cur_name10)
+        call    print_name10
+        ld      hl, msg_notfound
+        call    C_PRTMSG
+        ret
+fail_badarc:
+        call    wr_abort
+        ld      sp, (err_sp)
+        ld      hl, ar_name
+        call    print_name10
+        ld      hl, msg_badarc
+        call    C_PRTMSG
+        ret
+fail_badobj:
+        call    wr_abort
+        ld      sp, (err_sp)
+        ld      hl, (cur_name10)
+        call    print_name10
+        ld      hl, msg_badobj
+        call    C_PRTMSG
+        ret
+fail_nomember:                          ; HL = name10
+        ld      (cur_name10), hl
+        call    wr_abort
+        ld      sp, (err_sp)
+        ld      hl, (cur_name10)
+        call    print_name10
+        ld      hl, msg_nomember
+        call    C_PRTMSG
+        ret
+fail_same:
+        call    wr_abort
+        ld      sp, (err_sp)
+        ld      hl, msg_same
+        call    C_PRTMSG
+        ret
+fail_ioerr:
+        call    wr_abort
+        ld      sp, (err_sp)
+        ld      hl, msg_ioerr
+        call    C_PRTMSG
+        ret
+fail_write:
+        call    wr_abort
+        ld      sp, (err_sp)
+        ld      a, (wr_err)
+        cp      1
+        jr      z, fw_notosd
+        cp      2
+        jr      z, fw_damaged
+        cp      3
+        jr      z, fw_dirfull
+        ld      a, (io_err)
+        cp      1
+        jr      z, fw_diskfull
+        ld      hl, msg_ioerr
+        jr      fw_print
+fw_notosd:
+        ld      hl, msg_notosd
+        jr      fw_print
+fw_damaged:
+        ld      hl, msg_damaged
+        jr      fw_print
+fw_dirfull:
+        ld      hl, msg_dirfull
+        jr      fw_print
+fw_diskfull:
+        ld      hl, msg_diskfull
+fw_print:
+        call    C_PRTMSG
+        ret
+
+msg_verb_short: db      "-v", 0
+msg_verb_long:  db      "--verbose", 0
+msg_d0:         db      "-d0", 0
+msg_d1:         db      "-d1", 0
+msg_banner:     db      "SAR - SMALL AR (TOSAR 1 ARCHIVES)", 13, 10, 0
+msg_usage:      db      "G 4000 [-v] [-d0|-d1] r ARCHIVE.A MEM.OBJ...", 13, 10
+                db      "G 4000 [-v] [-d0|-d1] t ARCHIVE.A", 13, 10
+                db      "G 4000 [-v] [-d0|-d1] x ARCHIVE.A [MEM...]", 13, 10
+                db      "G 4000 [-v] [-d0|-d1] d ARCHIVE.A MEM...", 13, 10, 0
+msg_notfound:   db      " NOT FOUND", 13, 10, 0
+msg_badarc:     db      " BAD ARCHIVE", 13, 10, 0
+msg_badobj:     db      " BAD OBJECT", 13, 10, 0
+msg_nomember:   db      " NO MEMBER", 13, 10, 0
+msg_same:       db      "ARCHIVE AND MEMBER NAME CLASH", 13, 10, 0
+msg_ioerr:      db      "DISK ERROR", 13, 10, 0
+msg_notosd:     db      "NO TOSD DISK", 13, 10, 0
+msg_damaged:    db      "INDEX DAMAGED - RUN REBUILD", 13, 10, 0
+msg_dirfull:    db      "DIRECTORY FULL", 13, 10, 0
+msg_diskfull:   db      "DISK FULL", 13, 10, 0
+msg_tosar:      db      "TOSAR 1", 10, 0
+msg_member:     db      "MEMBER ", 0
+msg_end:        db      "END", 10, 0
+
+kw_tosar:       db      "TOSAR", 0
+kw_tosobj:      db      "TOSOBJ", 0
+kw_member:      db      "MEMBER", 0
+kw_end:         db      "END", 0
+kw_one:         db      "1", 0
+
+err_sp:         dw      0
+sar_argc:       db      0
+sar_idx:        db      0
+sar_verb:       db      0
+sar_op:         db      0
+mem_count:      db      0
+cur_i:          db      0
+iml_i:          db      0
+iml_ptr:        dw      0
+ln_len:         db      0
+num_neg:        db      0
+num_hex:        db      0
+num_cnt:        db      0
+wd_cnt:         db      0
+wd_started:     db      0
+am_pad:         db      0
+am_tot:         dw      0
+copy_len:       dw      0
+ar_first:       dw      0
+ar_pos:         dw      0
+ar_next:        dw      0
+mem_off:        dw      0
+mem_len:        dw      0
+cur_name10:     dw      0
+tok_ptr:        dw      0
+tok_start:      dw      0
+tok_cur:        dw      0
+ln_ptr:         dw      0
+rd_name10:      dw      0
+rd_rec:         dw      0
+rd_remain:      dw      0
+rd_pos:         dw      0
+rd_start:       dw      0
+rd_total:       dw      0
+rd_skip:        db      0
+rd_err:         db      0
+io_err:         db      0
+wr_err:         db      0
+wr_active:      db      0
+wr_old_exists:  db      0
+wb_best:        db      0
+wb_i:           db      0
+wr_load:        dw      0
+wr_total:       dw      0
+wr_units:       dw      0
+wr_pos:         dw      0
+wr_start:       dw      0
+wr_rec:         dw      0
+wr_cap:         dw      0
+wr_old_start:   dw      0
+wr_old_size:    dw      0
+wb_ptr:         dw      0
+wb_bestlen:     dw      0
+pnm_ptr:        dw      0
+ar_name:        ds      10
+mem_disp:       ds      10
+mem_names:      ds      MAXMEM * 10
+wr_name:        ds      10
+linebuf:        ds      128

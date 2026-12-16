@@ -11,11 +11,12 @@ TLINK が行います。言語仕様は [../lang-cc.md](../lang-cc.md)
 バイト＋オーバーレイ11本 58,959 バイト、合計 90KB 超）が
 UNI DISK 3枚目（`images/uni3.d88`）の空きに収まらないため、
 シェル起動可能な専用イメージとして切り出しています。
-cc.d88 には CC と `CC1.OVL`〜`CCB.OVL`、ライブラリ
-オブジェクト（`CCRT.OBJ`／`STDIO.OBJ`／`PRINTF.OBJ`／
-`STRING.OBJ`／`STDLIB.OBJ`）とヘッダ（`STDIO.H`／
+cc.d88 には CC と `CC1.OVL`〜`CCB.OVL`、ランタイム
+`CCRT.OBJ` とライブラリアーカイブ `CLIB.A`
+（`STDIO.OBJ`／`PRINTF.OBJ`／`STRING.OBJ`／
+`STDLIB.OBJ` のメンバー）とヘッダ（`STDIO.H`／
 `STRING.H`／`STDLIB.H`）、サンプル `SAMPLE.C`、TLINK、
-TMAKE、FSMVEN／FS2MOD／FS2UTL（FS1 目録走査）、EPOOL、
+SAR、TMAKE、FSMVEN／FS2MOD／FS2UTL（FS1 目録走査）、EPOOL、
 CFIO、HOOKSV、作業用の TVI／DIR／COPY／DEL／REBUILD が
 入っています。空きは約90KBあり、そのまま
 作業盤として使えます。
@@ -57,10 +58,11 @@ r sample
 g 4000
 ```
 
-`LINK.LST` は `CCRT.OBJ`／`SAMPLE.OBJ`／`STDIO.OBJ`／
-`PRINTF.OBJ`／`STRING.OBJ`／`STDLIB.OBJ` の一覧です
-（直接形式はシェルの64バイト引数バッファに収まらない
-ため `@LIST` 形式を使います）。生成プログラムは 0x4000
+`LINK.LST` は `CCRT.OBJ`／`SAMPLE.OBJ`／`CLIB.A` の
+一覧です。TLINK は `CLIB.A` から必要なメンバーだけを
+引き込みます（[sar.md](sar.md)）。直接形式はシェルの
+64バイト引数バッファに収まらないため `@LIST` 形式を
+使います。生成プログラムは 0x4000
 ロードで、`main(argc, argv)` にシェルの引数が渡ります。
 サンプルは再帰・構造体・ビットフィールド・共用体・列挙型・
 `long`・文字列・ファイル書き込みと読み戻しを自己検証し、
@@ -121,7 +123,10 @@ g 4000
 
 ## ライブラリ
 
-生成プログラム用の最小ライブラリを同梱します。詳細は
+生成プログラム用の最小ライブラリを同梱します。
+ランタイム `CCRT.OBJ` は明示リンク、残りは TOSAR 1
+アーカイブ `CLIB.A` で、TLINK が必要なメンバーだけを
+引き込みます（[sar.md](sar.md)）。詳細は
 [../lang-cc.md](../lang-cc.md) の「ライブラリ」を参照して
 ください。要点だけ挙げます。
 

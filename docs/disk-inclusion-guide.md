@@ -82,7 +82,8 @@
 | COPY | COPY（0x4000）のみ。FS1 層内蔵、CFIO 不要 | 付随ファイル依存なし。コピー先は初期化済み TOSD 媒体が必要（RAMDISK はシェル `I` で初期化） |
 | REN | REN（0x4000）のみ。FS1／外来形式層内蔵、CFIO 不要 | 付随ファイル依存なし。RAMDISK へ移せば FD を対象ディスクに差し替えて使える |
 | NEWFILE | NEWFILE（0x4000）のみ。FS1 層内蔵、CFIO 不要 | 付随ファイル依存なし。ネイティブ形式（TOSD 旧形式／FS1／RAMDISK）のみ。RAMDISK へ移せば FD を対象ディスクに差し替えて使える |
-| TLINK | TLINK（0x4000）のみ。FS1 層内蔵、CFIO 不要 | 付随ファイル依存なし。入力・出力は同一ドライブ（`-d1` で RAMDISK）。uni3.d88 と shell.d88／fd.d88／cc.d88 に収録 |
+| TLINK | TLINK（0x4000）のみ。FS1 層内蔵、CFIO 不要 | 付随ファイル依存なし。入力・出力は同一ドライブ（`-d1` で RAMDISK）。TOSAR 1 アーカイブ入力対応（未定義シンボルを定義するメンバーだけ引き込む）。uni3.d88 と shell.d88／fd.d88／cc.d88 に収録 |
+| SAR | SAR（0x4000）のみ。FS1 層内蔵、CFIO 不要 | TOSAR 1 オブジェクトアーカイブ（Small AR）の作成・一覧・取り出し・削除。付随ファイル依存なし。fd.d88／uni3.d88／cc.d88 に収録（shell.d88 は満杯のため未収録） |
 | TMAKE | TMAKE（0x4000）のみ。付随ファイル不要 | Makefile とレシピのプログラムはカレントドライブのルートに置く。常駐席 0xD600–0xDF7F は TSHELL と共有（同時使用不可）。uni3.d88／cc.d88 に収録 |
 | SOSCRN | SOSCRN（0x4000）のみ。X1専用 | 付随ファイル依存なし。ファイル系コールは未対応スタブ（ファイル担当は SOSFIL） |
 | SOSWRAP | SOSWRAP（0x4000）。検証ゲスト SOSGST（0x8000 記録）と Scheme 起動 SOSLD.SCM（TSCM 経由、EMM 要）も併録。X1専用 | SOSGST が無いと既定ゲスト実行が失敗する（ゲスト名引数で別プログラムを指定可）。セッション中は前面再ロード・EPOOL ロード不可 |
@@ -96,7 +97,7 @@
 | SCC / SCI | SCC（0x4000）、SCI（0x4000）＋SCIOVL / SCIOVL2 / SCIOVL3（各 0xC800、SCI 対話モード用）。Scheme 駆動フロントエンド（`/s`、ロードマップ158）用に SCIOVL4（0xC800）／SCIOVL5（0xD000）／EPOOL（0xD000）／FE1.SCM（フロントエンド本体、TBI共用）・FE0.SCM・FEA.SCM・FEB.SCM（チャンク）と SCDRV.C。プログラム機能用に SCMCORE（0x9000、Scheme 呼び出し）と CFIO（0x9000、ファイル入出力）は相互排他。サンプル FIB.C 等（0x8000 記録） | CFIO が無いと `fopen` が 0 を返す（止まらない）。SCMCORE が無いと `scmeval`／`scmcall` が 0、`scmerr()` が 251 を返す（止まらない）。両方使うプログラムでは Scheme 側が優先され `fopen` は 0。SCIOVL4／SCIOVL5／EPOOL／チャンクが無いと `/s` だけが使えません（対話モード自体は動きます） |
 | TBC / TBI | TBC（0x4000）、TBI（0x4000）＋TBIOVL（0xC800、対話基盤）＋TBIOVL2（0x7000、編集モード等）。Scheme 駆動フロントエンド（`/s`、ロードマップ159）用に TBIOVL3（0xC800）／TBIOVL4（0xD800）／EPOOL（0xD000）／FE1.SCM（SCI共用）。SCMCORE／CFIO は SCC 側と同じ。サンプル FIB.TB 等 | 従来形は TBIOVL なしでも動作。対話モードで TBIOVL が無いとエラー7。TBIOVL2 が無いと該当コマンドだけ `NG`。SCMCORE が無いと Scheme 関数は 0、`scmerr()` は 251 |
 | YAHBI | YAHBI（0x4000）。任意：SCMCORE（0x9000、SEVAL／SCALL 用） | SCMCORE が無くても全機能動作。SEVAL／SCALL は 0、`SCMERR` は 251 |
-| CC | CC（0x4000、常駐 32,731 バイト）＋CC1.OVL〜CCB.OVL（各 0xC000 記録、席容量 6,144 バイト）＋ライブラリオブジェクト CCRT.OBJ／STDIO.OBJ／PRINTF.OBJ／STRING.OBJ／STDLIB.OBJ＋ヘッダ STDIO.H／STRING.H／STDLIB.H＋LINK.LST。リンク用に TLINK、分割コンパイル用に TMAKE。FSMVEN／FS2MOD／FS2UTL（FS1 目録走査。無いと旧形式15件までしか見えず CC8.OVL 以降が見つからない）、EPOOL（EMM オーバーレイ先読み）、CFIO（生成プログラムのファイル入出力）、HOOKSV（`signal`）も併録が前提 | オーバーレイが欠けると `CC: NO CCn.OVL` で起動しない。CC と全オーバーレイは起動時のカレントドライブのルートに揃える。EPOOL／EMM が無いとオーバーレイ切り替えが FD セクタ読み込みになりかなり遅い。GRAM を作業バッファに使うため JCON／GRAM RAMDISK と併用不可（`CC: NO GRAM`）。一式 90KB 超で UNI DISK には入らないため専用盤 cc.d88 に収録 |
+| CC | CC（0x4000、常駐 32,731 バイト）＋CC1.OVL〜CCB.OVL（各 0xC000 記録、席容量 6,144 バイト）＋ランタイム CCRT.OBJ＋ライブラリアーカイブ CLIB.A（STDIO／PRINTF／STRING／STDLIB メンバー）＋ヘッダ STDIO.H／STRING.H／STDLIB.H＋LINK.LST。リンク用に TLINK、アーカイブ保守用に SAR、分割コンパイル用に TMAKE。FSMVEN／FS2MOD／FS2UTL（FS1 目録走査。無いと旧形式15件までしか見えず CC8.OVL 以降が見つからない）、EPOOL（EMM オーバーレイ先読み）、CFIO（生成プログラムのファイル入出力）、HOOKSV（`signal`）も併録が前提 | オーバーレイが欠けると `CC: NO CCn.OVL` で起動しない。CC と全オーバーレイは起動時のカレントドライブのルートに揃える。EPOOL／EMM が無いとオーバーレイ切り替えが FD セクタ読み込みになりかなり遅い。GRAM を作業バッファに使うため JCON／GRAM RAMDISK と併用不可（`CC: NO GRAM`）。一式 90KB 超で UNI DISK には入らないため専用盤 cc.d88 に収録 |
 
 ## 開発系
 
@@ -121,7 +122,7 @@
 | GRAMON / GRAMOFF | GRAMON / GRAMOFF（各 0x4000） | 付随ファイル依存なし。無い場合はグラフィック面の表示切替ができない（デフォルト非表示のまま。K／MDV／KSCED の表示は各プログラムが自分で有効化する） |
 | CAPSUM / CAPDET | CAPSUM / CAPDET（各 0x4000、互いに独立） | 付随ファイル依存なし。CAPDETが無くてもCAPSUMのサマリ問い合わせは完結する（表示なし構成向け）。CAPSUMが無いとサマリは引けない |
 | STDIOTST | STDIOTST（0x4000） | 付随ファイル依存なし。stdio ライブラリ自体は `src/stdiolib.inc` として使うプログラムへ組み込む形（要 `src/nmlib.inc`／`src/hooklib.inc` 先行インクルード）で、ディスク上の付随ファイルは要らない。HOOKSV 導入後なら管理者経路、無ければフォールバック経路で実証する |
-| SYSTST | SYSTST（0x4000） | 付随ファイル依存なし。番号形式のシステムコール層（ロードマップ247）を使うので新核必須。実行時にRAMDISKを64ブロックで再初期化・整形する |
+| SYSTST | SYSTST（0x4000） | 付随ファイル依存なし。番号形式のシステムコール層（ロードマップ247）を使うので新核必須。実行時にRAMDISKを64ブロックで再初期化・整形する。UNI DISK 側に収録（TLINK のアーカイブ対応で shell.d88 が溢れたため shell.d88 からは外した） |
 | GWDRV / GWTST | GWDRV（0x9000 プール席モジュール）/ GWTST（0x4000） | GWDRV は単体で完結（付随ファイル依存なし）。GWTST は GWDRV を先に読み込む必要がある。GWDRV は SCMCORE / CFIO / EDIS と同席で排他。uni3.d88 と shell.d88 に収録 |
 | GRAMSV / GRMTST | GRAMSV（0x9000 プール席モジュール）/ GRMTST（0x4000） | GRAMSV は単体で完結。GRMTST は GRAMSV を先に読み込む必要がある。GWDRV / SCMCORE / CFIO / EDIS と同席で排他（所有状態はワークページに残る）。uni3.d88 に収録（shell.d88 は満杯のため未収録）。WICS版ツール WCAT.WIC／WWC.WIC／WGREP.WIC も uni3.d88 に収録 |
 | RDGTST | RDGTST（0x4000） | GRAM 合成 RAMDISK の実証。先に `i g 100` が必要で、そのためドライブ 0 に GRAMSV / GWDRV が必要。対象ブロックを破壊するので実行後は `i g 100` で再フォーマットする。uni3.d88 に収録 |

@@ -293,19 +293,34 @@ def main():
              "--at", hex(SEAT), f"{OBJ}/ccabs{gi}.obj",
              "--base", hex(SEAT)] +
             [f"{OBJ}/{tu}.obj" for tu in grp])
-    # library staging for on-machine TLINK
-    for src_name, dst in [("ccrt", "CCRT.OBJ"),
-                          ("stdio", "STDIO.OBJ"),
-                          ("printf", "PRINTF.OBJ"),
-                          ("string", "STRING.OBJ"),
-                          ("stdlib", "STDLIB.OBJ")]:
-        shutil.copy(f"{OBJ}/{src_name}.obj",
-                    os.path.join(OUT, dst))
+    # library staging for on-machine TLINK: CCRT.OBJ is
+    # linked explicitly (the crt1.o role; it also keeps
+    # CLIB.A under the 64 KB file-size limit), the rest
+    # of the library is the TOSAR 1 archive CLIB.A and
+    # TLINK pulls only the members a program needs
+    # (docs/programs/sar.md).  The member order is the
+    # dependency order stdio -> printf -> string ->
+    # stdlib, though TLINK rescans until fixpoint.
+    shutil.copy(f"{OBJ}/ccrt.obj",
+                os.path.join(OUT, "CCRT.OBJ"))
+    with open(os.path.join(OUT, "CLIB.A"), "wb") as f:
+        f.write(b"TOSAR 1\n")
+        for src_name, dst in [("stdio", "STDIO.OBJ"),
+                              ("printf", "PRINTF.OBJ"),
+                              ("string", "STRING.OBJ"),
+                              ("stdlib", "STDLIB.OBJ")]:
+            body = open(f"{OBJ}/{src_name}.obj",
+                        "rb").read()
+            if not body.endswith(b"\n"):
+                body += b"\n"
+            f.write(("MEMBER %s %d\n"
+                     % (dst, len(body))).encode())
+            f.write(body)
+        f.write(b"END\n")
     # TLINK @LIST form: the direct form's command
     # line exceeds the 64-byte shell arg buffer.
     open(os.path.join(OUT, "LINK.LST"), "w").write(
-        "CCRT.OBJ\nSAMPLE.OBJ\nSTDIO.OBJ\n"
-        "PRINTF.OBJ\nSTRING.OBJ\nSTDLIB.OBJ\n")
+        "CCRT.OBJ\nSAMPLE.OBJ\nCLIB.A\n")
     # size table + size checks (resident cap, seat cap)
     with open(f"{OUT}/cc-sizes.txt", "w") as f:
         f.write("resident CC: %d bytes "

@@ -45,8 +45,9 @@ def parse_num(text):
 
 
 class Module:
-    def __init__(self, path):
+    def __init__(self, path, text=None):
         self.path = path
+        self._text = text
         self.name = None
         self.base = None          # None = REL
         self.data = bytearray()
@@ -58,8 +59,10 @@ class Module:
 
     def _parse(self):
         seen_end = False
-        for lineno, raw in enumerate(
-                open(self.path, encoding="utf-8"), 1):
+        lines = (self._text.splitlines(True)
+                 if self._text is not None else
+                 open(self.path, encoding="utf-8"))
+        for lineno, raw in enumerate(lines, 1):
             line = raw.strip()
             if not line:
                 continue
@@ -157,6 +160,66 @@ def link(modules, placements):
     return image, globals_
 
 
+# TOSAR 1 archives (the .a form, docs/programs/sar.md):
+#   TOSAR 1
+#   MEMBER <name> <size>
+#   <size bytes of TOSOBJ 1 text>
+#   ...
+#   END
+# An archive operand contributes only the members that
+# define a currently-undefined symbol (the UNIX ar rule);
+# the archive is rescanned until a pass pulls nothing, so
+# member order inside one archive does not matter.  Plain
+# object operands are always included whole.
+def read_archive(path):
+    """-> [(member name, member text)] or None if the file
+    is not a TOSAR 1 archive."""
+    data = open(path, "rb").read()
+    if not data.startswith(b"TOSAR "):
+        return None
+    lines = data.split(b"\n", 1)
+    if lines[0].strip() != b"TOSAR 1" or len(lines) < 2:
+        raise LinkError("%s: unsupported archive version"
+                        % path)
+    rest = lines[1]
+    members = []
+    while True:
+        if rest.startswith(b"END"):
+            tail = rest[3:].strip(b"\r\n")
+            if tail:
+                raise LinkError("%s: junk after END" % path)
+            return members
+        head, sep, rest = rest.partition(b"\n")
+        parts = head.strip().split()
+        if len(parts) != 3 or parts[0] != b"MEMBER":
+            raise LinkError("%s: bad archive member header"
+                            % path)
+        name = parts[1].decode("utf-8", "replace")
+        try:
+            size = int(parts[2])
+        except ValueError:
+            raise LinkError("%s: bad member size" % path)
+        if size < 0 or size > len(rest):
+            raise LinkError("%s: member %s truncated"
+                            % (path, name))
+        body, rest = rest[:size], rest[size:]
+        members.append((name,
+                        body.decode("utf-8", "replace")))
+
+
+def module_refs(mod):
+    refs = set(mod.externs)
+    for _off, _typ, sym, _add in mod.relocs:
+        if sym != "@SEG" and sym not in mod.symbols:
+            refs.add(sym)
+    return refs
+
+
+def module_defs(mod):
+    return {name for name, (_v, kind) in mod.symbols.items()
+            if kind in ("PUB", "ABS")}
+
+
 def main(argv):
     out = None
     map_path = None
@@ -189,8 +252,11 @@ def main(argv):
         modules = []
         placements = {}
         pointer = None
-        for path, at, bs in jobs:
-            mod = Module(path)
+        defined = set()
+        undefined = set()
+
+        def add_module(mod, at, bs):
+            nonlocal pointer
             modules.append(mod)
             if bs is not None:
                 pointer = bs
@@ -198,7 +264,7 @@ def main(argv):
                 if mod.base is not None and at != mod.base:
                     raise LinkError(
                         "%s: absolute module (base 0x%x) placed "
-                        "at 0x%x" % (path, mod.base, at))
+                        "at 0x%x" % (mod.path, mod.base, at))
                 addr = at
             elif mod.base is not None:
                 addr = mod.base
@@ -206,10 +272,41 @@ def main(argv):
                 addr = pointer
             else:
                 raise LinkError("%s: relocatable module with no "
-                                "placement (use --base/--at)" % path)
+                                "placement (use --base/--at)"
+                                % mod.path)
             placements[id(mod)] = addr
             if pointer is None or addr >= pointer:
                 pointer = addr + len(mod.data)
+            defined.update(module_defs(mod))
+            undefined.update(module_refs(mod))
+            undefined.difference_update(defined)
+
+        for path, at, bs in jobs:
+            members = read_archive(path)
+            if members is None:
+                add_module(Module(path), at, bs)
+                continue
+            if at is not None:
+                raise LinkError(
+                    "%s: --at cannot place an archive" % path)
+            cands = [(name, Module("%s(%s)" % (path, name),
+                                   text))
+                     for name, text in members]
+            pulled = [False] * len(cands)
+            while True:
+                progress = False
+                for k, (_name, mod) in enumerate(cands):
+                    if pulled[k]:
+                        continue
+                    if module_defs(mod) & undefined:
+                        pulled[k] = True
+                        progress = True
+                        add_module(mod, None, bs)
+                        bs = None
+                if not progress:
+                    break
+        if not modules:
+            raise LinkError("no modules included")
         image, globals_ = link(modules, placements)
     except LinkError as e:
         sys.stderr.write("tlink: %s\n" % e)

@@ -73,7 +73,8 @@
 | [copy.md](copy.md) | COPY：ファイルコピー／ディスク丸ごとコピー |
 | [ren.md](ren.md) | REN：ファイル名変更 |
 | [newfile.md](newfile.md) | NEWFILE：サイズ0ファイルの作成 |
-| [tlink.md](tlink.md) | TLINK：機上リンカー（TOSOBJ 1） |
+| [tlink.md](tlink.md) | TLINK：機上リンカー（TOSOBJ 1／TOSAR 1 アーカイブ） |
+| [sar.md](sar.md) | SAR：オブジェクトアーカイブ（Small AR、TOSAR 1） |
 | [tmake.md](tmake.md) | TMAKE：Tiny Make（依存関係による再ビルド） |
 | [soscrn.md](soscrn.md) | SOSCRN：S-OS画面・キーコールのTOS実装 |
 | [sosfil.md](sosfil.md) | SOSFIL：S-OSファイルコールのTOS実装 |

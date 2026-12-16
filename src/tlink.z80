@@ -35,6 +35,13 @@
 ; operand.  A missing list file is NOT FOUND; an
 ; empty list, a bad name or a 13th module is a usage
 ; error.
+; An input may also be a TOSAR 1 archive (the .a form,
+; made by SAR; docs/programs/sar.md): only the members
+; that define a currently-undefined symbol are pulled
+; in (the UNIX ar rule, rescanned to fixpoint), placed
+; at the archive's position in pull order.  Plain
+; objects are always included whole.  The expanded
+; module count is still at most 12.
 ; Argument form follows the roadmap-82 convention:
 ; with arguments the run completes with no
 ; keystrokes.  With no arguments (or a malformed
@@ -72,18 +79,18 @@
 ; module (fixed 20-byte records, so the counts hold
 ; for any name length up to the 18-character cap),
 ; object lines at most 127 characters.  Memory map:
-; the program sits at 0x4000..0x57FF, the sector
-; buffers at 0x5800..0x5AFF (the reader and writer
-; sectors share 0x5A00; they are never live at the
-; same time), the global table at 0x5B00, then the
+; the program sits at 0x4000..0x5DFF, the sector
+; buffers at 0x5E00..0x60FF (the reader and writer
+; sectors share 0x6000; they are never live at the
+; same time), the global table at 0x6100, then the
 ; per-module local table (256 records reserved) and
 ; the staged image, both placed dynamically right
 ; after the actual globals.  The image span is at
 ; most 0x5000 (20 KB) and the image end stays below
 ; 0xD000 (the driver area; the IOCS/work pages are
 ; untouched): with the full 320 globals the span
-; allowance is 0x4800, and it grows as the global
-; count drops (0x5000 up to about 218 globals).
+; allowance is 0x4200, and it grows as the global
+; count drops (0x5000 up to about 141 globals).
 ; Numbers in the object file follow the host parser:
 ; 0x-prefixed is hex, bare is decimal, a leading '-'
 ; negates (addends).
@@ -97,12 +104,24 @@
 ; Assemble from the tapeos/ directory.
 
 IOCS_BASE       equ     0e400h
-DIRBUF          equ     05800h
-IDXBUF          equ     05900h
-SECBUF          equ     05a00h  ; reader sector
-WRSEC           equ     05a00h  ; writer sector (shared:
+MAXMOD          equ     12
+DIRBUF          equ     05e00h
+IDXBUF          equ     05f00h
+SECBUF          equ     06000h  ; reader sector
+WRSEC           equ     06000h  ; writer sector (shared:
                                 ; never live together)
-GTAB            equ     05b00h  ; globals: GMAX x 20
+GTAB            equ     06100h  ; globals: GMAX x 20
+; archive selection scratch (before layout_image, so it
+; may sit in the future image area): DEF/UNDEF/OWN symbol
+; tables, then the expanded input list.
+DEFTAB          equ     GTAB
+UNDEFTAB        equ     GTAB + 320 * 20
+OWNTAB          equ     UNDEFTAB + 320 * 20
+EXP_NAMES       equ     OWNTAB + 256 * 20
+EXP_OFF         equ     EXP_NAMES + MAXMOD * 10
+EXP_LEN         equ     EXP_OFF + MAXMOD * 2
+EXP_DISP        equ     EXP_LEN + MAXMOD * 2
+EXP_SRC         equ     EXP_DISP + MAXMOD * 10
 GMAX            equ     320
 LMAX            equ     256     ; locals per module; the
                                 ; table base is dynamic
@@ -111,7 +130,6 @@ LMAX            equ     256     ; locals per module; the
 SYMREC          equ     20      ; name[18] + value16
 IMGMAX          equ     05000h  ; span cap
 IMGEND          equ     0d000h  ; image end stays below
-MAXMOD          equ     12
 
         org     04000h
         jp      lk_main
@@ -130,6 +148,7 @@ lk_main:
         call    parse_args              ; usage on error
         ld      hl, msg_banner          ; arg form: silent
         call    prt_verb                ; unless -v
+        call    pass_expand             ; archives -> members
         call    pass_place              ; BASE/SIZE, place
         call    pass_globals            ; PUB/ABS table
         call    layout_image            ; LTAB/image bases
@@ -436,6 +455,415 @@ verb_ok:
         ret
 
 ; ---------------------------------------------------------------
+; pass 0: expand inputs.  A plain TOSOBJ input is always
+; included whole.  A TOSAR 1 archive input (docs/programs/
+; sar.md) contributes only the members that define a
+; currently-undefined symbol (the UNIX ar rule); the
+; archive is rescanned until a pass pulls nothing, so
+; member order inside one archive does not matter.  The
+; expanded list (file name + member offset/length +
+; display name) replaces in_names/in_count; later passes
+; open plain files whole and archive members by seeking
+; inside the archive.  Selection symbol tables (DEF /
+; UNDEF / OWN) live in the future image area.
+; ---------------------------------------------------------------
+pass_expand:
+        ld      a, (in_count)
+        ld      (orig_count), a
+        xor     a
+        ld      (exp_count), a
+        ld      (orig_i), a
+        ld      hl, 0
+        ld      (def_count), hl
+        ld      (undef_count), hl
+pe_loop:
+        ld      a, (orig_i)
+        ld      hl, orig_count
+        cp      (hl)
+        jp      nc, pe_copyback
+        ld      a, (orig_i)
+        ld      hl, in_names
+        call    slot10_ptr
+        ex      de, hl
+        ld      (ar_name), hl
+        ld      (cur_name10), hl
+        call    rd_open10
+        call    read_line
+        jp      c, fail_badobj
+        call    tok_init
+        call    tok_next
+        jp      c, fail_badobj
+        ld      (tok_cur), hl
+        ld      de, kw_tosobj
+        call    head_is
+        jp      z, pe_plain
+        ld      de, kw_tosar
+        call    head_is
+        jp      nz, fail_badobj
+        call    tok_next
+        jp      c, fail_badobj
+        ld      de, kw_one
+        call    vc_eq
+        jp      nz, fail_badobj         ; not TOSAR 1
+        call    rd_filepos
+        ld      (ar_first), hl
+pe_ar_pass:
+        xor     a
+        ld      (progress_flag), a
+        ld      hl, (ar_first)
+        ld      (ar_pos), hl
+pe_enum:
+        ld      hl, (ar_name)
+        ld      (cur_name10), hl
+        call    rd_open10
+        ld      hl, (rd_total)
+        ld      de, (ar_pos)
+        or      a
+        sbc     hl, de
+        ex      de, hl                  ; de = remaining
+        ld      hl, (ar_pos)
+        call    rd_seek
+        call    read_line
+        jp      c, fail_badobj
+        call    tok_init
+        call    tok_next
+        jp      c, fail_badobj
+        ld      (tok_cur), hl
+        ld      de, kw_end
+        call    head_is
+        jp      z, pe_enum_done
+        ld      de, kw_member
+        call    head_is
+        jp      nz, fail_badobj
+        call    tok_next
+        jp      c, fail_badobj
+        call    parse_name              ; member name10
+        jp      c, fail_badobj
+        ld      hl, NAMEBUF
+        ld      de, mem_disp
+        ld      bc, 10
+        ldir
+        call    tok_next
+        jp      c, fail_badobj
+        call    parse_num_tok
+        jp      c, fail_badobj
+        ld      (mem_len), hl
+        call    rd_filepos
+        ld      (mem_off), hl
+        ld      de, (mem_len)
+        add     hl, de
+        jp      c, fail_badobj          ; member past 64K
+        ld      (ar_next), hl
+        call    member_pulled
+        jp      c, pe_enum_next         ; already in
+        ld      hl, (ar_name)
+        ld      (scan_name), hl
+        ld      hl, mem_disp
+        ld      (scan_disp), hl
+        ld      hl, (mem_off)
+        ld      (scan_off), hl
+        ld      hl, (mem_len)
+        ld      (scan_len), hl
+        call    member_pull
+        ld      a, (pull_flag)
+        or      a
+        jp      z, pe_enum_next
+        ld      hl, (ar_name)
+        ld      (app_name), hl
+        ld      hl, mem_disp
+        ld      (app_disp), hl
+        ld      hl, (mem_off)
+        ld      (app_off), hl
+        ld      hl, (mem_len)
+        ld      (app_len), hl
+        call    append_exp
+        call    scan_module             ; scan_* still set
+        ld      a, 1
+        ld      (progress_flag), a
+pe_enum_next:
+        ld      hl, (ar_next)
+        ld      (ar_pos), hl
+        jp      pe_enum
+pe_enum_done:
+        ld      a, (progress_flag)
+        or      a
+        jp      nz, pe_ar_pass
+        jp      pe_next
+pe_plain:
+        ld      hl, (ar_name)
+        ld      (app_name), hl
+        ld      (app_disp), hl
+        ld      (scan_name), hl
+        ld      (scan_disp), hl
+        ld      hl, 0
+        ld      (app_off), hl
+        ld      (app_len), hl
+        ld      (scan_off), hl
+        ld      (scan_len), hl
+        call    append_exp
+        call    scan_module
+pe_next:
+        ld      hl, orig_i
+        inc     (hl)
+        jp      pe_loop
+pe_copyback:
+        ld      a, (exp_count)
+        ld      (in_count), a
+        ld      hl, EXP_NAMES
+        ld      de, in_names
+        ld      bc, MAXMOD * 10
+        ldir
+        ld      hl, EXP_DISP
+        ld      de, disp_names
+        ld      bc, MAXMOD * 10
+        ldir
+        ld      hl, EXP_OFF
+        ld      de, in_off
+        ld      bc, MAXMOD * 2
+        ldir
+        ld      hl, EXP_LEN
+        ld      de, in_len
+        ld      bc, MAXMOD * 2
+        ldir
+        ret
+
+; append_exp: (app_name)/(app_disp) name10 pointers,
+; (app_off)/(app_len) member window (0/0 = plain file).
+append_exp:
+        ld      a, (exp_count)
+        cp      MAXMOD
+        jp      nc, fail_toomany
+        ld      a, (exp_count)
+        ld      hl, EXP_NAMES
+        call    slot10_ptr
+        ld      hl, (app_name)
+        ld      bc, 10
+        ldir
+        ld      a, (exp_count)
+        ld      hl, EXP_DISP
+        call    slot10_ptr
+        ld      hl, (app_disp)
+        ld      bc, 10
+        ldir
+        ld      a, (exp_count)
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, EXP_OFF
+        add     hl, de
+        push    de
+        ld      de, (app_off)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        pop     de
+        ld      hl, EXP_LEN
+        add     hl, de
+        ld      de, (app_len)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      a, (exp_count)
+        ld      e, a
+        ld      d, 0
+        ld      hl, EXP_SRC
+        add     hl, de
+        ld      a, (orig_i)
+        ld      (hl), a
+        ld      hl, exp_count
+        inc     (hl)
+        ret
+
+; member_pulled: carry set if (orig_i, mem_off) is
+; already in the expanded list.
+member_pulled:
+        xor     a
+        ld      (cur_i), a
+mpu_lp:
+        ld      a, (cur_i)
+        ld      hl, exp_count
+        cp      (hl)
+        jr      nc, mpu_no
+        ld      a, (cur_i)
+        ld      e, a
+        ld      d, 0
+        ld      hl, EXP_SRC
+        add     hl, de
+        ld      a, (orig_i)
+        cp      (hl)
+        jr      nz, mpu_next
+        ld      a, (cur_i)
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, EXP_OFF
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      hl, (mem_off)
+        or      a
+        sbc     hl, de
+        jr      z, mpu_yes
+mpu_next:
+        ld      hl, cur_i
+        inc     (hl)
+        jr      mpu_lp
+mpu_yes:
+        scf
+        ret
+mpu_no:
+        or      a
+        ret
+
+; reopen_scan: reader on (scan_name), seeked to the
+; (scan_off)/(scan_len) window when scan_len <> 0.
+reopen_scan:
+        ld      hl, (scan_disp)
+        ld      (cur_name10), hl
+        ld      hl, (scan_name)
+        call    rd_open10
+        ld      hl, (scan_len)
+        ld      a, h
+        or      l
+        ret     z
+        ex      de, hl
+        ld      hl, (scan_off)
+        jp      rd_seek
+
+; scan_module: fold one included module into DEF/UNDEF.
+; Pass A collects its own SYM names (OWN) and PUB/ABS
+; definitions (DEF); pass B adds EXT/REL references that
+; are neither @SEG nor its own into UNDEF.
+scan_module:
+        ld      hl, 0
+        ld      (own_count), hl
+        call    reopen_scan
+sm_a_lp:
+        call    read_line
+        jp      c, sm_b_start
+        call    tok_init
+        call    tok_next
+        jp      c, sm_a_lp
+        ld      (tok_cur), hl
+        ld      de, kw_sym
+        call    head_is
+        jp      nz, sm_a_lp
+        call    parse_sym_line
+        call    use_own
+        call    sym_insert_dup
+        ld      a, (sym_kind)
+        cp      2
+        jp      z, sm_a_lp              ; LOC: not a def
+        call    use_def
+        call    sym_insert_dup
+        jp      sm_a_lp
+sm_b_start:
+        call    reopen_scan
+sm_b_lp:
+        call    read_line
+        ret     c
+        call    tok_init
+        call    tok_next
+        jp      c, sm_b_lp
+        ld      (tok_cur), hl
+        ld      de, kw_ext
+        call    head_is
+        jp      z, sm_ext
+        ld      de, kw_rel
+        call    head_is
+        jp      z, sm_rel
+        jp      sm_b_lp
+sm_ext:
+        call    tok_next
+        jp      c, fail_badobj
+        ld      (sym_name), hl
+        jp      sm_ref
+sm_rel:
+        call    tok_next                ; offset
+        jp      c, fail_badobj
+        call    tok_next                ; type
+        jp      c, fail_badobj
+        call    tok_next                ; symbol
+        jp      c, fail_badobj
+        ld      (sym_name), hl
+sm_ref:
+        ld      hl, (sym_name)
+        ld      de, kw_seg
+        call    vc_eq
+        jp      z, sm_b_lp
+        call    use_own
+        call    sym_find
+        jp      nc, sm_b_lp             ; its own symbol
+        call    use_undef
+        call    sym_insert_dup
+        jp      sm_b_lp
+
+; member_pull: (pull_flag) = 1 if the member at scan_*
+; defines a symbol that is undefined and not yet defined.
+member_pull:
+        xor     a
+        ld      (pull_flag), a
+        call    reopen_scan
+mp_lp:
+        call    read_line
+        ret     c
+        call    tok_init
+        call    tok_next
+        jp      c, mp_lp
+        ld      (tok_cur), hl
+        ld      de, kw_sym
+        call    head_is
+        jp      nz, mp_lp
+        call    parse_sym_line
+        ld      a, (sym_kind)
+        cp      2
+        jp      z, mp_lp                ; LOC never pulls
+        call    use_undef
+        call    sym_find
+        jp      c, mp_lp                ; not undefined
+        call    use_def
+        call    sym_find
+        jp      nc, mp_lp               ; already defined
+        ld      a, 1
+        ld      (pull_flag), a
+        ret
+
+use_def:
+        ld      hl, DEFTAB
+        ld      (sym_base), hl
+        ld      hl, def_count
+        ld      (sym_cntptr), hl
+        ld      hl, GMAX
+        ld      (sym_max), hl
+        ret
+use_undef:
+        ld      hl, UNDEFTAB
+        ld      (sym_base), hl
+        ld      hl, undef_count
+        ld      (sym_cntptr), hl
+        ld      hl, GMAX
+        ld      (sym_max), hl
+        ret
+use_own:
+        ld      hl, OWNTAB
+        ld      (sym_base), hl
+        ld      hl, own_count
+        ld      (sym_cntptr), hl
+        ld      hl, LMAX
+        ld      (sym_max), hl
+        ret
+
+; sym_insert_dup: insert (sym_name) with value 0 into the
+; current table, overwriting duplicates (selection sets).
+sym_insert_dup:
+        ld      hl, 0
+        ld      (sym_val), hl
+        ld      a, 1
+        ld      (sym_dupmode), a
+        jp      sym_insert
+
+; ---------------------------------------------------------------
 ; pass 1: read BASE/SIZE of each module, place it
 ; ---------------------------------------------------------------
 pass_place:
@@ -625,7 +1053,9 @@ pp_hi:
 pp_verb:
         call    verb_ok
         jp      nc, pp_next
-        call    in_name_ptr             ; de = name slot
+        ld      a, (cur_i)
+        ld      hl, disp_names
+        call    slot10_ptr              ; de = name slot
         ex      de, hl
         call    print_name10
         ld      a, ' '
@@ -720,15 +1150,62 @@ co_next:
         inc     (hl)
         jr      co_lp
 
-; open_cur: reader on input (cur_i); sets cur_name10
+; open_cur: reader on input (cur_i); sets cur_name10 to
+; the display name (the member name for archive members).
+; Archive members are seeked to inside the archive file.
 open_cur:
-        call    in_name_ptr             ; de = slot
+        ld      a, (cur_i)
+        ld      hl, disp_names
+        call    slot10_ptr
         ex      de, hl
         ld      (cur_name10), hl
-        jp      rd_open10               ; carry handled by
-                                        ; caller via fail
-; (rd_open10 jumps to fail_nofile itself on error:
-; see the reader section.  open_cur is a tail call.)
+        ld      a, (cur_i)
+        ld      hl, in_names
+        call    slot10_ptr
+        ex      de, hl
+        call    rd_open10
+        ld      a, (cur_i)
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, in_len
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                  ; de = member len
+        ld      a, d
+        or      e
+        ret     z                       ; plain object
+        push    de
+        ld      a, (cur_i)
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, in_off
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl                  ; hl = member off
+        pop     de                      ; de = member len
+        jp      rd_seek
+
+; slot10_ptr: A = index, HL = base -> DE = base + A*10
+slot10_ptr:
+        ld      e, a
+        ld      d, 0
+        push    hl
+        ex      de, hl                  ; hl = i
+        add     hl, hl                  ; 2i
+        ld      e, l
+        ld      d, h
+        add     hl, hl
+        add     hl, hl                  ; 8i
+        add     hl, de                  ; 10i
+        pop     de
+        add     hl, de
+        ex      de, hl
+        ret
 
 ; load_cur: (cur_i) -> cur_placed / cur_size from table
 load_cur:
@@ -1524,10 +2001,14 @@ rd_open10:
         inc     hl
         ld      d, (hl)
         ld      (rd_remain), de
+        ld      (rd_total), de
+        ld      hl, (rd_rec)
+        ld      (rd_start), hl
         ld      hl, 256
         ld      (rd_pos), hl
         xor     a
         ld      (rd_err), a
+        ld      (rd_skip), a
         ret
 rd_nofile:
         ld      hl, (rd_name10)
@@ -1558,8 +2039,12 @@ rg_done:
         ld      hl, (rd_rec)
         inc     hl
         ld      (rd_rec), hl
-        ld      hl, 0
+        ld      a, (rd_skip)            ; seek landing
+        ld      l, a
+        ld      h, 0
         ld      (rd_pos), hl
+        xor     a
+        ld      (rd_skip), a
 rg_have:
         ld      hl, (rd_pos)
         ld      de, SECBUF
@@ -1580,6 +2065,31 @@ rg_err:
         ld      (rd_err), a
 rg_eof:
         scf
+        ret
+
+; rd_seek: HL = offset in the open file, DE = length to
+; read from there (archive member window).
+rd_seek:
+        ld      (rd_remain), de
+        ld      a, l
+        ld      (rd_skip), a
+        ld      e, h
+        ld      d, 0
+        ld      hl, (rd_start)
+        add     hl, de
+        ld      (rd_rec), hl
+        ld      hl, 256
+        ld      (rd_pos), hl
+        xor     a
+        ld      (rd_err), a
+        ret
+
+; rd_filepos: -> HL = bytes consumed of the open file
+rd_filepos:
+        ld      hl, (rd_total)
+        ld      de, (rd_remain)
+        or      a
+        sbc     hl, de
         ret
 
 ; ---------------------------------------------------------------
@@ -2093,6 +2603,11 @@ fail_toobig:
         ld      hl, msg_toobig
         call    C_PRTMSG
         ret
+fail_toomany:
+        ld      sp, (err_sp)
+        ld      hl, msg_toomany
+        call    C_PRTMSG
+        ret
 fail_empty:
         ld      sp, (err_sp)
         ld      hl, msg_empty
@@ -2150,6 +2665,7 @@ msg_symlong:    db      "SYMBOL TOO LONG ", 0
 msg_symfull:    db      "SYMBOL TABLE FULL", 13, 10, 0
 msg_toobig:     db      "IMAGE TOO BIG (SPAN + SYMBOLS)", 13, 10, 0
 msg_empty:      db      "EMPTY IMAGE", 13, 10, 0
+msg_toomany:    db      "TOO MANY MODULES (MAX 12)", 13, 10, 0
 msg_ioerr:      db      "DISK ERROR", 13, 10, 0
 msg_notosd:     db      "NO TOSD DISK", 13, 10, 0
 msg_damaged:    db      "INDEX DAMAGED - RUN REBUILD", 13, 10, 0
@@ -2157,6 +2673,8 @@ msg_dirfull:    db      "DIRECTORY FULL", 13, 10, 0
 msg_diskfull:   db      "DISK FULL", 13, 10, 0
 
 kw_tosobj:      db      "TOSOBJ", 0
+kw_tosar:       db      "TOSAR", 0
+kw_member:      db      "MEMBER", 0
 kw_module:      db      "MODULE", 0
 kw_base:        db      "BASE", 0
 kw_size:        db      "SIZE", 0
@@ -2237,6 +2755,31 @@ rel_type:       dw      0
 rel_add:        dw      0
 rel_val:        dw      0
 rd_name10:      dw      0
+rd_start:       dw      0
+rd_total:       dw      0
+rd_skip:        db      0
+orig_count:     db      0
+orig_i:         db      0
+exp_count:      db      0
+pull_flag:      db      0
+progress_flag:  db      0
+app_name:       dw      0
+app_disp:       dw      0
+app_off:        dw      0
+app_len:        dw      0
+scan_name:      dw      0
+scan_disp:      dw      0
+scan_off:       dw      0
+scan_len:       dw      0
+ar_name:        dw      0
+ar_first:       dw      0
+ar_pos:         dw      0
+ar_next:        dw      0
+mem_off:        dw      0
+mem_len:        dw      0
+def_count:      dw      0
+undef_count:    dw      0
+own_count:      dw      0
 rd_rec:         dw      0
 rd_remain:      dw      0
 rd_pos:         dw      0
@@ -2257,5 +2800,9 @@ out_name:       ds      10
 wr_name:        ds      10
 list_name:      ds      10
 in_names:       ds      MAXMOD * 10
+disp_names:     ds      MAXMOD * 10
+in_off:         ds      MAXMOD * 2
+in_len:         ds      MAXMOD * 2
+mem_disp:       ds      10
 mod_tab:        ds      MAXMOD * 4
 linebuf:        ds      128
