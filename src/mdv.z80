@@ -1837,11 +1837,13 @@ pr_lp:
 ; ---------------------------------------------------------------
 ; Parser helpers. Lines are handled in RLINE with (ln_len)
 ; bytes; offsets are bytes. Display columns are cells:
-; since roadmap 203 an SJIS pair is ONE cell when the
-; kanji overlay is live (its glyph is drawn into GVRAM),
-; and two cells of halfwidth glyphs in the legacy
-; fallback, as in SCED. Both scanner modes share the
-; same emit path, so the columns agree either way.
+; an SJIS pair is TWO cells either way (2026-12-16,
+; aligned with JCON) - the kanji overlay draws the
+; glyph doubled horizontally into GVRAM under two
+; blank cells, and the legacy fallback shows two
+; halfwidth glyphs, as in SCED. Both scanner modes
+; share the same emit path (kj_pair), so link columns
+; agree between the modes and with the fallback.
 ; ---------------------------------------------------------------
 
 ; is_sjis_lead: a = byte -> carry set if a SJIS lead byte
@@ -3058,12 +3060,13 @@ ec_adv:
 
 ; emit_kj: a = SJIS lead byte, (kj_trail) = its trail
 ; byte (0 for a dangling lead), c = attribute. Emits
-; ONE display cell (roadmap 203). The emit itself lives
-; in the overlay (OVL_EMITKJ): this body is within a
-; few hundred bytes of the TOSD cap, and the overlay
-; writes the same fixed areas (REND / RATTR / RTRAIL)
-; with the same cap and collect rules as emit_ch, so
-; link ordinals and columns agree between the modes.
+; TWO display cells (lead byte + blank marker). The
+; emit itself lives in the overlay (OVL_EMITKJ): this
+; body is within a few hundred bytes of the TOSD cap,
+; and the overlay writes the same fixed areas (REND /
+; RATTR / RTRAIL) with the same cap and collect rules
+; as emit_ch, so link ordinals and columns agree
+; between the modes.
 emit_kj:
         ld      (kj_lead), a
         ld      a, (sc_out)
@@ -3079,11 +3082,16 @@ emit_kj:
         ret
 
 ; kj_pair: emit the SJIS pair whose lead byte is in a,
-; with the attribute in c. hl = address of the position
-; cell, de = address of the limit cell (both bytes in
-; RLINE terms); the position advances past the pair
-; (or past the lead alone when it dangles at the
-; limit). Shared by the body scanner and emit_range.
+; with the attribute in c, as two display cells either
+; way: through the overlay when it is live (lead +
+; blank marker, the trail byte in RTRAIL), else as two
+; halfwidth cells (lead + trail, or lead + blank for
+; a dangling lead, so the width still matches).
+; hl = address of the position cell, de = address of
+; the limit cell (both bytes in RLINE terms); the
+; position advances past the pair (or past the lead
+; alone when it dangles at the limit). Shared by the
+; body scanner and emit_range.
 kj_pair:
         ld      (kj_lead), a
         ld      (kp_posp), hl
@@ -3096,22 +3104,32 @@ kj_pair:
         jp      nc, kp_lone
         call    rline_at                ; a = trail byte
         ld      (kj_trail), a
-        ld      a, (kj_lead)
-        call    emit_kj
         ld      hl, (kp_posp)
         ld      a, (kp_tpos)
         inc     a
         ld      (hl), a                 ; past the pair
-        ret
+        jp      kp_emit
 kp_lone:
         xor     a
         ld      (kj_trail), a           ; dangling lead
-        ld      a, (kj_lead)
-        call    emit_kj
         ld      hl, (kp_posp)
         ld      a, (kp_tpos)
         ld      (hl), a                 ; past the lead
-        ret
+kp_emit:
+        ld      a, (kj_state)
+        or      a
+        jr      z, kp_legacy
+        ld      a, (kj_lead)
+        jp      emit_kj
+kp_legacy:
+        ld      a, (kj_lead)
+        call    emit_ch                 ; c = attribute,
+        ld      a, (kj_trail)           ; kept by emit_ch
+        or      a
+        jr      nz, kp_tr
+        ld      a, ' '                  ; dangling: blank
+kp_tr:
+        jp      emit_ch
 
 ; emit_range: RLINE[(er_from) .. (er_to)) with (er_attr).
 emit_range:
@@ -3126,10 +3144,8 @@ egr_lp:
         ld      (er_b), a
         call    is_sjis_lead
         jp      nc, egr_single
-        ld      a, (kj_state)
-        or      a
-        jp      z, egr_single
-        ; (203) an SJIS pair inside the range is one cell
+        ; an SJIS pair inside the range is two cells
+        ; either way (kj_pair handles the fallback)
         ld      a, (er_attr)
         ld      c, a
         ld      a, (er_b)
@@ -3326,11 +3342,9 @@ si_next1:
         ld      (sc_pos), a
         jp      si_lp
 si_sjis:
-        ld      a, (kj_state)
-        or      a
-        jp      z, si_sjis_legacy
-        ; (203) the pair is one display cell; the trail
-        ; byte rides to the renderer through RTRAIL
+        ; the pair is two display cells either way;
+        ; with the overlay live the trail byte rides
+        ; to the renderer through RTRAIL
         ld      a, (sc_base)
         ld      c, a
         ld      a, (si_b)
@@ -3338,24 +3352,6 @@ si_sjis:
         ld      de, blk_end
         call    kj_pair
         jp      si_lp
-si_sjis_legacy:
-        ld      a, (sc_base)
-        ld      c, a
-        ld      a, (si_b)
-        call    emit_ch
-        ld      a, (sc_pos)
-        inc     a
-        ld      (sc_pos), a             ; at the trail byte
-        ld      hl, blk_end
-        cp      (hl)
-        jp      nc, si_lp               ; lone lead: consumed
-        call    rline_at
-        ld      (si_b), a
-        ld      a, (sc_base)
-        ld      c, a
-        ld      a, (si_b)
-        call    emit_ch
-        jp      si_next1
 si_esc:
         ld      a, (sc_pos)
         inc     a
@@ -4104,8 +4100,20 @@ drc_win:
         ld      a, (rd_ch)
         call    is_sjis_lead
         jp      nc, drc_putc
-        ; (203) kanji cell: the overlay blanks the text
-        ; cell and draws the glyph into GVRAM under it
+        ; a pair whose head falls on the window's last
+        ; cell would straddle the right edge: blank
+        ; that cell instead of splitting the glyph
+        ; (the marker cell at the left edge is a blank
+        ; in REND already, so it needs no special case,
+        ; and after a drawn glyph the loop simply
+        ; re-blanks the marker cell, leaving the
+        ; glyph's right half in GVRAM untouched)
+        ld      a, (rd_x)
+        cp      39
+        jr      z, drc_wblank
+        ; kanji pair: the overlay blanks both text
+        ; cells and draws the doubled glyph into
+        ; GVRAM under them
         ld      a, 1
         ld      (kj_rowhit), a
         ld      a, (kj_ord)
@@ -4184,7 +4192,7 @@ drc_copy:
         or      a
         jp      z, drc_cp_legacy
         ; (203) pair-aware raw draw by the overlay: a
-        ; pair is one cell here too, as in the inline
+        ; pair is two cells here too, as in the inline
         ; path, so columns agree across row types
         ld      a, (cp_attr)
         ld      c, a                    ; c = attribute
@@ -4996,26 +5004,28 @@ dl_horiz:
         inc     hl
         ld      a, (hl)                 ; dend (at +4 from entry)
         ld      (fw_dend), a
-        ld      a, (fw_dend)
-        ld      hl, leftcol
-        cp      (hl)
-        jp      z, dl_h2
-        jp      c, dl_hl                ; dend < leftcol
-dl_h2:
+        ; reveal horizontally: the link's first cell
+        ; must land inside the window with room for a
+        ; two-cell pair, so a link starting with a
+        ; pair is never split at the right edge
         ld      a, (fw_dcol)
         ld      hl, leftcol
-        sub     (hl)
-        cp      40
-        ret     c                       ; fully visible
-        ld      a, (fw_dend)
-        sub     40
+        cp      (hl)
+        jr      c, dl_hl                ; starts left of
+                                        ; the window
+        sub     (hl)                    ; dcol - leftcol
+        cp      39
+        ret     c                       ; head visible
+        ld      a, (fw_dend)            ; dend > dcol >=
+        sub     40                      ; leftcol + 39, so
+        ld      hl, fw_dcol             ; this cannot wrap;
+        cp      (hl)                    ; but a link longer
+        jr      c, dl_hs                ; than the window
+        ld      a, (fw_dcol)            ; must not scroll
+dl_hs:                                  ; its head off-screen
         ld      (leftcol), a
         ret
 dl_hl:
-        ld      a, (fw_dend)
-        ld      hl, leftcol
-        cp      (hl)
-        ret     z
         ld      a, (fw_dcol)
         ld      (leftcol), a
         ret

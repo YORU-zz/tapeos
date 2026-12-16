@@ -942,16 +942,22 @@ dc_shr:
 ;
 ; Pair rule: a lead byte (081h..09fh, 0e0h..0fch)
 ; followed by a trail byte in 040h..0fch except 07fh
-; is one character (2 bytes, 1 display cell). A lead
+; is one character (2 bytes, 2 display cells, the
+; JCON fullwidth model: the Misaki 8x8 glyph drawn
+; doubled horizontally over both cells). A lead
 ; byte without a valid trail is a dangling character
 ; of its own (1 byte, 1 cell). The cursor byte column
 ; (b_col) always sits on a pair head (or at wlen in
 ; INSERT); every motion and edit below maintains that
 ; invariant, so a pair is never split by h/l/w/b, x,
-; r, BS, ESC, Enter split or J/BS join. Byte length
-; (wlen, MAXLEN 80) and display columns are separate:
-; kj_cur_dcol converts for the view window, and the
-; overlay's DRAWROW walks cells for the row draw.
+; r, BS, ESC, Enter split or J/BS join. A character's
+; display width equals its byte length, so display
+; columns and byte columns coincide -- the live
+; rendering and the halfwidth fallback (a pair as
+; two halfwidth cells) share one view window
+; (b_left); kj_cur_dcol keeps the whole cursor
+; character inside it, and the overlay's DRAWROW
+; walks cells for the row draw.
 ; ---------------------------------------------------------------
 
 OVLBASE         equ     08000h
@@ -1008,7 +1014,8 @@ plp_1:
 ; Sets (pw_prev) = largest pair head <= pos (pos itself
 ; when pos is a head or the line end), (pw_next) =
 ; smallest head > pos (or the length), (pw_dcol) =
-; display cells before (pw_prev).
+; display cells before (pw_prev), which equals
+; (pw_prev) itself now that a pair is 2 cells wide.
 pair_walk:
         ld      (pw_ptr), hl
         ld      (pw_pos), a
@@ -1023,7 +1030,8 @@ pair_walk:
         ld      (pw_pos), a
 pw_go:
         ld      hl, 0
-        ld      (pw_cur), hl            ; cur/idx = 0
+        ld      (pw_cur), hl            ; cur = 0 (pw_idx
+                                        ; unused, zeroed too)
         ld      (pw_prev), hl           ; prev/dcol = 0
         ld      a, (pw_len)
         ld      (pw_next), a
@@ -1043,8 +1051,7 @@ pw_lp:
 pw_le:
         ld      a, (pw_cur)
         ld      (pw_prev), a
-        ld      a, (pw_idx)
-        ld      (pw_dcol), a
+        ld      (pw_dcol), a            ; width = bytes
         ld      a, (pw_len)
         ld      hl, pw_cur
         sub     (hl)
@@ -1058,9 +1065,6 @@ pw_le:
         ld      hl, pw_cur
         add     a, (hl)
         ld      (pw_cur), a
-        ld      a, (pw_idx)
-        inc     a
-        ld      (pw_idx), a
         jr      pw_lp
 pw_end:
         ld      a, (pw_pos)
@@ -1069,8 +1073,7 @@ pw_end:
         ret     nz                      ; pos < len: done
         ld      a, (pw_len)             ; pos == len
         ld      (pw_prev), a
-        ld      a, (pw_idx)
-        ld      (pw_dcol), a
+        ld      (pw_dcol), a            ; width = bytes
         ret
 
 ; walk_wline: a = byte position -> pair_walk on WLINE.
@@ -1129,18 +1132,33 @@ cpl_0:
         xor     a
         ret
 
-; kj_cur_dcol: a = the cursor's display column for
-; adjust_view (edcore hook). With kanji display live
-; the view window (b_left) is in display columns;
-; in the fallback it stays in byte columns, exactly
-; as plain SCED. Preserves bc.
+; kj_cur_dcol: a = the column adjust_view (edcore
+; hook) must keep inside the view window. Display
+; columns equal byte columns (a pair is 2 cells, as
+; in the halfwidth fallback), so the cursor head is
+; (b_col); but a pair at the window's right edge
+; must not split, so when the head is inside or
+; right of the window the cursor character's last
+; cell is returned instead (adjust_view then scrolls
+; left = last - 39, putting a pair at cells 38-39).
+; When the head is left of the window the head
+; itself is returned, so adjust_view sets left to
+; it. The same rule serves the fallback, whose pair
+; is likewise two cells. Preserves bc.
 kj_cur_dcol:
         push    bc
-        ld      a, (kj_state)
+        ld      a, (b_col)
+        ld      hl, b_left
+        cp      (hl)
+        jr      c, kjd_done             ; head left of window
+        call    cur_pair_len            ; a = 0/1/2
         or      a
-        ld      a, (b_col)              ; flags survive ld
-        jr      z, kjd_done             ; fallback: byte col
-        call    dcol_a
+        jr      nz, kjd_w
+        inc     a                       ; line end: 1 cell
+kjd_w:
+        dec     a                       ; width - 1
+        ld      hl, b_col
+        add     a, (hl)                 ; last cursor cell
 kjd_done:
         pop     bc
         ret
@@ -4713,7 +4731,8 @@ kj_d            equ     07ee8h
 pw_pos          equ     07eeah
 pw_len          equ     07eebh
 pw_cur          equ     07eech
-pw_idx          equ     07eedh
+pw_idx          equ     07eedh          ; unused (was the
+                                        ; character index)
 pw_prev         equ     07eeeh
 pw_dcol         equ     07eefh
 pw_next         equ     07ef0h

@@ -16,10 +16,13 @@
 ; Entry table (fixed offsets from OVLBASE):
 ;   +0  OVL_SETUP   font setup: pool allocation + font
 ;                   load (or reuse). carry = unavailable.
-;   +3  OVL_DRAW    draw one glyph. A = SJIS lead byte,
-;                   B = the pair's ordinal in the line
-;                   (the trail byte is read from
-;                   RTRAIL), C = attribute, HL = cell.
+;   +3  OVL_DRAW    draw one glyph over two cells.
+;                   A = SJIS lead byte, B = the pair's
+;                   ordinal in the line (the trail
+;                   byte is read from RTRAIL), C =
+;                   attribute, HL = the first cell.
+;                   The caller guarantees HL + 1 is
+;                   in the same screen row.
 ;   +6  OVL_CLRROW  clear one screen row's GVRAM.
 ;                   HL = the row's first cell.
 ;   +9  OVL_CLRALL  clear all 24 rows' GVRAM.
@@ -47,10 +50,12 @@
 ;                   here). A = lead, B = trail (0 =
 ;                   dangling), C = attribute, D =
 ;                   sc_out, E = sc_collect (nonzero =
-;                   collect only). Writes REND / RATTR
-;                   / RTRAIL (all fixed areas) unless
-;                   collecting or sc_out is at the cap;
-;                   returns D = the new sc_out.
+;                   collect only). Emits two display
+;                   cells (lead byte + blank marker);
+;                   writes REND / RATTR / RTRAIL (all
+;                   fixed areas) unless collecting or
+;                   sc_out is at the cap; returns D =
+;                   the new sc_out.
 ;   +27 OVL_EMITINIT reset the emit ordinal (called at
 ;                   each scan start).
 ;   +30 OVL_CHAIN   (roadmap 230) SCED chain return-
@@ -69,19 +74,24 @@
 ;                   SCED), then looks that editor up.
 ;                   -> HL = directory entry, carry set
 ;                   when the editor is not found. The
-;                   MDV body has 4 bytes of margin, so
-;                   the config read lives here; without
-;                   the overlay the body keeps its
-;                   legacy SCED lookup.
+;                   MDV body is close to the TOSD cap,
+;                   so the config read lives here;
+;                   without the overlay the body keeps
+;                   its legacy SCED lookup.
 ;
-; Display model (from the KANJI demo, roadmap 26): a
-; kanji cell's text cell is blanked and the glyph is
-; drawn into GVRAM underneath it; the X1 composites the
+; Display model (from the KANJI demo, roadmap 26; the
+; two-cell form aligns MDV with JCON, 2026-12-16): an
+; SJIS pair is TWO display cells, the same width as
+; the legacy fallback's two halfwidth glyphs. Both
+; text cells are blanked and the Misaki 8x8 glyph,
+; doubled horizontally to 16x8 dots, is drawn into
+; GVRAM underneath them; the X1 composites the
 ; graphics plane below the text plane, so the glyph
-; shows through the blank cell at 1x (8x8 dots, the
-; Misaki font's native size). The attribute's low 3 bits
-; select the GVRAM planes (bit0 = B, bit1 = R, bit2 =
-; G), so kanji take the same colours as text.
+; shows through the blank cells. The attribute's low
+; 3 bits select the GVRAM planes (bit0 = B, bit1 = R,
+; bit2 = G), so kanji take the same colours as text.
+; A pair that would straddle a window edge is never
+; split: the single visible cell is left blank.
 ;
 ; Font placement (roadmap 203 decision 1): the whole
 ; MISAKI8 font (63184 bytes) is held in EMM in a formal
@@ -962,11 +972,14 @@ ovf_z:
 
 ; ---------------------------------------------------------------
 ; OVL_DRAW: A = lead, B = pair ordinal, C = attribute,
-; HL = cell. Blanks the text cell (with the attribute),
-; then writes the glyph's 8 rows into the three GVRAM
-; planes selected by the attribute's low 3 bits; planes
-; outside the colour are written 0 so no residue of a
-; previous glyph survives in this cell.
+; HL = first cell (HL + 1 must be in the same row).
+; Blanks both text cells (with the attribute), then
+; writes the glyph's 8 rows, each bit doubled
+; horizontally (16x8, JCON's expansion), into the
+; three GVRAM planes selected by the attribute's low
+; 3 bits; planes outside the colour are written 0 so
+; no residue of a previous glyph survives in either
+; cell.
 ; ---------------------------------------------------------------
 ovl_draw:
         ld      (ov_lead), a
@@ -992,9 +1005,13 @@ ovd_f:
         ld      a, c
         ld      (ov_atr), a
         call    ov_fetch                ; glyph -> ov_gbuf
+        call    ov_expand               ; -> ov_ebuf (16x8)
         ld      hl, (ov_cell)
         ld      a, ' '
-        call    ov_putc                 ; blank text cell
+        call    ov_putc                 ; blank both cells
+        inc     hl                      ; (ov_putc keeps HL)
+        ld      a, ' '
+        call    ov_putc
         xor     a
         ld      (ov_pj), a              ; plane 0..2
 ovd_pl:
@@ -1022,8 +1039,11 @@ ovd_mk:
         ; cell & 0ffh) - and each following row's port
         ; is the previous one with 8 added to the high
         ; byte ((j0 + r) << 3 grows by 8 per row, and
-        ; the cell bits sit in the low three). hl walks
-        ; the glyph bytes, e counts the rows.
+        ; the cell bits sit in the low three). The
+        ; second cell's port is bc + 1 (the carry into
+        ; the cell's high bits is exactly what cell + 1
+        ; needs). hl walks the expanded byte pairs, e
+        ; counts the rows.
         ld      hl, (ov_cell)
         ld      a, (ov_j0)
         add     a, a
@@ -1032,19 +1052,29 @@ ovd_mk:
         or      h                       ; | cell >> 8
         ld      b, a
         ld      c, l
-        ld      hl, ov_gbuf
+        ld      hl, ov_ebuf
         ld      e, 8                    ; glyph rows
 ovd_rl:
         ld      a, (ov_m)
         or      a
         jr      z, ovd_z
-        ld      a, (hl)
-        jr      ovd_o
-ovd_z:
-        xor     a
-ovd_o:
+        ld      a, (hl)                 ; left byte
+        out     (c), a
+        inc     bc
+        inc     hl
+        ld      a, (hl)                 ; right byte
         out     (c), a
         inc     hl
+        jr      ovd_nx
+ovd_z:
+        xor     a
+        out     (c), a
+        inc     bc
+        out     (c), a
+        inc     hl
+        inc     hl
+ovd_nx:
+        dec     bc                      ; back to left cell
         ld      a, b
         add     a, 8                    ; next row's block
         ld      b, a
@@ -1056,6 +1086,52 @@ ovd_o:
         cp      3
         jr      nz, ovd_pl
         ret
+
+; ov_expand: ov_gbuf (8 rows of 8 dots) -> ov_ebuf
+; (8 rows of 16 dots, left byte then right byte),
+; each bit doubled horizontally. JCON's glyph_expand
+; method: a nibble table expands 4 dots to 8.
+ov_expand:
+        ld      hl, ov_gbuf
+        ld      de, ov_ebuf
+        ld      b, 8
+ovx_lp:
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        push    bc
+        push    af
+        rrca
+        rrca
+        rrca
+        rrca
+        and     00fh                    ; high nibble: left
+        call    ovx_nib
+        ld      (de), a
+        inc     de
+        pop     af
+        and     00fh                    ; low nibble: right
+        call    ovx_nib
+        ld      (de), a
+        inc     de
+        pop     bc
+        pop     hl
+        djnz    ovx_lp
+        ret
+ovx_nib:                                ; A = nibble -> A =
+        push    hl                      ; doubled byte;
+        push    de                      ; keeps DE, HL
+        ld      e, a
+        ld      d, 0
+        ld      hl, ov_nibtab
+        add     hl, de
+        ld      a, (hl)
+        pop     de
+        pop     hl
+        ret
+ov_nibtab:
+        db      000h,003h,00ch,00fh,030h,033h,03ch,03fh
+        db      0c0h,0c3h,0cch,0cfh,0f0h,0f3h,0fch,0ffh
 
 ; ---------------------------------------------------------------
 ; OVL_CLRROW / OVL_CLRALL: zero a row's (or all rows')
@@ -1192,11 +1268,13 @@ ovfp_mk:
 ; OVL_COPYROW: pair-aware draw of the raw line in RLINE.
 ; A = leftcol, B = line length, C = attribute, HL =
 ; first cell. Walks the line in display cells (an SJIS
-; pair is one cell), draws the window [leftcol,
-; leftcol+40), and returns A = 1 when any glyph was
-; drawn. Control bytes (< 020h, 07Fh) draw blank, as in
-; MDV's legacy copy path; halfwidth katakana go to the
-; text CG unchanged.
+; pair is two cells, as in the inline path), draws the
+; window [leftcol, leftcol+40), and returns A = 1 when
+; any glyph was drawn. A pair straddling either window
+; edge is not split: its one visible cell is blanked.
+; Control bytes (< 020h, 07Fh) draw blank, as in MDV's
+; legacy copy path; halfwidth katakana go to the text
+; CG unchanged.
 ; ---------------------------------------------------------------
 ovl_copyrow:
         ld      (ov_cc), hl             ; window cell cursor
@@ -1212,9 +1290,12 @@ ovl_copyrow:
 ovcp_lp:
         ld      a, (ov_cx)
         ld      hl, ov_win0
+        cp      (hl)
+        jr      c, ovcp_go              ; left of the window
         sub     (hl)
         cp      40
         jp      nc, ovcp_done           ; window filled
+ovcp_go:
         ld      a, (ov_src)
         ld      hl, ov_len
         cp      (hl)
@@ -1267,8 +1348,20 @@ ovcp_kjl:
         xor     a                       ; dangling lead
 ovcp_kjg:
         ld      (ov_tr2), a
-        call    ov_inwin
-        jr      c, ovcp_adv2
+        ld      a, (ov_cx)
+        ld      hl, ov_win0
+        cp      (hl)
+        jr      nc, ovcp_kjwin          ; head in the window
+        inc     a                       ; cx + 1
+        cp      (hl)
+        jr      c, ovcp_adv2            ; wholly left of it
+        jr      ovcp_kjblank            ; second cell at the
+                                        ; left edge: blank it
+ovcp_kjwin:
+        sub     (hl)                    ; cx - leftcol
+        cp      39
+        jr      z, ovcp_kjblank         ; head at the right
+                                        ; edge: blank it
         ld      a, 1
         ld      (ov_hit), a
         ld      a, (ov_tr2)
@@ -1277,7 +1370,14 @@ ovcp_kjg:
         ld      c, a                    ; C = attribute
         ld      a, (ov_b)               ; A = lead
         ld      hl, (ov_cc)
-        call    ov_draw_core
+        call    ov_draw_core            ; draws two cells
+        call    ov_ccadv
+        call    ov_ccadv
+        jr      ovcp_adv2
+ovcp_kjblank:
+        ld      a, ' '
+        ld      hl, (ov_cc)
+        call    ov_putc
         call    ov_ccadv
 ovcp_adv2:
         ld      a, (ov_src)
@@ -1286,6 +1386,7 @@ ovcp_adv2:
         ld      (ov_src), a
         ld      a, (ov_cx)
         inc     a
+        inc     a                       ; pair = two cells
         ld      (ov_cx), a
         jp      ovcp_lp
 ovcp_tail:
@@ -1306,7 +1407,8 @@ ovcp_done:
         ld      a, (ov_hit)
         ret
 
-; ov_inwin: carry set when (ov_cx) is inside the window.
+; ov_inwin: carry set when (ov_cx) is left of the window
+; (the caller then skips the draw).
 ov_inwin:
         ld      a, (ov_cx)
         ld      hl, ov_win0
@@ -1370,7 +1472,12 @@ ov_putc:
 ; ---------------------------------------------------------------
 ; OVL_ORDPRE: A = leftcol, B = rendered length ->
 ; A = the number of SJIS lead bytes in REND[0..min(A,B)),
-; i.e. the pair ordinal of the first window cell.
+; i.e. the pair ordinal of the first window cell. REND
+; holds display cells, a pair being a lead byte plus a
+; blank marker cell, so counting lead bytes counts
+; pairs even when leftcol falls on a marker cell (that
+; pair is then already counted, and its marker draws
+; blank at the window's left edge).
 ; ---------------------------------------------------------------
 ovl_ordpre:
         cp      b
@@ -1415,26 +1522,39 @@ ovl_emitinit:
 
 ; A = lead, B = trail, C = attribute, D = sc_out,
 ; E = sc_collect (nonzero = collect only) -> D = the
-; new sc_out. At the line cap nothing is emitted and
-; sc_out does not advance (MDV's emit_ch rule).
+; new sc_out. The pair takes two display cells: the
+; lead byte and a blank marker cell (the trail byte
+; rides in RTRAIL), so columns match the fallback's
+; two halfwidth cells. At the line cap nothing is
+; emitted and sc_out does not advance (MDV's emit_ch
+; rule); with only one cell left to the cap the pair
+; does not fit unsplit, so that cell is blanked and
+; sc_out advances by one, as the fallback's lead byte
+; alone would advance it.
 ovl_emitkj:
         ld      (ov_elead), a
         ld      a, d
         ld      (ov_esc), a             ; saved sc_out
         cp      MAXLEN
         ret     nc                      ; full: D unchanged
+        cp      MAXLEN - 1
+        jr      z, ovem_cap             ; one cell to the cap
         ld      a, e
         or      a
-        jr      nz, ovem_adv            ; collect: count only
+        jr      nz, ovem_adv2           ; collect: count only
         ld      e, d
         ld      d, 0                    ; DE = sc_out
         ld      hl, REND
         add     hl, de
         ld      a, (ov_elead)
         ld      (hl), a                 ; REND[out] = lead
+        inc     hl
+        ld      (hl), ' '               ; REND[out+1] = marker
         ld      hl, RATTR
         add     hl, de
         ld      (hl), c                 ; RATTR[out] = attr
+        inc     hl
+        ld      (hl), c                 ; RATTR[out+1] = attr
         ld      a, (ov_rord)
         ld      e, a
         ld      d, 0
@@ -1444,7 +1564,24 @@ ovl_emitkj:
         ld      a, (ov_rord)
         inc     a
         ld      (ov_rord), a
-ovem_adv:
+ovem_adv2:
+        ld      a, (ov_esc)
+        add     a, 2
+        ld      d, a
+        ret
+ovem_cap:
+        ld      a, e
+        or      a
+        jr      nz, ovem_adv1           ; collect: count only
+        ld      e, d
+        ld      d, 0                    ; DE = sc_out
+        ld      hl, REND
+        add     hl, de
+        ld      (hl), ' '               ; blank the last cell
+        ld      hl, RATTR
+        add     hl, de
+        ld      (hl), c
+ovem_adv1:
         ld      a, (ov_esc)
         inc     a
         ld      d, a
@@ -1713,6 +1850,7 @@ ov_kbase:       db      0
 kf_ku:          db      0
 kf_ten:         db      0
 ov_gbuf:        ds      8
+ov_ebuf:        ds      16              ; expanded glyph rows
 ov_fbase:       ds      3
 ov_lnptr:       dw      0
 ov_ffnptr:      dw      0

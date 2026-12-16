@@ -11,14 +11,16 @@
 ;
 ; KSCED is the kanji-capable build of SCED (the same
 ; sced.z80 assembled with KJ_ED=1); plain SCED carries
-; none of this wiring. The display model and the font
-; placement are MDV's (roadmap 203, mdvovl.z80): an
-; SJIS pair is one display cell, the text cell is
-; blanked and the Misaki 8x8 glyph is drawn into the
-; GVRAM underneath it, coloured by the attribute's low
-; 3 bits (bit0 = B, bit1 = R, bit2 = G). The font is
-; the same named EMM pool allocation MDV uses (ledger
-; name "MDVFONT", user key "MDVF", 16 pages), so the
+; none of this wiring. The font placement is MDV's
+; (roadmap 203, mdvovl.z80); the display model is
+; JCON's fullwidth one: an SJIS pair is two display
+; cells, both text cells are blanked and the Misaki
+; 8x8 glyph is drawn doubled horizontally (16x8)
+; into the GVRAM underneath them, coloured by the
+; attribute's low 3 bits (bit0 = B, bit1 = R, bit2
+; = G). The font is the same named EMM pool
+; allocation MDV uses (ledger name "MDVFONT", user
+; key "MDVF", 16 pages), so the
 ; two programs share one font copy and the pool cost
 ; of KSCED over MDV is zero. The pool, font-loader,
 ; SJIS conversion, glyph fetch and GVRAM code below
@@ -71,30 +73,35 @@
 ;                   before the editor draws its status
 ;                   line; while a conversion is live
 ;                   the status shows the reading and
-;                   the candidates (glyphs in GVRAM
-;                   under blank text cells when the
-;                   font is live, '?' cells without).
+;                   the candidates (two-cell glyphs
+;                   in GVRAM under blank text cells
+;                   when the font is live, '??'
+;                   without).
 ;
 ; Pair rule (shared with the editor body's pair-unit
 ; editing): a lead byte (081h..09fh, 0e0h..0fch)
 ; followed by a trail byte in 040h..0fch except 07fh
-; is one character (2 bytes, 1 cell). A lead byte
+; is one character (2 bytes, 2 cells). A lead byte
 ; without a valid trail is a dangling character of
 ; its own (1 byte, 1 cell, drawn as the alternative
-; glyph). Halfwidth katakana (0a1h..0dfh) are single
-; cells through the text CG, as in MDV. Pairs outside
-; JIS X 0208 as held by the font (ku 1..84, ten
-; 1..94) draw the alternative glyph (ku 2, ten 14).
+; glyph, not doubled). A character's display width
+; thus equals its byte length, matching the
+; halfwidth fallback's two cells per pair. Halfwidth
+; katakana (0a1h..0dfh) are single cells through the
+; text CG, as in MDV. Pairs outside JIS X 0208 as
+; held by the font (ku 1..84, ten 1..94) draw the
+; alternative glyph (ku 2, ten 14), doubled.
 ;
-; Cursor on a kanji cell: the glyph is drawn in the
-; cursor colour and the text cell carries the
-; roadmap 231 underscore in the same colour, so the
-; cursor reads as a coloured, underlined glyph. (The
-; alternatives were GRAM inversion, which hides the
-; glyph's own shape at 8x8, and blinking, which the
-; editor's redraw-per-key model cannot do without a
-; timer; colour + underline reuses the blank-cell
-; cursor form and keeps the glyph legible.)
+; Cursor on a kanji character: the glyph is drawn
+; in the cursor colour and both text cells carry
+; the roadmap 231 underscore in the same colour, so
+; the cursor reads as a coloured, underlined glyph.
+; (The alternatives were GRAM inversion, which
+; hides the glyph's own shape, and blinking, which
+; the editor's redraw-per-key model cannot do
+; without a timer; colour + underline reuses the
+; blank-cell cursor form and keeps the glyph
+; legible.)
 ;
 ; Callbacks into KSCED (fixed addresses at the head of
 ; the KSCED image; the editor is always resident
@@ -920,6 +927,13 @@ ovf_z:
         ld      (kf_ten), a
         jp      ov_fetch
 
+; ov_draw_core: A = lead, B = trail, C = attribute,
+; HL = first cell. A pair (trail nonzero) is drawn
+; fullwidth: both text cells blanked, the 8x8 glyph
+; doubled horizontally over the two cells (JCON's
+; nibble-table expansion). A dangling lead (trail 0)
+; is one cell, not doubled. Callers guarantee a
+; pair fits: it never starts at a row's last cell.
 ov_draw_core:
         call    ov_conv                 ; A = lead, B = trail
         jr      nc, ovd_f
@@ -931,10 +945,20 @@ ovd_f:
         ld      (ov_cell), hl
         ld      a, c
         ld      (ov_atr), a
+        ld      a, (ov_trail)           ; pair = fullwidth
+        ld      (ov_wide), a
         call    ov_fetch                ; glyph -> ov_gbuf
         ld      hl, (ov_cell)
         ld      a, ' '
         call    ov_putc                 ; blank text cell
+        ld      a, (ov_wide)
+        or      a
+        jr      z, ovd_bl1
+        ld      hl, (ov_cell)
+        inc     hl
+        ld      a, ' '
+        call    ov_putc                 ; second text cell
+ovd_bl1:
         xor     a
         ld      (ov_pj), a              ; plane 0..2
 ovd_pl:
@@ -983,9 +1007,28 @@ ovd_o:
         ld      hl, (ov_cell)
         or      h                       ; | cell >> 8
         ld      b, a
-        ld      c, l
+        ld      c, l                    ; BC = GVRAM port
+        ld      a, (ov_wide)
+        or      a
+        jr      z, ovd_out1
+        ld      a, (ov_by)              ; left cell: high
+        rrca                            ; nibble, bits doubled
+        rrca
+        rrca
+        rrca
+        and     00fh
+        call    ov_nib
+        out     (c), a
+        inc     bc                      ; right cell: low
+        ld      a, (ov_by)              ; nibble, bits doubled
+        and     00fh
+        call    ov_nib
+        out     (c), a
+        jr      ovd_rnx
+ovd_out1:
         ld      a, (ov_by)
         out     (c), a
+ovd_rnx:
         ld      a, (ov_r)
         inc     a
         ld      (ov_r), a
@@ -995,8 +1038,21 @@ ovd_o:
         inc     a
         ld      (ov_pj), a
         cp      3
-        jr      nz, ovd_pl
+        jp      nz, ovd_pl
         ret
+
+; ov_nib: A = nibble 0..15 -> A = its bits doubled
+; (JCON's glyph_expand table). Preserves BC.
+ov_nib:
+        ld      e, a
+        ld      d, 0
+        ld      hl, ov_nibtab
+        add     hl, de
+        ld      a, (hl)
+        ret
+ov_nibtab:
+        db      000h,003h,00ch,00fh,030h,033h,03ch,03fh
+        db      0c0h,0c3h,0cch,0cfh,0f0h,0f3h,0fch,0ffh
 
 ; ---------------------------------------------------------------
 ; OVL_CLRROW / OVL_CLRALL: zero a row's (or all rows')
@@ -1128,13 +1184,19 @@ ovfp_mk:
 ; A = row, B = line length, C = left display column,
 ; D = cursor byte column (0ffh = not this row), E =
 ; cursor attribute (0 = no cursor), HL = first cell.
-; Walks RLINE in display cells (an SJIS pair is one
-; cell, so a pair never splits at the window's right
-; edge and is skipped whole at the left edge), draws
-; the window [left, left+40), blank-fills the tail,
-; and maintains the row's GVRAM dirty flag. Control
-; bytes (< 020h, 07fh) draw blank, as in the legacy
-; renderer; halfwidth katakana go to the text CG.
+; Walks RLINE in display cells (an SJIS pair is two
+; cells; display columns equal byte columns). A
+; pair straddling either window edge -- starting at
+; the last cell, or ending one cell into the window
+; at the left -- draws as a blank cell there rather
+; than a split half-glyph; the cursor character is
+; kept whole inside the window by the body's
+; kj_cur_dcol, so only other rows can straddle.
+; Draws the window [left, left+40), blank-fills the
+; tail, and maintains the row's GVRAM dirty flag.
+; Control bytes (< 020h, 07fh) draw blank, as in
+; the legacy renderer; halfwidth katakana go to
+; the text CG.
 ; ---------------------------------------------------------------
 ovl_drawrow:
         ld      (ov_row), a
@@ -1235,8 +1297,50 @@ ovdr_kj:
         ld      a, 2
         ld      (ov_plen), a
 ovdr_kjg:
-        call    ov_inwin
-        jr      c, ovdr_advp
+        ; width = plen (pair 2 cells, dangling 1).
+        ; The loop head already ended the row when cx
+        ; is at or past the window's right edge.
+        ld      a, (ov_cx)
+        ld      hl, ov_win0
+        cp      (hl)
+        jr      c, ovdr_kjleft          ; head left of window
+        sub     (hl)                    ; x = cx - left
+        cp      39
+        jr      nz, ovdr_kjdraw         ; fits whole
+        ld      a, (ov_plen)
+        cp      2
+        jr      nz, ovdr_kjdraw         ; dangling at x=39
+        jr      ovdr_kjblank            ; pair at right edge
+ovdr_kjleft:
+        ld      a, (ov_plen)
+        cp      2
+        jr      nz, ovdr_advp           ; dangling: skipped
+        ld      a, (ov_cx)
+        inc     a                       ; second cell column
+        ld      hl, ov_win0
+        cp      (hl)
+        jr      c, ovdr_advp            ; pair wholly left
+        ; cx + 1 == left: only the pair's right half
+        ; would show; blank that cell instead
+ovdr_kjblank:
+        call    ov_attr                 ; (ov_atr) set
+        ld      a, (ov_atr)
+        ld      hl, ov_catr
+        cp      (hl)
+        jr      nz, ovdr_kjb1
+        ld      a, (ov_catr)
+        or      a
+        jr      z, ovdr_kjb1            ; no cursor here
+        ld      a, '_'                  ; cursor straddle
+        jr      ovdr_kjb2               ; (defensive; the
+ovdr_kjb1:                              ; body keeps the
+        ld      a, ' '                  ; cursor whole)
+ovdr_kjb2:
+        ld      hl, (ov_cc)
+        call    ov_putc
+        call    ov_ccadv
+        jr      ovdr_advp
+ovdr_kjdraw:
         ld      a, 1
         ld      (ov_hit), a
         call    ov_attr                 ; (ov_atr) set
@@ -1246,8 +1350,9 @@ ovdr_kjg:
         ld      c, a                    ; C = attribute
         ld      a, (ov_b)               ; A = lead
         ld      hl, (ov_cc)
-        call    ov_draw_core            ; glyph + blank cell
-        ; cursor cell: underscore over the glyph (231)
+        call    ov_draw_core            ; glyph + blank cells
+        ; cursor character: underscore over the glyph
+        ; (231), both cells of a pair
         ld      a, (ov_atr)
         ld      hl, ov_catr
         cp      (hl)
@@ -1260,15 +1365,26 @@ ovdr_kjg:
         ld      a, '_'
         ld      hl, (ov_cc)
         call    ov_putc                 ; (ov_atr) = cursor
+        ld      a, (ov_plen)
+        cp      2
+        jr      nz, ovdr_kjn
+        ld      a, '_'
+        ld      hl, (ov_cc)
+        inc     hl
+        call    ov_putc                 ; second cell too
 ovdr_kjn:
         call    ov_ccadv
+        ld      a, (ov_plen)
+        cp      2
+        call    z, ov_ccadv             ; pair: two cells
 ovdr_advp:
         ld      a, (ov_src)
         ld      hl, ov_plen
         add     a, (hl)
         ld      (ov_src), a
         ld      a, (ov_cx)
-        inc     a
+        ld      hl, ov_plen
+        add     a, (hl)                 ; cx += width
         ld      (ov_cx), a
         jp      ovdr_lp
 ovdr_tail:
@@ -1464,6 +1580,7 @@ ov_cur:         db      0
 ov_catr:        db      0
 ov_ch:          db      0
 ov_plen:        db      0
+ov_wide:        db      0               ; nonzero: pair draw
 
 ; ---------------------------------------------------------------
 ; OVL_KANA (roadmap 228): fullwidth kana output for
@@ -2940,7 +3057,7 @@ dks_fail:
 ; before the editor draws its status line. While a
 ; conversion is live it points msgptr at the overlay
 ; status buffer (reading in halfwidth kana, candidates
-; as glyph cells when the font is live, '?' cells when
+; as two-cell glyphs when the font is live, '??' when
 ; it is not, selected candidate bracketed, index/count
 ; at the tail); a real one-shot message takes
 ; precedence for its redraw. When idle it withdraws
@@ -3201,9 +3318,11 @@ cvsn_one:
         ld      a, (cv_num)
         add     a, '0'
         jp      cv_sput
-; cv_sput_mark: A = ASCII marker; with the font live
-; the cell is blank text under the marker glyph
-; (cv_glead/cv_gtrail preset), else the ASCII char.
+; cv_sput_mark: A = ASCII marker; the marker pair
+; takes two cells either way: with the font live,
+; blank text under the doubled marker glyph
+; (cv_glead/cv_gtrail preset), else the ASCII char
+; and a blank, so the row layout does not shift.
 cv_sput_mark:
         ld      (cv_tmp), a
         ld      a, (KJ_STATE)
@@ -3211,14 +3330,21 @@ cv_sput_mark:
         jr      z, cvsm_ascii
         call    cv_gadd
         ld      a, ' '
+        call    cv_sput
+        ld      a, ' '
         jp      cv_sput
 cvsm_ascii:
         ld      a, (cv_tmp)
+        call    cv_sput
+        ld      a, ' '
         jp      cv_sput
-; cv_gadd: record a glyph at the current status cell.
+; cv_gadd: record a two-cell glyph at the current
+; status cell. A pair starting at the last cell is
+; not recorded (it would split at the row edge);
+; the caller's blank cells still mark its place.
 cv_gadd:
         ld      a, (cv_spos)
-        cp      40
+        cp      39
         ret     nc
         ld      a, (cv_glycnt)
         cp      40
@@ -3241,7 +3367,11 @@ cv_gadd:
         inc     (hl)
         ret
 ; cv_sput_cand: A = candidate index: append its cells
-; (SJIS pair = one glyph/'?' cell, ASCII as itself).
+; (SJIS pair = two cells, a doubled glyph over blank
+; text or '??' without the font; ASCII as itself).
+; A pair at the row's last cell truncates to the one
+; blank/'?' that fits (cv_sput caps, cv_gadd refuses
+; to record a split glyph).
 cv_sput_cand:
         call    cv_fetch_cand
         xor     a
@@ -3279,8 +3409,12 @@ cvsc_lp:
         call    cv_gadd
         ld      a, ' '
         call    cv_sput
+        ld      a, ' '
+        call    cv_sput
         jr      cvsc_nx
 cvsc_q:
+        ld      a, '?'
+        call    cv_sput
         ld      a, '?'
         call    cv_sput
         jr      cvsc_nx
