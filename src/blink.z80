@@ -5,6 +5,15 @@
 ;
 ; Run: R BLINK, then
 ;   G 4000          install + register (id 1)
+;   G 4000 PERIOD   install + register with a blink
+;                   half-period of PERIOD polls
+;                   (decimal, 100..20000; the default
+;                   3000 is ~0.5 s at the measured poll
+;                   rate - use a smaller value where
+;                   polling is slower and the blink
+;                   feels sluggish). Re-running with a
+;                   PERIOD while already on just sets
+;                   the new half-period.
 ;   G 4000 OFF      unregister (the body stays in
 ;                   its pool area; G 4000 re-registers)
 ; RMM must be installed first (R RMM / G 4000); without
@@ -26,10 +35,25 @@
 ; roadmap-173 behaviour. Only the character code is
 ; repainted; the attribute is never touched.
 ;
+; Scroll residue (2026-12-17): a scroll while the
+; block is shown (Enter at the bottom row, output
+; after GETLIN returns) carries the glyph up the
+; screen; the old cell no longer holds it, and the
+; new prompt can even land on the very same cell
+; coordinates, so neither the moved nor the inactive
+; check alone sees it. The module therefore also
+; verifies the cell content on every poll while the
+; cursor stays put, and whenever the glyph is not
+; where it was painted it scans the same column
+; upward for the scrolled glyph and restores the
+; saved character there before re-activating.
+;
 ; Assemble from the tapeos/ directory.
 
 IOCS_BASE       equ     0e400h
-INST_BLOCKS     equ     1
+INST_BLOCKS     equ     2               ; scroll-residue scan +
+                                        ; period cell outgrew the
+                                        ; one-block body (2026-12-17)
 BLINK_ID        equ     1
 GTLIN_ACT       equ     0e355h          ; spec 2.9 seats (X1)
 GTLIN_X         equ     0e356h
@@ -46,12 +70,38 @@ GTLIN_Y         equ     0e357h
 blink_main:
         ld      hl, word_off
         call    inst_arg_is
-        jr      z, bl_off
+        jp      z, bl_off
         call    get_argc
         or      a
-        jr      nz, bl_usage
+        jr      z, bl_install
+        dec     a
+        jp      nz, bl_usage
+        xor     a
+        call    arg_nth                 ; hl = argv[0]
+        call    bl_parse_period         ; hl = period, c = bad
+        jp      c, bl_usage
+        ld      (bl_period), hl
+bl_install:
         call    inst_ensure             ; hl = body base
         jr      c, bl_err
+        ld      hl, (bl_period)
+        ld      a, h
+        or      l
+        jr      z, bl_reg               ; no period given: keep
+        ld      de, (inst_base)         ; poke the half-period
+        ld      a, 11                   ; into the body header
+        add     a, e
+        ld      e, a
+        jr      nc, bl_poke
+        inc     d
+bl_poke:
+        ld      a, l
+        ld      (de), a
+        inc     de
+        ld      a, h
+        ld      (de), a
+bl_reg:
+        ld      hl, (inst_base)
         ld      de, 16                  ; module entry offset
         add     hl, de
         ld      b, BLINK_ID
@@ -69,7 +119,13 @@ bl_regerr:
         call    inst_err
         ret
 bl_already:
+        ld      hl, (bl_period)
+        ld      a, h
+        or      l
         ld      hl, msg_already
+        jr      z, bl_already_prt
+        ld      hl, msg_period          ; already on, but the
+bl_already_prt:                         ; period was just set
         call    C_PRTMSG
         ret
 bl_normm:
@@ -102,14 +158,74 @@ bl_usage:
         call    C_PRTMSG
         ret
 
+; bl_parse_period: hl = decimal string -> hl = value
+; (100..20000), carry set when not a plain decimal in
+; range. Destroys af, bc, de.
+bl_parse_period:
+        ld      a, (hl)
+        cp      '0'
+        jr      c, bl_pp_bad            ; empty / non-digit
+        cp      '9' + 1
+        jr      nc, bl_pp_bad
+        ld      de, 0                   ; de = value so far
+bl_pp_loop:
+        ld      a, (hl)
+        or      a
+        jr      z, bl_pp_done
+        cp      '0'
+        jr      c, bl_pp_bad
+        cp      '9' + 1
+        jr      nc, bl_pp_bad
+        push    hl
+        ex      de, hl                  ; hl = value
+        add     hl, hl
+        ld      c, l
+        ld      b, h                     ; bc = value * 2
+        add     hl, hl
+        add     hl, hl                  ; value * 8
+        add     hl, bc                  ; value * 10
+        pop     de                      ; de = string ptr
+        ex      de, hl                  ; hl = ptr, de = value*10
+        ld      a, (hl)
+        sub     '0'
+        add     a, e
+        ld      e, a
+        jr      nc, bl_pp_next
+        inc     d
+bl_pp_next:
+        inc     hl
+        ld      a, d
+        cp      20000 / 256 + 1         ; early overflow guard
+        jr      nc, bl_pp_bad
+        jr      bl_pp_loop
+bl_pp_done:
+        ex      de, hl                  ; hl = value
+        ld      de, 100
+        or      a
+        sbc     hl, de
+        jr      c, bl_pp_bad            ; below 100
+        ld      de, 19901
+        or      a
+        sbc     hl, de                  ; carry iff value <= 20000
+        jr      nc, bl_pp_bad
+        ld      de, 20001
+        add     hl, de                  ; hl = value again
+        or      a                       ; carry clear
+        ret
+bl_pp_bad:
+        scf
+        ret
+
+bl_period:      dw      0               ; 0 = not specified
 word_off:       db      "OFF", 0
 msg_on:         db      "BLINK ON (ID 01)", 13, 10, 0
+msg_period:     db      "BLINK PERIOD SET", 13, 10, 0
 msg_off:        db      "BLINK OFF", 13, 10, 0
 msg_already:    db      "BLINK ALREADY ON", 13, 10, 0
 msg_already_off:
                 db      "BLINK ALREADY OFF", 13, 10, 0
 msg_normm:      db      "NO RMM (INSTALL RMM FIRST)", 13, 10, 0
-msg_usage:      db      "USAGE: G 4000 [OFF]", 13, 10, 0
+msg_usage:      db      "USAGE: G 4000 [OFF|PERIOD 100-20000]", 13, 10, 0
 
 inst_patches:
         dw      bp1 + 1 - inst_body
@@ -125,6 +241,18 @@ inst_patches:
         dw      bp11 + 1 - inst_body
         dw      bp12 + 1 - inst_body
         dw      bp13 + 1 - inst_body
+        dw      bp14 + 1 - inst_body
+        dw      bp15 + 1 - inst_body
+        dw      bp16 + 1 - inst_body
+        dw      bp17 + 1 - inst_body
+        dw      bp18 + 1 - inst_body
+        dw      bp19 + 1 - inst_body
+        dw      bp20 + 1 - inst_body
+        dw      bp21 + 1 - inst_body
+        dw      bp22 + 1 - inst_body
+        dw      bp23 + 1 - inst_body
+        dw      bp24 + 1 - inst_body
+        dw      bp25 + 1 - inst_body
         dw      0
 
 inst_name:      db      "BLINK     "
@@ -135,17 +263,19 @@ inst_magic:     db      "BLK"
 ;   +0..2 "BLK", +3 version, +4 phase (0 off,
 ;   1 hidden, 2 shown), +5 saved char, +6..7 poll
 ;   countdown, +8/+9 cursor cell x/y, +10 width of
-;   the saved cell (40/80), entry at +16.
+;   the saved cell (40/80), +11..12 half-period in
+;   polls, entry at +16.
 ; ---------------------------------------------------------------
 inst_body:
 blk_body:
-        db      "BLK", 1
+        db      "BLK", 2
         db      0                       ; phase
         db      0                       ; saved char
         dw      0                       ; countdown
         db      0, 0                    ; cell x, y
         db      40                      ; saved-cell width
-        ds      5
+        dw      3000                    ; half-period (polls)
+        ds      3
 blk_entry:
         push    af
         push    bc
@@ -161,10 +291,10 @@ bk_self:
         pop     ix                      ; ix = body base
         ld      a, (GTLIN_ACT)
         or      a
-        jr      z, bk_inactive
+bp19:        jp      z, bk_inactive
         ld      a, (ix + 4)             ; phase
         or      a
-        jr      z, bk_activate
+bp20:        jp      z, bk_activate
         ld      hl, (GTLIN_X)           ; l = x, h = y
         ld      a, l
         cp      (ix + 8)
@@ -172,6 +302,23 @@ bk_self:
         ld      a, h
         cp      (ix + 9)
         jr      nz, bk_moved
+        ; same cell coordinates - but a scroll may have
+        ; carried the glyph away and a new prompt landed
+        ; on these very coordinates (Enter at the bottom
+        ; row): verify the cell still holds what the
+        ; phase says it should, else go scan for the
+        ; scrolled glyph
+bp14:        call    bk_cell
+bp15:        call    bk_read                 ; a = char there
+        ld      c, a
+        ld      a, (ix + 4)
+        cp      2
+        ld      a, 087h                 ; shown: block glyph
+        jr      z, bk_verify
+        ld      a, (ix + 5)             ; hidden: saved char
+bk_verify:
+        cp      c
+bp21:        jp      nz, bk_scan
         ; same cell: count down to the next toggle
         ld      l, (ix + 6)
         ld      h, (ix + 7)
@@ -181,9 +328,10 @@ bk_self:
         ld      a, h
         or      l
         jr      nz, bk_done
-        ld      hl, 3000                ; ~0.5 s per half period
-        ld      (ix + 6), l             ; (measured poll rate,
-        ld      (ix + 7), h             ; roadmap 173)
+        ld      l, (ix + 11)            ; half-period in polls
+        ld      h, (ix + 12)            ; (default 3000, ~0.5 s)
+        ld      (ix + 6), l
+        ld      (ix + 7), h
         ld      a, (ix + 4)
         xor     3                       ; shown <-> hidden
         ld      (ix + 4), a
@@ -202,7 +350,7 @@ bk_moved:
 bp4:        call    bk_cell                 ; hl = old cell offset
 bp5:        call    bk_read                 ; a = char there
         cp      087h                    ; CURSOR_GLYPH
-        jr      nz, bk_activate
+bp22:        jp      nz, bk_scan             ; scrolled away?
 bp6:        call    bk_restore
         ; fall through to activate at the new cell
 bk_activate:
@@ -216,7 +364,8 @@ bk_activate:
 bp7:        call    bk_cell
 bp8:        call    bk_read
         ld      (ix + 5), a             ; saved char
-        ld      hl, 3000
+        ld      l, (ix + 11)
+        ld      h, (ix + 12)
         ld      (ix + 6), l
         ld      (ix + 7), h
 bp9:        call    bk_paint
@@ -230,7 +379,7 @@ bk_inactive:
 bp10:        call    bk_cell
 bp11:        call    bk_read
         cp      087h
-        jr      nz, bk_off
+bp23:        jp      nz, bk_scan             ; scrolled away?
 bp12:        call    bk_restore
 bk_off:
         xor     a
@@ -242,6 +391,37 @@ bk_done:
         pop     bc
         pop     af
         ret
+
+; bk_scan: the painted glyph is not at the saved cell.
+; If it was shown, a scroll has carried it up the same
+; column: scan upward for it and restore the saved
+; character there. Then re-activate at the current
+; cursor (GETLIN still waiting) or switch off.
+; A legitimate block glyph in the same column above
+; could be mistaken for the scrolled one; that needs
+; the glyph to have been overwritten without a scroll
+; while a block sits above in the cursor column, and
+; is accepted (the saved character is restored over
+; it, attribute untouched either way).
+bk_scan:
+        ld      a, (ix + 4)
+        cp      2
+        jr      nz, bk_scan_done        ; hidden: nothing painted
+bk_scan_loop:
+        ld      a, (ix + 9)
+        or      a
+        jr      z, bk_scan_done         ; scrolled off the top
+        dec     (ix + 9)
+bp16:        call    bk_cell
+bp17:        call    bk_read
+        cp      087h
+        jr      nz, bk_scan_loop
+bp18:        call    bk_restore
+bk_scan_done:
+        ld      a, (GTLIN_ACT)
+        or      a
+bp24:        jp      nz, bk_activate
+bp25:        jp      bk_off
 
 ; bk_cell: -> hl = y * width + x of the saved cell
 ; (width kept at activation, +10).
