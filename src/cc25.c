@@ -4,6 +4,7 @@
 
 /* defined in other TUs (or below) */
 int is_long(int t);
+int is_float(int t);
 int new_label(void);
 void def_label(int lab);
 void emit(int b);
@@ -69,12 +70,21 @@ int assign_op_to_binop(int op)
 int assign_probe(void)
 {
     if (gen_off) {
+        int lt0;
         logic_expr(TK_OR);
+        lt0 = e_type;
         if (accept('?')) {
+            int tt0;
             expr();
+            tt0 = e_type;
             expect(':', "expected : in ?:");
             assign_expr();
-            set_result(3);
+            if (is_float(tt0) || is_float(e_type))
+                set_result(9);
+            else if (is_long(tt0))
+                set_result(tt0);
+            else
+                set_result(e_type);
         } else if (tok == '=' || tok == TK_ADDEQ ||
             tok == TK_SUBEQ || tok == TK_MULEQ ||
             tok == TK_DIVEQ || tok == TK_MODEQ ||
@@ -83,7 +93,7 @@ int assign_probe(void)
             tok == TK_SHREQ) {
             next_tok();
             assign_expr();
-            set_result(3);
+            set_result(lt0);
         }
         return 1;
     } else {
@@ -106,23 +116,53 @@ int assign_probe(void)
             int lelse;
             int lend;
             int tt;
+            int et;
+            int then_start;
+            int then_line;
             lelse = new_label();
             lend = new_label();
             parse_condition_range(lelse, 1,
                 start, cond_end, line);
             next_tok();
+            then_start = tok_pos;
+            then_line = tok_line;
+            /* trial-parse both branches to learn the
+               else type before emitting the then
+               branch: a float else branch means the
+               then value must convert to float */
+            {
+                int save_suppress;
+                save_suppress = err_suppress;
+                gen_off++;
+                err_suppress = 1;
+                expr();
+                expect(':', "expected : in ?:");
+                assign_expr();
+                et = e_type;
+                gen_off--;
+                err_suppress = save_suppress;
+            }
+            seek_tok(then_start, then_line);
             expr();
             gen_rvalue();
             tt = e_type;
+            if (is_float(et) && !is_float(tt))
+                convert_type(tt, 9);
             emit_jp_label(lend);
             def_label(lelse);
             expect(':', "expected : in ?:");
             assign_expr();
             gen_rvalue();
-            if (is_long(tt) && !is_long(e_type))
+            if (is_float(tt) && !is_float(e_type))
+                convert_type(e_type, 9);
+            else if (is_long(tt) && !is_long(e_type) &&
+                !is_float(e_type))
                 convert_type(e_type, tt);
             def_label(lend);
-            set_result(is_long(tt) ? tt : e_type);
+            if (is_float(tt) || is_float(e_type))
+                set_result(9);
+            else
+                set_result(is_long(tt) ? tt : e_type);
             return 1;
         }
         seek_tok(start, line);

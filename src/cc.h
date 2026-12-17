@@ -164,6 +164,7 @@ extern int tok_val;
 extern int tok_val_hi;
 extern int tok_islong;
 extern int tok_isuns;
+extern int tok_isfloat;
 extern unsigned int num_lo;
 extern unsigned int num_hi;
 extern int tok_line;

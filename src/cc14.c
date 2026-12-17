@@ -5,7 +5,8 @@
 /* defined in other TUs (or below) */
 int ptr_type(int base);
 int is_struct(int t);
-int is_long(int t);
+int is_float(int t);
+int is_wide(int t);
 void emit(int b);
 void emit16(int v);
 void emit_reloc(int sym, int add);
@@ -174,8 +175,17 @@ void gen_rvalue(void)
             int t;
             t = e_type;
             emit_ld_hl_imm(e_const);
-            if (is_long(t))
+            if (is_wide(t))
                 emit_ld_de_imm(e_const_hi);
+            if (is_float(t)) {
+                /* literal constructor call (MATHLIB.A):
+                   normal C frame, bits as the argument */
+                emit(0xD5);
+                emit(0xE5);
+                emit_call_name("__fconst");
+                emit(0xC1);
+                emit(0xC1);
+            }
             set_result(t);
             return;
         }
@@ -262,7 +272,7 @@ void gen_rvalue(void)
    into DE without clobbering HL? */
 int can_load_de(void)
 {
-    if (e_bit >= 0 || is_long(e_type) ||
+    if (e_bit >= 0 || is_wide(e_type) ||
         is_struct(e_type))
         return 0;
     if (e_str >= 0)
@@ -323,7 +333,7 @@ void gen_store_direct(int s, int off, int type)
         int disp;
         disp = sym_off[s] + off;
         if (ix_ok(disp, ty_size[type])) {
-            if (is_long(type)) {
+            if (is_wide(type)) {
                 emit_ix_helper("__ixstl", disp);
             } else if (ty_size[type] >= 2) {
                 emit_ix_helper("__ixst", disp);
@@ -336,13 +346,13 @@ void gen_store_direct(int s, int off, int type)
         }
         /* far local: address via BC */
         emit(0xE5);
-        if (is_long(type))
+        if (is_wide(type))
             emit(0xD5);
         gen_sym_addr(s);
         emit_add_imm(off);
         emit(0x44);
         emit(0x4D);
-        if (is_long(type))
+        if (is_wide(type))
             emit(0xD1);
         emit(0xE1);
         emit(0x7D);
@@ -352,7 +362,7 @@ void gen_store_direct(int s, int off, int type)
             emit(0x7C);
             emit(0x02);
         }
-        if (is_long(type)) {
+        if (is_wide(type)) {
             emit(0x03);
             emit(0x7B);
             emit(0x02);
@@ -366,7 +376,7 @@ void gen_store_direct(int s, int off, int type)
         emit(0x7D);
         emit(0x32);
         emit_reloc(s, off);
-    } else if (is_long(type)) {
+    } else if (is_wide(type)) {
         emit(0x22);
         emit_reloc(s, off);
         emit(0xED);
@@ -390,7 +400,7 @@ void gen_store_from_stack(int type)
         e_bit = -1;
         return;
     }
-    if (is_long(type)) {
+    if (is_wide(type)) {
         emit(0xC1);
         emit(0x7D);
         emit(0x02);

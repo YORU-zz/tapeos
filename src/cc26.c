@@ -5,6 +5,8 @@
 int is_struct(int t);
 int is_unsigned(int t);
 int is_long(int t);
+int is_float(int t);
+int is_wide(int t);
 void emit(int b);
 void emit_reloc(int sym, int add);
 void emit_call_name(char *name);
@@ -23,6 +25,7 @@ int trial_parse(int level, int *impure);
 void seek_tok(int pos, int line);
 int assign_op_to_binop(int op);
 int assign_expr(void);
+void emit_float_op(int op);
 
 /* assign_expr: plain = to a pending scalar. */
 int assign_pend_eq(int lt, int *left)
@@ -59,6 +62,7 @@ int assign_pend_eq(int lt, int *left)
             e_lval && e_bit < 0 &&
             is_local_sym(e_sym) &&
             ty_size[e_type] == ty_size[lt] &&
+            is_float(e_type) == is_float(lt) &&
             !is_struct(e_type) &&
             ty_kind[e_type] != TY_ARRAY &&
             ty_kind[e_type] != TY_FUNC &&
@@ -67,7 +71,7 @@ int assign_pend_eq(int lt, int *left)
             (ty_size[lt] >= 2 ||
             ty_kind[lt] == TY_CHAR)) {
             emit_ix_helper2(
-                is_long(lt) ? "__ixcpyl" :
+                is_wide(lt) ? "__ixcpyl" :
                 ty_size[lt] == 1 ?
                 "__ixcpyb" : "__ixcpy",
                 disp,
@@ -129,9 +133,40 @@ int assign_pend_eq(int lt, int *left)
     return e_type;
 }
 
-/* assign_pend_comp long-target path. */
+/* assign_pend_comp wide-target path: long or
+   float target, or an integer target with a float
+   right side (compute in float, convert back).
+   The right side is trial-parsed first so its
+   type is known before the old value is pushed. */
 int assign_pend_long(int op, int lt, int *left)
 {
+    int save_pos;
+    int save_line;
+    int impure;
+    int rt;
+    save_pos = tok_pos;
+    save_line = tok_line;
+    trial_parse(-1, &impure);
+    rt = e_type;
+    seek_tok(save_pos, save_line);
+    if (is_float(lt) || is_float(rt)) {
+        restore_e(left);
+        gen_rvalue();
+        if (!is_float(lt))
+            convert_type(lt, 9);
+        emit(0xD5);
+        emit(0xE5);
+        assign_expr();
+        gen_rvalue();
+        if (!is_float(e_type))
+            convert_type(e_type, 9);
+        emit_float_op(assign_op_to_binop(op));
+        if (!is_float(lt))
+            convert_type(9, lt);
+        gen_store_direct(left[4], left[8], lt);
+        set_result(lt);
+        return e_type;
+    }
     /* long compound: push old, lop, direct
        store */
     restore_e(left);
@@ -164,4 +199,3 @@ int assign_pend_long(int op, int lt, int *left)
     set_result(lt);
     return e_type;
 }
-

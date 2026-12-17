@@ -72,6 +72,26 @@ int preprocess_file(char *name, int depth)
         c = pf_read_getc();
         if (c < 0)
             break;
+        if (c == 92 && !in_comment) {
+            /* line splicing: backslash-newline joins
+               lines (also inside #define); without
+               this a continued macro body hangs the
+               expander */
+            int c2;
+            c2 = pf_read_getc();
+            if (c2 == 10)
+                continue;
+            if (c2 == 13) {
+                c2 = pf_read_getc();
+                if (c2 == 10)
+                    continue;
+            }
+            if (len < 510)
+                line_buf[len++] = 92;
+            c = c2;
+            if (c < 0)
+                break;
+        }
         if (in_comment) {
             if (c == '*' ) {
                 int c2;

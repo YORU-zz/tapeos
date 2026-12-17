@@ -1,7 +1,8 @@
 /* cc01.c - CC: con_puts, con_putn, error, error_id, bget16, bput16, ,
    pool_add, pool_eq, pool_copy, new_type, init_types, ptr_type, ,
    array_type, func_type, type_size, is_ptr, is_array, is_func, ,
-   is_struct, is_intkind, is_unsigned, is_long, decay, base_type */
+   is_struct, is_intkind, is_unsigned, is_long, is_float, ,
+   is_wide, decay, base_type */
 #include "cc.h"
 
 void con_puts(char *s)
@@ -230,6 +231,22 @@ int is_unsigned(int t)
 int is_long(int t)
 {
     return ty_kind[t] == TY_LONG || ty_kind[t] == TY_ULONG;
+}
+
+/* float and double are both IEEE754 single, carried
+   in DE:HL exactly like long: is_wide is the
+   transport test, is_long/is_float the semantic one */
+int is_float(int t)
+{
+    return ty_kind[t] == TY_FLOAT;
+}
+
+int is_wide(int t)
+{
+    int k;
+    k = ty_kind[t];
+    return k == TY_LONG || k == TY_ULONG ||
+        k == TY_FLOAT;
 }
 
 int decay(int t)

@@ -33,17 +33,18 @@ GCC = os.environ.get("GCC", "gcc")
 
 RESIDENT_TUS = ["cc01", "cc02", "cc03", "cc04", "cc13"]
 GROUPS = [
-    ["cc31", "cc34"],
-    ["cc18", "cc27"],
-    ["cc06", "cc32", "cc33"],
-    ["cc25", "cc28", "cc29"],
-    ["cc15", "cc16", "cc17"],
-    ["cc07", "cc20", "cc24"],
-    ["cc09", "cc10", "cc11"],
-    ["cc19", "cc22", "cc23"],
-    ["cc14", "cc21"],
-    ["cc05", "cc08", "toscold"],
-    ["cc12", "cc26", "cc30"],
+    ["cc12", "cc31"],
+    ["cc14", "cc29"],
+    ["cc20", "cc11"],
+    ["cc05", "cc07"],
+    ["cc18", "cc15"],
+    ["cc22", "cc23"],
+    ["cc27", "cc25", "cc26"],
+    ["cc30", "cc10", "toscold"],
+    ["cc06", "cc08", "cc32"],
+    ["cc33", "cc34", "cc09"],
+    ["cc24", "cc19", "cc21"],
+    ["cc17", "cc16", "cc28"],
 ]
 SEAT = 0xC000              # overlay seat 0xC000..0xD7FF
 SEAT_TOP = 0xD800          # stack 0xD800..0xDFFF
@@ -60,6 +61,13 @@ def parse_obj(path):
     pub = {m.group(1): int(m.group(2)) for m in
            re.finditer(r"^SYM (\S+) (\d+) PUB", txt, re.M)}
     ext = re.findall(r"^EXT (\S+)", txt, re.M)
+    # asm-wrapped modules (tosplat) reference externs
+    # by REL alone, with no EXT line; the compiler
+    # now emits EXT only for referenced symbols, so
+    # scan REL names too or cc_main loses its stub.
+    ext += [s for s in re.findall(
+        r"^REL \d+ \S+ (\S+)", txt, re.M)
+        if s not in pub]
     return size, pub, ext
 
 def lst_syms(lstpath):
@@ -120,12 +128,17 @@ def main():
         [f"{SRC}/hostplat.c"])
     tus = [f"cc{i:02d}" for i in range(35)] + \
         ["tosplat", "toscold", "ccovl", "stdio", "printf",
-         "string", "stdlib", "scheme"]
+         "string", "stdlib", "scheme", "fcore", "fcore2",
+         "math", "math2", "math3"]
     for tu in tus:
         run([f"{OUT}/cc_host", f"{SRC}/{tu}.c",
              f"{OBJ}/{tu}.obj"])
     run([f"{OUT}/cc_host", f"{SRC}/ccsample.c",
          f"{OBJ}/ccsample.obj"])
+    run([f"{OUT}/cc_host", f"{SRC}/mathsample.c",
+         f"{OBJ}/mathsample.obj"])
+    run([f"{OUT}/cc_host", f"{SRC}/mathsample2.c",
+         f"{OBJ}/mathsample2.obj"])
     # C versions of the small filter tools, beside
     # the Z80 and WICS versions (docs/programs/
     # c-tools.md); linked below once CLIB.A exists.
@@ -311,27 +324,55 @@ def main():
     # fixpoint.
     shutil.copy(f"{OBJ}/ccrt.obj",
                 os.path.join(OUT, "CCRT.OBJ"))
-    with open(os.path.join(OUT, "CLIB.A"), "wb") as f:
-        f.write(b"TOSAR 1\n")
-        for src_name, dst in [("stdio", "STDIO.OBJ"),
-                              ("printf", "PRINTF.OBJ"),
-                              ("string", "STRING.OBJ"),
-                              ("stdlib", "STDLIB.OBJ"),
-                              ("scheme", "SCHEME.OBJ")]:
-            body = open(f"{OBJ}/{src_name}.obj",
-                        "rb").read()
-            if not body.endswith(b"\n"):
-                body += b"\n"
-            f.write(("MEMBER %s %d\n"
-                     % (dst, len(body))).encode())
-            f.write(body)
-        f.write(b"END\n")
-    assert os.path.getsize(os.path.join(OUT, "CLIB.A")) \
-        <= 65535, "CLIB.A over the 64 KB file limit"
+    # Archives by domain, each under the 64 KB file
+    # limit: CLIB.A (stdio/printf/string/stdlib),
+    # MATHLIB.A (float core + __ftoa; printf %f
+    # formatting calls __ftoa, so a program using
+    # printf links MATHLIB.A too -- LINK.LST does),
+    # MATHLIB2.A (math functions), SCHEME.A (split
+    # out of CLIB.A when %f arrived: CLIB.A had 46
+    # bytes of headroom).  Member order is
+    # dependency order; TLINK rescans to fixpoint.
+    def write_archive(name, members):
+        with open(os.path.join(OUT, name), "wb") as f:
+            f.write(b"TOSAR 1\n")
+            for src_name, dst in members:
+                body = open(f"{OBJ}/{src_name}.obj",
+                            "rb").read()
+                if not body.endswith(b"\n"):
+                    body += b"\n"
+                f.write(("MEMBER %s %d\n"
+                         % (dst, len(body))).encode())
+                f.write(body)
+            f.write(b"END\n")
+        assert os.path.getsize(
+            os.path.join(OUT, name)) <= 65535, \
+            name + " over the 64 KB file limit"
+    write_archive("CLIB.A",
+                  [("stdio", "STDIO.OBJ"),
+                   ("printf", "PRINTF.OBJ"),
+                   ("string", "STRING.OBJ"),
+                   ("stdlib", "STDLIB.OBJ")])
+    # MATHLIB is two archives: the text objects of
+    # all four members would exceed 64 KB in one.
+    # Float arithmetic alone needs only MATHLIB.A;
+    # the math.h functions are in MATHLIB2.A.
+    write_archive("MATHLIB.A",
+                  [("fcore", "FCORE.OBJ"),
+                   ("fcore2", "FCORE2.OBJ")])
+    write_archive("MATHLIB2.A",
+                  [("math", "MATH.OBJ"),
+                   ("math2", "MATH2.OBJ"),
+                   ("math3", "MATH3.OBJ")])
+    write_archive("SCHEME.A",
+                  [("scheme", "SCHEME.OBJ")])
     # TLINK @LIST form: the direct form's command
     # line exceeds the 64-byte shell arg buffer.
+    # LINK.LST is for the cc.d88 sample flow, so it
+    # names only archives on that disk (MATHLIB2.A
+    # is on cc2.d88; add it for math.h functions).
     open(os.path.join(OUT, "LINK.LST"), "w").write(
-        "CCRT.OBJ\nSAMPLE.OBJ\nCLIB.A\n")
+        "CCRT.OBJ\nSAMPLE.OBJ\nCLIB.A\nMATHLIB.A\n")
     # link the C tools at 0x4000 (CCRT + tool + CLIB.A
     # pull), the same shape an on-machine build makes
     tool_sizes = {}
@@ -347,9 +388,29 @@ def main():
              f"{OUT}/{name}", "--map",
              f"{OUT}/{tu}.map", "--base", "0x4000",
              f"{OBJ}/ccrt.obj", f"{OBJ}/{tu}.obj"] +
-            extra + [os.path.join(OUT, "CLIB.A")])
+            extra + [os.path.join(OUT, "CLIB.A"),
+                     os.path.join(OUT, "MATHLIB.A"),
+                     os.path.join(OUT, "MATHLIB2.A"),
+                     os.path.join(OUT, "SCHEME.A")])
         tool_sizes[name] = os.path.getsize(
             f"{OUT}/{name}")
+    # math sample binaries (verification; sources
+    # on cc2.d88): two programs because one pulling
+    # every math member links past the program seat
+    # (0x4000..0xDFFF).  Assert each fits the seat.
+    for name, obj in [("MATHSAMP", "mathsample"),
+                      ("MATHSMP2", "mathsample2")]:
+        run([sys.executable, TLINK, "--out",
+             f"{OUT}/{name}", "--map",
+             f"{OUT}/{obj}.map", "--base", "0x4000",
+             f"{OBJ}/ccrt.obj", f"{OBJ}/{obj}.obj",
+             os.path.join(OUT, "CLIB.A"),
+             os.path.join(OUT, "MATHLIB.A"),
+             os.path.join(OUT, "MATHLIB2.A")])
+        tool_sizes[name] = os.path.getsize(
+            f"{OUT}/{name}")
+        assert tool_sizes[name] < 0xA000, \
+            name + " over the program seat"
     # size table + size checks (resident cap, seat cap)
     with open(f"{OUT}/cc-sizes.txt", "w") as f:
         f.write("resident CC: %d bytes "

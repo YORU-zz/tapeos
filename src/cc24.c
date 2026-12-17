@@ -2,7 +2,7 @@
 #include "cc.h"
 
 /* defined in other TUs (or below) */
-int is_long(int t);
+int is_wide(int t);
 int new_label(void);
 void def_label(int lab);
 void emit(int b);
@@ -30,7 +30,7 @@ int cond_cmp_jump(int lab, int jump_if_zero, int start, int end, int line, int *
 {
     if (is_compare(cmp_rec[0]) &&
         cmp_rec[1] == start && cmp_rec[4] == end &&
-        !is_long(cmp_rec[7]) && !is_long(cmp_rec[8])) {
+        !is_wide(cmp_rec[7]) && !is_wide(cmp_rec[8])) {
         int op;
         int right[14];
         int left[14];

@@ -12,14 +12,13 @@ int is_digit(int c);
 int is_alnum(int c);
 int hex_val(int c);
 int escape_val(void);
-void num_accum(int base, int digit);
+void scan_number(int dot);
 
 void next_tok(void)
 {
     int c;
     int i;
     int v;
-    int base;
     if (err_count >= 20) {
         tok = TK_EOF;
         return;
@@ -31,6 +30,7 @@ void next_tok(void)
     }
     tok_line = cur_line;
     tok_pos = pp_pos;
+    tok_isfloat = 0;
     if (tok_limit > 0 && pp_pos >= tok_limit) {
         tok = TK_EOF;
         return;
@@ -52,50 +52,7 @@ void next_tok(void)
         return;
     }
     if (is_digit(c)) {
-        num_lo = 0;
-        num_hi = 0;
-        base = 10;
-        if (c == 48) {
-            pp_getc();
-            c = pp_peek();
-            if (c == 'x' || c == 'X') {
-                pp_getc();
-                base = 16;
-                while (hex_val(pp_peek()) >= 0)
-                    num_accum(16, hex_val(pp_getc()));
-            } else {
-                base = 8;
-                while (pp_peek() >= 48 && pp_peek() <= 55)
-                    num_accum(8, pp_getc() - 48);
-            }
-        } else {
-            while (is_digit(pp_peek()))
-                num_accum(10, pp_getc() - 48);
-        }
-        tok_val = num_lo;
-        tok_val_hi = num_hi;
-        tok_islong = 0;
-        tok_isuns = 0;
-        /* suffixes u/l */
-        c = pp_peek();
-        while (c == 'u' || c == 'U' || c == 'l' ||
-            c == 'L') {
-            if (c == 'u' || c == 'U')
-                tok_isuns = 1;
-            else
-                tok_islong = 1;
-            pp_getc();
-            c = pp_peek();
-        }
-        if (tok_val_hi != 0)
-            tok_islong = 1;
-        else if (!tok_isuns && base == 10 &&
-            num_lo > 32767)
-            tok_islong = 1;
-        else if (!tok_islong && base != 10 &&
-            num_lo > 32767)
-            tok_isuns = 1;
-        tok = TK_NUM;
+        scan_number(0);
         return;
     }
     if (c == 39) {
@@ -166,6 +123,10 @@ void next_tok(void)
     if (c == '|' && pp_peek() == '=') { pp_getc(); tok = TK_OREQ; return; }
     if (c == '^' && pp_peek() == '=') { pp_getc(); tok = TK_XOREQ; return; }
     if (c == '.') {
+        if (is_digit(pp_peek())) {
+            scan_number(1);
+            return;
+        }
         if (pp_peek() == '.') {
             pp_getc();
             if (pp_peek() == '.') {

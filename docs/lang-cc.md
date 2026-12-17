@@ -19,7 +19,7 @@ CC（`images/cc.d88` 収録、[programs/cc.md](programs/cc.md)）
   `void` を加えています。ビットフィールドはシステム
   プログラミングに要るため初版から入れています。
   ANSI 形式の関数プロトタイプ宣言も受理します（同梱
-  ヘッダが使います）。常駐＋オーバーレイ11本という
+  ヘッダが使います）。常駐＋オーバーレイ12本という
   パッケージング、GRAM を作業バッファに使う構成、
   最小ライブラリの範囲、`system`／`exec`／`signal` の
   意味論は TapeOS 側の設計です。原作に言語仕様の詳細な
@@ -36,7 +36,7 @@ CC（`images/cc.d88` 収録、[programs/cc.md](programs/cc.md)）
 | ポインタ | 2バイト |
 | `void` | ― |
 | `enum` | `int` 相当 |
-| `float`／`double` | 型予約のみ（下記） |
+| `float`／`double` | 4バイト（IEEE 754単精度。下記） |
 
 - 構造体・共用体（入れ子・自己参照ポインタ可）、配列
   （多次元可）、関数ポインタ、`typedef`、ビット
@@ -44,10 +44,25 @@ CC（`images/cc.d88` 収録、[programs/cc.md](programs/cc.md)）
 - `const`／`volatile`／`register`／`auto` は受理します
   （最適化の指示としては扱いません）。`static`／`extern`
   は通常の意味です。
-- **浮動小数点は型予約のみです。** `float`／`double` の
-  宣言は受理しますが、演算や変換を行うと
-  `float not implemented (type reserved)` エラーに
-  なります。`printf` にも浮動小数点変換はありません。
+- **浮動小数点は IEEE 754 単精度（32ビット）です。**
+  `float` と `double` はどちらも同じ単精度で、`long` と
+  同じ4バイト・DE:HL 受け渡しです。リテラル
+  （`1.5`／`.5`／`1.`／`1e3`／`1.5f`／`2.5L`）は
+  コンパイラがビット列へ変換し、ライブラリの
+  コンストラクタ `__fconst` 呼び出しに落とします。
+  四則・比較・単項 `-`／`!`・`++`／`--`・複合代入・
+  三項演算子・整数との相互変換（キャスト／代入／
+  引数／戻り値）はすべてライブラリ呼び出し
+  （`__fadd` 等、`MATHLIB.A`）に下ろします。丸めは
+  最近接偶数、subnormal は flush せず、inf／nan は
+  IEEE どおり伝播します（0除算は符号付き inf、
+  0/0 は nan、nan との比較は `!=` 以外すべて偽）。
+  float→整数変換はゼロ方向切り捨て＋飽和です
+  （負数→unsigned は 0、nan→0）。`%`・シフト・
+  ビット演算・`~`・ポインタとの演算／変換・
+  `switch`・ビットフィールドはエラーです。
+  大域初期化子は float／整数リテラル（符号・キャスト
+  付き可）に対応し、非定数式は拒否します。
 - 構造体そのものを引数で渡すことはできません
   （ポインタで渡してください）。
 
@@ -96,12 +111,37 @@ CC（`images/cc.d88` 収録、[programs/cc.md](programs/cc.md)）
 
 ## ライブラリ
 
-ヘッダは `STDIO.H`／`STRING.H`／`STDLIB.H`／`SCHEME.H`
-の4本です。ランタイムは `CCRT.OBJ`（明示リンク）、
-ライブラリは TOSAR 1 アーカイブ `CLIB.A`（STDIO／
-PRINTF／STRING／STDLIB／SCHEME メンバー）で、TLINK が
-必要なメンバーだけを引き込みます（cc.d88 の
-`LINK.LST`、programs/sar.md）。
+ヘッダは `STDIO.H`／`STRING.H`／`STDLIB.H`／
+`MATH.H`／`SCHEME.H` の5本です。ランタイムは
+`CCRT.OBJ`（明示リンク）、ライブラリは TOSAR 1
+アーカイブで、TLINK が必要なメンバーだけを
+引き込みます（programs/sar.md）。アーカイブは
+64KB ファイル上限のため分野別に分かれています。
+
+- `CLIB.A`（STDIO／PRINTF／STRING／STDLIB）：
+  cc.d88 収録。
+- `MATHLIB.A`（FCORE／FCORE2）：浮動小数点演算・
+  変換と `printf` の `%f` 書式化（`__ftoa`）。
+  float 演算を使うプログラムと、`printf` を使う
+  プログラム（書式化が `__ftoa` を参照するため）は
+  こちらもリンクします。cc.d88 収録で、`LINK.LST`
+  に入っています。
+- `MATHLIB2.A`（MATH／MATH2／MATH3）：`math.h` の
+  数学関数。cc2.d88 収録（下記）。
+- `SCHEME.A`（SCHEME）：Scheme 呼び出し。
+  `printf` の `%f` 追加で `CLIB.A` から分離しました。
+  scheme を使うリンクには `SCHEME.A` の追加が
+  必要です。cc2.d88 収録。
+
+浮動小数点対応で CC 一式が1枚に収まらなくなったため、
+`MATHLIB2.A`／`SCHEME.A`／`MATHSAMP.C`／
+`MATHSMP2.C`／`SCHEME.H`／`SCMSAMP.C`／`.SCMCORE`／
+C版ツール（CCAT／CWC／CGREP）は相方盤
+`images/cc2.d88`（標準シェル起動可能、TLINK／SAR／
+TMAKE／COPY／DIR 併録）に移しました。数学関数を
+リンクする場合は cc2.d88 から `MATHLIB2.A` を
+作業盤へ複写するか、cc2.d88 側でリンクして
+ください。
 
 ### stdio
 
@@ -129,7 +169,15 @@ PRINTF／STRING／STDLIB／SCHEME メンバー）で、TLINK が
 - `printf` 系の変換は `%d %i %u %x %X %c %s %%`、フラグ
   `- 0 +` 空白 `#`、フィールド幅、精度（最小桁数／
   文字列の最大長）、`long` 用の `%l` 形式
-  （`%ld`／`%lu`／`%lx`）です。
+  （`%ld`／`%lu`／`%lx`）、浮動小数点の
+  `%f`／`%F`／`%e`／`%E`／`%g`／`%G` です
+  （`double`＝単精度のため `%lf` の `l` は受理して
+  無視します）。`%f` 系は二進値の正確な十進展開から
+  丸めるため任意精度で正確です（精度は30まで、
+  出力は39文字で切り詰め。inf／nan はゼロ埋め
+  しません）。書式化本体 `__ftoa` は `MATHLIB.A` に
+  あるため、`printf` を使うプログラムは
+  `MATHLIB.A` もリンクします。
 
 ### scheme（Tiny Scheme 呼び出し、roadmap 249）
 
@@ -154,8 +202,35 @@ PRINTF／STRING／STDLIB／SCHEME メンバー）で、TLINK が
   返し、`scmerr()` は 251 で、プログラムは止まりません。
   定義はプログラム実行中ずっと保持されます。統一 ABI 版
   はゲート版数7以上が必要で（現行コアは版数8。ただしcc.d88には数値塔モジュール`.SCMCORE2`を収録していません）、旧コア常駐時は -1／251 に
-  縮退します（整数版は使えます）。サンプルは cc.d88 の
-  `SCMSAMP.C` です（.SCMCORE も同盤に収録しています）。
+  縮退します（整数版は使えます）。サンプルは cc2.d88 の
+  `SCMSAMP.C` です（.SCMCORE と `SCHEME.A` も
+  同盤に収録しています）。
+
+### math（`MATH.H`、`MATHLIB2.A`）
+
+- `fabs`／`floor`／`ceil`／`trunc`／`fmod`／
+  `sqrt`／`hypot`／`frexp`／`ldexp`／`modf`、
+  `sin`／`cos`／`tan`／`asin`／`acos`／`atan`／
+  `atan2`、`exp`／`log`／`log10`／`pow`／
+  `sinh`／`cosh`／`tanh`、`atof` です。
+  `HUGE_VAL` と `M_PI` 等の定数も定義します。
+- 三角関数は pi/2 の3分割 Cody–Waite による
+  範囲縮小で、|x| が 10000 程度まで位相誤差は
+  約1e-8 です。それを超えると精度は緩やかに
+  劣化します。`fmod` は正確、`pow` の小さい
+  整数指数は正確な二進累乗です。
+- 定義域エラーは nan、極は符号付き inf を返し、
+  `errno` は設定しません。簡略化として `atan2` は
+  符号付きゼロを無視し、`pow(-0, 奇数)` の符号は
+  保持しません。
+- 自己検査サンプルは cc2.d88 の `MATHSAMP.C`
+  （リテラル・四則・比較・変換・`printf %f`・
+  math.c 関数、`MATH OK` 表示）と `MATHSMP2.C`
+  （三角・exp／log／pow／atof、`MATH2 OK` 表示）
+  です。1本にまとめるとプログラム席
+  （0x4000〜0xDFFF）を超えるため2本に分かれて
+  います。リンクには `CLIB.A`／`MATHLIB.A`／
+  `MATHLIB2.A` が要ります。
 
 ### string
 
@@ -192,7 +267,11 @@ PRINTF／STRING／STDLIB／SCHEME メンバー）で、TLINK が
 
 ## 制限のまとめ
 
-- 浮動小数点演算は未実装（型予約のみ）。
+- `float`／`double` はどちらも単精度です（倍精度は
+  ありません）。非リテラルの定数式による大域
+  float 初期化（`float x = 1.5 + 2.5;`）は拒否します。
+  32ビットを超える整数リテラルからの float 初期化は
+  `long` と同様に wrap します。
 - ファイルは同時に `FOPEN_MAX`（4）本まで（.CFIO 版3以降。旧版では1本）。
 - `system`／`exec` は成功時に戻らない。
 - `signal` は SIGINT のみ、キー入力時のみ、HOOKSV 必須。

@@ -66,6 +66,7 @@ int sprintf(char *buf, char *fmt, ...);
 /* printf family: %d %i %u %x %X %c %s %%, optional
    flags - 0 + space, field width, .precision
    (min digits / max string length), and l for
-   long %ld %lu %lx.  No floating point. */
+   long %ld %lu %lx, float %f %e %g (via __ftoa
+   in MATHLIB.A; link it with printf programs). */
 
 #endif

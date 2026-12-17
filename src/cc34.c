@@ -13,12 +13,23 @@ int str_eq(char *a, char *b);
 int preprocess(char *inname);
 void finalize_strings(void);
 void parse_program(void);
-void out_str(char *s);
 void out_num(int n);
 void out_hex2(int v);
 int sym_value(int s);
 void out_sym_name(int s);
 void peephole(void);
+
+/* out_str lives in this TU, not cc31: the string
+   literals it is called with sit in this overlay,
+   and a cross-overlay call would load cc31's group
+   over them before they are read. */
+void out_str(char *s)
+{
+    while (*s) {
+        pf_write_putc(*s & 255);
+        s++;
+    }
+}
 
 void write_object(char *outname)
 {
@@ -87,15 +98,35 @@ void write_object(char *outname)
         }
         i++;
     }
-    /* externs */
+    /* externs: only symbols a relocation actually
+       references.  Emitting every declared extern
+       (e.g. all of math.h) made TLINK pull every
+       archive member defining one, so a program
+       using fabs alone linked sin/exp/pow too and
+       overflowed the program seat. */
     i = 0;
     while (i < nsym) {
         if ((sym_kind[i] == SY_FUNC ||
             sym_kind[i] == SY_GLOBAL) &&
             !(sym_flags[i] & SF_DEFINED)) {
-            out_str("EXT ");
-            out_sym_name(i);
-            out_str("\n");
+            int j;
+            int used;
+            used = 0;
+            j = 0;
+            while (j < nreloc && !used) {
+                int rsym;
+                rsym = bget16(RG_RELOC, j * 8 + 2);
+                if (rsym >= 32768)
+                    rsym -= 65536;
+                if (rsym == i)
+                    used = 1;
+                j++;
+            }
+            if (used) {
+                out_str("EXT ");
+                out_sym_name(i);
+                out_str("\n");
+            }
         }
         i++;
     }

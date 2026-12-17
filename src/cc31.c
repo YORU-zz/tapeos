@@ -1,4 +1,4 @@
-/* cc31.c - CC: function_def, declare_global, parse_program, out_str, ,
+/* cc31.c - CC: function_def, declare_global, parse_program, ,
    out_num, out_hex2, sym_value, out_sym_name */
 #include "cc.h"
 
@@ -8,7 +8,7 @@ void bput16(int region, int idx, int v);
 void pool_copy(int off, char *dst);
 int ptr_type(int base);
 int array_type(int base, int count);
-int is_long(int t);
+int is_wide(int t);
 int find_sym_scope(char *name, int scope);
 int add_sym(char *name, int type, int kind, int scope);
 void pop_scope_to(int save, int keep_labels);
@@ -58,7 +58,7 @@ void function_def(int sym, int ret_type)
             param_sym[i] = add_sym(name, t, SY_PARAM, 1);
             sym_off[param_sym[i]] = off;
         }
-        off += is_long(t) ? 4 : 2;
+        off += is_wide(t) ? 4 : 2;
         i++;
     }
     /* K&R parameter declarations */
@@ -89,10 +89,10 @@ void function_def(int sym, int ret_type)
     while (i < decl_nparam) {
         if (param_sym[i] >= 0) {
             sym_off[param_sym[i]] = off;
-            off += is_long(sym_type[param_sym[i]]) ?
+            off += is_wide(sym_type[param_sym[i]]) ?
                 4 : 2;
         } else {
-            off += is_long(decl_param_types[i]) ? 4 : 2;
+            off += is_wide(decl_param_types[i]) ? 4 : 2;
         }
         i++;
     }
@@ -219,14 +219,6 @@ void parse_program(void)
 }
 
 /* ---- TOSOBJ writer ---- */
-void out_str(char *s)
-{
-    while (*s) {
-        pf_write_putc(*s & 255);
-        s++;
-    }
-}
-
 void out_num(int n)
 {
     char buf[8];
@@ -271,9 +263,9 @@ void out_sym_name(int s)
     int i;
     pool_copy(sym_name[s], name);
     if (sym_flags[s] & SF_STATIC) {
-        out_str("S");
+        pf_write_putc('S');
         out_num(sym_name[s]);
-        out_str("_");
+        pf_write_putc('_');
         i = 0;
         while (name[i] && i < 12) {
             pf_write_putc(name[i]);

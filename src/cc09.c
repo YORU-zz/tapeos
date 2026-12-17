@@ -121,8 +121,11 @@ void parse_struct_fields(int sid, int isunion)
             name[0] = 0;
             t = parse_declarator(bt, name, 1);
             width = -1;
-            if (accept(':'))
+            if (accept(':')) {
                 width = const_expr();
+                if (ty_kind[t] == TY_FLOAT)
+                    error("float bitfield");
+            }
             if (nfield >= MAXFIELD) {
                 error("too many fields");
             } else {

@@ -8,6 +8,8 @@ int is_ptr(int t);
 int is_struct(int t);
 int is_unsigned(int t);
 int is_long(int t);
+int is_float(int t);
+int is_wide(int t);
 int find_field(int sid, char *name);
 void emit(int b);
 void emit16(int v);
@@ -25,9 +27,10 @@ void gen_addr_pending(void);
 void gen_rvalue(void);
 void gen_store_direct(int s, int off, int type);
 int call_args(void);
-void cleanup_args(int argbytes, int islong);
+void cleanup_args(int argbytes, int iswide);
 int primary_expr(void);
 void emit_incdec_long(int delta);
+void emit_incdec_float(int delta);
 void gen_incdec_discard(int delta, int step, int lt);
 void postfix_subscript(void);
 
@@ -53,7 +56,7 @@ int postfix_expr(void)
                 argbytes = call_args();
                 emit_call_sym(direct_sym);
                 cleanup_args(argbytes,
-                    is_long(ret_type));
+                    is_wide(ret_type));
             } else {
                 gen_rvalue();
                 if (is_ptr(e_type) &&
@@ -72,7 +75,7 @@ int postfix_expr(void)
                 emit(0x6F);
                 emit_call_name("__callhl");
                 cleanup_args(argbytes + 2,
-                    is_long(ret_type));
+                    is_wide(ret_type));
             }
             set_result(ret_type);
             continue;
@@ -172,10 +175,13 @@ int postfix_expr(void)
                     continue;
                 }
                 gen_rvalue();
-                if (is_long(lt)) {
+                if (is_wide(lt)) {
                     emit(0xD5);
                     emit(0xE5);
-                    emit_incdec_long(delta);
+                    if (is_float(lt))
+                        emit_incdec_float(delta);
+                    else
+                        emit_incdec_long(delta);
                     gen_store_direct(s, off, lt);
                     emit(0xE1);
                     emit(0xD1);
@@ -197,10 +203,13 @@ int postfix_expr(void)
                 gen_rvalue();
                 e_bit = save_bit;
             }
-            if (is_long(lt)) {
+            if (is_wide(lt)) {
                 emit(0xD5);
                 emit(0xE5);
-                emit_incdec_long(delta);
+                if (is_float(lt))
+                    emit_incdec_float(delta);
+                else
+                    emit_incdec_long(delta);
                 emit_call_name("__lstore_post");
             } else if (e_bit >= 0) {
                 emit(0xE5);

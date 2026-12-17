@@ -7,22 +7,35 @@ TapeOS 上で動く C コンパイラです。SmallC（SCC／SCI）と違い、
 TLINK が行います。言語仕様は [../lang-cc.md](../lang-cc.md)
 を参照してください。
 
-収録は専用盤 `images/cc.d88` です。CC 一式（常駐 32,729
-バイト＋オーバーレイ11本 58,959 バイト、合計 90KB 超）が
+収録は専用盤 `images/cc.d88` と相方盤
+`images/cc2.d88` です。CC 一式（常駐 32,606
+バイト＋オーバーレイ12本 66,849 バイト、合計 90KB 超）が
 UNI DISK 3枚目（`images/uni3.d88`）の空きに収まらないため、
 標準シェル起動可能な専用イメージとして切り出しています。
-cc.d88 には CC と `.CC1.OVL`〜`.CCB.OVL`、ランタイム
+cc.d88 には CC と `.CC1.OVL`〜`.CCC.OVL`、ランタイム
 `CCRT.OBJ` とライブラリアーカイブ `CLIB.A`
 （`STDIO.OBJ`／`PRINTF.OBJ`／`STRING.OBJ`／
-`STDLIB.OBJ`／`SCHEME.OBJ` のメンバー）とヘッダ
-（`STDIO.H`／`STRING.H`／`STDLIB.H`／`SCHEME.H`）、
-サンプル `SAMPLE.C`／`SCMSAMP.C` と SCMCORE（ゲートv8。数値塔モジュール`.SCMCORE2`はcc.d88に収録していません）、TLINK、
+`STDLIB.OBJ` のメンバー）と `MATHLIB.A`
+（`FCORE.OBJ`／`FCORE2.OBJ`。浮動小数点演算と
+`printf %f` 書式化）とヘッダ
+（`STDIO.H`／`STRING.H`／`STDLIB.H`／`MATH.H`）、
+サンプル `SAMPLE.C`、TLINK、
 SAR、TMAKE、.FSMVEN／.FS2MOD／FS2UTL（FS1 目録走査）、.EPOOL、
-.CFIO、HOOKSV、C版ツール
-[CCAT／CWC／CGREP](c-tools.md)（実行ファイルのみ。
-容量のためソースと作業用 DIR／COPY／DEL／REBUILD は
-roadmap 249 で外しました）が入っています。
+.CFIO、HOOKSV が入っています。
 そのまま作業盤として使えます。
+浮動小数点対応で1枚に収まらなくなった分は
+cc2.d88 にあります。`MATHLIB2.A`（`math.h` の
+数学関数）、`SCHEME.A`（`printf %f` 追加で
+`CLIB.A` から分離。scheme を使うリンクには追加が
+必要です）、`MATH.H`、自己検査サンプル
+`MATHSAMP.C`／`MATHSMP2.C`、`SCHEME.H`／
+`SCMSAMP.C` と SCMCORE（ゲートv8。数値塔モジュール`.SCMCORE2`は収録していません）、
+C版ツール [CCAT／CWC／CGREP](c-tools.md)
+（実行ファイルのみ）、TLINK／SAR／TMAKE／
+COPY／DIR／ECHO／TRUE／FALSE です。数学関数や
+scheme をリンクする場合は、cc2.d88 から
+アーカイブを作業盤へ複写するか、cc2.d88 側で
+リンクしてください。
 
 ## 起動形式
 
@@ -46,7 +59,7 @@ g 4000 -V
 - 終了コード：成功 0、コンパイルエラー・使い方・作業
   バッファ取得失敗（GRAM モードでの GRAM 競合など）は
   1 です。
-- CC 本体と `.CC1.OVL`〜`.CCB.OVL` の11本は、起動時の
+- CC 本体と `.CC1.OVL`〜`.CCC.OVL` の12本は、起動時の
   カレントドライブのルートに揃っている必要があります。
   欠けていると `CC: NO .CCn.OVL` と表示して起動しません。
 
@@ -61,9 +74,14 @@ r sample
 g 4000
 ```
 
-`LINK.LST` は `CCRT.OBJ`／`SAMPLE.OBJ`／`CLIB.A` の
-一覧です。TLINK は `CLIB.A` から必要なメンバーだけを
-引き込みます（[sar.md](sar.md)）。直接形式は標準シェルの
+`LINK.LST` は `CCRT.OBJ`／`SAMPLE.OBJ`／`CLIB.A`／
+`MATHLIB.A` の一覧です（`printf` の `%f` 書式化が
+`MATHLIB.A` の `__ftoa` を参照するため）。
+TLINK はアーカイブから必要なメンバーだけを
+引き込みます（[sar.md](sar.md)）。`math.h` の
+数学関数を使う場合は cc2.d88 の `MATHLIB2.A` を、
+scheme を使う場合は `SCHEME.A` をリストへ
+追加してください。直接形式は標準シェルの
 64バイト引数バッファに収まらないため `@LIST` 形式を
 使います。生成プログラムは 0x4000
 ロードで、`main(argc, argv)` に標準シェルの引数が渡ります。
@@ -73,14 +91,14 @@ g 4000
 
 ## 構成（常駐＋オーバーレイ＋EMM／GRAM）
 
-- 常駐イメージ `CC` は 0x4000〜0xBFD8（32,729バイト、
+- 常駐イメージ `CC` は 0x4000〜0xBF5D（32,606バイト、
   上限 32,768バイト）です。ランタイム、プラットフォーム層
   の常駐部、使用頻度の高い翻訳単位、オーバーレイ管理者と
-  62本のスタブが入っています。ファイルの開閉など冷たい
+  85本のスタブが入っています。ファイルの開閉など冷たい
   プラットフォームコードはオーバーレイ側の翻訳単位
   （`src/toscold.c`）にあります。
-- 残りの翻訳単位は11本のオーバーレイ
-  （`.CC1.OVL`〜`.CCB.OVL`、合計 58,959バイト）に分かれ、
+- 残りの翻訳単位は12本のオーバーレイ
+  （`.CC1.OVL`〜`.CCC.OVL`、合計 66,849バイト）に分かれ、
   席 0xC000〜0xD7FF（容量 6,144バイト）へ読み替えて
   実行します。スタックは 0xD800〜0xDFFF です。
 - EMM がある環境では、起動時に全オーバーレイを EMM
@@ -96,7 +114,7 @@ g 4000
   を他者（JCON や GRAM RAMDISK）が所有していても起動
   できます。ただし JCON／HOOKSV／IME／RMM の常駐体は
   0x9000 席（メインメモリプール）で CC 常駐像
-  （0x4000〜0xBFD8）と重なります。以前は JCON 導入中に
+  （0x4000〜0xBF5D）と重なります。以前は JCON 導入中に
   `r cc` すると常駐体が上書きされ、プロンプトに戻り
   ませんでした（実測）。現在は標準シェルの `r` が
   ロード前に席の生存を見て、
@@ -136,8 +154,10 @@ g 4000
 
 生成プログラム用の最小ライブラリを同梱します。
 ランタイム `CCRT.OBJ` は明示リンク、残りは TOSAR 1
-アーカイブ `CLIB.A` で、TLINK が必要なメンバーだけを
-引き込みます（[sar.md](sar.md)）。詳細は
+アーカイブ（`CLIB.A`／`MATHLIB.A` は cc.d88、
+`MATHLIB2.A`／`SCHEME.A` は cc2.d88）で、TLINK が
+必要なメンバーだけを引き込みます（[sar.md](sar.md)）。
+詳細は
 [../lang-cc.md](../lang-cc.md) の「ライブラリ」を参照して
 ください。要点だけ挙げます。
 
@@ -149,7 +169,11 @@ g 4000
   失敗することがあります。`stdin` は GETLIN による行入力
   （エコー・編集あり）、`_getch()` は生の KEYIN です。
   `printf` 系は `%d %i %u %x %X %c %s %%`、フラグ・幅・
-  精度・`%l` 形式に対応します（浮動小数点はありません）。
+  精度・`%l` 形式と、浮動小数点の
+  `%f`／`%e`／`%g`（大文字形含む）に対応します。
+  書式化は `MATHLIB.A` の `__ftoa` が担うため、
+  `printf` を使うプログラムは `MATHLIB.A` も
+  リンクします。
 - `string`：`strlen`／`strcpy`／`strncpy`／`strcat`／
   `strcmp`／`strncmp`／`memcpy`／`memset`／`memcmp`。
 - `stdlib`：`atoi`／`abs`／`exit`／`system`／`exec`／
@@ -157,6 +181,15 @@ g 4000
   （子プログラムが呼び出し側を上書きし、終了コードは
   標準シェルへ直接渡ります）。`signal` は SIGINT のみで、
   HOOKSV が常駐している場合だけ使えます。
+- 浮動小数点：`float`／`double` はどちらも
+  IEEE 754 単精度で、演算・変換は `MATHLIB.A` の
+  ライブラリ呼び出しに下ろします。`math.h` の
+  数学関数（三角・exp／log／pow・`atof` 等）は
+  cc2.d88 の `MATHLIB2.A` です。自己検査は
+  `MATHSAMP.C`（`MATH OK`）と `MATHSMP2.C`
+  （`MATH2 OK`）で、詳細は
+  [../lang-cc.md](../lang-cc.md) の「math」を
+  参照してください。
 
 ## 自己再生成とビルド
 
@@ -165,7 +198,9 @@ CC のソースは `src/cc00.c`〜`src/cc34.c` と `src/cc.h`、
 `src/hostplat.c`（ホスト）、オーバーレイ管理
 `src/ccovl.c`、ランタイム `src/ccrt.z80`、ライブラリ
 `src/stdio.c`／`src/printf.c`／`src/string.c`／
-`src/stdlib.c`／`src/scheme.c` とヘッダ4本です。
+`src/stdlib.c`／`src/scheme.c`／`src/fcore.c`／
+`src/fcore2.c`／`src/math.c`／`src/math2.c`／
+`src/math3.c` とヘッダ5本です。
 
 第一世代はホストでのクロスビルドです。`tools/ccbuild.py`
 が gcc でホスト版 CC を作り、その CC で全翻訳単位を
@@ -205,8 +240,11 @@ CC のソースは `src/cc00.c`〜`src/cc34.c` と `src/cc.h`、
 - `signal` は SIGINT のみ、キー入力時にだけ配送されます
   （非同期配送はありません）。HOOKSV が無ければ
   `SIG_ERR` です。
-- 浮動小数点は型予約のみで、演算は未実装です
-  （[../lang-cc.md](../lang-cc.md) 参照）。
+- `float`／`double` は単精度のみで、倍精度は
+  ありません（[../lang-cc.md](../lang-cc.md) 参照）。
+  数学関数と scheme のアーカイブは cc2.d88 側に
+  あるため、リンク時に盤の複写か入れ替えが
+  要ります。
 - 出力オブジェクトは最大 65,535 バイトです。ディスク
   満杯などで書き込みが途中で終わっても、現状は成功と
   区別が付かない場合があります。

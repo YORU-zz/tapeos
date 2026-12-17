@@ -1,4 +1,5 @@
-/* cc12.c - CC: global_init */
+/* cc12.c - CC: data_add_bytes, skip_init_expr, ,
+   global_init_inner, global_init */
 #include "cc.h"
 
 /* defined in other TUs (or below) */
@@ -21,11 +22,49 @@ void restore_decl_flags(int *save);
 int parse_type(int *unused);
 int parse_declarator(int basetype, char *name, int abstract_ok);
 int const_expr(void);
+int is_intkind(int t);
+int is_unsigned(int t);
+void float_const_convert(int mode, int lo, int hi,
+    int uns);
+int global_init_inner(int t, int bt);
+
+void data_add_bytes(int lo, int hi, int size)
+{
+    data_add(lo & 255);
+    if (size >= 2)
+        data_add((lo >> 8) & 255);
+    if (size >= 4) {
+        data_add(hi & 255);
+        data_add((hi >> 8) & 255);
+    }
+}
+
+/* skip the rest of a rejected initializer
+   expression, stopping at the , } or ; that ends
+   it (nested parentheses/brackets do not count) */
+void skip_init_expr(void)
+{
+    int depth;
+    depth = 0;
+    while (tok != TK_EOF) {
+        if (depth == 0 && (tok == ',' || tok == '}' ||
+            tok == ';'))
+            return;
+        if (tok == '(' || tok == '[' || tok == '{')
+            depth++;
+        if (tok == ')' || tok == ']' || tok == '}')
+            depth--;
+        next_tok();
+    }
+}
 
 /* global initializer: emit into data at current
    data_len; returns bytes emitted. Type may be array
-   with unknown size (count -1): caller fixes size. */
-int global_init(int t)
+   with unknown size (count -1): caller fixes size.
+   bt is the cast type when the initializer was
+   written with a cast, else -1; it only matters
+   for float literal conversion. */
+int global_init_inner(int t, int bt)
 {
     int start;
     int i;
@@ -125,6 +164,138 @@ int global_init(int t)
         return data_len - start;
     }
     /* scalar */
+    if (tok == '(') {
+        /* cast, or a parenthesized literal */
+        int save_pos;
+        int save_line;
+        save_pos = tok_pos;
+        save_line = tok_line;
+        next_tok();
+        if (is_type_start()) {
+            char name[64];
+            int nbt;
+            int save[3];
+            save_decl_flags(save);
+            nbt = parse_type(0);
+            nbt = parse_declarator(nbt, name, 1);
+            restore_decl_flags(save);
+            expect(')', "expected ) in cast");
+            return global_init_inner(t, nbt);
+        }
+        pp_pos = save_pos;
+        cur_line = save_line;
+        next_tok();
+        accept('(');
+        {
+            int n;
+            n = global_init_inner(t, bt);
+            expect(')', "expected )");
+            return n;
+        }
+    }
+    {
+        /* literal initializer, optionally signed.
+           Taken over only for a float target, a
+           float literal, or a 4-byte target; other
+           integer literals fall through to
+           const_expr so 1+2 and friends still work.
+           A literal followed by an operator is
+           likewise handed back, except for float,
+           where it is rejected as non-literal. */
+        int save_pos;
+        int save_line;
+        int neg;
+        save_pos = tok_pos;
+        save_line = tok_line;
+        neg = 0;
+        if (tok == '-' || tok == '+') {
+            neg = tok == '-';
+            next_tok();
+        }
+        if (tok == TK_NUM &&
+            (ty_kind[t] == TY_FLOAT || tok_isfloat ||
+            ty_size[t] == 4)) {
+            int lo;
+            int hi;
+            int isuns;
+            int isfloat;
+            lo = tok_val;
+            hi = tok_val_hi;
+            isuns = tok_isuns;
+            isfloat = tok_isfloat;
+            next_tok();
+            if (tok != ',' && tok != '}' && tok != ';' &&
+                tok != ')' && tok != ']' && tok != ':') {
+                if (ty_kind[t] != TY_FLOAT && !isfloat) {
+                    pp_pos = save_pos;
+                    cur_line = save_line;
+                    next_tok();
+                } else {
+                    error(ty_kind[t] == TY_FLOAT ?
+                        "float initializer must be constant" :
+                        "float initializer for integer");
+                    skip_init_expr();
+                    data_add_bytes(0, 0, ty_size[t]);
+                    return ty_size[t];
+                }
+            } else if (isfloat) {
+                if (neg)
+                    hi = hi ^ (1 << 15);
+                if (ty_kind[t] == TY_FLOAT) {
+                    if (bt >= 0 && is_intkind(bt)) {
+                        /* (int)1.5 into float: truncate
+                           first, then convert back */
+                        float_const_convert(1, lo, hi,
+                            is_unsigned(bt));
+                        float_const_convert(0, num_lo,
+                            num_hi, is_unsigned(bt));
+                        data_add_bytes(num_lo, num_hi, 4);
+                    } else {
+                        data_add_bytes(lo, hi, 4);
+                    }
+                    return 4;
+                }
+                if (bt < 0) {
+                    error("float initializer for integer");
+                    data_add_bytes(0, 0, ty_size[t]);
+                    return ty_size[t];
+                }
+                float_const_convert(1, lo, hi,
+                    is_unsigned(t) || is_ptr(t));
+                data_add_bytes(num_lo, num_hi,
+                    ty_size[t]);
+                return ty_size[t];
+            } else if (ty_kind[t] == TY_FLOAT) {
+                float_const_convert(0, lo, hi,
+                    isuns || neg);
+                if (neg && (num_lo || num_hi))
+                    num_hi = num_hi ^ (1 << 15);
+                data_add_bytes(num_lo, num_hi, 4);
+                return 4;
+            } else {
+                /* long literal, possibly negated: keep
+                   the full 32-bit pattern */
+                if (neg) {
+                    int nlo;
+                    nlo = -lo;
+                    hi = -hi - (nlo != 0 ? 1 : 0);
+                    lo = nlo;
+                }
+                data_add_bytes(lo, hi, 4);
+                return 4;
+            }
+        } else {
+            pp_pos = save_pos;
+            cur_line = save_line;
+            next_tok();
+        }
+    }
+    if (ty_kind[t] == TY_FLOAT) {
+        error("float initializer must be constant");
+        skip_init_expr();
+        data_add_bytes(0, 0, 4);
+        return 4;
+    }
     if (is_ptr(t) || ty_kind[t] == TY_INT ||
         ty_kind[t] == TY_UINT) {
         if (tok == TK_STR) {
@@ -149,28 +320,6 @@ int global_init(int t)
             }
             next_tok();
             return 2;
-        }
-        if (tok == '(') {
-            /* cast in address initializer: strip it */
-            int save_pos;
-            int save_line;
-            save_pos = tok_pos;
-            save_line = tok_line;
-            next_tok();
-            if (is_type_start()) {
-                char name[64];
-                int bt;
-                int save[3];
-                save_decl_flags(save);
-                bt = parse_type(0);
-                bt = parse_declarator(bt, name, 1);
-                restore_decl_flags(save);
-                expect(')', "expected ) in cast");
-                return global_init(t);
-            }
-            pp_pos = save_pos;
-            cur_line = save_line;
-            next_tok();
         }
         if (tok == '&' || (tok == TK_ID &&
             !tok_is("sizeof") &&
@@ -227,39 +376,6 @@ int global_init(int t)
             return 2;
         }
     }
-    if (ty_size[t] == 4 &&
-        (tok == TK_NUM || tok == '-')) {
-        /* long literal, possibly negated: keep the
-           full 32 bits (const_expr returns only lo) */
-        int neg;
-        int lo;
-        int hi;
-        neg = 0;
-        if (accept('-'))
-            neg = 1;
-        if (tok == TK_NUM) {
-            lo = tok_val;
-            hi = tok_val_hi;
-            next_tok();
-            if (neg) {
-                int nlo;
-                nlo = -lo;
-                hi = -hi - (nlo != 0 ? 1 : 0);
-                lo = nlo;
-            }
-            data_add(lo & 255);
-            data_add((lo >> 8) & 255);
-            data_add(hi & 255);
-            data_add((hi >> 8) & 255);
-            return 4;
-        }
-        if (neg) {
-            /* not a literal: fall through is not
-               possible, the '-' is consumed */
-            error("bad long initializer");
-            return 4;
-        }
-    }
     {
         int v;
         v = const_expr();
@@ -280,3 +396,7 @@ int global_init(int t)
     }
 }
 
+int global_init(int t)
+{
+    return global_init_inner(t, -1);
+}

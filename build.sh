@@ -132,12 +132,19 @@
 #   cc/CC             CC full K&R C compiler, resident image
 #                     (TOSD program, load 0x4000; built by
 #                     tools/ccbuild.py, see docs/programs/cc.md)
-#   cc/CC1.OVL..CCB.OVL  CC overlay files (11, seat 0xC000,
+#   cc/CC1.OVL..CCC.OVL  CC overlay files (12, seat 0xC000,
 #                     cap 6144 bytes each)
 #   cc/CCRT.OBJ       CC runtime object (linked explicitly)
 #   cc/CLIB.A         CC library archive (STDIO/PRINTF/
-#                     STRING/STDLIB members; TLINK pulls
-#                     only what a program needs)
+#                     STRING/STDLIB members)
+#   cc/MATHLIB.A      float core archive (FCORE/FCORE2;
+#                     float arithmetic and printf %f
+#                     formatting; printf programs link it)
+#   cc/MATHLIB2.A     math.h functions archive (MATH/
+#                     MATH2/MATH3; on cc2.d88)
+#   cc/SCHEME.A       Scheme-call archive (split from
+#                     CLIB.A when printf %f arrived;
+#                     on cc2.d88)
 #   cc/LINK.LST       TLINK @LIST for the sample
 #   tapeos.d88        bootable disk image of the M1 program
 #   shell.d88         bootable disk image of the shell
@@ -154,9 +161,15 @@
 #   tinybasic.d88     bootable shell disk with TBC/TBI and samples
 #   smallc.d88        bootable shell disk with SCC/SCI and samples
 #   cc.d88            bootable shell disk with CC + overlays,
-#                     CCRT.OBJ/CLIB.A/headers, SAMPLE.C,
-#                     TLINK, SAR and TMAKE (the CC set alone is
-#                     over 90KB, so it does not fit uni3.d88)
+#                     CCRT.OBJ/CLIB.A/MATHLIB.A/headers,
+#                     SAMPLE.C, TLINK, SAR and TMAKE (the
+#                     CC set alone is over 90KB, so it does
+#                     not fit uni3.d88)
+#   cc2.d88           CC companion disk: MATHLIB2.A,
+#                     SCHEME.A, MATHSAMP.C/MATHSMP2.C,
+#                     SCMSAMP.C/SCMCORE, C tools, TLINK/SAR/
+#                     TMAKE/COPY/DIR (float support pushed
+#                     the set past one disk)
 #   yahbi.d88         one-load YAHBI (Hu-BASIC interpreter) package:
 #                     boots straight to the BASIC prompt, with
 #                     SCMCORE and the FIB / GUESS samples
@@ -1381,12 +1394,13 @@ tools/putfiles build/smallc.d88 --fs1 \
 # invisible), EPOOL (EMM overlay cache; without it overlay
 # switching falls back to slow FD sector loads), CFIO
 # (the library's file I/O), HOOKSV (signal), the C
-# tools CCAT/CWC/CGREP (binaries only), SCHEME.H/
-# SCMSAMP.C/SCMCORE for the Scheme-call sample
-# (roadmap 249; TVI, the C-tool sources and the
-# DIR/COPY/DEL/REBUILD work set were dropped to make
-# room).  CC and
-# .CC1.OVL...CCB.OVL must sit on the shell current drive at
+# MATHLIB.A (float core; printf %f and float
+# arithmetic link it).  Float support grew the
+# compiler past one disk: MATHLIB2.A (math.h
+# functions), SCHEME.A, the Scheme-call sample
+# and the C tools CCAT/CWC/CGREP moved to the
+# companion cc2.d88 below.  CC and
+# .CC1.OVL...CCC.OVL must sit on the shell current drive at
 # launch.  The set is over 90KB for CC alone, so it gets
 # its own disk instead of uni3.d88.
 tools/mkd88 build/bootstub.bin build/cc.d88 0x2000 0x2000 full tp=1c
@@ -1413,13 +1427,45 @@ tools/putfiles build/cc.d88 --fs1 \
     build/cc/CC9.OVL .CC9.OVL 0xc000 \
     build/cc/CCA.OVL .CCA.OVL 0xc000 \
     build/cc/CCB.OVL .CCB.OVL 0xc000 \
+    build/cc/CCC.OVL .CCC.OVL 0xc000 \
     build/cc/CCRT.OBJ CCRT.OBJ 0 \
     build/cc/CLIB.A CLIB.A 0 \
+    build/cc/MATHLIB.A MATHLIB.A 0 \
     build/cc/LINK.LST LINK.LST 0 \
     src/stdio.h STDIO.H 0 \
     src/string.h STRING.H 0 \
     src/stdlib.h STDLIB.H 0 \
+    src/math.h MATH.H 0 \
     src/ccsample.c SAMPLE.C 0 \
+    build/tlink.bin TLINK 0x4000 \
+    build/sar.bin SAR 0x4000 \
+    build/tmake.bin TMAKE 0x4000 \
+    build/echo.bin ECHO 0x4000 \
+    build/true.bin TRUE 0x4000
+# CC companion disk: the second half of the CC set
+# that no longer fits cc.d88 after float support --
+# MATHLIB2.A (math.h functions), SCHEME.A + the
+# Scheme-call sample, MATHSAMP.C, and the C tools.
+# Bootable shell disk; swap it in to copy an archive
+# to the work disk (COPY/DIR included) or link here
+# with TLINK/SAR/TMAKE duplicated.
+tools/mkd88 build/bootstub.bin build/cc2.d88 0x2000 0x2000 full tp=1c
+tools/putfiles build/cc2.d88 --fs1 \
+    build/tapeos-x1.tosr .TOSBODY 0x2000 \
+    build/shell-front.bin .SHELL 0x4000 \
+    build/gtledit-x1.bin .GTLEDIT 0xe180 \
+    build/dbgovl.bin .DBGOVL 0xefa0 \
+    build/fsmven.bin .FSMVEN 0xefa0 \
+    build/fs2mod.bin .FS2MOD 0xd000 \
+    build/fs2utl.bin .FS2UTL 0xd000 \
+    build/epool.bin .EPOOL 0xd000 \
+    build/cfio.bin .CFIO 0x9000 \
+    build/hooksv.bin HOOKSV 0x4000 \
+    build/cc/MATHLIB2.A MATHLIB2.A 0 \
+    build/cc/SCHEME.A SCHEME.A 0 \
+    src/math.h MATH.H 0 \
+    src/mathsample.c MATHSAMP.C 0 \
+    src/mathsample2.c MATHSMP2.C 0 \
     src/scheme.h SCHEME.H 0 \
     src/scmsamp.c SCMSAMP.C 0 \
     build/scmcore.bin .SCMCORE 0x9000 \
@@ -1429,8 +1475,11 @@ tools/putfiles build/cc.d88 --fs1 \
     build/tlink.bin TLINK 0x4000 \
     build/sar.bin SAR 0x4000 \
     build/tmake.bin TMAKE 0x4000 \
+    build/copy.bin COPY 0x4000 \
+    build/dir.bin DIR 0x4000 \
     build/echo.bin ECHO 0x4000 \
-    build/true.bin TRUE 0x4000
+    build/true.bin TRUE 0x4000 \
+    build/false.bin FALSE 0x4000
 # FALSE left cc.d88 (the pool-seat load guard grew the
 # front by one record); it remains on uni3.d88 / fd.d88.
 tools/mkd88 build/bootstub.bin build/yahbi.d88 0x2000 0x2000 full tp=1c
@@ -1789,6 +1838,7 @@ build/cc/CLIB.A /LIB/CLIB.A 0
 src/stdio.h /LIB/STDIO.H 0
 src/string.h /LIB/STRING.H 0
 src/stdlib.h /LIB/STDLIB.H 0
+src/math.h /LIB/MATH.H 0
 src/scheme.h /LIB/SCHEME.H 0
 src/INDEX.MD /DOC/INDEX.MD 0
 src/GUIDE.MD /DOC/GUIDE.MD 0

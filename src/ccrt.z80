@@ -1280,29 +1280,34 @@ __gldu:
         ld      l, (hl)
         ld      h, 0
         ret
+; de forms must preserve HL (the left operand
+; of the binary op being built); use BC for the
+; inline address instead of HL
 __gldbde:
-        pop     hl
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
-        inc     hl
-        push    hl
-        ex      de, hl
-        ld      a, (hl)
+        pop     bc
+        ld      a, (bc)
+        inc     bc
+        ld      e, a
+        ld      a, (bc)
+        inc     bc
+        ld      d, a
+        push    bc
+        ld      a, (de)
         ld      e, a
         add     a, a
         sbc     a, a
         ld      d, a
         ret
 __gldude:
-        pop     hl
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
-        inc     hl
-        push    hl
-        ex      de, hl
-        ld      a, (hl)
+        pop     bc
+        ld      a, (bc)
+        inc     bc
+        ld      e, a
+        ld      a, (bc)
+        inc     bc
+        ld      d, a
+        push    bc
+        ld      a, (de)
         ld      e, a
         ld      d, 0
         ret
@@ -2097,17 +2102,23 @@ lmod_u:
         jp      lop_done
 
 __lneg:
-        ld      a, h
-        cpl
-        ld      h, a
         ld      a, l
         cpl
         ld      l, a
+        ld      a, h
+        cpl
+        ld      h, a
+        ld      a, e
+        cpl
+        ld      e, a
+        ld      a, d
+        cpl
+        ld      d, a
         inc     hl
         ld      a, h
         or      l
         ret     nz
-        dec     de
+        inc     de
         ret
 __lnot:
         ld      a, h

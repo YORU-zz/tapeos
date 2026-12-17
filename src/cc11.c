@@ -1,5 +1,6 @@
 /* cc11.c - CC: parse_params, const_primary, const_mul, const_add, ,
-   const_shift, const_cmp, const_bit, const_expr */
+   const_shift, const_cmp, const_bit, const_expr, scan_digits, ,
+   scan_number */
 #include "cc.h"
 
 /* defined in other TUs (or below) */
@@ -93,6 +94,8 @@ int const_primary(void)
 {
     int v;
     if (tok == TK_NUM) {
+        if (tok_isfloat)
+            error("float literal in constant expression");
         v = tok_val;
         next_tok();
         return v;
@@ -266,3 +269,137 @@ int const_expr(void)
     return v;
 }
 
+
+/* ---- numeric literals, including float ----
+   scan_number lives here, not in the resident
+   lexer, to keep the resident image small;
+   next_tok calls it for a digit start (dot=0) or
+   a '.' already consumed and followed by a digit
+   (dot=1).  Float literals convert to IEEE754
+   single bits in tok_val (lo) / tok_val_hi (hi)
+   with tok_isfloat set; the conversion itself is
+   in cc20.c (dec_to_float) for TU size limits. */
+
+int pp_getc(void);
+int pp_peek(void);
+int is_digit(int c);
+int hex_val(int c);
+void num_accum(int base, int digit);
+void dec_to_float(char *s);
+
+int scan_digits(int i)
+{
+    while (is_digit(pp_peek())) {
+        if (i < 250)
+            tok_str[i++] = pp_getc();
+        else {
+            pp_getc();
+            error("number too long");
+        }
+    }
+    return i;
+}
+
+void scan_number(int dot)
+{
+    int i;
+    int c;
+    int isfloat;
+    int base;
+    int hexdone;
+    int ndig;
+    i = 0;
+    isfloat = dot;
+    hexdone = 0;
+    base = 10;
+    if (dot) {
+        tok_str[i++] = '.';
+    } else if (pp_peek() == '0') {
+        tok_str[i++] = pp_getc();
+        if (pp_peek() == 'x' || pp_peek() == 'X') {
+            pp_getc();
+            base = 16;
+            hexdone = 1;
+            num_lo = 0;
+            num_hi = 0;
+            while (hex_val(pp_peek()) >= 0)
+                num_accum(16, hex_val(pp_getc()));
+        }
+    }
+    if (!hexdone) {
+        i = scan_digits(i);
+        if (!dot && pp_peek() == '.') {
+            tok_str[i++] = pp_getc();
+            isfloat = 1;
+            i = scan_digits(i);
+        }
+        c = pp_peek();
+        if (c == 'e' || c == 'E') {
+            tok_str[i++] = pp_getc();
+            isfloat = 1;
+            c = pp_peek();
+            if (c == '+' || c == '-')
+                tok_str[i++] = pp_getc();
+            ndig = i;
+            i = scan_digits(i);
+            if (i == ndig)
+                error("bad float literal");
+        }
+        c = pp_peek();
+        if (c == 'f' || c == 'F') {
+            pp_getc();
+            isfloat = 1;
+        } else if ((c == 'l' || c == 'L') && isfloat) {
+            pp_getc();
+        }
+        tok_str[i] = 0;
+        if (isfloat) {
+            dec_to_float(tok_str);
+            tok_val = num_lo;
+            tok_val_hi = num_hi;
+            tok_islong = 0;
+            tok_isuns = 0;
+            tok_isfloat = 1;
+            tok = TK_NUM;
+            return;
+        }
+        if (tok_str[0] == '0' && i > 1)
+            base = 8;
+        num_lo = 0;
+        num_hi = 0;
+        i = 0;
+        ndig = 0;
+        while (tok_str[i]) {
+            if (base == 8 && tok_str[i] > '7' &&
+                !ndig) {
+                error("bad octal literal");
+                ndig = 1;
+            }
+            num_accum(base, tok_str[i] - '0');
+            i++;
+        }
+    }
+    tok_val = num_lo;
+    tok_val_hi = num_hi;
+    tok_islong = 0;
+    tok_isuns = 0;
+    c = pp_peek();
+    while (c == 'u' || c == 'U' || c == 'l' ||
+        c == 'L') {
+        if (c == 'u' || c == 'U')
+            tok_isuns = 1;
+        else
+            tok_islong = 1;
+        pp_getc();
+        c = pp_peek();
+    }
+    if (tok_val_hi != 0)
+        tok_islong = 1;
+    else if (!tok_isuns && base == 10 &&
+        num_lo > 32767)
+        tok_islong = 1;
+    else if (!tok_islong && base != 10 &&
+        num_lo > 32767)
+        tok_isuns = 1;
+    tok = TK_NUM;
+}

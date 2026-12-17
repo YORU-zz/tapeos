@@ -5,6 +5,7 @@
 int is_ptr(int t);
 int is_unsigned(int t);
 int is_long(int t);
+int is_float(int t);
 int decay(int t);
 void emit(int b);
 void emit_reloc(int sym, int add);
@@ -38,6 +39,8 @@ int assign_expr(void);
    scalar (op is a TK_xxEQ token). */
 int assign_pend_comp(int op, int lt, int *left)
 {
+    if (is_float(lt))
+        return assign_pend_long(op, lt, left);
     if (!is_long(lt)) {
         int save_pos;
         int save_line;
@@ -50,6 +53,12 @@ int assign_pend_comp(int op, int lt, int *left)
         simple = trial_parse(-1, &impure);
         rt = decay(e_type);
         save_e(right);
+        if (is_float(rt)) {
+            pp_pos = save_pos;
+            cur_line = save_line;
+            next_tok();
+            return assign_pend_long(op, lt, left);
+        }
         if (simple && can_load_de() &&
             !is_long(rt)) {
             int bop;

@@ -1,5 +1,6 @@
 /* cc15.c - CC: scale_hl, scale_de, gen_test_jump, call_args, ,
-   cleanup_args, primary_expr, emit_incdec_long */
+   cleanup_args, primary_expr, emit_incdec_long, ,
+   emit_incdec_float */
 #include "cc.h"
 
 /* defined in other TUs (or below) */
@@ -8,7 +9,8 @@ void error_id(char *msg, char *id);
 int ptr_type(int base);
 int func_type(int base);
 int is_struct(int t);
-int is_long(int t);
+int is_float(int t);
+int is_wide(int t);
 int find_sym(char *name);
 int add_sym(char *name, int type, int kind, int scope);
 void emit(int b);
@@ -83,19 +85,27 @@ void scale_de(int size)
 void gen_test_jump(int lab, int jump_if_zero)
 {
     if (e_pending && e_isconst) {
-        if ((e_const == 0) == jump_if_zero)
+        int iszero;
+        /* float: -0.0 is zero, so mask the sign;
+           long: both halves must be zero */
+        iszero = e_const == 0 &&
+            (is_float(e_type) ?
+            (e_const_hi & 32767) == 0 :
+            e_const_hi == 0);
+        if (iszero == jump_if_zero)
             emit_jp_label(lab);
         set_result(3);
         return;
     }
     if (e_pending && e_bit < 0 && is_local_sym(e_sym) &&
         !e_addr && ty_size[e_type] >= 2 &&
+        !is_float(e_type) &&
         !is_struct(e_type) &&
         ty_kind[e_type] != TY_ARRAY &&
         ty_kind[e_type] != TY_FUNC &&
         ix_ok(sym_off[e_sym] + e_off,
             ty_size[e_type])) {
-        emit_ix_helper(is_long(e_type) ?
+        emit_ix_helper(is_wide(e_type) ?
             "__ixtestl" : "__ixtest",
             sym_off[e_sym] + e_off);
         emit_jp_cc(lab, jump_if_zero ? 0xCA : 0xC2,
@@ -104,7 +114,15 @@ void gen_test_jump(int lab, int jump_if_zero)
         return;
     }
     gen_rvalue();
-    if (is_long(e_type)) {
+    if (is_float(e_type)) {
+        /* ld a,d; and 0x7f; or e; or h; or l */
+        emit(0x7A);
+        emit(0xE6);
+        emit(0x7F);
+        emit(0xB3);
+        emit(0xB4);
+        emit(0xB5);
+    } else if (is_wide(e_type)) {
         emit(0x7C);
         emit(0xB5);
         emit(0xB2);
@@ -176,19 +194,19 @@ int call_args(void)
             ty_kind[e_type] != TY_UCHAR &&
             ix_ok(sym_off[e_sym] + e_off,
                 ty_size[e_type])) {
-            emit_ix_helper(is_long(e_type) ?
+            emit_ix_helper(is_wide(e_type) ?
                 "__ixpushl" :
                 ty_size[e_type] == 1 ?
                 "__ixpushb" : "__ixpush",
                 sym_off[e_sym] + e_off);
-            argbytes += is_long(e_type) ? 4 : 2;
+            argbytes += is_wide(e_type) ? 4 : 2;
             i--;
             continue;
         }
         gen_rvalue();
         if (is_struct(e_type)) {
             error("struct argument not supported");
-        } else if (is_long(e_type)) {
+        } else if (is_wide(e_type)) {
             emit(0xD5);
             emit(0xE5);
             argbytes += 4;
@@ -208,9 +226,9 @@ int call_args(void)
     return argbytes;
 }
 
-void cleanup_args(int argbytes, int islong)
+void cleanup_args(int argbytes, int iswide)
 {
-    if (!islong && argbytes >= 16) {
+    if (!iswide && argbytes >= 16) {
         /* ex de,hl; ld hl,n; add hl,sp; ld sp,hl;
            ex de,hl -- preserves HL return value */
         emit(0xEB);
@@ -236,7 +254,9 @@ int primary_expr(void)
         e_const = tok_val;
         e_const_hi = tok_val_hi;
         e_simple = 1;
-        if (tok_islong)
+        if (tok_isfloat)
+            e_type = 9;
+        else if (tok_islong)
             e_type = tok_isuns ? 8 : 4;
         else if (tok_isuns)
             e_type = 7;
@@ -329,12 +349,33 @@ void emit_incdec_long(int delta)
         emit(0x01);
         emit(0x13);
     } else {
+        /* dec hl; borrow into DE only when HL
+           wrapped 0 -> 0xFFFF (h&l == 0xFF) */
         emit(0x2B);
         emit(0x7C);
-        emit(0xB5);
+        emit(0xA5);
+        emit(0x3C);
         emit(0x20);
         emit(0x01);
         emit(0x1B);
     }
 }
 
+
+/* DE:HL float +/- 1.0: the value is the left
+   operand (pushed first, deeper), the 1.0 bits
+   the right operand, as in every __f* binary op */
+void emit_incdec_float(int delta)
+{
+    emit(0xD5);
+    emit(0xE5);
+    emit_ld_hl_imm(0);
+    emit_ld_de_imm(16256);      /* 1.0 = 0x3f800000 */
+    emit(0xD5);
+    emit(0xE5);
+    emit_call_name(delta > 0 ? "__fadd" : "__fsub");
+    emit(0xC1);
+    emit(0xC1);
+    emit(0xC1);
+    emit(0xC1);
+}

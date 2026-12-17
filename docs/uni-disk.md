@@ -65,10 +65,11 @@ fd.d88 にあります）も外しました。
 | その他 | DATE、TIME、CAL、HELP、KANJI、BLINK、SYSTST、RMM、STDIOTST、DIFF、PATCH、RCS、TLINK、SAR、TMAKE、TOUCH、ECHO、TRUE、FALSE、GWDRV、GRAMSV、GRMTST、RDGTST、RAYDEMO、HOOKSV、HOOKTST、JCON、JCONTST、HDDRV、HDDTST、MMLDRV、MMLTST、MATCH3、IME、IMETEST、WIDTH、RGCS、DISASM、GRAMON、GRAMOFF、SOSCRN／SOSFIL／SOSWRAP／SOSTST／SOSGST／SOSLD.SCM（S-OS系）、PRT、WICS＋WICSC＋SAMPLE.WIC＋WCAT.WIC＋WWC.WIC＋WGREP.WIC＋.CFIO |
 
 CC（フル K&R C コンパイラ）は3枚目にも収録していません。
-常駐＋オーバーレイ11本＋ライブラリ一式で 90KB 超あり、
+常駐＋オーバーレイ12本＋ライブラリ一式で 90KB 超あり、
 3枚目の空きに収まらないためです。専用盤
 `images/cc.d88`（標準シェル起動可能、CC 一式＋TLINK＋
-TMAKE 収録）を使ってください。詳細は
+TMAKE 収録）と相方盤 `images/cc2.d88`（数学関数・
+scheme のアーカイブとサンプル）を使ってください。詳細は
 [programs/cc.md](programs/cc.md) を参照してください。
 
 ## ディスクの入れ替え方

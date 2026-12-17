@@ -10,7 +10,8 @@
 void error(char *msg);
 int is_ptr(int t);
 int is_unsigned(int t);
-int is_long(int t);
+int is_wide(int t);
+int emit_float_convert(int from, int to);
 int label_off(int lab);
 void add_reloc(int off, int sym, int add, int kind);
 void emit(int b);
@@ -146,11 +147,9 @@ void emit_add_imm(int v)
 int convert_type(int from, int to)
 {
     if (ty_kind[to] == TY_FLOAT ||
-        ty_kind[from] == TY_FLOAT) {
-        error("float not implemented (type reserved)");
-        return to;
-    }
-    if (is_long(to) && !is_long(from)) {
+        ty_kind[from] == TY_FLOAT)
+        return emit_float_convert(from, to);
+    if (is_wide(to) && !is_wide(from)) {
         if (is_unsigned(from) || is_ptr(from)) {
             emit(0x11);
             emit16(0);
@@ -184,7 +183,7 @@ void gen_load(int type)
         emit(0x6E);
         emit(0x26);
         emit(0x00);
-    } else if (is_long(type)) {
+    } else if (is_wide(type)) {
         emit_call_name("__ldhll");
     } else {
         emit_call_name("__ldhl");
@@ -259,7 +258,7 @@ void emit_ix_load(int type, int disp, int de_reg)
         else if (ty_kind[type] == TY_UCHAR)
             emit_ix_helper(de_reg ?
                 "__ixldude" : "__ixldu", disp);
-        else if (is_long(type))
+        else if (is_wide(type))
             emit_ix_helper("__ixldl", disp);
         else
             emit_ix_helper(de_reg ?
@@ -280,7 +279,7 @@ void emit_ix_load(int type, int disp, int de_reg)
         emit(disp & 255);
         emit(de_reg ? 0x16 : 0x26);
         emit(0x00);
-    } else if (is_long(type)) {
+    } else if (is_wide(type)) {
         emit(0xDD);
         emit(0x6E);
         emit(disp & 255);
@@ -319,7 +318,7 @@ void emit_global_load(int s, int type, int off,
         emit_call_name(de_reg ?
             "__gldude" : "__gldu");
         emit_reloc(s, off);
-    } else if (is_long(type)) {
+    } else if (is_wide(type)) {
         emit(0x2A);
         emit_reloc(s, off);
         emit(0xED);

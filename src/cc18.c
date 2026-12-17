@@ -9,6 +9,8 @@ int is_struct(int t);
 int is_intkind(int t);
 int is_unsigned(int t);
 int is_long(int t);
+int is_float(int t);
+int is_wide(int t);
 void emit(int b);
 void emit_call_name(char *name);
 void next_tok(void);
@@ -31,6 +33,7 @@ void gen_rvalue(void);
 void gen_store_direct(int s, int off, int type);
 void gen_store_from_stack(int type);
 void emit_incdec_long(int delta);
+void emit_incdec_float(int delta);
 void gen_incdec_discard(int delta, int step, int lt);
 int postfix_expr(void);
 int const_truncate(int v, int t);
@@ -40,7 +43,9 @@ int unary_expr(void)
     if (accept('-')) {
         unary_expr();
         if (e_pending && e_isconst) {
-            if (is_long(e_type)) {
+            if (is_float(e_type)) {
+                e_const_hi = e_const_hi ^ (1 << 15);
+            } else if (is_long(e_type)) {
                 int lo;
                 lo = -e_const;
                 e_const_hi = -e_const_hi -
@@ -53,7 +58,13 @@ int unary_expr(void)
             return e_type;
         }
         gen_rvalue();
-        if (is_long(e_type))
+        if (is_float(e_type)) {
+            /* ld a,d; xor 0x80; ld d,a */
+            emit(0x7A);
+            emit(0xEE);
+            emit(0x80);
+            emit(0x57);
+        } else if (is_long(e_type))
             emit_call_name("__lneg");
         else
             emit_call_name("__neg");
@@ -73,13 +84,26 @@ int unary_expr(void)
         unary_expr();
         not_operand_end = tok_pos;
         if (e_pending && e_isconst) {
-            e_const = !(e_const || e_const_hi);
+            e_const = !(e_const ||
+                (is_float(e_type) ?
+                (e_const_hi & 32767) : e_const_hi));
             e_const_hi = 0;
             e_type = 3;
             return e_type;
         }
         gen_rvalue();
-        if (is_long(e_type))
+        if (is_float(e_type)) {
+            /* ld a,d; and 0x7f; or e; ld l,a;
+               ld h,0; call __not */
+            emit(0x7A);
+            emit(0xE6);
+            emit(0x7F);
+            emit(0xB3);
+            emit(0x6F);
+            emit(0x26);
+            emit(0x00);
+            emit_call_name("__not");
+        } else if (is_long(e_type))
             emit_call_name("__lnot");
         else
             emit_call_name("__not");
@@ -88,6 +112,8 @@ int unary_expr(void)
     }
     if (accept('~')) {
         unary_expr();
+        if (is_float(e_type))
+            error("~ on float");
         if (e_pending && e_isconst) {
             if (is_long(e_type)) {
                 e_const = ~e_const;
@@ -202,7 +228,9 @@ int unary_expr(void)
                 return e_type;
             }
             gen_rvalue();
-            if (is_long(lt))
+            if (is_float(lt))
+                emit_incdec_float(delta);
+            else if (is_long(lt))
                 emit_incdec_long(delta);
             else
                 emit_add_imm(delta * step);
@@ -219,7 +247,9 @@ int unary_expr(void)
             gen_rvalue();
             e_bit = save_bit;
         }
-        if (is_long(lt))
+        if (is_float(lt))
+            emit_incdec_float(delta);
+        else if (is_long(lt))
             emit_incdec_long(delta);
         else if (e_bit < 0)
             emit_add_imm(delta * step);
@@ -271,6 +301,7 @@ int unary_expr(void)
             expect(')', "expected ) in cast");
             unary_expr();
             if (e_pending && e_isconst &&
+                !is_float(e_type) &&
                 (is_intkind(t) || is_ptr(t))) {
                 if (is_long(t) && !is_long(e_type)) {
                     e_const_hi = (!is_unsigned(e_type) &&
@@ -290,7 +321,7 @@ int unary_expr(void)
                 !is_struct(e_type) && !is_struct(t) &&
                 ty_kind[e_type] != TY_ARRAY &&
                 ty_kind[e_type] != TY_FUNC &&
-                !is_long(e_type) && !is_long(t) &&
+                !is_wide(e_type) && !is_wide(t) &&
                 ty_size[e_type] == ty_size[t] &&
                 (ty_size[t] == 2 ||
                 ty_kind[e_type] == ty_kind[t])) {

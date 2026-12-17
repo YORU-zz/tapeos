@@ -1,7 +1,15 @@
 /* printf.c - CC library printf family (stdio.h).
  * Split from stdio.c: one TU would exceed the
- * compiler relocation table (MAXRELOC). */
+ * compiler relocation table (MAXRELOC).
+ * %f/%e/%g (and %E/%G/%F) format the 4-byte float
+ * argument through __ftoa (FCORE2.OBJ in
+ * MATHLIB.A, so a printf program links MATHLIB.A
+ * as LINK.LST does).  An "l" before f/e/g is
+ * accepted and ignored: double is float here. */
 #include "stdio.h"
+
+int __ftoa(unsigned long bits, char *buf, int prec,
+           int mode);
 
 /* ---- printf family ---- */
 /* sink: mode 0 = FILE, 1 = string buffer */
@@ -147,6 +155,40 @@ static int pf_core(char *fmt, int *ap)
             }
             pf_num(v, c == 'u' ? 10 : 16, c == 'X',
                    0, width, prec, left, zero, alt);
+        } else if (c == 'f' || c == 'F' || c == 'e' ||
+                   c == 'E' || c == 'g' || c == 'G') {
+            char fbuf[48];
+            unsigned long bits;
+            int len;
+            int sign;
+            int j;
+            int extra;
+            bits = *(unsigned long *)ap;
+            ap += 2;
+            len = __ftoa(bits, fbuf, prec, c);
+            sign = 0;
+            j = 0;
+            if (fbuf[0] == '-') {
+                sign = '-';
+                j = 1;
+            } else if (plus)
+                sign = '+';
+            else if (space)
+                sign = ' ';
+            extra = (sign != 0 && j == 0) ? 1 : 0;
+            /* inf/nan are not zero-padded */
+            if (fbuf[j] < '0' || fbuf[j] > '9')
+                zero = 0;
+            if (!left && !zero)
+                pf_pad(width - len - extra, ' ');
+            if (sign)
+                pf_out(sign);
+            if (!left && zero)
+                pf_pad(width - len - extra, '0');
+            while (j < len)
+                pf_out(fbuf[j++] & 255);
+            if (left)
+                pf_pad(width - len - extra, ' ');
         } else if (c == 'c') {
             int ch;
             ch = *ap++;

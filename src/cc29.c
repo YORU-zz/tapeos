@@ -25,6 +25,7 @@ void emit_jp_label(int lab);
 void emit_ld_hl_imm(int v);
 void emit_add_imm(int v);
 int convert_type(int from, int to);
+int is_float(int t);
 void gen_sym_addr(int s);
 void gen_rvalue(void);
 void parse_condition(int lab, int jump_if_zero);
@@ -205,6 +206,10 @@ void statement(void)
         expect('(', "switch needs (");
         expr();
         gen_rvalue();
+        if (is_float(e_type)) {
+            error("switch on float");
+            convert_type(e_type, 3);
+        }
         expect(')', "expected )");
         emit(0xE5);
         ltest = new_label();

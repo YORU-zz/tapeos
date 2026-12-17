@@ -201,7 +201,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | SAR | TOSAR 1 オブジェクトアーカイブ（Small AR） | fd.d88、uni3.d88、cc.d88 | [programs/sar.md](programs/sar.md) |
 | TMAKE | Tiny Make（依存関係による再ビルド） | uni3.d88、cc.d88 | [programs/tmake.md](programs/tmake.md) |
 | TOUCH／ECHO／TRUE／FALSE | UNIX 定番の外部コマンド（作成／mtime更新・表示・成否） | uni3.d88、fd.d88（ECHO／TRUE／FALSE は cc.d88 にも） | [programs/touch.md](programs/touch.md) |
-| CC | フル K&R C コンパイラ（常駐＋オーバーレイ11本） | cc.d88 | [programs/cc.md](programs/cc.md)、[lang-cc.md](lang-cc.md) |
+| CC | フル K&R C コンパイラ（常駐＋オーバーレイ12本） | cc.d88（相方盤 cc2.d88） | [programs/cc.md](programs/cc.md)、[lang-cc.md](lang-cc.md) |
 | SOSCRN | S-OS画面・キーコールのTOS実装（X1専用） | shell.d88 | [programs/soscrn.md](programs/soscrn.md) |
 | SOSFIL | S-OSファイルコールのTOS実装（X1専用） | shell.d88 | [programs/sosfil.md](programs/sosfil.md) |
 | SOSWRAP | TapeOS用S-OSラッパー（互換レイヤ＋ローダー、X1専用） | shell.d88 | [programs/soswrap.md](programs/soswrap.md) |
@@ -309,7 +309,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 
 ### CC：フル K&R C コンパイラ
 
-- `r cc` → `g 4000 SRC.C OUT.OBJ`（`-V` でバナーのみ）。K&R 第1版＋`enum`／`void`、ビットフィールド入り、浮動小数点は型予約のみの C をコンパイルして TOSOBJ 1 オブジェクトを出力します。リンクは TLINK です（例：`g 4000 SAMPLE 4000 @LINK.LST`）。常駐 32,731 バイト＋オーバーレイ `.CC1.OVL`〜`.CCB.OVL`（席 0xC000、容量 6,144 バイト）が起動時のカレントドライブのルートに揃っている必要があり、作業バッファに GRAM 48KB を使うため GRAM モードでは JCON／GRAM RAMDISK と併用できません。EMM モードでも JCON 等の常駐体と席が重なるため、導入中の `r cc` は `HOOK LIVE IN POOL: OFF/STOP FIRST` で明示拒否されます（先に OFF／STOP）。EMM があればオーバーレイを先読みして高速化し、無ければ FD セクタ読み込みに落ちてかなり遅くなります。ライブラリは最小 stdio（.CFIO 経由、同時オープン1本）／string／stdlib で、`system`／`exec` は成功時に戻らず、`signal` は SIGINT のみ（HOOKSV 必須）です。一式が 90KB 超のため収録は専用盤 `images/cc.d88` のみです。
+- `r cc` → `g 4000 SRC.C OUT.OBJ`（`-V` でバナーのみ）。K&R 第1版＋`enum`／`void`、ビットフィールド入り、浮動小数点（IEEE 754 単精度、float／double 同一）対応の C をコンパイルして TOSOBJ 1 オブジェクトを出力します。リンクは TLINK です（例：`g 4000 SAMPLE 4000 @LINK.LST`）。常駐 32,606 バイト＋オーバーレイ `.CC1.OVL`〜`.CCC.OVL`（席 0xC000、容量 6,144 バイト）が起動時のカレントドライブのルートに揃っている必要があり、作業バッファに GRAM 48KB を使うため GRAM モードでは JCON／GRAM RAMDISK と併用できません。EMM モードでも JCON 等の常駐体と席が重なるため、導入中の `r cc` は `HOOK LIVE IN POOL: OFF/STOP FIRST` で明示拒否されます（先に OFF／STOP）。EMM があればオーバーレイを先読みして高速化し、無ければ FD セクタ読み込みに落ちてかなり遅くなります。ライブラリは最小 stdio（.CFIO 経由、同時オープン最大4本、printf %f 対応）／string／stdlib／math で、アーカイブは CLIB.A／MATHLIB.A（cc.d88）と MATHLIB2.A／SCHEME.A（cc2.d88）に分かれ、printf を使うプログラムは MATHLIB.A もリンクします。`system`／`exec` は成功時に戻らず、`signal` は SIGINT のみ（HOOKSV 必須）です。一式が 90KB 超のため収録は専用盤 `images/cc.d88` と相方盤 `images/cc2.d88` のみです。
 - 詳細：[programs/cc.md](programs/cc.md)、言語仕様：[lang-cc.md](lang-cc.md)
 
 ### MKTOSD：起動可能FDの作成

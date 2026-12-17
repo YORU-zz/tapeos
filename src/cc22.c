@@ -1,4 +1,5 @@
-/* cc22.c - CC: binary_general, do_binary, op_at_level, bin_expr */
+/* cc22.c - CC: emit_float_op, emit_float_convert, ,
+   binary_general, do_binary, op_at_level, bin_expr */
 #include "cc.h"
 
 /* defined in other TUs (or below) */
@@ -6,9 +7,14 @@ int is_ptr(int t);
 int is_intkind(int t);
 int is_unsigned(int t);
 int is_long(int t);
+int is_float(int t);
+int is_wide(int t);
 int decay(int t);
 void emit(int b);
+void error(char *msg);
 void emit_call_name(char *name);
+int convert_type(int from, int to);
+int binop_code(int op, int uns);
 void next_tok(void);
 void save_e(int *s);
 void restore_e(int *s);
@@ -25,12 +31,110 @@ int binop_uns(int lt, int rt);
 int binop_tail(int op, int lt, int rt, int uns);
 int binary_simple(int op, int lt, int rt, int uns, int *left, int *right);
 
+
+/* Float binary operation.  The left operand is
+   already pushed (push de / push hl, so it sits
+   deeper on the stack), the right operand is in
+   DE:HL; push it and call the library.  In C
+   parameter terms the library therefore sees
+   (right, left): __fsub and friends must be
+   written for that stack layout.  Result in
+   DE:HL, or HL 0/1 for comparisons.  Invalid
+   operators are an error and emit __fadd so code
+   generation can continue. */
+char *fop_names[11] = {
+    "__fadd", "__fsub", "__fmul", "__fdiv", 0,
+    "__feq", "__fne", "__flt", "__fle", "__fgt",
+    "__fge"
+};
+
+void emit_float_op(int op)
+{
+    char *name;
+    int code;
+    code = binop_code(op, 0);
+    if (code > 10 || code == 4) {
+        error("float operator not supported");
+        name = "__fadd";
+    } else {
+        name = fop_names[code];
+    }
+    emit(0xD5);
+    emit(0xE5);
+    emit_call_name(name);
+    emit(0xC1);
+    emit(0xC1);
+    emit(0xC1);
+    emit(0xC1);
+}
+
+/* convert_type float branch, kept out of the
+   resident TU.  Value in HL or DE:HL on entry,
+   converted value in HL or DE:HL on exit; the
+   library calls take a normal C argument frame. */
+int emit_float_convert(int from, int to)
+{
+    char *name;
+    if (is_float(from) && is_float(to))
+        return to;
+    if (is_float(to)) {
+        if (is_ptr(from) || !is_intkind(from)) {
+            error("cannot convert to float");
+            name = "__utof";
+            emit(0xE5);
+        } else if (is_long(from)) {
+            name = is_unsigned(from) ?
+                "__ultof" : "__ltof";
+            emit(0xD5);
+            emit(0xE5);
+        } else {
+            name = is_unsigned(from) ?
+                "__utof" : "__itof";
+            emit(0xE5);
+        }
+        emit_call_name(name);
+        emit(0xC1);
+        if (is_long(from))
+            emit(0xC1);
+        return to;
+    }
+    /* from float */
+    if (ty_kind[to] == TY_VOID)
+        return to;
+    if (is_ptr(to) || !is_intkind(to)) {
+        error("cannot convert from float");
+        name = "__ftou";
+    } else if (is_long(to)) {
+        name = is_unsigned(to) ?
+            "__ftoul" : "__ftol";
+    } else {
+        name = is_unsigned(to) ?
+            "__ftou" : "__ftoi";
+    }
+    emit(0xD5);
+    emit(0xE5);
+    emit_call_name(name);
+    emit(0xC1);
+    emit(0xC1);
+    if (ty_kind[to] == TY_CHAR) {
+        /* ld a,l; add a,a; sbc a,a; ld h,a */
+        emit(0x7D);
+        emit(0x87);
+        emit(0x9F);
+        emit(0x67);
+    } else if (ty_kind[to] == TY_UCHAR) {
+        emit(0x26);
+        emit(0x00);
+    }
+    return to;
+}
+
 /* do_binary pure/general paths. */
 int binary_general(int op, int level, int lt, int rt, int *left, int save_pos, int save_line, int impure)
 {
     int uns;
-    if (left[6] && !impure && !is_long(lt) &&
-        !is_long(rt)) {
+    if (left[6] && !impure && !is_wide(lt) &&
+        !is_wide(rt)) {
         /* pure right operand first, then the pending
            left operand: saves push/pop */
         seek_tok(save_pos, save_line);
@@ -53,6 +157,28 @@ int binary_general(int op, int level, int lt, int rt, int *left, int save_pos, i
     restore_e(left);
     gen_rvalue();
     lt = e_type;
+    if (is_float(lt) || is_float(rt)) {
+        if (is_ptr(lt) || is_ptr(rt))
+            error("float operator not supported");
+        if (!is_float(lt))
+            convert_type(is_ptr(lt) ? 7 : lt, 9);
+        emit(0xD5);
+        emit(0xE5);
+        seek_tok(save_pos, save_line);
+        parse_level(level);
+        gen_rvalue();
+        rt = e_type;
+        if (!is_float(rt))
+            convert_type(is_ptr(rt) ? 7 : rt, 9);
+        emit_float_op(op);
+        if (is_compare(op))
+            set_result(3);
+        else if (is_ptr(lt) || is_ptr(rt))
+            set_result(is_ptr(lt) ? lt : rt);
+        else
+            set_result(9);
+        return e_type;
+    }
     if (is_long(lt)) {
         emit(0xD5);
         emit(0xE5);
@@ -131,8 +257,8 @@ int do_binary(int op, int level, int left_start,
     cmp_uns = binop_uns(lt, rt);
     uns = cmp_uns;
     save_e(right);
-    if (simple && can_load_de() && !is_long(lt) &&
-        !is_long(rt))
+    if (simple && can_load_de() && !is_wide(lt) &&
+        !is_wide(rt))
         return binary_simple(op, lt, rt, uns,
             left, right);
     return binary_general(op, level, lt, rt,

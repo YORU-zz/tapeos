@@ -27,6 +27,7 @@ int tok_val;
 int tok_val_hi;
 int tok_islong;
 int tok_isuns;
+int tok_isfloat;
 unsigned int num_lo;
 unsigned int num_hi;
 int tok_line;

@@ -7,12 +7,15 @@ int is_ptr(int t);
 int is_struct(int t);
 int is_unsigned(int t);
 int is_long(int t);
+int is_float(int t);
+int is_wide(int t);
 void emit(int b);
 void emit16(int v);
 void emit_call_name(char *name);
 void next_tok(void);
 int accept(int t);
 void save_e(int *s);
+void restore_e(int *s);
 void set_result(int type);
 int convert_type(int from, int to);
 void gen_addr_pending(void);
@@ -30,10 +33,42 @@ int assign_subscript(int op, int lt, int *left);
 int assign_pend_eq(int lt, int *left);
 int assign_pend_comp(int op, int lt, int *left);
 int assign_expr(void);
+void emit_float_op(int op);
+int trial_parse(int level, int *impure);
 
 /* assign_expr general path: address on stack. */
 int assign_general(int op, int lt, int lbit)
 {
+    int rt_trial;
+    rt_trial = 3;
+    if (op != '=') {
+        /* trial-parse the right side so a float
+           right side is known before the old value
+           is pushed (it must convert to float) */
+        int left_save[14];
+        int sub_save[14];
+        int save_pos;
+        int save_line;
+        int impure;
+        int i;
+        save_e(left_save);
+        i = 0;
+        while (i < 14) {
+            sub_save[i] = sub_base[i];
+            i++;
+        }
+        save_pos = tok_pos;
+        save_line = tok_line;
+        trial_parse(-1, &impure);
+        rt_trial = e_type;
+        seek_tok(save_pos, save_line);
+        restore_e(left_save);
+        i = 0;
+        while (i < 14) {
+            sub_base[i] = sub_save[i];
+            i++;
+        }
+    }
     /* general path: address on stack */
     gen_addr_pending();
     emit(0xE5);
@@ -41,7 +76,12 @@ int assign_general(int op, int lt, int lbit)
         e_lval = 1;
         e_bit = lbit;
         gen_rvalue();
-        if (is_long(lt)) {
+        if (is_float(lt) || is_float(rt_trial)) {
+            if (!is_float(lt))
+                convert_type(lt, 9);
+            emit(0xD5);
+            emit(0xE5);
+        } else if (is_long(lt)) {
             emit(0xD5);
             emit(0xE5);
         } else {
@@ -66,6 +106,17 @@ int assign_general(int op, int lt, int lbit)
         int rt;
         rt = e_type;
         bop = assign_op_to_binop(op);
+        if (is_float(lt) || is_float(rt)) {
+            if (!is_float(rt))
+                convert_type(rt, 9);
+            emit_float_op(bop);
+            if (!is_float(lt))
+                convert_type(9, lt);
+            e_bit = lbit;
+            gen_store_from_stack(lt);
+            set_result(lt);
+            return e_type;
+        }
         if (is_ptr(lt) && (bop == '+' || bop == '-')) {
             scale_hl(ty_size[ty_base[lt]]);
             emit(0xEB);

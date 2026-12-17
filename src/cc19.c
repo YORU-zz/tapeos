@@ -1,5 +1,6 @@
 /* cc19.c - CC: binop_code, emit_binop_int, is_compare, parse_level, ,
-   trial_parse */
+   trial_parse, int_to_float_bits, float_sat, ,
+   float_to_int_bits, float_const_convert */
 #include "cc.h"
 
 /* defined in other TUs (or below) */
@@ -111,5 +112,141 @@ int trial_parse(int level, int *impure)
     *impure = e_impure != save_impure;
     e_impure = save_impure;
     return e_simple;
+}
+
+/* compile-time int<->float literal conversion
+   for global initializers (cc12.c); the big-
+   integer helpers are in cc20.c.  Split across
+   TUs for the relocation limit. */
+void fbig_from32(int *b, int lo, int hi);
+void fbits_round(int *b, int k, int sticky);
+
+/* integer literal (lo/hi bit patterns) to float
+   bits in num_lo/num_hi */
+void int_to_float_bits(int lo, int hi, int uns)
+{
+    int b[40];
+    int sign;
+    int nlo;
+    sign = 0;
+    if (!uns && (hi & (1 << 15))) {
+        sign = 1;
+        nlo = -lo;
+        hi = -hi - (nlo != 0 ? 1 : 0);
+        lo = nlo;
+    }
+    fbig_from32(b, lo, hi);
+    fbits_round(b, 0, 0);
+    if (sign)
+        num_hi = num_hi ^ (1 << 15);
+}
+
+void float_sat(int sign, int uns)
+{
+    if (sign && !uns) {
+        num_lo = 0;
+        num_hi = 1 << 15;
+    } else if (sign) {
+        num_lo = 0;
+        num_hi = 0;
+    } else if (uns) {
+        num_lo = -1;
+        num_hi = -1;
+    } else {
+        num_lo = -1;
+        num_hi = 32767;
+    }
+}
+
+/* float bits to integer bit patterns in
+   num_lo/num_hi, truncating toward zero and
+   saturating on overflow (inf/nan included) */
+void float_to_int_bits(int lo, int hi, int uns)
+{
+    int b[40];
+    int sign;
+    int expf;
+    int e;
+    int shift;
+    int i;
+    int carry;
+    int newcarry;
+    int ovf;
+    int rlo;
+    int rhi;
+    int nlo;
+    sign = (hi & (1 << 15)) != 0;
+    expf = (hi >> 7) & 255;
+    if (expf == 255) {
+        float_sat(sign, uns);
+        return;
+    }
+    e = expf - 127;
+    if (expf == 0 || e < 0) {
+        num_lo = 0;
+        num_hi = 0;
+        return;
+    }
+    fbig_from32(b, lo, hi & 127);
+    b[2] = b[2] | 128;
+    shift = e - 23;
+    while (shift > 0) {
+        carry = 0;
+        i = 0;
+        while (i < 40) {
+            newcarry = (b[i] >> 7) & 1;
+            b[i] = ((b[i] << 1) & 255) | carry;
+            carry = newcarry;
+            i++;
+        }
+        shift--;
+    }
+    while (shift < 0) {
+        carry = 0;
+        i = 39;
+        while (i >= 0) {
+            newcarry = b[i] & 1;
+            b[i] = (b[i] >> 1) | (carry << 7);
+            carry = newcarry;
+            i--;
+        }
+        shift++;
+    }
+    ovf = 0;
+    i = 4;
+    while (i < 40) {
+        if (b[i])
+            ovf = 1;
+        i++;
+    }
+    if (!uns && b[3] >= 128 &&
+        !(sign && b[3] == 128 && b[0] == 0 &&
+        b[1] == 0 && b[2] == 0))
+        ovf = 1;
+    if (ovf) {
+        float_sat(sign, uns);
+        return;
+    }
+    rlo = b[0] | (b[1] << 8);
+    rhi = b[2] | (b[3] << 8);
+    if (sign) {
+        nlo = -rlo;
+        rhi = -rhi - (nlo != 0 ? 1 : 0);
+        rlo = nlo;
+    }
+    num_lo = rlo;
+    num_hi = rhi;
+}
+
+/* compile-time literal conversion for global
+   initializers: mode 0 int->float, 1 float->int;
+   result bit patterns in num_lo/num_hi */
+void float_const_convert(int mode, int lo, int hi,
+    int uns)
+{
+    if (mode == 0)
+        int_to_float_bits(lo, hi, uns);
+    else
+        float_to_int_bits(lo, hi, uns);
 }
 
