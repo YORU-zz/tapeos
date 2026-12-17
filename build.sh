@@ -244,13 +244,13 @@ echo "== assemble =="
 "$PASMO" src/epool.z80 build/epool.bin build/epool.lst
 # Address ledger: contract seats must match the ledger
 # (tools/address-ledger.json); drift fails the build.
-tools/address_ledger check build/tapeos-shell.lst build/epool.lst
+python3 tools/address_ledger check build/tapeos-shell.lst build/epool.lst
 # Two-stage boot (roadmap 50): the stub the IPL loads, and the
 # shell body packaged as a TOSR relocatable image (.TOSBODY).
 "$PASMO" src/ipl_x1.z80 build/ipl.bin build/ipl.lst
 "$PASMO" src/bootstub_core.z80 build/bootstub-core.bin
 "$PASMO" -I build src/bootstub_x1.z80 build/bootstub.bin build/bootstub.lst
-PASMO="$PASMO" tools/mkreloc "$(basename "$KCFG_NUCLEUS_SRC")" machine_x1.inc \
+PASMO="$PASMO" python3 tools/mkreloc "$(basename "$KCFG_NUCLEUS_SRC")" machine_x1.inc \
     build/tapeos-shell.bin build/tapeos-x1.tosr
 # GTLEDIT line-editing engine (roadmap 175): position-fixed
 # overlay the shell loads into its work-page seat at boot;
@@ -258,7 +258,7 @@ PASMO="$PASMO" tools/mkreloc "$(basename "$KCFG_NUCLEUS_SRC")" machine_x1.inc \
 # GTLEDIT seat address comes from the address ledger
 # (tools/address-ledger.json), not a literal here.
 "$PASMO" --equ IOCS_BASE=0e400h \
-    --equ GTLED_SEAT=$(tools/address_ledger get gtledit-x1) \
+    --equ GTLED_SEAT=$(python3 tools/address_ledger get gtledit-x1) \
     src/gtledit.z80 build/gtledit-x1.bin
 "$PASMO" src/tapeos_4800.z80 build/tapeos-4800.bin build/tapeos-4800.lst
 "$PASMO" src/edas.z80 build/edas.bin build/edas.lst
@@ -346,7 +346,7 @@ PYEOF
 "$PASMO" src/soscrn.z80 build/soscrn.bin build/soscrn.lst
 "$PASMO" src/sosfil.z80 build/sosfil.bin build/sosfil.lst
 "$PASMO" src/sostst.z80 build/sostst.bin build/sostst.lst
-tools/mksoswrap src/soscrn.z80 src/sosfil.z80 build/soswrap.z80
+python3 tools/mksoswrap src/soscrn.z80 src/sosfil.z80 build/soswrap.z80
 "$PASMO" build/soswrap.z80 build/soswrap.bin build/soswrap.lst
 "$PASMO" src/sosgst.z80 build/sosgst.bin build/sosgst.lst
 "$PASMO" src/cpmbdos.z80 build/cpmbdos.bin build/cpmbdos.lst
@@ -872,13 +872,13 @@ PY
 "$PASMO" src/exsfx.z80 build/exsfx.bin build/exsfx.lst
 "$PASMO" src/exclay.z80 build/exclay.bin build/exclay.lst
 "$PASMO" -I src src/prt.z80 build/prt.bin build/prt.lst
-tools/mklibtab src/tblib.z80 "$PASMO" build
-tools/genstub tools/stub-template.bin build/stub.inc
+python3 tools/mklibtab src/tblib.z80 "$PASMO" build
+python3 tools/genstub tools/stub-template.bin build/stub.inc
 "$PASMO" -I src -I build src/tbc.z80 build/tbc.bin build/tbc.lst
 "$PASMO" -I src -I build src/tbi.z80 build/tbi.bin build/tbi.lst
-tools/mkovlbase --tbi build/tbi.lst build/ovlbase.inc
+python3 tools/mkovlbase --tbi build/tbi.lst build/ovlbase.inc
 "$PASMO" -I src -I build src/tbiovl.z80 build/tbiovl.bin build/tbiovl.lst
-tools/mkovlbase --ovl2 build/tbiovl.lst build/ovl2base.inc
+python3 tools/mkovlbase --ovl2 build/tbiovl.lst build/ovl2base.inc
 "$PASMO" -I src -I build src/tbiovl2.z80 build/tbiovl2.bin build/tbiovl2.lst
 # Scheme front-end driver, TBI host (roadmap 159):
 # TBIOVL3 (driver overlay, the shared scdrvcore.inc
@@ -887,7 +887,7 @@ tools/mkovlbase --ovl2 build/tbiovl.lst build/ovl2base.inc
 # assembles against the TBIOVL3 symbols.  This must
 # run while ovlbase.inc still holds the TBI base
 # addresses (the SCI build below overwrites it).
-tools/mkovlbase --hostvars build/tbiovl.lst build/hostvars.inc
+python3 tools/mkovlbase --hostvars build/tbiovl.lst build/hostvars.inc
 "$PASMO" -I src -I build src/tbidrvstub.z80 build/tbidrvstub.bin build/tbidrvstub.lst
 "$PASMO" -I src -I build src/tbidrvtramp.z80 build/tbidrvtramp.bin build/tbidrvtramp.lst
 python3 - <<'PYEOF'
@@ -903,7 +903,7 @@ for name, cap in (("tbidrvstub", 512), ("tbidrvtramp", 45)):
     print(f"{name}.inc regenerated ({len(data)} bytes)")
 PYEOF
 "$PASMO" -I src -I build src/tbiovl3.z80 build/tbiovl3.bin build/tbiovl3.lst
-tools/mkovlbase --scdrv build/tbiovl3.lst build/scdrvbase.inc
+python3 tools/mkovlbase --scdrv build/tbiovl3.lst build/scdrvbase.inc
 "$PASMO" -I src -I build src/tbiovl4.z80 build/tbiovl4.bin build/tbiovl4.lst
 python3 - <<'PYEOF'
 import os, re
@@ -933,10 +933,10 @@ PYEOF
 # CFIOTST: CFIO parallel-open proof (version 3 gate).
 # Packed on fd.d88 (moved off uni3 for TOUCH et al.).
 "$PASMO" src/cfiotst.z80 build/cfiotst.bin build/cfiotst.lst
-tools/mkclibtab src/clib.z80 "$PASMO" build
+python3 tools/mkclibtab src/clib.z80 "$PASMO" build
 "$PASMO" -I src -I build src/scc.z80 build/scc.bin build/scc.lst
 "$PASMO" -I src -I build src/sci.z80 build/sci.bin build/sci.lst
-tools/mkovlbase build/sci.lst build/ovlbase.inc
+python3 tools/mkovlbase build/sci.lst build/ovlbase.inc
 # the swap stub (roadmap 142): assembled at capstk
 # against the same base addresses, then turned into
 # a byte include the overlays embed
@@ -954,7 +954,7 @@ print(f"swstub.inc regenerated ({len(data)} bytes)")
 PYEOF
 "$PASMO" -I src -I build src/sciovl.z80 build/sciovl.bin build/sciovl.lst
 # the second and third overlays (roadmap 142)
-tools/mkovlbase --sciovl build/sciovl.lst build/sciovl.inc
+python3 tools/mkovlbase --sciovl build/sciovl.lst build/sciovl.inc
 "$PASMO" -I src -I build src/sciovl2.z80 build/sciovl2.bin build/sciovl2.lst
 "$PASMO" -I src -I build src/sciovl3.z80 build/sciovl3.bin build/sciovl3.lst
 # Scheme front-end driver (roadmap 158): SCIOVL4 (resident
@@ -976,7 +976,7 @@ for name, cap in (("scdrvstub", 512), ("scdrvtramp", 45)):
     print(f"{name}.inc regenerated ({len(data)} bytes)")
 PYEOF2
 "$PASMO" -I src -I build src/sciovl4.z80 build/sciovl4.bin build/sciovl4.lst
-tools/mkovlbase --scdrv build/sciovl4.lst build/scdrvbase.inc
+python3 tools/mkovlbase --scdrv build/sciovl4.lst build/scdrvbase.inc
 "$PASMO" -I src -I build src/sciovl5.z80 build/sciovl5.bin build/sciovl5.lst
 python3 - <<'PYEOF2'
 import os, re
@@ -994,7 +994,7 @@ print("driver var window canary: PASS")
 PYEOF2
 "$PASMO" src/disasm.z80 build/disasm.bin build/disasm.lst
 "$PASMO" src/edis.z80 build/edis.bin build/edis.lst
-PASMO="$PASMO" tools/mkrdbg
+PASMO="$PASMO" python3 tools/mkrdbg
 # Roadmap 26: demoted shell programs + the two-layer debugger.
 "$PASMO" -I src src/kanji.z80 build/kanji.bin build/kanji.lst
 "$PASMO" -I src src/help.z80 build/help.bin build/help.lst
@@ -1011,7 +1011,7 @@ PASMO="$PASMO" tools/mkrdbg
 # emits bufaddr.inc / fmtorg.inc from the ledger values.  A
 # seat that moved fails the build here instead of silently
 # re-seating RHIO/RHFMT.
-tools/address_ledger emit-rhio build/tapeos-shell.lst build
+python3 tools/address_ledger emit-rhio build/tapeos-shell.lst build
 "$PASMO" -I src -I build src/rhio.z80 build/rhio.bin build/rhio.lst
 "$PASMO" -I src -I build src/rhfmt.z80 build/rhfmt.bin build/rhfmt.lst
 # Tiny Scheme: the final-load chunk is embedded into the loader
@@ -1031,7 +1031,7 @@ PYEOF
 # SCMCORE: the embedded Tiny Scheme core (roadmap 61).  The
 # core source (src/tscore.inc) is shared with TSLOAD; the
 # generator emits the reduced embedded variant.
-tools/mkscmcore src/tscore.inc build/scmcore-gen.inc
+python3 tools/mkscmcore src/tscore.inc build/scmcore-gen.inc
 "$PASMO" -I src -I build src/scmcore.z80 build/scmcore.bin build/scmcore.lst
 python3 - <<'PYEOF'
 import os
@@ -1052,17 +1052,17 @@ PYEOF
 # TSCM: the standalone Tiny Scheme (roadmap 89).  Same core
 # source through the generated full variant (tools/mktscm);
 # packaging in src/tscm.z80 (load 0x4000).
-tools/mktscm src/tscore.inc build/tscm-gen.inc
-tools/mktscmovl stubs
+python3 tools/mktscm src/tscore.inc build/tscm-gen.inc
+python3 tools/mktscmovl stubs
 "$PASMO" -I src -I build src/tscm.z80 build/tscm.bin build/tscm.lst
 # Overlay modules (.TSCMOVL): cold code evicted to
 # segment-backed modules in the 0xEFA0 seat; assembled
 # against the resident symbol table, then packed.
-tools/mktscmovl modules
+python3 tools/mktscmovl modules
 for m in nt-a nt-b nt-c foreign seg exec-a exec-b init stream file misc sched; do
     "$PASMO" -I src -I build build/ovl-$m.z80 build/ovl-$m.bin build/ovl-$m.lst
 done
-tools/mktscmovl pack
+python3 tools/mktscmovl pack
 # TSCMSH: the extended shell (roadmap 88).  Same source
 # with SHVARIANT=1; .SHBODY (src/shbody.scm) is the
 # mandatory auto-load shell body.
@@ -1102,15 +1102,15 @@ printf 'STANDALONE equ 1\n        include "src/yahbi.z80"\n' > build/yahbi-sa.z8
 PASMO="$PASMO" python3 tools/ccbuild.py
 
 echo "== disk / tape images =="
-tools/mkd88 build/tapeos.bin build/tapeos.d88
-tools/mkd88 build/bootstub.bin build/shell.d88 0x2000 0x2000 full tp=1c
+python3 tools/mkd88 build/tapeos.bin build/tapeos.d88
+python3 tools/mkd88 build/bootstub.bin build/shell.d88 0x2000 0x2000 full tp=1c
 # PATCH moved off shell.d88 (TSCMSH stdio wiring grew
 # TSCM/TSCMSH/.SHBODY past the 1280-record cap); it
 # remains on fd.d88 and the UNI set.
 # KEYMON moved off shell.d88 (the pool-seat load guard
 # grew the front by one record); the sample module now
 # ships on fd.d88 with RMM/BLINK.
-tools/putfiles build/shell.d88 --fs1 \
+python3 tools/putfiles build/shell.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/init.bin .INIT 0x4000 \
@@ -1192,8 +1192,8 @@ tools/putfiles build/shell.d88 --fs1 \
     build/time.bin TIME 0x4000 \
     build/cal.bin CAL 0x4000 \
     build/diff.bin DIFF 0x4000
-tools/mkd88 build/bootstub.bin build/fd.d88 0x2000 0x2000 full tp=1c
-tools/putfiles build/fd.d88 --fs1 \
+python3 tools/mkd88 build/bootstub.bin build/fd.d88 0x2000 0x2000 full tp=1c
+python3 tools/putfiles build/fd.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/init.bin .INIT 0x4000 \
@@ -1261,8 +1261,8 @@ tools/putfiles build/fd.d88 --fs1 \
 # FSMOD frame proof image (spec 3.7.3): product nucleus
 # and front, test-registry veneer, test module/program.
 # Not a published image; run FSMPRF on it in the harness.
-tools/mkd88 build/bootstub.bin build/fsmod-test.d88 0x2000 0x2000 full tp=1c
-tools/putfiles build/fsmod-test.d88 --fs1 \
+python3 tools/mkd88 build/bootstub.bin build/fsmod-test.d88 0x2000 0x2000 full tp=1c
+python3 tools/putfiles build/fsmod-test.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/fsmven-test.bin .FSMVEN 0xefa0 \
@@ -1290,15 +1290,15 @@ tools/putfiles build/fsmod-test.d88 --fs1 \
     build/fs2tst.bin FS2TST 0x4000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
     build/dbgovl.bin .DBGOVL 0xefa0
-tools/mkd88 build/bootstub.bin build/mced.d88 0x2000 0x2000 full tp=1c
-tools/putfiles build/mced.d88 --fs1 \
+python3 tools/mkd88 build/bootstub.bin build/mced.d88 0x2000 0x2000 full tp=1c
+python3 tools/putfiles build/mced.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
     build/dbgovl.bin .DBGOVL 0xefa0 \
     build/mced.bin MCED 0x4000
-tools/mkd88 build/bootstub.bin build/mdv.d88 0x2000 0x2000 full tp=1c
-tools/putfiles build/mdv.d88 --fs1 \
+python3 tools/mkd88 build/bootstub.bin build/mdv.d88 0x2000 0x2000 full tp=1c
+python3 tools/putfiles build/mdv.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/epool.bin .EPOOL 0xd000 \
@@ -1318,8 +1318,8 @@ tools/putfiles build/mdv.d88 --fs1 \
     src/JIS.MD JIS.MD 0 \
     src/KANJI.MD KANJI.MD 0 \
     build/rgcs.bin RGCS 0x4000
-tools/mkd88 build/bootstub.bin build/calc.d88 0x2000 0x2000 full tp=1c
-tools/putfiles build/calc.d88 --fs1 \
+python3 tools/mkd88 build/bootstub.bin build/calc.d88 0x2000 0x2000 full tp=1c
+python3 tools/putfiles build/calc.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/epool.bin .EPOOL 0xd000 \
@@ -1332,8 +1332,8 @@ tools/putfiles build/calc.d88 --fs1 \
     build/exclay.bin .EXCLAY 0 \
     src/SAMPLE SAMPLE 0 \
     src/SAMPLE.CSV SAMPLE.CSV 0
-tools/mkd88 build/bootstub.bin build/prt.d88 0x2000 0x2000 full tp=1c
-tools/putfiles build/prt.d88 --fs1 \
+python3 tools/mkd88 build/bootstub.bin build/prt.d88 0x2000 0x2000 full tp=1c
+python3 tools/putfiles build/prt.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
@@ -1341,8 +1341,8 @@ tools/putfiles build/prt.d88 --fs1 \
     build/prt.bin PRT 0x4000 \
     src/PRTSMP.TXT PRTSMP.TXT 0 \
     src/PRTSMP.BMP PRTSMP.BMP 0
-tools/mkd88 build/bootstub.bin build/tinybasic.d88 0x2000 0x2000 full tp=1c
-tools/putfiles build/tinybasic.d88 --fs1 \
+python3 tools/mkd88 build/bootstub.bin build/tinybasic.d88 0x2000 0x2000 full tp=1c
+python3 tools/putfiles build/tinybasic.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
@@ -1365,8 +1365,8 @@ tools/putfiles build/tinybasic.d88 --fs1 \
     src/game.tb GAME.TB 0x8000 \
     src/scm.tb SCM.TB 0x8000 \
     src/fio.tb FIO.TB 0x8000
-tools/mkd88 build/bootstub.bin build/smallc.d88 0x2000 0x2000 full tp=1c
-tools/putfiles build/smallc.d88 --fs1 \
+python3 tools/mkd88 build/bootstub.bin build/smallc.d88 0x2000 0x2000 full tp=1c
+python3 tools/putfiles build/smallc.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
@@ -1410,8 +1410,8 @@ tools/putfiles build/smallc.d88 --fs1 \
 # .CC1.OVL...CCC.OVL must sit on the shell current drive at
 # launch.  The set is over 90KB for CC alone, so it gets
 # its own disk instead of uni3.d88.
-tools/mkd88 build/bootstub.bin build/cc.d88 0x2000 0x2000 full tp=1c
-tools/putfiles build/cc.d88 --fs1 \
+python3 tools/mkd88 build/bootstub.bin build/cc.d88 0x2000 0x2000 full tp=1c
+python3 tools/putfiles build/cc.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
@@ -1457,8 +1457,8 @@ tools/putfiles build/cc.d88 --fs1 \
 # Bootable shell disk; swap it in to copy an archive
 # to the work disk (COPY/DIR included) or link here
 # with TLINK/SAR/TMAKE duplicated.
-tools/mkd88 build/bootstub.bin build/cc2.d88 0x2000 0x2000 full tp=1c
-tools/putfiles build/cc2.d88 --fs1 \
+python3 tools/mkd88 build/bootstub.bin build/cc2.d88 0x2000 0x2000 full tp=1c
+python3 tools/putfiles build/cc2.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
@@ -1492,8 +1492,8 @@ tools/putfiles build/cc2.d88 --fs1 \
     build/false.bin FALSE 0x4000
 # FALSE left cc.d88 (the pool-seat load guard grew the
 # front by one record); it remains on uni3.d88 / fd.d88.
-tools/mkd88 build/bootstub.bin build/yahbi.d88 0x2000 0x2000 full tp=1c
-tools/putfiles build/yahbi.d88 --fs1 \
+python3 tools/mkd88 build/bootstub.bin build/yahbi.d88 0x2000 0x2000 full tp=1c
+python3 tools/putfiles build/yahbi.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/yahbi-front.bin .SHELL 0x4000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
@@ -1503,30 +1503,30 @@ tools/putfiles build/yahbi.d88 --fs1 \
     build/scmcore2.bin .SCMCORE2 0xc800 \
     src/fib.bas FIB 0x8000 \
     src/guess.bas GUESS 0x8000
-tools/mkd88 build/bootstub.bin build/disasm.d88 0x2000 0x2000 full tp=1c
-tools/putfiles build/disasm.d88 --fs1 \
+python3 tools/mkd88 build/bootstub.bin build/disasm.d88 0x2000 0x2000 full tp=1c
+python3 tools/putfiles build/disasm.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
     build/dbgovl.bin .DBGOVL 0xefa0 \
     build/disasm.bin DISASM 0x4000
-tools/mkd88 build/bootstub.bin build/rdbg.d88 0x2000 0x2000 full tp=1c
-tools/putfiles build/rdbg.d88 --fs1 \
+python3 tools/mkd88 build/bootstub.bin build/rdbg.d88 0x2000 0x2000 full tp=1c
+python3 tools/putfiles build/rdbg.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
     build/dbgovl.bin .DBGOVL 0xefa0 \
     build/rdbg.tosr RDBG 0x4000
-tools/mkd88 build/bootstub.bin build/edas.d88 0x2000 0x2000 full tp=1c
-tools/putfiles build/edas.d88 --fs1 \
+python3 tools/mkd88 build/bootstub.bin build/edas.d88 0x2000 0x2000 full tp=1c
+python3 tools/putfiles build/edas.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
     build/dbgovl.bin .DBGOVL 0xefa0 \
     build/edas.bin EDAS 0x4000 \
     build/edis.bin .EDIS 0x9000
-tools/mkd88 build/bootstub.bin build/ep56.d88 0x2000 0x2000 full tp=1c
-tools/putfiles build/ep56.d88 --fs1 \
+python3 tools/mkd88 build/bootstub.bin build/ep56.d88 0x2000 0x2000 full tp=1c
+python3 tools/putfiles build/ep56.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
@@ -1585,8 +1585,8 @@ tools/putfiles build/ep56.d88 --fs1 \
 # left shell.d88 and disk 1 for fd.d88, freeing the
 # records .INIT + INITRC need on the boot disks; the
 # pair remains available on fd.d88.
-tools/mkd88 build/bootstub.bin build/uni.d88 0x2000 0x2000 full tp=1c
-tools/putfiles build/uni.d88 --fs1 \
+python3 tools/mkd88 build/bootstub.bin build/uni.d88 0x2000 0x2000 full tp=1c
+python3 tools/putfiles build/uni.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/init.bin .INIT 0x4000 \
@@ -1635,8 +1635,8 @@ tools/putfiles build/uni.d88 --fs1 \
     build/edis.bin .EDIS 0x9000 \
     build/newasm.bin NEWASM 0x4000 \
     build/rdbg.tosr RDBG 0x4000
-tools/mkd88 build/bootstub.bin build/uni2.d88 0x2000 0x2000 full tp=1c
-tools/putfiles build/uni2.d88 --fs1 \
+python3 tools/mkd88 build/bootstub.bin build/uni2.d88 0x2000 0x2000 full tp=1c
+python3 tools/putfiles build/uni2.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/epool.bin .EPOOL 0xd000 \
@@ -1692,8 +1692,8 @@ tools/putfiles build/uni2.d88 --fs1 \
 # (sample module, still on shell.d88) came off uni3.
 # TOUCH/ECHO/TRUE/FALSE (with TMAKE) overflowed it
 # again, so CFIOTST (proof, now on fd.d88) came off.
-tools/mkd88 build/bootstub.bin build/uni3.d88 0x2000 0x2000 full tp=1c
-tools/putfiles build/uni3.d88 --fs1 \
+python3 tools/mkd88 build/bootstub.bin build/uni3.d88 0x2000 0x2000 full tp=1c
+python3 tools/putfiles build/uni3.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/epool.bin .EPOOL 0xd000 \
@@ -1795,13 +1795,13 @@ tools/putfiles build/uni3.d88 --fs1 \
 # in as FD0:, and the default PATH=FD0:/BIN;RD0:/BIN finds
 # the commands.  SOURCE_DATE_EPOCH pins every mtime so the
 # image is byte-reproducible.
-tools/mkd88 build/bootstub.bin build/tools.d88 0x2000 0x2000 full tp=1c
-SOURCE_DATE_EPOCH=1797433200 tools/fs1v1 create build/tools.d88 --label=TOOLS --force
+python3 tools/mkd88 build/bootstub.bin build/tools.d88 0x2000 0x2000 full tp=1c
+SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/tools.d88 --label=TOOLS --force
 for d in BIN LIB DOC SAMPLE; do
-    SOURCE_DATE_EPOCH=1797433200 tools/fs1v1 mkdir build/tools.d88 /$d
+    SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 mkdir build/tools.d88 /$d
 done
 while read -r host dest load; do
-    SOURCE_DATE_EPOCH=1797433200 tools/fs1v1 put build/tools.d88 \
+    SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 put build/tools.d88 \
         "$host" "$dest" --load="$load" >/dev/null
 done <<'EOF'
 build/pathrun.bin /PATHRUN 0x4000
@@ -1866,7 +1866,7 @@ src/KANJI.TXT /SAMPLE/KANJI.TXT 0
 src/PAGE.TXT /SAMPLE/PAGE.TXT 0
 src/HELLO.TSH /SAMPLE/HELLO.TSH 0
 EOF
-tools/fs1v1 check build/tools.d88
+python3 tools/fs1v1 check build/tools.d88
 # FS1 (roadmap 68): the tape image carries a shell body
 # assembled at 0x1C00 (the two-stage boot's base), so a
 # program loaded at 0x4000 cannot overwrite its tail.
@@ -1876,16 +1876,16 @@ cp -r src build/tape1c/src
 sed -i 's/^LOADADDR        equ     02000h/LOADADDR        equ     01c00h/' \
     build/tape1c/src/machine_x1.inc
 (cd build/tape1c && "$PASMO" src/tapeos.z80 tapeos-1c.bin)
-tools/mkcmt build/tape1c/tapeos-1c.bin build/tapeos.cmt 0x1C00 0x1C00
-tools/mktape --loader build/tsload.bin \
+python3 tools/mkcmt build/tape1c/tapeos-1c.bin build/tapeos.cmt 0x1C00 0x1C00
+python3 tools/mktape --loader build/tsload.bin \
     --script src/stage2.scm --out build/tsboot.cmt \
     --file "TAPEOS:Bin:2000:build/tapeos-shell.bin" \
     --file "TSDEMO:Bin:8000:build/tsdemo.bin"
 
 # FS1T sample container (spec 4.7): empty 16-block volume
 # (256 records, RAMDISK-sized) for host/guest verification.
-tools/fs1t create build/fs1t.cmt --blocks=16 --force
-tools/fs1t check build/fs1t.cmt
+python3 tools/fs1t create build/fs1t.cmt --blocks=16 --force
+python3 tools/fs1t check build/fs1t.cmt
 
 echo "== done =="
 ls -l build/

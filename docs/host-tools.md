@@ -443,7 +443,7 @@ tools/ppm2png in.ppm out.png
 登録済みか（ハッシュ一致含む）を検査します。CI で実行。
 
 ```
-tools/check-rom-ledger
+python3 tools/check-rom-ledger
 ```
 
 ### smoke-check
@@ -451,7 +451,7 @@ tools/check-rom-ledger
 ビルド成果物と同梱イメージの最小限の健全性検査。CI で実行。
 
 ```
-tools/smoke-check
+python3 tools/smoke-check
 ```
 
 ### contract-check.sh
@@ -460,7 +460,7 @@ tools/smoke-check
 照合。シェルスクリプトのため拡張子が残っています。
 
 ```
-tools/contract-check.sh
+sh tools/contract-check.sh
 ```
 
 ## データファイル（コマンドではないもの）
