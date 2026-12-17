@@ -164,7 +164,7 @@ t_query:
         rst     008h
         db      SYS_SYSVER
         jp      c, fail
-        cp      8                        ; DISP_MODE (232)
+        cp      9                        ; DISP_INFO/GRF_POINT width follow
         jp      nz, fail
         call    chk_regs
         jp      c, fail
@@ -765,6 +765,32 @@ t_width:
         ld      a, c
         cp      25
         jp      nz, fail
+        ld      a, d                    ; plane is 640x200 now
+        cp      80
+        jp      nz, fail
+        ld      a, e
+        cp      25
+        jp      nz, fail
+        ; GRF_POINT reaches x=639 (cell 1999) and x=320
+        ; (cell 40) in the 640-wide mode; x=640 is refused
+        ld      hl, 639
+        ld      de, 199
+        ld      a, 7
+        rst     008h
+        db      SYS_GRF_POINT
+        jp      c, fail
+        ld      hl, 320
+        ld      de, 0
+        ld      a, 7
+        rst     008h
+        db      SYS_GRF_POINT
+        jp      c, fail
+        ld      hl, 640
+        ld      de, 0
+        ld      a, 7
+        rst     008h
+        db      SYS_GRF_POINT
+        jp      nc, fail
         ; cell placement at the 80 stride: (79,0) and (0,1)
         ld      hl, 79 * 256 + 0
         call    C_LOCATE
@@ -832,6 +858,21 @@ t_width:
         ld      a, b
         cp      40
         jp      nz, fail
+        ld      a, d                    ; plane back to 320x200
+        cp      40
+        jp      nz, fail
+        ld      hl, 320                 ; x=320 refused at 320
+        ld      de, 0
+        ld      a, 7
+        rst     008h
+        db      SYS_GRF_POINT
+        jp      nc, fail
+        ld      hl, 319                 ; x=319 still reachable
+        ld      de, 199
+        ld      a, 7
+        rst     008h
+        db      SYS_GRF_POINT
+        jp      c, fail
         ld      hl, 38 * 256 + 1
         call    C_LOCATE
         ld      hl, msg_abc

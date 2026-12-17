@@ -268,7 +268,11 @@ SYS_DISP_GRAM   equ     060h            ; A = 0 hide / 1 show
                                         ; bad argument.
                                         ; BC/DE/HL preserved
 SYS_DISP_MODE   equ     062h            ; A = 40 / 80 text
-                                        ; columns (roadmap 232,
+                                        ; columns = 320x200 /
+                                        ; 640x200 screen (the
+                                        ; planes share one
+                                        ; hardware width on
+                                        ; the X1; roadmap 232,
                                         ; spec 13.5); clears the
                                         ; screen, cursor home.
                                         ; -> A = 0, carry clear;
@@ -278,7 +282,8 @@ SYS_DISP_MODE   equ     062h            ; A = 40 / 80 text
                                         ; BC/DE/HL preserved
 SYS_DISP_INFO   equ     061h            ; -> B = text cols,
                                         ; C = text rows,
-                                        ; D = gram width / 8,
+                                        ; D = gram width / 8
+                                        ; (X1: = B, 40/80),
                                         ; E = gram height / 8,
                                         ; A = flags (bit0 gram,
                                         ; bit1 palette ports),

@@ -7,7 +7,8 @@
 ; Prints GRMTST PASS / FAIL and leaves an evidence
 ; block at 0xE680: "GRMT", version, fail count, then
 ; one pass flag per group:
-;   +6 query/info/state: 12 pages, 40x25 plane,
+;   +6 query/info/state: 12 pages, 40x25 or 80x25 plane
+;      (320x200 / 640x200, follows DISP_MODE),
 ;      state free at the start (any stale owner from
 ;      an earlier run is released first)
 ;   +7 acquire/arbitration: owner A takes it, state
@@ -167,8 +168,11 @@ t_query:
         cp      1                       ; banks known
         jp      nz, fail
         ld      a, d
-        cp      40                      ; width / 8
+        cp      40                      ; width / 8: 320 or
+        jr      z, tq_wok               ; 640 plane, by mode
+        cp      80
         jp      nz, fail
+tq_wok:
         ld      a, e
         cp      25                      ; height / 8
         jp      nz, fail

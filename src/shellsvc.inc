@@ -402,7 +402,7 @@ i_argadr:
 ;     defined in this version, carry clear (0 = defined
 ;     but its backing absent occurs only on the MZ-80K
 ;     ROM form). BC/DE/HL preserved; Z reflects A == 0.
-;   0xF1 SYSVER: -> A = 8, carry clear. BC/DE/HL kept.
+;   0xF1 SYSVER: -> A = 9, carry clear. BC/DE/HL kept.
 ;   else: unimplemented - carry set, A and BC/DE/HL kept,
 ;     other flags kept (the i_stub convention, plus A).
 ; The MZ-80K body excludes this: its ROM owns 0008h and
@@ -492,7 +492,7 @@ sys_cap_yes:
         or      a
         ret
 sys_ver_entry:
-        ld      a, 8                    ; SYSVER: version 8
+        ld      a, 9                    ; SYSVER: version 9
         or      a                       ; carry clear
         ret
 sys_tab:
@@ -654,8 +654,9 @@ disp_info:
         ld      de, 40 * 256 + 25       ; 320x200 mono
         ld      a, 001h
         ELSE
-        ld      de, 40 * 256 + 25       ; X1 320x200, palette
-        ld      a, 003h
+        ld      d, b                    ; X1: plane width
+        ld      e, 25                   ; follows columns:
+        ld      a, 003h                 ; 40=320x200, 80=640x200
         ENDIF
         ENDIF
         or      a                       ; carry clear
@@ -776,14 +777,22 @@ grf_point:
         cp      128
         jp      nc, gp_bad
         ELSE
-        ld      a, h                    ; x < 320
-        cp      2
-        jp      nc, gp_bad
-        or      a
-        jr      z, gp_range_ok
-        ld      a, l
-        cp      64
-        jp      nc, gp_bad
+        ld      a, h                    ; x < 768 first, then
+        cp      3                       ; x / 8 < scr_w below:
+        jp      nc, gp_bad              ; 40 cols = 320x200,
+        ld      a, l                    ; 80 cols = 640x200
+        and     7                       ; (MZ-80B scr_w stays
+        ld      c, a                    ; 40). hl ends as x / 8
+        srl     h                       ; and c as x & 7 for
+        rr      l                       ; the mask code below
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        ld      a, (scr_w)
+        dec     a
+        cp      l
+        jp      c, gp_bad
         ENDIF
 gp_range_ok:
         IF      DEFINED TARGET_PC88
@@ -833,9 +842,10 @@ gp_pc_mask:
         ELSE
         IF      DEFINED TARGET_MZ80B
         ; addr = 0e000h + y * 40 + x / 8, mask = 1 << (x & 7)
-        ; (bit 0 is the leftmost pixel, kanji_mz80b.inc)
-        ld      a, l
-        and     7
+        ; (bit 0 is the leftmost pixel, kanji_mz80b.inc);
+        ; hl = x / 8 and c = x & 7 from the range check
+        ld      a, c
+        or      a
         ld      b, a
         ld      a, 001h
         jr      z, gp_mz_mask
@@ -844,12 +854,6 @@ gp_mz_mlp:
         djnz    gp_mz_mlp
 gp_mz_mask:
         ld      (gp_mask), a
-        srl     h                       ; x / 8
-        rr      l
-        srl     h
-        rr      l
-        srl     h
-        rr      l
         push    hl
         ld      h, 0
         ld      l, e                    ; y
@@ -882,14 +886,15 @@ gp_mz_clr:
         xor     a                       ; A = 0, carry clear
         ret
         ELSE
-        ; X1: cell = (y / 8) * 40 + x / 8, row = y & 7,
+        ; X1: cell = (y / 8) * scr_w + x / 8, row = y & 7,
         ; mask = 128 >> (x & 7); plane row ports are
         ; ((8 + row) << 11) + cell, then +8, +8 (B/R/G).
+        ; hl = x / 8 and c = x & 7 from the range check.
         ld      a, e
         and     7
         ld      (gp_row), a
-        ld      a, l
-        and     7
+        ld      a, c
+        or      a
         ld      b, a
         ld      a, 080h
         jr      z, gp_x1_mask
@@ -898,12 +903,6 @@ gp_x1_mlp:
         djnz    gp_x1_mlp
 gp_x1_mask:
         ld      (gp_mask), a
-        srl     h                       ; x / 8
-        rr      l
-        srl     h
-        rr      l
-        srl     h
-        rr      l
         push    hl                      ; x / 8
         ld      a, e
         srl     a
@@ -919,6 +918,10 @@ gp_x1_mask:
         add     hl, hl
         add     hl, hl                  ; (y/8) * 32
         add     hl, de                  ; (y/8) * 40
+        ld      a, (scr_w)              ; 80 cols: double to
+        cp      80                      ; (y/8) * 80 (640 wide)
+        jr      nz, gp_x1_cell
+        add     hl, hl
 gp_x1_cell:
         pop     de
         add     hl, de                  ; cell
@@ -929,17 +932,14 @@ gp_x1_cell:
         ld      b, 3                    ; B, R, G planes
 gp_x1_plane:
         push    bc
+        ld      hl, (gp_cell)           ; cell < 2048: h < 8
         ld      a, (gp_j)
         add     a, a
         add     a, a
         add     a, a                    ; j * 8 = port high
-        ld      hl, (gp_cell)
-        ld      c, l
-        ld      b, a
-        ld      a, h
-        and     007h
-        or      b
+        or      h
         ld      b, a                    ; BC = port
+        ld      c, l
         in      a, (c)
         ld      d, a                    ; current byte
         ld      a, (gp_color)

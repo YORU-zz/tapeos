@@ -1,9 +1,15 @@
-; width.z80 - WIDTH: text column mode switch (roadmap
-; 232, interface-spec 13.5). TOSD program, load 0x4000.
+; width.z80 - WIDTH: text column / pixel width mode
+; switch (roadmap 232, interface-spec 13.5). TOSD
+; program, load 0x4000.
 ;
-; Run: R WIDTH, then G 4000 [40|80]. With no argument it
-; prints the current column count (the DISP_INFO query).
-; With 40 or 80 it switches through SYS_DISP_MODE
+; Run: R WIDTH, then G 4000 [40|80|320|640]. With no
+; argument it prints the current column count (the
+; DISP_INFO query). 40 columns is the 320x200 screen
+; and 80 columns the 640x200 screen (the text and
+; graphics planes share one hardware width on the X1),
+; so 320 and 640 are accepted as pixel-width spellings
+; of the same switch. With any of them it switches
+; through SYS_DISP_MODE
 ; (RST 08H + DB 62H): the console layer owns the mode
 ; state, the screen is cleared and the cursor homed by
 ; the kernel, and this program prints nothing on success
@@ -48,6 +54,10 @@ width_main:
         xor     a
         call    arg_nth                 ; hl = argv[0]
         ld      a, (hl)
+        cp      '3'
+        jr      z, width_320
+        cp      '6'
+        jr      z, width_640
         cp      '4'
         jr      z, width_40
         cp      '8'
@@ -62,8 +72,33 @@ width_main:
         jr      nz, width_usage
         ld      a, 80
         jr      width_set
+width_320:
+        inc     hl
+        ld      a, (hl)
+        cp      '2'
+        jr      nz, width_usage
+        jr      width_40_tail
+width_640:
+        inc     hl
+        ld      a, (hl)
+        cp      '4'
+        jr      nz, width_usage
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jr      nz, width_usage
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      nz, width_usage
+        ld      a, 80
+        jr      width_set
 width_40:
         inc     hl
+        jr      width_40_tail2
+width_40_tail:
+        inc     hl
+width_40_tail2:
         ld      a, (hl)
         cp      '0'
         jr      nz, width_usage
@@ -101,6 +136,6 @@ width_usage:
         call    C_PRTMSG
         ret
 
-msg_banner:     db      "WIDTH - TEXT COLUMNS 40/80", 13, 10, 0
-msg_usage:      db      "USAGE: WIDTH [40|80]", 13, 10, 0
+msg_banner:     db      "WIDTH - COLUMNS 40/80 (320/640)", 13, 10, 0
+msg_usage:      db      "USAGE: WIDTH [40|80|320|640]", 13, 10, 0
 msg_nomode:     db      "WIDTH: NO WIDTH MODE ON THIS MACHINE", 13, 10, 0
