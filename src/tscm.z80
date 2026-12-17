@@ -2218,6 +2218,12 @@ gc_run_start:   ds      2
 gc_run_len:     ds      2
 ai_list:        ds      2
 ai_count:       ds      1
+sc_num:         ds      1               ; (syscall) registers
+sc_a:           ds      1
+sc_carry:       ds      1
+sc_bc:          ds      2
+sc_de:          ds      2
+sc_hl:          ds      2
 dl_list:        ds      2
 dl_ptr:         ds      2
 dl_cnt:         ds      1

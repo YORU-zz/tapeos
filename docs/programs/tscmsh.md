@@ -38,7 +38,7 @@ g 4000 [SCRIPT [ARGS...]]
   `if calc (< 1 2)`、`while calc (< $I 3)`）。
   `calc` の終了コードは、値が `#f` または数値0なら1、
   それ以外は0です。
-- 組み込み：`echo`、`set VAR value`、`VAR=value`、`exit [n]`、
+- 組み込み：`echo`、`set VAR value`、`VAR=value`、`exit [n]`、`i`／`n`／`z`（標準シェル TMSH のリソース管理相当。実体は外部コマンド RESCTL への委譲で、引数はそのまま渡ります。RESCTL の無いディスクでは `NO EXEC NAME` です。`n`／`i m`／`i g` はメインメモリプールが TSCM アリーナと重なるため、表示はできても変更は実効を持ちません。[RESCTL](resctl.md) 参照）、
   `sh SCRIPT [ARGS...]`、`calc EXPR`、`read VAR`、`dialog TEXT`、
   `err`（エラーバッファ表示）、`cd PATH`（カレント
   ディレクトリ設定。引数なしでルート）、`pwd`（FSUTIL を

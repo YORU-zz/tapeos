@@ -45,7 +45,8 @@
 (define (b2) (if (q "set") (if (null? ar) 0 (if (sh-find (car ar) 61) (sv (car ar)) (begin (es (car ar) (sh-join (cdr ar))) 0))) (if (q "exit") (begin (set! ex #t) (if (null? ar) lc ((lambda (n) (if n n 0)) (string->number (car ar))))) (b3))))
 (define (b3) (if (q "sh") (if (null? ar) 1 (rr (car ar) (cdr ar))) (if (q "calc") ((lambda (v) (ol (if (number? v) (number->string v) (if v "#t" "#f"))) (if (or (not v) (and (number? v) (= v 0))) 1 0)) (eval (read-from-string (sh-join ar)))) (b4))))
 (define (b4) (if (q "read") ((lambda (ln) (if (null? ar) 0 (begin (es (car ar) ln) 0))) (if (and il (pair? il)) ((lambda (x) (set! il (cdr il)) x) (car il)) (if il "" (read-line)))) (b5)))
-(define (b7) (if (q "dialog") (begin (if dialog-handler (dialog-handler (sh-join ar)) (begin (ol (string-append "[" (sh-join ar) "]")) (ou "key") (read-key) (newline))) 0) (if (q "err") (begin (ol eb) 0) (b6))))
+(define (b7) (if (q "dialog") (begin (if dialog-handler (dialog-handler (sh-join ar)) (begin (ol (string-append "[" (sh-join ar) "]")) (ou "key") (read-key) (newline))) 0) (if (q "err") (begin (ol eb) 0) (b10))))
+(define (b10) (if (or (ms cm "i" "n") (q "z")) (b8 (exec-program "RESCTL" (sh-join (cons cm ar)) ei eo ea)) (b6)))
 (define (b5) (if (q "cd") (if (chdir (if (null? ar) "/" (car ar))) 0 1) (if (q "pwd") ((lambda (r) (if (pair? r) (begin (set! dw #t) (car r)) (or r 1))) (exec-program "FSUTIL" "pwd" ei eo ea)) (b7))))
 ; b6: external; exec-program wires ei/eo/ea (8KB
 ; capture/feed), returns (code . status) with eo.

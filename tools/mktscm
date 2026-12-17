@@ -86,6 +86,15 @@ EXTRA = [
     # below the 128 ABI-registration threshold.
     ("renamefile", "renamefile", "rename-file"),
     ("copyfile", "copyfile", "copy-file"),
+    # 2026-12-17 (TSCM i/n/z + all virtual devices): the
+    # generic RST 08H core-service call.  84 + 44 = 128,
+    # filling the last built-in slot below the 128
+    # ABI-registration threshold -- deliberately spent
+    # on the one primitive that reaches every numbered
+    # service (IOCS seats, shell services, display /
+    # graphics, PSG / PCG, SYSCAP / SYSVER) instead of
+    # one primitive per device.
+    ("syscall", "syscall", "syscall"),
 ]
 
 MK_CONS = """mk_cons:

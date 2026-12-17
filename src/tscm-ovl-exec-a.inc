@@ -566,3 +566,104 @@ pep_uend_false:
         call    ep_call_a
         jp      ret_false
 
+; (syscall num [a [bc [de [hl]]]]): call the RST 08H
+; core-service layer by number (docs/syscall.md) and
+; return (carry a bc de hl).  carry is #t/#f; the
+; registers are signed 16-bit patterns (the poke/call
+; convention: an address above 0x7fff is written as its
+; negative pattern, e.g. 0xe400 as -7168).  Omitted
+; registers are 0.  This is the one primitive that
+; reaches every virtualised device behind the numbered
+; services: IOCS seats 0-35, shell services 0x40-0x5f,
+; display/graphics 0x60-0x71, PSG/PCG 0x80-0x91 and
+; SYSCAP/SYSVER 0xf0/0xf1.  The number byte is patched
+; into the overlay seat image before the RST; the seat
+; is RAM and the byte is rewritten on every call, so
+; eviction/reload of the module is harmless.
+p_syscall:
+        call    pa_arg1
+        call    need_fix
+        ld      a, l
+        ld      (sc_num), a
+        xor     a
+        ld      (sc_a), a
+        ld      hl, 0
+        ld      (sc_bc), hl
+        ld      (sc_de), hl
+        ld      (sc_hl), hl
+        ld      hl, (pa_rest)
+        ld      a, h
+        or      l
+        jr      z, sc_go
+        call    pa_arg1
+        call    need_fix
+        ld      a, l
+        ld      (sc_a), a
+        ld      hl, (pa_rest)
+        ld      a, h
+        or      l
+        jr      z, sc_go
+        call    pa_arg1
+        call    need_fix
+        ld      (sc_bc), hl
+        ld      hl, (pa_rest)
+        ld      a, h
+        or      l
+        jr      z, sc_go
+        call    pa_arg1
+        call    need_fix
+        ld      (sc_de), hl
+        ld      hl, (pa_rest)
+        ld      a, h
+        or      l
+        jr      z, sc_go
+        call    pa_arg1
+        call    need_fix
+        ld      (sc_hl), hl
+        call    pa_end
+sc_go:
+        ld      a, (sc_num)
+        ld      (sc_rst + 1), a
+        ld      a, (sc_a)
+        ld      bc, (sc_bc)
+        ld      de, (sc_de)
+        ld      hl, (sc_hl)
+sc_rst:
+        rst     008h
+        db      0
+        ld      (sc_hl), hl
+        ld      (sc_de), de
+        ld      (sc_bc), bc
+        ld      (sc_a), a
+        ld      a, 0
+        jr      nc, sc_nc
+        inc     a
+sc_nc:
+        ld      (sc_carry), a
+        ld      hl, 0
+        ld      (ai_list), hl
+        ld      hl, (sc_hl)
+        call    sc_push
+        ld      hl, (sc_de)
+        call    sc_push
+        ld      hl, (sc_bc)
+        call    sc_push
+        ld      a, (sc_a)
+        ld      l, a
+        ld      h, 0
+        call    sc_push
+        ld      a, (sc_carry)
+        or      a
+        ld      hl, 2                    ; #f
+        jr      z, sc_cons
+        ld      hl, 4                    ; #t
+sc_cons:
+        ld      de, (ai_list)
+        jp      mk_cons
+
+sc_push:
+        call    fix_from_int
+        ld      de, (ai_list)
+        call    mk_cons
+        ld      (ai_list), hl
+        ret
