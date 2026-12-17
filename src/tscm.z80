@@ -161,7 +161,7 @@ C_EPADR         equ     IOCS_BASE + 3 * 34
 C_SHLSVC        equ     IOCS_BASE + 3 * 33
 
 NUM_NO_SINGLE   equ     1       ; SCMCORE v2: Single/BCD/Double reserved, honest E_BIG
-CONS_BASE       equ     08780h
+CONS_BASE       equ     08720h
 ; TSCMSH stdio wiring (2026-12-16): the exec-program
 ; redirect/pipe body (handler template + file-direct
 ; capture/feed) was paid for by raising the cons base
@@ -207,11 +207,23 @@ CONS_BASE       equ     08780h
 ; from atom 600 -> 560 and string 1344 -> 1024
 ; (both still above the 84-entry measurements
 ; 541 / 866; GC maps exactly fill the gap).
-CONS_END        equ     0b680h
-GC_MAP_BASE     equ     0b680h
-ATOM_BASE       equ     0b8c0h
-ATOM_END        equ     0ca40h
-STR_BASE        equ     0ca40h
+; Third rebalance (2026-12-17, TSCMSH fast path):
+; the shbody simple-command fast path (fl) costs
+; ~45 live cons cells and the arena had only ~118
+; free at the prompt, so slow-path commands paid
+; auto-GC mid-command and regressed, and script
+; calc died ERR 05.  Cons 3008 -> 3064 cells pays
+; from the image slack below the old base (image
+; ends 0x871f, base now 0x8720: resident growth
+; fails the build assert loudly) and string
+; 1024 -> 896 (TSCMSH string use 750, FILER
+; 84-entry measured 866; GC maps 567 of the
+; 576-byte gap).
+CONS_END        equ     0b700h
+GC_MAP_BASE     equ     0b700h
+ATOM_BASE       equ     0b940h
+ATOM_END        equ     0cac0h
+STR_BASE        equ     0cac0h
 STR_END         equ     0ce40h
 CONS_CAP        equ     (CONS_END - CONS_BASE) / 4
 ATOM_CAP        equ     (ATOM_END - ATOM_BASE) / 8

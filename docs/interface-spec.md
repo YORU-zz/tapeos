@@ -3080,14 +3080,17 @@ FD0:/NAME、RD0:/NAME のルートへフォールバックする。
 PATHRUN `-x` は TISH 常駐席の保存／復元を前提とし、
 TSCM `(exec-program)` 経由でも無害である（TSCM の
 退避範囲は 0x4000–0xDFFF で EPOOL 席も復元する）。
-TSCM のアリーナは cons 0x8780–0xB67F（3,008 セル）、
-GC ビットマップ 0xB680–0xB8BF、atom 0xB8C0–0xCA3F
-（560 オブジェクト）、文字列 0xCA40–0xCE3F（1,024
+TSCM のアリーナは cons 0x8720–0xB6FF（3,064 セル）、
+GC ビットマップ 0xB700–0xB93F、atom 0xB940–0xCABF
+（560 オブジェクト）、文字列 0xCAC0–0xCE3F（896
 バイト）である（2026-12-16 アリーナ拡大、2026-12-17
-再配分を2回：84件目録の atom／文字列枯渇対策で
+再配分を3回：84件目録の atom／文字列枯渇対策で
 cons 2,850／atom 600／文字列 1,344 とし、次いで
 tools.d88 の BIN 30件で cons が壁になったため
-cons 3,008／atom 560／文字列 1,024 へ。dir-list は
+cons 3,008／atom 560／文字列 1,024 へ、さらに
+TSCMSH 単純コマンド高速経路のライブ量と
+スクリプト calc の ERR 05 対策で cons 3,064／
+文字列 896 へ。dir-list は
 構築中も GC 有効で、部分リストを GC ルートに含める）。冷たい
 コードは `.TSCMOVL` のセグメント裏付けオーバーレイ
 12本（数値塔・外来形式・SEGADR／ABI・外部実行・

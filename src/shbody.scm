@@ -1,13 +1,11 @@
-; SHBODY.SCM - TSCMSH body (roadmap 88); see
-; docs/programs/tscmsh.md.  Two-letter internal names
-; (arena), lambda form (named let/cond unavailable).
+; SHBODY.SCM - TSCMSH body; docs/programs/tscmsh.md
 (gc-mode #t)
 (define av0 (command-line))
 (define ev (list (cons "PS1" "sh> ")))
 (define lc 0) (define eb "") (define oa #f)
 (define il #f) (define sg (list)) (define ex #f)
 (define dialog-handler #f)
-(define cm "") (define ar (list)) (define rd #f)
+(define cm "") (define ar (list))
 (define re #f) (define ap #f) (define inf #f)
 (define pi #f) (define po #f) (define dw #f)
 (define ei #f) (define eo #f) (define ea #f)
@@ -19,7 +17,7 @@
 (define (eg k) (if (pk k) (or (env-get k) "") (eg2 ev k)))
 (define (es2 e k v) (if (null? e) (set! ev (cons (cons k v) ev)) (if (string=? (car (car e)) k) (set-cdr! (car e) v) (es2 (cdr e) k v))))
 (define (es k v) (if (pk k) (env-set k v) (es2 ev k v)))
-(define (ls2 xs ac) (gc) (if (null? xs) ac (ls2 (cdr xs) ((lambda (t) (if (or (null? t) (= (string-ref (car t) 0) 35)) ac (al ac (list t)))) (sh-split (car xs) 32)))))
+(define (ls2 xs ac) (if (null? xs) ac (ls2 (cdr xs) ((lambda (t) (if (or (null? t) (= (string-ref (car t) 0) 35)) ac (al ac (list t)))) (sh-split (car xs) 32)))))
 ; PATH=/LIBPATH= assignment keeps ';' separators (3.7.4)
 (define (pa s) ((lambda (i) (and i (or (pk (substring s 0 i)) (and (> i 4) (pk (substring s 4 i)))))) (sh-find s 61)))
 (define (ls s) (if (pa s) (ls2 (list s) (list)) (ls2 (sh-split s 59) (list))))
@@ -28,9 +26,8 @@
 (define (xa ts) (if (null? ts) (list) (cons (xp (car ts)) (xa (cdr ts)))))
 (define (rs2 xs kp) (if (null? xs) (dp kp) (if (string=? (car xs) ">") (begin (set! re (car (cdr xs))) (set! ap #f) (rs2 (cdr (cdr xs)) kp)) (if (string=? (car xs) ">>") (begin (set! re (car (cdr xs))) (set! ap #t) (rs2 (cdr (cdr xs)) kp)) (if (string=? (car xs) "<") (begin (set! inf (car (cdr xs))) (rs2 (cdr (cdr xs)) kp)) (rs2 (cdr xs) (al kp (list (car xs)))))))))
 (define (rs ts) (set! re #f) (set! ap #f) (set! inf #f) (rs2 ts (list)))
-; dp split into d1/d2: every form must fit the
-; 384-byte autoload chunk.
-(define (d1 ts) (set! ei (or inf pi)) (set! eo (or re po)) (set! ea (if re ap #f)) (set! dw #f) (if (and ei (or (string=? (car ts) "read") (string=? (car ts) "sh"))) (set! il (if (file-exists? ei) (sh-split (file-read ei) 10) (list)))) (if eo (set! oa "")) (set! cm (car ts)) (set! ar (cdr ts)) (set! rd (or eo ei)))
+; dp split d1/d2: forms fit the 384B chunk.
+(define (d1 ts) (set! ei (or inf pi)) (set! eo (or re po)) (set! ea (if re ap #f)) (set! dw #f) (if (and ei (or (string=? (car ts) "read") (string=? (car ts) "sh"))) (set! il (if (file-exists? ei) (sh-split (file-read ei) 10) (list)))) (if eo (set! oa "")) (set! cm (car ts)) (set! ar (cdr ts)))
 (define (d2 sa si s1 s2 s3 s4) ((lambda (cd) (if (and eo (not dw)) (file-write eo (string-append (if (and ea (file-exists? eo)) (file-read eo) "") oa))) (set! oa sa) (set! il si) (set! ei s1) (set! eo s2) (set! ea s3) (set! dw s4) cd) (b1)))
 (define (dp ts) (if (null? ts) 0 ((lambda (sa si s1 s2 s3 s4) (d1 ts) (d2 sa si s1 s2 s3 s4)) oa il ei eo ea dw)))
 (define (sv kv) ((lambda (i) (es (substring kv 0 i) (substring kv (+ i 1) (string-length kv))) 0) (sh-find kv 61)))
@@ -42,37 +39,35 @@
 (define (b7) (if (q "dialog") (begin (if dialog-handler (dialog-handler (sh-join ar)) (begin (ol (string-append "[" (sh-join ar) "]")) (ou "key") (read-key) (newline))) 0) (if (q "err") (begin (ol eb) 0) (b10))))
 (define (b10) (if (or (ms cm "i" "n") (q "z")) (b8 (exec-program "RESCTL" (sh-join (cons cm ar)) ei eo ea)) (b6)))
 (define (b5) (if (q "cd") (if (chdir (if (null? ar) "/" (car ar))) 0 1) (if (q "pwd") ((lambda (r) (if (pair? r) (begin (set! dw #t) (car r)) (or r 1))) (exec-program "FSUTIL" "pwd" ei eo ea)) (b7))))
-; b6: external; exec-program wires ei/eo/ea (8KB
-; capture/feed), returns (code . status) with eo.
+; b6: external via exec-program ei/eo/ea.
 (define (b8 r) (if r (if (pair? r) (begin (set! dw #t) (if (= (cdr r) 1) (se "redirect overflow") (if (= (cdr r) 2) (se "redirect write fail"))) (car r)) r) (begin (se (string-append "NO EXEC " cm)) 127)))
 (define (b9) (if (or (sh-find cm 47) (sh-find cm 58)) (exec-program cm (sh-join ar) ei eo ea) ((lambda (r) (if r r (exec-program "PATHRUN" (string-append "-x " cm " " (sh-join ar)) ei eo ea))) (exec-program cm (sh-join ar) ei eo ea))))
 (define (b6) (if (and ei (not (file-exists? ei))) (begin (se (string-append "NO INPUT " ei)) 1) (b8 (b9))))
-; pp: pipeline via .TSPIPE/.TSPIP2 temps alternating;
-; code = last stage's.  Explicit redirect wins over
-; pipe ends.  Nested sh pipelines clobber temps (v1).
+; pp: pipeline via .TSPIPE/.TSPIP2 temps.
 (define (st ts pin pout) ((lambda (s1 s2) (set! pi pin) (set! po pout) ((lambda (cd) (set! pi s1) (set! po s2) cd) (rs (xa ts)))) pi po))
 (define (st2 ts pin) ((lambda (nx) (if (file-exists? nx) (delete-file nx)) (st ts pin nx) (if (not (file-exists? nx)) (file-write nx "")) nx) (if (and pin (string=? pin ".TSPIPE")) ".TSPIP2" ".TSPIPE")))
 (define (pp2 xs cu pin) (if (null? xs) (st cu pin #f) (if (string=? (car xs) "|") (pp2 (cdr xs) (list) (st2 cu pin)) (pp2 (cdr xs) (al cu (list (car xs))) pin))))
 (define (pp ts) ((lambda (cd) (if (file-exists? ".TSPIPE") (delete-file ".TSPIPE")) (if (file-exists? ".TSPIP2") (delete-file ".TSPIP2")) cd) (pp2 ts (list) #f)))
 (define (ms x a b) (or (and a (string=? x a)) (and b (string=? x b))))
-(define (xs ss a b) (gc) (if (or (null? ss) ex) (cons lc ss) (if (ms (car (car ss)) a b) (cons lc ss) ((lambda (g) (if (string=? (car g) "if") (xi (cdr g) (cdr ss) a b) (if (string=? (car g) "while") (xw (cdr g) (cdr ss) a b) (begin (set! lc (xc g)) (xs (cdr ss) a b))))) (car ss)))))
+(define (xs ss a b) (if (or (null? ss) ex) (cons lc ss) (if (ms (car (car ss)) a b) (cons lc ss) ((lambda (g) (if (string=? (car g) "if") (xi (cdr g) (cdr ss) a b) (if (string=? (car g) "while") (xw (cdr g) (cdr ss) a b) (begin (set! lc (xc g)) (xs (cdr ss) a b))))) (car ss)))))
 (define (ks ss a b) (if (null? ss) ss (if (ms (car (car ss)) a b) ss (if (ms (car (car ss)) "if" "while") (ks (cdr (ks (cdr ss) "fi" "done")) a b) (ks (cdr ss) a b)))))
 (define (xi ct ss a b) (set! lc (xc ct)) ((lambda (bd) (if (= lc 0) ((lambda (r) (xs (cdr (ks (cdr r) "fi" #f)) a b)) (xs bd "else" "fi")) ((lambda (r) (if (and (pair? r) (string=? (car (car r)) "else")) (xs (cdr (xs (cdr r) "fi" #f)) a b) (xs (cdr r) a b))) (ks bd "else" "fi")))) (if (and (pair? ss) (string=? (car (car ss)) "then")) (cdr ss) ss)))
 (define (xw2 ct bd a b) (set! lc (xc ct)) (if (and (= lc 0) (not ex)) (begin (xs bd "done" #f) (xw2 ct bd a b)) (xs (cdr (ks bd "done" #f)) a b)))
 (define (xw ct ss a b) (xw2 ct (if (and (pair? ss) (string=? (car (car ss)) "do")) (cdr ss) ss) a b))
 (define (xc2 xs cu op cd) (if (null? xs) (if (null? cu) cd (ro cu op cd)) (if (ms (car xs) "&&" "||") (xc2 (cdr xs) (list) (car xs) (if (null? cu) cd (ro cu op cd))) (xc2 (cdr xs) (al cu (list (car xs))) op cd))))
-(define (xc ts) (xc2 ts (list) #f lc))
-(define (ro ts op pv) (if (and op (string=? op "&&") (not (= pv 0))) pv (if (and op (string=? op "||") (= pv 0)) pv ((lambda (r) (if r (car r) (begin (se (string-append "ERR " (number->string (last-error)))) 1))) (guard (lambda () (list (pp ts))))))))
+; speed: (gc) once at xc entry; ro/fp short-circuit
+; no-><| commands straight to dp (skip pp/st/rs).
+(define (xc ts) (gc) (xc2 ts (list) #f lc))
+(define (fp e) ((lambda (j) (not (or (sh-find j 62) (sh-find j 60) (sh-find j 124)))) (sh-join e)))
+(define (ro2 ts) ((lambda (r) (if r (car r) (begin (se (string-append "ERR " (number->string (last-error)))) 1))) (guard (lambda () (list ((lambda (e) (if (and (not pi) (not po) (fp e)) (begin (set! re #f) (set! ap #f) (set! inf #f) (dp e)) (pp ts))) (xa ts)))))))
+(define (ro ts op pv) (if (and op (string=? op "&&") (not (= pv 0))) pv (if (and op (string=? op "||") (= pv 0)) pv (ro2 ts))))
 (define (al a b) (if (null? a) b (cons (car a) (al (cdr a) b))))
 (define ba (list)) (define bd 0)
 (define (dg g) (if (ms (car g) "if" "while") 1 (if (ms (car g) "fi" "done") -1 0)))
 (define (da ss d) (if (null? ss) d (da (cdr ss) (+ d (dg (car ss))))))
-; rr: run a script via stream, one line at a time
-; (no file-read 384B cap; lines over 255B arrive
-; in 255B chunks).  Open failure is NO SH: 127.
-; ba/bd are saved so a nested sh cannot clobber
-; an outer if/while accumulation.
-(define (rr4 sd) (gc) ((lambda (ln) (if ln ((lambda (g) (set! ba (al ba g)) (set! bd (da g bd)) (if (= bd 0) (begin (xs ba #f #f) (set! ba (list)))) (rr4 sd)) (ls ln)) (if (null? ba) 0 (xs ba #f #f)))) (stream-readline sd)))
+; rr: stream script, line at a time; NO SH: 127.
+; ba/bd saved across nested sh.
+(define (rr4 sd) ((lambda (ln) (if ln ((lambda (g) (set! ba (al ba g)) (set! bd (da g bd)) (if (= bd 0) (begin (xs ba #f #f) (set! ba (list)))) (rr4 sd)) (ls ln)) (if (null? ba) 0 (xs ba #f #f)))) (stream-readline sd)))
 (define (rr na a) ((lambda (sd) (if sd ((lambda (sa s0 s1 s2 s3) (set! sg a) (es "0" na) (set! ex #f) (set! ba (list)) (set! bd 0) (rr4 sd) (stream-close sd) ((lambda (cd) (set! sg sa) (es "0" s0) (set! ex s1) (set! ba s2) (set! bd s3) cd) lc)) sg (eg "0") ex ba bd) (begin (se (string-append "NO SH: " na)) 127))) (guard (lambda () (stream-open na)))))
 (define (sm) (gc) (if (file-exists? "AUTO.SCM") (guard (lambda () (load "AUTO.SCM")))) (if (file-exists? "AUTO.SH") (rr "AUTO.SH" (list))) (if (pair? av0) (exit (rr (car av0) (cdr av0))) (sm2)))
 (define (sm2) (gc) (display "TSCMSH") (newline) (sm3))

@@ -619,7 +619,23 @@ tramp_restore:
         call    TRAMP + (tramp_seek - tramp_start)
         ld      hl, 04000h
         ld      de, 0a000h
-        call    TRAMP + (tramp_copy - tramp_start)
+        ; the copy loop is inline, not a call: the
+        ; snapshot span ends at 0xDFFF, so the copy
+        ; overwrites the host stack slots just below
+        ; STACKTOP -- a return address pushed there
+        ; (the old call tramp_copy) is replaced by
+        ; snapshot bytes and the RET lands in the
+        ; shell front instead of back here.  That was
+        ; the external-command return bug: every child
+        ; exit fell through to TMSH.
+tramp_rcopy:
+        in      a, (c)
+        ld      (hl), a
+        inc     hl
+        dec     de
+        ld      a, d
+        or      e
+        jr      nz, tramp_rcopy         ; relative: copy-safe
         ld      sp, (TRAMP + TD_SAVEDSP)
         ld      hl, (TRAMP + TD_CONT)
         jp      (hl)
