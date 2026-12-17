@@ -168,8 +168,11 @@ POOL_END        equ     08000h          ; arena+fixup pool limit
 ; starts at the arena high-water mark (fix_base, set at
 ; each pass start) and grows to POOL_END.
 
+        IF      DEFINED NEWASM_PC88
+REL_TOP         equ     0c000h          ; PC-8801: OS body above
+        ELSE
 REL_TOP         equ     0d000h          ; TOSOBJ reloc list grows
-                                        ; down from here (body
+        ENDIF                           ; down from here (body
                                         ; stages up from 08000h)
 OUTMIN          equ     08000h          ; emit guard: low
         IF      DEFINED NEWASM_PC88
