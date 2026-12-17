@@ -1,0 +1,492 @@
+; setst.z80 - SETST: sound-effect driver check
+; (interface-spec section 2.19). TOSD program, load
+; 0x4000 (X1 classic). SEDRV must be installed
+; first; MMLDRV too for the BGM groups:
+;   N I            (memory pool)
+;   R SEDRV / G 4000
+;   R MMLDRV / G 4000   (uni3.d88; optional)
+;   R SETST / G 4000
+; Prints SETST PASS / FAIL and leaves an evidence
+; block at 0xE680: "SET1", version, fail count,
+; then one pass flag per group:
+;   +6 query: version, default channel 2, idle
+;      status, setchan round-trip
+;   +7 preset tone (SHOOT): period/volume registers,
+;      sweep + volume decay per tick, ends muted
+;      at the tick count
+;   +8 last-wins overwrite: EXPLODE (noise, mixer
+;      noise bit) replaced at once by BEEP (tone),
+;      status follows the new effect
+;   +9 parameter play + errors: custom block sounds,
+;      a bad block / preset / channel / function is
+;      refused and leaves the effect sounding
+;   +10 BGM coexistence: MMLDRV BGM on all three
+;      channels while an EXPLODE steals channel 2;
+;      BGM channels 0/1 keep period/volume, the
+;      stolen channel returns at its next BGM note
+;      after the effect ends (flag 2 = no MMLDRV)
+;   +11 SE tick under CTC BGM: MMLDRV auto mode;
+;      when CTC answers, BGM advances by interrupt
+;      while the game loop ticks the effect to its
+;      end (flag 2 = polling fallback / no MMLDRV)
+; +12 holds the MML auto-selected mode (0/1),
+; +16..+20 register diagnostics from group +7.
+; Without SEDRV resident every group fails cleanly
+; (defined failure, no hang); a game ignoring the
+; carry degrades to silence.
+;
+; Assemble from the tapeos/ directory.
+
+IOCS_BASE       equ     0e400h
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+STATUS          equ     0e680h
+PSG_LATCH       equ     01c00h
+PSG_DATA        equ     01b00h
+
+        org     04000h
+        jp      start
+
+        include "src/nmlib.inc"
+        include "src/selib.inc"
+        include "src/mmllib.inc"
+
+start:
+        ld      hl, STATUS
+        ld      de, STATUS + 1
+        ld      bc, 23
+        ld      (hl), 0
+        ldir
+        ld      hl, msg_magic
+        ld      de, STATUS
+        ld      bc, 4
+        ldir
+        ld      a, 1
+        ld      (STATUS + 4), a
+        call    t_query
+        jr      c, finish
+        ld      a, 1
+        ld      (STATUS + 6), a
+        call    t_preset
+        jr      c, g2f
+        ld      a, 1
+        ld      (STATUS + 7), a
+g2f:
+        call    t_lastwins
+        jr      c, g3f
+        ld      a, 1
+        ld      (STATUS + 8), a
+g3f:
+        call    t_param
+        jr      c, g4f
+        ld      a, 1
+        ld      (STATUS + 9), a
+g4f:
+        call    t_bgm
+        jr      c, g5f
+        ld      (STATUS + 10), a        ; 1 ran, 2 no MMLDRV
+g5f:
+        call    t_ctc
+        jr      c, finish
+        ld      (STATUS + 11), a        ; 1 CTC, 2 fallback
+finish:
+        call    se_stop                 ; silence (carry ok)
+        ld      b, 6
+        ld      hl, STATUS + 6
+        ld      c, 0
+fin_lp:
+        ld      a, (hl)
+        or      a
+        jr      nz, fin_next
+        inc     c
+fin_next:
+        inc     hl
+        djnz    fin_lp
+        ld      a, c
+        ld      (STATUS + 5), a
+        or      a
+        jr      nz, fin_fail
+        ld      hl, msg_pass
+        jp      C_PRTMSG
+fin_fail:
+        ld      hl, msg_fail
+        jp      C_PRTMSG
+
+; psg_read: A = register -> A = value.
+psg_read:
+        ld      bc, PSG_LATCH
+        out     (c), a
+        ld      bc, PSG_DATA
+        in      a, (c)
+        ret
+
+; se_tick_n: B = tick count.
+se_tick_n:
+        push    bc
+        call    se_tick
+        pop     bc
+        djnz    se_tick_n
+        ret
+
+t_fail:
+        scf
+        ret
+
+t_query:
+        call    se_query
+        ret     c
+        cp      1                       ; version
+        jp      nz, t_fail
+        ld      a, b
+        cp      2                       ; default channel
+        jp      nz, t_fail
+        ld      a, c
+        or      a                       ; idle
+        jp      nz, t_fail
+        call    se_status
+        ret     c
+        and     1
+        jp      nz, t_fail
+        ld      b, 1
+        call    se_setchan
+        ret     c
+        call    se_query
+        ld      a, b
+        cp      1
+        jp      nz, t_fail
+        ld      b, 2
+        call    se_setchan              ; restore default
+        ret     c
+        or      a
+        ret
+
+t_preset:
+        ld      b, SE_SHOOT
+        call    se_play
+        ret     c
+        ld      a, 4
+        call    psg_read                ; ch2 period low
+        ld      (STATUS + 16), a
+        cp      200
+        jp      nz, t_fail
+        ld      a, 5
+        call    psg_read                ; ch2 period high
+        ld      (STATUS + 17), a
+        or      a
+        jp      nz, t_fail
+        ld      a, 10
+        call    psg_read                ; ch2 volume
+        ld      (STATUS + 18), a
+        cp      12
+        jp      nz, t_fail
+        ld      a, 7
+        call    psg_read                ; mixer: ch2 tone
+        and     024h                    ; on (bit2 = 0),
+        cp      020h                    ; noise off (bit5)
+        jp      nz, t_fail
+        ld      b, 1
+        call    se_tick_n               ; sweep +30,
+        ld      a, 4                    ; vol 12*7/8 = 10
+        call    psg_read
+        ld      (STATUS + 19), a
+        cp      230
+        jp      nz, t_fail
+        ld      a, 10
+        call    psg_read
+        ld      (STATUS + 20), a
+        cp      10
+        jp      nz, t_fail
+        ld      b, 7
+        call    se_tick_n               ; 8 ticks total: end
+        call    se_status
+        and     1
+        jp      nz, t_fail
+        ld      a, 10
+        call    psg_read                ; muted at the end
+        or      a
+        jp      nz, t_fail
+        or      a
+        ret
+
+t_lastwins:
+        ld      b, SE_EXPLODE
+        call    se_play
+        ret     c
+        ld      a, 6
+        call    psg_read                ; noise period
+        cp      8
+        jp      nz, t_fail
+        ld      a, 7
+        call    psg_read                ; mixer: ch2 noise
+        and     024h                    ; on (bit5 = 0),
+        cp      004h                    ; tone off (bit2)
+        jp      nz, t_fail
+        ld      a, 10
+        call    psg_read
+        cp      15
+        jp      nz, t_fail
+        ld      b, 3
+        call    se_tick_n               ; mid-explosion...
+        ld      b, SE_BEEP              ; last wins
+        call    se_play
+        ret     c
+        call    se_status               ; c = preset id
+        ld      a, c
+        cp      SE_BEEP
+        jp      nz, t_fail
+        ld      a, 4
+        call    psg_read                ; BEEP period 239
+        cp      239
+        jp      nz, t_fail
+        ld      a, 7
+        call    psg_read                ; tone back on,
+        and     024h                    ; noise off
+        cp      020h
+        jp      nz, t_fail
+        ld      a, 10
+        call    psg_read
+        cp      12
+        jp      nz, t_fail
+        ld      b, 6
+        call    se_tick_n               ; BEEP ends on time,
+        call    se_status               ; explosion forgotten
+        and     1
+        jp      nz, t_fail
+        or      a
+        ret
+
+t_param:
+        ld      hl, param_blk
+        call    se_playp
+        ret     c
+        ld      a, 4
+        call    psg_read
+        cp      100
+        jp      nz, t_fail
+        ld      a, 10
+        call    psg_read
+        cp      9
+        jp      nz, t_fail
+        ld      hl, param_bad            ; volume 16: refused
+        call    se_playp
+        jp      nc, t_fail
+        call    se_status               ; still sounding
+        and     1
+        jp      z, t_fail
+        ld      a, c
+        cp      0ffh                     ; parameter play id
+        jp      nz, t_fail
+        ld      b, 6                    ; bad preset
+        call    se_play
+        jp      nc, t_fail
+        ld      b, 3                    ; bad channel
+        call    se_setchan
+        jp      nc, t_fail
+        ld      a, 9                    ; unknown function
+        call    se_call
+        jp      nc, t_fail
+        cp      5
+        jp      nz, t_fail
+        ld      b, 4
+        call    se_tick_n               ; ends at 4 ticks
+        call    se_status
+        and     1
+        jp      nz, t_fail
+        or      a
+        ret
+
+; BGM on all three MML channels; EXPLODE steals
+; channel 2. Polling drive for both drivers (the
+; game-loop shape). Returns A = 1 ran / 2 no MMLDRV.
+t_bgm:
+        call    mml_query
+        jp      c, t_bgm_none
+        ld      b, MML_POLL
+        call    mml_setmode
+        ret     c
+        ld      b, 0
+        ld      c, 0
+        ld      hl, bgm_ch0
+        call    mml_play
+        ret     c
+        ld      b, 1
+        ld      c, 0
+        ld      hl, bgm_ch1
+        call    mml_play
+        ret     c
+        ld      b, 2
+        ld      c, 0
+        ld      hl, bgm_ch2
+        call    mml_play
+        ret     c
+        ld      a, 8
+        call    psg_read                ; BGM ch0 volume
+        cp      12
+        jp      nz, t_bgm_fail
+        ld      b, SE_EXPLODE
+        call    se_play
+        ret     c
+        ld      b, 10                   ; 10 frames of both
+t_bgm_lp:
+        push    bc
+        call    mml_tick
+        call    se_tick
+        pop     bc
+        djnz    t_bgm_lp
+        call    se_status               ; effect sounding
+        and     1
+        jp      z, t_bgm_fail
+        ld      a, 8
+        call    psg_read                ; BGM ch0 untouched
+        cp      12
+        jp      nz, t_bgm_fail
+        ld      a, 0
+        call    psg_read                ; ch0 period low (478)
+        cp      0deh
+        jp      nz, t_bgm_fail
+        ld      a, 9
+        call    psg_read                ; BGM ch1 untouched
+        cp      10
+        jp      nz, t_bgm_fail
+        ld      a, 10
+        call    psg_read                ; ch2 = SE volume
+        cp      10                       ; 15*20/30 = 10,
+        jp      nz, t_bgm_fail           ; not BGM's 9
+        ld      b, 20                   ; effect ends (30)
+t_bgm_lp2:
+        push    bc
+        call    mml_tick
+        call    se_tick
+        pop     bc
+        djnz    t_bgm_lp2
+        call    se_status
+        and     1
+        jp      nz, t_bgm_fail
+        ; stolen channel returns at its next BGM note
+        ld      b, 12
+t_bgm_ret:
+        push    bc
+        call    mml_tick
+        ld      a, 10
+        call    psg_read
+        cp      9                       ; BGM ch2 volume back
+        jr      z, t_bgm_back
+        pop     bc
+        djnz    t_bgm_ret
+        jp      t_bgm_fail
+t_bgm_back:
+        pop     bc
+        ld      b, 0ffh
+        call    mml_stop
+        call    se_stop
+        ld      a, 1
+        or      a
+        ret
+t_bgm_fail:
+        ld      b, 0ffh
+        call    mml_stop
+        call    se_stop
+        jp      t_fail
+t_bgm_none:
+        ld      a, 2
+        or      a
+        ret
+
+; BGM in CTC interrupt mode while the game loop
+; ticks the effect. A = 1 CTC ran / 2 fallback.
+t_ctc:
+        call    mml_query
+        jp      c, t_bgm_none
+        ld      b, MML_AUTO
+        call    mml_setmode
+        ret     c
+        ld      (STATUS + 12), a
+        or      a
+        jr      z, t_ctc_fallback
+        call    mml_base                ; tick counter at +8
+        ret     c
+        ld      de, 8
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (t_ticks0), de
+        ld      b, 0
+        ld      c, MML_LOOP
+        ld      hl, bgm_loop
+        call    mml_play
+        ret     c
+        ld      b, SE_EXPLODE
+        call    se_play
+        ret     c
+        ei                              ; BGM by interrupt,
+        ld      hl, 300                 ; SE by game loop
+t_ctc_lp:
+        push    hl
+        call    se_tick
+        ld      bc, 2560                ; ~1/60 s busy wait
+t_ctc_delay:
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, t_ctc_delay
+        call    se_status
+        and     1
+        jr      z, t_ctc_done
+        pop     hl
+        dec     hl
+        ld      a, h
+        or      l
+        jr      nz, t_ctc_lp
+        di
+        jp      t_ctc_fail
+t_ctc_done:
+        pop     hl
+        di
+        call    mml_base
+        jr      c, t_ctc_fail
+        ld      de, 8
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      hl, (t_ticks0)
+        or      a
+        ex      de, hl
+        sbc     hl, de                  ; BGM tick delta
+        ld      a, h
+        or      l
+        jr      z, t_ctc_fail            ; no interrupts ran
+        ld      b, 0ffh
+        call    mml_stop
+        call    se_stop
+        ld      b, MML_POLL
+        call    mml_setmode             ; release CTC
+        ret     c
+        ld      a, 1
+        or      a
+        ret
+t_ctc_fail:
+        ld      b, 0ffh
+        call    mml_stop
+        call    se_stop
+        ld      b, MML_POLL
+        call    mml_setmode
+        jp      t_fail
+t_ctc_fallback:
+        ld      a, 2
+        or      a
+        ret
+
+msg_magic:      db      "SET1"
+msg_pass:       db      "SETST PASS", 13, 10, 0
+msg_fail:       db      "SETST FAIL", 13, 10, 0
+t_ticks0:       dw      0
+param_blk:      dw      100, 0, 4       ; period, sweep, ticks
+                db      9, 0            ; volume, flags
+param_bad:      dw      100, 0, 4
+                db      16, 0           ; volume out of range
+bgm_ch0:        db      "T60 L2 O4 V12 C", 0
+bgm_ch1:        db      "T60 L2 O3 V10 E", 0
+bgm_ch2:        db      "T240 L8 O5 V9 C C C C C C C C "
+                db      "C C C C C C C C C C C C", 0
+bgm_loop:       db      "T240 L16 O5 V10 C E G E", 0

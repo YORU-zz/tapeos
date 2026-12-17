@@ -491,6 +491,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | MMLDRV／MMLTST | MML音楽ドライバ（PSG 3チャンネル、CTC割込み／ポーリング駆動）と実証 | uni3.d88 | [programs/mmldrv.md](programs/mmldrv.md) |
 | MATCH3 | Match 3 tiles Unlimited（マッチスリー、PCG／MML最初の消費者） | uni3.d88 | [programs/match3.md](programs/match3.md) |
 | GGTST | GGDRV ゲーム専用グラフィックライブラリ（PCGダブルバッファ）の実証 | fd.d88 | [programs/ggdrv.md](programs/ggdrv.md) |
+| SEDRV／SETST | 効果音ドライバ（MMLとは別系統、後勝ち上書き、BGM共存仲裁）と実証 | fd.d88 | [programs/sedrv.md](programs/sedrv.md) |
 | .CFIO／CFIOTST | 共通ファイルサービス（版3：上限指定可能な並行オープン）と実証 | fd.d88 ほか | [programs/cfiotst.md](programs/cfiotst.md) |
 | RDGTST | GRAM 合成 RAMDISK（`i g`）の境界ブロック実証 | fd.d88 | [programs/rdgtst.md](programs/rdgtst.md) |
 | RAYDEMO | bf16 演算ライブラリ（原作第41話）のレイトレーシング・デモと自己検証 | uni3.d88 | [programs/raydemo.md](programs/raydemo.md) |
@@ -696,6 +697,13 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 - PCG層とMMLドライバの最初の消費者です。タイル四分画は `PCG_DEF` で定義を試み、素のX1（定義済み失敗）では内蔵グリフ＋色の代替表示に落ちます。MMLDRV常駐時はBGM＋効果音、無ければ無音です。
 - `r match3` → `g 4000` で起動、`g 4000 TEST` で自己検証（`MATCH3 TEST PASS`、証拠0xE680「M3T1」）です。
 - 詳細：[programs/match3.md](programs/match3.md)
+
+### SEDRV／SETST：効果音ドライバ
+
+- MML音楽ドライバとは別系統の効果音ドライバです（仕様 §2.19、原作第21話）。モジュール側常駐（RMM型）で核は不変、PSGアクセスはコアサービス層（§14.1）経由のみです。1チャンネル（既定2）を奪ってティックごとに再主張する仲裁で BGM と共存し（推奨は BGM 2チャンネル＋効果音1チャンネル）、効果音同士は後勝ち上書き（原作準拠）です。ティックはゲームループからの消費者ポーリングで、CTC駆動BGM中でも呼べます。
+- `n i` → `r sedrv` / `g 4000` で導入、`g 4000 PLAY` で全プリセット再生、`g 4000 INFO` で照会、`g 4000 STOP` で停止です。消費者接口は `src/selib.inc`（play／playp／stop／tick／status／setchan）で、プリセット6種（SHOOT／EXPLODE／PICKUP／HIT／JUMP／BEEP）とパラメータ指定（周期／スイープ／長さ／音量／ノイズ）の両方があります。SEDRV 不在時は全呼出しが定義済み失敗になり無音へ縮退できます。
+- `r setst` → `g 4000` で6群の実証が走り `SETST PASS` と表示します（BGM共存・CTC群は MMLDRV 不在／CTC不在で証拠フラグ2の縮退）。fd.d88に収録（uni3.d88の空き1レコードに入らないため。.EPOOL も fd.d88 へ追加し、fd単独起動でも導入可能にしました）。
+- 詳細：[programs/sedrv.md](programs/sedrv.md)
 
 ### GGTST：GGDRV ゲーム専用グラフィックライブラリの実証
 

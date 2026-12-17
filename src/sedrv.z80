@@ -1,0 +1,642 @@
+; sedrv.z80 - SEDRV: sound-effect driver installer +
+; resident body (interface-spec section 2.19). TOSD
+; program, load 0x4000, X1 classic only (the MM pool
+; and the name service are X1-only, like MMLDRV).
+; The effect driver is separate from the MML music
+; driver (section 2.18, the novel's ep.21 split):
+; one effect voice stealing one PSG channel
+; (default 2), preset or parameterised effects with
+; linear volume decay and period sweep, last-wins
+; overwrite (a new effect replaces the sounding
+; one at once), consumer polling ticks from the
+; game loop. PSG access goes through the
+; core-service layer (section 14.1) only; the
+; nucleus is not touched (kernel +/-0 bytes); the
+; body is a named MM-pool resident (RMM shape,
+; spec 2.9). Arbitration with BGM is documented in
+; src/selib.inc and spec 2.19.
+;
+; Run: N I first (memory pool), R SEDRV, then
+;   G 4000          install (channel 2)
+;   G 4000 INFO     print channel / playing
+;   G 4000 PLAY     install + play every preset
+;                   once (no keystrokes)
+;   G 4000 STOP     stop the sounding effect
+;   G 4000 -V       banner only
+; Argument form follows the roadmap-82 convention.
+; Updating the body is explicit: STOP, free the
+; area (N F SEDRV), install again.
+;
+; Assemble from the tapeos/ directory.
+
+IOCS_BASE       equ     0e400h
+INST_BLOCKS     equ     3               ; resident body blocks
+
+        org     04000h
+        jp      sd_main
+
+        include "src/arglib.inc"
+        include "src/nmlib.inc"
+        include "src/selib.inc"
+        include "src/rmminst.inc"
+        include "src/veropt.inc"
+
+sd_main:
+        call    ver_check
+        ret     c                       ; banner printed
+        ld      hl, word_info
+        call    inst_arg_is
+        jr      z, sd_info_cmd
+        ld      hl, word_stop
+        call    inst_arg_is
+        jr      z, sd_stop_cmd
+        ld      hl, word_play
+        call    inst_arg_is
+        jr      z, sd_play_cmd
+        call    get_argc
+        or      a
+        jr      nz, sd_usage
+        call    sd_install
+        ret     c
+        jp      sd_print_chan
+sd_usage:
+        ld      hl, msg_usage
+        jp      C_PRTMSG
+
+; sd_install: ensure the resident body. Carry set
+; when install failed (message printed).
+sd_install:
+        call    inst_ensure             ; hl = body base
+        jr      c, sd_inst_err
+        ld      de, msg_title
+        call    inst_ready
+        or      a
+        ret
+sd_inst_err:
+        call    inst_err
+        scf
+        ret
+
+sd_print_chan:
+        call    se_query                ; b = channel
+        ld      hl, msg_chan
+        push    bc
+        call    C_PRTMSG
+        pop     bc
+        ld      a, b
+        add     a, '0'
+        call    C_CONOUT
+        jp      C_CRLF
+
+sd_info_cmd:
+        call    se_query
+        jr      c, sd_no_drv
+        push    bc
+        ld      hl, msg_chan2
+        call    C_PRTMSG
+        pop     bc
+        push    bc
+        ld      a, b
+        add     a, '0'
+        call    C_CONOUT
+        ld      hl, msg_playing
+        call    C_PRTMSG
+        pop     bc
+        ld      a, c
+        add     a, '0'
+        call    C_CONOUT
+        jp      C_CRLF
+sd_no_drv:
+        ld      hl, msg_nodrv
+        jp      C_PRTMSG
+
+sd_stop_cmd:
+        call    se_query
+        jr      c, sd_no_drv
+        call    se_stop
+        ld      hl, msg_stopped
+        jp      C_PRTMSG
+
+sd_play_cmd:
+        call    sd_install
+        ret     c
+        call    sd_print_chan
+        ld      b, 0                    ; preset id
+sd_play_lp:
+        push    bc
+        call    se_play
+        ld      hl, 120                 ; 2 s bound per preset
+sd_wait_lp:
+        push    hl
+        call    se_tick                 ; polling drive
+        ld      bc, 2560                ; ~1/60 s busy wait
+sd_delay_lp:
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, sd_delay_lp
+        call    se_status               ; a bit0 = playing
+        and     1
+        jr      z, sd_preset_done
+        pop     hl
+        dec     hl
+        ld      a, h
+        or      l
+        jr      nz, sd_wait_lp
+        jr      sd_preset_done2
+sd_preset_done:
+        pop     hl
+sd_preset_done2:
+        ld      bc, 2560 * 6            ; gap between presets
+sd_gap_lp:
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, sd_gap_lp
+        pop     bc
+        inc     b
+        ld      a, b
+        cp      6
+        jr      nz, sd_play_lp
+        call    se_stop
+        ld      hl, msg_done
+        jp      C_PRTMSG
+
+msg_banner:     db      "SEDRV 1.0 SOUND EFFECT DRIVER", 13, 10, 0
+word_info:      db      "INFO", 0
+word_stop:      db      "STOP", 0
+word_play:      db      "PLAY", 0
+msg_title:      db      "SEDRV ", 0
+msg_chan:       db      "SE CHAN ", 0
+msg_chan2:      db      "SE CHAN ", 0
+msg_playing:    db      " PLAYING ", 0
+msg_nodrv:      db      "NO SEDRV", 13, 10, 0
+msg_stopped:    db      "SEDRV STOPPED", 13, 10, 0
+msg_done:       db      "SE DONE", 13, 10, 0
+msg_usage:      db      "USAGE: G 4000 [INFO|PLAY|STOP]", 13, 10, 0
+
+inst_patches:
+        dw      sp0 + 1 - inst_body
+        dw      sp1 + 1 - inst_body
+        dw      sp2 + 1 - inst_body
+        dw      sp3 + 1 - inst_body
+        dw      sp4 + 1 - inst_body
+        dw      sp5 + 1 - inst_body
+        dw      sp6 + 1 - inst_body
+        dw      sp7 + 1 - inst_body
+        dw      sp8 + 1 - inst_body
+        dw      sp9 + 1 - inst_body
+        dw      sp10 + 1 - inst_body
+        dw      sp11 + 1 - inst_body
+        dw      sp12 + 1 - inst_body
+        dw      sp13 + 1 - inst_body
+        dw      sp14 + 1 - inst_body
+        dw      sp15 + 1 - inst_body
+        dw      sp16 + 1 - inst_body
+        dw      sp17 + 1 - inst_body
+        dw      sp18 + 1 - inst_body
+        dw      sp19 + 1 - inst_body
+        dw      sp20 + 1 - inst_body
+        dw      sp21 + 1 - inst_body
+        dw      sp22 + 1 - inst_body
+        dw      sp23 + 1 - inst_body
+        dw      sp24 + 1 - inst_body
+        dw      sp25 + 1 - inst_body
+        dw      sp26 + 1 - inst_body
+        dw      sp27 + 1 - inst_body
+        dw      sp28 + 1 - inst_body
+        dw      0
+
+inst_name:      db      "SEDRV     "
+inst_magic:     db      "SED"
+
+; ---------------------------------------------------------------
+; Resident body (relocatable, <= INST_BLOCKS*256).
+; Layout: selib.inc. Internal absolute call/jp
+; operands are relocated by the installer patch
+; table; the base is recovered from the call stack
+; into IX. PSG access goes through the core-service
+; layer (RST 08H 80H PSG_REG / 81H PSG_TONE), never
+; ports.
+; ---------------------------------------------------------------
+inst_body:
+se_body:
+        db      "SED", 1                ; magic + version
+        db      2                       ; +4 channel (default 2)
+        db      0                       ; +5 playing
+        db      0                       ; +6 flags (bit0 noise)
+        db      0                       ; +7 current volume
+        dw      0                       ; +8 remaining ticks
+        dw      0                       ; +10 period
+        dw      0                       ; +12 sweep
+        dw      0                       ; +14 length ticks
+        db      0                       ; +16 start volume
+        db      0ffh                    ; +17 preset id
+        dw      0                       ; +18 tick counter
+        ds      12                      ; +20..31 scratch/reserved
+; Interface entry (+32).
+se_iface_stub:
+sp0:    jp      se_iface
+        ds      29                      ; +35..63 reserved
+
+se_iface:
+        push    ix
+        push    iy
+        push    af
+        push    bc
+        push    de
+        push    hl
+sp1:    call    se_self
+se_self:
+        pop     hl
+        ld      de, 65536 - (se_self - se_body)
+        add     hl, de
+        push    hl
+        pop     ix                      ; ix = body base
+        pop     hl
+        pop     de
+        pop     bc
+        pop     af
+        or      a
+        jr      z, se_fn_query
+        cp      1
+sp2:    jp      z, se_fn_play
+        cp      2
+sp3:    jp      z, se_fn_playp
+        cp      3
+sp4:    jp      z, se_fn_stop
+        cp      4
+sp5:    jp      z, se_fn_tick
+        cp      5
+sp6:    jp      z, se_fn_status
+        cp      6
+sp7:    jp      z, se_fn_setchan
+        ld      a, 5
+        jr      se_err
+se_ok:
+        xor     a
+        pop     iy
+        pop     ix
+        ret
+se_err:
+        scf
+        pop     iy
+        pop     ix
+        ret
+; se_ret: return with registers as set, carry clear.
+se_ret:
+        or      a
+        pop     iy
+        pop     ix
+        ret
+se_bad:
+        ld      a, 2
+        jr      se_err
+
+se_fn_query:
+        ld      a, 1                    ; version
+        ld      b, (ix + 4)
+        ld      c, (ix + 5)
+        ld      d, (ix + 17)
+        jr      se_ret
+
+se_fn_status:
+        ld      a, (ix + 5)             ; playing -> bit0
+        ld      b, a
+        ld      a, (ix + 6)             ; noise -> bit1
+        and     1
+        add     a, a
+        or      b
+        ld      b, (ix + 7)             ; current volume
+        ld      c, (ix + 17)            ; preset id
+        ld      l, (ix + 8)
+        ld      h, (ix + 9)             ; remaining ticks
+        jr      se_ret
+
+se_fn_stop:
+sp8:    call    se_stop_core
+        jr      se_ok
+
+; se_stop_core: end the effect, mute the channel
+; when it was playing. Destroys AF/DE.
+se_stop_core:
+        ld      a, (ix + 5)
+        or      a
+        jr      z, se_sc_clear
+sp9:    call    se_mute
+se_sc_clear:
+        ld      (ix + 5), 0
+        ld      (ix + 7), 0
+        ld      (ix + 8), 0
+        ld      (ix + 9), 0
+        ret
+
+; se_mute: volume register of the SE channel = 0.
+; Destroys AF/DE.
+se_mute:
+        ld      a, (ix + 4)
+        add     a, 8
+        ld      e, 0
+        rst     008h
+        db      080h                    ; PSG_REG
+        ret
+
+se_fn_setchan:
+        ld      a, b
+        cp      3
+sp10:   jp      nc, se_bad
+        push    bc
+sp11:   call    se_stop_core
+        pop     bc
+        ld      (ix + 4), b
+        jr      se_ok
+
+; se_fn_play: B = preset id. Last-wins: the new
+; effect replaces any sounding one at once.
+se_fn_play:
+        ld      a, b
+        cp      6
+sp12:   jp      nc, se_bad
+        ld      (ix + 17), b
+        push    ix
+        pop     hl
+        ld      de, se_presets - se_body
+        add     hl, de
+        ld      a, b
+        add     a, a
+        add     a, a
+        add     a, a                    ; id * 8
+        ld      e, a
+        ld      d, 0
+        add     hl, de                  ; hl = preset block
+sp13:   jp      se_load
+
+; se_fn_playp: HL = parameter block. Validated
+; before loading, so a bad block leaves the
+; sounding effect untouched.
+se_fn_playp:
+        ld      a, h
+        or      l
+sp14:   jp      z, se_bad
+        ld      (ix + 22), l
+        ld      (ix + 23), h
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = period
+        inc     hl
+        inc     hl
+        inc     hl                      ; skip sweep
+        ld      a, (hl)
+        inc     hl
+        or      (hl)                    ; length nonzero?
+sp15:   jp      z, se_bad
+        inc     hl
+        ld      a, (hl)                 ; start volume
+        cp      16
+sp16:   jp      nc, se_bad
+        inc     hl
+        ld      a, (hl)                 ; flags
+        and     0feh
+sp17:   jp      nz, se_bad
+        ld      a, (hl)
+        and     1
+        jr      nz, se_pp_noise
+        ld      a, d                     ; tone period 1..4095
+        cp      010h
+sp18:   jp      nc, se_bad
+        ld      a, d
+        or      e
+sp19:   jp      z, se_bad
+        jr      se_pp_ok
+se_pp_noise:
+        ld      a, d                     ; noise period 0..31
+        or      a
+sp20:   jp      nz, se_bad
+        ld      a, e
+        cp      32
+sp21:   jp      nc, se_bad
+se_pp_ok:
+        ld      (ix + 17), 0ffh
+        ld      l, (ix + 22)
+        ld      h, (ix + 23)
+        ; fall through to se_load
+
+; se_load: HL = 8-byte effect block (preset table
+; entry or validated parameter block). Copies it,
+; starts the effect and sounds it immediately.
+se_load:
+        ld      a, (hl)
+        ld      (ix + 10), a
+        inc     hl
+        ld      a, (hl)
+        ld      (ix + 11), a
+        inc     hl
+        ld      a, (hl)
+        ld      (ix + 12), a
+        inc     hl
+        ld      a, (hl)
+        ld      (ix + 13), a
+        inc     hl
+        ld      a, (hl)
+        ld      (ix + 14), a
+        ld      (ix + 8), a
+        inc     hl
+        ld      a, (hl)
+        ld      (ix + 15), a
+        ld      (ix + 9), a
+        inc     hl
+        ld      a, (hl)
+        ld      (ix + 16), a            ; start volume
+        ld      (ix + 7), a             ; current volume
+        inc     hl
+        ld      a, (hl)
+        ld      (ix + 6), a             ; flags
+        ld      (ix + 5), 1             ; playing
+        ; fall through to se_sound, then se_ok
+
+; se_sound: assert the SE channel (period / noise
+; period, mixer bits, volume) through the PSG
+; service. Re-asserted every tick, which is what
+; makes the channel steal hold against BGM note
+; events on the same channel. Destroys AF/BC/DE/HL.
+se_sound:
+        ld      a, (ix + 6)
+        and     1
+        jr      nz, se_snd_noise
+        ld      l, (ix + 10)
+        ld      h, (ix + 11)            ; hl = period
+        ld      e, (ix + 7)             ; volume
+        ld      a, (ix + 4)             ; channel
+        rst     008h
+        db      081h                    ; PSG_TONE (mixer
+sp22:   jp      se_ok                   ; bits preserved)
+se_snd_noise:
+        ld      a, 6
+        ld      e, (ix + 10)            ; noise period
+        rst     008h
+        db      080h                    ; PSG_REG
+        ld      a, (ix + 4)
+        add     a, 8
+        ld      e, (ix + 7)             ; volume
+        rst     008h
+        db      080h
+        ; mixer: tone on for the other channels,
+        ; noise on for the SE channel (MMLDRV's
+        ; recompute convention; see selib.inc)
+        ld      b, (ix + 4)
+        ld      d, 1
+        inc     b
+se_mix_bit:
+        dec     b
+        jr      z, se_mix_have
+        sla     d
+        jr      se_mix_bit
+se_mix_have:                            ; d = 1 << channel
+        ld      a, 007h
+        xor     d                       ; other tone bits
+        ld      e, a
+        ld      a, d
+        add     a, a
+        add     a, a
+        add     a, a                    ; noise bit
+        or      e                       ; bits to clear
+        cpl
+        and     03fh
+        ld      e, a
+        ld      a, 7
+        rst     008h
+        db      080h                    ; PSG_REG mixer
+sp23:   jp      se_ok
+
+; se_fn_tick: one polling tick. The tick counter
+; runs whether or not an effect is sounding.
+se_fn_tick:
+        ld      l, (ix + 18)
+        ld      h, (ix + 19)
+        inc     hl
+        ld      (ix + 18), l
+        ld      (ix + 19), h
+        ld      a, (ix + 5)
+        or      a
+sp24:   jp      z, se_ok
+        ld      l, (ix + 8)
+        ld      h, (ix + 9)
+        dec     hl
+        ld      (ix + 8), l
+        ld      (ix + 9), h
+        ld      a, h
+        or      l
+        jr      nz, se_tick_live
+        ld      (ix + 5), 0             ; effect ended:
+        ld      (ix + 7), 0             ; mute only the SE
+sp25:   call    se_mute                 ; channel; BGM
+sp26:   jp      se_ok
+se_tick_live:                           ; next note event
+        ; period += sweep, clamped to the range
+        ld      l, (ix + 10)
+        ld      h, (ix + 11)
+        ld      e, (ix + 12)
+        ld      d, (ix + 13)
+        add     hl, de
+        ld      a, (ix + 6)
+        and     1
+        jr      nz, se_tick_noise_clamp
+        ld      a, h
+        and     080h
+        jr      nz, se_tick_min         ; went negative
+        ld      a, h
+        cp      010h
+        jr      c, se_tick_store
+        ld      hl, 4095
+        jr      se_tick_store
+se_tick_min:
+        ld      hl, 1
+        jr      se_tick_store
+se_tick_noise_clamp:
+        ld      a, h
+        and     080h
+        jr      nz, se_tick_zero
+        ld      a, h
+        or      a
+        jr      nz, se_tick_max31
+        ld      a, l
+        cp      32
+        jr      c, se_tick_store
+se_tick_max31:
+        ld      hl, 31
+        jr      se_tick_store
+se_tick_zero:
+        ld      hl, 0
+se_tick_store:
+        ld      (ix + 10), l
+        ld      (ix + 11), h
+        ; volume = start * remaining / length
+        ld      hl, 0
+        ld      a, (ix + 16)
+        or      a
+        jr      z, se_tick_vol0
+        ld      b, a
+        ld      e, (ix + 8)
+        ld      d, (ix + 9)             ; de = remaining
+se_tick_mul:
+        add     hl, de
+        djnz    se_tick_mul
+        ld      e, (ix + 14)
+        ld      d, (ix + 15)            ; de = length
+sp27:   call    se_div16                ; hl = volume
+        ld      a, l
+        jr      se_tick_vol
+se_tick_vol0:
+        xor     a
+se_tick_vol:
+        ld      (ix + 7), a
+sp28:   jp      se_sound
+
+; se_div16: HL / DE -> HL quotient. Destroys AF/BC;
+; remainder scratch at +20/+21 (as MMLDRV's).
+se_div16:
+        ld      b, 16
+        xor     a
+        ld      (ix + 20), a
+        ld      (ix + 21), a
+se_div_lp:
+        add     hl, hl
+        ld      a, (ix + 20)
+        rla
+        ld      (ix + 20), a
+        ld      a, (ix + 21)
+        rla
+        ld      (ix + 21), a
+        push    hl
+        ld      l, (ix + 20)
+        ld      h, (ix + 21)
+        or      a
+        sbc     hl, de
+        jr      c, se_div_small
+        ld      (ix + 20), l
+        ld      (ix + 21), h
+        pop     hl
+        inc     l                       ; quotient bit
+        jr      se_div_next
+se_div_small:
+        pop     hl
+se_div_next:
+        djnz    se_div_lp
+        ret
+
+; Preset table: 8-byte effect blocks (period,
+; sweep, length, start volume, flags).
+se_presets:
+        dw      200, 30, 8              ; 0 SHOOT
+        db      12, 0
+        dw      8, 1, 30                ; 1 EXPLODE
+        db      15, 1
+        dw      300, -20, 10            ; 2 PICKUP
+        db      12, 0
+        dw      4, 0, 6                 ; 3 HIT
+        db      14, 1
+        dw      500, -40, 12            ; 4 JUMP
+        db      11, 0
+        dw      239, 0, 6               ; 5 BEEP
+        db      12, 0
+inst_body_end:

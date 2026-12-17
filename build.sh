@@ -117,6 +117,11 @@
 #                     PCG text double buffer +
 #                     differential flip + ep.8
 #                     display list; TOSD, 0x4000)
+#   sedrv.bin         SEDRV sound-effect driver
+#                     installer (TOSD program, load
+#                     0x4000; resident body in the
+#                     MM pool, spec 2.19)
+#   setst.bin         SETST sound-effect driver proof
 #   systst.bin        SYSTST RST 08H system-call layer
 #                     proof (TOSD program, load 0x4000;
 #                     roadmap 247)
@@ -772,6 +777,31 @@ PY
 # untouched).  Packed on fd.d88 with the other
 # proofs: uni3.d88 has 1 free record, GGTST needs 8.
 "$PASMO" src/ggtst.z80 build/ggtst.bin build/ggtst.lst
+# SEDRV / SETST (sound-effect driver, spec 2.19):
+# module-side effect voice separate from MMLDRV,
+# stealing one PSG channel (default 2) with
+# last-wins overwrite, over the PSG core-service
+# layer (250); consumer polling tick. RMM shape,
+# nucleus untouched, plus its proof. Packed on
+# fd.d88 with the other proofs: uni3.d88 has 1
+# free record, SEDRV+SETST need 13. .EPOOL joined
+# fd.d88 with them: the name service lives in
+# .EPOOL (spec 2.8), so without it no resident
+# installer (SEDRV, RMM family) can install when
+# booting from fd.d88 alone.
+"$PASMO" src/sedrv.z80 build/sedrv.bin build/sedrv.lst
+"$PASMO" src/setst.z80 build/setst.bin build/setst.lst
+python3 - <<'PYEOF'
+import re, sys
+lst = open("build/sedrv.lst").read()
+def sym(name):
+    m = re.search(rf"^{name}\s+EQU\s+([0-9A-F]+)H", lst, re.M)
+    return int(m.group(1), 16)
+body = sym("inst_body_end") - sym("inst_body")
+if body > 3 * 256:
+    sys.exit(f"sedrv resident body {body} bytes exceeds 3 pool blocks (768)")
+print(f"sedrv resident body: {body} bytes (3 pool blocks)")
+PYEOF
 python3 - <<'PY'
 import re, sys
 lst = open("build/mmldrv.lst").read()
@@ -1216,6 +1246,7 @@ python3 tools/mkd88 build/bootstub.bin build/fd.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles build/fd.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
+    build/epool.bin .EPOOL 0xd000 \
     build/init.bin .INIT 0x4000 \
     src/INITRC INITRC 0 \
     build/fsmven.bin .FSMVEN 0xefa0 \
@@ -1280,7 +1311,9 @@ python3 tools/putfiles build/fd.d88 --fs1 \
     build/systst.bin SYSTST 0x4000 \
     build/jcontst.bin JCONTST 0x4000 \
     build/rdgtst.bin RDGTST 0x4000 \
-    build/ggtst.bin GGTST 0x4000
+    build/ggtst.bin GGTST 0x4000 \
+    build/sedrv.bin SEDRV 0x4000 \
+    build/setst.bin SETST 0x4000
 # FSMOD frame proof image (spec 3.7.3): product nucleus
 # and front, test-registry veneer, test module/program.
 # Not a published image; run FSMPRF on it in the harness.
