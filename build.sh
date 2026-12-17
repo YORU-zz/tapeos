@@ -168,6 +168,10 @@
 #                     CLIB.A when printf %f arrived;
 #                     on cc2.d88)
 #   cc/LINK.LST       TLINK @LIST for the sample
+#   cc/M4             M4 macro processor (TOSD program,
+#                     load 0x4000; NEWASM front end,
+#                     on fd.d88 with MACRO.M4,
+#                     docs/programs/m4.md)
 #   tapeos.d88        bootable disk image of the M1 program
 #   shell.d88         bootable disk image of the shell
 #   mced.d88          bootable shell disk with the MCED program file
@@ -1281,6 +1285,15 @@ python3 tools/putfiles build/shell.d88 --fs1 \
     build/time.bin TIME 0x4000 \
     build/cal.bin CAL 0x4000 \
     build/diff.bin DIFF 0x4000
+# M4 (macro processor, src/m4*.c via ccbuild) and its
+# NEWASM front-end sample MACRO.M4 ship on fd.d88: the
+# image is about 20 KB (80 records), which would leave
+# cc2.d88 (97 free records, beside the other C tools)
+# with no room for the sample, and tools.d88 /BIN has
+# only 44 free blocks.  fd.d88 has .CFIO (M4 needs it)
+# and TLINK; NEWASM itself stays on uni.d88, so copy
+# M4/MACRO.M4 to the work disk or RAMDISK for the
+# m4 -> NEWASM flow (docs/programs/m4.md).
 python3 tools/mkd88 build/bootstub.bin build/fd.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles build/fd.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
@@ -1360,7 +1373,9 @@ python3 tools/putfiles build/fd.d88 --fs1 \
     build/stdiotst.bin STDIOTST 0x4000 \
     build/sostst.bin SOSTST 0x8000 \
     build/sosgst.bin SOSGST 0x8000 \
-    build/vshoot.bin VSHOOT 0x4000
+    build/vshoot.bin VSHOOT 0x4000 \
+    build/cc/M4 M4 0x4000 \
+    src/MACRO.M4 MACRO.M4 0
 # FSMOD frame proof image (spec 3.7.3): product nucleus
 # and front, test-registry veneer, test module/program.
 # Not a published image; run FSMPRF on it in the harness.

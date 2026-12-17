@@ -217,7 +217,8 @@ def main():
     # the Z80 and WICS versions (docs/programs/
     # c-tools.md); linked below once CLIB.A exists.
     for tu in ["ccat", "cwc", "cgrep", "scmsamp",
-               "cobase", "cobase2"]:
+               "cobase", "cobase2", "m4", "m4b",
+               "m4c", "m4d", "m4e", "m4f"]:
         compile_tu(f"{SRC}/{tu}.c", f"{OBJ}/{tu}.obj")
     # ccrt full (library) and truncated (CC resident:
     # cut the CFIO/signal/exec tail, library-only)
@@ -234,6 +235,18 @@ def main():
          f"{OUT}/ccrt_cc.bin", f"{OUT}/ccrt_cc.lst"])
     mkobj(f"{OUT}/ccrt_cc.bin", f"{OUT}/ccrt_cc.lst",
           f"{OBJ}/ccrt_cc.obj", "ccrt_cc")
+    # ccrt_m4: cut the signal/exec/SCMCORE tail
+    # (M4 needs the CFIO entries but none of
+    # those, and its image must end below the
+    # 0x9000 CFIO pool seat).
+    cut = next(i for i, l in enumerate(lines)
+               if "signal: HOOKSV" in l)
+    open(f"{OUT}/ccrt_m4.z80", "w").write(
+        "".join(lines[:cut - 1]))
+    run([PASMO, f"{OUT}/ccrt_m4.z80",
+         f"{OUT}/ccrt_m4.bin", f"{OUT}/ccrt_m4.lst"])
+    mkobj(f"{OUT}/ccrt_m4.bin", f"{OUT}/ccrt_m4.lst",
+          f"{OBJ}/ccrt_m4.obj", "ccrt_m4")
 
     objs = {tu: parse_obj(f"{OBJ}/{tu}.obj")
             for tu in tus + ["ccrt_cc", "ccrt"]}
@@ -470,15 +483,25 @@ def main():
     for tu, name in [("ccat", "CCAT"), ("cwc", "CWC"),
                      ("cgrep", "CGREP"),
                      ("scmsamp", "SCMSAMP"),
-                     ("cobase", "COBASE")]:
-        # COBASE is two TUs (cobase + cobase2):
-        # one TU hit CC's relocation cap
+                     ("cobase", "COBASE"),
+                     ("m4", "M4")]:
+        # COBASE is two TUs and M4 is six
+        # (m4 + m4b..m4f): one TU hits CC's
+        # relocation cap.  Neither links the C
+        # stdio library (direct CFIO entries
+        # instead; see src/m4.h), so the
+        # archives below pull nothing for either
+        # (M4 carries its own allocator).
         extra = [f"{OBJ}/cobase2.obj"] \
-            if tu == "cobase" else []
+            if tu == "cobase" else \
+            [f"{OBJ}/m4{c}.obj" for c in "bcdef"] \
+            if tu == "m4" else []
+        crt = "ccrt_m4" if tu == "m4" else "ccrt"
         run([sys.executable, TLINK, "--out",
              f"{OUT}/{name}", "--map",
              f"{OUT}/{tu}.map", "--base", "0x4000",
-             f"{OBJ}/ccrt.obj", f"{OBJ}/{tu}.obj"] +
+             f"{OBJ}/{crt}.obj",
+             f"{OBJ}/{tu}.obj"] +
             # SCHEME.A first: SCMLIB.OBJ needs string
             # members from CLIB.A, and TLINK archive
             # pulling does not rescan earlier archives
@@ -489,6 +512,12 @@ def main():
                      os.path.join(OUT, "MATHLIB2.A")])
         tool_sizes[name] = os.path.getsize(
             f"{OUT}/{name}")
+        if tu == "m4":
+            # The image must end below the CFIO
+            # pool seat: loading .CFIO at 0x9000
+            # would overwrite anything past it.
+            assert tool_sizes[name] < 0x5000, \
+                "M4 over the CFIO pool seat"
     # CPP: the standalone preprocessor command.
     # Truncated ccrt_cc runtime (no CFIO tail: CPP
     # streams through the legacy FS services in

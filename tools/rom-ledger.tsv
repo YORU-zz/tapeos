@@ -5,7 +5,7 @@ images/cc2.d88	6ab9cf09f52010d1ea177af507b1af1307a0471e8c6c1094bc06419a217cef7f	
 images/disasm.d88	d0fb3b6377c508574b50555d31c94bf07e689daeded4ae3f6b43cfc8109d6f4a	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 images/edas.d88	68c89581ddddf92539418f99d8fc3eee139b2d98f5dce8c56ff7f7b6c2858380	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 images/ep56.d88	6af896f6c500cbd18d2b7bb31f13aea995f624018e75e82e546d61e6e0f95567	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
-images/fd.d88	2c6889d476d4ebac386c0c9a61e036573b3dd2139412bc76c68599aada942d9a	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
+images/fd.d88	fa41694d7f98d05904f745fab5432f0bf6b8b9f63439ab9c553c8aeb8566239c	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 images/font.d88	d720dc31b6efbb1fc801fa1e24b6ecdaa427d381b514921bc16a5e36a891a96d	本リポジトリのソースから生成したディスクイメージ。漢字グリフとして美咲フォントの BDF から tools/mkfont で変換したデータ（ファイル MISAKI8）を含む	MIT（グリフ部分は美咲フォントのライセンス条件に従います。misaki.txt を参照）	美咲フォント BDF（littlelimit.net、門真なむ氏）
 images/mdv.d88	464debaa65177bcebf195bc54e8bee26c93236162bcc73b2d41dfd8f2169da79	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット。KJDICT として dict/kjdict-s.bin（GPL-2.0-or-later の別ライセンスデータ）を含みます	MIT（KJDICT 部分は GPL-2.0-or-later）	自家生成（辞書は skk-dev/dict 由来）
 images/mced.d88	be96a3ea8c6e66ab4bc538d37b6aa0bf16793b53e4fd9d25982686d08307bca7	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成

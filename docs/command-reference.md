@@ -392,6 +392,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 |---|---|---|---|
 | EDAS | 行エディタ＋アセンブラ | dev.d88、edas.d88 | [programs/edas.md](programs/edas.md) |
 | NEWASM | アセンブラ単体 | uni.d88 | [programs/newasm.md](programs/newasm.md) |
+| M4 | マクロプロセッサ（NEWASM 前段） | fd.d88 | [programs/m4.md](programs/m4.md) |
 | DISASM | 逆アセンブラ | disasm.d88 | [programs/disasm.md](programs/disasm.md) |
 | EDIS | EDAS 内蔵の逆アセンブラ（モジュール） | EDAS に内蔵 | [programs/edis.md](programs/edis.md) |
 | MCED | モードレス Emacs 風エディタ | mced.d88 | [programs/mced.md](programs/mced.md) |
@@ -413,6 +414,12 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 - エディタを持たないアセンブラ単体です。ソース先頭の `TOSOBJ` 擬似命令で TOSOBJ 1 オブジェクト出力になり、`EXT`／`PUB` 宣言・`シンボル±加数`（A16）・`シンボル / 256`（H8）・`シンボル % 256`（L8）再配置が使えます。CC の `-S` 出力はこの形式で、アセンブラ記述モジュールも SAR 経由でライブラリ収録できます。シンボル照合は大文字小文字を区別しませんが最初の綴りを保持し、名前は最大18文字です。`SRC:`（ソースファイル）／`OUT:`（出力ファイル。空欄＝保存なし）の2項目だけを聞いてアセンブルします。起動引数 `g 4000 [ドライブ] ソース名 [[ドライブ] 出力名]` を付けるとプロンプトなしにアセンブルします（出力名を省くと保存しません）。ドライブは `0`＝FD、`1`＝RAMDISK で、ソースと出力で別々に指定できます（混在可、省略時は FD／ソース側。プロンプトでも `SRC: 1 名前` の形で指定できます）。EDAS とは別実装で、EDAS に無い RLD／RRD、ブロック IN／OUT、IM 命令も実装しています。
 - シンボルアリーナとフィックスアップリストは共有プール 4,352 バイト（0x6F00–0x8000）を分け合い、合算上限はアリーナ使用量＋2×フィックスアップ件数 ≦ 4,352 です（EXT／PUB／TOSOBJ 追加でプログラム枠が 0x4000–0x6C00 へ広がった分、ロードマップ190の 6,400 バイトから縮小）。
 - 詳細：[programs/newasm.md](programs/newasm.md)
+
+### M4：マクロプロセッサ
+
+- GNU m4 のサブセットです。主用途は NEWASM の前段で、併録サンプル `MACRO.M4`（PRINT／PUTCH／CRLF／TIMES／CHLOOP の定義集＋使用例）を `g 4000 -o MACRO.Z80 MACRO.M4` で展開し、NEWASM でアセンブルします。`define`／`pushdef`／`popdef`／`undefine`／`ifdef`／`ifelse`／`eval`（四則・剰余・比較・三項・短絡）／`incr`／`decr`／`len`／`substr`／`index`／`include`／`sinclude`／`dnl`／`divert`／`undivert`／`changequote`／`changecom` と `$1`〜`$9`・`$#`・`$@`・`$*`・`$0`、引用符 `` `...' ``、再走査展開に対応します。`format`／`regexp`／`syscmd`／`shift`／`translit` 等は未対応です。
+- 引数形式 `g 4000 [-V] [-Dname[=v]] [-Uname] [-o OUT] [FILE...]` で、標準出力はデータのみ、バナーは `-V` のみです。ファイル名はルート名のみ（階層不可）。`-o` 出力は GRAM バッファ経由（上限 8,192 バイト、FS1 媒体では実質 2,048 バイト。大きな出力は TSCMSH リダイレクト）。ヒープ 2KB のため深い再帰は枯渇します（`fact(4)` 可、`fact(5)` 不可の実測）。
+- 詳細：[programs/m4.md](programs/m4.md)
 
 ### DISASM：逆アセンブラ
 

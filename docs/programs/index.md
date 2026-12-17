@@ -109,6 +109,7 @@
 |---|---|
 | [edas.md](edas.md) | EDAS：行エディタ＋アセンブラ |
 | [newasm.md](newasm.md) | NEWASM：アセンブラ単体 |
+| [m4.md](m4.md) | M4：マクロプロセッサ（NEWASM 前段） |
 | [disasm.md](disasm.md) | DISASM：逆アセンブラ |
 | [edis.md](edis.md) | EDIS：EDAS 内蔵の逆アセンブラ |
 | [mced.md](mced.md) | MCED：モードレス Emacs 風エディタ |
