@@ -15,7 +15,8 @@ UNI DISK 3枚目（`images/uni3.d88`）の空きに収まらないため、
 cc.d88 には CC と `.CC1.OVL`〜`.CCC.OVL`、ランタイム
 `CCRT.OBJ` とライブラリアーカイブ `CLIB.A`
 （`STDIO.OBJ`／`PRINTF.OBJ`／`STRING.OBJ`／
-`STDLIB.OBJ` のメンバー）と `MATHLIB.A`
+`STDLIB.OBJ` のメンバー）と `CLIB2.A`
+（`MALLOC.OBJ`。`malloc` 系。`CLIB.A` の64KB上限で分離）と `MATHLIB.A`
 （`FCORE.OBJ`／`FCORE2.OBJ`。浮動小数点演算と
 `printf %f` 書式化）とヘッダ
 （`STDIO.H`／`STRING.H`／`STDLIB.H`／`MATH.H`）、
@@ -75,7 +76,7 @@ g 4000
 ```
 
 `LINK.LST` は `CCRT.OBJ`／`SAMPLE.OBJ`／`CLIB.A`／
-`MATHLIB.A` の一覧です（`printf` の `%f` 書式化が
+`CLIB2.A`／`MATHLIB.A` の一覧です（`printf` の `%f` 書式化が
 `MATHLIB.A` の `__ftoa` を参照するため）。
 TLINK はアーカイブから必要なメンバーだけを
 引き込みます（[sar.md](sar.md)）。`math.h` の
@@ -154,7 +155,7 @@ scheme を使う場合は `SCHEME.A` をリストへ
 
 生成プログラム用の最小ライブラリを同梱します。
 ランタイム `CCRT.OBJ` は明示リンク、残りは TOSAR 1
-アーカイブ（`CLIB.A`／`MATHLIB.A` は cc.d88、
+アーカイブ（`CLIB.A`／`CLIB2.A`／`MATHLIB.A` は cc.d88、
 `MATHLIB2.A`／`SCHEME.A` は cc2.d88）で、TLINK が
 必要なメンバーだけを引き込みます（[sar.md](sar.md)）。
 詳細は
@@ -176,8 +177,11 @@ scheme を使う場合は `SCHEME.A` をリストへ
   リンクします。
 - `string`：`strlen`／`strcpy`／`strncpy`／`strcat`／
   `strcmp`／`strncmp`／`memcpy`／`memset`／`memcmp`。
-- `stdlib`：`atoi`／`abs`／`exit`／`system`／`exec`／
-  `signal`。`system`／`exec` は成功すると戻りません
+- `stdlib`：`atoi`／`abs`／`malloc`／`calloc`／
+  `realloc`／`free`（`CLIB2.A`）／`exit`／`system`／
+  `exec`／`signal`。ヒープはプログラム像の後ろ
+  （リンカ定義の `__end`）から 0x9000 まで、像が
+  プール席を占める場合は 0xC600 までです。`system`／`exec` は成功すると戻りません
   （子プログラムが呼び出し側を上書きし、終了コードは
   標準シェルへ直接渡ります）。`signal` は SIGINT のみで、
   HOOKSV が常駐している場合だけ使えます。
@@ -198,7 +202,7 @@ CC のソースは `src/cc00.c`〜`src/cc34.c` と `src/cc.h`、
 `src/hostplat.c`（ホスト）、オーバーレイ管理
 `src/ccovl.c`、ランタイム `src/ccrt.z80`、ライブラリ
 `src/stdio.c`／`src/printf.c`／`src/string.c`／
-`src/stdlib.c`／`src/scheme.c`／`src/fcore.c`／
+`src/stdlib.c`／`src/malloc.c`／`src/scheme.c`／`src/fcore.c`／
 `src/fcore2.c`／`src/math.c`／`src/math2.c`／
 `src/math3.c` とヘッダ5本です。
 

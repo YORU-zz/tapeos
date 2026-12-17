@@ -137,6 +137,9 @@
 #   cc/CCRT.OBJ       CC runtime object (linked explicitly)
 #   cc/CLIB.A         CC library archive (STDIO/PRINTF/
 #                     STRING/STDLIB members)
+#   cc/CLIB2.A        CC library archive 2 (MALLOC member;
+#                     split from CLIB.A at the 64 KB
+#                     archive limit)
 #   cc/MATHLIB.A      float core archive (FCORE/FCORE2;
 #                     float arithmetic and printf %f
 #                     formatting; printf programs link it)
@@ -1430,6 +1433,7 @@ tools/putfiles build/cc.d88 --fs1 \
     build/cc/CCC.OVL .CCC.OVL 0xc000 \
     build/cc/CCRT.OBJ CCRT.OBJ 0 \
     build/cc/CLIB.A CLIB.A 0 \
+    build/cc/CLIB2.A CLIB2.A 0 \
     build/cc/MATHLIB.A MATHLIB.A 0 \
     build/cc/LINK.LST LINK.LST 0 \
     src/stdio.h STDIO.H 0 \
@@ -1837,6 +1841,7 @@ build/time.bin /BIN/TIME 0x4000
 build/cal.bin /BIN/CAL 0x4000
 build/tshell.bin /BIN/TISH 0x4000
 build/cc/CLIB.A /LIB/CLIB.A 0
+build/cc/CLIB2.A /LIB/CLIB2.A 0
 src/stdio.h /LIB/STDIO.H 0
 src/string.h /LIB/STRING.H 0
 src/stdlib.h /LIB/STDLIB.H 0

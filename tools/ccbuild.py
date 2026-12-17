@@ -128,7 +128,8 @@ def main():
         [f"{SRC}/hostplat.c"])
     tus = [f"cc{i:02d}" for i in range(35)] + \
         ["tosplat", "toscold", "ccovl", "stdio", "printf",
-         "string", "stdlib", "scheme", "fcore", "fcore2",
+         "string", "stdlib", "malloc", "scheme",
+         "fcore", "fcore2",
          "math", "math2", "math3"]
     for tu in tus:
         run([f"{OUT}/cc_host", f"{SRC}/{tu}.c",
@@ -357,6 +358,13 @@ def main():
     # all four members would exceed 64 KB in one.
     # Float arithmetic alone needs only MATHLIB.A;
     # the math.h functions are in MATHLIB2.A.
+    # malloc is its own archive: CLIB.A is within
+    # 6.5 KB of the 64 KB limit and MALLOC.OBJ is
+    # about 9.4 KB of object text (the SCHEME.A /
+    # MATHLIB2.A split precedent).  LINK.LST names
+    # it; TLINK pulls it only when referenced.
+    write_archive("CLIB2.A",
+                  [("malloc", "MALLOC.OBJ")])
     write_archive("MATHLIB.A",
                   [("fcore", "FCORE.OBJ"),
                    ("fcore2", "FCORE2.OBJ")])
@@ -372,7 +380,8 @@ def main():
     # names only archives on that disk (MATHLIB2.A
     # is on cc2.d88; add it for math.h functions).
     open(os.path.join(OUT, "LINK.LST"), "w").write(
-        "CCRT.OBJ\nSAMPLE.OBJ\nCLIB.A\nMATHLIB.A\n")
+        "CCRT.OBJ\nSAMPLE.OBJ\nCLIB.A\nCLIB2.A\n"
+        "MATHLIB.A\n")
     # link the C tools at 0x4000 (CCRT + tool + CLIB.A
     # pull), the same shape an on-machine build makes
     tool_sizes = {}
@@ -389,6 +398,7 @@ def main():
              f"{OUT}/{tu}.map", "--base", "0x4000",
              f"{OBJ}/ccrt.obj", f"{OBJ}/{tu}.obj"] +
             extra + [os.path.join(OUT, "CLIB.A"),
+                     os.path.join(OUT, "CLIB2.A"),
                      os.path.join(OUT, "MATHLIB.A"),
                      os.path.join(OUT, "MATHLIB2.A"),
                      os.path.join(OUT, "SCHEME.A")])

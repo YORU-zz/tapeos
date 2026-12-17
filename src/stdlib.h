@@ -36,6 +36,20 @@
  * with signal(SIGINT, SIG_DFL) or exit before
  * returning from main, or KEYIN would point into the
  * dead program image.
+ *
+ * malloc/calloc/realloc/free: the heap is the free
+ * main memory after the program image (from the
+ * linker-defined __end up to 0x9000, or 0xC600 when
+ * the image already occupies the 0x9000 pool seat;
+ * see malloc.c).  They live in CLIB2.A (MALLOC.OBJ),
+ * split from CLIB.A at the 64 KB archive limit, so
+ * the link list needs CLIB2.A as well (LINK.LST
+ * has it).  Failures return NULL; errno is not set.
+ * realloc may move the block, realloc(p, 0) frees
+ * and returns NULL, and a failed realloc leaves
+ * the old block untouched.  Setting __malloc_limit
+ * before the first allocation raises (or lowers)
+ * the heap top; later changes are ignored.
  */
 #ifndef STDLIB_H
 #define STDLIB_H
@@ -48,6 +62,12 @@
 #define EXIT_FAILURE 1
 
 extern int errno;
+
+void *malloc(int n);
+void *calloc(int count, int size);
+void *realloc(void *p, int n);
+void free(void *p);
+extern int __malloc_limit;
 
 int atoi(char *s);
 int abs(int n);

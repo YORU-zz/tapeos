@@ -25,7 +25,10 @@
 # computes V = value(SYM) + ADDEND and writes A16 (16-bit little
 # endian), H8 (high byte) or L8 (low byte) at the module's placed
 # base + off.  The pseudo-symbol @SEG names the module's own
-# placed base.  See OBJECT.md for the format.
+# placed base.  The linker also defines __end (the first
+# address past the highest placed module) unless a module
+# defines it; the C library heap starts there.  See
+# OBJECT.md for the format.
 
 import sys
 
@@ -130,6 +133,12 @@ def link(modules, placements):
                     raise LinkError("duplicate public symbol %s"
                                     % name)
                 globals_[name] = val
+
+    if "__end" not in globals_:
+        ends = [placements[id(mod)] + len(mod.data)
+                for mod in modules if mod.data]
+        globals_["__end"] = max(ends) if ends else max(
+            placements[id(mod)] for mod in modules)
 
     def resolve(mod, sym):
         if sym == "@SEG":

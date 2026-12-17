@@ -1241,7 +1241,7 @@ pg_mod:
         ld      a, (cur_i)
         ld      hl, in_count
         cp      (hl)
-        ret     nc
+        jp      nc, pg_end
         ld      hl, 0
         ld      (pg_symcnt), hl
         call    load_cur
@@ -1289,6 +1289,21 @@ pg_maxok:
         ld      hl, cur_i
         inc     (hl)
         jr      pg_mod
+; pg_end: define __end = lk_hi (first address past
+; the highest placed module) unless a module
+; already defines it; the C library heap starts
+; there.  Host tlink.py does the same.
+pg_end:
+        ld      hl, kw_imgend
+        ld      (sym_name), hl
+        call    use_globals
+        call    sym_find
+        ret     nc              ; module-defined: keep
+        ld      hl, (lk_hi)
+        ld      (sym_val), hl
+        xor     a
+        ld      (sym_dupmode), a
+        jp      sym_insert
 
 ; parse_sym_line: after "SYM": name value kind.
 ; Sets (sym_name) token ptr, (sym_off), (sym_kind)
@@ -2730,6 +2745,7 @@ kw_a16:         db      "A16", 0
 kw_h8:          db      "H8", 0
 kw_l8:          db      "L8", 0
 kw_seg:         db      "@SEG", 0
+kw_imgend:      db      "__end", 0
 
 err_sp:         dw      0
 lk_argc:        db      0
