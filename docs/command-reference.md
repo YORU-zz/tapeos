@@ -492,6 +492,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | MATCH3 | Match 3 tiles Unlimited（マッチスリー、PCG／MML最初の消費者） | uni3.d88 | [programs/match3.md](programs/match3.md) |
 | GGTST | GGDRV ゲーム専用グラフィックライブラリ（PCGダブルバッファ）の実証 | fd.d88 | [programs/ggdrv.md](programs/ggdrv.md) |
 | SEDRV／SETST | 効果音ドライバ（MMLとは別系統、後勝ち上書き、BGM共存仲裁）と実証 | fd.d88 | [programs/sedrv.md](programs/sedrv.md) |
+| VSHOOT | 縦スクロールシューティング（原作第21話、GGDRV＋SEDRV消費者、2本目の展示ゲーム） | fd.d88 | [programs/vshoot.md](programs/vshoot.md) |
 | .CFIO／CFIOTST | 共通ファイルサービス（版3：上限指定可能な並行オープン）と実証 | fd.d88 ほか | [programs/cfiotst.md](programs/cfiotst.md) |
 | RDGTST | GRAM 合成 RAMDISK（`i g`）の境界ブロック実証 | fd.d88 | [programs/rdgtst.md](programs/rdgtst.md) |
 | RAYDEMO | bf16 演算ライブラリ（原作第41話）のレイトレーシング・デモと自己検証 | uni3.d88 | [programs/raydemo.md](programs/raydemo.md) |
@@ -710,6 +711,13 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 - GGDRV（`src/ggdrv.inc`）はゲームが取り込む消費者側ライブラリで、PCGテキスト画面のダブルバッファ＋差分描画（原作第20話の構成）と表示リスト解釈（第8話形式）を提供します。常駐モジュールではなく、核・SYSVERは不変です。
 - `r ggtst` → `g 4000` で面構成デモ、`g 4000 TEST` で自己検証（`GGTST TEST PASS`、証拠0xE680「GGT1」）です。fd.d88に収録（uni3.d88の空き1レコードに8レコードが入らないため）。
 - 詳細：[programs/ggdrv.md](programs/ggdrv.md)
+
+### VSHOOT：縦スクロールシューティング
+
+- 原作第21話の縦シューティングの再現で、MATCH3 に続く2本目の展示ゲームです。描画20fps（3フレームで1描画）、自機は2ドット単位移動＋専用描画、敵座標は固定小数点（整数11ビット＋小数5ビット、GRAMアドレス形式合わせ）、効果音は3フレーム毎にパターンを進める簡易PSGドライバ形（SEDRV ティックをロジック1回に1回、後勝ち上書き）です。面構成は第20話の320×200・左240×200ゲーム＋右80×200スコアで、GGDRV のダブルバッファ＋差分描画を使います。
+- PCG字形は `PCG_DEF` で定義を試み、素のX1（定義済み失敗）では内蔵グリフ＋色の代替表示に落ちます。SEDRV常駐時のみ効果音（発射／撃墜／被弾／レベルアップ）、無ければ無音です。敵3種・敵弾・残機3・スコア・レベル制は再現側の味付けです。
+- `r vshoot` → `g 4000` で起動（SPACE開始、矢印／HJKL移動、SPACE発射、M消音、Q終了）、`g 4000 TEST` で自己検証（`VSHOOT TEST PASS`、証拠0xE680「VST1」）、`g 4000 AUTO` でスクリプト再生デモです。fd.d88に収録（UNI系に空きが無く、SEDRVと同じ盤で1枚完結するため）。
+- 詳細：[programs/vshoot.md](programs/vshoot.md)
 
 ### CALC：表計算
 

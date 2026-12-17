@@ -1,0 +1,2326 @@
+; vshoot.z80 - VSHOOT: vertical-scrolling shooter
+; (novel ep.21, queue q-20261217-093010-180).
+; TOSD program, load 0x4000, X1 only.  The second
+; exhibit game, after MATCH3.
+;
+; Built on the two game layers that landed for it:
+; GGDRV (src/ggdrv.inc, PCG text double buffer +
+; differential flip) for drawing and SEDRV
+; (src/selib.inc) for sound effects.  Without
+; SEDRV resident the game is silent (every se_*
+; call is the defined failure carry + A = 1).
+;
+; Novel reproduction (ep.21, survey b02-findings;
+; layout from ep.20 via GGDRV):
+;   - 20 fps drawing: one logic/draw step every
+;     three 1/60 s frames.
+;   - The player ship moves in 2-dot units and
+;     has a dedicated draw routine (draw_player):
+;     its x/y are dot coordinates stepped by 2,
+;     and the nose glyph is chosen by the 2-dot
+;     sub-cell offset (four PCG patterns shifted
+;     0/2/4/6 dots when PCG definition works;
+;     leaning built-in glyphs as the substitute).
+;   - Enemy coordinates are fixed point, integer
+;     11 bits + fraction 5 bits, the format the
+;     novel chose to match the X1 GRAM address
+;     form.  Here the integer part is the dot
+;     coordinate (320x200 field) and the fraction
+;     is 1/32 dot; rendering extracts the cell.
+;   - Sound effects are the simple PSG driver
+;     shape: the SE pattern advances once per
+;     three frames (se_tick once per logic step),
+;     last-wins overwrite (SEDRV's rule).
+;   - 320x200, left 240x200 game + right 80x200
+;     score area (30x25 + 10x25 text cells).
+; Taste (ours, no novel description): enemy
+; kinds/HP/speeds, spawn cadence, enemy shots,
+; lives/score/level rules, starfield, keys, the
+; AUTO demo and the TEST self-check.
+;
+; PCG: glyphs are defined through gg_pcg_def
+; (PCG layer, RST 08H 90H).  On the stock X1 that
+; is the defined failure, so the game falls back
+; to built-in glyphs in colour (MATCH3's shape);
+; geometry and rules are identical either way.
+;
+; Run: R VSHOOT, then G 4000.  For sound, install
+; SEDRV first (N I, R SEDRV, G 4000; same disk).
+; G 4000 TEST runs the self-test (deterministic
+; logic simulation + evidence block at 0xE680
+; "VST1") and returns.  G 4000 AUTO plays a
+; scripted demo (about 10 s) and returns.  -V
+; prints the banner only.  Argument forms run to
+; completion with no interactive input (82).
+; Keys: arrows / HJKL / WASD move, SPACE/Z/X
+; fire, M mute, Q/ESC quit.
+;
+; The GGDRV double buffer lives at 0x7000
+; (4*40*25 = 4000 bytes of work RAM), outside
+; the program image; the binary must end below
+; 0x7000 (build.sh checks the listing).
+;
+; Assemble from the tapeos/ directory.
+
+IOCS_BASE       equ     0e400h
+C_INKEY         equ     IOCS_BASE + 3 * 0
+C_CONOUT        equ     IOCS_BASE + 3 * 2
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+C_CRLF          equ     IOCS_BASE + 3 * 4
+C_CLRSCR        equ     IOCS_BASE + 3 * 6
+C_ARGADR        equ     IOCS_BASE + 3 * 32
+SYS_DISP_INFO   equ     061h
+SYS_DISP_MODE   equ     062h
+EVID            equ     0e680h
+GG_BUF          equ     07000h
+GAME_W          equ     30              ; cells
+GAME_H          equ     25
+ENEMY_N         equ     12
+ENEMY_SZ        equ     10
+BULLET_N        equ     8
+ESHOT_N         equ     8
+STAR_N          equ     24
+PCG_BASE        equ     0a0h            ; first glyph code
+PCG_N           equ     10              ; glyphs defined
+
+        org     04000h
+        jp      vs_main
+
+        include "src/arglib.inc"
+        include "src/veropt.inc"
+        include "src/nmlib.inc"
+        include "src/selib.inc"
+        include "src/ggdrv.inc"
+
+vs_main:
+        call    ver_check               ; -V/--version?
+        ret     c                       ; banner only
+        call    get_argc
+        or      a
+        jp      z, vs_play
+        cp      1
+        jr      nz, vs_usage
+        xor     a
+        call    arg_nth                 ; hl = argv[0]
+        ld      de, word_test
+        call    vc_eq                   ; (veropt.inc)
+        jp      z, vs_test
+        xor     a
+        call    arg_nth
+        ld      de, word_test_lc
+        call    vc_eq
+        jp      z, vs_test
+        xor     a
+        call    arg_nth
+        ld      de, word_auto
+        call    vc_eq
+        jp      z, vs_auto
+        xor     a
+        call    arg_nth
+        ld      de, word_auto_lc
+        call    vc_eq
+        jp      z, vs_auto
+vs_usage:
+        ld      hl, msg_usage
+        call    C_PRTMSG
+        ld      a, 1
+        jp      set_exit
+word_test:      db      "TEST", 0
+word_test_lc:   db      "test", 0
+word_auto:      db      "AUTO", 0
+word_auto_lc:   db      "auto", 0
+msg_usage:      db      "USAGE: VSHOOT [TEST|AUTO]", 13, 10, 0
+msg_banner:     db      "VSHOOT - VERTICAL SHOOTER (EP.21)", 13, 10, 0
+
+; set_exit: a = exit code -> ARGBUF+63, then ret.
+set_exit:
+        push    af
+        call    C_ARGADR
+        ld      de, 63
+        add     hl, de
+        pop     af
+        ld      (hl), a
+        ret
+
+; ---------------------------------------------------------------
+; Screen / device setup
+; ---------------------------------------------------------------
+; setup_screen: remember width, force 40 columns
+; (320x200), init the GGDRV buffer over 40x25.
+setup_screen:
+        rst     008h
+        db      SYS_DISP_INFO           ; b = columns
+        ld      a, b
+        ld      (prev_width), a
+        cp      40
+        jr      z, ss_init
+        ld      a, 40
+        rst     008h
+        db      SYS_DISP_MODE
+ss_init:
+        ld      bc, 40 * 256 + 25
+        ld      de, 0
+        ld      hl, GG_BUF
+        call    gg_init
+        ret
+
+; restore_screen: back to the remembered width,
+; clear, print the final score line.
+restore_screen:
+        call    se_stop                 ; silence (carry ok)
+        ld      a, (prev_width)
+        cp      40
+        jr      z, rs_same
+        rst     008h
+        db      SYS_DISP_MODE
+rs_same:
+        call    C_CLRSCR
+        ld      hl, msg_final
+        call    C_PRTMSG
+        ld      hl, (score)
+        call    print_num5
+        call    C_CRLF
+        ret
+msg_final:      db      "VSHOOT SCORE ", 0
+
+; pcg_setup: define PCG_N glyphs from pcg_patterns
+; at PCG_BASE.  pcg_ok = 1 only if every definition
+; succeeds; the stock X1 defined failure leaves 0
+; and the fallback glyphs are used.  pcg_carry
+; records the first definition's carry for TEST.
+pcg_setup:
+        xor     a
+        ld      (pcg_ok), a
+        ld      (pcg_carry), a
+        ld      (vs_idx), a
+ps_loop:
+        ld      a, (vs_idx)
+        cp      PCG_N
+        jr      nc, ps_done
+        add     a, a
+        add     a, a
+        add     a, a                    ; idx*8
+        ld      c, a
+        ld      b, 0
+        ld      hl, pcg_patterns
+        add     hl, bc
+        ld      a, (vs_idx)
+        add     a, PCG_BASE
+        call    gg_pcg_def
+        jr      c, ps_fail
+        ld      hl, vs_idx
+        inc     (hl)
+        jr      ps_loop
+ps_done:
+        ld      a, 1
+        ld      (pcg_ok), a
+        ret
+ps_fail:
+        ld      a, 1
+        ld      (pcg_carry), a
+        ret
+
+; se_setup: se_ok = 1 when SEDRV answers query.
+se_setup:
+        xor     a
+        ld      (se_ok), a
+        ld      (se_carry), a
+        call    se_query
+        jr      c, se_absent
+        ld      a, 1
+        ld      (se_ok), a
+        ret
+se_absent:
+        ld      a, 1
+        ld      (se_carry), a
+        ret
+
+; play_se: b = preset id.  Silent when SEDRV is
+; absent or muted; last-wins is SEDRV's rule.
+play_se:
+        ld      a, (se_ok)
+        or      a
+        ret     z
+        ld      a, (muted)
+        or      a
+        ret     nz
+        jp      se_play
+
+; tick_se: advance the SE pattern once.  Called
+; once per logic step = once per three frames,
+; the novel's simple-PSG-driver cadence.
+tick_se:
+        ld      a, (se_ok)
+        or      a
+        ret     z
+        jp      se_tick
+
+; ---------------------------------------------------------------
+; Interactive game
+; ---------------------------------------------------------------
+vs_play:
+        call    setup_screen
+        call    pcg_setup
+        call    se_setup
+        xor     a
+        ld      (muted), a
+        call    title_screen            ; carry = quit
+        jr      c, vs_exit0
+vs_new_game:
+        call    game_init
+vs_loop:
+        call    clear_input
+        call    gg_vsync                ; frame 1 of 3
+        call    poll_input
+        call    gg_vsync                ; frame 2 of 3
+        call    poll_input
+        call    gg_vsync                ; frame 3 of 3
+        call    poll_input
+        ld      a, (in_quit)
+        or      a
+        jr      nz, vs_exit
+        ld      a, (in_mute)
+        or      a
+        jr      z, vs_step
+        ld      a, (muted)              ; toggle mute
+        xor     1
+        ld      (muted), a
+        or      a
+        jr      z, vs_step
+        call    se_stop
+vs_step:
+        call    step_game               ; 20 fps logic
+        call    tick_se                 ; SE pattern step
+        call    render_game
+        call    gg_flip
+        ld      a, (game_over)
+        or      a
+        jr      z, vs_loop
+        call    gameover_screen         ; carry = quit
+        jr      c, vs_exit
+        jr      vs_new_game
+vs_exit:
+        call    restore_screen
+vs_exit0:
+        xor     a
+        jp      set_exit
+
+; title_screen: draw title, wait SPACE/ENTER to
+; start (rng seeded from the wait), Q/ESC quits.
+title_screen:
+        call    render_title
+        call    gg_flip
+        call    drain_keys
+ts_wait:
+        call    gg_vsync
+        ld      hl, (rng)               ; seed entropy
+        inc     hl
+        ld      (rng), hl
+        call    C_INKEY
+        or      a
+        jr      z, ts_wait
+        cp      'q'
+        jr      z, ts_quit
+        cp      'Q'
+        jr      z, ts_quit
+        cp      01bh
+        jr      z, ts_quit
+        cp      ' '
+        jr      z, ts_start
+        cp      00dh
+        jr      z, ts_start
+        jr      ts_wait
+ts_start:
+        call    drain_keys
+        or      a
+        ret
+ts_quit:
+        scf
+        ret
+
+; gameover_screen: same wait; SPACE = retry.
+gameover_screen:
+        call    render_game             ; final field
+        ld      de, 9 * 256 + 11
+        ld      c, 7
+        ld      hl, msg_over
+        call    gg_text
+        ld      de, 6 * 256 + 13
+        ld      c, 6
+        ld      hl, msg_retry
+        call    gg_text
+        call    gg_flip
+        call    drain_keys
+        jr      ts_wait
+
+; drain_keys: wait until no key is down.
+drain_keys:
+        call    gg_vsync
+        call    C_INKEY
+        or      a
+        jr      nz, drain_keys
+        ret
+
+; ---------------------------------------------------------------
+; Input: poll_input ORs one INKEY sample into the
+; in_* flags (sampled on each of the 3 frames, so
+; a tap between logic steps is not lost; held
+; keys keep the flag set).
+; ---------------------------------------------------------------
+clear_input:
+        xor     a
+        ld      (in_left), a
+        ld      (in_right), a
+        ld      (in_up), a
+        ld      (in_down), a
+        ld      (in_fire), a
+        ld      (in_quit), a
+        ld      (in_mute), a
+        ret
+
+poll_input:
+        call    C_INKEY
+        cp      'm'
+        jr      z, pi_key
+        cp      'M'
+        jr      z, pi_key
+        push    af
+        xor     a
+        ld      (mute_held), a
+        pop     af
+pi_key:
+        or      a
+        ret     z
+        cp      01dh                    ; left arrow
+        jr      z, pi_left
+        cp      'h'
+        jr      z, pi_left
+        cp      'H'
+        jr      z, pi_left
+        cp      'a'
+        jr      z, pi_left
+        cp      'A'
+        jr      z, pi_left
+        cp      01ch                    ; right arrow
+        jr      z, pi_right
+        cp      'l'
+        jr      z, pi_right
+        cp      'L'
+        jr      z, pi_right
+        cp      'd'
+        jr      z, pi_right
+        cp      'D'
+        jr      z, pi_right
+        cp      01eh                    ; up arrow
+        jr      z, pi_up
+        cp      'k'
+        jr      z, pi_up
+        cp      'K'
+        jr      z, pi_up
+        cp      'w'
+        jr      z, pi_up
+        cp      'W'
+        jr      z, pi_up
+        cp      01fh                    ; down arrow
+        jr      z, pi_down
+        cp      'j'
+        jr      z, pi_down
+        cp      'J'
+        jr      z, pi_down
+        cp      's'
+        jr      z, pi_down
+        cp      'S'
+        jr      z, pi_down
+        cp      ' '
+        jr      z, pi_fire
+        cp      'z'
+        jr      z, pi_fire
+        cp      'Z'
+        jr      z, pi_fire
+        cp      'x'
+        jr      z, pi_fire
+        cp      'X'
+        jr      z, pi_fire
+        cp      00dh
+        jr      z, pi_fire
+        cp      'q'
+        jr      z, pi_quit
+        cp      'Q'
+        jr      z, pi_quit
+        cp      01bh
+        jr      z, pi_quit
+        cp      'm'
+        jr      z, pi_mute_edge
+        cp      'M'
+        jr      z, pi_mute_edge
+        ret
+pi_left:
+        ld      a, 1
+        ld      (in_left), a
+        ret
+pi_right:
+        ld      a, 1
+        ld      (in_right), a
+        ret
+pi_up:
+        ld      a, 1
+        ld      (in_up), a
+        ret
+pi_down:
+        ld      a, 1
+        ld      (in_down), a
+        ret
+pi_fire:
+        ld      a, 1
+        ld      (in_fire), a
+        ret
+pi_quit:
+        ld      a, 1
+        ld      (in_quit), a
+        ret
+; mute is edge-triggered: only when the previous
+; sample was not M (prev_key), so holding M does
+; not strobe the toggle every logic step.
+pi_mute_edge:
+        ld      a, (mute_held)
+        or      a
+        ret     nz
+        ld      a, 1
+        ld      (mute_held), a
+        ld      (in_mute), a
+        ret
+
+; ---------------------------------------------------------------
+; Game state and logic (20 fps step)
+; ---------------------------------------------------------------
+; game_init: fresh game.  Player dot coords start
+; centred near the bottom; stars scattered.
+game_init:
+        ld      hl, 0
+        ld      (score), hl
+        ld      (frame_no), hl
+        xor     a
+        ld      (kills), a
+        ld      (game_over), a
+        ld      (invuln), a
+        ld      (fire_cd), a
+        ld      (spawn_t), a
+        ld      a, 3
+        ld      (lives), a
+        ld      a, 1
+        ld      (level), a
+        ld      a, 120                  ; player x dot
+        ld      (player_x), a           ; (cell 15)
+        ld      a, 176                  ; player y dot
+        ld      (player_y), a           ; (cell 22)
+        ld      hl, enemies
+        ld      bc, ENEMY_N * ENEMY_SZ
+        call    zero_mem
+        ld      hl, bullets
+        ld      bc, BULLET_N * 4
+        call    zero_mem
+        ld      hl, eshots
+        ld      bc, ESHOT_N * 4
+        call    zero_mem
+        ; stars: x = (i*7+3) mod 30, y = (i*37) mod 200
+        ld      hl, stars
+        ld      b, STAR_N
+        xor     a
+        ld      (vs_idx), a
+gi_star:
+        ld      a, (vs_idx)
+        ld      c, a
+        add     a, a
+        add     a, a
+        add     a, a
+        sub     c                        ; i*7
+        add     a, 3
+gi_star_x:
+        cp      GAME_W
+        jr      c, gi_star_xok
+        sub     GAME_W
+        jr      gi_star_x
+gi_star_xok:
+        ld      (hl), a
+        inc     hl
+        ld      a, (vs_idx)
+        ld      c, a
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a                    ; i*32
+        ld      d, a
+        ld      a, c
+        add     a, a
+        add     a, a
+        add     a, c                    ; i*5
+        add     a, d                    ; i*37
+gi_star_y:
+        cp      200
+        jr      c, gi_star_yok
+        sub     200
+        jr      gi_star_y
+gi_star_yok:
+        ld      (hl), a
+        inc     hl
+        ld      a, (vs_idx)
+        inc     a
+        ld      (vs_idx), a
+        djnz    gi_star
+        ret
+
+; zero_mem: hl = ptr, bc = count.
+zero_mem:
+        ld      (hl), 0
+        inc     hl
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, zero_mem
+        ret
+
+; step_game: one 20 fps logic step.  Input flags
+; in_* are read; rendering and SE tick are the
+; caller's (TEST drives this directly).
+step_game:
+        ld      hl, (frame_no)
+        inc     hl
+        ld      (frame_no), hl
+        call    move_player
+        call    fire_bullet
+        call    spawn_enemy
+        call    move_bullets
+        call    move_enemies
+        call    enemy_fire
+        call    move_eshots
+        call    collide
+        call    scroll_stars
+        ld      a, (invuln)
+        or      a
+        ret     z
+        dec     a
+        ld      (invuln), a
+        ret
+
+; move_player: 2-dot units (novel), clamped to
+; x dot 8..224 (cells 1..28), y dot 112..176
+; (cells 14..22).
+move_player:
+        ld      a, (in_left)
+        or      a
+        jr      z, mp_right
+        ld      a, (player_x)
+        cp      10
+        jr      c, mp_right
+        sub     2
+        ld      (player_x), a
+mp_right:
+        ld      a, (in_right)
+        or      a
+        jr      z, mp_up
+        ld      a, (player_x)
+        cp      223
+        jr      nc, mp_up
+        add     a, 2
+        ld      (player_x), a
+mp_up:
+        ld      a, (in_up)
+        or      a
+        jr      z, mp_down
+        ld      a, (player_y)
+        cp      114
+        jr      c, mp_down
+        sub     2
+        ld      (player_y), a
+mp_down:
+        ld      a, (in_down)
+        or      a
+        ret     z
+        ld      a, (player_y)
+        cp      175
+        ret     nc
+        add     a, 2
+        ld      (player_y), a
+        ret
+
+; player_cell: -> d = player cell x, e = cell y.
+player_cell:
+        ld      a, (player_x)
+        srl     a
+        srl     a
+        srl     a
+        ld      d, a
+        ld      a, (player_y)
+        srl     a
+        srl     a
+        srl     a
+        ld      e, a
+        ret
+
+; fire_bullet: cooldown 4 steps; bullet starts
+; one cell above the nose, in the player column.
+fire_bullet:
+        ld      a, (fire_cd)
+        or      a
+        jr      z, fb_try
+        dec     a
+        ld      (fire_cd), a
+        ret
+fb_try:
+        ld      a, (in_fire)
+        or      a
+        ret     z
+        ld      hl, bullets
+        ld      b, BULLET_N
+fb_scan:
+        ld      a, (hl)
+        or      a
+        jr      z, fb_put
+        ld      de, 4
+        add     hl, de
+        djnz    fb_scan
+        ret                             ; all busy
+fb_put:
+        ld      (hl), 1
+        inc     hl
+        call    player_cell             ; d=x, e=y
+        ld      (hl), d
+        inc     hl
+        dec     e
+        ld      (hl), e
+        ld      a, 4
+        ld      (fire_cd), a
+        ld      b, SE_SHOOT
+        jp      play_se
+
+; spawn_enemy: timer counts down; interval
+; shrinks with level (34 - 2*level, min 12).
+; Kind by rng: mostly 0, sometimes 1, rarely 2.
+spawn_enemy:
+        ld      a, (spawn_t)
+        or      a
+        jr      z, sp_go
+        dec     a
+        ld      (spawn_t), a
+        ret
+sp_go:
+        ld      a, (level)
+        add     a, a
+        ld      c, a
+        ld      a, 34
+        sub     c
+        cp      12
+        jr      nc, sp_int
+        ld      a, 12
+sp_int:
+        ld      (spawn_t), a
+        ld      hl, enemies
+        ld      b, ENEMY_N
+sp_scan:
+        ld      a, (hl)
+        or      a
+        jr      z, sp_put
+        ld      de, ENEMY_SZ
+        add     hl, de
+        djnz    sp_scan
+        ret                             ; field full
+sp_put:
+        push    hl                      ; slot
+        call    rand16
+        ld      a, l
+        and     0fh                     ; kind roll
+        cp      2
+        jr      c, sp_kind2
+        cp      6
+        jr      c, sp_kind1
+        xor     a
+        jr      sp_kind
+sp_kind1:
+        ld      a, 1
+        jr      sp_kind
+sp_kind2:
+        ld      a, 2
+sp_kind:
+        ld      (vs_kind), a
+        ld      a, 28
+        call    rand_mod                ; 0..27
+        inc     a                       ; cell 1..28
+        ld      (vs_cell), a
+        pop     hl
+        ld      (hl), 1                 ; active
+        inc     hl
+        ld      a, (vs_kind)
+        ld      (hl), a                 ; kind
+        inc     hl
+        inc     a                       ; hp = kind+1
+        ld      (hl), a
+        inc     hl
+        ld      a, 40
+        ld      (hl), a                 ; fire timer
+        inc     hl
+        ; x_fp = cell*8 dots << 5 = cell << 8
+        ld      (hl), 0
+        inc     hl
+        ld      a, (vs_cell)
+        ld      (hl), a
+        inc     hl
+        ld      (hl), 0                 ; y_fp = 0
+        inc     hl
+        ld      (hl), 0
+        inc     hl
+        ; vx: kind 0 straight, 1 drifts, 2 weaves
+        ld      a, (vs_kind)
+        or      a
+        jr      z, sp_vx0
+        cp      1
+        jr      z, sp_vx1
+        ld      (hl), 32                ; +1 dot/step
+        inc     hl
+        ld      (hl), 0
+        ret
+sp_vx1:
+        ld      (hl), 16                ; +0.5 dot/step
+        inc     hl
+        ld      (hl), 0
+        ret
+sp_vx0:
+        ld      (hl), 0
+        inc     hl
+        ld      (hl), 0
+        ret
+
+; move_bullets: up one cell per step; off the
+; top deactivates.
+move_bullets:
+        ld      hl, bullets
+        ld      b, BULLET_N
+mb_loop:
+        ld      a, (hl)
+        or      a
+        jr      z, mb_next
+        inc     hl
+        inc     hl                      ; y
+        ld      a, (hl)
+        or      a
+        jr      z, mb_off
+        dec     a
+        ld      (hl), a
+        dec     hl
+        dec     hl
+        jr      mb_next
+mb_off:
+        dec     hl
+        dec     hl
+        ld      (hl), 0
+mb_next:
+        ld      de, 4
+        add     hl, de
+        djnz    mb_loop
+        ret
+
+; move_enemies: fixed-point advance.  vy by kind
+; (fp/step: 48/64/96 = 1.5/2/3 dots per step);
+; vx bounces at the field edges (cells 1..28).
+; Reaching the bottom row costs a life.
+move_enemies:
+        ld      hl, enemies
+        ld      (vs_ptr), hl
+        ld      a, ENEMY_N
+        ld      (vs_cnt), a
+me_loop:
+        ld      hl, (vs_ptr)
+        ld      a, (hl)
+        or      a
+        jp      z, me_next
+        ; y_fp += vy[kind]
+        inc     hl                      ; kind
+        ld      a, (hl)
+        ld      c, a
+        ld      b, 0
+        push    hl
+        ld      hl, kind_vy
+        add     hl, bc
+        ld      a, (hl)                 ; vy lo (hi = 0)
+        ld      (vs_vy), a
+        pop     hl
+        ld      de, 5                   ; -> y_fp lo
+        add     hl, de
+        ld      a, (vs_vy)
+        add     a, (hl)
+        ld      (hl), a
+        inc     hl
+        ld      a, 0
+        adc     a, (hl)
+        ld      (hl), a                 ; y_fp hi
+        ; bottom? y cell >= 24 (dot >= 192, hi>=24)
+        cp      24
+        jr      c, me_x
+        ld      hl, (vs_ptr)
+        ld      (hl), 0                 ; escaped
+        call    player_hit              ; costs a life
+        jp      me_next
+me_x:
+        ; x_fp += vx (signed 16)
+        ld      hl, (vs_ptr)
+        ld      de, 8
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                  ; de = vx
+        ld      hl, (vs_ptr)
+        ld      bc, 4
+        add     hl, bc                  ; x_fp lo
+        ld      a, (hl)
+        add     a, e
+        ld      (hl), a
+        inc     hl
+        ld      a, (hl)
+        adc     a, d
+        ld      (hl), a                 ; x dot = hi
+        ; bounce: cell <= 1 or >= 28 -> vx = -vx
+        ; (x_fp hi byte is the cell: fp >> 8)
+        cp      2
+        jr      c, me_bounce
+        cp      28
+        jr      c, me_next
+me_bounce:
+        ld      hl, (vs_ptr)
+        ld      de, 8
+        add     hl, de
+        ld      a, (hl)
+        cpl
+        inc     a
+        ld      (hl), a
+        inc     hl
+        ld      a, (hl)
+        cpl
+        ld      (hl), a
+        ; fix the carry of the negation: if lo was
+        ; 0 the hi needs +1 (two's complement)
+        dec     hl
+        ld      a, (hl)
+        or      a
+        jr      nz, me_next
+        inc     hl
+        inc     (hl)
+me_next:
+        ld      hl, (vs_ptr)
+        ld      de, ENEMY_SZ
+        add     hl, de
+        ld      (vs_ptr), hl
+        ld      a, (vs_cnt)
+        dec     a
+        ld      (vs_cnt), a
+        jp      nz, me_loop
+        ret
+kind_vy:        db      48, 64, 96
+
+; enemy_fire: each enemy's timer counts down;
+; on zero it fires a shot downward (if a slot is
+; free) and re-arms from rng (50..113 steps).
+; Kind 0 fires rarely (timer x2 by re-arm range).
+enemy_fire:
+        ld      hl, enemies
+        ld      (vs_ptr), hl
+        ld      a, ENEMY_N
+        ld      (vs_cnt), a
+ef_loop:
+        ld      hl, (vs_ptr)
+        ld      a, (hl)
+        or      a
+        jr      z, ef_next
+        ld      de, 3
+        add     hl, de                  ; fire timer
+        ld      a, (hl)
+        dec     a
+        ld      (hl), a
+        jr      nz, ef_next
+        ; re-arm
+        push    hl
+        call    rand16
+        ld      a, l
+        and     03fh
+        add     a, 50
+        pop     hl
+        ld      (hl), a
+        ; spawn shot at enemy cell, one row below
+        ld      hl, (vs_ptr)
+        ld      de, 5
+        add     hl, de
+        ld      a, (hl)                 ; x cell (fp hi)
+        ld      (vs_cell), a
+        inc     hl
+        inc     hl                      ; y cell (fp hi)
+        ld      a, (hl)
+        inc     a
+        ld      (vs_row), a
+        cp      GAME_H
+        jr      nc, ef_next
+        ld      hl, eshots
+        ld      b, ESHOT_N
+ef_scan:
+        ld      a, (hl)
+        or      a
+        jr      z, ef_put
+        ld      de, 4
+        add     hl, de
+        djnz    ef_scan
+        jr      ef_next
+ef_put:
+        ld      (hl), 1
+        inc     hl
+        ld      a, (vs_cell)
+        ld      (hl), a
+        inc     hl
+        ld      a, (vs_row)
+        ld      (hl), a
+ef_next:
+        ld      hl, (vs_ptr)
+        ld      de, ENEMY_SZ
+        add     hl, de
+        ld      (vs_ptr), hl
+        ld      a, (vs_cnt)
+        dec     a
+        ld      (vs_cnt), a
+        jr      nz, ef_loop
+        ret
+
+; move_eshots: down one cell every second step.
+move_eshots:
+        ld      a, (frame_no)
+        and     1
+        ret     nz
+        ld      hl, eshots
+        ld      b, ESHOT_N
+ms_loop:
+        ld      a, (hl)
+        or      a
+        jr      z, ms_next
+        inc     hl
+        inc     hl
+        ld      a, (hl)
+        inc     a
+        cp      GAME_H
+        jr      nc, ms_off
+        ld      (hl), a
+        dec     hl
+        dec     hl
+        jr      ms_next
+ms_off:
+        dec     hl
+        dec     hl
+        ld      (hl), 0
+ms_next:
+        ld      de, 4
+        add     hl, de
+        djnz    ms_loop
+        ret
+
+; scroll_stars: 1 dot per logic step = 1 dot per
+; three frames (ep.20 background cadence).
+scroll_stars:
+        ld      hl, stars
+        ld      b, STAR_N
+sc_loop:
+        inc     hl                      ; y dot
+        ld      a, (hl)
+        inc     a
+        cp      200
+        jr      c, sc_put
+        xor     a
+sc_put:
+        ld      (hl), a
+        inc     hl
+        djnz    sc_loop
+        ret
+
+; ---------------------------------------------------------------
+; Collisions, damage, score
+; ---------------------------------------------------------------
+; collide: bullet vs enemy (same cell), enemy or
+; enemy shot vs player (player cell or wing cells
+; on the wing row).  Cell granularity is the
+; taste-level rule; coordinates stay dot/fixed
+; point underneath.
+collide:
+        call    collide_bullets
+        call    collide_player
+        ret
+
+collide_bullets:
+        ld      hl, bullets
+        ld      (vs_bptr), hl
+        ld      a, BULLET_N
+        ld      (vs_bcnt), a
+cb_loop:
+        ld      hl, (vs_bptr)
+        ld      a, (hl)
+        or      a
+        jp      z, cb_next
+        inc     hl
+        ld      a, (hl)
+        ld      (vs_cell), a            ; bullet x
+        inc     hl
+        ld      a, (hl)
+        ld      (vs_row), a             ; bullet y
+        ld      hl, enemies
+        ld      (vs_ptr), hl
+        ld      a, ENEMY_N
+        ld      (vs_cnt), a
+cb_enemy:
+        ld      hl, (vs_ptr)
+        ld      a, (hl)
+        or      a
+        jr      z, cb_enext
+        ld      de, 5
+        add     hl, de
+        ld      a, (hl)                 ; enemy cell x
+        ld      hl, vs_cell
+        cp      (hl)
+        jr      nz, cb_enext
+        ld      hl, (vs_ptr)
+        ld      de, 7
+        add     hl, de
+        ld      a, (hl)                 ; enemy cell y
+        ld      hl, vs_row
+        cp      (hl)
+        jr      nz, cb_enext
+        ; hit: bullet dies, enemy hp--
+        ld      hl, (vs_bptr)
+        ld      (hl), 0
+        ld      hl, (vs_ptr)
+        ld      de, 2
+        add     hl, de                  ; hp
+        dec     (hl)
+        jr      nz, cb_hit_se
+        ; killed: score by kind, kills++, level up
+        ld      hl, (vs_ptr)
+        ld      (hl), 0
+        inc     hl                      ; kind
+        ld      a, (hl)
+        inc     a                       ; 1..3
+        ld      b, a
+        ld      hl, (score)
+cb_score:
+        ld      de, 100
+        add     hl, de
+        djnz    cb_score
+        ld      (score), hl
+        ld      hl, kills
+        inc     (hl)
+        ld      a, (hl)
+        cp      10
+        jr      c, cb_kill_se
+        ld      (hl), 0
+        ld      hl, level
+        inc     (hl)
+        ld      b, SE_PICKUP
+        call    play_se
+cb_kill_se:
+        ld      b, SE_EXPLODE
+        call    play_se
+        jr      cb_next
+cb_hit_se:
+        ld      b, SE_HIT
+        call    play_se
+        jr      cb_next
+cb_enext:
+        ld      hl, (vs_ptr)
+        ld      de, ENEMY_SZ
+        add     hl, de
+        ld      (vs_ptr), hl
+        ld      a, (vs_cnt)
+        dec     a
+        ld      (vs_cnt), a
+        jr      nz, cb_enemy
+cb_next:
+        ld      hl, (vs_bptr)
+        ld      de, 4
+        add     hl, de
+        ld      (vs_bptr), hl
+        ld      a, (vs_bcnt)
+        dec     a
+        ld      (vs_bcnt), a
+        jp      nz, cb_loop
+        ret
+
+collide_player:
+        ld      a, (invuln)
+        or      a
+        ret     nz
+        call    player_cell             ; d=x, e=y
+        ld      a, d
+        ld      (vs_px), a
+        ld      a, e
+        ld      (vs_py), a
+        ; enemies on nose cell or wing row cells
+        ld      hl, enemies
+        ld      (vs_ptr), hl
+        ld      a, ENEMY_N
+        ld      (vs_cnt), a
+cp_loop:
+        ld      hl, (vs_ptr)
+        ld      a, (hl)
+        or      a
+        jr      z, cp_next
+        ld      de, 5
+        add     hl, de
+        ld      a, (hl)
+        ld      (vs_cell), a
+        inc     hl
+        inc     hl
+        ld      a, (hl)
+        ld      (vs_row), a
+        call    hit_player_cell         ; carry = hit
+        jr      c, cp_hit
+cp_next:
+        ld      hl, (vs_ptr)
+        ld      de, ENEMY_SZ
+        add     hl, de
+        ld      (vs_ptr), hl
+        ld      a, (vs_cnt)
+        dec     a
+        ld      (vs_cnt), a
+        jr      nz, cp_loop
+        ; enemy shots
+        ld      hl, eshots
+        ld      (vs_ptr), hl
+        ld      a, ESHOT_N
+        ld      (vs_cnt), a
+cp_sloop:
+        ld      hl, (vs_ptr)
+        ld      a, (hl)
+        or      a
+        jr      z, cp_snext
+        inc     hl
+        ld      a, (hl)
+        ld      (vs_cell), a
+        inc     hl
+        ld      a, (hl)
+        ld      (vs_row), a
+        call    hit_player_cell
+        jr      c, cp_shit
+cp_snext:
+        ld      hl, (vs_ptr)
+        ld      de, 4
+        add     hl, de
+        ld      (vs_ptr), hl
+        ld      a, (vs_cnt)
+        dec     a
+        ld      (vs_cnt), a
+        jr      nz, cp_sloop
+        ret
+cp_hit:
+        ld      hl, (vs_ptr)
+        ld      (hl), 0                 ; enemy dies too
+        jp      player_hit
+cp_shit:
+        ld      hl, (vs_ptr)
+        ld      (hl), 0
+        jp      player_hit
+
+; hit_player_cell: (vs_cell, vs_row) vs player
+; nose (vs_px, vs_py) and wings (vs_px-1..+1,
+; vs_py+1).  Carry set on hit.
+hit_player_cell:
+        ld      a, (vs_row)
+        ld      hl, vs_py
+        cp      (hl)
+        jr      z, hp_nose
+        ld      a, (vs_py)
+        inc     a                       ; wing row
+        ld      hl, vs_row
+        cp      (hl)
+        jr      nz, hp_no
+        ld      a, (vs_cell)
+        ld      hl, vs_px
+        cp      (hl)
+        jr      z, hp_yes
+        inc     a                       ; cell+1 == px?
+        cp      (hl)
+        jr      z, hp_yes
+        dec     a
+        dec     a                       ; cell-1 == px?
+        cp      (hl)
+        jr      z, hp_yes
+        jr      hp_no
+hp_nose:
+        ld      a, (vs_cell)
+        ld      hl, vs_px
+        cp      (hl)
+        jr      nz, hp_no
+hp_yes:
+        scf
+        ret
+hp_no:
+        or      a
+        ret
+
+; player_hit: lose a life, brief invulnerability;
+; zero lives = game over.  Called for collisions
+; and for enemies escaping past the bottom.
+player_hit:
+        ld      a, (invuln)
+        or      a
+        ret     nz                      ; still blinking
+        ld      b, SE_EXPLODE
+        call    play_se
+        ld      a, (lives)
+        dec     a
+        ld      (lives), a
+        jr      z, ph_over
+        ld      a, 40                    ; 2 s invulnerable
+        ld      (invuln), a
+        ret
+ph_over:
+        ld      a, 1
+        ld      (game_over), a
+        ret
+
+; ---------------------------------------------------------------
+; Rendering (GGDRV back buffer; caller flips)
+; ---------------------------------------------------------------
+; render_game: stars, divider + score panel,
+; bullets, enemy shots, enemies, player.
+render_game:
+        ld      a, ' '
+        ld      c, 7
+        call    gg_clear
+        call    draw_stars
+        call    draw_panel
+        call    draw_bullets
+        call    draw_eshots
+        call    draw_enemies
+        call    draw_player
+        ret
+
+draw_stars:
+        ld      hl, stars
+        ld      (vs_ptr), hl
+        ld      a, STAR_N
+        ld      (vs_cnt), a
+ds_loop:
+        ld      hl, (vs_ptr)
+        ld      a, (hl)
+        ld      (vs_cell), a
+        inc     hl
+        ld      a, (hl)                 ; y dot
+        srl     a
+        srl     a
+        srl     a
+        ld      e, a
+        ld      a, (vs_cell)
+        ld      d, a
+        ld      a, '.'
+        ld      c, 1
+        call    gg_put
+        ld      hl, (vs_ptr)
+        inc     hl
+        inc     hl
+        ld      (vs_ptr), hl
+        ld      a, (vs_cnt)
+        dec     a
+        ld      (vs_cnt), a
+        jr      nz, ds_loop
+        ret
+
+; draw_panel: divider column 30, score/lives/
+; level/PCG/SE status in columns 32..39.
+draw_panel:
+        ld      de, 30 * 256 + 0
+        ld      bc, 1 * 256 + 25
+        ld      l, '|'
+        ld      h, 6
+        call    gg_fill
+        ld      de, 32 * 256 + 1
+        ld      c, 7
+        ld      hl, msg_score
+        call    gg_text
+        ld      hl, (score)
+        ld      de, 32 * 256 + 2
+        ld      b, 5
+        call    put_num_gg
+        ld      de, 32 * 256 + 4
+        ld      c, 7
+        ld      hl, msg_lives
+        call    gg_text
+        ld      a, (lives)
+        ld      l, a
+        ld      h, 0
+        ld      de, 32 * 256 + 5
+        ld      b, 1
+        call    put_num_gg
+        ld      de, 32 * 256 + 7
+        ld      c, 7
+        ld      hl, msg_level
+        call    gg_text
+        ld      a, (level)
+        ld      l, a
+        ld      h, 0
+        ld      de, 32 * 256 + 8
+        ld      b, 2
+        call    put_num_gg
+        ld      de, 32 * 256 + 10
+        ld      c, 5
+        ld      hl, msg_pcg
+        call    gg_text
+        ld      a, (pcg_ok)
+        or      a
+        ld      hl, msg_fb
+        jr      z, dp_pcg
+        ld      hl, msg_on
+dp_pcg:
+        ld      de, 32 * 256 + 11
+        ld      c, 5
+        call    gg_text
+        ld      de, 32 * 256 + 13
+        ld      c, 5
+        ld      hl, msg_se
+        call    gg_text
+        ld      a, (se_ok)
+        or      a
+        ld      hl, msg_none
+        jr      z, dp_se
+        ld      hl, msg_on
+dp_se:
+        ld      de, 32 * 256 + 14
+        ld      c, 5
+        call    gg_text
+        ld      de, 32 * 256 + 22
+        ld      c, 6
+        ld      hl, msg_keys1
+        call    gg_text
+        ld      de, 32 * 256 + 23
+        ld      c, 6
+        ld      hl, msg_keys2
+        call    gg_text
+        ret
+msg_score:      db      "SCORE", 0
+msg_lives:      db      "LIVES", 0
+msg_level:      db      "LEVEL", 0
+msg_pcg:        db      "PCG", 0
+msg_se:         db      "SEDRV", 0
+msg_on:         db      "ON", 0
+msg_fb:         db      "FALLBK", 0
+msg_none:       db      "NONE", 0
+msg_keys1:      db      "ARROW", 0
+msg_keys2:      db      "SPACE", 0
+
+; put_num_gg: hl = value, de = x/y, b = digits.
+; Writes through gg_put, attribute 7.
+put_num_gg:
+        ld      a, b
+        ld      (vs_digits), a
+        ld      (vs_left), a
+pn_div:
+        call    div10                   ; hl=q, a=rem
+        add     a, '0'
+        push    af
+        ld      a, (vs_left)
+        dec     a
+        ld      (vs_left), a
+        jr      nz, pn_div
+        ld      a, (vs_digits)
+        ld      b, a
+pn_out:
+        pop     af
+        push    bc
+        push    de
+        ld      c, 7
+        call    gg_put                  ; d=x, e=y
+        pop     de
+        pop     bc
+        inc     d
+        djnz    pn_out
+        ret
+
+; div10: hl -> hl / 10, a = remainder.
+div10:
+        push    bc
+        push    de
+        ld      bc, 0
+        ld      de, 10
+d10_loop:
+        ld      a, h
+        or      a
+        jr      nz, d10_sub
+        ld      a, l
+        cp      10
+        jr      c, d10_done
+d10_sub:
+        or      a
+        sbc     hl, de
+        inc     bc
+        jr      d10_loop
+d10_done:
+        ld      a, l
+        ld      h, b
+        ld      l, c
+        pop     de
+        pop     bc
+        ret
+
+; print_num5: hl = value -> 5 digits via CONOUT.
+print_num5:
+        ld      b, 5
+pn5_div:
+        call    div10
+        add     a, '0'
+        push    af
+        djnz    pn5_div
+        ld      b, 5
+pn5_out:
+        pop     af
+        push    bc
+        call    C_CONOUT
+        pop     bc
+        djnz    pn5_out
+        ret
+
+; draw_bullets / draw_eshots: cell glyphs, PCG
+; code when defined, built-in substitute else.
+draw_bullets:
+        ld      hl, bullets
+        ld      (vs_ptr), hl
+        ld      a, BULLET_N
+        ld      (vs_cnt), a
+db_loop:
+        ld      hl, (vs_ptr)
+        ld      a, (hl)
+        or      a
+        jr      z, db_next
+        inc     hl
+        ld      a, (hl)
+        ld      d, a
+        inc     hl
+        ld      a, (hl)
+        ld      e, a
+        ld      a, (pcg_ok)
+        or      a
+        ld      a, '|'
+        ld      c, 6
+        jr      z, db_put
+        ld      a, PCG_BASE + 9
+        ld      c, 026h                 ; PCG + cyan
+db_put:
+        call    gg_put
+db_next:
+        ld      hl, (vs_ptr)
+        ld      de, 4
+        add     hl, de
+        ld      (vs_ptr), hl
+        ld      a, (vs_cnt)
+        dec     a
+        ld      (vs_cnt), a
+        jr      nz, db_loop
+        ret
+
+draw_eshots:
+        ld      hl, eshots
+        ld      (vs_ptr), hl
+        ld      a, ESHOT_N
+        ld      (vs_cnt), a
+de_loop:
+        ld      hl, (vs_ptr)
+        ld      a, (hl)
+        or      a
+        jr      z, de_next
+        inc     hl
+        ld      a, (hl)
+        ld      d, a
+        inc     hl
+        ld      a, (hl)
+        ld      e, a
+        ld      a, '*'
+        ld      c, 2
+        call    gg_put
+de_next:
+        ld      hl, (vs_ptr)
+        ld      de, 4
+        add     hl, de
+        ld      (vs_ptr), hl
+        ld      a, (vs_cnt)
+        dec     a
+        ld      (vs_cnt), a
+        jr      nz, de_loop
+        ret
+
+; draw_enemies: cell = fixed-point >> 8 (the hi
+; byte); glyph/colour by kind.  Kind 2 with hp
+; left flashes white on alternate steps.
+draw_enemies:
+        ld      hl, enemies
+        ld      (vs_ptr), hl
+        ld      a, ENEMY_N
+        ld      (vs_cnt), a
+dn_loop:
+        ld      hl, (vs_ptr)
+        ld      a, (hl)
+        or      a
+        jp      z, dn_next
+        inc     hl                      ; kind
+        ld      a, (hl)
+        ld      (vs_kind), a
+        ld      de, 4
+        add     hl, de                  ; x cell (fp hi)
+        ld      a, (hl)
+        ld      (vs_cell), a
+        inc     hl
+        inc     hl                      ; y cell (fp hi)
+        ld      a, (hl)
+        ld      e, a
+        ld      a, (vs_cell)
+        ld      d, a
+        ld      a, (vs_kind)
+        ld      c, a
+        ld      b, 0
+        push    de
+        ld      hl, kind_attr
+        add     hl, bc
+        ld      a, (hl)
+        ld      (vs_attr), a
+        ld      a, (pcg_ok)
+        or      a
+        jr      z, dn_fb
+        ld      a, (vs_kind)
+        add     a, PCG_BASE + 6
+        ld      c, a
+        ld      a, (vs_attr)
+        or      020h                     ; PCG bit
+        ld      (vs_attr), a
+        ld      a, c
+        jr      dn_put
+dn_fb:
+        ld      hl, kind_char
+        add     hl, bc
+        ld      a, (hl)
+dn_put:
+        pop     de
+        ld      c, a
+        ld      a, (vs_attr)
+        ld      b, a
+        ld      a, c
+        ld      c, b
+        call    gg_put
+dn_next:
+        ld      hl, (vs_ptr)
+        ld      de, ENEMY_SZ
+        add     hl, de
+        ld      (vs_ptr), hl
+        ld      a, (vs_cnt)
+        dec     a
+        ld      (vs_cnt), a
+        jp      nz, dn_loop
+        ret
+kind_char:      db      'V', 'W', '@'
+kind_attr:      db      2, 3, 5
+
+; draw_player: the dedicated ship routine.
+; Nose cell = player dot >> 3; the 2-dot sub-cell
+; offset (dot bits 1-2) picks one of four nose
+; glyphs shifted 0/2/4/6 dots (PCG patterns), or
+; a leaning built-in glyph as substitute.  Wings
+; sit one row below, one cell each side.  While
+; invulnerable the ship blinks (skipped on
+; alternate 4-step phases).
+draw_player:
+        ld      a, (invuln)
+        or      a
+        jr      z, dp_draw
+        ld      a, (frame_no)
+        and     4
+        ret     nz
+dp_draw:
+        call    player_cell             ; d=x, e=y
+        ld      a, d
+        ld      (vs_px), a
+        ld      a, e
+        ld      (vs_py), a
+        ld      a, (player_x)
+        and     6
+        srl     a                       ; sub 0..3
+        ld      (vs_sub), a
+        ; nose
+        ld      a, (pcg_ok)
+        or      a
+        jr      z, dp_nose_fb
+        ld      a, (vs_sub)
+        add     a, PCG_BASE
+        ld      c, 027h                 ; PCG + white
+        jr      dp_nose
+dp_nose_fb:
+        ld      a, (vs_sub)
+        ld      c, a
+        ld      b, 0
+        ld      hl, nose_fb
+        add     hl, bc
+        ld      a, (hl)
+        ld      c, 7
+dp_nose:
+        ld      d, a
+        ld      a, (vs_px)
+        ld      e, a
+        ld      a, (vs_py)
+        ld      b, a
+        ld      a, d
+        ld      d, e
+        ld      e, b
+        call    gg_put
+        ; left wing
+        ld      a, (vs_px)
+        dec     a
+        ld      d, a
+        ld      a, (vs_py)
+        inc     a
+        ld      e, a
+        ld      a, (pcg_ok)
+        or      a
+        ld      a, '<'
+        ld      c, 6
+        jr      z, dp_wl
+        ld      a, PCG_BASE + 4
+        ld      c, 026h
+dp_wl:
+        call    gg_put
+        ; body
+        ld      a, (vs_px)
+        ld      d, a
+        ld      a, (vs_py)
+        inc     a
+        ld      e, a
+        ld      a, '='
+        ld      c, 6
+        call    gg_put
+        ; right wing
+        ld      a, (vs_px)
+        inc     a
+        ld      d, a
+        ld      a, (vs_py)
+        inc     a
+        ld      e, a
+        ld      a, (pcg_ok)
+        or      a
+        ld      a, '>'
+        ld      c, 6
+        jr      z, dp_wr
+        ld      a, PCG_BASE + 5
+        ld      c, 026h
+dp_wr:
+        jp      gg_put
+nose_fb:        db      '/', '^', '^', 05ch
+
+; render_title: title + how to play + status.
+render_title:
+        ld      a, ' '
+        ld      c, 7
+        call    gg_clear
+        ld      de, 8 * 256 + 3
+        ld      c, 6
+        ld      hl, msg_title
+        call    gg_text
+        ld      de, 5 * 256 + 5
+        ld      c, 7
+        ld      hl, msg_sub
+        call    gg_text
+        ld      de, 5 * 256 + 8
+        ld      c, 7
+        ld      hl, msg_how1
+        call    gg_text
+        ld      de, 5 * 256 + 9
+        ld      c, 7
+        ld      hl, msg_how2
+        call    gg_text
+        ld      de, 5 * 256 + 11
+        ld      c, 6
+        ld      hl, msg_keys
+        call    gg_text
+        ld      de, 5 * 256 + 14
+        ld      c, 5
+        ld      hl, msg_status
+        call    gg_text
+        ld      a, (pcg_ok)
+        or      a
+        ld      hl, msg_fb
+        jr      z, rt_pcg
+        ld      hl, msg_on
+rt_pcg:
+        ld      de, 11 * 256 + 14
+        ld      c, 5
+        call    gg_text
+        ld      de, 18 * 256 + 14
+        ld      c, 5
+        ld      hl, msg_se2
+        call    gg_text
+        ld      a, (se_ok)
+        or      a
+        ld      hl, msg_none
+        jr      z, rt_se
+        ld      hl, msg_on
+rt_se:
+        ld      de, 24 * 256 + 14
+        ld      c, 5
+        call    gg_text
+        ld      de, 7 * 256 + 18
+        ld      c, 7
+        ld      hl, msg_start
+        jp      gg_text
+msg_title:      db      "V S H O O T", 0
+msg_sub:        db      "VERTICAL SHOOTER - EP.21", 0
+msg_how1:       db      "SHOOT THE INVADERS.", 0
+msg_how2:       db      "DO NOT LET THEM PASS.", 0
+msg_keys:       db      "ARROW/HJKL MOVE  SPACE FIRE", 0
+msg_status:     db      "PCG:", 0
+msg_se2:        db      "SE:", 0
+msg_start:      db      "PRESS SPACE TO START", 0
+msg_over:       db      "GAME OVER", 0
+msg_retry:      db      "SPACE:RETRY  Q:QUIT", 0
+
+; ---------------------------------------------------------------
+; AUTO demo: scripted play, no input.  The ship
+; tracks the lowest enemy's column (2-dot steps)
+; and fires whenever aligned-ish; 200 logic steps
+; at the normal 20 fps pacing, then returns.
+; ---------------------------------------------------------------
+vs_auto:
+        call    setup_screen
+        call    pcg_setup
+        call    se_setup
+        xor     a
+        ld      (muted), a
+        ld      hl, 0ace1h
+        ld      (rng), hl
+        call    game_init
+        ld      hl, 200
+        ld      (auto_left), hl
+au_loop:
+        call    clear_input
+        call    auto_input
+        call    gg_vsync
+        call    gg_vsync
+        call    gg_vsync
+        call    step_game
+        call    tick_se
+        call    render_game
+        call    gg_flip
+        ld      a, (game_over)
+        or      a
+        jr      nz, au_done
+        ld      hl, (auto_left)
+        dec     hl
+        ld      (auto_left), hl
+        ld      a, h
+        or      l
+        jr      nz, au_loop
+au_done:
+        call    restore_screen
+        xor     a
+        jp      set_exit
+
+; auto_input: steer toward the lowest active
+; enemy; fire always (cooldown gates the rate).
+auto_input:
+        ld      a, 1
+        ld      (in_fire), a
+        ld      hl, enemies
+        ld      (vs_ptr), hl
+        ld      a, ENEMY_N
+        ld      (vs_cnt), a
+        xor     a
+        ld      (vs_best_y), a
+        ld      a, 15
+        ld      (vs_best_x), a
+ai_loop:
+        ld      hl, (vs_ptr)
+        ld      a, (hl)
+        or      a
+        jr      z, ai_next
+        ld      de, 7
+        add     hl, de
+        ld      a, (hl)                 ; y cell
+        ld      hl, vs_best_y
+        cp      (hl)
+        jr      c, ai_next
+        ld      (hl), a
+        ld      hl, (vs_ptr)
+        ld      de, 5
+        add     hl, de
+        ld      a, (hl)                 ; x cell
+        ld      (vs_best_x), a
+ai_next:
+        ld      hl, (vs_ptr)
+        ld      de, ENEMY_SZ
+        add     hl, de
+        ld      (vs_ptr), hl
+        ld      a, (vs_cnt)
+        dec     a
+        ld      (vs_cnt), a
+        jr      nz, ai_loop
+        call    player_cell             ; d = cell x
+        ld      a, (vs_best_x)
+        cp      d
+        ret     z
+        jr      c, ai_left
+        ld      a, 1
+        ld      (in_right), a
+        ret
+ai_left:
+        ld      a, 1
+        ld      (in_left), a
+        ret
+
+; ---------------------------------------------------------------
+; RNG (xorshift16, as MATCH3)
+; ---------------------------------------------------------------
+rand16:
+        ld      hl, (rng)
+        ld      a, h
+        or      l
+        jr      nz, r16_go
+        ld      hl, 0ace1h
+r16_go:
+        push    hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        pop     de
+        ld      a, h
+        xor     d
+        ld      h, a
+        ld      a, l
+        xor     e
+        ld      l, a
+        ld      a, h
+        srl     a
+        xor     l
+        ld      l, a
+        ld      a, h
+        xor     l
+        ld      h, a
+        ld      (rng), hl
+        ret
+
+; rand_mod: a = modulus -> a = rand % modulus
+rand_mod:
+        ld      (vs_mod), a
+        call    rand16
+        ld      a, (vs_mod)
+        ld      c, a
+        ld      b, 0
+rm_loop:
+        ld      a, h
+        or      a
+        jr      nz, rm_sub
+        ld      a, l
+        cp      c
+        jr      c, rm_done
+rm_sub:
+        or      a
+        sbc     hl, bc
+        jr      rm_loop
+rm_done:
+        ld      a, l
+        ret
+
+; ---------------------------------------------------------------
+; Self-test (VSHOOT TEST): deterministic logic
+; simulation, no input.  Evidence block 0xE680
+; "VST1": +4 fail count, +5 group flags (8
+; groups), +6 score after the scripted kill
+; (lo/hi), +8 lives after the scripted hit,
+; +9 PCG_DEF carry, +10 SE query carry,
+; +11 pcg_ok, +12 se_ok, +13 first flip count
+; (lo/hi), +15 second (no-change) flip count.
+; Groups: 1 player 2-dot move, 2 enemy fixed
+; point advance, 3 bullet kill + score, 4 enemy
+; shot hit + invulnerability, 5 game over,
+; 6 enemy escape costs a life, 7 PCG/SE status
+; consistency, 8 render + differential flip.
+; ---------------------------------------------------------------
+vs_test:
+        call    setup_screen
+        call    pcg_setup
+        call    se_setup
+        xor     a
+        ld      (muted), a
+        ld      hl, EVID
+        ld      (hl), 'V'
+        inc     hl
+        ld      (hl), 'S'
+        inc     hl
+        ld      (hl), 'T'
+        inc     hl
+        ld      (hl), '1'
+        inc     hl
+        ld      (hl), 0                 ; +4 fails
+        inc     hl
+        ld      (hl), 0                 ; +5 flags
+        ; group 1: player moves in 2-dot units
+        call    test_init
+        call    clear_input
+        ld      a, 1
+        ld      (in_right), a
+        call    step_game
+        ld      a, (player_x)
+        cp      122
+        jr      nz, t1_fail
+        call    clear_input
+        ld      a, 1
+        ld      (in_left), a
+        ld      (in_up), a
+        call    step_game
+        ld      a, (player_x)
+        cp      120
+        jr      nz, t1_fail
+        ld      a, (player_y)
+        cp      174
+        jr      nz, t1_fail
+        ld      a, 1
+        call    t_flag
+        jr      t2
+t1_fail:
+        call    t_fail
+t2:
+        ; group 2: enemy fixed point (11+5) advance
+        call    test_init
+        ld      a, 15
+        ld      b, 10
+        call    test_enemy              ; kind 0
+        call    clear_input
+        call    step_game
+        ld      a, (enemies + 6)        ; y_fp lo
+        cp      48                      ; vy kind 0
+        jr      nz, t2_fail
+        ld      a, (enemies + 7)        ; y cell
+        cp      10
+        jr      nz, t2_fail
+        ld      a, (enemies + 5)        ; x cell
+        cp      15
+        jr      nz, t2_fail
+        ld      a, 2
+        call    t_flag
+        jr      t3
+t2_fail:
+        call    t_fail
+t3:
+        ; group 3: fire, bullet kills, score +100
+        call    test_init
+        ld      a, 15
+        ld      b, 20
+        call    test_enemy
+        call    clear_input
+        ld      a, 1
+        ld      (in_fire), a
+        call    step_game
+        ld      a, (enemies)            ; inactive?
+        or      a
+        jr      nz, t3_fail
+        ld      hl, (score)
+        ld      (EVID + 6), hl
+        ld      de, 100
+        call    expect_hl
+        jr      c, t3_fail
+        ld      a, (kills)
+        cp      1
+        jr      nz, t3_fail
+        ld      a, 3
+        call    t_flag
+        jr      t4
+t3_fail:
+        call    t_fail
+t4:
+        ; group 4: enemy shot on the nose cell hits
+        call    test_init
+        ld      hl, eshots
+        ld      (hl), 1
+        inc     hl
+        ld      (hl), 15                ; player cell x
+        inc     hl
+        ld      (hl), 22                ; player cell y
+        call    clear_input
+        call    step_game
+        ld      a, (lives)
+        ld      (EVID + 8), a
+        cp      2
+        jr      nz, t4_fail
+        ld      a, (invuln)
+        or      a
+        jr      z, t4_fail
+        ld      a, 4
+        call    t_flag
+        jr      t5
+t4_fail:
+        call    t_fail
+t5:
+        ; group 5: last life lost = game over
+        call    test_init
+        ld      a, 1
+        ld      (lives), a
+        ld      hl, eshots
+        ld      (hl), 1
+        inc     hl
+        ld      (hl), 15
+        inc     hl
+        ld      (hl), 22
+        call    clear_input
+        call    step_game
+        ld      a, (lives)
+        or      a
+        jr      nz, t5_fail
+        ld      a, (game_over)
+        cp      1
+        jr      nz, t5_fail
+        ld      a, 5
+        call    t_flag
+        jr      t6
+t5_fail:
+        call    t_fail
+t6:
+        ; group 6: enemy escaping past the bottom
+        call    test_init
+        ld      a, 5
+        ld      b, 23
+        call    test_enemy
+        ld      a, 208
+        ld      (enemies + 6), a        ; y_fp lo
+        call    clear_input
+        call    step_game               ; 208+48 -> cell 24
+        ld      a, (enemies)
+        or      a
+        jr      nz, t6_fail
+        ld      a, (lives)
+        cp      2
+        jr      nz, t6_fail
+        ld      a, 6
+        call    t_flag
+        jr      t7
+t6_fail:
+        call    t_fail
+t7:
+        ; group 7: PCG/SE status consistency; the
+        ; stock X1 records carry = 1 (defined
+        ; failure) for PCG, and for SE when SEDRV
+        ; is not resident.
+        ld      a, (pcg_carry)
+        ld      (EVID + 9), a
+        ld      a, (se_carry)
+        ld      (EVID + 10), a
+        ld      a, (pcg_ok)
+        ld      (EVID + 11), a
+        or      a
+        jr      z, t7_se
+        ld      a, (pcg_carry)
+        or      a
+        jr      nz, t7_fail
+t7_se:
+        ld      a, (se_ok)
+        ld      (EVID + 12), a
+        or      a
+        jr      z, t7_ok
+        ld      a, (se_carry)
+        or      a
+        jr      nz, t7_fail
+t7_ok:
+        ld      a, 7
+        call    t_flag
+        jr      t8
+t7_fail:
+        call    t_fail
+t8:
+        ; group 8: render + differential flip
+        call    test_init
+        call    render_game
+        call    gg_flip
+        ld      (EVID + 13), hl
+        ld      a, h
+        or      l
+        jr      z, t8_fail
+        call    render_game
+        call    gg_flip
+        ld      a, l
+        ld      (EVID + 15), a
+        ld      a, h
+        or      l
+        jr      nz, t8_fail
+        ld      a, 8
+        call    t_flag
+        jr      t_report
+t8_fail:
+        call    t_fail
+t_report:
+        ld      de, 5 * 256 + 24
+        ld      a, (EVID + 4)
+        or      a
+        jr      nz, t_report_fail
+        ld      c, 6 + 8
+        ld      hl, msg_tpass
+        call    gg_text
+        call    gg_flip
+        call    restore_screen
+        ld      hl, msg_tpass2
+        call    C_PRTMSG
+        xor     a
+        jp      set_exit
+t_report_fail:
+        ld      c, 2 + 8
+        ld      hl, msg_tfail
+        call    gg_text
+        call    gg_flip
+        call    restore_screen
+        ld      hl, msg_tfail2
+        call    C_PRTMSG
+        ld      a, 1
+        jp      set_exit
+msg_tpass:      db      "VSHOOT TEST PASS", 0
+msg_tfail:      db      "VSHOOT TEST FAIL", 0
+msg_tpass2:     db      "VSHOOT TEST PASS", 13, 10, 0
+msg_tfail2:     db      "VSHOOT TEST FAIL", 13, 10, 0
+
+; test_init: fresh game, fixed rng, spawning
+; suppressed for the scripted steps.
+test_init:
+        ld      hl, 12345
+        ld      (rng), hl
+        call    game_init
+        ld      a, 250
+        ld      (spawn_t), a
+        ret
+
+; test_enemy: a = cell x, b = cell y; places a
+; kind-0 enemy (hp 1, no drift, fire suppressed)
+; in slot 0.  The scripted groups need only
+; kind 0; other kinds share the same paths.
+test_enemy:
+        ld      (vs_cell), a
+        ld      a, b
+        ld      (vs_row), a
+        ld      hl, enemies
+        ld      (hl), 1                 ; active
+        inc     hl
+        ld      (hl), 0                 ; kind 0
+        inc     hl
+        ld      (hl), 1                 ; hp 1
+        inc     hl
+        ld      (hl), 250               ; fire timer
+        inc     hl
+        ld      (hl), 0                 ; x_fp lo
+        inc     hl
+        ld      a, (vs_cell)
+        ld      (hl), a                 ; x cell
+        inc     hl
+        ld      (hl), 0                 ; y_fp lo
+        inc     hl
+        ld      a, (vs_row)
+        ld      (hl), a                 ; y cell
+        inc     hl
+        ld      (hl), 0                 ; vx lo
+        inc     hl
+        ld      (hl), 0                 ; vx hi
+        ret
+
+; expect_hl: HL == DE ? carry clear : carry set.
+expect_hl:
+        ld      a, h
+        cp      d
+        jr      nz, eh_bad
+        ld      a, l
+        cp      e
+        jr      nz, eh_bad
+        or      a
+        ret
+eh_bad:
+        scf
+        ret
+
+t_flag:                                 ; a = group number
+        ld      b, a
+        ld      a, 1
+t_flag_shift:
+        dec     b
+        jr      z, t_flag_set
+        add     a, a
+        jr      t_flag_shift
+t_flag_set:
+        ld      hl, EVID + 5
+        or      (hl)
+        ld      (hl), a
+        ret
+t_fail:
+        ld      hl, EVID + 4
+        inc     (hl)
+        ret
+
+; ---------------------------------------------------------------
+; PCG glyphs (10 x 8 bytes, bit 7 = leftmost):
+; nose shifted 0/2/4/6 dots, wing L, wing R,
+; enemy kinds 0/1/2, bullet.
+; ---------------------------------------------------------------
+pcg_patterns:
+        db      040h,0e0h,0f0h,0f8h,0e0h,0e0h,0f0h,0f0h
+        db      010h,038h,07ch,0feh,038h,038h,07ch,07ch
+        db      004h,00eh,01fh,03fh,00eh,00eh,01fh,01fh
+        db      001h,003h,007h,00fh,003h,003h,007h,007h
+        db      000h,000h,001h,003h,007h,00fh,01fh,03fh
+        db      000h,000h,080h,0c0h,0e0h,0f0h,0f8h,0fch
+        db      0feh,0feh,07ch,07ch,038h,038h,010h,010h
+        db      081h,081h,081h,099h,099h,05ah,05ah,024h
+        db      03ch,042h,05ah,05ah,042h,03ch,000h,018h
+        db      018h,018h,018h,018h,018h,000h,000h,000h
+
+; ---------------------------------------------------------------
+; State
+; ---------------------------------------------------------------
+score:          dw      0
+frame_no:       dw      0
+rng:            dw      0ace1h
+auto_left:      dw      0
+player_x:       db      120
+player_y:       db      176
+lives:          db      3
+level:          db      1
+kills:          db      0
+game_over:      db      0
+invuln:         db      0
+fire_cd:        db      0
+spawn_t:        db      0
+prev_width:     db      40
+pcg_ok:         db      0
+pcg_carry:      db      0
+se_ok:          db      0
+se_carry:       db      0
+muted:          db      0
+mute_held:      db      0
+in_left:        db      0
+in_right:       db      0
+in_up:          db      0
+in_down:         db      0
+in_fire:        db      0
+in_quit:        db      0
+in_mute:        db      0
+vs_idx:         db      0
+vs_cnt:         db      0
+vs_bcnt:        db      0
+vs_kind:        db      0
+vs_cell:        db      0
+vs_row:         db      0
+vs_px:          db      0
+vs_py:          db      0
+vs_sub:         db      0
+vs_attr:        db      0
+vs_vy:          db      0
+vs_mod:         db      0
+vs_digits:      db      0
+vs_left:        db      0
+vs_best_x:      db      15
+vs_best_y:      db      0
+vs_ptr:         dw      0
+vs_bptr:        dw      0
+enemies:        ds      ENEMY_N * ENEMY_SZ
+bullets:        ds      BULLET_N * 4
+eshots:         ds      ESHOT_N * 4
+stars:          ds      STAR_N * 2
+vs_end:

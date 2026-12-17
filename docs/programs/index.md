@@ -57,6 +57,7 @@
 | [match3.md](match3.md) | MATCH3：Match 3 tiles Unlimited（PCG／MML最初の消費者） |
 | [ggdrv.md](ggdrv.md) | GGDRV／GGTST：ゲーム専用グラフィックドライバ（PCGテキスト面ダブルバッファ＋差分描画＋表示リスト）と実証 |
 | [sedrv.md](sedrv.md) | SEDRV／SETST：効果音ドライバ（MMLとは別系統、後勝ち上書き、BGM共存仲裁）と実証 |
+| [vshoot.md](vshoot.md) | VSHOOT：縦スクロールシューティング（原作第21話、GGDRV＋SEDRV消費者、2本目の展示ゲーム） |
 | [rdgtst.md](rdgtst.md) | RDGTST：GRAM 合成 RAMDISK の実証 |
 | [raydemo.md](raydemo.md) | RAYDEMO：bf16 レイトレーシング・デモと自己検証（原作第41話） |
 | [wics.md](wics.md) | WICS：整数インタープリタ互換サブセット（原作第14話） |

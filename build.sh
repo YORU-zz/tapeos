@@ -122,6 +122,11 @@
 #                     0x4000; resident body in the
 #                     MM pool, spec 2.19)
 #   setst.bin         SETST sound-effect driver proof
+#   vshoot.bin        VSHOOT vertical-scrolling
+#                     shooter (novel ep.21; second
+#                     exhibit game after MATCH3;
+#                     GGDRV + SEDRV consumer,
+#                     TOSD program, load 0x4000)
 #   systst.bin        SYSTST RST 08H system-call layer
 #                     proof (TOSD program, load 0x4000;
 #                     roadmap 247)
@@ -802,6 +807,25 @@ if body > 3 * 256:
     sys.exit(f"sedrv resident body {body} bytes exceeds 3 pool blocks (768)")
 print(f"sedrv resident body: {body} bytes (3 pool blocks)")
 PYEOF
+# VSHOOT (vertical shooter, novel ep.21): the
+# second exhibit game, on GGDRV (src/ggdrv.inc)
+# + SEDRV (src/selib.inc).  Packed on fd.d88 with
+# SEDRV/GGTST: the UNI set has no room (uni/uni2
+# full, uni3 1 free record; VSHOOT needs 22), and
+# fd.d88 is where its sound driver already lives,
+# so one disk boots, installs SEDRV and plays.
+# The GGDRV double buffer sits at 0x7000, so the
+# binary must end below it.
+"$PASMO" src/vshoot.z80 build/vshoot.bin build/vshoot.lst
+python3 - <<'PYEOF'
+import re, sys
+lst = open("build/vshoot.lst").read()
+m = re.search(r"^vs_end\s+EQU\s+([0-9A-F]+)H", lst, re.M)
+end = int(m.group(1), 16)
+if end > 0x7000:
+    sys.exit(f"vshoot ends at {end:#x}, past the 0x7000 GGDRV buffer")
+print(f"vshoot end: {end:#x} (below 0x7000 buffer)")
+PYEOF
 python3 - <<'PY'
 import re, sys
 lst = open("build/mmldrv.lst").read()
@@ -1313,7 +1337,8 @@ python3 tools/putfiles build/fd.d88 --fs1 \
     build/rdgtst.bin RDGTST 0x4000 \
     build/ggtst.bin GGTST 0x4000 \
     build/sedrv.bin SEDRV 0x4000 \
-    build/setst.bin SETST 0x4000
+    build/setst.bin SETST 0x4000 \
+    build/vshoot.bin VSHOOT 0x4000
 # FSMOD frame proof image (spec 3.7.3): product nucleus
 # and front, test-registry veneer, test module/program.
 # Not a published image; run FSMPRF on it in the harness.
