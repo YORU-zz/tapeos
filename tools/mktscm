@@ -25,7 +25,21 @@ byte-identical:
      (the default) they behave exactly like the originals
      plus free-list reuse after an explicit (gc).
 
-  3. val_type learns T_SEG (type 5, the SEGADR address
+  3. The module system (define-module / use /
+     discard-module / list-modules, Gauche-style surface
+     with a discardable registry) is added as special
+     forms whose handler lives in the "mod" overlay
+     module (src/tscm-ovl-mod.inc); bind_global learns
+     to bind into a module environment (sentinel-headed
+     env list) when define runs in a module body.  The
+     resident cost is paid by evicting the cold
+     random/date/call/time primitives to the same
+     overlay module (extracted below into
+     build/tscm-mod-evicted.inc).  SCMCORE / TSLOAD keep
+     the unmodified core: the forms are simply unbound
+     there.
+
+  4. val_type learns T_SEG (type 5, the SEGADR address
      value) as class 9 (the boxed-type range start drops
      from T_BYTE to T_SEG; class = type + 4 either way),
      and the printer prints it as #<segadr SEG:ADDR>
@@ -479,6 +493,223 @@ int_new_nc:
 
 ; ===============================================================
 """ + anchor)
+
+    # 8. module system (define-module / use /
+    # discard-module / list-modules).  Special forms, so
+    # the 128/128 primitive table is untouched; the
+    # handler is the "mod" overlay module's f_module,
+    # reached through the resident f_modform trampoline
+    # (the handler must RET through ovl_call so the
+    # caller's overlay module is restored).
+    def sub1(old, new):
+        nonlocal text
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+
+    # 8a. special-form symbols (interned by scheme_init
+    # through the spec tables, like the core forms)
+    sub1("SPEC_COUNT      equ     13\n",
+         "SPEC_COUNT      equ     17\n")
+    sub1("        dw      sn_or, sn_when, sn_else\n",
+         "        dw      sn_or, sn_when, sn_else\n"
+         "        dw      sn_defmod, sn_use, sn_discard\n"
+         "        dw      sn_listmod\n")
+    sub1("        dw      sym_cond, sym_and, sym_or, sym_when, sym_else\n",
+         "        dw      sym_cond, sym_and, sym_or, sym_when, sym_else\n"
+         "        dw      sym_defmod, sym_use, sym_discard\n"
+         "        dw      sym_listmod\n")
+    sub1('sn_else:        db      "else", 0\n',
+         'sn_else:        db      "else", 0\n'
+         'sn_defmod:      db      "define-module", 0\n'
+         'sn_use:         db      "use", 0\n'
+         'sn_discard:     db      "discard-module", 0\n'
+         'sn_listmod:     db      "list-modules", 0\n')
+    sub1("sym_else:       ds      2\n",
+         "sym_else:       ds      2\n"
+         "sym_defmod:     ds      2\n"
+         "sym_use:        ds      2\n"
+         "sym_discard:    ds      2\n"
+         "sym_listmod:    ds      2\n")
+
+    # 8b. dispatch: the four forms share one handler,
+    # which distinguishes them by (cur_op)
+    sub1("""        ld      de, (sym_when)
+        or      a
+        sbc     hl, de
+        jp      z, f_when
+        jp      f_call
+""",
+         """        ld      de, (sym_when)
+        or      a
+        sbc     hl, de
+        jp      z, f_when
+        ld      hl, (cur_op)
+        ld      de, (sym_defmod)
+        or      a
+        sbc     hl, de
+        jp      z, f_modform
+        ld      hl, (cur_op)
+        ld      de, (sym_use)
+        or      a
+        sbc     hl, de
+        jp      z, f_modform
+        ld      hl, (cur_op)
+        ld      de, (sym_discard)
+        or      a
+        sbc     hl, de
+        jp      z, f_modform
+        ld      hl, (cur_op)
+        ld      de, (sym_listmod)
+        or      a
+        sbc     hl, de
+        jp      z, f_modform
+        jp      f_call
+""")
+    sub1("\nf_let:\n",
+         """
+; f_modform: module special forms; the handler proper
+; is the mod overlay module (f_module), entered by CALL
+; so ovl_call restores the caller's module on return.
+f_modform:
+        call    f_module
+        jp      ev_ret
+
+f_let:
+""")
+
+    # 8c. bind_global: de = the defining environment.
+    # A module environment is a sentinel-headed env list
+    # whose head pair's key is the define-module symbol;
+    # new bindings are inserted right after the sentinel
+    # cell, so closures that captured the env see later
+    # sibling definitions (mutual recursion).  Any other
+    # env (including de = 0) binds into genv, exactly as
+    # before.  f_define passes its env in de (eval
+    # preserves de); scheme_init passes 0 (8d).
+    text = replace_block(text, "bind_global:", "set_cdr_of:", """\
+bind_global:
+        ld      (lk_sym), hl
+        ld      a, d
+        or      e
+        jr      z, bg_genv
+        push    de                      ; env
+        ex      de, hl
+        call    car_hl                  ; head pair
+        call    car_hl                  ; its key
+        ld      de, (sym_defmod)
+        or      a
+        sbc     hl, de
+        pop     de
+        jr      nz, bg_genv
+        ; module env: de = sentinel cell
+        push    de                      ; [sentinel]
+        ex      de, hl
+        call    cdr_hl                  ; bindings
+        ld      (lk_cur), hl
+        call    lk_scan
+        jr      z, bg_mod_new
+        pop     de                      ; drop sentinel
+        ld      de, (bg_val)
+        jp      set_cdr_of
+bg_mod_new:
+        ld      hl, (lk_sym)
+        ld      de, (bg_val)
+        call    mk_cons                 ; (sym . val)
+        pop     de                      ; sentinel cell
+        push    de                      ; [sentinel]
+        push    hl                      ; [sentinel, pair]
+        ex      de, hl
+        call    cdr_hl                  ; old bindings
+        ex      de, hl                  ; de = old bindings
+        pop     hl                      ; pair
+        call    mk_cons                 ; (pair . old)
+        ex      de, hl                  ; de = new cell
+        pop     hl                      ; sentinel
+        jp      set_cdr_of
+bg_genv:
+        ld      hl, (genv)
+        ld      (lk_cur), hl
+        call    lk_scan
+        jr      z, bg_new
+        ld      de, (bg_val)
+        jp      set_cdr_of
+bg_new:
+        ld      hl, (lk_sym)
+        ld      de, (bg_val)
+        call    mk_cons                 ; (sym . val)
+        ld      de, (genv)
+        call    mk_cons                 ; push onto genv
+        ld      (genv), hl
+        ret
+
+""")
+
+    # 8d. scheme_init: the module registry and the load
+    # root reset with the world (reinit drops every
+    # module), and primitive binding targets genv (de=0)
+    sub1("""        ld      (symtab), hl
+        ld      (genv), hl
+""",
+         """        ld      (symtab), hl
+        ld      (genv), hl
+        ld      (mod_reg), hl
+        ld      (mod_root), hl
+""")
+    sub1("""        ld      hl, (init_sym)
+        call    bind_global
+""",
+         """        ld      hl, (init_sym)
+        ld      de, 0
+        call    bind_global
+""")
+
+    # 8e. module globals inside the GC conservative-scan
+    # block (mod_reg is the registry root; mod_root roots
+    # the module file text while it is evaluated)
+    sub1("init_sym:       ds      2\ngc_glob_end:\n",
+         "init_sym:       ds      2\n"
+         "mod_reg:        ds      2\n"
+         "mod_root:       ds      2\n"
+         "mod_a:          ds      2\n"
+         "mod_b:          ds      2\n"
+         "mod_c:          ds      2\n"
+         "mod_d:          ds      2\n"
+         "gc_glob_end:\n")
+
+    # 8f. pay for the resident part: evict the cold
+    # random/date/call/time primitives to the mod
+    # overlay module.  The bodies are extracted verbatim
+    # from the core source (entry labels renamed *_ovl)
+    # into build/tscm-mod-evicted.inc, which
+    # src/tscm-ovl-mod.inc includes; the resident side
+    # keeps one JP stub per primitive.
+    lines = text.splitlines(True)
+    i0 = next(i for i, l in enumerate(lines)
+              if l.startswith("p_random:"))
+    i1 = next(i for i, l in enumerate(lines)
+              if l.startswith("scheme_init:"))
+    evicted = "".join(lines[i0:i1])
+    for lab in ("p_random", "p_date", "p_call", "p_time"):
+        evicted, n = re.subn(r"^" + lab + ":",
+                             lab + "_ovl:", evicted,
+                             flags=re.M)
+        assert n == 1, lab
+    evicted = evicted.replace("RTGET_SEAT", "RTGET_SEAT_M")
+    import os
+    ev_path = os.path.join(os.path.dirname(sys.argv[2]),
+                           "tscm-mod-evicted.inc")
+    with open(ev_path, "w") as f:
+        f.write("; GENERATED by tools/mktscm from "
+                "src/tscore.inc -- do not edit.\n"
+                "; random/date/call/time bodies, evicted "
+                "to the mod overlay\n; module to pay for "
+                "the module-system resident part.\n")
+        f.write(evicted)
+    stubs = "".join("%s:\n        jp      %s_ovl\n" % (lab, lab)
+                    for lab in ("p_random", "p_date",
+                                "p_call", "p_time"))
+    text = "".join(lines[:i0]) + stubs + "\n" + \
+        "".join(lines[i1:])
 
     with open(sys.argv[2], "w") as f:
         f.write("; GENERATED by tools/mktscm from "

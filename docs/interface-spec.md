@@ -3093,8 +3093,11 @@ TSCMSH 単純コマンド高速経路のライブ量と
 文字列 896 へ。dir-list は
 構築中も GC 有効で、部分リストを GC ルートに含める）。冷たい
 コードは `.TSCMOVL` のセグメント裏付けオーバーレイ
-12本（数値塔・外来形式・SEGADR／ABI・外部実行・
-初期化・ストリーム・ファイル・雑多・スケジューラ）
+13本（数値塔・外来形式・SEGADR／ABI・外部実行・
+初期化・ストリーム・ファイル・雑多・スケジューラ・
+モジュール系。モジュール系は define-module／use／
+discard-module／list-modules のハンドラと、常駐捻出の
+ため退避した random／date／call／time を収める）
 へ退避し、席0xEFA0（DBGOVL／FSMVENと相互退避）へ
 署名検査付きで差し替える。裏付け段階はEMMプール
 区画→GRAM（GRAMSV所有者トークン`S`）→`.TSCMOVL`

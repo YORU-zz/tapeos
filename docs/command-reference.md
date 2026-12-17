@@ -185,7 +185,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | DEL | ファイルの削除 | fd.d88 | [programs/del.md](programs/del.md) |
 | REBUILD | 空き目次の再構築 | fd.d88 | [programs/rebuild.md](programs/rebuild.md) |
 | DIR | TOSD ディスクの一覧（ドライブ・パターン指定可） | shell.d88、fd.d88 | [programs/dir.md](programs/dir.md) |
-| DATE／TIME／CAL | 日時・時刻・カレンダー表示（RTC、X1専用） | shell.d88、fd.d88、uni.d88 | [programs/datetime.md](programs/datetime.md) |
+| DATE／TIME／CAL | 日時・時刻・カレンダー表示（RTC、X1専用） | DATE／TIME は shell.d88、fd.d88、uni.d88。CAL は fd.d88、uni.d88、tools.d88（TSCM モジュール系で .TSCMOVL が増え shell.d88 から移動） | [programs/datetime.md](programs/datetime.md) |
 | DIFF／PATCH | unified diff の作成と適用（GNU diff/patch と相互運用） | shell.d88、fd.d88 | [programs/diffpatch.md](programs/diffpatch.md) |
 | RCS | 単一ファイルの版管理（ci/co/log、アーカイブ FILE,V） | fd.d88、uni3.d88 | [programs/rcs.md](programs/rcs.md) |
 | FDIR | 外来形式ディスクの一覧（FAT／CP/M／Hu-BASIC） | fd.d88 | [programs/fdir.md](programs/fdir.md) |

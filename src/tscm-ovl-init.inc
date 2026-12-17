@@ -68,7 +68,7 @@ ovl_stage_emm:
         ret     c
         ld      (ovl_slot), a
         inc     a
-        ld      hl, 4                   ; pages (16 KB)
+        ld      hl, 5                   ; pages (20 KB; .TSCMOVL outgrew 16 KB with the mod module)
         ld      c, 0
         push    af
         ld      a, 6

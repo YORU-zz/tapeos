@@ -21,6 +21,8 @@ Modules (id = index+1):
  10 file    file primitives
  11 misc    arena-info / command-line / exit / sh-*
  12 sched   cooperative scheduler primitives
+ 13 mod     module system (define-module/use/discard)
+            + evicted random/date/call/time primitives
 
 Each module image starts with db "TO", id, then a JP table
 (one entry per exported label, in manifest order).  The
@@ -88,6 +90,9 @@ MODULES = [
      ["p_schedinit", "p_spawn", "p_yield", "p_semnew",
       "p_semwait", "p_semsignal", "p_runtasks",
       "p_taskstats", "sched_loop"]),
+    ("mod", "src/tscm-ovl-mod.inc",
+     ["f_module", "p_random_ovl", "p_date_ovl",
+      "p_call_ovl", "p_time_ovl"]),
 ]
 
 NT_ENTRIES = ["num_parse", "num_print", "num_arith",
@@ -193,6 +198,15 @@ def defined_labels(path):
     labs = set(re.findall(r"^([A-Za-z_][\w]*):", text, re.M))
     labs |= set(re.findall(r"^([A-Za-z_][\w]*)\s+equ\b",
                            text, re.M))
+    # follow includes (the mod module includes the
+    # generated evicted-primitives file from build/)
+    for inc in re.findall(r'^\s*include\s+"([^"]+)"',
+                          text, re.M):
+        for cand in (inc, os.path.join("src", inc),
+                     os.path.join("build", inc)):
+            if os.path.isfile(cand):
+                labs |= defined_labels(cand)
+                break
     return labs
 
 

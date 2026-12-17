@@ -1177,7 +1177,7 @@ python3 tools/mktscmovl stubs
 # segment-backed modules in the 0xEFA0 seat; assembled
 # against the resident symbol table, then packed.
 python3 tools/mktscmovl modules
-for m in nt-a nt-b nt-c foreign seg exec-a exec-b init stream file misc sched; do
+for m in nt-a nt-b nt-c foreign seg exec-a exec-b init stream file misc sched mod; do
     "$PASMO" -I src -I build build/ovl-$m.z80 build/ovl-$m.bin build/ovl-$m.lst
 done
 python3 tools/mktscmovl pack
@@ -1226,6 +1226,10 @@ PASMO="$PASMO" python3 tools/ccbuild.py
 echo "== disk / tape images =="
 python3 tools/mkd88 build/tapeos.bin build/tapeos.d88
 python3 tools/mkd88 build/bootstub.bin build/shell.d88 0x2000 0x2000 full tp=1c
+# CAL moved off shell.d88 (the TSCM module system grew
+# .TSCMOVL by 7 records, overflowing the 1280-record cap
+# by one record at DIFF); it remains on fd.d88, the UNI
+# set and tools.d88.
 # PATCH moved off shell.d88 (TSCMSH stdio wiring grew
 # TSCM/TSCMSH/.SHBODY past the 1280-record cap); it
 # remains on fd.d88 and the UNI set.
@@ -1312,7 +1316,6 @@ python3 tools/putfiles build/shell.d88 --fs1 \
     build/pathrun.bin PATHRUN 0x4000 \
     build/date.bin DATE 0x4000 \
     build/time.bin TIME 0x4000 \
-    build/cal.bin CAL 0x4000 \
     build/diff.bin DIFF 0x4000
 # M4 (macro processor, src/m4*.c via ccbuild) and its
 # NEWASM front-end sample MACRO.M4 ship on fd.d88: the
