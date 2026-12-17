@@ -109,32 +109,6 @@ static void set_namebuf(char *name10)
         __cc_poke(K_NAMEBUF + i, name10[i] & 255);
 }
 
-static void rd_copy(int dst, int src)
-{
-    int i;
-    rd_drv[dst] = rd_drv[src];
-    rd_rec[dst] = rd_rec[src];
-    rd_left[dst] = rd_left[src];
-    rd_pos[dst] = rd_pos[src];
-    rd_len[dst] = rd_len[src];
-    for (i = 0; i < 256; i++)
-        rd_buf[dst * 256 + i] = rd_buf[src * 256 + i];
-}
-
-void pf_read_save(int slot)
-{
-    if (slot >= 0 && slot < 4)
-        rd_copy(slot + 1, 0);
-}
-
-void pf_read_restore(int slot)
-{
-    if (slot >= 0 && slot < 4) {
-        rd_copy(0, slot + 1);
-        rd_open = 1;
-    }
-}
-
 int pf_read_open(char *name)
 {
     char name10[10];

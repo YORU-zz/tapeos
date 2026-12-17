@@ -147,8 +147,12 @@
 #   cc/CC             CC full K&R C compiler, resident image
 #                     (TOSD program, load 0x4000; built by
 #                     tools/ccbuild.py, see docs/programs/cc.md)
-#   cc/CC1.OVL..CCC.OVL  CC overlay files (12, seat 0xC000,
+#   cc/CC1.OVL..CCD.OVL  CC overlay files (13, seat 0xC000,
 #                     cap 6144 bytes each)
+#   cc/CPP            CPP standalone C preprocessor
+#                     (TOSD program, load 0x4000; the
+#                     preprocessor split out of CC
+#                     2026-12-17, docs/programs/cpp.md)
 #   cc/CCRT.OBJ       CC runtime object (linked explicitly)
 #   cc/CLIB.A         CC library archive (STDIO/PRINTF/
 #                     STRING/STDLIB members)
@@ -178,16 +182,17 @@
 #   prt.d88           bootable shell disk with PRT and samples
 #   tinybasic.d88     bootable shell disk with TBC/TBI and samples
 #   smallc.d88        bootable shell disk with SCC/SCI and samples
-#   cc.d88            bootable shell disk with CC + overlays,
-#                     CCRT.OBJ/CLIB.A/MATHLIB.A/headers,
-#                     SAMPLE.C, TLINK, SAR and TMAKE (the
+#   cc.d88            bootable shell disk with CPP + CC +
+#                     overlays, CCRT.OBJ/CLIB.A/MATHLIB.A/
+#                     headers, SAMPLE.C and TLINK (the
 #                     CC set alone is over 90KB, so it does
 #                     not fit uni3.d88)
-#   cc2.d88           CC companion disk: MATHLIB2.A,
-#                     SCHEME.A, MATHSAMP.C/MATHSMP2.C,
-#                     SCMSAMP.C/SCMCORE, C tools, TLINK/SAR/
-#                     TMAKE/COPY/DIR (float support pushed
-#                     the set past one disk)
+#   cc2.d88           CC companion disk: CLIB2.A,
+#                     MATHLIB2.A, SCHEME.A, MATHSAMP.C/
+#                     MATHSMP2.C, SCMSAMP.C/SCMCORE, C
+#                     tools, TLINK/SAR/TMAKE/COPY/DIR
+#                     (float support pushed the set past
+#                     one disk)
 #   tperl.d88         bootable shell disk with TPERL (Tiny
 #                     Perl) + overlays, CFIO, EPOOL and the
 #                     HELLO.PL / GREET.PM samples (the
@@ -1169,15 +1174,19 @@ printf 'STANDALONE equ 1\n        include "src/yahbi.z80"\n' > build/yahbi-sa.z8
 # outgrew the 9,216-byte FS1 shell frame.
 "$PASMO" src/front_yahbi.z80 build/yahbi-front.bin
 # CC: full K&R C compiler (K&R 1st edition + enum/void,
-# bitfields; floating point is type-reserved only).  First
-# generation is a host cross-build (gcc builds a host CC from
-# src/cc00.c..cc34.c + src/hostplat.c, the host CC compiles
-# every TU, pasmo assembles src/ccrt.z80 and the overlay
-# manager, tools/tlink.py links); from the second
-# generation the on-machine CC regenerates itself.  Resident
-# cap 32768 bytes (0x4000..0xBFFF), overlay seat 0xC000 cap
-# 6144 bytes; tools/ccbuild.py checks both and fails the
-# build on overflow.  See docs/programs/cc.md.
+# bitfields; floating point is IEEE 754 single) plus CPP,
+# the standalone preprocessor split out of CC 2026-12-17.
+# First generation is a host cross-build (gcc builds a
+# host CPP from src/cpp00.c..cpp05.c + src/cpphost.c and
+# a host CC from the ccNN.c compiler TUs + src/hostplat.c;
+# the host CPP preprocesses every TU and the host CC
+# compiles it, pasmo assembles src/ccrt.z80 and the
+# overlay manager, tools/tlink.py links); from the second
+# generation the on-machine CPP+CC pair regenerates
+# itself.  Resident cap 32768 bytes (0x4000..0xBFFF),
+# overlay seat 0xC000 cap 6144 bytes; tools/ccbuild.py
+# checks both and fails the build on overflow.  See
+# docs/programs/cc.md and docs/programs/cpp.md.
 PASMO="$PASMO" python3 tools/ccbuild.py
 
 echo "== disk / tape images =="
@@ -1492,35 +1501,37 @@ python3 tools/putfiles build/smallc.d88 --fs1 \
     src/fe0.scm FE0.SCM 0 \
     src/fea.scm FEA.SCM 0 \
     src/feb.scm FEB.SCM 0
-# CC disk: shell + CC resident/overlays + library objects
-# and headers + SAMPLE.C + TLINK/TMAKE, plus FSMVEN/
+# CC disk: shell + CPP + CC resident/overlays + library
+# objects and headers + SAMPLE.C + TLINK, plus FSMVEN/
 # FS2MOD/FS2UTL (FS1 directory scan beyond the legacy
 # 15 entries; without them .CC8.OVL and later files are
 # invisible), EPOOL (EMM overlay cache; without it overlay
 # switching falls back to slow FD sector loads), CFIO
-# (the library's file I/O), HOOKSV (signal), the C
-# MATHLIB.A (float core; printf %f and float
-# arithmetic link it).  Float support grew the
-# compiler past one disk: MATHLIB2.A (math.h
-# functions), SCHEME.A, the Scheme-call sample
-# and the C tools CCAT/CWC/CGREP moved to the
-# companion cc2.d88 below.  CC and
-# .CC1.OVL...CCC.OVL must sit on the shell current drive at
-# launch.  The set is over 90KB for CC alone, so it gets
-# its own disk instead of uni3.d88.
+# (the library's file I/O) and MATHLIB.A (float core;
+# printf %f and float arithmetic link it).  Float
+# support grew the compiler past one disk: MATHLIB2.A
+# (math.h functions), SCHEME.A, the Scheme-call sample
+# and the C tools CCAT/CWC/CGREP moved to the companion
+# cc2.d88 below.  The CPP split (2026-12-17) shrank CC
+# (resident 32734 -> 27209, overlays 15 -> 13) but CPP
+# itself is 28,799 bytes, so CLIB2.A (malloc archive),
+# HOOKSV (signal) and the shell .HISTMOD/.DBGOVL modules
+# moved off this disk to cc2.d88 (all already there);
+# LINK.LST names RD0:CLIB2.A for the sample link.  CC
+# and .CC1.OVL...CCD.OVL must sit on the shell current
+# drive at launch.  The set is over 90KB for CC alone,
+# so it gets its own disk instead of uni3.d88.
 python3 tools/mkd88 build/bootstub.bin build/cc.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles build/cc.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
-    build/dbgovl.bin .DBGOVL 0xefa0 \
     build/fsmven.bin .FSMVEN 0xefa0 \
     build/fs2mod.bin .FS2MOD 0xd000 \
     build/fs2utl.bin .FS2UTL 0xd000 \
     build/epool.bin .EPOOL 0xd000 \
-    build/histmod.bin .HISTMOD 0x9000 \
     build/cfio.bin .CFIO 0x9000 \
-    build/hooksv.bin HOOKSV 0x4000 \
+    build/cc/CPP CPP 0x4000 \
     build/cc/CC CC 0x4000 \
     build/cc/CC1.OVL .CC1.OVL 0xc000 \
     build/cc/CC2.OVL .CC2.OVL 0xc000 \
@@ -1535,11 +1546,8 @@ python3 tools/putfiles build/cc.d88 --fs1 \
     build/cc/CCB.OVL .CCB.OVL 0xc000 \
     build/cc/CCC.OVL .CCC.OVL 0xc000 \
     build/cc/CCD.OVL .CCD.OVL 0xc000 \
-    build/cc/CCE.OVL .CCE.OVL 0xc000 \
-    build/cc/CCF.OVL .CCF.OVL 0xc000 \
     build/cc/CCRT.OBJ CCRT.OBJ 0 \
     build/cc/CLIB.A CLIB.A 0 \
-    build/cc/CLIB2.A CLIB2.A 0 \
     build/cc/MATHLIB.A MATHLIB.A 0 \
     build/cc/LINK.LST LINK.LST 0 \
     src/stdio.h STDIO.H 0 \
@@ -1548,17 +1556,21 @@ python3 tools/putfiles build/cc.d88 --fs1 \
     src/ccsample.c SAMPLE.C 0 \
     build/tlink.bin TLINK 0x4000
 # SAR/TMAKE/MATH.H moved off cc.d88 (still on cc2.d88):
-# the -S disassembler overlays .CCD-.CCF.OVL needed
-# their records. NEWASM itself stays on uni.d88.
+# the -S disassembler overlays needed their records.
+# NEWASM itself stays on uni.d88.
 # ECHO/TRUE moved off cc.d88 (RAMDISK limit lift + RD1:
 # front growth overflowed the cap); they remain on
 # shell.d88, the UNI set and tools.d88.
 # CC companion disk: the second half of the CC set
 # that no longer fits cc.d88 after float support --
 # MATHLIB2.A (math.h functions), SCHEME.A + the
-# Scheme-call sample, MATHSAMP.C, and the C tools.
-# Bootable shell disk; swap it in to copy an archive
-# to the work disk (COPY/DIR included) or link here
+# Scheme-call sample source, MATHSAMP.C, and the C
+# tools.  CLIB2.A (malloc) joined it when CPP took
+# its place on cc.d88 (2026-12-17); the SCMSAMP
+# binary came off to make room (SCMSAMP.C remains;
+# rebuild it with CPP+CC+TLINK).  Bootable shell
+# disk; swap it in to copy an archive to the work
+# disk or RAMDISK (COPY/DIR included) or link here
 # with TLINK/SAR/TMAKE duplicated.
 python3 tools/mkd88 build/bootstub.bin build/cc2.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles build/cc2.d88 --fs1 \
@@ -1573,6 +1585,7 @@ python3 tools/putfiles build/cc2.d88 --fs1 \
     build/histmod.bin .HISTMOD 0x9000 \
     build/cfio.bin .CFIO 0x9000 \
     build/hooksv.bin HOOKSV 0x4000 \
+    build/cc/CLIB2.A CLIB2.A 0 \
     build/cc/MATHLIB2.A MATHLIB2.A 0 \
     build/cc/SCHEME.A SCHEME.A 0 \
     src/math.h MATH.H 0 \
@@ -1585,7 +1598,6 @@ python3 tools/putfiles build/cc2.d88 --fs1 \
     build/cc/CCAT CCAT 0x4000 \
     build/cc/CWC CWC 0x4000 \
     build/cc/CGREP CGREP 0x4000 \
-    build/cc/SCMSAMP SCMSAMP 0x4000 \
     build/tlink.bin TLINK 0x4000 \
     build/sar.bin SAR 0x4000 \
     build/tmake.bin TMAKE 0x4000 \

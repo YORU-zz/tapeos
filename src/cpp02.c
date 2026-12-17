@@ -1,6 +1,6 @@
-/* cc06.c - CC: if_primary, if_mul, if_add, if_cmp, if_expr, eval_if, ,
+/* cpp02.c - CPP (split out of CC 2026-12-17; was cc06.c): if_primary, if_mul, if_add, if_cmp, if_expr, eval_if, ,
    cond_is_active, add_macro */
-#include "cc.h"
+#include "cpp.h"
 
 /* defined in other TUs (or below) */
 void error(char *msg);
@@ -69,35 +69,6 @@ int if_primary(void)
             if_ptr++;
         }
         id[i] = 0;
-        if (str_eq(id, "defined")) {
-            while (*if_ptr == 32)
-                if_ptr++;
-            if (*if_ptr == '(') {
-                if_ptr++;
-                while (*if_ptr == 32)
-                    if_ptr++;
-                i = 0;
-                while (is_alnum(*if_ptr & 255)) {
-                    if (i < 63)
-                        id[i++] = *if_ptr;
-                    if_ptr++;
-                }
-                id[i] = 0;
-                while (*if_ptr == 32)
-                    if_ptr++;
-                if (*if_ptr == ')')
-                    if_ptr++;
-            } else {
-                i = 0;
-                while (is_alnum(*if_ptr & 255)) {
-                    if (i < 63)
-                        id[i++] = *if_ptr;
-                    if_ptr++;
-                }
-                id[i] = 0;
-            }
-            return find_macro(id) >= 0;
-        }
         return 0;
     }
     if (*if_ptr)
@@ -201,7 +172,72 @@ int if_expr(void)
 
 int eval_if(char *s)
 {
-    expand_text(s, 0);
+    /* Resolve defined(NAME) / defined NAME before
+       macro expansion: expanding first would
+       replace a defined NAME by its body and the
+       name would be lost (the in-CC preprocessor
+       had this bug; defined(X) with X defined
+       came out false).  Index arithmetic only:
+       the pointer form miscompiled under CC
+       itself (machine #if with any macro came
+       out false while the host build was right). */
+    char tmp[512];
+    char id[64];
+    int i;
+    int j;
+    int k;
+    int paren;
+    i = 0;
+    j = 0;
+    while (s[i] && j < 510) {
+        if (!is_alpha(s[i] & 255)) {
+            tmp[j] = s[i];
+            j++;
+            i++;
+            continue;
+        }
+        k = 0;
+        while (is_alnum(s[i] & 255)) {
+            if (k < 63) {
+                id[k] = s[i];
+                k++;
+            }
+            tmp[j] = s[i];
+            j++;
+            i++;
+        }
+        id[k] = 0;
+        if (!str_eq(id, "defined"))
+            continue;
+        j -= k;
+        while (s[i] == 32 || s[i] == 9)
+            i++;
+        paren = s[i] == '(';
+        if (paren)
+            i++;
+        while (s[i] == 32 || s[i] == 9)
+            i++;
+        k = 0;
+        while (is_alnum(s[i] & 255)) {
+            if (k < 63) {
+                id[k] = s[i];
+                k++;
+            }
+            i++;
+        }
+        id[k] = 0;
+        while (s[i] == 32 || s[i] == 9)
+            i++;
+        if (paren && s[i] == ')')
+            i++;
+        if (find_macro(id) >= 0)
+            tmp[j] = '1';
+        else
+            tmp[j] = '0';
+        j++;
+    }
+    tmp[j] = 0;
+    expand_text(tmp, 0);
     if_ptr = exp_buf;
     return if_expr();
 }

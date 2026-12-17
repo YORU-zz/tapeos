@@ -50,23 +50,6 @@ int gen_off;
 int tok_pos;
 int err_suppress;
 int tok_limit;
-/* ---- preprocessor ---- */
-int nmacro;
-int macro_name[MAXMACRO];
-int macro_body[MAXMACRO];
-int macro_nparam[MAXMACRO];
-int macro_param[MAXMACRO * 4];
-int cond_depth;
-int cond_active[32];
-int cond_taken[32];
-int cond_else[32];
-int in_comment;
-char line_buf[512];
-char inc_dir[64];
-char exp_buf[1024];
-char arg_buf[4][256];
-/* #if expression evaluator over a string */
-char *if_ptr;
 int decl_is_static;
 int decl_is_extern;
 int decl_is_typedef;

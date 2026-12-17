@@ -1,5 +1,6 @@
-/* cc04.c - CC: next_tok, accept, expect, tok_is, str_eq, str_len, ,
-   str_copy, find_macro, pp_putc, pp_puts */
+/* cc04.c - CC: next_tok, accept, expect, tok_is, str_eq, str_len,
+   str_copy.  (find_macro/pp_putc/pp_puts moved to
+   CPP's cpp00.c when the preprocessor split out.) */
 #include "cc.h"
 
 /* defined in other TUs (or below) */
@@ -204,34 +205,3 @@ void str_copy(char *dst, char *src)
     }
     dst[i] = 0;
 }
-
-int find_macro(char *name)
-{
-    int i;
-    i = 0;
-    while (i < nmacro) {
-        if (pool_eq(macro_name[i], name))
-            return i;
-        i++;
-    }
-    return -1;
-}
-
-void pp_putc(int c)
-{
-    if (pp_len >= pp_max) {
-        error("preprocessed text too big");
-        return;
-    }
-    big_put(RG_PP, pp_len, c & 255);
-    pp_len++;
-}
-
-void pp_puts(char *s)
-{
-    while (*s) {
-        pp_putc(*s & 255);
-        s++;
-    }
-}
-

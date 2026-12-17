@@ -1,17 +1,25 @@
 #!/usr/bin/env python3
 # ccbuild.py - CC (full K&R C compiler) packaging pipeline.
 #
-# First generation is a host cross-build: gcc compiles the
-# compiler sources (src/cc00.c..cc37.c + src/hostplat.c) into
-# a host CC, that host CC compiles every TU (compiler,
-# platform layer, library, sample) into TOSOBJ 1 objects,
-# pasmo assembles the runtime (src/ccrt.z80) and the overlay
-# manager (tools/ccovl.z80.tmpl), and tools/tlink.py links
-# the resident image (CC, load 0x4000) and the 15 overlay
-# files (CC1.OVL..CCF.OVL, seat 0xC000, cap 6144 bytes).
-# From the second generation on, the on-machine CC is the
-# canonical compiler (self-regeneration; see
-# docs/programs/cc.md).
+# First generation is a host cross-build: gcc compiles
+# the preprocessor sources (src/cpp00.c..cpp05.c +
+# src/cpphost.c) into a host CPP and the compiler
+# sources (src/cc00.c..cc37.c minus the split-out
+# cc05.c..cc08.c, + src/hostplat.c) into a host CC;
+# the host CPP preprocesses every TU (compiler,
+# preprocessor, platform layers, library, sample)
+# and the host CC compiles the result into TOSOBJ 1
+# objects.  pasmo assembles the runtime
+# (src/ccrt.z80) and the overlay manager
+# (tools/ccovl.z80.tmpl), and tools/tlink.py links
+# the resident image (CC, load 0x4000), the 13
+# overlay files (CC1.OVL..CCD.OVL, seat 0xC000, cap
+# 6144 bytes) and the standalone CPP command
+# (load 0x4000, truncated ccrt_cc runtime).
+# From the second generation on, the on-machine
+# CPP+CC pair is the canonical compiler
+# (self-regeneration; see docs/programs/cc.md and
+# docs/programs/cpp.md).
 #
 # Requirements: python3, a host C compiler (gcc; override
 # with $GCC) and pasmo (override with $PASMO, as build.sh
@@ -32,17 +40,19 @@ PASMO = os.environ.get("PASMO", "pasmo")
 GCC = os.environ.get("GCC", "gcc")
 
 RESIDENT_TUS = ["cc01", "cc02", "cc03", "cc04", "cc13"]
+# 13 groups: the preprocessor split (2026-12-17)
+# removed the old cc05+cc07 group whole and the
+# cc06+cc08 half of another; cc32 (peephole second
+# half) joined cc33+cc34, its only caller side.
 GROUPS = [
     ["cc12", "cc31"],
     ["cc14", "cc29"],
     ["cc20", "cc11"],
-    ["cc05", "cc07"],
     ["cc18", "cc15"],
     ["cc22", "cc23"],
     ["cc27", "cc25", "cc26"],
     ["cc30", "cc10", "toscold"],
-    ["cc06", "cc08", "cc32"],
-    ["cc33", "cc34"],
+    ["cc33", "cc34", "cc32"],
     ["cc24", "cc19", "cc21"],
     ["cc17", "cc16", "cc28"],
     ["cc35", "cc09"],
@@ -123,7 +133,7 @@ def mkobj(binpath, lstpath, outpath, module, base=0x4000,
     open(outpath, "w").write("\n".join(lines) + "\n")
     print(outpath, len(data))
 
-def build_cc_host():
+def build_host(name, sources):
     # The host compiler must be executable.  On Android
     # shared storage (Termux) the work tree is mounted
     # noexec, so build/cc/cc_host cannot run there
@@ -139,15 +149,13 @@ def build_cc_host():
     last = None
     for d in cands:
         try:
-            td = tempfile.mkdtemp(prefix="cc-host-", dir=d)
+            td = tempfile.mkdtemp(prefix=name + "-", dir=d)
         except OSError as e:
             last = e
             continue
         atexit.register(shutil.rmtree, td, ignore_errors=True)
-        exe = os.path.join(td, "cc_host")
-        run([GCC, "-O1", "-w", "-o", exe] +
-            [f"{SRC}/cc{i:02d}.c" for i in range(38)] +
-            [f"{SRC}/hostplat.c"])
+        exe = os.path.join(td, name)
+        run([GCC, "-O1", "-w", "-o", exe] + sources)
         try:
             # probe: no args exits nonzero, but a noexec
             # mount raises PermissionError before that
@@ -158,34 +166,59 @@ def build_cc_host():
             continue
         return exe
     raise SystemExit(
-        "ccbuild: no executable temp dir for cc_host "
+        "ccbuild: no executable temp dir for host tools "
         "(tried %s): %s" % (", ".join(cands), last))
 
 def main():
     os.makedirs(OBJ, exist_ok=True)
-    # host compiler (first generation)
-    cc_host = build_cc_host()
-    tus = [f"cc{i:02d}" for i in range(38)] + \
+    # host preprocessor + compiler (first generation)
+    cpp_host = build_host(
+        "cpp_host",
+        [f"{SRC}/cpp{i:02d}.c" for i in range(6)] +
+        [f"{SRC}/cpphost.c"])
+    cc_host = build_host(
+        "cc_host",
+        [f"{SRC}/cc{i:02d}.c" for i in range(38)
+         if i not in (5, 6, 7, 8)] +
+        [f"{SRC}/hostplat.c"])
+
+    def compile_tu(src_path, obj_path):
+        # CPP first, then CC on the preprocessed
+        # text: the same two steps the on-machine
+        # flow runs.  The .i keeps the TU basename
+        # so the MODULE name is unchanged.
+        base = os.path.splitext(
+            os.path.basename(src_path))[0]
+        i_path = os.path.join(OBJ, base + ".i")
+        run([cpp_host, src_path, i_path])
+        run([cc_host, i_path, obj_path])
+
+    tus = [f"cc{i:02d}" for i in range(38)
+           if i not in (5, 6, 7, 8)] + \
         ["tosplat", "toscold", "ccovl", "stdio", "printf",
          "string", "stdlib", "malloc", "scheme", "scmlib",
          "fcore", "fcore2",
          "math", "math2", "math3"]
     for tu in tus:
-        run([cc_host, f"{SRC}/{tu}.c",
-             f"{OBJ}/{tu}.obj"])
-    run([cc_host, f"{SRC}/ccsample.c",
-         f"{OBJ}/ccsample.obj"])
-    run([cc_host, f"{SRC}/mathsample.c",
-         f"{OBJ}/mathsample.obj"])
-    run([cc_host, f"{SRC}/mathsample2.c",
-         f"{OBJ}/mathsample2.obj"])
+        compile_tu(f"{SRC}/{tu}.c", f"{OBJ}/{tu}.obj")
+    # the preprocessor itself, for the on-machine
+    # CPP command linked below
+    cpp_tus = [f"cpp{i:02d}" for i in range(6)] + \
+        ["cppplat"]
+    for tu in cpp_tus:
+        compile_tu(f"{SRC}/{tu}.c", f"{OBJ}/{tu}.obj")
+    compile_tu(f"{SRC}/ccsample.c",
+               f"{OBJ}/ccsample.obj")
+    compile_tu(f"{SRC}/mathsample.c",
+               f"{OBJ}/mathsample.obj")
+    compile_tu(f"{SRC}/mathsample2.c",
+               f"{OBJ}/mathsample2.obj")
     # C versions of the small filter tools, beside
     # the Z80 and WICS versions (docs/programs/
     # c-tools.md); linked below once CLIB.A exists.
     for tu in ["ccat", "cwc", "cgrep", "scmsamp",
                "cobase", "cobase2"]:
-        run([cc_host, f"{SRC}/{tu}.c",
-             f"{OBJ}/{tu}.obj"])
+        compile_tu(f"{SRC}/{tu}.c", f"{OBJ}/{tu}.obj")
     # ccrt full (library) and truncated (CC resident:
     # cut the CFIO/signal/exec tail, library-only)
     run([PASMO, f"{SRC}/ccrt.z80", f"{OUT}/ccrt.bin",
@@ -416,12 +449,21 @@ def main():
                    ("scmlib", "SCMLIB.OBJ")])
     # TLINK @LIST form: the direct form's command
     # line exceeds the 64-byte shell arg buffer.
-    # LINK.LST is for the cc.d88 sample flow, so it
-    # names only archives on that disk (MATHLIB2.A
-    # is on cc2.d88; add it for math.h functions).
+    # LINK.LST is for the cc.d88 sample flow.
+    # CLIB2.A (malloc) moved to cc2.d88 when CPP
+    # took its place on cc.d88 (2026-12-17), so the
+    # list names it on the RAMDISK: copy it there
+    # once from cc2.d88 before linking the sample
+    # (docs/programs/cc.md).  The sample object is
+    # also named on the RAMDISK: cc.d88 has only a
+    # few free records, far too few for SAMPLE.I /
+    # SAMPLE.OBJ / the linked SAMPLE, so the whole
+    # sample flow writes to RD0: and runs from
+    # there (u 1).  MATHLIB2.A is also on cc2.d88;
+    # add it for math.h functions.
     open(os.path.join(OUT, "LINK.LST"), "w").write(
-        "CCRT.OBJ\nSAMPLE.OBJ\nCLIB.A\nCLIB2.A\n"
-        "MATHLIB.A\n")
+        "CCRT.OBJ\nRD0:SAMPLE.OBJ\nCLIB.A\n"
+        "RD0:CLIB2.A\nMATHLIB.A\n")
     # link the C tools at 0x4000 (CCRT + tool + CLIB.A
     # pull), the same shape an on-machine build makes
     tool_sizes = {}
@@ -447,6 +489,19 @@ def main():
                      os.path.join(OUT, "MATHLIB2.A")])
         tool_sizes[name] = os.path.getsize(
             f"{OUT}/{name}")
+    # CPP: the standalone preprocessor command.
+    # Truncated ccrt_cc runtime (no CFIO tail: CPP
+    # streams through the legacy FS services in
+    # cppplat.c) + platform + preprocessor TUs,
+    # flat at 0x4000 like the C tools.
+    run([sys.executable, TLINK, "--out",
+         f"{OUT}/CPP", "--map", f"{OUT}/cpp.map",
+         "--base", "0x4000", f"{OBJ}/ccrt_cc.obj"] +
+        [f"{OBJ}/{tu}.obj" for tu in
+         ["cppplat"] + [f"cpp{i:02d}" for i in range(6)]])
+    tool_sizes["CPP"] = os.path.getsize(f"{OUT}/CPP")
+    assert tool_sizes["CPP"] < 0xA000, \
+        "CPP over the program seat"
     # math sample binaries (verification; sources
     # on cc2.d88): two programs because one pulling
     # every math member links past the program seat
@@ -474,8 +529,7 @@ def main():
     # that still fits the seat cap).
     tp_tus = ["tp%02d" % i for i in range(35)]
     for tu in tp_tus + ["tpglob", "tpres", "tpovl"]:
-        run([cc_host, f"{SRC}/{tu}.c",
-             f"{OBJ}/{tu}.obj"])
+        compile_tu(f"{SRC}/{tu}.c", f"{OBJ}/{tu}.obj")
     tp_objs = {tu: parse_obj(f"{OBJ}/{tu}.obj")
                for tu in tp_tus + ["tpglob", "tpres",
                                    "tpovl",

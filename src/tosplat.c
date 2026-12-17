@@ -48,9 +48,9 @@
  * Output is capped at 65535 bytes (the legacy entry
  * size is LE16): pf_write_close commits what fits
  * and returns -1 past the cap or past the reserved
- * extent.  Include nesting (depth <= 4) is served by
- * copying the whole read state, sector buffer
- * included, into per-slot storage.
+ * extent.  Input is a single preprocessed file
+ * (CPP does the including now), so the read state
+ * is one sector buffer with no save slots.
  */
 #include "cc.h"
 
@@ -222,14 +222,14 @@ int main(int argc, char **argv)
     return r;
 }
 
-/* ---- file reading (state 0 = current, 1..4 saved) */
+/* ---- file reading (single input file) */
 int rd_open;
-int rd_drv[5];
-int rd_rec[5];
-unsigned int rd_left[5];
-int rd_pos[5];
-int rd_len[5];
-char rd_buf[1280];
+int rd_drv[1];
+int rd_rec[1];
+unsigned int rd_left[1];
+int rd_pos[1];
+int rd_len[1];
+char rd_buf[256];
 
 int pf_read_getc(void)
 {

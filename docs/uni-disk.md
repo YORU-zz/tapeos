@@ -64,12 +64,14 @@ fd.d88 にあります）も外しました。
 | Scheme | .SCMCORE＋.SCMCORE2（数値塔モジュール、席0xC800。標準シェルLが自動読込） |
 | その他 | DATE、TIME、CAL、HELP、KANJI、BLINK、RMM、DIFF、PATCH、RCS、TLINK、SAR、TMAKE、TOUCH、ECHO、TRUE、FALSE、GWDRV、GRAMSV、RAYDEMO、HOOKSV、JCON、HDDRV、MMLDRV、MATCH3、IME、WIDTH、RGCS、DISASM、GRAMON、GRAMOFF、SOSCRN／SOSFIL／SOSWRAP／SOSLD.SCM（S-OS系。検証用 GRMTST／HOOKTST／HDDTST／MMLTST／STDIOTST／SOSTST／SOSGST は前面・RESCTL 成長の容量確保で fd.d88 へ移しました）、PRT、WICS＋WICSC＋SAMPLE.WIC＋WCAT.WIC＋WWC.WIC＋WGREP.WIC＋.CFIO、INDEX.MD／GUIDE.MD／REF.MD／KANJI.MD／KANJI.TXT／PAGE.TXT（1枚目から移転、2026-12-17） |
 
-CC（フル K&R C コンパイラ）は3枚目にも収録していません。
-常駐＋オーバーレイ15本＋ライブラリ一式で 100KB 超あり、
-3枚目の空きに収まらないためです。専用盤
-`images/cc.d88`（標準シェル起動可能、CC 一式＋TLINK
-収録）と相方盤 `images/cc2.d88`（数学関数・
-scheme のアーカイブ、SAR／TMAKE、サンプル）を使ってください。詳細は
+CPP／CC（C プリプロセッサ＋フル K&R C コンパイラ）は
+3枚目にも収録していません。CPP＋CC 常駐＋オーバーレイ
+13本＋ライブラリ一式で 100KB 超あり、3枚目の空きに
+収まらないためです。専用盤 `images/cc.d88`（標準シェル
+起動可能、CPP／CC 一式＋TLINK 収録）と相方盤
+`images/cc2.d88`（malloc・数学関数・scheme の
+アーカイブ、SAR／TMAKE、サンプル）を使ってください。
+詳細は [programs/cpp.md](programs/cpp.md) と
 [programs/cc.md](programs/cc.md) を参照してください。
 
 ## ディスクの入れ替え方

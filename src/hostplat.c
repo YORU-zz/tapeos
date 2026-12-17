@@ -31,7 +31,6 @@ static unsigned char bigbuf[89088];
 static int region_base[6] =
     {0, 31744, 56320, 64512, 76800, 80896};
 static FILE *rd_fp;
-static FILE *rd_stack[4];
 static FILE *wr_fp;
 
 int pf_init(void)
@@ -63,9 +62,6 @@ void pf_read_close(void)
     if (rd_fp) fclose(rd_fp);
     rd_fp = 0;
 }
-
-void pf_read_save(int slot) { rd_stack[slot] = rd_fp; }
-void pf_read_restore(int slot) { rd_fp = rd_stack[slot]; }
 
 int pf_write_open(char *name)
 {

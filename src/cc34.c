@@ -1,4 +1,8 @@
-/* cc34.c - CC: write_object, compile_file, str_eq2, cc_main */
+/* cc34.c - CC: write_object, load_source,
+   compile_file, str_eq2, cc_main.  The input is
+   preprocessed text from CPP (split out
+   2026-12-17); load_source copies it into the
+   RG_PP big buffer the lexer reads. */
 #include "cc.h"
 
 /* defined in other TUs (or below) */
@@ -10,7 +14,6 @@ void init_types(void);
 int label_off(int lab);
 void next_tok(void);
 int str_eq(char *a, char *b);
-int preprocess(char *inname);
 void finalize_strings(void);
 void parse_program(void);
 void out_num(int n);
@@ -203,6 +206,54 @@ void write_object(char *outname)
     pf_write_close();
 }
 
+
+/* Copy the preprocessed input into RG_PP.
+   A '#' at the start of a line means the input
+   still carries directives -- raw C source fed
+   to CC directly, the pre-split habit -- so
+   refuse it with the remedy named instead of
+   silently dropping #include/#define lines.
+   Comments and macro uses are likewise CPP's
+   job; they reach the lexer as ordinary tokens
+   and error there. */
+static int load_source(char *inname)
+{
+    int c;
+    int bol;
+    if (pf_read_open(inname) != 0) {
+        con_puts("CC: cannot open ");
+        con_puts(inname);
+        con_puts("\r\n");
+        return -1;
+    }
+    pp_len = 0;
+    bol = 1;
+    while ((c = pf_read_getc()) >= 0) {
+        if (bol && c == '#') {
+            con_puts("CC: ");
+            con_puts(inname);
+            con_puts(" has # directives; "
+                     "run CPP first\r\n");
+            pf_read_close();
+            return -1;
+        }
+        if (c == 10)
+            bol = 1;
+        else if (c != 32 && c != 9 && c != 13)
+            bol = 0;
+        if (pp_len >= pp_max) {
+            con_puts("CC: preprocessed text "
+                     "too big\r\n");
+            pf_read_close();
+            return -1;
+        }
+        big_put(RG_PP, pp_len, c & 255);
+        pp_len++;
+    }
+    pf_read_close();
+    return 0;
+}
+
 int compile_file(char *inname, char *outname,
     int asm_out)
 {
@@ -243,7 +294,7 @@ int compile_file(char *inname, char *outname,
         j++;
     }
     mod_name[i] = 0;
-    if (preprocess(inname) != 0)
+    if (load_source(inname) != 0)
         return 1;
     pp_pos = 0;
     cur_line = 1;
@@ -278,13 +329,13 @@ int cc_main(int argc, char **argv)
     }
     if (argc >= 1 && str_eq(argv[0], "-S")) {
         if (argc < 3) {
-            con_puts("USAGE: CC -S SRC.C OUT.Z80\r\n");
+            con_puts("USAGE: CC -S SRC.I OUT.Z80\r\n");
             return 1;
         }
         return compile_file(argv[1], argv[2], 1);
     }
     if (argc < 2) {
-        con_puts("USAGE: CC SRC.C OUT.OBJ\r\n");
+        con_puts("USAGE: CC SRC.I OUT.OBJ\r\n");
         return 1;
     }
     return compile_file(argv[0], argv[1], 0);

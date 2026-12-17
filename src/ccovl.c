@@ -31,6 +31,7 @@ int __cc_peek16(int addr);
 int __cc_conout(int c);
 int __cc_fs_begin(void);
 int __cc_fs_find(void);
+int __cc_blk_read(int drv, int rec, char *buf);
 
 #define K_NAMEBUF 0xE358
 #define K_CURDRV 0xE904
@@ -86,6 +87,53 @@ int ovl_init(void)
         __ovl_size[id - 1] = __cc_peek16(ent + 12);
         id++;
     }
+    /* Reload the EPOOL driver into its 0xD000
+       seat before the EMM preload calls it.  The
+       seat is shared with .FS2MOD and sits just
+       below the stack (top 0xE000): a preceding
+       CPP run, whose macro expansion frames are
+       over a kilobyte deep, overwrites the driver
+       body with stack traffic, and the kernel
+       still believes EPOOL is resident, so the
+       preload's service call jumped into the
+       wreckage and hung (measured 2026-12-17 in
+       the cpp -> cc flow with an EMM RAMDISK).
+       Sector-reading the .EPOOL file back into
+       the seat restores it; the FS layer reloads
+       .FS2MOD on demand afterwards.  Without a
+       .EPOOL file on the launch drive, skip the
+       preload rather than call a possibly
+       wrecked driver: FD overlay loads and GRAM
+       buffers remain correct, just slower. */
+    {
+        int i;
+        int rec;
+        int size;
+        char *nm;
+        nm = ".EPOOL    ";
+        for (i = 0; i < 10; i++)
+            __cc_poke(K_NAMEBUF + i, nm[i] & 255);
+        old = __cc_peek(K_CURDRV);
+        __cc_poke(K_CURDRV, drv);
+        ent = 0;
+        if (__cc_fs_begin() == 0)
+            ent = __cc_fs_find();
+        __cc_poke(K_CURDRV, old);
+        if (ent == 0)
+            return 0;
+        rec = __cc_peek16(ent + 10);
+        size = __cc_peek16(ent + 12);
+        if (size > 3968)
+            size = 3968;
+        i = 0;
+        while (i < size) {
+            if (__cc_blk_read(drv, rec,
+                              (char *)(0xD000 + i)) != 0)
+                return 0;
+            rec++;
+            i += 256;
+        }
+    }
     ovl_emm_preload();
     return 0;
 }
@@ -133,9 +181,11 @@ static void ovl_emm_preload(void)
     int hi;
     int r;
     /* Overlay total in pages + remainder: the
-       15-overlay total (77,377) overflows a 16-bit
-       byte count, so never materialise it.  pages
-       ends as total>>12, total as total&4095. */
+       overlay total (69,039 bytes over 13 files
+       since the CPP split; 77,377 over 15 before)
+       overflows a 16-bit byte count, so never
+       materialise it.  pages ends as total>>12,
+       total as total&4095. */
     total = 0;
     pages = 0;
     id = 1;

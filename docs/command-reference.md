@@ -199,10 +199,11 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | REN | ファイル名変更（TOSD／RAMDISK／CP/M／FAT12／Hu-BASIC） | fd.d88 | [programs/ren.md](programs/ren.md) |
 | NEWFILE | サイズ0ファイルの作成（TOSD／RAMDISK） | fd.d88 | [programs/newfile.md](programs/newfile.md) |
 | TLINK | TOSOBJ 1 モジュール／TOSAR 1 アーカイブの機上リンク | shell.d88、fd.d88、uni3.d88、cc.d88 | [programs/tlink.md](programs/tlink.md) |
-| SAR | TOSAR 1 オブジェクトアーカイブ（Small AR） | fd.d88、uni3.d88、cc.d88 | [programs/sar.md](programs/sar.md) |
-| TMAKE | Tiny Make（依存関係による再ビルド） | uni3.d88、cc.d88 | [programs/tmake.md](programs/tmake.md) |
-| TOUCH／ECHO／TRUE／FALSE | UNIX 定番の外部コマンド（作成／mtime更新・表示・成否） | uni3.d88、fd.d88（ECHO／TRUE／FALSE は cc.d88 にも） | [programs/touch.md](programs/touch.md) |
-| CC | フル K&R C コンパイラ（常駐＋オーバーレイ12本） | cc.d88（相方盤 cc2.d88） | [programs/cc.md](programs/cc.md)、[lang-cc.md](lang-cc.md) |
+| SAR | TOSAR 1 オブジェクトアーカイブ（Small AR） | fd.d88、uni3.d88、cc2.d88 | [programs/sar.md](programs/sar.md) |
+| TMAKE | Tiny Make（依存関係による再ビルド） | uni3.d88、cc2.d88 | [programs/tmake.md](programs/tmake.md) |
+| TOUCH／ECHO／TRUE／FALSE | UNIX 定番の外部コマンド（作成／mtime更新・表示・成否） | uni3.d88、fd.d88（ECHO／TRUE／FALSE は cc2.d88 にも） | [programs/touch.md](programs/touch.md) |
+| CPP | C プリプロセッサ（CC の前段） | cc.d88 | [programs/cpp.md](programs/cpp.md) |
+| CC | フル K&R C コンパイラ（常駐＋オーバーレイ13本） | cc.d88（相方盤 cc2.d88） | [programs/cc.md](programs/cc.md)、[lang-cc.md](lang-cc.md) |
 | SOSCRN | S-OS画面・キーコールのTOS実装（X1専用） | shell.d88 | [programs/soscrn.md](programs/soscrn.md) |
 | SOSFIL | S-OSファイルコールのTOS実装（X1専用） | shell.d88 | [programs/sosfil.md](programs/sosfil.md) |
 | SOSWRAP | TapeOS用S-OSラッパー（互換レイヤ＋ローダー、X1専用） | shell.d88 | [programs/soswrap.md](programs/soswrap.md) |
@@ -308,9 +309,14 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 - `r tmake` → `g 4000 [-n] [-f MAKEFILE] [TARGET]`。Makefile（既定名 `MAKEFILE`、カレントドライブのルート直下、4,095バイト以内）の `ターゲット: 依存...` と字下げレシピ行を読み、依存を深さ優先（最大6）で処理して、古くなったターゲットのレシピだけ実行します。`-n` は表示のみ。時刻は FS1 ver.1 の mtime で比較し、ver.0／時刻不明では安全側に再ビルドします。レシピは外部プログラムのみ（カレントドライブのルートから読み込み、PATH 検索は v1 未対応）、`$@` 展開あり。引数規約適合、バナーは `-V` のみ、レシピは実行前に表示します。本体は常駐席 0xD600–0xDF7F へ自己再配置します（TISH 席 0xC600–0xDF7F の後半と共有）。
 - 詳細：[programs/tmake.md](programs/tmake.md)
 
+### CPP：C プリプロセッサ
+
+- `r cpp` → `g 4000 [-v] [-DNAME[=VALUE]] [-UNAME] [-IPREFIX] SRC.C [OUT.I]`（`-V` でバナーのみ）。CC の内蔵プリプロセッサを分離した別コマンドで、`#include`（入れ子深さ4、`-I` 探索付き）／`#define`（関数形式・`#` 文字列化・`##` 連結）／条件分岐（`defined()` 含む）／`#error`／`#line` を処理し、前処理済みテキストを出します。出力ファイル省略時は標準出力がデータそのもの（フィルター無言原則、`-v` は出力ファイル指定時のみ）。入力 `-` は GETLIN 行入力（空行で終了）。定義済みマクロは `__CC__`／`__CPP__`。本体 28,799 バイト、付随ファイルなし、GRAM／EMM 不要。収録は `images/cc.d88` のみです。
+- 詳細：[programs/cpp.md](programs/cpp.md)
+
 ### CC：フル K&R C コンパイラ
 
-- `r cc` → `g 4000 SRC.C OUT.OBJ`（`-S SRC.C OUT.Z80` でラベル・EXT／PUB 付きアセンブリ出力、NEWASM の TOSOBJ 入力形式。`-V` でバナーのみ）。K&R 第1版＋`enum`／`void`、ビットフィールド入り、浮動小数点（IEEE 754 単精度、float／double 同一）対応の C をコンパイルして TOSOBJ 1 オブジェクトを出力します。リンクは TLINK です（例：`g 4000 SAMPLE 4000 @LINK.LST`）。常駐 32,734 バイト＋オーバーレイ `.CC1.OVL`〜`.CCF.OVL`（席 0xC000、容量 6,144 バイト）が起動時のカレントドライブのルートに揃っている必要があり、作業バッファに GRAM 48KB を使うため GRAM モードでは JCON／GRAM RAMDISK と併用できません。EMM モードでも JCON 等の常駐体と席が重なるため、導入中の `r cc` は `HOOK LIVE IN POOL: OFF/STOP FIRST` で明示拒否されます（先に OFF／STOP）。EMM があればオーバーレイを先読みして高速化し、無ければ FD セクタ読み込みに落ちてかなり遅くなります。ライブラリは最小 stdio（.CFIO 経由、同時オープン最大4本、printf %f 対応）／string／stdlib／math で、アーカイブは CLIB.A／MATHLIB.A（cc.d88）と MATHLIB2.A／SCHEME.A（cc2.d88）に分かれ、printf を使うプログラムは MATHLIB.A もリンクします。`system`／`exec` は成功時に戻らず、`signal` は SIGINT のみ（HOOKSV 必須）です。一式が 100KB 超のため収録は専用盤 `images/cc.d88` と相方盤 `images/cc2.d88` のみです。
+- `r cpp` → `g 4000 SRC.C SRC.I`、`r cc` → `g 4000 SRC.I OUT.OBJ`（`-S SRC.I OUT.Z80` でラベル・EXT／PUB 付きアセンブリ出力、NEWASM の TOSOBJ 入力形式。`-V` でバナーのみ）。入力は CPP の前処理済みテキストで、生の `.C` は拒否されます。K&R 第1版＋`enum`／`void`、ビットフィールド入り、浮動小数点（IEEE 754 単精度、float／double 同一）対応の C をコンパイルして TOSOBJ 1 オブジェクトを出力します。リンクは TLINK です（例：`g 4000 SAMPLE 4000 @LINK.LST`。`LINK.LST` の `RD0:CLIB2.A` は cc2.d88 から RAMDISK へ複写しておくこと）。常駐 27,457 バイト＋オーバーレイ `.CC1.OVL`〜`.CCD.OVL` 13本（席 0xC000、容量 6,144 バイト）が起動時のカレントドライブのルートに揃っている必要があり、作業バッファに GRAM 48KB を使うため GRAM モードでは JCON／GRAM RAMDISK と併用できません。EMM モードでも JCON 等の常駐体と席が重なるため、導入中の `r cc` は `HOOK LIVE IN POOL: OFF/STOP FIRST` で明示拒否されます（先に OFF／STOP）。EMM があればオーバーレイを先読みして高速化し、無ければ FD セクタ読み込みに落ちてかなり遅くなります。ライブラリは最小 stdio（.CFIO 経由、同時オープン最大4本、printf %f 対応）／string／stdlib／math で、アーカイブは CLIB.A／MATHLIB.A（cc.d88）と CLIB2.A／MATHLIB2.A／SCHEME.A（cc2.d88）に分かれ、printf を使うプログラムは MATHLIB.A もリンクします。`system`／`exec` は成功時に戻らず、`signal` は SIGINT のみ（HOOKSV 必須、cc2.d88 収録）です。一式が 100KB 超のため収録は専用盤 `images/cc.d88` と相方盤 `images/cc2.d88` のみです。
 - 詳細：[programs/cc.md](programs/cc.md)、言語仕様：[lang-cc.md](lang-cc.md)
 
 ### TPERL：Tiny Perl

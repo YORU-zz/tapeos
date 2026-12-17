@@ -6,7 +6,7 @@ TMAKE のレシピは外部プログラムしか実行できないため、TISH
 その外部版と、ファイルの更新時刻を進める TOUCH を揃えました。
 TOUCH／ECHO／TRUE／FALSE は `images/uni3.d88`（TMAKE と同じ
 3枚目）と `images/fd.d88` に、ECHO／TRUE／FALSE は
-`images/cc.d88` にも収録しています（TOUCH は cc.d88 に
+`images/cc2.d88` にも収録しています（TOUCH は cc2.d88 に
 収まりません）。
 
 ## TOUCH

@@ -1,7 +1,7 @@
 path	sha256	provenance	license	source
 images/calc.d88	c21d3ae84faa822581feccd9511ffa05f2019c31c8733e1df447dfbb0a0c3b9a	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
-images/cc.d88	3f39e586cc027e684cfe20066120bca9d35aeca2e93dfa6d6213ab9702dc61c1	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（CC 専用盤）	MIT	自家生成
-images/cc2.d88	a68cc6b465b33f72643315054ed8f6ac20f98f1e3f58b4bc23ecd6b38ad70072	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（CC 相方盤。数学関数・scheme のアーカイブとサンプル）	MIT	自家生成
+images/cc.d88	60323e7bb28e2369e56685cd5b757544f34de0c84ff711457a91b56af227616a	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（CPP／CC 専用盤）	MIT	自家生成
+images/cc2.d88	6ab9cf09f52010d1ea177af507b1af1307a0471e8c6c1094bc06419a217cef7f	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（CC 相方盤。malloc・数学関数・scheme のアーカイブとサンプル）	MIT	自家生成
 images/disasm.d88	d0fb3b6377c508574b50555d31c94bf07e689daeded4ae3f6b43cfc8109d6f4a	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 images/edas.d88	68c89581ddddf92539418f99d8fc3eee139b2d98f5dce8c56ff7f7b6c2858380	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 images/ep56.d88	6af896f6c500cbd18d2b7bb31f13aea995f624018e75e82e546d61e6e0f95567	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
@@ -29,5 +29,5 @@ tools/stub-template.bin	bd1b915a807d344da921776145fe56e02278125cd8be0ccbd0bd1304
 build/	-	build.sh が本リポジトリのソースから生成する中間・最終生成物。外部由来のバイナリは含みません（代表成果物のバイト同一性は契約チェックが管理します）	MIT	自家生成
 dict/kjdict-s.bin	130dc5c11c64c5be9e9a1062ffd1d642e61bfee6130ad0c68fa1bf1cd2e8007b	SKK-JISYO.S（skk-dev/dict 0a164e6）から tools/mkkjdict で生成した KJDICT 形式のかな漢字変換辞書。生成元 dict/SKK-JISYO.S と GPL 本文 dict/COPYING.GPL-2.0 を同梱	GPL-2.0-or-later	skk-dev/dict
 images/tos-ipl.bin	245eff9a0f9e68bc1eed7e36bb1aa92f21f36488555697e786f430a5bada390f	本リポジトリのソース src/ipl_x1.z80 から build.sh で生成した自作IPL ROM（FDD 2D/2HD自動切替＋CMTフォールバック）	MIT	自家生成
-images/tools.d88	1cabcabb3626602200d13f28276ee05ddad986eb50b0126bedea6c35de9c8486	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（FS1 ver.1 標準ディレクトリ配置ツール盤）	MIT	自家生成
+images/tools.d88	d7d25b144bca4e753de57c31ddc8fe06e1778f9314db50c6ac5a5b91f3ccbdb3	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（FS1 ver.1 標準ディレクトリ配置ツール盤）	MIT	自家生成
 images/tperl.d88	886f43a0b5250d4043706f96ae1c5d8b0302e0b59a5ed7a39afef4703a6c61de	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny Perl 専用盤、HELLO.PL／GREET.PM 入り）	MIT	自家生成

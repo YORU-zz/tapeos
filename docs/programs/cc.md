@@ -7,24 +7,34 @@ TapeOS 上で動く C コンパイラです。SmallC（SCC／SCI）と違い、
 TLINK が行います。言語仕様は [../lang-cc.md](../lang-cc.md)
 を参照してください。
 
+プリプロセッサは別コマンド [CPP](cpp.md) に分離されて
+います（2026-12-17）。CC の入力は CPP が出した前処理済み
+テキスト（慣習として `.I`）で、生の `.C` を渡すと
+`CC: … has # directives; run CPP first` と表示して
+拒否します。
+
 収録は専用盤 `images/cc.d88` と相方盤
-`images/cc2.d88` です。CC 一式（常駐 32,734
-バイト＋オーバーレイ15本 77,750 バイト、合計 100KB 超）が
+`images/cc2.d88` です。CPP＋CC 一式（CPP 28,799
+バイト、CC 常駐 27,457 バイト＋オーバーレイ13本
+69,039 バイト、合計 100KB 超）が
 UNI DISK 3枚目（`images/uni3.d88`）の空きに収まらないため、
 標準シェル起動可能な専用イメージとして切り出しています。
-cc.d88 には CC と `.CC1.OVL`〜`.CCF.OVL`、ランタイム
+cc.d88 には CPP、CC と `.CC1.OVL`〜`.CCD.OVL`、ランタイム
 `CCRT.OBJ` とライブラリアーカイブ `CLIB.A`
 （`STDIO.OBJ`／`PRINTF.OBJ`／`STRING.OBJ`／
-`STDLIB.OBJ` のメンバー）と `CLIB2.A`
-（`MALLOC.OBJ`。`malloc` 系。`CLIB.A` の64KB上限で分離）と `MATHLIB.A`
+`STDLIB.OBJ` のメンバー）と `MATHLIB.A`
 （`FCORE.OBJ`／`FCORE2.OBJ`。浮動小数点演算と
 `printf %f` 書式化）とヘッダ
 （`STDIO.H`／`STRING.H`／`STDLIB.H`）、
 サンプル `SAMPLE.C`、TLINK、
 .FSMVEN／.FS2MOD／FS2UTL（FS1 目録走査）、.EPOOL、
-.CFIO、HOOKSV が入っています。SAR／TMAKE／`MATH.H` は
-`-S` 用オーバーレイ（`.CCD.OVL`〜`.CCF.OVL`）の収録のため
-cc.d88 から外し、cc2.d88 側に残してあります（2026-12-17）。
+.CFIO が入っています。SAR／TMAKE／`MATH.H` は
+`-S` 用オーバーレイの収録のため cc.d88 から外し、
+cc2.d88 側に残してあります（2026-12-17）。CPP の
+収録場所を確保するため、`CLIB2.A`（`MALLOC.OBJ`。
+`malloc` 系。`CLIB.A` の64KB上限で分離）と HOOKSV、
+`.HISTMOD`、`.DBGOVL` も cc.d88 から cc2.d88 へ
+移りました（同日）。
 NEWASM は cc.d88 には入っていません（uni.d88 収録）。
 `-S` 出力をアセンブルする場合は、`.Z80` を作業盤／
 RAMDISK へ写して uni.d88 側で NEWASM を回すか、
@@ -36,20 +46,26 @@ cc2.d88 にあります。`MATHLIB2.A`（`math.h` の
 `CLIB.A` から分離。scheme を使うリンクには追加が
 必要です）、`MATH.H`、自己検査サンプル
 `MATHSAMP.C`／`MATHSMP2.C`、`SCHEME.H`／`SCMLIB.H`／
-`SCMSAMP.C`／`SCMSAMP` と SCMCORE（ゲートv8。数値塔モジュール`.SCMCORE2`は収録していません）、
+`SCMSAMP.C` と SCMCORE（ゲートv8。数値塔モジュール`.SCMCORE2`は収録していません）、
 C版ツール [CCAT／CWC／CGREP](c-tools.md)
 （実行ファイルのみ）、TLINK／SAR／TMAKE／
-COPY／DIR／ECHO／TRUE／FALSE です。数学関数や
-scheme をリンクする場合は、cc2.d88 から
-アーカイブを作業盤へ複写するか、cc2.d88 側で
-リンクしてください。
+COPY／DIR／ECHO／TRUE／FALSE、HOOKSV、
+`.HISTMOD`、`.DBGOVL` です。`SCMSAMP` の実行
+ファイルは `CLIB2.A` の収録場所確保のため外して
+あります（`SCMSAMP.C` から CPP→CC→TLINK で再生成
+できます）。数学関数や scheme、`malloc` をリンク
+する場合は、cc2.d88 からアーカイブを作業盤／
+RAMDISK へ複写するか、cc2.d88 側でリンクして
+ください。
 
 ## 起動形式
 
 ```
+r cpp
+g 4000 SRC.C SRC.I
 r cc
-g 4000 SRC.C OUT.OBJ
-g 4000 -S SRC.C OUT.Z80
+g 4000 SRC.I OUT.OBJ
+g 4000 -S SRC.I OUT.Z80
 g 4000 -V
 ```
 
@@ -62,18 +78,21 @@ g 4000 -V
   予約ドライブ（`FD1:`／`HD0:`）と `RD1:`（CC は未対応）は切り詰めずに
   拒否します。FS1 ver.1 媒体ではルート互換接口で読み書き
   します。
-- `#include "…"` も同じ名前規則で、カレントドライブの
-  ルートから読みます（入れ子は深さ4まで）。
+- 入力は前処理済みテキストです。`#` 指示行を含む
+  入力は `run CPP first` と表示して拒否します。
+  コメントやマクロ使用が残った入力も字句解析で
+  エラーになります。`#include` の解決は
+  [CPP](cpp.md) 側の仕事です（同じ名前規則）。
 - 終了コード：成功 0、コンパイルエラー・使い方・作業
   バッファ取得失敗（GRAM モードでの GRAM 競合など）は
   1 です。
-- CC 本体と `.CC1.OVL`〜`.CCF.OVL` の15本は、起動時の
+- CC 本体と `.CC1.OVL`〜`.CCD.OVL` の13本は、起動時の
   カレントドライブのルートに揃っている必要があります。
   欠けていると `CC: NO .CCn.OVL` と表示して起動しません。
 
 ## `-S`：アセンブリ出力（.Z80）
 
-`g 4000 -S SRC.C OUT.Z80` で、TOSOBJ の代わりに
+`g 4000 -S SRC.I OUT.Z80` で、TOSOBJ の代わりに
 手入れ可能なアセンブリテキストを出力します
 （2026-12-17 追加）。形式は NEWASM の TOSOBJ 入力形式
 そのもので、先頭に `TOSOBJ` 擬似命令、続いて参照する
@@ -84,8 +103,10 @@ g 4000 -V
 情報で注釈しながら逆アセンブルしたものです。
 
 ```
+r cpp
+g 4000 HELLO.C HELLO.I
 r cc
-g 4000 -S HELLO.C HELLO.Z80
+g 4000 -S HELLO.I HELLO.Z80
 （HELLO.Z80 をエディタで手入れ）
 r newasm
 g 4000 HELLO.Z80 HELLO.OBJ
@@ -108,19 +129,34 @@ NEWASM が出す TOSOBJ は `.OBJ` 経路のものと等価です
 ラベルになり、内部ラベルは `L<番号>` です。
 
 サンプルのコンパイル→リンク→実行は次のとおりです。
+サンプルは `malloc` を使うため、先に cc2.d88 から
+`CLIB2.A` を RAMDISK へ複写してください
+（cc2.d88 で起動して `r copy` → `g 4000 0 1 CLIB2.A`。
+RAMDISK が未初期化なら先に `i` で初期化します）。
+その後 cc.d88 に入れ替えます。
+
+cc.d88 の空きは数レコードしかないため、生成物は
+RAMDISK へ書きます。
 
 ```
+r cpp
+g 4000 SAMPLE.C RD0:SAMPLE.I
 r cc
-g 4000 SAMPLE.C SAMPLE.OBJ
+g 4000 RD0:SAMPLE.I RD0:SAMPLE.OBJ
 r tlink
-g 4000 SAMPLE 4000 @LINK.LST
+g 4000 RD0:SAMPLE 4000 @LINK.LST
+u 1
 r sample
 g 4000
+u 0
 ```
 
-`LINK.LST` は `CCRT.OBJ`／`SAMPLE.OBJ`／`CLIB.A`／
-`CLIB2.A`／`MATHLIB.A` の一覧です（`printf` の `%f` 書式化が
-`MATHLIB.A` の `__ftoa` を参照するため）。
+`LINK.LST` は `CCRT.OBJ`／`RD0:SAMPLE.OBJ`／`CLIB.A`／
+`RD0:CLIB2.A`／`MATHLIB.A` の一覧です（`printf` の
+`%f` 書式化が `MATHLIB.A` の `__ftoa` を参照する
+ため）。`malloc` を使わないプログラムでは
+`RD0:CLIB2.A` の行を外せば RAMDISK への複写は
+不要です。
 TLINK はアーカイブから必要なメンバーだけを
 引き込みます（[sar.md](sar.md)）。`math.h` の
 数学関数を使う場合は cc2.d88 の `MATHLIB2.A` を、
@@ -138,16 +174,19 @@ scheme を使う場合は `SCHEME.A` をリストへ
 
 ## 構成（常駐＋オーバーレイ＋EMM／GRAM）
 
-- 常駐イメージ `CC` は 0x4000〜0xBFDD（32,734バイト、
+- 常駐イメージ `CC` は 0x4000〜0xAB40（27,457バイト、
   上限 32,768バイト）です。ランタイム、プラットフォーム層
   の常駐部、使用頻度の高い翻訳単位、オーバーレイ管理者と
-  100本のスタブが入っています。ファイルの開閉など冷たい
+  86本のスタブが入っています。ファイルの開閉など冷たい
   プラットフォームコードはオーバーレイ側の翻訳単位
-  （`src/toscold.c`）にあります。
-- 残りの翻訳単位は15本のオーバーレイ
-  （`.CC1.OVL`〜`.CCF.OVL`、合計 77,750バイト）に分かれ、
-  `-S` の逆アセンブラは `.CCD.OVL`〜`.CCF.OVL` の
+  （`src/toscold.c`）にあります。CPP 分離前は常駐
+  32,734バイトで上限まで34バイトしかありませんでした。
+- 残りの翻訳単位は13本のオーバーレイ
+  （`.CC1.OVL`〜`.CCD.OVL`、合計 69,039バイト）に分かれ、
+  `-S` の逆アセンブラは `.CCB.OVL`〜`.CCD.OVL` の
   3本（翻訳単位 cc35〜cc37）に入っています。
+  プリプロセッサの翻訳単位（旧 cc05〜cc08）は
+  [CPP](cpp.md) へ移りました。
   席 0xC000〜0xD7FF（容量 6,144バイト）へ読み替えて
   実行します。スタックは 0xD800〜0xDFFF です。
 - EMM がある環境では、起動時に全オーバーレイを EMM
@@ -163,7 +202,7 @@ scheme を使う場合は `SCHEME.A` をリストへ
   を他者（JCON や GRAM RAMDISK）が所有していても起動
   できます。ただし JCON／HOOKSV／IME／RMM の常駐体は
   0x9000 席（メインメモリプール）で CC 常駐像
-  （0x4000〜0xBFDD）と重なります。以前は JCON 導入中に
+  （0x4000〜0xAB40）と重なります。以前は JCON 導入中に
   `r cc` すると常駐体が上書きされ、プロンプトに戻り
   ませんでした（実測）。現在は標準シェルの `r` が
   ロード前に席の生存を見て、
@@ -193,8 +232,9 @@ scheme を使う場合は `SCHEME.A` をリストへ
 | ラベル | 512件 | 1,024件 |
 | 文字列プール | 4,096 | 8,192 |
 
-表の上限（シンボル320、型256、構造体40、フィールド160、
-マクロ96）はモードによらず共通です。
+表の上限（シンボル320、型256、構造体40、フィールド160）
+はモードによらず共通です。マクロの上限（96個）は
+[CPP](cpp.md) 側の制限です。
 - 席 0xC000〜 は 0xD000 のドライバ常駐域と重なります。
   EPOOL は先読みの間だけ使い、FS サービスは必要に応じて
   モジュールを読み直す前提で動きます。
@@ -203,8 +243,8 @@ scheme を使う場合は `SCHEME.A` をリストへ
 
 生成プログラム用の最小ライブラリを同梱します。
 ランタイム `CCRT.OBJ` は明示リンク、残りは TOSAR 1
-アーカイブ（`CLIB.A`／`CLIB2.A`／`MATHLIB.A` は cc.d88、
-`MATHLIB2.A`／`SCHEME.A` は cc2.d88）で、TLINK が
+アーカイブ（`CLIB.A`／`MATHLIB.A` は cc.d88、
+`CLIB2.A`／`MATHLIB2.A`／`SCHEME.A` は cc2.d88）で、TLINK が
 必要なメンバーだけを引き込みます（[sar.md](sar.md)）。
 詳細は
 [../lang-cc.md](../lang-cc.md) の「ライブラリ」を参照して
@@ -245,7 +285,8 @@ scheme を使う場合は `SCHEME.A` をリストへ
 
 ## 自己再生成とビルド
 
-CC のソースは `src/cc00.c`〜`src/cc34.c` と `src/cc.h`、
+CC のソースは `src/cc00.c`〜`src/cc37.c`（旧
+`cc05.c`〜`cc08.c` は CPP へ移設済み）と `src/cc.h`、
 プラットフォーム層 `src/tosplat.c`＋`src/toscold.c`（機上）／
 `src/hostplat.c`（ホスト）、オーバーレイ管理
 `src/ccovl.c`、ランタイム `src/ccrt.z80`、ライブラリ
@@ -255,7 +296,8 @@ CC のソースは `src/cc00.c`〜`src/cc34.c` と `src/cc.h`、
 `src/math3.c` とヘッダ5本です。
 
 第一世代はホストでのクロスビルドです。`tools/ccbuild.py`
-が gcc でホスト版 CC を作り、その CC で全翻訳単位を
+が gcc でホスト版 CPP とホスト版 CC を作り、ホスト版
+CPP で全翻訳単位を前処理してからホスト版 CC で
 コンパイルし、pasmo でランタイムとオーバーレイ管理者を
 アセンブルし、`tools/tlink.py` でリンクします。
 `./build.sh` の一部として実行され、常駐上限（32,768
@@ -263,12 +305,13 @@ CC のソースは `src/cc00.c`〜`src/cc34.c` と `src/cc.h`、
 超えればビルドを失敗させます。ホスト側の前提は gcc
 （`$GCC` で差し替え可）と pasmo（`$PASMO`）です。
 
-第二世代以降は機上 CC 自身が正本です。機上 CC で
-コンパイラの翻訳単位をコンパイルした結果が、ホスト生成
-オブジェクトと（モジュール名の大文字小文字を除き）
-バイト一致することを確認しています（自己再生成の
-第一歩）。全翻訳単位の機上再生成と、その結果での
-再リンクまでは未検証です。
+第二世代以降は機上 CPP＋CC が正本です。機上 CPP で
+前処理し機上 CC でコンパイルした結果が、ホスト生成
+オブジェクトと（モジュール名の大文字小文字と、静的
+シンボル名に埋まる文字列プール位置を除き）一致する
+ことを確認しています（自己再生成の第一歩）。全翻訳
+単位の機上再生成と、その結果での再リンクまでは
+未検証です。
 
 ## 制限
 
@@ -291,12 +334,13 @@ CC のソースは `src/cc00.c`〜`src/cc34.c` と `src/cc.h`、
   は呼び出し側の保存・復元設計が要るため未実装です。
 - `signal` は SIGINT のみ、キー入力時にだけ配送されます
   （非同期配送はありません）。HOOKSV が無ければ
-  `SIG_ERR` です。
+  `SIG_ERR` です。HOOKSV は cc2.d88 収録です
+  （CPP 収録のため cc.d88 から移りました）。
 - `float`／`double` は単精度のみで、倍精度は
   ありません（[../lang-cc.md](../lang-cc.md) 参照）。
-  数学関数と scheme のアーカイブは cc2.d88 側に
-  あるため、リンク時に盤の複写か入れ替えが
-  要ります。
+  `malloc`（`CLIB2.A`）と数学関数、scheme の
+  アーカイブは cc2.d88 側にあるため、リンク時に
+  盤の複写か入れ替えが要ります。
 - 出力オブジェクトは最大 65,535 バイトです。ディスク
   満杯などで書き込みが途中で終わっても、現状は成功と
   区別が付かない場合があります。
@@ -312,6 +356,7 @@ CC のソースは `src/cc00.c`〜`src/cc34.c` と `src/cc.h`、
 
 ## 関連文書
 
+- [cpp.md](cpp.md)（CPP：C プリプロセッサ。CC の前段）
 - [../lang-cc.md](../lang-cc.md)（CC 言語仕様とライブラリ）
 - [tlink.md](tlink.md)（TLINK：機上リンカー）
 - [tmake.md](tmake.md)（TMAKE：依存関係による再ビルド）

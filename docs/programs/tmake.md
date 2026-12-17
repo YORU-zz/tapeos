@@ -62,6 +62,18 @@ HELLO: HELLO.S
 	NEWASM HELLO.S $@
 ```
 
+例（CPP→CC→TLINK の C セルフビルド。CPP／CC／TLINK と
+アーカイブはカレントドライブのルートに置きます）:
+
+```
+HELLO.I: HELLO.C STDIO.H
+	CPP HELLO.C $@
+HELLO.OBJ: HELLO.I
+	CC HELLO.I $@
+HELLO: HELLO.OBJ
+	TLINK HELLO 4000 @LINK.LST
+```
+
 ## 再ビルド判定
 
 ターゲットは次のいずれかで再ビルドします。

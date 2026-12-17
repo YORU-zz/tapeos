@@ -1,5 +1,5 @@
-/* cc07.c - CC: handle_directive */
-#include "cc.h"
+/* cpp03.c - CPP (split out of CC 2026-12-17; was cc07.c): handle_directive */
+#include "cpp.h"
 
 /* defined in other TUs (or below) */
 void error(char *msg);
@@ -11,6 +11,8 @@ int read_id(char *s, int i, char *dst);
 int eval_if(char *s);
 int cond_is_active(void);
 void add_macro(char *name, char *body, int nparam);
+void undef_macro(char *name);
+void str_copy(char *dst, char *src);
 int preprocess_file(char *name, int depth);
 
 void handle_directive(char *line, int depth)
@@ -146,26 +148,49 @@ void handle_directive(char *line, int depth)
         return;
     }
     if (str_eq(word, "undef")) {
-        int m;
         i = skip_ws(line, i);
         read_id(line, i, id);
-        m = find_macro(id);
-        if (m >= 0) {
-            nmacro--;
-            macro_name[m] = macro_name[nmacro];
-            macro_body[m] = macro_body[nmacro];
-            macro_nparam[m] = macro_nparam[nmacro];
-            macro_param[m * 4] = macro_param[nmacro * 4];
-            macro_param[m * 4 + 1] = macro_param[nmacro * 4 + 1];
-            macro_param[m * 4 + 2] = macro_param[nmacro * 4 + 2];
-            macro_param[m * 4 + 3] = macro_param[nmacro * 4 + 3];
-        }
+        undef_macro(id);
         return;
     }
     if (str_eq(word, "error")) {
         error(line + i);
         return;
     }
-    /* pragma/line/ident: ignore */
+    if (str_eq(word, "line")) {
+        /* #line N ["file"]: renumber CPP's own
+           error reports.  No marker is emitted:
+           CC reads plain preprocessed text, so
+           CC error lines count output lines (the
+           blank lines CPP leaves for directives
+           keep them aligned with the main source
+           until an #include inserts text). */
+        int n;
+        i = skip_ws(line, i);
+        n = 0;
+        while (line[i] >= '0' && line[i] <= '9') {
+            n = n * 10 + line[i] - '0';
+            i++;
+        }
+        if (n > 0)
+            cpp_cur_line = n - 1;
+        i = skip_ws(line, i);
+        if (line[i] == 34) {
+            int j;
+            i++;
+            j = 0;
+            while (line[i] && line[i] != 34) {
+                if (j < 63)
+                    id[j++] = line[i];
+                i++;
+            }
+            id[j] = 0;
+            if (j > 0)
+                str_copy(cpp_cur_file, id);
+        }
+        return;
+    }
+    /* pragma/ident and unknown directives: ignore,
+       as the in-CC preprocessor did */
 }
 

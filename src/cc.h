@@ -1,4 +1,7 @@
 /* cc.h - CC (full K&R C) compiler shared header.
+   CC reads preprocessed text only; the
+   preprocessor is the separate CPP command
+   (src/cpp*.c, split out 2026-12-17).
    The compiler source itself is written in the subset
    it compiles most reliably (no struct/enum/typedef/
    switch/goto/long in its own source).
@@ -15,7 +18,6 @@
 #define MAXFIELD 160
 #define MAXLABEL 512
 #define MAXRELOC 768
-#define MAXMACRO 96
 #define MAXSCOPE 32
 
 /* big-buffer regions (GRAM on TOS, RAM on host) */
@@ -107,8 +109,6 @@ int pf_init(void);
 int pf_read_open(char *name);
 int pf_read_getc(void);
 void pf_read_close(void);
-void pf_read_save(int slot);
-void pf_read_restore(int slot);
 int pf_write_open(char *name);
 void pf_write_putc(int c);
 int pf_write_close(void);
@@ -187,23 +187,6 @@ extern int gen_off;
 extern int tok_pos;
 extern int err_suppress;
 extern int tok_limit;
-/* ---- preprocessor ---- */
-extern int nmacro;
-extern int macro_name[MAXMACRO];
-extern int macro_body[MAXMACRO];
-extern int macro_nparam[MAXMACRO];
-extern int macro_param[MAXMACRO * 4];
-extern int cond_depth;
-extern int cond_active[32];
-extern int cond_taken[32];
-extern int cond_else[32];
-extern int in_comment;
-extern char line_buf[512];
-extern char inc_dir[64];
-extern char exp_buf[1024];
-extern char arg_buf[4][256];
-/* #if expression evaluator over a string */
-extern char *if_ptr;
 /* declaration state */
 extern int decl_is_static;
 extern int decl_is_extern;

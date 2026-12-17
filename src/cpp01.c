@@ -1,5 +1,5 @@
-/* cc05.c - CC: skip_ws, read_id, expand_into, expand_text */
-#include "cc.h"
+/* cpp01.c - CPP (split out of CC 2026-12-17; was cc05.c): skip_ws, read_id, expand_into, expand_text */
+#include "cpp.h"
 
 /* defined in other TUs (or below) */
 int pool_eq(int off, char *s);
@@ -30,14 +30,31 @@ int read_id(char *s, int i, char *dst)
 
 void expand_into(char *out, int *outlen, char *s, int depth)
 {
+    /* All locals at function top level: nested
+       block arrays (body/subst/pid) miscompiled
+       under CC itself and function-like macro
+       arguments were not substituted on the
+       machine (host build was right). */
     int i;
     int j;
     int m;
+    int q;
+    int nargs;
+    int paren;
+    int k;
+    int bi;
+    int si;
+    int p;
+    int a;
+    int e;
+    int done;
     char id[64];
+    char pid[64];
+    char body[512];
+    char subst[768];
     i = 0;
     while (s[i]) {
         if (s[i] == 34 || s[i] == 39) {
-            int q;
             q = s[i];
             out[(*outlen)++] = s[i++];
             while (s[i] && s[i] != q) {
@@ -54,16 +71,12 @@ void expand_into(char *out, int *outlen, char *s, int depth)
             m = find_macro(id);
             if (m >= 0 && depth < 8) {
                 if (macro_nparam[m] < 0) {
-                    char body[512];
                     pool_copy(macro_body[m], body);
                     expand_into(out, outlen, body, depth + 1);
                     continue;
                 }
                 j = skip_ws(s, i);
                 if (s[j] == '(') {
-                    int nargs;
-                    int paren;
-                    int k;
                     nargs = 0;
                     j++;
                     paren = 1;
@@ -96,10 +109,6 @@ void expand_into(char *out, int *outlen, char *s, int depth)
                     nargs++;
                     i = j;
                     {
-                        char body[512];
-                        char subst[768];
-                        int bi;
-                        int si;
                         pool_copy(macro_body[m], body);
                         bi = 0;
                         si = 0;
@@ -114,8 +123,6 @@ void expand_into(char *out, int *outlen, char *s, int depth)
                                 continue;
                             }
                             if (body[bi] == '#') {
-                                char pid[64];
-                                int p;
                                 bi++;
                                 bi = skip_ws(body, bi);
                                 bi = read_id(body, bi, pid);
@@ -123,7 +130,6 @@ void expand_into(char *out, int *outlen, char *s, int depth)
                                 p = 0;
                                 while (p < macro_nparam[m]) {
                                     if (pool_eq(macro_param[m * 4 + p], pid)) {
-                                        int a;
                                         a = skip_ws(arg_buf[p], 0);
                                         while (arg_buf[p][a])
                                             subst[si++] = arg_buf[p][a++];
@@ -134,16 +140,11 @@ void expand_into(char *out, int *outlen, char *s, int depth)
                                 continue;
                             }
                             if (is_alpha(body[bi] & 255)) {
-                                char pid[64];
-                                int p;
-                                int done;
                                 bi = read_id(body, bi, pid);
                                 done = 0;
                                 p = 0;
                                 while (p < macro_nparam[m]) {
                                     if (pool_eq(macro_param[m * 4 + p], pid)) {
-                                        int a;
-                                        int e;
                                         a = skip_ws(arg_buf[p], 0);
                                         e = a;
                                         while (arg_buf[p][e])
@@ -159,7 +160,6 @@ void expand_into(char *out, int *outlen, char *s, int depth)
                                     p++;
                                 }
                                 if (!done) {
-                                    int a;
                                     a = 0;
                                     while (pid[a])
                                         subst[si++] = pid[a++];
