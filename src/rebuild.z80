@@ -194,6 +194,8 @@ ask_drive:
         jr      z, ad_fd
         cp      '1'
         jr      z, ad_rd
+        cp      '2'
+        jr      z, ad_rd1
         scf
         ret
 ad_fd:
@@ -202,6 +204,10 @@ ad_fd:
         ret
 ad_rd:
         ld      a, 1
+        ld      (fs_drv), a
+        ret
+ad_rd1:
+        ld      a, 2
         ld      (fs_drv), a
         ret
 
@@ -656,7 +662,7 @@ msg_verb_long:  db      "--verbose", 0
 msg_banner:
         db      "REBUILD - FS1 INDEX REBUILD", 13, 10, 0
 msg_driveq:
-        db      "DRIVE (0=FD, 1=RAMDISK)? ", 0
+        db      "DRIVE (0=FD, 1=RD0, 2=RD1)? ", 0
 msg_files:
         db      "FILES ", 0
 msg_free:

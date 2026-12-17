@@ -33,6 +33,26 @@ C_RWRITE        equ     IOCS_BASE + 3 * 25
 C_MINFO         equ     IOCS_BASE + 3 * 31
 DIRREC          equ     32
 DATAREC0        equ     48
+FS_CURDRV         equ     0e904h          ; kernel drive cell:
+                                        ; 0 = FD0, 1 = RD0,
+                                        ; 2 = RD1 (X1 classic)
+
+; rd_pre / rd_post: the kernel picks the RAMDISK unit
+; from cur_drv, so select (fs_drv) around a RAMDISK
+; transfer and restore the caller's drive.  rd_post
+; preserves the transfer's carry (and A).
+rd_pre:
+        ld      a, (FS_CURDRV)
+        ld      (fs_savdrv), a
+        ld      a, (fs_drv)
+        ld      (FS_CURDRV), a
+        ret
+rd_post:
+        push    af
+        ld      a, (fs_savdrv)
+        ld      (FS_CURDRV), a
+        pop     af
+        ret
 
 ; dir_load_n: DIRBUF <- directory block (dirblk) of (fs_drv)
 dir_load_n:
@@ -49,7 +69,9 @@ dir_load_n:
         jp      C_DREAD
 dln_rd:
         ld      hl, DIRBUF
-        jp      C_RREAD
+        call    rd_pre
+        call    C_RREAD
+        jp      rd_post
 
 ; dir_load0: DIRBUF <- directory block 0 of (fs_drv)
 dir_load0:
@@ -72,7 +94,9 @@ dir_save_n:
         jp      C_DWRITE
 dsn_rd:
         ld      hl, DIRBUF
-        jp      C_RWRITE
+        call    rd_pre
+        call    C_RWRITE
+        jp      rd_post
 
 ; idx_load / idx_save: IDXBUF <-> free index sector
 idx_load:
@@ -81,7 +105,9 @@ idx_load:
         ld      a, (fs_drv)
         or      a
         jp      z, C_DREAD
-        jp      C_RREAD
+        call    rd_pre
+        call    C_RREAD
+        jp      rd_post
 
 idx_save:
         ld      de, (fs_idxrec)
@@ -89,7 +115,9 @@ idx_save:
         ld      a, (fs_drv)
         or      a
         jp      z, C_DWRITE
-        jp      C_RWRITE
+        call    rd_pre
+        call    C_RWRITE
+        jp      rd_post
 
 ; fs_begin: establish the layer state for (fs_drv).
 ; DIRBUF <- effective header via MINFO (spec 3.6); the FS1
@@ -848,6 +876,7 @@ upcase:
 ; --- layer variables ---
 dirblk:         db      0
 fs_drv:         db      0
+fs_savdrv:      db      0
 fs_mode:        db      0
 fs_nblk:        db      1
 fs_expblk:      db      8

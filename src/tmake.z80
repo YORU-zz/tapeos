@@ -149,8 +149,8 @@ tm_opt_chars:
         jr      z, tm_arg_next
         cp      'n'
         jr      nz, tm_o_f
-        ld      a, 1
-        ld      (flag_n), a
+        ld      hl, flag_n
+        inc     (hl)
         jr      tm_o_adv
 tm_o_f:
         cp      'f'
@@ -182,8 +182,8 @@ tm_arg_target:
         ld      a, (tgt_set)
         or      a
         jr      nz, tm_usage             ; one target only
-        ld      a, 1
-        ld      (tgt_set), a
+        ld      hl, tgt_set
+        inc     (hl)
         ld      (tgt_arg), hl
 tm_arg_next:
         ld      hl, arg_idx
@@ -901,9 +901,16 @@ pf_rest:
         inc     hl
         ld      a, (hl)
         cp      '0'
+        jr      z, pf_ok
+        cp      '1'
         jr      nz, pf_bad
+        ld      a, b
+        or      a
+        jr      z, pf_bad               ; FD1: no device
+        inc     b                       ; RD1: b = 2
+pf_ok:
         inc     hl
-        inc     hl                      ; past "0:"
+        inc     hl                      ; past "0:" / "1:"
         ld      a, b
         pop     de                      ; discard saved text
         or      a
@@ -1330,8 +1337,7 @@ msg_usage:
         db      "USAGE: G 4000 [-N] [-F FILE] [TARGET]", 13, 10, 0
 msg_makefile:
         db      "MAKEFILE", 0
-msg_empty:
-        db      0
+msg_empty       equ     msg_makefile + 8  ; its NUL
 msg_errpfx:
         db      "TMAKE ERR: ", 0
 msg_nomf:

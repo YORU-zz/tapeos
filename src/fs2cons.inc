@@ -73,7 +73,7 @@ f2pc_lp:
 f2_path:
         ld      (f2p_ptr), hl
         ld      (f2p_drv), a
-        ; drive prefix FD0:/RD0: selects the cwd drive
+        ; drive prefix FD0:/RD0:/RD1: selects the cwd drive
         ld      a, (hl)
         call    upcase
         cp      'F'
@@ -88,12 +88,19 @@ f2_path:
         inc     hl
         ld      a, (hl)
         cp      '0'
+        jr      z, f2p_r0
+        cp      '1'
         jr      nz, f2p_go
+        ld      c, 2                    ; RD1:
+        jr      f2p_rset
+f2p_r0:
+        ld      c, 1                    ; RD0:
+f2p_rset:
         inc     hl
         ld      a, (hl)
         cp      ':'
         jr      nz, f2p_go
-        ld      a, 1
+        ld      a, c
         ld      (f2p_drv), a
         jr      f2p_go
 f2p_fd:

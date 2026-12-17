@@ -50,6 +50,8 @@ resctl i ブロック数     EMM 裏付けで初期化（整形）
 resctl i m [ブロック数] メインメモリプール裏付け
 resctl i g [ブロック数] GRAM 合成裏付け
 resctl i 名前           EMM 名前付き領域を裏付けに
+resctl i 2 ...          第2ユニット RD1 が対象
+                        （裸の resctl i 2 は RD1 表示）
 resctl n                常駐イメージ一覧＋空き
 resctl n i [ブロック数] プール初期化（再整形）
 resctl n s 名前 アドレス 長さ   イメージ格納
@@ -61,7 +63,13 @@ resctl z 名前 ブロック数        名前付き領域の確保
 resctl z f 名前         名前付き領域の解放
 ```
 
-意味と制限は標準シェルの各コマンドと同じです。
+意味と制限は標準シェルの各コマンドと同じです
+（256 ブロック超の数値形式は `RDBIG0`／`RDBIG1`
+エクステント自動確保、RD1 の数値形式は常に
+エクステント上、GRAM／MM 裏付けは両ユニットで
+単独資源）。無引数要約は RD1 構成時に RD1 行も
+追加表示します。展示 A 用 novel64 ビルドでは
+256 超の数値形式は定義済み失敗です。
 詳細は [shell-i.md](shell-i.md)（`i`）、
 [shell-n.md](shell-n.md)（`n`）、
 [../shell-commands.md](../shell-commands.md)（`z`）を

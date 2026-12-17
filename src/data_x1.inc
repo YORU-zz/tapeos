@@ -270,6 +270,16 @@ fw_eblk:        db      0
         IF      NOT DEFINED NUCLEUS
 ri_savdrv:
         db      0
+ri_savdrv2:
+        db      0
+ri_unit:
+        db      1                       ; I/U target drive
+ri_form:
+        db      0                       ; 1 = extent-backed
+ri_bigsz:
+        dw      0
+ri_bigfreed:
+        db      0
         ENDIF
 dir_magic:
         db      "TOSD"
@@ -411,6 +421,8 @@ msg_drv0:
         db      "DRIVE 0: FD", 13, 10, 0
 msg_drv1:
         db      "DRIVE 1: RAMDISK", 13, 10, 0
+msg_drv2:
+        db      "DRIVE 2: RAMDISK RD1", 13, 10, 0
 msg_fdtag:
         db      "FD:", 13, 10, 0
 msg_go4000:
@@ -423,6 +435,8 @@ msg_rdnone:
         db      "RAMDISK NOT INITIALIZED", 13, 10, 0
 msg_rdpre:
         db      "RAMDISK ", 0
+msg_rdpre2:
+        db      "RAMDISK RD1 ", 0
 msg_rdsuf:
         db      " BLOCKS (X256 BYTES)", 13, 10, 0
         IF      DEFINED EXTIOCS

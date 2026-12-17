@@ -108,6 +108,19 @@ rd_gbank        equ     FRONT_CELL + 37     ; GRAM segment storage
                                         ; roadmap 194; set by the
                                         ; I G setup from GWDRV info)
 rd_gsav         equ     FRONT_CELL + 38     ; saved screen-mode byte
+rd_unit         equ     0e4c0h             ; active RAMDISK unit
+                                        ; (0 = RD0, 1 = RD1;
+                                        ; 2026-12-17). ENVST
+                                        ; header hole +16: the
+                                        ; ENV lazy init clears
+                                        ; only +0..15, so the
+                                        ; shadow below survives
+                                        ; an ENV reset. Boot
+                                        ; clears both.
+rd_shadow       equ     0e4c1h             ; inactive unit state
+                                        ; (8B: blocks, base,
+                                        ; back, mmstart,
+                                        ; reqback, gbank)
                                         ; during a GRAM transfer
 cur_attr        equ     0e13eh             ; console attribute
                                         ; (roadmap 194: shared
@@ -182,7 +195,25 @@ FS2_SEAT        equ     EP_DRVBASE      ; FSMOD main-module seat (the
 FSMVEN_SEAT     equ     0efa0h          ; FSMVEN veneer overlay seat
                                         ; (the DBGOVL seat, shared
                                         ; by eviction, spec 3.7.3)
-RDMAX           equ     256             ; RAMDISK max blocks (64 KB)
+RDMAX           equ     256             ; classic RAMDISK area blocks
+                                        ; (64 KB, EMM pages 0-15
+                                        ; RDSK reservation). Since
+                                        ; the 2026-12-17 limit lift
+                                        ; this is no longer the
+                                        ; RAMDISK size cap on an
+                                        ; EMM pool extent (spec
+                                        ; 2.4); it still bounds the
+                                        ; classic base-0 area and
+                                        ; the GRAM composite.
+        IF      NOT DEFINED KCFG_RAMDISK_NOVEL64
+KCFG_RAMDISK_NOVEL64 equ 0              ; KernelConfig RAMDISK key
+                                        ; (kcgen.py): 1 = exhibit-A
+                                        ; build, the in-fiction
+                                        ; 64 KB cap applies even
+                                        ; on a pool extent; 0 =
+                                        ; exhibit B/C, cap lifted
+                                        ; (build.sh passes --equ)
+        ENDIF
 FDCR            equ     00ff8h          ; FDC command/status register
 FDTR            equ     00ff9h          ; FDC track register
 FDSR            equ     00ffah          ; FDC sector register

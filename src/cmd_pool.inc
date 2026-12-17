@@ -194,15 +194,44 @@ cmd_pool:
         call    parse_hex               ; de = size (blocks)
         jp      c, err_exit
         ld      (zp_size), de
-        ; --- name allocate ---
+        call    zp_name_alloc
+        jr      nc, zp_alloc_ok
+        cp      1
+        jp      z, zp_noemm
+        jp      zp_err
+zp_alloc_ok:
+        ; report
+        ld      hl, msg_zat
+        call    C_PRTMSG
+        ld      hl, (zp_head)
+        call    C_HEX16
+        call    C_CRLF
+        jp      shell_loop
+; zp_name_alloc: NAMEBUF + (zp_size) blocks -> named
+; extent, (zp_head) = head page. Carry + A = pool error
+; code (1 no pool, 4 ledger/pool full, 5 dup). Shared by
+; Z and the I numeric big form (2026-12-17).
+zp_name_alloc:
         call    ep_lfindf
-        jp      nc, zp_dup              ; name exists
+        jr      c, zpna_free
+        ld      a, 5
+        scf
+        ret
+zpna_free:
         ld      a, (zp_lempty)
         cp      0ffh
-        jp      z, zp_full              ; ledger full
+        jr      nz, zpna_slot
+        ld      a, 4
+        scf
+        ret
+zpna_slot:
         ld      (zp_lslot), a
         call    zp_getown
-        jp      c, zp_noemm
+        jr      nc, zpna_own
+        ld      a, 1
+        scf
+        ret                             ; no pool
+zpna_own:
         ; pages = ceil(size / 16)
         ld      hl, (zp_size)
         ld      a, l
@@ -221,12 +250,16 @@ zp_pg2:
         ld      (zp_pages), hl
         ld      a, 6                    ; service 6: allocate
         call    zp_svc
-        jp      c, zp_noemm
+        jr      nc, zpna_svc
+        ld      a, 1
+        scf
+        ret
+zpna_svc:
         ld      hl, (zp_pages)
         ld      a, (zp_own)
         ld      c, 0
         call    zp_call                 ; -> HL page, DE id
-        jp      c, zp_err
+        ret     c
         ld      (zp_head), hl
         ; write the ledger entry
         ld      a, (zp_lslot)
@@ -269,13 +302,8 @@ zp_pg2:
         add     hl, de                  ; +8 ledger index
         ld      a, (zp_lslot)
         ld      (hl), a
-        ; report
-        ld      hl, msg_zat
-        call    C_PRTMSG
-        ld      hl, (zp_head)
-        call    C_HEX16
-        call    C_CRLF
-        jp      shell_loop
+        or      a
+        ret
 
 ; zp_xfind: extent entry whose start == (zp_head)
 ; -> A = slot (the extent exists: it was just made).
@@ -309,15 +337,33 @@ zp_fcmd:
         call    skip_sp
         call    parse_name
         jp      c, err_exit
-        ; --- name free ---
+        call    zp_name_free
+        jr      nc, zp_free_ok
+        cp      1
+        jp      z, zp_noemm
+        jp      zp_err
+zp_free_ok:
+        jp      shell_loop
+; zp_name_free: NAMEBUF -> free the named extent.
+; Carry + A = pool error code (1/6/7/...). Shared by Z F
+; and the I form switch (2026-12-17).
+zp_name_free:
         call    ep_lfindf
-        jp      c, zp_nf6
+        jr      nc, zpnf_found
+        ld      a, 6
+        scf
+        ret
+zpnf_found:
         ld      (zp_lent), hl
         ld      de, 18
         add     hl, de                  ; +18 flags
         ld      a, (hl)
         bit     0, a
-        jp      nz, zp_rsv7             ; reserved name
+        jr      z, zpnf_go
+        ld      a, 7
+        scf
+        ret                             ; reserved name
+zpnf_go:
         inc     hl
         ld      a, (hl)                 ; +19 extent slot
         ld      (zp_xslot), a
@@ -339,14 +385,19 @@ zp_fcmd:
         ; service 7: free by page
         ld      a, 7
         call    zp_svc
-        jp      c, zp_noemm
+        jr      nc, zpnf_svc
+        ld      a, 1
+        scf
+        ret
+zpnf_svc:
         xor     a                       ; mode 0: by page
         ld      hl, (zp_head)
         call    zp_call
-        jp      c, zp_err
+        ret     c
         ld      hl, (zp_lent)
         ld      (hl), 0                 ; clear the name
-        jp      shell_loop
+        or      a
+        ret
 
 zp_list:
         ld      a, 2                    ; service 2: report

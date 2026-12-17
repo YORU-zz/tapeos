@@ -41,7 +41,7 @@ DIRECTION (F=FD->TOSD, T=TOSD->FD, D=DELETE ON FD)? F
 2. `FOREIGN FILE? ` — 外来側のファイル名（最大 40 文字。パス付き可。CP/M では `[ユーザ番号:]名前.拡張子` 形式）。
 3. `TOSD FILE? ` — コピー先の TOSD 名（最大 10 文字の TOSD 名規則）。
 4. `LOAD ADDR (HEX, EMPTY=0)? ` — TOSD ファイルに記録するロードアドレス（16 進。空行は 0）。
-5. `TOSD DRIVE (0=FD, 1=RAMDISK)? ` — コピー先ドライブ（空行は FD）。
+5. `TOSD DRIVE (0=FD, 1=RD0, 2=RD1)? ` — コピー先ドライブ（空行は FD）。
 6. 16KB ずつステージングして複写します。**TOSD 側が FD の場合、チャンクごとにディスク交換を求められます。**
    - `INSERT TOSD DISK, THEN ENTER`（外来→TOSD の書き込み前）
    - `INSERT FOREIGN DISK, THEN ENTER`（次のチャンク読み込み前）
@@ -50,7 +50,7 @@ DIRECTION (F=FD->TOSD, T=TOSD->FD, D=DELETE ON FD)? F
 
 ### 方向 T：TOSD → 外来 FD
 
-1. `TOSD DRIVE (0=FD, 1=RAMDISK)? ` を**先に**聞かれます（F 方向と順序が違います）。
+1. `TOSD DRIVE (0=FD, 1=RD0, 2=RD1)? ` を**先に**聞かれます（F 方向と順序が違います）。
 2. `TOSD FILE? ` — コピー元の TOSD 名。
 3. `FOREIGN FILE? ` — コピー先の外来名（最大 40 文字）。
 4. F 方向と同様に 16KB チャンクで複写し、TOSD 側が FD の場合は `INSERT FOREIGN DISK, THEN ENTER`／`INSERT TOSD DISK, THEN ENTER` の交換プロンプトが出ます。
@@ -81,7 +81,7 @@ DIRECTION (F=FD->TOSD, T=TOSD->FD, D=DELETE ON FD)? F
 FOREIGN FILE? HELLO.BAS
 TOSD FILE? HELLO
 LOAD ADDR (HEX, EMPTY=0)? 4000
-TOSD DRIVE (0=FD, 1=RAMDISK)? 1
+TOSD DRIVE (0=FD, 1=RD0, 2=RD1)? 1
 COPIED 1234 BYTES
 ```
 

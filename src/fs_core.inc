@@ -564,6 +564,9 @@ ixc_enx:
 ; ends holding block 0 and the layer state is FS1.
 ; carry = error (incl. RAMDISK total < 10 blocks).
 dir_init:
+        IF      DEFINED EXTIOCS
+        call    rd_ensure               ; rd_blocks = cur unit
+        ENDIF
         ld      a, (cur_drv)
         ld      (fs_drv), a
         or      a

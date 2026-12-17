@@ -15,8 +15,11 @@
 ; single-image, rescue); RESCTL adds no kernel bytes.
 ;
 ;   resctl                 i / n / z current state
-;   resctl i               RAMDISK configuration
+;   resctl i               RAMDISK configuration (RD0)
+;   resctl i 2 [...]       same forms for RD1 (second
+;                          unit; bare "i 2" reports RD1)
 ;   resctl i BLOCKS        EMM backing, hex blocks
+;                          (> 100h: pool extent RDBIG0/1)
 ;   resctl i m [BLOCKS]    main-memory pool backing
 ;   resctl i g [BLOCKS]    GRAM composite backing
 ;   resctl i NAME          EMM named extent backing
@@ -52,6 +55,9 @@
 ; shell front, exactly as TMSH n r does; RESCTL does
 ; not regain control after n r.
 
+        IF      NOT DEFINED KCFG_RAMDISK_NOVEL64
+KCFG_RAMDISK_NOVEL64 equ 0
+        ENDIF
 IOCS_BASE       equ     0e400h
 C_CONOUT        equ     IOCS_BASE + 3 * 2
 C_PRTMSG        equ     IOCS_BASE + 3 * 3
@@ -277,6 +283,29 @@ tok_name:
         scf
         ret
 
+; tokb / tokb_hex / tokb_name: like tok / tok_hex /
+; tok_name but the index is offset by (ri_tokbase) -
+; the i command's optional unit token shifts its
+; arguments by one.
+tokb:
+        push    hl
+        ld      hl, ri_tokbase
+        add     a, (hl)
+        pop     hl
+        jp      tok
+tokb_hex:
+        push    hl
+        ld      hl, ri_tokbase
+        add     a, (hl)
+        pop     hl
+        jp      tok_hex
+tokb_name:
+        push    hl
+        ld      hl, ri_tokbase
+        add     a, (hl)
+        pop     hl
+        jp      tok_name
+
 rc_main:
         call    ver_check               ; -V/--version?
         jp      c, rc_ok                ; banner only
@@ -306,7 +335,17 @@ rc_main:
 ; that is not set up prints its "NO ..." line and the
 ; summary still succeeds.
 rc_summary:
+        ld      a, 1
+        ld      (ri_unit), a
+        call    ri_swapin
         call    ri_show
+        ld      a, 2
+        ld      (ri_unit), a
+        call    ri_swapin
+        ld      hl, (RD_BLOCKS)
+        ld      a, h
+        or      l
+        call    nz, ri_show             ; RD1 if configured
         call    cmn_list
         call    zp_list
         jp      rc_ok
@@ -315,7 +354,33 @@ rc_summary:
 ; i - RAMDISK backing (cmd_media.inc cmd_raminit port)
 ; =====================================================
 cmd_i:
+        ld      a, 1
+        ld      (ri_unit), a
+        ld      (ri_tokbase), a
+        xor     a
+        ld      (ri_form), a
         ld      a, (rc_argc)
+        ld      (ri_argc), a
+        cp      2
+        jr      c, ci_dispatch          ; argc 1: report
+        ld      a, 1
+        call    tok                     ; unit token "2"?
+        ld      a, (hl)
+        cp      '2'
+        jr      nz, ci_dispatch
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      nz, ci_dispatch         ; longer: a size
+        ld      a, 2
+        ld      (ri_unit), a
+        ld      (ri_tokbase), a
+        ld      a, (ri_argc)
+        dec     a
+        ld      (ri_argc), a
+ci_dispatch:
+        call    ri_swapin
+        ld      a, (ri_argc)
         cp      1
         jp      z, ri_show_ok
         cp      2
@@ -324,21 +389,21 @@ cmd_i:
         jp      z, ci_three
         jp      rc_usage
 ci_two:
-        ld      a, 1
-        call    tok
+        xor     a
+        call    tokb
         ld      a, 'M'
         call    tok_is
         jp      z, ri_mmkeep
-        ld      a, 1
-        call    tok
+        xor     a
+        call    tokb
         ld      a, 'G'
         call    tok_is
         jp      z, ri_g_keep
         ; hex-only token = size form, else a pool name
         ; (a name of hex digits only reads as a size,
         ; the same rule as TMSH i; spec 2.4)
-        ld      a, 1
-        call    tok
+        xor     a
+        call    tokb
 ci_scan:
         ld      a, (hl)
         or      a
@@ -348,25 +413,52 @@ ci_scan:
         inc     hl
         jr      ci_scan
 ci_size:
-        ld      a, 1
-        call    tok_hex
+        xor     a
+        call    tokb_hex
         jp      c, rc_badarg
         ld      a, d
         or      e
         jp      z, rc_badarg             ; 0 is the query
+        ld      a, (ri_unit)            ; RD1 has no classic
+        cp      2                       ; area: always an
+        jp      z, ri_big               ; extent (ri_big
+                                        ; enforces novel64)
+        IF      KCFG_RAMDISK_NOVEL64
+        ld      a, d
+        cp      2
+        jp      nc, ri_fail             ; novel64: 64 KB cap
+        dec     a
+        jr      nz, ci_classic
+        ld      a, e
+        or      a
+        jp      nz, ri_fail
+        jr      ci_classic
+        ELSE
+        ld      a, d
+        cp      2
+        jp      nc, ri_big              ; >= 512 blocks
+        dec     a
+        jr      nz, ci_classic          ; d = 0
+        ld      a, e
+        or      a
+        jp      nz, ri_big              ; 257..511
+        ENDIF
+ci_classic:
         ld      hl, 0
         ld      (RD_BASE), hl            ; classic base
         xor     a
         ld      (RD_REQBACK), a         ; EMM backing
         ex      de, hl
-        call    C_RINIT
+        call    ri_rinit
         jp      c, ri_fail
         jp      ri_format
 ci_name:
+        ld      a, 1
+        ld      (ri_form), a
         ld      hl, (RD_BASE)
         ld      (zp_oldbase), hl
-        ld      a, 1
-        call    tok_name
+        xor     a
+        call    tokb_name
         jp      c, rc_badarg
         call    ep_lfindf
         jp      c, ri_nfail
@@ -390,7 +482,7 @@ ci_name:
         xor     a
         ld      (RD_REQBACK), a
         ld      hl, (zp_tmp)
-        call    C_RINIT
+        call    ri_rinit
         jp      c, ri_nfail
         jp      ri_format
 ri_nfail:
@@ -398,20 +490,20 @@ ri_nfail:
         ld      (RD_BASE), hl
         jp      ri_fail
 ci_three:
-        ld      a, 1
-        call    tok
+        xor     a
+        call    tokb
         ld      a, 'M'
         call    tok_is
         jp      z, ci_mm3
-        ld      a, 1
-        call    tok
+        xor     a
+        call    tokb
         ld      a, 'G'
         call    tok_is
         jp      z, ri_g_arg
         jp      rc_usage
 ci_mm3:
-        ld      a, 2
-        call    tok_hex
+        ld      a, 1
+        call    tokb_hex
         jp      c, rc_badarg
         ld      a, d
         or      e
@@ -426,7 +518,7 @@ ri_mmkeep:
 ri_mmset:
         ld      a, 1
         ld      (RD_REQBACK), a         ; MM backing
-        call    C_RINIT
+        call    ri_rinit
         jp      c, ri_fail
         jp      ri_format
 ; i g: GRAM composite (roadmap 194 setup, ported from
@@ -496,7 +588,7 @@ ri_g_rinit:
         ld      a, 2
         ld      (RD_REQBACK), a
         ld      hl, (ri_gcnt)
-        call    C_RINIT
+        call    ri_rinit
         jr      c, ri_g_relerr
         jp      ri_format
 ri_g_relerr:
@@ -589,13 +681,16 @@ ri_gsavdrv:     db      0
 ri_format:
         ld      a, (CUR_DRV)
         ld      (ri_savdrv), a
-        ld      a, 1
+        ld      a, (ri_unit)
         ld      (CUR_DRV), a
         rst     008h
         db      SYS_FS_INIT
         jr      c, ri_initfail
         ld      a, (ri_savdrv)
         ld      (CUR_DRV), a
+        ld      a, (ri_form)
+        or      a
+        call    z, ri_freebig
         ld      hl, rd_sigtext
         ld      de, RDSIG
         ld      bc, 5
@@ -617,6 +712,13 @@ ri_gmm:
         ld      hl, msg_rdgmm
         jp      rc_err
 ri_savdrv:      db      0
+ri_savdrv2:     db      0
+ri_unit:        db      1
+ri_tokbase:     db      1
+ri_argc:        db      0
+ri_form:        db      0
+ri_bigsz:       dw      0
+ri_bigfreed:    db      0
 rd_sigtext:     db      "RD-OK"
 ri_show_ok:
         call    ri_show
@@ -637,7 +739,12 @@ ri_show:
         ld      hl, msg_rdsuf
         jp      C_PRTMSG
 ri_have:
+        ld      a, (ri_unit)
+        cp      2
+        ld      hl, msg_rdpre2
+        jr      z, ri_pre
         ld      hl, msg_rdpre
+ri_pre:
         call    C_PRTMSG
         ld      hl, (RD_BLOCKS)
         call    C_HEX16
@@ -935,14 +1042,36 @@ cmd_z:
         call    tok_hex
         jp      c, rc_badarg
         ld      (zp_size), de
+        call    zp_name_alloc
+        jr      nc, zp_alloc_ok
+        cp      1
+        jp      z, zp_noemm_e
+        jp      zp_err
+zp_alloc_ok:
+        jp      rc_ok                   ; silent change
+; zp_name_alloc: NAMEBUF + (zp_size) -> named extent,
+; (zp_head) = head page. Carry + A = error code.
+zp_name_alloc:
         call    ep_lfindf
-        jp      nc, zp_dup
+        jr      c, zpna_free
+        ld      a, 5
+        scf
+        ret
+zpna_free:
         ld      a, (zp_lempty)
         cp      0ffh
-        jp      z, zp_full
+        jr      nz, zpna_slot
+        ld      a, 4
+        scf
+        ret
+zpna_slot:
         ld      (zp_lslot), a
         call    zp_getown
-        jp      c, zp_noemm_e
+        jr      nc, zpna_own
+        ld      a, 1
+        scf
+        ret
+zpna_own:
         ld      hl, (zp_size)           ; pages = ceil(/16)
         ld      a, l
         and     0fh
@@ -960,12 +1089,16 @@ zp_pg2:
         ld      (zp_pages), hl
         ld      a, 6                    ; allocate
         call    zp_svc
-        jp      c, zp_noemm_e
+        jr      nc, zpna_svc
+        ld      a, 1
+        scf
+        ret
+zpna_svc:
         ld      hl, (zp_pages)
         ld      a, (zp_own)
         ld      c, 0
         call    zp_call                 ; hl page, de id
-        jp      c, zp_err
+        ret     c
         ld      (zp_head), hl
         ld      a, (zp_lslot)
         call    zp_nptrf
@@ -1006,7 +1139,8 @@ zp_pg2:
         add     hl, de                  ; +8 ledger index
         ld      a, (zp_lslot)
         ld      (hl), a
-        jp      rc_ok                   ; silent change
+        or      a
+        ret
 zp_xfind:
         xor     a
         ld      b, EP_MAXEXT
@@ -1035,14 +1169,32 @@ zp_fcmd:
         ld      a, 2
         call    tok_name
         jp      c, rc_badarg
+        call    zp_name_free
+        jr      nc, zp_free_ok
+        cp      1
+        jp      z, zp_noemm_e
+        jp      zp_err
+zp_free_ok:
+        jp      rc_ok
+; zp_name_free: NAMEBUF -> free named extent.
+; Carry + A = error code.
+zp_name_free:
         call    ep_lfindf
-        jp      c, zp_nf6
+        jr      nc, zpnf_found
+        ld      a, 6
+        scf
+        ret
+zpnf_found:
         ld      (zp_lent), hl
         ld      de, 18
         add     hl, de                  ; +18 flags
         ld      a, (hl)
         bit     0, a
-        jp      nz, zp_rsv7             ; reserved name
+        jr      z, zpnf_go
+        ld      a, 7
+        scf
+        ret                             ; reserved name
+zpnf_go:
         inc     hl
         ld      a, (hl)                 ; +19 extent slot
         ld      (zp_xslot), a
@@ -1062,14 +1214,19 @@ zp_fcmd:
         ld      (hl), a
         ld      a, 7                    ; free by page
         call    zp_svc
-        jp      c, zp_noemm_e
+        jr      nc, zpnf_svc
+        ld      a, 1
+        scf
+        ret
+zpnf_svc:
         xor     a                       ; mode 0: by page
         ld      hl, (zp_head)
         call    zp_call
-        jp      c, zp_err
+        ret     c
         ld      hl, (zp_lent)
         ld      (hl), 0                 ; clear the name
-        jp      rc_ok
+        or      a
+        ret
 cz_list:
         call    zp_list
         jp      c, rc_err1
@@ -1347,6 +1504,7 @@ msg_rdgmm:      db      "MM LIVE - GO VIA EMM FIRST", 13, 10, 0
 msg_rdnone:     db      "RAMDISK NOT INITIALIZED", 13, 10, 0
 msg_rdmax:     db      "MAX ", 0
 msg_rdpre:      db      "RAMDISK ", 0
+msg_rdpre2:     db      "RAMDISK RD1 ", 0
 msg_rdsuf:      db      " BLOCKS (X256 BYTES)", 13, 10, 0
 msg_rdbem:      db      "BACKING: EMM", 13, 10, 0
 msg_rdbmm:      db      "BACKING: MEM", 13, 10, 0
@@ -1363,3 +1521,114 @@ msg_zrsv:       db      "RESERVED", 13, 10, 0
 msg_zfail:      db      "EMM POOL FAILED", 13, 10, 0
 msg_znoemm:     db      "NO EMM POOL", 13, 10, 0
 msg_znoemm_e:   db      "NO EMM POOL", 13, 10, 0
+
+; --- RAMDISK unit helpers (2026-12-17, cmd_media port) ---
+ri_swapin:
+        push    hl
+        ld      a, (CUR_DRV)
+        ld      (ri_savdrv2), a
+        ld      a, (ri_unit)
+        ld      (CUR_DRV), a
+        ld      hl, 0
+        call    C_RINIT
+        ld      a, (ri_savdrv2)
+        ld      (CUR_DRV), a
+        pop     hl
+        ret
+ri_rinit:
+        push    hl
+        ld      a, (CUR_DRV)
+        ld      (ri_savdrv2), a
+        ld      a, (ri_unit)
+        ld      (CUR_DRV), a
+        pop     hl
+        call    C_RINIT
+        push    af
+        ld      a, (ri_savdrv2)
+        ld      (CUR_DRV), a
+        pop     af
+        ret
+; ri_big: de = blocks > 256 -> pool extent RDBIG0/1.
+ri_big:
+        IF      KCFG_RAMDISK_NOVEL64
+        ld      a, d                    ; novel64: above
+        cp      2                       ; 256 blocks is a
+        jp      nc, ri_fail             ; defined failure
+        dec     a
+        jr      nz, ri_big_ok
+        ld      a, e
+        or      a
+        jp      nz, ri_fail
+ri_big_ok:
+        ENDIF
+        ld      (ri_bigsz), de
+        ld      a, 1
+        ld      (ri_form), a
+        xor     a
+        ld      (ri_bigfreed), a
+        call    ri_bigname
+        call    ep_lfindf
+        jr      c, ri_big_alloc
+        ld      (zp_lent), hl
+        ld      de, 16
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      hl, (ri_bigsz)
+        or      a
+        sbc     hl, de
+        jr      nz, ri_big_resize
+        ld      hl, (zp_lent)
+        ld      de, 14
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (zp_head), de
+        jr      ri_big_set
+ri_big_resize:
+        call    ri_bigname
+        call    zp_name_free
+        jp      c, ri_fail
+        ld      a, 1
+        ld      (ri_bigfreed), a
+ri_big_alloc:
+        ld      hl, (ri_bigsz)
+        ld      (zp_size), hl
+        call    ri_bigname
+        call    zp_name_alloc
+        jr      nc, ri_big_set
+        ld      a, (ri_bigfreed)
+        or      a
+        jp      z, ri_fail
+        ld      hl, 0
+        ld      (RD_BLOCKS), hl
+        jp      ri_fail
+ri_big_set:
+        ld      hl, (zp_head)
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        ld      (RD_BASE), hl
+        xor     a
+        ld      (RD_REQBACK), a
+        ld      hl, (ri_bigsz)
+        call    ri_rinit
+        jp      c, ri_fail
+        jp      ri_format
+ri_bigname:
+        ld      hl, ri_bignm
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        ld      a, (ri_unit)
+        add     a, '0' - 1
+        ld      (NAMEBUF + 5), a
+        ret
+ri_bignm:
+        db      "RDBIG0    "
+ri_freebig:
+        call    ri_bigname
+        jp      zp_name_free

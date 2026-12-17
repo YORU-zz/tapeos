@@ -396,6 +396,9 @@ mn_out:
 ; unconfigured / no room. Else b = block count, de = first
 ; block N, hl = FRONT_BASE.
 fe_room:
+        xor     a
+        call    rd_sel                  ; eviction tier is
+                                        ; RD0 classic area
         ld      hl, (rd_blocks)
         ld      a, h
         or      l

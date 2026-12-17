@@ -47,12 +47,10 @@ fs2_enum:
         ld      hl, 0
         ld      (u_idx), hl
         ld      (u_out), hl
-        ld      hl, (w_head)
-        call    walk_init
+        call    walk_head
 ue_blk:
-        call    rd_tdir
+        call    rd_scan
         jp      c, ue_bad
-        call    ent_scan
 ue_ent:
         ld      a, (hl)
         or      a
@@ -231,8 +229,7 @@ fs2_rename:
         ; new parent head
         ld      hl, FS2PB + PB_DIR2
         ld      de, FS2PB + PB_DIR
-        ld      bc, 4
-        ldir
+        call    ldir4
         call    get_dir
         ret     c
         ld      (w_head), hl
@@ -300,13 +297,10 @@ urn_bad:
 ; no allocator, so a full parent chain is a defined
 ; failure here (the main module's free_slot extends).
 u_free_slot:
-        ld      hl, (w_head)
-        call    walk_init
+        call    walk_head
 ufs2_blk:
-        call    rd_tdir
+        call    rd_scan
         ret     c
-        call    ent_scan
-        ld      c, 0
 ufs2_lp:
         ld      a, (hl)
         or      a
@@ -442,8 +436,7 @@ urb_new:
         ld      a, (t_viscnt)
         inc     a
         ld      (t_viscnt), a
-        ld      hl, (w_head)
-        call    walk_init
+        call    walk_head
 urb_blk:
         ld      hl, (w_blk)
         call    u_mark_one              ; dir chain block
@@ -491,14 +484,12 @@ urb_sec:
         ld      de, (t_len)
         add     hl, de
         jp      c, urb_bad_pop
-        ld      de, (v_cap)
-        or      a
-        sbc     hl, de
+        call    cmp_cap
         jp      c, urb_mark_range
         jp      nz, urb_bad_pop
 urb_mark_range:
         push    bc
-        push    hl                      ; entry pointer
+        push    ix                      ; entry pointer
         ld      hl, (t_start)
         ld      bc, (t_len)
 urb_mr_lp:
@@ -644,11 +635,8 @@ urb_write:
         ld      (u_ei), a               ; extent index
 urb_w_blk:
         ld      hl, IDXBUF
-        call    zero256
-        ld      hl, mg_tosg
-        ld      de, IDXBUF
-        ld      bc, 4
-        ldir
+        ld      de, mg_tosg
+        call    zero_stamp
         ; count for this block
         ld      a, (u_ext_n)
         ld      hl, u_ei
@@ -750,9 +738,7 @@ u_gen_extents:
         ld      (u_run), hl             ; run start, 0=none
 uge_lp:
         ld      hl, (u_scan)
-        ld      de, (v_cap)
-        or      a
-        sbc     hl, de
+        call    cmp_cap
         jr      nc, uge_end
         ld      hl, (u_scan)
         call    u_test_one              ; carry = occupied

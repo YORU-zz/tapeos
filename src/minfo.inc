@@ -4,7 +4,8 @@
 ; preserve hl, and rd_blocks) and after data_*.inc's
 ; dir_magic. Machine constants DATAREC0 / MAXREC apply.
 ;
-;   in:  a = drive (0 = FD, 1 = RAMDISK), hl = buffer (256 B)
+;   in:  a = drive (0 = FD, 1 = RD0, 2 = RD1 on X1
+;        classic), hl = buffer (256 B)
 ;   out: the directory sector is read into the buffer and the
 ;        header (+0..15) is completed in place to the
 ;        effective descriptor: a descriptor disk (+4 >= 2,
@@ -35,10 +36,24 @@ i_minfo:
         ld      de, 32                  ; FD directory record
         or      a
         jr      z, mn_rd
+        IF      DEFINED EXTIOCS
+        cp      3
+        jr      nc, mn_fail             ; 1 = RD0, 2 = RD1
+        dec     a
+        call    rd_sel                  ; unit for i_rread
+                                        ; (preserves bc/de/hl)
+        ELSE
         cp      1
         jr      nz, mn_fail
+        ENDIF
         ld      de, 0                   ; RAMDISK block 0
+        IF      DEFINED EXTIOCS
+        xor     a                       ; read the unit rd_sel
+        call    r_io_sel                ; selected (cur_drv may
+                                        ; name the other unit)
+        ELSE
         call    i_rread
+        ENDIF
         jr      mn_got
 mn_rd:
         call    i_dread

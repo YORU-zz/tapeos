@@ -276,6 +276,9 @@ i_minit:
         ld      a, (rd_back)
         or      a
         jr      nz, mi_fail
+        ld      a, (rd_shadow + 4)      ; other unit too
+        or      a
+        jr      nz, mi_fail
         ENDIF
         ld      a, h
         or      a

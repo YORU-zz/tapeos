@@ -255,8 +255,16 @@ for line in open(sys.argv[1], encoding="utf-8"):
         except OSError:
             fails.append("FAIL IOCS missing file: %s" % path)
             continue
-        if len(blk) != blen or any(blk[i] != 0xC3 for i in range(0, blen, 3)):
-            fails.append("FAIL IOCS %s: template at %s is not %d JP entries" % (path, parts[2], blen // 3))
+        # Template form: a JP run (blen = 3 * entries, C3
+        # opcodes) or, since the 2026-12-17 nucleus shrink,
+        # a dw address table (blen = 2 * entries) that the
+        # boot code expands into the JP table at IOCS_BASE.
+        jp_form = blen % 3 == 0 and all(blk[i] == 0xC3 for i in range(0, blen, 3))
+        dw_form = blen % 2 == 0 and all(
+            0x2000 <= (blk[i] | blk[i + 1] << 8) <= 0xFFFF
+            for i in range(0, blen, 2))
+        if len(blk) != blen or not (jp_form or dw_form):
+            fails.append("FAIL IOCS %s: template at %s is not a JP run or dw table" % (path, parts[2]))
             continue
         got = hashlib.sha256(blk).hexdigest()
         if got != want:

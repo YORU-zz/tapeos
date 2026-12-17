@@ -2519,14 +2519,21 @@ opp_p_rd:
         inc     hl
         ld      a, (hl)
         cp      '0'
+        jr      z, opp_p_r0
+        cp      '1'
         jp      nz, opp_p_chk
+        ld      c, 2                     ; RD1: = drive 2
+        jr      opp_p_rset
+opp_p_r0:
+        ld      c, 1                     ; RD0: = drive 1
+opp_p_rset:
         inc     hl
         ld      a, (hl)
         cp      ':'
         jp      nz, opp_p_chk
         ld      a, 1
         ld      (opp_pfx), a
-        ld      a, 1                     ; RD = drive 1
+        ld      a, c
         ret
 opp_p_chk:
         ; XXn: shape = unsupported device

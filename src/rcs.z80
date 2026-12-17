@@ -466,7 +466,13 @@ rc_inter:
         cp      '0'
         jr      z, rci_cmd
         cp      '1'
+        jr      z, rci_drv1
+        cp      '2'
         jp      nz, rc_usage
+        ld      a, 2
+        ld      (rc_drv), a
+        jr      rci_cmd
+rci_drv1:
         ld      a, 1
         ld      (rc_drv), a
 rci_cmd:
@@ -2654,14 +2660,21 @@ opp_p_rd:
         inc     hl
         ld      a, (hl)
         cp      '0'
+        jr      z, opp_p_r0
+        cp      '1'
         jp      nz, opp_p_chk
+        ld      c, 2                     ; RD1: = drive 2
+        jr      opp_p_rset
+opp_p_r0:
+        ld      c, 1                     ; RD0: = drive 1
+opp_p_rset:
         inc     hl
         ld      a, (hl)
         cp      ':'
         jp      nz, opp_p_chk
         ld      a, 1
         ld      (opp_pfx), a
-        ld      a, 1                     ; RD = drive 1
+        ld      a, c
         ret
 opp_p_chk:
         ; XXn: shape = unsupported device
@@ -2767,7 +2780,7 @@ msg_banner:     db      "RCS - REVISION CONTROL", 13, 10, 0
 msg_usage:      db      "USAGE: G 4000 [-v] [0|1] CI FILE [-m MSG]", 13, 10
                 db      "       G 4000 [-v] [0|1] CO FILE [REV] [-o OUT]", 13, 10
                 db      "       G 4000 [-v] [0|1] LOG FILE", 13, 10, 0
-msg_driveq:     db      "DRIVE (0=FD, 1=RAMDISK)? ", 0
+msg_driveq:     db      "DRIVE (0=FD, 1=RD0, 2=RD1)? ", 0
 msg_cmdq:       db      "CMD (CI/CO/LOG)? ", 0
 msg_fileq:      db      "FILE? ", 0
 msg_revq:       db      "REV (EMPTY=HEAD)? ", 0

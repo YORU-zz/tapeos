@@ -239,16 +239,18 @@ if [ "$KCFG_PERSONA" != "none" ]; then
     echo "its body is a follow-up item; refusing to build" >&2
     exit 1
 fi
-echo "== KernelConfig: $KCFG_NAME (front=$KCFG_FRONT tape=${KCFG_TAPE_BAUD}bps) =="
+echo "== KernelConfig: $KCFG_NAME (front=$KCFG_FRONT tape=${KCFG_TAPE_BAUD}bps ramdisk=$KCFG_RAMDISK) =="
 
 echo "== assemble =="
 "$PASMO" src/boot.z80 build/tapeos.bin build/tapeos.lst
-"$PASMO" "$KCFG_NUCLEUS_SRC" build/tapeos-shell.bin build/tapeos-shell.lst
+"$PASMO" --equ KCFG_RAMDISK_NOVEL64=$KCFG_RAMDISK_NOVEL64 \
+    "$KCFG_NUCLEUS_SRC" build/tapeos-shell.bin build/tapeos-shell.lst
 # Shell front (roadmap 163-S2): the CLI front as a separate
 # plain binary (the TOSD file SHELL at 0x4000); the nucleus
 # above loads it at boot.  Packed on every bootable shell
 # disk below (disks without it boot to the minimal monitor).
-"$PASMO" "$KCFG_FRONT_SRC" build/shell-front.bin build/shell-front.lst
+"$PASMO" --equ KCFG_RAMDISK_NOVEL64=$KCFG_RAMDISK_NOVEL64 \
+    "$KCFG_FRONT_SRC" build/shell-front.bin build/shell-front.lst
 # EMM pool driver (roadmap 121): independent TOSD file EPOOL,
 # loaded by the nucleus to the 0xD000 driver area at boot;
 # packed on the shell disk below (canonical build.sh packs it
@@ -281,7 +283,8 @@ PASMO="$PASMO" python3 tools/mkreloc "$(basename "$KCFG_NUCLEUS_SRC")" machine_x
 # beside .EPOOL below (without the pool it degrades to no
 # history, so disks without .EPOOL do not carry it).
 "$PASMO" src/histmod.z80 build/histmod.bin build/histmod.lst
-"$PASMO" src/tapeos_4800.z80 build/tapeos-4800.bin build/tapeos-4800.lst
+"$PASMO" --equ KCFG_RAMDISK_NOVEL64=$KCFG_RAMDISK_NOVEL64 \
+    src/tapeos_4800.z80 build/tapeos-4800.bin build/tapeos-4800.lst
 "$PASMO" src/edas.z80 build/edas.bin build/edas.lst
 "$PASMO" src/del.z80 build/del.bin build/del.lst
 "$PASMO" src/rebuild.z80 build/rebuild.bin build/rebuild.lst
@@ -533,7 +536,8 @@ PYEOF
 # SYSTST/IMETEST moved uni3 -> uni2 to make room;
 # FILER差分描画でFILER.SCMが2ブロック増えuni2が溢れたため
 # IMETEST/SYSTST (proof) はfd.d88へ移した (2026-12-17)。
-"$PASMO" src/resctl.z80 build/resctl.bin build/resctl.lst
+"$PASMO" --equ KCFG_RAMDISK_NOVEL64=$KCFG_RAMDISK_NOVEL64 \
+    src/resctl.z80 build/resctl.bin build/resctl.lst
 # MON: standalone monitor. TMSH keeps only D + G/J
 # (minimal rescue); E/M moved here, U disassembles
 # through the shared decode core. Packed on fd.d88
@@ -566,8 +570,8 @@ PYEOF_INIT
 python3 - <<'PYEOF'
 import os
 n = os.path.getsize("build/resctl.bin")
-assert n <= 2816, f"resctl.bin too big: {n} (11 records)"
-print(f"resctl.bin: {n} bytes (cap 2816) PASS")
+assert n <= 3328, f"resctl.bin too big: {n} (13 records)"
+print(f"resctl.bin: {n} bytes (cap 3328) PASS")
 PYEOF
 # RGCS (user request 2026-12-15): PCG / gaiji editor.
 # Edits the GAIJI8 file on the machine (ku 85..94);
@@ -1188,6 +1192,11 @@ python3 tools/mkd88 build/bootstub.bin build/shell.d88 0x2000 0x2000 full tp=1c
 # history: .HISTMOD + front growth overflowed the cap by
 # one record); the sample remains on the UNI set and
 # tools.d88.
+# AWK/SED/GREP samples (SUM.AWK / RE.AWK / DATA.CSV /
+# FRUIT.TXT / FIX.SED / VEG.TXT) moved off shell.d88
+# (RAMDISK limit lift + RD1: front +2 records, RESCTL
+# +2 records overflowed the cap); the samples remain on
+# the UNI set and tools.d88.
 python3 tools/putfiles build/shell.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
@@ -1205,14 +1214,8 @@ python3 tools/putfiles build/shell.d88 --fs1 \
     build/tscmovl.bin .TSCMOVL 0 \
     src/shbody.scm .SHBODY 0 \
     build/awk.bin AWK 0x4000 \
-    src/SUM.AWK SUM.AWK 0 \
-    src/RE.AWK RE.AWK 0 \
-    src/DATA.CSV DATA.CSV 0 \
     build/sed.bin SED 0x4000 \
-    src/FRUIT.TXT FRUIT.TXT 0 \
-    src/FIX.SED FIX.SED 0 \
     build/grep.bin GREP 0x4000 \
-    src/VEG.TXT VEG.TXT 0 \
     build/wc.bin WC 0x4000 \
     build/tar.bin TAR 0x4000 \
     build/rmm.bin RMM 0x4000 \
@@ -1244,9 +1247,7 @@ python3 tools/putfiles build/shell.d88 --fs1 \
     build/mktape.bin MKTAPE 0x4000 \
     build/soscrn.bin SOSCRN 0x4000 \
     build/sosfil.bin SOSFIL 0x4000 \
-    build/sostst.bin SOSTST 0x8000 \
     build/soswrap.bin SOSWRAP 0x4000 \
-    build/sosgst.bin SOSGST 0x8000 \
     src/sosld.scm SOSLD.SCM 0 \
     build/cpmwrap.bin CPMWRAP 0x4000 \
     build/cpmgst.bin CPMGST 0x0100 \
@@ -1338,6 +1339,13 @@ python3 tools/putfiles build/fd.d88 --fs1 \
     build/ggtst.bin GGTST 0x4000 \
     build/sedrv.bin SEDRV 0x4000 \
     build/setst.bin SETST 0x4000 \
+    build/grmtst.bin GRMTST 0x4000 \
+    build/hooktst.bin HOOKTST 0x4000 \
+    build/hddtst.bin HDDTST 0x4000 \
+    build/mmltst.bin MMLTST 0x4000 \
+    build/stdiotst.bin STDIOTST 0x4000 \
+    build/sostst.bin SOSTST 0x8000 \
+    build/sosgst.bin SOSGST 0x8000 \
     build/vshoot.bin VSHOOT 0x4000
 # FSMOD frame proof image (spec 3.7.3): product nucleus
 # and front, test-registry veneer, test module/program.
@@ -1533,9 +1541,10 @@ python3 tools/putfiles build/cc.d88 --fs1 \
     src/ccsample.c SAMPLE.C 0 \
     build/tlink.bin TLINK 0x4000 \
     build/sar.bin SAR 0x4000 \
-    build/tmake.bin TMAKE 0x4000 \
-    build/echo.bin ECHO 0x4000 \
-    build/true.bin TRUE 0x4000
+    build/tmake.bin TMAKE 0x4000
+# ECHO/TRUE moved off cc.d88 (RAMDISK limit lift + RD1:
+# front growth overflowed the cap); they remain on
+# shell.d88, the UNI set and tools.d88.
 # CC companion disk: the second half of the CC set
 # that no longer fits cc.d88 after float support --
 # MATHLIB2.A (math.h functions), SCHEME.A + the
@@ -1671,7 +1680,14 @@ python3 tools/putfiles build/ep56.d88 --fs1 \
 # tail it exactly fills.  Init separation: CAPSUM/CAPDET
 # left shell.d88 and disk 1 for fd.d88, freeing the
 # records .INIT + INITRC need on the boot disks; the
-# pair remains available on fd.d88.
+# pair remains available on fd.d88.  RAMDISK limit lift
+# + RD1 (2026-12-17) grew the front by 2 records on
+# every boot disk and RESCTL by 2: the AWK/SED/GREP
+# samples came off disk 1 (still on tools.d88 /SAMPLE),
+# the FIB/CALC samples came off disk 2 (still on the
+# language disks), and the proof programs GRMTST /
+# HOOKTST / HDDTST / MMLTST / STDIOTST / SOSTST /
+# SOSGST moved disk 3 -> fd.d88.
 python3 tools/mkd88 build/bootstub.bin build/uni.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles build/uni.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
@@ -1688,14 +1704,8 @@ python3 tools/putfiles build/uni.d88 --fs1 \
     build/tscm.bin TSCM 0x4000 \
     build/sced.bin SCED 0x4000 \
     build/awk.bin AWK 0x4000 \
-    src/SUM.AWK SUM.AWK 0 \
-    src/RE.AWK RE.AWK 0 \
-    src/DATA.CSV DATA.CSV 0 \
     build/sed.bin SED 0x4000 \
-    src/FRUIT.TXT FRUIT.TXT 0 \
-    src/FIX.SED FIX.SED 0 \
     build/grep.bin GREP 0x4000 \
-    src/VEG.TXT VEG.TXT 0 \
     build/wc.bin WC 0x4000 \
     src/KANJI.TXT KANJI.TXT 0 \
     build/cat.bin CAT 0x4000 \
@@ -1739,15 +1749,11 @@ python3 tools/putfiles build/uni2.d88 --fs1 \
     build/sciovl.bin .SCIOVL 0xC800 \
     build/sciovl2.bin .SCIOVL2 0xC800 \
     build/sciovl3.bin .SCIOVL3 0xC800 \
-    src/fib.c FIB.C 0x8000 \
     build/tbc.bin TBC 0x4000 \
     build/tbi.bin TBI 0x4000 \
     build/tbiovl.bin .TBIOVL 0xC800 \
     build/tbiovl2.bin .TBIOVL2 0x7000 \
-    src/fib.tb FIB.TB 0x8000 \
-    src/calc.tb CALC.TB 0x8000 \
     build/yahbi.bin YAHBI 0x4000 \
-    src/fib.bas FIB 0x8000 \
     build/calc.bin CALC 0x4000 \
     build/calccfg.bin CALCCFG 0x4000 \
     build/excalc.bin .EXCALC 0 \
@@ -1827,7 +1833,6 @@ python3 tools/putfiles build/uni3.d88 --fs1 \
     build/kanji.bin KANJI 0x4000 \
     build/blink.bin BLINK 0x4000 \
     build/rmm.bin RMM 0x4000 \
-    build/stdiotst.bin STDIOTST 0x4000 \
     build/diff.bin DIFF 0x4000 \
     build/patch.bin PATCH 0x4000 \
     build/rcs.bin RCS 0x4000 \
@@ -1840,7 +1845,6 @@ python3 tools/putfiles build/uni3.d88 --fs1 \
     build/false.bin FALSE 0x4000 \
     build/gwdrv.bin GWDRV 0x9000 \
     build/gramsv.bin GRAMSV 0x9000 \
-    build/grmtst.bin GRMTST 0x4000 \
     build/raydemo.bin RAYDEMO 0x4000 \
     build/wics.bin WICS 0x4000 \
     build/wicsc.bin WICSC 0x4000 \
@@ -1850,11 +1854,8 @@ python3 tools/putfiles build/uni3.d88 --fs1 \
     src/WWC.WIC WWC.WIC 0 \
     src/WGREP.WIC WGREP.WIC 0 \
     build/hooksv.bin HOOKSV 0x4000 \
-    build/hooktst.bin HOOKTST 0x4000 \
     build/hddrv.bin HDDRV 0x4000 \
-    build/hddtst.bin HDDTST 0x4000 \
     build/mmldrv.bin MMLDRV 0x4000 \
-    build/mmltst.bin MMLTST 0x4000 \
     build/match3.bin MATCH3 0x4000 \
     build/jcon.bin JCON 0x4000 \
     build/ime.bin IME 0x4000 \

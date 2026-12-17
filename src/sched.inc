@@ -365,10 +365,22 @@ sched_stats:
         or      a
         ret
 
+        IF      DEFINED NUCLEUS
+; X1 classic nucleus: tables in the debug-mailbox hole
+; (0EA10h..0EA74h, past the INIT cells at 0EA08h; boot
+; clears them). Frees 101 image bytes (2026-12-17).
+sched_tasks     equ     0ea10h
+sched_sems      equ     sched_tasks + SCHED_MAXTASK * SCHED_TENT
+sched_rr        equ     sched_sems + SCHED_MAXSEM * 2
+sched_seq       equ     sched_rr + 1
+sched_steps     equ     sched_seq + 1
+sched_tmp       equ     sched_steps + 1
+        ELSE
 sched_tasks:    ds      SCHED_MAXTASK * SCHED_TENT
 sched_sems:     ds      SCHED_MAXSEM * 2
 sched_rr:       db      0
 sched_seq:       db      0
 sched_steps:    db      0
 sched_tmp:      dw      0
+        ENDIF
         ENDIF

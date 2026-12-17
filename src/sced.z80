@@ -3359,7 +3359,14 @@ sd_2:
         inc     hl
         ld      a, (hl)
         cp      '0'
+        jr      z, sd_ok
+        cp      '1'
         jr      nz, sd_no
+        ld      a, b
+        or      a
+        jr      z, sd_no                ; FD1: no device
+        ld      b, 2                    ; RD1:
+sd_ok:
         inc     hl
         ld      a, (hl)
         cp      ':'

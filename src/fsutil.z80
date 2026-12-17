@@ -84,7 +84,12 @@ fu_inter:
         cp      '0'
         jp      z, fu_drv0
         cp      '1'
+        jr      z, fu_drv1
+        cp      '2'
         jp      nz, fu_usage
+        ld      a, 2
+        jp      fu_drvset
+fu_drv1:
         ld      a, 1
         jp      fu_drvset
 fu_drv0:
@@ -640,7 +645,14 @@ fup_rest:
         inc     hl
         ld      a, (hl)
         cp      '0'
+        jr      z, fup_ok
+        cp      '1'
         jr      nz, fup_bad
+        ld      a, b
+        or      a
+        jr      z, fup_bad               ; FD1: no device
+        ld      b, 2                    ; RD1:
+fup_ok:
         ld      a, b
         pop     hl
         or      a
@@ -871,7 +883,7 @@ msg_usage:      db      "G 4000 [-v] [0|1] MKDIR|RMDIR|CD PATH", 13, 10
 msg_dotdot:     db      "..", 0
 msg_fd0:        db      "FD0:", 0
 msg_rd0:        db      "RD0:", 0
-msg_driveq:     db      "DRIVE (0=FD, 1=RAMDISK)? ", 0
+msg_driveq:     db      "DRIVE (0=FD, 1=RD0, 2=RD1)? ", 0
 msg_cmdq:       db      "COMMAND (MKDIR/RMDIR/LINK)? ", 0
 msg_pathq:      db      "PATH? ", 0
 msg_newq:       db      "NEW PATH? ", 0

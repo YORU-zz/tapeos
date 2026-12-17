@@ -25,7 +25,7 @@
 | 起動系 | .TOSBODY（標準シェル核）、.INIT＋INITRC（外部init・起動スクリプト）、.SHELL（CLI前面）、.EPOOL（EMMプール）、.GTLEDIT（行編集）、.HISTMOD（コマンドライン履歴）、.DBGOVL（デバッグスタブ対話部）。2枚目・3枚目には .INIT は入っておらず、標準シェルが直接起動します |
 | Scheme | TSCMSH＋.SHBODY（拡張シェル）、TSCM（単体版 Tiny Scheme）、.TSCMOVL（TSCM／TSCMSH必須オーバーレイ）、.SCMCORE（組み込みコア）、.CFIO |
 | エディタ／文書 | SCED、MDV＋.MDVOVL＋.MISAKI8（漢字表示）、INDEX.MD / GUIDE.MD / REF.MD / KANJI.MD（JIS.MD はプール席ガードで前面が1レコード増えたため1枚目から外しました。fd.d88 にはあります） |
-| フィルター系 | AWK / SED / GREP / WC / CAT / MORE / LESS（＋サンプル SUM.AWK / RE.AWK / DATA.CSV / FRUIT.TXT / FIX.SED / VEG.TXT / KANJI.TXT / PAGE.TXT） |
+| フィルター系 | AWK / SED / GREP / WC / CAT / MORE / LESS（＋サンプル KANJI.TXT / PAGE.TXT。SUM.AWK / RE.AWK / DATA.CSV / FRUIT.TXT / FIX.SED / VEG.TXT は前面成長の容量確保で外しました。tools.d88 の /SAMPLE にあります） |
 | ファイル・メディア系 | DEL / FDIR / FCOPY / FNEW / MKTOSD / MKTAPE / COPY / REN / NEWFILE |
 | 開発系 | EDAS＋.EDIS、NEWASM（DISASMは3枚目へ移しました） |
 | その他 | RDBG（CAPSUM／CAPDET は init 分離の容量確保で fd.d88 へ移しました。IME／GRAMON／GRAMOFF／DATE／TIME／CAL／HELP／KANJI は3枚目へ移しました。RDBG はロードマップ777で2枚目から移しました） |
@@ -42,7 +42,7 @@ MDV のチェーン先エディタ設定 `MDV.CFG` は1枚目には
 |---|---|
 | 起動系 | .TOSBODY、.SHELL、.EPOOL、.HISTMOD、.GTLEDIT、.DBGOVL |
 | Scheme | TSCM＋.TSCMOVL（必須オーバーレイ）、.SCMCORE、.CFIO、FILER.SCM、OBASE.SCM＋COBASE（C版。SCALC.SCM は容量の都合で2枚目から外しました。shell.d88 にはあります） |
-| 言語 | SCC / SCI＋.SCIOVL / .SCIOVL2 / .SCIOVL3（＋FIB.C。Scheme 駆動フロントエンド用 .SCIOVL4／.SCIOVL5／FE0.SCM 等は容量の都合で未収録のため `/s` は使えません。`images/smallc.d88` を使ってください）、TBC / TBI＋.TBIOVL / .TBIOVL2（＋FIB.TB / CALC.TB）、YAHBI（＋FIB。GUESS は容量の都合で `images/yahbi.d88` のみ） |
+| 言語 | SCC / SCI＋.SCIOVL / .SCIOVL2 / .SCIOVL3（FIB.C は前面成長の容量確保で外しました。smallc.d88 にあります。Scheme 駆動フロントエンド用 .SCIOVL4／.SCIOVL5／FE0.SCM 等は容量の都合で未収録のため `/s` は使えません。`images/smallc.d88` を使ってください）、TBC / TBI＋.TBIOVL / .TBIOVL2（FIB.TB / CALC.TB は同理由で外しました。tinybasic.d88 にあります）、YAHBI（FIB サンプルは同理由で外しました。GUESS は容量の都合で `images/yahbi.d88` のみ） |
 | 表計算 | CALC＋CALCCFG＋.EXCALC / .EXCSFX / .EXCLAY（SAMPLE / SAMPLE.CSV は容量都合で calc.d88 のみ） |
 | エディタ | MCED、KSCED＋.KJOVL＋.KJDICT（＋MDV.CFG） |
 | 互換ラッパー | CPMWRAP / CPMGST / CPMLD.SCM（CP/M）。S-OS系（SOSCRN／SOSFIL／SOSWRAP／SOSTST／SOSGST／SOSLD.SCM）は3枚目へ移しました |
@@ -62,7 +62,7 @@ fd.d88 にあります）も外しました。
 | FS1 ver.1 | .FSMVEN、.FS2MOD、.FS2UTL、FSUTIL、REBUILD（cd／pwd／path／libpath／which 含む）、PATHRUN、DIR |
 | シェル | TSCMSH＋.SHBODY＋.TSCMOVL（必須オーバーレイ）、TISH、TVI |
 | Scheme | .SCMCORE＋.SCMCORE2（数値塔モジュール、席0xC800。標準シェルLが自動読込） |
-| その他 | DATE、TIME、CAL、HELP、KANJI、BLINK、RMM、STDIOTST、DIFF、PATCH、RCS、TLINK、SAR、TMAKE、TOUCH、ECHO、TRUE、FALSE、GWDRV、GRAMSV、GRMTST、RAYDEMO、HOOKSV、HOOKTST、JCON、HDDRV、HDDTST、MMLDRV、MMLTST、MATCH3、IME、WIDTH、RGCS、DISASM、GRAMON、GRAMOFF、SOSCRN／SOSFIL／SOSWRAP／SOSTST／SOSGST／SOSLD.SCM（S-OS系）、PRT、WICS＋WICSC＋SAMPLE.WIC＋WCAT.WIC＋WWC.WIC＋WGREP.WIC＋.CFIO |
+| その他 | DATE、TIME、CAL、HELP、KANJI、BLINK、RMM、DIFF、PATCH、RCS、TLINK、SAR、TMAKE、TOUCH、ECHO、TRUE、FALSE、GWDRV、GRAMSV、RAYDEMO、HOOKSV、JCON、HDDRV、MMLDRV、MATCH3、IME、WIDTH、RGCS、DISASM、GRAMON、GRAMOFF、SOSCRN／SOSFIL／SOSWRAP／SOSLD.SCM（S-OS系。検証用 GRMTST／HOOKTST／HDDTST／MMLTST／STDIOTST／SOSTST／SOSGST は前面・RESCTL 成長の容量確保で fd.d88 へ移しました）、PRT、WICS＋WICSC＋SAMPLE.WIC＋WCAT.WIC＋WWC.WIC＋WGREP.WIC＋.CFIO |
 
 CC（フル K&R C コンパイラ）は3枚目にも収録していません。
 常駐＋オーバーレイ12本＋ライブラリ一式で 90KB 超あり、

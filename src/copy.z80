@@ -396,7 +396,14 @@ cpp_rest:
         inc     hl
         ld      a, (hl)
         cp      '0'
+        jr      z, cpp_ok
+        cp      '1'
         jr      nz, cpp_bad
+        ld      a, b
+        or      a
+        jr      z, cpp_bad               ; FD1: no device
+        ld      b, 2                    ; RD1:
+cpp_ok:
         ld      a, b
         pop     hl
         or      a

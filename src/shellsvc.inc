@@ -402,7 +402,8 @@ i_argadr:
 ;     defined in this version, carry clear (0 = defined
 ;     but its backing absent occurs only on the MZ-80K
 ;     ROM form). BC/DE/HL preserved; Z reflects A == 0.
-;   0xF1 SYSVER: -> A = 9, carry clear. BC/DE/HL kept.
+;   0xF1 SYSVER: -> A = 10, carry clear. BC/DE/HL kept.
+;   (10: RD1 second RAMDISK unit + EMM cap lift, spec 2.4)
 ;   else: unimplemented - carry set, A and BC/DE/HL kept,
 ;     other flags kept (the i_stub convention, plus A).
 ; The MZ-80K body excludes this: its ROM owns 0008h and
@@ -492,7 +493,7 @@ sys_cap_yes:
         or      a
         ret
 sys_ver_entry:
-        ld      a, 9                    ; SYSVER: version 9
+        ld      a, 10                   ; SYSVER: version 10
         or      a                       ; carry clear
         ret
 sys_tab:
@@ -1780,7 +1781,12 @@ env_ss_lp:
         ret
 env_cwd_cell:                           ; b = drive -> hl = cell
         ld      a, b
-        cp      2
+        IF      DEFINED TARGET_PC88
+        cp      2                       ; v1 header: PATH cell
+                                        ; at +12, no drive 2
+        ELSE
+        cp      3
+        ENDIF
         jr      nc, env_bad
         add     a, a
         add     a, a

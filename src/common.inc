@@ -90,11 +90,12 @@ ENV_CLR         equ     76              ; init clear span
 ; lazy init is re-defaulted (the kernel is only ever
 ; replaced across a reboot, which re-defaults anyway).
 ENVEXT          equ     IOCS_BASE - 0400h
-ENV_VER         equ     2
+ENV_VER         equ     3
 ENV_PATH_CELL   equ     ENVEXT
 ENV_LIB_CELL    equ     ENVEXT + 128
 ENV_CAP         equ     127             ; max chars, excl. NUL
-ENV_CLR         equ     12              ; header+cwd clear span
+ENV_CLR         equ     16              ; header+cwd clear span
+                                        ; (3 drives: +4/+8/+12)
         ENDIF
 SEQBUF          equ     IOCS_BASE + 080h ; TMSH ';' sequential
                                         ; execution: pending rest

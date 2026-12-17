@@ -1,0 +1,16 @@
+# KernelConfig preset: exhibit-a (exhibit set A, stock X1).
+# Same composition as default, but the RAMDISK keeps the
+# novel's 64 KB (256-block) cap even on EMM backing
+# (RAMDISK = novel64): set A reproduces the unmodified
+# machine, where the GRAM-composite 64 KB form is the
+# original.  Sets B/C (protagonist configuration) use
+# the default preset, RAMDISK = lifted.  See
+# docs/exhibit-sets.md.
+NAME = exhibit-a
+MACHINE = x1
+SHELL = tmsh
+FRONT = tmsh
+TAPE_BAUD = 1200
+PERSONA = none
+RAMDISK = novel64
+MODULES = gtledit epool

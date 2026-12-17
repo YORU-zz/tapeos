@@ -525,7 +525,10 @@ cfo_tparse:
 ; colon) is not a prefix and is left alone.
 cf_prefix:
         ld      a, (CUR_DRV)
-        and     1
+        cp      3
+        jr      c, cfp_cur
+        xor     a
+cfp_cur:
         ld      (cf_drv), a
         ld      hl, SRCNAM
         ld      a, (hl)
@@ -544,7 +547,15 @@ cfp_d:
         inc     hl
         ld      a, (hl)
         cp      '0'
+        jr      z, cfp_digit
+        cp      '1'
         jr      nz, cfp_no
+        ld      a, (cf_alt)
+        cp      'R'
+        jr      nz, cfp_no               ; FD1: no device
+        ld      a, '1'
+cfp_digit:
+        ld      (cf_alt + 1), a         ; unit digit
         inc     hl
         ld      a, (hl)
         cp      ':'
@@ -553,7 +564,8 @@ cfp_d:
         cp      'R'
         ld      a, 0
         jr      nz, cfp_set
-        inc     a
+        ld      a, (cf_alt + 1)
+        sub     '0' - 1                 ; RD0: = 1, RD1: = 2
 cfp_set:
         ld      (cf_drv), a
         ld      hl, SRCNAM + 4

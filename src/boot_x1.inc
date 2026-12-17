@@ -48,31 +48,54 @@ clrkb:                                  ; empty, POLLVEC inactive
         ; fs_nblk = 1.
         ld      hl, FRONT_CELL
         ld      b, 39                   ; + fr_ovr, fs_mode, rd_gbank/gsav
-        xor     a
-clrc:
-        ld      (hl), a
-        inc     hl
-        djnz    clrc
+        call    clrz
         ; Roadmap 232 nucleus shrink: state cells moved to
         ; the GTLEDIT seat tail hole (0E2E0h..0E2FFh; the
         ; engine file is 352 bytes in the 384-byte X1 seat
         ; span, so the tail is never loaded over). Clear
-        ; them like the shared cells above.
+        ; them like the shared cells above. The RD1 shadow
+        ; (0E4C0h, 9B) and the scheduler tables (0EA10h,
+        ; 101B, debug-mailbox hole past INIT cells) moved
+        ; out of the image for the 2026-12-17 RAMDISK work.
         ld      hl, 0e2e0h
         ld      b, 32
-clrc2:
-        ld      (hl), a
-        inc     hl
-        djnz    clrc2
+        call    clrz
+        ld      hl, rd_unit
+        ld      b, 9
+        call    clrz
+        ld      hl, 0ea10h
+        ld      b, 101
+        call    clrz
         ld      a, 1
         ld      (fs_nblk), a
+        jr      boot_iocs
+; clrz: zero b bytes at hl. Destroys af/b/hl.
+clrz:
+        xor     a
+clrz_l:
+        ld      (hl), a
+        inc     hl
+        djnz    clrz_l
+        ret
+boot_iocs:
         ENDIF
 
         ; --- build the IOCS jump table at IOCS_BASE ---
+        ; iocs_template holds entry addresses (dw); the JP
+        ; opcodes are generated here (2026-12-17 nucleus
+        ; shrink: 36 dw + loop beats 36 JP in the image).
         ld      hl, iocs_template
         ld      de, IOCS_BASE
-        ld      bc, 36 * 3              ; entries 0..35 (roadmaps 79, 82, 163)
-        ldir
+        ld      b, 36
+boot_jp:
+        ld      a, 0c3h
+        ld      (de), a
+        inc     de
+        ldi
+        ldi
+        inc     bc                      ; undo the ldi bc
+        inc     bc                      ; decrements; b counts
+        djnz    boot_jp
 
         ; --- system-call vector (roadmap 247, spec 12) ---
         ; Page 0 is RAM once the IPL has disconnected.

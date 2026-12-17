@@ -420,6 +420,8 @@ ask_drv:
         jr      z, ad_0
         cp      '1'
         jr      z, ad_1
+        cp      '2'
+        jr      z, ad_2
         scf
         ret
 ad_0:
@@ -428,6 +430,10 @@ ad_0:
         ret
 ad_1:
         ld      a, 1
+        ld      (fc_drv), a
+        ret
+ad_2:
+        ld      a, 2
         ld      (fc_drv), a
         ret
 
@@ -1518,7 +1524,7 @@ msg_fdst:       db      "FOREIGN FILE? ", 0
 msg_tsrc:       db      "TOSD FILE? ", 0
 msg_tdst:       db      "TOSD FILE? ", 0
 msg_loadq:      db      "LOAD ADDR (HEX, EMPTY=0)? ", 0
-msg_drvq:       db      "TOSD DRIVE (0=FD, 1=RAMDISK)? ", 0
+msg_drvq:       db      "TOSD DRIVE (0=FD, 1=RD0, 2=RD1)? ", 0
 msg_insf:       db      "INSERT FOREIGN DISK, THEN ENTER", 13, 10, 0
 msg_inst:       db      "INSERT TOSD DISK, THEN ENTER", 13, 10, 0
 msg_gate:       db      "CP/M FORMAT IS HEURISTIC. WRITE (Y/N)? ", 0

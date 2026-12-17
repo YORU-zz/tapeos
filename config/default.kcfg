@@ -8,4 +8,5 @@ SHELL = tmsh
 FRONT = tmsh
 TAPE_BAUD = 1200
 PERSONA = none
+RAMDISK = lifted
 MODULES = gtledit epool

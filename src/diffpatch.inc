@@ -240,6 +240,8 @@ dpa_pos:
         cp      '0'
         jp      z, dpa_maybedrv
         cp      '1'
+        jp      z, dpa_maybedrv
+        cp      '2'
         jp      nz, dpa_name
 dpa_maybedrv:
         push    af
@@ -303,7 +305,13 @@ dp_inter:
         cp      '0'
         jr      z, dpi_names
         cp      '1'
+        jr      z, dpi_drv1
+        cp      '2'
         jp      nz, dp_usage
+        ld      a, 2
+        ld      (dp_drv), a
+        jr      dpi_names
+dpi_drv1:
         ld      a, 1
         ld      (dp_drv), a
 dpi_names:
@@ -1397,14 +1405,21 @@ opp_p_rd:
         inc     hl
         ld      a, (hl)
         cp      '0'
+        jr      z, opp_p_r0
+        cp      '1'
         jp      nz, opp_p_chk
+        ld      c, 2                     ; RD1: = drive 2
+        jr      opp_p_rset
+opp_p_r0:
+        ld      c, 1                     ; RD0: = drive 1
+opp_p_rset:
         inc     hl
         ld      a, (hl)
         cp      ':'
         jp      nz, opp_p_chk
         ld      a, 1
         ld      (opp_pfx), a
-        ld      a, 1                     ; RD = drive 1
+        ld      a, c
         ret
 opp_p_chk:
         ; XXn: shape = unsupported device

@@ -705,7 +705,14 @@ rnp_rest:
         inc     hl
         ld      a, (hl)
         cp      '0'
+        jr      z, rnp_ok
+        cp      '1'
         jr      nz, rnp_bad
+        ld      a, b
+        or      a
+        jr      z, rnp_bad               ; FD1: no device
+        ld      b, 2                    ; RD1:
+rnp_ok:
         ld      a, b
         pop     hl
         or      a
@@ -934,7 +941,13 @@ rn_interactive:
         cp      '0'
         jp      z, rn_i_old
         cp      '1'
+        jr      z, rn_i_drv1
+        cp      '2'
         jp      nz, rn_abort
+        ld      a, 2
+        ld      (rn_drv), a
+        jr      rn_i_old
+rn_i_drv1:
         ld      a, 1
         ld      (rn_drv), a
 rn_i_old:
@@ -1019,7 +1032,7 @@ rn_ca_l:
 msg_verb_short: db      "-v", 0
 msg_verb_long:  db      "--verbose", 0
 msg_banner:     db      "REN - RENAME UTILITY", 13, 10, 0
-msg_driveq:     db      "DRIVE (0=FD, 1=RAMDISK)? ", 0
+msg_driveq:     db      "DRIVE (0=FD, 1=RD0, 2=RD1)? ", 0
 msg_oldq:       db      "OLD NAME? ", 0
 msg_newq:       db      "NEW NAME? ", 0
 msg_gate:       db      "CP/M FORMAT IS HEURISTIC. WRITE (Y/N)? ", 0

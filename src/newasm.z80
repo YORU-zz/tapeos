@@ -475,9 +475,16 @@ pf_rest:
         inc     hl
         ld      a, (hl)
         cp      '0'
+        jr      z, pf_ok
+        cp      '1'
         jr      nz, pf_bad
+        ld      a, b
+        or      a
+        jr      z, pf_bad               ; FD1: no device
+        inc     b                       ; RD1: b = 2
+pf_ok:
         inc     hl
-        inc     hl                      ; past "0:"
+        inc     hl                      ; past "0:" / "1:"
         ld      a, b
         pop     de                      ; discard saved text
         or      a
@@ -807,12 +814,12 @@ fss_g2:
         ld      a, 1
         ld      (fs_mode), a
         ret
-fss_leg:
-        xor     a
-        ld      (fs_mode), a
-        ret
 fss_ro:
         ld      a, 2
+        jr      fss_set
+fss_leg:
+        xor     a
+fss_set:
         ld      (fs_mode), a
         ret
 

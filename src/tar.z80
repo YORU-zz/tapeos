@@ -141,7 +141,7 @@ tm_arg:
         ld      hl, msg_banner
         call    prt_verb                ; argument form: v only
 tm_nobanner:
-        ; optional -d0 / -d1
+        ; optional -d0 / -d1 / -d2
         ld      a, 1
         ld      (t_idx), a
         call    arg_at
@@ -158,7 +158,13 @@ tm_nobanner:
         cp      '0'
         jr      z, tar_d0
         cp      '1'
+        jr      z, tar_d1
+        cp      '2'
         jr      nz, tar_usage
+        ld      a, 2
+        ld      (t_drive), a
+        jr      tar_d0
+tar_d1:
         ld      a, 1
         ld      (t_drive), a
 tar_d0:
@@ -3298,14 +3304,21 @@ opp_p_rd:
         inc     hl
         ld      a, (hl)
         cp      '0'
+        jr      z, opp_p_r0
+        cp      '1'
         jp      nz, opp_p_chk
+        ld      c, 2                     ; RD1: = drive 2
+        jr      opp_p_rset
+opp_p_r0:
+        ld      c, 1                     ; RD0: = drive 1
+opp_p_rset:
         inc     hl
         ld      a, (hl)
         cp      ':'
         jp      nz, opp_p_chk
         ld      a, 1
         ld      (opp_pfx), a
-        ld      a, 1                     ; RD = drive 1
+        ld      a, c
         ret
 opp_p_chk:
         ; XXn: shape = unsupported device
@@ -3463,7 +3476,9 @@ cur_name:       ds      10
 wr_name:        ds      10
 argv_ptrs:      ds      32
 argbuf:         ds      256
-linebuf:        ds      96
+linebuf         equ     argbuf          ; interactive input
+                                        ; shares the argument
+                                        ; copy buffer (exclusive)
 hdrbuf:         ds      512
 rdsec:          ds      256
 wrsec:          ds      256

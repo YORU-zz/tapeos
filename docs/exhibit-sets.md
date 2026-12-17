@@ -32,6 +32,19 @@
 | B. 主人公構成から改造除去 | GRAM ボード、FDD インターフェース＋2DD FDD 1台、320KB RAM ボード、漢字 ROM。アナログパレットと CTC の V-Sync 配線は無い | 全部入り `images/uni.d88`＋`images/uni2.d88`＋`images/uni3.d88`（3枚組、[Tiny UNI DISK](uni-disk.md)）、専用盤 `images/cc.d88`／`images/mdv.d88` 等。EMM プール前提の常駐（フォント・辞書・モジュール）が成立する |
 | C. 主人公構成そのまま | B に加えて改造 X1（アナログパレット追加、CTC を V-Sync へ配線） | B と同じイメージ。改造分は追加機能として効く（アナログパレットの色表現、CTC 割込み駆動の MML）。改造専用イメージは現行ありません |
 
+RAMDISK の 64KB 上限はセット別に既定が分かれます
+（2026-12-17 ユーザー判断）。A では EMM なしが前提で、
+GRAM 合成 64KB が原作形態であり物理上限でもあります。
+展示 A 用ビルドでは EMM エクステント上でも 64KB 上限を
+残す KernelConfig プリセット `config/exhibit-a.kcfg`
+（`RAMDISK = novel64`）を用意しました。B／C は既定
+`config/default.kcfg`（`RAMDISK = lifted`）で、EMM 裏付け
+RAMDISK に 64KB 制限はなく、第2ユニット RD1 も使えます。
+現行の共通イメージは lifted ビルドであり、A 環境では
+裏付け種別（GRAM／MM の物理上限）により自然に 64KB 以下へ
+収まります。novel64 ビルドを A 同梱へ分離するか否かは
+19 の判断材料です。
+
 段階として見ると、素の X1 → GRAM 追加 → EMM 追加、という
 増設の順序が A から B への道筋です。作中の EMM は 1MB 規模
 までを想定しますが、本プロジェクトのエミュレータ側 EMM は

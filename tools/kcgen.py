@@ -22,6 +22,12 @@
 #
 # Wired selections (build.sh consumes kcfg.sh):
 #   FRONT      tmsh | yahbi   source of the packaged .SHELL front
+#   RAMDISK    lifted | novel64
+#              EMM-backed RAMDISK size default: lifted removes
+#              the novel's 64 KB (256-block) cap (exhibit sets
+#              B/C, the protagonist configuration); novel64
+#              keeps it (exhibit set A, stock X1).  GRAM/MM
+#              backing stays at its physical cap either way.
 # Defined and validated, bodies are follow-up items:
 #   TAPE_BAUD  1200 | 4800    4800 nucleus shifts contract
 #              seats; needs an address-ledger variant, so
@@ -51,6 +57,7 @@ CHOICES = {
     "FRONT": {"tmsh", "yahbi", "none"},
     "TAPE_BAUD": {"1200", "4800"},
     "PERSONA": {"none", "cpm", "sos"},
+    "RAMDISK": {"lifted", "novel64"},
 }
 
 DEFAULTS = {
@@ -60,6 +67,7 @@ DEFAULTS = {
     "FRONT": "tmsh",
     "TAPE_BAUD": "1200",
     "PERSONA": "none",
+    "RAMDISK": "lifted",
     "MODULES": "",
 }
 
@@ -147,6 +155,9 @@ def generate(cfg, modules, config_path):
             ("KCFG_TAPE_BAUD", cfg["TAPE_BAUD"]),
             ("KCFG_NUCLEUS_SRC", NUCLEUS_SRC[cfg["TAPE_BAUD"]]),
             ("KCFG_PERSONA", cfg["PERSONA"]),
+            ("KCFG_RAMDISK", cfg["RAMDISK"]),
+            ("KCFG_RAMDISK_NOVEL64",
+             "1" if cfg["RAMDISK"] == "novel64" else "0"),
             ("KCFG_MODULES", " ".join(modules)),
         ])
     inc = header.replace("#", ";") + "".join(
@@ -155,6 +166,8 @@ def generate(cfg, modules, config_path):
             ("PERSONA_CPM", "1" if cfg["PERSONA"] == "cpm" else "0"),
             ("PERSONA_SOS", "1" if cfg["PERSONA"] == "sos" else "0"),
             ("FRONT_YAHBI", "1" if cfg["FRONT"] == "yahbi" else "0"),
+            ("RAMDISK_NOVEL64",
+             "1" if cfg["RAMDISK"] == "novel64" else "0"),
         ])
     manifest = {
         "config": os.path.basename(config_path),
@@ -166,6 +179,7 @@ def generate(cfg, modules, config_path):
         "tape_baud": int(cfg["TAPE_BAUD"]),
         "nucleus_src": NUCLEUS_SRC[cfg["TAPE_BAUD"]],
         "persona": cfg["PERSONA"],
+        "ramdisk": cfg["RAMDISK"],
         "modules": modules,
         "stage": "build",
     }

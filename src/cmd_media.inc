@@ -553,7 +553,7 @@ hook_pool_live:
         ; cursor_hook ledger seat: probe the assembled
         ; address first, then the relocated one, exactly
         ; as the HOOKSV installer does (spec 2.15)
-        ld      hl, 036b2h
+        ld      hl, 0372ch
         ld      a, (hl)
         cp      0c3h
         jr      z, hpl_cur
@@ -640,9 +640,10 @@ frd_g_ok:
 
 ; ---------------------------------------------------------------
 ; U [drv] - select the current drive for F / W / R (M5).
-;   0 = FD (the default at boot), 1 = RAMDISK. Without an
-;   argument, prints the current selection. Selecting the
-;   RAMDISK before it is configured (I command) is an error.
+;   0 = FD (the default at boot), 1 = RD0, 2 = RD1 (X1
+;   classic). Without an argument, prints the current
+;   selection. Selecting a RAMDISK unit before it is
+;   configured (I command) is an error.
 ; ---------------------------------------------------------------
 cmd_usedrv:
         call    skip_sp
@@ -658,12 +659,33 @@ cmd_usedrv:
         or      a
         jr      z, ud_set               ; drive 0 (a = 0)
         cp      1
-        jp      nz, err_exit
-        ld      hl, (rd_blocks)         ; RAMDISK configured?
+        jr      z, ud_rdchk
+        IF      DEFINED EXTIOCS
+        cp      2
+        jr      nz, ud_bad
+        ld      a, 2
+        jr      ud_rdchk
+ud_bad:
+        ENDIF
+        jp      err_exit
+ud_rdchk:
+        ; a = unit drive: query it (RINIT hl = 0 swaps the
+        ; unit in on X1 classic) and keep the selection
+        ; only when configured.
+        ld      (ri_unit), a
+        ld      a, (cur_drv)
+        ld      (ri_savdrv), a
+        ld      a, (ri_unit)
+        ld      (cur_drv), a
+        ld      hl, 0
+        call    C_RINIT                 ; query
+        ld      hl, (rd_blocks)
         ld      a, h
         or      l
-        jp      z, err_exit
-        ld      a, 1
+        jr      nz, ud_show              ; keep cur_drv
+        ld      a, (ri_savdrv)
+        ld      (cur_drv), a
+        jp      err_exit
 ud_set:
         ld      (cur_drv), a
 ud_show:
@@ -674,7 +696,13 @@ ud_show:
         call    C_PRTMSG
         jp      shell_loop
 ud_rd:
+        IF      DEFINED EXTIOCS
+        cp      2
+        ld      hl, msg_drv2
+        jr      z, ud_prt
+        ENDIF
         ld      hl, msg_drv1
+ud_prt:
         call    C_PRTMSG
         jp      shell_loop
 
@@ -692,7 +720,34 @@ ud_rd:
 ;   RDSIG for the harness.
 ; ---------------------------------------------------------------
 cmd_raminit:
+        ld      a, 1
+        ld      (ri_unit), a            ; target RD0
+        xor     a
+        ld      (ri_form), a            ; 0 = free RDBIG after
         call    skip_sp
+        IF      DEFINED EXTIOCS
+        ; "I 2 ..." targets RD1 (2026-12-17); a bare "I 2"
+        ; reports RD1. The token must be exactly "2" (a
+        ; longer hex token like 2F is a size for RD0).
+        ld      a, (hl)
+        cp      '2'
+        jr      nz, ri_no2
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      z, ri_u2
+        cp      ' '
+        jr      z, ri_u2sp
+        dec     hl
+        jr      ri_no2
+ri_u2sp:
+        call    skip_sp
+ri_u2:
+        ld      a, 2
+        ld      (ri_unit), a
+ri_no2:
+        call    ri_swapin              ; active unit = target
+        ENDIF
         ld      a, (hl)
         or      a
         IF      DEFINED EXTIOCS
@@ -753,7 +808,7 @@ ri_mmkeep:
 ri_mmset:
         ld      a, 1
         ld      (rd_reqback), a         ; ask for MM backing
-        call    C_RINIT                 ; hl = granted blocks
+        call    ri_rinit                 ; hl = granted blocks
         jp      c, err_exit             ; pool full / not init:
                                         ; RINIT leaves the live
                                         ; configuration untouched
@@ -866,7 +921,7 @@ ri_g_rinit:
         ld      a, 2
         ld      (rd_reqback), a
         ld      hl, (ri_gcnt)
-        call    C_RINIT
+        call    ri_rinit
         jr      c, ri_g_relerr
         jp      ri_format
 ri_g_relerr:
@@ -944,11 +999,10 @@ ri_g_call:
         add     hl, bc
         inc     hl
         inc     hl                      ; entry word
-        ld      c, (hl)
+        ld      e, (hl)
         inc     hl
-        ld      b, (hl)
-        ld      h, b
-        ld      l, c
+        ld      d, (hl)
+        ex      de, hl
         pop     af
         jp      (hl)
 ri_g_gramsv:
@@ -982,35 +1036,63 @@ ri_scan:
         jr      ri_scan
 ri_scnum:
         pop     hl
-        push    hl
-        ld      hl, 0                   ; classic form: the
-        ld      (rd_base), hl           ; base returns to 0
-        pop     hl
-        IF      DEFINED EXTIOCS
-        xor     a
-        ld      (rd_reqback), a         ; EMM backing (178)
-        ENDIF
         ENDIF
         call    parse_hex               ; de = blocks
         jp      c, err_exit
         ld      a, d
         or      e
         jp      z, err_exit             ; 0 is the RINIT query
+        IF      DEFINED EMMPOOL
+        ; RD1 has no classic area of its own (the classic
+        ; pages are RD0's), so a numeric RD1 always routes
+        ; onto a pool extent. Above 256 blocks RD0 does
+        ; too (pages 16+ are other reservations). An
+        ; exhibit-A build keeps the novel cap: RD0 clamps
+        ; in RINIT, RD1 clamps in ri_big.
+        ld      a, (ri_unit)
+        cp      2
+        jp      z, ri_big
+        IF      NOT KCFG_RAMDISK_NOVEL64
+        ld      a, d
+        cp      2
+        jp      nc, ri_big              ; >= 512
+        dec     a
+        jr      nz, ri_classic          ; d = 0: <= 255
+        ld      a, e
+        or      a
+        jp      nz, ri_big              ; 257..511
+        ENDIF
+        ENDIF
+ri_classic:
+        IF      DEFINED EMMPOOL
+        ld      hl, 0                   ; classic form: the
+        ld      (rd_base), hl           ; base returns to 0
+        ENDIF
+        IF      DEFINED EXTIOCS
+        xor     a
+        ld      (rd_reqback), a         ; EMM backing (178)
+        ENDIF
         ld      h, d
         ld      l, e
-        call    C_RINIT                 ; hl = granted blocks
+        call    ri_rinit                ; hl = granted blocks
         jp      c, err_exit             ; no EMM / bad size
 ri_format:
         ; format: dir_init follows (cur_drv), so select the
-        ; RAMDISK temporarily, then restore.
+        ; target unit temporarily, then restore.
         ld      a, (cur_drv)
         ld      (ri_savdrv), a
-        ld      a, 1
+        ld      a, (ri_unit)
         ld      (cur_drv), a
         call    SVC_FS_INIT                ; FS1: writes all blocks
         jr      c, ri_initfail
         ld      a, (ri_savdrv)
         ld      (cur_drv), a
+        IF      DEFINED EMMPOOL
+        ld      a, (ri_form)
+        or      a
+        call    z, ri_freebig           ; unit left the big
+                                        ; extent: release it
+        ENDIF
         ; harness signature: "RD-OK" + granted blocks (LE16)
         ld      hl, rd_sigtext
         ld      de, RDSIG
@@ -1042,7 +1124,14 @@ ri_show:
         call    C_PRTMSG
         jp      shell_loop
 ri_have:
+        IF      DEFINED EXTIOCS
+        ld      a, (ri_unit)
+        cp      2
+        ld      hl, msg_rdpre2
+        jr      z, ri_pre
+        ENDIF
         ld      hl, msg_rdpre
+ri_pre:
         call    C_PRTMSG
         ld      hl, (rd_blocks)
         call    C_HEX16
@@ -1072,6 +1161,9 @@ ri_initfail:
 ; configure exactly the extent's size. Any failure leaves
 ; rd_base as it was.
 ri_scname:
+        ld      a, 1
+        ld      (ri_form), a            ; extent-backed: keep
+                                        ; RDBIG (may be itself)
         pop     hl                      ; token start
         ld      de, (rd_base)
         ld      (zp_oldbase), de
@@ -1101,11 +1193,149 @@ ri_scname:
         ld      (rd_reqback), a         ; EMM backing (178)
         ENDIF
         ld      hl, (zp_tmp)
-        call    C_RINIT                 ; hl = granted blocks
+        call    ri_rinit                ; hl = granted blocks
         jr      c, ri_nfail
         jp      ri_format               ; shared format + report
 ri_nfail:
         ld      hl, (zp_oldbase)
         ld      (rd_base), hl
         jp      err_exit
+        ENDIF
+
+; ---------------------------------------------------------------
+; RAMDISK unit helpers (2026-12-17). ri_unit is the
+; target drive (1 = RD0, 2 = RD1). The kernel swaps the
+; active unit in at RINIT/RREAD/RWRITE entry keyed on
+; cur_drv, so the front selects the unit through
+; cur_drv around each RINIT and restores the user's
+; selection. ri_swapin makes the rd_* cells describe
+; the target unit for the direct cell writes below.
+; ---------------------------------------------------------------
+        IF      DEFINED EXTIOCS
+ri_swapin:
+        push    hl
+        call    ri_selunit
+        ld      hl, 0
+        call    C_RINIT                 ; query: swap in
+        ld      a, (ri_savdrv2)
+        ld      (cur_drv), a
+        pop     hl
+        ret
+ri_rinit:
+        push    hl
+        call    ri_selunit
+        pop     hl
+        call    C_RINIT
+        push    af
+        ld      a, (ri_savdrv2)
+        ld      (cur_drv), a
+        pop     af
+        ret
+ri_selunit:
+        ld      a, (cur_drv)
+        ld      (ri_savdrv2), a
+        ld      a, (ri_unit)
+        ld      (cur_drv), a
+        ret
+        ELSE
+ri_rinit:
+        jp      C_RINIT
+        ENDIF
+
+        IF      DEFINED EMMPOOL
+; ri_big: numeric I above 256 blocks (de = blocks).
+; The RAMDISK moves onto a pool extent named RDBIG0
+; (RD0) / RDBIG1 (RD1) of exactly the requested size;
+; the extent is visible in Z and freed when the unit
+; switches back to the classic/MM/GRAM form. A resize
+; frees the old extent first; if the new allocation
+; then fails the unit is left unconfigured (defined
+; failure, never pointing at freed pages).
+ri_big:
+        IF      KCFG_RAMDISK_NOVEL64
+        ld      a, d                    ; novel64: clamp
+        or      a                       ; the extent to
+        jr      z, ri_big_ok            ; 256 blocks
+        dec     a
+        jr      nz, ri_big_clamp
+        ld      a, e
+        or      a
+        jr      z, ri_big_ok
+ri_big_clamp:
+        ld      de, 256
+ri_big_ok:
+        ENDIF
+        ld      (ri_bigsz), de
+        ld      a, 1
+        ld      (ri_form), a
+        xor     a
+        ld      (ri_bigfreed), a
+        call    ri_bigname
+        call    ep_lfindf
+        jr      c, ri_big_alloc         ; not there yet
+        ld      de, 16
+        add     hl, de                  ; +16 size (blocks)
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      hl, (ri_bigsz)
+        or      a
+        sbc     hl, de
+        jr      nz, ri_big_resize
+        dec     hl                      ; +17 -> +14 head
+        dec     hl
+        dec     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (zp_head), de
+        jr      ri_big_set
+ri_big_resize:
+        call    ri_bigname
+        call    zp_name_free
+        jp      c, err_exit
+        ld      a, 1
+        ld      (ri_bigfreed), a
+ri_big_alloc:
+        ld      hl, (ri_bigsz)
+        ld      (zp_size), hl
+        call    ri_bigname
+        call    zp_name_alloc
+        jr      nc, ri_big_set
+        ld      a, (ri_bigfreed)
+        or      a
+        jp      z, err_exit             ; config untouched
+        ld      hl, 0
+        ld      (rd_blocks), hl         ; unconfigured
+        jp      err_exit
+ri_big_set:
+        ld      hl, (zp_head)
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; page * 16 = base
+        ld      (rd_base), hl
+        xor     a
+        ld      (rd_reqback), a         ; EMM backing
+        ld      hl, (ri_bigsz)
+        call    ri_rinit
+        jp      c, err_exit
+        jp      ri_format
+; ri_bigname: NAMEBUF <- RDBIG0 / RDBIG1 by ri_unit.
+ri_bigname:
+        ld      hl, ri_bignm
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        ld      a, (ri_unit)
+        add     a, '0' - 1
+        ld      (NAMEBUF + 5), a
+        ret
+ri_bignm:
+        db      "RDBIG0    "
+; ri_freebig: release the unit's RDBIG extent if any
+; (errors ignored: absent is the common case).
+ri_freebig:
+        call    ri_bigname
+        jp      zp_name_free
         ENDIF

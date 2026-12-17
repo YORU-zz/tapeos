@@ -215,7 +215,17 @@ pl_ent_done:
         inc     hl
         ld      a, (hl)
         cp      '0'
-        jp      nz, pl_ent_skip         ; RD1: no device
+        jr      z, pl_ent_rd0
+        cp      '1'
+        jp      nz, pl_ent_skip         ; RD2+: no device
+        inc     hl
+        ld      a, (hl)
+        cp      ':'
+        jp      nz, pl_ent_nodrv
+        ld      a, 2
+        ld      (pl_try_drv), a
+        jp      pl_ent_join
+pl_ent_rd0:
         inc     hl
         ld      a, (hl)
         cp      ':'

@@ -80,15 +80,33 @@ fd_io:
 ; reset - see README "EMM (core patch, M5)").
 ;
 ; One block is 256 bytes at EMM byte address block * 256.
-; RINIT sets the size (dynamic reconfiguration): at most
-; RDMAX = 256 blocks = 64 KB, the in-fiction IOCS spec
-; shared by the X1/MZ common monitor (ep.19). The EMM
-; device itself is larger; TapeOS caps the RAMDISK at the
-; spec maximum on purpose.
+; RINIT sets the size (dynamic reconfiguration). Until
+; 2026-12-17 the size was capped at RDMAX = 256 blocks =
+; 64 KB, the in-fiction IOCS spec shared by the X1/MZ
+; common monitor (ep.19), on purpose. The cap is now
+; lifted on an EMM pool extent (rd_base <> 0): the block
+; number is 16-bit throughout, so the extent size is the
+; only bound. The classic base-0 area stays bounded by
+; RDMAX because EMM pages 0-15 are the pool's RDSK
+; reservation and pages 16+ belong to other reservations
+; (SCED/FRNT/...); a larger classic RAMDISK would stomp
+; them. The front's numeric I form therefore routes a
+; request above 256 blocks onto a pool extent (spec 2.4).
+; An exhibit-A build (KCFG_RAMDISK_NOVEL64 = 1) keeps the
+; 64 KB cap everywhere, as the novel form.
+;
+; Two units (2026-12-17): RD0 is cur_drv = 1, RD1 is
+; cur_drv = 2 (X1 classic only). The rd_* shared cells
+; describe the active unit; rd_ensure swaps the inactive
+; unit's shadow (data_x1.inc) in at every RREAD/RWRITE/
+; RINIT entry, keyed on cur_drv, so a direct R* caller
+; with cur_drv 0/1 still sees RD0 exactly as before.
+; GRAM-composite and main-memory backings are singletons:
+; at most one unit may hold a non-EMM backing.
 ;
 ; Byte counting cannot use the b register: with bc = EMM_D,
 ; b is the port's high byte (0dh). The transfer loops use
-; plain in/out with a memory counter (rd_cnt). Block I/O
+; plain in/out with an e-register counter. Block I/O
 ; instructions are NOT used: in this core (as on a real
 ; Z80) OUTI decrements b BEFORE the write, so the byte
 ; would go to port 0c03h instead of 0d03h and be dropped
@@ -271,6 +289,61 @@ rma_bad:
         ret
         ENDIF
 
+        IF      DEFINED EXTIOCS
+; rd_ensure: make the active unit match cur_drv
+; (2 = RD1, anything else = RD0). rd_sel: a = unit.
+; Both preserve af/bc/de/hl. The swap exchanges the
+; active rd_* cells with rd_shadow field by field.
+rd_ensure:
+        push    af
+        ld      a, (cur_drv)
+        cp      2
+        ld      a, 0
+        jr      nz, rd_sel_a
+        inc     a
+rd_sel_a:
+        call    rd_sel
+        pop     af
+        ret
+rd_sel:
+        push    bc
+        push    de
+        push    hl
+        ld      hl, rd_unit
+        cp      (hl)
+        jr      z, rds_done
+        ld      (hl), a
+        ld      hl, rd_blocks           ; blocks (2)
+        ld      de, rd_shadow
+        ld      b, 2
+        call    rds_swap
+        ld      hl, rd_base             ; base/back/mmstart/
+        ld      de, rd_shadow + 2       ; reqback (5, FRONT_CELL
+        ld      b, 5                    ; +27..31 contiguous)
+        call    rds_swap
+        ld      hl, rd_gbank            ; gbank (1)
+        ld      de, rd_shadow + 7
+        ld      b, 1
+        call    rds_swap
+rds_done:
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+; rds_swap: exchange b bytes at hl and de.
+rds_swap:
+        ld      a, (de)
+        ld      c, a
+        ld      a, (hl)
+        ld      (de), a
+        ld      a, c
+        ld      (hl), a
+        inc     hl
+        inc     de
+        djnz    rds_swap
+        ret
+        ENDIF
+
 ; rd_check: carry set if block de is not usable (RAMDISK
 ; unconfigured, or de >= configured blocks). destroys hl.
 rd_check:
@@ -294,6 +367,10 @@ i_rread:
 i_rwrite:
         ld      a, 1
 r_io:
+        IF      DEFINED EXTIOCS
+        call    rd_ensure               ; unit from cur_drv
+        ENDIF
+r_io_sel:                               ; unit already selected
         ld      (rd_dir), a             ; 0 read / 1 write
         push    bc
         push    de
@@ -316,8 +393,7 @@ r_io:
         call    emm_setblk
         ld      hl, (rd_buf)
         ld      bc, EMM_D
-        xor     a
-        ld      (rd_cnt), a
+        ld      e, 0                    ; 256 bytes (wraps)
 r_lp:
         ld      a, (rd_dir)
         or      a
@@ -330,10 +406,8 @@ r_wr:
         out     (c), a
 r_next:
         inc     hl
-        ld      a, (rd_cnt)
-        inc     a
-        ld      (rd_cnt), a
-        jr      nz, r_lp                 ; 256 bytes (wraps to 0)
+        dec     e
+        jr      nz, r_lp
         or      a                       ; carry clear
 r_exit:
         pop     hl
@@ -473,6 +547,13 @@ rg_done:
 ; behaviour (rd_reqback is 0 after boot unless the I
 ; command set it), so the entry's contract is unchanged.
 i_rinit:
+        IF      DEFINED EXTIOCS
+        call    rd_ensure               ; unit from cur_drv;
+                                        ; a query (hl = 0)
+                                        ; also swaps, so the
+                                        ; rd_* cells then
+                                        ; describe that unit
+        ENDIF
         push    bc
         push    de
         ld      a, h
@@ -480,22 +561,42 @@ i_rinit:
         jp      z, ri2_query            ; hl = 0: report only
         IF      DEFINED EXTIOCS
         ld      a, (rd_reqback)
+        or      a
+        jr      z, ri2_emm_req
+        ld      a, (rd_shadow + 4)      ; other unit's backing:
+        or      a                       ; GRAM/MM are singletons
+        jp      nz, ri2_fail            ; (one plane / one pool)
+        ld      a, (rd_reqback)
         cp      1
         jp      z, ri2_mm               ; MM backing requested
         cp      2
         jp      z, ri2_gram             ; GRAM composite (194)
+ri2_emm_req:
         ; EMM requested: probe first. The MM chain, if any,
         ; is freed only after the probe succeeds, so a failed
         ; probe leaves the old backing intact.
         ENDIF
-        ld      de, RDMAX + 1
+        IF      DEFINED EMMPOOL
+        ld      de, (rd_base)
+        ld      a, d
+        or      e
+        jr      nz, ri2_extent          ; pool extent form
+        ld      a, (rd_unit)
         or      a
-        sbc     hl, de                  ; hl = requested - 257
-        jr      nc, ri2_clamp           ; requested > RDMAX
-        add     hl, de                  ; restore requested
-        jr      ri2_probe
-ri2_clamp:
-        ld      hl, RDMAX
+        jp      nz, ri2_fail            ; RD1 has no classic
+                                        ; area (it would alias
+                                        ; RD0's pages): extent
+                                        ; or MM/GRAM only
+        jr      ri2_cap256
+ri2_extent:
+        IF      NOT KCFG_RAMDISK_NOVEL64
+        jr      ri2_probe               ; extent: no cap (the
+                                        ; extent size bounds)
+        ENDIF
+        ENDIF
+ri2_cap256:
+        ld      de, RDMAX + 1
+        call    ri_clamp                ; hl = min(req, 256)
 ri2_probe:
         ld      (rd_req), hl
         IF      DEFINED EMMPOOL
@@ -504,34 +605,27 @@ ri2_probe:
         ld      de, 0
         call    emm_setblk
         ENDIF
-        ld      bc, EMM_D
-        ld      a, 0a5h
+        call    ri_pat_setup
+ri2_pw:
+        ld      a, (hl)
         out     (c), a
-        ld      a, 05ah
-        out     (c), a
-        ld      a, 0c3h
-        out     (c), a
-        ld      a, 03ch
-        out     (c), a
+        inc     hl
+        dec     e
+        jr      nz, ri2_pw
         IF      DEFINED EMMPOOL
         call    rd_setbase
         ELSE
         ld      de, 0
         call    emm_setblk
         ENDIF
-        ld      bc, EMM_D
+        call    ri_pat_setup
+ri2_pr:
         in      a, (c)
-        cp      0a5h
+        cp      (hl)
         jr      nz, ri2_fail
-        in      a, (c)
-        cp      05ah
-        jr      nz, ri2_fail
-        in      a, (c)
-        cp      0c3h
-        jr      nz, ri2_fail
-        in      a, (c)
-        cp      03ch
-        jr      nz, ri2_fail
+        inc     hl
+        dec     e
+        jr      nz, ri2_pr
         IF      DEFINED EXTIOCS
         ld      a, (rd_mmstart)
         or      a
@@ -549,13 +643,9 @@ ri2_probe:
         ld      a, (0e6f0h)             ; GRAMST owner
         cp      'R'
         jr      nz, ri2_emm_set
-        xor     a
         ld      hl, 0e6f0h
-        ld      (hl), a
-        inc     hl
-        ld      (hl), a
-        inc     hl
-        ld      (hl), a
+        ld      b, 3
+        call    clrz                    ; owner/ref/flag = 0
         call    disp_gram               ; hide (a = 0)
 ri2_emm_set:
         xor     a
@@ -573,6 +663,24 @@ ri2_fail:
         pop     de
         pop     bc
         scf
+        ret
+ri_pat: db      0a5h, 05ah, 0c3h, 03ch
+ri_pat_setup:
+        ld      hl, ri_pat
+        ld      bc, EMM_D
+        ld      e, 4                    ; (b = port high)
+        ret
+; ri_clamp: de = cap + 1 -> hl = min(hl, cap).
+; Destroys de/af. (2026-12-17 nucleus shrink.)
+ri_clamp:
+        or      a
+        sbc     hl, de
+        jr      nc, ric_c
+        add     hl, de
+        ret
+ric_c:
+        dec     de
+        ex      de, hl
         ret
         IF      DEFINED EXTIOCS
 ; ---------------------------------------------------------------
@@ -593,13 +701,7 @@ ri2_fail:
 ; ---------------------------------------------------------------
 ri2_mm:
         ld      de, MEMMAXB + 1
-        or      a
-        sbc     hl, de                  ; requested - 65
-        jr      nc, ri2m_clamp          ; requested > 64
-        add     hl, de                  ; restore requested
-        jr      ri2m_go
-ri2m_clamp:
-        ld      hl, MEMMAXB
+        call    ri_clamp                ; hl = min(req, 64)
 ri2m_go:
         ld      (rd_req), hl
         ; same size as now, chain in place -> probe only
@@ -694,10 +796,8 @@ ri2_gram:
         ld      a, (0e6f0h)             ; GRAMST owner
         cp      'R'
         jp      nz, ri2_fail            ; not acquired via 193
-        ld      a, h
-        or      a
-        jr      z, ri2g_req
-        ld      hl, 256                 ; clamp to RDMAX
+        ld      de, RDMAX + 1
+        call    ri_clamp                ; clamp to RDMAX
 ri2g_req:
         ld      (rd_blocks), hl
         xor     a
