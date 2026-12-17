@@ -19,7 +19,11 @@
 #                     from the TOSD data area and relocates it
 #   tapeos-x1.tosr    the shell body as a TOSR relocatable image
 #                     (made by tools/mkreloc)
-#   tapeos-4800.bin   shell variant for 4800 bps tape access
+#   tapeos-4800.bin   legacy single-image monitor variant
+#                     for 4800 bps tape access (not the
+#                     KernelConfig tape4800 nucleus, which
+#                     is tapeos-shell.bin built with
+#                     KCFG=config/tape4800.kcfg)
 #   edas.bin          EDAS editor/assembler, unified edition
 #                     (RELOC + Z/EDIS overlay; TOSD, load 0x4000)
 #   newasm.bin        NEWASM on-machine assembler (TOSD program)
@@ -242,11 +246,15 @@ mkdir -p build
 KCFG="${KCFG:-config/default.kcfg}"
 python3 tools/kcgen.py --config "$KCFG" --outdir build
 . ./build/kcfg.sh
-if [ "$KCFG_TAPE_BAUD" != "1200" ]; then
-    echo "build.sh: TAPE_BAUD=$KCFG_TAPE_BAUD nucleus shifts" >&2
-    echo "contract seats (address ledger); a ledger variant is" >&2
-    echo "a follow-up item, refusing to build" >&2
-    exit 1
+# TAPE_BAUD=4800 assembles the same nucleus source with
+# TAPE4800 defined (the 4800 tape routines are
+# size-balanced, so nucleus size and contract seats are
+# unchanged; src/tape_x1.inc).  The define is passed
+# only for 4800: pasmo's DEFINED test is true even for
+# --equ TAPE4800=0.
+TAPE_EQU=""
+if [ "$KCFG_TAPE4800" = "1" ]; then
+    TAPE_EQU="--equ TAPE4800=1"
 fi
 if [ "$KCFG_PERSONA" != "none" ]; then
     echo "build.sh: persona preset '$KCFG_NAME' is defined but" >&2
@@ -258,6 +266,7 @@ echo "== KernelConfig: $KCFG_NAME (front=$KCFG_FRONT tape=${KCFG_TAPE_BAUD}bps r
 echo "== assemble =="
 "$PASMO" src/boot.z80 build/tapeos.bin build/tapeos.lst
 "$PASMO" --equ KCFG_RAMDISK_NOVEL64=$KCFG_RAMDISK_NOVEL64 \
+    $TAPE_EQU \
     "$KCFG_NUCLEUS_SRC" build/tapeos-shell.bin build/tapeos-shell.lst
 # Shell front (roadmap 163-S2): the CLI front as a separate
 # plain binary (the TOSD file SHELL at 0x4000); the nucleus
@@ -282,7 +291,8 @@ python3 tools/address_ledger check build/tapeos-shell.lst build/epool.lst
 "$PASMO" src/bootstub_core.z80 build/bootstub-core.bin
 "$PASMO" -I build src/bootstub_x1.z80 build/bootstub.bin build/bootstub.lst
 PASMO="$PASMO" python3 tools/mkreloc "$(basename "$KCFG_NUCLEUS_SRC")" machine_x1.inc \
-    build/tapeos-shell.bin build/tapeos-x1.tosr
+    build/tapeos-shell.bin build/tapeos-x1.tosr \
+    --equ KCFG_RAMDISK_NOVEL64=$KCFG_RAMDISK_NOVEL64 $TAPE_EQU
 # GTLEDIT line-editing engine (roadmap 175): position-fixed
 # overlay the shell loads into its work-page seat at boot;
 # packed as a file on every bootable shell disk below.
@@ -297,6 +307,11 @@ PASMO="$PASMO" python3 tools/mkreloc "$(basename "$KCFG_NUCLEUS_SRC")" machine_x
 # beside .EPOOL below (without the pool it degrades to no
 # history, so disks without .EPOOL do not carry it).
 "$PASMO" src/histmod.z80 build/histmod.bin build/histmod.lst
+# Legacy single-image 4800 monitor (pre-separation shell
+# with TAPE4800 defined in-source), built under every
+# preset for the contract IOCS check.  The KernelConfig
+# tape4800 preset instead defines TAPE4800 on the
+# current nucleus above; this image is not that nucleus.
 "$PASMO" --equ KCFG_RAMDISK_NOVEL64=$KCFG_RAMDISK_NOVEL64 \
     src/tapeos_4800.z80 build/tapeos-4800.bin build/tapeos-4800.lst
 "$PASMO" src/edas.z80 build/edas.bin build/edas.lst
@@ -2045,12 +2060,15 @@ python3 tools/fs1v1 check build/tools.d88
 # FS1 (roadmap 68): the tape image carries a shell body
 # assembled at 0x1C00 (the two-stage boot's base), so a
 # program loaded at 0x4000 cannot overwrite its tail.
+# The IPL reads this image at classic speed whatever the
+# preset; a tape4800 preset body still runs its tape
+# IOCS at 4800 after boot.
 rm -rf build/tape1c
 mkdir -p build/tape1c
 cp -r src build/tape1c/src
 sed -i 's/^LOADADDR        equ     02000h/LOADADDR        equ     01c00h/' \
     build/tape1c/src/machine_x1.inc
-(cd build/tape1c && "$PASMO" src/tapeos.z80 tapeos-1c.bin)
+(cd build/tape1c && "$PASMO" $TAPE_EQU src/tapeos.z80 tapeos-1c.bin)
 python3 tools/mkcmt build/tape1c/tapeos-1c.bin build/tapeos.cmt 0x1C00 0x1C00
 python3 tools/mktape --loader build/tsload.bin \
     --script src/stage2.scm --out build/tsboot.cmt \

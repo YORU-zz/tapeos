@@ -28,10 +28,14 @@
 #              B/C, the protagonist configuration); novel64
 #              keeps it (exhibit set A, stock X1).  GRAM/MM
 #              backing stays at its physical cap either way.
+#   TAPE_BAUD  1200 | 4800    4800 assembles the same
+#              nucleus source with TAPE4800 defined; the
+#              4800 tape routines are size-balanced against
+#              the classic ones, so the nucleus size and
+#              contract seats are identical in both builds
+#              (src/tape_x1.inc).  The IPL CMT boot stays
+#              classic-speed either way.
 # Defined and validated, bodies are follow-up items:
-#   TAPE_BAUD  1200 | 4800    4800 nucleus shifts contract
-#              seats; needs an address-ledger variant, so
-#              build.sh refuses it for now
 #   PERSONA    none | cpm | sos   (build.sh refuses != none
 #              until the persona items land; the presets in
 #              config/ fix the intended composition)
@@ -77,10 +81,13 @@ FRONT_SRC = {
     "none": "",
 }
 
-NUCLEUS_SRC = {
-    "1200": "src/tapeos.z80",
-    "4800": "src/tapeos_4800.z80",
-}
+# The nucleus source is the same at both tape speeds;
+# TAPE_BAUD=4800 only adds the TAPE4800 define (build.sh
+# passes it as a pasmo --equ).  src/tapeos_4800.z80 is
+# the legacy single-image monitor variant, built by
+# build.sh as tapeos-4800.bin regardless of preset; it
+# is not the KernelConfig nucleus.
+NUCLEUS_SRC = "src/tapeos.z80"
 
 
 def fail(msg):
@@ -153,7 +160,9 @@ def generate(cfg, modules, config_path):
             ("KCFG_FRONT", cfg["FRONT"]),
             ("KCFG_FRONT_SRC", FRONT_SRC[cfg["FRONT"]]),
             ("KCFG_TAPE_BAUD", cfg["TAPE_BAUD"]),
-            ("KCFG_NUCLEUS_SRC", NUCLEUS_SRC[cfg["TAPE_BAUD"]]),
+            ("KCFG_NUCLEUS_SRC", NUCLEUS_SRC),
+            ("KCFG_TAPE4800",
+             "1" if cfg["TAPE_BAUD"] == "4800" else "0"),
             ("KCFG_PERSONA", cfg["PERSONA"]),
             ("KCFG_RAMDISK", cfg["RAMDISK"]),
             ("KCFG_RAMDISK_NOVEL64",
@@ -177,7 +186,7 @@ def generate(cfg, modules, config_path):
         "front": cfg["FRONT"],
         "front_src": FRONT_SRC[cfg["FRONT"]],
         "tape_baud": int(cfg["TAPE_BAUD"]),
-        "nucleus_src": NUCLEUS_SRC[cfg["TAPE_BAUD"]],
+        "nucleus_src": NUCLEUS_SRC,
         "persona": cfg["PERSONA"],
         "ramdisk": cfg["RAMDISK"],
         "modules": modules,

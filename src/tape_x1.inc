@@ -10,12 +10,17 @@
 ; after the edge decides the bit (still high = 1, low = 0).
 ;   write: 1 = high ~380us + low ~280us
 ;          0 = high ~100us + low ~280us
-; The TAPE4800 build variant (tape-4800) quarters all
-; three phases and the reader's sample point (~46us),
-; and must run against the core's XMIL_TAPE_BPS=4800;
-; the default build below is byte-for-byte the classic
-; code, and the IPL CMT boot path stays at this classic
-; speed (the IPL ROM is not ours to change).
+; The TAPE4800 build variant (tape-4800, KernelConfig
+; TAPE_BAUD=4800) uses the 4800 width format below and
+; must run against the core's XMIL_TAPE_BPS=4800; the
+; default build is byte-for-byte the classic code, and
+; the IPL CMT boot path stays at this classic speed
+; (the IPL ROM is not ours to change).  The 4800 reader
+; and writer are compressed to the classic routines'
+; combined size, so the nucleus size and every contract
+; seat after this file (cursor_hook included) are the
+; same in both builds; see the tp_rdbit / tp_wrbit
+; notes.
 ; Byte format: start bit (1) + 8 data bits, MSB first.
 ; Block format (IPL compatible):
 ;   info: leader 1s, 40 zeros, 41 ones, 32B info + 2B checksum
@@ -95,19 +100,36 @@ tpe_ok:
 
 ; tp_rdbit: read one bit -> a = 0/1, carry = error.
 ; destroys af, bc, hl
+; 4800: the same edge-sync + fixed-delay + single-sample
+; structure (the counting readers all failed on this
+; core; see tape-4800.md).  The width format ("1" =
+; 130us high, "0" = 35us high) is sampled ~65us after
+; the rise: delay 13 here plus the tp_edge return path
+; matches the old separate tp_rdbit48's 14.  The sample
+; tail is shortened (rra brings port B bit1 to bit0)
+; and one nop pads the routine to 4 bytes under the
+; classic size, balancing tp_wrbit's 4-byte excess so
+; downstream seats do not move between builds.
 tp_rdbit:
-        IF      DEFINED TAPE4800
-        jp      tp_rdbit48
-        ELSE
         ld      bc, PPIB
         ld      hl, 0
         call    tp_edge
         ret     c
+        IF      DEFINED TAPE4800
+        nop                             ; seat-alignment pad
+        ld      a, 13                   ; sample ~65us after rise
+        ELSE
         ld      a, 40                   ; ~185us (16 clk per loop)
+        ENDIF
 tprd_d:
         dec     a
         jr      nz, tprd_d
         in      a, (c)
+        IF      DEFINED TAPE4800
+        rra                             ; bit1 -> bit0
+        and     001h                    ; a = bit, carry clear
+        ret
+        ELSE
         and     002h
         jr      nz, tprd_1
         xor     a
@@ -356,11 +378,42 @@ tp_delay:
 
 ; tp_wrbit: write one bit (a = 0/1) as a pulse:
 ; high (bit ? ~380us : ~100us), then low ~280us.
-; The TAPE4800 build uses tp_wrbit48 instead (inline line
-; drive; see there). destroys af; preserves bc, de, hl
+; destroys af; preserves bc, de, hl
+; 4800: width format, high ~127us ("1") / ~35us ("0"),
+; low ~65us for both (the reader syncs per edge and
+; its loop-back fits the low phase; a unified low is
+; what the old tp_wrbit48's "1" already used).  The
+; line is driven inline: tp_wset call overhead (~40us)
+; exceeds the whole "0" high phase.  Counts are the
+; inline delay loop (16 clk per count) plus the fixed
+; rise-to-fall path, matched to tp_wrbit48's measured
+; phases.  de is clobbered in this build only: every
+; caller (tp_wrbyte / tp_wr_run and their callers)
+; already shelters de on the stack or does not hold it
+; live across the call, so the IOCS-level preservation
+; is unchanged.  4 bytes over the classic routine,
+; balanced by tp_rdbit's 4-byte saving.
 tp_wrbit:
         IF      DEFINED TAPE4800
-        jp      tp_wrbit48
+        push    bc
+        or      a
+        ld      e, 8                    ; "0" high count
+        jr      z, tpw48_h
+        ld      e, 31                   ; "1" high count
+tpw48_h:
+        ld      a, (tp_shadow)          ; bit0 clear (shadow init)
+        ld      d, a
+        inc     a                       ; line high value
+        ld      bc, PPIC
+        out     (c), a                  ; rise
+tpw48_d:
+        dec     e
+        jr      nz, tpw48_d
+        ld      a, d
+        out     (c), a                  ; fall (bc still PPIC)
+        ld      a, 6                    ; low count, both bits
+        pop     bc
+        jr      tp_delay
         ELSE
         or      a
         ld      a, 25
@@ -534,8 +587,9 @@ i_twdat:
 
 
 ; ---------------------------------------------------------------
-; TAPE4800-only reader/writer (the default build emits none of
-; this; see tape-4800.md for the measurements behind the design).
+; 4800 width-format design record (the reader/writer
+; themselves are the TAPE4800 branches of tp_rdbit /
+; tp_wrbit above; see tape-4800.md for measurements).
 ;
 ; Reader: at the first 4800 format (the classic timings
 ; quartered) the classic sample-after-delay reader merged
@@ -548,93 +602,15 @@ i_twdat:
 ; format was therefore changed so the classes differ in
 ; BOTH phases ("1" = 130us high + 70us low, "0" = 35us
 ; high + 130us low; the core player timings match), and
-; the final reader (tp_rdbit48, below) goes back to the
-; classic structure - sync to the edge, fixed delay,
-; sample once - which needs no counting at all.
+; the reader went back to the classic structure - sync
+; to the edge, fixed delay, sample once - which needs
+; no counting at all.
 ;
 ; Writer: the classic tp_wrbit drives the line through
 ; tp_wset calls whose overhead (~40us) exceeds the whole
-; 25us "0" high phase at 4800, so every bit decoded as "1"
-; at the core recorder's 46us sample point. tp_wrbit48
-; drives the line inline; the delay counts below include
-; the measured inline overhead (~17us rise-to-fall).
+; 25us "0" high phase of the quartered format, so every
+; bit decoded as "1" at the core recorder's 46us sample
+; point. The 4800 branch drives the line inline; its
+; delay counts include the inline overhead and reproduce
+; the measured width-format phases.
 ; ---------------------------------------------------------------
-        IF      DEFINED TAPE4800
-
-; tp_rdbit48: read one bit in the 4800 width format by the
-; classic reader's method: sync to the rising edge, wait a
-; fixed delay, sample once.  A "1" (high 130us) is still high
-; at the sample point (~65us after the rise); a "0" (high
-; 35us) is already low.  Counting readers (period, width and
-; streaming variants) all failed on this core -- their poll
-; counts drift, grow and slip at 200us cells -- while edge +
-; delay + single sample is the structure the classic reader
-; proves on the same core at 1200bps.
-tp_rdbit48:
-        ld      bc, PPIB
-        ld      hl, 0                   ; timeout budget (wraps)
-tw48_f: in      a, (c)                  ; wait for the fall
-        and     002h
-        jr      z, tw48_r
-        dec     hl
-        ld      a, h
-        or      l
-        jr      nz, tw48_f
-        scf
-        ret
-tw48_r: in      a, (c)                  ; wait for the rise
-        and     002h
-        jr      nz, tw48_s
-        dec     hl
-        ld      a, h
-        or      l
-        jr      nz, tw48_r
-        scf
-        ret
-tw48_s: ld      a, 14                   ; ~65us from the rise
-tw48_d: dec     a
-        jr      nz, tw48_d
-        in      a, (c)
-        and     002h
-        jr      nz, tw48_1
-        xor     a
-        ret
-tw48_1: ld      a, 1
-        ret
-
-; tp_wrbit48: write one bit (a = 0/1) in the 4800 width
-; format with the line driven inline. high ~130us ("1",
-; 28 counts) / ~37us ("0", 5 counts: under the recorder's
-; 46us sample point, above the reader's "0" width class),
-; low short (2 counts; neither consumer measures the low).
-; Counts are tp_delay units (~4us) plus the measured
-; inline overhead (~17us rise-to-fall).
-; destroys af; preserves bc, de, hl
-tp_wrbit48:
-        push    bc                      ; bc is live in tp_wrbyte /
-        push    de                      ; tp_wrblk loop state
-        or      a
-        ld      a, 5
-        ld      e, 2                    ; "0" low count
-        jr      z, tpw48_h
-        ld      a, 28
-        ld      e, 6                    ; "1" low count (~70us
-tpw48_h:                                ; with overhead, matching
-        push    af                      ; the player's low phase:
-        ld      a, (tp_shadow)          ; the reader's loop-back
-        or      001h                    ; must fit inside it)
-        ld      bc, PPIC
-        out     (c), a
-        pop     af
-        call    tp_delay
-        ld      a, (tp_shadow)
-        and     0feh
-        ld      bc, PPIC
-        out     (c), a
-        ld      a, e
-        call    tp_delay
-        pop     de
-        pop     bc
-        ret
-
-        ENDIF

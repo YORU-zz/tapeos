@@ -33,6 +33,13 @@ origin page, entry offset 0, body/bitmap sizes, checksum.
 
 usage (run from the tapeos/ directory):
     mkreloc <entry.z80> <machine.inc> <std.bin> <out.tosr>
+            [--equ NAME=VALUE ...]
+
+    Extra --equ options are passed to pasmo for the variant
+    assemblies; they must match the defines the standard
+    build was assembled with (e.g. KernelConfig's
+    KCFG_RAMDISK_NOVEL64 / TAPE4800), or the diff check
+    refuses the image.
 
     entry.z80    assembler entry in src/ (e.g. tapeos.z80)
     machine.inc  machine inc in src/ carrying the LOADADDR equ
@@ -79,15 +86,17 @@ def find_loadaddr(machine_inc_path):
     raise SystemExit(f"LOADADDR equ not found in {machine_inc_path}")
 
 
-def assemble(cwd, entry, out_bin):
-    r = subprocess.run([PASMO, os.path.join("src", entry), out_bin],
+def assemble(cwd, entry, out_bin, extra=()):
+    r = subprocess.run([PASMO, *extra,
+                        os.path.join("src", entry), out_bin],
                        cwd=cwd, capture_output=True, text=True)
     if r.returncode != 0:
         raise SystemExit(f"pasmo failed for {entry} in {cwd}:\n"
                          f"{r.stdout}{r.stderr}")
 
 
-def build_variant(tapeos_dir, entry, machine_inc, new_base, work):
+def build_variant(tapeos_dir, entry, machine_inc, new_base, work,
+                  extra=()):
     """Copy src/ into work/, rewrite LOADADDR, assemble."""
     src_copy = os.path.join(work, "src")
     shutil.copytree(os.path.join(tapeos_dir, "src"), src_copy)
@@ -107,15 +116,23 @@ def build_variant(tapeos_dir, entry, machine_inc, new_base, work):
     with open(inc_path, "w") as f:
         f.writelines(lines)
     out_bin = os.path.join(work, "variant.bin")
-    assemble(work, entry, out_bin)
+    assemble(work, entry, out_bin, extra)
     with open(out_bin, "rb") as f:
         return f.read()
 
 
 def main():
-    if len(sys.argv) != 5:
+    if len(sys.argv) < 5:
         raise SystemExit(__doc__)
     entry, machine_inc, std_path, out_path = sys.argv[1:5]
+    extra = sys.argv[5:]
+    it = iter(extra)
+    for a in it:
+        if a == "--equ":
+            if next(it, None) is None:
+                raise SystemExit(__doc__)
+        elif not a.startswith("--equ="):
+            raise SystemExit(__doc__)
     tapeos_dir = os.getcwd()
     if not os.path.isdir(os.path.join(tapeos_dir, "src")):
         raise SystemExit("run from the tapeos/ directory")
@@ -132,7 +149,8 @@ def main():
     for delta in (1, 2):
         with tempfile.TemporaryDirectory(prefix="mkreloc-") as work:
             variants[delta] = build_variant(
-                tapeos_dir, entry, machine_inc, base + delta * 256, work)
+                tapeos_dir, entry, machine_inc, base + delta * 256, work,
+                extra)
         if len(variants[delta]) != size:
             raise SystemExit(
                 f"variant build (delta +{delta}) has size "

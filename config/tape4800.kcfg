@@ -1,9 +1,13 @@
-# KernelConfig preset: tape single-image at 4800 bps.
-# The tape machine's single packaged image is one KernelConfig
-# configuration (interface-spec 11.0), here with the 4800 bps
-# tape nucleus variant.  NOTE: selecting this preset is
-# currently refused by build.sh -- the 4800 nucleus shifts
-# contract seats and needs an address-ledger variant first.
+# KernelConfig preset: 4800 bps tape nucleus.
+# The tape machine's packaged image is one KernelConfig
+# configuration (interface-spec 11.0), here with the
+# nucleus assembled with TAPE4800 defined: IOCS tape
+# entries 10-14 (and FS1T over them) run the 4800 bps
+# width format.  Nucleus size and contract seats are
+# identical to the default preset (src/tape_x1.inc).
+# Boot is from FDD as usual; the IPL CMT boot path
+# stays classic-speed (the IPL ROM is fixed), and the
+# deck/core must be at 4800 (XMIL_TAPE_BPS=4800).
 NAME = tape4800
 MACHINE = x1
 SHELL = tmsh
