@@ -96,30 +96,47 @@
 ;   - (IX+d) displacements are numeric literals only
 ;     (same as EDAS).
 ;   - Source lines up to 159 characters; symbol names up
-;     to 16 characters.
+;     to 18 characters (the TLINK cap).
 ;
-; Memory map (roadmap 190: arena expansion):
-;   04000h..063ffh  this program (code + strings + vars);
-;                   the frame is capped at 9216 B, the same
-;                   0x4000..0x6400 frame EDAS lives in, so
-;                   the work areas below start at fixed
-;                   seats (nearly full since roadmap 045:
-;                   single-digit bytes of headroom)
-;   06400h          NDIRBUF: TOSD directory sector (256 B)
-;   06500h          NSECBUF: source sector buffer (256 B)
-;   06600h          NIDXBUF: FS1 free index sector (256 B)
-;   06700h..07fffh  shared pool (6400 B): the symbol arena
-;                   bump-allocates upward from 06700h and
+; TOSOBJ output (2026-12-17, with CC -S): a TOSOBJ
+; directive heading the source selects TOSOBJ 1
+; object output for TLINK instead of a flat/TOSR
+; image. EXT name[,name...] declares external
+; symbols, PUB name[,name...] public ones; both may
+; appear anywhere and repeat. The body assembles at
+; 08000h staging (ORG is not allowed, DS emits zero
+; bytes), expressions of the form sym+addend record
+; REL A16 entries, sym/256 and sym%256 record H8/L8
+; entries, and the object text is streamed to disk
+; sector by sector after a counting pass. Symbol
+; lookup stays case-insensitive (the EDAS dialect),
+; but the first-seen spelling is preserved, so CC
+; symbols (main, printf, __enter) keep their case
+; in EXT/PUB/SYM/REL records. CC -S emits exactly
+; this source form, so its output can be hand-edited
+; and re-assembled here into a linkable module, and
+; an assembler-written module can go through SAR
+; into a library archive.
+;
+; Memory map (frame expanded 2026-12-17 for TOSOBJ;
+; roadmap 190 had set the 0x6400 frame):
+;   04000h..06bffh  this program (code + strings + vars);
+;                   the frame is capped at 11264 B
+;   06c00h          NDIRBUF: TOSD directory sector (256 B)
+;   06d00h          NSECBUF: source sector buffer (256 B)
+;   06e00h          NIDXBUF: FS1 free index sector (256 B)
+;   06f00h..07fffh  shared pool (4352 B): the symbol arena
+;                   bump-allocates upward from 06f00h and
 ;                   the fixup list (LE16 entries, RELOC
 ;                   pass 2 only) starts right after the
 ;                   arena high-water mark. The combined
-;                   limit is arena_bytes + 2*fixups <= 6400;
-;                   either side alone may use nearly the
-;                   whole pool. (Before 190 the two were
-;                   separately capped: arena 4096 B at
-;                   06c00h..07bffh, fixups 1024 entries at
-;                   07c00h..07fffh, and 06800h..06bffh sat
-;                   mostly idle between program and arena.)
+;                   limit is arena_bytes + 2*fixups <= 4352.
+;                   (190 had widened this pool to 6400 B
+;                   in the 0x6400 frame; the TOSOBJ code
+;                   took the room back. TOSOBJ reloc
+;                   records do not use the pool: they
+;                   grow down from 0d000h toward the
+;                   body staging at 08000h.)
 ;   output staging is the target memory itself, guarded
 ;   to [08000h, OUTMAX) exactly as in EDAS.
 
@@ -142,15 +159,18 @@ C_RWRITE        equ     IOCS_BASE + 3 * 25
 C_MINFO         equ     IOCS_BASE + 3 * 31
 
 ; ---- fixed work areas (RAM only, not part of the binary) ----
-NDIRBUF         equ     06400h          ; TOSD directory sector
-NSECBUF         equ     06500h          ; source sector buffer
-NIDXBUF         equ     06600h          ; FS1 free index sector
-ARENA           equ     06700h          ; symbol arena base
+NDIRBUF         equ     06c00h          ; TOSD directory sector
+NSECBUF         equ     06d00h          ; source sector buffer
+NIDXBUF         equ     06e00h          ; FS1 free index sector
+ARENA           equ     06f00h          ; symbol arena base
 POOL_END        equ     08000h          ; arena+fixup pool limit
 ; The fixup list has no fixed base since roadmap 190: it
 ; starts at the arena high-water mark (fix_base, set at
 ; each pass start) and grows to POOL_END.
 
+REL_TOP         equ     0d000h          ; TOSOBJ reloc list grows
+                                        ; down from here (body
+                                        ; stages up from 08000h)
 OUTMIN          equ     08000h          ; emit guard: low
         IF      DEFINED NEWASM_PC88
 OUTMAX          equ     0c000h          ; emit guard: high (excl)
@@ -172,7 +192,7 @@ F2PB            equ     0e9c0h          ; FSMPB (spec 3.7.2):
 ; 1280 on 2D / 2464 on 2HD - roadmap 180)
 FDDATA0         equ     48              ; FD data from record 48
 MAXLINE         equ     159             ; max source line length
-MAXNAME         equ     16              ; max symbol name length
+MAXNAME         equ     18              ; max symbol name length (TLINK cap)
 
 ; operand types produced by parse_operand (descriptor:
 ; +0 type, +1 code, +2..3 value, +4 attr, +5 disp)
@@ -653,7 +673,17 @@ prt_dec:
         call    pd_dig
         ld      a, l
         add     a, '0'
+        jp      pd_putc
+pd_putc:
+        push    af
+        ld      a, (pd_sink)
+        or      a
+        jr      nz, pd_obuf
+        pop     af
         jp      C_CONOUT
+pd_obuf:
+        pop     af
+        jp      obuf_putc
 pd_dig:
         ld      c, 0                    ; digit count
 pd_lp:
@@ -682,7 +712,7 @@ pd_out:
         ld      (pd_lead), a
         ld      a, c
         add     a, '0'
-        jp      C_CONOUT
+        jp      pd_putc
 
 ; ---------------------------------------------------------------
 ; TOSD file layer (FD / RAMDISK, (fs_drv)). Format per
@@ -1236,6 +1266,13 @@ sv_v1go:
         ld      l, h
         ld      h, 0                    ; records needed
         ld      (sv_left), hl
+        ld      a, (sv_stream)
+        or      a
+        jr      z, sv_v1wlp
+        ld      hl, sv_v1abort
+        ld      (obuf_fail), hl
+        call    compose_stream
+        jr      sv_v1commit
 sv_v1wlp:
         ld      hl, (sv_left)
         ld      a, h
@@ -1485,6 +1522,13 @@ sv_write:
         ld      (sv_cur), de
         ld      hl, (sv_need)
         ld      (sv_left), hl
+        ld      a, (sv_stream)
+        or      a
+        jr      z, sv_wlp
+        ld      hl, sv_ioerr
+        ld      (obuf_fail), hl
+        call    compose_stream
+        jr      sv_filled
 sv_wlp:
         ld      hl, (sv_left)
         ld      a, h
@@ -1702,7 +1746,11 @@ sl_lp:
         ld      de, tokbuf
 sl_cmp:
         ld      a, (de)
-        cp      (hl)
+        call    upcase_a                ; symbol lookup is
+        ld      c, a                    ; case-insensitive;
+        ld      a, (hl)                 ; the stored name
+        call    upcase_a                ; keeps first-seen case
+        cp      c
         jr      nz, sl_dif
         or      a
         jr      z, sl_hit
@@ -1939,10 +1987,9 @@ ri_lp:
         call    peekch
         call    is_ident_char
         jr      nc, ri_dn
-        call    getch
-        call    upcase_a
-        ld      (de), a
-        inc     de
+        call    getch                   ; case preserved:
+        ld      (de), a                 ; EXT/PUB names keep
+        inc     de                      ; their spelling
         djnz    ri_lp
         ; swallow the rest of an over-long name
 ri_sw:
@@ -1966,6 +2013,7 @@ tok_eq:
         ld      de, tokbuf
 te_lp:
         ld      a, (de)
+        call    upcase_a
         cp      (hl)
         ret     nz
         or      a
@@ -2004,10 +2052,111 @@ ee_op:
         push    hl                      ; left value
         ld      a, (ev_attr)
         push    af                      ; left attr
-        call    eval_term               ; HL = right, ev_attr
+        ld      hl, (ev_sym)
+        push    hl                      ; left sym
+        ld      hl, (ev_add)
+        push    hl                      ; left addend
+        call    eval_term               ; HL = right, ev_* = right
+        ld      (ee_rval), hl
+        pop     hl
+        ld      (ee_ladd), hl
+        pop     hl
+        ld      (ee_lsym), hl
         pop     af                      ; A = left attr
         ld      (ee_lattr), a
         pop     de                      ; DE = left value
+        ld      a, (tosobj)
+        or      a
+        jp      z, ee_plain
+        ; TOSOBJ algebra: at most one rel/EXT side,
+        ; no high/low-byte terms in +/- expressions
+        ld      a, (ee_lattr)
+        cp      2
+        jp      z, bad_op
+        cp      4
+        jp      z, bad_op
+        ld      a, (ev_attr)
+        cp      2
+        jp      z, bad_op
+        cp      4
+        jp      z, bad_op
+        ld      a, (ee_opc)
+        cp      '+'
+        jr      z, ee_tadd
+        ; subtract
+        ld      a, (ev_attr)
+        or      a
+        jr      nz, ee_tsub2
+        ; right absolute: keep left kind/sym
+        ld      hl, (ee_ladd)
+        ld      bc, (ee_rval)
+        or      a
+        sbc     hl, bc
+        ld      (ev_add), hl
+        ld      hl, (ee_lsym)
+        ld      (ev_sym), hl
+        ld      a, (ee_lattr)
+        ld      (ev_attr), a
+        jr      ee_result
+ee_tsub2:
+        ; both sides rel/EXT: only same-origin
+        ; differences are absolute
+        ld      a, (ee_lattr)
+        or      a
+        jp      z, bad_op
+        cp      1
+        jr      nz, ee_tsub3
+        ld      a, (ev_attr)
+        cp      1
+        jr      z, ee_tsubabs
+ee_tsub3:
+        ld      hl, (ee_lsym)
+        ld      a, h
+        or      l
+        jp      z, bad_op
+        ld      bc, (ev_sym)
+        or      a
+        sbc     hl, bc
+        jp      nz, bad_op
+ee_tsubabs:
+        xor     a
+        ld      (ev_attr), a
+        jr      ee_result
+ee_tadd:
+        ld      a, (ee_lattr)
+        or      a
+        jr      z, ee_tadd2
+        ld      a, (ev_attr)
+        or      a
+        jp      nz, bad_op               ; rel + rel
+        ld      hl, (ee_ladd)
+        ld      bc, (ee_rval)
+        add     hl, bc
+        ld      (ev_add), hl
+        ld      hl, (ee_lsym)
+        ld      (ev_sym), hl
+        ld      a, (ee_lattr)
+        ld      (ev_attr), a
+        jr      ee_result
+ee_tadd2:
+        ; left absolute: right kind/sym (or absolute)
+        ld      hl, (ev_add)
+        add     hl, de                  ; addend += left value
+        ld      (ev_add), hl
+ee_result:
+        ld      hl, (ee_rval)
+        ld      a, (ee_opc)
+        cp      '+'
+        jr      z, ee_radd
+        ex      de, hl
+        or      a
+        sbc     hl, de                  ; HL = left - right
+        jp      ee_lp
+ee_radd:
+        add     hl, de                  ; HL = left + right
+        jp      ee_lp
+ee_plain:
+        ld      hl, (ee_rval)
         ld      a, (ee_opc)
         cp      '+'
         jr      z, ee_add
@@ -2021,7 +2170,7 @@ ee_op:
         ld      a, (ee_lattr)
         and     b
         ld      (ev_attr), a
-        jr      ee_lp
+        jp      ee_lp
 ee_add:
         add     hl, de
         ld      a, (ev_attr)
@@ -2029,7 +2178,7 @@ ee_add:
         ld      a, (ee_lattr)
         xor     b
         ld      (ev_attr), a
-        jr      ee_lp
+        jp      ee_lp
 
 ; eval_term: factor { ('*'|'/'|'%') factor } (roadmap
 ; 191). Results are absolute (attr 0), except label/256
@@ -2055,11 +2204,47 @@ etm_op:
         ld      (etm_opc), a
         call    getch                   ; consume operator
         ld      a, (ev_attr)
-        ld      (etm_lattr), a          ; left attr
-        pop     de                      ; DE = left value
-        push    de
+        push    af                      ; left attr
+        ld      hl, (ev_sym)
+        push    hl                      ; left sym
+        ld      hl, (ev_add)
+        push    hl                      ; left addend
         call    eval_factor             ; HL = right value
         pop     de
+        ld      (etm_ladd), de
+        pop     de
+        ld      (etm_lsym), de
+        pop     af
+        ld      (etm_lattr), a
+        pop     de                      ; DE = left value
+        ; TOSOBJ: a rel/EXT right factor, or a rel/EXT
+        ; left factor outside sym/256 and sym%256, is
+        ; not representable
+        ld      a, (tosobj)
+        or      a
+        jr      z, etm_plain
+        ld      a, (ev_attr)
+        or      a
+        jp      nz, bad_op
+        ld      a, (etm_lattr)
+        or      a
+        jr      z, etm_plain
+        cp      2
+        jp      z, bad_op
+        cp      4
+        jp      z, bad_op
+        ld      a, h
+        cp      1
+        jp      nz, bad_op
+        ld      a, l
+        or      a
+        jp      nz, bad_op
+        ld      a, (etm_opc)
+        cp      '/'
+        jr      z, etm_plain
+        cp      '%'
+        jp      nz, bad_op
+etm_plain:
         xor     a
         ld      (etm_attr), a
         ld      a, (etm_opc)
@@ -2081,10 +2266,8 @@ etm_zero:
         ld      hl, 0
         jr      etm_done
 etm_div:
-        ; label/256 keeps a relocatable high byte: attr 2
-        ld      a, (etm_opc)
-        cp      '/'
-        jr      nz, etm_div2
+        ; sym/256 keeps a relocatable high byte: attr 2;
+        ; sym%256 in TOSOBJ mode is attr 4 (L8 reloc)
         ld      a, h
         cp      1
         jr      nz, etm_div2
@@ -2093,8 +2276,21 @@ etm_div:
         jr      nz, etm_div2
         ld      a, (etm_lattr)
         cp      1
+        jr      z, etm_hilo
+        cp      3
         jr      nz, etm_div2
+etm_hilo:
+        ld      a, (etm_opc)
+        cp      '/'
+        jr      nz, etm_lo
         ld      a, 2
+        ld      (etm_attr), a
+        jr      etm_div2
+etm_lo:
+        ld      a, (tosobj)
+        or      a
+        jr      z, etm_div2
+        ld      a, 4
         ld      (etm_attr), a
 etm_div2:
         call    divmod16                ; HL=quot, DE=rem
@@ -2105,7 +2301,13 @@ etm_div2:
 etm_done:
         ld      a, (etm_attr)
         ld      (ev_attr), a
-        jr      etm_lp
+        or      a
+        jp      z, etm_lp
+        ld      de, (etm_lsym)
+        ld      (ev_sym), de
+        ld      de, (etm_ladd)
+        ld      (ev_add), de
+        jp      etm_lp
 
 ; mul16: HL = DE * HL (unsigned).
 mul16:
@@ -2155,15 +2357,15 @@ eval_factor:
         call    skipsp
         call    peekch
         cp      '('
-        jr      z, et_par
+        jp      z, et_par
         cp      '-'
-        jr      z, et_neg
+        jp      z, et_neg
         cp      '+'
-        jr      z, et_pos
+        jp      z, et_pos
         cp      027h                    ; ' -> char literal
-        jr      z, et_chr
+        jp      z, et_chr
         cp      '$'
-        jr      z, et_pc
+        jp      z, et_pc
         cp      '0'
         jr      c, et_id
         cp      '9' + 1
@@ -2173,7 +2375,10 @@ et_id:
         jp      nc, et_syn
         call    read_ident
         call    sym_find                ; HL = entry
-        ld      a, (ev_pass)
+        ld      (ev_sym), hl
+        ld      hl, 0
+        ld      (ev_add), hl
+        ld      hl, (ev_sym)
         inc     hl
         inc     hl                      ; -> value (+2)
         ld      e, (hl)
@@ -2184,14 +2389,43 @@ et_id:
         ld      (ev_attr), a
         inc     hl                      ; -> flags (+5)
         ld      a, (hl)
+        ld      b, a
         and     001h
         jr      nz, et_idok
+        ld      a, b
+        and     008h                    ; EXT-declared?
+        jr      z, et_undef
+        ld      a, 3                    ; EXT rel, value=addend
+        ld      (ev_attr), a
+        ld      hl, 0
+        ret
+et_undef:
         ld      a, 1
         ld      (ev_undef), a
-        ld      de, 0
         xor     a
         ld      (ev_attr), a
+        ld      hl, 0
+        ret
 et_idok:
+        ld      a, (ev_attr)
+        cp      1
+        jr      nz, et_idabs
+        ld      a, b
+        and     020h                    ; EQU-derived rel:
+        jr      z, et_idabs             ; @SEG + addend form
+        ld      hl, 0
+        ld      (ev_sym), hl
+        push    de
+        ld      hl, (origin)
+        ex      de, hl                  ; DE = origin
+        pop     hl                      ; HL = value
+        push    hl
+        or      a
+        sbc     hl, de
+        ld      (ev_add), hl
+        pop     hl
+        ret
+et_idabs:
         ex      de, hl
         ret
 et_par:
@@ -2208,6 +2442,13 @@ et_par:
 et_neg:
         call    getch
         call    eval_factor
+        ld      a, (tosobj)
+        or      a
+        jr      z, et_neg2
+        ld      a, (ev_attr)
+        or      a
+        jp      nz, bad_op              ; -rel not representable
+et_neg2:
         ; HL = -HL, attr = 0
         xor     a
         ld      (ev_attr), a
@@ -2241,6 +2482,16 @@ et_pc:
         ld      hl, (pc)
         ld      a, 1
         ld      (ev_attr), a
+        push    hl
+        ld      hl, 0
+        ld      (ev_sym), hl            ; $ is @SEG + offset
+        pop     hl
+        push    hl
+        ld      de, (origin)
+        or      a
+        sbc     hl, de
+        ld      (ev_add), hl
+        pop     hl
         ret
 et_num:
         call    parse_number            ; -> HL, attr 0
@@ -2468,6 +2719,15 @@ emit8a:
         or      a
         sbc     hl, de
         jr      nc, em_range
+        ld      a, (tosobj)
+        or      a
+        jr      z, em_guard2
+        ld      hl, (pc)
+        ld      de, (rel_ptr)
+        or      a
+        sbc     hl, de
+        jr      nc, em_range             ; body hit reloc list
+em_guard2:
         ld      a, (ev_pass)
         cp      2
         jr      nz, em_adv
@@ -2490,6 +2750,65 @@ em_range:
         ld      hl, msg_range
         jp      err_exit
 
+; em_from_ev: copy ev_attr/ev_sym/ev_add to em_*.
+em_from_ev:
+        push    hl
+        ld      a, (ev_attr)
+        ld      (em_attr), a
+        ld      hl, (ev_sym)
+        ld      (em_sym), hl
+        ld      hl, (ev_add)
+        ld      (em_add), hl
+        pop     hl
+        ret
+
+; rel_append: record a TOSOBJ relocation. A = kind
+; (0 A16, 1 H8, 2 L8), (fx_off) = body offset,
+; (em_sym)/(em_add) = symbol entry (0 = @SEG) and
+; addend. Records grow down from REL_TOP, 8 bytes
+; each: off, sym, add, kind, pad.
+rel_append:
+        ld      (ct_bit), a             ; kind (byte saved)
+        ld      hl, (rel_ptr)
+        ld      de, 8
+        or      a
+        sbc     hl, de
+        ld      (rel_ptr), hl
+        ld      de, (hi_pc)
+        or      a
+        sbc     hl, de
+        jp      c, em16_full            ; list hit the body
+        jp      z, em16_full
+        ld      hl, (rel_ptr)
+        ld      de, (fx_off)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (em_sym)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (em_add)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      a, (ct_bit)
+        ld      (hl), a
+        ; mark the symbol referenced (EXT emission)
+        ld      hl, (em_sym)
+        ld      a, h
+        or      l
+        ret     z
+        ld      de, 5
+        add     hl, de                  ; -> flags
+        ld      a, (hl)
+        or      010h
+        ld      (hl), a
+        ret
+
 ; emit16: emit the word in HL; (em_attr) must hold its
 ; origin coefficient. In pass 2 with RELOC on, a
 ; coefficient of 1 records a fixup for the high byte.
@@ -2500,6 +2819,27 @@ emit16:
         ld      a, (ev_pass)
         cp      2
         jr      nz, em16_hi
+        ld      a, (tosobj)
+        or      a
+        jr      z, em16_reloc
+        ld      a, (em_attr)
+        or      a
+        jr      z, em16_hi
+        cp      1
+        jr      z, em16_rec
+        cp      3
+        jp      nz, bad_op              ; DW sym/256 etc.
+em16_rec:
+        ld      hl, (pc)
+        dec     hl                      ; low byte address
+        ld      de, (origin)
+        or      a
+        sbc     hl, de
+        ld      (fx_off), hl
+        xor     a                       ; kind A16
+        call    rel_append
+        jr      em16_hi
+em16_reloc:
         ld      a, (reloc)
         or      a
         jr      z, em16_hi
@@ -2540,6 +2880,31 @@ emit8fix:
         ld      a, (ev_pass)
         cp      2
         jr      nz, e8f_go
+        ld      a, (tosobj)
+        or      a
+        jr      z, e8f_reloc
+        ld      a, (em_attr)
+        or      a
+        jr      z, e8f_go
+        cp      2
+        jr      z, e8f_h8
+        cp      4
+        jp      nz, bad_op              ; DB/imm8 of rel/EXT
+        ld      a, 2                    ; kind L8
+        jr      e8f_rec
+e8f_h8:
+        ld      a, 1                    ; kind H8
+e8f_rec:
+        push    af
+        ld      hl, (pc)
+        ld      de, (origin)
+        or      a
+        sbc     hl, de
+        ld      (fx_off), hl
+        pop     af
+        call    rel_append
+        jr      e8f_go
+e8f_reloc:
         ld      a, (reloc)
         or      a
         jr      z, e8f_go
@@ -2578,9 +2943,13 @@ e8f_go:
 tok_key:
         ld      hl, tokbuf
         ld      a, (hl)
+        call    upcase_a
+        ld      e, a
         inc     hl
-        ld      h, (hl)
-        ld      l, a
+        ld      a, (hl)
+        call    upcase_a
+        ld      h, a
+        ld      l, e
         ret
 
 ; reg_lookup: tokbuf -> A = type, (po_code), (po_pfx);
@@ -2687,7 +3056,7 @@ parse_operand:
         ld      (po_desc), de
         push    de
         xor     a
-        ld      b, 7
+        ld      b, 11
 po_z:
         ld      (de), a
         inc     de
@@ -2696,9 +3065,9 @@ po_z:
         call    skipsp
         call    peekch
         cp      '('
-        jr      z, po_ind
+        jp      z, po_ind
         call    is_ident_start
-        jr      nc, po_expr
+        jp      nc, po_expr
         ; identifier-led: register or label expression
         ld      hl, (lptr)
         ld      (po_save), hl
@@ -2748,6 +3117,18 @@ po_expr:
         inc     hl                      ; -> attr (+4)
         ld      a, (ev_attr)
         ld      (hl), a
+        inc     hl
+        inc     hl
+        inc     hl                      ; -> sym (+7)
+        ld      de, (ev_sym)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl                      ; -> addend (+9)
+        ld      de, (ev_add)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
         ret
 
 ; chk_undef: in pass 2, an undefined reference is fatal.
@@ -2811,6 +3192,18 @@ po_ind_expr:
         inc     hl
         ld      a, (ev_attr)
         ld      (hl), a
+        inc     hl
+        inc     hl
+        inc     hl                      ; -> sym (+7)
+        ld      de, (ev_sym)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl                      ; -> addend (+9)
+        ld      de, (ev_add)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
         jp      po_rparen
 po_ind_hl:
         ld      de, (po_desc)
@@ -2955,6 +3348,7 @@ ml_lp:
         ld      b, c
 ml_cmp:
         ld      a, (de)
+        call    upcase_a
         cp      (hl)
         jr      nz, ml_dif
         inc     hl
@@ -3208,6 +3602,15 @@ mntab:
         db      5, "RELOC"
         dw      h_reloc
         db      0
+        db      6, "TOSOBJ"
+        dw      h_tosobj
+        db      0
+        db      3, "EXT"
+        dw      h_extpub
+        db      008h
+        db      3, "PUB"
+        dw      h_extpub
+        db      004h
         db      0
 
 ; ---------------------------------------------------------------
@@ -3242,7 +3645,7 @@ copy_desc:
 cd_1:
         ld      de, o1t
 cd_go:
-        ld      bc, 7
+        ld      bc, 11
         ldir
         ret
 
@@ -3252,11 +3655,19 @@ emit16_o1:
         ld      hl, (o1v)
         ld      a, (o1a)
         ld      (em_attr), a
+        ld      de, (o1y)
+        ld      (em_sym), de
+        ld      de, (o1n)
+        ld      (em_add), de
         jp      emit16
 emit16_o2:
         ld      hl, (o2v)
         ld      a, (o2a)
         ld      (em_attr), a
+        ld      de, (o2y)
+        ld      (em_sym), de
+        ld      de, (o2n)
+        ld      (em_add), de
         jp      emit16
 
 ; ---------------------------------------------------------------
@@ -3365,6 +3776,10 @@ ld_r8_imm:
         call    emit8a
         ld      a, (o2a)
         ld      (em_attr), a
+        ld      hl, (o2y)
+        ld      (em_sym), hl
+        ld      hl, (o2n)
+        ld      (em_add), hl
         ld      a, (o2v)                ; low byte
         jp      emit8fix
 ld_hl_imm:
@@ -3372,6 +3787,10 @@ ld_hl_imm:
         call    emit8a
         ld      a, (o2a)
         ld      (em_attr), a
+        ld      hl, (o2y)
+        ld      (em_sym), hl
+        ld      hl, (o2n)
+        ld      (em_add), hl
         ld      a, (o2v)
         jp      emit8fix
 ld_a_ibc:
@@ -3423,6 +3842,10 @@ ld_ixd_imm:
         call    emit8a
         ld      a, (o2a)
         ld      (em_attr), a
+        ld      hl, (o2y)
+        ld      (em_sym), hl
+        ld      hl, (o2n)
+        ld      (em_add), hl
         ld      a, (o2v)
         jp      emit8fix
 
@@ -3848,6 +4271,10 @@ alu_src_imm:
         call    emit8a
         ld      a, (o1a)
         ld      (em_attr), a
+        ld      hl, (o1y)
+        ld      (em_sym), hl
+        ld      hl, (o1n)
+        ld      (em_add), hl
         ld      a, (o1v)
         jp      emit8fix
 
@@ -3896,16 +4323,14 @@ h_jp:
         call    emit8a
         call    eval_expr
         call    chk_undef
-        ld      a, (ev_attr)
-        ld      (em_attr), a
+        call    em_from_ev
         jp      emit16
 jp_abs:
         ld      a, 0c3h
         call    emit8a
         call    eval_expr
         call    chk_undef
-        ld      a, (ev_attr)
-        ld      (em_attr), a
+        call    em_from_ev
         jp      emit16
 jp_ind:
         ld      de, opd1
@@ -3938,16 +4363,14 @@ h_call:
         call    emit8a
         call    eval_expr
         call    chk_undef
-        ld      a, (ev_attr)
-        ld      (em_attr), a
+        call    em_from_ev
         jp      emit16
 call_abs:
         ld      a, 0cdh
         call    emit8a
         call    eval_expr
         call    chk_undef
-        ld      a, (ev_attr)
-        ld      (em_attr), a
+        call    em_from_ev
         jp      emit16
 
 ; jr_common: opcode in A already emitted; evaluate the
@@ -3955,6 +4378,9 @@ call_abs:
 jr_common:
         call    eval_expr
         call    chk_undef
+        ld      a, (ev_attr)
+        cp      2
+        jp      nc, bad_op              ; JR to EXT/hilo
         ; disp = target - (pc + 1)
         ld      de, (pc)
         inc     de
@@ -4317,6 +4743,12 @@ bit_bad:
 ; Directives: ORG / EQU / DB / DW / DS / END / RELOC
 ; ---------------------------------------------------------------
 h_org:
+        ld      a, (tosobj)
+        or      a
+        jr      z, org_ok
+        ld      hl, msg_orgtosobj
+        jp      err_exit
+org_ok:
         call    eval_expr
         call    chk_undef
         ld      a, 1
@@ -4367,6 +4799,13 @@ h_equ:
         jr      z, equ_nolab
         call    eval_expr
         call    chk_undef
+        ld      a, (tosobj)
+        or      a
+        jr      z, equ_ok
+        ld      a, (ev_attr)
+        cp      2
+        jp      nc, bad_op              ; EQU of EXT/hilo
+equ_ok:
         ld      a, (ev_pass)
         cp      1
         ret     nz                      ; pass 2: done
@@ -4378,7 +4817,14 @@ h_equ:
         ldir
         pop     hl
         ld      a, (ev_attr)
-        jp      sym_define
+        call    sym_define
+        call    sym_lookup              ; HL = entry
+        ld      de, 5
+        add     hl, de                  ; -> flags
+        ld      a, (hl)
+        or      020h                    ; EQU-derived mark
+        ld      (hl), a
+        ret
 equ_nolab:
         ld      hl, msg_syntax
         jp      err_exit
@@ -4393,8 +4839,7 @@ db_lp:
         jr      z, db_str
         call    eval_expr
         call    chk_undef
-        ld      a, (ev_attr)
-        ld      (em_attr), a
+        call    em_from_ev
         ld      a, l
         call    emit8fix
         jr      db_more
@@ -4427,8 +4872,7 @@ h_dw:
 dw_lp:
         call    eval_expr
         call    chk_undef
-        ld      a, (ev_attr)
-        ld      (em_attr), a
+        call    em_from_ev
         call    emit16
         call    skipsp
         call    peekch
@@ -4440,6 +4884,13 @@ dw_lp:
 h_ds:
         call    eval_expr
         call    chk_undef
+        ld      a, (tosobj)
+        or      a
+        jr      z, ds_ok
+        ld      a, (ev_attr)
+        or      a
+        jp      nz, bad_op              ; DS count must be abs
+ds_ok:
         push    hl                      ; count
         xor     a
         ld      (ds_fill), a            ; default fill 0
@@ -4498,6 +4949,51 @@ reloc_dn:
 reloc_late:
         ld      hl, msg_relochead
         jp      err_exit
+
+; TOSOBJ directive: must head the source (like
+; RELOC). Selects TOSOBJ 1 object output for
+; TLINK: the body assembles at 08000h staging with
+; origin 08000h, EXT/PUB declarations name the
+; external/public symbols, and every rel/EXT word
+; or high/low byte records a REL entry. ORG is
+; not allowed; DS emits zero bytes in the body.
+h_tosobj:
+        ld      a, (started)
+        or      a
+        jr      nz, tosobj_late
+        ld      a, 1
+        ld      (tosobj), a
+        ld      (started), a
+        ld      hl, ORGDEF
+        ld      (origin), hl
+        ld      (pc), hl
+        ld      (out_base), hl
+        ret
+tosobj_late:
+        ld      hl, msg_tosobjhead
+        jp      err_exit
+
+; EXT / PUB name [, name ...]: (mn_aux) is the
+; flag bit to set on each named symbol (EXT 8,
+; PUB 4). Declarations may appear anywhere and
+; repeat; the first-seen spelling is what the
+; TOSOBJ output carries.
+h_extpub:
+        call    skipsp
+        call    read_ident
+        jp      c, pl_syn
+        call    sym_find                ; HL = entry
+        ld      de, 5
+        add     hl, de                  ; -> flags
+        ld      a, (mn_aux)
+        or      (hl)
+        ld      (hl), a
+        call    skipsp
+        call    peekch
+        cp      ','
+        ret     nz
+        call    getch
+        jr      h_extpub
 
 ; ---------------------------------------------------------------
 ; Line parser. Grammar (as EDAS): [label[:]] [statement]
@@ -4635,6 +5131,9 @@ run_pass:
         ld      (lineno), hl
         xor     a
         ld      (reloc), a
+        ld      (tosobj), a
+        ld      hl, REL_TOP
+        ld      (rel_ptr), hl
         ld      (heap), a
         ld      (org_seen), a
         ld      (started), a
@@ -4701,7 +5200,7 @@ asm_v0:
         ld      hl, name_src
         ld      (find_name), hl
         call    find_entry
-        jr      c, asm_nosrc
+        jp      c, asm_nosrc
         ld      de, 10
         add     hl, de
         ld      e, (hl)
@@ -4742,6 +5241,11 @@ asm_p2:
         ld      (ev_pass), a
         call    run_pass
         ; compose and (optionally) save
+        ld      a, (tosobj)
+        or      a
+        jr      nz, asm_tosobj
+        xor     a
+        ld      (sv_stream), a
         ld      a, (reloc)
         or      a
         jr      nz, asm_tosr
@@ -4757,6 +5261,23 @@ asm_p2:
         jr      asm_save
 asm_tosr:
         call    compose_tosr
+        jr      asm_save
+asm_tosobj:
+        call    tosobj_validate
+        ld      a, (out_flag)
+        or      a
+        ret     z                       ; assemble only
+        call    modname_fill
+        xor     a
+        ld      (obuf_mode), a          ; count pass first:
+        ld      hl, 0                   ; allocation needs the
+        ld      (sv_len), hl            ; exact text length
+        call    compose_tosobj
+        ld      hl, 0
+        ld      (sv_load), hl
+        ld      a, 1
+        ld      (sv_stream), a
+        jp      save_file
 asm_save:
         ld      a, (out_flag)
         or      a
@@ -4765,6 +5286,479 @@ asm_save:
 asm_nosrc:
         ld      hl, msg_nosrc
         jp      err_exit
+
+; ---------------------------------------------------------------
+; TOSOBJ 1 composition. The text is generated twice:
+; a counting pass (obuf_mode 0, sv_len accumulates)
+; so save_file can allocate the exact size, then a
+; streaming pass (obuf_mode 1) that flushes 256-byte
+; sectors straight to the reserved extent. The body
+; itself stages at 08000h and is never copied.
+; ---------------------------------------------------------------
+
+; obuf_putc: emit char A. Preserves BC/DE/HL
+; (prt_dec keeps its value/divisor there).
+obuf_putc:
+        push    bc
+        push    de
+        push    hl
+        ld      (em_byte), a
+        ld      a, (obuf_mode)
+        or      a
+        jr      nz, ob_write
+        ld      hl, (sv_len)
+        ld      a, h
+        and     l
+        inc     a
+        jr      nz, ob_cnt
+        ld      hl, msg_objbig          ; past 65535 bytes
+        jp      err_exit
+ob_cnt:
+        ld      hl, (sv_len)
+        inc     hl
+        ld      (sv_len), hl
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+ob_write:
+        ld      hl, (obuf_len)
+        ld      de, NSECBUF
+        add     hl, de
+        ld      a, (em_byte)
+        ld      (hl), a
+        ld      hl, (obuf_len)
+        inc     hl
+        ld      (obuf_len), hl
+        ld      a, h
+        or      a
+        jr      nz, ob_flush
+        pop     hl
+        pop     de
+        pop     bc
+        ret                             ; not full yet
+ob_flush:
+        ; flush one sector
+        ld      hl, 0
+        ld      (obuf_len), hl
+        ld      de, (sv_cur)
+        ld      hl, NSECBUF
+        call    blk_write
+        jr      c, ob_fail
+        ld      hl, (sv_cur)
+        inc     hl
+        ld      (sv_cur), hl
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+ob_fail:
+        ld      hl, (obuf_fail)
+        jp      (hl)
+
+; compose_stream: streaming pass + final partial
+; sector (zero padded).
+compose_stream:
+        ld      a, 1
+        ld      (obuf_mode), a
+        ld      hl, 0
+        ld      (obuf_len), hl
+        call    compose_tosobj
+        ld      hl, (obuf_len)
+        ld      a, h
+        or      l
+        ret     z
+        ld      de, NSECBUF
+        add     hl, de                  ; HL = pad start
+        ld      de, (obuf_len)
+        ld      a, 0
+        sub     e                       ; A = pad count
+        ld      b, a
+        xor     a
+ob_pad:
+        ld      (hl), a
+        inc     hl
+        djnz    ob_pad
+        ld      de, (sv_cur)
+        ld      hl, NSECBUF
+        call    blk_write
+        jr      c, ob_fail
+        ld      hl, (sv_cur)
+        inc     hl
+        ld      (sv_cur), hl
+        ret
+
+; o_str: emit NUL-terminated string at HL.
+o_str:
+        ld      a, (hl)
+        or      a
+        ret     z
+        push    hl
+        call    obuf_putc
+        pop     hl
+        inc     hl
+        jr      o_str
+
+; o_dec: emit HL as unsigned decimal (prt_dec
+; with the obuf sink selected).
+o_dec:
+        ld      a, 1
+        ld      (pd_sink), a
+        call    prt_dec
+        xor     a
+        ld      (pd_sink), a
+        ret
+
+; o_sdec: emit HL as signed decimal.
+o_sdec:
+        ld      a, h
+        and     080h
+        jr      z, o_dec
+        push    hl
+        ld      a, '-'
+        call    obuf_putc
+        pop     hl
+        xor     a
+        sub     l
+        ld      l, a
+        ld      a, 0
+        sbc     a, h
+        ld      h, a
+        jr      o_dec
+
+; o_hex2: emit byte A as two hex digits.
+o_hex2:
+        push    af
+        rrca
+        rrca
+        rrca
+        rrca
+        call    o_hex1
+        pop     af
+o_hex1:
+        and     00fh
+        cp      10
+        jr      c, oh_dig
+        add     a, 'A' - 10
+        jp      obuf_putc
+oh_dig:
+        add     a, '0'
+        jp      obuf_putc
+
+; o_nl / o_sp: newline / space.
+o_nl:
+        ld      a, 10
+        jp      obuf_putc
+o_sp:
+        ld      a, ' '
+        jp      obuf_putc
+
+; tosobj_validate: a PUB symbol must be defined.
+tosobj_validate:
+        ld      hl, (sym_head)
+tv_lp:
+        ld      a, h
+        or      l
+        ret     z
+        push    hl
+        ld      de, 5
+        add     hl, de                  ; -> flags
+        ld      a, (hl)
+        and     004h
+        jr      z, tv_next
+        ld      a, (hl)
+        and     001h
+        jr      nz, tv_next
+        ld      hl, msg_pubundef
+        jp      err_exit
+tv_next:
+        pop     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        jr      tv_lp
+
+; modname_fill: MODULE name from the SRC basename
+; (path_src), extension stripped, max 18 chars.
+modname_fill:
+        ld      hl, path_src
+        ld      de, path_src            ; DE = basename start
+mf_scan:
+        ld      a, (hl)
+        or      a
+        jr      z, mf_copy
+        inc     hl
+        cp      '/'
+        jr      z, mf_base
+        cp      ':'
+        jr      nz, mf_scan
+mf_base:
+        ld      d, h
+        ld      e, l
+        jr      mf_scan
+mf_copy:
+        ex      de, hl                  ; HL = basename
+        ld      de, modbuf
+        ld      b, 18
+mf_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, mf_dn
+        cp      '.'
+        jr      z, mf_dn
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    mf_lp
+mf_dn:
+        xor     a
+        ld      (de), a
+        ld      a, (modbuf)
+        or      a
+        ret     nz
+        ld      hl, msg_module
+        ld      de, modbuf
+        ld      bc, 7
+        ldir
+        ret
+msg_module:     db      "MODULE", 0
+
+; compose_tosobj: emit the whole TOSOBJ 1 text
+; through obuf_putc.
+compose_tosobj:
+        ld      hl, o_tosobj
+        call    o_str
+        ld      hl, modbuf
+        call    o_str
+        call    o_nl
+        ld      hl, o_base
+        call    o_str
+        ld      hl, (hi_pc)
+        ld      de, (origin)
+        or      a
+        sbc     hl, de
+        call    o_dec
+        call    o_nl
+        ; DATA lines, 32 bytes each
+        ld      hl, (origin)
+        ld      (ct_bmptr), hl          ; body cursor
+ct_data:
+        ld      hl, (ct_bmptr)
+        ld      de, (hi_pc)
+        or      a
+        sbc     hl, de
+        jr      nc, ct_syms
+        ld      hl, o_data
+        call    o_str
+        ld      b, 32
+ct_dlp:
+        ld      hl, (ct_bmptr)
+        ld      de, (hi_pc)
+        or      a
+        sbc     hl, de
+        jr      nc, ct_dend
+        ld      hl, (ct_bmptr)
+        ld      a, (hl)
+        inc     hl
+        ld      (ct_bmptr), hl
+        push    bc
+        call    o_hex2
+        pop     bc
+        djnz    ct_dlp
+ct_dend:
+        call    o_nl
+        jr      ct_data
+ct_syms:
+        ; SYM lines: defined rel symbols, plus PUB
+        ; absolute (EQU) symbols as ABS
+        ld      hl, (sym_head)
+        ld      (ct_tr), hl             ; entry cursor
+ct_slp:
+        ld      hl, (ct_tr)
+        ld      a, h
+        or      l
+        jp      z, ct_exts
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (ct_body), de           ; next entry
+        ld      hl, (ct_tr)
+        ld      de, 5
+        add     hl, de
+        ld      a, (hl)                 ; flags
+        ld      (ct_bit), a
+        and     001h
+        jr      z, ct_snext             ; not defined
+        dec     hl                      ; -> attr
+        ld      a, (hl)
+        cp      1
+        jr      z, ct_srel
+        ld      a, (ct_bit)
+        and     004h
+        jr      z, ct_snext             ; local EQU: skip
+        ; PUB absolute
+        ld      hl, o_sym
+        call    o_str
+        call    ct_name
+        call    o_sp
+        ld      hl, (ct_tr)
+        inc     hl
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl                  ; HL = value
+        call    o_dec
+        ld      hl, o_abs
+        call    o_str
+        jr      ct_snext
+ct_srel:
+        ld      hl, o_sym
+        call    o_str
+        call    ct_name
+        call    o_sp
+        ld      hl, (ct_tr)
+        inc     hl
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        ld      de, (origin)
+        or      a
+        sbc     hl, de                  ; HL = offset
+        call    o_dec
+        ld      a, (ct_bit)
+        and     004h
+        ld      hl, o_loc
+        jr      z, ct_skind
+        ld      hl, o_pub
+ct_skind:
+        call    o_str
+ct_snext:
+        ld      hl, (ct_body)
+        ld      (ct_tr), hl
+        jp      ct_slp
+ct_name:
+        ld      hl, (ct_tr)
+        ld      de, 6
+        add     hl, de
+        jp      o_str
+ct_exts:
+        ; EXT lines: declared, undefined, referenced
+        ld      hl, (sym_head)
+        ld      (ct_tr), hl
+ct_elp:
+        ld      hl, (ct_tr)
+        ld      a, h
+        or      l
+        jr      z, ct_rels
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (ct_body), de
+        ld      hl, (ct_tr)
+        ld      de, 5
+        add     hl, de
+        ld      a, (hl)
+        and     019h                    ; EXT+referenced, not
+        cp      018h                    ; defined (bit0 clear)
+        jr      nz, ct_enext
+        ld      hl, o_ext
+        call    o_str
+        call    ct_name
+        call    o_nl
+ct_enext:
+        ld      hl, (ct_body)
+        ld      (ct_tr), hl
+        jr      ct_elp
+ct_rels:
+        ; REL lines in recording order (list grows
+        ; down, so walk from REL_TOP-8 to rel_ptr)
+        ld      hl, REL_TOP - 8
+        ld      (ct_tr), hl
+ct_rlp:
+        ld      hl, (ct_tr)
+        ld      de, (rel_ptr)
+        or      a
+        sbc     hl, de
+        jr      c, ct_end                ; below the list
+        ld      hl, o_rel
+        call    o_str
+        ld      hl, (ct_tr)
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl                  ; HL = offset
+        call    o_dec
+        call    o_sp
+        ld      hl, (ct_tr)
+        ld      de, 6
+        add     hl, de
+        ld      a, (hl)                 ; kind
+        or      a
+        ld      hl, o_a16
+        jr      z, ct_rkind
+        cp      1
+        ld      hl, o_h8
+        jr      z, ct_rkind
+        ld      hl, o_l8
+ct_rkind:
+        call    o_str
+        call    o_sp
+        ld      hl, (ct_tr)
+        inc     hl
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; DE = sym entry
+        ld      a, d
+        or      e
+        jr      nz, ct_rsym
+        ld      hl, o_seg
+        call    o_str
+        jr      ct_radd
+ct_rsym:
+        ex      de, hl
+        ld      de, 6
+        add     hl, de
+        call    o_str
+ct_radd:
+        call    o_sp
+        ld      hl, (ct_tr)
+        ld      de, 4
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl                  ; HL = addend
+        call    o_sdec
+        call    o_nl
+        ld      hl, (ct_tr)
+        ld      de, 8
+        or      a
+        sbc     hl, de
+        ld      (ct_tr), hl
+        jr      ct_rlp
+ct_end:
+        ld      hl, o_end
+        jp      o_str
+
+o_tosobj:       db      "TOSOBJ 1", 10, "MODULE ", 0
+o_base:         db      "BASE REL", 10, "SIZE ", 0
+o_data:         db      "DATA ", 0
+o_sym:          db      "SYM ", 0
+o_ext:          db      "EXT ", 0
+o_rel:          db      "REL ", 0
+o_abs:          db      " ABS", 10, 0
+o_loc:          db      " LOC", 10, 0
+o_pub:          db      " PUB", 10, 0
+o_a16:          db      "A16", 0
+o_h8:           db      "H8", 0
+o_l8:           db      "L8", 0
+o_seg:          db      "@SEG", 0
+o_end:          db      "END", 10, 0
 
 ; compose_tosr: build the TOSR v1 image in place around
 ; the emitted user code: stub at (origin), bitmap right
@@ -5037,6 +6031,10 @@ msg_relochead:  db      "RELOC MUST HEAD SOURCE", 0
 msg_orgalign:   db      "TOSR ORG NOT PAGE ALIGNED", 0
 msg_tosrsmall:  db      "TOSR IMAGE TOO SMALL", 0
 msg_tosrbig:    db      "TOSR IMAGE TOO BIG", 0
+msg_tosobjhead: db      "TOSOBJ MUST HEAD SOURCE", 0
+msg_orgtosobj:  db      "ORG NOT ALLOWED IN TOSOBJ", 0
+msg_pubundef:   db      "PUB UNDEFINED SYMBOL", 0
+msg_objbig:     db      "OBJECT TOO BIG", 0
 
 ; ---------------------------------------------------------------
 ; The stage-1 self-relocation stub template (109 bytes).
@@ -5069,6 +6067,7 @@ stub_template:
 na_sp:          ds      2
 err_msg:        ds      2
 pd_lead:        ds      1
+pd_sink:        db      0
 find_name:      ds      2
 sv_len:         ds      2
 sv_addr:        ds      2
@@ -5094,6 +6093,11 @@ fs_tmp1:        dw      0
 fs_tmp2:        dw      0
 fs_tmp3:        dw      0
 idx_magic:      db      "TOSF"
+sv_stream:      db      0               ; 1 = TOSOBJ text stream
+obuf_len:       ds      2
+obuf_fail:      ds      2
+obuf_mode:      ds      1               ; 0 count, 1 write
+modbuf:         ds      20
 sv_ptr:         ds      2
 sv_cur:         ds      2
 sv_left:        ds      2
@@ -5114,13 +6118,22 @@ changed:        ds      1
 scan_no:        ds      1
 lptr:           ds      2
 tokbuf:         ds      33
-ev_attr:        ds      1
+ev_attr:        ds      1               ; 0 abs, 1 local rel,
+                                        ; 2 high byte, 3 EXT rel,
+                                        ; 4 low byte (TOSOBJ)
+ev_sym:         ds      2               ; entry ptr (0 = @SEG)
+ev_add:         ds      2               ; addend for rel/EXT
 ev_undef:       ds      1
 ev_pass:        ds      1
 ee_opc:         ds      1
 ee_lattr:       ds      1
+ee_lsym:        ds      2
+ee_ladd:        ds      2
+ee_rval:        ds      2
 etm_opc:        ds      1
 etm_lattr:      ds      1
+etm_lsym:       ds      2
+etm_ladd:       ds      2
 etm_attr:       ds      1
 ds_fill:        ds      1
 db_quote:       ds      1
@@ -5133,6 +6146,8 @@ emitted:        ds      1
 em_byte:        ds      1
 em_val:         ds      2
 em_attr:        ds      1
+em_sym:         ds      2
+em_add:         ds      2
 fx_off:         ds      2
 fix_ptr:        ds      2
 fix_base:       ds      2
@@ -5150,6 +6165,8 @@ labbuf:         ds      33
 lab_flag:       ds      1
 lineno:         ds      2
 reloc:          ds      1
+tosobj:         ds      1               ; TOSOBJ output mode
+rel_ptr:        ds      2               ; reloc list bottom
 heap:           ds      1
 org_seen:       ds      1
 started:        ds      1
@@ -5163,8 +6180,8 @@ ct_total:       ds      2
 ct_bmptr:       ds      2
 ct_tr:          ds      2
 ct_bit:         ds      1
-opd1:           ds      7
-opd2:           ds      7
+opd1:           ds      11
+opd2:           ds      11
 ; descriptor field copies (layout mirrors the descriptor)
 o1t:            ds      1
 o1c:            ds      1
@@ -5172,12 +6189,16 @@ o1v:            ds      2
 o1a:            ds      1
 o1d:            ds      1
 o1p:            ds      1
+o1y:            ds      2               ; descriptor +7 sym
+o1n:            ds      2               ; descriptor +9 addend
 o2t:            ds      1
 o2c:            ds      1
 o2v:            ds      2
 o2a:            ds      1
 o2d:            ds      1
 o2p:            ds      1
+o2y:            ds      2
+o2n:            ds      2
 name_src:       ds      11
 name_out:       ds      11
 path_src:       ds      40

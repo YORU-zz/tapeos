@@ -18,6 +18,7 @@ void out_hex2(int v);
 int sym_value(int s);
 void out_sym_name(int s);
 void peephole(void);
+void write_asm(char *outname);
 
 /* out_str lives in this TU, not cc31: the string
    literals it is called with sit in this overlay,
@@ -36,8 +37,6 @@ void write_object(char *outname)
     int total;
     int i;
     int off;
-    finalize_strings();
-    peephole();
     total = code_len + data_len + bss_len;
     if (pf_write_open(outname) != 0) {
         error_id("cannot write ", outname);
@@ -204,7 +203,8 @@ void write_object(char *outname)
     pf_write_close();
 }
 
-int compile_file(char *inname, char *outname)
+int compile_file(char *inname, char *outname,
+    int asm_out)
 {
     int i;
     int j;
@@ -251,7 +251,12 @@ int compile_file(char *inname, char *outname)
     parse_program();
     if (err_count > 0)
         return 1;
-    write_object(outname);
+    finalize_strings();
+    peephole();
+    if (asm_out)
+        write_asm(outname);
+    else
+        write_object(outname);
     return err_count > 0 ? 1 : 0;
 }
 
@@ -271,10 +276,17 @@ int cc_main(int argc, char **argv)
         con_puts("CC - K&R C COMPILER\r\n");
         return 0;
     }
+    if (argc >= 1 && str_eq(argv[0], "-S")) {
+        if (argc < 3) {
+            con_puts("USAGE: CC -S SRC.C OUT.Z80\r\n");
+            return 1;
+        }
+        return compile_file(argv[1], argv[2], 1);
+    }
     if (argc < 2) {
         con_puts("USAGE: CC SRC.C OUT.OBJ\r\n");
         return 1;
     }
-    return compile_file(argv[0], argv[1]);
+    return compile_file(argv[0], argv[1], 0);
 }
 

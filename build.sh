@@ -935,9 +935,9 @@ PY
 python3 - <<'PY'
 import os, sys
 n = os.path.getsize("build/newasm.bin")
-if n >= 9216:
-    sys.exit(f"newasm.bin {n} bytes exceeds the 0x4000-0x6400 frame (9216, roadmap 190)")
-print(f"newasm.bin: {n} bytes (frame 9216)")
+if n >= 11264:
+    sys.exit(f"newasm.bin {n} bytes exceeds the 0x4000-0x6c00 frame (11264, EXT/PUB/TOSOBJ)")
+print(f"newasm.bin: {n} bytes (frame 11264)")
 PY
 "$PASMO" -I src src/sced.z80 build/sced.bin build/sced.lst
 "$PASMO" --equ KJ_ED=1 -I src src/sced.z80 build/ksced.bin build/ksced.lst
@@ -1534,6 +1534,9 @@ python3 tools/putfiles build/cc.d88 --fs1 \
     build/cc/CCA.OVL .CCA.OVL 0xc000 \
     build/cc/CCB.OVL .CCB.OVL 0xc000 \
     build/cc/CCC.OVL .CCC.OVL 0xc000 \
+    build/cc/CCD.OVL .CCD.OVL 0xc000 \
+    build/cc/CCE.OVL .CCE.OVL 0xc000 \
+    build/cc/CCF.OVL .CCF.OVL 0xc000 \
     build/cc/CCRT.OBJ CCRT.OBJ 0 \
     build/cc/CLIB.A CLIB.A 0 \
     build/cc/CLIB2.A CLIB2.A 0 \
@@ -1542,11 +1545,11 @@ python3 tools/putfiles build/cc.d88 --fs1 \
     src/stdio.h STDIO.H 0 \
     src/string.h STRING.H 0 \
     src/stdlib.h STDLIB.H 0 \
-    src/math.h MATH.H 0 \
     src/ccsample.c SAMPLE.C 0 \
-    build/tlink.bin TLINK 0x4000 \
-    build/sar.bin SAR 0x4000 \
-    build/tmake.bin TMAKE 0x4000
+    build/tlink.bin TLINK 0x4000
+# SAR/TMAKE/MATH.H moved off cc.d88 (still on cc2.d88):
+# the -S disassembler overlays .CCD-.CCF.OVL needed
+# their records. NEWASM itself stays on uni.d88.
 # ECHO/TRUE moved off cc.d88 (RAMDISK limit lift + RD1:
 # front growth overflowed the cap); they remain on
 # shell.d88, the UNI set and tools.d88.
@@ -1757,11 +1760,9 @@ python3 tools/putfiles build/uni.d88 --fs1 \
     build/sed.bin SED 0x4000 \
     build/grep.bin GREP 0x4000 \
     build/wc.bin WC 0x4000 \
-    src/KANJI.TXT KANJI.TXT 0 \
     build/cat.bin CAT 0x4000 \
     build/more.bin MORE 0x4000 \
     build/less.bin LESS 0x4000 \
-    src/PAGE.TXT PAGE.TXT 0 \
     build/fdir.bin FDIR 0x4000 \
     build/fcopy.bin FCOPY 0x4000 \
     build/fnew.bin FNEW 0x4000 \
@@ -1772,10 +1773,6 @@ python3 tools/putfiles build/uni.d88 --fs1 \
     build/mdv.bin MDV 0x4000 \
     build/mdvovl.bin .MDVOVL 0x8000 \
     src/misaki8.fnt .MISAKI8 0 \
-    src/INDEX.MD INDEX.MD 0 \
-    src/GUIDE.MD GUIDE.MD 0 \
-    src/REF.MD REF.MD 0 \
-    src/KANJI.MD KANJI.MD 0 \
     build/scmcore.bin .SCMCORE 0x9000 \
     build/cfio.bin .CFIO 0x9000 \
     build/edas.bin EDAS 0x4000 \
@@ -1926,6 +1923,12 @@ python3 tools/putfiles build/uni3.d88 --fs1 \
     build/scmcore.bin .SCMCORE 0x9000 \
     build/scmcore2.bin .SCMCORE2 0xc800 \
     build/prt.bin PRT 0x4000 \
+    src/INDEX.MD INDEX.MD 0 \
+    src/GUIDE.MD GUIDE.MD 0 \
+    src/REF.MD REF.MD 0 \
+    src/KANJI.MD KANJI.MD 0 \
+    src/KANJI.TXT KANJI.TXT 0 \
+    src/PAGE.TXT PAGE.TXT 0 \
     src/shbody.scm .SHBODY 0
 # Standard directory layout disk (2026-12-17): images/tools.d88
 # is an FS1 ver.1 data disk (not bootable; system disks stay

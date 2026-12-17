@@ -24,8 +24,8 @@
 |---|---|
 | 起動系 | .TOSBODY（標準シェル核）、.INIT＋INITRC（外部init・起動スクリプト）、.SHELL（CLI前面）、.EPOOL（EMMプール）、.GTLEDIT（行編集）、.HISTMOD（コマンドライン履歴）、.DBGOVL（デバッグスタブ対話部）。2枚目・3枚目には .INIT は入っておらず、標準シェルが直接起動します |
 | Scheme | TSCMSH＋.SHBODY（拡張シェル）、TSCM（単体版 Tiny Scheme）、.TSCMOVL（TSCM／TSCMSH必須オーバーレイ）、.SCMCORE（組み込みコア）、.CFIO |
-| エディタ／文書 | SCED、MDV＋.MDVOVL＋.MISAKI8（漢字表示）、INDEX.MD / GUIDE.MD / REF.MD / KANJI.MD（JIS.MD はプール席ガードで前面が1レコード増えたため1枚目から外しました。fd.d88 にはあります） |
-| フィルター系 | AWK / SED / GREP / WC / CAT / MORE / LESS（＋サンプル KANJI.TXT / PAGE.TXT。SUM.AWK / RE.AWK / DATA.CSV / FRUIT.TXT / FIX.SED / VEG.TXT は前面成長の容量確保で外しました。tools.d88 の /SAMPLE にあります） |
+| エディタ／文書 | SCED、MDV＋.MDVOVL＋.MISAKI8（漢字表示）。INDEX.MD / GUIDE.MD / REF.MD / KANJI.MD は NEWASM の EXT／PUB／TOSOBJ 拡張（2026-12-17）の容量確保で3枚目へ移しました（shell.d88／tools.d88 の /DOC にもあります） |
+| フィルター系 | AWK / SED / GREP / WC / CAT / MORE / LESS（サンプル KANJI.TXT / PAGE.TXT も同理由で3枚目へ移しました。SUM.AWK / RE.AWK / DATA.CSV / FRUIT.TXT / FIX.SED / VEG.TXT は前面成長の容量確保で外しました。tools.d88 の /SAMPLE にあります） |
 | ファイル・メディア系 | DEL / FDIR / FCOPY / FNEW / MKTOSD / MKTAPE / COPY / REN / NEWFILE |
 | 開発系 | EDAS＋.EDIS、NEWASM（DISASMは3枚目へ移しました） |
 | その他 | RDBG（CAPSUM／CAPDET は init 分離の容量確保で fd.d88 へ移しました。IME／GRAMON／GRAMOFF／DATE／TIME／CAL／HELP／KANJI は3枚目へ移しました。RDBG はロードマップ777で2枚目から移しました） |
@@ -62,14 +62,14 @@ fd.d88 にあります）も外しました。
 | FS1 ver.1 | .FSMVEN、.FS2MOD、.FS2UTL、FSUTIL、REBUILD（cd／pwd／path／libpath／which 含む）、PATHRUN、DIR |
 | シェル | TSCMSH＋.SHBODY＋.TSCMOVL（必須オーバーレイ）、TISH、TVI |
 | Scheme | .SCMCORE＋.SCMCORE2（数値塔モジュール、席0xC800。標準シェルLが自動読込） |
-| その他 | DATE、TIME、CAL、HELP、KANJI、BLINK、RMM、DIFF、PATCH、RCS、TLINK、SAR、TMAKE、TOUCH、ECHO、TRUE、FALSE、GWDRV、GRAMSV、RAYDEMO、HOOKSV、JCON、HDDRV、MMLDRV、MATCH3、IME、WIDTH、RGCS、DISASM、GRAMON、GRAMOFF、SOSCRN／SOSFIL／SOSWRAP／SOSLD.SCM（S-OS系。検証用 GRMTST／HOOKTST／HDDTST／MMLTST／STDIOTST／SOSTST／SOSGST は前面・RESCTL 成長の容量確保で fd.d88 へ移しました）、PRT、WICS＋WICSC＋SAMPLE.WIC＋WCAT.WIC＋WWC.WIC＋WGREP.WIC＋.CFIO |
+| その他 | DATE、TIME、CAL、HELP、KANJI、BLINK、RMM、DIFF、PATCH、RCS、TLINK、SAR、TMAKE、TOUCH、ECHO、TRUE、FALSE、GWDRV、GRAMSV、RAYDEMO、HOOKSV、JCON、HDDRV、MMLDRV、MATCH3、IME、WIDTH、RGCS、DISASM、GRAMON、GRAMOFF、SOSCRN／SOSFIL／SOSWRAP／SOSLD.SCM（S-OS系。検証用 GRMTST／HOOKTST／HDDTST／MMLTST／STDIOTST／SOSTST／SOSGST は前面・RESCTL 成長の容量確保で fd.d88 へ移しました）、PRT、WICS＋WICSC＋SAMPLE.WIC＋WCAT.WIC＋WWC.WIC＋WGREP.WIC＋.CFIO、INDEX.MD／GUIDE.MD／REF.MD／KANJI.MD／KANJI.TXT／PAGE.TXT（1枚目から移転、2026-12-17） |
 
 CC（フル K&R C コンパイラ）は3枚目にも収録していません。
-常駐＋オーバーレイ12本＋ライブラリ一式で 90KB 超あり、
+常駐＋オーバーレイ15本＋ライブラリ一式で 100KB 超あり、
 3枚目の空きに収まらないためです。専用盤
-`images/cc.d88`（標準シェル起動可能、CC 一式＋TLINK＋
-TMAKE 収録）と相方盤 `images/cc2.d88`（数学関数・
-scheme のアーカイブとサンプル）を使ってください。詳細は
+`images/cc.d88`（標準シェル起動可能、CC 一式＋TLINK
+収録）と相方盤 `images/cc2.d88`（数学関数・
+scheme のアーカイブ、SAR／TMAKE、サンプル）を使ってください。詳細は
 [programs/cc.md](programs/cc.md) を参照してください。
 
 ## ディスクの入れ替え方

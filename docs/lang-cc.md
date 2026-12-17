@@ -100,6 +100,13 @@ CC（`images/cc.d88` 収録、[programs/cc.md](programs/cc.md)）
   TOSOBJ 1 オブジェクトを1つ出力します。分割コンパイルは
   翻訳単位ごとに CC を回し、TLINK でまとめる形です
   （TMAKE で依存関係を書けます）。
+- `-S` 形式（`g 4000 -S SRC.C OUT.Z80`）では
+  TOSOBJ の代わりに、ラベル・`EXT`／`PUB` 宣言付きの
+  アセンブリテキストを出力します。形式は NEWASM の
+  TOSOBJ 入力形式そのもので、手入れして NEWASM で
+  TOSOBJ 化できます（[programs/cc.md](programs/cc.md)
+  「`-S`：アセンブリ出力」参照）。生成コードは
+  `.OBJ` 経路と同一です。
 - 生成プログラムの入口は `main` です。`main(argc, argv)`
   の形では標準シェルの引数が渡ります（`argv` は `char **`）。
   `main` の戻り値が終了コードになります。ただし

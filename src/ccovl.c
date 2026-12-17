@@ -59,23 +59,17 @@ int ovl_init(void)
     __ovl_cur = 0;
     id = 1;
     while (id <= __ovl_n) {
-        name10[0] = '.';
-        name10[1] = 'C';
-        name10[2] = 'C';
-        name10[3] = id < 10 ? '0' + id
-                            : 'A' + id - 10;
-        name10[4] = '.';
-        name10[5] = 'O';
-        name10[6] = 'V';
-        name10[7] = 'L';
-        name10[8] = ' ';
-        name10[9] = ' ';
         old = __cc_peek(K_CURDRV);
         {
             int i;
+            char *nm;
+            nm = ".CC?.OVL  ";
             for (i = 0; i < 10; i++)
                 __cc_poke(K_NAMEBUF + i,
-                          name10[i] & 255);
+                          nm[i] & 255);
+            name10[3] = id < 10 ? '0' + id
+                                : 'A' + id - 10;
+            __cc_poke(K_NAMEBUF + 3, name10[3]);
         }
         __cc_poke(K_CURDRV, drv);
         ent = 0;
@@ -138,30 +132,39 @@ static void ovl_emm_preload(void)
     int eff;
     int hi;
     int r;
+    /* Overlay total in pages + remainder: the
+       15-overlay total (77,377) overflows a 16-bit
+       byte count, so never materialise it.  pages
+       ends as total>>12, total as total&4095. */
     total = 0;
+    pages = 0;
     id = 1;
     while (id <= __ovl_n) {
         total += __ovl_size[id - 1];
+        pages += total >> 12;
+        total &= 4095;
         id++;
     }
-    /* 16-bit unsigned arithmetic: add the buffer
+    /* extent pages for 16 + total, plus the buffer
        pages (BIG_TOTAL = 21 pages + 3072 bytes,
-       rounded up with slack) separately */
-    pages = (total + 16 + 4095) / 4096 + 22;
-    head = __ovl_emm_alloc(pages);
+       rounded up with slack) when they fit */
+    r = pages + ((total + 4111) >> 12);
+    head = __ovl_emm_alloc(r + 22);
     if (head >= 0)
         cc_big_emm = 1;
     else {
-        pages = (total + 16 + 4095) / 4096;
-        head = __ovl_emm_alloc(pages);
+        head = __ovl_emm_alloc(r);
         if (head < 0)
             return;
     }
     cum = 0;
+    hi = 0;                     /* cum carry (x65536) */
     id = 1;
     while (id <= __ovl_n) {
         low = 16 + cum;
-        eff = head + (low >> 12);
+        eff = head + hi * 16 + (low >> 12);
+        if (low < 16)
+            eff += 16;
         __ovl_emm_addr[(id - 1) * 3] =
             low & 255;
         __ovl_emm_addr[(id - 1) * 3 + 1] =
@@ -171,15 +174,17 @@ static void ovl_emm_preload(void)
         __ovl_load_c(id);
         __ovl_emm_put(id);
         cum += __ovl_size[id - 1];
+        if (cum < __ovl_size[id - 1])
+            hi++;
         id++;
     }
     if (cc_big_emm) {
         /* buffers start right after the overlays;
            walk the regions accumulating the 24-bit
            address with explicit carry */
-        low = 16 + total;
-        eff = head + (low >> 12);
-        lo = ((eff & 15) << 12) | (low & 4095);
+        eff = head + pages + ((total + 16) >> 12);
+        lo = ((eff & 15) << 12) |
+             ((total + 16) & 4095);
         hi = eff >> 4;
         r = 0;
         while (r < 6) {

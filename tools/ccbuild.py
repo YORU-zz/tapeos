@@ -2,13 +2,13 @@
 # ccbuild.py - CC (full K&R C compiler) packaging pipeline.
 #
 # First generation is a host cross-build: gcc compiles the
-# compiler sources (src/cc00.c..cc34.c + src/hostplat.c) into
+# compiler sources (src/cc00.c..cc37.c + src/hostplat.c) into
 # a host CC, that host CC compiles every TU (compiler,
 # platform layer, library, sample) into TOSOBJ 1 objects,
 # pasmo assembles the runtime (src/ccrt.z80) and the overlay
 # manager (tools/ccovl.z80.tmpl), and tools/tlink.py links
-# the resident image (CC, load 0x4000) and the 11 overlay
-# files (CC1.OVL..CCB.OVL, seat 0xC000, cap 6144 bytes).
+# the resident image (CC, load 0x4000) and the 15 overlay
+# files (CC1.OVL..CCF.OVL, seat 0xC000, cap 6144 bytes).
 # From the second generation on, the on-machine CC is the
 # canonical compiler (self-regeneration; see
 # docs/programs/cc.md).
@@ -42,9 +42,12 @@ GROUPS = [
     ["cc27", "cc25", "cc26"],
     ["cc30", "cc10", "toscold"],
     ["cc06", "cc08", "cc32"],
-    ["cc33", "cc34", "cc09"],
+    ["cc33", "cc34"],
     ["cc24", "cc19", "cc21"],
     ["cc17", "cc16", "cc28"],
+    ["cc35", "cc09"],
+    ["cc36"],
+    ["cc37"],
 ]
 SEAT = 0xC000              # overlay seat 0xC000..0xD7FF
 SEAT_TOP = 0xD800          # stack 0xD800..0xDFFF
@@ -143,7 +146,7 @@ def build_cc_host():
         atexit.register(shutil.rmtree, td, ignore_errors=True)
         exe = os.path.join(td, "cc_host")
         run([GCC, "-O1", "-w", "-o", exe] +
-            [f"{SRC}/cc{i:02d}.c" for i in range(35)] +
+            [f"{SRC}/cc{i:02d}.c" for i in range(38)] +
             [f"{SRC}/hostplat.c"])
         try:
             # probe: no args exits nonzero, but a noexec
@@ -162,7 +165,7 @@ def main():
     os.makedirs(OBJ, exist_ok=True)
     # host compiler (first generation)
     cc_host = build_cc_host()
-    tus = [f"cc{i:02d}" for i in range(35)] + \
+    tus = [f"cc{i:02d}" for i in range(38)] + \
         ["tosplat", "toscold", "ccovl", "stdio", "printf",
          "string", "stdlib", "malloc", "scheme", "scmlib",
          "fcore", "fcore2",
