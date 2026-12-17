@@ -186,12 +186,46 @@ int global_init_inner(int t, int bt)
         pp_pos = save_pos;
         cur_line = save_line;
         next_tok();
-        accept('(');
+        /* A parenthesized initializer only stands
+           alone when nothing follows the closing
+           paren.  If a binary operator follows, as
+           in (8) * (8), the whole thing is a
+           constant expression: recursing here would
+           emit the parenthesized part and leave the
+           operator unconsumed, which hung the
+           declaration parser.  Scan to the matching
+           paren to decide, then rewind either way. */
         {
-            int n;
-            n = global_init_inner(t, bt);
-            expect(')', "expected )");
-            return n;
+            int depth;
+            int cont;
+            depth = 0;
+            do {
+                if (tok == '(')
+                    depth++;
+                else if (tok == ')')
+                    depth--;
+                next_tok();
+            } while (depth > 0 && tok != TK_EOF);
+            cont = tok == '*' || tok == '/' ||
+                tok == '%' || tok == '+' ||
+                tok == '-' || tok == '<' ||
+                tok == '>' || tok == '&' ||
+                tok == '^' || tok == '|' ||
+                tok == '?' || tok == TK_SHL ||
+                tok == TK_SHR || tok == TK_LE ||
+                tok == TK_GE || tok == TK_EQ ||
+                tok == TK_NE || tok == TK_AND ||
+                tok == TK_OR;
+            pp_pos = save_pos;
+            cur_line = save_line;
+            next_tok();
+            if (!cont) {
+                int n;
+                accept('(');
+                n = global_init_inner(t, bt);
+                expect(')', "expected )");
+                return n;
+            }
         }
     }
     {
