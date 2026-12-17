@@ -60,6 +60,9 @@
 #   fnew.bin          FNEW foreign format init (TOSD program, 0x4000)
 #   fs1t.bin          FS1T tape block-device command
 #                     (TOSD program, load 0x4000; spec 4.7)
+#   mt.bin            MT tape transport command (mt
+#                     equivalent, TOSD program, load
+#                     0x4000; spec 4.8)
 #   tsload.bin        Tiny Scheme stage-1 tape loader (IPL loadable)
 #   scmcore.bin       SCMCORE embedded Tiny Scheme core (TOSD file,
 #                     loaded by TinyBASIC/SmallC programs at start)
@@ -388,6 +391,18 @@ PYEOF
 # fd.d88 (shell.d88 / UNI set are full).
 "$PASMO" src/fs1t.z80 build/fs1t.bin build/fs1t.lst
 "$PASMO" src/fs1t_mz.z80 build/fs1t-mz.bin
+# MT (tape transport, spec 4.8): external command beside
+# FS1T; binary below the 0x6000 discard buffer (load
+# 0x4000, cap 0x2000).  Packed on fd.d88 with FS1T and
+# tools.d88 /BIN (shell.d88 / UNI set are full).
+"$PASMO" src/mt.z80 build/mt.bin build/mt.lst
+"$PASMO" src/mt_mz.z80 build/mt-mz.bin
+python3 - <<'PYEOF'
+import os
+n = os.path.getsize("build/mt.bin")
+assert n <= 0x2000, f"mt.bin too big: {n}"
+print(f"mt.bin: {n} bytes (cap 8192) PASS")
+PYEOF
 python3 - <<'PYEOF'
 import os
 n = os.path.getsize("build/fs1t.bin")
@@ -1346,6 +1361,7 @@ python3 tools/putfiles build/fd.d88 --fs1 \
     build/mktosd.bin MKTOSD 0x4000 \
     build/mktape.bin MKTAPE 0x4000 \
     build/fs1t.bin FS1T 0x4000 \
+    build/mt.bin MT 0x4000 \
     build/tar.bin TAR 0x4000 \
     build/ren.bin REN 0x4000 \
     build/newfile.bin NEWFILE 0x4000 \
@@ -2007,6 +2023,7 @@ src/filer.scm /FILER.SCM 0
 src/obase.scm /OBASE.SCM 0
 build/dir.bin /BIN/DIR 0x4000
 build/fsutil.bin /BIN/FSUTIL 0x4000
+build/mt.bin /BIN/MT 0x4000
 build/cat.bin /BIN/CAT 0x4000
 build/grep.bin /BIN/GREP 0x4000
 build/wc.bin /BIN/WC 0x4000

@@ -85,6 +85,7 @@
 | [mktosd.md](mktosd.md) | MKTOSD：起動可能FDの作成 |
 | [mktape.md](mktape.md) | MKTAPE：起動可能テープの作成 |
 | [fs1t.md](fs1t.md) | FS1T：テープ・ブロックデバイス（FS1 ver.1 をテープへ） |
+| [mt.md](mt.md) | MT：テープ操作（mt 相当） |
 | [tar.md](tar.md) | TAR：ustar アーカイバ（LZRC 圧縮対応） |
 | [copy.md](copy.md) | COPY：ファイルコピー／ディスク丸ごとコピー |
 | [ren.md](ren.md) | REN：ファイル名変更 |

@@ -1,0 +1,953 @@
+; mt.z80 - MT: tape transport command (mt equivalent,
+; TOSD program, load 0x4000; spec 4.8).  User request
+; 2026-12-17: with FS1T + 4800 bps the tape is used as a
+; disk substitute, so a plain tape operation command is
+; needed beside FS1T (block layer, spec 4.7) and MKTAPE
+; (bootable tape maker, spec 4.6).  MT works at the
+; level those two do not cover: the deck transport and
+; the raw tape program sequence (info block + data
+; block, spec 4.1) over the existing tape IOCS entries
+; 10-14.  Nothing is added to the nucleus.
+; (Reproduction-side seasoning: the novel does not
+; specify an mt command.)
+;
+; Run: R MT, then
+;   G 4000 [-v] rew            rewind (TCTRL REW)
+;   G 4000 [-v] ff             fast forward (TCTRL FF)
+;   G 4000 [-v] stop           stop (TCTRL STOP)
+;   G 4000 [-v] eject          eject / offline
+;   G 4000 [-v] status         what is knowable without
+;                              touching the deck (there
+;                              is no status IOCS, so the
+;                              position is unknown)
+;   G 4000 [-v] list           rewind, list every tape
+;                              program (name/ext/size/
+;                              load/exec); deck ends at
+;                              the end of the tape
+;   G 4000 [-v] check          rewind, read every program
+;                              back (info checksum +
+;                              data block read); deck
+;                              ends at the end
+;   G 4000 [-v] eot            rewind + scan to the end
+;                              of the tape (positioning
+;                              for an append)
+;   G 4000 [-v] fsf [N]        skip N programs forward
+;                              from the current position
+;                              (default 1, no rewind)
+;   G 4000 [-v] wtest Y        DESTRUCTIVE write test:
+;                              fresh tape (EJECT), one
+;                              256-byte MTTEST program,
+;                              rewind, read back and
+;                              compare.  Y is required
+;                              in argument form; without
+;                              it MT refuses (roadmap 82:
+;                              argument form never asks).
+; Aliases: rewind = rew, offline = eject.
+; Argument form follows the roadmap-82 convention and is
+; silent on success (-v restores banner/progress, -V the
+; banner only); status/list/check/wtest output is the
+; purpose of the run and always prints.  With no
+; arguments MT prompts for one "COMMAND [OPERAND]" line
+; (wtest then asks SURE).  Exit code 0 = success, 1 =
+; error (ARGBUF+63, spec 1.6).
+;
+; Limits, all from the IOCS surface: there is no deck
+; status or position readback, so status cannot report
+; the position and there is no bsf (backward skip would
+; need the current index, which nothing records; use
+; rew + fsf).  End of tape and an unreadable info block
+; are the same carry from TINF, so list/check/eot treat
+; a failed header after at least one program as the end
+; (a damaged header mid-tape therefore looks like a
+; shorter tape; FS1T check is the CRC-level judge for
+; FS1T tapes).  Data blocks are read into a discard
+; buffer at 0x6000, so a program over 24576 bytes can
+; be listed in the header line but its data cannot be
+; skipped or checked here (MT TOO BIG).  FF/REW are
+; deck commands: on the MZ-80K, whose wiring has no
+; FF/REW, they are no-ops in the IOCS (tape_mz80k.inc),
+; and list/check/eot then scan from the current
+; position.  Speed is whatever the running IOCS uses
+; (classic or the tape4800 preset); a wtest tape written
+; at 4800 bps is not IPL-bootable, like any 4800 tape.
+; Machines: X1, and MZ-80B/K via the MT_MZ variant
+; (tape IOCS at 0xC400).  PC-8801 has no tape IOCS.
+; Assemble from the tapeos/ directory.
+
+        IF      DEFINED MT_MZ
+IOCS_BASE       equ     0c400h
+        ELSE
+IOCS_BASE       equ     0e400h
+        ENDIF
+C_CONOUT        equ     IOCS_BASE + 3 * 2
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+C_CRLF          equ     IOCS_BASE + 3 * 4
+C_GETLIN        equ     IOCS_BASE + 3 * 5
+C_HEX16         equ     IOCS_BASE + 3 * 9
+C_TINF          equ     IOCS_BASE + 3 * 10
+C_TDAT          equ     IOCS_BASE + 3 * 11
+C_TWINF         equ     IOCS_BASE + 3 * 12
+C_TWDAT         equ     IOCS_BASE + 3 * 13
+C_TCTRL         equ     IOCS_BASE + 3 * 14
+DISCARD         equ     06000h  ; data-block discard buffer
+DISCARD_CAP     equ     06000h  ; 0x6000..0xBFFF, both IOCS
+                                ; seats (0xC400 / 0xE400) safe
+
+        org     04000h
+        jp      mt_main
+
+mt_main:
+        call    ver_check               ; -V/--version?
+        jr      c, mt_exit0
+        xor     a
+        ld      (mt_verb), a
+        ld      (mt_argmode), a
+        ld      (mt_base), a
+        call    mt_args                 ; carry = interactive
+        jr      c, mt_inter
+        ld      hl, msg_banner
+        call    prt_verb
+        call    mt_dispatch
+        jr      mt_exit
+mt_inter:
+        ld      hl, msg_banner
+        call    C_PRTMSG
+        ld      hl, msg_usage
+        call    C_PRTMSG
+        ld      hl, msg_cmdq
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 31
+        call    C_GETLIN
+        or      a
+        jr      z, mt_exit0
+        call    mt_split
+        call    mt_dispatch
+        jr      mt_exit
+mt_exit0:
+        or      a
+mt_exit:                                ; carry -> exit code
+        ld      a, 0
+        jr      nc, mt_exit_set
+        inc     a
+mt_exit_set:
+        push    af
+        call    C_ARGADR
+        ld      de, 63
+        add     hl, de
+        pop     af
+        ld      (hl), a
+        ret
+
+; mt_args: fill cmdbuf/opbuf from argv (optional -v).
+; carry = no arguments (interactive).
+mt_args:
+        call    get_argc
+        or      a
+        jr      z, mta_inter
+        ld      a, 1
+        ld      (mt_argmode), a
+        xor     a
+        call    arg_nth                 ; argv[0] = -v?
+        ld      de, msg_verb_short
+        call    vc_eq
+        jr      z, mta_verb
+        xor     a
+        call    arg_nth
+        ld      de, msg_verb_long
+        call    vc_eq
+        jr      nz, mta_cmd
+mta_verb:
+        ld      a, 1
+        ld      (mt_verb), a
+        ld      (mt_base), a
+mta_cmd:
+        ld      a, (mt_base)
+        call    arg_nth
+        jr      c, mta_usage             ; lone -v
+        ld      de, cmdbuf
+        ld      b, 15
+        call    copy_up                 ; upper-cased copy
+        ld      a, (mt_base)
+        inc     a
+        call    arg_nth
+        jr      c, mta_noop
+        ld      de, opbuf
+        ld      b, 15
+        call    copy_up
+        jr      mta_done
+mta_noop:
+        xor     a
+        ld      (opbuf), a
+mta_done:
+        or      a
+        ret
+mta_usage:
+        ld      hl, msg_usage
+        call    C_PRTMSG
+        scf
+        ret
+mta_inter:
+        scf
+        ret
+
+; mt_split: linebuf "CMD [OPERAND]" -> cmdbuf/opbuf,
+; upper-cased.
+mt_split:
+        ld      hl, linebuf
+        ld      de, cmdbuf
+        ld      b, 15
+mts_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, mts_end1
+        cp      ' '
+        jr      z, mts_sp
+        call    upcase
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    mts_lp
+mts_end1:
+        xor     a
+        ld      (de), a
+        ld      (opbuf), a
+        ret
+mts_sp:
+        xor     a
+        ld      (de), a
+mts_skip:
+        inc     hl
+        ld      a, (hl)
+        cp      ' '
+        jr      z, mts_skip
+        ld      de, opbuf
+        ld      b, 15
+        jp      copy_up
+
+; copy_up: hl = src, de = dest, b = max chars, upper-case
+copy_up:
+        ld      a, (hl)
+        or      a
+        jr      z, cpu_end
+        call    upcase
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    copy_up
+cpu_end:
+        xor     a
+        ld      (de), a
+        ret
+
+upcase:
+        cp      'a'
+        ret     c
+        cp      'z' + 1
+        ret     nc
+        sub     020h
+        ret
+
+; cmd_is: de = name -> Z when cmdbuf equals it
+cmd_is:
+        ld      hl, cmdbuf
+        jp      vc_eq
+
+mt_dispatch:
+        ld      de, msg_rew
+        call    cmd_is
+        jr      z, cmd_rew
+        ld      de, msg_rewind
+        call    cmd_is
+        jr      z, cmd_rew
+        ld      de, msg_ff
+        call    cmd_is
+        jr      z, cmd_ff
+        ld      de, msg_stop
+        call    cmd_is
+        jr      z, cmd_stop
+        ld      de, msg_eject
+        call    cmd_is
+        jr      z, cmd_eject
+        ld      de, msg_offline
+        call    cmd_is
+        jr      z, cmd_eject
+        ld      de, msg_status
+        call    cmd_is
+        jp      z, cmd_status
+        ld      de, msg_list
+        call    cmd_is
+        jp      z, cmd_list
+        ld      de, msg_check
+        call    cmd_is
+        jp      z, cmd_check
+        ld      de, msg_eot
+        call    cmd_is
+        jp      z, cmd_eot
+        ld      de, msg_fsf
+        call    cmd_is
+        jp      z, cmd_fsf
+        ld      de, msg_wtest
+        call    cmd_is
+        jp      z, cmd_wtest
+        ld      hl, msg_usage
+        call    C_PRTMSG
+        scf
+        ret
+
+; ---------------------------------------------------------------
+; transport commands: one TCTRL, silent unless -v/interactive
+; ---------------------------------------------------------------
+cmd_rew:
+        ld      a, 4
+        ld      hl, msg_rew_done
+        jr      tctrl_go
+cmd_ff:
+        ld      a, 3
+        ld      hl, msg_ff_done
+        jr      tctrl_go
+cmd_stop:
+        ld      a, 1
+        ld      hl, msg_stop_done
+        jr      tctrl_go
+cmd_eject:
+        xor     a
+        ld      hl, msg_eject_done
+tctrl_go:
+        push    hl
+        call    C_TCTRL
+        pop     hl
+        call    prt_verb
+        or      a
+        ret
+
+cmd_status:
+        ld      hl, msg_status1
+        call    C_PRTMSG
+        ld      hl, msg_status2
+        call    C_PRTMSG
+        ld      hl, msg_status3
+        call    C_PRTMSG
+        or      a
+        ret
+
+; ---------------------------------------------------------------
+; scan engine shared by list / check / eot.
+; (mt_mode) 0 = list (print each), 1 = check (verify info
+; checksum, print progress only with -v), 2 = eot (quiet
+; scan).  Rewinds first.  A failed TINF after >= 1 program
+; is the end of the tape; a failed first TINF is an error.
+; ---------------------------------------------------------------
+cmd_list:
+        xor     a
+        jr      scan_go
+cmd_check:
+        ld      a, 1
+        jr      scan_go
+cmd_eot:
+        ld      a, 2
+scan_go:
+        ld      (mt_mode), a
+        ld      hl, 0
+        ld      (mt_count), hl
+        ld      (mt_bytes), hl
+        ld      (mt_bytes + 2), hl
+        ld      a, 4
+        call    C_TCTRL                 ; REW
+scan_lp:
+        ld      hl, infobuf
+        call    C_TINF
+        jr      c, scan_end
+        call    info_cksum_ok           ; carry = bad checksum
+        jr      c, scan_badck
+        call    scan_report
+        call    skip_data               ; carry = error
+        jr      c, scan_fail
+        ld      hl, (mt_count)
+        inc     hl
+        ld      (mt_count), hl
+        ; bytes += size (32-bit)
+        ld      hl, (infobuf + 012h)
+        ld      de, (mt_bytes)
+        add     hl, de
+        ld      (mt_bytes), hl
+        jr      nc, scan_lp
+        ld      hl, (mt_bytes + 2)
+        inc     hl
+        ld      (mt_bytes + 2), hl
+        jr      scan_lp
+scan_end:
+        ld      hl, (mt_count)
+        ld      a, h
+        or      l
+        jr      z, scan_none
+        ld      a, (mt_mode)
+        cp      2
+        jr      z, scan_eot_done
+        cp      1
+        jr      z, scan_check_done
+        ld      hl, (mt_count)          ; list footer
+        call    prt_dec16
+        ld      hl, msg_programs
+        call    C_PRTMSG
+        jp      C_CRLF
+scan_check_done:
+        ld      hl, msg_checkok
+        call    C_PRTMSG
+        ld      hl, (mt_count)
+        call    prt_dec16
+        ld      hl, msg_programs_sp
+        call    C_PRTMSG
+        call    prt_bytes32
+        ld      hl, msg_bytes
+        call    C_PRTMSG
+        jp      C_CRLF
+scan_eot_done:
+        ld      hl, msg_eot_done
+        call    prt_verb
+        or      a
+        ret
+scan_none:
+        ld      hl, msg_none
+        jp      err_msg
+scan_badck:
+        ld      hl, msg_badck
+        jp      err_msg
+scan_fail:
+        ld      hl, msg_tapeerr
+        jp      err_msg
+
+; scan_report: per-program line for list; -v line for check
+scan_report:
+        ld      a, (mt_mode)
+        or      a
+        jr      z, sr_list
+        cp      1
+        ret     nz                      ; eot: quiet
+        call    verb_ok
+        ret     nc
+sr_list:
+        ld      hl, (mt_count)
+        inc     hl
+        call    prt_dec16
+        ld      a, ' '
+        call    C_CONOUT
+        ld      hl, infobuf + 1
+        ld      b, 13
+        call    prt_trim
+        ; .EXT when the ext field is not all spaces
+        ld      a, (infobuf + 0eh)
+        cp      ' '
+        jr      z, sr_size
+        or      a
+        jr      z, sr_size
+        ld      a, '.'
+        call    C_CONOUT
+        ld      hl, infobuf + 0eh
+        ld      b, 3
+        call    prt_trim
+sr_size:
+        ld      a, ' '
+        call    C_CONOUT
+        ld      hl, (infobuf + 012h)
+        call    prt_dec16
+        ld      a, ' '
+        call    C_CONOUT
+        ld      hl, (infobuf + 014h)
+        call    C_HEX16
+        ld      a, ' '
+        call    C_CONOUT
+        ld      hl, (infobuf + 016h)
+        call    C_HEX16
+        jp      C_CRLF
+
+; prt_trim: hl = field, b = width; print to first space/NUL
+prt_trim:
+        ld      a, (hl)
+        cp      ' '
+        ret     z
+        or      a
+        ret     z
+        push    hl
+        push    bc
+        call    C_CONOUT
+        pop     bc
+        pop     hl
+        inc     hl
+        djnz    prt_trim
+        ret
+
+; skip_data: read the data block of the program whose info
+; is in infobuf into DISCARD.  carry = tape error or the
+; program is over DISCARD_CAP (msg printed for the latter
+; by the caller path distinction in (mt_toobig)).
+skip_data:
+        xor     a
+        ld      (mt_toobig), a
+        ld      hl, (infobuf + 012h)    ; size
+        ld      de, DISCARD_CAP + 1
+        or      a
+        sbc     hl, de
+        jr      c, sd_read
+        ld      a, 1
+        ld      (mt_toobig), a
+        ld      hl, msg_toobig
+        call    C_PRTMSG
+        scf
+        ret
+sd_read:
+        ld      hl, DISCARD
+        ld      de, (infobuf + 012h)
+        ld      a, d
+        or      e
+        ret     z                       ; zero-size: no block
+        jp      C_TDAT
+
+; info_cksum_ok: byte-sum of infobuf[0..31] vs the LE16
+; checksum TINF appended at +32.  carry = mismatch.
+info_cksum_ok:
+        ld      hl, infobuf
+        ld      de, 0
+        ld      b, 32
+ick_lp:
+        ld      a, (hl)
+        inc     hl
+        add     a, e
+        ld      e, a
+        jr      nc, ick_nc
+        inc     d
+ick_nc:
+        djnz    ick_lp
+        ld      hl, (infobuf + 32)
+        or      a
+        sbc     hl, de
+        ret     z
+        scf
+        ret
+
+; ---------------------------------------------------------------
+; fsf [N]: skip N programs from the current position
+; ---------------------------------------------------------------
+cmd_fsf:
+        ld      hl, opbuf
+        ld      a, (hl)
+        or      a
+        jr      z, fsf_one
+        call    parse_dec               ; hl = N, carry = bad
+        jr      c, fsf_usage
+        ld      a, h
+        or      a
+        jr      nz, fsf_usage           ; > 255
+        ld      a, l
+        or      a
+        jr      z, fsf_usage            ; 0
+        jr      fsf_go
+fsf_one:
+        ld      a, 1
+fsf_go:
+        ld      (mt_left), a
+fsf_lp:
+        ld      hl, infobuf
+        call    C_TINF
+        jr      c, fsf_err
+        call    info_cksum_ok
+        jr      c, fsf_badck
+        call    verb_ok
+        jr      nc, fsf_skip
+        ld      hl, msg_skip
+        call    C_PRTMSG
+        ld      hl, infobuf + 1
+        ld      b, 13
+        call    prt_trim
+        call    C_CRLF
+fsf_skip:
+        call    skip_data
+        jr      c, fsf_err
+        ld      a, (mt_left)
+        dec     a
+        ld      (mt_left), a
+        jr      nz, fsf_lp
+        or      a
+        ret
+fsf_err:
+        ld      hl, msg_tapeerr
+        jp      err_msg
+fsf_badck:
+        ld      hl, msg_badck
+        jp      err_msg
+fsf_usage:
+        ld      hl, msg_usage
+        jp      err_msg
+
+; parse_dec: hl = string -> hl = value, carry = bad/empty
+parse_dec:
+        ld      de, 0
+        ld      (pd_val), de
+        ld      a, (hl)
+        or      a
+        jr      z, pdc_bad
+pdc_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, pdc_done
+        cp      '0'
+        jr      c, pdc_bad
+        cp      '9' + 1
+        jr      nc, pdc_bad
+        sub     '0'
+        ld      (pd_digitv), a
+        push    hl
+        ld      hl, (pd_val)
+        ld      d, h
+        ld      e, l
+        add     hl, hl
+        add     hl, hl
+        add     hl, de
+        add     hl, hl                  ; *10
+        ld      a, (pd_digitv)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      (pd_val), hl
+        pop     hl
+        inc     hl
+        jr      pdc_lp
+pdc_done:
+        ld      hl, (pd_val)
+        or      a
+        ret
+pdc_bad:
+        scf
+        ret
+
+; ---------------------------------------------------------------
+; wtest: destructive write/read-back test (see header)
+; ---------------------------------------------------------------
+cmd_wtest:
+        ld      a, (mt_argmode)
+        or      a
+        jr      z, wt_ask               ; interactive: SURE
+        ld      hl, opbuf               ; argument form: Y only
+        ld      a, (hl)
+        cp      'Y'
+        jr      z, wt_go
+        ld      hl, msg_need_y
+        jp      err_msg
+wt_ask:
+        ld      hl, msg_sure
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 4
+        call    C_GETLIN
+        ld      a, (linebuf)
+        cp      'Y'
+        jr      z, wt_go
+        cp      'y'
+        jr      z, wt_go
+        ld      hl, msg_abort
+        call    C_PRTMSG
+        scf
+        ret
+wt_go:
+        call    wt_pattern              ; DISCARD = pattern
+        ; info block in infobuf
+        ld      hl, infobuf
+        ld      b, 34
+        xor     a
+wt_clr:
+        ld      (hl), a
+        inc     hl
+        djnz    wt_clr
+        ld      a, 001h
+        ld      (infobuf), a            ; boot flag
+        ld      hl, msg_mttest
+        ld      de, infobuf + 1
+        ld      bc, 6
+        ldir
+        ld      hl, infobuf + 7
+        ld      b, 7
+        ld      a, ' '
+wt_pad:
+        ld      (hl), a
+        inc     hl
+        djnz    wt_pad
+        ld      hl, msg_tst
+        ld      de, infobuf + 0eh
+        ld      bc, 3
+        ldir
+        ld      hl, 256
+        ld      (infobuf + 012h), hl    ; size
+        ld      hl, 08000h
+        ld      (infobuf + 014h), hl    ; load
+        ld      (infobuf + 016h), hl    ; exec
+        xor     a
+        call    C_TCTRL                 ; EJECT: fresh tape
+        ld      hl, infobuf
+        call    C_TWINF
+        ld      hl, DISCARD
+        ld      de, 256
+        call    C_TWDAT
+        ld      hl, msg_verify
+        call    prt_verb
+        ld      a, 4
+        call    C_TCTRL                 ; REW
+        ld      hl, infobuf
+        call    C_TINF
+        jr      c, wt_err
+        call    info_cksum_ok
+        jr      c, wt_badck
+        ld      hl, (infobuf + 012h)
+        ld      de, 256
+        or      a
+        sbc     hl, de
+        jr      nz, wt_mismatch
+        ld      hl, DISCARD + 256       ; read back beside it
+        ld      de, 256
+        call    C_TDAT
+        jr      c, wt_err
+        ld      hl, DISCARD
+        ld      de, DISCARD + 256
+        ld      b, 0                     ; 256 bytes
+wt_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, wt_mismatch
+        inc     hl
+        inc     de
+        djnz    wt_cmp
+        ld      hl, msg_wtest_ok
+        call    C_PRTMSG
+        or      a
+        ret
+wt_err:
+        ld      hl, msg_tapeerr
+        jp      err_msg
+wt_badck:
+        ld      hl, msg_badck
+        jp      err_msg
+wt_mismatch:
+        ld      hl, msg_mismatch
+        jp      err_msg
+
+; wt_pattern: DISCARD[0..255] = index xor 0xA5
+wt_pattern:
+        ld      hl, DISCARD
+        ld      b, 0
+        xor     a
+wtp_lp:
+        push    af
+        xor     0a5h
+        ld      (hl), a
+        pop     af
+        inc     a
+        inc     hl
+        djnz    wtp_lp
+        ret
+
+; ---------------------------------------------------------------
+; shared helpers
+; ---------------------------------------------------------------
+verb_ok:
+        ld      a, (mt_argmode)
+        or      a
+        jr      z, vo_yes
+        ld      a, (mt_verb)
+        or      a
+        ret     z
+vo_yes:
+        scf
+        ret
+
+prt_verb:
+        push    hl
+        call    verb_ok
+        pop     hl
+        ret     nc
+        jp      C_PRTMSG
+
+err_msg:                                ; hl = message
+        call    C_PRTMSG
+        scf
+        ret
+
+; prt_dec16: hl in decimal, no leading spaces
+prt_dec16:
+        xor     a
+        ld      (pd_started), a
+        ld      de, 10000
+        call    pd_digit
+        ld      de, 1000
+        call    pd_digit
+        ld      de, 100
+        call    pd_digit
+        ld      de, 10
+        call    pd_digit
+        ld      a, l
+        add     a, '0'
+        jp      C_CONOUT
+pd_digit:
+        ld      a, '0' - 1
+pd_lp:
+        inc     a
+        or      a
+        sbc     hl, de
+        jr      nc, pd_lp
+        add     hl, de
+        cp      '0'
+        jr      nz, pd_go
+        ld      a, (pd_started)
+        or      a
+        ret     z
+        ld      a, '0'
+pd_go:
+        push    hl
+        ld      b, a
+        ld      a, 1
+        ld      (pd_started), a
+        ld      a, b
+        call    C_CONOUT
+        pop     hl
+        ret
+
+; prt_bytes32: (mt_bytes) LE32 in decimal
+prt_bytes32:
+        ld      hl, mt_bytes
+        ld      de, pd32_work
+        ld      bc, 4
+        ldir
+        ld      hl, pd32_digits + 10
+        ld      (hl), 0
+        ld      (pd32_ptr), hl
+        ld      b, 10
+pd32_lp:
+        push    bc
+        call    pd32_div10
+        add     a, '0'
+        ld      hl, (pd32_ptr)
+        dec     hl
+        ld      (pd32_ptr), hl
+        ld      (hl), a
+        pop     bc
+        djnz    pd32_lp
+        ld      hl, (pd32_ptr)
+        ld      b, 9
+pd32_skip:
+        ld      a, (hl)
+        cp      '0'
+        jr      nz, pd32_prt
+        inc     hl
+        djnz    pd32_skip
+pd32_prt:
+        jp      C_PRTMSG
+pd32_div10:
+        xor     a
+        ld      (pd32_rem), a
+        ld      hl, pd32_work + 3
+        ld      b, 4
+pd32d_lp:
+        ld      a, (pd32_rem)
+        ld      d, a
+        ld      e, (hl)
+        push    hl
+        push    bc
+        ld      c, 0
+pd32d_sub:
+        ld      a, d
+        or      a
+        jr      nz, pd32d_ge
+        ld      a, e
+        cp      10
+        jr      c, pd32d_done
+pd32d_ge:
+        ld      a, e
+        sub     10
+        ld      e, a
+        ld      a, d
+        sbc     a, 0
+        ld      d, a
+        inc     c
+        jr      pd32d_sub
+pd32d_done:
+        ld      a, e
+        ld      (pd32_rem), a
+        ld      a, c
+        pop     bc
+        pop     hl
+        ld      (hl), a
+        dec     hl
+        djnz    pd32d_lp
+        ld      a, (pd32_rem)
+        ret
+
+        include "src/arglib.inc"
+        include "src/veropt.inc"
+
+msg_banner:     db      "MT - TAPE TRANSPORT", 13, 10, 0
+msg_usage:      db      "USAGE: MT [-v] REW|FF|STOP|EJECT|STATUS", 13, 10
+                db      "       MT [-v] LIST|CHECK|EOT|FSF [N]|WTEST Y"
+                db      13, 10, 0
+msg_cmdq:       db      "COMMAND? ", 0
+msg_verb_short: db      "-v", 0
+msg_verb_long:  db      "--verbose", 0
+msg_rew:        db      "REW", 0
+msg_rewind:     db      "REWIND", 0
+msg_ff:         db      "FF", 0
+msg_stop:       db      "STOP", 0
+msg_eject:      db      "EJECT", 0
+msg_offline:    db      "OFFLINE", 0
+msg_status:     db      "STATUS", 0
+msg_list:       db      "LIST", 0
+msg_check:      db      "CHECK", 0
+msg_eot:        db      "EOT", 0
+msg_fsf:        db      "FSF", 0
+msg_wtest:      db      "WTEST", 0
+msg_rew_done:   db      "REW DONE", 13, 10, 0
+msg_ff_done:    db      "FF DONE", 13, 10, 0
+msg_stop_done:  db      "STOP DONE", 13, 10, 0
+msg_eject_done: db      "EJECT DONE", 13, 10, 0
+msg_status1:    db      "MT STATUS", 13, 10, 0
+msg_status2:    db      "DECK: NO STATUS IOCS, POSITION UNKNOWN"
+                db      13, 10, 0
+msg_status3:    db      "TCTRL: EJECT STOP PLAY FF REW REC"
+                db      13, 10, 0
+msg_programs:   db      " PROGRAMS", 0
+msg_programs_sp: db     " PROGRAMS ", 0
+msg_bytes:      db      " BYTES", 0
+msg_checkok:    db      "CHECK OK ", 0
+msg_eot_done:   db      "EOT DONE", 13, 10, 0
+msg_skip:       db      "SKIP ", 0
+msg_none:       db      "MT: NO PROGRAM (BLANK OR UNREADABLE TAPE)"
+                db      13, 10, 0
+msg_badck:      db      "MT: INFO CHECKSUM ERROR", 13, 10, 0
+msg_tapeerr:    db      "MT: TAPE ERROR", 13, 10, 0
+msg_toobig:     db      "MT: TOO BIG TO SKIP (>24576 BYTES)"
+                db      13, 10, 0
+msg_need_y:     db      "MT: WTEST ERASES THE TAPE, ADD Y"
+                db      13, 10, 0
+msg_sure:       db      "WTEST ERASES THE TAPE. SURE (Y/N)? ", 0
+msg_abort:      db      "ABORTED", 13, 10, 0
+msg_verify:     db      "VERIFYING", 13, 10, 0
+msg_wtest_ok:   db      "WTEST OK 256 BYTES", 13, 10, 0
+msg_mismatch:   db      "MT: WTEST MISMATCH", 13, 10, 0
+msg_mttest:     db      "MTTEST"
+msg_tst:        db      "TST"
+
+mt_verb:        db      0
+mt_argmode:     db      0
+mt_base:        db      0
+mt_mode:        db      0
+mt_left:        db      0
+mt_toobig:      db      0
+mt_count:       dw      0
+mt_bytes:       ds      4
+pd_val:         dw      0
+pd_digitv:      db      0
+pd_started:     db      0
+pd32_work:      ds      4
+pd32_digits:    ds      11
+pd32_ptr:       dw      0
+pd32_rem:       db      0
+cmdbuf:         ds      16
+opbuf:          ds      16
+linebuf:        ds      32
+infobuf:        ds      34

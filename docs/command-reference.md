@@ -178,7 +178,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 
 ## 第2部：ディスクプログラム（ファイル・メディア系）
 
-いずれも TOSD プログラムで、起動は `r 名前` → `g 4000`（0x4000 配置）です。ファイル・メディア系の 15 つ（DEL／REBUILD／DIR／FDIR／FCOPY／FNEW／MKTOSD／MKTAPE／FS1T／TAR／COPY／REN／NEWFILE／TLINK／SAR）は `g 4000` の後にコマンドライン引数を付けられます（TLINK／SAR 以外は引数なしの起動が従来どおり対話形式で、TLINK／SAR は引数なしで使い方表示です）。
+いずれも TOSD プログラムで、起動は `r 名前` → `g 4000`（0x4000 配置）です。ファイル・メディア系の 16 つ（DEL／REBUILD／DIR／FDIR／FCOPY／FNEW／MKTOSD／MKTAPE／FS1T／MT／TAR／COPY／REN／NEWFILE／TLINK／SAR）は `g 4000` の後にコマンドライン引数を付けられます（TLINK／SAR 以外は引数なしの起動が従来どおり対話形式で、TLINK／SAR は引数なしで使い方表示です）。
 
 | プログラム | 用途 | 収録 | 詳細 |
 |---|---|---|---|
@@ -194,6 +194,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | MKTOSD | 起動可能FDの作成（源ディスクから複写） | shell.d88、fd.d88 | [programs/mktosd.md](programs/mktosd.md) |
 | MKTAPE | 起動可能テープの作成（源ディスクから複写） | shell.d88、fd.d88 | [programs/mktape.md](programs/mktape.md) |
 | FS1T | テープ・ブロックデバイス（FS1 ver.1 ボリュームのテープ保管・交換） | fd.d88 | [programs/fs1t.md](programs/fs1t.md) |
+| MT | テープ操作（mt 相当：巻き戻し／早送り／一覧／読み戻し確認／書込み確認） | fd.d88、tools.d88 `/BIN` | [programs/mt.md](programs/mt.md) |
 | TAR | ustar アーカイブの作成・一覧・展開（LZRC 圧縮対応） | shell.d88、fd.d88 | [programs/tar.md](programs/tar.md) |
 | COPY | TOSD ファイルのドライブ間複写と FD 丸ごと複写 | shell.d88、fd.d88、uni.d88 | [programs/copy.md](programs/copy.md) |
 | REN | ファイル名変更（TOSD／RAMDISK／CP/M／FAT12／Hu-BASIC） | fd.d88 | [programs/ren.md](programs/ren.md) |
@@ -338,6 +339,11 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 
 - テープを 4KB 固定長ブロック列として扱い、FS1 ver.1 ボリュームを載せるブロックデバイス層です（原作に明示なし、再現側の味付け。interface-spec §4.7）。引数形式は `g 4000 [-v] info|check|dir [PATH]|format N [Y]|load [Y]|save [Y]|get PATH|put NAME [Y]`、引数なしは対話形式、成功時は無言（info／check／dir の表示を除く）、`-V` はバナーのみです。load で RAMDISK（16 ブロック以下）へ展開、save でテープへ保管、get／put はファイル単位複写（新規のみ）です。put は実デッキのブロック単位再書き込みであり、エミュレータでは実行できません。FS1T テープは IPL ブート不可です。X1／MZ-80B／MZ-80K 版（PC-8801 はテープ IOCS が無いため無し）。
 - 詳細：[programs/fs1t.md](programs/fs1t.md)
+
+### MT：テープ操作（mt 相当）
+
+- FS1T／MKTAPE が扱わない素のテープ操作です（原作に明示なし、再現側の味付け。interface-spec §4.8）。引数形式は `g 4000 [-v] rew|ff|stop|eject|status|list|check|eot|fsf [N]|wtest Y`（別名 rewind／offline）、引数なしは対話形式、成功時は無言（status／list／check／wtest の表示を除く）、`-V` はバナーのみです。list／check／eot は巻き戻してから走査しテープ末尾で終わり、fsf は現在位置から前へスキップします。wtest はテープを消す書込み確認で、引数形式では `Y` 必須です。状態・位置の読出し IOCS が無いため status は位置不明と表示し、後退スキップ（bsf）はありません（rew＋fsf で代替）。24576 バイト超のプログラムはスキップ／確認できません。MZ-80K では FF／REW が無操作です。X1／MZ-80B／MZ-80K 版（PC-8801 はテープ IOCS が無いため無し）。
+- 詳細：[programs/mt.md](programs/mt.md)
 
 ### SOSCRN：S-OS画面・キーコールのTOS実装
 
@@ -791,7 +797,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 
 | ディスク | 収録物 |
 |---|---|
-| fd.d88 | .TOSBODY、DEL、REBUILD、DIR、DATE、TIME、CAL、FDIR、FCOPY、FNEW、MKTOSD、MKTAPE、FS1T、TAR、COPY、REN、NEWFILE、TLINK、TVI、TISH |
+| fd.d88 | .TOSBODY、DEL、REBUILD、DIR、DATE、TIME、CAL、FDIR、FCOPY、FNEW、MKTOSD、MKTAPE、FS1T、MT、TAR、COPY、REN、NEWFILE、TLINK、TVI、TISH |
 | font.d88 | .TOSBODY、MISAKI8（フォントファイル）、KANJI |
 | ep56.d88 | .TOSBODY、EP56TEST、HELP、KANJI |
 | dev.d88 | .TOSBODY、EDAS |

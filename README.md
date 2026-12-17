@@ -227,7 +227,7 @@ newasm.bin、sced.bin、mced.bin など）とディスク／テープイメー�
 - `images/disasm.d88` ― 標準シェル起動ディスク＋ DISASM プログラムファイル入り。起動後に `r disasm` / `g 4000` で逆アセンブルできます（SRC/BASE、またはメモリ範囲 FROM/TO、DATA 範囲、OUT を聞かれます）
 - `images/rdbg.d88` ― 標準シェル起動ディスク＋ RDBG プログラムファイル入り。起動後に `r rdbg` / `g 4000` でデバッガが使えます（`L ファイル名` で対象を読み、`B`／`G`／`C`／`U`／`D`／`M`／`R`、`Q` で標準シェルへ戻ります。`g 4000 ファイル名` で対象を読み込んだ状態での起動も可能）
 - `images/edas.d88` ― 標準シェル起動ディスク＋ EDAS と EDIS モジュール入り。起動後に `r edas` / `g 4000` で EDAS が使え、`Z` コマンドで逆アセンブルできます（SRC にファイル名、空ならメモリ範囲 FROM/TO、続いて DATA 範囲を聞かれます）
-- `images/fd.d88` ― 標準シェル起動ディスク＋ FDIR／FCOPY／FNEW／MKTOSD／REN／NEWFILE／TVI 入り。CP/M（X1-2D）／FAT12／Hu-BASIC の外来形式ディスクを判定・一覧・コピー・改名・初期化でき、MKTOSD で起動可能 FD を、MKTAPE で起動可能テープを実機上で作成できます（shell.d88 にも収録）
+- `images/fd.d88` ― 標準シェル起動ディスク＋ FDIR／FCOPY／FNEW／MKTOSD／REN／NEWFILE／TVI 入り。CP/M（X1-2D）／FAT12／Hu-BASIC の外来形式ディスクを判定・一覧・コピー・改名・初期化でき、MKTOSD で起動可能 FD を、MKTAPE で起動可能テープを実機上で作成でき、FS1T／MT でテープの保管・操作ができます（MKTAPE は shell.d88 にも収録）
 - `images/uni.d88`／`images/uni2.d88`／`images/uni3.d88` ― Tiny UNI DISK（3枚組）。1枚目は TSCMSH／TSCM／SCED、フィルター系（AWK／SED／GREP／WC／CAT／MORE／LESS）、ファイル・メディア系（REN／NEWFILE／IME 含む）、MDV（漢字表示用 MISAKI8 入り）、EDAS、NEWASM、DISASM とサンプル文書。2枚目は SCC／SCI、TBC／TBI、YAHBI、CALC、MCED、KSCED＋.KJDICT、TAR、S-OS／CP/M ラッパー、PRT（RDBG は1枚目）。3枚目は FS1 ver.1 一式（.FSMVEN／.FS2MOD／.FS2UTL／FSUTIL／PATHRUN）と TSHELL／DIFF／PATCH／RCS／TLINK／SAR 等で、空きが大きく作業盤としても使えます。どれも単体で起動できる全部入り FS1 ディスクです。収録物と入れ替え手順は `docs/uni-disk.md`、手組み用の依存一覧は `docs/disk-inclusion-guide.md`
 - `images/tapeos.cmt` ― テープイメージ（IPL の CMT ブート用）
 - `images/tapeos.wav` ― `tapeos.cmt` を変換した WAV 版です。実機で再生して読み込ませる場合や、WAV のまま扱いたい場合はこちらを使ってください（ビット列は `.cmt` と同一です）

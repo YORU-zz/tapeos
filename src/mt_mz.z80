@@ -1,0 +1,5 @@
+; mt - MZ-80B/K target: same source, IOCS table at
+; 0xC400, over the MZ tape IOCS.  Assemble from tapeos/.
+MT_MZ           equ     1
+
+        include "src/mt.z80"
