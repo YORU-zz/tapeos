@@ -265,7 +265,8 @@ cursor_ret:                             ; shared bare RET: the
 beep_seq:
         db      0, 08eh, 1, 0, 7, 03eh, 8, 00fh
 
-; psg_w: a = register, e = value.
+; psg_w: a = register, e = value. Returns A = E
+; (register number is NOT preserved); BC preserved.
 psg_w:
         push    bc
         ld      bc, PSG_LATCH

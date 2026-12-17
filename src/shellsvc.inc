@@ -1226,10 +1226,10 @@ psg_mute:
         push    de
         ld      e, 0
         ld      a, 8
-        call    psg_w
-        inc     a
-        call    psg_w
-        inc     a
+        call    psg_w                   ; psg_w returns A = E,
+        ld      a, 9                    ; so name each volume
+        call    psg_w                   ; register explicitly
+        ld      a, 10
         call    psg_w
         pop     de
         xor     a                       ; A = 0, carry clear

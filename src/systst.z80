@@ -164,7 +164,7 @@ t_query:
         rst     008h
         db      SYS_SYSVER
         jp      c, fail
-        cp      9                        ; DISP_INFO/GRF_POINT width follow
+        cp      10                       ; RAMDISK limit lifted + RD1
         jp      nz, fail
         call    chk_regs
         jp      c, fail
