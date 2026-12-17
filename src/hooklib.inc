@@ -21,7 +21,7 @@
 ;                 POLLVEC is an address cell, not a
 ;                 JP seat; its query "bottom" is
 ;                 the cell's current value.
-;   4 cursor_hook 036E8h, chain. The seat is a
+;   4 cursor_hook 036B5h, chain. The seat is a
 ;                 ledger seat (台帳席) in the
 ;                 nucleus: a JP the nucleus calls
 ;                 once per CONOUT character. On a
@@ -221,7 +221,7 @@ HOOK_KIND_DECLARED equ  3
 ; runtime address as resource 4 - consumers should
 ; query resource 4 for the address, not assume this
 ; constant is the runtime seat.
-HOOK_CURSOR_SEAT equ    036e8h
+HOOK_CURSOR_SEAT equ    036b5h
 
 hook_name:
         db      "HOOKSV    "            ; 10 bytes

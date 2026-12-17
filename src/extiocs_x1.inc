@@ -316,14 +316,13 @@ mi_z1:
         ld      (mm_blocks), hl
 mi_query:
         ld      hl, (mm_blocks)
-        pop     de
-        pop     bc
         or      a                       ; carry clear
-        ret
+        jr      mi_out
 mi_fail:
+        scf
+mi_out:
         pop     de
         pop     bc
-        scf
         ret
 
 ; ---------------------------------------------------------------
@@ -462,16 +461,14 @@ ms_cp:
         inc     hl
         ld      (hl), d                 ; load address = source
 ms_ok:                                  ; shared with MFREE:
-        pop     hl                      ; both pushed bc/de/hl
-        pop     de
-        pop     bc
-        or      a
-        ret
+        or      a                       ; both pushed bc/de/hl
+        jr      ms_out
 ms_fail:
+        scf
+ms_out:
         pop     hl
         pop     de
         pop     bc
-        scf
         ret
 
 ; ---------------------------------------------------------------
@@ -502,8 +499,14 @@ mfr_fail:
 ; ---------------------------------------------------------------
 mm_magic:
         db      "TMEM"
+        IF      DEFINED NUCLEUS
+mm_blocks equ   0e91bh                  ; granted blocks (0 = none;
+                                        ; shared-cell table hole,
+                                        ; boot-cleared with them)
+        ELSE
 mm_blocks:
-        dw      0                       ; granted blocks (0 = none)
+        dw      0
+        ENDIF
 ; Roadmap 163-S2: the mm_* scratch cells shared with the
 ; front (cmd_mem.inc) are work-RAM equates (machine_x1.inc)
 ; in the separated build; the labels live here only for the

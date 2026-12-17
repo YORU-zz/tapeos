@@ -16,8 +16,8 @@
 # --- IOCS jump-table templates (36 entries x JP = 108 bytes) in the
 # canonical X1 monitor builds. Offset = iocs_template address -
 # LOADADDR, taken from each build's pasmo listing.
-IOCS build/tapeos-shell.bin 6077 fa9539cba1e254a86bb8b4f1f29536aab428f7fcb3aa399482eae44f6c005e0c 108
-IOCS build/tapeos-4800.bin 7209 be77de2696d9bda81a2dc9a5f11a287dc6c96e6137e68dd0aa78fa9ea7473494 108
+IOCS build/tapeos-shell.bin 6026 7e87badb43cb5cc043b6d004110750aefc13c48f6384c6b7408fb571efefe043 108
+IOCS build/tapeos-4800.bin 7174 05fd47a930c7376fea4f096a2b9cba762756e40b87ca0b873fb762327311e60d 108
 
 # --- Interface constants (equates). Values in decimal.
 EQU src/common.inc I_INKEY 0
@@ -174,12 +174,12 @@ HASH c3fd4201c59aa0731501823d80d72199fce13cc985b5def8c214dfb7422056d7 build/gwts
 HASH 0b602cf214faab33526a4a95690a6adafec8bfd198b0072dc27c8ca1fa30012b build/gramsv.bin
 HASH 23214bc1f379aae8b921eb9e652c7be6cf7c25669b4f7402facbacb058e32018 build/rdgtst.bin
 HASH e6ee1a9ccb253209f0809a90e74e219d7c14e31da4eaaa2fb4cfbeecc7da62e7 build/grmtst.bin
-HASH 981e733f9976ba2b2f4409f36ebdc4b9d1a5330a01ad2746e01b077818171dc5 build/fs2mod.bin
-HASH 54341fe9946f005b95a22dbc03f32f791b726b5e2f853c6e6631398edbf02089 build/fs2utl.bin
+HASH 26d0791d5e633b65abb142e6b73f4f11b73c9735d0606af7a2766f7fd9ced2e1 build/fs2mod.bin
+HASH d5fe8915a2eafe2accecb232c65294ca1643ad5cdf13a40079186684afc35c00 build/fs2utl.bin
 HASH b820f671829c0030092c92a24518fa2e993aa61f00b098de804e5bf334102167 build/fsutil.bin
 HASH 144beb6dc74b94d44f76b5beeb929488be183afcafb3df37b62181f59bc50926 build/fs2tst.bin
-HASH ef57f0cb17c2971330bb397f5f92051fe7cfa47bf27bd113de82bf42de9ef12f build/fsmven.bin
-HASH fcf5f12374cd44f9c56f128d486ef7a258f6c8a05e9bb7a07d2eb3c60f250310 build/fsmven-test.bin
+HASH c19d501bcb7164195139d5debec58e5e8cebb4fe8c0cde4d213e41d2ce1e9351 build/fsmven.bin
+HASH 3e318c41b03d0abbc240be931ea4c4aa073b22ae43b9764c0a9ed1cf6098f7e9 build/fsmven-test.bin
 HASH bcf1e91f9d841dfa30004a5a4547752bd54a4a8bcfa27ef8f9e9fa08d6953455 build/fsmtst.bin
 HASH 97bf8c2a12ab25e579f43e0cd65ba08682a6369b3a0bb0c2e94c0a98d9766bd2 build/fsmprf.bin
 HASH a4d9b98b21c2102403b26e4afcf3ceb02e89da6db4e56d30cace20edbbf392ee build/pathrun.bin

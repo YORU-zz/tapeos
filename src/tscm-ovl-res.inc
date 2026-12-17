@@ -411,6 +411,80 @@ ovl_g_done:
         out     (c), a
         ret
 
+; fsm_pb0_res: resident form of fsm_pb0 (the module
+; stub cannot run before ovl_init stages a backing).
+fsm_pb0_res:
+        ld      hl, FSMPB
+        ld      b, 64
+        xor     a
+fpr_z:
+        ld      (hl), a
+        inc     hl
+        djnz    fpr_z
+        ld      a, (CUR_DRV)
+        ld      (FSMPB), a
+        ret
+
+; find_root_res: NAMEBUF name, file_begin done ->
+; (exec_start)/(exec_size) and (tscm_fstart)/
+; (tscm_filelen) set, carry = absent.  Resident
+; bootstrap form: on a ver.1 volume the old
+; directory cannot supply the file, so FIND goes
+; through the FSMOD service (RST 08H 53h) exactly
+; like autoload_v1; the extent is contiguous, so
+; the direct sector reads afterwards are shared.
+find_root_res:
+        call    fs_is_ver1
+        jr      c, frr_v1
+        call    find_entry
+        ret     c
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (exec_start), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (exec_size), de
+        jr      frr_set
+frr_v1:
+        call    fsm_pb0_res
+        ld      hl, NAMEBUF
+        ld      de, FSMPB + 2
+        ld      bc, 10
+        ldir
+        ld      hl, FSMPB + 12
+        ld      b, 6
+        ld      a, 32
+frr_pad:
+        ld      (hl), a
+        inc     hl
+        djnz    frr_pad
+        call    svc_wrap               ; FIND may evict the
+        db      053h                    ; calling overlay module
+        ret     c                      ; (file_find's callers)
+        ld      hl, (FSMPB + 28)        ; size high half
+        ld      a, h
+        or      l
+        jr      nz, frr_big
+        ld      hl, (FSMPB + 22)
+        ld      (exec_start), hl
+        ld      hl, (FSMPB + 26)
+        ld      (exec_size), hl
+frr_set:
+        ld      hl, (exec_start)
+        ld      (tscm_fstart), hl
+        ld      hl, (exec_size)
+        ld      (tscm_filelen), hl
+        or      a
+        ret
+frr_big:
+        scf
+        ret
+
 ; ovl_init: locate .TSCMOVL on the current drive and
 ; stage it (EMM extent, else GRAM, else disk reload).
 ; Any failure leaves ovl_mode = 0; overlay entries
@@ -426,19 +500,12 @@ ovl_init:
         ret     c
         call    file_begin
         ret     c
-        call    find_entry
+        call    find_root_res
         ret     c
-        ld      de, 10
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
-        ld      (ovl_start), de
-        inc     hl
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
-        ld      (ovl_fsize), de
+        ld      hl, (exec_start)
+        ld      (ovl_start), hl
+        ld      hl, (exec_size)
+        ld      (ovl_fsize), hl
         ld      a, (fs_drv)
         ld      (ovl_drv), a
         ; header sector
@@ -477,6 +544,14 @@ ovl_i_chk:
         ; and let it stage the backing (EMM/GRAM/disk).
         ; Keeping the staging code in a module frees
         ; resident room for the cons arena.
+        ; Prewarm EPADR while the seat is still free:
+        ; with FS2MOD resident, EPOOL is evicted, and
+        ; an EPADR reload from inside module 8 (which
+        ; runs in the FSMVEN seat) would make the
+        ; nucleus reload .FSMVEN over the running
+        ; module.  Resident here, the reload is safe;
+        ; module 8 then finds EPOOL already resident.
+        call    C_EPADR
         ld      a, 3
         ld      (ovl_mode), a
         ld      a, 8

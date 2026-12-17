@@ -39,8 +39,10 @@ hv_letter:
 ;            preserves bc.
 parse_hex:
         push    bc
-        ld      de, 0
-        ld      b, 0
+        xor     a
+        ld      d, a
+        ld      e, a
+        ld      b, a
 ph_loop:
         ld      a, (hl)
         call    hexval

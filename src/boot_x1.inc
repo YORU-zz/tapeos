@@ -21,12 +21,12 @@ clr1:
         inc     hl
         djnz    clr1
         ld      (KEYLOGN), a
-        ld      (KBHEAD), a             ; key ring buffer empty (M4)
-        ld      (KBTAIL), a
-        ld      (KBPREV), a
-        ld      (POLLVEC), a            ; polling hook inactive
-        ld      (POLLVEC + 1), a        ; (roadmap 104) and no
-        ld      (GTLIN_ACT), a          ; GETLIN wait in progress
+        ld      hl, KBHEAD              ; KBHEAD..GTLIN_ACT are
+        ld      b, 6                    ; contiguous: key ring
+clrkb:                                  ; empty, POLLVEC inactive
+        ld      (hl), a                 ; (roadmap 104), no GETLIN
+        inc     hl                      ; wait in progress
+        djnz    clrkb
         ld      a, SCRW                 ; text columns: 40 at
         ld      (scr_w), a              ; boot (roadmap 232)
         IF      DEFINED FRONT_SEPARATE
@@ -98,21 +98,20 @@ clrc2:
         ld      hl, dbg_int
         ld      (00039h), hl
         ld      (00066h), a
-        ld      hl, dbg_int
-        ld      (00067h), hl
+        ld      (00067h), hl            ; hl = dbg_int still
         xor     a
         ld      (0ea08h), a             ; fe_tier1 = tier 1 invalid
         ld      (0ea00h), a             ; MB_FLAG = idle
         ld      (0ea01h), a             ; MB_STATE = shell
         ld      (0ea02h), a             ; MB_OLEN = 0
-        ld      a, 'D'
-        ld      (0ea04h), a
-        ld      a, 'B'
-        ld      (0ea05h), a
-        ld      a, 'S'
-        ld      (0ea06h), a
-        ld      a, 'T'
-        ld      (0ea07h), a
+        ld      hl, 0ea04h
+        ld      (hl), 'D'
+        inc     hl
+        ld      (hl), 'B'
+        inc     hl
+        ld      (hl), 'S'
+        inc     hl
+        ld      (hl), 'T' 
         ENDIF
 
         ; --- screen + banner, through the table from the start ---

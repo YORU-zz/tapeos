@@ -171,7 +171,7 @@ rd_tdir:
         ret     c
         ld      hl, DIRBUF
         ld      de, mg_tdir
-        jp      magic_ok
+        jr      magic_ok
 
 ; ent_scan: hl = first entry of DIRBUF, b = 7 entries.
 ent_scan:
@@ -200,12 +200,10 @@ dir_chain_next:
         jr      nz, dcn_bad
         ld      hl, (DIRBUF + 4)
         ld      (w_blk), hl
-        ld      a, (w_guard)
-        dec     a
-        ld      (w_guard), a
+        ld      hl, w_guard
+        dec     (hl)
         jr      z, dcn_bad
-        or      a
-        ret
+        ret                             ; carry clear from or
 dcn_end:
         xor     a
         scf
@@ -237,36 +235,39 @@ fs2_probe:
         ld      hl, 0
         ld      (FS2PB + PB_START + 2), hl
         ld      (FS2PB + PB_SIZE + 2), hl
-        or      a
+        ret                             ; carry clear from v_open
+vo_bad:
+        ld      a, (v_claim)
+        scf
         ret
 v_open:
         xor     a
         ld      (v_claim), a
         ld      a, (FS2PB + PB_DRV)
         cp      2
-        jp      nc, vo_bad
+        jr      nc, vo_bad
         ld      (v_drv), a
         or      a
         ld      de, 32                  ; FD descriptor record
         jr      z, vo_rd
-        ld      de, 0                   ; RAMDISK block 0
+        ld      e, 0                    ; RAMDISK block 0 (d=0)
 vo_rd:
         call    rd_dir
-        jp      c, vo_bad
+        jr      c, vo_bad
         ld      hl, DIRBUF
         ld      de, mg_tosd
         call    magic_ok
-        jp      c, vo_bad
+        jr      c, vo_bad
         ld      a, (DIRBUF + 4)
         cp      3
-        jp      nz, vo_bad
+        jr      nz, vo_bad
         ld      a, (DIRBUF + 5)
         or      a
-        jp      nz, vo_bad              ; +5 must be 0
+        jr      nz, vo_bad              ; +5 must be 0
         ld      a, (DIRBUF + 14)
         and     3
         cp      3
-        jp      nz, vo_bad              ; bit0 + bit1 required
+        jr      nz, vo_bad              ; bit0 + bit1 required
         ld      a, 1
         ld      (v_claim), a            ; claimed from here:
                                         ; failures are broken
@@ -290,21 +291,21 @@ vo_rd:
         ld      de, (v_idx)
         inc     de
         call    rd_idx
-        jp      c, vo_bad
+        jr      c, vo_bad
         ld      hl, IDXBUF
         ld      de, mg_tos1
         call    magic_ok
-        jp      c, vo_bad
+        jr      c, vo_bad
         ld      a, (IDXBUF + 4)
         cp      1
-        jr      nz, vo_bad
+        jp      nz, vo_bad
         ld      hl, IDXBUF + 10         ; total/root high
         ld      b, 2                    ; halves must be 0
 vo_hi:                                  ; (> 16 bits: not us)
         ld      a, (hl)
         inc     hl
         or      (hl)
-        jr      nz, vo_bad
+        jp      nz, vo_bad
         inc     hl
         inc     hl
         inc     hl
@@ -313,7 +314,7 @@ vo_hi:                                  ; (> 16 bits: not us)
         ld      de, (v_cap)
         or      a
         sbc     hl, de
-        jr      nz, vo_bad               ; totals must agree
+        jp      nz, vo_bad               ; totals must agree
         ld      hl, (IDXBUF + 12)
         ld      (v_root), hl
         ld      de, (v_dstart)
@@ -324,7 +325,7 @@ vo_hi:                                  ; (> 16 bits: not us)
         ld      de, (v_cap)
         or      a
         sbc     hl, de
-        jr      nc, vo_bad              ; root past the end
+        jp      nc, vo_bad              ; root past the end
         ; free index first block
         ld      de, (v_idx)
         call    rd_idx
@@ -334,10 +335,6 @@ vo_hi:                                  ; (> 16 bits: not us)
         call    magic_ok                ; TOSG (count checked
         ret     nc                      ; by idx_first)
         jp      vo_bad
-vo_bad:
-        ld      a, (v_claim)
-        scf
-        ret
 
 ; get_dir: hl = PB directory head (0 = root).  Carry = the
 ; head is not a plausible directory block.
@@ -359,7 +356,7 @@ gd_chk:
         ld      de, (v_cap)
         call    cmp_hl_de
         jr      nc, gd_bad              ; head past the end
-        or      a
+        or      a                       ; cmp left carry set
         ret
 gd_bad:
         jp      vo_bad
@@ -406,7 +403,7 @@ nn_chk:
         jr      z, nn_bad
         jr      nn_nx
 nn_sp:
-        ld      c, 1
+        inc     c                       ; past-the-name (nonzero)
 nn_nx:
         inc     hl
         djnz    nn_lp
@@ -499,8 +496,7 @@ fid_cmp:
         ld      de, entcopy
         call    ldir32
         call    ent_to_pb
-        or      a
-        ret
+        ret                             ; carry clear (or a above)
 fid_dif:
         pop     bc
         pop     hl
@@ -514,11 +510,11 @@ fid_nx:
         or      a
         jr      z, fid_absent
         jr      fid_corrupt
-fid_absent:
-        xor     a                       ; A = 0: absent
-        jr      fid_scf
 fid_corrupt:
         ld      a, 1
+        jr      fid_scf
+fid_absent:
+        xor     a                       ; A = 0: absent
 fid_scf:
         scf
         ret
@@ -535,7 +531,7 @@ ent_to_pb:
         ldir
         ld      hl, entcopy + 28
         ld      de, FS2PB + PB_MTIME
-        ld      bc, 4
+        ld      c, 4                    ; b = 0 from the ldir above
         ldir
         ret
 
@@ -569,8 +565,7 @@ fsl_found:
         ld      (e_slot), a
         ld      hl, (w_blk)
         ld      (e_blk), hl
-        or      a
-        ret
+        ret                             ; carry clear (or a above)
 fsl_bad:
         jr      fid_scf
 fsl_extend:
@@ -607,8 +602,7 @@ fsl_extend:
         ; the parent entry's size field is derived data
         ; (chain bytes); it may lag after an extension and
         ; is repaired by REBUILD / the host tool, spec 3.7.2
-        or      a
-        ret
+        ret                             ; carry clear from xor a
 
         ENDIF
 ; write_entry: entcopy -> (e_blk)/(e_slot).  With A = 1 the
@@ -670,9 +664,9 @@ make_entcopy:
         ld      (entcopy + 20), hl
         ld      hl, FS2PB + PB_SIZE
         ld      de, entcopy + 24
-        ld      bc, 4
+        ld      c, 4                    ; b = 0 from ldir16
         ldir
-        jp      stamp_ent
+        jr      stamp_ent
 
         ENDIF
 ; mtime_now: (t_mtime) = FAT-packed RTC time, 0 when the
@@ -766,9 +760,8 @@ load_blk:
 ; idx_next: advance (w_blk) along the chain from the block
 ; in IDXBUF.  Carry set = no further block (or corrupt).
 idx_next:
-        ld      a, (t_idxguard)
-        dec     a
-        ld      (t_idxguard), a
+        ld      hl, t_idxguard
+        dec     (hl)
         jr      z, in_bad               ; chain cycle guard
         ld      hl, (IDXBUF + 10)
         ld      a, h
@@ -849,9 +842,7 @@ ab_fit:
         ld      (ix + 5), h             ; len -= want
         call    save_idx
         ret     c
-        ld      hl, (t_start)
-        or      a
-        ret
+        jr      ab_done
 ab_exact:
         ld      e, (ix + 0)
         ld      d, (ix + 1)
@@ -859,9 +850,9 @@ ab_exact:
         ld      a, c                     ; remove this extent
         call    ext_remove
         ret     c
+ab_done:
         ld      hl, (t_start)
-        or      a
-        ret
+        ret                             ; carry clear from save/remove
 
 ; alloc_max: hl = size of the largest free extent (0 when
 ; the disk is full).  Used by reserve-max ALLOC.
@@ -879,8 +870,10 @@ am_blk:
 am_lp:
         ld      a, c
         call    ext_ptr
-        ld      de, 4
-        add     hl, de
+        inc     hl
+        inc     hl
+        inc     hl
+        inc     hl
         ld      e, (hl)
         inc     hl
         ld      d, (hl)                 ; de = length
@@ -913,8 +906,7 @@ er_loop:
         cp      b
         jr      nc, er_pull             ; removed the last one
         ; shift [slot+1 .. count] left by one extent
-        ld      a, (t_slot)
-        call    ext_ptr
+        call    ext_ptr                 ; a = slot (cp kept it)
         ex      de, hl                  ; de = dest
         ld      hl, 8
         add     hl, de                  ; hl = source
@@ -958,11 +950,9 @@ er_pull:
         call    ext_ptr                 ; hl = tail slot
         ex      de, hl
         ld      hl, FSMSCR + 88
-        ld      bc, 8
-        ldir
-        ld      a, (IDXBUF + 4)
-        inc     a
-        ld      (IDXBUF + 4), a
+        call    ldir8
+        ld      hl, IDXBUF + 4
+        inc     (hl)
         call    save_idx
         ret     c
         ; remove slot 0 from the next block, iterating
@@ -1016,7 +1006,7 @@ free_blocks:
 fb_blk:
         ld      a, (IDXBUF + 4)
         or      a
-        jp      z, fb_next
+        jr      z, fb_next
         ld      b, a
         ld      c, 0
 fb_lp:
@@ -1063,12 +1053,12 @@ fb_notright:
 fb_nx:
         inc     c
         dec     b
-        jp      nz, fb_lp
+        jr      nz, fb_lp
 fb_next:
         ld      hl, (w_blk)
         ld      (t_tailblk), hl
         call    idx_next
-        jp      nc, fb_blk
+        jr      nc, fb_blk
         ; decide by which neighbours exist
         ld      hl, (t_leftblk)
         ld      a, h
@@ -1088,8 +1078,10 @@ fb_next:
         ret     c
         ld      a, (t_rightslot)
         call    ext_ptr
-        ld      de, 4
-        add     hl, de
+        inc     hl
+        inc     hl
+        inc     hl
+        inc     hl
         ld      e, (hl)
         inc     hl
         ld      d, (hl)
@@ -1105,8 +1097,10 @@ fb_growleft:
         ret     c
         ld      a, (t_leftslot)
         call    ext_ptr
-        ld      de, 4
-        add     hl, de                  ; hl = &len
+        inc     hl
+        inc     hl
+        inc     hl
+        inc     hl                      ; hl = &len
         jr      fb_addlen
 fb_noleft:
         ld      hl, (t_rightblk)
@@ -1180,11 +1174,9 @@ ext_insert:
         call    ext_ptr
         ex      de, hl
         ld      hl, FSMSCR + 88
-        ld      bc, 8
-        ldir
-        ld      a, (IDXBUF + 4)
-        inc     a
-        ld      (IDXBUF + 4), a
+        call    ldir8
+        ld      hl, IDXBUF + 4
+        inc     (hl)
         jp      save_idx
 ei_full:
         ld      a, 28
@@ -1199,8 +1191,7 @@ ei_full:
         call    ext_ptr
         ex      de, hl
         ld      hl, FSMSCR + 88
-        ld      bc, 8
-        ldir
+        call    ldir8
         call    save_idx
         ret     c
         jr      ei_carry
@@ -1285,6 +1276,13 @@ ei_shift_n:
 ; Clobbers DIRBUF and FSMSCR.  The target is kept in
 ; (t_refstart); the count in (t_refcnt).
 ; ---------------------------------------------------------------
+sr_done:
+        ld      a, (t_refcnt)
+        or      a
+        ret
+sr_bad:
+        scf
+        ret
 scan_refs:
         ld      (t_refstart), hl
         xor     a
@@ -1292,13 +1290,13 @@ scan_refs:
         ld      (t_viscnt), a
         ld      (t_stkcnt), a
         ld      hl, (v_root)
-        ld      a, 0
+        xor     a
         call    scan_push               ; root at depth 0
         ret     c
 sr_lp:
         ld      a, (t_stkcnt)
         or      a
-        jp      z, sr_done
+        jr      z, sr_done
         dec     a
         ld      (t_stkcnt), a
         call    stk_ptr
@@ -1322,14 +1320,14 @@ sr_vis:
         ld      hl, (w_head)
         or      a
         sbc     hl, de
-        jp      z, sr_bad               ; cycle
+        jr      z, sr_bad               ; cycle
         inc     ix
         inc     ix
         djnz    sr_vis
 sr_new:
         ld      a, (t_viscnt)
         cp      32
-        jp      nc, sr_bad              ; visited table full
+        jr      nc, sr_bad              ; visited table full
         add     a, a
         ld      e, a
         ld      d, 0
@@ -1339,9 +1337,8 @@ sr_new:
         ld      (hl), e
         inc     hl
         ld      (hl), d
-        ld      a, (t_viscnt)
-        inc     a
-        ld      (t_viscnt), a
+        ld      hl, t_viscnt
+        inc     (hl)
         ; walk this directory's chain
         ld      hl, (w_head)
         call    walk_init
@@ -1370,7 +1367,7 @@ sr_ent:
         sbc     hl, de
         pop     hl
         jr      nz, sr_nx2
-        ld      a, (t_refcnt)
+        ld      a, (t_refcnt)           ; hl = entry: keep it
         inc     a
         ld      (t_refcnt), a
         jr      sr_nx2
@@ -1388,12 +1385,12 @@ sr_pushdir:
         ld      a, (t_depth)
         inc     a
         cp      9
-        jr      nc, sr_bad              ; depth over 8
+        jp      nc, sr_bad              ; depth over 8
         push    hl
         ld      hl, (t_start)
         call    scan_push               ; a = depth
         pop     hl
-        jr      c, sr_bad
+        jp      c, sr_bad
 sr_nx2:
         ld      de, 32
         add     hl, de
@@ -1403,14 +1400,7 @@ sr_chain:
         jr      nc, sr_blk
         or      a
         jp      z, sr_lp
-        jr      sr_bad
-sr_done:
-        ld      a, (t_refcnt)
-        or      a
-        ret
-sr_bad:
-        scf
-        ret
+        jp      sr_bad
 
 ; scan_push: hl = head, a = depth.  Stack at FSMSCR+64,
 ; 3 bytes per entry, at most 16 entries.
@@ -1428,13 +1418,11 @@ scan_push:
         inc     hl
         ld      a, (t_pushdep)
         ld      (hl), a
-        ld      a, (t_stkcnt)
-        inc     a
-        ld      (t_stkcnt), a
-        or      a
-        ret
+        ld      hl, t_stkcnt
+        inc     (hl)
+        ret                             ; carry clear from cp
 sp_bad:
-        jr      sr_bad
+        jp      sr_bad
 
 ; cmp_hl_de: compare hl with de, preserving hl.
 cmp_hl_de:
@@ -1529,8 +1517,7 @@ fs2_find:
         call    find_in_dir
         ret     c
         ld      hl, entcopy
-        or      a
-        ret
+        ret                             ; carry clear from find
 
         IF      NOT DEFINED FS2_UTL
 ; fs2_alloc: reserve an extent for PB name in PB dir.
@@ -1568,7 +1555,7 @@ fa_max:
         ld      (t_want), hl
 fa_find:
         call    find_in_dir
-        jp      c, fa_new
+        jr      c, fa_new
         ; existing entry (entcopy, e_blk/e_slot)
         ld      a, (entcopy + 16)
         and     ATTR_DIR | ATTR_RO
@@ -1599,13 +1586,11 @@ fa_reuse_dec:
         ld      a, h
         or      l
         jr      z, fa_fresh             ; empty file: fresh
-        ld      hl, (t_want)
-        ld      de, (st_oldsec)
+        ld      hl, (st_oldsec)
+        ld      de, (t_want)
         or      a
         sbc     hl, de
-        jr      c, fa_reuse_chk
-        jr      z, fa_reuse_chk
-        jr      fa_fresh                ; does not fit
+        jr      c, fa_fresh             ; does not fit
 fa_reuse_chk:
         ld      hl, (st_oldstart)
         call    scan_refs
@@ -1668,8 +1653,7 @@ fa_done:
         call    sec_to_pb_size
         ld      hl, (st_start)
         ld      de, (st_rsec)
-        or      a
-        ret
+        ret                             ; carry clear from sec_to_pb_size
 fa_bad:
         scf
         ret
@@ -1747,8 +1731,7 @@ fc_old:
 fc_done:
         xor     a
         ld      (FS2PB + PB_STATE), a   ; pending state consumed
-        or      a
-        ret
+        ret                             ; carry clear from xor a
 fc_bad:
         scf
         ret
@@ -1852,8 +1835,7 @@ fs2_mkdir:
         ret     c
         ld      hl, (t_newblk)
         call    set_pb_dir
-        or      a
-        ret
+        ret                             ; carry clear (xor in set_pb_dir)
 fm_popbad:
         pop     af
         pop     hl
@@ -1891,7 +1873,7 @@ make_dir_block:
         ld      (ix + 25), 1            ; size 256
         ld      hl, t_mtime
         ld      de, DIRBUF + 32 + 28
-        ld      bc, 4
+        ld      c, 4                    ; b = 0 from pad_sp
         ldir
         ; ".." entry at +64: copy "." and patch name/start
         ld      hl, DIRBUF + 32
@@ -2115,8 +2097,8 @@ fp_comp:
         jr      nc, fp_havecomp
         ld      a, (p_bad)
         or      a
-        jp      nz, fp_bad
-        jp      fp_end
+        jr      nz, fp_bad
+        jr      fp_end
 fp_havecomp:
         ; is there more path after this component?
         ld      hl, (p_ptr)
@@ -2156,8 +2138,7 @@ fp_trailchk:
 fp_store:
         ld      a, b
         ld      (FS2PB + PB_FLAG), a
-        or      a
-        ret
+        ret                             ; carry clear on both paths
 fp_absent:
         or      a
         jr      nz, fp_bad1             ; corrupt
@@ -2246,11 +2227,9 @@ pc_pad:
         ld      a, b
         or      a
         jr      z, pc_validate
-        ld      a, ' '
-pc_padlp:
-        ld      (de), a
-        inc     de
-        djnz    pc_padlp
+        ex      de, hl
+        call    pad_sp
+        ex      de, hl
 pc_validate:
         call    norm_name
         jr      c, pc_bad
@@ -2354,7 +2333,7 @@ ff_geom:
         or      a
         ld      de, 32
         jr      z, ff_zdir
-        ld      de, 0
+        ld      e, 0
 ff_zdir:
         ld      (t_blk), de
         ld      b, 8
@@ -2394,7 +2373,7 @@ ff_zlp:
         or      a
         ld      de, 32
         jr      z, ff_wdesc
-        ld      de, 0
+        ld      e, 0
 ff_wdesc:
         call    wr_dir
         ret     c
@@ -2530,8 +2509,7 @@ fs2_compat_find:
         ld      hl, (entcopy + 18)
         ld      (DIRBUF + 30), hl
         ld      hl, DIRBUF + 16
-        or      a
-        ret
+        ret                             ; carry clear from fs2_find
 cf_bad:
         scf
         ret
@@ -2607,6 +2585,24 @@ fs2_compat_load:
 cl_go:
         ld      hl, (t_ptr)
         ld      (FS2PB + PB_LOAD), hl
+        ; A load into the module seat itself (0D000h-,
+        ; e.g. .EPOOL, which shares the seat) would
+        ; overwrite this module mid-load.  Run a small
+        ; relocatable stub from DIRBUF instead; its
+        ; state lives in registers and FSMSCR cells,
+        ; and the tail sector goes through IDXBUF.
+        ld      a, h
+        and     0f0h
+        cp      0d0h
+        jr      nz, cl_lp
+        ld      hl, cl_stub
+        ld      de, DIRBUF
+        ld      bc, cl_stub_end - cl_stub
+        ldir
+        ld      de, (t_blk)
+        ld      hl, (t_ptr)
+        ld      bc, (entcopy + 24)
+        jp      DIRBUF
 cl_lp:
         ld      a, b
         or      a
@@ -2630,11 +2626,47 @@ cl_tail:
         ld      de, (t_ptr)
         ld      b, 0
         ldir
-        or      a
-        ret
+        ret                             ; carry clear from rd_dir
 cl_bad:
         scf
         ret
+cl_stub:
+        ld      a, b
+        or      a
+        jr      z, cl_stub_tail
+        push    bc
+        push    de
+        push    hl
+        call    DIRBUF + (cl_stub_read - cl_stub)
+cl_stub_chk:
+        pop     hl
+        pop     de
+        pop     bc
+        ret     c
+        inc     de
+        inc     h
+        dec     b
+        jr      cl_stub
+cl_stub_tail:
+        ld      a, c
+        or      a
+        ret     z
+        push    hl
+        ld      hl, IDXBUF
+        call    DIRBUF + (cl_stub_read - cl_stub)
+cl_stub_tchk:
+        pop     de
+        ret     c
+        ld      hl, IDXBUF
+        ld      b, 0
+        ldir
+        ret                             ; carry clear from the read
+cl_stub_read:
+        ld      a, (v_drv)
+        or      a
+        jp      z, C_DREAD2
+        jp      C_RREAD2
+cl_stub_end:
 
 ; restore_reqsize: PB_SIZE = (t_reqsize).
 restore_reqsize:
@@ -2650,8 +2682,7 @@ adv_blk_ptr:
         inc     hl
         ld      (t_blk), hl
         ld      hl, (t_ptr)
-        ld      de, 256
-        add     hl, de
+        inc     h                       ; ptr += 256
         ld      (t_ptr), hl
         ret
 

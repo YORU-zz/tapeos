@@ -11,18 +11,18 @@ shell.d88 で起動してから差し替えて使います。空きは
 
 | 場所 | 内容 |
 |---|---|
-| `/BIN` | DIR、FSUTIL、CAT、GREP、WC、SED、AWK、MORE、LESS、DIFF、PATCH、RCS、TAR、COPY、REN、DEL、REBUILD、NEWFILE、TLINK、SAR、TMAKE、TOUCH、ECHO、TRUE、FALSE、DATE、TIME、CAL、TISH |
+| `/BIN` | TSCM、DIR、FSUTIL、CAT、GREP、WC、SED、AWK、MORE、LESS、DIFF、PATCH、RCS、TAR、COPY、REN、DEL、REBUILD、NEWFILE、TLINK、SAR、TMAKE、TOUCH、ECHO、TRUE、FALSE、DATE、TIME、CAL、TISH |
 | `/LIB` | CLIB.A（CC ライブラリアーカイブ）、STDIO.H、STRING.H、STDLIB.H、MATH.H、SCHEME.H（MATHLIB.A／MATHLIB2.A／SCHEME.A は容量のため未収録。cc.d88／cc2.d88 参照） |
 | `/DOC` | INDEX.MD、GUIDE.MD、REF.MD、KANJI.MD |
 | `/SAMPLE` | SUM.AWK、RE.AWK、DATA.CSV、FRUIT.TXT、FIX.SED、VEG.TXT、KANJI.TXT、PAGE.TXT、HELLO.TSH |
-| ルート | PATHRUN、.SHELL（-x 実行後の前面復元用）、.FSMVEN、.FS2MOD、.FS2UTL、.CFIO、.EPOOL、TSCM、.TSCMOVL、FILER.SCM、OBASE.SCM（ブートストラップ例外、§3.7.6） |
+| ルート | PATHRUN、.SHELL（-x 実行後の前面復元用）、.FSMVEN、.FS2MOD、.FS2UTL、.CFIO、.EPOOL、.TSCMOVL、FILER.SCM、OBASE.SCM（ブートストラップ例外、§3.7.6） |
 
 ## 使い方
 
 1. UNI DISK（uni3.d88 等）か shell.d88 で起動します。
-2. FS1 ver.1 の主張モジュールを常駐させます。標準シェルで
-   `r .fsmven`、`r .fs2mod` と読み込むのが確実です
-   （常駐前は ver.1 ルート自体が読めません）。
+2. 起動時に既定形式（FS1 ver.1）の主モジュールと
+   ユーティリティ・オーバーレイが EMM へ退避されます
+   （interface-spec §3.7.3）。手作業の常駐は不要です。
 3. ディスクを tools.d88 へ差し替えます。
 4. 既定 `PATH=FD0:/BIN;RD0:/BIN` のため、`/BIN` の
    コマンドは裸の名前で引けます。
@@ -46,18 +46,19 @@ TMSH の `r 名前` はルートで見つからない場合に PATHRUN
 - 標準シェル TMSH 単体では階層の中身は見えません
   （`f` はルートのみ）。一覧は DIR の `BIN/` 形式、
   移動・実行は FILER が代替経路です。
-- **DIR の ver.1 一覧（`DIR 0 BIN/`）は現行では
-  `DISK ERROR` になります**（ENUM ユーティリティ
-  .FS2UTL の差し替え読込みが ver.1 データ盤で成立
-  しない既存の消費者問題。ホスト側 `tools/fs1v1 dir`
-  では一覧できます）。
-- **FILER（TSCM）は ver.1 盤上では `ERR 05`
-  （ヒープ枯渇）で起動しません**（FS2MOD 常駐で
-  EPOOL 席が退避され、TSCM のオーバーレイ裏付けと
-  競合する既存問題。FILER 自体は shell.d88 上で
-  動作確認済みです）。
+- 2026-12-17 の実走切り分け・修正で、DIR の `BIN/`
+  一覧（30件）、FILER の階層移動（BIN 30件・LIB・DOC・
+  SAMPLE）と BIN 内プログラム実行・復帰、TOUCH の
+  ver.1 既存ファイル mtime 再刻印と TMAKE の再ビルド
+  判定（最新→TOUCH 後は再ビルド）を確認しています。
+- EMM が無い環境では、起動時退避が成立しないため
+  差し替え先 ver.1 盤でのユーティリティ入口
+  （FORMAT／RENAME／REBUILD／ENUM）は定義済み失敗に
+  なります。また EMM 無しで ver.1 盤から GRAMSV を
+  読む経路は未対応で、GRAM 裏付けが成立しないことが
+  あります。
 - 実機未検証です。エミュレータ（xmil）で PATH 検索・
-  `-x` 実行（ECHO）・候補パス表示を確認しています。
+  `-x` 実行・候補パス表示を確認しています。
 
 自分用の配置を作る場合は、ホスト側 `tools/fs1v1`
 （create／mkdir／put）で ver.1 像を作り、同じ配置に

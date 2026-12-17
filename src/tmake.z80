@@ -1,7 +1,9 @@
 ; tmake.z80 - Tiny Make: dependency-driven rebuilds for
 ; on-machine self-builds (user request 2026-12-15).
-; Body assembled at the resident seat 0xD600 (shared
-; with TSHELL, not concurrent); src/tmakeboot.z80 is
+; Body assembled at the resident seat 0xC600 (inside
+; the TSHELL seat range, not concurrent; below the
+; 0xD000 FSMOD module seat, whose FS2MOD dispatch
+; would otherwise overwrite this body mid-service); src/tmakeboot.z80 is
 ; the 0x4000 relocator stub packed in front of it, so
 ; recipe programs load at 0x4000 and return here.
 ; X1 only in v1. The makefile is read from the current
@@ -44,7 +46,7 @@
 ; PATHRUN -x fallback reloads the TSHELL body into
 ; this seat, so it cannot serve TMAKE in v1; put
 ; the tools on the build disk root). Children
-; that overwrite the seat 0xD600-0xDF7F do not
+; that overwrite the seat 0xC600-0xCF7F do not
 ; return (the TSHELL limitation).
 ;
 ; Assemble from the tapeos/ directory.
@@ -61,10 +63,10 @@ CUR_DRV         equ     0e904h
 DIRBUF          equ     08e00h
 MFBUF           equ     08000h
 MFMAX           equ     0fffh
-SEATEND         equ     0df80h
+SEATEND         equ     0cf80h
 F2PB            equ     0e9c0h
 
-        org     0d600h
+        org     0c600h
         jp      tm_main
 
         include "src/arglib.inc"
@@ -294,6 +296,13 @@ dec_clean:
         ret
 dec_rule:
         ld      (dec_hdr), hl
+        call    lvl_name_ptr            ; de = level name buf
+        ld      a, (de)
+        or      a
+        jr      nz, dec_named
+        ld      hl, (dec_hdr)           ; default target: fill
+        call    copy_token              ; the name from the rule
+dec_named:
         ; stat the target itself
         call    lvl_name_ptr
         ex      de, hl
@@ -302,7 +311,9 @@ dec_rule:
         jr      nc, dec_exists
         xor     a
 dec_exists:
+        push    af                      ; ptr helper clobbers A
         call    lvl_exists_ptr
+        pop     af
         ld      (hl), a
         ; save mtime into level slot
         call    lvl_mtime_ptr
@@ -838,6 +849,9 @@ st_nocwd:
         ld      a, (F2PB + 1)
         and     1
         jr      z, st_missing
+        rst     008h
+        db      053h                    ; FS2_FIND fills mtime
+        ret     c
         ld      hl, F2PB + 32
         ld      de, stat_mtime
         ld      bc, 4

@@ -250,7 +250,13 @@ fsm_gate:       db      0
         IF      NOT DEFINED FRONT_SEPARATE
 fs_nblk:        db      1
         ENDIF
+        IF      DEFINED NUCLEUS
+fs_expblk       equ     0e37fh         ; TNAMEBUF/fw tail hole;
+                                        ; fs_setup writes it
+                                        ; before any read
+        ELSE
 fs_expblk:      db      8
+        ENDIF
         IF      DEFINED NUCLEUS
 fs_dstart       equ     0e2eeh         ; 232 shrink hole cells
 fs_idxrec       equ     0e2f0h         ; (GTLEDIT seat tail)

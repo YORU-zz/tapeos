@@ -10,10 +10,9 @@ kb_pop:
         ld      hl, KBHEAD
         cp      (hl)
         jr      z, kbp_empty
-        ld      hl, KBBUF
-        ld      e, a
-        ld      d, 0
-        add     hl, de
+        ld      hl, KBBUF               ; + tail (<16): the
+        add     a, l                    ; low byte cannot carry
+        ld      l, a
         ld      a, (hl)
         push    af
         ld      a, (KBTAIL)
@@ -63,9 +62,8 @@ kbpl_nobrk:
         jr      z, kbpl_ret             ; ring full: drop newest
         ld      a, (KBHEAD)
         ld      hl, KBBUF
-        ld      e, a
-        ld      d, 0
-        add     hl, de
+        add     a, l
+        ld      l, a
         ld      (hl), b
         ld      a, (kb_tmp)
         ld      (KBHEAD), a
@@ -126,10 +124,9 @@ ki_have:
         ld      a, (KEYLOGN)
         cp      64
         jr      nc, ki_done
-        ld      hl, KEYLOG
-        ld      e, a
-        ld      d, 0
-        add     hl, de
+        ld      hl, KEYLOG              ; + count (<64): no carry
+        add     a, l
+        ld      l, a
         ld      (hl), c
         inc     a
         ld      (KEYLOGN), a
@@ -373,9 +370,10 @@ i_clrscr:
         push    de
         push    hl
         ld      hl, 0
+        push    hl
         ld      de, 2048
         call    clr_range
-        ld      hl, 0                   ; cursor home (cur_y
+        pop     hl                      ; cursor home (cur_y
         ld      (cur_x), hl             ; is cur_x + 1)
         pop     hl
         pop     de

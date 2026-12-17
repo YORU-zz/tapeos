@@ -549,10 +549,13 @@ fpx_wchk:
 ; fixnum where raw byte counts / addresses would not.
 ; Roadmap 69: the file manager's directory model; the
 ; native layer owns the entry format, Scheme owns the UI.
-; GC is collected once up front, then held off while the
-; list is built (the partial list is not a root); on an
-; E_HEAP throw it stays off -- callers re-enable with
-; (gc-mode #t).
+; GC is collected once up front and stays on while the
+; list is built when the caller enabled it: the partial
+; list in dl_list is a GC root, and the entry being
+; consed is reachable from the stack / tmp cells, so a
+; collection mid-scan (FILER entering a 30-entry BIN
+; with the cons bump pointer at the arena end) frees
+; the previous directory instead of throwing E_HEAP.
 ;
 ; (dir-list "PATH") (roadmap 777, FILER side) lists the
 ; named directory instead, directory entries included,
@@ -567,8 +570,10 @@ fpx_wchk:
 ; is #f -- there is no hierarchy to list.
 ;
 ; FS1 ver.1: the directory is enumerated through the
-; FSMOD ENUM service (RST 08H 5Ch) in batches of 16 raw
-; 32-byte entries staged in tscm_loadbuf, following the
+; FSMOD ENUM service (RST 08H 5Ch) in batches of 12 raw
+; 32-byte entries staged in SCRBUF (not tscm_loadbuf:
+; that is IDXBUF, which ENUM's free-block sum rereads,
+; overwriting the first entries), following the
 ; next-index output until it reads FFFFh; the PB
 ; directory field (+18, LE32, 0 = root) is the resolved
 ; head block.  Names are the 16-byte field with trailing
@@ -665,10 +670,8 @@ pdl_gc:
         ld      (dl_gcon), a
         or      a
         jr      z, pdl_go
-        call    gc_collect
-        xor     a
-        ld      (gc_on), a
-pdl_go:
+        call    gc_collect              ; gc stays on: dl_list
+pdl_go:                                 ; is a root (above)
         ld      hl, 0
         ld      (dl_list), hl
         ld      a, (fs_mode)
@@ -826,10 +829,10 @@ pdl_vb:
         ld      de, FSMPB + 18
         ld      bc, 4
         ldir                            ; directory LE32
-        ld      hl, tscm_loadbuf
+        ld      hl, SCRBUF
         ld      (FSMPB + 36), hl        ; entry buffer
         ld      (dl_ptr), hl
-        ld      a, 16
+        ld      a, 12                   ; SCRBUF / 32
         ld      (FSMPB + 26), a         ; capacity, entries
         ld      hl, (dl_idx)
         ld      (FSMPB + 22), hl        ; start index

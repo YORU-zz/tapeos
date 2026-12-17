@@ -169,16 +169,14 @@ rt_store:
         jr      c, rt_bad
         cp      13
         jr      nc, rt_bad
-        pop     hl
-        pop     de
-        pop     bc
         or      a                       ; carry clear
-        ret
+        jr      rt_out
 rt_bad:
+        scf
+rt_out:
         pop     hl
         pop     de
         pop     bc
-        scf
         ret
 
 ; rt_xfer: sub-CPU transaction, e = command, hl = dest for
@@ -289,11 +287,11 @@ psg_w:
 ;   The key is NOT consumed: INKEY still sees it.
 ; ---------------------------------------------------------------
 i_break:
-        ld      a, (brk_flag)
-        push    af
-        xor     a
-        ld      (brk_flag), a
-        pop     af
+        push    hl
+        ld      hl, brk_flag
+        ld      a, (hl)
+        ld      (hl), 0
+        pop     hl
         or      a                       ; carry clear
         ret
 

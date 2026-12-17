@@ -329,9 +329,11 @@ sched_semsig_sat:
 
 ; sched_count: -> B = ready, C = waiting, D = done
 sched_count:
-        ld      bc, 0
-        ld      d, 0
-        ld      e, 0                    ; id (state_ptr keeps
+        xor     a
+        ld      b, a
+        ld      c, a
+        ld      d, a
+        ld      e, a                    ; id (state_ptr keeps
 sched_count_l:                          ; BC/DE)
         ld      a, e
         call    sched_state_ptr

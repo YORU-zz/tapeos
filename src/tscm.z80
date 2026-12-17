@@ -196,16 +196,23 @@ CONS_BASE       equ     08780h
 ; Arena rebalance (2026-12-17, FILER device error):
 ; FILER.SCM on an 84-entry disk died ERR 05 -- atom
 ; 541/550 and string 866/928 after dir-list, while
-; cons had slack.  Cons cap 3067 -> 2850 cells pays
+; cons had slack.  Cons cap 3067 -> 2850 cells paid
 ; for atom 550 -> 600 objects and string 928 ->
-; 1344 bytes (GC maps 600 of the 632-byte gap;
-; cons 2600 broke SHBODY startup, measured).
-CONS_END        equ     0b408h
-GC_MAP_BASE     equ     0b408h
-ATOM_BASE       equ     0b680h
-ATOM_END        equ     0c940h
-STR_BASE        equ     0c940h
-STR_END         equ     0ce80h
+; 1344 bytes (cons 2600 broke SHBODY startup).
+; Second rebalance (2026-12-17, FS1 ver.1 tools disk):
+; FILER entering the 30-entry /BIN died ERR 05 with
+; cons bump 2849/2850, atom 509/600, string
+; 559/1344 -- cons is the wall again, atom/string
+; have the slack.  Cons 2850 -> 3008 cells pays
+; from atom 600 -> 560 and string 1344 -> 1024
+; (both still above the 84-entry measurements
+; 541 / 866; GC maps exactly fill the gap).
+CONS_END        equ     0b680h
+GC_MAP_BASE     equ     0b680h
+ATOM_BASE       equ     0b8c0h
+ATOM_END        equ     0ca40h
+STR_BASE        equ     0ca40h
+STR_END         equ     0ce40h
 CONS_CAP        equ     (CONS_END - CONS_BASE) / 4
 ATOM_CAP        equ     (ATOM_END - ATOM_BASE) / 8
 SCRBUF          equ     0ce80h
@@ -427,7 +434,7 @@ autoload_eval:
 ; as ver.0 (the extent is contiguous).  fs_mode = 3
 ; marks the ver.1 form for the small-script read.
 autoload_v1:
-        call    fsm_pb0
+        call    fsm_pb0_res
         ld      hl, NAMEBUF
         ld      de, FSMPB + 2
         ld      bc, 10
@@ -1007,14 +1014,24 @@ nfs_bad:
         scf
         ret
 
-; file_find: hl = STR name -> hl = entry (DIRBUF), carry
-; clear; or carry set.  Establishes the layer first.
+; file_find: hl = STR name -> hl = entry-like record
+; (+10 start, +12 size), carry clear; or carry set.
+; Establishes the layer first.  find_root_res handles
+; both ver.0 (old directory) and ver.1 (FSMOD FIND on
+; the root) and leaves start/size in the contiguous
+; exec_start/exec_size cells, so the record base is
+; exec_start - 10 and every caller's +10/+12 read
+; keeps its shape on either medium.
 file_find:
         call    name_from_string
         ret     c
         call    file_begin
         ret     c
-        jp      find_entry
+        call    find_root_res
+        ret     c
+        ld      hl, exec_start - 10
+        or      a
+        ret
 
 ; file_read_data: entry in hl -> SCRBUF, (tscm_filelen).
 ; carry = failure (too big for the 4KB buffer / IO error).
@@ -1296,9 +1313,9 @@ cfio_init:
         ld      (tscm_fdest), hl
         ld      hl, 02b00h
         ld      (tscm_fcap), hl
-        call    find_entry
+        call    find_root_res
         jp      c, cfi_free
-        call    file_read_data
+        call    file_read_sectors
         jp      c, cfi_free
         ld      hl, (09000h)
         ld      a, l
@@ -1570,6 +1587,8 @@ gcc_clr:
         ld      hl, (pa_args)
         call    gc_mark
         ld      hl, (sched_root)
+        call    gc_mark
+        ld      hl, (dl_list)           ; dir-list partial list
         call    gc_mark
         ; freshly allocated string bytes (obj_string/intern)
         ld      hl, (gc_root_addr)

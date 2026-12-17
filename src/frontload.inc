@@ -132,18 +132,16 @@ front_evict_emm:
         jr      nz, fem_bad
         ld      a, 1
         ld      (fe_emmok), a
-        pop     hl
-        pop     de
-        pop     bc
         or      a                       ; carry clear
-        ret
+        jr      fem_out
 fem_bad:
         xor     a
         ld      (fe_emmok), a
+        scf
+fem_out:
         pop     hl
         pop     de
         pop     bc
-        scf
         ret
 
 ; ---------------------------------------------------------------
@@ -233,16 +231,14 @@ frs_media:
         ld      (cur_drv), a            ; carry with the saved flags:
         jr      c, frs_fail             ; restore always "succeeded")
 frs_done:
-        pop     hl
-        pop     de
-        pop     bc
         or      a                       ; carry clear
-        ret
+        jr      frs_out
 frs_fail:
+        scf
+frs_out:
         pop     hl
         pop     de
         pop     bc
-        scf
         ret
 
 ; ---------------------------------------------------------------
@@ -384,16 +380,14 @@ mn_pad:
         inc     de
         djnz    mn_pad
 mn_done:
-        pop     hl
-        pop     de
-        pop     bc
         or      a                       ; carry clear
-        ret
+        jr      mn_out
 mn_bad:
+        scf
+mn_out:
         pop     hl
         pop     de
         pop     bc
-        scf
         ret
 
 ; ---------------------------------------------------------------
@@ -536,8 +530,8 @@ front_loaded    equ     0e2e2h         ; 1 = a front is loaded
 fe_prog         equ     0e2e3h
 fe_emmok        equ     0e2e4h         ; 1 = EMM golden copy present
 fe_nblk         equ     0e2f4h         ; RAMDISK eviction start (2B)
-fe_cnt:
-        db      0                       ; EMM block-copy byte counter
+fe_cnt          equ     0e2f6h         ; EMM block-copy byte
+                                        ; counter (hole cell)
 fe_dir          equ     0e367h         ; block-copy direction
                                         ; (rt_buf tail byte;
                                         ; RTGET scratch is not

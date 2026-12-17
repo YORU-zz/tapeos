@@ -1222,19 +1222,15 @@ pt_ch:          db      0
 ; BC/DE/HL preserved.
 psg_mute:
         IF      DEFINED TARGET_X1
-        push    bc
         push    de
         ld      e, 0
-        ld      b, 8
-pm_lp:
-        ld      a, b
+        ld      a, 8
         call    psg_w
-        inc     b
-        ld      a, b
-        cp      11
-        jr      nz, pm_lp
+        inc     a
+        call    psg_w
+        inc     a
+        call    psg_w
         pop     de
-        pop     bc
         xor     a                       ; A = 0, carry clear
         ret
         ELSE
@@ -1355,17 +1351,14 @@ fsm_dispatch:
 ; loader stands on the resident layer; recursion guard):
 ; no claim, A = 0.
 fsm_probe:
-        push    af
+        ld      (fsm_gate), a   ; gate via cell: the
         ld      a, (fsm_loading)
         or      a
         jr      z, fsm_pr_go
-        pop     af
         xor     a
         scf
         ret
 fsm_pr_go:
-        pop     af
-        ld      (fsm_gate), a   ; gate via cell: the
                                 ; trampoline's stack
                                 ; switch clobbers A
         ld      c, FSM_V_PROBE
@@ -1404,11 +1397,9 @@ fsm_tramp:
                                 ; ensure result: test first
         pop     af
         pop     bc
-        ld      hl, fsm_core_tbl
-        push    hl
         ld      a, (fsm_stackflag)
         or      a
-        pop     hl
+        ld      hl, fsm_core_tbl
         jp      nz, FSMVEN_SEAT + 8     ; nested: already
                                         ; on scratch stack
         ; Module loads / seat copies end at 0df80h,
@@ -1474,7 +1465,35 @@ fsm_ensure_veneer:
         ld      de, FSMVEN_SEAT
         ld      bc, fsmven_magic
         ld      ix, 1632
-        jr      fsm_ensure_raw
+        call    fsm_ensure_raw
+        ret     nc
+        ; Seat evicted and this disk cannot supply
+        ; .FSMVEN (FS1 ver.1 old directory is empty):
+        ; restore the veneer's EMM stash (page 51 of
+        ; the FSMD reservation, written at every
+        ; veneer entry). Without EMM the copy reads
+        ; garbage and the magic check fails honestly.
+        ld      bc, 00d00h
+        xor     a
+        out     (c), a                  ; L
+        inc     c
+        ld      a, 030h
+        out     (c), a                  ; M: page 51
+        inc     c
+        ld      a, 3
+        out     (c), a                  ; H
+        inc     c                       ; data port
+        ld      hl, FSMVEN_SEAT
+        ld      de, 1632
+fv_rs_lp:
+        in      a, (c)
+        ld      (hl), a
+        inc     hl
+        dec     de
+        ld      a, d
+        or      e
+        jr      nz, fv_rs_lp
+        jp      fsm_magic_ok
 fsmven_name:
         db      ".FSMVEN   "
 fsmven_magic:
@@ -1551,7 +1570,13 @@ fsm_copy10:
         ldir
         ret
 ; fsm_try_load: one load attempt from (cur_drv), with the
-; entry size/load-address pre-check.
+; entry size/load-address pre-check.  When the resident
+; directory cannot supply the file (an FS1 ver.1 root:
+; .EPOOL / .DBGOVL / .FSMVEN live there on tools.d88),
+; the compat find/load pair supplies the same synthetic
+; entry and load through the mounted module, so the
+; pre-check below is shared by both forms.  The loader
+; routine address rides the stack across the pre-check.
 fsm_try_load:
         call    fs_begin                ; probe is skipped
         ret     c                       ; while fsm_loading,
@@ -1564,7 +1589,26 @@ fsm_try_load:
                                         ; to 1: find_entry
                                         ; below needs it
         call    find_entry
+        jr      c, fsm_tl_compat
+        ld      de, fr_load_byname
+        jr      fsm_tl_push
+fsm_tl_compat:
+        ; FSMOD/FSMVEN files themselves (magic "FSMD" /
+        ; "FSMV") must not take this path: compat
+        ; dispatch needs the veneer and module resident,
+        ; so loading either through compat would recurse.
+        ; Their ensures fall back to the EMM stash
+        ; instead (fsmven ensure_row / page 51).
+        ld      hl, (fsm_ld_magic)
+        ld      a, (hl)
+        cp      'F'
+        scf
+        ret     z
+        call    fsm_compat_find_entry   ; hl = synthetic entry
         ret     c
+        ld      de, fsm_compat_load_entry
+fsm_tl_push:
+        push    de                      ; loader routine (hl = entry)
         ld      de, 12
         add     hl, de                  ; hl = entry + 12 (size)
         ld      e, (hl)
@@ -1576,17 +1620,23 @@ fsm_try_load:
         or      a
         sbc     hl, de                  ; carry if size > cap
         pop     hl
-        ret     c
+        jr      c, fsm_tl_badpop
         ld      e, (hl)
         inc     hl
         ld      d, (hl)                 ; de = recorded load
         ld      hl, (fsm_ld_seat)
         or      a
         sbc     hl, de
-        jr      nz, fsm_ld_bad          ; wrong load address
-        call    fr_load_byname          ; NAMEBUF still set
+        jr      nz, fsm_tl_badpop       ; wrong load address
+        pop     hl                      ; loader routine
+        ld      de, fsm_tl_after
+        push    de
+        jp      (hl)                    ; NAMEBUF still set
+fsm_tl_after:
         ret     c
-        jr      fsm_magic_ok
+        jp      fsm_magic_ok
+fsm_tl_badpop:
+        pop     hl                      ; discard loader routine
 fsm_ld_bad:
         scf
         ret

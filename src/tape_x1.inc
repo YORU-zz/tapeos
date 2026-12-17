@@ -236,20 +236,18 @@ tsd_lp:
         dec     de
         jr      tsd_lp
 tsd_done:
-        ld      a, 1
-        call    tp_ctrl                 ; STOP
-        pop     de
-        pop     hl
-        pop     bc
         and     a
-        ret
+        jr      tsd_out
 tsd_err:
+        scf
+tsd_out:
+        push    af
         ld      a, 1
         call    tp_ctrl                 ; STOP
+        pop     af
         pop     de
         pop     hl
         pop     bc
-        scf
         ret
 
 ; TINF (10): read the tape info block (32 bytes + 2 checksum
@@ -273,20 +271,18 @@ i_tinf:
         ld      de, 34
         call    tp_readblk
         jr      c, tpi_err
-        ld      a, 1
-        call    tp_ctrl                 ; STOP
-        pop     hl
-        pop     de
-        pop     bc
         and     a
-        ret
+        jr      tpi_out
 tpi_err:
+        scf
+tpi_out:
+        push    af
         ld      a, 1
         call    tp_ctrl                 ; STOP
+        pop     af
         pop     hl
         pop     de
         pop     bc
-        scf
         ret
 
 ; TDAT (11): read the tape data block. hl = dest, de = count.
@@ -311,20 +307,18 @@ i_tdat:
         push    de
         call    tp_readblk
         jr      c, tpd_err
-        ld      a, 1
-        call    tp_ctrl                 ; STOP
-        pop     de
-        pop     hl
-        pop     bc
         and     a
-        ret
+        jr      tpd_out
 tpd_err:
+        scf
+tpd_out:
+        push    af
         ld      a, 1
         call    tp_ctrl                 ; STOP
+        pop     af
         pop     de
         pop     hl
         pop     bc
-        scf
         ret
 
 ; tp_shadow_init: capture 8255 port C into the shadow byte
