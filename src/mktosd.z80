@@ -82,7 +82,7 @@ STAGE_END       equ     0d000h  ; X1: below the EPOOL seat
                                 ; 24 KB and MKTOSD itself
                                 ; no longer fit.
         ENDIF
-NFILES          equ     6       ; TOSBODY SHELL + 4 optional
+NFILES          equ     7       ; TOSBODY SHELL + 5 optional
 
         org     04000h
         jp      mk_main
@@ -955,6 +955,8 @@ filetab:
         db      ".EPOOL    "
         dw      0, 0, 0
         db      ".GTLEDIT  "
+        dw      0, 0, 0
+        db      ".HISTMOD  "
         dw      0, 0, 0
         db      ".DBGOVL   "
         dw      0, 0, 0

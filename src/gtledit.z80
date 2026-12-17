@@ -7,7 +7,15 @@
 ; append + backspace line input.
 ;
 ; Seat layout (the file image IS the seat image):
-;   +0  'G','T','L','E'   magic
+;   +0  'G','T','L'       magic (verified by the loader)
+;   +3  hist flag         'E' in the file image; after the
+;                         loader verifies the magic, the
+;                         front owns this byte: 1 = the
+;                         history module is resident (see
+;                         below), 2 = its load failed (do
+;                         not retry at the prompt), other =
+;                         no history. The engine only reads
+;                         it; GETLIN gates on byte +0 alone.
 ;   +4  base (dw)         GETLIN's line buffer (set per call)
 ;   +6  pos  (db)         cursor offset in the line
 ;   +7  len  (db)         current length
@@ -24,9 +32,25 @@
 ; end-of-line cases itself). Printable characters arrive
 ; here only mid-line and are inserted. Entry contract
 ; (guaranteed by GETLIN, the only caller): a is a printable
-; character 20h..7eh or one of the control codes above.
-; 1eh / 1fh (up / down) are reserved for a future shell-side
-; history and are ignored, as are all other control codes.
+; character 20h..7eh or one of the control codes above, plus
+; the history codes below. All other control codes are
+; ignored.
+;
+; Command-line history (2026-12-17): 1eh / 1fh (up / down)
+; recall older / newer lines, and GETLIN calls the engine
+; with 0dh on Enter to commit the finished line. The engine
+; seat (352 bytes, full) holds no history body: when the
+; hist flag (+3) is 1 and the pool-seat history module
+; .HISTMOD is resident at 09000h (magic "HIST" at +3
+; (the engine checks the first three bytes), gate
+; JP at +7 - the module owns the recall/commit logic and
+; the EMM-pool extent the lines live in), the three codes
+; tail-jump to its gate with a = code, b = max length. In
+; every other state (no module, module evicted by another
+; pool-seat module, flag clear) they are ignored, exactly
+; the pre-history behaviour. The seat is the reference; the
+; body lives in the segmented pools (main-memory pool seat
+; for the logic, EMM named extent for the data).
 ;
 ; Repainting is by relative cursor steps (BS via CONOUT, a
 ; LOCATE to the previous row's end at a row wrap), so it is
@@ -51,8 +75,10 @@ g_curx: ds      2
 
 ; ---- entry / dispatch ----
 ge_main:
+        ld      (g_s1), a               ; key/char (insert and
+                                        ; history read it back)
         cp      07fh
-        jr      z, ge_delat             ; DEL: delete at cursor
+        jp      z, ge_delat             ; DEL: delete at cursor
         cp      020h
         jr      c, ge_ctrl
         jp      ge_ins                  ; printable: insert
@@ -71,22 +97,51 @@ ge_ctrl:
         jr      z, ge_delat
         cp      015h
         jr      z, ge_kill
-        ret                             ; 1eh/1fh and others: ignore
+        sub     01eh
+        jr      z, ge_hist               ; 1eh up: recall older
+        dec     a
+        jr      z, ge_hist               ; 1fh down: recall newer
+        cp      00dh - 01fh
+        jr      z, ge_hist               ; 0dh Enter: commit line
+        ret                             ; others: ignore
+
+; ---- history dispatch (1eh / 1fh / 0dh) ----
+; Tail-jump to the .HISTMOD gate when the front has marked
+; the module resident (seat +3 = 1) and it is still there
+; (magic "HIST" at 09003h; another pool-seat module may
+; have evicted it since). Otherwise ignore the code: the
+; pre-history behaviour. b = max length is passed through;
+; the module preserves it, like the rest of the engine.
+ge_hist:
+        ld      a, (GTLED_SEAT + 3)
+        dec     a                       ; 1 = module resident
+        ret     nz
+        ld      hl, (09003h)
+        ld      de, 'H' + 'I' * 256
+        or      a
+        sbc     hl, de
+        ret     nz
+        ld      a, (09005h)
+        cp      'S'
+        ret     nz
+        ld      a, (g_s1)               ; the code (1eh/1fh/0dh)
+        jp      09007h                  ; .HISTMOD gate
 
 ; ---- cursor left (1dh) ----
 ge_left:
-        ld      a, (g_pos)
+        ld      hl, g_pos
+        ld      a, (hl)
         or      a
         ret     z
-        dec     a
-        ld      (g_pos), a
+        dec     (hl)                    ; pos--
         jp      ge_step_l
 
 ; ---- cursor right (1ch): echo the char stepped over ----
 ge_right:
-        ld      a, (g_pos)
-        ld      e, a
-        ld      a, (g_len)
+        ld      hl, g_pos
+        ld      e, (hl)                 ; e = pos
+        inc     hl                      ; (g_len is g_pos + 1)
+        ld      a, (hl)
         cp      e
         ret     z                       ; pos == len
         ld      a, e
@@ -94,7 +149,7 @@ ge_right:
         ld      a, (hl)
         call    C_CONOUT
         ld      hl, g_pos
-        inc     (hl)
+        inc     (hl)                    ; pos++
         ret
 
 ; ---- home (0bh): step left to the line start ----
@@ -107,29 +162,30 @@ ge_home:
 
 ; ---- end (05h ^E): echo through to the line end ----
 ge_endk:
-        ld      a, (g_pos)
-        ld      e, a
-        ld      a, (g_len)
-        cp      e
+        ld      hl, g_pos
+        ld      a, (hl)                 ; pos
+        inc     hl
+        cp      (hl)                    ; pos == len?
         ret     z
         call    ge_right
         jr      ge_endk
 
 ; ---- backspace mid-line (08h with pos < len) ----
 ge_bsmid:
-        ld      a, (g_pos)
+        ld      hl, g_pos
+        ld      a, (hl)
         or      a
         ret     z                       ; pos == 0: nothing
-        dec     a
-        ld      (g_pos), a              ; pos--
+        dec     (hl)                    ; pos--
         call    ge_step_l               ; cursor onto the index
         ; fall into ge_delat with index = pos (already stepped)
 
 ; ---- delete the char at the cursor (04h) ----
 ge_delat:
-        ld      a, (g_pos)
-        ld      d, a                    ; d = index = pos
-        ld      a, (g_len)
+        ld      hl, g_pos
+        ld      d, (hl)                 ; d = index = pos
+        inc     hl
+        ld      a, (hl)                 ; len
         cp      d
         ret     z                       ; pos == len: nothing
         call    ge_shl                  ; delete char at d, len--
@@ -138,20 +194,19 @@ ge_delat:
 
 ; ---- kill to end of line (15h ^U) ----
 ge_kill:
-        ld      a, (g_pos)
-        ld      e, a
-        ld      a, (g_len)
+        ld      hl, g_pos
+        ld      e, (hl)                 ; e = pos
+        inc     hl                      ; hl = g_len
+        ld      a, (hl)                 ; len
         cp      e
         ret     z                       ; pos == len: nothing
         sub     e                       ; count = len - pos
         ld      c, a
-        ld      (g_s2), a
-        ld      a, e
-        ld      (g_len), a              ; len = pos
+        push    bc                      ; save count (and max)
+        ld      (hl), e                 ; len = pos
         ld      hl, 0                   ; 0 = print spaces
         call    ge_puts
-        ld      a, (g_s2)
-        ld      c, a
+        pop     bc                      ; c = count
         jp      ge_steps_l
 
 ; ---- delete the char at index d: shift the tail down, len-- ----
@@ -181,18 +236,19 @@ gshl_n:
         pop     bc                      ; restore max length
         ret
 
-; ---- insert the char in a at pos (mid-line) ----
+; ---- insert the char in g_s1 at pos (mid-line) ----
 ge_ins:
-        ld      (g_s1), a               ; the char
-        ld      a, (g_pos)
-        ld      d, a                    ; d = pos (repaint index)
-        ld      a, (g_len)
+        ld      hl, g_pos
+        ld      d, (hl)                 ; d = pos (repaint index)
+        inc     hl
+        ld      a, (hl)                 ; len
         cp      d
         ret     z                       ; pos == len: not mid-line
         ret     c                       ; pos > len: defensive
         cp      b
         ret     nc                      ; buffer full: drop
         push    bc                      ; save max (b)
+        push    de                      ; save the index (d)
         sub     d                       ; a = len - pos (tail count)
         ld      c, a
         ld      b, 0
@@ -202,9 +258,9 @@ ge_ins:
         pop     de                      ; de = base + len (dst)
         dec     hl                      ; hl = base + len - 1 (src)
         lddr                            ; tail one byte up
+        pop     de                      ; d = index (for ge_rep)
         pop     bc                      ; b = max
-        ld      a, (g_pos)
-        ld      d, a                    ; d = index (for ge_rep)
+        ld      a, d
         call    ge_ptr                  ; hl = base + pos
         ld      a, (g_s1)
         ld      (hl), a                 ; store the char
@@ -221,26 +277,25 @@ ge_ins:
 ; cell) and steps back over it. The cursor ends on the index:
 ; steps back = count - 1 (mode 0) / count + 1 (mode 1).
 ge_rep:
-        ld      (g_s3), a               ; mode
+        ld      e, a                    ; mode (ge_ptr / ge_puts
+                                        ; preserve de)
         ld      a, (g_len)
         sub     d                       ; count = len - index
         ld      c, a
-        ld      (g_s2), a
+        push    bc                      ; save count (and max)
         ld      a, d
         call    ge_ptr                  ; hl = base + index
         call    ge_puts                 ; print count chars
-        ld      a, (g_s2)
-        dec     a
-        ld      c, a                    ; steps = count - 1
-        ld      a, (g_s3)
-        or      a
-        jr      z, grep_st
+        pop     bc                      ; c = count
+        dec     c                       ; steps = count - 1
+        dec     e                       ; mode 1 -> zero
+        jr      nz, grep_st
         ld      a, ' '
         call    C_CONOUT                ; erase the stale cell
         inc     c
         inc     c                       ; steps = count + 1
 grep_st:
-        jp      ge_steps_l
+        jr      ge_steps_l
 
 ; ---- print c chars from hl; hl = 0 prints spaces ----
 ge_puts:
@@ -248,13 +303,11 @@ ge_puts:
         or      a
         ret     z
         ld      a, h
-        or      l
-        jr      z, gput_sp
+        or      l                       ; hl = 0: spaces
+        ld      a, ' '                  ; (ld keeps the flags)
+        jr      z, gput_out
         ld      a, (hl)
         inc     hl
-        jr      gput_out
-gput_sp:
-        ld      a, ' '
 gput_out:
         call    C_CONOUT
         dec     c
@@ -276,7 +329,6 @@ ge_step_l:
         ld      a, (hl)                 ; cur_x
         or      a
         jr      nz, gsl_bs
-        ld      hl, (g_curx)
         inc     hl                      ; cur_y is cur_x + 1
         ld      a, (hl)                 ; cur_y
         dec     a
@@ -296,9 +348,7 @@ ge_ptr:
         inc     h
         ret
 
-g_s1:   ds      1                       ; inserted-char scratch
-g_s2:   ds      1                       ; repaint count scratch
-g_s3:   ds      1                       ; repaint mode scratch
+g_s1:   ds      1                       ; key/char scratch
 
 GTLED_END:
         ; size guard: the smallest seat (PC-8801 / MZ) is 352

@@ -16,8 +16,8 @@
 # --- IOCS jump-table templates (36 entries x JP = 108 bytes) in the
 # canonical X1 monitor builds. Offset = iocs_template address -
 # LOADADDR, taken from each build's pasmo listing.
-IOCS build/tapeos-shell.bin 6026 7e87badb43cb5cc043b6d004110750aefc13c48f6384c6b7408fb571efefe043 108
-IOCS build/tapeos-4800.bin 7174 05fd47a930c7376fea4f096a2b9cba762756e40b87ca0b873fb762327311e60d 108
+IOCS build/tapeos-shell.bin 6023 3e2232e01a4c3903fc6f13ec48136e32b0df5775a383ca0cd48e1dfc3da5b196 108
+IOCS build/tapeos-4800.bin 7173 3cf493412a4995bba3579296e90fb87ad8b60ab8f9d96dec7c737ef99412716a 108
 
 # --- Interface constants (equates). Values in decimal.
 EQU src/common.inc I_INKEY 0
@@ -125,11 +125,11 @@ SIZE build/mnxtst.bin 10240
 HASH cd502cd173f50198015d0e6ca1506b222110afc9b5b55013d7d5e30a3e3e21fe build/fdir.bin
 HASH 5e23f6a70f4d7046e4fa362bbecb7574ea7d236a5baa617def288efeb0dec505 build/fcopy.bin
 HASH 3a30c65379907f2abffd95c6048b6519ce97241f7bed1c631a81b92d8365702c build/fnew.bin
-HASH be746a30dc511797c2cbf4b704c13ed4e6711f37985dc2f096517ec364cf5f12 build/mktosd.bin
-HASH 3e7f10c93404e7d85c152629a49d94d5ea8211818c1a96d884a0c583c726cc1b build/mktosd-pc88.bin
-HASH fa1ea1f179b26a27a2b74e8a4ed8c047d64ec8c316342e8bfaf617ccb3c041db build/mktape.bin
-HASH 4476cef1db3372482b3a6a0276a77aff936fe3dd6d15a092548085a1f032a689 build/mktape-mz80b.bin
-HASH cae7514304bc9179d9b650c9ca4cfa900a9e51499fdafc8e8eeae2593c6cab6c build/mktape-mz80k.bin
+HASH 093d606bec7216ed1430b4161c4ec106ead12a0cbbc50fd4ffde867c566c452b build/mktosd.bin
+HASH 69f52699f86385aaf1618ee163a71b1414ed601f4418f773c2c5a7990056d2a3 build/mktosd-pc88.bin
+HASH f2adbe722f4cb9df106d12466fe6e155b1497d8d170f2993ff74e8d090764bbe build/mktape.bin
+HASH 9b958a0ba6cda4e0e1e35914af23b8ad8a7f1b73a64bcc6cb641d5f293e37e00 build/mktape-mz80b.bin
+HASH 3512ec51fa26d0301888fd35f6fd848d4eee5b20aa44600a8dff854b4fafbda9 build/mktape-mz80k.bin
 HASH 24f4783a644161b2db78cd5ea53552bc560620aa3c0123e7ccaf31ef2e4ac9fb build/soscrn.bin
 HASH 0d9432a378ddcbdaa500f8d50c9a89b6c9894c3278b6954eaba115c85c9227a0 build/sosfil.bin
 HASH 0d6d0bd687a992adcec101e048ff6ce16747e99119e1838f6b436e830ba0c510 build/sostst.bin
@@ -202,3 +202,4 @@ HASH 097806062e04d62446b419ce67fe0e72af8ce30cc91512723781b669610b98b2 build/mnxr
 HASH 647c5e942d6a087dbf9b3794fe6874bac88d59ec6546dafbd4adce607ac8088d build/mnxtst.bin
 SIZE build/scmcore2.bin 2048
 HASH 55aebfa704b5611d4b5ad2240cafe81e247d1ec18f38d92f07370bb36244022b build/scmcore2.bin
+HASH 29a5a61d195fe33e76bf56ca63435698687a10267c37a178a9217e9549f82c4b build/histmod.bin

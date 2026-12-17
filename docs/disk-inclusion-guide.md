@@ -43,6 +43,7 @@ tools-disk.md の既知の問題を参照）。
 | .EPOOL | 0xD000 | EMM プールドライバ | EMM プールなしで起動。プール依存機能（MDV/KSCED の漢字表示、CALC モジュールの同時常駐、TSCM の外来形式アクセス等）が縮小する |
 | .DBGOVL | 0xEFA0 | デバッグスタブ対話部（標準シェル `x` で読込） | `x` が `NO DBGOVL` になりスタブに入れない（常駐核の捕捉・メールボックス署名は残る）。現在ドライブが RAMDISK の時は FD へフォールバックする |
 | .GTLEDIT | 0xE180 | 行内編集エンジン | 行入力が末尾追加＋BS のみになる |
+| .HISTMOD | 0x9000 | コマンドライン履歴モジュール（プール席、.EPOOL と同じディスクに収録） | ↑↓履歴が無効になる（行内編集は継続）。EMM／.EPOOL が無い場合も同様に縮退する |
 
 ## Scheme 系
 
@@ -151,7 +152,7 @@ tools-disk.md の既知の問題を参照）。
 | RAYDEMO | RAYDEMO（0x4000）のみ。bf16 ライブラリは `src/bf16.inc` として組み込み済みで、表は実行時に生成する | 付随ファイル依存なし。グラフィック面が無い／層呼出し失敗時はテキスト陰影表示へ縮退。fd.d88 に収録（2026-12-17 に uni3.d88 から移動）（shell.d88 は満杯のため未収録） |
 | WICS / WICSC | WICS（0x4000）＋WICSC（0x4000）＋SAMPLE.WIC＋.CFIO（0x9000、ファイル入出力用） | .CFIO が無いディスクでは WICS は対話と自己検証のみ、WICSC は自己検証のみで、ファイル実行・コンパイルは失敗します。生成プログラムはランタイム込み単体で、ファイル入出力を使う場合のみ .CFIO が要ります。fd.d88 に収録（2026-12-17 に uni3.d88 から移動）（shell.d88 は満杯のため未収録） |
 | HOOKSV / HOOKTST | HOOKSV（0x4000 インストーラ、常駐体は MM プール）/ HOOKTST（0x4000） | HOOKSV は単体で完結（要 `n i`）。HOOKTST は HOOKSV 導入後に実行する。fd.d88 に収録（2026-12-17 に uni3.d88 から移動） |
-| JCON / JCONTST | JCON（0x4000 インストーラ、常駐体は MM プール）/ JCONTST（0x4000） | JCON は HOOKSV 必須（無いと導入拒否）。フォント／辞書は共有 EMM 割当て MDVFONT／.KJDICT の再利用のみでファイル読み込み未実装のため、SKK 変換と実グリフには MDV／KSCED 系ディスクで先に割当てを作る必要がある。IME 併用時は HOOKSV→JCON→IME→JCON 再導入の順（IME は uni3.d88 にも収録。.KJDICT／.MISAKI8 は未収録） |
+| JCON / JCONTST | JCON（0x4000 インストーラ、常駐体は MM プール）/ JCONTST（0x4000） | JCON は HOOKSV 必須（無いと導入拒否）。フォント／辞書は共有 EMM 割当て MDVFONT／.KJDICT の再利用のみでファイル読み込み未実装のため、SKK 変換と実グリフには MDV／KSCED 系ディスクで先に割当てを作る必要がある。IME 併用時は HOOKSV→JCON→IME→JCON 再導入の順（IME は uni3.d88 にも収録。.KJDICT／.MISAKI8 は未収録）。JCONTST は容量都合で 2026-12-17 に uni3.d88 から fd.d88 へ移動 |
 | HDDRV / HDDTST | HDDRV（0x4000 インストーラ、常駐体は MM プール）/ HDDTST（0x4000） | HDDRV は単体で完結（要 `n i`）。SASI HDD デバイス（xmil コア、`XMIL_HDD_IMAGE`）が無い環境では `NO HDD`。HDDTST は HDDRV 導入後、FS1 ver.1 整形済みイメージ接続時に実行する（末尾3ブロック破壊）。fd.d88 に収録（2026-12-17 に uni3.d88 から移動） |
 | MMLDRV / MMLTST | MMLDRV（0x4000 インストーラ、常駐体は MM プール8ブロック）/ MMLTST（0x4000） | MMLDRV は単体で完結（要 `n i`）。導入時に駆動モードを自動選択し、CTC（turbo系）が応答すれば割込み駆動、無ければポーリング駆動になる。MMLTST は MMLDRV 導入後に実行する。fd.d88 に収録（2026-12-17 に uni3.d88 から移動） |
 | MATCH3 | MATCH3（0x4000） | 単体で完結。MMLDRV 常駐時のみ音楽（BGM＋効果音）、無ければ無音。PCG 定義可否で表示が切り替わる（素のX1は代替グリフ）。fd.d88 に収録（2026-12-17 に uni3.d88 から移動） |

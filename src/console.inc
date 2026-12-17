@@ -15,10 +15,11 @@ kb_pop:
         ld      l, a
         ld      a, (hl)
         push    af
-        ld      a, (KBTAIL)
-        inc     a
+        ld      hl, KBTAIL
+        inc     (hl)
+        ld      a, (hl)
         and     00fh
-        ld      (KBTAIL), a
+        ld      (hl), a
         pop     af
         or      a                       ; codes are never 0
         ret
@@ -56,7 +57,8 @@ kbpl_nobrk:
         ld      a, (KBHEAD)
         inc     a
         and     00fh
-        ld      (kb_tmp), a             ; next head candidate
+        ld      c, a                    ; next head candidate
+                                        ; (c = prev code, spent)
         ld      hl, KBTAIL
         cp      (hl)
         jr      z, kbpl_ret             ; ring full: drop newest
@@ -65,7 +67,7 @@ kbpl_nobrk:
         add     a, l
         ld      l, a
         ld      (hl), b
-        ld      a, (kb_tmp)
+        ld      a, c
         ld      (KBHEAD), a
 kbpl_ret:
         pop     hl
@@ -121,15 +123,15 @@ ki_wait:
         jr      z, ki_wait              ; same key held: keep waiting
 ki_have:
         ld      c, a                    ; c = key code
-        ld      a, (KEYLOGN)
+        ld      hl, KEYLOGN
+        ld      a, (hl)
         cp      64
         jr      nc, ki_done
+        inc     (hl)                    ; count++
         ld      hl, KEYLOG              ; + count (<64): no carry
         add     a, l
         ld      l, a
         ld      (hl), c
-        inc     a
-        ld      (KEYLOGN), a
 ki_done:
         ld      a, c
         pop     hl
@@ -259,7 +261,11 @@ i_crlf:
 ; state (base/pos/len) lives in the seat, see gtledit.z80.
 ; Without the engine this is exactly the classic append +
 ; backspace input (pos never leaves the line end). At the
-; line end 7fh acts as backspace, as does 08h.
+; line end 7fh acts as backspace, as does 08h. Up / down
+; (1eh / 1fh) recall command-line history and Enter commits
+; the line to it, both through the engine's dispatch to the
+; pool-seat .HISTMOD module when that is resident; without
+; it they are ignored (see gtledit.z80 / histmod.z80).
 ;   hl = buffer, b = max chars -> a = length, buffer
 ;   0-terminated, hl = buffer on return.
 i_getlin:
@@ -271,12 +277,14 @@ i_getlin:
         ld      (GTLED_SEAT + 6), hl    ; pos = 0, len = 0
 gl_loop:
         IF      DEFINED HAS_POLLHOOK
-        ld      a, 1                    ; roadmap 104: tell the
-        ld      (GTLIN_ACT), a          ; polling modules that
-        ld      a, (cur_x)              ; GETLIN is waiting, and
-        ld      (GTLIN_X), a            ; where the cursor cell
-        ld      a, (cur_y)              ; is (the BLINK module
-        ld      (GTLIN_Y), a            ; draws there)
+        ld      hl, GTLIN_ACT           ; roadmap 104: tell the
+        ld      (hl), 1                 ; polling modules that
+        inc     hl                      ; GETLIN is waiting, and
+        ld      a, (cur_x)              ; where the cursor cell
+        ld      (hl), a                 ; is (the BLINK module
+        inc     hl                      ; draws there; ACT/X/Y
+        ld      a, (cur_y)              ; are consecutive cells,
+        ld      (hl), a                 ; spec 2.9)
         ENDIF
         call    C_KEYIN
         IF      DEFINED HAS_POLLHOOK
@@ -338,15 +346,13 @@ gl_bsend:
         call    C_PRTMSG                ; BS, space, BS
         jr      gl_loop
 gl_edit:
-        push    af                      ; save the key code: the
+        ld      c, a                    ; save the key code (the
+                                        ; engine clobbers c)
         ld      a, (GTLED_SEAT)         ; magic test clobbers a
         cp      'G'
-        jr      nz, gl_eno              ; no engine: ignore
-        pop     af                      ; restore the key code
-        call    GTLED_SEAT + 10         ; engine entry (a = code)
-        jr      gl_loop
-gl_eno:
-        pop     af
+        ld      a, c                    ; restore the key code
+        call    z, GTLED_SEAT + 10      ; engine entry (a = code);
+                                        ; no engine: ignore
         jr      gl_loop
 gl_bsseq:
         db      008h, ' ', 008h, 0
@@ -356,9 +362,15 @@ gl_enter:
         ld      e, a
         ld      d, 0
         add     hl, de                  ; hl = base + len
-        ld      (hl), 0                 ; terminate
+        ld      (hl), d                 ; terminate
+        ld      a, (GTLED_SEAT)         ; engine resident?
+        cp      'G'
+        ld      a, 00dh                 ; history commit code:
+        call    z, GTLED_SEAT + 10      ; the engine forwards it
+                                        ; to .HISTMOD when that
+                                        ; is resident (gtledit.z80)
         call    C_CRLF
-        ld      a, e                    ; a = length
+        ld      a, (GTLED_SEAT + 7)     ; a = length
         pop     hl
         pop     de
         pop     bc

@@ -89,6 +89,11 @@ shell_loop:
         call    seq_take
         jr      c, seq_dispatch
 shell_prompt:
+        IF      DEFINED EMMPOOL
+        call    hist_ensure             ; reload .HISTMOD if a
+                                        ; pool-seat module evicted
+                                        ; it (history, below)
+        ENDIF
         ld      hl, msg_prompt
         call    C_PRTMSG
         ld      hl, LINEBUF
@@ -216,19 +221,127 @@ gl_boot:
         ld      hl, gl_name
         call    parse_name              ; NAMEBUF = "GTLEDIT"
         call    SVC_FS_LOAD
-        ret     c                       ; no engine: classic input
+        jr      c, gl_hist              ; no engine: classic input
         ld      hl, GTLED_SEAT
-        ld      de, gl_name             ; "GTLE" is the name's head
+        ld      de, gl_name + 1         ; "GTLE" past the dot
         ld      b, 4
 glb_vlp:
         ld      a, (de)
         cp      (hl)
-        ret     nz                      ; not the engine: ignore it
+        jr      nz, gl_hist             ; not the engine: ignore it
         inc     hl
         inc     de
         djnz    glb_vlp
         ld      hl, cur_x
         ld      (GTLED_SEAT + 8), hl    ; engine's cur_x pointer
+gl_hist:
+        IF      DEFINED EMMPOOL
+        call    hist_ensure
+        ENDIF
         ret
 gl_name:
         db      ".GTLEDIT", 0
+
+        IF      DEFINED EMMPOOL
+; ---------------------------------------------------------------
+; hist_ensure (command-line history, 2026-12-17): make the
+; pool-seat history module .HISTMOD resident and mark the
+; GTLEDIT seat flag (+3) 1, so the engine dispatches up /
+; down / Enter to it (see gtledit.z80 / histmod.z80). Called
+; at boot (gl_boot) and at every prompt: another pool-seat
+; module (SCMCORE, CFIO, EDIS, GRAMSV, GWDRV) evicts it, and
+; the prompt reload restores history with the lines intact
+; in their EMM extent. Silent in every failure state.
+; Guards, in order: no engine, no history; already resident,
+; just mark; the EMM pool is made resident here at the prompt
+; (EPADR reload), never from inside GETLIN - that reload
+; would overwrite a running TISH body at 0D600h, so the
+; module pauses history while the pool is evicted instead.
+; A pool-absent failure latches as flag 3 (cheap resident
+; re-check only, so a data disk is not seeked every prompt;
+; history resumes when the pool is loaded again, e.g. by Z).
+; A previous load failure latches (flag 2) so a
+; data disk without .HISTMOD is not seeked at every prompt
+; (swap back to a system disk and reboot to retry); live
+; resident stages (HOOKSV/JCON/IME/RMM bodies in the pool,
+; hook_pool_live) and an initialised main-memory pool
+; ("TMEM" directory at 09000h) are never overwritten - the
+; check repeats at the next prompt, so history starts once
+; they are turned off.
+; ---------------------------------------------------------------
+hist_ensure:
+        ld      a, (GTLED_SEAT)
+        cp      'G'
+        ret     nz                      ; no engine: no history
+        ld      hl, (09003h)            ; module magic "HIST"
+        ld      de, 'H' + 'I' * 256
+        or      a
+        sbc     hl, de
+        jr      nz, he_load
+        ld      a, (09005h)
+        cp      'S'
+        jr      nz, he_load
+        jr      he_mark                 ; resident: mark + pool
+he_load:
+        ld      a, (GTLED_SEAT + 3)
+        cp      2
+        ret     z                       ; load failed before: latch
+        call    hook_pool_live          ; live resident stages?
+        ret     c                       ; yes: never overwrite
+        ld      hl, (09000h)            ; main-memory pool live?
+        ld      de, 'T' + 'M' * 256
+        or      a
+        sbc     hl, de
+        jr      nz, he_go
+        ld      hl, (09002h)
+        ld      de, 'E' + 'M' * 256
+        or      a
+        sbc     hl, de
+        ret     z                       ; "TMEM": pool directory
+he_go:
+        ld      hl, he_name
+        call    parse_name              ; NAMEBUF = "HISTMOD"
+        call    SVC_FS_LOAD             ; to its recorded 09000h
+        jr      c, he_fail
+        ld      hl, (09003h)            ; verify the magic
+        ld      de, 'H' + 'I' * 256
+        or      a
+        sbc     hl, de
+        jr      nz, he_fail
+        ld      a, (09005h)
+        cp      'S'
+        jr      nz, he_fail
+he_mark:
+        ld      a, (GTLED_SEAT + 3)
+        cp      3
+        jr      z, he_poolck            ; pool absent latch:
+                                        ; cheap resident check
+                                        ; only, no EPADR retry
+        ld      a, 1                    ; mark the seat, then
+        ld      (GTLED_SEAT + 3), a     ; make the EMM pool
+        call    C_EPADR                 ; resident (reloads
+        ret     nc                      ; EPOOL if FS2MOD
+        ld      a, 3                    ; evicted it; the module
+        ld      (GTLED_SEAT + 3), a     ; never reloads it from
+        ret                             ; inside GETLIN, where
+                                        ; TISH may be running)
+he_poolck:
+        ld      a, (0d000h)             ; EPOOL seat version
+        dec     a
+        ret     nz
+        ld      a, (0ec40h)             ; EP_STATE magic "EP"
+        cp      'E'
+        ret     nz
+        ld      a, (0ec41h)
+        cp      'P'
+        ret     nz
+        ld      a, 1                    ; pool is back (Z etc.)
+        ld      (GTLED_SEAT + 3), a
+        ret
+he_fail:
+        ld      a, 2                    ; latch: no prompt retry
+        ld      (GTLED_SEAT + 3), a
+        ret
+he_name:
+        db      ".HISTMOD", 0
+        ENDIF

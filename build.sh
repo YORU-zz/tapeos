@@ -260,6 +260,12 @@ PASMO="$PASMO" python3 tools/mkreloc "$(basename "$KCFG_NUCLEUS_SRC")" machine_x
 "$PASMO" --equ IOCS_BASE=0e400h \
     --equ GTLED_SEAT=$(python3 tools/address_ledger get gtledit-x1) \
     src/gtledit.z80 build/gtledit-x1.bin
+# HISTMOD command-line history module (2026-12-17): pool-seat
+# module at 09000h the GTLEDIT engine dispatches up/down/Enter
+# to; the lines live in the EMM named extent .HISTORY. Packed
+# beside .EPOOL below (without the pool it degrades to no
+# history, so disks without .EPOOL do not carry it).
+"$PASMO" src/histmod.z80 build/histmod.bin build/histmod.lst
 "$PASMO" src/tapeos_4800.z80 build/tapeos-4800.bin build/tapeos-4800.lst
 "$PASMO" src/edas.z80 build/edas.bin build/edas.lst
 "$PASMO" src/del.z80 build/del.bin build/del.lst
@@ -1114,12 +1120,17 @@ python3 tools/mkd88 build/bootstub.bin build/shell.d88 0x2000 0x2000 full tp=1c
 # (device-descriptor growth overflowed the 1280-record
 # cap); the destructive test programs remain on fd.d88,
 # fsmod-test.d88 and uni3.d88.
+# KANJI.TXT sample moved off shell.d88 (command-line
+# history: .HISTMOD + front growth overflowed the cap by
+# one record); the sample remains on the UNI set and
+# tools.d88.
 python3 tools/putfiles build/shell.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/init.bin .INIT 0x4000 \
     src/INITRC INITRC 0 \
     build/epool.bin .EPOOL 0xd000 \
+    build/histmod.bin .HISTMOD 0x9000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
     build/dbgovl.bin .DBGOVL 0xefa0 \
     build/scmcore.bin .SCMCORE 0x9000 \
@@ -1139,7 +1150,6 @@ python3 tools/putfiles build/shell.d88 --fs1 \
     build/grep.bin GREP 0x4000 \
     src/VEG.TXT VEG.TXT 0 \
     build/wc.bin WC 0x4000 \
-    src/KANJI.TXT KANJI.TXT 0 \
     build/tar.bin TAR 0x4000 \
     build/rmm.bin RMM 0x4000 \
     build/blink.bin BLINK 0x4000 \
@@ -1258,6 +1268,7 @@ python3 tools/putfiles build/fd.d88 --fs1 \
     build/cfiotst.bin CFIOTST 0x4000 \
     build/imetest.bin IMETEST 0x4000 \
     build/systst.bin SYSTST 0x4000 \
+    build/jcontst.bin JCONTST 0x4000 \
     build/rdgtst.bin RDGTST 0x4000
 # FSMOD frame proof image (spec 3.7.3): product nucleus
 # and front, test-registry veneer, test module/program.
@@ -1303,6 +1314,7 @@ python3 tools/putfiles build/mdv.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/epool.bin .EPOOL 0xd000 \
+    build/histmod.bin .HISTMOD 0x9000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
     build/dbgovl.bin .DBGOVL 0xefa0 \
     build/mdv.bin MDV 0x4000 \
@@ -1324,6 +1336,7 @@ python3 tools/putfiles build/calc.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/epool.bin .EPOOL 0xd000 \
+    build/histmod.bin .HISTMOD 0x9000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
     build/dbgovl.bin .DBGOVL 0xefa0 \
     build/calc.bin CALC 0x4000 \
@@ -1355,6 +1368,7 @@ python3 tools/putfiles build/tinybasic.d88 --fs1 \
     build/tbiovl3.bin .TBIOVL3 0xC800 \
     build/tbiovl4.bin .TBIOVL4 0xD800 \
     build/epool.bin .EPOOL 0xd000 \
+    build/histmod.bin .HISTMOD 0x9000 \
     build/scmcore.bin .SCMCORE 0x9000 \
     build/scmcore2.bin .SCMCORE2 0xc800 \
     build/cfio.bin .CFIO 0x9000 \
@@ -1380,6 +1394,7 @@ python3 tools/putfiles build/smallc.d88 --fs1 \
     build/sciovl4.bin .SCIOVL4 0xC800 \
     build/sciovl5.bin .SCIOVL5 0xD000 \
     build/epool.bin .EPOOL 0xd000 \
+    build/histmod.bin .HISTMOD 0x9000 \
     build/scmcore.bin .SCMCORE 0x9000 \
     build/scmcore2.bin .SCMCORE2 0xc800 \
     build/cfio.bin .CFIO 0x9000 \
@@ -1421,6 +1436,7 @@ python3 tools/putfiles build/cc.d88 --fs1 \
     build/fs2mod.bin .FS2MOD 0xd000 \
     build/fs2utl.bin .FS2UTL 0xd000 \
     build/epool.bin .EPOOL 0xd000 \
+    build/histmod.bin .HISTMOD 0x9000 \
     build/cfio.bin .CFIO 0x9000 \
     build/hooksv.bin HOOKSV 0x4000 \
     build/cc/CC CC 0x4000 \
@@ -1468,6 +1484,7 @@ python3 tools/putfiles build/cc2.d88 --fs1 \
     build/fs2mod.bin .FS2MOD 0xd000 \
     build/fs2utl.bin .FS2UTL 0xd000 \
     build/epool.bin .EPOOL 0xd000 \
+    build/histmod.bin .HISTMOD 0x9000 \
     build/cfio.bin .CFIO 0x9000 \
     build/hooksv.bin HOOKSV 0x4000 \
     build/cc/MATHLIB2.A MATHLIB2.A 0 \
@@ -1593,6 +1610,7 @@ python3 tools/putfiles build/uni.d88 --fs1 \
     build/init.bin .INIT 0x4000 \
     src/INITRC INITRC 0 \
     build/epool.bin .EPOOL 0xd000 \
+    build/histmod.bin .HISTMOD 0x9000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
     build/dbgovl.bin .DBGOVL 0xefa0 \
     build/tscmsh.bin TSCMSH 0x4000 \
@@ -1640,6 +1658,7 @@ python3 tools/putfiles build/uni2.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/epool.bin .EPOOL 0xd000 \
+    build/histmod.bin .HISTMOD 0x9000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
     build/dbgovl.bin .DBGOVL 0xefa0 \
     build/tscm.bin TSCM 0x4000 \
@@ -1665,8 +1684,6 @@ python3 tools/putfiles build/uni2.d88 --fs1 \
     build/excalc.bin .EXCALC 0 \
     build/exsfx.bin .EXCSFX 0 \
     build/exclay.bin .EXCLAY 0 \
-    src/SAMPLE SAMPLE 0 \
-    src/SAMPLE.CSV SAMPLE.CSV 0 \
     src/filer.scm FILER.SCM 0 \
     src/obase.scm OBASE.SCM 0 \
     build/cc/COBASE COBASE 0x4000 \
@@ -1700,11 +1717,17 @@ python3 tools/putfiles build/uni2.d88 --fs1 \
 # moved to fd.d88; the PATHRUN return trampoline then
 # overflowed it by 1 more, so HELLO.TSH came off disk 3
 # (still on tools.d88 /SAMPLE).
+# Command-line history (.HISTMOD + front growth) then
+# overflowed disk 2 by 2 records, so the CALC samples
+# SAMPLE/SAMPLE.CSV came off disk 2 (still on calc.d88).
+# The same growth overflowed disk 3 by 3 records, so
+# JCONTST (proof) moved disk 3 -> fd.d88.
 python3 tools/mkd88 build/bootstub.bin build/uni3.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles build/uni3.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/epool.bin .EPOOL 0xd000 \
+    build/histmod.bin .HISTMOD 0x9000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
     build/dbgovl.bin .DBGOVL 0xefa0 \
     build/fsmven.bin .FSMVEN 0xefa0 \
@@ -1765,7 +1788,6 @@ python3 tools/putfiles build/uni3.d88 --fs1 \
     build/mmltst.bin MMLTST 0x4000 \
     build/match3.bin MATCH3 0x4000 \
     build/jcon.bin JCON 0x4000 \
-    build/jcontst.bin JCONTST 0x4000 \
     build/ime.bin IME 0x4000 \
     build/width.bin WIDTH 0x4000 \
     build/resctl.bin RESCTL 0x4000 \

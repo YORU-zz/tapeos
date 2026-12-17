@@ -1,0 +1,401 @@
+; histmod.z80 - HISTMOD: command-line history module
+; (2026-12-17, user memo: "a few lines of command-line
+; history"). TOSD file ".HISTMOD", load 09000h (the
+; main-memory pool seat, the SCMCORE / CFIO / GRAMSV
+; pattern), X1 classic only.
+;
+; Why a pool-seat module: the history logic (~400 bytes)
+; fits nowhere resident - the GTLEDIT seat is 352/352, the
+; nucleus 9210/9216, the EPOOL driver 3830/3968 (all
+; measured). So the layers are: the GTLEDIT engine seat
+; holds only the reference (a resident flag at seat +3 and
+; the dispatch), this module in the main-memory pool
+; segment holds the logic, and the lines themselves live
+; in the EMM segment as the named pool extent ".HISTORY"
+; (NMADR ENSURE, kind 1; spec 2.8). GRAM is not used: its
+; layer is ownership-only (GRAMSV) and the plane is a
+; visible, single-owner resource. When the module is
+; evicted by another pool-seat module (SCMCORE, CFIO,
+; EDIS, GRAMSV, GWDRV), history pauses - the engine's
+; magic check fails and up/down/Enter are ignored - and
+; the front reloads this file at the next prompt (unless
+; live resident stages or the main-memory pool occupy the
+; seat; see shell.inc). The extent survives eviction, so
+; the lines themselves are not lost. Without EPOOL/EMM
+; (NMADR defined failure) every call degrades to a no-op.
+;
+; Gate contract (called only by the GTLEDIT engine):
+;   +0  jp hs_install     exec entry (r .HISTMOD / INITRC
+;                         resident line): already resident
+;                         by the load, just returns
+;   +3  "HIST"            magic the engine checks
+;   +7  jp hist_key       a = 1eh up / 1fh down / 0dh
+;                         commit, b = GETLIN max length.
+;                         Preserves b; clobbers a, c, de, hl.
+;                         Seat state (base/pos/len) is read
+;                         and, on recall, rewritten at
+;                         GTLED_SEAT +4/+6/+7.
+;   +24 "HIST"            pool header ID (spec 2.13), so
+;                         loaders judge the occupant
+;
+; Extent layout (one 237-byte block at payload offset 0,
+; read whole into DIRBUF+16, modified, written back; the
+; FS layer never trusts DIRBUF across calls and the EMM
+; driver itself borrows DIRBUF[0..15], so the staging
+; starts at +16):
+;   +0  "HI" magic, +2 count (0..4), +3 head (next write
+;       slot), +4 browse (0 = current line, 1..count =
+;       that many steps back), +5..7 reserved
+;   +8  stash: len + up to 40 chars (the line being
+;       edited when up was first pressed; down past the
+;       newest slot restores it)
+;   +49 slot i (i = 0..3): len + up to 46 chars, 47
+;       bytes each, ring order by head
+; Four lines of up to 46 chars: the standard shell's line
+; is at most 40, so shell commands always fit. A longer
+; line (TISH/TSCMSH) is not committed, recall of a slot
+; longer than the current GETLIN max is refused, and up
+; is refused while the current line exceeds the 40-char
+; stash. Consecutive duplicates are committed once.
+; Every GETLIN line is committed on Enter, including
+; program prompts - history is a GETLIN-layer feature,
+; so TMSH, TISH and TSCMSH all share the same lines.
+;
+; Assemble from the tapeos/ directory:
+;   pasmo src/histmod.z80 build/histmod.bin
+
+IOCS            equ     0e400h
+C_CONOUT        equ     IOCS + 3 * 2
+C_EPADR         equ     IOCS + 3 * 34
+C_NMADR         equ     IOCS + 3 * 35
+GTLED_SEAT      equ     0e180h
+DIRBUF          equ     0e500h
+HS_BLK          equ     DIRBUF + 16     ; block staging (237 B)
+HS_STASH        equ     HS_BLK + 8
+HS_SLOT0        equ     HS_BLK + 49
+HS_SLOTSIZE     equ     47
+HS_MAXLEN       equ     46
+HS_STASHLEN     equ     40
+HS_SLOTS        equ     4
+
+        org     09000h
+        jp      hs_install              ; +0 exec entry
+        db      "HIST"                  ; +3 magic
+        jp      hist_key                ; +7 engine gate
+        ds      24 - 10                 ; gate header padding
+        db      "HIST"                  ; +24 pool header ID
+        db      0                       ; +28 destructive flag
+        db      1                       ; +29 pool header version
+        dw      0                       ; +30 reserved
+                                        ; +32 module code
+
+hs_install:
+        ret                             ; resident by the load
+
+; hist_key: a = 1eh / 1fh / 0dh, b = max length.
+hist_key:
+        push    af                      ; the code
+        ld      a, b
+        ld      (hs_max), a
+        ; Pool resident? NMADR/EPADR would lazy-reload the
+        ; EPOOL driver into 0D000h when FS2MOD evicted it,
+        ; and that reload overwrites a running TISH body
+        ; (seat 0D600h). History pauses instead; the front
+        ; re-ensures the pool at the TMSH prompt.
+        ld      a, (0d000h)             ; EP_VERSION at table
+        dec     a                       ; head: 1 = EPOOL seat
+        jp      nz, hs_retpop
+        ld      a, (0ec40h)             ; EP_STATE magic "EP"
+        cp      'E'
+        jp      nz, hs_retpop
+        ld      a, (0ec41h)
+        cp      'P'
+        jp      nz, hs_retpop
+        ld      hl, hs_name
+        ld      a, 1                    ; kind 1 = EMM pool
+        ld      de, 1                   ; 1 block (256 >= 237)
+        call    hs_nm_ensure            ; hl = head page
+        jp      c, hs_retpop            ; no pool: degrade
+        ld      (hs_desc), hl           ; descriptor start page
+        xor     a
+        call    hs_xf                   ; read the block
+        ld      hl, (HS_BLK)
+        ld      de, 'H' + 'I' * 256
+        or      a
+        sbc     hl, de
+        jr      z, hs_clamp
+        ld      hl, 'H' + 'I' * 256     ; fresh extent: init
+        ld      (HS_BLK), hl            ; (slots are gated by
+        xor     a                       ; count = 0)
+        ld      hl, HS_BLK + 2
+        ld      (hl), a                 ; count
+        inc     hl
+        ld      (hl), a                 ; head
+        inc     hl
+        ld      (hl), a                 ; browse
+hs_clamp:
+        ld      hl, HS_BLK + 2          ; clamp count/head/
+        ld      a, (hl)                 ; browse to range (a
+        cp      HS_SLOTS + 1            ; foreign or damaged
+        jr      c, hs_cl1               ; extent must not send
+        ld      a, HS_SLOTS             ; the slot arithmetic
+        ld      (hl), a                 ; out of the staging)
+hs_cl1:
+        inc     hl
+        ld      a, (hl)
+        and     HS_SLOTS - 1
+        ld      (hl), a
+        inc     hl
+        ld      a, (hl)
+        cp      HS_SLOTS + 1
+        jr      c, hs_dispatch
+        xor     a
+        ld      (hl), a
+hs_dispatch:
+        pop     af                      ; the code
+        cp      00dh
+        jr      z, hs_commit
+        cp      01eh
+        jr      z, hs_up
+        ; fall into hs_down (1fh; the engine sends no other)
+
+; ---- down (1fh): recall the newer line, or the stash ----
+hs_down:
+        ld      a, (HS_BLK + 4)         ; browse
+        or      a
+        jp      z, hs_ret               ; not browsing
+        dec     a
+        ld      (HS_BLK + 4), a
+        or      a
+        jr      nz, hs_dn1
+        ld      hl, HS_STASH            ; back to the line
+        call    hs_show                 ; being edited
+        jp      hs_write
+hs_dn1:
+        call    hs_browse
+        jp      hs_write
+
+; ---- up (1eh): recall the older line ----
+hs_up:
+        ld      a, (HS_BLK + 2)         ; count
+        or      a
+        jp      z, hs_ret               ; no history yet
+        ld      a, (HS_BLK + 4)         ; browse
+        or      a
+        jr      nz, hs_up2
+        ld      a, (GTLED_SEAT + 7)     ; current len: stash it
+        cp      HS_STASHLEN + 1
+        jp      nc, hs_ret              ; too long to stash
+        ld      (HS_STASH), a
+        or      a
+        jr      z, hs_up2
+        ld      c, a
+        ld      b, 0
+        ld      hl, (GTLED_SEAT + 4)    ; base
+        ld      de, HS_STASH + 1
+        ldir
+hs_up2:
+        ld      a, (HS_BLK + 4)         ; browse
+        ld      hl, HS_BLK + 2
+        cp      (hl)                    ; browse >= count?
+        jr      nc, hs_ret              ; oldest already shown
+        inc     a
+        ld      (HS_BLK + 4), a
+        call    hs_browse
+        jr      hs_write
+
+; hs_browse: show the slot browse steps back from head.
+; A slot longer than the GETLIN max is refused and browse
+; reverts one step (the up path; on the down path the
+; target was shown earlier in this session at the same
+; max, so it always fits).
+hs_browse:
+        ld      a, (HS_BLK + 3)         ; head
+        ld      hl, HS_BLK + 4
+        sub     (hl)                    ; head - browse
+        and     HS_SLOTS - 1
+        call    hs_slot                 ; hl = staging slot
+        ld      a, (hl)                 ; slot len
+        push    hl
+        ld      hl, hs_max
+        cp      (hl)
+        pop     hl
+        jr      c, hs_show              ; len < max
+        jr      z, hs_show              ; len == max
+        ld      hl, HS_BLK + 4          ; too long: revert
+        dec     (hl)
+        ret
+
+; ---- commit (0dh): record the finished line ----
+hs_commit:
+        xor     a
+        ld      (HS_BLK + 4), a         ; browse = 0
+        ld      a, (GTLED_SEAT + 7)     ; len
+        or      a
+        jr      z, hs_write             ; empty: not recorded
+        cp      HS_MAXLEN + 1
+        jr      nc, hs_write            ; too long: not recorded
+        ld      c, a                    ; c = len
+        ld      a, (HS_BLK + 2)         ; count
+        or      a
+        jr      z, hs_cm1
+        ld      a, (HS_BLK + 3)         ; newest slot =
+        dec     a                       ; (head - 1) & 3
+        and     HS_SLOTS - 1
+        call    hs_slot                 ; hl = staging slot
+        ld      a, (hl)
+        cp      c
+        jr      nz, hs_cm1
+        inc     hl
+        ld      de, (GTLED_SEAT + 4)    ; base
+        ld      b, c
+hs_cm0:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, hs_cm1
+        inc     hl
+        inc     de
+        djnz    hs_cm0
+        jr      hs_write                ; consecutive duplicate
+hs_cm1:
+        ld      a, (HS_BLK + 3)         ; head slot
+        call    hs_slot
+        ld      (hl), c                 ; len
+        inc     hl
+        ex      de, hl
+        ld      hl, (GTLED_SEAT + 4)    ; base
+        ld      b, 0                    ; bc = len
+        ldir
+        ld      hl, HS_BLK + 2          ; count (cap 4), then
+        ld      a, (hl)                 ; head advances
+        cp      HS_SLOTS
+        jr      nc, hs_cm2
+        inc     (hl)
+hs_cm2:
+        inc     hl                      ; head
+        ld      a, (hl)
+        inc     a
+        and     HS_SLOTS - 1
+        ld      (hl), a
+        ; fall into hs_write
+
+hs_write:
+        ld      a, 1
+        call    hs_xf                   ; write the block back
+        jr      hs_ret
+hs_retpop:
+        pop     af
+hs_ret:
+        ld      a, (hs_max)             ; preserve b (engine
+        ld      b, a                    ; contract)
+        ret
+
+; hs_slot: a = slot index -> hl = staging slot address.
+; Preserves bc.
+hs_slot:
+        ld      hl, HS_SLOT0
+        or      a
+        ret     z
+        ld      de, HS_SLOTSIZE
+hs_sl1:
+        add     hl, de
+        dec     a
+        jr      nz, hs_sl1
+        ret
+
+; hs_show: hl = staging line (len byte + chars). Erase the
+; current line through the engine's own home + kill keys
+; (relative-step repaint, wrap-safe), then copy and print
+; the recalled line and leave pos = len at its end.
+hs_show:
+        push    hl
+        ld      a, (hs_max)
+        ld      b, a
+        ld      a, 00bh                 ; home
+        call    GTLED_SEAT + 10
+        ld      a, 015h                 ; kill to end of line
+        call    GTLED_SEAT + 10
+        pop     hl
+        ld      a, (hl)                 ; new len
+        ld      de, GTLED_SEAT + 6
+        ld      (de), a                 ; pos = new len
+        inc     de
+        ld      (de), a                 ; len = new len
+        or      a
+        ret     z
+        ld      b, a
+        inc     hl                      ; chars
+        ld      de, (GTLED_SEAT + 4)    ; base
+hs_sh1:
+        ld      a, (hl)
+        ld      (de), a
+        inc     hl
+        inc     de
+        call    C_CONOUT                ; preserves bc/de/hl
+        djnz    hs_sh1
+        ret
+
+; hs_nm_ensure: NMADR table entry 1 (ENSURE) with the
+; caller's hl = name, a = kind, de = size in blocks.
+; -> hl = head page (kind 1), carry set = no service.
+hs_nm_ensure:
+        push    hl
+        push    de
+        push    af
+        call    C_NMADR                 ; hl = name table
+        jr      c, hs_nm_fail
+        ld      de, 4                   ; entry 1 word at +4
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl                  ; hl = ENSURE entry
+        pop     af                      ; a = kind
+        pop     de                      ; de = size
+        ex      (sp), hl                ; hl = name, entry stacked
+        ret                             ; jump to ENSURE
+hs_nm_fail:
+        pop     af
+        pop     de
+        pop     hl
+        scf
+        ret
+
+; hs_xf: a = 0 read / 1 write the 237-byte block between
+; the extent (descriptor hs_desc, head page preset by the
+; caller) and the DIRBUF staging, through EPADR entries
+; 8/9. Failure is silent: the caller proceeds on staging
+; contents and the next call retries (degrade, not crash).
+hs_xf:
+        push    af
+        call    C_EPADR                 ; hl = pool table
+        jr      c, hs_xf_fail
+        ld      de, 18                  ; entry 8 (read) at +18
+        pop     af
+        or      a
+        jr      z, hs_xf_go
+        inc     de
+        inc     de                      ; entry 9 (write) at +20
+hs_xf_go:
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl                  ; hl = entry
+        push    hl
+        ld      hl, hs_desc
+        ret                             ; jump entry, hl = desc
+hs_xf_fail:
+        pop     af
+        ret
+
+hs_name:
+        db      ".HISTORY  "            ; 10-byte ledger name
+hs_max:
+        db      0
+hs_desc:
+        dw      0                       ; +0 start page (preset)
+        dw      237                     ; +2 byte count
+        dw      HS_BLK                  ; +4 memory address
+        dw      0                       ; +6 extent offset
+        dw      0, 0, 0, 0              ; +8 flags/trigger/rsvd

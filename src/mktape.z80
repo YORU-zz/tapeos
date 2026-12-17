@@ -95,7 +95,7 @@ C_TDAT          equ     IOCS_BASE + 3 * 11
 C_TWINF         equ     IOCS_BASE + 3 * 12
 C_TWDAT         equ     IOCS_BASE + 3 * 13
 C_TCTRL         equ     IOCS_BASE + 3 * 14
-NPROG           equ     5       ; table capacity
+NPROG           equ     6       ; table capacity
 
         org     04000h
         jp      mk_main
@@ -168,6 +168,10 @@ mk_build:
         call    stage_file
         ld      hl, fname_gtledit
         ld      de, name_gtledit
+        xor     a
+        call    stage_file
+        ld      hl, fname_histmod
+        ld      de, name_histmod
         xor     a
         call    stage_file
         ld      hl, fname_mktape
@@ -956,6 +960,8 @@ name_epool:
         db      ".EPOOL       "
 name_gtledit:
         db      ".GTLEDIT     "
+name_histmod:
+        db      ".HISTMOD     "
 name_mktape:
         db      "MKTAPE       "
 fname_tosbody:
@@ -966,6 +972,8 @@ fname_epool:
         db      ".EPOOL    "
 fname_gtledit:
         db      ".GTLEDIT  "
+fname_histmod:
+        db      ".HISTMOD  "
 fname_mktape:
         db      "MKTAPE    "
 
