@@ -17,7 +17,22 @@
 ;   G 4000 [0|1] NAME   edit NAME (drive 0=FD,
 ;                       1=RAMDISK, default FD;
 ;                       a missing file starts
-;                       empty as [New])
+;                       empty as [New]).  NAME may
+;                       be a device descriptor /
+;                       path (FD0:/BIN/FOO, RD0:FOO,
+;                       BIN/FOO): on an FS1 ver.1
+;                       volume it resolves through
+;                       FS2_PATH in that drive's
+;                       cwd; on a ver.0 / legacy
+;                       volume only a root name
+;                       (<= 10 chars, optionally
+;                       FD0:/RD0:-prefixed) works.
+;                       The same form is accepted
+;                       at the FILE? prompt and by
+;                       :e / :w [name]; :w with no
+;                       name rewrites the opened
+;                       path.  Paths are at most
+;                       47 characters.
 ;   G 4000              prompt for drive and file
 ;                       (empty file = scratch)
 ; Argument form follows roadmap 82: the file named
@@ -38,14 +53,22 @@
 ; u again redoes. Yank is one line (yy), p/P paste
 ; it below/above as whole lines.
 ;
-; Files: native formats only (TOSD legacy / FS1 /
-; RAMDISK) through the embedded fs1prog layer, the
-; COPY write pattern: reserve a fresh extent,
-; write the sectors, commit the entry, then free
-; the replaced extent (FS1) or advance next-free
-; (legacy, never migrated). A damaged FS1 index
-; (mode 2) is refused. Load accepts LF and CRLF;
-; save writes LF. The load address of an existing
+; Files: native formats only (TOSD legacy / FS1
+; ver.0 / FS1 ver.1 / RAMDISK).  Ver.0 and legacy
+; go through the embedded fs1prog layer, the COPY
+; write pattern: reserve a fresh extent, write the
+; sectors, commit the entry, then free the
+; replaced extent (FS1) or advance next-free
+; (legacy, never migrated).  Ver.1 goes through
+; the FS2 services (fs2cons.inc f2_path, FSMPB at
+; 0e9c0h): read by the resolved start/size, write
+; by ALLOC (no-reuse) + raw sectors + COMMIT, the
+; COPY/TOUCH pattern; a failed sector write
+; reclaims the reservation with FS2_REBUILD.
+; Directories and read-only files are refused by
+; the module.  A damaged FS1 ver.0 index (mode 2)
+; is refused. Load accepts LF and CRLF; save
+; writes LF. The load address of an existing
 ; file is preserved; a new file gets 0.
 ;
 ; The screen width follows the console mode
@@ -72,6 +95,7 @@ ROWS            equ     23              ; text rows
         jp      tvi_main
 
         include "src/fs1prog.inc"
+        include "src/fs2cons.inc"
         include "src/arglib.inc"
         include "src/veropt.inc"
 
@@ -128,9 +152,8 @@ tv_argdrv:
 tv_argname:
         ld      a, (argi)
         call    arg_nth                 ; hl = name
-        call    parse_name
+        call    parse_spec
         jp      c, tv_badname
-        call    name_from_buf
         call    load_file
         jp      c, tv_loaderr           ; message printed
         jp      tv_loop
@@ -153,14 +176,13 @@ tv_pfile:
         ld      hl, msg_fileq
         call    C_PRTMSG
         ld      hl, linebuf
-        ld      b, 32
+        ld      b, 47
         call    C_GETLIN
         or      a
         jp      z, tv_loop              ; scratch buffer
         ld      hl, linebuf
-        call    parse_name
+        call    parse_spec
         jp      c, tv_badname
-        call    name_from_buf
         call    load_file
         jp      c, tv_loaderr
 tv_loop:
@@ -191,24 +213,220 @@ tv_badname:
 tv_loaderr:
         ret                             ; load_file printed
 
-; name_from_buf: NAMEBUF -> fname, hasname = 1
-name_from_buf:
+; parse_spec: hl = file specification text (one
+; token, ended by space / TAB / NUL) -> fpath
+; (NUL-terminated, at most 47 chars) and fname
+; (the last component, upper-cased, space-padded
+; to 10, truncated for display), hasname = 1.
+; Carry set = empty, over-long, a control byte, a
+; trailing separator (a directory), or an
+; unsupported device descriptor (XXn: other than
+; FD0:/RD0:).  Whether a path is usable at all
+; depends on the volume form, so load_file /
+; save_file re-validate for ver.0 (spec_root).
+parse_spec:
+        ld      de, fpath
+        ld      c, 0                    ; length
+ps_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, ps_end
+        cp      ' '
+        jr      z, ps_end
+        cp      09h
+        jr      z, ps_end
+        cp      020h
+        jp      c, ps_bad               ; control bytes
+        cp      07fh
+        jp      z, ps_bad               ; DEL
+        ld      a, c
+        cp      47
+        jp      nc, ps_bad              ; too long
+        ld      a, (hl)
+        ld      (de), a
+        inc     hl
+        inc     de
+        inc     c
+        jr      ps_lp
+ps_end:
+        xor     a
+        ld      (de), a
+        ld      a, c
+        or      a
+        jr      z, ps_bad               ; empty
+        ; unsupported descriptor?  [A-Z][A-Z][0-9]:
+        ld      a, c
+        cp      4
+        jr      c, ps_comp              ; too short
+        ld      a, (fpath + 3)
+        cp      ':'
+        jr      nz, ps_comp
+        ld      a, (fpath + 2)
+        cp      '0'
+        jr      z, ps_desc0
+        cp      '1'
+        jr      c, ps_comp              ; not a digit:
+        cp      '9' + 1                 ; a plain name
+        jr      nc, ps_comp             ; with a colon
+        jr      ps_bad                  ; FD1: etc.
+ps_desc0:
+        ld      hl, fpath
+        call    spec_drv                ; FD0:/RD0: ?
+        jp      c, ps_bad               ; HD0: etc.
+ps_comp:
+        ; fname = last component (after / \ or the
+        ; descriptor colon), upper-cased, padded
+        ld      hl, fname
+        ld      b, 10
+        ld      a, ' '
+ps_pd:
+        ld      (hl), a
+        inc     hl
+        djnz    ps_pd
+        ld      hl, fpath               ; find the last
+        ld      de, fpath               ; component start
+ps_sc:
+        ld      a, (hl)
+        or      a
+        jr      z, ps_cpy
+        inc     hl
+        cp      '/'
+        jr      z, ps_sep
+        cp      05ch
+        jr      z, ps_sep
+        cp      ':'
+        jr      nz, ps_sc
+        ; a colon only separates as part of the
+        ; leading descriptor (position 3)
+        push    hl
+        ld      de, fpath + 4
+        or      a
+        sbc     hl, de
+        pop     hl
+        jr      nz, ps_sc
+ps_sep:
+        ld      d, h
+        ld      e, l                    ; component start
+        jr      ps_sc
+ps_cpy:
+        ex      de, hl                  ; hl = component
+        ld      a, (hl)
+        or      a
+        jr      z, ps_bad               ; trailing sep
+        ld      de, fname
+        ld      b, 10
+ps_cl:
+        ld      a, (hl)
+        or      a
+        jr      z, ps_ok
+        call    upcase
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    ps_cl
+ps_ok:
+        ld      a, 1
+        ld      (hasname), a
+        or      a
+        ret
+ps_bad:
+        scf
+        ret
+
+; spec_drv: hl = text -> a = drive 0/1 and carry
+; clear when it starts with FD0: / RD0: (case
+; folded); carry set otherwise.  hl preserved.
+spec_drv:
+        push    hl
+        ld      a, (hl)
+        call    upcase
+        cp      'F'
+        jr      z, sd_fd
+        cp      'R'
+        jr      nz, sd_no
+        ld      b, 1
+        jr      sd_rest
+sd_fd:
+        ld      b, 0
+sd_rest:
+        inc     hl
+        ld      a, (hl)
+        call    upcase
+        cp      'D'
+        jr      nz, sd_no
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jr      nz, sd_no
+        inc     hl
+        ld      a, (hl)
+        cp      ':'
+        jr      nz, sd_no
+        ld      a, b
+        pop     hl
+        or      a
+        ret
+sd_no:
+        pop     hl
+        scf
+        ret
+
+; spec_resolve_drv: a descriptor prefix in fpath
+; selects (fs_drv); a bare spec keeps it.
+spec_resolve_drv:
+        ld      hl, fpath
+        call    spec_drv
+        ret     c
+        ld      (fs_drv), a
+        ret
+
+; spec_root: for a ver.0 / legacy volume, fpath
+; must be a plain root name (an FD0:/RD0: prefix
+; is stripped).  -> NAMEBUF / fname set by
+; parse_name, carry set = not a root name (a
+; path separator, or over 10 chars).
+spec_root:
+        ld      hl, fpath
+        call    spec_drv
+        jr      c, sr_go
+        ld      de, 4
+        add     hl, de                  ; past FD0:
+sr_go:
+        push    hl
+sr_sc:
+        ld      a, (hl)
+        or      a
+        jr      z, sr_ok
+        cp      '/'
+        jr      z, sr_bad
+        cp      05ch
+        jr      z, sr_bad
+        inc     hl
+        jr      sr_sc
+sr_ok:
+        pop     hl
+        call    parse_name              ; -> NAMEBUF
+        ret     c
         ld      hl, NAMEBUF
         ld      de, fname
         ld      bc, 10
         ldir
-        ld      a, 1
-        ld      (hasname), a
+        or      a
+        ret
+sr_bad:
+        pop     hl
+        scf
         ret
 
 ; ---------------------------------------------------------------
 ; file load / save (fs1prog layer, COPY pattern)
 ; ---------------------------------------------------------------
 
-; load_file: fname on (fs_drv) -> TEXT. Missing file
+; load_file: fpath -> TEXT. Missing file
 ; = empty buffer, [New] message. carry = fatal
-; (no TOSD disk, damaged index, too big, I/O error),
-; message printed.
+; (no TOSD disk, damaged index, too big, I/O error,
+; a path on a ver.0 volume, a directory), message
+; printed.
 load_file:
         xor     a
         ld      (fexists), a
@@ -219,15 +437,17 @@ load_file:
         ld      (top), hl
         ld      (dirty), a
         ld      (uvalid), a
+        call    spec_resolve_drv
+        ld      a, (fs_drv)
+        call    f2_is_ver1              ; carry = ver.0
+        jp      nc, lf_ver1
+        call    spec_root               ; root name only
+        jp      c, lf_badname
         call    fs_begin
         jp      c, lf_notosd
         ld      a, (fs_mode)
         cp      2
         jp      z, lf_damaged
-        ld      hl, fname
-        ld      de, NAMEBUF
-        ld      bc, 10
-        ldir
         call    find_entry
         jp      c, lf_new
         ld      de, 10
@@ -246,6 +466,7 @@ load_file:
         inc     hl
         ld      d, (hl)
         ld      (fload), de
+lf_sizechk:
         ld      hl, (fsize)
         ld      de, TMAX + 1
         or      a
@@ -289,11 +510,49 @@ lf_done:
         ld      (msgptr), hl
         or      a
         ret
+; FS1 ver.1 load: resolve fpath (cwd-aware);
+; absent (A = 0) is the [New] case, a malformed
+; path / missing parent (A = 1) is an error.
+lf_ver1:
+        ld      hl, fpath
+        ld      a, (fs_drv)
+        call    f2_path
+        jr      nc, lfv_have
+        or      a
+        jp      z, lf_new               ; absent: [New]
+        jp      lf_ioerr
+lfv_have:
+        ld      a, (F2PB + F2_FLAG)
+        and     2
+        jp      nz, lf_isdir            ; directory
+        ld      a, (F2PB + F2_DRV)
+        ld      (fs_drv), a
+        ld      a, (F2PB + F2_SIZE + 2)
+        ld      hl, F2PB + F2_SIZE + 3
+        or      (hl)
+        jp      nz, lf_toobig           ; >= 64 KB
+        ld      a, (F2PB + F2_START + 2)
+        ld      hl, F2PB + F2_START + 3
+        or      (hl)
+        jp      nz, lf_ioerr            ; start past 16 bit
+        ld      hl, (F2PB + F2_START)
+        ld      (fstart), hl
+        ld      hl, (F2PB + F2_SIZE)
+        ld      (fsize), hl
+        ld      hl, (F2PB + F2_LOAD)
+        ld      (fload), hl
+        jp      lf_sizechk
 lf_new:
         ld      hl, msg_newfile
         ld      (msgptr), hl
         or      a
         ret
+lf_badname:
+        ld      hl, msg_badname
+        jp      lf_err
+lf_isdir:
+        ld      hl, msg_isdir
+        jp      lf_err
 lf_notosd:
         ld      hl, msg_notosd
         jp      lf_err
@@ -363,9 +622,10 @@ sc_done:
         ld      (tlen), hl
         ret
 
-; save_file: TEXT -> fname on (fs_drv). carry =
-; error, message in msgptr. COPY pattern: reserve,
-; write, commit, free the old extent.
+; save_file: TEXT -> fpath. carry = error, message
+; in msgptr. COPY pattern: reserve, write, commit,
+; free the old extent (ver.1: ALLOC no-reuse +
+; COMMIT, dst_mode 3; the module frees / COWs).
 save_file:
         ld      a, (hasname)
         or      a
@@ -376,16 +636,18 @@ save_file:
         xor     a
         ld      (wr_active), a
         ld      (wr_old_exists), a
+        call    spec_resolve_drv
+        ld      a, (fs_drv)
+        call    f2_is_ver1              ; carry = ver.0
+        jp      nc, sf_ver1
+        call    spec_root               ; root name only
+        jp      c, sf_badname
         call    fs_begin
         jp      c, sf_notosd
         ld      a, (fs_mode)
         ld      (dst_mode), a
         cp      2
         jp      z, sf_damaged
-        ld      hl, fname
-        ld      de, NAMEBUF
-        ld      bc, 10
-        ldir
         call    find_entry
         jp      c, sf_slot
         ld      a, 1
@@ -407,6 +669,45 @@ save_file:
         ld      d, (hl)
         ld      (fload), de              ; preserve load addr
         jp      sf_reserve
+; FS1 ver.1 save: resolve, then ALLOC (no-reuse,
+; so the old entry/data stay readable until
+; COMMIT and hard links COW) and join the common
+; sector write at sf_reserved with dst_mode 3.
+; PB name/parent/drive from f2_path stay in place
+; for ALLOC; only size/load/flag are set here.
+sf_ver1:
+        ld      a, 3
+        ld      (dst_mode), a
+        ld      hl, fpath
+        ld      a, (fs_drv)
+        call    f2_path
+        jr      nc, sfv_have
+        or      a
+        jp      nz, sf_ioerr            ; malformed path
+        jr      sfv_alloc               ; absent: create
+sfv_have:
+        ld      a, (F2PB + F2_FLAG)
+        and     2
+        jp      nz, sf_isdir            ; directory
+        ld      hl, (F2PB + F2_LOAD)
+        ld      (fload), hl             ; preserve load
+sfv_alloc:
+        ld      a, (F2PB + F2_DRV)
+        ld      (fs_drv), a
+        ld      hl, (tlen)
+        ld      (F2PB + F2_SIZE), hl
+        ld      hl, 0
+        ld      (F2PB + F2_SIZE + 2), hl
+        ld      hl, (fload)
+        ld      (F2PB + F2_LOAD), hl
+        ld      a, 1                    ; no-reuse
+        ld      (F2PB + F2_FLAG), a
+        rst     008h
+        db      054h                    ; FS2_ALLOC
+        jp      c, sf_diskfull          ; full / read-only
+        ld      hl, (F2PB + F2_START)
+        ld      (wr_start), hl
+        jp      sf_reserved
 sf_slot:
         call    find_free
         jp      c, sf_dirfull
@@ -555,6 +856,9 @@ sf_wr:
         ld      (t_buf), hl
         jp      sf_wr
 sf_commit:
+        ld      a, (dst_mode)
+        cp      3
+        jp      z, sf_commit_v1
         call    fs_begin
         jp      c, sf_abort_io
         ld      hl, fname
@@ -631,10 +935,34 @@ sf_done:
         ld      (msgptr), hl
         or      a
         ret
+; ver.1 commit: PB still holds the ALLOC pending
+; state; only size/load are read by COMMIT.
+sf_commit_v1:
+        ld      hl, (tlen)
+        ld      (F2PB + F2_SIZE), hl
+        ld      hl, 0
+        ld      (F2PB + F2_SIZE + 2), hl
+        ld      hl, (fload)
+        ld      (F2PB + F2_LOAD), hl
+        rst     008h
+        db      055h                    ; FS2_COMMIT
+        jp      c, sf_ioerr2
+        xor     a
+        ld      (wr_active), a
+        ld      (dirty), a
+        ld      a, 1
+        ld      (fexists), a
+        jp      sf_done
 sf_abort_io:
         call    save_abort
 sf_ioerr2:
         ld      hl, msg_ioerr
+        jp      sf_fail
+sf_badname:
+        ld      hl, msg_badname2
+        jp      sf_fail
+sf_isdir:
+        ld      hl, msg_isdir2
         jp      sf_fail
 sf_noname:
         ld      hl, msg_noname
@@ -666,6 +994,8 @@ save_abort:
         xor     a
         ld      (wr_active), a
         ld      a, (dst_mode)
+        cp      3
+        jr      z, sa_v1
         cp      1
         ret     nz
         ld      hl, (units)
@@ -677,6 +1007,19 @@ save_abort:
         ld      de, (units)
         ld      hl, (wr_start)
         call    fs_free_extent
+        jp      flush_fd
+; ver.1 abort: reclaim the no-reuse reservation by
+; recomputing the free index (the old file was
+; never touched).  Work buffer: the free RAM at
+; 06a00h (past IDXBUF, below TEXT), 1024 bytes.
+sa_v1:
+        call    f2_pb_clear
+        ld      a, (fs_drv)
+        ld      (F2PB + F2_DRV), a
+        ld      hl, 06a00h
+        ld      (F2PB + F2_PTR), hl
+        rst     008h
+        db      05eh                    ; FS2_REBUILD
         jp      flush_fd
 
 sec_read:
@@ -1087,19 +1430,8 @@ rd_st_name:
         ld      a, (hasname)
         or      a
         jp      z, rd_st_noname
-        ld      hl, fname
-        ld      b, 10
-rd_st_fn:
-        ld      a, (hl)
-        cp      ' '
-        jp      z, rd_st_dirty
-        push    hl
-        push    bc
-        call    st_char
-        pop     bc
-        pop     hl
-        inc     hl
-        djnz    rd_st_fn
+        ld      hl, fpath               ; full spec
+        call    st_str
         jp      rd_st_dirty
 rd_st_noname:
         ld      hl, msg_scratch
@@ -2113,9 +2445,8 @@ ec_e_chk:
         jp      nz, ec_dirty
 ec_e_name:
         call    ec_skipsp
-        call    parse_name
+        call    parse_spec
         jp      c, ec_badname
-        call    name_from_buf
         call    load_file
         ret     nc
         ; load failed: keep editing (message shown
@@ -2142,9 +2473,8 @@ ec_optname:
         ld      a, (hl)
         or      a
         ret     z
-        call    parse_name
+        call    parse_spec
         jp      c, ec_on_bad
-        call    name_from_buf
         or      a
         ret
 ec_on_bad:
@@ -2181,6 +2511,8 @@ msg_notfound:   db      "NOT FOUND", 0
 msg_dirty:      db      "MODIFIED - :q! TO QUIT", 0
 msg_unknown:    db      "UNKNOWN COMMAND", 0
 msg_badname2:   db      "BAD NAME", 0
+msg_isdir:      db      "IS DIRECTORY", 13, 10, 0
+msg_isdir2:     db      "IS DIRECTORY", 0
 msg_loaderr:    db      "LOAD ERROR", 0
 msg_insert:     db      "-- INSERT -- ", 0
 msg_scratch:    db      "[Scratch]", 0
@@ -2238,8 +2570,9 @@ srch_pos:       dw      0
 srch_i:         dw      0
 msgptr:         dw      0
 fname:          ds      10
+fpath:          ds      48              ; file spec + NUL
 scrw:           db      40              ; (232) text columns
-linebuf:        ds      40
+linebuf:        ds      48
 cmdbuf:         ds      80              ; (232) 80-col cmd line
 patbuf:         ds      80
 yankbuf:        ds      256

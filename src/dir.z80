@@ -14,7 +14,21 @@
 ; the drive (default FD); an optional pattern filters by
 ; name ('*' = any run, '?' = any single character,
 ; matched against the 10-character space-padded name,
-; case-insensitive). The listing itself is the purpose
+; case-insensitive).  On FS1 ver.1 the pattern may
+; carry a directory path and/or a drive descriptor:
+; FD0:/BIN/*.TXT, RD0:*.TXT (that drive's cwd),
+; BIN/*.TXT and a bare pattern (both cwd-relative on
+; the selected drive), /BIN/*.TXT (root-relative),
+; FD0: alone (that drive's cwd), FD0:/ (its root).
+; A FD0:/RD0: prefix alone decides the drive,
+; overriding the 0|1 argument / drive prompt, for
+; the volume check and the listing alike (the TOUCH
+; rule); an unsupported descriptor (FD1:/HD0: etc.)
+; is BAD PATTERN.  With no pattern the selected
+; drive's cwd is listed (ver.1) / the root (ver.0,
+; which has no cwd; a prefix there just selects the
+; drive and the rest is a root pattern).  The
+; listing itself is the purpose
 ; of the run and is always printed; the banner is not
 ; (user rule, 2026-12-14): argument form prints no
 ; banner unless -v / --verbose leads, and -V /
@@ -62,9 +76,46 @@ dir_inter:
         call    ask_drive               ; -> (fs_drv)
         jp      c, dir_exit
 dir_beg:
+        ; a drive descriptor on the pattern decides
+        ; the drive; strip it, the rest is the pattern
+        ; proper (cwd-relative on ver.1)
+        ld      hl, PATBUF
+        call    dr_pfx
+        jp      c, dir_badpat
+        cp      0ffh
+        jr      z, dir_beg_go
+        ld      (fs_drv), a
+        ld      hl, PATBUF + 4
+        ld      de, PATBUF
+        ld      b, 60
+dr_strip:
+        ld      a, (hl)
+        ld      (de), a
+        or      a
+        jr      z, dir_beg_go
+        inc     hl
+        inc     de
+        djnz    dr_strip
+        xor     a
+        ld      (de), a
+dir_beg_go:
         ld      a, (fs_drv)
         call    f2_is_ver1
         jp      nc, dir_ver1
+        ; ver.0 has no directories: a path pattern
+        ; there is an error, not an empty listing
+        ld      hl, PATBUF
+dr_v0scan:
+        ld      a, (hl)
+        or      a
+        jr      z, dr_v0go
+        cp      '/'
+        jp      z, dir_badpat
+        cp      05ch
+        jp      z, dir_badpat
+        inc     hl
+        jr      dr_v0scan
+dr_v0go:
         call    fs_begin
         jp      c, dir_notosd
         xor     a
@@ -143,6 +194,10 @@ dr_fprint:
         ret
 dr_legfree:
         ld      hl, msg_legfree
+        call    C_PRTMSG
+        ret
+dir_badpat:
+        ld      hl, msg_badpat
         call    C_PRTMSG
         ret
 dir_notosd:
@@ -382,9 +437,10 @@ dm_nchar:
 ; FS1 ver.1 listing (spec 3.7.2) over the FSMOD ENUM
 ; service.  The pattern argument may carry a directory
 ; path: "BIN/*.TXT" lists BIN filtered, "BIN/" lists
-; BIN, a bare pattern lists the root.  Entries print
-; as NAME (directories with a trailing /) SIZE LOAD,
-; size decimal 32-bit.
+; BIN, a bare pattern (or none) lists the cwd,
+; "/BIN/*.TXT" and "/" are root-relative.  Entries
+; print as NAME (directories with a trailing /) SIZE
+; LOAD, size decimal 32-bit.
 ; ---------------------------------------------------------------
 dir_ver1:
         ld      a, 16
@@ -397,7 +453,10 @@ dv_scan:
         or      a
         jr      z, dv_split
         cp      '/'
+        jr      z, dv_slash
+        cp      05ch
         jr      nz, dv_scan_nx
+dv_slash:
         ld      d, h
         ld      e, l
 dv_scan_nx:
@@ -406,7 +465,7 @@ dv_scan_nx:
 dv_split:
         ld      a, d
         or      e
-        jr      z, dv_root              ; no slash: root
+        jr      z, dv_cwd               ; no slash: cwd
         ex      de, hl                  ; hl = slash
         ld      (hl), 0                 ; dir path ends here
         inc     hl
@@ -424,8 +483,17 @@ dv_pcp:
         xor     a
         ld      (de), a
 dv_resolve:
-        ld      hl, PATBUF              ; dir path (may be
-                                        ; empty = root)
+        ; a leading slash left the dir part empty:
+        ; that is the root, not the cwd
+        ld      a, (PATBUF)
+        or      a
+        jr      nz, dv_resolve_go
+        ld      a, '/'
+        ld      (PATBUF), a
+        xor     a
+        ld      (PATBUF + 1), a
+dv_resolve_go:
+        ld      hl, PATBUF              ; dir path
         ld      a, (fs_drv)
         call    f2_resolve_dir
         jp      c, dir_notosd
@@ -443,8 +511,13 @@ dv_pback:
         inc     de
         djnz    dv_pback
         jr      dv_list
-dv_root:
-        ld      hl, 0
+dv_cwd:
+        ; bare pattern / no pattern: the cwd itself
+        ; (PATBUF keeps the pattern for dr_match)
+        ld      hl, msg_dot
+        ld      a, (fs_drv)
+        call    f2_resolve_dir
+        jp      c, dir_notosd
         ld      (dv_head), hl
 dv_list:
         ld      hl, 0
@@ -729,8 +802,66 @@ prt_verb:
 pv_go:
         jp      C_PRTMSG
 
+; dr_pfx: hl = text -> a = drive 0/1 from an
+; FD0:/RD0: prefix, 0ffh = no prefix; carry set =
+; an unsupported descriptor (??? : form).  hl kept.
+dr_pfx:
+        push    hl
+        ld      a, (hl)
+        or      a
+        jr      z, drp_none
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      z, drp_none
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      z, drp_none
+        inc     hl
+        ld      a, (hl)
+        cp      ':'
+        jr      nz, drp_none
+        pop     hl
+        push    hl
+        ld      a, (hl)
+        call    upcase
+        cp      'F'
+        jr      z, drp_fd
+        cp      'R'
+        jr      nz, drp_bad
+        ld      b, 1
+        jr      drp_rest
+drp_fd:
+        ld      b, 0
+drp_rest:
+        inc     hl
+        ld      a, (hl)
+        call    upcase
+        cp      'D'
+        jr      nz, drp_bad
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jr      nz, drp_bad
+        ld      a, b
+        pop     hl
+        or      a
+        ret
+drp_none:
+        pop     hl
+        ld      a, 0ffh
+        or      a
+        ret
+drp_bad:
+        pop     hl
+        scf
+        ret
+
 msg_verb_short: db      "-v", 0
 msg_verb_long:  db      "--verbose", 0
+msg_dot:        db      ".", 0
+msg_badpat:     db      "BAD PATTERN", 13, 10, 0
 msg_banner:
         db      "DIR - TOSD DIRECTORY LIST", 13, 10, 0
 msg_driveq:

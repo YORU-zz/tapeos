@@ -17,8 +17,18 @@
 ;   G 4000 [-v] [0|1] lwhich NAME LIBPATH search
 ; Paths are ver.1 paths (FD0:/BIN/FOO form; a bare
 ; name is cwd-relative, the cwd being the per-drive
-; system state of spec 3.7.4).  cd/pwd/path/libpath
-; state lives in the ENV service block, so it survives
+; system state of spec 3.7.4).  A FD0:/RD0: prefix
+; alone decides the drive, overriding the 0|1
+; argument / drive prompt / current drive, for the
+; volume check, the resolution and the operation
+; alike (the TOUCH rule); an unsupported descriptor
+; (FD1:/HD0: etc.) is BAD NAME.  LINK takes the
+; drive from either path's prefix (a bare side
+; inherits it); prefixes naming different drives
+; are CROSS DRIVE.  PWD accepts an optional FD0:/
+; RD0: operand naming the drive to report.  The
+; cd/pwd/path/libpath state lives in the ENV service
+; block, so it survives
 ; this program's return and is shared by every shell.
 ; Argument form is silent on success (-v restores the
 ; banner and DONE); errors always print.  No arguments
@@ -109,7 +119,12 @@ fu_ask_new:
         or      a
         ret     z
 fu_run:
-        ; env commands default to the current drive
+        ; argument form without an explicit drive
+        ; defaults to the current drive (interactive
+        ; form keeps the drive prompt's answer)
+        ld      a, (da_on)
+        or      a
+        jr      z, fu_run_go
         ld      a, (da_drvx)
         or      a
         jr      nz, fu_run_go
@@ -128,19 +143,24 @@ fu_run_go:
         jp      z, fu_cd
         cp      'L'
         jp      z, fu_lcmd
+        ; mkdir / rmdir: the path prefix (if any)
+        ; decides the drive before the volume check
+        cp      'M'
+        jr      z, fu_mr
+        cp      'R'
+        jp      nz, fu_usage
+fu_mr:
+        call    fu_setdrv_path
+        jp      c, fu_badname
         ld      a, (fs_drv)
         call    f2_is_ver1
         jp      c, fu_notver1
-        ; dispatch on cmdbuf (case-insensitive first
-        ; two letters are enough: mk / rm / li / cd)
         ld      hl, cmdbuf
         ld      a, (hl)
         call    upcase
         cp      'M'
         jp      z, fu_mkdir
-        cp      'R'
-        jp      z, fu_rmdir
-        jp      fu_usage
+        jp      fu_rmdir
 fu_pcmd:                                ; pwd / path
         ld      a, (cmdbuf + 1)
         call    upcase
@@ -163,6 +183,33 @@ fu_lcmd_w:
         cp      'W'
         jp      z, fu_lwhich
 fu_lcmd_link:
+        ; drive from either path's prefix; a bare
+        ; side inherits it, conflicting prefixes fail
+        ld      hl, pathbuf
+        call    fu_pfx
+        jp      c, fu_badname
+        ld      (fu_oldpfx), a
+        ld      hl, newbuf
+        call    fu_pfx
+        jp      c, fu_badname
+        ld      b, a                    ; new prefix / 0ffh
+        ld      a, (fu_oldpfx)
+        cp      0ffh
+        jr      z, ful_newpfx
+        ld      (fs_drv), a
+        ld      a, b
+        cp      0ffh
+        jr      z, ful_go
+        ld      hl, fs_drv
+        cp      (hl)
+        jp      nz, fu_cross
+        jr      ful_go
+ful_newpfx:
+        ld      a, b
+        cp      0ffh
+        jr      z, ful_go
+        ld      (fs_drv), a
+ful_go:
         ld      a, (fs_drv)
         call    f2_is_ver1
         jp      c, fu_notver1
@@ -239,10 +286,15 @@ fu_link:
         jp      c, fu_ioerr
         jp      fu_done
 
-; fu_cd: resolve pathbuf as a directory on fs_drv
-; (a drive prefix retargets), store its head block as
-; that drive's cwd through the ENV service.
+; fu_cd: resolve pathbuf as a directory (a drive
+; prefix retargets fs_drv first), store its head
+; block as that drive's cwd through the ENV service.
 fu_cd:
+        call    fu_setdrv_path
+        jp      c, fu_badname
+        ld      a, (fs_drv)
+        call    f2_is_ver1
+        jp      c, fu_notver1
         ld      hl, pathbuf
         ld      a, (fs_drv)
         call    f2_path
@@ -289,7 +341,36 @@ fu_cd_set:
 ; fu_pwd: print FD0:/A/B for fs_drv's cwd, rebuilt by
 ; walking ".." parents and ENUM-ing each parent for
 ; the child's name (no display string is stored).
+; An optional FD0:/RD0: operand (pathbuf) names the
+; drive instead of the selected/current one.
 fu_pwd:
+        ld      a, (pathbuf)
+        or      a
+        jr      z, fu_pwd_go            ; no operand
+        cp      '.'
+        jr      z, fu_pwd_dot
+        cp      '/'
+        jr      nz, fu_pwd_pfx
+fu_pwd_dot:
+        ld      a, (pathbuf + 1)
+        or      a
+        jr      z, fu_pwd_go            ; "." / "/" alone
+fu_pwd_pfx:
+        ld      hl, pathbuf
+        call    fu_pfx
+        jp      c, fu_badname
+        cp      0ffh
+        jp      z, fu_usage             ; junk operand
+        ld      (fs_drv), a
+        ld      a, (pathbuf + 4)        ; past "FD0:"
+        or      a
+        jr      z, fu_pwd_go
+        cp      '/'
+        jp      nz, fu_usage
+        ld      a, (pathbuf + 5)
+        or      a
+        jp      nz, fu_usage            ; only FD0:[/]
+fu_pwd_go:
         ld      a, (fs_drv)
         call    f2_is_ver1
         jp      c, fu_notver1
@@ -493,7 +574,7 @@ fu_which_go:
         ld      a, b
         ld      b, c
         call    pl_search
-        jr      c, fu_notfound
+        jp      c, fu_notfound
         ld      hl, pl_f_path
         ld      a, (pl_f_ver1)
         or      a
@@ -518,11 +599,84 @@ fu_which_print:
         call    C_CRLF
         or      a
         ret
+; fu_pfx: hl = path text -> a = drive 0/1 from an
+; FD0:/RD0: prefix, 0ffh = no prefix; carry set =
+; an unsupported descriptor (??? : form).  hl kept.
+fu_pfx:
+        push    hl
+        ld      a, (hl)
+        or      a
+        jr      z, fup_none
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      z, fup_none
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      z, fup_none
+        inc     hl
+        ld      a, (hl)
+        cp      ':'
+        jr      nz, fup_none
+        pop     hl
+        push    hl
+        ld      a, (hl)
+        call    upcase
+        cp      'F'
+        jr      z, fup_fd
+        cp      'R'
+        jr      nz, fup_bad
+        ld      b, 1
+        jr      fup_rest
+fup_fd:
+        ld      b, 0
+fup_rest:
+        inc     hl
+        ld      a, (hl)
+        call    upcase
+        cp      'D'
+        jr      nz, fup_bad
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jr      nz, fup_bad
+        ld      a, b
+        pop     hl
+        or      a
+        ret
+fup_none:
+        pop     hl
+        ld      a, 0ffh
+        or      a
+        ret
+fup_bad:
+        pop     hl
+        scf
+        ret
+; fu_setdrv_path: pathbuf's prefix (if any) becomes
+; fs_drv; carry set = unsupported descriptor.
+fu_setdrv_path:
+        ld      hl, pathbuf
+        call    fu_pfx
+        ret     c
+        cp      0ffh
+        jr      z, fus_ok
+        ld      (fs_drv), a
+fus_ok:
+        or      a
+        ret
 fu_done:
         ld      hl, msg_done
         call    prt_verb
         or      a
         ret
+fu_badname:
+        ld      hl, msg_badname
+        jp      fu_err
+fu_cross:
+        ld      hl, msg_cross
+        jp      fu_err
 fu_exists:
         ld      hl, msg_exists
         jp      fu_err
@@ -722,6 +876,8 @@ msg_cmdq:       db      "COMMAND (MKDIR/RMDIR/LINK)? ", 0
 msg_pathq:      db      "PATH? ", 0
 msg_newq:       db      "NEW PATH? ", 0
 msg_done:       db      "DONE", 13, 10, 0
+msg_badname:    db      "BAD NAME", 13, 10, 0
+msg_cross:      db      "CROSS DRIVE - USE COPY", 13, 10, 0
 msg_exists:     db      "ALREADY EXISTS", 13, 10, 0
 msg_notfound:   db      "NOT FOUND", 13, 10, 0
 msg_notdir:     db      "NOT A DIRECTORY / IS A DIRECTORY", 13, 10, 0
@@ -746,5 +902,6 @@ fu_parent:      dw      0
 fu_idx:         dw      0
 fu_depth:       db      0
 fu_envfn:       db      0
+fu_oldpfx:      db      0
 fu_stack:       ds      8 * 16
 fu_enumbuf:     ds      7 * 32

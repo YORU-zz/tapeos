@@ -68,6 +68,27 @@
 ; literally named "0" or "1" can no longer be named
 ; when an OUT follows (the REN rule).
 ;
+; Device descriptors / paths (roadmap 045): SRC and OUT
+; may instead carry an FD0:/RD0: descriptor and, on an
+; FS1 ver.1 volume, a hierarchical path (FD0:/BIN/FOO,
+; RD0:FOO = that drive's cwd, a bare BIN/FOO is cwd-
+; relative on the selected drive; the DEL/TOUCH rule).
+; The descriptor alone decides that file's drive,
+; overriding the drive token; a bare OUT defaults to
+; SRC's descriptor drive when SRC has one.  An
+; unsupported descriptor (FD1:/HD0: etc.) is BAD NAME.
+; On a ver.0 / legacy volume the name after the prefix
+; is a plain root name as before (10-char truncation
+; kept); a path there is NOT AN FS1 VER.1 VOLUME.
+; Ver.1 reads resolve through FS2_PATH and stream the
+; contiguous extent; ver.1 writes ride FS2_ALLOC
+; (no-reuse, exact size) + sector writes + FS2_COMMIT,
+; so the old OUT stays readable until commit and a
+; hard-linked extent is never written through (the
+; COPY pattern); a failed write reclaims the
+; reservation with FS2_REBUILD.  Path text is at most
+; 39 characters (the 9216-byte frame is nearly full).
+;
 ; Documented limitations (this implementation):
 ;   - No IXH/IXL/IYH/IYL or undocumented opcodes, no
 ;     macros or conditional assembly. * / % results are
@@ -82,7 +103,8 @@
 ;                   the frame is capped at 9216 B, the same
 ;                   0x4000..0x6400 frame EDAS lives in, so
 ;                   the work areas below start at fixed
-;                   seats with ~1 KB of growth headroom
+;                   seats (nearly full since roadmap 045:
+;                   single-digit bytes of headroom)
 ;   06400h          NDIRBUF: TOSD directory sector (256 B)
 ;   06500h          NSECBUF: source sector buffer (256 B)
 ;   06600h          NIDXBUF: FS1 free index sector (256 B)
@@ -142,6 +164,10 @@ OUTMAX          equ     0e000h          ; emit guard: high (excl)
 ORGDEF          equ     08000h          ; default ORG / origin
 STUB_LEN        equ     109             ; TOSR stub length
 DIRREC          equ     32              ; FD directory record
+F2PB            equ     0e9c0h          ; FSMPB (spec 3.7.2):
+                                        ; +0 drv +1 flag +2 name16
+                                        ; +18 dir +22 start +26 size
+                                        ; +30 load +36 ptr +42 attr
 ; (no FDMAXREC: FD capacity is MINFO's media total,
 ; 1280 on 2D / 2464 on 2HD - roadmap 180)
 FDDATA0         equ     48              ; FD data from record 48
@@ -185,7 +211,7 @@ na_start:
         ; interactive prompts, unchanged.
         call    get_argc
         or      a
-        jr      z, na_prompt
+        jp      z, na_prompt
         ; Argument grammar (roadmap 133): [SDRV] SRC
         ; [[ODRV] OUT], where a drive token is an exact
         ; "0" (FD) or "1" (RAMDISK).  OUT's drive
@@ -211,16 +237,23 @@ na_start:
 na_asrc:
         ld      a, (arg_pos)
         call    arg_nth                 ; hl = SRC
-        ld      de, name_src
-        call    name_copy
+        ld      de, path_src
+        call    path_copy               ; carry = bad name
+        jp      c, err_badname
+        ld      hl, path_src
+        call    pfx_drive               ; descriptor drive?
+        cp      0ffh
+        jr      z, na_asrc2
+        ld      (out_drv), a            ; OUT defaults to it
+na_asrc2:
         ld      a, (arg_pos)
         inc     a
         ld      (arg_pos), a
         ld      b, a
         ld      a, (arg_cnt)
         cp      b
-        jr      c, na_go                ; no OUT: asm only
-        jr      z, na_go
+        jp      c, na_go                ; no OUT: asm only
+        jp      z, na_go
         sub     b                       ; tokens remaining
         cp      2
         jr      c, na_aout
@@ -235,8 +268,9 @@ na_asrc:
 na_aout:
         ld      a, (arg_pos)
         call    arg_nth                 ; hl = OUT
-        ld      de, name_out
-        call    name_copy
+        ld      de, path_out
+        call    path_copy
+        jp      c, err_badname
         ld      a, 1
         ld      (out_flag), a
         jr      na_go
@@ -255,8 +289,15 @@ na_prompt:
         call    parse_drv_name          ; a = drive
         ld      (src_drv), a
         ld      (out_drv), a
-        ld      de, name_src
-        call    name_copy
+        ld      de, path_src
+        call    path_copy
+        jp      c, err_badname
+        ld      hl, path_src
+        call    pfx_drive               ; descriptor drive?
+        cp      0ffh
+        jr      z, na_psrc2
+        ld      (out_drv), a            ; OUT defaults to it
+na_psrc2:
         ld      hl, msg_outp
         call    C_PRTMSG
         ld      hl, linebuf
@@ -270,8 +311,9 @@ na_prompt:
         jr      nc, na_pout
         ld      (out_drv), a
 na_pout:
-        ld      de, name_out
-        call    name_copy
+        ld      de, path_out
+        call    path_copy
+        jp      c, err_badname
 na_go:
         call    assemble
         ld      hl, msg_ok
@@ -287,11 +329,7 @@ nc_lp:
         ld      a, (hl)
         cp      021h                    ; NUL..space end the token
         jr      c, nc_pad               ; (spec 3.4: TAB too)
-        cp      'a'
-        jr      c, nc_st
-        cp      'z' + 1
-        jr      nc, nc_st
-        sub     020h
+        call    upcase
 nc_st:
         ld      (de), a
         inc     hl
@@ -358,6 +396,221 @@ pdn_yes:
         inc     hl                      ; past digit + blank
         scf
         ret
+
+; path_copy: HL = text, DE = 40-byte path field.  Copy
+; one token (ends at NUL..space, spec 3.4) verbatim,
+; NUL-terminated, at most 39 chars.  Carry = empty /
+; too long / DEL in token / unsupported descriptor.
+path_copy:
+        push    de
+        ld      b, 39
+pc_lp:
+        ld      a, (hl)
+        cp      021h
+        jr      c, pc_end
+        cp      07fh
+        jr      z, pc_bad
+        ld      a, b
+        or      a
+        jr      z, pc_bad               ; over 39 chars
+        ld      a, (hl)
+        ld      (de), a
+        inc     hl
+        inc     de
+        dec     b
+        jr      pc_lp
+pc_end:
+        xor     a
+        ld      (de), a
+        pop     hl                      ; path field
+        ld      a, b
+        cp      39
+        jr      z, pc_empty             ; empty token
+        jp      pfx_drive               ; validate descriptor
+pc_bad:
+        pop     de                      ; discard path field
+pc_empty:
+        scf
+        ret
+
+; pfx_drive: HL = path text -> A = drive 0/1 from an
+; FD0:/RD0: prefix (HL past it), 0ffh = no prefix (HL
+; unchanged); carry set = an unsupported descriptor
+; (the DEL dl_pfx rule).
+pfx_drive:
+        push    hl
+        ld      a, (hl)
+        or      a
+        jr      z, pf_none
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      z, pf_none
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      z, pf_none
+        inc     hl
+        ld      a, (hl)
+        cp      ':'
+        jr      nz, pf_none
+        pop     hl
+        push    hl
+        ld      a, (hl)
+        call    upcase
+        cp      'F'
+        jr      z, pf_fd
+        cp      'R'
+        jr      nz, pf_bad
+        ld      b, 1
+        jr      pf_rest
+pf_fd:
+        ld      b, 0
+pf_rest:
+        inc     hl
+        ld      a, (hl)
+        call    upcase
+        cp      'D'
+        jr      nz, pf_bad
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jr      nz, pf_bad
+        inc     hl
+        inc     hl                      ; past "0:"
+        ld      a, b
+        pop     de                      ; discard saved text
+        or      a
+        ret
+pf_none:
+        pop     hl
+        ld      a, 0ffh
+        or      a
+        ret
+pf_bad:
+        pop     hl
+        scf
+        ret
+
+; upcase: A -> upper case.
+upcase:
+        cp      'a'
+        ret     c
+        cp      'z' + 1
+        ret     nc
+        sub     020h
+        ret
+
+; path_resolve: HL = path text, A = default drive.
+; (fs_drv) = the effective drive (a descriptor wins),
+; HL = the text past any descriptor.  Carry clear =
+; FS1 ver.1 volume on that drive, set = ver.0 / legacy
+; (or unreadable: the ver.0 layer then reports it).
+; The volume claim test and the FS2_PATH call below are
+; the fs2cons.inc pattern, inlined: this program has
+; its own file layer and a 9216-byte frame to keep.
+path_resolve:
+        ld      c, a                    ; default drive
+        call    pfx_drive               ; (c preserved)
+        jp      c, err_badname          ; (validated already)
+        cp      0ffh
+        jr      nz, pr_drv
+        ld      a, c
+pr_drv:
+        ld      (fs_drv), a
+        push    hl
+        call    f2_is_ver1              ; a = drive
+        pop     hl                      ; carry kept
+        ret
+
+; f2_is_ver1: A = drive -> carry clear when the volume
+; claims FS1 ver.1 (descriptor generation 3 + flag
+; bit1, spec 3.7.2).  Read-only (MINFO into NDIRBUF).
+f2_is_ver1:
+        ld      hl, NDIRBUF
+        call    C_MINFO
+        ret     c
+        ld      a, (NDIRBUF + 4)
+        cp      3
+        jr      nz, f2v_no
+        ld      a, (NDIRBUF + 14)
+        and     2
+        jr      z, f2v_no
+        or      a
+        ret
+f2v_no:
+        scf
+        ret
+
+; f2_pb_clear: zero the FS2 parameter block.
+f2_pb_clear:
+        ld      hl, F2PB
+        ld      b, 64
+        xor     a
+f2pc_lp:
+        ld      (hl), a
+        inc     hl
+        djnz    f2pc_lp
+        ret
+
+; f2_path: HL = path text (descriptor stripped),
+; A = drive.  FS2_PATH with that drive's cwd (spec
+; 3.7.4).  Out: PB name/parent, flag bit0 exists /
+; bit1 directory / bit2 trailing slash, start/size/
+; load/attr when present.  Carry set = absent (A = 0,
+; parent/name still valid) or error (A = 1).
+f2_path:
+        push    hl
+        push    af
+        call    f2_pb_clear
+        pop     af
+        ld      (F2PB), a
+        ld      b, a
+        ld      a, 4
+        rst     008h
+        db      05fh                    ; ENV get cwd
+        jr      c, f2p_nocwd
+        ld      de, F2PB + 18
+        ld      bc, 4
+        ldir
+f2p_nocwd:
+        pop     hl
+        ld      (F2PB + 36), hl
+        rst     008h
+        db      059h                    ; FS2_PATH
+        ret
+
+; v0_name: HL = stripped text, DE = name10 field, on a
+; ver.0 / legacy volume: a plain root name only.  A
+; path separator means the caller wanted ver.1 (the
+; DEL rule); an empty name is BAD NAME.
+v0_name:
+        ld      a, (hl)
+        cp      021h
+        jp      c, err_badname
+        push    hl
+        push    de
+vn_scan:
+        ld      a, (hl)
+        cp      021h
+        jr      c, vn_ok
+        cp      '/'
+        jr      z, vn_notv1
+        cp      05ch
+        jr      z, vn_notv1
+        inc     hl
+        jr      vn_scan
+vn_ok:
+        pop     de
+        pop     hl
+        jp      name_copy
+vn_notv1:
+        ld      hl, msg_notver1
+        jp      err_exit
+
+err_badname:
+        ld      hl, msg_badname
+        jp      err_exit
 
 ; ---------------------------------------------------------------
 ; Error exit: print "ERR LINE n: msg" and return to shell.
@@ -935,6 +1188,94 @@ ffe_full:
 ; append at next-free, FS1 media first-fit over the free
 ; index (the freed extent is registered back first).
 save_file:
+        ld      hl, path_out
+        ld      a, (out_drv)
+        call    path_resolve            ; (fs_drv), hl = text
+        jp      c, sv_v0
+        ; FS1 ver.1 OUT: resolve, ALLOC no-reuse at the
+        ; exact size, write the records, COMMIT (the
+        ; COPY pattern; PB pending state untouched
+        ; between ALLOC and COMMIT)
+        ld      a, (fs_drv)
+        call    f2_path
+        jr      nc, sv_v1go
+        or      a
+        jp      nz, sv_ioerr            ; malformed / corrupt
+                                        ; absent: create below
+sv_v1go:
+        ld      a, (F2PB + 1)
+        and     6                       ; directory / trailing /
+        jp      nz, err_badname
+        ld      a, 1                    ; no-reuse
+        ld      (F2PB + 1), a
+        xor     a
+        ld      (F2PB + 42), a          ; attr (new file)
+        ld      hl, (sv_len)
+        ld      (F2PB + 26), hl
+        ld      hl, 0
+        ld      (F2PB + 28), hl
+        ld      hl, (sv_load)
+        ld      (F2PB + 30), hl
+        rst     008h
+        db      054h                    ; FS2_ALLOC
+        jp      c, sv_diskfull
+        ld      hl, (F2PB + 22)
+        ld      (sv_cur), hl            ; reserved start
+        ld      hl, (sv_addr)
+        ld      (sv_ptr), hl
+        ld      hl, (sv_len)
+        ld      de, 255
+        add     hl, de
+        ld      l, h
+        ld      h, 0                    ; records needed
+        ld      (sv_left), hl
+sv_v1wlp:
+        ld      hl, (sv_left)
+        ld      a, h
+        or      l
+        jr      z, sv_v1commit
+        ld      de, (sv_cur)
+        ld      hl, (sv_ptr)
+        call    blk_write
+        jp      c, sv_v1abort
+        ld      hl, (sv_ptr)
+        ld      de, 256
+        add     hl, de
+        ld      (sv_ptr), hl
+        ld      hl, (sv_cur)
+        inc     hl
+        ld      (sv_cur), hl
+        ld      hl, (sv_left)
+        dec     hl
+        ld      (sv_left), hl
+        jr      sv_v1wlp
+sv_v1commit:
+        ld      hl, (sv_len)
+        ld      (F2PB + 26), hl
+        ld      hl, 0
+        ld      (F2PB + 28), hl
+        ld      hl, (sv_load)
+        ld      (F2PB + 30), hl
+        rst     008h
+        db      055h                    ; FS2_COMMIT
+        ret     nc
+sv_v1abort:
+        ; hand the reservation back (the COPY abort
+        ; pattern; ARENA is dead after assembly and is
+        ; the 1 KB REBUILD work buffer)
+        ld      a, (fs_drv)
+        push    af
+        call    f2_pb_clear
+        pop     af
+        ld      (F2PB), a
+        ld      hl, ARENA
+        ld      (F2PB + 36), hl
+        rst     008h
+        db      05eh                    ; FS2_REBUILD
+        jp      sv_ioerr
+sv_v0:
+        ld      de, name_out
+        call    v0_name                 ; plain root name
         call    dir_load
         ld      a, (fs_mode)
         cp      2
@@ -4312,8 +4653,43 @@ rp_lp:
 ; assemble: locate the source, iterate pass 1 to a
 ; stable symbol table, run pass 2, compose and save.
 assemble:
+        ld      hl, path_src
         ld      a, (src_drv)
-        ld      (fs_drv), a
+        call    path_resolve            ; (fs_drv), hl = text
+        jr      c, asm_v0
+        ; FS1 ver.1 SRC: FS2_PATH, then stream the
+        ; contiguous extent like a ver.0 file
+        ld      a, (fs_drv)
+        call    f2_path
+        jr      nc, asm_v1found
+        or      a
+        jp      z, asm_nosrc            ; absent
+        ld      hl, msg_ioerr
+        jp      err_exit                ; malformed / corrupt
+asm_v1found:
+        ld      a, (F2PB + 1)
+        and     6                       ; directory / trailing /
+        jp      nz, asm_nosrc
+        ld      hl, F2PB + 24           ; start/size high halves
+        ld      a, (hl)
+        inc     hl
+        or      (hl)
+        ld      hl, F2PB + 28
+        or      (hl)
+        inc     hl
+        or      (hl)
+        jr      nz, asm_big             ; past the 16-bit stream
+        ld      hl, (F2PB + 22)
+        ld      (src_start), hl
+        ld      hl, (F2PB + 26)
+        ld      (src_size), hl
+        jr      asm_fresh
+asm_big:
+        ld      hl, msg_srcbig
+        jp      err_exit
+asm_v0:
+        ld      de, name_src
+        call    v0_name                 ; plain root name
         call    dir_load
         ld      hl, name_src
         ld      (find_name), hl
@@ -4330,6 +4706,7 @@ assemble:
         inc     hl
         ld      d, (hl)
         ld      (src_size), de
+asm_fresh:
         ; fresh symbol table
         ld      hl, 0
         ld      (sym_head), hl
@@ -4377,9 +4754,7 @@ asm_save:
         ld      a, (out_flag)
         or      a
         ret     z
-        ld      a, (out_drv)
-        ld      (fs_drv), a
-        jp      save_file
+        jp      save_file               ; resolves OUT itself
 asm_nosrc:
         ld      hl, msg_nosrc
         jp      err_exit
@@ -4642,6 +5017,9 @@ msg_range:      db      "OUT OF RANGE", 0
 msg_jrrange:    db      "JR OUT OF RANGE", 0
 msg_longline:   db      "LINE TOO LONG", 0
 msg_nosrc:      db      "SRC NOT FOUND", 0
+msg_badname:    db      "BAD NAME", 0
+msg_notver1:    db      "NOT AN FS1 VER.1 VOLUME", 0
+msg_srcbig:     db      "SRC TOO BIG", 0
 msg_notosd:     db      "NO TOSD DISK", 0
 msg_fsro:       db      "FS1 INDEX DAMAGED - RUN REBUILD", 0
 msg_diskfull:   db      "DISK FULL", 0
@@ -4793,8 +5171,10 @@ o2v:            ds      2
 o2a:            ds      1
 o2d:            ds      1
 o2p:            ds      1
-name_src:       ds      16
-name_out:       ds      16
+name_src:       ds      11
+name_out:       ds      11
+path_src:       ds      40
+path_out:       ds      40
 linebuf:        ds      168
 
         end

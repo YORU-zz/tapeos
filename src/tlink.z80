@@ -20,8 +20,26 @@
 ; Run: R TLINK, then
 ;   G 4000 [-v] [-d0|-d1] OUT BASE IN1 [IN2 ...]
 ;   G 4000 [-v] [-d0|-d1] OUT BASE @LIST
-; OUT and INn are TOSD file names (<= 10 chars) on
-; one drive (-d0 = FD, the default; -d1 = RAMDISK);
+; OUT and INn are TOSD file names on one drive
+; (-d0 = FD, the default; -d1 = RAMDISK), or device-
+; descriptor / path forms (roadmap 045): FD0:/BIN/FOO,
+; RD0:FOO (that drive's cwd), a bare BIN/FOO (cwd-
+; relative on the -d drive) on an FS1 ver.1 volume;
+; the descriptor alone decides that file's drive,
+; overriding -d, so inputs and OUT may mix drives and
+; ver.1 / ver.0 volumes.  On a ver.0 / legacy volume
+; the name after the prefix is a plain root name
+; (<= 10 chars) as before; a path there, an unsupported
+; descriptor (FD1:/HD0: etc.) or an over-long component
+; is BAD NAME.  Path text is at most 17 characters
+; (the program frame is nearly full).
+; @LIST itself and the names inside it take the same
+; forms.  Ver.1 inputs resolve through FS2_PATH and
+; stream the contiguous extent; a ver.1 OUT rides
+; FS2_ALLOC (no-reuse, exact span) + sector writes +
+; FS2_COMMIT (the COPY pattern), so an existing OUT
+; stays readable until commit; a failed write
+; reclaims the reservation with FS2_REBUILD.
 ; BASE is the packing start for REL modules, in hex
 ; (4000 or 0x4000).  Example:
 ;   G 4000 PROG 4000 MAIN.OBJ SUB.OBJ
@@ -79,10 +97,10 @@
 ; module (fixed 20-byte records, so the counts hold
 ; for any name length up to the 18-character cap),
 ; object lines at most 127 characters.  Memory map:
-; the program sits at 0x4000..0x5DFF, the sector
-; buffers at 0x5E00..0x60FF (the reader and writer
-; sectors share 0x6000; they are never live at the
-; same time), the global table at 0x6100, then the
+; the program sits at 0x4000..0x5EFF, the sector
+; buffers at 0x5F00..0x61FF (the reader and writer
+; sectors share 0x6100; they are never live at the
+; same time), the global table at 0x6200, then the
 ; per-module local table and the staged image, both
 ; placed dynamically right after the actual globals.
 ; The local table reserves only the largest module's
@@ -91,11 +109,17 @@
 ; image end stays below 0xD000 (the driver area; the
 ; IOCS/work pages are untouched), so the span
 ; allowance is whatever room the actual tables leave:
-; 0x4200 with the full 320 globals and a 256-symbol
+; 0x4100 with the full 320 globals and a 256-symbol
 ; module, growing as either count drops (the CC
 ; sample, 176 globals and a 140-symbol module, fits
 ; its 21,092-byte span).  IMGMAX is only the absolute
-; ceiling (0xD000 - 0x6100, no tables at all).
+; ceiling (0xD000 - 0x6200, no tables at all).
+; (Roadmap 045 moved the buffer seats up one page for
+; the path code; the span allowance shrank by the
+; same 256 bytes.  Display names are not tabled: the
+; verbose line prints the input path, or the archive
+; member name from the EXP_DISP scratch, which is
+; still intact at pass_place time.)
 ; Numbers in the object file follow the host parser:
 ; 0x-prefixed is hex, bare is decimal, a leading '-'
 ; negates (addends).
@@ -110,12 +134,12 @@
 
 IOCS_BASE       equ     0e400h
 MAXMOD          equ     12
-DIRBUF          equ     05e00h
-IDXBUF          equ     05f00h
-SECBUF          equ     06000h  ; reader sector
-WRSEC           equ     06000h  ; writer sector (shared:
+DIRBUF          equ     05f00h
+IDXBUF          equ     06000h
+SECBUF          equ     06100h  ; reader sector
+WRSEC           equ     06100h  ; writer sector (shared:
                                 ; never live together)
-GTAB            equ     06100h  ; globals: GMAX x 20
+GTAB            equ     06200h  ; globals: GMAX x 20
 ; archive selection scratch (before layout_image, so it
 ; may sit in the future image area): DEF/UNDEF/OWN symbol
 ; tables, then the expanded input list.
@@ -123,17 +147,18 @@ DEFTAB          equ     GTAB
 UNDEFTAB        equ     GTAB + 320 * 20
 OWNTAB          equ     UNDEFTAB + 320 * 20
 EXP_NAMES       equ     OWNTAB + 256 * 20
-EXP_OFF         equ     EXP_NAMES + MAXMOD * 10
+EXP_DISP        equ     EXP_NAMES + MAXMOD * 18
+EXP_OFF         equ     EXP_DISP + MAXMOD * 10
 EXP_LEN         equ     EXP_OFF + MAXMOD * 2
-EXP_DISP        equ     EXP_LEN + MAXMOD * 2
-EXP_SRC         equ     EXP_DISP + MAXMOD * 10
+EXP_SRC         equ     EXP_LEN + MAXMOD * 2
+F2PB            equ     0e9c0h          ; FSMPB (spec 3.7.2)
 GMAX            equ     320
 LMAX            equ     256     ; locals per module; the
                                 ; table base is dynamic
                                 ; (ltab_base, after the
                                 ; actual globals)
 SYMREC          equ     20      ; name[18] + value16
-IMGMAX          equ     06f00h  ; absolute span ceiling
+IMGMAX          equ     06e00h  ; absolute span ceiling
                                 ; (IMGEND - GTAB); the
                                 ; real limit is layout
 IMGEND          equ     0d000h  ; image end stays below
@@ -152,6 +177,7 @@ lk_main:
         xor     a
         ld      (lk_verb), a
         ld      (fs_drv), a             ; default FD
+        ld      (lk_defdrv), a
         call    parse_args              ; usage on error
         ld      hl, msg_banner          ; arg form: silent
         call    prt_verb                ; unless -v
@@ -166,8 +192,8 @@ lk_main:
         ret     nc                      ; silent success
         ld      hl, msg_linked
         call    C_PRTMSG
-        ld      hl, out_name
-        call    print_name10
+        ld      hl, out_path
+        call    print_str
         ld      a, ' '
         call    C_CONOUT
         ld      hl, (lk_lo)
@@ -220,10 +246,12 @@ pa_verb:
 pa_d0:
         xor     a
         ld      (fs_drv), a
+        ld      (lk_defdrv), a
         jr      pa_adv
 pa_d1:
         ld      a, 1
         ld      (fs_drv), a
+        ld      (lk_defdrv), a
 pa_adv:
         ld      hl, lk_idx
         inc     (hl)
@@ -238,15 +266,12 @@ pa_operands:
         ld      (in_count), a
         cp      MAXMOD + 1
         jp      nc, fail_usage          ; too many inputs
-        ; OUT name
+        ; OUT path
         ld      a, (lk_idx)
         call    arg_nth
-        call    parse_name
+        ld      de, out_path
+        call    cap_path
         jp      c, fail_usage
-        ld      hl, NAMEBUF
-        ld      de, out_name
-        ld      bc, 10
-        ldir
         ; BASE (hex)
         ld      a, (lk_idx)
         inc     a
@@ -268,12 +293,9 @@ pa_operands:
         add     a, 2
         call    arg_nth
         inc     hl                      ; past '@'
-        call    parse_name
+        ld      de, list_path
+        call    cap_path
         jp      c, fail_usage
-        ld      hl, NAMEBUF
-        ld      de, list_name
-        ld      bc, 10
-        ldir
         jp      read_list               ; tail: fills inputs
 pa_direct:
         ; input names
@@ -289,12 +311,8 @@ pa_in:
         ld      hl, cur_i
         add     a, (hl)
         call    arg_nth
-        call    parse_name
+        call    cap_input               ; path + disp slots
         jp      c, fail_usage
-        call    in_name_ptr             ; de = slot
-        ld      hl, NAMEBUF
-        ld      bc, 10
-        ldir
         ld      hl, cur_i
         inc     (hl)
         jr      pa_in
@@ -305,9 +323,8 @@ pa_in:
 ; reader's fail).  Empty list / bad name / more than
 ; MAXMOD modules: usage.
 read_list:
-        ld      hl, list_name
-        ld      (cur_name10), hl
-        call    rd_open10
+        ld      hl, list_path
+        call    rd_open
         xor     a
         ld      (in_count), a
 rlst_lp:
@@ -319,16 +336,12 @@ rlst_lp:
         ld      a, (hl)
         cp      '#'
         jr      z, rlst_lp              ; comment line
-        call    parse_name              ; hl = token
-        jp      c, fail_usage
         ld      a, (in_count)
         cp      MAXMOD
         jp      nc, fail_usage          ; 13th module
         ld      (cur_i), a
-        call    in_name_ptr             ; de = slot
-        ld      hl, NAMEBUF
-        ld      bc, 10
-        ldir
+        call    cap_input               ; hl = token
+        jp      c, fail_usage
         ld      hl, in_count
         inc     (hl)
         jr      rlst_lp
@@ -338,21 +351,221 @@ rlst_done:
         jp      z, fail_usage           ; empty list
         ret
 
-; in_name_ptr: (cur_i) -> DE = in_names + cur_i*10
-in_name_ptr:
+; cap_input: HL = input path text -> the in_names
+; slot of (cur_i).  Carry = bad name.
+cap_input:
+        push    hl
         ld      a, (cur_i)
-        ld      e, a
-        ld      d, 0
-        ex      de, hl                  ; hl = i
-        add     hl, hl                  ; 2i
-        ld      e, l
-        ld      d, h
-        add     hl, hl
-        add     hl, hl                  ; 8i
-        add     hl, de                  ; 10i
-        ld      de, in_names
-        add     hl, de
-        ex      de, hl
+        ld      hl, in_names
+        call    slot18_ptr              ; de = path slot
+        pop     hl
+        jp      cap_path
+
+; cap_path: HL = text, DE = 18-byte path slot.  Copy
+; one token verbatim, NUL-terminated, at most 17
+; chars; validate the descriptor and that a final
+; component exists.  Carry = bad name.
+cap_path:
+        push    de
+        ld      b, 17
+cp_lp:
+        ld      a, (hl)
+        cp      021h
+        jr      c, cp_end
+        cp      07fh
+        jr      z, cp_bad
+        ld      a, b
+        or      a
+        jr      z, cp_bad               ; over 17 chars
+        ld      a, (hl)
+        ld      (de), a
+        inc     hl
+        inc     de
+        dec     b
+        jr      cp_lp
+cp_end:
+        xor     a
+        ld      (de), a
+        pop     hl                      ; path slot
+        ld      a, b
+        cp      17
+        jr      z, cp_empty
+        call    pfx_drive               ; hl = stripped
+        ret     c
+        ld      a, (hl)
+        cp      021h
+        jr      c, cp_empty             ; FD0: alone
+cp_scan:
+        ld      a, (hl)
+        cp      021h
+        jr      c, cp_last
+        inc     hl
+        jr      cp_scan
+cp_last:
+        dec     hl
+        ld      a, (hl)
+        cp      '/'
+        jr      z, cp_empty
+        cp      05ch
+        jr      z, cp_empty
+        or      a
+        ret
+cp_bad:
+        pop     de
+cp_empty:
+        scf
+        ret
+
+; pfx_drive: HL = path slot text -> A = drive 0/1 from
+; an FD0:/RD0: prefix (HL past it), 0ffh = no prefix
+; (HL unchanged); carry = unsupported descriptor (the
+; DEL dl_pfx rule).  Slots are NUL-padded, so reading
+; text[3] of a short name is safe.
+pfx_drive:
+        push    hl
+        inc     hl
+        inc     hl
+        inc     hl
+        ld      a, (hl)
+        cp      ':'
+        jr      nz, pf_none
+        pop     hl
+        push    hl
+        ld      a, (hl)
+        call    upcase
+        cp      'F'
+        jr      z, pf_fd
+        cp      'R'
+        jr      nz, pf_bad
+        ld      b, 1
+        jr      pf_rest
+pf_fd:
+        ld      b, 0
+pf_rest:
+        inc     hl
+        ld      a, (hl)
+        call    upcase
+        cp      'D'
+        jr      nz, pf_bad
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jr      nz, pf_bad
+        inc     hl
+        inc     hl                      ; past "0:"
+        ld      a, b
+        pop     de                      ; discard saved text
+        or      a
+        ret
+pf_none:
+        pop     hl
+        ld      a, 0ffh
+        or      a
+        ret
+pf_bad:
+        pop     hl
+        scf
+        ret
+
+; path_resolve: HL = path slot, A = default drive.
+; (fs_drv) = effective drive (a descriptor wins), HL =
+; text past any descriptor.  Carry clear = FS1 ver.1
+; volume, set = ver.0 / legacy (or unreadable: the
+; ver.0 layer then reports it).  The claim test and
+; FS2_PATH below are the fs2cons.inc pattern, inlined
+; for the program frame.
+path_resolve:
+        ld      c, a                    ; default drive
+        call    pfx_drive               ; (c preserved)
+        jp      c, fail_badname         ; hl = original text
+        cp      0ffh
+        jr      nz, pr_drv
+        ld      a, c
+pr_drv:
+        ld      (fs_drv), a
+        push    hl
+        call    f2_is_ver1              ; a = drive
+        pop     hl                      ; carry kept
+        ret
+
+; f2_is_ver1: A = drive -> carry clear when the volume
+; claims FS1 ver.1 (generation 3 + flag bit1).
+f2_is_ver1:
+        ld      hl, DIRBUF
+        call    C_MINFO
+        ret     c
+        ld      a, (DIRBUF + 4)
+        cp      3
+        jr      nz, f2v_no
+        ld      a, (DIRBUF + 14)
+        and     2
+        jr      z, f2v_no
+        or      a
+        ret
+f2v_no:
+        scf
+        ret
+
+; f2_pb_clear: zero the FS2 parameter block.
+f2_pb_clear:
+        ld      hl, F2PB
+        ld      b, 64
+        xor     a
+f2pc_lp:
+        ld      (hl), a
+        inc     hl
+        djnz    f2pc_lp
+        ret
+
+; f2_path: HL = stripped path, A = drive.  FS2_PATH
+; with that drive's cwd.  Carry = absent (A = 0,
+; parent/name valid) or error (A = 1).
+f2_path:
+        push    hl
+        push    af
+        call    f2_pb_clear
+        pop     af
+        ld      (F2PB), a
+        ld      b, a
+        ld      a, 4
+        rst     008h
+        db      05fh                    ; ENV get cwd
+        jr      c, f2p_nocwd
+        ld      de, F2PB + 18
+        ld      bc, 4
+        ldir
+f2p_nocwd:
+        pop     hl
+        ld      (F2PB + 36), hl
+        rst     008h
+        db      059h                    ; FS2_PATH
+        ret
+
+; v0_parse: HL = stripped text -> NAMEBUF name10 on a
+; ver.0 / legacy volume (plain root name only).
+; Carry = path separator / empty / parse_name bad.
+v0_parse:
+        ld      a, (hl)
+        cp      021h
+        jr      c, v0_bad
+        push    hl
+v0_scan:
+        ld      a, (hl)
+        cp      021h
+        jr      c, v0_ok
+        cp      '/'
+        jr      z, v0_badpop
+        cp      05ch
+        jr      z, v0_badpop
+        inc     hl
+        jr      v0_scan
+v0_ok:
+        pop     hl
+        jp      parse_name
+v0_badpop:
+        pop     hl
+v0_bad:
+        scf
         ret
 
 ; parse_hex_arg: HL = string -> HL = value, carry = bad.
@@ -490,11 +703,11 @@ pe_loop:
         jp      nc, pe_copyback
         ld      a, (orig_i)
         ld      hl, in_names
-        call    slot10_ptr
+        call    slot18_ptr
         ex      de, hl
         ld      (ar_name), hl
-        ld      (cur_name10), hl
-        call    rd_open10
+        ld      (cur_path), hl
+        call    rd_open
         call    read_line
         jp      c, fail_badobj
         call    tok_init
@@ -521,8 +734,8 @@ pe_ar_pass:
         ld      (ar_pos), hl
 pe_enum:
         ld      hl, (ar_name)
-        ld      (cur_name10), hl
-        call    rd_open10
+        ld      (cur_path), hl
+        call    rd_open
         ld      hl, (rd_total)
         ld      de, (ar_pos)
         or      a
@@ -565,8 +778,6 @@ pe_enum:
         jp      c, pe_enum_next         ; already in
         ld      hl, (ar_name)
         ld      (scan_name), hl
-        ld      hl, mem_disp
-        ld      (scan_disp), hl
         ld      hl, (mem_off)
         ld      (scan_off), hl
         ld      hl, (mem_len)
@@ -599,9 +810,8 @@ pe_enum_done:
 pe_plain:
         ld      hl, (ar_name)
         ld      (app_name), hl
-        ld      (app_disp), hl
+        ld      (app_disp), hl           ; unused for plain
         ld      (scan_name), hl
-        ld      (scan_disp), hl
         ld      hl, 0
         ld      (app_off), hl
         ld      (app_len), hl
@@ -618,11 +828,7 @@ pe_copyback:
         ld      (in_count), a
         ld      hl, EXP_NAMES
         ld      de, in_names
-        ld      bc, MAXMOD * 10
-        ldir
-        ld      hl, EXP_DISP
-        ld      de, disp_names
-        ld      bc, MAXMOD * 10
+        ld      bc, MAXMOD * 18
         ldir
         ld      hl, EXP_OFF
         ld      de, in_off
@@ -634,17 +840,18 @@ pe_copyback:
         ldir
         ret
 
-; append_exp: (app_name)/(app_disp) name10 pointers,
-; (app_off)/(app_len) member window (0/0 = plain file).
+; append_exp: (app_name) path slot / (app_disp)
+; name10 pointers, (app_off)/(app_len) member window
+; (0/0 = plain file).
 append_exp:
         ld      a, (exp_count)
         cp      MAXMOD
         jp      nc, fail_toomany
         ld      a, (exp_count)
         ld      hl, EXP_NAMES
-        call    slot10_ptr
+        call    slot18_ptr
         ld      hl, (app_name)
-        ld      bc, 10
+        ld      bc, 18
         ldir
         ld      a, (exp_count)
         ld      hl, EXP_DISP
@@ -726,10 +933,9 @@ mpu_no:
 ; reopen_scan: reader on (scan_name), seeked to the
 ; (scan_off)/(scan_len) window when scan_len <> 0.
 reopen_scan:
-        ld      hl, (scan_disp)
-        ld      (cur_name10), hl
         ld      hl, (scan_name)
-        call    rd_open10
+        ld      (cur_path), hl
+        call    rd_open
         ld      hl, (scan_len)
         ld      a, h
         or      l
@@ -1060,11 +1266,32 @@ pp_hi:
 pp_verb:
         call    verb_ok
         jp      nc, pp_next
+        ; plain module: print its path; archive member
+        ; (in_len <> 0): the member name from EXP_DISP
+        ; scratch (intact until pass_globals)
         ld      a, (cur_i)
-        ld      hl, disp_names
-        call    slot10_ptr              ; de = name slot
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, in_len
+        add     hl, de
+        ld      a, (hl)
+        inc     hl
+        or      (hl)
+        jr      nz, pp_member
+        ld      a, (cur_i)
+        ld      hl, in_names
+        call    slot18_ptr
+        ex      de, hl
+        call    print_str
+        jr      pp_verb2
+pp_member:
+        ld      a, (cur_i)
+        ld      hl, EXP_DISP
+        call    slot10_ptr
         ex      de, hl
         call    print_name10
+pp_verb2:
         ld      a, ' '
         call    C_CONOUT
         ld      hl, (cur_placed)
@@ -1157,20 +1384,16 @@ co_next:
         inc     (hl)
         jr      co_lp
 
-; open_cur: reader on input (cur_i); sets cur_name10 to
-; the display name (the member name for archive members).
-; Archive members are seeked to inside the archive file.
+; open_cur: reader on input (cur_i); sets cur_path to
+; its path slot (error display).  Archive members are
+; seeked to inside the archive file.
 open_cur:
         ld      a, (cur_i)
-        ld      hl, disp_names
-        call    slot10_ptr
-        ex      de, hl
-        ld      (cur_name10), hl
-        ld      a, (cur_i)
         ld      hl, in_names
-        call    slot10_ptr
+        call    slot18_ptr
         ex      de, hl
-        call    rd_open10
+        ld      (cur_path), hl
+        call    rd_open
         ld      a, (cur_i)
         add     a, a
         ld      e, a
@@ -1196,6 +1419,24 @@ open_cur:
         ex      de, hl                  ; hl = member off
         pop     de                      ; de = member len
         jp      rd_seek
+
+; slot18_ptr: A = index, HL = base -> DE = base + A*18
+slot18_ptr:
+        ld      e, a
+        ld      d, 0
+        push    hl
+        ex      de, hl                  ; hl = i
+        add     hl, hl                  ; 2i
+        ld      e, l
+        ld      d, h
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; 16i
+        add     hl, de                  ; 18i
+        pop     de
+        add     hl, de
+        ex      de, hl
+        ret
 
 ; slot10_ptr: A = index, HL = base -> DE = base + A*10
 slot10_ptr:
@@ -2032,13 +2273,43 @@ nm_end:
 ; ---------------------------------------------------------------
 ; sector reader (the TAR pattern)
 ; ---------------------------------------------------------------
-; rd_open10: HL = name10 -> reader on that file.
-; Missing file / no disk is fatal (fail_nofile).
-rd_open10:
-        ld      (rd_name10), hl
-        ld      de, NAMEBUF
-        ld      bc, 10
-        ldir
+; rd_open: HL = path slot -> reader on that file
+; ((fs_drv) becomes the file's drive for rd_getc).
+; Missing file / no disk is fatal (fail_nofile), a
+; path on a ver.0 volume is BAD NAME.
+rd_open:
+        ld      (rd_path), hl
+        ld      a, (lk_defdrv)
+        call    path_resolve            ; (fs_drv), hl = text
+        jr      c, rd_v0
+        ld      a, (fs_drv)
+        call    f2_path
+        jr      nc, rd_v1found
+        or      a
+        jr      z, rd_nofile            ; absent
+        jr      rd_badname              ; malformed / corrupt
+rd_v1found:
+        ld      a, (F2PB + 1)
+        and     6                       ; directory / trailing /
+        jr      nz, rd_nofile
+        ld      hl, F2PB + 24           ; start/size high halves
+        ld      a, (hl)
+        inc     hl
+        or      (hl)
+        ld      hl, F2PB + 28
+        or      (hl)
+        inc     hl
+        or      (hl)
+        jp      nz, fail_badobj         ; past the 16-bit reader
+        ld      hl, (F2PB + 22)
+        ld      (rd_rec), hl
+        ld      hl, (F2PB + 26)
+        ld      (rd_remain), hl
+        ld      (rd_total), hl
+        jr      rd_init
+rd_v0:
+        call    v0_parse               ; NAMEBUF name10
+        jr      c, rd_badname
         call    fs_begin
         jr      c, rd_nofile
         call    find_entry
@@ -2055,6 +2326,7 @@ rd_open10:
         ld      d, (hl)
         ld      (rd_remain), de
         ld      (rd_total), de
+rd_init:
         ld      hl, (rd_rec)
         ld      (rd_start), hl
         ld      hl, 256
@@ -2063,8 +2335,11 @@ rd_open10:
         ld      (rd_err), a
         ld      (rd_skip), a
         ret
+rd_badname:
+        ld      hl, (rd_path)
+        jp      fail_badname
 rd_nofile:
-        ld      hl, (rd_name10)
+        ld      hl, (rd_path)
         jp      fail_nofile
 
 ; rd_getc: -> A = byte, carry = EOF / error
@@ -2150,9 +2425,9 @@ rd_filepos:
 ; TAR reserve/commit writer.
 ; ---------------------------------------------------------------
 write_out:
-        ld      hl, out_name
+        ld      hl, out_path
         ld      de, (lk_lo)             ; load address
-        call    wr_begin10
+        call    wr_begin
         jp      c, fail_write
         ld      hl, (img_base)
         ld      (img_ptr), hl
@@ -2178,21 +2453,80 @@ wo_commit:
         call    wr_abort
         jp      fail_write
 
-; wr_begin10: HL = name10, DE = load address.
-; carry = error, (wr_err): 1 no disk, 2 damaged index.
-wr_begin10:
+; wr_begin: HL = OUT path slot, DE = load address.
+; carry = error, (wr_err): 1 no disk, 2 damaged index,
+; 4 bad name; a ver.1 ALLOC failure is io_err 1 (disk
+; full).  The span (lk_span) is the exact reservation.
+wr_begin:
         ld      (wr_load), de
-        ld      de, wr_name
-        ld      bc, 10
-        ldir
+        push    hl
         xor     a
         ld      (io_err), a
         ld      (wr_err), a
         ld      (wr_old_exists), a
+        ld      (wr_v1), a
         ld      hl, 0
         ld      (wr_total), hl
         ld      (wr_units), hl
         ld      (wr_pos), hl
+        pop     hl
+        ld      a, (lk_defdrv)
+        call    path_resolve            ; (fs_drv), hl = text
+        jr      c, wb_v0
+        ld      a, 1
+        ld      (wr_v1), a
+        ld      a, (fs_drv)
+        call    f2_path
+        jr      nc, wb_v1go
+        or      a
+        jr      nz, wb_badname          ; malformed / corrupt
+                                        ; absent: create below
+wb_v1go:
+        ld      a, (F2PB + 1)
+        and     6                       ; directory / trailing /
+        jr      nz, wb_badname
+        ld      a, 1                    ; no-reuse
+        ld      (F2PB + 1), a
+        xor     a
+        ld      (F2PB + 42), a          ; attr (new file)
+        ld      hl, (lk_span)
+        call    pb_size_load
+        rst     008h
+        db      054h                    ; FS2_ALLOC
+        jr      c, wb_diskfull
+        ld      hl, (F2PB + 22)
+        ld      (wr_start), hl
+        ld      (wr_rec), hl
+        ld      hl, (lk_span)
+        call    units_of
+        ld      (wr_cap), hl
+        jp      wb_ok
+wb_badname:
+        ld      a, 4
+        ld      (wr_err), a
+        scf
+        ret
+wb_diskfull:
+        ld      a, 1
+        ld      (io_err), a
+        scf
+        ret
+; pb_size_load: HL = byte size -> PB size/load fields
+; (ALLOC reservation / COMMIT exact size).
+pb_size_load:
+        ld      (F2PB + 26), hl
+        ld      hl, 0
+        ld      (F2PB + 28), hl
+        ld      hl, (wr_load)
+        ld      (F2PB + 30), hl
+        ret
+wb_v0:
+        call    v0_parse               ; NAMEBUF name10
+        jr      c, wb_badname
+        ld      hl, NAMEBUF
+        ld      de, wr_name
+        ld      bc, 10
+        ldir
         call    fs_begin
         jp      c, wb_notosd
         ld      a, (fs_mode)
@@ -2430,6 +2764,20 @@ wc_pad:
         or      a
         jp      nz, wc_fail
 wc_entry:
+        ld      a, (wr_v1)
+        or      a
+        jr      z, wc_entry_v0
+        ; PB still holds the ALLOC pending state; only
+        ; size/load are read by COMMIT
+        ld      hl, (wr_total)
+        call    pb_size_load
+        rst     008h
+        db      055h                    ; FS2_COMMIT
+        jp      c, wc_fail               ; wr_abort reclaims
+        xor     a
+        ld      (wr_active), a
+        ret
+wc_entry_v0:
         call    fs_begin
         jp      c, wc_fail
         ld      hl, wr_name
@@ -2540,6 +2888,23 @@ wr_abort:
         ret     z
         xor     a
         ld      (wr_active), a
+        ld      a, (wr_v1)
+        or      a
+        jr      z, wa_v0
+        ; reclaim the no-reuse reservation (the COPY
+        ; abort pattern; GTAB is the 1 KB REBUILD work
+        ; buffer, the globals are dead by now)
+        ld      a, (fs_drv)
+        push    af
+        call    f2_pb_clear
+        pop     af
+        ld      (F2PB), a
+        ld      hl, GTAB
+        ld      (F2PB + 36), hl
+        rst     008h
+        db      05eh                    ; FS2_REBUILD
+        ret
+wa_v0:
         call    fs_begin
         ret     c
         ld      a, (fs_mode)
@@ -2602,23 +2967,29 @@ fail_usage:
         ld      hl, msg_usage
         call    C_PRTMSG
         ret
-fail_nofile:                            ; HL = name10
+fail_nofile:                            ; HL = path text
         ld      sp, (err_sp)
-        call    print_name10
+        call    print_str
         ld      hl, msg_notfound
+        call    C_PRTMSG
+        ret
+fail_badname:                           ; HL = path text
+        ld      sp, (err_sp)
+        call    print_str
+        ld      hl, msg_badname
         call    C_PRTMSG
         ret
 fail_badobj:
         ld      sp, (err_sp)
-        ld      hl, (cur_name10)
-        call    print_name10
+        ld      hl, (cur_path)
+        call    print_str
         ld      hl, msg_badobj
         call    C_PRTMSG
         ret
 fail_overlap:
         ld      sp, (err_sp)
-        ld      hl, (cur_name10)
-        call    print_name10
+        ld      hl, (cur_path)
+        call    print_str
         ld      hl, msg_overlap
         call    C_PRTMSG
         ret
@@ -2680,6 +3051,8 @@ fail_write:
         jr      z, fw_damaged
         cp      3
         jr      z, fw_dirfull
+        cp      4
+        jr      z, fw_badname
         ld      a, (io_err)
         cp      1
         jr      z, fw_diskfull
@@ -2694,6 +3067,11 @@ fw_damaged:
 fw_dirfull:
         ld      hl, msg_dirfull
         jr      fw_print
+fw_badname:
+        ld      hl, out_path
+        call    print_str
+        ld      hl, msg_badname
+        jr      fw_print
 fw_diskfull:
         ld      hl, msg_diskfull
 fw_print:
@@ -2707,9 +3085,10 @@ msg_d1:         db      "-d1", 0
 msg_banner:     db      "TLINK - TOSOBJ 1 LINKER", 13, 10, 0
 msg_usage:      db      "G 4000 [-v] [-d0|-d1] OUT BASE IN1 [IN2...]", 13, 10
                 db      "G 4000 [-v] [-d0|-d1] OUT BASE @LIST", 13, 10
-                db      "BASE = HEX PACKING START FOR REL MODULES", 13, 10, 0
+                db      "BASE=HEX PATHS:FD0:/BIN/FOO", 13, 10, 0
 msg_linked:     db      "LINKED ", 0
 msg_notfound:   db      " NOT FOUND", 13, 10, 0
+msg_badname:    db      " BAD NAME", 13, 10, 0
 msg_badobj:     db      " BAD OBJECT", 13, 10, 0
 msg_overlap:    db      " OVERLAP", 13, 10, 0
 msg_undef:      db      "UNDEFINED SYMBOL ", 0
@@ -2783,7 +3162,7 @@ cur_size:       dw      0
 cur_end:        dw      0
 ov_placed:      dw      0
 ov_end:         dw      0
-cur_name10:     dw      0
+cur_path:       dw      0
 tok_ptr:        dw      0
 tok_start:      dw      0
 tok_cur:        dw      0
@@ -2810,7 +3189,7 @@ rel_off:        dw      0
 rel_type:       dw      0
 rel_add:        dw      0
 rel_val:        dw      0
-rd_name10:      dw      0
+rd_path:        dw      0
 rd_start:       dw      0
 rd_total:       dw      0
 rd_skip:        db      0
@@ -2824,10 +3203,11 @@ app_disp:       dw      0
 app_off:        dw      0
 app_len:        dw      0
 scan_name:      dw      0
-scan_disp:      dw      0
 scan_off:       dw      0
 scan_len:       dw      0
 ar_name:        dw      0
+lk_defdrv:      db      0
+wr_v1:          db      0
 ar_first:       dw      0
 ar_pos:         dw      0
 ar_next:        dw      0
@@ -2852,11 +3232,10 @@ wr_left:        dw      0
 wb_ptr:         dw      0
 wb_bestlen:     dw      0
 pnm_ptr:        dw      0
-out_name:       ds      10
+out_path:       ds      18
 wr_name:        ds      10
-list_name:      ds      10
-in_names:       ds      MAXMOD * 10
-disp_names:     ds      MAXMOD * 10
+list_path:      ds      18
+in_names:       ds      MAXMOD * 18
 in_off:         ds      MAXMOD * 2
 in_len:         ds      MAXMOD * 2
 mem_disp:       ds      10

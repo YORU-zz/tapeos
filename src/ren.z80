@@ -12,6 +12,18 @@
 ;   drive 0 = FD, auto-detected: TOSD legacy, TOSD
 ;   FS1, CP/M (X1-2D), FAT12, Hu-BASIC. Unknown or
 ;   undecided disks are refused and never written.
+; Either name may carry a drive descriptor
+; (FD0:/BIN/OLD, RD0:NEW): the prefix alone decides
+; the drive, overriding the 0|1 argument / drive
+; prompt, for the volume check, both resolutions
+; and the rename alike (the TOUCH rule); a bare
+; side inherits the other side's prefix drive.
+; Prefixes naming different drives are CROSS DRIVE
+; (a rename never crosses volumes; use COPY), and
+; an unsupported descriptor (FD1:/HD0: etc.) is
+; BAD NAME.  The prefix is stripped before the
+; format parsers, so FD0:DIR/FILE.TXT renames on a
+; FAT disk and a CP/M user prefix may follow it.
 ; A legacy TOSD disk is NOT migrated (unlike DEL):
 ; the rename happens in the legacy directory as-is.
 ; An FS1 disk whose free index fails the guards
@@ -92,6 +104,12 @@ ren_main:
         call    prt_verb                ; unless -v
         call    rn_input                ; drive + names
         ret     c                       ; aborted / usage
+        call    rn_resolve_drv          ; descriptor wins
+        jr      nc, rn_main_go
+        cp      1
+        jp      z, ren_badname
+        jp      ren_cross
+rn_main_go:
         ld      a, (rn_drv)
         call    f2_is_ver1
         jp      nc, ren_ver1
@@ -551,6 +569,9 @@ ren_done:
 ren_badname:
         ld      hl, msg_badname
         jp      C_PRTMSG
+ren_cross:
+        ld      hl, msg_cross
+        jp      C_PRTMSG
 ren_notfound:
         ld      hl, msg_notfound
         jp      C_PRTMSG
@@ -569,6 +590,135 @@ ren_damaged:
 ren_ioerr:
         ld      hl, msg_ioerr
         jp      C_PRTMSG
+
+; rn_resolve_drv: fold the names' drive descriptors
+; into (rn_drv) and strip them from oldbuf/newbuf.
+; Carry set with a = 1 (unsupported descriptor) or
+; a = 2 (prefixes name different drives).
+rn_resolve_drv:
+        ld      hl, oldbuf
+        call    rn_pfx
+        jr      c, rnr_bad
+        ld      (rn_oldpfx), a
+        ld      hl, newbuf
+        call    rn_pfx
+        jr      c, rnr_bad
+        ld      (rn_newpfx), a
+        ld      a, (rn_oldpfx)
+        cp      0ffh
+        jr      z, rnr_newpfx
+        ld      (rn_drv), a             ; old prefix decides
+        ld      a, (rn_newpfx)
+        cp      0ffh
+        jr      z, rnr_strip
+        ld      hl, rn_drv
+        cp      (hl)
+        jr      nz, rnr_cross
+        jr      rnr_strip
+rnr_newpfx:
+        ld      a, (rn_newpfx)
+        cp      0ffh
+        jr      z, rnr_strip            ; both bare: selected
+        ld      (rn_drv), a             ; new prefix decides
+rnr_strip:
+        ld      a, (rn_oldpfx)
+        cp      0ffh
+        jr      z, rnr_strip_new
+        ld      hl, oldbuf
+        call    rn_strip4
+rnr_strip_new:
+        ld      a, (rn_newpfx)
+        cp      0ffh
+        jr      z, rnr_ok
+        ld      hl, newbuf
+        call    rn_strip4
+rnr_ok:
+        or      a
+        ret
+rnr_bad:
+        ld      a, 1
+        scf
+        ret
+rnr_cross:
+        ld      a, 2
+        scf
+        ret
+; rn_strip4: hl = 48-byte buffer; shift it left past
+; its 4-char descriptor.
+rn_strip4:
+        ld      d, h
+        ld      e, l
+        inc     hl
+        inc     hl
+        inc     hl
+        inc     hl
+        ld      b, 44
+rns_lp:
+        ld      a, (hl)
+        ld      (de), a
+        or      a
+        ret     z
+        inc     hl
+        inc     de
+        djnz    rns_lp
+        xor     a
+        ld      (de), a
+        ret
+; rn_pfx: hl = text -> a = drive 0/1 from an
+; FD0:/RD0: prefix, 0ffh = no prefix; carry set =
+; an unsupported descriptor (??? : form).  hl kept.
+rn_pfx:
+        push    hl
+        ld      a, (hl)
+        or      a
+        jr      z, rnp_none
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      z, rnp_none
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      z, rnp_none
+        inc     hl
+        ld      a, (hl)
+        cp      ':'
+        jr      nz, rnp_none
+        pop     hl
+        push    hl
+        ld      a, (hl)
+        call    upcase
+        cp      'F'
+        jr      z, rnp_fd
+        cp      'R'
+        jr      nz, rnp_bad
+        ld      b, 1
+        jr      rnp_rest
+rnp_fd:
+        ld      b, 0
+rnp_rest:
+        inc     hl
+        ld      a, (hl)
+        call    upcase
+        cp      'D'
+        jr      nz, rnp_bad
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jr      nz, rnp_bad
+        ld      a, b
+        pop     hl
+        or      a
+        ret
+rnp_none:
+        pop     hl
+        ld      a, 0ffh
+        or      a
+        ret
+rnp_bad:
+        pop     hl
+        scf
+        ret
 
 ; rn_trail: hl = just past a parse_name token; only
 ; spaces/TABs then NUL may follow. carry = junk.
@@ -875,6 +1025,7 @@ msg_newq:       db      "NEW NAME? ", 0
 msg_gate:       db      "CP/M FORMAT IS HEURISTIC. WRITE (Y/N)? ", 0
 msg_renamed:    db      "RENAMED", 13, 10, 0
 msg_badname:    db      "BAD NAME", 13, 10, 0
+msg_cross:      db      "CROSS DRIVE - USE COPY", 13, 10, 0
 msg_notfound:   db      "NOT FOUND", 13, 10, 0
 msg_exists:     db      "ALREADY EXISTS", 13, 10, 0
 msg_notfile:    db      "NOT A FILE", 13, 10, 0
@@ -896,6 +1047,8 @@ rn_blk:         db      0
 rn_off:         dw      0
 rn_esec:        dw      0
 rn_eoff:        dw      0
+rn_oldpfx:      db      0
+rn_newpfx:      db      0
 rn_user:        db      0
 rn_explicit:    db      0
 rn_count:       db      0

@@ -490,7 +490,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | MMLDRV／MMLTST | MML音楽ドライバ（PSG 3チャンネル、CTC割込み／ポーリング駆動）と実証 | uni3.d88 | [programs/mmldrv.md](programs/mmldrv.md) |
 | MATCH3 | Match 3 tiles Unlimited（マッチスリー、PCG／MML最初の消費者） | uni3.d88 | [programs/match3.md](programs/match3.md) |
 | .CFIO／CFIOTST | 共通ファイルサービス（版3：上限指定可能な並行オープン）と実証 | fd.d88 ほか | [programs/cfiotst.md](programs/cfiotst.md) |
-| RDGTST | GRAM 合成 RAMDISK（`i g`）の境界ブロック実証 | uni3.d88 | [programs/rdgtst.md](programs/rdgtst.md) |
+| RDGTST | GRAM 合成 RAMDISK（`i g`）の境界ブロック実証 | fd.d88 | [programs/rdgtst.md](programs/rdgtst.md) |
 | RAYDEMO | bf16 演算ライブラリ（原作第41話）のレイトレーシング・デモと自己検証 | uni3.d88 | [programs/raydemo.md](programs/raydemo.md) |
 | WICS／WICSC | 整数インタープリタ／コンパイラ互換サブセット（原作第14話） | uni3.d88 | [programs/wics.md](programs/wics.md)、[programs/wicsc.md](programs/wicsc.md)、[lang-wics.md](lang-wics.md) |
 
@@ -789,3 +789,12 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 16. **SCC 出力の起動手順：** ロードマップ123で言語仕様書に記載しました（`r 名前` → `g 8000 引数…`、`run 名前` は引数なし）。
 17. **孤立ファイル `cmd_media_x1.inc`：** どのターゲットからもインクルードされておらず、現行の実態と食い違う旧版の残骸です。参照する側が誤読する恐れがあります。
 18. **TSCM の扱い：** 未実施・計画中です。`tsboot.cmt` の存在と混同しないでください。
+## デバイス記述子（2026-12-17）
+
+対象コマンド（CAT／MORE／LESS、GREP、WC、SED、AWK、DIR、COPY、REN、DEL、FSUTIL、TAR、RCS、DIFF、PATCH、SAR、NEWFILE、MDV、TVI、SCED、MCED、EDAS、NEWASM、TLINK、TMAKE）のファイル／ディレクトリ指定は `FD0:/BIN/FOO`、`RD0:/BIN/FOO` のデバイス記述子形式を受け付けます。接頭辞がドライブを決定します。接頭辞が無い指定は現在のドライブのカレントディレクトリ相対です。FS1 ver.1 では階層パスと16文字までのコンポーネント名が使えます。ver.0／旧形式では `FD0:/FOO` のようなルート表記までで、階層指定は拒否されます。`FD1:`、`HD0:` など未対応の記述子はエラーになります。
+
+引数バッファは64バイトのため、長い記述子を複数並べると入り切らないことがあります。その場合は `FSUTIL cd FD0:/SAMPLE` のようにカレントディレクトリを移して短い相対名で指定してください。
+
+DIR でディレクトリ配下を一覧する場合は `DIR FD0:/SAMPLE/` のように末尾スラッシュを付けてください。末尾スラッシュ無しの `DIR FD0:/SAMPLE` は SAMPLE 自体1件の表示です。COPY はコピー元／コピー先に `FD0:/BIN`、`RD0:/LIB`、`FD0:`（そのドライブのカレントディレクトリ）、`FD0:/`（ルート）のディレクトリ記述子も受け付けます。
+
+未対応・制限：CC本体の階層パス／16文字名、KSCED、TSCM／WICS／TinyBASIC／SmallC系の言語側ファイル指定、シェル内蔵コマンド、TISH／TSCMSH／FILER.SCM、INIT／RESCTL／MON、OBASE／COBASE、CALC／SCALC、PRT、FCOPY 等は今回の対象外です。WICS系は CFIO ローダーの ver.1 対応のみ入っています。

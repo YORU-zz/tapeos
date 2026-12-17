@@ -78,6 +78,32 @@
 ; while MDV is chained away; MDV's state is on disk
 ; (MDVSTATE) and the document is reloaded on resume.
 ;
+; File specs (the g 4000 argument, the o prompt
+; (34 chars), link targets) accept a device
+; descriptor / path form: FD0:/DOCS/A.MD,
+; RD0:A.MD, DOCS/A.MD, ../A.MD, at most 47
+; chars.  On an FS1 ver.1 volume the spec is
+; resolved through FS2_PATH (cwd-relative, the
+; descriptor prefix selects the drive); link
+; targets are specs as written, resolved
+; cwd-relative, not against the current
+; document's directory (size limit).
+; On a ver.0 / legacy volume only a root name
+; (descriptor prefix stripped) is accepted.
+; Internal files (.MDVOVL, MDVSTATE, the editor
+; lookup) always resolve in the volume root,
+; on ver.1 through a synthesised directory
+; entry, so they work on a ver.1 system disk;
+; MDVSTATE is written/deleted through
+; ALLOC+COMMIT / FS2_DELETE there.  The full
+; spec of the current document is kept (and
+; stored in MDVSTATE's spare bytes, so an edit
+; round trip resumes a subdirectory document);
+; the status line and the history table still
+; hold only the last component, so history-back
+; to a subdirectory document reopens it by
+; root/cwd-relative name (a documented limit).
+;
 ; A status block for automated verification is maintained
 ; at 0e680h: "MDV1", line count, top line, selected link
 ; line/ordinal, link count, history depth, resumed flag,
@@ -214,7 +240,7 @@ OVL_RELEASE     equ     OVLBASE + 36    ; (203) clear + GRAM release
 
         org     04000h
 
-        jp      mdv_start
+        jr      mdv_start
 ; --- callbacks for the overlay (fixed addresses; the
 ; overlay calls back into the resident file layer) ---
         jp      fs_begin_light          ; 04003h CB_FS
@@ -274,9 +300,8 @@ st_fresh:
         jr      st_prompt
 st_index:
         ld      hl, name_index
-        ld      de, NAMEBUF
-        ld      bc, 10
-        ldir
+        ld      a, 8
+        call    parse_spec
         call    open_doc
         jp      nc, main_loop
         ; INDEX.MD is not on this disk: ask for a name
@@ -284,7 +309,7 @@ st_prompt:
         call    prompt_open
         jr      c, quit_mdv             ; ESC: leave
         call    open_doc
-        jp      c, st_prompt
+        jr      c, st_prompt
         jp      main_loop
 
 ; quit path: drop the state file so the next start is
@@ -307,7 +332,7 @@ quit_mdv:
         ret
 
 name_index:
-        db      "INDEX.MD  "
+        db      "INDEX.MD", 0
 
 ; ---------------------------------------------------------------
 ; EMM layer. Ports 0d00h..0d03h (address L/M/H, data with
@@ -337,7 +362,7 @@ emm_probe:
         inc     c
         in      a, (c)
         cp      0a5h
-        jp      nz, ep_fail
+        jr      nz, ep_fail
         call    ep_addr
         inc     c
         ld      a, (probe_sv)
@@ -390,7 +415,7 @@ er_lp:
         ld      (hl), a
         inc     hl
         dec     e
-        jp      nz, er_lp
+        jr      nz, er_lp
         pop     de
         ret
 
@@ -408,7 +433,7 @@ ew_lp:
         out     (c), a
         inc     hl
         dec     e
-        jp      nz, ew_lp
+        jr      nz, ew_lp
         pop     de
         ret
 
@@ -471,9 +496,9 @@ rl_lp:
         ld      de, (rl_n)
         or      a
         sbc     hl, de
-        jp      c, rl_nx_ok
+        jr      c, rl_nx_ok
         ld      hl, 0ffffh
-        jp      rl_nx_st
+        jr      rl_nx_st
 rl_nx_ok:
         ld      hl, (rl_i)
         inc     hl
@@ -494,7 +519,7 @@ rl_nx_st:
         ld      hl, (rl_i)
         inc     hl
         ld      (rl_i), hl
-        jp      rl_lp
+        jr      rl_lp
 
 ; line_read: hl = index, de = RAM dest -> a = length.
 line_read:
@@ -521,10 +546,10 @@ append_line:
         ld      hl, (d_nlines)
         ld      a, h
         cp      MAXLINES >> 8
-        jp      nz, al_go
+        jr      nz, al_go
         ld      a, l
         or      a
-        jp      z, al_full              ; nlines == 256
+        jr      z, al_full              ; nlines == 256
 al_go:
         ld      hl, (d_nlines)
         call    desc_ptr
@@ -539,7 +564,7 @@ al_go:
         ld      hl, (al_src)
         ld      a, (al_len)
         or      a
-        jp      z, al_write
+        jr      z, al_write
         ld      b, a
 al_sum:
         ld      a, (hl)                 ; the byte
@@ -572,7 +597,7 @@ al_nosj:
 al_write:
         ld      a, (al_len)
         or      a
-        jp      z, al_done
+        jr      z, al_done
         ld      a, EMID_TEXT
         ld      (emid_cur), a
         ld      de, (d_nextoff)
@@ -619,7 +644,7 @@ ps_ch:
         ld      hl, (ld_rem)
         ld      a, h
         or      l
-        jp      z, ps_eof
+        jr      z, ps_eof
         ld      hl, (ld_ptr)
         ld      a, (hl)
         inc     hl
@@ -630,24 +655,24 @@ ps_ch:
         ld      (ld_ch), a
         ld      a, (ld_pcr)
         or      a
-        jp      z, ps_nopcr
+        jr      z, ps_nopcr
         xor     a
         ld      (ld_pcr), a
         ld      a, (ld_ch)
         cp      00ah
-        jp      z, ps_ch                ; swallow LF after CR
+        jr      z, ps_ch                ; swallow LF after CR
 ps_nopcr:
         ld      a, (ld_ch)
         cp      00dh
-        jp      z, ps_cr
+        jr      z, ps_cr
         cp      00ah
-        jp      z, ps_break
+        jr      z, ps_break
         ld      a, (ld_skip)
         or      a
-        jp      nz, ps_ch
+        jr      nz, ps_ch
         ld      a, (ld_len)
         cp      MAXLEN
-        jp      nc, ps_over
+        jr      nc, ps_over
         ld      e, a
         ld      d, 0
         ld      hl, TMPBUF
@@ -657,11 +682,11 @@ ps_nopcr:
         ld      a, (ld_len)
         inc     a
         ld      (ld_len), a
-        jp      ps_ch
+        jr      ps_ch
 ps_over:
         ld      a, 1
         ld      (ld_skip), a
-        jp      ps_ch
+        jr      ps_ch
 ps_cr:
         ld      a, 1
         ld      (ld_pcr), a
@@ -671,18 +696,17 @@ ps_break:
         ld      hl, (ld_rem)
         ld      a, h
         or      l
-        jp      nz, ps_line
+        jr      nz, ps_line
         ret
 ps_eof:
         ld      a, (ld_len)
         or      a
-        jp      nz, ps_eof_store
+        jr      nz, ps_eof_store
         ld      a, (ld_skip)
         or      a
         ret     z
 ps_eof_store:
-        call    ps_store
-        ret
+        jr      ps_store
 ps_store:
         ld      a, (ld_len)
         ld      hl, TMPBUF
@@ -766,11 +790,11 @@ dir_rec:
 dir_load_n:
         call    dir_rec
         ld      hl, DIRBUF
-        jp      blk_read
+        jr      blk_read
 dir_save_n:
         call    dir_rec
         ld      hl, DIRBUF
-        jp      blk_write
+        jr      blk_write
 dir_load:
         xor     a
         ld      (dirblk), a
@@ -809,7 +833,8 @@ fs_beg2:
 ; fs_setup: MINFO has validated the descriptor in
 ; DIRBUF. Copies the effective fields into the fs_*
 ; variables and determines (fs_mode): 0 = legacy,
-; 1 = FS1, 2 = FS1 read-only (a guard failed). The +5
+; 1 = FS1, 2 = FS1 read-only (a guard failed),
+; 3 = FS1 ver.1 (hierarchical; FS2 services). The +5
 ; sane-value rule: a generation-2 FD header must say 8,
 ; a RAMDISK header 2; generation 1 has no +5 semantics
 ; and counts as 1 block.
@@ -830,9 +855,12 @@ fs_setup:
 fss_e1:
         ld      (fs_expblk), a
         ld      a, (DIRBUF + 4)
+        cp      3
+        jr      z, fss_g3
         cp      2
         jr      z, fss_g2
         ; generation 1: one directory block, legacy layout
+fss_g1:
         ld      a, 1
         ld      (fs_nblk), a
         ld      a, (cur_drv)
@@ -846,6 +874,13 @@ fss_g1r:
         ld      hl, (cap_units)
         ld      (fs_cap), hl
         jr      fss_leg
+fss_g3:
+        ld      a, (DIRBUF + 14)
+        and     2
+        jr      z, fss_g1               ; not hierarchical
+        ld      a, 3                    ; FS1 ver.1
+        ld      (fs_mode), a
+        ret
 fss_g2:
         ld      a, (DIRBUF + 14)
         and     1
@@ -1063,7 +1098,7 @@ ixc_enx:
         ld      b, a
         ld      a, (dirblk)
         cp      b
-        jp      c, ixc_blk
+        jr      c, ixc_blk
         or      a
         ret
 
@@ -1093,10 +1128,106 @@ fe_adv:
         ccf                             ; carry iff no block remains
         ret
 
+; ---- FS1 ver.1 (FS2 services, FSMPB 0e9c0h) ----
+F2PB            equ     0e9c0h
+curpath         equ     07880h          ; current spec (48)
+specbuf         equ     078b0h          ; spec being opened
+fe_text         equ     078e0h          ; "/"+name10 (12)
+spec_ptr        equ     078ech          ; spec text or 0
+f2_spec         equ     078eeh          ; f2_path spec save
+
+f2_clear:
+        ld      hl, F2PB
+        ld      b, 64
+        xor     a
+f2_clr:
+        ld      (hl), a
+        inc     hl
+        djnz    f2_clr
+        ret
+
+; f2_path: hl = spec text -> FS2_PATH on
+; (cur_drv) with that drive's cwd.  Carry with
+; a = 0: absent; a = 1: malformed / corrupt.
+f2_path:
+        ld      (f2_spec), hl
+        call    f2_clear
+        ld      a, (cur_drv)
+        ld      (F2PB), a
+        ld      b, a
+        ld      a, 4
+        rst     008h
+        db      05fh                    ; ENV get cwd
+        jr      c, f2_nocwd
+        ld      de, F2PB + 18
+        ld      bc, 4
+        ldir
+f2_nocwd:
+        ld      hl, (f2_spec)
+        ld      (F2PB + 36), hl
+        rst     008h
+        db      059h                    ; FS2_PATH
+        ret
+
+; fe_mktxt: fe_text = "/" + (fe_name) trimmed.
+fe_mktxt:
+        ld      hl, fe_text
+        ld      (hl), '/'
+        inc     hl
+        ex      de, hl
+        ld      hl, (fe_name)
+        ld      b, 10
+fe_tcpy:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, fe_tend
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    fe_tcpy
+fe_tend:
+        xor     a
+        ld      (de), a
+        ret
+
+; f2_root_path: FS2_PATH for "/" + (fe_name).
+f2_root_path:
+        call    fe_mktxt
+        ld      hl, fe_text
+        jr      f2_path
+
 ; find_entry: (fe_name) = name pointer -> hl = entry
 ; (in DIRBUF, (dirblk) = its block), carry clear; or
-; carry set if not found.
+; carry set if not found.  On ver.1 the root name
+; is resolved through FS2_PATH and a 16-byte
+; entry synthesised at DIRBUF + 16 (the MDVOVL
+; callback contract; write paths dispatch on
+; fs_mode before mutating any entry).
 find_entry:
+        ld      a, (fs_mode)
+        cp      3
+        jr      nz, fe_v0
+        call    f2_root_path
+        ret     c                       ; absent / error
+        ld      a, (F2PB + 1)
+        and     2
+        jr      nz, fe_fail             ; directory
+        xor     a
+        ld      (dirblk), a
+        ld      hl, (fe_name)
+        ld      de, DIRBUF + 16
+        ld      bc, 10
+        ldir
+        ld      hl, (F2PB + 22)         ; start
+        ld      (DIRBUF + 26), hl
+        ld      hl, (F2PB + 26)         ; size (low 16)
+        ld      (DIRBUF + 28), hl
+        ld      hl, (F2PB + 30)         ; load
+        ld      (DIRBUF + 30), hl
+        ld      hl, DIRBUF + 16
+        or      a
+        ret
+fe_v0:
         xor     a
         ld      (dirblk), a
 fe_blk:
@@ -1318,11 +1449,29 @@ di_hdr:
 str_tosd:
         db      "TOSD"
 
-; read_file: NAMEBUF -> STAGE + (fs_size). Carry set if
-; the file is missing or larger than one text area.
+; read_file: the spec at (spec_ptr) -> STAGE +
+; (fs_size); (spec_ptr) = 0 is the internal
+; NAMEBUF root name.  Carry set if the file is
+; missing or larger than one text area.
 read_file:
+        ld      hl, (spec_ptr)
+        ld      a, h
+        or      l
+        jr      z, rf_begin
+        call    spec_resolve
+rf_begin:
         call    fs_begin_light
         jp      c, rf_notfound
+        ld      a, (fs_mode)
+        cp      3
+        jr      z, rf_ver1
+        ld      hl, (spec_ptr)
+        ld      a, h
+        or      l
+        jr      z, rf_find
+        call    spec_needs_v1
+        jp      c, rf_notfound          ; path on ver.0
+rf_find:
         ld      hl, NAMEBUF
         ld      (fe_name), hl
         call    find_entry
@@ -1335,10 +1484,8 @@ read_file:
         ld      h, (hl)
         ld      l, a                    ; size
         ld      (fs_size), hl
-        ld      de, AREASZ + 1
-        or      a
-        sbc     hl, de
-        jp      nc, rf_toobig           ; size > 24576
+        call    rf_capchk
+        jp      c, rf_toobig
         ld      hl, (rf_ent)
         ld      de, 10
         add     hl, de
@@ -1347,12 +1494,38 @@ read_file:
         ld      h, (hl)
         ld      l, a
         ld      (rf_blk), hl            ; start unit
+        jr      rf_readlp
+rf_ver1:
+        ld      hl, (spec_ptr)
+        ld      a, h
+        or      l
+        jr      z, rf_find               ; internal root name
+        call    f2_path
+        jr      c, rf_notfound          ; absent / bad
+        ld      a, (F2PB + 1)
+        and     2
+        jr      nz, rf_notfound         ; directory
+        ld      a, (F2PB + 28)          ; size past 16 bit
+        ld      hl, F2PB + 29
+        or      (hl)
+        jr      nz, rf_toobig
+        ld      a, (F2PB + 24)          ; start past 16 bit
+        ld      hl, F2PB + 25
+        or      (hl)
+        jr      nz, rf_notfound
+        ld      hl, (F2PB + 26)
+        ld      (fs_size), hl
+        ld      hl, (F2PB + 22)
+        ld      (rf_blk), hl
+        call    rf_capchk
+        jr      c, rf_toobig
+rf_readlp:
         ld      hl, STAGE
         ld      (rf_dst), hl
         ld      hl, (fs_size)
         ld      a, h
         or      l
-        jp      z, rf_done              ; empty file
+        jr      z, rf_done              ; empty file
         dec     hl
         ld      l, h
         ld      h, 0
@@ -1362,7 +1535,7 @@ rf_lp:
         ld      de, (rf_blk)
         ld      hl, (rf_dst)
         call    blk_read
-        jp      c, rf_notfound
+        jr      c, rf_notfound
         ld      hl, (rf_blk)
         inc     hl
         ld      (rf_blk), hl
@@ -1375,9 +1548,17 @@ rf_lp:
         ld      (rf_cnt), hl
         ld      a, h
         or      l
-        jp      nz, rf_lp
+        jr      nz, rf_lp
 rf_done:
         or      a
+        ret
+; rf_capchk: carry if (fs_size) > AREASZ.
+rf_capchk:
+        ld      hl, (fs_size)
+        ld      de, AREASZ + 1
+        or      a
+        sbc     hl, de
+        ccf
         ret
 rf_notfound:
         scf
@@ -1395,12 +1576,12 @@ write_raw:
         ld      (sv_total), hl
         ld      a, h
         or      l
-        jp      z, wr_sec0
+        jr      z, wr_sec0
         dec     hl
         ld      l, h
         ld      h, 0
         inc     hl
-        jp      wr_sec_ok
+        jr      wr_sec_ok
 wr_sec0:
         ld      hl, 0
 wr_sec_ok:
@@ -1445,11 +1626,13 @@ wr_setup2:
         ld      a, (fs_mode)
         cp      2
         jp      z, wr_fail              ; FS1 read-only
+        cp      3
+        jp      z, wr_ver1
 wr_have:
         ld      hl, NAMEBUF
         ld      (fe_name), hl
         call    find_entry
-        jp      c, wr_alloc
+        jr      c, wr_alloc
         ld      (wf_ent), hl
         ld      a, (dirblk)
         ld      (wf_eblk), a
@@ -1461,19 +1644,19 @@ wr_have:
         ld      l, a                    ; old size
         ld      a, h
         or      l
-        jp      z, wr_oldsec0
+        jr      z, wr_oldsec0
         dec     hl
         ld      l, h
         ld      h, 0
         inc     hl                      ; old units
-        jp      wr_cmpsec
+        jr      wr_cmpsec
 wr_oldsec0:
         ld      hl, 0
 wr_cmpsec:
         ld      de, (wf_sec)
         or      a
         sbc     hl, de                  ; old - new
-        jp      nc, wr_reuse            ; fits: reuse
+        jr      nc, wr_reuse            ; fits: reuse
         ; does not fit: on FS1, register the old extent
         ; back first, then free the entry
         ld      a, (fs_mode)
@@ -1528,7 +1711,7 @@ wr_alloc:
         ld      (wf_eblk), a
         ld      a, (fs_mode)
         or      a
-        jp      nz, wr_falloc           ; FS1: first-fit
+        jr      nz, wr_falloc           ; FS1: first-fit
         ; legacy: append at the next-free pointer (+6 in
         ; directory block 0)
         call    dir_load                ; block 0
@@ -1647,6 +1830,7 @@ wr_write:
         ld      (dirblk), a
         call    dir_load_n
         jp      c, wr_fail
+wr_sectors:
         ld      hl, (wf_start)
         ld      (wf_blk), hl
         ld      hl, STAGE
@@ -1657,11 +1841,11 @@ wr_wlp:
         ld      hl, (wf_cnt)
         ld      a, h
         or      l
-        jp      z, wr_upd
+        jr      z, wr_upd
         ld      de, (wf_blk)
         ld      hl, (wf_src)
         call    blk_write
-        jp      c, wr_fail
+        jr      c, wr_werr
         ld      hl, (wf_blk)
         inc     hl
         ld      (wf_blk), hl
@@ -1672,8 +1856,16 @@ wr_wlp:
         ld      hl, (wf_cnt)
         dec     hl
         ld      (wf_cnt), hl
-        jp      wr_wlp
+        jr      wr_wlp
+wr_werr:
+        ld      a, (fs_mode)
+        cp      3
+        jp      z, wrv_abort
+        jr      wr_fail
 wr_upd:
+        ld      a, (fs_mode)
+        cp      3
+        jr      z, wrv_commit
         ld      hl, NAMEBUF
         ld      de, (wf_ent)
         ld      bc, 10
@@ -1696,10 +1888,11 @@ wr_upd:
         inc     hl
         ld      (hl), a
         call    dir_save_n
-        jp      c, wr_fail
+        jr      c, wr_fail
+wr_flush:
         ld      a, (cur_drv)
         or      a
-        jp      nz, wr_ok               ; RAMDISK: no flush
+        jr      nz, wr_ok               ; RAMDISK: no flush
         ld      de, 0                   ; FD flush assist:
         ld      hl, DIRBUF              ; read record 0 to
         call    blk_read                ; force write-back
@@ -1710,6 +1903,57 @@ wr_fail:
         scf
         ret
 
+; ver.1 write_raw (internal root name): ALLOC
+; (no-reuse, load 0) + the common sector loop
+; + COMMIT; failure reclaims the reservation
+; with FS2_REBUILD (work buffer past the state
+; block in STAGE; the overlay is reloaded by
+; the caller paths that need it).
+wr_ver1:
+        ld      hl, NAMEBUF
+        ld      (fe_name), hl
+        call    f2_root_path
+        jr      nc, wrv_have
+        or      a
+        jr      nz, wr_fail
+        jr      wrv_alloc               ; absent: create
+wrv_have:
+        ld      a, (F2PB + 1)
+        and     2
+        jr      nz, wr_fail             ; directory
+wrv_alloc:
+        call    wrv_setpb
+        ld      a, 1                    ; no-reuse
+        ld      (F2PB + 1), a
+        rst     008h
+        db      054h                    ; FS2_ALLOC
+        jr      c, wr_fail
+        ld      hl, (F2PB + 22)
+        ld      (wf_start), hl
+        jp      wr_sectors
+wrv_commit:
+        call    wrv_setpb
+        rst     008h
+        db      055h                    ; FS2_COMMIT
+        jr      c, wrv_abort
+        jr      wr_flush
+wrv_setpb:
+        ld      hl, (sv_total)
+        ld      (F2PB + 26), hl         ; size
+        ld      hl, 0
+        ld      (F2PB + 28), hl
+        ld      (F2PB + 30), hl         ; load = 0
+        ret
+wrv_abort:
+        call    f2_clear
+        ld      a, (cur_drv)
+        ld      (F2PB), a
+        ld      hl, STAGE + 256
+        ld      (F2PB + 36), hl
+        rst     008h
+        db      05eh                     ; FS2_REBUILD
+        jr      wr_fail
+
 ; delete_file: remove the NAMEBUF entry if present.
 ; On an FS1 medium the file's extent is registered back
 ; into the free index first (insert-only form - DEL
@@ -1719,6 +1963,9 @@ wr_fail:
 delete_file:
         call    fs_begin
         ret     c
+        ld      a, (fs_mode)
+        cp      3
+        jr      z, dl_ver1
         ld      hl, NAMEBUF
         ld      (fe_name), hl
         call    find_entry
@@ -1747,6 +1994,14 @@ delete_file:
         inc     hl                      ; hl = units
         ex      de, hl                  ; hl = start, de = units
         call    fs_free_extent          ; may fail: leak
+dl_ver1:
+        ld      hl, NAMEBUF
+        ld      (fe_name), hl
+        call    f2_root_path
+        ret     c                       ; absent: nothing
+        rst     008h
+        db      056h                    ; FS2_DELETE
+        ret
 dl_free:
         ld      hl, (dl_ent)
         ld      (hl), 0                 ; free the entry
@@ -1777,14 +2032,14 @@ pool_append:
         ld      de, AREASZ
         or      a
         sbc     hl, de
-        jp      nc, pa_full
+        jr      nc, pa_full
         ld      a, EMID_POOL
         ld      (emid_cur), a
         ld      de, (pool_next)
         ld      (pa_off), de
         ld      a, (tgt_len)
         or      a
-        jp      z, pa_nul
+        jr      z, pa_nul
         ld      hl, TGTBUF
         ld      b, a
         call    emm_write               ; de = off (preserved)
@@ -1847,7 +2102,7 @@ pr_lp:
         ld      a, (tgt_len)
         inc     a
         ld      (tgt_len), a
-        jp      pr_lp
+        jr      pr_lp
 
 ; ---------------------------------------------------------------
 ; Parser helpers. Lines are handled in RLINE with (ln_len)
@@ -1866,13 +2121,13 @@ pr_lp:
 ; never markup, even when they equal '`' (060h) or ']'.
 is_sjis_lead:
         cp      081h
-        jp      c, isl_no
+        jr      c, isl_no
         cp      0a0h
-        jp      c, isl_yes
+        jr      c, isl_yes
         cp      0e0h
-        jp      c, isl_no
+        jr      c, isl_no
         cp      0fdh
-        jp      c, isl_yes
+        jr      c, isl_yes
 isl_no:
         or      a
         ret
@@ -1896,30 +2151,30 @@ ifl_lp:
         ld      a, (ifl_p)
         ld      hl, ln_len
         cp      (hl)
-        jp      nc, ifl_no              ; ran off the line
+        jr      nc, ifl_no              ; ran off the line
         ld      hl, RLINE
         ld      e, a
         ld      d, 0
         add     hl, de
         ld      a, (hl)
         cp      ' '
-        jp      nz, ifl_chk
+        jr      nz, ifl_chk
         ld      a, (ifl_p)
         inc     a
         ld      (ifl_p), a
         cp      4
-        jp      c, ifl_lp
-        jp      ifl_no                  ; 4+ spaces: not a fence
+        jr      c, ifl_lp
+        jr      ifl_no                  ; 4+ spaces: not a fence
 ifl_chk:
         ld      a, (ifl_p)
         cp      4
-        jp      nc, ifl_no
+        jr      nc, ifl_no
         ; need bytes p, p+1, p+2 all '`' and within the line
         ld      a, (ln_len)
         ld      hl, ifl_p
         sub     (hl)
         cp      3
-        jp      c, ifl_no
+        jr      c, ifl_no
         ld      hl, RLINE
         ld      a, (ifl_p)
         ld      e, a
@@ -1927,15 +2182,15 @@ ifl_chk:
         add     hl, de
         ld      a, (hl)
         cp      '`'
-        jp      nz, ifl_no
+        jr      nz, ifl_no
         inc     hl
         ld      a, (hl)
         cp      '`'
-        jp      nz, ifl_no
+        jr      nz, ifl_no
         inc     hl
         ld      a, (hl)
         cp      '`'
-        jp      nz, ifl_no
+        jr      nz, ifl_no
         scf
         ret
 ifl_no:
@@ -1946,7 +2201,7 @@ ifl_no:
 rline_at:
         ld      hl, ln_len
         cp      (hl)
-        jp      nc, ra_zero
+        jr      nc, ra_zero
         ld      hl, RLINE
         ld      e, a
         ld      d, 0
@@ -1967,26 +2222,26 @@ fc_lp:
         ld      a, (ff_i)
         ld      hl, ff_end
         cp      (hl)
-        jp      nc, fc_no
+        jr      nc, fc_no
         call    rline_at                ; a = byte at i
         ld      (ff_b), a
         call    is_sjis_lead
-        jp      nc, fc_cmp
+        jr      nc, fc_cmp
         ; lead byte: skip the pair
         ld      a, (ff_i)
         inc     a
         inc     a
         ld      (ff_i), a
-        jp      fc_lp
+        jr      fc_lp
 fc_cmp:
         ld      a, (ff_b)
         ld      hl, ff_ch
         cp      (hl)
-        jp      z, fc_yes
+        jr      z, fc_yes
         ld      a, (ff_i)
         inc     a
         ld      (ff_i), a
-        jp      fc_lp
+        jr      fc_lp
 fc_yes:
         ld      a, (ff_i)
         ld      (ff_pos), a
@@ -2007,33 +2262,33 @@ fp_lp:
         inc     a
         ld      hl, ff_end
         cp      (hl)
-        jp      nc, fp_no               ; need i+1 < end
+        jr      nc, fp_no               ; need i+1 < end
         ld      a, (ff_i)
         call    rline_at
         ld      (ff_b), a
         call    is_sjis_lead
-        jp      nc, fp_cmp
+        jr      nc, fp_cmp
         ld      a, (ff_i)
         inc     a
         inc     a
         ld      (ff_i), a
-        jp      fp_lp
+        jr      fp_lp
 fp_cmp:
         ld      a, (ff_b)
         ld      hl, ff_ch
         cp      (hl)
-        jp      nz, fp_nx
+        jr      nz, fp_nx
         ld      a, (ff_i)
         inc     a
         call    rline_at
         ld      hl, ff_ch
         cp      (hl)
-        jp      z, fp_yes
+        jr      z, fp_yes
 fp_nx:
         ld      a, (ff_i)
         inc     a
         ld      (ff_i), a
-        jp      fp_lp
+        jr      fp_lp
 fp_yes:
         ld      a, (ff_i)
         ld      (ff_pos), a
@@ -2057,10 +2312,10 @@ classify:
         ld      (blk_level), a
         ld      a, (fence_in)
         or      a
-        jp      z, cl_open
+        jr      z, cl_open
         ; inside a fence: only a fence line changes state
         call    is_fence_line
-        jp      c, cl_fence_end
+        jr      c, cl_fence_end
         ld      a, B_CODE
         ld      (blk_type), a
         ret
@@ -2078,21 +2333,21 @@ cl_sp:
         ld      a, (cl_p)
         call    rline_at
         cp      ' '
-        jp      nz, cl_sp_done
+        jr      nz, cl_sp_done
         ld      a, (cl_p)
         inc     a
         ld      (cl_p), a
-        jp      cl_sp
+        jr      cl_sp
 cl_sp_done:
         ld      a, (cl_p)
         ld      hl, ln_len
         cp      (hl)
-        jp      nc, cl_blank            ; all spaces / empty
+        jr      nc, cl_blank            ; all spaces / empty
         cp      4
-        jp      nc, cl_para             ; deep indent: paragraph
+        jr      nc, cl_para             ; deep indent: paragraph
         ; fence start?
         call    is_fence_line
-        jp      nc, cl_head
+        jr      nc, cl_head
         ld      a, 1
         ld      (fence_in), a
         ld      a, B_FENCE
@@ -2118,11 +2373,11 @@ cl_hcnt:
         ld      a, (cl_i)
         call    rline_at
         cp      '#'
-        jp      nz, cl_hdone
+        jr      nz, cl_hdone
         ld      a, (cl_i)
         inc     a
         ld      (cl_i), a
-        jp      cl_hcnt
+        jr      cl_hcnt
 cl_hdone:
         ld      a, (cl_i)
         ld      hl, cl_p
@@ -2135,16 +2390,16 @@ cl_hdone:
         ld      a, (cl_i)
         ld      hl, ln_len
         cp      (hl)
-        jp      nc, cl_hok              ; heading runs to EOL
+        jr      nc, cl_hok              ; heading runs to EOL
         call    rline_at
         cp      ' '
-        jp      nz, cl_hr               ; need space after #'s
+        jr      nz, cl_hr               ; need space after #'s
 cl_hok:
         ld      a, (cl_i)
         ld      (blk_start), a
         ld      hl, ln_len
         cp      (hl)
-        jp      nc, cl_hfin
+        jr      nc, cl_hfin
         inc     a                       ; skip the one space
         ld      (blk_start), a
 cl_hfin:
@@ -2156,21 +2411,21 @@ cl_htrim:
         ld      a, (cl_e)
         ld      hl, blk_start
         cp      (hl)
-        jp      z, cl_hset
+        jr      z, cl_hset
         dec     a
         call    rline_at
         cp      ' '
-        jp      nz, cl_hhash
+        jr      nz, cl_hhash
         ld      a, (cl_e)
         dec     a
         ld      (cl_e), a
-        jp      cl_htrim
+        jr      cl_htrim
 cl_hhash:
         ld      a, (cl_e)
         dec     a
         call    rline_at
         cp      '#'
-        jp      nz, cl_hset
+        jr      nz, cl_hset
         ; find the run start
         ld      a, (cl_e)
         ld      (cl_rs), a
@@ -2178,22 +2433,22 @@ cl_hrun:
         ld      a, (cl_rs)
         ld      hl, blk_start
         cp      (hl)
-        jp      z, cl_hset
+        jr      z, cl_hset
         dec     a
         call    rline_at
         cp      '#'
-        jp      nz, cl_hrun_done
+        jr      nz, cl_hrun_done
         ld      a, (cl_rs)
         dec     a
         ld      (cl_rs), a
-        jp      cl_hrun
+        jr      cl_hrun
 cl_hrun_done:
         ; byte before the run must be a space
         ld      a, (cl_rs)
         dec     a
         call    rline_at
         cp      ' '
-        jp      nz, cl_hset
+        jr      nz, cl_hset
         ld      a, (cl_rs)
         dec     a                       ; drop the space too
         ld      (cl_e), a
@@ -2215,26 +2470,26 @@ cl_hrlp:
         ld      a, (cl_i)
         ld      hl, ln_len
         cp      (hl)
-        jp      nc, cl_hrdone
+        jr      nc, cl_hrdone
         call    rline_at
         cp      ' '
-        jp      z, cl_hrnx
+        jr      z, cl_hrnx
         cp      '-'
-        jp      z, cl_hrch
+        jr      z, cl_hrch
         cp      '*'
-        jp      z, cl_hrch
+        jr      z, cl_hrch
         cp      '_'
-        jp      z, cl_hrch
-        jp      cl_refdef               ; other char: not HR
+        jr      z, cl_hrch
+        jr      cl_refdef               ; other char: not HR
 cl_hrch:
         ld      (cl_b), a
         ld      a, (cl_hch)
         or      a
-        jp      z, cl_hrset
+        jr      z, cl_hrset
         ld      hl, cl_b
         cp      (hl)
-        jp      nz, cl_refdef           ; mixed chars: not HR
-        jp      cl_hrinc
+        jr      nz, cl_refdef           ; mixed chars: not HR
+        jr      cl_hrinc
 cl_hrset:
         ld      a, (cl_b)
         ld      (cl_hch), a
@@ -2246,11 +2501,11 @@ cl_hrnx:
         ld      a, (cl_i)
         inc     a
         ld      (cl_i), a
-        jp      cl_hrlp
+        jr      cl_hrlp
 cl_hrdone:
         ld      a, (cl_hcnt2)
         cp      3
-        jp      c, cl_refdef
+        jr      c, cl_refdef
         ld      a, B_HR
         ld      (blk_type), a
         ret
@@ -2286,7 +2541,7 @@ cl_refdef:
         jp      z, cl_quote
         ld      (id_len), a
         cp      24
-        jp      c, cl_idcpy
+        jr      c, cl_idcpy
         ld      a, 23
         ld      (id_len), a
 cl_idcpy:
@@ -2316,23 +2571,23 @@ cl_tskip:
         jp      nc, cl_quote            ; no target: not a def
         call    rline_at
         cp      ' '
-        jp      z, cl_tnext
+        jr      z, cl_tnext
         cp      009h
-        jp      nz, cl_tgt
+        jr      nz, cl_tgt
 cl_tnext:
         ld      a, (cl_i)
         inc     a
         ld      (cl_i), a
-        jp      cl_tskip
+        jr      cl_tskip
 cl_tgt:
         cp      '<'
-        jp      nz, cl_traw
+        jr      nz, cl_traw
         ld      a, (cl_i)
         inc     a
         ld      (cl_i), a
         ld      a, '>'
         ld      (cl_tstop), a
-        jp      cl_tcopy
+        jr      cl_tcopy
 cl_traw:
         ld      a, ' '
         ld      (cl_tstop), a
@@ -2345,18 +2600,18 @@ cl_tlp:
         ld      a, (cl_i)
         ld      hl, ln_len
         cp      (hl)
-        jp      nc, cl_tdone
+        jr      nc, cl_tdone
         call    rline_at
         ld      (cl_b), a
         ld      hl, cl_tstop
         cp      (hl)
-        jp      z, cl_tdone
+        jr      z, cl_tdone
         ld      a, (cl_b)
         cp      009h
-        jp      z, cl_tdone             ; tab also ends a raw target
+        jr      z, cl_tdone             ; tab also ends a raw target
         ld      a, (tgt_len)
         cp      40
-        jp      nc, cl_tdone
+        jr      nc, cl_tdone
         ld      hl, (cl_dst)
         ld      a, (cl_b)
         ld      (hl), a
@@ -2368,11 +2623,11 @@ cl_tlp:
         ld      a, (cl_i)
         inc     a
         ld      (cl_i), a
-        jp      cl_tlp
+        jr      cl_tlp
 cl_tdone:
         ld      a, (tgt_len)
         or      a
-        jp      z, cl_quote             ; empty target: not a def
+        jr      z, cl_quote             ; empty target: not a def
         ld      a, B_REFDEF
         ld      (blk_type), a
         ret
@@ -2380,16 +2635,16 @@ cl_quote:
         ld      a, (cl_p)
         call    rline_at
         cp      '>'
-        jp      nz, cl_list
+        jr      nz, cl_list
         ld      a, (cl_p)
         inc     a
         ld      (blk_start), a
         ld      hl, ln_len
         cp      (hl)
-        jp      nc, cl_qset
+        jr      nc, cl_qset
         call    rline_at
         cp      ' '
-        jp      nz, cl_qset
+        jr      nz, cl_qset
         ld      a, (blk_start)
         inc     a
         ld      (blk_start), a
@@ -2401,11 +2656,11 @@ cl_list:
         ld      a, (cl_p)
         call    rline_at
         cp      '-'
-        jp      z, cl_bullet
+        jr      z, cl_bullet
         cp      '+'
-        jp      z, cl_bullet
+        jr      z, cl_bullet
         cp      '*'
-        jp      z, cl_bullet
+        jr      z, cl_bullet
         ; ordered: digits then '.' or ')'
         ld      (cl_b), a
         ld      a, (cl_b)
@@ -2419,29 +2674,29 @@ cl_dig:
         ld      a, (cl_i)
         call    rline_at
         cp      '0'
-        jp      c, cl_digdone
+        jr      c, cl_digdone
         cp      '9' + 1
-        jp      nc, cl_digdone
+        jr      nc, cl_digdone
         ld      a, (cl_i)
         inc     a
         ld      (cl_i), a
         ld      hl, ln_len
         cp      (hl)
-        jp      nc, cl_para2
-        jp      cl_dig
+        jr      nc, cl_para2
+        jr      cl_dig
 cl_digdone:
         ld      a, (cl_i)
         call    rline_at
         cp      '.'
-        jp      z, cl_mark
+        jr      z, cl_mark
         cp      ')'
-        jp      z, cl_mark
-        jp      cl_para2
+        jr      z, cl_mark
+        jr      cl_para2
 cl_mark:
         ld      a, (cl_i)
         inc     a
         ld      (cl_mend), a
-        jp      cl_markchk
+        jr      cl_markchk
 cl_bullet:
         ld      a, (cl_p)
         inc     a
@@ -2450,30 +2705,30 @@ cl_markchk:
         ld      a, (cl_mend)
         ld      hl, ln_len
         cp      (hl)
-        jp      nc, cl_lset             ; marker runs to EOL
+        jr      nc, cl_lset             ; marker runs to EOL
         call    rline_at
         cp      ' '
-        jp      nz, cl_para2
+        jr      nz, cl_para2
         ld      a, (cl_mend)
         inc     a
         ld      (blk_start), a
-        jp      cl_lskip
+        jr      cl_lskip
 cl_lset:
         ld      a, (cl_mend)
         ld      (blk_start), a
-        jp      cl_lset2
+        jr      cl_lset2
 cl_lskip:
         ld      a, (blk_start)
         ld      hl, ln_len
         cp      (hl)
-        jp      nc, cl_lset2
+        jr      nc, cl_lset2
         call    rline_at
         cp      ' '
-        jp      nz, cl_lset2
+        jr      nz, cl_lset2
         ld      a, (blk_start)
         inc     a
         ld      (blk_start), a
-        jp      cl_lskip
+        jr      cl_lskip
 cl_lset2:
         ld      a, B_LIST
         ld      (blk_type), a
@@ -2510,42 +2765,42 @@ ns_lp:
         ld      a, (hl)
         ld      (ns_b), a
         call    is_sjis_lead
-        jp      c, ns_pair
+        jr      c, ns_pair
         ld      a, (ns_b)
         cp      'A'
-        jp      c, ns_low
+        jr      c, ns_low
         cp      'Z' + 1
-        jp      nc, ns_low
+        jr      nc, ns_low
         add     a, 020h                 ; fold to lower case
-        jp      ns_keep
+        jr      ns_keep
 ns_low:
         cp      ' '
-        jp      nz, ns_chk
+        jr      nz, ns_chk
         ld      a, '-'
-        jp      ns_keep
+        jr      ns_keep
 ns_chk:
         cp      'a'
-        jp      c, ns_num
+        jr      c, ns_num
         cp      'z' + 1
-        jp      c, ns_keep
+        jr      c, ns_keep
 ns_num:
         cp      '0'
-        jp      c, ns_hyp
+        jr      c, ns_hyp
         cp      '9' + 1
-        jp      c, ns_keep
+        jr      c, ns_keep
 ns_hyp:
         cp      '-'
-        jp      z, ns_keep
+        jr      z, ns_keep
         cp      '_'
-        jp      z, ns_keep
+        jr      z, ns_keep
         cp      080h
-        jp      nc, ns_keep             ; kana etc. pass
-        jp      ns_drop
+        jr      nc, ns_keep             ; kana etc. pass
+        jr      ns_drop
 ns_keep:
         ld      (ns_b), a
         ld      a, (slug_len)
         cp      24
-        jp      nc, ns_drop
+        jr      nc, ns_drop
         ld      hl, (ns_dst)
         ld      a, (ns_b)
         ld      (hl), a
@@ -2558,17 +2813,17 @@ ns_drop:
         ld      a, (ns_i)
         inc     a
         ld      (ns_i), a
-        jp      ns_lp
+        jr      ns_lp
 ns_pair:
         ; SJIS pair: copy both bytes if they fit
         ld      a, (ns_i)
         inc     a
         ld      hl, ns_len
         cp      (hl)
-        jp      nc, ns_drop             ; lone lead at end: drop
+        jr      nc, ns_drop             ; lone lead at end: drop
         ld      a, (slug_len)
         cp      23
-        jp      nc, ns_pair_skip        ; no room for the pair
+        jr      nc, ns_pair_skip        ; no room for the pair
         ld      hl, (ns_src)
         ld      a, (ns_i)
         ld      e, a
@@ -2618,17 +2873,17 @@ ni_lp:
         add     hl, de
         ld      a, (hl)
         cp      ' '
-        jp      z, ni_sp
+        jr      z, ni_sp
         cp      009h
-        jp      z, ni_sp
+        jr      z, ni_sp
         ld      (ni_b), a
         ; a pending space becomes real before this char
         ld      a, (ni_pend)
         or      a
-        jp      z, ni_ch
+        jr      z, ni_ch
         ld      a, (idn_len)
         or      a
-        jp      z, ni_ch                ; leading: drop
+        jr      z, ni_ch                ; leading: drop
         ld      a, ' '
         call    ni_put
         xor     a
@@ -2636,13 +2891,13 @@ ni_lp:
 ni_ch:
         ld      a, (ni_b)
         cp      'A'
-        jp      c, ni_put_a
+        jr      c, ni_put_a
         cp      'Z' + 1
-        jp      nc, ni_put_a
+        jr      nc, ni_put_a
         add     a, 020h
 ni_put_a:
         call    ni_put
-        jp      ni_nx
+        jr      ni_nx
 ni_sp:
         ld      a, 1
         ld      (ni_pend), a
@@ -2650,7 +2905,7 @@ ni_nx:
         ld      a, (ni_i)
         inc     a
         ld      (ni_i), a
-        jp      ni_lp
+        jr      ni_lp
 ni_put:
         ld      (ni_b), a
         ld      a, (idn_len)
@@ -2705,7 +2960,7 @@ anchor_add:
         ld      de, SLUGBUF
         ld      b, a
         or      a
-        jp      z, aa_line
+        jr      z, aa_line
 aa_lp:
         ld      a, (de)
         ld      (hl), a
@@ -2736,22 +2991,22 @@ af_lp:
         ld      a, (af_i)
         ld      hl, nanch
         cp      (hl)
-        jp      nc, af_no
+        jr      nc, af_no
         ld      hl, (af_ptr)
         ld      a, (slug_len)
         cp      (hl)
-        jp      nz, af_nx
+        jr      nz, af_nx
         ; compare slug bytes
         inc     hl
         ld      de, SLUGBUF
         ld      a, (slug_len)
         or      a
-        jp      z, af_hit
+        jr      z, af_hit
         ld      b, a
 af_cmp:
         ld      a, (de)
         cp      (hl)
-        jp      nz, af_nx
+        jr      nz, af_nx
         inc     hl
         inc     de
         djnz    af_cmp
@@ -2773,7 +3028,7 @@ af_nx:
         ld      a, (af_i)
         inc     a
         ld      (af_i), a
-        jp      af_lp
+        jr      af_lp
 af_no:
         scf
         ret
@@ -2789,21 +3044,21 @@ rfl_lp:
         ld      a, (af_i)
         ld      hl, nrefs
         cp      (hl)
-        jp      nc, rf_no2
+        jr      nc, rf_no2
         ld      hl, (af_ptr)
         ld      a, (idn_len)
         cp      (hl)
-        jp      nz, rfl_nx
+        jr      nz, rfl_nx
         inc     hl
         ld      de, IDNBUF
         ld      a, (idn_len)
         or      a
-        jp      z, rfl_hit
+        jr      z, rfl_hit
         ld      b, a
 rfl_cmp:
         ld      a, (de)
         cp      (hl)
-        jp      nz, rfl_nx
+        jr      nz, rfl_nx
         inc     hl
         inc     de
         djnz    rfl_cmp
@@ -2826,7 +3081,7 @@ rfl_nx:
         ld      a, (af_i)
         inc     a
         ld      (af_i), a
-        jp      rfl_lp
+        jr      rfl_lp
 rf_no2:
         scf
         ret
@@ -2852,7 +3107,7 @@ ref_add:
         ld      de, IDNBUF
         ld      b, a
         or      a
-        jp      z, ra_off_st
+        jr      z, ra_off_st
 ra_lp:
         ld      a, (de)
         ld      (hl), a
@@ -2899,16 +3154,16 @@ ca_lp:
         ld      de, (d_nlines)
         or      a
         sbc     hl, de
-        jp      nc, cb_init
+        jr      nc, cb_init
         ld      hl, (ca_i)
         call    line_fetch
         call    classify
         ld      a, (blk_type)
         cp      B_HEAD
-        jp      z, ca_head
+        jr      z, ca_head
         cp      B_REFDEF
-        jp      z, ca_ref
-        jp      ca_nx
+        jr      z, ca_ref
+        jr      ca_nx
 ca_head:
         ld      hl, RLINE
         ld      a, (blk_start)
@@ -2923,27 +3178,27 @@ ca_head:
         call    norm_slug
         ld      a, (slug_len)
         or      a
-        jp      z, ca_nx
+        jr      z, ca_nx
         ld      a, (nanch)
         cp      MAXANCH
-        jp      nc, ca_nx
+        jr      nc, ca_nx
         call    anchor_add
-        jp      ca_nx
+        jr      ca_nx
 ca_ref:
         call    norm_id
         call    ref_find
-        jp      nc, ca_nx               ; first definition wins
+        jr      nc, ca_nx               ; first definition wins
         ld      a, (nrefs)
         cp      MAXREF
-        jp      nc, ca_nx
+        jr      nc, ca_nx
         call    pool_append             ; TGTBUF -> de
-        jp      c, ca_nx
+        jr      c, ca_nx
         call    ref_add
 ca_nx:
         ld      hl, (ca_i)
         inc     hl
         ld      (ca_i), hl
-        jp      ca_lp
+        jr      ca_lp
 cb_init:
         xor     a
         ld      (nlinks), a
@@ -2962,14 +3217,14 @@ cb_lp:
         call    classify
         ld      a, (blk_type)
         cp      B_HEAD
-        jp      z, cb_scan
+        jr      z, cb_scan
         cp      B_PARA
-        jp      z, cb_scan
+        jr      z, cb_scan
         cp      B_LIST
-        jp      z, cb_scan
+        jr      z, cb_scan
         cp      B_QUOTE
-        jp      z, cb_scan
-        jp      cb_nx
+        jr      z, cb_scan
+        jr      cb_nx
 cb_scan:
         ; (2026-12-15) quick pre-scan: every link form
         ; starts with '[', so a line without one cannot
@@ -2980,7 +3235,7 @@ cb_scan:
         ld      a, (blk_end)
         ld      hl, blk_start
         sub     (hl)
-        jp      z, cb_nx
+        jr      z, cb_nx
         ld      b, a
         ld      hl, RLINE
         ld      a, (blk_start)
@@ -2993,7 +3248,7 @@ cb_pre:
         jr      z, cb_doscan
         inc     hl
         djnz    cb_pre
-        jp      cb_nx
+        jr      cb_nx
 cb_doscan:
         call    blk_base_attr
         ld      a, 1
@@ -3003,25 +3258,25 @@ cb_nx:
         ld      hl, (ca_i)
         inc     hl
         ld      (ca_i), hl
-        jp      cb_lp
+        jr      cb_lp
 
 ; blk_base_attr: (sc_base) = the base attribute for the
 ; current block type.
 blk_base_attr:
         ld      a, (blk_type)
         cp      B_HEAD
-        jp      z, bba_head
+        jr      z, bba_head
         cp      B_QUOTE
-        jp      z, bba_quote
+        jr      z, bba_quote
         ld      a, A_BASE
         ld      (sc_base), a
         ret
 bba_head:
         ld      a, (blk_level)
         cp      1
-        jp      z, bba_h1
+        jr      z, bba_h1
         cp      2
-        jp      z, bba_h2
+        jr      z, bba_h2
         ld      a, A_H3
         ld      (sc_base), a
         ret
@@ -3056,7 +3311,7 @@ emit_ch:
         ld      (ec_n), a
         ld      a, (sc_collect)
         or      a
-        jp      nz, ec_adv
+        jr      nz, ec_adv
         ld      a, (ec_n)
         ld      e, a
         ld      d, 0
@@ -3116,14 +3371,14 @@ kj_pair:
         ex      de, hl
         cp      (hl)                    ; against the limit
         ex      de, hl
-        jp      nc, kp_lone
+        jr      nc, kp_lone
         call    rline_at                ; a = trail byte
         ld      (kj_trail), a
         ld      hl, (kp_posp)
         ld      a, (kp_tpos)
         inc     a
         ld      (hl), a                 ; past the pair
-        jp      kp_emit
+        jr      kp_emit
 kp_lone:
         xor     a
         ld      (kj_trail), a           ; dangling lead
@@ -3135,7 +3390,7 @@ kp_emit:
         or      a
         jr      z, kp_legacy
         ld      a, (kj_lead)
-        jp      emit_kj
+        jr      emit_kj
 kp_legacy:
         ld      a, (kj_lead)
         call    emit_ch                 ; c = attribute,
@@ -3158,7 +3413,7 @@ egr_lp:
         call    rline_at
         ld      (er_b), a
         call    is_sjis_lead
-        jp      nc, egr_single
+        jr      nc, egr_single
         ; an SJIS pair inside the range is two cells
         ; either way (kj_pair handles the fallback)
         ld      a, (er_attr)
@@ -3167,7 +3422,7 @@ egr_lp:
         ld      hl, er_i
         ld      de, er_to
         call    kj_pair
-        jp      egr_lp
+        jr      egr_lp
 egr_single:
         ld      a, (er_attr)
         ld      c, a
@@ -3176,7 +3431,7 @@ egr_single:
         ld      a, (er_i)
         inc     a
         ld      (er_i), a
-        jp      egr_lp
+        jr      egr_lp
 
 ; link_attr: a = the attribute for the link whose text
 ; is about to be emitted (selected link stands out).
@@ -3185,11 +3440,11 @@ link_attr:
         ld      de, (sel_line)
         or      a
         sbc     hl, de
-        jp      nz, la_norm
+        jr      nz, la_norm
         ld      a, (sc_ord)
         ld      hl, sel_ord
         cp      (hl)
-        jp      nz, la_norm
+        jr      nz, la_norm
         ld      a, A_LINKSEL
         ret
 la_norm:
@@ -3240,7 +3495,7 @@ register_link:
 copy_id:
         ld      a, (si_n)
         cp      24
-        jp      c, ci_len
+        jr      c, ci_len
         ld      a, 23
         ld      (si_n), a
 ci_len:
@@ -3266,21 +3521,21 @@ ci_lp:
 ; is_punct: a = byte -> carry set if ASCII punctuation.
 is_punct:
         cp      021h
-        jp      c, ipn_no
+        jr      c, ipn_no
         cp      030h
-        jp      c, ipn_yes              ; 21-2f
+        jr      c, ipn_yes              ; 21-2f
         cp      03ah
-        jp      c, ipn_no
+        jr      c, ipn_no
         cp      041h
-        jp      c, ipn_yes              ; 3a-40
+        jr      c, ipn_yes              ; 3a-40
         cp      05bh
-        jp      c, ipn_no
+        jr      c, ipn_no
         cp      061h
-        jp      c, ipn_yes              ; 5b-60
+        jr      c, ipn_yes              ; 5b-60
         cp      07bh
-        jp      c, ipn_no
+        jr      c, ipn_no
         cp      07fh
-        jp      c, ipn_yes              ; 7b-7e
+        jr      c, ipn_yes              ; 7b-7e
 ipn_no:
         or      a
         ret
@@ -3302,10 +3557,10 @@ scan_inline:
         ; display columns agree)
         ld      a, (blk_type)
         cp      B_LIST
-        jp      z, si_pfx_list
+        jr      z, si_pfx_list
         cp      B_QUOTE
-        jp      z, si_pfx_quote
-        jp      si_body
+        jr      z, si_pfx_quote
+        jr      si_body
 si_pfx_list:
         ld      c, A_MARK
         ld      a, 0a5h                 ; halfwidth middle dot
@@ -3313,7 +3568,7 @@ si_pfx_list:
         ld      c, A_MARK
         ld      a, ' '
         call    emit_ch
-        jp      si_body
+        jr      si_body
 si_pfx_quote:
         ld      c, A_DIM
         ld      a, '>'
@@ -3332,12 +3587,12 @@ si_lp:
         call    rline_at
         ld      (si_b), a
         call    is_sjis_lead
-        jp      c, si_sjis
+        jr      c, si_sjis
         ld      a, (si_b)
         cp      05ch
-        jp      z, si_esc
+        jr      z, si_esc
         cp      '`'
-        jp      z, si_code
+        jr      z, si_code
         cp      '*'
         jp      z, si_emph
         cp      '_'
@@ -3350,12 +3605,12 @@ si_lp:
         ld      c, a
         ld      a, (si_b)
         call    emit_ch
-        jp      si_next1
+        jr      si_next1
 si_next1:
         ld      a, (sc_pos)
         inc     a
         ld      (sc_pos), a
-        jp      si_lp
+        jr      si_lp
 si_sjis:
         ; the pair is two display cells either way;
         ; with the overlay live the trail byte rides
@@ -3366,17 +3621,17 @@ si_sjis:
         ld      hl, sc_pos
         ld      de, blk_end
         call    kj_pair
-        jp      si_lp
+        jr      si_lp
 si_esc:
         ld      a, (sc_pos)
         inc     a
         ld      hl, blk_end
         cp      (hl)
-        jp      nc, si_esc_lit
+        jr      nc, si_esc_lit
         call    rline_at
         ld      (si_b2), a
         call    is_punct
-        jp      nc, si_esc_lit
+        jr      nc, si_esc_lit
         ld      a, (sc_base)
         ld      c, a
         ld      a, (si_b2)
@@ -3391,24 +3646,24 @@ si_esc_lit:
         ld      c, a
         ld      a, 05ch
         call    emit_ch
-        jp      si_next1
+        jr      si_next1
 si_code:
         ld      a, (sc_pos)
         ld      (si_from), a
         inc     a
         ld      hl, blk_end
         cp      (hl)
-        jp      nc, si_code1
+        jr      nc, si_code1
         call    rline_at
         cp      '`'
-        jp      z, si_code2
+        jr      z, si_code2
 si_code1:
         ld      a, 1
         ld      (si_delim), a
         ld      a, (si_from)
         inc     a
         ld      (ff_from), a
-        jp      si_code_find
+        jr      si_code_find
 si_code2:
         ld      a, 2
         ld      (si_delim), a
@@ -3420,7 +3675,7 @@ si_code_find:
         ld      a, '`'
         ld      (ff_ch), a
         call    find_char
-        jp      c, si_code_lit
+        jr      c, si_code_lit
         ld      a, (ff_from)
         ld      (er_from), a
         ld      a, (ff_pos)
@@ -3444,7 +3699,7 @@ si_cl_lp:
         ld      a, (si_n)
         dec     a
         ld      (si_n), a
-        jp      nz, si_cl_lp
+        jr      nz, si_cl_lp
         ld      a, (sc_pos)
         ld      hl, si_delim
         add     a, (hl)
@@ -3458,18 +3713,18 @@ si_emph:
         inc     a
         ld      hl, blk_end
         cp      (hl)
-        jp      nc, si_em_lit
+        jr      nc, si_em_lit
         call    rline_at
         ld      hl, si_ch
         cp      (hl)
-        jp      z, si_strong
+        jr      z, si_strong
         ld      a, (si_from)
         inc     a
         ld      (ff_from), a
         ld      a, (si_ch)
         ld      (ff_ch), a
         call    find_char
-        jp      c, si_em_lit
+        jr      c, si_em_lit
         ld      a, (ff_from)
         ld      (er_from), a
         ld      a, (ff_pos)
@@ -3489,7 +3744,7 @@ si_strong:
         ld      a, (si_ch)
         ld      (ff_ch), a
         call    find_pair
-        jp      c, si_em_lit
+        jr      c, si_em_lit
         ld      a, (ff_from)
         ld      (er_from), a
         ld      a, (ff_pos)
@@ -3513,10 +3768,10 @@ si_bang:
         inc     a
         ld      hl, blk_end
         cp      (hl)
-        jp      nc, si_bang_lit
+        jr      nc, si_bang_lit
         call    rline_at
         cp      '['
-        jp      nz, si_bang_lit
+        jr      nz, si_bang_lit
         ld      a, (sc_pos)
         inc     a
         inc     a
@@ -3524,16 +3779,16 @@ si_bang:
         ld      a, ']'
         ld      (ff_ch), a
         call    find_char
-        jp      c, si_bang_lit
+        jr      c, si_bang_lit
         ld      a, (ff_pos)
         ld      (lk_tend), a
         inc     a
         ld      hl, blk_end
         cp      (hl)
-        jp      nc, si_bang_lit
+        jr      nc, si_bang_lit
         call    rline_at
         cp      '('
-        jp      nz, si_bang_lit
+        jr      nz, si_bang_lit
         ld      a, (lk_tend)
         inc     a
         inc     a
@@ -3541,7 +3796,7 @@ si_bang:
         ld      a, ')'
         ld      (ff_ch), a
         call    find_char
-        jp      c, si_bang_lit
+        jr      c, si_bang_lit
         ld      a, (sc_pos)
         inc     a
         inc     a
@@ -3569,7 +3824,7 @@ si_link:
         ld      a, ']'
         ld      (ff_ch), a
         call    find_char
-        jp      c, si_lk_lit
+        jr      c, si_lk_lit
         ld      a, (ff_pos)
         ld      (lk_tend), a
         inc     a
@@ -3578,7 +3833,7 @@ si_link:
         jp      nc, si_lk_short         ; ']' at end: shortcut
         call    rline_at
         cp      '('
-        jp      z, si_lk_inline
+        jr      z, si_lk_inline
         cp      '['
         jp      z, si_lk_ref
         jp      si_lk_short
@@ -3596,7 +3851,7 @@ si_lk_inline:
         ld      a, ')'
         ld      (ff_ch), a
         call    find_char
-        jp      c, si_lk_lit
+        jr      c, si_lk_lit
         ld      a, (ff_pos)
         ld      (lk_pend), a
         ; extract the target token (up to a space)
@@ -3608,14 +3863,14 @@ si_lt_skip:
         ld      a, (si_i)
         ld      hl, lk_pend
         cp      (hl)
-        jp      nc, si_lt_done0
+        jr      nc, si_lt_done0
         call    rline_at
         cp      ' '
-        jp      nz, si_lt_copy
+        jr      nz, si_lt_copy
         ld      a, (si_i)
         inc     a
         ld      (si_i), a
-        jp      si_lt_skip
+        jr      si_lt_skip
 si_lt_copy:
         xor     a
         ld      (tgt_len), a
@@ -3625,14 +3880,14 @@ si_lt_lp:
         ld      a, (si_i)
         ld      hl, lk_pend
         cp      (hl)
-        jp      nc, si_lt_done
+        jr      nc, si_lt_done
         call    rline_at
         cp      ' '
-        jp      z, si_lt_done
+        jr      z, si_lt_done
         ld      (si_b), a
         ld      a, (tgt_len)
         cp      40
-        jp      nc, si_lt_done
+        jr      nc, si_lt_done
         ld      hl, (si_dst)
         ld      a, (si_b)
         ld      (hl), a
@@ -3644,7 +3899,7 @@ si_lt_lp:
         ld      a, (si_i)
         inc     a
         ld      (si_i), a
-        jp      si_lt_lp
+        jr      si_lt_lp
 si_lt_done0:
         xor     a
         ld      (tgt_len), a
@@ -3680,7 +3935,7 @@ si_lk_ref:
         ld      hl, si_from
         sub     (hl)                    ; id length
         or      a
-        jp      nz, si_lr_id
+        jr      nz, si_lr_id
         ; collapsed form: the id is the link text
         ld      a, (lk_pos)
         inc     a
@@ -3693,12 +3948,12 @@ si_lr_id:
         call    copy_id
         call    norm_id
         call    ref_find
-        jp      c, si_lr_miss
+        jr      c, si_lr_miss
         ld      (lk_pool), de
         ld      a, (lk_iend)
         inc     a
         ld      (lk_next), a
-        jp      si_lk_emit
+        jr      si_lk_emit
 si_lr_miss:
         ld      a, (lk_pos)
         ld      (er_from), a
@@ -3723,12 +3978,12 @@ si_lk_short:
         call    copy_id
         call    norm_id
         call    ref_find
-        jp      c, si_ls_miss
+        jr      c, si_ls_miss
         ld      (lk_pool), de
         ld      a, (lk_tend)
         inc     a
         ld      (lk_next), a
-        jp      si_lk_emit
+        jr      si_lk_emit
 si_ls_miss:
         ld      a, (lk_pos)
         ld      (er_from), a
@@ -3768,7 +4023,7 @@ si_lk_emit:
 ; (foreground colour) are displayed safely.
 ; ---------------------------------------------------------------
 
-; fmt_show (2026-12-15): put "Formating now ..." on the
+; fmt_show (2026-12-15): put "Formatting" on the
 ; status row before a long operation (document open,
 ; font load, editor chain), so the wait never happens
 ; on an unchanged or blank screen. The one-shot message
@@ -3782,6 +4037,9 @@ fmt_show:
 
 ; set_msg: hl = message (0-terminated), a = attribute.
 ; The message replaces the status line for one redraw.
+msg_err:
+        jr      msg_err
+
 set_msg:
         ld      (msgptr), hl
         ld      (msgattr), a
@@ -3826,7 +4084,7 @@ cell_cursor:
         ld      b, a
         in      a, (c)                  ; char under the cursor
         pop     hl
-        jp      putcell
+        jr      putcell
 
 ; fence_state_upto: hl = line index -> a = the fence
 ; state (0/1) in effect at the start of that line.
@@ -3841,11 +4099,11 @@ fs_lp:
         ld      de, (fs_n)
         or      a
         sbc     hl, de
-        jp      nc, fs_done
+        jr      nc, fs_done
         ld      hl, (fs_i)
         call    line_fetch
         call    is_fence_line
-        jp      nc, fs_nx
+        jr      nc, fs_nx
         ld      a, (fs_st)
         xor     1
         ld      (fs_st), a
@@ -3853,7 +4111,7 @@ fs_nx:
         ld      hl, (fs_i)
         inc     hl
         ld      (fs_i), hl
-        jp      fs_lp
+        jr      fs_lp
 fs_done:
         ld      a, (fs_st)
         ret
@@ -3905,7 +4163,7 @@ sel_sync:
         ld      hl, (sel_idx)
         ld      a, h
         inc     a
-        jp      z, ss_none              ; sel_idx = ffffh
+        jr      z, ss_none              ; sel_idx = ffffh
         ld      hl, (sel_idx)
         add     hl, hl
         add     hl, hl
@@ -4011,7 +4269,7 @@ rd_w40:
         ; hit flag afresh
         ld      a, (kj_state)
         or      a
-        jp      z, rd_kjskip
+        jr      z, rd_kjskip
         xor     a
         ld      (kj_rowhit), a
         ld      a, (rd_row)
@@ -4022,13 +4280,13 @@ rd_kjskip:
         ld      de, (d_nlines)
         or      a
         sbc     hl, de
-        jp      nc, rd_tilde
+        jr      nc, rd_tilde
         ld      hl, (rd_idx)
         ld      (sc_line), hl
         call    line_fetch
         call    classify
         call    draw_row_cells
-        jp      rd_next
+        jr      rd_next
 rd_tilde:
         ld      a, A_DIM
         ld      (cattr), a
@@ -4054,7 +4312,7 @@ rd_next:
         ; (203) record whether this row drew a glyph
         ld      a, (kj_state)
         or      a
-        jp      z, rd_kjskip2
+        jr      z, rd_kjskip2
         ld      a, (kj_rowhit)
         ld      b, a
         ld      a, (rd_row)
@@ -4097,7 +4355,7 @@ draw_row_cells:
         ld      (kj_ord), a
         ld      a, (kj_state)
         or      a
-        jp      z, drc_win0
+        jr      z, drc_win0
         ld      a, (sc_out)
         ld      b, a                    ; b = rendered length
         ld      a, (leftcol)
@@ -4117,7 +4375,7 @@ drc_win:
         ld      (rd_pos), a
         ld      hl, sc_out
         cp      (hl)
-        jp      nc, drc_wblank          ; past the rendered end
+        jr      nc, drc_wblank          ; past the rendered end
         ld      hl, REND
         ld      e, a
         ld      d, 0
@@ -4130,10 +4388,10 @@ drc_win:
         ld      (cattr), a
         ld      a, (kj_state)
         or      a
-        jp      z, drc_putc
+        jr      z, drc_putc
         ld      a, (rd_ch)
         call    is_sjis_lead
-        jp      nc, drc_putc
+        jr      nc, drc_putc
         ; a pair whose head falls on the window's last
         ; cell would straddle the right edge: blank
         ; that cell instead of splitting the glyph
@@ -4161,10 +4419,10 @@ drc_win:
         ld      a, (rd_ch)              ; a = lead byte
         ld      hl, (rd_off)
         call    OVL_DRAW
-        jp      drc_adv
+        jr      drc_adv
 drc_putc:
         ld      a, (rd_ch)
-        jp      drc_put
+        jr      drc_put
 drc_wblank:
         ld      a, A_BASE
         ld      (cattr), a
@@ -4185,25 +4443,25 @@ drc_blank:
         ld      (cp_ch), a
         ld      a, A_BASE
         ld      (cp_attr), a
-        jp      drc_fill
+        jr      drc_fill
 drc_hr:
         ld      a, '-'
         ld      (cp_ch), a
         ld      a, A_DIM
         ld      (cp_attr), a
-        jp      drc_fill
+        jr      drc_fill
 drc_code:
         ld      a, A_CODE
         ld      (cp_attr), a
-        jp      drc_copy
+        jr      drc_copy
 drc_fence:
         ld      a, A_DIM
         ld      (cp_attr), a
-        jp      drc_copy
+        jr      drc_copy
 drc_refdef:
         ld      a, A_DIM
         ld      (cp_attr), a
-        jp      drc_copy
+        jr      drc_copy
 drc_fill:
         ld      a, (cp_attr)
         ld      (cattr), a
@@ -4225,7 +4483,7 @@ drc_fl_lp:
 drc_copy:
         ld      a, (kj_state)
         or      a
-        jp      z, drc_cp_legacy
+        jr      z, drc_cp_legacy
         ; (203) pair-aware raw draw by the overlay: a
         ; pair is two cells here too, as in the inline
         ; path, so columns agree across row types
@@ -4255,17 +4513,17 @@ drc_cp_lp:
         ld      (rd_pos), a
         ld      hl, ln_len
         cp      (hl)
-        jp      nc, drc_cp_blank
+        jr      nc, drc_cp_blank
         call    rline_at
         cp      020h
-        jp      c, drc_cp_blank
+        jr      c, drc_cp_blank
         cp      07fh
-        jp      z, drc_cp_blank
+        jr      z, drc_cp_blank
         ld      (rd_ch), a
         ld      a, (cp_attr)
         ld      (cattr), a
         ld      a, (rd_ch)
-        jp      drc_cp_put
+        jr      drc_cp_put
 drc_cp_blank:
         ld      a, (cp_attr)
         ld      (cattr), a
@@ -4279,7 +4537,7 @@ drc_cp_put:
         ld      a, (rd_x)
         inc     a
         ld      (rd_x), a
-        jp      drc_cp_lp
+        jr      drc_cp_lp
 
 ; ---------------------------------------------------------------
 ; Status line.
@@ -4306,7 +4564,7 @@ d10_lp:
         ex      de, hl
         ld      a, e
         cp      10
-        jp      c, d10_nx
+        jr      c, d10_nx
         sub     10
         ld      e, a
         inc     hl                      ; set the quotient bit
@@ -4319,9 +4577,9 @@ d10_nx:
 dec16:
         ld      a, h
         or      l
-        jp      nz, dc_nz
+        jr      nz, dc_nz
         ld      a, '0'
-        jp      dc_put
+        jr      dc_put
 dc_nz:
         ld      c, 0                    ; digit count (div10hl
                                         ; destroys b, so use c)
@@ -4332,7 +4590,7 @@ dc_lp:
         inc     c
         ld      a, h
         or      l
-        jp      nz, dc_lp
+        jr      nz, dc_lp
         ld      b, c
 dc_pop:
         pop     af
@@ -4347,7 +4605,7 @@ sb_str:
         ret     z
         call    dc_put
         inc     hl
-        jp      sb_str
+        jr      sb_str
 
 ; sb_pad: pad STATBUF with spaces up to 40 chars.
 sb_pad:
@@ -4358,7 +4616,7 @@ sb_pad:
         ret     nc
         ld      a, ' '
         call    dc_put
-        jp      sb_pad
+        jr      sb_pad
 
 stat_build:
         ld      hl, STATBUF
@@ -4366,7 +4624,7 @@ stat_build:
         ld      hl, (msgptr)
         ld      a, h
         or      l
-        jp      nz, sb_msg
+        jr      nz, sb_msg
         ld      a, A_BASE
         ld      (stat_attr), a
         ld      hl, curfile
@@ -4392,11 +4650,11 @@ sb_nm:
         ld      hl, (sel_idx)
         ld      a, h
         inc     a
-        jp      z, sb_nosel
+        jr      z, sb_nosel
         ld      hl, (sel_idx)
         inc     hl
         call    dec16
-        jp      sb_nosel2
+        jr      sb_nosel2
 sb_nosel:
         ld      a, '-'
         call    dc_put
@@ -4407,7 +4665,7 @@ sb_nosel2:
         ld      l, a
         ld      h, 0
         call    dec16
-        jp      sb_pad
+        jr      sb_pad
 sb_msg:
         ld      a, (msgattr)
         ld      (stat_attr), a
@@ -4473,18 +4731,245 @@ ds_lp2:
 ; Document loading.
 ; ---------------------------------------------------------------
 
-; open_doc: NAMEBUF = the file to open. On success the
+; parse_spec: hl = spec text, a = length ->
+; specbuf (NUL-terminated, at most 47 chars)
+; and NAMEBUF (last component, upper case,
+; space padded, truncated to 10 for display).
+; Carry if empty, over-long, a control byte, a
+; trailing separator, or a bad descriptor
+; (XXn: other than FD0:/RD0:).
+parse_spec:
+        or      a
+        jp      z, pn_bad
+        cp      48
+        jp      nc, pn_bad
+        ld      b, a
+        ld      c, 0                    ; last char copied
+        ld      de, specbuf
+pn_cp:
+        ld      a, (hl)
+        or      a
+        jr      z, pn_end               ; NUL ends token
+        cp      ' '
+        jr      z, pn_end               ; space ends token
+        cp      09h
+        jr      z, pn_end               ; TAB ends token
+        cp      020h
+        jp      c, pn_bad
+        cp      07fh
+        jp      z, pn_bad
+        ld      (de), a
+        ld      c, a
+        inc     hl
+        inc     de
+        djnz    pn_cp
+        ld      a, (hl)                 ; 47 copied: the
+        or      a                       ; next must end it
+        jr      z, pn_end
+        cp      ' '
+        jr      z, pn_end
+        cp      09h
+        jp      nz, pn_bad
+pn_end:
+        xor     a
+        ld      (de), a                 ; NUL
+        ld      a, c
+        or      a
+        jr      z, pn_bad               ; empty token
+        cp      '/'                     ; trailing separator
+        jr      z, pn_bad
+        cp      05ch
+        jr      z, pn_bad
+        ; bad descriptor XXn: ?
+        ld      a, (specbuf + 2)
+        cp      '0'
+        jr      c, pn_comp
+        cp      '9' + 1
+        jr      nc, pn_comp
+        ld      a, (specbuf + 3)
+        cp      ':'
+        jr      nz, pn_comp
+        ld      hl, specbuf
+        call    spec_drv
+        jr      c, pn_bad               ; not FD0:/RD0:
+pn_comp:
+        ; NAMEBUF = last component of specbuf
+        ld      hl, NAMEBUF
+        ld      b, 10
+        ld      a, ' '
+pn_pad:
+        ld      (hl), a
+        inc     hl
+        djnz    pn_pad
+        ld      hl, specbuf
+        call    spec_drv
+        jr      c, pn_scan0
+        ld      de, 4                   ; skip descriptor
+        add     hl, de
+pn_scan0:
+        ld      d, h
+        ld      e, l                    ; component start
+pn_scan:
+        ld      a, (hl)
+        or      a
+        jr      z, pn_copy
+        cp      '/'
+        jr      z, pn_sep
+        cp      05ch
+        jr      nz, pn_next
+pn_sep:
+        inc     hl
+        ld      d, h
+        ld      e, l
+        jr      pn_scan
+pn_next:
+        inc     hl
+        jr      pn_scan
+pn_copy:
+        ld      h, d
+        ld      l, e
+        ld      de, NAMEBUF
+        ld      b, 10
+pn_ccp:
+        ld      a, (hl)
+        or      a
+        jr      z, pn_done
+        cp      'a'
+        jr      c, pn_cst
+        cp      'z' + 1
+        jr      nc, pn_cst
+        sub     020h
+pn_cst:
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    pn_ccp
+pn_done:
+        ld      a, (NAMEBUF)
+        cp      ' '
+        jr      z, pn_bad
+        or      a
+        ret
+pn_bad:
+        scf
+        ret
+
+; spec_drv: hl = spec text -> carry clear and
+; a = drive (0 FD, 1 RD) if it starts with
+; FD0:/RD0: (either case); carry set otherwise.
+; Preserves hl.
+spec_drv:
+        push    hl
+        ld      a, (hl)
+        call    sd_fold
+        ld      b, a
+        inc     hl
+        ld      a, (hl)
+        call    sd_fold
+        ld      c, a
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jr      nz, sd_no
+        inc     hl
+        ld      a, (hl)
+        cp      ':'
+        jr      nz, sd_no
+        ld      a, b
+        cp      'F'
+        jr      z, sd_fd
+        cp      'R'
+        jr      nz, sd_no
+        ld      a, c
+        cp      'D'
+        jr      nz, sd_no
+        pop     hl
+        ld      a, 1
+        or      a
+        ret
+sd_fd:
+        ld      a, c
+        cp      'D'
+        jr      nz, sd_no
+        pop     hl
+        xor     a
+        ret
+sd_no:
+        pop     hl
+        scf
+        ret
+sd_fold:
+        cp      'a'
+        ret     c
+        cp      'z' + 1
+        ret     nc
+        sub     020h
+        ret
+
+; spec_resolve: the descriptor at (spec_ptr),
+; if any, selects (cur_drv).
+spec_resolve:
+        ld      hl, (spec_ptr)
+        call    spec_drv
+        ret     c
+        ld      (cur_drv), a
+        ret
+
+; spec_needs_v1: carry set if (spec_ptr)
+; cannot name a ver.0 root file (a separator,
+; or a component over 10 chars).
+spec_needs_v1:
+        ld      hl, (spec_ptr)
+        call    spec_drv
+        jr      c, sn_sc0
+        ld      de, 4
+        add     hl, de
+sn_sc0:
+        ld      c, 0
+sn_sc:
+        ld      a, (hl)
+        or      a
+        jr      z, sn_len
+        cp      '/'
+        jr      z, sn_yes
+        cp      05ch
+        jr      z, sn_yes
+        inc     hl
+        inc     c
+        jr      sn_sc
+sn_len:
+        ld      a, c
+        cp      11
+        ret     c                       ; <= 10: root name
+sn_yes:
+        scf
+        ret
+
+; spec_internal: (spec_ptr) = 0 (NAMEBUF root).
+spec_internal:
+        ld      hl, 0
+        ld      (spec_ptr), hl
+        ret
+
+; open_doc: specbuf/NAMEBUF = the file to open
+; (parse_spec set both). On success the
 ; document store, anchor/ref/link tables and view state
 ; are rebuilt. Carry set (with a message) on failure;
 ; the previous document is then untouched (the store is
 ; only rebuilt after the file has been read).
 open_doc:
         call    fmt_show
+        ld      hl, specbuf
+        ld      (spec_ptr), hl
         call    read_file
-        jp      c, od_fail
+        jr      c, od_fail
         ld      hl, NAMEBUF
         ld      de, curfile
         ld      bc, 10
+        ldir
+        ld      hl, specbuf
+        ld      de, curpath
+        ld      bc, 48
         ldir
         ld      hl, 0
         ld      (d_nlines), hl
@@ -4507,17 +4992,15 @@ open_doc:
         call    collect_all
         ld      a, (d_trunc)
         or      a
-        jp      z, od_ok
+        jr      z, od_ok
         ld      hl, msg_trunc
-        ld      a, A_MSGERR
-        call    set_msg
+        call    msg_err
 od_ok:
         or      a
         ret
 od_fail:
         ld      hl, msg_notfound
-        ld      a, A_MSGERR
-        call    set_msg
+        call    msg_err
         scf
         ret
 
@@ -4546,9 +5029,8 @@ kj_font_init:
         ld      bc, 10
         ldir
         ld      hl, name_ovl
-        ld      de, NAMEBUF
-        ld      bc, 10
-        ldir
+        call    name10_copy
+        call    spec_internal
         call    read_file
         jr      nc, kjf_setup
         ld      a, (cur_drv)
@@ -4596,7 +5078,7 @@ kjf_done:
         ldir
         ret
 name_ovl:
-        db      ".MDVOVL   "
+        db      ".MDVOVL", 0
 
 ; clamp_top: hl = desired top line -> hl clamped to
 ; [0, nlines-1] (0 for an empty document).
@@ -4604,11 +5086,11 @@ clamp_top:
         ld      de, (d_nlines)
         ld      a, d
         or      e
-        jp      z, ct_zero
+        jr      z, ct_zero
         dec     de                      ; max top
         or      a
         sbc     hl, de
-        jp      nc, ct_max              ; hl >= max: use max
+        jr      nc, ct_max              ; hl >= max: use max
         add     hl, de                  ; restore
         ret
 ct_max:
@@ -4626,7 +5108,7 @@ ct_zero:
 push_hist:
         ld      a, (histcnt)
         cp      MAXHIST
-        jp      c, ph_go
+        jr      c, ph_go
         ld      hl, histtab + 15
         ld      de, histtab
         ld      bc, 165                 ; (MAXHIST-1)*15
@@ -4686,15 +5168,56 @@ hist_ptr:
         add     hl, de
         ret
 
+; name10_copy: hl = NUL-terminated name ->
+; NAMEBUF space-padded to 10.
+name10_copy:
+        push    hl
+        ld      hl, NAMEBUF
+        ld      b, 10
+        ld      a, ' '
+n10_pad:
+        ld      (hl), a
+        inc     hl
+        djnz    n10_pad
+        pop     hl
+        ld      de, NAMEBUF
+        ld      b, 10
+n10_cp:
+        ld      a, (hl)
+        or      a
+        ret     z
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    n10_cp
+        ret
+
+; parse_name10: NAMEBUF (space padded) ->
+; specbuf/NAMEBUF via parse_spec.
+parse_name10:
+        ld      hl, NAMEBUF
+        ld      c, 0
+pn10_lp:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, pn10_go
+        inc     hl
+        inc     c
+        ld      a, c
+        cp      10
+        jr      c, pn10_lp
+pn10_go:
+        ld      hl, NAMEBUF
+        ld      a, c
+        jp      parse_spec
+
 ; do_back: pop the most recent history entry.
 do_back:
         ld      a, (histcnt)
         or      a
-        jp      nz, db_go
+        jr      nz, db_go
         ld      hl, msg_hist
-        ld      a, A_MSGERR
-        call    set_msg
-        ret
+        jp      msg_err
 db_go:
         dec     a
         ld      (histcnt), a
@@ -4716,6 +5239,10 @@ db_go:
         inc     hl
         ld      a, (hl)
         ld      (st_sel + 1), a
+        ; history holds the last component only:
+        ; reopen by that name (root/cwd-relative)
+        call    parse_name10
+        ret     c
         call    open_doc
         ret     c                       ; message already set
         ld      hl, (st_top)
@@ -4723,26 +5250,25 @@ db_go:
         ld      (top_line), hl
         ld      a, (st_left)
         cp      41
-        jp      c, db_left
+        jr      c, db_left
         ld      a, 40
 db_left:
         ld      (leftcol), a
         ld      hl, (st_sel)
         ld      a, h
         or      a
-        jp      nz, db_sel_none
+        jr      nz, db_sel_none
         ld      a, l
         ld      hl, nlinks
         cp      (hl)
-        jp      nc, db_sel_none
+        jr      nc, db_sel_none
         ld      hl, (st_sel)
-        jp      db_sel_set
+        jr      db_sel_set
 db_sel_none:
         ld      hl, 0ffffh
 db_sel_set:
         ld      (sel_idx), hl
-        call    sel_sync
-        ret
+        jp      sel_sync
 
 ; ---------------------------------------------------------------
 ; Link following.
@@ -4755,6 +5281,21 @@ resolve_frag:
         ld      a, (frag_len)
         call    norm_slug
         jp      anchor_find
+
+; build_link_spec: the trimmed link file part
+; (TGTBUF + (fw_si), (fw_nlen) chars) ->
+; specbuf / NAMEBUF via parse_spec.  The part
+; is a spec as written (descriptor / absolute /
+; cwd-relative); it is not resolved against
+; the current document's directory (size).
+build_link_spec:
+        ld      hl, TGTBUF
+        ld      a, (fw_si)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, (fw_nlen)
+        jp      parse_spec
 
 do_follow:
         ld      hl, (sel_idx)
@@ -4782,25 +5323,25 @@ df_scan:
         ld      a, (fw_i)
         ld      hl, tgt_len
         cp      (hl)
-        jp      nc, df_split
+        jr      nc, df_split
         ld      hl, TGTBUF
         ld      e, a
         ld      d, 0
         add     hl, de
         ld      a, (hl)
         cp      '#'
-        jp      z, df_hash
+        jr      z, df_hash
         ld      a, (fw_i)
         inc     a
         ld      (fw_i), a
-        jp      df_scan
+        jr      df_scan
 df_hash:
         ld      a, (fw_i)
         ld      (fw_hp), a
 df_split:
         ld      a, (fw_hp)
         cp      0ffh
-        jp      z, df_nofrag
+        jr      z, df_nofrag
         ld      (fw_flen), a
         ld      a, (tgt_len)
         ld      hl, fw_hp
@@ -4808,7 +5349,7 @@ df_split:
         dec     a
         ld      (frag_len), a
         or      a
-        jp      z, df_filepart
+        jr      z, df_filepart
         ld      hl, TGTBUF
         ld      a, (fw_hp)
         inc     a
@@ -4824,33 +5365,33 @@ df_frcp:
         inc     hl
         inc     de
         djnz    df_frcp
-        jp      df_filepart
+        jr      df_filepart
 df_nofrag:
         ld      a, (tgt_len)
         ld      (fw_flen), a
         xor     a
         ld      (frag_len), a
 df_filepart:
-        ; normalise the file part into NAMEBUF: trim
-        ; spaces, upper-case, space-pad to 10.
+        ; trim spaces from the file part, then
+        ; build_link_spec resolves it as a spec.
         xor     a
         ld      (fw_si), a
 df_lead:
         ld      a, (fw_si)
         ld      hl, fw_flen
         cp      (hl)
-        jp      nc, df_trail
+        jr      nc, df_trail
         ld      hl, TGTBUF
         ld      e, a
         ld      d, 0
         add     hl, de
         ld      a, (hl)
         cp      ' '
-        jp      nz, df_trail
+        jr      nz, df_trail
         ld      a, (fw_si)
         inc     a
         ld      (fw_si), a
-        jp      df_lead
+        jr      df_lead
 df_trail:
         ld      a, (fw_flen)
         ld      (fw_e), a
@@ -4858,7 +5399,7 @@ df_trlp:
         ld      a, (fw_e)
         ld      hl, fw_si
         cp      (hl)
-        jp      z, df_norm
+        jr      z, df_norm
         dec     a
         ld      hl, TGTBUF
         ld      e, a
@@ -4866,68 +5407,44 @@ df_trlp:
         add     hl, de
         ld      a, (hl)
         cp      ' '
-        jp      nz, df_norm2
+        jr      nz, df_norm2
         ld      a, (fw_e)
         dec     a
         ld      (fw_e), a
-        jp      df_trlp
+        jr      df_trlp
 df_norm2:
         ld      a, (fw_e)
 df_norm:
         ld      hl, fw_si
-        sub     (hl)                    ; a = name length
+        sub     (hl)                    ; a = file part length
         ld      (fw_nlen), a
-        cp      11
-        jp      c, df_ncap
-        ld      a, 10
-        ld      (fw_nlen), a
-df_ncap:
-        ld      hl, NAMEBUF
-        ld      b, 10
-        ld      a, ' '
-df_pad:
-        ld      (hl), a
-        inc     hl
-        djnz    df_pad
-        ld      a, (fw_nlen)
         or      a
-        jp      z, df_same              ; empty: same file
-        ld      hl, TGTBUF
-        ld      a, (fw_si)
-        ld      e, a
-        ld      d, 0
-        add     hl, de
-        ld      de, NAMEBUF
-        ld      a, (fw_nlen)
-        ld      b, a
-df_ncp:
-        ld      a, (hl)
-        cp      'a'
-        jp      c, df_nc1
-        cp      'z' + 1
-        jp      nc, df_nc1
-        sub     020h                    ; upper-case
-df_nc1:
-        ld      (de), a
-        inc     hl
-        inc     de
-        djnz    df_ncp
-        ; same file?
-        ld      hl, NAMEBUF
-        ld      de, curfile
-        ld      b, 10
+        jr      z, df_same              ; empty: same file
+        call    build_link_spec
+        jr      c, df_badspec
+        ; same file? specbuf vs curpath, folded
+        ld      hl, specbuf
+        ld      de, curpath
 df_cmp:
         ld      a, (de)
-        cp      (hl)
-        jp      nz, df_other
+        call    sd_fold
+        ld      b, a
+        ld      a, (hl)
+        call    sd_fold
+        cp      b
+        jr      nz, df_other
+        or      a
+        jr      z, df_same
         inc     hl
         inc     de
-        djnz    df_cmp
-        jp      df_same
+        jr      df_cmp
+df_badspec:
+        ld      hl, msg_notfound
+        jp      msg_err
 df_other:
         call    push_hist
         call    open_doc
-        jp      nc, df_other_ok
+        jr      nc, df_other_ok
         ld      a, (histcnt)            ; undo the push
         dec     a
         ld      (histcnt), a
@@ -4935,11 +5452,11 @@ df_other:
 df_other_ok:
         ld      a, (frag_len)
         or      a
-        jp      z, df_kind1
+        jr      z, df_kind1
         ld      a, 3
         ld      (lastkind), a
         call    resolve_frag
-        jp      c, df_noanchor
+        jr      c, df_noanchor
         ld      (top_line), hl
         ret
 df_kind1:
@@ -4949,9 +5466,9 @@ df_kind1:
 df_same:
         ld      a, (frag_len)
         or      a
-        jp      z, df_top
+        jr      z, df_top
         call    resolve_frag
-        jp      c, df_noanchor
+        jr      c, df_noanchor
         ld      (fw_line), hl
         call    push_hist
         ld      hl, (fw_line)
@@ -4974,14 +5491,10 @@ df_top:
         ret
 df_noanchor:
         ld      hl, msg_anchor
-        ld      a, A_MSGERR
-        call    set_msg
-        ret
+        jp      msg_err
 df_nosel:
         ld      hl, msg_nosel
-        ld      a, A_MSGERR
-        call    set_msg
-        ret
+        jp      msg_err
 
 ; ---------------------------------------------------------------
 ; Link selection.
@@ -5000,9 +5513,9 @@ do_next_link:
         or      a
         sbc     hl, de
         pop     hl
-        jp      c, dl_set
+        jr      c, dl_set
         ld      hl, 0
-        jp      dl_set
+        jr      dl_set
 do_prev_link:
         ld      a, (nlinks)
         or      a
@@ -5010,12 +5523,12 @@ do_prev_link:
         ld      hl, (sel_idx)
         ld      a, h
         inc     a
-        jp      z, dl_last              ; none -> last
+        jr      z, dl_last              ; none -> last
         ld      a, h
         or      l
-        jp      z, dl_last              ; 0 -> last
+        jr      z, dl_last              ; 0 -> last
         dec     hl
-        jp      dl_set
+        jr      dl_set
 dl_last:
         ld      a, (nlinks)
         ld      l, a
@@ -5029,20 +5542,20 @@ dl_set:
         ld      de, (top_line)
         or      a
         sbc     hl, de
-        jp      c, dl_top_set           ; line < top
+        jr      c, dl_top_set           ; line < top
         ld      a, h
         or      a
-        jp      nz, dl_far
+        jr      nz, dl_far
         ld      a, l
         cp      24
-        jp      c, dl_horiz
+        jr      c, dl_horiz
 dl_far:
         ld      hl, (sel_line)
         ld      de, 23
         or      a
         sbc     hl, de
         ld      (top_line), hl
-        jp      dl_horiz
+        jr      dl_horiz
 dl_top_set:
         ld      hl, (sel_line)
         ld      (top_line), hl
@@ -5089,9 +5602,7 @@ dl_hl:
         ret
 dl_none:
         ld      hl, msg_nolink
-        ld      a, A_MSGERR
-        call    set_msg
-        ret
+        jp      msg_err
 
 ; ---------------------------------------------------------------
 ; Command-line argument (roadmap 168, consuming roadmap 82).
@@ -5099,12 +5610,11 @@ dl_none:
 
         include "arglib.inc"
 
-; arg_open_name: when the shell passed an argument, copy
-; argv[0] into NAMEBUF with the same normalisation the
-; open prompt applies (upper-case, space-padded, at most
-; 10 characters). Carry set when there is no argument
-; (or an empty one, which then names nothing and the
-; caller falls back to the auto-open).
+; arg_open_name: when the shell passed an
+; argument, parse argv[0] as a file spec
+; (parse_spec). Carry set when there is no
+; argument (or a bad one, and the caller falls
+; back to the auto-open / prompt).
 arg_open_name:
         call    get_argc
         ld      a, l
@@ -5116,34 +5626,8 @@ arg_open_name:
         ld      a, (hl)
         or      a
         jr      z, aon_none             ; empty string
-        push    hl
-        ld      hl, NAMEBUF
-        ld      b, 10
-        ld      a, ' '
-aon_pd:
-        ld      (hl), a
-        inc     hl
-        djnz    aon_pd
-        pop     hl
-        ld      de, NAMEBUF
-        ld      b, 10
-aon_cp:
-        ld      a, (hl)
-        or      a
-        jr      z, aon_done
-        cp      'a'
-        jr      c, aon_c1
-        cp      'z' + 1
-        jr      nc, aon_c1
-        sub     020h
-aon_c1:
-        ld      (de), a
-        inc     hl
-        inc     de
-        djnz    aon_cp
-aon_done:
-        or      a                       ; carry clear
-        ret
+        ld      a, 47
+        jp      parse_spec              ; carry = bad spec
 aon_none:
         scf
         ret
@@ -5163,7 +5647,7 @@ po_draw:
         ld      hl, pr_buf
         ld      a, (pr_len)
         or      a
-        jp      z, po_pad
+        jr      z, po_pad
         ld      b, a
 po_echo:
         ld      a, (hl)
@@ -5189,21 +5673,21 @@ po_pad:
         call    cell_cursor
         call    C_KEYIN
         cp      01bh
-        jp      z, po_cancel
+        jr      z, po_cancel
         cp      00dh
-        jp      z, po_done
+        jr      z, po_done
         cp      008h
-        jp      z, po_bs
+        jr      z, po_bs
         cp      07fh
-        jp      z, po_bs
+        jr      z, po_bs
         cp      020h
-        jp      c, po_draw
+        jr      c, po_draw
         cp      07fh
-        jp      nc, po_draw
+        jr      nc, po_draw
         ld      (po_b), a
         ld      a, (pr_len)
-        cp      10
-        jp      nc, po_draw
+        cp      34
+        jr      nc, po_draw
         ld      hl, pr_buf
         ld      e, a
         ld      d, 0
@@ -5213,44 +5697,20 @@ po_pad:
         ld      a, (pr_len)
         inc     a
         ld      (pr_len), a
-        jp      po_draw
+        jr      po_draw
 po_bs:
         ld      a, (pr_len)
         or      a
-        jp      z, po_draw
+        jr      z, po_draw
         dec     a
         ld      (pr_len), a
         jp      po_draw
 po_done:
         ld      a, (pr_len)
         or      a
-        jp      z, po_cancel
-        ; build NAMEBUF: upper-case, space-padded
-        ld      hl, NAMEBUF
-        ld      b, 10
-        ld      a, ' '
-po_pd:
-        ld      (hl), a
-        inc     hl
-        djnz    po_pd
+        jr      z, po_cancel
         ld      hl, pr_buf
-        ld      de, NAMEBUF
-        ld      a, (pr_len)
-        ld      b, a
-po_cp:
-        ld      a, (hl)
-        cp      'a'
-        jp      c, po_c1
-        cp      'z' + 1
-        jp      nc, po_c1
-        sub     020h
-po_c1:
-        ld      (de), a
-        inc     hl
-        inc     de
-        djnz    po_cp
-        or      a
-        ret
+        jp      parse_spec              ; carry = bad spec
 po_cancel:
         scf
         ret
@@ -5298,34 +5758,35 @@ ssz_lp:
         ld      de, STAGE + 24
         ld      bc, MAXHIST * 15
         ldir
-        ld      hl, name_state
-        ld      de, NAMEBUF
-        ld      bc, 10
+        ld      hl, curpath             ; spare bytes:
+        ld      de, STAGE + 204         ; full spec (48)
+        ld      bc, 48
         ldir
+        call    spec_internal
+        ld      hl, name_state
+        call    name10_copy
         ld      hl, 256
         ld      (raw_total), hl
         jp      write_raw
 str_mdvstate:
         db      "MDVS"
 name_state:
-        db      "MDVSTATE  "
+        db      "MDVSTATE", 0
 
 ; state_delete: remove MDVSTATE if it exists.
 state_delete:
+        call    spec_internal
         ld      hl, name_state
-        ld      de, NAMEBUF
-        ld      bc, 10
-        ldir
+        call    name10_copy
         jp      delete_file
 
 ; state_try_resume: when a state file with the resume
 ; flag set is present, restore the session. Carry set
 ; when there is nothing to resume.
 state_try_resume:
+        call    spec_internal
         ld      hl, name_state
-        ld      de, NAMEBUF
-        ld      bc, 10
-        ldir
+        call    name10_copy
         call    read_file
         ret     c
         ld      hl, str_mdvstate
@@ -5360,12 +5821,27 @@ sr_cmp:
         ld      de, st_name
         ld      bc, 10
         ldir
+        ld      hl, STAGE + 204         ; full spec, if
+        ld      de, specbuf             ; the state has one
+        ld      bc, 48
+        ldir
+        ld      a, (specbuf)
+        or      a
+        jr      z, sr_byname
+        ld      hl, specbuf
+        ld      a, 47
+        call    parse_spec
+        jr      nc, sr_open
+sr_byname:
         ld      hl, st_name
         ld      de, NAMEBUF
         ld      bc, 10
         ldir
+        call    parse_name10
+        jr      c, sr_no
+sr_open:
         call    open_doc
-        jp      nc, sr_apply
+        jr      nc, sr_apply
         xor     a
         ld      (histcnt), a            ; stale state: fresh
         scf
@@ -5376,20 +5852,20 @@ sr_apply:
         ld      (top_line), hl
         ld      a, (st_left)
         cp      41
-        jp      c, sr_left
+        jr      c, sr_left
         ld      a, 40
 sr_left:
         ld      (leftcol), a
         ld      hl, (st_sel)
         ld      a, h
         or      a
-        jp      nz, sr_sel_none
+        jr      nz, sr_sel_none
         ld      a, l
         ld      hl, nlinks
         cp      (hl)
-        jp      nc, sr_sel_none
+        jr      nc, sr_sel_none
         ld      hl, (st_sel)
-        jp      sr_sel_set
+        jr      sr_sel_set
 sr_sel_none:
         ld      hl, 0ffffh
 sr_sel_set:
@@ -5429,11 +5905,13 @@ chain_sced:
         jr      cs_have
 cs_legacy:
         call    fs_begin_light
-        jp      c, cs_nosced
+        jr      c, cs_nosced
         ld      hl, name_sced
+        call    name10_copy
+        ld      hl, NAMEBUF
         ld      (fe_name), hl
         call    find_entry
-        jp      c, cs_nosced
+        jr      c, cs_nosced
 cs_have:
         ld      (cs_ent), hl
         ld      de, 10
@@ -5452,12 +5930,12 @@ cs_have:
         ld      l, a                    ; size
         ld      a, h
         or      l
-        jp      z, cs_units0
+        jr      z, cs_units0
         dec     hl
         ld      l, h
         ld      h, 0
         inc     hl                      ; units = ceil(size/256)
-        jp      cs_units
+        jr      cs_units
 cs_units0:
         ld      hl, 0
 cs_units:
@@ -5501,7 +5979,7 @@ cs_plant:
 cs_state:
         ld      a, 1
         call    state_save
-        jp      c, cs_fail
+        jr      c, cs_fail
         ld      hl, stubimg
         ld      de, STUBHOME
         ld      bc, stubend - stubimg
@@ -5509,16 +5987,12 @@ cs_state:
         jp      STUBHOME
 cs_nosced:
         ld      hl, msg_nosced
-        ld      a, A_MSGERR
-        call    set_msg
-        ret
+        jp      msg_err
 cs_fail:
         ld      hl, msg_state
-        ld      a, A_MSGERR
-        call    set_msg
-        ret
+        jp      msg_err
 name_sced:
-        db      "SCED      "
+        db      "SCED", 0
 
 ; The chain loader stub. It is copied to STUBHOME and
 ; run from there; it uses only relative jumps internally
@@ -5574,32 +6048,32 @@ ml_wait:
         call    C_KEYIN
         ld      (key), a
         cp      009h                    ; TAB
-        jp      z, do_next_link_main
+        jr      z, do_next_link_main
         cp      00dh                    ; ENTER
-        jp      z, do_follow_main
+        jr      z, do_follow_main
         cp      008h                    ; BS
-        jp      z, do_back_main
+        jr      z, do_back_main
         cp      07fh                    ; DEL = BS here too
-        jp      z, do_back_main
+        jr      z, do_back_main
         cp      'G'
         jp      z, key_bottom
         cp      'N'
-        jp      z, do_prev_link_main
+        jr      z, do_prev_link_main
         cp      'A'
-        jp      c, ml_cmp
+        jr      c, ml_cmp
         cp      'Z' + 1
-        jp      nc, ml_cmp
+        jr      nc, ml_cmp
         add     a, 020h                 ; fold case
 ml_cmp:
         ld      (key), a
         cp      'j'
-        jp      z, key_down
+        jr      z, key_down
         cp      'k'
-        jp      z, key_up
+        jr      z, key_up
         cp      ' '
-        jp      z, key_pgdn
+        jr      z, key_pgdn
         cp      'b'
-        jp      z, key_pgup
+        jr      z, key_pgup
         cp      'g'
         jp      z, key_top
         cp      'h'
@@ -5607,9 +6081,9 @@ ml_cmp:
         cp      'l'
         jp      z, key_right
         cp      'n'
-        jp      z, do_next_link_main
+        jr      z, do_next_link_main
         cp      'u'
-        jp      z, do_back_main
+        jr      z, do_back_main
         cp      'e'
         jp      z, key_edit
         cp      'o'
@@ -5618,25 +6092,25 @@ ml_cmp:
         jp      z, key_drive
         cp      'q'
         jp      z, quit_mdv
-        jp      ml_wait                 ; unknown key: no redraw
+        jr      ml_wait                 ; unknown key: no redraw
 do_next_link_main:
         call    do_next_link
-        jp      main_loop
+        jr      main_loop
 do_prev_link_main:
         call    do_prev_link
-        jp      main_loop
+        jr      main_loop
 do_follow_main:
         call    do_follow
-        jp      main_loop
+        jr      main_loop
 do_back_main:
         call    do_back
-        jp      main_loop
+        jr      main_loop
 key_down:
         ld      hl, (top_line)
         push    hl
         inc     hl
         call    clamp_top
-        jp      kd_set
+        jr      kd_set
 key_up:
         ld      hl, (top_line)
         ld      a, h
@@ -5666,7 +6140,7 @@ key_pgup:
         ld      de, 24
         or      a
         sbc     hl, de
-        jp      nc, kp_set
+        jr      nc, kp_set
         ld      hl, 0
 kp_set:
         ld      (top_line), hl
@@ -5686,19 +6160,19 @@ key_bottom:
         ld      de, 24
         or      a
         sbc     hl, de
-        jp      nc, kb_set
+        jr      nc, kb_set
         ld      hl, 0
 kb_set:
-        jp      kd_set
+        jr      kd_set
 key_left:
         ld      a, (leftcol)
         or      a
         jp      z, ml_wait
         ld      a, (leftcol)
         cp      11
-        jp      c, kl_zero
+        jr      c, kl_zero
         sub     10
-        jp      kl_set
+        jr      kl_set
 kl_zero:
         xor     a
 kl_set:
@@ -5718,7 +6192,7 @@ key_right:
         jp      z, ml_wait
         add     a, 10
         cp      b
-        jp      c, kr_set
+        jr      c, kr_set
         ld      a, b
 kr_set:
         ld      (leftcol), a
@@ -5741,9 +6215,9 @@ key_drive:
         xor     1
         ld      (cur_drv), a
         or      a
-        jp      z, kd_0
+        jr      z, kd_0
         ld      hl, msg_drv1
-        jp      kd_msg
+        jr      kd_msg
 kd_0:
         ld      hl, msg_drv0
 kd_msg:
@@ -5755,152 +6229,155 @@ kd_msg:
 ; Variables and messages.
 ; ---------------------------------------------------------------
 
-save_sp: ds     2
-probe_sv: ds    1
-emid_cur: ds    1
-lr_dest: ds     2
-al_len: ds      1
-al_src: ds      2
-rl_n:   ds      2
-rl_i:   ds      2
-rl_p:   ds      2
-rl_v:   ds      2
+save_sp         equ     07ef2h          ; written before read
+probe_sv        equ     07ef4h
+emid_cur        equ     07ef5h
+; Scratch cells below live in work-buffer tails
+; and fixed-area gaps, not the image (size);
+; each is written before it is read.
+lr_dest         equ     07c52h
+al_len          equ     07c54h
+al_src          equ     07c55h
+rl_n            equ     07c57h
+rl_i            equ     07c59h
+rl_p            equ     07c5bh
+rl_v            equ     07c5dh
 
-ld_ptr: ds      2
-ld_rem: ds      2
-ld_len: ds      1
-ld_skip: ds     1
-ld_pcr: ds      1
-ld_ch:  ds      1
+ld_ptr          equ     07cd2h
+ld_rem          equ     07cd4h
+ld_len          equ     07cd6h
+ld_skip         equ     07cd7h
+ld_pcr          equ     07cd8h
+ld_ch           equ     07cd9h
 
-cur_drv: ds     1
-cap_units: ds   2
-fe_name: ds     2
-fe_ptr: ds      2
-fs_size: ds     2
-rf_ent: ds      2
-rf_blk: ds      2
-rf_dst: ds      2
-rf_cnt: ds      2
-sv_total: ds    2
-raw_total: ds   2
-wf_sec: ds      2
-wf_ent: ds      2
-wf_start: ds    2
-wf_end: ds      2
-wf_eblk: ds     1
-dl_ent: dw      0
-dirblk: db      0
-fs_mode: db     0
-fs_nblk: db     1
-fs_expblk: db   8
-fs_dstart: dw   0
-fs_cap: dw      0
-fs_idxrec: dw   0
-fs_tmp1: dw     0
-fs_tmp2: dw     0
-fs_tmp3: dw     0
+cur_drv         equ     07cdah
+cap_units       equ     07cdbh
+fe_name         equ     07cddh
+fe_ptr          equ     07cdfh
+fs_size         equ     07ce1h
+rf_ent          equ     07ce3h
+rf_blk          equ     07ce5h
+rf_dst          equ     07ce7h
+rf_cnt          equ     07ce9h
+sv_total        equ     07cebh
+raw_total       equ     07cedh
+wf_sec          equ     07cefh
+wf_ent          equ     07cf1h
+wf_start        equ     07cf3h
+wf_end          equ     07cf5h
+wf_eblk         equ     07cf7h
+dl_ent          equ     07ee0h          ; fs cells, set
+dirblk          equ     07ee2h          ; before any read
+fs_mode         equ     07ee3h          ; (fs_setup/dir_load)
+fs_nblk         equ     07ee4h
+fs_expblk       equ     07ee5h
+fs_dstart       equ     07ee6h
+fs_cap          equ     07ee8h
+fs_idxrec       equ     07eeah
+fs_tmp1         equ     07eech
+fs_tmp2         equ     07eeeh
+fs_tmp3         equ     07ef0h
 idx_magic: db   "TOSF"
-wf_blk: ds      2
-wf_src: ds      2
-wf_cnt: ds      2
-pa_off: ds      2
-pr_off: ds      2
-pr_dst: ds      2
-pr_byte: ds     1
-pool_next: ds   2
-tgt_len: ds     1
+wf_blk          equ     07cf8h
+wf_src          equ     07cfah
+wf_cnt          equ     07cfch
+pa_off          equ     07cfeh
+pr_off          equ     07d52h
+pr_dst          equ     07d54h
+pr_byte         equ     07d56h
+pool_next       equ     07d57h
+tgt_len         equ     07d59h
 
-ln_len: ds      1
-ifl_p:  ds      1
-ff_from: ds     1
-ff_ch:  ds      1
-ff_i:   ds      1
-ff_b:   ds      1
-ff_pos: ds      1
-ff_end: ds      1
+ln_len          equ     07d5ah
+ifl_p           equ     07d5bh
+ff_from         equ     07d5ch
+ff_ch           equ     07d5dh
+ff_i            equ     07d5eh
+ff_b            equ     07d5fh
+ff_pos          equ     07db2h
+ff_end          equ     07db3h
 
-blk_type: ds    1
-blk_start: ds   1
-blk_end: ds     1
-blk_level: ds   1
-fence_in: ds    1
-cl_p:   ds      1
-cl_i:   ds      1
-cl_e:   ds      1
-cl_rs:  ds      1
-cl_b:   ds      1
-cl_hch: ds      1
-cl_hcnt2: ds    1
-cl_tend: ds     1
-cl_tstop: ds    1
-cl_dst: ds      2
-cl_mend: ds     1
-id_len: ds      1
+blk_type        equ     07db4h
+blk_start       equ     07db5h
+blk_end         equ     07db6h
+blk_level       equ     07db7h
+fence_in        equ     07db8h
+cl_p            equ     07db9h
+cl_i            equ     07dbah
+cl_e            equ     07dbbh
+cl_rs           equ     07dbch
+cl_b            equ     07dbdh
+cl_hch          equ     07dbeh
+cl_hcnt2        equ     07dbfh
+cl_tend         equ     07e0ah
+cl_tstop        equ     07e0bh
+cl_dst          equ     07e0ch
+cl_mend         equ     07e0eh
+id_len          equ     07e0fh
 
-ns_src: ds      2
-ns_len: ds      1
-ns_i:   ds      1
-ns_dst: ds      2
-ns_b:   ds      1
-ns_b2:  ds      1
-slug_len: ds    1
-idn_len: ds     1
-ni_i:   ds      1
-ni_pend: ds     1
-ni_dst: ds      2
-ni_b:   ds      1
-aa_ptr: ds      2
-af_i:   ds      1
-af_ptr: ds      2
-ra_off: ds      2
-ca_i:   ds      2
+ns_src          equ     07e99h
+ns_len          equ     07e9bh
+ns_i            equ     07e9ch
+ns_dst          equ     07e9dh
+ns_b            equ     07e9fh
+ns_b2           equ     07b9eh
+slug_len        equ     07b9fh
+idn_len         equ     07ba0h
+ni_i            equ     07ba1h
+ni_pend         equ     07ba2h
+ni_dst          equ     07ba3h
+ni_b            equ     07ba5h
+aa_ptr          equ     07ba6h
+af_i            equ     07ba8h
+af_ptr          equ     078f0h
+ra_off          equ     078f2h
+ca_i            equ     078f4h
 
-sc_line: ds     2
-sc_pos: ds      1
-sc_out: ds      1
-sc_ord: ds      1
-sc_collect: ds  1
-sc_base: ds     1
-ec_ch:  ds      1
-ec_n:   ds      1
-er_from: ds     1
-er_to:  ds      1
-er_attr: ds     1
-er_i:   ds      1
-er_b:   ds      1
-si_b:   ds      1
-si_b2:  ds      1
-si_from: ds     1
-si_ch:  ds      1
-si_delim: ds    1
-si_n:   ds      1
-si_i:   ds      1
-si_dst: ds      2
-lk_pos: ds      1
-lk_tend: ds     1
-lk_pend: ds     1
-lk_iend: ds     1
-lk_next: ds     1
-lk_pool: ds     2
-lk_dstart: ds   1
+sc_line         equ     078f6h
+sc_pos          equ     078f8h
+sc_out          equ     078f9h
+sc_ord          equ     078fah
+sc_collect      equ     078fbh
+sc_base         equ     078fch
+ec_ch           equ     078fdh
+ec_n            equ     078feh
+er_from         equ     078ffh
+er_to           equ     07eb9h
+er_attr         equ     07ebah
+er_i            equ     07ebbh
+er_b            equ     07ebch
+si_b            equ     07ebdh
+si_b2           equ     07ebeh
+si_from         equ     07ebfh
+si_ch           equ     07e49h
+si_delim        equ     07e4ah
+si_n            equ     07e4bh
+si_i            equ     07e4ch
+si_dst          equ     07e4dh
+lk_pos          equ     07e4fh
+lk_tend         equ     07e50h
+lk_pend         equ     07e51h
+lk_iend         equ     07e52h
+lk_next         equ     07e53h
+lk_pool         equ     07e54h
+lk_dstart       equ     07e56h
 
-cattr:  ds      1
-msgptr: ds      2
-msgattr: ds     1
-stat_attr: ds   1
-rd_row: ds      1
-rd_idx: ds      2
-rd_off: ds      2
-rd_x:   ds      1
-rd_pos: ds      1
-rd_ch:  ds      1
-cp_attr: ds     1
-cp_ch:  ds      1
-fs_n:   ds      2
-fs_i:   ds      2
-fs_st:  ds      1
-dptr:   ds      2
+cattr           equ     07e57h
+msgptr          equ     07e58h
+msgattr         equ     07e5ah
+stat_attr       equ     07e5bh
+rd_row          equ     07e5ch
+rd_idx          equ     07e5dh
+rd_off          equ     07de8h
+rd_x            equ     07deah
+rd_pos          equ     07debh
+rd_ch           equ     07dech
+cp_attr         equ     07dedh
+cp_ch           equ     07deeh
+fs_n            equ     07defh
+fs_i            equ     07df1h
+fs_st           equ     07df3h
+dptr            equ     07df4h
 
 ; (2026-12-15) the document/view variables, the history
 ; table and the scratch below live in the fixed work
@@ -5930,10 +6407,10 @@ resumed         equ     0787ch
 lastkind        equ     0787dh
 histcnt         equ     0787eh
 histtab         equ     07ae0h          ; MAXHIST * 15 bytes
-st_top: ds      2
-st_left: ds     1
-st_sel: ds      2
-st_flag: ds     1
+st_top          equ     07df6h
+st_left         equ     07df8h
+st_sel          equ     07df9h
+st_flag         equ     07dfbh
 st_name         equ     07b94h          ; 10 bytes
 kj_state: ds    1                       ; (203) kanji available
 kj_ovl: ds      1                       ; (230) overlay resident
@@ -5956,7 +6433,7 @@ fw_dend         equ     07bbbh
 frag_len        equ     07bbch
 cs_ent          equ     07bbdh
 pr_len          equ     07bbfh
-pr_buf          equ     07bc0h          ; 12 bytes
+pr_buf          equ     07bd4h          ; 34 chars + NUL
 po_b            equ     07bcch
 key             equ     07bcdh
 doc_sjis        equ     07bceh          ; stored doc has SJIS
@@ -5970,24 +6447,24 @@ scr_w           equ     07bd3h          ; current text width
 msg_fmt:
         db      "Formating now ...", 0
 msg_noemm:
-        db      "EMM NOT FOUND", 00dh, 00ah, 0
+        db      "NO EMM", 00dh, 00ah, 0
 msg_notfound:
-        db      "FILE NOT FOUND", 0
+        db      "NOT FOUND", 0
 msg_trunc:
-        db      "DOCUMENT TRUNCATED", 0
+        db      "TRUNCATED", 0
 msg_nolink:
-        db      "NO LINKS", 0
+        db      "NO LINK", 0
 msg_nosel:
-        db      "NO LINK SELECTED", 0
+        db      "NO LINK SEL", 0
 msg_anchor:
-        db      "ANCHOR NOT FOUND", 0
+        db      "NO ANCHOR", 0
 msg_hist:
-        db      "NO HISTORY", 0
+        db      "NO HIST", 0
 msg_nosced:
         db      "NO EDITOR", 0
 msg_state:
-        db      "CANNOT SAVE STATE", 0
+        db      "STATE ERR", 0
 msg_drv0:
-        db      "DRIVE 0 (FD)", 0
+        db      "DRV 0 FD", 0
 msg_drv1:
-        db      "DRIVE 1 (RAMDISK)", 0
+        db      "DRV 1 RD", 0

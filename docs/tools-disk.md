@@ -65,3 +65,5 @@ TMSH の `r 名前` はルートで見つからない場合に PATHRUN
 置いてください。`SOURCE_DATE_EPOCH` を設定すると
 mtime が固定され、像がバイト再現可能になります
 （build.sh はこれで tools.d88 を生成しています）。
+
+CAT／MORE／LESS、GREP、WC、SED、AWK、WICS 系の CFIO ローダーは ver.1 ルートの `.CFIO` を FS2_PATH で解決して読み込みます。PATHRUN の `-x` 実行で CFIO 消費者を起動した場合も、復帰トランポリン（0xC700）と呼び出し側スタックの使用により、CFIO が PATHRUN 本体（0x9000席）を上書きしても正常に戻ります。ファイル指定は `FD0:/SAMPLE/FRUIT.TXT` のようなデバイス記述子が使えます。

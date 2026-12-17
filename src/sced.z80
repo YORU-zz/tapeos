@@ -38,7 +38,7 @@
 ;     SCED and MCED fall back to main RAM: staging
 ;     08000h..097ffh and the two text areas at
 ;     09800h..0afffh / 0b800h..0cfffh, 6 KB each, with
-;     "NO EMM - RAM MODE 6KB X2" as the startup message.
+;     "NO EMM - RAM 6KB X2" as the startup message.
 ;     KSCED still requires the EMM (overlay, font and
 ;     dictionary pools) and refuses with EMM NOT FOUND.
 ;   - per buffer, a line array (256 lines max): each entry
@@ -51,6 +51,32 @@
 ;     fresh line buffer, copies and relinks; overwriting
 ;     in place when the length is unchanged (the fiction's
 ;     exact distinction).
+;
+; File specs (:e / :w [name] / the g 4000 argument)
+; in plain SCED accept a device descriptor / path
+; form
+; (FD0:/BIN/FOO, RD0:FOO, BIN/FOO, at most 47
+; chars): on an FS1 ver.1 volume it resolves
+; through FS2_PATH in that drive's cwd (read by
+; start/size, write by ALLOC no-reuse + COMMIT);
+; on a ver.0 / legacy volume only a root name
+; (<= 10 chars, optionally FD0:/RD0:-prefixed)
+; works, exactly as before.  Each buffer keeps
+; its full spec (07e70h / 07ea0h slots) so a bare
+; :w rewrites the opened path; the status line
+; shows the last component (b_name).  A descriptor
+; prefix selects the drive.  Directories and
+; read-only files are refused by the FS2 module.
+; KSCED (KJ_ED=1) cannot carry the spec layer:
+; its image sits within bytes of the 10240 cap
+; and the KJOVL overlay bounces file data
+; through 06800h, so the image cannot grow into
+; the work area either.  KSCED therefore keeps
+; the name-10 spec (root names only, no
+; descriptor), but a ver.1 volume's root works
+; for reading and writing (find_entry synthesis
+; + ALLOC/COMMIT), so the overlay, font and
+; dictionary load from a ver.1 system disk.
 ;
 ; Operation is the user-specified "tiny-vim" (see ../sced.md
 ; for the subset definition and the cuts): NORMAL / INSERT
@@ -223,7 +249,7 @@ STAGEWR         equ     05f00h
         org     04000h
 
         if      KJ_ED_F
-        jp      sced_start
+        jr      sced_start
 ; --- callbacks for KJOVL (fixed addresses, the MDVOVL
 ; shape; the overlay calls back into the file layer) ---
         jp      fs_begin                ; 04003h CB_FS
@@ -240,6 +266,15 @@ STAGEWR         equ     05f00h
 ; Entry. The shell's G command calls here; RET returns.
 ; ---------------------------------------------------------------
 sced_start:
+        if      KJ_ED_F
+        ld      hl, 07e70h              ; zero the work
+        ld      b, 96                   ; cells at 07e70h
+        xor     a
+ss_zlp:
+        ld      (hl), a
+        inc     hl
+        djnz    ss_zlp
+        endif
         ld      (save_sp), sp
         ld      sp, 08000h
         if      KJ_ED_F
@@ -473,13 +508,13 @@ main_loop:
         cp      M_COMMAND
         jr      z, ml_cmd
         call    insert_key              ; INSERT / REPLACE
-        jp      main_loop
+        jr      main_loop
 ml_norm:
         call    normal_key
-        jp      main_loop
+        jr      main_loop
 ml_cmd:
         call    command_key
-        jp      main_loop
+        jr      main_loop
 
 ; is_print: a = char -> carry clear if 020h..07eh.
 is_print:
@@ -513,7 +548,7 @@ clamp_col:
         or      a
         jr      nz, cc_ins              ; INSERT / REPLACE
         call    cur_maxcol
-        jp      cc_cmp
+        jr      cc_cmp
 cc_ins:
         ld      a, (wlen)
 cc_cmp:
@@ -558,8 +593,7 @@ delete_line_at:
         ld      hl, (dla_i)             ; single line: empty it
         ld      de, WLINE
         xor     a
-        call    line_set
-        ret
+        jp      line_set
 dla_multi:
         ld      hl, (dla_i)
         call    line_sum
@@ -579,8 +613,7 @@ dla_multi:
         ld      (b_chk), hl
 dla_nodesc:
         ld      hl, (dla_i)
-        call    del_desc
-        ret
+        jp      del_desc
 
 ; join_lines_at: hl = index, a = space-request flag.
 ; Joins line index with line index+1 into ULINE first,
@@ -633,7 +666,7 @@ join_lines_at:
         inc     a
         ld      (jla_tot), a
         ld      a, 1
-        jp      jla_spst
+        jr      jla_spst
 jla_nosp:
         xor     a
 jla_spst:
@@ -762,7 +795,7 @@ uset_restore_cur:
         ld      a, (wlen)
         ld      (ulen), a
         ld      de, ULINE
-        jp      copy_wline
+        jr      copy_wline
 ; copy_wline: de = dest; copy WLINE (wlen bytes).
 copy_wline:
         ld      a, (wlen)
@@ -834,8 +867,7 @@ du_rs2:
         ld      hl, (uline_no)
         ld      (b_line), hl
         call    load_cur_line
-        call    clamp_col
-        ret
+        jp      clamp_col
 du_insert:
         ld      hl, (uline_no)
         call    ins_desc
@@ -884,8 +916,7 @@ du_del2:
         ld      hl, (uline_no)
         ld      (b_line), hl
         call    load_cur_line
-        call    clamp_col
-        ret
+        jp      clamp_col
 du_split:
         ld      a, (uflag)
         ld      (sla_drop), a
@@ -899,8 +930,7 @@ du_split:
         ld      hl, (uline_no)
         ld      (b_line), hl
         call    load_cur_line
-        call    clamp_col
-        ret
+        jp      clamp_col
 
 ; delete_at_col: a = byte count at (b_col) in WLINE.
 delete_at_col:
@@ -1300,7 +1330,7 @@ kji_done:
         or      a
         ret     nz                      ; still live
         ld      a, 21                   ; fell back: clean up+release
-        jp      kj_call                 ; (no-op if ovl gone)
+        jr      kj_call                 ; (no-op if ovl gone)
 
 ; (kj_reload, just above kj_init, is the after-file-
 ; operation entry: it falls into kj_init once the
@@ -1515,18 +1545,18 @@ nk_j:
         ret     nc                      ; already on last line
         ld      hl, (b_line)
         inc     hl
-        jp      nk_vert
+        jr      nk_vert
 nk_k:
         ld      hl, (b_line)
         ld      a, h
         or      l
         ret     z                       ; already on first line
         dec     hl
-        jp      nk_vert
+        jr      nk_vert
 nk_G:
         ld      hl, (b_nlines)
         dec     hl
-        jp      nk_vert
+        jr      nk_vert
 op_gg:
         ld      hl, 0
 nk_vert:                                ; hl = target line
@@ -1557,7 +1587,7 @@ start_insert_ns:                        ; no undo snapshot
         ld      (pend_len), a
         ret
 nk_i:
-        jp      start_insert
+        jr      start_insert
 nk_a:
         ld      a, (b_col)
         ld      b, a
@@ -1573,11 +1603,11 @@ nk_a:
         endif
         ld      (b_col), a
 nk_a2:
-        jp      start_insert
+        jr      start_insert
 nk_A:
         ld      a, (wlen)
         ld      (b_col), a
-        jp      start_insert
+        jr      start_insert
 nk_I:
         xor     a
         ld      (b_col), a
@@ -1597,11 +1627,11 @@ nk_Il:
         djnz    nk_Il
         xor     a                       ; all spaces: col 0
         ld      (b_col), a
-        jp      nk_I2
+        jr      nk_I2
 nk_I3:
         cp      009h
         jr      z, nk_Itab
-        jp      nk_I2
+        jr      nk_I2
 nk_Itab:
         inc     hl
         ld      a, (b_col)
@@ -1611,7 +1641,7 @@ nk_Itab:
         xor     a
         ld      (b_col), a
 nk_I2:
-        jp      start_insert
+        jr      start_insert
 nk_o:
         ld      hl, (b_line)
         inc     hl
@@ -1688,7 +1718,7 @@ nk_R:
 ; nk_D / nk_C: delete (and for C, then insert) from the
 ; cursor to the end of the line.
 nk_D:
-        jp      del_eol
+        jr      del_eol
 nk_C:
         call    del_eol
         ld      a, (wlen)               ; insert at the cut,
@@ -1769,16 +1799,16 @@ om_dir:
         or      a
         jr      z, om_t0
         ld      a, (wlen)               ; fwd: to line end
-        jp      om_target
+        jr      om_target
 om_t0:
         xor     a                       ; back: to line start
-        jp      om_target
+        jr      om_target
 om_same:
         ld      a, (key)
         cp      '$'
         jr      nz, om_tcol
         ld      a, (wlen)               ; $ includes last char
-        jp      om_target
+        jr      om_target
 om_tcol:
         ld      a, (b_col)
 om_target:                              ; a = target column
@@ -1790,7 +1820,7 @@ om_target:                              ; a = target column
         ld      (b_col), a
         ld      a, (op_col)
         sub     b
-        jp      om_del
+        jr      om_del
 om_fwd:
         ld      (b_col), a              ; range start..target
         ld      a, b
@@ -1833,8 +1863,7 @@ op_dd:
         ld      (b_line), hl
 op_dd3:
         call    load_cur_line
-        call    clamp_col
-        ret
+        jp      clamp_col
 
 op_yy:
         ld      a, (wlen)
@@ -1845,7 +1874,7 @@ op_yy:
 nk_p:
         ld      hl, (b_line)
         inc     hl
-        jp      nk_put
+        jr      nk_put
 nk_P:
         ld      hl, (b_line)
 nk_put:
@@ -1930,8 +1959,7 @@ op_r_put:
         ld      a, (key)
         ld      (hl), a
         call    commit_cur_line
-        call    set_modified
-        ret
+        jp      set_modified
 
 nk_K:
         ld      a, (skk_on)
@@ -1940,7 +1968,7 @@ nk_K:
         or      a
         jr      z, nk_Koff
         ld      hl, msg_skkon
-        jp      nk_Kmsg
+        jr      nk_Kmsg
 nk_Koff:
         ld      hl, msg_skkoff
 nk_Kmsg:
@@ -2084,7 +2112,7 @@ w_land:
 
 word_fwd:
         xor     a
-        jp      wf_set
+        jr      wf_set
 WORD_fwd:
         ld      a, 1
 wf_set:
@@ -2118,11 +2146,11 @@ wf_ph2:
         jr      nz, w_land
         call    wf_adv
         jr      c, w_land
-        jp      wf_ph2
+        jr      wf_ph2
 
 word_back:
         xor     a
-        jp      wb_set
+        jr      wb_set
 WORD_back:
         ld      a, 1
 wb_set:
@@ -2133,7 +2161,7 @@ wb_set:
         ld      (w_col), a
         call    wf_load
         call    wb_back
-        jp      c, w_land
+        jr      c, w_land
 wb_p2:
         call    wf_char
         call    char_class
@@ -2141,7 +2169,7 @@ wb_p2:
         jr      nz, wb_p1
         call    wb_back
         jp      c, w_land
-        jp      wb_p2
+        jr      wb_p2
 wb_p1:
         ld      (w_c0), a
 wb_p1l:
@@ -2261,8 +2289,7 @@ ik_bs_text:
         endif
         call    delete_at_col
         call    commit_cur_line
-        call    set_modified
-        ret
+        jp      set_modified
 ik_bs_back:
         ld      a, (b_col)
         or      a
@@ -2316,7 +2343,7 @@ insert_char:
         jp      skk_feed
 ic_raw_go:
         ld      a, (ic_ch)
-        jp      insert_char_raw
+        jr      insert_char_raw
 
 ; insert_char_raw: a = byte. Insert at the cursor in
 ; WLINE, commit, advance. At MAXLEN the line is full.
@@ -2442,7 +2469,7 @@ sf_app:
         ld      a, (pend_len)
         inc     a
         ld      (pend_len), a
-        jp      skk_try
+        jr      skk_try
 sf_minus:
         call    skk_flush
         ld      a, 0b0h
@@ -2533,7 +2560,7 @@ skk_try:
         ld      a, 0ddh                 ; ん, then retry rest
         call    insert_char_raw
         call    skk_drop1
-        jp      skk_try
+        jr      skk_try
         ; --- sokuon: doubled consonant ---
 st_sokuon:
         ld      a, (pend_len)
@@ -2558,7 +2585,7 @@ st_sokuon:
         ld      a, 0afh                 ; っ, then retry rest
         call    insert_char_raw
         call    skk_drop1
-        jp      skk_try
+        jr      skk_try
 st_syll:
         ; --- specials (exact-length match) ---
         ld      hl, skk_spec
@@ -2610,7 +2637,7 @@ st_spec_pop:
 st_spec_nx:
         ld      de, 8
         add     hl, de
-        jp      st_spec_lp
+        jr      st_spec_lp
 ; Yoon (kya, nyu, ...) and small kana (xa, xya, xtu)
 ; are computed, not tabled: a yoon is the onset row's
 ; i-row code + its dakuten/handakuten suffix (if any)
@@ -2639,14 +2666,14 @@ st_yoon:
 st_y_lp:
         ld      a, (hl)
         or      a
-        jp      z, st_grid
+        jr      z, st_grid
         ld      b, a
         ld      a, (pend_buf)
         cp      b
         jr      z, st_y_hit
         ld      de, 7
         add     hl, de
-        jp      st_y_lp
+        jr      st_y_lp
 st_y_hit:
         inc     hl
         inc     hl                      ; i-row code
@@ -2664,7 +2691,7 @@ st_y_hit:
         call    insert_char_raw
 st_y_small:
         ld      a, (st_slen)
-        jp      st_sm_out
+        jr      st_sm_out
 ; st_smcode: a = vowel char -> small ya/yu/yo code
 ; for a/u/o, else 0ffh.
 st_smcode:
@@ -2698,13 +2725,13 @@ st_small:
         cp      'u'
         jr      nz, st_grid
         ld      a, 0afh
-        jp      st_sm_out
+        jr      st_sm_out
 st_sm_y:
         ld      a, (pend_buf + 2)
         call    st_smcode
         cp      0ffh
         jr      z, st_grid
-        jp      st_sm_out
+        jr      st_sm_out
 st_sm2:
         ld      a, (pend_buf + 1)
         call    vowel_idx
@@ -2737,7 +2764,7 @@ st_grid_lp:
         jr      z, st_grid_hit
         ld      de, 7
         add     hl, de
-        jp      st_grid_lp
+        jr      st_grid_lp
 st_grid_hit:
         inc     hl                      ; hl = code list
         ld      a, (st_vidx)
@@ -2889,7 +2916,7 @@ ck_cancel:
         ld      (mode), a
         ret
 ck_exec:
-        jp      cmd_exec
+        jr      cmd_exec
 ck_bs:
         ld      a, (cmdlen)
         or      a
@@ -2919,7 +2946,7 @@ ce_m_lp:
         inc     hl
         inc     de
         dec     b
-        jp      ce_m_lp
+        jr      ce_m_lp
 ce_m_end:
         ld      a, b
         or      a
@@ -2947,7 +2974,7 @@ ce_word:
         ld      a, (ce_rem)
         dec     a
         ld      (ce_rem), a
-        jp      ce_word
+        jr      ce_word
 ce_word_done:
         ld      a, (cmdlen)
         ld      b, a
@@ -2967,7 +2994,7 @@ ce_skip:
         ld      a, (ce_rem)
         dec     a
         ld      (ce_rem), a
-        jp      ce_skip
+        jr      ce_skip
 ce_argdone:
         ld      (ce_arg), hl
         ld      a, (ce_rem)
@@ -3015,7 +3042,7 @@ ce_q:
         jp      do_quit
 ce_qb:
         ld      a, 1
-        jp      do_quit
+        jr      do_quit
 ce_wq:
         call    do_write
         ret     c
@@ -3048,13 +3075,13 @@ ce_b:
 ce_b_toggle:
         ld      a, (curbuf)
         xor     3                       ; 1 <-> 2
-        jp      switch_to
+        jr      switch_to
 ce_b1:
         ld      a, 1
-        jp      switch_to
+        jr      switch_to
 ce_b2:
         ld      a, 2
-        jp      switch_to
+        jr      switch_to
 
 pat_w:  db      "w", 0
 pat_q:  db      "q", 0
@@ -3084,8 +3111,7 @@ switch_to:
         ld      (pendop), a
         ld      (pend_len), a
         call    load_cur_line
-        call    clamp_col
-        ret
+        jp      clamp_col
 
 ; do_quit: a = force flag.
 do_quit:
@@ -3121,7 +3147,7 @@ dd_0:
         xor     a
         ld      (cur_drv), a
         ld      hl, msg_drv0
-        jp      dd_msg
+        jr      dd_msg
 dd_1:
         ld      a, 1
         ld      (cur_drv), a
@@ -3129,8 +3155,10 @@ dd_1:
 dd_msg:
         jp      msg6
 
+        if      KJ_ED_F
 ; parse_name: the command argument -> NAMEBUF (upper
 ; case, space padded, max 10 chars). Carry if empty.
+; (KSCED form; see the header note.)
 parse_name:
         ld      hl, NAMEBUF
         ld      b, 10
@@ -3177,6 +3205,246 @@ pn_done:
 pn_empty:
         scf
         ret
+fe_text         equ     07ed0h          ; "/"+name10 (12)
+        else
+; parse_spec: the command argument -> TMPBUF
+; (the file spec, NUL-terminated, at most 47
+; chars) and NAMEBUF (last component, upper
+; case, space padded, truncated to 10 for
+; display).  Carry if empty, over-long, a
+; control byte, a trailing separator, or an
+; unsupported descriptor (XXn: other than
+; FD0:/RD0:).
+parse_spec:
+        ld      hl, (ce_arg)
+        ld      a, (ce_arglen)
+        or      a
+        jp      z, pn_empty
+        ld      b, a
+        ld      de, TMPBUF
+        ld      c, 0                    ; spec length
+pn_lp:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, pn_done
+        cp      09h                     ; TAB ends it (3.4)
+        jr      z, pn_done
+        cp      020h
+        jp      c, pn_empty             ; control banned
+        cp      07fh
+        jp      z, pn_empty             ; DEL banned
+        ld      a, c
+        cp      47
+        jp      nc, pn_empty            ; too long
+        ld      a, (hl)
+        ld      (de), a
+        inc     hl
+        inc     de
+        inc     c
+        djnz    pn_lp
+pn_done:
+        xor     a
+        ld      (de), a
+        ld      a, c
+        or      a
+        jr      z, pn_empty
+        cp      4                       ; descriptor form?
+        jr      c, pn_comp
+        ld      a, (TMPBUF + 3)
+        cp      ':'
+        jr      nz, pn_comp
+        ld      a, (TMPBUF + 2)
+        cp      '0'
+        jr      z, pn_desc0
+        cp      '1'
+        jr      c, pn_comp              ; not a digit
+        cp      '9' + 1
+        jr      nc, pn_comp
+        jr      pn_empty                ; FD1: etc.
+pn_desc0:
+        ld      hl, TMPBUF
+        call    spec_drv
+        jr      c, pn_empty             ; HD0: etc.
+pn_comp:
+        ; NAMEBUF = last component of TMPBUF
+        ld      hl, NAMEBUF
+        ld      b, 10
+        ld      a, ' '
+pn_clr:
+        ld      (hl), a
+        inc     hl
+        djnz    pn_clr
+        ld      hl, TMPBUF
+        ld      de, TMPBUF              ; component start
+pn_sc:
+        ld      a, (hl)
+        or      a
+        jr      z, pn_cpy
+        inc     hl
+        cp      '/'
+        jr      z, pn_sep
+        cp      05ch
+        jr      z, pn_sep
+        cp      ':'
+        jr      nz, pn_sc
+        push    hl                      ; colon separates
+        ld      de, TMPBUF + 4          ; only as the
+        or      a                       ; descriptor colon
+        sbc     hl, de
+        pop     hl
+        jr      nz, pn_sc
+pn_sep:
+        ld      d, h
+        ld      e, l
+        jr      pn_sc
+pn_cpy:
+        ex      de, hl
+        ld      a, (hl)
+        or      a
+        jr      z, pn_empty              ; trailing sep
+        ld      de, NAMEBUF
+        ld      b, 10
+pn_cl:
+        ld      a, (hl)
+        or      a
+        jr      z, pn_ok
+        cp      'a'
+        jr      c, pn_st
+        cp      'z' + 1
+        jr      nc, pn_st
+        sub     020h
+pn_st:
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    pn_cl
+pn_ok:
+        or      a
+        ret
+pn_empty:
+        scf
+        ret
+
+; spec_drv: hl = spec text -> a = drive 0/1 and
+; carry clear on an FD0:/RD0: prefix (case
+; folded); carry set otherwise.  hl preserved.
+spec_drv:
+        push    hl
+        ld      a, (hl)
+        cp      'a'
+        jr      c, sd_1
+        cp      'z' + 1
+        jr      nc, sd_1
+        sub     020h
+sd_1:
+        cp      'F'
+        jr      z, sd_fd
+        cp      'R'
+        jr      nz, sd_no
+        ld      b, 1
+        jr      sd_rest
+sd_fd:
+        ld      b, 0
+sd_rest:
+        inc     hl
+        ld      a, (hl)
+        cp      'a'
+        jr      c, sd_2
+        cp      'z' + 1
+        jr      nc, sd_2
+        sub     020h
+sd_2:
+        cp      'D'
+        jr      nz, sd_no
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jr      nz, sd_no
+        inc     hl
+        ld      a, (hl)
+        cp      ':'
+        jr      nz, sd_no
+        ld      a, b
+        pop     hl
+        or      a
+        ret
+sd_no:
+        pop     hl
+        scf
+        ret
+
+; spec_resolve: a descriptor prefix in the spec
+; at (spec_ptr) selects (cur_drv).
+spec_resolve:
+        ld      hl, (spec_ptr)
+        call    spec_drv
+        ret     c
+        ld      (cur_drv), a
+        ret
+
+; spec_needs_v1: carry set when the spec at
+; (spec_ptr) cannot name a ver.0 root file (a
+; path separator past the descriptor, or a root
+; name over 10 chars).
+spec_needs_v1:
+        ld      hl, (spec_ptr)
+        call    spec_drv
+        jr      c, sn_sc0
+        ld      de, 4
+        add     hl, de
+sn_sc0:
+        ld      c, 0
+sn_sc:
+        ld      a, (hl)
+        or      a
+        jr      z, sn_len
+        cp      '/'
+        jr      z, sn_yes
+        cp      05ch
+        jr      z, sn_yes
+        inc     hl
+        inc     c
+        jr      sn_sc
+sn_len:
+        ld      a, c
+        cp      11
+        ret     c                       ; <= 10: root name
+sn_yes:
+        scf
+        ret
+
+; slot_ptr: hl = the current buffer's spec slot
+; (48 bytes in the free 07e70h page, past
+; TMPBUF; buffer 1 at 07e70h, buffer 2 at
+; 07ea0h).  A slot is only read after a commit
+; wrote it (b_name non-blank implies that).
+slot_ptr:
+        ld      hl, 07e70h
+        ld      a, (curbuf)
+        dec     a
+        ret     z
+        ld      hl, 07ea0h
+        ret
+
+; spec_commit: TMPBUF spec -> the current
+; buffer's slot, NAMEBUF -> b_name, and
+; (spec_ptr) = the slot.
+spec_commit:
+        call    slot_ptr
+        ld      (spec_ptr), hl
+        ex      de, hl
+        ld      hl, TMPBUF
+        ld      bc, 48
+        ldir
+        ld      hl, NAMEBUF
+        ld      de, b_name
+        ld      bc, 10
+        ldir
+        ret
+
+spec_ptr        equ     07edch          ; current spec text
+fe_text         equ     07ed0h          ; "/"+name10 (12)
+        endif
 
 ; do_write: :w [name]. Carry set on failure.
         if      KJ_ED_F
@@ -3193,23 +3461,35 @@ do_write:
         ld      a, (ce_arglen)
         or      a
         jr      z, dw_noname
+        if      KJ_ED_F
         call    parse_name
         jr      c, dw_badname
         ld      hl, NAMEBUF
         ld      de, b_name
         ld      bc, 10
         ldir
+        else
+        call    parse_spec
+        jr      c, dw_badname
+        call    spec_commit
+        jr      dw_go
+        endif
 dw_noname:
         ld      a, (b_name)
         cp      ' '
-        jr      nz, dw_go
+        jr      z, dw_badname
+        if      KJ_ED_F
+        else
+        call    slot_ptr
+        ld      (spec_ptr), hl
+        endif
+dw_go:
+        jp      write_file
 dw_badname:
         ld      hl, msg_noname
         call    msg4
         scf
         ret
-dw_go:
-        jp      write_file
 
 ; ---------------------------------------------------------------
 ; Command-line argument (roadmap 170, consuming the
@@ -3238,7 +3518,7 @@ ao_go:  ld      a, c
         ld      (ce_arglen), a
         xor     a
         ld      (ce_force), a           ; refuse if modified
-        jp      do_edit                 ; (fresh buffer: never)
+        jr      do_edit                 ; (fresh buffer: never)
 
 ; do_edit: :e name / :e! name.
         if      KJ_ED_F
@@ -3252,7 +3532,11 @@ do_edit:
         ld      a, (ce_arglen)
         or      a
         jr      z, de_noname
+        if      KJ_ED_F
         call    parse_name
+        else
+        call    parse_spec
+        endif
         jr      c, de_noname
         ld      a, (ce_force)
         or      a
@@ -3266,13 +3550,23 @@ de_noname:
         ld      hl, msg_noname
         jp      msg4
 de_go:
+        if      KJ_ED_F
+        else
+        ld      hl, TMPBUF
+        ld      (spec_ptr), hl
+        endif
         call    read_file
         ret     c                       ; message already set
         call    buf_fresh               ; storage + counters
+        if      KJ_ED_F
         ld      hl, NAMEBUF
         ld      de, b_name
         ld      bc, 10
         ldir
+        else
+        call    spec_commit             ; before parse_stage
+                                        ; reuses TMPBUF
+        endif
         xor     a
         ld      (pendop), a
         call    parse_stage
@@ -3346,11 +3640,11 @@ ps_nopcr:
         ld      a, (ld_len)
         inc     a
         ld      (ld_len), a
-        jp      ps_ch
+        jr      ps_ch
 ps_over:
         ld      a, 1
         ld      (ld_skip), a
-        jp      ps_ch
+        jr      ps_ch
 ps_cr:
         ld      a, 1
         ld      (ld_pcr), a
@@ -3370,8 +3664,7 @@ ps_eof:
         or      a
         ret     z
 ps_eof_store:
-        call    ps_store
-        ret
+        jp      ps_store
 ps_store:
         if      KJ_ED_F
         ; (227) a line truncated at MAXLEN must not end
@@ -3414,7 +3707,7 @@ ps_st_go:
         ld      (ld_first), a
         ld      hl, 0
         ld      (ps_idx), hl
-        jp      ps_set
+        jr      ps_set
 ps_append:
         ld      hl, (b_nlines)
         ld      (ps_idx), hl
@@ -3455,12 +3748,18 @@ ps_store_c:
 ; (MINFO, descriptor stage 2). fs_begin reads directory
 ; block 0, validates it through MINFO and sets (fs_mode):
 ;   0 = legacy medium (append allocation at +6)
-;   1 = FS1 (first-fit allocation over the free index in
+;   1 = FS1 ver.0 (first-fit over the free index in
 ;       SIDXBUF; the not-fit overwrite path registers the
 ;       old extent back, insert-only - DEL merges, REBUILD
 ;       canonicalises)
-;   2 = FS1 with a damaged index: reads work, writes are
-;       refused (run REBUILD)
+;   2 = FS1 ver.0 with a damaged index: reads work,
+;       writes are refused (run REBUILD)
+;   3 = FS1 ver.1 (descriptor generation 3 + flag
+;       bit1): hierarchy through the FS2 services
+;       (FSMPB at 0e9c0h, the fs2cons.inc pattern
+;       inlined for size).  find_entry synthesises a
+;       root entry so the KJOVL callbacks keep their
+;       name-10 contract on a ver.1 volume.
 ; Directory search pages over all directory blocks (FS1:
 ; FD 8 blocks / 127 entries, RAMDISK 8 blocks / 127, roadmap 256).
 ; (MCED, the splice-built sibling, keeps the pre-FS1
@@ -3518,11 +3817,11 @@ dir_rec:
 dir_load_n:
         call    dir_rec
         ld      hl, DIRBUF
-        jp      blk_read
+        jr      blk_read
 dir_save_n:
         call    dir_rec
         ld      hl, DIRBUF
-        jp      blk_write
+        jr      blk_write
 dir_load:
         xor     a
         ld      (dirblk), a
@@ -3570,6 +3869,15 @@ fss_e1:
         ld      a, (DIRBUF + 4)
         cp      2
         jr      z, fss_g2
+        cp      3
+        jr      nz, fss_g1
+        ld      a, (DIRBUF + 14)
+        and     2
+        jr      z, fss_g1               ; not claimed ver.1
+        ld      a, 3                    ; FS1 ver.1
+        ld      (fs_mode), a
+        ret
+fss_g1:
         ; generation 1: one directory block, legacy layout
         ld      a, 1
         ld      (fs_nblk), a
@@ -3827,10 +4135,98 @@ fe_adv:
         ccf                             ; carry iff no block remains
         ret
 
+; --- FS1 ver.1 helpers (FSMPB 0e9c0h; PB +0
+; drive, +1 flag, +2 name16, +18 directory,
+; +22 start, +26 size, +30 load, +36 pointer) ---
+F2PB            equ     0e9c0h
+; f2_path: hl = spec text, resolved on (cur_drv)
+; with that drive's cwd (ENV).  Carry = absent
+; (A = 0) or error (A = 1); PB flag bit1 =
+; directory, start/size/load filled when present.
+f2_clear:
+        ld      hl, F2PB
+        ld      b, 64
+        xor     a
+f2_clr:
+        ld      (hl), a
+        inc     hl
+        djnz    f2_clr
+        ret
+f2_path:
+        ld      (fe_ptr), hl            ; spec text
+        call    f2_clear
+        ld      a, (cur_drv)
+        ld      (F2PB), a
+        ld      b, a
+        ld      a, 4
+        rst     008h
+        db      05fh                    ; ENV get cwd
+        jr      c, f2_nocwd
+        ld      de, F2PB + 18
+        ld      bc, 4
+        ldir
+f2_nocwd:
+        ld      hl, (fe_ptr)
+        ld      (F2PB + 36), hl
+        rst     008h
+        db      059h                    ; FS2_PATH
+        ret
+
 ; find_entry: (fe_name) = name pointer -> hl = entry
 ; (in DIRBUF, (dirblk) = its block), carry clear; or
-; carry set if not found.
+; carry set if not found.  On a ver.1 volume
+; (fs_mode 3) the name is looked up in the root
+; through FS2_PATH and a 16-byte entry is
+; synthesised at DIRBUF + 16 (the KJOVL callback
+; contract; write paths dispatch on fs_mode
+; before ever mutating an entry).
 find_entry:
+        ld      a, (fs_mode)
+        cp      3
+        jr      nz, fe_v0
+        call    fe_mktxt
+        ld      hl, fe_text
+        call    f2_path
+        ret     c                       ; absent / error
+        ld      a, (F2PB + 1)
+        and     2
+        jr      nz, fe_fail             ; directory
+        xor     a
+        ld      (dirblk), a
+        ld      hl, (fe_name)           ; entry name
+        ld      de, DIRBUF + 16
+        ld      bc, 10
+        ldir
+        ld      hl, (F2PB + 22)         ; start
+        ld      (DIRBUF + 26), hl
+        ld      hl, (F2PB + 26)         ; size (low 16)
+        ld      (DIRBUF + 28), hl
+        ld      hl, (F2PB + 30)         ; load
+        ld      (DIRBUF + 30), hl
+        ld      hl, DIRBUF + 16
+        or      a
+        ret
+; fe_mktxt: fe_text = "/" + (fe_name) trimmed.
+fe_mktxt:
+        ld      hl, fe_text
+        ld      (hl), '/'
+        inc     hl
+        ex      de, hl
+        ld      hl, (fe_name)
+        ld      b, 10
+fe_tcpy:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, fe_tend
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    fe_tcpy
+fe_tend:
+        xor     a
+        ld      (de), a
+        ret
+fe_v0:
         xor     a
         ld      (dirblk), a
 fe_blk:
@@ -4052,17 +4448,34 @@ di_hdr:
 str_tosd:
         db      "TOSD"
 
-; read_file: NAMEBUF -> STAGE + (fs_size). Carry (with
-; a message) if missing or larger than the staging cap
-; (STAGECAP: one text area, or 20 KB in KSCED so the
-; EPOOL resident area at 0d000h is never overwritten).
+; read_file: the spec at (spec_ptr) -> STAGE +
+; (fs_size); in KSCED the NAMEBUF root name
+; (also the KJOVL load).  Carry
+; (with a message) if missing, a path on a ver.0
+; volume, or larger than the staging cap
+; (STAGECAP: one text area, or 20 KB in KSCED so
+; the EPOOL resident area at 0d000h is never
+; overwritten).
 read_file:
+        if      KJ_ED_F
+        else
+        call    spec_resolve
+        endif
         call    fs_begin
-        jr      c, rf_notfound
+        jp      c, rf_notfound
+        ld      a, (fs_mode)
+        cp      3
+        jp      z, rf_ver1
+        if      KJ_ED_F
+        else
+        call    spec_needs_v1
+        jp      c, rf_notfound          ; path on ver.0
+        endif
+rf_find:
         ld      hl, NAMEBUF
         ld      (fe_name), hl
         call    find_entry
-        jr      c, rf_notfound
+        jp      c, rf_notfound
         ld      (rf_ent), hl
         ld      de, 12
         add     hl, de
@@ -4071,6 +4484,8 @@ read_file:
         ld      h, (hl)
         ld      l, a                    ; size
         ld      (fs_size), hl
+rf_capchk:
+        ld      hl, (fs_size)
         if      KJ_ED_F
         ld      de, STAGECAP + 1
         else
@@ -4079,7 +4494,10 @@ read_file:
         endif
         or      a
         sbc     hl, de
-        jr      nc, rf_toobig           ; size over staging cap
+        jp      nc, rf_toobig           ; size over staging cap
+        ld      a, (fs_mode)
+        cp      3
+        jr      z, rf_readlp            ; rf_blk already set
         ld      hl, (rf_ent)
         ld      de, 10
         add     hl, de
@@ -4088,6 +4506,7 @@ read_file:
         ld      h, (hl)
         ld      l, a
         ld      (rf_blk), hl            ; start unit
+rf_readlp:
         ld      hl, STAGE
         ld      (rf_dst), hl
         ld      hl, (fs_size)
@@ -4120,6 +4539,33 @@ rf_lp:
 rf_done:
         or      a
         ret
+; ver.1 read: resolve the spec (an internal
+; NAMEBUF name goes through the find_entry root
+; synthesis instead).
+rf_ver1:
+        if      KJ_ED_F
+        jr      rf_find                 ; root synthesis
+        else
+        ld      hl, (spec_ptr)
+        call    f2_path
+        endif
+        jr      c, rf_notfound          ; absent / bad
+        ld      a, (F2PB + 1)
+        and     2
+        jr      nz, rf_notfound         ; directory
+        ld      a, (F2PB + 28)          ; size past 16 bit
+        ld      hl, F2PB + 29
+        or      (hl)
+        jr      nz, rf_toobig
+        ld      a, (F2PB + 24)          ; start past 16 bit
+        ld      hl, F2PB + 25
+        or      (hl)
+        jr      nz, rf_notfound
+        ld      hl, (F2PB + 26)
+        ld      (fs_size), hl
+        ld      hl, (F2PB + 22)
+        ld      (rf_blk), hl
+        jp      rf_capchk
 rf_notfound:
         ld      hl, msg_notfound
         call    msg4
@@ -4132,9 +4578,10 @@ rf_toobig:
         ret
 
 ; write_file: serialize the current buffer (CRLF line
-; endings) and store it under (b_name) on the current
-; drive, EDAS-style (see the header comment). Clears
-; the modified flag on success; carry on failure.
+; endings) and store it under the spec at
+; (spec_ptr), EDAS-style (see the header comment).
+; Clears the modified flag on success; carry on
+; failure.
 write_file:
         ld      hl, STAGE
         ld      (sv_ptr), hl
@@ -4193,13 +4640,17 @@ wf_ser_crlf:
         ld      hl, (sv_i)
         inc     hl
         ld      (sv_i), hl
-        jp      wf_ser_lp
+        jr      wf_ser_lp
 wf_toobig:
         ld      hl, msg_full
         call    msg4
         scf
         ret
 wf_ser_done:
+        if      KJ_ED_F
+        else
+        call    spec_resolve            ; descriptor drive
+        endif
         ; units needed = ceil(total / 256)
         ld      hl, (sv_total)
         ld      a, h
@@ -4209,7 +4660,7 @@ wf_ser_done:
         ld      l, h
         ld      h, 0
         inc     hl
-        jp      wf_sec_ok
+        jr      wf_sec_ok
 wf_sec0:
         ld      hl, 0
 wf_sec_ok:
@@ -4257,7 +4708,14 @@ wf_setup2:
         ld      a, (fs_mode)
         cp      2
         jp      z, wf_fsro
+        cp      3
+        jp      z, wf_ver1
 wf_have:
+        if      KJ_ED_F
+        else
+        call    spec_needs_v1
+        jp      c, wf_ioerr             ; path on ver.0
+        endif
         ld      hl, b_name
         ld      (fe_name), hl
         call    find_entry
@@ -4278,7 +4736,7 @@ wf_have:
         ld      l, h
         ld      h, 0
         inc     hl                      ; old units
-        jp      wf_cmpsec
+        jr      wf_cmpsec
 wf_oldsec0:
         ld      hl, 0
 wf_cmpsec:
@@ -4394,7 +4852,7 @@ wf_ff:
         add     hl, de
         pop     bc
         djnz    wf_ff
-        jp      wf_diskfull             ; no fitting extent
+        jr      wf_diskfull             ; no fitting extent
 wf_fit:
         pop     hl                      ; extent pointer
         pop     bc
@@ -4469,6 +4927,7 @@ wf_write:
         ld      (dirblk), a
         call    dir_load_n
         jp      c, wf_ioerr
+wf_sectors:
         ld      hl, (wf_start)
         ld      (wf_blk), hl
         ld      hl, STAGE
@@ -4482,7 +4941,7 @@ wf_wlp:
         ld      de, (wf_blk)
         ld      hl, (wf_src)
         call    blk_write
-        jr      c, wf_ioerr
+        jr      c, wf_werr
         ld      hl, (wf_blk)
         inc     hl
         ld      (wf_blk), hl
@@ -4493,8 +4952,16 @@ wf_wlp:
         ld      hl, (wf_cnt)
         dec     hl
         ld      (wf_cnt), hl
-        jp      wf_wlp
+        jr      wf_wlp
+wf_werr:
+        ld      a, (fs_mode)
+        cp      3
+        jp      z, wfv_abort             ; reclaim, then fail
+        jp      wf_ioerr
 wf_upd:
+        ld      a, (fs_mode)
+        cp      3
+        jp      z, wfv_commit
         ld      hl, b_name
         ld      de, (wf_ent)
         ld      bc, 10
@@ -4517,7 +4984,8 @@ wf_upd:
         inc     hl
         ld      (hl), a
         call    dir_save_n
-        jr      c, wf_ioerr
+        jp      c, wf_ioerr
+wf_flush:
         ld      a, (cur_drv)
         or      a
         jr      nz, wf_ok               ; RAMDISK: no flush
@@ -4531,6 +4999,67 @@ wf_ok:
         call    msg6
         or      a
         ret
+; ver.1 write: ALLOC (no-reuse) + the common
+; sector loop (wf_sectors) + COMMIT at wf_upd.
+; PB name/parent from f2_path stay for ALLOC;
+; load address is written as 0, as before.
+wf_ver1:
+        if      KJ_ED_F
+        ld      hl, b_name              ; root name text
+        ld      (fe_name), hl
+        call    fe_mktxt
+        ld      hl, fe_text
+        else
+        ld      hl, (spec_ptr)
+        endif
+        call    f2_path
+        jr      nc, wfv_have
+        or      a
+        jr      nz, wf_ioerr            ; malformed path
+        jr      wfv_alloc               ; absent: create
+wfv_have:
+        ld      a, (F2PB + 1)
+        and     2
+        jr      nz, wf_ioerr            ; directory
+wfv_alloc:
+        ld      hl, (sv_total)
+        ld      (F2PB + 26), hl         ; size
+        ld      hl, 0
+        ld      (F2PB + 28), hl
+        ld      (F2PB + 30), hl         ; load = 0
+        ld      a, 1                    ; no-reuse
+        ld      (F2PB + 1), a
+        rst     008h
+        db      054h                    ; FS2_ALLOC
+        jr      c, wf_ioerr             ; full / read-only
+        ld      hl, (F2PB + 22)         ; start
+        ld      (wf_start), hl
+        jp      wf_sectors
+; ver.1 commit (from wf_upd): PB still holds the
+; ALLOC pending state; only size/load are read.
+wfv_commit:
+        ld      hl, (sv_total)
+        ld      (F2PB + 26), hl
+        ld      hl, 0
+        ld      (F2PB + 28), hl
+        ld      (F2PB + 30), hl
+        rst     008h
+        db      055h                    ; FS2_COMMIT
+        jr      c, wfv_abort
+        jr      wf_flush
+; ver.1 abort: reclaim the reservation by
+; recomputing the free index (the old file was
+; never touched).  Work buffer: STAGE (the
+; serialised copy; the text lives in the EMM).
+wfv_abort:
+        call    f2_clear
+        ld      a, (cur_drv)
+        ld      (F2PB), a
+        ld      hl, STAGE
+        ld      (F2PB + 36), hl
+        rst     008h
+        db      05eh                     ; FS2_REBUILD
+        jr      wf_ioerr
 wf_fsro:
         ld      hl, msg_fsro
         call    msg4
@@ -4582,6 +5111,33 @@ area_hi: ds     1                       ; text area size >> 8
 stage_cap: ds   2                       ; read staging cap
 stage_wr: ds    2                       ; write staging cap
         endif
+        if      KJ_ED_F
+; KSCED: these cells live in the spec-slot page
+; (07e70h.., unused without the spec layer),
+; zeroed at entry; plain SCED keeps them here.
+curbuf          equ     07e70h
+cur_drv         equ     07e71h
+mode            equ     07e72h
+skk_on          equ     07e73h
+pendop          equ     07e74h
+ukind           equ     07e75h
+uline_no        equ     07e76h
+ulen            equ     07e78h
+ucol            equ     07e79h
+uflag           equ     07e7ah
+key             equ     07e7bh
+wlen            equ     07e7ch
+ylen            equ     07e7dh
+cattr           equ     07e7eh
+msgptr          equ     07e7fh
+msgattr         equ     07e81h
+cmdlen          equ     07e82h
+pend_len        equ     07e83h
+pend_buf        equ     07e84h
+goalcol         equ     07e89h
+stat_attr       equ     07e8ah
+su_p2           equ     07e8bh
+        else
 curbuf: ds      1
 cur_drv: ds     1
 mode:   ds      1
@@ -4604,35 +5160,43 @@ pend_buf: ds    5
 goalcol: ds     1
 stat_attr: ds   1
 su_p2:  ds      2
+        endif
 
-fa_ent: ds      2
-fa_cnt: ds      2
-fa_off: ds      2
-fa_noff: ds     2
-fr_ent: ds      2
-fr_cnt: ds      2
-fr_off: ds      2
-fr_size: ds     2
-fr_nsize: ds    2
-fr_prv: ds      2
-fr_tmp: ds      2
-rl_i:   ds      2
-rl_n:   ds      2
-rl_p:   ds      2
-rl_v:   ds      2
-id_i:   ds      2
-id_bc:  ds      2
-lr_dest: ds     2
-ls_idx: ds      2
-ls_src: ds      2
-ls_nlen: ds     1
-ls_olen: ds     1
-ls_ooff: ds     2
-ls_noff: ds     2
-ls_osum: ds     2
-ls_nsum: ds     2
-dla_i:  ds      2
-dla_sum: ds     2
+; Line-operation scratch cells live in the tails
+; of the 96-byte line buffers (lines are at most
+; 80 chars, so +82..+95 is never written), the
+; command buffer tail (cmdlen <= 40) and the
+; NAMEBUF tail (name-10), not in the image:
+; every cell is written before it is read, and
+; the KSCED image is within bytes of the cap.
+fa_ent          equ     WLINE + 82
+fa_cnt          equ     WLINE + 84
+fa_off          equ     WLINE + 86
+fa_noff         equ     WLINE + 88
+fr_ent          equ     WLINE + 90
+fr_cnt          equ     WLINE + 92
+fr_off          equ     WLINE + 94
+fr_size         equ     RLINE + 82
+fr_nsize        equ     RLINE + 84
+fr_prv          equ     RLINE + 86
+fr_tmp          equ     RLINE + 88
+rl_i            equ     RLINE + 90
+rl_n            equ     RLINE + 92
+rl_p            equ     RLINE + 94
+rl_v            equ     YANK + 82
+id_i            equ     YANK + 84
+id_bc           equ     YANK + 86
+lr_dest         equ     YANK + 88
+ls_idx          equ     YANK + 90
+ls_src          equ     YANK + 92
+ls_nlen         equ     YANK + 94
+ls_olen         equ     YANK + 95
+ls_ooff         equ     ULINE + 82
+ls_noff         equ     ULINE + 84
+ls_osum         equ     ULINE + 86
+ls_nsum         equ     ULINE + 88
+dla_i           equ     ULINE + 90
+dla_sum         equ     ULINE + 92
 ds_off          equ     07e19h          ; status draw cell
 ; redraw state in the free gap after NAMEBUF
 ; (07e10h..07e17h, before TMPBUF), not in the image:
@@ -4645,19 +5209,66 @@ rd_row          equ     07e15h
 rd_x            equ     07e16h
 rd_pos          equ     07e17h
 rd_ch           equ     07e18h
-du_rlen: ds     1
-jla_i:  ds      2
-jla_alen: ds    1
-jla_blen: ds    1
-jla_tot: ds     1
-jla_sp: ds      1
-sla_i:  ds      2
-sla_hlen: ds    1
-sla_len: ds     1
-sla_tstart: ds  1
-sla_tlen: ds    1
-sla_drop: ds    1
-x_col:  ds      1
+du_rlen         equ     ULINE + 94
+jla_alen        equ     ULINE + 95
+jla_i           equ     CMDBUF + 41
+jla_blen        equ     CMDBUF + 43
+jla_tot         equ     CMDBUF + 44
+jla_sp          equ     CMDBUF + 45
+sla_i           equ     CMDBUF + 46
+sla_hlen        equ     NAMEBUF + 10
+sla_len         equ     NAMEBUF + 11
+sla_tstart      equ     NAMEBUF + 12
+sla_tlen        equ     NAMEBUF + 13
+sla_drop        equ     NAMEBUF + 14
+x_col           equ     NAMEBUF + 15
+        if      KJ_ED_F
+; KSCED: these cells live in the spec-slot page
+; (07e70h.., unused without the spec layer),
+; zeroed at entry; plain SCED keeps them here.
+put_i           equ     07e8dh
+bs_pos          equ     07e8fh
+bs_plen         equ     07e90h
+bs_prev         equ     07e91h
+ic_ch           equ     07e93h
+ic_tmp          equ     07e94h
+sf_ch           equ     07e95h
+sf_cnt          equ     07e96h
+sf_ptr          equ     07e97h
+st_slen         equ     07e99h
+st_vidx         equ     07e9ah
+w_line          equ     07e9bh
+w_col           equ     07e9dh
+w_len           equ     07e9eh
+w_c0            equ     07e9fh
+w_svline        equ     07ea0h
+w_svcol         equ     07ea2h
+ce_wlen         equ     07ea3h
+ce_arglen       equ     07ea4h
+ce_rem          equ     07ea5h
+ce_arg          equ     07ea6h
+ce_force        equ     07ea8h
+fe_name         equ     07ea9h
+fe_ptr          equ     07eabh
+fs_size         equ     07eadh
+rf_ent          equ     07eafh
+rf_blk          equ     07eb1h
+rf_dst          equ     07eb3h
+rf_cnt          equ     07eb5h
+cap_units       equ     07eb7h
+wf_sec          equ     07eb9h
+wf_cnt          equ     07ebbh
+sv_ptr          equ     07ebdh
+sv_total        equ     07ebfh
+sv_i            equ     07ec1h
+sv_len          equ     07ec3h
+sv_blocks       equ     07ec4h
+wf_ent          equ     07ec5h
+wf_start        equ     07ec7h
+wf_blk          equ     07ec9h
+wf_src          equ     07ecbh
+wf_end          equ     07ecdh
+        else
 put_i:  ds      2
 bs_pos: ds      1
 bs_plen: ds     1
@@ -4700,11 +5311,12 @@ wf_start: ds    2
 wf_blk: ds      2
 wf_src: ds      2
 wf_end: ds      2
+        endif
 wf_eblk: ds     1
-dirblk: db      0
-fs_mode: db     0
-fs_nblk: db     1
-fs_expblk: db   8
+dirblk          equ     07edeh          ; set before read
+fs_mode         equ     07edfh          ; (fs_setup/dir_load)
+fs_nblk         equ     07efdh
+fs_expblk       equ     07efeh
 fs_dstart: dw   0
 fs_cap: dw      0
 fs_idxrec: dw   0
@@ -4715,7 +5327,7 @@ idx_magic: db   "TOSF"
 ld_ptr: ds      2
 ld_rem: ds      2
 ld_len: ds      1
-ld_skip: ds     1
+ld_skip         equ     07effh
 ld_first: ds    1
 ld_pcr: ds      1
 ld_ch:  ds      1
@@ -4750,7 +5362,7 @@ ps_tmp          equ     07ef6h
         endif
 
 msg_hello:
-        db      "SCED - TINY-VIM EDITOR", 0
+        db      "SCED", 0
         if      KJ_ED_F
 msg_noemm:
         db      "EMM NOT FOUND", 0
@@ -4759,44 +5371,44 @@ msg_ram:
         db      "NO EMM - RAM MODE 6KB X2", 0
         endif
 msg_full:
-        db      "AREA FULL", 0
+        db      "FULL", 0
 msg_lines:
-        db      "TOO MANY LINES", 0
+        db      "LINES", 0
 msg_long:
-        db      "LINE TOO LONG", 0
+        db      "TOO LONG", 0
 msg_linefull:
         db      "LINE FULL", 0
 msg_oldest:
-        db      "AT OLDEST CHANGE", 0
+        db      "OLDEST", 0
 msg_skkon:
         db      "SKK ON", 0
 msg_skkoff:
         db      "SKK OFF", 0
 msg_noname:
-        db      "NO FILE NAME", 0
+        db      "NO NAME", 0
 msg_unsaved:
-        db      "UNSAVED (USE :W / :Q!)", 0
+        db      "UNSAVED (:W/:Q!)", 0
 msg_nocmd:
-        db      "NOT A COMMAND", 0
+        db      "BAD CMD", 0
 msg_notfound:
         db      "NOT FOUND", 0
 msg_toobig:
         db      "FILE TOO BIG", 0
 msg_dirfull:
-        db      "DIRECTORY FULL", 0
+        db      "DIR FULL", 0
 msg_baddrv:
-        db      "BAD DRIVE (USE :U 0 OR :U 1)", 0
+        db      "BAD DRIVE (:U 0/1)", 0
 msg_drv0:
         db      "DRIVE 0 (FD)", 0
 msg_drv1:
-        db      "DRIVE 1 (RAMDISK)", 0
+        db      "DRIVE 1 (RD)", 0
 msg_wrote:
         db      "WROTE", 0
 msg_loaded:
         db      "LOADED", 0
 msg_notready:
-        db      "DRIVE NOT READY", 0
+        db      "NO DISK", 0
 msg_ioerr:
         db      "IO ERROR", 0
 msg_fsro:
-        db      "FS1 INDEX DAMAGED - RUN REBUILD", 0
+        db      "FS1 DAMAGED - REBUILD", 0

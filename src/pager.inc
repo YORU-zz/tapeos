@@ -1040,6 +1040,36 @@ cfio_ensure:
         ld      hl, DIRBUF
         call    C_MINFO
         ret     c
+        ld      a, (DIRBUF + 4)         ; FS1 ver.1?
+        cp      3
+        jr      nz, cfe_legacy
+        ld      a, (DIRBUF + 14)
+        and     2
+        jr      z, cfe_legacy
+        ; ver.1: .CFIO sits in the root (bootstrap
+        ; exception); resolve it with FS2_PATH and
+        ; read its extent, instead of scanning the
+        ; legacy directory records that a ver.1
+        ; volume does not have.
+        ld      hl, 0e9c0h              ; FSMPB
+        ld      b, 64
+        xor     a
+cfe_pbclr:
+        ld      (hl), a
+        inc     hl
+        djnz    cfe_pbclr
+        ld      hl, cfe_v1name
+        ld      (0e9c0h + 36), hl       ; PB path ptr
+        rst     008h
+        db      059h                    ; FS2_PATH
+        ret     c
+        ld      a, (0e9c0h + 1)         ; PB flags
+        and     2                       ; directory?
+        jp      nz, cfe_bad
+        ld      de, (0e9c0h + 22)       ; start block
+        ld      bc, (0e9c0h + 26)       ; size
+        jp      cfe_have
+cfe_legacy:
         ld      a, (DIRBUF + 5)
         ld      (cfe_nblk), a
         xor     a
@@ -1104,6 +1134,7 @@ cfe_fd:
         ld      c, (hl)
         inc     hl
         ld      b, (hl)
+cfe_have:
         ld      a, c
         or      a
         ld      a, b
@@ -1140,6 +1171,8 @@ cfe_dflag:
         db      0
 cfe_name:
         db      ".CFIO     "
+cfe_v1name:
+        db      "/.CFIO", 0
 cfe_nblk:
         db      0
 cfe_cur:

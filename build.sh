@@ -455,16 +455,16 @@ print(f"ren.bin: {n} bytes (cap 12288) PASS")
 PYEOF
 # TLINK (roadmap 189, on-machine TOSOBJ 1 linker;
 # TOSAR 1 archive pull added with SAR): the binary
-# must stay below its DIRBUF seat at 0x5E00 (load
-# 0x4000, cap 0x1E00); the sector buffers, symbol
-# tables and the staged image share 0x5E00..0xCFFF
+# must stay below its DIRBUF seat at 0x5F00 (load
+# 0x4000, cap 0x1F00); the sector buffers, symbol
+# tables and the staged image share 0x5F00..0xCFFF
 # (see src/tlink.z80).
 "$PASMO" src/tlink.z80 build/tlink.bin build/tlink.lst
 python3 - <<'PYEOF'
 import os
 n = os.path.getsize("build/tlink.bin")
-assert n <= 0x1E00, f"tlink.bin too big: {n}"
-print(f"tlink.bin: {n} bytes (cap 7680) PASS")
+assert n <= 0x1F00, f"tlink.bin too big: {n}"
+print(f"tlink.bin: {n} bytes (cap 7936) PASS")
 PYEOF
 # SAR (Small AR, TOSAR 1 object archiver): the binary
 # must stay below its DIRBUF seat at 0x6000 (load
@@ -1110,6 +1110,10 @@ python3 tools/mkd88 build/bootstub.bin build/shell.d88 0x2000 0x2000 full tp=1c
 # KEYMON moved off shell.d88 (the pool-seat load guard
 # grew the front by one record); the sample module now
 # ships on fd.d88 with RMM/BLINK.
+# FS2TST/CPMTST/FATTST/SOSMTST moved off shell.d88
+# (device-descriptor growth overflowed the 1280-record
+# cap); the destructive test programs remain on fd.d88,
+# fsmod-test.d88 and uni3.d88.
 python3 tools/putfiles build/shell.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
@@ -1147,13 +1151,10 @@ python3 tools/putfiles build/shell.d88 --fs1 \
     build/fsmven.bin .FSMVEN 0xefa0 \
     build/fs2mod.bin .FS2MOD 0xd000 \
     build/cpmod.bin .CPMOD 0xd000 \
-    build/cpmtst.bin CPMTST 0x4000 \
     build/fatmod.bin .FATMOD 0xd000 \
     build/fatutl.bin .FATUTL 0xd000 \
-    build/fattst.bin FATTST 0x4000 \
     build/sosmod.bin .SOSMOD 0xd000 \
     build/sosutl.bin .SOSUTL 0xd000 \
-    build/sosmtst.bin SOSMTST 0x4000 \
     build/mnxmod.bin .MNXMOD 0xd000 \
     build/mnxutl.bin .MNXUTL 0xd000 \
     build/mnxwrt.bin .MNXWRT 0xd000 \
@@ -1163,7 +1164,6 @@ python3 tools/putfiles build/shell.d88 --fs1 \
     build/mnxfmt.bin .MNXFMT 0xd000 \
     build/mnxrb.bin .MNXRB 0xd000 \
     build/fs2utl.bin .FS2UTL 0xd000 \
-    build/fs2tst.bin FS2TST 0x4000 \
     build/gwdrv.bin GWDRV 0x9000 \
     build/gwtst.bin GWTST 0x4000 \
     build/mktosd.bin MKTOSD 0x4000 \
@@ -1257,7 +1257,8 @@ python3 tools/putfiles build/fd.d88 --fs1 \
     build/keymon.bin KEYMON 0x4000 \
     build/cfiotst.bin CFIOTST 0x4000 \
     build/imetest.bin IMETEST 0x4000 \
-    build/systst.bin SYSTST 0x4000
+    build/systst.bin SYSTST 0x4000 \
+    build/rdgtst.bin RDGTST 0x4000
 # FSMOD frame proof image (spec 3.7.3): product nucleus
 # and front, test-registry veneer, test module/program.
 # Not a published image; run FSMPRF on it in the harness.
@@ -1614,7 +1615,6 @@ python3 tools/putfiles build/uni.d88 --fs1 \
     build/more.bin MORE 0x4000 \
     build/less.bin LESS 0x4000 \
     src/PAGE.TXT PAGE.TXT 0 \
-    build/rebuild.bin REBUILD 0x4000 \
     build/fdir.bin FDIR 0x4000 \
     build/fcopy.bin FCOPY 0x4000 \
     build/fnew.bin FNEW 0x4000 \
@@ -1660,7 +1660,6 @@ python3 tools/putfiles build/uni2.d88 --fs1 \
     src/calc.tb CALC.TB 0x8000 \
     build/yahbi.bin YAHBI 0x4000 \
     src/fib.bas FIB 0x8000 \
-    src/guess.bas GUESS 0x8000 \
     build/calc.bin CALC 0x4000 \
     build/calccfg.bin CALCCFG 0x4000 \
     build/excalc.bin .EXCALC 0 \
@@ -1692,6 +1691,15 @@ python3 tools/putfiles build/uni2.d88 --fs1 \
 # (sample module, still on shell.d88) came off uni3.
 # TOUCH/ECHO/TRUE/FALSE (with TMAKE) overflowed it
 # again, so CFIOTST (proof, now on fd.d88) came off.
+# Device-descriptor growth overflowed all three disks:
+# the destructive FS2TST/CPMTST/FATTST/SOSMTST came off
+# disk 3 (still on fd.d88/fsmod-test.d88), REBUILD moved
+# disk 1 -> disk 3, and the GUESS sample came off disk 2
+# (still on yahbi.d88).  The CFIO ver.1 loader growth
+# then overflowed disk 3 by 2 records, so RDGTST (proof)
+# moved to fd.d88; the PATHRUN return trampoline then
+# overflowed it by 1 more, so HELLO.TSH came off disk 3
+# (still on tools.d88 /SAMPLE).
 python3 tools/mkd88 build/bootstub.bin build/uni3.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles build/uni3.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
@@ -1702,13 +1710,10 @@ python3 tools/putfiles build/uni3.d88 --fs1 \
     build/fsmven.bin .FSMVEN 0xefa0 \
     build/fs2mod.bin .FS2MOD 0xd000 \
     build/cpmod.bin .CPMOD 0xd000 \
-    build/cpmtst.bin CPMTST 0x4000 \
     build/fatmod.bin .FATMOD 0xd000 \
     build/fatutl.bin .FATUTL 0xd000 \
-    build/fattst.bin FATTST 0x4000 \
     build/sosmod.bin .SOSMOD 0xd000 \
     build/sosutl.bin .SOSUTL 0xd000 \
-    build/sosmtst.bin SOSMTST 0x4000 \
     build/mnxmod.bin .MNXMOD 0xd000 \
     build/mnxutl.bin .MNXUTL 0xd000 \
     build/mnxwrt.bin .MNXWRT 0xd000 \
@@ -1718,11 +1723,10 @@ python3 tools/putfiles build/uni3.d88 --fs1 \
     build/mnxfmt.bin .MNXFMT 0xd000 \
     build/mnxrb.bin .MNXRB 0xd000 \
     build/fs2utl.bin .FS2UTL 0xd000 \
-    build/fs2tst.bin FS2TST 0x4000 \
     build/fsutil.bin FSUTIL 0x4000 \
+    build/rebuild.bin REBUILD 0x4000 \
     build/pathrun.bin PATHRUN 0x4000 \
     build/tshell.bin TISH 0x4000 \
-    src/HELLO.TSH HELLO.TSH 0 \
     build/tvi.bin TVI 0x4000 \
     build/date.bin DATE 0x4000 \
     build/time.bin TIME 0x4000 \
@@ -1745,7 +1749,6 @@ python3 tools/putfiles build/uni3.d88 --fs1 \
     build/gwdrv.bin GWDRV 0x9000 \
     build/gramsv.bin GRAMSV 0x9000 \
     build/grmtst.bin GRMTST 0x4000 \
-    build/rdgtst.bin RDGTST 0x4000 \
     build/raydemo.bin RAYDEMO 0x4000 \
     build/wics.bin WICS 0x4000 \
     build/wicsc.bin WICSC 0x4000 \

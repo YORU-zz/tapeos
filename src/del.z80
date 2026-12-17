@@ -14,8 +14,18 @@
 ;
 ; Argument form (roadmap 165, the roadmap-82 argument
 ; service): G 4000 [-v] [0|1] NAME [NAME ...]. A leading
-; 0/1 argument is the drive (default FD); the rest are
-; file names. Each named file is deleted WITHOUT the
+; 0/1 argument is the default drive (default FD); the
+; rest are file names.  Each name may carry a drive
+; descriptor (FD0:/BIN/FOO, RD0:FOO): the prefix alone
+; decides that name's drive, overriding the 0|1
+; argument / drive prompt, for the volume check, the
+; resolution and the deletion alike (the TOUCH rule),
+; so one run may mix drives and FS1 ver.1 / ver.0
+; volumes name by name; an unsupported descriptor
+; (FD1:/HD0: etc.) is BAD NAME for that name.  On a
+; ver.0 volume the name after the prefix is a plain
+; root name (a path there is NOT AN FS1 VER.1
+; VOLUME).  Each named file is deleted WITHOUT the
 ; DELETE? confirmation: the command line names the
 ; targets deliberately, so the line itself is the
 ; confirmation (the interactive loop keeps its per-file
@@ -30,9 +40,11 @@
 ; still run. With no arguments DEL is fully
 ; interactive, exactly as before.
 ;
-; A legacy FD is migrated to FS1 first (the in-place
-; migration of spec 3.7 lives in this program family, not
-; in the resident layer). A legacy RAMDISK cannot be
+; A legacy FD is migrated to FS1 when a name actually
+; targets it (the in-place migration of spec 3.7 lives
+; in this program family, not in the resident layer);
+; a run naming only the other drive, or no name at
+; all, migrates nothing.  A legacy RAMDISK cannot be
 ; migrated: files are deleted there too, but the space is
 ; not reclaimed (the append-only rule) and DEL says so.
 ; A disk whose FS1 index fails the guards (fs_mode 2) is
@@ -63,71 +75,125 @@ del_main:
         jr      c, del_inter            ; no: interactive
         ld      hl, msg_banner          ; arg form: silent
         call    prt_verb                ; unless -v
-        jr      del_beg
+        ld      a, (fs_drv)             ; selected drive
+        ld      (dl_sel), a
+        jp      del_aloop
 del_inter:
         ld      hl, msg_banner
         call    C_PRTMSG
         call    ask_drive               ; -> (fs_drv)
         jp      c, del_exit
-del_beg:
-        call    fs_begin
-        jp      c, del_notosd
-        call    fs_is_ver1
-        jp      c, del_ver1
-        ld      a, (fs_mode)
-        cp      2
-        jp      z, del_damaged
-        or      a
-        jp      nz, del_toloop          ; FS1: ready
-        ; legacy medium
-        ld      a, (fs_drv)
-        or      a
-        jr      nz, del_leg_rd          ; legacy RAMDISK
-        call    fs_migrate              ; legacy FD: migrate
-        jp      c, del_ioerr
-        call    flush_fd                ; (clobbers IDXBUF)
-        call    idx_load                ; reload the new index
-        jp      c, del_ioerr
-        ld      hl, msg_migrated
-        call    prt_verb
-        jp      del_toloop
-del_leg_rd:
-        ld      hl, msg_legrd
-        call    prt_verb
-del_toloop:
-        ld      a, (da_on)
-        or      a
-        jp      nz, del_aloop
-del_loop:
+        ld      a, (fs_drv)             ; selected drive
+        ld      (dl_sel), a
+        jp      del_loop
+; ---------------------------------------------------------------
+; Per-name dispatch: the drive descriptor on each
+; name (if any) decides its drive and volume form,
+; overriding the selected drive; a bare name uses
+; the selected drive.  Errors are reported per name
+; and the remaining names still run.
+; ---------------------------------------------------------------
+del_loop:                               ; interactive
         ld      hl, msg_fileq
         call    C_PRTMSG
         ld      hl, linebuf
-        ld      b, 32
+        ld      b, 39
         call    C_GETLIN
         or      a
         jp      z, del_exit             ; empty line: quit
         ld      hl, linebuf
-        call    parse_name
-        jp      c, del_badname
-        call    find_entry
-        jp      c, del_notfound
-        ld      (dl_entry), hl
-        ; show the entry: name, size, load address
-        call    prt_entry
-        ld      hl, msg_confirm
-        call    C_PRTMSG
-        ld      hl, linebuf
-        ld      b, 4
-        call    C_GETLIN
-        ld      a, (linebuf)
-        cp      'Y'
-        jr      z, del_do
-        cp      'y'
-        jr      z, del_do
-        ld      hl, msg_skipped
-        call    C_PRTMSG
+        call    del_one
         jp      del_loop
-del_do:
+del_aloop:                              ; argument form
+        ld      a, (da_idx)
+        ld      hl, da_cnt
+        cp      (hl)
+        jp      nc, del_exit            ; no names left
+        call    arg_nth                 ; hl = the name
+        jp      c, del_exit             ; (cannot happen)
+        call    del_one
+        ld      a, (da_idx)
+        inc     a
+        ld      (da_idx), a
+        jp      del_aloop
+; del_one: hl = name/path text.  Resolve the drive,
+; show + confirm as the form requires, delete.
+; All outcomes are reported here; always returns.
+del_one:
+        ld      (dl_name), hl
+        call    dl_pfx                  ; descriptor?
+        jp      c, dl_badname
+        cp      0ffh
+        jr      z, dl_bare
+        ld      (dl_drv), a
+        ld      hl, (dl_name)
+        ld      de, 4
+        add     hl, de                  ; past "FD0:"
+        ld      (dl_name), hl
+        jr      dl_dispatch
+dl_bare:
+        ld      a, (dl_sel)             ; selected drive
+        ld      (dl_drv), a
+dl_dispatch:
+        ld      a, (dl_drv)
+        call    f2_is_ver1
+        jp      nc, dv_one              ; FS1 ver.1 volume
+        ; ver.0 / legacy: a path separator means the
+        ; caller wanted ver.1 (the TOUCH rule)
+        ld      hl, (dl_name)
+dl_scan:
+        ld      a, (hl)
+        or      a
+        jr      z, dl_v0go
+        cp      '/'
+        jp      z, dl_notver1
+        cp      05ch
+        jp      z, dl_notver1
+        inc     hl
+        jr      dl_scan
+dl_v0go:
+        ld      a, (dl_drv)
+        ld      (fs_drv), a
+        call    fs_begin
+        jp      c, dl_notosd
+        call    fs_is_ver1              ; carry = ver.1
+        jp      c, dv_one               ; (disk swapped?)
+        ld      a, (fs_mode)
+        cp      2
+        jp      z, dl_damaged
+        or      a
+        jp      nz, dl_v0find           ; FS1: ready
+        ; legacy medium
+        ld      a, (dl_drv)
+        or      a
+        jr      nz, dl_leg_rd           ; legacy RAMDISK
+        call    fs_migrate              ; legacy FD: migrate
+        jp      c, dl_ioerr
+        call    flush_fd                ; (clobbers IDXBUF)
+        call    idx_load                ; reload the new index
+        jp      c, dl_ioerr
+        ld      hl, msg_migrated
+        call    prt_verb
+        jr      dl_v0find
+dl_leg_rd:
+        ld      a, (dl_legrd_shown)
+        or      a
+        jr      nz, dl_v0find
+        ld      a, 1
+        ld      (dl_legrd_shown), a
+        ld      hl, msg_legrd
+        call    prt_verb
+dl_v0find:
+        ld      hl, (dl_name)
+        call    parse_name
+        jp      c, dl_badname
+        call    find_entry
+        jp      c, dl_notfound
+        ld      (dl_entry), hl
+        call    dl_show_ok              ; entry shown?
+        call    c, prt_entry            ; silent unless -v
+        call    dl_confirm              ; interactive gate
+        ret     c                       ; skipped
         ; entry fields: start (de) and units (bc)
         ld      hl, (dl_entry)
         ld      de, 10
@@ -142,166 +208,56 @@ del_do:
         ld      l, a                    ; hl = size
         ld      a, h
         or      l
-        jr      z, del_units0
+        jr      z, dl_units0
         dec     hl
         ld      l, h
         ld      h, 0
         inc     hl                      ; hl = units
-        jr      del_units
-del_units0:
+        jr      dl_units
+dl_units0:
         ld      hl, 0
-del_units:
+dl_units:
         ex      de, hl                  ; hl = start, de = units
         xor     a
         ld      (dl_warn), a
         ld      a, (fs_mode)
         cp      1
-        jr      nz, del_free            ; legacy: entry only
+        jr      nz, dl_free             ; legacy: entry only
         call    fs_free_extent          ; FS1: register (merge)
-        jr      nc, del_free
+        jr      nc, dl_free
         ld      a, 1                    ; index full: warn
         ld      (dl_warn), a
-del_free:
+dl_free:
         ld      hl, (dl_entry)
         ld      (hl), 0                 ; release the entry
         call    dir_save_n              ; (dirblk) = its block
-        jp      c, del_ioerr
+        jp      c, dl_ioerr
         call    flush_fd
         ld      hl, msg_deleted
         call    prt_verb
         ld      a, (dl_warn)
         or      a
-        jp      z, del_next
+        ret     z
         ld      hl, msg_warnfull
-        call    C_PRTMSG
-        jp      del_next
-del_badname:
-        ld      hl, msg_badname
-        call    C_PRTMSG
-        jp      del_loop
-del_notfound:
-        ld      hl, msg_notfound
-        call    C_PRTMSG
-        jp      del_loop
-del_notosd:
-        ld      hl, msg_notosd
-        call    C_PRTMSG
-        jp      del_exit
-del_damaged:
-        ld      hl, msg_damaged
-        call    C_PRTMSG
-        jp      del_exit
-del_ver1:
-        jp      dv_loop
-; --- FS1 ver.1 path (spec 3.7.2): names are paths,
-; deletion rides the FS2 DELETE service (hard-link
-; aware; directories/read-only refused by the module).
-dv_loop:
-        ld      a, (da_on)
-        or      a
-        jp      nz, dv_aloop
-        ld      hl, msg_fileq
-        call    C_PRTMSG
-        ld      hl, linebuf
-        ld      b, 39
-        call    C_GETLIN
-        or      a
-        jp      z, del_exit
-        ld      hl, linebuf
-        call    dv_one                  ; a = 0 ok, 1 not
-                                        ; found, 2 error
-        cp      1
-        jp      z, dv_notfound
-        cp      3
-        jp      z, dv_isdir
-        cp      2
-        jp      z, del_ioerr
-        ; confirm before deleting (interactive)
-        ld      hl, msg_confirm
-        call    C_PRTMSG
-        ld      hl, linebuf
-        ld      b, 4
-        call    C_GETLIN
-        ld      a, (linebuf)
-        cp      'Y'
-        jp      z, dv_do
-        cp      'y'
-        jp      z, dv_do
-        ld      hl, msg_skipped
-        call    C_PRTMSG
-        jp      dv_loop
-dv_do:
-        call    dv_delete
-        jp      c, del_ioerr
-        ld      hl, msg_deleted
-        call    C_PRTMSG
-        jp      dv_loop
-dv_notfound:
-        ld      hl, msg_notfound
-        call    C_PRTMSG
-        jp      dv_loop
-dv_isdir:
-        ld      hl, msg_isdir
-        call    C_PRTMSG
-        jp      dv_loop
-dv_aloop:
-        ld      a, (da_idx)
-        ld      hl, da_cnt
-        cp      (hl)
-        jp      nc, del_exit
-        call    arg_nth
-        jp      c, del_exit
-        call    dv_one
-        cp      1
-        jp      z, dv_a_notfound
-        cp      3
-        jp      z, dv_a_isdir
-        cp      2
-        jp      z, dv_a_err
-        call    dv_delete
-        jp      c, dv_a_err
-        ld      hl, msg_deleted
-        call    prt_verb
-        jp      dv_a_adv
-dv_a_notfound:
-        ld      hl, msg_notfound
-        call    C_PRTMSG
-        jp      dv_a_adv
-dv_a_isdir:
-        ld      hl, msg_isdir
-        call    C_PRTMSG
-        jp      dv_a_adv
-dv_a_err:
-        ld      hl, msg_ioerr
-        call    C_PRTMSG
-dv_a_adv:
-        ld      a, (da_idx)
-        inc     a
-        ld      (da_idx), a
-        jp      dv_aloop
-; dv_one: hl = path text.  Resolve via PATH; show the
-; entry when interactive or -v.  a = 0 resolved (PB
-; holds parent/name for dv_delete), 1 absent, 2 error
-; (including a directory target).
+        jp      C_PRTMSG
+; --- FS1 ver.1 name (spec 3.7.2): the name is a path
+; on (dl_drv), deletion rides the FS2 DELETE service
+; (hard-link aware; directories/read-only refused by
+; the module).
 dv_one:
-        ld      a, (fs_drv)
+        ld      hl, (dl_name)
+        ld      a, (dl_drv)
         call    f2_path
-        jp      nc, dv_found
+        jr      nc, dv_found
         or      a
-        jp      nz, dv_err
-        ld      a, 1
-        ret
+        jp      nz, dl_ioerr            ; malformed / corrupt
+        jp      dl_notfound             ; absent
 dv_found:
         ld      a, (F2PB + F2_FLAG)
         and     2
-        jp      nz, dv_dir              ; directory
-        ld      a, (da_on)
-        or      a
-        jp      z, dv_show
-        ld      a, (da_verb)
-        or      a
-        jp      z, dv_ok
-dv_show:
+        jp      nz, dl_isdir            ; directory
+        call    dl_show_ok
+        jr      nc, dv_confirm
         ld      hl, F2PB + F2_NAME
         call    f2_print_name16
         ld      a, ' '
@@ -313,27 +269,128 @@ dv_show:
         ld      hl, (F2PB + F2_LOAD)
         call    C_HEX16
         call    C_CRLF
-dv_ok:
-        xor     a
-        ret
-dv_dir:
-        ld      a, 3
-        ret
-dv_err:
-        ld      a, 2
-        ret
-; dv_delete: FS2 DELETE on the PB parent/name.  The
-; drive cell is rewritten because PATH may have taken
-; a drive prefix from the path text.
-dv_delete:
-        ld      a, (fs_drv)
-        ld      (F2PB + F2_DRV), a
+dv_confirm:
+        call    dl_confirm              ; interactive gate
+        ret     c                       ; skipped
+        ld      a, (dl_drv)             ; the resolved drive,
+        ld      (F2PB + F2_DRV), a      ; never the selected
         rst     008h
         db      056h                    ; FS2_DELETE
-        ret
-del_ioerr:
-        ld      hl, msg_ioerr
+        jp      c, dl_ioerr
+        ld      hl, msg_deleted
+        jp      prt_verb
+; dl_confirm: interactive form asks DELETE? (the
+; argument form's command line is the confirmation).
+; Carry set = skipped (message printed).
+dl_confirm:
+        ld      a, (da_on)
+        or      a
+        ret     nz                      ; argument: go
+        ld      hl, msg_confirm
         call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 4
+        call    C_GETLIN
+        ld      a, (linebuf)
+        cp      'Y'
+        jr      z, dlc_go
+        cp      'y'
+        jr      z, dlc_go
+        ld      hl, msg_skipped
+        call    C_PRTMSG
+        scf
+        ret
+dlc_go:
+        or      a
+        ret
+; dl_show_ok: carry set when the entry may be shown
+; (interactive, or argument form with -v).
+dl_show_ok:
+        ld      a, (da_on)
+        or      a
+        jr      z, dls_yes               ; interactive
+        ld      a, (da_verb)
+        or      a
+        ret     z                       ; silent, carry clear
+dls_yes:
+        scf
+        ret
+; dl_pfx: hl = text -> a = drive 0/1 from an
+; FD0:/RD0: prefix, 0ffh = no prefix; carry set =
+; an unsupported descriptor (??? : form).  hl kept.
+dl_pfx:
+        push    hl
+        ld      a, (hl)
+        or      a
+        jr      z, dlp_none
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      z, dlp_none
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      z, dlp_none
+        inc     hl
+        ld      a, (hl)
+        cp      ':'
+        jr      nz, dlp_none
+        pop     hl
+        push    hl
+        ld      a, (hl)
+        call    upcase
+        cp      'F'
+        jr      z, dlp_fd
+        cp      'R'
+        jr      nz, dlp_bad
+        ld      b, 1
+        jr      dlp_rest
+dlp_fd:
+        ld      b, 0
+dlp_rest:
+        inc     hl
+        ld      a, (hl)
+        call    upcase
+        cp      'D'
+        jr      nz, dlp_bad
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jr      nz, dlp_bad
+        ld      a, b
+        pop     hl
+        or      a
+        ret
+dlp_none:
+        pop     hl
+        ld      a, 0ffh
+        or      a
+        ret
+dlp_bad:
+        pop     hl
+        scf
+        ret
+dl_badname:
+        ld      hl, msg_badname
+        jp      C_PRTMSG
+dl_notver1:
+        ld      hl, msg_notver1
+        jp      C_PRTMSG
+dl_notfound:
+        ld      hl, msg_notfound
+        jp      C_PRTMSG
+dl_isdir:
+        ld      hl, msg_isdir
+        jp      C_PRTMSG
+dl_notosd:
+        ld      hl, msg_notosd
+        jp      C_PRTMSG
+dl_damaged:
+        ld      hl, msg_damaged
+        jp      C_PRTMSG
+dl_ioerr:
+        ld      hl, msg_ioerr
+        jp      C_PRTMSG
 del_exit:
         ret
 
@@ -491,54 +548,6 @@ prt_verb:
 pv_go:
         jp      C_PRTMSG
 
-; del_next: where del_do lands after a delete. The
-; interactive loop re-prompts; argument mode advances
-; to the next name.
-del_next:
-        ld      a, (da_on)
-        or      a
-        jp      z, del_loop
-        ld      a, (da_idx)
-        inc     a
-        ld      (da_idx), a
-        jp      del_aloop
-
-; del_aloop: the argument-mode file loop. Every
-; remaining argument is a file name; its entry is
-; shown only with -v, then the file is deleted through
-; the shared
-; del_do WITHOUT the DELETE? confirmation (the
-; command line is the confirmation - see the header).
-; Errors are reported per file and the loop goes on.
-del_aloop:
-        ld      a, (da_idx)
-        ld      hl, da_cnt
-        cp      (hl)
-        jp      nc, del_exit            ; no names left
-        call    arg_nth                 ; hl = the name
-        jp      c, del_exit             ; (cannot happen)
-        call    parse_name
-        jr      c, da_badname
-        call    find_entry
-        jr      c, da_notfound
-        ld      (dl_entry), hl
-        ld      a, (da_verb)
-        or      a
-        call    nz, prt_entry           ; silent unless -v
-        jp      del_do
-da_badname:
-        ld      hl, msg_badname
-        call    C_PRTMSG
-        jr      da_adv
-da_notfound:
-        ld      hl, msg_notfound
-        call    C_PRTMSG
-da_adv:
-        ld      a, (da_idx)
-        inc     a
-        ld      (da_idx), a
-        jr      del_aloop
-
 msg_verb_short: db      "-v", 0
 msg_verb_long:  db      "--verbose", 0
 msg_banner:
@@ -563,8 +572,8 @@ msg_notosd:
         db      "NO TOSD DISK", 13, 10, 0
 msg_damaged:
         db      "INDEX DAMAGED - RUN REBUILD", 13, 10, 0
-msg_ver1:
-        db      "FS1 VER.1 VOLUME - NOT DELETED", 13, 10, 0
+msg_notver1:
+        db      "NOT AN FS1 VER.1 VOLUME", 13, 10, 0
 msg_ioerr:
         db      "DISK ERROR", 13, 10, 0
 msg_migrated:
@@ -576,7 +585,11 @@ msg_warnfull:
         db      "UNTIL REBUILD", 13, 10, 0
 
 dl_entry:       dw      0
+dl_name:        dw      0
 dl_warn:        db      0
+dl_sel:         db      0
+dl_drv:         db      0
+dl_legrd_shown: db      0
 da_on:          db      0
 da_verb:        db      0
 da_idx:         db      0

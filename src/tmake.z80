@@ -6,9 +6,36 @@
 ; would otherwise overwrite this body mid-service); src/tmakeboot.z80 is
 ; the 0x4000 relocator stub packed in front of it, so
 ; recipe programs load at 0x4000 and return here.
-; X1 only in v1. The makefile is read from the current
-; drive root through the FS layer (name at most 10
-; characters, at most 4095 bytes).
+; X1 only in v1. The makefile is read through the FS
+; layer (at most 3583 bytes; see MFMAX below).
+;
+; Device descriptors / paths (roadmap 045): the -f
+; makefile, the TARGET argument, rule targets and
+; dependencies, and the recipe program name may carry
+; an FD0:/RD0: descriptor and, on an FS1 ver.1 volume,
+; a hierarchical path (FD0:/BIN/FOO, RD0:FOO = that
+; drive's cwd, a bare BIN/FOO is cwd-relative on the
+; current drive; the DEL/TOUCH rule).  The descriptor
+; alone decides that file's drive.  On a ver.0 /
+; legacy volume the name after the prefix is a plain
+; root name as before (the current-drive cell is
+; switched for the lookup and restored); a path there
+; reads as missing (stat) / no makefile / no exec, and
+; an unsupported descriptor (FD1:/HD0: etc.) likewise.
+; Rule / target / dependency / program names stay at
+; most 15 characters (the level buffers; the seat is
+; full), so FD0:/BIN/FOO fits and deeper paths do
+; not; the -f makefile path is not copied and has no
+; such cap beyond the argument buffer.  In a rule header the descriptor
+; colon is part of the target token (FD0:/BIN/FOO:
+; DEP...); a target literally named like XX0 (two
+; letters + digit) is therefore read as a descriptor
+; attempt, the system grammar's reservation.  Recipe
+; arguments pass through verbatim, so child tools get
+; descriptors as written; $@ expands to the target
+; path as written.  PATH search is still not done:
+; a bare recipe program is cwd-relative on ver.1,
+; root on ver.0, as the stat rule above.
 ;
 ; Run: R TMAKE, then
 ;   G 4000 [-n] [-f MAKEFILE] [TARGET]
@@ -42,10 +69,10 @@
 ; existing file is up to date.
 ;
 ; Recipes run external programs only (no shell
-; syntax), loaded from the current drive root (the
-; PATHRUN -x fallback reloads the TSHELL body into
-; this seat, so it cannot serve TMAKE in v1; put
-; the tools on the build disk root). Children
+; syntax); the program name takes the descriptor /
+; path forms above (the PATHRUN -x fallback reloads
+; the TSHELL body into this seat, so it cannot serve
+; TMAKE in v1). Children
 ; that overwrite the seat 0xC600-0xCF7F do not
 ; return (the TSHELL limitation).
 ;
@@ -62,7 +89,23 @@ NAMEBUF         equ     0e358h
 CUR_DRV         equ     0e904h
 DIRBUF          equ     08e00h
 MFBUF           equ     08000h
-MFMAX           equ     0fffh
+; MFMAX: MFBUF..DIRBUF is 3584 bytes; a longer
+; makefile was already corrupted by the stat MINFO
+; into DIRBUF, so the honest cap is 3583.  The
+; decide-phase buffers live in the scratch page
+; above DIRBUF (0x8f00), outside the seat: they are
+; dead once recipes are collected (the level-0 name
+; is printed only when nothing ran), like MFBUF
+; itself.  depbuf and progbuf share one slot
+; (decide phase vs exec phase).
+MFMAX           equ     08dffh - 08000h
+lvl_names       equ     08f00h          ; 6 x 16
+lvl_mtimes      equ     08f60h          ; 6 x 4
+lvl_dirty       equ     08f78h          ; 6
+lvl_exists      equ     08f7eh          ; 6
+stat_mtime      equ     08f84h          ; 4
+depbuf          equ     08f88h          ; 16
+progbuf         equ     depbuf
 SEATEND         equ     0cf80h
 F2PB            equ     0e9c0h
 
@@ -88,8 +131,7 @@ tm_main:
         ld      (mf_name), hl
         ld      hl, msg_empty
         ld      (tgt_arg), hl
-        xor     a
-        ld      (arg_idx), a
+        ld      (arg_idx), a            ; a still 0
 tm_arg_loop:
         ld      a, (arg_idx)
         call    arg_nth
@@ -164,7 +206,6 @@ tm_exec_loop:
         ld      a, (hl)
         or      a
         jr      z, tm_exec_done
-        ld      hl, (exec_ptr)
         call    print_str
         call    C_CRLF
 tm_exec_run:
@@ -175,10 +216,10 @@ tm_exec_run:
         call    exec_cmd                ; a = exit code
         or      a
         jr      z, tm_exec_next
-        ld      (exit_code), a
+        push    af
         ld      hl, msg_failed
         call    C_PRTMSG
-        ld      a, (exit_code)
+        pop     af
         jp      set_exit
 tm_exec_next:
         ld      hl, (exec_ptr)
@@ -227,18 +268,51 @@ tm_err_nl:
         jp      set_exit
 
 ; ---------------------------------------------------------------
-; makefile reading (FS_LOAD into MFBUF)
+; makefile reading (into MFBUF)
 ; ---------------------------------------------------------------
 read_makefile:
         ld      hl, (mf_name)
-        call    set_namebuf
+        call    path_resolve            ; (rf_drv), hl = text
+        jr      c, rm_v0bad
+        ; ver.1: FS2_PATH, then read the extent directly
+        ld      a, (rf_drv)
+        call    f2_path
+        jr      c, rm_nomf              ; absent / error
+        ld      a, (F2PB + 1)
+        and     6                       ; directory / trailing /
+        jr      nz, rm_nomf
+        ld      a, (F2PB + 28)          ; size high half
+        ld      hl, F2PB + 29
+        or      (hl)
+        jr      nz, rm_big
+        ld      bc, (F2PB + 26)         ; bc = size
+        ld      hl, MFMAX + 1
+        or      a
+        sbc     hl, bc
+        jr      c, rm_big               ; size > MFMAX
+        push    bc
+        ld      de, (F2PB + 22)         ; start record
+        push    de
+        call    rm_zero
+        pop     de
+        pop     bc
+        ld      hl, MFBUF
+        call    read_sectors            ; on (rf_drv)
+        ret     nc
+        jr      rm_nomf
+rm_v0bad:
+        or      a
+        jr      nz, rm_nomf             ; bad descriptor
+        ; ver.0 / legacy: plain root name, kernel load
+        call    set_namebuf             ; hl = stripped text
         jr      c, rm_nomf
+        call    cur_switch
         rst     008h
         db      042h                    ; FS_BEGIN
-        jr      c, rm_nomf
+        jr      c, rm_v0fail
         rst     008h
         db      047h                    ; FS_FIND
-        jr      c, rm_nomf
+        jr      c, rm_v0fail
         ld      de, 12
         add     hl, de
         ld      c, (hl)
@@ -247,17 +321,28 @@ read_makefile:
         ld      hl, MFMAX + 1
         or      a
         sbc     hl, bc
-        jr      c, rm_big               ; size > MFMAX
-        ld      hl, MFBUF               ; zero the buffer so
-        ld      de, MFBUF + 1           ; the text is NUL-
-        ld      bc, MFMAX               ; terminated
-        ld      (hl), 0
-        ldir
+        jr      c, rm_v0big              ; size > MFMAX
+        call    rm_zero
         ld      hl, MFBUF
         ld      (0e922h), hl            ; fr_ovr override
         rst     008h
         db      041h                    ; FS_LOAD
-        ret     nc
+        jr      c, rm_v0fail
+        jp      cur_restore             ; tail: back to CUR
+rm_v0big:
+        call    cur_restore
+        jr      rm_big
+rm_v0fail:
+        call    cur_restore
+        jr      rm_nomf
+; rm_zero: zero MFBUF so the text is NUL-terminated
+rm_zero:
+        ld      hl, MFBUF
+        ld      de, MFBUF + 1
+        ld      bc, MFMAX
+        ld      (hl), 0
+        ldir
+        ret
 rm_nomf:
         ld      hl, msg_nomf
         ld      de, (mf_name)
@@ -274,9 +359,9 @@ rm_big:
 ; Errors jump to tm_error. Recursion via lvl.
 ; ---------------------------------------------------------------
 decide:
-        ld      (dec_name), hl
+        push    hl
         call    lvl_name_ptr            ; de = level name buf
-        ld      hl, (dec_name)
+        pop     hl
         call    copy_token              ; name -> level buf
         call    find_rule               ; hl = header or 0
         ld      a, h
@@ -323,27 +408,19 @@ dec_exists:
         ldir
         call    lvl_dirty_ptr
         ld      (hl), 0
-        ; dependency tokens after the ':'
-        ld      hl, (dec_hdr)
-dec_colon:
-        ld      a, (hl)
-        cp      ':'
-        jr      z, dec_deps
-        inc     hl
-        jr      dec_colon
-dec_deps:
-        inc     hl
+        ; dependency tokens after the rule ':' (find_rule
+        ; left fr_tokend past the target token; recursion
+        ; overwrites it only after dep_ptr is saved)
+        ld      hl, (fr_tokend)
+        call    skip_sp
+        inc     hl                      ; past ':'
         ld      (dep_ptr), hl
 dec_dep_loop:
         ld      hl, (dep_ptr)
         call    skip_sp
         ld      a, (hl)
-        or      a
-        jp      z, dec_collect
-        cp      13
-        jp      z, dec_collect
-        cp      10
-        jp      z, dec_collect
+        cp      021h
+        jp      c, dec_collect
         cp      '#'
         jp      z, dec_collect
         ld      (dep_ptr), hl           ; token start in MFBUF
@@ -444,12 +521,8 @@ dec_rec_line:
         push    hl
         call    skip_sp                 ; recipe text
         ld      a, (hl)
-        or      a
-        jr      z, dec_rec_next
-        cp      13
-        jr      z, dec_rec_next
-        cp      10
-        jr      z, dec_rec_next
+        cp      021h
+        jr      c, dec_rec_next
         cp      '#'
         jr      z, dec_rec_next
         call    append_recipe           ; hl = text
@@ -459,12 +532,10 @@ dec_rec_next:
         jr      dec_rec_loop
 
 ; append_recipe: hl = recipe text in MFBUF. Expands
-; $@ (level target name),
-; appends to cmdbuf NUL-terminated.
+; $@ (level target name), appends to cmdbuf
+; NUL-terminated.
 append_recipe:
-        ld      (ar_src), hl
 ar_lp:
-        ld      hl, (ar_src)
         ld      a, (hl)
         or      a
         jr      z, ar_done
@@ -478,23 +549,20 @@ ar_lp:
         ld      a, (hl)
         cp      '@'
         jr      z, ar_at
-        ld      hl, (ar_src)
-        inc     hl
-        ld      (ar_src), hl
-        ld      a, '$'
-        call    cmd_putc
+        ld      a, '$'                  ; hl at the next char
+        call    cmd_putc                ; (preserves hl)
         jr      ar_lp
 ar_at:
         inc     hl
-        ld      (ar_src), hl
+        push    hl
         call    lvl_name_ptr
         ex      de, hl
         call    cmd_puts
+        pop     hl
         jr      ar_lp
 ar_char:
         ld      a, (hl)
         inc     hl
-        ld      (ar_src), hl
         call    cmd_putc
         jr      ar_lp
 ar_done:
@@ -532,25 +600,6 @@ cmd_puts:
         inc     hl
         jr      cmd_puts
 
-; cmd_put_token: hl = token in MFBUF (space/LF ended)
-cmd_put_token:
-        ld      a, (hl)
-        or      a
-        ret     z
-        cp      ' '
-        ret     z
-        cp      9
-        ret     z
-        cp      13
-        ret     z
-        cp      10
-        ret     z
-        push    hl
-        call    cmd_putc
-        pop     hl
-        inc     hl
-        jr      cmd_put_token
-
 ; ---------------------------------------------------------------
 ; rule lookup
 ; ---------------------------------------------------------------
@@ -559,24 +608,16 @@ cmd_put_token:
 ; -> hl = header line ptr in MFBUF, or 0.
 find_rule:
         ld      hl, MFBUF
-        ld      (fr_ptr), hl
 fr_lp:
-        ld      hl, (fr_ptr)
+        ld      (fr_line), hl
         ld      a, (hl)
         or      a
         jr      z, fr_none
-        cp      9
-        jr      z, fr_skip              ; recipe line
-        cp      ' '
-        jr      z, fr_skip
+        cp      021h
+        jr      c, fr_skip               ; recipe / blank line
         cp      '#'
         jr      z, fr_skip
-        cp      13
-        jr      z, fr_skip
-        cp      10
-        jr      z, fr_skip
         ; rule line? token then optional spaces then ':'
-        ld      (fr_line), hl
         call    scan_token              ; hl past token
         ld      (fr_tokend), hl
         call    skip_sp
@@ -600,13 +641,11 @@ fr_first:
         ld      hl, (fr_line)
         ret
 fr_skip:
-        ld      hl, (fr_ptr)
+        ld      hl, (fr_line)
         call    next_line
         ld      a, h
         or      l
-        jr      z, fr_none
-        ld      (fr_ptr), hl
-        jr      fr_lp
+        jr      nz, fr_lp
 fr_none:
         ld      hl, 0
         ret
@@ -627,27 +666,56 @@ nl_none:
         ld      hl, 0
         ret
 
+; colon_end: hl = ptr at ':' in a token starting at
+; (tok_start2) -> carry set when the colon ends the
+; token (the rule colon), clear when it is a device
+; descriptor colon (offset 3, digit at offset 2).
+colon_end:
+        push    hl
+        ld      de, (tok_start2)
+        or      a
+        sbc     hl, de
+        ld      a, h
+        or      a
+        jr      nz, ce_end
+        ld      a, l
+        cp      3
+        jr      nz, ce_end
+        ld      hl, (tok_start2)
+        inc     hl
+        inc     hl
+        ld      a, (hl)
+        sub     '0'
+        cp      10
+        jr      nc, ce_end
+        pop     hl
+        or      a                       ; descriptor colon
+        ret
+ce_end:
+        pop     hl
+        scf
+        ret
+
 ; scan_token: hl = token start -> hl past token
 scan_token:
+        ld      (tok_start2), hl
+st_lp:
         ld      a, (hl)
-        or      a
-        ret     z
-        cp      ' '
-        ret     z
-        cp      9
-        ret     z
-        cp      13
-        ret     z
-        cp      10
-        ret     z
+        cp      021h
+        ret     c
         cp      ':'
-        ret     z
+        jr      nz, st_adv
+        call    colon_end
+        ret     c
+st_adv:
         inc     hl
-        jr      scan_token
+        jr      st_lp
 
 ; token_eq: hl = token in MFBUF, de = NUL-terminated
 ; name -> z when equal (case-insensitive)
 token_eq:
+        ld      (tok_start2), hl
+te_lp:
         ld      a, (de)
         or      a
         jr      z, te_end
@@ -659,40 +727,40 @@ token_eq:
         ret     nz
         inc     hl
         inc     de
-        jr      token_eq
+        jr      te_lp
 te_end:
         ld      a, (hl)                 ; token must end here
-        cp      ' '
-        ret     z
-        cp      9
-        ret     z
+        cp      021h
+        jr      nc, te_colon
+        xor     a
+        ret
+te_colon:
         cp      ':'
-        ret     z
-        cp      13
-        ret     z
-        cp      10
-        ret     z
+        jr      nz, te_no
+        call    colon_end
+        jr      nc, te_no               ; descriptor colon
+        xor     a
+        ret
+te_no:
+        ld      a, 1
         or      a
         ret
 
 ; copy_token: hl = token, de = dst (NUL-terminated,
 ; at most 15 chars) -> hl past token
 copy_token:
+        ld      (tok_start2), hl
         ld      b, 15
 ct_lp:
         ld      a, (hl)
-        or      a
-        jr      z, ct_done
-        cp      ' '
-        jr      z, ct_done
-        cp      9
-        jr      z, ct_done
-        cp      13
-        jr      z, ct_done
-        cp      10
-        jr      z, ct_done
+        cp      021h
+        jr      c, ct_done
         cp      ':'
-        jr      z, ct_done
+        jr      nz, ct_copy
+        call    colon_end
+        jr      c, ct_done              ; rule colon
+ct_copy:
+        ld      a, (hl)
         ld      (de), a
         inc     hl
         inc     de
@@ -726,38 +794,33 @@ upcase:
 ; level state pointers (lvl = recursion depth 0..5)
 ; ---------------------------------------------------------------
 lvl_name_ptr:                           ; -> de = name buf
-        ld      a, (lvl)
-        add     a, a
-        add     a, a
-        add     a, a
-        add     a, a                    ; *16
-        ld      e, a
-        ld      d, 0
         ld      hl, lvl_names
-        add     hl, de
+        ld      b, 4
+        call    lvl_ptr
         ex      de, hl
         ret
 lvl_mtime_ptr:                          ; -> hl = mtime slot
-        ld      a, (lvl)
-        add     a, a
-        add     a, a                    ; *4
-        ld      e, a
-        ld      d, 0
         ld      hl, lvl_mtimes
-        add     hl, de
-        ret
+        ld      b, 2
+        jr      lvl_ptr
 lvl_dirty_ptr:
-        ld      a, (lvl)
-        ld      e, a
-        ld      d, 0
         ld      hl, lvl_dirty
-        add     hl, de
-        ret
+        ld      b, 0
+        jr      lvl_ptr
 lvl_exists_ptr:
+        ld      hl, lvl_exists
+        ld      b, 0
+lvl_ptr:                                ; hl = base, b = shift
         ld      a, (lvl)
+        inc     b
+lvl_sh:
+        dec     b
+        jr      z, lvl_add
+        add     a, a
+        jr      lvl_sh
+lvl_add:
         ld      e, a
         ld      d, 0
-        ld      hl, lvl_exists
         add     hl, de
         ret
 ; mtime_cmp: stat_mtime (dep) vs hl (target, 4B LE).
@@ -798,53 +861,164 @@ is_zero4:                               ; z = all zero
         ret
 
 ; ---------------------------------------------------------------
-; stat_file: hl = name -> carry set = missing;
-; stat_mtime filled (0 = unknown). FS1 ver.1 volumes
-; go through FS2_PATH (mtime); other media use the
-; legacy root find (existence only).
+; device descriptor / path resolution (roadmap 045;
+; the fs2cons.inc pattern, inlined for the seat)
 ; ---------------------------------------------------------------
-stat_file:
-        ld      (st_name), hl
-        ld      hl, stat_mtime
+; pfx_drive: hl = text -> a = drive 0/1 from an
+; FD0:/RD0: prefix (hl past it), 0ffh = no prefix
+; (hl unchanged); carry = unsupported descriptor.
+pfx_drive:
+        push    hl
         ld      b, 4
-        xor     a
-st_zero:
-        ld      (hl), a
+pf_len:
+        ld      a, (hl)
+        cp      021h
+        jr      c, pf_none              ; shorter than "FD0:"
         inc     hl
-        djnz    st_zero
+        djnz    pf_len
+        dec     hl
+        ld      a, (hl)
+        cp      ':'
+        jr      nz, pf_none
+        pop     hl
+        push    hl
+        ld      a, (hl)
+        call    upcase
+        cp      'F'
+        jr      z, pf_fd
+        cp      'R'
+        jr      nz, pf_bad
+        ld      b, 1
+        jr      pf_rest
+pf_fd:
+        ld      b, 0
+pf_rest:
+        inc     hl
+        ld      a, (hl)
+        call    upcase
+        cp      'D'
+        jr      nz, pf_bad
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jr      nz, pf_bad
+        inc     hl
+        inc     hl                      ; past "0:"
+        ld      a, b
+        pop     de                      ; discard saved text
+        or      a
+        ret
+pf_none:
+        pop     hl
+        ld      a, 0ffh
+        or      a
+        ret
+pf_bad:
+        pop     hl
+        scf
+        ret
+
+; path_resolve: hl = text -> (rf_drv) = effective
+; drive (descriptor wins, else CUR_DRV), hl = text
+; past any descriptor.  Carry clear = FS1 ver.1
+; volume; carry set + a = 0 = ver.0 / legacy (or
+; unreadable); carry set + a = 1 = bad descriptor.
+path_resolve:
+        call    pfx_drive
+        jr      c, pr_bad
+        cp      0ffh
+        jr      nz, pr_drv
         ld      a, (CUR_DRV)
+pr_drv:
+        ld      (rf_drv), a
+        push    hl
+        call    f2_is_ver1              ; a = drive
+        pop     hl                      ; carry kept
+        ld      a, 0                    ; (carry preserved)
+        ret
+pr_bad:
+        ld      a, 1
+        scf
+        ret
+
+; f2_is_ver1: a = drive -> carry clear when the volume
+; claims FS1 ver.1 (generation 3 + flag bit1).
+f2_is_ver1:
         ld      hl, DIRBUF
         call    C_MINFO
-        jr      c, st_legacy
+        ret     c
         ld      a, (DIRBUF + 4)
         cp      3
-        jr      nz, st_legacy
+        jr      nz, f2v_no
         ld      a, (DIRBUF + 14)
         and     2
-        jr      z, st_legacy
-        ; ver.1: FS2_PATH with cwd
+        jr      z, f2v_no
+        or      a
+        ret
+f2v_no:
+        scf
+        ret
+
+; f2_path: hl = stripped path, a = drive.  FS2_PATH
+; with that drive's cwd.  Carry = absent (a = 0) or
+; error (a = 1); PB flag/name/parent/start/size/load
+; filled as in spec 3.7.2.
+f2_path:
+        push    hl
+        push    af
         ld      hl, F2PB
         ld      b, 64
         xor     a
-st_pbzero:
+f2p_z:
         ld      (hl), a
         inc     hl
-        djnz    st_pbzero
-        ld      a, (CUR_DRV)
+        djnz    f2p_z
+        pop     af
         ld      (F2PB), a
         ld      b, a
         ld      a, 4
         rst     008h
         db      05fh                    ; ENV get cwd
-        jr      c, st_nocwd
+        jr      c, f2p_nocwd
         ld      de, F2PB + 18
         ld      bc, 4
         ldir
-st_nocwd:
-        ld      hl, (st_name)
+f2p_nocwd:
+        pop     hl
         ld      (F2PB + 36), hl
         rst     008h
         db      059h                    ; FS2_PATH
+        ret
+
+; cur_switch / cur_restore: point CUR_DRV at (rf_drv)
+; for a ver.0 kernel lookup, then put it back.  The
+; kernel layer state is re-established by every
+; FS_BEGIN, so no other state needs saving.
+cur_switch:
+        ld      a, (CUR_DRV)
+        ld      (st_cur), a
+        ld      a, (rf_drv)
+        ld      (CUR_DRV), a
+        ret
+cur_restore:
+        ld      a, (st_cur)
+        ld      (CUR_DRV), a
+        ret
+
+; ---------------------------------------------------------------
+; stat_file: hl = name -> carry set = missing;
+; stat_mtime filled (0 = unknown).
+stat_file:
+        push    hl
+        ld      hl, 0
+        ld      (stat_mtime), hl
+        ld      (stat_mtime + 2), hl
+        pop     hl
+        call    path_resolve            ; (rf_drv), hl = text
+        jr      c, st_v0bad
+        ; ver.1: FS2_PATH with the drive's cwd
+        ld      a, (rf_drv)
+        call    f2_path
         ret     c                       ; absent / error
         ld      a, (F2PB + 1)
         and     1
@@ -858,18 +1032,25 @@ st_nocwd:
         ldir
         or      a
         ret
-st_missing:
-        scf
-        ret
-st_legacy:
-        ld      hl, (st_name)
-        call    set_namebuf             ; NAMEBUF, 10 chars
-        ret     c                       ; too long / path: missing
+st_v0bad:
+        or      a
+        jr      nz, st_missing          ; bad descriptor
+        ; ver.0 / legacy: plain root name on (rf_drv)
+        call    set_namebuf             ; hl = stripped text
+        ret     c                       ; path / too long
+        call    cur_switch
         rst     008h
         db      042h                    ; FS_BEGIN
-        ret     c
+        jr      c, st_restore
         rst     008h
         db      047h                    ; FS_FIND
+st_restore:
+        push    af
+        call    cur_restore
+        pop     af
+        ret
+st_missing:
+        scf
         ret
 
 ; ---------------------------------------------------------------
@@ -877,20 +1058,17 @@ st_legacy:
 ; ---------------------------------------------------------------
 ; exec_cmd: hl = command text -> a = exit code
 exec_cmd:
-        ld      (ec_cmd), hl
         ld      de, progbuf
         call    copy_token              ; program name
         call    skip_sp
         ld      (ec_args), hl
         ld      hl, progbuf
-        call    set_namebuf
-        jr      c, ec_noexec
         call    load_prog
         jr      c, ec_noexec
-        ld      (child_addr), hl
+        push    hl                      ; child load address
         ld      hl, (ec_args)
         call    build_argbuf
-        ld      hl, (child_addr)
+        pop     hl
         call    call_hl
         call    C_ARGADR
         ld      de, 63
@@ -906,15 +1084,42 @@ ec_noexec:
         ld      a, 127
         ret
 
-; load_prog: NAMEBUF set -> hl = load address,
-; carry = failure. Validates 0x4000..seat.
+; load_prog: hl = program path text -> hl = load
+; address, carry = failure.  Validates 0x4000..seat.
 load_prog:
+        call    path_resolve            ; (rf_drv), hl = text
+        jr      c, lp_v0bad
+        ld      a, (rf_drv)
+        call    f2_path
+        ret     c
+        ld      a, (F2PB + 1)
+        and     6                       ; directory / trailing /
+        jr      nz, lp_bad
+        ld      hl, F2PB + 24           ; start/size high halves
+        ld      a, (hl)
+        inc     hl
+        or      (hl)
+        ld      hl, F2PB + 28
+        or      (hl)
+        inc     hl
+        or      (hl)
+        jr      nz, lp_bad
+        ld      de, (F2PB + 22)         ; start record
+        ld      bc, (F2PB + 26)         ; size
+        ld      hl, (F2PB + 30)         ; load address
+        jr      lp_check
+lp_v0bad:
+        or      a
+        jr      nz, lp_bad              ; bad descriptor
+        call    set_namebuf             ; hl = stripped text
+        ret     c
+        call    cur_switch
         rst     008h
         db      042h                    ; FS_BEGIN
-        ret     c
+        jr      c, lp_v0fail
         rst     008h
         db      047h                    ; FS_FIND
-        ret     c
+        jr      c, lp_v0fail
         ld      de, 10
         add     hl, de
         ld      e, (hl)
@@ -926,12 +1131,20 @@ load_prog:
         ld      b, (hl)                  ; bc = size
         inc     hl
         push    bc
+        push    de
         ld      c, (hl)
         inc     hl
         ld      b, (hl)
         ld      h, b
         ld      l, c                    ; hl = load address
+        pop     de
         pop     bc
+        call    cur_restore             ; preserves de/bc/hl
+        jr      lp_check
+lp_v0fail:
+        call    cur_restore
+        jr      lp_bad
+lp_check:
         ld      a, h
         cp      040h
         jr      c, lp_bad
@@ -943,7 +1156,7 @@ load_prog:
         jr      nc, lp_badpop
         pop     hl
         push    hl
-        call    read_sectors
+        call    read_sectors            ; on (rf_drv)
         pop     hl
         ret
 lp_badpop:
@@ -952,7 +1165,8 @@ lp_bad:
         scf
         ret
 
-; read_sectors: de = start, bc = size, hl = dst
+; read_sectors: de = start, bc = size, hl = dst,
+; on drive (rf_drv)
 read_sectors:
         ld      a, b
         or      c
@@ -966,12 +1180,12 @@ read_sectors:
 rs_lp:
         ld      a, (rs_sec)
         or      a
-        jr      z, rs_ok
+        ret     z                       ; carry clear from or
         dec     a
         ld      (rs_sec), a
         ld      hl, (rs_dst)
         ld      de, (rs_rec)
-        ld      a, (CUR_DRV)
+        ld      a, (rf_drv)
         or      a
         jr      nz, rs_ram
         call    C_DREAD
@@ -988,9 +1202,6 @@ rs_chk:
         inc     hl
         ld      (rs_rec), hl
         jr      rs_lp
-rs_ok:
-        or      a
-        ret
 
 call_hl:
         jp      (hl)
@@ -1003,10 +1214,8 @@ set_namebuf:
         ld      b, 10
 sn_lp:
         ld      a, (hl)
-        or      a
-        jr      z, sn_pad
-        cp      ' '
-        jr      z, sn_pad
+        cp      021h
+        jr      c, sn_pad
         cp      '/'
         jr      z, sn_bad
         cp      ':'
@@ -1018,10 +1227,8 @@ sn_lp:
         dec     b
         jr      nz, sn_lp
         ld      a, (hl)
-        or      a
-        jr      z, sn_ok
-        cp      ' '
-        jr      z, sn_ok
+        cp      021h
+        jr      c, sn_ok
         jr      sn_bad
 sn_pad:
         ld      a, b
@@ -1082,12 +1289,8 @@ ba_tok:
         ld      de, (ba_dst)
 ba_copy:
         ld      a, (hl)
-        or      a
-        jr      z, ba_tokend
-        cp      ' '
-        jr      z, ba_tokend
-        cp      9
-        jr      z, ba_tokend
+        cp      021h
+        jr      c, ba_tokend
         ld      (de), a
         inc     hl
         inc     de
@@ -1134,15 +1337,15 @@ msg_errpfx:
 msg_nomf:
         db      "NO MAKEFILE: ", 0
 msg_mfbig:
-        db      "MAKEFILE TOO LARGE: ", 0
+        db      "MAKEFILE TOO BIG: ", 0
 msg_norule:
         db      "NO RULE FOR ", 0
 msg_deep:
         db      "TOO DEEP: ", 0
 msg_cmdbuf:
-        db      "RECIPES TOO LARGE", 0
+        db      "RECIPES TOO BIG", 0
 msg_failed:
-        db      "TMAKE: RECIPE FAILED", 13, 10, 0
+        db      "RECIPE FAILED", 13, 10, 0
 msg_noexec:
         db      "NO EXEC ", 0
 msg_uptodate:
@@ -1150,19 +1353,13 @@ msg_uptodate:
 
 mf_name:        dw      0
 tgt_arg:        dw      0
-dec_name:       dw      0
 dec_hdr:        dw      0
 dep_ptr:        dw      0
 dep_tok:        dw      0
-ar_src:         dw      0
-fr_ptr:         dw      0
 fr_line:        dw      0
 fr_tokend:      dw      0
 mc_tgt:         dw      0
-st_name:        dw      0
-ec_cmd:         dw      0
 ec_args:        dw      0
-child_addr:     dw      0
 rs_rec:         dw      0
 rs_dst:         dw      0
 argbuf:         dw      0
@@ -1175,16 +1372,11 @@ tgt_set:        db      0
 flag_n:         db      0
 lvl:            db      0
 ret_dirty:      db      0
-exit_code:      db      0
 ba_argc:        db      0
 rs_sec:         db      0
-stat_mtime:     ds      4
-depbuf:         ds      16
-progbuf:        ds      16
-lvl_names:      ds      6 * 16
-lvl_mtimes:     ds      6 * 4
-lvl_dirty:      ds      6
-lvl_exists:     ds      6
+rf_drv:         db      0
+st_cur:         db      0
+tok_start2:     dw      0
 cmdbuf:         ds      256
 body_end:
         IF      body_end > SEATEND

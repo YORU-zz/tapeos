@@ -27,6 +27,11 @@
 ;     TSHELL body from disk and restores the state
 ;     before returning to the caller.  A child whose
 ;     load range overlaps 0xA000-0xA1FF is refused.
+;     The child return goes through a trampoline
+;     copied to 0xC700, so a child that loads CFIO
+;     over this loader's 0x9000 seat still returns
+;     (the trampoline reloads this body first when
+;     a TISH seat restore is pending).
 ; Current drive for the search is the shared cur_drv
 ; cell.  Argument form only (82 convention); no
 ; arguments prints usage and exits 1.
@@ -246,9 +251,16 @@ pr_loaded:
         jp      z, pr_shebang           ; z = #! script
 pr_exec_go:
         ; exec: child argv = argv[idx..] (name dropped).
-        ; Switch to a stack below the state save area:
-        ; the caller's stack top (0xE000) pushes down
-        ; into the TSHELL seat the module load destroys.
+        ; The child runs on the caller's stack, below
+        ; the caller's return address: a stack in the
+        ; 0x9000 pool seat (the old 0xA400) is
+        ; overwritten when the child loads CFIO over
+        ; this loader, return addresses and all, and
+        ; resetting SP to 0xE000 would push the
+        ; trampoline address over the caller's return
+        ; address at the stack top.  Pushes land in
+        ; the saved TISH seat tail, which the restore
+        ; rewrites.
         ld      a, (pr_sh_pend)
         or      a
         jr      z, pr_exec_shift
@@ -258,11 +270,67 @@ pr_exec_shift:
         call    pr_shift_argv
 pr_exec_sp:
         ld      (pr_savesp), sp
-        ld      sp, 0a400h
-        ld      hl, pr_restore
-        push    hl                      ; child RET -> here
+        ; Copy the return trampoline to 0xC700: a
+        ; child that loads CFIO (or another pool
+        ; module) over this loader's 0x9000 seat
+        ; would otherwise destroy the return path.
+        ; 0xC700 is the page between CFIO's staging
+        ; end (0xBF00+2048) and the SCMCORE2 seat
+        ; (0xC800); with TISH resident it lies in
+        ; the saved seat, which pr_restore_body
+        ; rewrites only after the trampoline has
+        ; reloaded this body and jumped into it.
+        ld      hl, pr_tramp
+        ld      de, 0c700h
+        ld      bc, pr_tramp_end - pr_tramp
+        ldir
+        ld      hl, (pr_savesp)
+        ld      (0c700h + pr_tramp_sp - pr_tramp), hl
+        ld      a, (pr_saved)
+        ld      (0c700h + pr_tramp_saved - pr_tramp), a
+        ld      hl, pr_restore_body
+        ld      (0c700h + pr_tramp_dst - pr_tramp), hl
+        ld      hl, 0c700h
+        push    hl                      ; child RET -> trampoline
         ld      hl, (pr_home)
         jp      (hl)
+; pr_tramp: position-independent return stub, copied
+; to 0xC700 at exec.  Restores the caller stack; with
+; no TISH seat saved that is the whole job.  With a
+; seat saved, reload this body from the PATHRUN file
+; in the current drive root (FS_LOAD, NAMEBUF form;
+; the file loads at 0x4000, body at +0x22) and jump
+; to pr_restore_body in the fresh copy.  If the
+; reload fails, restore the saved seat state alone.
+pr_tramp:
+        ld      sp, (0c700h + pr_tramp_sp - pr_tramp)
+        ld      a, (0c700h + pr_tramp_saved - pr_tramp)
+        or      a
+        ret     z
+        ld      hl, 0c700h + pr_tramp_name - pr_tramp
+        ld      de, 0e358h              ; NAMEBUF
+        ld      bc, 10
+        ldir
+        rst     008h
+        db      041h                    ; FS_LOAD
+        jr      c, pr_tramp_state
+        ld      hl, 04022h
+        ld      de, 09000h
+        ld      bc, 01000h              ; seat cap
+        ldir
+        ld      hl, (0c700h + pr_tramp_dst - pr_tramp)
+        jp      (hl)
+pr_tramp_state:
+        ld      hl, 0a000h
+        ld      de, 0c600h
+        ld      bc, 01960h
+        ldir
+        ret
+pr_tramp_sp:    dw      0
+pr_tramp_saved: db      0
+pr_tramp_dst:   dw      0
+pr_tramp_name:  db      "PATHRUN   "
+pr_tramp_end:
 ; pr_restore: reload the TSHELL body (the FS2MOD
 ; module seat overwrote it) and restore its state
 ; tail, then return to PATHRUN's caller.

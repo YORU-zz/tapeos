@@ -1609,6 +1609,7 @@ cw_rc:
 cw_src:         dw      0
 cw_rec:         dw      0
 
+        IF      NOT DEFINED FMT_MINIMAL
 ; cpm_write_resume: set the write state to append to
 ; the existing file (cpm_ext_list must have run).
 ; carry = file absent.
@@ -1679,6 +1680,7 @@ crs_bad:
         scf
         ret
 
+        ENDIF
 ; cpm_close: finish a write: an empty file still gets
 ; its (RC = 0) entry; then save the directory + flush.
 cpm_close:
@@ -3205,6 +3207,7 @@ tsd_write_end:
         ret     c
         jp      flush_fd
 
+        IF      NOT DEFINED FMT_MINIMAL
 ; tsd_write_resume: NAMEBUF + (fs_drv) + (t_size)
 ; set by the caller, (twr_done) = bytes already
 ; written (a multiple of 256). Re-establishes the
@@ -3241,6 +3244,7 @@ tsd_write_resume:
 
 twr_done:       dw      0
 
+        ENDIF
 ; --- Hu-BASIC driver (X1 2D, roadmap 56) ---
 ; The third foreign format, on the layout documented
 ; from public sources (HuDisk format notes by
@@ -3538,6 +3542,7 @@ hgu_16:
         ld      a, 16
         ret
 
+        IF      NOT DEFINED FMT_MINIMAL
 ; hub_free_count: -> hl = the number of free
 ; groups (table byte 00h) among groups 0..79.
 ; The group table must be loaded.
@@ -3555,6 +3560,7 @@ hfc_n:
         djnz    hfc_l
         ret
 
+        ENDIF
 ; hub_ent_start: -> a = the start group decoded
 ; from FENTBUF (+29..31, 7-bit split). carry =
 ; the value cannot be a data group (2..79).
@@ -4089,6 +4095,7 @@ hct_fz:
         ld      bc, 0
         jp      hub_write_rec
 
+        IF      NOT DEFINED FMT_MINIMAL
 ; hub_open_append: HUBNAME/HUBEXT -> the write
 ; state set to append at the file's current size
 ; (the entry written by hub_close carries it: the
@@ -4208,6 +4215,7 @@ hdel_bad:
         scf
         ret
 
+        ENDIF
 ; hub_datetime: -> HUBDATE (5 bytes: year BCD,
 ; (month<<4)|weekday, day BCD, hour BCD, minute
 ; BCD) from RTGET; on a clock error or an implaus-

@@ -26,7 +26,7 @@
 | Scheme | TSCMSH＋.SHBODY（拡張シェル）、TSCM（単体版 Tiny Scheme）、.TSCMOVL（TSCM／TSCMSH必須オーバーレイ）、.SCMCORE（組み込みコア）、.CFIO |
 | エディタ／文書 | SCED、MDV＋.MDVOVL＋.MISAKI8（漢字表示）、INDEX.MD / GUIDE.MD / REF.MD / KANJI.MD（JIS.MD はプール席ガードで前面が1レコード増えたため1枚目から外しました。fd.d88 にはあります） |
 | フィルター系 | AWK / SED / GREP / WC / CAT / MORE / LESS（＋サンプル SUM.AWK / RE.AWK / DATA.CSV / FRUIT.TXT / FIX.SED / VEG.TXT / KANJI.TXT / PAGE.TXT） |
-| ファイル・メディア系 | DEL / REBUILD / FDIR / FCOPY / FNEW / MKTOSD / MKTAPE / COPY / REN / NEWFILE |
+| ファイル・メディア系 | DEL / FDIR / FCOPY / FNEW / MKTOSD / MKTAPE / COPY / REN / NEWFILE |
 | 開発系 | EDAS＋.EDIS、NEWASM（DISASMは3枚目へ移しました） |
 | その他 | RDBG（CAPSUM／CAPDET は init 分離の容量確保で fd.d88 へ移しました。IME／GRAMON／GRAMOFF／DATE／TIME／CAL／HELP／KANJI は3枚目へ移しました。RDBG はロードマップ777で2枚目から移しました） |
 
@@ -42,7 +42,7 @@ MDV のチェーン先エディタ設定 `MDV.CFG` は1枚目には
 |---|---|
 | 起動系 | .TOSBODY、.SHELL、.EPOOL、.GTLEDIT、.DBGOVL |
 | Scheme | TSCM＋.TSCMOVL（必須オーバーレイ）、.SCMCORE、.CFIO、FILER.SCM、OBASE.SCM＋COBASE（C版。SCALC.SCM は容量の都合で2枚目から外しました。shell.d88 にはあります） |
-| 言語 | SCC / SCI＋.SCIOVL / .SCIOVL2 / .SCIOVL3（＋FIB.C。Scheme 駆動フロントエンド用 .SCIOVL4／.SCIOVL5／FE0.SCM 等は容量の都合で未収録のため `/s` は使えません。`images/smallc.d88` を使ってください）、TBC / TBI＋.TBIOVL / .TBIOVL2（＋FIB.TB / CALC.TB）、YAHBI（＋FIB / GUESS） |
+| 言語 | SCC / SCI＋.SCIOVL / .SCIOVL2 / .SCIOVL3（＋FIB.C。Scheme 駆動フロントエンド用 .SCIOVL4／.SCIOVL5／FE0.SCM 等は容量の都合で未収録のため `/s` は使えません。`images/smallc.d88` を使ってください）、TBC / TBI＋.TBIOVL / .TBIOVL2（＋FIB.TB / CALC.TB）、YAHBI（＋FIB。GUESS は容量の都合で `images/yahbi.d88` のみ） |
 | 表計算 | CALC＋CALCCFG＋.EXCALC / .EXCSFX / .EXCLAY（＋SAMPLE / SAMPLE.CSV） |
 | エディタ | MCED、KSCED＋.KJOVL＋.KJDICT（＋MDV.CFG） |
 | 互換ラッパー | CPMWRAP / CPMGST / CPMLD.SCM（CP/M）。S-OS系（SOSCRN／SOSFIL／SOSWRAP／SOSTST／SOSGST／SOSLD.SCM）は3枚目へ移しました |
@@ -59,10 +59,10 @@ fd.d88 にあります）も外しました。
 | 分類 | ファイル |
 |---|---|
 | 起動系 | .TOSBODY、.SHELL、.EPOOL、.GTLEDIT、.DBGOVL |
-| FS1 ver.1 | .FSMVEN、.FS2MOD、.FS2UTL、FS2TST、FSUTIL（cd／pwd／path／libpath／which 含む）、PATHRUN、DIR |
+| FS1 ver.1 | .FSMVEN、.FS2MOD、.FS2UTL、FSUTIL、REBUILD（cd／pwd／path／libpath／which 含む）、PATHRUN、DIR |
 | シェル | TSCMSH＋.SHBODY＋.TSCMOVL（必須オーバーレイ）、TISH、TVI |
 | Scheme | .SCMCORE＋.SCMCORE2（数値塔モジュール、席0xC800。標準シェルLが自動読込） |
-| その他 | DATE、TIME、CAL、HELP、KANJI、BLINK、RMM、STDIOTST、DIFF、PATCH、RCS、TLINK、SAR、TMAKE、TOUCH、ECHO、TRUE、FALSE、GWDRV、GRAMSV、GRMTST、RDGTST、RAYDEMO、HOOKSV、HOOKTST、JCON、JCONTST、HDDRV、HDDTST、MMLDRV、MMLTST、MATCH3、IME、WIDTH、RGCS、DISASM、GRAMON、GRAMOFF、SOSCRN／SOSFIL／SOSWRAP／SOSTST／SOSGST／SOSLD.SCM（S-OS系）、PRT、WICS＋WICSC＋SAMPLE.WIC＋WCAT.WIC＋WWC.WIC＋WGREP.WIC＋.CFIO |
+| その他 | DATE、TIME、CAL、HELP、KANJI、BLINK、RMM、STDIOTST、DIFF、PATCH、RCS、TLINK、SAR、TMAKE、TOUCH、ECHO、TRUE、FALSE、GWDRV、GRAMSV、GRMTST、RAYDEMO、HOOKSV、HOOKTST、JCON、JCONTST、HDDRV、HDDTST、MMLDRV、MMLTST、MATCH3、IME、WIDTH、RGCS、DISASM、GRAMON、GRAMOFF、SOSCRN／SOSFIL／SOSWRAP／SOSTST／SOSGST／SOSLD.SCM（S-OS系）、PRT、WICS＋WICSC＋SAMPLE.WIC＋WCAT.WIC＋WWC.WIC＋WGREP.WIC＋.CFIO |
 
 CC（フル K&R C コンパイラ）は3枚目にも収録していません。
 常駐＋オーバーレイ12本＋ライブラリ一式で 90KB 超あり、
@@ -138,3 +138,5 @@ REN、NEWFILE、IME、CAPDET と、システムコール層
 [コマンド別 .d88 収録ガイド](disk-inclusion-guide.md) と
 [自分用のディスクイメージを作る](make-your-own-disk.md) を
 参照してください。
+
+デバイス記述子対応（2026-12-17）で各コマンドが増えて3枚とも溢れたため、破壊的検証プログラム FS2TST／CPMTST／FATTST／SOSMTST は3枚目から外しました（`images/fd.d88` 等に残ります）。REBUILD は1枚目から3枚目へ移し、GUESS サンプルは2枚目から外しました（`images/yahbi.d88` に残ります）。CFIO の ver.1 ローダー追加で RDGTST は `images/fd.d88` へ移し、PATHRUN の復帰トランポリン追加で HELLO.TSH は3枚目から外しました（`images/tools.d88` の `/SAMPLE` に残ります）。

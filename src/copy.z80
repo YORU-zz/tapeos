@@ -14,7 +14,27 @@
 ;   G 4000 [-v] S D NAME... copy named files S -> D
 ;   G 4000 [-v] S D *       copy all files S -> D
 ;   G 4000 [-v] d [Y]       whole-FD sector copy
-; S and D are drives: 0 = FD, 1 = RAMDISK.  Argument
+; S and D are drives: 0 = FD, 1 = RAMDISK.  Either
+; may instead be a drive descriptor with a directory
+; (FD0:/BIN, RD0:/LIB, FD0: = that drive's cwd,
+; FD0:/ = its root): S then names the source
+; directory the NAMEs are taken from, D the
+; destination directory they are placed in (the
+; destination path form; without it the destination
+; is the root, as before).  A NAME may itself carry
+; a descriptor (RD0:/BIN/FOO): the prefix alone
+; decides that file's source drive, overriding S
+; (and the FD<->FD swap / RAMDISK->RAMDISK refusal
+; are judged per file on the effective drives); an
+; unsupported descriptor (FD1:/HD0: etc.) is BAD
+; NAME.  A bare NAME is cwd-relative on a ver.1
+; source, a plain root name on ver.0 (a directory
+; operand naming a subdirectory of a ver.0 volume
+; is NO SUCH DIRECTORY).  The destination file
+; keeps the source's final name component: the
+; operand list is source names, so there is no
+; syntax-compatible slot for a different destination
+; name (rename afterwards with REN).  Argument
 ; form follows the roadmap-82 convention: with
 ; arguments the run completes with no keystrokes,
 ; except disk-swap ENTER waits, which are media
@@ -122,10 +142,14 @@ copy_main:
         jp      z, cp_arg_disk
         cp      'D'
         jp      z, cp_arg_disk
-        ; file form: S D NAME...
-        call    arg_drive               ; operand[0] -> a
+        ; file form: S D NAME... (S/D: 0|1 or a
+        ; descriptor directory, FD0:/BIN form)
+        ld      de, cp_srcdir
+        call    cp_parse_op             ; operand[0] -> a
         jp      c, cp_usage
         ld      (cp_src), a
+        ld      a, (cp_op_on)
+        ld      (cp_sdir_on), a
         ld      a, (cp_argc)
         ld      hl, cp_base
         sub     (hl)
@@ -134,11 +158,14 @@ copy_main:
         ld      a, (cp_base)
         inc     a
         call    arg_nth
-        call    arg_drive_hl
+        ld      de, cp_dstdir
+        call    cp_parse_op
         jp      c, cp_usage
         ld      (cp_dst), a
-        call    check_drives
-        jp      c, cp_samedrv
+        ld      a, (cp_op_on)
+        ld      (cp_ddir_on), a
+        ; no upfront same-drive refusal: a NAME prefix
+        ; may move a file to other effective drives
         ; "*" as the first name = bulk
         ld      a, (cp_base)
         add     a, 2
@@ -206,10 +233,6 @@ cp_usage:
         ld      hl, msg_usage
         call    C_PRTMSG
         ret
-cp_samedrv:
-        ld      hl, msg_samedrv
-        call    C_PRTMSG
-        ret
 
 ; cp_prescan: before the banner, note whether any
 ; argument was given ((cp_on), the silent-form
@@ -271,42 +294,130 @@ vo_yes:
         scf
         ret
 
-; arg_drive: operand[0] in HL -> A = 0/1, carry = bad.
-; arg_drive_hl: same, HL = the argument string.
-arg_drive:
-arg_drive_hl:
+; cp_parse_op: HL = an S/D operand, DE = 48-byte
+; directory buffer -> A = drive, (cp_op_on) = 1 when
+; a descriptor directory was given (its path, past
+; the descriptor, is in the buffer; empty = cwd).
+; "0"/"1" alone is the legacy drive form (no
+; directory).  Carry set = bad operand.
+cp_parse_op:
+        ld      (cp_op_dir), de
+        xor     a
+        ld      (cp_op_on), a
+        ld      (de), a
         ld      a, (hl)
         cp      '0'
-        jr      z, ad_0
+        jr      z, cpo_digit
         cp      '1'
-        jr      z, ad_1
+        jr      nz, cpo_desc
+cpo_digit:
+        sub     '0'
+        ld      b, a
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      nz, cpo_bad             ; "0"/"1" alone only
+        ld      a, b
+        or      a
+        ret
+cpo_desc:
+        call    cp_pfx
+        ret     c                       ; unsupported descr.
+        cp      0ffh
+        jr      z, cpo_bad              ; no descriptor
+        ld      b, a                    ; the drive
+        ld      a, 1
+        ld      (cp_op_on), a
+        inc     hl
+        inc     hl
+        inc     hl
+        inc     hl                      ; past "FD0:"
+        ld      de, (cp_op_dir)
+        ld      c, 47
+cpo_cp:
+        ld      a, (hl)
+        ld      (de), a
+        or      a
+        jr      z, cpo_ok
+        inc     hl
+        inc     de
+        dec     c
+        jr      nz, cpo_cp
+        ld      a, (hl)
+        or      a
+        jr      nz, cpo_bad             ; directory too long
+        xor     a
+        ld      (de), a
+cpo_ok:
+        ld      a, b
+        or      a
+        ret
+cpo_bad:
         scf
         ret
-ad_0:
+; cp_pfx: hl = text -> a = drive 0/1 from an
+; FD0:/RD0: prefix, 0ffh = no prefix; carry set =
+; an unsupported descriptor (??? : form).  hl kept.
+cp_pfx:
+        push    hl
+        ld      a, (hl)
+        or      a
+        jr      z, cpp_none
         inc     hl
         ld      a, (hl)
         or      a
-        jr      nz, ad_bad
-        xor     a
-        ret
-ad_1:
+        jr      z, cpp_none
         inc     hl
         ld      a, (hl)
         or      a
-        jr      nz, ad_bad
-        ld      a, 1
+        jr      z, cpp_none
+        inc     hl
+        ld      a, (hl)
+        cp      ':'
+        jr      nz, cpp_none
+        pop     hl
+        push    hl
+        ld      a, (hl)
+        call    upcase
+        cp      'F'
+        jr      z, cpp_fd
+        cp      'R'
+        jr      nz, cpp_bad
+        ld      b, 1
+        jr      cpp_rest
+cpp_fd:
+        ld      b, 0
+cpp_rest:
+        inc     hl
+        ld      a, (hl)
+        call    upcase
+        cp      'D'
+        jr      nz, cpp_bad
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jr      nz, cpp_bad
+        ld      a, b
+        pop     hl
         or      a
         ret
-ad_bad:
+cpp_none:
+        pop     hl
+        ld      a, 0ffh
+        or      a
+        ret
+cpp_bad:
+        pop     hl
         scf
         ret
 
-; check_drives: set cp_swap; carry = RAMDISK->RAMDISK.
+; check_drives: set cp_swap from the effective
+; drives (cp_esrc/cp_edst); carry = RAMDISK->RAMDISK.
 check_drives:
         xor     a
         ld      (cp_swap), a
-        ld      a, (cp_src)
-        ld      hl, cp_dst
+        ld      a, (cp_esrc)
+        ld      hl, cp_edst
         cp      (hl)
         jr      nz, cd_diff             ; different drives
         or      a
@@ -343,20 +454,26 @@ cp_interactive:
         jp      cp_usage
 cp_i_drives:
         ld      hl, msg_srcq
+        ld      de, cp_srcdir
         call    ask_drive
         ret     c
         ld      (cp_src), a
+        ld      a, (cp_op_on)
+        ld      (cp_sdir_on), a
         ld      hl, msg_dstq
+        ld      de, cp_dstdir
         call    ask_drive
         ret     c
         ld      (cp_dst), a
-        call    check_drives
-        jp      c, cp_samedrv
+        ld      a, (cp_op_on)
+        ld      (cp_ddir_on), a
+        ; same-drive is judged per file (a NAME prefix
+        ; may move it), and once for a bulk run
 cp_i_loop:
         ld      hl, msg_fileq
         call    C_PRTMSG
         ld      hl, linebuf
-        ld      b, 32
+        ld      b, 47
         call    C_GETLIN
         or      a
         jp      z, cp_summary           ; empty: quit
@@ -385,29 +502,27 @@ cp_bulk_i:
         call    cp_bulk_run
         jp      cp_i_loop
 
-; ask_drive: HL = prompt -> A = 0 (FD, also empty) /
-; 1 (RAMDISK); carry = invalid answer.
+; ask_drive: HL = prompt, DE = directory buffer ->
+; A = drive (empty answer = FD), (cp_op_on) as in
+; cp_parse_op; carry = invalid answer.  Accepts
+; "0"/"1" or a descriptor directory (FD0:/BIN).
 ask_drive:
+        push    de
         call    C_PRTMSG
         ld      hl, linebuf
-        ld      b, 4
+        ld      b, 47
         call    C_GETLIN
+        pop     de
         ld      a, (linebuf)
         or      a
-        jr      z, ak_0
-        cp      '0'
-        jr      z, ak_0
-        cp      '1'
-        jr      z, ak_1
-        scf
+        jr      nz, ak_parse
+        xor     a                       ; empty: FD, no dir
+        ld      (cp_op_on), a
+        ld      (de), a
         ret
-ak_0:
-        xor     a
-        ret
-ak_1:
-        ld      a, 1
-        or      a
-        ret
+ak_parse:
+        ld      hl, linebuf
+        jp      cp_parse_op
 
 cp_summary:
         call    verb_ok                 ; summary shown?
@@ -439,6 +554,20 @@ cp_bulk:
         call    cp_bulk_run
         jp      cp_summary
 cp_bulk_run:
+        ; bulk names carry no prefix: the operand
+        ; drives are the effective drives
+        ld      a, (cp_src)
+        ld      (cp_esrc), a
+        ld      a, (cp_dst)
+        ld      (cp_edst), a
+        call    check_drives
+        jr      nc, cb_swapchk
+        ld      hl, msg_samedrv
+        call    C_PRTMSG
+        ld      hl, cp_ng
+        inc     (hl)
+        ret
+cb_swapchk:
         ld      a, (cp_swap)
         or      a
         jp      z, cb_collect
@@ -448,6 +577,15 @@ cb_collect:
         ld      a, (cp_src)
         call    f2_is_ver1
         jp      nc, cv_bulk_collect
+        ; ver.0 source: a subdirectory operand has
+        ; nowhere to point
+        ld      a, (cp_sdir_on)
+        or      a
+        jr      z, cb_v0go
+        ld      hl, cp_srcdir
+        call    cp_dir_root
+        jp      c, cb_nodir
+cb_v0go:
         ld      a, (cp_src)
         ld      (fs_drv), a
         call    fs_begin
@@ -532,6 +670,12 @@ cb_adv:
         inc     a
         ld      (cp_idx), a
         jp      cb_loop
+cb_nodir:
+        ld      hl, msg_nodir
+        call    C_PRTMSG
+        ld      hl, cp_ng
+        inc     (hl)
+        ret
 cb_notosd:
         ld      hl, msg_notosd_src
         call    C_PRTMSG
@@ -546,12 +690,36 @@ cb_ioerr:
         ret
 
 ; ---------------------------------------------------------------
-; copy_one: cp_name (10 bytes) from cp_src to cp_dst.
-; Prints the entry and COPIED (silent in argument
-; form without -v), or the error (always).
+; copy_one: the file named by cp_path/cp_name, from
+; its effective source drive (the NAME descriptor if
+; present, else the S operand) to the D operand's
+; drive/directory.  Prints the entry and COPIED
+; (silent in argument form without -v), or the
+; error (always).
 ; carry = failed (destination directory untouched).
 ; ---------------------------------------------------------------
 copy_one:
+        ld      a, (cp_baddesc)
+        or      a
+        jp      nz, cv_badname          ; unsupported descr.
+        ld      a, (cp_namepfx)
+        cp      0ffh
+        jr      z, co_esrc_sel
+        ld      (cp_esrc), a            ; prefix decides
+        jr      co_edst_set
+co_esrc_sel:
+        ld      a, (cp_src)
+        ld      (cp_esrc), a
+co_edst_set:
+        ld      a, (cp_dst)
+        ld      (cp_edst), a
+        call    check_drives            ; swap / same-drive
+        jr      nc, co_swapchk
+        ld      hl, msg_samedrv
+        call    C_PRTMSG
+        scf
+        ret
+co_swapchk:
         ld      a, (cp_swap)
         or      a
         jp      z, co_probe
@@ -561,7 +729,7 @@ co_probe:
         xor     a
         ld      (cv_sv1), a
         ld      (cv_dv1), a
-        ld      a, (cp_src)
+        ld      a, (cp_esrc)
         call    f2_is_ver1
         jp      c, co_probe_dst
         ld      a, 1
@@ -570,7 +738,7 @@ co_probe_dst:
         ld      a, (cp_swap)
         or      a
         jp      nz, co_probe_done    ; dst disk not in yet
-        ld      a, (cp_dst)
+        ld      a, (cp_edst)
         call    f2_is_ver1
         jp      c, co_probe_done
         ld      a, 1
@@ -584,6 +752,10 @@ co_probe_done:
         or      a
         jp      nz, cv_copy         ; dst may be ver.1:
                                     ; decided after swap
+        ; both ver.0: directory operands must name
+        ; the root (ver.0 has no subdirectories)
+        call    cp_v0_dirs_ok
+        jp      c, co_nodir
         ld      a, (cp_badname)
         or      a
         jp      z, co_src
@@ -592,7 +764,7 @@ co_probe_done:
         scf
         ret
 co_src:
-        ld      a, (cp_src)
+        ld      a, (cp_esrc)
         ld      (fs_drv), a
         call    fs_begin
         jp      c, co_notosd_src
@@ -649,25 +821,25 @@ co_full_chunk:
         ld      a, CHUNKREC
 co_part_chunk:
         ld      (cp_chunk), a
-        ; read chunk: cp_src, cp_start + done -> STAGE
+        ; read chunk: cp_esrc, cp_start + done -> STAGE
         ld      hl, (cp_start)
         ld      de, (cp_done)
         add     hl, de
         ld      (t_rec), hl
         ld      hl, STAGE
         ld      (t_buf), hl
-        ld      a, (cp_src)
+        ld      a, (cp_esrc)
         ld      (t_drv), a
         call    move_chunk_read
         jp      c, co_io_abort
-        ; write chunk: STAGE -> cp_dst, wr_start + done
+        ; write chunk: STAGE -> cp_edst, wr_start + done
         ld      hl, (wr_start)
         ld      de, (cp_done)
         add     hl, de
         ld      (t_rec), hl
         ld      hl, STAGE
         ld      (t_buf), hl
-        ld      a, (cp_dst)
+        ld      a, (cp_edst)
         ld      (t_drv), a
         call    move_chunk_write
         jp      c, co_io_abort
@@ -696,7 +868,7 @@ co_swap:
         ld      (t_rec), hl
         ld      hl, STAGE
         ld      (t_buf), hl
-        ld      a, (cp_src)
+        ld      a, (cp_esrc)
         ld      (t_drv), a
         ld      a, (cp_units)
         ld      (cp_chunk), a            ; units <= 64 fits
@@ -710,7 +882,7 @@ co_swap:
         ld      (t_rec), hl
         ld      hl, STAGE
         ld      (t_buf), hl
-        ld      a, (cp_dst)
+        ld      a, (cp_edst)
         ld      (t_drv), a
         ld      a, (cp_units)
         ld      (cp_chunk), a
@@ -731,6 +903,11 @@ co_notfound:
         ld      hl, cp_name
         call    print_name10
         ld      hl, msg_notfound
+        call    C_PRTMSG
+        scf
+        ret
+co_nodir:
+        ld      hl, msg_nodir
         call    C_PRTMSG
         scf
         ret
@@ -773,19 +950,25 @@ co_ioerr:
 ; FS1 ver.1 copy path (spec 3.7.2), riding the FSMOD
 ; services.  Source may be ver.1 (NAME is a path, the
 ; destination name is its final component, placed in
-; the destination root), destination may be ver.1
-; (ALLOC/COMMIT streaming, no-reuse so a failed copy
-; leaves the old file intact; an abort reclaims the
-; reservation with the REBUILD service), or both.
+; the D operand's directory or the destination
+; root), destination may be ver.1 (ALLOC/COMMIT
+; streaming, no-reuse so a failed copy leaves the
+; old file intact; an abort reclaims the reservation
+; with the REBUILD service), or both.
 ; A ver.0 destination still refuses names over 10
 ; chars and files over 65,535 bytes.  Bulk (*) from a
-; ver.1 source lists the root only; directories are
-; skipped.
+; ver.1 source lists the S directory (the root
+; without one) only; directories are skipped.
 ; ---------------------------------------------------------------
 ; cp_set_path: hl = raw name/path text -> cp_path,
-; cp_name/cp_badname via the ver.0 parser.
+; (cp_namepfx) = its descriptor drive or 0ffh,
+; (cp_baddesc) = unsupported descriptor / over-long
+; text, cp_name/cp_badname via the ver.0 parser on
+; the text past any descriptor (a separator there
+; makes it not a plain ver.0 name).
 cp_set_path:
-        push    hl
+        xor     a
+        ld      (cp_baddesc), a
         ld      de, cp_path
         ld      b, 47
 csp_cp:
@@ -796,9 +979,46 @@ csp_cp:
         inc     hl
         inc     de
         djnz    csp_cp
+        ld      a, (hl)
+        or      a
+        jr      z, csp_term             ; exactly 47 chars
+        ld      a, 1                    ; over-long: refuse
+        ld      (cp_baddesc), a         ; rather than truncate
+csp_term:
         xor     a
         ld      (de), a
 csp_parse:
+        ld      hl, cp_path
+        call    cp_pfx
+        jr      nc, csp_pfx_ok
+        ld      a, 1
+        ld      (cp_baddesc), a
+        ld      a, 0ffh
+csp_pfx_ok:
+        ld      (cp_namepfx), a
+        ld      hl, cp_path
+        cp      0ffh
+        jr      z, csp_plain
+        inc     hl
+        inc     hl
+        inc     hl
+        inc     hl                      ; past "FD0:"
+csp_plain:
+        push    hl
+csp_scan:                               ; separator = path,
+        ld      a, (hl)                 ; not a ver.0 name
+        or      a
+        jr      z, csp_name
+        cp      '/'
+        jr      z, csp_bad_pop
+        cp      05ch
+        jr      z, csp_bad_pop
+        inc     hl
+        jr      csp_scan
+csp_bad_pop:
+        pop     hl
+        jr      csp_bad
+csp_name:
         pop     hl
         call    parse_name
         jr      c, csp_bad
@@ -829,15 +1049,138 @@ csp10_end:
         xor     a
         ld      (de), a
         ld      (cp_badname), a
+        ld      (cp_baddesc), a
+        ld      a, 0ffh
+        ld      (cp_namepfx), a
         ret
+; cp_build_spath: -> hl = the source path to resolve
+; on (cp_esrc).  A NAME descriptor or an absolute
+; NAME stands alone; a relative NAME under an S
+; directory operand is joined onto it.  Carry set =
+; the joined path is too long.
+cp_build_spath:
+        ld      a, (cp_namepfx)
+        cp      0ffh
+        jr      nz, cbs_path            ; descriptor in text
+        ld      a, (cp_sdir_on)
+        or      a
+        jr      z, cbs_path             ; no S directory
+        ld      a, (cp_path)
+        cp      '/'
+        jr      z, cbs_path             ; absolute NAME
+        cp      05ch
+        jr      z, cbs_path
+        ; join cp_srcdir + [/] + cp_path -> cp_spath
+        ld      hl, cp_srcdir
+        ld      de, cp_spath
+        ld      b, 47
+cbs_dir:
+        ld      a, (hl)
+        or      a
+        jr      z, cbs_sep
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    cbs_dir
+        jr      cbs_bad                 ; (cannot happen)
+cbs_sep:
+        ; separator unless the directory is empty
+        ; (cwd: the NAME alone is already cwd-relative)
+        ; or already ends with one
+        ld      hl, cp_spath
+        ld      a, d
+        cp      h
+        jr      nz, cbs_sep_chk
+        ld      a, e
+        cp      l
+        jr      z, cbs_name
+cbs_sep_chk:
+        dec     de
+        ld      a, (de)
+        inc     de
+        cp      '/'
+        jr      z, cbs_name
+        cp      05ch
+        jr      z, cbs_name
+        ld      a, '/'
+        ld      (de), a
+        inc     de
+cbs_name:
+        ld      hl, cp_path
+        ld      b, 47
+cbs_ncp:
+        ld      a, (hl)
+        ld      (de), a
+        or      a
+        jr      z, cbs_done
+        inc     hl
+        inc     de
+        djnz    cbs_ncp
+        ld      a, (hl)
+        or      a
+        jr      nz, cbs_bad
+        xor     a
+        ld      (de), a
+cbs_done:
+        ld      hl, cp_spath
+        or      a
+        ret
+cbs_path:
+        ld      hl, cp_path
+        or      a
+        ret
+cbs_bad:
+        scf
+        ret
+; cp_dir_root: hl = directory operand text; carry
+; clear when it names the root / cwd of a ver.0
+; volume ("", "/", "\", "."), set for a subdirectory.
+cp_dir_root:
+        ld      a, (hl)
+        or      a
+        ret     z
+        cp      '/'
+        jr      z, cdr_one
+        cp      05ch
+        jr      z, cdr_one
+        cp      '.'
+        jr      nz, cdr_bad
+cdr_one:
+        inc     hl
+        ld      a, (hl)
+        or      a
+        ret     z
+cdr_bad:
+        scf
+        ret
+; cp_v0_dirs_ok: carry set when an S/D directory
+; operand names a subdirectory (the S side only
+; counts when the NAME carries no descriptor).
+cp_v0_dirs_ok:
+        ld      a, (cp_namepfx)
+        cp      0ffh
+        jr      nz, cvd_dst
+        ld      a, (cp_sdir_on)
+        or      a
+        jr      z, cvd_dst
+        ld      hl, cp_srcdir
+        call    cp_dir_root
+        ret     c
+cvd_dst:
+        ld      a, (cp_ddir_on)
+        or      a
+        ret     z
+        ld      hl, cp_dstdir
+        jp      cp_dir_root
 
 cv_copy:
         ; --- resolve source ---
         ld      a, (cv_sv1)
         or      a
         jp      z, cv_src_v0
-        ld      hl, cp_path
-        ld      a, (cp_src)
+        call    cp_build_spath          ; S directory join
+        jp      c, cv_badname
+        ld      a, (cp_esrc)
         call    f2_path
         jp      c, co_notfound
         ld      a, (F2PB + F2_FLAG)
@@ -857,10 +1200,23 @@ cv_copy:
         ldir
         jp      cv_units
 cv_src_v0:
+        ; ver.0 source: an S subdirectory operand has
+        ; nowhere to point (unless the NAME descriptor
+        ; overrode the S operand altogether)
+        ld      a, (cp_namepfx)
+        cp      0ffh
+        jr      nz, cv_sv0_name
+        ld      a, (cp_sdir_on)
+        or      a
+        jr      z, cv_sv0_name
+        ld      hl, cp_srcdir
+        call    cp_dir_root
+        jp      c, co_nodir
+cv_sv0_name:
         ld      a, (cp_badname)
         or      a
         jp      nz, cv_badname
-        ld      a, (cp_src)
+        ld      a, (cp_esrc)
         ld      (fs_drv), a
         call    fs_begin
         jp      c, co_notosd_src
@@ -939,7 +1295,7 @@ cv_units_ok:
         ld      (t_rec), hl
         ld      hl, STAGE
         ld      (t_buf), hl
-        ld      a, (cp_src)
+        ld      a, (cp_esrc)
         ld      (t_drv), a
         ld      a, (cp_units)
         ld      (cp_chunk), a
@@ -947,7 +1303,7 @@ cv_units_ok:
         jp      c, co_ioerr
         ld      hl, msg_ins_dst
         call    wait_enter
-        ld      a, (cp_dst)
+        ld      a, (cp_edst)
         call    f2_is_ver1
         jp      c, cv_dst
         ld      a, 1
@@ -956,7 +1312,16 @@ cv_dst:
         ld      a, (cv_dv1)
         or      a
         jp      nz, cv_dst1
-        ; ver.0 destination: name <= 10, size <= 65535
+        ; ver.0 destination: a D subdirectory operand
+        ; has nowhere to point
+        ld      a, (cp_ddir_on)
+        or      a
+        jr      z, cv_dst0_name
+        ld      hl, cp_dstdir
+        call    cp_dir_root
+        jp      c, co_nodir
+cv_dst0_name:
+        ; name <= 10, size <= 65535
         ld      a, (cv_size + 2)
         ld      hl, cv_size + 3
         or      (hl)
@@ -977,9 +1342,25 @@ cv_nmchk:
         jp      c, co_dst_err
         jp      cv_move
 cv_dst1:
+        ; destination directory: the D operand's
+        ; directory (resolved now, after any swap, on
+        ; the destination drive), else the root
+        ld      hl, 0
+        ld      (cv_dsthead), hl
+        ld      a, (cp_ddir_on)
+        or      a
+        jr      z, cv_dst1_alloc
+        ld      hl, cp_dstdir
+        ld      a, (cp_edst)
+        call    f2_resolve_dir
+        jp      c, co_nodir
+        ld      (cv_dsthead), hl
+cv_dst1_alloc:
         call    f2_pb_clear
-        ld      a, (cp_dst)
+        ld      a, (cp_edst)
         ld      (F2PB + F2_DRV), a
+        ld      hl, (cv_dsthead)
+        ld      (F2PB + F2_DIR), hl
         ld      hl, cv_name16
         ld      de, F2PB + F2_NAME
         ld      bc, 16
@@ -1025,7 +1406,7 @@ cv_part:
         ld      (t_rec), hl
         ld      hl, STAGE
         ld      (t_buf), hl
-        ld      a, (cp_src)
+        ld      a, (cp_esrc)
         ld      (t_drv), a
         call    move_chunk_read
         jp      c, cv_abort
@@ -1035,7 +1416,7 @@ cv_part:
         ld      (t_rec), hl
         ld      hl, STAGE
         ld      (t_buf), hl
-        ld      a, (cp_dst)
+        ld      a, (cp_edst)
         ld      (t_drv), a
         call    move_chunk_write
         jp      c, cv_abort
@@ -1051,7 +1432,7 @@ cv_move_swap:
         ld      (t_rec), hl
         ld      hl, STAGE
         ld      (t_buf), hl
-        ld      a, (cp_dst)
+        ld      a, (cp_edst)
         ld      (t_drv), a
         ld      a, (cp_units)
         ld      (cp_chunk), a
@@ -1088,7 +1469,7 @@ cv_abort:
         ; reclaim the no-reuse reservation: recompute
         ; the free index (the old file was never touched)
         call    f2_pb_clear
-        ld      a, (cp_dst)
+        ld      a, (cp_edst)
         ld      (F2PB + F2_DRV), a
         ld      hl, LISTBUF
         ld      (F2PB + F2_PTR), hl
@@ -1104,18 +1485,31 @@ cv_badname:
         scf
         ret
 
-; cv_bulk_collect: enumerate the ver.1 source root
-; into LISTBUF as 16-byte names (files only), then
-; copy each by name through copy_one.
+; cv_bulk_collect: enumerate the ver.1 source
+; directory (the S operand's directory, else the
+; root) into LISTBUF as 16-byte names (files only),
+; then copy each by name through copy_one (which
+; joins the S directory back onto the name).
 cv_bulk_collect:
         xor     a
         ld      (list_count), a
         ld      hl, 0
         ld      (cv_index), hl
+        ld      (cv_srchead), hl
+        ld      a, (cp_sdir_on)
+        or      a
+        jr      z, cv_bc_chunk
+        ld      hl, cp_srcdir
+        ld      a, (cp_src)
+        call    f2_resolve_dir
+        jp      c, cb_nodir
+        ld      (cv_srchead), hl
 cv_bc_chunk:
         call    f2_pb_clear
         ld      a, (cp_src)
         ld      (F2PB + F2_DRV), a
+        ld      hl, (cv_srchead)
+        ld      (F2PB + F2_DIR), hl
         ld      hl, SECBUF
         ld      (F2PB + F2_PTR), hl
         ld      hl, 8
@@ -1211,6 +1605,9 @@ cv_bc_pend:
         xor     a
         ld      (de), a
         ld      (cp_badname), a
+        ld      (cp_baddesc), a
+        ld      a, 0ffh
+        ld      (cp_namepfx), a
         call    copy_one
         jp      c, cv_bc_ng
         ld      hl, cp_ok
@@ -1228,10 +1625,23 @@ cv_bc_adv:
 cv_sv1:      db      0
 cv_dv1:      db      0
 cp_badname:     db      0
+cp_baddesc:     db      0
+cp_namepfx:     db      0ffh
+cp_esrc:        db      0
+cp_edst:        db      0
+cp_sdir_on:     db      0
+cp_ddir_on:     db      0
+cp_op_on:       db      0
+cp_op_dir:      dw      0
 cv_index:       dw      0
+cv_srchead:     dw      0
+cv_dsthead:     dw      0
 cv_size:        ds      4
 cv_name16:      ds      16
 cp_path:        ds      48
+cp_srcdir:      ds      48
+cp_dstdir:      ds      48
+cp_spath:       ds      96
 
 ; move_chunk_read / move_chunk_write: (cp_chunk)
 ; records between (t_drv, t_rec) and (t_buf).
@@ -1327,7 +1737,7 @@ dst_prepare:
         xor     a
         ld      (wr_active), a
         ld      (wr_old_exists), a
-        ld      a, (cp_dst)
+        ld      a, (cp_edst)
         ld      (fs_drv), a
         call    fs_begin
         jp      c, dp_notosd
@@ -1508,7 +1918,7 @@ dst_abort:
         ld      a, h
         or      l
         ret     z
-        ld      a, (cp_dst)
+        ld      a, (cp_edst)
         ld      (fs_drv), a
         call    fs_begin
         ret     c
@@ -1522,7 +1932,7 @@ dst_abort:
 ; replaced file's old extent (FS1) or advance
 ; next-free (legacy).  carry = I/O error.
 dst_commit:
-        ld      a, (cp_dst)
+        ld      a, (cp_edst)
         ld      (fs_drv), a
         call    fs_begin
         jp      c, dc_err
@@ -1815,11 +2225,12 @@ pd_out:
 msg_verb_short: db      "-v", 0
 msg_verb_long:  db      "--verbose", 0
 msg_banner:     db      "COPY - FILE / DISK COPY", 13, 10, 0
-msg_usage:      db      "G 4000 [-v] S D NAME...|*  (0=FD 1=RAMDISK)", 13, 10
+msg_usage:      db      "G 4000 [-v] S D NAME...|*", 13, 10
+                db      "  S/D: 0=FD 1=RAMDISK OR FD0:/DIR RD0:/DIR", 13, 10
                 db      "G 4000 [-v] d [Y]  (WHOLE FD COPY)", 13, 10, 0
 msg_modeq:      db      "MODE (F=FILE, D=DISK)? ", 0
-msg_srcq:       db      "SOURCE (0=FD, 1=RAMDISK)? ", 0
-msg_dstq:       db      "DEST (0=FD, 1=RAMDISK)? ", 0
+msg_srcq:       db      "SOURCE (0/1 OR FD0:/DIR)? ", 0
+msg_dstq:       db      "DEST (0/1 OR RD0:/DIR)? ", 0
 msg_fileq:      db      "FILE? (* = ALL, EMPTY = QUIT) ", 0
 msg_ins_src:    db      "INSERT SOURCE DISK, PRESS ENTER", 13, 10, 0
 msg_ins_dst:    db      "INSERT TARGET DISK, PRESS ENTER", 13, 10, 0
@@ -1836,6 +2247,7 @@ msg_diskfull:   db      "DISK FULL", 13, 10, 0
 msg_ioerr:      db      "DISK ERROR", 13, 10, 0
 msg_toobig:     db      "TOO BIG FOR SWAP COPY (MAX 16KB)", 13, 10, 0
 msg_samedrv:    db      "SAME DRIVE", 13, 10, 0
+msg_nodir:      db      "NO SUCH DIRECTORY", 13, 10, 0
 msg_diskcopy:   db      "WHOLE FD COPY: TARGET IS ERASED", 13, 10, 0
 msg_sureq:      db      "SURE? (Y/N) ", 0
 msg_aborted:    db      "ABORTED", 13, 10, 0

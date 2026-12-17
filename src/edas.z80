@@ -51,6 +51,19 @@
 ; character literals keep their case. See README (M6) for the
 ; supported instruction set and the documented limitations.
 ;
+; File specs (R / W / B name): a device descriptor
+; / path form (FD0:/BIN/FOO, RD0:FOO, BIN/FOO, at
+; most 47 chars) is accepted.  On an FS1 ver.1
+; volume (X1 build) it resolves through FS2_PATH
+; in that drive's cwd, reading by the resolved
+; start/size and writing by ALLOC (no-reuse) + raw
+; sectors + COMMIT; on a ver.0 / legacy volume
+; only a root name (<= 10 chars, optionally
+; FD0:/RD0:-prefixed) works, exactly as before.
+; A descriptor prefix selects the drive (ed_drv
+; follows it).  Directories / read-only files are
+; refused by the FS2 module on ver.1.
+;
 ; File layer: the unified edition carries RELOC support
 ; resident and reaches FS1 through the resident kernel's
 ; shell services (TOSW, roadmap 110) on the separated-
@@ -88,6 +101,22 @@ ED_TOSW_F       equ     ED_TOSR_F * (1 - ED_MZ80K_F)
 ; keeps RELOC and drops Z.
 ED_Z_F          equ     1 - ED_MZ80K_F
 ED_LEGACY_F     equ     ED_TOSR_F - ED_TOSW_F
+; FS1 ver.1 hierarchy (device descriptor / path
+; file specs) rides the FS2 services, which are
+; X1-only (spec 3.7.2: the MZ / PC-8801 entries
+; are defined-failure stubs and ver.1 volumes are
+; read-only there).  Those builds still accept an
+; FD0:/RD0: prefix on a root name; a path spec is
+; refused.  The MZ-80K legacy build likewise.
+        IF      DEFINED EDAS_MZ
+ED_FS2_F        equ     0
+        ELSE
+        IF      DEFINED EDAS_PC88
+ED_FS2_F        equ     0
+        ELSE
+ED_FS2_F        equ     ED_TOSW_F
+        ENDIF
+        ENDIF
 
 ; ---- IOCS table (3 bytes per entry) ----
 ; The table address is this program's one machine-dependent
@@ -214,6 +243,16 @@ edas_start:
         ld      (ed_sp), sp             ; for error recovery
         xor     a
         ld      (ed_drv), a             ; default drive: FD
+        ; zero the scratch variables that live in
+        ; the gap below ETEXT (06f91h.., see the
+        ; variable block): they keep their old
+        ; zero-initialised semantics
+        ld      hl, 06f91h
+        ld      b, 101
+eds_z:
+        ld      (hl), a
+        inc     hl
+        djnz    eds_z
         ld      (arg_state), a          ; interactive unless args
         call    txt_clear
         ld      hl, msg_banner
@@ -260,9 +299,9 @@ ed_loop:
         ld      (ed_argp), hl           ; args follow the letter
         call    upcase
         cp      'H'
-        jp      z, ec_help
+        jr      z, ec_help
         cp      'N'
-        jp      z, ec_new
+        jr      z, ec_new
         cp      'P'
         jp      z, ec_print
         cp      'A'
@@ -288,10 +327,10 @@ ed_loop:
         jp      z, ec_disasm
         ENDIF
         cp      'Q'
-        jp      z, ec_quit
+        jr      z, ec_quit
         ld      hl, msg_err
         call    C_PRTMSG
-        jp      ed_loop
+        jr      ed_loop
 
 ec_quit:
         ret                             ; back to the shell
@@ -422,7 +461,7 @@ pd_2:
 prt_dec_sp:
         call    prt_dec
         ld      a, ' '
-        jp      cout
+        jr      cout
 
 ; skip_sp_a: advance (ed_argp) past spaces/tabs; a = next char
 skip_sp_a:
@@ -481,38 +520,38 @@ pda_none:
         scf
         ret
 
-; parse_name_a: parse a file-name token from (ed_argp) into
-; ed_namebuf (10 chars, space padded, upper-cased).
-;   -> carry set if empty or longer than 10 chars.
+; parse_name_a: parse a file-spec token from
+; (ed_argp) into ed_path (NUL-terminated, at most
+; 47 chars) and ed_namebuf (the last component,
+; 10 chars, space padded, upper-cased, truncated
+; for display).  An FD0:/RD0: prefix selects
+; (ed_drv).  (ed_pflag) = 1 when the spec needs a
+; ver.1 volume (a path separator, or a root name
+; over 10 chars).  -> carry set if empty,
+; over-long, a control byte, a trailing
+; separator, or an unsupported descriptor
+; (XXn: other than FD0:/RD0:).
 parse_name_a:
         call    skip_sp_a
-        ld      hl, ed_namebuf
-        ld      b, 10
-        ld      a, ' '
-pna_sp:
-        ld      (hl), a
-        inc     hl
-        djnz    pna_sp
         ld      hl, (ed_argp)
-        ld      de, ed_namebuf
-        ld      c, 0
+        ld      de, ed_path
+        ld      c, 0                    ; length
 pna_lp:
         ld      a, (hl)
+        or      a
+        jr      z, pna_end
         cp      ' '
         jr      z, pna_end
         cp      009h
         jr      z, pna_end
-        or      a
-        jr      z, pna_end
         cp      020h
-        jr      c, pna_bad              ; control bytes banned (3.4)
+        jp      c, pna_bad              ; control bytes (3.4)
         cp      07fh
-        jr      z, pna_bad              ; DEL banned (3.4)
+        jp      z, pna_bad              ; DEL (3.4)
         ld      a, c
-        cp      10
-        jr      nc, pna_bad
+        cp      47
+        jp      nc, pna_bad             ; too long
         ld      a, (hl)
-        call    upcase
         ld      (de), a
         inc     hl
         inc     de
@@ -520,14 +559,193 @@ pna_lp:
         jr      pna_lp
 pna_end:
         ld      (ed_argp), hl
+        xor     a
+        ld      (de), a
+        ld      (ed_pflag), a
         ld      a, c
         or      a
-        jr      z, pna_bad
+        jr      z, pna_bad              ; empty
+        ; unsupported descriptor?  [A-Z][A-Z][0-9]:
+        cp      4
+        jr      c, pna_comp
+        ld      a, (ed_path + 3)
+        cp      ':'
+        jr      nz, pna_comp
+        ld      a, (ed_path + 2)
+        cp      '0'
+        jr      z, pna_desc0
+        cp      '1'
+        jr      c, pna_comp             ; not a digit
+        cp      '9' + 1
+        jr      nc, pna_comp
+        jr      pna_bad                 ; FD1: etc.
+pna_desc0:
+        ld      hl, ed_path
+        call    spec_drv                ; FD0:/RD0: ?
+        jr      c, pna_bad              ; HD0: etc.
+        ld      (ed_drv), a
+pna_comp:
+        ; scan: last component start in de, and set
+        ; ed_pflag on a separator / long root name
+        ld      hl, ed_path
+        call    spec_drv
+        jr      c, pna_sc0
+        ld      de, 4
+        add     hl, de                  ; past FD0:
+pna_sc0:
+        ld      d, h
+        ld      e, l                    ; component start
+        ld      c, 0                    ; remainder length
+pna_sc:
+        ld      a, (hl)
+        or      a
+        jr      z, pna_cpy
+        inc     hl
+        inc     c
+        cp      '/'
+        jr      z, pna_sep
+        cp      05ch
+        jr      nz, pna_sc
+pna_sep:
+        ld      a, 1
+        ld      (ed_pflag), a
+        ld      d, h
+        ld      e, l
+        jr      pna_sc
+pna_cpy:
+        ld      a, c
+        cp      11
+        jr      c, pna_lenok
+        ld      a, 1                     ; over 10 chars
+        ld      (ed_pflag), a
+pna_lenok:
+        ex      de, hl                  ; hl = component
+        ld      a, (hl)
+        or      a
+        jr      z, pna_bad              ; trailing sep
+        push    hl
+        ld      hl, ed_namebuf
+        ld      b, 10
+        ld      a, ' '
+pna_pd:
+        ld      (hl), a
+        inc     hl
+        djnz    pna_pd
+        pop     hl
+        ld      de, ed_namebuf
+        ld      b, 10
+pna_cl:
+        ld      a, (hl)
+        or      a
+        jr      z, pna_ok
+        call    upcase
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    pna_cl
+pna_ok:
         or      a
         ret
 pna_bad:
         scf
         ret
+
+; spec_drv: hl = text -> a = drive 0/1 and carry
+; clear when it starts with FD0: / RD0: (case
+; folded); carry set otherwise.  hl preserved.
+spec_drv:
+        push    hl
+        ld      a, (hl)
+        call    upcase
+        cp      'F'
+        jr      z, sd_fd
+        cp      'R'
+        jr      nz, sd_no
+        ld      b, 1
+        jr      sd_rest
+sd_fd:
+        ld      b, 0
+sd_rest:
+        inc     hl
+        ld      a, (hl)
+        call    upcase
+        cp      'D'
+        jr      nz, sd_no
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jr      nz, sd_no
+        inc     hl
+        ld      a, (hl)
+        cp      ':'
+        jr      nz, sd_no
+        ld      a, b
+        pop     hl
+        or      a
+        ret
+sd_no:
+        pop     hl
+        scf
+        ret
+
+        IF      ED_FS2_F
+; --- FS1 ver.1 helpers (the fs2cons.inc pattern,
+; inlined for size: FSMPB at 0e9c0h, FS2 services
+; via RST 08H; see spec 3.7.2) ---
+F2PB            equ     0e9c0h
+; f2_is_ver1: carry clear when (ed_drv) claims
+; FS1 ver.1 (descriptor generation 3 + flag
+; bit1, via MINFO into EDIRBUF).
+f2_is_ver1:
+        ld      a, (ed_drv)
+        ld      hl, EDIRBUF
+        call    C_MINFO
+        ret     c
+        ld      a, (EDIRBUF + 4)
+        cp      3
+        jr      nz, f2v_no
+        ld      a, (EDIRBUF + 14)
+        and     2
+        jr      z, f2v_no
+        or      a
+        ret
+f2v_no:
+        scf
+        ret
+; f2_pb_clear: zero the parameter block.
+f2_pb_clear:
+        ld      hl, F2PB
+        ld      b, 64
+        xor     a
+f2pc_lp:
+        ld      (hl), a
+        inc     hl
+        djnz    f2pc_lp
+        ret
+; f2_path: resolve ed_path on (ed_drv) with that
+; drive's cwd (ENV service).  Out: PB name/parent,
+; flag bit0 exists / bit1 directory, start/size/
+; load filled when present.  Carry set = absent
+; (A = 0) or error (A = 1).
+f2_path:
+        call    f2_pb_clear
+        ld      a, (ed_drv)
+        ld      (F2PB), a               ; +0 drive
+        ld      b, a
+        ld      a, 4
+        rst     008h
+        db      05fh                    ; ENV get cwd
+        jr      c, f2p_nocwd
+        ld      de, F2PB + 18           ; +18 directory
+        ld      bc, 4
+        ldir
+f2p_nocwd:
+        ld      hl, ed_path
+        ld      (F2PB + 36), hl         ; +36 pointer
+        rst     008h
+        db      059h                    ; FS2_PATH
+        ret
+        ENDIF
 
 ; prt_name: print ed_namebuf, stopping at the first space
 prt_name:
@@ -969,6 +1187,14 @@ blk_read:
         or      a
         jp      z, C_DREAD
         jp      C_RREAD
+        IF      ED_FS2_F
+; blk_write: de = record/block, hl = buffer.
+blk_write:
+        ld      a, (ed_drv)
+        or      a
+        jp      z, C_DWRITE
+        jp      C_RWRITE
+        ENDIF
 
 ; svc_ensure: register the service table once (version
 ; 4, capacity 19) and extract the BEGIN / DIR /
@@ -1084,6 +1310,106 @@ fe_adv:
 ; (the kernel reports directory/disk full, read-only
 ; medium, drive not ready and I/O as a bare carry).
 write_file:
+        IF      ED_FS2_F
+        call    f2_is_ver1
+        jp      c, wf_v0
+        ; FS1 ver.1: ALLOC (no-reuse) + raw sectors
+        ; + COMMIT (the COPY pattern).  PB name/
+        ; parent from f2_path stay for ALLOC.
+        call    f2_path
+        jr      nc, wfv_have
+        or      a
+        jp      nz, wfv_fail            ; malformed path
+        jr      wfv_alloc               ; absent: create
+wfv_have:
+        ld      a, (F2PB + 1)           ; flag: directory?
+        and     2
+        jp      nz, wfv_fail
+wfv_alloc:
+        ld      hl, (wf_len)
+        ld      (F2PB + 26), hl         ; size
+        ld      hl, 0
+        ld      (F2PB + 28), hl
+        ld      hl, (wf_load)
+        ld      (F2PB + 30), hl         ; load
+        ld      a, 1                    ; no-reuse
+        ld      (F2PB + 1), a           ; flag
+        rst     008h
+        db      054h                    ; FS2_ALLOC
+        jr      c, wfv_fail             ; full / read-only
+        ld      hl, (F2PB + 22)         ; start
+        ld      (fr_rec), hl
+        ld      hl, (wf_src)
+        ld      (fr_ptr), hl
+        ld      hl, (wf_len)            ; units
+        ld      a, h
+        or      l
+        jr      z, wfv_units0
+        dec     hl
+        ld      l, h
+        ld      h, 0
+        inc     hl
+        jr      wfv_units
+wfv_units0:
+        ld      hl, 0
+wfv_units:
+        ld      (fr_size), hl           ; units left
+wfv_wlp:
+        ld      hl, (fr_size)
+        ld      a, h
+        or      l
+        jr      z, wfv_commit
+        ld      de, (fr_rec)
+        ld      hl, (fr_ptr)
+        call    blk_write
+        jr      c, wfv_abort
+        ld      hl, (fr_rec)
+        inc     hl
+        ld      (fr_rec), hl
+        ld      hl, (fr_ptr)
+        ld      de, 256
+        add     hl, de
+        ld      (fr_ptr), hl
+        ld      hl, (fr_size)
+        dec     hl
+        ld      (fr_size), hl
+        jr      wfv_wlp
+wfv_commit:
+        ld      hl, (wf_len)
+        ld      (F2PB + 26), hl
+        ld      hl, 0
+        ld      (F2PB + 28), hl
+        ld      hl, (wf_load)
+        ld      (F2PB + 30), hl
+        rst     008h
+        db      055h                    ; FS2_COMMIT
+        jr      c, wfv_abort
+        or      a
+        ret
+wfv_abort:
+        ; reclaim the reservation by recomputing
+        ; the free index (the old file was never
+        ; touched).  Work buffer: ESYMTAB (the
+        ; symbol table is rebuilt by the next
+        ; assembly; W does not consult it).
+        call    f2_pb_clear
+        ld      a, (ed_drv)
+        ld      (F2PB), a
+        ld      hl, ESYMTAB
+        ld      (F2PB + 36), hl
+        rst     008h
+        db      05eh                     ; FS2_REBUILD
+wfv_fail:
+        scf
+        ret
+wf_v0:
+        ENDIF
+        ld      a, (ed_pflag)           ; path spec on a
+        or      a                       ; ver.0 volume?
+        jr      z, wf_go
+        scf
+        ret
+wf_go:
         call    svc_prep
         ret     c
         ld      hl, (wf_src)
@@ -1289,6 +1615,12 @@ esc_st:
 ; entry's space when the new data fits, else free it and
 ; append at the next-free record. carry set on error.
 write_file:
+        ld      a, (ed_pflag)           ; no ver.1 here:
+        or      a                       ; root names only
+        jr      z, wf_lgo
+        scf
+        ret
+wf_lgo:
         ld      hl, (wf_len)
         ld      a, h
         or      l
@@ -2109,7 +2441,7 @@ wf_alloc:
         ld      (fw_eblk), a
         ld      a, (fs_mode)
         or      a
-        jp      nz, wf_falloc           ; FS1: first-fit
+        jr      nz, wf_falloc           ; FS1: first-fit
         ; legacy: append at the next-free pointer (+6 in
         ; directory block 0)
         call    dir_load                ; block 0
@@ -2412,6 +2744,32 @@ z_dst:          dw      0
 ec_read:
         call    parse_name_a
         jp      c, err_exit
+        IF      ED_FS2_F
+        call    f2_is_ver1
+        jr      c, er_v0
+        call    f2_path                 ; cwd-aware
+        jp      c, err_exit             ; absent / bad
+        ld      a, (F2PB + 1)           ; flag: directory?
+        and     2
+        jp      nz, err_exit
+        ld      a, (F2PB + 28)          ; size past 16 bit?
+        ld      hl, F2PB + 29
+        or      (hl)
+        jp      nz, err_exit
+        ld      a, (F2PB + 24)          ; start past 16 bit?
+        ld      hl, F2PB + 25
+        or      (hl)
+        jp      nz, err_exit
+        ld      hl, (F2PB + 22)         ; start
+        ld      (fr_start), hl
+        ld      hl, (F2PB + 26)         ; size
+        ld      (fr_size), hl
+        jr      er_read
+er_v0:
+        ENDIF
+        ld      a, (ed_pflag)           ; path spec on a
+        or      a                       ; ver.0 volume?
+        jp      nz, err_exit
         IF      ED_LEGACY_F
         call    dir_load
         jp      c, err_exit
@@ -2434,6 +2792,7 @@ ec_read:
         inc     hl
         ld      d, (hl)
         ld      (fr_size), de
+er_read:
         ; read the whole file into ERAW
         ld      hl, (fr_start)
         ld      (fr_rec), hl
@@ -2681,7 +3040,7 @@ ef_next:
         djnz    ef_lp
         IF      ED_LEGACY_F = 0
         call    fe_adv
-        jp      nc, ef_blk
+        jr      nc, ef_blk
         ENDIF
         jp      ed_loop
 
@@ -2864,7 +3223,7 @@ apr_lp:
         or      a
         jr      z, apr_next
         ld      hl, em_undef
-        jp      asm_fail
+        jr      asm_fail
 apr_next:
         ld      hl, (asm_line)
         inc     hl
@@ -3226,10 +3585,10 @@ pnc_done:
         ld      a, (hl)
         call    upcase
         cp      'H'
-        jp      z, pn_hexsuf
+        jr      z, pn_hexsuf
         cp      'B'
-        jp      z, pn_binsuf
-        jp      pn_decimal
+        jr      z, pn_binsuf
+        jr      pn_decimal
 pn_hexsuf:
         inc     hl
         ld      (asm_ptr), hl
@@ -3582,17 +3941,17 @@ parse_line:
         ld      de, tok_buf
         ld      bc, 17
         ldir
-        jp      pl_stmt
+        jr      pl_stmt
 pl_found1:
         ld      hl, (pl_savep)          ; operands follow tok1
         ld      (asm_ptr), hl
-        jp      pl_exec
+        jr      pl_exec
 pl_stmt1:
         ld      hl, tok1_buf
         ld      de, tok_buf
         ld      bc, 17
         ldir
-        jp      pl_stmt
+        jr      pl_stmt
 pl_label1:
         call    adv_ptr                 ; consume ':'
         call    define_label            ; tok_buf = label name
@@ -3604,7 +3963,7 @@ pl_label1:
         ret     z
         call    read_ident
         jr      c, pl_syntax
-        jp      pl_stmt
+        jr      pl_stmt
 pl_equ:
         ; NAME EQU expr : tok1 = name, rest of line = expr.
         ; Evaluate first: eval_expr's read_ident overwrites
@@ -3629,7 +3988,7 @@ pl_equ:
         ld      (pl_eqval), hl
         ex      de, hl
         call    sym_define
-        jp      pl_trail
+        jr      pl_trail
 pl_syntax:
         ld      hl, em_syntax
         jp      asm_fail
@@ -3747,7 +4106,7 @@ emit16:
                                         ; em16_attr says internal
         ENDIF
         ld      a, d
-        jp      emit8
+        jr      emit8
 
 ; emit8v: emit de as an 8-bit immediate. In pass 2 the value
 ; must fit in a byte (0..255 or -128..-1), else RANGE error.
@@ -3765,7 +4124,7 @@ emit8v:
         jr      c, e8v_bad              ; below -128
 e8v_go:
         ld      a, e
-        jp      emit8
+        jr      emit8
 e8v_bad:
         ld      hl, em_range
         jp      asm_fail
@@ -3776,10 +4135,10 @@ emit_pre:
         or      a
         jr      nz, ep_iy
         ld      a, 0ddh
-        jp      emit8
+        jr      emit8
 ep_iy:
         ld      a, 0fdh
-        jp      emit8
+        jr      emit8
 
 ; expect_comma: consume a ',' at (asm_ptr) (after spaces)
 expect_comma:
@@ -3814,7 +4173,7 @@ parse_op:
         ld      (op_start), hl
         ld      a, (hl)
         cp      '('
-        jp      z, po_paren
+        jr      z, po_paren
         cp      '0'
         jr      c, po_notnum
         cp      '9' + 1
@@ -4245,7 +4604,7 @@ h_ld:
         call    latch_op2
         ld      a, (op1_type)
         cp      OT_R8
-        jp      z, ld_r8
+        jr      z, ld_r8
         cp      OT_IXD
         jp      z, ld_ixd
         cp      OT_RR
@@ -4268,17 +4627,17 @@ h_ld:
 ld_r8:
         ld      a, (op2_type)
         cp      OT_R8
-        jp      z, ld_r8_r8
+        jr      z, ld_r8_r8
         cp      OT_IMM
-        jp      z, ld_r8_imm
+        jr      z, ld_r8_imm
         cp      OT_IXD
-        jp      z, ld_r8_ixd
+        jr      z, ld_r8_ixd
         cp      OT_IBC
-        jp      z, ld_r8_ibc
+        jr      z, ld_r8_ibc
         cp      OT_IDE
-        jp      z, ld_r8_ide
+        jr      z, ld_r8_ide
         cp      OT_IND
-        jp      z, ld_r8_ind
+        jr      z, ld_r8_ind
         cp      OT_I
         jp      z, ld_r8_i
         cp      OT_R
@@ -4287,7 +4646,7 @@ ld_r8:
 ld_r8_r8:
         ld      a, (op1_val)
         cp      6
-        jp      nz, ld_r8r8_go
+        jr      nz, ld_r8r8_go
         ld      a, (op2_val)
         cp      6
         jp      z, err_operand          ; (HL),(HL) is HALT
@@ -4369,9 +4728,9 @@ ld_r8_r:
 ld_ixd:
         ld      a, (op2_type)
         cp      OT_R8
-        jp      z, ld_ixd_r8
+        jr      z, ld_ixd_r8
         cp      OT_IMM
-        jp      z, ld_ixd_imm
+        jr      z, ld_ixd_imm
         jp      err_operand
 ld_ixd_r8:
         ld      a, (op2_val)
@@ -4398,13 +4757,13 @@ ld_ixd_imm:
 ld_rr:
         ld      a, (op2_type)
         cp      OT_IMM
-        jp      z, ld_rr_imm
+        jr      z, ld_rr_imm
         cp      OT_IND
-        jp      z, ld_rr_ind
+        jr      z, ld_rr_ind
         cp      OT_RR
-        jp      z, ld_rr_rr
+        jr      z, ld_rr_rr
         cp      OT_IX
-        jp      z, ld_rr_ix
+        jr      z, ld_rr_ix
         jp      err_operand
 ld_rr_imm:
         ld      a, (op1_val)
@@ -4423,7 +4782,7 @@ ld_rr_imm:
 ld_rr_ind:
         ld      a, (op1_val)
         cp      2
-        jp      z, ld_hl_ind
+        jr      z, ld_hl_ind
         ld      a, 0edh
         call    emit8
         ld      a, (op1_val)
@@ -4470,9 +4829,9 @@ ld_rr_ix:
 ld_ix:
         ld      a, (op2_type)
         cp      OT_IMM
-        jp      z, ld_ix_imm
+        jr      z, ld_ix_imm
         cp      OT_IND
-        jp      z, ld_ix_ind
+        jr      z, ld_ix_ind
         jp      err_operand
 ld_ix_imm:
         ld      a, (op1_ixy)
@@ -4501,11 +4860,11 @@ ld_ix_ind:
 ld_ind:
         ld      a, (op2_type)
         cp      OT_R8
-        jp      z, ld_ind_r8
+        jr      z, ld_ind_r8
         cp      OT_RR
-        jp      z, ld_ind_rr
+        jr      z, ld_ind_rr
         cp      OT_IX
-        jp      z, ld_ind_ix
+        jr      z, ld_ind_ix
         jp      err_operand
 ld_ind_r8:
         ld      a, (op2_val)
@@ -4724,9 +5083,9 @@ alu_two:
         call    adv_ptr                 ; consume ','
         ld      a, (op1_type)
         cp      OT_RR
-        jp      z, alu16_rr
+        jr      z, alu16_rr
         cp      OT_IX
-        jp      z, alu16_ix
+        jr      z, alu16_ix
         cp      OT_R8
         jp      nz, err_operand
         ld      a, (op1_val)
@@ -4945,18 +5304,18 @@ h_jr:
         add     a, a
         add     a, 020h
         call    emit8
-        jp      emit_rel
+        jr      emit_rel
 jr_nocc:
         call    eval_expr
         ld      a, 018h
         call    emit8
-        jp      emit_rel
+        jr      emit_rel
 
 h_djnz:
         call    eval_expr
         ld      a, 010h
         call    emit8
-        jp      emit_rel
+        jr      emit_rel
 
 ; emit_rel: de = absolute target. The opcode has already
 ; been emitted, so asm_pc points at the displacement byte.
@@ -5970,6 +6329,12 @@ em_tsbig:
 ; Variables (initialised) - scratch buffers (ds) come last,
 ; so nothing emitted follows them in the binary.
 ; ---------------------------------------------------------------
+; A block of scratch variables (tgl_len..fx_b2)
+; lives at fixed addresses in the free gap below
+; ETEXT (06f91h..06ff5h, past ed_path), zeroed at
+; entry above, not in the image: the ver.1 file
+; layer needed the room under the 9216-byte
+; frame.  Their relative order is preserved.
 ed_sp:
         dw      0
 ed_drv:
@@ -5982,44 +6347,27 @@ txt_lines:
         dw      0
 txt_used:
         dw      0
-tgl_len:
-        db      0
-ti_len:
-        db      0
-ti_pos:
-        dw      0
-ti_ptr:
-        dw      0
-ti_src:
-        dw      0
-ti_dst:
-        dw      0
-td_from:
-        dw      0
-td_to:
-        dw      0
-td_src:
-        dw      0
-td_dst:
-        dw      0
-ep_from:
-        dw      0
-ep_to:
-        dw      0
-ei_pos:
-        dw      0
-ee_pos:
-        dw      0
+tgl_len         equ     06f91h
+ti_len          equ     06f92h
+ti_pos          equ     06f93h
+ti_ptr          equ     06f95h
+ti_src          equ     06f97h
+ti_dst          equ     06f99h
+td_from         equ     06f9bh
+td_to           equ     06f9dh
+td_src          equ     06f9fh
+td_dst          equ     06fa1h
+ep_from         equ     06fa3h
+ep_to           equ     06fa5h
+ei_pos          equ     06fa7h
+ee_pos          equ     06fa9h
         IF      ED_TOSW_F = 0
 e_cap:
         dw      0
         ENDIF
-wf_src:
-        dw      0
-wf_len:
-        dw      0
-wf_load:
-        dw      0
+wf_src          equ     06fabh
+wf_len          equ     06fadh
+wf_load         equ     06fafh
         IF      ED_TOSW_F = 0
 fw_sec:
         dw      0
@@ -6047,102 +6395,56 @@ idx_magic:      db      "TOSF"
         ENDIF
         dw      0
         ENDIF
-fr_start:
-        dw      0
-fr_size:
-        dw      0
-fr_rec:
-        dw      0
-fr_ptr:
-        dw      0
-fr_full:
-        db      0
-fr_rem:
-        db      0
-er_src:
-        dw      0
-er_left:
-        dw      0
-ew_ptr:
-        dw      0
-ew_n:
-        dw      0
-have_name:
-        db      0
-asm_sp:
-        dw      0
-err_ptr:
-        dw      0
-asm_pass:
-        db      0
-asm_pc:
-        dw      0
-asm_org:
-        dw      0
-asm_end:
-        dw      0
-asm_len:
-        dw      0
-asm_line:
-        dw      0
-asm_done:
-        db      0
-org_seen:
-        db      0
+fr_start        equ     06fb1h
+fr_size         equ     06fb3h
+fr_rec          equ     06fb5h
+fr_ptr          equ     06fb7h
+fr_full         equ     06fb9h
+fr_rem          equ     06fbah
+er_src          equ     06fbbh
+er_left         equ     06fbdh
+ew_ptr          equ     06fbfh
+ew_n            equ     06fc1h
+have_name       equ     06fc3h
+asm_sp          equ     06fc4h
+err_ptr         equ     06fc6h
+asm_pass        equ     06fc8h
+asm_pc          equ     06fc9h
+asm_org         equ     06fcbh
+asm_end         equ     06fcdh
+asm_len         equ     06fcfh
+asm_line        equ     06fd1h
+asm_done        equ     06fd3h
+org_seen        equ     06fd4h
         IF      DEFINED EDAS_TOSR
-ts_mode:
-        db      0
-ts_heap:
-        db      0
-ts_iter:
-        db      0
-attr_dirty:
-        db      0
-def_attr:
-        db      0
-term_attr:
-        db      0
-ev_attr:
-        db      0
-co_reloc:
-        db      0
-op1_reloc:
-        db      0
-op2_reloc:
-        db      0
-em16_attr:
-        db      0
-ts_body:
-        dw      0
-ts_bmsize:
-        dw      0
-ts_total:
-        dw      0
-ts_bmbase:
-        dw      0
+ts_mode         equ     06fd5h
+ts_heap         equ     06fd6h
+ts_iter         equ     06fd7h
+attr_dirty      equ     06fd8h
+def_attr        equ     06fd9h
+term_attr       equ     06fdah
+ev_attr         equ     06fdbh
+co_reloc        equ     06fdch
+op1_reloc       equ     06fddh
+op2_reloc       equ     06fdeh
+em16_attr       equ     06fdfh
+ts_body         equ     06fe0h
+ts_bmsize       equ     06fe2h
+ts_total        equ     06fe4h
+ts_bmbase       equ     06fe6h
         ENDIF
 asm_ptr:
         dw      0
-eval_undef:
-        db      0
-tok_len:
-        db      0
-num_len:
-        db      0
-sd_val:
-        dw      0
-pl_savep:
-        dw      0
-pl_eqval:
-        dw      0
-stmt_handler:
-        dw      0
-fx_n:
-        db      0
-fx_b1:
-        db      0
-fx_b2:
-        db      0
+eval_undef      equ     06fe8h
+tok_len         equ     06fe9h
+num_len         equ     06feah
+sd_val          equ     06febh
+pl_savep        equ     06fedh
+pl_eqval        equ     06fefh
+stmt_handler    equ     06ff1h
+fx_n            equ     06ff3h
+fx_b1           equ     06ff4h
+fx_b2           equ     06ff5h
 ls_ep:
         dw      0
 po_ep:
@@ -6207,22 +6509,25 @@ op2_ixy:
 ; scratch buffers (written before they are read)
 ed_namebuf:
         ds      10
-tok_buf:
-        ds      17
-tok1_buf:
-        ds      17
-tok2_buf:
-        ds      17
-num_buf:
-        ds      10
+; The line/token scratch and the file-spec buffer
+; live in the free gap below ETEXT (06e40h..,
+; past the ZPARM block at 06e00h..06e22h; EDIS
+; uses no other part of the gap), not in the
+; image: the binary is within bytes of the
+; 9216-byte frame and the ver.1 file layer needs
+; the room.  Every buffer is written before it
+; is read, as before.
+tok_buf         equ     06f23h          ; 17 bytes
+tok1_buf        equ     06f34h          ; 17
+tok2_buf        equ     06f45h          ; 17
+num_buf         equ     06f56h          ; 10
+ed_path         equ     06f60h          ; 48: file spec
+ed_pflag        equ     06f90h          ; spec needs ver.1
 ; The three line buffers are sized to their proven write
 ; maxima (roadmap 171, to make room for the argument path):
 ; ed_linebuf takes GETLIN at b=80 at most (80 chars + the
 ; terminating 0 = 81); ed_scratch and asm_linebuf only ever
 ; hold one text line (MAXLINE 72 chars + 0 = 73).
-ed_linebuf:
-        ds      81
-ed_scratch:
-        ds      73
-asm_linebuf:
-        ds      73
+ed_linebuf      equ     06e40h          ; 81 bytes
+ed_scratch      equ     06e91h          ; 73
+asm_linebuf     equ     06edah          ; 73

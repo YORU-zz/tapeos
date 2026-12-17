@@ -29,8 +29,15 @@
 ; arguments NEWFILE is fully interactive, exactly
 ; as above.
 ;
-; Native formats only (TOSD legacy / FS1 / RAMDISK)
-; through the shared fs1prog layer; foreign formats
+; Operands are paths: FD0:/BIN/FOO, RD0:FOO, a
+; hierarchical or cwd-relative path on an FS1
+; ver.1 volume (16-char names, FS2 services via
+; fs2cons.inc), or a plain 10-char root name on a
+; ver.0 / legacy volume.  A drive prefix selects
+; the drive per operand; a bare name uses the
+; drive prompt / leading 0|1 default and that
+; drive's cwd.  A hierarchical path on a
+; ver.0 volume is refused.  Native formats only; foreign formats
 ; are out of scope. A legacy medium is NOT migrated
 ; (the REN rule): the entry is added to the legacy
 ; directory as it stands (15 entries). A disk whose
@@ -55,6 +62,7 @@ IDXBUF          equ     06900h
         jp      nf_main
 
         include "src/fs1prog.inc"
+        include "src/fs2cons.inc"
 
 nf_main:
         call    ver_check               ; -V/--version?
@@ -70,11 +78,6 @@ nf_inter:
         call    ask_drive               ; -> (fs_drv)
         jp      c, nf_exit
 nf_beg:
-        call    fs_begin
-        jp      c, nf_notosd
-        ld      a, (fs_mode)
-        cp      2
-        jp      z, nf_damaged
         ld      a, (na_on)
         or      a
         jp      nz, nf_aloop
@@ -82,7 +85,7 @@ nf_loop:
         ld      hl, msg_fileq
         call    C_PRTMSG
         ld      hl, linebuf
-        ld      b, 32
+        ld      b, 63
         call    C_GETLIN
         or      a
         jp      z, nf_exit              ; empty line: quit
@@ -92,52 +95,103 @@ nf_loop:
 nf_exit:
         ret
 
-; nf_one: hl = name text. Parse, refuse an existing
-; name, claim a free entry, write the zero-size
-; entry and save its directory block. Errors are
-; always printed; the CREATED success line follows
-; prt_verb (silent in argument form without -v).
-; The caller decides whether to loop.
+; nf_one: hl = path text.  Resolve the operand
+; (drive prefix / hierarchy on ver.1, root name on
+; ver.0), refuse an existing name, create the
+; zero-size file.  Errors are always printed; the
+; CREATED success line follows prt_verb.
 nf_one:
-        call    parse_name              ; -> NAMEBUF
+        ld      de, pathbuf
+        call    opp_copy_text
         jp      c, nf_badname
-        call    find_entry
-        jp      nc, nf_exists           ; never overwrite
+        ld      hl, pathbuf
+        ld      a, (nf_defdrv)
+        ld      de, nf_desc
+        call    opp_resolve
+        jp      c, nf_reserr
+        ld      a, (nf_desc + 3)        ; fs_mode
+        cp      2
+        jp      z, nf_damaged
+        ld      a, (nf_desc + 2)        ; exists?
+        or      a
+        jp      nz, nf_exists
+        ld      a, (nf_desc + 1)        ; ver.1?
+        or      a
+        jr      nz, nf_ver1
+        ; ver.0 / legacy: claim a free root entry.
+        ; opp_resolve left the fs1prog state for
+        ; this drive established.
         call    find_free               ; hl = free entry
         jp      c, nf_dirfull
-        ; name (10 bytes, space padded)
         ex      de, hl                  ; de = entry
-        ld      hl, NAMEBUF
+        ld      hl, nf_desc + 14
         ld      bc, 10
-        ldir                            ; de = entry + 10
-        ; start = data-area start (no extent owned)
-        ld      hl, (fs_dstart)
+        ldir                            ; name, de = entry + 10
+        ld      hl, (fs_dstart)         ; start (no extent)
         ld      a, l
         ld      (de), a
         inc     de
         ld      a, h
         ld      (de), a
         inc     de
-        ; size = 0
-        xor     a
+        xor     a                       ; size 0
         ld      (de), a
         inc     de
         ld      (de), a
         inc     de
-        ; load address = 0x4000
-        ld      a, 000h
-        ld      (de), a
+        ld      (de), a                 ; load 0x4000
         inc     de
         ld      a, 040h
         ld      (de), a
-        call    dir_save_n              ; (dirblk) = its block
+        ld      a, (nf_desc)
+        ld      (fs_drv), a
+        call    dir_save_n
         jp      c, nf_ioerr
         call    flush_fd
+        jr      nf_created
+nf_ver1:
+        ; ALLOC size 0 + COMMIT (the TOUCH pattern);
+        ; PB parent/name/drive come from the resolve
+        call    f2_pb_clear
+        ld      a, (nf_desc)
+        ld      (F2PB + F2_DRV), a
+        ld      hl, nf_desc + 14
+        ld      de, F2PB + F2_NAME
+        ld      bc, 16
+        ldir
+        ld      hl, nf_desc + 10
+        ld      de, F2PB + F2_DIR
+        ld      bc, 4
+        ldir
+        ld      hl, 04000h
+        ld      (F2PB + F2_LOAD), hl
+        rst     008h
+        db      054h                    ; FS2_ALLOC (size 0)
+        jp      c, nf_ioerr
+        ld      hl, 0
+        ld      (F2PB + F2_SIZE), hl
+        ld      (F2PB + F2_SIZE + 2), hl
+        ld      hl, 04000h
+        ld      (F2PB + F2_LOAD), hl
+        rst     008h
+        db      055h                    ; FS2_COMMIT
+        jp      c, nf_ioerr
+nf_created:
         call    verb_ok                 ; success line?
         ret     nc                      ; silent arg form
         call    prt_name
         ld      hl, msg_created
         jp      C_PRTMSG
+nf_reserr:                              ; a = opp error
+        cp      1
+        jp      z, nf_notosd
+        cp      3
+        jp      z, nf_isdir
+        cp      6
+        jp      z, nf_notver1
+        cp      7
+        jp      z, nf_ioerr
+        jp      nf_badname
 nf_badname:
         ld      hl, msg_badname
         jp      C_PRTMSG
@@ -157,23 +211,18 @@ nf_notosd:
 nf_damaged:
         ld      hl, msg_damaged
         jp      C_PRTMSG
+nf_isdir:
+        ld      hl, msg_isdir
+        jp      C_PRTMSG
+nf_notver1:
+        ld      hl, msg_notver1
+        jp      C_PRTMSG
 
-; prt_name: print NAMEBUF trimmed, then a space.
+; prt_name: print the resolved name trimmed,
+; then a space.
 prt_name:
-        ld      hl, NAMEBUF
-        ld      b, 10
-pnm_lp:
-        ld      a, (hl)
-        cp      ' '
-        jr      z, pnm_done
-        inc     hl
-        push    hl
-        push    bc
-        call    C_CONOUT
-        pop     bc
-        pop     hl
-        djnz    pnm_lp
-pnm_done:
+        ld      hl, nf_desc + 14
+        call    f2_print_name16
         ld      a, ' '
         jp      C_CONOUT
 
@@ -198,11 +247,476 @@ ask_drive:
 ad_fd:
         xor     a
         ld      (fs_drv), a
+        ld      (nf_defdrv), a
         ret
 ad_rd:
         ld      a, 1
         ld      (fs_drv), a
+        ld      (nf_defdrv), a
         ret
+
+; ---------------------------------------------------------------
+; operand paths (FS1 ver.1 hierarchy + drive prefix)
+; ---------------------------------------------------------------
+; opp_resolve: HL = path text, A = default drive,
+; DE = descriptor (32 bytes):
+;   +0 drive, +1 ver.1 flag, +2 exists, +3 fs_mode
+;   (0/1/2 ver.0, 3 ver.1), +4 start, +6 size,
+;   +8 load, +10 parent directory LE32 (ver.1),
+;   +14 name16 (space padded; the first 10 bytes
+;   are the ver.0 name10), +30 big flag (start or
+;   size past 16 bits), +31 attr (ver.1).
+; A FD0:/RD0: prefix selects the drive; a bare or
+; relative path resolves in that drive's cwd on a
+; ver.1 volume (f2_path) and as a root name on a
+; ver.0 / legacy volume.  Carry set on error with
+; A = 1 no TOSD, 2 bad name/path, 3 directory,
+; 6 path on a ver.0 volume, 7 disk/corrupt.
+; An absent file is NOT an error: exists = 0 and
+; the parent/name fields name the would-be entry,
+; so the same descriptor serves readers and the
+; writer.  On ver.0 the fs1prog state for the
+; operand drive is left established.
+opp_resolve:
+        ld      (opp_text), hl
+        ld      (opp_desc), de
+        ld      (opp_def), a
+        ; zero the descriptor, space-pad the name
+        ex      de, hl
+        ld      b, 32
+        xor     a
+opp_z:
+        ld      (hl), a
+        inc     hl
+        djnz    opp_z
+        ld      hl, (opp_desc)
+        ld      de, 14
+        add     hl, de
+        ld      b, 16
+        ld      a, ' '
+opp_sp:
+        ld      (hl), a
+        inc     hl
+        djnz    opp_sp
+        ld      hl, (opp_text)
+        ld      a, (hl)
+        or      a
+        jp      z, opp_bad
+        call    opp_prefix              ; a = drive / carry
+        jp      c, opp_bad              ; unsupported device
+        ld      hl, (opp_desc)
+        ld      (hl), a                 ; +0 drive
+        call    f2_is_ver1              ; a = drive
+        jp      nc, opp_v1
+        ; --- ver.0 / legacy: root name only ---
+        ld      hl, (opp_text)
+        ld      a, (opp_pfx)
+        or      a
+        jp      z, opp_v0_root
+        ld      de, 4                   ; skip "FD0:"/"RD0:"
+        add     hl, de
+opp_v0_root:
+        ld      a, (hl)                 ; one leading slash
+        cp      '/'                     ; is the ver.0 root
+        jr      z, opp_v0_skip
+        cp      05ch
+        jr      nz, opp_v0_scan
+opp_v0_skip:
+        inc     hl
+opp_v0_scan:
+        ld      (opp_name), hl
+opp_v0_lp:
+        ld      a, (hl)
+        or      a
+        jp      z, opp_v0_go
+        cp      ' '
+        jp      z, opp_v0_go
+        cp      09h
+        jp      z, opp_v0_go
+        cp      '/'
+        jp      z, opp_notv1
+        cp      05ch
+        jp      z, opp_notv1
+        inc     hl
+        jr      opp_v0_lp
+opp_v0_go:
+        ld      hl, (opp_desc)
+        ld      a, (hl)
+        ld      (fs_drv), a
+        call    fs_begin
+        jp      c, opp_notosd
+        ld      hl, (opp_desc)
+        ld      de, 3
+        add     hl, de
+        ld      a, (fs_mode)
+        ld      (hl), a                 ; +3 mode
+        ld      hl, (opp_name)
+        call    parse_name              ; -> NAMEBUF
+        jp      c, opp_bad
+        ld      hl, NAMEBUF
+        ld      de, (opp_desc)
+        ld      bc, 14
+        ex      de, hl
+        add     hl, bc
+        ex      de, hl                  ; de = desc + 14
+        ld      bc, 10
+        ldir
+        call    find_entry
+        jp      c, opp_v0_absent
+        ; exists: entry at HL (in DIRBUF)
+        push    hl
+        ld      hl, (opp_desc)
+        inc     hl
+        inc     hl
+        ld      a, 1
+        ld      (hl), a                 ; +2 exists
+        pop     hl
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        push    hl
+        ld      hl, (opp_desc)
+        ld      bc, 4
+        add     hl, bc
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d                 ; +4 start
+        pop     hl
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        push    hl
+        ld      hl, (opp_desc)
+        ld      bc, 6
+        add     hl, bc
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d                 ; +6 size
+        pop     hl
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      hl, (opp_desc)
+        ld      bc, 8
+        add     hl, bc
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d                 ; +8 load
+opp_v0_absent:
+        or      a                       ; absent is not an
+        ret                             ; error (exists = 0)
+opp_v1:
+        ld      hl, (opp_desc)
+        inc     hl
+        ld      a, 1
+        ld      (hl), a                 ; +1 ver.1
+        inc     hl
+        inc     hl
+        ld      a, 3
+        ld      (hl), a                 ; +3 mode = ver.1
+        ; pre-validate components: FS2_PATH reports
+        ; a malformed component with the same A = 0
+        ; as an absent file, so length/character
+        ; errors must be caught here, not read as
+        ; "absent, ready to create"
+        ld      hl, (opp_text)
+        ld      a, (opp_pfx)
+        or      a
+        jr      z, opp_v1_val
+        ld      de, 4
+        add     hl, de
+opp_v1_val:
+        ld      c, 0                    ; component length
+opp_v1_vlp:
+        ld      a, (hl)
+        or      a
+        jr      z, opp_v1_go
+        cp      '/'
+        jr      z, opp_v1_sep
+        cp      05ch
+        jr      z, opp_v1_sep
+        cp      ':'
+        jp      z, opp_bad
+        cp      021h
+        jp      c, opp_bad
+        cp      07fh
+        jp      z, opp_bad
+        inc     c
+        ld      a, c
+        cp      17
+        jp      nc, opp_bad             ; component > 16
+        inc     hl
+        jr      opp_v1_vlp
+opp_v1_sep:
+        ld      c, 0
+        inc     hl
+        jr      opp_v1_vlp
+opp_v1_go:
+        ld      hl, (opp_desc)
+        ld      a, (hl)                 ; drive
+        ld      hl, (opp_text)
+        call    f2_path
+        jp      nc, opp_v1_have
+        or      a
+        jr      z, opp_v1_absent
+        cp      5                       ; exists + slash
+        jp      z, opp_isdir
+        jp      opp_ioerr               ; corrupt / no dir
+opp_v1_absent:
+        ld      a, (F2PB + F2_FLAG)
+        and     4                       ; trailing slash
+        jp      nz, opp_isdir
+        ; absent: parent/name still valid
+        call    opp_v1_fill
+        or      a
+        ret
+opp_v1_have:
+        ld      a, (F2PB + F2_FLAG)
+        and     6                       ; directory / slash
+        jp      nz, opp_isdir
+        call    opp_v1_fill
+        ld      hl, (opp_desc)
+        inc     hl
+        inc     hl
+        ld      a, 1
+        ld      (hl), a                 ; +2 exists
+        ld      hl, (F2PB + F2_START)
+        ex      de, hl
+        ld      hl, (opp_desc)
+        ld      bc, 4
+        add     hl, bc
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d                 ; +4 start
+        ld      hl, (F2PB + F2_SIZE)
+        ex      de, hl
+        ld      hl, (opp_desc)
+        ld      bc, 6
+        add     hl, bc
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d                 ; +6 size
+        ld      hl, (F2PB + F2_LOAD)
+        ex      de, hl
+        ld      hl, (opp_desc)
+        ld      bc, 8
+        add     hl, bc
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d                 ; +8 load
+        ; big flag: start/size high halves
+        ld      a, (F2PB + F2_START + 2)
+        ld      hl, F2PB + F2_START + 3
+        or      (hl)
+        ld      hl, F2PB + F2_SIZE + 2
+        or      (hl)
+        inc     hl
+        or      (hl)
+        jp      z, opp_v1_attr
+        ld      hl, (opp_desc)
+        ld      de, 30
+        add     hl, de
+        ld      a, 1
+        ld      (hl), a                 ; +30 big
+opp_v1_attr:
+        ld      a, (F2PB + F2_ATTR)
+        ld      hl, (opp_desc)
+        ld      de, 31
+        add     hl, de
+        ld      (hl), a                 ; +31 attr
+        or      a
+        ret
+; opp_v1_fill: PB drive/parent/name -> descriptor
+opp_v1_fill:
+        ld      a, (F2PB + F2_DRV)
+        ld      hl, (opp_desc)
+        ld      (hl), a
+        ld      hl, F2PB + F2_NAME
+        ld      de, (opp_desc)
+        ld      bc, 14
+        ex      de, hl
+        add     hl, bc
+        ex      de, hl
+        ld      bc, 16
+        ldir
+        ld      hl, F2PB + F2_DIR
+        ld      de, (opp_desc)
+        ld      bc, 10
+        ex      de, hl
+        add     hl, bc
+        ex      de, hl
+        ld      bc, 4
+        ldir
+        ret
+opp_bad:
+        ld      a, 2
+        scf
+        ret
+opp_notosd:
+        ld      a, 1
+        scf
+        ret
+opp_isdir:
+        ld      a, 3
+        scf
+        ret
+opp_notv1:
+        ld      a, 6
+        scf
+        ret
+opp_ioerr:
+        ld      a, 7
+        scf
+        ret
+; opp_prefix: (opp_text) -> A = drive, (opp_pfx) =
+; 1 when a FD0:/RD0: prefix is present.  Carry =
+; an unsupported XXn: device prefix (FD1:/HD0:
+; and friends are grammar-reserved, spec 3.7.2).
+opp_prefix:
+        xor     a
+        ld      (opp_pfx), a
+        ld      hl, (opp_text)
+        ld      a, (hl)
+        call    upcase
+        cp      'F'
+        jp      z, opp_p_fd
+        cp      'R'
+        jp      z, opp_p_rd
+        jr      opp_p_chk
+opp_p_fd:
+        inc     hl
+        ld      a, (hl)
+        call    upcase
+        cp      'D'
+        jp      nz, opp_p_chk
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jp      nz, opp_p_chk
+        inc     hl
+        ld      a, (hl)
+        cp      ':'
+        jp      nz, opp_p_chk
+        ld      a, 1
+        ld      (opp_pfx), a
+        xor     a                       ; FD = drive 0
+        ret
+opp_p_rd:
+        inc     hl
+        ld      a, (hl)
+        call    upcase
+        cp      'D'
+        jp      nz, opp_p_chk
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jp      nz, opp_p_chk
+        inc     hl
+        ld      a, (hl)
+        cp      ':'
+        jp      nz, opp_p_chk
+        ld      a, 1
+        ld      (opp_pfx), a
+        ld      a, 1                     ; RD = drive 1
+        ret
+opp_p_chk:
+        ; XXn: shape = unsupported device
+        ld      hl, (opp_text)
+        ld      a, (hl)
+        call    opp_isalpha
+        jp      c, opp_p_def
+        inc     hl
+        ld      a, (hl)
+        call    opp_isalpha
+        jp      c, opp_p_def
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jp      c, opp_p_def
+        cp      '9' + 1
+        jp      nc, opp_p_def
+        inc     hl
+        ld      a, (hl)
+        cp      ':'
+        jp      nz, opp_p_def
+        scf
+        ret
+opp_p_def:
+        ld      a, (opp_def)
+        or      a
+        ret
+opp_isalpha:                            ; carry = not A-Z/a-z
+        call    upcase
+        cp      'A'
+        ret     c
+        cp      'Z' + 1
+        ccf
+        ret
+; opp_copy_text: HL = text, DE = 64-byte buffer.
+; Copies one token (space/tab/NUL ends it, the
+; parse_name token rule).  Carry = empty / over
+; 63 characters.
+opp_copy_text:
+        ld      b, 63
+        ld      c, 0
+opp_ct_lp:
+        ld      a, (hl)
+        or      a
+        jp      z, opp_ct_end
+        cp      ' '
+        jp      z, opp_ct_end
+        cp      09h
+        jp      z, opp_ct_end
+        ld      (de), a
+        inc     hl
+        inc     de
+        inc     c
+        djnz    opp_ct_lp
+        ld      a, (hl)                 ; 64th char?
+        or      a
+        jp      z, opp_ct_end
+        cp      ' '
+        jp      z, opp_ct_end
+        cp      09h
+        jp      nz, opp_ct_bad
+opp_ct_end:
+        xor     a
+        ld      (de), a
+        ld      a, c
+        or      a
+        jp      z, opp_ct_bad
+        or      a
+        ret
+opp_ct_bad:
+        scf
+        ret
+; opp_name10_ok: HL = descriptor -> carry when the
+; basename does not fit the 10-char internal name
+; (archive member names and the like).
+opp_name10_ok:
+        ld      de, 14 + 10
+        add     hl, de
+        ld      b, 6
+opp_n10_lp:
+        ld      a, (hl)
+        cp      ' '
+        jp      nz, opp_n10_bad
+        inc     hl
+        djnz    opp_n10_lp
+        or      a
+        ret
+opp_n10_bad:
+        scf
+        ret
+opp_text:       dw      0
+opp_desc:       dw      0
+opp_name:       dw      0
+opp_def:        db      0
+opp_pfx:        db      0
 
         include "src/arglib.inc"
         include "src/veropt.inc"
@@ -232,7 +746,7 @@ na_start:
         xor     a
         ld      (na_idx), a
         ld      (na_verb), a            ; silent by default
-        ld      (fs_drv), a             ; default FD
+        ld      (nf_defdrv), a          ; default FD
 na_optloop:
         ld      a, (na_idx)
         ld      hl, na_cnt
@@ -280,7 +794,7 @@ na_maybedrv:
 na_isdrv:
         pop     af
         sub     '0'
-        ld      (fs_drv), a
+        ld      (nf_defdrv), a
         ld      a, (na_idx)
         inc     a
         ld      (na_idx), a
@@ -347,9 +861,16 @@ msg_damaged:
         db      "INDEX DAMAGED - RUN REBUILD", 13, 10, 0
 msg_ioerr:
         db      "DISK ERROR", 13, 10, 0
+msg_isdir:
+        db      "IS A DIRECTORY", 13, 10, 0
+msg_notver1:
+        db      "NOT AN FS1 VER.1 VOLUME", 13, 10, 0
 
 na_on:          db      0
 na_verb:        db      0
 na_idx:         db      0
 na_cnt:         db      0
-linebuf:        ds      40
+nf_defdrv:      db      0
+nf_desc:        ds      32
+pathbuf:        ds      64
+linebuf:        ds      64

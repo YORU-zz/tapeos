@@ -22,8 +22,23 @@
 ; UNIX ar order), t lists member names (with -v also
 ; sizes; the list is the data output), x extracts (all
 ; members when none are named), d deletes members.
-; -d0/-d1 selects the drive (0 = FD, the default;
-; 1 = RAMDISK); archive and members are on one drive.
+; -d0/-d1 selects the default drive (0 = FD;
+; 1 = RAMDISK).  The archive and, for r, each
+; member source are paths: FD0:/LIB/CLIB.A,
+; RD0:FOO.OBJ, a hierarchical or cwd-relative
+; path on an FS1 ver.1 volume (FS2 services via
+; fs2cons.inc), or a plain 10-char root name on
+; a ver.0 / legacy volume; a drive prefix
+; selects the drive per operand, a bare name
+; uses the default drive and its cwd.  Member
+; names inside the archive stay 10-char TOSD
+; names: for r the member name is the source
+; basename, for x a named member operand is
+; also the extraction destination path (its
+; basename selects the member), for d it only
+; selects the member.  Extracting all members
+; writes them under their member names in the
+; default drive's cwd.
 ; Argument form follows the roadmap-82 convention: with
 ; arguments the run completes with no keystrokes, and
 ; success is silent except for t output (-v reports one
@@ -60,6 +75,7 @@ WRSEC           equ     06300h  ; writer sector (the
         jp      sar_main
 
         include "src/fs1prog.inc"
+        include "src/fs2cons.inc"
         include "src/arglib.inc"
         include "src/veropt.inc"
 
@@ -69,9 +85,10 @@ sar_main:
         ret     c                       ; banner only
         xor     a
         ld      (sar_verb), a
-        ld      (fs_drv), a             ; default FD
+        ld      (sar_defdrv), a         ; default FD
         ld      (wr_active), a
         call    parse_args              ; usage on error
+        call    resolve_operands
         ld      a, (sar_op)
         cp      't'
         jp      z, op_list
@@ -122,11 +139,11 @@ pa_verb:
         jr      pa_adv
 pa_d0:
         xor     a
-        ld      (fs_drv), a
+        ld      (sar_defdrv), a
         jr      pa_adv
 pa_d1:
         ld      a, 1
-        ld      (fs_drv), a
+        ld      (sar_defdrv), a
 pa_adv:
         ld      hl, sar_idx
         inc     (hl)
@@ -165,16 +182,13 @@ pa_op:
         cp      'd'
         jp      nz, fail_usage
 pa_op_ok:
-        ; ARCHIVE name
+        ; ARCHIVE path
         ld      a, (sar_idx)
         inc     a
         call    arg_nth
-        call    parse_name
+        ld      de, arch_path
+        call    opp_copy_text
         jp      c, fail_usage
-        ld      hl, NAMEBUF
-        ld      de, ar_name
-        ld      bc, 10
-        ldir
         ; member names
         xor     a
         ld      (cur_i), a
@@ -183,19 +197,18 @@ pa_mem:
         ld      hl, mem_count
         cp      (hl)
         ret     nc
+        ld      a, (cur_i)
+        ld      hl, mem_paths
+        call    slot64_ptr
+        push    de
         ld      a, (sar_idx)
         add     a, 2
         ld      hl, cur_i
         add     a, (hl)
         call    arg_nth
-        call    parse_name
+        pop     de
+        call    opp_copy_text
         jp      c, fail_usage
-        ld      a, (cur_i)
-        ld      hl, mem_names
-        call    slot10_ptr
-        ld      hl, NAMEBUF
-        ld      bc, 10
-        ldir
         ld      hl, cur_i
         inc     (hl)
         jr      pa_mem
@@ -223,6 +236,190 @@ mem_name_ptr:
         ld      hl, mem_names
         call    slot10_ptr
         ex      de, hl
+        ret
+
+; slot64_ptr: A = index, HL = base -> DE = base + A*64
+slot64_ptr:
+        ld      e, a
+        ld      d, 0
+        push    hl
+        ex      de, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        pop     de
+        add     hl, de
+        ex      de, hl
+        ret
+
+; mem_path_ptr: (cur_i) -> HL = mem_paths slot
+mem_path_ptr:
+        ld      a, (cur_i)
+        ld      hl, mem_paths
+        call    slot64_ptr
+        ex      de, hl
+        ret
+
+; mem_desc_ptr: (cur_i) -> HL = mem_desc slot
+mem_desc_ptr:
+        ld      a, (cur_i)
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; *32
+        ld      de, mem_desc
+        add     hl, de
+        ret
+
+; resolve_operands: archive descriptor always;
+; member descriptors for r (sources, resolved
+; before any writer ALLOC, as FS2 forbids other
+; services between ALLOC and COMMIT); member
+; name10s from basenames for every op.  Fatal
+; errors report and return to the shell.
+resolve_operands:
+        ld      hl, arch_path
+        ld      a, (sar_defdrv)
+        ld      de, ar_desc
+        call    opp_resolve
+        jp      c, fail_resolve
+        ld      hl, ar_desc + 14
+        ld      de, ar_name
+        ld      bc, 10
+        ldir
+        xor     a
+        ld      (cur_i), a
+ro_lp:
+        ld      a, (cur_i)
+        ld      hl, mem_count
+        cp      (hl)
+        ret     nc
+        ld      a, (sar_op)
+        cp      'r'
+        jp      nz, ro_nameonly
+        call    mem_path_ptr
+        ld      (cur_path), hl
+        ld      a, (sar_defdrv)
+        call    mem_desc_ptr
+        ex      de, hl
+        ld      hl, (cur_path)
+        call    opp_resolve
+        jp      c, fail_resolve_path
+        call    mem_desc_ptr
+        push    hl
+        call    opp_name10_ok
+        pop     hl
+        jp      c, fail_badname_desc
+        ld      de, 14
+        add     hl, de
+        push    hl
+        ld      a, (cur_i)
+        ld      hl, mem_names
+        call    slot10_ptr              ; de = slot
+        pop     hl
+        ld      bc, 10
+        ldir
+        call    mem_desc_ptr
+        inc     hl
+        inc     hl
+        ld      a, (hl)                 ; exists?
+        or      a
+        jp      nz, ro_bigchk
+        call    mem_name_ptr
+        jp      fail_nofile
+ro_bigchk:
+        call    mem_desc_ptr
+        ld      de, 30
+        add     hl, de
+        ld      a, (hl)                 ; big flag
+        or      a
+        jp      z, ro_next
+        ld      a, 7
+        jp      fail_resolve_path
+ro_nameonly:
+        ; x/d: basename of the operand path selects
+        ; the member (x also extracts to that path)
+        call    mem_path_ptr
+        call    basename10              ; -> NAMEBUF
+        jp      c, fail_usage
+        ld      a, (cur_i)
+        ld      hl, mem_names
+        call    slot10_ptr
+        ld      hl, NAMEBUF
+        ld      bc, 10
+        ldir
+ro_next:
+        ld      hl, cur_i
+        inc     (hl)
+        jp      ro_lp
+
+; basename10: HL = path text -> NAMEBUF (basename
+; after the last '/' or '\' or drive ':'), carry
+; = empty / over 10 chars.
+basename10:
+        ld      (bn_src), hl
+bn_scan:
+        ld      a, (hl)
+        or      a
+        jr      z, bn_go
+        cp      '/'
+        jr      z, bn_sep
+        cp      05ch
+        jr      z, bn_sep
+        cp      ':'
+        jr      nz, bn_nx
+bn_sep:
+        push    hl
+        inc     hl
+        ld      (bn_src), hl
+        pop     hl
+bn_nx:
+        inc     hl
+        jr      bn_scan
+bn_go:
+        ld      hl, (bn_src)
+        jp      parse_name
+
+; desc_same: HL vs DE descriptors -> Z when they
+; name the same file (drive, parent, name16).
+desc_same:
+        ld      b, 1 + 4 + 16
+        push    hl
+        push    de
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, ds_no
+        pop     de
+        pop     hl
+        push    hl
+        push    de
+        ld      bc, 10
+        add     hl, bc
+        ex      de, hl
+        add     hl, bc
+        ex      de, hl
+        ld      b, 4 + 16
+ds_lp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, ds_no
+        inc     hl
+        inc     de
+        djnz    ds_lp
+        pop     de
+        pop     hl
+        xor     a                       ; Z
+        ret
+ds_no:
+        pop     de
+        pop     hl
+        or      1                       ; NZ
         ret
 
 ; name10_eq: HL vs DE name10 -> Z if equal
@@ -274,7 +471,8 @@ iml_no:
 ar_open:
         ld      hl, ar_name
         ld      (cur_name10), hl
-        call    rd_open10
+        ld      hl, ar_desc
+        call    rd_open_desc
         call    read_line
         jp      c, fail_badarc
         call    tok_init
@@ -298,7 +496,8 @@ ar_open:
 ar_try_open:
         ld      hl, ar_name
         ld      (cur_name10), hl
-        call    rd_try_open10
+        ld      hl, ar_desc
+        call    rd_try_open_desc
         ret     c
         call    read_line
         jp      c, fail_badarc
@@ -323,7 +522,8 @@ ar_try_open:
 enum_next:
         ld      hl, ar_name
         ld      (cur_name10), hl
-        call    rd_open10
+        ld      hl, ar_desc
+        call    rd_open_desc
         ld      hl, (rd_total)
         ld      de, (ar_pos)
         or      a
@@ -377,7 +577,8 @@ enum_advance:
 open_member_body:
         ld      hl, ar_name
         ld      (cur_name10), hl
-        call    rd_open10
+        ld      hl, ar_desc
+        call    rd_open_desc
         ld      hl, (mem_off)
         ld      de, (mem_len)
         jp      rd_seek
@@ -581,6 +782,7 @@ ol_nl:
 op_extract:
         call    ar_open
         ld      a, (mem_count)
+        ld      (ox_named), a
         or      a
         jr      z, ox_all
         ; named: one archive scan per requested member
@@ -616,16 +818,50 @@ ox_all:
         call    enum_advance
         jr      ox_all
 
-; extract_one: write the current member to its file.
+; extract_one: write the current member to its
+; destination: the named operand path, or the
+; member name in the default drive's cwd.
 extract_one:
-        ld      hl, mem_disp
-        ld      de, ar_name
-        call    name10_eq
-        jp      z, fail_same            ; would eat archive
         call    open_member_body
+        ld      a, (ox_named)
+        or      a
+        jr      z, xo_bare
+        call    mem_path_ptr
+        ld      (cur_path), hl
+        jr      xo_resolve
+xo_bare:
+        ; member name -> tmpbuf text
         ld      hl, mem_disp
+        ld      de, tmpbuf
+        ld      b, 10
+xo_cp:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, xo_cpdone
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    xo_cp
+xo_cpdone:
+        xor     a
+        ld      (de), a
+        ld      hl, tmpbuf
+        ld      (cur_path), hl
+xo_resolve:
+        ld      hl, (cur_path)
+        ld      a, (sar_defdrv)
+        ld      de, tmp_desc
+        call    opp_resolve
+        jp      c, fail_resolve_path
+        ld      hl, tmp_desc
+        ld      de, ar_desc
+        call    desc_same
+        jp      z, fail_same            ; would eat archive
+        ld      hl, (mem_len)
+        ld      (wr_expect), hl
+        ld      hl, tmp_desc
         ld      de, 0                   ; load address 0
-        call    wr_begin10
+        call    wr_begin_desc
         jp      c, fail_write
         ld      hl, (mem_len)
         ld      (copy_len), hl
@@ -715,9 +951,9 @@ or_chk:
         ld      hl, mem_count
         cp      (hl)
         jr      nc, or_go
-        call    mem_name_ptr
-        ld      de, ar_name
-        call    name10_eq
+        call    mem_desc_ptr
+        ld      de, ar_desc
+        call    desc_same
         jp      z, fail_same
         ld      a, (cur_i)
         inc     a
@@ -790,7 +1026,8 @@ or_verb:
 append_member:
         call    mem_name_ptr
         ld      (cur_name10), hl
-        call    rd_open10               ; fatal if missing
+        call    mem_desc_ptr
+        call    rd_open_desc            ; fatal if missing
         ld      hl, (rd_total)
         ld      (mem_len), hl
         ld      a, h
@@ -811,8 +1048,8 @@ append_member:
         call    vc_eq
         jp      nz, fail_badobj
         ; last byte LF?
-        call    mem_name_ptr
-        call    rd_open10
+        call    mem_desc_ptr
+        call    rd_open_desc
         ld      hl, (mem_len)
         dec     hl
         ld      de, 1
@@ -845,8 +1082,8 @@ am_size:
         ld      a, 10
         call    wr_putc
         ; body
-        call    mem_name_ptr
-        call    rd_open10
+        call    mem_desc_ptr
+        call    rd_open_desc
         ld      hl, (mem_len)
         ld      (copy_len), hl
         call    copy_body
@@ -877,9 +1114,11 @@ copy_member:
 
 ; rewrite_begin / rewrite_end: archive writer framing.
 rewrite_begin:
-        ld      hl, ar_name
+        ld      hl, 0ffffh              ; size not known yet
+        ld      (wr_expect), hl
+        ld      hl, ar_desc
         ld      de, 0
-        call    wr_begin10
+        call    wr_begin_desc
         jp      c, fail_write
         ld      hl, msg_tosar
         jp      wr_puts
@@ -1111,37 +1350,46 @@ nm_end:
 ; ---------------------------------------------------------------
 ; sector reader (the TAR pattern)
 ; ---------------------------------------------------------------
-; rd_open10: HL = name10 -> reader on that file.
-; Missing file / no disk is fatal (fail_nofile).
-rd_open10:
-        call    rd_try_open10
+; rd_open_desc: HL = resolved descriptor ->
+; reader on that file's extent (raw sector reads,
+; so it works while a ver.1 writer ALLOC is
+; pending).  Missing / oversize is fatal
+; (fail_nofile on (cur_name10)).
+rd_open_desc:
+        call    rd_try_open_desc
         ret     nc
-        ld      hl, (rd_name10)
+        ld      hl, (cur_name10)
         jp      fail_nofile
-; rd_try_open10: HL = name10 -> carry set if missing.
-rd_try_open10:
-        ld      (rd_name10), hl
-        ld      de, NAMEBUF
-        ld      bc, 10
-        ldir
-        call    fs_begin
-        jr      c, rd_nofile
-        call    find_entry
-        jr      c, rd_nofile
-        ld      de, 10
+; rd_try_open_desc: carry set if absent / big.
+rd_try_open_desc:
+        ld      (rd_desc), hl
+        inc     hl
+        inc     hl
+        ld      a, (hl)                 ; exists?
+        or      a
+        jr      z, rd_nofile
+        ld      hl, (rd_desc)
+        ld      de, 30
+        add     hl, de
+        ld      a, (hl)                 ; big flag
+        or      a
+        jr      nz, rd_nofile
+        ld      hl, (rd_desc)
+        ld      a, (hl)
+        ld      (rd_drv), a
+        ld      de, 4
         add     hl, de
         ld      e, (hl)
         inc     hl
         ld      d, (hl)
         ld      (rd_rec), de
+        ld      (rd_start), de
         inc     hl
         ld      e, (hl)
         inc     hl
         ld      d, (hl)
         ld      (rd_remain), de
         ld      (rd_total), de
-        ld      hl, (rd_rec)
-        ld      (rd_start), hl
         ld      hl, 256
         ld      (rd_pos), hl
         xor     a
@@ -1165,7 +1413,7 @@ rd_getc:
         jr      c, rg_have
         ld      de, (rd_rec)
         ld      hl, SECBUF
-        ld      a, (fs_drv)
+        ld      a, (rd_drv)
         or      a
         jr      nz, rg_rd
         call    C_DREAD
@@ -1231,10 +1479,24 @@ rd_filepos:
         ret
 
 
-; wr_begin10: HL = name10, DE = load address.
-; carry = error, (wr_err): 1 no disk, 2 damaged index.
-wr_begin10:
+; wr_begin_desc: HL = destination descriptor,
+; DE = load address, (wr_expect) = exact size or
+; 0FFFFh when the streamed size is not known yet.
+; carry = error, (wr_err): 1 no disk, 2 damaged
+; index, 3 directory full, 4 disk full.
+; On a ver.1 volume this is FS2 ALLOC (exact size,
+; or reserve-max when unknown) with no-reuse, so
+; the old file stays readable until COMMIT;
+; between ALLOC and COMMIT no other FS2 service
+; may run and the PB must not be touched, which
+; is why every reader extent is resolved before
+; the writer begins.
+wr_begin_desc:
         ld      (wr_load), de
+        ld      de, wr_desc
+        ld      bc, 32
+        ldir
+        ld      hl, wr_desc + 14
         ld      de, wr_name
         ld      bc, 10
         ldir
@@ -1242,10 +1504,18 @@ wr_begin10:
         ld      (io_err), a
         ld      (wr_err), a
         ld      (wr_old_exists), a
+        ld      (wr_active), a
+        ld      a, (wr_desc)
+        ld      (wr_drv), a
         ld      hl, 0
         ld      (wr_total), hl
         ld      (wr_units), hl
         ld      (wr_pos), hl
+        ld      a, (wr_desc + 1)        ; ver.1?
+        or      a
+        jp      nz, wb_v1
+        ld      a, (wr_drv)
+        ld      (fs_drv), a
         call    fs_begin
         jp      c, wb_notosd
         ld      a, (fs_mode)
@@ -1256,7 +1526,7 @@ wr_begin10:
         ld      bc, 10
         ldir
         call    find_entry
-        jr      c, wb_reserve
+        jp      c, wb_reserve
         ld      a, 1
         ld      (wr_old_exists), a
         ld      de, 10
@@ -1273,7 +1543,7 @@ wr_begin10:
 wb_reserve:
         ld      a, (fs_mode)
         cp      1
-        jr      z, wb_fs1
+        jp      z, wb_fs1
         ; legacy: append at next-free
         call    dir_load0
         jp      c, wb_notosd
@@ -1284,7 +1554,7 @@ wb_reserve:
         ex      de, hl
         or      a
         sbc     hl, de
-        jr      nc, wb_cap
+        jp      nc, wb_cap
         ld      hl, 0
 wb_cap:
         ld      (wr_cap), hl
@@ -1314,7 +1584,7 @@ wb_scan:
         ld      hl, (wb_bestlen)
         or      a
         sbc     hl, de
-        jr      nc, wb_snx              ; best >= this
+        jp      nc, wb_snx              ; best >= this
         ld      (wb_bestlen), de
         ld      a, (wb_i)
         ld      (wb_best), a
@@ -1331,7 +1601,7 @@ wb_snx:
         ld      hl, (wb_bestlen)
         ld      a, h
         or      l
-        jr      z, wb_none
+        jp      z, wb_none
         ld      a, (wb_best)
         add     a, a
         add     a, a
@@ -1357,7 +1627,7 @@ wb_snx:
         ld      c, a
         ld      a, b
         sub     c                       ; extents after best
-        jr      z, wb_removed
+        jp      z, wb_removed
         add     a, a
         add     a, a
         ld      c, a
@@ -1372,8 +1642,8 @@ wb_removed:
         dec     a
         ld      (IDXBUF + 4), a
         call    idx_save
-        jr      c, wb_notosd
-        jr      wb_ok
+        jp      c, wb_notosd
+        jp      wb_ok
 wb_none:
         ld      hl, (fs_dstart)
         ld      (wr_start), hl
@@ -1384,6 +1654,58 @@ wb_ok:
         ld      a, 1
         ld      (wr_active), a
         or      a
+        ret
+wb_v1:
+        call    f2_pb_clear
+        ld      a, (wr_drv)
+        ld      (F2PB + F2_DRV), a
+        ld      hl, wr_desc + 14
+        ld      de, F2PB + F2_NAME
+        ld      bc, 16
+        ldir
+        ld      hl, wr_desc + 10
+        ld      de, F2PB + F2_DIR
+        ld      bc, 4
+        ldir
+        ld      hl, (wr_load)
+        ld      (F2PB + F2_LOAD), hl
+        ld      hl, (wr_expect)
+        ld      a, h
+        and     l
+        inc     a                       ; 0FFFFh = unknown
+        jp      z, wb_v1_max
+        ld      hl, (wr_expect)
+        ld      (F2PB + F2_SIZE), hl
+        ld      a, 1                    ; no-reuse
+        jr      wb_v1_alloc
+wb_v1_max:
+        ld      a, 3                    ; no-reuse+reserve-max
+wb_v1_alloc:
+        ld      (F2PB + F2_FLAG), a
+        rst     008h
+        db      054h                    ; FS2_ALLOC
+        jp      c, wb_full
+        ld      hl, (F2PB + F2_START)
+        ld      (wr_start), hl
+        ld      (wr_rec), hl
+        ld      hl, (wr_expect)
+        ld      a, h
+        and     l
+        inc     a
+        jp      z, wb_v1_capmax
+        call    units_of
+        ld      (wr_cap), hl
+        jp      wb_ok
+wb_v1_capmax:
+        ld      hl, (F2PB + F2_SIZE + 1) ; reserved sectors
+        ld      (wr_cap), hl
+        jp      wb_ok
+wb_full:
+        ld      a, 4
+        ld      (wr_err), a
+        ld      a, 1
+        ld      (io_err), a
+        scf
         ret
 wb_notosd:
         ld      a, 1
@@ -1434,7 +1756,7 @@ wr_flush:
         jr      nc, wp_full             ; reserve exhausted
         ld      de, (wr_rec)
         ld      hl, WRSEC
-        ld      a, (fs_drv)
+        ld      a, (wr_drv)
         or      a
         jr      nz, wf_rd
         call    C_DWRITE
@@ -1465,7 +1787,7 @@ wr_commit:
         ld      hl, (wr_pos)
         ld      a, h
         or      l
-        jr      z, wc_entry
+        jp      z, wc_entry
         ld      de, WRSEC
         add     hl, de
         ld      a, (wr_pos)
@@ -1483,6 +1805,11 @@ wc_pad:
         or      a
         jp      nz, wc_fail
 wc_entry:
+        ld      a, (wr_desc + 1)        ; ver.1?
+        or      a
+        jp      nz, wc_v1
+        ld      a, (wr_drv)
+        ld      (fs_drv), a
         call    fs_begin
         jp      c, wc_fail
         ld      hl, wr_name
@@ -1490,7 +1817,7 @@ wc_entry:
         ld      bc, 10
         ldir
         call    find_entry
-        jr      nc, wc_slot
+        jp      nc, wc_slot
         call    find_free
         jp      c, wc_dirfull
 wc_slot:
@@ -1517,15 +1844,15 @@ wc_slot:
         inc     hl
         ld      (hl), d
         call    dir_save_n
-        jr      c, wc_fail
+        jp      c, wc_fail
         xor     a
         ld      (wr_active), a          ; entry is live now
         ld      a, (fs_mode)
         cp      1
-        jr      z, wc_fs1
+        jp      z, wc_fs1
         ; legacy: advance next-free
         call    dir_load0
-        jr      c, wc_fail
+        jp      c, wc_fail
         ld      hl, (wr_start)
         ld      de, (wr_units)
         add     hl, de
@@ -1533,16 +1860,16 @@ wc_slot:
         xor     a
         ld      (dirblk), a
         call    dir_save_n
-        jr      c, wc_fail
-        jr      wc_done
+        jp      c, wc_fail
+        jp      wc_done
 wc_fs1:
         ld      a, (wr_old_exists)
         or      a
-        jr      z, wc_tail
+        jp      z, wc_tail
         ld      hl, (wr_old_size)
         ld      a, h
         or      l
-        jr      z, wc_tail
+        jp      z, wc_tail
         call    units_of
         ex      de, hl
         ld      hl, (wr_old_start)
@@ -1552,8 +1879,8 @@ wc_tail:
         ld      de, (wr_units)
         or      a
         sbc     hl, de
-        jr      z, wc_done
-        jr      c, wc_done
+        jp      z, wc_done
+        jp      c, wc_done
         ex      de, hl                  ; de = tail units
         ld      hl, (wr_start)
         push    de
@@ -1563,6 +1890,22 @@ wc_tail:
         call    fs_free_extent
 wc_done:
         call    flush_fd
+        xor     a
+        ld      (wr_active), a
+        or      a
+        ret
+wc_v1:
+        ; PB still holds the ALLOC pending state;
+        ; only size/load are read by COMMIT
+        ld      hl, (wr_total)
+        ld      (F2PB + F2_SIZE), hl
+        ld      hl, 0
+        ld      (F2PB + F2_SIZE + 2), hl
+        ld      hl, (wr_load)
+        ld      (F2PB + F2_LOAD), hl
+        rst     008h
+        db      055h                    ; FS2_COMMIT
+        jp      c, wc_fail
         xor     a
         ld      (wr_active), a
         or      a
@@ -1593,6 +1936,11 @@ wr_abort:
         ret     z
         xor     a
         ld      (wr_active), a
+        ld      a, (wr_desc + 1)        ; ver.1?
+        or      a
+        jp      nz, wa_v1
+        ld      a, (wr_drv)
+        ld      (fs_drv), a
         call    fs_begin
         ret     c
         ld      a, (fs_mode)
@@ -1606,6 +1954,18 @@ wr_abort:
         ld      hl, (wr_start)
         call    fs_free_extent
         jp      flush_fd
+wa_v1:
+        ; reclaim the ALLOC reservation by
+        ; recomputing the free index (DIRBUF..
+        ; WRSEC is the 1KB work buffer)
+        call    f2_pb_clear
+        ld      a, (wr_drv)
+        ld      (F2PB + F2_DRV), a
+        ld      hl, DIRBUF
+        ld      (F2PB + F2_PTR), hl
+        rst     008h
+        db      05eh                    ; FS2_REBUILD
+        ret
 
 
 ; ---------------------------------------------------------------
@@ -1731,6 +2091,45 @@ fail_ioerr:
         ld      hl, msg_ioerr
         call    C_PRTMSG
         ret
+fail_resolve:                           ; A = opp error,
+        ld      hl, arch_path           ; archive path
+        ld      (cur_path), hl
+        jr      fail_resolve_path
+fail_badname_desc:                      ; HL = descriptor
+        ld      de, 14
+        add     hl, de
+        ld      (cur_name10), hl
+        call    wr_abort
+        ld      sp, (err_sp)
+        ld      hl, (cur_name10)
+        call    f2_print_name16
+        ld      hl, msg_badname
+        call    C_PRTMSG
+        ret
+fail_resolve_path:                      ; A = opp error,
+                                        ; (cur_path) = path
+        ld      (fr_code), a
+        call    wr_abort
+        ld      sp, (err_sp)
+        ld      hl, (cur_path)
+        call    print_str
+        ld      a, (fr_code)
+        cp      1
+        ld      hl, msg_notosd2
+        jr      z, fr_prt
+        cp      3
+        ld      hl, msg_isdir
+        jr      z, fr_prt
+        cp      6
+        ld      hl, msg_notver1
+        jr      z, fr_prt
+        cp      7
+        ld      hl, msg_ioerr2
+        jr      z, fr_prt
+        ld      hl, msg_badname
+fr_prt:
+        call    C_PRTMSG
+        ret
 fail_write:
         call    wr_abort
         ld      sp, (err_sp)
@@ -1761,6 +2160,469 @@ fw_print:
         call    C_PRTMSG
         ret
 
+; ---------------------------------------------------------------
+; operand paths (FS1 ver.1 hierarchy + drive prefix)
+; ---------------------------------------------------------------
+; opp_resolve: HL = path text, A = default drive,
+; DE = descriptor (32 bytes):
+;   +0 drive, +1 ver.1 flag, +2 exists, +3 fs_mode
+;   (0/1/2 ver.0, 3 ver.1), +4 start, +6 size,
+;   +8 load, +10 parent directory LE32 (ver.1),
+;   +14 name16 (space padded; the first 10 bytes
+;   are the ver.0 name10), +30 big flag (start or
+;   size past 16 bits), +31 attr (ver.1).
+; A FD0:/RD0: prefix selects the drive; a bare or
+; relative path resolves in that drive's cwd on a
+; ver.1 volume (f2_path) and as a root name on a
+; ver.0 / legacy volume.  Carry set on error with
+; A = 1 no TOSD, 2 bad name/path, 3 directory,
+; 6 path on a ver.0 volume, 7 disk/corrupt.
+; An absent file is NOT an error: exists = 0 and
+; the parent/name fields name the would-be entry,
+; so the same descriptor serves readers and the
+; writer.  On ver.0 the fs1prog state for the
+; operand drive is left established.
+opp_resolve:
+        ld      (opp_text), hl
+        ld      (opp_desc), de
+        ld      (opp_def), a
+        ; zero the descriptor, space-pad the name
+        ex      de, hl
+        ld      b, 32
+        xor     a
+opp_z:
+        ld      (hl), a
+        inc     hl
+        djnz    opp_z
+        ld      hl, (opp_desc)
+        ld      de, 14
+        add     hl, de
+        ld      b, 16
+        ld      a, ' '
+opp_sp:
+        ld      (hl), a
+        inc     hl
+        djnz    opp_sp
+        ld      hl, (opp_text)
+        ld      a, (hl)
+        or      a
+        jp      z, opp_bad
+        call    opp_prefix              ; a = drive / carry
+        jp      c, opp_bad              ; unsupported device
+        ld      hl, (opp_desc)
+        ld      (hl), a                 ; +0 drive
+        call    f2_is_ver1              ; a = drive
+        jp      nc, opp_v1
+        ; --- ver.0 / legacy: root name only ---
+        ld      hl, (opp_text)
+        ld      a, (opp_pfx)
+        or      a
+        jp      z, opp_v0_root
+        ld      de, 4                   ; skip "FD0:"/"RD0:"
+        add     hl, de
+opp_v0_root:
+        ld      a, (hl)                 ; one leading slash
+        cp      '/'                     ; is the ver.0 root
+        jr      z, opp_v0_skip
+        cp      05ch
+        jr      nz, opp_v0_scan
+opp_v0_skip:
+        inc     hl
+opp_v0_scan:
+        ld      (opp_name), hl
+opp_v0_lp:
+        ld      a, (hl)
+        or      a
+        jp      z, opp_v0_go
+        cp      ' '
+        jp      z, opp_v0_go
+        cp      09h
+        jp      z, opp_v0_go
+        cp      '/'
+        jp      z, opp_notv1
+        cp      05ch
+        jp      z, opp_notv1
+        inc     hl
+        jr      opp_v0_lp
+opp_v0_go:
+        ld      hl, (opp_desc)
+        ld      a, (hl)
+        ld      (fs_drv), a
+        call    fs_begin
+        jp      c, opp_notosd
+        ld      hl, (opp_desc)
+        ld      de, 3
+        add     hl, de
+        ld      a, (fs_mode)
+        ld      (hl), a                 ; +3 mode
+        ld      hl, (opp_name)
+        call    parse_name              ; -> NAMEBUF
+        jp      c, opp_bad
+        ld      hl, NAMEBUF
+        ld      de, (opp_desc)
+        ld      bc, 14
+        ex      de, hl
+        add     hl, bc
+        ex      de, hl                  ; de = desc + 14
+        ld      bc, 10
+        ldir
+        call    find_entry
+        jp      c, opp_v0_absent
+        ; exists: entry at HL (in DIRBUF)
+        push    hl
+        ld      hl, (opp_desc)
+        inc     hl
+        inc     hl
+        ld      a, 1
+        ld      (hl), a                 ; +2 exists
+        pop     hl
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        push    hl
+        ld      hl, (opp_desc)
+        ld      bc, 4
+        add     hl, bc
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d                 ; +4 start
+        pop     hl
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        push    hl
+        ld      hl, (opp_desc)
+        ld      bc, 6
+        add     hl, bc
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d                 ; +6 size
+        pop     hl
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      hl, (opp_desc)
+        ld      bc, 8
+        add     hl, bc
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d                 ; +8 load
+opp_v0_absent:
+        or      a                       ; absent is not an
+        ret                             ; error (exists = 0)
+opp_v1:
+        ld      hl, (opp_desc)
+        inc     hl
+        ld      a, 1
+        ld      (hl), a                 ; +1 ver.1
+        inc     hl
+        inc     hl
+        ld      a, 3
+        ld      (hl), a                 ; +3 mode = ver.1
+        ; pre-validate components: FS2_PATH reports
+        ; a malformed component with the same A = 0
+        ; as an absent file, so length/character
+        ; errors must be caught here, not read as
+        ; "absent, ready to create"
+        ld      hl, (opp_text)
+        ld      a, (opp_pfx)
+        or      a
+        jr      z, opp_v1_val
+        ld      de, 4
+        add     hl, de
+opp_v1_val:
+        ld      c, 0                    ; component length
+opp_v1_vlp:
+        ld      a, (hl)
+        or      a
+        jr      z, opp_v1_go
+        cp      '/'
+        jr      z, opp_v1_sep
+        cp      05ch
+        jr      z, opp_v1_sep
+        cp      ':'
+        jp      z, opp_bad
+        cp      021h
+        jp      c, opp_bad
+        cp      07fh
+        jp      z, opp_bad
+        inc     c
+        ld      a, c
+        cp      17
+        jp      nc, opp_bad             ; component > 16
+        inc     hl
+        jr      opp_v1_vlp
+opp_v1_sep:
+        ld      c, 0
+        inc     hl
+        jr      opp_v1_vlp
+opp_v1_go:
+        ld      hl, (opp_desc)
+        ld      a, (hl)                 ; drive
+        ld      hl, (opp_text)
+        call    f2_path
+        jp      nc, opp_v1_have
+        or      a
+        jr      z, opp_v1_absent
+        cp      5                       ; exists + slash
+        jp      z, opp_isdir
+        jp      opp_ioerr               ; corrupt / no dir
+opp_v1_absent:
+        ld      a, (F2PB + F2_FLAG)
+        and     4                       ; trailing slash
+        jp      nz, opp_isdir
+        ; absent: parent/name still valid
+        call    opp_v1_fill
+        or      a
+        ret
+opp_v1_have:
+        ld      a, (F2PB + F2_FLAG)
+        and     6                       ; directory / slash
+        jp      nz, opp_isdir
+        call    opp_v1_fill
+        ld      hl, (opp_desc)
+        inc     hl
+        inc     hl
+        ld      a, 1
+        ld      (hl), a                 ; +2 exists
+        ld      hl, (F2PB + F2_START)
+        ex      de, hl
+        ld      hl, (opp_desc)
+        ld      bc, 4
+        add     hl, bc
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d                 ; +4 start
+        ld      hl, (F2PB + F2_SIZE)
+        ex      de, hl
+        ld      hl, (opp_desc)
+        ld      bc, 6
+        add     hl, bc
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d                 ; +6 size
+        ld      hl, (F2PB + F2_LOAD)
+        ex      de, hl
+        ld      hl, (opp_desc)
+        ld      bc, 8
+        add     hl, bc
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d                 ; +8 load
+        ; big flag: start/size high halves
+        ld      a, (F2PB + F2_START + 2)
+        ld      hl, F2PB + F2_START + 3
+        or      (hl)
+        ld      hl, F2PB + F2_SIZE + 2
+        or      (hl)
+        inc     hl
+        or      (hl)
+        jp      z, opp_v1_attr
+        ld      hl, (opp_desc)
+        ld      de, 30
+        add     hl, de
+        ld      a, 1
+        ld      (hl), a                 ; +30 big
+opp_v1_attr:
+        ld      a, (F2PB + F2_ATTR)
+        ld      hl, (opp_desc)
+        ld      de, 31
+        add     hl, de
+        ld      (hl), a                 ; +31 attr
+        or      a
+        ret
+; opp_v1_fill: PB drive/parent/name -> descriptor
+opp_v1_fill:
+        ld      a, (F2PB + F2_DRV)
+        ld      hl, (opp_desc)
+        ld      (hl), a
+        ld      hl, F2PB + F2_NAME
+        ld      de, (opp_desc)
+        ld      bc, 14
+        ex      de, hl
+        add     hl, bc
+        ex      de, hl
+        ld      bc, 16
+        ldir
+        ld      hl, F2PB + F2_DIR
+        ld      de, (opp_desc)
+        ld      bc, 10
+        ex      de, hl
+        add     hl, bc
+        ex      de, hl
+        ld      bc, 4
+        ldir
+        ret
+opp_bad:
+        ld      a, 2
+        scf
+        ret
+opp_notosd:
+        ld      a, 1
+        scf
+        ret
+opp_isdir:
+        ld      a, 3
+        scf
+        ret
+opp_notv1:
+        ld      a, 6
+        scf
+        ret
+opp_ioerr:
+        ld      a, 7
+        scf
+        ret
+; opp_prefix: (opp_text) -> A = drive, (opp_pfx) =
+; 1 when a FD0:/RD0: prefix is present.  Carry =
+; an unsupported XXn: device prefix (FD1:/HD0:
+; and friends are grammar-reserved, spec 3.7.2).
+opp_prefix:
+        xor     a
+        ld      (opp_pfx), a
+        ld      hl, (opp_text)
+        ld      a, (hl)
+        call    upcase
+        cp      'F'
+        jp      z, opp_p_fd
+        cp      'R'
+        jp      z, opp_p_rd
+        jr      opp_p_chk
+opp_p_fd:
+        inc     hl
+        ld      a, (hl)
+        call    upcase
+        cp      'D'
+        jp      nz, opp_p_chk
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jp      nz, opp_p_chk
+        inc     hl
+        ld      a, (hl)
+        cp      ':'
+        jp      nz, opp_p_chk
+        ld      a, 1
+        ld      (opp_pfx), a
+        xor     a                       ; FD = drive 0
+        ret
+opp_p_rd:
+        inc     hl
+        ld      a, (hl)
+        call    upcase
+        cp      'D'
+        jp      nz, opp_p_chk
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jp      nz, opp_p_chk
+        inc     hl
+        ld      a, (hl)
+        cp      ':'
+        jp      nz, opp_p_chk
+        ld      a, 1
+        ld      (opp_pfx), a
+        ld      a, 1                     ; RD = drive 1
+        ret
+opp_p_chk:
+        ; XXn: shape = unsupported device
+        ld      hl, (opp_text)
+        ld      a, (hl)
+        call    opp_isalpha
+        jp      c, opp_p_def
+        inc     hl
+        ld      a, (hl)
+        call    opp_isalpha
+        jp      c, opp_p_def
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jp      c, opp_p_def
+        cp      '9' + 1
+        jp      nc, opp_p_def
+        inc     hl
+        ld      a, (hl)
+        cp      ':'
+        jp      nz, opp_p_def
+        scf
+        ret
+opp_p_def:
+        ld      a, (opp_def)
+        or      a
+        ret
+opp_isalpha:                            ; carry = not A-Z/a-z
+        call    upcase
+        cp      'A'
+        ret     c
+        cp      'Z' + 1
+        ccf
+        ret
+; opp_copy_text: HL = text, DE = 64-byte buffer.
+; Copies one token (space/tab/NUL ends it, the
+; parse_name token rule).  Carry = empty / over
+; 63 characters.
+opp_copy_text:
+        ld      b, 63
+        ld      c, 0
+opp_ct_lp:
+        ld      a, (hl)
+        or      a
+        jp      z, opp_ct_end
+        cp      ' '
+        jp      z, opp_ct_end
+        cp      09h
+        jp      z, opp_ct_end
+        ld      (de), a
+        inc     hl
+        inc     de
+        inc     c
+        djnz    opp_ct_lp
+        ld      a, (hl)                 ; 64th char?
+        or      a
+        jp      z, opp_ct_end
+        cp      ' '
+        jp      z, opp_ct_end
+        cp      09h
+        jp      nz, opp_ct_bad
+opp_ct_end:
+        xor     a
+        ld      (de), a
+        ld      a, c
+        or      a
+        jp      z, opp_ct_bad
+        or      a
+        ret
+opp_ct_bad:
+        scf
+        ret
+; opp_name10_ok: HL = descriptor -> carry when the
+; basename does not fit the 10-char internal name
+; (archive member names and the like).
+opp_name10_ok:
+        ld      de, 14 + 10
+        add     hl, de
+        ld      b, 6
+opp_n10_lp:
+        ld      a, (hl)
+        cp      ' '
+        jp      nz, opp_n10_bad
+        inc     hl
+        djnz    opp_n10_lp
+        or      a
+        ret
+opp_n10_bad:
+        scf
+        ret
+opp_text:       dw      0
+opp_desc:       dw      0
+opp_name:       dw      0
+opp_def:        db      0
+opp_pfx:        db      0
+
 msg_verb_short: db      "-v", 0
 msg_verb_long:  db      "--verbose", 0
 msg_d0:         db      "-d0", 0
@@ -1771,6 +2633,11 @@ msg_usage:      db      "G 4000 [-v] [-d0|-d1] r ARCHIVE.A MEM.OBJ...", 13, 10
                 db      "G 4000 [-v] [-d0|-d1] x ARCHIVE.A [MEM...]", 13, 10
                 db      "G 4000 [-v] [-d0|-d1] d ARCHIVE.A MEM...", 13, 10, 0
 msg_notfound:   db      " NOT FOUND", 13, 10, 0
+msg_badname:    db      " BAD NAME", 13, 10, 0
+msg_isdir:      db      " IS A DIRECTORY", 13, 10, 0
+msg_notver1:    db      " NOT AN FS1 VER.1 VOLUME", 13, 10, 0
+msg_notosd2:    db      " NO TOSD DISK", 13, 10, 0
+msg_ioerr2:     db      " DISK ERROR", 13, 10, 0
 msg_badarc:     db      " BAD ARCHIVE", 13, 10, 0
 msg_badobj:     db      " BAD OBJECT", 13, 10, 0
 msg_nomember:   db      " NO MEMBER", 13, 10, 0
@@ -1818,7 +2685,22 @@ tok_ptr:        dw      0
 tok_start:      dw      0
 tok_cur:        dw      0
 ln_ptr:         dw      0
-rd_name10:      dw      0
+rd_desc:        dw      0
+rd_drv:         db      0
+sar_defdrv:     db      0
+ox_named:       db      0
+fr_code:        db      0
+cur_path:       dw      0
+bn_src:         dw      0
+wr_drv:         db      0
+wr_expect:      dw      0
+wr_desc:        ds      32
+ar_desc:        ds      32
+tmp_desc:       ds      32
+mem_desc:       ds      MAXMEM * 32
+arch_path:      ds      64
+mem_paths:      ds      MAXMEM * 64
+tmpbuf:         ds      16
 rd_rec:         dw      0
 rd_remain:      dw      0
 rd_pos:         dw      0
