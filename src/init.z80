@@ -88,9 +88,9 @@ lp_target equ   SCRIPTBUF + 533
 lp_below equ    SCRIPTBUF + 535
 lf_dst  equ     SCRIPTBUF + 537
 lf_cap  equ     SCRIPTBUF + 539
-rs_rec  equ     SCRIPTBUF + 541
-rs_dst  equ     SCRIPTBUF + 543
-rs_sec  equ     SCRIPTBUF + 545
+lp_entryov equ  SCRIPTBUF + 541 ; entry override saved
+                                ; across find_file (the FS
+                                ; services do not preserve ix)
 GTLED_SEAT equ  0e180h
 
 init_main:
@@ -423,6 +423,7 @@ nl_end:
 ; trampoline finishes the load and launches it.
 load_prog:
         ld      (lp_args), de
+        ld      (lp_entryov), ix ; find_file clobbers ix
         call    find_file       ; de=start bc=size hl=load
         ret     c
         ld      (lp_start), de
@@ -491,8 +492,7 @@ lp_large:
         ld      hl, (lp_below)
         sub     h               ; remaining sectors
         ld      (0e5f4h), a
-        push    ix
-        pop     hl
+        ld      hl, (lp_entryov)
         ld      a, h
         or      l
         jr      nz, lp_entry
