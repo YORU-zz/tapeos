@@ -1663,14 +1663,18 @@ fsm_save_name   equ     FSMSCR + 24
 
 ; ---------------------------------------------------------------
 ; svc_env: PATH/LIBPATH/cwd state (entry 31, RST 5Fh,
-; spec 3.7.4).  State block ENVST (80 bytes, work page
-; past SEQBUF): +0 "EV", +2 version 1, +3 flags,
-; +4 cwd drive 0 LE32 (0 = root), +8 cwd drive 1 LE32,
-; +12 PATH string (32, NUL-terminated), +44 LIBPATH
-; string (32).  Lazily initialised on first use (magic
-; check), so no boot code and a reset simply re-defaults.
+; spec 3.7.4).  Header block ENVST (work page past
+; SEQBUF): +0 "EV", +2 version (ENV_VER), +3 flags,
+; +4 cwd drive 0 LE32 (0 = root), +8 cwd drive 1 LE32.
+; The PATH/LIBPATH strings live in the ENV_PATH_CELL /
+; ENV_LIB_CELL cells (common.inc: ENVEXT 128-byte cells,
+; 127 chars, on X1/MZ-80B; the version-1 in-header
+; 32-byte cells, 31 chars, on PC-8801).  Lazily
+; initialised on first use (magic + version check; a
+; stale version re-defaults), so no boot code and a
+; reset simply re-defaults.
 ;   A = 0: HL = PATH string.  A = 1: set PATH from HL
-;     text (truncated to 31 chars).
+;     text (truncated to ENV_CAP chars).
 ;   A = 2/3: same for LIBPATH.
 ;   A = 4: B = drive (0/1) -> HL = cwd LE32 cell.
 ;   A = 5: B = drive, HL = LE32 source (0 = root).
@@ -1696,11 +1700,11 @@ svc_env:
         jr      nz, env_init
         inc     hl
         ld      a, (hl)
-        cp      1
+        cp      ENV_VER
         jr      z, env_ready
 env_init:
         ld      hl, ENVST
-        ld      b, 76
+        ld      b, ENV_CLR
         xor     a
 env_clr:
         ld      (hl), a
@@ -1711,13 +1715,15 @@ env_clr:
         inc     hl
         ld      (hl), 'V'
         inc     hl
-        ld      (hl), 1
+        ld      (hl), ENV_VER
         ld      hl, env_def_path
-        ld      de, ENVST + 12
-        ld      bc, 19
+        ld      de, ENV_PATH_CELL
+        ld      bc, 18          ; 17 chars + NUL; 19 here
         ldir                    ; hl now at env_def_lib
-        ld      de, ENVST + 44
-        ld      bc, 19
+                                ; (the old 19 ate the 'F'
+                                ; of the LIBPATH default)
+        ld      de, ENV_LIB_CELL
+        ld      bc, 18
         ldir
 env_ready:
         pop     af
@@ -1747,20 +1753,20 @@ env_bad:
         scf
         ret
 env_get_lib:
-        ld      hl, ENVST + 44
+        ld      hl, ENV_LIB_CELL
         jr      env_get_ret
 env_get_path:
-        ld      hl, ENVST + 12
+        ld      hl, ENV_PATH_CELL
 env_get_ret:
         or      a
         ret
 env_set_path:
-        ld      de, ENVST + 12
+        ld      de, ENV_PATH_CELL
         jr      env_set_str
 env_set_lib:
-        ld      de, ENVST + 44
+        ld      de, ENV_LIB_CELL
 env_set_str:                            ; hl = text, de = cell
-        ld      b, 31
+        ld      b, ENV_CAP
 env_ss_lp:
         ld      a, (hl)
         ld      (de), a

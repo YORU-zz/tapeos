@@ -51,12 +51,51 @@ I_NMADR         equ     35              ; name-reference service
                                         ; (defined failure).
 ARG_MAX         equ     8               ; max argv tokens (roadmap 82)
 ENVST           equ     IOCS_BASE + 0b0h ; PATH/LIBPATH/cwd state
-                                        ; block (80 bytes, spec
+                                        ; block header (spec
                                         ; 3.7.4): work page past
                                         ; SEQBUF, survives front
                                         ; restore / program return;
                                         ; lazily initialised by the
-                                        ; ENV service (magic check)
+                                        ; ENV service (magic check).
+                                        ; +0 "EV", +2 version,
+                                        ; +3 flags, +4/+8 cwd LE32
+                                        ; per drive.  The strings
+                                        ; live in ENVEXT (below),
+                                        ; not in the header block:
+                                        ; DIRBUF follows at once,
+                                        ; so the header cannot grow.
+        IF      DEFINED TARGET_PC88
+; PC-8801: the nucleus body envelope reaches into the
+; 0E000h page (spec 2.2), so there is no ENVEXT span;
+; the strings keep the version-1 in-header cells
+; (31 chars).  No PATH/LIBPATH consumer ships there.
+ENV_VER         equ     1
+ENV_PATH_CELL   equ     ENVST + 12
+ENV_LIB_CELL    equ     ENVST + 44
+ENV_CAP         equ     31              ; max chars, excl. NUL
+ENV_CLR         equ     76              ; init clear span
+        ELSE
+; ENVEXT: the first 256 bytes of the work page
+; (X1 0E000h, MZ 0C000h).  Everywhere else that span is
+; only a ceiling - STACKTOP / HIMEM / OUTMAX sit at its
+; base and the stack and heaps grow down from there,
+; SIGADDR / LASTCMD start at +256 - so it was the one
+; unallocated 256-byte span common to X1 and MZ-80B.
+; PATH cell 128 bytes, LIBPATH cell 128 bytes: device
+; descriptors (FD0:/BIN form) at ~9-12 chars an entry
+; plus ';' fit about ten entries, against three at the
+; old 31-char cap.  Consumers reach the strings only
+; through the ENV service pointer, so the move is
+; invisible to them; a version-1 state block found at
+; lazy init is re-defaulted (the kernel is only ever
+; replaced across a reboot, which re-defaults anyway).
+ENVEXT          equ     IOCS_BASE - 0400h
+ENV_VER         equ     2
+ENV_PATH_CELL   equ     ENVEXT
+ENV_LIB_CELL    equ     ENVEXT + 128
+ENV_CAP         equ     127             ; max chars, excl. NUL
+ENV_CLR         equ     12              ; header+cwd clear span
+        ENDIF
 SEQBUF          equ     IOCS_BASE + 080h ; TMSH ';' sequential
                                         ; execution: pending rest
                                         ; of line (48 bytes, work

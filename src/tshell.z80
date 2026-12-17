@@ -220,9 +220,7 @@ sl_goto:
         ld      (script_ptr), hl
         jr      script_loop
 sl_goto_bad:
-        ld      a, 1
-        ld      (last_code), a
-        ret
+        jp      bad_ret
 finish:
         ld      a, (last_code)
         call    set_exit_cell
@@ -392,6 +390,37 @@ el_or:
         ld      a, 2
         jr      el_cut
 el_semi:
+        ; A PATH= / LIBPATH= assignment segment keeps
+        ; its ';' entry separators (spec 3.7.4): the
+        ; assignment consumes the rest of the line.
+        ; Other segments split as before.  (The
+        ; `set PATH=...` form still splits at ';';
+        ; use the assignment form for multi-entry
+        ; values.)
+        push    hl              ; ';' position
+        ld      hl, (seg_start)
+        call    skip_sp
+        push    hl              ; name start
+        call    find_eq         ; carry: '=' in token
+        jr      nc, el_semi_split2
+        ld      (hl), 0         ; terminate the name
+        push    hl              ; '=' position
+        pop     de
+        pop     hl              ; name
+        push    de
+        push    hl
+        call    sys_env_fn      ; carry set = local name
+        pop     hl
+        pop     de
+        ld      a, '='
+        ld      (de), a         ; restore
+        jr      c, el_semi_split
+        pop     hl              ; ';' position
+        jr      el_next         ; literal ';': keep scanning
+el_semi_split2:
+        pop     hl              ; name start
+el_semi_split:
+        pop     hl              ; ';' position
         xor     a
 el_cut:
         ld      (seg_next_cond), a
@@ -505,9 +534,7 @@ rs_go:
         call    dispatch_cmd
         jp      finish_redir
 rs_redir_fail:
-        ld      a, 1
-        ld      (last_code), a
-        ret
+        jp      bad_ret
 dispatch_cmd:
         ; VAR=value ?
         ld      hl, (cmd_ptr)
@@ -887,23 +914,21 @@ do_echo:
         ld      hl, (arg_ptr)
         call    C_PRTMSG
         call    C_CRLF
-        xor     a
-        ld      (last_code), a
-        ret
+        jp      ok_ret
 do_true:
+ok_ret:                         ; shared success tail
         xor     a
         ld      (last_code), a
         ret
 do_false:
+bad_ret:                        ; shared failure tail
         ld      a, 1
         ld      (last_code), a
         ret
 do_help:
         ld      hl, msg_help
         call    C_PRTMSG
-        xor     a
-        ld      (last_code), a
-        ret
+        jp      ok_ret
 do_drv:
         ld      hl, (arg_ptr)
         ld      a, (hl)
@@ -913,21 +938,15 @@ do_drv:
         cp      2
         jr      nc, drv_bad
         ld      (CUR_DRV), a
-        xor     a
-        ld      (last_code), a
-        ret
+        jp      ok_ret
 drv_show:
         ld      a, (CUR_DRV)
         add     a, '0'
         call    C_CONOUT
         call    C_CRLF
-        xor     a
-        ld      (last_code), a
-        ret
+        jp      ok_ret
 drv_bad:
-        ld      a, 1
-        ld      (last_code), a
-        ret
+        jp      bad_ret
 
 ; sys_env_fn: hl = name -> a = ENV set function (1
 ; PATH / 3 LIBPATH), carry clear; carry set = local.
@@ -1023,9 +1042,7 @@ do_assign:
         jr      c, da_local
         rst     008h
         db      05fh                    ; ENV set PATH/LIBPATH
-        xor     a
-        ld      (last_code), a
-        ret
+        jp      ok_ret
 da_local:
         ld      de, valbuf
         ld      b, 16
@@ -1035,9 +1052,7 @@ da_local:
         ld      hl, (cmd_ptr)
         ld      de, valbuf
         call    env_set
-        xor     a
-        ld      (last_code), a
-        ret
+        jp      ok_ret
 do_set:
         ld      hl, (arg_ptr)
         ld      a, (hl)
@@ -1060,9 +1075,7 @@ set_noval:
         jr      c, ds_local
         rst     008h
         db      05fh                    ; ENV set PATH/LIBPATH
-        xor     a
-        ld      (last_code), a
-        ret
+        jp      ok_ret
 ds_local:
         ld      de, valbuf
         ld      b, 16
@@ -1070,9 +1083,7 @@ ds_local:
         ld      hl, (cmd_ptr)
         ld      de, valbuf
         call    env_set
-        xor     a
-        ld      (last_code), a
-        ret
+        jp      ok_ret
 set_list:
         ld      hl, envtab
         ld      b, 4
@@ -1099,9 +1110,7 @@ sl_next:
         add     hl, bc
         pop     bc
         djnz    sl_loop
-        xor     a
-        ld      (last_code), a
-        ret
+        jp      ok_ret
 
 ; ---------------------------------------------------------------
 do_external:
@@ -1899,9 +1908,7 @@ fc_none:
         ret
 
 syn_err:
-        ld      a, 1
-        ld      (last_code), a
-        ret
+        jp      bad_ret
 
 do_block:                               ; hl = '{'
         inc     hl
@@ -2030,15 +2037,11 @@ do_goto:
         jp      z, syn_err
         ld      a, 1
         ld      (goto_flag), a
-        xor     a
-        ld      (last_code), a
-        ret
+        jp      ok_ret
 do_break:
         ld      a, 1
         ld      (break_flag), a
-        xor     a
-        ld      (last_code), a
-        ret
+        jp      ok_ret
 
 ; ---------------------------------------------------------------
 ; Redirection and pipe.  parse_redir scans expbuf for
@@ -2246,16 +2249,12 @@ finish_redir:
         ret     z
         call    write_out
         ret     nc
-        ld      a, 1
-        ld      (last_code), a
-        ret
+        jp      bad_ret
 fr_broken:
         ld      hl, msg_redir
         call    C_PRTMSG
         call    C_CRLF
-        ld      a, 1
-        ld      (last_code), a
-        ret
+        jp      bad_ret
 
 cap_conout:                             ; A = char, keep regs
         push    hl

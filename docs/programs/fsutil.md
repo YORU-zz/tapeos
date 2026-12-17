@@ -56,8 +56,11 @@ g 4000 [-v] [0|1] lwhich NAME
   します（親チェーンから再構成します）。
 - `path [VALUE]`／`libpath [VALUE]`：PATH／LIBPATH を
   表示、または設定します（`;` 区切りのディレクトリパス列、
-  最大31文字。既定は `FD0:/BIN;RD0:/BIN` と
-  `FD0:/LIB;RD0:/LIB`）。
+  最大127文字。既定は `FD0:/BIN;RD0:/BIN` と
+  `FD0:/LIB;RD0:/LIB`）。ただし引数形式では引数バッファ
+  ARGBUF（64バイト）が先に効くため、実際に渡せる VALUE は
+  約40文字までです。上限近くまで設定する場合は TISH の
+  `PATH=...` 代入か TSCM の `(env-set ...)` を使います。
 - `which NAME`／`lwhich NAME`：裸の名前を PATH／LIBPATH
   検索規則（cwd → 各エントリ順）で探し、見つかった候補
   パスを表示します。

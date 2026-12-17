@@ -181,6 +181,20 @@ pl_ent_copy:
         inc     hl
         inc     de
         djnz    pl_ent_copy
+        ; entry longer than the 40-char candidate cap
+        ; (a PATH string may now run to 127 chars):
+        ; the candidate is truncated, but pl_ent_next
+        ; must still land on the real ';' / NUL, not
+        ; mid-entry, or the tail would be retried as
+        ; a bogus entry of its own.
+pl_ent_scan:
+        ld      a, (hl)
+        or      a
+        jp      z, pl_ent_done
+        cp      ';'
+        jp      z, pl_ent_done
+        inc     hl
+        jp      pl_ent_scan
 pl_ent_done:
         ld      (pl_ent_next), hl       ; at ';' or NUL
         xor     a

@@ -1,11 +1,6 @@
-; SHBODY.SCM - extended shell body (roadmap 88), loaded
-; by TSCMSH.  Startup: AUTO.SCM, AUTO.SH, then argument
-; script or command loop.  See docs/programs/tscmsh.md.
-; Arenas are small: two-letter internal names (symbol
-; names live in the string arena), globals for dispatch.
-; Public name: dialog-handler.  TSCM subset: no named
-; let, no cond; let with closure-call bindings is
-; broken, so lambda form is used where needed.
+; SHBODY.SCM - TSCMSH body (roadmap 88); see
+; docs/programs/tscmsh.md.  Two-letter internal names
+; (arena), lambda form (named let/cond unavailable).
 (gc-mode #t)
 (define av0 (command-line))
 (define ev (list (cons "PS1" "sh> ")))
@@ -25,17 +20,16 @@
 (define (es2 e k v) (if (null? e) (set! ev (cons (cons k v) ev)) (if (string=? (car (car e)) k) (set-cdr! (car e) v) (es2 (cdr e) k v))))
 (define (es k v) (if (pk k) (env-set k v) (es2 ev k v)))
 (define (ls2 xs ac) (gc) (if (null? xs) ac (ls2 (cdr xs) ((lambda (t) (if (or (null? t) (= (string-ref (car t) 0) 35)) ac (al ac (list t)))) (sh-split (car xs) 32)))))
-(define (ls s) (ls2 (sh-split s 59) (list)))
+; PATH=/LIBPATH= assignment keeps ';' separators (3.7.4)
+(define (pa s) ((lambda (i) (and i (or (pk (substring s 0 i)) (and (> i 4) (pk (substring s 4 i)))))) (sh-find s 61)))
+(define (ls s) (if (pa s) (ls2 (list s) (list)) (ls2 (sh-split s 59) (list))))
 (define (an2 xs i n) (if (null? xs) "" (if (= i n) (car xs) (an2 (cdr xs) (+ i 1) n))))
 (define (xp s) (if (or (string=? s "") (not (= (string-ref s 0) 36))) s (if (string=? s "$?") (number->string lc) (if (and (= (string-length s) 2) (> (string-ref s 1) 47) (< (string-ref s 1) 58)) (if (= (string-ref s 1) 48) (eg "0") (an2 sg 1 (- (string-ref s 1) 48))) (eg (substring s 1 (string-length s)))))))
 (define (xa ts) (if (null? ts) (list) (cons (xp (car ts)) (xa (cdr ts)))))
 (define (rs2 xs kp) (if (null? xs) (dp kp) (if (string=? (car xs) ">") (begin (set! re (car (cdr xs))) (set! ap #f) (rs2 (cdr (cdr xs)) kp)) (if (string=? (car xs) ">>") (begin (set! re (car (cdr xs))) (set! ap #t) (rs2 (cdr (cdr xs)) kp)) (if (string=? (car xs) "<") (begin (set! inf (car (cdr xs))) (rs2 (cdr (cdr xs)) kp)) (rs2 (cdr xs) (al kp (list (car xs)))))))))
 (define (rs ts) (set! re #f) (set! ap #f) (set! inf #f) (rs2 ts (list)))
-; dp: ei/eo/ea = effective redirect (explicit wins
-; over pipe ends pi/po); dw = external already wrote
-; eo via exec-program.  il loads only for read/sh.
-; dp is split into d1/d2: every SHBODY form
-; must fit the 384-byte autoload chunk.
+; dp split into d1/d2: every form must fit the
+; 384-byte autoload chunk.
 (define (d1 ts) (set! ei (or inf pi)) (set! eo (or re po)) (set! ea (if re ap #f)) (set! dw #f) (if (and ei (or (string=? (car ts) "read") (string=? (car ts) "sh"))) (set! il (if (file-exists? ei) (sh-split (file-read ei) 10) (list)))) (if eo (set! oa "")) (set! cm (car ts)) (set! ar (cdr ts)) (set! rd (or eo ei)))
 (define (d2 sa si s1 s2 s3 s4) ((lambda (cd) (if (and eo (not dw)) (file-write eo (string-append (if (and ea (file-exists? eo)) (file-read eo) "") oa))) (set! oa sa) (set! il si) (set! ei s1) (set! eo s2) (set! ea s3) (set! dw s4) cd) (b1)))
 (define (dp ts) (if (null? ts) 0 ((lambda (sa si s1 s2 s3 s4) (d1 ts) (d2 sa si s1 s2 s3 s4)) oa il ei eo ea dw)))

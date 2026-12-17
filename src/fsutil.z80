@@ -91,7 +91,7 @@ fu_drvset:
         ld      hl, msg_pathq
         call    C_PRTMSG
         ld      hl, pathbuf
-        ld      b, 47
+        ld      b, 127          ; full PATH/LIBPATH value
         call    C_GETLIN
         or      a
         ret     z
@@ -664,7 +664,10 @@ fa_nopath:
 fa_havepath:
         call    arg_nth
         ld      de, pathbuf
-        ld      b, 47
+        ld      b, 127          ; a full PATH/LIBPATH value
+                                ; (spec 3.7.4); the 64-byte
+                                ; ARGBUF still bounds what an
+                                ; argument launch can carry
         call    fu_copy
         ld      a, (da_idx)
         inc     a
@@ -735,9 +738,9 @@ fu_newdir:      dw      0
 fu_oldname:     ds      16
 fu_newname:     ds      16
 cmdbuf:         ds      9
-pathbuf:        ds      48
+pathbuf:        ds      128     ; PATH/LIBPATH value cap + NUL
 newbuf:         ds      48
-linebuf:        ds      40
+linebuf:        ds      8       ; drive answer only (b = 4)
 fu_cwdblk:      ds      4
 fu_parent:      dw      0
 fu_idx:         dw      0
