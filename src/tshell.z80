@@ -5,13 +5,17 @@
 ; resident seat 0xD600 (see tshellboot.z80) so child
 ; programs can load at 0x4000 and return here.
 ;
-; Seat limit: children that overwrite 0xD600-0xDF7F
-; (EPOOL-seat users such as SCED/KSCED/MCED, or a very
-; deep stack) break the return; that is the documented
-; shrink behaviour of the small shell. TSCMSH remains
-; the shell for those.  The seat grew 0xDE00 -> 0xDF80
-; for the PATH/LIBPATH consumer code (spec 3.7.4);
-; the stack top stays 0xE000.
+; Seat stash: before an external launch the whole seat
+; 0xc600-0xdf7f is copied aside (EMM reserved slot, or
+; GRAM tail token 'T' when there is no EMM; spec 2.4 /
+; 13.4) and restored by a trampoline on the child's
+; RET, so children that overwrite the seat at runtime
+; (TSCM arenas, the 0xd000 module seat) still return
+; here.  No stash under redirection hooks, or when
+; GRAM is held by another owner (JCON, RAMDISK
+; synthesis) and there is no EMM.  The seat grew
+; 0xDE00 -> 0xDF80 for the PATH/LIBPATH consumer code
+; (spec 3.7.4); the stack top stays 0xE000.
 ;
 ; Language (TSCMSH command-line subset):
 ;   cmd args...        external program (cwd root of
@@ -55,6 +59,13 @@ TRAMP   equ     0eb40h          ; seat-restore trampoline
 TR_DEPTH equ    0ebf0h
 TR_CODE equ     0ebf1h
 TR_SP   equ     0ebf2h          ; saved SP, 2 slots x 2B
+TR_SLOT equ     0ebf6h          ; per-depth stash slot, 4B:
+                                ; GRAM port lo/hi (hi = 0
+                                ; means EMM stash), seat
+                                ; checksum lo/hi (GRAM only)
+GRAMST  equ     0e6f0h          ; GRAM ownership cells (13.4)
+CAPSIZE equ     632             ; capture/feed buffer cap
+SCRSIZE equ     640             ; script file cap
 C_DWRITE equ    IOCS + 3 * 16
 C_RWRITE equ    IOCS + 3 * 25
 FW_ADDR equ     0e907h
@@ -63,6 +74,29 @@ FW_SEC  equ     0e90bh
 
 ; ---------------------------------------------------------------
 main:
+        ; Stale GRAM stash cleanup: owner 'T' with no
+        ; stash outstanding (depth 0) is a leftover from
+        ; a child session that never returned; release
+        ; it so GRAM consumers recover.  A nested TISH
+        ; runs at depth >= 1 (the outer stash is live)
+        ; and skips this.
+        ld      a, (TR_DEPTH)
+        or      a
+        jr      nz, main_go
+        call    gr_cells
+        ld      a, (GRAMST)
+        cp      'T'
+        jr      nz, main_go
+        ld      hl, GRAMST      ; force-free, hide plane
+        xor     a
+        ld      (hl), a
+        inc     hl
+        ld      (hl), a
+        inc     hl
+        ld      (hl), a
+        rst     008h
+        db      060h            ; DISP_GRAM hide
+main_go:
         call    C_ARGADR
         ld      (argbuf), hl
         ld      a, (hl)                 ; argc
@@ -103,7 +137,7 @@ script_mode:
         call    set_namebuf
         jp      c, no_exec
         ld      hl, scriptbuf
-        ld      bc, 768
+        ld      bc, SCRSIZE
         call    load_file               ; -> hl = size
         jp      c, no_exec
         ld      de, scriptbuf
@@ -211,7 +245,7 @@ interactive:
         call    set_namebuf
         jr      c, iloop
         ld      hl, scriptbuf
-        ld      bc, 768
+        ld      bc, SCRSIZE
         call    load_file
         jr      c, iloop
         ld      de, scriptbuf
@@ -1179,14 +1213,16 @@ call_hl:
 ; this shell's whole seat at runtime (TSCM arenas
 ; 0xc600-0xcfff plus the 0xd000 FS module seat), even though
 ; its load image ends below the seat. Before any external
-; launch, copy the seat to a reserved EMM slot (pages
-; 57-58, nested slot 59-60; spec 2.4) and plant a restore
+; launch, copy the seat aside and plant a restore
 ; trampoline in the debug stub stack area (0xeb40, below
 ; its 0xec00 stack top). The child RETs to the trampoline,
-; which restores the seat and jumps to ext_cont. Without
-; EMM (readback mismatch) or under redirection hooks
-; (capture buffers live in the seat) the old behaviour is
-; kept: seat-stomping children then end the TISH session.
+; which restores the seat and jumps to ext_cont.
+; Backing order: EMM first (reserved pages 57-58, nested
+; slot 59-60; spec 2.4), GRAM as the fallback when the EMM
+; readback fails, so a stock X1 without EMM still returns
+; from seat-stomping children (gram_stash below). Under
+; redirection hooks (capture buffers live in the seat) no
+; stash is taken and the old behaviour is kept.
 seat_stash:
         xor     a
         ld      (stash_flag), a
@@ -1201,9 +1237,12 @@ seat_stash:
         ld      de, TRAMP
         ld      bc, tramp_end - tramp_tmpl
         ldir
-        ; save SP for this depth
+        ; save SP for this depth (pre-adjusted past the
+        ; seat_stash return address)
         ld      hl, 0
         add     hl, sp
+        inc     hl
+        inc     hl
         ld      a, (TR_DEPTH)
         add     a, a
         ld      e, a
@@ -1215,6 +1254,11 @@ seat_stash:
         ld      (hl), e
         inc     hl
         ld      (hl), d
+        ; stash kind = EMM until the GRAM path proves
+        ; otherwise (slot port hi byte 0)
+        call    slot_ptr
+        inc     hl
+        ld      (hl), 0
         ; write seat to EMM slot
         call    stash_addr
         ld      hl, SEATSTART
@@ -1234,17 +1278,16 @@ ss_wr:  ld      a, (hl)
         ld      bc, 00d03h
 ss_vf:  in      a, (c)
         cp      (hl)
-        jr      nz, ss_fail
+        jr      nz, gram_stash
         inc     hl
         dec     e
         jr      nz, ss_vf
+ss_ok:
         ld      a, (TR_DEPTH)
         inc     a
         ld      (TR_DEPTH), a
         ld      a, 1
         ld      (stash_flag), a
-        ret
-ss_fail:
         ret
 ; stash_addr: point EMM at this depth's slot (page 57/59).
 stash_addr:
@@ -1260,17 +1303,194 @@ stash_addr:
         ld      a, 3            ; H
         out     (c), a
         ret
+; GRAM fallback stash (no EMM): acquire GRAM ownership
+; token 'T' by direct GRAMST cell arbitration (spec 13.4;
+; the GRAMSV image sits in the 0x9000 pool seat and cannot
+; be loaded here - the JCON/MDV/KSCED shape). Nested TISH
+; re-acquires by refcount. Held by another owner (JCON
+; 'J', RAMDISK synthesis 'R', ...) means no stash, the old
+; behaviour. On success the seat copy lives in the GRAM
+; tail (linear offsets 36096..49151, 6528B x 2 depths;
+; ports 0xcd00 / 0xe680) for the whole child run, so
+; cooperating GRAM consumers shrink while it runs (TSCM
+; overlay disk reload, CC NO GRAM, MDV/KSCED half-width).
+; The plane is hidden and the access bank fixed to 0
+; (turbo; the stock X1 screen-mode port reads 0xff and is
+; left alone). A readback check proves the plane is
+; there, and a 16-bit seat checksum stored in the slot
+; lets the trampoline verify before restoring, so a
+; legacy direct-draw child that scribbles on the plane
+; cannot make us restore a corrupted seat.
+gram_stash:
+        call    gr_cells
+        ld      a, (GRAMST)
+        or      a
+        jr      z, gs_take
+        cp      'T'
+        ret     nz              ; another owner: no stash
+        ld      hl, GRAMST + 1  ; nested: refcount +1
+        inc     (hl)
+        jr      gs_have
+gs_take:
+        ld      hl, GRAMST
+        ld      (hl), 'T'
+        inc     hl
+        ld      (hl), 1
+        inc     hl
+        ld      (hl), 0         ; not initialised
+gs_have:
+        xor     a
+        rst     008h
+        db      060h            ; DISP_GRAM hide
+        ld      bc, 01fd0h      ; access bank 0
+        in      a, (c)
+        cp      0ffh
+        jr      z, gs_bank
+        and     0efh
+        out     (c), a
+gs_bank:
+        ; 16-bit checksum of the seat -> slot
+        ld      hl, SEATSTART
+        ld      bc, SEATEND - SEATSTART
+        ld      de, 0
+gs_ck:  ld      a, (hl)
+        inc     hl
+        add     a, e
+        ld      e, a
+        jr      nc, gs_ckn
+        inc     d
+gs_ckn: dec     bc
+        ld      a, b
+        or      c
+        jr      nz, gs_ck
+        ; record port + checksum in the slot, then copy
+        ; the seat to the GRAM tail (DE = checksum here;
+        ; gram_port preserves it)
+        call    gram_port
+        push    bc
+        call    slot_ptr
+        pop     bc
+        ld      (hl), c
+        inc     hl
+        ld      (hl), b
+        inc     hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      hl, SEATSTART
+        ld      de, SEATEND - SEATSTART
+gs_wr:  ld      a, (hl)
+        out     (c), a
+        inc     hl
+        inc     bc
+        dec     de
+        ld      a, d
+        or      e
+        jr      nz, gs_wr
+        ; readback verify of the first 256 bytes
+        ; (GRAM presence proof; full integrity is the
+        ; trampoline checksum's job)
+        call    gram_port
+        ld      hl, SEATSTART
+        ld      e, 0            ; 256 bytes
+gs_vf:  in      a, (c)
+        cp      (hl)
+        jr      nz, gs_fail
+        inc     hl
+        inc     bc
+        dec     e
+        jr      nz, gs_vf
+        jp      ss_ok
+gs_fail:
+        call    gr_rel          ; release, no stash
+        ret
+; gr_cells: ensure the GRAMST signature is live (boot
+; garbage becomes free). Destroys A, HL.
+gr_cells:
+        ld      hl, GRAMST + 3
+        ld      a, (hl)
+        cp      'G'
+        jr      nz, grc_init
+        inc     hl
+        ld      a, (hl)
+        cp      'R'
+        ret     z
+grc_init:
+        xor     a
+        ld      hl, GRAMST
+        ld      b, 3
+grc_z:  ld      (hl), a
+        inc     hl
+        djnz    grc_z
+        ld      (hl), 'G'
+        inc     hl
+        ld      (hl), 'R'
+        ret
+; gr_rel: release one 'T' reference; at zero free the
+; plane and hide it (the GRAMSV release end state).
+; Destroys A, HL.
+gr_rel:
+        ld      hl, GRAMST
+        ld      a, (hl)
+        cp      'T'
+        ret     nz
+        inc     hl
+        dec     (hl)
+        ret     nz
+        dec     hl
+        xor     a
+        ld      (hl), a
+        inc     hl
+        inc     hl
+        ld      (hl), a
+        rst     008h
+        db      060h            ; DISP_GRAM hide
+        ret
+; slot_ptr: HL = this depth's stash slot
+; (TR_SLOT + depth*4). Destroys A.
+slot_ptr:
+        ld      a, (TR_DEPTH)
+        add     a, a
+        add     a, a
+        add     a, 0f6h         ; TR_SLOT low byte
+        ld      l, a
+        ld      h, 0ebh         ; TR_SLOT high byte
+        ret
+; gram_port: BC = GRAM port of this depth's tail slot
+; (0xcd00 depth 0, 0xe680 depth 1). Destroys A, HL.
+gram_port:
+        ld      a, (TR_DEPTH)
+        or      a
+        ld      bc, 0cd00h
+        ret     z
+        ld      bc, 0e680h
+        ret
 stash_flag:     db 0
-; Trampoline template, copied to TRAMP. All internal jumps
-; are absolute to TRAMP+offset. Entry: child RET (SP back
-; to the pre-launch value). Restores the seat, decrements
-; depth, restores SP, jumps to ext_cont.
+; Trampoline template, copied to TRAMP (must fit below
+; TR_DEPTH: 0xeb40..0xebef). Internal jumps are relative;
+; entry is the child's RET. Decrements depth, restores
+; the seat from EMM or GRAM by the slot kind byte, then
+; restores SP and jumps to ext_cont. The GRAM path first
+; re-verifies the checksum and only then touches the
+; seat; on mismatch the seat is left as the child left
+; it. Either way one 'T' reference is released and the
+; plane hidden. Only one stack push is used (0xebfe,
+; above the stash slots at 0xebf6..0xebfd).
 tramp_tmpl:
         ld      sp, 0ec00h
-        ld      a, (TR_DEPTH)
-        dec     a
-        ld      (TR_DEPTH), a
-        ; EMM address for depth a
+        ld      hl, TR_DEPTH
+        dec     (hl)
+        ld      a, (hl)
+        add     a, a
+        add     a, a
+        add     a, 0f6h         ; TR_SLOT low byte
+        ld      l, a
+        ld      h, 0ebh
+        inc     hl              ; slot port hi: 0 = EMM
+        ld      a, (hl)
+        or      a
+        jr      nz, tr_gram
+        ; EMM restore
         ld      bc, 00d00h
         xor     a
         out     (c), a
@@ -1291,23 +1511,97 @@ tr_rd:  in      a, (c)
         dec     de
         ld      a, d
         or      e
-        jp      nz, TRAMP + (tr_rd - tramp_tmpl)
-        ; restore SP for this depth
-        ld      a, (TR_DEPTH)
-        add     a, a
+        jr      nz, tr_rd
+        jr      tr_sp
+tr_gram:
+        ; HL = slot+1. Fix access bank 0 first (the
+        ; child may have switched it on turbo; the
+        ; stock port reads 0xff and is left alone).
+        ld      bc, 01fd0h
+        in      a, (c)
+        cp      0ffh
+        jr      z, tr_gb
+        and     0efh
+        out     (c), a
+tr_gb:  ld      b, (hl)         ; port hi
+        dec     hl
+        ld      c, (hl)         ; port lo; HL = slot
+        push    hl
+        ld      hl, SEATEND - SEATSTART
+        ld      de, 0
+tr_gck: in      a, (c)
+        inc     bc
+        add     a, e
         ld      e, a
-        ld      d, 0
-        ld      hl, TR_SP
-        add     hl, de
-        ld      e, (hl)
+        jr      nc, tr_gn
+        inc     d
+tr_gn:  dec     hl
+        ld      a, h
+        or      l
+        jr      nz, tr_gck
+        pop     hl              ; slot
         inc     hl
-        ld      d, (hl)
-        ex      de, hl
-        inc     hl              ; skip seat_stash return
         inc     hl
-        ld      sp, hl
+        ld      a, (hl)
+        cp      e
+        jr      nz, tr_gbad
+        inc     hl
+        ld      a, (hl)
+        cp      d
+        jr      nz, tr_gbad
+        dec     hl
+        dec     hl
+        dec     hl              ; slot
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)         ; BC = port
+        ld      hl, SEATSTART
+        ld      de, SEATEND - SEATSTART
+tr_grd: in      a, (c)
+        ld      (hl), a
+        inc     hl
+        inc     bc
+        dec     de
+        ld      a, d
+        or      e
+        jr      nz, tr_grd
+tr_gbad:
+        ; Release one 'T' reference and hide the plane.
+        ; The owner is assumed to still be 'T' (only a
+        ; GRAMST-cell-stomping child could change it;
+        ; freeing and hiding is the safe end state).
+        ld      hl, GRAMST + 1
+        dec     (hl)
+        jr      nz, tr_hide
+        xor     a
+        ld      (GRAMST), a
+        ld      (GRAMST + 2), a
+tr_hide:
+        ; Hide by direct palette writes (spec 2.11),
+        ; not DISP_GRAM: an RST call here would push
+        ; its frame over the stash slots below the
+        ; 0xec00 stack top and stomp the outer depth's
+        ; slot in the nested case.
+        xor     a
+        ld      bc, 01000h
+        out     (c), a
+        inc     b
+        out     (c), a
+        inc     b
+        out     (c), a
+tr_sp:
+        ld      a, (TR_DEPTH)
+        or      a
+        jr      z, tr_sp0
+        ld      hl, (TR_SP + 2)
+        jr      tr_sp1
+tr_sp0: ld      hl, (TR_SP)
+tr_sp1: ld      sp, hl
         jp      ext_cont
 tramp_end:
+        IF      tramp_end - tramp_tmpl > TR_DEPTH - TRAMP
+        .error  "trampoline exceeds stub stack area"
+        ENDIF
 
 ; set_namebuf: hl = name text -> NAMEBUF (10, space pad,
 ; uppercased). Carry = bad (empty / too long).
@@ -1753,7 +2047,7 @@ do_break:
 ; installs CONOUT capture (pipe_out or >) and/or
 ; KEYIN/GETLIN feeding (< or pipe-in) by patching the
 ; IOCS table entries; finish_redir restores them and
-; writes the capture.  Capture/feed buffers are 736B.
+; writes the capture.  Capture/feed buffers are CAPSIZE.
 ; A PATHRUN fallback cannot run under the hooks (the
 ; module seat overwrites this shell), so ext_pathrun
 ; drops them and marks redir_broken.
@@ -1860,7 +2154,7 @@ sr_in_file:
         call    set_namebuf
         ret     c
         ld      hl, inbuf
-        ld      bc, 736
+        ld      bc, CAPSIZE
         call    load_file               ; hl = size
         ret     c
         ld      de, inbuf
@@ -1882,7 +2176,7 @@ sr_capture:
         call    set_namebuf
         jr      c, sr_hooks
         ld      hl, capbuf
-        ld      bc, 736
+        ld      bc, CAPSIZE
         call    load_file
         jr      c, sr_hooks             ; no file: start empty
         ld      (cap_len), hl
@@ -1969,7 +2263,7 @@ cap_conout:                             ; A = char, keep regs
         push    bc
         push    af
         ld      hl, (cap_len)
-        ld      de, 736
+        ld      de, CAPSIZE
         or      a
         sbc     hl, de
         jr      nc, cc_full
@@ -2299,9 +2593,9 @@ valbuf:         ds 17
 linebuf:        ds 144
 expbuf:         ds 160
 envtab:         ds 4 * 26
-scriptbuf:      ds 769
-capbuf:         ds 736
-inbuf:          ds 736
+scriptbuf:      ds SCRSIZE + 1
+capbuf:         ds CAPSIZE
+inbuf:          ds CAPSIZE
 body_end:
         IF      body_end > SEATEND
         .error  "tshell body exceeds seat"
