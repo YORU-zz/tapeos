@@ -5,17 +5,18 @@
 FS1 ver.1 のデータディスクで、**単体では起動しません**
 （システムディスクは ver.0 のまま、§3.7.2）。UNI DISK や
 shell.d88 で起動してから差し替えて使います。空きは
-146 ブロック（約 36KB）あり、作業盤としても使えます。
+29 ブロック（約 7KB）あり、作業盤としても使えます。
 
 ## 配置
 
 | 場所 | 内容 |
 |---|---|
 | `/BIN` | TSCM、DIR、FSUTIL、CAT、GREP、WC、SED、AWK、MORE、LESS、DIFF、PATCH、RCS、TAR、COPY、REN、DEL、REBUILD、NEWFILE、TLINK、SAR、TMAKE、TOUCH、ECHO、TRUE、FALSE、DATE、TIME、CAL、TISH |
-| `/LIB` | CLIB.A／CLIB2.A（CC ライブラリアーカイブ）、STDIO.H、STRING.H、STDLIB.H、MATH.H、SCHEME.H、SCMLIB.H（MATHLIB.A／MATHLIB2.A／SCHEME.A は容量のため未収録。cc.d88／cc2.d88 参照） |
+| `/LIB` | .CFIO、.TSCMOVL（LIBPATH 結線済みオーバーレイ）、CLIB.A／CLIB2.A（CC ライブラリアーカイブ）、STDIO.H、STRING.H、STDLIB.H、MATH.H、SCHEME.H、SCMLIB.H（MATHLIB.A／MATHLIB2.A／SCHEME.A は容量のため未収録。cc.d88／cc2.d88 参照） |
+| `/ETC` | INITRC（起動スクリプト。init は `/ETC/INITRC` 優先、旧ルートへフォールバック） |
 | `/DOC` | INDEX.MD、GUIDE.MD、REF.MD、KANJI.MD |
 | `/SAMPLE` | SUM.AWK、RE.AWK、DATA.CSV、FRUIT.TXT、FIX.SED、VEG.TXT、KANJI.TXT、PAGE.TXT、HELLO.TSH |
-| ルート | PATHRUN、.SHELL（-x 実行後の前面復元用）、.FSMVEN、.FS2MOD、.FS2UTL、.CFIO、.EPOOL、.TSCMOVL、FILER.SCM、OBASE.SCM（ブートストラップ例外、§3.7.6） |
+| ルート | PATHRUN、.SHELL（-x 実行後の前面復元用）、.FSMVEN、.FS2MOD、.FS2UTL、.EPOOL、FILER.SCM、OBASE.SCM（ブートストラップ例外、§3.7.6） |
 
 ## 使い方
 
@@ -66,4 +67,4 @@ TMSH の `r 名前` はルートで見つからない場合に PATHRUN
 mtime が固定され、像がバイト再現可能になります
 （build.sh はこれで tools.d88 を生成しています）。
 
-CAT／MORE／LESS、GREP、WC、SED、AWK、WICS 系の CFIO ローダーは ver.1 ルートの `.CFIO` を FS2_PATH で解決して読み込みます。PATHRUN の `-x` 実行で CFIO 消費者を起動した場合も、復帰トランポリン（0xC700）と呼び出し側スタックの使用により、CFIO が PATHRUN 本体（0x9000席）を上書きしても正常に戻ります。ファイル指定は `FD0:/SAMPLE/FRUIT.TXT` のようなデバイス記述子が使えます。
+CAT／MORE／LESS、GREP、WC、SED、AWK、WICS 系の CFIO ローダーは ver.1 の `.CFIO` を FS2_PATH `/.CFIO` で解決して読み込み、ルートに無ければ `/LIB/.CFIO` へフォールバックします（本盤では `/LIB` 配置。旧ルート平置きも読めます）。TSCM の `.TSCMOVL` も同様に `/LIB` 配置です。PATHRUN の `-x` 実行で CFIO 消費者を起動した場合も、復帰トランポリン（0xC700）と呼び出し側スタックの使用により、CFIO が PATHRUN 本体（0x9000席）を上書きしても正常に戻ります。ファイル指定は `FD0:/SAMPLE/FRUIT.TXT` のようなデバイス記述子が使えます。

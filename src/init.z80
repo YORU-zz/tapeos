@@ -28,7 +28,8 @@
 ;      (resident loading is init's job; TMSH gl_boot then
 ;      reloads the same engine harmlessly, and an
 ;      extension shell gets line editing from the start);
-;   2. run the startup script INITRC (root of drive 0,
+;   2. run the startup script INITRC (/ETC/INITRC on a
+;      ver.1 volume first, else the root of drive 0;
 ;      at most 512 bytes; absent = defaults). Each line:
 ;        # comment / empty     skipped
 ;        SHELL=name            initial shell selection
@@ -62,6 +63,9 @@ C_CRLF  equ     IOCS + 3 * 4
 C_DREAD equ     IOCS + 3 * 15
 C_RREAD equ     IOCS + 3 * 24
 C_MINIT equ     IOCS + 3 * 17   ; memory pool init (hl=blocks)
+C_MINFO equ     IOCS + 3 * 31   ; media descriptor
+DIRBUF  equ     0e500h
+FSMPB   equ     0e9c0h          ; FSMOD parameter block
 NAMEBUF equ     0e358h
 CUR_DRV equ     0e904h          ; shared cell cur_drv
 FS_DRV  equ     0e932h          ; fs layer drive cell (fs_begin
@@ -105,9 +109,7 @@ init_main:
         or      a
         call    z, load_gtledit ; first entry only
         ; read INITRC (absent = defaults)
-        ld      hl, name_initrc
-        call    set_namebuf
-        call    load_scriptbuf  ; hl = size, carry = absent
+        call    load_initrc     ; hl = size, carry = absent
         jp      c, finish_script
         ld      de, SCRIPTBUF
         add     hl, de
@@ -543,6 +545,59 @@ tr_fail:
         ret                     ; nucleus monitor
 tramp_end:
 
+; load_initrc: INITRC -> SCRIPTBUF, cap 512, hl = size.
+; Standard placement is /ETC/INITRC (spec 3.7.6): on a
+; ver.1 volume that path is tried first through FS2_PATH,
+; and the legacy root INITRC is the fallback, so old
+; flat disks keep working.  The MINFO gate keeps a ver.0
+; boot disk from provoking an FSMOD module load (and the
+; EPOOL eviction that would come with it) for nothing.
+load_initrc:
+        xor     a                       ; drive 0
+        ld      hl, DIRBUF
+        call    C_MINFO
+        jr      c, li_root
+        ld      a, (DIRBUF + 4)
+        cp      3
+        jr      nz, li_root             ; not FS1 ver.1
+        ld      a, (DIRBUF + 14)
+        and     2
+        jr      z, li_root
+        ld      hl, FSMPB
+        ld      b, 64
+        xor     a
+li_clr:
+        ld      (hl), a
+        inc     hl
+        djnz    li_clr
+        ld      hl, path_etc_initrc
+        ld      (FSMPB + 36), hl        ; PB path pointer
+        rst     008h
+        db      059h                    ; FS2_PATH
+        jr      c, li_root
+        ld      a, (FSMPB + 1)
+        and     2
+        jr      nz, li_root             ; a directory
+        ld      hl, (FSMPB + 28)
+        ld      a, h
+        or      l
+        jr      nz, li_root             ; over 64 KB
+        ld      bc, (FSMPB + 26)        ; size
+        ld      hl, 512
+        or      a
+        sbc     hl, bc
+        jr      c, li_root              ; over the cap
+        ld      de, (FSMPB + 22)        ; start record
+        ld      hl, SCRIPTBUF
+        push    bc
+        call    read_sectors
+        pop     hl                      ; size
+        ret
+li_root:
+        ld      hl, name_initrc
+        call    set_namebuf
+        jp      load_scriptbuf
+
 ; load_scriptbuf: NAMEBUF set -> SCRIPTBUF, cap 512.
 load_scriptbuf:
         ld      hl, SCRIPTBUF
@@ -623,6 +678,8 @@ rs_go:
 kw_shell:       db      "SHELL="
 kw_pool:        db      "POOL"
 name_initrc:    db      "INITRC", 0
+path_etc_initrc:
+        db      "/ETC/INITRC", 0
 name_shell:     db      ".SHELL", 0
 name_tmsh:      db      "TMSH", 0
 name_gtledit:   db      ".GTLEDIT", 0

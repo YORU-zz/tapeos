@@ -1992,19 +1992,21 @@ python3 tools/putfiles build/uni3.d88 --fs1 \
 # Standard directory layout disk (2026-12-17): images/tools.d88
 # is an FS1 ver.1 data disk (not bootable; system disks stay
 # ver.0, spec 3.7.2/3.7.6) carrying the standard layout:
-# /BIN commands, /LIB library archive + headers, /DOC docs,
-# /SAMPLE samples.  Root keeps only the bootstrap exceptions
-# (PATHRUN, .SHELL for front restore after -x, .FSMVEN/
-# .FS2MOD/.FS2UTL, .CFIO, .EPOOL, .TSCMOVL + FILER.SCM/
-# OBASE.SCM) that consumers still load from the root.
+# /BIN commands, /LIB library archive + headers + the
+# LIBPATH-wired overlays (.CFIO/.TSCMOVL, spec 3.7.6),
+# /ETC/INITRC, /DOC docs, /SAMPLE samples.  Root keeps
+# only the bootstrap exceptions (PATHRUN, .SHELL for
+# front restore after -x, .FSMVEN/.FS2MOD/.FS2UTL,
+# .EPOOL + FILER.SCM/OBASE.SCM scripts).
 # TSCM itself is a /BIN command (PATH finds it); its
-# overlay and the .SCM scripts stay root exceptions.  Boot from a UNI disk, swap this
+# overlay is in /LIB and the .SCM scripts stay root
+# exceptions.  Boot from a UNI disk, swap this
 # in as FD0:, and the default PATH=FD0:/BIN;RD0:/BIN finds
 # the commands.  SOURCE_DATE_EPOCH pins every mtime so the
 # image is byte-reproducible.
 python3 tools/mkd88 build/bootstub.bin build/tools.d88 0x2000 0x2000 full tp=1c
 SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/tools.d88 --label=TOOLS --force
-for d in BIN LIB DOC SAMPLE; do
+for d in BIN LIB ETC DOC SAMPLE; do
     SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 mkdir build/tools.d88 /$d
 done
 while read -r host dest load; do
@@ -2016,10 +2018,11 @@ build/shell-front.bin /.SHELL 0x4000
 build/fsmven.bin /.FSMVEN 0xefa0
 build/fs2mod.bin /.FS2MOD 0xd000
 build/fs2utl.bin /.FS2UTL 0xd000
-build/cfio.bin /.CFIO 0x9000
+build/cfio.bin /LIB/.CFIO 0x9000
 build/epool.bin /.EPOOL 0xd000
 build/tscm.bin /BIN/TSCM 0x4000
-build/tscmovl.bin /.TSCMOVL 0
+build/tscmovl.bin /LIB/.TSCMOVL 0
+src/INITRC /ETC/INITRC 0
 src/filer.scm /FILER.SCM 0
 src/obase.scm /OBASE.SCM 0
 build/dir.bin /BIN/DIR 0x4000
