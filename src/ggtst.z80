@@ -1,0 +1,448 @@
+; ggtst.z80 - GGTST: proof program for the GGDRV
+; game graphics library (src/ggdrv.inc, queue
+; q-20261217-093010-071).  TOSD program, load
+; 0x4000, X1 only.
+;
+; No argument: draws the novel ep.20 layout shape
+; (30x25 game area + 10x25 score area on the
+; 40x25 / 320x200 screen) through the double
+; buffer - a full flip, then a one-cell change
+; flipped differentially - and returns.
+; TEST: self-test of the differential redraw
+; counts, rectangle fill/clipping, display-list
+; expansion, out-of-bounds rejection and the
+; PCG_DEF defined failure, with an evidence
+; block at 0xE680 "GGT1" (match3's shape):
+;   +4 fail count, +5 group flags,
+;   +6 flip1 (full 40x25) lo/hi, +8 flip2 (no
+;   change), +10 flip3 (one cell), +12 fill flip,
+;   +14 dlist cells placed, +16 dlist flip,
+;   +18 out-of-bounds rejections, +19 PCG_DEF
+;   carry (1 = defined failure), +20 PCG_INFO
+;   flags, +21 text flip, +23 clipped-fill flip.
+; -V prints the banner only.  Argument form runs
+; to completion with no interactive input (82).
+;
+; The double buffer lives at 0x6000 (4*40*25 =
+; 4000 bytes of work RAM), outside the program
+; image, as other proof programs do.
+;
+; Assemble from the tapeos/ directory.
+
+IOCS_BASE       equ     0e400h
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+C_ARGADR        equ     IOCS_BASE + 3 * 32
+SYS_DISP_INFO   equ     061h
+SYS_DISP_MODE   equ     062h
+EVID            equ     0e680h
+GG_BUF          equ     06000h
+
+        org     04000h
+        jp      gg_main
+
+        include "src/arglib.inc"
+        include "src/veropt.inc"
+        include "src/ggdrv.inc"
+
+gg_main:
+        call    ver_check               ; -V/--version?
+        ret     c                       ; banner only
+        call    get_argc
+        or      a
+        jp      z, gg_demo
+        cp      1
+        jr      nz, gg_usage
+        xor     a
+        call    arg_nth                 ; hl = argv[0]
+        ld      de, word_test
+        call    vc_eq                   ; (veropt.inc)
+        jp      z, gg_test
+        xor     a
+        call    arg_nth
+        ld      de, word_test_lc
+        call    vc_eq
+        jp      z, gg_test
+gg_usage:
+        ld      hl, msg_usage
+        call    C_PRTMSG
+        ld      a, 1
+        jp      set_exit
+word_test:      db      "TEST", 0
+word_test_lc:   db      "test", 0
+msg_usage:      db      "USAGE: GGTST [TEST]", 13, 10, 0
+msg_banner:     db      "GGTST - GGDRV GAME GRAPHICS PROOF", 13, 10, 0
+
+; set_exit: a = exit code -> ARGBUF+63, then ret.
+set_exit:
+        push    af
+        call    C_ARGADR
+        ld      de, 63
+        add     hl, de
+        pop     af
+        ld      (hl), a
+        ret
+
+; force40: remember nothing, force 40 columns
+; (320x200), as MATCH3's setup_screen does.
+force40:
+        rst     008h
+        db      SYS_DISP_INFO           ; b = columns
+        ld      a, b
+        cp      40
+        ret     z
+        ld      a, 40
+        rst     008h
+        db      SYS_DISP_MODE
+        ret
+
+; init_full: 40x25 at origin, buffer GG_BUF.
+init_full:
+        ld      bc, 40 * 256 + 25       ; b=w, c=h
+        ld      de, 0                   ; origin (0,0)
+        ld      hl, GG_BUF
+        jp      gg_init
+
+; ---------------------------------------------------------------
+; Demo: ep.20 layout shape, full flip + 1-cell flip
+; ---------------------------------------------------------------
+gg_demo:
+        call    force40
+        call    init_full
+        ; game-area border (30x25) and score area
+        ld      de, 0                   ; (0,0)
+        ld      bc, 30 * 256 + 1
+        ld      l, '-'                  ; gg_fill: L=char
+        ld      h, 6
+        call    gg_fill
+        ld      de, 24                   ; (0,24)
+        ld      bc, 30 * 256 + 1
+        ld      l, '-'
+        ld      h, 6
+        call    gg_fill
+        ld      de, 30 * 256 + 0        ; (30,0) divider
+        ld      bc, 1 * 256 + 25
+        ld      l, '|'
+        ld      h, 6
+        call    gg_fill
+        ld      de, 2 * 256 + 2         ; (2,2)
+        ld      c, 7
+        ld      hl, msg_demo_title
+        call    gg_text
+        ld      de, 2 * 256 + 4
+        ld      c, 5
+        ld      hl, msg_demo_sub
+        call    gg_text
+        ld      hl, demo_dlist
+        call    gg_dlist
+        ld      de, 32 * 256 + 1        ; score area
+        ld      c, 7
+        ld      hl, msg_score
+        call    gg_text
+        ld      de, 32 * 256 + 3
+        ld      c, 6
+        ld      hl, msg_score_n
+        call    gg_text
+        call    gg_vsync
+        call    gg_flip                 ; full redraw
+        ; one-cell change: differential flip
+        ld      de, 15 * 256 + 12
+        ld      a, '@'
+        ld      c, 7
+        call    gg_put
+        call    gg_vsync
+        call    gg_flip                 ; 1 cell
+        xor     a
+        jp      set_exit
+msg_demo_title: db      "GGDRV DEMO", 0
+msg_demo_sub:   db      "DOUBLE BUFFER + DIFF FLIP", 0
+msg_score:      db      "SCORE", 0
+msg_score_n:    db      "00100", 0
+demo_dlist:
+        db      4, 8, 6, 3, 4           ; x,y,n,m,attr
+        dw      demo_pat
+        db      0feh, 0, 1, 1, 7        ; skipped entry
+        dw      demo_pat
+        db      20, 18, 6, 3, 2
+        dw      demo_pat
+        db      0ffh
+demo_pat:
+        db      "/----\\"
+        db      "| GG |"
+        db      "\\----/"
+
+; ---------------------------------------------------------------
+; Self-test
+; ---------------------------------------------------------------
+gg_test:
+        call    force40
+        ld      hl, EVID
+        ld      (hl), 'G'
+        inc     hl
+        ld      (hl), 'G'
+        inc     hl
+        ld      (hl), 'T'
+        inc     hl
+        ld      (hl), '1'
+        inc     hl
+        ld      (hl), 0                 ; +4 fail count
+        inc     hl
+        ld      (hl), 0                 ; +5 group flags
+        ; group 1: init + full flip = 1000
+        call    init_full
+        jr      c, t1_fail
+        call    gg_flip
+        ld      (EVID + 6), hl
+        ld      de, 1000
+        call    expect_hl
+        jr      c, t1_fail
+        ld      a, 1
+        call    t_flag
+        jr      t2
+t1_fail:
+        call    t_fail
+t2:
+        ; group 2: no-change flip = 0, one cell = 1,
+        ; same cell again = 0
+        call    gg_flip
+        ld      (EVID + 8), hl
+        ld      de, 0
+        call    expect_hl
+        jr      c, t2_fail
+        ld      de, 5 * 256 + 5
+        ld      a, 'A'
+        ld      c, 7
+        call    gg_put
+        jr      c, t2_fail
+        call    gg_flip
+        ld      (EVID + 10), hl
+        ld      de, 1
+        call    expect_hl
+        jr      c, t2_fail
+        ld      de, 5 * 256 + 5
+        ld      a, 'A'
+        ld      c, 7
+        call    gg_put
+        call    gg_flip
+        ld      de, 0
+        call    expect_hl
+        jr      c, t2_fail
+        ld      a, 2
+        call    t_flag
+        jr      t3
+t2_fail:
+        call    t_fail
+t3:
+        ; group 3: rectangle fill 10x5 -> flip 50
+        ld      de, 10 * 256 + 10
+        ld      bc, 10 * 256 + 5
+        ld      l, '#'
+        ld      h, 2
+        call    gg_fill
+        jr      c, t3_fail
+        call    gg_flip
+        ld      (EVID + 12), hl
+        ld      de, 50
+        call    expect_hl
+        jr      c, t3_fail
+        ld      a, 3
+        call    t_flag
+        jr      t4
+t3_fail:
+        call    t_fail
+t4:
+        ; group 4: display list (FE skip, FF end)
+        ld      hl, test_dlist
+        call    gg_dlist
+        jr      c, t4_fail
+        ld      (EVID + 14), hl
+        ld      de, 15
+        call    expect_hl
+        jr      c, t4_fail
+        call    gg_flip
+        ld      (EVID + 16), hl
+        ld      de, 15
+        call    expect_hl
+        jr      c, t4_fail
+        ld      a, 4
+        call    t_flag
+        jr      t5
+t4_fail:
+        call    t_fail
+t5:
+        ; group 5: gg_text 5 chars -> flip 5
+        ld      de, 0
+        ld      c, 7
+        ld      hl, msg_five
+        call    gg_text
+        jr      c, t5_fail
+        call    gg_flip
+        ld      (EVID + 21), hl
+        ld      de, 5
+        call    expect_hl
+        jr      c, t5_fail
+        ld      a, 5
+        call    t_flag
+        jr      t6
+t5_fail:
+        call    t_fail
+msg_five:       db      "GGTST", 0
+t6:
+        ; group 6: out-of-bounds rejections (6) and
+        ; state intact after a bad gg_init (flip 0)
+        xor     a
+        ld      (oob_n), a
+        ld      de, 40 * 256 + 0
+        ld      a, 'X'
+        ld      c, 7
+        call    gg_put
+        call    oob_count
+        ld      de, 0 * 256 + 25
+        ld      a, 'X'
+        ld      c, 7
+        call    gg_put
+        call    oob_count
+        ld      de, 255 * 256 + 255
+        ld      a, 'X'
+        ld      c, 7
+        call    gg_put
+        call    oob_count
+        ld      de, 40 * 256 + 0
+        ld      bc, 2 * 256 + 2
+        ld      l, 'X'
+        ld      h, 7
+        call    gg_fill
+        call    oob_count
+        ld      de, 0
+        ld      bc, 0 * 256 + 2         ; zero width
+        ld      l, 'X'
+        ld      h, 7
+        call    gg_fill
+        call    oob_count
+        ld      bc, 41 * 256 + 25       ; bad width
+        ld      de, 0
+        ld      hl, GG_BUF
+        call    gg_init
+        call    oob_count
+        ld      a, (oob_n)
+        ld      (EVID + 18), a
+        cp      6
+        jr      nz, t6_fail
+        call    gg_flip                 ; state intact?
+        ld      de, 0
+        call    expect_hl
+        jr      c, t6_fail
+        ld      a, 6
+        call    t_flag
+        jr      t7
+t6_fail:
+        call    t_fail
+t7:
+        ; group 7: PCG_INFO recorded, PCG_DEF carry
+        ; recorded honestly (defined failure = 1 on
+        ; the stock X1; not a failure either way),
+        ; gg_vsync returns.
+        call    gg_pcg_info
+        ld      (EVID + 20), a
+        ld      a, 0a0h
+        ld      hl, test_glyph
+        call    gg_pcg_def
+        ld      a, 0
+        jr      nc, t7_def_ok
+        ld      a, 1
+t7_def_ok:
+        ld      (EVID + 19), a
+        call    gg_vsync
+        ld      a, 7
+        call    t_flag
+t8:
+        ; group 8: clipped fill (38,23,10,10) -> 2x2
+        ld      de, 38 * 256 + 23
+        ld      bc, 10 * 256 + 10
+        ld      l, '+'
+        ld      h, 3
+        call    gg_fill
+        jr      c, t8_fail
+        call    gg_flip
+        ld      (EVID + 23), hl
+        ld      de, 4
+        call    expect_hl
+        jr      c, t8_fail
+        ld      a, 8
+        call    t_flag
+        jr      t_done
+t8_fail:
+        call    t_fail
+t_done:
+        ld      a, (EVID + 4)
+        or      a
+        jr      nz, t_report_fail
+        ld      de, 5 * 256 + 24
+        ld      c, 6 + 8
+        ld      hl, msg_tpass
+        call    gg_text
+        call    gg_flip
+        xor     a
+        jp      set_exit
+t_report_fail:
+        ld      de, 5 * 256 + 24
+        ld      c, 2 + 8
+        ld      hl, msg_tfail
+        call    gg_text
+        call    gg_flip
+        ld      a, 1
+        jp      set_exit
+msg_tpass:      db      "GGTST TEST PASS", 0
+msg_tfail:      db      "GGTST TEST FAIL", 0
+test_dlist:
+        db      30, 20, 4, 3, 6
+        dw      test_pat
+        db      0feh, 0, 1, 1, 7        ; skipped
+        dw      test_pat
+        db      0, 24, 3, 1, 5
+        dw      test_pat2
+        db      0ffh
+test_pat:       db      "ABCDEFGHIJKL"
+test_pat2:      db      "XYZ"
+test_glyph:     db      0ffh, 081h, 081h, 081h
+                db      081h, 081h, 081h, 0ffh
+oob_n:          db      0
+
+; oob_count: increment (oob_n) when carry set.
+oob_count:
+        ret     nc
+        ld      hl, oob_n
+        inc     (hl)
+        ret
+
+; expect_hl: HL == DE ? carry clear : carry set.
+; Preserves HL/DE.
+expect_hl:
+        ld      a, h
+        cp      d
+        jr      nz, eh_bad
+        ld      a, l
+        cp      e
+        jr      nz, eh_bad
+        or      a
+        ret
+eh_bad:
+        scf
+        ret
+
+t_flag:                                 ; a = group number
+        ld      b, a
+        ld      a, 1
+t_flag_shift:
+        dec     b
+        jr      z, t_flag_set
+        add     a, a
+        jr      t_flag_shift
+t_flag_set:
+        ld      hl, EVID + 5
+        or      (hl)
+        ld      (hl), a
+        ret
+t_fail:
+        ld      hl, EVID + 4
+        inc     (hl)
+        ret

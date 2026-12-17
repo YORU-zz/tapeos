@@ -149,6 +149,7 @@ tools-disk.md の既知の問題を参照）。
 | GWDRV / GWTST | GWDRV（0x9000 プール席モジュール）/ GWTST（0x4000） | GWDRV は単体で完結（付随ファイル依存なし）。GWTST は GWDRV を先に読み込む必要がある。GWDRV は .SCMCORE / .CFIO / .EDIS と同席で排他。GWDRV は uni3.d88 と shell.d88 に収録（GWTST は 2026-12-17 に TISH 拡大の容量都合で uni3.d88 から外し、shell.d88 のみ） |
 | GRAMSV / GRMTST | GRAMSV（0x9000 プール席モジュール）/ GRMTST（0x4000） | GRAMSV は単体で完結。GRMTST は GRAMSV を先に読み込む必要がある。GWDRV / .SCMCORE / .CFIO / .EDIS と同席で排他（所有状態はワークページに残る）。fd.d88 に収録（2026-12-17 に uni3.d88 から移動）（shell.d88 は満杯のため未収録）。WICS版ツール WCAT.WIC／WWC.WIC／WGREP.WIC も fd.d88 に収録（2026-12-17 に uni3.d88 から移動） |
 | RDGTST | RDGTST（0x4000） | GRAM 合成 RAMDISK の実証。先に `i g 100` が必要で、そのためドライブ 0 に GRAMSV / GWDRV が必要。対象ブロックを破壊するので実行後は `i g 100` で再フォーマットする。fd.d88 に収録（2026-12-17 に uni3.d88 から移動） |
+| GGTST | GGTST（0x4000） | GGDRV（`src/ggdrv.inc`、ゲーム取り込み型ライブラリ）の実証。付随ファイル依存なし（ダブルバッファは実行時に 0x6000 のワークRAMを使う）。fd.d88 に収録（uni3.d88 の空き 1 レコードに対し 8 レコード必要なため。実証プログラムの fd.d88 配置前例に倣う） |
 | RAYDEMO | RAYDEMO（0x4000）のみ。bf16 ライブラリは `src/bf16.inc` として組み込み済みで、表は実行時に生成する | 付随ファイル依存なし。グラフィック面が無い／層呼出し失敗時はテキスト陰影表示へ縮退。fd.d88 に収録（2026-12-17 に uni3.d88 から移動）（shell.d88 は満杯のため未収録） |
 | WICS / WICSC | WICS（0x4000）＋WICSC（0x4000）＋SAMPLE.WIC＋.CFIO（0x9000、ファイル入出力用） | .CFIO が無いディスクでは WICS は対話と自己検証のみ、WICSC は自己検証のみで、ファイル実行・コンパイルは失敗します。生成プログラムはランタイム込み単体で、ファイル入出力を使う場合のみ .CFIO が要ります。fd.d88 に収録（2026-12-17 に uni3.d88 から移動）（shell.d88 は満杯のため未収録） |
 | HOOKSV / HOOKTST | HOOKSV（0x4000 インストーラ、常駐体は MM プール）/ HOOKTST（0x4000） | HOOKSV は単体で完結（要 `n i`）。HOOKTST は HOOKSV 導入後に実行する。fd.d88 に収録（2026-12-17 に uni3.d88 から移動） |

@@ -112,6 +112,11 @@
 #   match3.bin        MATCH3 Match 3 tiles Unlimited
 #                     (TOSD program, load 0x4000;
 #                     first PCG/MML consumer)
+#   ggtst.bin         GGTST GGDRV game graphics
+#                     library proof (src/ggdrv.inc:
+#                     PCG text double buffer +
+#                     differential flip + ep.8
+#                     display list; TOSD, 0x4000)
 #   systst.bin        SYSTST RST 08H system-call layer
 #                     proof (TOSD program, load 0x4000;
 #                     roadmap 247)
@@ -762,6 +767,11 @@ PY
 # MATCH3 (Match 3 tiles Unlimited): first PCG-layer
 # and MMLDRV consumer.  Packed on uni3.d88 with MMLDRV.
 "$PASMO" src/match3.z80 build/match3.bin build/match3.lst
+# GGTST: proof for GGDRV (src/ggdrv.inc), the game
+# graphics library (additional form, nucleus
+# untouched).  Packed on fd.d88 with the other
+# proofs: uni3.d88 has 1 free record, GGTST needs 8.
+"$PASMO" src/ggtst.z80 build/ggtst.bin build/ggtst.lst
 python3 - <<'PY'
 import re, sys
 lst = open("build/mmldrv.lst").read()
@@ -1269,7 +1279,8 @@ python3 tools/putfiles build/fd.d88 --fs1 \
     build/imetest.bin IMETEST 0x4000 \
     build/systst.bin SYSTST 0x4000 \
     build/jcontst.bin JCONTST 0x4000 \
-    build/rdgtst.bin RDGTST 0x4000
+    build/rdgtst.bin RDGTST 0x4000 \
+    build/ggtst.bin GGTST 0x4000
 # FSMOD frame proof image (spec 3.7.3): product nucleus
 # and front, test-registry veneer, test module/program.
 # Not a published image; run FSMPRF on it in the harness.

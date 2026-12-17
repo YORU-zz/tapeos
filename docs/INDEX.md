@@ -42,6 +42,8 @@ TapeOS の公開文書の一覧です。目的別に並べています。
 - [個別文書の一覧](programs/index.md) ― コマンド／プログラムごとの
   利用者向け個別文書。
 - [CALC 利用ガイド](programs/calc.md) ― 表計算の入力・式・CSV。
+- [GGDRV／GGTST](programs/ggdrv.md) ― ゲーム専用グラフィック
+  ライブラリ（PCGダブルバッファ＋差分描画）と実証。
 - [MDV の使い方](programs/mdv.md) ― Markdown ビューワー。
 - [SCED](programs/sced.md)／[MCED](programs/mced.md)／[KSCED](programs/ksced.md)
   ― エディタのキー操作。

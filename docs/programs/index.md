@@ -55,6 +55,7 @@
 | [hddrv.md](hddrv.md) | HDDRV／HDDTST：SASI HDD ブロックドライバと実証 |
 | [mmldrv.md](mmldrv.md) | MMLDRV／MMLTST：MML音楽ドライバ（PSG 3チャンネル、CTC割込み／ポーリング）と実証 |
 | [match3.md](match3.md) | MATCH3：Match 3 tiles Unlimited（PCG／MML最初の消費者） |
+| [ggdrv.md](ggdrv.md) | GGDRV／GGTST：ゲーム専用グラフィックドライバ（PCGテキスト面ダブルバッファ＋差分描画＋表示リスト）と実証 |
 | [rdgtst.md](rdgtst.md) | RDGTST：GRAM 合成 RAMDISK の実証 |
 | [raydemo.md](raydemo.md) | RAYDEMO：bf16 レイトレーシング・デモと自己検証（原作第41話） |
 | [wics.md](wics.md) | WICS：整数インタープリタ互換サブセット（原作第14話） |

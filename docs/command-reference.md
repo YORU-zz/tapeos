@@ -490,6 +490,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | HDDRV／HDDTST | SASI HDD ブロックドライバ（256バイトブロック、容量約16MBまで）と実証 | uni3.d88 | [programs/hddrv.md](programs/hddrv.md) |
 | MMLDRV／MMLTST | MML音楽ドライバ（PSG 3チャンネル、CTC割込み／ポーリング駆動）と実証 | uni3.d88 | [programs/mmldrv.md](programs/mmldrv.md) |
 | MATCH3 | Match 3 tiles Unlimited（マッチスリー、PCG／MML最初の消費者） | uni3.d88 | [programs/match3.md](programs/match3.md) |
+| GGTST | GGDRV ゲーム専用グラフィックライブラリ（PCGダブルバッファ）の実証 | fd.d88 | [programs/ggdrv.md](programs/ggdrv.md) |
 | .CFIO／CFIOTST | 共通ファイルサービス（版3：上限指定可能な並行オープン）と実証 | fd.d88 ほか | [programs/cfiotst.md](programs/cfiotst.md) |
 | RDGTST | GRAM 合成 RAMDISK（`i g`）の境界ブロック実証 | fd.d88 | [programs/rdgtst.md](programs/rdgtst.md) |
 | RAYDEMO | bf16 演算ライブラリ（原作第41話）のレイトレーシング・デモと自己検証 | uni3.d88 | [programs/raydemo.md](programs/raydemo.md) |
@@ -695,6 +696,12 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 - PCG層とMMLドライバの最初の消費者です。タイル四分画は `PCG_DEF` で定義を試み、素のX1（定義済み失敗）では内蔵グリフ＋色の代替表示に落ちます。MMLDRV常駐時はBGM＋効果音、無ければ無音です。
 - `r match3` → `g 4000` で起動、`g 4000 TEST` で自己検証（`MATCH3 TEST PASS`、証拠0xE680「M3T1」）です。
 - 詳細：[programs/match3.md](programs/match3.md)
+
+### GGTST：GGDRV ゲーム専用グラフィックライブラリの実証
+
+- GGDRV（`src/ggdrv.inc`）はゲームが取り込む消費者側ライブラリで、PCGテキスト画面のダブルバッファ＋差分描画（原作第20話の構成）と表示リスト解釈（第8話形式）を提供します。常駐モジュールではなく、核・SYSVERは不変です。
+- `r ggtst` → `g 4000` で面構成デモ、`g 4000 TEST` で自己検証（`GGTST TEST PASS`、証拠0xE680「GGT1」）です。fd.d88に収録（uni3.d88の空き1レコードに8レコードが入らないため）。
+- 詳細：[programs/ggdrv.md](programs/ggdrv.md)
 
 ### CALC：表計算
 
