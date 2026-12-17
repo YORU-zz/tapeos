@@ -64,8 +64,8 @@ TR_SLOT equ     0ebf6h          ; per-depth stash slot, 4B:
                                 ; means EMM stash), seat
                                 ; checksum lo/hi (GRAM only)
 GRAMST  equ     0e6f0h          ; GRAM ownership cells (13.4)
-CAPSIZE equ     632             ; capture/feed buffer cap
-SCRSIZE equ     640             ; script file cap
+CAPSIZE equ     256             ; capture/feed sector buffer
+SCRSIZE equ     480             ; script file cap
 C_DWRITE equ    IOCS + 3 * 16
 C_RWRITE equ    IOCS + 3 * 25
 FW_ADDR equ     0e907h
@@ -124,12 +124,9 @@ banner_only:
         call    C_CRLF
         ret
 help_only:
-        ld      hl, msg_banner
-        call    C_PRTMSG
-        call    C_CRLF
+        call    banner_only
         ld      hl, msg_help
-        call    C_PRTMSG
-        ret
+        jp      C_PRTMSG
 
 script_mode:
         ; hl = script name; load into scriptbuf (cap 160;
@@ -222,6 +219,9 @@ sl_goto:
 sl_goto_bad:
         jp      bad_ret
 finish:
+        ld      a, (pipe_valid)
+        or      a
+        call    nz, trunc_pipe          ; stale pipe spool
         ld      a, (last_code)
         call    set_exit_cell
         ret
@@ -711,7 +711,7 @@ ex_copy:
 ; expbuf+79 (a $PATH expansion can exceed the line).
 ex_put:
         push    hl
-        ld      hl, expbuf + 159
+        ld      hl, expbuf + 147
         or      a
         sbc     hl, de
         pop     hl
@@ -812,7 +812,7 @@ eg_loop:
         pop     bc
         jr      z, eg_hit
         push    hl
-        ld      hl, 26
+        ld      hl, 25
         add     hl, de
         ex      de, hl
         pop     hl
@@ -850,7 +850,7 @@ es_find:
         or      a
         jr      z, es_slot
         push    bc
-        ld      bc, 26
+        ld      bc, 25
         add     hl, bc
         pop     bc
         djnz    es_find
@@ -1106,7 +1106,7 @@ sl_loop:
         pop     bc
 sl_next:
         push    bc
-        ld      bc, 26
+        ld      bc, 25
         add     hl, bc
         pop     bc
         djnz    sl_loop
@@ -1754,14 +1754,7 @@ rs_loop:
         ld      (rs_sec), a
         ld      hl, (rs_dst)
         ld      de, (rs_rec)
-        ld      a, (CUR_DRV)
-        or      a
-        jr      nz, rs_ram
-        call    C_DREAD
-        jr      rs_chk
-rs_ram:
-        call    C_RREAD
-rs_chk:
+        call    drv_read
         ret     c
         ld      hl, (rs_dst)
         ld      de, 256
@@ -1859,6 +1852,8 @@ isl_scan:
         jr      z, isl_end
         cp      ' '
         jr      z, isl_end
+        cp      '='                     ; VAR=...: is assign
+        jr      z, isl_no
         ld      c, a
         inc     hl
         inc     b
@@ -2030,7 +2025,7 @@ whs_yes:
 do_goto:
         ld      hl, (arg_ptr)
         ld      de, goto_buf
-        ld      b, 16
+        ld      b, 10
         call    copy_n
         ld      a, (goto_buf)
         or      a
@@ -2050,7 +2045,15 @@ do_break:
 ; installs CONOUT capture (pipe_out or >) and/or
 ; KEYIN/GETLIN feeding (< or pipe-in) by patching the
 ; IOCS table entries; finish_redir restores them and
-; writes the capture.  Capture/feed buffers are CAPSIZE.
+; writes the capture.  Capture spools sector by
+; sector to a pre-allocated temp file (.TSHTMP0/1
+; alternating) on the TMPDIR volume (default: the
+; current drive root; FD0:/RD0: descriptor selects
+; the volume root), so pipe stages and > / >> are
+; bounded by the spool reservation (up to 128
+; sectors), not by memory; feeding streams sector
+; by sector likewise.  Without a writable TMPDIR
+; volume the capture falls back to CAPSIZE memory.
 ; A PATHRUN fallback cannot run under the hooks (the
 ; module seat overwrites this shell), so ext_pathrun
 ; drops them and marks redir_broken.
@@ -2103,7 +2106,7 @@ pr_name:
         inc     hl
         jr      pr_name
 prn_copy:
-        ld      b, 16
+        ld      b, 10
 prn_loop:
         ld      a, (hl)
         or      a
@@ -2129,23 +2132,60 @@ setup_redir:                            ; carry = fail
         xor     a
         ld      (redir_broken), a
         ld      (hook_active), a
-        ; pipe-in: previous capture becomes input
+        ld      (in_spool), a
+        ld      (spool_on), a
+        ld      (spool_err), a
+        ; pipe-in: previous stage output is the input.
+        ; A spooled stage streams from its temp file;
+        ; a memory stage (spool unavailable) is already
+        ; in capbuf.  A waiting spool on a non-pipe
+        ; segment is stale (skipped stage, block):
+        ; truncate it so the space is reclaimed.
         ld      a, (seg_cond)
         cp      3
-        jr      nz, sr_in_file
+        jr      z, sr_pipein
+        ld      a, (pipe_valid)
+        or      a
+        jr      z, sr_in_file
+        call    trunc_pipe
+        jr      sr_in_file
+sr_pipein:
+        ld      a, (pipe_valid)
+        or      a
+        jr      z, sr_pipe_mem
+        xor     a
+        ld      (pipe_valid), a
+        ld      a, 1
+        ld      (in_spool), a
+        ld      a, (pipe_tmp)
+        ld      (in_tmp), a
+        ld      a, (pipe_drv)
+        ld      (in_drv), a
+        ld      hl, (pipe_base)
+        ld      (in_rec), hl
+        ld      hl, (pipe_len)
+        ld      (in_left), hl
+        ld      hl, inbuf
+        ld      (in_ptr), hl
+        ld      (in_end), hl
+        jr      sr_in2
+sr_pipe_mem:
         ld      hl, capbuf
         ld      de, inbuf
         ld      bc, (cap_len)
         ld      a, b
         or      c
-        jr      z, sr_pipe_empty
+        jr      z, sr_pm_empty
         ldir
-sr_pipe_empty:
+sr_pm_empty:
         ld      hl, inbuf
         ld      (in_ptr), hl
         ld      de, (cap_len)
         add     hl, de
         ld      (in_end), hl
+        ld      hl, 0
+        ld      (in_left), hl
+sr_in2:
         ld      a, 2
         ld      (redir_in), a
         jr      sr_capture
@@ -2156,13 +2196,14 @@ sr_in_file:
         ld      hl, in_name
         call    set_namebuf
         ret     c
-        ld      hl, inbuf
-        ld      bc, CAPSIZE
-        call    load_file               ; hl = size
+        call    find_file               ; de=start bc=size
         ret     c
-        ld      de, inbuf
-        ld      (in_ptr), de
-        add     hl, de
+        ld      (in_rec), de
+        ld      (in_left), bc
+        ld      a, (CUR_DRV)
+        ld      (in_drv), a
+        ld      hl, inbuf
+        ld      (in_ptr), hl
         ld      (in_end), hl
 sr_capture:
         ld      a, (pipe_out)
@@ -2172,17 +2213,36 @@ sr_capture:
         jr      z, sr_hooks
         ld      hl, 0
         ld      (cap_len), hl
+        xor     a
+        ld      (cap_pos), a
+        call    spool_open              ; carry: no spool
+        jr      c, sr_memcap
+        ld      a, 1
+        ld      (spool_on), a
         ld      a, (redir_app)
         or      a
         jr      z, sr_hooks
-        ld      hl, out_name            ; append: preload
-        call    set_namebuf
-        jr      c, sr_hooks
-        ld      hl, capbuf
-        ld      bc, CAPSIZE
-        call    load_file
-        jr      c, sr_hooks             ; no file: start empty
-        ld      (cap_len), hl
+        call    spool_preload           ; >> existing file
+        jr      nc, sr_hooks
+        call    trunc_out               ; too big: give up
+        xor     a
+        ld      (spool_on), a
+        scf
+        ret
+sr_memcap:
+        ; Spool unavailable (no writable TMPDIR
+        ; volume): pipe capture falls back to
+        ; CAPSIZE memory; > / >> need the spool
+        ; (their target write needs a writable
+        ; volume anyway) and fail here.
+        ld      a, (redir_out)
+        or      a
+        jr      z, sr_hooks
+        ld      hl, msg_notmp
+        call    C_PRTMSG
+        call    C_CRLF
+        scf
+        ret
 sr_hooks:
         ld      a, (pipe_out)
         ld      b, a
@@ -2241,20 +2301,409 @@ restore_hooks:
 
 finish_redir:
         call    restore_hooks
+        ld      a, (spool_on)
+        or      a
+        call    nz, spool_flush         ; partial sector
         ld      a, (redir_broken)
         or      a
         jr      nz, fr_broken
         ld      a, (redir_out)
         or      a
-        ret     z
+        jr      nz, fr_write
+        ld      a, (pipe_out)
+        or      a
+        jp      z, fr_done
+        ld      a, (spool_on)
+        or      a
+        jp      z, fr_done              ; memory pipe
+        call    hand_pipe
+        jr      fr_done
+fr_write:
         call    write_out
-        ret     nc
-        jp      bad_ret
+        push    af
+        ld      hl, 0                   ; > FILE | next:
+        ld      (cap_len), hl           ; file wins (POSIX)
+        ld      a, (spool_on)
+        or      a
+        call    nz, trunc_out
+        xor     a
+        ld      (spool_on), a
+        pop     af
+        jr      c, fr_fail
+        jr      fr_done
 fr_broken:
+        ld      hl, 0
+        ld      (cap_len), hl
+        ld      a, (spool_on)
+        or      a
+        call    nz, trunc_out
+        xor     a
+        ld      (spool_on), a
+        call    cleanup_in
         ld      hl, msg_redir
         call    C_PRTMSG
         call    C_CRLF
         jp      bad_ret
+fr_fail:
+        call    cleanup_in
+        jp      bad_ret
+fr_done:
+        call    cleanup_in
+        ld      a, (spool_err)
+        or      a
+        ret     z
+        ld      hl, msg_spoolerr
+        call    C_PRTMSG
+        call    C_CRLF
+        jp      bad_ret
+
+; hand_pipe: output spool -> waiting pipe input.
+hand_pipe:
+        ld      a, 1
+        ld      (pipe_valid), a
+        ld      a, (spool_drv)
+        ld      (pipe_drv), a
+        ld      a, (out_tmp)
+        ld      (pipe_tmp), a
+        ld      hl, (spool_base)
+        ld      (pipe_base), hl
+        ld      hl, (cap_len)
+        ld      (pipe_len), hl
+        xor     a
+        ld      (spool_on), a
+        ret
+
+; cleanup_in: truncate a consumed pipe spool.
+cleanup_in:
+        ld      a, (in_spool)
+        or      a
+        ret     z
+        xor     a
+        ld      (in_spool), a
+        ld      a, (in_drv)
+        ld      (tr_drv), a
+        ld      a, (in_tmp)
+        ld      (tr_idx), a
+        jp      trunc_temp
+trunc_pipe:
+        xor     a
+        ld      (pipe_valid), a
+        ld      a, (pipe_drv)
+        ld      (tr_drv), a
+        ld      a, (pipe_tmp)
+        jr      trunc_idx
+trunc_out:
+        ld      a, (spool_drv)
+        ld      (tr_drv), a
+        ld      a, (out_tmp)
+trunc_idx:
+        ld      (tr_idx), a
+        jp      trunc_temp
+; fs_alloc: A = flags, FW_SEC set, NAMEBUF set,
+; CUR_DRV set -> HL start, DE reserved, carry fail.
+fs_alloc:
+        push    af
+        ld      hl, 0
+        ld      (0e920h), hl            ; fw_load
+        pop     af
+        rst     008h
+        db      051h                    ; FS_ALLOC
+        ret
+; fs_commit: HL = length -> carry fail.
+fs_commit:
+        ld      (FW_LEN), hl
+        ld      hl, 0
+        ld      (0e920h), hl
+        rst     008h
+        db      052h                    ; FS_COMMIT
+        ret
+
+; trunc_temp: (tr_drv)/(tr_idx) temp file -> empty.
+; The entry stays for reuse; the extent is freed by
+; the COMMIT length 0.  Errors are ignored (a stale
+; temp is reclaimed by the next no-reuse ALLOC).
+trunc_temp:
+        call    tmp_name                ; hl = name
+        call    set_namebuf
+        ret     c
+        ld      a, (CUR_DRV)
+        ld      (sv_drv), a
+        ld      a, (tr_drv)
+        ld      (CUR_DRV), a
+        ld      hl, 1
+        ld      (FW_SEC), hl
+        ld      a, 1                    ; no-reuse
+        call    fs_alloc
+        jr      c, tt_done
+tt_commit:
+        ld      hl, 0
+        call    fs_commit
+tt_done:
+        ld      a, (sv_drv)
+        ld      (CUR_DRV), a
+        ret
+
+; tmp_name: (tr_idx) -> hl = ".TSHTMPn" in tmpbuf.
+tmp_name:
+        ld      a, (tr_idx)
+        add     a, '0'
+        ld      (tmpbuf + 7), a
+        ld      hl, tmpbuf
+        ret
+
+; spool_open: create the output temp file on the
+; TMPDIR volume, pre-allocated and committed at
+; full size so the capture hook can raw-write
+; sectors during the child run without holding an
+; ALLOC open (ALLOC..COMMIT forbids other FS
+; calls, and the child may use the filesystem).
+; Tries 128..1 sectors.  Carry = unavailable.
+spool_open:
+        call    tmp_resolve             ; a = drive
+        ret     c
+        ld      (spool_drv), a
+        ld      a, (tmp_idx)
+        ld      (out_tmp), a
+        ld      (tr_idx), a
+        xor     1
+        ld      (tmp_idx), a
+        call    tmp_name
+        call    set_namebuf
+        ret     c
+        ld      a, (CUR_DRV)
+        ld      (sv_drv), a
+        ld      a, (spool_drv)
+        ld      (CUR_DRV), a
+        ld      a, 128
+        ld      (sp_sec), a
+so_try:
+        ld      a, (sp_sec)
+        ld      l, a
+        ld      h, 0
+        ld      (FW_SEC), hl
+        ld      a, 1                    ; no-reuse
+        call    fs_alloc
+        jr      nc, so_got
+        ld      a, (sp_sec)
+        srl     a
+        ld      (sp_sec), a
+        or      a
+        jr      nz, so_try
+        jr      so_fail
+so_got:
+        ld      (spool_base), hl
+        ld      (spool_rec), hl
+        ld      a, e                    ; reserved sectors
+        ld      (spool_cap + 1), a      ; cap = sec * 256
+        xor     a
+        ld      (spool_cap), a
+        ld      hl, (spool_cap)
+        call    fs_commit
+        jr      c, so_fail
+        or      a
+        jr      so_done
+so_fail:
+        scf
+so_done:
+        ld      a, (sv_drv)
+        ld      (CUR_DRV), a
+        ret
+
+; tmp_resolve: TMPDIR -> a = drive (0 FD, 1 RAM).
+; Unset or "/" = current drive root.  "FD0:" /
+; "RD0:" with optional trailing "/" select the
+; volume root; subdirectories and other
+; descriptors are refused with a message (the
+; module seat overlaps this shell, so FS2 path
+; resolution cannot run here) and the caller
+; falls back to memory capture.
+tmp_resolve:
+        ld      hl, name_tmpdir
+        call    env_get                 ; hl = value / 0
+        ld      a, h
+        or      l
+        jr      z, tr_cur
+        ld      a, (hl)
+        or      a
+        jr      z, tr_cur
+        cp      '/'
+        jr      z, tr_slash
+        ld      a, (hl)
+        call    upper
+        cp      'F'
+        jr      z, tr_fd
+        cp      'R'
+        jr      nz, tr_bad
+        ld      b, 1
+        jr      tr_d23
+tr_fd:
+        ld      b, 0
+tr_d23:
+        ld      de, msg_d0c             ; "D0:"
+tr_loop:
+        inc     hl
+        ld      a, (de)
+        or      a
+        jr      z, tr_rest
+        ld      c, a
+        ld      a, (hl)
+        call    upper
+        cp      c
+        jr      nz, tr_bad
+        inc     de
+        jr      tr_loop
+tr_rest:
+        inc     hl                      ; past ':'
+        ld      a, (hl)
+        or      a
+        jr      z, tr_drv_ok
+        cp      '/'
+        jr      nz, tr_bad
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      nz, tr_bad
+tr_drv_ok:
+        ld      a, b
+        or      a
+        ret
+tr_slash:
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      nz, tr_bad
+tr_cur:
+        ld      a, (CUR_DRV)
+        or      a
+        ret
+tr_bad:
+        ld      hl, msg_tmpdir
+        call    C_PRTMSG
+        call    C_CRLF
+        scf
+        ret
+
+; spool_preload: >> with spool: copy the existing
+; target file into the spool extent and continue
+; capturing after it.  Carry = existing file
+; larger than the spool (setup fails rather than
+; truncating user data).
+spool_preload:
+        ld      hl, out_name
+        call    set_namebuf
+        jr      c, sp_empty             ; bad name: empty
+        call    find_file               ; de=start bc=size
+        jr      c, sp_empty             ; no file: empty
+        ld      hl, (spool_cap)
+        or      a
+        sbc     hl, bc
+        jr      c, sp_big
+        ld      (cap_len), bc
+        ld      (ap_rec), de
+        ld      (ap_left), bc
+sp_loop:
+        ld      hl, (ap_left)
+        ld      a, h
+        or      l
+        jr      z, sp_done
+        ; chunk = min(256, left); full sectors go
+        ; through inbuf, a final partial sector is
+        ; left in capbuf for the capture to extend
+        ld      a, h
+        or      a
+        jr      nz, sp_full
+        ld      a, l
+        ld      (cap_pos), a
+        ld      hl, capbuf
+        jr      sp_read
+sp_full:
+        ld      hl, inbuf
+sp_read:
+        ld      de, (ap_rec)
+        call    drv_read                ; CUR_DRV sector
+        ret     c
+        ld      hl, (ap_left)
+        ld      a, h
+        or      a
+        jr      z, sp_done              ; partial in capbuf
+        ld      hl, inbuf
+        ld      de, (spool_rec)
+        ld      a, (spool_drv)
+        call    drv_write_a
+        ret     c
+        ld      hl, (spool_rec)
+        inc     hl
+        ld      (spool_rec), hl
+        ld      hl, (ap_rec)
+        inc     hl
+        ld      (ap_rec), hl
+        ld      hl, (ap_left)
+        ld      de, 256
+        or      a
+        sbc     hl, de
+        ld      (ap_left), hl
+        jr      sp_loop
+sp_done:
+        or      a
+        ret
+sp_big:
+        scf
+        ret
+sp_empty:
+        or      a
+        ret
+
+; drv_read: hl = dst, de = record, CUR_DRV.
+; sec_read_a / drv_write_a: a = drive.
+drv_read:
+        ld      a, (CUR_DRV)
+sec_read_a:
+        or      a
+        jp      z, C_DREAD
+        jp      C_RREAD
+drv_write_a:
+        or      a
+        jp      z, C_DWRITE
+        jp      C_RWRITE
+
+; spool_flush: write a buffered partial sector
+; (zero padded).  Called at finish; the full
+; sector case is inline in cap_conout.
+spool_flush:
+        ld      a, (cap_pos)
+        or      a
+        ret     z
+        ld      hl, capbuf
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, 256
+        sub     e
+        ld      b, a
+        xor     a
+sf_pad:
+        ld      (hl), a
+        inc     hl
+        djnz    sf_pad
+        jp      spool_write_sec
+
+; spool_write_sec: capbuf -> (spool_rec) on
+; spool_drv; advance, reset cap_pos, mark error.
+spool_write_sec:
+        ld      hl, capbuf
+        ld      de, (spool_rec)
+        ld      a, (spool_drv)
+        call    drv_write_a
+        jr      nc, sws_ok
+        ld      a, 1
+        ld      (spool_err), a
+sws_ok:
+        ld      hl, (spool_rec)
+        inc     hl
+        ld      (spool_rec), hl
+        xor     a
+        ld      (cap_pos), a
+        ret
 
 cap_conout:                             ; A = char, keep regs
         push    hl
@@ -2262,12 +2711,21 @@ cap_conout:                             ; A = char, keep regs
         push    bc
         push    af
         ld      hl, (cap_len)
+        ld      a, (spool_on)
+        or      a
+        jr      z, cc_memlim
+        ld      de, (spool_cap)
+        jr      cc_lim
+cc_memlim:
         ld      de, CAPSIZE
+cc_lim:
         or      a
         sbc     hl, de
-        jr      nc, cc_full
+        jr      nc, cc_full             ; full: drop
         ld      hl, capbuf
-        ld      de, (cap_len)
+        ld      a, (cap_pos)
+        ld      e, a
+        ld      d, 0
         add     hl, de
         pop     af
         push    af
@@ -2275,7 +2733,18 @@ cap_conout:                             ; A = char, keep regs
         ld      hl, (cap_len)
         inc     hl
         ld      (cap_len), hl
+        ld      a, (cap_pos)
+        inc     a
+        ld      (cap_pos), a
+        jr      nz, cc_done             ; 255 -> 0 = full
+        ld      a, (spool_on)
+        or      a
+        call    nz, spool_write_sec
+        jr      cc_done
 cc_full:
+        ld      a, 1
+        ld      (spool_err), a
+cc_done:
         pop     af
         pop     bc
         pop     de
@@ -2285,22 +2754,84 @@ cc_full:
 feed_keyin:                             ; -> A = byte / 26 EOF
         push    hl
         push    de
+        push    bc
         ld      hl, (in_ptr)
         ld      de, (in_end)
         or      a
         sbc     hl, de
-        jr      nc, fk_eof
+        jr      c, fk_have
+        call    in_refill
+        jr      c, fk_eof
+fk_have:
         ld      hl, (in_ptr)
         ld      a, (hl)
         inc     hl
         ld      (in_ptr), hl
+        pop     bc
         pop     de
         pop     hl
         ret
 fk_eof:
         ld      a, 26
+        pop     bc
         pop     de
         pop     hl
+        ret
+
+; in_refill: load the next input sector into
+; inbuf.  Carry = EOF / read error.  Destroys
+; af, bc, de, hl (callers save).
+in_refill:
+        ld      hl, (in_left)
+        ld      a, h
+        or      l
+        jr      z, ir_eof
+        ld      a, h
+        or      a
+        jr      nz, ir_full
+        ld      a, l                    ; chunk = left
+        jr      ir_chunk
+ir_full:
+        xor     a                       ; chunk = 256
+ir_chunk:
+        ld      (ir_len), a
+        ld      hl, inbuf
+        ld      de, (in_rec)
+        ld      a, (in_drv)
+        call    sec_read_a
+        jr      c, ir_eof
+        ld      hl, (in_rec)
+        inc     hl
+        ld      (in_rec), hl
+        ld      hl, (in_left)
+        ld      a, (ir_len)
+        or      a
+        jr      z, ir_sub256
+        ld      e, a
+        ld      d, 0
+        or      a
+        sbc     hl, de
+        jr      ir_setleft
+ir_sub256:
+        dec     h
+ir_setleft:
+        ld      (in_left), hl
+        ld      hl, inbuf
+        ld      (in_ptr), hl
+        ld      a, (ir_len)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, (ir_len)
+        or      a
+        jr      nz, ir_end
+        ld      hl, inbuf + 256
+ir_end:
+        ld      (in_end), hl
+        or      a
+        ret
+ir_eof:
+        scf
         ret
 
 ; echo_getlin: console GETLIN with the capture
@@ -2358,6 +2889,15 @@ fg_loop:
         jr      fg_loop
 fg_cr:                                  ; swallow a following LF
         push    hl
+        push    bc
+        ld      hl, (in_ptr)
+        ld      de, (in_end)
+        or      a
+        sbc     hl, de
+        jr      c, fg_peek
+        call    in_refill
+        jr      c, fg_cr_done
+fg_peek:
         ld      hl, (in_ptr)
         ld      a, (hl)
         cp      10
@@ -2365,6 +2905,7 @@ fg_cr:                                  ; swallow a following LF
         inc     hl
         ld      (in_ptr), hl
 fg_cr_done:
+        pop     bc
         pop     hl
 fg_done:
         ld      (hl), 0
@@ -2377,18 +2918,11 @@ fg_done:
         pop     bc
         ret
 
-; write_out: capbuf[0..cap_len) -> out_name on the
-; current drive (FS_ALLOC no-reuse + sector write +
-; FS_COMMIT, staged at 0x4000 below the module seat).
+; write_out: captured bytes -> out_name on the
+; current drive (FS_ALLOC no-reuse + sector copy
+; + FS_COMMIT).  Source is the spool extent, or
+; capbuf in the memory fallback.
 write_out:
-        ld      hl, capbuf
-        ld      de, 04000h
-        ld      bc, (cap_len)
-        ld      a, b
-        or      c
-        jr      z, wo_staged
-        ldir
-wo_staged:
         ld      hl, out_name
         call    set_namebuf
         ret     c
@@ -2404,14 +2938,11 @@ wo_sec:
         ld      l, a
         ld      h, 0
         ld      (FW_SEC), hl
-        ld      hl, 0
-        ld      (0e920h), hl            ; fw_load
         ld      a, 1                    ; no-reuse
-        rst     008h
-        db      051h                    ; FS_ALLOC
+        call    fs_alloc
         ret     c
         ld      (wo_rec), hl
-        ld      hl, 04000h
+        ld      hl, (spool_base)
         ld      (wo_src), hl
 wo_loop:
         ld      a, (wo_nsec)
@@ -2419,39 +2950,30 @@ wo_loop:
         jr      z, wo_commit
         dec     a
         ld      (wo_nsec), a
-        ld      hl, (wo_src)
-        ld      de, (wo_rec)
-        ld      a, (CUR_DRV)
-        or      a
-        jr      nz, wo_ram
-        call    C_DWRITE
-        jr      wo_chk
-wo_ram:
-        call    C_RWRITE
-wo_chk:
+        ld      hl, inbuf
+        ld      de, (wo_src)
+        ld      a, (spool_drv)
+        call    sec_read_a
         jr      c, wo_fail0
         ld      hl, (wo_src)
-        ld      de, 256
-        add     hl, de
+        inc     hl
         ld      (wo_src), hl
+        ld      hl, inbuf
+wo_write:
+        ld      de, (wo_rec)
+        ld      a, (CUR_DRV)
+        call    drv_write_a
+        jr      c, wo_fail0
         ld      hl, (wo_rec)
         inc     hl
         ld      (wo_rec), hl
         jr      wo_loop
 wo_fail0:
         ld      hl, 0
-        ld      (FW_LEN), hl
-        jr      wo_com
+        jp      fs_commit
 wo_commit:
         ld      hl, (cap_len)
-        ld      (FW_LEN), hl
-wo_com:
-        ld      hl, 0
-        ld      (0e920h), hl
-        rst     008h
-        db      052h                    ; FS_COMMIT
-        ret
-
+        jp      fs_commit
 msg_banner:
         db      "TISH 1.0", 0
 ; find_label: goto_buf = name -> hl = line start in
@@ -2501,12 +3023,16 @@ name_tshrc:     db ".TSHRC", 0
 msg_prompt:
         db      "ts> ", 0
 msg_redir:      db "REDIR: PATHRUN UNSUPPORTED", 0
+msg_tmpdir:     db "TMPDIR: USE FD0:/ RD0:/ OR /", 0
+msg_spoolerr:   db "PIPE: TMP FULL", 0
+msg_notmp:      db "REDIR: NO TMPDIR VOLUME", 0
+name_tmpdir:    db "TMPDIR", 0
+msg_d0c:        db "D0:", 0
 msg_noexec:
         db      "NO EXEC NAME", 0
 msg_help:
-        db      "echo set VAR=v drv cd pwd exit help true false", 13, 10
-        db      "goto break while loop { } ; && || | > >> <", 13, 10
-        db      "cmd args $VAR $? LABEL: \\ continuation", 13, 10, 0
+        db      "echo set VAR=v drv cd pwd exit help true false goto break", 13, 10
+        db      "while loop { } ; && || | > >> < $VAR $? LABEL: \\", 13, 10, 0
 cmd_echo:       db "echo", 0
 cmd_set:        db "set", 0
 cmd_exit:       db "exit", 0
@@ -2526,8 +3052,6 @@ name_libpath:   db "LIBPATH", 0
 name_pathrun:   db "PATHRUN", 0
 msg_dashx:      db "-x ", 0
 msg_root:       db "/", 0
-msg_fd0p:       db "FD0:"
-msg_rd0p:       db "RD0:"
 msg_pwd_arg:    db "FSUTIL pwd", 0
 msg_cd_arg:     db "FSUTIL cd ", 0
 
@@ -2573,9 +3097,36 @@ sv_getlin:      dw 0
 wo_rec:         dw 0
 wo_nsec:        db 0
 wo_src:         dw 0
-out_name:       ds 17
-in_name:        ds 17
-goto_buf:       ds 17
+cap_pos:        db 0
+spool_on:       db 0
+spool_err:      db 0
+spool_drv:      db 0
+spool_base:     dw 0
+spool_rec:      dw 0
+spool_cap:      dw 0
+sp_sec:         db 0
+out_tmp:        db 0
+tmp_idx:        db 0
+pipe_valid:     db 0
+pipe_drv:       db 0
+pipe_tmp:       db 0
+pipe_base:      dw 0
+pipe_len:       dw 0
+in_spool:       db 0
+in_drv:         db 0
+in_tmp:         db 0
+in_rec:         dw 0
+in_left:        dw 0
+ir_len:         db 0
+tr_drv:         db 0
+tr_idx:         db 0
+sv_drv:         db 0
+ap_rec:         dw 0
+ap_left:        dw 0
+tmpbuf:         db ".TSHTMP0", 0
+out_name:       ds 11
+in_name:        ds 11
+goto_buf:       ds 11
 il_dst:         dw 0
 il_max:         db 0
 seg_cond:       db 0
@@ -2584,14 +3135,12 @@ last_code:      db 0
 exit_flag:      db 0
 ba_argc:        db 0
 rs_sec:         db 0
-cd_path:        dw 0
-cd_blk:         ds 4
 ext_drv:        db 0
 namebuf2:       ds 9
 valbuf:         ds 17
 linebuf:        ds 144
-expbuf:         ds 160
-envtab:         ds 4 * 26
+expbuf:         ds 148
+envtab:         ds 4 * 25
 scriptbuf:      ds SCRSIZE + 1
 capbuf:         ds CAPSIZE
 inbuf:          ds CAPSIZE
