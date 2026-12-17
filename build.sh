@@ -1038,15 +1038,15 @@ assert syms.get("vec_op") == 0xCE60, syms.get("vec_op")
 print("TBI driver var window canary: PASS")
 PYEOF
 # CFIO (roadmap 118): code must end below its buffer
-# block at 0xBB00, so the image cap is 0x2B00 bytes
+# block at 0xBD00, so the image cap is 0x2D00 bytes
 # (version 3 multi-open; TSCM's extent layout carries
 # the same cap).
 "$PASMO" src/cfio.z80 build/cfio.bin build/cfio.lst
 python3 - <<'PYEOF'
 import os
 n = os.path.getsize("build/cfio.bin")
-assert n <= 0x2B00, f"cfio.bin too big: {n}"
-print(f"cfio.bin: {n} bytes (cap 11008) PASS")
+assert n <= 0x2D00, f"cfio.bin too big: {n}"
+print(f"cfio.bin: {n} bytes (cap 11520) PASS")
 PYEOF
 # CFIOTST: CFIO parallel-open proof (version 3 gate).
 # Packed on fd.d88 (moved off uni3 for TOUCH et al.).
@@ -1290,7 +1290,6 @@ python3 tools/putfiles build/shell.d88 --fs1 \
     build/mnxrb.bin .MNXRB 0xd000 \
     build/fs2utl.bin .FS2UTL 0xd000 \
     build/gwdrv.bin GWDRV 0x9000 \
-    build/gwtst.bin GWTST 0x4000 \
     build/mktosd.bin MKTOSD 0x4000 \
     build/mktape.bin MKTAPE 0x4000 \
     build/soscrn.bin SOSCRN 0x4000 \
@@ -1395,6 +1394,7 @@ python3 tools/putfiles build/fd.d88 --fs1 \
     build/jcontst.bin JCONTST 0x4000 \
     build/rdgtst.bin RDGTST 0x4000 \
     build/ggtst.bin GGTST 0x4000 \
+    build/gwtst.bin GWTST 0x4000 \
     build/sedrv.bin SEDRV 0x4000 \
     build/setst.bin SETST 0x4000 \
     build/grmtst.bin GRMTST 0x4000 \
@@ -1827,7 +1827,6 @@ python3 tools/putfiles build/uni.d88 --fs1 \
     build/mktosd.bin MKTOSD 0x4000 \
     build/mktape.bin MKTAPE 0x4000 \
     build/ren.bin REN 0x4000 \
-    build/newfile.bin NEWFILE 0x4000 \
     build/mdv.bin MDV 0x4000 \
     build/mdvovl.bin .MDVOVL 0x8000 \
     src/misaki8.fnt .MISAKI8 0 \
@@ -1902,6 +1901,8 @@ python3 tools/putfiles build/uni2.d88 --fs1 \
 # SAMPLE/SAMPLE.CSV came off disk 2 (still on calc.d88).
 # The same growth overflowed disk 3 by 3 records, so
 # JCONTST (proof) moved disk 3 -> fd.d88.
+# Device-name access (CFIO growth) overflowed disk 1,
+# so NEWFILE came off disk 1 (still on fd.d88).
 python3 tools/mkd88 build/bootstub.bin build/uni3.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles build/uni3.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \

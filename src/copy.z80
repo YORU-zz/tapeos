@@ -14,6 +14,9 @@
 ;   G 4000 [-v] S D NAME... copy named files S -> D
 ;   G 4000 [-v] S D *       copy all files S -> D
 ;   G 4000 [-v] d [Y]       whole-FD sector copy
+;   G 4000 [-v] FD0: RD0: [Y]  whole-volume raw copy
+;                           (either descriptor pair;
+;                           FD0:/ RD0:/ root form too)
 ; S and D are drives: 0 = FD, 1 = RAMDISK.  Either
 ; may instead be a drive descriptor with a directory
 ; (FD0:/BIN, RD0:/LIB, FD0: = that drive's cwd,
@@ -153,8 +156,8 @@ copy_main:
         ld      a, (cp_argc)
         ld      hl, cp_base
         sub     (hl)
-        cp      3
-        jp      c, cp_usage             ; need S D NAME
+        cp      2
+        jp      c, cp_usage             ; need at least S D
         ld      a, (cp_base)
         inc     a
         call    arg_nth
@@ -164,6 +167,37 @@ copy_main:
         ld      (cp_dst), a
         ld      a, (cp_op_on)
         ld      (cp_ddir_on), a
+        ; S D alone (or S D Y) with both operands bare
+        ; descriptors / roots = whole-volume raw copy
+        ld      a, (cp_argc)
+        ld      hl, cp_base
+        sub     (hl)
+        cp      2
+        jr      z, cp_maybe_raw
+        cp      3
+        jr      nz, cp_names_form
+        ld      a, (cp_base)
+        add     a, 2
+        call    arg_nth
+        ld      a, (hl)
+        cp      'Y'
+        jr      z, cp_raw_sure
+        cp      'y'
+        jr      nz, cp_names_form
+cp_raw_sure:
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      nz, cp_names_form
+        ld      a, 1
+        ld      (cp_sure), a
+cp_maybe_raw:
+        call    cp_root_only            ; both root/bare?
+        jp      nc, cp_raw_copy
+        xor     a
+        ld      (cp_sure), a
+        jp      cp_usage                ; S D needs NAME
+cp_names_form:
         ; no upfront same-drive refusal: a NAME prefix
         ; may move a file to other effective drives
         ; "*" as the first name = bulk
@@ -2020,6 +2054,134 @@ dc_err:
 ; ---------------------------------------------------------------
 ; whole-FD sector copy
 ; ---------------------------------------------------------------
+; cp_root_only: carry clear when both S and D named
+; a whole volume (descriptor with empty or "/"
+; directory).  Legacy digit operands are not raw.
+cp_root_only:
+        ld      a, (cp_sdir_on)
+        or      a
+        jr      z, cpro_no
+        ld      a, (cp_ddir_on)
+        or      a
+        jr      z, cpro_no
+        ld      hl, cp_srcdir
+        call    cpro_dir
+        ret     c
+        ld      hl, cp_dstdir
+        jp      cpro_dir
+cpro_dir:
+        ld      a, (hl)
+        or      a
+        ret     z
+        cp      '/'
+        jr      nz, cpro_no
+        inc     hl
+        ld      a, (hl)
+        or      a
+        ret     z
+cpro_no:
+        scf
+        ret
+
+; cp_raw_copy: whole-volume sector copy S -> D
+; (the RAMDISK setup flow: COPY FD0: RD0:).  The
+; destination is erased sector by sector; it must
+; hold at least the source total (MINFO).  Same
+; drive is refused.  Confirmation as disk_copy.
+cp_raw_copy:
+        ld      a, (cp_src)
+        ld      hl, cp_dst
+        cp      (hl)
+        jp      z, cp_usage
+        ld      a, (cp_src)
+        ld      hl, DIRBUF
+        call    C_MINFO
+        jp      c, cp_raw_err
+        ld      hl, (DIRBUF + 10)
+        ld      (cp_raw_n), hl
+        ld      a, (cp_dst)
+        ld      hl, DIRBUF
+        call    C_MINFO
+        jp      c, cp_raw_err
+        ld      hl, (DIRBUF + 10)
+        ld      de, (cp_raw_n)
+        or      a
+        sbc     hl, de
+        jp      c, cp_raw_err           ; dst too small
+        ld      a, (cp_sure)
+        or      a
+        jr      nz, cpr_go
+        ld      hl, msg_sureq
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 4
+        call    C_GETLIN
+        ld      a, (linebuf)
+        cp      'Y'
+        jr      z, cpr_go
+        cp      'y'
+        jr      z, cpr_go
+        ld      hl, msg_aborted
+        call    C_PRTMSG
+        ret
+cpr_go:
+        ld      hl, 0
+        ld      (cp_raw_rec), hl
+cpr_loop:
+        ld      hl, (cp_raw_n)
+        ld      a, h
+        or      l
+        ret     z                       ; done (silent)
+        dec     hl
+        ld      (cp_raw_n), hl
+        ld      a, (cp_src)
+        call    cp_raw_io               ; read SECBUF
+        jp      c, cp_raw_err
+        ld      a, (cp_dst)
+        call    cp_raw_io_w
+        jp      c, cp_raw_err
+        ld      hl, (cp_raw_rec)
+        inc     hl
+        ld      (cp_raw_rec), hl
+        jr      cpr_loop
+cp_raw_err:
+        ld      hl, msg_rawerr
+        call    C_PRTMSG
+        ld      a, 1
+        ld      (cp_ng), a
+        ret
+; cp_raw_io: A = drive, read (cp_raw_rec) -> SECBUF
+cp_raw_io:
+        ld      (fs_drv), a
+        or      a
+        jr      nz, cpri_rd
+        ld      de, (cp_raw_rec)
+        ld      hl, SECBUF
+        jp      C_DREAD
+cpri_rd:
+        ld      de, (cp_raw_rec)
+        ld      hl, SECBUF
+        call    rd_pre
+        call    C_RREAD
+        jp      rd_post
+cp_raw_io_w:
+        ld      (fs_drv), a
+        or      a
+        jr      nz, cpriw_rd
+        ld      de, (cp_raw_rec)
+        ld      hl, SECBUF
+        jp      C_DWRITE
+cpriw_rd:
+        ld      de, (cp_raw_rec)
+        ld      hl, SECBUF
+        call    rd_pre
+        call    C_RWRITE
+        jp      rd_post
+cp_raw_n:       dw      0
+cp_raw_rec:     dw      0
+msg_rawerr:     db      "RAW COPY ERROR", 0dh, 0ah, 0
+
+
 disk_copy:
         ld      hl, msg_diskcopy
         call    C_PRTMSG
@@ -2234,7 +2396,8 @@ msg_verb_long:  db      "--verbose", 0
 msg_banner:     db      "COPY - FILE / DISK COPY", 13, 10, 0
 msg_usage:      db      "G 4000 [-v] S D NAME...|*", 13, 10
                 db      "  S/D: 0=FD 1=RAMDISK OR FD0:/DIR RD0:/DIR", 13, 10
-                db      "G 4000 [-v] d [Y]  (WHOLE FD COPY)", 13, 10, 0
+                db      "G 4000 [-v] d [Y]  (WHOLE FD COPY)", 13, 10
+                db      "G 4000 [-v] FD0: RD0: [Y]  (WHOLE VOLUME)", 13, 10, 0
 msg_modeq:      db      "MODE (F=FILE, D=DISK)? ", 0
 msg_srcq:       db      "SOURCE (0/1 OR FD0:/DIR)? ", 0
 msg_dstq:       db      "DEST (0/1 OR RD0:/DIR)? ", 0

@@ -100,13 +100,31 @@
 ; stream everywhere (ver.1 sizes are 32-bit).
 ;
 ; The module occupies 0x9000..0xC6FF (code below the
-; buffer block at 0xBB00; the seat grew by 512 bytes
+; buffer block at 0xBD00; the seat grew by 512 bytes
 ; in version 3 for the multi-open logic, still inside
 ; the 0x9000 pool).  It is mutually exclusive
 ; with SCMCORE at the same base: the runtime loader
 ; refuses to load over a live "SC" magic, and the
 ; Scheme loader runs first, so a program using both
 ; gets fopen() == 0 rather than a clobbered core.
+;
+; Devices (spec 3.7.7): "/DEV/NAME" (any case, the
+; leading slash optional, a drive prefix may precede
+; it) opens a named device instead of a file, and a
+; bare drive descriptor ("FD0:" / "RD0:" / "RD1:")
+; opens that volume raw.  cf_kind reports 7.
+;   NULL  read EOF, writes discarded
+;   ZERO  read zeros (endless), writes discarded
+;   CON   read KEYIN, write CONOUT
+;   MML   write only; the staged text (<= 2048) is
+;         played on close through the resident
+;         MMLDRV (absent = close error), blocking
+;         in polling ticks until it ends
+;   FD0/RD0/RD1  raw 256-byte sector stream of the
+;         whole volume (MINFO total), read/write
+; The device id rides in cf_name10[0], the raw
+; drive in cf_name10[1]; both are per-handle
+; context, so parallel opens keep their devices.
 ;
 ; Assemble from the tapeos/ directory.
 
@@ -118,10 +136,10 @@ FMT_MINIMAL     equ     1       ; fmtprog: drop the
                                 ; print/append/resume/
                                 ; delete helpers CFIO
                                 ; never calls
-DIRBUF          equ     0bb00h
-IDXBUF          equ     0bc00h
-SECBUF          equ     0bd00h
-SECBUF2         equ     0be00h
+DIRBUF          equ     0bd00h
+IDXBUF          equ     0be00h
+SECBUF          equ     0bf00h
+SECBUF2         equ     0c000h
 ; FATBUF, CPMDIR and STAGE (the TOSD write staging)
 ; share one 2 KB area.  Whichever role it plays for
 ; the current handle (format cache or staging) it
@@ -132,8 +150,8 @@ SECBUF2         equ     0be00h
 ; other's cache.  (Two write handles on one foreign
 ; medium still share the medium itself: their
 ; caches are snapshots, last close wins.)
-FATBUF          equ     0bf00h
-CPMDIR          equ     0bf00h
+FATBUF          equ     0c100h
+CPMDIR          equ     0c100h
 STAGE           equ     FATBUF          ; TOSD write staging
 STAGE_MAX       equ     2048            ; FATBUF..CPMDIR end
 
@@ -351,8 +369,12 @@ cfo_cpd:
         ld      a, 4                    ; bad name
         jp      z, cf_open_err
         call    cf_prefix               ; (cf_drv), strip
-        ld      a, 4                    ; "FD0:" with no name
-        jp      c, cf_open_err
+        jp      c, cf_dev_raw           ; bare "FD0:" = raw
+        call    cf_devchk               ; /DEV/NAME?
+        jp      nc, cf_dev_open
+        cp      0ffh                    ; /DEV/ unknown
+        ld      a, 3
+        jp      z, cf_open_err
         ld      a, (cf_drv)
         ld      (fs_drv), a
         or      a
@@ -1083,6 +1105,8 @@ cfg_eof:
 ; carry = EOF / error.
 cf_refill:
         ld      a, (cf_fkind)
+        cp      7
+        jp      z, cf_dev_refill
         cp      3
         jr      z, cfr_fat
         cp      5
@@ -1219,6 +1243,9 @@ cfr_cpm_err:
 ; cf_putc: A = byte -> HL = byte / -1.
 cf_putc:
         ld      c, a
+        ld      a, (cf_fkind)
+        cp      7
+        jp      z, cf_dev_putc
         ld      a, (cf_isopen)
         or      a
         jr      z, cfp_err
@@ -1230,6 +1257,7 @@ cf_putc:
         jr      z, cfp_tosd
         cp      2
         jr      z, cfp_tosd
+cfp_buffer:
         ld      hl, (cf_wlen)
         ld      de, cf_buf
         add     hl, de
@@ -1272,6 +1300,9 @@ cfp_tosd:
 ; cf_flush: write cf_buf[0..cf_wlen) to the foreign
 ; file.  carry = error.  Resets cf_wlen.
 cf_flush:
+        ld      a, (cf_fkind)
+        cp      7
+        jp      z, cf_dev_flush
         ld      bc, (cf_wlen)
         ld      a, b
         or      c
@@ -1383,6 +1414,8 @@ cf_close:
         cp      'w'
         jr      nz, cfc_ok               ; read: nothing to do
         ld      a, (cf_fkind)
+        cp      7
+        jp      z, cf_dev_close
         cp      1
         jr      z, cfc_tosd
         cp      2
@@ -1837,6 +1870,317 @@ cfcs_done:
         or      a
         ret
 
+; -------------------------------------------------
+; named devices (/DEV/NAME, spec 3.7.7)
+; ids: 0 NULL, 1 ZERO, 2 CON, 3 MML, 4 FD0,
+; 5 RD0, 6 RD1 (raw volumes)
+cf_dev_raw:                             ; bare descriptor
+        ld      a, (cf_drv)             ; 0 FD, 1 RD0, 2 RD1
+        add     a, 4
+        jp      cf_dev_open
+; cf_devchk: SRCNAM is /DEV/NAME or DEV/NAME?
+; -> carry clear + A = id; carry set + A = 0 not a
+; device path, A = 0ffh unknown device name.
+cf_devchk:
+        ld      hl, SRCNAM
+        ld      a, (hl)
+        cp      '/'
+        jr      nz, cfdv_noslash
+        inc     hl
+cfdv_noslash:
+        ld      de, cf_devpfx
+        ld      b, 4
+cfdv_cmp:
+        ld      a, (de)
+        ld      c, a
+        ld      a, (hl)
+        call    upcase
+        cp      c
+        jr      nz, cfdv_notdev
+        inc     hl
+        inc     de
+        djnz    cfdv_cmp
+        ; build a 4-byte signature in cf_alt (upcase,
+        ; NUL-padded); a 5th character is unknown
+        ld      de, cf_alt
+        ld      b, 4
+cfdv_sig:
+        ld      a, (hl)
+        or      a
+        jr      z, cfdv_pad
+        call    upcase
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    cfdv_sig
+        ld      a, (hl)
+        or      a
+        jr      nz, cfdv_unknown
+        jr      cfdv_match
+cfdv_pad:
+        xor     a
+        ld      (de), a
+        inc     de
+        djnz    cfdv_pad
+cfdv_match:
+        ld      hl, cf_devtab
+        ld      b, 0                     ; id
+cfdv_tab:
+        ld      a, (hl)
+        or      a
+        jr      z, cfdv_unknown
+        push    hl
+        ld      de, cf_alt
+        ld      c, 4
+cfdv_m4:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, cfdv_next
+        inc     hl
+        inc     de
+        dec     c
+        jr      nz, cfdv_m4
+        pop     hl
+        ld      a, b
+        or      a                        ; carry clear
+        ret
+cfdv_next:
+        pop     hl
+        ld      de, 4
+        add     hl, de
+        inc     b
+        jr      cfdv_tab
+cfdv_unknown:
+        ld      a, 0ffh
+        scf
+        ret
+cfdv_notdev:
+        xor     a
+        scf
+        ret
+cf_devpfx:      db      "DEV/"
+cf_devtab:      db      "NULL", "ZERO", "CON", 0
+                db      "MML", 0, "FD0", 0, "RD0", 0
+                db      "RD1", 0, 0
+; cf_dev_open: A = device id
+cf_dev_open:
+        ld      (cf_name10), a
+        ld      a, (cf_mode)
+        cp      'r'
+        jr      z, cfdo_modeok
+        cp      'w'
+        ld      a, 4
+        jp      nz, cf_open_err
+cfdo_modeok:
+        ld      a, (cf_name10)
+        cp      3                       ; MML: write only
+        jr      nz, cfdo_notmml
+        ld      a, (cf_mode)
+        cp      'w'
+        ld      a, 4
+        jp      nz, cf_open_err
+cfdo_notmml:
+        ld      a, 7
+        ld      (cf_fkind), a
+        ld      a, 4
+        ld      (fs_mode), a
+        ld      a, (cf_name10)
+        cp      4
+        jp      c, cfo_ok                ; NULL/ZERO/CON/MML
+        sub     4                       ; raw drive 0/1/2
+        ld      (cf_name10 + 1), a
+        ld      (fs_drv), a
+        ld      hl, DIRBUF
+        call    C_MINFO                 ; total at +10
+        ld      a, 1
+        jp      c, cf_open_err
+        ld      hl, (DIRBUF + 10)
+        ld      (cf_rem), hl
+        ld      hl, 0
+        ld      (cf_rem + 2), hl
+        ld      (t_rec), hl
+        jp      cfo_ok
+; cf_dev_sector: A = 0 read / 1 write one raw sector
+; cf_buf <-> (t_rec) on cf_name10[1]; advances t_rec
+; and decrements cf_rem.  Carry = end / I/O error.
+cf_dev_sector:
+        ld      (cf_alt), a
+        ld      hl, (cf_rem)
+        ld      a, h
+        or      l
+        scf
+        ret     z
+        dec     hl
+        ld      (cf_rem), hl
+        ld      de, (t_rec)
+        inc     de
+        ld      (t_rec), de
+        dec     de
+        ld      hl, cf_buf
+        ld      a, (cf_name10 + 1)
+        ld      (fs_drv), a
+        or      a
+        jr      nz, cfds_rd
+        ld      a, (cf_alt)
+        or      a
+        jp      z, C_DREAD
+        jp      C_DWRITE
+cfds_rd:
+        call    rd_pre
+        ld      a, (cf_alt)
+        or      a
+        jr      z, cfds_r
+        call    C_RWRITE
+        jp      rd_post
+cfds_r:
+        call    C_RREAD
+        jp      rd_post
+; cf_dev_refill: next chunk into cf_buf (cf_len set,
+; cf_pos cleared), carry = EOF.
+cf_dev_refill:
+        ld      a, (cf_name10)
+        or      a
+        jr      z, cfdr_eof             ; NULL
+        cp      1
+        jr      z, cfdr_zero
+        cp      2
+        jr      z, cfdr_con
+        cp      4
+        jr      c, cfdr_eof             ; MML read: no
+        xor     a
+        call    cf_dev_sector
+        ret     c
+        jr      cfdr_full
+cfdr_zero:
+        ld      hl, cf_buf
+        ld      de, cf_buf + 1
+        ld      bc, 255
+        ld      (hl), 0
+        ldir
+        jr      cfdr_full
+cfdr_con:
+        call    C_KEYIN                 ; a = key
+        ld      (cf_buf), a
+        ld      hl, 1
+        jr      cfdr_len
+cfdr_full:
+        ld      hl, 256
+cfdr_len:
+        ld      (cf_len), hl
+        ld      hl, 0
+        ld      (cf_pos), hl
+        or      a
+        ret
+cfdr_eof:
+        scf
+        ret
+C_KEYIN         equ     IOCS_BASE + 3 * 1
+C_NMADR         equ     IOCS_BASE + 3 * 35
+; cf_dev_putc: C = byte, before the generic checks.
+; NULL/ZERO discard, CON writes through, MML stages;
+; raw volumes fall back into the generic buffering
+; (cf_flush routes fkind 7 to cf_dev_flush).
+cf_dev_putc:
+        ld      a, (cf_isopen)
+        or      a
+        jp      z, cfp_err
+        ld      a, (cf_mode)
+        cp      'w'
+        jp      nz, cfp_err
+        ld      a, (cf_name10)
+        cp      2
+        jp      c, cfp_ok               ; NULL/ZERO discard
+        jr      z, cfdp_con
+        cp      3
+        jp      z, cfp_tosd             ; MML: stage text
+        jp      cfp_buffer              ; raw buffering
+cfdp_con:
+        ld      a, c
+        call    C_CONOUT
+        jp      cfp_ok
+; cf_dev_flush: write the buffered raw sector; a
+; partial tail is zero-padded (sector-addressed).
+cf_dev_flush:
+        ld      hl, (cf_wlen)
+        ld      a, h
+        or      l
+        ret     z
+        ld      hl, cf_buf
+        ld      de, (cf_wlen)
+        add     hl, de
+        xor     a
+cfdf_pad:
+        ld      (hl), a
+        inc     l
+        jr      nz, cfdf_pad
+        ld      a, 1
+        call    cf_dev_sector
+        ret     c
+        ld      hl, 0
+        ld      (cf_wlen), hl
+        ret
+; cf_dev_close: write-mode device close actions
+cf_dev_close:
+        ld      a, (cf_name10)
+        cp      3
+        jr      z, cfdc_mml
+        cp      4
+        jp      c, cfc_ok                ; NULL/ZERO/CON
+        call    cf_dev_flush            ; raw tail
+        jp      c, cfc_err2
+        jp      cfc_ok
+cfdc_mml:
+        ld      hl, STAGE
+        ld      de, (cf_stage)
+        add     hl, de
+        ld      (hl), 0                 ; NUL-terminate
+        call    cf_mml_base             ; hl = MMLDRV base
+        jp      c, cfc_err2             ; not resident
+        ld      de, 32
+        add     hl, de
+        ld      (cf_name10 + 2), hl     ; interface entry
+        ld      a, 1                    ; play
+        ld      bc, 0                   ; channel 0, no loop
+        ld      hl, STAGE
+        call    cf_mml_call
+        jp      c, cfc_err2
+cfdc_wait:                              ; polling ticks
+        ld      a, 4                    ; status
+        ld      b, 0
+        call    cf_mml_call
+        jp      c, cfc_err2
+        bit     0, a                   ; playing?
+        jp      z, cfc_ok
+        ld      a, 3                    ; tick
+        call    cf_mml_call
+        ld      bc, 2600                ; nominal 1/60 s
+cfdc_spin:
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, cfdc_spin
+        jr      cfdc_wait
+cf_mml_call:                            ; A = function
+        ld      hl, (cf_name10 + 2)
+        jp      (hl)
+; cf_mml_base: HL = resident MMLDRV base via NMADR
+; find (kind 0), carry = absent / no name service.
+cf_mml_base:
+        call    C_NMADR                 ; hl = table
+        ret     c
+        inc     hl
+        inc     hl                      ; entry 0 = find
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        ld      de, cf_mml_name
+        push    hl
+        ex      de, hl                  ; hl = name
+        xor     a                       ; kind 0
+        ret                             ; jump to find
+cf_mml_name:    db      "MMLDRV    "
+
         ; the code must end below the buffer block
-        ; (0xBB00); the build gate checks the size
+        ; (0xBD00); the build gate checks the size
         end

@@ -2,16 +2,16 @@
 ; swap_in / swap_out: arenas <-> extent, CFIO in.
 swap_in:
         ld      hl, 09000h
-        ld      de, 02b00h
+        ld      de, 02d00h
         ld      bc, 04000h
         call    emm_write
         ld      hl, 09000h
         ld      de, 0
-        ld      bc, 02b00h
+        ld      bc, 02d00h
         jp      emm_read
 swap_out:
         ld      hl, 09000h
-        ld      de, 02b00h
+        ld      de, 02d00h
         ld      bc, 04000h
         jp      emm_read
 
