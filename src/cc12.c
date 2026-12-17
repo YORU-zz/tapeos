@@ -26,6 +26,7 @@ int is_intkind(int t);
 int is_unsigned(int t);
 void float_const_convert(int mode, int lo, int hi,
     int uns);
+int global_init(int t);
 int global_init_inner(int t, int bt);
 int global_init(int t);
 
