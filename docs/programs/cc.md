@@ -29,8 +29,8 @@ cc2.d88 にあります。`MATHLIB2.A`（`math.h` の
 数学関数）、`SCHEME.A`（`printf %f` 追加で
 `CLIB.A` から分離。scheme を使うリンクには追加が
 必要です）、`MATH.H`、自己検査サンプル
-`MATHSAMP.C`／`MATHSMP2.C`、`SCHEME.H`／
-`SCMSAMP.C` と SCMCORE（ゲートv8。数値塔モジュール`.SCMCORE2`は収録していません）、
+`MATHSAMP.C`／`MATHSMP2.C`、`SCHEME.H`／`SCMLIB.H`／
+`SCMSAMP.C`／`SCMSAMP` と SCMCORE（ゲートv8。数値塔モジュール`.SCMCORE2`は収録していません）、
 C版ツール [CCAT／CWC／CGREP](c-tools.md)
 （実行ファイルのみ）、TLINK／SAR／TMAKE／
 COPY／DIR／ECHO／TRUE／FALSE です。数学関数や
@@ -82,7 +82,10 @@ TLINK はアーカイブから必要なメンバーだけを
 引き込みます（[sar.md](sar.md)）。`math.h` の
 数学関数を使う場合は cc2.d88 の `MATHLIB2.A` を、
 scheme を使う場合は `SCHEME.A` をリストへ
-追加してください。直接形式は標準シェルの
+追加してください（scmlib を使う場合は `CLIB.A` より
+前に置くこと。SCMLIB メンバーが CLIB の文字列
+メンバーを必要とし、TLINK は前のアーカイブを
+再走査しません）。直接形式は標準シェルの
 64バイト引数バッファに収まらないため `@LIST` 形式を
 使います。生成プログラムは 0x4000
 ロードで、`main(argc, argv)` に標準シェルの引数が渡ります。

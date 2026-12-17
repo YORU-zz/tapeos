@@ -112,7 +112,7 @@ CC（`images/cc.d88` 収録、[programs/cc.md](programs/cc.md)）
 ## ライブラリ
 
 ヘッダは `STDIO.H`／`STRING.H`／`STDLIB.H`／
-`MATH.H`／`SCHEME.H` の5本です。ランタイムは
+`MATH.H`／`SCHEME.H`／`SCMLIB.H` の6本です。ランタイムは
 `CCRT.OBJ`（明示リンク）、ライブラリは TOSAR 1
 アーカイブで、TLINK が必要なメンバーだけを
 引き込みます（programs/sar.md）。アーカイブは
@@ -133,14 +133,14 @@ CC（`images/cc.d88` 収録、[programs/cc.md](programs/cc.md)）
   に入っています。
 - `MATHLIB2.A`（MATH／MATH2／MATH3）：`math.h` の
   数学関数。cc2.d88 収録（下記）。
-- `SCHEME.A`（SCHEME）：Scheme 呼び出し。
+- `SCHEME.A`（SCHEME／SCMLIB）：Scheme 呼び出しと scmlib。
   `printf` の `%f` 追加で `CLIB.A` から分離しました。
   scheme を使うリンクには `SCHEME.A` の追加が
   必要です。cc2.d88 収録。
 
 浮動小数点対応で CC 一式が1枚に収まらなくなったため、
 `MATHLIB2.A`／`SCHEME.A`／`MATHSAMP.C`／
-`MATHSMP2.C`／`SCHEME.H`／`SCMSAMP.C`／`.SCMCORE`／
+`MATHSMP2.C`／`SCHEME.H`／`SCMLIB.H`／`SCMSAMP.C`／`SCMSAMP`／`.SCMCORE`／
 C版ツール（CCAT／CWC／CGREP）は相方盤
 `images/cc2.d88`（標準シェル起動可能、TLINK／SAR／
 TMAKE／COPY／DIR 併録）に移しました。数学関数を
@@ -210,6 +210,32 @@ TMAKE／COPY／DIR 併録）に移しました。数学関数を
   縮退します（整数版は使えます）。サンプルは cc2.d88 の
   `SCMSAMP.C` です（.SCMCORE と `SCHEME.A` も
   同盤に収録しています）。
+- scmlib（`SCMLIB.H`、SCHEME.A の SCMLIB メンバー）は
+  SCMCORE 第2版のデータ型とリストを C 側から安全に
+  操作するためのハンドル接口です。`scm_val` は不透明な
+  ハンドル（0 は無効）で、値自体は Scheme の大域環境
+  （GC ルート）に保持されるため、生きたハンドルは
+  回収を跨いで生存します。`scm_release` でルートを
+  外し、ハンドルを再利用可能にします（同時生存は
+  最大64個）。構築子は `scm_from_int`／`scm_from_long`／
+  `scm_from_string`／`scm_from_symbol`／`scm_from_char`／
+  `scm_from_byte`／`scm_from_word`／`scm_from_ulong`／
+  `scm_from_bigint`（十進文字列）／`scm_read`（S 式）、
+  判定・変換は `scm_type`（SCM_T_*）／`scm_to_int`／
+  `scm_to_long`／`scm_to_string`／`scm_to_sexpr`／
+  `scm_equal`、リストは `scm_cons`／`scm_car`／`scm_cdr`／
+  `scm_length`／`scm_list_ref`／`scm_append`／
+  `scm_reverse`／`scm_list_from_ints`／
+  `scm_list_to_ints`／`scm_string_to_list`／
+  `scm_list_to_string` です。Byte／Word／Long／BigInt／
+  Char の構築は数値塔変換（`->byte` 等）経由のため、
+  組込みコアでは `.SCMCORE2` の登録が前提で、無い
+  環境では E_BIG（8）で正直に失敗します。Single／
+  BCD／Double は型予約のみで構築子はありません
+  （BCD の実装は別層です）。リンク順序は `SCHEME.A` を
+  `CLIB.A` より前に置いてください（SCMLIB が CLIB の
+  文字列メンバーを必要とし、TLINK は前のアーカイブを
+  再走査しません）。
 
 ### math（`MATH.H`、`MATHLIB2.A`）
 

@@ -128,7 +128,7 @@ def main():
         [f"{SRC}/hostplat.c"])
     tus = [f"cc{i:02d}" for i in range(35)] + \
         ["tosplat", "toscold", "ccovl", "stdio", "printf",
-         "string", "stdlib", "malloc", "scheme",
+         "string", "stdlib", "malloc", "scheme", "scmlib",
          "fcore", "fcore2",
          "math", "math2", "math3"]
     for tu in tus:
@@ -373,7 +373,8 @@ def main():
                    ("math2", "MATH2.OBJ"),
                    ("math3", "MATH3.OBJ")])
     write_archive("SCHEME.A",
-                  [("scheme", "SCHEME.OBJ")])
+                  [("scheme", "SCHEME.OBJ"),
+                   ("scmlib", "SCMLIB.OBJ")])
     # TLINK @LIST form: the direct form's command
     # line exceeds the 64-byte shell arg buffer.
     # LINK.LST is for the cc.d88 sample flow, so it
@@ -397,11 +398,14 @@ def main():
              f"{OUT}/{name}", "--map",
              f"{OUT}/{tu}.map", "--base", "0x4000",
              f"{OBJ}/ccrt.obj", f"{OBJ}/{tu}.obj"] +
-            extra + [os.path.join(OUT, "CLIB.A"),
+            # SCHEME.A first: SCMLIB.OBJ needs string
+            # members from CLIB.A, and TLINK archive
+            # pulling does not rescan earlier archives
+            extra + [os.path.join(OUT, "SCHEME.A"),
+                     os.path.join(OUT, "CLIB.A"),
                      os.path.join(OUT, "CLIB2.A"),
                      os.path.join(OUT, "MATHLIB.A"),
-                     os.path.join(OUT, "MATHLIB2.A"),
-                     os.path.join(OUT, "SCHEME.A")])
+                     os.path.join(OUT, "MATHLIB2.A")])
         tool_sizes[name] = os.path.getsize(
             f"{OUT}/{name}")
     # math sample binaries (verification; sources

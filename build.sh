@@ -1471,11 +1471,13 @@ tools/putfiles build/cc2.d88 --fs1 \
     src/mathsample.c MATHSAMP.C 0 \
     src/mathsample2.c MATHSMP2.C 0 \
     src/scheme.h SCHEME.H 0 \
+    src/scmlib.h SCMLIB.H 0 \
     src/scmsamp.c SCMSAMP.C 0 \
     build/scmcore.bin .SCMCORE 0x9000 \
     build/cc/CCAT CCAT 0x4000 \
     build/cc/CWC CWC 0x4000 \
     build/cc/CGREP CGREP 0x4000 \
+    build/cc/SCMSAMP SCMSAMP 0x4000 \
     build/tlink.bin TLINK 0x4000 \
     build/sar.bin SAR 0x4000 \
     build/tmake.bin TMAKE 0x4000 \
@@ -1847,6 +1849,7 @@ src/string.h /LIB/STRING.H 0
 src/stdlib.h /LIB/STDLIB.H 0
 src/math.h /LIB/MATH.H 0
 src/scheme.h /LIB/SCHEME.H 0
+src/scmlib.h /LIB/SCMLIB.H 0
 src/INDEX.MD /DOC/INDEX.MD 0
 src/GUIDE.MD /DOC/GUIDE.MD 0
 src/REF.MD /DOC/REF.MD 0

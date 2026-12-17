@@ -7,6 +7,7 @@
  * 0x9000 seat. */
 #include "stdio.h"
 #include "scheme.h"
+#include "scmlib.h"
 
 int main(void)
 {
@@ -32,5 +33,35 @@ int main(void)
     n = scmcall_argv("mix", 3, argv, buf, sizeof(buf));
     printf("argv (%d) = %s (err %d)\r\n",
            n, buf, scmerr());
+    /* scmlib handles: list build / walk / convert,
+       then GC pressure with a live handle. */
+    {
+        int a[5];
+        int b[5];
+        int i;
+        scm_val lst;
+        scm_val str;
+        scm_val keep;
+        for (i = 0; i < 5; i++)
+            a[i] = (i + 1) * 10;
+        lst = scm_list_from_ints(a, 5);
+        n = scm_list_to_ints(lst, b, 5);
+        printf("scmlib list len=%d type=%d %d..%d\r\n",
+               scm_length(lst), scm_type(lst),
+               b[0], b[4]);
+        str = scm_from_string("hi \"x\"");
+        n = scm_to_string(str, buf, sizeof(buf));
+        printf("scmlib str (%d) = %s type=%d\r\n",
+               n, buf, scm_type(str));
+        keep = scm_cons(scm_from_int(7), lst);
+        for (i = 0; i < 200; i++)
+            scmeval("(define junk (list 1 2 3 4 5 6 7 8))");
+        printf("scmlib gc freed=%d keep-type=%d len=%d\r\n",
+               scm_collect(), scm_type(keep),
+               scm_length(keep));
+        scm_release(keep);
+        scm_release(str);
+        scm_release(lst);
+    }
     return 0;
 }

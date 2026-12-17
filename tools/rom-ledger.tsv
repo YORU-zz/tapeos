@@ -1,7 +1,7 @@
 path	sha256	provenance	license	source
 images/calc.d88	da8119c23499e10ad5f5d547716ff42e859319354460377c160be1c3f607333b	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 images/cc.d88	c95021f5b0118dcbcef17373ffc73ebe177a8dbc477fa92f7def2f5fef2ef5cf	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（CC 専用盤）	MIT	自家生成
-images/cc2.d88	6d0d997b87119bbf72adad90187e6fada7e1a48b26ac4c31f0630cfc1fca1f05	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（CC 相方盤。数学関数・scheme のアーカイブとサンプル）	MIT	自家生成
+images/cc2.d88	500114617f8266ab7698bff135b6d3831f4b4d43bfd09dd2f1a54633ff5f8c98	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（CC 相方盤。数学関数・scheme のアーカイブとサンプル）	MIT	自家生成
 images/disasm.d88	5b1aa3312047519de84d61a3496d6135935f13098f6ebc0f4ecfce3704f5215a	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 images/edas.d88	90e16700c8aa92a632fa5e5bc0782abb4ce0acd8bb48db9490c0fa792ffd4ba8	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 images/ep56.d88	006bd6898b53e1316e8c7b59f135e4a3ec15364dda674488ce5fb430f90559b9	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
@@ -29,4 +29,4 @@ tools/stub-template.bin	bd1b915a807d344da921776145fe56e02278125cd8be0ccbd0bd1304
 build/	-	build.sh が本リポジトリのソースから生成する中間・最終生成物。外部由来のバイナリは含みません（代表成果物のバイト同一性は契約チェックが管理します）	MIT	自家生成
 dict/kjdict-s.bin	130dc5c11c64c5be9e9a1062ffd1d642e61bfee6130ad0c68fa1bf1cd2e8007b	SKK-JISYO.S（skk-dev/dict 0a164e6）から tools/mkkjdict で生成した KJDICT 形式のかな漢字変換辞書。生成元 dict/SKK-JISYO.S と GPL 本文 dict/COPYING.GPL-2.0 を同梱	GPL-2.0-or-later	skk-dev/dict
 images/tos-ipl.bin	245eff9a0f9e68bc1eed7e36bb1aa92f21f36488555697e786f430a5bada390f	本リポジトリのソース src/ipl_x1.z80 から build.sh で生成した自作IPL ROM（FDD 2D/2HD自動切替＋CMTフォールバック）	MIT	自家生成
-images/tools.d88	e5854a48c6e569237887c8966a88c11b475ad73939636c5a1bbbc0fd97431770	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（FS1 ver.1 標準ディレクトリ配置ツール盤）	MIT	自家生成
+images/tools.d88	2697a52721a6844b80014f8b1fa40df73ab9596800407db01cf122ac095a6fa8	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（FS1 ver.1 標準ディレクトリ配置ツール盤）	MIT	自家生成
