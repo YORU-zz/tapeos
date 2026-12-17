@@ -509,7 +509,9 @@ PYEOF
 # and TSCMSH reach the same resource management. The
 # TMSH built-ins stay. Packed on shell.d88 and uni3.d88
 # (with GRAMSV/GWDRV/HOOKSV); uni.d88 is exactly full.
-# SYSTST/IMETEST moved uni3 -> uni2 to make room.
+# SYSTST/IMETEST moved uni3 -> uni2 to make room;
+# FILER差分描画でFILER.SCMが2ブロック増えuni2が溢れたため
+# IMETEST/SYSTST (proof) はfd.d88へ移した (2026-12-17)。
 "$PASMO" src/resctl.z80 build/resctl.bin build/resctl.lst
 # MON: standalone monitor. TMSH keeps only D + G/J
 # (minimal rescue); E/M moved here, U disassembles
@@ -1253,7 +1255,9 @@ tools/putfiles build/fd.d88 --fs1 \
     build/rmm.bin RMM 0x4000 \
     build/blink.bin BLINK 0x4000 \
     build/keymon.bin KEYMON 0x4000 \
-    build/cfiotst.bin CFIOTST 0x4000
+    build/cfiotst.bin CFIOTST 0x4000 \
+    build/imetest.bin IMETEST 0x4000 \
+    build/systst.bin SYSTST 0x4000
 # FSMOD frame proof image (spec 3.7.3): product nucleus
 # and front, test-registry veneer, test module/program.
 # Not a published image; run FSMPRF on it in the harness.
@@ -1675,8 +1679,6 @@ tools/putfiles build/uni2.d88 --fs1 \
     build/tar.bin TAR 0x4000 \
     build/cpmwrap.bin CPMWRAP 0x4000 \
     build/cpmgst.bin CPMGST 0x0100 \
-    build/systst.bin SYSTST 0x4000 \
-    build/imetest.bin IMETEST 0x4000 \
     src/cpmld.scm CPMLD.SCM 0
 # Disk 3 (uni3.d88, 2026-12-15 user decision: three
 # disks are fine): the PATH/LIBPATH consumer growth

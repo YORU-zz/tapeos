@@ -49,6 +49,12 @@ NAMEBUF equ     0e358h
 CUR_DRV equ     0e904h          ; shared cell cur_drv
 SEATEND equ     0df80h
 SEATSTART equ   0c600h
+TRAMP   equ     0eb40h          ; seat-restore trampoline
+                                ; (debug stub stack area;
+                                ; code+data below 0ebc0h)
+TR_DEPTH equ    0ebf0h
+TR_CODE equ     0ebf1h
+TR_SP   equ     0ebf2h          ; saved SP, 2 slots x 2B
 C_DWRITE equ    IOCS + 3 * 16
 C_RWRITE equ    IOCS + 3 * 25
 FW_ADDR equ     0e907h
@@ -1065,6 +1071,7 @@ sl_next:
 
 ; ---------------------------------------------------------------
 do_external:
+        call    seat_stash
         ld      hl, (cmd_ptr)
         call    set_namebuf
         jp      c, ext_no
@@ -1084,15 +1091,7 @@ ext_direct:
         ; build ARGBUF from arg_ptr text
         ld      hl, (arg_ptr)
         call    build_argbuf
-        ld      hl, (child_addr)
-        call    call_hl
-        ; exit code from ARGBUF+63
-        call    C_ARGADR
-        ld      de, 63
-        add     hl, de
-        ld      a, (hl)
-        ld      (last_code), a
-        ret
+        jp      ext_launch
 ext_pathrun:
         ld      a, (hook_active)
         or      a
@@ -1139,8 +1138,18 @@ ext_pr_go:
         call    copy_all_z
         ld      hl, linebuf
         call    build_argbuf
+ext_launch:
+        ld      a, (stash_flag)
+        or      a
+        jr      z, ext_launch_plain
+        ld      hl, TRAMP
+        push    hl
+        ld      hl, (child_addr)
+        jp      (hl)
+ext_launch_plain:
         ld      hl, (child_addr)
         call    call_hl
+ext_cont:
         call    C_ARGADR
         ld      de, 63
         add     hl, de
@@ -1151,11 +1160,154 @@ ext_no:
         ld      hl, msg_noexec
         call    C_PRTMSG
         call    C_CRLF
+        call    C_ARGADR
+        ld      de, 63
+        add     hl, de
+        ld      (hl), 127
+        ld      a, (stash_flag)
+        or      a
+        jp      nz, TRAMP
         ld      a, 127
         ld      (last_code), a
         ret
 call_hl:
         jp      (hl)
+
+
+; ---------------------------------------------------------------
+; Seat stash (FILER exit STOP B fix): a child may overwrite
+; this shell's whole seat at runtime (TSCM arenas
+; 0xc600-0xcfff plus the 0xd000 FS module seat), even though
+; its load image ends below the seat. Before any external
+; launch, copy the seat to a reserved EMM slot (pages
+; 57-58, nested slot 59-60; spec 2.4) and plant a restore
+; trampoline in the debug stub stack area (0xeb40, below
+; its 0xec00 stack top). The child RETs to the trampoline,
+; which restores the seat and jumps to ext_cont. Without
+; EMM (readback mismatch) or under redirection hooks
+; (capture buffers live in the seat) the old behaviour is
+; kept: seat-stomping children then end the TISH session.
+seat_stash:
+        xor     a
+        ld      (stash_flag), a
+        ld      a, (hook_active)
+        or      a
+        ret     nz
+        ld      a, (TR_DEPTH)
+        cp      2
+        ret     nc
+        ; plant trampoline
+        ld      hl, tramp_tmpl
+        ld      de, TRAMP
+        ld      bc, tramp_end - tramp_tmpl
+        ldir
+        ; save SP for this depth
+        ld      hl, 0
+        add     hl, sp
+        ld      a, (TR_DEPTH)
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        push    hl
+        ld      hl, TR_SP
+        add     hl, de
+        pop     de
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ; write seat to EMM slot
+        call    stash_addr
+        ld      hl, SEATSTART
+        ld      de, SEATEND - SEATSTART
+        ld      bc, 00d03h
+ss_wr:  ld      a, (hl)
+        out     (c), a
+        inc     hl
+        dec     de
+        ld      a, d
+        or      e
+        jr      nz, ss_wr
+        ; verify readback of first 4 bytes (EMM present?)
+        call    stash_addr
+        ld      hl, SEATSTART
+        ld      e, 4
+        ld      bc, 00d03h
+ss_vf:  in      a, (c)
+        cp      (hl)
+        jr      nz, ss_fail
+        inc     hl
+        dec     e
+        jr      nz, ss_vf
+        ld      a, (TR_DEPTH)
+        inc     a
+        ld      (TR_DEPTH), a
+        ld      a, 1
+        ld      (stash_flag), a
+        ret
+ss_fail:
+        ret
+; stash_addr: point EMM at this depth's slot (page 57/59).
+stash_addr:
+        ld      bc, 00d00h
+        xor     a
+        out     (c), a
+        inc     c
+        ld      a, (TR_DEPTH)
+        add     a, a
+        add     a, 090h         ; M: 90h / b0h
+        out     (c), a
+        inc     c
+        ld      a, 3            ; H
+        out     (c), a
+        ret
+stash_flag:     db 0
+; Trampoline template, copied to TRAMP. All internal jumps
+; are absolute to TRAMP+offset. Entry: child RET (SP back
+; to the pre-launch value). Restores the seat, decrements
+; depth, restores SP, jumps to ext_cont.
+tramp_tmpl:
+        ld      sp, 0ec00h
+        ld      a, (TR_DEPTH)
+        dec     a
+        ld      (TR_DEPTH), a
+        ; EMM address for depth a
+        ld      bc, 00d00h
+        xor     a
+        out     (c), a
+        inc     c
+        ld      a, (TR_DEPTH)
+        add     a, a
+        add     a, 090h
+        out     (c), a
+        inc     c
+        ld      a, 3
+        out     (c), a
+        ld      hl, SEATSTART
+        ld      de, SEATEND - SEATSTART
+        ld      bc, 00d03h
+tr_rd:  in      a, (c)
+        ld      (hl), a
+        inc     hl
+        dec     de
+        ld      a, d
+        or      e
+        jp      nz, TRAMP + (tr_rd - tramp_tmpl)
+        ; restore SP for this depth
+        ld      a, (TR_DEPTH)
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, TR_SP
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        inc     hl              ; skip seat_stash return
+        inc     hl
+        ld      sp, hl
+        jp      ext_cont
+tramp_end:
 
 ; set_namebuf: hl = name text -> NAMEBUF (10, space pad,
 ; uppercased). Carry = bad (empty / too long).
@@ -1601,7 +1753,7 @@ do_break:
 ; installs CONOUT capture (pipe_out or >) and/or
 ; KEYIN/GETLIN feeding (< or pipe-in) by patching the
 ; IOCS table entries; finish_redir restores them and
-; writes the capture.  Capture/feed buffers are 768B.
+; writes the capture.  Capture/feed buffers are 736B.
 ; A PATHRUN fallback cannot run under the hooks (the
 ; module seat overwrites this shell), so ext_pathrun
 ; drops them and marks redir_broken.
@@ -1708,7 +1860,7 @@ sr_in_file:
         call    set_namebuf
         ret     c
         ld      hl, inbuf
-        ld      bc, 768
+        ld      bc, 736
         call    load_file               ; hl = size
         ret     c
         ld      de, inbuf
@@ -1730,7 +1882,7 @@ sr_capture:
         call    set_namebuf
         jr      c, sr_hooks
         ld      hl, capbuf
-        ld      bc, 768
+        ld      bc, 736
         call    load_file
         jr      c, sr_hooks             ; no file: start empty
         ld      (cap_len), hl
@@ -1817,7 +1969,7 @@ cap_conout:                             ; A = char, keep regs
         push    bc
         push    af
         ld      hl, (cap_len)
-        ld      de, 768
+        ld      de, 736
         or      a
         sbc     hl, de
         jr      nc, cc_full
@@ -2148,8 +2300,8 @@ linebuf:        ds 144
 expbuf:         ds 160
 envtab:         ds 4 * 26
 scriptbuf:      ds 769
-capbuf:         ds 768
-inbuf:          ds 768
+capbuf:         ds 736
+inbuf:          ds 736
 body_end:
         IF      body_end > SEATEND
         .error  "tshell body exceeds seat"

@@ -62,7 +62,7 @@ fd.d88 にあります）も外しました。
 | FS1 ver.1 | .FSMVEN、.FS2MOD、.FS2UTL、FS2TST、FSUTIL（cd／pwd／path／libpath／which 含む）、PATHRUN、DIR |
 | シェル | TSCMSH＋.SHBODY＋.TSCMOVL（必須オーバーレイ）、TISH、TVI |
 | Scheme | .SCMCORE＋.SCMCORE2（数値塔モジュール、席0xC800。標準シェルLが自動読込） |
-| その他 | DATE、TIME、CAL、HELP、KANJI、BLINK、SYSTST、RMM、STDIOTST、DIFF、PATCH、RCS、TLINK、SAR、TMAKE、TOUCH、ECHO、TRUE、FALSE、GWDRV、GRAMSV、GRMTST、RDGTST、RAYDEMO、HOOKSV、HOOKTST、JCON、JCONTST、HDDRV、HDDTST、MMLDRV、MMLTST、MATCH3、IME、IMETEST、WIDTH、RGCS、DISASM、GRAMON、GRAMOFF、SOSCRN／SOSFIL／SOSWRAP／SOSTST／SOSGST／SOSLD.SCM（S-OS系）、PRT、WICS＋WICSC＋SAMPLE.WIC＋WCAT.WIC＋WWC.WIC＋WGREP.WIC＋.CFIO |
+| その他 | DATE、TIME、CAL、HELP、KANJI、BLINK、RMM、STDIOTST、DIFF、PATCH、RCS、TLINK、SAR、TMAKE、TOUCH、ECHO、TRUE、FALSE、GWDRV、GRAMSV、GRMTST、RDGTST、RAYDEMO、HOOKSV、HOOKTST、JCON、JCONTST、HDDRV、HDDTST、MMLDRV、MMLTST、MATCH3、IME、WIDTH、RGCS、DISASM、GRAMON、GRAMOFF、SOSCRN／SOSFIL／SOSWRAP／SOSTST／SOSGST／SOSLD.SCM（S-OS系）、PRT、WICS＋WICSC＋SAMPLE.WIC＋WCAT.WIC＋WWC.WIC＋WGREP.WIC＋.CFIO |
 
 CC（フル K&R C コンパイラ）は3枚目にも収録していません。
 常駐＋オーバーレイ12本＋ライブラリ一式で 90KB 超あり、
@@ -116,7 +116,7 @@ CAPDET は互いに独立したドライバです）。ファイル操作系の�
 KANJI・KEYMON は1枚目から2枚目へ移しました。さらに
 .SCMCORE のオート GC 化（ロードマップ151、+759バイト）で
 2枚目が1ブロック溢れたため、RMM（6ブロック）と
-SYSTST（7ブロック）を入れ替えて収めています。Scheme フロントエンド（ロードマップ159）でオーバーレイが増えたため、KEYMON は2枚目から外しました（現在は `images/fd.d88` に収録しています）。CALC モジュール自動読み込み（CALCCFG が3ブロック増）で2枚目が溢れたため、PRT のサンプル PRTSMP.TXT／PRTSMP.BMP（3ブロック）は2枚目から外しました（`images/prt.d88` には収録しています）。外字フォント読み込みで .KJOVL が2ブロック増えて2枚目が再び溢れたため、CAPDET は1枚目へ戻しました（EDAS 統合で1枚目に空きが戻っていたためで、CAPSUM と再び同居します）。TSCM のストリーム原始手続き追加で TSCM が両盤とも4ブロック増えて2枚目が溢れたため、HELP・KANJI（8ブロック）は1枚目へ移しました。FS1 ver.1 消費者追随（標準シェル F の ENUM 一覧、TSCM `(dir-list)`、COPY／REN／DEL／REBUILD の ver.1 対応）で前面・TSCM・各コマンドが増えて1枚目が8ブロック溢れ、2枚目も空きが無かったため、実証・デモの SYSTST／BLINK（12ブロック）を1枚目から外しました（`images/shell.d88` には収録）。.FSMVEN／.FS2MOD／.FS2UTL／FSUTIL は3枚目に収録しています。
+SYSTST（7ブロック）を入れ替えて収めています。Scheme フロントエンド（ロードマップ159）でオーバーレイが増えたため、KEYMON は2枚目から外しました（現在は `images/fd.d88` に収録しています）。CALC モジュール自動読み込み（CALCCFG が3ブロック増）で2枚目が溢れたため、PRT のサンプル PRTSMP.TXT／PRTSMP.BMP（3ブロック）は2枚目から外しました（`images/prt.d88` には収録しています）。外字フォント読み込みで .KJOVL が2ブロック増えて2枚目が再び溢れたため、CAPDET は1枚目へ戻しました（EDAS 統合で1枚目に空きが戻っていたためで、CAPSUM と再び同居します）。TSCM のストリーム原始手続き追加で TSCM が両盤とも4ブロック増えて2枚目が溢れたため、HELP・KANJI（8ブロック）は1枚目へ移しました。FS1 ver.1 消費者追随（標準シェル F の ENUM 一覧、TSCM `(dir-list)`、COPY／REN／DEL／REBUILD の ver.1 対応）で前面・TSCM・各コマンドが増えて1枚目が8ブロック溢れ、2枚目も空きが無かったため、実証・デモの SYSTST／BLINK（12ブロック）を1枚目から外しました（`images/shell.d88` には収録）。.FSMVEN／.FS2MOD／.FS2UTL／FSUTIL は3枚目に収録しています。FILER 差分描画で FILER.SCM が増えて2枚目が溢れたため、実証用の SYSTST／IMETEST は `images/fd.d88` へ移しました（2026-12-17）。
 
 以前の1枚版で容量不足のため外していた CALC 一式、
 TBC／TBI、MCED、SCALC、YAHBI、RDBG、PRT、

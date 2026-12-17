@@ -71,7 +71,7 @@
 ; by the host's scratch, so it cannot allocate through
 ; the services and needs a fixed reservation). Legacy
 ; users keep accessing those pages directly; the pool
-; never hands them out (free space starts at page 57).
+; never hands them out (free space starts at page 61).
 ;
 ; The driver borrows DIRBUF[0..15] as header staging
 ; (EP_HDRB). The FS layer never trusts DIRBUF across
@@ -107,7 +107,7 @@ EP_REM          equ     EP_STATE + 26   ; counter (2)
 EP_MEM          equ     EP_STATE + 28   ; ptr scratch (2)
 EP_TOT          equ     EP_STATE + 30   ; id / counter (2)
 
-EP_FIRSTFREE    equ     57              ; first free page
+EP_FIRSTFREE    equ     61              ; first free page
 
 ; extent entry (12 B): +0 start, +2 count, +4 owner,
 ; +5 flags, +6 id, +8 ledger index, +9 sort-next slot,
@@ -499,7 +499,7 @@ ep_mkrserv:
         ld      (EP_TMPB), a            ; slot
         ld      a, 0ffh
         ld      (EP_CUR), a             ; link cursor: head
-        ld      b, 5
+        ld      b, 6
 epmr_lp:
         push    bc
         ld      hl, (EP_DESC)
@@ -582,6 +582,10 @@ ep_rsvtab:
         db      EPO_SYS
         db      "FSMOD     ", "FSMD"
         dw      40, 272
+        dw      57, 4
+        db      EPO_SYS
+        db      "TISHSTASH ", "TISH"
+        dw      57, 64
 
 ; ---------------------------------------------------------------
 ; ep_cold: cold init. Probe, clear, reservations, one free
@@ -593,17 +597,17 @@ ep_cold:
         ld      (EP_CAP), hl
         call    ep_clear_tables
         call    ep_mkrserv
-        ld      a, 4
-        ld      (EP_CUR), a             ; link after FSMOD
+        ld      a, 5
+        ld      (EP_CUR), a             ; link after TISHSTASH
         ld      hl, EP_FIRSTFREE
         ld      de, (EP_CAP)
         or      a
         ex      de, hl
-        sbc     hl, de                  ; count = cap - 57
+        sbc     hl, de                  ; count = cap - 61
         ex      de, hl
-        ld      a, 5
+        ld      a, 6
         call    ep_setfree
-        ld      a, 5
+        ld      a, 6
         call    ep_linkafter
         call    ep_setmagic
         ld      hl, EP_FIRSTFREE
@@ -1760,7 +1764,7 @@ ep_rescan:
         ld      (EP_USED), hl
         ld      (EP_TOT), hl            ; scan page = 41
         ld      (EP_REM), hl            ; prev end = 41
-        ld      a, 4
+        ld      a, 5
         ld      (EP_SVT), a             ; last linked slot
 epr2_lp:
         ld      hl, (EP_TOT)

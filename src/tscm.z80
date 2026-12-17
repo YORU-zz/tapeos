@@ -317,8 +317,9 @@ tscm_noshbody:
         ld      a, h
         or      l
         jp      z, tscm_repl
-        ld      a, 1
-        ld      (auto_print), a
+        xor     a
+        ld      (auto_print), a         ; script values silent
+        inc     a
         ld      (tscm_script_mode), a
         ld      hl, (tscm_arg0)
         call    autoload
@@ -329,7 +330,7 @@ tscm_noshbody:
         jp      c, tscm_argfail
         ld      hl, SCRBUF
         ld      de, (tscm_filelen)
-        call    run_source_print
+        call    auto_eval
         jp      tscm_exit
         ENDIF
 tscm_argfail:
