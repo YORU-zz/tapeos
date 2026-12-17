@@ -19,7 +19,7 @@
 # objects/headers staging, LINK.LST, cc-sizes.txt).
 # Grouping: resident TUs + overlay groups chosen from the
 # dynamic call graph.
-import os, re, shutil, subprocess, sys
+import atexit, os, re, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(
     os.path.abspath(__file__)))
@@ -120,32 +120,68 @@ def mkobj(binpath, lstpath, outpath, module, base=0x4000,
     open(outpath, "w").write("\n".join(lines) + "\n")
     print(outpath, len(data))
 
+def build_cc_host():
+    # The host compiler must be executable.  On Android
+    # shared storage (Termux) the work tree is mounted
+    # noexec, so build/cc/cc_host cannot run there
+    # (Permission denied).  Build it in a temp dir
+    # instead; if that dir is also noexec, try the
+    # next candidate.
+    cands = []
+    for d in (os.environ.get("TMPDIR"),
+              tempfile.gettempdir(),
+              os.path.expanduser("~")):
+        if d and d not in cands:
+            cands.append(d)
+    last = None
+    for d in cands:
+        try:
+            td = tempfile.mkdtemp(prefix="cc-host-", dir=d)
+        except OSError as e:
+            last = e
+            continue
+        atexit.register(shutil.rmtree, td, ignore_errors=True)
+        exe = os.path.join(td, "cc_host")
+        run([GCC, "-O1", "-w", "-o", exe] +
+            [f"{SRC}/cc{i:02d}.c" for i in range(35)] +
+            [f"{SRC}/hostplat.c"])
+        try:
+            # probe: no args exits nonzero, but a noexec
+            # mount raises PermissionError before that
+            subprocess.run([exe], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
+        except OSError as e:
+            last = e
+            continue
+        return exe
+    raise SystemExit(
+        "ccbuild: no executable temp dir for cc_host "
+        "(tried %s): %s" % (", ".join(cands), last))
+
 def main():
     os.makedirs(OBJ, exist_ok=True)
     # host compiler (first generation)
-    run([GCC, "-O1", "-w", "-o", f"{OUT}/cc_host"] +
-        [f"{SRC}/cc{i:02d}.c" for i in range(35)] +
-        [f"{SRC}/hostplat.c"])
+    cc_host = build_cc_host()
     tus = [f"cc{i:02d}" for i in range(35)] + \
         ["tosplat", "toscold", "ccovl", "stdio", "printf",
          "string", "stdlib", "malloc", "scheme", "scmlib",
          "fcore", "fcore2",
          "math", "math2", "math3"]
     for tu in tus:
-        run([f"{OUT}/cc_host", f"{SRC}/{tu}.c",
+        run([cc_host, f"{SRC}/{tu}.c",
              f"{OBJ}/{tu}.obj"])
-    run([f"{OUT}/cc_host", f"{SRC}/ccsample.c",
+    run([cc_host, f"{SRC}/ccsample.c",
          f"{OBJ}/ccsample.obj"])
-    run([f"{OUT}/cc_host", f"{SRC}/mathsample.c",
+    run([cc_host, f"{SRC}/mathsample.c",
          f"{OBJ}/mathsample.obj"])
-    run([f"{OUT}/cc_host", f"{SRC}/mathsample2.c",
+    run([cc_host, f"{SRC}/mathsample2.c",
          f"{OBJ}/mathsample2.obj"])
     # C versions of the small filter tools, beside
     # the Z80 and WICS versions (docs/programs/
     # c-tools.md); linked below once CLIB.A exists.
     for tu in ["ccat", "cwc", "cgrep", "scmsamp",
                "cobase", "cobase2"]:
-        run([f"{OUT}/cc_host", f"{SRC}/{tu}.c",
+        run([cc_host, f"{SRC}/{tu}.c",
              f"{OBJ}/{tu}.obj"])
     # ccrt full (library) and truncated (CC resident:
     # cut the CFIO/signal/exec tail, library-only)
