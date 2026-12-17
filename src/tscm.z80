@@ -193,11 +193,18 @@ CONS_BASE       equ     08780h
 ; exec-program snapshot both cover 0x9000..0xCFFF /
 ; 0x4000..0xCFFF whole, so the image tail past 0x9000
 ; is saved and restored with the arenas.
-CONS_END        equ     0b76ch
-GC_MAP_BASE     equ     0b76ch
-ATOM_BASE       equ     0b9b0h
-ATOM_END        equ     0cae0h
-STR_BASE        equ     0cae0h
+; Arena rebalance (2026-12-17, FILER device error):
+; FILER.SCM on an 84-entry disk died ERR 05 -- atom
+; 541/550 and string 866/928 after dir-list, while
+; cons had slack.  Cons cap 3067 -> 2850 cells pays
+; for atom 550 -> 600 objects and string 928 ->
+; 1344 bytes (GC maps 600 of the 632-byte gap;
+; cons 2600 broke SHBODY startup, measured).
+CONS_END        equ     0b408h
+GC_MAP_BASE     equ     0b408h
+ATOM_BASE       equ     0b680h
+ATOM_END        equ     0c940h
+STR_BASE        equ     0c940h
 STR_END         equ     0ce80h
 CONS_CAP        equ     (CONS_END - CONS_BASE) / 4
 ATOM_CAP        equ     (ATOM_END - ATOM_BASE) / 8
@@ -805,6 +812,40 @@ err_land_report:
         add     a, 'A' - '9' - 1
 el_dig:
         call    con_putc
+        ; ERR 1 (unbound): name the symbol when lk_sym
+        ; still points at a live symbol object, so a
+        ; version-skewed script/primitive pair (the
+        ; 2026-12-17 FILER device report) is diagnosable
+        ; from the screen alone.
+        ld      a, (err_code)
+        cp      E_UNBOUND
+        jr      nz, el_done
+        ld      hl, (lk_sym)
+        ld      a, h
+        or      l
+        jr      z, el_done
+        dec     hl
+        dec     hl
+        ld      a, (hl)         ; type byte at base
+        cp      T_SYM
+        jr      nz, el_done
+        ld      a, ' '
+        call    con_putc
+        ld      hl, (lk_sym)
+        call    str_obj_len     ; hl = length
+        ld      b, l
+        ld      hl, (lk_sym)
+        call    str_obj_addr    ; hl = bytes
+el_name:
+        ld      a, b
+        or      a
+        jr      z, el_done
+        ld      a, (hl)
+        call    con_putc        ; preserves bc/de/hl
+        inc     hl
+        dec     b
+        jr      el_name
+el_done:
         call    con_crlf
         ld      a, (tscm_script_mode)
         or      a

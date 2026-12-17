@@ -1203,7 +1203,7 @@ EMM へ戻る際は核が面を非表示化する。
   `bigint?` `integer?` `exact?` `inexact?` `->byte`
   `->word` `->long` `->single` `->bigint`
   `char->integer` `integer->char` `/`）。組込みアリーナは
-  cons 160／atom 160／string 160、TSCM cons容量は3,067（下記オーバーレイ退避で確保）。
+  cons 160／atom 160／string 160、TSCM cons容量は2,850（下記オーバーレイ退避で確保）。
   Single／BCD／Doubleは型予約のみでリテラル・演算は
   E_BIG。設計書§13との偏差（正直な明記）：Singleのコア常駐は未実施、FP5格納は未実施です。BCD／Doubleは型予約のみで後続、組込み版のBigIntも後続です。存在しない演算を前提にしないでください。
 
@@ -2765,10 +2765,12 @@ FD0:/NAME、RD0:/NAME のルートへフォールバックする。
 PATHRUN `-x` は TISH 常駐席の保存／復元を前提とし、
 TSCM `(exec-program)` 経由でも無害である（TSCM の
 退避範囲は 0x4000–0xDFFF で EPOOL 席も復元する）。
-TSCM のアリーナは cons 0x8780–0xB76B（3,067 セル）、
-GC ビットマップ 0xB76C–0xB9AF、atom 0xB9B0–0xCADF
-（550 オブジェクト）、文字列 0xCAE0–0xCE7F（928
-バイト）である（2026-12-16 アリーナ拡大）。冷たい
+TSCM のアリーナは cons 0x8780–0xB407（2,850 セル）、
+GC ビットマップ 0xB408–0xB67F、atom 0xB680–0xC93F
+（600 オブジェクト）、文字列 0xC940–0xCE7F（1,344
+バイト）である（2026-12-16 アリーナ拡大、2026-12-17
+再配分：FILER.SCM が84件の目録で atom／文字列枯渇
+ERR 05 になったため cons を削って atom／文字列へ）。冷たい
 コードは `.TSCMOVL` のセグメント裏付けオーバーレイ
 12本（数値塔・外来形式・SEGADR／ABI・外部実行・
 初期化・ストリーム・ファイル・雑多・スケジューラ）
