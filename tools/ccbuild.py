@@ -461,6 +461,212 @@ def main():
             f"{OUT}/{name}")
         assert tool_sizes[name] < 0xA000, \
             name + " over the program seat"
+
+    # TPERL (Tiny Perl): resident (ccrt + globals +
+    # overlay init + manager + stubs) below the arena
+    # at 0x7a00, interpreter TUs in overlays at the
+    # same 0xC000 seat as CC.  Grouping is greedy by
+    # call locality (seed = largest remaining TU, then
+    # the TU with most references to/from the group
+    # that still fits the seat cap).
+    tp_tus = ["tp%02d" % i for i in range(35)]
+    for tu in tp_tus + ["tpglob", "tpres", "tpovl"]:
+        run([cc_host, f"{SRC}/{tu}.c",
+             f"{OBJ}/{tu}.obj"])
+    tp_objs = {tu: parse_obj(f"{OBJ}/{tu}.obj")
+               for tu in tp_tus + ["tpglob", "tpres",
+                                   "tpovl",
+                                   "ccrt"]}
+    tp_owner = {}
+    for tu, (size, pub, ext) in tp_objs.items():
+        for sym in pub:
+            tp_owner[sym] = tu
+    tp_refs = {tu: set() for tu in tp_tus}
+    for tu in tp_tus:
+        for sym in tp_objs[tu][2]:
+            o = tp_owner.get(sym)
+            if o in tp_refs and o != tu:
+                tp_refs[tu].add(o)
+    tp_remaining = set(tp_tus)
+    tp_groups = []
+    while tp_remaining:
+        seed = max(tp_remaining,
+                   key=lambda t: tp_objs[t][0])
+        grp = [seed]
+        tp_remaining.remove(seed)
+        gsize = tp_objs[seed][0]
+        while True:
+            best = None
+            bestscore = -1
+            for tu in tp_remaining:
+                if gsize + tp_objs[tu][0] > 4608:
+                    continue
+                score = sum(
+                    1 for g in grp
+                    if g in tp_refs[tu]
+                    or tu in tp_refs[g])
+                score = score * 10000 + tp_objs[tu][0]
+                if score > bestscore:
+                    bestscore = score
+                    best = tu
+            if best is None:
+                break
+            grp.append(best)
+            tp_remaining.remove(best)
+            gsize += tp_objs[best][0]
+        tp_groups.append(grp)
+    tp_group_of = {}
+    for gi, grp in enumerate(tp_groups, 1):
+        for tu in grp:
+            tp_group_of[tu] = gi
+    tp_resident = ["ccrt", "tpglob", "tpres",
+                   "tpovl"]
+    tp_cross = {}
+    def tp_scan(tu, mygroup):
+        for sym in tp_objs[tu][2]:
+            o = tp_owner.get(sym)
+            if o in tp_group_of and \
+                    tp_group_of[o] != mygroup:
+                tp_cross[sym] = tp_group_of[o]
+    for tu in tp_resident:
+        tp_scan(tu, 0)
+    for tu, gi in tp_group_of.items():
+        tp_scan(tu, gi)
+    tp_addr = 0x4000
+    tp_layout = {}
+    for mod in tp_resident:
+        tp_layout[mod] = tp_addr
+        tp_addr += tp_objs[mod][0]
+    tp_manager_org = tp_addr
+    tp_tmpl = open(TMPL).read()
+    tp_gen = tp_tmpl.replace(
+        "@ORG@", "0%04xh" % tp_manager_org).replace(
+        "@SEAT@", "0%04xh" % SEAT).replace(
+        "@NOVL@", str(len(tp_groups)))
+    # manager tables hold 16 overlays; TPERL needs
+    # room for up to 32
+    tp_gen = tp_gen.replace(
+        "__ovl_rec:      ds      32",
+        "__ovl_rec:      ds      64")
+    tp_gen = tp_gen.replace(
+        "__ovl_size:     ds      32",
+        "__ovl_size:     ds      64")
+    tp_gen = tp_gen.replace(
+        "__ovl_emm_addr: ds      48",
+        "__ovl_emm_addr: ds      96")
+    tp_gen = tp_gen.replace('db      "CCOV"',
+                            'db      "TPOV"')
+    tp_gen = tp_gen.replace(
+        'db      "CC: OVL LOAD FAIL"',
+        'db      "TPERL: OVL LOAD FAIL"')
+    open(f"{OUT}/tpovl_gen.z80", "w").write(tp_gen)
+    run([PASMO, f"{OUT}/tpovl_gen.z80",
+         f"{OUT}/tpovl_gen.bin",
+         f"{OUT}/tpovl_gen.lst"])
+    tp_mgr_size = os.path.getsize(
+        f"{OUT}/tpovl_gen.bin")
+    tp_stub_org = tp_manager_org + tp_mgr_size
+    tp_stub_size = 8 * len(tp_cross)
+    tp_resident_end = tp_stub_org + tp_stub_size
+    assert tp_resident_end <= 0x8700, \
+        "TPERL resident 0x%04x over arena 0x8700" % \
+        tp_resident_end
+    mkobj(f"{OUT}/tpovl_gen.bin",
+          f"{OUT}/tpovl_gen.lst",
+          f"{OBJ}/tpovl_mgr.obj", "tpovl_mgr",
+          base=tp_manager_org, extra=mgr_syms_list)
+    tp_mgr_syms = lst_syms(f"{OUT}/tpovl_gen.lst")
+    tp_ovl_call = tp_mgr_syms["__ovl_call"]
+    tp_func_addr = {}
+    tp_group_sizes = []
+    for gi, grp in enumerate(tp_groups, 1):
+        off = SEAT
+        for tu in grp:
+            for sym, o in tp_objs[tu][1].items():
+                tp_func_addr[sym] = off + o
+            off += tp_objs[tu][0]
+        tp_group_sizes.append(off - SEAT)
+        assert off - SEAT <= 4608
+    tp_stub_names = sorted(tp_cross)
+    tp_stub_addr = {sym: tp_stub_org + 8 * i
+                    for i, sym in
+                    enumerate(tp_stub_names)}
+    with open(f"{OUT}/tpstubs.z80", "w") as f:
+        f.write("        org     0%04xh\n" %
+                tp_stub_org)
+        for sym in tp_stub_names:
+            f.write("stub_%s:\n" % sym)
+            f.write("        ld      a, %d\n" %
+                    tp_cross[sym])
+            f.write("        ld      hl, 0%04xh\n" %
+                    tp_func_addr[sym])
+            f.write("        jp      0%04xh\n" %
+                    tp_ovl_call)
+    run([PASMO, f"{OUT}/tpstubs.z80",
+         f"{OUT}/tpstubs.bin", f"{OUT}/tpstubs.lst"])
+    tp_data = open(f"{OUT}/tpstubs.bin", "rb").read()
+    tp_lines = ["TOSOBJ 1", "MODULE tpstubs",
+                "BASE 0x%04x" % tp_stub_org,
+                "SIZE %d" % len(tp_data)]
+    for i in range(0, len(tp_data), 32):
+        tp_lines.append(
+            "DATA " + tp_data[i:i+32].hex().upper())
+    for sym in tp_stub_names:
+        tp_lines.append(
+            "SYM %s %d PUB" %
+            (sym, tp_stub_addr[sym] - tp_stub_org))
+    tp_lines.append("END")
+    open(f"{OBJ}/tpstubs.obj", "w").write(
+        "\n".join(tp_lines) + "\n")
+    run([sys.executable, TLINK, "--out",
+         f"{OUT}/TPERL", "--map",
+         f"{OUT}/tperl-resident.map", "--sym",
+         f"{OUT}/tperl-resident.sym", "--base",
+         "0x4000", f"{OBJ}/ccrt.obj", "--base",
+         hex(tp_layout["tpglob"]),
+         f"{OBJ}/tpglob.obj", f"{OBJ}/tpres.obj",
+         f"{OBJ}/tpovl.obj",
+         "--at", hex(tp_manager_org),
+         f"{OBJ}/tpovl_mgr.obj", "--at",
+         hex(tp_stub_org), f"{OBJ}/tpstubs.obj"])
+    tp_res_syms = {}
+    for mod in tp_resident:
+        for sym, o in tp_objs[mod][1].items():
+            tp_res_syms[sym] = tp_layout[mod] + o
+    for sym in mgr_syms_list:
+        tp_res_syms[sym] = tp_mgr_syms[sym]
+    for gi, grp in enumerate(tp_groups, 1):
+        abs_syms = dict(tp_res_syms)
+        for sym in tp_stub_names:
+            if tp_cross[sym] != gi:
+                abs_syms[sym] = tp_stub_addr[sym]
+        for tu in grp:
+            for sym in tp_objs[tu][1]:
+                abs_syms.pop(sym, None)
+        lines = ["TOSOBJ 1", "MODULE tpabs%d" % gi,
+                 "BASE REL", "SIZE 0"]
+        for sym in sorted(abs_syms):
+            lines.append("SYM %s %d ABS" %
+                         (sym, abs_syms[sym]))
+        lines.append("END")
+        open(f"{OBJ}/tpabs{gi}.obj", "w").write(
+            "\n".join(lines) + "\n")
+        name = ".TP%s.OVL" % (
+            gi if gi < 10 else chr(ord('A') + gi - 10))
+        run([sys.executable, TLINK, "--out",
+             f"{OUT}/{name}", "--map",
+             f"{OUT}/tp-ovl{gi}.map", "--at",
+             hex(SEAT), f"{OBJ}/tpabs{gi}.obj",
+             "--base", hex(SEAT)] +
+            [f"{OBJ}/{tu}.obj" for tu in grp])
+    tool_sizes["TPERL"] = os.path.getsize(
+        f"{OUT}/TPERL")
+    print("tperl: resident %d (end 0x%04x), "
+          "overlays %d files, max %d/%d" %
+          (tp_resident_end - 0x4000, tp_resident_end,
+           len(tp_groups), max(tp_group_sizes),
+           4608))
+
     # size table + size checks (resident cap, seat cap)
     with open(f"{OUT}/cc-sizes.txt", "w") as f:
         f.write("resident CC: %d bytes "

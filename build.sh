@@ -188,6 +188,11 @@
 #                     SCMSAMP.C/SCMCORE, C tools, TLINK/SAR/
 #                     TMAKE/COPY/DIR (float support pushed
 #                     the set past one disk)
+#   tperl.d88         bootable shell disk with TPERL (Tiny
+#                     Perl) + overlays, CFIO, EPOOL and the
+#                     HELLO.PL / GREET.PM samples (the
+#                     interpreter set alone is over 100KB,
+#                     so it gets its own disk like CC)
 #   yahbi.d88         one-load YAHBI (Hu-BASIC interpreter) package:
 #                     boots straight to the BASIC prompt, with
 #                     SCMCORE and the FIB / GUESS samples
@@ -1586,6 +1591,51 @@ python3 tools/putfiles build/cc2.d88 --fs1 \
     build/echo.bin ECHO 0x4000 \
     build/true.bin TRUE 0x4000 \
     build/false.bin FALSE 0x4000
+# TPERL disk: shell + TPERL resident/overlays +
+# FSMVEN/FS2MOD/FS2UTL (FS1 directory scan beyond
+# the legacy 15 entries), EPOOL (EMM overlay cache;
+# without it overlay switching falls back to slow
+# FD sector loads), CFIO (script/module/file I/O)
+# and the HELLO.PL sample with its GREET.PM
+# module (LIBPATH default FD0:/LIB;RD0:/LIB).
+# TPERL and .TP1.OVL...TPL.OVL must sit on the
+# shell current drive root at launch.
+python3 tools/mkd88 build/bootstub.bin build/tperl.d88 0x2000 0x2000 full tp=1c
+python3 tools/putfiles build/tperl.d88 --fs1 \
+    build/tapeos-x1.tosr .TOSBODY 0x2000 \
+    build/shell-front.bin .SHELL 0x4000 \
+    build/gtledit-x1.bin .GTLEDIT 0xe180 \
+    build/dbgovl.bin .DBGOVL 0xefa0 \
+    build/fsmven.bin .FSMVEN 0xefa0 \
+    build/fs2mod.bin .FS2MOD 0xd000 \
+    build/fs2utl.bin .FS2UTL 0xd000 \
+    build/epool.bin .EPOOL 0xd000 \
+    build/histmod.bin .HISTMOD 0x9000 \
+    build/cfio.bin .CFIO 0x9000 \
+    build/cc/TPERL TPERL 0x4000 \
+    build/cc/.TP1.OVL .TP1.OVL 0xc000 \
+    build/cc/.TP2.OVL .TP2.OVL 0xc000 \
+    build/cc/.TP3.OVL .TP3.OVL 0xc000 \
+    build/cc/.TP4.OVL .TP4.OVL 0xc000 \
+    build/cc/.TP5.OVL .TP5.OVL 0xc000 \
+    build/cc/.TP6.OVL .TP6.OVL 0xc000 \
+    build/cc/.TP7.OVL .TP7.OVL 0xc000 \
+    build/cc/.TP8.OVL .TP8.OVL 0xc000 \
+    build/cc/.TP9.OVL .TP9.OVL 0xc000 \
+    build/cc/.TPA.OVL .TPA.OVL 0xc000 \
+    build/cc/.TPB.OVL .TPB.OVL 0xc000 \
+    build/cc/.TPC.OVL .TPC.OVL 0xc000 \
+    build/cc/.TPD.OVL .TPD.OVL 0xc000 \
+    build/cc/.TPE.OVL .TPE.OVL 0xc000 \
+    build/cc/.TPF.OVL .TPF.OVL 0xc000 \
+    build/cc/.TPG.OVL .TPG.OVL 0xc000 \
+    build/cc/.TPH.OVL .TPH.OVL 0xc000 \
+    build/cc/.TPI.OVL .TPI.OVL 0xc000 \
+    build/cc/.TPJ.OVL .TPJ.OVL 0xc000 \
+    build/cc/.TPK.OVL .TPK.OVL 0xc000 \
+    build/cc/.TPL.OVL .TPL.OVL 0xc000 \
+    src/HELLO.PL HELLO.PL 0 \
+    src/GREET.PM GREET.PM 0
 # FALSE left cc.d88 (the pool-seat load guard grew the
 # front by one record); it remains on uni3.d88 / fd.d88.
 python3 tools/mkd88 build/bootstub.bin build/yahbi.d88 0x2000 0x2000 full tp=1c

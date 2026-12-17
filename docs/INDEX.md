@@ -78,6 +78,7 @@ TapeOS の公開文書の一覧です。目的別に並べています。
 - [CC 言語仕様（フル K&R C）](lang-cc.md)
 - [Tiny Scheme 言語仕様](lang-tiny-scheme.md)
 - [WICS 言語仕様（互換サブセット）](lang-wics.md)
+- [Tiny Perl 言語仕様（TPERL）](lang-tinyperl.md)
 
 ## 技術解説
 
