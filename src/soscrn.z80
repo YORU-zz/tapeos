@@ -15,7 +15,7 @@
 ; BEEP / BREAK).  A program written to the S-OS call
 ; convention can display and read keys on TOS unchanged.
 ; When the full layer (51) lands, these routines become
-; its screen/keyboard担当 as-is.
+; its screen/keyboard part as-is.
 ;
 ; Memory-map finding (the brief asked to confirm the
 ; 0x1F00 band is unused -- it is NOT): the X1 nucleus is

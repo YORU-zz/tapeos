@@ -90,7 +90,7 @@ rd_base         equ     FRONT_CELL + 27     ; RAMDISK base block
 ; Roadmap 178: RAMDISK backing switch (X1 classic only).
 ; rd_back is the live backing (0 = EMM, 1 = main-memory
 ; pool); rd_reqback is the backing the I command asks
-; RINIT for — RINIT reconciles the two, so a failed
+; RINIT for -- RINIT reconciles the two, so a failed
 ; switch leaves the live configuration untouched.
 ; rd_mmstart is the pool-block head of the RAMDISK chain
 ; (valid while rd_back = 1; 0 = no chain). The three

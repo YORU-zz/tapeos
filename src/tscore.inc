@@ -3986,7 +3986,7 @@ rnd_s1:
 ; ===============================================================
 ; The RTGET body is still a stub (scf; ret) at this point;
 ; its real implementation is the debugger job's task (brief
-; 追記2).  These primitives are therefore built to fail
+; addendum 2).  These primitives are therefore built to fail
 ; safely -- they return #f -- until a conforming RTGET
 ; exists:
 ;   1. the seat is only called if it holds a JP opcode

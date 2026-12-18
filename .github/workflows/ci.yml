@@ -47,6 +47,9 @@ jobs:
       - name: Smoke check (artifact sizes and headers)
         run: python3 tools/smoke-check
 
+      - name: Source comment check (ASCII only)
+        run: python3 tools/check-source-comments
+
       - name: Bundled images match build outputs
         # images/ must be byte-identical to what build.sh just
         # produced, so a mutated bundled image (e.g. rewritten by

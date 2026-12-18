@@ -2,7 +2,7 @@
 ;
 ; Purpose (user wording): the protagonist's modification
 ; for playing CP/M games as a break from development.
-; Published as "TapeOS用CP/Mラッパー"; only our own
+; Published as the TapeOS CP/M wrapper; only our own
 ; translation layer and loader are included, no CP/M
 ; body.
 ;

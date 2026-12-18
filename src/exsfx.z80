@@ -853,7 +853,7 @@ sfm_done:
 ; row n (1-based, an integer operand). Cells and
 ; name-table coordinates at or below the row move;
 ; references inside formula texts do not (the
-; documented割り切り). INSROW fails with nothing
+; documented trade-off). INSROW fails with nothing
 ; moved when a live cell or a name sits on row 99
 ; (it would be pushed off the sheet). DELROW
 ; frees the row's cells and drops names bound to

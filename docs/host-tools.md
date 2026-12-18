@@ -446,6 +446,17 @@ tools/ppm2png in.ppm out.png
 python3 tools/check-rom-ledger
 ```
 
+### check-source-comments
+
+ソースコメントが ASCII 英語のみかを検査します（UTF-8 漢字等の
+非 ASCII がコメントに入ると不合格）。文字列リテラルや SJIS
+データ、日本語ドキュメントは対象外です。build.sh の冒頭と
+CI で実行。
+
+```
+python3 tools/check-source-comments
+```
+
 ### smoke-check
 
 ビルド成果物と同梱イメージの最小限の健全性検査。CI で実行。

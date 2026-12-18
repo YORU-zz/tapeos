@@ -1,0 +1,150 @@
+#!/usr/bin/env -S python3
+"""check-source-comments - source comments must be plain ASCII.
+
+TapeOS itself is a Shift_JIS world, and the host tools around
+it must survive being read on the target machines and in
+minimal editors.  Comments in source files are therefore
+written in ASCII English only.  UTF-8 kanji (or any other
+non-ASCII) in a comment is a defect (user memo 2026-12-18;
+cpmwrap.z80 was the reported instance).
+
+Scope: build.sh, config/*.kcfg, src/ program sources
+(.z80/.inc/.c/.h/.tb/.scm/.bas/.WIC) and tools/ scripts.
+Only comment text is checked.  String literals and data
+(SJIS sample text, the SKK dictionary, glyph data) are not
+comments and are left alone, as are docs/ and misaki.txt
+(Japanese documentation is UTF-8 by design).
+
+Exit status: 0 when clean, 1 with one line per offence.
+"""
+
+import os
+import re
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+ASM_EXT = {".z80", ".inc", ".tb", ".scm", ".bas", ".wic"}
+C_EXT = {".c", ".h"}
+HASH_EXT = {".sh", ".py", ".kcfg"}
+
+
+def strip_quoted(line):
+    """Blank out '...' and \"...\" spans (asm/C-ish quoting)."""
+    out = []
+    quote = None
+    i = 0
+    while i < len(line):
+        ch = line[i]
+        if quote:
+            if ch == "\\" and quote == '"':
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            out.append(" ")
+        elif ch in "\"'":
+            quote = ch
+            out.append(" ")
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def comment_parts(path, text):
+    """Yield (lineno, comment_text) for one source file."""
+    ext = os.path.splitext(path)[1].lower()
+    lines = text.split("\n")
+    if ext in ASM_EXT:
+        for n, line in enumerate(lines, 1):
+            bare = strip_quoted(line)
+            at = bare.find(";")
+            if at >= 0:
+                yield n, line[at:]
+    elif ext in C_EXT:
+        in_block = False
+        for n, line in enumerate(lines, 1):
+            bare = strip_quoted(line)
+            pos = 0
+            while pos < len(bare):
+                if in_block:
+                    end = bare.find("*/", pos)
+                    if end < 0:
+                        yield n, line[pos:]
+                        pos = len(bare)
+                    else:
+                        yield n, line[pos:end + 2]
+                        in_block = False
+                        pos = end + 2
+                else:
+                    block = bare.find("/*", pos)
+                    slash = bare.find("//", pos)
+                    if slash >= 0 and (block < 0 or slash < block):
+                        yield n, line[slash:]
+                        pos = len(bare)
+                    elif block >= 0:
+                        end = bare.find("*/", block + 2)
+                        if end < 0:
+                            yield n, line[block:]
+                            in_block = True
+                            pos = len(bare)
+                        else:
+                            yield n, line[block:end + 2]
+                            pos = end + 2
+                    else:
+                        pos = len(bare)
+    else:
+        # Shell / Python / kcfg: full-line comments only.
+        # Trailing comments are not parsed, so Japanese string
+        # literals (e.g. contract-check.sh generating a
+        # Japanese changelog) never false-positive.
+        for n, line in enumerate(lines, 1):
+            if line.lstrip().startswith("#"):
+                yield n, line
+
+
+def targets():
+    yield os.path.join(ROOT, "build.sh")
+    for sub in ("src", "config", "tools"):
+        base = os.path.join(ROOT, sub)
+        for dirpath, dirnames, filenames in os.walk(base):
+            dirnames.sort()
+            for name in sorted(filenames):
+                path = os.path.join(dirpath, name)
+                ext = os.path.splitext(name)[1].lower()
+                if sub == "src" and ext not in ASM_EXT | C_EXT:
+                    continue
+                if sub == "config" and ext not in HASH_EXT:
+                    continue
+                if sub == "tools" and ext not in HASH_EXT | {""}:
+                    continue
+                yield path
+
+
+def main():
+    bad = 0
+    for path in targets():
+        with open(path, "rb") as fh:
+            raw = fh.read()
+        # Decode losslessly byte-wise: non-ASCII bytes stay
+        # visible as U+0080..U+00FF and are reported.
+        text = raw.decode("latin-1")
+        rel = os.path.relpath(path, ROOT)
+        for n, comment in comment_parts(path, text):
+            if any(ord(ch) > 127 for ch in comment):
+                shown = comment.strip().encode(
+                    "latin-1", "replace").decode(
+                    "utf-8", "replace")
+                print(f"{rel}:{n}: non-ASCII in comment: {shown}")
+                bad += 1
+    if bad:
+        print(f"check-source-comments: {bad} offence(s); "
+              "source comments must be ASCII English")
+        return 1
+    print("check-source-comments: OK")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

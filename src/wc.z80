@@ -1,5 +1,5 @@
 ; wc.z80 - line / character / byte counter
-; (roadmap 218, the "おトイレコマンド" of wish 61).
+; (roadmap 218, the "toilet command" of wish 61).
 ; TOSD program, load 0x4000, X1 only in v1 (the file
 ; layer is the CFIO module, itself X1-only; same
 ; constraint as TinyAWK 128, sed 220 and grep 219).

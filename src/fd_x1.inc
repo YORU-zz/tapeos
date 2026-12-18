@@ -146,7 +146,7 @@ rd_setbase:
 ; The backing is a chain of pool blocks (spec 2.5): RAMDISK
 ; block N lives in pool block chain[N], resolved by walking
 ; the FAT from rd_mmstart. This is the segment-synthesis
-; form of the brief — the backing is a list of segments,
+; form of the brief -- the backing is a list of segments,
 ; one pool block each, the same type as the MZ/PC88
 ; two-segment backing. GRAM is not a segment here: the X1
 ; GRAM is cell-addressed and cannot be a linear block store
@@ -161,7 +161,7 @@ rd_setbase:
 ; data. The FAT marks the blocks used, so mm_countfree and
 ; the N listing stay honest, and MINIT refuses while the
 ; RAMDISK is on this backing (its format would free the
-; chain under the driver — see extiocs_x1.inc).
+; chain under the driver -- see extiocs_x1.inc).
 ; ---------------------------------------------------------------
 
 ; rd_mm_walk: de = RAMDISK block -> a = pool block.
@@ -542,7 +542,7 @@ rg_done:
 ; 1 = main-memory pool) and calls RINIT; RINIT makes the
 ; live backing match it. On any failure the live
 ; configuration (rd_back, rd_mmstart, rd_blocks) is left
-; untouched — a failed switch never silently shrinks or
+; untouched -- a failed switch never silently shrinks or
 ; strands the RAMDISK. Direct RINIT callers see the EMM
 ; behaviour (rd_reqback is 0 after boot unless the I
 ; command set it), so the entry's contract is unchanged.
@@ -690,7 +690,7 @@ ric_c:
 ;   64-block pool supplies at most 62; a larger request
 ;   fails with carry (decision 5: never silently shrunk).
 ;   The chain is rebuilt (free, then allocate): a resize is
-;   a reconfiguration, and the contents are lost — the same
+;   a reconfiguration, and the contents are lost -- the same
 ;   as the EMM probe overwriting block 0 and the I command
 ;   reformatting afterwards. On allocation failure the old
 ;   size is re-allocated (guaranteed: the blocks just freed

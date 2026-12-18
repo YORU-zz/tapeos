@@ -1,5 +1,5 @@
 #!/bin/sh
-# TapeOS (Sharp X1) build — provisional publication tree
+# TapeOS (Sharp X1) build -- provisional publication tree
 #
 # Assembles the X1 targets with pasmo and builds the disk/tape
 # images. Requires: pasmo (Z80 cross assembler), python3 and a
@@ -254,6 +254,10 @@
 #                     script block + TapeOS + TSDEMO)
 set -e
 cd "$(dirname "$0")"
+
+# Source comments are ASCII English only (UTF-8 kanji in a
+# comment is a defect; SJIS data and Japanese docs are fine).
+python3 tools/check-source-comments
 
 PASMO="${PASMO:-pasmo}"
 
@@ -614,8 +618,9 @@ PYEOF
 # TMSH built-ins stay. Packed on shell.d88 and uni3.d88
 # (with GRAMSV/GWDRV/HOOKSV); uni.d88 is exactly full.
 # SYSTST/IMETEST moved uni3 -> uni2 to make room;
-# FILER差分描画でFILER.SCMが2ブロック増えuni2が溢れたため
-# IMETEST/SYSTST (proof) はfd.d88へ移した (2026-12-17)。
+# FILER differential redraw grew FILER.SCM by 2 blocks and
+# overflowed uni2, so IMETEST/SYSTST (proof) moved to
+# fd.d88 (2026-12-17).
 "$PASMO" --equ KCFG_RAMDISK_NOVEL64=$KCFG_RAMDISK_NOVEL64 \
     src/resctl.z80 build/resctl.bin build/resctl.lst
 # MON: standalone monitor. TMSH keeps only D + G/J

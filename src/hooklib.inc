@@ -22,7 +22,7 @@
 ;                 JP seat; its query "bottom" is
 ;                 the cell's current value.
 ;   4 cursor_hook 036B2h, chain. The seat is a
-;                 ledger seat (台帳席) in the
+;                 ledger seat in the
 ;                 nucleus: a JP the nucleus calls
 ;                 once per CONOUT character. On a
 ;                 nucleus without the JP seat this
@@ -212,7 +212,7 @@ HOOK_KIND_EMPTY equ     0
 HOOK_KIND_CHAIN equ     1
 HOOK_KIND_SINGLE equ    2
 HOOK_KIND_DECLARED equ  3
-; cursor_hook seat: ledger seat (台帳席) in the
+; cursor_hook seat: ledger seat in the
 ; nucleus, a JP called once per CONOUT character.
 ; This is the assembled (2000h-base) ledger address;
 ; product disks relocate the nucleus to 1C00h, so

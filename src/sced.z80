@@ -2557,7 +2557,7 @@ skk_try:
         jr      z, st_syll
         cp      'y'
         jr      z, st_syll
-        ld      a, 0ddh                 ; ん, then retry rest
+        ld      a, 0ddh                 ; halfwidth kana 'n', then retry rest
         call    insert_char_raw
         call    skk_drop1
         jr      skk_try
@@ -2582,7 +2582,7 @@ st_sokuon:
         jr      z, st_syll
         cp      'o'
         jr      z, st_syll
-        ld      a, 0afh                 ; っ, then retry rest
+        ld      a, 0afh                 ; halfwidth kana sokuon, then retry rest
         call    insert_char_raw
         call    skk_drop1
         jr      skk_try

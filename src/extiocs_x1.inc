@@ -269,7 +269,7 @@ i_minit:
         ; Roadmap 178: refuse while the RAMDISK rides on this
         ; pool. Formatting (directory + FAT rebuilt) would
         ; free the RAMDISK's chain under the driver and let
-        ; its blocks be re-allocated to other images — silent
+        ; its blocks be re-allocated to other images -- silent
         ; corruption on the next RAMDISK access. Switch the
         ; RAMDISK back to the EMM backing first (I <blocks>),
         ; then initialise the pool.
