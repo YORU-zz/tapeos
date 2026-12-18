@@ -25,7 +25,9 @@ cc.d88 には CPP、CC と `.CC1.OVL`〜`.CCD.OVL`、ランタイム
 `STDLIB.OBJ` のメンバー）と `MATHLIB.A`
 （`FCORE.OBJ`／`FCORE2.OBJ`。浮動小数点演算と
 `printf %f` 書式化）とヘッダ
-（`STDIO.H`／`STRING.H`／`STDLIB.H`）、TLINK、
+（`STDIO.H`。`STRING.H`／`STDLIB.H` は CCRT.OBJ の
+RELB 化と TLINK の TOSR `-r` 化で cc.d88 が溢れたため
+cc3.d88 へ移りました、2026-12-18）、TLINK、
 .FSMVEN／.FS2MOD／FS2UTL（FS1 目録走査）、.EPOOL、
 .CFIO が入っています。SAR／TMAKE／`MATH.H` は
 `-S` 用オーバーレイの収録のため cc.d88 から外し、
@@ -134,6 +136,9 @@ smallc.d88 へ移りました（2026-12-18）。
 `CLIB2.A` を RAMDISK へ複写し、smallc.d88 から
 `SAMPLE.C` も RAMDISK へ複写してください
 （RAMDISK が未初期化なら先に `i` で初期化します）。
+サンプルは `string.h`／`stdlib.h` も使うため、
+cc3.d88 から `STRING.H`／`STDLIB.H` も RAMDISK へ
+複写してください（2026-12-18 に cc.d88 から移動）。
 その後 cc.d88 に入れ替えます。
 
 cc.d88 の空きは数レコードしかないため、生成物は
@@ -172,6 +177,17 @@ scheme を使う場合は `SCHEME.A` をリストへ
 64バイト引数バッファに収まらないため `@LIST` 形式を
 使います。生成プログラムは 0x4000
 ロードで、`main(argc, argv)` に標準シェルの引数が渡ります。
+
+dd-mmap 実行用の TOSR イメージにする場合は、リンク時に
+TLINK へ `-r` を付けます（`g 4000 -r RD0:SAMPLE 4000
+@LINK.LST`）。CCRT.OBJ は RELB レコード付きで再配置
+可能になっており（2026-12-18）、生成像は DDMAP exec／
+PATHRUN `-x -r 配置先` で任意ページ配置実行できます。
+旧ローダーでも原点 0x4000 配置ならそのまま実行できます。
+機上 TLINK の `-r` はスパン許容がビットマップ分狭く、
+サンプル級（スパン21,092バイト）は `IMAGE TOO BIG` に
+なります。その場合はホスト側 `tools/tlink.py --reloc`
+でリンクしてください（[tlink.md](tlink.md) 参照）。
 サンプルは再帰・構造体・ビットフィールド・共用体・列挙型・
 `long`・文字列・ファイル書き込みと読み戻しを自己検証し、
 最後に `CC SAMPLE OK` と表示します。
@@ -377,7 +393,7 @@ CPP で全翻訳単位を前処理してからホスト版 CC で
   区別が付かない場合があります。
 - サンプルの機上リンクは TLINK の実表予約で収まります
   （スパン21,092バイト。以前は局所表を256件分固定で
-  予約していたため `IMAGE TOO BIG (SPAN + SYMBOLS)`
+  予約していたため `IMAGE TOO BIG`
   になっていました）。
 - 大域初期化子の定数式は括弧付き被演算子も使えます
   （`int a = ((8) * (8));`。以前は演算子が続く括弧で

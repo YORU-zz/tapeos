@@ -384,7 +384,7 @@ tools/wavclean in.wav out.cmt [--4800]
 | address_ledger | ビルド座席アドレスの台帳照合・取得 | `tools/address_ledger check [listing ...]` / `get <seat>` / `emit-rhio <listing> <outdir>` / `check-size <listing> <start> <end> <seat>` |
 | kcgen.py | KernelConfig コンフィギュレーター（ビルド段階の構成選択、spec §11.0）：`config/*.kcfg` プリセットを検証し `build/kcfg.sh`／`kcfg.inc`／`kcfg.json` を生成（write-if-changed）。`KCFG=config/tape4800.kcfg ./build.sh` で選択、既定は従来ビルドとバイト一致。RAMDISK キー（lifted／novel64、展示 A プリセット `config/exhibit-a.kcfg`）と TAPE_BAUD キー（1200／4800、4800 は核へ `TAPE4800` 定義。核サイズ・契約席は不変）配線済み。ペルソナ・プリセットは定義済みで本体は後続（ビルドは明示拒否） | `python3 tools/kcgen.py [--config config/default.kcfg] [--outdir build] [--check] [--show]` |
 | ccbuild.py | CC（フル K&R C）の第一世代クロスビルド：gcc でホスト版 CC を作り全翻訳単位をコンパイル、常駐＋オーバーレイ12本とライブラリ（CLIB.A／MATHLIB.A／MATHLIB2.A／SCHEME.A）を `build/cc/` へ生成（常駐上限・席容量検査付き） | `python3 tools/ccbuild.py`（引数なし。`$GCC`／`$PASMO` 可） |
-| tlink.py | TOSOBJ 1 モジュールと TOSAR 1 アーカイブのホスト側リンカー（機上 TLINK と同じ意味論で、アーカイブは未定義シンボルを定義するメンバーだけ引き込む。ccbuild.py が使う） | `python3 tools/tlink.py --out OUT [--map MAP] [--sym SYM] [--base ADDR] [--at ADDR mod.obj]... mod.obj... [lib.a...]` |
+| tlink.py | TOSOBJ 1 モジュールと TOSAR 1 アーカイブのホスト側リンカー（機上 TLINK と同じ意味論で、アーカイブは未定義シンボルを定義するメンバーだけ引き込む。ccbuild.py が使う） | `python3 tools/tlink.py --out OUT [--reloc] [--map MAP] [--sym SYM] [--base ADDR] [--at ADDR mod.obj]... mod.obj... [lib.a...]`（`--reloc` は TOSR v1 スタブ無し形式、機上 TLINK `-r` とバイト一致。TOSOBJ `RELB` レコード対応、2026-12-18） |
 | sar.py | TOSAR 1 オブジェクトアーカイブのホスト側 SAR（機上 SAR と同じ形式・操作） | `python3 tools/sar.py r\|t\|x\|d [-v] ARCHIVE.A [MEMBER...]` |
 
 mkkjdict の入力辞書データは各自のライセンスに従います

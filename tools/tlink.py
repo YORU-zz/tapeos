@@ -19,7 +19,18 @@
 #
 # Usage:
 #   tlink.py --out out.bin [--map map.txt] [--sym sym.txt]
-#              [--base ADDR] [--at ADDR mod.obj]... mod.obj...
+#              [--reloc] [--base ADDR]
+#              [--at ADDR mod.obj]... mod.obj...
+#
+# --reloc writes a TOSR v1 relocatable image instead of a
+# flat binary (interface-spec section 5): body + relocation
+# bitmap + 16-byte trailer, entry offset 0, no self-relocation
+# stub (the DDMAP / PATHRUN -x loader relocates at exec time;
+# a legacy loader still runs it at its origin page).  The
+# bitmap marks the high byte of every A16/H8 relocation whose
+# symbol is image-relative (PUB/LOC/@SEG/__end); ABS symbols
+# are not marked.  All modules must be BASE REL and the image
+# origin must be page-aligned.
 #
 # Relocation semantics: for REL off TYPE SYM ADDEND the linker
 # computes V = value(SYM) + ADDEND and writes A16 (16-bit little
@@ -57,6 +68,7 @@ class Module:
         self.symbols = {}         # name -> (value, kind)
         self.externs = []
         self.relocs = []          # (off, type, sym, addend)
+        self.relb = []            # (base_page, off, bitmap)
         self.placed = None
         self._parse()
 
@@ -92,6 +104,17 @@ class Module:
             elif head == "REL":
                 self.relocs.append((parse_num(parts[1]), parts[2],
                                     parts[3], parse_num(parts[4])))
+            elif head == "RELB":
+                # RELB base_page byte_offset hexbitmap:
+                # MSB-first bitmap of the high bytes of
+                # image-relative values assembled at
+                # base_page (the ccrt runtime form; one
+                # record replaces hundreds of REL H8 @SEG
+                # lines).  Linking adds the page delta
+                # placed_page - base_page to marked bytes.
+                self.relb.append((parse_num(parts[1]),
+                                  parse_num(parts[2]),
+                                  bytes.fromhex(parts[3])))
             elif head == "END":
                 seen_end = True
             else:
@@ -121,6 +144,7 @@ def link(modules, placements):
             image[a] = b
             owner[a] = mod.name
     globals_ = {}
+    globals_kind = {}
     for mod in modules:
         for name, (val, kind) in mod.symbols.items():
             if kind == "PUB":
@@ -128,17 +152,20 @@ def link(modules, placements):
                     raise LinkError("duplicate public symbol %s"
                                     % name)
                 globals_[name] = mod.placed + val
+                globals_kind[name] = kind
             elif kind == "ABS":
                 if name in globals_:
                     raise LinkError("duplicate public symbol %s"
                                     % name)
                 globals_[name] = val
+                globals_kind[name] = kind
 
     if "__end" not in globals_:
         ends = [placements[id(mod)] + len(mod.data)
                 for mod in modules if mod.data]
         globals_["__end"] = max(ends) if ends else max(
             placements[id(mod)] for mod in modules)
+        globals_kind["__end"] = "PUB"
 
     def resolve(mod, sym):
         if sym == "@SEG":
@@ -151,6 +178,17 @@ def link(modules, placements):
         raise LinkError("module %s: undefined symbol %s"
                         % (mod.name, sym))
 
+    def relocatable(mod, sym):
+        # True when the symbol value moves with the image
+        # under a page-delta relocation.
+        if sym == "@SEG":
+            return True
+        if sym in mod.symbols:
+            return mod.symbols[sym][1] != "ABS"
+        return globals_kind.get(sym) != "ABS"
+
+    marks = set()   # absolute addresses of marked bytes
+
     for mod in modules:
         for sym in mod.externs:
             resolve(mod, sym)
@@ -160,13 +198,30 @@ def link(modules, placements):
             if typ == "A16":
                 image[a] = v & 0xFF
                 image[a + 1] = (v >> 8) & 0xFF
+                if relocatable(mod, sym):
+                    marks.add(a + 1)
             elif typ == "H8":
                 image[a] = (v >> 8) & 0xFF
+                if relocatable(mod, sym):
+                    marks.add(a)
             elif typ == "L8":
                 image[a] = v & 0xFF
             else:
                 raise LinkError("unknown relocation type %s" % typ)
-    return image, globals_
+        for base_page, off, bitmap in mod.relb:
+            delta = ((mod.placed >> 8) - base_page) & 0xFF
+            for i, byte in enumerate(bitmap):
+                for bit in range(8):
+                    if byte & (0x80 >> bit):
+                        o = off + i * 8 + bit
+                        if o >= len(mod.data):
+                            raise LinkError(
+                                "module %s: RELB mark past "
+                                "end" % mod.name)
+                        a = mod.placed + o
+                        image[a] = (image[a] + delta) & 0xFF
+                        marks.add(a)
+    return image, globals_, marks
 
 
 # TOSAR 1 archives (the .a form, docs/programs/sar.md):
@@ -229,8 +284,45 @@ def module_defs(mod):
             if kind in ("PUB", "ABS")}
 
 
+
+def tos_r_wrap(body, origin, marks, modules):
+    # TOSR v1 (interface-spec section 5), stub-less form:
+    # flags 0x04 (entry offset valid, entry 0).  The bitmap
+    # is MSB-first, one bit per body byte.
+    for mod in modules:
+        if mod.base is not None:
+            raise LinkError(
+                "%s: absolute module cannot go in a TOSR "
+                "image (BASE REL required)" % mod.path)
+    if origin & 0xFF:
+        raise LinkError(
+            "TOSR origin 0x%x is not page-aligned" % origin)
+    if not body:
+        raise LinkError("empty TOSR image")
+    bitmap = bytearray((len(body) + 7) // 8)
+    for a in marks:
+        o = a - origin
+        if not 0 <= o < len(body):
+            raise LinkError("relocation mark outside image")
+        bitmap[o // 8] |= 0x80 >> (o % 8)
+    trailer = bytearray(16)
+    trailer[0:2] = b"TR"
+    trailer[2] = 1              # version
+    trailer[3] = 0x04           # entry offset valid
+    trailer[4] = (origin >> 8) & 0xFF
+    # +5..6 entry offset 0, +7 heap blocks 0
+    trailer[8:10] = len(body).to_bytes(2, "little")
+    trailer[10:12] = len(bitmap).to_bytes(2, "little")
+    # +12..13 external-reference size 0
+    csum = (sum(body) + sum(bitmap) + sum(trailer[:14])) \
+        & 0xFFFF
+    trailer[14:16] = csum.to_bytes(2, "little")
+    return body + bytes(bitmap) + bytes(trailer)
+
+
 def main(argv):
     out = None
+    reloc = False
     map_path = None
     sym_path = None
     jobs = []            # (path, at-or-None) in order
@@ -241,6 +333,8 @@ def main(argv):
         a = argv[i]
         if a == "--out" and i + 1 < len(argv):
             out = argv[i + 1]; i += 2
+        elif a == "--reloc":
+            reloc = True; i += 1
         elif a == "--map" and i + 1 < len(argv):
             map_path = argv[i + 1]; i += 2
         elif a == "--sym" and i + 1 < len(argv):
@@ -316,12 +410,18 @@ def main(argv):
                     break
         if not modules:
             raise LinkError("no modules included")
-        image, globals_ = link(modules, placements)
+        image, globals_, marks = link(modules, placements)
     except LinkError as e:
         sys.stderr.write("tlink: %s\n" % e)
         return 1
     lo, hi = min(image), max(image)
     blob = bytes(image.get(a, 0) for a in range(lo, hi + 1))
+    if reloc:
+        try:
+            blob = tos_r_wrap(blob, lo, marks, modules)
+        except LinkError as e:
+            sys.stderr.write("tlink: %s\n" % e)
+            return 1
     with open(out, "wb") as f:
         f.write(blob)
     if map_path:

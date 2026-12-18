@@ -18,8 +18,20 @@
 ; TOSD load address is the lowest placed address.
 ;
 ; Run: R TLINK, then
-;   G 4000 [-v] [-d0|-d1] OUT BASE IN1 [IN2 ...]
-;   G 4000 [-v] [-d0|-d1] OUT BASE @LIST
+;   G 4000 [-v] [-r] [-d0|-d1] OUT BASE IN1 [IN2 ...]
+;   G 4000 [-v] [-r] [-d0|-d1] OUT BASE @LIST
+; -r writes a TOSR v1 relocatable image
+; (interface-spec section 5, stub-less form: body +
+; bitmap + trailer, entry 0) instead of a flat binary:
+; the DDMAP / PATHRUN -x loader relocates it at exec
+; time, and a legacy loader still runs it at its origin
+; page.  All modules must be BASE REL and the image
+; origin (the lowest placed address) page-aligned.
+; The bitmap marks the high byte of every A16/H8
+; relocation whose symbol is image-relative
+; (PUB/LOC/@SEG/__end, plus RELB bitmap records);
+; ABS symbols are not marked.  The host tlink.py
+; --reloc produces byte-identical output.
 ; OUT and INn are TOSD file names on one drive
 ; (-d0 = FD, the default; -d1 = RAMDISK), or device-
 ; descriptor / path forms (roadmap 045): FD0:/BIN/FOO,
@@ -97,10 +109,10 @@
 ; module (fixed 20-byte records, so the counts hold
 ; for any name length up to the 18-character cap),
 ; object lines at most 127 characters.  Memory map:
-; the program sits at 0x4000..0x5EFF, the sector
-; buffers at 0x5F00..0x61FF (the reader and writer
-; sectors share 0x6100; they are never live at the
-; same time), the global table at 0x6200, then the
+; the program sits at 0x4000..0x60FF, the sector
+; buffers at 0x6100..0x63FF (the reader and writer
+; sectors share 0x6300; they are never live at the
+; same time), the global table at 0x6400, then the
 ; per-module local table and the staged image, both
 ; placed dynamically right after the actual globals.
 ; The local table reserves only the largest module's
@@ -109,14 +121,15 @@
 ; image end stays below 0xD000 (the driver area; the
 ; IOCS/work pages are untouched), so the span
 ; allowance is whatever room the actual tables leave:
-; 0x4100 with the full 320 globals and a 256-symbol
+; about 0x3D00 with the full 320 globals and a 256-symbol
 ; module, growing as either count drops (the CC
 ; sample, 176 globals and a 140-symbol module, fits
 ; its 21,092-byte span).  IMGMAX is only the absolute
-; ceiling (0xD000 - 0x6200, no tables at all).
+; ceiling (0xD000 - 0x6400, no tables at all).
 ; (Roadmap 045 moved the buffer seats up one page for
-; the path code; the span allowance shrank by the
-; same 256 bytes.  Display names are not tabled: the
+; the path code, and the TOSR -r / RELB support moved
+; them up two more; the span allowance shrank by
+; the same amounts.  Display names are not tabled: the
 ; verbose line prints the input path, or the archive
 ; member name from the EXP_DISP scratch, which is
 ; still intact at pass_place time.)
@@ -134,12 +147,12 @@
 
 IOCS_BASE       equ     0e400h
 MAXMOD          equ     12
-DIRBUF          equ     05f00h
-IDXBUF          equ     06000h
-SECBUF          equ     06100h  ; reader sector
-WRSEC           equ     06100h  ; writer sector (shared:
+DIRBUF          equ     06100h
+IDXBUF          equ     06200h
+SECBUF          equ     06300h  ; reader sector
+WRSEC           equ     06300h  ; writer sector (shared:
                                 ; never live together)
-GTAB            equ     06200h  ; globals: GMAX x 20
+GTAB            equ     06400h  ; globals: GMAX x 20
 ; archive selection scratch (before layout_image, so it
 ; may sit in the future image area): DEF/UNDEF/OWN symbol
 ; tables, then the expanded input list.
@@ -157,8 +170,10 @@ LMAX            equ     256     ; locals per module; the
                                 ; table base is dynamic
                                 ; (ltab_base, after the
                                 ; actual globals)
-SYMREC          equ     20      ; name[18] + value16
-IMGMAX          equ     06e00h  ; absolute span ceiling
+SYMREC          equ     20      ; name[18] + value16;
+                                ; ABS kind rides bit7 of
+                                ; name[0] (TOSR marks)
+IMGMAX          equ     06c00h  ; absolute span ceiling
                                 ; (IMGEND - GTAB); the
                                 ; real limit is layout
 IMGEND          equ     0d000h  ; image end stays below
@@ -187,6 +202,7 @@ lk_main:
         call    layout_image            ; LTAB/image bases
         call    zero_image
         call    pass_modules            ; locals/DATA/REL
+        call    build_trailer           ; TOSR trailer (-r)
         call    write_out
         call    verb_ok
         ret     nc                      ; silent success
@@ -200,7 +216,7 @@ lk_main:
         call    C_HEX16
         ld      a, ' '
         call    C_CONOUT
-        ld      hl, (lk_span)
+        ld      hl, (lk_outlen)
         call    C_HEX16
         jp      C_CRLF
 
@@ -230,6 +246,11 @@ pa_opt:
         jr      z, pa_verb
         ld      a, (lk_idx)
         call    arg_nth
+        ld      de, msg_reloc_short
+        call    vc_eq                   ; "-r"?
+        jr      z, pa_reloc
+        ld      a, (lk_idx)
+        call    arg_nth
         ld      de, msg_d0
         call    vc_eq                   ; "-d0"?
         jr      z, pa_d0
@@ -238,10 +259,14 @@ pa_opt:
         ld      de, msg_d1
         call    vc_eq                   ; "-d1"?
         jr      z, pa_d1
-        jr      pa_operands
+        jp      pa_operands
 pa_verb:
         ld      a, 1
         ld      (lk_verb), a
+        jr      pa_adv
+pa_reloc:
+        ld      a, 1
+        ld      (lk_reloc), a
         jr      pa_adv
 pa_d0:
         xor     a
@@ -255,7 +280,7 @@ pa_d1:
 pa_adv:
         ld      hl, lk_idx
         inc     (hl)
-        jr      pa_opt
+        jp      pa_opt
 pa_operands:
         ld      a, (lk_argc)
         ld      hl, lk_idx
@@ -1092,6 +1117,7 @@ pass_place:
         ld      (lk_lo), hl
         xor     a
         ld      (lk_lo_set), a
+        ld      (lk_absmod), a
         ld      (cur_i), a
 pp_mod:
         ld      a, (cur_i)
@@ -1134,6 +1160,9 @@ pp_line:
         call    head_is
         jp      z, pp_line
         ld      de, kw_rel
+        call    head_is
+        jp      z, pp_line
+        ld      de, kw_relb
         call    head_is
         jp      z, pp_line
         ld      de, kw_end
@@ -1205,6 +1234,8 @@ pp_eof:
         ld      hl, (lk_pointer)
         jr      pp_placed
 pp_abs:
+        ld      a, 1
+        ld      (lk_absmod), a
         ld      hl, (m_baseaddr)
 pp_placed:
         ld      (cur_placed), hl
@@ -1325,6 +1356,34 @@ pp_done:
         or      a
         sbc     hl, de
         jp      nc, fail_toobig         ; span > IMGMAX
+        ; output length: span, plus bitmap + trailer
+        ; in -r mode (with its two validations)
+        ld      hl, (lk_span)
+        ld      (lk_outlen), hl
+        ld      a, (lk_reloc)
+        or      a
+        ret     z
+        ld      a, (lk_absmod)
+        or      a
+        jp      nz, fail_absmod
+        ld      a, (lk_lo)
+        or      a
+        jp      nz, fail_orgalign
+        ld      hl, (lk_span)
+        ld      de, 7
+        add     hl, de
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l                       ; ceil(span/8)
+        ld      (lk_bmpsize), hl
+        ld      de, (lk_span)
+        add     hl, de
+        ld      de, 16
+        add     hl, de
+        ld      (lk_outlen), hl
         ret
 
 ; mod_ptr: (cur_i) -> HL = mod_tab + cur_i*4
@@ -1551,6 +1610,7 @@ pg_end:
         ld      (sym_val), hl
         xor     a
         ld      (sym_dupmode), a
+        ld      (sym_kind), a            ; PUB
         jp      sym_insert
 
 ; parse_sym_line: after "SYM": name value kind.
@@ -1615,24 +1675,12 @@ sym_resolved_val:
 ; absolute IMGMAX ceiling).
 layout_image:
         ld      hl, (g_count)
-        add     hl, hl
-        add     hl, hl                  ; 4c
-        ld      e, l
-        ld      d, h
-        add     hl, hl
-        add     hl, hl                  ; 16c
-        add     hl, de                  ; 20c
+        call    mul20
         ld      de, GTAB
         add     hl, de
         ld      (ltab_base), hl
         ld      hl, (pg_symmax)
-        add     hl, hl
-        add     hl, hl                  ; 4c
-        ld      e, l
-        ld      d, h
-        add     hl, hl
-        add     hl, hl                  ; 16c
-        add     hl, de                  ; 20c
+        call    mul20
         ld      de, (ltab_base)
         add     hl, de
         ld      (img_base), hl
@@ -1644,20 +1692,112 @@ layout_image:
         or      a
         sbc     hl, de
         jp      c, fail_toobig          ; span + tables
+        ; TOSR bitmap placement (-r): right after the
+        ; staged image, then the trailer.  The span
+        ; allowance in -r mode therefore shrinks by
+        ; ceil(span/8)+16 (the bitmap cannot overlap
+        ; the live symbol tables during the link pass);
+        ; the host tlink has no such limit.
+        ld      a, (lk_reloc)
+        or      a
+        ret     z
+        ld      hl, (img_base)
+        ld      de, (lk_span)
+        add     hl, de
+        ld      (bmp_base), hl
+        ld      de, (lk_bmpsize)
+        add     hl, de
+        ld      de, 16
+        add     hl, de
+        ld      de, IMGEND
+        or      a
+        sbc     hl, de
+        jp      nc, fail_toobig         ; bitmap + trailer
         ret
 
-zero_image:
-        ld      hl, (img_base)
+; mul20: HL = HL * 20 (symbol record stride)
+mul20:
+        add     hl, hl
+        add     hl, hl                  ; 4c
+        ld      e, l
+        ld      d, h
+        add     hl, hl
+        add     hl, hl                  ; 16c
+        add     hl, de                  ; 20c
+        ret
+
+; zero_bitmap: clear the TOSR bitmap (-r only).
+zero_bitmap:
+        ld      a, (lk_reloc)
+        or      a
+        ret     z
+        ld      hl, (bmp_base)
+        ld      bc, (lk_bmpsize)
+        jr      zero_fill
+; zero_fill: HL = ptr, BC = count (>= 1)
+zero_fill:
         ld      (hl), 0
-        ld      de, (img_base)
+        ld      e, l
+        ld      d, h
         inc     de
-        ld      bc, (lk_span)
         dec     bc
         ld      a, b
         or      c
-        ret     z                       ; span 1
+        ret     z
         ldir
         ret
+
+; mark_bit: HL = image offset; set its bitmap bit
+; (MSB-first).  No-op outside -r mode.  Preserves DE.
+mark_bit:
+        ld      a, (lk_reloc)
+        or      a
+        ret     z
+        push    de
+        ld      a, l
+        and     7
+        ld      b, a
+        ld      a, 080h
+        jr      z, mb_have
+mb_shift:
+        srl     a
+        djnz    mb_shift
+mb_have:
+        ld      c, a                    ; bit mask
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l                       ; hl = offset/8
+        ld      de, (bmp_base)
+        add     hl, de
+        ld      a, (hl)
+        or      c
+        ld      (hl), a
+        pop     de
+        ret
+
+; mark_rel: mark the byte at module offset DE (+A)
+; when the just-resolved symbol is image-relative.
+mark_rel:
+        ld      a, (rel_flag)
+        or      a
+        ret     z
+        push    de
+        ld      hl, (cur_placed)
+        ld      de, (lk_lo)
+        or      a
+        sbc     hl, de
+        pop     de
+        add     hl, de
+        jp      mark_bit
+
+zero_image:
+        call    zero_bitmap
+        ld      hl, (img_base)
+        ld      bc, (lk_span)
+        jp      zero_fill
 
 ; img_ptr_of: HL = IMAGE + (cur_placed - lk_lo) + DE
 ; (DE = offset within the module)
@@ -1799,6 +1939,9 @@ mr_line:
         ld      de, kw_rel
         call    head_is
         jp      z, mr_rel
+        ld      de, kw_relb
+        call    head_is
+        jp      z, mr_relb
         jr      mr_line
 mr_ext:
         call    tok_next
@@ -1861,12 +2004,95 @@ mr_a16:
         ld      (hl), e
         inc     hl
         ld      (hl), d
+        ld      de, (rel_off)
+        inc     de
+        call    mark_rel
         jp      mr_line
 mr_h8:
         ld      a, (rel_val + 1)
         ld      hl, (img_ptr)
         ld      (hl), a
+        ld      de, (rel_off)
+        call    mark_rel
         jp      mr_line
+; mr_relb: RELB base_page byte_offset hexbitmap.
+; Marked bytes are high bytes of image-relative
+; values assembled at base_page: add the page delta
+; (placed page - base_page) and mark them for TOSR.
+mr_relb:
+        call    tok_next                ; base page
+        jp      c, fail_badobj
+        call    parse_num_tok
+        jp      c, fail_badobj
+        ld      a, l
+        ld      (relb_base), a
+        call    tok_next                ; byte offset
+        jp      c, fail_badobj
+        call    parse_num_tok
+        jp      c, fail_badobj
+        ld      (relb_off), hl
+        call    tok_next                ; hex bitmap
+        jp      c, fail_badobj
+        ld      (data_ptr), hl
+        ld      a, (cur_placed + 1)
+        ld      hl, relb_base
+        sub     (hl)
+        ld      (relb_delta), a
+mr_bpair:
+        ld      hl, (data_ptr)
+        ld      a, (hl)
+        or      a
+        jp      z, mr_line              ; chunk done
+        call    hexval
+        jp      c, fail_badobj
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        ld      (data_byte), a
+        ld      hl, (data_ptr)
+        inc     hl
+        ld      (data_ptr), hl
+        ld      a, (hl)
+        or      a
+        jp      z, fail_badobj          ; odd hex length
+        call    hexval
+        jp      c, fail_badobj
+        ld      hl, data_byte
+        or      (hl)
+        ld      (data_byte), a
+        ld      hl, (data_ptr)
+        inc     hl
+        ld      (data_ptr), hl
+        ld      b, 8
+mr_bbit:
+        ld      a, (data_byte)
+        add     a, a
+        ld      (data_byte), a
+        jr      nc, mr_bnext
+        ; marked: bounds, delta, TOSR mark
+        push    bc
+        ld      hl, (relb_off)
+        ld      de, (cur_size)
+        or      a
+        sbc     hl, de
+        jp      nc, fail_badobj         ; mark past end
+        ld      de, (relb_off)
+        call    img_ptr_of
+        ld      a, (relb_delta)
+        add     a, (hl)
+        ld      (hl), a
+        ld      a, 1
+        ld      (rel_flag), a
+        ld      de, (relb_off)
+        call    mark_rel
+        pop     bc
+mr_bnext:
+        ld      hl, (relb_off)
+        inc     hl
+        ld      (relb_off), hl
+        djnz    mr_bbit
+        jp      mr_bpair
 mr_l8:
         ld      a, (rel_val)
         ld      hl, (img_ptr)
@@ -1881,21 +2107,36 @@ resolve_sym:
         ld      de, kw_seg
         call    vc_eq
         jr      nz, rs_table
+        ld      a, 1
+        ld      (rel_flag), a
         ld      hl, (cur_placed)
         ret
 rs_table:
         call    use_locals
         call    sym_find
-        ret     nc
+        jr      nc, rs_found
         call    use_globals
         call    sym_find
-        ret     nc
+        jr      nc, rs_found
         ld      hl, (sym_name)
         jp      fail_undef
+rs_found:
+        push    hl                      ; value
+        ld      hl, (sym_entry)
+        ld      a, (hl)
+        and     080h                    ; ABS kind bit
+        ld      a, 1
+        jr      z, rs_rel
+        xor     a
+rs_rel:
+        ld      (rel_flag), a
+        pop     hl
+        ret
 
 ; ---------------------------------------------------------------
 ; symbol tables: 20-byte records, name[18] zero
-; padded + value16 at +18.
+; padded + value16 at +18; ABS kind is bit7 of
+; name[0] (masked out in sym_find).
 ; ---------------------------------------------------------------
 use_globals:
         ld      hl, GTAB
@@ -1952,8 +2193,11 @@ sf_lp:
         ld      de, (sym_name)
         ld      b, 18
 sf_cmp:
+        ld      a, (hl)
+        and     07fh                    ; mask ABS kind bit
+        ld      c, a
         ld      a, (de)
-        cp      (hl)
+        cp      c
         jr      nz, sf_next
         or      a
         jr      z, sf_hit               ; both NUL: match
@@ -1987,6 +2231,21 @@ sf_hit:
         or      a
         ret
 
+; si_kind: set/clear the ABS kind bit (bit7 of
+; name[0]) from (sym_kind) on (sym_entry).
+si_kind:
+        ld      hl, (sym_entry)
+        ld      a, (hl)
+        and     07fh
+        ld      (hl), a
+        ld      a, (sym_kind)
+        cp      1
+        ret     nz
+        ld      a, (hl)
+        or      080h
+        ld      (hl), a
+        ret
+
 ; sym_insert: (sym_name)/(sym_val) into current
 ; table.  (sym_dupmode) 0 = duplicate is fatal,
 ; 1 = overwrite the existing value.
@@ -2006,7 +2265,7 @@ si_over:
         ld      (hl), e
         inc     hl
         ld      (hl), d
-        ret
+        jp      si_kind
 si_new:
         ld      hl, (sym_cntptr)
         ld      e, (hl)
@@ -2019,13 +2278,7 @@ si_new:
         jp      z, fail_symfull
         ; entry = base + count*20
         ex      de, hl                  ; hl = count
-        add     hl, hl
-        add     hl, hl                  ; 4c
-        ld      e, l
-        ld      d, h
-        add     hl, hl
-        add     hl, hl                  ; 16c
-        add     hl, de                  ; 20c
+        call    mul20
         ld      de, (sym_base)
         add     hl, de
         ld      (sym_entry), hl
@@ -2055,6 +2308,7 @@ si_val:
         ld      (hl), e
         inc     hl
         ld      (hl), d
+        call    si_kind
         ld      hl, (sym_cntptr)
         inc     (hl)
         ret     nz
@@ -2428,6 +2682,95 @@ rd_filepos:
         ret
 
 ; ---------------------------------------------------------------
+; build_trailer: TOSR trailer (-r) into the 16 bytes
+; after the bitmap; checksum over body+bitmap+head.
+; ---------------------------------------------------------------
+build_trailer:
+        ld      a, (lk_reloc)
+        or      a
+        ret     z
+        ld      hl, (bmp_base)
+        ld      de, (lk_bmpsize)
+        add     hl, de
+        ld      (img_ptr), hl
+        ld      (hl), 'T'
+        inc     hl
+        ld      (hl), 'R'
+        inc     hl
+        ld      (hl), 1                 ; version
+        inc     hl
+        ld      (hl), 4                 ; entry valid
+        inc     hl
+        ld      a, (lk_lo + 1)
+        ld      (hl), a                 ; origin page
+        inc     hl
+        xor     a
+        ld      b, 3                    ; entry 0, heap 0
+bt_zero:
+        ld      (hl), a
+        inc     hl
+        djnz    bt_zero
+        ld      de, (lk_span)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (lk_bmpsize)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        xor     a                       ; ext size 0
+        ld      (hl), a
+        inc     hl
+        ld      (hl), a
+        ; checksum: body + bitmap + trailer[0..13]
+        ld      hl, 0
+        ld      (rel_val), hl
+        ld      hl, (img_base)
+        ld      bc, (lk_outlen)
+        ld      de, 16
+        ld      a, c
+        sub     e
+        ld      c, a
+        ld      a, b
+        sbc     a, d
+        ld      b, a                    ; bc = outlen-16
+        call    sum_bytes
+        ld      hl, (img_ptr)
+        ld      bc, 14
+        call    sum_bytes
+        ld      hl, (img_ptr)
+        ld      de, 14
+        add     hl, de
+        ld      de, (rel_val)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ret
+
+; sum_bytes: HL = ptr, BC = count; add into (rel_val)
+sum_bytes:
+        ld      a, b
+        or      c
+        ret     z
+        ld      de, (rel_val)
+sb_lp:
+        ld      a, (hl)
+        add     a, e
+        ld      e, a
+        jr      nc, sb_next
+        inc     d
+sb_next:
+        inc     hl
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, sb_lp
+        ld      (rel_val), de
+        ret
+
+; ---------------------------------------------------------------
 ; output write: stream the staged image through the
 ; TAR reserve/commit writer.
 ; ---------------------------------------------------------------
@@ -2438,7 +2781,7 @@ write_out:
         jp      c, fail_write
         ld      hl, (img_base)
         ld      (img_ptr), hl
-        ld      hl, (lk_span)
+        ld      hl, (lk_outlen)
         ld      (wr_left), hl
 wo_lp:
         ld      hl, (wr_left)
@@ -2463,7 +2806,8 @@ wo_commit:
 ; wr_begin: HL = OUT path slot, DE = load address.
 ; carry = error, (wr_err): 1 no disk, 2 damaged index,
 ; 4 bad name; a ver.1 ALLOC failure is io_err 1 (disk
-; full).  The span (lk_span) is the exact reservation.
+; full).  The output length (lk_outlen) is the
+; exact reservation.
 wr_begin:
         ld      (wr_load), de
         push    hl
@@ -2496,7 +2840,7 @@ wb_v1go:
         ld      (F2PB + 1), a
         xor     a
         ld      (F2PB + 42), a          ; attr (new file)
-        ld      hl, (lk_span)
+        ld      hl, (lk_outlen)
         call    pb_size_load
         rst     008h
         db      054h                    ; FS2_ALLOC
@@ -2504,7 +2848,7 @@ wb_v1go:
         ld      hl, (F2PB + 22)
         ld      (wr_start), hl
         ld      (wr_rec), hl
-        ld      hl, (lk_span)
+        ld      hl, (lk_outlen)
         call    units_of
         ld      (wr_cap), hl
         jp      wb_ok
@@ -3034,6 +3378,15 @@ fail_toobig:
         ld      hl, msg_toobig
         call    C_PRTMSG
         ret
+fail_absmod:
+        ld      hl, msg_absmod
+        jr      fail_tosr
+fail_orgalign:
+        ld      hl, msg_orgalign
+fail_tosr:
+        ld      sp, (err_sp)
+        call    C_PRTMSG
+        ret
 fail_toomany:
         ld      sp, (err_sp)
         ld      hl, msg_toomany
@@ -3087,27 +3440,30 @@ fw_print:
 
 msg_verb_short: db      "-v", 0
 msg_verb_long:  db      "--verbose", 0
+msg_reloc_short: db     "-r", 0
 msg_d0:         db      "-d0", 0
 msg_d1:         db      "-d1", 0
-msg_banner:     db      "TLINK - TOSOBJ 1 LINKER", 13, 10, 0
-msg_usage:      db      "G 4000 [-v] [-d0|-d1] OUT BASE IN1 [IN2...]", 13, 10
-                db      "G 4000 [-v] [-d0|-d1] OUT BASE @LIST", 13, 10
-                db      "BASE=HEX PATHS:FD0:/BIN/FOO", 13, 10, 0
+msg_banner:     db      "TLINK TOSOBJ LINKER", 13, 10, 0
+msg_usage:      db      "G 4000 [-v][-r][-dN] OUT BASE IN1 [IN2...]", 13, 10
+                db      "G 4000 [-v][-r][-dN] OUT BASE @LIST", 13, 10
+                db      "BASE=HEX", 13, 10, 0
 msg_linked:     db      "LINKED ", 0
 msg_notfound:   db      " NOT FOUND", 13, 10, 0
 msg_badname:    db      " BAD NAME", 13, 10, 0
 msg_badobj:     db      " BAD OBJECT", 13, 10, 0
 msg_overlap:    db      " OVERLAP", 13, 10, 0
-msg_undef:      db      "UNDEFINED SYMBOL ", 0
-msg_dup:        db      "DUPLICATE SYMBOL ", 0
-msg_symlong:    db      "SYMBOL TOO LONG ", 0
-msg_symfull:    db      "SYMBOL TABLE FULL", 13, 10, 0
-msg_toobig:     db      "IMAGE TOO BIG (SPAN + SYMBOLS)", 13, 10, 0
-msg_empty:      db      "EMPTY IMAGE", 13, 10, 0
-msg_toomany:    db      "TOO MANY MODULES (MAX 12)", 13, 10, 0
+msg_undef:      db      "UNDEF SYMBOL ", 0
+msg_dup:        db      "DUP SYMBOL ", 0
+msg_symlong:    db      "SYMBOL LONG ", 0
+msg_symfull:    db      "SYMBOL FULL", 13, 10, 0
+msg_toobig:     db      "IMAGE TOO BIG", 13, 10, 0
+msg_empty:      db      "EMPTY", 13, 10, 0
+msg_toomany:    db      "TOO MANY MODULES", 13, 10, 0
+msg_absmod:     db      "ABS MODULE IN TOSR LINK", 13, 10, 0
+msg_orgalign:   db      "TOSR ORIGIN NOT ALIGNED", 13, 10, 0
 msg_ioerr:      db      "DISK ERROR", 13, 10, 0
 msg_notosd:     db      "NO TOSD DISK", 13, 10, 0
-msg_damaged:    db      "INDEX DAMAGED - RUN REBUILD", 13, 10, 0
+msg_damaged:    db      "INDEX DAMAGED", 13, 10, 0
 msg_dirfull:    db      "DIRECTORY FULL", 13, 10, 0
 msg_diskfull:   db      "DISK FULL", 13, 10, 0
 
@@ -3121,6 +3477,7 @@ kw_data:        db      "DATA", 0
 kw_sym:         db      "SYM", 0
 kw_ext:         db      "EXT", 0
 kw_rel:         db      "REL", 0
+kw_relb:        db      "RELB", 0
 kw_end:         db      "END", 0
 kw_one:         db      "1", 0
 kw_relmod:      db      "REL", 0
@@ -3137,6 +3494,11 @@ err_sp:         dw      0
 lk_argc:        db      0
 lk_idx:         db      0
 lk_verb:        db      0
+lk_reloc:       db      0
+lk_absmod:      db      0
+rel_flag:       db      0
+relb_base:      db      0
+relb_delta:     db      0
 in_count:       db      0
 cur_i:          db      0
 ov_i:           db      0
@@ -3162,6 +3524,10 @@ lk_pointer:     dw      0
 lk_lo:          dw      0
 lk_hi:          dw      0
 lk_span:        dw      0
+lk_outlen:      dw      0
+lk_bmpsize:     dw      0
+bmp_base:       dw      0
+relb_off:       dw      0
 m_baseaddr:     dw      0
 m_size:         dw      0
 cur_placed:     dw      0

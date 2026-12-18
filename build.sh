@@ -566,17 +566,17 @@ assert n <= 0x3000, f"ren.bin too big: {n}"
 print(f"ren.bin: {n} bytes (cap 12288) PASS")
 PYEOF
 # TLINK (roadmap 189, on-machine TOSOBJ 1 linker;
-# TOSAR 1 archive pull added with SAR): the binary
-# must stay below its DIRBUF seat at 0x5F00 (load
-# 0x4000, cap 0x1F00); the sector buffers, symbol
-# tables and the staged image share 0x5F00..0xCFFF
-# (see src/tlink.z80).
+# TOSAR 1 archive pull added with SAR, TOSR -r and
+# RELB records 2026-12-18): the binary must stay
+# below its DIRBUF seat at 0x6100 (load 0x4000, cap
+# 0x2100); the sector buffers, symbol tables and the
+# staged image share 0x6100..0xCFFF (see src/tlink.z80).
 "$PASMO" src/tlink.z80 build/tlink.bin build/tlink.lst
 python3 - <<'PYEOF'
 import os
 n = os.path.getsize("build/tlink.bin")
-assert n <= 0x1F00, f"tlink.bin too big: {n}"
-print(f"tlink.bin: {n} bytes (cap 7936) PASS")
+assert n <= 0x2100, f"tlink.bin too big: {n}"
+print(f"tlink.bin: {n} bytes (cap 8448) PASS")
 PYEOF
 # SAR (Small AR, TOSAR 1 object archiver): the binary
 # must stay below its DIRBUF seat at 0x6000 (load
@@ -1699,9 +1699,12 @@ python3 tools/putfiles build/cc.d88 --fs1 \
     build/cc/MATHLIB.A MATHLIB.A 0 \
     build/cc/LINK.LST LINK.LST 0 \
     src/stdio.h STDIO.H 0 \
-    src/string.h STRING.H 0 \
-    src/stdlib.h STDLIB.H 0 \
     build/tlink.bin TLINK 0x4000
+# STRING.H/STDLIB.H moved off cc.d88 (2026-12-18:
+# CCRT.OBJ RELB records + TLINK TOSR -r overflowed
+# the disk by 7 records; both headers remain on
+# cc3.d88 -- copy them to the work disk/RAMDISK
+# beside SAMPLE.C for the sample flow, cc.md).
 # SAMPLE.C moved off cc.d88 to smallc.d88 (2026-12-18:
 # CFIO version 5 flush + the fflush sample checks
 # overflowed cc.d88 by 12 records, and tools.d88 had
@@ -2071,6 +2074,9 @@ python3 tools/putfiles build/uni2.d88 --fs1 \
 # The PATHRUN return-trampoline raw reload (TMSH-direct
 # -x front restore) then overflowed disk 3 by 1 record,
 # so KANJI.MD came off disk 3 (still on mdv.d88 and
+# tools.d88 /DOC).  TLINK TOSR -r growth (2026-12-18)
+# then overflowed disk 3 by 1 record, so INDEX.MD
+# came off disk 3 too (still on shell.d88 and
 # tools.d88 /DOC).
 python3 tools/mkd88 build/bootstub.bin build/uni3.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles build/uni3.d88 --fs1 \
@@ -2151,7 +2157,6 @@ python3 tools/putfiles build/uni3.d88 --fs1 \
     build/scmcore.bin .SCMCORE 0x9000 \
     build/scmcore2.bin .SCMCORE2 0xc800 \
     build/prt.bin PRT 0x4000 \
-    src/INDEX.MD INDEX.MD 0 \
     src/shbody.scm .SHBODY 0
 # Standard directory layout disk (2026-12-17): images/tools.d88
 # is an FS1 ver.1 data disk (not bootable; system disks stay

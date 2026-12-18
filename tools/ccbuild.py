@@ -94,17 +94,71 @@ def lst_syms(lstpath):
                 pass
     return syms
 
+def reloc_marks(srcpath, data, base=0x4000):
+    # Multi-ORG difference scan (the mkreloc method):
+    # reassemble the source at base+0x100 and base+0x200;
+    # a byte that moves by exactly the page delta is the
+    # high byte of an image-relative value.  Returns the
+    # sorted offsets.  Any other difference is fatal --
+    # it cannot be expressed as a page relocation.
+    text = open(srcpath).read()
+    pat = re.compile(r"(?im)^(\s*org\s+)0?%xh\b" % base)
+    if len(pat.findall(text)) != 1:
+        raise SystemExit(
+            "ccbuild: %s: expected one org %04xh"
+            % (srcpath, base))
+    variants = []
+    for delta in (0x100, 0x200):
+        vtext = pat.sub(
+            r"\g<1>0%04xh" % (base + delta), text, count=1)
+        vsrc = srcpath + ".reloc%d.z80" % delta
+        vbin = vsrc + ".bin"
+        open(vsrc, "w").write(vtext)
+        try:
+            run([PASMO, vsrc, vbin])
+            variants.append(open(vbin, "rb").read())
+        finally:
+            for f in (vsrc, vbin):
+                if os.path.exists(f):
+                    os.remove(f)
+    if any(len(v) != len(data) for v in variants):
+        raise SystemExit(
+            "ccbuild: %s: variant size differs" % srcpath)
+    marks = []
+    for i, b in enumerate(data):
+        d1 = (variants[0][i] - b) & 0xFF
+        d2 = (variants[1][i] - b) & 0xFF
+        if d1 == 0 and d2 == 0:
+            continue
+        if d1 == 1 and d2 == 2:
+            marks.append(i)
+        else:
+            raise SystemExit(
+                "ccbuild: %s: unclassifiable difference "
+                "at offset %d (%02x -> %02x/%02x)"
+                % (srcpath, i, b, variants[0][i],
+                   variants[1][i]))
+    return marks
+
 def mkobj(binpath, lstpath, outpath, module, base=0x4000,
-          extra=()):
+          extra=(), srcpath=None):
     # Wrap an assembled binary as TOSOBJ 1.  With the
     # default base, exports are labels starting with "__"
     # plus extra names; symbols >= 0x9000 are emitted ABS
     # (scratch tables) and crt_main_call becomes EXT main +
-    # REL.  With an explicit base, only extra names export.
+    # REL.  The module is BASE REL: internal references
+    # become RELB bitmap records found by the multi-ORG
+    # difference scan, so TLINK --reloc / -r can emit a
+    # TOSR image and the runtime works at any page (the
+    # flat link at 0x4000 is byte-identical to before).
+    # With an explicit base, only extra names export and
+    # the module stays absolute (fixed-seat overlays).
     data = open(binpath, "rb").read()
     syms = lst_syms(lstpath)
+    base_line = ("BASE REL" if base == 0x4000
+                 else "BASE 0x%04x" % base)
     lines = ["TOSOBJ 1", "MODULE " + module,
-             "BASE 0x%04x" % base, "SIZE %d" % len(data)]
+             base_line, "SIZE %d" % len(data)]
     for i in range(0, len(data), 32):
         lines.append("DATA " + data[i:i + 32].hex().upper())
     if base == 0x4000:
@@ -120,6 +174,21 @@ def mkobj(binpath, lstpath, outpath, module, base=0x4000,
             lines.append("EXT main")
             lines.append("REL %d A16 main 0"
                          % (syms["crt_main_call"] - 0x4000 + 1))
+        if srcpath is None:
+            raise SystemExit(
+                "ccbuild: mkobj %s needs srcpath for the "
+                "relocation scan" % module)
+        marks = reloc_marks(srcpath, data)
+        bitmap = bytearray((len(data) + 7) // 8)
+        for off in marks:
+            bitmap[off // 8] |= 0x80 >> (off % 8)
+        # RELB chunks of 48 bitmap bytes keep object
+        # lines under the machine linker's 127-char cap.
+        for i in range(0, len(bitmap), 48):
+            chunk = bytes(bitmap[i:i + 48])
+            if any(chunk):
+                lines.append("RELB 64 %d %s"
+                             % (i * 8, chunk.hex().upper()))
     else:
         for name in sorted(extra):
             if name not in syms:
@@ -244,7 +313,8 @@ def main():
          f"{OUT}/ccrt.lst"])
     mkobj(f"{OUT}/ccrt.bin", f"{OUT}/ccrt.lst",
           f"{OBJ}/ccrt.obj", "ccrt",
-          extra=("setjmp", "longjmp"))
+          extra=("setjmp", "longjmp"),
+          srcpath=f"{SRC}/ccrt.z80")
     lines = open(f"{SRC}/ccrt.z80").read().splitlines(True)
     cut = next(i for i, l in enumerate(lines)
                if "CFIO loader" in l)
@@ -253,7 +323,8 @@ def main():
     run([PASMO, f"{OUT}/ccrt_cc.z80",
          f"{OUT}/ccrt_cc.bin", f"{OUT}/ccrt_cc.lst"])
     mkobj(f"{OUT}/ccrt_cc.bin", f"{OUT}/ccrt_cc.lst",
-          f"{OBJ}/ccrt_cc.obj", "ccrt_cc")
+          f"{OBJ}/ccrt_cc.obj", "ccrt_cc",
+          srcpath=f"{OUT}/ccrt_cc.z80")
     # ccrt_m4: cut the signal/exec/SCMCORE tail
     # (M4 needs the CFIO entries but none of
     # those, and its image must end below the
@@ -265,7 +336,8 @@ def main():
     run([PASMO, f"{OUT}/ccrt_m4.z80",
          f"{OUT}/ccrt_m4.bin", f"{OUT}/ccrt_m4.lst"])
     mkobj(f"{OUT}/ccrt_m4.bin", f"{OUT}/ccrt_m4.lst",
-          f"{OBJ}/ccrt_m4.obj", "ccrt_m4")
+          f"{OBJ}/ccrt_m4.obj", "ccrt_m4",
+          srcpath=f"{OUT}/ccrt_m4.z80")
     # ccrt_tp: cut the setjmp/RTC tail (TPERL
     # resident must end below its 0x8700 arena;
     # the full ccrt tail is library-only).
@@ -276,7 +348,8 @@ def main():
     run([PASMO, f"{OUT}/ccrt_tp.z80",
          f"{OUT}/ccrt_tp.bin", f"{OUT}/ccrt_tp.lst"])
     mkobj(f"{OUT}/ccrt_tp.bin", f"{OUT}/ccrt_tp.lst",
-          f"{OBJ}/ccrt_tp.obj", "ccrt_tp")
+          f"{OBJ}/ccrt_tp.obj", "ccrt_tp",
+          srcpath=f"{OUT}/ccrt_tp.z80")
 
     objs = {tu: parse_obj(f"{OBJ}/{tu}.obj")
             for tu in tus + ["ccrt_cc", "ccrt"]}
