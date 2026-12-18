@@ -102,6 +102,7 @@ SIZE build/fs2mod.bin 3968
 SIZE build/fs2utl.bin 3968
 SIZE build/fsutil.bin 10240
 SIZE build/pathrun.bin 4096
+SIZE build/ddmap.bin 10240
 SIZE build/fsmven.bin 1632
 SIZE build/fsmven-test.bin 1632
 SIZE build/fsmtst.bin 3968
@@ -183,7 +184,9 @@ HASH c19d501bcb7164195139d5debec58e5e8cebb4fe8c0cde4d213e41d2ce1e9351 build/fsmv
 HASH 3e318c41b03d0abbc240be931ea4c4aa073b22ae43b9764c0a9ed1cf6098f7e9 build/fsmven-test.bin
 HASH bcf1e91f9d841dfa30004a5a4547752bd54a4a8bcfa27ef8f9e9fa08d6953455 build/fsmtst.bin
 HASH 97bf8c2a12ab25e579f43e0cd65ba08682a6369b3a0bb0c2e94c0a98d9766bd2 build/fsmprf.bin
-HASH eb203b222fa0fed2a3b830b55461360d4ebca49933414abb981cfcba61c6a221 build/pathrun.bin
+HASH b36563291a382ab50a1104014efc20367bd6edae5b3ff23568e619e2a1c975da build/pathrun.bin
+HASH 8e3ae68a1491bf44e603badd6ea83aa75e0be1f7036e955aec5996e4aa9293e0 build/ddmap.bin
+HASH b4ebe0729b9f6d0f8543a796138433411028e1e5834424a780bea30dbf5cc619 build/ddhello.tosr
 HASH 58c86ecfcfe59569491b5347c715af83719b002312c4ce6c8a8f4838ac6086d4 build/cpmod.bin
 HASH f251d6840040f4fd149d40c542fd79223796e19192e75c2cb859d9db100aef9c build/cpmtst.bin
 HASH a90c60e598af40095ed98256526adfa4e01f23597771debdbfba5af3d49f5750 build/fatmod.bin

@@ -12,13 +12,21 @@
 ;     Silent on success unless -v (prints the found
 ;     candidate path).  This is the TMSH `r` fallback
 ;     and the manual form for module loading.
-;   G 4000 -x NAME [ARGS...]     search and execute
-;     (spec 3.7.5: a #! first line dispatches to the
-;     named interpreter with argv [fixed?] script
-;     ARGS...; an unknown exec-header version is
-;     refused; legacy flat binaries run as before.
-;     ARGS become the child's argv; exit code in
-;     ARGBUF+63).  This is the TSHELL exec fallback:
+;   G 4000 -x [-r HEX] NAME [ARGS...]
+;     search and execute (spec 3.7.5: a #! first line
+;     dispatches to the named interpreter with argv
+;     [fixed?] script ARGS...; an unknown exec-header
+;     version is refused; legacy flat binaries run as
+;     before.  ARGS become the child's argv; exit code
+;     in ARGBUF+63).  A TOSR relocatable image (spec
+;     5, dd-mmap 3.7.8) is relocated by this loader at
+;     execution time: the bitmap is applied for the
+;     load page (recorded origin by default, -r HEX
+;     page-aligned override) and entry is the trailer
+;     entry offset, so a self-relocation stub, when
+;     present, is never run.  Load mode never
+;     relocates (placement is not execution).
+;     This is the TSHELL exec fallback:
 ;     the ver.1 search loads FS2MOD into the 0xD000
 ;     module seat, which overlaps TSHELL's resident
 ;     seat 0xD600-0xDF7F, so -x saves the TSHELL
@@ -79,6 +87,8 @@ pr_opts:
         jr      z, pr_opt_v
         cp      'x'
         jr      z, pr_opt_x
+        cp      'r'
+        jr      z, pr_opt_r
         jp      pr_usage
 pr_opt_v:
         ld      a, 1
@@ -87,6 +97,23 @@ pr_opt_v:
 pr_opt_x:
         ld      a, 1
         ld      (pr_exec), a
+        jr      pr_opt_next
+pr_opt_r:
+        ; -r HEX: exec load page override (dd-mmap);
+        ; must be page aligned (TOSR delta is pages)
+        ld      a, (pr_idx)
+        inc     a
+        ld      (pr_idx), a
+        ld      hl, pr_argc
+        cp      (hl)
+        jp      nc, pr_usage
+        call    arg_nth
+        call    pr_parse_hex            ; de = value
+        jp      c, pr_usage
+        ld      a, e
+        or      a
+        jp      nz, pr_usage
+        ld      (pr_dest), de
 pr_opt_next:
         ld      a, (pr_idx)
         inc     a
@@ -243,12 +270,16 @@ pr_do_load:
         jp      c, pr_error
         ld      (pr_home), de
 pr_loaded:
+        ld      hl, (pr_home)
+        ld      (pr_entry), hl
         ld      a, (pr_exec)
         or      a
         jp      z, pr_ok
         call    pr_classify             ; carry = refuse
         jp      c, pr_error
         jp      z, pr_shebang           ; z = #! script
+        call    pr_tosr                 ; dd-mmap loader
+        jp      c, pr_error
 pr_exec_go:
         ; exec: child argv = argv[idx..] (name dropped).
         ; The child runs on the caller's stack, below
@@ -292,7 +323,7 @@ pr_exec_sp:
         ld      (0c700h + pr_tramp_dst - pr_tramp), hl
         ld      hl, 0c700h
         push    hl                      ; child RET -> trampoline
-        ld      hl, (pr_home)
+        ld      hl, (pr_entry)
         jp      (hl)
 ; pr_tramp: position-independent return stub, copied
 ; to 0xC700 at exec.  Restores the caller stack; with
@@ -522,6 +553,169 @@ pr_ph_done:
         or      a
         ret
 pr_ph_bad:
+        scf
+        ret
+
+; pr_tosr: dd-mmap relocation loader (spec 3.7.8/5).
+; If the loaded file is a TOSR image (trailer magic,
+; version, body+bitmap+16 = size, checksum), apply
+; the bitmap for delta = load page - origin page and
+; set pr_entry = home + entry offset.  Not TOSR:
+; pr_entry stays home.  Carry = TOSR but unusable
+; (non-page load address, entry outside body,
+; external refs present).
+pr_tosr:
+        ld      hl, (pl_f_size + 2)
+        ld      a, h
+        or      l
+        ret     nz                      ; >64KB: not TOSR
+        ld      hl, (pl_f_size)
+        ld      de, 32
+        or      a
+        sbc     hl, de
+        ret     c                       ; too small
+        ld      hl, (pr_home)
+        ld      de, (pl_f_size)
+        add     hl, de
+        ld      de, 0 - 16
+        add     hl, de
+        ld      (pr_trl), hl            ; trailer ptr
+        ld      a, (hl)
+        cp      'T'
+        ret     nz
+        inc     hl
+        ld      a, (hl)
+        cp      'R'
+        ret     nz
+        inc     hl
+        ld      a, (hl)
+        cp      1
+        ret     nz
+        ; body+bitmap+ext+16 must equal size
+        ld      hl, (pr_trl)
+        ld      de, 8
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (pr_body), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (pr_bmap), de
+        inc     hl
+        ld      a, (hl)
+        inc     hl
+        or      (hl)
+        jp      nz, pr_tosr_bad         ; external refs
+        ld      hl, (pr_body)
+        ld      de, (pr_bmap)
+        add     hl, de
+        ld      de, 16
+        add     hl, de
+        ld      de, (pl_f_size)
+        or      a
+        sbc     hl, de
+        ret     nz                      ; size mismatch
+        ; checksum: byte sum of all but last 2 bytes
+        ld      hl, (pr_home)
+        ld      bc, (pl_f_size)
+        dec     bc
+        dec     bc
+        ld      de, 0
+pr_tosr_sum:
+        ld      a, (hl)
+        add     a, e
+        ld      e, a
+        jr      nc, pr_tosr_sum2
+        inc     d
+pr_tosr_sum2:
+        inc     hl
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, pr_tosr_sum
+        ld      a, (hl)
+        cp      e
+        ret     nz
+        inc     hl
+        ld      a, (hl)
+        cp      d
+        ret     nz
+        ; TOSR confirmed: validate placement/entry
+        ld      hl, (pr_home)
+        ld      a, l
+        or      a
+        jp      nz, pr_tosr_bad         ; not page aligned
+        ld      hl, (pr_trl)
+        ld      de, 5
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (pr_entry_off), de
+        ld      hl, (pr_body)
+        or      a
+        sbc     hl, de
+        jp      c, pr_tosr_bad
+        jp      z, pr_tosr_bad          ; entry >= body
+        ld      hl, (pr_trl)
+        ld      de, 4
+        add     hl, de
+        ld      a, (pr_home + 1)
+        sub     (hl)
+        ld      (pr_delta), a
+        or      a
+        jr      z, pr_tosr_entry        ; delta 0: no patch
+        ; walk bitmap MSB-first over body bytes
+        ld      hl, (pr_home)
+        ld      (pr_ptr), hl
+        ld      hl, (pr_home)
+        ld      de, (pr_body)
+        add     hl, de
+        ld      (pr_bptr), hl
+        ld      hl, (pr_body)
+        ld      (pr_left), hl
+pr_tosr_byte:
+        ld      hl, (pr_left)
+        ld      a, h
+        or      l
+        jr      z, pr_tosr_entry
+        ld      hl, (pr_bptr)
+        ld      c, (hl)
+        inc     hl
+        ld      (pr_bptr), hl
+        ld      b, 8
+pr_tosr_bit:
+        sla     c
+        jr      nc, pr_tosr_next
+        push    bc
+        ld      hl, (pr_ptr)
+        ld      a, (pr_delta)
+        add     a, (hl)
+        ld      (hl), a
+        pop     bc
+pr_tosr_next:
+        ld      hl, (pr_ptr)
+        inc     hl
+        ld      (pr_ptr), hl
+        ld      hl, (pr_left)
+        dec     hl
+        ld      (pr_left), hl
+        ld      a, h
+        or      l
+        jr      z, pr_tosr_entry
+        djnz    pr_tosr_bit
+        jr      pr_tosr_byte
+pr_tosr_entry:
+        ld      hl, (pr_home)
+        ld      de, (pr_entry_off)
+        add     hl, de
+        ld      (pr_entry), hl
+        or      a
+        ret
+pr_tosr_bad:
         scf
         ret
 
@@ -764,7 +958,7 @@ pr_bsa_put:
 
 
 msg_usage:      db      "G 4000 [-v] NAME [DESTHEX]", 13, 10
-                db      "G 4000 -x NAME [ARGS...]", 13, 10, 0
+                db      "G 4000 -x [-r HEX] NAME [ARGS...]", 13, 10, 0
 msg_notfound:   db      "NO EXEC NAME", 0
 msg_error:      db      "LOAD ERROR", 0
 pr_verb:        db      0
@@ -777,6 +971,15 @@ pr_code:        db      0
 pr_name_ptr:    dw      0
 pr_dest:        dw      0
 pr_home:        dw      0
+pr_entry:       dw      0
+pr_trl:         dw      0
+pr_body:        dw      0
+pr_bmap:        dw      0
+pr_entry_off:   dw      0
+pr_ptr:         dw      0
+pr_bptr:        dw      0
+pr_left:        dw      0
+pr_delta:       db      0
 pr_tab:         dw      0
 pr_savesp:      dw      0
 pr_sh_seen:     db      0

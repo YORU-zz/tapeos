@@ -1,0 +1,46 @@
+; ddhello.z80 - DDHELLO: dd-mmap relocation sample
+; (spec 3.7.8).  Built as a stub-less TOSR image by
+; tools/mkreloc (origin 0xBC00, the first MM0: file
+; block); the system loader (PATHRUN -x / DDMAP exec)
+; relocates it at execution time.  It prints its own
+; load page, taken from the high byte of a relocated
+; word, so a correct relocation is visible on screen:
+; run from MM0: it prints A1, copied to SYS: or loaded
+; with PATHRUN -r C000 it prints the copy's page.
+; Returns with RET; exit code 0 in ARGBUF+63 is the
+; loader's business, this program only prints.
+IOCS_BASE       equ     0e400h
+C_CONOUT        equ     IOCS_BASE + 3 * 2
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+C_CRLF          equ     IOCS_BASE + 3 * 4
+
+        include "src/ddhello.inc"
+        org     LOADADDR
+dd_start:
+        ld      hl, dd_msg
+        call    C_PRTMSG
+        ld      hl, dd_msg              ; relocated word
+        ld      a, h                    ; load page
+        call    dd_hex
+        call    C_CRLF
+        ret
+dd_hex:
+        push    af
+        rrca
+        rrca
+        rrca
+        rrca
+        call    dd_nib
+        pop     af
+dd_nib:
+        and     0fh
+        cp      10
+        jr      c, dd_num
+        add     a, 'A' - 10
+        jr      dd_out
+dd_num:
+        add     a, '0'
+dd_out:
+        jp      C_CONOUT
+dd_msg:         db      "DDHELLO @", 0
+        ds      300, 0                  ; body > 1 block

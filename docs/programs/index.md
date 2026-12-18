@@ -102,6 +102,7 @@
 | [kanji.md](kanji.md) | KANJI：漢字表示 |
 | [ep56test.md](ep56test.md) | EP56TEST：IOCS 診断テスト |
 | [emmdiag.md](emmdiag.md) | EMMDIAG：EMM 診断 |
+| [ddmap.md](ddmap.md) | DDMAP：デバイス直結 mmap（dd-mmap） |
 | [fddiag.md](fddiag.md) | FDDIAG：FDD 診断 |
 
 ## 開発ツール系

@@ -77,6 +77,7 @@ tools-disk.md の既知の問題を参照）。
 |---|---|---|
 | AWK | AWK（0x4000）＋.CFIO（0x9000）。サンプル SUM.AWK / RE.AWK / DATA.CSV | .CFIO が無いと `NO CFIO` で戻る |
 | TPERL | TPERL（0x4000）＋.TP1.OVL〜.TPL.OVL（0xC000）＋.CFIO（0x9000）＋.EPOOL（0xD000、任意）＋.FSMVEN／.FS2MOD／.FS2UTL。サンプル HELLO.PL / GREET.PM | オーバーレイが無いと `TPERL: NO .TPn.OVL` で戻る。専用盤 images/tperl.d88 収録 |
+| DDMAP | DDMAP（0x4000）＋DDHELLO（TOSR サンプル、記録ロード 0xBC00）＋PATHRUN（0x4000、TOSR システムローダー）＋.EPOOL（0xD000、EM0: 裏付け。任意）＋TISH（PATHRUN -x の通常経路） | .EPOOL が無いと EM0: 無効で MM0: のみ。専用盤 images/ddmap.d88 収録 |
 | SED | SED（0x4000）＋.CFIO。サンプル FRUIT.TXT / FIX.SED | 同上 |
 | GREP | GREP（0x4000）＋.CFIO。サンプル FRUIT.TXT / VEG.TXT | 同上。入力ファイルが無い場合は無言で飛ばし終了コード2、残りを検索 |
 | WC | WC（0x4000）＋.CFIO。サンプル KANJI.TXT | 同上。入力ファイルが無い場合は無言で飛ばし終了コード1、残りを数える |

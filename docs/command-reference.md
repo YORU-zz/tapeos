@@ -213,6 +213,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | KANJI | 漢字表示デモ（X1専用） | font.d88、ep56.d88 | [programs/kanji.md](programs/kanji.md) |
 | EP56TEST | IOCS 診断テスト（X1専用） | ep56.d88 | [programs/ep56test.md](programs/ep56test.md) |
 | EMMDIAG | EMM 診断（IPLロード型。標準シェルからは起動できません） | emmdiag.d88（ブートイメージ） | [programs/emmdiag.md](programs/emmdiag.md) |
+| DDMAP | デバイス直結 mmap（MM0:/EM0:/SG0:/SYS: FAT16＋実行時再配置） | ddmap.d88 | [programs/ddmap.md](programs/ddmap.md) |
 | FDDIAG | FDD 診断（IPLロード型。標準シェルからは起動できません） | 実行方法は未確認 | [programs/fddiag.md](programs/fddiag.md) |
 
 ### DEL：ファイルの削除
@@ -379,6 +380,12 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 
 - ロードマップ26で追加された IOCS 本体（シリアル入出力・BEEP・RTGET・BREAK）の自動検証プログラムです。結果はメモリ上の結果ブロック（0xE620）に書き込みます。画面に合否は出ません。ドット表示中に ESC キーを押す操作が必須です。X1専用です。
 - 詳細：[programs/ep56test.md](programs/ep56test.md)
+
+### DDMAP：デバイス直結 mmap（dd-mmap）
+
+- メインメモリ（`MM0:` 0xBA00–0xCFFF）と EMM（`EM0:` プール所有者 `DDMP`）を FAT16 ファイルデバイスとして管理し、直接／SYS: コピー経由で実行します（interface-spec §3.7.8）。`SG0:` は全 RAM 統合ビュー（EM0: ブロックに 0x8000 タグ、上限 `cap` 設定可）、`SYS:` は初期ゼロの実行時確保です。再配置は実行時にだけ行い、TOSR 像はビットマップで再配置します。PATHRUN も `g 4000 -x [-r HEX] NAME` で TOSR をシステムローダーとして再配置実行します。
+- `r ddmap` → `g 4000 [-v] init|dir [DEV:]|put SRC DEV:NAME|cat DEV:NAME|exec DEV:NAME [ARGS]|del|pin|unpin DEV:NAME|swapout|swapin NAME|cap SG0: N|alloc|free SYS:NAME [N]`。引数形式は成功時無言（dir／cat／子の出力と `-v` のみ表示）、終了コードは ARGBUF+63 です。SYS: 確保が足りなければピン留めでない MM0: ファイルを EM0: へ自動スワップアウトします。
+- 詳細：[programs/ddmap.md](programs/ddmap.md)
 
 ### EMMDIAG：EMM 診断
 
