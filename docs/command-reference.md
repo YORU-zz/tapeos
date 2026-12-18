@@ -213,7 +213,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | KANJI | 漢字表示デモ（X1専用） | font.d88、ep56.d88 | [programs/kanji.md](programs/kanji.md) |
 | EP56TEST | IOCS 診断テスト（X1専用） | ep56.d88 | [programs/ep56test.md](programs/ep56test.md) |
 | EMMDIAG | EMM 診断（IPLロード型。標準シェルからは起動できません） | emmdiag.d88（ブートイメージ） | [programs/emmdiag.md](programs/emmdiag.md) |
-| DDMAP | デバイス直結 mmap（MM0:/EM0:/SG0:/SYS: FAT16＋実行時再配置） | ddmap.d88 | [programs/ddmap.md](programs/ddmap.md) |
+| DDMAP | デバイス直結 mmap 常駐形（MM0:/EM0:/EM1:/GR0:/SG0:/SYS: 台帳＋実行時再配置＋CFIO 結線） | ddmap.d88 | [programs/ddmap.md](programs/ddmap.md) |
 | FDDIAG | FDD 診断（IPLロード型。標準シェルからは起動できません） | 実行方法は未確認 | [programs/fddiag.md](programs/fddiag.md) |
 
 ### DEL：ファイルの削除
@@ -381,10 +381,10 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 - ロードマップ26で追加された IOCS 本体（シリアル入出力・BEEP・RTGET・BREAK）の自動検証プログラムです。結果はメモリ上の結果ブロック（0xE620）に書き込みます。画面に合否は出ません。ドット表示中に ESC キーを押す操作が必須です。X1専用です。
 - 詳細：[programs/ep56test.md](programs/ep56test.md)
 
-### DDMAP：デバイス直結 mmap（dd-mmap）
+### DDMAP：デバイス直結 mmap（dd-mmap 常駐形）
 
-- メインメモリ（`MM0:` 0xBA00–0xCFFF）と EMM（`EM0:` プール所有者 `DDMP`）を FAT16 ファイルデバイスとして管理し、直接／SYS: コピー経由で実行します（interface-spec §3.7.8）。`SG0:` は全 RAM 統合ビュー（EM0: ブロックに 0x8000 タグ、上限 `cap` 設定可）、`SYS:` は初期ゼロの実行時確保です。再配置は実行時にだけ行い、TOSR 像はビットマップで再配置します。PATHRUN も `g 4000 -x [-r HEX] NAME` で TOSR をシステムローダーとして再配置実行します。
-- `r ddmap` → `g 4000 [-v] init|dir [DEV:]|put SRC DEV:NAME|cat DEV:NAME|exec DEV:NAME [ARGS]|del|pin|unpin DEV:NAME|swapout|swapin NAME|cap SG0: N|alloc|free SYS:NAME [N]`。引数形式は成功時無言（dir／cat／子の出力と `-v` のみ表示）、終了コードは ARGBUF+63 です。SYS: 確保が足りなければピン留めでない MM0: ファイルを EM0: へ自動スワップアウトします。
+- 全 RAM を台帳化します。`MM0:` はプール全体 0x9000–0xCFFF（席 62 ブロック＋メタはピン予約エントリ）、`EM0:` は 512KB（resize 可、`EM1:` も作成可）、`GR0:` は GRAM ストアモード既定、`SG0:` は統合ビュー（cap は RD 占有込み）、`SYS:` は初期ゼロの実行時確保です（interface-spec §3.7.8）。再配置は通常実行が実行時遅延、常駐／オーバーレイが配置時一度です。CFIO 版 6 から `MM0:NAME` 等のストリーム読み書きと `/DEV/MM0` 等の生読みが使えます（`.CFDDOVL` が要ります）。
+- `r ddmap` → `g 4000 [-v] init [em1]|dir [DEV:]|pool|put|replace SRC DEV:NAME|install SRC MM0:NAME [SEATBLK]|wrap SRC DEV:NAME|get DEV:NAME FD0:NAME|cat|exec DEV:NAME [ARGS]|del|force|pin|unpin|acquire|release DEV:NAME|rename DEV:OLD NEW|move DEV:OLD DEV:NEW|swapout|swapin NAME|cap SG0: N|alloc SYS:NAME BLOCKS|overlay NAME BLOCKS|free SYS:NAME|seat claim|release|grmode store|display|resize EM0: PAGES|compact`。引数形式は成功時無言（dir／pool／cat／子の出力と `-v` のみ表示）、終了コードは ARGBUF+63 です。`pin` はスワップ禁止＋高位上詰め、`unpin` はその場解除です。TMSH 内蔵 `PIN [NAME]`／`UNPIN NAME`（MM0: 専用、引数なし PIN は状態一覧）もあります。
 - 詳細：[programs/ddmap.md](programs/ddmap.md)
 
 ### EMMDIAG：EMM 診断
@@ -460,8 +460,8 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 
 ### KSCED：漢字表示対応スクリーンエディタ
 
-- SCED と同じソースの漢字表示対応ビルドです（ロードマップ227、全角かな入力は228、SKK方式かな漢字変換は229）。SJIS の日本語文書を漢字グリフで表示し、移動・削除・置換・行分割／結合はペア単位で行います。表示・入力・変換はオーバーレイ `.KJOVL` が担い、フォントは MDV と同じ EMM プール名前確保 `MDVFONT` を共有し、辞書は `.KJDICT` ファイルを EMM プール名前確保 `.KJDICT` へ遅延ロードして常駐させます。`.KJOVL`／`.MISAKI8`／`.EPOOL` が無い環境では半角2セル表示に落ちますが、ペア単位編集のまま編集・保存できます。現行 10,239 バイトです。
-- 起動は `r ksced`／`g 4000 [NAME]` で、操作は SCED と同一です。ファイル上限は 20,480 バイトです（.EPOOL 常駐域との競合回避）。NORMAL の `Z`／INSERT・REPLACE の `Ctrl-Z` で SKK ローマ字変換の出力先を半角カタカナ→全角ひらがな→全角カタカナと循環切替でき、切替時にステータス行へ `KANA HALF`／`KANA HIRA`／`KANA KATA` と表示します（`.KJOVL` が無い環境では半角のまま）。SKK 切替は NORMAL の `K`／INSERT・REPLACE の `Ctrl-K`／`:skk` です。INSERT で SKK 有効時に大文字を打つと読み入力（▽）が始まり、`SPACE` で変換・候補送り、`Enter` で確定、`ESC` で取消／読みへ戻る、という SKK 方式の作法でかな漢字変換できます（送り仮名は読み途中の大文字で指定。辞書が無い環境では `NO DICT` 表示でかな入力のみ継続）。
+- SCED と同じソースの漢字表示対応ビルドです（ロードマップ227、全角かな入力は228、SKK方式かな漢字変換は229）。SJIS の日本語文書を漢字グリフで表示し、移動・削除・置換・行分割／結合はペア単位で行います。表示・入力・変換はオーバーレイ `.KJOVL` が担い、フォントは MDV と同じ EMM プール名前確保 `MDVFONT` を共有し、辞書は `.KJDICT` ファイルを EMM プール名前確保 `.KJDICT` へ遅延ロードして常駐させます。`.KJOVL`／`.MISAKI8`／`.EPOOL` が無い環境では半角2セル表示に落ちますが、ペア単位編集のまま編集・保存できます。現行 10,223 バイトです。
+- 起動は `r ksced`／`g 4000 [NAME]` で、操作は SCED と同一です。ファイル上限は 20,480 バイトです（.EPOOL 常駐域との競合回避）。NORMAL の `Z` で SKK ローマ字変換の出力先を半角カタカナ→全角ひらがな→全角カタカナと循環切替できます（`.KJOVL` が無い環境では半角のまま）。INSERT で SKK 有効時に大文字を打つと読み入力（▽）が始まり、`SPACE` で変換・候補送り、`Enter` で確定、`ESC` で取消／読みへ戻る、という SKK 方式の作法でかな漢字変換できます（送り仮名は読み途中の大文字で指定。辞書が無い環境では `NO DICT` 表示でかな入力のみ継続）。
 - 詳細：[programs/ksced.md](programs/ksced.md)
 
 ### PRT：印刷
@@ -504,7 +504,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | CAT／MORE／LESS | テキストファイル表示（流す／前進ページング／前後ページング） | shell.d88、uni.d88 | [programs/pager.md](programs/pager.md) |
 | TVI | 小さい vi 風スクリーンエディタ（単一バッファ、EMM 不要） | shell.d88、fd.d88 | [programs/tvi.md](programs/tvi.md) |
 | TISH | 小さいシェル（単純コマンドライン、EMM 不要） | shell.d88、fd.d88、uni3.d88 | [programs/tshell.md](programs/tshell.md) |
-| RMM／BLINK／KEYMON | 常駐モジュール基盤、行入力カーソル点滅、サンプル | shell.d88 | [programs/rmm.md](programs/rmm.md) |
+| RMM／BLINK／KEYMON | 常駐モジュール基盤、行入力カーソル点滅、サンプル | fd.d88 / uni3.d88（BLINK は shell.d88 から移転） | [programs/rmm.md](programs/rmm.md) |
 | IME | ローマ字→半角カタカナ入力（ESCトグル） | shell.d88、uni.d88、uni3.d88 | [programs/ime.md](programs/ime.md) |
 | GRAMON／GRAMOFF | グラフィック面の表示切替（GVRAM表示規約） | shell.d88、uni.d88 | [programs/gramon.md](programs/gramon.md) |
 | WIDTH | テキスト桁数／画面幅の切替（40／80、320／640）・現在桁数の表示 | shell.d88、uni3.d88 | [programs/width.md](programs/width.md) |

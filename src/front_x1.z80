@@ -52,6 +52,7 @@ front_svctbl:
         include "src/cmd_media.inc"
         include "src/cmd_mem.inc"
         include "src/cmd_pool.inc"
+        include "src/cmd_pin.inc"
         include "src/cmd_date.inc"
         include "src/helpers.inc"
         include "src/data_x1.inc"

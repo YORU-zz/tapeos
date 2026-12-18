@@ -401,6 +401,7 @@ msg_ver:
 msg_help:
         IF      DEFINED EMMPOOL
         db      "H D G T S A F W R U I C X V N Z L", 13, 10
+        db      "PIN [NAME] / UNPIN NAME: MM0: SWAP LOCK", 13, 10
         ELSE
         db      "H D G T S A F W R U I C X V N L", 13, 10
         ENDIF

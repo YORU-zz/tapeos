@@ -1,0 +1,1011 @@
+; cfio-dd.z80 - .CFDDOVL: dd-mmap stream overlay
+; for CFIO version 6 (spec 3.7.8), loaded by the
+; CFIO stub into FATBUF (0xC600) via FS_LOAD and
+; kept in the per-handle context area.  Meta cache
+; is the 1024B small-buffer block at 0xC200
+; (DIRBUF..SECBUF2, transient in dd operations;
+; close reloads meta before finalizing).
+; Entry table: try / refill / flush / close /
+; raw open / raw refill, magic at +18.
+        org     0c600h
+        jp      cf_dd_try
+        jp      cf_dd_refill
+        jp      cf_dd_flush
+        jp      cf_dd_close
+        jp      cf_dd_raw_open
+        jp      cf_dd_raw_refill
+        db      "CFDD"
+IOCS_BASE       equ     0e400h
+METABUF         equ     0c200h
+        include "build/cfio-dd-equ.inc"
+C_EPADR_DD      equ     IOCS_BASE + 3 * 34
+; geometry per dev 0..3: metablk, dircnt, diroff
+cf_dd_geom:     db      1, 9
+                dw      72
+                db      4, 31
+                dw      352
+                db      2, 16
+                dw      88
+                db      2, 8
+                dw      160
+cf_dd_gptr:                             ; a = dev
+        add     a, a
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, cf_dd_geom
+        add     hl, de
+        ret
+; cf_dd_try: SRCNAM is a dd file path?
+; carry = not dd; else a = 0 opened / error code.
+cf_dd_try:
+        ld      de, cf_dd_devtab
+        ld      b, 0
+cfdd_match:
+        ld      a, (de)
+        or      a
+        jr      z, cfdd_not
+        ld      hl, SRCNAM
+        push    de
+        ld      c, 4
+cfdd_m4:
+        ld      a, (hl)
+        call    upcase
+        ex      de, hl
+        cp      (hl)
+        ex      de, hl
+        jr      nz, cfdd_mnext
+        inc     hl
+        inc     de
+        dec     c
+        jr      nz, cfdd_m4
+        pop     de
+        jr      cfdd_have_dev
+cfdd_mnext:
+        pop     de
+        inc     de
+        inc     de
+        inc     de
+        inc     de
+        inc     b
+        jr      cfdd_match
+cfdd_not:
+        scf
+        ret
+cf_dd_devtab:   db      "MM0:EM0:GR0:EM1:SG0:", 0
+cfdd_have_dev:
+        ld      a, b
+        ld      (cf_dd_dev), a
+        ld      de, cf_dd_name
+        ld      b, 10
+        ld      a, ' '
+cfdd_pad:
+        ld      (de), a
+        inc     de
+        djnz    cfdd_pad
+        ld      hl, SRCNAM + 4
+        ld      de, cf_dd_name
+        ld      b, 10
+cfdd_ncopy:
+        ld      a, (hl)
+        or      a
+        jr      z, cfdd_named
+        cp      '/'
+        jr      z, cfdd_badname
+        call    upcase
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    cfdd_ncopy
+        ld      a, (hl)
+        or      a
+        jr      nz, cfdd_badname
+cfdd_named:
+        ld      a, (cf_dd_name)
+        cp      ' '
+        jr      z, cfdd_badname
+        ld      a, (cf_mode)
+        cp      'r'
+        jr      z, cfdd_open
+        cp      'w'
+        jr      nz, cfdd_badname
+cfdd_open:
+        ld      a, (cf_dd_dev)
+        cp      4
+        jr      nz, cfdd_open_one
+        xor     a
+        ld      (cf_dd_dev), a
+cfdd_open_sg:
+        call    cfdd_try_one
+        ret     nc
+        ld      a, (cf_dd_dev)
+        inc     a
+        ld      (cf_dd_dev), a
+        cp      4
+        jr      c, cfdd_open_sg
+        ld      a, (cf_mode)
+        cp      'r'
+        ld      a, 3
+        ret     z
+        ld      a, 1
+        ret
+cfdd_open_one:
+        call    cfdd_try_one
+        ret     nc
+        ld      a, (cf_dd_err)
+        ret
+cfdd_badname:
+        ld      a, 4
+        or      a
+        ret
+; cfdd_try_one: (cf_dd_dev) open by (cf_mode).
+; carry = failed, (cf_dd_err) = code; else a = 0.
+cfdd_try_one:
+        xor     a
+        call    cf_dd_meta_io
+        ld      a, 1
+        ld      (cf_dd_err), a
+        ret     c
+        call    cf_dd_save_ext
+        ld      a, (cf_mode)
+        cp      'w'
+        jr      z, cfdd_wr
+        xor     a
+        call    cf_dd_scan
+        ld      a, 3
+        ld      (cf_dd_err), a
+        ret     c
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (t_rec), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (cf_rem), de
+        ld      hl, 0
+        ld      (cf_rem + 2), hl
+        jp      cfdd_opened
+cfdd_wr:
+        xor     a
+        call    cf_dd_scan
+        jr      c, cfdd_wr_new
+        ld      (cf_dd_ent), hl
+        ld      de, 14
+        add     hl, de
+        ld      a, (hl)
+        and     1 + 2 + 8 + 16
+        jr      nz, cfdd_wr_refuse
+        ld      hl, (cf_dd_ent)
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (cf_name10 + 6), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        call    cf_dd_size_nblk
+        ld      (cf_name10 + 8), hl
+        jr      cfdd_wr_alloc
+cfdd_wr_new:
+        ld      a, 1
+        call    cf_dd_scan
+        jr      c, cfdd_wr_refuse
+        ld      (cf_dd_ent), hl
+        ld      hl, 0
+        ld      (cf_name10 + 6), hl
+        ld      (cf_name10 + 8), hl
+cfdd_wr_alloc:
+        call    cf_dd_alloc
+        jr      c, cfdd_wr_refuse
+        ld      (cf_name10 + 2), hl
+        ld      (t_rec), hl
+        ld      hl, (cf_dd_nblk)
+        ld      (cf_name10 + 4), hl
+        ld      a, (cf_dd_slot)
+        ld      (cf_name10 + 1), a
+        ld      hl, (cf_dd_ent)
+        ex      de, hl
+        ld      hl, cf_dd_name
+        ld      bc, 10
+        ldir
+        ld      hl, (cf_name10 + 2)
+        ld      a, l
+        ld      (de), a
+        inc     de
+        ld      a, h
+        ld      (de), a
+        inc     de
+        ld      b, 5
+        xor     a
+cfdd_wr_zero:
+        ld      (de), a
+        inc     de
+        djnz    cfdd_wr_zero
+        ld      a, (de)
+        inc     a
+        ld      (de), a
+        inc     de
+        xor     a
+        ld      (de), a
+        inc     de
+        ld      (de), a
+        ld      hl, 0
+        ld      (cf_cpmrec), hl
+        call    cfdd_opened
+        ld      a, 1
+        call    cf_dd_meta_io
+        jr      c, cfdd_wr_refuse
+        xor     a
+        ret
+cfdd_wr_refuse:
+        ld      a, 1
+        ld      (cf_dd_err), a
+        scf
+        ret
+cfdd_opened:
+        ld      a, (cf_dd_dev)
+        ld      (cf_name10), a
+        ld      a, 8
+        ld      (cf_fkind), a
+        xor     a
+        ret
+cf_dd_refill:
+        ld      hl, (cf_rem)
+        ld      a, h
+        or      l
+        jr      z, cfdd_eof
+        ld      a, (cf_name10)
+        ld      (cf_dd_dev), a
+        ld      hl, (t_rec)
+        ld      (cf_dd_blk), hl
+        call    cf_dd_blk_rd
+        ret     c
+        ld      hl, (t_rec)
+        inc     hl
+        ld      (t_rec), hl
+        ld      hl, (cf_rem)
+        ld      de, 256
+        or      a
+        sbc     hl, de
+        jr      nc, cfdd_rf_full
+        ld      hl, (cf_rem)
+        ld      (cf_len), hl
+        ld      hl, 0
+        ld      (cf_rem), hl
+        jr      cfdd_rf_done
+cfdd_rf_full:
+        ld      (cf_rem), hl
+        ld      hl, 256
+        ld      (cf_len), hl
+cfdd_rf_done:
+        ld      hl, 0
+        ld      (cf_pos), hl
+        or      a
+        ret
+cfdd_eof:
+        scf
+        ret
+cf_dd_flush:
+        ld      hl, (cf_wlen)
+        ld      a, h
+        or      l
+        ret     z
+        ld      a, (cf_name10)
+        ld      (cf_dd_dev), a
+        ld      hl, (cf_name10 + 2)
+        ld      de, (cf_name10 + 4)
+        add     hl, de
+        ld      de, (t_rec)
+        or      a
+        sbc     hl, de
+        jr      z, cfdd_eof
+        jr      c, cfdd_eof
+        call    cff_pad0
+        ld      hl, (t_rec)
+        ld      (cf_dd_blk), hl
+        call    cf_dd_blk_wr
+        ret     c
+        ld      hl, (t_rec)
+        inc     hl
+        ld      (t_rec), hl
+        ld      hl, (cf_cpmrec)
+        ld      de, (cf_wlen)
+        add     hl, de
+        ld      (cf_cpmrec), hl
+        ld      hl, 0
+        ld      (cf_wlen), hl
+        or      a
+        ret
+cf_dd_close:
+        call    cf_dd_flush
+        jp      c, cfc_err2
+        ld      a, (cf_name10)
+        ld      (cf_dd_dev), a
+        xor     a
+        call    cf_dd_meta_io
+        jp      c, cfc_err2
+        ld      a, (cf_name10 + 1)
+        ld      (cf_dd_slot), a
+        call    cf_dd_dir_ptr
+        ld      de, 12
+        add     hl, de
+        ld      de, (cf_cpmrec)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      hl, (cf_cpmrec)
+        call    cf_dd_size_nblk
+        ld      de, (cf_name10 + 4)
+        ex      de, hl
+        or      a
+        sbc     hl, de
+        jr      z, cfdd_cl_old
+        jr      c, cfdd_cl_old
+        ld      (cf_dd_left), hl
+        ld      hl, (cf_name10 + 2)
+        add     hl, de
+        ld      (cf_dd_blk), hl
+        call    cf_dd_free_run
+cfdd_cl_old:
+        ld      hl, (cf_name10 + 8)
+        ld      a, h
+        or      l
+        jr      z, cfdd_cl_flush
+        ld      hl, (cf_name10 + 6)
+        ld      de, (cf_name10 + 2)
+        or      a
+        sbc     hl, de
+        jr      z, cfdd_cl_flush
+        ld      hl, (cf_name10 + 6)
+        ld      (cf_dd_blk), hl
+        ld      hl, (cf_name10 + 8)
+        ld      (cf_dd_left), hl
+        call    cf_dd_free_run
+cfdd_cl_flush:
+        ld      a, 1
+        call    cf_dd_meta_io
+        jp      c, cfc_err2
+        jp      cfc_ok
+cf_dd_free_run:
+        xor     a
+        jp      cf_dd_mark_run
+; raw /DEV/MM0|EM0|SG0|GR0 (ids 7..10), read only
+cf_dd_raw_open:
+        ld      a, (cf_mode)
+        cp      'r'
+        ld      a, 4
+        jp      nz, cf_open_err
+        ld      a, 7
+        ld      (cf_fkind), a
+        ld      a, 4
+        ld      (fs_mode), a
+        ld      a, (cf_name10)
+        sub     7
+        ld      hl, cf_dd_rawdevs
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, (hl)
+        ld      (cf_name10 + 1), a
+        ld      (cf_dd_dev), a
+        xor     a
+        call    cf_dd_meta_io
+        ld      a, 1
+        jp      c, cf_open_err
+        call    cf_dd_save_ext
+        call    cf_dd_total
+        ld      (cf_rem), hl
+        ld      hl, 0
+        ld      (cf_rem + 2), hl
+        ld      (t_rec), hl
+        jp      cfo_ok
+cf_dd_rawdevs:  db      0, 1, 4, 2
+cf_dd_raw_refill:
+        ld      hl, (cf_rem)
+        ld      a, h
+        or      l
+        jp      z, cfdd_eof
+        ld      a, (cf_name10 + 1)
+        cp      4
+        jr      z, cfdd_raw_sg
+        ld      (cf_dd_dev), a
+        ld      hl, (t_rec)
+        ld      (cf_dd_blk), hl
+        jr      cfdd_raw_rd
+cfdd_raw_sg:
+        ld      hl, (t_rec)
+        ld      de, 64
+        or      a
+        sbc     hl, de
+        jr      c, cfdd_raw_mm
+        ld      (cf_dd_blk), hl
+        ld      a, 1
+        ld      (cf_dd_dev), a
+        jr      cfdd_raw_rd
+cfdd_raw_mm:
+        ld      hl, (t_rec)
+        ld      (cf_dd_blk), hl
+        xor     a
+        ld      (cf_dd_dev), a
+cfdd_raw_rd:
+        call    cf_dd_blk_rd
+        ret     c
+        ld      hl, (t_rec)
+        inc     hl
+        ld      (t_rec), hl
+        ld      hl, (cf_rem)
+        dec     hl
+        ld      (cf_rem), hl
+        ld      hl, 256
+        ld      (cf_len), hl
+        ld      hl, 0
+        ld      (cf_pos), hl
+        or      a
+        ret
+; cf_dd_meta_io: a = 0 load / 1 flush METABUF meta
+cf_dd_meta_io:
+        ld      (cf_dd_dir), a
+        ld      a, (cf_dd_dev)
+        cp      4
+        jr      z, cfdd_mi_sg
+        or      a
+        jr      z, cfdd_mi_mm
+        cp      2
+        jr      nz, cfdd_mi_em
+        ld      a, (0e6f0h)
+        cp      'D'
+        jp      nz, cfdd_mi_bad
+        jr      cfdd_mi_blocks
+cfdd_mi_em:
+        ld      a, (cf_dd_dir)
+        or      a
+        jr      nz, cfdd_mi_blocks
+        ld      hl, 0cf08h
+        ld      a, (cf_dd_dev)
+        cp      1
+        jr      z, cfdd_mi_head
+        ld      hl, 0cf0ch
+cfdd_mi_head:
+        ld      de, METABUF + 64
+        ld      bc, 4
+        ldir
+        ld      hl, METABUF + 64
+        ld      de, cf_dd_exttab
+        ld      bc, 4
+        ldir
+cfdd_mi_blocks:
+        ld      a, (cf_dd_dev)
+        call    cf_dd_gptr
+        ld      b, (hl)
+        xor     a
+        ld      (cf_dd_blk), a
+        ld      (cf_dd_blk + 1), a
+cfdd_mi_lp:
+        ld      a, (cf_dd_blk)
+        cp      b
+        jr      nc, cfdd_mi_sig
+        push    bc
+        ld      a, (cf_dd_blk)
+        ld      d, a
+        ld      e, 0
+        ld      hl, METABUF
+        add     hl, de
+        ld      (cf_dd_buf), hl
+        call    cf_dd_blk_io
+        pop     bc
+        ret     c
+        ld      a, (cf_dd_blk)
+        inc     a
+        ld      (cf_dd_blk), a
+        jr      cfdd_mi_lp
+cfdd_mi_sg:
+        xor     a
+        ld      (cf_dd_dev), a
+        ld      a, (cf_dd_dir)
+        call    cf_dd_meta_io
+        ret     c
+        ld      a, 4
+        ld      (cf_dd_dev), a
+        or      a
+        ret
+cfdd_mi_mm:
+        ld      hl, 0cf00h
+        ld      de, METABUF
+        ld      a, (cf_dd_dir)
+        or      a
+        jr      z, cfdd_mi_copy
+        ex      de, hl
+cfdd_mi_copy:
+        ld      bc, 256
+        ldir
+cfdd_mi_sig:
+        ld      a, (cf_dd_dir)
+        or      a
+        ret     nz
+        ld      a, (cf_dd_dev)
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, cf_dd_sigs
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      hl, METABUF
+        ld      b, 4
+cfdd_sig_lp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, cfdd_mi_bad
+        inc     hl
+        inc     de
+        djnz    cfdd_sig_lp
+        ld      a, (METABUF + 4)
+        cp      2
+        jr      nz, cfdd_mi_bad
+        ld      a, (METABUF + 27)       ; block shift
+        or      a
+        jr      z, cfdd_mi_shift_ok     ; legacy v2 = 8
+        cp      8                       ; 256B blocks only
+        jr      nz, cfdd_mi_bad
+cfdd_mi_shift_ok:
+        or      a
+        ret
+cfdd_mi_bad:
+        scf
+        ret
+cf_dd_sigs:     dw      cf_dd_sig_mm, cf_dd_sig_em
+                dw      cf_dd_sig_gr, cf_dd_sig_em
+cf_dd_sig_mm:   db      "DDMM"
+cf_dd_sig_em:   db      "DDEM"
+cf_dd_sig_gr:   db      "DDGR"
+cf_dd_total:
+        ld      a, (cf_dd_dev)
+        or      a
+        jr      z, cfdd_tot_mm
+        cp      2
+        jr      z, cfdd_tot_gr
+        cp      4
+        jr      z, cfdd_tot_sg
+        ld      hl, (METABUF + 16)
+        ret
+cfdd_tot_mm:
+        ld      hl, 64
+        ret
+cfdd_tot_gr:
+        ld      hl, 192
+        ret
+cfdd_tot_sg:
+        ld      hl, (METABUF + 16)
+        ld      de, 64
+        add     hl, de
+        ret
+cf_dd_dir_ptr:
+        ld      a, (cf_dd_dev)
+        call    cf_dd_gptr
+        inc     hl
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      hl, METABUF
+        add     hl, de
+        ld      a, (cf_dd_slot)
+        ld      e, a
+        ld      d, 0
+        push    hl
+        ld      h, d
+        ld      l, e
+        add     hl, hl
+        add     hl, hl
+        push    hl
+        add     hl, hl
+        add     hl, hl
+        pop     de
+        add     hl, de
+        pop     de
+        add     hl, de
+        ret
+; cf_dd_scan: a = 0 find name / 1 free slot.
+; -> hl = entry, (cf_dd_slot); carry = none.
+cf_dd_scan:
+        ld      (cf_dd_scanmode), a
+        xor     a
+        ld      (cf_dd_slot), a
+cfdd_scan_lp:
+        ld      a, (cf_dd_dev)
+        call    cf_dd_gptr
+        inc     hl
+        ld      b, (hl)
+        ld      a, (cf_dd_slot)
+        cp      b
+        jr      nc, cfdd_scan_no
+        call    cf_dd_dir_ptr
+        ld      a, (cf_dd_scanmode)
+        or      a
+        jr      nz, cfdd_scan_free
+        ld      a, (hl)
+        or      a
+        jr      z, cfdd_scan_next
+        push    hl
+        ld      de, 14
+        add     hl, de
+        ld      a, (hl)
+        and     8
+        pop     hl
+        jr      nz, cfdd_scan_next
+        push    hl
+        ld      de, cf_dd_name
+        ld      b, 10
+cfdd_scan_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, cfdd_scan_miss
+        inc     hl
+        inc     de
+        djnz    cfdd_scan_cmp
+        pop     hl
+        or      a
+        ret
+cfdd_scan_miss:
+        pop     hl
+        jr      cfdd_scan_next
+cfdd_scan_free:
+        ld      a, (hl)
+        or      a
+        ret     z
+cfdd_scan_next:
+        ld      a, (cf_dd_slot)
+        inc     a
+        ld      (cf_dd_slot), a
+        jr      cfdd_scan_lp
+cfdd_scan_no:
+        scf
+        ret
+cf_dd_size_nblk:
+        ld      a, l
+        or      a
+        ld      l, h
+        ld      h, 0
+        ret     z
+        inc     hl
+        ret
+; alloc largest free run up to 8 blocks, mark it.
+; -> hl = start, (cf_dd_nblk); carry = none.
+cf_dd_alloc:
+        call    cf_dd_total
+        ld      (cf_dd_total_v), hl
+        ld      hl, 0
+        ld      (cf_dd_blk), hl
+        ld      (cf_dd_run), hl
+        ld      (cf_dd_best), hl
+        ld      (cf_dd_beststart), hl
+cfdd_al_lp:
+        ld      hl, (cf_dd_blk)
+        ld      de, (cf_dd_total_v)
+        or      a
+        sbc     hl, de
+        jr      nc, cfdd_al_end
+        call    cf_dd_blk_used
+        jr      nz, cfdd_al_used
+        ld      hl, (cf_dd_run)
+        ld      a, h
+        or      l
+        jr      nz, cfdd_al_grow
+        ld      hl, (cf_dd_blk)
+        ld      (cf_dd_runstart), hl
+cfdd_al_grow:
+        ld      hl, (cf_dd_run)
+        inc     hl
+        ld      (cf_dd_run), hl
+        jr      cfdd_al_next
+cfdd_al_used:
+        call    cfdd_al_consider
+        ld      hl, 0
+        ld      (cf_dd_run), hl
+cfdd_al_next:
+        ld      hl, (cf_dd_blk)
+        inc     hl
+        ld      (cf_dd_blk), hl
+        jr      cfdd_al_lp
+cfdd_al_end:
+        call    cfdd_al_consider
+        ld      hl, (cf_dd_best)
+        ld      a, h
+        or      l
+        jr      z, cfdd_al_fail
+        ld      de, 8
+        or      a
+        sbc     hl, de
+        jr      c, cfdd_al_nblk
+        ld      hl, 8
+        jr      cfdd_al_mark
+cfdd_al_nblk:
+        ld      hl, (cf_dd_best)
+cfdd_al_mark:
+        ld      (cf_dd_nblk), hl
+        ld      (cf_dd_left), hl
+        ld      hl, (cf_dd_beststart)
+        ld      (cf_dd_blk), hl
+        ld      a, 1
+        call    cf_dd_mark_run
+        ld      hl, (cf_dd_beststart)
+        or      a
+        ret
+cfdd_al_fail:
+        scf
+        ret
+cfdd_al_consider:
+        ld      hl, (cf_dd_run)
+        ld      de, (cf_dd_best)
+        or      a
+        sbc     hl, de
+        ret     c
+        ret     z
+        ld      hl, (cf_dd_run)
+        ld      (cf_dd_best), hl
+        ld      hl, (cf_dd_runstart)
+        ld      (cf_dd_beststart), hl
+        ret
+cf_dd_blk_used:
+        call    cf_dd_bm_ptr
+        and     (hl)
+        ret
+cf_dd_bm_ptr:
+        ld      hl, METABUF + 64
+        ld      a, (cf_dd_dev)
+        cp      1
+        jr      z, cfdd_bm_em
+        cp      3
+        jr      nz, cfdd_bm_off
+cfdd_bm_em:
+        ld      de, 32
+        add     hl, de
+cfdd_bm_off:
+        ld      de, (cf_dd_blk)
+        srl     d
+        rr      e
+        srl     d
+        rr      e
+        srl     d
+        rr      e
+        add     hl, de
+        push    hl
+        ld      a, (cf_dd_blk)
+        and     7
+        ld      b, a
+        ld      a, 1
+        jr      z, cfdd_bm_done
+cfdd_bm_sh:
+        add     a, a
+        djnz    cfdd_bm_sh
+cfdd_bm_done:
+        pop     hl
+        ret
+; mark run: (cf_dd_blk), (cf_dd_left), a = 0/1
+cf_dd_mark_run:
+        ld      (cf_dd_markval), a
+cfdd_mr_lp:
+        ld      hl, (cf_dd_left)
+        ld      a, h
+        or      l
+        ret     z
+        call    cf_dd_bm_ptr
+        ld      c, a
+        ld      a, (cf_dd_markval)
+        or      a
+        jr      z, cfdd_mr_free
+        ld      a, (hl)
+        or      c
+        ld      (hl), a
+        jr      cfdd_mr_next
+cfdd_mr_free:
+        ld      a, c
+        cpl
+        and     (hl)
+        ld      (hl), a
+cfdd_mr_next:
+        ld      hl, (cf_dd_blk)
+        inc     hl
+        ld      (cf_dd_blk), hl
+        ld      hl, (cf_dd_left)
+        dec     hl
+        ld      (cf_dd_left), hl
+        jr      cfdd_mr_lp
+; block I/O: (cf_dd_dev), (cf_dd_blk), (cf_dd_buf)
+; for meta; cf_buf for file/raw streams.
+cf_dd_blk_rd:
+        ld      hl, cf_buf
+        ld      (cf_dd_buf), hl
+        xor     a
+        jr      cf_dd_blk_io_set
+cf_dd_blk_wr:
+        ld      hl, cf_buf
+        ld      (cf_dd_buf), hl
+        ld      a, 1
+cf_dd_blk_io_set:
+        ld      (cf_dd_dir), a
+cf_dd_blk_io:
+        ld      a, (cf_dd_dev)
+        or      a
+        jr      z, cfdd_bio_mm
+        cp      2
+        jr      z, cf_dd_gram_io
+        jp      cf_dd_blk_em
+cfdd_bio_mm:
+        ld      a, (cf_dd_blk)
+        add     a, 090h
+        ld      h, a
+        ld      l, 0
+        ld      de, (cf_dd_buf)
+        ld      a, (cf_dd_dir)
+        or      a
+        jr      z, cfdd_bio_copy
+        ex      de, hl
+cfdd_bio_copy:
+        ld      bc, 256
+        ldir
+        or      a
+        ret
+cf_dd_gram_io:
+        ld      bc, 01fd0h
+        in      a, (c)
+        ld      (cf_dd_gsav), a
+        push    bc
+        cp      0ffh
+        jr      z, cfdd_g_port
+        and     0efh
+        ld      d, a
+        ld      a, (0e925h)
+        or      d
+        out     (c), a
+cfdd_g_port:
+        ld      a, (cf_dd_blk)
+        and     0f8h
+        rrca
+        rrca
+        rrca
+        add     a, 8
+        add     a, a
+        add     a, a
+        add     a, a
+        ld      b, a
+        ld      a, (cf_dd_blk)
+        and     7
+        add     a, b
+        ld      b, a
+        ld      c, 0
+        ld      hl, (cf_dd_buf)
+cfdd_g_lp:
+        ld      a, (cf_dd_dir)
+        or      a
+        jr      nz, cfdd_g_wr
+        in      a, (c)
+        ld      (hl), a
+        jr      cfdd_g_next
+cfdd_g_wr:
+        ld      a, (hl)
+        out     (c), a
+cfdd_g_next:
+        inc     hl
+        inc     bc
+        ld      a, c
+        or      a
+        jr      nz, cfdd_g_lp
+        pop     bc
+        ld      a, (cf_dd_gsav)
+        cp      0ffh
+        jr      z, cfdd_g_done
+        out     (c), a
+cfdd_g_done:
+        or      a
+        ret
+cf_dd_blk_em:
+        call    C_EPADR_DD
+        ret     c
+        ld      (cf_dd_tbl), hl
+        ld      hl, cf_dd_exttab
+        ld      a, (cf_dd_blk + 1)
+        add     a, a
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      de, cf_dd_desc
+        ld      bc, 2
+        ldir
+        ld      hl, cf_dd_desc + 2
+        ld      (hl), 0
+        inc     hl
+        ld      (hl), 1
+        inc     hl
+        ld      de, (cf_dd_buf)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      (hl), 0
+        inc     hl
+        ld      a, (cf_dd_blk)
+        ld      (hl), a
+        inc     hl
+        xor     a
+        ld      b, 8
+cfdd_desc_z:
+        ld      (hl), a
+        inc     hl
+        djnz    cfdd_desc_z
+        ld      hl, (cf_dd_tbl)
+        ld      a, (cf_dd_dir)
+        add     a, 8
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        inc     hl
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        ld      (cf_dd_fn), hl
+        ld      hl, cf_dd_desc
+        push    hl
+        ld      hl, (cf_dd_fn)
+        ex      (sp), hl
+        ret
+; copy EM extent table into overlay data (the meta
+; cache is transient across handle switches)
+cf_dd_save_ext:
+        ld      a, (cf_dd_dev)
+        cp      4
+        jr      z, cfdd_se_sg
+        cp      1
+        jr      z, cfdd_se_copy
+        cp      3
+        ret     nz
+cfdd_se_copy:
+        ld      hl, METABUF + 64
+        ld      de, cf_dd_exttab
+        ld      bc, 32
+        ldir
+        ret
+cfdd_se_sg:
+        ld      a, 1
+        ld      (cf_dd_dev), a
+        xor     a
+        call    cf_dd_meta_io
+        call    nc, cfdd_se_copy
+        ld      a, 4
+        ld      (cf_dd_dev), a
+        ret
+cf_dd_exttab:   ds      32
+cf_dd_name:     ds      10
+cf_dd_dev:      db      0
+cf_dd_slot:     db      0
+cf_dd_dir:      db      0
+cf_dd_err:      db      0
+cf_dd_scanmode: db      0
+cf_dd_gsav:     db      0
+cf_dd_markval:  db      0
+cf_dd_blk:      dw      0
+cf_dd_buf:      dw      0
+cf_dd_ent:      dw      0
+cf_dd_nblk:     dw      0
+cf_dd_left:     dw      0
+cf_dd_run:      dw      0
+cf_dd_runstart: dw      0
+cf_dd_best:     dw      0
+cf_dd_beststart: dw      0
+cf_dd_total_v:  dw      0
+cf_dd_tbl:      dw      0
+cf_dd_fn:       dw      0
+cf_dd_desc:     ds      16

@@ -77,7 +77,7 @@ tools-disk.md の既知の問題を参照）。
 |---|---|---|
 | AWK | AWK（0x4000）＋.CFIO（0x9000）。サンプル SUM.AWK / RE.AWK / DATA.CSV | .CFIO が無いと `NO CFIO` で戻る |
 | TPERL | TPERL（0x4000）＋.TP1.OVL〜.TPL.OVL（0xC000）＋.CFIO（0x9000）＋.EPOOL（0xD000、任意）＋.FSMVEN／.FS2MOD／.FS2UTL。サンプル HELLO.PL / GREET.PM | オーバーレイが無いと `TPERL: NO .TPn.OVL` で戻る。専用盤 images/tperl.d88 収録 |
-| DDMAP | DDMAP（0x4000）＋DDHELLO（TOSR サンプル、記録ロード 0xBC00）＋PATHRUN（0x4000、TOSR システムローダー）＋.EPOOL（0xD000、EM0: 裏付け。任意）＋TISH（PATHRUN -x の通常経路） | .EPOOL が無いと EM0: 無効で MM0: のみ。専用盤 images/ddmap.d88 収録 |
+| DDMAP | DDMAP（0x4000）＋DDHELLO（TOSR サンプル、記録ロード 0xBC00）＋PATHRUN（0x4000、TOSR システムローダー）＋.EPOOL（0xD000、EM0:/EM1: 裏付け。任意）＋.CFIO（0x9000）＋.CFDDOVL（0xC600、CFIO dd ストリーム。任意）＋DDTST（検証、任意） | .EPOOL が無いと EM0:/EM1: 無効で MM0:/GR0: のみ。.CFDDOVL が無いと CFIO の dd 接頭辞だけ失敗。専用盤 images/ddmap.d88 と tools.d88（/LIB/.CFDDOVL）収録 |
 | SED | SED（0x4000）＋.CFIO。サンプル FRUIT.TXT / FIX.SED | 同上 |
 | GREP | GREP（0x4000）＋.CFIO。サンプル FRUIT.TXT / VEG.TXT | 同上。入力ファイルが無い場合は無言で飛ばし終了コード2、残りを検索 |
 | WC | WC（0x4000）＋.CFIO。サンプル KANJI.TXT | 同上。入力ファイルが無い場合は無言で飛ばし終了コード1、残りを数える |
@@ -145,7 +145,7 @@ tools-disk.md の既知の問題を参照）。
 | CALCCFG | CALCCFG（0x4000）。編集対象 .CALC.CFG は無くてもよい | 対象が無い／壊れている場合は既定値から開始 |
 | HELP | HELP（0x4000）のみ | 付随ファイル依存なし |
 | KANJI | KANJI（0x4000）＋.MISAKI8（FD ドライブ0上） | フォントが無い／形式が違うと `<名前> FONT NOT FOUND ON DISK` で終了。RAMDISK 上の .MISAKI8 は読まない |
-| RMM / BLINK / KEYMON | RMM / BLINK / KEYMON（各 0x4000。KEYMON は fd.d88 のみ、RMM／BLINK は shell.d88／fd.d88／uni3.d88）。事前に標準シェルの `n i` でプール初期化 | プール未初期化は `NO MEMORY POOL (N I FIRST)`。RMM 未常駐で登録すると `NO RMM (INSTALL RMM FIRST)`。BLINK 未インストール時はカーソル点滅なし |
+| RMM / BLINK / KEYMON | RMM / BLINK / KEYMON（各 0x4000。KEYMON は fd.d88 のみ、RMM は shell.d88／fd.d88／uni3.d88、BLINK は fd.d88／uni3.d88（前面 PIN/UNPIN 成長で shell.d88 から移転））。事前に標準シェルの `n i` でプール初期化 | プール未初期化は `NO MEMORY POOL (N I FIRST)`。RMM 未常駐で登録すると `NO RMM (INSTALL RMM FIRST)`。BLINK 未インストール時はカーソル点滅なし |
 | IME | IME（0x4000）。事前に標準シェルの `n i` でプール初期化、HOOKSV 導入推奨（登録者として働く。無ければ旧方式フォールバック） | プール未初期化は `NO MEMORY POOL (N I FIRST)`。EMMが無い場合は辞書のEMMコピーなしで変換のみ働く（`IME ON (NO EMM DICT)`）。JCON 併用は HOOKSV→JCON→IME→JCON 再導入の順。shell.d88／fd.d88 に収録（2026-12-17 に uni3.d88 から移動）（uni.d88からは3枚目へ移動） |
 | PRT | PRT（0x4000）。サンプル PRTSMP.TXT / PRTSMP.BMP | 指定ファイルが無いと `NO FILE`。RAMDISK 上ファイルは読めない |
 | GRAMON / GRAMOFF | GRAMON / GRAMOFF（各 0x4000） | 付随ファイル依存なし。uni3.d88に収録（uni.d88からは移動）。無い場合はグラフィック面の表示切替ができない（デフォルト非表示のまま。K／MDV／KSCED の表示は各プログラムが自分で有効化する） |

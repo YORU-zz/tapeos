@@ -1,0 +1,365 @@
+; ddtst.z80 - DDTST: CFIO dd-mmap wiring proof
+; (spec 3.7.8).  TOSD program, load 0x4000.
+; Requires DDMAP init first (MM0:/EM0:/GR0: live)
+; and .CFIO + .CFDDOVL on the current drive.
+; Loads CFIO into the 0x9000 seat itself, then:
+;   1 MM0:CFTEST write/read round trip
+;   2 EM0:CFTEST 600-byte pattern round trip
+;   3 GR0:CFTEST write/read round trip
+;   4 SG0:CFTEST read (MM0: copy wins)
+;   5 /DEV/MM0 raw: seat "CF", meta "DDMM" @63
+;   6 /DEV/EM0 raw: "DDEM"
+;   7 /DEV/SG0 raw: "CF" then "DDEM" @64
+;   8 /DEV/GR0 raw: "DDGR"
+;   9 /DEV/MM0 write open refused
+; Prints DDTST PASS / FAIL <stage>.  -V banner.
+IOCS_BASE       equ     0e400h
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+CFIO_BASE       equ     09000h
+
+        org     04000h
+        jp      start
+        include "src/arglib.inc"
+        include "src/veropt.inc"
+start:
+        call    ver_check
+        ret     c
+        ld      a, 1
+        ld      (stage), a
+        call    cfio_load
+        jp      c, fail
+        ld      a, (CFIO_BASE + 2)
+        cp      6
+        jp      c, fail
+        ld      hl, n_mm
+        ld      de, txt_mm
+        ld      bc, 11
+        call    wr_rd
+        jp      c, fail
+        ld      a, 2
+        ld      (stage), a
+        call    t_em
+        jp      c, fail
+        ld      a, 3
+        ld      (stage), a
+        ld      hl, n_gr
+        ld      de, txt_gr
+        ld      bc, 11
+        call    wr_rd
+        jp      c, fail
+        ld      a, 4
+        ld      (stage), a
+        ld      hl, n_sg
+        ld      de, txt_mm
+        ld      bc, 11
+        call    rd_cmp
+        jp      c, fail
+        ld      a, 5
+        ld      (stage), a
+        call    t_raw_mm
+        jp      c, fail
+        ld      a, 6
+        ld      (stage), a
+        ld      hl, n_devem
+        ld      de, sig_em
+        call    raw_head
+        jp      c, fail
+        ld      a, 7
+        ld      (stage), a
+        call    t_raw_sg
+        jp      c, fail
+        ld      a, 8
+        ld      (stage), a
+        ld      hl, n_devgr
+        ld      de, sig_gr
+        call    raw_head
+        jp      c, fail
+        ld      a, 9
+        ld      (stage), a
+        ld      hl, n_devmm
+        ld      a, 'w'
+        call    t_open
+        jp      nc, fail_close
+        ld      hl, msg_pass
+        call    C_PRTMSG
+        ret
+fail_close:
+        call    CFIO_BASE + 7
+fail:
+        ld      hl, msg_fail
+        call    C_PRTMSG
+        ld      a, (stage)
+        add     a, '0'
+        call    IOCS_BASE + 3 * 2
+        ld      hl, msg_nl
+        call    C_PRTMSG
+        ret
+cfio_load:
+        ld      hl, cfio_name
+        ld      de, 0e358h
+        ld      bc, 10
+        ldir
+        ld      hl, CFIO_BASE
+        ld      (0e922h), hl
+        rst     008h
+        db      041h
+        ld      hl, 0
+        ld      (0e922h), hl
+        ret     c
+        ld      hl, CFIO_BASE
+        ld      a, (hl)
+        cp      'C'
+        jr      nz, cfio_bad
+        inc     hl
+        ld      a, (hl)
+        cp      'F'
+        ret     z
+cfio_bad:
+        scf
+        ret
+cfio_name:      db      ".CFIO     "
+; t_open: HL = name, A = mode, carry = error
+t_open:
+        call    CFIO_BASE + 4
+        ret     c
+        ld      a, l
+        or      a
+        ret     nz
+        scf
+        ret
+; wr_rd: HL = name, DE = text, BC = len
+wr_rd:
+        ld      (sv_name), hl
+        ld      (sv_text), de
+        ld      (sv_len), bc
+        ld      a, 'w'
+        call    t_open
+        ret     c
+        ld      hl, (sv_text)
+        ld      bc, (sv_len)
+wr_lp:
+        ld      a, b
+        or      c
+        jr      z, wr_done
+        push    hl
+        push    bc
+        ld      a, (hl)
+        ld      c, a
+        call    CFIO_BASE + 13
+        pop     bc
+        pop     hl
+        ret     c
+        inc     hl
+        dec     bc
+        jr      wr_lp
+wr_done:
+        call    CFIO_BASE + 7
+        ret     c
+        ld      hl, (sv_name)
+        ld      de, (sv_text)
+        ld      bc, (sv_len)
+        jp      rd_cmp
+; rd_cmp: HL = name, DE = text, BC = len
+rd_cmp:
+        ld      (sv_text), de
+        ld      (sv_len), bc
+        ld      a, 'r'
+        call    t_open
+        ret     c
+        ld      hl, (sv_text)
+        ld      bc, (sv_len)
+rd_lp:
+        ld      a, b
+        or      c
+        jr      z, rd_eof
+        push    hl
+        push    bc
+        call    CFIO_BASE + 10
+        pop     bc
+        pop     hl
+        ret     c
+        cp      (hl)
+        jr      nz, rd_bad
+        inc     hl
+        dec     bc
+        jr      rd_lp
+rd_eof:
+        call    CFIO_BASE + 10
+        jr      nc, rd_bad
+        call    CFIO_BASE + 7
+        or      a
+        ret
+rd_bad:
+        call    CFIO_BASE + 7
+        scf
+        ret
+; t_em: 600-byte pattern on EM0:
+t_em:
+        ld      hl, n_em
+        ld      a, 'w'
+        call    t_open
+        ret     c
+        ld      hl, 0
+        ld      (idx), hl
+em_wr:
+        ld      hl, (idx)
+        ld      de, 600
+        or      a
+        sbc     hl, de
+        jr      nc, em_wr_done
+        ld      hl, (idx)
+        call    pat
+        ld      c, a
+        call    CFIO_BASE + 13
+        ret     c
+        ld      hl, (idx)
+        inc     hl
+        ld      (idx), hl
+        jr      em_wr
+em_wr_done:
+        call    CFIO_BASE + 7
+        ret     c
+        ld      hl, n_em
+        ld      a, 'r'
+        call    t_open
+        ret     c
+        ld      hl, 0
+        ld      (idx), hl
+em_rd:
+        ld      hl, (idx)
+        ld      de, 600
+        or      a
+        sbc     hl, de
+        jr      nc, em_rd_done
+        call    CFIO_BASE + 10
+        ret     c
+        ld      (got), a
+        ld      hl, (idx)
+        call    pat
+        ld      hl, got
+        cp      (hl)
+        jr      nz, rd_bad
+        ld      hl, (idx)
+        inc     hl
+        ld      (idx), hl
+        jr      em_rd
+em_rd_done:
+        call    CFIO_BASE + 10
+        jr      nc, rd_bad
+        call    CFIO_BASE + 7
+        or      a
+        ret
+pat:
+        ld      a, l
+        add     a, a
+        add     a, h
+        xor     05ah
+        ret
+; raw_head: HL = name, DE = 4-byte signature
+raw_head:
+        ld      (sv_text), de
+        ld      a, 'r'
+        call    t_open
+        ret     c
+        ld      hl, (sv_text)
+        ld      b, 4
+rh_lp:
+        push    hl
+        push    bc
+        call    CFIO_BASE + 10
+        pop     bc
+        pop     hl
+        jp      c, rd_bad
+        cp      (hl)
+        jp      nz, rd_bad
+        inc     hl
+        djnz    rh_lp
+        call    CFIO_BASE + 7
+        or      a
+        ret
+; t_raw_mm: /DEV/MM0 head "CF", block 63 "DDMM"
+t_raw_mm:
+        ld      hl, n_devmm
+        ld      a, 'r'
+        call    t_open
+        ret     c
+        call    CFIO_BASE + 10
+        ret     c
+        cp      'C'
+        jp      nz, rd_bad
+        call    CFIO_BASE + 10
+        ret     c
+        cp      'F'
+        jp      nz, rd_bad
+        ld      hl, 63 * 256 - 2
+        call    skip
+        ret     c
+        ld      hl, sig_mm
+        ld      b, 4
+        jr      rh_lp2
+rh_lp2:
+        push    hl
+        push    bc
+        call    CFIO_BASE + 10
+        pop     bc
+        pop     hl
+        jp      c, rd_bad
+        cp      (hl)
+        jp      nz, rd_bad
+        inc     hl
+        djnz    rh_lp2
+        call    CFIO_BASE + 7
+        or      a
+        ret
+t_raw_sg:
+        ld      hl, n_devsg
+        ld      a, 'r'
+        call    t_open
+        ret     c
+        call    CFIO_BASE + 10
+        ret     c
+        cp      'C'
+        jp      nz, rd_bad
+        call    CFIO_BASE + 10
+        ret     c
+        cp      'F'
+        jp      nz, rd_bad
+        ld      hl, 64 * 256 - 2
+        call    skip
+        ret     c
+        ld      hl, sig_em
+        ld      b, 4
+        jr      rh_lp2
+skip:
+        ld      a, h
+        or      l
+        ret     z
+        push    hl
+        call    CFIO_BASE + 10
+        pop     hl
+        ret     c
+        dec     hl
+        jr      skip
+stage:          db      0
+got:            db      0
+idx:            dw      0
+sv_name:        dw      0
+sv_text:        dw      0
+sv_len:         dw      0
+n_mm:           db      "MM0:CFTEST", 0
+n_em:           db      "EM0:CFTEST", 0
+n_gr:           db      "GR0:CFTEST", 0
+n_sg:           db      "SG0:CFTEST", 0
+n_devmm:        db      "/DEV/MM0", 0
+n_devem:        db      "/DEV/EM0", 0
+n_devsg:        db      "/DEV/SG0", 0
+n_devgr:        db      "/DEV/GR0", 0
+txt_mm:         db      "MM-CFIO-OK", 10
+txt_gr:         db      "GR-CFIO-OK", 10
+sig_mm:         db      "DDMM"
+sig_em:         db      "DDEM"
+sig_gr:         db      "DDGR"
+msg_pass:       db      "DDTST PASS", 13, 10, 0
+msg_fail:       db      "DDTST FAIL ", 0
+msg_nl:         db      13, 10, 0
+msg_banner:     db      "DDTST 1.0 CFIO dd-mmap proof", 13, 10, 0

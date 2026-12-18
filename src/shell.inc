@@ -120,6 +120,14 @@ seq_dispatch:
         ld      a, (hl)
         or      a
         jr      z, shell_loop           ; empty line
+        IF      DEFINED EMMPOOL
+        ; TMSH built-in PIN / UNPIN words (dd-mmap
+        ; MM0: swap lock, cmd_pin.inc); anything else
+        ; falls through to the single-letter dispatch.
+        call    pin_dispatch
+        jp      nc, shell_loop
+        ld      a, (hl)                 ; dispatch clobbers a
+        ENDIF
         inc     hl                      ; hl -> args
         call    upcase
         cp      'H'
