@@ -63,6 +63,9 @@ pr_main:
         xor     a
         ld      (pr_verb), a
         ld      (pr_exec), a
+        ld      (pr_saved), a
+        ld      (pr_sh_seen), a
+        ld      (pr_sh_pend), a
         ld      (pr_dest), a
         ld      (pr_dest + 1), a
         call    get_argc
@@ -329,9 +332,19 @@ pr_exec_sp:
 ; to 0xC700 at exec.  Restores the caller stack; with
 ; no TISH seat saved that is the whole job.  With a
 ; seat saved, reload this body from the PATHRUN file
-; in the current drive root (FS_LOAD, NAMEBUF form;
-; the file loads at 0x4000, body at +0x22) and jump
-; to pr_restore_body in the fresh copy.  If the
+; in the current drive root (the file loads at
+; 0x4000, body at +0x22) and jump to pr_restore_body
+; in the fresh copy.  The reload must NOT use the
+; FS_LOAD service: its front-overlap veneer treats a
+; load into the front area as an R load, sets the
+; program-resident flag and escapes to the nucleus
+; monitor instead of returning here, so a PATHRUN
+; -x launched directly from TMSH (where the module
+; seat holds EPOOL, not FS2MOD, and the seat save
+; above misfires) never restored the front - the
+; next R then ran in the minimal monitor.  Reload
+; raw instead, the pathlib pattern: FS_BEGIN +
+; FS_FIND for the entry, then sector reads.  If the
 ; reload fails, restore the saved seat state alone.
 pr_tramp:
         ld      sp, (0c700h + pr_tramp_sp - pr_tramp)
@@ -343,8 +356,59 @@ pr_tramp:
         ld      bc, 10
         ldir
         rst     008h
-        db      041h                    ; FS_LOAD
+        db      042h                    ; FS_BEGIN
         jr      c, pr_tramp_state
+        rst     008h
+        db      047h                    ; FS_FIND, hl = entry
+        jr      c, pr_tramp_state
+        ld      de, 10
+        add     hl, de                  ; entry + 10: start
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (0c700h + pr_tramp_rec - pr_tramp), de
+        inc     hl                      ; entry + 12: size
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                  ; de = size
+        ld      a, d
+        ld      b, a
+        ld      a, e
+        or      a
+        jr      z, pr_tramp_sec
+        inc     b                       ; sectors, rounded up
+pr_tramp_sec:
+        ld      a, b
+        or      a
+        jr      z, pr_tramp_state       ; empty file
+        cp      015h
+        jr      nc, pr_tramp_state      ; over the reload cap
+        ld      (0c700h + pr_tramp_nsec - pr_tramp), a
+        ld      hl, 04000h
+        ld      (0c700h + pr_tramp_ptr - pr_tramp), hl
+pr_tramp_rd:
+        ld      de, (0c700h + pr_tramp_rec - pr_tramp)
+        ld      hl, (0c700h + pr_tramp_ptr - pr_tramp)
+        ld      a, (CUR_DRV)
+        or      a
+        jr      z, pr_tramp_fd
+        call    C_RREAD
+        jr      pr_tramp_chk
+pr_tramp_fd:
+        call    C_DREAD
+pr_tramp_chk:
+        jr      c, pr_tramp_state
+        ld      hl, (0c700h + pr_tramp_ptr - pr_tramp)
+        ld      de, 256
+        add     hl, de
+        ld      (0c700h + pr_tramp_ptr - pr_tramp), hl
+        ld      hl, (0c700h + pr_tramp_rec - pr_tramp)
+        inc     hl
+        ld      (0c700h + pr_tramp_rec - pr_tramp), hl
+        ld      a, (0c700h + pr_tramp_nsec - pr_tramp)
+        dec     a
+        ld      (0c700h + pr_tramp_nsec - pr_tramp), a
+        jr      nz, pr_tramp_rd
         ld      hl, 04022h
         ld      de, 09000h
         ld      bc, 01000h              ; seat cap
@@ -360,8 +424,14 @@ pr_tramp_state:
 pr_tramp_sp:    dw      0
 pr_tramp_saved: db      0
 pr_tramp_dst:   dw      0
+pr_tramp_rec:   dw      0
+pr_tramp_ptr:   dw      0
+pr_tramp_nsec:  db      0
 pr_tramp_name:  db      "PATHRUN   "
 pr_tramp_end:
+        IF      pr_tramp_end - pr_tramp > 0100h
+        .error  "pathrun trampoline exceeds 0xC700 page"
+        ENDIF
 ; pr_restore: reload the TSHELL body (the FS2MOD
 ; module seat overwrote it) and restore its state
 ; tail, then return to PATHRUN's caller.

@@ -2068,6 +2068,10 @@ python3 tools/putfiles build/uni2.d88 --fs1 \
 # disk 3 at .SHBODY, so GUIDE.MD / REF.MD / KANJI.TXT /
 # PAGE.TXT came off disk 3 (still on shell.d88 samples
 # and tools.d88 /DOC + /SAMPLE).
+# The PATHRUN return-trampoline raw reload (TMSH-direct
+# -x front restore) then overflowed disk 3 by 1 record,
+# so KANJI.MD came off disk 3 (still on mdv.d88 and
+# tools.d88 /DOC).
 python3 tools/mkd88 build/bootstub.bin build/uni3.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles build/uni3.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
@@ -2148,7 +2152,6 @@ python3 tools/putfiles build/uni3.d88 --fs1 \
     build/scmcore2.bin .SCMCORE2 0xc800 \
     build/prt.bin PRT 0x4000 \
     src/INDEX.MD INDEX.MD 0 \
-    src/KANJI.MD KANJI.MD 0 \
     src/shbody.scm .SHBODY 0
 # Standard directory layout disk (2026-12-17): images/tools.d88
 # is an FS1 ver.1 data disk (not bootable; system disks stay
