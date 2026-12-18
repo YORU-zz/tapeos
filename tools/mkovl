@@ -1,0 +1,255 @@
+#!/usr/bin/env python3
+"""mkovl: pack/list/extract/verify OVLS overlay containers.
+
+OVLS v1 (spec 3.7.8 overlay structure): a file header
+(32B) + overlay header table (16B per module), padded
+to a 256B block, followed by same-size module slots
+(each padded with zeros to the common module size).
+The seat is an MM0: high-zone pin allocation (kind 2,
+size class 4/8/16/32/64 blocks); swapping a module
+into the seat never moves the seat, so placement-time
+relocation is done once per swap and the entry address
+is stable across swaps.
+
+File header (32B, little endian):
+  +0  "OVLS"          +4  version (1)
+  +5  block shift (8 = 256B; recorded, not assumed)
+  +6  header bytes u16 (file+overlay headers, padded)
+  +8  module size u16 (bytes, block multiple)
+  +10 module blocks u8
+  +11 module count u8
+  +12 table offset u16 (=32)
+  +14 flags u16 (bit0: TOSR modules, bit1: flat)
+  +16 seat class blocks u8
+  +17 load page u8 (0 = relocatable / any)
+  +18 reserved u16
+  +20 container name 10B (space padded)
+  +30 header checksum u16 (byte sum, field zeroed)
+Overlay header entry (16B):
+  +0  name 10B        +10 actual size u16
+  +12 entry offset u16
+  +14 kind u8 (0 flat, 1 TOSR, 2 RREL)
+  +15 module checksum low byte
+
+Usage:
+  mkovl pack OUT.ovl NAME=FILE... [--module-size N]
+        [--load PAGE] [--kind flat|tosr|rrel]
+  mkovl list FILE.ovl
+  mkovl extract FILE.ovl INDEX|NAME OUT
+  mkovl verify FILE.ovl
+"""
+import sys
+import os
+
+BLOCK = 256
+CLASSES = (4, 8, 16, 32, 64)
+
+
+def seat_class(blocks):
+    for c in CLASSES:
+        if blocks <= c:
+            return c
+    raise SystemExit(f"module too big: {blocks} blocks")
+
+
+def name10(s):
+    b = s.encode("ascii", "replace")[:10]
+    return b + b" " * (10 - len(b))
+
+
+def parse(path):
+    data = open(path, "rb").read()
+    if len(data) < BLOCK or data[:4] != b"OVLS":
+        raise SystemExit(f"{path}: not an OVLS container")
+    ver, shift = data[4], data[5]
+    if ver != 1:
+        raise SystemExit(f"{path}: OVLS version {ver} unsupported")
+    if shift != 8:
+        raise SystemExit(f"{path}: block shift {shift} unsupported")
+    hbytes = int.from_bytes(data[6:8], "little")
+    msize = int.from_bytes(data[8:10], "little")
+    mblocks, count = data[10], data[11]
+    toff = int.from_bytes(data[12:14], "little")
+    flags = int.from_bytes(data[14:16], "little")
+    sclass, load = data[16], data[17]
+    cname = data[20:30].decode("ascii", "replace").strip()
+    stored = int.from_bytes(data[30:32], "little")
+    hdr = bytearray(data[:hbytes])
+    hdr[30:32] = b"\0\0"
+    if sum(hdr) & 0xFFFF != stored:
+        raise SystemExit(f"{path}: header checksum mismatch")
+    if msize != mblocks * BLOCK or hbytes % BLOCK:
+        raise SystemExit(f"{path}: bad geometry")
+    if len(data) < hbytes + count * msize:
+        raise SystemExit(f"{path}: truncated")
+    mods = []
+    for i in range(count):
+        e = data[toff + i * 16: toff + (i + 1) * 16]
+        mods.append({
+            "index": i,
+            "name": e[:10].decode("ascii", "replace").strip(),
+            "size": int.from_bytes(e[10:12], "little"),
+            "entry": int.from_bytes(e[12:14], "little"),
+            "kind": e[14],
+            "cksum": e[15],
+            "off": hbytes + i * msize,
+        })
+    return {
+        "data": data, "hbytes": hbytes, "msize": msize,
+        "mblocks": mblocks, "count": count, "flags": flags,
+        "sclass": sclass, "load": load, "cname": cname,
+        "mods": mods,
+    }
+
+
+def cmd_pack(argv):
+    out, specs, msize, load, kind = None, [], None, 0, None
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--module-size":
+            i += 1
+            msize = int(argv[i], 0)
+        elif a == "--load":
+            i += 1
+            load = int(argv[i], 0)
+            if load > 0xFF:
+                load >>= 8
+        elif a == "--kind":
+            i += 1
+            kind = {"flat": 0, "tosr": 1, "rrel": 2}[argv[i]]
+        elif out is None:
+            out = a
+        else:
+            specs.append(a)
+        i += 1
+    if not out or not specs:
+        raise SystemExit(__doc__)
+    mods = []
+    for spec in specs:
+        if "=" in spec:
+            name, path = spec.split("=", 1)
+        else:
+            path = spec
+            name = os.path.basename(path).split(".")[0]
+        body = open(path, "rb").read()
+        k = kind
+        if k is None:
+            # TOSR trailer check mirrors DDMAP dd_tosr_check
+            k = 0
+            if len(body) >= 16 and body[-16:-14] == b"TR":
+                if sum(body[:-2]) & 0xFFFF == \
+                        int.from_bytes(body[-2:], "little"):
+                    k = 2 if body[-13] & 0x10 else 1
+        mods.append((name.upper(), body, k))
+    need = max(len(b) for _, b, _ in mods)
+    if msize is None:
+        msize = (need + BLOCK - 1) // BLOCK * BLOCK
+    if msize % BLOCK or msize < need:
+        raise SystemExit(f"module size {msize} < largest {need} "
+                         "or not a block multiple")
+    mblocks = msize // BLOCK
+    sclass = seat_class(mblocks)
+    count = len(mods)
+    if count > 255:
+        raise SystemExit("too many modules")
+    hbytes = (32 + 16 * count + BLOCK - 1) // BLOCK * BLOCK
+    flags = 0
+    if any(k == 1 for _, _, k in mods):
+        flags |= 1
+    if any(k == 0 for _, _, k in mods):
+        flags |= 2
+    hdr = bytearray(hbytes)
+    hdr[0:4] = b"OVLS"
+    hdr[4] = 1
+    hdr[5] = 8
+    hdr[6:8] = hbytes.to_bytes(2, "little")
+    hdr[8:10] = msize.to_bytes(2, "little")
+    hdr[10] = mblocks
+    hdr[11] = count
+    hdr[12:14] = (32).to_bytes(2, "little")
+    hdr[14:16] = flags.to_bytes(2, "little")
+    hdr[16] = sclass
+    hdr[17] = load
+    cname = os.path.basename(out).split(".")[0].upper()
+    hdr[20:30] = name10(cname)
+    for i, (name, body, k) in enumerate(mods):
+        e = 32 + i * 16
+        hdr[e:e + 10] = name10(name)
+        hdr[e + 10:e + 12] = len(body).to_bytes(2, "little")
+        hdr[e + 12:e + 14] = (0).to_bytes(2, "little")
+        hdr[e + 14] = k
+        hdr[e + 15] = sum(body) & 0xFF
+    hdr[30:32] = (sum(hdr) & 0xFFFF).to_bytes(2, "little")
+    with open(out, "wb") as f:
+        f.write(hdr)
+        for _, body, _ in mods:
+            f.write(body)
+            f.write(b"\0" * (msize - len(body)))
+    print(f"{out}: {count} modules x {msize}B "
+          f"(seat class {sclass} blocks) PASS")
+
+
+def cmd_list(path):
+    c = parse(path)
+    print(f"{c['cname']} OVLS v1: {c['count']} modules x "
+          f"{c['msize']}B, seat class {c['sclass']} blocks, "
+          f"load page {c['load']:02X}")
+    for m in c["mods"]:
+        print(f"  {m['index']} {m['name']:<10} size {m['size']} "
+              f"kind {m['kind']} entry +{m['entry']}")
+
+
+def find_mod(c, sel):
+    if sel.isdigit():
+        i = int(sel)
+        if 0 <= i < c["count"]:
+            return c["mods"][i]
+    for m in c["mods"]:
+        if m["name"] == sel.upper():
+            return m
+    raise SystemExit(f"no such module: {sel}")
+
+
+def cmd_extract(path, sel, out):
+    c = parse(path)
+    m = find_mod(c, sel)
+    body = c["data"][m["off"]:m["off"] + m["size"]]
+    if sum(body) & 0xFF != m["cksum"]:
+        raise SystemExit("module checksum mismatch")
+    open(out, "wb").write(body)
+    print(f"{out}: {m['name']} {m['size']}B PASS")
+
+
+def cmd_verify(path):
+    c = parse(path)
+    for m in c["mods"]:
+        body = c["data"][m["off"]:m["off"] + m["size"]]
+        if sum(body) & 0xFF != m["cksum"]:
+            raise SystemExit(f"{m['name']}: checksum mismatch")
+        pad = c["data"][m["off"] + m["size"]:
+                        m["off"] + c["msize"]]
+        if any(pad):
+            raise SystemExit(f"{m['name']}: padding not zero")
+    print(f"{path}: OVLS verify PASS "
+          f"({c['count']} modules x {c['msize']}B)")
+
+
+def main(argv):
+    if len(argv) < 2:
+        raise SystemExit(__doc__)
+    cmd, rest = argv[1], argv[2:]
+    if cmd == "pack":
+        cmd_pack(rest)
+    elif cmd == "list":
+        cmd_list(rest[0])
+    elif cmd == "extract":
+        cmd_extract(rest[0], rest[1], rest[2])
+    elif cmd == "verify":
+        cmd_verify(rest[0])
+    else:
+        raise SystemExit(__doc__)
+
+
+if __name__ == "__main__":
+    main(sys.argv)

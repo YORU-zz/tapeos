@@ -214,6 +214,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | EP56TEST | IOCS 診断テスト（X1専用） | ep56.d88 | [programs/ep56test.md](programs/ep56test.md) |
 | EMMDIAG | EMM 診断（IPLロード型。標準シェルからは起動できません） | emmdiag.d88（ブートイメージ） | [programs/emmdiag.md](programs/emmdiag.md) |
 | DDMAP | デバイス直結 mmap 常駐形（MM0:/EM0:/EM1:/GR0:/SG0:/SYS: 台帳＋実行時再配置＋CFIO 結線） | ddmap.d88 | [programs/ddmap.md](programs/ddmap.md) |
+| OVLMGR | OVLS オーバーレイ容器の差し替え・呼び出し（席は MM0: 高位ピン確保） | ddmap.d88 | [programs/ovlmgr.md](programs/ovlmgr.md) |
 | FDDIAG | FDD 診断（IPLロード型。標準シェルからは起動できません） | 実行方法は未確認 | [programs/fddiag.md](programs/fddiag.md) |
 
 ### DEL：ファイルの削除

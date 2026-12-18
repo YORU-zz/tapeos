@@ -373,6 +373,7 @@ tools/wavclean in.wav out.cmt [--4800]
 | mkrdbg | RDBG スタンドアロンデバッガの TOSR 化＋自己検証 | `tools/mkrdbg`（引数なし、build/ へ出力） |
 | mklibtab | TinyBASIC ライブラリ表 libtab.inc 生成 | `tools/mklibtab <tblib.z80> <pasmo> <outdir>` |
 | mkclibtab | Small-C ライブラリ表 libtab.inc 生成 | `tools/mkclibtab <clib.z80> <pasmo> <outdir>` |
+| mkovl | OVLS オーバーレイ容器の生成・一覧・抽出・検証（spec §3.7.8） | `tools/mkovl pack OUT.ovl NAME=FILE... [--load PAGE]` / `list` / `extract` / `verify` |
 | mkovlbase | オーバーレイ用シンボル等価 inc 生成 | `tools/mkovlbase [--tbi\|--sciovl\|--ovl2] <base.sym> <out.inc>` |
 | genstub | 再配置スタブの db 行生成 | `tools/genstub <stub-template.bin> <out.inc>` |
 | mkscmcore | 組み込み版 Scheme 核（.SCMCORE）の生成変種 | `tools/mkscmcore <src/tscore.inc> <build/scmcore-gen.inc>` |

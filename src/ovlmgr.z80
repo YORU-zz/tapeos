@@ -1,0 +1,1006 @@
+; ovlmgr.z80 - OVLMGR: OVLS overlay container manager
+; (dd-mmap overlay structure, spec 3.7.8).  External
+; command, load 0x4000, 82 argument form only.
+;
+; An OVLS container is a file header (32B) plus an
+; overlay header table (16B per module), padded to a
+; 256B block, followed by same-size module slots
+; (zero padded).  The seat is an MM0: high-zone pin
+; allocation made by "DDMAP overlay NAME BLOCKS"
+; (kind 2, size class 4/8/16/32/64, swap/move
+; prohibited).  "swap" copies one module into the
+; seat without moving it: TOSR modules are relocated
+; once at placement (trailer origin updated to the
+; seat page), flat modules must declare the seat
+; page as load page (or the container load page),
+; RREL modules run as-is.  The ledger entry keeps
+; kind 2 + pin, its generation advances, and the
+; entry is refused while a reference is held
+; (acquire/release discipline, zombie semantics are
+; DDMAP's).  Execution is "DDMAP exec MM0:NAME".
+;
+;   OVLMGR info SRC
+;   OVLMGR swap SRC INDEX|NAME SEATNAME
+;   OVLMGR -V
+; Success is silent except info (82/filter rules).
+IOCS_BASE       equ     0e400h
+C_CONOUT        equ     IOCS_BASE + 3 * 2
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+C_CRLF          equ     IOCS_BASE + 3 * 4
+C_DREAD         equ     IOCS_BASE + 3 * 15
+C_RREAD         equ     IOCS_BASE + 3 * 25
+C_MINFO         equ     IOCS_BASE + 3 * 31
+CUR_DRV         equ     0e904h
+DIRBUF          equ     04f00h
+BUF             equ     05000h          ; container buffer
+BUF_CAP         equ     04000h          ; to 0x8FFF
+META            equ     0cf00h          ; MM0: meta block
+DIR_OFF         equ     72              ; MM directory offset
+DIR_CNT         equ     9
+; entry offsets (20B, DDMAP meta v2)
+E_NAME          equ     0
+E_START         equ     10
+E_SIZE          equ     12
+E_FLAGS         equ     14
+E_KIND          equ     15
+E_REF           equ     16
+E_GEN           equ     17
+E_LOAD          equ     18
+
+        org     04000h
+        jp      ov_main
+        include "src/pathlib.inc"
+        include "src/arglib.inc"
+ov_main:
+        xor     a
+        ld      (ov_code), a
+        call    get_argc
+        ld      a, l
+        ld      (ov_argc), a
+        or      a
+        jp      z, ov_usage
+        xor     a
+        call    arg_nth
+        ld      (ov_cmd), hl
+        ld      a, (hl)
+        cp      '-'
+        jr      nz, ov_dispatch
+        inc     hl
+        ld      a, (hl)
+        cp      'V'
+        jp      nz, ov_usage
+        ld      hl, msg_banner
+        call    C_PRTMSG
+        call    C_CRLF
+        jp      ov_ok
+ov_dispatch:
+        ld      hl, (ov_cmd)
+        ld      de, cmd_info
+        call    ov_streq
+        jp      z, ov_do_info
+        ld      hl, (ov_cmd)
+        ld      de, cmd_swap
+        call    ov_streq
+        jp      z, ov_do_swap
+        ld      hl, (ov_cmd)
+        ld      de, cmd_call
+        call    ov_streq
+        jp      z, ov_do_call
+        jp      ov_usage
+ov_usage:
+        ld      hl, msg_usage
+        call    C_PRTMSG
+        ld      a, 1
+        jp      ov_exit
+ov_fail:
+        push    hl
+        ld      hl, msg_prefix
+        call    C_PRTMSG
+        pop     hl
+        call    C_PRTMSG
+        call    C_CRLF
+        ld      a, 1
+        jp      ov_exit
+ov_ok:
+        xor     a
+ov_exit:
+        ld      (ov_code), a
+        call    C_ARGADR
+        ld      de, 63
+        add     hl, de
+        ld      a, (ov_code)
+        ld      (hl), a
+        ret
+; ov_streq: hl, de NUL strings, case-insensitive
+ov_streq:
+        ld      a, (de)
+        or      a
+        jr      z, ov_streq_end
+        ld      b, a
+        ld      a, (hl)
+        call    pl_upcase
+        cp      b
+        ret     nz
+        inc     hl
+        inc     de
+        jr      ov_streq
+ov_streq_end:
+        ld      a, (hl)
+        or      a
+        ret
+; ov_arg: a = index -> hl string, carry = missing
+ov_arg:
+        jp      arg_nth
+; ov_load_container: argv[1] -> BUF, header checked.
+; -> carry on failure (message printed by caller path)
+ov_load_container:
+        ld      a, 1
+        call    ov_arg
+        jp      c, ov_usage
+        ld      a, (CUR_DRV)
+        ld      b, a
+        xor     a
+        call    pl_search
+        jr      nc, ov_lc_found
+        ld      hl, msg_nosrc
+        jp      ov_fail
+ov_lc_found:
+        ld      hl, (pl_f_size + 2)
+        ld      a, h
+        or      l
+        jp      nz, ov_lc_big
+        ld      hl, BUF
+        ld      bc, BUF_CAP
+        call    pl_load
+        jp      c, ov_lc_big
+        ld      (ov_filesize), hl
+        ; magic OVLS, version 1, shift 8
+        ld      hl, BUF
+        ld      de, sig_ovls
+        ld      b, 4
+ov_lc_sig:
+        ld      a, (de)
+        cp      (hl)
+        jp      nz, ov_lc_bad
+        inc     hl
+        inc     de
+        djnz    ov_lc_sig
+        ld      a, (BUF + 4)
+        cp      1
+        jp      nz, ov_lc_bad
+        ld      a, (BUF + 5)
+        cp      8
+        jp      nz, ov_lc_bad
+        ld      hl, (BUF + 6)
+        ld      (ov_hbytes), hl
+        ld      a, l
+        or      a
+        jp      nz, ov_lc_bad            ; block padded
+        ld      hl, (BUF + 8)
+        ld      (ov_msize), hl
+        ld      a, l
+        or      a
+        jp      nz, ov_lc_bad
+        ld      a, (BUF + 10)
+        ld      (ov_mblocks), a
+        ld      a, (BUF + 11)
+        ld      (ov_count), a
+        or      a
+        jr      z, ov_lc_bad
+        ld      a, (BUF + 16)
+        ld      (ov_sclass), a
+        ld      a, (BUF + 17)
+        ld      (ov_loadpage), a
+        ; header checksum (field zeroed)
+        ld      hl, (BUF + 30)
+        ld      (ov_stored), hl
+        ld      hl, 0
+        ld      (BUF + 30), hl
+        ld      hl, BUF
+        ld      bc, (ov_hbytes)
+        call    ov_sum
+        push    hl
+        ld      hl, (ov_stored)
+        ld      (BUF + 30), hl
+        pop     hl
+        ld      de, (ov_stored)
+        or      a
+        sbc     hl, de
+        jp      nz, ov_lc_bad
+        ; file must hold header + count modules
+        ld      a, (ov_count)
+        ld      b, a
+        ld      hl, (ov_hbytes)
+ov_lc_len:
+        ld      de, (ov_msize)
+        add     hl, de
+        djnz    ov_lc_len
+        ld      de, (ov_filesize)
+        or      a
+        sbc     hl, de
+        jr      z, ov_lc_ok
+        jr      c, ov_lc_ok
+        jp      ov_lc_bad
+ov_lc_ok:
+        or      a
+        ret
+ov_lc_big:
+        ld      hl, msg_big
+        jp      ov_fail
+ov_lc_bad:
+        ld      hl, msg_bad
+        jp      ov_fail
+; ov_sum: hl = ptr, bc = len -> hl = byte sum
+ov_sum:
+        ld      de, 0
+ov_sum_lp:
+        ld      a, b
+        or      c
+        jr      z, ov_sum_done
+        ld      a, (hl)
+        add     a, e
+        ld      e, a
+        jr      nc, ov_sum_nc
+        inc     d
+ov_sum_nc:
+        inc     hl
+        dec     bc
+        jr      ov_sum_lp
+ov_sum_done:
+        ex      de, hl
+        ret
+; ov_mod_entry: a = index -> hl = table entry
+ov_mod_entry:
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; *16
+        ld      de, BUF + 32
+        add     hl, de
+        ret
+; ov_find_module: argv[2] index or name -> ov_idx,
+; hl = table entry.  Carry = not found.
+ov_find_module:
+        ld      a, 2
+        call    ov_arg
+        jp      c, ov_usage
+        ld      (ov_sel), hl
+        ld      a, (hl)
+        cp      '0'
+        jr      c, ov_fm_name
+        cp      '9' + 1
+        jr      nc, ov_fm_name
+        call    ov_parse_dec
+        jp      c, ov_usage
+        ld      a, l
+        ld      b, a
+        ld      a, (ov_count)
+        cp      b
+        jr      z, ov_fm_miss
+        jr      c, ov_fm_miss
+        ld      a, b
+        ld      (ov_idx), a
+        jp      ov_mod_entry
+ov_fm_name:
+        xor     a
+        ld      (ov_idx), a
+ov_fm_lp:
+        ld      a, (ov_idx)
+        ld      b, a
+        ld      a, (ov_count)
+        cp      b
+        jr      z, ov_fm_miss
+        jr      c, ov_fm_miss
+        ld      a, b
+        call    ov_mod_entry
+        push    hl
+        ld      de, (ov_sel)
+        ld      b, 10
+ov_fm_cmp:
+        ld      a, (de)
+        or      a
+        jr      z, ov_fm_pad
+        call    pl_upcase
+        cp      (hl)
+        jr      nz, ov_fm_next
+        inc     hl
+        inc     de
+        djnz    ov_fm_cmp
+        pop     hl
+        or      a
+        ret
+ov_fm_pad:
+        ld      a, (hl)
+        cp      ' '
+        jr      nz, ov_fm_next
+        inc     hl
+        djnz    ov_fm_pad
+        pop     hl
+        or      a
+        ret
+ov_fm_next:
+        pop     hl
+        ld      a, (ov_idx)
+        inc     a
+        ld      (ov_idx), a
+        jr      ov_fm_lp
+ov_fm_miss:
+        scf
+        ret
+; ov_parse_dec: hl string -> hl value, carry bad
+ov_parse_dec:
+        ld      de, 0
+        ld      b, 0
+ov_pd_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, ov_pd_done
+        cp      '0'
+        jr      c, ov_pd_bad
+        cp      '9' + 1
+        jr      nc, ov_pd_bad
+        push    hl
+        ex      de, hl
+        add     hl, hl
+        ld      c, l
+        ld      b, h
+        add     hl, hl
+        add     hl, hl
+        add     hl, bc                  ; *10
+        ex      de, hl
+        pop     hl
+        ld      a, (hl)
+        sub     '0'
+        add     a, e
+        ld      e, a
+        jr      nc, ov_pd_nc
+        inc     d
+ov_pd_nc:
+        inc     hl
+        ld      b, 1
+        jr      ov_pd_lp
+ov_pd_done:
+        ld      a, b
+        or      a
+        jr      z, ov_pd_bad
+        ex      de, hl
+        or      a
+        ret
+ov_pd_bad:
+        scf
+        ret
+; ---- info ----
+ov_do_info:
+        call    ov_load_container
+        ld      hl, BUF + 20
+        ld      b, 10
+        call    ov_print_name
+        ld      hl, msg_info1
+        call    C_PRTMSG
+        ld      a, (ov_count)
+        call    ov_print_dec_a
+        ld      hl, msg_info2
+        call    C_PRTMSG
+        ld      hl, (ov_msize)
+        call    ov_print_dec
+        ld      hl, msg_info3
+        call    C_PRTMSG
+        ld      a, (ov_sclass)
+        call    ov_print_dec_a
+        call    C_CRLF
+        xor     a
+        ld      (ov_idx), a
+ov_info_lp:
+        ld      a, (ov_idx)
+        ld      b, a
+        ld      a, (ov_count)
+        cp      b
+        jp      z, ov_ok
+        jp      c, ov_ok
+        ld      a, b
+        call    ov_print_dec_a
+        ld      a, ' '
+        call    C_CONOUT
+        ld      a, (ov_idx)
+        call    ov_mod_entry
+        push    hl
+        ld      b, 10
+        call    ov_print_name
+        ld      a, ' '
+        call    C_CONOUT
+        pop     hl
+        push    hl
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        call    ov_print_dec
+        ld      hl, msg_kind
+        call    C_PRTMSG
+        pop     hl
+        ld      de, 14
+        add     hl, de
+        ld      a, (hl)
+        call    ov_print_dec_a
+        call    C_CRLF
+        ld      a, (ov_idx)
+        inc     a
+        ld      (ov_idx), a
+        jr      ov_info_lp
+; ov_print_name: hl, b chars, trailing spaces trimmed
+ov_print_name:
+        ld      a, (hl)
+        cp      ' '
+        ret     z
+        or      a
+        ret     z
+        push    hl
+        push    bc
+        call    C_CONOUT
+        pop     bc
+        pop     hl
+        inc     hl
+        djnz    ov_print_name
+        ret
+ov_print_dec_a:
+        ld      l, a
+        ld      h, 0
+ov_print_dec:
+        xor     a
+        ld      (ov_started), a
+        ld      de, 10000
+        call    ov_dec_digit
+        ld      de, 1000
+        call    ov_dec_digit
+        ld      de, 100
+        call    ov_dec_digit
+        ld      de, 10
+        call    ov_dec_digit
+        ld      a, l
+        add     a, '0'
+        jp      C_CONOUT
+ov_dec_digit:
+        ld      b, 0
+ov_dd_lp:
+        or      a
+        sbc     hl, de
+        jr      c, ov_dd_done
+        inc     b
+        jr      ov_dd_lp
+ov_dd_done:
+        add     hl, de
+        ld      a, b
+        or      a
+        jr      nz, ov_dd_show
+        ld      a, (ov_started)
+        or      a
+        ret     z
+        xor     a
+ov_dd_show:
+        ld      b, a
+        ld      a, 1
+        ld      (ov_started), a
+        ld      a, b
+        add     a, '0'
+        push    hl
+        push    de
+        call    C_CONOUT
+        pop     de
+        pop     hl
+        ret
+; ---- swap ----
+ov_do_swap:
+        call    ov_load_container
+        call    ov_find_module
+        jr      nc, ov_sw_have
+        ld      hl, msg_nomod
+        jp      ov_fail
+ov_sw_have:
+        ld      (ov_entry), hl
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (ov_modsize), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (ov_entryoff), de
+        inc     hl
+        ld      a, (hl)
+        ld      (ov_modkind), a
+        inc     hl
+        ld      a, (hl)
+        ld      (ov_modck), a
+        ; module body pointer
+        ld      a, (ov_idx)
+        ld      b, a
+        ld      hl, BUF
+        ld      de, (ov_hbytes)
+        add     hl, de
+ov_sw_off:
+        ld      a, b
+        or      a
+        jr      z, ov_sw_ptr
+        ld      de, (ov_msize)
+        add     hl, de
+        dec     b
+        jr      ov_sw_off
+ov_sw_ptr:
+        ld      (ov_modptr), hl
+        ; module checksum
+        ld      bc, (ov_modsize)
+        call    ov_sum
+        ld      a, l
+        ld      b, a
+        ld      a, (ov_modck)
+        cp      b
+        jr      z, ov_sw_seat
+        ld      hl, msg_cksum
+        jp      ov_fail
+ov_sw_seat:
+        ; seat name argv[3] -> name10
+        ld      a, 3
+        call    ov_arg
+        jp      c, ov_usage
+        ld      de, ov_name10
+        ld      b, 10
+        ld      a, ' '
+ov_sw_pad:
+        ld      (de), a
+        inc     de
+        djnz    ov_sw_pad
+        ld      de, ov_name10
+        ld      b, 10
+ov_sw_ncopy:
+        ld      a, (hl)
+        or      a
+        jr      z, ov_sw_meta
+        call    pl_upcase
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    ov_sw_ncopy
+ov_sw_meta:
+        ; MM0: meta must be DDMAP v2
+        ld      hl, META
+        ld      de, sig_ddmm
+        ld      b, 4
+ov_sw_sig:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, ov_sw_noinit
+        inc     hl
+        inc     de
+        djnz    ov_sw_sig
+        ld      a, (META + 4)
+        cp      2
+        jr      nz, ov_sw_noinit
+        ; find seat entry
+        ld      hl, META + DIR_OFF
+        ld      b, DIR_CNT
+ov_sw_find:
+        ld      a, (hl)
+        or      a
+        jr      z, ov_sw_next
+        push    hl
+        push    bc
+        ld      de, ov_name10
+        ld      b, 10
+ov_sw_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, ov_sw_cmp_no
+        inc     hl
+        inc     de
+        djnz    ov_sw_cmp
+        pop     bc
+        pop     hl
+        jr      ov_sw_found
+ov_sw_cmp_no:
+        pop     bc
+        pop     hl
+ov_sw_next:
+        ld      de, 20
+        add     hl, de
+        djnz    ov_sw_find
+        ld      hl, msg_noseat
+        jp      ov_fail
+ov_sw_noinit:
+        ld      hl, msg_noinit
+        jp      ov_fail
+ov_sw_found:
+        ld      (ov_seatent), hl
+        ld      de, E_KIND
+        add     hl, de
+        ld      a, (hl)
+        cp      2
+        jr      nz, ov_sw_notovl
+        dec     hl                      ; E_FLAGS
+        ld      a, (hl)
+        and     1
+        jr      z, ov_sw_notovl          ; must be pinned
+        ld      hl, (ov_seatent)
+        ld      de, E_REF
+        add     hl, de
+        ld      a, (hl)
+        or      a
+        jr      nz, ov_sw_busy
+        ld      hl, (ov_seatent)
+        ld      de, E_START
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (ov_seatblk), de
+        inc     hl                      ; E_SIZE (capacity)
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (ov_seatcap), de
+        ; module slot must fit the seat capacity
+        ld      hl, (ov_msize)
+        ld      de, (ov_seatcap)
+        or      a
+        sbc     hl, de
+        jr      z, ov_sw_fit
+        jr      c, ov_sw_fit
+        ld      hl, msg_toobig
+        jp      ov_fail
+ov_sw_notovl:
+        ld      hl, msg_notovl
+        jp      ov_fail
+ov_sw_busy:
+        ld      hl, msg_busy
+        jp      ov_fail
+ov_sw_fit:
+        ld      a, (ov_seatblk)
+        add     a, 090h
+        ld      h, a
+        ld      l, 0
+        ld      (ov_seataddr), hl
+        ; flat modules: load page must match the seat
+        ld      a, (ov_modkind)
+        or      a
+        jr      nz, ov_sw_copy
+        ld      a, (ov_loadpage)
+        or      a
+        jr      z, ov_sw_copy
+        ld      b, a
+        ld      a, (ov_seataddr + 1)
+        cp      b
+        jr      z, ov_sw_copy
+        ld      hl, msg_loadpage
+        jp      ov_fail
+ov_sw_copy:
+        ; zero the seat capacity, then copy the module
+        ld      hl, (ov_seataddr)
+        ld      de, (ov_seatcap)
+        ld      a, d
+        or      e
+        jr      z, ov_sw_copied
+        push    hl
+        ld      (hl), 0
+        ld      d, h
+        ld      e, l
+        inc     de
+        ld      bc, (ov_seatcap)
+        dec     bc
+        ld      a, b
+        or      c
+        jr      z, ov_sw_zeroed
+        ldir
+ov_sw_zeroed:
+        pop     hl
+        ld      hl, (ov_modptr)
+        ld      de, (ov_seataddr)
+        ld      bc, (ov_modsize)
+        ld      a, b
+        or      c
+        jr      z, ov_sw_copied
+        ldir
+ov_sw_copied:
+        ; TOSR: relocate once at placement
+        ld      a, (ov_modkind)
+        cp      1
+        jr      nz, ov_sw_ledger
+        call    ov_tosr_place
+        jr      nc, ov_sw_ledger
+        ld      hl, msg_bad
+        jp      ov_fail
+ov_sw_ledger:
+        ; E_SIZE keeps the seat capacity (size class);
+        ; E_LOAD records the current entry address.
+        ld      hl, (ov_seatent)
+        ld      de, E_GEN
+        add     hl, de
+        inc     (hl)
+        ld      hl, (ov_seataddr)
+        ld      de, (ov_entryoff)
+        add     hl, de
+        ex      de, hl
+        ld      hl, (ov_seatent)
+        ld      bc, E_LOAD
+        add     hl, bc
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        jp      ov_ok
+; ov_tosr_place: TOSR trailer check + bitmap apply
+; at the seat; trailer origin updated, sum fixed.
+; Carry = bad image.
+ov_tosr_place:
+        ld      hl, (ov_modsize)
+        ld      de, 16
+        or      a
+        sbc     hl, de
+        ret     c
+        ld      de, (ov_seataddr)
+        add     hl, de
+        ld      (ov_trl), hl            ; trailer ptr
+        ld      a, (hl)
+        cp      'T'
+        jp      nz, ov_tp_bad
+        inc     hl
+        ld      a, (hl)
+        cp      'R'
+        jp      nz, ov_tp_bad
+        ld      hl, (ov_trl)
+        ld      de, 8
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (ov_body), de           ; body size
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (ov_bmplen), de
+        ld      hl, (ov_trl)
+        ld      de, 4
+        add     hl, de
+        ld      a, (hl)
+        ld      (ov_origin), a
+        ld      a, (ov_seataddr + 1)
+        sub     (hl)
+        ld      (ov_delta), a
+        or      a
+        jr      z, ov_tp_sum
+        ld      hl, (ov_seataddr)
+        ld      (ov_ptr), hl
+        ld      de, (ov_body)
+        add     hl, de
+        ld      (ov_bptr), hl
+        ld      hl, (ov_body)
+        ld      (ov_left), hl
+ov_tp_byte:
+        ld      hl, (ov_left)
+        ld      a, h
+        or      l
+        jr      z, ov_tp_sum
+        ld      hl, (ov_bptr)
+        ld      c, (hl)
+        inc     hl
+        ld      (ov_bptr), hl
+        ld      b, 8
+ov_tp_bit:
+        sla     c
+        jr      nc, ov_tp_next
+        push    bc
+        ld      hl, (ov_ptr)
+        ld      a, (ov_delta)
+        add     a, (hl)
+        ld      (hl), a
+        pop     bc
+ov_tp_next:
+        ld      hl, (ov_ptr)
+        inc     hl
+        ld      (ov_ptr), hl
+        ld      hl, (ov_left)
+        dec     hl
+        ld      (ov_left), hl
+        ld      a, h
+        or      l
+        jr      z, ov_tp_sum
+        djnz    ov_tp_bit
+        jr      ov_tp_byte
+ov_tp_sum:
+        ld      hl, (ov_trl)
+        ld      de, 4
+        add     hl, de
+        ld      a, (ov_seataddr + 1)
+        ld      (hl), a                  ; origin = seat
+        ld      hl, (ov_seataddr)
+        ld      bc, (ov_modsize)
+        dec     bc
+        dec     bc
+        call    ov_sum
+        ex      de, hl
+        ld      hl, (ov_seataddr)
+        ld      bc, (ov_modsize)
+        add     hl, bc
+        dec     hl
+        dec     hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        or      a
+        ret
+ov_tp_bad:
+        scf
+        ret
+
+; ---- call ----
+; OVLMGR call SEAT: call the seat entry address
+; recorded by swap (E_LOAD).  Refcount is held for
+; the call so a concurrent swap is refused.
+ov_do_call:
+        ld      a, 1
+        call    ov_arg
+        jp      c, ov_usage
+        ld      de, ov_name10
+        ld      b, 10
+        ld      a, ' '
+ov_ca_pad:
+        ld      (de), a
+        inc     de
+        djnz    ov_ca_pad
+        ld      de, ov_name10
+        ld      b, 10
+ov_ca_ncopy:
+        ld      a, (hl)
+        or      a
+        jr      z, ov_ca_meta
+        call    pl_upcase
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    ov_ca_ncopy
+ov_ca_meta:
+        ld      hl, META
+        ld      de, sig_ddmm
+        ld      b, 4
+ov_ca_sig:
+        ld      a, (de)
+        cp      (hl)
+        jp      nz, ov_sw_noinit
+        inc     hl
+        inc     de
+        djnz    ov_ca_sig
+        ld      hl, META + DIR_OFF
+        ld      b, DIR_CNT
+ov_ca_find:
+        ld      a, (hl)
+        or      a
+        jr      z, ov_ca_next
+        push    hl
+        push    bc
+        ld      de, ov_name10
+        ld      b, 10
+ov_ca_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, ov_ca_cmp_no
+        inc     hl
+        inc     de
+        djnz    ov_ca_cmp
+        pop     bc
+        pop     hl
+        jr      ov_ca_found
+ov_ca_cmp_no:
+        pop     bc
+        pop     hl
+ov_ca_next:
+        ld      de, 20
+        add     hl, de
+        djnz    ov_ca_find
+        ld      hl, msg_noseat
+        jp      ov_fail
+ov_ca_found:
+        ld      (ov_seatent), hl
+        ld      de, E_KIND
+        add     hl, de
+        ld      a, (hl)
+        cp      2
+        jp      nz, ov_sw_notovl
+        ld      hl, (ov_seatent)
+        ld      de, E_REF
+        add     hl, de
+        inc     (hl)
+        ld      hl, (ov_seatent)
+        ld      de, E_LOAD
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        ld      (ov_entry), hl
+        ld      hl, ov_ca_ret
+        push    hl
+        ld      hl, (ov_entry)
+        jp      (hl)
+ov_ca_ret:
+        call    C_ARGADR
+        ld      de, 63
+        add     hl, de
+        ld      a, (hl)
+        ld      (ov_code), a
+        ld      hl, (ov_seatent)
+        ld      de, E_REF
+        add     hl, de
+        ld      a, (hl)
+        or      a
+        jr      z, ov_ca_done
+        dec     (hl)
+ov_ca_done:
+        ld      a, (ov_code)
+        jp      ov_exit
+; ---- data ----
+sig_ovls:       db      "OVLS"
+sig_ddmm:       db      "DDMM"
+cmd_info:       db      "INFO", 0
+cmd_swap:       db      "SWAP", 0
+cmd_call:       db      "CALL", 0
+msg_banner:     db      "OVLMGR 1.0 OVLS overlay manager", 0
+msg_usage:      db      "OVLMGR info SRC|swap SRC INDEX|NAME SEAT|call SEAT", 13, 10, 0
+msg_prefix:     db      "OVLMGR: ", 0
+msg_nosrc:      db      "SOURCE NOT FOUND", 0
+msg_big:        db      "CONTAINER TOO BIG", 0
+msg_bad:        db      "BAD OVLS CONTAINER", 0
+msg_nomod:      db      "NO SUCH MODULE", 0
+msg_cksum:      db      "MODULE CHECKSUM MISMATCH", 0
+msg_noinit:     db      "DDMAP NOT INITIALISED", 0
+msg_noseat:     db      "NO SUCH SEAT (DDMAP OVERLAY FIRST)", 0
+msg_notovl:     db      "SEAT IS NOT A PINNED OVERLAY", 0
+msg_busy:       db      "SEAT REFERENCE HELD", 0
+msg_toobig:     db      "MODULE SLOT EXCEEDS SEAT", 0
+msg_loadpage:   db      "FLAT MODULE LOAD PAGE MISMATCH", 0
+msg_info1:      db      " OVLS: ", 0
+msg_info2:      db      " MODULES X ", 0
+msg_info3:      db      "B SEAT CLASS ", 0
+msg_kind:       db      " KIND ", 0
+ov_code:        db      0
+ov_argc:        db      0
+ov_count:       db      0
+ov_mblocks:     db      0
+ov_sclass:      db      0
+ov_loadpage:    db      0
+ov_idx:         db      0
+ov_modkind:     db      0
+ov_modck:       db      0
+ov_started:     db      0
+ov_origin:      db      0
+ov_delta:       db      0
+ov_cmd:         dw      0
+ov_sel:         dw      0
+ov_filesize:    dw      0
+ov_hbytes:      dw      0
+ov_msize:       dw      0
+ov_stored:      dw      0
+ov_entry:       dw      0
+ov_modsize:     dw      0
+ov_entryoff:    dw      0
+ov_modptr:      dw      0
+ov_seatent:     dw      0
+ov_seatblk:     dw      0
+ov_seatcap:     dw      0
+ov_seataddr:    dw      0
+ov_trl:         dw      0
+ov_body:        dw      0
+ov_bmplen:      dw      0
+ov_ptr:         dw      0
+ov_bptr:      dw      0
+ov_left:        dw      0
+ov_name10:      ds      10
+ov_end:
+        IF      ov_end > 04f00h
+        .error  "ovlmgr exceeds container buffer"
+        ENDIF
+        end

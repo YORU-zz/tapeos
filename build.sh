@@ -528,12 +528,21 @@ PYEOF4
 "$PASMO" src/ddmap.z80 build/ddmap.bin build/ddmap.lst
 "$PASMO" src/ddtst.z80 build/ddtst.bin build/ddtst.lst
 "$PASMO" src/ddhello.z80 build/ddhello.bin build/ddhello.lst
+# OVLMGR / OVLHELLO (OVLS overlay structure, spec
+# 3.7.8): file header + overlay header table +
+# same-size module slots; OVLMGR swaps a module into
+# an MM0: high-zone pin seat (DDMAP overlay) and
+# calls it.  OVLHELLO is the second TOSR sample.
+"$PASMO" src/ovlmgr.z80 build/ovlmgr.bin build/ovlmgr.lst
+"$PASMO" src/ovlhello.z80 build/ovlhello.bin build/ovlhello.lst
 # RRELDEMO: RREL (RST 18H relative jump/call) sample,
 # assembled at org 0 via src/rrel.inc (spec 5.9); runs
 # unmodified at any load address.
 "$PASMO" src/rreldemo.z80 build/rreldemo.bin build/rreldemo.lst
 PASMO="$PASMO" python3 tools/mkreloc ddhello.z80 ddhello.inc \
     build/ddhello.bin build/ddhello.tosr
+PASMO="$PASMO" python3 tools/mkreloc ovlhello.z80 ovlhello.inc \
+    build/ovlhello.bin build/ovlhello.tosr
 python3 - <<'PYEOF'
 import os
 n = os.path.getsize("build/ddmap.bin")
@@ -1297,6 +1306,38 @@ printf 'STANDALONE equ 1\n        include "src/yahbi.z80"\n' > build/yahbi-sa.z8
 # docs/programs/cc.md and docs/programs/cpp.md.
 PASMO="$PASMO" python3 tools/ccbuild.py
 
+# OVLS overlay containers (spec 3.7.8, staged
+# FSMOD/TSCM/CC migration): same-size module slots
+# behind a file header + overlay header table.
+# DDOVL is the swap/call proof pair; FATOVL is the
+# FSMOD FAT16 system (main + utility, flat 0xD000);
+# TSCOVL/CCOVLS pack the TSCM/CC module sets in the
+# common form while the legacy loaders keep running
+# (both-direction compatibility: old files unchanged).
+python3 tools/mkovl pack build/ddovl.ovl \
+    DDHELLO=build/ddhello.tosr OVLHELLO=build/ovlhello.tosr
+python3 tools/mkovl pack build/fatovl.ovl --load 0xd000 \
+    FATMOD=build/fatmod.bin FATUTL=build/fatutl.bin
+python3 tools/mkovl pack build/tscovl.ovl --load 0xefa0 \
+    NTA=build/ovl-nt-a.bin NTB=build/ovl-nt-b.bin \
+    NTC=build/ovl-nt-c.bin FOREIGN=build/ovl-foreign.bin \
+    SEG=build/ovl-seg.bin EXECA=build/ovl-exec-a.bin \
+    EXECB=build/ovl-exec-b.bin INIT=build/ovl-init.bin \
+    STREAM=build/ovl-stream.bin FILE=build/ovl-file.bin \
+    MISC=build/ovl-misc.bin SCHED=build/ovl-sched.bin \
+    MOD=build/ovl-mod.bin
+python3 tools/mkovl pack build/ccovls.ovl --load 0xc000 \
+    CC1=build/cc/CC1.OVL CC2=build/cc/CC2.OVL \
+    CC3=build/cc/CC3.OVL CC4=build/cc/CC4.OVL \
+    CC5=build/cc/CC5.OVL CC6=build/cc/CC6.OVL \
+    CC7=build/cc/CC7.OVL CC8=build/cc/CC8.OVL \
+    CC9=build/cc/CC9.OVL CCA=build/cc/CCA.OVL \
+    CCB=build/cc/CCB.OVL CCC=build/cc/CCC.OVL \
+    CCD=build/cc/CCD.OVL
+for c in ddovl fatovl tscovl ccovls; do
+    python3 tools/mkovl verify build/$c.ovl
+done
+
 echo "== disk / tape images =="
 python3 tools/mkd88 build/tapeos.bin build/tapeos.d88
 python3 tools/mkd88 build/bootstub.bin build/shell.d88 0x2000 0x2000 full tp=1c
@@ -1509,6 +1550,9 @@ python3 tools/putfiles build/ddmap.d88 --fs1 \
     build/pathrun.bin PATHRUN 0x4000 \
     build/ddmap.bin DDMAP 0x4000 \
     build/ddhello.tosr DDHELLO 0xbc00 \
+    build/ovlmgr.bin OVLMGR 0x4000 \
+    build/ddovl.ovl DDOVL 0 \
+    build/fatovl.ovl FATOVL 0 \
     build/rreldemo.bin RRELDEMO 0x4000 \
     build/cfio.bin .CFIO 0x9000 \
     build/cfddovl.bin .CFDDOVL 0xc600 \
