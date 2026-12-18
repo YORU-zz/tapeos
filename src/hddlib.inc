@@ -17,8 +17,9 @@
 ;
 ; Resident body layout (name "HDDRV", MM pool):
 ;   +0..2   magic "HDD", +3 version (1)
-;   +4..5   cached capacity in 256-byte blocks
-;           (0 = not probed yet)
+;   +4..5   cached capacity low 16 bits, in
+;           256-byte blocks (0 = not probed yet);
+;           +22..23 hold the high 16 bits (v2)
 ;   +6      present flag (1 = device answered)
 ;   +7      last SASI status byte
 ;   +8..17  CDB scratch (10 bytes; the capacity
@@ -26,7 +27,7 @@
 ;   +18..19 data buffer pointer (scratch)
 ;   +20     data length code (scratch)
 ;   +21     data direction (scratch)
-;   +22..23 reserved
+;   +22..23 capacity high 16 bits (v2)
 ;   +24     interface entry
 ;
 ; Interface entry (called at base + 24):
@@ -38,6 +39,11 @@
 ;   2 write  DE = block, HL = buffer (256 bytes)
 ;   3 probe  TEST UNIT READY; carry set when no
 ;               device answers
+;   4 info32 -> HL = capacity low, DE = high
+;               (500MB class: 21-bit SASI LBA)
+;   5 read32 DE = block low, BC = block high,
+;               HL = buffer
+;   6 write32 same as read32
 ;   Read/write preserve BC/DE/HL (the DREAD/RREAD
 ;   contract). Errors: carry set, A = code:
 ;   1 no device, 2 block out of range, 3 timeout,
@@ -52,6 +58,9 @@
 ;   hdd_read   DE = block, HL = buffer
 ;   hdd_write  DE = block, HL = buffer
 ;   hdd_probe  -> carry set when no device
+;   hdd_info32 -> HL = capacity low, DE = high
+;   hdd_read32 DE = block low, BC = high, HL = buf
+;   hdd_write32 same as hdd_read32
 
 HDD_IFACE_OFF   equ     24
 
@@ -111,6 +120,15 @@ hdd_write:
         jr      hdd_call
 hdd_probe:
         ld      a, 3
+        jr      hdd_call
+hdd_info32:
+        ld      a, 4
+        jr      hdd_call
+hdd_read32:
+        ld      a, 5
+        jr      hdd_call
+hdd_write32:
+        ld      a, 6
         jr      hdd_call
 
 hdd_fn:         db      0

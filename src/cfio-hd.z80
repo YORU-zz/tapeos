@@ -1,0 +1,254 @@
+; cfio-hd.z80 - .CFHDOVL: HD0 SASI HDD raw stream
+; overlay for CFIO version 8 (spec 2.17/3.7.7),
+; loaded by the CFIO stub into FATBUF (0xC600) via
+; FS_LOAD and kept in the per-handle context area,
+; like .CFT1OVL (the overlays reload each other by
+; magic).  Entry table: open / refill / flush /
+; close / query, magic at +15.
+;
+; The device is HD0: the whole SASI disk as a raw
+; 256-byte sector stream through the resident
+; HDDRV (version 2: 32-bit block numbers, 500MB
+; class, 21-bit LBA).  Sequential from block 0;
+; reads end at the capacity, writes destroy the
+; medium sector by sector (the raw FD/RD volume
+; contract).  HD0 is a disk, not memory: there is
+; no in-place execution and no mmap; consumers
+; copy through SYS:/RAM as with FD0:.  One HD
+; handle at a time.  Per-handle state in
+; cf_name10: [0] id 13, [1..4] next block (LE32),
+; [5..8] capacity blocks (LE32), [9] unused.
+        org     0c600h
+        jp      cf_hd_open
+        jp      cf_hd_refill
+        jp      cf_hd_flush
+        jp      cf_hd_close
+        jp      cf_hd_query
+        db      "CFHD"
+IOCS_BASE       equ     0e400h
+        include "build/cfio-hd-equ.inc"
+
+; hd_call: A = HDDRV function; DE/HL/BC as defined
+; by hddlib.inc.  Finds the resident by name each
+; time (NMADR kind 0), so a freed/reinstalled
+; driver is picked up.  Carry + A = error code
+; (1 = no HDDRV resident or no device).
+hd_call:
+        ld      (hd_fn), a
+        push    bc
+        push    de
+        push    hl
+        call    hd_base
+        jr      c, hdc_none
+        ld      de, 24                  ; iface offset
+        add     hl, de
+        ld      (hd_ent), hl
+        pop     hl
+        pop     de
+        pop     bc
+        ld      a, (hd_fn)
+        push    hl
+        ld      hl, (hd_ent)
+        ex      (sp), hl
+        ret                             ; tail-jump
+hdc_none:
+        pop     hl
+        pop     de
+        pop     bc
+        ld      a, 1
+        scf
+        ret
+hd_fn:          db      0
+hd_ent:         dw      0
+hd_name:        db      "HDDRV     "
+
+; hd_base: -> HL = HDDRV body base, carry = absent.
+hd_base:
+        ld      a, (IOCS_BASE + 3 * 35) ; NMADR seat?
+        cp      0c3h                    ; JP opcode
+        jr      nz, hdb_none
+        call    IOCS_BASE + 3 * 35      ; hl = table
+        ret     c
+        inc     hl
+        inc     hl                      ; entry 0 = find
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl                  ; hl = find
+        ld      (hd_find), hl
+        ld      hl, hd_name
+        xor     a                       ; kind 0
+        push    hl
+        ld      hl, (hd_find)
+        ex      (sp), hl
+        ret                             ; jump to find
+hdb_none:
+        ld      a, 1
+        scf
+        ret
+hd_find:        dw      0
+
+; hd_info32: -> capacity stored at cf_name10+5,
+; carry = no driver / no device.
+hd_info32:
+        ld      a, 4                    ; info32
+        call    hd_call                 ; hl low, de high
+        ret     c
+        ld      (cf_name10 + 5), hl
+        ld      (cf_name10 + 7), de
+        or      a
+        ret
+
+; cf_hd_open: cf_name10[0] = 13, cf_mode set.
+cf_hd_open:
+        ld      a, (cf_hd_busy)
+        or      a
+        ld      a, 4
+        jp      nz, cf_open_err
+        call    hd_info32
+        ld      a, 1
+        jp      c, cf_open_err
+        ld      a, 7
+        ld      (cf_fkind), a
+        ld      a, 4
+        ld      (fs_mode), a
+        ld      hl, 0
+        ld      (cf_name10 + 1), hl
+        ld      (cf_name10 + 3), hl     ; next = 0
+        ld      a, 1
+        ld      (cf_hd_busy), a
+        jp      cfo_ok
+
+; hd_at_end: carry set when next >= capacity.
+hd_at_end:
+        ld      hl, (cf_name10 + 3)     ; next high
+        ld      de, (cf_name10 + 7)     ; cap high
+        or      a
+        sbc     hl, de
+        jr      c, hde_no               ; next high < cap
+        jr      nz, hde_yes
+        ld      hl, (cf_name10 + 1)
+        ld      de, (cf_name10 + 5)
+        or      a
+        sbc     hl, de
+        jr      c, hde_no
+hde_yes:
+        scf
+        ret
+hde_no:
+        or      a
+        ret
+
+; hd_next_inc: next block += 1 (LE32).
+hd_next_inc:
+        ld      hl, (cf_name10 + 1)
+        inc     hl
+        ld      (cf_name10 + 1), hl
+        ld      a, h
+        or      l
+        ret     nz
+        ld      hl, (cf_name10 + 3)
+        inc     hl
+        ld      (cf_name10 + 3), hl
+        ret
+
+; cf_hd_refill: next sector into cf_buf, carry EOF.
+cf_hd_refill:
+        call    hd_at_end
+        ret     c
+        ld      de, (cf_name10 + 1)
+        ld      bc, (cf_name10 + 3)
+        ld      hl, cf_buf
+        ld      a, 5                    ; read32
+        call    hd_call
+        ret     c
+        call    hd_next_inc
+        ld      hl, 256
+        ld      (cf_len), hl
+        ld      hl, 0
+        ld      (cf_pos), hl
+        or      a
+        ret
+
+; cf_hd_flush: write the buffered sector (zero-
+; padded tail, sector-addressed as raw volumes).
+cf_hd_flush:
+        ld      hl, (cf_wlen)
+        ld      a, h
+        or      l
+        ret     z
+        call    hd_at_end
+        ret     c                       ; beyond capacity
+        ld      hl, cf_buf
+        ld      de, (cf_wlen)
+        add     hl, de
+        xor     a
+cfhd_pad:
+        ld      (hl), a
+        inc     l
+        jr      nz, cfhd_pad
+        ld      de, (cf_name10 + 1)
+        ld      bc, (cf_name10 + 3)
+        ld      hl, cf_buf
+        ld      a, 6                    ; write32
+        call    hd_call
+        ret     c
+        call    hd_next_inc
+        ld      hl, 0
+        ld      (cf_wlen), hl
+        or      a
+        ret
+
+; cf_hd_close: write close flushes the tail.
+cf_hd_close:
+        call    cf_hd_flush
+        jr      c, cfhd_cerr
+        xor     a
+        ld      (cf_hd_busy), a
+        jp      cfc_ok
+cfhd_cerr:
+        xor     a
+        ld      (cf_hd_busy), a
+        jp      cfc_err2
+
+; cf_hd_query: fill the 32-byte descriptor at
+; (cf_hd_qbuf).  Refused while an HD handle is
+; open.  -> HL = buffer / 0, carry = error.
+; Layout: "HD0",0 ver flags blk(256) rec(256)
+; total-blocks LE32, "SASI    ", reserved.
+; flags bit0 = HDDRV resident + device answers.
+cf_hd_query:
+        ld      a, (cf_hd_busy)
+        or      a
+        ld      a, 7
+        jp      nz, cf_err
+        call    hd_info32
+        ld      a, 1
+        jp      c, cf_err
+        ld      hl, cfhd_desc
+        ld      de, (cf_hd_qbuf)
+        ld      bc, 32
+        ldir
+        ld      hl, (cf_hd_qbuf)
+        push    hl
+        ld      de, 5
+        add     hl, de
+        ld      (hl), 1                 ; present flag
+        pop     hl
+        push    hl
+        ld      de, 10
+        add     hl, de
+        ex      de, hl
+        ld      hl, cf_name10 + 5
+        ld      bc, 4
+        ldir                            ; total blocks
+        pop     hl
+        or      a
+        ret
+cfhd_desc:
+        db      "HD0", 0, 1, 0
+        dw      256, 256
+        ds      4, 0
+        db      "SASI    "
+        ds      10, 0
+        end

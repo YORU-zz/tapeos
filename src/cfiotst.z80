@@ -25,6 +25,12 @@
 ;      /DEV/MT0 read without a stage buffer and
 ;      write without the arm fail with error 4,
 ;      bare MT0: likewise, /DEV/TAPE is unknown
+;   +15 HD device (spec 3.7.7): cf_ctl 8 descriptor
+;      query and /DEV/HD0 + bare HD0: read opens.
+;      Without the resident HDDRV (or the .CFHDOVL
+;      overlay) all three fail with error 1, which
+;      also passes; writes are never tested here
+;      (they would destroy the medium)
 ; Prints CFIOTST PASS / FAIL and leaves an evidence
 ; block at 0xE680: "CFVT", version, fail count,
 ; then one pass flag per group, +12 the last CFIO
@@ -104,6 +110,11 @@ g6f:
         ld      a, 1
         ld      (STATUS + 14), a
 g7f:
+        call    t_hd
+        jr      c, g8f
+        ld      a, 1
+        ld      (STATUS + 15), a
+g8f:
         call    t_cleanup
         ld      a, (CFIO_BASE + 3)
         ld      (STATUS + 12), a
@@ -124,6 +135,11 @@ fin_n:
         jr      nz, fin_tapeok
         inc     c
 fin_tapeok:
+        ld      a, (STATUS + 15)
+        or      a
+        jr      nz, fin_hdok
+        inc     c
+fin_hdok:
         ld      a, c
         ld      (STATUS + 5), a
         or      a
@@ -601,6 +617,53 @@ tt_bad:
         scf
         ret
 
+; group 8: HD device query + read opens (read-only)
+t_hd:
+        ld      a, (CFIO_BASE + 2)
+        cp      8
+        jp      c, tl_bad               ; need version 8
+        ld      hl, t_ws
+        ld      a, 8                    ; HD descriptor
+        call    CFIO_BASE + 22
+        jr      c, th_absent
+        ld      hl, t_ws
+        ld      a, (hl)
+        cp      'H'
+        jr      nz, tt_bad
+        inc     hl
+        ld      a, (hl)
+        cp      'D'
+        jr      nz, tt_bad
+        ld      hl, name_hd0
+        ld      a, 'r'
+        call    t_open
+        ret     c
+        call    CFIO_BASE + 10          ; first byte
+        ret     c
+        call    t_close_cur
+        ret     c
+        ld      hl, name_hd0bare
+        ld      a, 'r'
+        call    t_open
+        ret     c
+        jp      t_close_cur
+th_absent:
+        ld      a, (CFIO_BASE + 3)
+        cp      1
+        jr      nz, tt_bad              ; defined failure
+        ld      hl, name_hd0
+        ld      a, 'r'
+        call    t_open
+        jr      nc, th_badopen
+        ld      a, (CFIO_BASE + 3)
+        cp      1
+        jr      nz, tt_bad
+        or      a
+        ret
+th_badopen:
+        call    t_close_cur
+        jr      tt_bad
+
 ; close anything left open; back to cap 1
 t_cleanup:
         ld      b, 1
@@ -801,6 +864,10 @@ name_fs1t:
         db      "/DEV/FS1T", 0
 name_tape:
         db      "/DEV/TAPE", 0
+name_hd0:
+        db      "/DEV/HD0", 0
+name_hd0bare:
+        db      "HD0:", 0
 t_h1:
         db      0
 t_h2:

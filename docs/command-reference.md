@@ -546,7 +546,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | GRAMSV／GRMTST | GRAM リソース管理層（所有・調停）と実証 | uni3.d88 | [programs/gramsv.md](programs/gramsv.md) |
 | HOOKSV／HOOKTST | フック管理者（JP リソース汎用化 v2）と実証 | uni3.d88 | [programs/hooksv.md](programs/hooksv.md) |
 | JCON／JCONTST | 日本語コンソールドライバ（全角2セル表示＋SKK変換）と実証 | uni3.d88 | [programs/jcon.md](programs/jcon.md) |
-| HDDRV／HDDTST | SASI HDD ブロックドライバ（256バイトブロック、容量約16MBまで）と実証 | uni3.d88 | [programs/hddrv.md](programs/hddrv.md) |
+| HDDRV／HDDTST | SASI HDD ブロックドライバ（256バイトブロック、容量512MBまで）と実証 | uni3.d88 | [programs/hddrv.md](programs/hddrv.md) |
 | MMLDRV／MMLTST | MML音楽ドライバ（PSG 3チャンネル、CTC割込み／ポーリング駆動）と実証 | uni3.d88 | [programs/mmldrv.md](programs/mmldrv.md) |
 | MATCH3 | Match 3 tiles Unlimited（マッチスリー、PCG／MML最初の消費者） | uni3.d88 | [programs/match3.md](programs/match3.md) |
 | GGTST | GGDRV ゲーム専用グラフィックライブラリ（PCGダブルバッファ）の実証 | fd.d88 | [programs/ggdrv.md](programs/ggdrv.md) |
@@ -744,7 +744,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 
 ### HDDRV／HDDTST：SASI HDD ブロックドライバ
 
-- SASI ハードディスク（原作第128話 X1turbo SASI-IF の延長、I/O ページ 0x0E は再現側選定）のブロックデバイスドライバ層です（仕様 §2.17）。モジュール側常駐（RMM 型）で核は不変。256 バイトブロック読み書きと容量照会を提供し、ファイル層の消費者（`HD0:`）は後続項目です。
+- SASI ハードディスク（原作第128話 X1turbo SASI-IF の延長、I/O ページ 0x0E は再現側選定）のブロックデバイスドライバ層です（仕様 §2.17）。モジュール側常駐（RMM 型）で核は不変。256 バイトブロック読み書き（32 ビット版含む）と容量照会を提供し、CFIO `/DEV/HD0` 生ストリームが消費者です。ファイル層の消費者（`HD0:` パス）は後続項目です。
 - エミュレータ側で `XMIL_HDD_IMAGE` にイメージ（`tools/hddimg create` で作成、`tools/fs1v1 --raw` で FS1 ver.1 整形可）を接続し、`n i` → `r hddrv` → `g 4000` で導入・プローブ、`g 4000 INFO` で容量表示です。デバイス無しでは `NO HDD` です。
 - `r hddtst` → `g 4000` で6群の実証が走り `HDDTST PASS` と表示します（末尾3ブロックはスクラッチとして壊れます）。
 - 詳細：[programs/hddrv.md](programs/hddrv.md)

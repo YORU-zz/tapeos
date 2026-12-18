@@ -155,6 +155,16 @@
 ;         in polling ticks until it ends
 ;   FD0/RD0/RD1  raw 256-byte sector stream of the
 ;         whole volume (MINFO total), read/write
+;   HD0   SASI HDD raw 256-byte sector stream
+;         (spec 2.17/3.7.7; bare "HD0:" too), via
+;         the resident HDDRV (version 2, 32-bit
+;         blocks, 500MB class).  The stream code is
+;         the .CFHDOVL overlay in FATBUF.  Writes
+;         are sequential from block 0 and destroy
+;         the medium contents sector by sector, as
+;         with the raw FD/RD volumes.  cf_ctl 8
+;         queries the HD descriptor.  HD0 is a
+;         disk, not memory: no in-place execution.
 ;   MT0/FS1T  FS1T tape raw record stream (spec
 ;         3.7.7/4.7; bare "MT0:" too).  The stream
 ;         code is the .CFT1OVL overlay in FATBUF.
@@ -199,7 +209,7 @@ STAGE           equ     FATBUF          ; TOSD write staging
 STAGE_MAX       equ     2048            ; FATBUF..CPMDIR end
 
         org     09000h
-        db      "CF", 7, 0
+        db      "CF", 8, 0
         jp      cf_open
         jp      cf_close
         jp      cf_getc
@@ -241,6 +251,8 @@ cf_t1_total:    dw      0               ; armed write total
 cf_t1_arm:      db      0               ; write arm (one-shot)
 cf_t1_busy:     db      0               ; tape handle open
 cf_t1_qbuf:     dw      0               ; descriptor buffer
+cf_hd_busy:     db      0               ; HD handle open
+cf_hd_qbuf:     dw      0               ; HD descriptor buf
 
 ; per-handle live state (context region 1).  The
 ; scratch names after cf_buf are only used inside a
@@ -426,6 +438,8 @@ cfo_cpd:
         jp      cf_open_err
 cfo_notdd:
         call    cf_t1_bare              ; bare "MT0:"?
+        jp      nc, cf_dev_open
+        call    cf_hd_bare              ; bare "HD0:"?
         jp      nc, cf_dev_open
         call    cf_prefix               ; (cf_drv), strip
         jp      c, cf_dev_raw           ; bare "FD0:" = raw
@@ -1481,6 +1495,7 @@ cf_close:
         cp      'w'
         jr      z, cfc_write
         call    cf_t1_release           ; tape read close
+        call    cf_hd_release           ; HD read close
         jr      cfc_ok
 cfc_write:
         ld      a, (cf_fkind)
@@ -1848,6 +1863,8 @@ cf_ctl:
         jp      z, cf_ctl_t1stage
         dec     a
         jp      z, cf_ctl_t1arm
+        dec     a
+        jp      z, cf_ctl_hdquery
 cf_ctl_err:
         ld      a, 7                    ; bad argument
         jp      cf_err
@@ -2054,11 +2071,20 @@ cf_ctl_t1arm:
         or      a
         ret
 
+; cf_ctl 8: HL = 32-byte HD descriptor buffer.
+cf_ctl_hdquery:
+        ld      a, h
+        or      l
+        jp      z, cf_ctl_err
+        ld      (cf_hd_qbuf), hl
+        jp      cf_hd_query
+
 ; -------------------------------------------------
 ; named devices (/DEV/NAME, spec 3.7.7)
 ; ids: 0 NULL, 1 ZERO, 2 CON, 3 MML, 4 FD0,
 ; 5 RD0, 6 RD1 (raw volumes), 7..10 dd raw
-; (MM0/EM0/SG0/GR0), 11 MT0, 12 FS1T (tape)
+; (MM0/EM0/SG0/GR0), 11 MT0, 12 FS1T (tape),
+; 13 HD0 (SASI HDD raw)
 cf_dev_raw:                             ; bare descriptor
         ld      a, (cf_drv)             ; 0 FD, 1 RD0, 2 RD1
         add     a, 4
@@ -2149,6 +2175,7 @@ cf_devtab:      db      "NULL", "ZERO", "CON", 0
                 db      "RD1", 0, "MM0", 0, "EM0", 0
                 db      "SG0", 0, "GR0", 0
                 db      "MT0", 0, "FS1T", 0
+                db      "HD0", 0
 ; cf_dev_open: A = device id
 cf_dev_open:
         ld      (cf_name10), a
@@ -2168,6 +2195,8 @@ cfdo_modeok:
         jp      nz, cf_open_err
 cfdo_notmml:
         ld      a, (cf_name10)
+        cp      13
+        jp      nc, cf_hd_open
         cp      11
         jp      nc, cf_t1_open
         cp      7
@@ -2239,6 +2268,8 @@ cf_dev_refill:
         jr      z, cfdr_con
         cp      4
         jr      c, cfdr_eof             ; MML read: no
+        cp      13
+        jp      nc, cf_hd_refill
         cp      11
         jp      nc, cf_t1_refill
         cp      7
@@ -2290,7 +2321,7 @@ cf_dev_putc:
         cp      3
         jp      z, cfp_tosd             ; MML: stage text
         cp      11
-        jp      nc, cfp_buffer           ; tape buffering
+        jp      nc, cfp_buffer           ; tape/HD buffering
         cp      7
         jp      nc, cfp_err             ; dd raw: read only
         jp      cfp_buffer              ; raw buffering
@@ -2302,6 +2333,8 @@ cfdp_con:
 ; partial tail is zero-padded (sector-addressed).
 cf_dev_flush:
         ld      a, (cf_name10)
+        cp      13
+        jp      nc, cf_hd_flush
         cp      11
         jp      nc, cf_t1_flush
         ld      hl, (cf_wlen)
@@ -2325,6 +2358,8 @@ cfdf_pad:
 ; cf_dev_close: write-mode device close actions
 cf_dev_close:
         ld      a, (cf_name10)
+        cp      13
+        jp      nc, cf_hd_close
         cp      11
         jp      nc, cf_t1_close
         cp      7
@@ -2533,6 +2568,94 @@ cf_t1_ensure:
         jr      cf_t1_ensure
 cf_t1_magic:    db      "CFT1"
 cf_t1_ovlname:  db      ".CFT1OVL  "
+
+
+; HD0 SASI HDD stub (spec 2.17/3.7.7): the stream
+; code lives in the .CFHDOVL overlay, loaded into
+; FATBUF by FS_LOAD on demand like .CFT1OVL (the
+; overlays reload each other by magic).  Entry
+; table at FATBUF: open / refill / flush / close /
+; query, magic "CFHD" at FATBUF+15.  Without the
+; overlay file on the current drive (or /LIB) HD
+; opens and queries fail with error 1; without the
+; resident HDDRV they fail in the overlay.
+cf_hd_bare:                             ; SRCNAM = "HD0:"?
+        ld      hl, SRCNAM
+        ld      de, cf_hd_barename
+        ld      b, 4
+cfhb_lp:
+        ld      a, (hl)
+        call    upcase
+        ex      de, hl
+        cp      (hl)
+        ex      de, hl
+        jr      nz, cfhb_no
+        inc     hl
+        inc     de
+        djnz    cfhb_lp
+        ld      a, (hl)
+        or      a
+        jr      nz, cfhb_no
+        ld      a, 13
+        or      a                        ; carry clear
+        ret
+cfhb_no:
+        xor     a
+        scf
+        ret
+cf_hd_barename: db      "HD0:"
+cf_hd_release:
+        ld      a, (cf_fkind)
+        cp      7
+        ret     nz
+        ld      a, (cf_name10)
+        cp      13
+        ret     nz
+        xor     a
+        ld      (cf_hd_busy), a
+        ret
+cf_hd_open:
+        call    cf_hd_ensure
+        ld      a, 1
+        jp      c, cf_open_err
+        jp      FATBUF
+cf_hd_refill:
+        call    cf_hd_ensure
+        ret     c
+        jp      FATBUF + 3
+cf_hd_flush:
+        call    cf_hd_ensure
+        ret     c
+        jp      FATBUF + 6
+cf_hd_close:
+        call    cf_hd_ensure
+        jp      c, cfc_err2
+        jp      FATBUF + 9
+cf_hd_query:
+        call    cf_hd_ensure
+        ld      a, 1
+        jp      c, cf_err
+        jp      FATBUF + 12
+cf_hd_ensure:
+        ld      hl, FATBUF + 15
+        ld      de, cf_hd_magic
+        ld      b, 4
+        call    memcmp4
+        ret     z
+        ld      hl, cf_hd_ovlname
+        ld      de, 0e358h              ; NAMEBUF
+        ld      bc, 10
+        ldir
+        ld      hl, FATBUF
+        ld      (0e922h), hl            ; fr_ovr
+        rst     008h
+        db      041h                    ; FS_LOAD
+        ld      hl, 0
+        ld      (0e922h), hl
+        ret     c
+        jr      cf_hd_ensure
+cf_hd_magic:    db      "CFHD"
+cf_hd_ovlname:  db      ".CFHDOVL  "
 
         ; the code must end below the buffer block
         ; (0xC200); the build gate checks the size

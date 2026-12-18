@@ -22,7 +22,7 @@ import os
 import sys
 
 BLK = 256
-MAX_BLOCKS = 65535
+MAX_BLOCKS = 2097152  # 512MB, 21-bit SASI LBA
 
 
 def die(msg):
@@ -36,7 +36,7 @@ def create(path, mb, force):
     blocks = mb * 1024 * 1024 // BLK
     if blocks > MAX_BLOCKS:
         die(f"{mb}MB exceeds the {MAX_BLOCKS}-block "
-            f"(16MB) driver limit")
+            f"(512MB) driver limit")
     if os.path.exists(path) and not force:
         die(f"{path} exists (use --force to overwrite)")
     with open(path, "wb") as f:

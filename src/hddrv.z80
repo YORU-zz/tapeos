@@ -133,6 +133,17 @@ inst_patches:
         dw      hp20 + 1 - inst_body
         dw      hp21 + 1 - inst_body
         dw      hp22 + 1 - inst_body
+        dw      hp23 + 1 - inst_body
+        dw      hp24 + 1 - inst_body
+        dw      hp25 + 1 - inst_body
+        dw      hp26 + 1 - inst_body
+        dw      hp27 + 1 - inst_body
+        dw      hp28 + 1 - inst_body
+        dw      hp29 + 1 - inst_body
+        dw      hp30 + 1 - inst_body
+        dw      hp31 + 1 - inst_body
+        dw      hp32 + 1 - inst_body
+        dw      hp33 + 1 - inst_body
         dw      0
 
 inst_name:      db      "HDDRV     "
@@ -149,7 +160,7 @@ inst_magic:     db      "HDD"
 ; ---------------------------------------------------------------
 inst_body:
 hd_body:
-        db      "HDD", 1                ; magic + version
+        db      "HDD", 2                ; magic + version
         dw      0                       ; +4 capacity cache
         db      0                       ; +6 present
         db      0                       ; +7 last status
@@ -157,7 +168,7 @@ hd_body:
         dw      0                       ; +18 buffer ptr
         db      0                       ; +20 length code
         db      0                       ; +21 direction
-        ds      2                       ; +22..23 reserved
+        dw      0                       ; +22..23 cap high
 
 ; Interface entry (+24): hddlib.inc contract.
 hd_iface:
@@ -181,11 +192,17 @@ hd_self:
         or      a
         jr      z, hd_fn_info
         cp      1
-        jr      z, hd_fn_read
+hp30:   jp      z, hd_fn_read
         cp      2
-        jr      z, hd_fn_write
+hp31:   jp      z, hd_fn_write
         cp      3
-        jr      z, hd_fn_probe
+hp32:   jp      z, hd_fn_probe
+        cp      4
+hp29:   jp      z, hd_fn_info32
+        cp      5
+hp27:   jp      z, hd_fn_read32
+        cp      6
+hp28:   jp      z, hd_fn_write32
         ld      a, 5
         jr      hd_if_err
 hd_if_ok:
@@ -207,9 +224,29 @@ hp2:    call    hd_ensure_cap
         jr      c, hd_info_err
         ld      l, (ix + 4)
         ld      h, (ix + 5)
+        ld      a, (ix + 22)
+        or      (ix + 23)
+        jr      z, hd_info_lo
+        ld      hl, 0ffffh              ; >64K blocks
+hd_info_lo:
         pop     de
         pop     bc
         jr      hd_if_ok
+
+; info32: HL = capacity low, DE = high. BC kept.
+hd_fn_info32:
+        push    bc
+hp23:   call    hd_ensure_cap
+        jr      c, hd_info32_err
+        ld      l, (ix + 4)
+        ld      h, (ix + 5)
+        ld      e, (ix + 22)
+        ld      d, (ix + 23)
+        pop     bc
+        jr      hd_if_ok
+hd_info32_err:
+        pop     bc
+        jr      hd_if_err
 hd_info_err:
         pop     de
         pop     bc
@@ -235,6 +272,65 @@ hd_probe_err:
         pop     bc
 hp15:   jp      hd_if_err
 
+hd_fn_read32:
+        ld      a, 008h
+        ld      (ix + 21), 1
+        jr      hd_fn_rw32
+hd_fn_write32:
+        ld      a, 00ah
+        ld      (ix + 21), 0
+hd_fn_rw32:
+        ld      (ix + 8), a
+        ld      (ix + 14), c            ; block high
+        ld      (ix + 15), b
+        push    bc
+        push    de
+        push    hl
+hp24:   call    hd_ensure_cap
+        jr      c, hd_rw32_err
+        ; range: block32 < capacity32?
+        ld      a, (ix + 15)
+        cp      (ix + 23)
+        jr      c, hd_rw32_ok           ; high < cap high
+        jr      nz, hd_rw32_range
+        ld      a, (ix + 14)
+        cp      (ix + 22)
+        jr      c, hd_rw32_ok
+        jr      nz, hd_rw32_range
+        ld      l, (ix + 4)
+        ld      h, (ix + 5)
+        or      a
+        sbc     hl, de
+        jr      c, hd_rw32_range
+        jr      z, hd_rw32_range
+hd_rw32_ok2:
+hd_rw32_ok:
+        ld      a, (ix + 14)
+        and     01fh                    ; LBA[20:16]
+        ld      (ix + 9), a
+        ld      (ix + 10), d
+        ld      (ix + 11), e
+        ld      (ix + 12), 1
+        ld      (ix + 13), 0
+        pop     hl
+        push    hl
+        ld      (ix + 18), l
+        ld      (ix + 19), h
+        ld      (ix + 20), 1
+hp25:   call    hd_txn
+        jr      c, hd_rw32_err
+        pop     hl
+        pop     de
+        pop     bc
+hp26:   jp      hd_if_ok
+hd_rw32_range:
+        ld      a, 2
+hd_rw32_err:
+        pop     hl
+        pop     de
+        pop     bc
+hp33:   jp      hd_if_err
+
 hd_fn_read:
         ld      a, 008h                 ; READ
         ld      (ix + 21), 1            ; target -> initiator
@@ -250,12 +346,16 @@ hd_fn_rw:
 hp4:    call    hd_ensure_cap
         jr      c, hd_rw_err
         ; range: DE (block) < capacity?
+        ld      a, (ix + 22)
+        or      (ix + 23)
+        jr      nz, hd_rw_cdb           ; cap > 64K
         ld      l, (ix + 4)
         ld      h, (ix + 5)
         or      a
         sbc     hl, de                  ; capacity - block
         jr      c, hd_rw_range
         jr      z, hd_rw_range
+hd_rw_cdb:
         ; CDB: op, 0, block hi, block lo, 1, 0
         ld      (ix + 9), 0
         ld      (ix + 10), d
@@ -289,6 +389,8 @@ hd_ensure_cap:
         jr      z, hd_cap_go
         ld      a, (ix + 4)
         or      (ix + 5)
+        or      (ix + 22)
+        or      (ix + 23)
         ret     nz                      ; cached (carry clear)
 hd_cap_go:
         ld      (ix + 8), 025h          ; READ CAPACITY
@@ -312,21 +414,32 @@ hd_cap_zero:
 hp6:    call    hd_txn
         jr      c, hd_cap_err
         ; last LBA BE32 at +8..11; capacity = last + 1,
-        ; capped at 65535 blocks (16-bit block numbers)
+        ; capped at 2097152 blocks (512MB, 21-bit LBA)
         ld      a, (ix + 8)
-        or      (ix + 9)
+        or      a
         jr      nz, hd_cap_max
+        ld      a, (ix + 9)
+        cp      020h
+        jr      nc, hd_cap_max          ; last >= 0x200000
+        ; cap low = last low16 + 1, carry into high
         ld      h, (ix + 10)
         ld      l, (ix + 11)
         inc     hl
-        ld      a, h
-        or      l
-        jr      nz, hd_cap_store
-hd_cap_max:
-        ld      hl, 0ffffh
-hd_cap_store:
         ld      (ix + 4), l
         ld      (ix + 5), h
+        ld      a, (ix + 9)
+        jr      nz, hd_cap_hi
+        inc     a                       ; low wrapped
+hd_cap_hi:
+        ld      (ix + 22), a
+        ld      (ix + 23), 0
+        jr      hd_cap_done
+hd_cap_max:
+        ld      (ix + 4), 0
+        ld      (ix + 5), 0
+        ld      (ix + 22), 020h         ; 0x200000 blocks
+        ld      (ix + 23), 0
+hd_cap_done:
         ld      (ix + 6), 1
         or      a
         ret
@@ -334,6 +447,8 @@ hd_cap_err:
         ld      (ix + 6), 0
         ld      (ix + 4), 0
         ld      (ix + 5), 0
+        ld      (ix + 22), 0
+        ld      (ix + 23), 0
         ret                             ; carry + A from txn
 
 ; hd_txn: one SASI transaction. CDB at +8, length

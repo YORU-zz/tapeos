@@ -26,6 +26,10 @@
 ;       run sees the incremented counter, and the
 ;       host can find the marker in the image file.
 ;       Capacity in blocks is LE16 at +13
+;   +15 info32/read32/write32 at a block above
+;       65535 when capacity allows (500MB class);
+;       skipped as pass on small images.  Capacity
+;       high 16 bits at +16, low at +13.
 ; The last three blocks are scratch: the test
 ; destroys their previous contents. With no device
 ; attached the info group fails cleanly (defined
@@ -80,9 +84,14 @@ g4f:
         ld      (STATUS + 10), a
 g5f:
         call    t_marker
-        jr      c, finish
+        jr      c, g6f
         ld      a, 1
         ld      (STATUS + 11), a
+g6f:
+        call    t_wide
+        jr      c, finish
+        ld      a, 1
+        ld      (STATUS + 15), a
 finish:
         ld      b, 6
         ld      hl, STATUS + 6
@@ -95,6 +104,11 @@ fin_lp:
 fin_next:
         inc     hl
         djnz    fin_lp
+        ld      a, (STATUS + 15)
+        or      a
+        jr      nz, fin_wide_ok
+        inc     c
+fin_wide_ok:
         ld      a, c
         ld      (STATUS + 5), a
         or      a
@@ -294,6 +308,46 @@ tmk_write:
         ld      hl, t_buf
         jp      hdd_write
 
+; t_wide: info32 + pattern round trip above 64K.
+t_wide:
+        call    hdd_info32
+        ret     c
+        ld      (STATUS + 16), de
+        ld      a, d
+        or      e
+        jr      z, tw_skip              ; small image
+        ; block = capacity - 4 (32-bit)
+        push    de
+        pop     bc
+        ld      de, 4
+        or      a
+        sbc     hl, de
+        jr      nc, tw_blk
+        dec     bc
+tw_blk:
+        ex      de, hl                  ; de = low
+        ld      (t_wlow), de
+        ld      (t_whigh), bc
+        ld      a, 05ah
+        call    t_fill
+        ld      de, (t_wlow)
+        ld      bc, (t_whigh)
+        ld      hl, t_buf
+        call    hdd_write32
+        ret     c
+        xor     a
+        call    t_fill
+        ld      de, (t_wlow)
+        ld      bc, (t_whigh)
+        ld      hl, t_buf
+        call    hdd_read32
+        ret     c
+        ld      a, 05ah
+        jp      t_check
+tw_skip:
+        or      a
+        ret
+
 msg_magic:      db      "HDDT"
 magic_tosd:     db      "TOSD"
 magic_tos1:     db      "TOS1"
@@ -301,4 +355,6 @@ msg_marker:     db      "HDDTST-MARK"
 msg_pass:       db      "HDDTST PASS", 13, 10, 0
 msg_fail:       db      "HDDTST FAIL", 13, 10, 0
 t_cap:          dw      0
+t_wlow:         dw      0
+t_whigh:        dw      0
 t_buf:          ds      256
