@@ -36,3 +36,4 @@ images/ddmap.d88	204161cd0ff82bc79775f1a51f3513a91adf587e280c78b17b23d2ba5b8ba2f
 images/tpython.d88	15e2af41837f678312c3b3196c633d99392ced7c82073e295842e54680c1d9c1	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny Python 専用盤、HELLO.PY 入り）	MIT	自家生成
 images/tpjs.d88	0f7079faf5479851906a0f8e0f19babab1c5baa746e96e317ea3b613145d6184	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny PocketJS 専用盤、HELLO.JS 入り）	MIT	自家生成
 images/tash.d88	08df7d19ab83c85f2e9b345cb6a38ee6da1a93fe293c6fdce494f48ee08c59bc	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny ash 専用盤、HELLO.SH 入り）	MIT	自家生成
+images/tclas.d88	a74fa932b286f9d6ea3753c67ff38ebbdfe274491231afcbf4724b82dfa3144b	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny古典言語 TCOBOL/TFORT/TPASCAL 専用盤、HELLO サンプル3本入り）	MIT	自家生成

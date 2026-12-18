@@ -235,6 +235,9 @@
 #   tpjs.d88          bootable shell disk with TPJS
 #                     (Tiny PocketJS) and the HELLO.JS
 #                     sample
+#   tclas.d88         bootable shell disk with TCOBOL /
+#                     TFORT / TPASCAL (Tiny classical
+#                     languages) and HELLO samples
 #   tash.d88          bootable shell disk with TASH
 #                     (Tiny ash, POSIX sh subset) +
 #                     overlays and the HELLO.SH sample
@@ -2036,6 +2039,35 @@ python3 tools/putfiles build/tash.d88 --fs1 \
     build/cc/.TA7.OVL .TA7.OVL 0xc000 \
     build/cc/.TA8.OVL .TA8.OVL 0xc000 \
     src/HELLO.SH HELLO.SH 0 \
+    build/dir.bin DIR 0x4000 \
+    build/echo.bin ECHO 0x4000 \
+    build/true.bin TRUE 0x4000 \
+    build/false.bin FALSE 0x4000
+# TCLAS disk: shell + TCOBOL/TFORT/TPASCAL
+# (Tiny classical languages, shared core)
+# + HELLO.COB/HELLO.FOR/HELLO.PAS samples.
+# Script reading uses the legacy FS
+# services, so no .CFIO is needed for the
+# interpreters themselves; the shell set
+# matches tpython.d88.
+python3 tools/mkd88 build/bootstub.bin build/tclas.d88 0x2000 0x2000 full tp=1c
+python3 tools/putfiles build/tclas.d88 --fs1 \
+    build/tapeos-x1.tosr .TOSBODY 0x2000 \
+    build/shell-front.bin .SHELL 0x4000 \
+    build/gtledit-x1.bin .GTLEDIT 0xe180 \
+    build/dbgovl.bin .DBGOVL 0xefa0 \
+    build/fsmven.bin .FSMVEN 0xefa0 \
+    build/fs2mod.bin .FS2MOD 0xd000 \
+    build/fs2utl.bin .FS2UTL 0xd000 \
+    build/epool.bin .EPOOL 0xd000 \
+    build/histmod.bin .HISTMOD 0x9000 \
+    build/cfio.bin .CFIO 0x9000 \
+    build/cc/TCOBOL TCOBOL 0x4000 \
+    build/cc/TFORT TFORT 0x4000 \
+    build/cc/TPASCAL TPASCAL 0x4000 \
+    src/HELLO.COB HELLO.COB 0 \
+    src/HELLO.FOR HELLO.FOR 0 \
+    src/HELLO.PAS HELLO.PAS 0 \
     build/dir.bin DIR 0x4000 \
     build/echo.bin ECHO 0x4000 \
     build/true.bin TRUE 0x4000 \

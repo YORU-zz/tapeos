@@ -38,6 +38,7 @@
 | [tperl.md](tperl.md) | TPERL：Tiny Perl（正規表現・モジュール機構付き） |
 | [tpython.md](tpython.md) | TPYTHON：Tiny Python（関数・リスト・インデントブロック） |
 | [tpjs.md](tpjs.md) | TPJS：Tiny PocketJS（関数・配列・console.log） |
+| [tclas.md](tclas.md) | TCOBOL / TFORT / TPASCAL：Tiny古典言語 |
 | [sed.md](sed.md) | SED：ストリームエディタ |
 | [grep.md](grep.md) | GREP：テキスト検索 |
 | [wc.md](wc.md) | WC：行数・文字数・バイト数カウント |

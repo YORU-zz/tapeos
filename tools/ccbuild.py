@@ -317,7 +317,9 @@ def main():
                "tash19",
                "tashglob", "tashovl",
                "tpjs2", "tpjs3", "tpjs4",
-               "tpjs5", "tpjs6"]:
+               "tpjs5", "tpjs6", "tclas", "tclas2",
+               "tclas3", "tclas4", "tclas5", "tclas6",
+               "tcobol", "tfort", "tpascal"]:
         compile_tu(f"{SRC}/{tu}.c", f"{OBJ}/{tu}.obj")
     # ccrt full (library) and truncated (CC resident:
     # cut the CFIO/signal/exec tail, library-only)
@@ -625,7 +627,10 @@ def main():
                      ("rgedit", "RGEDIT"),
                      ("tiad", "TIAD"),
                      ("tpython", "TPYTHON"),
-                     ("tpjs", "TPJS")]:
+                     ("tpjs", "TPJS"),
+                     ("tcobol", "TCOBOL"),
+                     ("tfort", "TFORT"),
+                     ("tpascal", "TPASCAL")]:
         # COBASE is two TUs, RGEDIT four, and
         # M4 is six (m4 + m4b..m4f): one TU hits
         # CC's relocation cap.  None of them links
@@ -643,9 +648,15 @@ def main():
             if tu == "tpython" else \
             [f"{OBJ}/tpjs{c}.obj" for c in "23456"] \
             if tu == "tpjs" else \
+            [f"{OBJ}/tclas{c}.obj"
+             for c in ["", "2", "3", "4", "5", "6"]] \
+            if tu in ("tcobol", "tfort",
+                      "tpascal") else \
 []
         crt = "ccrt_m4" if tu in ("m4", "tiad") else \
-            "ccrt_cc" if tu in ("tpython", "tpjs") else "ccrt"
+            "ccrt_cc" if tu in ("tpython", "tpjs",
+                                "tcobol", "tfort",
+                                "tpascal") else "ccrt"
         run([sys.executable, TLINK, "--out",
              f"{OUT}/{name}", "--map",
              f"{OUT}/{tu}.map", "--base", "0x4000",
@@ -665,7 +676,8 @@ def main():
                      os.path.join(OUT, "MATHLIB2.A")])
         tool_sizes[name] = os.path.getsize(
             f"{OUT}/{name}")
-        if tu in ("tpython", "tpjs"):
+        if tu in ("tpython", "tpjs", "tcobol",
+                  "tfort", "tpascal"):
             # No .CFIO: script reading uses the
             # legacy FS services, so the image
             # may span the program seat.

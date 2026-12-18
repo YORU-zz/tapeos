@@ -80,6 +80,7 @@ TapeOS の公開文書の一覧です。目的別に並べています。
 - [WICS 言語仕様（互換サブセット）](lang-wics.md)
 - [Tiny Perl 言語仕様（TPERL）](lang-tinyperl.md)
 - [Tiny ash 言語仕様（TASH、POSIX sh サブセット）](lang-tash.md)
+- [Tiny古典言語 言語仕様（TCOBOL / TFORT / TPASCAL）](lang-tinyclassical.md)
 
 ## 技術解説
 
