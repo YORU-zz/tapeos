@@ -229,6 +229,9 @@
 #                     HELLO.PL / GREET.PM samples (the
 #                     interpreter set alone is over 100KB,
 #                     so it gets its own disk like CC)
+#   tpython.d88       bootable shell disk with TPYTHON
+#                     (Tiny Python) and the HELLO.PY
+#                     sample (cc3.d88 is full)
 #   yahbi.d88         one-load YAHBI (Hu-BASIC interpreter) package:
 #                     boots straight to the BASIC prompt, with
 #                     SCMCORE and the FIB / GUESS samples
@@ -1920,6 +1923,29 @@ python3 tools/putfiles build/tperl.d88 --fs1 \
     build/cc/.TPL.OVL .TPL.OVL 0xc000 \
     src/HELLO.PL HELLO.PL 0 \
     src/GREET.PM GREET.PM 0
+# TPYTHON disk: shell + TPYTHON + HELLO.PY sample.
+# Script reading uses the legacy FS services, so
+# no .CFIO is needed for TPYTHON itself; the shell
+# set matches cc3.d88 (cc3 is full, hence a
+# dedicated disk like tperl.d88).
+python3 tools/mkd88 build/bootstub.bin build/tpython.d88 0x2000 0x2000 full tp=1c
+python3 tools/putfiles build/tpython.d88 --fs1 \
+    build/tapeos-x1.tosr .TOSBODY 0x2000 \
+    build/shell-front.bin .SHELL 0x4000 \
+    build/gtledit-x1.bin .GTLEDIT 0xe180 \
+    build/dbgovl.bin .DBGOVL 0xefa0 \
+    build/fsmven.bin .FSMVEN 0xefa0 \
+    build/fs2mod.bin .FS2MOD 0xd000 \
+    build/fs2utl.bin .FS2UTL 0xd000 \
+    build/epool.bin .EPOOL 0xd000 \
+    build/histmod.bin .HISTMOD 0x9000 \
+    build/cfio.bin .CFIO 0x9000 \
+    build/cc/TPYTHON TPYTHON 0x4000 \
+    src/HELLO.PY HELLO.PY 0 \
+    build/dir.bin DIR 0x4000 \
+    build/echo.bin ECHO 0x4000 \
+    build/true.bin TRUE 0x4000 \
+    build/false.bin FALSE 0x4000
 # FALSE left cc.d88 (the pool-seat load guard grew the
 # front by one record); it remains on uni3.d88 / fd.d88.
 python3 tools/mkd88 build/bootstub.bin build/yahbi.d88 0x2000 0x2000 full tp=1c

@@ -328,6 +328,11 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 - `r tperl` → `g 4000 SCRIPT.PL [ARGS...]`（`-V` でバナーのみ、`-e` 一行実行、`-I PATH` で `@INC` 前置）。Perl の互換サブセットで、型のないスカラー／配列／ハッシュ・参照、正規表現（`m//`・`s///`・`tr///`、捕捉・後方参照・非貪欲）、モジュール機構（`use`／`require`／`do`、LIBPATH 探索、`@EXPORT` インポート、`package`）、sub・sort/grep/map ブロック・eval・BEGIN/END・ファイル入出力（.CFIO 経由、同時オープン1本）を持ちます。引数形式ではスクリプトの出力以外は表示しません。常駐 18,075 バイト＋オーバーレイ `.TP1.OVL`〜`.TPL.OVL`（席 0xC000、容量 4,608 バイト）が起動時のカレントドライブのルートに揃っている必要があり（ver.1 ではオーバーレイのみ `/LIB` 配置も可）、EMM があれば先読み高速化、無ければ FD セクタ読み込みに落ちてかなり遅くなります。スクリプト上限 1,024 バイト。収録は専用盤 `images/tperl.d88`（サンプル HELLO.PL／GREET.PM 入り）のみです。
 - 詳細：[programs/tperl.md](programs/tperl.md)、言語仕様：[lang-tinyperl.md](lang-tinyperl.md)
 
+### TPYTHON：Tiny Python
+
+- `r tpython` → `g 4000 SCRIPT.PY [ARGS...]`（`-V` でバナーのみ、`-c` 一行実行）。Python の核（int/str/list/bool/None、インデントブロック、if/elif/else、while、for-in、def/return と再帰、global、import sys の sys.argv/sys.exit、組み込み関数と文字列・リストメソッド、添字・スライス）を持つ互換サブセットで、整数のみ（`/` は床除算）。引数形式ではスクリプトの出力以外は表示しません。スクリプト上限 3,840 バイト。収録は専用盤 `images/tpython.d88`（サンプル HELLO.PY 入り）です。
+- 詳細：[programs/tpython.md](programs/tpython.md)、言語仕様：[lang-tinypython.md](lang-tinypython.md)
+
 ### TIAD：Tiny Intelligent Action Pad
 
 - `TIAD FILE` で全パッド一覧、`TIAD FILE get NAME` で1件、`TIAD FILE set NAME VALUE ...` で値パッドを変更してスロット伝播させ、変わったパッドとアクションを印字します（`-V` でバナーのみ）。テキスト部品をスロット参照で接続し更新が伝播するデータフロー環境で、収録は CC 第3盤 `images/cc3.d88`（SAMPLEPAD 入り）です。
