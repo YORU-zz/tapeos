@@ -9,7 +9,7 @@
 
 `.INIT`（前面像形式、1,125バイト）と既定の `INITRC` が
 `images/shell.d88`、`images/fd.d88`、`images/uni.d88`
-（UNI DISK 1枚目）に収録されています。UNI DISK 2枚目・
+（UNI# DISK 1枚目）に収録されています。UNI# DISK 2枚目・
 3枚目には容量の都合で入っておらず、従来どおり標準シェル
 TMSH が直接起動します。
 

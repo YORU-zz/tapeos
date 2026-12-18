@@ -29,7 +29,7 @@
 | セット | 想定ハードウェア | 同梱イメージ（現行対応候補） |
 |---|---|---|
 | A. 素の X1 | 無改造の X1 のみ。GRAM ボード・RAM ボード（EMM）・漢字 ROM・CTC 配線・アナログパレットはいずれも前提にしない | テープ `images/tapeos.cmt`／`images/tapeos.wav`（FDD 無しでも起動）。FDD がある場合は 2D（320KB、X1 無印互換）の `images/shell.d88`／`images/fd.d88` 等。EMM 依存機能は下記の縮退動作になる |
-| B. 主人公構成から改造除去 | GRAM ボード、FDD インターフェース＋2DD FDD 1台、320KB RAM ボード、漢字 ROM。アナログパレットと CTC の V-Sync 配線は無い | 全部入り `images/uni.d88`＋`images/uni2.d88`＋`images/uni3.d88`（3枚組、[Tiny UNI DISK](uni-disk.md)）、専用盤 `images/cc.d88`／`images/mdv.d88` 等。EMM プール前提の常駐（フォント・辞書・モジュール）が成立する |
+| B. 主人公構成から改造除去 | GRAM ボード、FDD インターフェース＋2DD FDD 1台、320KB RAM ボード、漢字 ROM。アナログパレットと CTC の V-Sync 配線は無い | 全部入り `images/uni.d88`＋`images/uni2.d88`＋`images/uni3.d88`（3枚組、[Tiny UNI# DISK](uni-disk.md)）、専用盤 `images/cc.d88`／`images/mdv.d88` 等。EMM プール前提の常駐（フォント・辞書・モジュール）が成立する |
 | C. 主人公構成そのまま | B に加えて改造 X1（アナログパレット追加、CTC を V-Sync へ配線） | B と同じイメージ。改造分は追加機能として効く（アナログパレットの色表現、CTC 割込み駆動の MML）。改造専用イメージは現行ありません |
 
 RAMDISK の 64KB 上限はセット別に既定が分かれます
@@ -185,7 +185,7 @@ dd-mmap は TapeOS の根幹機能として展示に基本組み込みます。
 現行の収録形は専用盤 `images/ddmap.d88`（DDMAP＋DDHELLO＋
 PATHRUN＋.CFIO／.CFDDOVL＋DDTST＋常駐一式）と
 `images/tools.d88`（`/LIB/.CFDDOVL`）です。
-UNI 3枚は満杯のため UNI 本体への収録は再配分を伴い、
+UNI# 3枚は満杯のため UNI# 本体への収録は再配分を伴い、
 ロードマップ19の同梱確定で扱います。詳細は
 [programs/ddmap.md](programs/ddmap.md) と interface-spec
 §3.7.8 を参照してください。
@@ -200,7 +200,7 @@ UNI 3枚は満杯のため UNI 本体への収録は再配分を伴い、
    分離するか、共通イメージ＋縮退動作で通すか。
 2. ホストセットをパッケージに含めるか否かと、含める場合の
    固め方（上節）。
-3. 配布範囲と形態（UNI DISK 3枚組を展示の顔にするか、
+3. 配布範囲と形態（UNI# DISK 3枚組を展示の顔にするか、
    専用盤をどこまで含めるか、WASM 版の扱い、英訳を別項目と
    するか等）。
 4. 実機未検証であることの明示方法と、実機報告の受け皿。
@@ -208,7 +208,7 @@ UNI 3枚は満杯のため UNI 本体への収録は再配分を伴い、
 ## 関連文書
 
 - [TapeOS について](about-tapeos.md) ― 全体像と設計の考え方
-- [Tiny UNI DISK](uni-disk.md) ― 全部入り3枚組の収録物
+- [Tiny UNI# DISK](uni-disk.md) ― 全部入り3枚組の収録物
 - [コマンド別 .d88 収録ガイド](disk-inclusion-guide.md) ―
   必要ファイルと縮小動作の正本
 - [ROM・フォント等の出自とライセンス](rom-provenance.md) ―

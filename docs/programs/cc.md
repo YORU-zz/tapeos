@@ -17,7 +17,7 @@ TLINK が行います。言語仕様は [../lang-cc.md](../lang-cc.md)
 `images/cc2.d88` です。CPP＋CC 一式（CPP 28,799
 バイト、CC 常駐 27,457 バイト＋オーバーレイ13本
 69,039 バイト、合計 100KB 超）が
-UNI DISK 3枚目（`images/uni3.d88`）の空きに収まらないため、
+UNI# DISK 3枚目（`images/uni3.d88`）の空きに収まらないため、
 標準シェル起動可能な専用イメージとして切り出しています。
 cc.d88 には CPP、CC と `.CC1.OVL`〜`.CCD.OVL`、ランタイム
 `CCRT.OBJ` とライブラリアーカイブ `CLIB.A`

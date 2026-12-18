@@ -5,7 +5,7 @@
 `images/shell.d88` に `CAT`／`MORE`／`LESS` と
 サンプル `KANJI.TXT`（Shift_JIS）が収録されて
 います。サンプル `PAGE.TXT`（33表示行）は
-`images/uni.d88`（Tiny UNI DISK 1枚目）に
+`images/uni.d88`（Tiny UNI# DISK 1枚目）に
 入っています。
 
 - **CAT**：フィルターです。指定ファイルのバイト列を

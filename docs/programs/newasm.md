@@ -188,7 +188,7 @@ msg:    DB 'HELLO',0
 
 ## 収録ディスク
 
-- `images/uni.d88`（Tiny UNI DISK）に収録されています。単独の newasm.d88 はありません。
+- `images/uni.d88`（Tiny UNI# DISK）に収録されています。単独の newasm.d88 はありません。
 
 ## 関連文書
 

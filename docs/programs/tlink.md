@@ -224,7 +224,7 @@ next-free へ追記し、置換で空いた領域は回収されません
 
 shell.d88、fd.d88、uni3.d88、cc.d88、cc2.d88 に収録しています。
 アーカイブ対応で本体が大きくなったため、実証プログラム
-SYSTST は shell.d88 から外しました（UNI DISK 側には
+SYSTST は shell.d88 から外しました（UNI# DISK 側には
 収録しています）。SAR 本体は shell.d88 が満杯のため
 fd.d88／uni3.d88／cc2.d88 の収録です。
 

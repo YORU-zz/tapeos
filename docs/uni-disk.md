@@ -1,4 +1,4 @@
-# Tiny UNI DISK（images/uni.d88＋images/uni2.d88＋images/uni3.d88、3枚組）
+# Tiny UNI# DISK（images/uni.d88＋images/uni2.d88＋images/uni3.d88、3枚組）
 
 ロードマップ254。よく使うプログラム一式を FS1 ディスクに
 まとめた「全部入り」イメージです。2026-12-14 から2枚組、
@@ -10,6 +10,8 @@
 `./build.sh` で `build/uni.d88`、`build/uni2.d88`、
 `build/uni3.d88` として生成され、同梱版が `images/` 配下の
 同名ファイルです。
+
+名称について: 旧称は UNI DISK で、UNIX をもじった UNI+ に由来する名前でした。2026-12-18 に、ASCII 発の MSX++ プロジェクトへのリスペクトとして UNI# DISK へ改名しました。イメージファイル名（`uni.d88`／`uni2.d88`／`uni3.d88`）とこの文書のファイル名は、旧手順・旧リンクとの互換のため変更していません。
 
 どれも単体で起動でき、通常の標準シェルが立ち上がります。
 各プログラムは `r 名前` / `g 4000` で起動します
@@ -134,7 +136,7 @@ REN、NEWFILE、IME、CAPDET と、システムコール層
 であることは [展示セット定義](exhibit-sets.md) を参照して
 ください。
 
-階層配置のツール盤は [tools.d88](tools-disk.md)（FS1 ver.1、標準ディレクトリ配置）を参照してください。UNI セット自体は起動可能な ver.0 平置きのままです。
+階層配置のツール盤は [tools.d88](tools-disk.md)（FS1 ver.1、標準ディレクトリ配置）を参照してください。UNI# セット自体は起動可能な ver.0 平置きのままです。
 
 自分用に組み替えたくなったら
 [コマンド別 .d88 収録ガイド](disk-inclusion-guide.md) と
@@ -144,7 +146,7 @@ REN、NEWFILE、IME、CAPDET と、システムコール層
 デバイス記述子対応（2026-12-17）で各コマンドが増えて3枚とも溢れたため、破壊的検証プログラム FS2TST／CPMTST／FATTST／SOSMTST は3枚目から外しました（`images/fd.d88` 等に残ります）。REBUILD は1枚目から3枚目へ移し、GUESS サンプルは2枚目から外しました（`images/yahbi.d88` に残ります）。CFIO の ver.1 ローダー追加で RDGTST は `images/fd.d88` へ移し、PATHRUN の復帰トランポリン追加で HELLO.TSH は3枚目から外しました（`images/tools.d88` の `/SAMPLE` に残ります）。
 
 dd-mmap（2026-12-18 常駐化）は展示に基本組み込みますが、
-UNI 3枚は満杯のため現行は専用盤 `images/ddmap.d88` と
+UNI# 3枚は満杯のため現行は専用盤 `images/ddmap.d88` と
 `images/tools.d88`（`/LIB/.CFDDOVL`）収録です。
-UNI 本体への収録は再配分を伴うためロードマップ19の
+UNI# 本体への収録は再配分を伴うためロードマップ19の
 同梱確定で扱います。
