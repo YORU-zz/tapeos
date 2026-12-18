@@ -218,7 +218,9 @@ def main():
     # c-tools.md); linked below once CLIB.A exists.
     for tu in ["ccat", "cwc", "cgrep", "scmsamp",
                "cobase", "cobase2", "m4", "m4b",
-               "m4c", "m4d", "m4e", "m4f"]:
+               "m4c", "m4d", "m4e", "m4f",
+               "rgedit", "rgedit2", "rgedit3",
+               "rgedit4"]:
         compile_tu(f"{SRC}/{tu}.c", f"{OBJ}/{tu}.obj")
     # ccrt full (library) and truncated (CC resident:
     # cut the CFIO/signal/exec tail, library-only)
@@ -484,16 +486,19 @@ def main():
                      ("cgrep", "CGREP"),
                      ("scmsamp", "SCMSAMP"),
                      ("cobase", "COBASE"),
-                     ("m4", "M4")]:
-        # COBASE is two TUs and M4 is six
-        # (m4 + m4b..m4f): one TU hits CC's
-        # relocation cap.  Neither links the C
-        # stdio library (direct CFIO entries
+                     ("m4", "M4"),
+                     ("rgedit", "RGEDIT")]:
+        # COBASE is two TUs, RGEDIT four, and
+        # M4 is six (m4 + m4b..m4f): one TU hits
+        # CC's relocation cap.  None of them links
+        # the C stdio library (direct CFIO entries
         # instead; see src/m4.h), so the
-        # archives below pull nothing for either
+        # archives below pull nothing for them
         # (M4 carries its own allocator).
         extra = [f"{OBJ}/cobase2.obj"] \
             if tu == "cobase" else \
+            [f"{OBJ}/rgedit{c}.obj" for c in "234"] \
+            if tu == "rgedit" else \
             [f"{OBJ}/m4{c}.obj" for c in "bcdef"] \
             if tu == "m4" else []
         crt = "ccrt_m4" if tu == "m4" else "ccrt"
@@ -512,12 +517,12 @@ def main():
                      os.path.join(OUT, "MATHLIB2.A")])
         tool_sizes[name] = os.path.getsize(
             f"{OUT}/{name}")
-        if tu == "m4":
+        if tu in ("m4", "rgedit"):
             # The image must end below the CFIO
             # pool seat: loading .CFIO at 0x9000
             # would overwrite anything past it.
             assert tool_sizes[name] < 0x5000, \
-                "M4 over the CFIO pool seat"
+                name + " over the CFIO pool seat"
     # CPP: the standalone preprocessor command.
     # Truncated ccrt_cc runtime (no CFIO tail: CPP
     # streams through the legacy FS services in

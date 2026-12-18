@@ -44,6 +44,22 @@
 ; to built-in glyphs in colour (MATCH3's shape);
 ; geometry and rules are identical either way.
 ;
+; Tool data (novel ep.25, RGCS editor set):
+; at startup VSHOOT looks for VSDATA on FD0,
+; then RD0 (the RGCS file pattern: fs1prog /
+; fs2cons layers).  When present and valid,
+; its map scrolls as the background, its
+; scenario drives enemy spawns (random spawn
+; resumes after the last event), its chips
+; are defined as PCG glyphs, its four SE
+; parameter blocks replace the SEDRV presets,
+; and its MML line loops on MMLDRV channel 0
+; when MMLDRV is resident (silent, honestly,
+; when it is not).  Without VSDATA the game
+; is exactly the ep.21 form.  The data buffer
+; is work RAM at 0x8000 (1648 bytes, outside
+; the binary; DIRBUF/IDXBUF above it).
+;
 ; Run: R VSHOOT, then G 4000.  For sound, install
 ; SEDRV first (N I, R SEDRV, G 4000; same disk).
 ; G 4000 TEST runs the self-test (deterministic
@@ -64,11 +80,10 @@
 
 IOCS_BASE       equ     0e400h
 C_INKEY         equ     IOCS_BASE + 3 * 0
-C_CONOUT        equ     IOCS_BASE + 3 * 2
-C_PRTMSG        equ     IOCS_BASE + 3 * 3
-C_CRLF          equ     IOCS_BASE + 3 * 4
 C_CLRSCR        equ     IOCS_BASE + 3 * 6
-C_ARGADR        equ     IOCS_BASE + 3 * 32
+; C_CONOUT/C_PRTMSG/C_CRLF/C_ARGADR come from
+; fs1prog.inc / arglib.inc (duplicate EQU is
+; an error in pasmo).
 SYS_DISP_INFO   equ     061h
 SYS_DISP_MODE   equ     062h
 EVID            equ     0e680h
@@ -82,6 +97,16 @@ ESHOT_N         equ     8
 STAR_N          equ     24
 PCG_BASE        equ     0a0h            ; first glyph code
 PCG_N           equ     10              ; glyphs defined
+DIRBUF          equ     08700h          ; fs1prog buffers,
+IDXBUF          equ     08800h          ; above VS_BUF
+VS_BUF          equ     08000h          ; VSDATA work RAM
+VS_SIZE         equ     1648
+VS_MAP_OFF      equ     16
+VS_SCEN_OFF     equ     976
+VS_CHIP_OFF     equ     1232
+VS_SE_OFF       equ     1360
+VS_MUS_OFF      equ     1392
+CHIP_PCG_BASE   equ     PCG_BASE + 16   ; chips 1..15
 
         org     04000h
         jp      vs_main
@@ -90,7 +115,10 @@ PCG_N           equ     10              ; glyphs defined
         include "src/veropt.inc"
         include "src/nmlib.inc"
         include "src/selib.inc"
+        include "src/mmllib.inc"
         include "src/ggdrv.inc"
+        include "src/fs1prog.inc"
+        include "src/fs2cons.inc"
 
 vs_main:
         call    ver_check               ; -V/--version?
@@ -168,6 +196,7 @@ ss_init:
 ; clear, print the final score line.
 restore_screen:
         call    se_stop                 ; silence (carry ok)
+        call    music_stop
         ld      a, (prev_width)
         cp      40
         jr      z, rs_same
@@ -214,6 +243,35 @@ ps_loop:
 ps_done:
         ld      a, 1
         ld      (pcg_ok), a
+        ; VSDATA chips 1..15 as PCG glyphs
+        xor     a
+        ld      (vsd_chip_ok), a
+        ld      a, (vsd_ok)
+        or      a
+        ret     z
+        ld      a, 1
+        ld      (vs_idx), a
+ps_chip:
+        ld      a, (vs_idx)
+        cp      16
+        jr      nc, ps_chip_done
+        add     a, a
+        add     a, a
+        add     a, a
+        ld      c, a
+        ld      b, 0
+        ld      hl, VS_BUF + VS_CHIP_OFF
+        add     hl, bc
+        ld      a, (vs_idx)
+        add     a, CHIP_PCG_BASE - 1
+        call    gg_pcg_def
+        ret     c                       ; chip_ok stays 0
+        ld      hl, vs_idx
+        inc     (hl)
+        jr      ps_chip
+ps_chip_done:
+        ld      a, 1
+        ld      (vsd_chip_ok), a
         ret
 ps_fail:
         ld      a, 1
@@ -244,6 +302,21 @@ play_se:
         ld      a, (muted)
         or      a
         ret     nz
+        ld      a, (vsd_ok)
+        or      a
+        jr      z, pse_preset
+        ld      a, b
+        cp      4
+        jr      nc, pse_preset
+        add     a, a
+        add     a, a
+        add     a, a                    ; slot * 8
+        ld      e, a
+        ld      d, 0
+        ld      hl, VS_BUF + VS_SE_OFF
+        add     hl, de
+        jp      se_playp                ; edited params
+pse_preset:
         jp      se_play
 
 ; tick_se: advance the SE pattern once.  Called
@@ -256,25 +329,231 @@ tick_se:
         jp      se_tick
 
 ; ---------------------------------------------------------------
+; VSDATA tool data (ep.25): load + music.
+; vs_load_data: VSDATA on FD0, then RD0, into
+; VS_BUF (0x8000 work RAM).  The RGCS file
+; pattern: FS1 ver.1 through the FS2 services
+; (fs2cons.inc), ver.0 / legacy through the
+; embedded fs1prog layer; a damaged index
+; (mode 2) is refused.  Any failure (absent,
+; wrong size, bad header) leaves vsd_ok = 0
+; and the game runs in its ep.21 form.
+; ---------------------------------------------------------------
+vs_load_data:
+        xor     a
+        ld      (vsd_ok), a
+        ld      (vsd_chip_ok), a
+        ld      (vsd_scen_i), a
+        ld      (vsd_drv), a
+vld_try:
+        ld      a, (vsd_drv)
+        ld      (fs_drv), a
+        call    f2_is_ver1
+        jr      nc, vld_v1
+        call    fs_begin
+        jp      c, vld_next
+        call    fs_is_ver1
+        jp      c, vld_next             ; ver.1, no FS2
+        ld      a, (fs_mode)
+        cp      2
+        jp      z, vld_next             ; damaged index
+        ld      hl, vsd_name10
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        call    find_entry
+        jp      c, vld_next
+        push    hl
+        ld      de, 12
+        add     hl, de                  ; size
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      hl, VS_SIZE
+        or      a
+        sbc     hl, de
+        pop     hl
+        jp      nz, vld_next
+        ld      de, 10
+        add     hl, de                  ; start record
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (vsd_rec), de
+        jr      vld_read
+vld_v1:
+        ld      hl, vsd_name
+        ld      a, (vsd_drv)
+        call    f2_path
+        jp      c, vld_next
+        ld      a, (F2PB + F2_FLAG)
+        and     2
+        jp      nz, vld_next            ; directory
+        ld      hl, (F2PB + F2_SIZE)
+        ld      de, VS_SIZE
+        or      a
+        sbc     hl, de
+        jp      nz, vld_next
+        ld      a, (F2PB + F2_SIZE + 2)
+        or      a
+        jp      nz, vld_next
+        ld      hl, (F2PB + F2_START)
+        ld      (vsd_rec), hl
+vld_read:
+        ld      hl, VS_BUF
+        ld      (vsd_ptr), hl
+        ld      a, 7                    ; ceil(1648/256)
+        ld      (vsd_left), a
+vld_rd:
+        ld      de, (vsd_rec)
+        ld      hl, (vsd_ptr)
+        ld      a, (fs_drv)
+        or      a
+        jr      z, vld_fd
+        call    rd_pre                  ; select RD unit
+        call    C_RREAD
+        call    rd_post
+        jr      vld_chk
+vld_fd:
+        call    C_DREAD
+vld_chk:
+        jp      c, vld_next
+        ld      hl, (vsd_rec)
+        inc     hl
+        ld      (vsd_rec), hl
+        ld      hl, (vsd_ptr)
+        ld      de, 256
+        add     hl, de
+        ld      (vsd_ptr), hl
+        ld      hl, vsd_left
+        dec     (hl)
+        jr      nz, vld_rd
+        ; header validation (spec 2.20)
+        ld      hl, VS_BUF
+        ld      de, vsd_magic
+        ld      b, 4
+vld_mg:
+        ld      a, (de)
+        cp      (hl)
+        jp      nz, vld_next
+        inc     hl
+        inc     de
+        djnz    vld_mg
+        ld      a, (VS_BUF + 4)         ; version
+        cp      1
+        jp      nz, vld_next
+        ld      a, (VS_BUF + 5)         ; map_w
+        cp      30
+        jp      nz, vld_next
+        ld      a, (VS_BUF + 6)         ; map_h
+        cp      32
+        jp      nz, vld_next
+        ld      a, (VS_BUF + 7)         ; scen_n <= 64
+        cp      65
+        jp      nc, vld_next
+        ld      a, (VS_BUF + 8)         ; chip_n
+        cp      16
+        jp      nz, vld_next
+        ld      a, (VS_BUF + 9)         ; se_n
+        cp      4
+        jp      nz, vld_next
+        ld      hl, (VS_BUF + 10)        ; music_len
+        ld      de, 257
+        or      a
+        sbc     hl, de
+        jp      nc, vld_next
+        ld      a, 1
+        ld      (vsd_ok), a
+        ret
+vld_next:
+        ld      a, (vsd_drv)
+        inc     a
+        ld      (vsd_drv), a
+        cp      2
+        jp      c, vld_try
+        ret
+vsd_magic:      db      "VSD1"
+vsd_name:       db      "VSDATA", 0
+vsd_name10:     db      "VSDATA    "
+
+; music_setup: mml_ok = 1 when MMLDRV answers.
+; Without it the VSDATA MML line is held but
+; silent (the honest degradation).
+music_setup:
+        xor     a
+        ld      (mml_ok), a
+        call    mml_query
+        ret     c
+        ld      a, 1
+        ld      (mml_ok), a
+        ret
+
+; music_start: loop the VSDATA MML on channel
+; 0 (SEDRV steals channel 2; BGM 2ch + SE is
+; the recommended composition, spec 2.19).
+music_start:
+        ld      a, (mml_ok)
+        or      a
+        ret     z
+        ld      a, (vsd_ok)
+        or      a
+        ret     z
+        ld      a, (muted)
+        or      a
+        ret     nz
+        ld      hl, (VS_BUF + 10)        ; music_len
+        ld      a, h
+        or      l
+        ret     z
+        ld      de, VS_BUF + VS_MUS_OFF
+        add     hl, de
+        ld      (hl), 0                 ; NUL terminate
+        ld      b, 0
+        ld      c, MML_LOOP
+        ld      hl, VS_BUF + VS_MUS_OFF
+        jp      mml_play
+
+music_stop:
+        ld      a, (mml_ok)
+        or      a
+        ret     z
+        ld      b, 0
+        jp      mml_stop
+
+; tick_music: one MML tick per frame (60 Hz
+; polling; harmless in CTC mode).
+tick_music:
+        ld      a, (mml_ok)
+        or      a
+        ret     z
+        jp      mml_tick
+
+; ---------------------------------------------------------------
 ; Interactive game
 ; ---------------------------------------------------------------
 vs_play:
+        call    vs_load_data
         call    setup_screen
         call    pcg_setup
         call    se_setup
+        call    music_setup
         xor     a
         ld      (muted), a
         call    title_screen            ; carry = quit
         jr      c, vs_exit0
 vs_new_game:
+        call    music_start
         call    game_init
 vs_loop:
         call    clear_input
         call    gg_vsync                ; frame 1 of 3
+        call    tick_music
         call    poll_input
         call    gg_vsync                ; frame 2 of 3
+        call    tick_music
         call    poll_input
         call    gg_vsync                ; frame 3 of 3
+        call    tick_music
         call    poll_input
         ld      a, (in_quit)
         or      a
@@ -286,8 +565,12 @@ vs_loop:
         xor     1
         ld      (muted), a
         or      a
-        jr      z, vs_step
+        jr      nz, vs_mute_on
+        call    music_start             ; unmuted
+        jr      vs_step
+vs_mute_on:
         call    se_stop
+        call    music_stop
 vs_step:
         call    step_game               ; 20 fps logic
         call    tick_se                 ; SE pattern step
@@ -505,6 +788,7 @@ game_init:
         ld      (invuln), a
         ld      (fire_cd), a
         ld      (spawn_t), a
+        ld      (vsd_scen_i), a         ; scenario rewind
         ld      a, 3
         ld      (lives), a
         ld      a, 1
@@ -589,6 +873,7 @@ step_game:
         ld      (frame_no), hl
         call    move_player
         call    fire_bullet
+        call    vsd_scen_step           ; edited spawns
         call    spawn_enemy
         call    move_bullets
         call    move_enemies
@@ -694,10 +979,83 @@ fb_put:
         ld      b, SE_SHOOT
         jp      play_se
 
+; vsd_scen_step: fire every scenario event
+; whose time (logic steps from game start)
+; has arrived.  Events are sorted by time
+; (RGEDIT maintains the order; the loader
+; trusts it, as documented in spec 2.20).
+vsd_scen_step:
+        ld      a, (vsd_ok)
+        or      a
+        ret     z
+vss_loop:
+        ld      a, (vsd_scen_i)
+        ld      hl, VS_BUF + 7
+        cp      (hl)
+        ret     nc                      ; all fired
+        add     a, a
+        add     a, a                    ; i * 4
+        ld      e, a
+        ld      d, 0
+        ld      hl, VS_BUF + VS_SCEN_OFF
+        add     hl, de                  ; event ptr
+        ld      (vsd_eptr), hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; event time
+        ld      hl, (frame_no)
+        or      a
+        sbc     hl, de
+        ret     c                       ; not yet
+        ld      hl, (vsd_eptr)
+        inc     hl
+        inc     hl
+        ld      a, (hl)                 ; type
+        cp      3
+        jr      c, vss_type
+        xor     a
+vss_type:
+        ld      (vs_kind), a
+        inc     hl
+        ld      a, (hl)                 ; x cell
+        cp      29
+        jr      c, vss_x
+        ld      a, 28
+vss_x:
+        or      a
+        jr      nz, vss_xok
+        inc     a
+vss_xok:
+        ld      (vs_cell), a
+        ld      hl, vsd_scen_i
+        inc     (hl)
+        ; find a free enemy slot
+        ld      hl, enemies
+        ld      b, ENEMY_N
+vss_scan:
+        ld      a, (hl)
+        or      a
+        jr      z, vss_put
+        ld      de, ENEMY_SZ
+        add     hl, de
+        djnz    vss_scan
+        jr      vss_loop                ; field full: drop
+vss_put:
+        call    sp_fill
+        jr      vss_loop
+
 ; spawn_enemy: timer counts down; interval
 ; shrinks with level (34 - 2*level, min 12).
 ; Kind by rng: mostly 0, sometimes 1, rarely 2.
 spawn_enemy:
+        ld      a, (vsd_ok)
+        or      a
+        jr      z, sp_random
+        ld      a, (vsd_scen_i)
+        ld      hl, VS_BUF + 7
+        cp      (hl)
+        ret     c                       ; scenario pending
+sp_random:
         ld      a, (spawn_t)
         or      a
         jr      z, sp_go
@@ -748,6 +1106,10 @@ sp_kind:
         inc     a                       ; cell 1..28
         ld      (vs_cell), a
         pop     hl
+; sp_fill: hl = slot, (vs_kind)/(vs_cell) set.
+; Shared by the random spawner and the VSDATA
+; scenario stepper.
+sp_fill:
         ld      (hl), 1                 ; active
         inc     hl
         ld      a, (vs_kind)
@@ -1287,6 +1649,7 @@ render_game:
         ld      a, ' '
         ld      c, 7
         call    gg_clear
+        call    draw_map                ; VSDATA background
         call    draw_stars
         call    draw_panel
         call    draw_bullets
@@ -1294,6 +1657,111 @@ render_game:
         call    draw_enemies
         call    draw_player
         ret
+
+; draw_map: VSDATA map as the scrolling
+; background.  Screen row y shows map row
+; (y + scroll) mod 32, scroll advancing one
+; row every four logic steps (the starfield
+; keeps its own 1-dot cadence above it).
+; Tile 0 is empty; tiles 1..15 draw as their
+; chip PCG glyph when defined, else as a
+; fallback character in colour.
+draw_map:
+        ld      a, (vsd_ok)
+        or      a
+        ret     z
+        ld      hl, (frame_no)
+        srl     h
+        rr      l
+        srl     h
+        rr      l                       ; frame / 4
+        ld      a, l
+        and     31
+        ld      (vsd_scroll), a
+        xor     a
+        ld      (vs_row), a
+dm_row:
+        ld      a, (vs_row)
+        cp      GAME_H
+        ret     nc
+        ; map row offset = row*30 = row*32 - row*2
+        ld      hl, vsd_scroll
+        add     a, (hl)
+        and     31
+        ld      l, a
+        ld      h, 0
+        add     hl, hl                  ; row*2
+        ld      d, h
+        ld      e, l
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; row*32
+        or      a
+        sbc     hl, de                  ; row*30
+        ld      de, VS_BUF + VS_MAP_OFF
+        add     hl, de
+        ld      (vs_ptr), hl
+        xor     a
+        ld      (vs_cell), a            ; x
+dm_col:
+        ld      a, (vs_cell)
+        cp      GAME_W
+        jr      nc, dm_next_row
+        ld      hl, (vs_ptr)
+        ld      a, (hl)                 ; tile
+        or      a
+        jr      z, dm_skip
+        cp      16
+        jr      nc, dm_skip
+        ld      (vs_kind), a            ; tile id
+        ld      a, (vs_cell)
+        ld      d, a
+        ld      a, (vs_row)
+        ld      e, a
+        ld      a, (vsd_chip_ok)
+        or      a
+        jr      z, dm_fb
+        ld      a, (vs_kind)
+        add     a, CHIP_PCG_BASE - 1
+        ld      c, a
+        ld      a, (vs_kind)
+        and     6
+        inc     a
+        or      020h                    ; PCG bit
+        ld      b, a
+        ld      a, c
+        ld      c, b
+        call    gg_put
+        jr      dm_skip
+dm_fb:
+        ld      a, (vs_kind)
+        ld      c, a
+        ld      b, 0
+        ld      hl, tile_fb
+        add     hl, bc
+        ld      a, (hl)
+        ld      c, a
+        ld      a, (vs_kind)
+        and     6
+        inc     a
+        ld      b, a
+        ld      a, c
+        ld      c, b
+        call    gg_put
+dm_skip:
+        ld      hl, (vs_ptr)
+        inc     hl
+        ld      (vs_ptr), hl
+        ld      hl, vs_cell
+        inc     (hl)
+        jr      dm_col
+dm_next_row:
+        ld      hl, vs_row
+        inc     (hl)
+        jp      dm_row
+tile_fb:        db      " ", "#", "*", "+", "%", "=", "@", "X"
+                db      "O", "H", "I", "T", "Y", "U", "V", "W"
 
 draw_stars:
         ld      hl, stars
@@ -1387,6 +1855,32 @@ dp_se:
         ld      de, 32 * 256 + 14
         ld      c, 5
         call    gg_text
+        ld      de, 32 * 256 + 16
+        ld      c, 5
+        ld      hl, msg_data
+        call    gg_text
+        ld      a, (vsd_ok)
+        or      a
+        ld      hl, msg_none
+        jr      z, dp_data
+        ld      hl, msg_on
+dp_data:
+        ld      de, 32 * 256 + 17
+        ld      c, 5
+        call    gg_text
+        ld      de, 32 * 256 + 19
+        ld      c, 5
+        ld      hl, msg_mml
+        call    gg_text
+        ld      a, (mml_ok)
+        or      a
+        ld      hl, msg_none
+        jr      z, dp_mml
+        ld      hl, msg_on
+dp_mml:
+        ld      de, 32 * 256 + 20
+        ld      c, 5
+        call    gg_text
         ld      de, 32 * 256 + 22
         ld      c, 6
         ld      hl, msg_keys1
@@ -1401,6 +1895,8 @@ msg_lives:      db      "LIVES", 0
 msg_level:      db      "LEVEL", 0
 msg_pcg:        db      "PCG", 0
 msg_se:         db      "SEDRV", 0
+msg_data:       db      "DATA", 0
+msg_mml:        db      "MML", 0
 msg_on:         db      "ON", 0
 msg_fb:         db      "FALLBK", 0
 msg_none:       db      "NONE", 0
@@ -1783,9 +2279,12 @@ msg_retry:      db      "SPACE:RETRY  Q:QUIT", 0
 ; at the normal 20 fps pacing, then returns.
 ; ---------------------------------------------------------------
 vs_auto:
+        call    vs_load_data
         call    setup_screen
         call    pcg_setup
         call    se_setup
+        call    music_setup
+        call    music_start
         xor     a
         ld      (muted), a
         ld      hl, 0ace1h
@@ -1797,8 +2296,11 @@ au_loop:
         call    clear_input
         call    auto_input
         call    gg_vsync
+        call    tick_music
         call    gg_vsync
+        call    tick_music
         call    gg_vsync
+        call    tick_music
         call    step_game
         call    tick_se
         call    render_game
@@ -1934,19 +2436,49 @@ rm_done:
 ; (lo/hi), +8 lives after the scripted hit,
 ; +9 PCG_DEF carry, +10 SE query carry,
 ; +11 pcg_ok, +12 se_ok, +13 first flip count
-; (lo/hi), +15 second (no-change) flip count.
+; (lo/hi), +15 second (no-change) flip count,
+; +16 VSDATA loaded, +17 its scenario count,
+; +18 its music length (lo), +19 mml_ok,
+; +20 chip PCG ok, +21 group 9 flag.
 ; Groups: 1 player 2-dot move, 2 enemy fixed
 ; point advance, 3 bullet kill + score, 4 enemy
 ; shot hit + invulnerability, 5 game over,
 ; 6 enemy escape costs a life, 7 PCG/SE status
-; consistency, 8 render + differential flip.
+; consistency, 8 render + differential flip,
+; 9 VSDATA consumption (synthetic image, so
+; the group passes with or without a real
+; VSDATA on the disk; groups 1-8 run with
+; vsd_ok cleared for determinism).
 ; ---------------------------------------------------------------
 vs_test:
+        call    vs_load_data
         call    setup_screen
         call    pcg_setup
         call    se_setup
+        call    music_setup
         xor     a
         ld      (muted), a
+        ld      a, (vsd_ok)
+        ld      (EVID + 16), a
+        or      a
+        jr      z, vt_nodata
+        ld      a, (VS_BUF + 7)
+        ld      (EVID + 17), a
+        ld      a, (VS_BUF + 10)
+        ld      (EVID + 18), a
+        jr      vt_mml
+vt_nodata:
+        xor     a
+        ld      (EVID + 17), a
+        ld      (EVID + 18), a
+vt_mml:
+        ld      a, (mml_ok)
+        ld      (EVID + 19), a
+        ld      a, (vsd_chip_ok)
+        ld      (EVID + 20), a
+        xor     a
+        ld      (EVID + 21), a
+        ld      (vsd_ok), a              ; groups 1-8 pure
         ld      hl, EVID
         ld      (hl), 'V'
         inc     hl
@@ -2148,8 +2680,86 @@ t8:
         jr      nz, t8_fail
         ld      a, 8
         call    t_flag
-        jr      t_report
+        jr      t9
 t8_fail:
+        call    t_fail
+t9:
+        ; group 9: VSDATA consumption on a
+        ; synthetic image: map tile, one scenario
+        ; event (t=1, type 1, x=10), chip, SE
+        ; params, MML text.
+        ld      hl, VS_BUF
+        ld      bc, VS_SIZE
+        call    zero_mem
+        ld      hl, vsd_magic
+        ld      de, VS_BUF
+        ld      bc, 4
+        ldir
+        ld      a, 1
+        ld      (VS_BUF + 4), a
+        ld      a, 30
+        ld      (VS_BUF + 5), a
+        ld      a, 32
+        ld      (VS_BUF + 6), a
+        ld      a, 1
+        ld      (VS_BUF + 7), a         ; scen_n
+        ld      a, 16
+        ld      (VS_BUF + 8), a
+        ld      a, 4
+        ld      (VS_BUF + 9), a
+        ld      hl, 3
+        ld      (VS_BUF + 10), hl       ; music_len
+        ld      a, 3
+        ld      (VS_BUF + VS_MAP_OFF + 5), a
+        ld      hl, 1
+        ld      (VS_BUF + VS_SCEN_OFF), hl
+        ld      a, 1
+        ld      (VS_BUF + VS_SCEN_OFF + 2), a
+        ld      a, 10
+        ld      (VS_BUF + VS_SCEN_OFF + 3), a
+        ld      a, 0ffh
+        ld      (VS_BUF + VS_CHIP_OFF + 8), a
+        ld      hl, 123
+        ld      (VS_BUF + VS_SE_OFF), hl
+        ld      hl, 8
+        ld      (VS_BUF + VS_SE_OFF + 4), hl
+        ld      a, 12
+        ld      (VS_BUF + VS_SE_OFF + 6), a
+        ld      a, 'C'
+        ld      (VS_BUF + VS_MUS_OFF), a
+        ld      a, 1
+        ld      (vsd_ok), a
+        call    test_init               ; rewinds scen_i
+        call    clear_input
+        call    step_game               ; frame 1: spawn
+        ld      a, (enemies)            ; active?
+        or      a
+        jr      z, t9_fail
+        ld      a, (enemies + 1)        ; kind 1
+        cp      1
+        jr      nz, t9_fail
+        ld      a, (enemies + 5)        ; x cell 10
+        cp      10
+        jr      nz, t9_fail
+        ld      a, (vsd_scen_i)
+        cp      1
+        jr      nz, t9_fail
+        ld      hl, (VS_BUF + VS_SE_OFF)
+        ld      de, 123
+        call    expect_hl
+        jr      c, t9_fail
+        ld      a, (VS_BUF + VS_MUS_OFF)
+        cp      'C'
+        jr      nz, t9_fail
+        call    render_game             ; map draws
+        call    gg_flip
+        ld      a, h
+        or      l
+        jr      z, t9_fail
+        ld      a, 1
+        ld      (EVID + 21), a
+        jr      t_report
+t9_fail:
         call    t_fail
 t_report:
         ld      de, 5 * 256 + 24
@@ -2319,6 +2929,16 @@ vs_best_x:      db      15
 vs_best_y:      db      0
 vs_ptr:         dw      0
 vs_bptr:        dw      0
+vsd_ok:         db      0
+vsd_chip_ok:    db      0
+vsd_scen_i:     db      0
+vsd_drv:        db      0
+vsd_left:       db      0
+vsd_scroll:     db      0
+mml_ok:         db      0
+vsd_rec:        dw      0
+vsd_ptr:        dw      0
+vsd_eptr:       dw      0
 enemies:        ds      ENEMY_N * ENEMY_SZ
 bullets:        ds      BULLET_N * 4
 eshots:         ds      ESHOT_N * 4

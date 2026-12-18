@@ -177,8 +177,17 @@
 #   cc/LINK.LST       TLINK @LIST for the sample
 #   cc/M4             M4 macro processor (TOSD program,
 #                     load 0x4000; NEWASM front end,
-#                     on fd.d88 with MACRO.M4,
-#                     docs/programs/m4.md)
+#                     on cc2.d88 with MACRO.M4 since
+#                     2026-12-18, docs/programs/m4.md)
+#   cc/RGEDIT         RGEDIT RGCS editor set for the
+#                     VSHOOT tool data VSDATA (novel
+#                     ep.25; MAP/SCEN/CHIP/SE/MUSIC
+#                     modes, C via ccbuild, TOSD
+#                     program load 0x4000, on fd.d88
+#                     with the sample VSDATA,
+#                     docs/programs/rgedit.md)
+#   vsdata.bin        sample VSDATA (tools/mkvsdata;
+#                     packed on fd.d88 as VSDATA)
 #   tapeos.d88        bootable disk image of the M1 program
 #   shell.d88         bootable disk image of the shell
 #   mced.d88          bootable shell disk with the MCED program file
@@ -1333,15 +1342,17 @@ python3 tools/putfiles build/shell.d88 --fs1 \
     build/date.bin DATE 0x4000 \
     build/time.bin TIME 0x4000 \
     build/diff.bin DIFF 0x4000
-# M4 (macro processor, src/m4*.c via ccbuild) and its
-# NEWASM front-end sample MACRO.M4 ship on fd.d88: the
-# image is about 20 KB (80 records), which would leave
-# cc2.d88 (97 free records, beside the other C tools)
-# with no room for the sample, and tools.d88 /BIN has
-# only 44 free blocks.  fd.d88 has .CFIO (M4 needs it)
-# and TLINK; NEWASM itself stays on uni.d88, so copy
+# RGEDIT + sample VSDATA (ep.25 editor set) ship on
+# fd.d88 beside VSHOOT/SEDRV, so one disk edits the
+# data and plays it.  Redistribution 2026-12-18:
+# fd.d88 had 15 free records; RGEDIT (69) + VSDATA
+# (7) + VSHOOT growth (11) need 87, so M4 (80) and
+# its sample MACRO.M4 (5) moved to cc2.d88, beside
+# the other C tools (cc2 had 93 free, has .CFIO and
+# TLINK; NEWASM itself stays on uni.d88, so copy
 # M4/MACRO.M4 to the work disk or RAMDISK for the
-# m4 -> NEWASM flow (docs/programs/m4.md).
+# m4 -> NEWASM flow, docs/programs/m4.md).
+python3 tools/mkvsdata build/vsdata.bin
 python3 tools/mkd88 build/bootstub.bin build/fd.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles build/fd.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
@@ -1424,8 +1435,8 @@ python3 tools/putfiles build/fd.d88 --fs1 \
     build/sostst.bin SOSTST 0x8000 \
     build/sosgst.bin SOSGST 0x8000 \
     build/vshoot.bin VSHOOT 0x4000 \
-    build/cc/M4 M4 0x4000 \
-    src/MACRO.M4 MACRO.M4 0
+    build/cc/RGEDIT RGEDIT 0x4000 \
+    build/vsdata.bin VSDATA 0
 # dd-mmap proof disk (spec 3.7.8): bootable shell +
 # EPOOL (EM0: backing) + PATHRUN (TOSR system loader)
 # + DDMAP + DDHELLO sample.
@@ -1690,7 +1701,9 @@ python3 tools/putfiles build/cc2.d88 --fs1 \
     build/dir.bin DIR 0x4000 \
     build/echo.bin ECHO 0x4000 \
     build/true.bin TRUE 0x4000 \
-    build/false.bin FALSE 0x4000
+    build/false.bin FALSE 0x4000 \
+    build/cc/M4 M4 0x4000 \
+    src/MACRO.M4 MACRO.M4 0
 # TPERL disk: shell + TPERL resident/overlays +
 # FSMVEN/FS2MOD/FS2UTL (FS1 directory scan beyond
 # the legacy 15 entries), EPOOL (EMM overlay cache;

@@ -1,11 +1,11 @@
 path	sha256	provenance	license	source
 images/calc.d88	a914606f4156ab520597b8e92f913ed79952f783e09a9ab32262de4939835a5c	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 images/cc.d88	94a4a14fd44d7485b7f10b381f0f9db8928da54c8dfb1356999715cbd9863949	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（CPP／CC 専用盤）	MIT	自家生成
-images/cc2.d88	797012b93cbc04cfa51fdb1879b5ea822b9dc1416eac402dea0e3f8d85f14f3f	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（CC 相方盤。malloc・数学関数・scheme のアーカイブとサンプル）	MIT	自家生成
+images/cc2.d88	dfc8795a3b80416133079fbdfe414bd7f0f75d5a427aa85ea8c99421b2de5656	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（CC 相方盤。malloc・数学関数・scheme のアーカイブとサンプル）	MIT	自家生成
 images/disasm.d88	eadebcc9807b7c339d84b6e61aff4200f098710f5da70e7d01b2da4a9a66ce8d	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 images/edas.d88	6f52e95404ba820634c9465726a0d0a0b4f8630e927596c78c3fa93fb9ed8564	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 images/ep56.d88	e162f7aabe37ecc67fc14c90896f082c309c9e917bac2bed4b1a68ed66c152e7	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
-images/fd.d88	158a8ad59fc5613a22aa4e5b5e2c2124921bbeb370062d94d5b83ef28faa9d0d	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
+images/fd.d88	a082238a260360b6520203c14fd29908f29ad2c7f992fdc72ebfe413c015ceb0	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 images/font.d88	d720dc31b6efbb1fc801fa1e24b6ecdaa427d381b514921bc16a5e36a891a96d	本リポジトリのソースから生成したディスクイメージ。漢字グリフとして美咲フォントの BDF から tools/mkfont で変換したデータ（ファイル MISAKI8）を含む	MIT（グリフ部分は美咲フォントのライセンス条件に従います。misaki.txt を参照）	美咲フォント BDF（littlelimit.net、門真なむ氏）
 images/mdv.d88	bb89fa8fbb9f2534acea815066f7297cc91338c7e69f2cc3cecdba259ece49b4	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット。KJDICT として dict/kjdict-s.bin（GPL-2.0-or-later の別ライセンスデータ）を含みます	MIT（KJDICT 部分は GPL-2.0-or-later）	自家生成（辞書は skk-dev/dict 由来）
 images/mced.d88	817e8c91f7a6479126e535e0c31bc89a5a966f849e4579cf6320074b863f47be	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成

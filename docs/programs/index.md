@@ -49,6 +49,7 @@
 | [mon.md](mon.md) | MON：単独機械語モニタ（標準シェル E／M の分離先、逆アセンブル付き） |
 | [init.md](init.md) | INIT：外部 init と起動スクリプト INITRC（常駐読み込み・初期シェル選択） |
 | [rgcs.md](rgcs.md) | RGCS：PCG／外字エディタ（GAIJI8 作成・編集） |
+| [rgedit.md](rgedit.md) | RGEDIT：RGCS エディタ群（マップ／シナリオ／ミュージック／マップチップ／効果音、原作第25話） |
 | [gwdrv.md](gwdrv.md) | GWDRV／GWTST：GRAM 窓ドライバと実証 |
 | [gramsv.md](gramsv.md) | GRAMSV／GRMTST：GRAM リソース管理層と実証 |
 | [hooksv.md](hooksv.md) | HOOKSV／HOOKTST：フック管理者（KEYIN／CONOUT チェーン＋GETLIN 単一所有）と実証 |

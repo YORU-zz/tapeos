@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+# mkvsdata - build the sample VSDATA file for
+# VSHOOT / RGEDIT (docs/programs/rgedit.md,
+# interface-spec section 2.20).  The sample is
+# richer than RGEDIT NEW's built-in defaults
+# (denser map, 16 scenario events, a longer
+# MML line) so a first boot of fd.d88 shows
+# every section in use; the format is the
+# same one RGEDIT writes and VSHOOT reads.
+# Usage: mkvsdata OUTPUT
+import struct, sys
+
+MAP_W, MAP_H = 30, 32
+SCEN_MAX, CHIP_N, SE_N, MUS_MAX = 64, 16, 4, 256
+SIZE = 1648
+
+def build():
+    data = bytearray(SIZE)
+    data[0:4] = b"VSD1"
+    data[4] = 1                 # version
+    data[5] = MAP_W
+    data[6] = MAP_H
+    data[8] = CHIP_N
+    data[9] = SE_N
+    # map: side walls, gate pillars, sparse stars
+    for y in range(MAP_H):
+        row = 16 + y * MAP_W
+        data[row] = 1
+        data[row + 29] = 1
+        if y % 4 == 2:
+            data[row + 4] = 5
+            data[row + 25] = 5
+        if y % 8 == 4:
+            data[row + 9] = 2
+            data[row + 20] = 2
+        if y % 8 == 0 and y:
+            data[row + 14] = 3
+            data[row + 15] = 3
+        if y % 6 == 3:
+            data[row + 7 + (y * 5) % 16] = 6
+    # scenario: 16 events, time in logic steps
+    scen = []
+    for i in range(16):
+        scen.append((60 + i * 90, i % 3, 4 + (i * 11) % 22))
+    data[7] = len(scen)
+    for i, (t, ty, x) in enumerate(scen):
+        struct.pack_into("<HBB", data, 976 + i * 4, t, ty, x)
+    # chips: same glyphs as RGEDIT defaults
+    chips = [
+        [0x00]*8,
+        [0xff,0x81,0x81,0x81,0x81,0x81,0x81,0xff],
+        [0x18,0x3c,0x7e,0xff,0xff,0x7e,0x3c,0x18],
+        [0x18,0x18,0x18,0x7e,0x7e,0x18,0x18,0x18],
+        [0xaa,0x55,0xaa,0x55,0xaa,0x55,0xaa,0x55],
+        [0x00,0x7e,0x42,0x42,0x42,0x42,0x7e,0x00],
+        [0x81,0x42,0x24,0x18,0x18,0x24,0x42,0x81],
+        [0xff]*8,
+        [0x18]*8,
+        [0x00,0x00,0x00,0xff,0xff,0x00,0x00,0x00],
+        [0x80,0xc0,0xe0,0xf0,0xf8,0xfc,0xfe,0xff],
+        [0x01,0x03,0x07,0x0f,0x1f,0x3f,0x7f,0xff],
+        [0xff,0xfe,0xfc,0xf8,0xf0,0xe0,0xc0,0x80],
+        [0xff,0x7f,0x3f,0x1f,0x0f,0x07,0x03,0x01],
+        [0x3c,0x42,0x81,0x81,0x81,0x81,0x42,0x3c],
+        [0x99,0x5a,0x3c,0xe7,0xe7,0x3c,0x5a,0x99],
+    ]
+    for i, glyph in enumerate(chips):
+        data[1232 + i*8:1232 + i*8 + 8] = bytes(glyph)
+    # SE: SEDRV presets SHOOT/EXPLODE/PICKUP/HIT
+    ses = [(200, 30, 8, 12, 0), (8, 1, 30, 15, 1),
+           (300, -20, 10, 12, 0), (4, 0, 6, 14, 1)]
+    for i, (period, sweep, length, vol, flags) in enumerate(ses):
+        struct.pack_into("<HhHBB", data, 1360 + i * 8,
+                         period, sweep, length, vol, flags)
+    # music: one MML line (MMLDRV syntax, spec 2.18)
+    mus = (b"T132 L8 O5 V10 C E G E A G E C "
+           b"D F A F G E D R C E G >C <A G E C R")
+    assert len(mus) <= MUS_MAX
+    struct.pack_into("<H", data, 10, len(mus))
+    data[1392:1392 + len(mus)] = mus
+    assert len(data) == SIZE
+    return bytes(data)
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit("usage: mkvsdata OUTPUT")
+    with open(sys.argv[1], "wb") as f:
+        f.write(build())
+    print(f"vsdata sample: {SIZE} bytes")

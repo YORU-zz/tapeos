@@ -405,7 +405,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 |---|---|---|---|
 | EDAS | 行エディタ＋アセンブラ | dev.d88、edas.d88 | [programs/edas.md](programs/edas.md) |
 | NEWASM | アセンブラ単体 | uni.d88 | [programs/newasm.md](programs/newasm.md) |
-| M4 | マクロプロセッサ（NEWASM 前段） | fd.d88 | [programs/m4.md](programs/m4.md) |
+| M4 | マクロプロセッサ（NEWASM 前段） | cc2.d88 | [programs/m4.md](programs/m4.md) |
 | DISASM | 逆アセンブラ | disasm.d88 | [programs/disasm.md](programs/disasm.md) |
 | EDIS | EDAS 内蔵の逆アセンブラ（モジュール） | EDAS に内蔵 | [programs/edis.md](programs/edis.md) |
 | MCED | モードレス Emacs 風エディタ | mced.d88 | [programs/mced.md](programs/mced.md) |
@@ -511,6 +511,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | RESCTL | リソース管理（標準シェル i／n／z 相当：RAMDISK裏付け・常駐イメージ・EMM名前層） | shell.d88、uni3.d88 | [programs/resctl.md](programs/resctl.md) |
 | MON | 単独機械語モニタ（D／E／M／U／G／Q、標準シェル E／M の分離先） | fd.d88 | [programs/mon.md](programs/mon.md) |
 | RGCS | PCG／外字エディタ（GAIJI8 作成・編集、生ダンプ入出力） | uni3.d88、mdv.d88 | [programs/rgcs.md](programs/rgcs.md) |
+| RGEDIT | RGCS エディタ群（マップ／シナリオ／ミュージック／マップチップ／効果音、VSDATA 編集、原作第25話） | fd.d88 | [programs/rgedit.md](programs/rgedit.md) |
 | CAPSUM／CAPDET | 能力サマリ／詳細表ドライバ（3値問い合わせ） | shell.d88、uni.d88 | [programs/capability.md](programs/capability.md) |
 | STDIOTST | stdio ライブラリ実証（入出力切り替え） | uni3.d88 | [programs/stdio.md](programs/stdio.md) |
 | SYSTST | システムコール層（RST 08H）実証 | uni2.d88 | [syscall.md](syscall.md) |
@@ -642,6 +643,11 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 - `r rgcs` → `g 4000` で外字フォント `GAIJI8`（区85〜94）を機上で編集します。引数は `[0|1] [NAME]`、生ダンプ（7,520バイト）の取り込みと `e` キーでの `RGCS.PCG` 書き出しで `tools/mkgaiji` と連携します。
 - 詳細：[programs/rgcs.md](programs/rgcs.md)
 
+### RGEDIT：RGCS エディタ群（第25話）
+
+- `r rgedit` → `g 4000 map|scen|chip|se|music [NAME]` で VSHOOT のツールデータ `VSDATA`（1,648バイト固定、マップ／シナリオ／マップチップ／効果音／音楽の5セクション全部入り、仕様§2.20）を編集します。原作第25話の3エディタにマップチップ／効果音を足した5種です。`g 4000 new|show|test [NAME]` の引数形式（82規約、`new` は無言）と `-v` バナーがあります。fd.d88 に VSHOOT／SEDRV と同盤で、サンプル `VSDATA` 同梱です（収録のため M4／MACRO.M4 は cc2.d88 へ再配分）。
+- 詳細：[programs/rgedit.md](programs/rgedit.md)
+
 ### CAPSUM／CAPDET：能力問い合わせ
 
 - `r capsum` → `g 4000` で能力サマリ、`r capdet` → `g 4000` で詳細表を表示します。引数にID（0〜7）を渡すと1件だけ表示します。値は `YES`／`NO`／`UNKNOWN` の3値で、不明は無に丸めません。
@@ -747,6 +753,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 
 - 原作第21話の縦シューティングの再現で、MATCH3 に続く2本目の展示ゲームです。描画20fps（3フレームで1描画）、自機は2ドット単位移動＋専用描画、敵座標は固定小数点（整数11ビット＋小数5ビット、GRAMアドレス形式合わせ）、効果音は3フレーム毎にパターンを進める簡易PSGドライバ形（SEDRV ティックをロジック1回に1回、後勝ち上書き）です。面構成は第20話の320×200・左240×200ゲーム＋右80×200スコアで、GGDRV のダブルバッファ＋差分描画を使います。
 - PCG字形は `PCG_DEF` で定義を試み、素のX1（定義済み失敗）では内蔵グリフ＋色の代替表示に落ちます。SEDRV常駐時のみ効果音（発射／撃墜／被弾／レベルアップ）、無ければ無音です。敵3種・敵弾・残機3・スコア・レベル制は再現側の味付けです。
+- ツールデータ `VSDATA`（第25話、RGEDIT で編集、仕様§2.20）が FD0／RD0 にあれば読み込み、マップ背景スクロール・シナリオ出現（終了後は乱数出現へ復帰）・チップPCG定義試行・効果音パラメータ再生・MMLDRV常駐時のBGMループに使います。無ければ従来動作です。画面右に `DATA:`／`MML:` 状態を表示します。
 - `r vshoot` → `g 4000` で起動（SPACE開始、矢印／HJKL移動、SPACE発射、M消音、Q終了）、`g 4000 TEST` で自己検証（`VSHOOT TEST PASS`、証拠0xE680「VST1」）、`g 4000 AUTO` でスクリプト再生デモです。fd.d88に収録（UNI系に空きが無く、SEDRVと同じ盤で1枚完結するため）。
 - 詳細：[programs/vshoot.md](programs/vshoot.md)
 

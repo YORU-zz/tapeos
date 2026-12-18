@@ -108,7 +108,8 @@ tools-disk.md の既知の問題を参照）。
 | COPY | COPY（0x4000）のみ。FS1 層内蔵、CFIO 不要 | 付随ファイル依存なし。コピー先は初期化済み TOSD 媒体が必要（RAMDISK は標準シェル `I` で初期化） |
 | REN | REN（0x4000）のみ。FS1／外来形式層内蔵、CFIO 不要 | 付随ファイル依存なし。RAMDISK へ移せば FD を対象ディスクに差し替えて使える |
 | NEWFILE | NEWFILE（0x4000）のみ。FS1 層内蔵、CFIO 不要 | 付随ファイル依存なし。ネイティブ形式（TOSD 旧形式／FS1／RAMDISK）のみ。RAMDISK へ移せば FD を対象ディスクに差し替えて使える |
-| M4 | M4（0x4000）＋サンプル MACRO.M4。.CFIO が起動ドライブのルートまたは `/LIB` に必要 | NEWASM 前段のマクロプロセッサ。fd.d88 に収録（cc2.d88 は空き 97 レコードでサンプル込みだとほぼ満杯、tools.d88 /BIN は空き 44 ブロックで入らないため）。NEWASM 本体は uni.d88 のままなので、作業盤／RAMDISK へ複写して使う。`-o` 出力は GRAM バッファ経由 |
+| M4 | M4（0x4000）＋サンプル MACRO.M4。.CFIO が起動ドライブのルートまたは `/LIB` に必要 | NEWASM 前段のマクロプロセッサ。cc2.d88 に収録（2026-12-18、RGEDIT＋VSDATA の fd.d88 収録に伴う再配分で fd.d88 から移動。cc2.d88 には .CFIO と TLINK がある）。NEWASM 本体は uni.d88 のままなので、作業盤／RAMDISK へ複写して使う。`-o` 出力は GRAM バッファ経由 |
+| RGEDIT | RGEDIT（0x4000）＋サンプル VSDATA。.CFIO が起動ドライブのルートまたは `/LIB` に必要 | VSHOOT ツールデータ VSDATA のエディタ群（第25話、仕様§2.20）。VSHOOT／SEDRV と同盤の fd.d88 に収録し、編集→プレイが1枚で完結する。詳細は [programs/rgedit.md](programs/rgedit.md) |
 | TLINK | TLINK（0x4000）のみ。FS1 層内蔵、CFIO 不要 | 付随ファイル依存なし。入力・出力は同一ドライブ（`-d1` で RAMDISK）。TOSAR 1 アーカイブ入力対応（未定義シンボルを定義するメンバーだけ引き込む）。uni3.d88 と shell.d88／fd.d88／cc.d88 に収録 |
 | SAR | SAR（0x4000）のみ。FS1 層内蔵、CFIO 不要 | TOSAR 1 オブジェクトアーカイブ（Small AR）の作成・一覧・取り出し・削除。付随ファイル依存なし。fd.d88／uni3.d88／cc2.d88 に収録（shell.d88 は満杯のため未収録。cc.d88 からは CC `-S` オーバーレイ収録のため 2026-12-17 に外しました） |
 | TMAKE | TMAKE（0x4000）のみ。付随ファイル不要 | Makefile とレシピのプログラムはカレントドライブのルートに置く。常駐席 0xD600–0xDF7F は TISH と共有（同時使用不可）。uni3.d88／cc2.d88 に収録（cc.d88 からは CC `-S` オーバーレイ収録のため外しました） |
