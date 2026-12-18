@@ -114,8 +114,9 @@ forbuf          equ     0d800h          ; for-increment capture (192)
 pnames          equ     0d8c0h          ; pass-1 K&R names (8 x 16)
 toksav          equ     0d940h          ; pending-token save (104)
 exp_seg         equ     0d9a8h          ; 24 bytes
-libaddr         equ     0d9c0h          ; 62 bytes (LIB_NROUT words)
-fdef            equ     0d9feh          ; 16 bytes (to 0da0eh)
+libaddr         equ     0d9c0h          ; 64 bytes (LIB_NROUT words)
+fdef            equ     0da00h          ; 16 bytes (to 0da10h; moved
+                                        ; 2 bytes for libid 31 fflush)
 capstk          equ     0d000h          ; for-capture save stack (512)
 gtab            equ     07880h          ; GMAX * 32
 ftab            equ     07b00h          ; FMAX * 32
@@ -5989,6 +5990,7 @@ exttab:
         db      25, 1, 0, "fclose", 0
         db      26, 1, 0, "fgetc", 0
         db      27, 2, 0, "fputc", 0
+        db      31, 1, 0, "fflush", 0
         db      30, 3, 0, "scmbind", 0
         db      0eeh
 

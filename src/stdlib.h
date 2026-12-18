@@ -37,6 +37,19 @@
  * returning from main, or KEYIN would point into the
  * dead program image.
  *
+ * The rest of the standard set (itoa, atol/strtol,
+ * rand/srand, qsort/bsearch, getenv/putenv, div,
+ * strtod, ...) lives in CLIB3.A (UTIL.OBJ);
+ * link order CLIB4.A, CLIB3.A, CLIB2.A, CLIB.A.
+ * getenv reads a small table that putenv/setenv
+ * fill: TapeOS has no inherited environment, so an
+ * unset name returns NULL.  atexit registers up to
+ * 8 handlers, run in reverse order by exit (not by
+ * abort or by returning from main).  abort closes
+ * the open files (implementation-defined flushing,
+ * chosen so staged writes are not lost) and exits
+ * with code 134.
+ *
  * malloc/calloc/realloc/free: the heap is the free
  * main memory after the program image (from the
  * linker-defined __end up to 0x9000, or 0xC600 when
@@ -60,6 +73,12 @@
 
 #define EXIT_SUCCESS 0
 #define EXIT_FAILURE 1
+#define RAND_MAX 32767
+
+#ifndef __SIZE_T_DEFINED
+#define __SIZE_T_DEFINED
+typedef int size_t;
+#endif
 
 extern int errno;
 
@@ -70,17 +89,52 @@ void free(void *p);
 extern int __malloc_limit;
 
 int atoi(char *s);
+long atol(char *s);
+long strtol(char *s, char **end, int base);
+unsigned long strtoul(char *s, char **end, int base);
+double strtod(char *s, char **end);
+char *itoa(int value, char *buf, int radix);
+char *ltoa(long value, char *buf, int radix);
+char *utoa(unsigned int value, char *buf, int radix);
 int abs(int n);
+long labs(long n);
+typedef struct { int quot; int rem; } div_t;
+typedef struct { long quot; long rem; } ldiv_t;
+div_t div(int num, int den);
+ldiv_t ldiv(long num, long den);
+int rand(void);
+void srand(unsigned int seed);
+void qsort(void *base, size_t n, size_t size,
+           int (*cmp)(void *a, void *b));
+void *bsearch(void *key, void *base, size_t n,
+              size_t size,
+              int (*cmp)(void *a, void *b));
+char *getenv(char *name);
+int putenv(char *string);
+int setenv(char *name, char *value, int overwrite);
+int unsetenv(char *name);
+int atexit(void (*fn)(void));
+void abort(void);
 void exit(int code);
 int system(char *cmd);
 int exec(char *name, char *args);
 
+#ifndef SIGINT
 #define SIGINT 2
+#endif
+#ifndef SIGTERM
 #define SIGTERM 15
+#endif
+#ifndef __SIGHANDLER_T_DEFINED
+#define __SIGHANDLER_T_DEFINED
 typedef void (*sighandler_t)(int);
+#endif
+#ifndef SIG_DFL
 #define SIG_DFL ((sighandler_t)0)
 #define SIG_IGN ((sighandler_t)1)
 #define SIG_ERR ((sighandler_t)-1)
+#endif
 sighandler_t signal(int sig, sighandler_t handler);
+int raise(int sig);
 
 #endif

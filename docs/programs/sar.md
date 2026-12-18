@@ -10,8 +10,12 @@ TOSOBJ と同じテキスト形式です。TLINK（機上版・
 出力に入りません。
 
 CC のライブラリはこの形式の `CLIB.A`（`STDIO.OBJ`／
-`PRINTF.OBJ`／`STRING.OBJ`／`STDLIB.OBJ` の4メンバー）
-として配布されます。ランタイム `CCRT.OBJ` は
+`PRINTF.OBJ`／`STRING.OBJ` の3メンバー）と
+`CLIB2.A`（`STDLIB.OBJ`／`MALLOC.OBJ`／`CTYPE.OBJ`／
+`STR2.OBJ`）、`CLIB3.A`（`UTIL.OBJ`／`SCANF.OBJ`）、
+`CLIB4.A`（`LOWIO.OBJ`／`TIME.OBJ`）として
+配布されます（リンク順序は `CLIB4.A`、`CLIB3.A`、
+`CLIB2.A`、`CLIB.A`）。ランタイム `CCRT.OBJ` は
 crt1.o の役割のため明示リンクのままです（合わせると
 64KB のファイルサイズ上限も超えます）。
 

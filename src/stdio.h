@@ -43,14 +43,58 @@
  * putchar writes through IOCS CONOUT; '\n' is sent
  * as-is (CONOUT handles LF; use "\r\n" for a fresh
  * line start if the column matters).
+ *
+ * The rest of the standard set (gets, fread/fwrite,
+ * ungetc, fseek/ftell, scanf family, perror, ...)
+ * lives in CLIB4.A (LOWIO.OBJ) / CLIB3.A
+ * (SCANF.OBJ) over this core; link order is
+ * CLIB4.A, CLIB3.A, CLIB2.A, then CLIB.A.  gets() strips
+ * the newline and, because stdin is line-cooked with
+ * a 127-character GETLIN cap, never writes more than
+ * 128 bytes including the NUL -- but it still cannot
+ * know the buffer size, so prefer fgets.  fseek on a
+ * read stream may reopen the file by name (the name
+ * is kept in the FILE); write streams and the console
+ * refuse real repositioning (ESPIPE).  remove/rename
+ * and tmpfile always fail (ENOSYS): deletion is the
+ * DEL/REN utilities' FS2 path, not a CFIO service,
+ * and a tmpfile would need a read/write stream.
+ * tmpnam generates a fresh TMPnnnnn name (existence
+ * is not checked).  setbuf/setvbuf accept and ignore
+ * the request (buffering is CFIO's, not the
+ * library's).  append/update fopen modes ("a", "r+")
+ * are refused as before.
  */
 #ifndef STDIO_H
 #define STDIO_H
 
+#ifndef NULL
 #define NULL 0
+#endif
 #define EOF (-1)
 #define BUFSIZ 256
 #define FOPEN_MAX 4
+#define FILENAME_MAX 16
+#define L_tmpnam 16
+#define TMP_MAX 1000
+#define _IOFBF 0
+#define _IOLBF 1
+#define _IONBF 2
+#ifndef SEEK_SET
+#define SEEK_SET 0
+#define SEEK_CUR 1
+#define SEEK_END 2
+#endif
+
+#ifndef __SIZE_T_DEFINED
+#define __SIZE_T_DEFINED
+typedef int size_t;
+#endif
+#ifndef __VA_LIST_DEFINED
+#define __VA_LIST_DEFINED
+typedef int *va_list;
+#endif
+typedef long fpos_t;
 
 typedef struct FILE {
     int mode;   /* 0 closed, 1 read, 2 write,
@@ -58,6 +102,9 @@ typedef struct FILE {
     int eof;
     int err;
     int handle; /* CFIO handle (mode 1/2 only) */
+    long pos;   /* logical byte position */
+    int push;   /* ungetc pushback, -1 = none */
+    char name[16]; /* fopen name, for fseek reopen */
 } FILE;
 
 extern FILE *stdin;
@@ -80,9 +127,49 @@ int putchar(int c);
 int puts(char *s);
 int _getch(void);
 
+/* CLIB4.A LOWIO.OBJ over this core */
+char *gets(char *buf);
+int getc(FILE *f);
+int putc(int c, FILE *f);
+size_t fread(void *buf, size_t size, size_t n,
+             FILE *f);
+size_t fwrite(void *buf, size_t size, size_t n,
+              FILE *f);
+int ungetc(int c, FILE *f);
+void clearerr(FILE *f);
+int fseek(FILE *f, long offset, int whence);
+long ftell(FILE *f);
+void rewind(FILE *f);
+int fgetpos(FILE *f, fpos_t *pos);
+int fsetpos(FILE *f, fpos_t *pos);
+FILE *freopen(char *name, char *mode, FILE *f);
+void setbuf(FILE *f, char *buf);
+int setvbuf(FILE *f, char *buf, int mode, size_t n);
+void perror(char *msg);
+int remove(char *name);
+int rename(char *oldname, char *newname);
+char *tmpnam(char *buf);
+FILE *tmpfile(void);
+int fileno(FILE *f);
+FILE *fdopen(int fd, char *mode);
+
+/* CLIB3.A SCANF.OBJ: %d %i %u %o %x %c %s %[...]
+   %f %e %g %n %%, width, * suppression, l for long
+   (h accepted, short is int-sized); %f stores a
+   float (double is the same type), %lf likewise. */
+int scanf(char *fmt, ...);
+int fscanf(FILE *f, char *fmt, ...);
+int sscanf(char *buf, char *fmt, ...);
+int vscanf(char *fmt, va_list ap);
+int vfscanf(FILE *f, char *fmt, va_list ap);
+int vsscanf(char *buf, char *fmt, va_list ap);
+
 int printf(char *fmt, ...);
 int fprintf(FILE *f, char *fmt, ...);
 int sprintf(char *buf, char *fmt, ...);
+int vprintf(char *fmt, va_list ap);
+int vfprintf(FILE *f, char *fmt, va_list ap);
+int vsprintf(char *buf, char *fmt, va_list ap);
 /* printf family: %d %i %u %x %X %c %s %%, optional
    flags - 0 + space, field width, .precision
    (min digits / max string length), and l for

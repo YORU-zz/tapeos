@@ -30,8 +30,8 @@ cc.d88 には CPP、CC と `.CC1.OVL`〜`.CCD.OVL`、ランタイム
 .CFIO が入っています。SAR／TMAKE／`MATH.H` は
 `-S` 用オーバーレイの収録のため cc.d88 から外し、
 cc2.d88 側に残してあります（2026-12-17）。CPP の
-収録場所を確保するため、`CLIB2.A`（`MALLOC.OBJ`。
-`malloc` 系。`CLIB.A` の64KB上限で分離）と HOOKSV、
+収録場所を確保するため、`CLIB2.A`（`STDLIB.OBJ`／`MALLOC.OBJ` と標準関数の
+第2半分。`CLIB.A` の64KB上限で分離）と HOOKSV、
 `.HISTMOD`、`.DBGOVL` も cc.d88 から cc2.d88 へ
 移りました（同日）。
 NEWASM は cc.d88 には入っていません（uni.d88 収録）。
@@ -152,12 +152,15 @@ g 4000
 u 0
 ```
 
-`LINK.LST` は `CCRT.OBJ`／`RD0:SAMPLE.OBJ`／`CLIB.A`／
-`RD0:CLIB2.A`／`MATHLIB.A` の一覧です（`printf` の
-`%f` 書式化が `MATHLIB.A` の `__ftoa` を参照する
-ため）。`malloc` を使わないプログラムでは
-`RD0:CLIB2.A` の行を外せば RAMDISK への複写は
-不要です。
+`LINK.LST` は `CCRT.OBJ`／`RD0:SAMPLE.OBJ`／
+`RD0:CLIB2.A`／`CLIB.A`／`MATHLIB.A` の一覧です
+（`printf` の `%f` 書式化が `MATHLIB.A` の
+`__ftoa` を参照するため）。**`CLIB2.A` は
+`CLIB.A` より前**に置いてください（CLIB2.A の
+メンバーが CLIB.A の stdio 核を参照し、TLINK は
+前のアーカイブを再走査しません）。stdio／string／
+printf だけのプログラムでは `RD0:CLIB2.A` の行を
+外せば RAMDISK への複写は不要です。
 TLINK はアーカイブから必要なメンバーだけを
 引き込みます（[sar.md](sar.md)）。`math.h` の
 数学関数を使う場合は cc2.d88 の `MATHLIB2.A` を、
@@ -242,10 +245,13 @@ scheme を使う場合は `SCHEME.A` をリストへ
 
 ## ライブラリ
 
-生成プログラム用の最小ライブラリを同梱します。
+生成プログラム用の標準ライブラリを同梱します
+（2026-12-18 に K&R＋当時標準のフルセット化。
+棚卸し表は lang-cc.md）。
 ランタイム `CCRT.OBJ` は明示リンク、残りは TOSAR 1
 アーカイブ（`CLIB.A`／`MATHLIB.A` は cc.d88、
-`CLIB2.A`／`MATHLIB2.A`／`SCHEME.A` は cc2.d88）で、TLINK が
+`CLIB2.A`／`MATHLIB2.A`／`SCHEME.A` は cc2.d88、
+`CLIB3.A`／`CLIB4.A` は cc3.d88）で、TLINK が
 必要なメンバーだけを引き込みます（[sar.md](sar.md)）。
 詳細は
 [../lang-cc.md](../lang-cc.md) の「ライブラリ」を参照して
@@ -267,11 +273,30 @@ scheme を使う場合は `SCHEME.A` をリストへ
   書式化は `MATHLIB.A` の `__ftoa` が担うため、
   `printf` を使うプログラムは `MATHLIB.A` も
   リンクします。
-- `string`：`strlen`／`strcpy`／`strncpy`／`strcat`／
-  `strcmp`／`strncmp`／`memcpy`／`memset`／`memcmp`。
-- `stdlib`：`atoi`／`abs`／`malloc`／`calloc`／
-  `realloc`／`free`（`CLIB2.A`）／`exit`／`system`／
-  `exec`／`signal`。ヒープはプログラム像の後ろ
+- `stdio` 第2半分（`CLIB4.A`／`CLIB3.A`、cc3.d88）：`gets`／`fread`／
+  `fwrite`／`ungetc`／`fseek`／`ftell`／`freopen`／
+  `perror`／`scanf` 系／`fileno`／`fdopen` と
+  低レベル `open`／`close`／`read`／`write`／
+  `lseek`（記述子と `FILE` は同じスロットの両表現）。
+  `remove`／`rename`／`tmpfile`／`dup`／`pipe` は
+  `ENOSYS` で失敗します。
+- `string`：核は `strlen`／`strcpy`／`strncpy`／
+  `strcat`／`strcmp`／`strncmp`／`memcpy`／
+  `memset`／`memcmp`、第2半分（`CLIB2.A`）は
+  `strchr`／`strstr`／`strtok`／`memmove`／
+  `strdup`／`strerror` 等です。`ctype.h` 一式も
+  `CLIB2.A` です。
+- `stdlib`：`atoi`／`atol`／`strtol`／`itoa`／
+  `abs`／`labs`／`div`／`rand`／`qsort`／
+  `bsearch`／`getenv`／`atexit`／`abort`／
+  `malloc`／`calloc`／`realloc`／`free`／`exit`／
+  `system`／`exec`／`signal`（いずれも `CLIB2.A`）。
+  `setjmp`／`longjmp` は `CCRT.OBJ` 内蔵、
+  `time.h`／`locale.h`／`assert.h` 等のヘッダは
+  cc3.d88 収録です。自己検査は `CLIBTST.C`／
+  `CLIBTST2.C`／`CLIBTST3.C`／`CLIBTST4.C`
+  （cc3.d88）です。リンク順序は
+  `CLIB4.A`、`CLIB3.A`、`CLIB2.A`、`CLIB.A` です。ヒープはプログラム像の後ろ
   （リンカ定義の `__end`）から 0x9000 まで、像が
   プール席を占める場合は 0xC600 までです。`system`／`exec` は成功すると戻りません
   （子プログラムが呼び出し側を上書きし、終了コードは
@@ -295,9 +320,11 @@ CC のソースは `src/cc00.c`〜`src/cc37.c`（旧
 `src/hostplat.c`（ホスト）、オーバーレイ管理
 `src/ccovl.c`、ランタイム `src/ccrt.z80`、ライブラリ
 `src/stdio.c`／`src/printf.c`／`src/string.c`／
-`src/stdlib.c`／`src/malloc.c`／`src/scheme.c`／`src/fcore.c`／
-`src/fcore2.c`／`src/math.c`／`src/math2.c`／
-`src/math3.c` とヘッダ5本です。
+`src/stdlib.c`／`src/malloc.c`／`src/ctype.c`／
+`src/string2.c`／`src/util.c`／`src/scanf.c`／
+`src/lowio.c`／`src/time.c`／`src/scheme.c`／
+`src/fcore.c`／`src/fcore2.c`／`src/math.c`／
+`src/math2.c`／`src/math3.c` とヘッダ一式です。
 
 第一世代はホストでのクロスビルドです。`tools/ccbuild.py`
 が gcc でホスト版 CPP とホスト版 CC を作り、ホスト版

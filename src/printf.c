@@ -1,6 +1,13 @@
 /* printf.c - CC library printf family (stdio.h).
  * Split from stdio.c: one TU would exceed the
  * compiler relocation table (MAXRELOC).
+ * fprintf/vfprintf live in LOWIO.OBJ (CLIB4.A):
+ * they are the only members that need fputc, and
+ * keeping them out of this module means a
+ * printf-only program does not pull the stdio
+ * file half (STDIOF.OBJ, with its 8.3 KB CFIO
+ * workspace).  LOWIO registers fputc through
+ * pf_putc_fn and drives pf_core.
  * %f/%e/%g (and %E/%G/%F) format the 4-byte float
  * argument through __ftoa (FCORE2.OBJ in
  * MATHLIB.A, so a printf program links MATHLIB.A
@@ -18,13 +25,24 @@ static FILE *pf_file;
 static char *pf_buf;
 static int pf_count;
 
+int (*pf_putc_fn)(int c, FILE *f);
+
 static void pf_out(int c)
 {
-    if (pf_mode == 0)
-        fputc(c, pf_file);
-    else
+    if (pf_mode == 1)
         pf_buf[pf_count] = c;
+    else if (pf_putc_fn != NULL &&
+             pf_file != stdout && pf_file != stderr)
+        pf_putc_fn(c, pf_file);
+    else
+        putchar(c);
     pf_count++;
+}
+
+void pf_begin(FILE *f)
+{
+    pf_mode = 0;
+    pf_file = f;
 }
 
 static void pf_pad(int n, int c)
@@ -77,7 +95,7 @@ static void pf_num(unsigned long v, int base,
         pf_pad(width - len, ' ');
 }
 
-static int pf_core(char *fmt, int *ap)
+int pf_core(char *fmt, int *ap)
 {
     int i;
     int c;
@@ -233,19 +251,29 @@ int printf(char *fmt, ...)
     return pf_core(fmt, (int *)(&fmt + 1));
 }
 
-int fprintf(FILE *f, char *fmt, ...)
-{
-    pf_mode = 0;
-    pf_file = f;
-    return pf_core(fmt, (int *)(&fmt + 1));
-}
-
 int sprintf(char *buf, char *fmt, ...)
 {
     int n;
     pf_mode = 1;
     pf_buf = buf;
     n = pf_core(fmt, (int *)(&fmt + 1));
+    buf[n] = 0;
+    return n;
+}
+
+int vprintf(char *fmt, va_list ap)
+{
+    pf_mode = 0;
+    pf_file = stdout;
+    return pf_core(fmt, ap);
+}
+
+int vsprintf(char *buf, char *fmt, va_list ap)
+{
+    int n;
+    pf_mode = 1;
+    pf_buf = buf;
+    n = pf_core(fmt, ap);
     buf[n] = 0;
     return n;
 }

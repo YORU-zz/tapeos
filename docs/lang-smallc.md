@@ -182,6 +182,7 @@ int *sig;
 - `int fclose(int h)`：閉じます。成功で 0、失敗で -1 です。
 - `int fgetc(int h)`：1 バイトを返します。EOF・エラーで -1 です。
 - `int fputc(int c, int h)`：1 バイト書きます。書いたバイト、失敗で -1 を返します。
+- `int fflush(int h)`：閉じずに書き出します。成功で 0、失敗で -1 を返します。CFIO 版5以降（cf_ctl flush）が必要で、旧版 CFIO や `.CFIO` 不在では -1 です。意味論は CC stdio の `fflush` と同じです（TOSD／FS1 はスナップショット確定＋追記継続、外来形式の部分レコードは拒否）。
 
 ディスク形式は読み取り専用の判定（仕様 §3.8）で自動判別し、TOSD／FS1、CP/M（X1-2D）、FAT12（TOSFAT）、Hu-BASIC に対応します。不明・未決の形式には書きません。CP/M ディスクへの書き込みは、開く前にコンソールで `CP/M disk: write? (Y/N)` と確認し、`Y`／`y` 以外では開きません。FAT（BPB 自己記述）と Hu-BASIC（署名判定）は確認なしで書けます。
 

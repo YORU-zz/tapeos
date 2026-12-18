@@ -1,33 +1,33 @@
-/* stdio.c - CC library stdio (see stdio.h).
- * Up to FOPEN_MAX CFIO files at a time with CFIO
- * version 3 (one with an older CFIO); the console
- * streams are separate.  CFIO keeps one handle
- * current, so the library selects the target handle
- * before each operation and caches the selection. */
+/* stdio.c - CC library stdio console core (see
+ * stdio.h).  CLIB.A member STDIO.OBJ: errno, the
+ * console streams, getchar/putchar/puts/_getch.
+ * The file half (fopen/fclose/fflush/fgetc/fputc/
+ * fgets/fputs/feof/ferror and the CFIO context
+ * workspace) is STDIOF.OBJ in the same archive,
+ * pulled only when a file function is referenced,
+ * so console-only programs stay small. */
 #include "stdio.h"
 
 int __cc_conout(int c);
 int __cc_keyin(void);
 int __cc_getlin(char *buf, int max);
-int __cc_cfio_open(char *name, int mode);
-int __cc_cfio_close(void);
-int __cc_cfio_getc(void);
-int __cc_cfio_putc(int c);
-int __cc_cfio_setup(int cap, char *ws);
-int __cc_cfio_select(int handle);
-int __cc_cfio_flush(void);
 
 int errno;
 
-static FILE stdin_file = {3, 0, 0, 0};
-static FILE stdout_file = {4, 0, 0, 0};
-static FILE stderr_file = {4, 0, 0, 0};
-static FILE file_slots[FOPEN_MAX];
-/* CFIO context workspace: (FOPEN_MAX - 1) slots of
- * 2756 bytes (interface-spec 11.2). */
-static char cfio_ws[(FOPEN_MAX - 1) * 2756];
-static int cfio_cap;    /* 0 = not set up yet */
-static int cfio_cur;    /* selected handle, 0 = none */
+/* Set by STDIOF.OBJ at the first fopen; exit/abort
+ * call it to close open files.  The pointers keep
+ * console-only programs (fprintf(stderr), perror,
+ * scanf on stdin) from pulling the file half and
+ * its CFIO context workspace. */
+int (*__stdio_close_fn)(void);
+int (*__stdio_getc_fn)(FILE *f);
+int (*__stdio_putc_fn)(int c, FILE *f);
+int (*__stdio_fflush_fn)(FILE *f);
+int (*__stdio_flush_all_fn)(void);
+
+static FILE stdin_file = {3, 0, 0, 0, 0, -1, {0}};
+static FILE stdout_file = {4, 0, 0, 0, 0, -1, {0}};
+static FILE stderr_file = {4, 0, 0, 0, 0, -1, {0}};
 FILE *stdin = &stdin_file;
 FILE *stdout = &stdout_file;
 FILE *stderr = &stderr_file;
@@ -45,12 +45,19 @@ int _getch(void)
 int putchar(int c)
 {
     __cc_conout(c & 255);
+    stdout_file.pos++;
     return c & 255;
 }
 
 int getchar(void)
 {
     int n;
+    if (stdin_file.push >= 0) {
+        n = stdin_file.push;
+        stdin_file.push = -1;
+        stdin_file.pos++;
+        return n;
+    }
     if (in_pos >= in_len) {
         n = __cc_getlin(in_line, 127);
         if (n < 0)
@@ -59,137 +66,34 @@ int getchar(void)
         in_len = n + 1;
         in_pos = 0;
     }
+    stdin_file.pos++;
     return in_line[in_pos++] & 255;
 }
 
-static int cfio_setup(void)
+int puts(char *s)
 {
-    if (cfio_cap == 0) {
-        if (__cc_cfio_setup(FOPEN_MAX, cfio_ws))
-            cfio_cap = FOPEN_MAX;
-        else
-            cfio_cap = 1;       /* older CFIO */
-        cfio_cur = 0;
-    }
-    return cfio_cap;
+    int n;
+    n = 0;
+    while (s[n])
+        putchar(s[n++] & 255);
+    return putchar('\n');
 }
 
-static int cfio_select(FILE *f)
+/* for fflush(stdin) in STDIOF.OBJ */
+void __stdio_discard_line(void)
 {
-    if (cfio_cap <= 1)
-        return 0;
-    if (cfio_cur == f->handle)
-        return 0;
-    if (__cc_cfio_select(f->handle) < 0)
-        return -1;
-    cfio_cur = f->handle;
-    return 0;
-}
-
-FILE *fopen(char *name, char *mode)
-{
-    int m;
-    int i;
-    int h;
-    FILE *slot;
-    cfio_setup();
-    slot = NULL;
-    for (i = 0; i < cfio_cap; i++) {
-        if (file_slots[i].mode == 0) {
-            slot = &file_slots[i];
-            break;
-        }
-    }
-    if (slot == NULL) {
-        errno = 6;      /* open cap reached */
-        return NULL;
-    }
-    if (mode[0] == 'r')
-        m = 'r';
-    else if (mode[0] == 'w')
-        m = 'w';
-    else {
-        errno = 4;
-        return NULL;
-    }
-    if (mode[1] != 0 && mode[1] != 'b') {
-        errno = 4;      /* no append/update */
-        return NULL;
-    }
-    if (mode[1] == 'b' && mode[2] != 0) {
-        errno = 4;
-        return NULL;
-    }
-    h = __cc_cfio_open(name, m);
-    if (h == 0) {
-        errno = 3;
-        return NULL;
-    }
-    slot->mode = m == 'r' ? 1 : 2;
-    slot->eof = 0;
-    slot->err = 0;
-    slot->handle = h;
-    cfio_cur = h;       /* open makes it current */
-    errno = 0;
-    return slot;
-}
-
-int fclose(FILE *f)
-{
-    int r;
-    if (f == NULL || f->mode == 0)
-        return EOF;
-    if (f->mode >= 3)
-        return 0;       /* console: nothing to do */
-    if (cfio_select(f) < 0) {
-        errno = 1;
-        return EOF;
-    }
-    r = __cc_cfio_close();
-    f->mode = 0;
-    cfio_cur = 0;
-    if (r != 0) {
-        errno = 1;
-        return EOF;
-    }
-    return 0;
-}
-
-/* for exit(): close every open CFIO file */
-int _libc_close_all(void)
-{
-    int i;
-    int r;
-    r = 0;
-    for (i = 0; i < FOPEN_MAX; i++) {
-        if (file_slots[i].mode == 1 ||
-            file_slots[i].mode == 2) {
-            if (fclose(&file_slots[i]) != 0)
-                r = EOF;
-        }
-    }
-    return r;
+    in_pos = in_len;
 }
 
 int fgetc(FILE *f)
 {
-    int c;
     if (f == NULL)
         return EOF;
     if (f->mode == 3)
         return getchar();
-    if (f->mode != 1)
+    if (f->mode != 1 || __stdio_getc_fn == NULL)
         return EOF;
-    if (cfio_select(f) < 0) {
-        f->err = 1;
-        return EOF;
-    }
-    c = __cc_cfio_getc();
-    if (c < 0) {
-        f->eof = 1;
-        return EOF;
-    }
-    return c & 255;
+    return __stdio_getc_fn(f);
 }
 
 int fputc(int c, FILE *f)
@@ -198,112 +102,30 @@ int fputc(int c, FILE *f)
         return EOF;
     if (f->mode == 4)
         return putchar(c);
-    if (f->mode != 2)
+    if (f->mode != 2 || __stdio_putc_fn == NULL)
         return EOF;
-    if (cfio_select(f) < 0) {
-        f->err = 1;
-        errno = 1;
-        return EOF;
-    }
-    if (__cc_cfio_putc(c & 255) < 0) {
-        f->err = 1;
-        errno = 1;
-        return EOF;
-    }
-    return c & 255;
+    return __stdio_putc_fn(c, f);
 }
 
-char *fgets(char *buf, int n, FILE *f)
-{
-    int i;
-    int c;
-    if (n <= 1)
-        return NULL;
-    i = 0;
-    while (i < n - 1) {
-        c = fgetc(f);
-        if (c == EOF)
-            break;
-        buf[i++] = c;
-        if (c == '\n')
-            break;
-    }
-    if (i == 0)
-        return NULL;
-    buf[i] = 0;
-    return buf;
-}
-
-int fputs(char *s, FILE *f)
-{
-    int n;
-    n = 0;
-    while (s[n]) {
-        if (fputc(s[n] & 255, f) == EOF)
-            return EOF;
-        n++;
-    }
-    return n;
-}
-
-int puts(char *s)
-{
-    if (fputs(s, stdout) == EOF)
-        return EOF;
-    return putchar('\n');
-}
-
-/* fflush: write out buffered output without closing.
- * NULL flushes every open write stream (and the
- * console streams, which are unbuffered); it returns
- * EOF if any of them fails, after trying them all.
- * stdout/stderr are unbuffered (CONOUT per byte), so
- * they always succeed.  stdin discards the unread
- * remainder of the cooked line buffer (the POSIX
- * reading of fflush on an input stream; ISO C leaves
- * it undefined, we define it harmlessly).  A read
- * file has no library pushback buffer, so it succeeds
- * as a no-op and the read position does not move.
- * A write file goes through CFIO ctl flush (version
- * 5): TOSD/FS1 commits a snapshot and keeps staging,
- * foreign media refuse a partial record (see
- * stdio.h), devices act as at close.  An older CFIO
- * has no flush path and the call fails with EOF. */
 int fflush(FILE *f)
 {
-    int i;
-    int r;
     if (f == NULL) {
-        r = 0;
-        for (i = 0; i < FOPEN_MAX; i++) {
-            if (file_slots[i].mode == 2) {
-                if (fflush(&file_slots[i]) != 0)
-                    r = EOF;
-            }
-        }
-        return r;
+        if (__stdio_flush_all_fn == NULL)
+            return 0;
+        return __stdio_flush_all_fn();
     }
     if (f->mode == 4)
         return 0;       /* stdout/stderr: unbuffered */
     if (f->mode == 3) {
-        in_pos = in_len;        /* discard line rest */
+        __stdio_discard_line();
+        f->push = -1;
         return 0;
     }
     if (f->mode == 1)
         return 0;       /* read file: no-op */
-    if (f->mode != 2)
-        return EOF;     /* closed stream */
-    if (cfio_select(f) < 0) {
-        f->err = 1;
-        errno = 1;
+    if (f->mode != 2 || __stdio_fflush_fn == NULL)
         return EOF;
-    }
-    if (__cc_cfio_flush() != 0) {
-        f->err = 1;
-        errno = 1;
-        return EOF;
-    }
-    return 0;
+    return __stdio_fflush_fn(f);
 }
 
 int feof(FILE *f)
@@ -315,4 +137,3 @@ int ferror(FILE *f)
 {
     return f != NULL && f->err;
 }
-

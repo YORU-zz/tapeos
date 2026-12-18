@@ -132,21 +132,44 @@ CPP が扱う範囲は次のとおりです。
 ## ライブラリ
 
 ヘッダは `STDIO.H`／`STRING.H`／`STDLIB.H`／
-`MATH.H`／`SCHEME.H`／`SCMLIB.H` の6本です。ランタイムは
+`MATH.H`／`SCHEME.H`／`SCMLIB.H` に、2026-12-18 の
+標準関数フルセット化で `CTYPE.H`／`UNISTD.H`／
+`FCNTL.H`／`ERRNO.H`／`LIMITS.H`／`FLOAT.H`／
+`STDDEF.H`／`STDARG.H`／`ASSERT.H`／`SIGNAL.H`／
+`SETJMP.H`／`TIME.H`／`LOCALE.H` が加わりました
+（新規分は cc3.d88 と tools.d88 の `/LIB` に収録）。
+ランタイムは
 `CCRT.OBJ`（明示リンク）、ライブラリは TOSAR 1
 アーカイブで、TLINK が必要なメンバーだけを
 引き込みます（programs/sar.md）。アーカイブは
 64KB ファイル上限のため分野別に分かれています。
 
-- `CLIB.A`（STDIO／PRINTF／STRING／STDLIB）：
+- `CLIB.A`（STDIO／STDIOF／PRINTF／STRING）：
+  stdio の核（コンソール核 STDIO とファイル半分
+  STDIOF。`fopen` を参照しないプログラムは
+  STDIOF の CFIO 作業領域を引き込みません）。
   cc.d88 収録。
-- `CLIB2.A`（MALLOC）：`malloc` 系。`CLIB.A` が
-  64KB 上限まで残り約6.5KBしかなく、MALLOC.OBJ
-  （約9.4KB）が入らないため分離しました。
-  cc2.d88 収録です（CPP 収録のため cc.d88 から
-  移りました）。`LINK.LST` は `RD0:CLIB2.A` を指すので、
-  サンプルをリンクする前に RAMDISK へ複写してください
-  （参照しないプログラムには引き込まれません）。
+- `CLIB2.A`（STDLIB／MALLOC／CTYPE／STR2）：
+  stdlib と ctype／string の第2半分。フルセット化で
+  `STDLIB.OBJ` は `CLIB.A` からこちらへ移りました
+  （`CLIB.A` の64KB上限までの残りが約4.8KBしかなく、
+  stdio 核の成長分が入らなかったため）。cc2.d88 収録。
+- `CLIB3.A`（UTIL／UTIL2／SCANF／STRTOD）と
+  `CLIB4.A`（LOWIO／STDIOX／FPRINTF／STDIOY／
+  TIME）：標準関数の残りの第2半分。オブジェクト
+  テキストで約97KBあり、1アーカイブ（64KB上限）に
+  収まらないため2本に分かれ、新規ヘッダと自己検査
+  サンプルとともに cc3.d88 に収録します。
+  **リンク順序は `CLIB4.A`、`CLIB3.A`、`CLIB2.A`、
+  `CLIB.A` の順**です（第2半分のメンバーが互いと
+  CLIB.A の stdio 核を参照し、TLINK は前の
+  アーカイブを再走査しないため）。使うアーカイブ
+  だけをこの順序で並べてください。
+  `LINK.LST` は `RD0:CLIB2.A` を指すので、サンプルを
+  リンクする前に RAMDISK へ複写してください
+  （参照しないメンバーは引き込まれません）。
+  stdio／string／printf だけのプログラムは従来どおり
+  `CLIB.A` だけでリンクできます。
 - `MATHLIB.A`（FCORE／FCORE2）：浮動小数点演算・
   変換と `printf` の `%f` 書式化（`__ftoa`）。
   float 演算を使うプログラムと、`printf` を使う
@@ -172,10 +195,41 @@ TMAKE／COPY／DIR 併録）に移しました。数学関数を
 
 ### stdio
 
-- `fopen`／`fclose`／`fflush`／`fgetc`／`fputc`／
-  `fgets`／`fputs`／`feof`／`ferror`、
-  `getchar`／`putchar`／
-  `puts`、`printf`／`fprintf`／`sprintf`、`errno`。
+- 核（CLIB.A）：`fopen`／`fclose`／`fflush`／
+  `fgetc`／`fputc`／`fgets`／`fputs`／`feof`／
+  `ferror`、`getchar`／`putchar`／`puts`、
+  `printf`／`fprintf`／`sprintf` と `vprintf` 系、
+  `errno`。
+- 第2半分（CLIB4.A LOWIO／CLIB3.A SCANF）：`gets`／
+  `getc`／`putc`／`fread`／`fwrite`／`ungetc`／
+  `clearerr`／`fseek`／`ftell`／`rewind`／
+  `fgetpos`／`fsetpos`／`freopen`／`setbuf`／
+  `setvbuf`／`perror`／`tmpnam`、`scanf`／
+  `fscanf`／`sscanf` と `vscanf` 系、`fileno`／
+  `fdopen`。`gets` は改行を除いて返します。stdin は
+  GETLIN の行入力（最大127文字）なので書き込みは
+  NUL 込み128バイト以内ですが、バッファ長を
+  知り得ない点は標準どおりです。`fgets` を
+  推奨します。`scanf` 系の変換は `%d %i %u %o %x
+  %c %s %[...] %f %e %g %n %%`、フィールド幅、
+  `*` 抑止、`l`（long）対応です（`%f` は float へ
+  格納、`%lf` も同じ）。`setbuf`／`setvbuf` は
+  受け付けて無視します（バッファリングは CFIO 側）。
+  `remove`／`rename`／`tmpfile` は常に `ENOSYS` で
+  失敗します（削除・改名は DEL／REN の FS2 経路で
+  CFIO のサービスではなく、tmpfile は読み書き
+  両用ストリームが要るため）。`tmpnam` は
+  `TMPnnnnn` 形式の名前を生成します（存在確認は
+  しません）。
+- `fseek`／`lseek`：読み取りストリームは任意位置へ
+  移動できます（前方へは読み飛ばし、後方へは
+  `FILE` に保持した名前で開き直して読み飛ばし。
+  `SEEK_END` は末尾まで走査し、末尾より先への
+  移動は末尾で止まります）。書き込みストリームは
+  現在位置へのシークだけ成功し、それ以外は
+  `ESPIPE` で失敗します（CFIO のステージ書き込みは
+  位置を戻せません）。コンソールはシーク不可です。
+  `ungetc` の押し戻しは1文字までです。
 - ファイル入出力は CFIO モジュール（0x9000 席）経由です。
   ライブラリが FD ルート、次いで RAMDISK ルートから
   CFIO を読み込みます（常駐 SCMCORE の上には読み込み
@@ -308,13 +362,139 @@ TMAKE／COPY／DIR 併録）に移しました。数学関数を
 
 ### string
 
-`strlen`／`strcpy`／`strncpy`／`strcat`／`strcmp`／
-`strncmp`／`memcpy`／`memset`／`memcmp` です。
+核（CLIB.A）は `strlen`／`strcpy`／`strncpy`／
+`strcat`／`strcmp`／`strncmp`／`memcpy`／
+`memset`／`memcmp`、第2半分（CLIB2.A STR2）は
+`strchr`／`strrchr`／`index`／`rindex`／`strstr`／
+`strncat`／`strspn`／`strcspn`／`strpbrk`／
+`strtok`／`memmove`／`memchr`／`strdup`／
+`strerror`／`strcoll`／`strxfrm`／`strcasecmp`／
+`strncasecmp` です。`strcoll` は `strcmp`、
+`strxfrm` は素の複写です（ロケールは `"C"` のみ）。
 `size_t` は `int` です。
+
+### ctype（`CTYPE.H`、CLIB2.A）
+
+`isalnum`／`isalpha`／`iscntrl`／`isdigit`／
+`isgraph`／`islower`／`isprint`／`ispunct`／
+`isspace`／`isupper`／`isxdigit`／`tolower`／
+`toupper` の一式です。ASCII のみで、0x80 以上の
+バイト（SJIS の片割れ）は何にも分類されず、
+`toupper`／`tolower` は素通しします。`EOF` を
+渡しても安全です。
+
+### 低レベル I/O（`UNISTD.H`／`FCNTL.H`、CLIB4.A）
+
+`open`／`creat`／`close`／`read`／`write`／
+`lseek`／`isatty`／`access`／`unlink` です。
+記述子 0／1／2 は stdin／stdout／stderr、ファイルは
+`3 + stdio スロット番号` で、`fileno`／`fdopen` で
+同じストリームの両表現を行き来できます。片方を
+閉じれば両方閉じます。同時オープンは両接口合計で
+`FOPEN_MAX`（4）本までです。同名の二重オープンは
+独立した2ストリームになります（書き手と読み手では、
+読み手は直近の `fflush`／`fclose` のスナップショットを
+見ます）。`open` のフラグ下位2ビットは K&R の
+アクセスモード（0 読み、1 書き、2 読み書き）で、
+読み書き（`O_RDWR`）と追記（`O_APPEND`）は
+一方向ストリームのため拒否します。書き込みオープンは
+常に作成／切り詰めで、`O_CREAT`／`O_TRUNC` は
+受け付けて無視、`O_CREAT|O_EXCL` は存在確認で
+`EEXIST` を返します。`read`／`write` は CFIO 経由の
+1バイトずつの転送です（ブロック経路はありません）。
+`access` の `W_OK` は切り詰めなしに確認できないため
+`ENOSYS`、`dup`／`dup2`／`pipe` も常に `ENOSYS` です
+（スロット表と別の記述子表もパイプデバイスも
+無いため）。
+
+### その他の標準ヘッダ
+
+- `ERRNO.H`：`errno` と `EIO`／`ENOENT`／`EINVAL`／
+  `ENOMEM`／`EMFILE`／`EBADF`／`ESPIPE`／`ERANGE`／
+  `ENOSYS`／`EEXIST`（値は TapeOS ローカル）。
+- `LIMITS.H`／`FLOAT.H`／`STDDEF.H`：型の限界と
+  `offsetof`。`char` は符号付き、`int` は16ビット、
+  `float`／`double` は単精度です。
+- `STDARG.H`：`va_list`／`va_start`／`va_arg`／
+  `va_end`。引数は16ビットスロット列で、`va_arg` は
+  `int`・ポインタ・`long`・`float`／`double` 用です
+  （`char`／`short` は `int` として渡ります）。
+- `ASSERT.H`：`assert` マクロ（`NDEBUG` 対応）。
+  CPP に `__FILE__`／`__LINE__` が無いため、失敗時は
+  式だけを表示して `abort` します。
+- `SIGNAL.H`：`signal`／`raise` と信号番号。
+  配送できるのは `SIGINT`（キー入力時のみ）と
+  `raise(SIGABRT)` のみで、他は正直に失敗します。
+- `SETJMP.H`：`setjmp`／`longjmp`（CCRT.OBJ 内蔵）。
+  戻りアドレス・SP・IX・IY を保存します。
+- `TIME.H`（CLIB4.A）：`time`／`clock`／`difftime`／
+  `localtime`／`gmtime`／`mktime`／`asctime`／
+  `ctime`／`strftime`（`%Y %y %m %d %e %H %M %S %j
+  %p %a %A %b %B %F %T %%`）。時計源は IOCS RTGET
+  （X1 サブ CPU カレンダー）で、タイムゾーンは
+  無いため `localtime` と `gmtime` は同一変換です。
+  RTC の無い機種では `time` は `(time_t)-1` を
+  返します。`clock` は初回呼び出しからの RTC 秒×
+  `CLOCKS_PER_SEC`（1秒分解能の壁時計）です。
+- `LOCALE.H`（CLIB3.A）：`setlocale`／`localeconv`。
+  ロケールは `"C"` のみです。
+
+### 標準関数棚卸し（2026-12-18）
+
+K&R 第1版付録＋当時の標準ライブラリ（ANSI C の
+骨格）を基準にした棚卸しです。○＝実装、△＝制限付き
+実装、×＝意図的な例外（理由は各節）。
+
+| 分野 | 関数 | 状態 |
+|---|---|---|
+| stdio 入力 | getchar/getc/fgetc、gets、fgets、scanf/fscanf/sscanf 系、ungetc、fread | ○（gets は上記制限） |
+| stdio 出力 | putchar/putc/fputc、puts/fputs、printf/fprintf/sprintf/v* 系、fwrite、perror | ○ |
+| stdio 制御 | fopen/fclose/fflush、feof/ferror/clearerr、fseek/ftell/rewind/fgetpos/fsetpos、freopen、setbuf/setvbuf | △（書き込みシーク・追記/更新モード不可） |
+| stdio その他 | tmpnam、fileno/fdopen | ○ |
+| stdio 例外 | remove/rename、tmpfile | ×（ENOSYS） |
+| stdlib 変換 | atoi/atol/atof、strtol/strtoul/strtod、itoa/ltoa/utoa | ○（itoa 系は非標準だが対称性のため） |
+| stdlib 記憶 | malloc/calloc/realloc/free | ○ |
+| stdlib 制御 | exit/atexit/abort、system/exec、getenv/putenv/setenv/unsetenv | △（system/exec は戻らない、環境は自前表） |
+| stdlib 検索/整列 | qsort/bsearch | ○ |
+| stdlib 整数 | abs/labs、div/ldiv、rand/srand | ○ |
+| string | strcpy/strncpy/strcat/strncat/strcmp/strncmp/strchr/strrchr/strstr/strspn/strcspn/strpbrk/strtok/strlen/strerror/strcoll/strxfrm/strdup/strcasecmp 系、memcpy/memmove/memset/memcmp/memchr | ○ |
+| ctype | is* 11種、toupper/tolower | ○（ASCII のみ） |
+| math | fabs/floor/ceil/fmod/frexp/ldexp/modf/sqrt、sin/cos/tan/asin/acos/atan/atan2、sinh/cosh/tanh、exp/log/log10/pow（＋trunc/hypot） | ○ |
+| 低レベル I/O | open/creat/close/read/write/lseek、isatty/access/unlink | △（O_RDWR/O_APPEND 不可） |
+| 低レベル例外 | dup/dup2/pipe | ×（ENOSYS） |
+| signal | signal/raise | △（SIGINT と SIGABRT のみ） |
+| setjmp | setjmp/longjmp | ○ |
+| time | time/clock/difftime/localtime/gmtime/mktime/asctime/ctime/strftime | △（TZ 無し、clock は壁時計） |
+| locale | setlocale/localeconv | △（"C" のみ） |
+| assert/stdarg/stddef/limits/float/errno | 各ヘッダ | ○（assert は式のみ表示） |
+
+自己検査サンプルは cc3.d88 の `CLIBTST.C`
+（非ファイル系＋time/locale/perror）、
+`CLIBTST2.C`／`CLIBTST4.C`（ファイル／
+低レベル系。0x9000 の CFIO プール席より手前に
+収めるため2本に分割）、`CLIBTST3.C`
+（scanf／浮動小数点系）です。各々
+`CLIBTSTn OK` と表示します。リンクは
+`CCRT.OBJ`＋サンプル＋`CLIB4.A`＋`CLIB3.A`＋
+`CLIB2.A`＋`CLIB.A`＋`MATHLIB.A` の順です。
+メンバー粒度は細かく分けてあります
+（`FPRINTF.OBJ`／`STDIOY.OBJ`／`STDIOX.OBJ`／
+`LOWIO.OBJ`／`UTIL.OBJ`／`UTIL2.OBJ` 等）ので、
+`fprintf(stderr, ...)` のエラー経路や `fgets`
+フィルタが scanf 一式を引き込むことは
+ありません。
 
 ### stdlib
 
-- `atoi`／`abs`。
+- `atoi`／`atol`／`strtol`／`strtoul`／`strtod`／
+  `itoa`／`ltoa`／`utoa`（基数2〜36、負号は10進のみ）、
+  `abs`／`labs`、`div`／`ldiv`、`rand`／`srand`
+  （`RAND_MAX` 32767）、`qsort`／`bsearch`、
+  `getenv`／`putenv`／`setenv`／`unsetenv`
+  （引き継ぐ環境は無く、自前の8エントリ表です。
+  未設定は `NULL`）、`atexit`（最大8件、逆順実行）／
+  `abort`（開いているファイルを閉じて終了コード
+  134。atexit ハンドラは走りません）。
 - `malloc(n)`／`calloc(count, size)`／
   `realloc(p, n)`／`free(p)`：ヒープはプログラム像の
   後ろの空きメインメモリです。像末尾（リンカが定義する
@@ -343,8 +523,10 @@ TMAKE／COPY／DIR 併録）に移しました。数学関数を
   ポインタは無視します。通常の 0x4000 プログラム像が
   前提で、オーバーレイ常駐像（CC 本体等）では
   使えません。
-- `exit(code)`：開いているファイルを閉じ、シグナル
-  ハンドラを解除し、終了コードを書いて標準シェルへ戻ります。
+- `exit(code)`：atexit ハンドラを逆順に実行し、
+  開いているファイルを閉じ、シグナルハンドラを
+  解除し、終了コードを書いて標準シェルへ戻ります。
+  `main` から戻る場合は atexit も後始末も走りません。
 - `system(cmd)`／`exec(name, args)`：TOSD ルートの
   プログラムを読み込んで起動します。**成功すると
   戻りません。** TapeOS のプログラムは 0x4000 に

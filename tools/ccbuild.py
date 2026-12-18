@@ -195,8 +195,13 @@ def main():
 
     tus = [f"cc{i:02d}" for i in range(38)
            if i not in (5, 6, 7, 8)] + \
-        ["tosplat", "toscold", "ccovl", "stdio", "printf",
-         "string", "stdlib", "malloc", "scheme", "scmlib",
+        ["tosplat", "toscold", "ccovl", "stdio", "stdiof",
+         "printf",
+         "string", "stdlib", "malloc", "ctype", "string2",
+         "util", "util2", "scanf", "strtod",
+         "lowio", "stdiox", "fprintf", "stdioy",
+         "time",
+         "scheme", "scmlib",
          "fcore", "fcore2",
          "math", "math2", "math3"]
     for tu in tus:
@@ -213,6 +218,17 @@ def main():
                f"{OBJ}/mathsample.obj")
     compile_tu(f"{SRC}/mathsample2.c",
                f"{OBJ}/mathsample2.obj")
+    # clib full-set self-tests (2026-12-18): two
+    # programs, non-file and file/low-level, linked
+    # below once the archives exist.
+    compile_tu(f"{SRC}/clibtst.c",
+               f"{OBJ}/clibtst.obj")
+    compile_tu(f"{SRC}/clibtst2.c",
+               f"{OBJ}/clibtst2.obj")
+    compile_tu(f"{SRC}/clibtst3.c",
+               f"{OBJ}/clibtst3.obj")
+    compile_tu(f"{SRC}/clibtst4.c",
+               f"{OBJ}/clibtst4.obj")
     # C versions of the small filter tools, beside
     # the Z80 and WICS versions (docs/programs/
     # c-tools.md); linked below once CLIB.A exists.
@@ -227,7 +243,8 @@ def main():
     run([PASMO, f"{SRC}/ccrt.z80", f"{OUT}/ccrt.bin",
          f"{OUT}/ccrt.lst"])
     mkobj(f"{OUT}/ccrt.bin", f"{OUT}/ccrt.lst",
-          f"{OBJ}/ccrt.obj", "ccrt")
+          f"{OBJ}/ccrt.obj", "ccrt",
+          extra=("setjmp", "longjmp"))
     lines = open(f"{SRC}/ccrt.z80").read().splitlines(True)
     cut = next(i for i, l in enumerate(lines)
                if "CFIO loader" in l)
@@ -249,6 +266,17 @@ def main():
          f"{OUT}/ccrt_m4.bin", f"{OUT}/ccrt_m4.lst"])
     mkobj(f"{OUT}/ccrt_m4.bin", f"{OUT}/ccrt_m4.lst",
           f"{OBJ}/ccrt_m4.obj", "ccrt_m4")
+    # ccrt_tp: cut the setjmp/RTC tail (TPERL
+    # resident must end below its 0x8700 arena;
+    # the full ccrt tail is library-only).
+    cut = next(i for i, l in enumerate(lines)
+               if "setjmp/longjmp + RTC" in l)
+    open(f"{OUT}/ccrt_tp.z80", "w").write(
+        "".join(lines[:cut - 1]))
+    run([PASMO, f"{OUT}/ccrt_tp.z80",
+         f"{OUT}/ccrt_tp.bin", f"{OUT}/ccrt_tp.lst"])
+    mkobj(f"{OUT}/ccrt_tp.bin", f"{OUT}/ccrt_tp.lst",
+          f"{OBJ}/ccrt_tp.obj", "ccrt_tp")
 
     objs = {tu: parse_obj(f"{OBJ}/{tu}.obj")
             for tu in tus + ["ccrt_cc", "ccrt"]}
@@ -413,14 +441,27 @@ def main():
     shutil.copy(f"{OBJ}/ccrt.obj",
                 os.path.join(OUT, "CCRT.OBJ"))
     # Archives by domain, each under the 64 KB file
-    # limit: CLIB.A (stdio/printf/string/stdlib),
-    # MATHLIB.A (float core + __ftoa; printf %f
-    # formatting calls __ftoa, so a program using
-    # printf links MATHLIB.A too -- LINK.LST does),
-    # MATHLIB2.A (math functions), SCHEME.A (split
-    # out of CLIB.A when %f arrived: CLIB.A had 46
-    # bytes of headroom).  Member order is
-    # dependency order; TLINK rescans to fixpoint.
+    # limit: CLIB.A (stdio console core + stdio
+    # file half + printf/string),
+    # CLIB2.A (stdlib/malloc/ctype/string2),
+    # CLIB3.A (util/scanf) and CLIB4.A (lowio/time)
+    # -- the 2026-12-18 full-set second halves would
+    # not fit one 64 KB archive (about 97 KB of
+    # object text) -- MATHLIB.A (float core +
+    # __ftoa; printf %f formatting calls __ftoa, so
+    # a program using printf links MATHLIB.A too --
+    # LINK.LST does), MATHLIB2.A (math functions),
+    # SCHEME.A.  The full-set work moved STDLIB.OBJ
+    # from CLIB.A to CLIB2.A: CLIB.A had only about
+    # 4.8 KB of headroom and the stdio core grew.
+    # The second-half members reference the CLIB.A
+    # stdio core and each other, and TLINK does not
+    # rescan earlier archives, so the link order is
+    # CLIB4.A, CLIB3.A, CLIB2.A, then CLIB.A
+    # (LINK.LST names the subset the sample needs;
+    # the tool links below name all of them).
+    # Member order inside one archive does not
+    # matter; TLINK rescans it to fixpoint.
     def write_archive(name, members):
         with open(os.path.join(OUT, name), "wb") as f:
             f.write(b"TOSAR 1\n")
@@ -438,20 +479,29 @@ def main():
             name + " over the 64 KB file limit"
     write_archive("CLIB.A",
                   [("stdio", "STDIO.OBJ"),
+                   ("stdiof", "STDIOF.OBJ"),
                    ("printf", "PRINTF.OBJ"),
-                   ("string", "STRING.OBJ"),
-                   ("stdlib", "STDLIB.OBJ")])
+                   ("string", "STRING.OBJ")])
     # MATHLIB is two archives: the text objects of
     # all four members would exceed 64 KB in one.
     # Float arithmetic alone needs only MATHLIB.A;
     # the math.h functions are in MATHLIB2.A.
-    # malloc is its own archive: CLIB.A is within
-    # 6.5 KB of the 64 KB limit and MALLOC.OBJ is
-    # about 9.4 KB of object text (the SCHEME.A /
-    # MATHLIB2.A split precedent).  LINK.LST names
-    # it; TLINK pulls it only when referenced.
     write_archive("CLIB2.A",
-                  [("malloc", "MALLOC.OBJ")])
+                  [("stdlib", "STDLIB.OBJ"),
+                   ("malloc", "MALLOC.OBJ"),
+                   ("ctype", "CTYPE.OBJ"),
+                   ("string2", "STR2.OBJ")])
+    write_archive("CLIB3.A",
+                  [("util", "UTIL.OBJ"),
+                   ("util2", "UTIL2.OBJ"),
+                   ("scanf", "SCANF.OBJ"),
+                   ("strtod", "STRTOD.OBJ")])
+    write_archive("CLIB4.A",
+                  [("lowio", "LOWIO.OBJ"),
+                   ("stdiox", "STDIOX.OBJ"),
+                   ("fprintf", "FPRINTF.OBJ"),
+                   ("stdioy", "STDIOY.OBJ"),
+                   ("time", "TIME.OBJ")])
     write_archive("MATHLIB.A",
                   [("fcore", "FCORE.OBJ"),
                    ("fcore2", "FCORE2.OBJ")])
@@ -477,8 +527,8 @@ def main():
     # there (u 1).  MATHLIB2.A is also on cc2.d88;
     # add it for math.h functions.
     open(os.path.join(OUT, "LINK.LST"), "w").write(
-        "CCRT.OBJ\nRD0:SAMPLE.OBJ\nCLIB.A\n"
-        "RD0:CLIB2.A\nMATHLIB.A\n")
+        "CCRT.OBJ\nRD0:SAMPLE.OBJ\nRD0:CLIB2.A\n"
+        "CLIB.A\nMATHLIB.A\n")
     # link the C tools at 0x4000 (CCRT + tool + CLIB.A
     # pull), the same shape an on-machine build makes
     tool_sizes = {}
@@ -507,12 +557,16 @@ def main():
              f"{OUT}/{tu}.map", "--base", "0x4000",
              f"{OBJ}/{crt}.obj",
              f"{OBJ}/{tu}.obj"] +
-            # SCHEME.A first: SCMLIB.OBJ needs string
-            # members from CLIB.A, and TLINK archive
+            # SCHEME.A first, then CLIB4/3/2.A before
+            # CLIB.A: SCMLIB.OBJ needs string members
+            # from CLIB.A and CLIB2.A members need the
+            # CLIB.A stdio core, and TLINK archive
             # pulling does not rescan earlier archives
             extra + [os.path.join(OUT, "SCHEME.A"),
-                     os.path.join(OUT, "CLIB.A"),
+                     os.path.join(OUT, "CLIB4.A"),
+                     os.path.join(OUT, "CLIB3.A"),
                      os.path.join(OUT, "CLIB2.A"),
+                     os.path.join(OUT, "CLIB.A"),
                      os.path.join(OUT, "MATHLIB.A"),
                      os.path.join(OUT, "MATHLIB2.A")])
         tool_sizes[name] = os.path.getsize(
@@ -553,6 +607,31 @@ def main():
             f"{OUT}/{name}")
         assert tool_sizes[name] < 0xA000, \
             name + " over the program seat"
+    # clib full-set self-test binaries (verification;
+    # sources on cc2.d88).  CLIBTST2 opens files, so
+    # its live image must end below the 0x9000 CFIO
+    # pool seat; CLIBTST never opens a file.
+    for name, obj, cap in [("CLIBTST", "clibtst",
+                            0xA000),
+                           ("CLIBTST2", "clibtst2",
+                            0x5000),
+                           ("CLIBTST3", "clibtst3",
+                            0xA000),
+                           ("CLIBTST4", "clibtst4",
+                            0x5000)]:
+        run([sys.executable, TLINK, "--out",
+             f"{OUT}/{name}", "--map",
+             f"{OUT}/{obj}.map", "--base", "0x4000",
+             f"{OBJ}/ccrt.obj", f"{OBJ}/{obj}.obj",
+             os.path.join(OUT, "CLIB4.A"),
+             os.path.join(OUT, "CLIB3.A"),
+             os.path.join(OUT, "CLIB2.A"),
+             os.path.join(OUT, "CLIB.A"),
+             os.path.join(OUT, "MATHLIB.A")])
+        tool_sizes[name] = os.path.getsize(
+            f"{OUT}/{name}")
+        assert tool_sizes[name] <= cap, \
+            name + " over its seat cap"
 
     # TPERL (Tiny Perl): resident (ccrt + globals +
     # overlay init + manager + stubs) below the arena
@@ -567,7 +646,7 @@ def main():
     tp_objs = {tu: parse_obj(f"{OBJ}/{tu}.obj")
                for tu in tp_tus + ["tpglob", "tpres",
                                    "tpovl",
-                                   "ccrt"]}
+                                   "ccrt_tp"]}
     tp_owner = {}
     for tu, (size, pub, ext) in tp_objs.items():
         for sym in pub:
@@ -610,7 +689,7 @@ def main():
     for gi, grp in enumerate(tp_groups, 1):
         for tu in grp:
             tp_group_of[tu] = gi
-    tp_resident = ["ccrt", "tpglob", "tpres",
+    tp_resident = ["ccrt_tp", "tpglob", "tpres",
                    "tpovl"]
     tp_cross = {}
     def tp_scan(tu, mygroup):
@@ -713,7 +792,7 @@ def main():
          f"{OUT}/TPERL", "--map",
          f"{OUT}/tperl-resident.map", "--sym",
          f"{OUT}/tperl-resident.sym", "--base",
-         "0x4000", f"{OBJ}/ccrt.obj", "--base",
+         "0x4000", f"{OBJ}/ccrt_tp.obj", "--base",
          hex(tp_layout["tpglob"]),
          f"{OBJ}/tpglob.obj", f"{OBJ}/tpres.obj",
          f"{OBJ}/tpovl.obj",

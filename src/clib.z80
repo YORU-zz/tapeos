@@ -45,6 +45,8 @@
 ;  24 x_fopen    25 x_fclose   26 x_fgetc    27 x_fputc
 ;  28 x_fload
 ;  30 x_scmbind (roadmap 149)
+;  31 x_fflush (2026-12-18: the CC stdio fflush
+;   counterpart; CFIO version 5 ctl flush)
 ;   (roadmap 118: the CFIO file-service gate; 24 also
 ;   marks 28 used, and the runtime entry calls 28 first
 ;   when 22 is not used -- CFIO and SCMCORE share the
@@ -94,6 +96,7 @@ X_FPUTC         equ     0c051h
 X_FLOAD         equ     0c054h
 X_POOLLOAD      equ     0c057h
 X_SCMBIND       equ     0c05ah
+X_FFLUSH        equ     0c05dh
 
         org     __ORG__
 
@@ -1200,6 +1203,37 @@ xsb_ok:
         ret
 xsb_desc:       defs    4
         dw      X_SCMLOAD
+
+; ---------------------------------------------------------------
+; 31: x_fflush -- fflush(h): write out the CFIO
+; stream's buffered output without closing it (the
+; CC stdio fflush counterpart).  cf_ctl function 4
+; at 09016h, CFIO version 5 or later; an older CFIO
+; has no flush path, so the call fails honestly
+; with -1 instead of pretending.  Returns 0, or -1
+; on error / no stream / old CFIO.  The handle
+; argument is accepted for symmetry with fclose;
+; CFIO has the single current stream.
+; ---------------------------------------------------------------
+RTB_31:
+        ld      a, (09000h)
+        cp      'C'
+        jr      nz, xff_none
+        ld      a, (09001h)
+        cp      'F'
+        jr      nz, xff_none
+        ld      a, (09002h)             ; CFIO version
+        cp      5
+        jr      c, xff_none
+        ld      a, 4                    ; cf_ctl flush
+        call    09016h
+        jr      c, xff_none
+        ld      hl, 0
+        ret
+xff_none:
+        ld      hl, -1
+        ret
+        dw      X_FLOAD
 
 RTB_END:
         end

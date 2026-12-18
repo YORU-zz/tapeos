@@ -3439,3 +3439,116 @@ csg_out:
         ld      sp, ix
         pop     ix
         ret
+
+; ---- setjmp/longjmp + RTC (library only) ----
+; jmp_buf: [return address, stack pointer after the
+; call returns, caller IX, caller IY].  setjmp
+; returns 0; longjmp restores the three registers
+; and returns to the setjmp call site with HL =
+; val (1 when val is 0).
+setjmp:
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        ld      l, (ix + 4)
+        ld      h, (ix + 5)     ; HL = env
+        ld      e, (ix + 2)
+        ld      d, (ix + 3)     ; return address
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        push    ix
+        pop     de
+        inc     de
+        inc     de
+        inc     de
+        inc     de              ; SP after return
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      e, (ix + 0)
+        ld      d, (ix + 1)     ; caller IX
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        push    iy
+        pop     de              ; caller IY
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      hl, 0
+        ld      sp, ix
+        pop     ix
+        ret
+cc_lj_ret:      dw      0
+cc_lj_sp:       dw      0
+cc_lj_val:      dw      0
+longjmp:
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        ld      l, (ix + 6)
+        ld      h, (ix + 7)     ; val
+        ld      a, h
+        or      l
+        jr      nz, cc_lj_v
+        inc     hl
+cc_lj_v:
+        ld      (cc_lj_val), hl
+        ld      l, (ix + 4)
+        ld      h, (ix + 5)     ; HL = env
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ld      (cc_lj_ret), de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ld      (cc_lj_sp), de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        push    de
+        pop     ix              ; caller IX
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        push    de
+        pop     iy              ; caller IY
+        ld      hl, (cc_lj_sp)
+        ld      sp, hl
+        ld      hl, (cc_lj_ret)
+        push    hl
+        ld      hl, (cc_lj_val)
+        ret
+
+; __cc_rtget(buf) -> 0 / -1: IOCS RTGET (seat 22)
+; fills buf with year2, month, day, hour, min, sec;
+; carry from the seat means no usable RTC.
+C_RTGET         equ     0e442h
+__cc_rtget:
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        ld      l, (ix + 4)
+        ld      h, (ix + 5)
+        push    ix
+        push    iy
+        call    C_RTGET
+        pop     iy
+        pop     ix
+        jr      c, cc_rt_bad
+        ld      hl, 0
+        jr      cc_rt_done
+cc_rt_bad:
+        ld      hl, 0ffffh
+cc_rt_done:
+        ld      sp, ix
+        pop     ix
+        ret

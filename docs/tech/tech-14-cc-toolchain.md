@@ -11,7 +11,7 @@ CPP は C プリプロセッサ、CC は TapeOS 上で動くフルセットの K
 - 言語：K&R 第1版に enum／void を加えた範囲。ビットフィールドはシステムプログラミング用に入れてあります。浮動小数点は IEEE 754 単精度（float／double 同一）で、リテラルはライブラリコンストラクタ呼び出し、演算・変換は MATHLIB.A へのライブラリ呼び出しに下ろします
 - 構成：CPP（28,799バイト、通常プログラム席）＋CC 常駐 27,457バイト＋オーバーレイ13本（席 0xC000 へ差し替え）。分離前は CC 常駐 32,734バイト（上限まで34バイト）＋オーバーレイ15本でした。大バッファは EMM がある環境では EMM 裏付け（GRAM に触らないため日本語コンソールと併用可）、無い環境では GRAM 裏付けに縮退します
 - 出力：TOSOBJ 形式のオブジェクト。TLINK が複数モジュールをリンクし、SAR が作るアーカイブ（TOSAR 1 形式、CLIB.A が実例）からは未定義シンボルを定義するメンバーだけを引きます
-- ライブラリ：stdio 最小形、printf 系（%f 含む）、文字列／メモリ、system／exec、signal（SIGINT）、数学関数（MATHLIB2.A）。アーカイブは CLIB.A／MATHLIB.A／MATHLIB2.A／SCHEME.A に分かれます。CFIO 並行オープン対応で最大4本同時オープンができます
+- ライブラリ：K&R＋当時標準のフルセット（stdio/scanf/低レベル I/O、printf 系（%f 含む）、文字列／メモリ、ctype、stdlib（itoa/strtol/rand/qsort/getenv/atexit 等）、time、setjmp、system／exec、signal（SIGINT）、数学関数（MATHLIB2.A）。例外は remove/rename/tmpfile/dup/pipe の ENOSYS 等、lang-cc.md の棚卸し表）。アーカイブは CLIB.A／CLIB2.A（リンク順序は CLIB2.A が先）／MATHLIB.A／MATHLIB2.A／SCHEME.A に分かれます。CFIO 並行オープン対応で最大4本同時オープンができます
 - 自己再生成：機上 CPP＋CC で自身のソースの一部をコンパイルし、ホスト生成オブジェクトと一致することを確認済みです（全翻訳単位の再生成＋再リンクは未実施）
 - TMAKE：依存関係を FS1 ver.1 の更新時刻で判定する Tiny Make です。常駐席を TISH と共有し、レシピは外部プログラムのみ実行します
 

@@ -11,7 +11,7 @@ int __cc_sig_remove(void);
 int __cc_exec_stub(int drv, int start, int size,
                    int load, char *args);
 void __exit(int code);
-int _libc_close_all(void);
+extern int (*__stdio_close_fn)(void);
 
 #define K_NAMEBUF 0xE358
 #define K_CURDRV 0xE904
@@ -75,9 +75,64 @@ sighandler_t signal(int sig, sighandler_t handler)
     return prev;
 }
 
+/* ---- atexit / abort / raise ---- */
+/* Stored as ints: an array of function pointers
+ * makes CC loop forever (measured 2026-12-18). */
+static int atexit_fns[8];
+static int atexit_n;
+
+int atexit(void (*fn)(void))
+{
+    if (fn == NULL || atexit_n >= 8)
+        return -1;
+    atexit_fns[atexit_n++] = (int)fn;
+    return 0;
+}
+
+void abort(void)
+{
+    /* No atexit handlers; open files are closed so
+       staged writes survive (see stdlib.h). */
+    if (__stdio_close_fn)
+        __stdio_close_fn();
+    if (sig_installed) {
+        __cc_sig_remove();
+        sig_installed = 0;
+    }
+    __exit(134);
+    for (;;)
+        ;
+}
+
+int raise(int sig)
+{
+    if (sig == 6) {             /* SIGABRT */
+        abort();
+        return 0;
+    }
+    if (sig == SIGINT && sig_installed &&
+        sig_prev != SIG_IGN && sig_prev != SIG_DFL) {
+        sig_prev(SIGINT);
+        return 0;
+    }
+    errno = 10;                 /* ENOSYS */
+    return -1;
+}
+
+long labs(long n)
+{
+    return n < 0 ? -n : n;
+}
+
 void exit(int code)
 {
-    _libc_close_all();
+    while (atexit_n > 0) {
+        void (*fn)(void);
+        fn = (void (*)(void))atexit_fns[--atexit_n];
+        fn();
+    }
+    if (__stdio_close_fn)
+        __stdio_close_fn();
     if (sig_installed) {
         __cc_sig_remove();
         sig_installed = 0;
@@ -202,7 +257,8 @@ int exec(char *name, char *args)
         errno = 4;
         return -1;
     }
-    _libc_close_all();
+    if (__stdio_close_fn)
+        __stdio_close_fn();
     if (sig_installed) {
         __cc_sig_remove();
         sig_installed = 0;

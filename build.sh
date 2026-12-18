@@ -162,10 +162,15 @@
 #                     2026-12-17, docs/programs/cpp.md)
 #   cc/CCRT.OBJ       CC runtime object (linked explicitly)
 #   cc/CLIB.A         CC library archive (STDIO/PRINTF/
-#                     STRING/STDLIB members)
-#   cc/CLIB2.A        CC library archive 2 (MALLOC member;
-#                     split from CLIB.A at the 64 KB
-#                     archive limit)
+#                     STRING members)
+#   cc/CLIB2.A        CC library archive 2 (STDLIB/
+#                     MALLOC/CTYPE/STR2 members)
+#   cc/CLIB3.A        CC library archive 3 (UTIL/SCANF)
+#   cc/CLIB4.A        CC library archive 4 (LOWIO/TIME;
+#                     the 2026-12-18 full-set second
+#                     halves; link order CLIB4, CLIB3,
+#                     CLIB2, then CLIB; CLIB3/CLIB4 on
+#                     cc3.d88)
 #   cc/MATHLIB.A      float core archive (FCORE/FCORE2;
 #                     float arithmetic and printf %f
 #                     formatting; printf programs link it)
@@ -215,6 +220,10 @@
 #                     tools, TLINK/SAR/TMAKE/COPY/DIR
 #                     (float support pushed the set past
 #                     one disk)
+#   cc3.d88           CC third disk: CLIB3.A/CLIB4.A,
+#                     the full-set headers, CLIBTST.C/
+#                     CLIBTST2.C, TLINK/SAR/TMAKE/
+#                     COPY/DIR (2026-12-18)
 #   tperl.d88         bootable shell disk with TPERL (Tiny
 #                     Perl) + overlays, CFIO, EPOOL and the
 #                     HELLO.PL / GREET.PM samples (the
@@ -1699,9 +1708,6 @@ python3 tools/putfiles build/cc2.d88 --fs1 \
     src/scmlib.h SCMLIB.H 0 \
     src/scmsamp.c SCMSAMP.C 0 \
     build/scmcore.bin .SCMCORE 0x9000 \
-    build/cc/CCAT CCAT 0x4000 \
-    build/cc/CWC CWC 0x4000 \
-    build/cc/CGREP CGREP 0x4000 \
     build/tlink.bin TLINK 0x4000 \
     build/sar.bin SAR 0x4000 \
     build/tmake.bin TMAKE 0x4000 \
@@ -1712,6 +1718,61 @@ python3 tools/putfiles build/cc2.d88 --fs1 \
     build/false.bin FALSE 0x4000 \
     build/cc/M4 M4 0x4000 \
     src/MACRO.M4 MACRO.M4 0
+# CC third disk (2026-12-18 clib full-set): the
+# second-half archives CLIB3.A and CLIB4.A plus
+# the new headers, the CLIBTST self-test sources
+# and the C tools CCAT/CWC/CGREP (moved off cc2.d88
+# when CLIB2.A grew).  They do not fit cc2.d88
+# beside MATHLIB2.A/SCHEME.A, and one archive cannot
+# hold them (64 KB file limit).  Bootable shell disk
+# like cc2.d88; copy an archive to the work disk or
+# RAMDISK, or link here.  Link order is CLIB4.A,
+# CLIB3.A, CLIB2.A, then CLIB.A (docs/lang-cc.md).
+python3 tools/mkd88 build/bootstub.bin build/cc3.d88 0x2000 0x2000 full tp=1c
+python3 tools/putfiles build/cc3.d88 --fs1 \
+    build/tapeos-x1.tosr .TOSBODY 0x2000 \
+    build/shell-front.bin .SHELL 0x4000 \
+    build/gtledit-x1.bin .GTLEDIT 0xe180 \
+    build/dbgovl.bin .DBGOVL 0xefa0 \
+    build/fsmven.bin .FSMVEN 0xefa0 \
+    build/fs2mod.bin .FS2MOD 0xd000 \
+    build/fs2utl.bin .FS2UTL 0xd000 \
+    build/epool.bin .EPOOL 0xd000 \
+    build/histmod.bin .HISTMOD 0x9000 \
+    build/cfio.bin .CFIO 0x9000 \
+    build/cc/CLIB3.A CLIB3.A 0 \
+    build/cc/CLIB4.A CLIB4.A 0 \
+    src/stdio.h STDIO.H 0 \
+    src/string.h STRING.H 0 \
+    src/stdlib.h STDLIB.H 0 \
+    src/ctype.h CTYPE.H 0 \
+    src/unistd.h UNISTD.H 0 \
+    src/fcntl.h FCNTL.H 0 \
+    src/errno.h ERRNO.H 0 \
+    src/limits.h LIMITS.H 0 \
+    src/float.h FLOAT.H 0 \
+    src/stddef.h STDDEF.H 0 \
+    src/stdarg.h STDARG.H 0 \
+    src/assert.h ASSERT.H 0 \
+    src/signal.h SIGNAL.H 0 \
+    src/setjmp.h SETJMP.H 0 \
+    src/time.h TIME.H 0 \
+    src/locale.h LOCALE.H 0 \
+    src/clibtst.c CLIBTST.C 0 \
+    src/clibtst2.c CLIBTST2.C 0 \
+    src/clibtst3.c CLIBTST3.C 0 \
+    src/clibtst4.c CLIBTST4.C 0 \
+    build/cc/CCAT CCAT 0x4000 \
+    build/cc/CWC CWC 0x4000 \
+    build/cc/CGREP CGREP 0x4000 \
+    build/tlink.bin TLINK 0x4000 \
+    build/sar.bin SAR 0x4000 \
+    build/tmake.bin TMAKE 0x4000 \
+    build/copy.bin COPY 0x4000 \
+    build/dir.bin DIR 0x4000 \
+    build/echo.bin ECHO 0x4000 \
+    build/true.bin TRUE 0x4000 \
+    build/false.bin FALSE 0x4000
 # TPERL disk: shell + TPERL resident/overlays +
 # FSMVEN/FS2MOD/FS2UTL (FS1 directory scan beyond
 # the legacy 15 entries), EPOOL (EMM overlay cache;
@@ -2116,11 +2177,14 @@ build/time.bin /BIN/TIME 0x4000
 build/cal.bin /BIN/CAL 0x4000
 build/tshell.bin /BIN/TISH 0x4000
 build/cc/CLIB.A /LIB/CLIB.A 0
-build/cc/CLIB2.A /LIB/CLIB2.A 0
 src/stdio.h /LIB/STDIO.H 0
 src/string.h /LIB/STRING.H 0
 src/stdlib.h /LIB/STDLIB.H 0
 src/math.h /LIB/MATH.H 0
+src/ctype.h /LIB/CTYPE.H 0
+src/unistd.h /LIB/UNISTD.H 0
+src/fcntl.h /LIB/FCNTL.H 0
+src/errno.h /LIB/ERRNO.H 0
 src/scheme.h /LIB/SCHEME.H 0
 src/scmlib.h /LIB/SCMLIB.H 0
 src/INDEX.MD /DOC/INDEX.MD 0
