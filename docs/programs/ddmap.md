@@ -48,6 +48,11 @@ get 往復・GRAM セグメント組み込みが入りました。
 ベクタ表へ入口を公開します。平坦バイナリは `wrap` で
 TOSR ヘッダー（トレーラ）を付ける変換手段があり、
 平坦ラップ像は原点ページでのみ実行できます。
+RREL 形式（RST 18H 相対ジャンプ/コール、
+interface-spec §5.9、[rrel.md](rrel.md)）は像種別3として
+認識され、MM0: はその場、他デバイスは SYS: コピーの
+まま書換え無しで実行します。RREL 像を `wrap` しては
+いけません。
 
 メタ形式 v2 は拡張可能です。64B スーパーブロック（版、
 総ブロック数、目次件数、エントリサイズ、表オフセット、
@@ -238,7 +243,7 @@ put/get 相手は FS1T 容器経由のアーカイブとしてのみ可能です
 
 ## 収録ディスク
 
-- `ddmap.d88`（DDMAP＋DDHELLO＋PATHRUN＋.CFIO＋.CFDDOVL＋
+- `ddmap.d88`（DDMAP＋DDHELLO＋RRELDEMO＋PATHRUN＋.CFIO＋.CFDDOVL＋
   DDTST＋常駐一式。容量のため TISH は外しました）
 - `tools.d88`（`/BIN/DDMAP`、`/LIB/.CFIO`＋`/LIB/.CFDDOVL`）
 

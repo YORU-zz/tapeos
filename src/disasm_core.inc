@@ -2529,6 +2529,32 @@ dx3z7:                                  ; RST y*8
         ld      a, 2
         jp      fin
 dx3z7_1:
+        ld      a, (d_y)
+        cp      3
+        jr      nz, dx3z7_2
+        ; RST 18H is the RREL relative jump/call (spec
+        ; 5.9): the next byte is the op, the following
+        ; word the signed displacement, each emitted as
+        ; its own DB/DW line so the source re-assembles
+        ; byte-identically. Length 4.
+        ld      a, 00ah
+        call    pc_ch
+        ld      hl, msg_rstdb
+        call    pc_str
+        call    dob1
+        call    pr_hex8
+        ld      a, 00ah
+        call    pc_ch
+        ld      hl, msg_rstdw
+        call    pc_str
+        call    dob2
+        ld      l, a
+        call    dob3
+        ld      h, a
+        call    pr_hex16
+        ld      a, 4
+        jp      fin
+dx3z7_2:
         ld      a, 1
         jp      fin
 
@@ -2882,6 +2908,7 @@ msg_push:       db      "PUSH ", 0
 msg_call:       db      "CALL ", 0
 msg_rst:        db      "RST ", 0
 msg_rstdb:      db      " DB ", 0
+msg_rstdw:      db      " DW ", 0
 msg_in:         db      "IN ", 0
 msg_out:        db      "OUT ", 0
 msg_exsp:       db      "EX (SP),", 0

@@ -1,0 +1,161 @@
+; rreldemo.z80 - RRELDEMO: RREL format sample and
+; proof (spec 5.9).  Assembled at org 0 with
+; src/rrel.inc; the image contains no absolute
+; self-references, so it runs unmodified at any load
+; address: PATHRUN -x [-r HEX] RRELDEMO (HEX need not
+; be page aligned), DDMAP exec from MM0:/EM0:/GR0:,
+; or a plain flat load + jump to the load address.
+; It prints its own base address and RREL PASS when
+; every check holds:
+;   - RCALL/RJMP and conditional call/jump, taken and
+;     not taken, over a distance JR cannot reach
+;   - register/flag preservation across a transfer
+;   - RLEA_HL/DE/BC data references
+;   - IX heap variables (zeroed on entry, counted up)
+;   - IY stack frame locals and an argument
+;   - a reserved op returning carry set
+; Exit code 0 (pass) / 1 (fail) in ARGBUF+63.
+IOCS_BASE       equ     0e400h
+C_CONOUT        equ     IOCS_BASE + 3 * 2
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+C_CRLF          equ     IOCS_BASE + 3 * 4
+ARGBUF          equ     0e600h
+
+        org     0
+        include "src/rrel.inc"
+rrel_main:
+        ; heap must arrive zeroed
+        ld      a, (ix + 0)
+        or      a
+        rjnz    rd_fail
+        ld      a, (ix + 1)
+        or      a
+        rjnz    rd_fail
+        ; count in the heap through IX
+        ld      b, 5
+rd_loop:
+        inc     (ix + 0)
+        djnz    rd_loop
+        ld      a, (ix + 0)
+        cp      5
+        rjnz    rd_fail
+        ; conditional call taken / not taken
+        xor     a                       ; Z set
+        rcz     rd_sub                  ; taken: (ix+1)++
+        xor     a                       ; Z set again
+        rcnz    rd_fail                 ; not taken
+        ld      a, (ix + 1)
+        cp      1
+        rjnz    rd_fail
+        ; preservation across a taken conditional jump:
+        ; A/BC/DE/HL and flags must survive the handler
+        ld      a, 05ah
+        ld      bc, 01234h
+        ld      de, 05678h
+        ld      hl, 09abch
+        xor     a                       ; Z set, A = 0
+        ld      a, 05ah                 ; flags kept
+        rjz     rd_pres
+        rjmp    rd_fail
+rd_pres:
+        cp      05ah
+        rjnz    rd_fail
+        push    hl
+        ld      hl, 01234h
+        or      a
+        sbc     hl, bc
+        pop     hl
+        rjnz    rd_fail
+        push    hl
+        ld      hl, 05678h
+        or      a
+        sbc     hl, de
+        pop     hl
+        rjnz    rd_fail
+        ld      de, 09abch
+        or      a
+        sbc     hl, de
+        rjnz    rd_fail
+        ; RLEA data references
+        rlea_de rd_msg
+        rlea_bc rd_msg
+        push    bc
+        pop     hl
+        or      a
+        sbc     hl, de
+        rjnz    rd_fail
+        ; framed subroutine with an argument:
+        ; rd_add(40) returns 42 in A
+        ld      a, 40
+        push    af
+        inc     sp                      ; push byte arg
+        rcall   rd_add
+        inc     sp                      ; drop arg
+        cp      42
+        rjnz    rd_fail
+        ; reserved op: carry set, execution continues
+        rst     018h
+        db      0ffh
+        dw      0
+        rjnc    rd_fail
+        ; far jump over padding JR cannot cross
+        rjmp    rd_far
+        ds      300, 0
+rd_far:
+        ; print RREL PASS @XXXX (own base)
+        rlea_hl rd_pass
+        call    C_PRTMSG
+        rlea_hl rrel_base
+        ld      a, h
+        rcall   rd_hex
+        rlea_hl rrel_base
+        ld      a, l
+        rcall   rd_hex
+        call    C_CRLF
+        xor     a
+        ld      (ARGBUF + 63), a
+        ret
+rd_fail:
+        rlea_hl rd_failmsg
+        call    C_PRTMSG
+        call    C_CRLF
+        ld      a, 1
+        ld      (ARGBUF + 63), a
+        ret
+rd_sub:
+        inc     (ix + 1)
+        ret
+; rd_add: framed; arg byte at (iy+4), local at (iy-1)
+rd_add:
+        rframe
+        push    af                      ; local slot
+        ld      a, (iy + 4)
+        add     a, 2
+        ld      (iy - 1), a
+        ld      a, (iy - 1)
+        rleave
+rd_hex:
+        push    af
+        rrca
+        rrca
+        rrca
+        rrca
+        rcall   rd_nib
+        pop     af
+rd_nib:
+        and     00fh
+        cp      10
+        jr      c, rd_num
+        add     a, 'A' - 10
+        jr      rd_out
+rd_num:
+        add     a, '0'
+rd_out:
+        jp      C_CONOUT
+rd_pass:        db      "RREL PASS @", 0
+rd_failmsg:     db      "RREL FAIL", 0
+rd_msg:         db      "x", 0
+rrel_heap:
+        ds      64, 0
+rrel_heap_end:
+rrel_end:

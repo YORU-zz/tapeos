@@ -4128,6 +4128,13 @@ dd_do_exec:
         jr      z, dd_exec_tosr_mm
         cp      2
         jr      z, dd_exec_wrap_mm
+        cp      3
+        jr      z, dd_exec_rrel_mm
+        ld      hl, (dd_home)
+        ld      (dd_entry), hl
+        jp      dd_exec_go
+dd_exec_rrel_mm:
+        ; RREL runs in place at any address, no rewrite
         ld      hl, (dd_home)
         ld      (dd_entry), hl
         jp      dd_exec_go
@@ -4229,11 +4236,18 @@ dd_exec_reloc:
         jr      z, dd_exec_tosr_sys
         cp      2
         jr      z, dd_exec_wrap_sys
+        cp      3
+        jr      z, dd_exec_rrel_sys
         ld      hl, (dd_load)
         ld      de, (dd_sys_addr)
         or      a
         sbc     hl, de
         jp      nz, dd_exec_notreloc
+        ld      hl, (dd_sys_addr)
+        ld      (dd_entry), hl
+        jr      dd_exec_go_sys
+dd_exec_rrel_sys:
+        ; RREL copied to SYS: runs as-is, no rewrite
         ld      hl, (dd_sys_addr)
         ld      (dd_entry), hl
         jr      dd_exec_go_sys
@@ -5195,11 +5209,95 @@ dd_rz_refuse:
 
 ; ---- TOSR check / apply ----
 ; dd_tosr_check: (dd_home),(dd_size) ->
-; (dd_tosr_kind) 0 TOSR, 1 flat, 2 flat-wrapped;
+; (dd_tosr_kind) 0 TOSR, 1 flat, 2 flat-wrapped,
+; 3 RREL (spec 5.9: no relocation at any address);
 ; carry = TOSR but unusable.
 dd_tosr_check:
         ld      a, 1
         ld      (dd_tosr_kind), a
+        ; RREL header?  JR +18 / 'RREL' / version 1.
+        ; Validated like PATHRUN's pr_rrel: entry and
+        ; heap end inside the image, image size not
+        ; beyond the file size.  Magic with a bad
+        ; version or offsets is refused, not run flat.
+        ld      hl, (dd_size)
+        ld      de, 22
+        or      a
+        sbc     hl, de
+        jr      c, dd_tosr_notrrel
+        ld      hl, (dd_home)
+        ld      a, (hl)
+        cp      018h
+        jr      nz, dd_tosr_notrrel
+        inc     hl
+        ld      a, (hl)
+        cp      014h
+        jr      nz, dd_tosr_notrrel
+        inc     hl
+        ld      a, (hl)
+        cp      'R'
+        jr      nz, dd_tosr_notrrel
+        inc     hl
+        ld      a, (hl)
+        cp      'R'
+        jr      nz, dd_tosr_notrrel
+        inc     hl
+        ld      a, (hl)
+        cp      'E'
+        jr      nz, dd_tosr_notrrel
+        inc     hl
+        ld      a, (hl)
+        cp      'L'
+        jr      nz, dd_tosr_notrrel
+        inc     hl
+        ld      a, (hl)
+        cp      1
+        jp      nz, dd_tosr_bad
+        ld      hl, (dd_home)
+        ld      de, 8
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      hl, (dd_size)
+        or      a
+        sbc     hl, de
+        jp      c, dd_tosr_bad
+        jp      z, dd_tosr_bad
+        ld      hl, (dd_home)
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)
+        ex      de, hl
+        add     hl, bc
+        jp      c, dd_tosr_bad
+        ld      de, (dd_size)
+        or      a
+        sbc     hl, de
+        jr      c, dd_rrel_ok
+        jp      nz, dd_tosr_bad
+dd_rrel_ok:
+        ld      hl, (dd_home)
+        ld      de, 14
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      hl, (dd_size)
+        or      a
+        sbc     hl, de
+        jp      c, dd_tosr_bad
+        ld      a, 3
+        ld      (dd_tosr_kind), a
+        or      a
+        ret
+dd_tosr_notrrel:
         ld      hl, (dd_size)
         ld      de, 32
         or      a

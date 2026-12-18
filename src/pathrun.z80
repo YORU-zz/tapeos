@@ -102,8 +102,11 @@ pr_opt_x:
         ld      (pr_exec), a
         jr      pr_opt_next
 pr_opt_r:
-        ; -r HEX: exec load page override (dd-mmap);
-        ; must be page aligned (TOSR delta is pages)
+        ; -r HEX: exec load address override (dd-mmap).
+        ; Byte granular: an RREL image (spec 5.9) runs
+        ; at any address; a TOSR image still requires
+        ; a page-aligned address and is refused in
+        ; pr_tosr when it is not.
         ld      a, (pr_idx)
         inc     a
         ld      (pr_idx), a
@@ -113,9 +116,6 @@ pr_opt_r:
         call    arg_nth
         call    pr_parse_hex            ; de = value
         jp      c, pr_usage
-        ld      a, e
-        or      a
-        jp      nz, pr_usage
         ld      (pr_dest), de
 pr_opt_next:
         ld      a, (pr_idx)
@@ -281,6 +281,9 @@ pr_loaded:
         call    pr_classify             ; carry = refuse
         jp      c, pr_error
         jp      z, pr_shebang           ; z = #! script
+        call    pr_rrel                 ; RREL check
+        jp      c, pr_error
+        jr      z, pr_exec_go           ; RREL: no rewrite
         call    pr_tosr                 ; dd-mmap loader
         jp      c, pr_error
 pr_exec_go:
@@ -623,6 +626,104 @@ pr_ph_done:
         or      a
         ret
 pr_ph_bad:
+        scf
+        ret
+
+; pr_rrel: RREL image check (spec 5.9).  An RREL
+; image (JR +18 / 'RREL' / version 1 header) needs no
+; relocation at any load address: validate the header
+; offsets against the file size and report zero.
+; Not RREL: non-zero, carry clear (fall through to the
+; TOSR check).  RREL magic but unusable (unknown
+; version, entry/heap outside the image): carry set.
+pr_rrel:
+        ld      hl, (pl_f_size + 2)
+        ld      a, h
+        or      l
+        jr      nz, pr_rrel_no          ; >64KB: not RREL
+        ld      hl, (pl_f_size)
+        ld      de, 22
+        or      a
+        sbc     hl, de
+        jr      c, pr_rrel_no           ; too small
+        ld      hl, (pr_home)
+        ld      a, (hl)
+        cp      018h
+        jr      nz, pr_rrel_no
+        inc     hl
+        ld      a, (hl)
+        cp      014h                    ; jr +20
+        jr      nz, pr_rrel_no
+        inc     hl
+        ld      a, (hl)
+        cp      'R'
+        jr      nz, pr_rrel_no
+        inc     hl
+        ld      a, (hl)
+        cp      'R'
+        jr      nz, pr_rrel_no
+        inc     hl
+        ld      a, (hl)
+        cp      'E'
+        jr      nz, pr_rrel_no
+        inc     hl
+        ld      a, (hl)
+        cp      'L'
+        jr      nz, pr_rrel_no
+        inc     hl
+        ld      a, (hl)                 ; version
+        cp      1
+        jr      nz, pr_rrel_bad
+        ; entry offset (+8) and heap end (+10/+12)
+        ; must lie inside the image; image size (+14)
+        ; must not exceed the file size
+        ld      hl, (pr_home)
+        ld      de, 8
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = entry off
+        ld      hl, (pl_f_size)
+        or      a
+        sbc     hl, de
+        jr      c, pr_rrel_bad
+        jr      z, pr_rrel_bad          ; entry >= size
+        ld      hl, (pr_home)
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = heap off
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)                 ; bc = heap size
+        ex      de, hl
+        add     hl, bc                  ; heap end
+        jr      c, pr_rrel_bad
+        ld      de, (pl_f_size)
+        or      a
+        sbc     hl, de
+        jr      c, pr_rrel_ok
+        jr      nz, pr_rrel_bad         ; heap end > size
+pr_rrel_ok:
+        ld      hl, (pr_home)
+        ld      de, 14
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = image size
+        ld      hl, (pl_f_size)
+        or      a
+        sbc     hl, de
+        jr      c, pr_rrel_bad          ; image > file
+        xor     a                       ; zero: RREL
+        ret
+pr_rrel_no:
+        ld      a, 1
+        or      a                       ; non-zero, no carry
+        ret
+pr_rrel_bad:
         scf
         ret
 

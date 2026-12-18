@@ -528,6 +528,10 @@ PYEOF4
 "$PASMO" src/ddmap.z80 build/ddmap.bin build/ddmap.lst
 "$PASMO" src/ddtst.z80 build/ddtst.bin build/ddtst.lst
 "$PASMO" src/ddhello.z80 build/ddhello.bin build/ddhello.lst
+# RRELDEMO: RREL (RST 18H relative jump/call) sample,
+# assembled at org 0 via src/rrel.inc (spec 5.9); runs
+# unmodified at any load address.
+"$PASMO" src/rreldemo.z80 build/rreldemo.bin build/rreldemo.lst
 PASMO="$PASMO" python3 tools/mkreloc ddhello.z80 ddhello.inc \
     build/ddhello.bin build/ddhello.tosr
 python3 - <<'PYEOF'
@@ -1505,6 +1509,7 @@ python3 tools/putfiles build/ddmap.d88 --fs1 \
     build/pathrun.bin PATHRUN 0x4000 \
     build/ddmap.bin DDMAP 0x4000 \
     build/ddhello.tosr DDHELLO 0xbc00 \
+    build/rreldemo.bin RRELDEMO 0x4000 \
     build/cfio.bin .CFIO 0x9000 \
     build/cfddovl.bin .CFDDOVL 0xc600 \
     build/ddtst.bin DDTST 0x4000
