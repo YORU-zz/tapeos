@@ -215,6 +215,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | EMMDIAG | EMM 診断（IPLロード型。標準シェルからは起動できません） | emmdiag.d88（ブートイメージ） | [programs/emmdiag.md](programs/emmdiag.md) |
 | DDMAP | デバイス直結 mmap 常駐形（MM0:/EM0:/EM1:/GR0:/SG0:/SYS: 台帳＋実行時再配置＋CFIO 結線） | ddmap.d88 | [programs/ddmap.md](programs/ddmap.md) |
 | OVLMGR | OVLS オーバーレイ容器の差し替え・呼び出し（席は MM0: 高位ピン確保） | ddmap.d88 | [programs/ovlmgr.md](programs/ovlmgr.md) |
+| PROCMGR | プロセスイメージのファイル化（run/resume/list/info/kill/peek/poke、協調 yield） | ddmap.d88 | [programs/procmgr.md](programs/procmgr.md) |
 | FDDIAG | FDD 診断（IPLロード型。標準シェルからは起動できません） | 実行方法は未確認 | [programs/fddiag.md](programs/fddiag.md) |
 
 ### DEL：ファイルの削除
@@ -387,6 +388,11 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 - 全 RAM を台帳化します。`MM0:` はプール全体 0x9000–0xCFFF（席 62 ブロック＋メタはピン予約エントリ）、`EM0:` は 512KB（resize 可、`EM1:` も作成可）、`GR0:` は GRAM ストアモード既定、`SG0:` は統合ビュー（cap は RD 占有込み）、`SYS:` は初期ゼロの実行時確保です（interface-spec §3.7.8）。再配置は通常実行が実行時遅延、常駐／オーバーレイが配置時一度です。RREL 形式（RST 18H 相対ジャンプ/コール、§5.9）は書換え無しで実行します（PATHRUN `-x -r` は非整列アドレス可）。CFIO 版 6 から `MM0:NAME` 等のストリーム読み書きと `/DEV/MM0` 等の生読みが使えます（`.CFDDOVL` が要ります）。
 - `r ddmap` → `g 4000 [-v] init [em1]|dir [DEV:]|pool|put|replace SRC DEV:NAME|install SRC MM0:NAME [SEATBLK]|wrap SRC DEV:NAME|get DEV:NAME FD0:NAME|cat|exec DEV:NAME [ARGS]|del|force|pin|unpin|acquire|release DEV:NAME|rename DEV:OLD NEW|move DEV:OLD DEV:NEW|swapout|swapin NAME|cap SG0: N|alloc SYS:NAME BLOCKS|overlay NAME BLOCKS|free SYS:NAME|seat claim|release|grmode store|display|resize EM0: PAGES|compact`。引数形式は成功時無言（dir／pool／cat／子の出力と `-v` のみ表示）、終了コードは ARGBUF+63 です。`pin` はスワップ禁止＋高位上詰め、`unpin` はその場解除です。TMSH 内蔵 `PIN [NAME]`／`UNPIN NAME`（MM0: 専用、引数なし PIN は状態一覧）もあります。
 - 詳細：[programs/ddmap.md](programs/ddmap.md)
+
+### PROCMGR：プロセスイメージのファイル化
+
+- プロセス（本体＋ヒープ＋スタック）を台帳種別7の MM0: ファイルとして扱います。`r procmgr` → `g 4000 run SRC NAME|resume NAME|list|info NAME|kill NAME|peek NAME OFFSET|poke NAME OFFSET VALUE`（82引数、成功時無言、list／info／peek と子の出力のみ表示、終了コードは ARGBUF+63）。子は yield ベクタ 4003H を CALL して機械状態を PROC ヘッダーへ保存し SUSPENDED でシェルへ戻り、`resume` で続きを実行します。複数プロセスが共存できます（協調型、前面は1つ）。停止中像は DDMAP の dir／del／swapout／get／put 対象で、peek／poke の上書き読み書きが簡易デバッガの形です。前提は DDMAP 初期化と MM0: 連続空き（通常は `seat release` 後）です。
+- 詳細：[programs/procmgr.md](programs/procmgr.md)
 
 ### EMMDIAG：EMM 診断
 

@@ -218,6 +218,16 @@ DDHELLO は mkreloc 生成のスタブ無し TOSR サンプルで、
 巻き戻し前提のため、直接実行・スワップ先・SG0: 内包は不可、
 put/get 相手は FS1T 容器経由のアーカイブとしてのみ可能です。
 
+## プロセスイメージ（PROCMGR）
+
+プロセス（本体＋ヒープ＋スタック）は台帳種別7の
+MM0: ファイルとして置けます。管理は
+[PROCMGR](procmgr.md)（run／resume／list／info／
+kill／peek／poke、協調 yield ベクタ 4003H）です。
+停止中プロセスは dir で見え、del／swapout／
+get／put の対象になり、peek／poke で上書き
+モードに読み書きできます（簡易デバッガの形）。
+
 ## 注意・制限
 
 - 席解放後に席ゾーン低位へ置いたファイルは、シェルの

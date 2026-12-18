@@ -1,0 +1,49 @@
+; procsamp.z80 - PROCSAMP: process image sample
+; (dd-mmap process layer, spec 3.7.8).  An RREL
+; program run under PROCMGR: it counts in its heap,
+; checkpoints itself through the yield vector at
+; 4003H twice, and finishes.  Between yields the
+; process is an MM0: file, so the counter byte can
+; be inspected and patched with PROCMGR peek/poke
+; (offset = 256 + heap offset, see PROCMGR info)
+; and the resumed run prints the patched value.
+IOCS_BASE       equ     0e400h
+C_CONOUT        equ     IOCS_BASE + 3 * 2
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+C_CRLF          equ     IOCS_BASE + 3 * 4
+ARGBUF          equ     0e600h
+YIELD           equ     04003h
+
+        org     0
+        include "src/rrel.inc"
+rrel_main:
+        rlea_hl ps_start
+        call    C_PRTMSG
+        rcall   ps_digit
+        call    C_CRLF
+        inc     (ix + 0)
+        call    YIELD
+        rlea_hl ps_resumed
+        call    C_PRTMSG
+        rcall   ps_digit
+        call    C_CRLF
+        inc     (ix + 0)
+        call    YIELD
+        rlea_hl ps_done
+        call    C_PRTMSG
+        rcall   ps_digit
+        call    C_CRLF
+        xor     a
+        ld      (ARGBUF + 63), a
+        ret
+ps_digit:
+        ld      a, (ix + 0)
+        add     a, '0'
+        jp      C_CONOUT
+ps_start:       db      "PROC START C=", 0
+ps_resumed:     db      "PROC RESUMED C=", 0
+ps_done:        db      "PROC DONE C=", 0
+rrel_heap:
+        ds      64, 0
+rrel_heap_end:
+rrel_end:

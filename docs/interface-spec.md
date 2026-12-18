@@ -3548,9 +3548,31 @@ FSMOD FAT16 系（FATOVL）・TSCM（TSCOVL）・CC（CCOVLS）は
 差し替え実走は DDOVL（DDHELLO／OVLHELLO）で xmil 検証。
 個別文書は programs/ovlmgr.md。実機未検証。
 
+**プロセスイメージのファイル化（2026-12-18）**: プロセス
+（本体＋ヒープ＋スタック）は台帳種別7の MM0: ファイルで、
+先頭256Bの PROC ヘッダー（版・状態 READY/RUNNING/
+SUSPENDED/DONE・本体種別・ブロックシフト記録・サイズ・
+配置先・保存状態 PC/SP/IX/IY/AF/BC/DE/HL と裏レジスタ・
+RST 18H ベクタとベースセル・終了コード・yield 回数・名前、
+残りは予約拡張域）に機械状態を持つ。管理は PROCMGR
+（run／resume／list／info／kill／peek／poke、82引数、
+成功時無言、配置 0x4000 固定）で、確保は MM0: 高位
+ゾーン上詰め、スタックは256B。切替は協調型で、子が
+yield ベクタ 4003H を CALL すると状態を保存して
+SUSPENDED でシェルへ戻り、resume が復元して続行する。
+複数プロセスが共存し任意順に再開できる（簡易
+マルチタスク受け皿、前面は1つ）。停止中像は dir／
+del／swapout／get／put の対象で、peek／poke の
+上書きモード読み書きが簡易デバッガの形になる。
+RREL がプロセス形式で平坦も可（再配置なし）。
+swapin 後の再開は PC/SP/IX/IY のみ再配置し、
+スタック内戻り番地は書き換えない。割り込み強制
+停止・プリエンプションは後続層。個別文書は
+programs/procmgr.md、サンプルは PROCSAMP。実機未検証。
+
 後続層: RD 裏付け台帳化と既定配分、GRAM 表示開始の自動退避結線、
 名前解決＋参照取得一体の消費者移行、所有者署名の全面化、
-プロセスイメージのファイル化。
+割り込みによるプロセス強制停止。
 
 ### 3.8 外来形式（CP/M／FAT／Hu-BASIC／minix-fs）互換層（ロードマップ 55、実装 2026-12-03；Hu-BASIC はロードマップ 56、実装 2026-12-03）
 

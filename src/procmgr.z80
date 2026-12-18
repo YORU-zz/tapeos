@@ -1,0 +1,1425 @@
+; procmgr.z80 - PROCMGR: process image manager
+; (dd-mmap process layer, spec 3.7.8).  External
+; command, load 0x4000, 82 argument form only.
+;
+; A process is one MM0: file (ledger kind 7): a
+; 256B PROC header block, the program body (RREL
+; form is the process form; flat is accepted as-is),
+; the heap (inside an RREL body) and a stack block.
+; The header holds the saved machine state (PC, SP,
+; IX, IY, AF/BC/DE/HL and the shadow set, the RST
+; 18H vector and base cell), so a suspended process
+; is just a file: DIR shows it, DDMAP del / swapout
+; / swapin / get / put move it, and peek/poke here
+; read and overwrite its bytes while it is stopped
+; (a stopped process patched as a file is a simple
+; debugger).  Switching is cooperative in this
+; form: the child calls the yield vector at 4003H
+; to checkpoint itself and return to the shell;
+; "resume" restores the saved state and continues.
+; Several suspended processes coexist in MM0: (the
+; multitask tray); one runs in the foreground.
+; Preemptive interrupt capture is a later layer.
+;
+;   PROCMGR run SRC NAME
+;   PROCMGR resume NAME
+;   PROCMGR list
+;   PROCMGR info NAME
+;   PROCMGR kill NAME
+;   PROCMGR peek NAME OFFSET
+;   PROCMGR poke NAME OFFSET VALUE
+;   PROCMGR -V
+; Success is silent except list/info/peek and the
+; child's own output (82/filter rules).  Exit code
+; in ARGBUF+63; run/resume inherit the child's code
+; on exit, 0 when it yields.
+IOCS_BASE       equ     0e400h
+C_CONOUT        equ     IOCS_BASE + 3 * 2
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+C_CRLF          equ     IOCS_BASE + 3 * 4
+C_DREAD         equ     IOCS_BASE + 3 * 15
+C_RREAD         equ     IOCS_BASE + 3 * 25
+C_MINFO         equ     IOCS_BASE + 3 * 31
+CUR_DRV         equ     0e904h
+DIRBUF          equ     06800h
+BUF             equ     06900h          ; source buffer
+BUF_CAP         equ     02700h          ; to 0x8FFF
+META            equ     0cf00h          ; MM0: meta block
+DIR_OFF         equ     72
+DIR_CNT         equ     9
+E_NAME          equ     0
+E_START         equ     10
+E_SIZE          equ     12
+E_FLAGS         equ     14
+E_KIND          equ     15
+E_REF           equ     16
+E_GEN           equ     17
+E_LOAD          equ     18
+; PROC header offsets (256B block at file head)
+P_VER           equ     4
+P_STATE         equ     5               ; 0 ready 1 run 2 susp 3 done
+P_BKIND         equ     6               ; 0 RREL 1 flat
+P_SHIFT         equ     7
+P_BODYSZ        equ     8
+P_HEAPOFF       equ     10              ; from body base
+P_HEAPSZ        equ     12
+P_TOTALSZ       equ     14
+P_BASE          equ     16              ; body base address
+P_PC            equ     18
+P_SP            equ     20
+P_IX            equ     22
+P_IY            equ     24
+P_AF            equ     26
+P_BC            equ     28
+P_DE            equ     30
+P_HL            equ     32
+P_AF2           equ     34
+P_BC2           equ     36
+P_DE2           equ     38
+P_HL2           equ     40
+P_EXIT          equ     42
+P_YIELDS        equ     43
+P_NAME          equ     44              ; 10B
+P_VEC           equ     54              ; RST 18H vector 3B
+P_BASECELL      equ     57              ; RREL base cell 2B
+P_STACKSZ       equ     60
+
+        org     04000h
+        jp      pm_main
+        jp      pm_yield                ; 4003H yield vector
+        include "src/pathlib.inc"
+        include "src/arglib.inc"
+pm_main:
+        xor     a
+        ld      (pm_code), a
+        call    get_argc
+        ld      a, l
+        ld      (pm_argc), a
+        or      a
+        jp      z, pm_usage
+        xor     a
+        call    arg_nth
+        ld      (pm_cmd), hl
+        ld      a, (hl)
+        cp      '-'
+        jr      nz, pm_dispatch
+        inc     hl
+        ld      a, (hl)
+        cp      'V'
+        jp      nz, pm_usage
+        ld      hl, msg_banner
+        call    C_PRTMSG
+        call    C_CRLF
+        jp      pm_ok
+pm_dispatch:
+        ld      hl, (pm_cmd)
+        ld      de, cmd_run
+        call    pm_streq
+        jp      z, pm_do_run
+        ld      hl, (pm_cmd)
+        ld      de, cmd_resume
+        call    pm_streq
+        jp      z, pm_do_resume
+        ld      hl, (pm_cmd)
+        ld      de, cmd_list
+        call    pm_streq
+        jp      z, pm_do_list
+        ld      hl, (pm_cmd)
+        ld      de, cmd_info
+        call    pm_streq
+        jp      z, pm_do_info
+        ld      hl, (pm_cmd)
+        ld      de, cmd_kill
+        call    pm_streq
+        jp      z, pm_do_kill
+        ld      hl, (pm_cmd)
+        ld      de, cmd_peek
+        call    pm_streq
+        jp      z, pm_do_peek
+        ld      hl, (pm_cmd)
+        ld      de, cmd_poke
+        call    pm_streq
+        jp      z, pm_do_poke
+        jp      pm_usage
+pm_usage:
+        ld      hl, msg_usage
+        call    C_PRTMSG
+        ld      a, 1
+        jp      pm_exit
+pm_fail:
+        push    hl
+        ld      hl, msg_prefix
+        call    C_PRTMSG
+        pop     hl
+        call    C_PRTMSG
+        call    C_CRLF
+        ld      a, 1
+        jp      pm_exit
+pm_ok:
+        xor     a
+pm_exit:
+        ld      (pm_code), a
+        call    C_ARGADR
+        ld      de, 63
+        add     hl, de
+        ld      a, (pm_code)
+        ld      (hl), a
+        ret
+; pm_streq: hl, de NUL strings, case-insensitive
+pm_streq:
+        ld      a, (de)
+        or      a
+        jr      z, pm_streq_end
+        ld      b, a
+        ld      a, (hl)
+        call    pl_upcase
+        cp      b
+        ret     nz
+        inc     hl
+        inc     de
+        jr      pm_streq
+pm_streq_end:
+        ld      a, (hl)
+        or      a
+        ret
+; pm_arg: a = index -> hl string, carry = missing
+pm_arg:
+        jp      arg_nth
+; pm_parse_dec: hl string -> hl value, carry bad
+pm_parse_dec:
+        ld      de, 0
+        ld      b, 0
+pm_pd_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, pm_pd_done
+        cp      '0'
+        jr      c, pm_pd_bad
+        cp      '9' + 1
+        jr      nc, pm_pd_bad
+        push    hl
+        ex      de, hl
+        add     hl, hl
+        ld      c, l
+        ld      b, h
+        add     hl, hl
+        add     hl, hl
+        add     hl, bc                  ; *10
+        ex      de, hl
+        pop     hl
+        ld      a, (hl)
+        sub     '0'
+        add     a, e
+        ld      e, a
+        jr      nc, pm_pd_nc
+        inc     d
+pm_pd_nc:
+        inc     hl
+        ld      b, 1
+        jr      pm_pd_lp
+pm_pd_done:
+        ld      a, b
+        or      a
+        jr      z, pm_pd_bad
+        ex      de, hl
+        or      a
+        ret
+pm_pd_bad:
+        scf
+        ret
+; pm_name_arg: a = argv index -> pm_name10.
+; Accepts NAME or MM0:NAME.  Carry = usage.
+pm_name_arg:
+        call    pm_arg
+        ret     c
+        ; skip a device prefix if ':' is early
+        push    hl
+        ld      b, 4
+pm_na_scan:
+        ld      a, (hl)
+        or      a
+        jr      z, pm_na_nopfx
+        cp      ':'
+        jr      z, pm_na_pfx
+        inc     hl
+        djnz    pm_na_scan
+pm_na_nopfx:
+        pop     hl
+        jr      pm_na_copy
+pm_na_pfx:
+        inc     hl
+        pop     de                      ; discard saved
+pm_na_copy:
+        ld      de, pm_name10
+        ld      b, 10
+        ld      a, ' '
+pm_na_pad:
+        ld      (de), a
+        inc     de
+        djnz    pm_na_pad
+        ld      de, pm_name10
+        ld      b, 10
+pm_na_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, pm_na_done
+        call    pl_upcase
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    pm_na_lp
+pm_na_done:
+        ld      a, (pm_name10)
+        cp      ' '
+        jr      z, pm_na_bad
+        or      a
+        ret
+pm_na_bad:
+        scf
+        ret
+; pm_meta_ok: MM0: meta is DDMAP v2. Carry = no.
+pm_meta_ok:
+        ld      hl, META
+        ld      de, sig_ddmm
+        ld      b, 4
+pm_mo_lp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, pm_mo_bad
+        inc     hl
+        inc     de
+        djnz    pm_mo_lp
+        ld      a, (META + 4)
+        cp      2
+        jr      nz, pm_mo_bad
+        ld      a, (META + 27)          ; block shift
+        or      a
+        jr      z, pm_mo_ok             ; legacy = 8
+        cp      8
+        jr      nz, pm_mo_bad
+pm_mo_ok:
+        or      a
+        ret
+pm_mo_bad:
+        scf
+        ret
+pm_noinit:
+        ld      hl, msg_noinit
+        jp      pm_fail
+; pm_find: pm_name10 -> pm_ent, carry = absent
+pm_find:
+        ld      hl, META + DIR_OFF
+        ld      b, DIR_CNT
+pm_f_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, pm_f_next
+        push    hl
+        push    bc
+        ld      de, pm_name10
+        ld      b, 10
+pm_f_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, pm_f_no
+        inc     hl
+        inc     de
+        djnz    pm_f_cmp
+        pop     bc
+        pop     hl
+        ld      (pm_ent), hl
+        or      a
+        ret
+pm_f_no:
+        pop     bc
+        pop     hl
+pm_f_next:
+        ld      de, 20
+        add     hl, de
+        djnz    pm_f_lp
+        scf
+        ret
+; pm_empty_slot: -> pm_ent, carry = directory full
+pm_empty_slot:
+        ld      hl, META + DIR_OFF
+        ld      b, DIR_CNT
+pm_es_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, pm_es_found
+        ld      de, 20
+        add     hl, de
+        djnz    pm_es_lp
+        scf
+        ret
+pm_es_found:
+        ld      (pm_ent), hl
+        or      a
+        ret
+; pm_blk_used: a = block -> nz = used
+pm_blk_used:
+        ld      c, a
+        srl     a
+        srl     a
+        srl     a
+        ld      e, a
+        ld      d, 0
+        ld      hl, META + 64
+        add     hl, de
+        ld      a, c
+        and     7
+        ld      b, a
+        ld      a, 1
+        jr      z, pm_bu_test
+pm_bu_sh:
+        add     a, a
+        djnz    pm_bu_sh
+pm_bu_test:
+        and     (hl)
+        ret
+; pm_blk_mark: a = block, (pm_markval) 0/1
+pm_blk_mark:
+        ld      c, a
+        srl     a
+        srl     a
+        srl     a
+        ld      e, a
+        ld      d, 0
+        ld      hl, META + 64
+        add     hl, de
+        ld      a, c
+        and     7
+        ld      b, a
+        ld      a, 1
+        jr      z, pm_bm_test
+pm_bm_sh:
+        add     a, a
+        djnz    pm_bm_sh
+pm_bm_test:
+        ld      c, a
+        ld      a, (pm_markval)
+        or      a
+        jr      z, pm_bm_free
+        ld      a, c
+        or      (hl)
+        ld      (hl), a
+        ret
+pm_bm_free:
+        ld      a, c
+        cpl
+        and     (hl)
+        ld      (hl), a
+        ret
+; pm_mark_run: (pm_startblk), (pm_nblk), a = 0/1
+pm_mark_run:
+        ld      (pm_markval), a
+        ld      a, (pm_startblk)
+        ld      (pm_blk), a
+        ld      a, (pm_nblk)
+        ld      (pm_left), a
+pm_mr_lp:
+        ld      a, (pm_left)
+        or      a
+        ret     z
+        ld      a, (pm_blk)
+        call    pm_blk_mark
+        ld      a, (pm_blk)
+        inc     a
+        ld      (pm_blk), a
+        ld      a, (pm_left)
+        dec     a
+        ld      (pm_left), a
+        jr      pm_mr_lp
+; pm_alloc_high: (pm_nblk) -> (pm_startblk),
+; carry = no contiguous run.  Long-lived zone:
+; the highest sufficient run wins (top-packed).
+pm_alloc_high:
+        ld      a, 64
+        ld      hl, pm_nblk
+        sub     (hl)
+        ld      (pm_blk), a             ; candidate start
+pm_ah_try:
+        ld      a, (pm_nblk)
+        ld      (pm_left), a
+        ld      a, (pm_blk)
+        ld      (pm_scan), a
+pm_ah_lp:
+        ld      a, (pm_left)
+        or      a
+        jr      z, pm_ah_found
+        ld      a, (pm_scan)
+        call    pm_blk_used
+        jr      nz, pm_ah_next
+        ld      a, (pm_scan)
+        inc     a
+        ld      (pm_scan), a
+        ld      a, (pm_left)
+        dec     a
+        ld      (pm_left), a
+        jr      pm_ah_lp
+pm_ah_next:
+        ld      a, (pm_blk)
+        or      a
+        jr      z, pm_ah_fail
+        dec     a
+        ld      (pm_blk), a
+        jr      pm_ah_try
+pm_ah_found:
+        ld      a, (pm_blk)
+        ld      (pm_startblk), a
+        ld      a, 1
+        call    pm_mark_run
+        or      a
+        ret
+pm_ah_fail:
+        scf
+        ret
+; pm_ent_addr: pm_ent -> pm_hdr (file head addr),
+; pm_startblk / pm_nblk from the entry
+pm_ent_addr:
+        ld      hl, (pm_ent)
+        ld      de, E_START
+        add     hl, de
+        ld      a, (hl)
+        ld      (pm_startblk), a
+        add     a, 090h
+        ld      h, a
+        ld      l, 0
+        ld      (pm_hdr), hl
+        ld      hl, (pm_ent)
+        ld      de, E_SIZE
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ; nblk = size / 256 (rounded up)
+        ld      a, e
+        or      a
+        ld      a, d
+        jr      z, pm_ea_nblk
+        inc     a
+pm_ea_nblk:
+        ld      (pm_nblk), a
+        ret
+; pm_check_proc: pm_hdr header is PROC v1.
+; Carry = not a process image.
+pm_check_proc:
+        ld      hl, (pm_hdr)
+        ld      de, sig_proc
+        ld      b, 4
+pm_cp_lp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, pm_cp_bad
+        inc     hl
+        inc     de
+        djnz    pm_cp_lp
+        ld      hl, (pm_hdr)
+        ld      de, P_VER
+        add     hl, de
+        ld      a, (hl)
+        cp      1
+        jr      nz, pm_cp_bad
+        or      a
+        ret
+pm_cp_bad:
+        scf
+        ret
+; pm_find_proc: argv name index in a -> pm_ent /
+; pm_hdr checked.  Jumps to fail paths.
+pm_find_proc:
+        call    pm_name_arg
+        jp      c, pm_usage
+        call    pm_meta_ok
+        jp      c, pm_noinit
+        call    pm_find
+        jr      nc, pm_fp_have
+        ld      hl, msg_noproc
+        jp      pm_fail
+pm_fp_have:
+        call    pm_ent_addr
+        call    pm_check_proc
+        ret     nc
+        ld      hl, msg_notproc
+        jp      pm_fail
+; ---- run ----
+pm_do_run:
+        ld      a, 2
+        call    pm_name_arg
+        jp      c, pm_usage
+        call    pm_meta_ok
+        jp      c, pm_noinit
+        call    pm_find
+        jr      c, pm_run_new
+        ld      hl, msg_exists
+        jp      pm_fail
+pm_run_new:
+        ; load SRC (argv 1) into BUF
+        ld      a, 1
+        call    pm_arg
+        jp      c, pm_usage
+        ld      a, (CUR_DRV)
+        ld      b, a
+        xor     a
+        call    pl_search
+        jr      nc, pm_run_found
+        ld      hl, msg_nosrc
+        jp      pm_fail
+pm_run_found:
+        ld      hl, (pl_f_size + 2)
+        ld      a, h
+        or      l
+        jp      nz, pm_run_big
+        ld      hl, BUF
+        ld      bc, BUF_CAP
+        call    pl_load
+        jp      c, pm_run_big
+        ld      (pm_bodysz), hl
+        ; RREL?  magic at BUF+2, version 1
+        xor     a
+        ld      (pm_bkind), a
+        ld      hl, 0
+        ld      (pm_heapoff), hl
+        ld      (pm_heapsz), hl
+        ld      hl, BUF + 2
+        ld      de, sig_rrel
+        ld      b, 4
+pm_run_sig:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, pm_run_flat
+        inc     hl
+        inc     de
+        djnz    pm_run_sig
+        ld      a, (BUF + 6)
+        cp      1
+        jr      nz, pm_run_flat
+        ld      hl, (BUF + 10)
+        ld      (pm_heapoff), hl
+        ld      hl, (BUF + 12)
+        ld      (pm_heapsz), hl
+        ld      hl, (BUF + 14)          ; image size
+        ld      a, h
+        or      l
+        jr      z, pm_run_flat
+        ld      de, (pm_bodysz)
+        or      a
+        sbc     hl, de
+        jr      z, pm_run_rrel
+        jr      c, pm_run_rrel
+        jr      pm_run_flat
+pm_run_rrel:
+        ld      hl, (BUF + 14)
+        ld      (pm_bodysz), hl
+        jr      pm_run_alloc
+pm_run_flat:
+        ld      a, 1
+        ld      (pm_bkind), a
+pm_run_alloc:
+        ; nblk = 1 header + body blocks + 1 stack
+        ld      hl, (pm_bodysz)
+        ld      a, l
+        or      a
+        ld      a, h
+        jr      z, pm_run_nb
+        inc     a
+pm_run_nb:
+        add     a, 2
+        ld      (pm_nblk), a
+        cp      64
+        jp      nc, pm_run_big
+        call    pm_empty_slot
+        jr      nc, pm_run_slot
+        ld      hl, msg_dirfull
+        jp      pm_fail
+pm_run_slot:
+        call    pm_alloc_high
+        jr      nc, pm_run_have
+        ld      hl, msg_nospace
+        jp      pm_fail
+pm_run_have:
+        ; file head address
+        ld      a, (pm_startblk)
+        add     a, 090h
+        ld      h, a
+        ld      l, 0
+        ld      (pm_hdr), hl
+        ; zero the whole allocation
+        ld      a, (pm_nblk)
+        ld      h, a
+        ld      l, 0                     ; hl = nblk*256
+        ld      b, h
+        ld      c, l
+        ld      hl, (pm_hdr)
+        push    hl
+        ld      (hl), 0
+        ld      d, h
+        ld      e, l
+        inc     de
+        dec     bc
+        ldir
+        pop     hl
+        ; header
+        ld      de, sig_proc
+        ld      b, 4
+pm_run_hsig:
+        ld      a, (de)
+        ld      (hl), a
+        inc     hl
+        inc     de
+        djnz    pm_run_hsig
+        ld      hl, (pm_hdr)
+        ld      de, P_VER
+        add     hl, de
+        ld      (hl), 1
+        inc     hl                       ; P_STATE
+        ld      (hl), 0                 ; ready
+        inc     hl                       ; P_BKIND
+        ld      a, (pm_bkind)
+        ld      (hl), a
+        inc     hl                       ; P_SHIFT
+        ld      (hl), 8
+        ld      hl, (pm_hdr)
+        ld      de, P_BODYSZ
+        add     hl, de
+        ld      de, (pm_bodysz)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl                       ; P_HEAPOFF
+        ld      de, (pm_heapoff)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl                       ; P_HEAPSZ
+        ld      de, (pm_heapsz)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl                       ; P_TOTALSZ
+        ld      a, (pm_nblk)
+        ld      d, a
+        ld      e, 0
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl                       ; P_BASE
+        ld      de, (pm_hdr)
+        inc     d                       ; body = hdr+256
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      (pm_base), de
+        ld      hl, (pm_hdr)
+        ld      de, P_NAME
+        add     hl, de
+        ex      de, hl
+        ld      hl, pm_name10
+        ld      bc, 10
+        ldir
+        ld      hl, (pm_hdr)
+        ld      de, P_STACKSZ
+        add     hl, de
+        ld      (hl), 0
+        inc     hl
+        ld      (hl), 1                  ; 256B stack
+        ; copy body to hdr+256
+        ld      hl, BUF
+        ld      de, (pm_base)
+        ld      bc, (pm_bodysz)
+        ld      a, b
+        or      c
+        jr      z, pm_run_entry
+        ldir
+pm_run_entry:
+        ; ledger entry: kind 7, flags 0, ref 0, gen 1
+        ld      hl, (pm_ent)
+        push    hl
+        ld      b, 20
+        xor     a
+pm_run_ezero:
+        ld      (hl), a
+        inc     hl
+        djnz    pm_run_ezero
+        pop     hl
+        ex      de, hl
+        ld      hl, pm_name10
+        ld      bc, 10
+        ldir
+        ld      hl, (pm_ent)
+        ld      de, E_START
+        add     hl, de
+        ld      a, (pm_startblk)
+        ld      (hl), a
+        inc     hl
+        ld      (hl), 0
+        inc     hl                       ; E_SIZE
+        ld      a, (pm_nblk)
+        ld      (hl), 0
+        inc     hl
+        ld      (hl), a
+        inc     hl                       ; E_FLAGS = 0
+        inc     hl                       ; E_KIND
+        ld      (hl), 7
+        inc     hl                       ; E_REF = 0
+        inc     hl                       ; E_GEN
+        ld      (hl), 1
+        inc     hl                       ; E_LOAD
+        ld      de, (pm_base)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ; initial saved state: PC=body, SP=stack top-2
+        ; with the exit trampoline planted there
+        ld      hl, (pm_base)
+        ld      (pm_sav_pc), hl
+        ld      a, (pm_nblk)
+        ld      h, a
+        ld      l, 0
+        ld      de, (pm_hdr)
+        add     hl, de                  ; alloc end
+        dec     hl
+        dec     hl
+        ld      (pm_sav_sp), hl
+        ld      de, pm_exit_handler
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        xor     a
+        ld      hl, pm_sav_af
+        ld      b, 16                    ; af..hl2 temps
+pm_run_ztemps:
+        ld      (hl), a
+        inc     hl
+        djnz    pm_run_ztemps
+        ld      hl, 0
+        ld      (pm_sav_ix), hl
+        ld      (pm_sav_iy), hl
+        jp      pm_launch
+pm_run_big:
+        ld      hl, msg_big
+        jp      pm_fail
+; ---- resume ----
+pm_do_resume:
+        ld      a, 1
+        call    pm_find_proc
+        ; state must be suspended (2) or ready (0)
+        ld      hl, (pm_hdr)
+        ld      de, P_STATE
+        add     hl, de
+        ld      a, (hl)
+        cp      2
+        jr      z, pm_res_ok
+        or      a
+        jr      z, pm_res_ok
+        ld      hl, msg_state
+        jp      pm_fail
+pm_res_ok:
+        ; kind back to 7 (swapin leaves kind 0)
+        ld      hl, (pm_ent)
+        ld      de, E_KIND
+        add     hl, de
+        ld      (hl), 7
+        ; load saved state into temps
+        ld      hl, (pm_hdr)
+        ld      de, P_PC
+        add     hl, de
+        ld      de, pm_sav_pc
+        ld      bc, 24                   ; pc..hl2
+        ldir
+        ; rebase if the file moved (swapin elsewhere):
+        ; PC/SP/IX/IY follow the body; stack contents
+        ; (return addresses) do not, see the manual.
+        ld      hl, (pm_hdr)
+        ld      de, P_BASE
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; old base
+        ld      hl, (pm_hdr)
+        inc     h                       ; new body base
+        ld      (pm_base), hl
+        or      a
+        sbc     hl, de                  ; delta
+        ld      a, h
+        or      l
+        jr      z, pm_res_vec
+        ld      (pm_delta), hl
+        ld      hl, (pm_sav_pc)
+        ld      de, (pm_delta)
+        add     hl, de
+        ld      (pm_sav_pc), hl
+        ld      hl, (pm_sav_sp)
+        ld      de, (pm_delta)
+        add     hl, de
+        ld      (pm_sav_sp), hl
+        ld      hl, (pm_sav_ix)
+        ld      a, h
+        or      l
+        jr      z, pm_res_iy
+        ld      de, (pm_delta)
+        add     hl, de
+        ld      (pm_sav_ix), hl
+pm_res_iy:
+        ld      hl, (pm_sav_iy)
+        ld      a, h
+        or      l
+        jr      z, pm_res_base
+        ld      de, (pm_delta)
+        add     hl, de
+        ld      (pm_sav_iy), hl
+pm_res_base:
+        ld      hl, (pm_hdr)
+        ld      de, P_BASE
+        add     hl, de
+        ld      de, (pm_base)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      hl, (pm_ent)
+        ld      de, E_LOAD
+        add     hl, de
+        ld      de, (pm_base)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+pm_res_vec:
+        ; restore RST 18H vector + base cell if saved
+        ld      hl, (pm_hdr)
+        ld      de, P_VEC
+        add     hl, de
+        ld      a, (hl)
+        or      a
+        jr      z, pm_launch
+        ld      de, 00018h
+        ld      bc, 3
+        ldir
+        ld      hl, (pm_hdr)
+        ld      de, P_BASECELL
+        add     hl, de
+        ld      de, 0001bh
+        ld      bc, 2
+        ldir
+        jp      pm_launch
+; pm_launch: pm_hdr/pm_ent set, pm_sav_* loaded.
+; Marks running, holds a reference, switches stack.
+pm_launch:
+        ld      hl, (pm_hdr)
+        ld      (pm_cur), hl
+        ld      de, P_STATE
+        add     hl, de
+        ld      (hl), 1                 ; running
+        ld      hl, (pm_ent)
+        ld      de, E_REF
+        add     hl, de
+        inc     (hl)
+        ld      hl, (pm_ent)
+        ld      de, E_GEN
+        add     hl, de
+        inc     (hl)
+        ld      (pm_mgr_sp), sp
+        ld      hl, pm_after
+        ld      (pm_mgr_cont), hl
+        ; child stack + saved PC
+        ld      sp, (pm_sav_sp)
+        ld      hl, (pm_sav_pc)
+        push    hl
+        ; shadow set
+        exx
+        ld      bc, (pm_sav_bc2)
+        ld      de, (pm_sav_de2)
+        ld      hl, (pm_sav_hl2)
+        exx
+        ex      af, af'
+        ld      hl, (pm_sav_af2)
+        push    hl
+        pop     af
+        ex      af, af'
+        ; main set
+        ld      bc, (pm_sav_bc)
+        ld      de, (pm_sav_de)
+        ld      ix, (pm_sav_ix)
+        ld      iy, (pm_sav_iy)
+        ld      hl, (pm_sav_af)
+        push    hl
+        pop     af
+        ld      hl, (pm_sav_hl)
+        ret                             ; into the child
+pm_after:
+        ld      a, (pm_code)
+        jp      pm_exit
+; ---- yield vector (4003H) ----
+; Child calls here to checkpoint: registers, PC, SP
+; and the RST 18H vector go into the PROC header,
+; state becomes suspended, control returns to the
+; shell through the manager continuation.
+pm_yield:
+        push    af
+        push    bc
+        push    de
+        push    hl
+        push    ix
+        push    iy
+        exx
+        push    bc
+        push    de
+        push    hl
+        exx
+        ex      af, af'
+        push    af
+        ex      af, af'
+        pop     hl
+        ld      (pm_sav_af2), hl
+        pop     hl
+        ld      (pm_sav_hl2), hl
+        pop     hl
+        ld      (pm_sav_de2), hl
+        pop     hl
+        ld      (pm_sav_bc2), hl
+        pop     hl
+        ld      (pm_sav_iy), hl
+        pop     hl
+        ld      (pm_sav_ix), hl
+        pop     hl
+        ld      (pm_sav_hl), hl
+        pop     hl
+        ld      (pm_sav_de), hl
+        pop     hl
+        ld      (pm_sav_bc), hl
+        pop     hl
+        ld      (pm_sav_af), hl
+        pop     hl                      ; return PC
+        ld      (pm_sav_pc), hl
+        ld      hl, 0
+        add     hl, sp                  ; PC slot consumed;
+        ld      (pm_sav_sp), hl         ; resume pushes it back
+        ; temps -> header (PC..HL2 contiguous)
+        ld      hl, pm_sav_pc
+        ld      de, (pm_cur)
+        push    de
+        ld      hl, P_PC
+        add     hl, de
+        ex      de, hl
+        ld      hl, pm_sav_pc
+        ld      bc, 24
+        ldir
+        pop     hl                      ; header
+        push    hl
+        ld      de, P_STATE
+        add     hl, de
+        ld      (hl), 2                 ; suspended
+        pop     hl
+        push    hl
+        ld      de, P_YIELDS
+        add     hl, de
+        inc     (hl)
+        pop     hl
+        ld      de, P_VEC
+        add     hl, de
+        ex      de, hl
+        ld      hl, 00018h
+        ld      bc, 3
+        ldir
+        ld      hl, (pm_cur)
+        ld      de, P_BASECELL
+        add     hl, de
+        ex      de, hl
+        ld      hl, 0001bh
+        ld      bc, 2
+        ldir
+        call    pm_release_ref
+        xor     a
+        ld      (pm_code), a
+        ld      sp, (pm_mgr_sp)
+        ld      hl, (pm_mgr_cont)
+        jp      (hl)
+; pm_exit_handler: child RETs here when done.
+pm_exit_handler:
+        call    C_ARGADR
+        ld      de, 63
+        add     hl, de
+        ld      a, (hl)
+        ld      (pm_code), a
+        ld      hl, (pm_cur)
+        push    hl
+        ld      de, P_STATE
+        add     hl, de
+        ld      (hl), 3                 ; done
+        pop     hl
+        ld      de, P_EXIT
+        add     hl, de
+        ld      a, (pm_code)
+        ld      (hl), a
+        call    pm_release_ref
+        ld      sp, (pm_mgr_sp)
+        ld      hl, (pm_mgr_cont)
+        jp      (hl)
+; pm_release_ref: entry ref--, generation++
+pm_release_ref:
+        ld      hl, (pm_ent)
+        ld      de, E_REF
+        add     hl, de
+        ld      a, (hl)
+        or      a
+        jr      z, pm_rr_gen
+        dec     (hl)
+pm_rr_gen:
+        ld      hl, (pm_ent)
+        ld      de, E_GEN
+        add     hl, de
+        inc     (hl)
+        ret
+; ---- list / info ----
+pm_do_list:
+        call    pm_meta_ok
+        jp      c, pm_noinit
+        ld      hl, META + DIR_OFF
+        ld      (pm_scan_ent), hl
+        ld      a, DIR_CNT
+        ld      (pm_left), a
+pm_list_lp:
+        ld      a, (pm_left)
+        or      a
+        jp      z, pm_ok
+        ld      hl, (pm_scan_ent)
+        ld      a, (hl)
+        or      a
+        jr      z, pm_list_next
+        ld      de, E_KIND
+        add     hl, de
+        ld      a, (hl)
+        cp      7
+        jr      nz, pm_list_next
+        ld      hl, (pm_scan_ent)
+        ld      (pm_ent), hl
+        call    pm_ent_addr
+        call    pm_check_proc
+        jr      c, pm_list_next
+        call    pm_print_proc_line
+pm_list_next:
+        ld      hl, (pm_scan_ent)
+        ld      de, 20
+        add     hl, de
+        ld      (pm_scan_ent), hl
+        ld      a, (pm_left)
+        dec     a
+        ld      (pm_left), a
+        jr      pm_list_lp
+pm_do_info:
+        ld      a, 1
+        call    pm_find_proc
+        call    pm_print_proc_line
+        ; second line: pc/sp/heap/yields
+        ld      hl, msg_pc
+        call    C_PRTMSG
+        ld      hl, (pm_hdr)
+        ld      de, P_PC
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        call    pm_print_hex16
+        ld      hl, msg_sp
+        call    C_PRTMSG
+        ld      hl, (pm_hdr)
+        ld      de, P_SP
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        call    pm_print_hex16
+        ld      hl, msg_heap
+        call    C_PRTMSG
+        ld      hl, (pm_hdr)
+        ld      de, P_HEAPOFF
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        ld      de, 256                  ; file offset
+        add     hl, de
+        call    pm_print_dec
+        ld      hl, msg_yields
+        call    C_PRTMSG
+        ld      hl, (pm_hdr)
+        ld      de, P_YIELDS
+        add     hl, de
+        ld      a, (hl)
+        call    pm_print_dec_a
+        call    C_CRLF
+        jp      pm_ok
+; pm_print_proc_line: NAME STATE SIZE
+pm_print_proc_line:
+        ld      hl, (pm_ent)
+        ld      b, 10
+        call    pm_print_name
+        ld      a, ' '
+        call    C_CONOUT
+        ld      hl, (pm_hdr)
+        ld      de, P_STATE
+        add     hl, de
+        ld      a, (hl)
+        cp      4
+        jr      c, pm_ppl_state
+        xor     a
+pm_ppl_state:
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, state_tab
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        call    C_PRTMSG
+        ld      a, ' '
+        call    C_CONOUT
+        ld      hl, (pm_ent)
+        ld      de, E_SIZE
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        call    pm_print_dec
+        call    C_CRLF
+        ret
+; ---- kill ----
+pm_do_kill:
+        ld      a, 1
+        call    pm_find_proc
+        ld      hl, (pm_ent)
+        ld      de, E_REF
+        add     hl, de
+        ld      a, (hl)
+        or      a
+        jr      z, pm_kill_go
+        ld      hl, msg_busy
+        jp      pm_fail
+pm_kill_go:
+        xor     a
+        call    pm_mark_run             ; free blocks
+        ld      hl, (pm_hdr)
+        ld      (hl), 0                 ; magic gone
+        ld      hl, (pm_ent)
+        ld      (hl), 0                 ; name unlinked
+        jp      pm_ok
+; ---- peek / poke (stopped-process debugger) ----
+pm_do_peek:
+        ld      a, 1
+        call    pm_find_proc
+        call    pm_offset_arg
+        ld      hl, (pm_hdr)
+        ld      de, (pm_offset)
+        add     hl, de
+        ld      a, (hl)
+        call    pm_print_hex8
+        call    C_CRLF
+        jp      pm_ok
+pm_do_poke:
+        ld      a, 1
+        call    pm_find_proc
+        call    pm_offset_arg
+        ld      a, 3
+        call    pm_arg
+        jp      c, pm_usage
+        call    pm_parse_dec
+        jp      c, pm_usage
+        ld      a, h
+        or      a
+        jp      nz, pm_usage
+        ld      a, l
+        ld      (pm_value), a
+        ld      hl, (pm_hdr)
+        ld      de, (pm_offset)
+        add     hl, de
+        ld      a, (pm_value)
+        ld      (hl), a
+        jp      pm_ok
+; pm_offset_arg: argv 2 decimal, < total size
+pm_offset_arg:
+        ld      a, 2
+        call    pm_arg
+        jp      c, pm_usage
+        call    pm_parse_dec
+        jp      c, pm_usage
+        ld      (pm_offset), hl
+        push    hl
+        ld      hl, (pm_hdr)
+        ld      de, P_TOTALSZ
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        pop     hl                      ; offset
+        or      a
+        sbc     hl, de
+        ret     c
+        ld      hl, msg_offset
+        jp      pm_fail
+; ---- print helpers ----
+pm_print_name:
+        ld      a, (hl)
+        cp      ' '
+        ret     z
+        or      a
+        ret     z
+        push    hl
+        push    bc
+        call    C_CONOUT
+        pop     bc
+        pop     hl
+        inc     hl
+        djnz    pm_print_name
+        ret
+pm_print_dec_a:
+        ld      l, a
+        ld      h, 0
+pm_print_dec:
+        xor     a
+        ld      (pm_started), a
+        ld      de, 10000
+        call    pm_dec_digit
+        ld      de, 1000
+        call    pm_dec_digit
+        ld      de, 100
+        call    pm_dec_digit
+        ld      de, 10
+        call    pm_dec_digit
+        ld      a, l
+        add     a, '0'
+        jp      C_CONOUT
+pm_dec_digit:
+        ld      b, 0
+pm_dd_lp:
+        or      a
+        sbc     hl, de
+        jr      c, pm_dd_done
+        inc     b
+        jr      pm_dd_lp
+pm_dd_done:
+        add     hl, de
+        ld      a, b
+        or      a
+        jr      nz, pm_dd_show
+        ld      a, (pm_started)
+        or      a
+        ret     z
+        xor     a
+pm_dd_show:
+        ld      b, a
+        ld      a, 1
+        ld      (pm_started), a
+        ld      a, b
+        add     a, '0'
+        push    hl
+        push    de
+        call    C_CONOUT
+        pop     de
+        pop     hl
+        ret
+pm_print_hex16:
+        ld      a, h
+        push    hl
+        call    pm_print_hex8
+        pop     hl
+        ld      a, l
+pm_print_hex8:
+        push    af
+        rrca
+        rrca
+        rrca
+        rrca
+        call    pm_hex_nib
+        pop     af
+pm_hex_nib:
+        and     0fh
+        cp      10
+        jr      c, pm_hex_num
+        add     a, 'A' - 10
+        jr      pm_hex_out
+pm_hex_num:
+        add     a, '0'
+pm_hex_out:
+        jp      C_CONOUT
+; ---- data ----
+sig_ddmm:       db      "DDMM"
+sig_proc:       db      "PROC"
+sig_rrel:       db      "RREL"
+cmd_run:        db      "RUN", 0
+cmd_resume:     db      "RESUME", 0
+cmd_list:       db      "LIST", 0
+cmd_info:       db      "INFO", 0
+cmd_kill:       db      "KILL", 0
+cmd_peek:       db      "PEEK", 0
+cmd_poke:       db      "POKE", 0
+msg_banner:     db      "PROCMGR 1.0 process image manager", 0
+msg_usage:      db      "PROCMGR run SRC NAME|resume NAME|list|info NAME|kill NAME|peek NAME OFF|poke NAME OFF VAL", 13, 10, 0
+msg_prefix:     db      "PROCMGR: ", 0
+msg_noinit:     db      "DDMAP NOT INITIALISED", 0
+msg_noproc:     db      "NO SUCH PROCESS", 0
+msg_notproc:    db      "NOT A PROCESS IMAGE", 0
+msg_exists:     db      "PROCESS EXISTS", 0
+msg_nosrc:      db      "SOURCE NOT FOUND", 0
+msg_big:        db      "IMAGE TOO BIG", 0
+msg_dirfull:    db      "MM0: DIRECTORY FULL", 0
+msg_nospace:    db      "NO CONTIGUOUS MM0: SPACE (SEAT RELEASE?)", 0
+msg_state:      db      "PROCESS NOT SUSPENDED", 0
+msg_busy:       db      "PROCESS REFERENCE HELD", 0
+msg_offset:     db      "OFFSET OUT OF IMAGE", 0
+msg_pc:         db      " PC ", 0
+msg_sp:         db      " SP ", 0
+msg_heap:       db      " HEAPOFF ", 0
+msg_yields:     db      " YIELDS ", 0
+state_tab:      dw      st_ready, st_running, st_susp, st_done
+st_ready:       db      "READY", 0
+st_running:     db      "RUNNING", 0
+st_susp:        db      "SUSPENDED", 0
+st_done:        db      "DONE", 0
+pm_code:        db      0
+pm_argc:        db      0
+pm_bkind:       db      0
+pm_markval:     db      0
+pm_blk:         db      0
+pm_scan:        db      0
+pm_left:        db      0
+pm_startblk:    db      0
+pm_nblk:        db      0
+pm_started:     db      0
+pm_value:       db      0
+pm_cmd:         dw      0
+pm_ent:         dw      0
+pm_scan_ent:    dw      0
+pm_hdr:         dw      0
+pm_cur:         dw      0
+pm_base:        dw      0
+pm_bodysz:      dw      0
+pm_heapoff:     dw      0
+pm_heapsz:      dw      0
+pm_offset:      dw      0
+pm_delta:       dw      0
+pm_mgr_sp:      dw      0
+pm_mgr_cont:    dw      0
+; saved-state temps, header order PC..HL2
+pm_sav_pc:      dw      0
+pm_sav_sp:      dw      0
+pm_sav_ix:      dw      0
+pm_sav_iy:      dw      0
+pm_sav_af:      dw      0
+pm_sav_bc:      dw      0
+pm_sav_de:      dw      0
+pm_sav_hl:      dw      0
+pm_sav_af2:     dw      0
+pm_sav_bc2:     dw      0
+pm_sav_de2:     dw      0
+pm_sav_hl2:     dw      0
+pm_name10:      ds      10
+pm_end:
+        IF      pm_end > 06800h
+        .error  "procmgr exceeds source buffer"
+        ENDIF
+        end

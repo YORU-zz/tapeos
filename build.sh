@@ -539,6 +539,12 @@ PYEOF4
 # assembled at org 0 via src/rrel.inc (spec 5.9); runs
 # unmodified at any load address.
 "$PASMO" src/rreldemo.z80 build/rreldemo.bin build/rreldemo.lst
+# PROCMGR / PROCSAMP (process image file form, spec
+# 3.7.8): a process is one MM0: kind-7 file (PROC
+# header + body + heap + stack); cooperative yield
+# at 4003H checkpoints it, resume restores it.
+"$PASMO" src/procmgr.z80 build/procmgr.bin build/procmgr.lst
+"$PASMO" src/procsamp.z80 build/procsamp.bin build/procsamp.lst
 PASMO="$PASMO" python3 tools/mkreloc ddhello.z80 ddhello.inc \
     build/ddhello.bin build/ddhello.tosr
 PASMO="$PASMO" python3 tools/mkreloc ovlhello.z80 ovlhello.inc \
@@ -1554,6 +1560,8 @@ python3 tools/putfiles build/ddmap.d88 --fs1 \
     build/ddovl.ovl DDOVL 0 \
     build/fatovl.ovl FATOVL 0 \
     build/rreldemo.bin RRELDEMO 0x4000 \
+    build/procmgr.bin PROCMGR 0x4000 \
+    build/procsamp.bin PROCSAMP 0x4000 \
     build/cfio.bin .CFIO 0x9000 \
     build/cfddovl.bin .CFDDOVL 0xc600 \
     build/ddtst.bin DDTST 0x4000
