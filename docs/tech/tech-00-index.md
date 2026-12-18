@@ -22,3 +22,9 @@ TapeOS の各構成モジュールについて、実装の要点と、原作小�
 - tech-16-fs1-ver1.md — FS1 ver.1と外来形式：階層化、FSMOD差し替え、PATH／LIBPATH、CFIO並行オープンです
 - tech-17-jcon-hook.md — 日本語コンソールとフック管理：JCON、HOOKSV、JPリソースの一般化です
 - tech-18-kernel-shell.md — カーネルとシェルの概念整理：二層モデル、システムコール、KernelConfigです
+
+- tech-19-dd-mmap.md — dd-mmap：メモリをファイルとして見る根幹機能。MM0:／EM0:／GR0:／SG0:／SYS:、ゾンビ遅延解放、pin 上詰め、生存導線です
+- tech-20-execution-forms.md — 実行形式：平坦・TOSR・RREL の三つ巴、生成経路、RREL オーバーヘッド実測です
+- tech-21-overlay-process.md — オーバーレイとプロセス：OVLS／OVLMGR、プロセスイメージのファイル化と peek／poke 簡易デバッガです
+
+いきなりこの OS 環境に放り込まれた人は、まず tech-19 の「最初に踏む手順（生存導線）」から読んでください。メモリの中身が `dir` で見える、という一点が分かれば、常駐・実行・スワップの話が全部つながります。次に tech-01（シェル）と tech-12（メモリマップ）、実行形式で迷ったら tech-20、大きなプログラムの収め方と止めたプロセスの読み書きは tech-21 です。

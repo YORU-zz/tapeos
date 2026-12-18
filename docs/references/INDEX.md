@@ -12,3 +12,10 @@ TapeOS 開発・利用のための参考資料集です。
 - [IOCS および拡張 IOCS 解説](iocs.md) ― 接口の案内。
   正本は [interface-spec](../interface-spec.md)。
 - [用語集](glossary.md) ― 概念・形式・命名の早見表。
+
+- [技術解説19 dd-mmap](../tech/tech-19-dd-mmap.md) ―
+  メモリをファイルとして見る根幹機能と生存導線。
+- [技術解説20 実行形式](../tech/tech-20-execution-forms.md) ―
+  平坦・TOSR・RREL の使い分けと実測。
+- [技術解説21 オーバーレイとプロセス](../tech/tech-21-overlay-process.md) ―
+  OVLS／OVLMGR とプロセスイメージのファイル化。
