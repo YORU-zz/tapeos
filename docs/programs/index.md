@@ -34,6 +34,7 @@
 | [obase.md](obase.md) | OBASE：OUROBase 小さいデータベース（OBASE.SCM、TSCM上） |
 | [cobase.md](cobase.md) | COBASE：OUROBase 小さいデータベース C版（形式互換、2048バイト上限） |
 | [awk.md](awk.md) | AWK：TinyAWK（小さい AWK） |
+| [tiad.md](tiad.md) | TIAD：Tiny Intelligent Action Pad（スロット伝播） |
 | [tperl.md](tperl.md) | TPERL：Tiny Perl（正規表現・モジュール機構付き） |
 | [sed.md](sed.md) | SED：ストリームエディタ |
 | [grep.md](grep.md) | GREP：テキスト検索 |

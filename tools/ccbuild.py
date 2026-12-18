@@ -305,7 +305,7 @@ def main():
                "cobase", "cobase2", "m4", "m4b",
                "m4c", "m4d", "m4e", "m4f",
                "rgedit", "rgedit2", "rgedit3",
-               "rgedit4"]:
+               "rgedit4", "tiad"]:
         compile_tu(f"{SRC}/{tu}.c", f"{OBJ}/{tu}.obj")
     # ccrt full (library) and truncated (CC resident:
     # cut the CFIO/signal/exec tail, library-only)
@@ -610,7 +610,8 @@ def main():
                      ("scmsamp", "SCMSAMP"),
                      ("cobase", "COBASE"),
                      ("m4", "M4"),
-                     ("rgedit", "RGEDIT")]:
+                     ("rgedit", "RGEDIT"),
+                     ("tiad", "TIAD")]:
         # COBASE is two TUs, RGEDIT four, and
         # M4 is six (m4 + m4b..m4f): one TU hits
         # CC's relocation cap.  None of them links
@@ -624,7 +625,7 @@ def main():
             if tu == "rgedit" else \
             [f"{OBJ}/m4{c}.obj" for c in "bcdef"] \
             if tu == "m4" else []
-        crt = "ccrt_m4" if tu == "m4" else "ccrt"
+        crt = "ccrt_m4" if tu in ("m4", "tiad") else "ccrt"
         run([sys.executable, TLINK, "--out",
              f"{OUT}/{name}", "--map",
              f"{OUT}/{tu}.map", "--base", "0x4000",
@@ -644,7 +645,7 @@ def main():
                      os.path.join(OUT, "MATHLIB2.A")])
         tool_sizes[name] = os.path.getsize(
             f"{OUT}/{name}")
-        if tu in ("m4", "rgedit"):
+        if tu in ("m4", "rgedit", "tiad"):
             # The image must end below the CFIO
             # pool seat: loading .CFIO at 0x9000
             # would overwrite anything past it.

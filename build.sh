@@ -1865,6 +1865,8 @@ python3 tools/putfiles build/cc3.d88 --fs1 \
     build/cc/CCAT CCAT 0x4000 \
     build/cc/CWC CWC 0x4000 \
     build/cc/CGREP CGREP 0x4000 \
+    build/cc/TIAD TIAD 0x4000 \
+    src/SAMPLEPAD SAMPLEPAD 0 \
     build/tlink.bin TLINK 0x4000 \
     build/sar.bin SAR 0x4000 \
     build/tmake.bin TMAKE 0x4000 \

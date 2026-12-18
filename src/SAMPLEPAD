@@ -1,0 +1,6 @@
+; TIAD sample pad file
+PRICE = 100
+TAX := PRICE * 10 / 100
+TOTAL := PRICE + TAX
+MSG ~= Total is {TOTAL} yen (tax {TAX})
+@TOTAL total changed to {TOTAL}
