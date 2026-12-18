@@ -1,0 +1,318 @@
+; cfio-t1.z80 - .CFT1OVL: FS1T tape stream overlay
+; for CFIO version 7 (spec 3.7.7/4.7), loaded by the
+; CFIO stub into FATBUF (0xC600) via FS_LOAD and kept
+; in the per-handle context area, like .CFDDOVL (the
+; two reload each other by magic).  Entry table:
+; open / refill / flush / close / query, magic at +15.
+;
+; The device is MT0 (alias FS1T): the FS1T container
+; as a raw 256-byte record stream, total blocks x 16
+; records, sequential only.  A consumer-supplied
+; 4096-byte stage buffer (cf_ctl 6) holds one tape
+; block; without it opens fail with error 4, because
+; the CFIO seat has no 4 KiB to spare and silently
+; borrowing consumer memory would corrupt programs.
+; Read opens rewind and verify block 0 (header + CRC)
+; before succeeding.  Write opens erase the medium
+; from block 0, so they need the one-shot arm with
+; the total block count (cf_ctl 7) on top of the
+; stage; the arm is consumed by the open, excess
+; writes fail, and close zero-pads to the armed
+; total.  In-place rewrite stays with FS1T put.
+; One tape handle at a time (one deck, one stage).
+; Per-handle state in cf_name10: [0] id, [1] record
+; in block, [2..3] block, [4..5] total blocks.
+        org     0c600h
+        jp      cf_t1_open
+        jp      cf_t1_refill
+        jp      cf_t1_flush
+        jp      cf_t1_close
+        jp      cf_t1_query
+        db      "CFT1"
+IOCS_BASE       equ     0e400h
+CFIO_T1         equ     1
+T1_STAGE        equ     0               ; unused: the
+T1_SCRATCH      equ     0               ; stage is dynamic
+        include "build/cfio-t1-equ.inc"
+        include "src/fs1t.inc"
+
+; cf_t1_open: cf_name10[0] = 11/12, cf_mode set.
+cf_t1_open:
+        ld      a, (cf_t1_busy)
+        or      a
+        ld      a, 4
+        jp      nz, cf_open_err
+        ld      hl, (cf_t1_stage)
+        ld      a, h
+        or      l
+        ld      a, 4
+        jp      z, cf_open_err          ; no stage buffer
+        ld      a, 7
+        ld      (cf_fkind), a
+        ld      a, 4
+        ld      (fs_mode), a
+        ld      a, (cf_mode)
+        cp      'w'
+        jr      z, cft1_wopen
+        ; read: rewind, learn total from block 0
+        call    t1_invalidate
+        xor     a
+        ld      (t1_total), a
+        ld      (t1_total + 1), a
+        ld      hl, 0
+        ld      de, (cf_t1_stage)
+        xor     a
+        call    t1_read_block
+        ld      a, 1
+        jp      c, cf_open_err
+        ld      hl, (t1_total)
+        ld      (cf_name10 + 4), hl
+        ld      hl, 0
+        ld      (cf_name10 + 2), hl     ; block 0 in stage
+        xor     a
+        ld      (cf_name10 + 1), a      ; record 0 next
+        ld      a, 1
+        ld      (cf_t1_busy), a
+        jp      cfo_ok
+cft1_wopen:
+        ld      a, (cf_t1_arm)
+        or      a
+        ld      a, 4
+        jp      z, cf_open_err          ; not armed
+        xor     a
+        ld      (cf_t1_arm), a          ; consume the arm
+        ld      hl, (cf_t1_total)
+        ld      (cf_name10 + 4), hl
+        ld      (t1_total), hl
+        ld      hl, 0
+        ld      (cf_name10 + 2), hl
+        xor     a
+        ld      (cf_name10 + 1), a
+        call    cft1_zero_stage
+        xor     a
+        call    C_TCTRL                 ; EJECT: fresh tape
+        ld      a, 1
+        ld      (cf_t1_busy), a
+        jp      cfo_ok
+
+cft1_zero_stage:
+        ld      hl, (cf_t1_stage)
+        ld      bc, 4096
+cft1_zs:
+        ld      (hl), 0
+        inc     hl
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, cft1_zs
+        ret
+
+; cf_t1_refill: next record into cf_buf, carry = EOF.
+cf_t1_refill:
+        ld      a, (cf_name10 + 1)
+        cp      16
+        jr      c, cft1_serve
+        ; next block
+        ld      hl, (cf_name10 + 2)
+        inc     hl
+        ld      (cf_name10 + 2), hl
+        ld      de, (cf_name10 + 4)
+        or      a
+        sbc     hl, de
+        jr      nc, cft1_eof            ; block >= total
+        ld      hl, (cf_name10 + 2)
+        ld      de, (cf_t1_stage)
+        xor     a
+        call    t1_read_block
+        ret     c
+        xor     a
+        ld      (cf_name10 + 1), a
+cft1_serve:
+        ld      a, (cf_name10 + 1)
+        inc     a
+        ld      (cf_name10 + 1), a
+        dec     a
+        ld      h, a
+        ld      l, 0
+        ld      de, (cf_t1_stage)
+        add     hl, de
+        ld      de, cf_buf
+        ld      bc, 256
+        ldir
+        ld      hl, 256
+        ld      (cf_len), hl
+        ld      hl, 0
+        ld      (cf_pos), hl
+        or      a
+        ret
+cft1_eof:
+        scf
+        ret
+
+; cf_t1_flush: move the buffered record (zero-padded
+; tail) into the stage; write the block when full.
+; A partial block stays in the stage until close.
+cf_t1_flush:
+        ld      hl, (cf_wlen)
+        ld      a, h
+        or      l
+        ret     z
+        ld      hl, (cf_name10 + 2)
+        ld      de, (cf_name10 + 4)
+        or      a
+        sbc     hl, de
+        jr      nc, cft1_full           ; beyond armed total
+        ld      hl, cf_buf
+        ld      de, (cf_wlen)
+        add     hl, de
+        xor     a
+cft1_pad:
+        ld      (hl), a
+        inc     l
+        jr      nz, cft1_pad
+        ld      a, (cf_name10 + 1)
+        ld      h, a
+        ld      l, 0
+        ld      de, (cf_t1_stage)
+        add     hl, de
+        ex      de, hl
+        ld      hl, cf_buf
+        ld      bc, 256
+        ldir
+        ld      hl, 0
+        ld      (cf_wlen), hl
+        ld      a, (cf_name10 + 1)
+        inc     a
+        ld      (cf_name10 + 1), a
+        cp      16
+        ret     c
+        xor     a
+        ld      (cf_name10 + 1), a
+        ld      hl, (cf_name10 + 2)
+        ld      de, (cf_t1_stage)
+        call    t1_write_block
+        ret     c
+        ld      hl, (cf_name10 + 2)
+        inc     hl
+        ld      (cf_name10 + 2), hl
+        call    cft1_zero_stage
+        or      a
+        ret
+cft1_full:
+        scf
+        ret
+
+; cf_t1_close: write close pads to the armed total.
+cf_t1_close:
+        call    cf_t1_flush
+        jp      c, cft1_cerr
+cft1_padblk:
+        ld      hl, (cf_name10 + 2)
+        ld      de, (cf_name10 + 4)
+        or      a
+        sbc     hl, de
+        jr      nc, cft1_cdone
+        ld      a, (cf_name10 + 1)
+        or      a
+        jr      z, cft1_wblk
+        xor     a
+        ld      (cf_name10 + 1), a
+cft1_wblk:
+        ld      hl, (cf_name10 + 2)
+        ld      de, (cf_t1_stage)
+        call    t1_write_block
+        jr      c, cft1_cerr
+        ld      hl, (cf_name10 + 2)
+        inc     hl
+        ld      (cf_name10 + 2), hl
+        call    cft1_zero_stage
+        jr      cft1_padblk
+cft1_cdone:
+        xor     a
+        ld      (cf_t1_busy), a
+        jp      cfc_ok
+cft1_cerr:
+        xor     a
+        ld      (cf_t1_busy), a
+        jp      cfc_err2
+
+; cf_t1_query: fill the 32-byte descriptor at
+; (cf_t1_qbuf).  Rewinds and reads block 0's header
+; only; the deck is left before its data block, so a
+; following open rewinds again.  Refused while a
+; tape handle is open.  -> HL = buffer / 0, carry.
+cf_t1_query:
+        ld      a, (cf_t1_busy)
+        or      a
+        ld      a, 7
+        jp      nz, cf_err
+        call    t1_invalidate
+        call    t1_rew
+        ld      hl, t1_infobuf
+        call    C_TINF
+        ld      a, 1
+        jp      c, cf_err
+        call    t1_check_info
+        ld      a, 2
+        jp      c, cf_err
+        ld      hl, (t1_infobuf + 24)
+        ld      a, h
+        or      l
+        ld      a, 2
+        jp      nz, cf_err              ; not block 0
+        ld      hl, (cf_t1_qbuf)
+        ld      de, cft1_desc
+        ex      de, hl
+        ld      bc, 32
+        ldir                            ; template
+        ld      hl, (cf_t1_qbuf)
+        push    hl
+        ld      de, 10
+        add     hl, de
+        ld      de, (t1_infobuf + 26)   ; total blocks
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl                      ; +12 total records
+        ex      de, hl                  ; hl = total blocks
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; x16
+        ex      de, hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        pop     hl
+        push    hl
+        ld      de, 5
+        add     hl, de                  ; flags byte
+        ld      a, 4                    ; write stream
+        ld      de, (cf_t1_stage)
+        ld      b, a
+        ld      a, d
+        or      e
+        ld      a, b
+        jr      z, cft1_qarm
+        or      1                       ; stage set
+cft1_qarm:
+        ld      d, a
+        ld      a, (cf_t1_arm)
+        or      a
+        ld      a, d
+        jr      z, cft1_qflags
+        or      2                       ; write armed
+cft1_qflags:
+        ld      (hl), a
+        pop     hl
+        or      a
+        ret
+; descriptor template: "MT0",0 ver flags blk rec
+; total-blk total-rec(4) "FS1T    " reserved(8)
+cft1_desc:
+        db      "MT0", 0, 1, 0
+        dw      4096, 256, 0
+        dw      0, 0
+        db      "FS1T    "
+        ds      8, 0
+        end

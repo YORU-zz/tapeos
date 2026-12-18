@@ -21,6 +21,10 @@
 ;      read continues where it left off
 ;   +11 detect while open returns the medium kind
 ;      and does not disturb the open read
+;   +14 tape device refusals (no deck access):
+;      /DEV/MT0 read without a stage buffer and
+;      write without the arm fail with error 4,
+;      bare MT0: likewise, /DEV/TAPE is unknown
 ; Prints CFIOTST PASS / FAIL and leaves an evidence
 ; block at 0xE680: "CFVT", version, fail count,
 ; then one pass flag per group, +12 the last CFIO
@@ -95,6 +99,11 @@ g5f:
         ld      a, 1
         ld      (STATUS + 11), a
 g6f:
+        call    t_tape
+        jr      c, g7f
+        ld      a, 1
+        ld      (STATUS + 14), a
+g7f:
         call    t_cleanup
         ld      a, (CFIO_BASE + 3)
         ld      (STATUS + 12), a
@@ -110,6 +119,11 @@ fin_l:
 fin_n:
         inc     hl
         djnz    fin_l
+        ld      a, (STATUS + 14)
+        or      a
+        jr      nz, fin_tapeok
+        inc     c
+fin_tapeok:
         ld      a, c
         ld      (STATUS + 5), a
         or      a
@@ -527,6 +541,66 @@ t_detect:
         jp      nz, tl_bad
         jp      t_close_cur
 
+; group 7: tape device refusals (spec 3.7.7).  None
+; of these may touch the deck: the stage/arm checks
+; run before any tape IOCS in the overlay.
+t_tape:
+        ld      a, (CFIO_BASE + 2)
+        cp      7
+        jp      c, tl_bad               ; need version 7
+        xor     a
+        ld      h, a
+        ld      l, a
+        ld      a, 6                    ; stage = none
+        call    CFIO_BASE + 22
+        ret     c
+        ld      de, 0
+        ld      a, 7                    ; disarm
+        call    CFIO_BASE + 22
+        ret     c
+        ld      hl, name_mt0
+        ld      a, 'r'
+        call    t_open
+        jr      nc, tt_bad              ; must refuse
+        ld      a, (CFIO_BASE + 3)
+        cp      4
+        jr      nz, tt_bad              ; no stage = error 4
+        ld      hl, name_mt0bare
+        ld      a, 'r'
+        call    t_open
+        jr      nc, tt_bad
+        ld      a, (CFIO_BASE + 3)
+        cp      4
+        jr      nz, tt_bad
+        ld      hl, name_fs1t
+        ld      a, 'w'
+        call    t_open
+        jr      nc, tt_bad               ; no stage/arm
+        ld      hl, t_ws                 ; stage = workspace
+        ld      a, 6
+        call    CFIO_BASE + 22
+        ret     c
+        ld      hl, name_mt0
+        ld      a, 'w'
+        call    t_open
+        jr      nc, tt_bad               ; stage but no arm
+        ld      a, (CFIO_BASE + 3)
+        cp      4
+        jr      nz, tt_bad
+        ld      hl, name_tape
+        ld      a, 'r'
+        call    t_open
+        jr      nc, tt_bad               ; unknown device
+        xor     a
+        ld      h, a
+        ld      l, a
+        ld      a, 6                    ; clear stage
+        call    CFIO_BASE + 22
+        ret
+tt_bad:
+        scf
+        ret
+
 ; close anything left open; back to cap 1
 t_cleanup:
         ld      b, 1
@@ -719,6 +793,14 @@ name_t3:
         db      "CFIOT3.TXT", 0
 name_no:
         db      "CFIONOPE.TXT", 0
+name_mt0:
+        db      "/DEV/MT0", 0
+name_mt0bare:
+        db      "MT0:", 0
+name_fs1t:
+        db      "/DEV/FS1T", 0
+name_tape:
+        db      "/DEV/TAPE", 0
 t_h1:
         db      0
 t_h2:

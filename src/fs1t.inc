@@ -352,6 +352,7 @@ t1d_lp:
         add     hl, de
         ret
 
+        IF      NOT DEFINED CFIO_T1
 ; t1_rewrite_block: hl = block, de = source (not
 ; T1_SCRATCH).  Seek to the block start and overwrite it in
 ; place; neighbouring blocks are not touched.  On a real
@@ -432,6 +433,7 @@ t1rr_fail:
         scf
         ret
 
+        ENDIF
 t1_name:        db      "FS1T"
 t1_infobuf:     ds      34
 t1_pos:         dw      0ffffh
