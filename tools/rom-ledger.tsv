@@ -34,3 +34,4 @@ images/tools.d88	f0e5c9786d3046f8765517d18688d63f010ff8b1d581e3e103ea5d4522ff6e8
 images/tperl.d88	a40ca7e969ab46b24907f31b0c5d1292fc2b5ef7bc1151e07ddd46990819dba9	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny Perl 専用盤、HELLO.PL／GREET.PM 入り）	MIT	自家生成
 images/ddmap.d88	454475c9167ea9626212c957598f4b16417747fd4af4c5f520b1464858710e6d	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（dd-mmap 展示盤。DDMAP／DDHELLO／OVLMGR／DDOVL／FATOVL／RRELDEMO／PROCMGR／PROCSAMP／PATHRUN／.CFIO／.CFDDOVL／DDTST 入り）	MIT	自家生成
 images/tpython.d88	b1c1f2acbebd0665a67f2e672f16e99bf4c9743402d86e123ce1a1abde44a7a5	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny Python 専用盤、HELLO.PY 入り）	MIT	自家生成
+images/tpjs.d88	96cea5fc2545bfd38de62782cbd6e52065bc5c45f840e3484388823e2f0a4b66	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny PocketJS 専用盤、HELLO.JS 入り）	MIT	自家生成

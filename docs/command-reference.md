@@ -333,6 +333,11 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 - `r tpython` → `g 4000 SCRIPT.PY [ARGS...]`（`-V` でバナーのみ、`-c` 一行実行）。Python の核（int/str/list/bool/None、インデントブロック、if/elif/else、while、for-in、def/return と再帰、global、import sys の sys.argv/sys.exit、組み込み関数と文字列・リストメソッド、添字・スライス）を持つ互換サブセットで、整数のみ（`/` は床除算）。引数形式ではスクリプトの出力以外は表示しません。スクリプト上限 3,840 バイト。収録は専用盤 `images/tpython.d88`（サンプル HELLO.PY 入り）です。
 - 詳細：[programs/tpython.md](programs/tpython.md)、言語仕様：[lang-tinypython.md](lang-tinypython.md)
 
+### TPJS：Tiny PocketJS
+
+- `r tpjs` → `g 4000 SCRIPT.JS [ARGS...]`（`-V` でバナーのみ、`-c` 一行実行）。JavaScript の核（整数/文字列/配列/真偽値、let/const/var、if/else、while、for、for-of、function/return と再帰、console.log、Math、配列・文字列メソッド）を持つ互換サブセットで、整数のみ（`/` は切り捨て除算）。引数形式ではスクリプトの出力以外は表示しません。スクリプト上限 2,560 バイト。収録は専用盤 `images/tpjs.d88`（サンプル HELLO.JS 入り）です。
+- 詳細：[programs/tpjs.md](programs/tpjs.md)、言語仕様：[lang-tinypocketjs.md](lang-tinypocketjs.md)
+
 ### TIAD：Tiny Intelligent Action Pad
 
 - `TIAD FILE` で全パッド一覧、`TIAD FILE get NAME` で1件、`TIAD FILE set NAME VALUE ...` で値パッドを変更してスロット伝播させ、変わったパッドとアクションを印字します（`-V` でバナーのみ）。テキスト部品をスロット参照で接続し更新が伝播するデータフロー環境で、収録は CC 第3盤 `images/cc3.d88`（SAMPLEPAD 入り）です。

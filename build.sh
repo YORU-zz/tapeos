@@ -232,6 +232,9 @@
 #   tpython.d88       bootable shell disk with TPYTHON
 #                     (Tiny Python) and the HELLO.PY
 #                     sample (cc3.d88 is full)
+#   tpjs.d88          bootable shell disk with TPJS
+#                     (Tiny PocketJS) and the HELLO.JS
+#                     sample
 #   yahbi.d88         one-load YAHBI (Hu-BASIC interpreter) package:
 #                     boots straight to the BASIC prompt, with
 #                     SCMCORE and the FIB / GUESS samples
@@ -1942,6 +1945,28 @@ python3 tools/putfiles build/tpython.d88 --fs1 \
     build/cfio.bin .CFIO 0x9000 \
     build/cc/TPYTHON TPYTHON 0x4000 \
     src/HELLO.PY HELLO.PY 0 \
+    build/dir.bin DIR 0x4000 \
+    build/echo.bin ECHO 0x4000 \
+    build/true.bin TRUE 0x4000 \
+    build/false.bin FALSE 0x4000
+# TPJS disk: shell + TPJS + HELLO.JS sample.
+# Script reading uses the legacy FS services, so
+# no .CFIO is needed for TPJS itself; the shell
+# set matches tpython.d88.
+python3 tools/mkd88 build/bootstub.bin build/tpjs.d88 0x2000 0x2000 full tp=1c
+python3 tools/putfiles build/tpjs.d88 --fs1 \
+    build/tapeos-x1.tosr .TOSBODY 0x2000 \
+    build/shell-front.bin .SHELL 0x4000 \
+    build/gtledit-x1.bin .GTLEDIT 0xe180 \
+    build/dbgovl.bin .DBGOVL 0xefa0 \
+    build/fsmven.bin .FSMVEN 0xefa0 \
+    build/fs2mod.bin .FS2MOD 0xd000 \
+    build/fs2utl.bin .FS2UTL 0xd000 \
+    build/epool.bin .EPOOL 0xd000 \
+    build/histmod.bin .HISTMOD 0x9000 \
+    build/cfio.bin .CFIO 0x9000 \
+    build/cc/TPJS TPJS 0x4000 \
+    src/HELLO.JS HELLO.JS 0 \
     build/dir.bin DIR 0x4000 \
     build/echo.bin ECHO 0x4000 \
     build/true.bin TRUE 0x4000 \

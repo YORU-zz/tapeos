@@ -308,7 +308,9 @@ def main():
                "rgedit4", "tiad", "tpython",
                "tpython2", "tpython3",
                "tpython4", "tpython5",
-               "tpython6"]:
+               "tpython6", "tpjs",
+               "tpjs2", "tpjs3", "tpjs4",
+               "tpjs5", "tpjs6"]:
         compile_tu(f"{SRC}/{tu}.c", f"{OBJ}/{tu}.obj")
     # ccrt full (library) and truncated (CC resident:
     # cut the CFIO/signal/exec tail, library-only)
@@ -615,7 +617,8 @@ def main():
                      ("m4", "M4"),
                      ("rgedit", "RGEDIT"),
                      ("tiad", "TIAD"),
-                     ("tpython", "TPYTHON")]:
+                     ("tpython", "TPYTHON"),
+                     ("tpjs", "TPJS")]:
         # COBASE is two TUs, RGEDIT four, and
         # M4 is six (m4 + m4b..m4f): one TU hits
         # CC's relocation cap.  None of them links
@@ -630,9 +633,11 @@ def main():
             [f"{OBJ}/m4{c}.obj" for c in "bcdef"] \
             if tu == "m4" else \
             [f"{OBJ}/tpython{c}.obj" for c in "23456"] \
-            if tu == "tpython" else []
+            if tu == "tpython" else \
+            [f"{OBJ}/tpjs{c}.obj" for c in "23456"] \
+            if tu == "tpjs" else []
         crt = "ccrt_m4" if tu in ("m4", "tiad") else \
-            "ccrt_cc" if tu == "tpython" else "ccrt"
+            "ccrt_cc" if tu in ("tpython", "tpjs") else "ccrt"
         run([sys.executable, TLINK, "--out",
              f"{OUT}/{name}", "--map",
              f"{OUT}/{tu}.map", "--base", "0x4000",
@@ -652,7 +657,7 @@ def main():
                      os.path.join(OUT, "MATHLIB2.A")])
         tool_sizes[name] = os.path.getsize(
             f"{OUT}/{name}")
-        if tu == "tpython":
+        if tu in ("tpython", "tpjs"):
             # No .CFIO: script reading uses the
             # legacy FS services, so the image
             # may span the program seat.
