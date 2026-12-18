@@ -308,7 +308,14 @@ def main():
                "rgedit4", "tiad", "tpython",
                "tpython2", "tpython3",
                "tpython4", "tpython5",
-               "tpython6", "tpjs",
+               "tpython6", "tpjs", "tash", "tash2", "tash3",
+               "tash4", "tash5", "tash6",
+               "tash7", "tash8", "tash9",
+               "tash10", "tash11", "tash12",
+               "tash13", "tash14", "tash15",
+               "tash16", "tash17", "tash18",
+               "tash19",
+               "tashglob", "tashovl",
                "tpjs2", "tpjs3", "tpjs4",
                "tpjs5", "tpjs6"]:
         compile_tu(f"{SRC}/{tu}.c", f"{OBJ}/{tu}.obj")
@@ -635,7 +642,8 @@ def main():
             [f"{OBJ}/tpython{c}.obj" for c in "23456"] \
             if tu == "tpython" else \
             [f"{OBJ}/tpjs{c}.obj" for c in "23456"] \
-            if tu == "tpjs" else []
+            if tu == "tpjs" else \
+[]
         crt = "ccrt_m4" if tu in ("m4", "tiad") else \
             "ccrt_cc" if tu in ("tpython", "tpjs") else "ccrt"
         run([sys.executable, TLINK, "--out",
@@ -928,6 +936,217 @@ def main():
           (tp_resident_end - 0x4000, tp_resident_end,
            len(tp_groups), max(tp_group_sizes),
            4608))
+
+    # TASH (Tiny ash): resident (ccrt + globals +
+    # overlay init + manager + stubs) below the arena
+    # below the overlay seat, shell TUs in overlays at the
+    # same 0xC000 seat as CC.  Grouping is greedy by
+    # call locality (seed = largest remaining TU, then
+    # the TU with most references to/from the group
+    # that still fits the seat cap).
+    ta_tus = ["tash2", "tash3", "tash4",
+              "tash5", "tash7", "tash8", "tash9",
+              "tash10", "tash11", "tash12",
+              "tash13", "tash14", "tash15",
+              "tash16", "tash17", "tash18",
+              "tash19"]
+    pass  # TASH TUs compiled with the C tools above
+    ta_objs = {tu: parse_obj(f"{OBJ}/{tu}.obj")
+               for tu in ta_tus + ["tashglob", "tash", "tash6",
+                                   "tashovl",
+                                   "ccrt_tp"]}
+    ta_owner = {}
+    for tu, (size, pub, ext) in ta_objs.items():
+        for sym in pub:
+            ta_owner[sym] = tu
+    ta_refs = {tu: set() for tu in ta_tus}
+    for tu in ta_tus:
+        for sym in ta_objs[tu][2]:
+            o = ta_owner.get(sym)
+            if o in ta_refs and o != tu:
+                ta_refs[tu].add(o)
+    ta_remaining = set(ta_tus)
+    ta_groups = []
+    while ta_remaining:
+        seed = max(ta_remaining,
+                   key=lambda t: ta_objs[t][0])
+        grp = [seed]
+        ta_remaining.remove(seed)
+        gsize = ta_objs[seed][0]
+        while True:
+            best = None
+            bestscore = -1
+            for tu in ta_remaining:
+                if gsize + ta_objs[tu][0] > 4608:
+                    continue
+                score = sum(
+                    1 for g in grp
+                    if g in ta_refs[tu]
+                    or tu in ta_refs[g])
+                score = score * 10000 + ta_objs[tu][0]
+                if score > bestscore:
+                    bestscore = score
+                    best = tu
+            if best is None:
+                break
+            grp.append(best)
+            ta_remaining.remove(best)
+            gsize += ta_objs[best][0]
+        ta_groups.append(grp)
+    ta_group_of = {}
+    for gi, grp in enumerate(ta_groups, 1):
+        for tu in grp:
+            ta_group_of[tu] = gi
+    ta_resident = ["ccrt_tp", "tashglob", "tash",
+                   "tash6",
+                   "tashovl"]
+    ta_cross = {}
+    def ta_scan(tu, mygroup):
+        for sym in ta_objs[tu][2]:
+            o = ta_owner.get(sym)
+            if o in ta_group_of and \
+                    ta_group_of[o] != mygroup:
+                ta_cross[sym] = ta_group_of[o]
+    for tu in ta_resident:
+        ta_scan(tu, 0)
+    for tu, gi in ta_group_of.items():
+        ta_scan(tu, gi)
+    ta_addr = 0x4000
+    ta_layout = {}
+    for mod in ta_resident:
+        ta_layout[mod] = ta_addr
+        ta_addr += ta_objs[mod][0]
+    ta_manager_org = ta_addr
+    ta_tmpl = open(TMPL).read()
+    ta_gen = ta_tmpl.replace(
+        "@ORG@", "0%04xh" % ta_manager_org).replace(
+        "@SEAT@", "0%04xh" % SEAT).replace(
+        "@NOVL@", str(len(ta_groups)))
+    # manager tables hold 16 overlays; TPERL needs
+    # room for up to 32
+    ta_gen = ta_gen.replace(
+        "__ovl_rec:      ds      32",
+        "__ovl_rec:      ds      64")
+    ta_gen = ta_gen.replace(
+        "__ovl_size:     ds      32",
+        "__ovl_size:     ds      64")
+    ta_gen = ta_gen.replace(
+        "__ovl_emm_addr: ds      48",
+        "__ovl_emm_addr: ds      96")
+    ta_gen = ta_gen.replace('db      "CCOV"',
+                            'db      "TAOV"')
+    ta_gen = ta_gen.replace(
+        'db      "CC: OVL LOAD FAIL"',
+        'db      "TASH: OVL LOAD FAIL"')
+    open(f"{OUT}/tashovl_gen.z80", "w").write(ta_gen)
+    run([PASMO, f"{OUT}/tashovl_gen.z80",
+         f"{OUT}/tashovl_gen.bin",
+         f"{OUT}/tashovl_gen.lst"])
+    ta_mgr_size = os.path.getsize(
+        f"{OUT}/tashovl_gen.bin")
+    ta_stub_org = ta_manager_org + ta_mgr_size
+    ta_stub_size = 8 * len(ta_cross)
+    ta_resident_end = ta_stub_org + ta_stub_size
+    assert ta_resident_end <= 0x9000, \
+        "TASH resident 0x%04x over seat" % \
+        ta_resident_end
+    mkobj(f"{OUT}/tashovl_gen.bin",
+          f"{OUT}/tashovl_gen.lst",
+          f"{OBJ}/tashovl_mgr.obj", "tashovl_mgr",
+          base=ta_manager_org, extra=mgr_syms_list)
+    ta_mgr_syms = lst_syms(f"{OUT}/tashovl_gen.lst")
+    ta_ovl_call = ta_mgr_syms["__ovl_call"]
+    ta_func_addr = {}
+    ta_group_sizes = []
+    for gi, grp in enumerate(ta_groups, 1):
+        off = SEAT
+        for tu in grp:
+            for sym, o in ta_objs[tu][1].items():
+                ta_func_addr[sym] = off + o
+            off += ta_objs[tu][0]
+        ta_group_sizes.append(off - SEAT)
+        assert off - SEAT <= 4608
+    ta_stub_names = sorted(ta_cross)
+    ta_stub_addr = {sym: ta_stub_org + 8 * i
+                    for i, sym in
+                    enumerate(ta_stub_names)}
+    with open(f"{OUT}/tpstubs.z80", "w") as f:
+        f.write("        org     0%04xh\n" %
+                ta_stub_org)
+        for sym in ta_stub_names:
+            f.write("stub_%s:\n" % sym)
+            f.write("        ld      a, %d\n" %
+                    ta_cross[sym])
+            f.write("        ld      hl, 0%04xh\n" %
+                    ta_func_addr[sym])
+            f.write("        jp      0%04xh\n" %
+                    ta_ovl_call)
+    run([PASMO, f"{OUT}/tpstubs.z80",
+         f"{OUT}/tpstubs.bin", f"{OUT}/tpstubs.lst"])
+    ta_data = open(f"{OUT}/tpstubs.bin", "rb").read()
+    ta_lines = ["TOSOBJ 1", "MODULE tpstubs",
+                "BASE 0x%04x" % ta_stub_org,
+                "SIZE %d" % len(ta_data)]
+    for i in range(0, len(ta_data), 32):
+        ta_lines.append(
+            "DATA " + ta_data[i:i+32].hex().upper())
+    for sym in ta_stub_names:
+        ta_lines.append(
+            "SYM %s %d PUB" %
+            (sym, ta_stub_addr[sym] - ta_stub_org))
+    ta_lines.append("END")
+    open(f"{OBJ}/tastubs.obj", "w").write(
+        "\n".join(ta_lines) + "\n")
+    run([sys.executable, TLINK, "--out",
+         f"{OUT}/TASH", "--map",
+         f"{OUT}/tash-resident.map", "--sym",
+         f"{OUT}/tash-resident.sym", "--base",
+         "0x4000", f"{OBJ}/ccrt_tp.obj", "--base",
+         hex(ta_layout["tashglob"]),
+         f"{OBJ}/tashglob.obj", f"{OBJ}/tash.obj",
+         f"{OBJ}/tash6.obj",
+         f"{OBJ}/tashovl.obj",
+         "--at", hex(ta_manager_org),
+         f"{OBJ}/tashovl_mgr.obj", "--at",
+         hex(ta_stub_org), f"{OBJ}/tastubs.obj"])
+    ta_res_syms = {}
+    for mod in ta_resident:
+        for sym, o in ta_objs[mod][1].items():
+            ta_res_syms[sym] = ta_layout[mod] + o
+    for sym in mgr_syms_list:
+        ta_res_syms[sym] = ta_mgr_syms[sym]
+    for gi, grp in enumerate(ta_groups, 1):
+        abs_syms = dict(ta_res_syms)
+        for sym in ta_stub_names:
+            if ta_cross[sym] != gi:
+                abs_syms[sym] = ta_stub_addr[sym]
+        for tu in grp:
+            for sym in ta_objs[tu][1]:
+                abs_syms.pop(sym, None)
+        lines = ["TOSOBJ 1", "MODULE tpabs%d" % gi,
+                 "BASE REL", "SIZE 0"]
+        for sym in sorted(abs_syms):
+            lines.append("SYM %s %d ABS" %
+                         (sym, abs_syms[sym]))
+        lines.append("END")
+        open(f"{OBJ}/tpabs{gi}.obj", "w").write(
+            "\n".join(lines) + "\n")
+        name = ".TA%s.OVL" % (
+            gi if gi < 10 else chr(ord('A') + gi - 10))
+        run([sys.executable, TLINK, "--out",
+             f"{OUT}/{name}", "--map",
+             f"{OUT}/tp-ovl{gi}.map", "--at",
+             hex(SEAT), f"{OBJ}/tpabs{gi}.obj",
+             "--base", hex(SEAT)] +
+            [f"{OBJ}/{tu}.obj" for tu in grp])
+    tool_sizes["TASH"] = os.path.getsize(
+        f"{OUT}/TPERL")
+    print("tash: resident %d (end 0x%04x), "
+          "overlays %d files, max %d/%d" %
+          (ta_resident_end - 0x4000, ta_resident_end,
+           len(ta_groups), max(ta_group_sizes),
+           4608))
+
 
     # size table + size checks (resident cap, seat cap)
     with open(f"{OUT}/cc-sizes.txt", "w") as f:

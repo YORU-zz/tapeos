@@ -338,6 +338,11 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 - `r tpjs` → `g 4000 SCRIPT.JS [ARGS...]`（`-V` でバナーのみ、`-c` 一行実行）。JavaScript の核（整数/文字列/配列/真偽値、let/const/var、if/else、while、for、for-of、function/return と再帰、console.log、Math、配列・文字列メソッド）を持つ互換サブセットで、整数のみ（`/` は切り捨て除算）。引数形式ではスクリプトの出力以外は表示しません。スクリプト上限 2,560 バイト。収録は専用盤 `images/tpjs.d88`（サンプル HELLO.JS 入り）です。
 - 詳細：[programs/tpjs.md](programs/tpjs.md)、言語仕様：[lang-tinypocketjs.md](lang-tinypocketjs.md)
 
+### TASH：Tiny ash
+
+- `r tash` → `g 4000 SCRIPT.SH [ARGS...]`（`-V` でバナーのみ、`-c CODE [NAME [ARGS...]]` 一行実行、引数なし対話形式）。POSIX sh（ash 系）の互換サブセットで、クォート・変数／算術／コマンド置換・パイプ・リダイレクト・ヒアドキュメント・if/while/until/for/case・関数・test・組み込み（echo/printf/read/eval/./set/export/shift 等）を持ちます。外部バイナリ実行とグロブは空きセルです（理由は言語仕様のマトリクス）。引数形式ではスクリプトの出力以外は表示しません。常駐 20,029 バイト＋オーバーレイ `.TA1.OVL`〜`.TA8.OVL`（席 0xC000）が起動ドライブのルートに必要です。スクリプト上限 1,024 バイト。収録は専用盤 `images/tash.d88`（サンプル HELLO.SH 入り）です。
+- 詳細：[programs/tash.md](programs/tash.md)、言語仕様：[lang-tash.md](lang-tash.md)
+
 ### TIAD：Tiny Intelligent Action Pad
 
 - `TIAD FILE` で全パッド一覧、`TIAD FILE get NAME` で1件、`TIAD FILE set NAME VALUE ...` で値パッドを変更してスロット伝播させ、変わったパッドとアクションを印字します（`-V` でバナーのみ）。テキスト部品をスロット参照で接続し更新が伝播するデータフロー環境で、収録は CC 第3盤 `images/cc3.d88`（SAMPLEPAD 入り）です。

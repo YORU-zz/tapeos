@@ -235,6 +235,9 @@
 #   tpjs.d88          bootable shell disk with TPJS
 #                     (Tiny PocketJS) and the HELLO.JS
 #                     sample
+#   tash.d88          bootable shell disk with TASH
+#                     (Tiny ash, POSIX sh subset) +
+#                     overlays and the HELLO.SH sample
 #   yahbi.d88         one-load YAHBI (Hu-BASIC interpreter) package:
 #                     boots straight to the BASIC prompt, with
 #                     SCMCORE and the FIB / GUESS samples
@@ -1967,6 +1970,36 @@ python3 tools/putfiles build/tpjs.d88 --fs1 \
     build/cfio.bin .CFIO 0x9000 \
     build/cc/TPJS TPJS 0x4000 \
     src/HELLO.JS HELLO.JS 0 \
+    build/dir.bin DIR 0x4000 \
+    build/echo.bin ECHO 0x4000 \
+    build/true.bin TRUE 0x4000 \
+    build/false.bin FALSE 0x4000
+# TASH disk: shell + TASH (Tiny ash) + overlays +
+# HELLO.SH sample.  Script reading uses the legacy
+# FS services; overlays load from the launch drive
+# like TPERL.
+python3 tools/mkd88 build/bootstub.bin build/tash.d88 0x2000 0x2000 full tp=1c
+python3 tools/putfiles build/tash.d88 --fs1 \
+    build/tapeos-x1.tosr .TOSBODY 0x2000 \
+    build/shell-front.bin .SHELL 0x4000 \
+    build/gtledit-x1.bin .GTLEDIT 0xe180 \
+    build/dbgovl.bin .DBGOVL 0xefa0 \
+    build/fsmven.bin .FSMVEN 0xefa0 \
+    build/fs2mod.bin .FS2MOD 0xd000 \
+    build/fs2utl.bin .FS2UTL 0xd000 \
+    build/epool.bin .EPOOL 0xd000 \
+    build/histmod.bin .HISTMOD 0x9000 \
+    build/cfio.bin .CFIO 0x9000 \
+    build/cc/TASH TASH 0x4000 \
+    build/cc/.TA1.OVL .TA1.OVL 0xc000 \
+    build/cc/.TA2.OVL .TA2.OVL 0xc000 \
+    build/cc/.TA3.OVL .TA3.OVL 0xc000 \
+    build/cc/.TA4.OVL .TA4.OVL 0xc000 \
+    build/cc/.TA5.OVL .TA5.OVL 0xc000 \
+    build/cc/.TA6.OVL .TA6.OVL 0xc000 \
+    build/cc/.TA7.OVL .TA7.OVL 0xc000 \
+    build/cc/.TA8.OVL .TA8.OVL 0xc000 \
+    src/HELLO.SH HELLO.SH 0 \
     build/dir.bin DIR 0x4000 \
     build/echo.bin ECHO 0x4000 \
     build/true.bin TRUE 0x4000 \
