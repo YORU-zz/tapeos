@@ -240,7 +240,9 @@ OVL_RELEASE     equ     OVLBASE + 36    ; (203) clear + GRAM release
 
         org     04000h
 
-        jr      mdv_start
+        jp      mdv_start               ; 04000h entry (3B: the
+                                        ; callback table below
+                                        ; sits at fixed 04003h)
 ; --- callbacks for the overlay (fixed addresses; the
 ; overlay calls back into the resident file layer) ---
         jp      fs_begin_light          ; 04003h CB_FS
@@ -608,9 +610,7 @@ al_write:
 al_done:
         ld      hl, (d_nextoff)
         ld      a, (al_len)
-        ld      e, a
-        ld      d, 0
-        add     hl, de
+        call    add_a_hl
         ld      (d_nextoff), hl
         ld      hl, (d_nlines)
         inc     hl
@@ -706,7 +706,7 @@ ps_eof:
         or      a
         ret     z
 ps_eof_store:
-        jr      ps_store
+                                        ; fall through
 ps_store:
         ld      a, (ld_len)
         ld      hl, TMPBUF
@@ -1821,7 +1821,7 @@ wr_fx1:
         ld      (MIDXBUF + 4), a
         call    idx_save
         jp      c, wr_fail
-        jr      wr_write
+                                        ; fall through
 wr_write:
         ; the entry block back in DIRBUF (data writes do
         ; not touch it, but the allocation paths may have
@@ -2025,9 +2025,7 @@ dl_free:
 pool_append:
         ld      hl, (pool_next)
         ld      a, (tgt_len)
-        ld      e, a
-        ld      d, 0
-        add     hl, de
+        call    add_a_hl
         inc     hl                      ; + NUL
         ld      de, AREASZ
         or      a
@@ -2046,18 +2044,14 @@ pool_append:
 pa_nul:
         ld      hl, (pool_next)
         ld      a, (tgt_len)
-        ld      e, a
-        ld      d, 0
-        add     hl, de                  ; offset of the NUL
+        call    add_a_hl  ; offset of the NUL
         ex      de, hl
         ld      hl, pa_zero
         ld      b, 1
         call    emm_write
         ld      hl, (pool_next)
         ld      a, (tgt_len)
-        ld      e, a
-        ld      d, 0
-        add     hl, de
+        call    add_a_hl
         inc     hl
         ld      (pool_next), hl
         ld      de, (pa_off)
@@ -2153,9 +2147,7 @@ ifl_lp:
         cp      (hl)
         jr      nc, ifl_no              ; ran off the line
         ld      hl, RLINE
-        ld      e, a
-        ld      d, 0
-        add     hl, de
+        call    add_a_hl
         ld      a, (hl)
         cp      ' '
         jr      nz, ifl_chk
@@ -2177,9 +2169,7 @@ ifl_chk:
         jr      c, ifl_no
         ld      hl, RLINE
         ld      a, (ifl_p)
-        ld      e, a
-        ld      d, 0
-        add     hl, de
+        call    add_a_hl
         ld      a, (hl)
         cp      '`'
         jr      nz, ifl_no
@@ -2203,9 +2193,7 @@ rline_at:
         cp      (hl)
         jr      nc, ra_zero
         ld      hl, RLINE
-        ld      e, a
-        ld      d, 0
-        add     hl, de
+        call    add_a_hl
         ld      a, (hl)
         ret
 ra_zero:
@@ -2548,9 +2536,7 @@ cl_idcpy:
         ld      a, (cl_p)
         inc     a
         ld      hl, RLINE
-        ld      e, a
-        ld      d, 0
-        add     hl, de
+        call    add_a_hl
         ld      de, IDBUF
         ld      a, (id_len)
         ld      b, a
@@ -2759,9 +2745,7 @@ ns_lp:
         cp      (hl)
         ret     nc
         ld      hl, (ns_src)
-        ld      e, a
-        ld      d, 0
-        add     hl, de
+        call    add_a_hl
         ld      a, (hl)
         ld      (ns_b), a
         call    is_sjis_lead
@@ -2826,9 +2810,7 @@ ns_pair:
         jr      nc, ns_pair_skip        ; no room for the pair
         ld      hl, (ns_src)
         ld      a, (ns_i)
-        ld      e, a
-        ld      d, 0
-        add     hl, de
+        call    add_a_hl
         ld      a, (hl)
         ld      (ns_b), a
         inc     hl
@@ -2868,9 +2850,7 @@ ni_lp:
         cp      (hl)
         ret     nc
         ld      hl, IDBUF
-        ld      e, a
-        ld      d, 0
-        add     hl, de
+        call    add_a_hl
         ld      a, (hl)
         cp      ' '
         jr      z, ni_sp
@@ -3167,9 +3147,7 @@ ca_lp:
 ca_head:
         ld      hl, RLINE
         ld      a, (blk_start)
-        ld      e, a
-        ld      d, 0
-        add     hl, de
+        call    add_a_hl
         push    hl
         ld      a, (blk_end)
         ld      hl, blk_start
@@ -3239,9 +3217,7 @@ cb_scan:
         ld      b, a
         ld      hl, RLINE
         ld      a, (blk_start)
-        ld      e, a
-        ld      d, 0
-        add     hl, de
+        call    add_a_hl
 cb_pre:
         ld      a, (hl)
         cp      '['
@@ -3505,9 +3481,7 @@ ci_len:
         ret     z
         ld      hl, RLINE
         ld      a, (si_from)
-        ld      e, a
-        ld      d, 0
-        add     hl, de
+        call    add_a_hl
         ld      de, IDBUF
         ld      b, a
 ci_lp:
@@ -3605,7 +3579,7 @@ si_lp:
         ld      c, a
         ld      a, (si_b)
         call    emit_ch
-        jr      si_next1
+                                        ; fall through
 si_next1:
         ld      a, (sc_pos)
         inc     a
@@ -4038,7 +4012,7 @@ fmt_show:
 ; set_msg: hl = message (0-terminated), a = attribute.
 ; The message replaces the status line for one redraw.
 msg_err:
-        jr      msg_err
+        ld      a, A_MSGERR             ; fall into set_msg
 
 set_msg:
         ld      (msgptr), hl
@@ -4377,9 +4351,7 @@ drc_win:
         cp      (hl)
         jr      nc, drc_wblank          ; past the rendered end
         ld      hl, REND
-        ld      e, a
-        ld      d, 0
-        add     hl, de
+        call    add_a_hl
         ld      a, (hl)
         ld      (rd_ch), a
         ld      hl, RATTR
@@ -4769,7 +4741,7 @@ pn_cp:
         cp      ' '
         jr      z, pn_end
         cp      09h
-        jp      nz, pn_bad
+        jr      nz, pn_bad
 pn_end:
         xor     a
         ld      (de), a                 ; NUL
@@ -4945,9 +4917,9 @@ sn_sc:
         inc     c
         jr      sn_sc
 sn_len:
-        ld      a, c
-        cp      11
-        ret     c                       ; <= 10: root name
+        ld      a, 10
+        cp      c                       ; carry iff len > 10
+        ret
 sn_yes:
         scf
         ret
@@ -5298,9 +5270,7 @@ resolve_frag:
 build_link_spec:
         ld      hl, TGTBUF
         ld      a, (fw_si)
-        ld      e, a
-        ld      d, 0
-        add     hl, de
+        call    add_a_hl
         ld      a, (fw_nlen)
         jp      parse_spec
 
@@ -5332,9 +5302,7 @@ df_scan:
         cp      (hl)
         jr      nc, df_split
         ld      hl, TGTBUF
-        ld      e, a
-        ld      d, 0
-        add     hl, de
+        call    add_a_hl
         ld      a, (hl)
         cp      '#'
         jr      z, df_hash
@@ -5360,9 +5328,7 @@ df_split:
         ld      hl, TGTBUF
         ld      a, (fw_hp)
         inc     a
-        ld      e, a
-        ld      d, 0
-        add     hl, de
+        call    add_a_hl
         ld      de, FRAGBUF
         ld      a, (frag_len)
         ld      b, a
@@ -5389,9 +5355,7 @@ df_lead:
         cp      (hl)
         jr      nc, df_trail
         ld      hl, TGTBUF
-        ld      e, a
-        ld      d, 0
-        add     hl, de
+        call    add_a_hl
         ld      a, (hl)
         cp      ' '
         jr      nz, df_trail
@@ -5409,9 +5373,7 @@ df_trlp:
         jr      z, df_norm
         dec     a
         ld      hl, TGTBUF
-        ld      e, a
-        ld      d, 0
-        add     hl, de
+        call    add_a_hl
         ld      a, (hl)
         cp      ' '
         jr      nz, df_norm2
@@ -5696,9 +5658,7 @@ po_pad:
         cp      34
         jr      nc, po_draw
         ld      hl, pr_buf
-        ld      e, a
-        ld      d, 0
-        add     hl, de
+        call    add_a_hl
         ld      a, (po_b)
         ld      (hl), a
         ld      a, (pr_len)
@@ -6450,6 +6410,16 @@ fc_state        equ     07bd2h          ; fence cache state
 scr_w           equ     07bd3h          ; current text width
                                         ; 40/80 (DISP_INFO at
                                         ; startup)
+
+; hl += a (zero-extended); de = a; flags as the
+; add hl,de it replaces. Commoned tail of the
+; ld e,a / ld d,0 / add hl,de sequence (21 sites)
+; to fit the 0x4000-0x6800 slot.
+add_a_hl:
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ret
 
 msg_fmt:
         db      "Formating now ...", 0

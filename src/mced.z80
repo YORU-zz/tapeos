@@ -3717,9 +3717,9 @@ sn_sc:
         inc     c
         jr      sn_sc
 sn_len:
-        ld      a, c
-        cp      11
-        ret     c                       ; <= 10: root name
+        ld      a, 10
+        cp      c                       ; carry iff len > 10
+        ret
 sn_yes:
         scf
         ret

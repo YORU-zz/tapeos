@@ -249,7 +249,9 @@ STAGEWR         equ     05f00h
         org     04000h
 
         if      KJ_ED_F
-        jr      sced_start
+        jp      sced_start              ; 04000h entry (3B: the
+                                        ; callback table below
+                                        ; sits at fixed 04003h)
 ; --- callbacks for KJOVL (fixed addresses, the MDVOVL
 ; shape; the overlay calls back into the file layer) ---
         jp      fs_begin                ; 04003h CB_FS
@@ -1219,7 +1221,7 @@ kj_row_draw:
         cp      M_INSERT
         ld      a, 002h                 ; NORMAL cursor
         jr      nz, kjrd_e
-        ld      a, 004h                 ; INSERT cursor
+        add     a, a                    ; INSERT cursor (4)
 kjrd_e:
         ld      (kj_e), a
 kjrd_go:
@@ -1273,10 +1275,10 @@ kj_reload:
 kj_init:
         ld      a, 1
         ld      (kj_started), a
-        ld      hl, msgptr
-        ld      de, kj_svmsg
-        ld      bc, 3
-        ldir
+        ld      hl, (msgptr)            ; save one-shot msg
+        push    hl
+        ld      a, (msgattr)
+        push    af
         ld      a, (kj_state)
         ld      (kj_oldst), a
         ld      hl, 0
@@ -1311,10 +1313,10 @@ kji_setup:
         ld      (kj_state), a
         ld      (kj_dirty), a
 kji_done:
-        ld      hl, kj_svmsg
-        ld      de, msgptr
-        ld      bc, 3
-        ldir
+        pop     af
+        ld      (msgattr), a
+        pop     hl
+        ld      (msgptr), hl
         ld      a, (kj_oldst)
         ld      b, a
         ld      a, (kj_state)
@@ -1344,34 +1346,38 @@ name_kjovl:
 ; katakana output (legacy), 1 = fullwidth hiragana,
 ; 2 = fullwidth katakana; bit 7 is the overlay's
 ; re-entry guard while it inserts a pair through
-; insert_char_raw. Z in NORMAL cycles the mode (the
-; SKK conversion itself is still toggled with K).
-; kj_hook is called at the head of insert_char_raw
-; with A = byte; carry set means the overlay handled
-; it (converted or refused), clear means insert A
-; literally. Without the overlay resident the hook
-; never handles anything, so output stays halfwidth.
+; insert_char_raw. Z in NORMAL and C-z in INSERT /
+; REPLACE cycle the mode (the SKK conversion itself
+; is toggled with K in NORMAL, C-k in INSERT /
+; REPLACE, or :skk). kj_hook is called at the head
+; of insert_char_raw with A = byte; carry set means
+; the overlay handled it (converted or refused),
+; clear means insert (ic_ch) literally. Without the
+; overlay resident the hook never handles anything,
+; so output stays halfwidth.
 kj_hook:
         ld      c, a                    ; C = byte for OVL_KANA
         ld      a, 12
-        call    kj_call
-        ret     c                       ; overlay handled it
-        ld      a, c
-        or      a                       ; carry clear: literal
-        ret
+        jp      kj_call
 ; kj_call: A = KJOVL entry offset, C = argument byte.
 ; No-op with carry clear when the overlay is not
-; resident. Clobbers A, B, HL; preserves C, DE.
+; resident. Clobbers A, HL; preserves BC, DE.
 kj_call:
-        ld      b, a
+        ld      l, a
         ld      a, (kj_ovl)
         or      a
         ret     z
-        ld      a, b
-        ld      l, a
         ld      h, OVLBASE >> 8
         jp      (hl)
+; nk_Z: cycle the kana output mode. With KJOVL
+; resident OVL_KANACYCLE cycles and shows the new
+; mode (KANA HALF / HIRA / KATA) on the status line;
+; without it the body cycles silently and the output
+; stays halfwidth until the overlay appears.
 nk_Z:
+        ld      a, 24                   ; OVL_KANACYCLE
+        call    kj_call
+        ret     c                       ; overlay did it
         ld      hl, kj_kana
         inc     (hl)
         ld      a, (hl)
@@ -2212,6 +2218,12 @@ insert_key:
         jr      z, ik_bs
         cp      009h
         jr      z, ik_tab
+        cp      00bh                     ; C-k: SKK toggle
+        jp      z, nk_K                 ; (NORMAL K twin)
+        if      KJ_ED_F
+        cp      01ah                     ; C-z: kana cycle
+        jp      z, nk_Z                 ; (NORMAL Z twin)
+        endif
         call    is_print
         ret     c
         jp      insert_char
@@ -3413,9 +3425,9 @@ sn_sc:
         inc     c
         jr      sn_sc
 sn_len:
-        ld      a, c
-        cp      11
-        ret     c                       ; <= 10: root name
+        ld      a, 10
+        cp      c                       ; carry iff len > 10
+        ret
 sn_yes:
         scf
         ret

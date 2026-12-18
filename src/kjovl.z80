@@ -83,6 +83,14 @@
 ;                   spec 13.4). SETUP acquires; held by
 ;                   another owner, SETUP fails and KSCED
 ;                   keeps its legacy rendering.
+;   +24 OVL_KANACYCLE cycle the kana output mode
+;                   (KJ_KANA 0 halfwidth / 1 hiragana /
+;                   2 katakana) and show the new mode
+;                   as a one-shot status message
+;                   (KANA HALF / HIRA / KATA); carry
+;                   set = done here. Z in NORMAL and
+;                   C-z in INSERT / REPLACE both land
+;                   here through the body.
 ;
 ; 80-column follow-up (roadmap 232): the row window,
 ; the GVRAM row clear / all-rows stride and the
@@ -155,6 +163,7 @@ GJ_BLOCKS       equ     30              ; ledger size (256B blocks)
         jp      ovl_key
         jp      ovl_stat
         jp      ovl_release
+        jp      ovl_kanacycle
 
 ; ---------------------------------------------------------------
 ; EMM pool access (driver services via EPADR).
@@ -2622,6 +2631,41 @@ cvf_lp:
         inc     hl
         djnz    cvf_lp
         ret
+
+; ---------------------------------------------------------------
+; OVL_KANACYCLE: cycle KJ_KANA 0 -> 1 -> 2 -> 0 and
+; show the new output mode as a one-shot status
+; message. Carry set = done (the body falls back to
+; a silent cycle only when this overlay is absent).
+; ---------------------------------------------------------------
+ovl_kanacycle:
+        ld      hl, KJ_KANA
+        inc     (hl)
+        ld      a, (hl)
+        sub     3
+        jr      c, okc_show             ; 0..2: keep
+        ld      (hl), a                 ; 3 -> 0
+okc_show:
+        ld      a, (hl)
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, okc_msgs
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        call    cv_set_msgptr
+        scf
+        ret
+okc_msgs:
+        dw      okc_half, okc_hira, okc_kata
+okc_half:
+        db      "KANA HALF", 0
+okc_hira:
+        db      "KANA HIRA", 0
+okc_kata:
+        db      "KANA KATA", 0
 
 ; ---------------------------------------------------------------
 ; OVL_KEY (229): INSERT control keys while a conversion

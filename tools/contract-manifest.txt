@@ -57,6 +57,12 @@ EQU src/machine_x1.inc RDMAX 256
 TEXT src/edas.z80 org     04000h
 TEXT src/newasm.z80 org     04000h
 TEXT src/sced.z80 org     04000h
+# --- KSCED / MDV entry must stay a 3-byte jp: the overlay
+# callback table sits at fixed 04003h..04015h right after it
+# (a jr here shifts every callback by one byte and the font
+# search fails silently into half-width fallback; 2026-12-18).
+TEXT src/sced.z80 jp      sced_start
+TEXT src/mdv.z80 jp      mdv_start
 
 # --- Deliverable binaries: byte-identity (sha256). The hashes are
 # the same values the development tree's full manifest records for
@@ -64,7 +70,7 @@ TEXT src/sced.z80 org     04000h
 HASH c8d91a286d2997782e154dc79297139425a9c721c6c2e2b7493f6aa875c530c2 build/tapeos.bin
 HASH a197db26a3a068d3c1890192de370ebc3dd2799acf65f440a5a6261c53326ac8 build/edas.bin
 HASH be7327529148c84bb52e61c232dd7dde83ecb9aed617793c3429bae86b466af7 build/newasm.bin
-HASH 0960e193db9c4de33c60f5f83e7397bcd6ae9bce5416090fc712a9634bd76c9d build/sced.bin
+HASH bc7ac5992163731340bfe08a325375c108de7176a5bbcf018c38467020b4025c build/sced.bin
 HASH e653f2a4a8cb323434737f8851a56d1f9d14fd896f2e40c0cb1dbb5164cf2bc7 build/del.bin
 HASH d8334dbe3a5dad604afbc8532d5194e5198e6c2694d42f3dd59bad00820e3dc6 build/rebuild.bin
 HASH bd1b915a807d344da921776145fe56e02278125cd8be0ccbd0bd130436d93944 tools/stub-template.bin
@@ -80,6 +86,7 @@ SIZE build/edas.bin 9215
 SIZE build/newasm.bin 11263
 SIZE build/sced.bin 10239
 SIZE build/ksced.bin 10239
+SIZE build/mdv.bin 10240
 SIZE build/tar.bin 14336
 SIZE build/copy.bin 10240
 SIZE build/ren.bin 12288
