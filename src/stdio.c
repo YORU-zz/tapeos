@@ -15,6 +15,7 @@ int __cc_cfio_getc(void);
 int __cc_cfio_putc(int c);
 int __cc_cfio_setup(int cap, char *ws);
 int __cc_cfio_select(int handle);
+int __cc_cfio_flush(void);
 
 int errno;
 
@@ -23,8 +24,8 @@ static FILE stdout_file = {4, 0, 0, 0};
 static FILE stderr_file = {4, 0, 0, 0};
 static FILE file_slots[FOPEN_MAX];
 /* CFIO context workspace: (FOPEN_MAX - 1) slots of
- * 2755 bytes (interface-spec 11.2). */
-static char cfio_ws[(FOPEN_MAX - 1) * 2755];
+ * 2756 bytes (interface-spec 11.2). */
+static char cfio_ws[(FOPEN_MAX - 1) * 2756];
 static int cfio_cap;    /* 0 = not set up yet */
 static int cfio_cur;    /* selected handle, 0 = none */
 FILE *stdin = &stdin_file;
@@ -250,6 +251,59 @@ int puts(char *s)
     if (fputs(s, stdout) == EOF)
         return EOF;
     return putchar('\n');
+}
+
+/* fflush: write out buffered output without closing.
+ * NULL flushes every open write stream (and the
+ * console streams, which are unbuffered); it returns
+ * EOF if any of them fails, after trying them all.
+ * stdout/stderr are unbuffered (CONOUT per byte), so
+ * they always succeed.  stdin discards the unread
+ * remainder of the cooked line buffer (the POSIX
+ * reading of fflush on an input stream; ISO C leaves
+ * it undefined, we define it harmlessly).  A read
+ * file has no library pushback buffer, so it succeeds
+ * as a no-op and the read position does not move.
+ * A write file goes through CFIO ctl flush (version
+ * 5): TOSD/FS1 commits a snapshot and keeps staging,
+ * foreign media refuse a partial record (see
+ * stdio.h), devices act as at close.  An older CFIO
+ * has no flush path and the call fails with EOF. */
+int fflush(FILE *f)
+{
+    int i;
+    int r;
+    if (f == NULL) {
+        r = 0;
+        for (i = 0; i < FOPEN_MAX; i++) {
+            if (file_slots[i].mode == 2) {
+                if (fflush(&file_slots[i]) != 0)
+                    r = EOF;
+            }
+        }
+        return r;
+    }
+    if (f->mode == 4)
+        return 0;       /* stdout/stderr: unbuffered */
+    if (f->mode == 3) {
+        in_pos = in_len;        /* discard line rest */
+        return 0;
+    }
+    if (f->mode == 1)
+        return 0;       /* read file: no-op */
+    if (f->mode != 2)
+        return EOF;     /* closed stream */
+    if (cfio_select(f) < 0) {
+        f->err = 1;
+        errno = 1;
+        return EOF;
+    }
+    if (__cc_cfio_flush() != 0) {
+        f->err = 1;
+        errno = 1;
+        return EOF;
+    }
+    return 0;
 }
 
 int feof(FILE *f)

@@ -11,6 +11,9 @@
 ; is exactly the version 2 behaviour).  Version 4
 ; adds drive prefixes and FS1 ver.1 hierarchy (below)
 ; without changing the gate or the context size.
+; Version 5 adds cf_ctl function 4 (flush, below) and
+; moves the buffer block up 256 bytes (code cap
+; 0x2E00) to pay for it; gate and context unchanged.
 ; One handle is
 ; "current" at a time: getc/putc/close/kind act on
 ; the current handle, open makes the new handle
@@ -21,7 +24,7 @@
 ; (cap - 1) context slots; the consumer pays the
 ; memory, so the module seat does not grow per cap.
 ;
-;   +0  "CF" magic, +2 version (4), +3 last error
+;   +0  "CF" magic, +2 version (5), +3 last error
 ;   +4  JP cf_open   HL = name (NUL term.), A = 'r'/'w'
 ;                    -> HL = handle (1..cap) / 0,
 ;                       carry = err (6 = cap reached)
@@ -50,6 +53,32 @@
 ;                        C = open count
 ;                      3 current: -> HL = current handle
 ;                        (0 = none)
+;                      4 flush: write out the current
+;                        handle's buffered output without
+;                        closing it (version 5)
+;                        -> HL = 0 / -1, carry = err.
+;                        Read handles and nothing-current
+;                        succeed as no-ops.  TOSD/FS1
+;                        (ver.1 included): commit the
+;                        staged bytes as a snapshot and
+;                        keep staging, so later writes
+;                        append and close commits the
+;                        exact final size (2048 cap as
+;                        before).  Foreign (FAT/Hu-BASIC/
+;                        CP/M): the stream is record-
+;                        oriented and a partial record
+;                        flush would pad (0 / 0x1A) and
+;                        insert a gap, so a partial
+;                        buffer is refused (error); an
+;                        empty buffer succeeds, and a
+;                        CP/M buffer holding exactly one
+;                        full 128-byte record flushes
+;                        cleanly.  Devices: NULL/ZERO/CON
+;                        succeed; raw volumes write the
+;                        buffered sector (zero-padded
+;                        tail, as at close); MML plays
+;                        the staged text now and clears
+;                        the stage, as close would.
 ;   +24 9000H pool header (roadmap 105, spec 2.13):
 ;       "CFIO" ID, +28 destructive-load flag (the loader
 ;       sets it when this load overwrote a different
@@ -94,15 +123,17 @@
 ;
 ; TOSD/FS1 writes (ver.1 included) are staged in
 ; RAM (the TOSD layer needs the size up front) and
-; committed at close; the staging cap is 2048
+; committed at close (or at flush, as a snapshot);
+; the staging cap is 2048
 ; bytes and the committed load address is 8000h.
 ; Foreign writes stream without a cap.  Reads
 ; stream everywhere (ver.1 sizes are 32-bit).
 ;
-; The module occupies 0x9000..0xC6FF (code below the
-; buffer block at 0xBD00; the seat grew by 512 bytes
-; in version 3 for the multi-open logic, still inside
-; the 0x9000 pool).  It is mutually exclusive
+; The module occupies 0x9000..0xC9FF (code below the
+; buffer block at 0xBE00; the seat grew by 512 bytes
+; in version 3 for the multi-open logic and the
+; buffer block moved up 256 bytes in version 5,
+; still inside the 0x9000 pool).  It is mutually exclusive
 ; with SCMCORE at the same base: the runtime loader
 ; refuses to load over a live "SC" magic, and the
 ; Scheme loader runs first, so a program using both
@@ -136,10 +167,10 @@ FMT_MINIMAL     equ     1       ; fmtprog: drop the
                                 ; print/append/resume/
                                 ; delete helpers CFIO
                                 ; never calls
-DIRBUF          equ     0bd00h
-IDXBUF          equ     0be00h
-SECBUF          equ     0bf00h
-SECBUF2         equ     0c000h
+DIRBUF          equ     0be00h
+IDXBUF          equ     0bf00h
+SECBUF          equ     0c000h
+SECBUF2         equ     0c100h
 ; FATBUF, CPMDIR and STAGE (the TOSD write staging)
 ; share one 2 KB area.  Whichever role it plays for
 ; the current handle (format cache or staging) it
@@ -150,13 +181,13 @@ SECBUF2         equ     0c000h
 ; other's cache.  (Two write handles on one foreign
 ; medium still share the medium itself: their
 ; caches are snapshots, last close wins.)
-FATBUF          equ     0c100h
-CPMDIR          equ     0c100h
+FATBUF          equ     0c200h
+CPMDIR          equ     0c200h
 STAGE           equ     FATBUF          ; TOSD write staging
 STAGE_MAX       equ     2048            ; FATBUF..CPMDIR end
 
         org     09000h
-        db      "CF", 4, 0
+        db      "CF", 5, 0
         jp      cf_open
         jp      cf_close
         jp      cf_getc
@@ -1410,6 +1441,10 @@ cf_close:
         jr      z, cfc_err
         xor     a
         ld      (cf_isopen), a
+        ld      (cf_tmp_h), a   ; not a flush (see
+                                ; cf_close_done); the
+                                ; open path also uses
+                                ; cf_tmp_h as scratch
         ld      a, (cf_mode)
         cp      'w'
         jr      nz, cfc_ok               ; read: nothing to do
@@ -1448,7 +1483,26 @@ cfc_err:
         scf
         ret
 ; cf_close_done: unregister the current handle.
+; Flush (cf_ctl 4) reuses the close commit paths with
+; cf_tmp_h as a flag: 1 = flushed, keep the TOSD stage
+; and the handle; 2 = flushed MML, clear the stage.
+; The flag is set only by cf_ctl_flush, cleared
+; here, and cleared at cf_close entry (cf_tmp_h is
+; also open-path scratch), so a plain close always
+; unregisters.
 cf_close_done:
+        ld      a, (cf_tmp_h)
+        or      a
+        jr      z, cfcd_norm
+        dec     a
+        jr      z, cfcd_keep
+        ld      hl, 0
+        ld      (cf_stage), hl
+cfcd_keep:
+        xor     a
+        ld      (cf_tmp_h), a
+        ret
+cfcd_norm:
         ld      a, (cf_cur)
         or      a
         ret     z
@@ -1743,12 +1797,14 @@ cfswr_n:
 cf_ctl:
         or      a
         jr      z, cf_ctl_select
-        cp      1
+        dec     a
         jr      z, cf_ctl_setws
-        cp      2
+        dec     a
         jr      z, cf_ctl_query
-        cp      3
+        dec     a
         jr      z, cf_ctl_current
+        dec     a
+        jp      z, cf_ctl_flush
 cf_ctl_err:
         ld      a, 7                    ; bad argument
         jp      cf_err
@@ -1869,6 +1925,61 @@ cfcs_done:
         ld      h, 0
         or      a
         ret
+
+; cf_ctl_flush: function 4 (version 5).  Semantics
+; per medium are in the header comment.  Success and
+; error exit through cfc_ok / cfc_err2 with the flush
+; flag set, so cf_close_done keeps the handle.
+cf_ctl_flush:
+        ld      a, (cf_isopen)
+        or      a
+        jr      z, cffl_ok      ; nothing current
+        ld      a, (cf_mode)
+        cp      'w'
+        jr      nz, cffl_ok     ; read: no-op
+        ld      a, (cf_fkind)
+        cp      7
+        jr      z, cffl_dev
+        cp      3
+        jr      nc, cffl_foreign
+        ; TOSD/FS1: snapshot commit, keep staging
+        ld      a, 1
+        ld      (cf_tmp_h), a
+        jp      cfc_tosd
+cffl_foreign:
+        ld      hl, (cf_wlen)
+        ld      a, h
+        or      l
+        jr      z, cffl_ok      ; empty buffer
+        ld      a, (cf_fkind)
+        cp      5
+        jr      nz, cffl_err    ; FAT/Hu partial: refuse
+        ld      a, (cf_wlen)
+        cp      128
+        jr      nz, cffl_err    ; CP/M partial: refuse
+        call    cf_flush        ; one full record
+        jr      c, cffl_err
+        jr      cffl_ok
+cffl_dev:
+        ld      a, (cf_name10)  ; device id
+        cp      3
+        jr      z, cffl_mml
+        jr      c, cffl_ok      ; NULL/ZERO/CON
+        call    cf_dev_flush    ; raw sector
+        jr      c, cffl_err
+        jr      cffl_ok
+cffl_mml:
+        ld      a, 2            ; play + clear stage
+        ld      (cf_tmp_h), a
+        jp      cfdc_mml
+cffl_ok:
+        ld      a, 1
+        ld      (cf_tmp_h), a
+        jp      cfc_ok
+cffl_err:
+        ld      a, 1
+        ld      (cf_tmp_h), a
+        jp      cfc_err2
 
 ; -------------------------------------------------
 ; named devices (/DEV/NAME, spec 3.7.7)
@@ -2182,5 +2293,5 @@ cf_mml_base:
 cf_mml_name:    db      "MMLDRV    "
 
         ; the code must end below the buffer block
-        ; (0xBD00); the build gate checks the size
+        ; (0xBE00); the build gate checks the size
         end

@@ -3086,7 +3086,7 @@ __cc_cfio_close:
 ; __cc_cfio_setup: (cap, workspace) -> 1/0.  Ensures
 ; CFIO is resident and, when it is version 3 or
 ; later, sets the parallel-open cap and the context
-; workspace ((cap - 1) slots of 2755 bytes).  An
+; workspace ((cap - 1) slots of 2756 bytes).  An
 ; older CFIO returns 0 and the library falls back to
 ; single-open behaviour.
 __cc_cfio_setup:
@@ -3136,6 +3136,24 @@ __cc_cfio_getc:
         call    cc_cfio_resident
         jp      c, cc_fail
         jp      0900ah
+; __cc_cfio_flush: () -> 0 / -1.  cf_ctl function 4
+; (CFIO version 5); an older resident CFIO has no
+; flush path, so report failure honestly instead of
+; pretending the buffer reached the medium.
+__cc_cfio_flush:
+        call    cc_cfio_resident
+        jr      c, cffl_fail
+        ld      a, (09002h)
+        cp      5
+        jr      c, cffl_fail
+        ld      a, 4                    ; cf_ctl flush
+        call    09016h
+        jr      c, cffl_fail
+        ld      hl, 0
+        ret
+cffl_fail:
+        ld      hl, 0ffffh
+        ret
 __cc_cfio_putc:
         push    ix
         ld      ix, 0

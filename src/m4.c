@@ -41,7 +41,7 @@ char cclose[9] = "\n";
  * closes the main input, reads the included
  * file, then reopens the main input and skips
  * back to the saved position (see m4f.c).  The
- * parallel-open workspace (2755 bytes per extra
+ * parallel-open workspace (2756 bytes per extra
  * handle) has no home: the CFIO seat tail is
  * CFIO's own DIRBUF/IDXBUF/SECBUF/FATBUF area
  * (0xBB00..), and the image must end below

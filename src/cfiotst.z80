@@ -7,7 +7,7 @@
 ;   +6 legacy cap 1: a second open fails with
 ;      error 6; write/read round trip (600 bytes)
 ;   +7 set cap 4 with a consumer workspace; query
-;      reports cap 4, context slot 2755, count 0
+;      reports cap 4, context slot 2756, count 0
 ;   +8 parallel: two staged TOSD writes and one
 ;      read interleaved byte by byte through
 ;      cf_ctl select; contents verified afterwards
@@ -38,7 +38,7 @@ C_MINFO         equ     IOCS_BASE + 3 * 31
 CFIO_BASE       equ     09000h
 DIRBUF          equ     08e00h
 STATUS          equ     0e680h
-CTXSZ           equ     2755
+CTXSZ           equ     2756
 
         org     04000h
         jp      start

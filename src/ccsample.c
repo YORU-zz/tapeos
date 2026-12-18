@@ -37,18 +37,23 @@ int main(int argc, char **argv)
     sum = 0;
     for (i = 1; i <= 100; i++) sum += i;
     big = 123456L * 100L + 78L;
-    printf("CC SAMPLE argc=%d\r\n", argc);
-    printf("fib(15)=%d sum=%d point=%d\r\n", fib(15), sum, p.x * p.y);
-    printf("bits a=%u b=%u c=%u enum=%d union=%x\r\n",
-           f.a, f.b, f.c, BLUE, un.i);
-    printf("long=%ld hex=%lx str=%s len=%d\r\n",
-           big, big, "hello", (int)strlen("hello"));
+    /* Keep this sample compact: the live modules
+       (ccrt+sample+stdio+printf+string, including
+       the 8 KB CFIO context workspace in stdio)
+       must end below the 0x9000 pool seat, or
+       loading .CFIO at the first fopen overwrites
+       the tail (the pool-seat limitation).  The
+       malloc/float modules linked after them may
+       cross the seat: they run before fopen. */
+    printf("CC SAMPLE argc=%d fib=%d sum=%d\r\n",
+           argc, fib(15), sum);
     if (fib(15) != 610) fails++;
     if (sum != 5050) fails++;
     if (p.x * p.y != 425) fails++;
     if (f.a != 5 || f.b != 17 || f.c != 200) fails++;
-    if (BLUE != 6) fails++;
-    if (big != 12345678L) fails++;
+    if (BLUE != 6 || un.i != 0x1234) fails++;
+    if (big != 12345678L || strlen("hello") != 5)
+        fails++;
     /* malloc/calloc/realloc/free (CLIB2.A): heap is
        the memory after the image (__end..0x9000 or
        ..0xC600).  Allocate, write, free, reuse,
@@ -61,30 +66,22 @@ int main(int argc, char **argv)
     {
         char *ma;
         char *mb;
-        char *mc;
         int *mz;
         ma = (char *)malloc(100);
         mb = (char *)malloc(200);
-        mc = (char *)malloc(100);
-        if (ma == NULL || mb == NULL || mc == NULL)
+        if (ma == NULL || mb == NULL)
             fails++;
         else {
-            for (i = 0; i < 100; i++) {
-                ma[i] = 'A';
-                mc[i] = 'C';
-            }
-            for (i = 0; i < 200; i++) mb[i] = 'B';
+            memset(ma, 'A', 100);
+            memset(mb, 'B', 200);
             free(mb);
             mb = (char *)malloc(50);
-            if (mb == NULL || ma[99] != 'A' ||
-                mc[0] != 'C')
+            if (mb == NULL || ma[99] != 'A')
                 fails++;
             mz = (int *)calloc(10, sizeof(int));
-            if (mz == NULL)
+            if (mz == NULL || mz[9] != 0)
                 fails++;
             else {
-                for (i = 0; i < 10; i++)
-                    if (mz[i] != 0) fails++;
                 mz[0] = 12345;
                 mz = (int *)realloc(mz, 400);
                 if (mz == NULL || mz[0] != 12345)
@@ -92,7 +89,6 @@ int main(int argc, char **argv)
                 free(mz);
             }
             free(ma);
-            free(mc);
             free(mb);
             free(NULL);
             ma = (char *)malloc(3000);
@@ -104,17 +100,35 @@ int main(int argc, char **argv)
                ma != NULL ? "ok" : "FAIL");
     }
     fp = fopen("OUT.TXT", "w");
-    if (fp == NULL) { printf("FOPEN W FAIL\r\n"); fails++; }
+    if (fp == NULL) { printf("FW FAIL\r\n"); fails++; }
     else {
         fprintf(fp, "file %d %s\r\n", 42, "data");
-        if (fclose(fp) != 0) { printf("FCLOSE FAIL\r\n"); fails++; }
+        /* fflush (CFIO version 5): commit a snapshot
+           and keep the stream open; a parallel reader
+           must already see the flushed bytes, and
+           later writes append to the staged file. */
+        if (fflush(fp) != 0) { printf("FFLUSH FAIL\r\n"); fails++; }
+        if (fflush(stdout) != 0) fails++;
+        fa = fopen("OUT.TXT", "r");
+        if (fa == NULL) { printf("FFR FAIL\r\n"); fails++; }
+        else {
+            if (fflush(fa) != 0) fails++;   /* read: no-op */
+            if (fgets(buf, 64, fa) == NULL) fails++;
+            else if (strcmp(buf, "file 42 data\r\n") != 0)
+                fails++;
+            fclose(fa);
+        }
+        fprintf(fp, "more\r\n");
+        if (fflush(NULL) != 0) fails++;     /* all streams */
+        if (fclose(fp) != 0) { printf("FC FAIL\r\n"); fails++; }
     }
     fp = fopen("OUT.TXT", "r");
-    if (fp == NULL) { printf("FOPEN R FAIL\r\n"); fails++; }
+    if (fp == NULL) { printf("FR FAIL\r\n"); fails++; }
     else {
         if (fgets(buf, 64, fp) == NULL) fails++;
-        else printf("readback: %s", buf);
         if (strcmp(buf, "file 42 data\r\n") != 0) fails++;
+        if (fgets(buf, 64, fp) == NULL) fails++;
+        else if (strcmp(buf, "more\r\n") != 0) fails++;
         fclose(fp);
     }
     /* parallel open (CFIO version 3): two writes and
@@ -123,7 +137,7 @@ int main(int argc, char **argv)
     fb = fopen("OUTB.TXT", "w");
     fp = fopen("OUT.TXT", "r");
     if (fa == NULL || fb == NULL || fp == NULL) {
-        printf("PARALLEL FOPEN FAIL\r\n");
+        printf("PAR FAIL\r\n");
         fails++;
     } else {
         for (i = 0; i < 100; i++) {

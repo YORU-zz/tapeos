@@ -204,7 +204,9 @@
 #   smallc.d88        bootable shell disk with SCC/SCI and samples
 #   cc.d88            bootable shell disk with CPP + CC +
 #                     overlays, CCRT.OBJ/CLIB.A/MATHLIB.A/
-#                     headers, SAMPLE.C and TLINK (the
+#                     headers and TLINK (SAMPLE.C moved
+#                     to smallc.d88, 2026-12-18;
+#                     the
 #                     CC set alone is over 90KB, so it does
 #                     not fit uni3.d88)
 #   cc2.d88           CC companion disk: CLIB2.A,
@@ -1063,15 +1065,15 @@ assert syms.get("vec_op") == 0xCE60, syms.get("vec_op")
 print("TBI driver var window canary: PASS")
 PYEOF
 # CFIO (roadmap 118): code must end below its buffer
-# block at 0xBD00, so the image cap is 0x2D00 bytes
+# block at 0xBE00, so the image cap is 0x2E00 bytes
 # (version 3 multi-open; TSCM's extent layout carries
 # the same cap).
 "$PASMO" src/cfio.z80 build/cfio.bin build/cfio.lst
 python3 - <<'PYEOF'
 import os
 n = os.path.getsize("build/cfio.bin")
-assert n <= 0x2D00, f"cfio.bin too big: {n}"
-print(f"cfio.bin: {n} bytes (cap 11520) PASS")
+assert n <= 0x2E00, f"cfio.bin too big: {n}"
+print(f"cfio.bin: {n} bytes (cap 11776) PASS")
 PYEOF
 # CFIOTST: CFIO parallel-open proof (version 3 gate).
 # Packed on fd.d88 (moved off uni3 for TOUCH et al.).
@@ -1592,13 +1594,14 @@ python3 tools/putfiles build/smallc.d88 --fs1 \
     src/fio.c FIO.C 0x8000 \
     src/lit.c LIT.C 0x8000 \
     src/scdrv.c SCDRV.C 0x8000 \
+    src/ccsample.c SAMPLE.C 0 \
     src/fedrv.scm FEDRV.SCM 0 \
     src/fe1.scm FE1.SCM 0 \
     src/fe0.scm FE0.SCM 0 \
     src/fea.scm FEA.SCM 0 \
     src/feb.scm FEB.SCM 0
 # CC disk: shell + CPP + CC resident/overlays + library
-# objects and headers + SAMPLE.C + TLINK, plus FSMVEN/
+# objects and headers + TLINK, plus FSMVEN/
 # FS2MOD/FS2UTL (FS1 directory scan beyond the legacy
 # 15 entries; without them .CC8.OVL and later files are
 # invisible), EPOOL (EMM overlay cache; without it overlay
@@ -1649,8 +1652,13 @@ python3 tools/putfiles build/cc.d88 --fs1 \
     src/stdio.h STDIO.H 0 \
     src/string.h STRING.H 0 \
     src/stdlib.h STDLIB.H 0 \
-    src/ccsample.c SAMPLE.C 0 \
     build/tlink.bin TLINK 0x4000
+# SAMPLE.C moved off cc.d88 to smallc.d88 (2026-12-18:
+# CFIO version 5 flush + the fflush sample checks
+# overflowed cc.d88 by 12 records, and tools.d88 had
+# only 10 free records; copy SAMPLE.C to the RAMDISK
+# from smallc.d88 before the sample flow,
+# docs/programs/cc.md).
 # SAR/TMAKE/MATH.H moved off cc.d88 (still on cc2.d88):
 # the -S disassembler overlays needed their records.
 # NEWASM itself stays on uni.d88.

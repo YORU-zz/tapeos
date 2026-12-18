@@ -17,6 +17,25 @@
  * modes are refused.  TOSD writes are staged by CFIO
  * (2048-byte cap on TOSD/FS1 media; foreign formats
  * stream) and committed at fclose, so fclose can fail.
+ * fflush writes buffered output out without closing
+ * (CFIO version 5 ctl flush; an older CFIO fails the
+ * call): on TOSD/FS1 media it commits the staged
+ * bytes as a snapshot and keeps staging, so later
+ * writes append and fclose commits the exact final
+ * size; on foreign media (FAT/Hu-BASIC/CP/M) the
+ * stream is record-oriented, so a partial record is
+ * refused with EOF rather than padded into a gap
+ * (an empty buffer succeeds, a CP/M buffer with
+ * exactly one full 128-byte record flushes cleanly);
+ * on devices it acts as at close (raw volumes write
+ * the buffered sector zero-padded, MML plays the
+ * staged text and clears it, NULL/ZERO/CON succeed).
+ * fflush(NULL) flushes every open write stream.
+ * stdout/stderr are unbuffered and always succeed;
+ * fflush(stdin) discards the unread remainder of the
+ * cooked line; fflush on a read file is a harmless
+ * no-op.  A failed fflush sets the stream error
+ * indicator (ferror) and errno.
  *
  * getchar/fgets on stdin are line-cooked through IOCS
  * GETLIN (echo and editing come from the kernel).
@@ -48,6 +67,7 @@ extern int errno;
 
 FILE *fopen(char *name, char *mode);
 int fclose(FILE *f);
+int fflush(FILE *f);
 int fgetc(FILE *f);
 int fputc(int c, FILE *f);
 char *fgets(char *buf, int n, FILE *f);

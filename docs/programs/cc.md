@@ -25,8 +25,7 @@ cc.d88 には CPP、CC と `.CC1.OVL`〜`.CCD.OVL`、ランタイム
 `STDLIB.OBJ` のメンバー）と `MATHLIB.A`
 （`FCORE.OBJ`／`FCORE2.OBJ`。浮動小数点演算と
 `printf %f` 書式化）とヘッダ
-（`STDIO.H`／`STRING.H`／`STDLIB.H`）、
-サンプル `SAMPLE.C`、TLINK、
+（`STDIO.H`／`STRING.H`／`STDLIB.H`）、TLINK、
 .FSMVEN／.FS2MOD／FS2UTL（FS1 目録走査）、.EPOOL、
 .CFIO が入っています。SAR／TMAKE／`MATH.H` は
 `-S` 用オーバーレイの収録のため cc.d88 から外し、
@@ -129,10 +128,12 @@ NEWASM が出す TOSOBJ は `.OBJ` 経路のものと等価です
 ラベルになり、内部ラベルは `L<番号>` です。
 
 サンプルのコンパイル→リンク→実行は次のとおりです。
+サンプル `SAMPLE.C` は容量のため cc.d88 から
+smallc.d88 へ移りました（2026-12-18）。
 サンプルは `malloc` を使うため、先に cc2.d88 から
-`CLIB2.A` を RAMDISK へ複写してください
-（cc2.d88 で起動して `r copy` → `g 4000 0 1 CLIB2.A`。
-RAMDISK が未初期化なら先に `i` で初期化します）。
+`CLIB2.A` を RAMDISK へ複写し、smallc.d88 から
+`SAMPLE.C` も RAMDISK へ複写してください
+（RAMDISK が未初期化なら先に `i` で初期化します）。
 その後 cc.d88 に入れ替えます。
 
 cc.d88 の空きは数レコードしかないため、生成物は
@@ -140,7 +141,7 @@ RAMDISK へ書きます。
 
 ```
 r cpp
-g 4000 SAMPLE.C RD0:SAMPLE.I
+g 4000 RD0:SAMPLE.C RD0:SAMPLE.I
 r cc
 g 4000 RD0:SAMPLE.I RD0:SAMPLE.OBJ
 r tlink
@@ -255,7 +256,10 @@ scheme を使う場合は `SCHEME.A` をリストへ
   ます（旧版 CFIO では1本に縮退）。モードは
   `"r"`／`"w"` のみです。書き込みは
   CFIO に溜めて `fclose` で確定するため、`fclose` が
-  失敗することがあります。`stdin` は GETLIN による行入力
+  失敗することがあります。`fflush`（CFIO 版5以降）は
+  閉じずに書き出します（TOSD／FS1 はスナップショット
+  確定＋追記継続、外来形式の部分レコードは拒否、
+  デバイスは close 時と同じ動作。詳細は lang-cc.md）。`stdin` は GETLIN による行入力
   （エコー・編集あり）、`_getch()` は生の KEYIN です。
   `printf` 系は `%d %i %u %x %X %c %s %%`、フラグ・幅・
   精度・`%l` 形式と、浮動小数点の

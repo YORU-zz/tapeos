@@ -23,7 +23,7 @@
  * src/stdio.c).  cfio_open returns a nonzero
  * handle or 0; getc/putc return <0 on EOF/error;
  * setup(cap, ws) enables up to cap simultaneous
- * handles with (cap-1)*2755 bytes of workspace;
+ * handles with (cap-1)*2756 bytes of workspace;
  * select(handle) makes a handle current. */
 int __cc_conout(int c);
 int __cc_getlin(char *buf, int max);

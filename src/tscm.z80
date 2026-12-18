@@ -1185,10 +1185,10 @@ fls_go:
 ; native-only (the CFIO gate has no delete entry).
 ;
 ; Extent payload layout (offsets from head*4096+16):
-;   +0x0000 CFIO image (0x2D00 cap, version 4)
-;   +0x2D00 arena save (0x4000)
-;   +0x6D00 staging (0x1000)
-CFIO_STAGE      equ     06d00h
+;   +0x0000 CFIO image (0x2E00 cap, version 5)
+;   +0x2E00 arena save (0x4000)
+;   +0x6E00 staging (0x1000)
+CFIO_STAGE      equ     06e00h
 
 ; ep_call: a = service index; other regs per service.
 ; The table is version byte, count byte, then words.
@@ -1324,7 +1324,7 @@ cfio_init:
         jp      c, cfi_free
         ld      hl, 09000h
         ld      (tscm_fdest), hl
-        ld      hl, 02d00h
+        ld      hl, 02e00h
         ld      (tscm_fcap), hl
         call    find_root_res
         jp      c, cfi_free
@@ -1342,7 +1342,7 @@ cfio_init:
         jp      c, cfi_free              ; need cf_detect
         ld      hl, 09000h
         ld      de, 0
-        ld      bc, 02d00h
+        ld      bc, 02e00h
         call    emm_write
         call    cfi_restore
         ld      a, 1
