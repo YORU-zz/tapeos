@@ -1,7 +1,119 @@
-/* tiad6.c - TIAD template rendering and pad
- * display.  Split from tiad4.c for CC's
- * per-file relocation cap.  See src/tiad.h. */
+/* tiad6.c - TIAD parent/children tree,
+ * template rendering and pad display.
+ * Split from tiad4.c for CC's per-file
+ * relocation cap.  See src/tiad.h. */
 #include "tiad.h"
+
+/* ---- parent / children tree ----
+ * parent is required for every pad except
+ * the root base pad (the first base pad):
+ * the base pad is the substrate everything
+ * is pasted onto, so a pad with no parent
+ * is attached to it.  children[] is the
+ * inverse view of the same links. */
+int td_rootbase(void)
+{
+    int i;
+    for (i = 0; i < npad; i++)
+        if (pkind[i] == K_BASE)
+            return i;
+    return -1;
+}
+static int is_ancestor(int a, int i)
+{
+    int j;
+    j = pparent[i];
+    while (j >= 0) {
+        if (j == a)
+            return 1;
+        j = pparent[j];
+    }
+    return 0;
+}
+int td_attach(int i, int j)
+{
+    if (i < 0 || i >= npad || j < 0 ||
+        j >= npad || i == j)
+        return -1;
+    if (i == td_rootbase())
+        return -1;
+    if (is_ancestor(i, j))
+        return -1;
+    pparent[i] = j;
+    appdirty = 1;
+    return 0;
+}
+/* Detach returns the pad to the root base
+ * substrate; it never leaves a non-root pad
+ * parentless.  The root base itself has no
+ * parent to detach from. */
+int td_detach(int i)
+{
+    int r;
+    r = td_rootbase();
+    if (i < 0 || i >= npad || i == r)
+        return -1;
+    pparent[i] = r;
+    appdirty = 1;
+    return 0;
+}
+void td_normalize(void)
+{
+    int i;
+    int r;
+    r = td_rootbase();
+    if (r < 0)
+        return;
+    pparent[r] = -1;
+    for (i = 0; i < npad; i++)
+        if (i != r && (pparent[i] < 0 ||
+            pparent[i] >= npad ||
+            pparent[i] == i))
+            pparent[i] = r;
+}
+int td_depth(int i)
+{
+    int d;
+    d = 0;
+    while (pparent[i] >= 0) {
+        i = pparent[i];
+        d++;
+    }
+    return d;
+}
+int td_descendants(int i)
+{
+    int j;
+    int n;
+    n = 0;
+    for (j = 0; j < npad; j++)
+        if (j != i && is_ancestor(i, j))
+            n++;
+    return n;
+}
+/* Effective visibility / x: a pad pasted on
+ * a hidden or shifted substrate follows it. */
+int td_effvis(int i)
+{
+    while (i >= 0) {
+        if (!pvis[i])
+            return 0;
+        i = pparent[i];
+    }
+    return 1;
+}
+int td_effx(int i)
+{
+    int x;
+    x = 0;
+    while (i >= 0) {
+        x += px[i];
+        i = pparent[i];
+    }
+    return x;
+}
+
+
 
 /* Render {NAME} / {NAME.slot} references. */
 int td_render(char *tmpl, char *out, int cap)
@@ -124,6 +236,19 @@ void td_showpad(int i)
     td_outi(ph[i]);
     td_out(" visible=");
     td_outi(pvis[i]);
+    td_out(" parent=");
+    td_out(pparent[i] >= 0 ?
+           pname[pparent[i]] : "-");
+    td_out(" children=");
+    {
+        int j;
+        int n;
+        n = 0;
+        for (j = 0; j < npad; j++)
+            if (pparent[j] == i)
+                n++;
+        td_outi(n);
+    }
     td_content(i, buf, TEXTLEN);
     td_out(" [");
     td_out(buf);

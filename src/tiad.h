@@ -11,7 +11,16 @@
  * Every pad has common slots: id (read-only),
  * name, x, y, w, h, visible, move-left,
  * move-right, move-up, move-down (action
- * slots) and children[].  Kind slots are
+ * slots), parent (required for every pad
+ * except the root base pad) and children[]
+ * (the inverse of parent), plus read-only
+ * depth and descendants.  A base pad is the
+ * substrate pads are pasted onto and the
+ * distribution point for update propagation
+ * to its subtree (its updates slot counts
+ * distributed calc recomputations); children
+ * inherit effective visibility and x offset
+ * from their ancestors.  Kind slots are
  * listed in docs/programs/tiad.md.
  * Split into tiad.c (data, slots, load/save,
  * propagation) and tiad2.c (commands and the
@@ -83,6 +92,7 @@ extern char dval[MAXDICT][VALLEN];
 
 extern char appfile[32];
 extern int appdirty;
+extern int td_loading;
 
 /* tiad.c */
 int td_len(char *s);
@@ -99,6 +109,14 @@ int td_find(char *name);
 int td_addpad(int kind, char *name, int x,
               int y, int w, int h, int vis);
 int td_delpad(int i);
+int td_rootbase(void);
+int td_attach(int i, int j);
+int td_detach(int i);
+int td_depth(int i);
+int td_descendants(int i);
+int td_effvis(int i);
+int td_effx(int i);
+void td_normalize(void);
 int td_numval(int i, int *ok);
 int td_propagate(void);
 int td_render(char *tmpl, char *out, int cap);

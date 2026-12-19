@@ -232,11 +232,15 @@ int td_delpad(int i)
 {
     int j;
     int k;
-    if (i < 0 || i >= npad)
+    if (i < 0 || i >= npad ||
+        i == td_rootbase())
         return -1;
+    /* children move up to the deleted pad's
+     * parent (or the root base, via
+     * td_normalize), never to parentless */
     for (j = 0; j < npad; j++)
         if (pparent[j] == i)
-            pparent[j] = -1;
+            pparent[j] = pparent[i];
     for (j = ndict - 1; j >= 0; j--) {
         if (dpad[j] == i) {
             for (k = j; k < ndict - 1; k++) {
@@ -258,8 +262,6 @@ int td_delpad(int i)
         ph[j] = ph[j + 1];
         pvis[j] = pvis[j + 1];
         pparent[j] = pparent[j + 1];
-        if (pparent[j] > i)
-            pparent[j]--;
         pval[j] = pval[j + 1];
         pmin[j] = pmin[j + 1];
         pmax[j] = pmax[j + 1];
@@ -270,6 +272,10 @@ int td_delpad(int i)
         td_cpy(paction[j], paction[j + 1]);
     }
     npad--;
+    for (j = 0; j < npad; j++)
+        if (pparent[j] > i)
+            pparent[j]--;
+    td_normalize();
     appdirty = 1;
     return 0;
 }
@@ -279,7 +285,8 @@ int td_delpad(int i)
 int td_numval(int i, int *ok)
 {
     *ok = 1;
-    if (pkind[i] == K_NUMIN ||
+    if (pkind[i] == K_BASE ||
+        pkind[i] == K_NUMIN ||
         pkind[i] == K_COUNTER ||
         pkind[i] == K_CALC ||
         pkind[i] == K_TIMER ||
@@ -418,8 +425,16 @@ int td_eval(char *s, int *ok)
     return v;
 }
 
+int td_loading;
+
 /* Recompute calc pads until stable; a cycle
- * never stabilises and is an error. */
+ * never stabilises and is an error.  Each
+ * changed calc is distributed through its
+ * base-pad ancestors: the base pad is the
+ * distribution point for its subtree, and
+ * its updates slot counts the calc
+ * recomputations distributed through it
+ * (load-time recomputation is not counted). */
 int td_propagate(void)
 {
     int round;
@@ -438,8 +453,17 @@ int td_propagate(void)
             if (!ok)
                 return -1;
             if (v != pval[i]) {
+                int j;
                 pval[i] = v;
                 moved = 1;
+                if (!td_loading) {
+                    j = pparent[i];
+                    while (j >= 0) {
+                        if (pkind[j] == K_BASE)
+                            pval[j]++;
+                        j = pparent[j];
+                    }
+                }
             }
         }
         if (!moved)

@@ -52,7 +52,7 @@ static int split_ref(char *ref, char **slot)
 
 static void show_slots(int i)
 {
-    static char *slots[24];
+    static char *slots[30];
     static char buf[TEXTLEN];
     int k;
     int j;
@@ -80,7 +80,13 @@ static void show_slots(int i)
     slots[21] = "running";
     slots[22] = "count";
     slots[23] = "lines";
-    for (k = 0; k < 24; k++) {
+    slots[24] = "title";
+    slots[25] = "updates";
+    slots[26] = "depth";
+    slots[27] = "descendants";
+    slots[28] = "pressed";
+    slots[29] = "runs";
+    for (k = 0; k < 30; k++) {
         if (td_slotstr(i, slots[k], buf,
                        TEXTLEN) == 0) {
             td_out(pname[i]);
@@ -232,15 +238,13 @@ int main(int argc, char **argv)
             1);
         if (i < 0)
             return 1;
-        if (npad > 1 && i != 0)
-            pparent[i] = 0;
+        if (i != td_rootbase())
+            td_detach(i);
         mut = 1;
     } else if (td_eq(cmd, "del")) {
         if (argc < 3)
             return 1;
         i = td_find(argv[2]);
-        if (i <= 0)
-            return 1;
         if (td_delpad(i) < 0)
             return 1;
         i = 0;
@@ -287,19 +291,15 @@ int main(int argc, char **argv)
             return 1;
         j = td_find(argv[2]);
         i = td_find(argv[3]);
-        if (j < 0 || i < 0 || i == j)
+        if (td_attach(i, j) < 0)
             return 1;
-        pparent[i] = j;
-        appdirty = 1;
         mut = 1;
     } else if (td_eq(cmd, "detach")) {
         if (argc < 3)
             return 1;
         i = td_find(argv[2]);
-        if (i < 0)
+        if (td_detach(i) < 0)
             return 1;
-        pparent[i] = -1;
-        appdirty = 1;
         mut = 1;
     } else if (td_eq(cmd, "visible")) {
         if (argc < 4)

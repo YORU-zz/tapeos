@@ -204,6 +204,12 @@ int td_tick(int n)
  *   pad KIND NAME X Y W H VISIBLE
  *   set NAME.SLOT VALUE...
  *   child PARENT CHILD
+ *   parent CHILD PARENT
+ * parent is required except for the root
+ * base pad; pads a file leaves parentless
+ * are attached to the root base pad on
+ * load (old files keep loading), and the
+ * child lines above are the saved form.
  * Saving writes every pad with its current
  * state, so an app built in run mode keeps
  * its values. */
@@ -264,10 +270,11 @@ int td_load(char *file)
     npad = 0;
     ndict = 0;
     appdirty = 0;
+    td_loading = 1;
     td_ncpy(appfile, file, 32);
     filelen = td_legacy_load(file, filebuf, 3072);
     if (filelen < 0)
-        return -1;
+        { td_loading = 0; return -1; }
     filepos = 0;
     while (next_line()) {
         p = linebuf;
@@ -277,13 +284,13 @@ int td_load(char *file)
         if (td_eq(t1, "mode")) {
             t2 = next_tok(&p);
             if (!td_eq(t2, "text"))
-                return -1;
+                { td_loading = 0; return -1; }
         } else if (td_eq(t1, "pad")) {
             t1 = next_tok(&p);
             kind = td_kindof(t1);
             t2 = next_tok(&p);
             if (kind < 0)
-                return -1;
+                { td_loading = 0; return -1; }
             {
                 int x;
                 int y;
@@ -297,7 +304,7 @@ int td_load(char *file)
                 vis = td_atoi(next_tok(&p));
                 if (td_addpad(kind, t2, x, y,
                               w, h, vis) < 0)
-                    return -1;
+                    { td_loading = 0; return -1; }
             }
         } else if (td_eq(t1, "set")) {
             t1 = next_tok(&p);
@@ -307,11 +314,11 @@ int td_load(char *file)
             while (t1[i] && t1[i] != '.')
                 i++;
             if (t1[i] != '.')
-                return -1;
+                { td_loading = 0; return -1; }
             t1[i] = 0;
             i = td_find(t1);
             if (i < 0)
-                return -1;
+                { td_loading = 0; return -1; }
             /* slot name follows the dot; the
              * rest of the line is the value */
             {
@@ -321,21 +328,29 @@ int td_load(char *file)
                     slot++;
                 slot++;
                 if (td_setslot(i, slot, p) < 0)
-                    return -1;
+                    { td_loading = 0; return -1; }
             }
         } else if (td_eq(t1, "child")) {
             t1 = next_tok(&p);
             t2 = next_tok(&p);
-            i = td_find(t2);
-            if (i < 0 || td_find(t1) < 0)
-                return -1;
-            pparent[i] = td_find(t1);
+            if (td_attach(td_find(t2),
+                          td_find(t1)) < 0)
+                { td_loading = 0; return -1; }
+        } else if (td_eq(t1, "parent")) {
+            t1 = next_tok(&p);
+            t2 = next_tok(&p);
+            if (td_attach(td_find(t1),
+                          td_find(t2)) < 0)
+                { td_loading = 0; return -1; }
         } else {
-            return -1;
+            { td_loading = 0; return -1; }
         }
     }
+    td_normalize();
     appdirty = 0;
-    return td_propagate();
+    i = td_propagate();
+    td_loading = 0;
+    return i;
 }
 
 static int save_err;
@@ -443,6 +458,8 @@ int td_save(char *file)
             sseti(pname[i], "pressed", pval[i]);
         if (pkind[i] == K_CODE)
             sseti(pname[i], "runs", pval[i]);
+        if (pkind[i] == K_BASE && pval[i])
+            sseti(pname[i], "updates", pval[i]);
     }
     for (j = 0; j < ndict; j++)
         sset(pname[dpad[j]], dkey[j], dval[j]);

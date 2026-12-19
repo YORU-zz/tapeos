@@ -14,9 +14,10 @@ static void draw(int edit)
     td_out(edit ? "== TIAD EDIT ==\r\n" :
                   "== TIAD RUN ==\r\n");
     for (i = 0; i < npad; i++) {
-        if (!pvis[i] && !edit)
+        if (!td_effvis(i) && !edit)
             continue;
-        for (k = 0; k < px[i] && k < 39; k++)
+        for (k = 0; k < td_effx(i) && k < 39;
+             k++)
             td_out(" ");
         td_out(i == sel ? ">" : " ");
         td_out("[");
@@ -27,7 +28,7 @@ static void draw(int edit)
         if (td_len(buf) > pw[i] && pw[i] > 0)
             buf[pw[i]] = 0;
         td_out(buf);
-        if (!pvis[i])
+        if (!td_effvis(i))
             td_out(" (hidden)");
         td_nl();
         if (pkind[i] == K_TEXTIN &&
@@ -54,7 +55,7 @@ static void sel_next(int edit)
         sel++;
         if (sel >= npad)
             sel = 0;
-        if (pvis[sel] || edit)
+        if (td_effvis(sel) || edit)
             return;
     }
     sel = start;
@@ -95,7 +96,7 @@ int td_run_loop(void)
 {
     int k;
     sel = 0;
-    if (npad > 0 && !pvis[sel])
+    if (npad > 0 && !td_effvis(sel))
         sel_next(0);
     for (;;) {
         draw(0);
@@ -176,15 +177,14 @@ int td_edit_loop(void)
                               &buf[td_len(buf) + 1],
                               0, npad, 20, 1, 1);
                 if (i >= 0) {
-                    pparent[i] = 0;
+                    if (i != td_rootbase())
+                        td_detach(i);
                     sel = i;
                 }
             }
         } else if (k == 'd' || k == 'D') {
-            if (sel != 0) {
-                td_delpad(sel);
+            if (td_delpad(sel) == 0)
                 sel = 0;
-            }
         } else if (k == 's' || k == 'S') {
             v = prompt("SLOT=VALUE? ");
             td_ncpy(buf, v, TEXTLEN);

@@ -68,10 +68,17 @@ int td_slotstr(int i, char *slot, char *out,
             td_ncpy(out, pname[pparent[i]], cap);
         else
             out[0] = 0;
+    } else if (td_eq(slot, "depth")) {
+        td_itoa(td_depth(i), out, cap);
+    } else if (td_eq(slot, "descendants")) {
+        td_itoa(td_descendants(i), out, cap);
+    } else if (td_eq(slot, "updates")) {
+        if (pkind[i] != K_BASE)
+            return -1;
+        td_itoa(pval[i], out, cap);
     } else if (td_eq(slot, "value")) {
         if (pkind[i] == K_TEXTIN ||
             pkind[i] == K_LABEL ||
-            pkind[i] == K_BASE ||
             pkind[i] == K_DICT)
             return -1;
         td_itoa(pval[i], out, cap);
@@ -209,42 +216,67 @@ int td_setslot(int i, char *slot, char *val)
     } else if (td_eq(slot, "move-down")) {
         py[i] += v;
     } else if (td_eq(slot, "parent")) {
-        if (val[0] == 0) {
-            pparent[i] = -1;
-        } else {
-            j = td_find(val);
-            if (j < 0 || j == i)
+        if (val[0] == 0 || td_eq(val, "-") ||
+            td_eq(val, "none")) {
+            if (td_detach(i) < 0)
                 return -1;
-            pparent[i] = j;
+        } else if (td_attach(i,
+                             td_find(val)) < 0) {
+            return -1;
         }
     } else if (td_eq(slot, "children")) {
+        /* comma separated child names; every
+         * name is validated before anything
+         * moves, and children dropped from the
+         * list return to the root base pad */
+        static char buf[TEXTLEN];
+        static int kids[MAXPAD];
+        int nk;
+        char *p;
+        char *q;
+        nk = 0;
+        td_ncpy(buf, val, TEXTLEN);
+        p = buf;
+        while (*p) {
+            q = p;
+            while (*q && *q != ',')
+                q++;
+            if (*q == ',') {
+                *q = 0;
+                q++;
+            }
+            if (*p) {
+                int a;
+                j = td_find(p);
+                if (j < 0 || j == i ||
+                    j == td_rootbase() ||
+                    nk >= MAXPAD)
+                    return -1;
+                /* attaching j under i must
+                 * not make a cycle */
+                a = i;
+                while (a >= 0) {
+                    if (a == j)
+                        return -1;
+                    a = pparent[a];
+                }
+                kids[nk] = j;
+                nk++;
+            }
+            p = q;
+        }
         for (j = 0; j < npad; j++)
             if (pparent[j] == i)
-                pparent[j] = -1;
-        /* comma separated child names */
-        {
-            static char buf[TEXTLEN];
-            char *p;
-            char *q;
-            td_ncpy(buf, val, TEXTLEN);
-            p = buf;
-            while (*p) {
-                q = p;
-                while (*q && *q != ',')
-                    q++;
-                if (*q == ',') {
-                    *q = 0;
-                    q++;
-                }
-                if (*p) {
-                    j = td_find(p);
-                    if (j < 0 || j == i)
-                        return -1;
-                    pparent[j] = i;
-                }
-                p = q;
-            }
-        }
+                td_detach(j);
+        for (j = 0; j < nk; j++)
+            pparent[kids[j]] = i;
+    } else if (td_eq(slot, "depth") ||
+               td_eq(slot, "descendants")) {
+        return -1;
+    } else if (td_eq(slot, "updates")) {
+        if (pkind[i] != K_BASE)
+            return -1;
+        pval[i] = v < 0 ? 0 : v;
     } else if (td_eq(slot, "value")) {
         if (pkind[i] == K_CALC ||
             pkind[i] == K_TEXTIN ||
