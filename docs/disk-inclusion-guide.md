@@ -85,6 +85,7 @@ tools-disk.md の既知の問題を参照）。
 | CAT | CAT（0x4000）＋.CFIO。サンプル PAGE.TXT / KANJI.TXT | .CFIO が無いと `NO CFIO` で戻る。入力ファイルが無い場合は無言で飛ばし終了コード1、残りを表示 |
 | MORE | MORE（0x4000）＋.CFIO。サンプル PAGE.TXT | 同上 |
 | LESS | LESS（0x4000）＋.CFIO。サンプル PAGE.TXT | 同上。15,872バイト／1,024行超は先頭のみ（`TRUNC` 表示） |
+| MAN | MAN（0x4000）＋.CFIO＋MANINDEX＋ページ実体 `<トピック先頭8文字>.1`（docs/programs から tools/mkmanpages で生成、別名コピー込み） | .CFIO が無いと `NO CFIO` で戻る。ページは専用 man 盤3枚組（images/man.d88／man2.d88／man3.d88）に分けて収録し、各盤に全索引が入るため無いページは所在盤を示す。日本語表示は JCON 環境で（無ければ半角グリフ化け）。手組み盤では MAN＋.CFIO＋MANINDEX＋必要なページだけでも動く |
 | TVI | TVI（0x4000）のみ。FS1 層内蔵、CFIO 不要 | 付随ファイル依存なし。ネイティブ形式（TOSD 旧形式／FS1／RAMDISK）のみ、12,288バイト超のファイルは開けない |
 | TISH | TISH（0x4000）のみ。付随ファイル不要 | 無い場合は標準シェル TMSH／TSCMSH で代替可。子が常駐席 0xD600–0xDF7F を上書きすると戻れない。PATH 検索フォールバックには PATHRUN（0x4000）も置く |
 

@@ -47,6 +47,7 @@
 | [tail.md](tail.md) | TAIL：末尾行・末尾バイトの表示 |
 | [sort.md](sort.md) | SORT：行の並べ替え |
 | [pager.md](pager.md) | CAT／MORE／LESS：テキストファイル表示 |
+| [man.md](man.md) | MAN：マニュアルページの表示 |
 | [tvi.md](tvi.md) | TVI：小さい vi 風スクリーンエディタ |
 | [tshell.md](tshell.md) | TISH：小さいシェル |
 | [rmm.md](rmm.md) | RMM：常駐モジュール基盤と BLINK／KEYMON |

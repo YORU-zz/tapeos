@@ -1,0 +1,1190 @@
+; man.z80 - MAN: manual page display (2026-12-19).
+;
+; "An OS without man must not exist" (user).  The pages
+; are the docs/programs individual documents, generated
+; at build time by tools/mkmanpages into Shift_JIS plain
+; text files <TOPIC8>.1 plus a MANINDEX, packed on the
+; three-disk man set (man.d88/man2.d88/man3.d88, each a
+; bootable shell disk carrying MAN and the full index).
+;
+; Run: R MAN, then
+;   G 4000 [1] NAME...     show page(s), MORE keys
+;   G 4000 -K KEYWORD      apropos: index lines matching
+;   G 4000 -F NAME         whatis: one index line
+;   G 4000 -W NAME         where: page location only
+;   G 4000 -L FILE         show a local file as a page
+;   G 4000                 interactive TOPIC? prompt
+; Argument form follows the roadmap-82 convention and
+; never waits for input.  -V/--version shows the banner.
+; "--" ends option parsing.  Only section 1 exists; a
+; leading "1" operand is accepted, other section numbers
+; are NO MANUAL ENTRY.  Topic names are case-insensitive
+; and a trailing .1/.md is dropped.
+;
+; Page lookup order: /MAN/<NAME>.1 (FS1 ver.1 layout),
+; then <NAME8>.1 (the man disks' flat FS1 ver.0 names,
+; 8 chars + ".1" fits the 10-char name field).  The
+; index is MANINDEX, else /MAN/MANINDEX.  A missing page
+; reports the man disk that holds it, from the index.
+;
+; Pages are Shift_JIS streamed raw to CONOUT, so with
+; JCON resident the Japanese shows full-width; without
+; it the Japanese bytes fall away on the console and the
+; ASCII skeleton (forms, options, examples) remains.
+; Paging counts display rows from the console width
+; (DISP_INFO): an SJIS pair is 2 columns, TAB expands to
+; the next multiple of 8, control bytes print as ^X.
+; Prompt: --MAN-- NAME SPACE/ENTER/q (MORE keys).
+;
+; File I/O goes through CFIO, loaded by this program
+; itself to 0x9000 when not resident (the pager
+; pattern); without .CFIO on the disk it refuses with
+; NO CFIO.  X1 only (CFIO is X1-only).  Exit code in
+; ARGBUF+63: 0 = all shown, 1 = missing/error.
+; Assemble from the tapeos/ directory.
+
+IOCS_BASE       equ     0e400h
+C_KEYIN         equ     IOCS_BASE + 3 * 1
+C_CONOUT        equ     IOCS_BASE + 3 * 2
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+C_CRLF          equ     IOCS_BASE + 3 * 4
+C_GETLIN        equ     IOCS_BASE + 3 * 5
+C_DREAD         equ     IOCS_BASE + 3 * 15
+C_MINFO         equ     IOCS_BASE + 3 * 31
+CFIO_BASE       equ     09000h
+DIRBUF          equ     08e00h
+PAGE_ROWS       equ     23
+STATUS          equ     0e680h          ; test signature
+
+        org     04000h
+        jp      man_main
+
+        include "src/arglib.inc"
+        include "src/veropt.inc"
+
+man_main:
+        rst     008h
+        db      061h                    ; DISP_INFO: B = columns
+        ld      a, b
+        ld      (scr_w), a
+        xor     a
+        ld      (mode), a
+        ld      (exit_code), a
+        ld      (files_ok), a
+        ld      (files_missing), a
+        ld      (prompts), a
+        ld      (quit_flag), a
+        call    ver_check               ; -V / --version only
+        ret     c
+        call    cfio_ensure
+        jp      c, man_nocfio
+        call    get_argc
+        or      a
+        jp      z, man_inter
+        ld      (argc), a
+        xor     a
+        ld      (arg_idx), a
+; option scan: -K/-F/-W/-L (either case), "--" ends it
+man_opt_lp:
+        ld      a, (arg_idx)
+        call    arg_nth
+        jp      c, man_no_operand
+        ld      a, (hl)
+        cp      '-'
+        jp      nz, man_operands
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jp      z, man_operands         ; "-" alone: operand
+        cp      '-'
+        jp      nz, man_opt_one
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jp      nz, man_operands        ; "--x": operand
+        ld      hl, arg_idx             ; "--": skip it
+        inc     (hl)
+        jp      man_operands
+man_opt_one:
+        inc     hl
+        ld      b, a
+        ld      a, (hl)
+        or      a
+        jp      nz, man_operands        ; "-kx": operand
+        ld      a, b
+        call    fold_a
+        cp      'K'
+        jp      z, man_set_k
+        cp      'F'
+        jp      z, man_set_f
+        cp      'W'
+        jp      z, man_set_w
+        cp      'L'
+        jp      z, man_set_l
+        jp      man_operands            ; unknown: operand
+man_set_k:
+        ld      a, 1
+        jp      man_set_mode
+man_set_f:
+        ld      a, 2
+        jp      man_set_mode
+man_set_w:
+        ld      a, 3
+        jp      man_set_mode
+man_set_l:
+        ld      a, 4
+man_set_mode:
+        ld      (mode), a
+        ld      hl, arg_idx
+        inc     (hl)
+        jp      man_opt_lp
+man_no_operand:
+        ld      a, (mode)
+        or      a
+        jp      z, man_inter             ; cannot happen, safe
+        ld      hl, msg_usage
+        call    print_str
+        ld      a, 1
+        ld      (exit_code), a
+        jp      man_done
+man_inter:
+        ld      hl, msg_topicq
+        call    print_str
+        ld      hl, namebuf
+        ld      b, 64
+        call    C_GETLIN
+        or      a
+        jp      z, man_done
+        ld      hl, namebuf
+        call    do_topic
+        jp      man_done
+man_operands:
+        ld      a, (arg_idx)
+        ld      b, a
+        ld      a, (argc)
+        cp      b
+        jp      z, man_no_operand
+        jp      c, man_no_operand
+man_op_lp:
+        ld      a, (quit_flag)
+        or      a
+        jp      nz, man_done
+        ld      a, (arg_idx)
+        call    arg_nth
+        jp      c, man_done
+        ld      (cur_arg), hl
+        ld      a, (mode)
+        cp      1
+        jp      z, man_op_k
+        cp      4
+        jp      z, man_op_l
+        ; page / whatis / where: section handling
+        ld      hl, (cur_arg)
+        ld      a, (hl)
+        cp      '0'
+        jp      c, man_op_topic
+        cp      '9' + 1
+        jp      nc, man_op_topic
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jp      nz, man_op_topic         ; not a lone digit
+        ld      hl, (cur_arg)
+        ld      a, (hl)
+        cp      '1'
+        jp      nz, man_op_badsec
+        ; "1" is a section only when an operand follows
+        ld      a, (arg_idx)
+        inc     a
+        ld      b, a
+        ld      a, (argc)
+        cp      b
+        jp      z, man_op_topic          ; lone "1": topic
+        jp      c, man_op_topic
+        jp      man_op_next              ; skip the section
+man_op_badsec:
+        ld      hl, (cur_arg)
+        call    norm_topic
+        call    no_entry
+        jp      man_done                 ; wrong section: stop
+man_op_topic:
+        ld      a, (mode)
+        cp      2
+        jp      z, man_op_f
+        cp      3
+        jp      z, man_op_w
+        ld      hl, (cur_arg)
+        call    do_topic
+        jp      man_op_next
+man_op_f:
+        ld      hl, (cur_arg)
+        call    norm_topic
+        call    index_whatis
+        jp      man_op_next
+man_op_w:
+        ld      hl, (cur_arg)
+        call    norm_topic
+        call    do_where
+        jp      man_op_next
+man_op_k:
+        ld      hl, (cur_arg)
+        call    do_apropos
+        jp      man_op_next
+man_op_l:
+        ld      hl, (cur_arg)
+        ld      (disp_name), hl
+        call    open_named              ; hl = file name
+        jp      c, man_op_l_missing
+        call    display_stream
+        call    CFIO_BASE + 7           ; close
+        ld      hl, files_ok
+        inc     (hl)
+        jp      man_op_next
+man_op_l_missing:
+        ld      hl, msg_nofile
+        call    print_str
+        ld      hl, (cur_arg)
+        call    print_str
+        call    C_CRLF
+        ld      a, 1
+        ld      (exit_code), a
+        ld      hl, files_missing
+        inc     (hl)
+man_op_next:
+        ld      hl, arg_idx
+        inc     (hl)
+        jp      man_op_lp
+man_done:
+        call    write_status
+        ld      a, (exit_code)
+        jp      set_exit
+man_nocfio:
+        ld      hl, msg_nocfio
+        call    print_str
+        ld      a, 1
+        ld      (exit_code), a
+        ld      hl, files_missing
+        inc     (hl)
+        jp      man_done
+
+; set_exit: a = exit code -> ARGBUF+63 (spec 1.6)
+set_exit:
+        push    af
+        call    C_ARGADR
+        pop     af
+        ld      de, 63
+        add     hl, de
+        ld      (hl), a
+        ret
+
+; fold_a: a = ASCII upper case of a (others unchanged)
+fold_a:
+        cp      'a'
+        ret     c
+        cp      'z' + 1
+        ret     nc
+        sub     32
+        ret
+
+; norm_topic: hl = operand -> topicbuf, upper case,
+; stopped at '.' (drops .1/.md), max 16 chars.
+norm_topic:
+        ld      de, topicbuf
+        ld      b, 16
+nt_lp:
+        ld      a, (hl)
+        or      a
+        jp      z, nt_end
+        cp      '.'
+        jp      z, nt_end
+        call    fold_a
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    nt_lp
+nt_end:
+        xor     a
+        ld      (de), a
+        ret
+
+; do_topic: hl = operand; show its page.
+do_topic:
+        call    norm_topic
+        call    open_page               ; carry = not here
+        jp      c, dt_missing
+        ld      hl, topicbuf
+        ld      (disp_name), hl
+        call    display_stream
+        call    CFIO_BASE + 7
+        ld      hl, files_ok
+        inc     (hl)
+        ret
+dt_missing:
+        jp      no_entry
+
+; no_entry: topicbuf not shown; report, with the disk
+; that holds it when the index knows the topic.
+no_entry:
+        ld      hl, msg_noentry
+        call    print_str
+        ld      hl, topicbuf
+        call    print_str
+        call    index_disk              ; a = disk or 0
+        or      a
+        jp      z, ne_nl
+        push    af
+        ld      hl, msg_ondisk
+        call    print_str
+        pop     af
+        cp      1
+        jp      z, ne_disk1
+        add     a, '0'
+        call    C_CONOUT
+ne_disk1:
+        ld      hl, msg_d88
+        call    print_str
+ne_nl:
+        call    C_CRLF
+        ld      a, 1
+        ld      (exit_code), a
+        ld      hl, files_missing
+        inc     (hl)
+        ret
+
+; open_page: open topicbuf's page; carry set if absent.
+; On success found_path holds the path that opened.
+open_page:
+        ; /MAN/<TOPIC>.1
+        ld      hl, pathbuf
+        ld      de, str_manpre
+        call    copy_str                ; hl -> end
+        ld      de, topicbuf
+        call    copy_str
+        ld      de, str_dot1
+        call    copy_str
+        ld      hl, pathbuf
+        call    open_named
+        jp      nc, op_found
+        ; <TOPIC8>.1
+        ld      hl, topicbuf
+        ld      de, pathbuf
+        ld      b, 8
+op_trunc:
+        ld      a, (hl)
+        or      a
+        jp      z, op_trunc_end
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    op_trunc
+op_trunc_end:
+        ex      de, hl
+        ld      de, str_dot1
+        call    copy_str
+        ld      hl, pathbuf
+        call    open_named
+        ret     c
+op_found:
+        ld      hl, pathbuf
+        ld      de, found_path
+        call    copy_str
+        or      a
+        ret
+
+; copy_str: de = source NUL string, hl = dest;
+; copies including the NUL, hl -> the NUL.
+copy_str:
+        ld      a, (de)
+        ld      (hl), a
+        or      a
+        ret     z
+        inc     hl
+        inc     de
+        jp      copy_str
+
+; open_named: hl = name -> CFIO open read, carry = fail
+open_named:
+        ld      a, 'r'
+        jp      CFIO_BASE + 4
+
+; do_where: topicbuf location only.
+do_where:
+        call    open_page
+        jp      c, dw_index
+        call    CFIO_BASE + 7
+        ld      hl, found_path
+        call    print_str
+        call    C_CRLF
+        ld      hl, files_ok
+        inc     (hl)
+        ret
+dw_index:
+        call    index_disk
+        or      a
+        jp      z, dw_none
+        push    af
+        ld      hl, topicbuf
+        call    print_topic8
+        ld      hl, str_dot1
+        call    print_str
+        ld      hl, msg_ondisk
+        call    print_str
+        pop     af
+        cp      1
+        jp      z, dw_disk1
+        add     a, '0'
+        call    C_CONOUT
+dw_disk1:
+        ld      hl, msg_d88
+        call    print_str
+        call    C_CRLF
+        ld      hl, files_ok
+        inc     (hl)
+        ret
+dw_none:
+        jp      no_entry
+
+; print_topic8: topicbuf, at most 8 chars
+print_topic8:
+        ld      b, 8
+pt_lp:
+        ld      a, (hl)
+        or      a
+        ret     z
+        push    hl
+        push    bc
+        call    C_CONOUT
+        pop     bc
+        pop     hl
+        inc     hl
+        djnz    pt_lp
+        ret
+
+; ---------------------------------------------------------------
+; index access: MANINDEX lines TOPIC<TAB>DISK<TAB>TITLE
+; ---------------------------------------------------------------
+; open_index: carry set if no index on this disk.
+open_index:
+        ld      hl, str_index
+        call    open_named
+        ret     nc
+        ld      hl, str_index2
+        jp      open_named
+
+; read_line: next index line into linebuf (NUL ended,
+; LF/CR stripped, overlong lines truncated).
+; carry set at end of file with nothing read.
+read_line:
+        ld      hl, linebuf
+        ld      (line_ptr), hl
+        xor     a
+        ld      (line_len), a
+rl_lp:
+        call    CFIO_BASE + 10          ; getc
+        ld      a, h
+        cp      0ffh
+        jp      z, rl_eof
+        ld      a, l
+        cp      00ah
+        jp      z, rl_end
+        cp      00dh
+        jp      z, rl_lp                ; CR: skip
+        ld      b, a
+        ld      a, (line_len)
+        cp      126
+        jp      nc, rl_lp               ; truncate: drop
+        inc     a
+        ld      (line_len), a
+        ld      hl, (line_ptr)
+        ld      (hl), b
+        inc     hl
+        ld      (line_ptr), hl
+        jp      rl_lp
+rl_eof:
+        ld      a, (line_len)
+        or      a
+        jp      nz, rl_end
+        scf
+        ret
+rl_end:
+        ld      hl, (line_ptr)
+        xor     a
+        ld      (hl), a
+        or      a
+        ret
+
+; line_topic_match: Z if linebuf's first field (to TAB
+; or NUL) equals topicbuf exactly.
+line_topic_match:
+        ld      hl, linebuf
+        ld      de, topicbuf
+ltm_lp:
+        ld      a, (de)
+        or      a
+        jp      z, ltm_end
+        cp      (hl)
+        ret     nz
+        inc     hl
+        inc     de
+        jp      ltm_lp
+ltm_end:
+        ld      a, (hl)
+        cp      009h
+        ret     z
+        or      a
+        ret
+
+; index_disk: a = disk number for topicbuf, 0 unknown.
+index_disk:
+        call    open_index
+        jp      c, id_none
+id_lp:
+        call    read_line
+        jp      c, id_close_none
+        call    line_topic_match
+        jp      nz, id_lp
+        ; second field: one digit after the TAB
+        ld      hl, linebuf
+id_tab:
+        ld      a, (hl)
+        or      a
+        jp      z, id_close_none
+        inc     hl
+        cp      009h
+        jp      nz, id_tab
+        ld      a, (hl)
+        sub     '0'
+        push    af
+        call    CFIO_BASE + 7
+        pop     af
+        ret
+id_close_none:
+        call    CFIO_BASE + 7
+id_none:
+        xor     a
+        ret
+
+; index_whatis: print topicbuf's index line.
+index_whatis:
+        call    open_index
+        jp      c, iw_none
+iw_lp:
+        call    read_line
+        jp      c, iw_close_none
+        call    line_topic_match
+        jp      nz, iw_lp
+        call    CFIO_BASE + 7
+        ld      hl, linebuf
+        call    print_line_tab
+        ld      hl, files_ok
+        inc     (hl)
+        ret
+iw_close_none:
+        call    CFIO_BASE + 7
+iw_none:
+        jp      no_entry
+
+; print_line_tab: linebuf with TAB shown as two spaces
+print_line_tab:
+        ld      a, (hl)
+        or      a
+        jp      z, plt_nl
+        cp      009h
+        jp      nz, plt_put
+        ld      a, ' '
+        push    hl
+        call    C_CONOUT
+        ld      a, ' '
+        call    C_CONOUT
+        pop     hl
+        inc     hl
+        jp      print_line_tab
+plt_put:
+        push    hl
+        call    C_CONOUT
+        pop     hl
+        inc     hl
+        jp      print_line_tab
+plt_nl:
+        jp      C_CRLF
+
+; do_apropos: hl = keyword; print matching index lines.
+do_apropos:
+        ; keyword copy, ASCII folded to upper case
+        ld      de, keybuf
+        ld      b, 32
+da_copy:
+        ld      a, (hl)
+        or      a
+        jp      z, da_copied
+        call    fold_a
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    da_copy
+da_copied:
+        xor     a
+        ld      (de), a
+        xor     a
+        ld      (match_count), a
+        call    open_index
+        jp      c, da_noindex
+da_lp:
+        call    read_line
+        jp      c, da_done
+        call    line_contains_key
+        jp      nz, da_lp
+        ld      hl, match_count
+        inc     (hl)
+        ld      hl, linebuf
+        call    print_line_tab
+        jp      da_lp
+da_done:
+        call    CFIO_BASE + 7
+        ld      a, (match_count)
+        or      a
+        jp      nz, da_ok
+        ld      hl, msg_nothing
+        call    print_str
+        ld      a, 1
+        ld      (exit_code), a
+        ld      hl, files_missing
+        inc     (hl)
+        ret
+da_ok:
+        ld      hl, files_ok
+        inc     (hl)
+        ret
+da_noindex:
+        ld      hl, msg_noindex
+        call    print_str
+        ld      a, 1
+        ld      (exit_code), a
+        ld      hl, files_missing
+        inc     (hl)
+        ret
+
+; line_contains_key: Z if keybuf occurs in linebuf,
+; ASCII case-insensitive (keybuf already folded).
+line_contains_key:
+        ld      hl, linebuf
+lck_outer:
+        ld      a, (hl)
+        or      a
+        jp      nz, lck_try
+        inc     a                       ; NZ: not found
+        ret
+lck_try:
+        push    hl
+        ld      de, keybuf
+lck_inner:
+        ld      a, (de)
+        or      a
+        jp      z, lck_found
+        ld      a, (hl)
+        or      a
+        jp      z, lck_next
+        call    fold_a
+        ld      b, a
+        ld      a, (de)
+        cp      b
+        jp      nz, lck_next
+        inc     hl
+        inc     de
+        jp      lck_inner
+lck_next:
+        pop     hl
+        inc     hl
+        jp      lck_outer
+lck_found:
+        pop     hl
+        xor     a                       ; Z: found
+        ret
+
+; ---------------------------------------------------------------
+; page display: stream the open CFIO file with paging
+; ---------------------------------------------------------------
+display_stream:
+        xor     a
+        ld      (col), a
+        ld      (rows_page), a
+        ld      (prev_cr), a
+ds_lp:
+        call    CFIO_BASE + 10          ; getc
+        ld      a, h
+        cp      0ffh
+        jp      z, ds_eof
+        ld      a, l
+        ld      (unit_a), a
+        ; CRLF: swallow the LF after a CR
+        ld      a, (prev_cr)
+        or      a
+        jp      z, ds_go
+        xor     a
+        ld      (prev_cr), a
+        ld      a, (unit_a)
+        cp      00ah
+        jp      z, ds_lp
+ds_go:
+        call    page_check
+        ld      a, (quit_flag)
+        or      a
+        ret     nz
+        ld      a, (unit_a)
+        cp      00dh
+        jp      z, ds_cr
+        cp      00ah
+        jp      z, ds_newline
+        cp      009h
+        jp      z, ds_tab
+        cp      020h
+        jp      c, ds_ctrl
+        cp      07fh
+        jp      z, ds_del
+        cp      081h
+        jp      c, ds_ascii              ; 20-80: one column
+        cp      0a0h
+        jp      c, ds_pair               ; 81-9F lead
+        cp      0e0h
+        jp      c, ds_ascii              ; A0-DF kana: 1 col
+        cp      0fdh
+        jp      c, ds_pair               ; E0-FC lead
+ds_ascii:
+        ld      b, 1
+        call    wrap_check
+        ld      a, (quit_flag)
+        or      a
+        ret     nz
+        ld      a, (unit_a)
+        call    C_CONOUT
+        ld      hl, col
+        inc     (hl)
+        jp      ds_lp
+ds_pair:
+        ld      b, 2
+        call    wrap_check
+        ld      a, (quit_flag)
+        or      a
+        ret     nz
+        ld      a, (unit_a)
+        call    C_CONOUT
+        call    CFIO_BASE + 10          ; trail byte
+        ld      a, h
+        cp      0ffh
+        jp      z, ds_eof
+        ld      a, l
+        call    C_CONOUT
+        ld      a, (col)
+        add     a, 2
+        ld      (col), a
+        jp      ds_lp
+ds_ctrl:
+        add     a, 040h
+        ld      (unit_c), a
+        jp      ds_caret
+ds_del:
+        ld      a, '?'
+        ld      (unit_c), a
+ds_caret:
+        ld      b, 2
+        call    wrap_check
+        ld      a, (quit_flag)
+        or      a
+        ret     nz
+        ld      a, '^'
+        call    C_CONOUT
+        ld      a, (unit_c)
+        call    C_CONOUT
+        ld      a, (col)
+        add     a, 2
+        ld      (col), a
+        jp      ds_lp
+ds_cr:
+        ld      a, 1
+        ld      (prev_cr), a
+ds_newline:
+        call    C_CRLF
+        xor     a
+        ld      (col), a
+        ld      hl, rows_page
+        inc     (hl)
+        jp      ds_lp
+ds_tab:
+        ld      a, (col)
+        and     0f8h
+        add     a, 8
+        ld      b, a                     ; target column
+        ld      a, (scr_w)
+        cp      b
+        jp      c, ds_tab_wrap          ; target past edge
+        jp      z, ds_tab_wrap
+        ld      a, (col)
+        sub     b
+        neg                             ; spaces to print
+        ld      b, a
+ds_tab_lp:
+        ld      a, ' '
+        push    bc
+        call    C_CONOUT
+        pop     bc
+        ld      hl, col
+        inc     (hl)
+        djnz    ds_tab_lp
+        jp      ds_lp
+ds_tab_wrap:
+        call    C_CRLF
+        xor     a
+        ld      (col), a
+        ld      hl, rows_page
+        inc     (hl)
+        jp      ds_lp
+ds_eof:
+        ld      a, (col)
+        or      a
+        call    nz, C_CRLF
+        ret
+
+; wrap_check: b = unit width; wrap first if it would
+; cross the right edge.
+wrap_check:
+        ld      a, (col)
+        add     a, b
+        ld      hl, scr_w
+        cp      (hl)
+        ret     c                       ; col+width < width
+        jp      z, wc_go                ; exactly fills: ok
+        push    bc
+        call    C_CRLF
+        xor     a
+        ld      (col), a
+        ld      hl, rows_page
+        inc     (hl)
+        call    page_check
+        pop     bc
+wc_go:
+        ret
+
+; page_check: prompt when the page is full (MORE keys)
+page_check:
+        ld      a, (rows_page)
+        cp      PAGE_ROWS
+        ret     c
+        ld      hl, prompts
+        inc     (hl)
+        ld      hl, msg_more1
+        call    print_str
+        ld      hl, (disp_name)
+        call    print_name10
+        ld      hl, msg_more2
+        call    print_str
+pc_key:
+        call    C_KEYIN
+        cp      ' '
+        jp      z, pc_page
+        cp      00dh
+        jp      z, pc_line
+        cp      'q'
+        jp      z, pc_quit
+        cp      'Q'
+        jp      z, pc_quit
+        cp      01bh
+        jp      z, pc_quit
+        jp      pc_key
+pc_page:
+        xor     a
+        ld      (rows_page), a
+        jp      C_CRLF
+pc_line:
+        ld      a, PAGE_ROWS - 1
+        ld      (rows_page), a
+        jp      C_CRLF
+pc_quit:
+        ld      a, 1
+        ld      (quit_flag), a
+        jp      C_CRLF
+
+; print_str: hl = NUL-terminated string
+print_str:
+        ld      a, (hl)
+        or      a
+        ret     z
+        push    hl
+        call    C_CONOUT
+        pop     hl
+        inc     hl
+        jp      print_str
+
+; print_name10: hl = name, at most 10 chars
+print_name10:
+        ld      b, 10
+pn_lp:
+        ld      a, (hl)
+        or      a
+        ret     z
+        push    hl
+        push    bc
+        call    C_CONOUT
+        pop     bc
+        pop     hl
+        inc     hl
+        djnz    pn_lp
+        ret
+
+; write_status: test signature at STATUS
+write_status:
+        ld      hl, msg_sig
+        ld      de, STATUS
+        ld      bc, 4
+        ldir
+        ld      a, (files_ok)
+        ld      (STATUS + 4), a
+        ld      a, (files_missing)
+        ld      (STATUS + 5), a
+        ld      a, (prompts)
+        ld      (STATUS + 6), a
+        ld      a, (quit_flag)
+        ld      (STATUS + 7), a
+        ld      a, (exit_code)
+        ld      (STATUS + 8), a
+        ret
+
+; ---------------------------------------------------------------
+; CFIO loading (the pager pattern)
+; ---------------------------------------------------------------
+cfio_ensure:
+        ld      hl, cfe_id
+        call    pool_resident
+        ret     nc
+        ld      hl, cfe_id
+        call    pool_destr
+        ld      (cfe_dflag), a
+        xor     a
+        ld      (CFIO_BASE), a
+        ld      (CFIO_BASE + 1), a
+        xor     a                       ; drive 0 = FD
+        ld      hl, DIRBUF
+        call    C_MINFO
+        ret     c
+        ld      a, (DIRBUF + 4)         ; FS1 ver.1?
+        cp      3
+        jp      nz, cfe_legacy
+        ld      a, (DIRBUF + 14)
+        and     2
+        jp      z, cfe_legacy
+        ld      hl, 0e9c0h              ; FSMPB
+        ld      b, 64
+        xor     a
+cfe_pbclr:
+        ld      (hl), a
+        inc     hl
+        djnz    cfe_pbclr
+        ld      hl, cfe_v1name
+        ld      (0e9c0h + 36), hl       ; PB path ptr
+        rst     008h
+        db      059h                    ; FS2_PATH
+        ret     c
+        ld      a, (0e9c0h + 1)         ; PB flags
+        and     2                       ; directory?
+        jp      nz, cfe_bad
+        ld      de, (0e9c0h + 22)       ; start block
+        ld      bc, (0e9c0h + 26)       ; size
+        jp      cfe_have
+cfe_legacy:
+        ld      a, (DIRBUF + 5)
+        ld      (cfe_nblk), a
+        xor     a
+        ld      (cfe_cur), a
+cfe_blk:
+        ld      a, (cfe_cur)
+        ld      e, a
+        ld      d, 0
+        ld      hl, 32
+        add     hl, de
+        ex      de, hl
+        ld      hl, DIRBUF
+        call    C_DREAD
+        ret     c
+        ld      hl, DIRBUF + 16
+        ld      b, 15
+        ld      a, (cfe_cur)
+        or      a
+        jp      z, cfe_lp
+        ld      hl, DIRBUF
+        ld      b, 16
+cfe_lp:
+        ld      a, (hl)
+        or      a
+        jp      z, cfe_nx
+        push    hl
+        push    bc
+        ld      de, cfe_name
+        ld      b, 10
+cfe_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jp      nz, cfe_dif
+        inc     hl
+        inc     de
+        djnz    cfe_cmp
+        pop     bc
+        pop     hl
+        jp      cfe_fd
+cfe_dif:
+        pop     bc
+        pop     hl
+cfe_nx:
+        ld      de, 16
+        add     hl, de
+        djnz    cfe_lp
+        ld      a, (cfe_cur)
+        inc     a
+        ld      (cfe_cur), a
+        ld      hl, cfe_nblk
+        cp      (hl)
+        jp      c, cfe_blk
+        scf
+        ret
+cfe_fd:
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)
+cfe_have:
+        ld      a, c
+        or      a
+        ld      a, b
+        jp      z, cfe_nc
+        inc     a
+cfe_nc:
+        ld      b, a
+        ld      hl, CFIO_BASE
+cfe_rd:
+        push    bc
+        push    de
+        push    hl
+        call    C_DREAD
+        pop     hl
+        pop     de
+        pop     bc
+        ret     c
+        inc     de
+        inc     h
+        djnz    cfe_rd
+        ld      hl, cfe_id
+        call    pool_resident
+        jp      c, cfe_bad
+        ld      a, (cfe_dflag)
+        call    pool_apply
+        or      a
+        ret
+cfe_bad:
+        scf
+        ret
+cfe_id:
+        db      "CFIO"
+cfe_dflag:
+        db      0
+cfe_name:
+        db      ".CFIO     "
+cfe_v1name:
+        db      "/.CFIO", 0
+cfe_nblk:
+        db      0
+cfe_cur:
+        db      0
+
+        include "src/poolhdr.inc"
+
+; ---------------------------------------------------------------
+; messages and state
+; ---------------------------------------------------------------
+msg_banner:
+        db      "MAN - MANUAL PAGE DISPLAY", 0dh, 0ah, 0
+msg_sig:
+        db      "MAN1"
+msg_topicq:
+        db      "TOPIC? ", 0
+msg_usage:
+        db      "USAGE: MAN [-K|-F|-W|-L] NAME...", 0dh, 0ah, 0
+msg_noentry:
+        db      "NO MANUAL ENTRY FOR ", 0
+msg_ondisk:
+        db      " ON MAN", 0
+msg_d88:
+        db      ".D88", 0
+msg_nofile:
+        db      "NO FILE: ", 0
+msg_nothing:
+        db      "NOTHING APPROPRIATE", 0dh, 0ah, 0
+msg_noindex:
+        db      "NO MANINDEX", 0dh, 0ah, 0
+msg_nocfio:
+        db      "NO CFIO", 0dh, 0ah, 0
+msg_more1:
+        db      "--MAN-- ", 0
+msg_more2:
+        db      " SPACE/ENTER/q ", 0
+str_manpre:
+        db      "/MAN/", 0
+str_dot1:
+        db      ".1", 0
+str_index:
+        db      "MANINDEX", 0
+str_index2:
+        db      "/MAN/MANINDEX", 0
+
+mode:
+        db      0
+argc:
+        db      0
+arg_idx:
+        db      0
+exit_code:
+        db      0
+files_ok:
+        db      0
+files_missing:
+        db      0
+prompts:
+        db      0
+quit_flag:
+        db      0
+match_count:
+        db      0
+col:
+        db      0
+rows_page:
+        db      0
+prev_cr:
+        db      0
+unit_a:
+        db      0
+unit_c:
+        db      0
+scr_w:
+        db      40
+line_len:
+        db      0
+cur_arg:
+        dw      0
+disp_name:
+        dw      0
+line_ptr:
+        dw      0
+topicbuf:
+        ds      20
+keybuf:
+        ds      36
+pathbuf:
+        ds      32
+found_path:
+        ds      32
+namebuf:
+        ds      68
+linebuf:
+        ds      132

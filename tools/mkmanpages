@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""mkmanpages - generate on-machine man pages from docs/programs.
+
+usage: mkmanpages <docs/programs dir> <outdir>
+
+Each docs/programs/<topic>.md becomes a Shift_JIS plain-text
+page <TOPIC8>.1 in the output directory (TOPIC8 = topic upper
+case truncated to 8 chars, so the file name fits the FS1
+ver.0 10-char name field; truncation collisions are an
+error).  Markdown link syntax is reduced to its text and
+characters with no cp932 mapping are replaced, so the page
+is readable as-is by MAN / MORE / CAT / MDV on the machine
+(Japanese needs JCON or MDV; the ASCII skeleton - forms,
+options, examples - stays readable without).
+
+Aliases (commands documented inside another topic's page,
+e.g. CAT/MORE/LESS in pager.md) get their own copy of the
+target page, so `man cat` shows the page directly instead
+of a redirect stub.
+
+MANINDEX (also Shift_JIS) lists every topic and alias, one
+per line: TOPIC<TAB>DISK<TAB>TITLE, where DISK is the man
+disk set member (1..3) the page is packed on.  Pages are
+split across the three disks balanced by size, in topic
+order, so each disk holds a contiguous alphabetical range.
+The split is written to <outdir>/man1.list, man2.list and
+man3.list (one page file name per line) for build.sh.
+"""
+import os
+import re
+import sys
+
+# alias topic -> documented-in topic (lower case)
+ALIASES = {
+    "cat": "pager", "more": "pager", "less": "pager",
+    "date": "datetime", "time": "datetime", "cal": "datetime",
+    "diff": "diffpatch", "patch": "diffpatch",
+    "echo": "touch", "true": "touch", "false": "touch",
+    "gramoff": "gramon",
+    "tish": "tshell",
+    "capsum": "capability", "capdet": "capability",
+    "ccat": "c-tools", "cwc": "c-tools", "cgrep": "c-tools",
+    "tcobol": "tclas", "tfort": "tclas", "tpascal": "tclas",
+    "wcat": "wics-tools", "wwc": "wics-tools",
+    "wgrep": "wics-tools",
+    "ggtst": "ggdrv", "grmtst": "gramsv", "gwtst": "gwdrv",
+    "hddtst": "hddrv", "hooktst": "hooksv",
+    "jcontst": "jcon", "mmltst": "mmldrv", "setst": "sedrv",
+}
+
+REPL = {
+    "\u2013": "-", "\u2014": "--", "\u2022": "*",
+    "\u2192": "->", "\u00d7": "x", "\u2264": "<=",
+    "\u2265": ">=", "\u2260": "!=", "\u2026": "...",
+    "\u301c": "~", "\u201c": '"', "\u201d": '"',
+    "\u2018": "'", "\u2019": "'",
+}
+
+
+def page_bytes(text):
+    text = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"\[([^\]]*)\]\[[^\]]*\]", r"\1", text)
+    for k, v in REPL.items():
+        text = text.replace(k, v)
+    text = text.replace("`", "")
+    lines = [ln.rstrip() for ln in text.splitlines() if ln.strip()]
+    return ("\n".join(lines) + "\n").encode("cp932", errors="replace")
+
+
+def main():
+    src, out = sys.argv[1], sys.argv[2]
+    os.makedirs(out, exist_ok=True)
+    topics = {}
+    for name in sorted(os.listdir(src)):
+        if not name.endswith(".md"):
+            continue
+        topic = name[:-3]
+        text = open(os.path.join(src, name), encoding="utf-8").read()
+        title = text.splitlines()[0].lstrip("# ").strip() if text else topic
+        topics[topic] = (title, page_bytes(text))
+    for alias, target in ALIASES.items():
+        if target not in topics:
+            raise SystemExit(f"alias {alias}: no topic {target}")
+        if alias in topics:
+            raise SystemExit(f"alias {alias}: topic already exists")
+        topics[alias] = topics[target]
+    # file names: TOPIC8.1, collisions are fatal
+    seen = {}
+    for topic in topics:
+        fn = topic.upper()[:8] + ".1"
+        if fn in seen:
+            raise SystemExit(f"name collision {fn}: {seen[fn]} / {topic}")
+        seen[fn] = topic
+    # split into 3 disks, topic order, balanced by records
+    ordered = sorted(topics)
+    recs = [(len(topics[t][1]) + 255) // 256 for t in ordered]
+    # two split points minimising the largest disk, so the
+    # system set + index headroom is the same on all three
+    best = None
+    for i in range(1, len(ordered) - 1):
+        for j in range(i + 1, len(ordered)):
+            loads = (sum(recs[:i]), sum(recs[i:j]), sum(recs[j:]))
+            if best is None or max(loads) < best[0]:
+                best = (max(loads), i, j)
+    _, i, j = best
+    disks = [ordered[:i], ordered[i:j], ordered[j:]]
+    disk_of = {}
+    for i, members in enumerate(disks):
+        with open(os.path.join(out, f"man{i + 1}.list"), "w") as fh:
+            for topic in members:
+                disk_of[topic] = i + 1
+                fh.write(topic.upper()[:8] + ".1\n")
+    for topic in ordered:
+        fn = topic.upper()[:8] + ".1"
+        with open(os.path.join(out, fn), "wb") as fh:
+            fh.write(topics[topic][1])
+    index = []
+    for topic in ordered:
+        title = topics[topic][0]
+        for k, v in REPL.items():
+            title = title.replace(k, v)
+        index.append(f"{topic.upper()}\t{disk_of[topic]}\t{title}")
+    with open(os.path.join(out, "MANINDEX"), "wb") as fh:
+        fh.write(("\n".join(index) + "\n").encode("cp932",
+                                                  errors="replace"))
+    print(f"mkmanpages: {len(ordered)} pages, "
+          + ", ".join(f"man{i + 1}={len(m)}" for i, m in enumerate(disks)))
+
+
+if __name__ == "__main__":
+    main()

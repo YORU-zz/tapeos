@@ -2639,9 +2639,49 @@ cf_mml_name:    db      "MMLDRV    "
 ; the overlay file on the current drive (or /LIB)
 ; dd opens fail with error 1; DDMAP is unaffected.
 cf_dd_try:
+        ; Only a dd-prefixed name may load (or fail for
+        ; want of) the overlay: spec 3.7.8 says that
+        ; without .CFDDOVL only dd opens fail, so a
+        ; plain name must fall through untouched even
+        ; when the overlay file is absent (2026-12-19:
+        ; the unconditional ensure made every CFIO
+        ; open fail with error 1 on disks without the
+        ; overlay, e.g. shell.d88 / the man disks).
+        ld      de, cf_dd_devtab
+cf_dd_match:
+        ld      a, (de)
+        or      a
+        jr      z, cf_dd_not
+        ld      hl, SRCNAM
+        push    de
+        ld      c, 4
+cf_dd_m4:
+        ld      a, (hl)
+        call    upcase
+        ex      de, hl
+        cp      (hl)
+        ex      de, hl
+        jr      nz, cf_dd_mnext
+        inc     hl
+        inc     de
+        dec     c
+        jr      nz, cf_dd_m4
+        pop     de
         call    cf_dd_ensure
         jr      c, cf_dd_try_fail
         jp      FATBUF
+cf_dd_mnext:
+        pop     de
+        inc     de
+        inc     de
+        inc     de
+        inc     de
+        jr      cf_dd_match
+cf_dd_not:
+        scf
+        ret
+cf_dd_devtab:
+        db      "MM0:EM0:GR0:EM1:SG0:", 0
 cf_dd_try_fail:
         ld      a, 1
         or      a

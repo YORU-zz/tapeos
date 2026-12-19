@@ -663,6 +663,13 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 - ファイル入出力は CFIO 経由（各コマンドがディスク上の `.CFIO` を自分で読み込み、無ければ `NO CFIO` で戻ります）。TOSD／FS1・CP/M・FAT12・Hu-BASIC が読めます。X1 のみです。
 - 詳細：[programs/pager.md](programs/pager.md)
 
+### MAN：マニュアルページの表示
+
+- 個別文書（`docs/programs/`）を機上で man ページとして引くコマンドです（2026-12-19 追加）。`r man` → `g 4000 [1] NAME...` でページ表示（MORE と同じ SPACE／ENTER／q）、`-k KEYWORD` は索引検索（apropos）、`-f NAME` は索引1行（whatis）、`-w NAME` は所在表示、`-l FILE` は任意ファイルのページ表示、引数なしは `TOPIC?` 対話形式です。セクションは1だけ、トピック名の大小は不問、別名（CAT／MORE／LESS 等）も直接開けます。
+- ページ実体はビルド時に `tools/mkmanpages` が全個別文書から生成する Shift_JIS テキスト（`<トピック先頭8文字>.1`＋別名コピー＋索引 `MANINDEX`）で、専用の man 盤3枚組（`images/man.d88`／`man2.d88`／`man3.d88`、起動可能）に分けて収録しています。無いページは所在盤を示します。日本語表示は JCON 環境で（無ければ半角グリフ化け、ASCII 骨格は読めます。MDV でも開けます）。
+- ファイル入出力は CFIO 経由（自分で読み込みます）。X1 のみです。
+- 詳細：[programs/man.md](programs/man.md)
+
 ### TVI：小さい vi 風スクリーンエディタ
 
 - 素の X1 で動く単一バッファのモーダルエディタです。`r tvi` → `g 4000 [0|1] NAME`（ドライブは 0=FD、1=RAMDISK）で質問なしに開き、引数なしは対話形式（DRIVE?／FILE?）です。EMM・オーバーレイ・付随ファイルは不要で、ASCII テキスト専用（12,288 バイトまで、行長・行数の上限なし）です。
