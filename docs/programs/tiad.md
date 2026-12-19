@@ -1,61 +1,116 @@
 # TIAD：Tiny Intelligent Action Pad
 
-テキスト部品（パッド）をスロット的参照で接続し、値が変わると更新が
-伝播して依存パッドが再計算・再表示される、小さいデータフロー／
-リアクティブ環境です。田中譲氏の IntelligentPad の本質である
-「部品の貼り合わせではなくスロット経由の更新伝播」をテキスト環境で
-再現したもので、原作再現ではなく再現側の味付けです（作業希望54）。
-種は表計算で、セル＝パッド、式＝接続、再計算＝伝播に当たります。
+パッド（部品）を貼り合わせてアプリを作る小さい GUI 環境です。
+田中譲氏の IntelligentPad の考え方をテキスト環境で再現したもので、
+原作再現ではなく再現側の味付け（作者の趣味枠）です。2026-12-19 の
+再設計で、旧 TIAD（スロット伝播言語）は
+[TUPL](tupl.md)（Tiny Update Propagation Language）へ改名して
+残し、新仕様を TIAD としました。
 
-ソースは `src/tiad.c`（CC で書かれた C プログラム）、収録は
-CC 第3盤 `images/cc3.d88`（TIAD＋SAMPLEPAD）です。
+ソースは `src/tiad.h`＋`src/tiad.c`＋`src/tiad2.c`〜`src/tiad7.c`（CC で書かれた
+C プログラム）、収録は専用盤 `images/tiad.d88`（TIAD＋TUPL＋
+サンプルアプリ `TIADAPP`＋`SAMPLEPAD`）です。
 
-## パッドファイル形式
+## 描画モードと編集／実行モード
 
-1行に1パッドです。`;` から始まる行はコメントです。
+- 描画モードはテキスト／PCG／グラフィックの3つを想定し、現行は
+  **テキストモードのみ実装**です（PCG／グラフィックは空きセル：
+  まずテキストで部品とスロットの意味論を固めるため）。
+- **実行モード**：表示中のパッドを Tab で選択し、Enter で決定
+  します。数値入力・テキスト入力パッドは入力を受け付け、ボタンは
+  アクション（コードパッド）を発火し、カウンターは進み、タイマーは
+  開始／停止を切り替えます。`E` で編集モード、`T` でタイマーを
+  1ティック進め、`W` で保存、`Q` で終了します。
+- **編集モード**：Tab でパッドを選択し、`H`/`L`/`K`/`J` で移動、
+  Shift 併用でサイズ変更、`A` でパッド追加（種別と名前を入力）、
+  `D` で削除、`S` でスロット値変更（`slot=value`）、`V` で
+  表示／非表示切替、`R` で実行モード、`W` で保存、`Q` で終了
+  します。非表示パッドのスロットはコマンドライン操作（後述の
+  引数形式）で変更できます。
+- 実行モードで作られたアプリは、各パッドの状態（値・カウンター・
+  タイマー・辞書・テキスト）を含めて保存できます。引数形式の
+  変更コマンドはアプリファイルへ自動で書き戻します。
+
+## パッドとスロット
+
+全パッド共通スロット：`id`（リードオンリー）、`name`、`x`、`y`、
+`w`、`h`、`visible`、`move-left`、`move-right`、`move-up`、
+`move-down`（アクションスロット。値を歩数として設定すると移動）、
+`children[]`（貼り合わせ。`parent` の逆向き表示）、`kind`。
+
+| 種別 | 固有スロット | 動作 |
+|---|---|---|
+| base | title | アプリの土台。children を持つ |
+| label | text | `{NAME}`／`{NAME.slot}` 参照を描画 |
+| numin | value, min, max | 数値入力。範囲へクランプ |
+| textin | text, max-lines, lines[], ime-on | テキスト入力。lines は `|` 区切り |
+| button | text, action, pressed | Enter／press で action のコードパッドを発火 |
+| calc | expr, value（読取専用） | 式を評価。参照先が変わると伝播して再計算 |
+| dict | 任意のキー | キー＝スロットとして読み書き |
+| timer | interval, count, running, action | tick で進み、interval 到達で action 発火 |
+| counter | value, step, min, max | inc／dec／reset、Enter で進む |
+| code | source, runs | 文を実行（後述） |
+
+対称性の空きセル：PCG／グラフィック描画、ime-on の実 IME 連携
+（スロットは保持のみ）、タイマーの実時間駆動（現行は tick 明示）、
+浮動小数点、パッドの複製（add＋set で代替）。理由はテキスト
+モード第一版の範囲として明記します。
+
+式は整数、パッド参照、`+ - * / %`、括弧、単項マイナスです。
+コードパッドの source は `;` 区切りの文で、
+`set NAME.slot = 式`、`inc NAME`、`dec NAME`、`reset NAME`、
+`print テンプレート` が使えます。
+
+## アプリファイル形式
+
+1行1指示のテキスト形式です。`;` 行はコメントです。
 
 ```
-PRICE = 100
-TAX := PRICE * 10 / 100
-TOTAL := PRICE + TAX
-MSG ~= Total is {TOTAL} yen (tax {TAX})
-@TOTAL total changed to {TOTAL}
+mode text
+pad base MAIN 0 0 40 25 1
+pad numin PRICE 1 3 12 1 1
+pad calc TOTAL 1 5 12 1 1
+set PRICE.value 250
+set TOTAL.expr PRICE + PRICE * 10 / 100
+child MAIN PRICE
+child MAIN TOTAL
 ```
 
-- `NAME = 整数`：値パッド。`set` で変更できます。
-- `NAME := 式`：計算パッド。式は整数、パッド参照、`+ - * / %`、
-  括弧、単項マイナス。ゼロ除算とテキストパッド参照はエラーです。
-- `NAME ~= テンプレート`：テキストパッド。`{NAME}` が値（整数）や
-  他のテキストパッドの描画結果に置き換わります。
-- `@NAME テンプレート`：アクションパッド。NAME が変わったときに
-  描画結果を1行印字します。伝播ペイロードは値であり、トリガは
-  この印字アクションです。
-
-上限はパッド24件、アクション8件、名前12文字、本文64文字です。
-循環参照は安定状態に到達しないためエラーになります。
+上限はパッド24件、辞書項目32件、名前12文字、テキスト64文字、
+アプリファイル3KBです。アプリファイルは旧FSサービス経由のため
+ルートのみ、名前は1〜10文字です（TPYTHON と同じ形）。
 
 ## 起動
 
 ```
-TIAD SAMPLEPAD
-TIAD SAMPLEPAD get MSG
-TIAD SAMPLEPAD set PRICE 250
 TIAD -V
+TIAD new APP.TAD
+TIAD APP.TAD list
+TIAD APP.TAD show PRICE
+TIAD APP.TAD get TOTAL.value
+TIAD APP.TAD set PRICE.value 300
+TIAD APP.TAD add button BUY 1 11 12 1
+TIAD APP.TAD del BUY
+TIAD APP.TAD move PRICE 1 0
+TIAD APP.TAD move-left PRICE
+TIAD APP.TAD resize PRICE 16 1
+TIAD APP.TAD attach MAIN PRICE
+TIAD APP.TAD detach PRICE
+TIAD APP.TAD visible PRICE 0
+TIAD APP.TAD press BUY
+TIAD APP.TAD tick 5
+TIAD APP.TAD inc COUNT
+TIAD APP.TAD save COPY.TAD
+TIAD APP.TAD run
+TIAD APP.TAD edit
 ```
 
-- 引数規約（ロードマップ82）に従い、引数形式は対話入力なしで
-  完走します。`-V`／`--version` はバナーのみです。
-- 引数なしのファイル指定だけでは全パッドを `NAME=値` 形式で
-  一覧します（テキストパッドは描画結果）。
-- `get NAME` は1パッドだけを印字します。
-- `set NAME VALUE ...` は値パッドを変更して伝播させ、変わった
-  パッド、再描画されたテキストパッド、発火したアクションパッドを
-  印字します。変わらなければ何も印字しません。
+引数規約（ロードマップ82）に従い、引数形式は対話入力なしで
+完走します。対話は `run`／`edit` を明示した時だけです。
+変更コマンドは対象パッドと伝播した calc パッドを印字し、
+アプリファイルへ保存します。
 
 ## 制限
 
-- 値は整数のみです（文字列値パッド、浮動小数点は未対応）。
-- アクションは印字のみです（任意コマンド実行は未対応）。
-- ファイルへの書き戻しはしません。状態は実行ごとにパッドファイル
-  から読み直します。
-- 実機未検証です（xmil 実走で確認）。
+- テキストモードのみです（PCG／グラフィック未実装）。
+- 値は整数のみです。実機未検証です（xmil 実走で確認）。

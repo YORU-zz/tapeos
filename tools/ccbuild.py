@@ -305,7 +305,8 @@ def main():
                "cobase", "cobase2", "m4", "m4b",
                "m4c", "m4d", "m4e", "m4f",
                "rgedit", "rgedit2", "rgedit3",
-               "rgedit4", "tiad", "tpython",
+               "rgedit4", "tupl", "tupl2", "tiad", "tiad2", "tiad3", "tiad4", "tiad5", "tiad6", "tiad7",
+               "tpython",
                "tpython2", "tpython3",
                "tpython4", "tpython5",
                "tpython6", "tpjs", "tash", "tash2", "tash3",
@@ -625,6 +626,7 @@ def main():
                      ("cobase", "COBASE"),
                      ("m4", "M4"),
                      ("rgedit", "RGEDIT"),
+                     ("tupl", "TUPL"),
                      ("tiad", "TIAD"),
                      ("tpython", "TPYTHON"),
                      ("tpjs", "TPJS"),
@@ -652,9 +654,17 @@ def main():
              for c in ["", "2", "3", "4", "5", "6"]] \
             if tu in ("tcobol", "tfort",
                       "tpascal") else \
-[]
-        crt = "ccrt_m4" if tu in ("m4", "tiad") else \
+            [f"{OBJ}/tiad2.obj", f"{OBJ}/tiad3.obj",
+             f"{OBJ}/tiad4.obj",
+             f"{OBJ}/tiad5.obj",
+             f"{OBJ}/tiad6.obj",
+             f"{OBJ}/tiad7.obj"] \
+            if tu == "tiad" else \
+            [f"{OBJ}/tupl2.obj"] \
+            if tu == "tupl" else []
+        crt = "ccrt_m4" if tu == "m4" else \
             "ccrt_cc" if tu in ("tpython", "tpjs",
+                                "tiad", "tupl",
                                 "tcobol", "tfort",
                                 "tpascal") else "ccrt"
         run([sys.executable, TLINK, "--out",
@@ -676,14 +686,16 @@ def main():
                      os.path.join(OUT, "MATHLIB2.A")])
         tool_sizes[name] = os.path.getsize(
             f"{OUT}/{name}")
-        if tu in ("tpython", "tpjs", "tcobol",
-                  "tfort", "tpascal"):
+        if tu in ("tpython", "tpjs", "tiad",
+                  "tupl",
+                  "tcobol", "tfort",
+                  "tpascal"):
             # No .CFIO: script reading uses the
             # legacy FS services, so the image
             # may span the program seat.
             assert tool_sizes[name] < 0xA000, \
                 name + " over the program seat"
-        if tu in ("m4", "rgedit", "tiad"):
+        if tu in ("m4", "rgedit"):
             # The image must end below the CFIO
             # pool seat: loading .CFIO at 0x9000
             # would overwrite anything past it.

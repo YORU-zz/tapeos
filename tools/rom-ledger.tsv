@@ -2,7 +2,7 @@ path	sha256	provenance	license	source
 images/calc.d88	e6ae3b87889a61b68a954baa721912482e3384a513572e53b2fa204cdf6956e8	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 images/cc.d88	3478a492cef13ade4a5c15a25d82e13003e8e7b897022543de35a34fbfe736e3	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（CPP／CC 専用盤）	MIT	自家生成
 images/cc2.d88	6eb799e7f02abb23f07641400338d3e0f6e65663939c1faded5850a8b019ce12	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（CC 相方盤。malloc・数学関数・scheme のアーカイブとサンプル）	MIT	自家生成
-images/cc3.d88	b9a115d279d02c291c2942d63c5e1fb1b252ed11d16321f47a3a3e6e2a6503ee	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（CC 第3盤。clib 第2半分アーカイブ CLIB3.A/CLIB4.A と新規ヘッダ、自己検査サンプル）	MIT	自家生成
+images/cc3.d88	d419a1dbde46ace6117a9f822e169de724b670855e230c1d1fafa5d2501c08d5	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（CC 第3盤。clib 第2半分アーカイブ CLIB3.A/CLIB4.A と新規ヘッダ、自己検査サンプル）	MIT	自家生成
 images/disasm.d88	6baddfae00bfe3e448b48f2a47e8fb04307e1d20d01fc77eb0923d72f94552b0	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 images/edas.d88	fe220dd0f73d32cf68edae3701cf34f50fcc5e30ad1d004f1c1bc5057a401663	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 images/ep56.d88	17e74653fc6d975e3b0f2a9eadd00f17de32ce2ceeac00526790a5c00ddbc87f	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
@@ -37,3 +37,4 @@ images/tpython.d88	15e2af41837f678312c3b3196c633d99392ced7c82073e295842e54680c1d
 images/tpjs.d88	0f7079faf5479851906a0f8e0f19babab1c5baa746e96e317ea3b613145d6184	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny PocketJS 専用盤、HELLO.JS 入り）	MIT	自家生成
 images/tash.d88	08df7d19ab83c85f2e9b345cb6a38ee6da1a93fe293c6fdce494f48ee08c59bc	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny ash 専用盤、HELLO.SH 入り）	MIT	自家生成
 images/tclas.d88	a74fa932b286f9d6ea3753c67ff38ebbdfe274491231afcbf4724b82dfa3144b	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny古典言語 TCOBOL/TFORT/TPASCAL 専用盤、HELLO サンプル3本入り）	MIT	自家生成
+images/tiad.d88	53b55f5cd08a8e59b9110180cf5ffb7422edf6906edf3b2b5e5c0f2be7d2a434	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（TIAD テキストモード専用盤、TIADAPP サンプルアプリと TUPL/SAMPLEPAD 入り）	MIT	自家生成

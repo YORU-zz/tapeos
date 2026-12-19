@@ -1,0 +1,48 @@
+; TIAD sample app (text mode)
+mode text
+pad base MAIN 0 0 40 25 1
+pad label TITLE 1 1 30 1 1
+pad numin PRICE 1 3 12 1 1
+pad calc TAX 1 4 12 1 1
+pad calc TOTAL 1 5 12 1 1
+pad label MSG 1 6 34 1 1
+pad textin NOTE 1 8 30 2 1
+pad button BUY 1 11 12 1 1
+pad counter COUNT 16 11 12 1 1
+pad timer CLOCK 1 13 12 1 1
+pad dict CONF 1 15 20 1 0
+pad code ONBUY 1 17 34 1 0
+set MAIN.title TIAD SAMPLE
+set TITLE.text Price and total
+set PRICE.value 250
+set PRICE.min 0
+set PRICE.max 9999
+set TAX.expr PRICE * 10 / 100
+set TOTAL.expr PRICE + TAX
+set MSG.text Total is {TOTAL} yen (tax {TAX})
+set NOTE.text hello
+set NOTE.max-lines 4
+set NOTE.ime-on 0
+set NOTE.lines hello|world
+set BUY.text BUY
+set BUY.action ONBUY
+set COUNT.step 1
+set COUNT.min 0
+set COUNT.max 99
+set CLOCK.interval 5
+set CLOCK.running 1
+set CLOCK.action ONBUY
+set CONF.shop TIAD
+set CONF.taxrate 10
+set ONBUY.source inc COUNT; print bought total {TOTAL}
+child MAIN TITLE
+child MAIN PRICE
+child MAIN TAX
+child MAIN TOTAL
+child MAIN MSG
+child MAIN NOTE
+child MAIN BUY
+child MAIN COUNT
+child MAIN CLOCK
+child MAIN CONF
+child MAIN ONBUY

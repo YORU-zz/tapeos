@@ -350,8 +350,13 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 
 ### TIAD：Tiny Intelligent Action Pad
 
-- `TIAD FILE` で全パッド一覧、`TIAD FILE get NAME` で1件、`TIAD FILE set NAME VALUE ...` で値パッドを変更してスロット伝播させ、変わったパッドとアクションを印字します（`-V` でバナーのみ）。テキスト部品をスロット参照で接続し更新が伝播するデータフロー環境で、収録は CC 第3盤 `images/cc3.d88`（SAMPLEPAD 入り）です。
+- `TIAD FILE list|show [NAME]|get NAME.slot|set NAME.slot VALUE|add KIND NAME [X Y W H]|del NAME|move NAME DX DY|move-left NAME [N]|resize NAME W H|attach PARENT CHILD|detach CHILD|visible NAME 0/1|press NAME|tick [N]|inc NAME|dec NAME|reset NAME|save [OUT]`（`-V` でバナーのみ、`TIAD new FILE` で新規作成）。パッドを貼り合わせてアプリを作るテキストモードの GUI 環境で、共通スロット（id／name／x／y／w／h／visible／move-*／children[]）と種別スロット（base／label／numin／textin／button／calc／dict／timer／counter／code）を持ちます。変更コマンドは状態を含めてアプリファイルへ保存します。`TIAD FILE run`／`edit` は対話形式で、Tab 選択・Enter 決定です。収録は専用盤 `images/tiad.d88`（サンプルアプリ TIADAPP 入り）です。
 - 詳細：[programs/tiad.md](programs/tiad.md)
+
+### TUPL：Tiny Update Propagation Language
+
+- `TUPL FILE` で全パッド一覧、`TUPL FILE get NAME` で1件、`TUPL FILE set NAME VALUE ...` で値パッドを変更してスロット伝播させ、変わったパッドとアクションを印字します（`-V` でバナーのみ）。旧 TIAD の改名で、テキスト部品をスロット参照で接続し更新が伝播するデータフロー言語です。収録は CC 第3盤 `images/cc3.d88` と専用盤 `images/tiad.d88`（SAMPLEPAD 入り）です。
+- 詳細：[programs/tupl.md](programs/tupl.md)
 
 ### MKTOSD：起動可能FDの作成
 

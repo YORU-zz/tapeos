@@ -34,7 +34,8 @@
 | [obase.md](obase.md) | OBASE：OUROBase 小さいデータベース（OBASE.SCM、TSCM上） |
 | [cobase.md](cobase.md) | COBASE：OUROBase 小さいデータベース C版（形式互換、2048バイト上限） |
 | [awk.md](awk.md) | AWK：TinyAWK（小さい AWK） |
-| [tiad.md](tiad.md) | TIAD：Tiny Intelligent Action Pad（スロット伝播） |
+| [tiad.md](tiad.md) | TIAD：Tiny Intelligent Action Pad（テキストモードのパッドGUI） |
+| [tupl.md](tupl.md) | TUPL：Tiny Update Propagation Language（スロット伝播、旧TIAD） |
 | [tperl.md](tperl.md) | TPERL：Tiny Perl（正規表現・モジュール機構付き） |
 | [tpython.md](tpython.md) | TPYTHON：Tiny Python（関数・リスト・インデントブロック） |
 | [tpjs.md](tpjs.md) | TPJS：Tiny PocketJS（関数・配列・console.log） |

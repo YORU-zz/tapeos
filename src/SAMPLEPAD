@@ -1,4 +1,4 @@
-; TIAD sample pad file
+; TUPL sample pad file (formerly TIAD)
 PRICE = 100
 TAX := PRICE * 10 / 100
 TOTAL := PRICE + TAX

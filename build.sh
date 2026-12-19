@@ -238,6 +238,10 @@
 #   tclas.d88         bootable shell disk with TCOBOL /
 #                     TFORT / TPASCAL (Tiny classical
 #                     languages) and HELLO samples
+#   tiad.d88          bootable shell disk with TIAD
+#                     (Tiny Intelligent Action Pad,
+#                     text mode) and the TIADAPP
+#                     sample app
 #   tash.d88          bootable shell disk with TASH
 #                     (Tiny ash, POSIX sh subset) +
 #                     overlays and the HELLO.SH sample
@@ -1913,7 +1917,7 @@ python3 tools/putfiles build/cc3.d88 --fs1 \
     build/cc/CCAT CCAT 0x4000 \
     build/cc/CWC CWC 0x4000 \
     build/cc/CGREP CGREP 0x4000 \
-    build/cc/TIAD TIAD 0x4000 \
+    build/cc/TUPL TUPL 0x4000 \
     src/SAMPLEPAD SAMPLEPAD 0 \
     build/tlink.bin TLINK 0x4000 \
     build/sar.bin SAR 0x4000 \
@@ -2068,6 +2072,31 @@ python3 tools/putfiles build/tclas.d88 --fs1 \
     src/HELLO.COB HELLO.COB 0 \
     src/HELLO.FOR HELLO.FOR 0 \
     src/HELLO.PAS HELLO.PAS 0 \
+    build/dir.bin DIR 0x4000 \
+    build/echo.bin ECHO 0x4000 \
+    build/true.bin TRUE 0x4000 \
+    build/false.bin FALSE 0x4000
+# TIAD disk: shell + TIAD (Tiny Intelligent
+# Action Pad, text mode; the former TIAD
+# dataflow language is TUPL on cc3.d88) and
+# the TIADAPP sample app.  Legacy FS carries
+# app file load/save.
+python3 tools/mkd88 build/bootstub.bin build/tiad.d88 0x2000 0x2000 full tp=1c
+python3 tools/putfiles build/tiad.d88 --fs1 \
+    build/tapeos-x1.tosr .TOSBODY 0x2000 \
+    build/shell-front.bin .SHELL 0x4000 \
+    build/gtledit-x1.bin .GTLEDIT 0xe180 \
+    build/dbgovl.bin .DBGOVL 0xefa0 \
+    build/fsmven.bin .FSMVEN 0xefa0 \
+    build/fs2mod.bin .FS2MOD 0xd000 \
+    build/fs2utl.bin .FS2UTL 0xd000 \
+    build/epool.bin .EPOOL 0xd000 \
+    build/histmod.bin .HISTMOD 0x9000 \
+    build/cfio.bin .CFIO 0x9000 \
+    build/cc/TIAD TIAD 0x4000 \
+    build/cc/TUPL TUPL 0x4000 \
+    src/TIADAPP TIADAPP 0 \
+    src/SAMPLEPAD SAMPLEPAD 0 \
     build/dir.bin DIR 0x4000 \
     build/echo.bin ECHO 0x4000 \
     build/true.bin TRUE 0x4000 \
