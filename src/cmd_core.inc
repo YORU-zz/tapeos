@@ -75,15 +75,31 @@ cd_ok:
 cmd_go:
         call    skip_sp
         call    parse_hex
+        IF      DEFINED FRONT_SEPARATE
+        jp      c, cg_demo              ; reload block in between
+        ELSE
         jr      c, cg_demo
+        ENDIF
         ex      de, hl                  ; hl = target, de = args text
         IF      DEFINED FRONT_SEPARATE
         ; roadmap 251: 04000h/04003h here is this shell
         ; front itself (restored after every program
         ; return), not the program that ran before -
         ; launching it silently swallowed the arguments
-        ; and showed a fresh prompt. Say so explicitly:
-        ; the program must be reloaded with R first.
+        ; and showed a fresh prompt. 2026-12-19: the
+        ; front restore overwriting the program is why
+        ; a second G 4000 could not rerun it (the user
+        ; asked whether something was corrupting a
+        ; memory block - nothing is; the seat is shared
+        ; by design). R now records the last 04000h
+        ; program (LASTPROG, common.inc) and G 4000
+        ; reloads it and runs it with the new arguments,
+        ; so consecutive G works like it does for a
+        ; program at any other address - except the
+        ; image is fresh from disk, not the mutated
+        ; in-memory copy. With no record (or on
+        ; PC-8801, which has no record hole) the
+        ; explicit R-first error stands.
         ld      a, h
         cp      040h
         jr      nz, cg_launch
@@ -93,13 +109,185 @@ cmd_go:
         cp      3
         jr      nz, cg_launch
 cg_front:
+        IF      DEFINED HAS_LASTPROG
+        jp      cg_reload               ; hl = entry, de = args
+        ELSE
         ld      hl, msg_go4000
         call    C_PRTMSG
         jp      shell_loop
+        ENDIF
 cg_launch:
         ENDIF
         call    SVC_EXEC_ADDR           ; launches; the program's
         jp      shell_loop              ; RET returns here
+
+        IF      DEFINED FRONT_SEPARATE
+        IF      DEFINED HAS_LASTPROG
+; ---------------------------------------------------------------
+; cg_reload: G 4000/4003 with the front resident. Reload
+; the LASTPROG program over the front and run it: queue
+; this G line in SEQBUF (ahead of any pending segment),
+; then load by name - the load overwrites this front,
+; so the veneer exits to the nucleus monitor, whose
+; seq_take runs the queued G segment. The current drive
+; is switched to the recorded drive for the load and a
+; ";u <saved>" segment after the G restores it once the
+; front is back. SEQBUF holds 48 bytes; a segment that
+; does not fit falls back to the R-first error instead
+; of overflowing into ENVST. A failed reload (disk
+; swapped, file gone) restores SEQBUF and the drive.
+; ---------------------------------------------------------------
+cg_reload:
+        ld      hl, (LASTPROG)
+        ld      de, 'L' + 'P' * 256
+        or      a
+        sbc     hl, de
+        jp      nz, cg_norec
+        ; stage the pending SEQBUF rest in SUBBUF, then
+        ; queue this very G line (LINEBUF, already split
+        ; at ';') as the segment the monitor will run
+        ld      hl, SEQBUF
+        ld      de, SUBBUF
+        call    seq_copy
+        ld      hl, LINEBUF
+        ld      de, SEQBUF
+        call    seq_copy                ; de past NUL
+        dec     de
+        ; ";u <saved drive>" when the drive will change
+        ld      a, (cur_drv)
+        ld      hl, LASTPROG + 2
+        cp      (hl)
+        jr      z, cg_old
+        ld      hl, cg_utext
+        call    cg_append
+        jr      c, cg_toolong
+        ld      a, (cur_drv)
+        add     a, '0'
+        call    cg_putc
+        jr      c, cg_toolong
+cg_old:
+        ld      hl, SUBBUF              ; pending rest, if any
+        ld      a, (hl)
+        or      a
+        jr      z, cg_load
+        ld      a, ';'
+        call    cg_putc                 ; preserves hl
+        jr      c, cg_toolong
+        call    cg_append
+        jr      c, cg_toolong
+cg_load:
+        ld      hl, LASTPROG + 3        ; recorded name
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        ld      a, (cur_drv)
+        push    af                      ; saved drive (the
+                                        ; overlap path never
+                                        ; returns to pop it;
+                                        ; kern_return resets SP)
+        ld      a, (LASTPROG + 2)
+        ld      (cur_drv), a
+        call    SVC_FS_LOAD             ; fr_ovr is 0 at the
+                                        ; prompt (every R path
+                                        ; consumes/clears it), so
+                                        ; the recorded address
+                                        ; is used             ; overwrites the front:
+                                        ; never returns on the
+                                        ; overlap path
+        ; returned: reload failed, or the file no longer
+        ; loads at 04000h. Restore SEQBUF + drive, report
+        ; with the R-first error.
+        pop     af
+        ld      (cur_drv), a
+        ld      hl, SUBBUF
+        ld      de, SEQBUF
+        call    seq_copy
+        jr      cg_norec
+cg_toolong:
+        ld      hl, SUBBUF              ; restore pending rest
+        ld      de, SEQBUF
+        call    seq_copy
+cg_norec:
+        ld      hl, msg_go4000
+        call    C_PRTMSG
+        jp      shell_loop
+; cg_append: append NUL-terminated hl at de (SEQBUF
+; build), de ends at the NUL. Carry set when the result
+; would pass SEQBUF+47 (the 48-byte buffer, NUL last).
+; cg_putc: append the single char in A likewise.
+cg_append:
+        ld      a, (hl)
+        or      a
+        ret     z                       ; carry clear
+        call    cg_putc                 ; preserves hl
+        ret     c
+        inc     hl
+        jr      cg_append
+; SEQBUF is IOCS_BASE+80h on every target, so the
+; 48-byte limit is the low byte 0AFh (SEQBUF+47).
+cg_putc:
+        ld      b, a
+        ld      a, e
+        cp      0afh
+        jr      nc, cg_full             ; only the NUL fits
+        ld      a, b
+        ld      (de), a
+        inc     de
+        xor     a
+        ld      (de), a
+        ret                             ; carry clear (xor)
+cg_full:
+        scf
+        ret
+cg_utext:
+        db      ";u", 0
+
+; ---------------------------------------------------------------
+; lp_record: R-command hook (cmd_media.inc). When the
+; file in NAMEBUF loads at 04000h (the R override wins),
+; record name + drive in LASTPROG for a later G 4000
+; reload; any other load (or a lookup failure, which
+; falls into the PATHRUN path) clears the record, so a
+; stale program is never rerun by mistake. Preserves
+; NAMEBUF (the begin/find services do) and fr_ovr.
+; ---------------------------------------------------------------
+lp_record:
+        call    SVC_FS_BEGIN
+        jr      c, lp_clear
+        call    SVC_FS_FIND             ; hl = entry
+        jr      c, lp_clear
+        ld      de, 14
+        add     hl, de                  ; entry + 14: load addr
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = recorded load
+        ld      hl, (fr_ovr)
+        ld      a, h
+        or      l
+        jr      z, lp_addr
+        ex      de, hl                  ; de = override
+lp_addr:
+        ld      a, d
+        cp      040h
+        jr      nz, lp_clear
+        ld      a, e
+        or      a
+        jr      nz, lp_clear
+        ld      hl, NAMEBUF
+        ld      de, LASTPROG + 3
+        ld      bc, 10
+        ldir
+        ld      a, (cur_drv)
+        ld      (LASTPROG + 2), a
+        ld      hl, 'L' + 'P' * 256
+        ld      (LASTPROG), hl
+        ret
+lp_clear:
+        xor     a
+        ld      (LASTPROG), a
+        ret
+        ENDIF
+        ENDIF
 
 cg_demo:
         xor     a                       ; demo: no arguments

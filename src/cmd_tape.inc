@@ -67,6 +67,10 @@ ct_load:
         cp      040h
         jr      c, ct_tdat              ; end < 04000h: safe
 ct_ovl:
+        IF      DEFINED HAS_LASTPROG
+        call    lp_clear                ; tape program: no
+                                        ; disk reload record
+        ENDIF
         call    SVC_TP_LOAD             ; overlap (never returns)
         jp      shell_loop              ; (never reached)
 ct_tdat:

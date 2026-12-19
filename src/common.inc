@@ -105,6 +105,25 @@ SEQBUF          equ     IOCS_BASE + 080h ; TMSH ';' sequential
                                         ; work-page RAM so it
                                         ; survives front restore
                                         ; after a program return.
+        IF      NOT DEFINED TARGET_PC88
+HAS_LASTPROG    equ     1               ; consecutive G 4000
+                                        ; reload (2026-12-19)
+LASTPROG        equ     ENVST + 25      ; last R-loaded 04000h
+                                        ; program record, in the
+                                        ; ENVST tail hole (X1:
+                                        ; past the RD1 shadow at
+                                        ; +16..24, before the FSM
+                                        ; scratch at the last 4B;
+                                        ; MZ: plain tail hole).
+                                        ; +0 "LP", +2 drive,
+                                        ; +3 name (10B, padded).
+                                        ; PC-8801 has no hole
+                                        ; (ENV v1 strings fill
+                                        ; the header), so the
+                                        ; reload is absent there
+                                        ; and G 4000 keeps the
+                                        ; explicit R-first error.
+        ENDIF
         IF      DEFINED TARGET_X1
 I_SIN           equ     28              ; serial in  (X1 only, roadmap 26)
 I_SOUT          equ     29              ; serial out (X1 only, roadmap 26)

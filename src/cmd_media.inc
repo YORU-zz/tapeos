@@ -375,6 +375,12 @@ cmd_fdread:
 frd_load:
         call    frd_guard               ; pool-seat guard
         jr      c, frd_refuse
+        IF      DEFINED FRONT_SEPARATE
+        IF      DEFINED HAS_LASTPROG
+        call    lp_record               ; G 4000 reload record
+                                        ; (cmd_core.inc)
+        ENDIF
+        ENDIF
         call    SVC_FS_LOAD
         jr      nc, frd_ok
         ld      hl, 0                   ; drop a stale override
@@ -478,6 +484,12 @@ frd_seq_nul:
         xor     a
         ld      (de), a
 frd_load_helper:
+        IF      DEFINED FRONT_SEPARATE
+        IF      DEFINED HAS_LASTPROG
+        call    lp_clear                ; PATHRUN launch: no
+                                        ; G 4000 reload record
+        ENDIF
+        ENDIF
         ld      hl, 0
         ld      (fr_ovr), hl
         ld      hl, name_pathrun

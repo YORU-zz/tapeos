@@ -35,6 +35,15 @@ front_start:
         ENDIF
         xor     a
         ld      (SEQBUF), a             ; no pending ';' rest
+        IF      DEFINED FRONT_SEPARATE
+        IF      DEFINED HAS_LASTPROG
+        ld      (LASTPROG), a           ; no G 4000 reload
+                                        ; record at boot (the
+                                        ; ENVST tail hole may
+                                        ; hold garbage; front_
+                                        ; reentry keeps it)
+        ENDIF
+        ENDIF
         ld      hl, SVCTBL
         ld      a, SVC_VERSION
         ld      b, SVC_NENT
