@@ -81,6 +81,7 @@ tools-disk.md の既知の問題を参照）。
 | SED | SED（0x4000）＋.CFIO。サンプル FRUIT.TXT / FIX.SED | 同上 |
 | GREP | GREP（0x4000）＋.CFIO。サンプル FRUIT.TXT / VEG.TXT | 同上。入力ファイルが無い場合は無言で飛ばし終了コード2、残りを検索 |
 | WC | WC（0x4000）＋.CFIO。サンプル KANJI.TXT | 同上。入力ファイルが無い場合は無言で飛ばし終了コード1、残りを数える |
+| HEAD / TAIL / SORT | HEAD／TAIL／SORT（各0x4000、共通本体 src/filter.inc）＋.CFIO。サンプル FRUIT.TXT | 同上。入力ファイルが無い場合は無言で飛ばし終了コード1、残りを処理。保持・並べ替え容量は9,216バイト（HEAD遅延形・TAIL保持形の -o 時は5,120バイト） |
 | CAT | CAT（0x4000）＋.CFIO。サンプル PAGE.TXT / KANJI.TXT | .CFIO が無いと `NO CFIO` で戻る。入力ファイルが無い場合は無言で飛ばし終了コード1、残りを表示 |
 | MORE | MORE（0x4000）＋.CFIO。サンプル PAGE.TXT | 同上 |
 | LESS | LESS（0x4000）＋.CFIO。サンプル PAGE.TXT | 同上。15,872バイト／1,024行超は先頭のみ（`TRUNC` 表示） |

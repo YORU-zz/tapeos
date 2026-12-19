@@ -27,10 +27,10 @@
 | 起動系 | .TOSBODY（標準シェル核）、.INIT＋INITRC（外部init・起動スクリプト）、.SHELL（CLI前面）、.EPOOL（EMMプール）、.GTLEDIT（行編集）、.HISTMOD（コマンドライン履歴）、.DBGOVL（デバッグスタブ対話部）。2枚目・3枚目には .INIT は入っておらず、標準シェルが直接起動します |
 | Scheme | TSCMSH＋.SHBODY（拡張シェル）、TSCM（単体版 Tiny Scheme）、.TSCMOVL（TSCM／TSCMSH必須オーバーレイ）、.SCMCORE（組み込みコア）、.CFIO |
 | エディタ／文書 | SCED、MDV＋.MDVOVL＋.MISAKI8（漢字表示）。INDEX.MD は TLINK の TOSR `-r` 化（2026-12-18）で3枚目から外しました（shell.d88 と tools.d88 の /DOC にあります）。GUIDE.MD / REF.MD は TMSH PIN/UNPIN 内蔵化の前面成長（2026-12-18）で、KANJI.MD は PATHRUN 復帰トランポリンの生再ロード化（2026-12-18）で、それぞれ3枚目から外しました（tools.d88 の /DOC にあります） |
-| フィルター系 | AWK / SED / GREP / WC / CAT / MORE / LESS（サンプル KANJI.TXT / PAGE.TXT は前面 PIN/UNPIN 成長で3枚目から外しました。tools.d88 の /SAMPLE にあります。SUM.AWK / RE.AWK / DATA.CSV / FRUIT.TXT / FIX.SED / VEG.TXT は前面成長の容量確保で外しました。tools.d88 の /SAMPLE にあります） |
+| フィルター系 | AWK / SED / GREP / WC / HEAD / TAIL / SORT / MORE / LESS（HEAD／TAIL／SORT は2026-12-19追加、容量確保で RDBG は rdbg.d88 のみになりました。CAT は .SYSOVL 追加で外しました。shell.d88 と tools.d88 にあります。サンプル KANJI.TXT / PAGE.TXT は前面 PIN/UNPIN 成長で3枚目から外しました。tools.d88 の /SAMPLE にあります。SUM.AWK / RE.AWK / DATA.CSV / FRUIT.TXT / FIX.SED / VEG.TXT は前面成長の容量確保で外しました。tools.d88 の /SAMPLE にあります） |
 | ファイル・メディア系 | DEL / FDIR / FCOPY / FNEW / MKTOSD / MKTAPE / COPY / REN（NEWFILE は容量都合で fd.d88 のみ） |
 | 開発系 | EDAS＋.EDIS、NEWASM（DISASMは3枚目へ移しました） |
-| その他 | RDBG（CAPSUM／CAPDET は init 分離の容量確保で fd.d88 へ、その後 CFIO 版10 成長で cc2.d88 へ移しました。IME／GRAMON／GRAMOFF／DATE／TIME／CAL／HELP／KANJI は3枚目へ移しました。RDBG はロードマップ777で2枚目から移しました） |
+| その他 | （RDBG は HEAD／TAIL／SORT 追加の容量確保で2026-12-19に外しました。rdbg.d88 にあります。CAPSUM／CAPDET は init 分離の容量確保で fd.d88 へ、その後 CFIO 版10 成長で cc2.d88 へ移しました。IME／GRAMON／GRAMOFF／DATE／TIME／CAL／HELP／KANJI は3枚目へ移しました。RDBG はロードマップ777で2枚目から移しました） |
 
 MDV のチェーン先エディタ設定 `MDV.CFG` は1枚目には
 収録していないため、`e` キーでは素の SCED が開きます
@@ -48,7 +48,7 @@ MDV のチェーン先エディタ設定 `MDV.CFG` は1枚目には
 | 表計算 | CALC＋CALCCFG＋.EXCALC / .EXCSFX / .EXCLAY（SAMPLE / SAMPLE.CSV は容量都合で calc.d88 のみ） |
 | エディタ | MCED、KSCED＋.KJOVL＋.KJDICT（＋MDV.CFG） |
 | 互換ラッパー | CPMWRAP / CPMGST / CPMLD.SCM（CP/M）。S-OS系（SOSCRN／SOSFIL／SOSWRAP／SOSTST／SOSGST／SOSLD.SCM）は3枚目へ移しました |
-| その他 | MT／WAVTAPE＋.CFAUOVL（テープ音声と WAV の往復、2026-12-19 追加。TAR は CFIO 版10 成長で2枚目から外しました。shell.d88／fd.d88 にあります。RMM／STDIOTST／PRT は3枚目、RDBG は1枚目へ移しました） |
+| その他 | MT／WAVTAPE＋.CFAUOVL（テープ音声と WAV の往復、2026-12-19 追加。TAR は CFIO 版10 成長で2枚目から外しました。fd.d88 にあります（shell.d88 からも HEAD／TAIL／SORT 追加で2026-12-19に外しました）。RMM／STDIOTST／PRT は3枚目です） |
 
 ## 3枚目 uni3.d88
 

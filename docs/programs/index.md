@@ -43,6 +43,9 @@
 | [sed.md](sed.md) | SED：ストリームエディタ |
 | [grep.md](grep.md) | GREP：テキスト検索 |
 | [wc.md](wc.md) | WC：行数・文字数・バイト数カウント |
+| [head.md](head.md) | HEAD：先頭行・先頭バイトの表示 |
+| [tail.md](tail.md) | TAIL：末尾行・末尾バイトの表示 |
+| [sort.md](sort.md) | SORT：行の並べ替え |
 | [pager.md](pager.md) | CAT／MORE／LESS：テキストファイル表示 |
 | [tvi.md](tvi.md) | TVI：小さい vi 風スクリーンエディタ |
 | [tshell.md](tshell.md) | TISH：小さいシェル |

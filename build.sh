@@ -470,6 +470,11 @@ PYEOF
 "$PASMO" src/sed.z80 build/sed.bin build/sed.lst
 "$PASMO" src/grep.z80 build/grep.bin build/grep.lst
 "$PASMO" src/wc.z80 build/wc.bin build/wc.lst
+# HEAD/TAIL/SORT (2026-12-19 user request): one shared
+# body src/filter.inc, FMODE selected per command.
+"$PASMO" src/head.z80 build/head.bin build/head.lst
+"$PASMO" src/tail.z80 build/tail.bin build/tail.lst
+"$PASMO" src/sort.z80 build/sort.bin build/sort.lst
 # CAT/MORE/LESS text display (shared src/pager.inc)
 "$PASMO" src/cat.z80 build/cat.bin build/cat.lst
 "$PASMO" src/more.z80 build/more.bin build/more.lst
@@ -1494,6 +1499,9 @@ python3 tools/mkd88 build/bootstub.bin build/shell.d88 0x2000 0x2000 full tp=1c
 # BLINK moved off shell.d88 (TMSH PIN/UNPIN built-in
 # grew the front by 4 records, overflowing the cap at
 # DIFF); it remains on fd.d88 and the UNI# set.
+# TAR moved off shell.d88 (2026-12-19 HEAD/TAIL/SORT
+# join the filter family here, 38 records; TAR
+# remains on fd.d88).
 # SOSLD.SCM sample moved off shell.d88 (CFIO version 7
 # tape device growth overflowed the cap at DIFF); the
 # sample source remains in src/.
@@ -1530,7 +1538,9 @@ python3 tools/putfiles build/shell.d88 --fs1 \
     build/sed.bin SED 0x4000 \
     build/grep.bin GREP 0x4000 \
     build/wc.bin WC 0x4000 \
-    build/tar.bin TAR 0x4000 \
+    build/head.bin HEAD 0x4000 \
+    build/tail.bin TAIL 0x4000 \
+    build/sort.bin SORT 0x4000 \
     build/rmm.bin RMM 0x4000 \
     build/ime.bin IME 0x4000 \
     build/gramon.bin GRAMON 0x4000 \
@@ -2316,6 +2326,9 @@ python3 tools/putfiles build/ep56.d88 --fs1 \
 # .SYSOVL (2026-12-19, PCG writer + DISP_MODE
 # overlay) needs 3 records: CAT came off disk 1
 # (still on shell.d88 and tools.d88).
+# HEAD/TAIL/SORT (2026-12-19, 38 records) join
+# disk 1 with the filter family; RDBG (40) came
+# off (still on rdbg.d88).
 python3 tools/mkd88 build/bootstub.bin build/uni.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles build/uni.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
@@ -2336,6 +2349,9 @@ python3 tools/putfiles build/uni.d88 --fs1 \
     build/sed.bin SED 0x4000 \
     build/grep.bin GREP 0x4000 \
     build/wc.bin WC 0x4000 \
+    build/head.bin HEAD 0x4000 \
+    build/tail.bin TAIL 0x4000 \
+    build/sort.bin SORT 0x4000 \
     build/more.bin MORE 0x4000 \
     build/less.bin LESS 0x4000 \
     build/fdir.bin FDIR 0x4000 \
@@ -2351,8 +2367,7 @@ python3 tools/putfiles build/uni.d88 --fs1 \
     build/cfio.bin .CFIO 0x9000 \
     build/edas.bin EDAS 0x4000 \
     build/edis.bin .EDIS 0x9000 \
-    build/newasm.bin NEWASM 0x4000 \
-    build/rdbg.tosr RDBG 0x4000
+    build/newasm.bin NEWASM 0x4000
 # .SYSOVL addition overflowed disk 2, so MDV.CFG
 # came off disk 2 (still on
 # mdv.d88; MDV itself is on disk 1).  Combined with
@@ -2583,6 +2598,9 @@ build/wavtape.bin /BIN/WAVTAPE 0x4000
 build/cat.bin /BIN/CAT 0x4000
 build/grep.bin /BIN/GREP 0x4000
 build/wc.bin /BIN/WC 0x4000
+build/head.bin /BIN/HEAD 0x4000
+build/tail.bin /BIN/TAIL 0x4000
+build/sort.bin /BIN/SORT 0x4000
 build/sed.bin /BIN/SED 0x4000
 build/awk.bin /BIN/AWK 0x4000
 build/more.bin /BIN/MORE 0x4000

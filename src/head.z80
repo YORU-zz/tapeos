@@ -1,0 +1,3 @@
+; head.z80 - see src/filter.inc (shared HEAD/TAIL/SORT body)
+FMODE           equ     0
+        include "src/filter.inc"
