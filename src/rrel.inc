@@ -8,7 +8,10 @@
 ; the image runs unmodified at any load address (not
 ; even page aligned) and needs no relocation table.
 ; The price is overhead: 4 bytes per site and a handler
-; run of roughly 60-110 T-states per transfer.
+; run of roughly 210 T-states for an unconditional jump
+; and 340 for an unconditional call (conditional and
+; RLEA forms cost more; measured 2026-12-19, see
+; docs/programs/rrel.md).
 ;
 ; Usage (host pasmo; on-machine assemblers write the
 ; 4-byte form by hand, see docs/programs/rrel.md):
@@ -256,6 +259,46 @@ rrel_pc:
         ld      a, 0c3h
         ld      (00018h), a
         ld      (00019h), hl
+        ; Patch the handler's tail-address immediates
+        ; for this load address (table of operand offset
+        ; / value offset pairs, 0-terminated).  This is
+        ; what lets the fast path skip the base-cell
+        ; arithmetic on every transfer; the image format
+        ; and the header are unchanged, so old loaders
+        ; and old images keep working both ways.
+        push    ix
+        pop     hl
+        ld      de, rrel_patchtab
+        add     hl, de
+        push    hl
+        pop     iy                      ; iy = table ptr
+rrel_patch_loop:
+        ld      e, (iy + 0)
+        ld      d, (iy + 1)             ; de = operand off
+        ld      a, d
+        or      e
+        jr      z, rrel_patch_done
+        ld      c, (iy + 2)
+        ld      b, (iy + 3)             ; bc = value off
+        inc     iy
+        inc     iy
+        inc     iy
+        inc     iy
+        push    iy
+        push    ix
+        pop     hl
+        add     hl, de
+        ex      de, hl                  ; de = operand addr
+        push    ix
+        pop     hl
+        add     hl, bc                  ; hl = value
+        ex      de, hl                  ; hl = operand addr
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        pop     iy
+        jr      rrel_patch_loop
+rrel_patch_done:
         ; zero the heap (fresh state on every run)
         ld      e, (ix + 10)
         ld      d, (ix + 11)
@@ -303,69 +346,68 @@ rrel_noheap:
         ret
 
 ; ---- RST 18H handler ----
-; Stack on entry: [op address].  Everything is saved,
-; the tail instruction at rrel_tail is patched for the
-; requested transfer, registers/flags are restored and
-; control falls into the tail: JP target (jump/call),
-; LD pair,target + RET (RLEA), RET (condition false),
-; SCF + RET (reserved op).  For a call the stack top
-; at the tail is the return address (byte after the
-; displacement); for a jump it is discarded first.
+; Fast path (2026-12-19): unconditional jump/call are
+; recognised directly at entry, conditional forms are
+; separated after them, and only AF/BC are saved (DE,
+; IX and IY are never touched by the jump/call paths).
+; The tail addresses are immediates patched by the
+; init stub for the load address, so no base-cell
+; arithmetic runs per transfer.  Each tail keeps its
+; opcode bytes invariant (only operands are written):
+;   tail_jc   JP target
+;   tail_call LD HL,old HL / JP target (the return
+;             address is left on the stack top)
+;   tail_lea  LD pair,target / RET
+; Entry stack: [op address].  EX (SP),HL swaps it for
+; the caller's HL, so HL is the op pointer and the
+; saved HL sits in the return slot until a finish
+; path consumes or replaces it.  The handler is not
+; reentrant (tail patching), as before.
 rrel_handler:
+        ex      (sp), hl                ; hl = op addr
         push    af
+        ld      a, (hl)
+        cp      008h
+        jr      z, rrel_fast_jump
+        cp      048h
+        jr      z, rrel_fast_call
+        and     0bfh                    ; strip call bit
+        cp      009h
+        jr      c, rrel_cond            ; 00-07 / 40-47
+        jr      rrel_slow               ; RLEA / reserved
+rrel_fast_jump:
         push    bc
-        push    de
-        push    hl
-        push    ix
-        ld      hl, (0001bh)            ; image base cell
-        ld      de, rrel_tail
-        add     hl, de
-        push    hl
-        pop     ix                      ; ix = &rrel_tail
-        ; stack: ix0 hl2 de4 bc6 af8 ret10
-        ld      hl, 10
-        add     hl, sp
-        ld      e, (hl)
         inc     hl
-        ld      d, (hl)                 ; de = op address
-        ld      a, (de)
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)                 ; bc = disp
+        inc     hl                      ; hl = next
+        jr      rrel_jump_finish
+rrel_fast_call:
+        push    bc
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)
+        inc     hl
+        jr      rrel_call_finish
+; Conditional jump/call: stack bc, af, old hl.
+; The saved flags byte F is at sp+4 once the op
+; address is pushed for the fetch.
+rrel_cond:
+        push    bc
+        ld      a, (hl)                 ; a = op
+        push    hl
+        ld      hl, 0004h
+        add     hl, sp
+        ld      b, (hl)                 ; b = saved F
+        pop     hl                      ; hl = op addr
         ld      c, a                    ; c = op
-        inc     de
-        ld      a, (de)
-        ld      l, a
-        inc     de
-        ld      a, (de)
-        ld      h, a                    ; hl = displacement
-        inc     de                      ; de = next
-        add     hl, de                  ; hl = target
-        ; write next into the return slot
-        push    hl
-        ld      hl, 12
-        add     hl, sp
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        pop     hl                      ; hl = target
-        ld      a, c
-        bit     7, a
-        jr      nz, rrel_lea
-        and     030h
-        jr      nz, rrel_reserved
-        bit     3, c
-        jr      nz, rrel_taken          ; unconditional
-        ; conditional: test the saved flags (F at sp+8)
-        push    hl
-        ld      hl, 10
-        add     hl, sp
-        ld      a, (hl)                 ; a = saved F
-        pop     hl
-        ld      b, a
-        ld      a, c
         and     006h
         jr      z, rrel_cc_z
-        cp      2
+        cp      002h
         jr      z, rrel_cc_c
-        cp      4
+        cp      004h
         jr      z, rrel_cc_pv
         bit     7, b                    ; S flag (P/M)
         jr      rrel_cc_done
@@ -381,78 +423,171 @@ rrel_cc_done:
         jr      nz, rrel_flag1
         bit     0, c                    ; flag 0: taken
         jr      nz, rrel_notaken        ; only for even cc
-        jr      rrel_taken
+        jr      rrel_cond_taken
 rrel_flag1:
         bit     0, c                    ; flag 1: taken
         jr      z, rrel_notaken         ; only for odd cc
-rrel_taken:
-        ld      (ix + 0), 0c3h          ; JP target
-        ld      (ix + 1), l
-        ld      (ix + 2), h
-        bit     6, c
-        jr      nz, rrel_done_keep      ; call
-        jr      rrel_done_jump          ; jump
+rrel_cond_taken:
+        ld      a, c                    ; a = op
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)                 ; bc = disp
+        inc     hl                      ; hl = next
+        bit     6, a
+        jr      nz, rrel_call_finish
+        jr      rrel_jump_finish
 rrel_notaken:
-        ld      (ix + 0), 0c9h          ; RET
-        jr      rrel_done_keep
-rrel_reserved:
-        ld      (ix + 0), 037h          ; SCF
-        ld      (ix + 1), 0c9h          ; RET
-        jr      rrel_done_keep
-rrel_lea:
-        ld      a, c
+        inc     hl
+        inc     hl
+        inc     hl                      ; hl = next
+        pop     bc
+        pop     af
+        ex      (sp), hl                ; hl = old hl,
+                                        ; (sp) = next
+        ret
+; Jump finish: hl = next, bc = disp,
+; stack bc, af, old hl.  Restores everything and
+; falls into tail_jc with the caller's stack.
+rrel_jump_finish:
+        add     hl, bc                  ; hl = target
+rrel_jc_op:
+        ld      bc, 0000h               ; patched:
+                                        ; &tail_jc + 1
+        ld      a, l
+        ld      (bc), a
+        inc     bc
+        ld      a, h
+        ld      (bc), a
+        pop     bc
+        pop     af
+        pop     hl
+        jr      rrel_tail_jc
+; Call finish: hl = next, bc = disp,
+; stack bc, af, old hl.  Leaves next on the stack
+; top as the return address; tail_call restores HL
+; from its patched operand before jumping.
+rrel_call_finish:
+        push    hl                      ; next
+        add     hl, bc                  ; hl = target
+rrel_call_tgt_op:
+        ld      bc, 0000h               ; patched:
+                                        ; &tail_call + 4
+        ld      a, l
+        ld      (bc), a
+        inc     bc
+        ld      a, h
+        ld      (bc), a
+        ; old HL is at sp+6 (next, bc, af, old hl)
+        ld      hl, 0006h
+        add     hl, sp
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)                 ; bc = old hl
+rrel_call_old_op:
+        ld      hl, 0000h               ; patched:
+                                        ; &tail_call + 1
+        ld      (hl), c
+        inc     hl
+        ld      (hl), b
+        pop     hl                      ; hl = next
+        pop     bc
+        pop     af
+        ex      (sp), hl                ; (sp) = next
+        jr      rrel_tail_call
+; Slow path: RLEA (80-84) and reserved ops.
+; hl = op addr, stack af, old hl; BC/DE/IX/IY are
+; still untouched here.
+rrel_slow:
+        ld      a, (hl)
         and     0f8h
         cp      080h
         jr      nz, rrel_reserved
-        ld      a, c
+        ld      a, (hl)
         and     007h
-        cp      5
+        cp      005h
         jr      nc, rrel_reserved
-        cp      3
+        ; RLEA: a = pair (0 HL 1 DE 2 BC 3 IX 4 IY)
+        push    bc
+        push    de
+        ld      c, a                    ; c = pair
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = disp
+        inc     hl                      ; hl = next
+        push    hl                      ; next
+        add     hl, de
+        ex      de, hl                  ; de = target
+        ld      a, c
+        cp      003h
         jr      c, rrel_lea16
-        cp      4
+        cp      004h
         ld      a, 0fdh                 ; IY prefix
         jr      z, rrel_lea_ixiy
         ld      a, 0ddh                 ; IX prefix
 rrel_lea_ixiy:
-        ld      (ix + 0), a
-        ld      (ix + 1), 021h          ; LD IX/IY,nn
-        ld      (ix + 2), l
-        ld      (ix + 3), h
-        ld      (ix + 4), 0
-        jr      rrel_done_keep
+        ld      c, 021h                 ; LD IX/IY,nn
+        jr      rrel_lea_write
 rrel_lea16:
-        ; opcode = 21h - reg*10h (HL/DE/BC)
+        ; opcode = 21h - pair*10h (HL/DE/BC); the tail
+        ; form is opcode, lo, hi, pad, so rotate the
+        ; target bytes into c/e and pad with 00h in d
         ld      a, c
-        and     007h
         add     a, a
         add     a, a
         add     a, a
         add     a, a
-        ld      b, a
+        ld      c, a
         ld      a, 021h
-        sub     b
-        ld      (ix + 0), a
-        ld      (ix + 1), l
-        ld      (ix + 2), h
-        ld      (ix + 3), 0
-        ld      (ix + 4), 0
-rrel_done_keep:
-        pop     ix
-        pop     hl
+        sub     c
+        ld      c, e                    ; lo
+        ld      e, d                    ; hi
+        ld      d, 000h                 ; pad
+rrel_lea_write:
+        ; a/c = tail bytes 0/1, de = target,
+        ; stack next, de, bc, af, old hl
+rrel_lea_op:
+        ld      hl, 0000h               ; patched:
+                                        ; &tail_lea
+        ld      (hl), a
+        inc     hl
+        ld      (hl), c
+        inc     hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        pop     hl                      ; hl = next
         pop     de
         pop     bc
         pop     af
-        jr      rrel_tail
-rrel_done_jump:
-        pop     ix
-        pop     hl
-        pop     de
-        pop     bc
+        ex      (sp), hl                ; hl = old hl,
+                                        ; (sp) = next
+        jr      rrel_tail_lea
+rrel_reserved:
+        inc     hl
+        inc     hl
+        inc     hl                      ; hl = next
         pop     af
-        inc     sp                      ; discard next
-        inc     sp
-        jr      rrel_tail
-rrel_tail:
-        db      0c3h, 0, 0, 0, 0        ; patched tail
+        ex      (sp), hl                ; hl = old hl,
+                                        ; (sp) = next
+        scf                             ; carry set,
+                                        ; rest preserved
         ret
+; Tails: opcode bytes are invariant, only the
+; operand bytes are written by the handler.
+rrel_tail_jc:
+        db      0c3h, 0, 0              ; JP target
+rrel_tail_call:
+        db      021h, 0, 0              ; LD HL,old HL
+        db      0c3h, 0, 0              ; JP target
+rrel_tail_lea:
+        db      0, 0, 0, 0, 0c9h        ; LD pair,target
+                                        ; / RET
+; Init patch table: operand offset, value offset.
+rrel_patchtab:
+        dw      rrel_jc_op + 1, rrel_tail_jc + 1
+        dw      rrel_call_tgt_op + 1, rrel_tail_call + 4
+        dw      rrel_call_old_op + 1, rrel_tail_call + 1
+        dw      rrel_lea_op + 1, rrel_tail_lea
+        dw      0

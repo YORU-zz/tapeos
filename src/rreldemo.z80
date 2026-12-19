@@ -10,7 +10,8 @@
 ;   - RCALL/RJMP and conditional call/jump, taken and
 ;     not taken, over a distance JR cannot reach
 ;   - register/flag preservation across a transfer
-;   - RLEA_HL/DE/BC data references
+;     (conditional jump, RJMP and RCALL)
+;   - RLEA_HL/DE/BC/IX/IY data references
 ;   - IX heap variables (zeroed on entry, counted up)
 ;   - IY stack frame locals and an argument
 ;   - a reserved op returning carry set
@@ -76,6 +77,44 @@ rd_pres:
         or      a
         sbc     hl, de
         rjnz    rd_fail
+        ; preservation across RJMP and RCALL (fast
+        ; path): A/BC/DE/HL and carry must survive
+        ld      a, 05ah
+        ld      bc, 01234h
+        ld      de, 05678h
+        ld      hl, 09abch
+        scf                             ; carry set
+        rjmp    rd_pres2
+        rjmp    rd_fail
+rd_pres2:
+        rjnc    rd_fail                 ; carry kept
+        cp      05ah
+        rjnz    rd_fail
+        push    hl
+        ld      hl, 01234h
+        or      a
+        sbc     hl, bc
+        pop     hl
+        rjnz    rd_fail
+        ld      a, 05ah
+        ld      bc, 01234h
+        ld      de, 05678h
+        ld      hl, 09abch
+        scf
+        rcall   rd_ret
+        rjnc    rd_fail
+        cp      05ah
+        rjnz    rd_fail
+        push    hl
+        ld      hl, 05678h
+        or      a
+        sbc     hl, de
+        pop     hl
+        rjnz    rd_fail
+        ld      de, 09abch
+        or      a
+        sbc     hl, de
+        rjnz    rd_fail
         ; RLEA data references
         rlea_de rd_msg
         rlea_bc rd_msg
@@ -83,6 +122,25 @@ rd_pres:
         pop     hl
         or      a
         sbc     hl, de
+        rjnz    rd_fail
+        ; RLEA_IX / RLEA_IY (save the convention
+        ; registers around the check)
+        rlea_de rd_msg
+        push    ix
+        rlea_ix rd_msg
+        push    ix
+        pop     hl
+        or      a
+        sbc     hl, de
+        pop     ix
+        rjnz    rd_fail
+        push    iy
+        rlea_iy rd_msg
+        push    iy
+        pop     hl
+        or      a
+        sbc     hl, de
+        pop     iy
         rjnz    rd_fail
         ; framed subroutine with an argument:
         ; rd_add(40) returns 42 in A
@@ -124,6 +182,8 @@ rd_fail:
         ret
 rd_sub:
         inc     (ix + 1)
+        ret
+rd_ret:
         ret
 ; rd_add: framed; arg byte at (iy+4), local at (iy-1)
 rd_add:
