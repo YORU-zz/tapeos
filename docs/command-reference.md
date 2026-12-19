@@ -197,6 +197,8 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | MKTAPE | 起動可能テープの作成（源ディスクから複写） | shell.d88、fd.d88 | [programs/mktape.md](programs/mktape.md) |
 | FS1T | テープ・ブロックデバイス（FS1 ver.1 ボリュームのテープ保管・交換） | fd.d88 | [programs/fs1t.md](programs/fs1t.md) |
 | MT | テープ操作（mt 相当：巻き戻し／早送り／一覧／読み戻し確認／書込み確認） | fd.d88、tools.d88 `/BIN` | [programs/mt.md](programs/mt.md) |
+| USELOOP | ループデバイス LO0: へのファイル束縛（一瞬のマウント） | ddmap.d88 | [programs/useloop.md](programs/useloop.md) |
+| DD | ブロックコピー（if=/of=/bs=/count=/skip=/seek=） | ddmap.d88 | [programs/dd.md](programs/dd.md) |
 | TAR | ustar アーカイブの作成・一覧・展開（LZRC 圧縮対応） | shell.d88、fd.d88 | [programs/tar.md](programs/tar.md) |
 | COPY | TOSD ファイルのドライブ間複写と FD 丸ごと複写 | shell.d88、fd.d88、uni.d88 | [programs/copy.md](programs/copy.md) |
 | REN | ファイル名変更（TOSD／RAMDISK／CP/M／FAT12／Hu-BASIC） | fd.d88 | [programs/ren.md](programs/ren.md) |
@@ -204,7 +206,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | TLINK | TOSOBJ 1 モジュール／TOSAR 1 アーカイブの機上リンク | shell.d88、fd.d88、uni3.d88、cc.d88 | [programs/tlink.md](programs/tlink.md) |
 | SAR | TOSAR 1 オブジェクトアーカイブ（Small AR） | fd.d88、uni3.d88、cc2.d88 | [programs/sar.md](programs/sar.md) |
 | TMAKE | Tiny Make（依存関係による再ビルド） | uni3.d88、cc2.d88 | [programs/tmake.md](programs/tmake.md) |
-| TOUCH／ECHO／TRUE／FALSE | UNIX 定番の外部コマンド（作成／mtime更新・表示・成否） | uni3.d88、fd.d88（ECHO／TRUE／FALSE は cc2.d88 にも） | [programs/touch.md](programs/touch.md) |
+| TOUCH／ECHO／TRUE／FALSE | UNIX 定番の外部コマンド（作成／mtime更新・表示・成否） | TOUCH／ECHO は uni3.d88、fd.d88。TRUE／FALSE は fd.d88、cc2.d88（2026-12-19 に CFIO 版9 成長で uni3.d88 から再配分） | [programs/touch.md](programs/touch.md) |
 | CPP | C プリプロセッサ（CC の前段） | cc.d88 | [programs/cpp.md](programs/cpp.md) |
 | CC | フル K&R C コンパイラ（常駐＋オーバーレイ13本） | cc.d88（相方盤 cc2.d88） | [programs/cc.md](programs/cc.md)、[lang-cc.md](lang-cc.md) |
 | SOSCRN | S-OS画面・キーコールのTOS実装（X1専用） | shell.d88 | [programs/soscrn.md](programs/soscrn.md) |
@@ -379,6 +381,16 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 
 - FS1T／MKTAPE が扱わない素のテープ操作です（原作に明示なし、再現側の味付け。interface-spec §4.8）。引数形式は `g 4000 [-v] rew|ff|stop|eject|status|list|check|eot|fsf [N]|wtest Y`（別名 rewind／offline）、引数なしは対話形式、成功時は無言（status／list／check／wtest の表示を除く）、`-V` はバナーのみです。list／check／eot は巻き戻してから走査しテープ末尾で終わり、fsf は現在位置から前へスキップします。wtest はテープを消す書込み確認で、引数形式では `Y` 必須です。状態・位置の読出し IOCS が無いため status は位置不明と表示し、後退スキップ（bsf）はありません（rew＋fsf で代替）。24576 バイト超のプログラムはスキップ／確認できません。MZ-80K では FF／REW が無操作です。X1／MZ-80B／MZ-80K 版（PC-8801 はテープ IOCS が無いため無し）。
 - 詳細：[programs/mt.md](programs/mt.md)
+
+### USELOOP：ループデバイス LO0: の束縛
+
+- 通常ファイルを `LO0:`（`/DEV/LO0`）に束縛し、ディスクデバイスとして扱えるようにします（一瞬のマウント。原作に明示なし、再現側の味付け。interface-spec §3.7.7、CFIO 版9）。引数形式は `g 4000 [-v] [-r] LO0: FILE`（束縛、`-r` は読取り専用、ver.1 読取り専用属性は自動で読取り専用）、`g 4000 [-v] -d LO0:`（解除）、`g 4000 [LO0:]`（状態表示、常時出力）、引数なしは対話形式、成功時は無言（`-v` で状態行）、`-V` はバナーのみです。FILE は `FD0:`／`RD0:`／`RD1:` 接頭辞または裸の名前（cwd 相対／ルート10文字名）。デバイスは LO0: のみで、束縛中の裏付けファイルの書換え・改名・削除と、解除なしの媒体交換は禁止です（open 時の媒体指紋照合あり）。LO0: 上のファイル層消費者（DIR／COPY）は後続で、現状は DD 等のセクタコピーが消費者です。ddmap.d88 に収録（`.CFLOOVL` は fd.d88／tools.d88 `/LIB` にも）。
+- 詳細：[programs/useloop.md](programs/useloop.md)
+
+### DD：ブロックコピー
+
+- ファイルとデバイスの間をブロック単位でコピーします（LO0: の相方。原作に明示なし、再現側の味付け。interface-spec §3.7.7）。引数形式は `g 4000 [-v] if=IN of=OUT [bs=N] [count=N] [skip=N] [seek=N] [conv=notrunc]`（bs 1〜1024、既定 256。skip／seek は bs 単位で、生デバイスでは cf_ctl 9 ブロック seek）、引数なしは対話形式（IF?／OF?／COUNT?）、成功時は無言（`-v` でレコード数要約）、`-V` はバナーのみです。if／of 省略時は `/DEV/CON`、同一文字列は拒否、未知オペランドはエラーです。通常ファイル出力は CFIO ステージ上限 2048 バイトに当たるため、大きなイメージは USELOOP 束縛＋デバイス対デバイスでコピーします。ddmap.d88 に収録。
+- 詳細：[programs/dd.md](programs/dd.md)
 
 ### SOSCRN：S-OS画面・キーコールのTOS実装
 
@@ -892,7 +904,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 18. **TSCM の扱い：** 未実施・計画中です。`tsboot.cmt` の存在と混同しないでください。
 ## デバイス記述子（2026-12-17）
 
-対象コマンド（CAT／MORE／LESS、GREP、WC、SED、AWK、DIR、COPY、REN、DEL、FSUTIL、TAR、RCS、DIFF、PATCH、SAR、NEWFILE、MDV、TVI、SCED、MCED、EDAS、NEWASM、TLINK、TMAKE）のファイル／ディレクトリ指定は `FD0:/BIN/FOO`、`RD0:/BIN/FOO` のデバイス記述子形式を受け付けます。接頭辞がドライブを決定します。接頭辞が無い指定は現在のドライブのカレントディレクトリ相対です。FS1 ver.1 では階層パスと16文字までのコンポーネント名が使えます。ver.0／旧形式では `FD0:/FOO` のようなルート表記までで、階層指定は拒否されます。`RD1:`（X1 classic の第2 RAMDISK ユニット）も受け付けます。`FD1:`、`HD0:` など未対応の記述子はエラーになります。
+対象コマンド（CAT／MORE／LESS、GREP、WC、SED、AWK、DIR、COPY、REN、DEL、FSUTIL、TAR、RCS、DIFF、PATCH、SAR、NEWFILE、MDV、TVI、SCED、MCED、EDAS、NEWASM、TLINK、TMAKE）のファイル／ディレクトリ指定は `FD0:/BIN/FOO`、`RD0:/BIN/FOO` のデバイス記述子形式を受け付けます。接頭辞がドライブを決定します。接頭辞が無い指定は現在のドライブのカレントディレクトリ相対です。FS1 ver.1 では階層パスと16文字までのコンポーネント名が使えます。ver.0／旧形式では `FD0:/FOO` のようなルート表記までで、階層指定は拒否されます。`RD1:`（X1 classic の第2 RAMDISK ユニット）も受け付けます。`FD1:` など未対応の記述子はエラーになります。`HD0:`／`LO0:` は CFIO の生デバイス（§3.7.7）としては開けますが、ファイル層のパス解決（`HD0:/FOO` 形式）は未対応です。
 
 引数バッファは64バイトのため、長い記述子を複数並べると入り切らないことがあります。その場合は `FSUTIL cd FD0:/SAMPLE` のようにカレントディレクトリを移して短い相対名で指定してください。
 

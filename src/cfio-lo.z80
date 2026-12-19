@@ -1,0 +1,323 @@
+; cfio-lo.z80 - .CFLOOVL: LO0 loop-device raw
+; stream overlay for CFIO version 9 (spec
+; 3.7.7), loaded by the CFIO stub into FATBUF
+; (0xC600) via FS_LOAD and kept in the per-handle
+; context area, like .CFHDOVL (the overlays reload
+; each other by magic).  Entry table: open /
+; refill / flush / close / query / seek, magic
+; at +18.
+;
+; The device is LO0: a regular file bound by
+; USELOOP (the binding record is src/looprec.inc)
+; treated as a disk: the file's contiguous extent
+; as a raw 256-byte sector stream, sequential
+; from block 0 with cf_ctl 9 block seek (the dd
+; patch-in-place case).  This is the instant
+; mount: no file layer runs on LO0: yet (DIR /
+; COPY path resolution over the bound image is a
+; stated follow-up, the HD0: file-layer shape);
+; consumers copy sectors in and out with DD or
+; any CFIO consumer.  LO0 is a disk, not memory:
+; no in-place execution, no mmap, no SG0:
+; inclusion; direct execution copies through
+; SYS: as with FD0:/HD0:.  One LO handle at a
+; time.  Per-handle state: cf_name10 [0] id 14,
+; [1..4] next block LE32, [5..8] total blocks
+; LE32, [9] backing drive; cf_rem holds the
+; backing start sector LE32.
+        org     0c600h
+        jp      cf_lo_open
+        jp      cf_lo_refill
+        jp      cf_lo_flush
+        jp      cf_lo_close
+        jp      cf_lo_query
+        jp      cf_lo_seek
+        db      "CFLO"
+IOCS_BASE       equ     0e400h
+C_MINFO         equ     IOCS_BASE + 3 * 31
+C_DREAD         equ     IOCS_BASE + 3 * 15
+C_DWRITE        equ     IOCS_BASE + 3 * 16
+C_RREAD         equ     IOCS_BASE + 3 * 24
+C_RWRITE        equ     IOCS_BASE + 3 * 25
+DIRBUF          equ     0c200h  ; CFIO buffer block
+        include "build/cfio-lo-equ.inc"
+        include "src/looprec.inc"
+
+; lo_check_volume: MINFO the backing drive and
+; compare the fingerprint taken at bind time.
+; Carry = medium swapped / unreadable.
+lo_check_volume:
+        ld      a, (LOOPREC + LO_DRV)
+        ld      hl, DIRBUF
+        call    C_MINFO
+        ret     c
+        ld      hl, (DIRBUF + 10)       ; total LE16
+        ld      de, (LOOPREC + LO_VTOTAL)
+        or      a
+        sbc     hl, de
+        jr      nz, locv_bad
+        ld      hl, DIRBUF
+        call    lo_fprint
+        ld      de, (LOOPREC + LO_FPRINT)
+        or      a
+        sbc     hl, de
+        jr      nz, locv_bad
+        or      a
+        ret
+locv_bad:
+        scf
+        ret
+
+; cf_lo_open: cf_name10[0] = 14, cf_mode set.
+cf_lo_open:
+        ld      a, (cf_lo_busy)
+        or      a
+        ld      a, 4
+        jp      nz, cf_open_err
+        call    lo_bound
+        ld      a, 1                    ; unbound: no device
+        jp      c, cf_open_err
+        ld      a, (cf_mode)
+        cp      'w'
+        jr      nz, cflo_rd
+        ld      a, (LOOPREC + LO_FLAGS)
+        and     2                       ; read-only binding
+        ld      a, 4
+        jp      nz, cf_open_err
+cflo_rd:
+        call    lo_check_volume
+        ld      a, 1
+        jp      c, cf_open_err
+        ld      a, 7
+        ld      (cf_fkind), a
+        ld      a, 4
+        ld      (fs_mode), a
+        ld      hl, 0
+        ld      (cf_name10 + 1), hl
+        ld      (cf_name10 + 3), hl     ; next = 0
+        ld      hl, LOOPREC + LO_BLOCKS
+        ld      de, cf_name10 + 5
+        ld      bc, 4
+        ldir                            ; total blocks
+        ld      a, (LOOPREC + LO_DRV)
+        ld      (cf_name10 + 9), a
+        ld      hl, LOOPREC + LO_START
+        ld      de, cf_rem
+        ld      bc, 4
+        ldir                            ; start sector
+        ld      a, 1
+        ld      (cf_lo_busy), a
+        jp      cfo_ok
+
+; lo_at_end: carry set when next >= total.
+lo_at_end:
+        ld      hl, (cf_name10 + 3)     ; next high
+        ld      de, (cf_name10 + 7)     ; total high
+        or      a
+        sbc     hl, de
+        jr      c, loe_no
+        jr      nz, loe_yes
+        ld      hl, (cf_name10 + 1)
+        ld      de, (cf_name10 + 5)
+        or      a
+        sbc     hl, de
+        jr      c, loe_no
+loe_yes:
+        scf
+        ret
+loe_no:
+        or      a
+        ret
+
+; lo_next_inc: next block += 1 (LE32).
+lo_next_inc:
+        ld      hl, (cf_name10 + 1)
+        inc     hl
+        ld      (cf_name10 + 1), hl
+        ld      a, h
+        or      l
+        ret     nz
+        ld      hl, (cf_name10 + 3)
+        inc     hl
+        ld      (cf_name10 + 3), hl
+        ret
+
+; lo_sector: A = 0 read / 1 write cf_buf at
+; start + next on the backing drive.  The IOCS
+; sector interfaces take a 16-bit record, so an
+; extent past record 65535 is an I/O error here
+; (no current FD/RD volume reaches it; the
+; record format itself is LE32 for the day the
+; sector layer widens, the HD0: shape).
+lo_sector:
+        ld      (lo_rw), a
+        ld      hl, (cf_name10 + 3)     ; next high
+        ld      de, (cf_rem + 2)        ; start high
+        add     hl, de
+        jr      nz, los_err             ; past 16-bit records
+        ld      hl, (cf_name10 + 1)
+        ld      de, (cf_rem)
+        add     hl, de
+        jr      c, los_err
+        ex      de, hl                  ; de = record
+        ld      a, (cf_name10 + 9)
+        ld      (fs_drv), a
+        ld      hl, cf_buf
+        or      a
+        jr      nz, los_rd
+        ld      a, (lo_rw)
+        or      a
+        jp      z, C_DREAD
+        jp      C_DWRITE
+los_rd:
+        call    rd_pre
+        ld      a, (lo_rw)
+        or      a
+        jr      z, los_r
+        call    C_RWRITE
+        jp      rd_post
+los_r:
+        call    C_RREAD
+        jp      rd_post
+los_err:
+        scf
+        ret
+lo_rw:          db      0
+
+; cf_lo_refill: next sector into cf_buf, carry EOF.
+cf_lo_refill:
+        call    lo_at_end
+        ret     c
+        xor     a
+        call    lo_sector
+        ret     c
+        call    lo_next_inc
+        ld      hl, 256
+        ld      (cf_len), hl
+        ld      hl, 0
+        ld      (cf_pos), hl
+        or      a
+        ret
+
+; cf_lo_flush: write the buffered sector (zero-
+; padded tail, sector-addressed as raw volumes).
+cf_lo_flush:
+        ld      hl, (cf_wlen)
+        ld      a, h
+        or      l
+        ret     z
+        call    lo_at_end
+        ret     c                       ; beyond capacity
+        ld      hl, cf_buf
+        ld      de, (cf_wlen)
+        add     hl, de
+        xor     a
+cflo_pad:
+        ld      (hl), a
+        inc     l
+        jr      nz, cflo_pad
+        ld      a, 1
+        call    lo_sector
+        ret     c
+        call    lo_next_inc
+        ld      hl, 0
+        ld      (cf_wlen), hl
+        or      a
+        ret
+
+; cf_lo_close: write close flushes the tail.
+cf_lo_close:
+        call    cf_lo_flush
+        jr      c, cflo_cerr
+        xor     a
+        ld      (cf_lo_busy), a
+        jp      cfc_ok
+cflo_cerr:
+        xor     a
+        ld      (cf_lo_busy), a
+        jp      cfc_err2
+
+; cf_lo_seek: cf_seek_blk (LE32) <= total, else
+; error 7.  The CFIO stub has already flushed a
+; partial write buffer / dropped the read chunk.
+cf_lo_seek:
+        ld      hl, (cf_seek_blk + 2)
+        ld      de, (cf_name10 + 7)
+        or      a
+        sbc     hl, de
+        jr      c, cflo_seek_ok
+        jr      nz, cflo_seek_bad
+        ld      hl, (cf_seek_blk)
+        ld      de, (cf_name10 + 5)
+        or      a
+        sbc     hl, de
+        jr      c, cflo_seek_ok
+        jr      nz, cflo_seek_bad
+cflo_seek_ok:                           ; seek <= total
+        ld      hl, cf_seek_blk
+        ld      de, cf_name10 + 1
+        ld      bc, 4
+        ldir
+        ld      hl, (cf_seek_blk)
+        or      a
+        ret
+cflo_seek_bad:
+        ld      a, 7
+        jp      cf_err
+
+; cf_lo_query: fill the 32-byte descriptor at
+; (cf_lo_qbuf).  Refused while an LO handle is
+; open.  An unbound LO0: answers successfully
+; with the bound flag clear (it is a state, not
+; an absent device).  Layout: "LO0",0 ver flags
+; blk(256) rec(256) total-blocks LE32, backing
+; drive, reserved, backing name 16.
+; flags bit0 bound, bit1 read-only, bit2 ver.1.
+cf_lo_query:
+        ld      a, (cf_lo_busy)
+        or      a
+        ld      a, 7
+        jp      nz, cf_err
+        ld      hl, cflo_desc
+        ld      de, (cf_lo_qbuf)
+        ld      bc, 32
+        ldir
+        call    lo_bound
+        jr      c, cflo_q_done          ; unbound template
+        ld      hl, (cf_lo_qbuf)
+        push    hl
+        ld      de, 5
+        add     hl, de
+        ld      a, (LOOPREC + LO_FLAGS)
+        ld      (hl), a                 ; flags
+        pop     hl
+        push    hl
+        ld      de, 10
+        add     hl, de
+        ex      de, hl
+        ld      hl, LOOPREC + LO_BLOCKS
+        ld      bc, 4
+        ldir                            ; total blocks
+        pop     hl
+        push    hl
+        ld      de, 14
+        add     hl, de
+        ld      a, (LOOPREC + LO_DRV)
+        ld      (hl), a                 ; backing drive
+        pop     hl
+        ld      de, 16
+        add     hl, de
+        ex      de, hl
+        ld      hl, LOOPREC + LO_NAME
+        ld      bc, 16
+        ldir                            ; backing name
+cflo_q_done:
+        ld      hl, (cf_lo_qbuf)
+        or      a
+        ret
+cflo_desc:
+        db      "LO0", 0, 1, 0
+        dw      256, 256
+        ds      6, 0
+        ds      16, ' '
+        end

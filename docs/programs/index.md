@@ -92,6 +92,8 @@
 | [mktape.md](mktape.md) | MKTAPE：起動可能テープの作成 |
 | [fs1t.md](fs1t.md) | FS1T：テープ・ブロックデバイス（FS1 ver.1 をテープへ） |
 | [mt.md](mt.md) | MT：テープ操作（mt 相当） |
+| [useloop.md](useloop.md) | USELOOP：ループデバイス LO0: の束縛 |
+| [dd.md](dd.md) | DD：ブロックコピー |
 | [tar.md](tar.md) | TAR：ustar アーカイバ（LZRC 圧縮対応） |
 | [copy.md](copy.md) | COPY：ファイルコピー／ディスク丸ごとコピー |
 | [ren.md](ren.md) | REN：ファイル名変更 |

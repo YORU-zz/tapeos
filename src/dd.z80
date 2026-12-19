@@ -1,0 +1,1020 @@
+; dd.z80 - DD: sector / block copy (TOSD program,
+; load 0x4000).  User request 2026-12-19, as the
+; companion of the LO0: loop device: copy between
+; files and devices block by block, e.g.
+;   dd if=FD0: of=LO0:
+;   dd if=LO0: of=RD0: count=128
+;   dd if=/DEV/ZERO of=LO0: bs=256 count=1280
+;   dd if=PATCH of=LO0: seek=10 conv=notrunc
+; All stream I/O rides CFIO (version 9 for the
+; LO0: device and cf_ctl 9 block seek; older
+; CFIO still copies plain files and the older
+; devices, and seek then fails honestly).
+;
+; Run: R DD, then
+;   G 4000 [-v] if=IN of=OUT [bs=N] [count=N]
+;          [skip=N] [seek=N] [conv=notrunc]
+;   G 4000                       interactive:
+;     IF? / OF? / COUNT? prompts (empty COUNT?
+;     copies to end of input)
+; bs is 1..1024 bytes (default 256).  count,
+; skip and seek are in bs units.  skip discards
+; input (a block seek when the input is a raw
+; device and bs is a multiple of 256); seek
+; positions a raw-device output by cf_ctl 9
+; block seek, so the skipped region keeps its
+; old contents (conv=notrunc is accepted and is
+; the device behaviour; a regular-file output
+; is truncated by the CFIO staging rule and
+; refuses seek).  Omitted if= / of= mean
+; /DEV/CON.  Argument form is SILENT on success
+; (user rule 2026-12-14): -v / --verbose prints
+; the banner and the records-in/out summary;
+; errors always print, exit code 1.  -V /
+; --version as the first argument prints the
+; banner only.
+;
+; Limits, stated: a regular-file output rides
+; the CFIO TOSD staging cap (2048 bytes); large
+; images are written device-to-device (bind the
+; image with USELOOP first).  A read error and
+; end-of-input are the same CFIO getc carry, so
+; a mid-stream read failure ends the copy like
+; EOF (the filter-family rule).  if= and of=
+; naming the same text is refused.
+IOCS_BASE       equ     0e400h
+C_CONOUT        equ     IOCS_BASE + 3 * 2
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+C_CRLF          equ     IOCS_BASE + 3 * 4
+C_GETLIN        equ     IOCS_BASE + 3 * 5
+C_DREAD         equ     IOCS_BASE + 3 * 15
+C_MINFO         equ     IOCS_BASE + 3 * 31
+CFIO_BASE       equ     09000h
+DIRBUF          equ     08e00h
+IOBUF           equ     07000h          ; bs buffer (<=1024)
+CTXWS           equ     07400h          ; CFIO context slot
+CTXMAX          equ     2756
+
+        org     04000h
+        jp      dd_main
+
+        include "src/arglib.inc"
+        include "src/veropt.inc"
+
+dd_main:
+        call    ver_check               ; -V / --version?
+        jp      c, dd_exit              ; banner only, code 0
+        call    get_argc
+        ld      a, l
+        ld      (dd_cnt), a
+        or      a
+        jp      z, dd_inter
+        xor     a
+        ld      (dd_idx), a
+        ld      (dd_verb), a
+        call    dd_defaults
+dd_argloop:
+        ld      a, (dd_idx)
+        ld      hl, dd_cnt
+        cp      (hl)
+        jp      nc, dd_run
+        call    arg_nth                 ; hl = operand
+        ld      de, msg_verb_short
+        call    vc_eq
+        jp      z, dd_verbset
+        ld      a, (dd_idx)
+        call    arg_nth
+        ld      de, msg_verb_long
+        call    vc_eq
+        jp      z, dd_verbset
+        ld      a, (dd_idx)
+        call    arg_nth
+        ld      de, pfx_if
+        call    dd_pfx
+        jp      nc, dd_set_if
+        ld      a, (dd_idx)
+        call    arg_nth
+        ld      de, pfx_of
+        call    dd_pfx
+        jp      nc, dd_set_of
+        ld      a, (dd_idx)
+        call    arg_nth
+        ld      de, pfx_bs
+        call    dd_pfx
+        jp      nc, dd_set_bs
+        ld      a, (dd_idx)
+        call    arg_nth
+        ld      de, pfx_count
+        call    dd_pfx
+        jp      nc, dd_set_count
+        ld      a, (dd_idx)
+        call    arg_nth
+        ld      de, pfx_skip
+        call    dd_pfx
+        jp      nc, dd_set_skip
+        ld      a, (dd_idx)
+        call    arg_nth
+        ld      de, pfx_seek
+        call    dd_pfx
+        jp      nc, dd_set_seek
+        ld      a, (dd_idx)
+        call    arg_nth
+        ld      de, msg_conv
+        call    vc_eq
+        jp      z, dd_argadv
+        jp      dd_usage
+dd_verbset:
+        ld      a, 1
+        ld      (dd_verb), a
+        jp      dd_argadv
+dd_set_if:
+        ld      de, in_name
+        call    dd_copy_name
+        jp      c, dd_usage
+        jp      dd_argadv
+dd_set_of:
+        ld      de, out_name
+        call    dd_copy_name
+        jp      c, dd_usage
+        jp      dd_argadv
+dd_set_bs:
+        call    dd_parse_dec            ; hl = value
+        jp      c, dd_usage
+        ld      a, (dd_num + 2)
+        ld      hl, dd_num + 3
+        or      (hl)
+        jp      nz, dd_usage
+        ld      hl, (dd_num)
+        ld      a, h
+        or      l
+        jp      z, dd_usage
+        ld      de, 1025
+        or      a
+        sbc     hl, de
+        jp      nc, dd_usage
+        ld      hl, (dd_num)
+        ld      (dd_bs), hl
+        jp      dd_argadv
+dd_set_count:
+        ld      de, dd_count
+        call    dd_parse_to
+        jp      c, dd_usage
+        ld      a, 1
+        ld      (dd_hascount), a
+        jp      dd_argadv
+dd_set_skip:
+        ld      de, dd_skip
+        call    dd_parse_to
+        jp      c, dd_usage
+        jp      dd_argadv
+dd_set_seek:
+        ld      de, dd_seek
+        call    dd_parse_to
+        jp      c, dd_usage
+        jp      dd_argadv
+dd_argadv:
+        ld      hl, dd_idx
+        inc     (hl)
+        jp      dd_argloop
+
+dd_defaults:
+        ld      hl, msg_con
+        ld      de, in_name
+        ld      bc, 9
+        ldir
+        ld      hl, msg_con
+        ld      de, out_name
+        ld      bc, 9
+        ldir
+        ld      hl, 256
+        ld      (dd_bs), hl
+        xor     a
+        ld      (dd_hascount), a
+        ld      hl, dd_count
+        ld      b, 12                    ; count/skip/seek
+dd_defclr:
+        ld      (hl), a
+        inc     hl
+        djnz    dd_defclr
+        ret
+
+dd_inter:
+        ld      hl, msg_banner
+        call    C_PRTMSG
+        ld      a, 1
+        ld      (dd_verb), a
+        call    dd_defaults
+        ld      hl, msg_ifq
+        call    C_PRTMSG
+        ld      hl, in_name
+        ld      b, 47
+        call    C_GETLIN
+        ld      hl, msg_ofq
+        call    C_PRTMSG
+        ld      hl, out_name
+        ld      b, 47
+        call    C_GETLIN
+        ld      hl, msg_countq
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 15
+        call    C_GETLIN
+        or      a
+        jp      z, dd_run
+        ld      hl, linebuf
+        ld      de, dd_count
+        call    dd_parse_to
+        jp      c, dd_usage
+        ld      a, 1
+        ld      (dd_hascount), a
+        jp      dd_run
+dd_usage:
+        ld      hl, msg_usage
+        call    C_PRTMSG
+        jp      dd_fail
+
+; dd_run: the copy itself.
+dd_run:
+        ld      a, (in_name)
+        or      a
+        jp      z, dd_usage
+        ld      a, (out_name)
+        or      a
+        jp      z, dd_usage
+        ; refuse identical if=/of= text
+        ld      hl, in_name
+        ld      de, out_name
+dd_same:
+        ld      a, (de)
+        cp      (hl)
+        jp      nz, dd_not_same
+        or      a
+        jp      z, dd_same_err
+        inc     hl
+        inc     de
+        jp      dd_same
+dd_same_err:
+        ld      hl, msg_same
+        call    C_PRTMSG
+        jp      dd_fail
+dd_not_same:
+        call    cfio_ensure
+        jp      nc, dd_cfio_ok
+        ld      hl, msg_nocfio
+        call    C_PRTMSG
+        jp      dd_fail
+dd_cfio_ok:
+        ; context slot size check, then cap 2
+        ld      a, 2
+        call    CFIO_BASE + 22          ; query: de = ctxsz
+        ld      hl, CTXMAX
+        or      a
+        sbc     hl, de
+        jp      c, dd_ioerr              ; slot grew past us
+        ld      de, 2
+        ld      hl, CTXWS
+        ld      a, 1
+        call    CFIO_BASE + 22          ; set cap/workspace
+        jp      c, dd_ioerr
+        ld      hl, in_name
+        ld      a, 'r'
+        call    CFIO_BASE + 4           ; open
+        jp      c, dd_open_err
+        ld      a, l
+        ld      (dd_hin), a
+        ld      hl, out_name
+        ld      a, 'w'
+        call    CFIO_BASE + 4
+        jp      c, dd_open_err
+        ld      a, l
+        ld      (dd_hout), a
+        call    dd_do_skip
+        jp      c, dd_ioerr_close
+        call    dd_do_seek
+        jp      c, dd_seek_err
+        call    dd_copy
+        jp      c, dd_ioerr_close
+        ; close output first (flush), then input
+        ld      a, (dd_hout)
+        call    dd_select
+        call    CFIO_BASE + 7
+        jp      c, dd_ioerr
+        ld      a, (dd_hin)
+        call    dd_select
+        call    CFIO_BASE + 7
+        jp      c, dd_ioerr
+        call    dd_stats
+        jp      dd_exit
+dd_open_err:
+        ld      hl, msg_open
+        call    C_PRTMSG
+        jp      dd_fail
+dd_seek_err:
+        ld      hl, msg_seek
+        call    C_PRTMSG
+        jp      dd_close_fail
+dd_ioerr_close:
+        ld      hl, msg_ioerr
+        call    C_PRTMSG
+dd_close_fail:
+        ld      a, (dd_hout)
+        or      a
+        jp      z, dd_fail
+        call    dd_select
+        call    CFIO_BASE + 7
+        jp      dd_fail
+dd_ioerr:
+        ld      hl, msg_ioerr
+        call    C_PRTMSG
+dd_fail:
+        ld      a, 1
+        ld      (dd_code), a
+dd_exit:
+        ld      a, (dd_code)
+        push    af
+        call    C_ARGADR
+        ld      de, 63
+        add     hl, de
+        pop     af
+        ld      (hl), a
+        ret
+
+dd_select:                              ; a = handle
+        ld      e, a
+        ld      d, 0
+        xor     a
+        jp      CFIO_BASE + 22
+
+; dd_do_skip: discard dd_skip bs-blocks of input.
+dd_do_skip:
+        ld      hl, dd_skip
+        call    dd_iszero32
+        ret     z
+        call    dd_seek_blocks          ; dd_skip -> dd_blk
+        jp      c, dd_skip_discard
+        ld      a, (dd_hin)
+        call    dd_select
+        ld      de, (dd_blk)
+        ld      hl, (dd_blk + 2)
+        ld      a, 9
+        call    CFIO_BASE + 22          ; block seek
+        ret     nc                      ; sought
+dd_skip_discard:
+        ; byte discard: skip * bs bytes via getc
+        ld      hl, dd_skip
+        ld      de, dd_left
+        ld      bc, 4
+        ldir
+dd_skip_loop:
+        ld      hl, dd_left
+        call    dd_iszero32
+        ret     z
+        ld      hl, dd_left
+        call    dd_dec32
+        ld      hl, (dd_bs)
+        ld      (dd_chunk), hl
+dd_skip_byte:
+        ld      hl, (dd_chunk)
+        ld      a, h
+        or      l
+        jp      z, dd_skip_loop
+        dec     hl
+        ld      (dd_chunk), hl
+        ld      a, (dd_hin)
+        call    dd_select
+        call    CFIO_BASE + 10          ; getc
+        jp      c, dd_skip_eof
+        jp      dd_skip_byte
+dd_skip_eof:
+        or      a                       ; EOF: nothing to copy
+        ld      a, 1
+        ld      (dd_eof), a
+        ret
+
+; dd_do_seek: position the output (raw device).
+dd_do_seek:
+        ld      hl, dd_seek
+        call    dd_iszero32
+        ret     z
+        call    dd_seek_blocks_seek
+        ret     c
+        ld      a, (dd_hout)
+        call    dd_select
+        ld      de, (dd_blk)
+        ld      hl, (dd_blk + 2)
+        ld      a, 9
+        jp      CFIO_BASE + 22
+
+; dd_seek_blocks: dd_blk = dd_skip * bs / 256,
+; carry when bs is not a multiple of 256.
+dd_seek_blocks:
+        ld      hl, dd_skip
+        jp      dd_sb_go
+dd_seek_blocks_seek:
+        ld      hl, dd_seek
+dd_sb_go:
+        ld      a, (dd_bs)
+        or      a
+        jp      nz, dd_sb_bad           ; bs % 256 != 0
+        ld      a, (dd_bs + 1)          ; bs / 256 = 1..4
+        ld      (dd_mult), a
+        ld      de, dd_blk
+        ld      bc, 4
+        ldir
+        ld      a, (dd_mult)
+        dec     a
+        ret     z                       ; x1
+        ld      b, a
+dd_sb_mul:
+        push    bc
+        ld      hl, dd_blk
+        ld      de, dd_blk2
+        ld      bc, 4
+        ldir
+        ld      hl, dd_blk
+        ld      de, dd_blk2
+        call    dd_add32
+        pop     bc
+        djnz    dd_sb_mul
+        or      a
+        ret
+dd_sb_bad:
+        scf
+        ret
+
+; dd_copy: the block loop.
+dd_copy:
+        xor     a
+        ld      (dd_eof), a
+        ld      hl, dd_in_full
+        ld      b, 20                   ; 5 counters x 4
+dd_cc_clr:
+        ld      (hl), a
+        inc     hl
+        djnz    dd_cc_clr
+        ld      hl, dd_count
+        ld      de, dd_left
+        ld      bc, 4
+        ldir
+dd_copy_loop:
+        ld      a, (dd_eof)
+        or      a
+        ret     nz
+        ld      a, (dd_hascount)
+        or      a
+        jp      z, dd_copy_block
+        ld      hl, dd_left
+        call    dd_iszero32
+        ret     z
+        ld      hl, dd_left
+        call    dd_dec32
+dd_copy_block:
+        ; read one bs block into IOBUF
+        ld      hl, 0
+        ld      (dd_got), hl
+dd_read_byte:
+        ld      hl, (dd_got)
+        ld      de, (dd_bs)
+        or      a
+        sbc     hl, de
+        jp      nc, dd_block_full
+        ld      a, (dd_hin)
+        call    dd_select
+        call    CFIO_BASE + 10          ; getc
+        jp      c, dd_read_eof
+        ld      hl, IOBUF
+        ld      de, (dd_got)
+        add     hl, de
+        ld      (hl), a
+        ld      hl, (dd_got)
+        inc     hl
+        ld      (dd_got), hl
+        jp      dd_read_byte
+dd_read_eof:
+        ld      a, 1
+        ld      (dd_eof), a
+        ld      hl, (dd_got)
+        ld      a, h
+        or      l
+        ret     z                       ; clean EOF
+        ld      hl, dd_in_part
+        call    dd_inc32
+        jp      dd_write_block
+dd_block_full:
+        ld      hl, dd_in_full
+        call    dd_inc32
+dd_write_block:
+        ld      hl, 0
+        ld      (dd_put), hl
+dd_write_byte:
+        ld      hl, (dd_put)
+        ld      de, (dd_got)
+        or      a
+        sbc     hl, de
+        jp      nc, dd_block_done
+        ld      hl, IOBUF
+        ld      de, (dd_put)
+        add     hl, de
+        ld      a, (hl)
+        push    af
+        ld      a, (dd_hout)
+        call    dd_select
+        pop     af
+        call    CFIO_BASE + 13          ; putc
+        ret     c
+        ld      hl, (dd_put)
+        inc     hl
+        ld      (dd_put), hl
+        ld      hl, dd_bytes
+        call    dd_inc32
+        jp      dd_write_byte
+dd_block_done:
+        ld      hl, (dd_got)
+        ld      de, (dd_bs)
+        or      a
+        sbc     hl, de
+        jp      c, dd_part_out
+        ld      hl, dd_out_full
+        call    dd_inc32
+        jp      dd_copy_loop
+dd_part_out:
+        ld      hl, dd_out_part
+        call    dd_inc32
+        jp      dd_copy_loop
+
+; dd_stats: -v summary (records in/out, bytes).
+dd_stats:
+        ld      a, (dd_verb)
+        or      a
+        ret     z
+        ld      hl, dd_in_full
+        call    dd_print32
+        ld      a, '+'
+        call    C_CONOUT
+        ld      hl, dd_in_part
+        call    dd_print32
+        ld      hl, msg_recin
+        call    C_PRTMSG
+        ld      hl, dd_out_full
+        call    dd_print32
+        ld      a, '+'
+        call    C_CONOUT
+        ld      hl, dd_out_part
+        call    dd_print32
+        ld      hl, msg_recout
+        call    C_PRTMSG
+        ld      hl, dd_bytes
+        call    dd_print32
+        ld      hl, msg_bytes
+        jp      C_PRTMSG
+
+; 32-bit helpers (LE, in memory)
+dd_iszero32:                            ; hl -> Z when zero
+        ld      a, (hl)
+        inc     hl
+        or      (hl)
+        inc     hl
+        or      (hl)
+        inc     hl
+        or      (hl)
+        ret
+dd_inc32:                               ; (hl) += 1
+        ld      b, 4
+dd_i32:
+        inc     (hl)
+        ret     nz
+        inc     hl
+        djnz    dd_i32
+        ret
+dd_dec32:                               ; (hl) -= 1
+        ld      b, 4
+dd_d32:
+        ld      a, (hl)
+        sub     1
+        ld      (hl), a
+        ret     nc
+        inc     hl
+        djnz    dd_d32
+        ret
+dd_add32:                               ; (hl) += (de)
+        ld      b, 4
+        or      a
+dd_a32:
+        ld      a, (de)
+        adc     a, (hl)
+        ld      (hl), a
+        inc     hl
+        inc     de
+        djnz    dd_a32
+        ret
+
+; dd_print32: hl = LE32 -> decimal to console.
+dd_print32:
+        ld      de, dd_num
+        ld      bc, 4
+        ldir
+        ld      hl, dd_num
+        call    dd_iszero32
+        jr      nz, ddp_go
+        ld      a, '0'
+        jp      C_CONOUT
+ddp_go:
+        xor     a
+        ld      (dd_ndig), a
+ddp_div:
+        ld      hl, dd_num + 3
+        ld      b, 4
+        xor     a
+ddp_byte:
+        ld      c, a
+        ld      a, (hl)
+        ld      d, c
+        push    hl
+        push    bc
+        ld      h, d
+        ld      l, a
+        ld      c, 10
+        ld      b, 16
+        xor     a
+ddp_bit:
+        add     hl, hl
+        rla
+        cp      c
+        jr      c, ddp_skip
+        sub     c
+        inc     l
+ddp_skip:
+        djnz    ddp_bit
+        ld      e, a
+        ld      a, l
+        pop     bc
+        pop     hl
+        ld      (hl), a
+        ld      a, e
+        dec     hl
+        djnz    ddp_byte
+        add     a, '0'
+        ld      hl, dd_digits
+        ld      e, a
+        ld      a, (dd_ndig)
+        ld      c, a
+        ld      b, 0
+        add     hl, bc
+        ld      (hl), e
+        inc     a
+        ld      (dd_ndig), a
+        ld      hl, dd_num
+        call    dd_iszero32
+        jr      nz, ddp_div
+ddp_out:
+        ld      a, (dd_ndig)
+        or      a
+        ret     z
+        dec     a
+        ld      (dd_ndig), a
+        ld      hl, dd_digits
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, (hl)
+        call    C_CONOUT
+        jr      ddp_out
+
+; dd_pfx: hl = operand, de = "xx=" prefix ->
+; carry clear + hl = value when it matches.
+dd_pfx:
+dd_pfx_lp:
+        ld      a, (de)
+        or      a
+        ret     z                       ; matched, hl=value
+        cp      (hl)
+        jp      nz, dd_pfx_no
+        inc     hl
+        inc     de
+        jp      dd_pfx_lp
+dd_pfx_no:
+        scf
+        ret
+
+; dd_copy_name: hl = text, de = 48-byte buffer.
+dd_copy_name:
+        ld      b, 47
+dd_cn_lp:
+        ld      a, (hl)
+        ld      (de), a
+        or      a
+        ret     z
+        inc     hl
+        inc     de
+        djnz    dd_cn_lp
+        ld      a, (hl)
+        or      a
+        jp      nz, dd_cn_bad
+        xor     a
+        ld      (de), a
+        ret
+dd_cn_bad:
+        scf
+        ret
+
+; dd_parse_to: hl = decimal text, de = LE32 dest.
+dd_parse_to:
+        push    de
+        call    dd_parse_dec
+        pop     de
+        ret     c
+        ld      hl, dd_num
+        ld      bc, 4
+        ldir
+        or      a
+        ret
+
+; dd_parse_dec: hl = decimal text -> dd_num LE32,
+; carry = bad / overflow.
+dd_parse_dec:
+        ld      (dd_pd_ptr), hl
+        ld      de, dd_num
+        ld      b, 4
+        xor     a
+dd_pd_clr:
+        ld      (de), a
+        inc     de
+        djnz    dd_pd_clr
+        ld      a, (hl)
+        or      a
+        jp      z, dd_pd_bad             ; empty
+dd_pd_lp:
+        ld      hl, (dd_pd_ptr)
+        ld      a, (hl)
+        or      a
+        ret     z
+        cp      '0'
+        jp      c, dd_pd_bad
+        cp      '9' + 1
+        jp      nc, dd_pd_bad
+        sub     '0'
+        ld      (dd_digit), a
+        ; dd_num *= 10 (x8 + x2), overflow check
+        ld      hl, dd_num
+        ld      de, dd_num2
+        ld      bc, 4
+        ldir
+        ld      b, 3
+dd_pd_shl:
+        push    bc
+        ld      hl, dd_num
+        call    dd_shl32
+        jp      c, dd_pd_bad_pop
+        pop     bc
+        djnz    dd_pd_shl
+        ld      hl, dd_num2
+        call    dd_shl32
+        jp      c, dd_pd_bad
+        ld      hl, dd_num
+        ld      de, dd_num2
+        call    dd_add32
+        jp      c, dd_pd_bad
+        ld      a, (dd_digit)
+        ld      hl, dd_num
+        add     a, (hl)
+        ld      (hl), a
+        jp      nc, dd_pd_next
+        inc     hl
+        ld      b, 3
+dd_pd_carry:
+        inc     (hl)
+        jp      nz, dd_pd_next
+        inc     hl
+        djnz    dd_pd_carry
+        jp      dd_pd_bad                ; overflow
+dd_pd_next:
+        ld      hl, (dd_pd_ptr)
+        inc     hl
+        ld      (dd_pd_ptr), hl
+        jp      dd_pd_lp
+dd_pd_bad_pop:
+        pop     bc
+dd_pd_bad:
+        scf
+        ret
+; dd_parse_dec entry shim: save the text pointer
+; (the loop above reloads it per digit).
+dd_shl32:                               ; (hl) <<= 1
+        ld      b, 4
+        or      a
+dd_s32:
+        ld      a, (hl)
+        rla
+        ld      (hl), a
+        inc     hl
+        djnz    dd_s32
+        ret
+
+; -------------------------------------------------
+; CFIO loading (the TinyAWK/GREP/WC pattern)
+cfio_ensure:
+        ld      hl, cfe_id
+        call    pool_resident
+        ret     nc
+        ld      hl, cfe_id
+        call    pool_destr
+        ld      (cfe_dflag), a
+        xor     a
+        ld      (CFIO_BASE), a
+        ld      (CFIO_BASE + 1), a
+        xor     a                       ; drive 0 = FD
+        ld      hl, DIRBUF
+        call    C_MINFO
+        ret     c
+        ld      a, (DIRBUF + 4)         ; FS1 ver.1?
+        cp      3
+        jr      nz, cfe_legacy
+        ld      a, (DIRBUF + 14)
+        and     2
+        jr      z, cfe_legacy
+        ld      hl, 0e9c0h              ; FSMPB
+        ld      b, 64
+        xor     a
+cfe_pbclr:
+        ld      (hl), a
+        inc     hl
+        djnz    cfe_pbclr
+        ld      hl, cfe_v1name
+        ld      (0e9c0h + 36), hl
+        rst     008h
+        db      059h                    ; FS2_PATH
+        ret     c
+        ld      a, (0e9c0h + 1)
+        and     2
+        jp      nz, cfe_bad
+        ld      de, (0e9c0h + 22)
+        ld      bc, (0e9c0h + 26)
+        jp      cfe_have
+cfe_legacy:
+        ld      a, (DIRBUF + 5)
+        ld      (cfe_nblk), a
+        xor     a
+        ld      (cfe_cur), a
+cfe_blk:
+        ld      a, (cfe_cur)
+        ld      e, a
+        ld      d, 0
+        ld      hl, 32
+        add     hl, de
+        ex      de, hl
+        ld      hl, DIRBUF
+        call    C_DREAD
+        ret     c
+        ld      hl, DIRBUF + 16
+        ld      b, 15
+        ld      a, (cfe_cur)
+        or      a
+        jr      z, cfe_lp
+        ld      hl, DIRBUF
+        ld      b, 16
+cfe_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, cfe_nx
+        push    hl
+        push    bc
+        ld      de, cfe_name
+        ld      b, 10
+cfe_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, cfe_dif
+        inc     hl
+        inc     de
+        djnz    cfe_cmp
+        pop     bc
+        pop     hl
+        jr      cfe_fd
+cfe_dif:
+        pop     bc
+        pop     hl
+cfe_nx:
+        ld      de, 16
+        add     hl, de
+        djnz    cfe_lp
+        ld      a, (cfe_cur)
+        inc     a
+        ld      (cfe_cur), a
+        ld      hl, cfe_nblk
+        cp      (hl)
+        jr      c, cfe_blk
+        scf
+        ret
+cfe_fd:
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)
+cfe_have:
+        ld      a, c
+        or      a
+        ld      a, b
+        jr      z, cfe_nc
+        inc     a
+cfe_nc:
+        ld      b, a
+        ld      hl, CFIO_BASE
+cfe_rd:
+        push    bc
+        push    de
+        push    hl
+        call    C_DREAD
+        pop     hl
+        pop     de
+        pop     bc
+        ret     c
+        inc     de
+        inc     h
+        djnz    cfe_rd
+        ld      hl, cfe_id
+        call    pool_resident
+        jr      c, cfe_bad
+        ld      a, (cfe_dflag)
+        call    pool_apply
+        or      a
+        ret
+cfe_bad:
+        scf
+        ret
+cfe_id:
+        db      "CFIO"
+cfe_dflag:
+        db      0
+cfe_name:
+        db      ".CFIO     "
+cfe_v1name:
+        db      "/.CFIO", 0
+cfe_nblk:
+        db      0
+cfe_cur:
+        db      0
+
+        include "src/poolhdr.inc"
+
+msg_verb_short: db      "-v", 0
+msg_verb_long:  db      "--verbose", 0
+msg_conv:       db      "conv=notrunc", 0
+pfx_if:         db      "if=", 0
+pfx_of:         db      "of=", 0
+pfx_bs:         db      "bs=", 0
+pfx_count:      db      "count=", 0
+pfx_skip:       db      "skip=", 0
+pfx_seek:       db      "seek=", 0
+msg_con:        db      "/DEV/CON", 0
+msg_banner:     db      "DD - BLOCK COPY", 13, 10, 0
+msg_usage:      db      "USAGE: DD [-v] if=IN of=OUT [bs=N] [count=N] [skip=N] [seek=N]", 13, 10, 0
+msg_ifq:        db      "IF? ", 0
+msg_ofq:        db      "OF? ", 0
+msg_countq:     db      "COUNT? ", 0
+msg_same:       db      "DD: IF AND OF ARE THE SAME", 13, 10, 0
+msg_nocfio:     db      "NO CFIO", 13, 10, 0
+msg_open:       db      "DD: OPEN FAILED", 13, 10, 0
+msg_seek:       db      "DD: SEEK FAILED", 13, 10, 0
+msg_ioerr:      db      "DD: I/O ERROR", 13, 10, 0
+msg_recin:      db      " RECORDS IN", 13, 10, 0
+msg_recout:     db      " RECORDS OUT", 13, 10, 0
+msg_bytes:      db      " BYTES", 13, 10, 0
+
+dd_cnt:         db      0
+dd_idx:         db      0
+dd_verb:        db      0
+dd_code:        db      0
+dd_hin:         db      0
+dd_hout:        db      0
+dd_eof:         db      0
+dd_hascount:    db      0
+dd_mult:        db      0
+dd_digit:       db      0
+dd_ndig:        db      0
+dd_bs:          dw      256
+dd_got:         dw      0
+dd_put:         dw      0
+dd_chunk:       dw      0
+dd_pd_ptr:      dw      0
+dd_count:       ds      4
+dd_skip:        ds      4
+dd_seek:        ds      4
+dd_left:        ds      4
+dd_blk:         ds      4
+dd_blk2:        ds      4
+dd_num:         ds      4
+dd_num2:        ds      4
+dd_in_full:     ds      4
+dd_in_part:     ds      4
+dd_out_full:    ds      4
+dd_out_part:    ds      4
+dd_bytes:       ds      4
+dd_digits:      ds      12
+in_name:        ds      48
+out_name:       ds      48
+linebuf:        ds      16

@@ -175,6 +175,20 @@
 ;         a tape write erases the medium from
 ;         block 0.  cf_ctl 5 queries the tape
 ;         descriptor (the MINFO tape substitute).
+;   LO0   loop device (spec 3.7.7; bare "LO0:"
+;         too): a regular file bound by USELOOP
+;         treated as a disk, its contiguous extent
+;         as a raw 256-byte sector stream.  The
+;         stream code is the .CFLOOVL overlay in
+;         FATBUF.  Unbound opens fail with error
+;         1; a read-only binding refuses write
+;         opens (error 4).  cf_ctl 10 queries the
+;         LO descriptor (unbound answers with the
+;         bound flag clear).  cf_ctl 9 seeks a raw
+;         device handle (FD/RD volumes, HD0, LO0)
+;         to a 256-byte block, the dd patch case;
+;         tape / dd-mmap raw / NULL/ZERO/CON/MML
+;         refuse it (error 7).
 ; The device id rides in cf_name10[0], the raw
 ; drive in cf_name10[1]; both are per-handle
 ; context, so parallel opens keep their devices.
@@ -209,7 +223,7 @@ STAGE           equ     FATBUF          ; TOSD write staging
 STAGE_MAX       equ     2048            ; FATBUF..CPMDIR end
 
         org     09000h
-        db      "CF", 8, 0
+        db      "CF", 9, 0
         jp      cf_open
         jp      cf_close
         jp      cf_getc
@@ -252,7 +266,13 @@ cf_t1_arm:      db      0               ; write arm (one-shot)
 cf_t1_busy:     db      0               ; tape handle open
 cf_t1_qbuf:     dw      0               ; descriptor buffer
 cf_hd_busy:     db      0               ; HD handle open
-cf_hd_qbuf:     dw      0               ; HD descriptor buf
+cf_lo_busy:     db      0               ; LO handle open
+cf_seek_blk:    ds      4               ; cf_ctl 9 block LE32
+; descriptor-query buffers share the seek cell
+; (a query and a seek never run at once; the
+; image cap leaves no room for separate cells)
+cf_hd_qbuf      equ     cf_seek_blk
+cf_lo_qbuf      equ     cf_seek_blk + 2
 
 ; per-handle live state (context region 1).  The
 ; scratch names after cf_buf are only used inside a
@@ -440,6 +460,8 @@ cfo_notdd:
         call    cf_t1_bare              ; bare "MT0:"?
         jp      nc, cf_dev_open
         call    cf_hd_bare              ; bare "HD0:"?
+        jp      nc, cf_dev_open
+        call    cf_lo_bare              ; bare "LO0:"?
         jp      nc, cf_dev_open
         call    cf_prefix               ; (cf_drv), strip
         jp      c, cf_dev_raw           ; bare "FD0:" = raw
@@ -1496,6 +1518,7 @@ cf_close:
         jr      z, cfc_write
         call    cf_t1_release           ; tape read close
         call    cf_hd_release           ; HD read close
+        call    cf_lo_release           ; LO read close
         jr      cfc_ok
 cfc_write:
         ld      a, (cf_fkind)
@@ -1865,6 +1888,10 @@ cf_ctl:
         jp      z, cf_ctl_t1arm
         dec     a
         jp      z, cf_ctl_hdquery
+        dec     a
+        jp      z, cf_ctl_seek
+        dec     a
+        jp      z, cf_ctl_loquery
 cf_ctl_err:
         ld      a, 7                    ; bad argument
         jp      cf_err
@@ -2079,12 +2106,102 @@ cf_ctl_hdquery:
         ld      (cf_hd_qbuf), hl
         jp      cf_hd_query
 
+; cf_ctl 9: seek the current raw-device handle
+; to block DE (low) / HL (high), LE32.  Raw
+; volumes (FD0/RD0/RD1), HD0 and LO0 only; a
+; partial write buffer is flushed first and a
+; buffered read chunk is dropped, so the next
+; getc/putc lands on the sought block.  Seeking
+; past the end (total itself is allowed: the
+; next read is EOF, the next write errors) and
+; seeking any other kind fail with error 7.
+cf_ctl_seek:
+        ld      (cf_seek_blk), de
+        ld      (cf_seek_blk + 2), hl
+        ld      a, (cf_isopen)
+        or      a
+        jp      z, cf_ctl_err
+        ld      a, (cf_fkind)
+        cp      7
+        jp      nz, cf_ctl_err
+        ld      a, (cf_name10)
+        cp      4
+        jp      c, cf_ctl_err           ; NULL/ZERO/CON/MML
+        cp      7
+        jr      c, cfsk_raw             ; FD/RD volumes
+        cp      13
+        jp      nc, cfsk_ovl            ; HD0 / LO0
+        jp      cf_ctl_err              ; dd raw / tape
+cfsk_ovl:
+        call    cfsk_prep
+        ret     c
+        ld      a, (cf_name10)
+        cp      13
+        jp      z, cf_hd_seek
+        jp      cf_lo_seek
+cfsk_raw:
+        ld      hl, (cf_seek_blk + 2)
+        ld      a, h
+        or      l
+        jp      nz, cf_ctl_err          ; past 16-bit total
+        ; total = t_rec + cf_rem (low words; the
+        ; raw volume total fits 16 bits)
+        ld      hl, (t_rec)
+        ld      de, (cf_rem)
+        add     hl, de                  ; hl = total
+        ld      de, (cf_seek_blk)
+        or      a
+        sbc     hl, de
+        jp      c, cf_ctl_err           ; seek > total
+        push    hl                      ; remaining
+        call    cfsk_prep
+        pop     hl
+        ret     c
+        ; a write flush above advanced t_rec/cf_rem;
+        ; recompute remaining from the saved total
+        ; minus the seek target instead
+        ld      (cf_rem), hl
+        ld      hl, 0
+        ld      (cf_rem + 2), hl
+        ld      hl, (cf_seek_blk)
+        ld      (t_rec), hl
+        or      a
+        ret
+; cfsk_prep: flush a partial write buffer, drop
+; a buffered read chunk.  Carry = flush error.
+cfsk_prep:
+        ld      a, (cf_mode)
+        cp      'w'
+        jr      nz, cfsk_rd
+        ld      hl, (cf_wlen)
+        ld      a, h
+        or      l
+        ret     z
+        jp      cf_dev_flush
+cfsk_rd:
+        ld      hl, cf_pos              ; cf_len follows
+        ld      b, 4
+        xor     a
+cfsk_clr:
+        ld      (hl), a
+        inc     hl
+        djnz    cfsk_clr
+        ret
+
+; cf_ctl 10: HL = 32-byte LO descriptor buffer.
+cf_ctl_loquery:
+        ld      a, h
+        or      l
+        jp      z, cf_ctl_err
+        ld      (cf_lo_qbuf), hl
+        jp      cf_lo_query
+
 ; -------------------------------------------------
 ; named devices (/DEV/NAME, spec 3.7.7)
 ; ids: 0 NULL, 1 ZERO, 2 CON, 3 MML, 4 FD0,
 ; 5 RD0, 6 RD1 (raw volumes), 7..10 dd raw
 ; (MM0/EM0/SG0/GR0), 11 MT0, 12 FS1T (tape),
-; 13 HD0 (SASI HDD raw)
+; 13 HD0 (SASI HDD raw), 14 LO0 (loop device)
 cf_dev_raw:                             ; bare descriptor
         ld      a, (cf_drv)             ; 0 FD, 1 RD0, 2 RD1
         add     a, 4
@@ -2174,8 +2291,8 @@ cf_devtab:      db      "NULL", "ZERO", "CON", 0
                 db      "MML", 0, "FD0", 0, "RD0", 0
                 db      "RD1", 0, "MM0", 0, "EM0", 0
                 db      "SG0", 0, "GR0", 0
-                db      "MT0", 0, "FS1T", 0
-                db      "HD0", 0
+                db      "MT0", 0, "FS1T"
+                db      "HD0", 0, "LO0", 0
 ; cf_dev_open: A = device id
 cf_dev_open:
         ld      (cf_name10), a
@@ -2195,6 +2312,8 @@ cfdo_modeok:
         jp      nz, cf_open_err
 cfdo_notmml:
         ld      a, (cf_name10)
+        cp      14
+        jp      nc, cf_lo_open
         cp      13
         jp      nc, cf_hd_open
         cp      11
@@ -2268,6 +2387,8 @@ cf_dev_refill:
         jr      z, cfdr_con
         cp      4
         jr      c, cfdr_eof             ; MML read: no
+        cp      14
+        jp      nc, cf_lo_refill
         cp      13
         jp      nc, cf_hd_refill
         cp      11
@@ -2333,6 +2454,8 @@ cfdp_con:
 ; partial tail is zero-padded (sector-addressed).
 cf_dev_flush:
         ld      a, (cf_name10)
+        cp      14
+        jp      nc, cf_lo_flush
         cp      13
         jp      nc, cf_hd_flush
         cp      11
@@ -2358,6 +2481,8 @@ cfdf_pad:
 ; cf_dev_close: write-mode device close actions
 cf_dev_close:
         ld      a, (cf_name10)
+        cp      14
+        jp      nc, cf_lo_close
         cp      13
         jp      nc, cf_hd_close
         cp      11
@@ -2575,74 +2700,139 @@ cf_t1_ovlname:  db      ".CFT1OVL  "
 ; FATBUF by FS_LOAD on demand like .CFT1OVL (the
 ; overlays reload each other by magic).  Entry
 ; table at FATBUF: open / refill / flush / close /
-; query, magic "CFHD" at FATBUF+15.  Without the
+; query / seek, magic "CFHD" at FATBUF+18.  Without the
 ; overlay file on the current drive (or /LIB) HD
 ; opens and queries fail with error 1; without the
 ; resident HDDRV they fail in the overlay.
+; HD/LO shared stub machinery: bare-name check,
+; busy release, overlay ensure and entry jump are
+; one copy for both devices (the CFIO image cap
+; leaves no room for two).
 cf_hd_bare:                             ; SRCNAM = "HD0:"?
-        ld      hl, SRCNAM
         ld      de, cf_hd_barename
+        ld      a, 13
+        jr      cf_bare_go
+cf_lo_bare:                             ; SRCNAM = "LO0:"?
+        ld      de, cf_lo_barename
+        ld      a, 14
+cf_bare_go:
+        push    af                      ; device id
+        ld      hl, SRCNAM
         ld      b, 4
-cfhb_lp:
+cfb_lp:
         ld      a, (hl)
         call    upcase
         ex      de, hl
         cp      (hl)
         ex      de, hl
-        jr      nz, cfhb_no
+        jr      nz, cfb_no
         inc     hl
         inc     de
-        djnz    cfhb_lp
+        djnz    cfb_lp
         ld      a, (hl)
         or      a
-        jr      nz, cfhb_no
-        ld      a, 13
+        jr      nz, cfb_no
+        pop     af                      ; a = device id
         or      a                        ; carry clear
         ret
-cfhb_no:
+cfb_no:
+        pop     af
         xor     a
         scf
         ret
 cf_hd_barename: db      "HD0:"
+cf_lo_barename: db      "LO0:"
+; cf_hd_release / cf_lo_release: clear the busy
+; flag when the current handle is that device
+; (read close).
 cf_hd_release:
+        ld      hl, cf_hd_busy
+        ld      a, 13
+        jr      cf_release_go
+cf_lo_release:
+        ld      hl, cf_lo_busy
+        ld      a, 14
+cf_release_go:
+        ld      b, a
         ld      a, (cf_fkind)
         cp      7
         ret     nz
         ld      a, (cf_name10)
-        cp      13
+        cp      b
         ret     nz
         xor     a
-        ld      (cf_hd_busy), a
+        ld      (hl), a
         ret
+; Entry stubs: ensure the overlay, then jump to
+; FATBUF + offset (open 0, refill 3, flush 6,
+; close 9, query 12, seek 15).
 cf_hd_open:
         call    cf_hd_ensure
+        jr      cf_ovl_open
+cf_lo_open:
+        call    cf_lo_ensure
+cf_ovl_open:
         ld      a, 1
         jp      c, cf_open_err
         jp      FATBUF
 cf_hd_refill:
         call    cf_hd_ensure
+        jr      cf_ovl_refill
+cf_lo_refill:
+        call    cf_lo_ensure
+cf_ovl_refill:
         ret     c
         jp      FATBUF + 3
 cf_hd_flush:
         call    cf_hd_ensure
+        jr      cf_ovl_flush
+cf_lo_flush:
+        call    cf_lo_ensure
+cf_ovl_flush:
         ret     c
         jp      FATBUF + 6
 cf_hd_close:
         call    cf_hd_ensure
+        jr      cf_ovl_close
+cf_lo_close:
+        call    cf_lo_ensure
+cf_ovl_close:
         jp      c, cfc_err2
         jp      FATBUF + 9
 cf_hd_query:
         call    cf_hd_ensure
+        jr      cf_ovl_query
+cf_lo_query:
+        call    cf_lo_ensure
+cf_ovl_query:
         ld      a, 1
         jp      c, cf_err
         jp      FATBUF + 12
+cf_hd_seek:
+        call    cf_hd_ensure
+        jr      cf_ovl_seek
+cf_lo_seek:
+        call    cf_lo_ensure
+cf_ovl_seek:
+        ld      a, 1
+        jp      c, cf_err
+        jp      FATBUF + 15
 cf_hd_ensure:
-        ld      hl, FATBUF + 15
-        ld      de, cf_hd_magic
+        ld      hl, cf_hd_magic
+        jr      cf_ensure_go
+cf_lo_ensure:
+        ld      hl, cf_lo_magic
+cf_ensure_go:
+        push    hl                      ; magic pointer
+        ex      de, hl
+        ld      hl, FATBUF + 18
         ld      b, 4
         call    memcmp4
-        ret     z
-        ld      hl, cf_hd_ovlname
+        jr      z, cf_ensure_ok
+        pop     hl
+        push    hl
+        ld      de, 4
+        add     hl, de                  ; overlay name
         ld      de, 0e358h              ; NAMEBUF
         ld      bc, 10
         ldir
@@ -2652,10 +2842,21 @@ cf_hd_ensure:
         db      041h                    ; FS_LOAD
         ld      hl, 0
         ld      (0e922h), hl
-        ret     c
-        jr      cf_hd_ensure
+        jr      c, cf_ensure_ng
+        pop     hl
+        jr      cf_ensure_go
+cf_ensure_ok:
+        pop     hl
+        or      a
+        ret
+cf_ensure_ng:
+        pop     hl
+        scf
+        ret
 cf_hd_magic:    db      "CFHD"
 cf_hd_ovlname:  db      ".CFHDOVL  "
+cf_lo_magic:    db      "CFLO"
+cf_lo_ovlname:  db      ".CFLOOVL  "
 
         ; the code must end below the buffer block
         ; (0xC200); the build gate checks the size

@@ -1,0 +1,753 @@
+; useloop.z80 - USELOOP: bind a regular file to
+; the LO0: loop device (TOSD program, load
+; 0x4000).  User request 2026-12-19: "useloop
+; LO0: image-file" treats that file as a disk
+; device - an instant mount.  The binding is the
+; work-page record in src/looprec.inc; the CFIO
+; loop overlay (.CFLOOVL, CFIO version 9) serves
+; LO0: / /DEV/LO0 as the bound file's contiguous
+; extent, a raw 256-byte sector stream with
+; cf_ctl 9 block seek.  DD is the companion
+; sector-copy command.
+;
+; Run: R USELOOP, then
+;   G 4000 [-v] [-r] LO0: FILE   bind (FILE is a
+;     path: FD0:/RD0:/RD1: prefix picks the
+;     drive, a bare name is the current drive's
+;     cwd on FS1 ver.1, a root 10-char name on
+;     ver.0/legacy; -r binds read-only, and a
+;     ver.1 read-only attribute binds read-only
+;     either way)
+;   G 4000 [-v] -d LO0:          detach
+;   G 4000 [LO0:]                status (the
+;     output is the point, so it always prints)
+;   G 4000                       interactive:
+;     FILE? prompt (empty = status)
+; Argument form is SILENT on a successful bind /
+; detach (user rule 2026-12-14): -v / --verbose
+; prints the banner and the resulting status
+; line; errors always print, exit code 1.
+; -V / --version as the first argument prints
+; the banner only.  Only LO0: exists (one
+; binding record); LO1: and friends are refused
+; by name.  The bound file must not be
+; rewritten, renamed or deleted while bound,
+; and the medium must not be swapped: the
+; record holds the extent plus a volume
+; fingerprint the overlay re-checks at open.
+IOCS_BASE       equ     0e400h
+DIRBUF          equ     06800h
+IDXBUF          equ     06900h
+CUR_DRV         equ     0e904h
+
+        org     04000h
+        jp      ul_main
+
+        include "src/fs1prog.inc"
+        include "src/fs2cons.inc"
+        include "src/looprec.inc"
+
+ul_main:
+        call    ver_check               ; -V / --version?
+        jp      c, ul_exit              ; banner only, code 0
+        call    get_argc
+        ld      a, l
+        ld      (ul_cnt), a
+        or      a
+        jp      z, ul_inter
+        xor     a
+        ld      (ul_idx), a
+        ld      (ul_verb), a
+        ld      (ul_ro), a
+        ld      (ul_detach), a
+ul_optloop:
+        ld      a, (ul_idx)
+        ld      hl, ul_cnt
+        cp      (hl)
+        jp      nc, ul_status           ; no operands: status
+        call    arg_nth
+        jp      c, ul_status
+        ld      de, msg_dd
+        call    vc_eq
+        jp      z, ul_dd
+        ld      a, (ul_idx)
+        call    arg_nth
+        ld      de, msg_verb_short
+        call    vc_eq
+        jp      z, ul_verbset
+        ld      a, (ul_idx)
+        call    arg_nth
+        ld      de, msg_verb_long
+        call    vc_eq
+        jp      z, ul_verbset
+        ld      a, (ul_idx)
+        call    arg_nth
+        ld      de, msg_ro_short
+        call    vc_eq
+        jp      z, ul_roset
+        ld      a, (ul_idx)
+        call    arg_nth
+        ld      de, msg_det_short
+        call    vc_eq
+        jp      z, ul_detset
+        jp      ul_operands
+ul_verbset:
+        ld      a, 1
+        ld      (ul_verb), a
+        jp      ul_optadv
+ul_roset:
+        ld      a, 1
+        ld      (ul_ro), a
+        jp      ul_optadv
+ul_detset:
+        ld      a, 1
+        ld      (ul_detach), a
+ul_optadv:
+        ld      hl, ul_idx
+        inc     (hl)
+        jp      ul_optloop
+ul_dd:
+        ld      hl, ul_idx
+        inc     (hl)
+ul_operands:
+        ; operand 1 must name the device
+        ld      a, (ul_idx)
+        call    arg_nth
+        jp      c, ul_usage
+        call    ul_is_lo0
+        jp      nz, ul_baddev
+        ld      hl, ul_idx
+        inc     (hl)
+        ld      a, (ul_detach)
+        or      a
+        jp      nz, ul_do_detach
+        ld      a, (ul_idx)
+        ld      hl, ul_cnt
+        cp      (hl)
+        jp      nc, ul_status           ; LO0: alone: status
+        ld      a, (ul_idx)
+        call    arg_nth                 ; hl = FILE
+        call    ul_bind
+        jp      c, ul_fail
+        call    ul_verb_status
+        jp      ul_exit
+ul_do_detach:
+        ld      a, (ul_idx)
+        ld      hl, ul_cnt
+        cp      (hl)
+        jp      c, ul_usage             ; extra operand
+        call    lo_bound
+        jp      c, ul_notbound
+        xor     a
+        ld      (LOOPREC), a            ; magic gone
+        ld      (LOOPREC + LO_FLAGS), a
+        call    ul_verb_status
+        jp      ul_exit
+ul_notbound:
+        ld      hl, msg_notbound
+        call    C_PRTMSG
+        jp      ul_fail
+ul_baddev:
+        ld      hl, msg_baddev
+        call    C_PRTMSG
+        jp      ul_fail
+ul_usage:
+        ld      hl, msg_usage
+        call    C_PRTMSG
+ul_fail:
+        ld      a, 1
+        ld      (ul_code), a
+        jp      ul_exit
+ul_status:
+        call    ul_print_status
+        jp      ul_exit
+ul_inter:
+        ld      hl, msg_banner
+        call    C_PRTMSG
+        ld      hl, msg_fileq
+        call    C_PRTMSG
+        ld      hl, pathbuf
+        ld      b, 47
+        call    C_GETLIN
+        or      a
+        jp      z, ul_status
+        xor     a
+        ld      (ul_ro), a
+        ld      a, 1
+        ld      (ul_verb), a
+        ld      hl, pathbuf
+        call    ul_bind
+        jp      c, ul_fail
+        call    ul_print_status
+ul_exit:
+        ld      a, (ul_code)
+        push    af
+        call    C_ARGADR
+        ld      de, 63
+        add     hl, de
+        pop     af
+        ld      (hl), a                 ; exit code (spec 1.6)
+        ret
+
+; ul_verb_status: status line only under -v.
+ul_verb_status:
+        ld      a, (ul_verb)
+        or      a
+        ret     z
+        jp      ul_print_status
+
+; ul_is_lo0: hl = text -> Z when it names LO0:
+; (also /DEV/LO0 and DEV/LO0, any case).
+ul_is_lo0:
+        ld      a, (hl)
+        cp      '/'
+        jr      nz, uli_noslash
+        inc     hl
+uli_noslash:
+        ld      a, (hl)
+        call    upcase
+        cp      'D'
+        jr      nz, uli_bare
+        inc     hl
+        ld      a, (hl)
+        call    upcase
+        cp      'E'
+        jr      nz, uli_no
+        inc     hl
+        ld      a, (hl)
+        call    upcase
+        cp      'V'
+        jr      nz, uli_no
+        inc     hl
+        ld      a, (hl)
+        cp      '/'
+        jr      nz, uli_no
+        inc     hl
+uli_bare:
+        ld      a, (hl)
+        call    upcase
+        cp      'L'
+        jr      nz, uli_no
+        inc     hl
+        ld      a, (hl)
+        call    upcase
+        cp      'O'
+        jr      nz, uli_no
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jr      nz, uli_no
+        inc     hl
+        ld      a, (hl)
+        or      a
+        ret     z                       ; "LO0"
+        cp      ':'
+        jr      nz, uli_no
+        inc     hl
+        ld      a, (hl)
+        or      a
+        ret
+uli_no:
+        or      1                        ; NZ
+        ret
+
+; ul_print_status: "LO0: NOT BOUND" or
+; "LO0: RD0:NAME BLOCKS n RW|RO".
+ul_print_status:
+        call    lo_bound
+        jr      nc, uls_bound
+        ld      hl, msg_notbound
+        jp      C_PRTMSG
+uls_bound:
+        ld      hl, msg_lo0
+        call    C_PRTMSG
+        ld      a, (LOOPREC + LO_DRV)
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, drv_names
+        add     hl, de
+        add     hl, de                  ; 4 bytes an entry
+        call    C_PRTMSG
+        ld      hl, LOOPREC + LO_NAME
+        ld      b, 16
+uls_name:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, uls_named
+        or      a
+        jr      z, uls_named
+        push    hl
+        push    bc
+        call    C_CONOUT
+        pop     bc
+        pop     hl
+        inc     hl
+        djnz    uls_name
+uls_named:
+        ld      hl, msg_blocks
+        call    C_PRTMSG
+        ld      hl, LOOPREC + LO_BLOCKS
+        ld      de, ul_num
+        ld      bc, 4
+        ldir
+        call    ul_print_dec32
+        ld      a, (LOOPREC + LO_FLAGS)
+        and     2
+        ld      hl, msg_rw
+        jr      z, uls_mode
+        ld      hl, msg_ro
+uls_mode:
+        jp      C_PRTMSG
+drv_names:
+        db      "FD0:", 0, "RD0:", 0, "RD1:", 0
+
+; ul_print_dec32: print (ul_num) LE32 decimal.
+ul_print_dec32:
+        ld      hl, ul_num
+        ld      a, (hl)
+        inc     hl
+        or      (hl)
+        inc     hl
+        or      (hl)
+        inc     hl
+        or      (hl)
+        jr      nz, upd_go
+        ld      a, '0'
+        jp      C_CONOUT
+upd_go:
+        xor     a
+        ld      (ul_ndig), a
+upd_div:
+        ; ul_num /= 10, remainder -> digit stack
+        ld      hl, ul_num + 3
+        ld      b, 4
+        xor     a                       ; remainder
+upd_byte:
+        ld      c, a
+        ld      a, (hl)
+        ld      d, c
+        ld      e, 0
+        ; de:a is the 16-bit dividend (rem < 10)
+        ld      c, 10
+        push    hl
+        push    bc
+        ld      h, d
+        ld      l, a
+        ld      b, 16
+        xor     a
+upd_bit:
+        add     hl, hl
+        rla
+        cp      c
+        jr      c, upd_skip
+        sub     c
+        inc     l
+upd_skip:
+        djnz    upd_bit
+        ld      e, a                    ; remainder
+        ld      a, l                    ; quotient byte
+        pop     bc
+        pop     hl
+        ld      (hl), a
+        ld      a, e
+        dec     hl
+        djnz    upd_byte
+        add     a, '0'
+        ld      hl, ul_digits
+        ld      e, a
+        ld      a, (ul_ndig)
+        ld      c, a
+        ld      b, 0
+        add     hl, bc
+        ld      (hl), e
+        inc     a
+        ld      (ul_ndig), a
+        ld      hl, ul_num
+        ld      a, (hl)
+        inc     hl
+        or      (hl)
+        inc     hl
+        or      (hl)
+        inc     hl
+        or      (hl)
+        jr      nz, upd_div
+upd_out:
+        ld      a, (ul_ndig)
+        or      a
+        ret     z
+        dec     a
+        ld      (ul_ndig), a
+        ld      hl, ul_digits
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, (hl)
+        call    C_CONOUT
+        jr      upd_out
+
+; -------------------------------------------------
+; ul_bind: hl = FILE path text.  Resolve the
+; backing extent, then write the binding record.
+; Carry set = failed (already reported).
+ul_bind:
+        ld      de, pathbuf
+        ld      b, 47
+ulb_cp:
+        ld      a, (hl)
+        ld      (de), a
+        or      a
+        jr      z, ulb_cpd
+        inc     hl
+        inc     de
+        djnz    ulb_cp
+        xor     a
+        ld      (de), a
+ulb_cpd:
+        ld      a, (pathbuf)
+        or      a
+        jp      z, ul_badname
+        ld      a, (CUR_DRV)
+        cp      3
+        jr      c, ulb_drvok
+        xor     a
+ulb_drvok:
+        ld      (ul_drv), a             ; default: current
+        ld      hl, pathbuf
+        ld      a, (hl)
+        call    upcase
+        cp      'F'
+        jr      z, ulb_pfx_fd
+        cp      'R'
+        jr      nz, ulb_pfx_chk
+        inc     hl
+        ld      a, (hl)
+        call    upcase
+        cp      'D'
+        jr      nz, ulb_pfx_chk
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jr      z, ulb_pfx_r0
+        cp      '1'
+        jr      nz, ulb_pfx_chk
+        ld      c, 2
+        jr      ulb_pfx_rset
+ulb_pfx_r0:
+        ld      c, 1
+ulb_pfx_rset:
+        inc     hl
+        ld      a, (hl)
+        cp      ':'
+        jr      nz, ulb_pfx_chk
+        ld      a, c
+        ld      (ul_drv), a
+        jr      ulb_dispatch
+ulb_pfx_fd:
+        inc     hl
+        ld      a, (hl)
+        call    upcase
+        cp      'D'
+        jr      nz, ulb_pfx_chk
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jr      nz, ulb_pfx_chk
+        inc     hl
+        ld      a, (hl)
+        cp      ':'
+        jr      nz, ulb_pfx_chk
+        xor     a
+        ld      (ul_drv), a
+        jr      ulb_dispatch
+ulb_pfx_chk:
+        ld      a, (pathbuf + 3)
+        cp      ':'
+        jp      z, ul_badname           ; XXn: unsupported
+ulb_dispatch:
+        ld      a, (ul_drv)
+        call    f2_is_ver1              ; carry clear = ver.1
+        jp      nc, ul_ver1
+        jp      ul_ver0
+
+; --- FS1 ver.1 backing file ----------------------
+ul_ver1:
+        ld      hl, pathbuf
+        ld      a, (ul_drv)
+        call    f2_path
+        jr      nc, ulv_exists
+        or      a
+        jp      nz, ul_ioerr
+        jp      ul_notfound
+ulv_exists:
+        ld      a, (F2PB + F2_FLAG)
+        and     2
+        jp      nz, ul_isdir
+        ld      a, (F2PB + F2_DRV)
+        ld      (ul_drv), a
+        ld      hl, F2PB + F2_START
+        ld      de, ul_start
+        ld      bc, 4
+        ldir
+        ld      hl, F2PB + F2_SIZE
+        ld      de, ul_size
+        ld      bc, 4
+        ldir
+        ld      hl, F2PB + F2_NAME
+        ld      de, ul_name
+        ld      bc, 16
+        ldir
+        ld      a, (F2PB + F2_ATTR)
+        and     2
+        jr      z, ulv_attr
+        ld      a, 1
+        ld      (ul_ro), a              ; read-only attribute
+ulv_attr:
+        ld      a, 1
+        ld      (ul_ver1flag), a
+        jp      ul_finish
+
+; --- FS1 ver.0 / legacy backing file -------------
+ul_ver0:
+        ; strip a drive prefix for the root name
+        ld      hl, pathbuf
+        ld      a, (pathbuf + 3)
+        cp      ':'
+        jr      nz, ul0_scan
+        ld      hl, pathbuf + 4
+        ld      (ul_nameptr), hl
+        jr      ul0_scan2
+ul0_scan:
+        ld      (ul_nameptr), hl
+ul0_scan2:
+        ld      hl, (ul_nameptr)
+ul0_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, ul0_go
+        cp      '/'
+        jp      z, ul_notver1
+        cp      05ch
+        jp      z, ul_notver1
+        inc     hl
+        jr      ul0_lp
+ul0_go:
+        ld      a, (ul_drv)
+        ld      (fs_drv), a
+        call    fs_begin
+        jp      c, ul_notosd
+        ld      a, (fs_mode)
+        cp      2
+        jp      z, ul_damaged
+        ld      hl, (ul_nameptr)
+        call    parse_name              ; -> NAMEBUF
+        jp      c, ul_badname
+        call    find_entry              ; hl = entry
+        jp      c, ul_notfound
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (ul_start), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (ul_size), de
+        ld      hl, 0
+        ld      (ul_start + 2), hl
+        ld      (ul_size + 2), hl
+        ld      hl, NAMEBUF
+        ld      de, ul_name
+        ld      bc, 10
+        ldir
+        ld      hl, ul_name + 10
+        ld      b, 6
+        ld      a, ' '
+ul0_pad:
+        ld      (hl), a
+        inc     hl
+        djnz    ul0_pad
+        xor     a
+        ld      (ul_ver1flag), a
+        jp      ul_finish
+
+; --- common finish: size, fingerprint, record ----
+ul_finish:
+        ld      hl, ul_size
+        ld      a, (hl)
+        inc     hl
+        or      (hl)
+        inc     hl
+        or      (hl)
+        inc     hl
+        or      (hl)
+        jp      z, ul_empty
+        ; blocks = ceil(size / 256): shift the
+        ; 32-bit size right 8, then round up
+        ld      a, (ul_size + 1)
+        ld      (ul_blocks), a
+        ld      a, (ul_size + 2)
+        ld      (ul_blocks + 1), a
+        ld      a, (ul_size + 3)
+        ld      (ul_blocks + 2), a
+        xor     a
+        ld      (ul_blocks + 3), a
+        ld      a, (ul_size)
+        or      a
+        jr      z, ulf_blocks
+        ld      hl, ul_blocks           ; round up
+        ld      b, 4
+ulf_inc:
+        inc     (hl)
+        jr      nz, ulf_blocks
+        inc     hl
+        djnz    ulf_inc
+ulf_blocks:
+        ; volume fingerprint (MINFO of backing drive)
+        ld      a, (ul_drv)
+        ld      hl, DIRBUF
+        call    C_MINFO
+        jp      c, ul_ioerr
+        ld      hl, (DIRBUF + 10)
+        ld      (ul_vtotal), hl
+        ld      hl, DIRBUF
+        call    lo_fprint
+        ld      (ul_fprint), hl
+        ; write the record
+        ld      hl, LOOPREC
+        ld      b, LO_RECSZ
+        xor     a
+ulf_clr:
+        ld      (hl), a
+        inc     hl
+        djnz    ulf_clr
+        ld      hl, LOOPREC
+        ld      (hl), 'L'
+        inc     hl
+        ld      (hl), 'O'
+        ld      a, 1
+        ld      (LOOPREC + LO_VER), a
+        ld      a, 1                     ; bound
+        ld      b, a
+        ld      a, (ul_ro)
+        or      a
+        jr      z, ulf_f1
+        ld      a, b
+        or      2
+        ld      b, a
+ulf_f1:
+        ld      a, (ul_ver1flag)
+        or      a
+        jr      z, ulf_f2
+        ld      a, b
+        or      4
+        ld      b, a
+ulf_f2:
+        ld      a, b
+        ld      (LOOPREC + LO_FLAGS), a
+        ld      a, (ul_drv)
+        ld      (LOOPREC + LO_DRV), a
+        ld      hl, ul_start
+        ld      de, LOOPREC + LO_START
+        ld      bc, 4
+        ldir
+        ld      hl, ul_size
+        ld      de, LOOPREC + LO_SIZE
+        ld      bc, 4
+        ldir
+        ld      hl, ul_blocks
+        ld      de, LOOPREC + LO_BLOCKS
+        ld      bc, 4
+        ldir
+        ld      hl, (ul_fprint)
+        ld      (LOOPREC + LO_FPRINT), hl
+        ld      hl, (ul_vtotal)
+        ld      (LOOPREC + LO_VTOTAL), hl
+        ld      hl, ul_name
+        ld      de, LOOPREC + LO_NAME
+        ld      bc, 16
+        ldir
+        or      a
+        ret
+
+ul_badname:
+        ld      hl, msg_badname
+        jp      ul_err
+ul_notver1:
+        ld      hl, msg_notver1
+        jp      ul_err
+ul_isdir:
+        ld      hl, msg_isdir
+        jp      ul_err
+ul_notfound:
+        ld      hl, msg_notfound
+        jp      ul_err
+ul_empty:
+        ld      hl, msg_empty
+        jp      ul_err
+ul_notosd:
+        ld      hl, msg_notosd
+        jp      ul_err
+ul_damaged:
+        ld      hl, msg_damaged
+        jp      ul_err
+ul_ioerr:
+        ld      hl, msg_ioerr
+ul_err:
+        push    hl
+        ld      hl, pathbuf
+        call    C_PRTMSG
+        ld      a, ' '
+        call    C_CONOUT
+        pop     hl
+        call    C_PRTMSG
+        scf
+        ret
+
+        include "src/arglib.inc"
+        include "src/veropt.inc"
+
+msg_verb_short: db      "-v", 0
+msg_verb_long:  db      "--verbose", 0
+msg_ro_short:   db      "-r", 0
+msg_det_short:  db      "-d", 0
+msg_dd:         db      "--", 0
+msg_banner:     db      "USELOOP - LOOP DEVICE BIND", 13, 10, 0
+msg_usage:      db      "USAGE: USELOOP [-v] [-r] LO0: FILE | -d LO0:", 13, 10, 0
+msg_fileq:      db      "FILE? ", 0
+msg_lo0:        db      "LO0: ", 0
+msg_notbound:   db      "LO0: NOT BOUND", 13, 10, 0
+msg_blocks:     db      " BLOCKS ", 0
+msg_rw:         db      " RW", 13, 10, 0
+msg_ro:         db      " RO", 13, 10, 0
+msg_baddev:     db      "USELOOP: ONLY LO0: EXISTS", 13, 10, 0
+msg_badname:    db      "BAD NAME", 13, 10, 0
+msg_notver1:    db      "NOT AN FS1 VER.1 VOLUME", 13, 10, 0
+msg_isdir:      db      "IS A DIRECTORY", 13, 10, 0
+msg_notfound:   db      "NOT FOUND", 13, 10, 0
+msg_empty:      db      "EMPTY FILE", 13, 10, 0
+msg_notosd:     db      "NO TOSD DISK", 13, 10, 0
+msg_damaged:    db      "INDEX DAMAGED - RUN REBUILD", 13, 10, 0
+msg_ioerr:      db      "DISK ERROR", 13, 10, 0
+
+ul_cnt:         db      0
+ul_idx:         db      0
+ul_verb:        db      0
+ul_ro:          db      0
+ul_detach:      db      0
+ul_code:        db      0
+ul_drv:         db      0
+ul_ver1flag:    db      0
+ul_nameptr:     dw      0
+ul_start:       ds      4
+ul_size:        ds      4
+ul_blocks:      ds      4
+ul_fprint:      dw      0
+ul_vtotal:      dw      0
+ul_name:        ds      16
+ul_num:         ds      4
+ul_ndig:        db      0
+ul_digits:      ds      12
+pathbuf:        ds      48

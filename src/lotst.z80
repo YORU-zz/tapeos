@@ -1,0 +1,764 @@
+; lotst.z80 - LOTST: LO0 loop-device proof
+; (TOSD program, load 0x4000, packed on
+; ddmap.d88 beside USELOOP/DD/.CFLOOVL).
+; Writes LOTST.IMG (1024 bytes) on the current
+; FS1 volume, binds it by writing the
+; looprec.inc record itself (the USELOOP path
+; is exercised by hand / harness; this proof
+; pins the CFIO version 9 stream contract):
+;   +6  cf_ctl 10 query: bound, 4 blocks, name
+;   +7  LO0: write 1024 + /DEV/LO0 read back
+;   +8  cf_ctl 9 seek patch of block 2 only
+;   +9  seek to total = EOF, past total = err 7
+;   +10 read-only binding refuses write (err 4)
+;   +11 detach: open err 1, query unbound
+;   +12 raw FD0: cf_ctl 9 seek (total/EOF/past)
+; Prints LOTST PASS / FAIL, evidence at 0xE680:
+; "LOVT", version, fail count, group flags, +13 the
+; round-trip stage reached, +14 its open error.
+; -V prints the banner only (roadmap 82).
+IOCS_BASE       equ     0e400h
+C_CONOUT        equ     IOCS_BASE + 3 * 2
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+C_CRLF          equ     IOCS_BASE + 3 * 4
+C_GETLIN        equ     IOCS_BASE + 3 * 5
+C_DREAD         equ     IOCS_BASE + 3 * 15
+C_MINFO         equ     IOCS_BASE + 3 * 31
+CFIO_BASE       equ     09000h
+DIRBUF          equ     08e00h
+STATUS          equ     0e680h
+IOBUF           equ     07000h
+
+        org     04000h
+        jp      start
+
+        include "src/arglib.inc"
+        include "src/veropt.inc"
+        include "src/looprec.inc"
+
+start:
+        call    ver_check
+        ret     c
+        ld      hl, STATUS
+        ld      de, STATUS + 1
+        ld      bc, 15
+        ld      (hl), 0
+        ldir
+        ld      hl, msg_magic
+        ld      de, STATUS
+        ld      bc, 4
+        ldir
+        ld      a, 1
+        ld      (STATUS + 4), a
+        call    cfio_ensure
+        jp      c, finish
+        ld      a, (CFIO_BASE + 2)
+        cp      9
+        jp      c, finish               ; need version 9
+        call    lt_setup
+        jp      c, finish
+        call    lt_query
+        jr      c, g1f
+        ld      a, 1
+        ld      (STATUS + 6), a
+g1f:
+        call    lt_roundtrip
+        jr      c, g2f
+        ld      a, 1
+        ld      (STATUS + 7), a
+g2f:
+        call    lt_seekpatch
+        jr      c, g3f
+        ld      a, 1
+        ld      (STATUS + 8), a
+g3f:
+        call    lt_seekbounds
+        jr      c, g4f
+        ld      a, 1
+        ld      (STATUS + 9), a
+g4f:
+        call    lt_readonly
+        jr      c, g5f
+        ld      a, 1
+        ld      (STATUS + 10), a
+g5f:
+        call    lt_detach
+        jr      c, g6f
+        ld      a, 1
+        ld      (STATUS + 11), a
+g6f:
+        call    lt_rawseek
+        jr      c, g7f
+        ld      a, 1
+        ld      (STATUS + 12), a
+g7f:
+finish:
+        ld      hl, STATUS + 6
+        ld      b, 7
+        ld      c, 0
+fin_l:
+        ld      a, (hl)
+        or      a
+        jr      nz, fin_n
+        inc     c
+fin_n:
+        inc     hl
+        djnz    fin_l
+        ld      a, c
+        ld      (STATUS + 5), a
+        or      a
+        ld      hl, msg_pass
+        jr      z, fin_p
+        ld      hl, msg_fail
+fin_p:
+        call    C_PRTMSG
+        ret
+
+; lt_setup: write LOTST.IMG, resolve, bind.
+lt_setup:
+        ld      hl, name_img
+        ld      a, 'w'
+        call    CFIO_BASE + 4
+        ret     c
+        ld      hl, 1024
+        ld      a, 040h
+        call    write_pat
+        ret     c
+        call    CFIO_BASE + 7
+        ret     c
+        ; resolve the extent (legacy FS1 volume:
+        ; ddmap.d88 is a ver.0 system disk)
+        xor     a
+        ld      (lt_drv), a
+        ld      hl, DIRBUF
+        call    C_MINFO
+        ret     c
+        ld      a, (DIRBUF + 5)
+        ld      (lt_nblk), a
+        xor     a
+        ld      (lt_cur), a
+lts_blk:
+        ld      a, (lt_cur)
+        ld      e, a
+        ld      d, 0
+        ld      hl, 32
+        add     hl, de
+        ex      de, hl
+        ld      hl, DIRBUF
+        call    C_DREAD
+        ret     c
+        ld      hl, DIRBUF + 16
+        ld      b, 15
+        ld      a, (lt_cur)
+        or      a
+        jr      z, lts_lp
+        ld      hl, DIRBUF
+        ld      b, 16
+lts_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, lts_nx
+        push    hl
+        push    bc
+        ld      de, name_img10
+        ld      b, 10
+lts_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, lts_dif
+        inc     hl
+        inc     de
+        djnz    lts_cmp
+        pop     bc
+        pop     hl
+        jr      lts_found
+lts_dif:
+        pop     bc
+        pop     hl
+lts_nx:
+        ld      de, 16
+        add     hl, de
+        djnz    lts_lp
+        ld      a, (lt_cur)
+        inc     a
+        ld      (lt_cur), a
+        ld      hl, lt_nblk
+        cp      (hl)
+        jr      c, lts_blk
+        scf
+        ret
+lts_found:
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (lt_start), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (lt_size), de
+        ; fingerprint of the backing volume
+        ld      a, (lt_drv)
+        ld      hl, DIRBUF
+        call    C_MINFO
+        ret     c
+        ld      hl, (DIRBUF + 10)
+        ld      (lt_vtotal), hl
+        ld      hl, DIRBUF
+        call    lo_fprint
+        ld      (lt_fprint), hl
+        ; binding record
+        ld      hl, LOOPREC
+        ld      b, LO_RECSZ
+        xor     a
+lts_clr:
+        ld      (hl), a
+        inc     hl
+        djnz    lts_clr
+        ld      hl, LOOPREC
+        ld      (hl), 'L'
+        inc     hl
+        ld      (hl), 'O'
+        ld      a, 1
+        ld      (LOOPREC + LO_VER), a
+        ld      a, 1                    ; bound, ver.0
+        ld      (LOOPREC + LO_FLAGS), a
+        ld      a, (lt_drv)
+        ld      (LOOPREC + LO_DRV), a
+        ld      hl, lt_start
+        ld      de, LOOPREC + LO_START
+        ld      bc, 2
+        ldir
+        ld      hl, lt_size
+        ld      de, LOOPREC + LO_SIZE
+        ld      bc, 2
+        ldir
+        ld      hl, 4
+        ld      (LOOPREC + LO_BLOCKS), hl
+        ld      hl, 0
+        ld      (LOOPREC + LO_BLOCKS + 2), hl
+        ld      hl, (lt_fprint)
+        ld      (LOOPREC + LO_FPRINT), hl
+        ld      hl, (lt_vtotal)
+        ld      (LOOPREC + LO_VTOTAL), hl
+        ld      hl, name_img10
+        ld      de, LOOPREC + LO_NAME
+        ld      bc, 10
+        ldir
+        ld      hl, LOOPREC + LO_NAME + 10
+        ld      b, 6
+        ld      a, ' '
+lts_pad:
+        ld      (hl), a
+        inc     hl
+        djnz    lts_pad
+        or      a
+        ret
+lt_bad:
+        scf
+        ret
+
+lt_query:
+        ld      hl, lt_desc
+        ld      a, 10
+        call    CFIO_BASE + 22
+        ret     c
+        ld      hl, lt_desc
+        ld      a, (hl)
+        cp      'L'
+        jp      nz, lt_bad
+        ld      a, (lt_desc + 5)
+        and     1
+        jp      z, lt_bad               ; bound flag
+        ld      hl, (lt_desc + 10)       ; total blocks
+        ld      de, 4
+        or      a
+        sbc     hl, de
+        jp      nz, lt_bad
+        ld      hl, (lt_desc + 12)
+        ld      a, h
+        or      l
+        jp      nz, lt_bad
+        or      a
+        ret
+
+lt_roundtrip:
+        ld      a, 1
+        ld      (STATUS + 13), a
+        ld      hl, name_lo0bare
+        ld      a, 'w'
+        call    CFIO_BASE + 4
+        ret     c
+        ld      a, 2
+        ld      (STATUS + 13), a
+        ld      hl, 1024
+        ld      a, 080h
+        call    write_pat
+        ret     c
+        ld      a, 3
+        ld      (STATUS + 13), a
+        call    CFIO_BASE + 7
+        ret     c
+        ld      a, 4
+        ld      (STATUS + 13), a
+        ld      hl, name_lo0
+        ld      a, 'r'
+        call    CFIO_BASE + 4
+        jr      nc, ltr_opened
+        ld      a, (CFIO_BASE + 3)
+        ld      (STATUS + 14), a
+        scf
+        ret
+ltr_opened:
+        ld      a, 5
+        ld      (STATUS + 13), a
+        ld      hl, 1024
+        ld      a, 080h
+        call    read_pat
+        ret     c
+        ld      a, 6
+        ld      (STATUS + 13), a
+        jp      CFIO_BASE + 7
+
+lt_seekpatch:
+        ld      hl, name_lo0bare
+        ld      a, 'w'
+        call    CFIO_BASE + 4
+        ret     c
+        ld      de, 2
+        ld      hl, 0
+        ld      a, 9
+        call    CFIO_BASE + 22
+        ret     c
+        ld      hl, 256
+        ld      a, 0c0h
+        call    write_pat
+        ret     c
+        call    CFIO_BASE + 7
+        ret     c
+        ; read all and check the three regions
+        ld      hl, name_lo0bare
+        ld      a, 'r'
+        call    CFIO_BASE + 4
+        ret     c
+        ld      hl, IOBUF
+        ld      (lt_ptr), hl
+        ld      hl, 1024
+        ld      (lt_count), hl
+ltsp_rd:
+        call    CFIO_BASE + 10
+        jr      c, ltsp_eof
+        ld      hl, (lt_ptr)
+        ld      (hl), a
+        inc     hl
+        ld      (lt_ptr), hl
+        ld      hl, (lt_count)
+        dec     hl
+        ld      (lt_count), hl
+        ld      a, h
+        or      l
+        jr      nz, ltsp_rd
+        call    CFIO_BASE + 10
+        jr      nc, ltsp_bad             ; EOF expected
+ltsp_eof:
+        call    CFIO_BASE + 7
+        ret     c
+        ld      hl, (lt_count)
+        ld      a, h
+        or      l
+        jp      nz, lt_bad              ; short read
+        ; blocks 0,1,3 = seed 80 global index;
+        ; block 2 = seed C0 local index
+        ld      hl, 0
+        ld      (lt_idx), hl
+ltsp_chk:
+        ld      hl, (lt_idx)
+        ld      de, 1024
+        or      a
+        sbc     hl, de
+        ret     nc
+        ld      hl, (lt_idx)
+        ld      a, h
+        cp      2
+        jr      z, ltsp_c0
+        ld      a, 080h
+        jr      ltsp_pat
+ltsp_c0:
+        ld      h, 0                    ; local index
+        ld      a, 0c0h
+ltsp_pat:
+        call    pat                     ; hl = idx
+        ld      b, a
+        ld      hl, IOBUF
+        ld      de, (lt_idx)
+        add     hl, de
+        ld      a, (hl)
+        cp      b
+        jp      nz, lt_bad
+        ld      hl, (lt_idx)
+        inc     hl
+        ld      (lt_idx), hl
+        jr      ltsp_chk
+ltsp_bad:
+        call    CFIO_BASE + 7
+        jp      lt_bad
+
+lt_seekbounds:
+        ld      hl, name_lo0bare
+        ld      a, 'r'
+        call    CFIO_BASE + 4
+        ret     c
+        ld      de, 5
+        ld      hl, 0
+        ld      a, 9
+        call    CFIO_BASE + 22
+        jr      nc, ltsb_bad            ; past total
+        ld      a, (CFIO_BASE + 3)
+        cp      7
+        jr      nz, ltsb_bad
+        ld      de, 4
+        ld      hl, 0
+        ld      a, 9
+        call    CFIO_BASE + 22
+        jr      c, ltsb_bad             ; total itself ok
+        call    CFIO_BASE + 10
+        jr      nc, ltsb_bad            ; EOF at total
+        jp      CFIO_BASE + 7
+ltsb_bad:
+        call    CFIO_BASE + 7
+        jp      lt_bad
+
+lt_readonly:
+        ld      a, (LOOPREC + LO_FLAGS)
+        or      2
+        ld      (LOOPREC + LO_FLAGS), a
+        ld      hl, name_lo0bare
+        ld      a, 'w'
+        call    CFIO_BASE + 4
+        jr      nc, ltro_badopen
+        ld      a, (CFIO_BASE + 3)
+        cp      4
+        jp      nz, lt_bad
+        ld      a, (LOOPREC + LO_FLAGS)
+        and     0fdh
+        ld      (LOOPREC + LO_FLAGS), a
+        or      a
+        ret
+ltro_badopen:
+        call    CFIO_BASE + 7
+        jp      lt_bad
+
+lt_detach:
+        xor     a
+        ld      (LOOPREC), a
+        ld      (LOOPREC + LO_FLAGS), a
+        ld      hl, name_lo0bare
+        ld      a, 'r'
+        call    CFIO_BASE + 4
+        jr      nc, ltro_badopen
+        ld      a, (CFIO_BASE + 3)
+        cp      1
+        jp      nz, lt_bad
+        ld      hl, lt_desc
+        ld      a, 10
+        call    CFIO_BASE + 22
+        ret     c
+        ld      a, (lt_desc + 5)
+        and     1
+        jp      nz, lt_bad              ; unbound now
+        or      a
+        ret
+
+lt_rawseek:
+        xor     a                       ; FD0 total
+        ld      hl, DIRBUF
+        call    C_MINFO
+        ret     c
+        ld      hl, (DIRBUF + 10)
+        ld      (lt_total), hl
+        ld      hl, name_fd0
+        ld      a, 'r'
+        call    CFIO_BASE + 4
+        ret     c
+        ld      de, (lt_total)
+        inc     de
+        ld      hl, 0
+        ld      a, 9
+        call    CFIO_BASE + 22
+        jr      nc, ltrs_bad            ; past total
+        ld      de, (lt_total)
+        ld      hl, 0
+        ld      a, 9
+        call    CFIO_BASE + 22
+        jr      c, ltrs_bad
+        call    CFIO_BASE + 10
+        jr      nc, ltrs_bad            ; EOF at total
+        ld      de, 0
+        ld      hl, 0
+        ld      a, 9
+        call    CFIO_BASE + 22
+        jr      c, ltrs_bad             ; back to start
+        call    CFIO_BASE + 10
+        jr      c, ltrs_bad             ; first byte again
+        jp      CFIO_BASE + 7
+ltrs_bad:
+        call    CFIO_BASE + 7
+        jp      lt_bad
+
+; pat / write_pat / read_pat (the CFIOTST shape)
+pat:
+        xor     l
+        xor     h
+        ret
+write_pat:
+        ld      (lt_count), hl
+        ld      (lt_seed), a
+        ld      hl, 0
+        ld      (lt_idx), hl
+wp_l:
+        ld      hl, (lt_idx)
+        ld      de, (lt_count)
+        or      a
+        sbc     hl, de
+        ret     nc
+        ld      hl, (lt_idx)
+        ld      a, (lt_seed)
+        call    pat
+        call    CFIO_BASE + 13
+        ret     c
+        ld      hl, (lt_idx)
+        inc     hl
+        ld      (lt_idx), hl
+        jr      wp_l
+read_pat:
+        ld      (lt_count), hl
+        ld      (lt_seed), a
+        ld      hl, 0
+        ld      (lt_idx), hl
+rp_l:
+        ld      hl, (lt_idx)
+        ld      de, (lt_count)
+        or      a
+        sbc     hl, de
+        jr      nc, rp_eof
+        call    CFIO_BASE + 10
+        ret     c
+        ld      b, a
+        push    bc
+        ld      hl, (lt_idx)
+        ld      a, (lt_seed)
+        call    pat
+        pop     bc
+        cp      b
+        jr      nz, rp_bad
+        ld      hl, (lt_idx)
+        inc     hl
+        ld      (lt_idx), hl
+        jr      rp_l
+rp_eof:
+        call    CFIO_BASE + 10
+        jr      nc, rp_bad
+        or      a
+        ret
+rp_bad:
+        scf
+        ret
+
+; CFIO loading (the TinyAWK/GREP/WC pattern)
+cfio_ensure:
+        ld      hl, cfe_id
+        call    pool_resident
+        ret     nc
+        ld      hl, cfe_id
+        call    pool_destr
+        ld      (cfe_dflag), a
+        xor     a
+        ld      (CFIO_BASE), a
+        ld      (CFIO_BASE + 1), a
+        xor     a
+        ld      hl, DIRBUF
+        call    C_MINFO
+        ret     c
+        ld      a, (DIRBUF + 4)
+        cp      3
+        jr      nz, cfe_legacy
+        ld      a, (DIRBUF + 14)
+        and     2
+        jr      z, cfe_legacy
+        ld      hl, 0e9c0h
+        ld      b, 64
+        xor     a
+cfe_pbclr:
+        ld      (hl), a
+        inc     hl
+        djnz    cfe_pbclr
+        ld      hl, cfe_v1name
+        ld      (0e9c0h + 36), hl
+        rst     008h
+        db      059h
+        ret     c
+        ld      a, (0e9c0h + 1)
+        and     2
+        jp      nz, cfe_bad
+        ld      de, (0e9c0h + 22)
+        ld      bc, (0e9c0h + 26)
+        jp      cfe_have
+cfe_legacy:
+        ld      a, (DIRBUF + 5)
+        ld      (cfe_nblk), a
+        xor     a
+        ld      (cfe_cur), a
+cfe_blk:
+        ld      a, (cfe_cur)
+        ld      e, a
+        ld      d, 0
+        ld      hl, 32
+        add     hl, de
+        ex      de, hl
+        ld      hl, DIRBUF
+        call    C_DREAD
+        ret     c
+        ld      hl, DIRBUF + 16
+        ld      b, 15
+        ld      a, (cfe_cur)
+        or      a
+        jr      z, cfe_lp
+        ld      hl, DIRBUF
+        ld      b, 16
+cfe_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, cfe_nx
+        push    hl
+        push    bc
+        ld      de, cfe_name
+        ld      b, 10
+cfe_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, cfe_dif
+        inc     hl
+        inc     de
+        djnz    cfe_cmp
+        pop     bc
+        pop     hl
+        jr      cfe_fd
+cfe_dif:
+        pop     bc
+        pop     hl
+cfe_nx:
+        ld      de, 16
+        add     hl, de
+        djnz    cfe_lp
+        ld      a, (cfe_cur)
+        inc     a
+        ld      (cfe_cur), a
+        ld      hl, cfe_nblk
+        cp      (hl)
+        jr      c, cfe_blk
+        scf
+        ret
+cfe_fd:
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)
+cfe_have:
+        ld      a, c
+        or      a
+        ld      a, b
+        jr      z, cfe_nc
+        inc     a
+cfe_nc:
+        ld      b, a
+        ld      hl, CFIO_BASE
+cfe_rd:
+        push    bc
+        push    de
+        push    hl
+        call    C_DREAD
+        pop     hl
+        pop     de
+        pop     bc
+        ret     c
+        inc     de
+        inc     h
+        djnz    cfe_rd
+        ld      hl, cfe_id
+        call    pool_resident
+        jr      c, cfe_bad
+        ld      a, (cfe_dflag)
+        call    pool_apply
+        or      a
+        ret
+cfe_bad:
+        scf
+        ret
+cfe_id:
+        db      "CFIO"
+cfe_dflag:
+        db      0
+cfe_name:
+        db      ".CFIO     "
+cfe_v1name:
+        db      "/.CFIO", 0
+cfe_nblk:
+        db      0
+cfe_cur:
+        db      0
+
+        include "src/poolhdr.inc"
+
+msg_banner:
+        db      "LOTST - LO0 LOOP DEVICE CHECK", 0dh, 0ah, 0
+msg_magic:
+        db      "LOVT"
+msg_pass:
+        db      "LOTST PASS", 0dh, 0ah, 0
+msg_fail:
+        db      "LOTST FAIL", 0dh, 0ah, 0
+name_img:
+        db      "LOTST.IMG", 0
+name_img10:
+        db      "LOTST.IMG "
+name_lo0:
+        db      "/DEV/LO0", 0
+name_lo0bare:
+        db      "LO0:", 0
+name_fd0:
+        db      "/DEV/FD0", 0
+lt_drv:
+        db      0
+lt_nblk:
+        db      0
+lt_cur:
+        db      0
+lt_start:
+        dw      0
+lt_size:
+        dw      0
+lt_seed:
+        db      0
+lt_idx:
+        dw      0
+lt_count:
+        dw      0
+lt_ptr:
+        dw      0
+lt_total:
+        dw      0
+lt_fprint:
+        dw      0
+lt_vtotal:
+        dw      0
+lt_desc:
+        ds      32
+
+        end

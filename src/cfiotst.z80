@@ -31,10 +31,19 @@
 ;      overlay) all three fail with error 1, which
 ;      also passes; writes are never tested here
 ;      (they would destroy the medium)
+;   +16 LO loop device (spec 3.7.7): cf_ctl 10
+;      descriptor query (unbound answers with the
+;      bound flag clear; without the .CFLOOVL
+;      overlay error 1 also passes), unbound
+;      /DEV/LO0 and bare LO0: opens fail with
+;      error 1, and cf_ctl 9 block seek on a
+;      regular file fails with error 7.  The
+;      bound stream itself is LOTST on ddmap.d88
 ; Prints CFIOTST PASS / FAIL and leaves an evidence
 ; block at 0xE680: "CFVT", version, fail count,
 ; then one pass flag per group, +12 the last CFIO
-; error byte, +13 the group 1 stage reached.  -V prints the
+; error byte, +13 the group 1 stage reached, +17 the
+; HD group stage, +18 its last error.  -V prints the
 ; banner only (roadmap 82 argument form).
 ;
 ; Assemble from the tapeos/ directory.
@@ -61,7 +70,7 @@ start:
         ret     c
         ld      hl, STATUS
         ld      de, STATUS + 1
-        ld      bc, 15
+        ld      bc, 16
         ld      (hl), 0
         ldir
         ld      hl, msg_magic
@@ -115,6 +124,11 @@ g7f:
         ld      a, 1
         ld      (STATUS + 15), a
 g8f:
+        call    t_lo
+        jr      c, g9f
+        ld      a, 1
+        ld      (STATUS + 16), a
+g9f:
         call    t_cleanup
         ld      a, (CFIO_BASE + 3)
         ld      (STATUS + 12), a
@@ -140,6 +154,11 @@ fin_tapeok:
         jr      nz, fin_hdok
         inc     c
 fin_hdok:
+        ld      a, (STATUS + 16)
+        or      a
+        jr      nz, fin_look
+        inc     c
+fin_look:
         ld      a, c
         ld      (STATUS + 5), a
         or      a
@@ -579,6 +598,8 @@ t_tape:
         call    t_open
         jr      nc, tt_bad              ; must refuse
         ld      a, (CFIO_BASE + 3)
+        cp      1
+        jr      z, tt_absent            ; no .CFT1OVL here
         cp      4
         jr      nz, tt_bad              ; no stage = error 4
         ld      hl, name_mt0bare
@@ -613,12 +634,17 @@ t_tape:
         ld      a, 6                    ; clear stage
         call    CFIO_BASE + 22
         ret
+tt_absent:
+        or      a                       ; defined failure
+        ret
 tt_bad:
         scf
         ret
 
 ; group 8: HD device query + read opens (read-only)
 t_hd:
+        ld      a, 1
+        ld      (STATUS + 17), a        ; HD stage
         ld      a, (CFIO_BASE + 2)
         cp      8
         jp      c, tl_bad               ; need version 8
@@ -648,14 +674,20 @@ t_hd:
         ret     c
         jp      t_close_cur
 th_absent:
+        ld      a, 2
+        ld      (STATUS + 17), a
         ld      a, (CFIO_BASE + 3)
+        ld      (STATUS + 18), a
         cp      1
         jr      nz, tt_bad              ; defined failure
+        ld      a, 3
+        ld      (STATUS + 17), a
         ld      hl, name_hd0
         ld      a, 'r'
         call    t_open
         jr      nc, th_badopen
         ld      a, (CFIO_BASE + 3)
+        ld      (STATUS + 18), a
         cp      1
         jr      nz, tt_bad
         or      a
@@ -663,6 +695,66 @@ th_absent:
 th_badopen:
         call    t_close_cur
         jr      tt_bad
+
+; group 9: LO loop device refusals + query
+t_lo:
+        ld      a, (CFIO_BASE + 2)
+        cp      9
+        jp      c, tl_bad               ; need version 9
+        ld      hl, t_ws
+        ld      a, 10                   ; LO descriptor
+        call    CFIO_BASE + 22
+        jr      c, tlo_absent
+        ld      hl, t_ws
+        ld      a, (hl)
+        cp      'L'
+        jp      nz, tl_bad
+        inc     hl
+        ld      a, (hl)
+        cp      'O'
+        jp      nz, tl_bad
+        ld      a, (t_ws + 5)           ; bound flag
+        and     1
+        jr      nz, tlo_seek            ; bound: query only
+        ld      hl, name_lo0
+        ld      a, 'r'
+        call    t_open
+        jr      nc, tlo_badopen
+        ld      a, (CFIO_BASE + 3)
+        cp      1
+        jp      nz, tl_bad              ; unbound = error 1
+        ld      hl, name_lo0bare
+        ld      a, 'w'
+        call    t_open
+        jr      nc, tlo_badopen
+        ld      a, (CFIO_BASE + 3)
+        cp      1
+        jp      nz, tl_bad
+        jr      tlo_seek
+tlo_absent:
+        ld      a, (CFIO_BASE + 3)
+        cp      1
+        jp      nz, tl_bad              ; defined failure
+tlo_seek:
+        ld      hl, name_t1
+        ld      a, 'r'
+        call    t_open
+        ret     c
+        ld      de, 0
+        ld      hl, 0
+        ld      a, 9                    ; block seek
+        call    CFIO_BASE + 22
+        jr      nc, tlo_seekbad
+        ld      a, (CFIO_BASE + 3)
+        cp      7
+        jr      nz, tlo_seekbad
+        jp      t_close_cur
+tlo_seekbad:
+        call    t_close_cur
+        jp      tl_bad
+tlo_badopen:
+        call    t_close_cur
+        jp      tl_bad
 
 ; close anything left open; back to cap 1
 t_cleanup:
@@ -868,6 +960,10 @@ name_hd0:
         db      "/DEV/HD0", 0
 name_hd0bare:
         db      "HD0:", 0
+name_lo0:
+        db      "/DEV/LO0", 0
+name_lo0bare:
+        db      "LO0:", 0
 t_h1:
         db      0
 t_h2:

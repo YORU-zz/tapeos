@@ -4,7 +4,7 @@
 ; FS_LOAD and kept in the per-handle context area,
 ; like .CFT1OVL (the overlays reload each other by
 ; magic).  Entry table: open / refill / flush /
-; close / query, magic at +15.
+; close / query / seek, magic at +18.
 ;
 ; The device is HD0: the whole SASI disk as a raw
 ; 256-byte sector stream through the resident
@@ -24,6 +24,7 @@
         jp      cf_hd_flush
         jp      cf_hd_close
         jp      cf_hd_query
+        jp      cf_hd_seek
         db      "CFHD"
 IOCS_BASE       equ     0e400h
         include "build/cfio-hd-equ.inc"
@@ -245,6 +246,34 @@ cf_hd_query:
         pop     hl
         or      a
         ret
+; cf_hd_seek: cf_seek_blk (LE32) <= capacity,
+; else error 7.  The CFIO stub has already
+; flushed a partial write buffer / dropped the
+; read chunk.
+cf_hd_seek:
+        ld      hl, (cf_seek_blk + 2)
+        ld      de, (cf_name10 + 7)
+        or      a
+        sbc     hl, de
+        jr      c, cfhd_seek_ok
+        jr      nz, cfhd_seek_bad
+        ld      hl, (cf_seek_blk)
+        ld      de, (cf_name10 + 5)
+        or      a
+        sbc     hl, de
+        jr      c, cfhd_seek_ok
+        jr      nz, cfhd_seek_bad
+cfhd_seek_ok:
+        ld      hl, cf_seek_blk
+        ld      de, cf_name10 + 1
+        ld      bc, 4
+        ldir
+        ld      hl, (cf_seek_blk)
+        or      a
+        ret
+cfhd_seek_bad:
+        ld      a, 7
+        jp      cf_err
 cfhd_desc:
         db      "HD0", 0, 1, 0
         dw      256, 256
