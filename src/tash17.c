@@ -103,13 +103,21 @@ int run_builtin3(int argc, char **argv, int *handled)
         return 0;
     }
     if (s_eq(argv[0], "exec")) {
-        /* tail execution of an external program:
-           does not return on success (documented) */
+        /* run the external command and exit TASH
+           with its status (the snapshot restore
+           makes this a plain external run plus
+           exit; a refusal -- capture, no EMM,
+           PATHRUN missing -- also exits, with
+           126, as POSIX exec failure does in a
+           non-interactive shell).  No argument
+           is a no-op returning 0. */
+        int status;
         if (argc < 2)
             return 0;
-        out_s("TASH: exec: external launch is "
-              "tail-only in this subset\n");
-        return 127;
+        status = exec_external(argc - 1, argv + 1);
+        exit_status = status;
+        flow = 4;
+        return status;
     }
     if (s_eq(argv[0], "getopts")) {
         out_s("TASH: getopts unsupported\n");

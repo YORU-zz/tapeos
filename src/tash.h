@@ -211,4 +211,13 @@ int read_line_stdin(char *buf, int cap);
 void print_escaped(char *s);
 int run_builtin2(int argc, char **argv, int *handled);
 int run_builtin3(int argc, char **argv, int *handled);
+/* external execution (tash20.c): resident state
+   set by ovl_init; ta_exec_base is the 24-bit
+   EMM byte address of the snapshot area (12
+   pages after the overlay cache in the one
+   "TAOV" extent), ta_exec_ok = area held.  Without
+   EMM external commands are refused with 126. */
+extern int ta_exec_ok;
+extern char ta_exec_base[3];
+int exec_external(int argc, char **argv);
 void add_tok(int type, char *start, int len);

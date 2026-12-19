@@ -1,9 +1,30 @@
 /* tashovl.c - TASH overlay manager, resident part.
    ovl_init() locates every .TAn.OVL file on the
-   drive TPERL was launched from and caches start
+   drive TASH was launched from and caches start
    record/size in the asm manager tables; later
    loads are pure sector reads (or EMM cache
-   copies).  Adapted from src/ccovl.c. */
+   copies).  Adapted from src/ccovl.c.
+   The overlay-cache extent also carries the
+   external-exec snapshot area: 12 extra EMM
+   pages after the cache pages (0x4000-0xDFFF
+   snapshot + staged PATHRUN + work-buffer tail
+   page; see src/tash20.c), in the same extent
+   under the one owner key "TAOV".  Two extents
+   under two keys do not work with the EPOOL
+   reap pattern __ovl_emm_alloc uses: reap frees
+   the user slot as well as the extents, so the
+   second key's user-start reuses the slot and
+   its reap frees the first extent (measured on
+   xmil: both extents landed on the same head
+   page).  The allocation must happen here,
+   before the overlay preload overwrites the
+   EPOOL driver seat at 0xD000; afterwards EMM
+   is reached by direct port access only.  If
+   cache+12 pages do not fit, the cache alone
+   is allocated and external exec stays off;
+   without EMM ta_exec_ok stays 0 and external
+   commands are refused with 126, TASH itself
+   unaffected. */
 extern int __ovl_rec[];
 extern int __ovl_size[];
 extern int __ovl_drv;
@@ -13,6 +34,8 @@ extern int __ovl_emm;
 extern char __ovl_emm_addr[];
 extern int __ovl_loads;
 int __ovl_emm_alloc(int pages);
+extern int ta_exec_ok;
+extern char ta_exec_base[3];
 int __ovl_load_c(int id);
 int __ovl_emm_put(int id);
 int __cc_peek(int addr);
@@ -51,9 +74,22 @@ static void ovl_emm_preload(void)
         off &= 4095;
         id++;
     }
-    head = __ovl_emm_alloc(pages);
-    if (head < 0)
-        return;
+    /* cache pages + 12 snapshot pages in one
+       extent; fall back to cache only */
+    head = __ovl_emm_alloc(pages + 12);
+    if (head >= 0) {
+        int ehead;
+        ehead = head + pages;
+        /* snapshot base = ehead*4096 + 16 */
+        ta_exec_base[0] = 16;
+        ta_exec_base[1] = (ehead & 15) << 4;
+        ta_exec_base[2] = ehead >> 4;
+        ta_exec_ok = 1;
+    } else {
+        head = __ovl_emm_alloc(pages);
+        if (head < 0)
+            return;
+    }
     page = head;
     off = 16;
     id = 1;

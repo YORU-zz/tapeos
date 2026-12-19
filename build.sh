@@ -2288,7 +2288,10 @@ python3 tools/putfiles build/tpjs.d88 --fs1 \
 # TASH disk: shell + TASH (Tiny ash) + overlays +
 # HELLO.SH sample.  Script reading uses the legacy
 # FS services; overlays load from the launch drive
-# like TPERL.
+# like TPERL.  PATHRUN is the external-command
+# loader TASH delegates to (needs EMM for the
+# snapshot extent); DDHELLO is the TOSR-origin
+# sample for external execution.
 python3 tools/mkd88 build/bootstub.bin build/tash.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles build/tash.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
@@ -2311,6 +2314,8 @@ python3 tools/putfiles build/tash.d88 --fs1 \
     build/cc/.TA7.OVL .TA7.OVL 0xc000 \
     build/cc/.TA8.OVL .TA8.OVL 0xc000 \
     src/HELLO.SH HELLO.SH 0 \
+    build/pathrun.bin PATHRUN 0x4000 \
+    build/ddhello.tosr DDHELLO 0xbc00 \
     build/dir.bin DIR 0x4000 \
     build/echo.bin ECHO 0x4000 \
     build/true.bin TRUE 0x4000 \

@@ -1,0 +1,217 @@
+; tashexec.z80 - TASH external-exec launch helper.
+; Overlay TU (seat 0xC000).  It is assembled at
+; org 0x4000 and wrapped as a relocatable object
+; like the CC-compiled TUs, but the object
+; relocation is page-granular (RELB bitmap), so
+; ccbuild.py pins this TU first in its overlay
+; group (seat page boundary); placed mid-group,
+; its internal absolute references land a
+; page-delta short (measured on xmil).  The code
+; is otherwise position-independent (template
+; and continuation addresses computed from a
+; call/pop PC capture, seek/copy inlined).
+;
+; __ta_exec_run(base_lo, base_hi, pr_size) runs the
+; PATHRUN image the caller staged at extent+0xA000
+; and returns after TASH is restored.  The extent
+; (12 EMM pages after the overlay cache in the
+; one "TAOV" extent, reserved at startup by
+; ovl_init) layout:
+;   +0x0000  snapshot of 0x4000-0xDFFF (resident,
+;            overlay seat, work buffers, stack)
+;   +0xA000  staged PATHRUN image (<= 4KB)
+;   +0xB000  work-buffer tail 0xE000-0xE0FF
+;            (save_args_buf crosses STACKTOP)
+; The child (PATHRUN -x and whatever it runs,
+; flat / flat-wrapped / TOSR / RREL / #!) may
+; overwrite 0x4000-0xE0FF freely; the trampoline
+; at 0xE640 (the free gap between ARGBUF and the
+; STATUS evidence block at 0xE680, the TSCM
+; exec-program precedent) restores the snapshot
+; afterwards.  A child writing 0xE640-0xE6CF or
+; the kernel work area above it breaks its own
+; return path, as with TSCM.
+;
+; The snapshot is taken inside this helper, after
+; the caller's return address and saved IX/IY are
+; on the stack, so the restored stack is exactly
+; the launch-time stack and the continuation is a
+; plain RET.  The restore copy loops are inline,
+; never calls: the copy overwrites the stack
+; slots just below STACKTOP, so a return address
+; pushed there would be replaced by snapshot
+; bytes (the TSCM external-command return bug).
+        org     04000h
+
+TRAMP           equ     0e640h
+TD_BASE         equ     130     ; trampoline data
+TD_BASE2        equ     132     ; offsets, past the
+TD_SIZE         equ     133     ; STATUS gap; the
+TD_SAVEDSP      equ     135     ; template is 139
+TD_CONT         equ     137     ; bytes (0xE640-0xE6CA)
+
+; __ta_exec_run(base_lo, base_hi, pr_size) -> 0.
+; base24 = (base_hi << 16) | base_lo.
+__ta_exec_run:
+        push    ix
+        push    iy
+        ld      ix, 0
+        add     ix, sp          ; args at +6/+8/+10
+        call    ta_pc
+ta_pc:
+        pop     hl              ; hl = ta_pc
+        push    hl              ; keep for TD_CONT
+        ld      de, tramp_start - ta_pc
+        add     hl, de
+        ld      de, TRAMP
+        ld      bc, tramp_end - tramp_start
+        ldir                    ; plant the trampoline
+        ; fill its data area
+        ld      l, (ix + 6)
+        ld      h, (ix + 7)
+        ld      (TRAMP + TD_BASE), hl
+        ld      a, (ix + 8)
+        ld      (TRAMP + TD_BASE2), a
+        ld      l, (ix + 10)
+        ld      h, (ix + 11)
+        ld      (TRAMP + TD_SIZE), hl
+        ld      hl, 2
+        add     hl, sp          ; SP before the push
+        ld      (TRAMP + TD_SAVEDSP), hl
+        pop     hl              ; ta_pc
+        ld      de, ta_exec_back - ta_pc
+        add     hl, de
+        ld      (TRAMP + TD_CONT), hl
+        ; snapshot 0x4000-0xDFFF -> extent+0:
+        ; seek EMM to base+0, copy out
+        ld      l, (ix + 6)
+        ld      h, (ix + 7)
+        ld      a, (ix + 8)
+        ld      bc, 00d00h
+        out     (c), l
+        inc     c
+        out     (c), h
+        inc     c
+        out     (c), a
+        inc     c
+        ld      hl, 04000h
+        ld      de, 0a000h
+ta_snap:
+        ld      a, (hl)
+        out     (c), a
+        inc     hl
+        dec     de
+        ld      a, d
+        or      e
+        jr      nz, ta_snap
+        ; work-buffer tail -> extent+0xB000
+        ld      l, (ix + 6)
+        ld      h, (ix + 7)
+        ld      de, 0b000h
+        add     hl, de
+        ld      a, (ix + 8)
+        adc     a, 0
+        ld      bc, 00d00h
+        out     (c), l
+        inc     c
+        out     (c), h
+        inc     c
+        out     (c), a
+        inc     c
+        ld      hl, 0e000h
+        ld      de, 0100h
+ta_tail:
+        ld      a, (hl)
+        out     (c), a
+        inc     hl
+        dec     de
+        ld      a, d
+        or      e
+        jr      nz, ta_tail
+        jp      TRAMP
+ta_exec_back:
+        pop     iy
+        pop     ix
+        ld      hl, 0
+        ret
+
+; Trampoline template, copied to TRAMP before
+; launch.  All internal references are
+; TRAMP-relative; data at fixed offsets TD_*.
+; Launch/seek/copy sit below the STATUS evidence
+; block at 0xE680 and the restore path above it,
+; so a child writing its STATUS signature cannot
+; corrupt the return path.
+tramp_start:
+        ld      sp, 0e000h      ; STACKTOP
+        ld      de, 0a000h
+        call    TRAMP + (tramp_seek - tramp_start)
+        ld      hl, 04000h
+        ld      de, (TRAMP + TD_SIZE)
+        call    TRAMP + (tramp_copy - tramp_start)
+        ld      hl, TRAMP + (tramp_restore - tramp_start)
+        push    hl              ; PATHRUN RET lands here
+        jp      04000h
+tramp_seek:
+        ld      hl, (TRAMP + TD_BASE)
+        add     hl, de
+        ld      a, (TRAMP + TD_BASE2)
+        adc     a, 0
+        ld      bc, 00d00h
+        out     (c), l
+        inc     c
+        out     (c), h
+        inc     c
+        out     (c), a
+        inc     c
+        ret
+tramp_copy:
+        in      a, (c)
+        ld      (hl), a
+        inc     hl
+        dec     de
+        ld      a, d
+        or      e
+        jr      nz, tramp_copy
+        ret
+        ds      5               ; pad to 0xE680
+        ds      13              ; STATUS gap
+tramp_restore:
+        ld      sp, 0e000h
+        ld      de, 0
+        call    TRAMP + (tramp_seek - tramp_start)
+        ld      hl, 04000h
+        ld      de, 0a000h
+        ; inline copy, not a call (see header)
+tramp_rcopy:
+        in      a, (c)
+        ld      (hl), a
+        inc     hl
+        dec     de
+        ld      a, d
+        or      e
+        jr      nz, tramp_rcopy
+        ld      de, 0b000h
+        call    TRAMP + (tramp_seek - tramp_start)
+        ld      hl, 0e000h
+        ld      de, 0100h
+tramp_tcopy:
+        in      a, (c)
+        ld      (hl), a
+        inc     hl
+        dec     de
+        ld      a, d
+        or      e
+        jr      nz, tramp_tcopy
+        ei                      ; child may leave DI
+        ld      sp, (TRAMP + TD_SAVEDSP)
+        ld      hl, (TRAMP + TD_CONT)
+        jp      (hl)
+        ds      9               ; TD_* data area
+tramp_end:
+        IF      tramp_end - tramp_start != 139
+        .error  "tashexec trampoline size changed; fix TD_*"
+        ENDIF
+        IF      tramp_restore - tramp_start != 76
+        .error  "tashexec restore offset changed"
+        ENDIF

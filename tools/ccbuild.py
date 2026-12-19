@@ -328,7 +328,7 @@ def main():
                "tash10", "tash11", "tash12",
                "tash13", "tash14", "tash15",
                "tash16", "tash17", "tash18",
-               "tash19",
+               "tash19", "tash20",
                "tashglob", "tashovl",
                "tpjs2", "tpjs3", "tpjs4",
                "tpjs5", "tpjs6", "tclas", "tclas2",
@@ -440,7 +440,8 @@ def main():
                      "__ovl_drv", "__ovl_cur", "__ovl_n",
                      "__ovl_loads", "__ovl_minsp", "__ovl_sp",
                      "__ovl_emm", "__ovl_emm_addr",
-                     "__ovl_emm_alloc", "__ovl_load_c",
+                     "__ovl_emm_alloc",
+                     "__ovl_load_c",
                      "__ovl_emm_put", "__ovl_big_get",
                      "__ovl_big_put"]
     mkobj(f"{OUT}/ccovl_gen.bin", f"{OUT}/ccovl_gen.lst",
@@ -997,8 +998,17 @@ def main():
               "tash10", "tash11", "tash12",
               "tash13", "tash14", "tash15",
               "tash16", "tash17", "tash18",
-              "tash19"]
+              "tash19", "tash20", "tashexec"]
     pass  # TASH TUs compiled with the C tools above
+    # tashexec is the external-exec launch helper in
+    # assembly (snapshot + trampoline); wrap it as a
+    # relocatable object like the CC-compiled TUs so
+    # it groups into an overlay seat with them.
+    run([PASMO, f"{SRC}/tashexec.z80",
+         f"{OUT}/tashexec.bin", f"{OUT}/tashexec.lst"])
+    mkobj(f"{OUT}/tashexec.bin", f"{OUT}/tashexec.lst",
+          f"{OBJ}/tashexec.obj", "tashexec",
+          srcpath=f"{SRC}/tashexec.z80")
     ta_objs = {tu: parse_obj(f"{OBJ}/{tu}.obj")
                for tu in ta_tus + ["tashglob", "tash", "tash6",
                                    "tashovl",
@@ -1041,6 +1051,18 @@ def main():
             ta_remaining.remove(best)
             gsize += ta_objs[best][0]
         ta_groups.append(grp)
+    # tashexec is assembly wrapped as a relocatable
+    # object; its relocation is page-granular
+    # (RELB), so it must sit on the seat page
+    # boundary, first in its group.  (Placed
+    # mid-group, its internal absolute references
+    # land a page-delta short and the external-exec
+    # trampoline copy reads the wrong bytes --
+    # measured on xmil.)
+    for grp in ta_groups:
+        if "tashexec" in grp:
+            grp.remove("tashexec")
+            grp.insert(0, "tashexec")
     ta_group_of = {}
     for gi, grp in enumerate(ta_groups, 1):
         for tu in grp:

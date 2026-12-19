@@ -80,10 +80,13 @@ int exec_command_dispatch(int argc, char **argv,
     if (!handled)
         status = run_builtin(argc, argv, &handled);
     if (!handled) {
-        out_s("TASH: ");
-        out_s(argv[0]);
-        out_s(": not found\n");
-        status = 127;
+        /* external command via PATHRUN -x
+           (tash20.c); it refuses with 126 under
+           capture/input/redirection (capon/inon
+           already reflect has_out/has_in here)
+           and PATHRUN itself reports not-found
+           with 127, so no message here. */
+        status = exec_external(argc, argv);
     }
     if (has_out) {
         char *outdata;

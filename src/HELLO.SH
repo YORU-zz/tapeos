@@ -12,3 +12,6 @@ else
 fi
 total=$((6 * 7))
 echo "6*7=$total"
+# external command via PATHRUN (needs EMM; the
+# uppercase name misses the echo builtin)
+ECHO external-ok || echo "(external exec unavailable)"

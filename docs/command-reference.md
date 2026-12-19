@@ -350,7 +350,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 
 ### TASH：Tiny ash
 
-- `r tash` → `g 4000 SCRIPT.SH [ARGS...]`（`-V` でバナーのみ、`-c CODE [NAME [ARGS...]]` 一行実行、引数なし対話形式）。POSIX sh（ash 系）の互換サブセットで、クォート・変数／算術／コマンド置換・パイプ・リダイレクト・ヒアドキュメント・if/while/until/for/case・関数・test・組み込み（echo/printf/read/eval/./set/export/shift 等）を持ちます。外部バイナリ実行とグロブは空きセルです（理由は言語仕様のマトリクス）。引数形式ではスクリプトの出力以外は表示しません。常駐 20,029 バイト＋オーバーレイ `.TA1.OVL`〜`.TA8.OVL`（席 0xC000）が起動ドライブのルートに必要です。スクリプト上限 1,024 バイト。収録は専用盤 `images/tash.d88`（サンプル HELLO.SH 入り）です。
+- `r tash` → `g 4000 SCRIPT.SH [ARGS...]`（`-V` でバナーのみ、`-c CODE [NAME [ARGS...]]` 一行実行、引数なし対話形式）。POSIX sh（ash 系）の互換サブセットで、クォート・変数／算術／コマンド置換・パイプ・リダイレクト・ヒアドキュメント・if/while/until/for/case・関数・test・組み込み（echo/printf/read/eval/./set/export/shift 等）を持ちます。関数・組み込みに当たらない名前は外部コマンドとして PATHRUN `-x` 経由で実行して戻ります（平坦／平坦ラップ／TOSR／RREL／`#!`、要 EMM と PATHRUN。キャプチャ・リダイレクト下では 126 で拒否。グロブは空きセル。理由は言語仕様のマトリクス）。引数形式ではスクリプトの出力以外は表示しません。常駐 20,140 バイト＋オーバーレイ `.TA1.OVL`〜`.TA8.OVL`（席 0xC000）が起動ドライブのルートに必要です。スクリプト上限 1,024 バイト。収録は専用盤 `images/tash.d88`（サンプル HELLO.SH、PATHRUN、DDHELLO 入り）です。
 - 詳細：[programs/tash.md](programs/tash.md)、言語仕様：[lang-tash.md](lang-tash.md)
 
 ### TCOBOL / TFORT / TPASCAL：Tiny古典言語

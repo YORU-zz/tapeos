@@ -93,3 +93,7 @@ char save_val_buf[144];
 char save_name_buf[64];
 
 int heredoc_idx;
+
+/* external-exec snapshot extent (tash20.c) */
+int ta_exec_ok;
+char ta_exec_base[3];
