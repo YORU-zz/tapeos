@@ -201,7 +201,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | USELOOP | ループデバイス LO0: へのファイル束縛（一瞬のマウント） | ddmap.d88 | [programs/useloop.md](programs/useloop.md) |
 | DD | ブロックコピー（if=/of=/bs=/count=/skip=/seek=） | ddmap.d88 | [programs/dd.md](programs/dd.md) |
 | TAR | ustar アーカイブの作成・一覧・展開（LZRC 圧縮対応） | shell.d88、fd.d88 | [programs/tar.md](programs/tar.md) |
-| COPY | TOSD ファイルのドライブ間複写と FD 丸ごと複写 | shell.d88、fd.d88、uni.d88 | [programs/copy.md](programs/copy.md) |
+| COPY | TOSD ファイルのドライブ間複写・再帰複写と FD 丸ごと複写 | root.d88、tools.d88、cc2.d88、cc3.d88（`/BIN`） | [programs/copy.md](programs/copy.md) |
 | REN | ファイル名変更（TOSD／RAMDISK／CP/M／FAT12／Hu-BASIC） | fd.d88 | [programs/ren.md](programs/ren.md) |
 | NEWFILE | サイズ0ファイルの作成（TOSD／RAMDISK） | fd.d88 | [programs/newfile.md](programs/newfile.md) |
 | TLINK | TOSOBJ 1 モジュール／TOSAR 1 アーカイブの機上リンク | shell.d88、fd.d88、uni3.d88、cc.d88 | [programs/tlink.md](programs/tlink.md) |
@@ -283,8 +283,8 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 
 ### COPY：ファイルコピー／ディスク丸ごとコピー
 
-- `r copy` → `g 4000 元 先 ファイル名 ...`（ドライブは 0=FD、1=RD0。RD1 は `RD1:` 記述子形式で指定。`*` で全ファイル一括）、`g 4000 d [Y]`（FD 丸ごと複写。`Y` は消去確認の先行回答）、`g 4000 FD0: RD0: [Y]`（ボリューム丸ごとセクタコピー、仕様 §3.7.7）。引数規約適合、引数なしは対話形式（MODE／SOURCE／DEST／FILE?）。名前・サイズ・ロードアドレスを保存し、個別失敗は報告して続行、最後に `COPIED n FAILED m` の要約が出ます。想定運用は起動ディスクを RAMDISK へ一括コピーし、FD を保存用に差し替えて結果を書き戻す形です。
-- コピー先は FS1／旧形式の両対応（FS1 は空き区間予約＋確定、旧形式は追記）で、容量不足・目録満杯・空き目次破損（モード2）はコピー先を壊さず明確に失敗します。FS1 ver.1⇔ver.0・両 ver.1 にも対応し、元 ver.1 はパス指定可、宛先 ver.0 では名前 11 文字超・65,535 バイト超を拒否、一括はルートのファイルのみ最大 127 件です。FD→FD は交換プロンプト併用で最大16KB、異ドライブ間は分割転送で最大65535バイト（ver.1 同士は上限なし）。ディスク丸ごと複写は16KBチャンクの交換転送＋読み戻し照合で、結果は元と同一（起動可能）です。付随ファイル不要。
+- `r copy` → `g 4000 元 先 ファイル名 ...`（ドライブは 0=FD、1=RD0。RD1 は `RD1:` 記述子形式で指定。`*` で全ファイル一括、`-r`／`-R`／`--recursive` でディレクトリ配下を再帰複写（cp -r 相当。宛先 ver.1 ではディレクトリを作成、宛先 ver.0 では最上位ファイルのみ平置きでサブディレクトリは報告して飛ばす。FD→FD 交換再帰は拒否））、`g 4000 d [Y]`（FD 丸ごと複写。`Y` は消去確認の先行回答）、`g 4000 FD0: RD0: [Y]`（ボリューム丸ごとセクタコピー、仕様 §3.7.7）。引数規約適合、引数なしは対話形式（MODE／SOURCE／DEST／FILE?）。名前・サイズ・ロードアドレスを保存し、個別失敗は報告して続行、最後に `COPIED n FAILED m` の要約が出ます。想定運用は起動ディスクを RAMDISK へ一括コピーし、FD を保存用に差し替えて結果を書き戻す形です。
+- コピー先は FS1／旧形式の両対応（FS1 は空き区間予約＋確定、旧形式は追記）で、容量不足・目録満杯・空き目次破損（モード2）はコピー先を壊さず明確に失敗します。FS1 ver.1⇔ver.0・両 ver.1 にも対応し、元 ver.1 はパス指定可、宛先 ver.0 では名前 11 文字超・65,535 バイト超を拒否、一括はルートのファイルのみ最大 127 件で、`-r *` は木全体を再帰複写します。FD→FD は交換プロンプト併用で最大16KB、異ドライブ間は分割転送で最大65535バイト（ver.1 同士は上限なし）。ディスク丸ごと複写は16KBチャンクの交換転送＋読み戻し照合で、結果は元と同一（起動可能）です。付随ファイル不要。
 - 詳細：[programs/copy.md](programs/copy.md)
 
 ### REN：ファイル名変更
@@ -889,7 +889,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 
 | ディスク | 収録物 |
 |---|---|
-| fd.d88 | .TOSBODY、DEL、REBUILD、DIR、DATE、TIME、CAL、FDIR、FCOPY、FNEW、MKTOSD、MKTAPE、FS1T、MT、TAR、COPY、REN、NEWFILE、TLINK、TVI、TISH |
+| fd.d88 | .TOSBODY、DEL、REBUILD、DIR、DATE、TIME、CAL、FDIR、FCOPY、FNEW、MKTOSD、MKTAPE、FS1T、MT、TAR、REN、NEWFILE、TLINK、TVI、TISH |
 | font.d88 | .TOSBODY、MISAKI8（フォントファイル）、KANJI |
 | ep56.d88 | .TOSBODY、EP56TEST、HELP、KANJI |
 | dev.d88 | .TOSBODY、EDAS |

@@ -21,8 +21,12 @@ of a redirect stub.
 MANINDEX (also Shift_JIS) lists every topic and alias, one
 per line: TOPIC<TAB>DISK<TAB>TITLE, where DISK is the man
 disk set member (1..3) the page is packed on.  Pages are
-split across the three disks balanced by size, in topic
-order, so each disk holds a contiguous alphabetical range.
+packed across the three disks balanced by size (largest
+first onto the least loaded disk; the contiguous-range
+split overflowed man.d88 once the page set grew past
+what three disks hold with alphabetical ranges, cp -r
+2026-12-19).  MANINDEX carries the disk number, so the
+packing order is not user-visible.
 The split is written to <outdir>/man1.list, man2.list and
 man3.list (one page file name per line) for build.sh.
 """
@@ -92,19 +96,27 @@ def main():
         if fn in seen:
             raise SystemExit(f"name collision {fn}: {seen[fn]} / {topic}")
         seen[fn] = topic
-    # split into 3 disks, topic order, balanced by records
+    # pack into 3 disks balanced by records: largest
+    # page first onto the least loaded disk, so the
+    # system set + index headroom is the same on all
+    # three (contiguous alphabetical ranges overflowed
+    # once the set outgrew them)
     ordered = sorted(topics)
-    recs = [(len(topics[t][1]) + 255) // 256 for t in ordered]
-    # two split points minimising the largest disk, so the
-    # system set + index headroom is the same on all three
-    best = None
-    for i in range(1, len(ordered) - 1):
-        for j in range(i + 1, len(ordered)):
-            loads = (sum(recs[:i]), sum(recs[i:j]), sum(recs[j:]))
-            if best is None or max(loads) < best[0]:
-                best = (max(loads), i, j)
-    _, i, j = best
-    disks = [ordered[:i], ordered[i:j], ordered[j:]]
+    rec_of = {t: (len(topics[t][1]) + 255) // 256
+              for t in ordered}
+    disks = [[], [], []]
+    loads = [0, 0, 0]
+    for topic in sorted(ordered,
+                        key=lambda t: (-rec_of[t], t)):
+        k = loads.index(min(loads))
+        disks[k].append(topic)
+        loads[k] += rec_of[topic]
+    # list order is put order in build.sh: largest
+    # first, so directory-block growth cannot fragment
+    # the free extent below a large page's size
+    disks = [sorted(members,
+                    key=lambda t: (-rec_of[t], t))
+             for members in disks]
     disk_of = {}
     for i, members in enumerate(disks):
         with open(os.path.join(out, f"man{i + 1}.list"), "w") as fh:

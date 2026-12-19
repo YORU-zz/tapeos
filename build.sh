@@ -2301,6 +2301,10 @@ python3 tools/putfiles build/tiad.d88 --fs1 \
 # the full index, so a missing page reports which
 # disk holds it.  No DIR/ECHO/MORE: MAN pages itself
 # and the page set leaves no room for extras.
+# .DBGOVL/.GTLEDIT also came off the man set
+# (2026-12-19, cp -r documentation growth overflowed
+# the three disks; both remain on the other system
+# disks, and MAN needs neither).
 python3 tools/mkmanpages docs/programs build/manpages
 for mandisk in 1 2 3; do
     if [ "$mandisk" = 1 ]; then manimg=build/man.d88; manlabel=MAN;
@@ -2316,8 +2320,6 @@ for mandisk in 1 2 3; do
     done <<'EOF'
 build/tapeos-x1.tosr /.TOSBODY 0x2000
 build/shell-front.bin /.SHELL 0x4000
-build/gtledit-x1.bin /.GTLEDIT 0xe180
-build/dbgovl.bin /.DBGOVL 0xefa0
 build/fsmven.bin /.FSMVEN 0xefa0
 build/fs2mod.bin /.FS2MOD 0xd000
 build/fs2utl.bin /.FS2UTL 0xd000
@@ -2785,6 +2787,11 @@ EOF
 # TAR came off tools.d88 on 2026-12-19 (CFIO
 # version 10 + .CFAUOVL + WAVTAPE overflowed it;
 # TAR remains on shell.d88 and fd.d88).
+# The RE.AWK/DATA.CSV/FRUIT.TXT/FIX.SED/VEG.TXT/
+# KANJI.TXT samples came off tools.d88 on
+# 2026-12-19 (COPY -r recursive copy grew COPY by
+# 7 records and overflowed it; samples remain in
+# src/, SUM.AWK stays).
 # Standard directory layout disk (2026-12-17): images/tools.d88
 # is an FS1 ver.1 data disk (no .TOSBODY/.INIT, so not a
 # boot disk itself; the system disks root/uni/shell/fd/
@@ -2875,12 +2882,6 @@ src/GUIDE.MD /DOC/GUIDE.MD 0
 src/REF.MD /DOC/REF.MD 0
 src/KANJI.MD /DOC/KANJI.MD 0
 src/SUM.AWK /SAMPLE/SUM.AWK 0
-src/RE.AWK /SAMPLE/RE.AWK 0
-src/DATA.CSV /SAMPLE/DATA.CSV 0
-src/FRUIT.TXT /SAMPLE/FRUIT.TXT 0
-src/FIX.SED /SAMPLE/FIX.SED 0
-src/VEG.TXT /SAMPLE/VEG.TXT 0
-src/KANJI.TXT /SAMPLE/KANJI.TXT 0
 EOF
 python3 tools/fs1v1 check build/tools.d88
 # FS1 (roadmap 68): the tape image carries a shell body

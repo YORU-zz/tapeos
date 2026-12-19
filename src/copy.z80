@@ -13,6 +13,8 @@
 ;   G 4000                  interactive
 ;   G 4000 [-v] S D NAME... copy named files S -> D
 ;   G 4000 [-v] S D *       copy all files S -> D
+;   G 4000 [-v] -r S D NAME...  recursive (cp -r)
+;   G 4000 [-v] -r S D *    recursive all
 ;   G 4000 [-v] d [Y]       whole-FD sector copy
 ;   G 4000 [-v] FD0: RD0: [Y]  whole-volume raw copy
 ;                           (either descriptor pair;
@@ -45,6 +47,26 @@
 ; rule).  The disk copy's erase confirmation can be
 ; given in advance as the Y argument (the MKTOSD
 ; rule); without it the confirmation is asked.
+; Recursive form (-r / -R / --recursive, combinable
+; with -v as -vr): a NAME that is a directory on a
+; ver.1 source is copied with its whole subtree into
+; the D directory as D/<final component>, creating
+; directories on a ver.1 destination (existing ones
+; are reused, files are replaced as usual); a NAME
+; file copies as before, and "*" copies the whole
+; S directory tree into the D directory.  A NAME of
+; "/" / "." / a bare descriptor copies the contents
+; without the extra component.  On a ver.0
+; destination only the top-level files land (flat);
+; subdirectories are reported and skipped, since a
+; flat volume cannot hold the hierarchy.  FD -> FD
+; swap recursion is refused (use the RAMDISK): the
+; walk interleaves enumeration, mkdir and file copy,
+; which cannot be staged across disk swaps.  The
+; interactive FILE? prompt accepts "-r NAME" and
+; "-r *" the same way.  Path length stays within
+; the 47-char operand limit; deeper trees fail per
+; directory and the rest continues.
 ; Argument form is SILENT on success (user rule,
 ; 2026-12-14, the DEL pattern): no banner, no entry
 ; listing, no COPIED, no summary, and for the disk
@@ -192,6 +214,9 @@ cp_raw_sure:
         ld      a, 1
         ld      (cp_sure), a
 cp_maybe_raw:
+        ld      a, (cp_rec)
+        or      a
+        jp      nz, cp_usage            ; -r needs NAME/*
         call    cp_root_only            ; both root/bare?
         jp      nc, cp_raw_copy
         xor     a
@@ -210,8 +235,11 @@ cp_names_form:
         inc     hl
         ld      a, (hl)
         or      a
-        jp      z, cp_bulk
-        dec     hl
+        jr      nz, cp_arg_names
+        ld      a, (cp_rec)
+        or      a
+        jp      nz, cp_rec_bulk_arg
+        jp      cp_bulk
 cp_arg_names:
         ld      a, (cp_base)
         add     a, 2
@@ -223,6 +251,12 @@ cp_an_loop:
         jp      nc, cp_summary
         call    arg_nth
         call    cp_set_path
+        ld      a, (cp_rec)
+        or      a
+        jr      z, cp_an_one
+        call    cp_rec_name             ; counts itself
+        jr      cp_an_next
+cp_an_one:
         call    copy_one
         jr      c, cp_an_ng
         ld      hl, cp_ok
@@ -241,6 +275,9 @@ cp_an_next:
         jr      cp_an_loop
 
 cp_arg_disk:
+        ld      a, (cp_rec)
+        or      a
+        jp      nz, cp_usage            ; -r is file form
         inc     hl
         ld      a, (hl)
         or      a
@@ -268,15 +305,12 @@ cp_usage:
         call    C_PRTMSG
         ret
 
-; cp_prescan: before the banner, note whether any
-; argument was given ((cp_on), the silent-form
-; switch) and consume leading -v/--verbose options
-; into (cp_verb) / (cp_base) = the first operand
-; index. copy_main then parses from (cp_base).
+; cp_prescan: leading -v/-r options (see header).
 cp_prescan:
         xor     a
         ld      (cp_on), a
         ld      (cp_verb), a            ; silent by default
+        ld      (cp_rec), a
         ld      (cp_base), a
         call    get_argc                ; a = argc
         ld      (cp_argc), a
@@ -291,17 +325,68 @@ cp_ps_loop:
         ret     nc                      ; no arguments left
         call    arg_nth                 ; hl = argv[cp_base]
         ret     c                       ; (cannot happen)
-        ld      de, msg_verb_short
-        call    vc_eq                   ; "-v"?
-        jr      z, cp_ps_set
+        ld      de, msg_rec_long
+        call    vc_eq                   ; "--recursive"?
+        jr      z, cp_ps_rec
         ld      a, (cp_base)
         call    arg_nth
         ld      de, msg_verb_long
         call    vc_eq                   ; "--verbose"?
+        jr      z, cp_ps_verb
+        ; short options: -v / -r / -R, combinable
+        ld      a, (cp_base)
+        call    arg_nth
+        ld      a, (hl)
+        cp      '-'
         ret     nz                      ; first operand
-cp_ps_set:
+        inc     hl
+        ld      a, (hl)
+        or      a
+        ret     z                       ; lone "-": operand
+        cp      '-'
+        ret     z                       ; unknown long: operand
+        push    hl                      ; scan: all v/r/R?
+cp_ps_scan:
+        ld      a, (hl)
+        or      a
+        jr      z, cp_ps_apply
+        cp      'v'
+        jr      z, cp_ps_snext
+        cp      'r'
+        jr      z, cp_ps_snext
+        cp      'R'
+        jr      nz, cp_ps_not
+cp_ps_snext:
+        inc     hl
+        jr      cp_ps_scan
+cp_ps_not:
+        pop     hl
+        ret                             ; first operand
+cp_ps_apply:
+        pop     hl
+cp_ps_aloop:
+        ld      a, (hl)
+        or      a
+        jr      z, cp_ps_next
+        cp      'v'
+        jr      nz, cp_ps_arec
         ld      a, 1
         ld      (cp_verb), a
+        jr      cp_ps_anext
+cp_ps_arec:
+        ld      a, 1
+        ld      (cp_rec), a
+cp_ps_anext:
+        inc     hl
+        jr      cp_ps_aloop
+cp_ps_verb:
+        ld      a, 1
+        ld      (cp_verb), a
+        jr      cp_ps_next
+cp_ps_rec:
+        ld      a, 1
+        ld      (cp_rec), a
+cp_ps_next:
         ld      a, (cp_base)
         inc     a
         ld      (cp_base), a
@@ -520,10 +605,38 @@ cp_i_loop:
         jp      z, cp_summary           ; empty: quit
         ld      a, (linebuf)
         cp      '*'
-        jr      nz, cp_i_name
+        jr      nz, cp_i_recchk
         ld      a, (linebuf + 1)
         or      a
         jp      z, cp_bulk_i
+        jr      cp_i_name
+cp_i_recchk:
+        cp      '-'
+        jr      nz, cp_i_name
+        ld      a, (linebuf + 1)
+        cp      'r'
+        jr      z, cp_i_rec
+        cp      'R'
+        jr      nz, cp_i_name
+cp_i_rec:
+        ld      a, (linebuf + 2)
+        cp      ' '
+        jr      nz, cp_i_bad
+        ld      a, (linebuf + 3)
+        or      a
+        jr      z, cp_i_bad
+        cp      '*'
+        jr      nz, cp_i_recname
+        ld      a, (linebuf + 4)
+        or      a
+        jr      nz, cp_i_recname
+        call    cp_rec_bulk_run
+        jp      cp_i_loop
+cp_i_recname:
+        ld      hl, linebuf + 3
+        call    cp_set_path
+        call    cp_rec_name             ; counts itself
+        jp      cp_i_loop
 cp_i_name:
         ld      hl, linebuf
         call    cp_set_path
@@ -1663,6 +1776,691 @@ cv_bc_adv:
         ld      (cp_idx), a
         jp      cv_bc_loop
 
+; ---------------------------------------------------------------
+; recursive copy (cp -r): walk a ver.1 source tree
+; entry by entry (FS2_ENUM one at a time, so the
+; walk state survives copy_one / mkdir clobbering
+; the PB and SECBUF), creating destination
+; directories and copying each file through
+; copy_one with the current directories as the S/D
+; operands.  Paths live in rec_spath / rec_dpath
+; and are appended / truncated per level; per-frame
+; enum index and path lengths are kept by depth.
+; ---------------------------------------------------------------
+cp_rec_bulk_arg:
+        call    cp_rec_bulk_run
+        jp      cp_summary
+cp_rec_bulk_run:
+        call    rec_save
+        ld      a, (cp_src)
+        ld      (rec_esrc), a
+        call    f2_is_ver1
+        jr      nc, rb_v1
+        call    cp_bulk_run             ; ver.0: flat bulk
+        jp      rec_restore
+rb_v1:
+        call    rec_check_drives
+        jp      c, rec_restore
+        ld      a, (cp_sdir_on)
+        or      a
+        jr      z, rb_sroot
+        ld      hl, cp_srcdir
+        ld      de, rec_spath
+        call    rec_strcpy
+        jr      rb_dst
+rb_sroot:
+        ld      hl, rec_spath
+        ld      (hl), '/'
+        inc     hl
+        ld      (hl), 0
+rb_dst:
+        call    rec_dst_base
+        call    rec_dst_ver1
+        jr      z, rb_walk
+        ld      hl, rec_dpath
+        call    rec_ensure_dir
+        jr      nc, rb_walk
+        ld      hl, msg_nodir
+        call    C_PRTMSG
+        ld      hl, cp_ng
+        inc     (hl)
+        jp      rec_restore
+rb_walk:
+        xor     a
+        ld      (rec_depth), a
+        call    rec_walk
+        jp      rec_restore
+
+; cp_rec_name: one NAME (cp_path / cp_namepfx set by
+; cp_set_path) in recursive form; counts ok/ng
+; itself, operand state restored on return.
+cp_rec_name:
+        call    rec_save
+        ld      a, (cp_baddesc)
+        or      a
+        jp      nz, rn_bad
+        ld      a, (cp_namepfx)
+        cp      0ffh
+        jr      nz, rn_esrc
+        ld      a, (cp_src)
+rn_esrc:
+        ld      (rec_esrc), a
+        ld      (cp_src), a
+        call    f2_is_ver1
+        jr      c, rn_file              ; ver.0: plain copy
+        ; source path text -> rec_spath
+        ld      a, (cp_namepfx)
+        cp      0ffh
+        jr      z, rn_build
+        ld      hl, cp_path + 4         ; past descriptor
+        jr      rn_scopy
+rn_build:
+        call    cp_build_spath          ; S directory join
+        jp      c, rn_bad
+rn_scopy:
+        ld      de, rec_spath
+        call    rec_strcpy
+        jp      c, rn_bad
+        call    rec_strip_slash
+        ld      hl, rec_spath
+        ld      a, (rec_esrc)
+        call    f2_path
+        jr      c, rn_notfound
+        ld      a, (F2PB + F2_FLAG)
+        and     2
+        jr      z, rn_file              ; a file: plain copy
+        call    rec_check_drives
+        jp      c, rec_restore
+        call    rec_dst_base
+        call    rec_dst_ver1
+        jr      z, rn_walk              ; ver.0 dest: flat,
+                                        ; top files to D dir
+        call    rec_basename            ; -> rec_name, carry
+        jr      c, rn_ensure            ; "/" "." "..": contents
+        ld      hl, rec_dpath
+        ld      de, rec_name
+        call    rec_join
+        jp      c, rn_bad
+rn_ensure:
+        ld      hl, rec_dpath
+        call    rec_ensure_dir
+        jr      nc, rn_walk
+        ld      hl, msg_nodir
+        call    C_PRTMSG
+        ld      hl, cp_ng
+        inc     (hl)
+        jp      rec_restore
+rn_walk:
+        xor     a
+        ld      (rec_depth), a
+        call    rec_walk
+        jp      rec_restore
+rn_file:
+        call    copy_one
+        jr      c, rn_ng
+        ld      hl, cp_ok
+        inc     (hl)
+        jp      rec_restore
+rn_ng:
+        ld      hl, cp_ng
+        inc     (hl)
+        jp      rec_restore
+rn_notfound:
+        ld      hl, rec_spath
+        call    C_PRTMSG
+        ld      hl, msg_notfound
+        call    C_PRTMSG
+        ld      hl, cp_ng
+        inc     (hl)
+        jp      rec_restore
+rn_bad:
+        ld      hl, msg_badname
+        call    C_PRTMSG
+        ld      hl, cp_ng
+        inc     (hl)
+        jp      rec_restore
+
+; rec_check_drives: carry (counted) when the walk
+; would be same-drive: FD->FD swap recursion and
+; RAMDISK->itself are both refused.
+rec_check_drives:
+        ld      a, (rec_esrc)
+        ld      hl, cp_dst
+        cp      (hl)
+        jr      nz, rcd_ok
+        or      a
+        jr      z, rcd_swap
+        ld      hl, msg_samedrv
+        jr      rcd_print
+rcd_swap:
+        ld      hl, msg_rec_swap
+rcd_print:
+        call    C_PRTMSG
+        ld      hl, cp_ng
+        inc     (hl)
+        scf
+        ret
+rcd_ok:
+        or      a
+        ret
+
+; rec_dst_base: rec_dpath = the D directory operand,
+; or "/" (root) without one.  An empty operand is
+; the destination cwd and stays empty.
+rec_dst_base:
+        ld      a, (cp_ddir_on)
+        or      a
+        jr      z, rdb_root
+        ld      hl, cp_dstdir
+        ld      de, rec_dpath
+        jp      rec_strcpy
+rdb_root:
+        ld      hl, rec_dpath
+        ld      (hl), '/'
+        inc     hl
+        ld      (hl), 0
+        ret
+
+; rec_dst_ver1: (rec_dv1) = 1 and Z clear when the
+; destination volume is ver.1.
+rec_dst_ver1:
+        ld      a, (cp_dst)
+        call    f2_is_ver1
+        jr      c, rdv_no
+        ld      a, 1
+        ld      (rec_dv1), a
+        or      a                       ; Z clear: ver.1
+        ret
+rdv_no:
+        xor     a
+        ld      (rec_dv1), a            ; Z set: ver.0
+        ret
+
+; rec_ensure_dir: hl = destination path; make the
+; directory when absent (one level; the parent must
+; exist), reuse it when present.  Carry = absent
+; parent / a file of that name / I/O error.
+rec_ensure_dir:
+        ld      a, (hl)
+        or      a
+        ret     z                       ; cwd
+        cp      '/'
+        jr      nz, ed_go
+        inc     hl
+        ld      a, (hl)
+        or      a
+        ret     z                       ; root
+        dec     hl
+ed_go:
+        push    hl
+        ld      a, (cp_dst)
+        call    f2_path
+        pop     hl
+        jr      c, ed_absent
+        ld      a, (F2PB + F2_FLAG)
+        and     2
+        jr      z, ed_bad               ; a file is there
+        or      a
+        ret
+ed_absent:
+        or      a
+        jr      nz, ed_bad              ; A=1: real error
+        ld      a, (cp_dst)
+        ld      (F2PB + F2_DRV), a
+        rst     008h
+        db      057h                    ; FS2_MKDIR
+        ret
+ed_bad:
+        scf
+        ret
+
+; rec_walk: copy the contents of rec_spath into
+; rec_dpath, recursing into subdirectories.
+rec_walk:
+        ld      a, (rec_depth)
+        cp      16
+        jr      c, rw_frame
+        ld      hl, msg_badname         ; too deep
+        call    C_PRTMSG
+        ld      hl, cp_ng
+        inc     (hl)
+        ret
+rw_frame:
+        ; frame: enum index 0, path lengths
+        call    rec_frame_idx
+        xor     a
+        ld      (hl), a
+        inc     hl
+        ld      (hl), a
+        ld      hl, rec_spath
+        call    rec_strlen
+        ld      hl, rec_slen
+        call    rec_frame_byte
+        ld      (hl), a
+        ld      hl, rec_dpath
+        call    rec_strlen
+        ld      hl, rec_dlen
+        call    rec_frame_byte
+        ld      (hl), a
+rw_loop:
+        ; resolve the source directory afresh (the PB
+        ; and SECBUF are clobbered by every entry)
+        ld      hl, rec_spath
+        ld      a, (cp_src)
+        call    f2_resolve_dir
+        jp      c, rw_nodir
+        ld      (rec_head), hl
+        call    f2_pb_clear
+        ld      a, (cp_src)
+        ld      (F2PB + F2_DRV), a
+        ld      hl, (rec_head)
+        ld      (F2PB + F2_DIR), hl
+        ld      hl, SECBUF
+        ld      (F2PB + F2_PTR), hl
+        ld      hl, 1
+        ld      (F2PB + F2_SIZE), hl
+        call    rec_frame_idx
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        ld      (F2PB + F2_START), hl
+        rst     008h
+        db      05ch                    ; FS2_ENUM
+        jp      c, rw_ioerr
+        ld      a, (F2PB + F2_SIZE)
+        or      a
+        ret     z                       ; no more entries
+        ld      hl, (F2PB + F2_START)   ; next index
+        ld      (rec_next), hl
+        call    rec_frame_idx
+        ld      de, (rec_next)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      a, (SECBUF + 16)        ; attr
+        ld      (rec_attr), a
+        ; entry name (16, space padded) -> rec_name
+        ld      hl, SECBUF
+        ld      de, rec_name
+        ld      b, 16
+rw_ncp:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, rw_nend
+        or      a
+        jr      z, rw_nend
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    rw_ncp
+rw_nend:
+        xor     a
+        ld      (de), a
+        ; skip "." / ".." if the enum ever yields them
+        ld      a, (rec_name)
+        cp      '.'
+        jr      nz, rw_entry
+        ld      a, (rec_name + 1)
+        or      a
+        jp      z, rw_loop
+        cp      '.'
+        jr      nz, rw_entry
+        ld      a, (rec_name + 2)
+        or      a
+        jp      z, rw_loop
+rw_entry:
+        ld      a, (rec_attr)
+        and     1
+        jp      nz, rw_dir
+        ; file: copy_one with the current directories
+        ld      hl, rec_spath
+        ld      de, cp_srcdir
+        ld      bc, 48
+        ldir
+        ld      hl, rec_dpath
+        ld      de, cp_dstdir
+        ld      bc, 48
+        ldir
+        ld      a, 1
+        ld      (cp_sdir_on), a
+        ld      (cp_ddir_on), a
+        ld      hl, rec_name
+        call    cp_set_path
+        call    copy_one
+        jp      c, rw_ng
+        ld      hl, cp_ok
+        inc     (hl)
+        jp      rw_loop
+rw_ng:
+        ld      hl, cp_ng
+        inc     (hl)
+        jp      rw_loop
+rw_dir:
+        ld      hl, rec_spath
+        ld      de, rec_name
+        call    rec_join
+        jp      c, rw_dir_bad
+        ld      hl, rec_dpath
+        ld      de, rec_name
+        call    rec_join
+        jp      c, rw_dir_bad
+        ld      a, (rec_dv1)
+        or      a
+        jp      z, rw_dir_skip
+        ld      hl, rec_dpath
+        call    rec_ensure_dir
+        jp      c, rw_dir_nodir
+        call    verb_ok
+        jr      nc, rw_recurse
+        ld      hl, rec_dpath
+        call    C_PRTMSG
+        ld      hl, msg_slash
+        call    C_PRTMSG
+rw_recurse:
+        ld      hl, rec_depth
+        inc     (hl)
+        call    rec_walk
+        ld      hl, rec_depth
+        dec     (hl)
+        call    rec_trunc
+        jp      rw_loop
+rw_dir_skip:
+        ld      hl, rec_spath
+        call    C_PRTMSG
+        ld      hl, msg_rec_skip
+        call    C_PRTMSG
+        jr      rw_dir_ng
+rw_dir_nodir:
+        ld      hl, msg_nodir
+        call    C_PRTMSG
+        jr      rw_dir_ng
+rw_dir_bad:
+        ld      hl, msg_badname
+        call    C_PRTMSG
+rw_dir_ng:
+        ld      hl, cp_ng
+        inc     (hl)
+        call    rec_trunc
+        jp      rw_loop
+rw_nodir:
+        ld      hl, msg_nodir
+        call    C_PRTMSG
+        ld      hl, cp_ng
+        inc     (hl)
+        ret
+rw_ioerr:
+        ld      hl, msg_ioerr
+        call    C_PRTMSG
+        ld      hl, cp_ng
+        inc     (hl)
+        ret
+
+; rec_frame_idx: hl = &rec_idx[rec_depth]
+rec_frame_idx:
+        ld      a, (rec_depth)
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, rec_idx
+        add     hl, de
+        ret
+; rec_frame_byte: hl = base -> hl + rec_depth
+; (A preserved: it carries the length to store)
+rec_frame_byte:
+        push    af
+        ld      a, (rec_depth)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        pop     af
+        ret
+; rec_trunc: cut both paths back to this frame's
+; lengths.
+rec_trunc:
+        ld      hl, rec_slen
+        call    rec_frame_byte
+        ld      a, (hl)
+        ld      e, a
+        ld      d, 0
+        ld      hl, rec_spath
+        add     hl, de
+        ld      (hl), 0
+        ld      hl, rec_dlen
+        call    rec_frame_byte
+        ld      a, (hl)
+        ld      e, a
+        ld      d, 0
+        ld      hl, rec_dpath
+        add     hl, de
+        ld      (hl), 0
+        ret
+; rec_strlen: hl = text -> a = length (hl kept)
+rec_strlen:
+        push    hl
+        ld      b, 0
+rsl_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, rsl_done
+        inc     hl
+        inc     b
+        jr      rsl_lp
+rsl_done:
+        ld      a, b
+        pop     hl
+        ret
+; rec_strcpy: hl -> de, at most 47 chars + NUL.
+; Carry = too long.
+rec_strcpy:
+        ld      b, 47
+rscp_lp:
+        ld      a, (hl)
+        ld      (de), a
+        or      a
+        ret     z
+        inc     hl
+        inc     de
+        djnz    rscp_lp
+        ld      a, (hl)
+        or      a
+        ret     z
+        scf
+        ret
+; rec_join: hl = path buffer (48), de = component;
+; append with a separator unless the path is empty
+; or already ends with one.  Carry = over 47 chars
+; (the buffer is left for the caller to truncate).
+rec_join:
+        ld      (rj_name), de
+        ld      b, 0
+rj_scan:
+        ld      a, (hl)
+        or      a
+        jr      z, rj_sep
+        inc     hl
+        inc     b
+        jr      rj_scan
+rj_sep:
+        ld      a, b
+        or      a
+        jr      z, rj_app                ; empty: cwd form
+        dec     hl
+        ld      a, (hl)
+        inc     hl
+        cp      '/'
+        jr      z, rj_app
+        cp      05ch
+        jr      z, rj_app
+        ld      a, b
+        cp      47
+        jr      nc, rj_bad
+        ld      a, '/'
+        ld      (hl), a
+        inc     hl
+        inc     b
+rj_app:
+        ld      de, (rj_name)
+rj_aloop:
+        ld      a, (de)
+        or      a
+        jr      z, rj_done
+        ld      c, a
+        ld      a, b
+        cp      47
+        jr      nc, rj_bad
+        ld      a, c
+        ld      (hl), a
+        inc     hl
+        inc     de
+        inc     b
+        jr      rj_aloop
+rj_done:
+        xor     a
+        ld      (hl), a
+        or      a
+        ret
+rj_bad:
+        scf
+        ret
+; rec_strip_slash: drop one trailing separator from
+; rec_spath unless it is the root itself.
+rec_strip_slash:
+        ld      hl, rec_spath
+        call    rec_strlen
+        cp      2
+        ret     c
+        ld      e, a
+        ld      d, 0
+        ld      hl, rec_spath
+        add     hl, de
+        dec     hl
+        ld      a, (hl)
+        cp      '/'
+        jr      z, rss_cut
+        cp      05ch
+        ret     nz
+rss_cut:
+        ld      (hl), 0
+        ret
+; rec_basename: final component of rec_spath ->
+; rec_name.  Carry = contents form (empty / "." /
+; ".."), no component to append.
+rec_basename:
+        ld      hl, rec_spath
+        ld      de, rec_spath           ; component start
+rb_scan:
+        ld      a, (hl)
+        or      a
+        jr      z, rb_have
+        cp      '/'
+        jr      z, rb_sep
+        cp      05ch
+        jr      nz, rb_next
+rb_sep:
+        inc     hl
+        ld      d, h
+        ld      e, l
+        jr      rb_scan
+rb_next:
+        inc     hl
+        jr      rb_scan
+rb_have:
+        ex      de, hl                  ; hl = component
+        ld      a, (hl)
+        or      a
+        jr      z, rb_contents
+        cp      '.'
+        jr      nz, rb_copy
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      z, rb_contents
+        cp      '.'
+        jr      nz, rb_copy2
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      z, rb_contents
+        dec     hl
+rb_copy2:
+        dec     hl
+rb_copy:
+        ld      de, rec_name
+        ld      b, 16
+rb_clp:
+        ld      a, (hl)
+        ld      (de), a
+        or      a
+        jr      z, rb_ok
+        inc     hl
+        inc     de
+        djnz    rb_clp
+        ld      a, (hl)
+        or      a
+        jr      nz, rb_contents          ; over 16: let the
+        xor     a                       ; ensure/path fail
+        ld      (de), a                 ; via contents? no:
+rb_ok:
+        or      a
+        ret
+rb_contents:
+        scf
+        ret
+; rec_save / rec_restore: the operand state the walk
+; overwrites (cp_src and the S/D directories).
+rec_save:
+        ld      a, (cp_src)
+        ld      (rec_osrc), a
+        ld      a, (cp_sdir_on)
+        ld      (rec_osdir_on), a
+        ld      a, (cp_ddir_on)
+        ld      (rec_oddir_on), a
+        ld      hl, cp_srcdir
+        ld      de, rec_osdir
+        ld      bc, 48
+        ldir
+        ld      hl, cp_dstdir
+        ld      de, rec_oddir
+        ld      bc, 48
+        ldir
+        ret
+rec_restore:
+        ld      a, (rec_osrc)
+        ld      (cp_src), a
+        ld      a, (rec_osdir_on)
+        ld      (cp_sdir_on), a
+        ld      a, (rec_oddir_on)
+        ld      (cp_ddir_on), a
+        ld      hl, rec_osdir
+        ld      de, cp_srcdir
+        ld      bc, 48
+        ldir
+        ld      hl, rec_oddir
+        ld      de, cp_dstdir
+        ld      bc, 48
+        ldir
+        ret
+
+rec_esrc:       db      0
+rec_dv1:        db      0
+rec_depth:      db      0
+rec_attr:       db      0
+rec_osrc:       db      0
+rec_osdir_on:   db      0
+rec_oddir_on:   db      0
+rec_head:       dw      0
+rec_next:       dw      0
+rj_name:        dw      0
+rec_idx:        ds      32
+rec_slen:       ds      16
+rec_dlen:       ds      16
+rec_name:       ds      17
+rec_spath:      ds      48
+rec_dpath:      ds      48
+rec_osdir:      ds      48
+rec_oddir:      ds      48
+
 cv_sv1:      db      0
 cv_dv1:      db      0
 cp_badname:     db      0
@@ -2393,15 +3191,19 @@ pd_out:
 
 msg_verb_short: db      "-v", 0
 msg_verb_long:  db      "--verbose", 0
+msg_rec_long:   db      "--recursive", 0
+msg_rec_swap:   db      "RECURSIVE SWAP COPY: USE RAMDISK", 13, 10, 0
+msg_rec_skip:   db      " DIR SKIPPED (DEST NOT VER.1)", 13, 10, 0
+msg_slash:      db      "/", 13, 10, 0
 msg_banner:     db      "COPY - FILE / DISK COPY", 13, 10, 0
-msg_usage:      db      "G 4000 [-v] S D NAME...|*", 13, 10
+msg_usage:      db      "G 4000 [-v] [-r] S D NAME...|*", 13, 10
                 db      "  S/D: 0=FD 1=RAMDISK OR FD0:/DIR RD0:/DIR", 13, 10
                 db      "G 4000 [-v] d [Y]  (WHOLE FD COPY)", 13, 10
                 db      "G 4000 [-v] FD0: RD0: [Y]  (WHOLE VOLUME)", 13, 10, 0
 msg_modeq:      db      "MODE (F=FILE, D=DISK)? ", 0
 msg_srcq:       db      "SOURCE (0/1 OR FD0:/DIR)? ", 0
 msg_dstq:       db      "DEST (0/1 OR RD0:/DIR)? ", 0
-msg_fileq:      db      "FILE? (* = ALL, EMPTY = QUIT) ", 0
+msg_fileq:      db      "FILE? (* = ALL, -r DIR, EMPTY = QUIT) ", 0
 msg_ins_src:    db      "INSERT SOURCE DISK, PRESS ENTER", 13, 10, 0
 msg_ins_dst:    db      "INSERT TARGET DISK, PRESS ENTER", 13, 10, 0
 msg_copied:     db      "COPIED", 13, 10, 0
@@ -2428,6 +3230,7 @@ msg_incomplete: db      "TARGET INCOMPLETE", 13, 10, 0
 
 cp_on:          db      0
 cp_verb:        db      0
+cp_rec:         db      0
 cp_base:        db      0
 cp_src:         db      0
 cp_dst:         db      0
