@@ -330,6 +330,37 @@ def main():
         "        ld      (gc_root_len), hl\n"
         "        ld      a, T_SYM\n")
 
+    # 1c. intern must not leave the returned symbol in
+    # tmp_sym: tmp_sym sits in the GC root scan, so a
+    # stale copy would retain the most recently interned
+    # symbol past the symtab pressure valve (2026-12-19).
+    # Both exits (found / newly made, the latter shared
+    # with intern_nocopy) clear it; no caller reads
+    # tmp_sym after intern returns.
+    for old, new in [
+            ("int_found:\n"
+             "        pop     hl                      ; discard walk cursor\n"
+             "        ld      hl, (tmp_sym)\n"
+             "        ret\n",
+             "int_found:\n"
+             "        pop     hl                      ; discard walk cursor\n"
+             "        ld      de, (tmp_sym)\n"
+             "        ld      hl, 0\n"
+             "        ld      (tmp_sym), hl\n"
+             "        ex      de, hl\n"
+             "        ret\n"),
+            ("        ld      (symtab), hl\n"
+             "        ld      hl, (tmp_sym)\n"
+             "        ret\n",
+             "        ld      (symtab), hl\n"
+             "        ld      de, (tmp_sym)\n"
+             "        ld      hl, 0\n"
+             "        ld      (tmp_sym), hl\n"
+             "        ex      de, hl\n"
+             "        ret\n")]:
+        assert text.count(old) == 1, old[:30]
+        text = text.replace(old, new)
+
     # 2. val_type: T_SEG -> class 9 (range start T_BYTE
     # drops to T_SEG; class = type + 4 covers both)
     old = """        cp      T_PRIM
@@ -391,14 +422,40 @@ def main():
                     for e in EXTRA)
     text = text.replace(anchor, anchor + names)
 
-    # 5. GC conservative-scan bounds around the core
-    # globals block (cur_x .. init_sym).  The numtower
+    # 5. GC root-scan bounds over the value-bearing core
+    # globals only, in two word-aligned segments:
+    # gc_glob_start..gc_glob_mid (genv + the special-form
+    # symbols) and gc_glob_b..gc_glob_end (the evaluator /
+    # primitive temporaries, plus the module registry
+    # appended at 8e).  Everything between and before --
+    # the arena bump pointers, symtab (weak: the pressure
+    # valve), the reader pointers, tokbuf/linebuf/ftab and
+    # the other text buffers, numbuf and the div_* cells --
+    # is NOT scanned: byte-stepping over buffers and
+    # pointers was retaining dead objects by accident
+    # (2026-12-19).  The scan is word-step, so the 1-byte
+    # fields inside the second segment are padded to 2
+    # bytes to keep every value slot word-aligned to the
+    # segment start.  gc_trans_end marks the end of the
+    # transient part of the second segment (before the
+    # module registry): the REPL clears it at every
+    # top-level boundary so a finished form's graph is
+    # not retained by stale temporaries.  The numtower
     # include sits after init_sym; its work area is NOT
     # scanned (scanning its code would retain garbage), so
     # numtower must root live values on the stack or in
     # core globals across allocations.
-    assert text.count("\ncur_x:") == 1
-    text = text.replace("\ncur_x:", "\ngc_glob_start:\ncur_x:")
+    for anchor, label in [("\ngenv:", "gc_glob_start"),
+                          ("\nrd_ptr:", "gc_glob_mid"),
+                          ("\ntmp_car:", "gc_glob_b")]:
+        assert text.count(anchor) == 1, anchor
+        text = text.replace(anchor, "\n" + label + ":" + anchor)
+    for pad in ("lt_pair", "eqv_t", "ts_i", "bs_byt",
+                "init_i"):
+        old = "%s:%sds      1\n" % (pad, " " * (15 - len(pad)))
+        assert text.count(old) == 1, pad
+        text = text.replace(old, old.replace("ds      1",
+                                             "ds      2"))
     # 6. numeric tower evicted to segment-backed overlays:
     # the generated core carries no numtower body; the
     # packaging stubs (build/tscm-ovl-stubs.inc) provide
@@ -409,7 +466,7 @@ def main():
 
     tail = "init_sym:       ds      2\n"
     assert text.count(tail) == 1
-    text = text.replace(tail, tail + "gc_glob_end:\n")
+    text = text.replace(tail, tail + "gc_trans_end:\n")
 
 
     # 7. intern without copying the name into the string
@@ -666,8 +723,9 @@ bg_new:
     # 8e. module globals inside the GC conservative-scan
     # block (mod_reg is the registry root; mod_root roots
     # the module file text while it is evaluated)
-    sub1("init_sym:       ds      2\ngc_glob_end:\n",
+    sub1("init_sym:       ds      2\ngc_trans_end:\n",
          "init_sym:       ds      2\n"
+         "gc_trans_end:\n"
          "mod_reg:        ds      2\n"
          "mod_root:       ds      2\n"
          "mod_a:          ds      2\n"

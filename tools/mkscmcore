@@ -545,10 +545,22 @@ pa_conv:
     # fill an object pointing at arena bytes; a collection
     # inside obj_new must not sweep those bytes before the
     # object references them -- mktscm.py shape), the
-    # scheme_init reset hook, and the conservative-scan
-    # bounds around the surviving core globals
-    # (save_sp .. init_sym; the standalone-only globals
-    # before save_sp are dead-stripped below).
+    # scheme_init reset hook, and the GC root-scan bounds
+    # over the value-bearing core globals only, in two
+    # word-aligned segments (2026-12-19, mktscm shape):
+    # gc_glob_start..gc_glob_mid (genv + special-form
+    # symbols) and gc_glob_b..gc_glob_end (evaluator /
+    # primitive temporaries; the whole segment is
+    # transient here, so gc_trans_end == gc_glob_end and
+    # gate_clrdesc clears it at every gate entry).  The
+    # arena bump pointers, symtab (weak), reader pointers,
+    # tokbuf/numbuf and div_* cells sit outside both
+    # segments: scanning them retained dead objects by
+    # accident.  tmp_neg is padded to 2 bytes so every
+    # value slot in the second segment stays word-aligned
+    # to its start for the word-step scan (the other
+    # 1-byte fields there are dead-stripped or aliased
+    # into numbuf below).
     text = replace_block(text, "mk_cons:", "; obj_new:",
                          MK_CONS + "\n")
     text = replace_block(text, "obj_new:", "; str_alloc:",
@@ -577,9 +589,15 @@ pa_conv:
              "        ld      (symtab), hl\n"
              "        ld      (genv), hl\n"
              "        call    gc_reset_state\n"),
-            ("\nsave_sp:", "\ngc_glob_start:\nsave_sp:"),
+            ("\ngenv:", "\ngc_glob_start:\ngenv:"),
+            ("\nrd_ptr:", "\ngc_glob_mid:\nrd_ptr:"),
+            ("\ntmp_car:", "\ngc_glob_b:\ntmp_car:"),
+            ("tmp_neg:        ds      1\n",
+             "tmp_neg:        ds      2\n"),
             ("init_sym:       ds      2\n",
-             "init_sym:       ds      2\ngc_glob_end:\n")]:
+             "init_sym:       ds      2\n"
+             "gc_trans_end:\n"
+             "gc_glob_end:\n")]:
         assert text.count(old) == 1, "151 patch missed: %r" % old[:40]
         text = text.replace(old, new)
     # SCMCORE v2 frame funding (point 7): symbol table
@@ -772,7 +790,7 @@ lk_both:
         ret     nz
         ld      hl, (genv)
         ld      (lk_cur), hl
-        jp      lk_scan
+        jr      lk_scan
 """)
     # Roadmap 151 funding: size-golf rewrites of the
     # generated copy only (the collector + bitmap must fit
@@ -1400,7 +1418,13 @@ scheme_init:
             ("        inc     hl\n"
              "        inc     hl\n"
              "        call    ldw_hl\n",
-             "        call    inc2_ldw\n", 5)]:
+             "        call    inc2_ldw\n", 5),
+            # opa_next (gate wrapper) funds the 2026-12-19
+            # GC root-scan narrowing inside the image cap.
+            ("        call    pa_arg1\n"
+             "        ld      (op_a), hl\n"
+             "        call    pa_next\n",
+             "        call    opa_next\n", 7)]:
         got = text.count(old)
         assert got == want, "v2 outline %r: %d != %d" % (
             new.strip(), got, want)
@@ -1410,9 +1434,12 @@ scheme_init:
     # (string-append) and pk_addr (poke/peek) are never
     # live while numbuf (print_int / number->string)
     # is, and none of them is live across a nested call
-    # that uses numbuf, so they share its 8 bytes.  The
-    # aliases sit inside the GC globals scan range via
-    # numbuf itself, exactly as the ds cells did.
+    # that uses numbuf, so they share its 8 bytes.  None
+    # of the aliased cells holds a Scheme value
+    # across an allocation (lengths, raw ints, text
+    # pointers, the embedded-unused init_sym), so numbuf
+    # sitting outside the GC root-scan segments (above)
+    # is safe for them.
     for old, new in [
             ("init_np:        ds      2",
              "init_np         equ     numbuf"),

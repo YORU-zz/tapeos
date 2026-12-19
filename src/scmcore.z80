@@ -84,10 +84,15 @@
 ; gate calls for the whole program run.  gate_mark /
 ; gate_release (v3) keep working as the explicit checkpoint
 ; for streaming work; see below.  Roots are per context:
-; genv, symtab, the checkpoint heads, the core globals and
-; gate work area (conservative word scans), the private
-; stack (conservative), and freshly allocated string
-; bytes.  The other context is never scanned: a value must
+; genv, the checkpoint heads, the two value-bearing core
+; globals segments and the gate work area (word-step
+; scans; buffers, pointers, symtab and numbuf/div_* are
+; never scanned), the private stack (conservative,
+; word-step), and freshly allocated string bytes.  The
+; transient temporaries segment is cleared at every gate
+; entry, so a finished call's graph is not retained by
+; stale temporaries (2026-12-19).  The other context is
+; never scanned: a value must
 ; not be held across a context switch (it would be swept
 ; as garbage in its own partition and the other partition
 ; has no reference to it).
@@ -433,15 +438,48 @@ gate_fail:                              ; A = gate error code
         ld      (gate_err), a
         jr      gate_epierr
 
+; gate_begin: the shared entry prologue (roadmap 249
+; funding outline): clear the error byte and descriptor,
+; then switch to the private stack.  Called as
+; "call gate_begin" with the gate body following; the
+; jp into gate_prolog makes it pop that body's address
+; as its return-into-the-gate, exactly as a direct
+; call gate_prolog did.
+gate_begin:
+        call    gate_clrerr
+        jr      gate_prolog
+; gate_clrerr: clear error byte + descriptor/arglist.
+gate_clrerr:
+        xor     a
+        ld      (gate_err), a
+        jr      gate_clrdesc
+
 ; gate_clrdesc: clear the result descriptor, the
 ; get-argv reference and the fresh-string GC root
-; (host side of the prologue; clobbers HL).  The GC
-; root must not survive a gate entry: it points into
-; the current context's string arena, and marking it
-; under the other context would write mark bits far
-; outside that context's bitmap (roadmap 249 found
-; this corrupting a primitive name in the image).
+; (host side of the prologue; clobbers HL/DE/BC -- every
+; entry saves its arguments in the gate work area
+; first).  The GC root must not survive a gate entry:
+; it points into the current context's string arena,
+; and marking it under the other context would write
+; mark bits far outside that context's bitmap (roadmap
+; 249 found this corrupting a primitive name in the
+; image).  The transient GC root segment (evaluator /
+; primitive temporaries, gc_glob_b..gc_trans_end) is
+; cleared here too: no gate entry runs inside an
+; evaluation (re-entry is forbidden), so the previous
+; call's temporaries are dead, and clearing them keeps
+; a finished form's graph -- and, across a context
+; switch, the outgoing context's values -- from being
+; retained or marked by accident (2026-12-19).  This
+; also makes gate_gc collect exactly what genv, the
+; checkpoint and the (separately cleared) gate result
+; slots do not reach.
 gate_clrdesc:
+        ld      hl, gc_glob_b
+        ld      de, gc_glob_b + 1
+        ld      bc, gc_trans_end - gc_glob_b - 1
+        ld      (hl), 0
+        ldir
         ld      hl, 0
         ld      (gate_res_addr), hl
         ld      (gate_res_len), hl
@@ -485,7 +523,7 @@ inc2_ldw:
 ; epok0: gate success return with HL = 0.
 epok0:
         ld      hl, 0
-        jp      gate_epok
+        jr      gate_epok
 ; cmp_hl_de: flags of hl - de, hl preserved
 ; (v2 golf outline; the generated core uses it too).
 cmp_hl_de:
@@ -495,21 +533,14 @@ cmp_hl_de:
         pop     hl
         ret
 
-; gate_begin: the shared entry prologue (roadmap 249
-; funding outline): clear the error byte and descriptor,
-; then switch to the private stack.  Called as
-; "call gate_begin" with the gate body following; the
-; jp into gate_prolog makes it pop that body's address
-; as its return-into-the-gate, exactly as a direct
-; call gate_prolog did.
-gate_begin:
-        call    gate_clrerr
-        jr      gate_prolog
-; gate_clrerr: clear error byte + descriptor/arglist.
-gate_clrerr:
-        xor     a
-        ld      (gate_err), a
-        jr      gate_clrdesc
+
+; opa_next: first argument into (op_a), second into HL
+; (golf outline, 2026-12-19; the generated core's five
+; pa_arg1/op_a/pa_next sites call this).
+opa_next:
+        call    pa_arg1
+        ld      (op_a), hl
+        jp      pa_next
 
 ; ---- gate_module (v8, SCMCORE v2) ----
 ; HL = descriptor {db "S2", db 1, dw dispatch, dw init}.
@@ -1947,9 +1978,9 @@ gcc_clr:
         ; next at value+4, generator point 7) is weak:
         ; only the checkpoint chain is marked here, and
         ; gc_prune_syms unlinks the rest after the scans.
-        ; (The symtab head word itself sits in the scanned
-        ; globals, so the newest symbol is conservatively
-        ; retained for one cycle, as tmp_sym is in TSCM.)
+        ; The symtab head slot sits outside the root-scan
+        ; segments, so even the newest symbol is not
+        ; retained by the scan (2026-12-19).
         ld      hl, (genv)
         call    gc_mark
         ld      a, (ck_valid)
@@ -1975,12 +2006,20 @@ gcc_nock:
         ld      (gc_blen), hl
         ld      hl, (gc_root_addr)
         call    gm_b_l
-        ; conservative scans: core globals, gate work
-        ; area, private stack (current SP .. top).  The
-        ; free lists, bounds, bitmap and context slots are
-        ; outside both scan ranges by layout: scanning a
-        ; free-list head would mark the whole free chain.
+        ; root scans: the two value-bearing core globals
+        ; segments (genv + special-form symbols, then the
+        ; temporaries; generator bounds), the gate work
+        ; area, and the private stack (current SP .. top).
+        ; Buffers, reader/arena pointers, symtab and
+        ; numbuf/div_* are outside both segments and are
+        ; never scanned; the free lists, bounds, bitmap
+        ; and context slots are likewise outside by
+        ; layout: scanning a free-list head would mark
+        ; the whole free chain (2026-12-19).
         ld      hl, gc_glob_start
+        ld      de, gc_glob_mid
+        call    gc_scan
+        ld      hl, gc_glob_b
         ld      de, gc_glob_end
         call    gc_scan
         ld      hl, gate_scan_start
@@ -2153,6 +2192,15 @@ gcp_next:
 
 ; gc_scan: hl = start, de = end; mark every word that
 ; looks like a heap value of the current context.
+; Word step: every scan range (the two globals
+; segments, the gate work area, the stack) holds word
+; slots aligned to its start -- the generator pads the
+; temporaries segment's 1-byte fields, the gate area's
+; byte blocks are even-sized before its word slots,
+; and pushes are word-sized -- so a byte step would
+; only invent shifted candidates across slot
+; boundaries and retain dead objects by accident
+; (2026-12-19).
 gc_scan:
         ld      (gc_scan_end), de
 gcs_l:
@@ -2164,15 +2212,16 @@ gcs_l:
         ex      de, hl
         call    gc_mark_maybe
         pop     hl
-        inc     hl                      ; byte step: core
-        jr      gcs_l                   ; globals are not
-                                        ; all word-aligned
-                                        ; to the scan start
-                                        ; (1-byte fields),
-                                        ; a word step would
-                                        ; split live roots
+        inc     hl
+        inc     hl
+        jr      gcs_l
 
-; gc_mark_maybe: hl = candidate word (conservative root)
+; gc_mark_maybe: hl = candidate word (conservative
+; root).  A candidate must be exactly shaped like a
+; value (alignment + arena range below, and for
+; objects a live type byte 1..13: a swept atom's type
+; is 0, so a stale word cannot resurrect it or
+; traverse its free-list link).
 gc_mark_maybe:
         bit     0, l
         ret     nz                      ; fixnum
@@ -2208,6 +2257,10 @@ gmm_obj:
         ld      de, (atom_ptr)
         call    cmp_hl_de
         jr      nc, gmm_no
+        ld      a, (hl)                 ; type byte at base
+        dec     a
+        cp      13
+        ret     nc                      ; dead / not an object
         inc     hl
         inc     hl
         jr      gc_mark

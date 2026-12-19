@@ -314,56 +314,72 @@ tscm_noarg:
         ld      (auto_print), a
         call    autoload
         IF      SHVARIANT_F
-        jp      c, tscm_noshbody
-        jp      tscm_exit
-        ds      32                      ; layout pad: TSCM/TSCMSH
+        jr      c, tscm_noshbody
+        jr      tscm_exit
+        ds      31                      ; layout pad: TSCM/TSCMSH
                                         ; share .TSCMOVL modules,
                                         ; resident symbols must
                                         ; sit at identical addresses
 tscm_noshbody:
         ld      hl, msg_noshbody
         call    con_puts
-        jp      tscm_exit
+        jr      tscm_exit
         ELSE
         ld      hl, (tscm_arg0)
         ld      a, h
         or      l
-        jp      z, tscm_repl
+        jr      z, tscm_repl
         xor     a
         ld      (auto_print), a         ; script values silent
         inc     a
         ld      (tscm_script_mode), a
         ld      hl, (tscm_arg0)
         call    autoload
-        jp      nc, tscm_exit
+        jr      nc, tscm_exit
         ; foreign-format script fallback (116)
         ld      hl, (tscm_arg0)
         call    file_load_script
-        jp      c, tscm_argfail
+        jr      c, tscm_argfail
         ld      hl, SCRBUF
         ld      de, (tscm_filelen)
         call    auto_eval
-        jp      tscm_exit
+        jr      tscm_exit
         ENDIF
 tscm_argfail:
         ld      hl, msg_nofile
         call    con_puts
-        jp      tscm_exit
+        jr      tscm_exit
 
 tscm_repl:
         ld      hl, msg_banner
         call    con_puts
 tscm_repl_l:
+        ; top-level boundary: clear the transient GC root
+        ; segment (evaluator/primitive temporaries) and the
+        ; stale packaging value slots, so the previous
+        ; form's graph is not retained by accident into the
+        ; next collection (2026-12-19).  err_land reports
+        ; (lk_sym included) before landing here.
+        ld      hl, gc_glob_b
+        ld      de, gc_glob_b + 1
+        ld      bc, gc_trans_end - gc_glob_b - 1
+        ld      (hl), 0
+        ldir
+        ld      hl, 0
+        ld      (ai_list), hl
+        ld      (guard_fn), hl
+        ld      (dl_list), hl
+        ld      (mod_root), hl
         ld      hl, msg_prompt
         call    con_puts
         call    getline                 ; a = length
         or      a
-        jp      z, tscm_exit            ; empty line: return
+        jr      z, tscm_exit            ; empty line: return
         ld      e, a
         ld      d, 0
         ld      hl, linebuf
         call    run_source_print
-        jp      tscm_repl_l
+        jr      tscm_repl_l
 
 tscm_exit:
         call    st_close_writer         ; commit any writer
@@ -389,7 +405,7 @@ autoload:
         call    file_begin
         ret     c
         call    fs_is_ver1              ; carry = ver.1
-        jp      c, autoload_v1
+        jr      c, autoload_v1
         call    find_entry
         ret     c
         ld      de, 10
@@ -415,7 +431,7 @@ autoload_have:
         ld      de, 513
         or      a
         sbc     hl, de
-        jp      nc, autoload_big
+        jr      nc, autoload_big
         ld      hl, SCRBUF
         ld      (tscm_fdest), hl
         ld      hl, SCRPSIZE
@@ -424,9 +440,9 @@ autoload_have:
         cp      3
         jr      z, autoload_v1_rd       ; ver.1: direct read
         call    find_entry
-        jp      c, autoload_fail
+        jr      c, autoload_fail
         call    file_read_data
-        jp      c, autoload_fail
+        jr      c, autoload_fail
         jr      autoload_eval
 autoload_v1_rd:
         ld      hl, (exec_start)
@@ -434,12 +450,12 @@ autoload_v1_rd:
         ld      hl, (exec_size)
         ld      (tscm_filelen), hl
         call    file_read_sectors
-        jp      c, autoload_fail
+        jr      c, autoload_fail
 autoload_eval:
         ld      hl, SCRBUF
         ld      de, (tscm_filelen)
         call    auto_eval
-        jp      autoload_ok
+        jr      autoload_ok
 ; autoload_v1: script file in the root of an FS1 ver.1
 ; volume (FILER.SCM copied there, for one): FIND via
 ; the FSMOD service (RST 08H 53h) fills PB start/size;
@@ -465,7 +481,7 @@ al_v1_pad:
         ld      hl, (FSMPB + 28)        ; size high half
         ld      a, h
         or      l
-        jp      nz, autoload_fail       ; > 64KB script
+        jr      nz, autoload_fail       ; > 64KB script
         ld      hl, (FSMPB + 22)
         ld      (exec_start), hl
         ld      hl, (FSMPB + 26)
@@ -492,16 +508,16 @@ autoload_big:
         ld      de, 16385
         or      a
         sbc     hl, de
-        jp      nc, autoload_fail
+        jr      nc, autoload_fail
         call    emm_present
-        jp      c, autoload_fail
+        jr      c, autoload_fail
         call    C_EPADR
-        jp      c, autoload_fail
+        jr      c, autoload_fail
         ld      (cfio_eptab), hl
         ld      hl, exec_key
         ld      a, 4
         call    ep_call
-        jp      c, autoload_fail
+        jr      c, autoload_fail
         ld      (exec_slot), a
         inc     a
         ld      hl, 5
@@ -539,16 +555,16 @@ autoload_big:
 autoload_stage:
         ld      a, (exec_sec)
         or      a
-        jp      z, autoload_stream
+        jr      z, autoload_stream
         dec     a
         ld      (exec_sec), a
         ld      de, (exec_rec)
         ld      hl, tscm_loadbuf
         ld      a, (fs_drv)
         or      a
-        jp      nz, autoload_rd
+        jr      nz, autoload_rd
         call    C_DREAD
-        jp      autoload_rdchk
+        jr      autoload_rdchk
 autoload_rd:
         call    C_RREAD
 autoload_rdchk:
@@ -564,7 +580,7 @@ autoload_rdchk:
         ld      hl, (exec_rec)
         inc     hl
         ld      (exec_rec), hl
-        jp      autoload_stage
+        jr      autoload_stage
 autoload_stream:
         ld      hl, 0
         ld      (auto_off), hl
@@ -582,7 +598,7 @@ autoload_fill:
         ld      de, (auto_rem)
         or      a
         sbc     hl, de
-        jp      c, autoload_have_take   ; want < rem
+        jr      c, autoload_have_take   ; want < rem
         ld      hl, (auto_rem)
         ld      (auto_take), hl
 autoload_have_take:
@@ -591,7 +607,7 @@ autoload_take:
         ld      (auto_take), hl
         ld      a, h
         or      l
-        jp      z, autoload_evalall
+        jr      z, autoload_evalall
         ld      hl, SCRBUF
         ld      de, (auto_have)
         add     hl, de
@@ -614,11 +630,11 @@ autoload_take:
         ld      hl, (auto_rem)
         ld      a, h
         or      l
-        jp      z, autoload_evalall
+        jr      z, autoload_evalall
         call    auto_scan               ; hl = cut or 0
         ld      a, h
         or      l
-        jp      z, autoload_bigfail
+        jr      z, autoload_bigfail
         ld      (auto_cut), hl
         call    auto_user
         ld      hl, SCRBUF
@@ -711,61 +727,61 @@ auto_scan_l:
         ld      b, a
         ld      a, (auto_state)
         cp      1
-        jp      z, auto_in_str
+        jr      z, auto_in_str
         cp      2
-        jp      z, auto_in_com
+        jr      z, auto_in_com
         ld      a, b
         cp      '"'
-        jp      z, auto_to_str
+        jr      z, auto_to_str
         cp      ';'
-        jp      z, auto_to_com
+        jr      z, auto_to_com
         cp      '('
-        jp      z, auto_open
+        jr      z, auto_open
         cp      ')'
-        jp      z, auto_close
+        jr      z, auto_close
         cp      ' '
-        jp      z, auto_maybe
+        jr      z, auto_maybe
         cp      10
-        jp      z, auto_maybe
+        jr      z, auto_maybe
         cp      13
-        jp      z, auto_maybe
+        jr      z, auto_maybe
         cp      9
-        jp      z, auto_maybe
-        jp      auto_scan_l
+        jr      z, auto_maybe
+        jr      auto_scan_l
 auto_to_str:
         ld      a, 1
         ld      (auto_state), a
-        jp      auto_scan_l
+        jr      auto_scan_l
 auto_to_com:
         ld      a, 2
         ld      (auto_state), a
-        jp      auto_scan_l
+        jr      auto_scan_l
 auto_in_str:
         ld      a, b
         cp      '"'
-        jp      nz, auto_scan_l
+        jr      nz, auto_scan_l
         xor     a
         ld      (auto_state), a
-        jp      auto_scan_l
+        jr      auto_scan_l
 auto_in_com:
         ld      a, b
         cp      10
-        jp      nz, auto_scan_l
+        jr      nz, auto_scan_l
         xor     a
         ld      (auto_state), a
-        jp      auto_maybe
+        jr      auto_maybe
 auto_open:
         ld      a, (auto_depth)
         inc     a
         ld      (auto_depth), a
-        jp      auto_scan_l
+        jr      auto_scan_l
 auto_close:
         ld      a, (auto_depth)
         or      a
-        jp      z, auto_scan_l
+        jr      z, auto_scan_l
         dec     a
         ld      (auto_depth), a
-        jp      auto_scan_l
+        jr      auto_scan_l
 auto_maybe:
         ld      a, (auto_depth)
         or      a
@@ -828,7 +844,7 @@ err_land_report:
         ld      a, (err_code)
         add     a, '0'
         cp      '9' + 1
-        jp      c, el_dig
+        jr      c, el_dig
         add     a, 'A' - '9' - 1
 el_dig:
         call    con_putc
@@ -892,7 +908,7 @@ rsp_l:
         ld      a, 1
         call    print_val
         call    con_crlf
-        jp      rsp_l
+        jr      rsp_l
 
 ; ===============================================================
 ; console through IOCS (the shell owns the screen)
@@ -903,9 +919,9 @@ con_putc:
         push    de
         push    bc
         cp      10
-        jp      z, cpc_cr
+        jr      z, cpc_cr
         call    C_CONOUT
-        jp      cpc_done
+        jr      cpc_done
 cpc_cr:
         ld      a, 13
         call    C_CONOUT
@@ -924,10 +940,10 @@ con_puts:
         push    hl
         call    con_putc
         pop     hl
-        jp      con_puts
+        jr      con_puts
 con_crlf:
         ld      a, 10
-        jp      con_putc
+        jr      con_putc
 clrscr:
         jp      C_CLRSCR
 kb_getkey:
@@ -1155,7 +1171,7 @@ fls_go:
         ld      hl, SCRBUF
         ld      de, CFIO_STAGE
         ld      bc, (cfio_len)
-        jp      emm_read
+        jr      emm_read
 
 ; ===============================================================
 ; foreign-format file layer (roadmap 116)
@@ -1287,7 +1303,7 @@ cfio_init:
         ld      (cfio_svc), a
         pop     af
         call    ep_call_a
-        jp      c, cfi_uend
+        jr      c, cfi_uend
         ld      (cfio_head), hl
         ; base = head*4096 + 16 (24-bit)
         ld      a, h
@@ -1319,17 +1335,17 @@ cfio_init:
         ; find CFIO on the current drive (native layer)
         ld      hl, cfio_fname
         call    parse_name
-        jp      c, cfi_free
+        jr      c, cfi_free
         call    file_begin
-        jp      c, cfi_free
+        jr      c, cfi_free
         ld      hl, 09000h
         ld      (tscm_fdest), hl
         ld      hl, 02e00h
         ld      (tscm_fcap), hl
         call    find_root_res
-        jp      c, cfi_free
+        jr      c, cfi_free
         call    file_read_sectors
-        jp      c, cfi_free
+        jr      c, cfi_free
         ld      hl, (09000h)
         ld      a, l
         cp      'C'
@@ -1339,7 +1355,7 @@ cfio_init:
         jr      nz, cfi_free
         ld      a, (09002h)
         cp      2
-        jp      c, cfi_free              ; need cf_detect
+        jr      c, cfi_free              ; need cf_detect
         ld      hl, 09000h
         ld      de, 0
         ld      bc, 02e00h
@@ -1365,7 +1381,7 @@ cfi_uend:
         ld      a, 5                    ; user end
         ld      (cfio_svc), a
         pop     af
-        jp      ep_call_a
+        jr      ep_call_a
 
 ; ep_call_a: like ep_call but the service index is in
 ; (cfio_svc) and A carries the service argument.
@@ -1402,7 +1418,7 @@ cfio_fini:
         ret     z
         xor     a
         ld      (cfio_ready), a
-        jp      cfi_free
+        jr      cfi_free
 
 
 ; emm_present: carry clear if EMM answers.  Cached.
@@ -1411,7 +1427,7 @@ emm_present:
         cp      1
         ret     z                       ; known present
         cp      2
-        jp      z, emp_none
+        jr      z, emp_none
         ; probe byte 0: save, pattern, restore
         ld      bc, 00d00h
         xor     a
@@ -1443,7 +1459,7 @@ emm_present:
         inc     c
         in      a, (c)
         cp      0a5h
-        jp      nz, emp_absent
+        jr      nz, emp_absent
         ld      bc, 00d00h
         xor     a
         out     (c), a
@@ -1498,16 +1514,25 @@ seg_seek_emm:
 ; ===============================================================
 ; GC: mark-sweep over the three arenas
 ; ===============================================================
-; Roots: genv, the core globals block (conservative
-; word scan), the Z80 stack (conservative), and pa_args.
-; The intern table is a WEAK root (pressure-valve symbol
-; GC, design 13.14): symtab is hidden from the scans and
+; Roots: genv, pa_args, sched_root, dl_list, ai_list,
+; the two value-bearing core globals segments (word-step
+; scan), the Z80 stack (conservative, word-step), and
+; freshly allocated string bytes.  Buffers, reader /
+; arena pointers, symtab and numbuf/div_* are never
+; scanned.  The intern table is a WEAK root
+; (pressure-valve symbol GC, design 13.14):
 ; gc_prune_syms unlinks every symbol no other root kept,
 ; so its atom, name bytes and table cell are swept.
-; Conservative words only retain; a word counts as a root
-; when it is even, bit1 clear and inside the cons arena
-; (a cons), or bit1 set and inside the atom arena (an
-; object).  Mark bits live in BSS bitmaps; sweep builds
+; A scanned word counts as a root only when exactly
+; shaped like a value: 4-aligned and inside the cons
+; arena (a cons), or atom base + 2 (8-aligned base)
+; inside the atom arena with a live type byte (an
+; object).  The transient segment and the stale
+; packaging slots are cleared at every REPL top-level
+; boundary, and intern clears tmp_sym on return, so a
+; finished form / dropped symbol is not retained by
+; stale temporaries (2026-12-19).  Mark bits live in
+; BSS bitmaps; sweep builds
 ; free lists (cons/atom) and a first-fit free-block list
 ; for the string arena.  String bytes of live
 ; symbols/strings are marked through their objects.
@@ -1594,10 +1619,11 @@ gcc_clr:
         ld      a, b
         or      c
         jr      nz, gcc_clr
-        ; roots: genv, pa_args.  Hide symtab from the
-        ; conservative scans (it sits in the globals
-        ; block): the head waits in gc_run_start, which
-        ; marking never touches, until gc_prune_syms.
+        ; roots: genv, pa_args, sched_root, dl_list,
+        ; ai_list.  symtab is weak (pressure valve): its
+        ; slot sits outside the root-scan segments, and
+        ; the head waits in gc_run_start, which marking
+        ; never touches, until gc_prune_syms.
         ld      hl, (symtab)
         ld      (gc_run_start), hl
         ld      hl, 0
@@ -1610,13 +1636,26 @@ gcc_clr:
         call    gc_mark
         ld      hl, (dl_list)           ; dir-list partial list
         call    gc_mark
+        ld      hl, (ai_list)           ; arena-info/command-line
+        call    gc_mark                 ; partial list (the
+                                        ; make_string in
+                                        ; command-line allocates
+                                        ; across it)
         ; freshly allocated string bytes (obj_string/intern)
         ld      hl, (gc_root_len)
         ld      (gc_blen), hl
         ld      hl, (gc_root_addr)
         call    gm_b_l
-        ; conservative scan: core globals block
+        ; root scans: the two value-bearing core globals
+        ; segments only (genv + special-form symbols, then
+        ; the temporaries + module registry; generator
+        ; bounds).  Buffers, reader/arena pointers, symtab
+        ; and numbuf/div_* are outside both segments and
+        ; are never scanned (2026-12-19).
         ld      hl, gc_glob_start
+        ld      de, gc_glob_mid
+        call    gc_scan
+        ld      hl, gc_glob_b
         ld      de, gc_glob_end
         call    gc_scan
         ; conservative scan: stack (current SP .. top)
@@ -1633,7 +1672,7 @@ gcc_swcons:
         push    hl
         sbc     hl, de
         pop     hl
-        jp      nc, gcc_swatoms
+        jr      nc, gcc_swatoms
         push    hl
         call    gc_cons_marked
         pop     hl
@@ -1667,7 +1706,7 @@ gcc_swatom:
         push    hl
         sbc     hl, de
         pop     hl
-        jp      nc, gcc_swstr
+        jr      nc, gcc_swstr
         push    hl
         call    gc_atom_marked
         pop     hl
@@ -1807,7 +1846,13 @@ gcp_done:
         ret
 
 ; gc_scan: hl = start, de = end; mark every word that
-; looks like a heap value.
+; looks like a heap value.  Word step: every scan range
+; (the two globals segments, the stack) holds word
+; slots aligned to its start -- the generator pads the
+; 1-byte fields in the temporaries segment, and pushes
+; are word-sized -- so a byte step would only invent
+; shifted candidates across slot boundaries and retain
+; dead objects by accident (2026-12-19).
 gc_scan:
         ld      (gc_scan_end), de
 gcs_l:
@@ -1824,12 +1869,18 @@ gcs_l:
         ex      de, hl
         call    gc_mark_maybe
         pop     hl
-        inc     hl                      ; byte step: core
-        jr      gcs_l                   ; globals are not
-                                        ; all word-aligned
-                                        ; to the scan start
+        inc     hl
+        inc     hl
+        jr      gcs_l
 
-; gc_mark_maybe: hl = candidate word
+; gc_mark_maybe: hl = candidate word.  A candidate must
+; be exactly shaped like a value: cons = 4-aligned
+; (bit0/bit1 clear) inside [CONS_BASE, cons_ptr);
+; object = atom base + 2 with the base 8-aligned,
+; inside [ATOM_BASE, atom_ptr), and carrying a live
+; type byte (1..13; a swept atom's type is 0, so a
+; stale word cannot resurrect it or traverse its
+; free-list link).
 gc_mark_maybe:
         bit     0, l
         ret     nz                      ; fixnum
@@ -1851,8 +1902,12 @@ gc_mark_maybe:
         sbc     hl, de
         pop     hl
         ret     nc
-        jp      gc_mark
+        jr      gc_mark
 gmm_obj:
+        ld      a, l
+        and     7
+        cp      2
+        ret     nz                      ; not atom base + 2
         dec     hl
         dec     hl
         ld      de, ATOM_BASE
@@ -1867,9 +1922,13 @@ gmm_obj:
         sbc     hl, de
         pop     hl
         jr      nc, gmm_no
+        ld      a, (hl)                 ; type byte at base
+        dec     a
+        cp      13
+        ret     nc                      ; dead / not an object
         inc     hl
         inc     hl
-        jp      gc_mark
+        jr      gc_mark
 gmm_no:
         ret
 
@@ -1896,7 +1955,7 @@ gc_mark:
         call    gc_mark_maybe
         pop     hl
         call    cdr_hl
-        jp      gc_mark_maybe
+        jr      gc_mark_maybe
 gm_obj:
         push    hl
         dec     hl
@@ -2103,15 +2162,15 @@ sff_l:
         ld      hl, (sa_want)
         or      a
         sbc     hl, de
-        jp      c, sff_fit
-        jp      z, sff_fit
+        jr      c, sff_fit
+        jr      z, sff_fit
         ld      hl, (sff_cur)
         ld      (sff_prev), hl
         ld      e, (hl)
         inc     hl
         ld      d, (hl)
         ex      de, hl
-        jp      sff_l
+        jr      sff_l
 sff_fit:
         ; de = block length, want <= de
         ld      hl, (sa_want)
@@ -2121,10 +2180,10 @@ sff_fit:
         ld      (sff_rem), hl
         ld      a, h
         or      a
-        jp      nz, sff_split
+        jr      nz, sff_split
         ld      a, l
         cp      4
-        jp      c, sff_whole
+        jr      c, sff_whole
 sff_split:
         ; remainder block at cur+want, linked in place
         ld      hl, (sff_cur)
@@ -2148,16 +2207,16 @@ sff_split:
         ld      hl, (sff_prev)
         ld      a, h
         or      l
-        jp      z, sff_head2
+        jr      z, sff_head2
         ld      de, (sff_new)
         ld      (hl), e
         inc     hl
         ld      (hl), d
-        jp      sff_ret
+        jr      sff_ret
 sff_head2:
         ld      hl, (sff_new)
         ld      (str_free), hl
-        jp      sff_ret
+        jr      sff_ret
 sff_whole:
         ld      hl, (sff_cur)
         ld      e, (hl)
@@ -2166,11 +2225,11 @@ sff_whole:
         ld      hl, (sff_prev)
         ld      a, h
         or      l
-        jp      z, sff_head
+        jr      z, sff_head
         ld      (hl), e
         inc     hl
         ld      (hl), d
-        jp      sff_ret
+        jr      sff_ret
 sff_head:
         ex      de, hl
         ld      (str_free), hl
