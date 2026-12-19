@@ -205,11 +205,15 @@ int td_tick(int n)
  *   set NAME.SLOT VALUE...
  *   child PARENT CHILD
  *   parent CHILD PARENT
- * parent is required except for the root
- * base pad; pads a file leaves parentless
- * are attached to the root base pad on
- * load (old files keep loading), and the
- * child lines above are the saved form.
+ * parent is required except for the hidden
+ * root pad (pad root ROOT ... 0, written
+ * first on save).  Pads a file leaves
+ * parentless are attached to the root pad
+ * on load, so old files without a root
+ * line keep loading (their first base pad
+ * becomes an ordinary child of the root);
+ * the child lines above are the saved
+ * form.  ROOT is a reserved pad name.
  * Saving writes every pad with its current
  * state, so an app built in run mode keeps
  * its values. */
@@ -271,6 +275,11 @@ int td_load(char *file)
     ndict = 0;
     appdirty = 0;
     td_loading = 1;
+    /* the hidden root pad always exists;
+     * a pad root line in the file is the
+     * saved form of this same pad */
+    td_addpad(K_ROOT, "ROOT", 0, 0, 40, 25,
+              0);
     td_ncpy(appfile, file, 32);
     filelen = td_legacy_load(file, filebuf, 3072);
     if (filelen < 0)
@@ -291,6 +300,8 @@ int td_load(char *file)
             t2 = next_tok(&p);
             if (kind < 0)
                 { td_loading = 0; return -1; }
+            if (kind == K_ROOT)
+                continue;
             {
                 int x;
                 int y;
@@ -486,10 +497,13 @@ int td_newapp(char *file)
     int i;
     npad = 0;
     ndict = 0;
+    td_addpad(K_ROOT, "ROOT", 0, 0, 40, 25,
+              0);
     i = td_addpad(K_BASE, "MAIN", 0, 0, 40, 25,
                   1);
     if (i < 0)
         return -1;
+    td_attach(i, td_root());
     td_ncpy(ptext[i], "TIAD APP", TEXTLEN);
     return td_save(file);
 }

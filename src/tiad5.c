@@ -14,6 +14,8 @@ static void draw(int edit)
     td_out(edit ? "== TIAD EDIT ==\r\n" :
                   "== TIAD RUN ==\r\n");
     for (i = 0; i < npad; i++) {
+        if (pkind[i] == K_ROOT)
+            continue;
         if (!td_effvis(i) && !edit)
             continue;
         for (k = 0; k < td_effx(i) && k < 39;
@@ -55,7 +57,8 @@ static void sel_next(int edit)
         sel++;
         if (sel >= npad)
             sel = 0;
-        if (td_effvis(sel) || edit)
+        if (pkind[sel] != K_ROOT &&
+            (td_effvis(sel) || edit))
             return;
     }
     sel = start;
@@ -126,6 +129,8 @@ int td_edit_loop(void)
     static char ref[32];
     int i;
     sel = 0;
+    if (npad > 0 && pkind[sel] == K_ROOT)
+        sel_next(1);
     for (;;) {
         draw(1);
         k = __cc_keyin() & 255;
@@ -177,7 +182,7 @@ int td_edit_loop(void)
                               &buf[td_len(buf) + 1],
                               0, npad, 20, 1, 1);
                 if (i >= 0) {
-                    if (i != td_rootbase())
+                    if (i != td_root())
                         td_detach(i);
                     sel = i;
                 }

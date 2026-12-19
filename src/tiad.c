@@ -34,7 +34,6 @@ char dval[MAXDICT][VALLEN];
 char appfile[32];
 int appdirty;
 
-static char *kindnames[NKIND];
 
 int td_len(char *s)
 {
@@ -103,26 +102,8 @@ void td_nl(void)
 void td_outi(int v)
 {
     static char b[16];
-    int i;
-    int neg;
-    neg = 0;
-    if (v < 0) { neg = 1; v = -v; }
-    i = 15;
-    b[i] = 0;
-    if (v == 0) {
-        i--;
-        b[i] = '0';
-    }
-    while (v > 0) {
-        i--;
-        b[i] = '0' + v % 10;
-        v = v / 10;
-    }
-    if (neg) {
-        i--;
-        b[i] = '-';
-    }
-    td_out(&b[i]);
+    td_itoa(v, b, 16);
+    td_out(b);
 }
 void td_itoa(int v, char *out, int cap)
 {
@@ -151,6 +132,7 @@ void td_itoa(int v, char *out, int cap)
 
 char *td_kindname(int kind)
 {
+    static char *kindnames[NKIND];
     kindnames[K_BASE] = "base";
     kindnames[K_LABEL] = "label";
     kindnames[K_NUMIN] = "numin";
@@ -161,6 +143,7 @@ char *td_kindname(int kind)
     kindnames[K_TIMER] = "timer";
     kindnames[K_COUNTER] = "counter";
     kindnames[K_CODE] = "code";
+    kindnames[K_ROOT] = "root";
     if (kind < 0 || kind >= NKIND)
         return "?";
     return kindnames[kind];
@@ -200,6 +183,8 @@ int td_addpad(int kind, char *name, int x,
     int i;
     if (npad >= MAXPAD || name[0] == 0)
         return -1;
+    if (kind == K_ROOT && td_root() >= 0)
+        return -1;
     if (td_find(name) >= 0)
         return -1;
     i = npad;
@@ -233,10 +218,10 @@ int td_delpad(int i)
     int j;
     int k;
     if (i < 0 || i >= npad ||
-        i == td_rootbase())
+        i == td_root())
         return -1;
     /* children move up to the deleted pad's
-     * parent (or the root base, via
+     * parent (or the root pad, via
      * td_normalize), never to parentless */
     for (j = 0; j < npad; j++)
         if (pparent[j] == i)

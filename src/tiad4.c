@@ -79,6 +79,7 @@ int td_slotstr(int i, char *slot, char *out,
     } else if (td_eq(slot, "value")) {
         if (pkind[i] == K_TEXTIN ||
             pkind[i] == K_LABEL ||
+            pkind[i] == K_ROOT ||
             pkind[i] == K_DICT)
             return -1;
         td_itoa(pval[i], out, cap);
@@ -185,6 +186,13 @@ int td_setslot(int i, char *slot, char *val)
     v = td_atoi(val);
     if (td_eq(slot, "id") || td_eq(slot, "kind"))
         return -1;
+    /* the root pad is fixed and hidden: only
+     * its children[] may be set (parent set
+     * is refused by attach/detach) */
+    if (pkind[i] == K_ROOT &&
+        !td_eq(slot, "children") &&
+        !td_eq(slot, "parent"))
+        return -1;
     if (td_eq(slot, "name")) {
         td_ncpy(nm, val, NAMELEN);
         if (nm[0] == 0)
@@ -228,7 +236,7 @@ int td_setslot(int i, char *slot, char *val)
         /* comma separated child names; every
          * name is validated before anything
          * moves, and children dropped from the
-         * list return to the root base pad */
+         * list return to the root pad */
         static char buf[TEXTLEN];
         static int kids[MAXPAD];
         int nk;
@@ -249,7 +257,7 @@ int td_setslot(int i, char *slot, char *val)
                 int a;
                 j = td_find(p);
                 if (j < 0 || j == i ||
-                    j == td_rootbase() ||
+                    j == td_root() ||
                     nk >= MAXPAD)
                     return -1;
                 /* attaching j under i must
@@ -281,6 +289,7 @@ int td_setslot(int i, char *slot, char *val)
         if (pkind[i] == K_CALC ||
             pkind[i] == K_TEXTIN ||
             pkind[i] == K_LABEL ||
+            pkind[i] == K_ROOT ||
             pkind[i] == K_BASE ||
             pkind[i] == K_DICT)
             return -1;

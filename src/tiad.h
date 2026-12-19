@@ -12,7 +12,7 @@
  * name, x, y, w, h, visible, move-left,
  * move-right, move-up, move-down (action
  * slots), parent (required for every pad
- * except the root base pad) and children[]
+ * except the hidden root pad) and children[]
  * (the inverse of parent), plus read-only
  * depth and descendants.  A base pad is the
  * substrate pads are pasted onto and the
@@ -20,7 +20,12 @@
  * to its subtree (its updates slot counts
  * distributed calc recomputations); children
  * inherit effective visibility and x offset
- * from their ancestors.  Kind slots are
+ * from their ancestors.  Every app has one
+ * hidden root pad (kind root, name ROOT,
+ * visible=0, no parent): the single parent
+ * exception, so no base pad is special.
+ * Base pads are ordinary children of it.
+ * Kind slots are
  * listed in docs/programs/tiad.md.
  * Split into tiad.c (data, slots, load/save,
  * propagation) and tiad2.c (commands and the
@@ -65,7 +70,8 @@ int __cc_blk_write(int drv, int rec, char *buf);
 #define K_TIMER 7
 #define K_COUNTER 8
 #define K_CODE 9
-#define NKIND 10
+#define K_ROOT 10
+#define NKIND 11
 
 extern int npad;
 extern int pkind[MAXPAD];
@@ -109,7 +115,7 @@ int td_find(char *name);
 int td_addpad(int kind, char *name, int x,
               int y, int w, int h, int vis);
 int td_delpad(int i);
-int td_rootbase(void);
+int td_root(void);
 int td_attach(int i, int j);
 int td_detach(int i);
 int td_depth(int i);

@@ -37,4 +37,4 @@ images/tpython.d88	572c587a893d3b909b080e6664b73548b39118dc2e217c9a61e7506a89e17
 images/tpjs.d88	8f699420b5b0455620230927648a1e9d3e720a23b642e38cf568e790b8662a45	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny PocketJS 専用盤、HELLO.JS 入り）	MIT	自家生成
 images/tash.d88	8eb42e443fbdfa7c698ebcb10d982665852aa7c76295120b4007e2034a684a82	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny ash 専用盤、HELLO.SH 入り）	MIT	自家生成
 images/tclas.d88	818ec0b465d21a115c8e7a99a5e12341a7313316159be22ef2c09e4fc79f6558	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny古典言語 TCOBOL/TFORT/TPASCAL 専用盤、HELLO サンプル3本入り）	MIT	自家生成
-images/tiad.d88	c46474b013c6d46bfc3ac5a1c522797e225bb7c6dde0ff7f446526fdec4846de	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（TIAD テキストモード専用盤、TIADAPP サンプルアプリと TUPL/SAMPLEPAD 入り）	MIT	自家生成
+images/tiad.d88	1a83482ecc0beb1093b690ed91fafbc71725195c962025b14a1a18dcd3e602b2	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（TIAD テキストモード専用盤、TIADAPP サンプルアプリと TUPL/SAMPLEPAD 入り）	MIT	自家生成

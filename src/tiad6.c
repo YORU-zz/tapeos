@@ -6,16 +6,18 @@
 
 /* ---- parent / children tree ----
  * parent is required for every pad except
- * the root base pad (the first base pad):
- * the base pad is the substrate everything
- * is pasted onto, so a pad with no parent
- * is attached to it.  children[] is the
- * inverse view of the same links. */
-int td_rootbase(void)
+ * the hidden root pad (kind root, name
+ * ROOT): it is the one parentless pad, and
+ * a pad with no parent is attached to it.
+ * No base pad is special any more; base
+ * pads are ordinary children of the root.
+ * children[] is the inverse view of the
+ * same links. */
+int td_root(void)
 {
     int i;
     for (i = 0; i < npad; i++)
-        if (pkind[i] == K_BASE)
+        if (pkind[i] == K_ROOT)
             return i;
     return -1;
 }
@@ -35,7 +37,7 @@ int td_attach(int i, int j)
     if (i < 0 || i >= npad || j < 0 ||
         j >= npad || i == j)
         return -1;
-    if (i == td_rootbase())
+    if (i == td_root())
         return -1;
     if (is_ancestor(i, j))
         return -1;
@@ -43,14 +45,14 @@ int td_attach(int i, int j)
     appdirty = 1;
     return 0;
 }
-/* Detach returns the pad to the root base
- * substrate; it never leaves a non-root pad
- * parentless.  The root base itself has no
+/* Detach returns the pad to the root pad;
+ * it never leaves a non-root pad
+ * parentless.  The root pad itself has no
  * parent to detach from. */
 int td_detach(int i)
 {
     int r;
-    r = td_rootbase();
+    r = td_root();
     if (i < 0 || i >= npad || i == r)
         return -1;
     pparent[i] = r;
@@ -61,10 +63,13 @@ void td_normalize(void)
 {
     int i;
     int r;
-    r = td_rootbase();
+    r = td_root();
     if (r < 0)
         return;
     pparent[r] = -1;
+    pvis[r] = 0;
+    px[r] = 0;
+    py[r] = 0;
     for (i = 0; i < npad; i++)
         if (i != r && (pparent[i] < 0 ||
             pparent[i] >= npad ||
@@ -96,7 +101,9 @@ int td_descendants(int i)
 int td_effvis(int i)
 {
     while (i >= 0) {
-        if (!pvis[i])
+        /* the hidden root pad is transparent:
+         * it must not hide its whole tree */
+        if (pkind[i] != K_ROOT && !pvis[i])
             return 0;
         i = pparent[i];
     }
@@ -191,7 +198,8 @@ int td_render(char *tmpl, char *out, int cap)
 void td_content(int i, char *out, int cap)
 {
     static char buf[TEXTLEN];
-    if (pkind[i] == K_BASE ||
+    if (pkind[i] == K_ROOT ||
+        pkind[i] == K_BASE ||
         pkind[i] == K_LABEL ||
         pkind[i] == K_BUTTON) {
         if (td_render(ptext[i], buf,
@@ -201,7 +209,6 @@ void td_content(int i, char *out, int cap)
     } else if (pkind[i] == K_TEXTIN) {
         td_ncpy(out, ptext[i], cap);
     } else if (pkind[i] == K_DICT) {
-        td_itoa(0, out, cap);
         {
             int j;
             int n;

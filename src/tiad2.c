@@ -114,16 +114,11 @@ static void show_slots(int i)
 /* ---- argument commands ---- */
 static int usage(void)
 {
-    td_out("USAGE: TIAD -V | TIAD new FILE | "
-           "TIAD FILE [list|show [NAME]|"
-           "get NAME.slot|set NAME.slot VALUE|"
-           "add KIND NAME [X Y W H]|del NAME|"
-           "move NAME DX DY|move-left NAME [N]|"
-           "resize NAME W H|attach PARENT CHILD|"
-           "detach CHILD|visible NAME 0/1|"
-           "press NAME|tick [N]|inc NAME|"
-           "dec NAME|reset NAME|save [OUT]|"
-           "run|edit]\r\n");
+    td_out("USAGE: TIAD -V|new FILE|FILE "
+           "[list|show|get|set|add|del|move|"
+           "resize|attach|detach|visible|"
+           "press|tick|inc|dec|reset|save|"
+           "run|edit] ...\r\n");
     return 1;
 }
 
@@ -238,7 +233,7 @@ int main(int argc, char **argv)
             1);
         if (i < 0)
             return 1;
-        if (i != td_rootbase())
+        if (i != td_root())
             td_detach(i);
         mut = 1;
     } else if (td_eq(cmd, "del")) {
@@ -253,7 +248,7 @@ int main(int argc, char **argv)
         if (argc < 5)
             return 1;
         i = td_find(argv[2]);
-        if (i < 0)
+        if (i < 0 || pkind[i] == K_ROOT)
             return 1;
         px[i] += td_atoi(argv[3]);
         py[i] += td_atoi(argv[4]);
