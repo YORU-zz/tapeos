@@ -274,6 +274,19 @@ cap 算入は不可で、直接実行は SYS: コピー経由が
 ddmap.bin の容量制約のため後続項目で、
 現行の自動スワップ順は EM0:→GR0: のままです。
 
+## NMADR からの名前解決（RESOLVE／RELEASE）
+
+プログラムが常駐／オーバーレイを名前で引く場合は、
+NMADR（IOCS 席 35）の RESOLVE／RELEASE（kind 2、
+仕様 §2.8）を使います。解決と参照取得が一体で、
+RESOLVE で参照数が増え、RELEASE で減ります
+（`DDMAP acquire`／`release` のプログラム接口版で、
+対象は MM0: の常駐・オーバーレイ種別のみ。通常
+ファイルはエラー 7）。消費者は `src/nmlib.inc` の
+`nm_resolve`／`nm_release` を呼び、戻りのベース＋
+自前の接口オフセットで入口へ届きます。実証は
+DDTST stage A（HELLO 常駐時の正経路＋拒否経路）。
+
 ## プロセスイメージ（PROCMGR）
 
 プロセス（本体＋ヒープ＋スタック）は台帳種別7の

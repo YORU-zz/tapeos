@@ -30,6 +30,7 @@
 ;   resctl n w NAME A      write back to A, do not run
 ;   resctl n f NAME        free image
 ;   resctl z               list name ledger + free
+;                          + owner breakdown (OWN)
 ;   resctl z NAME BLOCKS   allocate named extent (hex)
 ;   resctl z f NAME        free named extent
 ;
@@ -97,6 +98,7 @@ RD_GBANK        equ     0e925h
 MEMDIR          equ     09000h          ; pool directory (2.5)
 MEMMAXB         equ     64
 RDMAX           equ     256
+EP_UTAB         equ     0ec60h          ; user table (2.4)
 EP_XTAB         equ     0ece0h          ; extent table (2.4)
 EP_NTAB         equ     0ee60h          ; name ledger (2.4)
 EP_MAXEXT       equ     32
@@ -288,23 +290,20 @@ tok_name:
 ; the i command's optional unit token shifts its
 ; arguments by one.
 tokb:
-        push    hl
-        ld      hl, ri_tokbase
-        add     a, (hl)
-        pop     hl
+        call    tokb_off
         jp      tok
 tokb_hex:
-        push    hl
-        ld      hl, ri_tokbase
-        add     a, (hl)
-        pop     hl
+        call    tokb_off
         jp      tok_hex
 tokb_name:
+        call    tokb_off
+        jp      tok_name
+tokb_off:
         push    hl
         ld      hl, ri_tokbase
         add     a, (hl)
         pop     hl
-        jp      tok_name
+        ret
 
 rc_main:
         call    ver_check               ; -V/--version?
@@ -315,21 +314,52 @@ rc_main:
         or      a
         jr      z, rc_summary
         xor     a
-        call    tok
-        ld      a, 'I'
-        call    tok_is
-        jp      z, cmd_i
-        xor     a
-        call    tok
-        ld      a, 'N'
-        call    tok_is
-        jp      z, cmd_n
-        xor     a
-        call    tok
-        ld      a, 'Z'
-        call    tok_is
-        jp      z, cmd_z
+        ld      hl, rc_main_tab
+        call    rc_disp
         jp      rc_usage
+rc_main_tab:
+        db      'I'
+        dw      cmd_i
+        db      'N'
+        dw      cmd_n
+        db      'Z'
+        dw      cmd_z
+        db      0
+; rc_disp: A = token index, HL = table of
+; (letter, address) ended by 0. Jumps to the matching
+; handler for a one-letter token; returns otherwise.
+rc_disp:
+        push    hl
+        call    tok
+        ld      c, (hl)
+        inc     hl
+        ld      a, (hl)
+        or      a
+        pop     hl
+        ret     nz                      ; longer than 1
+        ld      a, c
+        call    upcase
+        ld      c, a
+rcd_lp:
+        ld      a, (hl)
+        or      a
+        ret     z
+        cp      c
+        jr      z, rcd_hit
+        inc     hl
+        inc     hl
+        inc     hl
+        jr      rcd_lp
+rcd_hit:
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        pop     de                      ; drop the rc_disp
+                                        ; return: the handler
+                                        ; returns to our caller
+        jp      (hl)
 
 ; no argument: i configuration, n list, z list. A part
 ; that is not set up prints its "NO ..." line and the
@@ -389,16 +419,9 @@ ci_dispatch:
         jp      z, ci_three
         jp      rc_usage
 ci_two:
-        xor     a
-        call    tokb
-        ld      a, 'M'
-        call    tok_is
-        jp      z, ri_mmkeep
-        xor     a
-        call    tokb
-        ld      a, 'G'
-        call    tok_is
-        jp      z, ri_g_keep
+        ld      a, (ri_tokbase)
+        ld      hl, ci_two_tab
+        call    rc_disp
         ; hex-only token = size form, else a pool name
         ; (a name of hex digits only reads as a size,
         ; the same rule as TMSH i; spec 2.4)
@@ -490,17 +513,22 @@ ri_nfail:
         ld      (RD_BASE), hl
         jp      ri_fail
 ci_three:
-        xor     a
-        call    tokb
-        ld      a, 'M'
-        call    tok_is
-        jp      z, ci_mm3
-        xor     a
-        call    tokb
-        ld      a, 'G'
-        call    tok_is
-        jp      z, ri_g_arg
+        ld      a, (ri_tokbase)
+        ld      hl, ci_three_tab
+        call    rc_disp
         jp      rc_usage
+ci_two_tab:
+        db      'M'
+        dw      ri_mmkeep
+        db      'G'
+        dw      ri_g_keep
+        db      0
+ci_three_tab:
+        db      'M'
+        dw      ci_mm3
+        db      'G'
+        dw      ri_g_arg
+        db      0
 ci_mm3:
         ld      a, 1
         call    tokb_hex
@@ -769,31 +797,21 @@ cmd_n:
         cp      1
         jp      z, cn_list
         ld      a, 1
-        call    tok
-        ld      a, 'I'
-        call    tok_is
-        jp      z, cmn_init
-        ld      a, 1
-        call    tok
-        ld      a, 'S'
-        call    tok_is
-        jp      z, cmn_store
-        ld      a, 1
-        call    tok
-        ld      a, 'R'
-        call    tok_is
-        jp      z, cmn_run
-        ld      a, 1
-        call    tok
-        ld      a, 'W'
-        call    tok_is
-        jp      z, cmn_write
-        ld      a, 1
-        call    tok
-        ld      a, 'F'
-        call    tok_is
-        jp      z, cmn_free
+        ld      hl, cmd_n_tab
+        call    rc_disp
         jp      rc_usage
+cmd_n_tab:
+        db      'I'
+        dw      cmn_init
+        db      'S'
+        dw      cmn_store
+        db      'R'
+        dw      cmn_run
+        db      'W'
+        dw      cmn_write
+        db      'F'
+        dw      cmn_free
+        db      0
 cn_list:
         call    cmn_list
         jp      c, rc_err1
@@ -1231,14 +1249,25 @@ cz_list:
         call    zp_list
         jp      c, rc_err1
         jp      rc_ok
+; zp_prtn: print B chars at HL.
+zp_prtn:
+        ld      a, (hl)
+        push    bc
+        push    hl
+        call    C_CONOUT
+        pop     hl
+        pop     bc
+        inc     hl
+        djnz    zp_prtn
+        ret
 ; zp_list: ledger + free summary. Carry set (and
 ; "NO EMM POOL" printed) when there is no pool.
 zp_list:
         ld      a, 2                    ; report
         call    zp_svc
-        jr      c, zp_noemm
+        jp      c, zp_noemm
         call    zp_call                 ; hl free, bc largest
-        jr      c, zp_noemm
+        jp      c, zp_noemm
         ld      (zp_rfree), hl
         ld      h, b
         ld      l, c
@@ -1253,15 +1282,7 @@ zp_w:
         or      a
         jr      z, zp_wn
         ld      b, 10
-zp_nc:
-        ld      a, (hl)
-        push    bc
-        push    hl
-        call    C_CONOUT
-        pop     hl
-        pop     bc
-        inc     hl
-        djnz    zp_nc
+        call    zp_prtn
         ld      a, ' '
         call    C_CONOUT
         ld      hl, (zp_tmp)
@@ -1299,7 +1320,100 @@ zp_wn:
         ld      hl, (zp_rlarg)
         call    C_HEX16
         call    C_CRLF
+        call    zp_owners
         or      a
+        ret
+; zp_owners: EMM pool owner breakdown (2026-12-19,
+; B4): one "OWN <key4> <pages hex>" line per owner
+; class with a nonzero extent total - SYS (0FFh
+; reservations), then each user slot's
+; 4-byte key from EP_UTAB. Pages are the extent-table
+; unit (count field); the ledger above is in blocks.
+; Rescans the extent table per class (18 x 32, trivial)
+; instead of holding an aggregation array.
+zp_owners:
+        ld      a, 1
+        ld      (zp_lcur), a            ; class 1..17 (the
+                                        ; FREE total is the
+                                        ; summary line above)
+zo_cls:
+        ld      a, (zp_lcur)
+        cp      1
+        ld      a, 0ffh
+        jr      z, zo_bset              ; class 1: SYS
+        ld      a, (zp_lcur)
+        dec     a                       ; class n: owner n-1
+zo_bset:
+        ld      (zp_xslot), a
+        ld      hl, 0
+        ld      (zp_pages), hl          ; sum (pages)
+        ld      hl, EP_XTAB
+        ld      (zp_tmp), hl
+        ld      b, EP_MAXEXT
+zo_scan:
+        push    bc
+        ld      hl, (zp_tmp)
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; start page
+        ld      a, d
+        and     e
+        inc     a
+        jr      z, zo_next              ; unused slot
+        ld      hl, (zp_tmp)
+        ld      de, 4
+        add     hl, de                  ; +4 owner byte
+        ld      a, (zp_xslot)
+        cp      (hl)
+        jr      nz, zo_next
+        ld      hl, (zp_tmp)
+        inc     hl
+        inc     hl                      ; +2 count (pages)
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      hl, (zp_pages)
+        add     hl, de
+        ld      (zp_pages), hl
+zo_next:
+        ld      hl, (zp_tmp)
+        ld      de, 12
+        add     hl, de
+        ld      (zp_tmp), hl
+        pop     bc
+        djnz    zo_scan
+        ld      hl, (zp_pages)
+        ld      a, h
+        or      l
+        jr      z, zo_nextcls
+        ld      hl, msg_zown
+        call    C_PRTMSG
+        ld      a, (zp_lcur)
+        cp      1
+        ld      hl, msg_zsys            ; "SYS "
+        jr      z, zo_key
+        sub     2                       ; user slot
+        add     a, a
+        add     a, a
+        add     a, a                    ; *8
+        ld      e, a
+        ld      d, 0
+        ld      hl, EP_UTAB
+        add     hl, de                  ; key at +0
+zo_key:
+        ld      b, 4
+        call    zp_prtn
+        ld      a, ' '
+        call    C_CONOUT
+        ld      hl, (zp_pages)
+        call    C_HEX16
+        call    C_CRLF
+zo_nextcls:
+        ld      a, (zp_lcur)
+        inc     a
+        ld      (zp_lcur), a
+        cp      18
+        jp      nz, zo_cls
         ret
 zp_noemm:
         ld      hl, msg_znoemm
@@ -1307,7 +1421,7 @@ zp_noemm:
         scf
         ret
 zp_noemm_e:
-        ld      hl, msg_znoemm_e
+        ld      hl, msg_znoemm
         jp      rc_err
 zp_dup:
         ld      hl, msg_zdup
@@ -1321,30 +1435,23 @@ zp_nf6:
 zp_rsv7:
         ld      a, 7
 zp_err:                                 ; a = pool error code
-        cp      3
-        jr      z, zp_e3
-        cp      4
-        jr      z, zp_e3
+        sub     3
         cp      5
-        jr      z, zp_e5
-        cp      6
-        jr      z, zp_e6
-        cp      7
-        jr      z, zp_e7
         ld      hl, msg_zfail
+        jp      nc, rc_err
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, zp_errtab
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
         jp      rc_err
-zp_e3:
-        ld      hl, msg_zfull
-        jp      rc_err
-zp_e5:
-        ld      hl, msg_zdup
-        jp      rc_err
-zp_e6:
-        ld      hl, msg_znf
-        jp      rc_err
-zp_e7:
-        ld      hl, msg_zrsv
-        jp      rc_err
+zp_errtab:
+        dw      msg_zfull, msg_zfull, msg_zdup
+        dw      msg_znf, msg_zrsv
 
 ; --- EMM pool name-layer plumbing (cmd_pool.inc port) ---
 ep_tab:
@@ -1513,6 +1620,8 @@ msg_mmpre:      db      "MEMORY ", 0
 msg_mmnone:     db      "NO MEMORY POOL", 13, 10, 0
 msg_mmfail:     db      "MEMORY POOL FAILED", 13, 10, 0
 msg_zfree:      db      "FREE ", 0
+msg_zown:       db      "OWN ", 0
+msg_zsys:       db      "SYS"    ; + msg_zlarg space = key
 msg_zlarg:      db      " LARGEST ", 0
 msg_zfull:      db      "POOL FULL", 13, 10, 0
 msg_zdup:       db      "DUP NAME", 13, 10, 0
@@ -1520,7 +1629,6 @@ msg_znf:        db      "NOT FOUND", 13, 10, 0
 msg_zrsv:       db      "RESERVED", 13, 10, 0
 msg_zfail:      db      "EMM POOL FAILED", 13, 10, 0
 msg_znoemm:     db      "NO EMM POOL", 13, 10, 0
-msg_znoemm_e:   db      "NO EMM POOL", 13, 10, 0
 
 ; --- RAMDISK unit helpers (2026-12-17, cmd_media port) ---
 ri_swapin:

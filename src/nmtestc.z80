@@ -131,6 +131,27 @@ nmtestc:
         ld      a, 1
         call    nm_find
         call    rec
+        ; 18: RESOLVE missing kind 2 -> 6 (dd ledger
+        ; live) or 8 (not initialised), 2026-12-19 B4
+        ld      hl, nm_none
+        ld      a, NM_KIND_DD
+        call    nm_resolve
+        call    rec
+        ; 19: RESOLVE bad kind -> 2
+        ld      hl, nm_none
+        ld      a, 9
+        call    nm_resolve
+        call    rec
+        ; 20: RELEASE missing kind 2 -> 6 or 8
+        ld      hl, nm_none
+        ld      a, NM_KIND_DD
+        call    nm_release
+        call    rec
+        ; 21: FIND kind 2 -> 2 (old entries refuse it)
+        ld      hl, nm_none
+        ld      a, NM_KIND_DD
+        call    nm_find
+        call    rec
         ret
 phase_uninit:
         ; MM pool not initialised: explicit error 8,

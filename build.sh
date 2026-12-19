@@ -2069,6 +2069,10 @@ EOF
 # like cc2.d88; copy an archive to the work disk or
 # RAMDISK, or link here.  Link order is CLIB4.A,
 # CLIB3.A, CLIB2.A, then CLIB.A (docs/lang-cc.md).
+# FALSE came off cc3.d88 2026-12-19 (EPOOL grew to
+# 16 records with NMADR RESOLVE/RELEASE and the disk
+# overflowed by one block; FALSE remains on
+# uni3.d88 / fd.d88).
 python3 tools/mkd88 build/bootstub.bin build/cc3.d88 0x2000 0x2000 full tp=1c
 SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/cc3.d88 --label=CC3 --force
 for d in BIN LIB SAMPLE; do
@@ -2099,7 +2103,6 @@ build/copy.bin /BIN/COPY 0x4000
 build/dir.bin /BIN/DIR 0x4000
 build/echo.bin /BIN/ECHO 0x4000
 build/true.bin /BIN/TRUE 0x4000
-build/false.bin /BIN/FALSE 0x4000
 build/cfio.bin /LIB/.CFIO 0x9000
 build/cc/CLIB3.A /LIB/CLIB3.A 0
 build/cc/CLIB4.A /LIB/CLIB4.A 0
@@ -2805,7 +2808,9 @@ EOF
 # KANJI.TXT samples came off tools.d88 on
 # 2026-12-19 (COPY -r recursive copy grew COPY by
 # 7 records and overflowed it; samples remain in
-# src/, SUM.AWK stays).
+# src/, SUM.AWK stayed then; SUM.AWK came off
+# tools.d88 on 2026-12-19 when EPOOL grew to 16
+# records with NMADR RESOLVE/RELEASE, sample in src/).
 # Standard directory layout disk (2026-12-17): images/tools.d88
 # is an FS1 ver.1 data disk (no .TOSBODY/.INIT, so not a
 # boot disk itself; the system disks root/uni/shell/fd/
@@ -2893,7 +2898,6 @@ src/scheme.h /LIB/SCHEME.H 0
 src/scmlib.h /LIB/SCMLIB.H 0
 src/INDEX.MD /DOC/INDEX.MD 0
 src/KANJI.MD /DOC/KANJI.MD 0
-src/SUM.AWK /SAMPLE/SUM.AWK 0
 EOF
 python3 tools/fs1v1 check build/tools.d88
 # FS1 (roadmap 68): the tape image carries a shell body

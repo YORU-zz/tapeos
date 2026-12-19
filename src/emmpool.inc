@@ -130,9 +130,9 @@ ep_table:
 ; ep_table + NM_TAB_OFF (28 = 2 + 13 words). The NAMEPOOL
 ; build section verifies the offset from the listing.
 nm_table:
-        db      1, 5                    ; version, entries
+        db      1, 7                    ; version, entries
         dw      nm_find, nm_ensure, nm_alloc, nm_free
-        dw      nm_query
+        dw      nm_query, nm_resolve, nm_release
 
 ep_ret9:                                ; service 3 (settings)
         ld      a, 9
@@ -282,8 +282,7 @@ ep_xptr:                                ; extent, 12 B each
         add     hl, hl                  ; *8
         add     hl, de                  ; *12
         ld      de, EP_XTAB
-        add     hl, de
-        ret
+        jr      ep_ptr
 ep_nptr:                                ; ledger, 20 B each
         ld      l, a
         ld      h, 0
@@ -295,8 +294,7 @@ ep_nptr:                                ; ledger, 20 B each
         add     hl, hl                  ; *16
         add     hl, de                  ; *20
         ld      de, EP_NTAB
-        add     hl, de
-        ret
+        jr      ep_ptr
 ep_uptr:                                ; user, 8 B each
         ld      l, a
         ld      h, 0
@@ -304,6 +302,7 @@ ep_uptr:                                ; user, 8 B each
         add     hl, hl
         add     hl, hl                  ; *8
         ld      de, EP_UTAB
+ep_ptr:
         add     hl, de
         ret
 
@@ -312,15 +311,10 @@ ep_unused:
         call    ep_xptr
         ld      a, (hl)
         inc     hl
-        ld      h, (hl)
-        cp      0ffh
-        jr      nz, epu_no
-        ld      a, h
-        cp      0ffh
-        jr      nz, epu_no
+        and     (hl)                    ; 0FFh iff both 0FFh
+        inc     a
         scf
-        ret
-epu_no:
+        ret     z
         or      a
         ret
 
@@ -386,13 +380,10 @@ epla_head:
         ld      (hl), a
         ret
 
-; ---------------------------------------------------------------
-; ep_fillext: fill extent slot A. HL = start, DE = count,
-; owner from (EP_RQO), flags from (EP_RQF), id from
-; (EP_TOT). Writes +0..+8; the sort link (+9) belongs to
-; ep_linkafter and is left alone.
-; ---------------------------------------------------------------
-ep_fillext:
+; ep_fill_head: slot A, HL = start, DE = count ->
+; HL = &extent+4 with +0..+3 written. Shared head of
+; ep_fillext / ep_setfree (2026-12-19 golf for B4).
+ep_fill_head:
         push    hl
         push    de
         call    ep_xptr
@@ -406,6 +397,16 @@ ep_fillext:
         inc     hl
         ld      (hl), d
         inc     hl
+        ret
+
+; ---------------------------------------------------------------
+; ep_fillext: fill extent slot A. HL = start, DE = count,
+; owner from (EP_RQO), flags from (EP_RQF), id from
+; (EP_TOT). Writes +0..+8; the sort link (+9) belongs to
+; ep_linkafter and is left alone.
+; ---------------------------------------------------------------
+ep_fillext:
+        call    ep_fill_head
         ld      a, (EP_RQO)
         ld      (hl), a                 ; owner
         inc     hl
@@ -429,19 +430,7 @@ ep_fillext:
 ; (ep_reap matched owner 0 after its first free and
 ; went on to "free" the free regions themselves).
 ep_setfree:
-        push    hl                      ; start
-        push    de                      ; count
-        call    ep_xptr
-        pop     de
-        pop     bc                      ; bc = start
-        ld      (hl), c
-        inc     hl
-        ld      (hl), b
-        inc     hl
-        ld      (hl), e                 ; count
-        inc     hl
-        ld      (hl), d
-        inc     hl
+        call    ep_fill_head
         xor     a
         ld      (hl), a                 ; owner: free
         inc     hl
@@ -459,14 +448,12 @@ ep_setfree:
 ; slots unused; address list empty.
 ; ---------------------------------------------------------------
 ep_clear_tables:
+        ; users + extents + ledger are contiguous
+        ; (EP_UTAB .. EP_NTAB+320): one zero fill; the
+        ; extent start marks are set just below.
         ld      hl, EP_UTAB
         ld      de, EP_UTAB + 1
-        ld      bc, EP_UTAB_LEN - 1
-        ld      (hl), 0
-        ldir
-        ld      hl, EP_NTAB
-        ld      de, EP_NTAB + 1
-        ld      bc, EP_NTAB_LEN - 1
+        ld      bc, EP_NTAB - EP_UTAB + EP_NTAB_LEN - 1
         ld      (hl), 0
         ldir
         xor     a

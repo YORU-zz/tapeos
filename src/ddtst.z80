@@ -14,7 +14,14 @@
 ;     part follows after 256 MM blocks
 ;   8 /DEV/GR0 raw: "DDGR"
 ;   9 /DEV/MM0 write open refused
-; Prints DDTST PASS / FAIL <stage>.  -V banner.
+;  10 NMADR RESOLVE/RELEASE (kind 2, spec 2.8): a
+;     normal file (CFTEST) and a bad kind are refused;
+;     when HELLO is installed resident first (DDMAP
+;     install DDHELLO MM0:HELLO), resolve + release
+;     twice and check base / size / kind. Without the
+;     install the positive half is skipped.
+; Prints DDTST PASS / FAIL <stage> (stage 10 = "A").
+; -V banner.
 IOCS_BASE       equ     0e400h
 C_PRTMSG        equ     IOCS_BASE + 3 * 3
 CFIO_BASE       equ     09000h
@@ -23,6 +30,7 @@ CFIO_BASE       equ     09000h
         jp      start
         include "src/arglib.inc"
         include "src/veropt.inc"
+        include "src/nmlib.inc"
 start:
         call    ver_check
         ret     c
@@ -82,6 +90,10 @@ start:
         ld      a, 'w'
         call    t_open
         jp      nc, fail_close
+        ld      a, 17                   ; stage "A"
+        ld      (stage), a
+        call    t_nm
+        jp      c, fail
         ld      hl, msg_pass
         call    C_PRTMSG
         ret
@@ -341,6 +353,56 @@ skip:
         ret     c
         dec     hl
         jr      skip
+; t_nm: NMADR RESOLVE/RELEASE proof (stage A).
+t_nm:
+        ld      hl, nm_cftest
+        ld      a, NM_KIND_DD
+        call    nm_resolve
+        jr      nc, t_nm_bad            ; normal file: refuse
+        cp      7
+        jr      nz, t_nm_bad
+        ld      hl, nm_hello
+        ld      a, 9                    ; bad kind
+        call    nm_resolve
+        jr      nc, t_nm_bad
+        cp      2
+        jr      nz, t_nm_bad
+        ld      hl, nm_hello
+        ld      a, NM_KIND_DD
+        call    nm_resolve
+        jr      c, t_nm_skip            ; not installed: skip
+        cp      1                       ; resident kind
+        jr      nz, t_nm_bad
+        ld      a, h
+        or      a
+        jr      z, t_nm_bad             ; base page nonzero
+        ld      a, l
+        or      a
+        jr      nz, t_nm_bad            ; base is page aligned
+        ld      a, d
+        or      e
+        jr      z, t_nm_bad             ; size >= 1 block
+        ld      hl, nm_hello
+        ld      a, NM_KIND_DD
+        call    nm_release
+        ret     c
+        ld      hl, nm_hello
+        ld      a, NM_KIND_DD
+        call    nm_resolve              ; still resolvable
+        ret     c
+        ld      hl, nm_hello
+        ld      a, NM_KIND_DD
+        jp      nm_release
+t_nm_skip:
+        cp      6                       ; not found: ok
+        jr      nz, t_nm_bad
+        or      a
+        ret
+t_nm_bad:
+        scf
+        ret
+nm_cftest:      db      "CFTEST    "
+nm_hello:       db      "HELLO     "
 stage:          db      0
 got:            db      0
 idx:            dw      0

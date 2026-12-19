@@ -64,6 +64,20 @@
 ;             bit 1: EMM pool present). Never fails once
 ;             the table was obtained; lets a program
 ;             degrade without provoking an error first.
+;   5 RESOLVE HL = name, A = kind 2 (dd-mmap MM0:
+;             ledger). Resident (entry kind 1) / overlay
+;             (2) entries only: resolution and reference
+;             acquisition are one act (judgement 8), so
+;             the entry refcount is incremented before
+;             HL = resident base, DE = size in blocks,
+;             B = generation, A = entry kind return.
+;             A normal file, a zombie, a cleanup-
+;             reported entry or a saturated refcount is
+;             refused (7); no live ledger is 8.
+;   6 RELEASE The exact pair of RESOLVE: same inputs
+;             and returns, refcount decremented (clamped
+;             at 0). A zombie reaching 0 is reaped by
+;             the next DDMAP release / force.
 ;
 ; Errors: carry set + A = code, the EPADR numbering:
 ;   1 no service   2 bad argument (kind / empty name /
@@ -179,6 +193,7 @@ nm_val:
         ld      a, (nm_kind)
         cp      2
         jr      nc, nm_bad
+nm_val_name:                            ; name check only (kind 2)
         ld      hl, (nm_name)
         ld      a, (hl)
         or      a
@@ -220,24 +235,16 @@ nmc_no:
 ; nm_mm_ck: carry + A = 8 unless the pool directory
 ; carries the "TMEM" magic. HL destroyed.
 nm_mm_ck:
-        ld      hl, MEMDIR
-        ld      a, (hl)
-        cp      'T'
-        jr      nz, nmm_no
-        inc     hl
-        ld      a, (hl)
-        cp      'M'
-        jr      nz, nmm_no
-        inc     hl
-        ld      a, (hl)
-        cp      'E'
-        jr      nz, nmm_no
-        inc     hl
-        ld      a, (hl)
-        cp      'M'
-        jr      nz, nmm_no
+        ld      hl, (MEMDIR)            ; "TM"
+        ld      de, 04d54h
         or      a
-        ret
+        sbc     hl, de
+        jr      nz, nmm_no
+        ld      hl, (MEMDIR + 2)        ; "EM"
+        ld      de, 04d45h
+        or      a
+        sbc     hl, de
+        ret     z
 nmm_no:
         ld      a, 8
         scf
@@ -451,50 +458,34 @@ nm_mm_total:
         ret
 
 ; nm_mm_freecnt: -> HL = free blocks among 2..total-1.
+; nm_mm_alloc1: -> A = first free block (>= 2), marked
+; end-of-chain; carry if none. One walker, mode in
+; (nm_need): 0 count, 1 allocate (2026-12-19 golf).
 nm_mm_freecnt:
+        xor     a
+        jr      nm_mm_walk0
+nm_mm_alloc1:
+        ld      a, 1
+nm_mm_walk0:
+        ld      (nm_need), a
         ld      bc, 0
         ld      a, 2
         ld      (nm_b), a
-nmmc_lp:
+nmmw_lp:
         ld      a, (nm_b)
         call    nm_mm_total
         ld      e, a
         ld      a, (nm_b)
         cp      e
-        jr      nc, nmmc_done
+        jr      nc, nmmw_done
         call    nm_mm_fatptr
         ld      a, (hl)
         inc     hl
         or      (hl)
-        jr      nz, nmmc_n
-        inc     bc
-nmmc_n:
-        ld      a, (nm_b)
-        inc     a
-        ld      (nm_b), a
-        jr      nmmc_lp
-nmmc_done:
-        ld      h, b
-        ld      l, c
-        ret
-
-; nm_mm_alloc1: -> A = first free block (>= 2), marked
-; end-of-chain; carry if none.
-nm_mm_alloc1:
-        ld      a, 2
-        ld      (nm_b), a
-nmma_lp:
-        ld      a, (nm_b)
-        call    nm_mm_total
-        ld      e, a
-        ld      a, (nm_b)
-        cp      e
-        jr      nc, nmma_no
-        call    nm_mm_fatptr
-        ld      a, (hl)
-        inc     hl
-        or      (hl)
-        jr      nz, nmma_n
+        jr      nz, nmmw_n
+        ld      a, (nm_need)
+        or      a
+        jr      z, nmmw_cnt
         dec     hl
         ld      (hl), 0ffh              ; end mark
         inc     hl
@@ -502,13 +493,22 @@ nmma_lp:
         ld      a, (nm_b)
         or      a
         ret
-nmma_n:
+nmmw_cnt:
+        inc     bc
+nmmw_n:
         ld      a, (nm_b)
         inc     a
         ld      (nm_b), a
-        jr      nmma_lp
-nmma_no:
+        jr      nmmw_lp
+nmmw_done:
+        ld      a, (nm_need)
+        or      a
+        jr      z, nmmw_hl
         scf
+        ret
+nmmw_hl:
+        ld      h, b
+        ld      l, c
         ret
 
 ; ---------------------------------------------------------------
@@ -555,9 +555,7 @@ nmef_n:
         inc     a
         ld      (nm_lcur), a
         djnz    nmef_lp
-        ld      a, 6
-        scf
-        ret
+        jp      nmme_dup6
 nmef_hit:
         pop     bc
         ld      (nm_ent), hl
@@ -756,6 +754,140 @@ nmefr_rsv:
         ld      a, 7
         scf
         ret
+
+; ---------------------------------------------------------------
+; entries 5 / 6: RESOLVE / RELEASE (2026-12-19, B4).
+; Judgement 8: for resident / overlay entries, name
+; resolution and reference acquisition are one act.
+; HL = name, A = kind 2 (dd-mmap MM0: ledger, meta v3
+; at 01A00h; resident kind 1 / overlay kind 2 entries
+; only - a normal file is error 7, as are a zombie, a
+; cleanup-reported entry and a saturated refcount).
+; RESOLVE increments the entry refcount and returns
+; HL = resident base (start << 8, as FIND kind 0
+; returns the load address; the interface offset is
+; the consumer's contract), DE = size
+; in blocks, B = generation, A = entry kind. RELEASE
+; is the exact pair: it decrements (clamped at 0) and
+; returns the same values; a zombie whose count reaches
+; 0 is reaped by the next DDMAP release / force (the
+; bitmap / vector reaping stays in DDMAP, one writer).
+; No live ledger = error 8, no such name = 6, any
+; other kind = 2. The meta is edited in place, like
+; the shell's built-in PIN; DDMAP caches are per-run.
+; ---------------------------------------------------------------
+nm_resolve:
+        ld      (nm_dd_kind), a
+        xor     a
+        jr      nm_dd
+nm_release:
+        ld      (nm_dd_kind), a
+        ld      a, 1
+nm_dd:
+        ld      (nm_strict), a          ; 0 resolve, 1 release
+        ld      (nm_name), hl
+        ld      a, (nm_dd_kind)
+        cp      2
+        jp      nz, nm_bad
+        call    nm_val_name
+        ret     c
+        ld      hl, (01a00h)            ; "DD"
+        ld      de, 04444h
+        or      a
+        sbc     hl, de
+        jr      nz, nmdd_noinit
+        ld      hl, (01a02h)            ; "MM"
+        ld      de, 04d4dh
+        or      a
+        sbc     hl, de
+        jr      nz, nmdd_noinit
+        ld      a, (01a04h)             ; meta version
+        cp      3
+        jr      nz, nmdd_noinit
+        ld      hl, 01a60h              ; directory (meta+96)
+        ld      b, 20
+nmdd_lp:
+        push    bc
+        push    hl
+        call    nm_cmp10
+        pop     hl
+        pop     bc
+        jr      nc, nmdd_hit
+        ld      de, 20
+        add     hl, de
+        djnz    nmdd_lp
+        jp      nmme_dup6
+nmdd_noinit:
+        ld      a, 8
+        scf
+        ret
+nmdd_hit:
+        ld      (nm_ent), hl
+        ld      de, 15
+        add     hl, de                  ; +15 kind
+        ld      a, (hl)
+        dec     a
+        cp      2
+        jp      nc, nmefr_rsv           ; not resident/overlay
+        inc     a
+        ld      (nm_b), a               ; entry kind 1/2
+        inc     hl                      ; +16 refcount
+        ld      a, (nm_strict)
+        or      a
+        jr      nz, nmdd_rel
+        dec     hl                      ; +15 kind (flags at -1)
+        dec     hl                      ; +14 flags
+        ld      a, (hl)
+        and     8 + 128                 ; zombie / cleaned up
+        jp      nz, nmefr_rsv
+        inc     hl
+        inc     hl                      ; +16 refcount
+        ld      a, (hl)
+        inc     a
+        jp      z, nmefr_rsv             ; saturated: refuse
+        ld      (hl), a
+        jr      nmdd_ret
+nmdd_rel:
+        ld      a, (hl)
+        or      a
+        jr      z, nmdd_ret              ; clamp at 0
+        dec     (hl)
+nmdd_ret:
+        ld      hl, (nm_ent)
+        ld      de, 17
+        add     hl, de                  ; +17 generation
+        ld      a, (hl)
+        ld      (nm_tmp), a
+        dec     hl
+        dec     hl
+        dec     hl
+        dec     hl
+        dec     hl                      ; +12 size (bytes)
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = bytes
+        ld      a, e
+        or      a
+        ld      e, d
+        ld      d, 0
+        jr      z, nmdd_sz
+        inc     de                      ; blocks, rounded up
+nmdd_sz:
+        push    de                      ; size blocks
+        ld      hl, (nm_ent)
+        ld      de, 10
+        add     hl, de                  ; +10 start block
+        ld      d, (hl)                 ; base = start << 8
+        ld      e, 0
+        ex      de, hl
+        pop     de
+        ld      a, (nm_tmp)
+        ld      b, a                    ; generation
+        ld      a, (nm_b)               ; entry kind
+        or      a
+        ret
+nm_dd_kind:
+        db      0
 
 ; scratch (image RAM; the module is loaded once at boot
 ; and never restored, and calls are cooperative)

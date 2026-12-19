@@ -30,6 +30,15 @@
 ;   nm_free    HL = name, A = kind
 ;   nm_query   -> A = table version, HL = kind mask
 ;                 (bit 0 MM initialised, bit 1 EMM)
+;   nm_resolve HL = name, A = kind 2 (dd-mmap MM0:
+;                 ledger, resident / overlay entries
+;                 only) -> HL = resident base, DE =
+;                 size (blocks), B = generation, A =
+;                 entry kind; the entry refcount is
+;                 incremented (resolution + acquisition
+;                 are one act, judgement 8)
+;   nm_release as nm_resolve, refcount decremented;
+;                 every nm_resolve is paired with one
 
         IF      NOT DEFINED C_NMADR
 C_NMADR         equ     IOCS_BASE + 3 * 35
@@ -40,6 +49,9 @@ NM_ENSURE       equ     1
 NM_ALLOC        equ     2
 NM_FREE         equ     3
 NM_QUERY        equ     4
+NM_RESOLVE      equ     5
+NM_RELEASE      equ     6
+NM_KIND_DD      equ     2
 
 nm_find:
         ld      b, NM_FIND
@@ -52,6 +64,12 @@ nm_alloc:
         jr      nm_call
 nm_free:
         ld      b, NM_FREE
+        jr      nm_call
+nm_resolve:
+        ld      b, NM_RESOLVE
+        jr      nm_call
+nm_release:
+        ld      b, NM_RELEASE
         jr      nm_call
 nm_query:
         ld      b, NM_QUERY
