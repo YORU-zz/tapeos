@@ -90,7 +90,7 @@ tools-disk.md の既知の問題を参照）。
 | LESS | LESS（0x4000）＋.CFIO。サンプル PAGE.TXT | 同上。15,872バイト／1,024行超は先頭のみ（`TRUNC` 表示） |
 | MAN | MAN（0x4000）＋.CFIO＋MANINDEX＋ページ実体 `<トピック先頭8文字>.1`（docs/programs から tools/mkmanpages で生成、別名コピー込み） | .CFIO が無いと `NO CFIO` で戻る。ページは専用 man 盤3枚組（images/man.d88／man2.d88／man3.d88、`/MAN` 配置。MAN 本体は `/BIN`、.CFIO は `/LIB`）に分けて収録し、各盤に全索引が入るため無いページは所在盤を示す。日本語表示は JCON 環境で（無ければ半角グリフ化け）。手組み盤では MAN＋.CFIO＋MANINDEX＋必要なページだけでも動く |
 | TVI | TVI（0x4000）のみ。FS1 層内蔵、CFIO 不要 | 付随ファイル依存なし。ネイティブ形式（TOSD 旧形式／FS1／RAMDISK）のみ、12,288バイト超のファイルは開けない |
-| TISH | TISH（0x4000）のみ。付随ファイル不要 | 無い場合は標準シェル TMSH／TSCMSH で代替可。子が常駐席 0xD600–0xDF7F を上書きすると戻れない。PATH 検索フォールバックには PATHRUN（0x4000）も置く |
+| TISH | TISH（0x4000）のみ。付随ファイル不要 | 無い場合は標準シェル TMSH／TSCMSH で代替可。子が常駐席 0xC600–0xDF7F を上書きすると戻れない場合がある（通常経路は席退避で復元）。PATH 検索フォールバックには PATHRUN（0x4000）も置く |
 
 ## ファイル・メディア系
 
@@ -119,7 +119,7 @@ tools-disk.md の既知の問題を参照）。
 | RGEDIT | RGEDIT（0x4000）＋サンプル VSDATA。.CFIO が起動ドライブのルートまたは `/LIB` に必要 | VSHOOT ツールデータ VSDATA のエディタ群（第25話、仕様§2.20）。VSHOOT／SEDRV と同盤の fd.d88 に収録し、編集→プレイが1枚で完結する。詳細は [programs/rgedit.md](programs/rgedit.md) |
 | TLINK | TLINK（0x4000）のみ。FS1 層内蔵、CFIO 不要 | 付随ファイル依存なし。入力・出力は同一ドライブ（`-d1` で RAMDISK）。TOSAR 1 アーカイブ入力対応（未定義シンボルを定義するメンバーだけ引き込む）。uni3.d88 と shell.d88／fd.d88／cc.d88 に収録 |
 | SAR | SAR（0x4000）のみ。FS1 層内蔵、CFIO 不要 | TOSAR 1 オブジェクトアーカイブ（Small AR）の作成・一覧・取り出し・削除。付随ファイル依存なし。fd.d88／uni3.d88／cc2.d88 に収録（shell.d88 は満杯のため未収録。cc.d88 からは CC `-S` オーバーレイ収録のため 2026-12-17 に外しました） |
-| TMAKE | TMAKE（0x4000）のみ。付随ファイル不要 | Makefile とレシピのプログラムはカレントドライブのルートに置く。常駐席 0xD600–0xDF7F は TISH と共有（同時使用不可）。uni3.d88／cc2.d88 に収録（cc.d88 からは CC `-S` オーバーレイ収録のため外しました） |
+| TMAKE | TMAKE（0x4000）のみ。付随ファイル不要 | Makefile とレシピのプログラムはカレントドライブのルートに置く。常駐席 0xC600–0xCF7F は TISH 席 0xC600–0xDF7F の前半と共有（同時使用不可）。uni3.d88／cc2.d88 に収録（cc.d88 からは CC `-S` オーバーレイ収録のため外しました） |
 | TOUCH／ECHO／TRUE／FALSE | 各プログラム（0x4000）のみ。付随ファイル不要 | TOUCH は FS1 ver.1 の mtime 更新（ver.0 では空作成のみ）と TMAKE の相方。ECHO／TRUE／FALSE は TISH 組み込みの外部版でレシピ用。uni3.d88／fd.d88 に収録、ECHO／TRUE は cc.d88 にも収録（TOUCH／FALSE は cc.d88 に収まらない） |
 | SOSCRN | SOSCRN（0x4000）のみ。X1専用 | 付随ファイル依存なし。S-OS系はuni3.d88に収録（uni2.d88からは移動）。ファイル系コールは未対応スタブ（ファイル担当は SOSFIL） |
 | SOSWRAP | SOSWRAP（0x4000）。検証ゲスト SOSGST（0x8000 記録）と Scheme 起動 SOSLD.SCM（TSCM 経由、EMM 要）も併録。X1専用 | SOSGST が無いと既定ゲスト実行が失敗する（ゲスト名引数で別プログラムを指定可）。セッション中は前面再ロード・.EPOOL ロード不可 |

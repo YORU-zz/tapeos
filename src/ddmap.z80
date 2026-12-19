@@ -1073,9 +1073,36 @@ dd_al_take:
         ld      hl, (dd_run_start)
         ld      (dd_best_start), hl
         ret
-; dd_free_entry_blocks: hl = entry; free its blocks
+; dd_ent_reserved: hl = entry -> carry set iff it is a
+; reservation entry (flag 16: .SEAT9000 / .META).  Every
+; destructive verb refuses those; del / pin already did,
+; replace / rename / acquire / exec now match (seat
+; audit 2026-12-19: replace could free the seat zone).
+dd_ent_reserved:
+        push    hl
+        ld      de, E_FLAGS
+        add     hl, de
+        ld      a, (hl)
+        pop     hl
+        and     16
+        ret     z
+        scf
+        ret
+dd_fail_reserve:
+        ld      hl, msg_reserve
+        jp      dd_fail
+; dd_free_entry_blocks: hl = entry; free its blocks.
+; A borrowed seat-tail SYS entry (flag 64, start 0fffeh)
+; owns no bitmap bits: freeing it must not mark the
+; bitmap (the sentinel start would write outside it).
 dd_free_entry_blocks:
         ld      (dd_ent), hl
+        ld      de, E_FLAGS
+        add     hl, de
+        ld      a, (hl)
+        and     64
+        ret     nz
+        ld      hl, (dd_ent)
         call    dd_entry_nblk
         ld      (dd_left), hl
         ld      hl, (dd_ent)
@@ -2521,6 +2548,11 @@ dd_put_have:
         ld      hl, msg_dup
         jp      dd_fail
 dd_put_old:
+        call    dd_ent_reserved
+        jr      nc, dd_put_old_ok
+        call    dd_undo_alloc
+        jp      dd_fail_reserve
+dd_put_old_ok:
         ld      (dd_old_ent), hl
         ld      de, E_REF
         add     hl, de
@@ -3497,10 +3529,19 @@ dd_ref_mode:
         jp      c, dd_absent
         xor     a
         ld      (dd_find_zombie), a
+        call    dd_ent_reserved
+        jp      c, dd_fail_reserve
         ld      (dd_ent), hl
         ld      de, E_REF
         add     hl, de
         ld      a, (dd_refdelta)
+        or      a
+        jp      p, dd_ref_add
+        ld      a, (hl)                  ; release at ref 0:
+        or      a                       ; clamp, never wrap
+        jr      z, dd_ref_flush         ; to 255
+        ld      a, 0ffh
+dd_ref_add:
         add     a, (hl)
         ld      (hl), a
         or      a
@@ -3528,6 +3569,8 @@ dd_do_rename:
         jp      nc, dd_usage
         call    dd_find_in_pdev
         jp      c, dd_absent
+        call    dd_ent_reserved
+        jp      c, dd_fail_reserve
         ld      (dd_ent), hl
         ld      a, (dd_dev)
         ld      (dd_src_dev), a
@@ -4099,6 +4142,9 @@ dd_do_exec:
         call    dd_find_in_pdev
         jp      c, dd_absent
         call    dd_ent_globals
+        ld      a, (dd_flags)
+        and     16
+        jp      nz, dd_fail_reserve
         ld      a, (dd_dev)
         ld      (dd_src_dev), a
         ; acquire: refcount++ for the run
@@ -4266,8 +4312,6 @@ dd_exec_tosr_sys:
         add     hl, de
         ld      (dd_entry), hl
 dd_exec_go_sys:
-        ld      a, 1
-        ld      (dd_sys_used), a
         jr      dd_exec_go
 dd_exec_bad:
         ld      hl, msg_badimage
@@ -4415,6 +4459,9 @@ dd_sys_fail:
         ret
 dd_sys_have:
         ld      (dd_sys_start), hl
+        ld      a, 1                    ; SYS held from here:
+        ld      (dd_sys_used), a        ; every failure path
+                                        ; (notreloc too) frees it
         ld      a, (dd_sys_borrowed)
         or      a
         jr      nz, dd_sys_borrow_addr

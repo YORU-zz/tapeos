@@ -2,7 +2,7 @@
 ; User request 2026-12-14: TSCMSH grew into a full
 ; Scheme shell; this is the small one - a plain command
 ; line only, no EMM, no Scheme. It relocates to the
-; resident seat 0xD600 (see tshellboot.z80) so child
+; resident seat 0xC600 (see tshellboot.z80) so child
 ; programs can load at 0x4000 and return here.
 ;
 ; Seat stash: before an external launch the whole seat
@@ -129,7 +129,7 @@ help_only:
         jp      C_PRTMSG
 
 script_mode:
-        ; hl = script name; load into scriptbuf (cap 160;
+        ; hl = script name; load into scriptbuf (cap 224;
         ; PATH consumer code rides PATHRUN)
         call    set_namebuf
         jp      c, no_exec

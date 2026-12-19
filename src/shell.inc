@@ -134,7 +134,7 @@ seq_dispatch:
         ; MM0: swap lock, cmd_pin.inc); anything else
         ; falls through to the single-letter dispatch.
         call    pin_dispatch
-        jp      nc, shell_loop
+        jr      nc, shell_loop
         ld      a, (hl)                 ; dispatch clobbers a
         ENDIF
         inc     hl                      ; hl -> args
@@ -200,24 +200,21 @@ seq_dispatch:
         cp      'C'
         jp      z, cmd_date
         ENDIF
-        ld      hl, msg_err
-        call    C_PRTMSG
-        jp      shell_loop
+        jr      err_exit
 
         include "src/seq.inc"
 
 cmd_help:
         ld      hl, msg_help
-        call    C_PRTMSG
-        jp      shell_loop
+        jr      prt_loop
 
 cmd_ver:
         ld      hl, msg_ver
-        call    C_PRTMSG
-        jp      shell_loop
+        jr      prt_loop
 
 err_exit:
         ld      hl, msg_err
+prt_loop:
         call    C_PRTMSG
         jp      shell_loop
 
@@ -272,7 +269,7 @@ gl_name:
 ; Guards, in order: no engine, no history; already resident,
 ; just mark; the EMM pool is made resident here at the prompt
 ; (EPADR reload), never from inside GETLIN - that reload
-; would overwrite a running TISH body at 0D600h, so the
+; would overwrite a running TISH body at 0C600h, so the
 ; module pauses history while the pool is evicted instead.
 ; A pool-absent failure latches as flag 3 (cheap resident
 ; re-check only, so a data disk is not seeked every prompt;
@@ -284,7 +281,14 @@ gl_name:
 ; hook_pool_live) and an initialised main-memory pool
 ; ("TMEM" directory at 09000h) are never overwritten - the
 ; check repeats at the next prompt, so history starts once
-; they are turned off.
+; they are turned off.  Seat audit 2026-12-19: the same
+; holds for a known pool-seat resident (pool header
+; version 1 at 0901dh: SCMCORE definitions, an open CFIO,
+; EDIS, GRAMSV, GWDRV) and for a RAMDISK backed by the
+; pool itself (rd_back 1 = MM chain, 2 = GRAM composite
+; segment B) - the automatic prompt reload must not be
+; the load that destroys them; history simply pauses
+; until the seat is free again.
 ; ---------------------------------------------------------------
 hist_ensure:
         ld      a, (GTLED_SEAT)
@@ -309,12 +313,19 @@ he_load:
         ld      de, 'T' + 'M' * 256
         or      a
         sbc     hl, de
-        jr      nz, he_go
+        jr      nz, he_guard
         ld      hl, (09002h)
         ld      de, 'E' + 'M' * 256
         or      a
         sbc     hl, de
         ret     z                       ; "TMEM": pool directory
+he_guard:
+        ld      a, (rd_back)            ; RAMDISK on the pool?
+        or      a
+        ret     nz                      ; MM chain / composite B
+        ld      a, (0901dh)             ; pool header version
+        dec     a
+        ret     z                       ; known resident: pause
 he_go:
         ld      hl, he_name
         call    parse_name              ; NAMEBUF = "HISTMOD"

@@ -577,7 +577,7 @@ cmd_putc:
         ld      (hl), a
         inc     hl
         ld      (cmd_ptr), hl
-        ld      de, cmdbuf + 255
+        ld      de, cmdbuf + 247
         or      a
         sbc     hl, de
         jr      c, cmd_putc_ok
@@ -1158,9 +1158,14 @@ lp_check:
         push    hl
         add     hl, bc
         jr      c, lp_badpop
-        ld      a, h
-        cp      SEATEND / 256
-        jr      nc, lp_badpop
+        ld      a, h                    ; end must stay at or
+        cp      0c6h                    ; below the seat start
+        jr      c, lp_ok                ; 0c600h (TISH parity;
+        jr      nz, lp_badpop           ; seat audit 2026-12-19:
+        ld      a, l                    ; the old SEATEND check
+        or      a                       ; let the load itself
+        jr      nz, lp_badpop           ; overwrite this body)
+lp_ok:
         pop     hl
         push    hl
         call    read_sectors            ; on (rf_drv)
@@ -1383,7 +1388,9 @@ rs_sec:         db      0
 rf_drv:         db      0
 st_cur:         db      0
 tok_start2:     dw      0
-cmdbuf:         ds      256
+cmdbuf:         ds      248             ; recipe cap 247 B
+                                        ; (was 255; seat audit
+                                        ; load check took 8 B)
 body_end:
         IF      body_end > SEATEND
         .error  "tmake body exceeds seat"
