@@ -72,4 +72,5 @@
 (define (sm) (gc) (if (file-exists? "AUTO.SCM") (guard (lambda () (load "AUTO.SCM")))) (if (file-exists? "AUTO.SH") (rr "AUTO.SH" (list))) (if (pair? av0) (exit (rr (car av0) (cdr av0))) (sm2)))
 (define (sm2) (gc) (display "TSCMSH") (newline) (sm3))
 (define (sm3) (gc) (display (eg "PS1")) ((lambda (ln) (if (string=? ln "") (exit lc) (begin (xs (ls ln) #f #f) (if ex (exit lc) (sm3))))) (read-line)))
-(sm)
+; *s*: TSCMSH snapshot cache probe ran (see tscmsh.md).
+(if (guard (lambda () *s*)) #f (sm))

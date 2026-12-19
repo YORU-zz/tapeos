@@ -117,7 +117,7 @@
 ; ---------------------------------------------------------------
 
         org     04000h
-        jp      tscm_main
+        jr      tscm_main
 
 ; Roadmap 88: TSCMSH is this same source built with
 ; --equ SHVARIANT=1 (a copy-rename build).  The only
@@ -289,11 +289,12 @@ tscm_main:
         ; producer clears it before launch; a program
         ; writes its code there before returning.
         call    C_ARGADR
+        push    hl
         ld      de, 63
         add     hl, de
         ld      (hl), 0
+        pop     hl                      ; hl = ARGBUF
         ; arguments (roadmap 82): argv[0] = script file
-        call    C_ARGADR                ; hl = ARGBUF
         ld      a, (hl)
         or      a
         jr      z, tscm_noarg
@@ -423,15 +424,23 @@ autoload_have:
         ld      a, 1
         ld      (gc_on), a              ; loading churns
         IF      SHVARIANT_F
-        ld      (tscm_script_mode), a
+        ; .SHBODY snapshot cache probe (misc snap_main,
+        ; mode 0): on a hit the evaluated arena image is
+        ; restored from the EMM named extent TSHSNAP and
+        ; the shell loop has already run; carry clear
+        ; skips the source evaluation entirely.  On a
+        ; miss *s* is defined so the body's final
+        ; form leaves (sm) to the save hook below.
+        call    snap_main
+        jp      nc, autoload_done
         ELSE
-        ds      3                       ; layout pad (above)
+        ds      6                       ; layout pad (above)
         ENDIF
         ld      hl, (exec_size)
         ld      de, 513
         or      a
         sbc     hl, de
-        jr      nc, autoload_big
+        jp      nc, autoload_big
         ld      hl, SCRBUF
         ld      (tscm_fdest), hl
         ld      hl, SCRPSIZE
@@ -495,6 +504,19 @@ autoload_fail:
         scf
         ret
 autoload_ok:
+        IF      SHVARIANT_F
+        ; Snapshot save point: definitions are evaluated
+        ; and (sm) has not run yet (the body's final form
+        ; is guarded by *s*).  snap_main mode 1
+        ; caches the arena image to TSHSNAP (best effort)
+        ; and enters the shell loop.  An old .SHBODY that
+        ; runs (sm) itself exits through (exit) and never
+        ; reaches here, so it simply never caches.
+        call    snap_main
+        ELSE
+        ds      3                       ; layout pad (above)
+        ENDIF
+autoload_done:
         xor     a
         ld      (tscm_script_mode), a
         or      a

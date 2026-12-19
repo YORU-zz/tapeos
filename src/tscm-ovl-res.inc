@@ -644,7 +644,6 @@ ovl_cur:        db      0
 ovl_want:       db      0
 ovl_caller:     db      0
 ovl_entry:      ds      2
-ovl_arg_hl:     ds      2
 ovl_ret_hl:     ds      2
 ovl_ret_de:     ds      2
 ovl_ret_bc:     ds      2
@@ -675,3 +674,11 @@ ovl_gptr:       ds      2
 ovl_goff:       ds      2
 ovl_gcnt:       ds      2
 ovl_scrn:       db      0
+; .SHBODY snapshot cache state (misc snap_main):
+; snap_mode 0 = probe/restore, 1 = save + enter shell.
+; snap_hash is the body hash from the probe; it must
+; survive the evaluation (exec_start/exec_size do not),
+; so it lives here.  Everything else is recomputed in
+; the save call.
+snap_mode:      db      0
+snap_hash:      ds      2
