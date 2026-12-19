@@ -1,0 +1,4 @@
+# PROF sample symbol map (NAME HEXADDR)
+main 4000
+helper 4100
+io 4200

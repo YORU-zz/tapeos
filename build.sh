@@ -235,6 +235,11 @@
 #   tprolog.d88       bootable shell disk with TPROLOG
 #                     (Tiny Prolog) and the FAMILY.PRO
 #                     sample
+#   cdev.d88          bootable shell disk with the C
+#                     development aids LINT / PROF /
+#                     SDBG and their samples
+#                     (2026-12-19, docs/programs/
+#                     lint.md, prof.md, sdbg.md)
 #   tpjs.d88          bootable shell disk with TPJS
 #                     (Tiny PocketJS) and the HELLO.JS
 #                     sample
@@ -2229,6 +2234,35 @@ python3 tools/putfiles build/tprolog.d88 --fs1 \
     build/echo.bin ECHO 0x4000 \
     build/true.bin TRUE 0x4000 \
     build/false.bin FALSE 0x4000
+# CDEV disk: shell + LINT/PROF/SDBG (C development
+# aids, 2026-12-19) + samples.  The tools call the
+# CFIO entries directly like M4, so .CFIO is on
+# the disk; TRUE doubles as the SDBG sample target
+# (load at C000, SDBG.MAP names its entry).
+python3 tools/mkd88 build/bootstub.bin build/cdev.d88 0x2000 0x2000 full tp=1c
+python3 tools/putfiles build/cdev.d88 --fs1 \
+    build/tapeos-x1.tosr .TOSBODY 0x2000 \
+    build/shell-front.bin .SHELL 0x4000 \
+    build/gtledit-x1.bin .GTLEDIT 0xe180 \
+    build/dbgovl.bin .DBGOVL 0xefa0 \
+    build/fsmven.bin .FSMVEN 0xefa0 \
+    build/fs2mod.bin .FS2MOD 0xd000 \
+    build/fs2utl.bin .FS2UTL 0xd000 \
+    build/epool.bin .EPOOL 0xd000 \
+    build/histmod.bin .HISTMOD 0x9000 \
+    build/cfio.bin .CFIO 0x9000 \
+    build/cc/LINT LINT 0x4000 \
+    build/cc/PROF PROF 0x4000 \
+    build/cc/SDBG SDBG 0x4000 \
+    src/lintsamp.c LINTSMP.C 0 \
+    src/profsamp.map PROF.MAP 0 \
+    src/profsamp.txt PROF.SMP 0 \
+    src/sdbgsamp.map SDBG.MAP 0 \
+    build/copy.bin COPY 0x4000 \
+    build/dir.bin DIR 0x4000 \
+    build/echo.bin ECHO 0x4000 \
+    build/true.bin TRUE 0x4000 \
+    build/false.bin FALSE 0x4000
 # TPJS disk: shell + TPJS + HELLO.JS sample.
 # Script reading uses the legacy FS services, so
 # no .CFIO is needed for TPJS itself; the shell
@@ -2364,7 +2398,6 @@ for mandisk in 1 2 3; do
     done <<'EOF'
 build/tapeos-x1.tosr /.TOSBODY 0x2000
 build/shell-front.bin /.SHELL 0x4000
-build/fsmven.bin /.FSMVEN 0xefa0
 build/fs2mod.bin /.FS2MOD 0xd000
 build/epool.bin /.EPOOL 0xd000
 build/pathrun.bin /PATHRUN 0x4000

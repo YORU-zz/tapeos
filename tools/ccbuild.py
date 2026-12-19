@@ -333,7 +333,9 @@ def main():
                "tpjs2", "tpjs3", "tpjs4",
                "tpjs5", "tpjs6", "tclas", "tclas2",
                "tclas3", "tclas4", "tclas5", "tclas6",
-               "tcobol", "tfort", "tpascal"]:
+               "tcobol", "tfort", "tpascal",
+               "lint", "lint2", "prof", "prof2", "toolio",
+               "sdbg", "sdbg2"]:
         compile_tu(f"{SRC}/{tu}.c", f"{OBJ}/{tu}.obj")
     # ccrt full (library) and truncated (CC resident:
     # cut the CFIO/signal/exec tail, library-only)
@@ -643,6 +645,9 @@ def main():
                      ("tiad", "TIAD"),
                      ("tpython", "TPYTHON"),
                      ("tpjs", "TPJS"),
+                     ("lint", "LINT"),
+                     ("prof", "PROF"),
+                     ("sdbg", "SDBG"),
                      ("tcobol", "TCOBOL"),
                      ("tfort", "TFORT"),
                      ("tpascal", "TPASCAL")]:
@@ -674,7 +679,11 @@ def main():
              f"{OBJ}/tiad7.obj"] \
             if tu == "tiad" else \
             [f"{OBJ}/tupl2.obj"] \
-            if tu == "tupl" else []
+            if tu == "tupl" else \
+            [f"{OBJ}/{tu}2.obj",
+             f"{OBJ}/toolio.obj"] \
+            if tu in ("lint", "prof", "sdbg") \
+            else []
         crt = "ccrt_m4" if tu == "m4" else \
             "ccrt_cc" if tu in ("tpython", "tpjs",
                                 "tiad", "tupl",

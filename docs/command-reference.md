@@ -468,6 +468,9 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | EDAS | 行エディタ＋アセンブラ | dev.d88、edas.d88 | [programs/edas.md](programs/edas.md) |
 | NEWASM | アセンブラ単体 | uni.d88 | [programs/newasm.md](programs/newasm.md) |
 | M4 | マクロプロセッサ（NEWASM 前段） | cc2.d88 | [programs/m4.md](programs/m4.md) |
+| LINT | C ソース静的チェッカ | cdev.d88 | [programs/lint.md](programs/lint.md) |
+| PROF | プロファイラ（サンプル集計＋静的） | cdev.d88 | [programs/prof.md](programs/prof.md) |
+| SDBG | シンボリックデバッガ | cdev.d88 | [programs/sdbg.md](programs/sdbg.md) |
 | DISASM | 逆アセンブラ | disasm.d88 | [programs/disasm.md](programs/disasm.md) |
 | EDIS | EDAS 内蔵の逆アセンブラ（モジュール） | EDAS に内蔵 | [programs/edis.md](programs/edis.md) |
 | MCED | モードレス Emacs 風エディタ | mced.d88 | [programs/mced.md](programs/mced.md) |
@@ -495,6 +498,14 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 - GNU m4 のサブセットです。主用途は NEWASM の前段で、併録サンプル `MACRO.M4`（PRINT／PUTCH／CRLF／TIMES／CHLOOP の定義集＋使用例）を `g 4000 -o MACRO.Z80 MACRO.M4` で展開し、NEWASM でアセンブルします。`define`／`pushdef`／`popdef`／`undefine`／`ifdef`／`ifelse`／`eval`（四則・剰余・比較・三項・短絡）／`incr`／`decr`／`len`／`substr`／`index`／`include`／`sinclude`／`dnl`／`divert`／`undivert`／`changequote`／`changecom` と `$1`〜`$9`・`$#`・`$@`・`$*`・`$0`、引用符 `` `...' ``、再走査展開に対応します。`format`／`regexp`／`syscmd`／`shift`／`translit` 等は未対応です。
 - 引数形式 `g 4000 [-V] [-Dname[=v]] [-Uname] [-o OUT] [FILE...]` で、標準出力はデータのみ、バナーは `-V` のみです。ファイル名はルート名のみ（階層不可）。`-o` 出力は GRAM バッファ経由（上限 8,192 バイト、FS1 媒体では実質 2,048 バイト。大きな出力は TSCMSH リダイレクト）。ヒープ 2KB のため深い再帰は枯渇します（`fact(4)` 可、`fact(5)` 不可の実測）。
 - 詳細：[programs/m4.md](programs/m4.md)
+
+### LINT／PROF／SDBG：C 開発補助ツール
+
+- M4 に続く言語系補助ツール3本です（2026-12-19）。いずれも C 実装で stdio をリンクせず CFIO 入口を直接呼ぶ M4 方式、収録は専用盤 cdev.d88（サンプル入り）です。引数形式は82規約、バナーは `-V` のみです。
+- LINT は C ソースの静的チェッカです。`g 4000 FILE.C...` で `FILE:LINE: CODE` 形式の診断だけを出し、終了コードは診断なし 0／あり 1／エラー 2。検査はコメント・文字列の未終了、括弧の不釣合い、二重定義、条件式中の代入、gets／strcpy 等の危険な呼び出し、return の無い非 void 関数、戻り型なし・K&R 形式の定義、未宣言呼び出し、未使用関数、127文字超の行、末尾改行なし。複数ファイルは横断チェックし、走査はストリーミングでソースの大きさに上限はありません。
+- PROF はプロファイラです。`g 4000 MAP [SAMPLE...]` で PC サンプル列をシンボル（`NAME HEXADDR` または TLINK `--map` 行）へ集計し、`-a` でアドレス順。`g 4000 -s FILE.C...` は静的プロファイル（関数ごとの行数・分岐数・呼び出し数）。サンプル採取側は未実装で、空きセルとして明記しています。
+- SDBG はシンボリックデバッガです。`g 4000 [PROG [MAP]]` で対話（`SDBG>`）、`-c 'b entry;r;c;q'` でコマンド列を完走。ブレークポイントは RST 30H 書き換え＋0x0030 ハンドラで、レジスタ・SP 保存と継続再開に対応します。対象は専用1KBスタックで走り RET で戻ります。シングルステップは RDBG の領分です。
+- 詳細：[programs/lint.md](programs/lint.md)、[programs/prof.md](programs/prof.md)、[programs/sdbg.md](programs/sdbg.md)
 
 ### DISASM：逆アセンブラ
 
