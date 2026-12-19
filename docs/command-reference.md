@@ -196,7 +196,8 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | MKTOSD | 起動可能FDの作成（源ディスクから複写） | shell.d88、fd.d88 | [programs/mktosd.md](programs/mktosd.md) |
 | MKTAPE | 起動可能テープの作成（源ディスクから複写） | shell.d88、fd.d88 | [programs/mktape.md](programs/mktape.md) |
 | FS1T | テープ・ブロックデバイス（FS1 ver.1 ボリュームのテープ保管・交換） | fd.d88 | [programs/fs1t.md](programs/fs1t.md) |
-| MT | テープ操作（mt 相当：巻き戻し／早送り／一覧／読み戻し確認／書込み確認） | fd.d88、tools.d88 `/BIN` | [programs/mt.md](programs/mt.md) |
+| MT | テープ操作（mt 相当：巻き戻し／早送り／再生／録音／一覧／読み戻し確認／書込み確認） | fd.d88、uni2.d88、tools.d88 `/BIN` | [programs/mt.md](programs/mt.md) |
+| WAVTAPE | テープ音声と WAV の往復（/DEV/AUX、8000Hz 1ビット矩形波） | uni2.d88、tools.d88 `/BIN` | [programs/wavtape.md](programs/wavtape.md) |
 | USELOOP | ループデバイス LO0: へのファイル束縛（一瞬のマウント） | ddmap.d88 | [programs/useloop.md](programs/useloop.md) |
 | DD | ブロックコピー（if=/of=/bs=/count=/skip=/seek=） | ddmap.d88 | [programs/dd.md](programs/dd.md) |
 | TAR | ustar アーカイブの作成・一覧・展開（LZRC 圧縮対応） | shell.d88、fd.d88 | [programs/tar.md](programs/tar.md) |
@@ -206,7 +207,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | TLINK | TOSOBJ 1 モジュール／TOSAR 1 アーカイブの機上リンク | shell.d88、fd.d88、uni3.d88、cc.d88 | [programs/tlink.md](programs/tlink.md) |
 | SAR | TOSAR 1 オブジェクトアーカイブ（Small AR） | fd.d88、uni3.d88、cc2.d88 | [programs/sar.md](programs/sar.md) |
 | TMAKE | Tiny Make（依存関係による再ビルド） | uni3.d88、cc2.d88 | [programs/tmake.md](programs/tmake.md) |
-| TOUCH／ECHO／TRUE／FALSE | UNIX 定番の外部コマンド（作成／mtime更新・表示・成否） | TOUCH／ECHO は uni3.d88、fd.d88。TRUE／FALSE は fd.d88、cc2.d88（2026-12-19 に CFIO 版9 成長で uni3.d88 から再配分） | [programs/touch.md](programs/touch.md) |
+| TOUCH／ECHO／TRUE／FALSE | UNIX 定番の外部コマンド（作成／mtime更新・表示・成否） | TOUCH は uni3.d88、fd.d88、tools.d88 `/BIN`。ECHO／TRUE／FALSE は uni3.d88、cc2.d88、tools.d88 `/BIN`（2026-12-19 に CFIO 版10 成長で fd.d88 から再配分） | [programs/touch.md](programs/touch.md) |
 | CPP | C プリプロセッサ（CC の前段） | cc.d88 | [programs/cpp.md](programs/cpp.md) |
 | CC | フル K&R C コンパイラ（常駐＋オーバーレイ13本） | cc.d88（相方盤 cc2.d88） | [programs/cc.md](programs/cc.md)、[lang-cc.md](lang-cc.md) |
 | SOSCRN | S-OS画面・キーコールのTOS実装（X1専用） | shell.d88 | [programs/soscrn.md](programs/soscrn.md) |
@@ -379,8 +380,13 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 
 ### MT：テープ操作（mt 相当）
 
-- FS1T／MKTAPE が扱わない素のテープ操作です（原作に明示なし、再現側の味付け。interface-spec §4.8）。引数形式は `g 4000 [-v] rew|ff|stop|eject|status|list|check|eot|fsf [N]|wtest Y`（別名 rewind／offline）、引数なしは対話形式、成功時は無言（status／list／check／wtest の表示を除く）、`-V` はバナーのみです。list／check／eot は巻き戻してから走査しテープ末尾で終わり、fsf は現在位置から前へスキップします。wtest はテープを消す書込み確認で、引数形式では `Y` 必須です。状態・位置の読出し IOCS が無いため status は位置不明と表示し、後退スキップ（bsf）はありません（rew＋fsf で代替）。24576 バイト超のプログラムはスキップ／確認できません。MZ-80K では FF／REW が無操作です。X1／MZ-80B／MZ-80K 版（PC-8801 はテープ IOCS が無いため無し）。
+- FS1T／MKTAPE が扱わない素のテープ操作です（原作に明示なし、再現側の味付け。interface-spec §4.8）。引数形式は `g 4000 [-v] rew|ff|stop|eject|play|rec Y|status|list|check|eot|fsf [N]|wtest Y`（別名 rewind／offline）、引数なしは対話形式、成功時は無言（status／list／check／wtest の表示を除く）、`-V` はバナーのみです。list／check／eot は巻き戻してから走査しテープ末尾で終わり、fsf は現在位置から前へスキップします。wtest はテープを消す書込み確認で、引数形式では `Y` 必須です。状態・位置の読出し IOCS が無いため status は位置不明と表示し、後退スキップ（bsf）はありません（rew＋fsf で代替）。24576 バイト超のプログラムはスキップ／確認できません。MZ-80K では FF／REW が無操作です。X1／MZ-80B／MZ-80K 版（PC-8801 はテープ IOCS が無いため無し）。
 - 詳細：[programs/mt.md](programs/mt.md)
+
+### WAVTAPE：テープ音声と WAV の往復
+
+- 音楽テープを WAV にし、WAV をテープへ録音します（原作に明示なし、再現側の味付け。interface-spec §3.7.7／§4.8、CFIO 版10）。X1 のテープ入力は 1 ビットデジタル信号のため、取り込めるのは 8000Hz・8 ビット・モノラルの矩形波（0／255）で、旋律とリズムは残り音色は残りません。引数形式は `g 4000 [-v] rec OUT.WAV 秒数（1〜8）` と `g 4000 [-v] play IN.WAV Y`（play はテープを消すため `Y` 必須）、引数なしは対話形式、成功時は無言、`-V` はバナーのみです。rec の出力はカレントドライブのルート直下・10 文字以内で、RAMDISK 向けです。play が受け付けるのは正規 44 バイトヘッダの 8000Hz／8 ビット／モノラル WAV のみです。uni2.d88 と tools.d88 `/BIN` に収録（`.CFAUOVL` は fd.d88／uni2.d88／tools.d88 `/LIB`）。X1 専用。
+- 詳細：[programs/wavtape.md](programs/wavtape.md)
 
 ### USELOOP：ループデバイス LO0: の束縛
 

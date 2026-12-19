@@ -39,6 +39,14 @@
 ;      error 1, and cf_ctl 9 block seek on a
 ;      regular file fails with error 7.  The
 ;      bound stream itself is LOTST on ddmap.d88
+;   +19 AUX tape-audio device (spec 3.7.7):
+;      cf_ctl 11 descriptor query (without the
+;      .CFAUOVL overlay error 1 also passes),
+;      /DEV/AUX read open + getc samples (0/255),
+;      cf_ctl 12 block transfer of 800 samples,
+;      cf_ctl 9 seek refused with error 7, write
+;      open + block playback (deck not recording,
+;      so nothing is erased)
 ; Prints CFIOTST PASS / FAIL and leaves an evidence
 ; block at 0xE680: "CFVT", version, fail count,
 ; then one pass flag per group, +12 the last CFIO
@@ -129,6 +137,11 @@ g8f:
         ld      a, 1
         ld      (STATUS + 16), a
 g9f:
+        call    t_aux
+        jr      c, g10f
+        ld      a, 1
+        ld      (STATUS + 19), a
+g10f:
         call    t_cleanup
         ld      a, (CFIO_BASE + 3)
         ld      (STATUS + 12), a
@@ -159,6 +172,11 @@ fin_hdok:
         jr      nz, fin_look
         inc     c
 fin_look:
+        ld      a, (STATUS + 19)
+        or      a
+        jr      nz, fin_auxok
+        inc     c
+fin_auxok:
         ld      a, c
         ld      (STATUS + 5), a
         or      a
@@ -756,6 +774,108 @@ tlo_badopen:
         call    t_close_cur
         jp      tl_bad
 
+; group 10: AUX tape-audio device + descriptor.
+; Samples are the digitised tape line, so every
+; byte must be 0 or 255 whatever the deck holds.
+t_aux:
+        ld      a, (CFIO_BASE + 2)
+        cp      10
+        jp      c, tl_bad               ; need version 10
+        ld      hl, t_ws
+        ld      a, 11                   ; AUX descriptor
+        call    CFIO_BASE + 22
+        jp      c, taux_absent
+        ld      hl, t_ws
+        ld      a, (hl)
+        cp      'A'
+        jp      nz, tl_bad
+        inc     hl
+        ld      a, (hl)
+        cp      'U'
+        jp      nz, tl_bad
+        ld      hl, (t_ws + 6)          ; sample rate
+        ld      de, 8000
+        or      a
+        sbc     hl, de
+        jp      nz, tl_bad
+        ld      hl, name_aux
+        ld      a, 'r'
+        call    t_open
+        jp      c, taux_absent2
+        call    CFIO_BASE + 10          ; getc sample
+        jp      c, taux_badclose
+        ld      a, l
+        or      a
+        jr      z, taux_sok
+        cp      0ffh
+        jp      nz, taux_badclose
+taux_sok:
+        ; drain the refill chunk is not needed:
+        ; cf_ctl 12 refuses a pending chunk, so
+        ; close and reopen for the block path
+        call    t_close_cur
+        jp      c, tl_bad
+        ld      hl, name_aux
+        ld      a, 'r'
+        call    t_open
+        jp      c, tl_bad
+        ld      hl, t_ws
+        ld      de, 800
+        ld      a, 12                   ; block transfer
+        call    CFIO_BASE + 22
+        jp      c, taux_badclose
+        ld      de, 800
+        or      a
+        sbc     hl, de
+        jp      nz, taux_badclose
+        ld      hl, t_ws
+        ld      b, 0                     ; check 256 of them
+taux_chk:
+        ld      a, (hl)
+        or      a
+        jr      z, taux_cok
+        cp      0ffh
+        jp      nz, taux_badclose
+taux_cok:
+        inc     hl
+        djnz    taux_chk
+        ld      de, 0
+        ld      hl, 0
+        ld      a, 9                    ; seek: refused
+        call    CFIO_BASE + 22
+        jp      nc, taux_badclose
+        ld      a, (CFIO_BASE + 3)
+        cp      7
+        jp      nz, taux_badclose
+        call    t_close_cur
+        jp      c, tl_bad
+        ; write side: block playback, deck stopped
+        ld      hl, name_aux
+        ld      a, 'w'
+        call    t_open
+        jp      c, tl_bad
+        ld      hl, t_ws
+        ld      de, 800
+        ld      a, 12
+        call    CFIO_BASE + 22
+        jp      c, taux_badclose
+        jp      t_close_cur
+taux_absent:
+        ld      a, (CFIO_BASE + 3)
+        cp      1
+        jp      nz, tl_bad              ; defined failure
+        or      a
+        ret
+taux_absent2:
+        ld      a, (CFIO_BASE + 3)
+        cp      1
+        jp      nz, tl_bad
+        or      a
+        ret
+taux_badclose:
+        call    t_close_cur
+        jp      tl_bad
+
 ; close anything left open; back to cap 1
 t_cleanup:
         ld      b, 1
@@ -964,6 +1084,8 @@ name_lo0:
         db      "/DEV/LO0", 0
 name_lo0bare:
         db      "LO0:", 0
+name_aux:
+        db      "/DEV/AUX", 0
 t_h1:
         db      0
 t_h2:

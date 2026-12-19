@@ -103,7 +103,8 @@ tools-disk.md の既知の問題を参照）。
 | MKTOSD | MKTOSD（0x4000）。源ディスクに .TOSBODY＋.SHELL（必須）、.EPOOL / .GTLEDIT / MKTOSD 自身（任意） | .TOSBODY／.SHELL が無い源では書き込み前に中止。任意ファイルは入らなければ `SKIPPED` で省略 |
 | MKTAPE | MKTAPE（0x4000）。源ディスクの条件は MKTOSD と同じ | 同上。4800bps 版TMSHから書いたテープは IPL 起動不可 |
 | FS1T | FS1T（0x4000、fd.d88 のみ。shell.d88／UNI# セットは満杯） | テープ・ブロックデバイス（interface-spec §4.7）。単体で完結し、FS2 サービスに依存しない。put は実デッキ専用（エミュレータ不可） |
-| MT | MT（0x4000、fd.d88＋tools.d88 `/BIN`。shell.d88／UNI# セットは満杯） | テープ操作（mt 相当、interface-spec §4.8）。単体で完結。wtest はテープを消す書込み確認（引数形式は Y 必須） |
+| MT | MT（0x4000、fd.d88／uni2.d88＋tools.d88 `/BIN`。shell.d88 は満杯） | テープ操作（mt 相当、interface-spec §4.8）。単体で完結。wtest／rec はテープを消す操作（引数形式は Y 必須）。play／rec は /DEV/AUX の搬送担当 |
+| WAVTAPE | WAVTAPE（0x4000、uni2.d88＋tools.d88 `/BIN`）＋.CFIO（版10）＋.CFAUOVL（0xC600、fd.d88／uni2.d88／tools.d88 `/LIB`） | テープ音声と WAV の往復（interface-spec §3.7.7／§4.8）。8000Hz 1ビット矩形波。rec 出力はカレントドライブのルート・10文字以内・8秒まで、play は Y 必須。X1 専用 |
 | USELOOP / DD / LOTST | USELOOP（0x4000）＋DD（0x4000）＋LOTST（0x4000、検証）＋.CFIO（0x9000）＋.CFLOOVL（0xC600、CFIO LO ストリーム） | ループデバイス LO0:（interface-spec §3.7.7）。USELOOP で束縛した通常ファイルを生セクタデバイスとして扱い、DD でセクタコピーする。.CFLOOVL が無いと LO0: open／照会はエラー 1。ddmap.d88 に収録（.CFLOOVL のみ fd.d88／tools.d88 `/LIB` にも。USELOOP／DD 本体は容量都合で ddmap.d88 のみ） |
 | TAR | TAR（0x4000）のみ。LZRC コーデック内蔵、CFIO 不要 | 付随ファイル依存なし。アーカイブと対象ファイルは同じドライブ（`-d1` で RAMDISK） |
 | COPY | COPY（0x4000）のみ。FS1 層内蔵、CFIO 不要 | 付随ファイル依存なし。コピー先は初期化済み TOSD 媒体が必要（RAMDISK は標準シェル `I` で初期化） |

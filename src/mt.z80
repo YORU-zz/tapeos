@@ -16,6 +16,14 @@
 ;   G 4000 [-v] ff             fast forward (TCTRL FF)
 ;   G 4000 [-v] stop           stop (TCTRL STOP)
 ;   G 4000 [-v] eject          eject / offline
+;   G 4000 [-v] play           play (TCTRL PLAY; the
+;                              /DEV/AUX capture path:
+;                              MT play, then read AUX)
+;   G 4000 [-v] rec Y          record (TCTRL REC;
+;                              DESTRUCTIVE, Y required
+;                              in argument form like
+;                              wtest; the /DEV/AUX
+;                              write counterpart)
 ;   G 4000 [-v] status         what is knowable without
 ;                              touching the deck (there
 ;                              is no status IOCS, so the
@@ -272,6 +280,12 @@ mt_dispatch:
         ld      de, msg_offline
         call    cmd_is
         jr      z, cmd_eject
+        ld      de, msg_play
+        call    cmd_is
+        jr      z, cmd_play
+        ld      de, msg_rec
+        call    cmd_is
+        jp      z, cmd_rec
         ld      de, msg_status
         call    cmd_is
         jp      z, cmd_status
@@ -313,6 +327,10 @@ cmd_stop:
 cmd_eject:
         xor     a
         ld      hl, msg_eject_done
+        jr      tctrl_go
+cmd_play:
+        ld      a, 2
+        ld      hl, msg_play_done
 tctrl_go:
         push    hl
         call    C_TCTRL
@@ -320,6 +338,39 @@ tctrl_go:
         call    prt_verb
         or      a
         ret
+
+; cmd_rec: recording erases the tape from the
+; current position, so it takes the wtest gate:
+; Y in argument form, SURE interactively.
+cmd_rec:
+        ld      a, (mt_argmode)
+        or      a
+        jr      z, cr_ask
+        ld      hl, opbuf
+        ld      a, (hl)
+        cp      'Y'
+        jr      z, cr_go
+        ld      hl, msg_need_y_rec
+        jp      err_msg
+cr_ask:
+        ld      hl, msg_sure_rec
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 4
+        call    C_GETLIN
+        ld      a, (linebuf)
+        cp      'Y'
+        jr      z, cr_go
+        cp      'y'
+        jr      z, cr_go
+        ld      hl, msg_abort
+        call    C_PRTMSG
+        scf
+        ret
+cr_go:
+        ld      a, 00ah
+        ld      hl, msg_rec_done
+        jr      tctrl_go
 
 cmd_status:
         ld      hl, msg_status1
@@ -883,8 +934,8 @@ pd32d_done:
         include "src/veropt.inc"
 
 msg_banner:     db      "MT - TAPE TRANSPORT", 13, 10, 0
-msg_usage:      db      "USAGE: MT [-v] REW|FF|STOP|EJECT|STATUS", 13, 10
-                db      "       MT [-v] LIST|CHECK|EOT|FSF [N]|WTEST Y"
+msg_usage:      db      "USAGE: MT [-v] REW|FF|STOP|EJECT|PLAY|REC Y", 13, 10
+                db      "       MT [-v] STATUS|LIST|CHECK|EOT|FSF [N]|WTEST Y"
                 db      13, 10, 0
 msg_cmdq:       db      "COMMAND? ", 0
 msg_verb_short: db      "-v", 0
@@ -895,6 +946,8 @@ msg_ff:         db      "FF", 0
 msg_stop:       db      "STOP", 0
 msg_eject:      db      "EJECT", 0
 msg_offline:    db      "OFFLINE", 0
+msg_play:       db      "PLAY", 0
+msg_rec:        db      "REC", 0
 msg_status:     db      "STATUS", 0
 msg_list:       db      "LIST", 0
 msg_check:      db      "CHECK", 0
@@ -905,6 +958,11 @@ msg_rew_done:   db      "REW DONE", 13, 10, 0
 msg_ff_done:    db      "FF DONE", 13, 10, 0
 msg_stop_done:  db      "STOP DONE", 13, 10, 0
 msg_eject_done: db      "EJECT DONE", 13, 10, 0
+msg_play_done:  db      "PLAY DONE", 13, 10, 0
+msg_rec_done:   db      "REC DONE", 13, 10, 0
+msg_need_y_rec: db      "MT: REC ERASES THE TAPE, ADD Y"
+                db      13, 10, 0
+msg_sure_rec:   db      "REC ERASES THE TAPE. SURE (Y/N)? ", 0
 msg_status1:    db      "MT STATUS", 13, 10, 0
 msg_status2:    db      "DECK: NO STATUS IOCS, POSITION UNKNOWN"
                 db      13, 10, 0

@@ -1,0 +1,237 @@
+; cfio-aux.z80 - .CFAUOVL: AUX tape-audio PCM
+; stream overlay for CFIO version 10 (spec
+; 3.7.7), loaded by the CFIO stub into FATBUF
+; (0xC600) via FS_LOAD and kept in the per-handle
+; context area, like .CFLOOVL (the overlays reload
+; each other by magic).  Entry table: open /
+; refill / flush / close / query / block transfer,
+; magic at +18.
+;
+; The device is /DEV/AUX: the cassette deck's
+; audio line as a PCM stream.  The X1 tape input
+; is already digitised by the deck electronics to
+; one bit (8255 port B bit1, the same line the
+; tape IOCS reads bits from), and the tape output
+; is one bit (port C bit0), so the honest sample
+; format is 1-bit audio carried in unsigned 8-bit
+; PCM bytes (0 / 255) at a nominal 8000 Hz.  A
+; music tape played with MT play and read here is
+; a square-wave capture: melody and rhythm survive,
+; timbre and dynamics do not (there is no ADC on
+; the machine; this is the physical limit, stated
+; in the spec).  Symmetrically, writing samples
+; thresholds them at 128 onto the tape-out line,
+; so a WAV played through AUX while the deck
+; records (MT rec) lands on tape as a square wave
+; the same path can read back.
+;
+; Open does not drive the deck: transport is MT's
+; job (play / rec / stop), exactly as /DEV/MT0
+; leaves positioning to the FS1T layer.  Reads are
+; endless (like ZERO): the consumer decides how
+; many samples a capture is.  Byte getc/putc move
+; in 256-sample refill/flush chunks and drop time
+; between chunks while the consumer drains/fills
+; the buffer; cf_ctl 12 (block transfer, entry
+; +15) samples or plays a whole user buffer at
+; rate with no gap and is the WAV path.  Sampling
+; runs with interrupts off for the chunk/block
+; (the tape IOCS bit reader does the same); a
+; long block therefore stalls the keyboard and
+; the blink for its duration.
+;
+; Rate: the loops below are 500 T-states per
+; sample at the X1's 4 MHz clock (counted in the
+; loop comments), i.e. 8000 Hz nominal.  One AUX
+; handle at a time (one deck, one line).
+; Per-handle state: cf_name10[0] id 15 only; the
+; mode is cf_mode.  cf_seek_blk carries the
+; cf_ctl 11 descriptor buffer, and for cf_ctl 12
+; the user buffer (+0) and count (+2).
+        org     0c600h
+        jp      cf_aux_open
+        jp      cf_aux_refill
+        jp      cf_aux_flush
+        jp      cf_aux_close
+        jp      cf_aux_query
+        jp      cf_aux_xfer
+        db      "CFAU"
+PPIB            equ     01a01h  ; 8255 port B, bit1 tape in
+PPIC            equ     01a02h  ; 8255 port C, bit0 tape out
+        include "build/cfio-aux-equ.inc"
+
+; cf_aux_open: cf_name10[0] = 15, cf_mode set.
+; Both modes are the same line; the deck state is
+; the caller's (MT play / rec) responsibility.
+cf_aux_open:
+        ld      a, (cf_aux_busy)
+        or      a
+        ld      a, 4
+        jp      nz, cf_open_err
+        ld      a, 7
+        ld      (cf_fkind), a
+        ld      a, 4
+        ld      (fs_mode), a
+        ld      a, 1
+        ld      (cf_aux_busy), a
+        jp      cfo_ok
+
+; aux_sample: HL = dest, DE = count (nonzero).
+; 500 T/sample: in 12 + rra 4 + rra 4 (carry =
+; tape-in bit) + sbc 4 (0 / 0FFh) + store 7 +
+; inc hl 6 + dec de 6 + ld a,d 4 + or e 4 +
+; jr z 7 + ld a,26 7 + 3 nop 12 + delay
+; (26*4 + 25*12 + 7 = 411) + jr 12 = 500.
+aux_sample:
+        di
+        ld      bc, PPIB
+auxs_lp:
+        in      a, (c)
+        rra
+        rra                     ; carry = tape-in bit
+        sbc     a, a            ; 0FFh high / 00h low
+        ld      (hl), a
+        inc     hl
+        dec     de
+        ld      a, d
+        or      e
+        jr      z, auxs_done
+        ld      a, 26
+        nop
+        nop
+        nop
+auxs_d:
+        dec     a
+        jr      nz, auxs_d
+        jr      auxs_lp
+auxs_done:
+        ei
+        ret
+
+; aux_play: HL = source, DE = count (nonzero).
+; Samples >= 128 drive the tape-out line high.
+; Other port C bits are preserved from a shadow
+; read at entry (the tape IOCS tp_shadow rule:
+; bit5 must never fall).  500 T/sample:
+; ld a,(hl) 7 + add a,a 4 (carry = bit7) +
+; ld a,(shadow) 13 (flags kept) + adc a,0 7 +
+; out 12 + inc hl 6 + dec de 6 + ld a,d 4 +
+; or e 4 + jr z 7 + ld a,26 7 + delay 411 +
+; jr 12 = 500.
+aux_play:
+        push    bc
+        ld      bc, PPIC
+        in      a, (c)
+        and     0feh
+        ld      (aux_shadow), a
+        pop     bc
+        di
+        ld      bc, PPIC
+auxp_lp:
+        ld      a, (hl)
+        add     a, a            ; carry = sample bit7
+        ld      a, (aux_shadow)
+        adc     a, 0            ; bit0 = carry
+        out     (c), a
+        inc     hl
+        dec     de
+        ld      a, d
+        or      e
+        jr      z, auxp_done
+        ld      a, 26
+auxp_d:
+        dec     a
+        jr      nz, auxp_d
+        jr      auxp_lp
+auxp_done:
+        ld      a, (aux_shadow) ; line low at rest
+        out     (c), a
+        ei
+        ret
+aux_shadow:     db      0
+
+; cf_aux_refill: 256 samples into cf_buf.  Never
+; EOF: silence is samples too, and only the
+; consumer knows where a capture ends.
+cf_aux_refill:
+        ld      hl, cf_buf
+        ld      de, 256
+        call    aux_sample
+        ld      hl, 256
+        ld      (cf_len), hl
+        ld      hl, 0
+        ld      (cf_pos), hl
+        or      a
+        ret
+
+; cf_aux_flush: play the buffered samples.  A
+; partial tail plays as-is (audio has no sector
+; to pad).
+cf_aux_flush:
+        ld      hl, (cf_wlen)
+        ld      a, h
+        or      l
+        ret     z
+        ex      de, hl
+        ld      hl, cf_buf
+        call    aux_play
+        ld      hl, 0
+        ld      (cf_wlen), hl
+        or      a
+        ret
+
+; cf_aux_close: write close flushes the tail.
+cf_aux_close:
+        call    cf_aux_flush
+        xor     a
+        ld      (cf_aux_busy), a
+        jp      cfc_ok
+
+; cf_aux_xfer: cf_ctl 12 block transfer.  Buffer
+; at (cf_seek_blk), count at (cf_seek_blk + 2);
+; direction is cf_mode.  -> HL = count.
+cf_aux_xfer:
+        ld      hl, (cf_seek_blk)
+        ld      de, (cf_seek_blk + 2)
+        ld      a, (cf_mode)
+        cp      'w'
+        jr      z, cfax_play
+        call    aux_sample
+        jr      cfax_done
+cfax_play:
+        call    aux_play
+cfax_done:
+        ld      hl, (cf_seek_blk + 2)
+        or      a
+        ret
+
+; cf_aux_query: fill the 32-byte descriptor at
+; (cf_seek_blk).  Refused while an AUX handle is
+; open (the overlay seat is the handle context).
+; Layout: "AUX",0 ver flags rate-LE16(8000)
+; bits(8) channels(1) format(0=unsigned PCM,
+; 1-bit source) in-port LE16 in-bit out-port
+; LE16 out-bit, reserved, "TAPE" name 12.
+; flags bit0 read stream, bit1 write stream.
+cf_aux_query:
+        ld      a, (cf_aux_busy)
+        or      a
+        ld      a, 7
+        jp      nz, cf_err
+        ld      hl, cfau_desc
+        ld      de, (cf_seek_blk)
+        ld      bc, 32
+        ldir
+        ld      hl, (cf_seek_blk)
+        or      a
+        ret
+cfau_desc:
+        db      "AUX", 0, 1, 3
+        dw      8000
+        db      8, 1, 0, 1
+        dw      01a01h
+        db      1, 0
+        dw      01a02h
+        db      0, 0
+        db      "TAPE        "
+        end

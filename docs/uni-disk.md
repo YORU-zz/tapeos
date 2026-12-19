@@ -30,7 +30,7 @@
 | フィルター系 | AWK / SED / GREP / WC / CAT / MORE / LESS（サンプル KANJI.TXT / PAGE.TXT は前面 PIN/UNPIN 成長で3枚目から外しました。tools.d88 の /SAMPLE にあります。SUM.AWK / RE.AWK / DATA.CSV / FRUIT.TXT / FIX.SED / VEG.TXT は前面成長の容量確保で外しました。tools.d88 の /SAMPLE にあります） |
 | ファイル・メディア系 | DEL / FDIR / FCOPY / FNEW / MKTOSD / MKTAPE / COPY / REN（NEWFILE は容量都合で fd.d88 のみ） |
 | 開発系 | EDAS＋.EDIS、NEWASM（DISASMは3枚目へ移しました） |
-| その他 | RDBG（CAPSUM／CAPDET は init 分離の容量確保で fd.d88 へ移しました。IME／GRAMON／GRAMOFF／DATE／TIME／CAL／HELP／KANJI は3枚目へ移しました。RDBG はロードマップ777で2枚目から移しました） |
+| その他 | RDBG（CAPSUM／CAPDET は init 分離の容量確保で fd.d88 へ、その後 CFIO 版10 成長で cc2.d88 へ移しました。IME／GRAMON／GRAMOFF／DATE／TIME／CAL／HELP／KANJI は3枚目へ移しました。RDBG はロードマップ777で2枚目から移しました） |
 
 MDV のチェーン先エディタ設定 `MDV.CFG` は1枚目には
 収録していないため、`e` キーでは素の SCED が開きます
@@ -48,7 +48,7 @@ MDV のチェーン先エディタ設定 `MDV.CFG` は1枚目には
 | 表計算 | CALC＋CALCCFG＋.EXCALC / .EXCSFX / .EXCLAY（SAMPLE / SAMPLE.CSV は容量都合で calc.d88 のみ） |
 | エディタ | MCED、KSCED＋.KJOVL＋.KJDICT（＋MDV.CFG） |
 | 互換ラッパー | CPMWRAP / CPMGST / CPMLD.SCM（CP/M）。S-OS系（SOSCRN／SOSFIL／SOSWRAP／SOSTST／SOSGST／SOSLD.SCM）は3枚目へ移しました |
-| その他 | TAR（RMM／STDIOTST／PRT は3枚目、RDBG は1枚目へ移しました。.TSCMOVL の成長で2枚目が溢れたためです） |
+| その他 | MT／WAVTAPE＋.CFAUOVL（テープ音声と WAV の往復、2026-12-19 追加。TAR は CFIO 版10 成長で2枚目から外しました。shell.d88／fd.d88 にあります。RMM／STDIOTST／PRT は3枚目、RDBG は1枚目へ移しました） |
 
 ## 3枚目 uni3.d88
 

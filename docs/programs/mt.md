@@ -12,8 +12,8 @@ MT は、素のテープ操作コマンドです。FS1T（テープ・ブロッ�
 容器の生レコード列を指します（CFIO 版7、仕様 §3.7.7。
 ステージと書込み武装の条件は [fs1t.md](fs1t.md)）。
 
-収録は fd.d88（FS1T と同席）と tools.d88 の `/BIN` です
-（shell.d88 と UNI# セットは満杯のため未収録）。X1 版と
+収録は fd.d88（FS1T と同席）、uni2.d88（WAVTAPE と同席）と
+tools.d88 の `/BIN` です（shell.d88 は満杯のため未収録）。X1 版と
 MZ-80B／K 版があり、PC-8801 版はありません（テープ IOCS が
 無いため）。
 
@@ -25,6 +25,8 @@ g 4000 [-v] rew
 g 4000 [-v] ff
 g 4000 [-v] stop
 g 4000 [-v] eject
+g 4000 [-v] play
+g 4000 [-v] rec Y
 g 4000 [-v] status
 g 4000 [-v] list
 g 4000 [-v] check
@@ -46,8 +48,14 @@ g 4000 -V
 ## 各操作
 
 - **rew / ff / stop / eject**：デッキへ REW／FF／STOP／EJECT を
-  送ります。PLAY／REC は TINF／TDAT／TWINF／TWDAT が内部で
-  駆動するため、単独のサブコマンドにはしていません。
+  送ります。
+- **play / rec Y**：デッキへ PLAY／REC を送ります。
+  `/DEV/AUX`（テープ音声 PCM、仕様 §3.7.7）の搬送担当で、
+  音楽テープを `play` して AUX を読めば矩形波 WAV の素材に
+  なり、AUX へ書きながら `rec` すればテープへ録音できます
+  （組の消費者は [wavtape.md](wavtape.md)）。`rec` は現在
+  位置からテープを消すため、引数形式では `Y` が無ければ
+  拒否します。対話形式では SURE を聞きます。
 - **status**：デッキに触れずに分かる範囲を表示します。状態・
   位置の読出し IOCS が無いため、位置は不明と表示します。
 - **list**：巻き戻して全プログラムを一覧します

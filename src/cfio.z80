@@ -189,6 +189,23 @@
 ;         to a 256-byte block, the dd patch case;
 ;         tape / dd-mmap raw / NULL/ZERO/CON/MML
 ;         refuse it (error 7).
+;   AUX   tape audio (spec 3.7.7, version 10):
+;         read = 8000 Hz unsigned 8-bit PCM
+;         samples of the digitised tape-in line
+;         (8255 port B bit1, 0/255; the deck is
+;         driven by MT play, not by open), an
+;         endless stream like ZERO; write =
+;         samples thresholded at 128 onto the
+;         tape-out line (port C bit0, the MT rec
+;         counterpart).  The stream code is the
+;         .CFAUOVL overlay in FATBUF.  One handle
+;         at a time.  cf_ctl 11 queries the AUX
+;         descriptor; cf_ctl 12 transfers a block
+;         (HL = buffer, DE = count) on the current
+;         AUX handle at sample rate with no
+;         inter-chunk gap (the WAV capture path;
+;         byte getc/putc refill/flush in 256-sample
+;         chunks and drop time between chunks).
 ; The device id rides in cf_name10[0], the raw
 ; drive in cf_name10[1]; both are per-handle
 ; context, so parallel opens keep their devices.
@@ -223,7 +240,7 @@ STAGE           equ     FATBUF          ; TOSD write staging
 STAGE_MAX       equ     2048            ; FATBUF..CPMDIR end
 
         org     09000h
-        db      "CF", 9, 0
+        db      "CF", 10, 0
         jp      cf_open
         jp      cf_close
         jp      cf_getc
@@ -267,12 +284,14 @@ cf_t1_busy:     db      0               ; tape handle open
 cf_t1_qbuf:     dw      0               ; descriptor buffer
 cf_hd_busy:     db      0               ; HD handle open
 cf_lo_busy:     db      0               ; LO handle open
+cf_aux_busy:    db      0               ; AUX handle open
 cf_seek_blk:    ds      4               ; cf_ctl 9 block LE32
 ; descriptor-query buffers share the seek cell
 ; (a query and a seek never run at once; the
 ; image cap leaves no room for separate cells)
 cf_hd_qbuf      equ     cf_seek_blk
 cf_lo_qbuf      equ     cf_seek_blk + 2
+cf_aux_qbuf     equ     cf_seek_blk
 
 ; per-handle live state (context region 1).  The
 ; scratch names after cf_buf are only used inside a
@@ -1519,6 +1538,7 @@ cf_close:
         call    cf_t1_release           ; tape read close
         call    cf_hd_release           ; HD read close
         call    cf_lo_release           ; LO read close
+        call    cf_aux_release          ; AUX read close
         jr      cfc_ok
 cfc_write:
         ld      a, (cf_fkind)
@@ -1892,6 +1912,10 @@ cf_ctl:
         jp      z, cf_ctl_seek
         dec     a
         jp      z, cf_ctl_loquery
+        dec     a
+        jp      z, cf_ctl_auxquery
+        dec     a
+        jp      z, cf_ctl_auxxfer
 cf_ctl_err:
         ld      a, 7                    ; bad argument
         jp      cf_err
@@ -2129,6 +2153,8 @@ cf_ctl_seek:
         jp      c, cf_ctl_err           ; NULL/ZERO/CON/MML
         cp      7
         jr      c, cfsk_raw             ; FD/RD volumes
+        cp      15
+        jp      nc, cf_ctl_err          ; AUX: no seek
         cp      13
         jp      nc, cfsk_ovl            ; HD0 / LO0
         jp      cf_ctl_err              ; dd raw / tape
@@ -2196,12 +2222,59 @@ cf_ctl_loquery:
         ld      (cf_lo_qbuf), hl
         jp      cf_lo_query
 
+; cf_ctl 11: HL = 32-byte AUX descriptor buffer.
+cf_ctl_auxquery:
+        ld      a, h
+        or      l
+        jp      z, cf_ctl_err
+        ld      (cf_aux_qbuf), hl
+        jp      cf_aux_query
+
+; cf_ctl 12: block transfer on the current AUX
+; handle: HL = buffer, DE = sample count (nonzero).
+; Read samples into the buffer / write samples from
+; it at 8000 Hz with no gap.  A buffered read chunk
+; or partial write buffer refuses it (error 7):
+; the block path and the byte path do not mix.
+; -> HL = count transferred.
+cf_ctl_auxxfer:
+        ld      (cf_seek_blk), hl       ; buffer
+        ld      (cf_seek_blk + 2), de   ; count
+        ld      a, d
+        or      e
+        jp      z, cf_ctl_err
+        ld      a, (cf_isopen)
+        or      a
+        jp      z, cf_ctl_err
+        ld      a, (cf_fkind)
+        cp      7
+        jp      nz, cf_ctl_err
+        ld      a, (cf_name10)
+        cp      15
+        jp      nz, cf_ctl_err
+        ld      a, (cf_mode)
+        cp      'w'
+        jr      z, cfax_wr
+        ld      hl, (cf_pos)
+        ld      de, (cf_len)
+        or      a
+        sbc     hl, de
+        jp      nz, cf_ctl_err          ; chunk pending
+        jp      cf_aux_xfer
+cfax_wr:
+        ld      hl, (cf_wlen)
+        ld      a, h
+        or      l
+        jp      nz, cf_ctl_err          ; partial buffer
+        jp      cf_aux_xfer
+
 ; -------------------------------------------------
 ; named devices (/DEV/NAME, spec 3.7.7)
 ; ids: 0 NULL, 1 ZERO, 2 CON, 3 MML, 4 FD0,
 ; 5 RD0, 6 RD1 (raw volumes), 7..10 dd raw
 ; (MM0/EM0/SG0/GR0), 11 MT0, 12 FS1T (tape),
-; 13 HD0 (SASI HDD raw), 14 LO0 (loop device)
+; 13 HD0 (SASI HDD raw), 14 LO0 (loop device),
+; 15 AUX (tape audio PCM)
 cf_dev_raw:                             ; bare descriptor
         ld      a, (cf_drv)             ; 0 FD, 1 RD0, 2 RD1
         add     a, 4
@@ -2293,6 +2366,7 @@ cf_devtab:      db      "NULL", "ZERO", "CON", 0
                 db      "SG0", 0, "GR0", 0
                 db      "MT0", 0, "FS1T"
                 db      "HD0", 0, "LO0", 0
+                db      "AUX", 0
 ; cf_dev_open: A = device id
 cf_dev_open:
         ld      (cf_name10), a
@@ -2312,6 +2386,8 @@ cfdo_modeok:
         jp      nz, cf_open_err
 cfdo_notmml:
         ld      a, (cf_name10)
+        cp      15
+        jp      nc, cf_aux_open
         cp      14
         jp      nc, cf_lo_open
         cp      13
@@ -2387,6 +2463,8 @@ cf_dev_refill:
         jr      z, cfdr_con
         cp      4
         jr      c, cfdr_eof             ; MML read: no
+        cp      15
+        jp      nc, cf_aux_refill
         cp      14
         jp      nc, cf_lo_refill
         cp      13
@@ -2454,6 +2532,8 @@ cfdp_con:
 ; partial tail is zero-padded (sector-addressed).
 cf_dev_flush:
         ld      a, (cf_name10)
+        cp      15
+        jp      nc, cf_aux_flush
         cp      14
         jp      nc, cf_lo_flush
         cp      13
@@ -2481,6 +2561,8 @@ cfdf_pad:
 ; cf_dev_close: write-mode device close actions
 cf_dev_close:
         ld      a, (cf_name10)
+        cp      15
+        jp      nc, cf_aux_close
         cp      14
         jp      nc, cf_lo_close
         cp      13
@@ -2857,6 +2939,45 @@ cf_hd_magic:    db      "CFHD"
 cf_hd_ovlname:  db      ".CFHDOVL  "
 cf_lo_magic:    db      "CFLO"
 cf_lo_ovlname:  db      ".CFLOOVL  "
+
+; AUX tape-audio stub (spec 3.7.7): the stream
+; code lives in the .CFAUOVL overlay, loaded into
+; FATBUF by FS_LOAD on demand like .CFLOOVL (the
+; overlays reload each other by magic).  Entry
+; table at FATBUF: open / refill / flush / close /
+; query / block transfer, magic "CFAU" at
+; FATBUF+18.  Without the overlay file on the
+; current drive (or /LIB) AUX opens and queries
+; fail with error 1.
+cf_aux_release:
+        ld      hl, cf_aux_busy
+        ld      a, 15
+        jp      cf_release_go
+cf_aux_open:
+        call    cf_aux_ensure
+        jp      cf_ovl_open
+cf_aux_refill:
+        call    cf_aux_ensure
+        jp      cf_ovl_refill
+cf_aux_flush:
+        call    cf_aux_ensure
+        jp      cf_ovl_flush
+cf_aux_close:
+        call    cf_aux_ensure
+        jp      cf_ovl_close
+cf_aux_query:
+        call    cf_aux_ensure
+        jp      cf_ovl_query
+cf_aux_xfer:
+        call    cf_aux_ensure
+        ld      a, 1
+        jp      c, cf_err
+        jp      FATBUF + 15
+cf_aux_ensure:
+        ld      hl, cf_aux_magic
+        jp      cf_ensure_go
+cf_aux_magic:   db      "CFAU"
+cf_aux_ovlname: db      ".CFAUOVL  "
 
         ; the code must end below the buffer block
         ; (0xC200); the build gate checks the size
