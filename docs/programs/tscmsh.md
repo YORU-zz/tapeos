@@ -128,7 +128,7 @@ g 4000 [SCRIPT [ARGS...]]
   退避し、席0xEFA0へ差し替えて実行します。裏付けは
   EMMプール区画→GRAM（GRAMSV所有者トークン`S`）→
   `.TSCMOVL` ディスク再読込みの順です。これにより
-  cons容量は3,064セル（atom 560、文字列896バイト。2026-12-17 再配分）
+  cons容量は3,000セル（atom 560、文字列896バイト。2026-12-19 表示範囲形追加で再配分）
   となり、`.SHBODY` 読み込みと対話起動が回復しました。
   `.SH` スクリプトはストリームで1行ずつ読むため、
   旧来の約200バイト／384バイト全文上限はありません
@@ -166,7 +166,7 @@ g 4000 [SCRIPT [ARGS...]]
 - `for`、`test`／`[`、`help`、`env`、`unset`、`export`、
   `true`／`false`、`scm` 組み込みはありません
   （比較は `calc`、真偽は終了コードで表します）。
-- 数値塔（SCMCORE第2版）：TSCMと共通でByte／Word／Long／Char／BigInt（約77桁まで）が使え、結果は最小型へ正規化されます。Single／BCD／Doubleは型予約のみでE_BIG、`#\c`はCharacter型です（破壊的変更）。`calc`でも同じです。cons容量は3,064セルです（オーバーレイ退避で確保）。
+- 数値塔（SCMCORE第2版）：TSCMと共通でByte／Word／Long／Char／BigInt（約77桁まで）が使え、結果は最小型へ正規化されます。Single／BCD／Doubleは型予約のみでE_BIG、`#\c`はCharacter型です（破壊的変更）。`calc`でも同じです。cons容量は3,000セルです（オーバーレイ退避で確保）。
 - TSCM の言語サブセットの注意：名前付き `let` と `letrec`
   は無く、`cond` は使えません（入れ子 `if` で書きます）。
   `let` の束縛値がクロージャ呼び出しの場合も壊れるため、

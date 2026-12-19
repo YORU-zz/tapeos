@@ -2955,18 +2955,23 @@ p_substring:
         call    need_fix                ; end
         ld      (tmp_acc), hl
         call    pa_end
-        ; validate 0 <= start <= end <= len
+        call    str_range
+        jp      make_string
+; str_range: op_a = string, op_b = start,
+; tmp_acc = end -> hl = bytes + start, de = length.
+; Validates 0 <= start <= end <= length (shared by
+; substring and the display/write range forms).
+str_range:
         ld      hl, (op_b)
-        bit     7, h
-        jp      nz, throw_type
+        ld      a, h
         ld      hl, (tmp_acc)
-        bit     7, h
-        jp      nz, throw_type
+        or      h
+        jp      m, throw_type
         ld      de, (op_b)
         or      a
         sbc     hl, de                  ; end - start
         jp      c, throw_type
-        ld      (tmp_cdr), hl           ; result length
+        ld      (tmp_cdr), hl           ; range length
         ld      hl, (op_a)
         call    str_obj_len
         ld      de, (tmp_acc)
@@ -2976,9 +2981,9 @@ p_substring:
         ld      hl, (op_a)
         call    str_obj_addr
         ld      de, (op_b)
-        add     hl, de                  ; source = addr + start
+        add     hl, de                  ; bytes + start
         ld      de, (tmp_cdr)
-        jp      make_string
+        ret
 p_strappend:
         ld      hl, (pa_args)
         ld      de, 0
@@ -3240,21 +3245,60 @@ p_streq:
         jp      bool_zt
 
 ; ---- I/O and system primitives ----
+; (display v) / (write v): print any value.
+; (display s start end) / (write s start end):
+; print only the substring range s[start..end)
+; without allocating it (display-range form,
+; 2026-12-19; the primitive table is full, so the
+; range form extends display/write symmetrically
+; instead of adding a new primitive). Range
+; validation matches substring: 0 <= start <= end
+; <= length, else a type error.
 p_display:
-        call    pa_arg1
-        push    hl
-        call    pa_end
-        pop     hl
         xor     a
+        jr      p_disp_common
+p_write:
+        ld      a, 1
+p_disp_common:
+        ld      (prt_mode), a
+        call    pa_arg1
+        ld      (op_a), hl
+        ld      hl, (pa_rest)
+        ld      a, h
+        or      l
+        jr      nz, pd_range
+        ld      hl, (op_a)
+        ld      a, (prt_mode)
         call    print_val
         jp      ret_true
-p_write:
+pd_range:
+        ld      hl, (op_a)
+        call    need_str
+        ld      hl, (pa_rest)
         call    pa_arg1
-        push    hl
+        call    need_fix
+        ld      (op_b), hl              ; start
+        ld      hl, (pa_rest)
+        call    pa_arg1
+        call    need_fix                ; end
+        ld      (tmp_acc), hl
         call    pa_end
+        call    str_range
+        ld      a, (prt_mode)
+        or      a
+        jr      z, pv_bytes_tail
+        push    hl
+        push    de
+        ld      a, '"'
+        call    con_putc
+        pop     de
         pop     hl
-        ld      a, 1
-        call    print_val
+        call    pv_bytes_esc
+        ld      a, '"'
+        call    con_putc
+        jp      ret_true
+pv_bytes_tail:
+        call    pv_bytes
         jp      ret_true
 p_newline:
         call    con_crlf
@@ -3272,9 +3316,82 @@ p_readkey:
         add     hl, hl
         inc     hl
         ret
+; (clear): clear the whole screen, cursor home.
+; (clear x y w h): clear only the w-by-h cell
+; rectangle at (x, y) with spaces (display-range
+; form, 2026-12-19; same full-table reasoning as
+; display's range form). Each argument must be
+; 0..255. The cursor is left just after the last
+; row's spaces; a zero height only locates the
+; cursor at (x, y), a zero width locates each row.
+; Hosts provide con_locate (h = x, l = y).
 p_clear:
+        ld      a, h
+        or      l
+        jr      nz, pc_range
         call    clrscr
         jp      ret_true
+pc_range:
+        call    pa_arg1
+        call    need_fix
+        ld      (op_a), hl              ; x
+        call    pc_next_fix
+        ld      (op_b), hl              ; y
+        call    pc_next_fix
+        ld      (tmp_acc), hl           ; w
+        call    pc_next_fix
+        ld      (tmp_cdr), hl           ; h
+        call    pa_end
+        ; each argument must fit in a byte
+        ld      a, (op_a + 1)
+        ld      hl, op_b + 1
+        or      (hl)
+        ld      hl, tmp_acc + 1
+        or      (hl)
+        ld      hl, tmp_cdr + 1
+        or      (hl)
+        jp      nz, throw_type
+        ld      hl, (tmp_cdr)
+        ld      a, h
+        or      l
+        jr      nz, pc_row
+        call    pc_locate
+        jp      ret_true
+pc_row:
+        call    pc_locate
+        ld      hl, (tmp_acc)
+        ld      (pa_rest), hl           ; spaces left
+pc_sp:
+        ld      hl, (pa_rest)
+        ld      a, h
+        or      l
+        jr      z, pc_next
+        dec     hl
+        ld      (pa_rest), hl
+        ld      a, ' '
+        call    con_putc
+        jr      pc_sp
+pc_next:
+        ld      hl, (op_b)
+        inc     hl
+        ld      (op_b), hl
+        ld      hl, (tmp_cdr)
+        dec     hl
+        ld      (tmp_cdr), hl
+        ld      a, h
+        or      l
+        jr      nz, pc_row
+        jp      ret_true
+pc_locate:
+        ld      a, (op_a)
+        ld      h, a
+        ld      a, (op_b)
+        ld      l, a
+        jp      con_locate
+pc_next_fix:
+        ld      hl, (pa_rest)
+        call    pa_arg1
+        jp      need_fix
 p_exitmenu:
         ld      sp, (save_sp)
         jp      menu

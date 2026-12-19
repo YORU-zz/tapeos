@@ -32,7 +32,7 @@ interface-spec §3.7.2・§3.7.6）。コマンド実行は TISH
 | Scheme | TSCMSH＋.SHBODY（拡張シェル）、TSCM（単体版 Tiny Scheme）、.TSCMOVL（TSCM／TSCMSH必須オーバーレイ）、.SCMCORE（組み込みコア）、.CFIO |
 | エディタ／文書 | SCED、MDV＋.MDVOVL＋.MISAKI8（漢字表示）。INDEX.MD は TLINK の TOSR `-r` 化（2026-12-18）で3枚目から外しました（shell.d88 と tools.d88 の /DOC にあります）。GUIDE.MD / REF.MD は TMSH PIN/UNPIN 内蔵化の前面成長（2026-12-18）で、KANJI.MD は PATHRUN 復帰トランポリンの生再ロード化（2026-12-18）で、それぞれ3枚目から外しました（tools.d88 の /DOC にあります） |
 | フィルター系 | AWK / SED / GREP / WC / HEAD / TAIL / SORT / MORE / LESS（HEAD／TAIL／SORT は2026-12-19追加、容量確保で RDBG は rdbg.d88 のみになりました。CAT は .SYSOVL 追加で外しました。shell.d88 と tools.d88 にあります。サンプル KANJI.TXT / PAGE.TXT は前面 PIN/UNPIN 成長で3枚目から外しました。SUM.AWK は tools.d88 の /SAMPLE にあります。RE.AWK / DATA.CSV / FRUIT.TXT / FIX.SED / VEG.TXT / KANJI.TXT は容量確保で外し、ソースは src/ に残存します） |
-| ファイル・メディア系 | DEL / FDIR / FCOPY / FNEW / MKTOSD / MKTAPE / COPY / REN（NEWFILE は容量都合で fd.d88 のみ） |
+| ファイル・メディア系 | DEL / FDIR / FCOPY / FNEW / MKTOSD / COPY / REN（NEWFILE は容量都合で fd.d88 のみ。MKTAPE は表示範囲形で TSCM／TSCMSH が各1レコード増えた容量確保で2026-12-19に3枚目へ移しました） |
 | 開発系 | NEWASM（EDAS＋.EDIS は2026-12-19階層化の容量再配分で3枚目へ移しました。DISASMも3枚目です） |
 | その他 | （RDBG は HEAD／TAIL／SORT 追加の容量確保で2026-12-19に外しました。rdbg.d88 にあります。CAPSUM／CAPDET は init 分離の容量確保で fd.d88 へ、その後 CFIO 版10 成長で cc2.d88 へ移しました。IME／GRAMON／GRAMOFF／DATE／TIME／CAL／HELP／KANJI は3枚目へ移しました。RDBG はロードマップ777で2枚目から移しました） |
 
@@ -69,7 +69,7 @@ fd.d88 にあります）も外しました。
 | シェル | TISH、TVI（TSCMSH＋.SHBODY＋.TSCMOVL の重複は2026-12-19階層化の容量再配分で外しました。1枚目にあります） |
 | 開発系（再配分） | EDAS＋.EDIS（1枚目から）、COBASE（2枚目から） |
 | Scheme | .SCMCORE＋.SCMCORE2（数値塔モジュール、席0xC800。標準シェルLが自動読込） |
-| その他 | DATE、TIME、CAL、HELP、KANJI、BLINK、RMM、DIFF、PATCH、RCS、TLINK、SAR、TMAKE、TOUCH、ECHO、TRUE、FALSE、GWDRV、GRAMSV、RAYDEMO、HOOKSV、JCON、HDDRV、MMLDRV、MATCH3、IME、WIDTH、RGCS、DISASM、GRAMON、GRAMOFF、SOSCRN／SOSFIL／SOSWRAP／SOSLD.SCM（S-OS系。検証用 GRMTST／HOOKTST／HDDTST／MMLTST／STDIOTST／SOSTST／SOSGST は前面・RESCTL 成長の容量確保で fd.d88 へ移しました）、PRT、WICS＋WICSC＋WGREP.WIC＋.CFIO（SAMPLE.WIC／WCAT.WIC／WWC.WIC は容量確保で外し、ソースは src/ に残存）（INDEX.MD は TLINK TOSR `-r` 化で、GUIDE.MD／REF.MD／KANJI.TXT／PAGE.TXT は前面 PIN/UNPIN 成長で、KANJI.MD は PATHRUN トランポリン成長で外しました、2026-12-18） |
+| その他 | DATE、TIME、CAL、HELP、KANJI、BLINK、RMM、DIFF、PATCH、RCS、TLINK、SAR、TMAKE、TOUCH、ECHO、TRUE、FALSE、GWDRV、GRAMSV、RAYDEMO、HOOKSV、JCON、MKTAPE（1枚目から）、HDDRV、MMLDRV、MATCH3、IME、WIDTH、RGCS、DISASM、GRAMON、GRAMOFF、SOSCRN／SOSFIL／SOSWRAP／SOSLD.SCM（S-OS系。検証用 GRMTST／HOOKTST／HDDTST／MMLTST／STDIOTST／SOSTST／SOSGST は前面・RESCTL 成長の容量確保で fd.d88 へ移しました）、PRT、WICS＋WICSC＋WGREP.WIC＋.CFIO（SAMPLE.WIC／WCAT.WIC／WWC.WIC は容量確保で外し、ソースは src/ に残存）（INDEX.MD は TLINK TOSR `-r` 化で、GUIDE.MD／REF.MD／KANJI.TXT／PAGE.TXT は前面 PIN/UNPIN 成長で、KANJI.MD は PATHRUN トランポリン成長で外しました、2026-12-18） |
 
 CPP／CC（C プリプロセッサ＋フル K&R C コンパイラ）は
 3枚目にも収録していません。CPP＋CC 常駐＋オーバーレイ

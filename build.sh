@@ -1418,8 +1418,8 @@ python3 - <<'PYEOF'
 import os
 for name in ("tscm", "tscmsh"):
     n = os.path.getsize("build/%s.bin" % name)
-    assert 0x4000 + n <= 0x8720, "%s overlaps cons arena: %d" % (name, n)
-    print("%s.bin: %d bytes (load 0x4000, cons arena 0x8720) PASS" % (name, n))
+    assert 0x4000 + n <= 0x8820, "%s overlaps cons arena: %d" % (name, n)
+    print("%s.bin: %d bytes (load 0x4000, cons arena 0x8820) PASS" % (name, n))
 PYEOF
 # YAHBI: the Hu-BASIC compatible interpreter (roadmap 57).
 # One source, two forms: the TOSD program (STANDALONE=0) and
@@ -2442,6 +2442,10 @@ python3 tools/putfiles build/ep56.d88 --fs1 \
 # HEAD/TAIL/SORT (2026-12-19, 38 records) join
 # disk 1 with the filter family; RDBG (40) came
 # off (still on rdbg.d88).
+# Display-range forms (2026-12-19) grew TSCM /
+# TSCMSH by 1 record each and overflowed disk 1
+# by 1, so MKTAPE moved disk 1 -> disk 3 (still
+# on shell.d88 / fd.d88).
 python3 tools/mkd88 build/bootstub.bin build/uni.d88 0x2000 0x2000 full tp=1c
 SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/uni.d88 --label=UNI --force
 for d in BIN LIB ETC; do
@@ -2480,7 +2484,6 @@ build/fdir.bin /BIN/FDIR 0x4000
 build/fcopy.bin /BIN/FCOPY 0x4000
 build/fnew.bin /BIN/FNEW 0x4000
 build/mktosd.bin /BIN/MKTOSD 0x4000
-build/mktape.bin /BIN/MKTAPE 0x4000
 build/ren.bin /BIN/REN 0x4000
 build/mdv.bin /BIN/MDV 0x4000
 build/newasm.bin /BIN/NEWASM 0x4000
@@ -2680,6 +2683,7 @@ build/sostst.bin /BIN/SOSTST 0x8000
 build/soswrap.bin /BIN/SOSWRAP 0x4000
 build/sosgst.bin /BIN/SOSGST 0x8000
 build/prt.bin /BIN/PRT 0x4000
+build/mktape.bin /BIN/MKTAPE 0x4000
 build/edas.bin /BIN/EDAS 0x4000
 build/cc/COBASE /BIN/COBASE 0x4000
 build/cfio.bin /LIB/.CFIO 0x9000
@@ -2787,6 +2791,10 @@ EOF
 # TAR came off tools.d88 on 2026-12-19 (CFIO
 # version 10 + .CFAUOVL + WAVTAPE overflowed it;
 # TAR remains on shell.d88 and fd.d88).
+# GUIDE.MD / REF.MD came off tools.d88 on
+# 2026-12-19 (display-range forms grew TSCM and
+# FILER.SCM by 1 record each; MDV samples remain
+# in src/ and on shell.d88).
 # The RE.AWK/DATA.CSV/FRUIT.TXT/FIX.SED/VEG.TXT/
 # KANJI.TXT samples came off tools.d88 on
 # 2026-12-19 (COPY -r recursive copy grew COPY by
@@ -2878,8 +2886,6 @@ src/errno.h /LIB/ERRNO.H 0
 src/scheme.h /LIB/SCHEME.H 0
 src/scmlib.h /LIB/SCMLIB.H 0
 src/INDEX.MD /DOC/INDEX.MD 0
-src/GUIDE.MD /DOC/GUIDE.MD 0
-src/REF.MD /DOC/REF.MD 0
 src/KANJI.MD /DOC/KANJI.MD 0
 src/SUM.AWK /SAMPLE/SUM.AWK 0
 EOF

@@ -172,6 +172,11 @@ DEAD = {
     "p_inexactp", "p_tobyte", "p_toword", "p_tolong",
     "p_tosingle", "p_tobigint", "p_chartoint",
     "p_inttochar", "p_div",
+    # display/clear range forms (2026-12-19): with
+    # display/write/clear themselves
+    "p_disp_common", "pd_range", "pv_bytes_tail",
+    "pc_range", "pc_row", "pc_sp", "pc_next",
+    "pc_locate", "pc_next_fix",
 }
 
 # --- roadmap 151: GC free-list allocators -------------------
@@ -886,13 +891,13 @@ rtc_l:
     for old, new, want in [
             ("        call    pa_arg1\n        push    hl\n"
              "        call    pa_end\n        pop     hl\n",
-             "        call    arg1_end\n", 14),  # +1: pred_prim
+             "        call    arg1_end\n", 12),  # -2: display/write range form
             ("        push    hl\n        call    pa_end\n"
              "        pop     hl\n",
              "        call    pa_end_keep\n", 6),
             ("        ld      hl, (pa_rest)\n"
              "        call    pa_arg1\n",
-             "        call    pa_next\n", 14)]:
+             "        call    pa_next\n", 17)]:  # +3: display/clear range forms
         got = text.count(old)
         assert got == want, "outline %r: %d != %d" % (
             new.strip(), got, want)

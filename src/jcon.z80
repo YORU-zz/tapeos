@@ -142,6 +142,11 @@ JC_W1           equ     39
 JC_W2           equ     98
 JC_W3           equ     100
 JC_WID          equ     105             ; current width 40/80
+JC_OFF          equ     106             ; saved cell offset (2)
+JC_OLD1         equ     108             ; old shadow byte1
+JC_CX           equ     111             ; cell_offset cache x/y/wid
+JC_COFF         equ     114             ; cached offset (2)
+JC_EBASE        equ     117             ; EMM shadow base cache
 JC_GBUF         equ     48
 JC_EBUF         equ     56
 
@@ -356,34 +361,44 @@ gc_init:
 
 ; jc_shadow: ensure the shadow segment, sized for
 ; 80x25 pairs (4000 bytes = 16 blocks) at either
-; width. EMM tier first (kind 1, 16 blocks = one
-; page), else MM tier (kind 0, 16 blocks). A
+; width. MM tier first (kind 0): the shadow is
+; touched on every CONOUT, and EMM port access
+; measured ~50x slower per character than MM in
+; the emulator (2026-12-19: 7800 ASCII in ~12400
+; frames EMM vs ~240 MM), so EMM (kind 1) is the
+; fallback when the MM pool cannot hold it. A
 ; segment left by the old 40-column-only build
 ; (MM tier, 8 blocks) is freed and re-ensured at
-; the new size. Records kind + address in the
-; body and zeroes the segment.
+; the new size; an EMM segment left by the old
+; EMM-first build is freed once MM succeeds.
+; Records kind + address in the body and zeroes
+; the segment.
 jc_shadow:
         ld      hl, shdw_name
-        ld      a, 1
+        xor     a
         ld      de, 16
         call    nm_ensure
-        jr      c, jcs_mm
+        jr      c, jcs_emm
         ld      (jc_shdw), hl
         ld      (jc_shdw_new), a
-        ld      a, 1
+        xor     a
         ld      (jc_shdw_emm), a
         call    jcs_size_ok
-        jr      c, jcs_mm
-        jr      jcs_record
-jcs_mm:
+        jr      c, jcs_emm
+        ; drop a stale EMM-tier segment, if any
         ld      hl, shdw_name
-        xor     a
+        ld      a, 1
+        call    nm_free
+        jr      jcs_record
+jcs_emm:
+        ld      hl, shdw_name
+        ld      a, 1
         ld      de, 16
         call    nm_ensure
         ret     c
         ld      (jc_shdw), hl
         ld      (jc_shdw_new), a
-        xor     a
+        ld      a, 1
         ld      (jc_shdw_emm), a
         call    jcs_size_ok
         ret     c
@@ -869,10 +884,8 @@ inst_patches:
         dw      p036 + 1 - inst_body
         dw      p037 + 1 - inst_body
         dw      p038 + 1 - inst_body
-        dw      p039 + 1 - inst_body
         dw      p040 + 1 - inst_body
         dw      p041 + 1 - inst_body
-        dw      p042 + 1 - inst_body
         dw      p043 + 1 - inst_body
         dw      p044 + 1 - inst_body
         dw      p045 + 1 - inst_body
@@ -884,9 +897,7 @@ inst_patches:
         dw      p054 + 1 - inst_body
         dw      p055 + 1 - inst_body
         dw      p056 + 1 - inst_body
-        dw      p057 + 1 - inst_body
         dw      p058 + 1 - inst_body
-        dw      p059 + 1 - inst_body
         dw      p060 + 1 - inst_body
         dw      p061 + 1 - inst_body
         dw      p062 + 1 - inst_body
@@ -973,8 +984,6 @@ inst_patches:
         dw      p143 + 1 - inst_body
         dw      p144 + 1 - inst_body
         dw      p145 + 1 - inst_body
-        dw      p146 + 1 - inst_body
-        dw      p147 + 1 - inst_body
         dw      p155 + 1 - inst_body
         dw      p148 + 1 - inst_body
         dw      p149 + 1 - inst_body
@@ -982,7 +991,6 @@ inst_patches:
         dw      p151 + 1 - inst_body
         dw      p152 + 1 - inst_body
         dw      p153 + 1 - inst_body
-        dw      p154 + 1 - inst_body
         dw      p156 + 1 - inst_body
         dw      p157 + 1 - inst_body
         dw      p158 + 1 - inst_body
@@ -1032,6 +1040,12 @@ inst_patches:
         dw      p206 + 1 - inst_body
         dw      p207 + 1 - inst_body
         dw      p208 + 1 - inst_body
+        dw      p209 + 1 - inst_body
+        dw      p210 + 1 - inst_body
+        dw      p211 + 1 - inst_body
+        dw      p212 + 1 - inst_body
+        dw      p213 + 1 - inst_body
+        dw      p214 + 1 - inst_body
         dw      0
 
 inst_name:      db      "JCON      "
@@ -1273,12 +1287,26 @@ jbs_set:
 p020:        jp      jc_cursor
 
 ; jc_put_single: JC_LEAD = code at JC_X/JC_Y.
+; Glyph-plane invariant: a cell holds a glyph only
+; when its shadow byte1 is nonzero (pair lead or
+; 0FFh continuation); single/blank cells (byte1 = 0)
+; have no glyph, so the clear is skipped for them.
+; Every writer maintains this: pair_draw draws both
+; cells, redraw/candidate rows bulk-clear the plane
+; row first, scroll redraws from the shadow, width
+; resync and install clear the whole plane.
 jc_put_single:
+p209:        call    sh_read
+        ld      a, b
+        ld      (ix + JC_OLD1), a
         ld      a, (ix + JC_LEAD)
         ld      b, 0
 p021:        call    sh_write
         ld      a, (ix + JC_LEAD)
 p022:        call    txt_write
+        ld      a, (ix + JC_OLD1)
+        or      a
+        ret     z
 p023:        jp      glyph_clear
 
 ; jc_put_pair: JC_LEAD/JC_TRAIL at cursor, two
@@ -1380,41 +1408,48 @@ p035:        call    sh_emm_addr
 ; sh_emm_addr: EMM ports <- shadow payload base +
 ; (JC_W3 offset). Head page in JC_SHDW.
 sh_emm_addr:
-        ld      l, (ix + JC_SHDW)
-        ld      h, (ix + JC_SHDW + 1)
-        ; base = head*4096+16, three bytes in JC_W0..
-        ; (JC_W0 is next-KEYIN; use stack instead)
-        push    hl
-        ld      a, 010h
-        ld      (ix + 72), a
-        ld      a, l
+        ; base bytes (mid/hi) cached at JC_EBASE+2/+3,
+        ; keyed by the head page at JC_EBASE/+1; the
+        ; shadow segment never moves once installed.
+        ld      a, (ix + JC_SHDW)
+        cp      (ix + JC_EBASE)
+        jr      nz, sea_calc
+        ld      a, (ix + JC_SHDW + 1)
+        cp      (ix + JC_EBASE + 1)
+        jr      z, sea_have
+sea_calc:
+        ld      a, (ix + JC_SHDW)
+        ld      (ix + JC_EBASE), a
+        ld      a, (ix + JC_SHDW + 1)
+        ld      (ix + JC_EBASE + 1), a
+        ld      a, (ix + JC_SHDW)
         and     00fh
         add     a, a
         add     a, a
         add     a, a
         add     a, a
-        ld      (ix + 73), a
-        ld      a, l
+        ld      (ix + JC_EBASE + 2), a
+        ld      a, (ix + JC_SHDW)
         srl     a
         srl     a
         srl     a
         srl     a
         ld      e, a
-        ld      a, h
+        ld      a, (ix + JC_SHDW + 1)
         add     a, a
         add     a, a
         add     a, a
         add     a, a
         or      e
-        ld      (ix + 74), a
-        pop     hl
-        ld      a, (ix + 72)
+        ld      (ix + JC_EBASE + 3), a
+sea_have:
+        ld      a, 010h
         add     a, (ix + JC_W3)
         ld      (ix + 72), a
-        ld      a, (ix + 73)
+        ld      a, (ix + JC_EBASE + 2)
         adc     a, (ix + JC_W3 + 1)
         ld      (ix + 73), a
-        ld      a, (ix + 74)
+        ld      a, (ix + JC_EBASE + 3)
         adc     a, 0
         ld      (ix + 74), a
         ld      bc, 00d00h
@@ -1434,6 +1469,19 @@ sh_emm_addr:
 ; cell_offset: -> HL = JC_Y*width + JC_X
 ; (y*40, doubled at width 80)
 cell_offset:
+        ld      a, (ix + JC_X)
+        cp      (ix + JC_CX)
+        jr      nz, co_calc
+        ld      a, (ix + JC_Y)
+        cp      (ix + JC_CX + 1)
+        jr      nz, co_calc
+        ld      a, (ix + JC_WID)
+        cp      (ix + JC_CX + 2)
+        jr      nz, co_calc
+        ld      l, (ix + JC_COFF)
+        ld      h, (ix + JC_COFF + 1)
+        ret
+co_calc:
         ld      a, (ix + JC_Y)
         ld      l, a
         ld      h, 0
@@ -1454,6 +1502,14 @@ co_x:
         ld      e, a
         ld      d, 0
         add     hl, de
+        ld      a, (ix + JC_X)
+        ld      (ix + JC_CX), a
+        ld      a, (ix + JC_Y)
+        ld      (ix + JC_CX + 1), a
+        ld      a, (ix + JC_WID)
+        ld      (ix + JC_CX + 2), a
+        ld      (ix + JC_COFF), l
+        ld      (ix + JC_COFF + 1), h
         ret
 
 ; txt_write: A = char at JC_X/JC_Y with JC_ATTR.
@@ -1474,52 +1530,117 @@ p036:        call    cell_offset
         ret
 
 ; glyph_clear: zero the GVRAM cell at JC_X/JC_Y.
+; Port B steps by 8 per j (j = 8..31), C = offset
+; low byte; offset high byte (< 8) rides in B.
 glyph_clear:
 p037:        call    cell_offset
-        ld      (ix + JC_W3), l
-        ld      (ix + JC_W3 + 1), h
-        ld      a, 1
-        ld      (ix + JC_CNT), a
-gc_j:
-        ld      a, (ix + JC_CNT)
-        add     a, 7                   ; j = 8..31 via cnt 8..31
-        add     a, a
-        add     a, a
-        add     a, a
-        or      (ix + JC_W3 + 1)
+        ld      c, l
+        ld      a, h
+        or      040h
         ld      b, a
-        ld      a, (ix + JC_W3)
-        ld      c, a
+        ld      d, 24
         xor     a
+gc_lp:
         out     (c), a
-        inc     (ix + JC_CNT)
-        ld      a, (ix + JC_CNT)
-        cp      25
-        jr      nz, gc_j
+        ld      a, b
+        add     a, 8
+        ld      b, a
+        xor     a
+        dec     d
+        jr      nz, gc_lp
+        ret
+
+; glyph_clear_row: zero the whole glyph plane row
+; JC_Y in one sequential port sweep (24 j values x
+; width cells). JC_X is left at 0.
+glyph_clear_row:
+        xor     a
+        ld      (ix + JC_X), a
+p210:        call    cell_offset
+        ld      (ix + JC_OFF), l
+        ld      a, h
+        or      040h
+        ld      (ix + JC_OFF + 1), a
+        ld      d, 24
+gcr_j:
+        ld      b, (ix + JC_OFF + 1)
+        ld      c, (ix + JC_OFF)
+        ld      e, (ix + JC_WID)
+        xor     a
+gcr_x:
+        out     (c), a
+        inc     bc
+        dec     e
+        jr      nz, gcr_x
+        ld      a, (ix + JC_OFF + 1)
+        add     a, 8
+        ld      (ix + JC_OFF + 1), a
+        dec     d
+        jr      nz, gcr_j
+        ret
+
+; txt_clear_row: blank the text row JC_Y (spaces +
+; current attribute) in two sequential port sweeps.
+txt_clear_row:
+        xor     a
+        ld      (ix + JC_X), a
+p211:        call    cell_offset
+        ld      c, l
+        ld      a, h
+        add     a, 030h
+        ld      b, a
+        ld      e, (ix + JC_WID)
+        ld      a, ' '
+tcr_chr:
+        out     (c), a
+        inc     bc
+        dec     e
+        jr      nz, tcr_chr
+        ld      c, l
+        ld      a, h
+        add     a, 020h
+        ld      b, a
+        ld      e, (ix + JC_WID)
+        ld      a, (ix + JC_ATTR)
+tcr_attr:
+        out     (c), a
+        inc     bc
+        dec     e
+        jr      nz, tcr_attr
         ret
 
 ; pair_draw: draw JC_LEAD/JC_TRAIL as a two-cell
 ; glyph at JC_X/JC_Y (text cells blanked). No
-; shadow update, no cursor move.
+; shadow update, no cursor move. The cell offset
+; is computed once; plane rows step port B by 8
+; and the expanded-row pointer advances linearly.
 pair_draw:
+p038:        call    cell_offset
+        ld      (ix + JC_OFF), l
+        ld      (ix + JC_OFF + 1), h
+        ; blank both text cells (chr then attr ports)
+        ld      c, l
+        ld      a, h
+        add     a, 030h
+        ld      b, a
         ld      a, ' '
-p038:        call    txt_write
-        inc     (ix + JC_X)
-        ld      a, ' '
-p039:        call    txt_write
-        dec     (ix + JC_X)
+        out     (c), a
+        inc     bc
+        out     (c), a
+        ld      c, l
+        ld      a, h
+        add     a, 020h
+        ld      b, a
+        ld      a, (ix + JC_ATTR)
+        out     (c), a
+        inc     bc
+        out     (c), a
 p040:        call    glyph_fetch
 p041:        call    glyph_expand
         ; three planes, two cells
         xor     a
         ld      (ix + 75), a            ; plane
 pd_plane:
-        ld      a, (ix + 75)
-        add     a, a
-        add     a, a
-        add     a, a
-        add     a, 8
-        ld      (ix + 76), a            ; j0
         ld      a, (ix + 75)
         ld      b, a
         ld      a, 1
@@ -1532,28 +1653,24 @@ pd_sh:
 pd_mk:
         and     (ix + JC_ATTR)
         ld      (ix + 77), a            ; colour mask
-        xor     a
-        ld      (ix + 78), a            ; row
-pd_row:
-p042:        call    cell_offset
-        ld      a, (ix + 76)
-        add     a, (ix + 78)
+        ; port bc = ((8 + plane*8) << 3 | off_hi) : off_lo
+        ld      a, (ix + 75)
         add     a, a
         add     a, a
         add     a, a
-        or      h
+        add     a, 8
+        add     a, a
+        add     a, a
+        add     a, a
+        or      (ix + JC_OFF + 1)
         ld      b, a
-        ld      c, l
-        ; expanded byte pair for this row
+        ld      c, (ix + JC_OFF)
         push    ix
         pop     hl
         ld      de, JC_EBUF
-        add     hl, de
-        ld      a, (ix + 78)
-        add     a, a
-        ld      e, a
-        ld      d, 0
-        add     hl, de
+        add     hl, de                  ; expanded rows
+        ld      d, 8                    ; rows
+pd_row:
         ld      a, (ix + 77)
         or      a
         jr      z, pd_zero
@@ -1563,16 +1680,21 @@ p042:        call    cell_offset
         inc     hl
         ld      a, (hl)
         out     (c), a
+        inc     hl
         jr      pd_next
 pd_zero:
         xor     a
         out     (c), a
         inc     bc
         out     (c), a
+        inc     hl
+        inc     hl
 pd_next:
-        inc     (ix + 78)
-        ld      a, (ix + 78)
-        cp      8
+        dec     bc                      ; back to left cell
+        ld      a, b
+        add     a, 8                    ; next j
+        ld      b, a
+        dec     d
         jr      nz, pd_row
         inc     (ix + 75)
         ld      a, (ix + 75)
@@ -1581,22 +1703,29 @@ pd_next:
         ret
 
 ; glyph_expand: JC_GBUF 8 rows -> JC_EBUF 16 bytes
-; (each bit doubled horizontally).
+; (each bit doubled horizontally). Source and
+; destination pointers advance linearly.
 glyph_expand:
-        xor     a
-        ld      (ix + JC_CNT), a
-ge_row:
         push    ix
         pop     hl
         ld      de, JC_GBUF
         add     hl, de
-        ld      a, (ix + JC_CNT)
-        ld      e, a
-        ld      d, 0
+        push    hl                      ; src
+        push    ix
+        pop     hl
+        ld      de, JC_EBUF
         add     hl, de
+        push    hl                      ; dst
+        ld      b, 8
+ge_row:
+        pop     de                      ; dst
+        pop     hl                      ; src
         ld      a, (hl)
+        inc     hl
+        push    hl
+        push    de
+        push    bc
         ld      (ix + JC_TMP), a
-        ; high nibble -> left byte, low -> right
         rrca
         rrca
         rrca
@@ -1608,24 +1737,18 @@ p043:        call    ge_nibble
         and     00fh
 p044:        call    ge_nibble
         ld      (ix + 80), a
-        push    ix
-        pop     hl
-        ld      de, JC_EBUF
-        add     hl, de
-        ld      a, (ix + JC_CNT)
-        add     a, a
-        ld      e, a
-        ld      d, 0
-        add     hl, de
+        pop     bc
+        pop     de                      ; dst
         ld      a, (ix + 79)
-        ld      (hl), a
-        inc     hl
+        ld      (de), a
+        inc     de
         ld      a, (ix + 80)
-        ld      (hl), a
-        inc     (ix + JC_CNT)
-        ld      a, (ix + JC_CNT)
-        cp      8
-        jr      nz, ge_row
+        ld      (de), a
+        inc     de
+        push    de
+        djnz    ge_row
+        pop     de
+        pop     hl
         ret
 ge_nibble:
         ld      e, a
@@ -1813,11 +1936,50 @@ jc_scroll:
         ; from it. Install snapshots the pre-existing
         ; text into the shadow (singles only).
 p196:        jp      jsc_shadow
-        ds      4
 jsc_shadow:
-        ; cell loop through sh_read/sh_write (both
-        ; shadow tiers, either width): rows 1..24
-        ; -> 0..23, bottom row zeroed
+        ; MM tier: the shadow is packed rows of
+        ; width*2 bytes, so the shift is one LDIR
+        ; plus a zeroed bottom row. EMM tier keeps
+        ; the cell loop through sh_read/sh_write
+        ; (single data port, no stream copy).
+        bit     2, (ix + JC_FLAGS)
+        jr      nz, jsc_cell
+        ld      a, (ix + JC_WID)
+        add     a, a
+        ld      c, a
+        ld      b, 0                    ; bc = row bytes
+        push    bc                      ; save row bytes
+        ld      e, (ix + JC_SHDW)
+        ld      d, (ix + JC_SHDW + 1)   ; de = row 0
+        push    de
+        ex      de, hl
+        add     hl, bc                  ; hl = row 1
+        pop     de
+        push    hl                      ; save src
+        ld      h, b
+        ld      l, c
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; rowbytes*8
+        ld      b, h
+        ld      c, l
+        add     hl, hl                   ; rowbytes*16
+        add     hl, bc                  ; rowbytes*24
+        ld      b, h
+        ld      c, l                    ; bc = copy count
+        pop     hl                      ; src
+        ldir                            ; de = row 24
+        pop     bc                      ; row bytes
+jsc_zmm:
+        xor     a
+        ld      (de), a
+        inc     de
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, jsc_zmm
+        jr      jsc_redraw
+jsc_cell:
         xor     a
         ld      (ix + 85), a            ; dst row
 jsc_er:
@@ -1884,12 +2046,15 @@ p197:        call    jc_redraw_row
         ld      a, (ix + 90)
         ld      (ix + JC_Y), a
         ret
-        ds      53
 
 ; jc_redraw_row: redraw row JC_Y from the shadow
-; (bottom-line borrow restore). Text cells of
+; (bottom-line borrow restore / scroll). The glyph
+; plane row is bulk-cleared first, so single/blank
+; cells need no per-cell glyph clear; pair_draw
+; repaints its two cells. Text cells of
 ; single/blank cells are rewritten too.
 jc_redraw_row:
+p212:        call    glyph_clear_row
         xor     a
         ld      (ix + 86), a
 jrr_x:
@@ -1916,14 +2081,12 @@ jrr_single:
         ld      (ix + JC_ATTR), a
         ld      a, (ix + JC_TMP)
 p056:        call    txt_write
-p057:        call    glyph_clear
         jr      jrr_next
 jrr_blank:
         ld      a, (CUR_ATTR)
         ld      (ix + JC_ATTR), a
         ld      a, ' '
 p058:        call    txt_write
-p059:        call    glyph_clear
 jrr_next:
         inc     (ix + 86)
         ld      a, (ix + 86)
@@ -3095,20 +3258,10 @@ p145:        call    jc_redraw_row
 cand_clear_row:
         ld      a, 24
         ld      (ix + JC_Y), a
-        xor     a
-        ld      (ix + 86), a
-ccr_lp:
-        ld      a, (ix + 86)
-        ld      (ix + JC_X), a
         ld      a, (CUR_ATTR)
         ld      (ix + JC_ATTR), a
-        ld      a, ' '
-p146:        call    txt_write
-p147:        call    glyph_clear
-        inc     (ix + 86)
-        ld      a, (ix + 86)
-        cp      (ix + JC_WID)
-        jr      nz, ccr_lp
+p213:        call    glyph_clear_row
+p214:        call    txt_clear_row
         ret
 
 ; cand_put_ascii: A at JC_X/JC_Y, advance one.
@@ -3211,13 +3364,17 @@ p152:        call    cand_put_ascii2
         jr      cpst_lp
 
 ; cand_put_ascii2: JC_CH at JC_X/JC_Y, advance one.
+; No glyph clear: both candidate flows bulk-clear
+; the row first (cand_clear_row) and writes only
+; advance, so this cell's glyph plane is already
+; zero (pair_draw ahead of the cursor paints only
+; its own two cells).
 cand_put_ascii2:
         ld      a, (ix + JC_X)
         cp      (ix + JC_WID)
         ret     nc
         ld      a, (ix + JC_CH)
 p153:        call    txt_write
-p154:        call    glyph_clear
         inc     (ix + JC_X)
         ret
 

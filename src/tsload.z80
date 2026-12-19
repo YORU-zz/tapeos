@@ -304,6 +304,23 @@ clr_l:
         jr      nz, clr_l
         ret
 
+; con_locate: h = x, l = y, clamped to the screen
+; (core contract for the (clear x y w h) range form).
+con_locate:
+        ld      a, h
+        cp      SCRW
+        jr      c, cl_x
+        ld      a, SCRW - 1
+cl_x:
+        ld      (cur_x), a
+        ld      a, l
+        cp      SCRH
+        jr      c, cl_y
+        ld      a, SCRH - 1
+cl_y:
+        ld      (cur_y), a
+        ret
+
 ; cur_offset: hl = cur_y * 40 + cur_x (preserves de, bc)
 cur_offset:
         ld      a, (cur_y)

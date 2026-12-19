@@ -72,7 +72,8 @@ TapeOS 世代の小さな Scheme 処理系の仕様です。本書の内容は�
 - 文字列：`string-length`、`string-ref`、`substring`、`string-append`、`string->list`、`list->string`、`number->string`、`string->number`、`symbol->string`、`string=?`、`read-from-string`
 - 入出力：`display`、`write`、`newline`、`read-line`、`read-key`、`clear`
   - `display` はそのまま読める形で、`write` は引用符やエスケープを付けた形で出力します
-  - `read-line` はキーボードから1行読んで文字列で返します。`read-key` は1キーを返します。`clear` は画面を消去します
+  - 表示範囲形（2026-12-19）：`(display s start end)`／`(write s start end)` は文字列 `s` の `s[start..end)` だけを表示します。部分文字列を確保しないため、空白の切り出しや部分表示が安くなります。範囲は `0 <= start <= end <= (string-length s)` で、違反は型エラーです
+  - `read-line` はキーボードから1行読んで文字列で返します。`read-key` は1キーを返します。`clear` は画面を消去します。矩形形 `(clear x y w h)` は座標 `(x, y)` から幅 `w`・高さ `h` のセル矩形を空白で消し、カーソルは最後の行の空白の直後に残ります（高さ0ではカーソル移動のみ）。各引数は0〜255です
 - 評価：`eval`
 - 機械語・メモリ：`call`、`peek`、`poke`
   - `(call アドレス)`／`(call アドレス 値)`：指定アドレスの機械語ルーチンを呼びます。第2引数（省略時は 0）が HL に入って呼ばれ、相手が RET で戻ると、キャリが立っていれば `#f`、なければ戻り HL を整数として返します。IOCS テーブル（0xE400）も呼べます

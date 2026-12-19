@@ -154,6 +154,7 @@ IOCS_BASE       equ     0e400h
 C_INKEY         equ     IOCS_BASE + 3 * 0
 C_KEYIN         equ     IOCS_BASE + 3 * 1
 C_CLRSCR        equ     IOCS_BASE + 3 * 6
+C_LOCATE        equ     IOCS_BASE + 3 * 7
 ; C_CONOUT/C_PRTMSG/C_CRLF/C_GETLIN/C_DREAD/C_DWRITE/
 ; C_RREAD/C_RWRITE come from fs1prog.inc (same values).
 C_ARGADR        equ     IOCS_BASE + 3 * 32
@@ -161,7 +162,7 @@ C_EPADR         equ     IOCS_BASE + 3 * 34
 C_SHLSVC        equ     IOCS_BASE + 3 * 33
 
 NUM_NO_SINGLE   equ     1       ; SCMCORE v2: Single/BCD/Double reserved, honest E_BIG
-CONS_BASE       equ     08720h
+CONS_BASE       equ     08820h
 ; TSCMSH stdio wiring (2026-12-16): the exec-program
 ; redirect/pipe body (handler template + file-direct
 ; capture/feed) was paid for by raising the cons base
@@ -219,6 +220,11 @@ CONS_BASE       equ     08720h
 ; 1024 -> 896 (TSCMSH string use 750, FILER
 ; 84-entry measured 866; GC maps 567 of the
 ; 576-byte gap).
+; Fourth rebalance (2026-12-19, display-range
+; forms): (display s start end) / (write ...) /
+; (clear x y w h) cost ~170 image bytes; cons
+; 3064 -> 3000 cells pays (base 0x8720 -> 0x8820).
+; SHBODY / FILER arena use re-measured after.
 CONS_END        equ     0b700h
 GC_MAP_BASE     equ     0b700h
 ATOM_BASE       equ     0b940h
@@ -968,6 +974,10 @@ con_crlf:
         jr      con_putc
 clrscr:
         jp      C_CLRSCR
+; con_locate: h = x, l = y (core contract for
+; the (clear x y w h) range form).
+con_locate:
+        jp      C_LOCATE
 kb_getkey:
         push    bc
         push    de
