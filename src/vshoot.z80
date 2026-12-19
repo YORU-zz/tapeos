@@ -39,10 +39,27 @@
 ; AUTO demo and the TEST self-check.
 ;
 ; PCG: glyphs are defined through gg_pcg_def
-; (PCG layer, RST 08H 90H).  On the stock X1 that
-; is the defined failure, so the game falls back
-; to built-in glyphs in colour (MATCH3's shape);
+; (PCG layer, RST 08H 90H).  The stock X1 defines
+; them through the raster-synchronised writer
+; (spec 14.2, 2026-12-19); only an environment
+; without a definition path falls back to
+; built-in glyphs in colour (MATCH3's shape);
 ; geometry and rules are identical either way.
+;
+; Graphics plane (2026-12-19, the protagonist's
+; graphics background): when the GRAM resource
+; layer (spec 13.4) grants the plane to token
+; 'V', the background (VSDATA map tiles as chip
+; bitmaps, two-layer starfield at dot precision)
+; and both bullet kinds are drawn into GRAM
+; under the PCG text plane; ships, enemies and
+; the score panel stay text.  Another owner
+; (JCON 'J', RAMDISK 'R', dd-mmap 'D', TISH 'T',
+; ...) or no plane keeps the exact text form:
+; the plane is never drawn on or cleared behind
+; the owner's back.  Ownership is released and
+; the plane hidden and cleared on every exit
+; path (restore_common).
 ;
 ; Tool data (novel ep.25, RGCS editor set):
 ; at startup VSHOOT looks for VSDATA on FD0,
@@ -92,8 +109,12 @@ C_CLRSCR        equ     IOCS_BASE + 3 * 6
 ; C_CONOUT/C_PRTMSG/C_CRLF/C_ARGADR come from
 ; fs1prog.inc / arglib.inc (duplicate EQU is
 ; an error in pasmo).
+SYS_DISP_GRAM   equ     060h
 SYS_DISP_INFO   equ     061h
 SYS_DISP_MODE   equ     062h
+SYS_GRF_CLEAR   equ     070h
+GRAMST          equ     0e6f0h          ; spec 13.4 cells
+GR_TOKEN        equ     'V'             ; VSHOOT owner
 EVID            equ     0e680h
 GG_BUF          equ     07000h
 GAME_W          equ     30              ; cells
@@ -102,7 +123,8 @@ ENEMY_N         equ     12
 ENEMY_SZ        equ     10
 BULLET_N        equ     8
 ESHOT_N         equ     8
-STAR_N          equ     24
+STAR_N          equ     40              ; 24 fast + 16 far
+STAR_FAR        equ     24              ; first far star
 PCG_BASE        equ     0a0h            ; first glyph code
 PCG_N           equ     10              ; glyphs defined
 DIRBUF          equ     08700h          ; fs1prog buffers,
@@ -215,6 +237,7 @@ restore_screen:
         call    C_CRLF
         ret
 restore_common:
+        call    gram_release            ; hide + free GRAM
         call    se_stop                 ; silence (carry ok)
         call    music_stop
         ld      a, (prev_width)
@@ -290,6 +313,299 @@ ps_chip_done:
 ps_fail:
         ld      a, 1
         ld      (pcg_carry), a
+        ret
+
+
+; ---------------------------------------------------------------
+; Graphics plane (GRAM): ownership, setup, release.
+; Direct GRAMST cell arbitration (the JCON/MDV
+; shape, spec 13.4): the GRAMSV image sits in the
+; 0x9000 pool seat and loading it here would evict
+; pool residents (SEDRV/MMLDRV may be there), so
+; acquire/release arbitrate against the documented
+; state cells.  Token 'V'; re-acquire by our own
+; token is idempotent (count stays 1), so a stale
+; 'V' from a crashed run is recovered, not leaked.
+; ---------------------------------------------------------------
+gr_cells:
+        ld      a, (GRAMST + 3)
+        cp      'G'
+        jr      nz, gr_cells_init
+        ld      a, (GRAMST + 4)
+        cp      'R'
+        ret     z
+gr_cells_init:
+        xor     a
+        ld      (GRAMST), a
+        ld      (GRAMST + 1), a
+        ld      (GRAMST + 2), a
+        ld      a, 'G'
+        ld      (GRAMST + 3), a
+        ld      a, 'R'
+        ld      (GRAMST + 4), a
+        ret
+
+; gram_setup: gram_ok = 1 when the plane is ours,
+; cleared and shown.  Another owner or a missing
+; plane (DISP_GRAM defined failure) leaves
+; gram_ok = 0 and the text form in charge; the
+; other owner's plane is not touched.  Called
+; after setup_screen (40 columns, so the plane is
+; 320x200) and pcg_setup.
+gram_setup:
+        xor     a
+        ld      (gram_ok), a
+        ld      (gram_owned), a
+        ld      (snap_valid), a
+        ld      (prev_map_ok), a
+        call    gr_cells
+        ld      a, (GRAMST)
+        or      a
+        jr      z, gs_take
+        cp      GR_TOKEN
+        ret     nz                      ; another owner
+        jr      gs_have                 ; stale own token
+gs_take:
+        ld      a, GR_TOKEN
+        ld      (GRAMST), a
+        ld      a, 1
+        ld      (GRAMST + 1), a
+        xor     a
+        ld      (GRAMST + 2), a
+gs_have:
+        ld      a, 1
+        ld      (gram_owned), a
+        rst     008h
+        db      SYS_GRF_CLEAR           ; zero the plane
+        jr      c, gs_fail
+        ld      a, 1
+        rst     008h
+        db      SYS_DISP_GRAM           ; show it
+        jr      c, gs_fail
+        ld      a, 1
+        ld      (GRAMST + 2), a         ; initialised
+        ld      (gram_ok), a
+        ret
+gs_fail:
+        call    gram_release            ; no plane: free
+        ret
+
+; gram_release: clear, hide and free the plane,
+; but only when it is ours.  Safe to call when
+; gram_setup never ran or failed (gram_owned = 0
+; is a no-op, so restore_common can call it on
+; every exit path).
+gram_release:
+        ld      a, (gram_owned)
+        or      a
+        ret     z
+        xor     a
+        ld      (gram_owned), a
+        ld      (gram_ok), a
+        ld      (snap_valid), a
+        rst     008h
+        db      SYS_GRF_CLEAR           ; no residue
+        xor     a
+        rst     008h
+        db      SYS_DISP_GRAM           ; hide (A = 0)
+        call    gr_cells
+        ld      a, (GRAMST)
+        cp      GR_TOKEN
+        ret     nz
+        xor     a
+        ld      (GRAMST), a
+        ld      (GRAMST + 1), a
+        ld      (GRAMST + 2), a
+        ret
+
+; ---------------------------------------------------------------
+; GRAM dot/byte primitives (X1 cell-address ports,
+; the kernel GRF_POINT geometry, spec 13.2):
+; cell = (y/8)*40 + x/8, row = y&7, plane row
+; ports ((8 + row + plane*8) << 11) + cell for
+; B/R/G.  Colour bits: 1 = B, 2 = R, 4 = G (the
+; GRF_POINT order).  Direct ports instead of
+; GRF_POINT per dot: a logic step plots and erases
+; a few hundred dots, and the syscall form would
+; eat the 20 fps budget; the MDV overlay draws
+; its kanji the same direct way.  Only planes
+; whose colour bit is set are written: drawing
+; ORs the mask in, erasing ANDs it out, so a
+; bullet over a map tile punches at most its own
+; colour planes and the next map redraw heals it.
+; ---------------------------------------------------------------
+
+; gr_port_setup: d = x dot, e = y dot ->
+; gr_cell/gr_row/gr_mask set.  Clobbers af, hl.
+gr_port_setup:
+        ld      a, d
+        and     7
+        ld      b, a
+        ld      a, 080h
+        jr      z, gps_mask
+gps_mlp:
+        srl     a
+        djnz    gps_mlp
+gps_mask:
+        ld      (gr_mask), a
+        ld      a, e
+        and     7
+        ld      (gr_row), a
+        ld      a, e
+        srl     a
+        srl     a
+        srl     a                       ; y / 8
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; *8
+        ld      b, h
+        ld      c, l
+        add     hl, hl
+        add     hl, hl                  ; *32
+        add     hl, bc                  ; *40
+        ld      a, d
+        srl     a
+        srl     a
+        srl     a                       ; x / 8
+        ld      c, a
+        ld      b, 0
+        add     hl, bc
+        ld      (gr_cell), hl
+        ret
+
+; gr_dot: d = x dot (0..239), e = y dot (0..199),
+; c = colour; gr_erase = 0 draw / 1 erase.
+; Clobbers af, bc, de, hl.
+gr_dot:
+        ld      a, e
+        cp      200
+        ret     nc
+        ld      a, c
+        ld      (gr_color), a
+        call    gr_port_setup
+        ld      a, (gr_row)
+        ld      (gr_j), a               ; plane row base
+        ld      a, 3
+        ld      (gr_planes), a
+gd_plane:
+        ld      a, (gr_color)
+        and     1
+        jr      z, gd_next              ; plane not in colour
+        ld      hl, (gr_cell)
+        ld      a, (gr_j)
+        add     a, 8
+        add     a, a
+        add     a, a
+        add     a, a                    ; (8+j) << 3
+        or      h
+        ld      b, a
+        ld      c, l
+        in      a, (c)
+        ld      d, a
+        ld      a, (gr_erase)
+        or      a
+        jr      nz, gd_clr
+        ld      a, (gr_mask)
+        or      d
+        jr      gd_out
+gd_clr:
+        ld      a, (gr_mask)
+        cpl
+        and     d
+gd_out:
+        out     (c), a
+gd_next:
+        ld      a, (gr_color)
+        srl     a
+        ld      (gr_color), a
+        ld      a, (gr_j)
+        add     a, 8
+        ld      (gr_j), a
+        ld      hl, gr_planes
+        dec     (hl)
+        jr      nz, gd_plane
+        ret
+
+; gr_byte: d = x cell (0..29), e = y dot, c =
+; colour, a = bits.  Writes the whole byte on
+; the colour planes (map tiles are opaque);
+; gr_erase = 1 writes 0 instead.  Clobbers
+; af, bc, de, hl.
+gr_byte:
+        ld      (gr_bits), a
+        ld      a, e
+        cp      200
+        ret     nc
+        ld      a, c
+        ld      (gr_color), a
+        ld      a, d
+        add     a, a
+        add     a, a
+        add     a, a                    ; x dot of cell
+        ld      d, a
+        call    gr_port_setup           ; mask unused
+        ld      a, (gr_row)
+        ld      (gr_j), a
+        ld      a, 3
+        ld      (gr_planes), a
+gb_plane:
+        ld      a, (gr_color)
+        and     1
+        jr      z, gb_next
+        ld      hl, (gr_cell)
+        ld      a, (gr_j)
+        add     a, 8
+        add     a, a
+        add     a, a
+        add     a, a
+        or      h
+        ld      b, a
+        ld      c, l
+        ld      a, (gr_erase)
+        or      a
+        jr      nz, gb_zero
+        ld      a, (gr_bits)
+        jr      gb_out
+gb_zero:
+        xor     a
+gb_out:
+        out     (c), a
+gb_next:
+        ld      a, (gr_color)
+        srl     a
+        ld      (gr_color), a
+        ld      a, (gr_j)
+        add     a, 8
+        ld      (gr_j), a
+        ld      hl, gr_planes
+        dec     (hl)
+        jr      nz, gb_plane
+        ret
+
+; gr_read: d = x dot, e = y dot, c = plane
+; (0 = B, 1 = R, 2 = G) -> a = plane byte.
+; TEST readback.  Clobbers af, bc, hl.
+gr_read:
+        ld      a, c
+        add     a, a
+        add     a, a
+        add     a, a                    ; plane * 8
+        ld      (gr_j), a
+        call    gr_port_setup
+        ld      a, (gr_row)
+        ld      hl, gr_j
+        add     a, (hl)
+        add     a, 8
+        add     a, a
+        add     a, a
+        add     a, a
+        ld      hl, (gr_cell)
+        or      h
+        ld      b, a
+        ld      c, l
+        in      a, (c)
         ret
 
 ; se_setup: se_ok = 1 when SEDRV answers query.
@@ -574,12 +890,15 @@ vs_play:
         call    vs_load_data
         call    setup_screen
         call    pcg_setup
+        call    gram_setup
         call    se_setup
         call    music_setup
         xor     a
         ld      (muted), a
         ld      (wait_div), a
         call    music_start             ; title BGM
+        call    game_init               ; starfield state
+        call    render_gram             ; title background
         call    title_screen            ; carry = quit
         jr      c, vs_exit_title
 vs_new_game:
@@ -1423,12 +1742,23 @@ ms_next:
         djnz    ms_loop
         ret
 
-; scroll_stars: 1 dot per logic step = 1 dot per
-; three frames (ep.20 background cadence).
+; scroll_stars: fast layer 1 dot per logic step
+; = 1 dot per three frames (ep.20 background
+; cadence); the far layer (index >= STAR_FAR)
+; moves on alternate steps for parallax.
 scroll_stars:
         ld      hl, stars
         ld      b, STAR_N
+        xor     a
+        ld      (vs_idx), a
 sc_loop:
+        ld      a, (vs_idx)
+        cp      STAR_FAR
+        jr      c, sc_move
+        ld      a, (frame_no)
+        and     1
+        jr      nz, sc_skip             ; far: half speed
+sc_move:
         inc     hl                      ; y dot
         ld      a, (hl)
         inc     a
@@ -1438,6 +1768,14 @@ sc_loop:
 sc_put:
         ld      (hl), a
         inc     hl
+        jr      sc_next
+sc_skip:
+        inc     hl
+        inc     hl
+sc_next:
+        ld      a, (vs_idx)
+        inc     a
+        ld      (vs_idx), a
         djnz    sc_loop
         ret
 
@@ -1687,20 +2025,448 @@ ph_over:
 ; ---------------------------------------------------------------
 ; Rendering (GGDRV back buffer; caller flips)
 ; ---------------------------------------------------------------
-; render_game: stars, divider + score panel,
-; bullets, enemy shots, enemies, player.
+; render_game: background, divider + score panel,
+; bullets, enemy shots, enemies, player.  With
+; the graphics plane ours, background and both
+; bullet kinds go to GRAM (render_gram) and the
+; text forms are skipped; without it the exact
+; text form runs (draw_map/stars/bullets/eshots).
 render_game:
         ld      a, ' '
         ld      c, 7
         call    gg_clear
+        ld      a, (gram_ok)
+        or      a
+        jr      nz, rg_gram
         call    draw_map                ; VSDATA background
         call    draw_stars
         call    draw_panel
         call    draw_bullets
         call    draw_eshots
+        jr      rg_ships
+rg_gram:
+        call    render_gram             ; bg + bullets
+        call    draw_panel
+rg_ships:
         call    draw_enemies
         call    draw_player
         ret
+
+; ---------------------------------------------------------------
+; Graphics-plane rendering: erase the previous
+; frame's items from the snapshot, draw the
+; current background and bullets, snapshot again.
+; The map redraws only on its scroll cadence
+; (one row per four logic steps, as the text
+; form): erasing and redrawing every tile every
+; step would eat the 20 fps budget, and the
+; star/bullet erase holes in tiles heal at the
+; next map redraw.  Stars and bullets move at
+; dot precision every step.
+; ---------------------------------------------------------------
+render_gram:
+        ld      a, (gram_ok)
+        or      a
+        ret     z
+        ld      a, (snap_valid)
+        or      a
+        jr      z, rg_draw
+        ; erase previous bullets / eshots / stars
+        ld      a, 1
+        ld      (gr_erase), a
+        ld      hl, pbullets
+        ld      a, BULLET_N
+        ld      b, 0                    ; kind: bullet
+        call    gr_shots
+        ld      hl, peshots
+        ld      a, ESHOT_N
+        ld      b, 1                    ; kind: enemy shot
+        call    gr_shots
+        ld      hl, pstars
+        call    gr_stars
+        ; erase previous map when it is due to move
+        ; or the data went away
+        ld      a, (prev_map_ok)
+        or      a
+        jr      z, rg_draw
+        call    gr_map_due
+        jr      c, rg_draw              ; not due: keep
+        ld      hl, (prev_map_frame)
+        ld      (gr_map_frame), hl
+        ld      a, 1
+        ld      (gr_erase), a
+        call    gr_map
+rg_draw:
+        xor     a
+        ld      (gr_erase), a
+        ; draw map when due (or first / data new)
+        ld      a, (vsd_ok)
+        or      a
+        jr      z, rg_stars
+        ld      a, (snap_valid)
+        or      a
+        jr      z, rg_map_draw
+        ld      a, (prev_map_ok)
+        or      a
+        jr      z, rg_map_draw
+        call    gr_map_due
+        jr      c, rg_stars              ; not due: kept
+rg_map_draw:
+        ld      hl, (frame_no)
+        ld      (gr_map_frame), hl
+        xor     a
+        ld      (gr_erase), a
+        call    gr_map
+rg_stars:
+        xor     a
+        ld      (gr_erase), a
+        ld      hl, stars
+        call    gr_stars
+        ld      hl, bullets
+        ld      a, BULLET_N
+        ld      b, 0
+        call    gr_shots
+        ld      hl, eshots
+        ld      a, ESHOT_N
+        ld      b, 1
+        call    gr_shots
+        ; snapshot for the next erase
+        ld      hl, stars
+        ld      de, pstars
+        ld      bc, STAR_N * 2
+        ldir
+        ld      hl, bullets
+        ld      de, pbullets
+        ld      bc, BULLET_N * 4
+        ldir
+        ld      hl, eshots
+        ld      de, peshots
+        ld      bc, ESHOT_N * 4
+        ldir
+        ld      hl, (frame_no)
+        ld      (prev_map_frame), hl
+        ld      a, (vsd_ok)
+        ld      (prev_map_ok), a
+        ld      a, 1
+        ld      (snap_valid), a
+        ret
+
+; gr_map_due: carry set when the map does not
+; need a redraw this step: data present before
+; and now, and the scroll row (frame / 4) is the
+; same as the snapshot's.  Carry clear = due
+; (row changed, or data appeared/vanished).
+gr_map_due:
+        ld      a, (vsd_ok)
+        ld      b, a
+        ld      a, (prev_map_ok)
+        cp      b
+        jr      nz, gmd_due
+        or      a
+        jr      z, gmd_keep             ; no data either way
+        ld      hl, (frame_no)
+        srl     h
+        rr      l
+        srl     h
+        rr      l                       ; frame / 4
+        ld      a, l
+        and     31
+        ld      (gr_tmp), a
+        ld      hl, (prev_map_frame)
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        ld      a, l
+        and     31
+        ld      hl, gr_tmp
+        cp      (hl)
+        jr      nz, gmd_due
+gmd_keep:
+        scf
+        ret
+gmd_due:
+        or      a
+        ret
+
+; gr_map: draw (gr_erase = 0) or erase (1) the
+; VSDATA map tiles as chip bitmaps at the scroll
+; position of gr_map_frame (one row per four
+; steps, cell-aligned; the text form's cadence).
+; Tile colour is the text form's ((tile & 6) + 1).
+; An all-zero chip is an invisible tile (the
+; editor's choice, as in the text form's tile 0).
+gr_map:
+        ld      hl, (gr_map_frame)
+        srl     h
+        rr      l
+        srl     h
+        rr      l                       ; frame / 4
+        ld      a, l
+        and     31
+        ld      (vsd_scroll), a
+        xor     a
+        ld      (vs_row), a
+gm_row:
+        ld      a, (vs_row)
+        cp      GAME_H
+        ret     nc
+        ld      hl, vsd_scroll
+        add     a, (hl)
+        and     31
+        ld      l, a
+        ld      h, 0
+        add     hl, hl                  ; row*2
+        ld      d, h
+        ld      e, l
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; row*32
+        or      a
+        sbc     hl, de                  ; row*30
+        ld      de, VS_BUF + VS_MAP_OFF
+        add     hl, de
+        ld      (vs_ptr), hl
+        xor     a
+        ld      (vs_cell), a
+gm_col:
+        ld      a, (vs_cell)
+        cp      GAME_W
+        jr      nc, gm_next_row
+        ld      hl, (vs_ptr)
+        ld      a, (hl)                 ; tile
+        or      a
+        jr      z, gm_skip
+        cp      16
+        jr      nc, gm_skip
+        ld      (vs_kind), a
+        ; bitmap rows 0..7
+        xor     a
+        ld      (gr_trow), a
+gm_trow:
+        ld      a, (vs_kind)
+        add     a, a
+        add     a, a
+        add     a, a                    ; tile * 8
+        ld      c, a
+        ld      b, 0
+        ld      hl, VS_BUF + VS_CHIP_OFF
+        add     hl, bc
+        ld      a, (gr_trow)
+        ld      c, a
+        ld      b, 0
+        add     hl, bc
+        ld      a, (hl)                 ; bitmap byte
+        ld      (gr_bits_in), a
+        ld      a, (gr_erase)
+        or      a
+        jr      nz, gm_write            ; erase even if 0
+        ld      a, (gr_bits_in)
+        or      a
+        jr      z, gm_tnext             ; empty row: skip
+gm_write:
+        ld      a, (vs_row)
+        add     a, a
+        add     a, a
+        add     a, a                    ; row * 8
+        ld      hl, gr_trow
+        add     a, (hl)                 ; dot y
+        ld      e, a
+        ld      a, (vs_cell)
+        ld      d, a
+        ld      a, (vs_kind)
+        and     6
+        inc     a                       ; colour 1/3/5/7
+        ld      c, a
+        ld      a, (gr_bits_in)
+        call    gr_byte
+gm_tnext:
+        ld      hl, gr_trow
+        inc     (hl)
+        ld      a, (hl)
+        cp      8
+        jr      nz, gm_trow
+gm_skip:
+        ld      hl, (vs_ptr)
+        inc     hl
+        ld      (vs_ptr), hl
+        ld      hl, vs_cell
+        inc     (hl)
+        jr      gm_col
+gm_next_row:
+        ld      hl, vs_row
+        inc     (hl)
+        jp      gm_row
+
+; gr_stars: hl = star array (x cell, y dot pairs).
+; Fast layer white with a blue tail dot, far
+; layer single blue dot; x dot offset varies by
+; index so the field is not column-aligned.
+; gr_erase selects draw/erase (same shape).
+gr_stars:
+        ld      (vs_ptr), hl
+        xor     a
+        ld      (vs_idx), a
+        ld      a, STAR_N
+        ld      (vs_cnt), a
+gst_loop:
+        ld      hl, (vs_ptr)
+        ld      a, (hl)                 ; x cell
+        add     a, a
+        add     a, a
+        add     a, a                    ; x dot base
+        ld      (gr_sx), a
+        ld      a, (vs_idx)
+        and     7
+        ld      c, a
+        ld      b, 0
+        ld      hl, star_xoff
+        add     hl, bc
+        ld      a, (gr_sx)
+        add     a, (hl)
+        ld      (gr_sx), a
+        ld      hl, (vs_ptr)
+        inc     hl
+        ld      a, (hl)                 ; y dot
+        ld      (gr_sy), a
+        ld      a, (vs_idx)
+        cp      STAR_FAR
+        jr      nc, gst_far
+        ld      a, (gr_sx)
+        ld      d, a
+        ld      a, (gr_sy)
+        ld      e, a
+        ld      c, 7                    ; white core
+        call    gr_dot
+        ld      a, (gr_sy)
+        inc     a
+        cp      200
+        jr      nc, gst_next
+        ld      e, a
+        ld      a, (gr_sx)
+        ld      d, a
+        ld      c, 1                    ; blue tail
+        call    gr_dot
+        jr      gst_next
+gst_far:
+        ld      a, (gr_sx)
+        ld      d, a
+        ld      a, (gr_sy)
+        ld      e, a
+        ld      c, 1                    ; far: blue
+        call    gr_dot
+gst_next:
+        ld      hl, (vs_ptr)
+        inc     hl
+        inc     hl
+        ld      (vs_ptr), hl
+        ld      hl, vs_idx
+        inc     (hl)
+        ld      hl, vs_cnt
+        dec     (hl)
+        jr      nz, gst_loop
+        ret
+star_xoff:      db      0, 5, 2, 7, 4, 1, 6, 3
+
+; gr_shots: hl = shot array (active, x cell,
+; y cell, pad), a = count, b = kind (0 player
+; bullet: 2x6 bar, white tip over cyan; 1 enemy
+; shot: magenta diamond, white centre).
+; gr_erase selects draw/erase (same shape).
+gr_shots:
+        ld      (vs_ptr), hl
+        ld      (vs_cnt), a
+        ld      a, b
+        ld      (gr_kind), a
+gsh_loop:
+        ld      hl, (vs_ptr)
+        ld      a, (hl)
+        or      a
+        jr      z, gsh_next
+        inc     hl
+        ld      a, (hl)                 ; x cell
+        add     a, a
+        add     a, a
+        add     a, a
+        ld      (gr_sx), a              ; x dot base
+        inc     hl
+        ld      a, (hl)                 ; y cell
+        add     a, a
+        add     a, a
+        add     a, a
+        ld      (gr_sy), a              ; y dot base
+        ld      a, (gr_kind)
+        or      a
+        jr      nz, gsh_eshot
+        ; player bullet: dy 1..6, dx 3..4
+        ld      a, 1
+        ld      (gr_trow), a
+gsh_brow:
+        ld      a, (gr_sx)
+        add     a, 3
+        ld      d, a
+        ld      a, (gr_sy)
+        ld      hl, gr_trow
+        add     a, (hl)
+        ld      e, a
+        ld      a, (gr_trow)
+        cp      3
+        ld      c, 7                    ; white tip
+        jr      c, gsh_bcol
+        ld      c, 5                    ; cyan body
+gsh_bcol:
+        push    bc
+        push    de
+        call    gr_dot
+        pop     de
+        pop     bc
+        inc     d
+        call    gr_dot
+        ld      hl, gr_trow
+        inc     (hl)
+        ld      a, (hl)
+        cp      7
+        jr      nz, gsh_brow
+        jr      gsh_next
+gsh_eshot:
+        ld      hl, eshot_shape
+        ld      (gr_shape), hl
+        ld      a, 13
+        ld      (gr_left), a
+gsh_eloop:
+        ld      hl, (gr_shape)
+        ld      a, (gr_sx)
+        add     a, (hl)                 ; dx
+        ld      d, a
+        inc     hl
+        ld      a, (gr_sy)
+        add     a, (hl)                 ; dy
+        ld      e, a
+        inc     hl
+        ld      (gr_shape), hl
+        ld      c, 3                    ; magenta
+        ld      a, (gr_left)
+        cp      7                       ; centre entry
+        jr      nz, gsh_ecol
+        ld      c, 7                    ; white centre
+gsh_ecol:
+        call    gr_dot
+        ld      hl, gr_left
+        dec     (hl)
+        jr      nz, gsh_eloop
+gsh_next:
+        ld      hl, (vs_ptr)
+        ld      de, 4
+        add     hl, de
+        ld      (vs_ptr), hl
+        ld      hl, vs_cnt
+        dec     (hl)
+        jp      nz, gsh_loop
+        ret
+eshot_shape:    db      4,2, 3,3, 4,3, 5,3
+                db      2,4, 3,4, 4,4, 5,4, 6,4
+                db      3,5, 4,5, 5,5, 4,6
 
 ; draw_map: VSDATA map as the scrolling
 ; background.  Screen row y shows map row
@@ -1933,7 +2699,19 @@ dp_mml:
         ld      c, 6
         ld      hl, msg_keys2
         call    gg_text
-        ret
+        ld      de, 32 * 256 + 24
+        ld      c, 5
+        ld      hl, msg_gram
+        call    gg_text
+        ld      a, (gram_ok)
+        or      a
+        ld      hl, msg_fb
+        jr      z, dp_gram
+        ld      hl, msg_on
+dp_gram:
+        ld      de, 37 * 256 + 24
+        ld      c, 5
+        jp      gg_text
 msg_score:      db      "SCORE", 0
 msg_lives:      db      "LIVES", 0
 msg_level:      db      "LEVEL", 0
@@ -1946,6 +2724,7 @@ msg_fb:         db      "FALLBK", 0
 msg_none:       db      "NONE", 0
 msg_keys1:      db      "ARROW", 0
 msg_keys2:      db      "SPACE", 0
+msg_gram:       db      "GRAM", 0
 
 ; put_num_gg: hl = value, de = x/y, b = digits.
 ; Writes through gg_put, attribute 7.
@@ -2356,6 +3135,7 @@ vs_auto:
         call    vs_load_data
         call    setup_screen
         call    pcg_setup
+        call    gram_setup
         call    se_setup
         call    music_setup
         xor     a
@@ -2516,14 +3296,19 @@ rm_done:
 ; +18 its music length (lo), +19 mml_ok,
 ; +20 chip PCG ok, +21 group 9 flag,
 ; +22 group 10 flag, +23 SE remaining after
-; three wait_tick frames (29 with SEDRV).
+; three wait_tick frames (29 with SEDRV),
+; +24 gram_ok, +25 group 11 flag, +26 bullet
+; tip GRAM byte, +27 map tile GRAM byte,
+; +28 GRAMST owner after exit (0 = released).
 ; Groups: 1 player 2-dot move, 2 enemy fixed
 ; point advance, 3 bullet kill + score, 4 enemy
 ; shot hit + invulnerability, 5 game over,
 ; 6 enemy escape costs a life, 7 PCG/SE status
 ; consistency, 8 render + differential flip,
 ; 9 VSDATA consumption, 10 wait-screen SE
-; advance (synthetic image for 9, so
+; advance, 11 graphics-plane background and
+; bullets (GRAM readback; synthetic image
+; for 9 and 11, so
 ; the group passes with or without a real
 ; VSDATA on the disk; groups 1-8 run with
 ; vsd_ok cleared for determinism).
@@ -2532,6 +3317,7 @@ vs_test:
         call    vs_load_data
         call    setup_screen
         call    pcg_setup
+        call    gram_setup
         call    se_setup
         call    music_setup
         xor     a
@@ -2558,6 +3344,13 @@ vt_mml:
         ld      (EVID + 21), a
         ld      (EVID + 22), a
         ld      (EVID + 23), a
+        ld      (EVID + 24), a
+        ld      (EVID + 25), a
+        ld      (EVID + 26), a
+        ld      (EVID + 27), a
+        ld      (EVID + 28), a
+        ld      a, (gram_ok)
+        ld      (EVID + 24), a
         ld      (vsd_ok), a              ; groups 1-8 pure
         ld      hl, EVID
         ld      (hl), 'V'
@@ -2875,8 +3668,97 @@ t10:
 t10_ok:
         ld      a, 1
         ld      (EVID + 22), a
-        jr      t_report
+        jr      t11
 t10_fail:
+        call    t_fail
+t11:
+        ; group 11: graphics-plane background and
+        ; bullets.  With the plane ours: a bullet
+        ; and an enemy shot land in GRAM (readback
+        ; of the bullet tip byte), removing them
+        ; and rendering again erases the byte, and
+        ; a synthetic VSDATA tile lands as its chip
+        ; bitmap (and erases when the data goes).
+        ; Without the plane (another owner / none)
+        ; the group checks the fallback instead:
+        ; gram_ok = 0 and rendering still works.
+        ld      a, (gram_ok)
+        or      a
+        jr      nz, t11_gram
+        call    test_init
+        call    render_game
+        call    gg_flip
+        ld      a, 1
+        ld      (EVID + 25), a
+        jp      t_report
+t11_gram:
+        call    test_init
+        xor     a
+        ld      (vsd_ok), a
+        ld      hl, bullets
+        ld      (hl), 1
+        inc     hl
+        ld      (hl), 15                ; bullet x cell
+        inc     hl
+        ld      (hl), 10                ; bullet y cell
+        ld      hl, eshots
+        ld      (hl), 1
+        inc     hl
+        ld      (hl), 10
+        inc     hl
+        ld      (hl), 8
+        call    render_game
+        ; bullet tip dot (123, 81): B plane byte
+        ld      d, 123
+        ld      e, 81
+        ld      c, 0                    ; B plane
+        call    gr_read
+        ld      (EVID + 26), a
+        and     010h                    ; x 123 -> bit 4
+        jr      z, t11_fail
+        ; remove both shots, render: byte erased
+        xor     a
+        ld      (bullets), a
+        ld      (eshots), a
+        call    render_game
+        ld      d, 123
+        ld      e, 81
+        ld      c, 0
+        call    gr_read
+        and     010h
+        jr      nz, t11_fail
+        ; synthetic map tile 3 at (5, 0), chip row
+        ; 0 = 0ffh; frame 0 is a map redraw step
+        ld      hl, VS_BUF
+        ld      bc, VS_SIZE
+        call    zero_mem
+        ld      a, 3
+        ld      (VS_BUF + VS_MAP_OFF + 5), a
+        ld      a, 0ffh
+        ld      (VS_BUF + VS_CHIP_OFF + 24), a
+        ld      a, 1
+        ld      (vsd_ok), a
+        call    render_game
+        ld      d, 40                   ; tile x cell 5
+        ld      e, 0
+        ld      c, 0                    ; B plane (col 3)
+        call    gr_read
+        ld      (EVID + 27), a
+        cp      0ffh
+        jr      nz, t11_fail
+        xor     a
+        ld      (vsd_ok), a
+        call    render_game             ; map erases
+        ld      d, 40
+        ld      e, 0
+        ld      c, 0
+        call    gr_read
+        or      a
+        jr      nz, t11_fail
+        ld      a, 1
+        ld      (EVID + 25), a
+        jp      t_report
+t11_fail:
         call    t_fail
 t_report:
         ld      de, 5 * 256 + 24
@@ -2888,6 +3770,8 @@ t_report:
         call    gg_text
         call    gg_flip
         call    restore_screen
+        ld      a, (GRAMST)             ; owner after exit
+        ld      (EVID + 28), a
         ld      hl, msg_tpass2
         call    C_PRTMSG
         xor     a
@@ -2898,6 +3782,8 @@ t_report_fail:
         call    gg_text
         call    gg_flip
         call    restore_screen
+        ld      a, (GRAMST)
+        ld      (EVID + 28), a
         ld      hl, msg_tfail2
         call    C_PRTMSG
         ld      a, 1
@@ -3054,6 +3940,28 @@ vsd_left:       db      0
 vsd_scroll:     db      0
 mml_ok:         db      0
 wait_div:       db      0
+gram_ok:        db      0
+gram_owned:     db      0
+snap_valid:     db      0
+prev_map_ok:    db      0
+prev_map_frame: dw      0
+gr_erase:       db      0
+gr_color:       db      0
+gr_mask:        db      0
+gr_row:         db      0
+gr_j:           db      0
+gr_planes:      db      0
+gr_bits:        db      0
+gr_bits_in:     db      0
+gr_cell:        dw      0
+gr_tmp:         db      0
+gr_trow:        db      0
+gr_sx:          db      0
+gr_sy:          db      0
+gr_kind:        db      0
+gr_left:        db      0
+gr_shape:       dw      0
+gr_map_frame:   dw      0
 vsd_rec:        dw      0
 vsd_ptr:        dw      0
 vsd_eptr:       dw      0
@@ -3061,4 +3969,7 @@ enemies:        ds      ENEMY_N * ENEMY_SZ
 bullets:        ds      BULLET_N * 4
 eshots:         ds      ESHOT_N * 4
 stars:          ds      STAR_N * 2
+pstars:         ds      STAR_N * 2
+pbullets:       ds      BULLET_N * 4
+peshots:        ds      ESHOT_N * 4
 vs_end:
