@@ -2308,7 +2308,10 @@ python3 tools/putfiles build/tiad.d88 --fs1 \
 # .DBGOVL/.GTLEDIT also came off the man set
 # (2026-12-19, cp -r documentation growth overflowed
 # the three disks; both remain on the other system
-# disks, and MAN needs neither).
+# disks, and MAN needs neither). .FS2UTL came off
+# the same day (inventory B3 documentation growth;
+# MAN only reads, the write-class overlay remains on
+# the other system disks).
 python3 tools/mkmanpages docs/programs build/manpages
 for mandisk in 1 2 3; do
     if [ "$mandisk" = 1 ]; then manimg=build/man.d88; manlabel=MAN;
@@ -2326,7 +2329,6 @@ build/tapeos-x1.tosr /.TOSBODY 0x2000
 build/shell-front.bin /.SHELL 0x4000
 build/fsmven.bin /.FSMVEN 0xefa0
 build/fs2mod.bin /.FS2MOD 0xd000
-build/fs2utl.bin /.FS2UTL 0xd000
 build/epool.bin /.EPOOL 0xd000
 build/pathrun.bin /PATHRUN 0x4000
 build/cfio.bin /LIB/.CFIO 0x9000
