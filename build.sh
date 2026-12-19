@@ -975,9 +975,9 @@ def sym(name):
     m = re.search(rf"^{name}\s+EQU\s+([0-9A-F]+)H", lst, re.M)
     return int(m.group(1), 16)
 body = sym("inst_body_end") - sym("inst_body")
-if body > 8 * 256:
-    sys.exit(f"mmldrv resident body {body} bytes exceeds 8 pool blocks (2048)")
-print(f"mmldrv resident body: {body} bytes (8 pool blocks)")
+if body + 3 * 256 > 12 * 256:
+    sys.exit(f"mmldrv resident body {body} bytes + buffers exceeds 12 pool blocks (3072)")
+print(f"mmldrv resident body: {body} bytes + 768 buffer (12 pool blocks)")
 PY
 # JCON / JCONTST (Japanese console driver): HOOKSV
 # registrant (CONOUT stage + GETLIN ownership +

@@ -803,8 +803,8 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 ### MMLDRV／MMLTST：MML音楽ドライバ
 
 - PSG 3チャンネルのMMLインタープリタ／スケジューラです（仕様 §2.18）。モジュール側常駐（RMM型）で核は不変、PSGアクセスはコアサービス層（§14.1）経由のみです。ティックは公称60Hzで、CTCが応答すればチャンネル0のIM 2割込み駆動、無ければ消費者がフレームペースで呼ぶポーリング駆動に落ちます（自動選択）。CTC確保中はチャンネル0とIM 2ベクタを排他所有し、`EI` は消費者の責任です。
-- `n i` → `r mmldrv` → `g 4000` で導入、`g 4000 PLAY` でデモ曲、`g 4000 INFO` で照会、`g 4000 STOP` で全停止＋CTC解放です。消費者接口は `src/mmllib.inc`（play／stop／tick／status／setmode）です。
-- `r mmltst` → `g 4000` で6群の実証が走り `MMLTST PASS` と表示します。
+- `n i` → `r mmldrv` → `g 4000` で導入、`g 4000 PLAY` でデモ曲、`g 4000 INFO` で照会、`g 4000 STOP` で全停止＋CTC解放です。消費者接口は `src/mmllib.inc`（play／stop／tick／status／setmode／getmml）です。playは255文字以下のMMLをドライバのチャンネル別バッファへコピー保持し（呼び出し側の保持不要）、getmmlで停止・終了後も読み戻せます。256文字以上はポインタ形式です。
+- `r mmltst` → `g 4000` で7群の実証が走り `MMLTST PASS` と表示します。
 - 詳細：[programs/mmldrv.md](programs/mmldrv.md)
 
 ### MATCH3：Match 3 tiles Unlimited

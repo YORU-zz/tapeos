@@ -49,16 +49,21 @@
 ; Length is the denominator (4 = quarter); an
 ; explicit length after a note overrides L. A dot
 ; adds half. Defaults: O4 L4 T120 V12. The string
-; is NUL-terminated and must stay valid while the
-; channel plays. An invalid character stops the
-; channel and records the error (function 4).
+; is NUL-terminated. Play copies it into the
+; driver's per-channel buffer when it fits
+; (<= 255 chars), so the caller need not keep it
+; alive and function 6 can read it back; longer
+; strings keep the legacy pointer form and must
+; stay valid while the channel plays. An invalid
+; character stops the channel and records the
+; error (function 4).
 ;
 ; The including program defines, before the include:
 ;   IOCS_BASE   IOCS table address (0xE400 / 0xC400)
 ; and includes src/nmlib.inc before this file.
 ;
 ; Resident body layout (name "MMLDRV", MM pool):
-;   +0..2   magic "MML", +3 version (1)
+;   +0..2   magic "MML", +3 version (2)
 ;   +4      drive mode (0 polling, 1 CTC)
 ;   +5      playing mask (bit per channel)
 ;   +6      CTC presence (0 unknown, 1 yes, 2 no)
@@ -74,9 +79,14 @@
 ;             +4 gate ticks, +6 octave, +7 deflen,
 ;             +8 volume, +9 tempo, +10 flags
 ;             (bit0 playing, bit1 loop, bit2 tie,
-;             bit3 noise, bit4 error),
+;             bit3 noise, bit4 error, bit5 buffered
+;             in the driver readback buffer),
 ;             +11 loop start ptr, +13 tie period,
 ;             +15 reserved
+;   past the code image, still inside the named
+;   pool area (12 blocks): 3 x 256-byte per-channel
+;   MML readback buffers, written by play before
+;   any readback (not part of the file image).
 ;
 ; Interface entry (called at base + 32):
 ;   A = function
@@ -95,10 +105,24 @@
 ;                -> A = resulting mode; carry set
 ;                when CTC was requested (1) but is
 ;                absent (mode stays polling)
+;   6 getmml  B = channel, C = destination
+;                capacity incl. NUL (0 = 256),
+;                HL = destination -> A = 0,
+;                HL = chars copied, DE = playback
+;                offset in chars (0FFFFh in the
+;                long-string pointer form). The
+;                buffer is retained after stop /
+;                end of tune until the next play
+;                on the channel. Carry + A = 7
+;                when truncated (destination
+;                still NUL-terminated), 8 when no
+;                MML was ever set on the channel
 ;   Errors: carry set, A = code: 1 no MMLDRV
 ;   resident (library side), 2 bad argument,
 ;   3 no CTC, 4 busy, 5 unknown function,
-;   6 MML parse error (status flag bit4). Success A = 0
+;   6 MML parse error (status flag bit4),
+;   7 readback truncated, 8 no MML set on the
+;   channel. Success A = 0
 ;   (query / status / setmode excepted). The entry
 ;   preserves IX/IY and destroys AF/BC/DE/HL
 ;   except for the documented returns. Play, stop
@@ -114,12 +138,16 @@
 ;   mml_tick
 ;   mml_status  B = channel -> A/HL as function 4
 ;   mml_setmode B = mode -> A = resulting mode
+;   mml_getmml  B = channel, C = capacity (0 = 256),
+;               HL = destination -> HL/DE as fn 6
 
 MML_IFACE_OFF   equ     32
 MML_POLL        equ     0
 MML_CTC         equ     1
 MML_AUTO        equ     2
 MML_LOOP        equ     1
+MML_BUFSIZE     equ     256             ; per-channel buffer
+                                        ; (255 chars + NUL)
 
 mml_name:
         db      "MMLDRV    "            ; 10 bytes
@@ -176,6 +204,9 @@ mml_status:
         jr      mml_call
 mml_setmode:
         ld      a, 5
+        jr      mml_call
+mml_getmml:
+        ld      a, 6
         jr      mml_call
 
 mml_fn:         db      0

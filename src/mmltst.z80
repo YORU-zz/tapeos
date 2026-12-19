@@ -23,7 +23,14 @@
 ;      advance under interrupt with EI and no
 ;      manual ticks, then release to polling
 ;      (flag 2 = polling fallback, no CTC found)
+;   +13 readback: play copies the MML into the
+;      driver buffer (source trashed afterwards,
+;      tune still completes), fn 6 returns it
+;      after the end with length + offset,
+;      truncation and never-set / bad-argument
+;      errors, long-string pointer form
 ; +12 holds the auto-selected mode (0 poll, 1 CTC).
+; +21 readback length, +22 offset low (group +13).
 ; Without MMLDRV resident every group fails cleanly
 ; (defined failure, no hang).
 ;
@@ -57,6 +64,11 @@ start:
         jr      c, finish
         ld      a, 1
         ld      (STATUS + 6), a
+        call    t_readback
+        jr      c, g7f
+        ld      a, 1
+        ld      (STATUS + 13), a
+g7f:
         call    t_note
         jr      c, g2f
         ld      a, 1
@@ -92,6 +104,11 @@ fin_lp:
 fin_next:
         inc     hl
         djnz    fin_lp
+        ld      a, (STATUS + 13)
+        or      a
+        jr      nz, fin_counted
+        inc     c
+fin_counted:
         ld      a, c
         ld      (STATUS + 5), a
         or      a
@@ -126,7 +143,7 @@ stop_all:
 t_query:
         call    mml_query
         ret     c
-        cp      1                       ; version
+        cp      2                       ; version
         jp      nz, t_fail
         ld      b, MML_POLL
         call    mml_setmode
@@ -137,6 +154,143 @@ t_query:
         or      a
         ret
 t_fail:
+        scf
+        ret
+
+; t_readback: group +13 (runs before the other
+; groups touch channel 2, for the never-set check).
+t_readback:
+        ld      b, 2                    ; never set
+        ld      c, 64
+        ld      hl, t_dst
+        call    mml_getmml
+        jp      nc, t_fail
+        cp      8
+        jp      nz, t_fail
+        ; play from a mutable source, then trash it:
+        ; the driver buffer must carry the tune
+        ld      b, 1
+        ld      c, 0
+        ld      hl, t_src
+        call    mml_play
+        ret     c
+        ld      hl, t_src
+        ld      b, 28
+t_trash_lp:
+        ld      (hl), 'Z'
+        inc     hl
+        djnz    t_trash_lp
+        ld      b, 112
+        call    tick_n                  ; sequence ends
+        call    mml_query
+        ld      a, c
+        or      a
+        jp      nz, t_fail
+        ; read back after the end of the tune
+        ld      b, 1
+        ld      c, 64
+        ld      hl, t_dst
+        call    mml_getmml
+        ret     c
+        ld      a, l
+        ld      (STATUS + 21), a
+        cp      28                      ; length
+        jp      nz, t_fail
+        ld      a, e
+        ld      (STATUS + 22), a
+        cp      28                      ; offset at end
+        jp      nz, t_fail
+        ld      a, d
+        or      a
+        jp      nz, t_fail
+        ld      hl, t_dst
+        ld      de, mml_seq
+        call    t_cmp
+        ret     c
+        ; truncation: capacity 8 incl. NUL
+        ld      b, 1
+        ld      c, 8
+        ld      hl, t_dst
+        call    mml_getmml
+        jp      nc, t_fail
+        cp      7
+        jp      nz, t_fail
+        ld      a, l
+        cp      7
+        jp      nz, t_fail
+        ld      a, (t_dst + 7)
+        or      a
+        jp      nz, t_fail
+        ; bad channel / bad destination
+        ld      b, 3
+        ld      c, 64
+        ld      hl, t_dst
+        call    mml_getmml
+        jp      nc, t_fail
+        cp      2
+        jp      nz, t_fail
+        ld      b, 1
+        ld      c, 64
+        ld      hl, 0
+        call    mml_getmml
+        jp      nc, t_fail
+        cp      2
+        jp      nz, t_fail
+        ; long string (> 255): pointer form, readback
+        ; truncates at capacity and offset is 0FFFFh
+        ld      hl, t_long
+        ld      b, 0                   ; 256 rests
+t_long_lp:
+        ld      (hl), 'R'
+        inc     hl
+        djnz    t_long_lp
+        ld      (hl), 'R'
+        inc     hl
+        ld      (hl), 'R'
+        inc     hl
+        ld      (hl), 0                 ; 258 chars
+        ld      b, 0
+        ld      c, 0
+        ld      hl, t_long
+        call    mml_play
+        ret     c
+        ld      b, 0
+        call    mml_status              ; flags
+        and     020h                    ; buffered bit clear
+        jp      nz, t_fail
+        ld      b, 0
+        call    mml_stop
+        ld      b, 0
+        ld      c, 0                    ; capacity 256
+        ld      hl, t_dst
+        call    mml_getmml
+        jp      nc, t_fail               ; truncated
+        cp      7
+        jp      nz, t_fail
+        ld      a, l
+        cp      255
+        jp      nz, t_fail
+        ld      a, d
+        cp      0ffh
+        jp      nz, t_fail
+        ld      a, e
+        cp      0ffh
+        jp      nz, t_fail
+        or      a
+        ret
+
+; t_cmp: HL / DE NUL-terminated strings equal?
+; Carry set when different.
+t_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, t_cmp_bad
+        or      a
+        ret     z
+        inc     hl
+        inc     de
+        jr      t_cmp
+t_cmp_bad:
         scf
         ret
 
@@ -361,3 +515,9 @@ mml_seq:        db      "T120 L8 O4 V12 C C. R8 C4&C4", 0
 mml_fast:       db      "T240 L16 O5 V10 C", 0
 mml_fast4:      db      "T240 L16 O5 V10 C C C C", 0
 mml_bad:        db      "T120 L4 O4 C Z", 0
+t_src:          db      "T120 L8 O4 V12 C C. R8 C4&C4", 0
+; Readback scratch buffers past the loaded image
+; (BSS: written before read, not in the file).
+t_bss:
+t_dst           equ     t_bss
+t_long          equ     t_bss + 260

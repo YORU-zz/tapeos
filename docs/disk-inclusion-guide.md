@@ -172,7 +172,7 @@ tools-disk.md の既知の問題を参照）。
 | HOOKSV / HOOKTST | HOOKSV（0x4000 インストーラ、常駐体は MM プール）/ HOOKTST（0x4000） | HOOKSV は単体で完結（要 `n i`）。HOOKTST は HOOKSV 導入後に実行する。fd.d88 に収録（2026-12-17 に uni3.d88 から移動） |
 | JCON / JCONTST | JCON（0x4000 インストーラ、常駐体は MM プール）/ JCONTST（0x4000） | JCON は HOOKSV 必須（無いと導入拒否）。フォント／辞書は共有 EMM 割当て MDVFONT／.KJDICT の再利用のみでファイル読み込み未実装のため、SKK 変換と実グリフには MDV／KSCED 系ディスクで先に割当てを作る必要がある。IME 併用時は HOOKSV→JCON→IME→JCON 再導入の順（IME は uni3.d88 にも収録。.KJDICT／.MISAKI8 は未収録）。JCONTST は容量都合で 2026-12-17 に uni3.d88 から fd.d88 へ移動 |
 | HDDRV / HDDTST | HDDRV（0x4000 インストーラ、常駐体は MM プール）/ HDDTST（0x4000） | HDDRV は単体で完結（要 `n i`）。SASI HDD デバイス（xmil コア、`XMIL_HDD_IMAGE`）が無い環境では `NO HDD`。HDDTST は HDDRV 導入後、FS1 ver.1 整形済みイメージ接続時に実行する（末尾3ブロック破壊）。fd.d88 に収録（2026-12-17 に uni3.d88 から移動） |
-| MMLDRV / MMLTST | MMLDRV（0x4000 インストーラ、常駐体は MM プール8ブロック）/ MMLTST（0x4000） | MMLDRV は単体で完結（要 `n i`）。導入時に駆動モードを自動選択し、CTC（turbo系）が応答すれば割込み駆動、無ければポーリング駆動になる。MMLTST は MMLDRV 導入後に実行する。MMLDRV は fd.d88／uni3.d88、MMLTST は fd.d88 に収録（MMLDRV の fd.d88 収録は 2026-12-19、VSHOOT の BGM を1枚で完結させるため。MON が cc2.d88 へ移動） |
+| MMLDRV / MMLTST | MMLDRV（0x4000 インストーラ、常駐体は MM プール12ブロック（読み戻しバッファ含む））/ MMLTST（0x4000） | MMLDRV は単体で完結（要 `n i`）。導入時に駆動モードを自動選択し、CTC（turbo系）が応答すれば割込み駆動、無ければポーリング駆動になる。MMLTST は MMLDRV 導入後に実行する。MMLDRV は fd.d88／uni3.d88、MMLTST は fd.d88 に収録（MMLDRV の fd.d88 収録は 2026-12-19、VSHOOT の BGM を1枚で完結させるため。MON が cc2.d88 へ移動） |
 | MATCH3 | MATCH3（0x4000） | 単体で完結。MMLDRV 常駐時のみ音楽（BGM＋効果音）、無ければ無音。PCG 定義可否で表示が切り替わる（素のX1は代替グリフ）。uni3.d88 に収録 |
 
 ## 容量の目安

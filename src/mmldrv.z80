@@ -30,7 +30,8 @@
 ; Assemble from the tapeos/ directory.
 
 IOCS_BASE       equ     0e400h
-INST_BLOCKS     equ     8               ; resident body blocks
+INST_BLOCKS     equ     12              ; resident body blocks
+                                        ; (code + 3x256 MML buffers)
 
         org     04000h
         jp      md_main
@@ -296,6 +297,18 @@ inst_patches:
         dw      mp87 + 1 - inst_body
         dw      mp88 + 1 - inst_body
         dw      mp89 + 1 - inst_body
+        dw      mp90 + 1 - inst_body
+        dw      mp91 + 1 - inst_body
+        dw      mp92 + 1 - inst_body
+        dw      mp93 + 1 - inst_body
+        dw      mp94 + 1 - inst_body
+        dw      mp95 + 1 - inst_body
+        dw      mp96 + 1 - inst_body
+        dw      mp97 + 1 - inst_body
+        dw      mp98 + 1 - inst_body
+        dw      mp99 + 1 - inst_body
+        dw      mp100 + 1 - inst_body
+        dw      mp101 + 1 - inst_body
         dw      0
 
 inst_name:      db      "MMLDRV    "
@@ -312,7 +325,7 @@ inst_magic:     db      "MML"
 ; ---------------------------------------------------------------
 inst_body:
 mm_body:
-        db      "MML", 1                ; magic + version
+        db      "MML", 2                ; magic + version
         db      0                       ; +4 mode
         db      0                       ; +5 playing mask
         db      0                       ; +6 CTC presence
@@ -367,6 +380,8 @@ mp70:   jp      z, mm_fn_tick
 mp68:   jp      z, mm_fn_status
         cp      5
 mp69:   jp      z, mm_fn_setmode
+        cp      6
+mp90:   jp      z, mm_fn_getmml
         ld      a, 5
         jr      mm_err
 mm_ok:
@@ -387,7 +402,7 @@ mm_ret:
         ret
 
 mm_fn_query:
-        ld      a, 1                    ; version
+        ld      a, 2                    ; version
         ld      b, (ix + 4)
         ld      c, (ix + 5)
         ld      d, (ix + 6)
@@ -458,16 +473,16 @@ mm_mute:
 mm_fn_play:
         ld      a, b
         cp      3
-        jr      nc, mm_bad
+mp98:   jp      nc, mm_bad
         ld      a, c
         and     0feh
-        jr      nz, mm_bad
+mp99:   jp      nz, mm_bad
         ld      a, h
         or      l
-        jr      z, mm_bad
+mp100:  jp      z, mm_bad
         ld      a, (ix + 7)
         or      a
-        jr      nz, mm_busy
+mp101:  jp      nz, mm_busy
         ld      (ix + 7), 1
         ld      (ix + 13), b
         push    bc
@@ -475,6 +490,51 @@ mm_fn_play:
 mp3:    call    mm_chan_ptr
         pop     hl
         pop     bc
+        ; Readback buffer (2026-12-19): copy the MML
+        ; into the per-channel driver buffer when it
+        ; fits (<= 255 chars + NUL), so the caller
+        ; need not keep the string alive and fn 6
+        ; can return it. Longer strings keep the
+        ; legacy caller-pointer form (flags bit5
+        ; clear; the caller must keep them valid).
+        ld      (ix + 21), 0            ; buffered flag
+        push    bc
+        push    hl
+        ld      bc, 0                   ; length scan
+mm_play_scan:
+        ld      a, (hl)
+        or      a
+        jr      z, mm_play_len
+        inc     hl
+        inc     bc
+        ld      a, b
+        or      a
+        jr      z, mm_play_scan         ; length <= 255
+        pop     hl                      ; too long: pointer
+        pop     bc                      ; form, hl = string
+        jr      mm_play_ptr
+mm_play_len:
+        inc     bc                      ; include the NUL
+        pop     hl                      ; hl = string
+        push    bc
+        push    hl
+        push    ix
+        pop     hl
+        ld      de, mm_buffers - mm_body
+        add     hl, de
+        ld      a, (ix + 13)            ; channel
+        ld      d, a
+        ld      e, 0                    ; channel * 256
+        add     hl, de
+        ex      de, hl                  ; de = buffer
+        pop     hl                      ; hl = string
+        pop     bc                      ; bc = length + 1
+        push    de
+        ldir
+        pop     hl                      ; hl = buffer
+        pop     bc
+        ld      (ix + 21), 020h         ; buffered
+mm_play_ptr:
         ld      (iy + 0), l
         ld      (iy + 1), h
         ld      (iy + 11), l
@@ -491,6 +551,7 @@ mp3:    call    mm_chan_ptr
         and     1
         add     a, a                    ; loop -> bit1
         or      1                       ; playing
+        or      (ix + 21)               ; buffered -> bit5
         ld      (iy + 10), a
         ld      (iy + 13), 0
         ld      (iy + 14), 0
@@ -556,6 +617,99 @@ mp12:   call    mm_chan_ptr
         ld      l, (iy + 2)
         ld      h, (iy + 3)
 mp54:   jp      mm_ret
+
+; mm_fn_getmml: read back the channel's MML
+; (the write/read symmetry pair of play).
+; B = channel, C = destination capacity incl. NUL
+; (0 = 256), HL = destination buffer.
+; -> A = 0, HL = chars copied, DE = playback
+; offset in chars (0FFFFh in pointer form);
+; carry + A = 7 when truncated (destination still
+; NUL-terminated), 8 when no MML was ever set on
+; the channel, 2 bad argument, 4 busy. The buffer
+; is retained after stop / end of tune until the
+; next play on the channel.
+mm_fn_getmml:
+        ld      a, b
+        cp      3
+mp91:   jp      nc, mm_bad
+        ld      a, h
+        or      l
+mp92:   jp      z, mm_bad
+        ld      a, (ix + 7)
+        or      a
+mp93:   jp      nz, mm_busy
+        ld      (ix + 7), 1
+        push    bc
+        push    hl
+mp94:   call    mm_chan_ptr
+        pop     hl
+        pop     bc
+        ld      e, (iy + 11)
+        ld      d, (iy + 12)             ; de = MML start
+        ld      a, d
+        or      e
+        jr      nz, mm_get_have
+        ld      (ix + 7), 0
+        ld      a, 8
+mp95:   jp      mm_err
+mm_get_have:
+        ; offset = current - start (buffered only)
+        push    bc
+        push    hl
+        push    de
+        ld      a, (iy + 10)
+        and     020h
+        jr      z, mm_get_ptroff
+        ld      l, (iy + 0)
+        ld      h, (iy + 1)
+        or      a
+        sbc     hl, de
+        ex      de, hl                  ; de = offset
+        jr      mm_get_off
+mm_get_ptroff:
+        ld      de, 0ffffh
+mm_get_off:
+        ld      (ix + 22), e
+        ld      (ix + 23), d
+        pop     de                      ; de = MML start
+        pop     hl                      ; hl = destination
+        pop     bc                      ; c = capacity
+        ld      a, c
+        dec     a                       ; max chars (0 -> 255)
+        ld      c, a
+        ld      b, 0                    ; chars copied
+mm_get_lp:
+        ld      a, (de)
+        or      a
+        jr      z, mm_get_done
+        ld      a, b
+        cp      c
+        jr      z, mm_get_trunc         ; capacity full
+        ld      a, (de)
+        ld      (hl), a
+        inc     de
+        inc     hl
+        inc     b
+        jr      mm_get_lp
+mm_get_done:
+        ld      (hl), 0
+        ld      (ix + 7), 0
+        ld      l, b
+        ld      h, 0                    ; hl = chars copied
+        ld      e, (ix + 22)
+        ld      d, (ix + 23)             ; de = offset
+        xor     a
+mp96:   jp      mm_ret
+mm_get_trunc:
+        ld      (hl), 0
+        ld      (ix + 7), 0
+        ld      l, b
+        ld      h, 0
+        ld      e, (ix + 22)
+        ld      d, (ix + 23)
+        ld      a, 7
+mp97:   jp      mm_err
 
 mm_fn_tick:
 mp13:   call    mm_tick_core
@@ -1370,3 +1524,9 @@ mp48:   call    mm_tick_core
         ei
         reti
 inst_body_end:
+; Per-channel MML readback buffers (3 x 256 bytes)
+; live in the pool area past the copied body image:
+; they are written by play before any readback, so
+; the file image need not carry them. INST_BLOCKS
+; covers code + buffers.
+mm_buffers      equ     inst_body_end
