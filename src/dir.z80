@@ -7,11 +7,14 @@
 ; DIR is the scriptable form.
 ;
 ; Run: R DIR, then G 4000. Interactive form asks for the
-; drive (0 = FD, 1 = RAMDISK; empty = FD), then lists.
+; drive (0 = FD, 1 = RD0, 2 = RD1; empty = FD) and
+; whether to page (PAGE (Y/N)?, empty = N), then lists.
 ;
 ; Argument form (roadmap 82 argument service):
-; G 4000 [-v] [0|1] [PATTERN]. A leading 0/1 argument is
-; the drive (default FD); an optional pattern filters by
+; G 4000 [-v] [-p] [0|1|2] [PATTERN]. The -v/--verbose
+; and -p/--page options may lead in either order. A
+; leading 0/1/2 argument is the drive (default FD); an
+; optional pattern filters by
 ; name ('*' = any run, '?' = any single character,
 ; matched against the 10-character space-padded name,
 ; case-insensitive).  On FS1 ver.1 the pattern may
@@ -34,7 +37,21 @@
 ; banner unless -v / --verbose leads, and -V /
 ; --version as the first argument prints the banner
 ; only (veropt.inc). Errors are always reported. With
-; no arguments DIR is interactive (banner + DRIVE?).
+; no arguments DIR is interactive (banner + DRIVE? +
+; PAGE?).
+;
+; Paging (-p / --page, user request 2026-12-19; the
+; interactive PAGE? Y answer is the same switch): the
+; listing stops after every 23 entries with the MORE /
+; shell-F prompt "--MORE-- SPACE/ENTER/q " (SPACE =
+; next page of 23, ENTER = one more entry, q/Q/ESC =
+; stop the listing there, with no footer - the count
+; would be partial). A listing that ends exactly at a
+; page boundary does not prompt. Paging is opt-in
+; display behaviour: without -p the output is exactly
+; as before (data only, scriptable); with -p the
+; prompt joins the output and a key is waited for, so
+; -p is for the console, not for redirection or pipes.
 ; DIR never writes to the disk and never migrates a
 ; legacy medium: legacy and FS1 (including read-only
 ; mode 2) are all listed as they are.
@@ -55,6 +72,7 @@ IOCS_BASE       equ     0e400h
         ENDIF
 DIRBUF          equ     06800h
 IDXBUF          equ     06900h
+C_KEYIN         equ     IOCS_BASE + 3 * 1
 
         org     04000h
         jp      dir_main
@@ -75,7 +93,10 @@ dir_inter:
         call    C_PRTMSG
         call    ask_drive               ; -> (fs_drv)
         jp      c, dir_exit
+        call    ask_page                ; -> (da_page)
 dir_beg:
+        xor     a
+        ld      (dr_rows), a
         ; a drive descriptor on the pattern decides
         ; the drive; strip it, the rest is the pattern
         ; proper (cwd-relative on ver.1)
@@ -134,6 +155,8 @@ dr_ent:
         push    bc
         call    dr_match                ; pattern filter
         jr      c, dr_skip
+        call    dr_page                 ; -p: page stop?
+        jp      c, dr_quit              ; q: stop, no footer
         call    prt_entry
         ld      hl, (dr_count)
         inc     hl
@@ -209,6 +232,9 @@ dir_ioerr:
         call    C_PRTMSG
 dir_exit:
         ret
+dr_quit:
+        pop     bc                      ; dr_ent pushed it
+        ret
 
 ; ask_drive: as in DEL.
 ask_drive:
@@ -239,6 +265,79 @@ ad_rd:
 ad_rd1:
         ld      a, 2
         ld      (fs_drv), a
+        ret
+
+; ask_page: interactive counterpart of -p. Empty or
+; anything but Y/y means no paging (the old flow).
+ask_page:
+        xor     a
+        ld      (da_page), a
+        ld      hl, msg_pageq
+        call    C_PRTMSG
+        ld      hl, linebuf
+        ld      b, 4
+        call    C_GETLIN
+        ld      a, (linebuf)
+        cp      'Y'
+        jr      z, ap_yes
+        cp      'y'
+        ret     nz
+ap_yes:
+        ld      a, 1
+        ld      (da_page), a
+        ret
+
+; dr_page: called before printing a matched entry
+; (hl/bc preserved). Carry clear = print it; carry
+; set = the user quit at the page prompt. Without
+; -p this is a no-op. 23 entries per page, the MORE /
+; shell-F convention; ENTER lets one entry through
+; and prompts again before the next.
+dr_page:
+        ld      a, (da_page)
+        or      a
+        ret     z
+        ld      a, (dr_rows)
+        cp      23
+        jr      nc, drp_prompt          ; page full
+        inc     a
+        ld      (dr_rows), a
+        or      a                       ; carry clear
+        ret
+drp_prompt:
+        push    hl
+        push    bc
+        ld      hl, msg_more
+        call    C_PRTMSG
+drp_key:
+        call    C_KEYIN
+        cp      ' '
+        jr      z, drp_pg
+        cp      00dh
+        jr      z, drp_ln
+        cp      'q'
+        jr      z, drp_quit
+        cp      'Q'
+        jr      z, drp_quit
+        cp      01bh
+        jr      z, drp_quit
+        jr      drp_key
+drp_pg:
+        ld      a, 1                    ; this entry is row 1
+        ld      (dr_rows), a
+drp_ln:
+        ; ENTER: dr_rows stays 23, so the next matched
+        ; entry prompts again
+        call    C_CRLF
+        pop     bc
+        pop     hl
+        or      a                       ; carry clear: print
+        ret
+drp_quit:
+        call    C_CRLF
+        pop     bc
+        pop     hl
+        scf                             ; carry set: stop
         ret
 
 ; prt_entry: entry at (dr_entry): name (trimmed, padded
@@ -556,6 +655,8 @@ dv_ent:
         push    bc
         call    dr_match
         jr      c, dv_skip
+        call    dr_page                 ; -p: page stop?
+        jr      c, dv_quit              ; q: stop, no footer
         call    dv_prt_entry
         ld      hl, (dr_count)
         inc     hl
@@ -578,6 +679,9 @@ dv_footer:
         ld      hl, msg_files
         call    C_PRTMSG
         jp      dr_fprint
+dv_quit:
+        pop     bc                      ; dv_ent pushed it
+        ret
 
 ; dv_prt_entry: 32-byte entry at (dr_entry).
 dv_prt_entry:
@@ -720,15 +824,16 @@ da_start:
         xor     a
         ld      (da_idx), a
         ld      (da_verb), a
+        ld      (da_page), a
         ld      (fs_drv), a
         ld      (PATBUF), a
 da_optloop:
         ld      a, (da_idx)
         ld      hl, da_cnt
         cp      (hl)
-        jr      nc, da_done
+        jp      nc, da_done
         call    arg_nth
-        jr      c, da_done
+        jp      c, da_done
         ld      de, msg_verb_short
         call    vc_eq
         jr      z, da_verbset
@@ -736,10 +841,25 @@ da_optloop:
         call    arg_nth
         ld      de, msg_verb_long
         call    vc_eq
+        jr      z, da_verbset
+        ld      a, (da_idx)
+        call    arg_nth
+        ld      de, msg_page_short
+        call    vc_eq
+        jr      z, da_pageset
+        ld      a, (da_idx)
+        call    arg_nth
+        ld      de, msg_page_long
+        call    vc_eq
         jr      nz, da_drivechk
+da_pageset:
+        ld      a, 1
+        ld      (da_page), a
+        jr      da_optnext
 da_verbset:
         ld      a, 1
         ld      (da_verb), a
+da_optnext:
         ld      a, (da_idx)
         inc     a
         ld      (da_idx), a
@@ -752,6 +872,8 @@ da_drivechk:
         cp      '0'
         jr      z, da_maybedrv
         cp      '1'
+        jr      z, da_maybedrv
+        cp      '2'
         jr      nz, da_pattern
 da_maybedrv:
         push    af
@@ -873,6 +995,10 @@ drp_bad:
 
 msg_verb_short: db      "-v", 0
 msg_verb_long:  db      "--verbose", 0
+msg_page_short: db      "-p", 0
+msg_page_long:  db      "--page", 0
+msg_pageq:      db      "PAGE (Y/N)? ", 0
+msg_more:       db      "--MORE-- SPACE/ENTER/q ", 0
 msg_dot:        db      ".", 0
 msg_badpat:     db      "BAD PATTERN", 13, 10, 0
 msg_banner:
@@ -906,6 +1032,8 @@ dm_star_pi:     db      0
 dm_star_ni:     db      0
 da_on:          db      0
 da_verb:        db      0
+da_page:        db      0
+dr_rows:        db      0
 da_idx:         db      0
 da_cnt:         db      0
 PATBUF:         ds      64
