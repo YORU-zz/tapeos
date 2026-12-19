@@ -542,7 +542,7 @@ ri_g_keep:
         ld      a, h
         or      l
         jr      nz, ri_g_have
-        ld      hl, 256                 ; unconfigured: full
+        ld      hl, 128                 ; unconfigured: RD128 default (dd-mmap split)
 ri_g_have:
         ld      (ri_gcnt), hl
         ld      a, (RD_BACK)

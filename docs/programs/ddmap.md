@@ -146,14 +146,18 @@ DDMAP free SYS:NAME
 DDMAP seat claim|release
 DDMAP cleanup DEV:NAME
 DDMAP grmode store|display
+DDMAP rd
 DDMAP resize EM0:|EM1: PAGES
 DDMAP compact
 ```
 
 - `init` は MM0:／EM0:／GR0: を初期化します（既存ファイルは
   消えます）。`init em1` は初期化後に EM1: を追加します。
-  RAMDISK 裏付けがメインメモリプール／GRAM 合成のときは
-  台帳競合のため拒否します（後続項目）。
+  RD 裏付けは `.RD0`／`.RD1`（種別5）で台帳化します
+  （EMM=EM0:目次＋cap、MM=チェーン刻み、GRAM=RD128＋
+  ストア64分割・メタ128、128超合成は拒否）。
+- `rd` は再構成後の台帳合わせ（未ピンは自動スワップ、
+  ピン／常駐／ゾンビ／参照中は拒否）。
 - `put` の SRC は FD0:／RD0: のパス形式か裸の名前です。
   NAME は 10 文字まで、階層はありません。`replace` は
   新実体を確保してから旧実体を解放／ゾンビ化し、世代を
@@ -294,11 +298,9 @@ get／put の対象になり、peek／poke で上書き
   スーパーブロック +27 にシフト（現行 8＝256B）として
   記録され、将来変更可能な形になっています。現行実装は
   シフト 8 のみ対応で、異なる記録値は拒否します。
-- RAMDISK 裏付けの台帳化（X1+GRAM 既定配分 RD128＋
-  ストア空き 64、RD 再構成時の自動スワップ／拒否）は
-  カーネル側の後続項目です。現行はプール／GRAM 裏付けを
-  init で拒否し、EMM 裏付けの予約占有表示と cap 算入のみ
-  対応します。
+- RD 予約サイズ欄は16ビット（真値は `RDRESV`）。RD 内は
+  SG0: 目次に混ぜません。分割時ストア実空き62、`I G`
+  既定128、RD GRAM 裏付け中は `grmode display` 拒否。
 - GRAM 表示系の開始時自動退避は消費者側（JCON 等）へ
   未結線で、`grmode` の明示操作が現行形です。
 - 展示組み込みは専用盤 `ddmap.d88` と `tools.d88`

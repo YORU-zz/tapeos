@@ -109,7 +109,7 @@ SIZE build/fs2mod.bin 3968
 SIZE build/fs2utl.bin 3968
 SIZE build/fsutil.bin 10240
 SIZE build/pathrun.bin 4096
-SIZE build/ddmap.bin 13824
+SIZE build/ddmap.bin 14336
 SIZE build/cfddovl.bin 2048
 SIZE build/ddtst.bin 10240
 SIZE build/fsmven.bin 1632
@@ -179,7 +179,7 @@ HASH f6527f5a79c6d38b0c5a331f78bdc225677a797bcadb5cff8723aae6f577552c build/syst
 HASH 1f3256ddf6b369a85ad2f539b0cbfa7a96953d536866a78884452d054f08db63 build/width.bin
 SIZE build/init.bin 1226 1226
 HASH b793a2e5dc1871b33e6b2fb02a1384b984f8db862d0300c6b129e91eb5b4087e build/init.bin
-HASH 6f59b568a8dabc70dd92869b13c0f43de177bbb92dbceceaa0cb99d29910da2f build/resctl.bin
+HASH e87d2661855b9fcfb62a3bbd0da076b5e6cf3b4bb78aded2ed1cc7f093769e4f build/resctl.bin
 HASH 0c5be41c96150336e996b263377c043fde6122c3f1f75b52095e2ebdb8a05b33 build/gwdrv.bin
 HASH c3fd4201c59aa0731501823d80d72199fce13cc985b5def8c214dfb7422056d7 build/gwtst.bin
 HASH 0b602cf214faab33526a4a95690a6adafec8bfd198b0072dc27c8ca1fa30012b build/gramsv.bin
@@ -194,7 +194,7 @@ HASH 3e318c41b03d0abbc240be931ea4c4aa073b22ae43b9764c0a9ed1cf6098f7e9 build/fsmv
 HASH bcf1e91f9d841dfa30004a5a4547752bd54a4a8bcfa27ef8f9e9fa08d6953455 build/fsmtst.bin
 HASH 97bf8c2a12ab25e579f43e0cd65ba08682a6369b3a0bb0c2e94c0a98d9766bd2 build/fsmprf.bin
 HASH 8180c2be2ab2a9168c7dd61ee9a0bdf2de4e381d3765034b780283a417786924 build/pathrun.bin
-HASH b4e79cd564a49f0895a7d21b19e9eac5635c372ccc1e63d5a3e2a82420c57018 build/ddmap.bin
+HASH 1778aad4b56f23d34e6bc504b63becb30f6162e537ccd619900d0b636c9f5e72 build/ddmap.bin
 HASH f2c3af07917750c5cd93ea9f647c9b0119417b086a4aad942de9fa45bfda3469 build/cfddovl.bin
 HASH 1fc3cdeae0ecbd5cdca5b25bb8df5f7328c3fa10f0fd815f3dd382f9ffd260c9 build/ddtst.bin
 HASH b4ebe0729b9f6d0f8543a796138433411028e1e5834424a780bea30dbf5cc619 build/ddhello.tosr

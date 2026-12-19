@@ -845,7 +845,9 @@ ri_mmset:
 ; destroy the live RAMDISK chain): go through EMM first.
 ; A pool extent named "G" is no longer addressable here
 ; (the same limitation as "M"). No count keeps the
-; current size, or 256 blocks when unconfigured.
+; current size, or 128 blocks when unconfigured
+; (the RD128 + store64 dd-mmap split default; an
+; explicit count up to 256 keeps the composite).
 ; ---------------------------------------------------------------
 ri_g_tok:
         push    hl
@@ -875,7 +877,7 @@ ri_g_keep:
         ld      a, h
         or      l
         jr      nz, ri_g_have
-        ld      hl, 256                 ; unconfigured: full
+        ld      hl, 128                 ; unconfigured: RD128 default (dd-mmap split)
 ri_g_have:
         ld      (ri_gcnt), hl
         ld      a, (rd_back)

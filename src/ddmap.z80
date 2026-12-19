@@ -45,6 +45,17 @@
 ;        0x4000 (the novel's MSB distinction, extended).
 ;        cap counts every segment plus the RAMDISK
 ;        backing reservation (SG + RD = total RAM).
+;        RD backing is a ledger reservation (.RD0 /
+;        .RD1, kind 5): EMM form rides in the EM0:
+;        directory (no bitmap bits; cap adds it),
+;        MM-chain form marks its chain blocks in
+;        MM0:, GRAM form marks GR0: blocks 0..127
+;        with the store split RD128 + store64 (meta
+;        at 128; the I G default is 128 blocks).
+;        "rd" reconciles the ledger after an RD
+;        reconfiguration: unpinned normal MM0: files
+;        in the way swap out, pin / resident /
+;        zombie / referenced files refuse it.
 ;   SYS: execution allocation, initial size zero;
 ;        taken contiguous from the high zone of MM0:,
 ;        pinned, freed when the child returns.
@@ -87,6 +98,9 @@ C_SHLSVC        equ     IOCS_BASE + 3 * 33
 CUR_DRV         equ     0e904h
 RD_BLOCKS       equ     0e902h
 RD_BACK         equ     0e91dh
+RD_MMSTART      equ     0e91eh
+RD_UNIT         equ     0e4c0h
+RD_SHADOW       equ     0e4c1h
 GRAMST          equ     0e6f0h
 K_NAMEBUF       equ     0e358h
 K_FWLEN         equ     0e909h
@@ -110,13 +124,13 @@ STAGE           equ     08000h
 ; are extracted at once), so it shares DIRBUF/STAGE.
 SVCTAB          equ     08000h
 ; devices: 0 MM0:, 1 EM0:, 2 GR0:, 3 EM1:
-; meta caches (outside the image, below STAGE;
-; DIRBUF moved to STAGE so the image may grow to
-; the cache base 0x7600)
-dd_mmmeta       equ     07600h          ; 512B
-dd_emmeta       equ     07800h          ; 1024B
-dd_grmeta       equ     07c00h          ; 512B
-dd_em1meta      equ     07e00h          ; 512B
+; meta caches (outside the image; image <7800,
+; caches 7800-82FF with STAGE/DIRBUF at 8000
+; between GR and EM1)
+dd_mmmeta       equ     07800h          ; 512B
+dd_emmeta       equ     07a00h          ; 1024B
+dd_grmeta       equ     07e00h          ; 512B
+dd_em1meta      equ     08100h          ; 512B
 ; entry offsets (20B)
 E_NAME          equ     0
 E_START         equ     10
@@ -253,6 +267,8 @@ dd_cmdtab:
         dw      dd_do_pool
         db      "CLEANUP", 0
         dw      dd_do_cleanup
+        db      "RD", 0, 0, 0, 0, 0, 0
+        dw      dd_do_rd
         db      0
 dd_version:
         ld      hl, msg_banner
@@ -382,6 +398,18 @@ dd_dev_metablk:
         ld      a, (hl)
         ret
 dd_metablks:    db      2, 4, 2, 2
+; dd_meta_off: (dd_dev) -> a = meta base block.
+; GR0: meta sits at block 0, or 128 in the RD128 +
+; store64 split (MM super +28); other devices at 0.
+dd_meta_off:
+        ld      a, (dd_dev)
+        cp      2
+        jr      nz, dd_moff_zero
+        ld      a, (dd_mmmeta + 28)
+        ret
+dd_moff_zero:
+        xor     a
+        ret
 ; dd_dev_diroff: a = dev -> hl = dir offset in cache
 dd_dev_diroff:
         add     a, a
@@ -666,16 +694,17 @@ dd_load_gr:
         ld      a, (GRAMST)
         cp      'D'
         jr      nz, dd_load_gr_off
-        xor     a
-        ld      (dd_blk), a
-        ld      (dd_blk + 1), a
         ld      a, 2
         ld      (dd_dev), a
+        call    dd_meta_off
+        ld      (dd_blk), a
+        xor     a
+        ld      (dd_blk + 1), a
         ld      hl, dd_grmeta
         ld      (dd_buf), hl
         call    dd_blk_rd
-        ld      a, 1
-        ld      (dd_blk), a
+        ld      hl, dd_blk
+        inc     (hl)
         ld      hl, dd_grmeta + 256
         ld      (dd_buf), hl
         call    dd_blk_rd
@@ -788,19 +817,28 @@ dd_flush:
 dd_flush_dev:
         call    dd_dev_metablk
         ld      b, a
-        xor     a
+        call    dd_meta_off             ; a = meta base blk
+        ld      (dd_moff), a
+        add     a, b
+        ld      b, a                    ; limit = off + blocks
+        ld      a, (dd_moff)
         ld      (dd_blk), a
+        xor     a
         ld      (dd_blk + 1), a
 dd_flush_lp:
         ld      a, (dd_blk)
         cp      b
         jr      nc, dd_flush_done
         push    bc
-        ld      a, (dd_dev)
-        call    dd_meta_base
         ld      a, (dd_blk)
+        ld      hl, dd_moff
+        sub     (hl)
         ld      d, a
         ld      e, 0
+        push    de
+        ld      a, (dd_dev)
+        call    dd_meta_base
+        pop     de
         add     hl, de
         ld      (dd_buf), hl
         call    dd_blk_wr
@@ -1621,9 +1659,14 @@ dd_do_init:
         jp      nz, dd_usage
         jp      dd_init_em1
 dd_init_all:
+        ; GRAM backing joins the ledger only in the
+        ; RD128 + store64 split; a larger composite
+        ; (segment B form) refuses definedly.
         ld      a, (RD_BACK)
-        or      a
-        jr      z, dd_init_go
+        cp      2
+        jr      nz, dd_init_go
+        call    dd_rd_le128
+        jr      nc, dd_init_go
         ld      hl, msg_backing
         jp      dd_fail
 dd_init_go:
@@ -1770,6 +1813,11 @@ dd_init_gr:
         or      16                      ; store mode
         ld      (dd_mmmeta + 5), a
 dd_init_flush:
+        call    dd_rd_ledger            ; .RD0/.RD1 entries
+        jr      nc, dd_init_flush2
+        ld      hl, msg_pinned
+        jp      dd_fail
+dd_init_flush2:
         call    dd_flush_all
         ld      hl, msg_init
         call    dd_verbmsg
@@ -2007,7 +2055,19 @@ dd_gr_cells_ok:
         or      a
         jr      z, dd_gr_take
         cp      'D'
+        jr      z, dd_gr_ours
+        cp      'R'
         jr      nz, dd_gr_busy
+        ; RD composite plane: adopt as a sub-allocation
+        ; when it fits the RD128 + store64 split.  The
+        ; kernel RD path does not consult the owner.
+        ld      a, (RD_BACK)
+        cp      2
+        jr      nz, dd_gr_busy
+        call    dd_rd_le128
+        jr      c, dd_gr_busy
+        jr      dd_gr_take
+dd_gr_ours:
         ld      a, 1
         ld      (GRAMST + 1), a
         jr      dd_gr_hide
@@ -2056,14 +2116,30 @@ dd_gr_format:
         ld      (dd_grmeta + 27), a
         ld      a, 2
         ld      (dd_dev), a
+        ; RD128 + store64 split when the RD rides on
+        ; GRAM: meta moves to block 128, .RD0 marks
+        ; 0..rd-1 (dd_rd_ledger makes the entry).
+        xor     a
+        ld      (dd_mmmeta + 28), a
+        ld      a, (RD_BACK)
+        cp      2
+        jr      nz, dd_grf_meta
+        ld      a, 128
+        ld      (dd_mmmeta + 28), a
         ld      hl, 0
+        ld      de, (RD_BLOCKS)
+        ld      a, 1
+        call    dd_mark_run
+dd_grf_meta:
+        ld      a, (dd_mmmeta + 28)
+        ld      l, a
+        ld      h, 0
+        ld      (dd_start), hl
         ld      de, 2
         ld      a, 1
         call    dd_mark_run
         ld      hl, name_meta
         call    dd_set_name
-        ld      hl, 0
-        ld      (dd_start), hl
         ld      hl, 512
         ld      (dd_size), hl
         ld      a, 1 + 16
@@ -2145,7 +2221,7 @@ dd_dir_sg_tot:
         call    dd_print_dec0
         ld      hl, msg_free
         call    C_PRTMSG
-        call    dd_rd_reserve
+        call    dd_rd_total
         ld      a, h
         or      l
         jr      z, dd_dir_cap
@@ -2201,17 +2277,42 @@ dd_sgf_next:
         jr      c, dd_sgf_lp
         ld      hl, (dd_val2)
         ret
-; dd_rd_reserve: hl = RAMDISK backing blocks held
-; outside SG0: (EMM backing only; MM/GRAM backing
-; refuses init in this form)
+; dd_rd_reserve: hl = EMM-form RD blocks held
+; outside the segment bitmaps (cap accounting;
+; MM/GRAM forms are already in used counts).
+; dd_rd_total: hl = all RD blocks (dir display).
 dd_rd_reserve:
+        xor     a
+        jr      dd_rdr_go
+dd_rd_total:
+        ld      a, 1
+dd_rdr_go:
+        ld      (dd_rd_bk), a           ; 0 EMM only
+        ld      hl, 0
+        ld      (dd_rd_cnt), hl
         ld      a, (RD_BACK)
         or      a
-        jr      nz, dd_rdr_zero
+        jr      z, dd_rdr_add1
+        ld      a, (dd_rd_bk)
+        or      a
+        jr      z, dd_rdr_shadow
+dd_rdr_add1:
         ld      hl, (RD_BLOCKS)
-        ret
-dd_rdr_zero:
-        ld      hl, 0
+        ld      (dd_rd_cnt), hl
+dd_rdr_shadow:
+        ld      a, (RD_SHADOW + 4)
+        or      a
+        jr      z, dd_rdr_add2
+        ld      a, (dd_rd_bk)
+        or      a
+        jr      z, dd_rdr_done
+dd_rdr_add2:
+        ld      hl, (RD_SHADOW)
+        ld      de, (dd_rd_cnt)
+        add     hl, de
+        ld      (dd_rd_cnt), hl
+dd_rdr_done:
+        ld      hl, (dd_rd_cnt)
         ret
 ; dd_kind_breakdown: owner/kind block totals (-v)
 dd_kind_breakdown:
@@ -5150,6 +5251,374 @@ dd_seat_rel_flag:
         call    dd_verbmsg
         jp      dd_ok
 
+; ---- RD backing ledger (.RD0 / .RD1) ----
+; dd_do_rd: reconcile the ledger with the live RD
+; backing after a reconfiguration (I / RINIT).
+dd_do_rd:
+        call    dd_need_init
+        call    dd_rd_ledger
+        jr      c, dd_rd_fail
+        call    dd_flush_all
+        ld      hl, msg_done
+        call    dd_verbmsg
+        jp      dd_ok
+dd_rd_fail:
+        ld      hl, msg_pinned
+        jp      dd_fail
+; dd_rd_le128: carry set iff (RD_BLOCKS) > 128
+dd_rd_le128:
+        ld      hl, (RD_BLOCKS)
+        ld      a, h
+        or      a
+        jr      nz, dd_rd_big
+        ld      a, l
+        cp      129
+        ccf                     ; carry iff l > 128
+        ret
+dd_rd_big:
+        scf
+        ret
+; dd_rd_ledger: both units; carry = refused
+; (pin / resident / zombie / referenced conflict,
+; GRAM composite over the split, dir full).
+dd_rd_ledger:
+        xor     a
+        ld      (dd_rd_u), a
+dd_rdl_lp:
+        call    dd_rd_state
+        call    dd_rd_one
+        ret     c
+        ld      a, (dd_rd_u)
+        inc     a
+        ld      (dd_rd_u), a
+        cp      2
+        jr      c, dd_rdl_lp
+        or      a
+        ret
+; dd_rd_state: unit (dd_rd_u) -> (dd_rd_cnt),
+; (dd_rd_bk) from the active cells or the shadow
+dd_rd_state:
+        ld      a, (RD_UNIT)
+        ld      hl, dd_rd_u
+        cp      (hl)
+        jr      nz, dd_rds_shadow
+        ld      hl, (RD_BLOCKS)
+        ld      (dd_rd_cnt), hl
+        ld      a, (RD_BACK)
+        ld      (dd_rd_bk), a
+        ret
+dd_rds_shadow:
+        ld      hl, (RD_SHADOW)
+        ld      (dd_rd_cnt), hl
+        ld      a, (RD_SHADOW + 4)
+        ld      (dd_rd_bk), a
+        ret
+; dd_rd_setname: dd_name10 = ".RD0" / ".RD1"
+dd_rd_setname:
+        ld      hl, name_rd
+        call    dd_set_name
+        ld      a, (dd_rd_u)
+        add     a, '0'
+        ld      (dd_name10 + 3), a
+        ret
+; dd_rd_one: one unit.  Target segment by backing:
+; EMM -> EM0: dir (MM0: when no EMM), flag 64 (no
+; bitmap bits; cap adds the blocks); MM chain ->
+; MM0: bitmap marks on the chain blocks; GRAM ->
+; GR0: marks 0..cnt-1 in the RD128 split.
+dd_rd_one:
+        ld      hl, (dd_rd_cnt)
+        ld      a, h
+        or      l
+        jr      z, dd_rd_remove_all
+        ld      a, (dd_rd_bk)
+        or      a
+        jr      z, dd_rd_emm
+        cp      1
+        jr      z, dd_rd_mm
+        cp      2
+        jr      z, dd_rd_gram
+        scf
+        ret
+dd_rd_remove_all:
+        ld      a, 255
+        ld      (dd_rd_tgt), a
+        jp      dd_rd_stale
+dd_rd_emm:
+        ld      a, 1
+        call    dd_dev_present
+        jr      z, dd_rd_emm_mm
+        ld      a, 1
+        jr      dd_rd_emm_tgt
+dd_rd_emm_mm:
+        xor     a
+dd_rd_emm_tgt:
+        ld      (dd_rd_tgt), a
+        call    dd_rd_stale
+        ld      a, 1 + 16 + 64
+        ld      (dd_flags), a
+        xor     a
+        ld      (dd_start), a
+        ld      (dd_start + 1), a
+        jp      dd_rd_entry
+dd_rd_gram:
+        ld      a, (dd_mmmeta + 28)
+        cp      128
+        jr      nz, dd_rd_refuse
+        ld      a, 2
+        call    dd_dev_present
+        jr      z, dd_rd_refuse
+        ld      hl, (dd_rd_cnt)
+        ld      a, h
+        or      a
+        jr      nz, dd_rd_refuse
+        ld      a, l
+        cp      129
+        jr      nc, dd_rd_refuse
+        ld      a, 2
+        ld      (dd_rd_tgt), a
+        call    dd_rd_stale
+        call    dd_rd_gr_conflict
+        ret     c
+        ld      a, 2
+        ld      (dd_dev), a
+        ld      hl, 0
+        ld      de, (dd_rd_cnt)
+        ld      a, 1
+        call    dd_mark_run
+        ld      a, 1 + 16
+        ld      (dd_flags), a
+        xor     a
+        ld      (dd_start), a
+        ld      (dd_start + 1), a
+        jp      dd_rd_entry
+dd_rd_refuse:
+        scf
+        ret
+dd_rd_mm:
+        ; MM chain is a singleton: the active unit
+        ld      a, (RD_UNIT)
+        ld      hl, dd_rd_u
+        cp      (hl)
+        jr      nz, dd_rd_refuse
+        xor     a
+        ld      (dd_rd_tgt), a
+        call    dd_rd_stale
+        call    dd_rd_mm_conflict
+        ret     c
+        ; mark the chain blocks in the MM0: bitmap
+        xor     a
+        ld      (dd_dev), a
+        ld      a, (RD_MMSTART)
+        ld      (dd_rd_blk), a
+dd_rd_mark_lp:
+        ld      a, (dd_rd_blk)
+        or      a
+        jr      z, dd_rd_mark_done
+        add     a, 090h                 ; pool -> MM0 blk
+        ld      l, a
+        ld      h, 0
+        ld      (dd_blk), hl
+        ld      a, 1
+        call    dd_blk_mark
+        call    dd_rd_chain_next
+        jr      dd_rd_mark_lp
+dd_rd_mark_done:
+        ld      a, 1 + 16
+        ld      (dd_flags), a
+        ld      a, (RD_MMSTART)
+        add     a, 090h
+        ld      (dd_start), a
+        xor     a
+        ld      (dd_start + 1), a
+        jp      dd_rd_entry
+; dd_rd_chain_next: (dd_rd_blk) -> next or 0.
+; FAT at 0x9100, 64 x LE16: 0x8000|next / 0xFFFF.
+dd_rd_chain_next:
+        ld      a, (dd_rd_blk)
+        add     a, a
+        ld      l, a
+        ld      h, 091h
+        inc     hl
+        ld      a, (hl)
+        cp      080h
+        jr      nz, dd_rdc_end
+        dec     hl
+        ld      a, (hl)
+        ld      (dd_rd_blk), a
+        ret
+dd_rdc_end:
+        xor     a
+        ld      (dd_rd_blk), a
+        ret
+; dd_rd_stale: drop .RDn from non-target devices
+dd_rd_stale:
+        xor     a
+        ld      (dd_dev), a
+dd_rdst_lp:
+        ld      a, (dd_dev)
+        ld      hl, dd_rd_tgt
+        cp      (hl)
+        jr      z, dd_rdst_next
+        call    dd_rd_setname
+        call    dd_find
+        jr      c, dd_rdst_next
+        push    hl
+        call    dd_free_entry_blocks
+        pop     hl
+        ld      (hl), 0
+dd_rdst_next:
+        ld      a, (dd_dev)
+        inc     a
+        ld      (dd_dev), a
+        cp      4
+        jr      c, dd_rdst_lp
+        ret
+; dd_rd_entry: make / refresh .RDn in the target
+dd_rd_entry:
+        ld      a, (dd_rd_tgt)
+        ld      (dd_dev), a
+        call    dd_rd_setname
+        call    dd_find
+        jr      c, dd_rde_make
+        ld      (hl), 0                 ; refresh in place
+dd_rde_make:
+        call    dd_rd_setname
+        ld      hl, (dd_rd_cnt)
+        ld      a, h
+        or      a
+        jr      nz, dd_rde_big
+        ld      h, l
+        ld      l, 0
+        jr      dd_rde_size
+dd_rde_big:
+        ld      hl, 0ff00h              ; size field cap
+dd_rde_size:
+        ld      (dd_size), hl
+        ld      a, 5
+        ld      (dd_kind), a
+        xor     a
+        ld      (dd_ref), a
+        ld      (dd_gen), a
+        ld      (dd_load), a
+        ld      (dd_load + 1), a
+        jp      dd_make_entry
+; dd_rd_mm_conflict: MM0: entries on chain blocks.
+; Reservations skip; pin / resident / zombie /
+; referenced refuse; unpinned normal swap out.
+dd_rd_mm_conflict:
+        xor     a
+        ld      (dd_slot), a
+dd_rdmm_lp:
+        ld      a, (dd_slot)
+        cp      20
+        jr      nc, dd_rdmm_ok
+        xor     a
+        call    dd_dir_ptr
+        ld      a, (hl)
+        or      a
+        jr      z, dd_rdmm_next
+        ld      (dd_ent), hl
+        call    dd_ent_globals
+        ld      a, (dd_flags)
+        and     16
+        jr      nz, dd_rdmm_next
+        call    dd_rd_overlap_chain
+        jr      nc, dd_rdmm_next
+        ld      a, (dd_flags)
+        and     1 + 2 + 8
+        jr      nz, dd_rd_refuse2
+        ld      a, (dd_ref)
+        or      a
+        jr      nz, dd_rd_refuse2
+        ld      a, (dd_kind)
+        cp      1
+        jr      z, dd_rd_refuse2
+        ; swap the file out, then rescan
+        ld      hl, (dd_ent)
+        ld      de, dd_name10
+        ld      bc, 10
+        ldir
+        ld      a, 0ffh
+        ld      (dd_swap_dst), a
+        call    dd_swapout_name
+        jr      c, dd_rd_refuse2
+        jr      dd_rd_mm_conflict
+dd_rdmm_next:
+        ld      a, (dd_slot)
+        inc     a
+        ld      (dd_slot), a
+        jr      dd_rdmm_lp
+dd_rdmm_ok:
+        or      a
+        ret
+dd_rd_refuse2:
+        scf
+        ret
+; dd_rd_overlap_chain: (dd_start)/(dd_size) entry
+; vs the RD chain -> carry = overlap
+dd_rd_overlap_chain:
+        call    dd_size_nblk
+        ld      a, (RD_MMSTART)
+        ld      (dd_rd_blk), a
+dd_rdoc_lp:
+        ld      a, (dd_rd_blk)
+        or      a
+        jr      z, dd_rdoc_no
+        add     a, 090h                 ; pool -> MM0 blk
+        ld      l, a
+        ld      h, 0
+        ld      de, (dd_start)
+        or      a
+        sbc     hl, de                  ; blk - start
+        jr      c, dd_rdoc_next
+        ld      de, (dd_nblk)
+        or      a
+        sbc     hl, de
+        jr      c, dd_rdoc_yes
+dd_rdoc_next:
+        call    dd_rd_chain_next
+        jr      dd_rdoc_lp
+dd_rdoc_yes:
+        scf
+        ret
+dd_rdoc_no:
+        or      a
+        ret
+; dd_rd_gr_conflict: GR0: non-reservation entries
+; overlapping 0..cnt-1 refuse (the split format
+; keeps allocations out; only RD growth into live
+; store files reaches this -- move them first).
+dd_rd_gr_conflict:
+        xor     a
+        ld      (dd_slot), a
+dd_rdgr_lp:
+        ld      a, (dd_slot)
+        cp      16
+        jr      nc, dd_rdgr_ok
+        ld      a, 2
+        call    dd_dir_ptr
+        ld      a, (hl)
+        or      a
+        jr      z, dd_rdgr_next
+        call    dd_ent_globals
+        ld      a, (dd_flags)
+        and     16
+        jr      nz, dd_rdgr_next
+        ld      hl, (dd_start)
+        ld      de, (dd_rd_cnt)
+        or      a
+        sbc     hl, de
+        jr      c, dd_rd_refuse2          ; start < cnt
+dd_rdgr_next:
+        ld      a, (dd_slot)
+        inc     a
+        ld      (dd_slot), a
+        jr      dd_rdgr_lp
+dd_rdgr_ok:
+        or      a
+        ret
+
 ; ---- GRAM store / display mode ----
 dd_do_grmode:
         call    dd_need_init
@@ -5166,11 +5635,12 @@ dd_do_grmode:
         call    dd_gr_acquire
         jr      c, dd_gr_busy_fail
         ; load existing GR meta or format
-        xor     a
-        ld      (dd_blk), a
-        ld      (dd_blk + 1), a
         ld      a, 2
         ld      (dd_dev), a
+        call    dd_meta_off
+        ld      (dd_blk), a
+        xor     a
+        ld      (dd_blk + 1), a
         ld      hl, dd_grmeta
         ld      (dd_buf), hl
         call    dd_blk_rd
@@ -5181,8 +5651,8 @@ dd_do_grmode:
         call    dd_gr_format
         jr      dd_gr_store_flag
 dd_gr_store_load:
-        ld      a, 1
-        ld      (dd_blk), a
+        ld      hl, dd_blk
+        inc     (hl)
         ld      hl, dd_grmeta + 256
         ld      (dd_buf), hl
         call    dd_blk_rd
@@ -5199,6 +5669,11 @@ dd_gr_busy_fail:
         ld      hl, msg_grbusy
         jp      dd_fail
 dd_gr_display:
+        ; RD on GRAM (split form) keeps the plane:
+        ; display switch refuses until RD moves off.
+        ld      a, (RD_BACK)
+        cp      2
+        jp      z, dd_gr_busy_fail
         ; evacuate GR0: files to EM0:/MM0:; pin,
         ; resident and zombie refuse the switch
 dd_gr_evac_lp:
@@ -5773,6 +6248,7 @@ key_ddmp:       db      "DDMP"
 sys_name:       db      "SYS       "
 name_seat:      db      ".SEAT9000 "
 name_meta:      db      ".META     "
+name_rd:        db      ".RD0      "
 ; MM0: reservations: start, count, name length,
 ; name (dot added).  Together with the low free
 ; zone 0x07-0x19 and the released seat zone these
@@ -5799,9 +6275,9 @@ msg_usage:      db      "DDMAP [-v] init [em1]|dir|pool|compact", 13, 10
                 db      "  put|replace|wrap|install|cleanup|get|exec|cat", 13, 10
                 db      "  del|force|pin|unpin|acquire|release|rename|move", 13, 10
                 db      "  swapout|swapin|cap|alloc|overlay|free|seat", 13, 10
-                db      "  grmode|resize (see man ddmap)", 13, 10, 0
+                db      "  grmode|resize|rd", 13, 10, 0
 msg_prefix:     db      "DDMAP: ", 0
-msg_backing:    db      "RD BACKING IN POOL/GRAM", 0
+msg_backing:    db      "RD OVER GRAM SPLIT (128)", 0
 msg_noinit:     db      "NOT INITIALISED", 0
 msg_nodev:      db      "NO DEVICE", 0
 msg_noem:       db      "NO EMM", 0
@@ -5897,6 +6373,12 @@ dd_tosr_kind:   db      0
 dd_putmode:     db      0
 dd_ovl:         db      0
 dd_swap_dst:    db      0
+dd_moff:        db      0
+dd_rd_u:        db      0
+dd_rd_bk:       db      0
+dd_rd_tgt:      db      0
+dd_rd_blk:      db      0
+dd_rd_cnt:      dw      0
 dd_find_zombie: db      0
 dd_markval:     db      0
 dd_gdir:        db      0
@@ -5956,7 +6438,7 @@ dd_oldname10:   ds      10
 dd_savename10:  ds      10
 dd_desc:        ds      16
 dd_end:
-        IF      dd_end > 07600h
+        IF      dd_end > 07800h
         .error  "ddmap exceeds meta cache seat"
         ENDIF
         end

@@ -14,7 +14,7 @@
 
 ## 実施可能・未登録の主な塊
 
-- dd-mmap判断の残り：RD裏付け台帳化と既定配分、GRAM自動退避の消費者結線、RMM台帳移行、PATHRUN平坦ラップ拒否結線、TSCM/CC実ローダーのOVLMGR経由切替え、プロセス割り込み強制停止。
+- dd-mmap判断の残り：GRAM自動退避の消費者結線、RMM台帳移行、PATHRUN平坦ラップ拒否結線、TSCM/CC実ローダーのOVLMGR経由切替え、プロセス割り込み強制停止。
 - ファイルシステム／デバイス：LO0:上のファイル層消費者とロック台帳、JCONフォント／辞書のファイル読み込み、デバイス記述子未対応群、FS1 ver.1まわりの実走残件、FILER大目録ERR 5。
 - API・ドライバ：機種判定API、グラフィック／フォントドライバ・TOS-V、予約番号の実体化、他言語の統一ABI（SEVAL$）追随、WIDTH消費者追随。
 - 言語・ツール：TASH空きセル残部（グロブ／trap／ジョブ制御）、TIAD後続候補、TSCMSH／TMAKE／COBASE／OBASE／M4／EDAS／S-OS系の未対応群、既存Tiny言語群の未対応明記。

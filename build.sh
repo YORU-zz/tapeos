@@ -583,8 +583,8 @@ PASMO="$PASMO" python3 tools/mkreloc ovlhello.z80 ovlhello.inc \
 python3 - <<'PYEOF'
 import os
 n = os.path.getsize("build/ddmap.bin")
-assert n <= 0x3600, f"ddmap.bin too big: {n}"
-print(f"ddmap.bin: {n} bytes (cap 13824) PASS")
+assert n <= 0x3800, f"ddmap.bin too big: {n}"
+print(f"ddmap.bin: {n} bytes (cap 14336) PASS")
 PYEOF
 # TAR (roadmap 85): ustar + LZRC; the binary must stay
 # below the DIRBUF/IDXBUF seats at 0x7800/0x7900.
