@@ -65,7 +65,7 @@ TR_SLOT equ     0ebf6h          ; per-depth stash slot, 4B:
                                 ; checksum lo/hi (GRAM only)
 GRAMST  equ     0e6f0h          ; GRAM ownership cells (13.4)
 CAPSIZE equ     256             ; capture/feed sector buffer
-SCRSIZE equ     480             ; script file cap
+SCRSIZE equ     224             ; script file cap
 C_DWRITE equ    IOCS + 3 * 16
 C_RWRITE equ    IOCS + 3 * 25
 FW_ADDR equ     0e907h
@@ -812,7 +812,7 @@ eg_loop:
         pop     bc
         jr      z, eg_hit
         push    hl
-        ld      hl, 25
+        ld      hl, 20
         add     hl, de
         ex      de, hl
         pop     hl
@@ -850,7 +850,7 @@ es_find:
         or      a
         jr      z, es_slot
         push    bc
-        ld      bc, 25
+        ld      bc, 20
         add     hl, bc
         pop     bc
         djnz    es_find
@@ -867,7 +867,7 @@ es_slot:
 es_copyval:
         ex      de, hl
         ld      hl, (es_val)
-        ld      b, 16
+        ld      b, 11
         jp      copy_n
 ; copy_n: hl = src, de = dst, b = max chars; NUL-term.
 ; Stops at space or NUL in src.
@@ -1045,7 +1045,7 @@ do_assign:
         jp      ok_ret
 da_local:
         ld      de, valbuf
-        ld      b, 16
+        ld      b, 11
         push    hl
         call    copy_all
         pop     hl
@@ -1078,7 +1078,7 @@ set_noval:
         jp      ok_ret
 ds_local:
         ld      de, valbuf
-        ld      b, 16
+        ld      b, 11
         call    copy_all
         ld      hl, (cmd_ptr)
         ld      de, valbuf
@@ -1106,7 +1106,7 @@ sl_loop:
         pop     bc
 sl_next:
         push    bc
-        ld      bc, 25
+        ld      bc, 20
         add     hl, bc
         pop     bc
         djnz    sl_loop
@@ -1114,7 +1114,19 @@ sl_next:
 
 ; ---------------------------------------------------------------
 do_external:
-        call    seat_stash
+        call    rmm_stash
+        ld      a, (rmm_flag)
+        cp      3
+        jr      nz, ext_go
+        ld      hl, msg_rmm
+        call    C_PRTMSG
+        call    C_CRLF
+        xor     a
+        ld      (rmm_flag), a
+        inc     a
+        ld      (last_code), a
+        ret
+ext_go: call    seat_stash
         ld      hl, (cmd_ptr)
         call    set_namebuf
         jp      c, ext_no
@@ -1193,6 +1205,7 @@ ext_launch_plain:
         ld      hl, (child_addr)
         call    call_hl
 ext_cont:
+        call    rmm_restore
         call    C_ARGADR
         ld      de, 63
         add     hl, de
@@ -1210,6 +1223,7 @@ ext_no:
         ld      a, (stash_flag)
         or      a
         jp      nz, TRAMP
+        call    rmm_restore
         ld      a, 127
         ld      (last_code), a
         ret
@@ -1455,6 +1469,180 @@ gr_rel:
         rst     008h
         db      060h            ; DISP_GRAM hide
         ret
+; RMM stash: a live RMM (spec 2.9) and its registered
+; modules live in the MM pool, which pool-seat children
+; (CFIO consumers, TSCM, PATHRUN) overwrite wholesale;
+; POLLVEC then points into the child's data and the
+; next GETLIN poll jumps there (measured on root.d88:
+; BLINK auto-on + CAT = charset dump loop).  Before an
+; external launch, copy the RMM body and up to two
+; registered module bodies (512B each, entry-16) into
+; the EMM stash slot spare after the seat copy (slot
+; 8192, seat 6528, spare 1664), suspend POLLVEC for
+; the child, and restore in ext_cont.  More than two
+; modules, a nested depth past the slots, or no EMM
+; refuses the launch (flag 3) instead of silently
+; destroying the residents; BLINK OFF is the way out
+; on an EMM-less machine.
+POLLVEC equ     0e353h
+rmm_stash:
+        xor     a
+        ld      (rmm_flag), a
+        ld      (rmm_cnt), a
+        ld      hl, (POLLVEC)
+        ld      a, h
+        cp      090h
+        ret     c
+        cp      0d0h
+        ret     nc
+        ld      (rmm_poll), hl
+        ld      de, -40
+        add     hl, de
+        ld      (rmm_base), hl
+        ld      a, (hl)
+        cp      'R'
+        ret     nz
+        inc     hl
+        ld      a, (hl)
+        cp      'M'
+        ret     nz
+        inc     hl
+        cp      (hl)
+        ret     nz
+        ld      a, (TR_DEPTH)
+        cp      2
+        jp      nc, rmm_refuse
+        ld      hl, (rmm_base)
+        ld      de, 8
+        add     hl, de
+        push    hl
+        pop     ix
+        ld      b, 8
+rmm_scan:
+        ld      a, (ix + 0)
+        or      a
+        jr      z, rmm_next
+        ld      e, (ix + 1)
+        ld      d, (ix + 2)
+        ld      a, (rmm_cnt)
+        cp      2
+        jp      nc, rmm_refuse
+        ex      de, hl
+        ld      de, -16
+        add     hl, de
+        ex      de, hl
+        ld      hl, rmm_mod1
+        ld      a, (rmm_cnt)
+        add     a, a
+        add     a, l
+        ld      l, a
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      a, (rmm_cnt)
+        inc     a
+        ld      (rmm_cnt), a
+rmm_next:
+        ld      de, 4
+        add     ix, de
+        djnz    rmm_scan
+        xor     a               ; write
+        ld      (rmm_mode), a
+        call    rmm_xfer
+        call    rmm_emm_addr
+        ld      hl, (rmm_base)
+        ld      e, 4
+        ld      bc, 00d03h
+rmm_vf: in      a, (c)
+        cp      (hl)
+        jr      nz, rmm_refuse   ; no EMM
+        inc     hl
+        dec     e
+        jr      nz, rmm_vf
+        ld      a, 1
+        ld      (rmm_flag), a
+        ld      hl, 0
+        ld      (POLLVEC), hl
+        ret
+rmm_refuse:
+        ld      a, 3
+        ld      (rmm_flag), a
+        ret
+rmm_restore:
+        ld      a, (rmm_flag)
+        cp      1
+        ret     nz
+        ld      (rmm_mode), a   ; read
+        call    rmm_xfer
+        ld      hl, (rmm_poll)
+        ld      (POLLVEC), hl
+        xor     a
+        ld      (rmm_flag), a
+        ret
+; rmm_xfer: RMM + modules to/from the EMM slot spare
+; (offset 6528) by rmm_mode (0 write, 1 read).
+rmm_xfer:
+        call    rmm_emm_addr
+        ld      a, (rmm_cnt)
+        inc     a
+        ld      b, a
+        ld      hl, rmm_base
+rmm_xall:
+        push    bc
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        push    hl
+        ex      de, hl
+        call    rmm_x512
+        pop     hl
+        pop     bc
+        djnz    rmm_xall
+        ret
+rmm_x512:
+        ld      ix, 512
+        ld      bc, 00d03h
+rmm_xlp:
+        ld      a, (rmm_mode)
+        or      a
+        jr      nz, rmm_xrd
+        ld      a, (hl)
+        out     (c), a
+        jr      rmm_xnext
+rmm_xrd:
+        in      a, (c)
+        ld      (hl), a
+rmm_xnext:
+        inc     hl
+        dec     ix
+        ld      a, ixh
+        or      ixl
+        jr      nz, rmm_xlp
+        ret
+rmm_emm_addr:
+        ld      bc, 00d00h
+        ld      a, 080h
+        out     (c), a
+        inc     c
+        ld      a, (TR_DEPTH)
+        rrca
+        rrca
+        rrca                    ; depth * 32
+        add     a, 0a9h
+        out     (c), a
+        inc     c
+        ld      a, 3
+        out     (c), a
+        ret
+rmm_flag:       db 0
+rmm_cnt:        db 0
+rmm_mode:       db 0
+rmm_poll:       dw 0
+rmm_base:       dw 0
+rmm_mod1:       dw 0
+rmm_mod2:       dw 0
+msg_rmm:        db "RMM STASH FAIL", 0
 ; slot_ptr: HL = this depth's stash slot
 ; (TR_SLOT + depth*4). Destroys A.
 slot_ptr:
@@ -3022,17 +3210,17 @@ msg_cont:       db "> ", 0
 name_tshrc:     db ".TSHRC", 0
 msg_prompt:
         db      "ts> ", 0
-msg_redir:      db "REDIR: PATHRUN UNSUPPORTED", 0
-msg_tmpdir:     db "TMPDIR: USE FD0:/ RD0:/ OR /", 0
+msg_redir:      db "REDIR: NO PATHRUN", 0
+msg_tmpdir:     db "TMPDIR: FD0:/ RD0:/ /", 0
 msg_spoolerr:   db "PIPE: TMP FULL", 0
-msg_notmp:      db "REDIR: NO TMPDIR VOLUME", 0
+msg_notmp:      db "REDIR: NO TMPDIR", 0
 name_tmpdir:    db "TMPDIR", 0
 msg_d0c:        db "D0:", 0
 msg_noexec:
         db      "NO EXEC NAME", 0
 msg_help:
-        db      "echo set VAR=v drv cd pwd exit help true false goto break", 13, 10
-        db      "while loop { } ; && || | > >> < $VAR $? LABEL: \\", 13, 10, 0
+        db      "echo set drv cd pwd exit help true false goto break", 13, 10
+        db      "while loop { } ; && || | > >> < $VAR $?", 13, 10, 0
 cmd_echo:       db "echo", 0
 cmd_set:        db "set", 0
 cmd_exit:       db "exit", 0
@@ -3137,10 +3325,10 @@ ba_argc:        db 0
 rs_sec:         db 0
 ext_drv:        db 0
 namebuf2:       ds 9
-valbuf:         ds 17
+valbuf:         ds 12
 linebuf:        ds 144
-expbuf:         ds 148
-envtab:         ds 4 * 25
+expbuf:         ds 144
+envtab:         ds 4 * 20
 scriptbuf:      ds SCRSIZE + 1
 capbuf:         ds CAPSIZE
 inbuf:          ds CAPSIZE

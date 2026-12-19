@@ -2586,6 +2586,89 @@ python3 tools/putfiles build/uni3.d88 --fs1 \
     build/scmcore2.bin .SCMCORE2 0xc800 \
     build/prt.bin PRT 0x4000 \
     src/shbody.scm .SHBODY 0
+# Root disk (2026-12-19 user request): a Minix
+# root-disk style single boot disk, the UNI# disk 1
+# image in spirit.  dd-mmap environment (DDMAP +
+# PATHRUN + OVLMGR + .CFIO/.CFDDOVL + USELOOP/DD),
+# convenience modules (.GTLEDIT/.HISTMOD/.DBGOVL/
+# .SYSOVL, RMM+BLINK), TISH as the initial shell
+# with BLINK auto-enabled from INITRC.ROOT
+# (POOL/RMM/BLINK/SHELL=TISH), TSCM/TSCMSH, SCED,
+# file operations (DIR/COPY first) and the filter
+# family, all on one 2D disk with work room left
+# for scripts.  Boot disks stay FS1 ver.0 (spec
+# 3.7.2: a bootable ver.1 system disk needs bootstub
+# work, a separate stage), so the standard layout
+# here is the system-disk flat root; the /BIN /LIB
+# /ETC hierarchy lives on tools.d88.  Copy the disk
+# to RAMDISK (FCOPY/COPY) and swap the FD for a
+# work disk; commands keep resolving from the
+# RAMDISK root.  See docs/root-disk.md.
+python3 tools/mkd88 build/bootstub.bin build/root.d88 0x2000 0x2000 full tp=1c
+python3 tools/putfiles build/root.d88 --fs1 \
+    build/tapeos-x1.tosr .TOSBODY 0x2000 \
+    build/shell-front.bin .SHELL 0x4000 \
+    build/init.bin .INIT 0x4000 \
+    src/INITRC.ROOT INITRC 0 \
+    build/epool.bin .EPOOL 0xd000 \
+    build/histmod.bin .HISTMOD 0x9000 \
+    build/gtledit-x1.bin .GTLEDIT 0xe180 \
+    build/dbgovl.bin .DBGOVL 0xefa0 \
+    build/sysovl.bin .SYSOVL 0xefa0 \
+    build/fsmven.bin .FSMVEN 0xefa0 \
+    build/fs2mod.bin .FS2MOD 0xd000 \
+    build/fs2utl.bin .FS2UTL 0xd000 \
+    build/pathrun.bin PATHRUN 0x4000 \
+    build/ddmap.bin DDMAP 0x4000 \
+    build/ddhello.tosr DDHELLO 0xbc00 \
+    build/ovlmgr.bin OVLMGR 0x4000 \
+    build/ddovl.ovl DDOVL 0 \
+    build/cfio.bin .CFIO 0x9000 \
+    build/cfddovl.bin .CFDDOVL 0xc600 \
+    build/useloop.bin USELOOP 0x4000 \
+    build/dd.bin DD 0x4000 \
+    build/tshell.bin TISH 0x4000 \
+    build/rmm.bin RMM 0x4000 \
+    build/blink.bin BLINK 0x4000 \
+    build/width.bin WIDTH 0x4000 \
+    build/date.bin DATE 0x4000 \
+    build/time.bin TIME 0x4000 \
+    build/cal.bin CAL 0x4000 \
+    build/help.bin HELP 0x4000 \
+    build/tscm.bin TSCM 0x4000 \
+    build/tscmsh.bin TSCMSH 0x4000 \
+    build/tscmovl.bin .TSCMOVL 0 \
+    src/shbody.scm .SHBODY 0 \
+    build/scmcore.bin .SCMCORE 0x9000 \
+    src/filer.scm FILER.SCM 0 \
+    build/sced.bin SCED 0x4000 \
+    build/dir.bin DIR 0x4000 \
+    build/copy.bin COPY 0x4000 \
+    build/ren.bin REN 0x4000 \
+    build/del.bin DEL 0x4000 \
+    build/fdir.bin FDIR 0x4000 \
+    build/fcopy.bin FCOPY 0x4000 \
+    build/fnew.bin FNEW 0x4000 \
+    build/fsutil.bin FSUTIL 0x4000 \
+    build/rebuild.bin REBUILD 0x4000 \
+    build/touch.bin TOUCH 0x4000 \
+    build/newfile.bin NEWFILE 0x4000 \
+    build/cat.bin CAT 0x4000 \
+    build/grep.bin GREP 0x4000 \
+    build/wc.bin WC 0x4000 \
+    build/head.bin HEAD 0x4000 \
+    build/tail.bin TAIL 0x4000 \
+    build/sort.bin SORT 0x4000 \
+    build/sed.bin SED 0x4000 \
+    build/awk.bin AWK 0x4000 \
+    build/more.bin MORE 0x4000 \
+    build/less.bin LESS 0x4000 \
+    build/echo.bin ECHO 0x4000 \
+    build/true.bin TRUE 0x4000 \
+    build/false.bin FALSE 0x4000 \
+    src/HELLO.TSH HELLO.TSH 0 \
+    src/INDEX.MD INDEX.MD 0 \
+    src/GUIDE.MD GUIDE.MD 0
 # TRUE / FALSE and the PAGE.TXT / HELLO.TSH samples
 # came off tools.d88 on 2026-12-19 (CFIO version 9
 # + .CFLOOVL overflowed it; TRUE/FALSE still on

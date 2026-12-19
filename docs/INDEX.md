@@ -27,6 +27,7 @@ TapeOS の公開文書の一覧です。目的別に並べています。
 - [Tiny UNI# DISK](uni-disk.md) ― 全部入りイメージ images/uni.d88＋images/uni2.d88＋images/uni3.d88（3枚組）
   の収録物一覧と、容量による取捨選択の記録。
 - [ツール盤 tools.d88](tools-disk.md) ― FS1 ver.1 標準ディレクトリ配置（/BIN・/LIB・/DOC・/SAMPLE）のデータディスク。
+- [ルート盤 root.d88](root-disk.md) ― Minix root disk 的カスタムイメージ。dd-mmap 環境＋TISH 初期シェル＋BLINK 自動有効、TSCM／SCED／ファイル操作／フィルター入り1枚完結起動盤。
 - [コマンド別 .d88 収録ガイド](disk-inclusion-guide.md) ―
   手組みディスク用に、コマンドごとの必要ファイルと
   無い場合の縮小動作を一覧化したもの。
