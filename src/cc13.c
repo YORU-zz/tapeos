@@ -265,41 +265,68 @@ void emit_ix_load(int type, int disp, int de_reg)
                 "__ixldde" : "__ixld", disp);
         return;
     }
-    if (ty_kind[type] == TY_CHAR) {
+    /* far local (disp outside the signed-byte
+       helper range, e.g. past a >127-byte local
+       array): form IX+disp explicitly instead of
+       truncating disp into an (IX+d) byte */
+    if (de_reg) {
+        emit(0xE5);
         emit(0xDD);
-        emit(de_reg ? 0x5E : 0x6E);
-        emit(disp & 255);
-        emit(de_reg ? 0x7B : 0x7D);
+        emit(0xE5);
+        emit(0xE1);
+        emit_add_imm(disp);
+        if (ty_kind[type] == TY_CHAR) {
+            emit(0x7E);
+            emit(0x5F);
+            emit(0x87);
+            emit(0x9F);
+            emit(0x57);
+        } else if (ty_kind[type] == TY_UCHAR) {
+            emit(0x5E);
+            emit(0x16);
+            emit(0x00);
+        } else {
+            emit(0x5E);
+            emit(0x23);
+            emit(0x56);
+        }
+        emit(0xE1);
+        return;
+    }
+    if (!is_wide(type))
+        emit(0xD5);
+    emit(0xDD);
+    emit(0xE5);
+    emit(0xE1);
+    emit_add_imm(disp);
+    if (ty_kind[type] == TY_CHAR) {
+        emit(0x7E);
+        emit(0x6F);
         emit(0x87);
         emit(0x9F);
-        emit(de_reg ? 0x57 : 0x67);
+        emit(0x67);
     } else if (ty_kind[type] == TY_UCHAR) {
-        emit(0xDD);
-        emit(de_reg ? 0x5E : 0x6E);
-        emit(disp & 255);
-        emit(de_reg ? 0x16 : 0x26);
+        emit(0x6E);
+        emit(0x26);
         emit(0x00);
     } else if (is_wide(type)) {
-        emit(0xDD);
-        emit(0x6E);
-        emit(disp & 255);
-        emit(0xDD);
-        emit(0x66);
-        emit((disp + 1) & 255);
-        emit(0xDD);
+        emit(0x4E);
+        emit(0x23);
+        emit(0x46);
+        emit(0x23);
         emit(0x5E);
-        emit((disp + 2) & 255);
-        emit(0xDD);
+        emit(0x23);
         emit(0x56);
-        emit((disp + 3) & 255);
+        emit(0x60);
+        emit(0x69);
     } else {
-        emit(0xDD);
-        emit(de_reg ? 0x5E : 0x6E);
-        emit(disp & 255);
-        emit(0xDD);
-        emit(de_reg ? 0x56 : 0x66);
-        emit((disp + 1) & 255);
+        emit(0x7E);
+        emit(0x23);
+        emit(0x66);
+        emit(0x6F);
     }
+    if (!is_wide(type))
+        emit(0xD1);
 }
 
 /* load global s+off into HL (de_reg 0) or DE (1).

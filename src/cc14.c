@@ -286,7 +286,7 @@ int can_load_de(void)
     if (is_local_sym(e_sym)) {
         if (e_addr || ty_kind[e_type] == TY_ARRAY ||
             ty_kind[e_type] == TY_FUNC)
-            return e_off == 0;
+            return 1;
         return ix_ok(sym_off[e_sym] + e_off,
             ty_size[e_type] == 1 ? 1 : 2);
     }
@@ -307,9 +307,19 @@ void gen_load_de(void)
     if (is_local_sym(e_sym)) {
         if (e_addr || ty_kind[e_type] == TY_ARRAY ||
             ty_kind[e_type] == TY_FUNC) {
+            int disp;
+            disp = sym_off[e_sym] + e_off;
             emit(0xDD);
             emit(0xE5);
             emit(0xD1);
+            if (disp != 0) {
+                /* DE += disp, preserving HL */
+                emit(0xE5);
+                emit_ld_hl_imm(disp);
+                emit(0x19);
+                emit(0xEB);
+                emit(0xE1);
+            }
         } else {
             emit_ix_load(e_type,
                 sym_off[e_sym] + e_off, 1);

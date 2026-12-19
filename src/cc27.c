@@ -68,6 +68,8 @@ int assign_pend_comp(int op, int lt, int *left)
                 e_pending && !e_isconst &&
                 !e_addr && e_lval &&
                 e_bit < 0 &&
+                ty_kind[e_type] != TY_ARRAY &&
+                ty_kind[e_type] != TY_FUNC &&
                 is_local_sym(e_sym) &&
                 ty_size[rt] == 2 &&
                 ix_ok(sym_off[left[4]] +
@@ -117,8 +119,8 @@ int assign_pend_comp(int op, int lt, int *left)
                 !is_local_sym(e_sym) &&
                 e_sym >= 0 &&
                 ty_size[rt] == 2 &&
-                ty_kind[rt] != TY_FUNC &&
-                ty_kind[rt] != TY_ARRAY &&
+                ty_kind[e_type] != TY_FUNC &&
+                ty_kind[e_type] != TY_ARRAY &&
                 sym_kind[e_sym] == SY_GLOBAL &&
                 !(is_ptr(lt) &&
                 ty_size[ty_base[lt]] > 1)) {
@@ -138,6 +140,8 @@ int assign_pend_comp(int op, int lt, int *left)
                 e_pending && !e_isconst &&
                 !e_addr && e_lval &&
                 e_bit < 0 &&
+                ty_kind[e_type] != TY_ARRAY &&
+                ty_kind[e_type] != TY_FUNC &&
                 is_local_sym(e_sym) &&
                 ty_size[rt] == 2 &&
                 ix_ok(sym_off[e_sym] + e_off,

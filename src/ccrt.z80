@@ -410,6 +410,8 @@ ixdec1:
         dec     (hl)
         ret
 ; __ixincv/__ixdecv: db disp -> HL = old value, mem ++/--
+; (the carry/borrow path must return the OLD high
+; byte: 0x00FF++ is 0x00FF, not 0x01FF)
 __ixincv:
         pop     hl
         ld      a, (hl)
@@ -421,7 +423,10 @@ __ixincv:
         jr      nz, ixincv1
         inc     hl
         inc     (hl)
-        dec     hl
+        ld      h, (hl)
+        dec     h
+        ld      l, a
+        ret
 ixincv1:
         inc     hl
         ld      h, (hl)
@@ -436,9 +441,13 @@ __ixdecv:
         ld      a, (hl)
         or      a
         jr      nz, ixdecv1
+        dec     (hl)
         inc     hl
         dec     (hl)
-        dec     hl
+        ld      h, (hl)
+        inc     h
+        ld      l, 0
+        ret
 ixdecv1:
         dec     (hl)
         ld      a, (hl)

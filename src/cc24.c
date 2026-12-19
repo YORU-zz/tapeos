@@ -71,6 +71,8 @@ int cond_cmp_jump(int lab, int jump_if_zero, int start, int end, int line, int *
                 parse_level(cmp_rec[5]);
                 if (e_pending && e_bit < 0 &&
                     is_local_sym(e_sym) && !e_addr &&
+                    ty_kind[e_type] != TY_ARRAY &&
+                    ty_kind[e_type] != TY_FUNC &&
                     ty_size[e_type] == 2 &&
                     ix_ok(sym_off[e_sym] + e_off, 2)) {
                     emit(0xDD);

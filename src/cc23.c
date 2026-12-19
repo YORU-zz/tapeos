@@ -144,8 +144,10 @@ int cond_cmp_ix(int lab, int jump_if_zero, int end, int line, int *cmp_rec, int 
         e_bit < 0 && !is_local_sym(e_sym) &&
         e_sym >= 0 &&
         ty_size[cmp_rec[8]] == 2 &&
-        ty_kind[cmp_rec[8]] != TY_FUNC &&
-        ty_kind[cmp_rec[8]] != TY_ARRAY &&
+        ty_kind[e_type] != TY_FUNC &&
+        ty_kind[e_type] != TY_ARRAY &&
+        ty_kind[left[0]] != TY_FUNC &&
+        ty_kind[left[0]] != TY_ARRAY &&
         sym_kind[e_sym] == SY_GLOBAL) {
         emit_ixg_helper("__ixgcmp",
             binop_code(op, cmp_rec[6]),
@@ -162,8 +164,10 @@ int cond_cmp_ix(int lab, int jump_if_zero, int end, int line, int *cmp_rec, int 
         !is_local_sym(left[4]) &&
         left[4] >= 0 &&
         ty_size[cmp_rec[7]] == 2 &&
-        ty_kind[cmp_rec[7]] != TY_FUNC &&
-        ty_kind[cmp_rec[7]] != TY_ARRAY &&
+        ty_kind[left[0]] != TY_FUNC &&
+        ty_kind[left[0]] != TY_ARRAY &&
+        ty_kind[e_type] != TY_FUNC &&
+        ty_kind[e_type] != TY_ARRAY &&
         sym_kind[left[4]] == SY_GLOBAL &&
         simple && e_pending &&
         tok_pos == cmp_rec[4] &&
@@ -185,6 +189,10 @@ int cond_cmp_ix(int lab, int jump_if_zero, int end, int line, int *cmp_rec, int 
         left[1] && left[5] < 0 &&
         is_local_sym(left[4]) &&
         ty_size[cmp_rec[7]] == 2 &&
+        ty_kind[left[0]] != TY_FUNC &&
+        ty_kind[left[0]] != TY_ARRAY &&
+        ty_kind[e_type] != TY_FUNC &&
+        ty_kind[e_type] != TY_ARRAY &&
         ix_ok(sym_off[left[4]] + left[8], 2) &&
         simple && e_pending &&
         tok_pos == cmp_rec[4] &&

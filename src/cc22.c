@@ -30,6 +30,9 @@ void seek_tok(int pos, int line);
 int binop_uns(int lt, int rt);
 int binop_tail(int op, int lt, int rt, int uns);
 int binary_simple(int op, int lt, int rt, int uns, int *left, int *right);
+int is_local_sym(int s);
+int ix_ok(int disp, int size);
+int is_struct(int t);
 
 
 /* Float binary operation.  The left operand is
@@ -134,9 +137,25 @@ int binary_general(int op, int level, int lt, int rt, int *left, int save_pos, i
 {
     int uns;
     if (left[6] && !impure && !is_wide(lt) &&
-        !is_wide(rt)) {
+        !is_wide(rt) && left[12] == -1 &&
+        left[5] < 0 &&
+        (left[2] ||
+        (left[4] >= 0 &&
+        ty_kind[left[0]] != TY_ARRAY &&
+        ty_kind[left[0]] != TY_FUNC &&
+        !is_struct(left[0]) &&
+        (!left[7] || !is_local_sym(left[4])) &&
+        (is_local_sym(left[4]) ?
+        ix_ok(sym_off[left[4]] + left[8],
+            ty_size[left[0]]) :
+        (left[7] || ty_size[left[0]] >= 2))))) {
         /* pure right operand first, then the pending
-           left operand: saves push/pop */
+           left operand: saves push/pop.  Only for a
+           left operand whose materialization
+           preserves DE (a subscript or far-local
+           address formation clobbers DE with the
+           address immediate, destroying the right
+           operand held there) */
         seek_tok(save_pos, save_line);
         parse_level(level);
         gen_rvalue();

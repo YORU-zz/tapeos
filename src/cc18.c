@@ -317,7 +317,8 @@ int unary_expr(void)
                 e_addr = 0;
                 return e_type;
             }
-            if (e_pending && e_sym >= 0 && e_bit < 0 &&
+            if (e_pending && !e_addr &&
+                e_sym >= 0 && e_bit < 0 &&
                 !is_struct(e_type) && !is_struct(t) &&
                 ty_kind[e_type] != TY_ARRAY &&
                 ty_kind[e_type] != TY_FUNC &&

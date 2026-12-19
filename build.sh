@@ -1914,6 +1914,7 @@ python3 tools/putfiles build/cc3.d88 --fs1 \
     src/clibtst2.c CLIBTST2.C 0 \
     src/clibtst3.c CLIBTST3.C 0 \
     src/clibtst4.c CLIBTST4.C 0 \
+    src/cctst.c CCTST.C 0 \
     build/cc/CCAT CCAT 0x4000 \
     build/cc/CWC CWC 0x4000 \
     build/cc/CGREP CGREP 0x4000 \

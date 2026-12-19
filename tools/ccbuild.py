@@ -45,7 +45,7 @@ RESIDENT_TUS = ["cc01", "cc02", "cc03", "cc04", "cc13"]
 # cc06+cc08 half of another; cc32 (peephole second
 # half) joined cc33+cc34, its only caller side.
 GROUPS = [
-    ["cc12", "cc31"],
+    ["cc12"],
     ["cc14", "cc29"],
     ["cc20", "cc11"],
     ["cc18", "cc15"],
@@ -57,7 +57,7 @@ GROUPS = [
     ["cc17", "cc16", "cc28"],
     ["cc35", "cc09"],
     ["cc36"],
-    ["cc37"],
+    ["cc37", "cc31"],
 ]
 SEAT = 0xC000              # overlay seat 0xC000..0xD7FF
 SEAT_TOP = 0xD800          # stack 0xD800..0xDFFF
@@ -298,6 +298,11 @@ def main():
                f"{OBJ}/clibtst3.obj")
     compile_tu(f"{SRC}/clibtst4.c",
                f"{OBJ}/clibtst4.obj")
+    # CC codegen regression self-test
+    # (2026-12-19): local array >127 bytes,
+    # b + i decay, buf[len++] crossing 256.
+    compile_tu(f"{SRC}/cctst.c",
+               f"{OBJ}/cctst.obj")
     # C versions of the small filter tools, beside
     # the Z80 and WICS versions (docs/programs/
     # c-tools.md); linked below once CLIB.A exists.
@@ -742,7 +747,9 @@ def main():
                            ("CLIBTST3", "clibtst3",
                             0xA000),
                            ("CLIBTST4", "clibtst4",
-                            0x5000)]:
+                            0x5000),
+                           ("CCTST", "cctst",
+                            0xA000)]:
         run([sys.executable, TLINK, "--out",
              f"{OUT}/{name}", "--map",
              f"{OUT}/{obj}.map", "--base", "0x4000",
