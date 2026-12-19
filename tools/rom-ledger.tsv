@@ -21,7 +21,7 @@ images/tsboot.cmt	66a460a33005e0daefc931224f690ea92b8fa5fc73e44c1186e86f03735a3a
 images/tsboot.wav	3c6757f915850a932b6bf99a409e58e39980034a99d9006a66f5cbd16f14e738	テープイメージを tools/wavclean で正規 WAV 化したもの	MIT	自家生成
 images/uni.d88	dbc90b80b590d8ca15b281a7cdefc9783a26caa1cce80c75bd5a08607eab8e33	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny UNI DISK 1枚目）。MISAKI8 として美咲フォント由来のグリフデータを含みます	MIT（グリフ部分は美咲フォントのライセンス条件に従います。misaki.txt を参照）	自家生成（グリフは美咲フォント BDF 由来）
 images/uni2.d88	4014285228aef67930bbd2a335c1f1ec5c82e7e98649734b9865d4246f876c0b	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny UNI DISK 2枚目）。KJDICT として SKK-JISYO.S 由来のかな漢字変換辞書を含みます	MIT（辞書部分は GPL-2.0-or-later。dict/COPYING.GPL-2.0 を参照）	自家生成（辞書は SKK-JISYO.S 由来）
-images/uni3.d88	246c69b91f2ba560010cc393c68bf85536f7698d55d074973ccfc3ca2d18da1d	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny UNI DISK 3枚目）	MIT	自家生成
+images/uni3.d88	bd87e24b71530b770cba1a2a0b66faf72578ff87d6e7e0b50f737dd328273232	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny UNI DISK 3枚目）	MIT	自家生成
 images/yahbi.d88	078547231b29c5fd4aa87762783cd11bc18c2a28c79cac3a3c6a58ea8a98bece	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 src/PRTSMP.BMP	f9d736d1ef122ff3ed7257d4fb3bbd27d4031f4bcd4a8e42bd3ab75747463a52	PRT のサンプルビットマップ（タグ付きビットマップ形式で自家作成）	MIT	自家生成
 src/misaki8.fnt	e9745a8208c150064326aaecfb5436505d87bd87250252a9f40b73d5f94325de	美咲フォントの BDF から tools/mkfont で変換したフォントデータ。MDV の漢字表示用に images/mdv.d88 へ MISAKI8 として収録します	美咲フォントのライセンス条件に従います（misaki.txt を参照）	美咲フォント BDF（littlelimit.net、門真なむ氏）
@@ -39,5 +39,5 @@ images/tash.d88	224cdf2acde7462dcac385fa0d025c3da025f12576d89fa05bbb9758173e1a08
 images/tclas.d88	0ca4a23e1cbdfabff3a3c015cb9f6d76a6149561144dfbb07eb4a3fcc1bddc13	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny古典言語 TCOBOL/TFORT/TPASCAL 専用盤、HELLO サンプル3本入り）	MIT	自家生成
 images/tiad.d88	d46a24abc34e4ba579de415a50922148429c0b6a91ca5c4e7329fd08e6c3c57b	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（TIAD テキストモード専用盤、TIADAPP サンプルアプリと TUPL/SAMPLEPAD 入り）	MIT	自家生成
 images/man.d88	2d6a4ee84f2a7e5554da6e5f8871266d0ad8e1823d7ad161418b11f917b98c30	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（man ページ盤1枚目。MAN＋MANINDEX＋docs/programs 生成ページ（SJIS）入り）	MIT	自家生成
-images/man2.d88	3181ea111ca1a5563db9e7d8b119d92dd692f5b265f55c2a1b7ac37dca47215d	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（man ページ盤2枚目。MAN＋MANINDEX＋docs/programs 生成ページ（SJIS）入り）	MIT	自家生成
+images/man2.d88	6e77e70feb51324531481fa70f616034c8de84237f8a8c3c27134c86d8d4b187	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（man ページ盤2枚目。MAN＋MANINDEX＋docs/programs 生成ページ（SJIS）入り）	MIT	自家生成
 images/man3.d88	026cfd0aedfeaecd60b4c8c5bc6031a167cf486abe489313a1ac1cf438ca40dc	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（man ページ盤3枚目。MAN＋MANINDEX＋docs/programs 生成ページ（SJIS）入り）	MIT	自家生成

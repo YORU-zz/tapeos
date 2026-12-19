@@ -35,9 +35,12 @@
 ; hidden and cleared on every exit path.
 ;
 ; Sound goes through the MML driver module (MMLDRV,
-; spec 2.18): BGM on channels 0/1 (loop), effects on
-; channel 2.  Without MMLDRV resident the game is
-; silent.  Polling tick from the frame loop; in CTC
+; spec 2.18): BGM on channels 0/1 (loop, from the
+; title screen on), effects on channel 2 (pick /
+; bad / match / clear / over / undo / restart).
+; M mutes and unmutes on the title and in game; the
+; panel shows MML ON / OFF / NONE.  Without MMLDRV
+; resident the game is silent.  Polling tick from the frame loop; in CTC
 ; mode the game enables interrupts (the driver's
 ; contract) and disables them again on exit.
 ;
@@ -231,6 +234,7 @@ ts_gram:
         ld      de, 020fh
         ld      bc, 070fh
         call    put_gram_status
+        call    music_bgm               ; title BGM
 ts_drain:
         call    drain_keys              ; launch Enter
 ts_wait:
@@ -245,10 +249,25 @@ ts_wait:
         jr      z, ts_quit
         cp      01bh
         jr      z, ts_quit
+        cp      'm'
+        jr      z, ts_mute
+        cp      'M'
+        jr      z, ts_mute
         cp      ' '
         jr      z, ts_go
         cp      00dh
         jr      nz, ts_wait
+ts_mute:
+        ld      a, (muted)
+        xor     1
+        ld      (muted), a
+        or      a
+        jr      z, ts_unmute
+        call    music_stop_all
+        jr      ts_wait
+ts_unmute:
+        call    music_bgm
+        jr      ts_wait
 ts_go:
         ld      a, ' '
         ld      (prev_key), a           ; held start key
@@ -259,9 +278,8 @@ ts_go:
         ld      hl, 0ace1h
         ld      (rng), hl
 ts_seed_ok:
-        call    music_bgm
-        or      a                       ; carry clear
-        ret
+        or      a                       ; carry clear; the
+        ret                             ; title BGM runs on
 ts_quit:
         scf
         ret
@@ -269,7 +287,7 @@ msg_title:      db      "MATCH 3 TILES UNLIMITED", 0
 msg_how1:       db      "PICK TILES FROM THE 12X10 FIELD.", 0
 msg_how2:       db      "THEY STACK IN A TOWER OF 7.", 0
 msg_how3:       db      "THREE OF A KIND IN A ROW CLEAR.", 0
-msg_keys:       db      "HJKL/ARROW:MOVE SPACE:PICK U:UNDO", 0
+msg_keys:       db      "HJKL:MOVE SPACE:PICK U:UNDO M:MUTE", 0
 msg_start:      db      "PRESS SPACE TO START, Q TO QUIT", 0
 msg_nomml:      db      "(NO MMLDRV: SILENT. RUN MMLDRV FIRST)", 0
 
@@ -381,6 +399,8 @@ hk_undo:
         or      a
         ret
 hk_restart:
+        ld      hl, mml_se_restart
+        call    music_se
         ld      hl, (stage_score)
         ld      (score), hl
         call    gen_stage
@@ -432,6 +452,8 @@ hk_advance:
         or      a
         ret
 hk_retry:
+        ld      hl, mml_se_restart
+        call    music_se
         ld      hl, (stage_score)
         ld      (score), hl
         call    gen_stage
@@ -900,6 +922,10 @@ undo_pick:
         ret     z
         dec     a
         ld      (undo_left), a
+        push    hl
+        ld      hl, mml_se_undo
+        call    music_se
+        pop     hl
         xor     a
         ld      (undo_valid), a
         ld      (game_state), a
@@ -1411,11 +1437,20 @@ rp_pcg:
         ld      de, 1b10h               ; x=27,y=16
         ld      bc, 1b11h               ; x=27,y=17
         call    put_gram_status
+        ld      de, 1b0eh               ; x=27,y=14
+        ld      hl, msg_mml
+        call    put_str
         ld      a, (music_ok)
         or      a
-        jr      nz, rp_help
-        ld      de, 1b0eh
-        ld      hl, msg_nomml2
+        ld      hl, msg_mml_none
+        jr      z, rp_mml
+        ld      a, (muted)
+        or      a
+        ld      hl, msg_mml_off
+        jr      nz, rp_mml
+        ld      hl, msg_mml_on
+rp_mml:
+        ld      de, 1b0fh               ; x=27,y=15
         call    put_str
 rp_help:
         ld      de, 0017h               ; x=0,y=23
@@ -1481,7 +1516,10 @@ put_gram_status:
 pgs_put:
         pop     de
         jp      put_str
-msg_nomml2:     db      "NO MMLDRV", 0
+msg_mml:        db      "MML:", 0
+msg_mml_on:     db      "ON", 0
+msg_mml_off:    db      "OFF", 0
+msg_mml_none:   db      "NONE", 0
 msg_help:       db      "HJKL MOVE SPACE PICK U UNDO R M Q", 0
 msg_clear:      db      " STAGE CLEAR! SPACE=NEXT ", 0
 msg_over:       db      " GAME OVER  SPACE=RETRY ", 0
@@ -2058,6 +2096,8 @@ mml_se_bad:     db      "T200 L16 O3 V11 C", 0
 mml_se_match:   db      "T200 L16 O6 V13 C E G >C", 0
 mml_se_clear:   db      "T160 L8 O5 V13 C E G >C <G >C E2", 0
 mml_se_over:    db      "T120 L8 O4 V12 G E C <G2", 0
+mml_se_undo:    db      "T200 L16 O5 V11 G E C", 0
+mml_se_restart: db      "T200 L16 O5 V11 C G", 0
 
 ; ---------------------------------------------------------------
 ; RNG (xorshift16)
@@ -2129,7 +2169,7 @@ m3_test:
         call    pcg_setup
         call    gram_setup
         xor     a
-        ld      (music_ok), a           ; silent in test
+        ld      (music_ok), a           ; group 7 probes it
         ld      (muted), a
         ld      (ei_done), a
         ld      hl, 0
@@ -2166,6 +2206,12 @@ m3_test:
         ld      (hl), 0                 ; +10 checker byte
         inc     hl
         ld      (hl), 0                 ; +11 owner after exit
+        inc     hl
+        ld      (hl), 0                 ; +12 MMLDRV present
+        inc     hl
+        ld      (hl), 0                 ; +13 playing mask seen
+        inc     hl
+        ld      (hl), 0                 ; +14 getmml readback len
         ; group 1: generation counts
         call    gen_stage
         ld      a, (left_tiles)
@@ -2366,9 +2412,71 @@ t6_pass:
         ld      (EVID + 8), a
         ld      a, 6
         call    t_flag
-        jr      t_done
+        jr      t7
 t6_fail:
         call    gram_release
+        call    t_fail
+        jr      t7
+t7:
+        ; group 7: BGM/SE through MMLDRV.  With the
+        ; driver resident, start the title BGM (ch
+        ; 0/1 loop) and a match SE (ch 2), tick, and
+        ; require the BGM channels in the playing
+        ; mask, a getmml readback of the BGM string
+        ; (fn 6), and silence after stop-all.  With
+        ; no driver the defined silent fallback is
+        ; the pass form (+12 = 0).
+        call    mml_query               ; carry = absent
+        jr      c, t7_absent
+        ld      a, 1
+        ld      (EVID + 12), a
+        ld      (music_ok), a
+        xor     a
+        ld      (muted), a
+        call    music_bgm
+        ld      hl, mml_se_match
+        call    music_se
+        ld      b, 30                   ; ~0.5 s of ticks
+t7_tick:
+        push    bc
+        call    mml_tick
+        pop     bc
+        djnz    t7_tick
+        call    mml_query               ; c = playing mask
+        jr      c, t7_fail
+        ld      a, c
+        ld      (EVID + 13), a
+        and     3                       ; BGM ch 0/1 loop
+        cp      3
+        jr      nz, t7_fail
+        ld      b, 0                    ; channel 0
+        ld      c, 64                   ; capacity incl. NUL
+        ld      hl, seq                 ; scratch (90 bytes)
+        call    mml_getmml              ; hl = chars copied
+        jr      c, t7_fail
+        ld      a, l
+        ld      (EVID + 14), a
+        cp      46                      ; len(mml_bgm0)
+        jr      nz, t7_fail
+        ld      a, (seq)
+        cp      'T'
+        jr      nz, t7_fail
+        call    music_stop_all
+        call    mml_query
+        jr      c, t7_fail
+        ld      a, c
+        or      a                       ; silent after stop
+        jr      nz, t7_fail
+        jr      t7_pass
+t7_absent:
+        xor     a
+        ld      (EVID + 12), a
+t7_pass:
+        ld      a, 7
+        call    t_flag
+        jr      t_done
+t7_fail:
+        call    music_stop_all
         call    t_fail
         jr      t_done
 t6_read:                                ; B plane readback
