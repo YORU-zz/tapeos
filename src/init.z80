@@ -25,9 +25,10 @@
 ;
 ; Work, in order:
 ;   1. load the GTLEDIT line-editing engine to its seat
-;      (resident loading is init's job; TMSH gl_boot then
-;      reloads the same engine harmlessly, and an
-;      extension shell gets line editing from the start);
+;      (resident loading is init's job; TMSH gl_boot sees
+;      the seat magic and skips its duplicate media load,
+;      only re-patching cur_x, and an extension shell
+;      gets line editing from the start);
 ;   2. run the startup script INITRC (/ETC/INITRC on a
 ;      ver.1 volume first, else the root of drive 0;
 ;      at most 512 bytes; absent = defaults). Each line:

@@ -425,8 +425,10 @@ fer_bad:
 
 ; fe_blks: B = ceil((front_len) / 256). Destroys AF/DE/HL.
 ; fe_wrblk / fe_rdblk: one 256-byte block HL <-> EMM block
-; DE. Preserves BC/DE/HL. Destroys AF. Uses fe_cnt (B cannot
-; count: it holds the port's high byte 0D03h).
+; DE. Preserves BC/DE/HL. Destroys AF/E. Direction is
+; decided once (fe_dir) and the byte count is the E
+; register wrapping (B holds the port high byte 0D03h);
+; the old per-byte fe_dir/fe_cnt memory traffic is gone.
 ; fe_wrblocks / fe_rdblocks: B blocks HL <-> EMM blocks from
 ; DE. Preserves HL/DE. Destroys B/AF. (HL is block-aligned,
 ; so inc h advances it by 256.)
@@ -464,25 +466,24 @@ feb_blk:
         push    hl
         call    emm_setblk
         ld      bc, EMM_D
-        xor     a
-        ld      (fe_cnt), a
-feb_lp1:
+        ld      e, 0                    ; 256 bytes (wraps)
         ld      a, (fe_dir)
         or      a
         jr      nz, feb_rd
+feb_wr:
         ld      a, (hl)
         inc     hl
         out     (c), a
-        jr      feb_nxt
+        dec     e
+        jr      nz, feb_wr
+        jr      feb_done
 feb_rd:
         in      a, (c)
         ld      (hl), a
         inc     hl
-feb_nxt:
-        ld      a, (fe_cnt)
-        inc     a
-        ld      (fe_cnt), a
-        jr      nz, feb_lp1
+        dec     e
+        jr      nz, feb_rd
+feb_done:
         pop     hl
         pop     de
         pop     bc
@@ -533,8 +534,9 @@ front_loaded    equ     0e2e2h         ; 1 = a front is loaded
 fe_prog         equ     0e2e3h
 fe_emmok        equ     0e2e4h         ; 1 = EMM golden copy present
 fe_nblk         equ     0e2f4h         ; RAMDISK eviction start (2B)
-fe_cnt          equ     0e2f6h         ; EMM block-copy byte
-                                        ; counter (hole cell)
+fe_cnt          equ     0e2f6h         ; (hole cell; the EMM
+                                        ; block copy counts in
+                                        ; E now, kept named)
 fe_dir          equ     0e367h         ; block-copy direction
                                         ; (rt_buf tail byte;
                                         ; RTGET scratch is not

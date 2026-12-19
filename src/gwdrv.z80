@@ -243,31 +243,41 @@ gw_xfer:
         jp      gw_bank_restore
 
 ; gw_line: A = j (8..31), HL = window pointer.
-; Moves 2048 bytes; HL advances by 2048.
+; Moves 2048 bytes; HL advances by 2048.  Direction is
+; decided once (gw_tmp: 0 read / 1 write) and the two
+; directions have separate loops; the 2048 consecutive
+; ports are counted as 8 runs of 256 by the low port
+; byte wrapping, so the inner loop carries no direction
+; test and no 16-bit counter.
 gw_line:
         add     a, a
         add     a, a
         add     a, a                    ; b = j << 3
         ld      b, a
         ld      c, 0
-        ld      de, 2048
-gwl_lp:
+        ld      d, 8                    ; 8 x 256 ports
         ld      a, (gw_tmp)
         or      a
         jr      nz, gwl_wr
+gwl_rd:
         in      a, (c)
         ld      (hl), a
-        jr      gwl_nx
+        inc     hl
+        inc     c
+        jr      nz, gwl_rd
+        inc     b
+        dec     d
+        jr      nz, gwl_rd
+        ret
 gwl_wr:
         ld      a, (hl)
         out     (c), a
-gwl_nx:
         inc     hl
-        inc     bc                      ; next cell port
-        dec     de
-        ld      a, d
-        or      e
-        jr      nz, gwl_lp
+        inc     c
+        jr      nz, gwl_wr
+        inc     b
+        dec     d
+        jr      nz, gwl_wr
         ret
 
 ; gw_probe: detect the screen-mode port and a real

@@ -1185,10 +1185,11 @@ msg_gate:       db      "CP/M disk: write? (Y/N) ", 0
 ; -------------------------------------------------
 ; cf_getc: -> HL = byte / -1.
 cf_getc:
-        ld      a, (cf_isopen)
-        or      a
+        ld      hl, (cf_isopen)         ; l = isopen, h = mode
+        ld      a, l                    ; (adjacent cells: one
+        or      a                       ; 16-bit load for both)
         jr      z, cfg_eof
-        ld      a, (cf_mode)
+        ld      a, h
         cp      'r'
         jr      nz, cfg_eof
         ld      hl, (cf_pos)
@@ -1203,9 +1204,12 @@ cfg_serve:
         ld      de, cf_buf
         add     hl, de
         ld      a, (hl)
-        ld      hl, (cf_pos)
-        inc     hl
-        ld      (cf_pos), hl
+        ld      hl, cf_pos              ; cf_pos++ in place:
+        inc     (hl)                    ; low byte, high byte
+        jr      nz, cfg_posok           ; only on the 255->256
+        inc     hl                      ; wrap (pos <= cf_len
+        inc     (hl)                    ; <= 256 here)
+cfg_posok:
         ld      l, a
         ld      h, 0
         or      a
@@ -1359,16 +1363,17 @@ cfr_cpm_err:
 ; cf_putc: A = byte -> HL = byte / -1.
 cf_putc:
         ld      c, a
-        ld      a, (cf_fkind)
+        ld      hl, (cf_mode)           ; l = mode, h = fkind
+        ld      a, h                    ; (adjacent cells)
         cp      7
         jp      z, cf_dev_putc
         ld      a, (cf_isopen)
         or      a
         jr      z, cfp_err
-        ld      a, (cf_mode)
+        ld      a, l
         cp      'w'
         jr      nz, cfp_err
-        ld      a, (cf_fkind)
+        ld      a, h
         cp      1
         jr      z, cfp_tosd
         cp      2
@@ -1378,15 +1383,13 @@ cfp_buffer:
         ld      de, cf_buf
         add     hl, de
         ld      (hl), c
-        ld      hl, (cf_wlen)
-        inc     hl
-        ld      (cf_wlen), hl
-        ld      de, 256
-        or      a
-        sbc     hl, de
-        jr      c, cfp_ok
-        push    bc
-        call    cf_flush                ; full buffer
+        ld      hl, cf_wlen             ; cf_wlen++ in place;
+        inc     (hl)                    ; it only ever reaches
+        jr      nz, cfp_ok              ; 256 by the low byte
+        inc     hl                      ; wrapping, which is
+        inc     (hl)                    ; exactly the flush
+        push    bc                      ; point (cf_flush
+        call    cf_flush                ; still sees 256)
         pop     bc
         jr      c, cfp_err
 cfp_ok:
@@ -1400,17 +1403,17 @@ cfp_err:
         ret
 cfp_tosd:
         ld      hl, (cf_stage)
-        ld      de, STAGE_MAX
-        or      a
-        sbc     hl, de
-        jr      nc, cfp_err              ; staging full
-        ld      hl, (cf_stage)
+        ld      a, h
+        cp      STAGE_MAX / 256         ; stage <= 2048, so
+        jr      nc, cfp_err             ; high byte decides
         ld      de, STAGE
         add     hl, de
         ld      (hl), c
-        ld      hl, (cf_stage)
+        ld      hl, cf_stage            ; cf_stage++ in place
+        inc     (hl)
+        jr      nz, cfp_ok
         inc     hl
-        ld      (cf_stage), hl
+        inc     (hl)
         jr      cfp_ok
 
 ; cf_flush: write cf_buf[0..cf_wlen) to the foreign

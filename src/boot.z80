@@ -60,41 +60,26 @@ done:
         jr      done
 
 ; ---------------------------------------------------------------
-; clear_gram: zero GVRAM bank 0 (offsets 8..31 of every 32-byte
-; cell block). The graphic plane is composited under the text
-; plane on the X1, and the IPL leaves leaked bytes in GVRAM
-; (xmil: PPI port C bit5 falling edge arms the one-shot GVRAM
-; write latch, so part of the IPL's own text output lands in
-; GVRAM and shows through blank cells as a dash/dot pattern).
-; Port for block offset j of cell c is (j << 11) + c, j = 8..31.
+; clear_gram: zero GVRAM bank 0 (offsets 8..31 of every
+; 32-byte cell block). The graphic plane is composited under
+; the text plane on the X1, and the IPL leaves leaked bytes
+; in GVRAM (xmil: PPI port C bit5 falling edge arms the
+; one-shot GVRAM write latch, so part of the IPL's own text
+; output lands in GVRAM and shows through blank cells as a
+; dash/dot pattern). Port for block offset j of cell c is
+; (j << 11) + c, j = 8..31; that set is exactly the
+; consecutive ports 4000h..0ffffh, so walk the port number
+; itself (same form as gram_x1.inc).
 ; ---------------------------------------------------------------
 clear_gram:
-        ld      hl, 0                   ; cell index 0..2047
-cg_cell:
-        ld      a, 8                    ; j = 8..31
-cg_j:
-        push    af
-        push    hl
-        sla     a
-        sla     a
-        sla     a                       ; a = j * 8
-        ld      b, a
-        ld      a, h
-        and     07h                     ; cell >> 8 (cell < 2048)
-        or      b
-        ld      b, a                    ; B = port high byte
-        ld      c, l                    ; C = port low byte
+        ld      bc, 04000h              ; first port (j=8, cell 0)
         xor     a
+cg_lp:
         out     (c), a
-        pop     hl
-        pop     af
-        inc     a
-        cp      32
-        jr      nz, cg_j
-        inc     hl
-        ld      a, h
-        cp      08h
-        jr      nz, cg_cell
+        inc     c
+        jr      nz, cg_lp
+        inc     b
+        jr      nz, cg_lp               ; through 0ffffh, then wrap
         ret
 
 ; ---------------------------------------------------------------

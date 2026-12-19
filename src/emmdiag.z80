@@ -196,32 +196,14 @@ rd_cnt:
 ; clear_gram / clear_screen / putstr: same as src/boot.z80
 ; ---------------------------------------------------------------
 clear_gram:
-        ld      hl, 0
-cg_cell:
-        ld      a, 8
-cg_j:
-        push    af
-        push    hl
-        sla     a
-        sla     a
-        sla     a
-        ld      b, a
-        ld      a, h
-        and     07h
-        or      b
-        ld      b, a
-        ld      c, l
+        ld      bc, 04000h              ; first port (j=8, cell 0)
         xor     a
+cg_lp:
         out     (c), a
-        pop     hl
-        pop     af
-        inc     a
-        cp      32
-        jr      nz, cg_j
-        inc     hl
-        ld      a, h
-        cp      08h
-        jr      nz, cg_cell
+        inc     c
+        jr      nz, cg_lp
+        inc     b
+        jr      nz, cg_lp               ; through 0ffffh, then wrap
         ret
 
 clear_screen:

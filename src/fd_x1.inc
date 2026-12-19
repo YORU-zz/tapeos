@@ -394,20 +394,23 @@ r_io_sel:                               ; unit already selected
         ld      hl, (rd_buf)
         ld      bc, EMM_D
         ld      e, 0                    ; 256 bytes (wraps)
+        ld      a, (rd_dir)             ; direction once:
+        or      a                       ; separate loops, no
+        jr      nz, r_wr                ; per-byte test
 r_lp:
-        ld      a, (rd_dir)
-        or      a
-        jr      nz, r_wr
         in      a, (c)                  ; (hl) <- EMM
         ld      (hl), a
-        jr      r_next
-r_wr:
-        ld      a, (hl)                 ; EMM <- (hl)
-        out     (c), a
-r_next:
         inc     hl
         dec     e
         jr      nz, r_lp
+        or      a                       ; carry clear
+        jr      r_exit
+r_wr:
+        ld      a, (hl)                 ; EMM <- (hl)
+        out     (c), a
+        inc     hl
+        dec     e
+        jr      nz, r_wr
         or      a                       ; carry clear
 r_exit:
         pop     hl
@@ -498,22 +501,23 @@ rg_port:
         ld      b, a                    ; bc = first port
         ld      c, 0
         ld      hl, (rd_buf)
-rg_lp:
-        ld      a, (rd_dir)
+        ld      a, (rd_dir)             ; direction once
         or      a
         jr      nz, rg_wr
+rg_lp:
         in      a, (c)                  ; (hl) <- GRAM
         ld      (hl), a
-        jr      rg_next
+        inc     hl
+        inc     c
+        jr      nz, rg_lp               ; 256 ports (c wraps)
+        jr      rg_fin
 rg_wr:
         ld      a, (hl)                 ; GRAM <- (hl)
         out     (c), a
-rg_next:
         inc     hl
-        inc     bc
-        ld      a, c
-        or      a
-        jr      nz, rg_lp               ; 256 ports (c wraps)
+        inc     c
+        jr      nz, rg_wr
+rg_fin:
         pop     bc
         ld      a, (rd_gsav)
         cp      0ffh

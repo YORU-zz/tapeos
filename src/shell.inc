@@ -230,22 +230,29 @@ prt_loop:
 ; is patched here, because the position-fixed engine cannot
 ; name the (relocatable) image's variables itself (cur_y is
 ; cur_x + 1 in every machine's data block).
+; When .INIT already seated the engine (init separation:
+; resident loading is init's job), the seat magic is already
+; there: skip the duplicate media load and only re-patch the
+; cur_x pointer (init patched the shared cell, this image's
+; cur_x is the live one).  The check is the first three
+; magic bytes, so the +3 history flag (file 'E', resident
+; 1, latches 2/3) does not matter.  No magic, a bad load,
+; or a non-engine file all keep the old behaviour exactly:
+; load once, verify four bytes, else classic input.  The
+; hist_ensure seat audit below is unchanged.
 ; ---------------------------------------------------------------
 gl_boot:
+        ld      b, 3
+        call    glb_chk                 ; "GTL" already seated?
+        jr      z, glb_patch            ; init seated it already
         ld      hl, gl_name
         call    parse_name              ; NAMEBUF = "GTLEDIT"
         call    SVC_FS_LOAD
         jr      c, gl_hist              ; no engine: classic input
-        ld      hl, GTLED_SEAT
-        ld      de, gl_name + 1         ; "GTLE" past the dot
         ld      b, 4
-glb_vlp:
-        ld      a, (de)
-        cp      (hl)
+        call    glb_chk                 ; verify "GTLE"
         jr      nz, gl_hist             ; not the engine: ignore it
-        inc     hl
-        inc     de
-        djnz    glb_vlp
+glb_patch:
         ld      hl, cur_x
         ld      (GTLED_SEAT + 8), hl    ; engine's cur_x pointer
 gl_hist:
@@ -255,6 +262,20 @@ gl_hist:
         ret
 gl_name:
         db      ".GTLEDIT", 0
+; glb_chk: B = 3 or 4; zero flag iff the seat starts
+; with the first B bytes of "GTLE" (B=3 ignores the
+; history-flag byte).  Destroys AF/BC/DE/HL.
+glb_chk:
+        ld      hl, GTLED_SEAT
+        ld      de, gl_name + 1         ; "GTLE" past the dot
+glb_mlp:
+        ld      a, (de)
+        cp      (hl)
+        ret     nz
+        inc     hl
+        inc     de
+        djnz    glb_mlp
+        ret                             ; zero: resident
 
         IF      DEFINED EMMPOOL
 ; ---------------------------------------------------------------
@@ -294,13 +315,7 @@ hist_ensure:
         ld      a, (GTLED_SEAT)
         cp      'G'
         ret     nz                      ; no engine: no history
-        ld      hl, (09003h)            ; module magic "HIST"
-        ld      de, 'H' + 'I' * 256
-        or      a
-        sbc     hl, de
-        jr      nz, he_load
-        ld      a, (09005h)
-        cp      'S'
+        call    he_magic                ; module magic "HIS"?
         jr      nz, he_load
         jr      he_mark                 ; resident: mark + pool
 he_load:
@@ -331,13 +346,7 @@ he_go:
         call    parse_name              ; NAMEBUF = "HISTMOD"
         call    SVC_FS_LOAD             ; to its recorded 09000h
         jr      c, he_fail
-        ld      hl, (09003h)            ; verify the magic
-        ld      de, 'H' + 'I' * 256
-        or      a
-        sbc     hl, de
-        jr      nz, he_fail
-        ld      a, (09005h)
-        cp      'S'
+        call    he_magic                ; verify the magic
         jr      nz, he_fail
 he_mark:
         ld      a, (GTLED_SEAT + 3)
@@ -372,4 +381,15 @@ he_fail:
         ret
 he_name:
         db      ".HISTMOD", 0
+; he_magic: zero flag iff the pool seat starts with the
+; HISTMOD magic "HIS" at +3.  Destroys AF/DE/HL.
+he_magic:
+        ld      hl, (09003h)
+        ld      de, 'H' + 'I' * 256
+        or      a
+        sbc     hl, de
+        ret     nz
+        ld      a, (09005h)
+        cp      'S'
+        ret
         ENDIF

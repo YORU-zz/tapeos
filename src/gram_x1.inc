@@ -14,31 +14,19 @@
 ; pattern on every blank cell. An OS must clear GVRAM at boot;
 ; that is what this does. Port for block offset j of cell c is
 ; (j << 11) + c, j = 8..31 (see tools/mkd88 / README M3 notes).
+; That set is exactly the consecutive port range 4000h..0ffffh:
+; j=8 starts at 4000h and j=31, cell 2047 ends at 0ffffh, with
+; no gaps.  Walk the port number itself instead of recomputing
+; the high byte from (cell, j) for every one of the 49,152
+; bytes (boot path and SYS_GRF_CLEAR both use this).
 ; ---------------------------------------------------------------
 clear_gram:
-        ld      hl, 0                   ; cell index 0..2047
-cg_cell:
-        ld      e, 8                    ; j = 8..31
-cg_j:
-        ld      a, e
-        sla     a
-        sla     a
-        sla     a                       ; a = j * 8
-        ld      b, a
-        ld      a, h
-        and     07h                     ; cell >> 8 (cell < 2048)
-        or      b
-        ld      b, a                    ; B = port high byte
-        ld      c, l                    ; C = port low byte
+        ld      bc, 04000h              ; first port (j=8, cell 0)
         xor     a
+cg_lp:
         out     (c), a
-        inc     e
-        ld      a, e
-        cp      32
-        jr      nz, cg_j
-        inc     hl
-        ld      a, h
-        cp      08h
-        jr      nz, cg_cell
+        inc     c
+        jr      nz, cg_lp
+        inc     b
+        jr      nz, cg_lp               ; through 0ffffh, then wrap
         ret
-

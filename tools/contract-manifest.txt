@@ -16,8 +16,8 @@
 # --- IOCS jump-table templates (36 entries x JP = 108 bytes) in the
 # canonical X1 monitor builds. Offset = iocs_template address -
 # LOADADDR, taken from each build's pasmo listing.
-IOCS build/tapeos-shell.bin 6170 5e762cd393f44cee8cfd02cea11f7b1837a1da6c329ca8e7a394202895c3f05f 72
-IOCS build/tapeos-4800.bin 7169 c50907a26eff47eb6d737e6a4c1bd60f525682a88c4e829c904c68d9fb786a40 72
+IOCS build/tapeos-shell.bin 6150 109b4c9caf8ddcbd4f78c94970dd82156fd52519ac6f3da9576fee01dd229ba0 72
+IOCS build/tapeos-4800.bin 7164 360e6b619f2ea8f876b8d95d843020c2fdf83463e8d8132f7ef42b4bd0ca4a1a 72
 
 # --- Interface constants (equates). Values in decimal.
 EQU src/common.inc I_INKEY 0
@@ -67,7 +67,7 @@ TEXT src/mdv.z80 jp      mdv_start
 # --- Deliverable binaries: byte-identity (sha256). The hashes are
 # the same values the development tree's full manifest records for
 # the corresponding X1 deliverables.
-HASH c8d91a286d2997782e154dc79297139425a9c721c6c2e2b7493f6aa875c530c2 build/tapeos.bin
+HASH e4bc1f2af48326fde97cb36fce6f1d602a3765a9c8540219f316f3901b900a7f build/tapeos.bin
 HASH a197db26a3a068d3c1890192de370ebc3dd2799acf65f440a5a6261c53326ac8 build/edas.bin
 HASH be7327529148c84bb52e61c232dd7dde83ecb9aed617793c3429bae86b466af7 build/newasm.bin
 HASH bc7ac5992163731340bfe08a325375c108de7176a5bbcf018c38467020b4025c build/sced.bin
@@ -180,7 +180,7 @@ HASH 1f3256ddf6b369a85ad2f539b0cbfa7a96953d536866a78884452d054f08db63 build/widt
 SIZE build/init.bin 1226 1226
 HASH b793a2e5dc1871b33e6b2fb02a1384b984f8db862d0300c6b129e91eb5b4087e build/init.bin
 HASH 6f59b568a8dabc70dd92869b13c0f43de177bbb92dbceceaa0cb99d29910da2f build/resctl.bin
-HASH 62b973aa45a48ba8a8aa05b46144cae48400e560188a0584aaa89a4e73ef833b build/gwdrv.bin
+HASH 0c5be41c96150336e996b263377c043fde6122c3f1f75b52095e2ebdb8a05b33 build/gwdrv.bin
 HASH c3fd4201c59aa0731501823d80d72199fce13cc985b5def8c214dfb7422056d7 build/gwtst.bin
 HASH 0b602cf214faab33526a4a95690a6adafec8bfd198b0072dc27c8ca1fa30012b build/gramsv.bin
 HASH 23214bc1f379aae8b921eb9e652c7be6cf7c25669b4f7402facbacb058e32018 build/rdgtst.bin
@@ -195,7 +195,7 @@ HASH bcf1e91f9d841dfa30004a5a4547752bd54a4a8bcfa27ef8f9e9fa08d6953455 build/fsmt
 HASH 97bf8c2a12ab25e579f43e0cd65ba08682a6369b3a0bb0c2e94c0a98d9766bd2 build/fsmprf.bin
 HASH 8180c2be2ab2a9168c7dd61ee9a0bdf2de4e381d3765034b780283a417786924 build/pathrun.bin
 HASH 9dd3e4db263eecd6f2dd5021519af10837217dff1cc79bdc3262de28a80f9c28 build/ddmap.bin
-HASH 89d94712fe8e63aa03a9c99bd6f661ed43ff3153c89b6a91946b1419fbce9def build/cfddovl.bin
+HASH 28d5e5010c1b58a9da8e62baea82c9383913f4f848cc890c937ae32b4f935631 build/cfddovl.bin
 HASH d490a5ed57db9975c90eee177a09471713bd4872b73e77ae984d8113f4357ad1 build/ddtst.bin
 HASH b4ebe0729b9f6d0f8543a796138433411028e1e5834424a780bea30dbf5cc619 build/ddhello.tosr
 HASH 58c86ecfcfe59569491b5347c715af83719b002312c4ce6c8a8f4838ac6086d4 build/cpmod.bin
