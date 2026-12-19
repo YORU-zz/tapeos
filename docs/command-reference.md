@@ -769,7 +769,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 - `r wics` → `g 4000` で対話形式（行番号編集、RUN／LIST／NEW／VLIST／LOAD／SAVE／BYE）、`g 4000 SAMPLE.WIC` でソースファイルを実行して戻ります（引数形式、バナーなし、終了コードつき）。`g 4000 -t` は自己検証です。
 - 実行中は RST 28H 面（C＝機能番号 0〜27 → IOCS、§1.4）を X1 側に新設して設置し、終了時に旧ベクタへ復帰します。
 - `r wicsc` → `g 4000 SAMPLE.WIC SAMPLE` でランタイム込み単体実行ファイルを生成します（文と1対1コード生成、最適化なし、同一ソース2回コンパイルでバイト一致）。`ASM` 文で機械語バイト列を埋め込めます。引数形式は無言で終了コードつき、`g 4000 -t` は自己検証です。セルフコンパイル段3は後置です。
-- WICS版ツール WCAT.WIC／WWC.WIC／WGREP.WIC（CAT／WC／GREPのWICSソース変換、引数接口 ARGC／ARGCH／FOPENA／EXIT を追加）も uni3.d88 に収録しています。詳細：[programs/wics-tools.md](programs/wics-tools.md)
+- WICS版ツール（CAT／WC／GREPのWICSソース変換、引数接口 ARGC／ARGCH／FOPENA／EXIT を追加）は WGREP.WIC を uni3.d88 に収録しています（WCAT.WIC／WWC.WIC は容量確保で外し、ソースは src/ に残存）。詳細：[programs/wics-tools.md](programs/wics-tools.md)
 - 詳細：[programs/wics.md](programs/wics.md)、[programs/wicsc.md](programs/wicsc.md)、言語仕様は [lang-wics.md](lang-wics.md)
 
 ### GRAMSV／GRMTST：GRAM リソース管理層
@@ -810,7 +810,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 ### MATCH3：Match 3 tiles Unlimited
 
 - マッチスリー系パズルです。12×10フィールドに重ねた2×2セルタイルを最大7枚のタワーへ取り、同じ柄3枚連続で消してスコア、連鎖ボーナスあり。ステージは解が存在する形で自動生成され、進むほど柄・枚数・重なりが増えます。
-- PCG層とMMLドライバの最初の消費者です。タイル四分画は `PCG_DEF` で定義し、素のX1でもラスタ同期ライタでPCG表示になります（定義失敗時のみ内蔵グリフ＋色の代替表示）。MMLDRV常駐時はBGM＋効果音、無ければ無音です。
+- PCG層とMMLドライバの最初の消費者です。タイル四分画は `PCG_DEF` で定義し、素のX1でもラスタ同期ライタでPCG表示になります（定義失敗時のみ内蔵グリフ＋色の代替表示）。GRAM取得時（所有者トークン `'3'`）は市松・枠・星屑・カーソル枠のグラフィック背景を描き、他所有者時は他所有者の面に触れずテキスト形式へ縮小します。MMLDRV常駐時はBGM＋効果音、無ければ無音です。
 - `r match3` → `g 4000` で起動、`g 4000 TEST` で自己検証（`MATCH3 TEST PASS`、証拠0xE680「M3T1」）です。
 - 詳細：[programs/match3.md](programs/match3.md)
 

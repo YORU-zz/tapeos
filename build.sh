@@ -2506,7 +2506,11 @@ python3 tools/putfiles build/uni2.d88 --fs1 \
 # and cc2.d88).  .SYSOVL addition then overflowed
 # disk 3 at .SHBODY, so SAMPLE.WIC /
 # WCAT.WIC came off disk 3 (sample sources remain
-# in src/; WWC/WGREP stay).
+# in src/; WWC/WGREP stayed then).  MATCH3 GRAM
+# background growth (+3 records, 2026-12-19) then
+# overflowed disk 3 at .SHBODY, so WWC.WIC came
+# off disk 3 too (sample source remains in src/;
+# WGREP.WIC stays).
 python3 tools/mkd88 build/bootstub.bin build/uni3.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles build/uni3.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
@@ -2558,7 +2562,6 @@ python3 tools/putfiles build/uni3.d88 --fs1 \
     build/wics.bin WICS 0x4000 \
     build/wicsc.bin WICSC 0x4000 \
     build/cfio.bin .CFIO 0x9000 \
-    src/WWC.WIC WWC.WIC 0 \
     src/WGREP.WIC WGREP.WIC 0 \
     build/hooksv.bin HOOKSV 0x4000 \
     build/hddrv.bin HDDRV 0x4000 \

@@ -16,10 +16,23 @@
 ; through the PCG core-service layer (PCG_INFO /
 ; PCG_DEF, RST 08H 90H/91H, spec 14.2) and displayed
 ; with the PCG attribute bit when definition succeeds.
-; On the stock X1 PCG_DEF is a defined failure (the
-; raster-sync writer is later work), so the game falls
-; back to built-in block/symbol glyphs in colour; the
+; The stock X1 defines them through the raster-
+; synchronised writer (2026-12-19); only an
+; environment without a definition path falls back
+; to built-in block/symbol glyphs in colour.  The
 ; tile geometry and rules are identical either way.
+;
+; Graphics background (2026-12-19, the VSHOOT
+; shape): when the GRAM resource layer (spec 13.4)
+; grants the plane to token '3', a checkerboard
+; field, frames, sparkles and a dot-precision
+; cursor frame are drawn into GRAM under the PCG
+; text plane.  Another owner (JCON 'J', RAMDISK
+; 'R', dd-mmap 'D', TISH 'T', MDV 'M', ...) or no
+; plane keeps the exact text form: the plane is
+; never drawn on or cleared behind the owner's
+; back.  Ownership is released and the plane
+; hidden and cleared on every exit path.
 ;
 ; Sound goes through the MML driver module (MMLDRV,
 ; spec 2.18): BGM on channels 0/1 (loop), effects on
@@ -45,10 +58,14 @@ C_PRTMSG        equ     IOCS_BASE + 3 * 3
 C_CRLF          equ     IOCS_BASE + 3 * 4
 C_CLRSCR        equ     IOCS_BASE + 3 * 6
 C_ARGADR        equ     IOCS_BASE + 3 * 32
+SYS_DISP_GRAM   equ     060h
 SYS_DISP_INFO   equ     061h
 SYS_DISP_MODE   equ     062h
+SYS_GRF_CLEAR   equ     070h
 SYS_PCG_DEF     equ     090h
 SYS_PCG_INFO    equ     091h
+GRAMST          equ     0e6f0h          ; spec 13.4 cells
+GR_TOKEN        equ     '3'             ; MATCH3 owner
 EVID            equ     0e680h
 FIELD_W         equ     12
 FIELD_H         equ     10
@@ -109,6 +126,7 @@ set_exit:
 m3_play:
         call    setup_screen
         call    pcg_setup
+        call    gram_setup
         call    music_setup
         ld      hl, 1
         ld      (stage), hl
@@ -136,6 +154,7 @@ m3_loop:
         jr      c, m3_exit
         jr      m3_loop
 m3_exit:
+        call    gram_release
         call    music_stop_all
         ld      a, (ei_done)
         or      a
@@ -177,6 +196,7 @@ setup_screen:
 ; from wait loops).  Carry set = quit (Q/ESC).
 title_screen:
         call    clear_cells
+        call    gram_background
         ld      a, 6
         ld      (txt_attr), a
         ld      de, 0202h               ; x=2,y=2 (d=x,e=y)
@@ -201,10 +221,16 @@ title_screen:
         call    put_str
         ld      a, (music_ok)
         or      a
-        jr      nz, ts_drain
+        jr      nz, ts_gram
         ld      de, 020dh
         ld      hl, msg_nomml
         call    put_str
+ts_gram:
+        ld      a, 7
+        ld      (txt_attr), a
+        ld      de, 020fh
+        ld      bc, 070fh
+        call    put_gram_status
 ts_drain:
         call    drain_keys              ; launch Enter
 ts_wait:
@@ -1202,6 +1228,8 @@ de_attr:
 
 render_all:
         call    clear_cells
+        call    gram_background
+        call    gram_cursor_frame
         ; header
         ld      a, 6
         ld      (txt_attr), a
@@ -1380,6 +1408,9 @@ rt_num:
 rp_pcg:
         ld      de, 1b0ch
         call    put_str
+        ld      de, 1b10h               ; x=27,y=16
+        ld      bc, 1b11h               ; x=27,y=17
+        call    put_gram_status
         ld      a, (music_ok)
         or      a
         jr      nz, rp_help
@@ -1433,10 +1464,481 @@ msg_undo:       db      "UNDO", 0
 msg_pcg:        db      "PCG:", 0
 msg_pcg_on:     db      "DEFINED", 0
 msg_pcg_fb:     db      "FALLBACK", 0
+msg_gram:       db      "GRAM:", 0
+msg_gram_on:    db      "ON", 0
+msg_gram_fb:    db      "FALLBK", 0
+
+; put_gram_status: de = label pos, bc = value pos.
+put_gram_status:
+        push    bc
+        ld      hl, msg_gram
+        call    put_str
+        ld      a, (gram_ok)
+        or      a
+        ld      hl, msg_gram_fb
+        jr      z, pgs_put
+        ld      hl, msg_gram_on
+pgs_put:
+        pop     de
+        jp      put_str
 msg_nomml2:     db      "NO MMLDRV", 0
 msg_help:       db      "HJKL MOVE SPACE PICK U UNDO R M Q", 0
 msg_clear:      db      " STAGE CLEAR! SPACE=NEXT ", 0
 msg_over:       db      " GAME OVER  SPACE=RETRY ", 0
+
+
+; ---------------------------------------------------------------
+; Graphics plane (GRAM): ownership, setup, release,
+; background.  Direct GRAMST cell arbitration (the
+; JCON/MDV/VSHOOT shape, spec 13.4): the GRAMSV
+; image sits in the 0x9000 pool seat and loading it
+; here would evict pool residents (MMLDRV may be
+; there), so acquire/release arbitrate against the
+; documented state cells.  Token '3'; re-acquire by
+; our own token is idempotent (count stays 1), so a
+; stale '3' from a crashed run is recovered.
+; ---------------------------------------------------------------
+gr_cells:
+        ld      a, (GRAMST + 3)
+        cp      'G'
+        jr      nz, gr_cells_init
+        ld      a, (GRAMST + 4)
+        cp      'R'
+        ret     z
+gr_cells_init:
+        call    gr_clear_owner
+        ld      a, 'G'
+        ld      (GRAMST + 3), a
+        ld      a, 'R'
+        ld      (GRAMST + 4), a
+        ret
+
+; gram_setup: gram_ok = 1 when the plane is ours,
+; cleared and shown.  Another owner or a missing
+; plane leaves gram_ok = 0 and the text form in
+; charge; the other owner's plane is not touched.
+gram_setup:
+        xor     a
+        ld      (gram_ok), a
+        ld      (gram_owned), a
+        call    gr_cells
+        ld      a, (GRAMST)
+        or      a
+        jr      z, gs_take
+        cp      GR_TOKEN
+        ret     nz                      ; another owner
+        jr      gs_have                 ; stale own token
+gs_take:
+        ld      a, GR_TOKEN
+        ld      (GRAMST), a
+        ld      a, 1
+        ld      (GRAMST + 1), a
+        xor     a
+        ld      (GRAMST + 2), a
+gs_have:
+        ld      a, 1
+        ld      (gram_owned), a
+        rst     008h
+        db      SYS_GRF_CLEAR
+        jr      c, gs_fail
+        ld      a, 1
+        rst     008h
+        db      SYS_DISP_GRAM           ; show it
+        jr      c, gs_fail
+        ld      a, 1
+        ld      (GRAMST + 2), a         ; initialised
+        ld      (gram_ok), a
+        ret
+gs_fail:
+        call    gram_release            ; no plane: free
+        ret
+
+; gram_release: clear, hide and free, only when
+; ours.  Safe when setup never ran or failed.
+gram_release:
+        ld      a, (gram_owned)
+        or      a
+        ret     z
+        xor     a
+        ld      (gram_owned), a
+        ld      (gram_ok), a
+        rst     008h
+        db      SYS_GRF_CLEAR           ; no residue
+        xor     a
+        rst     008h
+        db      SYS_DISP_GRAM           ; hide (A = 0)
+        call    gr_cells
+        ld      a, (GRAMST)
+        cp      GR_TOKEN
+        ret     nz
+gr_clear_owner:
+        xor     a
+        ld      (GRAMST), a
+        ld      (GRAMST + 1), a
+        ld      (GRAMST + 2), a
+        ret
+
+; gr_byte: d = x cell (0..39), e = y dot (0..199),
+; c = colour (1=B, 2=R, 4=G), a = bits.  Writes the
+; whole byte on the colour planes only (the plane
+; was cleared by gram_background, so no readback
+; merge is needed).  Direct cell-address ports
+; (spec 13.2 geometry, the VSHOOT/MDV shape).
+; Clobbers af, bc, de, hl.
+gr_byte:
+        ld      (gr_bits), a
+        ld      a, e
+        cp      200
+        ret     nc
+        ld      a, c
+        ld      (gr_color), a
+        call    gr_cell_calc
+        ld      a, (gr_row)
+        add     a, 8
+        add     a, a
+        add     a, a
+        add     a, a                    ; (8+row) << 3
+        ld      (gr_j), a               ; port high base
+        ld      a, 3
+        ld      (gr_planes), a
+gb_plane:
+        ld      a, (gr_color)
+        and     1
+        jr      z, gb_next
+        ld      hl, (gr_cell)
+        ld      a, (gr_j)
+        or      h
+        ld      b, a
+        ld      c, l
+        ld      a, (gr_bits)
+        ld      d, a
+        in      a, (c)                  ; OR-merge: corners
+        or      d                       ; and overlaps survive
+        out     (c), a
+gb_next:
+        ld      a, (gr_color)
+        srl     a
+        ld      (gr_color), a
+        ld      a, (gr_j)
+        add     a, 64                   ; next plane
+        ld      (gr_j), a
+        ld      hl, gr_planes
+        dec     (hl)
+        jr      nz, gb_plane
+        ret
+
+; gr_cell_calc: d = x cell, e = y dot ->
+; gr_cell = (y/8)*40 + x, gr_row = y&7.
+; Clobbers af, bc, hl.  Preserves de.
+gr_cell_calc:
+        ld      a, e
+        and     7
+        ld      (gr_row), a
+        ld      a, e
+        srl     a
+        srl     a
+        srl     a
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; *8
+        ld      b, h
+        ld      c, l
+        add     hl, hl
+        add     hl, hl                  ; *32
+        add     hl, bc                  ; *40
+        ld      c, d
+        ld      b, 0
+        add     hl, bc
+        ld      (gr_cell), hl
+        ret
+
+; gr_read: d = x cell, e = y dot, c = plane
+; (0=B, 1=R, 2=G) -> a = plane byte.  TEST only.
+gr_read:
+        ld      a, c
+        add     a, a
+        add     a, a
+        add     a, a                    ; plane * 8
+        ld      (gr_j), a
+        call    gr_cell_calc
+        ld      a, (gr_row)
+        ld      hl, gr_j
+        add     a, (hl)
+        add     a, 8
+        add     a, a
+        add     a, a
+        add     a, a
+        ld      hl, (gr_cell)
+        or      h
+        ld      b, a
+        ld      c, l
+        in      a, (c)
+        ret
+
+; gr_dot_cell: a = x cell; y/colour/mask from
+; gr_y/gr_col/gr_m0.
+gr_dot_cell:
+        ld      d, a
+        ld      a, (gr_y)
+        ld      e, a
+        ld      a, (gr_col)
+        ld      c, a
+        ld      a, (gr_bits)
+        jp      gr_byte
+
+; gr_hline: (gr_y) dot row, cells (gr_x0)..(gr_x1)
+; inclusive, colour (gr_col), edge masks (gr_m0)
+; for the first cell and (gr_m1) for the last;
+; middle cells are 0FFh.  A one-cell line ANDs both.
+gr_hline:
+        ld      a, (gr_x0)
+        ld      (gr_x), a
+ghl_loop:
+        ld      a, 0ffh
+        ld      (gr_bits), a
+        ld      a, (gr_x)
+        ld      hl, gr_x0
+        cp      (hl)
+        jr      nz, ghl_not0
+        ld      a, (gr_m0)
+        ld      (gr_bits), a
+ghl_not0:
+        ld      a, (gr_x)
+        ld      hl, gr_x1
+        cp      (hl)
+        jr      nz, ghl_put
+        ld      a, (gr_bits)
+        ld      hl, gr_m1
+        and     (hl)
+        ld      (gr_bits), a
+ghl_put:
+        ld      a, (gr_x)
+        call    gr_dot_cell
+        ld      a, (gr_x)
+        ld      hl, gr_x1
+        cp      (hl)
+        ret     z
+        inc     a
+        ld      (gr_x), a
+        jr      ghl_loop
+
+; gr_vline: x cell (gr_x0), bit (gr_m0), dot rows
+; (gr_y)..(gr_y1) inclusive, colour (gr_col).
+; Leaves gr_y = gr_y1.
+gr_vline:
+        ld      a, (gr_m0)
+        ld      (gr_bits), a
+gvl_loop:
+        ld      a, (gr_x0)
+        call    gr_dot_cell
+        ld      a, (gr_y)
+        ld      hl, gr_y1
+        cp      (hl)
+        ret     z
+        inc     a
+        ld      (gr_y), a
+        jr      gvl_loop
+
+; gr_frame: rectangle from the gr_* cells:
+; top/bottom rows (gr_y)/(gr_y1), left/right cells
+; (gr_x0)/(gr_x1) with masks (gr_m0)/(gr_m1).
+; The vertical sides reuse gr_m0/gr_m1 as their
+; single bits, so callers pass one-bit side masks
+; and the horizontal edge masks separately via
+; gr_hm0/gr_hm1.
+gr_frame:
+        ld      a, (gr_y)
+        push    af
+        ld      a, (gr_hm0)
+        ld      (gr_m0), a
+        ld      a, (gr_hm1)
+        ld      (gr_m1), a
+        call    gr_hline                ; top
+        ld      a, (gr_y1)
+        ld      (gr_y), a
+        call    gr_hline                ; bottom
+        pop     af
+        ld      (gr_y), a
+        push    af
+        ld      a, (gr_vm0)
+        ld      (gr_m0), a
+        call    gr_vline                ; left
+        pop     af
+        ld      (gr_y), a
+        ld      a, (gr_x0)
+        push    af
+        ld      a, (gr_x1)
+        ld      (gr_x0), a
+        ld      a, (gr_vm1)
+        ld      (gr_m0), a
+        call    gr_vline                ; right
+        pop     af
+        ld      (gr_x0), a
+        ret
+
+; gr_frame_tab: hl = 9-byte frame table
+; (col,y,y1,x0,x1,hm0,hm1,vm0,vm1) -> draw it.
+; The gr_* cells are laid out in that order.
+gr_frame_tab:
+        ld      de, gr_col
+        ld      bc, 9
+        ldir
+        jp      gr_frame
+
+; gram_background: clear + checkerboard field,
+; field/tower frames, sparkles, cursor frame.
+; No-op unless gram_ok.  Called on title and on
+; every render_all (key-paced, not per frame), so
+; the previous cursor frame needs no erase list.
+gram_background:
+        ld      a, (gram_ok)
+        or      a
+        ret     z
+        rst     008h
+        db      SYS_GRF_CLEAR
+        ; --- checkerboard dots under the field ---
+        xor     a
+        ld      (rnd_y), a
+gcb_row:
+        xor     a
+        ld      (rnd_x), a
+gcb_col:
+        ; parity picks colour (blue/magenta) + mask
+        ld      a, (rnd_x)
+        ld      hl, rnd_y
+        add     a, (hl)
+        and     1
+        ld      b, a
+        add     a, a
+        inc     a                       ; 1 blue / 3 magenta
+        ld      (gr_col), a
+        ld      a, 020h                 ; even: x+2/+10
+        dec     b
+        jr      nz, gcb_mask
+        ld      a, 002h                 ; odd: x+6/+14
+gcb_mask:
+        ld      (gr_bits), a            ; same mask both cells
+        ; x cells 1+fx*2 and 2+fx*2; y base 18+fy*16
+        ld      a, (rnd_x)
+        add     a, a
+        inc     a
+        ld      (gr_x), a
+        ld      a, (rnd_y)
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, 18
+        ld      (gr_y), a
+        ld      a, 4
+        ld      (gr_n), a
+gcb_band:
+        ld      a, (gr_x)
+        call    gr_dot_cell
+        ld      a, (gr_x)
+        inc     a
+        call    gr_dot_cell
+        ld      a, (gr_y)
+        add     a, 4
+        ld      (gr_y), a
+        ld      hl, gr_n
+        dec     (hl)
+        jr      nz, gcb_band
+        ld      a, (rnd_x)
+        inc     a
+        ld      (rnd_x), a
+        cp      FIELD_W
+        jp      c, gcb_col
+        ld      a, (rnd_y)
+        inc     a
+        ld      (rnd_y), a
+        cp      FIELD_H
+        jp      c, gcb_row
+        ; --- field + tower frames ---
+        ld      hl, frame_field
+        call    gr_frame_tab
+        ld      hl, frame_tower
+        call    gr_frame_tab
+        ; --- sparkles (fixed table) ---
+        ld      hl, sparkle_tab
+        ld      a, 7
+        ld      (gr_n), a
+gsp_loop:
+        ld      a, (hl)
+        ld      d, a                    ; x cell
+        inc     hl
+        ld      a, (hl)
+        ld      e, a                    ; y dot
+        inc     hl
+        ld      a, (hl)
+        ld      c, a                    ; colour
+        inc     hl
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        call    gr_byte
+        pop     hl
+        ld      a, (gr_n)
+        dec     a
+        ld      (gr_n), a
+        jr      nz, gsp_loop
+        ret
+
+; gram_cursor_frame: white frame around the cursor
+; tile (render_all only; the title has no cursor).
+gram_cursor_frame:
+        ld      a, (gram_ok)
+        or      a
+        ret     z
+        ld      a, 7
+        ld      (gr_col), a
+        ld      a, (cursor_y)
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, 15
+        ld      (gr_y), a
+        add     a, 17
+        ld      (gr_y1), a
+        jp      gr_cursor
+
+; gr_cursor: white frame one dot outside the cursor
+; tile.  Left dot x = 7+cx*16 (cell cx*2, bit 0),
+; right dot x = 24+cx*16 (cell cx*2+3, bit 7).
+gr_cursor:
+        ld      a, (cursor_x)
+        add     a, a
+        ld      (gr_x0), a              ; left cell
+        add     a, 3
+        ld      (gr_x1), a              ; right cell
+        ld      hl, cursor_masks
+        ld      de, gr_hm0
+        ld      bc, 4
+        ldir
+        jp      gr_frame
+cursor_masks:
+        db      001h, 080h, 001h, 080h  ; hm0,hm1,vm0,vm1
+
+; frame tables: col,y,y1,x0,x1,hm0,hm1,vm0,vm1.
+frame_field:
+        db      5, 12, 179, 0, 25, 00fh, 0f0h, 008h, 010h
+frame_tower:
+        db      6, 28, 47, 25, 39, 007h, 0fch, 004h, 004h
+
+; sparkle_tab: x cell, y dot, colour, bits x7.
+; Right panel and bottom margin, clear of text
+; rows that carry numbers where practical.
+sparkle_tab:
+        db      27, 60, 7, 010h
+        db      31, 68, 5, 004h
+        db      35, 62, 6, 040h
+        db      38, 74, 7, 002h
+        db      28, 84, 3, 020h
+        db      33, 92, 5, 008h
+        db      37, 86, 7, 001h
 
 ; ---------------------------------------------------------------
 ; PCG definition through the core-service layer
@@ -1625,6 +2127,7 @@ rm_done:
 m3_test:
         call    setup_screen
         call    pcg_setup
+        call    gram_setup
         xor     a
         ld      (music_ok), a           ; silent in test
         ld      (muted), a
@@ -1652,6 +2155,17 @@ m3_test:
         inc     hl
         ld      a, (pcg_ok)
         ld      (hl), a                 ; +6 pcg_ok
+        inc     hl
+        ld      a, (gram_ok)
+        ld      (hl), a                 ; +7 gram_ok
+        inc     hl
+        ld      (hl), 0                 ; +8 group 6 flag
+        inc     hl
+        ld      (hl), 0                 ; +9 frame byte
+        inc     hl
+        ld      (hl), 0                 ; +10 checker byte
+        inc     hl
+        ld      (hl), 0                 ; +11 owner after exit
         ; group 1: generation counts
         call    gen_stage
         ld      a, (left_tiles)
@@ -1803,12 +2317,63 @@ t5_loop:
         jr      nz, t5_fail
         ld      a, 5
         call    t_flag
-        jr      t_done
+        jr      t6
 t5_bad:
         pop     hl
         pop     bc
 t5_fail:
         call    t_fail
+t6:
+        ; group 6: GRAM background + release.  With
+        ; the plane ours, the field frame (cyan, B
+        ; plane byte at cell 0 / y 12 = 00Fh) and a
+        ; checker dot (blue, cell 1 / y 18 = 020h)
+        ; must read back, and release must free the
+        ; GRAMST owner.  Without the plane (another
+        ; owner / none) gram_ok = 0, rendering still
+        ; works and the owner cell is untouched.
+        ld      a, 5
+        ld      (cursor_x), a
+        ld      a, 4
+        ld      (cursor_y), a
+        call    gram_background
+        ld      a, (gram_ok)
+        or      a
+        jr      z, t6_fallback
+        ld      de, 000ch               ; cell 0, y 12
+        call    t6_read
+        ld      (EVID + 9), a
+        cp      00fh
+        jr      nz, t6_fail
+        ld      de, 0112h               ; cell 1, y 18
+        call    t6_read
+        ld      (EVID + 10), a
+        cp      020h
+        jr      nz, t6_fail
+        call    gram_release
+        ld      a, (GRAMST)
+        ld      (EVID + 11), a
+        or      a
+        jr      nz, t6_fail
+        jr      t6_pass
+t6_fallback:
+        ld      a, (GRAMST)
+        ld      (EVID + 11), a
+        cp      GR_TOKEN
+        jr      z, t6_fail              ; ours but not ok?
+t6_pass:
+        ld      a, 1
+        ld      (EVID + 8), a
+        ld      a, 6
+        call    t_flag
+        jr      t_done
+t6_fail:
+        call    gram_release
+        call    t_fail
+        jr      t_done
+t6_read:                                ; B plane readback
+        ld      c, 0
+        jp      gr_read
 t_done:
         ; render the stage-1 field as visual evidence
         xor     a
@@ -2056,6 +2621,29 @@ game_state:     db      0
 prev_key:       db      0
 prev_width:     db      40
 pcg_ok:         db      0
+gram_ok:        db      0
+gram_owned:     db      0
+gr_bits:        db      0
+gr_color:       db      0
+; frame parameter block (gr_frame_tab copies 9
+; bytes here: col,y,y1,x0,x1,hm0,hm1,vm0,vm1)
+gr_col:         db      0
+gr_y:           db      0
+gr_y1:          db      0
+gr_x0:          db      0
+gr_x1:          db      0
+gr_hm0:         db      0
+gr_hm1:          db      0
+gr_vm0:         db      0
+gr_vm1:         db      0
+gr_row:         db      0
+gr_j:           db      0
+gr_planes:      db      0
+gr_cell:        dw      0
+gr_x:           db      0
+gr_m0:          db      0
+gr_m1:          db      0
+gr_n:           db      0
 music_ok:       db      0
 muted:          db      0
 ei_done:        db      0
