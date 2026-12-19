@@ -25,6 +25,7 @@
 IOCS_BASE       equ     0e400h
 INST_BLOCKS     equ     1
 KEYMON_ID       equ     2
+INST_DD         equ     1               ; dd-mmap ledger form (B5)
 
         org     04000h
         jp      keymon_main
@@ -37,24 +38,42 @@ KEYMON_ID       equ     2
 keymon_main:
         ld      hl, word_off
         call    inst_arg_is
-        jr      z, km_off
+        jp      z, km_off
         call    get_argc
         or      a
-        jr      nz, km_usage
+        jp      nz, km_usage
         call    inst_ensure
-        jr      c, km_err
+        jp      c, km_err
         ld      de, 16
         add     hl, de
         ld      b, KEYMON_ID
         ld      c, 1
         call    rmm_register
-        jr      c, km_regerr
+        jp      c, km_regerr
+        call    inst_hold               ; acquire while on
         ld      hl, msg_on
         call    C_PRTMSG
         ret
 km_regerr:
         cp      5
-        jr      z, km_already
+        jr      nz, km_regerr2
+        ld      a, (inst_migrated)
+        or      a
+        jp      z, km_already
+        ld      b, KEYMON_ID
+        call    rmm_unregister
+        ld      hl, (inst_base)
+        ld      de, 16
+        add     hl, de
+        ld      b, KEYMON_ID
+        ld      c, 1
+        call    rmm_register
+        jr      c, km_regerr2
+        call    inst_hold
+        ld      hl, msg_on
+        call    C_PRTMSG
+        ret
+km_regerr2:
         cp      1
         jr      z, km_normm
         call    inst_err
@@ -70,7 +89,8 @@ km_normm:
 km_off:
         ld      b, KEYMON_ID
         call    rmm_unregister
-        jr      c, km_offerr
+        jp      c, km_offerr
+        call    inst_unhold             ; drop the hold
         ld      hl, msg_off
         call    C_PRTMSG
         ret

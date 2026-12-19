@@ -55,6 +55,18 @@
 ;   rmm_setflags   B = id, C = flags
 ;   rmm_unregister B = id
 ;   rmm_stop / rmm_start
+;   rmm_unbase   release the rmm_base reference
+;
+; Home resolution (2026-12-19, inventory B5): the
+; dd-mmap MM0: ledger form is canonical when a live
+; ledger carries a resident entry named RMM; it is
+; resolved with nm_resolve (kind 2), so resolution
+; and reference acquisition are one act and the
+; entry cannot be moved, swapped or reaped while
+; held.  Otherwise the TMEM pool form (kind 0 FIND)
+; is used, as before.  rmm_call pairs its transient
+; reference internally; a direct rmm_base caller
+; must pair it with rmm_unbase.
 
 RMM_IFACE_OFF   equ     144             ; interface entry offset
 RMM_DISP_OFF    equ     40              ; dispatcher entry offset
@@ -64,8 +76,21 @@ RMM_MAXMOD      equ     8               ; table entries
 rmm_name:
         db      "RMM       "            ; 10 bytes, space padded
 
-; rmm_base: -> HL = base, or carry + A = 1 (no RMM).
+; rmm_base: -> HL = base with a reference held
+; (ledger form), or carry + A = 1 (no RMM).
+; Pair with rmm_unbase.
 rmm_base:
+        xor     a
+        ld      (rmm_held), a
+        ld      hl, rmm_name
+        ld      a, NM_KIND_DD
+        call    nm_resolve
+        jr      c, rmb_pool
+        ld      a, 1
+        ld      (rmm_held), a
+        or      a
+        ret
+rmb_pool:
         ld      hl, rmm_name
         xor     a                       ; kind 0: MM pool
         call    nm_find
@@ -75,6 +100,25 @@ rmm_base:
 rmb_none:
         ld      a, 1
         scf
+        ret
+
+; rmm_unbase: release the reference rmm_base took
+; (a no-op for the pool form).  Preserves AF/BC/HL.
+rmm_unbase:
+        ld      a, (rmm_held)
+        or      a
+        ret     z
+        xor     a
+        ld      (rmm_held), a
+        push    af
+        push    bc
+        push    hl
+        ld      hl, rmm_name
+        ld      a, NM_KIND_DD
+        call    nm_release
+        pop     hl
+        pop     bc
+        pop     af
         ret
 
 ; rmm_call: A = function; B/C/HL as the function
@@ -92,11 +136,15 @@ rmm_call:
         ld      a, (rmm_fn)
         ld      bc, (rmm_id)
         ld      hl, (rmm_addr)
-        ; tail-jump to the interface entry
+        call    rmc_jump
+        jp      rmm_unbase              ; preserves AF/BC/HL
+rmc_jump:
         push    hl
         ld      hl, (rmm_ent)
         ex      (sp), hl
-        ret
+        ret                             ; jump to the entry;
+                                        ; its RET lands in
+                                        ; rmm_call above
 
 rmm_query:
         xor     a
@@ -121,3 +169,4 @@ rmm_fn:         db      0
 rmm_id:         dw      0               ; id (lo) / flags (hi)
 rmm_addr:       dw      0
 rmm_ent:        dw      0
+rmm_held:       db      0

@@ -55,6 +55,7 @@ INST_BLOCKS     equ     2               ; scroll-residue scan +
                                         ; period cell outgrew the
                                         ; one-block body (2026-12-17)
 BLINK_ID        equ     1
+INST_DD         equ     1               ; dd-mmap ledger form (B5)
 GTLIN_ACT       equ     0e355h          ; spec 2.9 seats (X1)
 GTLIN_X         equ     0e356h
 GTLIN_Y         equ     0e357h
@@ -83,7 +84,7 @@ blink_main:
         ld      (bl_period), hl
 bl_install:
         call    inst_ensure             ; hl = body base
-        jr      c, bl_err
+        jp      c, bl_err
         ld      hl, (bl_period)
         ld      a, h
         or      l
@@ -107,13 +108,33 @@ bl_reg:
         ld      b, BLINK_ID
         ld      c, 1                    ; execution permitted
         call    rmm_register
-        jr      c, bl_regerr
+        jp      c, bl_regerr
+        call    inst_hold               ; acquire while on
         ld      hl, msg_on
         call    C_PRTMSG
         ret
 bl_regerr:
         cp      5
-        jr      z, bl_already
+        jr      nz, bl_regerr2
+        ld      a, (inst_migrated)
+        or      a
+        jp      z, bl_already
+        ; body migrated under a live registration:
+        ; re-point the table at the ledger body
+        ld      b, BLINK_ID
+        call    rmm_unregister
+        ld      hl, (inst_base)
+        ld      de, 16
+        add     hl, de
+        ld      b, BLINK_ID
+        ld      c, 1
+        call    rmm_register
+        jr      c, bl_regerr2
+        call    inst_hold
+        ld      hl, msg_on
+        call    C_PRTMSG
+        ret
+bl_regerr2:
         cp      1
         jr      z, bl_normm
         call    inst_err
@@ -135,7 +156,8 @@ bl_normm:
 bl_off:
         ld      b, BLINK_ID
         call    rmm_unregister
-        jr      c, bl_offerr
+        jp      c, bl_offerr
+        call    inst_unhold             ; drop the hold
         ld      hl, msg_off
         call    C_PRTMSG
         ret

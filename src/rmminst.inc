@@ -17,6 +17,35 @@
 ; never destroys registrations or module state.
 ; Updating a body is therefore explicit: stop /
 ; unregister, free the area (N F name), install again.
+; Ledger migration (2026-12-19, inventory B5): an
+; includer that defines INST_DD = 1 (RMM / BLINK /
+; KEYMON) installs into the dd-mmap MM0: ledger
+; instead when a live v3 ledger exists: a resident
+; entry (kind 1) with a fixed INST_BLOCKS seat in
+; the low free zone (0x0700-0x19FF, below the
+; kernel, outside every program-load and pool-seat
+; overwrite), pin flag set (no swap), so the load /
+; work seat is ledger-accounted like an install.
+; A live TMEM body is migrated (state copied,
+; patches re-relocated, TMEM area freed); a ledger
+; entry with matching magic is reused in place, a
+; cleanup-reported entry is reinstalled fresh, and
+; a zombie / foreign-kind / undersized entry is a
+; defined refusal (7 / 11).  No live ledger, a full
+; directory or no low-zone run degrades to the TMEM
+; form below (the last with a printed note), so the
+; bootstrap order (pool, RMM, BLINK before any
+; DDMAP INIT) keeps working unchanged.  Other
+; includers (HOOKSV / JCON / IME / HDDRV / MMLDRV /
+; SEDRV) keep the TMEM form: their seats and hook
+; operands are pool-shaped and out of B5 scope.
+; Reference holds (acquire = movement prohibition)
+; are taken by the mains: RMM while POLLVEC is
+; armed, a module while registered; inst_hold /
+; inst_unhold are the pair.  Final removal of the
+; ledger form is stop / off, then DDMAP cleanup +
+; del; of the pool form, stop / off, then N F.
+;
 ; Vector migration (judgement 5): a successful
 ; install also publishes the body base into the
 ; dd-mmap vector table (meta v3 at 0x1A00, slots at
@@ -29,6 +58,10 @@
 ; fragmented allocation is freed again and reported
 ; as error 12 (the pool wants re-initialising).
 
+        IF      NOT DEFINED INST_DD
+INST_DD         equ     0
+        ENDIF
+
 C_CONOUT        equ     IOCS_BASE + 3 * 2
 C_PRTMSG        equ     IOCS_BASE + 3 * 3
 C_CRLF          equ     IOCS_BASE + 3 * 4
@@ -39,6 +72,18 @@ POLLVEC         equ     0e353h          ; spec 2.9 seat (X1)
 ; Carry set + A = error code (1 = no name service,
 ; 8 = MM pool not initialised, others spec 2.7).
 inst_ensure:
+        IF      INST_DD
+        xor     a
+        ld      (inst_home), a
+        ld      (inst_migrated), a
+        ld      a, 2
+        ld      (inst_vkind), a
+        xor     a
+        ld      (inst_vgen), a
+        call    inst_dd_live
+        jp      z, inst_dd_ensure
+        ENDIF
+inst_tmem_ensure:
         ld      hl, inst_name
         xor     a                       ; kind 0: MM pool
         ld      de, INST_BLOCKS
@@ -149,15 +194,28 @@ ic_next:
 
 ie_copy:
         ld      hl, inst_body
-        ld      de, (inst_base)
-        ld      bc, inst_body_end - inst_body
-        ldir
-        ; relocate absolute call/jp operands in the copy
+        ld      (inst_src), hl
+        ld      hl, inst_body_end - inst_body
+        ld      (inst_clen), hl
         ld      hl, (inst_base)
         ld      de, inst_body
         or      a
         sbc     hl, de
         ld      (inst_delta), hl        ; base - assembled addr
+        call    inst_copy_patch
+        call    inst_vector_publish
+        ld      hl, (inst_base)
+        or      a
+        ret
+
+; inst_copy_patch: copy (inst_clen) bytes from
+; (inst_src) to (inst_base), then add (inst_delta)
+; to every patch-table operand in the copy.
+inst_copy_patch:
+        ld      hl, (inst_src)
+        ld      de, (inst_base)
+        ld      bc, (inst_clen)
+        ldir
         ld      hl, inst_patches
 ie_patch:
         ld      e, (hl)
@@ -184,9 +242,6 @@ ie_patch:
         pop     hl
         jr      ie_patch
 ie_patched:
-        call    inst_vector_publish
-        ld      hl, (inst_base)
-        or      a
         ret
 
 ; inst_vector_publish: publish (inst_base) into
@@ -235,12 +290,427 @@ ivp_take:
         inc     hl
         ld      (hl), d
         inc     hl
-        ld      (hl), 0                 ; generation
+        ld      a, (inst_vgen)
+        ld      (hl), a                 ; generation
         inc     hl
-        ld      (hl), 2                 ; kind: ENSURE
+        ld      a, (inst_vkind)
+        ld      (hl), a                 ; kind: 1 ledger / 2 ENSURE
         ei
         ret
 inst_ddsig:     db      "DDMM"
+
+
+        IF      INST_DD
+; ---------------------------------------------------------------
+; dd-mmap ledger form (B5).  Meta v3 at 01A00h:
+; bitmap at +64 (01A40h), directory at +96 (01A60h,
+; 20 entries x 20B: name10 start size flags kind
+; ref gen load).  The seat is INST_BLOCKS contiguous
+; blocks in the low free zone 07h-19h, allocated
+; top-down like a pinned install, entry kind 1
+; (resident) with the pin flag.
+; ---------------------------------------------------------------
+
+; inst_dd_live: Z iff a v3 MM0: ledger is live.
+inst_dd_live:
+        ld      hl, 01a00h
+        ld      de, inst_ddsig
+        ld      b, 4
+idd_live_lp:
+        ld      a, (de)
+        cp      (hl)
+        ret     nz
+        inc     hl
+        inc     de
+        djnz    idd_live_lp
+        ld      a, (01a04h)             ; meta version
+        cp      3
+        ret
+
+; inst_dd_find: -> HL = entry, carry clear; absent:
+; carry set and (inst_empty) = first free slot or 0.
+inst_dd_find:
+        ld      hl, 0
+        ld      (inst_empty), hl
+        ld      hl, 01a60h
+        ld      b, 20
+idd_f_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, idd_f_empty
+        push    bc
+        push    hl
+        ld      de, inst_name
+        ld      b, 10
+idd_f_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, idd_f_miss
+        inc     hl
+        inc     de
+        djnz    idd_f_cmp
+        pop     hl
+        pop     bc
+        or      a
+        ret
+idd_f_miss:
+        pop     hl
+        pop     bc
+        jr      idd_f_next
+idd_f_empty:
+        push    hl
+        ld      hl, (inst_empty)
+        ld      a, h
+        or      l
+        pop     hl
+        jr      nz, idd_f_next
+        ld      (inst_empty), hl
+idd_f_next:
+        ld      de, 20
+        add     hl, de
+        djnz    idd_f_lp
+        scf
+        ret
+
+inst_dd_ensure:
+        call    inst_dd_find
+        jp      c, idd_new
+        ld      (inst_ent), hl
+        ld      de, 15
+        add     hl, de                  ; +15 kind
+        ld      a, (hl)
+        cp      1                       ; resident only
+        jr      nz, idd_refuse7
+        dec     hl                      ; +14 flags
+        ld      a, (hl)
+        ld      (inst_flags), a
+        and     8 + 16                  ; zombie / reservation
+        jr      nz, idd_refuse7
+        ld      hl, (inst_ent)
+        ld      de, 12
+        add     hl, de                  ; +12 size (bytes)
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      a, e
+        or      a
+        ld      a, d
+        jr      z, idd_sz
+        inc     a                       ; blocks, rounded up
+idd_sz:
+        cp      INST_BLOCKS
+        jr      c, idd_refuse11
+        ld      hl, (inst_ent)
+        ld      de, 10
+        add     hl, de                  ; +10 start block
+        ld      a, (hl)
+        ld      h, a
+        ld      l, 0
+        ld      (inst_base), hl
+        ld      a, 1
+        ld      (inst_home), a
+        ld      (inst_vkind), a
+        ld      hl, (inst_ent)
+        ld      de, 17
+        add     hl, de                  ; +17 generation
+        ld      a, (hl)
+        ld      (inst_vgen), a
+        ld      a, (inst_flags)
+        and     128                     ; cleanup reported?
+        jr      nz, idd_reinstall
+        ld      hl, (inst_base)         ; magic match keeps
+        ld      de, inst_magic          ; body and state
+        ld      b, 3
+idd_magic:
+        ld      a, (de)
+        cp      (hl)
+        jp      nz, idd_fresh_inplace
+        inc     hl
+        inc     de
+        djnz    idd_magic
+        call    inst_vector_publish
+        ld      hl, (inst_base)
+        or      a
+        ret
+idd_reinstall:
+        ld      hl, (inst_ent)
+        ld      de, 16
+        add     hl, de                  ; +16 refcount
+        ld      a, (hl)
+        or      a
+        jr      nz, idd_refuse7         ; still held
+        dec     hl
+        dec     hl                      ; +14 flags
+        ld      a, (hl)
+        and     07fh                    ; clear cleanup flag
+        ld      (hl), a
+        ld      hl, (inst_ent)
+        ld      de, 17
+        add     hl, de
+        inc     (hl)                    ; generation++
+        ld      a, (hl)
+        ld      (inst_vgen), a
+        jr      idd_fresh_inplace
+idd_refuse7:
+        ld      a, 7
+        scf
+        ret
+idd_refuse11:
+        ld      a, 11
+        scf
+        ret
+idd_fresh_inplace:
+        call    inst_dd_zero_seat
+        ld      hl, inst_body
+        ld      (inst_src), hl
+        ld      hl, inst_body_end - inst_body
+        ld      (inst_clen), hl
+        ld      hl, (inst_base)
+        ld      de, inst_body
+        or      a
+        sbc     hl, de
+        ld      (inst_delta), hl
+        call    inst_copy_patch
+        call    inst_vector_publish
+        ld      hl, (inst_base)
+        or      a
+        ret
+
+idd_new:
+        ld      hl, (inst_empty)
+        ld      a, h
+        or      l
+        jp      z, idd_fallback         ; directory full
+        call    inst_dd_alloc           ; a = start block
+        jp      c, idd_fallback         ; no low-zone run
+        ld      (inst_blk), a
+        ld      h, a
+        ld      l, 0
+        ld      (inst_base), hl
+        di                              ; entry creation is
+        ld      hl, inst_name           ; one ledger act
+        ld      de, (inst_empty)
+        ld      bc, 10
+        ldir                            ; name, de = +10
+        ld      a, (inst_blk)
+        ld      (de), a
+        inc     de
+        xor     a
+        ld      (de), a                 ; start block
+        inc     de
+        ld      (de), a                 ; size low
+        inc     de
+        ld      a, INST_BLOCKS
+        ld      (de), a                 ; size high (blocks)
+        inc     de
+        ld      a, 1
+        ld      (de), a                 ; flags: pin
+        inc     de
+        ld      (de), a                 ; kind: resident
+        inc     de
+        xor     a
+        ld      (de), a                 ; refcount
+        inc     de
+        ld      (de), a                 ; generation
+        inc     de
+        ld      hl, (inst_base)
+        ld      a, l
+        ld      (de), a
+        inc     de
+        ld      a, h
+        ld      (de), a                 ; recorded load = base
+        ei
+        ld      hl, (inst_empty)
+        ld      (inst_ent), hl
+        ld      a, 1
+        ld      (inst_home), a
+        ld      (inst_vkind), a
+        xor     a
+        ld      (inst_vgen), a
+        ; live TMEM body to migrate?
+        ld      hl, inst_name
+        xor     a                       ; kind 0: MM pool
+        call    nm_find                 ; hl = old base
+        jp      c, idd_fresh_inplace
+        ld      a, e                    ; de = blocks
+        cp      INST_BLOCKS
+        jp      c, idd_fresh_inplace
+        ld      (inst_oldbase), hl
+        ld      de, inst_magic
+        ld      b, 3
+idd_mig_magic:
+        ld      a, (de)
+        cp      (hl)
+        jp      nz, idd_fresh_inplace
+        inc     hl
+        inc     de
+        djnz    idd_mig_magic
+        ld      a, 1
+        ld      (inst_migrated), a
+        ld      hl, (inst_oldbase)
+        ld      (inst_src), hl
+        ld      hl, INST_BLOCKS * 256
+        ld      (inst_clen), hl
+        ld      hl, (inst_base)
+        ld      de, (inst_oldbase)
+        or      a
+        sbc     hl, de
+        ld      (inst_delta), hl        ; new - old
+        call    inst_copy_patch
+        ld      hl, (inst_oldbase)
+        call    inst_vector_clear       ; stale ENSURE slot
+        call    inst_vector_publish
+        ld      hl, inst_name
+        xor     a
+        call    nm_free                 ; TMEM area retired
+        ld      hl, (inst_base)
+        or      a
+        ret
+idd_fallback:
+        ld      hl, msg_instddfull
+        call    C_PRTMSG
+        jp      inst_tmem_ensure
+
+; inst_dd_zero_seat: zero the INST_BLOCKS seat.
+inst_dd_zero_seat:
+        ld      hl, (inst_base)
+        ld      (hl), 0
+        ld      d, h
+        ld      e, l
+        inc     de
+        ld      bc, INST_BLOCKS * 256 - 1
+        ldir
+        ret
+
+; inst_dd_alloc: topmost free run of INST_BLOCKS in
+; the low zone 07h-19h, bits marked.  -> A = start
+; block, carry clear; carry set = no run.
+inst_dd_alloc:
+        ld      a, 019h
+        ld      (inst_blk), a           ; top candidate
+idd_al_lp:
+        ld      a, (inst_blk)
+        sub     INST_BLOCKS - 1
+        cp      07h
+        jr      c, idd_al_fail          ; start below zone
+        ld      (inst_scan), a
+        ld      b, INST_BLOCKS
+idd_al_chk:
+        ld      a, (inst_scan)
+        call    inst_dd_used
+        jr      nz, idd_al_next
+        ld      hl, inst_scan
+        inc     (hl)
+        djnz    idd_al_chk
+        ld      a, (inst_blk)
+        sub     INST_BLOCKS - 1
+        ld      (inst_scan), a
+        ld      b, INST_BLOCKS
+idd_al_mark:
+        ld      a, (inst_scan)
+        call    inst_dd_mark
+        ld      hl, inst_scan
+        inc     (hl)
+        djnz    idd_al_mark
+        ld      a, (inst_blk)
+        sub     INST_BLOCKS - 1
+        or      a
+        ret
+idd_al_next:
+        ld      hl, inst_blk
+        dec     (hl)
+        jr      idd_al_lp
+idd_al_fail:
+        scf
+        ret
+
+; inst_dd_bitptr: A = block -> HL = bitmap byte,
+; A = bit mask.  Preserves BC.
+inst_dd_bitptr:
+        push    bc
+        ld      c, a
+        and     7
+        ld      b, a
+        ld      a, 1
+        jr      z, idd_bp_done
+idd_bp_sh:
+        add     a, a
+        djnz    idd_bp_sh
+idd_bp_done:
+        push    af
+        ld      a, c
+        srl     a
+        srl     a
+        srl     a
+        ld      e, a
+        ld      d, 0
+        ld      hl, 01a40h              ; bitmap (meta + 64)
+        add     hl, de
+        pop     af
+        pop     bc
+        ret
+inst_dd_used:
+        call    inst_dd_bitptr
+        and     (hl)                    ; nz = used
+        ret
+inst_dd_mark:
+        call    inst_dd_bitptr
+        or      (hl)
+        ld      (hl), a
+        ret
+
+; inst_vector_clear: HL = base whose vector slot
+; (if any) is zeroed.  Ledger-live callers only.
+inst_vector_clear:
+        ld      e, l
+        ld      d, h
+        ld      hl, 01a20h              ; vector slots
+        ld      b, 8
+idd_vc_lp:
+        ld      a, (hl)
+        cp      e
+        jr      nz, idd_vc_next
+        inc     hl
+        ld      a, (hl)
+        cp      d
+        dec     hl
+        jr      nz, idd_vc_next
+        xor     a
+        ld      (hl), a
+        inc     hl
+        ld      (hl), a
+        inc     hl
+        ld      (hl), a
+        inc     hl
+        ld      (hl), a
+        ret
+idd_vc_next:
+        push    de
+        ld      de, 4
+        add     hl, de
+        pop     de
+        djnz    idd_vc_lp
+        ret
+
+; inst_hold / inst_unhold: the acquire pair for
+; this installer's ledger entry.  Hold is a no-op
+; in pool form; unhold attempts the release either
+; way (absence is ignored by the mains).
+inst_hold:
+        ld      a, (inst_home)
+        or      a
+        ret     z
+        ld      hl, inst_name
+        ld      a, NM_KIND_DD
+        jp      nm_resolve
+inst_unhold:
+        ld      hl, inst_name
+        ld      a, NM_KIND_DD
+        jp      nm_release
+
+msg_instddfull:
+        db      "MM0 LEDGER FULL: POOL FORM", 13, 10, 0
+        ENDIF
 
 ; inst_arg_is: HL = expected word (0-terminated,
 ; uppercase) -> Z set when argv[0] equals it
@@ -334,3 +804,17 @@ inst_base:      dw      0
 inst_created:   db      0
 inst_delta:     dw      0
 inst_word:      dw      0
+inst_src:       dw      0
+inst_clen:      dw      0
+inst_vkind:     db      2
+inst_vgen:      db      0
+        IF      INST_DD
+inst_home:      db      0               ; 0 pool / 1 ledger
+inst_migrated:  db      0
+inst_ent:       dw      0
+inst_empty:     dw      0
+inst_oldbase:   dw      0
+inst_blk:       db      0
+inst_scan:      db      0
+inst_flags:     db      0
+        ENDIF

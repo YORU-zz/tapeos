@@ -33,6 +33,7 @@
 
 IOCS_BASE       equ     0e400h
 INST_BLOCKS     equ     2               ; resident body blocks
+INST_DD         equ     1               ; dd-mmap ledger form (B5)
 
         org     04000h
         jp      rmm_main
@@ -47,17 +48,32 @@ C_HEXOUT        equ     IOCS_BASE + 3 * 8
 rmm_main:
         ld      hl, word_stop
         call    inst_arg_is
-        jr      z, rm_stop
+        jp      z, rm_stop
         ld      hl, word_list
         call    inst_arg_is
-        jr      z, rm_list
+        jp      z, rm_list
         call    get_argc
         or      a
         jr      nz, rm_usage
+        ld      hl, (POLLVEC)
+        ld      a, h
+        or      l
+        ld      (rm_armed), a           ; nonzero = armed
         call    inst_ensure             ; hl = body base
-        jr      c, rm_err
+        jp      c, rm_err
         push    hl
         call    rmm_start               ; POLLVEC = dispatcher
+        pop     hl
+        push    hl
+        ld      a, (rm_armed)
+        or      a
+        jr      z, rm_hold              ; newly armed: hold
+        ld      a, (inst_migrated)
+        or      a
+        jr      z, rm_nohold            ; hold already taken
+rm_hold:
+        call    inst_hold               ; acquire (ledger)
+rm_nohold:
         pop     hl
         ld      de, msg_title
         call    inst_ready
@@ -66,8 +82,14 @@ rm_err:
         call    inst_err
         ret
 rm_stop:
-        ld      hl, 0
+        ld      hl, (POLLVEC)
+        ld      a, h
+        or      l
+        jr      z, rm_stopped           ; already stopped:
+        ld      hl, 0                   ; no hold to drop
         ld      (POLLVEC), hl
+        call    inst_unhold             ; release the hold
+rm_stopped:
         ld      hl, msg_stopped
         call    C_PRTMSG
         ret
@@ -124,10 +146,11 @@ rml_next:
         djnz    rml_loop
         ld      a, c
         or      a
-        ret     nz
+        jr      nz, rml_done
         ld      hl, msg_nomod
         call    C_PRTMSG
-        ret
+rml_done:
+        jp      rmm_unbase              ; drop the reference
 rm_normm:
         ld      hl, msg_normm
         call    C_PRTMSG
@@ -141,6 +164,7 @@ msg_usage:      db      "USAGE: G 4000 [LIST|STOP]", 13, 10, 0
 msg_id:         db      "ID ", 0
 msg_nomod:      db      "NO MODULES", 13, 10, 0
 msg_normm:      db      "NO RMM", 13, 10, 0
+rm_armed:       db      0
 
 inst_patches:
         dw      rp1 + 1 - inst_body
