@@ -19,7 +19,7 @@
 ; unregister, free the area (N F name), install again.
 ; Vector migration (judgement 5): a successful
 ; install also publishes the body base into the
-; dd-mmap vector table (meta at 0xCF00, slots at
+; dd-mmap vector table (meta v3 at 0x1A00, slots at
 ; +32, kind 2 = ENSURE resident) when a valid
 ; DDMAP ledger is live, reusing a slot that already
 ; holds this base.  No ledger: silently skipped
@@ -193,7 +193,7 @@ ie_patched:
 ; the dd-mmap vector table when live.  Preserves
 ; nothing but the stack; callers reload HL.
 inst_vector_publish:
-        ld      hl, 0cf00h
+        ld      hl, 01a00h
         ld      de, inst_ddsig
         ld      b, 4
 ivp_sig:
@@ -203,10 +203,10 @@ ivp_sig:
         inc     hl
         inc     de
         djnz    ivp_sig
-        ld      a, (0cf04h)             ; meta version
-        cp      2
+        ld      a, (01a04h)             ; meta version
+        cp      3
         ret     nz
-        ld      hl, 0cf20h              ; vector slots
+        ld      hl, 01a20h              ; vector slots
         ld      b, 8
 ivp_lp:
         ld      e, (hl)

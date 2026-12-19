@@ -20,8 +20,8 @@ METABUF         equ     0c200h
         include "build/cfio-dd-equ.inc"
 C_EPADR_DD      equ     IOCS_BASE + 3 * 34
 ; geometry per dev 0..3: metablk, dircnt, diroff
-cf_dd_geom:     db      1, 9
-                dw      72
+cf_dd_geom:     db      2, 20
+                dw      96
                 db      4, 31
                 dw      352
                 db      2, 16
@@ -422,7 +422,7 @@ cf_dd_raw_refill:
         jr      cfdd_raw_rd
 cfdd_raw_sg:
         ld      hl, (t_rec)
-        ld      de, 64
+        ld      de, 256
         or      a
         sbc     hl, de
         jr      c, cfdd_raw_mm
@@ -468,11 +468,11 @@ cfdd_mi_em:
         ld      a, (cf_dd_dir)
         or      a
         jr      nz, cfdd_mi_blocks
-        ld      hl, 0cf08h
+        ld      hl, 01a08h
         ld      a, (cf_dd_dev)
         cp      1
         jr      z, cfdd_mi_head
-        ld      hl, 0cf0ch
+        ld      hl, 01a0ch
 cfdd_mi_head:
         ld      de, METABUF + 64
         ld      bc, 4
@@ -517,14 +517,14 @@ cfdd_mi_sg:
         or      a
         ret
 cfdd_mi_mm:
-        ld      hl, 0cf00h
+        ld      hl, 01a00h
         ld      de, METABUF
         ld      a, (cf_dd_dir)
         or      a
         jr      z, cfdd_mi_copy
         ex      de, hl
 cfdd_mi_copy:
-        ld      bc, 256
+        ld      bc, 512
         ldir
 cfdd_mi_sig:
         ld      a, (cf_dd_dir)
@@ -549,8 +549,18 @@ cfdd_sig_lp:
         inc     de
         djnz    cfdd_sig_lp
         ld      a, (METABUF + 4)
-        cp      2
+        ld      b, a
+        ld      a, (cf_dd_dev)
+        or      a
+        ld      a, b
+        jr      nz, cfdd_ver2
+        cp      3                       ; MM0: meta v3
         jr      nz, cfdd_mi_bad
+        jr      cfdd_ver_ok
+cfdd_ver2:
+        cp      2                       ; EM/GR meta v2
+        jr      nz, cfdd_mi_bad
+cfdd_ver_ok:
         ld      a, (METABUF + 27)       ; block shift
         or      a
         jr      z, cfdd_mi_shift_ok     ; legacy v2 = 8
@@ -578,14 +588,14 @@ cf_dd_total:
         ld      hl, (METABUF + 16)
         ret
 cfdd_tot_mm:
-        ld      hl, 64
+        ld      hl, 256
         ret
 cfdd_tot_gr:
         ld      hl, 192
         ret
 cfdd_tot_sg:
         ld      hl, (METABUF + 16)
-        ld      de, 64
+        ld      de, 256
         add     hl, de
         ret
 cf_dd_dir_ptr:
@@ -841,8 +851,7 @@ cf_dd_blk_io:
         jr      z, cf_dd_gram_io
         jp      cf_dd_blk_em
 cfdd_bio_mm:
-        ld      a, (cf_dd_blk)
-        add     a, 090h
+        ld      a, (cf_dd_blk)          ; block = page
         ld      h, a
         ld      l, 0
         ld      de, (cf_dd_buf)

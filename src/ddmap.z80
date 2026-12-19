@@ -2,21 +2,35 @@
 ; (dd-mmap resident form, spec 3.7.8).  External
 ; command, load 0x4000.  All free RAM is managed as
 ; bitmap file devices and executed from directly:
-;   MM0: the whole main-memory pool 0x9000-0xCFFF
-;        (64 blocks of 256B).  The 0x9000 pool seat
-;        (CFIO / SCMCORE / PATHRUN / TISH save, fixed
-;        62 blocks to 0xCDFF) and the meta block at
-;        0xCF00 are pin reservations in the ledger,
-;        so a seat module load can no longer destroy
-;        an MM0: file: the allocator never places one
-;        in the seat.  "seat release" hands the seat
-;        zone back to files after the resident's own
-;        cleanup report; "cleanup NAME" is the
-;        per-resident form (flag 128 + vector slot
-;        cleared; del/replace refuse unreported
-;        residents, force overrides).  "seat claim"
-;        swaps unpinned
-;        files out and refuses pin / zombie / SYS.
+;   MM0: the WHOLE main memory 0x0000-0xFFFF (256
+;        blocks of 256B; block number = page number,
+;        so a block address is start<<8).  Every
+;        non-allocatable region is a pin reservation
+;        entry in the ledger (.BOOT / .KERNEL /
+;        .FRONT / .STAGE / .SEAT9000 / .META /
+;        .DRIVER / .WORK / .OVLSEAT), so the ledger
+;        accounts for all 64KB: the allocator never
+;        places a file over the kernel, the front
+;        program, the pool seat or the meta.  The
+;        allocatable space is the low free zone
+;        0x0700-0x19FF (19 blocks, below the kernel)
+;        plus the 0x9000 pool seat zone (64 blocks
+;        to 0xCFFF) when released.  "seat release"
+;        hands the seat zone back to files after the
+;        resident's own cleanup report; "cleanup
+;        NAME" is the per-resident form (flag 128
+;        + vector slot cleared; del/replace refuse
+;        unreported residents, force overrides).
+;        "seat claim"
+;        swaps unpinned files out of the seat zone
+;        and refuses pin / zombie / SYS.  The meta
+;        is two blocks at 0x1A00-0x1BFF, just below
+;        the kernel: no fixed seat load (SCI overlay
+;        vars end at 0xCF00, TISH/CC seats sit at
+;        0xC000+) reaches it.  A CP/M guest TPA load
+;        does overwrite the low zone (meta and low
+;        files alike, as it overwrites the boot-stub
+;        reader): re-INIT after a guest run.
 ;   EM0: EMM pool extents, 8 x 17 pages = 2048
 ;        blocks (512KB usable; one extent carries
 ;        256 blocks because the EPOOL descriptor
@@ -36,15 +50,19 @@
 ;        pinned, freed when the child returns.
 ;        RD0:/EM0:/GR0: execute through SYS: (copy +
 ;        execution-time relocation); MM0: in place.
-; Meta format v2 is extensible: a 64B superblock
-; (version, totals, directory count, entry size,
-; table offsets, alloc form, vector table) plus an
-; allocation bitmap (every segment) plus 20B
-; directory entries
+; Meta format v3 (MM0:; EM0:/GR0:/EM1: stay v2) is
+; extensible: a 64B superblock (version, totals,
+; directory count, entry size, table offsets, alloc
+; form, vector table) plus an allocation bitmap
+; (every segment) plus 20B directory entries
 ; (name, start, size, flags, kind, refcount,
-; generation, load).  Directory caps are 9/31/16/8
-; = 64 entries in total; meta and reservations are
-; entries too.  Deletion unlinks the name; a file
+; generation, load).  Directory caps are 20/31/16/8
+; = 75 entries in total; meta and reservations are
+; entries too (MM0: 9 reservations + 11 files).
+; A v2 MM meta is refused (NOT INITIALISED): get
+; files out with the old DDMAP, then INIT.  An old
+; DDMAP likewise refuses a v3 meta, so neither side
+; misreads the other.  Deletion unlinks the name; a file
 ; with refcount > 0 stays as a zombie until the
 ; last release (force is the explicit override, no
 ; reuse grace period).  Placement never rewrites a
@@ -55,7 +73,7 @@
 ; cat, pool, the child's output and -v.  Exit code
 ; in ARGBUF+63.
 IOCS_BASE       equ     0e400h
-DIRBUF          equ     07500h
+DIRBUF          equ     08000h          ; = STAGE (shared scratch)
 C_CONOUT        equ     IOCS_BASE + 3 * 2
 C_PRTMSG        equ     IOCS_BASE + 3 * 3
 C_CRLF          equ     IOCS_BASE + 3 * 4
@@ -74,7 +92,10 @@ K_NAMEBUF       equ     0e358h
 K_FWLEN         equ     0e909h
 K_FWSEC         equ     0e90bh
 K_FWLOAD        equ     0e920h
-MM_BASE         equ     09000h
+MM_BASE         equ     09000h          ; pool seat base
+META_BASE       equ     01a00h          ; MM0: meta (2 blocks)
+SEAT_START      equ     090h            ; seat first block
+META_START      equ     01ah            ; meta first block
 ; Block geometry: the block size is recorded in every
 ; superblock at +27 as a shift (log2 bytes) so a future
 ; size change is a format-visible parameter, not a
@@ -83,15 +104,19 @@ MM_BASE         equ     09000h
 ; meta load; 0 is the legacy v2 value meaning 8.
 DD_BLKSHIFT     equ     8
 DD_BLKSIZE      equ     1 << DD_BLKSHIFT
-SEAT_BLK        equ     62              ; 9000-CDFF
+SEAT_BLK        equ     64              ; 9000-CFFF
 STAGE           equ     08000h
-SVCTAB          equ     07f40h
+; The SHLSVC table copy is transient (two pointers
+; are extracted at once), so it shares DIRBUF/STAGE.
+SVCTAB          equ     08000h
 ; devices: 0 MM0:, 1 EM0:, 2 GR0:, 3 EM1:
-; meta caches (outside the image, below STAGE)
-dd_mmmeta       equ     07600h          ; 256B
-dd_emmeta       equ     07700h          ; 1024B
-dd_grmeta       equ     07b00h          ; 512B
-dd_em1meta      equ     07d00h          ; 512B
+; meta caches (outside the image, below STAGE;
+; DIRBUF moved to STAGE so the image may grow to
+; the cache base 0x7600)
+dd_mmmeta       equ     07600h          ; 512B
+dd_emmeta       equ     07800h          ; 1024B
+dd_grmeta       equ     07c00h          ; 512B
+dd_em1meta      equ     07e00h          ; 512B
 ; entry offsets (20B)
 E_NAME          equ     0
 E_START         equ     10
@@ -334,7 +359,7 @@ dd_dev_total:
         ex      de, hl
         ret
 dd_tot_mm:
-        ld      hl, 64
+        ld      hl, 256
         ret
 dd_tot_gr:
         ld      hl, 192
@@ -347,7 +372,7 @@ dd_dev_dircnt:
         add     hl, de
         ld      a, (hl)
         ret
-dd_dircnts:     db      9, 31, 16, 8
+dd_dircnts:     db      20, 31, 16, 8
 ; dd_dev_metablk: a = dev -> a = meta blocks
 dd_dev_metablk:
         ld      hl, dd_metablks
@@ -356,7 +381,7 @@ dd_dev_metablk:
         add     hl, de
         ld      a, (hl)
         ret
-dd_metablks:    db      1, 4, 2, 2
+dd_metablks:    db      2, 4, 2, 2
 ; dd_dev_diroff: a = dev -> hl = dir offset in cache
 dd_dev_diroff:
         add     a, a
@@ -369,7 +394,7 @@ dd_dev_diroff:
         ld      d, (hl)
         ex      de, hl
         ret
-dd_diroffs:     dw      72, 352, 88, 160
+dd_diroffs:     dw      96, 352, 88, 160
 ; dd_dev_present: a = dev -> z = absent
 dd_dev_present:
         or      a
@@ -460,10 +485,10 @@ dd_bw_mm:
 dd_bw_gr:
         ld      a, 1
         jp      dd_gram_io
-; dd_mm_addr: (dd_blk) -> hl = 9000 + blk*256
+; dd_mm_addr: (dd_blk) -> hl = blk*256 (block =
+; page number over the whole 64KB)
 dd_mm_addr:
         ld      a, (dd_blk)
-        add     a, 090h
         ld      h, a
         ld      l, 0
         ret
@@ -605,23 +630,23 @@ dd_docall:
         ret
 
 ; ---- meta load / flush ----
-; dd_load_meta: MM meta from 0xCF00; EM/GR/EM1 meta
-; when the super says present.  Carry = not init.
+; dd_load_meta: MM meta from 0x1A00 (2 blocks);
+; EM/GR/EM1 meta when the super says present.
+; Carry = not init (a v2 MM meta is refused too:
+; INIT after getting files out with the old DDMAP).
 dd_load_meta:
-        ld      hl, 0cf00h
+        ld      hl, META_BASE
         ld      de, dd_mmmeta
-        ld      bc, 256
+        ld      bc, 512
         ldir
         ld      hl, dd_mmmeta
         ld      de, sig_mm
         call    dd_sig4
         ret     c
         ld      a, (dd_mmmeta + 4)
-        cp      2
+        cp      3
         jr      nz, dd_load_bad
         ld      a, (dd_mmmeta + 27)     ; block shift
-        or      a
-        jr      z, dd_load_shift_ok     ; legacy v2 = 8
         cp      DD_BLKSHIFT
         jr      nz, dd_load_bad
 dd_load_shift_ok:
@@ -755,8 +780,8 @@ dd_flush:
         or      a
         jr      nz, dd_flush_dev
         ld      hl, dd_mmmeta
-        ld      de, 0cf00h
-        ld      bc, 256
+        ld      de, META_BASE
+        ld      bc, 512
         ldir
         or      a
         ret
@@ -1081,7 +1106,8 @@ dd_al_take:
         ld      (dd_best_start), hl
         ret
 ; dd_ent_reserved: hl = entry -> carry set iff it is a
-; reservation entry (flag 16: .SEAT9000 / .META).  Every
+; reservation entry (flag 16: .BOOT ... .OVLSEAT).
+; Every
 ; destructive verb refuses those; del / pin already did,
 ; replace / rename / acquire / exec now match (seat
 ; audit 2026-12-19: replace could free the seat zone).
@@ -1604,7 +1630,7 @@ dd_init_go:
         ; zero meta caches
         ld      hl, dd_mmmeta
         ld      de, dd_mmmeta + 1
-        ld      bc, 255
+        ld      bc, 511
         ld      (hl), 0
         ldir
         ld      hl, dd_emmeta
@@ -1627,69 +1653,104 @@ dd_init_go:
         ld      de, dd_mmmeta
         ld      bc, 4
         ldir
-        ld      a, 2
+        ld      a, 3
         ld      (dd_mmmeta + 4), a
         ld      a, 8
         ld      (dd_mmmeta + 5), a      ; seat claimed
-        ld      hl, 64
+        ld      hl, 256
         ld      (dd_mmmeta + 16), hl
-        ld      a, 9
+        ld      a, 20
         ld      (dd_mmmeta + 18), a
         ld      a, 20
         ld      (dd_mmmeta + 19), a
         ld      hl, 64
         ld      (dd_mmmeta + 20), hl
-        ld      hl, 72
+        ld      hl, 96
         ld      (dd_mmmeta + 22), hl
-        ld      a, 1
+        ld      a, 2
         ld      (dd_mmmeta + 24), a
         ld      (dd_mmmeta + 25), a     ; bitmap form
         ld      a, SEAT_BLK
         ld      (dd_mmmeta + 26), a
         ld      a, DD_BLKSHIFT
         ld      (dd_mmmeta + 27), a
-        ; seat + meta reservations in the ledger
+        ; every non-allocatable region of the 64KB
+        ; is a reservation entry (dd_resvtab), so
+        ; the ledger accounts for the whole memory
         xor     a
         ld      (dd_dev), a
-        ld      hl, 0
-        ld      de, SEAT_BLK
+        ld      hl, dd_resvtab
+dd_rsv_lp:
+        ld      a, (hl)               ; start block
+        cp      0ffh
+        jp      z, dd_rsv_done
+        ld      (dd_start), a
+        xor     a
+        ld      (dd_start + 1), a
+        inc     hl
+        ld      a, (hl)               ; block count
+        ld      (dd_size + 1), a      ; size = n*256
+        xor     a
+        ld      (dd_size), a
+        inc     hl
+        ld      a, (hl)               ; name length
+        ld      (dd_chunk), a
+        inc     hl
+        ld      (dd_src_ptr), hl      ; name bytes
+        ; mark the run used
+        ld      hl, (dd_start)
+        ld      a, (dd_size + 1)
+        ld      e, a
+        ld      d, 0
         ld      a, 1
         call    dd_mark_run
-        ld      hl, 63
-        ld      de, 1
-        ld      a, 1
-        call    dd_mark_run
-        ld      hl, name_seat
-        call    dd_set_name
-        ld      hl, 0
-        ld      (dd_start), hl
-        ld      hl, SEAT_BLK * 256
-        ld      (dd_size), hl
-        ld      a, 1 + 16 + 32
+        ; name10 = "." + name, space padded
+        ld      hl, dd_name10
+        ld      b, 10
+        ld      a, ' '
+dd_rsv_pad:
+        ld      (hl), a
+        inc     hl
+        djnz    dd_rsv_pad
+        ld      a, '.'
+        ld      (dd_name10), a
+        ld      hl, (dd_src_ptr)
+        ld      de, dd_name10 + 1
+        ld      a, (dd_chunk)
+        ld      c, a
+        ld      b, 0
+        ldir
+        ld      (dd_src_ptr), hl      ; next entry
+        ; flags/kind: pin+reservation / reservation,
+        ; seat adds resident-seat, meta is kind 4
+        ld      a, 1 + 16
         ld      (dd_flags), a
         ld      a, 5
         ld      (dd_kind), a
+        ld      a, (dd_start)
+        cp      SEAT_START
+        jr      nz, dd_rsv_notseat
+        ld      a, 1 + 16 + 32
+        ld      (dd_flags), a
+dd_rsv_notseat:
+        cp      META_START
+        jr      nz, dd_rsv_notmeta
+        ld      a, 4
+        ld      (dd_kind), a
+dd_rsv_notmeta:
         xor     a
         ld      (dd_ref), a
         ld      (dd_gen), a
-        ld      hl, MM_BASE
-        ld      (dd_load), hl
-        call    dd_make_entry
-        ld      hl, name_meta
-        call    dd_set_name
-        ld      hl, 63
-        ld      (dd_start), hl
-        ld      hl, 256
-        ld      (dd_size), hl
-        ld      a, 1 + 16
-        ld      (dd_flags), a
-        ld      a, 4
-        ld      (dd_kind), a
-        ld      hl, 0cf00h
-        ld      (dd_load), hl
+        ld      a, (dd_start)
+        ld      (dd_load + 1), a      ; load = start<<8
+        xor     a
+        ld      (dd_load), a
         xor     a
         ld      (dd_dev), a
         call    dd_make_entry
+        ld      hl, (dd_src_ptr)
+        jp      dd_rsv_lp
+dd_rsv_done:
         ; EM0: 8 extents
         ld      a, 1
         ld      b, 8
@@ -2627,7 +2688,6 @@ dd_put_load:
         or      a
         jr      nz, dd_put_copy
         ld      a, (dd_start)
-        add     a, 090h
         ld      h, a
         ld      l, 0
         ld      bc, 0ffffh
@@ -2980,7 +3040,6 @@ dd_install_reloc:
         ld      hl, (dd_file_size)
         ld      (dd_size), hl
         ld      a, (dd_start)
-        add     a, 090h
         ld      h, a
         ld      l, 0
         ld      (dd_home), hl
@@ -3084,8 +3143,7 @@ dd_cg_ok:
 ; The slot is the published entry point; clearing
 ; it is the unpublish half of cleanup / del.
 dd_vector_clear:
-        ld      a, (dd_start)
-        add     a, 090h
+        ld      a, (dd_start)           ; block = page
         ld      d, a                    ; low page
         ld      hl, (dd_nblk)
         add     a, l
@@ -3537,11 +3595,9 @@ dd_pin_cp_lp:
         or      l
         jp      z, dd_pin_cp_done
         ld      a, (dd_src_blk)
-        add     a, 090h
         ld      h, a
         ld      l, 0
         ld      a, (dd_dst_blk)
-        add     a, 090h
         ld      d, a
         ld      e, 0
         ld      bc, 256
@@ -3606,7 +3662,7 @@ dd_pin_flush:
 dd_alloc_top:
         xor     a
         ld      (dd_dev), a
-        ld      hl, 64
+        ld      hl, 256
         ld      (dd_total), hl
         ld      hl, 0
         ld      (dd_blk), hl
@@ -4015,7 +4071,6 @@ dd_alloc_kind:
         ld      (dd_ref), a
         ld      (dd_gen), a
         ld      a, (dd_start)
-        add     a, 090h
         ld      h, a
         ld      l, 0
         ld      (dd_load), hl
@@ -4338,7 +4393,6 @@ dd_do_exec:
         or      a
         jr      nz, dd_exec_sys_dev
         ld      a, (dd_start)
-        add     a, 090h
         ld      h, a
         ld      l, 0
         ld      (dd_home), hl
@@ -4641,7 +4695,6 @@ dd_sys_have:
         or      a
         jr      nz, dd_sys_borrow_addr
         ld      a, l
-        add     a, 090h
         ld      h, a
         ld      l, 0
         jr      dd_sys_addr_set
@@ -4751,7 +4804,7 @@ dd_auto_next:
         ld      a, (dd_slot)
         inc     a
         ld      (dd_slot), a
-        cp      9
+        cp      20
         jr      c, dd_auto_lp
 dd_auto_fail:
         scf
@@ -4813,7 +4866,7 @@ dd_cmp_pass:
         ld      (dd_slot), a
 dd_cmp_lp:
         ld      a, (dd_slot)
-        cp      9
+        cp      20
         jp      nc, dd_cmp_done
         xor     a
         call    dd_dir_ptr
@@ -4884,7 +4937,6 @@ dd_cmp_mv_lp:
         jr      z, dd_cmp_mv_done
         ld      hl, (dd_old_start)
         ld      a, l
-        add     a, 090h
         ld      h, a
         ld      l, 0
         ld      de, STAGE
@@ -4892,7 +4944,6 @@ dd_cmp_mv_lp:
         ldir
         ld      hl, (dd_dst_blk)
         ld      a, l
-        add     a, 090h
         ld      h, a
         ld      l, 0
         ex      de, hl
@@ -4969,7 +5020,7 @@ dd_seat_claim_lp:
         ld      (dd_slot), a
 dd_seat_scan:
         ld      a, (dd_slot)
-        cp      9
+        cp      20
         jr      nc, dd_seat_claim_go
         xor     a
         call    dd_dir_ptr
@@ -4978,11 +5029,21 @@ dd_seat_scan:
         jr      z, dd_seat_next
         ld      (dd_ent), hl
         call    dd_ent_globals
+        ; overlap with the seat zone 0x90-0xCF?
         ld      hl, (dd_start)
-        ld      de, SEAT_BLK
+        ld      de, 0d0h
         or      a
         sbc     hl, de
-        jr      nc, dd_seat_next        ; above seat
+        jr      nc, dd_seat_next        ; at/above meta
+        call    dd_size_nblk
+        ld      hl, (dd_start)
+        ld      de, (dd_nblk)
+        add     hl, de
+        ld      de, SEAT_START
+        or      a
+        sbc     hl, de
+        jr      c, dd_seat_next         ; ends below seat
+        jr      z, dd_seat_next        ; ends at seat
         ld      a, (dd_flags)
         and     16
         jr      nz, dd_seat_next        ; reservation
@@ -5012,7 +5073,7 @@ dd_seat_next:
 dd_seat_claim_go:
         xor     a
         ld      (dd_dev), a
-        ld      hl, 0
+        ld      hl, SEAT_START
         ld      de, SEAT_BLK
         ld      a, 1
         call    dd_mark_run
@@ -5022,7 +5083,7 @@ dd_seat_claim_go:
         ld      (dd_dev), a
         call    dd_find
         jr      nc, dd_seat_claim_flag
-        ld      hl, 0
+        ld      hl, SEAT_START
         ld      (dd_start), hl
         ld      hl, SEAT_BLK * 256
         ld      (dd_size), hl
@@ -5712,13 +5773,28 @@ key_ddmp:       db      "DDMP"
 sys_name:       db      "SYS       "
 name_seat:      db      ".SEAT9000 "
 name_meta:      db      ".META     "
+; MM0: reservations: start, count, name length,
+; name (dot added).  Together with the low free
+; zone 0x07-0x19 and the released seat zone these
+; tile the whole 256 blocks.
+dd_resvtab:
+        db      000h, 007h, 4, "BOOT"      ; vectors + stub
+        db      01ah, 002h, 4, "META"      ; this ledger
+        db      01ch, 024h, 6, "KERNEL"    ; 0x1C00-0x3FFF
+        db      040h, 040h, 5, "FRONT"     ; program + caches
+        db      080h, 010h, 5, "STAGE"     ; staging/scratch
+        db      090h, 040h, 8, "SEAT9000"  ; pool seat
+        db      0d0h, 010h, 6, "DRIVER"    ; driver resident
+        db      0e0h, 00fh, 4, "WORK"      ; work/stack/IOCS
+        db      0efh, 011h, 7, "OVLSEAT"   ; EP tail + ovl seat
+        db      0ffh
 cmd_em1:        db      "EM1", 0
 cmd_release:    db      "RELEASE", 0
 cmd_claim:      db      "CLAIM", 0
 cmd_display:    db      "DISPLAY", 0
 cmd_store:      db      "STORE", 0
 msg_done:       db      "DONE", 0
-msg_banner:     db      "DDMAP 2.0 dd-mmap resident", 0
+msg_banner:     db      "DDMAP 3.0 dd-mmap resident", 0
 msg_usage:      db      "DDMAP [-v] init [em1]|dir|pool|compact", 13, 10
                 db      "  put|replace|wrap|install|cleanup|get|exec|cat", 13, 10
                 db      "  del|force|pin|unpin|acquire|release|rename|move", 13, 10
@@ -5880,7 +5956,7 @@ dd_oldname10:   ds      10
 dd_savename10:  ds      10
 dd_desc:        ds      16
 dd_end:
-        IF      dd_end > 07500h
-        .error  "ddmap exceeds DIRBUF seat"
+        IF      dd_end > 07600h
+        .error  "ddmap exceeds meta cache seat"
         ENDIF
         end

@@ -7,9 +7,11 @@
 ;   2 EM0:CFTEST 600-byte pattern round trip
 ;   3 GR0:CFTEST write/read round trip
 ;   4 SG0:CFTEST read (MM0: copy wins)
-;   5 /DEV/MM0 raw: seat "CF", meta "DDMM" @63
+;   5 /DEV/MM0 raw: whole memory, RST 08H gate
+;     0C3h @8, meta "DDMM" @0x1A
 ;   6 /DEV/EM0 raw: "DDEM"
-;   7 /DEV/SG0 raw: "CF" then "DDEM" @64
+;   7 /DEV/SG0 raw: MM0: head (0C3h @8); the EM0:
+;     part follows after 256 MM blocks
 ;   8 /DEV/GR0 raw: "DDGR"
 ;   9 /DEV/MM0 write open refused
 ; Prints DDTST PASS / FAIL <stage>.  -V banner.
@@ -277,21 +279,22 @@ rh_lp:
         call    CFIO_BASE + 7
         or      a
         ret
-; t_raw_mm: /DEV/MM0 head "CF", block 63 "DDMM"
+; t_raw_mm: /DEV/MM0 is the whole 64KB: block 0
+; holds the RST vectors (0C3h JP at 0008H), block
+; 0x1A holds the meta signature "DDMM".
 t_raw_mm:
         ld      hl, n_devmm
         ld      a, 'r'
         call    t_open
         ret     c
+        ld      hl, 8
+        call    skip
+        ret     c
         call    CFIO_BASE + 10
         ret     c
-        cp      'C'
+        cp      0c3h
         jp      nz, rd_bad
-        call    CFIO_BASE + 10
-        ret     c
-        cp      'F'
-        jp      nz, rd_bad
-        ld      hl, 63 * 256 - 2
+        ld      hl, 01a00h - 9
         call    skip
         ret     c
         ld      hl, sig_mm
@@ -311,25 +314,23 @@ rh_lp2:
         call    CFIO_BASE + 7
         or      a
         ret
+; t_raw_sg: /DEV/SG0 head is MM0: block 0 (the EM0:
+; part starts after the 256 MM blocks).
 t_raw_sg:
         ld      hl, n_devsg
         ld      a, 'r'
         call    t_open
         ret     c
-        call    CFIO_BASE + 10
-        ret     c
-        cp      'C'
-        jp      nz, rd_bad
-        call    CFIO_BASE + 10
-        ret     c
-        cp      'F'
-        jp      nz, rd_bad
-        ld      hl, 64 * 256 - 2
+        ld      hl, 8
         call    skip
         ret     c
-        ld      hl, sig_em
-        ld      b, 4
-        jr      rh_lp2
+        call    CFIO_BASE + 10
+        ret     c
+        cp      0c3h
+        jp      nz, rd_bad
+        call    CFIO_BASE + 7
+        or      a
+        ret
 skip:
         ld      a, h
         or      l

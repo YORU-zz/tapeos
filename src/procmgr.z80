@@ -44,9 +44,9 @@ CUR_DRV         equ     0e904h
 DIRBUF          equ     06800h
 BUF             equ     06900h          ; source buffer
 BUF_CAP         equ     02700h          ; to 0x8FFF
-META            equ     0cf00h          ; MM0: meta block
-DIR_OFF         equ     72
-DIR_CNT         equ     9
+META            equ     01a00h          ; MM0: meta (2 blocks)
+DIR_OFF         equ     96
+DIR_CNT         equ     20
 E_NAME          equ     0
 E_START         equ     10
 E_SIZE          equ     12
@@ -277,7 +277,7 @@ pm_na_done:
 pm_na_bad:
         scf
         ret
-; pm_meta_ok: MM0: meta is DDMAP v2. Carry = no.
+; pm_meta_ok: MM0: meta is DDMAP v3. Carry = no.
 pm_meta_ok:
         ld      hl, META
         ld      de, sig_ddmm
@@ -290,11 +290,9 @@ pm_mo_lp:
         inc     de
         djnz    pm_mo_lp
         ld      a, (META + 4)
-        cp      2
+        cp      3
         jr      nz, pm_mo_bad
         ld      a, (META + 27)          ; block shift
-        or      a
-        jr      z, pm_mo_ok             ; legacy = 8
         cp      8
         jr      nz, pm_mo_bad
 pm_mo_ok:
@@ -434,7 +432,7 @@ pm_mr_lp:
 ; carry = no contiguous run.  Long-lived zone:
 ; the highest sufficient run wins (top-packed).
 pm_alloc_high:
-        ld      a, 64
+        ld      a, 0d0h                ; below the driver zone
         ld      hl, pm_nblk
         sub     (hl)
         ld      (pm_blk), a             ; candidate start
@@ -481,8 +479,7 @@ pm_ent_addr:
         ld      de, E_START
         add     hl, de
         ld      a, (hl)
-        ld      (pm_startblk), a
-        add     a, 090h
+        ld      (pm_startblk), a        ; block = page
         ld      h, a
         ld      l, 0
         ld      (pm_hdr), hl
@@ -639,8 +636,7 @@ pm_run_slot:
         jp      pm_fail
 pm_run_have:
         ; file head address
-        ld      a, (pm_startblk)
-        add     a, 090h
+        ld      a, (pm_startblk)        ; block = page
         ld      h, a
         ld      l, 0
         ld      (pm_hdr), hl

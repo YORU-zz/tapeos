@@ -34,10 +34,10 @@ CUR_DRV         equ     0e904h
 DIRBUF          equ     04f00h
 BUF             equ     05000h          ; container buffer
 BUF_CAP         equ     04000h          ; to 0x8FFF
-META            equ     0cf00h          ; MM0: meta block
-DIR_OFF         equ     72              ; MM directory offset
-DIR_CNT         equ     9
-; entry offsets (20B, DDMAP meta v2)
+META            equ     01a00h          ; MM0: meta (2 blocks)
+DIR_OFF         equ     96              ; MM directory offset
+DIR_CNT         equ     20
+; entry offsets (20B, DDMAP meta v3; block = page)
 E_NAME          equ     0
 E_START         equ     10
 E_SIZE          equ     12
@@ -568,7 +568,7 @@ ov_sw_ncopy:
         inc     de
         djnz    ov_sw_ncopy
 ov_sw_meta:
-        ; MM0: meta must be DDMAP v2
+        ; MM0: meta must be DDMAP v3
         ld      hl, META
         ld      de, sig_ddmm
         ld      b, 4
@@ -580,7 +580,7 @@ ov_sw_sig:
         inc     de
         djnz    ov_sw_sig
         ld      a, (META + 4)
-        cp      2
+        cp      3
         jr      nz, ov_sw_noinit
         ; find seat entry
         ld      hl, META + DIR_OFF
@@ -660,8 +660,7 @@ ov_sw_busy:
         ld      hl, msg_busy
         jp      ov_fail
 ov_sw_fit:
-        ld      a, (ov_seatblk)
-        add     a, 090h
+        ld      a, (ov_seatblk)         ; block = page
         ld      h, a
         ld      l, 0
         ld      (ov_seataddr), hl

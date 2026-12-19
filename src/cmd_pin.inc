@@ -9,13 +9,15 @@
 ;                  the file stays where it is (placement
 ;                  after release is the allocator's
 ;                  business: swap-out / compaction)
-; The MM0: meta block lives in RAM at 0CF00h (block 63
-; of the pool), so the built-in edits the ledger in
-; place; no DDMAP load is needed.  Meta format v2:
-; superblock 64B ("DDMM", version at +4), allocation
-; bitmap at +64 (LSB first), directory at +72, nine
+; The MM0: meta lives in RAM at 01A00h (blocks
+; 0x1A-0x1B of the whole-memory ledger), so the
+; built-in edits the ledger in place; no DDMAP load
+; is needed.  Meta format v3: superblock 64B
+; ("DDMM", version at +4), allocation bitmap at +64
+; (LSB first, 256 blocks), directory at +96, twenty
 ; 20B entries (name 10, start +10, size +12, flags
-; +14, kind +15, refcount +16).  Reservation / SYS
+; +14, kind +15, refcount +16).  Block = page
+; number.  Reservation / SYS
 ; ledger entries refuse the toggle, as in DDMAP.
 ; Resident / zombie / ref-held entries pin in place.
 ; Setting form is silent on success (82 convention);
@@ -165,9 +167,9 @@ pin_p_end:
         or      a
         ret
 
-; pin_meta_ok: carry set when no MM0: meta v2 present.
+; pin_meta_ok: carry set when no MM0: meta v3 present.
 pin_meta_ok:
-        ld      hl, 0cf00h
+        ld      hl, 01a00h
         ld      de, pin_sig
         ld      b, 4
 pin_m_lp:
@@ -177,12 +179,10 @@ pin_m_lp:
         inc     hl
         inc     de
         djnz    pin_m_lp
-        ld      a, (0cf04h)             ; meta version
-        cp      2
+        ld      a, (01a04h)             ; meta version
+        cp      3
         jr      nz, pin_m_no
-        ld      a, (0cf1bh)             ; block shift (+27)
-        or      a
-        jr      z, pin_m_ok             ; legacy v2 = 8
+        ld      a, (01a1bh)             ; block shift (+27)
         cp      8                       ; 256B blocks only
         jr      nz, pin_m_no
 pin_m_ok:
@@ -195,8 +195,8 @@ pin_m_no:
 ; pin_find: NAMEBUF -> hl = entry, carry = absent.
 ; Zombie entries (flags bit3) are unlinked: skipped.
 pin_find:
-        ld      hl, 0cf48h              ; directory (meta+72)
-        ld      b, 9
+        ld      hl, 01a60h              ; directory (meta+96)
+        ld      b, 20
 pin_f_lp:
         ld      a, (hl)
         or      a
@@ -239,8 +239,8 @@ pin_f_next:
 ; zombie entries stay hidden (reservation display is
 ; opt-in, DDMAP dir -v).
 pin_list:
-        ld      hl, 0cf48h
-        ld      b, 9
+        ld      hl, 01a60h
+        ld      b, 20
 pin_l_lp:
         ld      a, (hl)
         or      a
@@ -309,7 +309,7 @@ pin_pack:
         inc     hl
         ld      d, (hl)
         ld      a, e
-        ld      (pin_old), a            ; start block (< 64)
+        ld      (pin_old), a            ; start block (page)
         inc     hl
         ld      e, (hl)
         inc     hl
@@ -327,7 +327,7 @@ pin_pack:
         ld      (pin_besttop), a
 pin_s_lp:
         ld      a, (pin_blk)
-        cp      64
+        cp      0d0h                    ; below the driver zone
         jr      nc, pin_s_end
         call    pin_used
         jr      nz, pin_s_used
@@ -365,12 +365,10 @@ pin_s_end:
         ld      a, (pin_nblk)
         ld      (pin_left), a
 pin_cp_lp:
-        ld      a, (pin_src)
-        add     a, 090h
+        ld      a, (pin_src)            ; block = page
         ld      h, a
         ld      l, 0
         ld      a, (pin_dst)
-        add     a, 090h
         ld      d, a
         ld      e, 0
         ld      bc, 256
@@ -464,7 +462,7 @@ pin_bm_ptr:
         srl     a
         ld      e, a
         ld      d, 0
-        ld      hl, 0cf40h              ; bitmap (meta+64)
+        ld      hl, 01a40h              ; bitmap (meta+64)
         add     hl, de
         ld      a, c
         and     7
