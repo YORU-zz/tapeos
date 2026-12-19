@@ -21,7 +21,7 @@ Tiny Scheme には3つの利用形態があります。共通コア（`src/tscor
 | スクリプト上限 | REPL 1行は画面幅40文字まで | 引数スクリプト／`AUTO.SCM` は最大16KB（EMM 分割評価）。`load` は384バイト | スクリプトブロック固定4KB（ヘッダ8バイト＋本文）。保存は後方ファイル合計12KBまでのテープ |
 | 数値 | Byte／Word／Long／Char（`NUM_INT32_ONLY`、遅延束縛）。BigInt は後続 | Byte／Word／Long／Char／BigInt（約77桁） | TSCM と同じ（BigInt 約77桁まで） |
 | Single／BCD／Double | 型予約のみ、E_BIG | 型予約のみ、E_BIG | 型予約のみ、E_BIG |
-| GC | 自動 GC 既定オン（ゲート v8）。シンボルは回収しない | 既定オフ。`(gc)`／`(gc-mode #t)` で有効化 | なし。バンプ確保のみ、使い切ると E_HEAP |
+| GC | 自動 GC 既定オン（ゲート v8）。弱い intern 表で無参照シンボルも回収 | 既定オフ。`(gc)`／`(gc-mode #t)` で有効化 | なし。バンプ確保のみ、使い切ると E_HEAP |
 | アリーナ | cons 160／atom 160／string 160 | cons 1,000セルほか再配分 | cons 1,536セル／atom 512／文字列4KB |
 | 機械語連携 | `peek`／`poke`／`call` | `peek`／`poke`／`call` に加え SEGADR、`primitive` 登録 ABI（最大32個） | `peek`／`poke`／`call`（IOCS テーブルも可） |
 | 画面・キー | なし（ホスト側が担当） | 共通コアの入出力系 | `display`／`write`／`read-line`／`read-key`／`clear`。40桁固定 |

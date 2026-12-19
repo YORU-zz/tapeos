@@ -214,7 +214,10 @@
 ;   a GC: it coexists with auto-GC (151) as the
 ;   host-driven reclaim for streaming work.  While a
 ;   checkpoint is live its genv/symtab are GC roots, so
-;   collection never frees what a release would restore.
+;   collection never frees what a release would restore
+;   (symbols interned after the mark are weak as usual;
+;   pruning relinks around them and leaves the
+;   checkpoint subchain intact).
 ; gate_gc (v6): A = 0 auto-GC off, 1 auto-GC on (the
 ;   default; gate_init restores it), 2 collect now.
 ;   HL = the current on state (0/1) for A = 0/1, the
@@ -224,13 +227,13 @@
 ;   string blocks are reused by later allocation either
 ;   way.  With auto-GC off and no manual collect the
 ;   arenas behave as before v6 (bump only, E_HEAP when
-;   full) except for the smaller module sizes.  Symbols
-;   are never swept (the intern table is a root, as in
-;   TSCM): a session that interns unboundedly many
-;   distinct symbols still ends in E_HEAP; gate_init /
-;   (reinit) is the reset.  (The weak-symbol pressure
-;   valve of the v2 study 13.14 did not fit this image;
-;   see the 151 report.)
+;   full) except for the smaller module sizes.  The
+;   intern table is a WEAK root (pressure-valve symbol
+;   GC, design 13.14, as in TSCM): a symbol no other
+;   root keeps is unlinked by gc_prune_syms and swept,
+;   so interning unboundedly many distinct symbols no
+;   longer ends in E_HEAP by itself.  A live checkpoint
+;   still roots its chain (release restores it).
 ; gate_eval_sexpr (v7, roadmap 249): like gate_eval, but
 ;   the last value is rendered as a write-form
 ;   S-expression string (numbers, strings, symbols,
@@ -1834,15 +1837,16 @@ gate_ctx_info:
 ; src/tscm.z80 gc_maybe..str_free_fit) adapted to the
 ; context partitions: arena bounds and bitmap pointers
 ; come from the context state, roots add the checkpoint
-; heads and the gate work area, and the conservative
+; heads (the current symtab is weak, see gate_gc) and
+; the gate work area, and the conservative
 ; scans filter by range + cell alignment (the frontend
 ; partition may sit anywhere, so a stray stack word must
 ; not be able to mark a misaligned "cell").  Mark bits
 ; live in the partition bitmap (module: 60B in the image;
 ; frontend: 576B at the partition tail); sweep builds
 ; free lists (cons/atom) and a first-fit free-block list
-; for the string arena.  Symbols are never swept: symtab
-; is a root (see gate_gc in the header notes).
+; for the string arena.  The symtab chain is weak:
+; gc_prune_syms unlinks unmarked symbols (see gate_gc).
 gate_gc:
         ld      (ctx_tmp), a
         call    gate_clrerr
@@ -1938,31 +1942,38 @@ gcc_clr:
         ld      a, b
         or      c
         jr      nz, gcc_clr
-        ; roots: genv, symtab chain, checkpoint heads.
-        ; The symbol table is a chain through the symbol
-        ; atoms (next at value+4, generator point 7), so
-        ; it is walked iteratively here: gc_mark on a
-        ; symbol marks its atom and name bytes only and
-        ; does not follow the chain (a recursive follow
-        ; would overflow the private stack).
+        ; roots: genv and the checkpoint heads.  The
+        ; current symtab chain (through the symbol atoms,
+        ; next at value+4, generator point 7) is weak:
+        ; only the checkpoint chain is marked here, and
+        ; gc_prune_syms unlinks the rest after the scans.
+        ; (The symtab head word itself sits in the scanned
+        ; globals, so the newest symbol is conservatively
+        ; retained for one cycle, as tmp_sym is in TSCM.)
         ld      hl, (genv)
         call    gc_mark
-        ld      hl, (symtab)
-        call    gc_mark_syms
         ld      a, (ck_valid)
         or      a
         jr      z, gcc_nock
         ld      hl, (ck_genv)
         call    gc_mark
         ld      hl, (ck_symtab)
-        call    gc_mark_syms
+gcc_cksym:                              ; mark checkpoint chain
+        ld      a, h
+        or      l
+        jr      z, gcc_nock
+        push    hl
+        call    gc_mark
+        pop     hl
+        inc     hl
+        inc     hl
+        call    inc2_ldw                ; next at value+4
+        jr      gcc_cksym
 gcc_nock:
         ; freshly allocated string bytes (obj_string/intern)
-        ld      hl, (gc_root_addr)
-        ld      (gc_baddr), hl
         ld      hl, (gc_root_len)
         ld      (gc_blen), hl
-        ld      hl, (gc_baddr)
+        ld      hl, (gc_root_addr)
         call    gm_b_l
         ; conservative scans: core globals, gate work
         ; area, private stack (current SP .. top).  The
@@ -1979,6 +1990,7 @@ gcc_nock:
         add     hl, sp
         ld      de, SCM_STKTOP
         call    gc_scan
+        call    gc_prune_syms
         ; sweep cons
         ld      hl, (ctx_cons_base)
 gcc_swcons:
@@ -2067,11 +2079,8 @@ gcc_str_end:
         ld      de, (gc_run_start)
         or      a
         sbc     hl, de                  ; hl = run length
-        ld      a, h
-        or      l
-        jr      z, gcc_str_next
-        ld      a, h
-        or      a
+        ld      a, h                    ; (<4, incl. 0, is
+        or      a                       ; too small to link)
         jr      nz, gcc_str_big
         ld      a, l
         cp      4
@@ -2092,19 +2101,55 @@ gcc_str_next:
         pop     hl
         jr      gcc_str_l
 
-; gc_mark_syms: hl = symbol chain head; mark every
-; symbol on the chain (iterative, see gc_collect).
-gc_mark_syms:
+; gc_prune_syms: weak intern table sweep.  Walk the
+; symtab chain; keep every symbol the real roots (or a
+; live checkpoint) marked, unlink the rest so the
+; sweep frees atom and name bytes.  Kept nodes are
+; relinked only by the drop step writing the previous
+; kept node's next word, so a checkpoint subchain
+; (all marked) survives byte-identical for release.
+; BC = previous kept symbol (0 = none yet).
+gc_prune_syms:
+        ld      bc, 0                   ; prev kept symbol
+        ld      hl, (symtab)
+gcp_l:
         ld      a, h
         or      l
         ret     z
+        push    hl                      ; cur
+        call    obj_word4               ; next at cur+4
+        ex      de, hl                  ; de = next
+        pop     hl                      ; cur
+        push    de
         push    hl
-        call    gc_mark
+        push    bc
+        dec     hl
+        dec     hl
+        call    gc_atom_marked
+        pop     bc
+        pop     hl
+        pop     de
+        jr      nz, gcp_keep
+        ld      a, b
+        or      c
+        jr      z, gcp_head
+        push    bc
         pop     hl
         inc     hl
         inc     hl
-        call    inc2_ldw
-        jr      gc_mark_syms
+        inc     hl
+        inc     hl
+        call    stw_hl                  ; prev.next = next
+        jr      gcp_next
+gcp_head:
+        ld      (symtab), de
+        jr      gcp_next
+gcp_keep:
+        ld      b, h
+        ld      c, l
+gcp_next:
+        ex      de, hl
+        jr      gcp_l
 
 ; gc_scan: hl = start, de = end; mark every word that
 ; looks like a heap value of the current context.

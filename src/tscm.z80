@@ -1498,17 +1498,19 @@ seg_seek_emm:
 ; ===============================================================
 ; GC: mark-sweep over the three arenas
 ; ===============================================================
-; Roots: genv, symtab, the core globals block (conservative
+; Roots: genv, the core globals block (conservative
 ; word scan), the Z80 stack (conservative), and pa_args.
+; The intern table is a WEAK root (pressure-valve symbol
+; GC, design 13.14): symtab is hidden from the scans and
+; gc_prune_syms unlinks every symbol no other root kept,
+; so its atom, name bytes and table cell are swept.
 ; Conservative words only retain; a word counts as a root
 ; when it is even, bit1 clear and inside the cons arena
 ; (a cons), or bit1 set and inside the atom arena (an
 ; object).  Mark bits live in BSS bitmaps; sweep builds
 ; free lists (cons/atom) and a first-fit free-block list
-; for the string arena.  Symbols are never swept from the
-; intern table here (the pressure-valve symbol GC of
-; design section 13.14 is the 157 step); string bytes of
-; live symbols/strings are marked through their objects.
+; for the string arena.  String bytes of live
+; symbols/strings are marked through their objects.
 ;
 ; gc_maybe: called by the allocators when an arena fills.
 ; Runs the collector when GC is enabled and it frees
@@ -1520,7 +1522,7 @@ gc_maybe:
         jp      z, throw_heap
         ld      a, (gc_retry)
         or      a
-        jp      nz, gcm_fail
+        jr      nz, gcm_fail
         ld      a, 1
         ld      (gc_retry), a
         call    gc_collect
@@ -1545,14 +1547,14 @@ p_gc:
 p_gcmode:
         ld      a, h
         or      l
-        jp      z, pgm_get
+        jr      z, pgm_get
         call    pa_arg1
         push    hl
         call    pa_end
         pop     hl
         call    truthy
         ld      a, 1
-        jp      nz, pgm_set
+        jr      nz, pgm_set
         xor     a
 pgm_set:
         ld      b, a
@@ -1591,11 +1593,16 @@ gcc_clr:
         dec     bc
         ld      a, b
         or      c
-        jp      nz, gcc_clr
-        ; roots: genv, symtab, pa_args
-        ld      hl, (genv)
-        call    gc_mark
+        jr      nz, gcc_clr
+        ; roots: genv, pa_args.  Hide symtab from the
+        ; conservative scans (it sits in the globals
+        ; block): the head waits in gc_run_start, which
+        ; marking never touches, until gc_prune_syms.
         ld      hl, (symtab)
+        ld      (gc_run_start), hl
+        ld      hl, 0
+        ld      (symtab), hl
+        ld      hl, (genv)
         call    gc_mark
         ld      hl, (pa_args)
         call    gc_mark
@@ -1604,11 +1611,9 @@ gcc_clr:
         ld      hl, (dl_list)           ; dir-list partial list
         call    gc_mark
         ; freshly allocated string bytes (obj_string/intern)
-        ld      hl, (gc_root_addr)
-        ld      (gc_baddr), hl
         ld      hl, (gc_root_len)
         ld      (gc_blen), hl
-        ld      hl, (gc_baddr)
+        ld      hl, (gc_root_addr)
         call    gm_b_l
         ; conservative scan: core globals block
         ld      hl, gc_glob_start
@@ -1619,6 +1624,7 @@ gcc_clr:
         add     hl, sp
         ld      de, tscm_stktop
         call    gc_scan
+        call    gc_prune_syms
         ; sweep cons
         ld      hl, CONS_BASE
 gcc_swcons:
@@ -1631,7 +1637,7 @@ gcc_swcons:
         push    hl
         call    gc_cons_marked
         pop     hl
-        jp      nz, gcc_cons_next
+        jr      nz, gcc_cons_next
         ; free cell: link into cons_free via cdr word
         push    hl
         ld      de, (cons_free)
@@ -1652,7 +1658,7 @@ gcc_swcons:
 gcc_cons_next:
         ld      de, 4
         add     hl, de
-        jp      gcc_swcons
+        jr      gcc_swcons
 gcc_swatoms:
         ld      hl, ATOM_BASE
 gcc_swatom:
@@ -1665,7 +1671,7 @@ gcc_swatom:
         push    hl
         call    gc_atom_marked
         pop     hl
-        jp      nz, gcc_atom_next
+        jr      nz, gcc_atom_next
         push    hl
         ld      de, (atom_free)
         ld      (hl), 0                 ; dead type: a stale
@@ -1681,7 +1687,7 @@ gcc_swatom:
 gcc_atom_next:
         ld      de, 8
         add     hl, de
-        jp      gcc_swatom
+        jr      gcc_swatom
 gcc_swstr:
         ; string free blocks: runs of unmarked bytes below
         ; str_ptr, recorded as (addr, len) pairs in the
@@ -1697,9 +1703,9 @@ gcc_str_l:
         push    hl
         call    gc_str_marked
         pop     hl
-        jp      z, gcc_str_free
+        jr      z, gcc_str_free
         inc     hl
-        jp      gcc_str_l
+        jr      gcc_str_l
 gcc_str_free:
         ld      (gc_run_start), hl
 gcc_str_run:
@@ -1708,28 +1714,25 @@ gcc_str_run:
         push    hl
         sbc     hl, de
         pop     hl
-        jp      nc, gcc_str_end
+        jr      nc, gcc_str_end
         push    hl
         call    gc_str_marked
         pop     hl
-        jp      nz, gcc_str_end
+        jr      nz, gcc_str_end
         inc     hl
-        jp      gcc_str_run
+        jr      gcc_str_run
 gcc_str_end:
         ; run [gc_run_start, hl)
         push    hl
         ld      de, (gc_run_start)
         or      a
         sbc     hl, de                  ; hl = run length
-        ld      a, h
-        or      l
-        jp      z, gcc_str_next
-        ld      a, h
-        or      a
-        jp      nz, gcc_str_big
+        ld      a, h                    ; (<4, incl. 0, is
+        or      a                       ; too small to link)
+        jr      nz, gcc_str_big
         ld      a, l
         cp      4
-        jp      c, gcc_str_next         ; too small to link
+        jr      c, gcc_str_next         ; too small to link
 gcc_str_big:
         ld      (gc_run_len), hl
         ld      hl, (gc_run_start)
@@ -1748,7 +1751,60 @@ gcc_str_big:
         ld      (gc_freed), a
 gcc_str_next:
         pop     hl
-        jp      gcc_str_l
+        jr      gcc_str_l
+
+; gc_prune_syms: weak intern table sweep.  Walk the
+; saved symtab cons list; keep (and mark) the cell of
+; every symbol the real roots marked, unlink the rest
+; so the sweep frees cell, atom and name bytes.  A
+; later intern of the same name makes a fresh symbol:
+; eq? identity only ever applied while a reference
+; kept the old one alive, which is exactly the marked
+; case.  sff_prev/sff_cur are dead during a collect.
+gc_prune_syms:
+        ld      hl, 0
+        ld      (sff_prev), hl
+        ld      hl, (gc_run_start)
+gcp_l:
+        ld      a, h
+        or      l
+        jr      z, gcp_done
+        ld      (sff_cur), hl
+        call    cdr_hl
+        push    hl                      ; next
+        ld      hl, (sff_cur)
+        call    car_hl                  ; symbol value
+        dec     hl
+        dec     hl
+        call    gc_atom_marked
+        pop     de                      ; next
+        jr      nz, gcp_keep
+        ld      hl, (sff_prev)
+        ld      a, h
+        or      l
+        jr      z, gcp_head
+        inc     hl
+        inc     hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        jr      gcp_next
+gcp_head:
+        ld      (gc_run_start), de
+        jr      gcp_next
+gcp_keep:
+        ld      hl, (sff_cur)
+        ld      (sff_prev), hl
+        push    de
+        call    gc_cons_setmark
+        pop     de
+gcp_next:
+        ex      de, hl
+        jr      gcp_l
+gcp_done:
+        ld      hl, (gc_run_start)
+        ld      (symtab), hl
+        ret
 
 ; gc_scan: hl = start, de = end; mark every word that
 ; looks like a heap value.
@@ -1769,7 +1825,7 @@ gcs_l:
         call    gc_mark_maybe
         pop     hl
         inc     hl                      ; byte step: core
-        jp      gcs_l                   ; globals are not
+        jr      gcs_l                   ; globals are not
                                         ; all word-aligned
                                         ; to the scan start
 
@@ -1781,7 +1837,7 @@ gc_mark_maybe:
         or      l
         ret     z                       ; nil
         bit     1, l
-        jp      nz, gmm_obj
+        jr      nz, gmm_obj
         ; cons candidate: inside [CONS_BASE, cons_ptr)
         ld      de, CONS_BASE
         or      a
@@ -1804,13 +1860,13 @@ gmm_obj:
         push    hl
         sbc     hl, de
         pop     hl
-        jp      c, gmm_no
+        jr      c, gmm_no
         ld      de, (atom_ptr)
         or      a
         push    hl
         sbc     hl, de
         pop     hl
-        jp      nc, gmm_no
+        jr      nc, gmm_no
         inc     hl
         inc     hl
         jp      gc_mark
@@ -1826,7 +1882,7 @@ gc_mark:
         or      l
         ret     z
         bit     1, l
-        jp      nz, gm_obj
+        jr      nz, gm_obj
         ; cons
         push    hl
         call    gc_cons_marked
@@ -1860,14 +1916,14 @@ gm_obj:
         ld      a, (hl)
         pop     hl
         cp      T_SYM
-        jp      z, gm_bytes
+        jr      z, gm_bytes
         cp      T_STR
-        jp      z, gm_bytes
+        jr      z, gm_bytes
         cp      T_BIGINT                 ; magnitude bytes in
-        jp      z, gm_bytes             ; the string arena,
+        jr      z, gm_bytes             ; the string arena,
                                         ; same layout as str
         cp      T_CLO
-        jp      z, gm_clo
+        jr      z, gm_clo
         ret
 gm_bytes:
         push    hl
@@ -1894,19 +1950,19 @@ gm_b_l:
         push    hl
         sbc     hl, de
         pop     hl
-        jp      c, gm_b_skip
+        jr      c, gm_b_skip
         ld      de, STR_END
         or      a
         push    hl
         sbc     hl, de
         pop     hl
-        jp      nc, gm_b_skip
+        jr      nc, gm_b_skip
         push    hl
         call    gc_str_setmark
         pop     hl
 gm_b_skip:
         inc     hl
-        jp      gm_b_l
+        jr      gm_b_l
 gm_clo:
         push    hl
         call    car_hl
@@ -1932,7 +1988,7 @@ gc_cons_marked:
         srl     h
         rr      l
         ld      de, gc_cons_map
-        jp      gc_bit_test
+        jr      gc_bit_test
 gc_cons_setmark:
         ld      de, CONS_BASE
         or      a
@@ -1942,7 +1998,7 @@ gc_cons_setmark:
         srl     h
         rr      l
         ld      de, gc_cons_map
-        jp      gc_bit_set
+        jr      gc_bit_set
 gc_atom_marked:
         ld      de, ATOM_BASE
         or      a
@@ -1954,7 +2010,7 @@ gc_atom_marked:
         srl     h
         rr      l
         ld      de, gc_atom_map
-        jp      gc_bit_test
+        jr      gc_bit_test
 gc_atom_setmark:
         ld      de, ATOM_BASE
         or      a
@@ -1966,19 +2022,19 @@ gc_atom_setmark:
         srl     h
         rr      l
         ld      de, gc_atom_map
-        jp      gc_bit_set
+        jr      gc_bit_set
 gc_str_marked:
         ld      de, STR_BASE
         or      a
         sbc     hl, de
         ld      de, gc_str_map
-        jp      gc_bit_test
+        jr      gc_bit_test
 gc_str_setmark:
         ld      de, STR_BASE
         or      a
         sbc     hl, de
         ld      de, gc_str_map
-        jp      gc_bit_set
+        jr      gc_bit_set
 ; gc_bit_test: hl = index, de = map -> z if clear.
 ; Preserves de; destroys a, bc, hl.
 gc_bit_test:
@@ -1996,9 +2052,9 @@ gc_bit_test:
         inc     b
 gcb_sh:
         dec     b
-        jp      z, gcb_t
+        jr      z, gcb_t
         rrca
-        jp      gcb_sh
+        jr      gcb_sh
 gcb_t:
         and     1
         ret
@@ -2017,9 +2073,9 @@ gc_bit_set:
         inc     b
 gcs_sh:
         dec     b
-        jp      z, gcs_or
+        jr      z, gcs_or
         add     a, a
-        jp      gcs_sh
+        jr      gcs_sh
 gcs_or:
         or      (hl)
         ld      (hl), a
