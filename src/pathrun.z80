@@ -24,8 +24,10 @@
 ;     load page (recorded origin by default, -r HEX
 ;     page-aligned override) and entry is the trailer
 ;     entry offset, so a self-relocation stub, when
-;     present, is never run.  Load mode never
-;     relocates (placement is not execution).
+;     present, is never run.  A flat-wrapped image
+;     (DDMAP wrap, flags bit3) is refused off its
+;     origin page.  Load mode never relocates
+;     (placement is not execution).
 ;     This is the TSHELL exec fallback:
 ;     the ver.1 search loads FS2MOD into the 0xD000
 ;     module seat, which overlaps TSHELL's resident
@@ -734,8 +736,14 @@ pr_rrel_bad:
 ; set pr_entry = home + entry offset.  Not TOSR:
 ; pr_entry stays home.  Carry = TOSR but unusable
 ; (non-page load address, entry outside body,
-; external refs present).  Every not-TOSR exit clears
-; carry (pr_tosr_no): the compare that rejects the
+; external refs present, or a flat-wrapped image
+; (trailer flags bit3, DDMAP wrap) placed off its
+; origin page: its bitmap is all zero, so running
+; it elsewhere would silently execute absolute
+; code at the wrong page -- DDMAP exec refuses the
+; same case as NOT RELOCATABLE).  Every not-TOSR
+; exit clears carry (pr_tosr_no): the compare that
+; rejects the
 ; trailer otherwise leaks its borrow into the caller
 ; and plain binaries fail with LOAD ERROR whenever
 ; the byte at size-16 is below 'T' (2026-12-19).
@@ -843,6 +851,10 @@ pr_tosr_sum2:
         ld      (pr_delta), a
         or      a
         jr      z, pr_tosr_entry        ; delta 0: no patch
+        dec     hl                      ; trailer flags (+3)
+        ld      a, (hl)
+        and     8
+        jp      nz, pr_tosr_bad         ; flat-wrapped: origin only
         ; walk bitmap MSB-first over body bytes
         ld      hl, (pr_home)
         ld      (pr_ptr), hl
