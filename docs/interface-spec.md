@@ -3727,6 +3727,18 @@ MM0: のプール席（CFIO／SCMCORE／PATHRUN／TISH 退避、固定
 `seat release` は常駐自身の後始末完了報告を受けて席ゾーンを
 ファイルへ返し、`seat claim` は未ピン通常ファイルをスワップ
 アウトして取り戻す（ピン／常駐／ゾンビ／SYS:／参照保持中は拒否）。
+後始末報告はエントリ毎に一般化され、`cleanup DEV:NAME` が
+常駐（種別1）／オーバーレイ（種別2）に報告済みフラグ128を
+立ててベクタ表の当該スロットを消す。報告前の `del` と
+`replace`／`install` 上書きは拒否され、`force` のみが明示の
+上書き手段である。差し替え・削除・ゾンビ最終解放でも旧
+ベクタスロットは消える。HOOKSV 結線として、KEYIN／CONOUT／
+GETLIN 席か POLLVEC がプール内を指す間の `seat release` は
+拒否される。既存 ENSURE 常駐（HOOKSV／JCON／IME／RMM／
+BLINK／KEYMON／MMLDRV／SEDRV／HDDRV）は台帳が生きている
+場合に導入時に本体ベースをベクタ表へ公開する（種別2、
+同一ベースはスロット再利用。台帳が無い環境では従来の
+名前／ゲート形が正のまま）。
 GRAM は全構成ストアモード既定で DDMAP が所有し（GRAMST `D`）、
 表示使用は `grmode display` の明示退避で解放する（表示系開始時の
 自動退避は消費者結線の後続）。RAMDISK 裏付けがメインメモリ
@@ -3743,7 +3755,7 @@ SG0: 目次に混ぜない）。`cap` は SG0: 経由確保の上限で、
 席ブロック数、ブロックシフト（+27、log2 バイト）、ベクタ表 8 枠）＋確保ビットマップ（全セグメント）＋
 20B 目次エントリ（名前 10B、開始、サイズ、フラグ bit0 ピン／
 bit1 SYS／bit2 スワップ済み／bit3 ゾンビ／bit4 予約／bit5 常駐席／
-bit6 席尾部借用、種別、参照数、世代、記録ロード）。目次上限は
+bit6 席尾部借用／bit7 後始末報告済み、種別、参照数、世代、記録ロード）。目次上限は
 MM0: 9＋EM0: 31＋GR0: 16＋EM1: 8＝64 件で、メタと予約も
 エントリ化する。予約表示はオプション（`-v`／`pool`）で既定は
 表示しない。削除は名前解除で参照数 0 までゾンビとして実体を残し
@@ -3797,7 +3809,7 @@ TOSR を実行時再配置する（配置先は記録ロードアドレス＝原
 **DDMAP コマンド**: `init [em1]`／`dir`／`pool`／`put`／`replace`／
 `install`／`wrap`／`get`／`cat`／`exec`／`del`／`force`／`pin`／
 `unpin`／`acquire`／`release`／`rename`／`move`／`swapout`／
-`swapin`／`cap`／`alloc`／`overlay`／`free`／`seat`／`grmode`／
+`swapin`／`cap`／`alloc`／`overlay`／`free`／`seat`／`cleanup`／`grmode`／
 `resize`／`compact`（82 引数規約、成功時無言、終了コード
 ARGBUF+63、exec は子のコードを引き継ぐ）。`get` は FS_ALLOC／
 FS_COMMIT で FD0:／RD0:／RD1: へ書き戻す。デバイス対応表と

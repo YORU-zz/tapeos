@@ -123,6 +123,7 @@ DDMAP cap SG0: N
 DDMAP alloc SYS:NAME BLOCKS / overlay NAME BLOCKS
 DDMAP free SYS:NAME
 DDMAP seat claim|release
+DDMAP cleanup DEV:NAME
 DDMAP grmode store|display
 DDMAP resize EM0:|EM1: PAGES
 DDMAP compact
@@ -143,6 +144,20 @@ DDMAP compact
   ファイルへ返し、`seat claim` は未ピンの通常ファイルを
   スワップアウトして席を取り戻します（ピン／常駐／ゾンビ／
   SYS:／参照保持中は拒否）。
+- `cleanup DEV:NAME` は常駐（種別1）／オーバーレイ（種別2）
+  毎の後始末完了報告です。報告済みフラグ（128、`dir` 表示
+  `CLN`）を立て、ベクタ表の当該スロットを消して入口を
+  非公開化します。本体は `del` まで残ります。報告前の
+  常駐／オーバーレイは `del` と `replace`／`install` の
+  上書きを `CLEANUP FIRST` で拒否し、`force` だけが明示の
+  上書き手段です。差し替え・削除・ゾンビ最終解放でも旧
+  ベクタスロットは消えます。既存 ENSURE 常駐（HOOKSV／
+  JCON／IME／RMM／BLINK／KEYMON／MMLDRV／SEDRV／HDDRV）は
+  台帳が生きている場合に導入時に本体ベースをベクタ表へ
+  公開します（種別2、同一ベースはスロット再利用）。
+  HOOKSV 結線として、KEYIN／CONOUT／GETLIN の席か
+  POLLVEC がプール内を指す間の `seat release` は
+  `HOOK LIVE: STOP FIRST` で拒否されます。
 - `alloc`／`overlay` の数はブロック単位です。`overlay` は
   席サイズクラスへ切り上げます。
 - `cap` は SG0: 経由確保の上限です。デバイス直接確保は

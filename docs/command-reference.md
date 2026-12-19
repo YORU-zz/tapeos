@@ -436,7 +436,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 ### DDMAP：デバイス直結 mmap（dd-mmap 常駐形）
 
 - 全 RAM を台帳化します。`MM0:` はプール全体 0x9000–0xCFFF（席 62 ブロック＋メタはピン予約エントリ）、`EM0:` は 512KB（resize 可、`EM1:` も作成可）、`GR0:` は GRAM ストアモード既定、`SG0:` は統合ビュー（cap は RD 占有込み）、`SYS:` は初期ゼロの実行時確保です（interface-spec §3.7.8）。再配置は通常実行が実行時遅延、常駐／オーバーレイが配置時一度です。RREL 形式（RST 18H 相対ジャンプ/コール、§5.9）は書換え無しで実行します（PATHRUN `-x -r` は非整列アドレス可）。CFIO 版 6 から `MM0:NAME` 等のストリーム読み書きと `/DEV/MM0` 等の生読みが使えます（`.CFDDOVL` が要ります）。
-- `r ddmap` → `g 4000 [-v] init [em1]|dir [DEV:]|pool|put|replace SRC DEV:NAME|install SRC MM0:NAME [SEATBLK]|wrap SRC DEV:NAME|get DEV:NAME FD0:NAME|cat|exec DEV:NAME [ARGS]|del|force|pin|unpin|acquire|release DEV:NAME|rename DEV:OLD NEW|move DEV:OLD DEV:NEW|swapout|swapin NAME|cap SG0: N|alloc SYS:NAME BLOCKS|overlay NAME BLOCKS|free SYS:NAME|seat claim|release|grmode store|display|resize EM0: PAGES|compact`。引数形式は成功時無言（dir／pool／cat／子の出力と `-v` のみ表示）、終了コードは ARGBUF+63 です。`pin` はスワップ禁止＋高位上詰め、`unpin` はその場解除です。TMSH 内蔵 `PIN [NAME]`／`UNPIN NAME`（MM0: 専用、引数なし PIN は状態一覧）もあります。
+- `r ddmap` → `g 4000 [-v] init [em1]|dir [DEV:]|pool|put|replace SRC DEV:NAME|install SRC MM0:NAME [SEATBLK]|wrap SRC DEV:NAME|get DEV:NAME FD0:NAME|cat|exec DEV:NAME [ARGS]|del|force|pin|unpin|acquire|release DEV:NAME|rename DEV:OLD NEW|move DEV:OLD DEV:NEW|swapout|swapin NAME|cap SG0: N|alloc SYS:NAME BLOCKS|overlay NAME BLOCKS|free SYS:NAME|seat claim|release|cleanup DEV:NAME|grmode store|display|resize EM0: PAGES|compact`。引数形式は成功時無言（dir／pool／cat／子の出力と `-v` のみ表示）、終了コードは ARGBUF+63 です。`pin` はスワップ禁止＋高位上詰め、`unpin` はその場解除です。TMSH 内蔵 `PIN [NAME]`／`UNPIN NAME`（MM0: 専用、引数なし PIN は状態一覧）もあります。
 - 詳細：[programs/ddmap.md](programs/ddmap.md)
 
 ### PROCMGR：プロセスイメージのファイル化

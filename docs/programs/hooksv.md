@@ -82,6 +82,15 @@ IME／stdio の管理者経由化と日本語コンソール
 （JCON）の登録者実装は消費者追随として
 完了しています（2026-12-16）。
 
+dd-mmap 結線（2026-12-19）：HOOKSV を含む ENSURE
+常駐は、DDMAP 台帳が生きている場合に導入時に
+本体ベースを dd-mmap ベクタ表へ公開します
+（種別2）。逆に `DDMAP seat release` は、KEYIN／
+CONOUT／GETLIN の席か POLLVEC がプール内を
+指している間は拒否されます。席をファイルへ
+返す前に `g 4000 STOP`（と RMM の STOP）で
+後始末を報告してください。
+
 ## 実証
 
 ```

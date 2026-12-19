@@ -17,6 +17,13 @@
 ; never destroys registrations or module state.
 ; Updating a body is therefore explicit: stop /
 ; unregister, free the area (N F name), install again.
+; Vector migration (judgement 5): a successful
+; install also publishes the body base into the
+; dd-mmap vector table (meta at 0xCF00, slots at
+; +32, kind 2 = ENSURE resident) when a valid
+; DDMAP ledger is live, reusing a slot that already
+; holds this base.  No ledger: silently skipped
+; (the gate/name form stays canonical there).
 ; A multi-block body needs its FAT chain contiguous
 ; (a chain is not linear beyond the first block); a
 ; fragmented allocation is freed again and reported
@@ -58,6 +65,7 @@ ie_magic:
         inc     hl
         inc     de
         djnz    ie_magic
+        call    inst_vector_publish
         ld      hl, (inst_base)
         or      a
         ret
@@ -176,9 +184,63 @@ ie_patch:
         pop     hl
         jr      ie_patch
 ie_patched:
+        call    inst_vector_publish
         ld      hl, (inst_base)
         or      a
         ret
+
+; inst_vector_publish: publish (inst_base) into
+; the dd-mmap vector table when live.  Preserves
+; nothing but the stack; callers reload HL.
+inst_vector_publish:
+        ld      hl, 0cf00h
+        ld      de, inst_ddsig
+        ld      b, 4
+ivp_sig:
+        ld      a, (de)
+        cp      (hl)
+        ret     nz
+        inc     hl
+        inc     de
+        djnz    ivp_sig
+        ld      a, (0cf04h)             ; meta version
+        cp      2
+        ret     nz
+        ld      hl, 0cf20h              ; vector slots
+        ld      b, 8
+ivp_lp:
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        dec     hl
+        ld      a, d
+        or      e
+        jr      z, ivp_take             ; empty slot
+        push    hl
+        ld      hl, (inst_base)
+        or      a
+        sbc     hl, de
+        pop     hl
+        jr      z, ivp_take             ; already ours
+        push    de
+        ld      de, 4
+        add     hl, de
+        pop     de
+        djnz    ivp_lp
+        ret                             ; table full
+ivp_take:
+        di
+        ld      de, (inst_base)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      (hl), 0                 ; generation
+        inc     hl
+        ld      (hl), 2                 ; kind: ENSURE
+        ei
+        ret
+inst_ddsig:     db      "DDMM"
 
 ; inst_arg_is: HL = expected word (0-terminated,
 ; uppercase) -> Z set when argv[0] equals it

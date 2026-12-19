@@ -11,7 +11,11 @@
 ;        an MM0: file: the allocator never places one
 ;        in the seat.  "seat release" hands the seat
 ;        zone back to files after the resident's own
-;        cleanup report; "seat claim" swaps unpinned
+;        cleanup report; "cleanup NAME" is the
+;        per-resident form (flag 128 + vector slot
+;        cleared; del/replace refuse unreported
+;        residents, force overrides).  "seat claim"
+;        swaps unpinned
 ;        files out and refuses pin / zombie / SYS.
 ;   EM0: EMM pool extents, 8 x 17 pages = 2048
 ;        blocks (512KB usable; one extent carries
@@ -99,7 +103,8 @@ E_GEN           equ     17
 E_LOAD          equ     18
 ; flags: 1 pin, 2 SYS, 4 swapped, 8 zombie,
 ;        16 reservation, 32 resident-seat,
-;        64 borrowed seat tail (SYS exec at 0xC800)
+;        64 borrowed seat tail (SYS exec at 0xC800),
+;        128 cleanup reported (resident / overlay)
 ; kinds: 0 normal, 1 resident, 2 overlay, 3 work,
 ;        4 meta, 5 reservation, 6 swap store
 
@@ -221,6 +226,8 @@ dd_cmdtab:
         dw      dd_do_compact
         db      "POOL", 0, 0, 0, 0
         dw      dd_do_pool
+        db      "CLEANUP", 0
+        dw      dd_do_cleanup
         db      0
 dd_version:
         ld      hl, msg_banner
@@ -2314,6 +2321,12 @@ dd_dir_f4:
         ld      hl, msg_zombie
         call    C_PRTMSG
 dd_dir_f5:
+        ld      a, (dd_flags)
+        and     128
+        jr      z, dd_dir_f6
+        ld      hl, msg_cleanf
+        call    C_PRTMSG
+dd_dir_f6:
         ld      a, (dd_verb)
         or      a
         jr      z, dd_dir_eol
@@ -2554,15 +2567,38 @@ dd_put_old:
         jp      dd_fail_reserve
 dd_put_old_ok:
         ld      (dd_old_ent), hl
-        ld      de, E_REF
+        ld      de, E_START
         add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (dd_old_start), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (dd_val2), de
+        inc     hl
+        ld      a, (hl)                  ; old flags
+        ld      (dd_old_flags), a
+        inc     hl
+        ld      a, (hl)                  ; old kind
+        ld      (dd_old_kind), a
+        inc     hl
         ld      a, (hl)
         ld      (dd_old_ref), a
         inc     hl
         ld      a, (hl)
         inc     a
         ld      (dd_gen), a
-        jr      dd_put_entry
+        ld      a, (dd_old_kind)
+        ld      b, a
+        ld      a, (dd_old_flags)
+        call    dd_cleanup_guard
+        jr      nc, dd_put_entry
+        call    dd_undo_alloc
+        ld      hl, msg_clean1st
+        jp      dd_fail
 dd_put_new:
         xor     a
         ld      (dd_old_ref), a
@@ -2612,12 +2648,14 @@ dd_put_installchk:
         cp      2
         jr      nz, dd_put_oldfree
         call    dd_install_reloc
+        call    dd_clear_old_vector
         call    dd_vector_publish
 dd_put_oldfree:
         ld      hl, (dd_old_ent)
         ld      a, h
         or      l
         jr      z, dd_put_flush
+        call    dd_clear_old_vector
         ld      a, (dd_old_ref)
         or      a
         jr      nz, dd_put_zombie
@@ -3023,6 +3061,116 @@ dd_vp_take:
         ld      (hl), 1
         ei
         ret
+; dd_cleanup_guard: B = kind, A = flags -> carry
+; set iff a resident (1) / overlay (2) entry has
+; not reported cleanup (flag 128 clear).  Other
+; kinds never need a report.
+dd_cleanup_guard:
+        ld      c, a
+        ld      a, b
+        dec     a
+        cp      2
+        jr      nc, dd_cg_ok            ; kind 0,3..
+        ld      a, c
+        and     128
+        ret     nz                      ; reported
+        scf
+        ret
+dd_cg_ok:
+        or      a
+        ret
+; dd_vector_clear: clear vector slots whose entry
+; page lies in the MM0: run (dd_start)+(dd_nblk).
+; The slot is the published entry point; clearing
+; it is the unpublish half of cleanup / del.
+dd_vector_clear:
+        ld      a, (dd_start)
+        add     a, 090h
+        ld      d, a                    ; low page
+        ld      hl, (dd_nblk)
+        add     a, l
+        ld      e, a                    ; high page (excl)
+        ld      hl, dd_mmmeta + 32
+        ld      b, 8
+dd_vc_lp:
+        inc     hl
+        ld      a, (hl)                 ; entry page
+        dec     hl
+        cp      d
+        jr      c, dd_vc_next
+        cp      e
+        jr      nc, dd_vc_next
+        xor     a
+        ld      (hl), a
+        inc     hl
+        ld      (hl), a
+        inc     hl
+        ld      (hl), a
+        inc     hl
+        ld      (hl), a
+        dec     hl
+        dec     hl
+        dec     hl
+dd_vc_next:
+        push    de
+        ld      de, 4
+        add     hl, de
+        pop     de
+        djnz    dd_vc_lp
+        ret
+; dd_clear_old_vector: unpublish the replaced
+; entry's slots (old range saved at put time).
+dd_clear_old_vector:
+        ld      hl, (dd_old_ent)
+        ld      a, h
+        or      l
+        ret     z
+        ld      a, (dd_dev)
+        or      a
+        ret     nz                      ; MM0: only
+        ld      hl, (dd_old_start)
+        ld      (dd_start), hl
+        ld      hl, (dd_val2)
+        ld      (dd_size), hl
+        call    dd_size_nblk
+        jp      dd_vector_clear
+; dd_do_cleanup: the resident's own cleanup report,
+; generalised per entry (judgement 4): flag the
+; entry and unpublish its vector slot.  The body
+; stays until del; del/replace then proceed.
+dd_do_cleanup:
+        call    dd_need_init
+        call    dd_arg_dev_name
+        call    dd_find_in_pdev
+        jp      c, dd_absent
+        call    dd_ent_globals
+        ld      a, (dd_flags)
+        and     16
+        jr      nz, dd_clean_reserve
+        ld      a, (dd_kind)
+        dec     a
+        cp      2
+        jr      c, dd_clean_go
+        ld      hl, msg_notres
+        jp      dd_fail
+dd_clean_reserve:
+        ld      hl, msg_reserve
+        jp      dd_fail
+dd_clean_go:
+        ld      hl, (dd_ent)
+        ld      de, E_FLAGS
+        add     hl, de
+        ld      a, (hl)
+        or      128
+        ld      (hl), a
+        ld      a, (dd_dev)
+        or      a
+        jr      nz, dd_clean_flush
+        call    dd_size_nblk
+        call    dd_vector_clear
+dd_clean_flush:
+        call    dd_flush_all
+        jp      dd_ok
 
 ; ---- get (write back to FD0:/RD0:/RD1:) ----
 dd_do_get:
@@ -3250,6 +3398,19 @@ dd_del_body:
         jp      dd_fail
 dd_del_ok:
         ld      hl, (dd_ent)
+        call    dd_ent_globals
+        ld      a, (dd_force)
+        or      a
+        jr      nz, dd_del_go
+        ld      a, (dd_kind)
+        ld      b, a
+        ld      a, (dd_flags)
+        call    dd_cleanup_guard
+        jr      nc, dd_del_go
+        ld      hl, msg_clean1st
+        jp      dd_fail
+dd_del_go:
+        ld      hl, (dd_ent)
         ld      de, E_REF
         add     hl, de
         ld      a, (hl)
@@ -3268,6 +3429,12 @@ dd_del_ok:
         call    dd_verbmsg
         jr      dd_del_flush
 dd_del_free:
+        ld      a, (dd_dev)
+        or      a
+        jr      nz, dd_del_free2
+        call    dd_size_nblk
+        call    dd_vector_clear
+dd_del_free2:
         ld      hl, (dd_ent)
         call    dd_free_entry_blocks
         ld      hl, (dd_ent)
@@ -3552,6 +3719,14 @@ dd_ref_add:
         ld      a, (hl)
         and     8
         jr      z, dd_ref_flush
+        ld      hl, (dd_ent)
+        call    dd_ent_globals
+        ld      a, (dd_dev)
+        or      a
+        jr      nz, dd_ref_free
+        call    dd_size_nblk
+        call    dd_vector_clear
+dd_ref_free:
         ld      hl, (dd_ent)
         call    dd_free_entry_blocks
         ld      hl, (dd_ent)
@@ -4767,6 +4942,13 @@ dd_cmp_done:
         scf
         ret
 
+; dd_in_pool: HL = address -> carry set iff in
+; the main-memory pool 0x9000-0xCFFF.
+dd_in_pool:
+        ld      a, h
+        sub     090h
+        cp      040h
+        ret
 ; ---- seat claim / release ----
 dd_do_seat:
         call    dd_need_init
@@ -4864,6 +5046,28 @@ dd_seat_refuse:
         ld      hl, msg_seatbusy
         jp      dd_fail
 dd_seat_release:
+        ; HOOKSV wiring: refuse while a managed seat
+        ; (KEYIN/CONOUT/GETLIN operand) or POLLVEC
+        ; still points into the pool: those residents
+        ; have not reported cleanup (STOP first), and
+        ; low files placed after release would sit
+        ; under a live hook body.
+        ld      hl, (0e404h)            ; KEYIN operand
+        call    dd_in_pool
+        jr      c, dd_seat_hookbusy
+        ld      hl, (0e407h)            ; CONOUT operand
+        call    dd_in_pool
+        jr      c, dd_seat_hookbusy
+        ld      hl, (0e410h)            ; GETLIN operand
+        call    dd_in_pool
+        jr      c, dd_seat_hookbusy
+        ld      hl, (0e353h)            ; POLLVEC
+        call    dd_in_pool
+        jr      nc, dd_seat_rel_go
+dd_seat_hookbusy:
+        ld      hl, msg_hooklive
+        jp      dd_fail
+dd_seat_rel_go:
         ; the resident's cleanup report: explicit
         ; release makes the seat zone file space
         ld      hl, name_seat
@@ -5513,56 +5717,53 @@ cmd_release:    db      "RELEASE", 0
 cmd_claim:      db      "CLAIM", 0
 cmd_display:    db      "DISPLAY", 0
 cmd_store:      db      "STORE", 0
+msg_done:       db      "DONE", 0
 msg_banner:     db      "DDMAP 2.0 dd-mmap resident", 0
-msg_usage:      db      "DDMAP [-v] init [em1]|dir [DEV:]|pool", 13, 10
-                db      "  put|replace|wrap SRC DEV:NAME", 13, 10
-                db      "  install SRC MM0:NAME [SEATBLK]", 13, 10
-                db      "  get DEV:NAME FD0:|RD0:|RD1:NAME", 13, 10
-                db      "  exec DEV:NAME [ARGS]|cat DEV:NAME", 13, 10
-                db      "  del|force|pin|unpin DEV:NAME", 13, 10
-                db      "  acquire|release DEV:NAME", 13, 10
-                db      "  rename DEV:OLD NEW|move DEV:OLD DEV:NEW", 13, 10
-                db      "  swapout NAME [EM0:|GR0:]|swapin NAME", 13, 10
-                db      "  cap SG0: N|alloc SYS:NAME N|overlay NAME N", 13, 10
-                db      "  free SYS:NAME|seat claim|release", 13, 10
-                db      "  grmode store|display|resize EM0:|EM1: PAGES", 13, 10
-                db      "  compact", 13, 10, 0
+msg_usage:      db      "DDMAP [-v] init [em1]|dir|pool|compact", 13, 10
+                db      "  put|replace|wrap|install|cleanup|get|exec|cat", 13, 10
+                db      "  del|force|pin|unpin|acquire|release|rename|move", 13, 10
+                db      "  swapout|swapin|cap|alloc|overlay|free|seat", 13, 10
+                db      "  grmode|resize (see man ddmap)", 13, 10, 0
 msg_prefix:     db      "DDMAP: ", 0
-msg_backing:    db      "RAMDISK BACKING USES POOL/GRAM", 0
-msg_noinit:     db      "NOT INITIALISED (DDMAP INIT)", 0
-msg_nodev:      db      "DEVICE NOT AVAILABLE", 0
-msg_noem:       db      "EMM NOT AVAILABLE", 0
+msg_backing:    db      "RD BACKING IN POOL/GRAM", 0
+msg_noinit:     db      "NOT INITIALISED", 0
+msg_nodev:      db      "NO DEVICE", 0
+msg_noem:       db      "NO EMM", 0
 msg_nosrc:      db      "SOURCE NOT FOUND", 0
 msg_big:        db      "FILE TOO BIG", 0
-msg_full:       db      "NO CONTIGUOUS SPACE / DIR FULL", 0
+msg_full:       db      "NO SPACE / DIR FULL", 0
 msg_capfull:    db      "SG0: CAP EXCEEDED", 0
 msg_dup:        db      "NAME EXISTS", 0
 msg_absent:     db      "NO SUCH FILE", 0
-msg_reserved:   db      "DDMAP: RESERVED ENTRY", 0
-msg_pin_moved:  db      "PINNED AT HIGH ZONE", 0
-msg_pin_stay:   db      "PINNED IN PLACE", 0
+msg_reserved:   db      "RESERVED ENTRY", 0
+msg_pin_moved: equ msg_done
+msg_pin_stay: equ msg_done
 msg_exists:     db      "ALREADY EXISTS", 0
 msg_io:         db      "I/O ERROR", 0
 msg_swap:       db      "SWAP FAILED", 0
-msg_badimage:   db      "BAD RELOCATABLE IMAGE", 0
-msg_notreloc:   db      "NOT RELOCATABLE AT SYS: ADDRESS", 0
+msg_badimage:   db      "BAD IMAGE", 0
+msg_notreloc:   db      "NOT RELOCATABLE", 0
 msg_nospace:    db      "NO SYS: SPACE", 0
 msg_reserve:    db      "RESERVATION ENTRY", 0
 msg_pinned:     db      "PINNED / RESIDENT / ZOMBIE", 0
 msg_seatbusy:   db      "SEAT ZONE BUSY", 0
-msg_grbusy:     db      "GRAM BUSY / EVACUATION REFUSED", 0
+msg_grbusy:     db      "GRAM BUSY", 0
 msg_init:       db      "INITIALISED MM0: EM0: GR0: SG0: SYS:", 0
-msg_em1made:    db      "EM1: CREATED", 0
-msg_put:        db      "PUT DONE", 0
-msg_get:        db      "GET DONE", 0
-msg_alloc:      db      "SYS: WORK ALLOCATED", 0
-msg_swapout:    db      "SWAPPED OUT", 0
-msg_swapin:     db      "SWAPPED IN TO MM0:", 0
-msg_zombied:    db      "ZOMBIE (REFCOUNT HELD)", 0
-msg_seatfree:   db      "SEAT RELEASED", 0
-msg_grdisp:     db      "GRAM DISPLAY MODE", 0
-msg_resize:     db      "RESIZED", 0
-msg_compact:    db      "COMPACTED", 0
+msg_em1made: equ msg_done
+msg_put: equ msg_done
+msg_get: equ msg_done
+msg_alloc: equ msg_done
+msg_swapout: equ msg_done
+msg_swapin: equ msg_done
+msg_zombied:    db      "ZOMBIE", 0
+msg_seatfree: equ msg_done
+msg_clean1st:   db      "CLEANUP FIRST", 0
+msg_notres:     db      "NOT RESIDENT", 0
+msg_hooklive:   db      "HOOK LIVE: STOP FIRST", 0
+msg_cleanf:     db      " CLN", 0
+msg_grdisp: equ msg_done
+msg_resize: equ msg_done
+msg_compact: equ msg_done
 msg_mm:         db      "MM0:", 0
 msg_em:         db      "EM0:", 0
 msg_gr:         db      "GR0:", 0
@@ -5600,6 +5801,8 @@ dd_kind:        db      0
 dd_ref:         db      0
 dd_gen:         db      0
 dd_old_ref:     db      0
+dd_old_flags:   db      0
+dd_old_kind:    db      0
 dd_exec_gen:    db      0
 dd_pinval:      db      0
 dd_refdelta:    db      0
