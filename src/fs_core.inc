@@ -709,6 +709,25 @@ find_entry:
         or      a
         jp      z, fsm_compat_find_entry ; module root (3.7.3)
 fe_old:
+        ; FS1 ver.1 bootstrap (2026-12-19): on a
+        ; read-only volume the resident bootstub core
+        ; at 0x0100 (magic "BS" at 0x010a) walks the
+        ; ver.1 root chain, so the veneer/module/seat
+        ; overlays and the front load before any FSMOD
+        ; module is resident. Absent magic (tape boot,
+        ; CP/M TPA overwrite) falls through as before.
+        ld      a, (fs_mode)
+        cp      2
+        jr      nz, fe_scan
+        ld      hl, (0010ah)
+        ld      de, 05342h      ; "BS"
+        or      a
+        sbc     hl, de
+        jr      nz, fe_scan
+        ld      a, (fs_drv)
+        call    00107h
+        ret     nc              ; synthetic entry, DIRBUF+16
+fe_scan:
         ENDIF
         xor     a
         ld      (dirblk), a

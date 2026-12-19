@@ -23,7 +23,10 @@ FS1 ver.1 ボリュームでは標準ディレクトリ配置
 `/LIB` 配置が標準で、旧ルート平置きも従来どおり
 読めます。`INITRC` は `/ETC/INITRC` 優先・旧ルート
 フォールバックです。
-実物は [tools.d88](tools-disk.md) です。標準シェル TMSH
+実物は [tools.d88](tools-disk.md) と、2026-12-19 から
+ver.1 階層で起動する root／uni／uni2／uni3／shell／fd／
+man／man2／man3／cc／cc2／cc3 です（単機能専用盤は
+平置き ver.0 のまま。man ページは `/MAN`）。標準シェル TMSH
 単体では階層の中身は見えないため、一覧は DIR の `BIN/`
 形式、移動・実行は FILER を使います（現行の制限は
 tools-disk.md の既知の問題を参照）。
@@ -85,7 +88,7 @@ tools-disk.md の既知の問題を参照）。
 | CAT | CAT（0x4000）＋.CFIO。サンプル PAGE.TXT / KANJI.TXT | .CFIO が無いと `NO CFIO` で戻る。入力ファイルが無い場合は無言で飛ばし終了コード1、残りを表示 |
 | MORE | MORE（0x4000）＋.CFIO。サンプル PAGE.TXT | 同上 |
 | LESS | LESS（0x4000）＋.CFIO。サンプル PAGE.TXT | 同上。15,872バイト／1,024行超は先頭のみ（`TRUNC` 表示） |
-| MAN | MAN（0x4000）＋.CFIO＋MANINDEX＋ページ実体 `<トピック先頭8文字>.1`（docs/programs から tools/mkmanpages で生成、別名コピー込み） | .CFIO が無いと `NO CFIO` で戻る。ページは専用 man 盤3枚組（images/man.d88／man2.d88／man3.d88）に分けて収録し、各盤に全索引が入るため無いページは所在盤を示す。日本語表示は JCON 環境で（無ければ半角グリフ化け）。手組み盤では MAN＋.CFIO＋MANINDEX＋必要なページだけでも動く |
+| MAN | MAN（0x4000）＋.CFIO＋MANINDEX＋ページ実体 `<トピック先頭8文字>.1`（docs/programs から tools/mkmanpages で生成、別名コピー込み） | .CFIO が無いと `NO CFIO` で戻る。ページは専用 man 盤3枚組（images/man.d88／man2.d88／man3.d88、`/MAN` 配置。MAN 本体は `/BIN`、.CFIO は `/LIB`）に分けて収録し、各盤に全索引が入るため無いページは所在盤を示す。日本語表示は JCON 環境で（無ければ半角グリフ化け）。手組み盤では MAN＋.CFIO＋MANINDEX＋必要なページだけでも動く |
 | TVI | TVI（0x4000）のみ。FS1 層内蔵、CFIO 不要 | 付随ファイル依存なし。ネイティブ形式（TOSD 旧形式／FS1／RAMDISK）のみ、12,288バイト超のファイルは開けない |
 | TISH | TISH（0x4000）のみ。付随ファイル不要 | 無い場合は標準シェル TMSH／TSCMSH で代替可。子が常駐席 0xD600–0xDF7F を上書きすると戻れない。PATH 検索フォールバックには PATHRUN（0x4000）も置く |
 
@@ -130,7 +133,7 @@ tools-disk.md の既知の問題を参照）。
 | SCC / SCI | SCC（0x4000）、SCI（0x4000）＋.SCIOVL / .SCIOVL2 / .SCIOVL3（各 0xC800、SCI 対話モード用）。Scheme 駆動フロントエンド（`/s`、ロードマップ158）用に .SCIOVL4（0xC800）／.SCIOVL5（0xD000）／.EPOOL（0xD000）／FE1.SCM（フロントエンド本体、TBI共用）・FE0.SCM・FEA.SCM・FEB.SCM（チャンク）と SCDRV.C。プログラム機能用に .SCMCORE（0x9000、Scheme 呼び出し）＋.SCMCORE2（0xC800、数値塔。SCIオーバーレイ席と競合）と .CFIO（0x9000、ファイル入出力）は相互排他。サンプル FIB.C 等（0x8000 記録） | .CFIO が無いと `fopen` が 0 を返す（止まらない）。.SCMCORE が無いと `scmeval`／`scmcall` が 0、`scmerr()` が 251 を返す（止まらない）。両方使うプログラムでは Scheme 側が優先され `fopen` は 0。.SCIOVL4／.SCIOVL5／.EPOOL／チャンクが無いと `/s` だけが使えません（対話モード自体は動きます） |
 | TBC / TBI | TBC（0x4000）、TBI（0x4000）＋.TBIOVL（0xC800、対話基盤）＋.TBIOVL2（0x7000、編集モード等）。Scheme 駆動フロントエンド（`/s`、ロードマップ159）用に .TBIOVL3（0xC800）／.TBIOVL4（0xD800）／.EPOOL（0xD000）／FE1.SCM（SCI共用）。.SCMCORE＋.SCMCORE2（0xC800、TBIオーバーレイ席と競合）／.CFIO は SCC 側と同じ。サンプル FIB.TB 等 | 従来形は .TBIOVL なしでも動作。対話モードで .TBIOVL が無いとエラー7。.TBIOVL2 が無いと該当コマンドだけ `NG`。.SCMCORE が無いと Scheme 関数は 0、`scmerr()` は 251 |
 | YAHBI | YAHBI（0x4000）。任意：.SCMCORE（0x9000、SEVAL／SCALL 用）＋.SCMCORE2（0xC800、数値塔） | .SCMCORE が無くても全機能動作。SEVAL／SCALL は 0、`SCMERR` は 251 |
-| CPP / CC | CPP（0x4000、28,799 バイト、付随ファイルなし）＋CC（0x4000、常駐 27,457 バイト）＋.CC1.OVL〜.CCD.OVL 13本（各 0xC000 記録、席容量 6,144 バイト。`.CCB.OVL`〜`.CCD.OVL` は `-S` 逆アセンブラ）＋ランタイム CCRT.OBJ＋ライブラリアーカイブ CLIB.A（STDIO／STDIOF／PRINTF／STRING メンバー）／MATHLIB.A（FCORE／FCORE2。浮動小数点演算と printf %f 書式化。printf を使うプログラムは必須）＋ヘッダ STDIO.H／STRING.H／STDLIB.H＋LINK.LST。stdlib／malloc／ctype／string 第2半分の CLIB2.A、数学関数 MATHLIB2.A と SCHEME.A、MATH.H、サンプル MATHSAMP.C／MATHSMP2.C／SCMSAMP.C、M4、アーカイブ保守用 SAR、分割コンパイル用 TMAKE、HOOKSV は相方盤 cc2.d88。stdio 第2半分・scanf・低レベル I/O・time の CLIB3.A／CLIB4.A、新規ヘッダ、自己検査サンプル CLIBTST.C〜CLIBTST4.C、C版ツール CCAT／CWC／CGREP は第3盤 cc3.d88（2026-12-18 clib フルセット化。リンク順序は CLIB4.A、CLIB3.A、CLIB2.A、CLIB.A）。リンク用に TLINK。NEWASM は uni.d88 収録のため、`-S` 出力のアセンブルは盤交換か作業盤への複写が必要です。.FSMVEN／.FS2MOD／.FS2UTL（FS1 目録走査。無いと旧形式15件までしか見えず .CC8.OVL 以降が見つからない）、.EPOOL（EMM オーバーレイ先読み）、.CFIO（生成プログラムのファイル入出力）も併録が前提 | CC の入力は CPP の前処理済みテキストです。オーバーレイが欠けると `CC: NO .CCn.OVL` で起動しない。CC と全オーバーレイは起動時のカレントドライブのルートに揃える（ver.1 ではオーバーレイのみ `/LIB` 配置も可。ルート優先）。.EPOOL／EMM が無いとオーバーレイ切り替えが FD セクタ読み込みになりかなり遅い。GRAM を作業バッファに使うため JCON／GRAM RAMDISK と併用不可（`CC: NO GRAM`）。`LINK.LST` の `RD0:CLIB2.A` は cc2.d88 から RAMDISK へ複写しておくこと。一式 100KB 超で UNI# DISK には入らないため専用盤 cc.d88＋相方盤 cc2.d88＋第3盤 cc3.d88 に収録。.SCMCOREは cc2.d88 にありますが.SCMCORE2は収録していません |
+| CPP / CC | CPP（0x4000、28,799 バイト、付随ファイルなし）＋CC（0x4000、常駐 27,457 バイト）＋.CC1.OVL〜.CCD.OVL 13本（各 0xC000 記録、席容量 6,144 バイト。`.CCB.OVL`〜`.CCD.OVL` は `-S` 逆アセンブラ）＋ランタイム CCRT.OBJ＋ライブラリアーカイブ CLIB.A（STDIO／STDIOF／PRINTF／STRING メンバー）／MATHLIB.A（FCORE／FCORE2。浮動小数点演算と printf %f 書式化。printf を使うプログラムは必須）＋ヘッダ STDIO.H／STRING.H／STDLIB.H＋LINK.LST。stdlib／malloc／ctype／string 第2半分の CLIB2.A、数学関数 MATHLIB2.A と SCHEME.A、MATH.H、サンプル MATHSAMP.C／MATHSMP2.C／SCMSAMP.C、M4、アーカイブ保守用 SAR、分割コンパイル用 TMAKE、HOOKSV は相方盤 cc2.d88。stdio 第2半分・scanf・低レベル I/O・time の CLIB3.A／CLIB4.A、新規ヘッダ、自己検査サンプル CLIBTST.C〜CLIBTST4.C、C版ツール CCAT／CWC／CGREP は第3盤 cc3.d88（2026-12-18 clib フルセット化。リンク順序は CLIB4.A、CLIB3.A、CLIB2.A、CLIB.A）。リンク用に TLINK。NEWASM は uni.d88 収録のため、`-S` 出力のアセンブルは盤交換か作業盤への複写が必要です。.FSMVEN／.FS2MOD／.FS2UTL（FS1 目録走査。無いと旧形式15件までしか見えず .CC8.OVL 以降が見つからない）、.EPOOL（EMM オーバーレイ先読み）、.CFIO（生成プログラムのファイル入出力）も併録が前提 | CC の入力は CPP の前処理済みテキストです。オーバーレイが欠けると `CC: NO .CCn.OVL` で起動しない。CC 本体は `/BIN`、全オーバーレイは `/LIB` が標準配置です（cc.d88 は2026-12-19から ver.1 階層。旧ルート平置きもルート優先で読めます）。.EPOOL／EMM が無いとオーバーレイ切り替えが FD セクタ読み込みになりかなり遅い。GRAM を作業バッファに使うため JCON／GRAM RAMDISK と併用不可（`CC: NO GRAM`）。`LINK.LST` の `RD0:CLIB2.A` は cc2.d88 から RAMDISK へ複写しておくこと。一式 100KB 超で UNI# DISK には入らないため専用盤 cc.d88＋相方盤 cc2.d88＋第3盤 cc3.d88 に収録。.SCMCOREは cc2.d88 にありますが.SCMCORE2は収録していません |
 
 ## 開発系
 
@@ -158,7 +161,7 @@ tools-disk.md の既知の問題を参照）。
 | MON | MON（0x4000） | 付随ファイル依存なし。単独機械語モニタ（D／E／M／U／G／Q、U は共有デコード部で逆アセンブル）。標準シェル内蔵だった E／M の分離先で、内蔵は D＋G／J の最小救急用に縮小。cc2.d88 に収録（2026-12-19 に fd.d88 から移動。MMLDRV の fd.d88 収録に伴う容量再配分）。詳細は [programs/mon.md](programs/mon.md) |
 | RESCTL | RESCTL（0x4000） | 付随ファイル依存なし。標準シェル `i`／`n`／`z` 相当のリソース管理（RAMDISK裏付け・常駐イメージ・EMM名前層）の外部コマンド版で、TISH／TSCMSH からも実行できます。`i g` にはドライブ0の GRAMSV／GWDRV が必要です。shell.d88／fd.d88 に収録（2026-12-17 に uni3.d88 から移動）（uni.d88 は満杯で未収録）。収録に伴い SYSTST／IMETEST は uni3.d88 から uni2.d88 へ移動し、FILER 差分描画の増分で fd.d88 へ移りました（2026-12-17） |
 | CAPSUM / CAPDET | CAPSUM / CAPDET（各 0x4000、互いに独立） | 付随ファイル依存なし。CAPDETが無くてもCAPSUMのサマリ問い合わせは完結する（表示なし構成向け）。CAPSUMが無いとサマリは引けない。fd.d88 に収録（init 分離で .INIT＋INITRC の容量を確保するため shell.d88／uni.d88 から移動） |
-| .INIT / INITRC | .INIT（0x4000 前面像）＋INITRC（起動スクリプト、任意。ver.1 では `/ETC/INITRC` 優先、旧ルートも可） | 外部 init。核は .INIT を先に試し、無ければ .SHELL を直接読むため、.INIT が無くても従来どおり起動する。常駐読み込み行の対象プログラムと .EPOOL は同じディスクにあることが前提。shell.d88／fd.d88／uni.d88（1枚目）に収録。詳細は [programs/init.md](programs/init.md) |
+| .INIT / INITRC | .INIT（0x4000 前面像）＋INITRC（起動スクリプト、任意。ver.1 では `/ETC/INITRC` 優先、旧ルートも可） | 外部 init。核は .INIT を先に試し、無ければ .SHELL を直接読むため、.INIT が無くても従来どおり起動する。常駐読み込み行の対象プログラムと .EPOOL は同じディスクにあることが前提。root.d88／shell.d88／fd.d88／uni.d88（1枚目）に収録。常駐行と `SHELL=` の対象はルートで外れれば `/BIN` も探します（2026-12-19）。詳細は [programs/init.md](programs/init.md) |
 | STDIOTST | STDIOTST（0x4000） | 付随ファイル依存なし。stdio ライブラリ自体は `src/stdiolib.inc` として使うプログラムへ組み込む形（要 `src/nmlib.inc`／`src/hooklib.inc` 先行インクルード）で、ディスク上の付随ファイルは要らない。HOOKSV 導入後なら管理者経路、無ければフォールバック経路で実証する |
 | SYSTST | SYSTST（0x4000） | 付随ファイル依存なし。番号形式のシステムコール層（ロードマップ247）を使うので新核必須。実行時にRAMDISKを64ブロックで再初期化・整形する。fd.d88 に収録（RESCTL 収録に伴い uni3.d88 から uni2.d88 へ、FILER 差分描画の増分で fd.d88 へ移動。TLINK のアーカイブ対応で shell.d88 が溢れたため shell.d88 からは外した経緯があります） |
 | GWDRV / GWTST | GWDRV（0x9000 プール席モジュール）/ GWTST（0x4000） | GWDRV は単体で完結（付随ファイル依存なし）。GWTST は GWDRV を先に読み込む必要がある。GWDRV は .SCMCORE / .CFIO / .EDIS と同席で排他。GWDRV は uni3.d88 と shell.d88 に収録（GWTST は 2026-12-17 に容量都合で uni3.d88／shell.d88 から外し、fd.d88 のみ） |

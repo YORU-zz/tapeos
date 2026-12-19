@@ -37,7 +37,7 @@
 ;                              standard shell; any other
 ;                              name = that external
 ;                              program, e.g. TSHELL)
-;        NAME [args...]        load NAME (root, drive 0)
+;        NAME [args...]        load NAME (root or /BIN, drive 0)
 ;                              and run it with args
 ;                              (resident loading)
 ;      The script is re-read on every continuation, so a
@@ -95,6 +95,7 @@ lf_cap  equ     SCRIPTBUF + 539
 lp_entryov equ  SCRIPTBUF + 541 ; entry override saved
                                 ; across find_file (the FS
                                 ; services do not preserve ix)
+PATHBUF equ     SCRIPTBUF + 560 ; "/BIN/" + name scratch
 GTLED_SEAT equ  0e180h
 
 init_main:
@@ -630,6 +631,12 @@ lf_fail:
 
 ; find_file: FS_BEGIN + FS_FIND on drive 0 (RST 08H).
 ; -> de = start record, bc = size, hl = load address.
+; On an FS1 ver.1 volume a root miss falls back to
+; /BIN/NAME through FS2_PATH (2026-12-19: hierarchical
+; system disks keep commands in /BIN; INITRC resident
+; lines and SHELL= selection must still find them).
+; The MINFO gate keeps a ver.0 boot disk from provoking
+; an FSMOD module load for nothing, as in load_initrc.
 find_file:
         xor     a
         ld      (CUR_DRV), a    ; boot disk (fs_begin copies
@@ -639,7 +646,63 @@ find_file:
         ret     c
         rst     008h
         db      047h            ; FS_FIND (NAMEBUF)
+        jr      nc, ff_have
+        xor     a               ; drive 0
+        ld      hl, DIRBUF
+        call    C_MINFO
         ret     c
+        ld      a, (DIRBUF + 4)
+        cp      3
+        scf
+        ret     nz              ; not FS1 ver.1
+        ld      a, (DIRBUF + 14)
+        and     2
+        scf
+        ret     z
+        ; build "/BIN/" + NAMEBUF (trimmed) in PATHBUF
+        ld      hl, path_bin
+        ld      de, PATHBUF
+        ld      bc, 5
+        ldir
+        ld      hl, NAMEBUF
+        ld      b, 10
+ff_name:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, ff_named
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    ff_name
+ff_named:
+        xor     a
+        ld      (de), a
+        ld      hl, FSMPB
+        ld      b, 64
+ff_clr:
+        ld      (hl), a
+        inc     hl
+        djnz    ff_clr
+        ld      hl, PATHBUF
+        ld      (FSMPB + 36), hl ; PB path pointer
+        rst     008h
+        db      059h            ; FS2_PATH
+        ret     c
+        ld      a, (FSMPB + 1)
+        and     2
+        scf
+        ret     nz              ; a directory
+        ld      hl, (FSMPB + 28)
+        ld      a, h
+        or      l
+        scf
+        ret     nz              ; over 64 KB
+        ld      de, (FSMPB + 22) ; start record
+        ld      bc, (FSMPB + 26) ; size
+        ld      hl, (FSMPB + 30) ; load address
+        or      a
+        ret
+ff_have:
         push    hl
         pop     ix
         ld      e, (ix + 10)
@@ -680,6 +743,8 @@ kw_pool:        db      "POOL"
 name_initrc:    db      "INITRC", 0
 path_etc_initrc:
         db      "/ETC/INITRC", 0
+path_bin:
+        db      "/BIN/"
 name_shell:     db      ".SHELL", 0
 name_tmsh:      db      "TMSH", 0
 name_gtledit:   db      ".GTLEDIT", 0

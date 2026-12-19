@@ -40,10 +40,29 @@
 ; does switch. Booting from a 2HD system disk alone
 ; remains impossible with the compatible IPL: it cannot
 ; read the system area to load this stub at all.
+;
+; FS1 ver.1 boot (2026-12-19): when the descriptor says
+; generation 3 with flags bit0+bit1, .TOSBODY is found
+; by walking the ver.1 root directory chain (superblock
+; at record 41) instead of the empty old directory, so a
+; hierarchical ver.1 system disk boots directly. The
+; core then stays resident at 0x0100 as the bootstrap
+; ver.1 root reader: the nucleus find_entry, on a
+; read-only (mode 2) volume, calls the entry at 0x0107
+; (magic "BSV1" at 0x010a) with A = drive and NAMEBUF
+; set, and gets a synthetic 16-byte entry at DIRBUF+16.
+; That is what lets the FSMOD veneer/module, the seat
+; overlays and the front load from a ver.1 root (and a
+; dot-name from /LIB) before any module is resident,
+; with no EMM stash assumed. A program that overwrites
+; low RAM (the CP/M guest TPA at 0x0100) destroys the
+; reader; the magic check then fails and the nucleus
+; falls back to the resident layer, as before.
 
         org     00100h
 
 DIRBUF  equ     0e500h          ; shell work area (spec 2.2)
+NAMEBUF equ     0e358h          ; 10-byte file name (spec 2.2)
 SIGADDR equ     0e100h          ; harness signature cell
 SCRATCH equ     04000h          ; provisional load area
 FDCR    equ     0ff8h           ; FDC command/status
@@ -52,11 +71,15 @@ FDSR    equ     0ffah           ; FDC sector register
 FDDR    equ     0ffbh           ; FDC data register
 FDNO    equ     0ffch           ; drive/side/motor select
 DIRREC  equ     32              ; TOSD directory record
+C_DREAD equ     0e42dh          ; IOCS 15 (runtime entry only)
+C_RREAD equ     0e448h          ; IOCS 24 (runtime entry only)
 
-        jp      core_main
+        jp      core_main       ; 0x0100: boot entry
         db      'T','G','T'     ; config marker (mkd88 tp=)
 cfg_target:
         db      0ffh            ; target page, 0ffh = origin
+        jp      v1_find         ; 0x0107: resident entry
+        db      'B','S','V','1' ; 0x010a: resident magic
 
 core_main:
         ld      sp, 0e000h
@@ -75,6 +98,29 @@ core_main:
         call    cmp_str
         ld      a, '2'
         jp      nz, fail
+
+        ; --- FS1 ver.1 system disk: generation 3 with
+        ; flags bit0+bit1. The old directory is empty;
+        ; find .TOSBODY in the ver.1 root chain. ---
+        ld      a, (DIRBUF + 4)
+        cp      3
+        jr      nz, boot_old
+        ld      a, (DIRBUF + 14)
+        and     3
+        cp      3
+        jr      nz, boot_old
+        ld      hl, str_bodyname
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        xor     a
+        ld      (v1_drv), a
+        ld      (v1_runtime), a
+        call    v1_scan
+        ld      a, '3'
+        jp      c, fail
+        jp      found           ; synthetic entry in DIRBUF
+boot_old:
 
         ; --- directory block count (FS1-ready): header
         ; +5 when the descriptor generation (+4) is 2 or
@@ -513,8 +559,278 @@ fdw_to:
         ret
 
 ; ---------------------------------------------------------------
+; FS1 ver.1 root reader (boot + resident, spec 3.7.2).
+; v1_find: A = drive (0 FD, nonzero RAMDISK), NAMEBUF =
+; 10-byte name. -> HL = synthetic 16-byte entry at
+; DIRBUF+16 (name/start/size/load, the ver.0 entry form),
+; carry clear; carry set = not ver.1 / absent / broken /
+; a directory / over the 64 KB old-interface limits.
+; On carry, A = 1 when the volume is FS1 ver.1 (the name
+; is simply absent from root//LIB), A = 0 otherwise; a
+; caller whose seat overlaps the FSMOD module seat
+; (TISH) uses this to avoid an FS_BEGIN module reload
+; that would overwrite it (spec 3.7.2).
+; A dot-name absent from the root is sought in /LIB,
+; mirroring the FS2 overlay fallback (spec 3.7.6).
+; Boot use sets (v1_drv)/(v1_runtime) = 0 and calls
+; v1_scan directly (the IOCS table does not exist yet;
+; reads go through dread). DIRBUF is destroyed.
+v1_find:
+        ld      (v1_drv), a
+        ld      a, 1
+        ld      (v1_runtime), a
+        ; fall into v1_scan
+v1_scan:
+        xor     a
+        ld      (v1_isv1), a
+        ; descriptor block: FD 32, RAMDISK 0
+        ld      de, 0
+        ld      a, (v1_drv)
+        or      a
+        jr      nz, v1_desc
+        ld      de, DIRREC
+v1_desc:
+        ld      hl, DIRBUF
+        call    v1_read
+        jp      c, v1_bad
+        ld      hl, DIRBUF
+        ld      de, str_tosd
+        ld      b, 4
+        call    cmp_str
+        jp      nz, v1_bad
+        ld      a, (DIRBUF + 4)
+        cp      3
+        jp      nz, v1_bad
+        ld      a, (DIRBUF + 14)
+        and     3
+        cp      3
+        jp      nz, v1_bad
+        ; superblock: FD 41, RAMDISK 9
+        ld      de, 9
+        ld      a, (v1_drv)
+        or      a
+        jr      nz, v1_super
+        ld      de, 41
+v1_super:
+        ld      hl, DIRBUF
+        call    v1_read
+        jp      c, v1_bad
+        ld      hl, DIRBUF
+        ld      de, str_tos1
+        ld      b, 4
+        call    cmp_str
+        jp      nz, v1_bad
+        ld      a, (DIRBUF + 4)
+        dec     a               ; format version 1
+        jp      nz, v1_bad
+        ld      hl, (DIRBUF + 14) ; root head high bytes
+        ld      a, h
+        or      l
+        jp      nz, v1_bad
+        ld      hl, (DIRBUF + 12) ; root head block
+        ld      a, h
+        or      l
+        jp      z, v1_bad
+        ld      (v1_root), hl
+        ld      a, 1
+        ld      (v1_isv1), a    ; volume is ver.1
+        ; root scan for NAMEBUF
+        ld      hl, NAMEBUF
+        ld      (v1_want), hl
+        xor     a
+        ld      (v1_wantdir), a
+        ld      hl, (v1_root)
+        call    v1_chain
+        jr      nc, v1_found
+        ; dot-name: /LIB fallback
+        ld      a, (NAMEBUF)
+        cp      '.'
+        jp      nz, v1_bad
+        ld      hl, str_libname
+        ld      (v1_want), hl
+        ld      a, 1
+        ld      (v1_wantdir), a
+        ld      hl, (v1_root)
+        call    v1_chain
+        jp      c, v1_bad
+        ld      hl, NAMEBUF
+        ld      (v1_want), hl
+        xor     a
+        ld      (v1_wantdir), a
+        ld      hl, (v1_fstart)  ; /LIB head block
+        call    v1_chain
+        jp      c, v1_bad
+v1_found:
+        ld      a, (v1_fattr)
+        and     1
+        jp      nz, v1_bad      ; a directory is no file
+        ; synthesize the ver.0-form entry at DIRBUF+16
+        ld      hl, NAMEBUF
+        ld      de, DIRBUF + 16
+        ld      bc, 10
+        ldir                    ; de = DIRBUF+26
+        ex      de, hl
+        ld      de, (v1_fstart)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (v1_fsize)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (v1_fload)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      hl, DIRBUF + 16
+        xor     a
+        ld      (0e905h), a     ; dirblk = 0 (compat form)
+        ret                     ; carry clear (xor)
+v1_bad:
+        ld      a, (v1_isv1)
+        scf
+        ret
+
+; v1_chain: HL = directory chain head block, (v1_want) =
+; 10-byte name, (v1_wantdir) = 1 wants a directory.
+; -> carry clear with (v1_fstart/fsize/fload/fattr) set;
+; carry set = absent or broken (bad magic, chain over
+; 128 blocks, 32-bit fields past the old limits).
+v1_chain:
+        ld      (v1_head), hl
+        ld      a, 128
+        ld      (v1_left), a
+v1c_blk:
+        ld      de, (v1_head)
+        ld      hl, DIRBUF
+        call    v1_read
+        ret     c
+        ld      hl, DIRBUF
+        ld      de, str_tdir
+        ld      b, 4
+        call    cmp_str
+        jp      nz, v1_bad
+        ld      hl, (DIRBUF + 6) ; next head high bytes
+        ld      a, h
+        or      l
+        jp      nz, v1_bad
+        ld      hl, (DIRBUF + 4)
+        ld      (v1_next), hl
+        ld      hl, DIRBUF + 32
+        ld      b, 7            ; entries per block
+v1c_ent:
+        ld      a, (hl)
+        or      a
+        jr      z, v1c_next      ; empty entry
+        push    hl
+        push    bc
+        ld      de, (v1_want)
+        ld      b, 10
+        call    cmp_str
+        pop     bc
+        pop     hl
+        jr      nz, v1c_next
+        ; name bytes 10..15 must be spaces (the old
+        ; 10-byte name is the whole name)
+        push    hl
+        push    bc
+        ld      de, 10
+        add     hl, de
+        ld      b, 6
+v1c_pad:
+        ld      a, (hl)
+        cp      ' '
+        jr      nz, v1c_padbad
+        inc     hl
+        djnz    v1c_pad
+        pop     bc
+        pop     hl
+        jr      v1c_match
+v1c_padbad:
+        pop     bc
+        pop     hl
+        jr      v1c_next
+v1c_match:
+        push    hl
+        ld      de, 16
+        add     hl, de
+        ld      a, (hl)         ; +16 attribute
+        ld      (v1_fattr), a
+        inc     hl
+        inc     hl              ; +18 load address
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (v1_fload), de
+        inc     hl              ; +20 start block LE32
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (v1_fstart), de
+        inc     hl
+        ld      a, (hl)
+        inc     hl
+        or      (hl)
+        jr      nz, v1c_big     ; start past 64K blocks
+        inc     hl              ; +24 size LE32
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (v1_fsize), de
+        inc     hl
+        ld      a, (hl)
+        inc     hl
+        or      (hl)
+        jr      nz, v1c_big     ; size past 65535
+        pop     hl
+        ld      a, (v1_wantdir)
+        or      a
+        ret     z               ; file wanted: found
+        ld      a, (v1_fattr)
+        and     1
+        ret     nz              ; directory wanted: found
+        jr      v1c_next        ; LIB is a file: keep looking
+v1c_big:
+        pop     hl
+        jp      v1_bad
+v1c_next:
+        ld      de, 32
+        add     hl, de
+        djnz    v1c_ent
+        ld      hl, (v1_next)
+        ld      a, h
+        or      l
+        jp      z, v1_bad        ; chain end: absent
+        ld      (v1_head), hl
+        ld      a, (v1_left)
+        dec     a
+        ld      (v1_left), a
+        jp      nz, v1c_blk
+        jp      v1_bad          ; chain too long: broken
+
+; v1_read: DE = record/block, HL = buffer -> carry =
+; error. Boot reads use dread (FD only); the resident
+; entry uses the IOCS table (FD DREAD / RAMDISK RREAD).
+v1_read:
+        ld      a, (v1_runtime)
+        or      a
+        jp      z, dread
+        ld      a, (v1_drv)
+        or      a
+        jp      z, C_DREAD
+        jp      C_RREAD
+
+; ---------------------------------------------------------------
 str_tosd:
         db      'T','O','S','D'
+str_tos1:
+        db      'T','O','S','1'
+str_tdir:
+        db      'T','D','I','R'
+str_libname:
+        db      'L','I','B',' ',' ',' ',' ',' ',' ',' '
 str_bodyname:
         db      '.','T','O','S','B','O','D','Y',' ',' '
 
@@ -571,3 +887,29 @@ f_bcnt:
 f_media:
         db      0               ; FDC media selection as last
                                 ; set here: 0 = 2D, 1 = 2HD
+v1_drv:
+        db      0
+v1_isv1:
+        db      0
+v1_runtime:
+        db      0
+v1_wantdir:
+        db      0
+v1_left:
+        db      0
+v1_fattr:
+        db      0
+v1_root:
+        dw      0
+v1_head:
+        dw      0
+v1_next:
+        dw      0
+v1_want:
+        dw      0
+v1_fstart:
+        dw      0
+v1_fsize:
+        dw      0
+v1_fload:
+        dw      0

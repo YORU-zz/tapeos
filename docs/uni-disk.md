@@ -14,9 +14,13 @@
 名称について: 旧称は UNI DISK で、UNIX をもじった ASCII 発の UNI+ に由来する名前でした。2026-12-18 に、MSX++／MSX2# の命名へのリスペクトとして UNI# DISK へ改名しました。イメージファイル名（`uni.d88`／`uni2.d88`／`uni3.d88`）とこの文書のファイル名は、旧手順・旧リンクとの互換のため変更していません。
 
 どれも単体で起動でき、通常の標準シェルが立ち上がります。
-各プログラムは `r 名前` / `g 4000` で起動します
-（TSCMSH は `r tscmsh` / `g 4000`、MDV は `r mdv` /
-`g 4000` で INDEX.MD が開きます）。
+2026-12-19 から3枚とも FS1 ver.1 階層ボリュームです
+（コマンドは `/BIN`、ドット名オーバーレイは `/LIB`、
+`INITRC` は `/ETC`、ルートはブートストラップ例外のみ。
+interface-spec §3.7.2・§3.7.6）。コマンド実行は TISH
+外部実行／PATHRUN `-x` が正規経路で、標準シェル TMSH の
+`r 名前` はルートで外れると PATHRUN へフォールバック
+しますが続く `g 4000` では実行できません。
 
 ## 1枚目 uni.d88
 
@@ -29,7 +33,7 @@
 | エディタ／文書 | SCED、MDV＋.MDVOVL＋.MISAKI8（漢字表示）。INDEX.MD は TLINK の TOSR `-r` 化（2026-12-18）で3枚目から外しました（shell.d88 と tools.d88 の /DOC にあります）。GUIDE.MD / REF.MD は TMSH PIN/UNPIN 内蔵化の前面成長（2026-12-18）で、KANJI.MD は PATHRUN 復帰トランポリンの生再ロード化（2026-12-18）で、それぞれ3枚目から外しました（tools.d88 の /DOC にあります） |
 | フィルター系 | AWK / SED / GREP / WC / HEAD / TAIL / SORT / MORE / LESS（HEAD／TAIL／SORT は2026-12-19追加、容量確保で RDBG は rdbg.d88 のみになりました。CAT は .SYSOVL 追加で外しました。shell.d88 と tools.d88 にあります。サンプル KANJI.TXT / PAGE.TXT は前面 PIN/UNPIN 成長で3枚目から外しました。tools.d88 の /SAMPLE にあります。SUM.AWK / RE.AWK / DATA.CSV / FRUIT.TXT / FIX.SED / VEG.TXT は前面成長の容量確保で外しました。tools.d88 の /SAMPLE にあります） |
 | ファイル・メディア系 | DEL / FDIR / FCOPY / FNEW / MKTOSD / MKTAPE / COPY / REN（NEWFILE は容量都合で fd.d88 のみ） |
-| 開発系 | EDAS＋.EDIS、NEWASM（DISASMは3枚目へ移しました） |
+| 開発系 | NEWASM（EDAS＋.EDIS は2026-12-19階層化の容量再配分で3枚目へ移しました。DISASMも3枚目です） |
 | その他 | （RDBG は HEAD／TAIL／SORT 追加の容量確保で2026-12-19に外しました。rdbg.d88 にあります。CAPSUM／CAPDET は init 分離の容量確保で fd.d88 へ、その後 CFIO 版10 成長で cc2.d88 へ移しました。IME／GRAMON／GRAMOFF／DATE／TIME／CAL／HELP／KANJI は3枚目へ移しました。RDBG はロードマップ777で2枚目から移しました） |
 
 MDV のチェーン先エディタ設定 `MDV.CFG` は1枚目には
@@ -43,7 +47,7 @@ MDV のチェーン先エディタ設定 `MDV.CFG` は1枚目には
 | 分類 | ファイル |
 |---|---|
 | 起動系 | .TOSBODY、.SHELL、.EPOOL、.HISTMOD、.GTLEDIT、.DBGOVL |
-| Scheme | TSCM＋.TSCMOVL（必須オーバーレイ）、.SCMCORE、.CFIO、FILER.SCM、OBASE.SCM＋COBASE（C版。SCALC.SCM は容量の都合で2枚目から外しました。shell.d88 にはあります） |
+| Scheme | TSCM＋.TSCMOVL（必須オーバーレイ）、.SCMCORE、.CFIO、FILER.SCM、OBASE.SCM（COBASE（C版）は2026-12-19階層化の容量再配分で3枚目へ移しました。SCALC.SCM は容量の都合で2枚目から外しました。shell.d88 にはあります） |
 | 言語 | SCC / SCI＋.SCIOVL / .SCIOVL2 / .SCIOVL3（FIB.C は前面成長の容量確保で外しました。smallc.d88 にあります。Scheme 駆動フロントエンド用 .SCIOVL4／.SCIOVL5／FE0.SCM 等は容量の都合で未収録のため `/s` は使えません。`images/smallc.d88` を使ってください）、TBC / TBI＋.TBIOVL / .TBIOVL2（FIB.TB / CALC.TB は同理由で外しました。tinybasic.d88 にあります）、YAHBI（FIB サンプルは同理由で外しました。GUESS は容量の都合で `images/yahbi.d88` のみ） |
 | 表計算 | CALC＋CALCCFG＋.EXCALC / .EXCSFX / .EXCLAY（SAMPLE / SAMPLE.CSV は容量都合で calc.d88 のみ） |
 | エディタ | MCED、KSCED＋.KJOVL＋.KJDICT（＋MDV.CFG） |
@@ -62,7 +66,8 @@ fd.d88 にあります）も外しました。
 |---|---|
 | 起動系 | .TOSBODY、.SHELL、.EPOOL、.HISTMOD、.GTLEDIT、.DBGOVL |
 | FS1 ver.1 | .FSMVEN、.FS2MOD、.FS2UTL、FSUTIL、REBUILD（cd／pwd／path／libpath／which 含む）、PATHRUN、DIR |
-| シェル | TSCMSH＋.SHBODY＋.TSCMOVL（必須オーバーレイ）、TISH、TVI |
+| シェル | TISH、TVI（TSCMSH＋.SHBODY＋.TSCMOVL の重複は2026-12-19階層化の容量再配分で外しました。1枚目にあります） |
+| 開発系（再配分） | EDAS＋.EDIS（1枚目から）、COBASE（2枚目から） |
 | Scheme | .SCMCORE＋.SCMCORE2（数値塔モジュール、席0xC800。標準シェルLが自動読込） |
 | その他 | DATE、TIME、CAL、HELP、KANJI、BLINK、RMM、DIFF、PATCH、RCS、TLINK、SAR、TMAKE、TOUCH、ECHO、TRUE、FALSE、GWDRV、GRAMSV、RAYDEMO、HOOKSV、JCON、HDDRV、MMLDRV、MATCH3、IME、WIDTH、RGCS、DISASM、GRAMON、GRAMOFF、SOSCRN／SOSFIL／SOSWRAP／SOSLD.SCM（S-OS系。検証用 GRMTST／HOOKTST／HDDTST／MMLTST／STDIOTST／SOSTST／SOSGST は前面・RESCTL 成長の容量確保で fd.d88 へ移しました）、PRT、WICS＋WICSC＋WGREP.WIC＋.CFIO（SAMPLE.WIC／WCAT.WIC／WWC.WIC は容量確保で外し、ソースは src/ に残存）（INDEX.MD は TLINK TOSR `-r` 化で、GUIDE.MD／REF.MD／KANJI.TXT／PAGE.TXT は前面 PIN/UNPIN 成長で、KANJI.MD は PATHRUN トランポリン成長で外しました、2026-12-18） |
 
@@ -136,7 +141,7 @@ REN、NEWFILE、IME、CAPDET と、システムコール層
 であることは [展示セット定義](exhibit-sets.md) を参照して
 ください。
 
-階層配置のツール盤は [tools.d88](tools-disk.md)（FS1 ver.1、標準ディレクトリ配置）を参照してください。UNI# セット自体は起動可能な ver.0 平置きのままです。
+階層配置のツール盤は [tools.d88](tools-disk.md)（FS1 ver.1、標準ディレクトリ配置）を参照してください。UNI# セット自体も2026-12-19から起動可能な ver.1 階層ボリュームです（1枚目・2枚目へ .FSMVEN／.FS2MOD／.FS2UTL を追加し、目次ブロック分と合わせて溢れた分は上記の再配分で吸収しました。空きは1枚目3・2枚目22・3枚目49ブロック、実測）。
 
 自分用に組み替えたくなったら
 [コマンド別 .d88 収録ガイド](disk-inclusion-guide.md) と

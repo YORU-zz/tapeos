@@ -2,8 +2,10 @@
 
 `images/tools.d88` は、標準ディレクトリ配置
 （[interface-spec §3.7.6](interface-spec.md)）の実物です。
-FS1 ver.1 のデータディスクで、**単体では起動しません**
-（システムディスクは ver.0 のまま、§3.7.2）。UNI# DISK や
+FS1 ver.1 のデータディスクで、`.TOSBODY`／`.INIT` を
+持たないため**単体では起動しません**（root／UNI#／
+shell 等のシステムディスクは 2026-12-19 から ver.1
+階層で起動可能です、§3.7.2・§3.7.6）。UNI# DISK や
 shell.d88 で起動してから差し替えて使います。空きはほぼ無く（2026-12-19 の CFIO 版9＋`.CFLOOVL` 追加で
 TRUE／FALSE と PAGE.TXT／HELLO.TSH サンプルを、版10＋
 `.CFAUOVL`＋WAVTAPE 追加で TAR を再配分）、
@@ -54,12 +56,12 @@ TMSH の `r 名前` はルートで見つからない場合に PATHRUN
   SAMPLE）と BIN 内プログラム実行・復帰、TOUCH の
   ver.1 既存ファイル mtime 再刻印と TMAKE の再ビルド
   判定（最新→TOUCH 後は再ビルド）を確認しています。
-- EMM が無い環境では、起動時退避が成立しないため
-  差し替え先 ver.1 盤でのユーティリティ入口
-  （FORMAT／RENAME／REBUILD／ENUM）は定義済み失敗に
-  なります。また EMM 無しで ver.1 盤から GRAMSV を
-  読む経路は未対応で、GRAM 裏付けが成立しないことが
-  あります。
+- EMM が無い環境でも、ブートスタブ常駐リーダー
+  （§3.7.2「ブート」）が差し替え先 ver.1 盤のルートから
+  モジュールを再読込みするため、ユーティリティ入口
+  （FORMAT／RENAME／REBUILD／ENUM）は成立します。
+  ただし CP/M ゲスト TPA が常駐リーダーを上書きした
+  後は定義済み失敗になります。
 - 実機未検証です。エミュレータ（xmil）で PATH 検索・
   `-x` 実行・候補パス表示を確認しています。
 

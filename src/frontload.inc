@@ -159,11 +159,12 @@ front_evict:
         push    hl
         call    fe_imgok
         jr      c, fev_done
-        ld      a, (FRONT_BASE + 6)
+        ld      hl, FRONT_BASE + 7
+        ld      a, (hl)
         cp      'S'
         jr      nz, fev_done
-        ld      a, (FRONT_BASE + 7)
-        cp      'S'
+        dec     hl
+        cp      (hl)                    ; "SS" header?
         jr      nz, fev_done
         call    fe_room                 ; b = k, de = N, hl = base
         jr      c, fev_done
@@ -436,7 +437,7 @@ fer_bad:
 ; from the EMM golden copy (written before registration).
 ; front_evict (which must tell a registered front from a
 ; program) uses the full four-byte check instead.
-; Destroys AF.
+; Destroys AF/HL.
 ; ---------------------------------------------------------------
         include "src/seq.inc"
 
@@ -505,14 +506,13 @@ feb_lp:
 feb_call:
         jp      (ix)
 fe_imgok:
-        ld      a, (FRONT_BASE)
+        ld      hl, FRONT_BASE + 3
+        ld      a, (hl)
         cp      0c3h
         jr      nz, fei_bad
-        ld      a, (FRONT_BASE + 3)
-        cp      0c3h
-        jr      nz, fei_bad
-        or      a                       ; carry clear
-        ret
+        ld      hl, FRONT_BASE
+        cp      (hl)                    ; both JPs present?
+        ret     z                       ; carry clear on equal
 fei_bad:
         scf
         ret

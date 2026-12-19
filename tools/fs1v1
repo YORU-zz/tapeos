@@ -11,9 +11,12 @@ general mtools replacement.
 Media forms:
   * D88 FD image (2D = 1280 records, 2HD = 2464 records; the
     geometry is read from the image header, as in putfiles).
-    Records 0..31 (boot/system) are never touched except that
-    `create` zeroes the directory area; a created disk is a data
-    disk, not bootable (system disks stay ver.0).
+    Records 0..31 (boot/system) are never touched: `create`
+    over an existing image preserves them (and the D88 name),
+    so an mkd88 bootstub image becomes a bootable ver.1
+    system disk once /.TOSBODY is put in the root
+    (2026-12-19).  A created disk without a bootstub system
+    area is a data disk.
   * raw block image with --raw --total=N (RAMDISK geometry:
     directory blocks 0..7, index 8, superblock 9, data 10..).
     `create` makes the file; other commands take the geometry
@@ -892,6 +895,21 @@ def make_blank_d88(path, two_hd=False):
         struct.pack_into("<I", img, 0x20 + 4 * u, off)
     vol = Volume(img, record_map(img), False)
     vol.fd_total = 2464 if two_hd else 1280
+    # Preserve the boot/system area (records 0..31) and the
+    # D88 name of an existing image: mkd88 writes the
+    # bootstub there, and create must not wipe it (the
+    # directory area from record 32 is format()'s domain).
+    if os.path.exists(path):
+        try:
+            old = open(path, "rb").read()
+            old_offs = record_map(bytearray(old))
+            img[0:17] = old[0:17].ljust(17, b"\0")[:17]
+            for rec in range(32):
+                if rec in old_offs and rec in vol.offs:
+                    o, n = old_offs[rec], vol.offs[rec]
+                    img[n:n + BLK] = old[o:o + BLK]
+        except Exception:
+            pass
     return vol
 
 

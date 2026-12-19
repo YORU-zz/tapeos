@@ -734,7 +734,11 @@ pr_rrel_bad:
 ; set pr_entry = home + entry offset.  Not TOSR:
 ; pr_entry stays home.  Carry = TOSR but unusable
 ; (non-page load address, entry outside body,
-; external refs present).
+; external refs present).  Every not-TOSR exit clears
+; carry (pr_tosr_no): the compare that rejects the
+; trailer otherwise leaks its borrow into the caller
+; and plain binaries fail with LOAD ERROR whenever
+; the byte at size-16 is below 'T' (2026-12-19).
 pr_tosr:
         ld      hl, (pl_f_size + 2)
         ld      a, h
@@ -744,7 +748,7 @@ pr_tosr:
         ld      de, 32
         or      a
         sbc     hl, de
-        ret     c                       ; too small
+        jp      c, pr_tosr_no           ; too small
         ld      hl, (pr_home)
         ld      de, (pl_f_size)
         add     hl, de
@@ -753,15 +757,15 @@ pr_tosr:
         ld      (pr_trl), hl            ; trailer ptr
         ld      a, (hl)
         cp      'T'
-        ret     nz
+        jp      nz, pr_tosr_no
         inc     hl
         ld      a, (hl)
         cp      'R'
-        ret     nz
+        jp      nz, pr_tosr_no
         inc     hl
         ld      a, (hl)
         cp      1
-        ret     nz
+        jp      nz, pr_tosr_no
         ; body+bitmap+ext+16 must equal size
         ld      hl, (pr_trl)
         ld      de, 8
@@ -788,7 +792,7 @@ pr_tosr:
         ld      de, (pl_f_size)
         or      a
         sbc     hl, de
-        ret     nz                      ; size mismatch
+        jp      nz, pr_tosr_no          ; size mismatch
         ; checksum: byte sum of all but last 2 bytes
         ld      hl, (pr_home)
         ld      bc, (pl_f_size)
@@ -809,11 +813,11 @@ pr_tosr_sum2:
         jr      nz, pr_tosr_sum
         ld      a, (hl)
         cp      e
-        ret     nz
+        jp      nz, pr_tosr_no
         inc     hl
         ld      a, (hl)
         cp      d
-        ret     nz
+        jp      nz, pr_tosr_no
         ; TOSR confirmed: validate placement/entry
         ld      hl, (pr_home)
         ld      a, l
@@ -885,6 +889,9 @@ pr_tosr_entry:
         add     hl, de
         ld      (pr_entry), hl
         or      a
+        ret
+pr_tosr_no:
+        or      a                       ; not TOSR
         ret
 pr_tosr_bad:
         scf

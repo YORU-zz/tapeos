@@ -1486,6 +1486,27 @@ done
 
 echo "== disk / tape images =="
 python3 tools/mkd88 build/tapeos.bin build/tapeos.d88
+# FS1 ver.1 hierarchy (2026-12-19, user direction):
+# root, uni/uni2/uni3, shell, fd, man/man2/man3 and
+# cc/cc2/cc3 are ver.1 hierarchical volumes (spec
+# 3.7.6 standard layout); single-purpose disks stay
+# flat ver.0.  The bootstub scans the ver.1 root
+# for .TOSBODY and stays resident at 0100h as the
+# bootstrap reader (root, then /LIB, for dot-name
+# modules and seat overlays before FSMOD is up).
+# uni/uni2 gained the .FSMVEN/.FS2MOD/.FS2UTL trio
+# (36 records) they never carried; with directory
+# blocks the set overflowed, so: EDAS/.EDIS moved
+# uni -> uni3 (with the other dev tools), COBASE
+# moved uni2 -> uni3, the duplicate TSCMSH/.SHBODY/
+# .TSCMOVL came off uni3 (all remain on uni), and
+# the CFIOTST proof moved fd -> cc2 (which carries
+# .CFIO).  PATHRUN (root exception, the TMSH r /
+# TISH external-exec fallback) joined uni/uni2/man/
+# man2/man3/cc/cc2/cc3, which never carried it;
+# STDIO.H moved cc -> cc2 and CCTST.C/SAMPLEPAD
+# moved cc3 -> cc2 to make room.  SOURCE_DATE_EPOCH
+# pins every mtime.
 python3 tools/mkd88 build/bootstub.bin build/shell.d88 0x2000 0x2000 full tp=1c
 # CAL moved off shell.d88 (the TSCM module system grew
 # .TSCMOVL by 7 records, overflowing the 1280-record cap
@@ -1526,73 +1547,81 @@ python3 tools/mkd88 build/bootstub.bin build/shell.d88 0x2000 0x2000 full tp=1c
 # (RAMDISK limit lift + RD1: front +2 records, RESCTL
 # +2 records overflowed the cap); the samples remain on
 # the UNI# set and tools.d88.
-python3 tools/putfiles build/shell.d88 --fs1 \
-    build/tapeos-x1.tosr .TOSBODY 0x2000 \
-    build/shell-front.bin .SHELL 0x4000 \
-    build/init.bin .INIT 0x4000 \
-    src/INITRC INITRC 0 \
-    build/epool.bin .EPOOL 0xd000 \
-    build/histmod.bin .HISTMOD 0x9000 \
-    build/gtledit-x1.bin .GTLEDIT 0xe180 \
-    build/dbgovl.bin .DBGOVL 0xefa0 \
-    build/sysovl.bin .SYSOVL 0xefa0 \
-    build/scmcore.bin .SCMCORE 0x9000 \
-    build/scmcore2.bin .SCMCORE2 0xc800 \
-    build/cfio.bin .CFIO 0x9000 \
-    build/tscm.bin TSCM 0x4000 \
-    build/tscmsh.bin TSCMSH 0x4000 \
-    build/tscmovl.bin .TSCMOVL 0 \
-    src/shbody.scm .SHBODY 0 \
-    build/awk.bin AWK 0x4000 \
-    build/sed.bin SED 0x4000 \
-    build/grep.bin GREP 0x4000 \
-    build/wc.bin WC 0x4000 \
-    build/head.bin HEAD 0x4000 \
-    build/tail.bin TAIL 0x4000 \
-    build/sort.bin SORT 0x4000 \
-    build/rmm.bin RMM 0x4000 \
-    build/ime.bin IME 0x4000 \
-    build/gramon.bin GRAMON 0x4000 \
-    build/gramoff.bin GRAMOFF 0x4000 \
-    build/width.bin WIDTH 0x4000 \
-    build/resctl.bin RESCTL 0x4000 \
-    build/fsmven.bin .FSMVEN 0xefa0 \
-    build/fs2mod.bin .FS2MOD 0xd000 \
-    build/cpmod.bin .CPMOD 0xd000 \
-    build/fatmod.bin .FATMOD 0xd000 \
-    build/fatutl.bin .FATUTL 0xd000 \
-    build/sosmod.bin .SOSMOD 0xd000 \
-    build/sosutl.bin .SOSUTL 0xd000 \
-    build/mnxmod.bin .MNXMOD 0xd000 \
-    build/mnxutl.bin .MNXUTL 0xd000 \
-    build/mnxwrt.bin .MNXWRT 0xd000 \
-    build/mnxcmt.bin .MNXCMT 0xd000 \
-    build/mnxdel.bin .MNXDEL 0xd000 \
-    build/mnxmkl.bin .MNXMKL 0xd000 \
-    build/mnxfmt.bin .MNXFMT 0xd000 \
-    build/mnxrb.bin .MNXRB 0xd000 \
-    build/fs2utl.bin .FS2UTL 0xd000 \
-    build/gwdrv.bin GWDRV 0x9000 \
-    build/mktosd.bin MKTOSD 0x4000 \
-    build/mktape.bin MKTAPE 0x4000 \
-    build/soscrn.bin SOSCRN 0x4000 \
-    build/sosfil.bin SOSFIL 0x4000 \
-    build/soswrap.bin SOSWRAP 0x4000 \
-    build/cpmwrap.bin CPMWRAP 0x4000 \
-    build/cpmgst.bin CPMGST 0x0100 \
-    src/scalc.scm SCALC.SCM 0 \
-    src/filer.scm FILER.SCM 0 \
-    src/obase.scm OBASE.SCM 0 \
-    build/cat.bin CAT 0x4000 \
-    build/more.bin MORE 0x4000 \
-    build/less.bin LESS 0x4000 \
-    build/tvi.bin TVI 0x4000 \
-    build/tshell.bin TISH 0x4000 \
-    build/tlink.bin TLINK 0x4000 \
-    build/fsutil.bin FSUTIL 0x4000 \
-    build/pathrun.bin PATHRUN 0x4000 \
-    build/date.bin DATE 0x4000 \
-    build/diff.bin DIFF 0x4000
+SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/shell.d88 --label=SHELL --force
+for d in BIN LIB ETC SAMPLE; do
+    SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 mkdir build/shell.d88 /$d
+done
+while read -r host dest load; do
+    SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 put build/shell.d88 \
+        "$host" "$dest" --load="$load" >/dev/null
+done <<'EOF'
+build/tapeos-x1.tosr /.TOSBODY 0x2000
+build/shell-front.bin /.SHELL 0x4000
+build/init.bin /.INIT 0x4000
+build/epool.bin /.EPOOL 0xd000
+build/histmod.bin /.HISTMOD 0x9000
+build/gtledit-x1.bin /.GTLEDIT 0xe180
+build/dbgovl.bin /.DBGOVL 0xefa0
+build/sysovl.bin /.SYSOVL 0xefa0
+src/shbody.scm /.SHBODY 0
+build/fsmven.bin /.FSMVEN 0xefa0
+build/fs2mod.bin /.FS2MOD 0xd000
+build/cpmod.bin /.CPMOD 0xd000
+build/fatmod.bin /.FATMOD 0xd000
+build/fatutl.bin /.FATUTL 0xd000
+build/sosmod.bin /.SOSMOD 0xd000
+build/sosutl.bin /.SOSUTL 0xd000
+build/mnxmod.bin /.MNXMOD 0xd000
+build/mnxutl.bin /.MNXUTL 0xd000
+build/mnxwrt.bin /.MNXWRT 0xd000
+build/mnxcmt.bin /.MNXCMT 0xd000
+build/mnxdel.bin /.MNXDEL 0xd000
+build/mnxmkl.bin /.MNXMKL 0xd000
+build/mnxfmt.bin /.MNXFMT 0xd000
+build/mnxrb.bin /.MNXRB 0xd000
+build/fs2utl.bin /.FS2UTL 0xd000
+build/gwdrv.bin /GWDRV 0x9000
+src/filer.scm /FILER.SCM 0
+src/obase.scm /OBASE.SCM 0
+build/pathrun.bin /PATHRUN 0x4000
+build/tscm.bin /BIN/TSCM 0x4000
+build/tscmsh.bin /BIN/TSCMSH 0x4000
+build/awk.bin /BIN/AWK 0x4000
+build/sed.bin /BIN/SED 0x4000
+build/grep.bin /BIN/GREP 0x4000
+build/wc.bin /BIN/WC 0x4000
+build/head.bin /BIN/HEAD 0x4000
+build/tail.bin /BIN/TAIL 0x4000
+build/sort.bin /BIN/SORT 0x4000
+build/rmm.bin /BIN/RMM 0x4000
+build/ime.bin /BIN/IME 0x4000
+build/gramon.bin /BIN/GRAMON 0x4000
+build/gramoff.bin /BIN/GRAMOFF 0x4000
+build/width.bin /BIN/WIDTH 0x4000
+build/resctl.bin /BIN/RESCTL 0x4000
+build/mktosd.bin /BIN/MKTOSD 0x4000
+build/mktape.bin /BIN/MKTAPE 0x4000
+build/soscrn.bin /BIN/SOSCRN 0x4000
+build/sosfil.bin /BIN/SOSFIL 0x4000
+build/soswrap.bin /BIN/SOSWRAP 0x4000
+build/cpmwrap.bin /BIN/CPMWRAP 0x4000
+build/cpmgst.bin /BIN/CPMGST 0x0100
+build/cat.bin /BIN/CAT 0x4000
+build/more.bin /BIN/MORE 0x4000
+build/less.bin /BIN/LESS 0x4000
+build/tvi.bin /BIN/TVI 0x4000
+build/tshell.bin /BIN/TISH 0x4000
+build/tlink.bin /BIN/TLINK 0x4000
+build/fsutil.bin /BIN/FSUTIL 0x4000
+build/date.bin /BIN/DATE 0x4000
+build/diff.bin /BIN/DIFF 0x4000
+build/scmcore.bin /LIB/.SCMCORE 0x9000
+build/scmcore2.bin /LIB/.SCMCORE2 0xc800
+build/cfio.bin /LIB/.CFIO 0x9000
+build/tscmovl.bin /LIB/.TSCMOVL 0
+src/INITRC /ETC/INITRC 0
+src/scalc.scm /SAMPLE/SCALC.SCM 0
+EOF
 # IMETEST came off fd.d88 (CFIO version 7
 # tape overlay .CFT1OVL + CFIOTST growth overflowed fd).
 # RGEDIT + sample VSDATA (ep.25 editor set) ship on
@@ -1624,87 +1653,94 @@ python3 tools/putfiles build/shell.d88 --fs1 \
 # m4 -> NEWASM flow, docs/programs/m4.md).
 python3 tools/mkvsdata build/vsdata.bin
 python3 tools/mkd88 build/bootstub.bin build/fd.d88 0x2000 0x2000 full tp=1c
-python3 tools/putfiles build/fd.d88 --fs1 \
-    build/tapeos-x1.tosr .TOSBODY 0x2000 \
-    build/shell-front.bin .SHELL 0x4000 \
-    build/epool.bin .EPOOL 0xd000 \
-    build/init.bin .INIT 0x4000 \
-    src/INITRC INITRC 0 \
-    build/fsmven.bin .FSMVEN 0xefa0 \
-    build/fs2mod.bin .FS2MOD 0xd000 \
-    build/cpmod.bin .CPMOD 0xd000 \
-    build/cpmtst.bin CPMTST 0x4000 \
-    build/fatmod.bin .FATMOD 0xd000 \
-    build/fatutl.bin .FATUTL 0xd000 \
-    build/fattst.bin FATTST 0x4000 \
-    build/sosmod.bin .SOSMOD 0xd000 \
-    build/sosutl.bin .SOSUTL 0xd000 \
-    build/sosmtst.bin SOSMTST 0x4000 \
-    build/mnxmod.bin .MNXMOD 0xd000 \
-    build/mnxutl.bin .MNXUTL 0xd000 \
-    build/mnxwrt.bin .MNXWRT 0xd000 \
-    build/mnxcmt.bin .MNXCMT 0xd000 \
-    build/mnxdel.bin .MNXDEL 0xd000 \
-    build/mnxmkl.bin .MNXMKL 0xd000 \
-    build/mnxfmt.bin .MNXFMT 0xd000 \
-    build/mnxrb.bin .MNXRB 0xd000 \
-    build/mnxtst.bin MNXTST 0x4000 \
-    build/fs2utl.bin .FS2UTL 0xd000 \
-    build/fs2tst.bin FS2TST 0x4000 \
-    build/gtledit-x1.bin .GTLEDIT 0xe180 \
-    build/dbgovl.bin .DBGOVL 0xefa0 \
-    build/sysovl.bin .SYSOVL 0xefa0 \
-    build/rebuild.bin REBUILD 0x4000 \
-    build/fdir.bin FDIR 0x4000 \
-    build/fcopy.bin FCOPY 0x4000 \
-    build/fnew.bin FNEW 0x4000 \
-    build/mktosd.bin MKTOSD 0x4000 \
-    build/mktape.bin MKTAPE 0x4000 \
-    build/fs1t.bin FS1T 0x4000 \
-    build/mt.bin MT 0x4000 \
-    build/tar.bin TAR 0x4000 \
-    build/ren.bin REN 0x4000 \
-    build/newfile.bin NEWFILE 0x4000 \
-    build/tvi.bin TVI 0x4000 \
-    build/tshell.bin TISH 0x4000 \
-    build/tshell.bin TSHELL 0x4000 \
-    build/tlink.bin TLINK 0x4000 \
-    build/sar.bin SAR 0x4000 \
-    build/fsutil.bin FSUTIL 0x4000 \
-    build/pathrun.bin PATHRUN 0x4000 \
-    build/date.bin DATE 0x4000 \
-    build/time.bin TIME 0x4000 \
-    build/cal.bin CAL 0x4000 \
-    build/diff.bin DIFF 0x4000 \
-    build/patch.bin PATCH 0x4000 \
-    build/rcs.bin RCS 0x4000 \
-    build/argtest.bin ARGTEST 0x4000 \
-    build/rmm.bin RMM 0x4000 \
-    build/blink.bin BLINK 0x4000 \
-    build/keymon.bin KEYMON 0x4000 \
-    build/cfiotst.bin CFIOTST 0x4000 \
-    build/cft1ovl.bin .CFT1OVL 0xc600 \
-    build/cfloovl.bin .CFLOOVL 0xc600 \
-    build/cfauovl.bin .CFAUOVL 0xc600 \
-    build/touch.bin TOUCH 0x4000 \
-    build/systst.bin SYSTST 0x4000 \
-    build/jcontst.bin JCONTST 0x4000 \
-    build/rdgtst.bin RDGTST 0x4000 \
-    build/ggtst.bin GGTST 0x4000 \
-    build/gwtst.bin GWTST 0x4000 \
-    build/sedrv.bin SEDRV 0x4000 \
-    build/mmldrv.bin MMLDRV 0x4000 \
-    build/setst.bin SETST 0x4000 \
-    build/grmtst.bin GRMTST 0x4000 \
-    build/hooktst.bin HOOKTST 0x4000 \
-    build/hddtst.bin HDDTST 0x4000 \
-    build/mmltst.bin MMLTST 0x4000 \
-    build/stdiotst.bin STDIOTST 0x4000 \
-    build/sostst.bin SOSTST 0x8000 \
-    build/sosgst.bin SOSGST 0x8000 \
-    build/vshoot.bin VSHOOT 0x4000 \
-    build/cc/RGEDIT RGEDIT 0x4000 \
-    build/vsdata.bin VSDATA 0
+SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/fd.d88 --label=FD --force
+for d in BIN LIB ETC; do
+    SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 mkdir build/fd.d88 /$d
+done
+while read -r host dest load; do
+    SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 put build/fd.d88 \
+        "$host" "$dest" --load="$load" >/dev/null
+done <<'EOF'
+build/tapeos-x1.tosr /.TOSBODY 0x2000
+build/shell-front.bin /.SHELL 0x4000
+build/epool.bin /.EPOOL 0xd000
+build/init.bin /.INIT 0x4000
+build/fsmven.bin /.FSMVEN 0xefa0
+build/fs2mod.bin /.FS2MOD 0xd000
+build/cpmod.bin /.CPMOD 0xd000
+build/fatmod.bin /.FATMOD 0xd000
+build/fatutl.bin /.FATUTL 0xd000
+build/sosmod.bin /.SOSMOD 0xd000
+build/sosutl.bin /.SOSUTL 0xd000
+build/mnxmod.bin /.MNXMOD 0xd000
+build/mnxutl.bin /.MNXUTL 0xd000
+build/mnxwrt.bin /.MNXWRT 0xd000
+build/mnxcmt.bin /.MNXCMT 0xd000
+build/mnxdel.bin /.MNXDEL 0xd000
+build/mnxmkl.bin /.MNXMKL 0xd000
+build/mnxfmt.bin /.MNXFMT 0xd000
+build/mnxrb.bin /.MNXRB 0xd000
+build/fs2utl.bin /.FS2UTL 0xd000
+build/gtledit-x1.bin /.GTLEDIT 0xe180
+build/dbgovl.bin /.DBGOVL 0xefa0
+build/sysovl.bin /.SYSOVL 0xefa0
+build/pathrun.bin /PATHRUN 0x4000
+build/vsdata.bin /VSDATA 0
+build/cpmtst.bin /BIN/CPMTST 0x4000
+build/fattst.bin /BIN/FATTST 0x4000
+build/sosmtst.bin /BIN/SOSMTST 0x4000
+build/mnxtst.bin /BIN/MNXTST 0x4000
+build/fs2tst.bin /BIN/FS2TST 0x4000
+build/rebuild.bin /BIN/REBUILD 0x4000
+build/fdir.bin /BIN/FDIR 0x4000
+build/fcopy.bin /BIN/FCOPY 0x4000
+build/fnew.bin /BIN/FNEW 0x4000
+build/mktosd.bin /BIN/MKTOSD 0x4000
+build/mktape.bin /BIN/MKTAPE 0x4000
+build/fs1t.bin /BIN/FS1T 0x4000
+build/mt.bin /BIN/MT 0x4000
+build/tar.bin /BIN/TAR 0x4000
+build/ren.bin /BIN/REN 0x4000
+build/newfile.bin /BIN/NEWFILE 0x4000
+build/tvi.bin /BIN/TVI 0x4000
+build/tshell.bin /BIN/TISH 0x4000
+build/tshell.bin /BIN/TSHELL 0x4000
+build/tlink.bin /BIN/TLINK 0x4000
+build/sar.bin /BIN/SAR 0x4000
+build/fsutil.bin /BIN/FSUTIL 0x4000
+build/date.bin /BIN/DATE 0x4000
+build/time.bin /BIN/TIME 0x4000
+build/cal.bin /BIN/CAL 0x4000
+build/diff.bin /BIN/DIFF 0x4000
+build/patch.bin /BIN/PATCH 0x4000
+build/rcs.bin /BIN/RCS 0x4000
+build/argtest.bin /BIN/ARGTEST 0x4000
+build/rmm.bin /BIN/RMM 0x4000
+build/blink.bin /BIN/BLINK 0x4000
+build/keymon.bin /BIN/KEYMON 0x4000
+build/touch.bin /BIN/TOUCH 0x4000
+build/systst.bin /BIN/SYSTST 0x4000
+build/jcontst.bin /BIN/JCONTST 0x4000
+build/rdgtst.bin /BIN/RDGTST 0x4000
+build/ggtst.bin /BIN/GGTST 0x4000
+build/gwtst.bin /BIN/GWTST 0x4000
+build/sedrv.bin /BIN/SEDRV 0x4000
+build/mmldrv.bin /BIN/MMLDRV 0x4000
+build/setst.bin /BIN/SETST 0x4000
+build/grmtst.bin /BIN/GRMTST 0x4000
+build/hooktst.bin /BIN/HOOKTST 0x4000
+build/hddtst.bin /BIN/HDDTST 0x4000
+build/mmltst.bin /BIN/MMLTST 0x4000
+build/stdiotst.bin /BIN/STDIOTST 0x4000
+build/sostst.bin /BIN/SOSTST 0x8000
+build/sosgst.bin /BIN/SOSGST 0x8000
+build/vshoot.bin /BIN/VSHOOT 0x4000
+build/cc/RGEDIT /BIN/RGEDIT 0x4000
+build/cft1ovl.bin /LIB/.CFT1OVL 0xc600
+build/cfloovl.bin /LIB/.CFLOOVL 0xc600
+build/cfauovl.bin /LIB/.CFAUOVL 0xc600
+src/INITRC /ETC/INITRC 0
+EOF
 # dd-mmap exhibit disk (spec 3.7.8): bootable shell
 # + EPOOL (EM0: backing) + PATHRUN (TOSR system
 # loader) + DDMAP + DDHELLO sample + CFIO with its
@@ -1904,36 +1940,44 @@ python3 tools/putfiles build/smallc.d88 --fs1 \
 # drive at launch.  The set is over 90KB for CC alone,
 # so it gets its own disk instead of uni3.d88.
 python3 tools/mkd88 build/bootstub.bin build/cc.d88 0x2000 0x2000 full tp=1c
-python3 tools/putfiles build/cc.d88 --fs1 \
-    build/tapeos-x1.tosr .TOSBODY 0x2000 \
-    build/shell-front.bin .SHELL 0x4000 \
-    build/gtledit-x1.bin .GTLEDIT 0xe180 \
-    build/fsmven.bin .FSMVEN 0xefa0 \
-    build/fs2mod.bin .FS2MOD 0xd000 \
-    build/fs2utl.bin .FS2UTL 0xd000 \
-    build/epool.bin .EPOOL 0xd000 \
-    build/cfio.bin .CFIO 0x9000 \
-    build/cc/CPP CPP 0x4000 \
-    build/cc/CC CC 0x4000 \
-    build/cc/CC1.OVL .CC1.OVL 0xc000 \
-    build/cc/CC2.OVL .CC2.OVL 0xc000 \
-    build/cc/CC3.OVL .CC3.OVL 0xc000 \
-    build/cc/CC4.OVL .CC4.OVL 0xc000 \
-    build/cc/CC5.OVL .CC5.OVL 0xc000 \
-    build/cc/CC6.OVL .CC6.OVL 0xc000 \
-    build/cc/CC7.OVL .CC7.OVL 0xc000 \
-    build/cc/CC8.OVL .CC8.OVL 0xc000 \
-    build/cc/CC9.OVL .CC9.OVL 0xc000 \
-    build/cc/CCA.OVL .CCA.OVL 0xc000 \
-    build/cc/CCB.OVL .CCB.OVL 0xc000 \
-    build/cc/CCC.OVL .CCC.OVL 0xc000 \
-    build/cc/CCD.OVL .CCD.OVL 0xc000 \
-    build/cc/CCRT.OBJ CCRT.OBJ 0 \
-    build/cc/CLIB.A CLIB.A 0 \
-    build/cc/MATHLIB.A MATHLIB.A 0 \
-    build/cc/LINK.LST LINK.LST 0 \
-    src/stdio.h STDIO.H 0 \
-    build/tlink.bin TLINK 0x4000
+SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/cc.d88 --label=CC --force
+for d in BIN LIB; do
+    SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 mkdir build/cc.d88 /$d
+done
+while read -r host dest load; do
+    SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 put build/cc.d88 \
+        "$host" "$dest" --load="$load" >/dev/null
+done <<'EOF'
+build/tapeos-x1.tosr /.TOSBODY 0x2000
+build/shell-front.bin /.SHELL 0x4000
+build/gtledit-x1.bin /.GTLEDIT 0xe180
+build/fsmven.bin /.FSMVEN 0xefa0
+build/fs2mod.bin /.FS2MOD 0xd000
+build/fs2utl.bin /.FS2UTL 0xd000
+build/epool.bin /.EPOOL 0xd000
+build/pathrun.bin /PATHRUN 0x4000
+build/cc/LINK.LST /LINK.LST 0
+build/cc/CPP /BIN/CPP 0x4000
+build/cc/CC /BIN/CC 0x4000
+build/tlink.bin /BIN/TLINK 0x4000
+build/cfio.bin /LIB/.CFIO 0x9000
+build/cc/CC1.OVL /LIB/.CC1.OVL 0xc000
+build/cc/CC2.OVL /LIB/.CC2.OVL 0xc000
+build/cc/CC3.OVL /LIB/.CC3.OVL 0xc000
+build/cc/CC4.OVL /LIB/.CC4.OVL 0xc000
+build/cc/CC5.OVL /LIB/.CC5.OVL 0xc000
+build/cc/CC6.OVL /LIB/.CC6.OVL 0xc000
+build/cc/CC7.OVL /LIB/.CC7.OVL 0xc000
+build/cc/CC8.OVL /LIB/.CC8.OVL 0xc000
+build/cc/CC9.OVL /LIB/.CC9.OVL 0xc000
+build/cc/CCA.OVL /LIB/.CCA.OVL 0xc000
+build/cc/CCB.OVL /LIB/.CCB.OVL 0xc000
+build/cc/CCC.OVL /LIB/.CCC.OVL 0xc000
+build/cc/CCD.OVL /LIB/.CCD.OVL 0xc000
+build/cc/CCRT.OBJ /LIB/CCRT.OBJ 0
+build/cc/CLIB.A /LIB/CLIB.A 0
+build/cc/MATHLIB.A /LIB/MATHLIB.A 0
+EOF
 # STRING.H/STDLIB.H moved off cc.d88 (2026-12-18:
 # CCRT.OBJ RELB records + TLINK TOSR -r overflowed
 # the disk by 7 records; both headers remain on
@@ -1963,41 +2007,54 @@ python3 tools/putfiles build/cc.d88 --fs1 \
 # disk or RAMDISK (COPY/DIR included) or link here
 # with TLINK/SAR/TMAKE duplicated.
 python3 tools/mkd88 build/bootstub.bin build/cc2.d88 0x2000 0x2000 full tp=1c
-python3 tools/putfiles build/cc2.d88 --fs1 \
-    build/tapeos-x1.tosr .TOSBODY 0x2000 \
-    build/shell-front.bin .SHELL 0x4000 \
-    build/gtledit-x1.bin .GTLEDIT 0xe180 \
-    build/dbgovl.bin .DBGOVL 0xefa0 \
-    build/fsmven.bin .FSMVEN 0xefa0 \
-    build/fs2mod.bin .FS2MOD 0xd000 \
-    build/fs2utl.bin .FS2UTL 0xd000 \
-    build/epool.bin .EPOOL 0xd000 \
-    build/histmod.bin .HISTMOD 0x9000 \
-    build/cfio.bin .CFIO 0x9000 \
-    build/hooksv.bin HOOKSV 0x4000 \
-    build/cc/CLIB2.A CLIB2.A 0 \
-    build/cc/MATHLIB2.A MATHLIB2.A 0 \
-    build/cc/SCHEME.A SCHEME.A 0 \
-    src/math.h MATH.H 0 \
-    src/mathsample.c MATHSAMP.C 0 \
-    src/mathsample2.c MATHSMP2.C 0 \
-    src/scheme.h SCHEME.H 0 \
-    src/scmlib.h SCMLIB.H 0 \
-    src/scmsamp.c SCMSAMP.C 0 \
-    build/scmcore.bin .SCMCORE 0x9000 \
-    build/tlink.bin TLINK 0x4000 \
-    build/sar.bin SAR 0x4000 \
-    build/tmake.bin TMAKE 0x4000 \
-    build/copy.bin COPY 0x4000 \
-    build/dir.bin DIR 0x4000 \
-    build/echo.bin ECHO 0x4000 \
-    build/true.bin TRUE 0x4000 \
-    build/false.bin FALSE 0x4000 \
-    build/capsum.bin CAPSUM 0x4000 \
-    build/capdet.bin CAPDET 0x4000 \
-    build/cc/M4 M4 0x4000 \
-    src/MACRO.M4 MACRO.M4 0 \
-    build/mon.bin MON 0x4000
+SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/cc2.d88 --label=CC2 --force
+for d in BIN LIB SAMPLE; do
+    SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 mkdir build/cc2.d88 /$d
+done
+while read -r host dest load; do
+    SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 put build/cc2.d88 \
+        "$host" "$dest" --load="$load" >/dev/null
+done <<'EOF'
+build/tapeos-x1.tosr /.TOSBODY 0x2000
+build/shell-front.bin /.SHELL 0x4000
+build/gtledit-x1.bin /.GTLEDIT 0xe180
+build/dbgovl.bin /.DBGOVL 0xefa0
+build/fsmven.bin /.FSMVEN 0xefa0
+build/fs2mod.bin /.FS2MOD 0xd000
+build/fs2utl.bin /.FS2UTL 0xd000
+build/epool.bin /.EPOOL 0xd000
+build/pathrun.bin /PATHRUN 0x4000
+build/histmod.bin /.HISTMOD 0x9000
+build/hooksv.bin /BIN/HOOKSV 0x4000
+build/tlink.bin /BIN/TLINK 0x4000
+build/sar.bin /BIN/SAR 0x4000
+build/tmake.bin /BIN/TMAKE 0x4000
+build/copy.bin /BIN/COPY 0x4000
+build/dir.bin /BIN/DIR 0x4000
+build/echo.bin /BIN/ECHO 0x4000
+build/true.bin /BIN/TRUE 0x4000
+build/false.bin /BIN/FALSE 0x4000
+build/capsum.bin /BIN/CAPSUM 0x4000
+build/capdet.bin /BIN/CAPDET 0x4000
+build/cc/M4 /BIN/M4 0x4000
+build/mon.bin /BIN/MON 0x4000
+build/cfiotst.bin /BIN/CFIOTST 0x4000
+build/cfio.bin /LIB/.CFIO 0x9000
+build/cc/CLIB2.A /LIB/CLIB2.A 0
+build/cc/MATHLIB2.A /LIB/MATHLIB2.A 0
+build/cc/SCHEME.A /LIB/SCHEME.A 0
+src/math.h /LIB/MATH.H 0
+src/stdio.h /LIB/STDIO.H 0
+src/scheme.h /LIB/SCHEME.H 0
+src/scmlib.h /LIB/SCMLIB.H 0
+build/scmcore.bin /LIB/.SCMCORE 0x9000
+src/mathsample.c /SAMPLE/MATHSAMP.C 0
+src/mathsample2.c /SAMPLE/MATHSMP2.C 0
+src/scmsamp.c /SAMPLE/SCMSAMP.C 0
+src/MACRO.M4 /SAMPLE/MACRO.M4 0
+src/cctst.c /SAMPLE/CCTST.C 0
+src/SAMPLEPAD /SAMPLE/SAMPLEPAD 0
+EOF
 # CC third disk (2026-12-18 clib full-set): the
 # second-half archives CLIB3.A and CLIB4.A plus
 # the new headers, the CLIBTST self-test sources
@@ -2009,53 +2066,60 @@ python3 tools/putfiles build/cc2.d88 --fs1 \
 # RAMDISK, or link here.  Link order is CLIB4.A,
 # CLIB3.A, CLIB2.A, then CLIB.A (docs/lang-cc.md).
 python3 tools/mkd88 build/bootstub.bin build/cc3.d88 0x2000 0x2000 full tp=1c
-python3 tools/putfiles build/cc3.d88 --fs1 \
-    build/tapeos-x1.tosr .TOSBODY 0x2000 \
-    build/shell-front.bin .SHELL 0x4000 \
-    build/gtledit-x1.bin .GTLEDIT 0xe180 \
-    build/dbgovl.bin .DBGOVL 0xefa0 \
-    build/fsmven.bin .FSMVEN 0xefa0 \
-    build/fs2mod.bin .FS2MOD 0xd000 \
-    build/fs2utl.bin .FS2UTL 0xd000 \
-    build/epool.bin .EPOOL 0xd000 \
-    build/histmod.bin .HISTMOD 0x9000 \
-    build/cfio.bin .CFIO 0x9000 \
-    build/cc/CLIB3.A CLIB3.A 0 \
-    build/cc/CLIB4.A CLIB4.A 0 \
-    src/stdio.h STDIO.H 0 \
-    src/string.h STRING.H 0 \
-    src/stdlib.h STDLIB.H 0 \
-    src/ctype.h CTYPE.H 0 \
-    src/unistd.h UNISTD.H 0 \
-    src/fcntl.h FCNTL.H 0 \
-    src/errno.h ERRNO.H 0 \
-    src/limits.h LIMITS.H 0 \
-    src/float.h FLOAT.H 0 \
-    src/stddef.h STDDEF.H 0 \
-    src/stdarg.h STDARG.H 0 \
-    src/assert.h ASSERT.H 0 \
-    src/signal.h SIGNAL.H 0 \
-    src/setjmp.h SETJMP.H 0 \
-    src/time.h TIME.H 0 \
-    src/locale.h LOCALE.H 0 \
-    src/clibtst.c CLIBTST.C 0 \
-    src/clibtst2.c CLIBTST2.C 0 \
-    src/clibtst3.c CLIBTST3.C 0 \
-    src/clibtst4.c CLIBTST4.C 0 \
-    src/cctst.c CCTST.C 0 \
-    build/cc/CCAT CCAT 0x4000 \
-    build/cc/CWC CWC 0x4000 \
-    build/cc/CGREP CGREP 0x4000 \
-    build/cc/TUPL TUPL 0x4000 \
-    src/SAMPLEPAD SAMPLEPAD 0 \
-    build/tlink.bin TLINK 0x4000 \
-    build/sar.bin SAR 0x4000 \
-    build/tmake.bin TMAKE 0x4000 \
-    build/copy.bin COPY 0x4000 \
-    build/dir.bin DIR 0x4000 \
-    build/echo.bin ECHO 0x4000 \
-    build/true.bin TRUE 0x4000 \
-    build/false.bin FALSE 0x4000
+SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/cc3.d88 --label=CC3 --force
+for d in BIN LIB SAMPLE; do
+    SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 mkdir build/cc3.d88 /$d
+done
+while read -r host dest load; do
+    SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 put build/cc3.d88 \
+        "$host" "$dest" --load="$load" >/dev/null
+done <<'EOF'
+build/tapeos-x1.tosr /.TOSBODY 0x2000
+build/shell-front.bin /.SHELL 0x4000
+build/gtledit-x1.bin /.GTLEDIT 0xe180
+build/dbgovl.bin /.DBGOVL 0xefa0
+build/fsmven.bin /.FSMVEN 0xefa0
+build/fs2mod.bin /.FS2MOD 0xd000
+build/fs2utl.bin /.FS2UTL 0xd000
+build/epool.bin /.EPOOL 0xd000
+build/pathrun.bin /PATHRUN 0x4000
+build/histmod.bin /.HISTMOD 0x9000
+build/cc/CCAT /BIN/CCAT 0x4000
+build/cc/CWC /BIN/CWC 0x4000
+build/cc/CGREP /BIN/CGREP 0x4000
+build/cc/TUPL /BIN/TUPL 0x4000
+build/tlink.bin /BIN/TLINK 0x4000
+build/sar.bin /BIN/SAR 0x4000
+build/tmake.bin /BIN/TMAKE 0x4000
+build/copy.bin /BIN/COPY 0x4000
+build/dir.bin /BIN/DIR 0x4000
+build/echo.bin /BIN/ECHO 0x4000
+build/true.bin /BIN/TRUE 0x4000
+build/false.bin /BIN/FALSE 0x4000
+build/cfio.bin /LIB/.CFIO 0x9000
+build/cc/CLIB3.A /LIB/CLIB3.A 0
+build/cc/CLIB4.A /LIB/CLIB4.A 0
+src/stdio.h /LIB/STDIO.H 0
+src/string.h /LIB/STRING.H 0
+src/stdlib.h /LIB/STDLIB.H 0
+src/ctype.h /LIB/CTYPE.H 0
+src/unistd.h /LIB/UNISTD.H 0
+src/fcntl.h /LIB/FCNTL.H 0
+src/errno.h /LIB/ERRNO.H 0
+src/limits.h /LIB/LIMITS.H 0
+src/float.h /LIB/FLOAT.H 0
+src/stddef.h /LIB/STDDEF.H 0
+src/stdarg.h /LIB/STDARG.H 0
+src/assert.h /LIB/ASSERT.H 0
+src/signal.h /LIB/SIGNAL.H 0
+src/setjmp.h /LIB/SETJMP.H 0
+src/time.h /LIB/TIME.H 0
+src/locale.h /LIB/LOCALE.H 0
+src/clibtst.c /SAMPLE/CLIBTST.C 0
+src/clibtst2.c /SAMPLE/CLIBTST2.C 0
+src/clibtst3.c /SAMPLE/CLIBTST3.C 0
+src/clibtst4.c /SAMPLE/CLIBTST4.C 0
+EOF
 # TPERL disk: shell + TPERL resident/overlays +
 # FSMVEN/FS2MOD/FS2UTL (FS1 directory scan beyond
 # the legacy 15 entries), EPOOL (EMM overlay cache;
@@ -2239,27 +2303,34 @@ python3 tools/putfiles build/tiad.d88 --fs1 \
 # and the page set leaves no room for extras.
 python3 tools/mkmanpages docs/programs build/manpages
 for mandisk in 1 2 3; do
-    if [ "$mandisk" = 1 ]; then manimg=build/man.d88;
-    else manimg=build/man$mandisk.d88; fi
-    manpages=""
-    while read -r manpage; do
-        manpages="$manpages build/manpages/$manpage $manpage 0"
-    done < build/manpages/man$mandisk.list
+    if [ "$mandisk" = 1 ]; then manimg=build/man.d88; manlabel=MAN;
+    else manimg=build/man$mandisk.d88; manlabel=MAN$mandisk; fi
     python3 tools/mkd88 build/bootstub.bin $manimg 0x2000 0x2000 full tp=1c
-    # shellcheck disable=SC2086
-    python3 tools/putfiles $manimg --fs1 \
-        build/tapeos-x1.tosr .TOSBODY 0x2000 \
-        build/shell-front.bin .SHELL 0x4000 \
-        build/gtledit-x1.bin .GTLEDIT 0xe180 \
-        build/dbgovl.bin .DBGOVL 0xefa0 \
-        build/fsmven.bin .FSMVEN 0xefa0 \
-        build/fs2mod.bin .FS2MOD 0xd000 \
-        build/fs2utl.bin .FS2UTL 0xd000 \
-        build/epool.bin .EPOOL 0xd000 \
-        build/cfio.bin .CFIO 0x9000 \
-        build/man.bin MAN 0x4000 \
-        build/manpages/MANINDEX MANINDEX 0 \
-        $manpages
+    SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create $manimg --label=$manlabel --force
+    for d in BIN LIB MAN; do
+        SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 mkdir $manimg /$d
+    done
+    while read -r host dest load; do
+        SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 put $manimg \
+            "$host" "$dest" --load="$load" >/dev/null
+    done <<'EOF'
+build/tapeos-x1.tosr /.TOSBODY 0x2000
+build/shell-front.bin /.SHELL 0x4000
+build/gtledit-x1.bin /.GTLEDIT 0xe180
+build/dbgovl.bin /.DBGOVL 0xefa0
+build/fsmven.bin /.FSMVEN 0xefa0
+build/fs2mod.bin /.FS2MOD 0xd000
+build/fs2utl.bin /.FS2UTL 0xd000
+build/epool.bin /.EPOOL 0xd000
+build/pathrun.bin /PATHRUN 0x4000
+build/cfio.bin /LIB/.CFIO 0x9000
+build/man.bin /BIN/MAN 0x4000
+build/manpages/MANINDEX /MAN/MANINDEX 0
+EOF
+    while read -r manpage; do
+        SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 put $manimg \
+            "build/manpages/$manpage" "/MAN/$manpage" --load=0 >/dev/null
+    done < build/manpages/man$mandisk.list
 done
 # FALSE left cc.d88 (the pool-seat load guard grew the
 # front by one record); it remains on uni3.d88 / fd.d88.
@@ -2370,44 +2441,54 @@ python3 tools/putfiles build/ep56.d88 --fs1 \
 # disk 1 with the filter family; RDBG (40) came
 # off (still on rdbg.d88).
 python3 tools/mkd88 build/bootstub.bin build/uni.d88 0x2000 0x2000 full tp=1c
-python3 tools/putfiles build/uni.d88 --fs1 \
-    build/tapeos-x1.tosr .TOSBODY 0x2000 \
-    build/shell-front.bin .SHELL 0x4000 \
-    build/init.bin .INIT 0x4000 \
-    src/INITRC INITRC 0 \
-    build/epool.bin .EPOOL 0xd000 \
-    build/histmod.bin .HISTMOD 0x9000 \
-    build/gtledit-x1.bin .GTLEDIT 0xe180 \
-    build/dbgovl.bin .DBGOVL 0xefa0 \
-    build/sysovl.bin .SYSOVL 0xefa0 \
-    build/tscmsh.bin TSCMSH 0x4000 \
-    build/tscmovl.bin .TSCMOVL 0 \
-    src/shbody.scm .SHBODY 0 \
-    build/tscm.bin TSCM 0x4000 \
-    build/sced.bin SCED 0x4000 \
-    build/awk.bin AWK 0x4000 \
-    build/sed.bin SED 0x4000 \
-    build/grep.bin GREP 0x4000 \
-    build/wc.bin WC 0x4000 \
-    build/head.bin HEAD 0x4000 \
-    build/tail.bin TAIL 0x4000 \
-    build/sort.bin SORT 0x4000 \
-    build/more.bin MORE 0x4000 \
-    build/less.bin LESS 0x4000 \
-    build/fdir.bin FDIR 0x4000 \
-    build/fcopy.bin FCOPY 0x4000 \
-    build/fnew.bin FNEW 0x4000 \
-    build/mktosd.bin MKTOSD 0x4000 \
-    build/mktape.bin MKTAPE 0x4000 \
-    build/ren.bin REN 0x4000 \
-    build/mdv.bin MDV 0x4000 \
-    build/mdvovl.bin .MDVOVL 0x8000 \
-    src/misaki8.fnt .MISAKI8 0 \
-    build/scmcore.bin .SCMCORE 0x9000 \
-    build/cfio.bin .CFIO 0x9000 \
-    build/edas.bin EDAS 0x4000 \
-    build/edis.bin .EDIS 0x9000 \
-    build/newasm.bin NEWASM 0x4000
+SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/uni.d88 --label=UNI --force
+for d in BIN LIB ETC; do
+    SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 mkdir build/uni.d88 /$d
+done
+while read -r host dest load; do
+    SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 put build/uni.d88 \
+        "$host" "$dest" --load="$load" >/dev/null
+done <<'EOF'
+build/tapeos-x1.tosr /.TOSBODY 0x2000
+build/shell-front.bin /.SHELL 0x4000
+build/init.bin /.INIT 0x4000
+build/epool.bin /.EPOOL 0xd000
+build/pathrun.bin /PATHRUN 0x4000
+build/histmod.bin /.HISTMOD 0x9000
+build/gtledit-x1.bin /.GTLEDIT 0xe180
+build/dbgovl.bin /.DBGOVL 0xefa0
+build/sysovl.bin /.SYSOVL 0xefa0
+src/shbody.scm /.SHBODY 0
+build/fsmven.bin /.FSMVEN 0xefa0
+build/fs2mod.bin /.FS2MOD 0xd000
+build/fs2utl.bin /.FS2UTL 0xd000
+build/tscmsh.bin /BIN/TSCMSH 0x4000
+build/tscm.bin /BIN/TSCM 0x4000
+build/sced.bin /BIN/SCED 0x4000
+build/awk.bin /BIN/AWK 0x4000
+build/sed.bin /BIN/SED 0x4000
+build/grep.bin /BIN/GREP 0x4000
+build/wc.bin /BIN/WC 0x4000
+build/head.bin /BIN/HEAD 0x4000
+build/tail.bin /BIN/TAIL 0x4000
+build/sort.bin /BIN/SORT 0x4000
+build/more.bin /BIN/MORE 0x4000
+build/less.bin /BIN/LESS 0x4000
+build/fdir.bin /BIN/FDIR 0x4000
+build/fcopy.bin /BIN/FCOPY 0x4000
+build/fnew.bin /BIN/FNEW 0x4000
+build/mktosd.bin /BIN/MKTOSD 0x4000
+build/mktape.bin /BIN/MKTAPE 0x4000
+build/ren.bin /BIN/REN 0x4000
+build/mdv.bin /BIN/MDV 0x4000
+build/newasm.bin /BIN/NEWASM 0x4000
+build/tscmovl.bin /LIB/.TSCMOVL 0
+build/mdvovl.bin /LIB/.MDVOVL 0x8000
+src/misaki8.fnt /LIB/.MISAKI8 0
+build/scmcore.bin /LIB/.SCMCORE 0x9000
+build/cfio.bin /LIB/.CFIO 0x9000
+src/INITRC /ETC/INITRC 0
+EOF
 # .SYSOVL addition overflowed disk 2, so MDV.CFG
 # came off disk 2 (still on
 # mdv.d88; MDV itself is on disk 1).  Combined with
@@ -2420,45 +2501,56 @@ python3 tools/putfiles build/uni.d88 --fs1 \
 # and MT + WAVTAPE + .CFAUOVL (24) joined it, so the
 # UNI# set carries the tape-audio capture path.
 python3 tools/mkd88 build/bootstub.bin build/uni2.d88 0x2000 0x2000 full tp=1c
-python3 tools/putfiles build/uni2.d88 --fs1 \
-    build/tapeos-x1.tosr .TOSBODY 0x2000 \
-    build/shell-front.bin .SHELL 0x4000 \
-    build/epool.bin .EPOOL 0xd000 \
-    build/histmod.bin .HISTMOD 0x9000 \
-    build/gtledit-x1.bin .GTLEDIT 0xe180 \
-    build/dbgovl.bin .DBGOVL 0xefa0 \
-    build/sysovl.bin .SYSOVL 0xefa0 \
-    build/tscm.bin TSCM 0x4000 \
-    build/tscmovl.bin .TSCMOVL 0 \
-    build/scmcore.bin .SCMCORE 0x9000 \
-    build/cfio.bin .CFIO 0x9000 \
-    build/scc.bin SCC 0x4000 \
-    build/sci.bin SCI 0x4000 \
-    build/sciovl.bin .SCIOVL 0xC800 \
-    build/sciovl2.bin .SCIOVL2 0xC800 \
-    build/sciovl3.bin .SCIOVL3 0xC800 \
-    build/tbc.bin TBC 0x4000 \
-    build/tbi.bin TBI 0x4000 \
-    build/tbiovl.bin .TBIOVL 0xC800 \
-    build/tbiovl2.bin .TBIOVL2 0x7000 \
-    build/yahbi.bin YAHBI 0x4000 \
-    build/calc.bin CALC 0x4000 \
-    build/calccfg.bin CALCCFG 0x4000 \
-    build/excalc.bin .EXCALC 0 \
-    build/exsfx.bin .EXCSFX 0 \
-    build/exclay.bin .EXCLAY 0 \
-    src/filer.scm FILER.SCM 0 \
-    src/obase.scm OBASE.SCM 0 \
-    build/cc/COBASE COBASE 0x4000 \
-    build/mced.bin MCED 0x4000 \
-    build/ksced.bin KSCED 0x4000 \
-    build/kjovl.bin .KJOVL 0x8000 \
-    dict/kjdict-s.bin .KJDICT 0 \
-    build/cpmwrap.bin CPMWRAP 0x4000 \
-    build/cpmgst.bin CPMGST 0x0100 \
-    build/mt.bin MT 0x4000 \
-    build/wavtape.bin WAVTAPE 0x4000 \
-    build/cfauovl.bin .CFAUOVL 0xc600
+SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/uni2.d88 --label=UNI2 --force
+for d in BIN LIB; do
+    SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 mkdir build/uni2.d88 /$d
+done
+while read -r host dest load; do
+    SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 put build/uni2.d88 \
+        "$host" "$dest" --load="$load" >/dev/null
+done <<'EOF'
+build/tapeos-x1.tosr /.TOSBODY 0x2000
+build/shell-front.bin /.SHELL 0x4000
+build/epool.bin /.EPOOL 0xd000
+build/pathrun.bin /PATHRUN 0x4000
+build/histmod.bin /.HISTMOD 0x9000
+build/gtledit-x1.bin /.GTLEDIT 0xe180
+build/dbgovl.bin /.DBGOVL 0xefa0
+build/sysovl.bin /.SYSOVL 0xefa0
+src/filer.scm /FILER.SCM 0
+src/obase.scm /OBASE.SCM 0
+build/fsmven.bin /.FSMVEN 0xefa0
+build/fs2mod.bin /.FS2MOD 0xd000
+build/fs2utl.bin /.FS2UTL 0xd000
+build/tscm.bin /BIN/TSCM 0x4000
+build/scc.bin /BIN/SCC 0x4000
+build/sci.bin /BIN/SCI 0x4000
+build/tbc.bin /BIN/TBC 0x4000
+build/tbi.bin /BIN/TBI 0x4000
+build/yahbi.bin /BIN/YAHBI 0x4000
+build/calc.bin /BIN/CALC 0x4000
+build/calccfg.bin /BIN/CALCCFG 0x4000
+build/mced.bin /BIN/MCED 0x4000
+build/ksced.bin /BIN/KSCED 0x4000
+build/cpmwrap.bin /BIN/CPMWRAP 0x4000
+build/cpmgst.bin /BIN/CPMGST 0x0100
+build/mt.bin /BIN/MT 0x4000
+build/wavtape.bin /BIN/WAVTAPE 0x4000
+build/tscmovl.bin /LIB/.TSCMOVL 0
+build/scmcore.bin /LIB/.SCMCORE 0x9000
+build/cfio.bin /LIB/.CFIO 0x9000
+build/sciovl.bin /LIB/.SCIOVL 0xC800
+build/sciovl2.bin /LIB/.SCIOVL2 0xC800
+build/sciovl3.bin /LIB/.SCIOVL3 0xC800
+build/tbiovl.bin /LIB/.TBIOVL 0xC800
+build/tbiovl2.bin /LIB/.TBIOVL2 0x7000
+build/excalc.bin /LIB/.EXCALC 0
+build/exsfx.bin /LIB/.EXCSFX 0
+build/exclay.bin /LIB/.EXCLAY 0
+build/kjovl.bin /LIB/.KJOVL 0x8000
+dict/kjdict-s.bin /LIB/.KJDICT 0
+build/cfauovl.bin /LIB/.CFAUOVL 0xc600
+EOF
 # Disk 3 (uni3.d88, 2026-12-15 user decision: three
 # disks are fine): the PATH/LIBPATH consumer growth
 # (front fallback, TSCM primitives) overflowed disk 1
@@ -2512,80 +2604,88 @@ python3 tools/putfiles build/uni2.d88 --fs1 \
 # off disk 3 too (sample source remains in src/;
 # WGREP.WIC stays).
 python3 tools/mkd88 build/bootstub.bin build/uni3.d88 0x2000 0x2000 full tp=1c
-python3 tools/putfiles build/uni3.d88 --fs1 \
-    build/tapeos-x1.tosr .TOSBODY 0x2000 \
-    build/shell-front.bin .SHELL 0x4000 \
-    build/epool.bin .EPOOL 0xd000 \
-    build/histmod.bin .HISTMOD 0x9000 \
-    build/gtledit-x1.bin .GTLEDIT 0xe180 \
-    build/dbgovl.bin .DBGOVL 0xefa0 \
-    build/sysovl.bin .SYSOVL 0xefa0 \
-    build/fsmven.bin .FSMVEN 0xefa0 \
-    build/fs2mod.bin .FS2MOD 0xd000 \
-    build/cpmod.bin .CPMOD 0xd000 \
-    build/fatmod.bin .FATMOD 0xd000 \
-    build/fatutl.bin .FATUTL 0xd000 \
-    build/sosmod.bin .SOSMOD 0xd000 \
-    build/sosutl.bin .SOSUTL 0xd000 \
-    build/mnxmod.bin .MNXMOD 0xd000 \
-    build/mnxutl.bin .MNXUTL 0xd000 \
-    build/mnxwrt.bin .MNXWRT 0xd000 \
-    build/mnxcmt.bin .MNXCMT 0xd000 \
-    build/mnxdel.bin .MNXDEL 0xd000 \
-    build/mnxmkl.bin .MNXMKL 0xd000 \
-    build/mnxfmt.bin .MNXFMT 0xd000 \
-    build/mnxrb.bin .MNXRB 0xd000 \
-    build/fs2utl.bin .FS2UTL 0xd000 \
-    build/fsutil.bin FSUTIL 0x4000 \
-    build/rebuild.bin REBUILD 0x4000 \
-    build/pathrun.bin PATHRUN 0x4000 \
-    build/tshell.bin TISH 0x4000 \
-    build/tvi.bin TVI 0x4000 \
-    build/date.bin DATE 0x4000 \
-    build/time.bin TIME 0x4000 \
-    build/cal.bin CAL 0x4000 \
-    build/help.bin HELP 0x4000 \
-    build/kanji.bin KANJI 0x4000 \
-    build/blink.bin BLINK 0x4000 \
-    build/rmm.bin RMM 0x4000 \
-    build/diff.bin DIFF 0x4000 \
-    build/patch.bin PATCH 0x4000 \
-    build/rcs.bin RCS 0x4000 \
-    build/tlink.bin TLINK 0x4000 \
-    build/sar.bin SAR 0x4000 \
-    build/tmake.bin TMAKE 0x4000 \
-    build/touch.bin TOUCH 0x4000 \
-    build/echo.bin ECHO 0x4000 \
-    build/gwdrv.bin GWDRV 0x9000 \
-    build/gramsv.bin GRAMSV 0x9000 \
-    build/raydemo.bin RAYDEMO 0x4000 \
-    build/wics.bin WICS 0x4000 \
-    build/wicsc.bin WICSC 0x4000 \
-    build/cfio.bin .CFIO 0x9000 \
-    src/WGREP.WIC WGREP.WIC 0 \
-    build/hooksv.bin HOOKSV 0x4000 \
-    build/hddrv.bin HDDRV 0x4000 \
-    build/mmldrv.bin MMLDRV 0x4000 \
-    build/match3.bin MATCH3 0x4000 \
-    build/jcon.bin JCON 0x4000 \
-    build/ime.bin IME 0x4000 \
-    build/width.bin WIDTH 0x4000 \
-    build/resctl.bin RESCTL 0x4000 \
-    build/rgcs.bin RGCS 0x4000 \
-    build/tscmsh.bin TSCMSH 0x4000 \
-    build/tscmovl.bin .TSCMOVL 0 \
-    build/disasm.bin DISASM 0x4000 \
-    build/gramon.bin GRAMON 0x4000 \
-    build/gramoff.bin GRAMOFF 0x4000 \
-    build/soscrn.bin SOSCRN 0x4000 \
-    build/sosfil.bin SOSFIL 0x4000 \
-    build/sostst.bin SOSTST 0x8000 \
-    build/soswrap.bin SOSWRAP 0x4000 \
-    build/sosgst.bin SOSGST 0x8000 \
-    build/scmcore.bin .SCMCORE 0x9000 \
-    build/scmcore2.bin .SCMCORE2 0xc800 \
-    build/prt.bin PRT 0x4000 \
-    src/shbody.scm .SHBODY 0
+SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/uni3.d88 --label=UNI3 --force
+for d in BIN LIB SAMPLE; do
+    SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 mkdir build/uni3.d88 /$d
+done
+while read -r host dest load; do
+    SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 put build/uni3.d88 \
+        "$host" "$dest" --load="$load" >/dev/null
+done <<'EOF'
+build/tapeos-x1.tosr /.TOSBODY 0x2000
+build/shell-front.bin /.SHELL 0x4000
+build/epool.bin /.EPOOL 0xd000
+build/histmod.bin /.HISTMOD 0x9000
+build/gtledit-x1.bin /.GTLEDIT 0xe180
+build/dbgovl.bin /.DBGOVL 0xefa0
+build/sysovl.bin /.SYSOVL 0xefa0
+build/fsmven.bin /.FSMVEN 0xefa0
+build/fs2mod.bin /.FS2MOD 0xd000
+build/cpmod.bin /.CPMOD 0xd000
+build/fatmod.bin /.FATMOD 0xd000
+build/fatutl.bin /.FATUTL 0xd000
+build/sosmod.bin /.SOSMOD 0xd000
+build/sosutl.bin /.SOSUTL 0xd000
+build/mnxmod.bin /.MNXMOD 0xd000
+build/mnxutl.bin /.MNXUTL 0xd000
+build/mnxwrt.bin /.MNXWRT 0xd000
+build/mnxcmt.bin /.MNXCMT 0xd000
+build/mnxdel.bin /.MNXDEL 0xd000
+build/mnxmkl.bin /.MNXMKL 0xd000
+build/mnxfmt.bin /.MNXFMT 0xd000
+build/mnxrb.bin /.MNXRB 0xd000
+build/fs2utl.bin /.FS2UTL 0xd000
+build/pathrun.bin /PATHRUN 0x4000
+build/gwdrv.bin /GWDRV 0x9000
+build/gramsv.bin /GRAMSV 0x9000
+build/fsutil.bin /BIN/FSUTIL 0x4000
+build/rebuild.bin /BIN/REBUILD 0x4000
+build/tshell.bin /BIN/TISH 0x4000
+build/tvi.bin /BIN/TVI 0x4000
+build/date.bin /BIN/DATE 0x4000
+build/time.bin /BIN/TIME 0x4000
+build/cal.bin /BIN/CAL 0x4000
+build/help.bin /BIN/HELP 0x4000
+build/kanji.bin /BIN/KANJI 0x4000
+build/blink.bin /BIN/BLINK 0x4000
+build/rmm.bin /BIN/RMM 0x4000
+build/diff.bin /BIN/DIFF 0x4000
+build/patch.bin /BIN/PATCH 0x4000
+build/rcs.bin /BIN/RCS 0x4000
+build/tlink.bin /BIN/TLINK 0x4000
+build/sar.bin /BIN/SAR 0x4000
+build/tmake.bin /BIN/TMAKE 0x4000
+build/touch.bin /BIN/TOUCH 0x4000
+build/echo.bin /BIN/ECHO 0x4000
+build/raydemo.bin /BIN/RAYDEMO 0x4000
+build/wics.bin /BIN/WICS 0x4000
+build/wicsc.bin /BIN/WICSC 0x4000
+build/hooksv.bin /BIN/HOOKSV 0x4000
+build/hddrv.bin /BIN/HDDRV 0x4000
+build/mmldrv.bin /BIN/MMLDRV 0x4000
+build/match3.bin /BIN/MATCH3 0x4000
+build/jcon.bin /BIN/JCON 0x4000
+build/ime.bin /BIN/IME 0x4000
+build/width.bin /BIN/WIDTH 0x4000
+build/resctl.bin /BIN/RESCTL 0x4000
+build/rgcs.bin /BIN/RGCS 0x4000
+build/disasm.bin /BIN/DISASM 0x4000
+build/gramon.bin /BIN/GRAMON 0x4000
+build/gramoff.bin /BIN/GRAMOFF 0x4000
+build/soscrn.bin /BIN/SOSCRN 0x4000
+build/sosfil.bin /BIN/SOSFIL 0x4000
+build/sostst.bin /BIN/SOSTST 0x8000
+build/soswrap.bin /BIN/SOSWRAP 0x4000
+build/sosgst.bin /BIN/SOSGST 0x8000
+build/prt.bin /BIN/PRT 0x4000
+build/edas.bin /BIN/EDAS 0x4000
+build/cc/COBASE /BIN/COBASE 0x4000
+build/cfio.bin /LIB/.CFIO 0x9000
+build/scmcore.bin /LIB/.SCMCORE 0x9000
+build/scmcore2.bin /LIB/.SCMCORE2 0xc800
+build/edis.bin /LIB/.EDIS 0x9000
+src/WGREP.WIC /SAMPLE/WGREP.WIC 0
+EOF
 # Root disk (2026-12-19 user request): a Minix
 # root-disk style single boot disk, the UNI# disk 1
 # image in spirit.  dd-mmap environment (DDMAP +
@@ -2596,79 +2696,88 @@ python3 tools/putfiles build/uni3.d88 --fs1 \
 # (POOL/RMM/BLINK/SHELL=TISH), TSCM/TSCMSH, SCED,
 # file operations (DIR/COPY first) and the filter
 # family, all on one 2D disk with work room left
-# for scripts.  Boot disks stay FS1 ver.0 (spec
-# 3.7.2: a bootable ver.1 system disk needs bootstub
-# work, a separate stage), so the standard layout
-# here is the system-disk flat root; the /BIN /LIB
-# /ETC hierarchy lives on tools.d88.  Copy the disk
+# for scripts.  FS1 ver.1 hierarchical volume
+# (2026-12-19: the bootstub scans the ver.1 root
+# and stays resident at 0100h as the bootstrap
+# reader, spec 3.7.2/3.7.6): /BIN commands, /LIB
+# overlays, /ETC/INITRC, /DOC, /SAMPLE, root keeps
+# only the bootstrap exceptions.  Copy the disk
 # to RAMDISK (FCOPY/COPY) and swap the FD for a
-# work disk; commands keep resolving from the
-# RAMDISK root.  See docs/root-disk.md.
+# work disk; commands keep resolving through
+# PATH from the RAMDISK /BIN.  See docs/root-disk.md.
 python3 tools/mkd88 build/bootstub.bin build/root.d88 0x2000 0x2000 full tp=1c
-python3 tools/putfiles build/root.d88 --fs1 \
-    build/tapeos-x1.tosr .TOSBODY 0x2000 \
-    build/shell-front.bin .SHELL 0x4000 \
-    build/init.bin .INIT 0x4000 \
-    src/INITRC.ROOT INITRC 0 \
-    build/epool.bin .EPOOL 0xd000 \
-    build/histmod.bin .HISTMOD 0x9000 \
-    build/gtledit-x1.bin .GTLEDIT 0xe180 \
-    build/dbgovl.bin .DBGOVL 0xefa0 \
-    build/sysovl.bin .SYSOVL 0xefa0 \
-    build/fsmven.bin .FSMVEN 0xefa0 \
-    build/fs2mod.bin .FS2MOD 0xd000 \
-    build/fs2utl.bin .FS2UTL 0xd000 \
-    build/pathrun.bin PATHRUN 0x4000 \
-    build/ddmap.bin DDMAP 0x4000 \
-    build/ddhello.tosr DDHELLO 0xbc00 \
-    build/ovlmgr.bin OVLMGR 0x4000 \
-    build/ddovl.ovl DDOVL 0 \
-    build/cfio.bin .CFIO 0x9000 \
-    build/cfddovl.bin .CFDDOVL 0xc600 \
-    build/useloop.bin USELOOP 0x4000 \
-    build/dd.bin DD 0x4000 \
-    build/tshell.bin TISH 0x4000 \
-    build/rmm.bin RMM 0x4000 \
-    build/blink.bin BLINK 0x4000 \
-    build/width.bin WIDTH 0x4000 \
-    build/date.bin DATE 0x4000 \
-    build/time.bin TIME 0x4000 \
-    build/cal.bin CAL 0x4000 \
-    build/help.bin HELP 0x4000 \
-    build/tscm.bin TSCM 0x4000 \
-    build/tscmsh.bin TSCMSH 0x4000 \
-    build/tscmovl.bin .TSCMOVL 0 \
-    src/shbody.scm .SHBODY 0 \
-    build/scmcore.bin .SCMCORE 0x9000 \
-    src/filer.scm FILER.SCM 0 \
-    build/sced.bin SCED 0x4000 \
-    build/dir.bin DIR 0x4000 \
-    build/copy.bin COPY 0x4000 \
-    build/ren.bin REN 0x4000 \
-    build/del.bin DEL 0x4000 \
-    build/fdir.bin FDIR 0x4000 \
-    build/fcopy.bin FCOPY 0x4000 \
-    build/fnew.bin FNEW 0x4000 \
-    build/fsutil.bin FSUTIL 0x4000 \
-    build/rebuild.bin REBUILD 0x4000 \
-    build/touch.bin TOUCH 0x4000 \
-    build/newfile.bin NEWFILE 0x4000 \
-    build/cat.bin CAT 0x4000 \
-    build/grep.bin GREP 0x4000 \
-    build/wc.bin WC 0x4000 \
-    build/head.bin HEAD 0x4000 \
-    build/tail.bin TAIL 0x4000 \
-    build/sort.bin SORT 0x4000 \
-    build/sed.bin SED 0x4000 \
-    build/awk.bin AWK 0x4000 \
-    build/more.bin MORE 0x4000 \
-    build/less.bin LESS 0x4000 \
-    build/echo.bin ECHO 0x4000 \
-    build/true.bin TRUE 0x4000 \
-    build/false.bin FALSE 0x4000 \
-    src/HELLO.TSH HELLO.TSH 0 \
-    src/INDEX.MD INDEX.MD 0 \
-    src/GUIDE.MD GUIDE.MD 0
+SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/root.d88 --label=ROOT --force
+for d in BIN LIB ETC DOC SAMPLE; do
+    SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 mkdir build/root.d88 /$d
+done
+while read -r host dest load; do
+    SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 put build/root.d88 \
+        "$host" "$dest" --load="$load" >/dev/null
+done <<'EOF'
+build/tapeos-x1.tosr /.TOSBODY 0x2000
+build/shell-front.bin /.SHELL 0x4000
+build/init.bin /.INIT 0x4000
+build/epool.bin /.EPOOL 0xd000
+build/histmod.bin /.HISTMOD 0x9000
+build/gtledit-x1.bin /.GTLEDIT 0xe180
+build/dbgovl.bin /.DBGOVL 0xefa0
+build/sysovl.bin /.SYSOVL 0xefa0
+build/fsmven.bin /.FSMVEN 0xefa0
+build/fs2mod.bin /.FS2MOD 0xd000
+build/fs2utl.bin /.FS2UTL 0xd000
+build/pathrun.bin /PATHRUN 0x4000
+build/ddovl.ovl /DDOVL 0
+src/shbody.scm /.SHBODY 0
+src/filer.scm /FILER.SCM 0
+build/ddmap.bin /BIN/DDMAP 0x4000
+build/ddhello.tosr /BIN/DDHELLO 0xbc00
+build/ovlmgr.bin /BIN/OVLMGR 0x4000
+build/useloop.bin /BIN/USELOOP 0x4000
+build/dd.bin /BIN/DD 0x4000
+build/tshell.bin /BIN/TISH 0x4000
+build/rmm.bin /BIN/RMM 0x4000
+build/blink.bin /BIN/BLINK 0x4000
+build/width.bin /BIN/WIDTH 0x4000
+build/date.bin /BIN/DATE 0x4000
+build/time.bin /BIN/TIME 0x4000
+build/cal.bin /BIN/CAL 0x4000
+build/help.bin /BIN/HELP 0x4000
+build/tscm.bin /BIN/TSCM 0x4000
+build/tscmsh.bin /BIN/TSCMSH 0x4000
+build/sced.bin /BIN/SCED 0x4000
+build/dir.bin /BIN/DIR 0x4000
+build/copy.bin /BIN/COPY 0x4000
+build/ren.bin /BIN/REN 0x4000
+build/del.bin /BIN/DEL 0x4000
+build/fdir.bin /BIN/FDIR 0x4000
+build/fcopy.bin /BIN/FCOPY 0x4000
+build/fnew.bin /BIN/FNEW 0x4000
+build/fsutil.bin /BIN/FSUTIL 0x4000
+build/rebuild.bin /BIN/REBUILD 0x4000
+build/touch.bin /BIN/TOUCH 0x4000
+build/newfile.bin /BIN/NEWFILE 0x4000
+build/cat.bin /BIN/CAT 0x4000
+build/grep.bin /BIN/GREP 0x4000
+build/wc.bin /BIN/WC 0x4000
+build/head.bin /BIN/HEAD 0x4000
+build/tail.bin /BIN/TAIL 0x4000
+build/sort.bin /BIN/SORT 0x4000
+build/sed.bin /BIN/SED 0x4000
+build/awk.bin /BIN/AWK 0x4000
+build/more.bin /BIN/MORE 0x4000
+build/less.bin /BIN/LESS 0x4000
+build/echo.bin /BIN/ECHO 0x4000
+build/true.bin /BIN/TRUE 0x4000
+build/false.bin /BIN/FALSE 0x4000
+build/cfio.bin /LIB/.CFIO 0x9000
+build/cfddovl.bin /LIB/.CFDDOVL 0xc600
+build/tscmovl.bin /LIB/.TSCMOVL 0
+build/scmcore.bin /LIB/.SCMCORE 0x9000
+src/INITRC.ROOT /ETC/INITRC 0
+src/INDEX.MD /DOC/INDEX.MD 0
+src/GUIDE.MD /DOC/GUIDE.MD 0
+src/HELLO.TSH /SAMPLE/HELLO.TSH 0
+EOF
 # TRUE / FALSE and the PAGE.TXT / HELLO.TSH samples
 # came off tools.d88 on 2026-12-19 (CFIO version 9
 # + .CFLOOVL overflowed it; TRUE/FALSE still on
@@ -2677,8 +2786,10 @@ python3 tools/putfiles build/root.d88 --fs1 \
 # version 10 + .CFAUOVL + WAVTAPE overflowed it;
 # TAR remains on shell.d88 and fd.d88).
 # Standard directory layout disk (2026-12-17): images/tools.d88
-# is an FS1 ver.1 data disk (not bootable; system disks stay
-# ver.0, spec 3.7.2/3.7.6) carrying the standard layout:
+# is an FS1 ver.1 data disk (no .TOSBODY/.INIT, so not a
+# boot disk itself; the system disks root/uni/shell/fd/
+# man/cc sets are ver.1 bootable since 2026-12-19,
+# spec 3.7.2/3.7.6) carrying the standard layout:
 # /BIN commands, /LIB library archive + headers + the
 # LIBPATH-wired overlays (.CFIO/.TSCMOVL, spec 3.7.6),
 # /ETC/INITRC, /DOC docs, /SAMPLE samples.  Root keeps

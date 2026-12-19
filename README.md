@@ -67,6 +67,10 @@ TapeOS というもの自体――何を再現し、どういう考え方で作�
 とにかく試したい方は、ビルド済みイメージが `images/` に同梱されて
 います。パッチ版 xmil コアと RetroArch で `images/shell.d88` を
 起動する手順は[起動方法](#起動方法)にまとめています。
+root／uni／uni2／uni3／shell／fd／man／man2／man3／cc／cc2／cc3 は
+FS1 ver.1 階層ボリュームで、コマンドは `/BIN` にあります
+（実行は TISH 外部実行／PATHRUN `-x` が正規経路。単機能専用盤は
+平置きのままです。interface-spec §3.7.2・§3.7.6）。
 
 文書の一覧は[ドキュメント目次](docs/INDEX.md)にまとめています。
 

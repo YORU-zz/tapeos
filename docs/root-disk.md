@@ -9,7 +9,7 @@ UNI# DISK 1枚目のイメージ――起動したらシェルで
 
 ## 起動時の姿
 
-起動すると init が `INITRC`（`src/INITRC.ROOT`）を読み、
+起動すると init が `/ETC/INITRC`（`src/INITRC.ROOT`）を読み、
 次の順で立ち上がります。
 
 ```
@@ -39,20 +39,25 @@ SHELL=TISH
 | フィルター系 | CAT、GREP、WC、HEAD、TAIL、SORT、SED、AWK、MORE、LESS、ECHO、TRUE、FALSE |
 | サンプル・文書 | HELLO.TSH（シェバング例）、INDEX.MD、GUIDE.MD |
 
-2D ディスク（320KB）1枚に収まり、空きは77レコード
-（19,712バイト、実測）で、スクリプトや作業ファイルの
+2D ディスク（320KB）1枚に収まり、空きは63ブロック
+（16,128バイト、実測）で、スクリプトや作業ファイルの
 ための余地も残ります。
 
 ## 配置について（標準配置との関係）
 
-起動盤は FS1 ver.0 のままです（interface-spec §3.7.2：
-ブート可能 ver.1 システムディスクは bootstub 対応を
-前提とする別段階）。そのため本盤の「標準ファイル配置」は
-システム盤の平置きルートであり、`/BIN`・`/LIB`・`/ETC`
-の階層配置はデータ盤 `images/tools.d88`
-（[tools-disk.md](tools-disk.md)）が担います。本盤から
-tools.d88 へ差し替えれば、既定
-`PATH=FD0:/BIN;RD0:/BIN` で階層側のコマンドも引けます。
+本盤は FS1 ver.1 階層ボリュームです（2026-12-19、
+interface-spec §3.7.2「ブート」・§3.7.6）。コマンドは
+`/BIN`、ドット名オーバーレイ（`.CFIO`／`.TSCMOVL` 等）は
+`/LIB`、設定は `/ETC/INITRC`、文書は `/DOC`、サンプルは
+`/SAMPLE` に置き、ルートはブートストラップ例外
+（`.TOSBODY`／`.SHELL`／`.INIT`／`.EPOOL`／
+`.FSMVEN`／`.FS2MOD`／`.FS2UTL`／`.GTLEDIT`／
+`.HISTMOD`／`.DBGOVL`／`.SYSOVL`／`PATHRUN`／
+`FILER.SCM`／`.SHBODY`／`DDOVL`）のみです。既定
+`PATH=FD0:/BIN;RD0:/BIN` でコマンドは裸の名前で引けます
+（TISH 外部実行／PATHRUN `-x`）。データ盤
+`images/tools.d88`（[tools-disk.md](tools-disk.md)）も
+同じ標準配置です。
 
 ## RAMDISK へ移してディスク交換する運用
 
@@ -64,7 +69,7 @@ Minix root disk と同じく、本盤を RAMDISK へコピーして
    FD の中身を RAMDISK へ複写します。手順の詳細は
    [programs/copy.md](programs/copy.md) を参照。
 2. `drv 1` でカレントドライブを RAMDISK へ移します。
-   コマンドは RAMDISK のルートから解決されます。
+   コマンドは RAMDISK の `/BIN` から PATH で解決されます。
 3. FD を作業盤へ交換します。保存先は FD、システムは
    RAMDISK、という分担になります。
 
@@ -74,9 +79,10 @@ Minix root disk と同じく、本盤を RAMDISK へコピーして
 
 ## 制限・空きセル
 
-- FS1 ver.1 階層での起動は未対応（上記。bootstub 対応が
-  前提の別段階）。ver.1 盤の読み書き自体は
-  .FSMVEN／.FS2MOD／.FS2UTL 収録により可能です。
+- CP/M ゲスト（TPA 0x0100）が低位 RAM を上書きすると
+  ブートスタブ常駐リーダーが消え、EMM 無しでは
+  モジュール再読込みが定義済み失敗になります
+  （§3.7.2「ブート」）。
 - JCON／IME（日本語コンソール・入力）は容量と起動時
   常駐の重さのため未収録です。日本語編集は UNI# DISK
   2枚目の KSCED 等を使ってください。
