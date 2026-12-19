@@ -61,7 +61,15 @@
 ; the binary; DIRBUF/IDXBUF above it).
 ;
 ; Run: R VSHOOT, then G 4000.  For sound, install
-; SEDRV first (N I, R SEDRV, G 4000; same disk).
+; SEDRV and MMLDRV first (N I, R SEDRV, G 4000,
+; R MMLDRV, G 4000; both on fd.d88 since
+; 2026-12-19, so SE + BGM complete on one disk).
+; BGM starts on the title screen; the title and
+; game-over waits keep ticking SE (every three
+; frames) and MML (every frame), so an effect
+; sounding at game over decays instead of
+; hanging at a fixed volume (2026-12-19 device
+; report: the wait loop used to tick neither).
 ; G 4000 TEST runs the self-test (deterministic
 ; logic simulation + evidence block at 0xE680
 ; "VST1") and returns.  G 4000 AUTO plays a
@@ -194,7 +202,19 @@ ss_init:
 
 ; restore_screen: back to the remembered width,
 ; clear, print the final score line.
+; restore_common: the same without the score
+; line (quitting from the title screen, which
+; also has to silence BGM and undo the 40-column
+; mode; it used to return leaving both).
 restore_screen:
+        call    restore_common
+        ld      hl, msg_final
+        call    C_PRTMSG
+        ld      hl, (score)
+        call    print_num5
+        call    C_CRLF
+        ret
+restore_common:
         call    se_stop                 ; silence (carry ok)
         call    music_stop
         ld      a, (prev_width)
@@ -203,13 +223,7 @@ restore_screen:
         rst     008h
         db      SYS_DISP_MODE
 rs_same:
-        call    C_CLRSCR
-        ld      hl, msg_final
-        call    C_PRTMSG
-        ld      hl, (score)
-        call    print_num5
-        call    C_CRLF
-        ret
+        jp      C_CLRSCR
 msg_final:      db      "VSHOOT SCORE ", 0
 
 ; pcg_setup: define PCG_N glyphs from pcg_patterns
@@ -528,6 +542,31 @@ tick_music:
         ret     z
         jp      mml_tick
 
+; wait_tick: one frame of sound advance for the
+; title / game-over waits: MML every frame, SE
+; every third frame (the in-game cadence).
+; Without this the PSG registers freeze at
+; whatever the last logic step wrote, so the
+; game-over effect hangs at fixed volume and
+; the BGM note sustains forever.
+wait_tick:
+        call    tick_music
+        ld      a, (wait_div)
+        inc     a
+        cp      3
+        jr      c, wt_store
+        xor     a
+        ld      (wait_div), a
+        jp      tick_se
+wt_store:
+        ld      (wait_div), a
+        ret
+
+; wait_frame: frame pacing + wait_tick.
+wait_frame:
+        call    gg_vsync
+        jp      wait_tick
+
 ; ---------------------------------------------------------------
 ; Interactive game
 ; ---------------------------------------------------------------
@@ -539,8 +578,10 @@ vs_play:
         call    music_setup
         xor     a
         ld      (muted), a
+        ld      (wait_div), a
+        call    music_start             ; title BGM
         call    title_screen            ; carry = quit
-        jr      c, vs_exit0
+        jr      c, vs_exit_title
 vs_new_game:
         call    music_start
         call    game_init
@@ -584,6 +625,9 @@ vs_step:
         jr      vs_new_game
 vs_exit:
         call    restore_screen
+        jr      vs_exit0
+vs_exit_title:
+        call    restore_common
 vs_exit0:
         xor     a
         jp      set_exit
@@ -595,7 +639,7 @@ title_screen:
         call    gg_flip
         call    drain_keys
 ts_wait:
-        call    gg_vsync
+        call    wait_frame
         ld      hl, (rng)               ; seed entropy
         inc     hl
         ld      (rng), hl
@@ -638,7 +682,7 @@ gameover_screen:
 
 ; drain_keys: wait until no key is down.
 drain_keys:
-        call    gg_vsync
+        call    wait_frame
         call    C_INKEY
         or      a
         jr      nz, drain_keys
@@ -2257,6 +2301,34 @@ rt_se:
         ld      de, 24 * 256 + 14
         ld      c, 5
         call    gg_text
+        ; DATA / MML status too (panel symmetry;
+        ; BGM silence is diagnosable at the title)
+        ld      de, 5 * 256 + 16
+        ld      c, 5
+        ld      hl, msg_data2
+        call    gg_text
+        ld      a, (vsd_ok)
+        or      a
+        ld      hl, msg_none
+        jr      z, rt_data
+        ld      hl, msg_on
+rt_data:
+        ld      de, 11 * 256 + 16
+        ld      c, 5
+        call    gg_text
+        ld      de, 18 * 256 + 16
+        ld      c, 5
+        ld      hl, msg_mml2
+        call    gg_text
+        ld      a, (mml_ok)
+        or      a
+        ld      hl, msg_none
+        jr      z, rt_mml
+        ld      hl, msg_on
+rt_mml:
+        ld      de, 24 * 256 + 16
+        ld      c, 5
+        call    gg_text
         ld      de, 7 * 256 + 18
         ld      c, 7
         ld      hl, msg_start
@@ -2268,6 +2340,8 @@ msg_how2:       db      "DO NOT LET THEM PASS.", 0
 msg_keys:       db      "ARROW/HJKL MOVE  SPACE FIRE", 0
 msg_status:     db      "PCG:", 0
 msg_se2:        db      "SE:", 0
+msg_data2:      db      "DATA:", 0
+msg_mml2:       db      "MML:", 0
 msg_start:      db      "PRESS SPACE TO START", 0
 msg_over:       db      "GAME OVER", 0
 msg_retry:      db      "SPACE:RETRY  Q:QUIT", 0
@@ -2284,9 +2358,10 @@ vs_auto:
         call    pcg_setup
         call    se_setup
         call    music_setup
-        call    music_start
         xor     a
         ld      (muted), a
+        ld      (wait_div), a
+        call    music_start
         ld      hl, 0ace1h
         ld      (rng), hl
         call    game_init
@@ -2439,13 +2514,16 @@ rm_done:
 ; (lo/hi), +15 second (no-change) flip count,
 ; +16 VSDATA loaded, +17 its scenario count,
 ; +18 its music length (lo), +19 mml_ok,
-; +20 chip PCG ok, +21 group 9 flag.
+; +20 chip PCG ok, +21 group 9 flag,
+; +22 group 10 flag, +23 SE remaining after
+; three wait_tick frames (29 with SEDRV).
 ; Groups: 1 player 2-dot move, 2 enemy fixed
 ; point advance, 3 bullet kill + score, 4 enemy
 ; shot hit + invulnerability, 5 game over,
 ; 6 enemy escape costs a life, 7 PCG/SE status
 ; consistency, 8 render + differential flip,
-; 9 VSDATA consumption (synthetic image, so
+; 9 VSDATA consumption, 10 wait-screen SE
+; advance (synthetic image for 9, so
 ; the group passes with or without a real
 ; VSDATA on the disk; groups 1-8 run with
 ; vsd_ok cleared for determinism).
@@ -2478,6 +2556,8 @@ vt_mml:
         ld      (EVID + 20), a
         xor     a
         ld      (EVID + 21), a
+        ld      (EVID + 22), a
+        ld      (EVID + 23), a
         ld      (vsd_ok), a              ; groups 1-8 pure
         ld      hl, EVID
         ld      (hl), 'V'
@@ -2758,8 +2838,45 @@ t9:
         jr      z, t9_fail
         ld      a, 1
         ld      (EVID + 21), a
-        jr      t_report
+        jr      t10
 t9_fail:
+        call    t_fail
+        jr      t10
+t10:
+        ; group 10: wait-screen sound advance.
+        ; Three wait_tick frames must advance the
+        ; SE pattern exactly once (EXPLODE 30 -> 29
+        ; remaining) and wrap wait_div to 0, so a
+        ; game-over effect decays in the wait loop
+        ; instead of hanging (2026-12-19 report).
+        ; Without SEDRV only the divider is checked.
+        xor     a
+        ld      (vsd_ok), a             ; preset path
+        ld      (wait_div), a
+        ld      b, SE_EXPLODE
+        call    play_se
+        call    wait_tick
+        call    wait_tick
+        call    wait_tick
+        ld      a, (wait_div)
+        or      a
+        jr      nz, t10_fail
+        ld      a, (se_ok)
+        or      a
+        jr      z, t10_ok
+        call    se_status               ; hl = remaining
+        ld      a, l
+        ld      (EVID + 23), a
+        cp      29
+        jr      nz, t10_fail
+        ld      a, h
+        or      a
+        jr      nz, t10_fail
+t10_ok:
+        ld      a, 1
+        ld      (EVID + 22), a
+        jr      t_report
+t10_fail:
         call    t_fail
 t_report:
         ld      de, 5 * 256 + 24
@@ -2936,6 +3053,7 @@ vsd_drv:        db      0
 vsd_left:       db      0
 vsd_scroll:     db      0
 mml_ok:         db      0
+wait_div:       db      0
 vsd_rec:        dw      0
 vsd_ptr:        dw      0
 vsd_eptr:       dw      0

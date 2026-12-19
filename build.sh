@@ -1492,7 +1492,14 @@ python3 tools/putfiles build/shell.d88 --fs1 \
 # tape overlay .CFT1OVL + CFIOTST growth overflowed fd).
 # RGEDIT + sample VSDATA (ep.25 editor set) ship on
 # fd.d88 beside VSHOOT/SEDRV, so one disk edits the
-# data and plays it.  Redistribution 2026-12-18:
+# data and plays it.  MMLDRV joined fd.d88 on
+# 2026-12-19 (device report: BGM never sounded
+# because the driver was only on uni3.d88 while
+# VSHOOT/SEDRV/VSDATA/MMLTST are here; SE and BGM
+# now complete on one disk).  fd.d88 was full
+# (0 free), so MON (28 records) moved to cc2.d88
+# (155 free), the M4 precedent; MMLDRV needs 14.
+# Redistribution 2026-12-18:
 # fd.d88 had 15 free records; RGEDIT (69) + VSDATA
 # (7) + VSHOOT growth (11) need 87, so M4 (80) and
 # its sample MACRO.M4 (5) moved to cc2.d88, beside
@@ -1556,7 +1563,6 @@ python3 tools/putfiles build/fd.d88 --fs1 \
     build/patch.bin PATCH 0x4000 \
     build/rcs.bin RCS 0x4000 \
     build/argtest.bin ARGTEST 0x4000 \
-    build/mon.bin MON 0x4000 \
     build/capsum.bin CAPSUM 0x4000 \
     build/capdet.bin CAPDET 0x4000 \
     build/touch.bin TOUCH 0x4000 \
@@ -1574,6 +1580,7 @@ python3 tools/putfiles build/fd.d88 --fs1 \
     build/ggtst.bin GGTST 0x4000 \
     build/gwtst.bin GWTST 0x4000 \
     build/sedrv.bin SEDRV 0x4000 \
+    build/mmldrv.bin MMLDRV 0x4000 \
     build/setst.bin SETST 0x4000 \
     build/grmtst.bin GRMTST 0x4000 \
     build/hooktst.bin HOOKTST 0x4000 \
@@ -1869,7 +1876,8 @@ python3 tools/putfiles build/cc2.d88 --fs1 \
     build/true.bin TRUE 0x4000 \
     build/false.bin FALSE 0x4000 \
     build/cc/M4 M4 0x4000 \
-    src/MACRO.M4 MACRO.M4 0
+    src/MACRO.M4 MACRO.M4 0 \
+    build/mon.bin MON 0x4000
 # CC third disk (2026-12-18 clib full-set): the
 # second-half archives CLIB3.A and CLIB4.A plus
 # the new headers, the CLIBTST self-test sources

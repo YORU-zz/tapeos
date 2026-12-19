@@ -548,7 +548,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | GRAMON／GRAMOFF | グラフィック面の表示切替（GVRAM表示規約） | shell.d88、uni.d88 | [programs/gramon.md](programs/gramon.md) |
 | WIDTH | テキスト桁数／画面幅の切替（40／80、320／640）・現在桁数の表示 | shell.d88、uni3.d88 | [programs/width.md](programs/width.md) |
 | RESCTL | リソース管理（標準シェル i／n／z 相当：RAMDISK裏付け・常駐イメージ・EMM名前層） | shell.d88、uni3.d88 | [programs/resctl.md](programs/resctl.md) |
-| MON | 単独機械語モニタ（D／E／M／U／G／Q、標準シェル E／M の分離先） | fd.d88 | [programs/mon.md](programs/mon.md) |
+| MON | 単独機械語モニタ（D／E／M／U／G／Q、標準シェル E／M の分離先） | cc2.d88 | [programs/mon.md](programs/mon.md) |
 | RGCS | PCG／外字エディタ（GAIJI8 作成・編集、生ダンプ入出力） | uni3.d88、mdv.d88 | [programs/rgcs.md](programs/rgcs.md) |
 | RGEDIT | RGCS エディタ群（マップ／シナリオ／ミュージック／マップチップ／効果音、VSDATA 編集、原作第25話） | fd.d88 | [programs/rgedit.md](programs/rgedit.md) |
 | CAPSUM／CAPDET | 能力サマリ／詳細表ドライバ（3値問い合わせ） | shell.d88、uni.d88 | [programs/capability.md](programs/capability.md) |
@@ -559,7 +559,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | HOOKSV／HOOKTST | フック管理者（JP リソース汎用化 v2）と実証 | uni3.d88 | [programs/hooksv.md](programs/hooksv.md) |
 | JCON／JCONTST | 日本語コンソールドライバ（全角2セル表示＋SKK変換）と実証 | uni3.d88 | [programs/jcon.md](programs/jcon.md) |
 | HDDRV／HDDTST | SASI HDD ブロックドライバ（256バイトブロック、容量512MBまで）と実証 | uni3.d88 | [programs/hddrv.md](programs/hddrv.md) |
-| MMLDRV／MMLTST | MML音楽ドライバ（PSG 3チャンネル、CTC割込み／ポーリング駆動）と実証 | uni3.d88 | [programs/mmldrv.md](programs/mmldrv.md) |
+| MMLDRV／MMLTST | MML音楽ドライバ（PSG 3チャンネル、CTC割込み／ポーリング駆動）と実証 | fd.d88、uni3.d88（MMLTST は fd.d88） | [programs/mmldrv.md](programs/mmldrv.md) |
 | MATCH3 | Match 3 tiles Unlimited（マッチスリー、PCG／MML最初の消費者） | uni3.d88 | [programs/match3.md](programs/match3.md) |
 | GGTST | GGDRV ゲーム専用グラフィックライブラリ（PCGダブルバッファ）の実証 | fd.d88 | [programs/ggdrv.md](programs/ggdrv.md) |
 | SEDRV／SETST | 効果音ドライバ（MMLとは別系統、後勝ち上書き、BGM共存仲裁）と実証 | fd.d88 | [programs/sedrv.md](programs/sedrv.md) |
@@ -793,7 +793,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 - 原作第21話の縦シューティングの再現で、MATCH3 に続く2本目の展示ゲームです。描画20fps（3フレームで1描画）、自機は2ドット単位移動＋専用描画、敵座標は固定小数点（整数11ビット＋小数5ビット、GRAMアドレス形式合わせ）、効果音は3フレーム毎にパターンを進める簡易PSGドライバ形（SEDRV ティックをロジック1回に1回、後勝ち上書き）です。面構成は第20話の320×200・左240×200ゲーム＋右80×200スコアで、GGDRV のダブルバッファ＋差分描画を使います。
 - PCG字形は `PCG_DEF` で定義を試み、素のX1（定義済み失敗）では内蔵グリフ＋色の代替表示に落ちます。SEDRV常駐時のみ効果音（発射／撃墜／被弾／レベルアップ）、無ければ無音です。敵3種・敵弾・残機3・スコア・レベル制は再現側の味付けです。
 - ツールデータ `VSDATA`（第25話、RGEDIT で編集、仕様§2.20）が FD0／RD0 にあれば読み込み、マップ背景スクロール・シナリオ出現（終了後は乱数出現へ復帰）・チップPCG定義試行・効果音パラメータ再生・MMLDRV常駐時のBGMループに使います。無ければ従来動作です。画面右に `DATA:`／`MML:` 状態を表示します。
-- `r vshoot` → `g 4000` で起動（SPACE開始、矢印／HJKL移動、SPACE発射、M消音、Q終了）、`g 4000 TEST` で自己検証（`VSHOOT TEST PASS`、証拠0xE680「VST1」）、`g 4000 AUTO` でスクリプト再生デモです。fd.d88に収録（UNI系に空きが無く、SEDRVと同じ盤で1枚完結するため）。
+- `r vshoot` → `g 4000` で起動（SPACE開始、矢印／HJKL移動、SPACE発射、M消音、Q終了）、`g 4000 TEST` で自己検証（`VSHOOT TEST PASS`、証拠0xE680「VST1」）、`g 4000 AUTO` でスクリプト再生デモです。fd.d88に収録（SEDRV／MMLDRV／VSDATA と同じ盤で、効果音も BGM も1枚完結）。
 - 詳細：[programs/vshoot.md](programs/vshoot.md)
 
 ### CALC：表計算

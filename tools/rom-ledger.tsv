@@ -1,12 +1,12 @@
 path	sha256	provenance	license	source
 images/calc.d88	e5157caca08e8e14a1860649d49b9cecdc11a8edfcfa4e582a4715806193820e	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 images/cc.d88	581f18e1f43f1760298d4447124b5eab4fec1987b3090ef4da2f26dd25e5700c	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（CPP／CC 専用盤）	MIT	自家生成
-images/cc2.d88	403dc2f9e332a56fe8c92ff69ccd88abd325f23c4ce3b049a9a034c359061e41	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（CC 相方盤。malloc・数学関数・scheme のアーカイブとサンプル）	MIT	自家生成
+images/cc2.d88	8002bc7fb5a2b959c6cb296b066f51c2c2e19e2034980b35df01f2699c5a960a	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（CC 相方盤。malloc・数学関数・scheme のアーカイブとサンプル）	MIT	自家生成
 images/cc3.d88	e6ff2896639c607544e75b09eff25dff7872ecd2d67db5bb6a0c826bbe583791	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（CC 第3盤。clib 第2半分アーカイブ CLIB3.A/CLIB4.A と新規ヘッダ、自己検査サンプル）	MIT	自家生成
 images/disasm.d88	d07d580f94e044da52533f62238afa813509006dd0ddcbf07e04d6aaffd45961	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 images/edas.d88	08cda48d52ff7afa5d71bf97cd35fab36d4d5d7afef8d8ebd9f670b11aed0b73	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 images/ep56.d88	59f65eb469741a48c161fc4b85f78331e9b8d219bfc36a9b70443dbcc1ccc728	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
-images/fd.d88	88cd0dfce90ae201c181f5e13afdef1becff3e8a8781126a37c6ad9ec90aaa82	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
+images/fd.d88	fa91fe21d1ac07f84b586051798cb62b2bb1a51ee7e87e8a0e2f66cbf978f47c	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 images/font.d88	d720dc31b6efbb1fc801fa1e24b6ecdaa427d381b514921bc16a5e36a891a96d	本リポジトリのソースから生成したディスクイメージ。漢字グリフとして美咲フォントの BDF から tools/mkfont で変換したデータ（ファイル MISAKI8）を含む	MIT（グリフ部分は美咲フォントのライセンス条件に従います。misaki.txt を参照）	美咲フォント BDF（littlelimit.net、門真なむ氏）
 images/mdv.d88	3adb335f497dec3f927d28df4a9fd72a48545d451b274bb93d691a22101b9828	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット。KJDICT として dict/kjdict-s.bin（GPL-2.0-or-later の別ライセンスデータ）を含みます	MIT（KJDICT 部分は GPL-2.0-or-later）	自家生成（辞書は skk-dev/dict 由来）
 images/mced.d88	6130e5da4855aec55964c7bbbfe7ea1a21d97be1b244863373c8f4a02fa2859d	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
