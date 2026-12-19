@@ -311,6 +311,10 @@ jc_q_off:
 ; idempotent, not a nested acquire).
 gram_acquire:
         call    gram_cells
+        rst     008h
+        db      063h                    ; SYS_GRAM_EVICT:
+                                        ; dd-mmap store
+                                        ; evacuates (B3)
         ld      a, (GRAMST)
         or      a
         jr      z, ga_take

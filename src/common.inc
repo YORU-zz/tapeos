@@ -277,7 +277,7 @@ SYS_ENV         equ     05fh            ; PATH/LIBPATH/cwd (3.7.4)
 ; dimensions, palette; the graphic layer (0x70-0x7F) owns
 ; drawing primitives into the graphics plane. Numbers not
 ; listed here are reserved for their layer (palette/mode
-; control in 0x63-0x6F, line/blit/glyph in 0x72-0x7F, the
+; control in 0x64-0x6F, line/blit/glyph in 0x72-0x7F, the
 ; graphic-driver roadmap 42 / font roadmap 136 territory)
 ; and answer SYSCAP 2 until implemented. SYSVER is 2 from
 ; this wave; a v1 kernel answers SYSCAP 2 for all of these.
@@ -308,6 +308,24 @@ SYS_DISP_INFO   equ     061h            ; -> B = text cols,
                                         ; A = flags (bit0 gram,
                                         ; bit1 palette ports),
                                         ; carry clear, HL kept
+SYS_GRAM_EVICT  equ     063h            ; evacuate the dd-mmap
+                                        ; GR0: store so the
+                                        ; graphics plane can be
+                                        ; acquired for display
+                                        ; (inventory B3, spec
+                                        ; 3.7.8/13.4): no-op
+                                        ; success unless GRAMST
+                                        ; owner is 'D'; then the
+                                        ; store files move to
+                                        ; EM0:/MM0: and the
+                                        ; plane is released.
+                                        ; -> A = 0, carry clear;
+                                        ; refused (pin/resident/
+                                        ; zombie/ref, RD on
+                                        ; GRAM, no destination,
+                                        ; overlay absent):
+                                        ; carry set, A = 'D'.
+                                        ; BC/DE/HL/IX preserved
 SYS_GRF_CLEAR   equ     070h            ; clear graphics plane;
                                         ; carry = no plane.
                                         ; BC/DE/HL destroyed

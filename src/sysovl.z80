@@ -15,6 +15,10 @@
 ;            about 500 bytes, used once per program)
 ;   entry 1  SYS_DISP_MODE 40/80-column switch
 ;            (roadmap 232; used once per program)
+;   entry 2  SYS_GRAM_EVICT dd-mmap GR0: store
+;            evacuation (inventory B3; the nucleus
+;            stub calls here only while GRAMST owner
+;            is 'D', so the common path is disk-free)
 ; Entry (seat + 8): C = entry index, other registers
 ; as the service contract; the trampoline preserves
 ; A/BC/DE/HL/IX across the load. If .SYSOVL is absent
@@ -40,7 +44,9 @@ sysovl_entry:
         inc     c                       ; test C without
         dec     c                       ; touching A (the
         jr      z, pcg_def              ; service argument)
-        jp      disp_mode
+        dec     c
+        jp      z, disp_mode
+        jp      gram_evict
 
 ; pcg_def: SYS_PCG_DEF. A = code, HL = 8 pattern bytes.
 ; X1 (2026-12-19, user immediate order): two definition
@@ -412,6 +418,774 @@ dm_tab40:
 dm_tab80:
         db      06fh, 050h, 059h, 038h, 00ch
 dm_bad:
+        scf
+        ret
+
+
+; gram_evict: .SYSOVL entry 2, SYS_GRAM_EVICT body
+; (inventory B3, spec 3.7.8/13.4). Entered only while
+; GRAMST owner is 'D' (the nucleus stub checks), i.e.
+; the dd-mmap GR0: store holds the graphics plane in
+; store mode (decision 13: the store is the default in
+; every configuration, display use evacuates). This
+; body is the automatic form of DDMAP grmode display:
+; every store file moves to EM0: (preferred) or MM0:
+; with its entry fields (flags/kind/ref/gen/load)
+; carried over, the GR present bit and the GRAMST
+; ownership clear, and the display consumer that
+; called SYS_GRAM_EVICT then arbitrates the free
+; plane. Refusal mirrors grmode: a pinned / resident /
+; zombie / referenced file, or RD riding on GRAM
+; (RD_BACK = 2, the RD128 + store64 split - the plane
+; is the RAMDISK home), refuses before anything moves
+; (pre-scan phase). A destination failure mid-move
+; (name collision on both, no room, directory full,
+; I/O) also refuses, but files already moved stay
+; moved - a divergence from the explicit grmode form,
+; whose unflushed meta cache makes it atomic; here
+; the meta is streamed (no cache seat is safe to
+; borrow: 0D000h is EPOOL/FS2MOD, 0C200h the CFIO
+; buffers, 09000h the resident pool), so each file
+; commits as it lands and a partial evacuation is a
+; defined state (DDMAP dir shows where files went;
+; grmode display finishes the job). Seat-driven
+; divergences from grmode, all documented in spec
+; 3.7.8: destination allocation is first-fit low
+; (grmode's dd_alloc is best-fit with an MM compaction
+; retry); an unreadable EM meta degrades to MM0:-only
+; (as dd_load_meta drops the present bit); a copy or
+; entry-write failure leaks the destination blocks
+; (no rollback); and success invalidates the GR meta
+; signature instead of freeing every entry/block, so
+; the next grmode store formats a fresh store (the
+; evacuated files live on EM0:/MM0: either way; a
+; partial refusal keeps the meta valid and frees each
+; moved entry, its blocks staying marked). GR not
+; present in the MM super (stale 'D') just releases
+; the owner, as grmode does. Scratch: SUBBUF+16..
+; (state) and IDXBUF (256-byte stage / EM bitmap;
+; not DIRBUF, whose first 16 bytes EPOOL borrows as
+; header staging and would corrupt a write source
+; there); neither is trusted across a service call
+; by its owners (the FS layer reloads both). The screen-mode port bank bit is set from
+; rd_gbank for the plane accesses and restored on
+; every exit (the dd_gram_io pattern).
+; -> A = 0 carry clear (plane free), or A = 'D'
+; carry set (store keeps the plane). DE/HL/IX
+; preserved; BC is restored by the trampoline.
+GRAMST          equ     0e6f0h
+META_BASE       equ     01a00h          ; MM0: meta (v3)
+RD_BACK         equ     0e91dh          ; 2 = RD on GRAM
+EV              equ     SUBBUF + 16
+ev_desc         equ     EV              ; EPOOL descriptor
+ev_ext          equ     EV + 16         ; EM extent table
+ev_entry        equ     EV + 48         ; GR entry copy
+ev_scan         equ     EV + 68         ; dst entry copy
+ev_slot         equ     EV + 88
+ev_dst          equ     EV + 89         ; 0 = MM, 1 = EM
+ev_emok         equ     EV + 90
+ev_free         equ     EV + 91         ; free dst slot
+ev_nblk         equ     EV + 92
+ev_src          equ     EV + 94
+ev_dstblk       equ     EV + 96
+ev_metaoff      equ     EV + 98        ; GR meta block
+ev_emtot        equ     EV + 99
+ev_mode         equ     EV + 101       ; saved 1fd0h
+ev_fn           equ     EV + 102       ; EPOOL svc addr
+ev_bm           equ     EV + 104       ; bitmap pointer
+ev_phase        equ     EV + 106       ; 0 scan / 1 move
+gram_evict:
+        push    de
+        push    hl
+        push    ix
+        ld      a, 0ffh
+        ld      (ev_mode), a
+        ld      a, (GRAMST)
+        cp      'D'
+        jp      nz, ev_ok               ; raced free: done
+        ld      a, (RD_BACK)
+        cp      2
+        jp      z, ev_refuse            ; RD home: refuse
+        ld      hl, META_BASE
+        ld      de, ev_tag_mm
+        ld      a, 3
+        call    ev_meta_chk
+        jp      c, ev_refuse
+        ld      a, (META_BASE + 5)
+        and     2                       ; GR present?
+        jp      z, ev_release           ; stale 'D': free it
+        ld      a, (META_BASE + 28)
+        ld      (ev_metaoff), a
+        ld      bc, 01fd0h
+        in      a, (c)
+        ld      (ev_mode), a
+        cp      0ffh
+        jr      z, ev_grmeta            ; stock: no bank bit
+        and     0efh
+        ld      b, a
+        ld      a, (rd_gbank)
+        or      b
+        ld      bc, 01fd0h
+        out     (c), a
+ev_grmeta:
+        ld      a, (ev_metaoff)
+        ld      h, a
+        ld      l, 0
+        ld      de, ev_scan
+        ld      b, 28
+        call    ev_gr_read
+        ld      hl, ev_scan
+        ld      de, ev_tag_gr
+        ld      a, 2
+        call    ev_meta_chk
+        jp      c, ev_refuse
+        xor     a
+        ld      (ev_emok), a
+        ld      a, (META_BASE + 5)
+        and     1                       ; EM present?
+        jr      z, ev_loop0
+        ld      hl, (0d000h)            ; EPOOL resident?
+        ld      a, l                    ; (the nucleus stub
+        cp      1                       ; ensured it; never
+        jr      nz, ev_loop0            ; reload from this
+        ld      a, h                    ; seat - the FS load
+        cp      13                      ; would evict us)
+        jr      nz, ev_loop0
+        ld      hl, (META_BASE + 8)     ; extent 0 head/id
+        ld      (ev_ext), hl
+        ld      hl, (META_BASE + 10)
+        ld      (ev_ext + 2), hl
+        ld      a, 8
+        ld      hl, 0                   ; EM super + ext tab
+        ld      de, IDXBUF
+        ld      bc, 96
+        call    ev_em_meta
+        jr      c, ev_loop0             ; EM unreadable
+        ld      hl, IDXBUF
+        ld      de, ev_tag_em
+        ld      a, 2
+        call    ev_meta_chk
+        jr      c, ev_loop0
+        ld      hl, (IDXBUF + 16)       ; EM total blocks
+        ld      a, h
+        or      l
+        jr      z, ev_loop0
+        ld      a, h
+        cp      8
+        jr      c, ev_em_set
+        ld      hl, 2048                ; bitmap cap
+ev_em_set:
+        ld      (ev_emtot), hl
+        ld      hl, IDXBUF + 64
+        ld      de, ev_ext
+        ld      bc, 32
+        ldir
+        ld      a, 1
+        ld      (ev_emok), a
+ev_loop0:
+        xor     a
+        ld      (ev_phase), a           ; phase 0: pre-scan
+ev_loop_outer:
+        xor     a
+        ld      (ev_slot), a
+ev_loop:
+        call    ev_gr_entry_off
+        ld      de, ev_entry
+        ld      b, 20
+        call    ev_gr_read
+        ld      a, (ev_entry)
+        or      a
+        jr      z, ev_next
+        ld      a, (ev_entry + 14)
+        and     16                      ; reservation
+        jr      nz, ev_next
+        ld      a, (ev_phase)
+        or      a
+        jr      nz, ev_do_move
+        ld      a, (ev_entry + 14)
+        and     1 + 2 + 8               ; pin/SYS/zombie
+        jr      nz, ev_refuse
+        ld      a, (ev_entry + 16)      ; refcount
+        or      a
+        jr      nz, ev_refuse
+        jr      ev_next
+ev_do_move:
+        call    ev_move_one
+        jr      c, ev_refuse
+ev_next:
+        ld      a, (ev_slot)
+        inc     a
+        ld      (ev_slot), a
+        cp      16
+        jr      nz, ev_loop
+        ld      a, (ev_phase)
+        or      a
+        jr      nz, ev_finish
+        inc     a
+        ld      (ev_phase), a           ; phase 1: move
+        jr      ev_loop_outer
+ev_finish:
+        ld      a, (META_BASE + 5)
+        and     0fdh                    ; GR not present
+        ld      (META_BASE + 5), a
+        ld      a, (ev_metaoff)         ; invalidate GR
+        ld      h, a                    ; meta signature:
+        ld      l, 0                    ; next grmode store
+        xor     a                       ; formats fresh
+        call    ev_gr_wr
+ev_release:
+        xor     a
+        ld      (GRAMST), a
+        ld      (GRAMST + 1), a
+        ld      (GRAMST + 2), a
+ev_ok:
+        xor     a
+        jr      ev_exit
+ev_refuse:
+        ld      a, 'D'
+        scf
+ev_exit:
+        push    af
+        ld      a, (ev_mode)
+        cp      0ffh
+        jr      z, ev_exit2
+        ld      bc, 01fd0h
+        out     (c), a
+ev_exit2:
+        pop     af
+        pop     ix
+        pop     hl
+        pop     de
+        ret
+ev_tag_mm:      db      "MM"
+ev_tag_em:      db      "EM"
+ev_tag_gr:      db      "GR"
+; ev_meta_chk: hl = meta super, de = 2-byte tag,
+; a = version. Checks "DD"+tag and +4 version.
+; Carry set on mismatch.
+ev_meta_chk:
+        push    af
+        ld      a, (hl)
+        cp      'D'
+        jr      nz, ev_mc_bad
+        inc     hl
+        ld      a, (hl)
+        cp      'D'
+        jr      nz, ev_mc_bad
+        inc     hl
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, ev_mc_bad
+        inc     hl
+        inc     de
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, ev_mc_bad
+        inc     hl
+        pop     af
+        cp      (hl)
+        jr      nz, ev_mc_bad2
+        or      a
+        ret
+ev_mc_bad:
+        pop     af
+ev_mc_bad2:
+        scf
+        ret
+
+; ev_move_one: move ev_entry's file to EM0: or MM0:
+; (the grmode destination order: EM first, MM on
+; collision / full / no room), then free the GR
+; entry. Carry set = refused (earlier files stay
+; moved; a copy/entry failure leaks the destination
+; blocks).
+ev_move_one:
+        ld      hl, (ev_entry + 12)     ; size
+        ld      de, 255
+        add     hl, de
+        ld      a, h
+        cp      193                     ; plane is 192 blk
+        jr      nc, ev_mv_fail
+        ld      (ev_nblk), a
+        ld      hl, (ev_entry + 10)     ; start block
+        ld      (ev_src), hl
+        ld      a, (ev_emok)
+        or      a
+        jr      z, ev_mv_mm
+        ld      a, 1
+        call    ev_try_dst
+        jr      nc, ev_copy
+ev_mv_mm:
+        xor     a
+        call    ev_try_dst
+        ret     c                       ; no destination
+ev_copy:
+        call    ev_copy_blocks
+        jr      c, ev_mv_fail
+        ld      hl, (ev_dstblk)
+        ld      (ev_entry + 10), hl     ; new start
+        ld      a, (ev_dst)
+        or      a
+        jr      z, ev_mk_mm
+        ld      a, (ev_free)
+        ld      de, 352                 ; EM dir offset
+        call    ev_slot_off
+        ld      de, ev_entry
+        ld      bc, 20
+        ld      a, 9
+        call    ev_em_meta
+        jr      c, ev_mv_fail
+        jr      ev_gr_free
+ev_mk_mm:
+        ld      a, (ev_free)
+        ld      de, META_BASE + 96      ; MM dir
+        call    ev_slot_off
+        ex      de, hl
+        ld      hl, ev_entry
+        ld      bc, 20
+        ldir
+ev_gr_free:
+        call    ev_gr_entry_off
+        xor     a
+        call    ev_gr_wr                ; entry freed
+        or      a
+        ret
+ev_mv_fail:
+        scf
+        ret
+
+; ev_try_dst: a = destination (0 MM / 1 EM). Scans
+; the directory for ev_entry's name, allocates
+; ev_nblk blocks (first-fit low) and commits the
+; bitmap (EM rewrite; MM is in place). Carry set =
+; collision / dir full / no room / I/O: try the
+; other destination, or refuse. ev_free and
+; ev_dstblk hold the result.
+ev_try_dst:
+        ld      (ev_dst), a
+        ld      b, 20                   ; MM dir entries
+        or      a
+        jr      z, ev_td_scan
+        ld      b, 31                   ; EM dir entries
+ev_td_scan:
+        call    ev_scan_dst
+        ret     c
+        ld      a, (ev_free)
+        cp      0ffh
+        jr      z, ev_td_fail
+        ld      a, (ev_dst)
+        or      a
+        jr      z, ev_td_mm
+        ld      a, 8
+        call    ev_em_bm                ; EM bitmap read
+        ret     c
+        ld      hl, IDXBUF
+        ld      (ev_bm), hl
+        ld      hl, (ev_emtot)
+        jr      ev_td_alloc
+ev_td_mm:
+        ld      hl, META_BASE + 64      ; MM bitmap
+        ld      (ev_bm), hl
+        ld      hl, 256
+ev_td_alloc:
+        call    ev_alloc                ; hl = total blocks
+        ret     c
+        ld      a, (ev_dst)
+        or      a
+        ret     z                       ; MM: in place
+        ld      a, 9
+        jp      ev_em_bm                ; commit bitmap
+ev_td_fail:
+        scf
+        ret
+
+; ev_scan_dst: b = entry count; ev_dst directory
+; scan for ev_entry's name. Carry set = a live entry
+; already holds the name (zombies are invisible, the
+; dd_find rule) or the EM directory could not be
+; read. ev_free takes the first free slot, or 0ffh
+; when the directory is full.
+ev_scan_dst:
+        ld      a, 0ffh
+        ld      (ev_free), a
+        ld      c, 0                    ; scan slot
+ev_sc_lp:
+        ld      a, c
+        cp      b
+        jr      nc, ev_sc_done
+        push    bc
+        ld      a, (ev_dst)
+        or      a
+        jr      z, ev_sc_mm
+        ld      a, c
+        ld      de, 352
+        call    ev_slot_off
+        ld      de, ev_scan
+        ld      bc, 20
+        ld      a, 8
+        call    ev_em_meta
+        jr      c, ev_sc_err
+        ld      hl, ev_scan
+        jr      ev_sc_chk
+ev_sc_mm:
+        ld      a, c
+        ld      de, META_BASE + 96
+        call    ev_slot_off             ; hl = entry
+ev_sc_chk:
+        push    hl
+        pop     ix                      ; ix = entry
+        ld      a, (ix)
+        or      a
+        jr      nz, ev_sc_live
+        ld      a, (ev_free)
+        cp      0ffh
+        jr      nz, ev_sc_next
+        pop     bc
+        push    bc
+        ld      a, c
+        ld      (ev_free), a
+        jr      ev_sc_next
+ev_sc_live:
+        ld      a, (ix + 14)
+        and     8                       ; zombie: invisible
+        jr      nz, ev_sc_next
+        ld      de, ev_entry
+        ld      b, 10
+ev_sc_cmp:
+        ld      a, (de)
+        cp      (ix)
+        jr      nz, ev_sc_next
+        inc     ix
+        inc     de
+        djnz    ev_sc_cmp
+        pop     bc
+        scf                             ; name collision
+        ret
+ev_sc_next:
+        pop     bc
+        inc     c
+        jr      ev_sc_lp
+ev_sc_done:
+        or      a
+        ret
+ev_sc_err:
+        pop     bc
+        scf
+        ret
+
+; ev_alloc: hl = total blocks. First-fit low run of
+; ev_nblk free blocks in the bitmap at ev_bm; marks
+; the run, ev_dstblk = start. Carry set = no run.
+; An empty file takes block 0 with no marks.
+ev_alloc:
+        ld      (ev_fn), hl             ; total (scratch)
+        ld      a, (ev_nblk)
+        or      a
+        jr      nz, ev_al_go
+        ld      hl, 0
+        ld      (ev_dstblk), hl
+        ret                             ; carry clear
+ev_al_go:
+        ld      hl, 0                   ; blk
+        ld      de, 0                   ; run start
+        ld      b, 0                    ; run length
+ev_al_lp:
+        push    hl
+        push    de
+        push    bc
+        ld      de, (ev_fn)
+        or      a
+        sbc     hl, de
+        pop     bc
+        pop     de
+        pop     hl
+        jr      nc, ev_al_fail
+        push    hl
+        push    de
+        push    bc
+        call    ev_bit_test
+        pop     bc
+        pop     de
+        pop     hl
+        jr      c, ev_al_used
+        ld      a, b
+        or      a
+        jr      nz, ev_al_inc
+        ld      d, h
+        ld      e, l                    ; run starts
+ev_al_inc:
+        inc     b
+        ld      a, (ev_nblk)
+        cp      b
+        jr      z, ev_al_found
+        jr      ev_al_next
+ev_al_used:
+        ld      b, 0
+ev_al_next:
+        inc     hl
+        jr      ev_al_lp
+ev_al_found:
+        ld      (ev_dstblk), de
+        ex      de, hl                  ; hl = start
+        ld      a, (ev_nblk)
+        ld      b, a
+ev_al_mark:
+        push    hl
+        push    bc
+        call    ev_bit_set
+        pop     bc
+        pop     hl
+        inc     hl
+        djnz    ev_al_mark
+        or      a
+        ret
+ev_al_fail:
+        scf
+        ret
+
+; Bitmap bit helpers on ev_bm. hl = block.
+ev_bit_mask:                            ; -> hl byte, a mask
+        ld      a, l
+        and     7
+        inc     a
+        ld      b, a
+        ld      a, 1
+ev_bm_lp:
+        dec     b
+        jr      z, ev_bm_go
+        add     a, a
+        jr      ev_bm_lp
+ev_bm_go:
+        push    af
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        ld      de, (ev_bm)
+        add     hl, de
+        pop     af
+        ret
+ev_bit_test:                            ; carry = used
+        call    ev_bit_mask
+        and     (hl)
+        ret     z                       ; carry clear
+        scf
+        ret
+ev_bit_set:
+        call    ev_bit_mask
+        or      (hl)
+        ld      (hl), a
+        ret
+
+; ev_copy_blocks: ev_nblk blocks GR ev_src -> dst
+; ev_dstblk, staged through IDXBUF. Carry set on an
+; EM write failure.
+ev_copy_blocks:
+        ld      a, (ev_src)
+        ld      b, a                    ; src blk
+        ld      a, (ev_nblk)
+        ld      c, a                    ; blocks left
+        ld      hl, (ev_dstblk)         ; dst blk
+ev_cp_lp:
+        ld      a, c
+        or      a
+        ret     z                       ; carry clear
+        dec     c
+        push    bc
+        push    hl
+        ld      h, b
+        ld      l, 0
+        ld      de, IDXBUF
+        ld      b, 0
+        call    ev_gr_read
+        pop     hl
+        pop     bc
+        ld      a, (ev_dst)
+        or      a
+        jr      z, ev_cp_mm
+        push    bc
+        push    hl
+        ld      de, IDXBUF
+        ld      bc, 256
+        ld      a, 9
+        call    ev_em_blk
+        pop     hl
+        pop     bc
+        ret     c
+        jr      ev_cp_next
+ev_cp_mm:
+        push    bc
+        push    hl
+        ld      a, l
+        ld      d, a
+        ld      e, 0
+        ld      hl, IDXBUF
+        ld      bc, 256
+        ldir
+        pop     hl
+        pop     bc
+ev_cp_next:
+        inc     hl
+        inc     b
+        jr      ev_cp_lp
+
+; GR plane byte access (the dd_gram_io port form:
+; block b at port ((b & 0f8h) >> 3 + 8) << 3 |
+; (b & 7) in the high byte, offset in the low).
+; hl = linear offset, preserved; bc destroyed.
+ev_gr_port:
+        ld      a, h
+        and     0f8h
+        rrca
+        rrca
+        rrca
+        add     a, 8
+        rlca
+        rlca
+        rlca
+        ld      b, a
+        ld      a, h
+        and     7
+        or      b
+        ld      b, a
+        ld      c, l
+        ret
+ev_gr_rd:
+        push    hl
+        call    ev_gr_port
+        in      a, (c)
+        pop     hl
+        ret
+ev_gr_wr:
+        push    hl
+        push    af
+        call    ev_gr_port
+        pop     af
+        out     (c), a
+        pop     hl
+        ret
+; ev_gr_read: hl = offset, de = buffer, b = length
+; (0 = 256).
+ev_gr_read:
+        push    bc
+        push    de
+        push    hl
+        call    ev_gr_rd
+        pop     hl
+        pop     de
+        pop     bc
+        ld      (de), a
+        inc     de
+        inc     hl
+        djnz    ev_gr_read
+        ret
+; ev_slot_off: a = slot, de = base -> hl = base +
+; slot * 20.
+ev_slot_off:
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        ld      b, h
+        ld      c, l
+        add     hl, hl
+        add     hl, hl
+        add     hl, bc
+        add     hl, de
+        ret
+; ev_gr_entry_off: ev_slot -> hl = GR dir entry
+; offset (dir at meta offset 88).
+ev_gr_entry_off:
+        ld      a, (ev_slot)
+        ld      de, 88
+        call    ev_slot_off
+        ld      a, (ev_metaoff)
+        add     a, h
+        ld      h, a
+        ret
+
+; EM0: access through the EPOOL services (8 read /
+; 9 write, the dd_blk_em descriptor form). ev_em_meta:
+; a = service, hl = meta byte offset (extent 0),
+; de = buffer, bc = length. ev_em_blk: a = service,
+; hl = block, de = buffer, bc = length. ev_em_bm:
+; a = service, the 256-byte bitmap at IDXBUF. Carry
+; set when EPADR fails or the transfer is short.
+ev_em_bm:
+        ld      hl, 96
+        ld      de, IDXBUF
+        ld      bc, 256
+        jr      ev_em_meta
+ev_em_meta:
+        push    af
+        ld      (ev_desc + 6), hl
+        ld      hl, (ev_ext)
+        ld      (ev_desc), hl
+        jr      ev_em_go
+ev_em_blk:
+        push    af
+        ld      a, l
+        ld      (ev_desc + 7), a        ; offset blk*256
+        xor     a
+        ld      (ev_desc + 6), a
+        ld      a, h                    ; extent = blk>>8
+        add     a, a
+        add     a, a
+        ld      l, a
+        ld      h, 0
+        push    de
+        ld      de, ev_ext
+        add     hl, de
+        pop     de
+        ld      a, (hl)
+        ld      (ev_desc), a
+        inc     hl
+        ld      a, (hl)
+        ld      (ev_desc + 1), a
+ev_em_go:
+        ld      (ev_desc + 4), de
+        ld      (ev_desc + 2), bc
+        xor     a
+        ld      hl, ev_desc + 8
+        ld      b, 8
+ev_em_z:
+        ld      (hl), a
+        inc     hl
+        djnz    ev_em_z
+        pop     af
+        push    af
+        call    C_EPADR                 ; hl = svc table
+        jr      c, ev_em_bad
+        pop     af
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        inc     hl
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        ld      (ev_fn), hl
+        ld      hl, ev_em_chk
+        push    hl
+        ld      hl, ev_desc
+        push    hl
+        ld      hl, (ev_fn)
+        ex      (sp), hl
+        ret                             ; call service
+ev_em_chk:                              ; hl = transferred
+        ld      de, (ev_desc + 2)
+        or      a
+        sbc     hl, de
+        ret     z
+        scf
+        ret
+ev_em_bad:
+        pop     af
         scf
         ret
 

@@ -395,15 +395,16 @@ i_argadr:
 ;     so a hooked/replaced seat is honoured.
 ;   0x40-0x5F: shell services 0-31, taken straight from
 ;     svc_addr_list - no SHLSVC registration needed.
-;   0x60/0x61, 0x70/0x71, 0x80-0x82, 0x90/0x91: the
+;   0x60-0x63, 0x70/0x71, 0x80-0x82, 0x90/0x91: the
 ;     display / graphic / PSG / PCG layers (roadmaps
 ;     248/250, spec 13/14), via sys_tab below.
 ;   0xF0 SYSCAP: A = number -> A = 1 present / 2 not
 ;     defined in this version, carry clear (0 = defined
 ;     but its backing absent occurs only on the MZ-80K
 ;     ROM form). BC/DE/HL preserved; Z reflects A == 0.
-;   0xF1 SYSVER: -> A = 10, carry clear. BC/DE/HL kept.
-;   (10: RD1 second RAMDISK unit + EMM cap lift, spec 2.4)
+;   0xF1 SYSVER: -> A = 11, carry clear. BC/DE/HL kept.
+;   (10: RD1 second RAMDISK unit + EMM cap lift, spec 2.4;
+;    11: SYS_GRAM_EVICT 0x63, inventory B3)
 ;   else: unimplemented - carry set, A and BC/DE/HL kept,
 ;     other flags kept (the i_stub convention, plus A).
 ; The MZ-80K body excludes this: its ROM owns 0008h and
@@ -469,7 +470,7 @@ sys_cap_entry:
 ; carry clear; carry set = not in table. Destroys b, hl.
 sys_tab_scan:
         ld      hl, sys_tab
-        ld      b, 12
+        ld      b, 13
 sys_tab_lp:
         cp      (hl)
         ret     z
@@ -488,7 +489,7 @@ sys_cap_yes:
         or      a
         ret
 sys_ver_entry:
-        ld      a, 10                   ; SYSVER: version 10
+        ld      a, 11                   ; SYSVER: version 11
         or      a                       ; carry clear
         ret
 sys_tab:
@@ -498,6 +499,8 @@ sys_tab:
         dw      disp_info
         db      SYS_DISP_MODE
         dw      disp_mode
+        db      SYS_GRAM_EVICT
+        dw      gram_evict
         db      SYS_GRF_CLEAR
         dw      grf_clear
         db      SYS_GRF_POINT
@@ -674,11 +677,52 @@ disp_mode:
         cp      80
         jr      nz, dg_bad              ; scf / ret, A kept
 dm_go:
-        push    bc                      ; caller BC (contract)
+        push    bc                      ; caller BC
         ld      c, 1                    ; .SYSOVL entry 1
-        jp      sysovl_tramp
+        jr      ge_jp
         ELSE
         scf                             ; no width mode here
+        ret
+        ENDIF
+
+; gram_evict: SYS_GRAM_EVICT (inventory B3, spec
+; 3.7.8/13.4). Display consumers call this just before
+; GRAMST arbitration: when the dd-mmap store owns the
+; plane ('D', the store-mode default of decision 13)
+; the store files evacuate to EM0:/MM0: and the plane
+; is released, so the consumer takes it; any other
+; owner (or none) is a no-op success and arbitration
+; proceeds as before. The body is entry 2 of the
+; .SYSOVL overlay (src/sysovl.z80); the nucleus keeps
+; only this owner check, so the common path never
+; touches the disk. Refusal (pin/resident/zombie/ref
+; file, RD riding on GRAM, no destination room/name,
+; overlay absent): carry set, A = 'D', the store keeps
+; the plane and the consumer degrades. Machines with
+; no GRAM store answer success (nothing to evacuate).
+; BC/DE/HL/IX preserved. EPOOL is ensured resident
+; here, before the overlay load: the evacuation body
+; runs from the 0EFA0 seat and its EM0: accesses must
+; never trigger an EPADR reload, whose FS load would
+; evict that seat (FSMVEN) under the running body.
+; EPADR failure is ignored - the body then degrades
+; to MM0:-only (it seat-checks EPOOL before use).
+gram_evict:
+        IF      DEFINED TARGET_X1
+        ld      a, (0e6f0h)             ; GRAMST owner
+        cp      'D'
+        jr      z, ge_go
+        xor     a                       ; not the store: done
+        ret
+ge_go:
+        push    hl
+        call    C_EPADR                 ; EPOOL resident
+        pop     hl
+        push    bc                      ; caller BC
+        ld      c, 2                    ; .SYSOVL entry 2
+ge_jp:  jp      sysovl_tramp
+        ELSE
+        xor     a                       ; no GRAM store here
         ret
         ENDIF
 
@@ -1235,7 +1279,8 @@ pcg_def:
         ENDIF
 
 ; sysovl_tramp: demand-load .SYSOVL (display-layer
-; overlay: PCG_DEF + DISP_MODE bodies) into the
+; overlay: PCG_DEF + DISP_MODE + GRAM_EVICT bodies)
+; into the
 ; 0xEFA0 seat through fsm_ensure_seat (current
 ; drive, then FD; the DBGOVL pattern) and jump to
 ; its entry with C = entry index and the caller's
@@ -1254,7 +1299,8 @@ sysovl_tramp:
         push    ix
         push    bc                      ; entry index in C
         ld      hl, sysovl_name
-        ld      bc, sysovl_name         ; magic ".SYS"
+        ld      b, h
+        ld      c, l                    ; magic ".SYS"
         call    fsm_ensure_seat
         pop     bc                      ; entry index
         pop     ix

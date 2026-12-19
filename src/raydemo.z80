@@ -199,15 +199,16 @@ probe_disp:
         ld      de, 0                   ; display layer,
         xor     a                       ; assume 40x25 text
 pd_store:
-        ld      (disp_flags), a
-        ld      a, b
-        ld      (disp_cols), a
-        ld      a, c
-        ld      (disp_rows), a
-        ld      a, d
-        ld      (disp_gw), a
-        ld      a, e
-        ld      (disp_gh), a
+        ld      hl, disp_flags          ; flags/cols/rows/
+        ld      (hl), a                 ; gw/gh contiguous
+        inc     hl
+        ld      (hl), b
+        inc     hl
+        ld      (hl), c
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      (hl), e
         ret
 
 ; probe_gram: DISP_INFO, clear and show the graphics
@@ -218,6 +219,9 @@ probe_gram:
         ld      a, (disp_flags)
         and     001h
         jr      z, pg_fail
+        rst     008h
+        db      SYS_GRAM_EVICT          ; store evacuates
+        jr      c, pg_fail              ; refused: degrade
         rst     008h
         db      SYS_GRF_CLEAR
         jr      c, pg_fail

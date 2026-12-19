@@ -1548,6 +1548,10 @@ python3 tools/mkd88 build/bootstub.bin build/shell.d88 0x2000 0x2000 full tp=1c
 # (RAMDISK limit lift + RD1: front +2 records, RESCTL
 # +2 records overflowed the cap); the samples remain on
 # the UNI# set and tools.d88.
+# DIFF came off shell.d88 (2026-12-19, inventory B3:
+# .SYSOVL grew 541 -> 1620 bytes with the GRAM_EVICT
+# body and overflowed the disk; DIFF remains on
+# fd.d88, tools.d88 and the UNI# set).
 SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/shell.d88 --label=SHELL --force
 for d in BIN LIB ETC SAMPLE; do
     SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 mkdir build/shell.d88 /$d
@@ -1615,7 +1619,6 @@ build/tshell.bin /BIN/TISH 0x4000
 build/tlink.bin /BIN/TLINK 0x4000
 build/fsutil.bin /BIN/FSUTIL 0x4000
 build/date.bin /BIN/DATE 0x4000
-build/diff.bin /BIN/DIFF 0x4000
 build/scmcore.bin /LIB/.SCMCORE 0x9000
 build/scmcore2.bin /LIB/.SCMCORE2 0xc800
 build/cfio.bin /LIB/.CFIO 0x9000

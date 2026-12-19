@@ -83,6 +83,7 @@ GRAMST          equ     0e6f0h          ; +0 owner, +1 count,
                                         ; +2 flags, +3/+4 "GR"
 SYS_DISP_GRAM   equ     060h
 SYS_DISP_INFO   equ     061h
+SYS_GRAM_EVICT  equ     063h
 SYS_GRF_CLEAR   equ     070h
 
         org     09000h
@@ -169,6 +170,14 @@ gr_acquire:
         jr      z, gr_err2              ; token 0
         ld      b, a
         call    gr_cells
+        ld      a, b
+        cp      'R'                     ; RD composite
+        jr      z, gr_acq_chk           ; coexists (B3)
+        cp      'D'                     ; the store itself
+        jr      z, gr_acq_chk
+        rst     008h
+        db      SYS_GRAM_EVICT          ; store evacuates
+gr_acq_chk:
         ld      a, (GRAMST)
         or      a
         jr      z, gr_acq_new

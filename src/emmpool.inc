@@ -1459,8 +1459,10 @@ epx_seg:
 epx_pa:
         ld      d, 0
         ld      a, (EP_CUR)
-        call    ep_xptr
-        ld      a, (hl)
+        push    de                      ; page delta
+        call    ep_xptr                 ; (destroys de:
+        pop     de                      ; B3-found alias bug,
+        ld      a, (hl)                 ; offset >= 4096)
         inc     hl
         ld      h, (hl)
         ld      l, a                    ; extent head page

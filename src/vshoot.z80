@@ -112,6 +112,7 @@ C_CLRSCR        equ     IOCS_BASE + 3 * 6
 SYS_DISP_GRAM   equ     060h
 SYS_DISP_INFO   equ     061h
 SYS_DISP_MODE   equ     062h
+SYS_GRAM_EVICT  equ     063h
 SYS_GRF_CLEAR   equ     070h
 GRAMST          equ     0e6f0h          ; spec 13.4 cells
 GR_TOKEN        equ     'V'             ; VSHOOT owner
@@ -359,6 +360,8 @@ gram_setup:
         ld      (snap_valid), a
         ld      (prev_map_ok), a
         call    gr_cells
+        rst     008h
+        db      SYS_GRAM_EVICT          ; store evacuates
         ld      a, (GRAMST)
         or      a
         jr      z, gs_take

@@ -64,6 +64,7 @@ C_ARGADR        equ     IOCS_BASE + 3 * 32
 SYS_DISP_GRAM   equ     060h
 SYS_DISP_INFO   equ     061h
 SYS_DISP_MODE   equ     062h
+SYS_GRAM_EVICT  equ     063h
 SYS_GRF_CLEAR   equ     070h
 SYS_PCG_DEF     equ     090h
 SYS_PCG_INFO    equ     091h
@@ -1560,6 +1561,8 @@ gram_setup:
         ld      (gram_ok), a
         ld      (gram_owned), a
         call    gr_cells
+        rst     008h
+        db      SYS_GRAM_EVICT          ; store evacuates
         ld      a, (GRAMST)
         or      a
         jr      z, gs_take
