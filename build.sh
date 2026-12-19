@@ -232,6 +232,9 @@
 #   tpython.d88       bootable shell disk with TPYTHON
 #                     (Tiny Python) and the HELLO.PY
 #                     sample (cc3.d88 is full)
+#   tprolog.d88       bootable shell disk with TPROLOG
+#                     (Tiny Prolog) and the FAMILY.PRO
+#                     sample
 #   tpjs.d88          bootable shell disk with TPJS
 #                     (Tiny PocketJS) and the HELLO.JS
 #                     sample
@@ -2191,6 +2194,37 @@ python3 tools/putfiles build/tpython.d88 --fs1 \
     build/cfio.bin .CFIO 0x9000 \
     build/cc/TPYTHON TPYTHON 0x4000 \
     src/HELLO.PY HELLO.PY 0 \
+    build/dir.bin DIR 0x4000 \
+    build/echo.bin ECHO 0x4000 \
+    build/true.bin TRUE 0x4000 \
+    build/false.bin FALSE 0x4000
+# TPROLOG disk: shell + TPROLOG + FAMILY.PRO
+# sample.  Script reading uses the legacy FS
+# services, so no .CFIO is needed for TPROLOG
+# itself; overlays load from the launch drive
+# like TASH.  The shell set matches tpython.d88.
+python3 tools/mkd88 build/bootstub.bin build/tprolog.d88 0x2000 0x2000 full tp=1c
+python3 tools/putfiles build/tprolog.d88 --fs1 \
+    build/tapeos-x1.tosr .TOSBODY 0x2000 \
+    build/shell-front.bin .SHELL 0x4000 \
+    build/gtledit-x1.bin .GTLEDIT 0xe180 \
+    build/dbgovl.bin .DBGOVL 0xefa0 \
+    build/fsmven.bin .FSMVEN 0xefa0 \
+    build/fs2mod.bin .FS2MOD 0xd000 \
+    build/fs2utl.bin .FS2UTL 0xd000 \
+    build/epool.bin .EPOOL 0xd000 \
+    build/histmod.bin .HISTMOD 0x9000 \
+    build/cfio.bin .CFIO 0x9000 \
+    build/cc/TPROLOG TPROLOG 0x4000 \
+    build/cc/.TQ1.OVL .TQ1.OVL 0xc000 \
+    build/cc/.TQ2.OVL .TQ2.OVL 0xc000 \
+    build/cc/.TQ3.OVL .TQ3.OVL 0xc000 \
+    build/cc/.TQ4.OVL .TQ4.OVL 0xc000 \
+    build/cc/.TQ5.OVL .TQ5.OVL 0xc000 \
+    build/cc/.TQ6.OVL .TQ6.OVL 0xc000 \
+    build/cc/.TQ7.OVL .TQ7.OVL 0xc000 \
+    build/cc/.TQ8.OVL .TQ8.OVL 0xc000 \
+    src/FAMILY.PRO FAMILY.PRO 0 \
     build/dir.bin DIR 0x4000 \
     build/echo.bin ECHO 0x4000 \
     build/true.bin TRUE 0x4000 \

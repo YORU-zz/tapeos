@@ -314,7 +314,15 @@ def main():
                "tpython",
                "tpython2", "tpython3",
                "tpython4", "tpython5",
-               "tpython6", "tpjs", "tash", "tash2", "tash3",
+               "tpython6", "tprolog", "tprolog2",
+               "tprolog3", "tprolog4", "tprolog5",
+               "tprolog6", "tprolog7",
+               "tprolog8", "tprolog9",
+               "tprolog10", "tprolog11",
+               "tprolog12", "tprolog13",
+               "tprolog14", "tprolog15",
+               "tprolog16", "tprologovl",
+               "tpjs", "tash", "tash2", "tash3",
                "tash4", "tash5", "tash6",
                "tash7", "tash8", "tash9",
                "tash10", "tash11", "tash12",
@@ -1178,6 +1186,185 @@ def main():
            len(ta_groups), max(ta_group_sizes),
            4608))
 
+
+
+    # TPROLOG (Tiny Prolog): resident (ccrt +
+    # globals/core + main + solver helpers +
+    # overlay init + manager + stubs) below the
+    # 0xC000 overlay seat; parser, solver
+    # dispatch, built-ins and prelude/load in
+    # .TQn.OVL overlays (manual groups, seat
+    # cap 6144).  All mutable state lives in
+    # the resident TU so overlay reloads do
+    # not lose it.
+    tq_groups = [["tprolog2", "tprolog13"],
+                 ["tprolog3"],
+                 ["tprolog6", "tprolog12"],
+                 ["tprolog4"],
+                 ["tprolog9", "tprolog11"],
+                 ["tprolog16"],
+                 ["tprolog7", "tprolog14"],
+                 ["tprolog15", "tprolog10"]]
+    tq_tus = [tu for grp in tq_groups for tu in grp]
+    tq_resident = ["ccrt_tp", "tprolog",
+                   "tprolog5", "tprolog8",
+                   "tprologovl"]
+    tq_objs = {tu: parse_obj(f"{OBJ}/{tu}.obj")
+               for tu in tq_tus + tq_resident}
+    tq_owner = {}
+    for tu, (size, pub, ext) in tq_objs.items():
+        for sym in pub:
+            tq_owner[sym] = tu
+    tq_group_of = {}
+    for gi, grp in enumerate(tq_groups, 1):
+        for tu in grp:
+            tq_group_of[tu] = gi
+    tq_cross = {}
+    def tq_scan(tu, mygroup):
+        for sym in tq_objs[tu][2]:
+            o = tq_owner.get(sym)
+            if o in tq_group_of and \
+                    tq_group_of[o] != mygroup:
+                tq_cross[sym] = tq_group_of[o]
+    for tu in tq_resident:
+        tq_scan(tu, 0)
+    for tu, gi in tq_group_of.items():
+        tq_scan(tu, gi)
+    tq_addr = 0x4000
+    tq_layout = {}
+    for mod in tq_resident:
+        tq_layout[mod] = tq_addr
+        tq_addr += tq_objs[mod][0]
+    tq_manager_org = tq_addr
+    tq_tmpl = open(TMPL).read()
+    tq_gen = tq_tmpl.replace(
+        "@ORG@", "0%04xh" % tq_manager_org).replace(
+        "@SEAT@", "0%04xh" % SEAT).replace(
+        "@NOVL@", str(len(tq_groups)))
+    tq_gen = tq_gen.replace(
+        "__ovl_rec:      ds      32",
+        "__ovl_rec:      ds      64")
+    tq_gen = tq_gen.replace(
+        "__ovl_size:     ds      32",
+        "__ovl_size:     ds      64")
+    tq_gen = tq_gen.replace(
+        "__ovl_emm_addr: ds      48",
+        "__ovl_emm_addr: ds      96")
+    tq_gen = tq_gen.replace('db      "CCOV"',
+                            'db      "TQOV"')
+    tq_gen = tq_gen.replace(
+        'db      "CC: OVL LOAD FAIL"',
+        'db      "TPROLOG: OVL LOAD FAIL"')
+    open(f"{OUT}/tqovl_gen.z80", "w").write(tq_gen)
+    run([PASMO, f"{OUT}/tqovl_gen.z80",
+         f"{OUT}/tqovl_gen.bin",
+         f"{OUT}/tqovl_gen.lst"])
+    tq_mgr_size = os.path.getsize(
+        f"{OUT}/tqovl_gen.bin")
+    tq_stub_org = tq_manager_org + tq_mgr_size
+    tq_stub_size = 8 * len(tq_cross)
+    tq_resident_end = tq_stub_org + tq_stub_size
+    assert tq_resident_end <= SEAT, \
+        "TPROLOG resident 0x%04x over seat" % \
+        tq_resident_end
+    mkobj(f"{OUT}/tqovl_gen.bin",
+          f"{OUT}/tqovl_gen.lst",
+          f"{OBJ}/tqovl_mgr.obj", "tqovl_mgr",
+          base=tq_manager_org, extra=mgr_syms_list)
+    tq_mgr_syms = lst_syms(f"{OUT}/tqovl_gen.lst")
+    tq_ovl_call = tq_mgr_syms["__ovl_call"]
+    tq_func_addr = {}
+    tq_group_sizes = []
+    for gi, grp in enumerate(tq_groups, 1):
+        off = SEAT
+        for tu in grp:
+            for sym, o in tq_objs[tu][1].items():
+                tq_func_addr[sym] = off + o
+            off += tq_objs[tu][0]
+        tq_group_sizes.append(off - SEAT)
+        assert off - SEAT <= SEAT_CAP, \
+            "TPROLOG overlay %d over seat" % gi
+    tq_stub_names = sorted(tq_cross)
+    tq_stub_addr = {sym: tq_stub_org + 8 * i
+                    for i, sym in
+                    enumerate(tq_stub_names)}
+    with open(f"{OUT}/tqstubs.z80", "w") as f:
+        f.write("        org     0%04xh\n" %
+                tq_stub_org)
+        for sym in tq_stub_names:
+            f.write("stub_%s:\n" % sym)
+            f.write("        ld      a, %d\n" %
+                    tq_cross[sym])
+            f.write("        ld      hl, 0%04xh\n" %
+                    tq_func_addr[sym])
+            f.write("        jp      0%04xh\n" %
+                    tq_ovl_call)
+    run([PASMO, f"{OUT}/tqstubs.z80",
+         f"{OUT}/tqstubs.bin", f"{OUT}/tqstubs.lst"])
+    tq_data = open(f"{OUT}/tqstubs.bin", "rb").read()
+    tq_lines = ["TOSOBJ 1", "MODULE tqstubs",
+                "BASE 0x%04x" % tq_stub_org,
+                "SIZE %d" % len(tq_data)]
+    for i in range(0, len(tq_data), 32):
+        tq_lines.append(
+            "DATA " + tq_data[i:i+32].hex().upper())
+    for sym in tq_stub_names:
+        tq_lines.append(
+            "SYM %s %d PUB" %
+            (sym, tq_stub_addr[sym] - tq_stub_org))
+    tq_lines.append("END")
+    open(f"{OBJ}/tqstubs.obj", "w").write(
+        "\n".join(tq_lines) + "\n")
+    run([sys.executable, TLINK, "--out",
+         f"{OUT}/TPROLOG", "--map",
+         f"{OUT}/tprolog-resident.map", "--sym",
+         f"{OUT}/tprolog-resident.sym", "--base",
+         "0x4000", f"{OBJ}/ccrt_tp.obj", "--base",
+         hex(tq_layout["tprolog"]),
+         f"{OBJ}/tprolog.obj",
+         f"{OBJ}/tprolog5.obj",
+         f"{OBJ}/tprolog8.obj",
+         f"{OBJ}/tprologovl.obj",
+         "--at", hex(tq_manager_org),
+         f"{OBJ}/tqovl_mgr.obj", "--at",
+         hex(tq_stub_org), f"{OBJ}/tqstubs.obj"])
+    tq_res_syms = {}
+    for mod in tq_resident:
+        for sym, o in tq_objs[mod][1].items():
+            tq_res_syms[sym] = tq_layout[mod] + o
+    for sym in mgr_syms_list:
+        tq_res_syms[sym] = tq_mgr_syms[sym]
+    for gi, grp in enumerate(tq_groups, 1):
+        abs_syms = dict(tq_res_syms)
+        for sym in tq_stub_names:
+            if tq_cross[sym] != gi:
+                abs_syms[sym] = tq_stub_addr[sym]
+        for tu in grp:
+            for sym in tq_objs[tu][1]:
+                abs_syms.pop(sym, None)
+        lines = ["TOSOBJ 1", "MODULE tqabs%d" % gi,
+                 "BASE REL", "SIZE 0"]
+        for sym in sorted(abs_syms):
+            lines.append("SYM %s %d ABS" %
+                         (sym, abs_syms[sym]))
+        lines.append("END")
+        open(f"{OBJ}/tqabs{gi}.obj", "w").write(
+            "\n".join(lines) + "\n")
+        name = ".TQ%d.OVL" % gi
+        run([sys.executable, TLINK, "--out",
+             f"{OUT}/{name}", "--map",
+             f"{OUT}/tq-ovl{gi}.map", "--at",
+             hex(SEAT), f"{OBJ}/tqabs{gi}.obj",
+             "--base", hex(SEAT)] +
+            [f"{OBJ}/{tu}.obj" for tu in grp])
+    tool_sizes["TPROLOG"] = os.path.getsize(
+        f"{OUT}/TPROLOG")
+    print("tprolog: resident %d (end 0x%04x), "
+          "overlays %d files, max %d/%d" %
+          (tq_resident_end - 0x4000,
+           tq_resident_end,
+           len(tq_groups), max(tq_group_sizes),
+           SEAT_CAP))
 
     # size table + size checks (resident cap, seat cap)
     with open(f"{OUT}/cc-sizes.txt", "w") as f:

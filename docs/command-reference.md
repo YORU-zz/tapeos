@@ -338,9 +338,14 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 - `r tpython` → `g 4000 SCRIPT.PY [ARGS...]`（`-V` でバナーのみ、`-c` 一行実行）。Python の核（int/str/list/bool/None、インデントブロック、if/elif/else、while、for-in、def/return と再帰、global、import sys の sys.argv/sys.exit、組み込み関数と文字列・リストメソッド、添字・スライス）を持つ互換サブセットで、整数のみ（`/` は床除算）。引数形式ではスクリプトの出力以外は表示しません。スクリプト上限 3,840 バイト。収録は専用盤 `images/tpython.d88`（サンプル HELLO.PY 入り）です。
 - 詳細：[programs/tpython.md](programs/tpython.md)、言語仕様：[lang-tinypython.md](lang-tinypython.md)
 
+### TPROLOG：Tiny Prolog
+
+- `r tprolog` → `g 4000 SCRIPT.PRO [ARGS...]`（`-V` でバナーのみ、`-c` 一行実行、引数なしで対話プロンプト）。Prolog の核（事実・規則・単一化（occurs check 付き）・バックトラッキング・カット・失敗による否定・once/findall/forall、リスト処理と算術、assert/retract/listing）を持つ互換サブセットで、整数のみです。引数形式ではプログラムの出力と質問への回答以外は表示しません。スクリプト上限 2,048 バイト。収録は専用盤 `images/tprolog.d88`（サンプル FAMILY.PRO 入り）です。
+- 詳細：[programs/tprolog.md](programs/tprolog.md)、言語仕様：[lang-tinyprolog.md](lang-tinyprolog.md)
+
 ### TPJS：Tiny PocketJS
 
-- `r tpjs` → `g 4000 SCRIPT.JS [ARGS...]`（`-V` でバナーのみ、`-c` 一行実行）。JavaScript の核（整数/文字列/配列/真偽値、let/const/var、if/else、while、for、for-of、function/return と再帰、console.log、Math、配列・文字列メソッド）を持つ互換サブセットで、整数のみ（`/` は切り捨て除算）。引数形式ではスクリプトの出力以外は表示しません。スクリプト上限 2,560 バイト。収録は専用盤 `images/tpjs.d88`（サンプル HELLO.JS 入り）です。
+- `r tpjs` → `g 4000 SCRIPT.JS [ARGS...]`（`-V` でバナーのみ、`-c` 一行実行）。JavaScript の核（整数/文字列/配列/真偽値、let/const/var、if/else、while、for、for-of、function/return と再帰、console.log、Math、配列・文字列メソッド）を持つ互換サブセットで、整数のみ（`/` は切り捨て除算）。引数形式ではスクリプトの出力以外は表示しません。スクリプト上限 2,048 バイト。収録は専用盤 `images/tpjs.d88`（サンプル HELLO.JS 入り）です。
 - 詳細：[programs/tpjs.md](programs/tpjs.md)、言語仕様：[lang-tinypocketjs.md](lang-tinypocketjs.md)
 
 ### TASH：Tiny ash

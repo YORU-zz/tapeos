@@ -38,6 +38,7 @@
 | [tupl.md](tupl.md) | TUPL：Tiny Update Propagation Language（スロット伝播、旧TIAD） |
 | [tperl.md](tperl.md) | TPERL：Tiny Perl（正規表現・モジュール機構付き） |
 | [tpython.md](tpython.md) | TPYTHON：Tiny Python（関数・リスト・インデントブロック） |
+| [tprolog.md](tprolog.md) | TPROLOG：Tiny Prolog（単一化・バックトラッキング・カット） |
 | [tpjs.md](tpjs.md) | TPJS：Tiny PocketJS（関数・配列・console.log） |
 | [tclas.md](tclas.md) | TCOBOL / TFORT / TPASCAL：Tiny古典言語 |
 | [sed.md](sed.md) | SED：ストリームエディタ |
