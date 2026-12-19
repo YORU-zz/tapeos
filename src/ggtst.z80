@@ -11,14 +11,14 @@
 ; TEST: self-test of the differential redraw
 ; counts, rectangle fill/clipping, display-list
 ; expansion, out-of-bounds rejection and the
-; PCG_DEF defined failure, with an evidence
+; PCG_DEF raster writer, with an evidence
 ; block at 0xE680 "GGT1" (match3's shape):
 ;   +4 fail count, +5 group flags,
 ;   +6 flip1 (full 40x25) lo/hi, +8 flip2 (no
 ;   change), +10 flip3 (one cell), +12 fill flip,
 ;   +14 dlist cells placed, +16 dlist flip,
 ;   +18 out-of-bounds rejections, +19 PCG_DEF
-;   carry (1 = defined failure), +20 PCG_INFO
+;   carry (0 = defined), +20 PCG_INFO
 ;   flags, +21 text flip, +23 clipped-fill flip.
 ; -V prints the banner only.  Argument form runs
 ; to completion with no interactive input (82).
@@ -337,10 +337,9 @@ t6:
 t6_fail:
         call    t_fail
 t7:
-        ; group 7: PCG_INFO recorded, PCG_DEF carry
-        ; recorded honestly (defined failure = 1 on
-        ; the stock X1; not a failure either way),
-        ; gg_vsync returns.
+        ; group 7: PCG_INFO recorded (flags 3), PCG_DEF
+        ; must succeed through the raster writer
+        ; (carry recorded at +19), gg_vsync returns.
         call    gg_pcg_info
         ld      (EVID + 20), a
         ld      a, 0a0h
@@ -351,6 +350,10 @@ t7:
         ld      a, 1
 t7_def_ok:
         ld      (EVID + 19), a
+        or      a
+        jr      z, t7_def_pass
+        call    t_fail
+t7_def_pass:
         call    gg_vsync
         ld      a, 7
         call    t_flag

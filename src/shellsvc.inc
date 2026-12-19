@@ -432,16 +432,8 @@ syscall_entry:
         jr      c, sys_unimpl
         cp      060h
         jp      c, sys_svc
-        ld      hl, sys_tab
-        ld      b, 12
-sys_tab_lp:
-        cp      (hl)
-        jr      z, sys_tab_hit
-        inc     hl
-        inc     hl
-        inc     hl
-        djnz    sys_tab_lp
-        jr      sys_unimpl
+        call    sys_tab_scan
+        jr      c, sys_unimpl
 sys_tab_hit:
         inc     hl
         ld      e, (hl)
@@ -468,22 +460,25 @@ sys_cap_entry:
         jr      c, sys_cap_yes
         push    bc
         push    hl
+        call    sys_tab_scan
+        pop     hl
+        pop     bc
+        jr      c, sys_cap_unk
+        jr      sys_cap_yes
+; sys_tab_scan: a = call number -> hl = sys_tab entry,
+; carry clear; carry set = not in table. Destroys b, hl.
+sys_tab_scan:
         ld      hl, sys_tab
         ld      b, 12
-sys_cap_lp:
+sys_tab_lp:
         cp      (hl)
-        jr      z, sys_cap_hit
+        ret     z
         inc     hl
         inc     hl
         inc     hl
-        djnz    sys_cap_lp
-        pop     hl
-        pop     bc
-        jr      sys_cap_unk
-sys_cap_hit:
-        pop     hl
-        pop     bc
-        jr      sys_cap_yes
+        djnz    sys_tab_lp
+        scf
+        ret
 sys_cap_unk:
         ld      a, 2
         or      a
@@ -522,13 +517,11 @@ sys_tab:
         db      SYS_SYSVER
         dw      sys_ver_entry
 sys_iocs:
-        ld      l, a
-        ld      h, 0
-        ld      e, l
-        ld      d, h
-        add     hl, hl
-        add     hl, de                  ; hl = 3 * seat
-        ld      de, IOCS_BASE
+        ld      hl, IOCS_BASE
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        add     hl, de
         add     hl, de                  ; hl = table entry
         jr      sys_go
 sys_svc:
@@ -664,61 +657,26 @@ disp_info:
         ret
 
 ; disp_mode: SYS_DISP_MODE (roadmap 232, spec 13.5).
-; A = 40 or 80 text columns. The console layer owns the
-; state (scr_w); switching clears the screen and homes
-; the cursor, so no stale 40-stride cells survive into
-; the 80-stride layout (or back). -> A = 0, carry clear;
-; bad argument or a machine without the mode: carry set,
-; A kept. BC/DE/HL preserved. X1: CRTC R0-R3 take the
-; standard 40/80 values and the 8255 port C bit6 width
-; line is driven by BSR through the control port, so the
-; tape-out / strobe bits sharing port C are undisturbed
-; (the printer's BSR precedent, prt_core.inc). The other
-; machines answer the defined failure until their
-; consumer-side width work lands (PC-8801 / MZ-80B are
-; physically 80-capable; MZ-80K/C stay 40).
+; A = 40 or 80 text columns. The mode switch itself
+; lives in the .SYSOVL overlay with the PCG writer
+; (src/sysovl.z80): both are display-layer services
+; used at most once per program run, and the nucleus
+; seat has no room for either body. Argument
+; validation stays here so a bad argument is the
+; defined failure without touching the disk; overlay
+; absent from both drives is likewise carry set, A
+; kept (the no-mode-machine form). BC/DE/HL preserved
+; by the trampoline + overlay contract.
 disp_mode:
         IF      DEFINED TARGET_X1
         cp      40
-        jr      z, dm_ok
+        jr      z, dm_go
         cp      80
         jr      nz, dg_bad              ; scf / ret, A kept
-dm_ok:
-        push    bc
-        push    de
-        push    hl
-        ld      (scr_w), a
-        ld      hl, dm_tab40
-        cp      80
-        jr      nz, dm_go
-        ld      hl, dm_tab80
 dm_go:
-        ld      e, 0                    ; CRTC register number
-dm_lp:
-        ld      bc, 01800h              ; CRTC address port
-        ld      a, e
-        out     (c), a
-        inc     bc                      ; 1801h: data port
-        ld      a, (hl)
-        out     (c), a
-        inc     hl
-        inc     e
-        ld      a, e
-        cp      4
-        jr      nz, dm_lp
-        ld      bc, 01a03h              ; 8255 control: BSR
-        ld      a, (hl)                 ; PC6 set (40) / reset
-        out     (c), a                  ; (80), table's 5th byte
-        call    C_CLRSCR                ; blank + cursor home
-        pop     hl
-        pop     de
-        pop     bc
-        xor     a                       ; A = 0, carry clear
-        ret
-dm_tab40:
-        db      037h, 028h, 02dh, 034h, 00dh
-dm_tab80:
-        db      06fh, 050h, 059h, 038h, 00ch
+        push    bc                      ; caller BC (contract)
+        ld      c, 1                    ; .SYSOVL entry 1
+        jp      sysovl_tramp
         ELSE
         scf                             ; no width mode here
         ret
@@ -1176,11 +1134,11 @@ psg_tone:
         ld      e, a
         ld      a, (pt_ch)
         call    pt_bit                  ; a = 1 << ch
+        ld      d, a                    ; keep for noise bit
         cpl
         and     e                       ; tone enable (active low)
         ld      e, a
-        ld      a, (pt_ch)
-        call    pt_bit
+        ld      a, d
         add     a, a
         add     a, a
         add     a, a                    ; noise bit ch+3
@@ -1247,7 +1205,7 @@ pcg_info:
         IF      DEFINED TARGET_X1
         ld      bc, 255 * 256 + 8
         ld      de, 3 * 256
-        ld      a, 001h                 ; present, no DEF path
+        ld      a, 003h                 ; present, DEF path
         or      a
         ret
         ELSE
@@ -1258,23 +1216,65 @@ pcg_info:
         ENDIF
 
 ; pcg_def: SYS_PCG_DEF. A = code, HL = 8 pattern bytes.
-; Defined failure on every current build (carry set,
-; A kept): the classic X1 defines PCG only in raster
-; timing form (the code and row come from the cell and
-; font line the beam is scanning, so a definition must
-; fill the text plane and write in sync with the
-; raster, destroying the screen), and the turbo
-; definition window (screen-mode port 1fd0h bit5 plus
-; a sampled last cell) is not present on the classic
-; machine TapeOS targets - verified on the emulator,
-; where the window write does not land. A future
-; raster-timed writer (with screen save/restore) or a
-; turbo target can fill this number without changing
-; the contract. PCG_INFO reports the hardware present
-; with the DEF-available flag clear meanwhile.
+; X1: the writer itself is entry 0 of the .SYSOVL
+; overlay (src/sysovl.z80, seat 0xEFA0 mutually
+; evicting with .DBGOVL / .FSMVEN): the nucleus seat
+; had 2 bytes free and the writer is about 450 bytes,
+; so the nucleus keeps only the shared trampoline
+; below. Overlay absent from both drives = carry
+; set, the defined failure consumers already fall
+; back on. A/BC/DE/HL/IX preserved.
 pcg_def:
+        IF      DEFINED TARGET_X1
+        push    bc                      ; caller BC (contract)
+        ld      c, 0                    ; .SYSOVL entry 0
+        jr      sysovl_tramp
+        ELSE
         scf
         ret
+        ENDIF
+
+; sysovl_tramp: demand-load .SYSOVL (display-layer
+; overlay: PCG_DEF + DISP_MODE bodies) into the
+; 0xEFA0 seat through fsm_ensure_seat (current
+; drive, then FD; the DBGOVL pattern) and jump to
+; its entry with C = entry index and the caller's
+; registers intact. Carry set (A kept) when the
+; overlay is absent from both drives.
+        IF      DEFINED TARGET_X1
+; Entry: C = entry index, caller BC pushed by the
+; stub (the index rides in C, so the caller's BC
+; cannot). The overlay is called, not jumped to, so
+; the caller's BC is restored on the way back
+; whatever the overlay body does to BC.
+sysovl_tramp:
+        push    de
+        push    hl
+        push    af
+        push    ix
+        push    bc                      ; entry index in C
+        ld      hl, sysovl_name
+        ld      bc, sysovl_name         ; magic ".SYS"
+        call    fsm_ensure_seat
+        pop     bc                      ; entry index
+        pop     ix
+        jr      c, sysovl_fail
+        pop     af
+        pop     hl
+        pop     de
+        call    FSMVEN_SEAT + 8
+        pop     bc                      ; caller BC
+        ret
+sysovl_fail:
+        pop     af
+        pop     hl
+        pop     de
+        pop     bc                      ; caller BC
+        scf
+        ret
+sysovl_name:
+        db      ".SYSOVL   "
+        ENDIF
         ENDIF
 
 
@@ -1463,10 +1463,8 @@ fsm_save_sp:
         ENDIF
 fsm_ensure_veneer:
         ld      hl, fsmven_name
-        ld      de, FSMVEN_SEAT
         ld      bc, fsmven_magic
-        ld      ix, 1632
-        call    fsm_ensure_raw
+        call    fsm_ensure_seat
         ret     nc
         ; Seat evicted and this disk cannot supply
         ; .FSMVEN (FS1 ver.1 old directory is empty):
@@ -1507,6 +1505,15 @@ fsm_core_tbl:
         dw      fsm_cur, fsm_pend, fsm_gate, dirblk
         dw      fw_op, fw_load, fw_len, fw_sec, fw_addr
         dw      fw_start, fr_ovr, fr_start
+
+; fsm_ensure_seat: hl = TOSD name (10B), bc = magic
+; (4B). Ensure the 0xEFA0 overlay seat (1632 bytes,
+; .FSMVEN / .DBGOVL / .SYSOVL mutually evicting)
+; holds it; the three seat loaders share this form.
+fsm_ensure_seat:
+        ld      de, FSMVEN_SEAT
+        ld      ix, 1632
+        jp      fsm_ensure_raw
 
 ; fsm_ensure_raw: hl = TOSD name (10B), de = seat,
 ; bc = magic (4B), ix = seat capacity. Load unless the
@@ -1599,10 +1606,22 @@ fsm_tl_compat:
         ; dispatch needs the veneer and module resident,
         ; so loading either through compat would recurse.
         ; Their ensures fall back to the EMM stash
-        ; instead (fsmven ensure_row / page 51).
+        ; instead (fsmven ensure_row / page 51).  The
+        ; same applies to every overlay whose seat is
+        ; the veneer seat itself (0xEFA0: .DBGOVL,
+        ; .SYSOVL): compat dispatch executes in the
+        ; veneer there, so loading over it would
+        ; overwrite the executing code.  Seat overlays
+        ; load through the resident directory only and
+        ; fail defined on a volume it cannot read
+        ; (FS1 ver.1 root).
         ld      hl, (fsm_ld_magic)
         ld      a, (hl)
         cp      'F'
+        scf
+        ret     z
+        ld      a, (fsm_ld_seat + 1)
+        cp      0efh
         scf
         ret     z
         call    fsm_compat_find_entry   ; hl = synthetic entry
@@ -1691,16 +1710,12 @@ svc_env:
         push    de
         push    hl
         push    af
-        ld      hl, ENVST
-        ld      a, (hl)
-        cp      'E'
+        ld      hl, (ENVST)
+        ld      de, 'E' + 'V' * 256
+        or      a
+        sbc     hl, de
         jr      nz, env_init
-        inc     hl
-        ld      a, (hl)
-        cp      'V'
-        jr      nz, env_init
-        inc     hl
-        ld      a, (hl)
+        ld      a, (ENVST + 2)
         cp      ENV_VER
         jr      z, env_ready
 env_init:

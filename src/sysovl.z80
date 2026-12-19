@@ -1,0 +1,418 @@
+; ===============================================================
+; sysovl.z80 - display-layer system overlay (.SYSOVL).
+; Two nucleus services whose bodies do not fit the
+; nucleus seat (0x1C00-0x4000, 9216 bytes; the writer
+; alone overflowed it by 414) live here, demand-loaded
+; by the nucleus
+; trampoline (shellsvc.inc sysovl_tramp) into the
+; overlay seat 0xEFA0 (1632 bytes, mutually evicting
+; with .DBGOVL / .FSMVEN, both reload on demand)
+; through the shared fsm_ensure_seat loader, current
+; drive then FD:
+;   entry 0  SYS_PCG_DEF writer (turbo definition
+;            window + stock-X1 raster-synchronous
+;            writer, 2026-12-19 user immediate order;
+;            about 500 bytes, used once per program)
+;   entry 1  SYS_DISP_MODE 40/80-column switch
+;            (roadmap 232; used once per program)
+; Entry (seat + 8): C = entry index, other registers
+; as the service contract; the trampoline preserves
+; A/BC/DE/HL/IX across the load. If .SYSOVL is absent
+; from both drives the trampoline returns carry set
+; and consumers take their defined-failure path
+; (alternative display / no width mode), the same
+; contract as before. Self-contained: the VRAM cell
+; primitives are included, fixed cells (SUBBUF,
+; scr_w) come from machine_x1.inc. X1 classic only.
+; ===============================================================
+
+TARGET_X1       equ     1
+FRONT_SEPARATE  equ     1               ; shared-cell equates
+                                        ; (machine_x1.inc)
+
+        include "src/machine_x1.inc"
+        include "src/common.inc"
+
+        org     0efa0h
+        db      ".SYS", 1, 0, 0, 0      ; magic + ABI 1
+        jp      sysovl_entry            ; +8 entry
+sysovl_entry:
+        inc     c                       ; test C without
+        dec     c                       ; touching A (the
+        jr      z, pcg_def              ; service argument)
+        jp      disp_mode
+
+; pcg_def: SYS_PCG_DEF. A = code, HL = 8 pattern bytes.
+; X1 (2026-12-19, user immediate order): two definition
+; paths, same contract. (1) turbo definition window when
+; the screen-mode port 1fd0h answers (not 0ffh): borrow
+; the last text cell (offset 07ffh, the cell the window
+; samples first), set mode bit5, write each line to the
+; B/R/G plane ports 1500h/1600h/1700h + line*2, then
+; restore mode and cell. (2) classic raster writer: the
+; stock machine has PCG but no definition window; the
+; code and line come from the cell and font line the
+; beam is scanning. The writer saves the character
+; plane to the driver seat 0d000h (evicting EPOOL /
+; FSMOD module, both reload on demand; do not call
+; PCG_DEF from code resident in that seat), lays out
+; row 0 = '_' marker, row 1 = target code, other rows
+; blank, and polls the CGROM port 1400h: the marker
+; glyph is blank except its bottom line, so a non-zero
+; read after a long blank stretch means the beam is on
+; line 7 of row 0. The next eight raster lines are
+; row 1 lines 0-7; the pattern bytes are written to
+; all three planes at one-line spacing (246 T loop,
+; between the emulator's 250 T and real 254 T line),
+; then read back the same way for verification, with
+; one retry. The character plane is restored either
+; way; attributes are never touched. Carry set only
+; on sync timeout / verify failure (screen restored).
+; Assumes the standard 15 kHz, 8-line-cell CRTC setup
+; SYS_DISP_MODE maintains. Not reentrant; state rides
+; SUBBUF scratch. A/BC/DE/HL preserved.
+pcg_def:
+        push    bc
+        push    de
+        push    hl
+        ld      (pcg_code), a
+        ld      (pcg_pat), hl
+        ld      bc, 01fd0h
+        in      a, (c)
+        cp      0ffh
+        jr      z, pcg_raster
+        ; ---- turbo definition window ----
+        ld      (pcg_mode), a
+        ld      hl, 07ffh
+        call    rd_chr
+        ld      (pcg_lastchr), a
+        ld      hl, 07ffh
+        call    rd_att
+        ld      (pcg_lastatt), a
+        ld      hl, 07ffh
+        ld      a, (pcg_code)
+        call    wr_chr2
+        ld      hl, 07ffh
+        ld      a, (pcg_lastatt)
+        and     06fh                    ; clear kanji bits
+        or      020h                    ; PCG attribute
+        call    wr_att2
+        ld      a, (pcg_mode)
+        or      020h                    ; PCG definition mode
+        ld      bc, 01fd0h
+        out     (c), a
+        ld      hl, (pcg_pat)
+        ld      e, 0                    ; line
+pcg_tw_lp:
+        ld      a, (hl)
+        inc     hl
+        ld      d, a                    ; pattern byte
+        ld      a, e
+        add     a, a                    ; port low = line*2
+        ld      c, a
+        ld      b, 015h
+        ld      a, d
+        out     (c), a                  ; B plane
+        inc     b
+        out     (c), a                  ; R plane
+        inc     b
+        out     (c), a                  ; G plane
+        inc     e
+        ld      a, e
+        cp      8
+        jr      nz, pcg_tw_lp
+        ld      a, (pcg_mode)
+        ld      bc, 01fd0h
+        out     (c), a                  ; restore mode
+        ld      hl, 07ffh
+        ld      a, (pcg_lastchr)
+        call    wr_chr2
+        ld      hl, 07ffh
+        ld      a, (pcg_lastatt)
+        call    wr_att2
+        xor     a                       ; success
+        ld      (pcg_try), a
+        jp      pcg_done
+        ; ---- classic raster writer ----
+pcg_raster:
+        ; cells = scr_w * 25
+        ld      a, (scr_w)
+        ld      e, a
+        ld      d, 0
+        ld      hl, 0
+        ld      b, 25
+pcg_cells_lp:
+        add     hl, de
+        djnz    pcg_cells_lp
+        ld      (pcg_cells), hl
+        ; save character plane to driver seat 0d000h
+        ld      hl, 0
+        ld      de, 0d000h
+        ld      bc, (pcg_cells)
+pcg_save_lp:
+        push    bc
+        call    rd_chr
+        pop     bc
+        ld      (de), a
+        inc     de
+        inc     hl
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, pcg_save_lp
+        ; blank the whole character plane
+        ld      hl, 0
+        ld      bc, (pcg_cells)
+        ld      a, 020h
+        call    pcg_fill
+        ; row 0 = '_' marker
+        ld      hl, 0
+        ld      a, (scr_w)
+        ld      c, a
+        ld      b, 0
+        ld      a, 05fh
+        call    pcg_fill
+        ; row 1 = target code
+        ld      a, (scr_w)
+        ld      l, a
+        ld      h, 0
+        ld      c, a
+        ld      b, 0
+        ld      a, (pcg_code)
+        call    pcg_fill
+        ld      a, 2
+        ld      (pcg_try), a
+pcg_attempt:
+        call    pcg_sync
+        jr      c, pcg_fail
+        call    pcg_burst_wr
+        call    pcg_sync
+        jr      c, pcg_fail
+        call    pcg_burst_rd
+        jr      nc, pcg_ok
+        ld      a, (pcg_try)
+        dec     a
+        ld      (pcg_try), a
+        jr      nz, pcg_attempt
+pcg_fail:
+        ld      a, 1                    ; failure flag
+        jr      pcg_restore
+pcg_ok:
+        xor     a
+pcg_restore:
+        ld      (pcg_try), a            ; reuse as result
+        ld      hl, 0
+        ld      de, 0d000h
+        ld      bc, (pcg_cells)
+pcg_rest_lp:
+        ld      a, (de)
+        inc     de
+        push    bc
+        push    de
+        call    wr_chr2
+        pop     de
+        pop     bc
+        inc     hl
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, pcg_rest_lp
+pcg_done:
+        pop     hl
+        pop     de
+        pop     bc
+        ld      a, (pcg_try)
+        or      a
+        ld      a, (pcg_code)           ; a kept, flags live
+        ret     z                       ; carry clear
+        scf
+        ret
+; pcg_fill: hl = offset, bc = count, a = char.
+; Destroys bc, hl advances past the run.
+pcg_fill:
+        push    bc
+        push    af
+        call    wr_chr2
+        pop     af
+        pop     bc
+        inc     hl
+        dec     bc
+        push    af
+        ld      a, b
+        or      c
+        jr      z, pcg_fill_done
+        pop     af
+        jr      pcg_fill
+pcg_fill_done:
+        pop     af
+        ret
+; pcg_sync: wait for the beam to reach line 7 of row 0
+; (marker '_', blank rows elsewhere). Phase 1 waits for
+; a long blank stretch (beam past row 1), phase 2 polls
+; tight for the marker's bottom line. Carry set on
+; timeout. Destroys af, bc, de, hl.
+pcg_sync:
+        ld      hl, 0                   ; overall timeout
+        ld      e, 0                    ; blank stretch count
+        ld      bc, 01400h
+pcg_syn1:
+        in      a, (c)
+        or      a
+        jr      nz, pcg_syn1_nz
+        inc     e
+        ld      a, e
+        cp      120
+        jr      nc, pcg_syn2_init
+        jr      pcg_syn1_tick
+pcg_syn1_nz:
+        ld      e, 0
+pcg_syn1_tick:
+        dec     hl
+        ld      a, h
+        or      l
+        jr      nz, pcg_syn1
+        scf
+        ret
+pcg_syn2_init:
+        ld      hl, 0
+pcg_syn2:
+        in      a, (c)
+        or      a
+        jr      nz, pcg_syn_ok
+        dec     hl
+        ld      a, h
+        or      l
+        jr      nz, pcg_syn2
+        scf
+        ret
+pcg_syn_ok:
+        or      a
+        ret
+; pcg_delay_line: burn about one raster line (252 T
+; including the caller's loop body accounted there).
+; Entry cost is part of the burst period; see counts
+; in pcg_burst_wr. Destroys b.
+pcg_burst_wr:
+        ; delay from sync (line 7 of row 0, detected
+        ; within ~40 T of its start) to the middle of
+        ; line 0 of row 1: about 340 T
+        ld      b, 24
+pcg_bw_d0:
+        djnz    pcg_bw_d0               ; 24*13-5 = 307 T
+        ld      hl, (pcg_pat)
+        ld      e, 8
+pcg_bw_lp:
+        ld      a, (hl)                 ; 7
+        inc     hl                      ; 6
+        ld      bc, 01500h              ; 10
+        out     (c), a                  ; 12 B plane
+        inc     b                       ; 4
+        out     (c), a                  ; 12 R plane
+        inc     b                       ; 4
+        out     (c), a                  ; 12 G plane
+        dec     e                       ; 4
+        ret     z                       ; 11/5
+        ld      b, 12                   ; 7
+pcg_bw_d1:
+        djnz    pcg_bw_d1               ; 12*13-5 = 151 T
+        jr      pcg_bw_lp               ; 12
+        ; period: 7+6+10+12+4+12+4+12+4+5+7+151+12
+        ;       = 246 T (line is 250 T emulator /
+        ;         254 T real; drift over 8 lines
+        ;         stays inside one line)
+; pcg_burst_rd: read back B plane at the same phase;
+; carry clear when all 8 lines match the pattern.
+pcg_burst_rd:
+        ld      b, 24
+pcg_br_d0:
+        djnz    pcg_br_d0
+        ld      hl, (pcg_pat)
+        ld      e, 8
+pcg_br_lp:
+        ld      bc, 01500h              ; 10
+        in      a, (c)                  ; 12
+        cp      (hl)                    ; 7
+        jr      nz, pcg_br_bad          ; 7/12
+        inc     hl                      ; 6
+        dec     e                       ; 4
+        jr      z, pcg_br_ok            ; 7/12
+        ld      b, 14                   ; 7
+pcg_br_d1:
+        djnz    pcg_br_d1               ; 14*13-5 = 177 T
+        jr      pcg_br_lp               ; 12
+        ; period: 10+12+7+7+6+4+7+7+177+12 = 249 T
+pcg_br_ok:
+        or      a
+        ret
+pcg_br_bad:
+        scf
+        ret
+pcg_code        equ     SUBBUF
+pcg_pat         equ     SUBBUF + 1
+pcg_cells       equ     SUBBUF + 3
+pcg_try         equ     SUBBUF + 5
+pcg_mode        equ     SUBBUF + 6
+pcg_lastchr     equ     SUBBUF + 7
+pcg_lastatt     equ     SUBBUF + 8
+
+
+; disp_mode: SYS_DISP_MODE (roadmap 232, spec 13.5).
+; A = 40 or 80 text columns. The console layer owns the
+; state (scr_w); switching clears the screen and homes
+; the cursor, so no stale 40-stride cells survive into
+; the 80-stride layout (or back). -> A = 0, carry clear;
+; bad argument or a machine without the mode: carry set,
+; A kept. BC/DE/HL preserved. X1: CRTC R0-R3 take the
+; standard 40/80 values and the 8255 port C bit6 width
+; line is driven by BSR through the control port, so the
+; tape-out / strobe bits sharing port C are undisturbed
+; (the printer's BSR precedent, prt_core.inc). The other
+; machines answer the defined failure until their
+; consumer-side width work lands (PC-8801 / MZ-80B are
+; physically 80-capable; MZ-80K/C stay 40).
+disp_mode:
+        cp      40
+        jr      z, dm_ok
+        cp      80
+        jr      nz, dm_bad              ; scf / ret, A kept
+dm_ok:
+        push    bc
+        push    de
+        push    hl
+        ld      (scr_w), a
+        ld      hl, dm_tab40
+        cp      80
+        jr      nz, dm_go
+        ld      hl, dm_tab80
+dm_go:
+        ld      e, 0                    ; CRTC register number
+dm_lp:
+        ld      bc, 01800h              ; CRTC address port
+        ld      a, e
+        out     (c), a
+        inc     bc                      ; 1801h: data port
+        ld      a, (hl)
+        out     (c), a
+        inc     hl
+        inc     e
+        ld      a, e
+        cp      4
+        jr      nz, dm_lp
+        ld      bc, 01a03h              ; 8255 control: BSR
+        ld      a, (hl)                 ; PC6 set (40) / reset
+        out     (c), a                  ; (80), table's 5th byte
+        call    C_CLRSCR                ; blank + cursor home
+        pop     hl
+        pop     de
+        pop     bc
+        xor     a                       ; A = 0, carry clear
+        ret
+dm_tab40:
+        db      037h, 028h, 02dh, 034h, 00dh
+dm_tab80:
+        db      06fh, 050h, 059h, 038h, 00ch
+dm_bad:
+        scf
+        ret
+
+        include "src/vram_x1.inc"

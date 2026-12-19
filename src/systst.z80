@@ -23,7 +23,7 @@
 ;      register keeping
 ;   +12 PSG / PCG layers (roadmap 250): PCG_INFO
 ;      geometry, PSG_TONE register readback, PSG_REG
-;      bad register, PSG_MUTE, PCG_DEF defined failure,
+;      bad register, PSG_MUTE, PCG_DEF raster writer,
 ;      register keeping
 ;   +13 text width mode (roadmap 232): DISP_MODE bad
 ;      argument, 80-column switch + DISP_INFO, cell
@@ -628,14 +628,15 @@ t_dispgrf:
 ; Leaves the PSG muted.
 ; ---------------------------------------------------------------
 t_psgpcg:
-        ; PCG_INFO: flags 1 (present, no DEF path on the
-        ; classic machine), max 255, height 8, planes 3,
+        ; PCG_INFO: flags 3 (present, DEF path via the
+        ; raster writer / turbo window), max 255,
+        ; height 8, planes 3,
         ; HL preserved
         ld      hl, 05566h
         rst     008h
         db      SYS_PCG_INFO
         jp      c, fail
-        cp      001h
+        cp      003h
         jp      nz, fail
         ld      a, b
         cp      255
@@ -713,15 +714,16 @@ t_psgpcg:
         call    psg_rd
         or      a
         jp      nz, fail
-        ; PCG_DEF: defined failure on the classic
-        ; machine (raster-timing form only), A kept
+        ; PCG_DEF: raster writer defines code 01h and
+        ; verifies by read-back; A/BC/DE kept, screen
+        ; restored
         ld      bc, 01122h
         ld      de, 03344h
         ld      hl, pcg_pat
         ld      a, 001h
         rst     008h
         db      SYS_PCG_DEF
-        jp      nc, fail
+        jp      c, fail
         cp      001h
         jp      nz, fail
         ld      a, b

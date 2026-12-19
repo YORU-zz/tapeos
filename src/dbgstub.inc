@@ -126,10 +126,8 @@ dbg_ovl_name:
 ; drive, falling back to the FD. Carry set on failure.
 dbg_load_ovl:
         ld      hl, dbg_ovl_name
-        ld      de, DBG_SEAT
         ld      bc, dbg_ovl_magic
-        ld      ix, DBG_SEAT_CAP
-        jp      fsm_ensure_raw              ; shared module loader
+        jp      fsm_ensure_seat             ; shared seat loader
                                         ; (shellsvc.inc): seat
                                         ; magic check, entry
                                         ; size/load pre-check,

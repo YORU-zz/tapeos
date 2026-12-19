@@ -361,10 +361,12 @@ SYS_PCG_DEF     equ     090h            ; A = character code,
                                         ; leftmost). Mono
                                         ; pattern; colour
                                         ; planes all receive
-                                        ; it. carry = no PCG
-                                        ; definition path
-                                        ; (every current
-                                        ; build, spec 14.2).
+                                        ; it. X1: turbo
+                                        ; window or classic
+                                        ; raster writer
+                                        ; (spec 14.2); carry
+                                        ; = no path / sync
+                                        ; or verify failure.
                                         ; A/BC/DE/HL preserved
 SYS_PCG_INFO    equ     091h            ; -> A = flags (bit0
                                         ; PCG present, bit1

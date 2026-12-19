@@ -47,7 +47,7 @@ IOCS資料集（作業希望64）の受け皿として、確認が取れた項�
 
 - PSGを搭載。TapeOSのBEEP（IOCS席21）はPSGチャンネルAに
   約880Hz・約0.15秒の固定音を鳴らすv1実装
-- PSG/PCGコントロールサービスはロードマップ250でシステムコール層へ接続済み（PSG_REG／PSG_TONE／PSG_MUTE、PCG_INFO。PCG_DEFは素のX1のラスタタイミング形式のため定義済み失敗、契約のみ確定）
+- PSG/PCGコントロールサービスはロードマップ250でシステムコール層へ接続済み（PSG_REG／PSG_TONE／PSG_MUTE、PCG_INFO／PCG_DEF。素のX1はラスタ同期ライタ、turbo系は定義窓で定義、2026-12-19。実機未検証）
 
 ## 入出力
 

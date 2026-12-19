@@ -1050,6 +1050,19 @@ if n > 0x660:
     sys.exit(f"dbgovl.bin {n} bytes exceeds the 0xEFA0 seat (1632)")
 print(f"dbgovl.bin: {n} bytes (seat 1632)")
 PY
+# SYSOVL (2026-12-19): display-layer system overlay
+# (PCG_DEF writer + DISP_MODE switch bodies) for the
+# 0xEFA0 seat, mutually evicting with DBGOVL/FSMVEN.
+# The nucleus keeps only the trampoline; the seat cap
+# is the same 1632 bytes.
+"$PASMO" -I src src/sysovl.z80 build/sysovl.bin build/sysovl.lst
+python3 - <<'PYEOF'
+import os, sys
+n = os.path.getsize("build/sysovl.bin")
+if n > 0x660:
+    sys.exit(f"sysovl.bin {n} bytes exceeds the 0xEFA0 seat (1632)")
+print(f"sysovl.bin: {n} bytes (seat 1632)")
+PYEOF
 "$PASMO" src/newasm.z80 build/newasm.bin build/newasm.lst
 python3 - <<'PY'
 import os, sys
@@ -1457,6 +1470,13 @@ python3 tools/mkd88 build/bootstub.bin build/shell.d88 0x2000 0x2000 full tp=1c
 # SOSLD.SCM sample moved off shell.d88 (CFIO version 7
 # tape device growth overflowed the cap at DIFF); the
 # sample source remains in src/.
+# CPMLD.SCM sample and TIME moved off shell.d88
+# (.SYSOVL addition overflowed the cap at DIFF by
+# one record; TIME remains on fd/uni3/tools);
+# combined with the CFIO version 9
+# loop-device growth it then overflowed uni2.d88 by
+# 1 record, so it came off disk 2 too (sample source
+# remains in src/).
 # AWK/SED/GREP samples (SUM.AWK / RE.AWK / DATA.CSV /
 # FRUIT.TXT / FIX.SED / VEG.TXT) moved off shell.d88
 # (RAMDISK limit lift + RD1: front +2 records, RESCTL
@@ -1471,6 +1491,7 @@ python3 tools/putfiles build/shell.d88 --fs1 \
     build/histmod.bin .HISTMOD 0x9000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
     build/dbgovl.bin .DBGOVL 0xefa0 \
+    build/sysovl.bin .SYSOVL 0xefa0 \
     build/scmcore.bin .SCMCORE 0x9000 \
     build/scmcore2.bin .SCMCORE2 0xc800 \
     build/cfio.bin .CFIO 0x9000 \
@@ -1513,7 +1534,6 @@ python3 tools/putfiles build/shell.d88 --fs1 \
     build/soswrap.bin SOSWRAP 0x4000 \
     build/cpmwrap.bin CPMWRAP 0x4000 \
     build/cpmgst.bin CPMGST 0x0100 \
-    src/cpmld.scm CPMLD.SCM 0 \
     src/scalc.scm SCALC.SCM 0 \
     src/filer.scm FILER.SCM 0 \
     src/obase.scm OBASE.SCM 0 \
@@ -1526,7 +1546,6 @@ python3 tools/putfiles build/shell.d88 --fs1 \
     build/fsutil.bin FSUTIL 0x4000 \
     build/pathrun.bin PATHRUN 0x4000 \
     build/date.bin DATE 0x4000 \
-    build/time.bin TIME 0x4000 \
     build/diff.bin DIFF 0x4000
 # IMETEST came off fd.d88 (CFIO version 7
 # tape overlay .CFT1OVL + CFIOTST growth overflowed fd).
@@ -1578,6 +1597,7 @@ python3 tools/putfiles build/fd.d88 --fs1 \
     build/fs2tst.bin FS2TST 0x4000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
     build/dbgovl.bin .DBGOVL 0xefa0 \
+    build/sysovl.bin .SYSOVL 0xefa0 \
     build/rebuild.bin REBUILD 0x4000 \
     build/fdir.bin FDIR 0x4000 \
     build/fcopy.bin FCOPY 0x4000 \
@@ -2258,6 +2278,9 @@ python3 tools/putfiles build/ep56.d88 --fs1 \
 # language disks), and the proof programs GRMTST /
 # HOOKTST / HDDTST / MMLTST / STDIOTST / SOSTST /
 # SOSGST moved disk 3 -> fd.d88.
+# .SYSOVL (2026-12-19, PCG writer + DISP_MODE
+# overlay) needs 3 records: CAT came off disk 1
+# (still on shell.d88 and tools.d88).
 python3 tools/mkd88 build/bootstub.bin build/uni.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles build/uni.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
@@ -2268,6 +2291,7 @@ python3 tools/putfiles build/uni.d88 --fs1 \
     build/histmod.bin .HISTMOD 0x9000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
     build/dbgovl.bin .DBGOVL 0xefa0 \
+    build/sysovl.bin .SYSOVL 0xefa0 \
     build/tscmsh.bin TSCMSH 0x4000 \
     build/tscmovl.bin .TSCMOVL 0 \
     src/shbody.scm .SHBODY 0 \
@@ -2277,7 +2301,6 @@ python3 tools/putfiles build/uni.d88 --fs1 \
     build/sed.bin SED 0x4000 \
     build/grep.bin GREP 0x4000 \
     build/wc.bin WC 0x4000 \
-    build/cat.bin CAT 0x4000 \
     build/more.bin MORE 0x4000 \
     build/less.bin LESS 0x4000 \
     build/fdir.bin FDIR 0x4000 \
@@ -2295,6 +2318,12 @@ python3 tools/putfiles build/uni.d88 --fs1 \
     build/edis.bin .EDIS 0x9000 \
     build/newasm.bin NEWASM 0x4000 \
     build/rdbg.tosr RDBG 0x4000
+# .SYSOVL addition overflowed disk 2, so MDV.CFG
+# came off disk 2 (still on
+# mdv.d88; MDV itself is on disk 1).  Combined with
+# the CFIO version 9 loop-device growth, CPMLD.SCM
+# then overflowed disk 2 by 1 record and came off
+# too (sample source remains in src/).
 python3 tools/mkd88 build/bootstub.bin build/uni2.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles build/uni2.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
@@ -2303,6 +2332,7 @@ python3 tools/putfiles build/uni2.d88 --fs1 \
     build/histmod.bin .HISTMOD 0x9000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
     build/dbgovl.bin .DBGOVL 0xefa0 \
+    build/sysovl.bin .SYSOVL 0xefa0 \
     build/tscm.bin TSCM 0x4000 \
     build/tscmovl.bin .TSCMOVL 0 \
     build/scmcore.bin .SCMCORE 0x9000 \
@@ -2329,11 +2359,9 @@ python3 tools/putfiles build/uni2.d88 --fs1 \
     build/ksced.bin KSCED 0x4000 \
     build/kjovl.bin .KJOVL 0x8000 \
     dict/kjdict-s.bin .KJDICT 0 \
-    src/MDV.CFG MDV.CFG 0 \
     build/tar.bin TAR 0x4000 \
     build/cpmwrap.bin CPMWRAP 0x4000 \
-    build/cpmgst.bin CPMGST 0x0100 \
-    src/cpmld.scm CPMLD.SCM 0
+    build/cpmgst.bin CPMGST 0x0100
 # Disk 3 (uni3.d88, 2026-12-15 user decision: three
 # disks are fine): the PATH/LIBPATH consumer growth
 # (front fallback, TSCM primitives) overflowed disk 1
@@ -2378,7 +2406,10 @@ python3 tools/putfiles build/uni2.d88 --fs1 \
 # version 9 loop-device growth (+1 record) then
 # overflowed disk 3 at .SHBODY by 1 record, so
 # TRUE / FALSE came off disk 3 (still on fd.d88
-# and cc2.d88).
+# and cc2.d88).  .SYSOVL addition then overflowed
+# disk 3 at .SHBODY, so SAMPLE.WIC /
+# WCAT.WIC came off disk 3 (sample sources remain
+# in src/; WWC/WGREP stay).
 python3 tools/mkd88 build/bootstub.bin build/uni3.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles build/uni3.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
@@ -2387,6 +2418,7 @@ python3 tools/putfiles build/uni3.d88 --fs1 \
     build/histmod.bin .HISTMOD 0x9000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
     build/dbgovl.bin .DBGOVL 0xefa0 \
+    build/sysovl.bin .SYSOVL 0xefa0 \
     build/fsmven.bin .FSMVEN 0xefa0 \
     build/fs2mod.bin .FS2MOD 0xd000 \
     build/cpmod.bin .CPMOD 0xd000 \
@@ -2429,8 +2461,6 @@ python3 tools/putfiles build/uni3.d88 --fs1 \
     build/wics.bin WICS 0x4000 \
     build/wicsc.bin WICSC 0x4000 \
     build/cfio.bin .CFIO 0x9000 \
-    src/SAMPLE.WIC SAMPLE.WIC 0 \
-    src/WCAT.WIC WCAT.WIC 0 \
     src/WWC.WIC WWC.WIC 0 \
     src/WGREP.WIC WGREP.WIC 0 \
     build/hooksv.bin HOOKSV 0x4000 \
