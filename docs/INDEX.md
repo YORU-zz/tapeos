@@ -28,6 +28,7 @@ TapeOS の公開文書の一覧です。目的別に並べています。
   の収録物一覧と、容量による取捨選択の記録。
 - [ツール盤 tools.d88](tools-disk.md) ― FS1 ver.1 標準ディレクトリ配置（/BIN・/LIB・/DOC・/SAMPLE）のデータディスク。
 - [ルート盤 root.d88](root-disk.md) ― Minix root disk 的カスタムイメージ。dd-mmap 環境＋TISH 初期シェル＋BLINK 自動有効、TSCM／SCED／ファイル操作／フィルター入り1枚完結起動盤。
+- [未結線・後続任せ・未実装の棚卸し](unwired-inventory.md) ― 2026-12-19時点の残件分類（判断待ち／実施可能／記録のみ）と推奨順の要約。
 - [コマンド別 .d88 収録ガイド](disk-inclusion-guide.md) ―
   手組みディスク用に、コマンドごとの必要ファイルと
   無い場合の縮小動作を一覧化したもの。
