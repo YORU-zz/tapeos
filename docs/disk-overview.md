@@ -709,7 +709,7 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 | `MAN/CAPDET.1` | 1746 | 0x0000 | man ページ |
 | `MAN/CAT.1` | 5741 | 0x0000 | man ページ |
 | `MAN/COPY.1` | 9325 | 0x0000 | man ページ |
-| `MAN/CPMWRAP.1` | 2618 | 0x0000 | man ページ |
+| `MAN/CPMWRAP.1` | 2707 | 0x0000 | man ページ |
 | `MAN/CPP.1` | 7120 | 0x0000 | man ページ |
 | `MAN/DDMAP.1` | 14478 | 0x0000 | man ページ |
 | `MAN/DIAGNOST.1` | 20260 | 0x0000 | man ページ |
