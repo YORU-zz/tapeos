@@ -6,9 +6,13 @@
 ; no drive/pattern arguments and no free-space summary;
 ; DIR is the scriptable form.
 ;
-; Run: R DIR, then G 4000. Interactive form asks for the
-; drive (0 = FD, 1 = RD0, 2 = RD1; empty = FD) and
-; whether to page (PAGE (Y/N)?, empty = N), then lists.
+; Run: R DIR, then G 4000. With no arguments DIR lists
+; the default drive's cwd at once, banner-free, like
+; DOS/UNIX dir/ls (2026-12-20: the old interactive
+; DRIVE?/PAGE? questions made a bare "dir" from TISH
+; stop and ask; FDIR, the foreign-format counterpart,
+; never had interactive input either). The drive and
+; paging choices live in the argument form below.
 ;
 ; Argument form (roadmap 82 argument service):
 ; G 4000 [-v] [-p] [0|1|2] [PATTERN]. The -v/--verbose
@@ -46,12 +50,11 @@
 ; (user rule, 2026-12-14): argument form prints no
 ; banner unless -v / --verbose leads, and -V /
 ; --version as the first argument prints the banner
-; only (veropt.inc). Errors are always reported. With
-; no arguments DIR is interactive (banner + DRIVE? +
-; PAGE?).
+; only (veropt.inc). Errors are always reported. No
+; arguments is the same form with every default (FD,
+; cwd, no paging); there is no interactive form.
 ;
-; Paging (-p / --page, user request 2026-12-19; the
-; interactive PAGE? Y answer is the same switch): the
+; Paging (-p / --page, user request 2026-12-19): the
 ; listing stops after every 23 entries with the MORE /
 ; shell-F prompt "--MORE-- SPACE/ENTER/q " (SPACE =
 ; next page of 23, ENTER = one more entry, q/Q/ESC =
@@ -93,17 +96,9 @@ C_KEYIN         equ     IOCS_BASE + 3 * 1
 dir_main:
         call    ver_check               ; -V/--version?
         ret     c                       ; banner only
-        call    da_start                ; argument mode?
-        jr      c, dir_inter            ; no: interactive
-        ld      hl, msg_banner          ; arg form: silent
-        call    prt_verb                ; unless -v
-        jr      dir_beg
-dir_inter:
-        ld      hl, msg_banner
-        call    C_PRTMSG
-        call    ask_drive               ; -> (fs_drv)
-        jp      c, dir_exit
-        call    ask_page                ; -> (da_page)
+        call    da_start                ; args / defaults
+        ld      hl, msg_banner          ; silent unless
+        call    prt_verb                ; -v / --verbose
 dir_beg:
         xor     a
         ld      (dr_rows), a
@@ -248,47 +243,6 @@ dir_exit:
         ret
 dr_quit:
         pop     bc                      ; dr_ent pushed it
-        ret
-
-; ask_drive: as in DEL.
-ask_drive:
-        ld      hl, msg_driveq
-        call    C_PRTMSG
-        ld      hl, linebuf
-        ld      b, 4
-        call    C_GETLIN
-        ld      a, (linebuf)
-        or      a
-        jr      z, ad_fd                ; empty: FD
-        sub     '0'
-        cp      3
-        jr      c, ad_set               ; 0/1/2
-        scf
-        ret
-ad_fd:
-        xor     a
-ad_set:
-        ld      (fs_drv), a
-        ret
-
-; ask_page: interactive counterpart of -p. Empty or
-; anything but Y/y means no paging (the old flow).
-ask_page:
-        xor     a
-        ld      (da_page), a
-        ld      hl, msg_pageq
-        call    C_PRTMSG
-        ld      hl, linebuf
-        ld      b, 4
-        call    C_GETLIN
-        ld      a, (linebuf)
-        cp      'Y'
-        jr      z, ap_yes
-        cp      'y'
-        ret     nz
-ap_yes:
-        ld      a, 1
-        ld      (da_page), a
         ret
 
 ; dr_page: called before printing a matched entry
@@ -830,14 +784,12 @@ dv_buf          equ     06a00h
 ; --- argument mode (roadmap 82) ---
 ; da_start: as in DEL, plus an optional pattern: the
 ; first non-option, non-drive argument is the pattern
-; (uppercased into PATBUF, max 15 chars); further
-; arguments are ignored. Carry set = no arguments.
+; (uppercased into PATBUF); further arguments are
+; ignored. No arguments keeps every default (FD, cwd,
+; no paging, no banner) and lists at once.
 da_start:
         call    get_argc
         ld      a, l
-        or      a
-        scf
-        ret     z
         ld      (da_cnt), a
         ld      a, 1
         ld      (da_on), a
@@ -1046,7 +998,6 @@ msg_verb_short: db      "-v", 0
 msg_verb_long:  db      "--verbose", 0
 msg_page_short: db      "-p", 0
 msg_page_long:  db      "--page", 0
-msg_pageq:      db      "PAGE (Y/N)? ", 0
 msg_more:       db      "--MORE-- SPACE/ENTER/q ", 0
 msg_dot:        db      ".", 0
 msg_badpat:     db      "BAD PATTERN", 13, 10, 0
@@ -1054,8 +1005,6 @@ msg_ddpat:      db      "USE DDMAP DIR"
                 db      13, 10, 0
 msg_banner:
         db      "DIR - TOSD DIRECTORY LIST", 13, 10, 0
-msg_driveq:
-        db      "DRIVE (0=FD, 1=RD0, 2=RD1)? ", 0
 msg_files:
         db      " FILES", 13, 10, 0
 msg_free:
@@ -1088,4 +1037,3 @@ dr_rows:        db      0
 da_idx:         db      0
 da_cnt:         db      0
 PATBUF:         ds      64
-linebuf:        ds      40

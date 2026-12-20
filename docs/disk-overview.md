@@ -20,8 +20,8 @@
 | [fd.d88](#fd-d88) | FS1 ver.1 システム・実証盤 | FS1 ver.1 | 可 | 79 | 12 レコード |
 | [font.d88](#font-d88) | 漢字フォント盤 | FS1 ver.0 | 可 | 5 | 926 レコード |
 | [man.d88](#man-d88) | man ページ盤 1/3 | FS1 ver.1 | 可 | 63 | 10 レコード |
-| [man2.d88](#man2-d88) | man ページ盤 2/3 | FS1 ver.1 | 可 | 63 | 13 レコード |
-| [man3.d88](#man3-d88) | man ページ盤 3/3 | FS1 ver.1 | 可 | 64 | 11 レコード |
+| [man2.d88](#man2-d88) | man ページ盤 2/3 | FS1 ver.1 | 可 | 64 | 10 レコード |
+| [man3.d88](#man3-d88) | man ページ盤 3/3 | FS1 ver.1 | 可 | 63 | 13 レコード |
 | [mced.d88](#mced-d88) | MCED 専用盤 | FS1 ver.0 | 可 | 5 | 1116 レコード |
 | [mdv.d88](#mdv-d88) | MDV／漢字エディタ盤 | FS1 ver.0 | 可 | 20 | 537 レコード |
 | [prt.d88](#prt-d88) | PRT 専用盤 | FS1 ver.0 | 可 | 7 | 1145 レコード |
@@ -170,7 +170,7 @@ CLIB2.A／MATHLIB2.A／SCHEME.A、M4、SAR／TMAKE、サンプル等、cc.d88 �
 | `BIN/CAPSUM` | 342 | 0x4000 | 能力サマリ／詳細表ドライバ（[個別文書](programs/capability.md)） |
 | `BIN/CFIOTST` | 10598 | 0x4000 | CFIO の検証プログラム |
 | `BIN/COPY` | 8519 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
-| `BIN/DIR` | 3576 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
+| `BIN/DIR` | 3405 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `BIN/ECHO` | 252 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `BIN/FALSE` | 143 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `BIN/HOOKSV` | 3208 | 0x4000 | フック管理者（KEYIN／CONOUT チェーン＋GETLIN 単一所有）と実証（[個別文書](programs/hooksv.md)） |
@@ -240,7 +240,7 @@ CLIB3.A／CLIB4.A、新規ヘッダ一式、自己検査サンプル、C版ツ�
 | `BIN/CGREP` | 24610 | 0x4000 | C版ツール CCAT／CWC／CGREP（[個別文書](programs/c-tools.md)） |
 | `BIN/COPY` | 8519 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
 | `BIN/CWC` | 24402 | 0x4000 | C版ツール CCAT／CWC／CGREP（[個別文書](programs/c-tools.md)） |
-| `BIN/DIR` | 3576 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
+| `BIN/DIR` | 3405 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `BIN/ECHO` | 252 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `BIN/SAR` | 7689 | 0x4000 | オブジェクトアーカイブ（Small AR、TOSAR 1）（[個別文書](programs/sar.md)） |
 | `BIN/TLINK` | 8432 | 0x4000 | 機上リンカー（TOSOBJ 1／TOSAR 1 アーカイブ）（[個別文書](programs/tlink.md)） |
@@ -311,7 +311,7 @@ LINT／PROF／SDBG とそのサンプルを収めた起動盤です。
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `COPY` | 8519 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
-| `DIR` | 3576 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
+| `DIR` | 3405 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `ECHO` | 252 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `FALSE` | 143 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `LINT` | 20376 | 0x4000 | C ソース静的チェッカ（[個別文書](programs/lint.md)） |
@@ -615,65 +615,155 @@ MAN 本体、全トピック索引 MANINDEX と、個別文書から生成した
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `MAN/C-TOOLS.1` | 2687 | 0x0000 | man ページ |
+| `MAN/CAL.1` | 1985 | 0x0000 | man ページ |
 | `MAN/CALC.1` | 40694 | 0x0000 | man ページ |
-| `MAN/CCAT.1` | 2687 | 0x0000 | man ページ |
+| `MAN/CAPSUM.1` | 1746 | 0x0000 | man ページ |
 | `MAN/COBASE.1` | 6183 | 0x0000 | man ページ |
-| `MAN/CPMWRAP.1` | 2487 | 0x0000 | man ページ |
-| `MAN/DATE.1` | 1985 | 0x0000 | man ページ |
-| `MAN/DD.1` | 2615 | 0x0000 | man ページ |
+| `MAN/CWC.1` | 2687 | 0x0000 | man ページ |
+| `MAN/DATETIME.1` | 1985 | 0x0000 | man ページ |
 | `MAN/DEL.1` | 5444 | 0x0000 | man ページ |
+| `MAN/ECHO.1` | 3177 | 0x0000 | man ページ |
+| `MAN/EP56TEST.1` | 3025 | 0x0000 | man ページ |
 | `MAN/ESCM-TSC.1` | 4135 | 0x0000 | man ページ |
-| `MAN/FALSE.1` | 3177 | 0x0000 | man ページ |
 | `MAN/FILER.1` | 5435 | 0x0000 | man ページ |
+| `MAN/FS1T.1` | 3670 | 0x0000 | man ページ |
 | `MAN/GGTST.1` | 5719 | 0x0000 | man ページ |
-| `MAN/GRAMSV.1` | 2879 | 0x0000 | man ページ |
-| `MAN/GREP.1` | 3702 | 0x0000 | man ページ |
-| `MAN/GWTST.1` | 2351 | 0x0000 | man ページ |
+| `MAN/GRAMOFF.1` | 2087 | 0x0000 | man ページ |
+| `MAN/GWDRV.1` | 2351 | 0x0000 | man ページ |
 | `MAN/HDDRV.1` | 3438 | 0x0000 | man ページ |
-| `MAN/HOOKTST.1` | 3409 | 0x0000 | man ページ |
+| `MAN/HEAD.1` | 3066 | 0x0000 | man ページ |
+| `MAN/HOOKSV.1` | 3409 | 0x0000 | man ページ |
 | `MAN/IME.1` | 3950 | 0x0000 | man ページ |
 | `MAN/INDEX.1` | 7451 | 0x0000 | man ページ |
-| `MAN/INIT.1` | 2945 | 0x0000 | man ページ |
 | `MAN/JCON.1` | 4731 | 0x0000 | man ページ |
 | `MAN/JCONTST.1` | 4731 | 0x0000 | man ページ |
 | `MAN/KSCED.1` | 9849 | 0x0000 | man ページ |
+| `MAN/LINT.1` | 2572 | 0x0000 | man ページ |
 | `MAN/MANINDEX` | 6992 | 0x0000 | man 全トピック索引 |
 | `MAN/MCED.1` | 7137 | 0x0000 | man ページ |
+| `MAN/MKTAPE.1` | 3633 | 0x0000 | man ページ |
+| `MAN/MKTOSD.1` | 3050 | 0x0000 | man ページ |
+| `MAN/NEWFILE.1` | 3152 | 0x0000 | man ページ |
+| `MAN/OBASE.1` | 4550 | 0x0000 | man ページ |
+| `MAN/PAGER.1` | 5741 | 0x0000 | man ページ |
+| `MAN/RDBG.1` | 6378 | 0x0000 | man ページ |
+| `MAN/SAR.1` | 5209 | 0x0000 | man ページ |
+| `MAN/SDBG.1` | 2742 | 0x0000 | man ページ |
+| `MAN/SEDRV.1` | 4954 | 0x0000 | man ページ |
+| `MAN/SHELL-A.1` | 1346 | 0x0000 | man ページ |
+| `MAN/SHELL-C.1` | 672 | 0x0000 | man ページ |
+| `MAN/SHELL-F.1` | 1723 | 0x0000 | man ページ |
+| `MAN/SHELL-K.1` | 1481 | 0x0000 | man ページ |
+| `MAN/SHELL-R.1` | 1975 | 0x0000 | man ページ |
+| `MAN/SHELL-V.1` | 765 | 0x0000 | man ページ |
+| `MAN/SHELL-W.1` | 2303 | 0x0000 | man ページ |
+| `MAN/SHELL-X.1` | 3936 | 0x0000 | man ページ |
+| `MAN/STDIO.1` | 3763 | 0x0000 | man ページ |
+| `MAN/TFORT.1` | 729 | 0x0000 | man ページ |
+| `MAN/TINYBASI.1` | 12006 | 0x0000 | man ページ |
+| `MAN/TISH.1` | 6787 | 0x0000 | man ページ |
+| `MAN/TOUCH.1` | 3177 | 0x0000 | man ページ |
+| `MAN/TPROLOG.1` | 1496 | 0x0000 | man ページ |
+| `MAN/TPYTHON.1` | 1098 | 0x0000 | man ページ |
+| `MAN/TSCMSH.1` | 8444 | 0x0000 | man ページ |
+| `MAN/TUPL.1` | 2315 | 0x0000 | man ページ |
+| `MAN/WAVTAPE.1` | 3424 | 0x0000 | man ページ |
+| `MAN/WGREP.1` | 2298 | 0x0000 | man ページ |
+| `MAN/WICS.1` | 2766 | 0x0000 | man ページ |
+| `MAN/WICSC.1` | 2956 | 0x0000 | man ページ |
+| `MAN/YAHBI.1` | 9586 | 0x0000 | man ページ |
+
+## man2.d88
+
+MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収めた起動盤です。
+
+- 形式：FS1 ver.1／ファイル数：64／空き：10 レコード（2560 バイト）
+
+### 起動・システム要素
+
+| パス | サイズ | ロード | 説明 |
+|---|---:|---|---|
+| `.FS2MOD` | 3964 | 0xD000 | FS1 ver.1 主モジュール |
+| `.SHELL` | 6901 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10381 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `PATHRUN` | 3523 | 0x4000 | PATH／LIBPATH 検索ローダー |
+
+### コマンド・プログラム
+
+| パス | サイズ | ロード | 説明 |
+|---|---:|---|---|
+| `BIN/MAN` | 2702 | 0x4000 | マニュアルページの表示（[個別文書](programs/man.md)） |
+
+### 共有モジュール・データ（/SHARE）
+
+| パス | サイズ | ロード | 説明 |
+|---|---:|---|---|
+| `SHARE/.CFIO` | 12773 | 0x9000 | 共通ファイル入出力モジュール |
+
+### man ページ・索引
+
+| パス | サイズ | ロード | 説明 |
+|---|---:|---|---|
+| `MAN/C-TOOLS.1` | 2687 | 0x0000 | man ページ |
+| `MAN/CAT.1` | 5741 | 0x0000 | man ページ |
+| `MAN/CCAT.1` | 2687 | 0x0000 | man ページ |
+| `MAN/COPY.1` | 9325 | 0x0000 | man ページ |
+| `MAN/CPMWRAP.1` | 2487 | 0x0000 | man ページ |
+| `MAN/CPP.1` | 7120 | 0x0000 | man ページ |
+| `MAN/DATE.1` | 1985 | 0x0000 | man ページ |
+| `MAN/DD.1` | 2615 | 0x0000 | man ページ |
+| `MAN/DDMAP.1` | 14478 | 0x0000 | man ページ |
+| `MAN/DIAGNOST.1` | 20260 | 0x0000 | man ページ |
+| `MAN/DIFF.1` | 3775 | 0x0000 | man ページ |
+| `MAN/DIR.1` | 3693 | 0x0000 | man ページ |
+| `MAN/DISASM.1` | 5193 | 0x0000 | man ページ |
+| `MAN/EDAS.1` | 8172 | 0x0000 | man ページ |
+| `MAN/EXCALC.1` | 14924 | 0x0000 | man ページ |
+| `MAN/FALSE.1` | 3177 | 0x0000 | man ページ |
+| `MAN/FCOPY.1` | 6412 | 0x0000 | man ページ |
+| `MAN/GRAMSV.1` | 2879 | 0x0000 | man ページ |
+| `MAN/GREP.1` | 3702 | 0x0000 | man ページ |
+| `MAN/GWTST.1` | 2351 | 0x0000 | man ページ |
+| `MAN/HOOKTST.1` | 3409 | 0x0000 | man ページ |
+| `MAN/INIT.1` | 2945 | 0x0000 | man ページ |
+| `MAN/LESS.1` | 5741 | 0x0000 | man ページ |
+| `MAN/MAN.1` | 4311 | 0x0000 | man ページ |
+| `MAN/MANINDEX` | 6992 | 0x0000 | man 全トピック索引 |
+| `MAN/MMLTST.1` | 5151 | 0x0000 | man ページ |
 | `MAN/MON.1` | 1878 | 0x0000 | man ページ |
 | `MAN/MT.1` | 3614 | 0x0000 | man ページ |
-| `MAN/OBASE.1` | 4550 | 0x0000 | man ページ |
+| `MAN/NEWASM.1` | 9814 | 0x0000 | man ページ |
 | `MAN/OVLMGR.1` | 1635 | 0x0000 | man ページ |
-| `MAN/PAGER.1` | 5741 | 0x0000 | man ページ |
+| `MAN/PROCMGR.1` | 5061 | 0x0000 | man ページ |
 | `MAN/PRT.1` | 2697 | 0x0000 | man ページ |
-| `MAN/RDBG.1` | 6378 | 0x0000 | man ページ |
+| `MAN/RAYDEMO.1` | 5768 | 0x0000 | man ページ |
+| `MAN/RCS.1` | 4364 | 0x0000 | man ページ |
 | `MAN/RDGTST.1` | 934 | 0x0000 | man ページ |
-| `MAN/SAR.1` | 5209 | 0x0000 | man ページ |
+| `MAN/REBUILD.1` | 4090 | 0x0000 | man ページ |
+| `MAN/RMM.1` | 4769 | 0x0000 | man ページ |
 | `MAN/SED.1` | 2990 | 0x0000 | man ページ |
-| `MAN/SEDRV.1` | 4954 | 0x0000 | man ページ |
+| `MAN/SETST.1` | 4954 | 0x0000 | man ページ |
 | `MAN/SHELL-D.1` | 1281 | 0x0000 | man ページ |
 | `MAN/SHELL-E.1` | 1243 | 0x0000 | man ページ |
 | `MAN/SHELL-G.1` | 2714 | 0x0000 | man ページ |
 | `MAN/SHELL-M.1` | 1393 | 0x0000 | man ページ |
 | `MAN/SHELL-S.1` | 1618 | 0x0000 | man ページ |
 | `MAN/SHELL-U.1` | 1066 | 0x0000 | man ページ |
-| `MAN/SHELL-X.1` | 3936 | 0x0000 | man ページ |
 | `MAN/SORT.1` | 3205 | 0x0000 | man ページ |
+| `MAN/SOSFIL.1` | 6933 | 0x0000 | man ページ |
 | `MAN/SOSWRAP.1` | 2158 | 0x0000 | man ページ |
+| `MAN/TAR.1` | 5993 | 0x0000 | man ページ |
 | `MAN/TCLAS.1` | 729 | 0x0000 | man ページ |
 | `MAN/TIME.1` | 1985 | 0x0000 | man ページ |
-| `MAN/TINYBASI.1` | 12006 | 0x0000 | man ページ |
-| `MAN/TISH.1` | 6787 | 0x0000 | man ページ |
+| `MAN/TLINK.1` | 10070 | 0x0000 | man ページ |
 | `MAN/TPASCAL.1` | 729 | 0x0000 | man ページ |
 | `MAN/TRUE.1` | 3177 | 0x0000 | man ページ |
-| `MAN/TSCMSH.1` | 8444 | 0x0000 | man ページ |
 | `MAN/TVI.1` | 3812 | 0x0000 | man ページ |
 | `MAN/WC.1` | 3495 | 0x0000 | man ページ |
 | `MAN/WICS-TOO.1` | 2298 | 0x0000 | man ページ |
 | `MAN/WIDTH.1` | 2434 | 0x0000 | man ページ |
-| `MAN/YAHBI.1` | 9586 | 0x0000 | man ページ |
 
-## man2.d88
+## man3.d88
 
 MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収めた起動盤です。
 
@@ -705,152 +795,62 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `MAN/AWK.1` | 2951 | 0x0000 | man ページ |
+| `MAN/CALCCFG.1` | 7803 | 0x0000 | man ページ |
 | `MAN/CAPABILI.1` | 1746 | 0x0000 | man ページ |
 | `MAN/CAPDET.1` | 1746 | 0x0000 | man ページ |
-| `MAN/CAT.1` | 5741 | 0x0000 | man ページ |
+| `MAN/CC.1` | 18982 | 0x0000 | man ページ |
 | `MAN/CFIOTST.1` | 3231 | 0x0000 | man ページ |
 | `MAN/CGREP.1` | 2687 | 0x0000 | man ページ |
-| `MAN/COPY.1` | 9325 | 0x0000 | man ページ |
-| `MAN/CPP.1` | 7120 | 0x0000 | man ページ |
-| `MAN/DDMAP.1` | 14478 | 0x0000 | man ページ |
-| `MAN/DIAGNOST.1` | 20260 | 0x0000 | man ページ |
-| `MAN/DIFF.1` | 3775 | 0x0000 | man ページ |
-| `MAN/DIR.1` | 3563 | 0x0000 | man ページ |
-| `MAN/DISASM.1` | 5193 | 0x0000 | man ページ |
-| `MAN/EDAS.1` | 8172 | 0x0000 | man ページ |
+| `MAN/DIFFPATC.1` | 3775 | 0x0000 | man ページ |
 | `MAN/EDIS.1` | 2687 | 0x0000 | man ページ |
 | `MAN/EMMDIAG.1` | 2540 | 0x0000 | man ページ |
-| `MAN/EXCALC.1` | 14924 | 0x0000 | man ページ |
-| `MAN/FCOPY.1` | 6412 | 0x0000 | man ページ |
 | `MAN/FDDIAG.1` | 2146 | 0x0000 | man ページ |
 | `MAN/FDIR.1` | 3162 | 0x0000 | man ページ |
 | `MAN/FNEW.1` | 3790 | 0x0000 | man ページ |
+| `MAN/FSUTIL.1` | 3331 | 0x0000 | man ページ |
+| `MAN/GGDRV.1` | 5719 | 0x0000 | man ページ |
 | `MAN/GRAMON.1` | 2087 | 0x0000 | man ページ |
 | `MAN/GRMTST.1` | 2879 | 0x0000 | man ページ |
 | `MAN/HDDTST.1` | 3438 | 0x0000 | man ページ |
 | `MAN/HELP.1` | 2347 | 0x0000 | man ページ |
 | `MAN/KANJI.1` | 2945 | 0x0000 | man ページ |
-| `MAN/LESS.1` | 5741 | 0x0000 | man ページ |
-| `MAN/MAN.1` | 4311 | 0x0000 | man ページ |
-| `MAN/MANINDEX` | 6992 | 0x0000 | man 全トピック索引 |
-| `MAN/MATCH3.1` | 3587 | 0x0000 | man ページ |
-| `MAN/MMLTST.1` | 5151 | 0x0000 | man ページ |
-| `MAN/NEWASM.1` | 9814 | 0x0000 | man ページ |
-| `MAN/PATCH.1` | 3775 | 0x0000 | man ページ |
-| `MAN/PROCMGR.1` | 5061 | 0x0000 | man ページ |
-| `MAN/PROF.1` | 1878 | 0x0000 | man ページ |
-| `MAN/RAYDEMO.1` | 5768 | 0x0000 | man ページ |
-| `MAN/RCS.1` | 4364 | 0x0000 | man ページ |
-| `MAN/REBUILD.1` | 4090 | 0x0000 | man ページ |
-| `MAN/RGCS.1` | 2729 | 0x0000 | man ページ |
-| `MAN/RMM.1` | 4769 | 0x0000 | man ページ |
-| `MAN/SCALC.1` | 1567 | 0x0000 | man ページ |
-| `MAN/SETST.1` | 4954 | 0x0000 | man ページ |
-| `MAN/SHELL-H.1` | 1091 | 0x0000 | man ページ |
-| `MAN/SHELL-J.1` | 785 | 0x0000 | man ページ |
-| `MAN/SHELL-L.1` | 2640 | 0x0000 | man ページ |
-| `MAN/SHELL-T.1` | 1588 | 0x0000 | man ページ |
-| `MAN/SOSFIL.1` | 6933 | 0x0000 | man ページ |
-| `MAN/TAIL.1` | 3153 | 0x0000 | man ページ |
-| `MAN/TAR.1` | 5993 | 0x0000 | man ページ |
-| `MAN/TASH.1` | 3432 | 0x0000 | man ページ |
-| `MAN/TCOBOL.1` | 729 | 0x0000 | man ページ |
-| `MAN/TLINK.1` | 10070 | 0x0000 | man ページ |
-| `MAN/TPERL.1` | 1490 | 0x0000 | man ページ |
-| `MAN/TPJS.1` | 1070 | 0x0000 | man ページ |
-| `MAN/USELOOP.1` | 3049 | 0x0000 | man ページ |
-| `MAN/WCAT.1` | 2298 | 0x0000 | man ページ |
-| `MAN/WWC.1` | 2298 | 0x0000 | man ページ |
-
-## man3.d88
-
-MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収めた起動盤です。
-
-- 形式：FS1 ver.1／ファイル数：64／空き：11 レコード（2816 バイト）
-
-### 起動・システム要素
-
-| パス | サイズ | ロード | 説明 |
-|---|---:|---|---|
-| `.FS2MOD` | 3964 | 0xD000 | FS1 ver.1 主モジュール |
-| `.SHELL` | 6901 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10381 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
-| `PATHRUN` | 3523 | 0x4000 | PATH／LIBPATH 検索ローダー |
-
-### コマンド・プログラム
-
-| パス | サイズ | ロード | 説明 |
-|---|---:|---|---|
-| `BIN/MAN` | 2702 | 0x4000 | マニュアルページの表示（[個別文書](programs/man.md)） |
-
-### 共有モジュール・データ（/SHARE）
-
-| パス | サイズ | ロード | 説明 |
-|---|---:|---|---|
-| `SHARE/.CFIO` | 12773 | 0x9000 | 共通ファイル入出力モジュール |
-
-### man ページ・索引
-
-| パス | サイズ | ロード | 説明 |
-|---|---:|---|---|
-| `MAN/CAL.1` | 1985 | 0x0000 | man ページ |
-| `MAN/CALCCFG.1` | 7803 | 0x0000 | man ページ |
-| `MAN/CAPSUM.1` | 1746 | 0x0000 | man ページ |
-| `MAN/CC.1` | 18982 | 0x0000 | man ページ |
-| `MAN/CWC.1` | 2687 | 0x0000 | man ページ |
-| `MAN/DATETIME.1` | 1985 | 0x0000 | man ページ |
-| `MAN/DIFFPATC.1` | 3775 | 0x0000 | man ページ |
-| `MAN/ECHO.1` | 3177 | 0x0000 | man ページ |
-| `MAN/EP56TEST.1` | 3025 | 0x0000 | man ページ |
-| `MAN/FS1T.1` | 3670 | 0x0000 | man ページ |
-| `MAN/FSUTIL.1` | 3331 | 0x0000 | man ページ |
-| `MAN/GGDRV.1` | 5719 | 0x0000 | man ページ |
-| `MAN/GRAMOFF.1` | 2087 | 0x0000 | man ページ |
-| `MAN/GWDRV.1` | 2351 | 0x0000 | man ページ |
-| `MAN/HEAD.1` | 3066 | 0x0000 | man ページ |
-| `MAN/HOOKSV.1` | 3409 | 0x0000 | man ページ |
-| `MAN/LINT.1` | 2572 | 0x0000 | man ページ |
 | `MAN/M4.1` | 6216 | 0x0000 | man ページ |
 | `MAN/MANINDEX` | 6992 | 0x0000 | man 全トピック索引 |
+| `MAN/MATCH3.1` | 3587 | 0x0000 | man ページ |
 | `MAN/MDV.1` | 12435 | 0x0000 | man ページ |
-| `MAN/MKTAPE.1` | 3633 | 0x0000 | man ページ |
-| `MAN/MKTOSD.1` | 3050 | 0x0000 | man ページ |
 | `MAN/MMLDRV.1` | 5151 | 0x0000 | man ページ |
 | `MAN/MORE.1` | 5741 | 0x0000 | man ページ |
-| `MAN/NEWFILE.1` | 3152 | 0x0000 | man ページ |
+| `MAN/PATCH.1` | 3775 | 0x0000 | man ページ |
+| `MAN/PROF.1` | 1878 | 0x0000 | man ページ |
 | `MAN/REN.1` | 4090 | 0x0000 | man ページ |
 | `MAN/RESCTL.1` | 4967 | 0x0000 | man ページ |
+| `MAN/RGCS.1` | 2729 | 0x0000 | man ページ |
 | `MAN/RGEDIT.1` | 5234 | 0x0000 | man ページ |
 | `MAN/RREL.1` | 4112 | 0x0000 | man ページ |
+| `MAN/SCALC.1` | 1567 | 0x0000 | man ページ |
 | `MAN/SCED.1` | 7088 | 0x0000 | man ページ |
-| `MAN/SDBG.1` | 2742 | 0x0000 | man ページ |
-| `MAN/SHELL-A.1` | 1346 | 0x0000 | man ページ |
-| `MAN/SHELL-C.1` | 672 | 0x0000 | man ページ |
-| `MAN/SHELL-F.1` | 1723 | 0x0000 | man ページ |
+| `MAN/SHELL-H.1` | 1091 | 0x0000 | man ページ |
 | `MAN/SHELL-I.1` | 5001 | 0x0000 | man ページ |
-| `MAN/SHELL-K.1` | 1481 | 0x0000 | man ページ |
+| `MAN/SHELL-J.1` | 785 | 0x0000 | man ページ |
+| `MAN/SHELL-L.1` | 2640 | 0x0000 | man ページ |
 | `MAN/SHELL-N.1` | 4553 | 0x0000 | man ページ |
-| `MAN/SHELL-R.1` | 1975 | 0x0000 | man ページ |
-| `MAN/SHELL-V.1` | 765 | 0x0000 | man ページ |
-| `MAN/SHELL-W.1` | 2303 | 0x0000 | man ページ |
+| `MAN/SHELL-T.1` | 1588 | 0x0000 | man ページ |
 | `MAN/SMALLC.1` | 9898 | 0x0000 | man ページ |
 | `MAN/SOSCRN.1` | 5735 | 0x0000 | man ページ |
-| `MAN/STDIO.1` | 3763 | 0x0000 | man ページ |
-| `MAN/TFORT.1` | 729 | 0x0000 | man ページ |
+| `MAN/TAIL.1` | 3153 | 0x0000 | man ページ |
+| `MAN/TASH.1` | 3432 | 0x0000 | man ページ |
+| `MAN/TCOBOL.1` | 729 | 0x0000 | man ページ |
 | `MAN/TIAD.1` | 6016 | 0x0000 | man ページ |
 | `MAN/TINY-SCH.1` | 8943 | 0x0000 | man ページ |
 | `MAN/TMAKE.1` | 4775 | 0x0000 | man ページ |
-| `MAN/TOUCH.1` | 3177 | 0x0000 | man ページ |
-| `MAN/TPROLOG.1` | 1496 | 0x0000 | man ページ |
-| `MAN/TPYTHON.1` | 1098 | 0x0000 | man ページ |
+| `MAN/TPERL.1` | 1490 | 0x0000 | man ページ |
+| `MAN/TPJS.1` | 1070 | 0x0000 | man ページ |
 | `MAN/TSCM.1` | 19597 | 0x0000 | man ページ |
 | `MAN/TSHELL.1` | 6787 | 0x0000 | man ページ |
-| `MAN/TUPL.1` | 2315 | 0x0000 | man ページ |
+| `MAN/USELOOP.1` | 3049 | 0x0000 | man ページ |
 | `MAN/VSHOOT.1` | 10049 | 0x0000 | man ページ |
-| `MAN/WAVTAPE.1` | 3424 | 0x0000 | man ページ |
-| `MAN/WGREP.1` | 2298 | 0x0000 | man ページ |
-| `MAN/WICS.1` | 2766 | 0x0000 | man ページ |
-| `MAN/WICSC.1` | 2956 | 0x0000 | man ページ |
+| `MAN/WCAT.1` | 2298 | 0x0000 | man ページ |
+| `MAN/WWC.1` | 2298 | 0x0000 | man ページ |
 
 ## mced.d88
 
@@ -1002,7 +1002,7 @@ Minix root disk 的な1枚完結起動盤です。dd-mmap 環境、TISH 初期�
 | `BIN/DD` | 2480 | 0x4000 | ブロックコピー（[個別文書](programs/dd.md)） |
 | `BIN/DDMAP` | 14335 | 0x4000 | デバイス直結 mmap（dd-mmap）（[個別文書](programs/ddmap.md)） |
 | `BIN/DEL` | 2873 | 0x4000 | ファイルの削除（[個別文書](programs/del.md)） |
-| `BIN/DIR` | 3576 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
+| `BIN/DIR` | 3405 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `BIN/ECHO` | 252 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `BIN/FALSE` | 143 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `BIN/FCOPY` | 12003 | 0x4000 | 外来形式⇔TOSD のファイル複写（[個別文書](programs/fcopy.md)） |
@@ -1226,7 +1226,7 @@ Tiny ash（POSIX sh サブセット）とオーバーレイ、HELLO.SH サンプ
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `DDHELLO` | 411 | 0xBC00 | dd-mmap 実行サンプル（TOSR） |
-| `DIR` | 3576 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
+| `DIR` | 3405 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `ECHO` | 252 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `FALSE` | 143 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `TASH` | 20140 | 0x4000 | Tiny ash（POSIX sh サブセット） |
@@ -1263,7 +1263,7 @@ TCOBOL／TFORT／TPASCAL と HELLO サンプルを収めた起動盤です。
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `DIR` | 3576 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
+| `DIR` | 3405 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `ECHO` | 252 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `FALSE` | 143 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `TCOBOL` | 40374 | 0x4000 | Tiny古典言語（[個別文書](programs/tclas.md)） |
@@ -1304,7 +1304,7 @@ TIAD（パッド GUI 環境）と TUPL、サンプルアプリを収めた起動
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `DIR` | 3576 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
+| `DIR` | 3405 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `ECHO` | 252 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `FALSE` | 143 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `TIAD` | 40837 | 0x4000 | Tiny Intelligent Action Pad（テキストモードのパッドGUI）（[個別文書](programs/tiad.md)） |
@@ -1391,7 +1391,7 @@ FS1 ver.1 標準ディレクトリ配置のデータ盤です。単体では起�
 | `BIN/DATE` | 794 | 0x4000 | 日時・カレンダー（[個別文書](programs/datetime.md)） |
 | `BIN/DEL` | 2873 | 0x4000 | ファイルの削除（[個別文書](programs/del.md)） |
 | `BIN/DIFF` | 7313 | 0x4000 | 差分作成と適用（unified diff）（[個別文書](programs/diffpatch.md)） |
-| `BIN/DIR` | 3576 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
+| `BIN/DIR` | 3405 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `BIN/FSUTIL` | 5492 | 0x4000 | FS1 ver.1 ディレクトリ／リンク操作（[個別文書](programs/fsutil.md)） |
 | `BIN/GREP` | 2945 | 0x4000 | テキスト検索（[個別文書](programs/grep.md)） |
 | `BIN/HEAD` | 2716 | 0x4000 | 先頭行・先頭バイトの表示（[個別文書](programs/head.md)） |
@@ -1531,7 +1531,7 @@ TPJS と HELLO.JS サンプルを収めた起動盤です。
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `DIR` | 3576 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
+| `DIR` | 3405 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `ECHO` | 252 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `FALSE` | 143 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `TPJS` | 34675 | 0x4000 | Tiny PocketJS（関数・配列・console.log）（[個別文書](programs/tpjs.md)） |
@@ -1576,7 +1576,7 @@ TPROLOG と FAMILY.PRO サンプルを収めた起動盤です。
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `DIR` | 3576 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
+| `DIR` | 3405 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `ECHO` | 252 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `FALSE` | 143 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `TPROLOG` | 32720 | 0x4000 | Tiny Prolog（単一化・バックトラッキング・カット）（[個別文書](programs/tprolog.md)） |
@@ -1613,7 +1613,7 @@ TPYTHON と HELLO.PY サンプルを収めた起動盤です。
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `DIR` | 3576 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
+| `DIR` | 3405 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `ECHO` | 252 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `FALSE` | 143 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `TPYTHON` | 35186 | 0x4000 | Tiny Python（関数・リスト・インデントブロック）（[個別文書](programs/tpython.md)） |
