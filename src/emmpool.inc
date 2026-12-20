@@ -814,9 +814,12 @@ epuf_next:
         ret
 
 ; ---------------------------------------------------------------
-; Service 4: user start. HL = 4-byte key -> A = slot,
-; DE = slot. Existing key returns its slot; else a slot
-; is claimed (generation preserved across end/start).
+; Service 4: user start. HL = 4-byte owner signature
+; -> A = slot, DE = slot, B = claim sequence (slot + 1,
+; the /DEV owner name is signature + sequence, spec
+; 3.7.7). The sequence is also stored at user entry +5.
+; Existing key returns its slot; else a slot is claimed
+; (generation at +4 preserved across end/start).
 ; ---------------------------------------------------------------
 ep_ustart:
         call    ep_ckinit
@@ -825,6 +828,17 @@ ep_ustart:
         call    ep_ufind
         cp      0ffh
         jr      z, epus_new
+        push    af
+        call    ep_uptr
+        pop     af
+        inc     a
+        ld      b, a                    ; claim sequence
+        dec     a
+        push    af
+        ld      de, 5
+        add     hl, de                  ; +5 sequence
+        ld      (hl), b
+        pop     af
         ld      d, 0
         ld      e, a
         or      a
@@ -853,9 +867,14 @@ epus_take:
         push    af
         ld      hl, (EP_KEYSRC)
         ld      bc, 4
-        ldir                            ; key
+        ldir                            ; signature +0..+3
+        inc     de                      ; +4 generation kept
+        pop     af
+        push    af
+        inc     a
+        ld      (de), a                 ; +5 claim sequence
+        ld      b, a
         xor     a
-        ld      (de), a                 ; +5 default flags
         inc     de
         ld      (de), a                 ; +6 extent count
         inc     de

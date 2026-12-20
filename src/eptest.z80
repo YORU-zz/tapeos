@@ -12,7 +12,8 @@
 ; Tests:
 ;  T1 EPADR: version 1, 13 services
 ;  T2 query: capacity = 4096 pages (16 MB, roadmap 176)
-;  T3 user start "TEST"
+;  T3 user start "TEST" (owner name: B = claim
+;     sequence = slot + 1, stored at UTAB +5)
 ;  T4 alloc 3 pages -> head 41, id 1
 ;  T5 write/read 100 bytes at offset 4070 (crosses the
 ;     head page's payload end at 4080), compare
@@ -92,6 +93,19 @@ t3:
         jr      nc, f3
         inc     a
         ld      (own), a
+        cp      b                        ; B = sequence
+        jr      nz, f3
+        dec     a
+        add     a, a
+        add     a, a
+        add     a, a                    ; slot * 8
+        ld      e, a
+        ld      d, 0
+        ld      hl, 0ec60h + 5          ; UTAB entry +5
+        add     hl, de
+        ld      a, (own)
+        cp      (hl)
+        jr      nz, f3
         jr      t4
 f3:
         ld      a, 0e3h

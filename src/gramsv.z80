@@ -62,6 +62,22 @@
 ;                palette ports, bit2 window-driver
 ;                storage form). The capability form
 ;                roadmap 42 consumes. Carry clear.
+;   6 name    HL = 5-byte buffer -> owner name there
+;                (4-byte signature + 1-byte claim
+;                sequence, spec 3.7.7), A = token,
+;                B = sequence. Free: carry set,
+;                A = 6. Unknown token: signature is
+;                the token padded with spaces.
+;   7 acquire-named HL = 4-byte signature; as 2 with
+;                the registered token for that
+;                signature. Unknown signature:
+;                carry set, A = 2.
+;   8 release-named HL = 4-byte signature; as 4.
+; The claim sequence lives in GRAMST+2 bits 1..7 and
+; increments on each free -> owned transition through
+; this layer (wrapping 127 -> 1). Direct cell
+; arbitration (JCON/MDV/KSCED/TISH/VSHOOT/MATCH3)
+; resets it to 0, the legacy unnamed claim.
 ; Errors are the 121 codes (2 bad argument, 10 owner
 ; busy). BC/DE/HL are destroyed except as returned.
 ;
@@ -96,9 +112,10 @@ SYS_GRF_CLEAR   equ     070h
         ds      2, 0                    ; +30 reserved
 
 gr_table:
-        db      1, 6
+        db      1, 9
         dw      gr_query, gr_state, gr_acquire
         dw      gr_init, gr_release, gr_info
+        dw      gr_name, gr_acq_named, gr_rel_named
 
 gr_table_entry:
         ld      hl, gr_table
@@ -193,7 +210,14 @@ gr_acq_new:
         ld      (GRAMST), a
         ld      a, 1
         ld      (GRAMST + 1), a
-        xor     a
+        ld      a, (GRAMST + 2)         ; claim sequence
+        srl     a                       ; bits 1..7
+        inc     a
+        cp      128
+        jr      c, gr_acq_seq
+        ld      a, 1                    ; wrap 127 -> 1
+gr_acq_seq:
+        add     a, a
         ld      (GRAMST + 2), a         ; not initialised yet
 gr_acq_ok:
         ld      a, b
@@ -243,7 +267,8 @@ gr_init:
 gr_init_clear:
         rst     008h
         db      SYS_GRF_CLEAR
-        ld      a, 1
+        ld      a, (GRAMST + 2)
+        or      001h
         ld      (GRAMST + 2), a         ; initialised
         xor     a                       ; A = 0, carry clear
         ret
@@ -258,7 +283,10 @@ gr_release:
         jr      nz, gr_rel_left
         xor     a
         ld      (GRAMST), a             ; free
+        ld      a, (GRAMST + 2)
+        and     0feh                    ; keep claim sequence
         ld      (GRAMST + 2), a
+        xor     a
         rst     008h
         db      SYS_DISP_GRAM           ; hide (A = 0)
         xor     a                       ; A = 0 left
@@ -266,3 +294,128 @@ gr_release:
 gr_rel_left:
         or      a                       ; A = count, carry clear
         ret
+
+; ---------------------------------------------------------------
+; Owner name (2026-12-20, spec 3.7.7): the /DEV owner
+; name is a 4-byte signature plus a 1-byte claim
+; sequence. GRAM tokens are the legacy 1-byte form;
+; this table is the signature registry for the known
+; consumer classes. Entry: token, signature (4).
+; ---------------------------------------------------------------
+gr_sigtab:
+        db      'R', "RDSK"
+        db      'D', "DDMP"
+        db      'J', "JCON"
+        db      'M', "MDV "
+        db      'K', "KSCD"
+        db      'T', "TISH"
+        db      'S', "TSCM"
+        db      'C', "CCPL"
+        db      'V', "VSHO"
+        db      '3', "MAT3"
+        db      0
+
+; gr_sigfind: A = token -> HL = signature, carry set
+; when the token is not registered.
+gr_sigfind:
+        ld      b, a
+        ld      hl, gr_sigtab
+gr_sf_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, gr_sf_no
+        cp      b
+        jr      z, gr_sf_hit
+        ld      de, 5
+        add     hl, de
+        jr      gr_sf_lp
+gr_sf_hit:
+        inc     hl
+        or      a
+        ret
+gr_sf_no:
+        scf
+        ret
+
+; gr_tokfind: HL = signature -> A = token, carry set
+; when the signature is not registered.
+gr_tokfind:
+        ld      (gr_nsrc), hl
+        ld      hl, gr_sigtab
+gr_tf_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, gr_sf_no
+        push    hl
+        inc     hl
+        ld      de, (gr_nsrc)
+        ld      b, 4
+gr_tf_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, gr_tf_next
+        inc     hl
+        inc     de
+        djnz    gr_tf_cmp
+        pop     hl
+        ld      a, (hl)                 ; token
+        or      a
+        ret
+gr_tf_next:
+        pop     hl
+        ld      de, 5
+        add     hl, de
+        jr      gr_tf_lp
+gr_nsrc:
+        dw      0
+
+gr_name:
+        push    hl                      ; buffer
+        call    gr_cells
+        ld      a, (GRAMST)
+        or      a
+        jr      z, gr_name_free
+        call    gr_sigfind
+        jr      c, gr_name_pad
+        pop     de                      ; buffer
+        push    de
+        ld      bc, 4
+        ldir                            ; signature
+        jr      gr_name_seq
+gr_name_pad:
+        pop     de
+        push    de
+        ld      a, (GRAMST)
+        ld      (de), a
+        inc     de
+        ld      a, ' '
+        ld      (de), a
+        inc     de
+        ld      (de), a
+        inc     de
+        ld      (de), a
+        inc     de
+gr_name_seq:
+        ld      a, (GRAMST + 2)
+        srl     a                       ; claim sequence
+        ld      (de), a
+        ld      b, a
+        pop     hl                      ; buffer
+        ld      a, (GRAMST)             ; token
+        or      a
+        ret
+gr_name_free:
+        pop     hl
+        ld      a, 6
+        scf
+        ret
+
+gr_acq_named:
+        call    gr_tokfind
+        jp      c, gr_err2
+        jp      gr_acquire
+
+gr_rel_named:
+        call    gr_tokfind
+        jp      c, gr_err2
+        jp      gr_release

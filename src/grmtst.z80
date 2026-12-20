@@ -22,6 +22,10 @@
 ;   +9 release: non-owner release refused, count
 ;      2 -> 1 keeps ownership, 1 -> 0 frees and the
 ;      state reads free again
+;   +10 owner name: acquire-named "JCON", name query
+;      returns signature + nonzero claim sequence,
+;      release-named frees, name query then fails 6,
+;      unknown signature fails 2
 ; GRAM contents are destroyed (init clears the plane).
 ;
 ; Assemble from the tapeos/ directory.
@@ -61,7 +65,7 @@ start:
         jp      nz, finish
         inc     hl
         ld      a, (hl)
-        cp      6                        ; entry count
+        cp      9                        ; entry count
         jp      nz, finish
 
         call    t_query
@@ -83,9 +87,13 @@ g3f:
         jr      c, finish
         ld      a, 1
         ld      (STATUS + 9), a
+        call    t_name
+        jr      c, finish
+        ld      a, 1
+        ld      (STATUS + 10), a
 finish:
         ld      hl, STATUS + 6
-        ld      b, 4
+        ld      b, 5
         xor     a
 fin_lp:
         ld      c, a
@@ -359,6 +367,65 @@ t_release:
         jp      nz, fail
         or      a
         ret
+
+; t_name: owner name form (spec 3.7.7).
+t_name:
+        ld      a, 7                    ; acquire-named
+        call    gr_entry
+        ld      hl, sig_jcon
+        call    gr_go
+        jp      c, fail
+        cp      'J'
+        jp      nz, fail
+        ld      a, 6                    ; name query
+        call    gr_entry
+        ld      hl, namebuf
+        call    gr_go
+        jp      c, fail
+        cp      'J'
+        jp      nz, fail
+        ld      a, b                    ; sequence nonzero
+        or      a
+        jp      z, fail
+        ld      hl, namebuf
+        ld      de, sig_jcon
+        ld      b, 4
+tn_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jp      nz, fail
+        inc     hl
+        inc     de
+        djnz    tn_cmp
+        ld      a, (hl)                 ; stored sequence
+        or      a
+        jp      z, fail
+        ld      a, 8                    ; release-named
+        call    gr_entry
+        ld      hl, sig_jcon
+        call    gr_go
+        jp      c, fail
+        or      a
+        jp      nz, fail
+        ld      a, 6                    ; name query: free
+        call    gr_entry
+        ld      hl, namebuf
+        call    gr_go
+        jp      nc, fail
+        cp      6
+        jp      nz, fail
+        ld      a, 7                    ; unknown signature
+        call    gr_entry
+        ld      hl, sig_bad
+        call    gr_go
+        jp      nc, fail
+        cp      2
+        jp      nz, fail
+        or      a
+        ret
+sig_jcon:       db      "JCON"
+sig_bad:        db      "XXXX"
+namebuf:        ds      5, 0
 
 grtab:          dw      0
 grvec:          dw      0

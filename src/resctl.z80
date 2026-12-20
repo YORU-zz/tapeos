@@ -63,6 +63,7 @@ IOCS_BASE       equ     0e400h
 C_CONOUT        equ     IOCS_BASE + 3 * 2
 C_PRTMSG        equ     IOCS_BASE + 3 * 3
 C_CRLF          equ     IOCS_BASE + 3 * 4
+C_HEXOUT        equ     IOCS_BASE + 3 * 8
 C_HEX16         equ     IOCS_BASE + 3 * 9
 C_MINIT         equ     IOCS_BASE + 3 * 17
 C_MDIR          equ     IOCS_BASE + 3 * 18
@@ -1324,10 +1325,13 @@ zp_wn:
         or      a
         ret
 ; zp_owners: EMM pool owner breakdown (2026-12-19,
-; B4): one "OWN <key4> <pages hex>" line per owner
-; class with a nonzero extent total - SYS (0FFh
+; B4; owner name form 2026-12-20): one
+; "OWN <sig4><seq2hex> <pages hex>" line per owner
+; class with a nonzero extent total - SYS FF (0FFh
 ; reservations), then each user slot's
-; 4-byte key from EP_UTAB. Pages are the extent-table
+; 4-byte signature + claim sequence from EP_UTAB
+; (+5, slot + 1 fallback for pre-name tables).
+; Pages are the extent-table
 ; unit (count field); the ledger above is in blocks.
 ; Rescans the extent table per class (18 x 32, trivial)
 ; instead of holding an aggregation array.
@@ -1338,11 +1342,9 @@ zp_owners:
                                         ; summary line above)
 zo_cls:
         ld      a, (zp_lcur)
-        cp      1
-        ld      a, 0ffh
-        jr      z, zo_bset              ; class 1: SYS
-        ld      a, (zp_lcur)
         dec     a                       ; class n: owner n-1
+        jr      nz, zo_bset
+        dec     a                       ; class 1: SYS 0ffh
 zo_bset:
         ld      (zp_xslot), a
         ld      hl, 0
@@ -1403,6 +1405,8 @@ zo_next:
 zo_key:
         ld      b, 4
         call    zp_prtn
+        ld      a, (zp_xslot)           ; claim sequence
+        call    C_HEXOUT
         ld      a, ' '
         call    C_CONOUT
         ld      hl, (zp_pages)
