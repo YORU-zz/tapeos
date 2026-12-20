@@ -460,14 +460,19 @@ nm_mm_total:
 ; nm_mm_freecnt: -> HL = free blocks among 2..total-1.
 ; nm_mm_alloc1: -> A = first free block (>= 2), marked
 ; end-of-chain; carry if none. One walker, mode in
-; (nm_need): 0 count, 1 allocate (2026-12-19 golf).
+; (nm_mode): 0 count, 1 allocate. The mode must not
+; share (nm_need): that cell is the ENSURE allocation
+; countdown, and sharing it made every multi-block
+; kind-0 ENSURE stop after one block, so the resident
+; installers reported a fragmented pool on a fresh
+; pool (2026-12-20 root.d88 report).
 nm_mm_freecnt:
         xor     a
         jr      nm_mm_walk0
 nm_mm_alloc1:
         ld      a, 1
 nm_mm_walk0:
-        ld      (nm_need), a
+        ld      (nm_mode), a
         ld      bc, 0
         ld      a, 2
         ld      (nm_b), a
@@ -483,7 +488,7 @@ nmmw_lp:
         inc     hl
         or      (hl)
         jr      nz, nmmw_n
-        ld      a, (nm_need)
+        ld      a, (nm_mode)
         or      a
         jr      z, nmmw_cnt
         dec     hl
@@ -501,7 +506,7 @@ nmmw_n:
         ld      (nm_b), a
         jr      nmmw_lp
 nmmw_done:
-        ld      a, (nm_need)
+        ld      a, (nm_mode)
         or      a
         jr      z, nmmw_hl
         scf
@@ -918,6 +923,8 @@ nm_prev:
 nm_first:
         db      0
 nm_need:
+        db      0
+nm_mode:
         db      0
 nm_lcur:
         db      0
