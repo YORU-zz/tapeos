@@ -1,2 +1,3 @@
 build/
 *.TMP
+__pycache__/
