@@ -220,6 +220,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | EMMDIAG | EMM 診断（IPLロード型。標準シェルからは起動できません） | emmdiag.d88（ブートイメージ） | [programs/emmdiag.md](programs/emmdiag.md) |
 | DDMAP | デバイス直結 mmap 常駐形（MM0:/EM0:/EM1:/GR0:/SG0:/SYS: 台帳＋実行時再配置＋CFIO 結線） | ddmap.d88 | [programs/ddmap.md](programs/ddmap.md) |
 | OVLMGR | OVLS オーバーレイ容器の差し替え・呼び出し（席は MM0: 高位ピン確保） | ddmap.d88 | [programs/ovlmgr.md](programs/ovlmgr.md) |
+| PAGEBIN | ページングバイナリ実行（PGB1、2KBページ＋8KB窓＋協調ゲート、64KB超単一像） | pagebin.d88 | [programs/pagebin.md](programs/pagebin.md) |
 | PROCMGR | プロセスイメージのファイル化（run/resume/list/info/kill/peek/poke、協調 yield） | ddmap.d88 | [programs/procmgr.md](programs/procmgr.md) |
 | FDDIAG | FDD 診断（IPLロード型。標準シェルからは起動できません） | 実行方法は未確認 | [programs/fddiag.md](programs/fddiag.md) |
 

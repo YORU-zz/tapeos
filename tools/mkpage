@@ -1,0 +1,454 @@
+#!/usr/bin/env python3
+"""mkpage: pack/list/verify PGB1 paged binaries (PAGEBIN).
+
+PGB1 is the paged-binary container for programs larger
+than the address space: fixed 2KB pages behind an 8KB
+execution window at 0xA000.  Page code is assembled for
+org 0xA000 (the execution slot); cross-page calls go
+through the gate at 0x4003 (HL = target page, DE =
+target offset, CALL 0x4003, return guaranteed), so a
+page never jumps directly into another page.
+
+File layout (little endian):
+  header 256B:
+    +0   magic "PGB1"
+    +4   version (1)
+    +5   page_shift (11 = 2048B pages)
+    +6   window_shift (13 = 8192B window)
+    +7   flags (0)
+    +8   npages u16
+    +10  entry_page u16
+    +12  entry_offset u16 (< 2048)
+    +14  reserved u16 (0)
+    +16  name 16B ASCII, NUL padded
+    +32  zero padding up to +253
+    +254 checksum u16: byte sum of the whole 256B
+         header with the checksum field zeroed,
+         modulo 65536
+  pages: npages x 2048B immediately after the header,
+         each page zero padded to 2048B.  The file is
+         exactly 256 + npages * 2048 bytes.
+
+Usage:
+  mkpage pack OUT.pgb [--name NAME] [--entry PAGE:OFFSET]
+         PAGEFILE...
+  mkpage packbin OUT.pgb [--name NAME] BINFILE
+  mkpage list FILE.pgb
+  mkpage verify FILE.pgb
+  mkpage demo OUT.pgb
+
+pack takes one file per page (each at most 2048B);
+entry defaults to 0:0.  packbin splits a flat binary
+into 2KB pages (the last zero padded; over 64KB is
+fine) with entry 0:0.  The name defaults to the output
+file stem, uppercased.
+
+demo writes a 40-page (over 80KB) verification program:
+page i prints the hex digit of i&15 via CONOUT
+(CALL 0xE406, A = character) and gate-calls page i+1,
+so the calls nest 40 deep and every return reloads the
+caller page.  Page 39 prints '7', gate-calls page 0
+again at its second entry (offset 16, prints '0' and
+returns; page 0 was evicted from the window long
+before), then prints '!' and returns.  Expected console
+output:
+  0123456789ABCDEF0123456789ABCDEF012345670!
+
+Exit status: 0 on success, 1 when list/verify finds
+the file NG, 2 on usage or input errors (stderr).
+"""
+import os
+import sys
+
+MAGIC = b"PGB1"
+VERSION = 1
+HEADER_SIZE = 256
+PAGE_SHIFT = 11
+PAGE_SIZE = 1 << PAGE_SHIFT          # 2048
+WINDOW_SHIFT = 13
+WINDOW_SIZE = 1 << WINDOW_SHIFT      # 8192
+NAME_SIZE = 16
+MAX_PAGES = 0xFFFF
+CONOUT = 0xE406
+GATE = 0x4003
+DEMO_PAGES = 40
+DEMO_AGAIN_OFFSET = 16
+DEMO_OUTPUT = ("0123456789ABCDEF" * 2 + "01234567" + "0!")
+
+USAGE = """\
+usage:
+  mkpage pack OUT.pgb [--name NAME] [--entry PAGE:OFFSET] PAGEFILE...
+  mkpage packbin OUT.pgb [--name NAME] BINFILE
+  mkpage list FILE.pgb
+  mkpage verify FILE.pgb
+  mkpage demo OUT.pgb"""
+
+
+class UsageError(Exception):
+    pass
+
+
+def parse_opts(argv, allowed):
+    """Split argv into (options dict, positionals).
+
+    Options may appear anywhere; --opt=value and
+    --opt value are both accepted, "--" ends options.
+    """
+    opts, pos = {}, []
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--":
+            pos.extend(argv[i + 1:])
+            break
+        if a.startswith("--"):
+            if "=" in a:
+                key, val = a.split("=", 1)
+            else:
+                key, val = a, None
+            if key not in allowed:
+                raise UsageError(f"unknown option: {key}")
+            if val is None:
+                i += 1
+                if i >= len(argv):
+                    raise UsageError(f"{key} needs a value")
+                val = argv[i]
+            opts[key] = val
+        elif a.startswith("-") and a != "-":
+            raise UsageError(f"unknown option: {a}")
+        else:
+            pos.append(a)
+        i += 1
+    return opts, pos
+
+
+def encode_name(name):
+    if len(name) > NAME_SIZE:
+        raise UsageError(
+            f"name {name!r} is over {NAME_SIZE} characters")
+    try:
+        b = name.encode("ascii")
+    except UnicodeEncodeError:
+        raise UsageError(f"name {name!r} is not ASCII")
+    if any(c < 0x20 or c > 0x7E for c in b):
+        raise UsageError(f"name {name!r} is not printable ASCII")
+    return b + b"\0" * (NAME_SIZE - len(b))
+
+
+def default_name(out):
+    stem = os.path.basename(out).split(".")[0].upper()
+    stem = "".join(c if 0x20 <= ord(c) <= 0x7E else "_"
+                   for c in stem)
+    return stem[:NAME_SIZE]
+
+
+def parse_entry(spec, npages):
+    parts = spec.split(":")
+    if len(parts) != 2:
+        raise UsageError(
+            f"entry {spec!r} is not PAGE:OFFSET")
+    try:
+        page, offset = int(parts[0], 0), int(parts[1], 0)
+    except ValueError:
+        raise UsageError(
+            f"entry {spec!r} is not PAGE:OFFSET")
+    if not 0 <= page < npages:
+        raise UsageError(
+            f"entry page {page} out of range (npages {npages})")
+    if not 0 <= offset < PAGE_SIZE:
+        raise UsageError(
+            f"entry offset {offset} out of range "
+            f"(page size {PAGE_SIZE})")
+    return page, offset
+
+
+def read_input(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    except OSError as e:
+        raise UsageError(f"{path}: {e.strerror or e}")
+
+
+def write_pgb(out, pages, name, entry_page, entry_offset):
+    npages = len(pages)
+    if npages < 1:
+        raise UsageError("no pages")
+    if npages > MAX_PAGES:
+        raise UsageError(
+            f"too many pages: {npages} > {MAX_PAGES}")
+    hdr = bytearray(HEADER_SIZE)
+    hdr[0:4] = MAGIC
+    hdr[4] = VERSION
+    hdr[5] = PAGE_SHIFT
+    hdr[6] = WINDOW_SHIFT
+    hdr[7] = 0
+    hdr[8:10] = npages.to_bytes(2, "little")
+    hdr[10:12] = entry_page.to_bytes(2, "little")
+    hdr[12:14] = entry_offset.to_bytes(2, "little")
+    hdr[16:16 + NAME_SIZE] = encode_name(name)
+    hdr[254:256] = (sum(hdr) & 0xFFFF).to_bytes(2, "little")
+    try:
+        with open(out, "wb") as f:
+            f.write(hdr)
+            for page in pages:
+                f.write(page)
+                f.write(b"\0" * (PAGE_SIZE - len(page)))
+    except OSError as e:
+        raise UsageError(f"{out}: {e.strerror or e}")
+    return HEADER_SIZE + npages * PAGE_SIZE
+
+
+def cmd_pack(argv):
+    opts, pos = parse_opts(argv, {"--name", "--entry"})
+    if len(pos) < 2:
+        raise UsageError(
+            "pack needs OUT.pgb and at least one PAGEFILE")
+    out, files = pos[0], pos[1:]
+    if len(files) > MAX_PAGES:
+        raise UsageError(
+            f"too many pages: {len(files)} > {MAX_PAGES}")
+    pages = []
+    for path in files:
+        body = read_input(path)
+        if len(body) > PAGE_SIZE:
+            raise UsageError(
+                f"{path}: {len(body)}B exceeds page size "
+                f"{PAGE_SIZE}B")
+        pages.append(body)
+    entry_page, entry_offset = 0, 0
+    if "--entry" in opts:
+        entry_page, entry_offset = parse_entry(
+            opts["--entry"], len(pages))
+    name = opts.get("--name", default_name(out))
+    size = write_pgb(out, pages, name,
+                     entry_page, entry_offset)
+    print(f"{out}: {len(pages)} pages x {PAGE_SIZE}B "
+          f"entry {entry_page}:{entry_offset} "
+          f"({size}B) PASS")
+    return 0
+
+
+def cmd_packbin(argv):
+    opts, pos = parse_opts(argv, {"--name"})
+    if len(pos) != 2:
+        raise UsageError("packbin needs OUT.pgb and BINFILE")
+    out, path = pos
+    body = read_input(path)
+    if not body:
+        raise UsageError(f"{path}: empty binary")
+    npages = (len(body) + PAGE_SIZE - 1) // PAGE_SIZE
+    if npages > MAX_PAGES:
+        raise UsageError(
+            f"{path}: {len(body)}B needs {npages} pages "
+            f"> {MAX_PAGES}")
+    pages = [body[i * PAGE_SIZE:(i + 1) * PAGE_SIZE]
+             for i in range(npages)]
+    name = opts.get("--name", default_name(out))
+    size = write_pgb(out, pages, name, 0, 0)
+    print(f"{out}: {npages} pages x {PAGE_SIZE}B "
+          f"entry 0:0 ({size}B) PASS")
+    return 0
+
+
+def demo_pages():
+    digits = "0123456789ABCDEF"
+
+    def conout(ch):
+        # ld a,ch / call CONOUT
+        return bytes([0x3E, ord(ch),
+                      0xCD, CONOUT & 0xFF, CONOUT >> 8])
+
+    def gate(page, offset):
+        # ld hl,page / ld de,offset / call GATE
+        return bytes([0x21, page & 0xFF, page >> 8,
+                      0x11, offset & 0xFF, offset >> 8,
+                      0xCD, GATE & 0xFF, GATE >> 8])
+
+    ret = b"\xC9"
+    pages = []
+    for i in range(DEMO_PAGES):
+        if i < DEMO_PAGES - 1:
+            code = conout(digits[i & 15]) + gate(i + 1, 0) + ret
+        else:
+            # last page: digit, page 0 again (evicted by
+            # now), then the PASS marker
+            code = (conout(digits[i & 15])
+                    + gate(0, DEMO_AGAIN_OFFSET)
+                    + conout("!") + ret)
+        if i == 0:
+            # second entry at DEMO_AGAIN_OFFSET: print
+            # '0' and return (main entry is 15B, so one
+            # NOP of padding)
+            code = (code.ljust(DEMO_AGAIN_OFFSET, b"\0")
+                    + conout("0") + ret)
+        pages.append(code)
+    return pages
+
+
+def cmd_demo(argv):
+    _, pos = parse_opts(argv, set())
+    if len(pos) != 1:
+        raise UsageError("demo needs OUT.pgb")
+    out = pos[0]
+    size = write_pgb(out, demo_pages(), "PAGEBIN-DEMO", 0, 0)
+    print(f"{out}: {DEMO_PAGES} pages x {PAGE_SIZE}B "
+          f"entry 0:0 ({size}B) PASS")
+    print(f"expected console output: {DEMO_OUTPUT}")
+    return 0
+
+
+def parse_pgb(path):
+    """Read a PGB1 file; return (info, list of NG reasons)."""
+    data = read_input(path)
+    errors = []
+    info = {"path": path, "data": data, "size": len(data)}
+    if len(data) >= 4 and data[:4] != MAGIC:
+        errors.append(f"bad magic {data[:4]!r}, want b'PGB1'")
+    if len(data) < HEADER_SIZE:
+        errors.append(
+            f"file too short: {len(data)}B < "
+            f"{HEADER_SIZE}B header")
+        return info, errors
+    hdr = data[:HEADER_SIZE]
+    info["version"] = hdr[4]
+    info["page_shift"] = hdr[5]
+    info["window_shift"] = hdr[6]
+    info["flags"] = hdr[7]
+    info["npages"] = int.from_bytes(hdr[8:10], "little")
+    info["entry_page"] = int.from_bytes(hdr[10:12], "little")
+    info["entry_offset"] = int.from_bytes(hdr[12:14], "little")
+    raw_name = hdr[16:16 + NAME_SIZE]
+    info["name"] = raw_name.split(b"\0")[0].decode(
+        "ascii", "replace")
+    info["checksum"] = int.from_bytes(hdr[254:256], "little")
+    zeroed = bytearray(hdr)
+    zeroed[254:256] = b"\0\0"
+    info["checksum_computed"] = sum(zeroed) & 0xFFFF
+
+    if info["version"] != VERSION:
+        errors.append(
+            f"version {info['version']} unsupported, "
+            f"want {VERSION}")
+    if info["page_shift"] != PAGE_SHIFT:
+        errors.append(
+            f"page_shift {info['page_shift']}, "
+            f"want {PAGE_SHIFT}")
+    if info["window_shift"] != WINDOW_SHIFT:
+        errors.append(
+            f"window_shift {info['window_shift']}, "
+            f"want {WINDOW_SHIFT}")
+    if info["flags"] != 0:
+        errors.append(f"flags {info['flags']:#04x}, want 0")
+    if info["npages"] < 1:
+        errors.append(f"npages {info['npages']}, want >= 1")
+    if info["entry_page"] >= info["npages"]:
+        errors.append(
+            f"entry page {info['entry_page']} out of range "
+            f"(npages {info['npages']})")
+    if info["entry_offset"] >= PAGE_SIZE:
+        errors.append(
+            f"entry offset {info['entry_offset']} out of "
+            f"range (page size {PAGE_SIZE})")
+    if hdr[14:16] != b"\0\0":
+        errors.append("reserved field at +14 is not zero")
+    if any(hdr[32:254]):
+        errors.append("zero padding at +32..+253 is not zero")
+    name_body, _, name_pad = raw_name.partition(b"\0")
+    if any(name_pad):
+        errors.append("name is not NUL padded")
+    if any(c < 0x20 or c > 0x7E for c in name_body):
+        errors.append("name is not printable ASCII")
+    if info["checksum"] != info["checksum_computed"]:
+        errors.append(
+            f"checksum {info['checksum']:#06x}, computed "
+            f"{info['checksum_computed']:#06x}")
+    want_size = HEADER_SIZE + info["npages"] * PAGE_SIZE
+    if len(data) != want_size:
+        errors.append(
+            f"file size {len(data)}B, want {want_size}B "
+            f"(256 + {info['npages']} * {PAGE_SIZE})")
+    return info, errors
+
+
+def report_ng(path, errors):
+    for e in errors:
+        print(f"{path}: NG: {e}")
+    print(f"{path}: PGB1 verify NG "
+          f"({len(errors)} problem(s))")
+    return 1
+
+
+def cmd_verify(argv):
+    _, pos = parse_opts(argv, set())
+    if len(pos) != 1:
+        raise UsageError("verify needs FILE.pgb")
+    info, errors = parse_pgb(pos[0])
+    if errors:
+        return report_ng(pos[0], errors)
+    print(f"{pos[0]}: PGB1 verify OK "
+          f"(name={info['name']!r} npages={info['npages']} "
+          f"entry={info['entry_page']}:{info['entry_offset']} "
+          f"size={info['size']}B)")
+    return 0
+
+
+def cmd_list(argv):
+    _, pos = parse_opts(argv, set())
+    if len(pos) != 1:
+        raise UsageError("list needs FILE.pgb")
+    info, errors = parse_pgb(pos[0])
+    if errors:
+        return report_ng(pos[0], errors)
+    print(f"{pos[0]}: PGB1 v{info['version']} "
+          f"name={info['name']!r} "
+          f"page_shift={info['page_shift']} ({PAGE_SIZE}B) "
+          f"window_shift={info['window_shift']} "
+          f"({WINDOW_SIZE}B) flags={info['flags']} "
+          f"npages={info['npages']} "
+          f"entry={info['entry_page']}:{info['entry_offset']} "
+          f"checksum={info['checksum']:#06x} "
+          f"size={info['size']}B")
+    data = info["data"]
+    for i in range(info["npages"]):
+        off = HEADER_SIZE + i * PAGE_SIZE
+        page = data[off:off + PAGE_SIZE]
+        nonzero = sum(1 for c in page if c)
+        first = page[0]
+        shown = (f" ({chr(first)!r})"
+                 if 0x20 <= first <= 0x7E else "")
+        print(f"  page {i}: nonzero={nonzero} "
+              f"first=0x{first:02X}{shown}")
+    return 0
+
+
+def main(argv):
+    if len(argv) < 2:
+        print(USAGE, file=sys.stderr)
+        return 2
+    cmd, rest = argv[1], argv[2:]
+    if cmd in ("-h", "--help", "help"):
+        print(__doc__)
+        return 0
+    handlers = {
+        "pack": cmd_pack,
+        "packbin": cmd_packbin,
+        "list": cmd_list,
+        "verify": cmd_verify,
+        "demo": cmd_demo,
+    }
+    if cmd not in handlers:
+        print(f"mkpage: unknown command: {cmd}",
+              file=sys.stderr)
+        print(USAGE, file=sys.stderr)
+        return 2
+    try:
+        return handlers[cmd](rest)
+    except UsageError as e:
+        print(f"mkpage: {e}", file=sys.stderr)
+        print(USAGE, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

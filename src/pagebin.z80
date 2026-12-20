@@ -1,0 +1,445 @@
+; pagebin.z80 - PAGEBIN: paging-binary runtime
+; (64KB+ single binary execution, tech-22).  External
+; command, load 0x4000, 82 argument form only.
+;
+; A PGB1 container (tools/mkpage) is a 256B header plus
+; N pages of 2KB.  The image may exceed 64KB; only an
+; 8KB window (0xA000-0xBFFF, four 2KB slots) is ever
+; resident: slot 0 is the execution slot (pages are
+; assembled org 0xA000), slots 1-3 are a page cache.
+; Cross-page control transfer is cooperative: page code
+; calls the gate at 0x4003 with HL = target page,
+; DE = target offset; the gate loads the page (cache
+; hit copies, miss reads the page records
+; directly (pl_search + DREAD)), calls it, reloads the caller
+; page and returns.  Gates nest on the normal stack.
+; Code pages are read-only; writable data belongs in
+; the resident area (no write-back, tech-22).
+;
+;   PAGEBIN [-v] FILE.pgb
+;   PAGEBIN -V
+; Success is silent except the program's own output
+; (-v adds fault/hit counts).  Exit code in ARGBUF+63.
+IOCS_BASE       equ     0e400h
+C_CONOUT        equ     IOCS_BASE + 3 * 2
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+C_CRLF          equ     IOCS_BASE + 3 * 4
+C_DREAD         equ     IOCS_BASE + 3 * 15
+C_RREAD         equ     IOCS_BASE + 3 * 25
+C_MINFO         equ     IOCS_BASE + 3 * 31
+DIRBUF          equ     08e00h
+WINDOW          equ     0a000h
+PAGE_SIZE       equ     2048
+
+        org     04000h
+        jp      pb_main
+        jp      pb_gate                 ; 0x4003 gate ABI
+        include "src/pathlib.inc"
+        include "src/arglib.inc"
+pb_main:
+        xor     a
+        ld      (pb_code), a
+        ld      (pb_verbose), a
+        call    get_argc
+        ld      a, l
+        or      a
+        jp      z, pb_usage
+        xor     a
+        call    arg_nth
+        ld      a, (hl)
+        cp      '-'
+        jr      nz, pb_file0
+        inc     hl
+        ld      a, (hl)
+        cp      'V'
+        jr      nz, pb_vchk
+        ld      hl, msg_banner
+        call    C_PRTMSG
+        call    C_CRLF
+        jp      pb_ok
+pb_vchk:
+        cp      'v'
+        jp      nz, pb_usage
+        ld      a, 1
+        ld      (pb_verbose), a
+        ld      a, 1
+        call    arg_nth
+        jp      c, pb_usage
+        jr      pb_havefile
+pb_file0:
+        xor     a
+        call    arg_nth
+pb_havefile:
+        ld      (pb_name), hl
+        ld      hl, (pb_name)
+        ld      a, (CUR_DRV)
+        ld      b, a
+        xor     a
+        call    pl_search
+        jp      c, pb_nofile
+        ld      hl, (pl_f_start)
+        ld      (pb_start), hl
+        ld      a, (pl_f_drv)
+        ld      (pb_drv), a
+        ld      hl, pb_hdr
+        ld      de, (pb_start)
+        call    pb_dread
+        jp      c, pb_bad
+        ld      hl, pb_hdr
+        ld      de, sig_pgb
+        ld      b, 4
+pb_sig:
+        ld      a, (de)
+        cp      (hl)
+        jp      nz, pb_bad
+        inc     hl
+        inc     de
+        djnz    pb_sig
+        ld      a, (pb_hdr + 4)
+        cp      1
+        jp      nz, pb_bad
+        ld      a, (pb_hdr + 5)
+        cp      11                       ; 2KB pages
+        jp      nz, pb_bad
+        ld      a, (pb_hdr + 6)
+        cp      13                       ; 8KB window
+        jp      nz, pb_bad
+        ld      hl, (pb_hdr + 8)
+        ld      (pb_npages), hl
+        ld      a, h
+        or      l
+        jp      z, pb_bad
+        ld      hl, (pb_hdr + 10)
+        ld      (pb_entry_page), hl
+        ld      de, (pb_npages)
+        or      a
+        sbc     hl, de
+        jp      nc, pb_bad
+        ld      hl, (pb_hdr + 12)
+        ld      (pb_entry_off), hl
+        ld      de, PAGE_SIZE
+        or      a
+        sbc     hl, de
+        jp      nc, pb_bad
+        ; header checksum (field at +254, zeroed)
+        ld      hl, (pb_hdr + 254)
+        ld      (pb_stored), hl
+        ld      hl, 0
+        ld      (pb_hdr + 254), hl
+        ld      hl, pb_hdr
+        ld      bc, 256
+        ld      de, 0
+pb_sum:
+        ld      a, (hl)
+        add     a, e
+        ld      e, a
+        jr      nc, pb_sum2
+        inc     d
+pb_sum2:
+        inc     hl
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, pb_sum
+        ld      hl, (pb_stored)
+        or      a
+        sbc     hl, de
+        jp      nz, pb_bad
+        ; cache empty, counters zero
+        ld      hl, 0ffffh
+        ld      (pb_cache), hl
+        ld      (pb_cache + 2), hl
+        ld      (pb_cache + 4), hl
+        ld      (pb_cur), hl
+        ld      hl, 0
+        ld      (pb_faults), hl
+        ld      (pb_hits), hl
+        xor     a
+        ld      (pb_lru), a
+        ; enter entry page through the gate path
+        ld      hl, (pb_entry_page)
+        ld      de, (pb_entry_off)
+        call    pb_gate
+        ld      a, (pb_verbose)
+        or      a
+        jr      z, pb_ok
+        ld      hl, msg_stats
+        call    C_PRTMSG
+        ld      hl, (pb_faults)
+        call    pb_dec
+        ld      hl, msg_hits
+        call    C_PRTMSG
+        ld      hl, (pb_hits)
+        call    pb_dec
+        call    C_CRLF
+pb_ok:
+        xor     a
+        jr      pb_exit
+pb_usage:
+        ld      hl, msg_usage
+        call    C_PRTMSG
+        ld      a, 1
+        jr      pb_exit
+pb_nofile:
+        ld      hl, msg_nofile
+        jr      pb_fail
+pb_bad:
+        ld      hl, msg_bad
+pb_fail:
+        push    hl
+        ld      hl, msg_prefix
+        call    C_PRTMSG
+        pop     hl
+        call    C_PRTMSG
+        call    C_CRLF
+        ld      a, 1
+pb_exit:
+        ld      (pb_code), a
+        call    C_ARGADR
+        ld      de, 63
+        add     hl, de
+        ld      a, (pb_code)
+        ld      (hl), a
+        ret
+
+; pb_gate: HL = target page, DE = offset.  Loads the
+; page into the execution slot, calls WINDOW+offset,
+; reloads the caller page, returns.  Clobbers all.
+pb_gate:
+        ld      (pb_tgt_page), hl
+        ld      (pb_tgt_off), de
+        ld      hl, (pb_npages)
+        ld      de, (pb_tgt_page)
+        or      a
+        sbc     hl, de
+        jr      z, pb_gate_bad
+        jr      c, pb_gate_bad
+        ld      hl, (pb_tgt_off)
+        ld      de, PAGE_SIZE
+        or      a
+        sbc     hl, de
+        jr      nc, pb_gate_bad
+        ld      hl, (pb_cur)
+        push    hl                      ; caller page
+        ld      hl, (pb_tgt_page)
+        call    pb_load_page
+        jr      c, pb_gate_io
+        ld      hl, (pb_tgt_page)
+        ld      (pb_cur), hl
+        ld      hl, WINDOW
+        ld      de, (pb_tgt_off)
+        add     hl, de
+        ld      de, pb_gate_ret
+        push    de
+        jp      (hl)
+pb_gate_ret:
+        pop     hl                      ; caller page
+        ld      a, h
+        cp      0ffh
+        jr      nz, pb_gate_reload
+        ld      a, l
+        cp      0ffh
+        ret     z                       ; 0xFFFF = entry
+pb_gate_reload:
+        push    hl
+        call    pb_load_page
+        pop     hl
+        ld      (pb_cur), hl
+        ret
+pb_gate_io:
+        pop     hl
+pb_gate_bad:
+        ld      hl, msg_gate
+        jp      pb_fail
+
+; pb_load_page: HL = page -> execution slot filled.
+; Cache slots 1-3 at WINDOW+2048/4096/6144, round-robin
+; replacement.  Carry = IO failure.
+pb_load_page:
+        ld      (pb_want), hl
+        ld      b, 3
+        ld      hl, pb_cache
+pb_scan:
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        push    hl
+        push    bc
+        ld      hl, (pb_want)
+        or      a
+        sbc     hl, de
+        pop     bc
+        pop     hl
+        jr      z, pb_hit
+        djnz    pb_scan
+        ; miss: load into round-robin cache slot
+        ld      hl, (pb_faults)
+        inc     hl
+        ld      (pb_faults), hl
+        ld      a, (pb_lru)
+        ld      (pb_slot), a
+        inc     a
+        cp      3
+        jr      c, pb_lru_ok
+        xor     a
+pb_lru_ok:
+        ld      (pb_lru), a
+        call    pb_slot_addr            ; HL = slot addr
+        ld      (pb_dst), hl
+        ld      hl, (pb_want)
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; page*8 records
+        ld      de, (pb_start)
+        add     hl, de
+        inc     hl                      ; + header record
+        ld      (pb_rec), hl
+        ld      b, 8
+pb_page_lp:
+        push    bc
+        ld      hl, (pb_dst)
+        ld      de, (pb_rec)
+        call    pb_dread
+        pop     bc
+        ret     c
+        ld      hl, (pb_dst)
+        ld      de, 256
+        add     hl, de
+        ld      (pb_dst), hl
+        ld      hl, (pb_rec)
+        inc     hl
+        ld      (pb_rec), hl
+        djnz    pb_page_lp
+        ; record cache slot
+        ld      a, (pb_slot)
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, pb_cache
+        add     hl, de
+        ld      de, (pb_want)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        jr      pb_copy_exec
+pb_hit:
+        ld      hl, (pb_hits)
+        inc     hl
+        ld      (pb_hits), hl
+        ld      a, 3
+        sub     b                       ; slot index 0-2
+        ld      (pb_slot), a
+pb_copy_exec:
+        call    pb_slot_addr
+        ld      de, WINDOW
+        ld      bc, PAGE_SIZE
+        ldir
+        or      a
+        ret
+
+; pb_slot_addr: (pb_slot) 0-2 -> HL = WINDOW+2048*(slot+1)
+pb_slot_addr:
+        ld      a, (pb_slot)
+        inc     a
+        add     a, a
+        add     a, a
+        add     a, a                    ; (slot+1)*8 pages
+        add     a, 0a0h
+        ld      h, a
+        ld      l, 0
+        ret
+
+; pb_dec: HL unsigned decimal out
+pb_dec:
+        ld      de, 10000
+        call    pb_dig
+        ld      de, 1000
+        call    pb_dig
+        ld      de, 100
+        call    pb_dig
+        ld      de, 10
+        call    pb_dig
+        ld      a, l
+        add     a, '0'
+        jp      C_CONOUT
+pb_dig:
+        ld      a, '0' - 1
+pb_dig_lp:
+        inc     a
+        or      a
+        sbc     hl, de
+        jr      nc, pb_dig_lp
+        add     hl, de
+        push    hl
+        call    C_CONOUT
+        pop     hl
+        ret
+
+; pb_dread: HL = dst, DE = record -> carry on error
+pb_dread:
+        ld      a, (pb_drv)
+        or      a
+        jp      nz, C_RREAD
+        jp      C_DREAD
+
+sig_pgb:
+        db      "PGB1"
+msg_banner:
+        db      "PAGEBIN 1.0 - PAGING BINARY RUNTIME", 0
+msg_usage:
+        db      "USAGE: G 4000 [-V] [-v] FILE.PGB", 13, 10, 0
+msg_prefix:
+        db      "PAGEBIN ERR: ", 0
+msg_nofile:
+        db      "NO FILE", 0
+msg_bad:
+        db      "BAD PGB1", 0
+msg_gate:
+        db      "BAD GATE", 0
+msg_stats:
+        db      "FAULTS=", 0
+msg_hits:
+        db      " HITS=", 0
+pb_code:
+        db      0
+pb_verbose:
+        db      0
+pb_lru:
+        db      0
+pb_slot:
+        db      0
+pb_name:
+        dw      0
+pb_npages:
+        dw      0
+pb_entry_page:
+        dw      0
+pb_entry_off:
+        dw      0
+pb_stored:
+        dw      0
+pb_cur:
+        dw      0ffffh
+pb_tgt_page:
+        dw      0
+pb_tgt_off:
+        dw      0
+pb_want:
+        dw      0
+pb_dst:
+        dw      0
+pb_start:
+        dw      0
+pb_rec:
+        dw      0
+pb_drv:
+        db      0
+pb_faults:
+        dw      0
+pb_hits:
+        dw      0
+pb_cache:
+        dw      0ffffh, 0ffffh, 0ffffh
+pb_hdr:
+        ds      256, 0

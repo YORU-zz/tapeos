@@ -573,6 +573,13 @@ PYEOF4
 # an MM0: high-zone pin seat (DDMAP overlay) and
 # calls it.  OVLHELLO is the second TOSR sample.
 "$PASMO" src/ovlmgr.z80 build/ovlmgr.bin build/ovlmgr.lst
+# PAGEBIN / PAGEDEMO (paging binary, tech-22): PGB1
+# container, 2KB pages, 8KB window, cooperative gate
+# at 0x4003.  Demo image is 40 pages (80KB+) to prove
+# execution beyond 64KB through the window.
+"$PASMO" src/pagebin.z80 build/pagebin.bin build/pagebin.lst
+python3 tools/mkpage demo build/pagedemo.pgb
+python3 tools/mkpage verify build/pagedemo.pgb
 "$PASMO" src/ovlhello.z80 build/ovlhello.bin build/ovlhello.lst
 # RRELDEMO: RREL (RST 18H relative jump/call) sample,
 # assembled at org 0 via src/rrel.inc (spec 5.9); runs
@@ -1791,6 +1798,37 @@ python3 tools/putfiles build/ddmap.d88 --fs1 \
     build/cfiotst.bin CFIOTST 0x4000 \
     build/hddrv.bin HDDRV 0x4000 \
     build/ddtst.bin DDTST 0x4000
+# Paging-binary disk (tech-22): FS1 ver.1 volume
+# (32-bit sizes; a 64KB+ PGB1 container cannot live
+# on a ver.0 volume whose size field is 16-bit).
+# Minimal boot set + PAGEBIN + 80KB demo container.
+python3 tools/mkd88 build/bootstub.bin build/pagebin.d88 0x2000 0x2000 full tp=1c
+SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/pagebin.d88 --label=PAGEBIN --force
+SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 mkdir build/pagebin.d88 /SHARE
+while read -r host dest load; do
+    SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 put build/pagebin.d88 \
+        "$host" "$dest" --load="$load" >/dev/null
+done <<'EOF'
+build/tapeos-x1.tosr /.TOSBODY 0x2000
+build/shell-front.bin /.SHELL 0x4000
+build/init.bin /.INIT 0x4000
+src/INITRC /INITRC 0
+build/epool.bin /.EPOOL 0xd000
+build/gtledit-x1.bin /.GTLEDIT 0xe180
+build/fsmven.bin /.FSMVEN 0xefa0
+build/fs2mod.bin /.FS2MOD 0xd000
+build/fs2utl.bin /.FS2UTL 0xd000
+build/pathrun.bin /PATHRUN 0x4000
+build/pagebin.bin /PAGEBIN 0x4000
+build/pagedemo.pgb /PGDEMO 0
+build/cfio.bin /.CFIO 0x9000
+build/cfddovl.bin /.CFDDOVL 0xc600
+build/cfio.bin /SHARE/.CFIO 0x9000
+build/cfddovl.bin /SHARE/.CFDDOVL 0xc600
+build/sysovl.bin /.SYSOVL 0xefa0
+build/dbgovl.bin /.DBGOVL 0xefa0
+build/histmod.bin /.HISTMOD 0x9000
+EOF
 # FSMOD frame proof image (spec 3.7.3): product nucleus
 # and front, test-registry veneer, test module/program.
 # Not a published image; run FSMPRF on it in the harness.
