@@ -81,6 +81,8 @@ DISKS = {
                   "TPERL とオーバーレイ一式、サンプルを収めた起動盤です。"),
     "tpjs.d88": ("Tiny PocketJS 専用盤",
                  "TPJS と HELLO.JS サンプルを収めた起動盤です。"),
+    "tforth.d88": ("Tiny Forth 専用盤",
+                   "TFORTH と HELLO.FTH サンプルを収めた起動盤です。"),
     "tprolog.d88": ("Tiny Prolog 専用盤",
                     "TPROLOG と FAMILY.PRO サンプルを収めた起動盤です。"),
     "tpython.d88": ("Tiny Python 専用盤",

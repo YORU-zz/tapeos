@@ -339,6 +339,11 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 - `r tpython` → `g 4000 SCRIPT.PY [ARGS...]`（`-V` でバナーのみ、`-c` 一行実行）。Python の核（int/str/list/bool/None、インデントブロック、if/elif/else、while、for-in、def/return と再帰、global、import sys の sys.argv/sys.exit、組み込み関数と文字列・リストメソッド、添字・スライス）を持つ互換サブセットで、整数のみ（`/` は床除算）。引数形式ではスクリプトの出力以外は表示しません。スクリプト上限 3,840 バイト。収録は専用盤 `images/tpython.d88`（サンプル HELLO.PY 入り）です。
 - 詳細：[programs/tpython.md](programs/tpython.md)、言語仕様：[lang-tinypython.md](lang-tinypython.md)
 
+### TFORTH：Tiny Forth
+
+- `r tforth` → `g 4000 SCRIPT.FTH [ARGS...]`（`-V` でバナーのみ、`-c` 一行実行、引数なしで対話プロンプト）。ANS Forth の核（データ／リターンスタック、コロン定義と RECURSE、IF/BEGIN/DO/CASE 制御、VARIABLE/CONSTANT/CREATE/VALUE、文字列、BASE、INCLUDE/EVALUATE、WORDS/SEE）を持つ互換サブセットで、セルは16ビット整数のみです。引数形式ではプログラムの出力以外は表示しません。スクリプト上限 2,048 バイト。収録は専用盤 `images/tforth.d88`（サンプル HELLO.FTH 入り）です。
+- 詳細：[programs/tforth.md](programs/tforth.md)、言語仕様：[lang-tinyforth.md](lang-tinyforth.md)
+
 ### TPROLOG：Tiny Prolog
 
 - `r tprolog` → `g 4000 SCRIPT.PRO [ARGS...]`（`-V` でバナーのみ、`-c` 一行実行、引数なしで対話プロンプト）。Prolog の核（事実・規則・単一化（occurs check 付き）・バックトラッキング・カット・失敗による否定・once/findall/forall、リスト処理と算術、assert/retract/listing）を持つ互換サブセットで、整数のみです。引数形式ではプログラムの出力と質問への回答以外は表示しません。スクリプト上限 2,048 バイト。収録は専用盤 `images/tprolog.d88`（サンプル FAMILY.PRO 入り）です。

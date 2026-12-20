@@ -21,7 +21,7 @@
 | [font.d88](#font-d88) | 漢字フォント盤 | FS1 ver.0 | 可 | 5 | 926 レコード |
 | [man.d88](#man-d88) | man ページ盤 1/3 | FS1 ver.1 | 可 | 63 | 2 レコード |
 | [man2.d88](#man2-d88) | man ページ盤 2/3 | FS1 ver.1 | 可 | 64 | 2 レコード |
-| [man3.d88](#man3-d88) | man ページ盤 3/3 | FS1 ver.1 | 可 | 64 | 3 レコード |
+| [man3.d88](#man3-d88) | man ページ盤 3/3 | FS1 ver.1 | 可 | 65 | 0 レコード |
 | [mced.d88](#mced-d88) | MCED 専用盤 | FS1 ver.0 | 可 | 5 | 1116 レコード |
 | [mdv.d88](#mdv-d88) | MDV／漢字エディタ盤 | FS1 ver.0 | 可 | 20 | 537 レコード |
 | [pagebin.d88](#pagebin-d88) | ページングバイナリ盤 | FS1 ver.1 | 可 | 19 | 622 レコード |
@@ -32,6 +32,7 @@
 | [smallc.d88](#smallc-d88) | SmallC 盤 | FS1 ver.0 | 可 | 29 | 783 レコード |
 | [tash.d88](#tash-d88) | TASH 専用盤 | FS1 ver.0 | 可 | 26 | 798 レコード |
 | [tclas.d88](#tclas-d88) | Tiny 古典言語盤 | FS1 ver.0 | 可 | 20 | 548 レコード |
+| [tforth.d88](#tforth-d88) | Tiny Forth 専用盤 | FS1 ver.0 | 可 | 16 | 876 レコード |
 | [tiad.d88](#tiad-d88) | TIAD／TUPL 盤 | FS1 ver.0 | 可 | 18 | 802 レコード |
 | [tinybasic.d88](#tinybasic-d88) | TinyBASIC 盤 | FS1 ver.0 | 可 | 23 | 848 レコード |
 | [tools.d88](#tools-d88) | ツール盤（データ盤） | FS1 ver.1 | 不可（データ盤） | 57 | 0 レコード |
@@ -633,10 +634,10 @@ MAN 本体、全トピック索引 MANINDEX と、個別文書から生成した
 | `MAN/GREP.1` | 3702 | 0x0000 | man ページ |
 | `MAN/HELP.1` | 2347 | 0x0000 | man ページ |
 | `MAN/HOOKTST.1` | 3409 | 0x0000 | man ページ |
-| `MAN/INDEX.1` | 7451 | 0x0000 | man ページ |
+| `MAN/INDEX.1` | 7520 | 0x0000 | man ページ |
 | `MAN/KANJI.1` | 2945 | 0x0000 | man ページ |
 | `MAN/KSCED.1` | 9849 | 0x0000 | man ページ |
-| `MAN/MANINDEX` | 7034 | 0x0000 | man 全トピック索引 |
+| `MAN/MANINDEX` | 7062 | 0x0000 | man 全トピック索引 |
 | `MAN/MMLTST.1` | 5151 | 0x0000 | man ページ |
 | `MAN/MT.1` | 3614 | 0x0000 | man ページ |
 | `MAN/OVLMGR.1` | 2625 | 0x0000 | man ページ |
@@ -723,7 +724,7 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 | `MAN/JCON.1` | 4731 | 0x0000 | man ページ |
 | `MAN/LESS.1` | 5741 | 0x0000 | man ページ |
 | `MAN/MAN.1` | 4311 | 0x0000 | man ページ |
-| `MAN/MANINDEX` | 7034 | 0x0000 | man 全トピック索引 |
+| `MAN/MANINDEX` | 7062 | 0x0000 | man 全トピック索引 |
 | `MAN/MATCH3.1` | 3587 | 0x0000 | man ページ |
 | `MAN/MCED.1` | 7137 | 0x0000 | man ページ |
 | `MAN/MKTOSD.1` | 3050 | 0x0000 | man ページ |
@@ -746,11 +747,11 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 | `MAN/SHELL-T.1` | 1588 | 0x0000 | man ページ |
 | `MAN/TAR.1` | 5993 | 0x0000 | man ページ |
 | `MAN/TCLAS.1` | 729 | 0x0000 | man ページ |
+| `MAN/TFORTH.1` | 610 | 0x0000 | man ページ |
 | `MAN/TISH.1` | 6787 | 0x0000 | man ページ |
 | `MAN/TLINK.1` | 10070 | 0x0000 | man ページ |
 | `MAN/TMAKE.1` | 4775 | 0x0000 | man ページ |
 | `MAN/TOUCH.1` | 3177 | 0x0000 | man ページ |
-| `MAN/TPASCAL.1` | 729 | 0x0000 | man ページ |
 | `MAN/TPYTHON.1` | 1098 | 0x0000 | man ページ |
 | `MAN/TUPL.1` | 2315 | 0x0000 | man ページ |
 | `MAN/WC.1` | 3495 | 0x0000 | man ページ |
@@ -762,7 +763,7 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 
 MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収めた起動盤です。
 
-- 形式：FS1 ver.1／ファイル数：64／空き：3 レコード（768 バイト）
+- 形式：FS1 ver.1／ファイル数：65／空き：0 レコード（0 バイト）
 
 ### 起動・システム要素
 
@@ -808,7 +809,7 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 | `MAN/JCONTST.1` | 4731 | 0x0000 | man ページ |
 | `MAN/LINT.1` | 2572 | 0x0000 | man ページ |
 | `MAN/M4.1` | 6216 | 0x0000 | man ページ |
-| `MAN/MANINDEX` | 7034 | 0x0000 | man 全トピック索引 |
+| `MAN/MANINDEX` | 7062 | 0x0000 | man 全トピック索引 |
 | `MAN/MDV.1` | 12435 | 0x0000 | man ページ |
 | `MAN/MKTAPE.1` | 3633 | 0x0000 | man ページ |
 | `MAN/MMLDRV.1` | 5151 | 0x0000 | man ページ |
@@ -840,6 +841,7 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 | `MAN/TIAD.1` | 6016 | 0x0000 | man ページ |
 | `MAN/TIME.1` | 1985 | 0x0000 | man ページ |
 | `MAN/TINY-SCH.1` | 8943 | 0x0000 | man ページ |
+| `MAN/TPASCAL.1` | 729 | 0x0000 | man ページ |
 | `MAN/TPERL.1` | 1490 | 0x0000 | man ページ |
 | `MAN/TRUE.1` | 3177 | 0x0000 | man ページ |
 | `MAN/TSCM.1` | 19597 | 0x0000 | man ページ |
@@ -1319,6 +1321,43 @@ TCOBOL／TFORT／TPASCAL と HELLO サンプルを収めた起動盤です。
 | `HELLO.COB` | 416 | 0x0000 | サンプル／付随ファイル |
 | `HELLO.FOR` | 185 | 0x0000 | サンプル／付随ファイル |
 | `HELLO.PAS` | 287 | 0x0000 | サンプル／付随ファイル |
+
+## tforth.d88
+
+TFORTH と HELLO.FTH サンプルを収めた起動盤です。
+
+- 形式：FS1 ver.0／ファイル数：16／空き：876 レコード（224256 バイト）
+
+### 起動・システム要素
+
+| パス | サイズ | ロード | 説明 |
+|---|---:|---|---|
+| `.CFIO` | 12794 | 0x9000 | 共通ファイル入出力モジュール |
+| `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
+| `.EPOOL` | 3988 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
+| `.FS2MOD` | 3964 | 0xD000 | FS1 ver.1 主モジュール |
+| `.FS2UTL` | 3639 | 0xD000 | FS1 ver.1 ユーティリティ・オーバーレイ |
+| `.FSMVEN` | 1623 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
+| `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
+| `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
+| `.SHELL` | 6901 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10381 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+
+### コマンド・プログラム
+
+| パス | サイズ | ロード | 説明 |
+|---|---:|---|---|
+| `DIR` | 5077 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
+| `ECHO` | 252 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `FALSE` | 143 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `TFORTH` | 38231 | 0x4000 | Tiny Forth（スタック・コロン定義・制御構造）（[個別文書](programs/tforth.md)） |
+| `TRUE` | 141 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+
+### データ
+
+| パス | サイズ | ロード | 説明 |
+|---|---:|---|---|
+| `HELLO.FTH` | 240 | 0x0000 | 収録ファイル |
 
 ## tiad.d88
 

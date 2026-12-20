@@ -334,7 +334,10 @@ def main():
                "tpython",
                "tpython2", "tpython3",
                "tpython4", "tpython5",
-               "tpython6", "tprolog", "tprolog2",
+               "tpython6", "tforth", "tforth2",
+               "tforth3", "tforth4", "tforth5",
+               "tforth6", "tforth7",
+               "tprolog", "tprolog2",
                "tprolog3", "tprolog4", "tprolog5",
                "tprolog6", "tprolog7",
                "tprolog8", "tprolog9",
@@ -678,6 +681,7 @@ def main():
                      ("tupl", "TUPL"),
                      ("tiad", "TIAD"),
                      ("tpython", "TPYTHON"),
+                     ("tforth", "TFORTH"),
                      ("tpjs", "TPJS"),
                      ("lint", "LINT"),
                      ("prof", "PROF"),
@@ -700,6 +704,8 @@ def main():
             if tu == "m4" else \
             [f"{OBJ}/tpython{c}.obj" for c in "23456"] \
             if tu == "tpython" else \
+            [f"{OBJ}/tforth{c}.obj" for c in "234567"] \
+            if tu == "tforth" else \
             [f"{OBJ}/tpjs{c}.obj" for c in "23456"] \
             if tu == "tpjs" else \
             [f"{OBJ}/tclas{c}.obj"
@@ -719,7 +725,7 @@ def main():
             if tu in ("lint", "prof", "sdbg") \
             else []
         crt = "ccrt_m4" if tu == "m4" else \
-            "ccrt_cc" if tu in ("tpython", "tpjs",
+            "ccrt_cc" if tu in ("tpython", "tforth", "tpjs",
                                 "tiad", "tupl",
                                 "tcobol", "tfort",
                                 "tpascal") else "ccrt"
@@ -742,7 +748,7 @@ def main():
                      os.path.join(OUT, "MATHLIB2.A")])
         tool_sizes[name] = os.path.getsize(
             f"{OUT}/{name}")
-        if tu in ("tpython", "tpjs", "tiad",
+        if tu in ("tpython", "tforth", "tpjs", "tiad",
                   "tupl",
                   "tcobol", "tfort",
                   "tpascal"):
