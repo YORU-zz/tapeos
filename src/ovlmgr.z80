@@ -18,6 +18,15 @@
 ; entry is refused while a reference is held
 ; (acquire/release discipline, zombie semantics are
 ; DDMAP's).  Execution is "DDMAP exec MM0:NAME".
+; The .DRIVER reservation (0D000h, 16 blocks) is
+; also a kind-2 pinned seat: the FSMOD module
+; seat (spec 3.7.3).  FSMOD containers (FS2OVL /
+; FATOVL / SOSOVL / MNXOVL / CPOVL, flat 0D000h,
+; entry table at +8) swap into it here; dispatch
+; itself stays with the kernel veneer, which
+; holds the same generation/refcount discipline
+; for its own module loads, so "call" on that
+; seat is refused.
 ;
 ;   OVLMGR info SRC
 ;   OVLMGR swap SRC INDEX|NAME SEATNAME
@@ -52,6 +61,7 @@ E_LOAD          equ     18
         include "src/pathlib.inc"
         include "src/arglib.inc"
 ov_main:
+        ld      (ov_sp), sp             ; fail unwinds here
         xor     a
         ld      (ov_code), a
         call    get_argc
@@ -105,6 +115,8 @@ ov_ok:
         xor     a
 ov_exit:
         ld      (ov_code), a
+        ld      sp, (ov_sp)             ; nested fail path
+                                        ; returns to shell
         call    C_ARGADR
         ld      de, 63
         add     hl, de
@@ -678,9 +690,28 @@ ov_sw_fit:
         ld      hl, msg_loadpage
         jp      ov_fail
 ov_sw_copy:
-        ; zero the seat capacity, then copy the module
+        ; zero the seat capacity, then copy the module.
+        ; The FSMOD seat (0D000h) keeps its top 128B as
+        ; caller stack room (module cap 3968, spec
+        ; 3.7.3): never zero into it, or the return
+        ; stack of this very swap is destroyed.
+        ld      hl, (ov_seatcap)
+        ld      a, (ov_seataddr + 1)
+        cp      0d0h
+        jr      nz, ov_sw_zcap
+        ld      de, 3968
+        or      a
+        sbc     hl, de
+        jr      c, ov_sw_zcap2
+        jr      z, ov_sw_zcap2
+        ld      hl, 3968
+        jr      ov_sw_zcap
+ov_sw_zcap2:
+        ld      hl, (ov_seatcap)
+ov_sw_zcap:
+        ld      (ov_zerocap), hl
         ld      hl, (ov_seataddr)
-        ld      de, (ov_seatcap)
+        ld      de, (ov_zerocap)
         ld      a, d
         or      e
         jr      z, ov_sw_copied
@@ -689,7 +720,7 @@ ov_sw_copy:
         ld      d, h
         ld      e, l
         inc     de
-        ld      bc, (ov_seatcap)
+        ld      bc, (ov_zerocap)
         dec     bc
         ld      a, b
         or      c
@@ -909,6 +940,24 @@ ov_ca_found:
         ld      a, (hl)
         cp      2
         jp      nz, ov_sw_notovl
+        ; the .DRIVER seat (start 0D0h) is the FSMOD
+        ; module seat: swap is the OVLMGR operation
+        ; there, dispatch stays with the kernel
+        ; veneer (entry table + parameter block), so
+        ; a direct call is refused definedly
+        ld      hl, (ov_seatent)
+        ld      de, E_START
+        add     hl, de
+        ld      a, (hl)
+        cp      0d0h
+        jr      nz, ov_ca_go
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      nz, ov_ca_go
+        ld      hl, msg_fsmodseat
+        jp      ov_fail
+ov_ca_go:
         ld      hl, (ov_seatent)
         ld      de, E_REF
         add     hl, de
@@ -961,11 +1010,13 @@ msg_notovl:     db      "SEAT IS NOT A PINNED OVERLAY", 0
 msg_busy:       db      "SEAT REFERENCE HELD", 0
 msg_toobig:     db      "MODULE SLOT EXCEEDS SEAT", 0
 msg_loadpage:   db      "FLAT MODULE LOAD PAGE MISMATCH", 0
+msg_fsmodseat:  db      "FSMOD SEAT: KERNEL DISPATCH ONLY", 0
 msg_info1:      db      " OVLS: ", 0
 msg_info2:      db      " MODULES X ", 0
 msg_info3:      db      "B SEAT CLASS ", 0
 msg_kind:       db      " KIND ", 0
 ov_code:        db      0
+ov_sp:          dw      0
 ov_argc:        db      0
 ov_count:       db      0
 ov_mblocks:     db      0
@@ -990,6 +1041,7 @@ ov_modptr:      dw      0
 ov_seatent:     dw      0
 ov_seatblk:     dw      0
 ov_seatcap:     dw      0
+ov_zerocap:     dw      0
 ov_seataddr:    dw      0
 ov_trl:         dw      0
 ov_body:        dw      0

@@ -33,7 +33,7 @@ Overlay header entry (16B):
 
 Usage:
   mkovl pack OUT.ovl NAME=FILE... [--module-size N]
-        [--load PAGE] [--kind flat|tosr|rrel]
+        [--load PAGE] [--kind flat|tosr|rrel] [--entry N]
   mkovl list FILE.ovl
   mkovl extract FILE.ovl INDEX|NAME OUT
   mkovl verify FILE.ovl
@@ -103,7 +103,7 @@ def parse(path):
 
 
 def cmd_pack(argv):
-    out, specs, msize, load, kind = None, [], None, 0, None
+    out, specs, msize, load, kind, entry = None, [], None, 0, None, 0
     i = 0
     while i < len(argv):
         a = argv[i]
@@ -115,6 +115,9 @@ def cmd_pack(argv):
             load = int(argv[i], 0)
             if load > 0xFF:
                 load >>= 8
+        elif a == "--entry":
+            i += 1
+            entry = int(argv[i], 0)
         elif a == "--kind":
             i += 1
             kind = {"flat": 0, "tosr": 1, "rrel": 2}[argv[i]]
@@ -177,7 +180,7 @@ def cmd_pack(argv):
         e = 32 + i * 16
         hdr[e:e + 10] = name10(name)
         hdr[e + 10:e + 12] = len(body).to_bytes(2, "little")
-        hdr[e + 12:e + 14] = (0).to_bytes(2, "little")
+        hdr[e + 12:e + 14] = entry.to_bytes(2, "little")
         hdr[e + 14] = k
         hdr[e + 15] = sum(body) & 0xFF
     hdr[30:32] = (sum(hdr) & 0xFFFF).to_bytes(2, "little")

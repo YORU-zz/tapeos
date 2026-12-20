@@ -1670,20 +1670,11 @@ dd_init_all:
         ld      hl, msg_backing
         jp      dd_fail
 dd_init_go:
-        ; zero meta caches
+        ; zero meta caches (MM/EM/GR caches are
+        ; contiguous 7800-7FFF; EM1 sits past STAGE)
         ld      hl, dd_mmmeta
         ld      de, dd_mmmeta + 1
-        ld      bc, 511
-        ld      (hl), 0
-        ldir
-        ld      hl, dd_emmeta
-        ld      de, dd_emmeta + 1
-        ld      bc, 1023
-        ld      (hl), 0
-        ldir
-        ld      hl, dd_grmeta
-        ld      de, dd_grmeta + 1
-        ld      bc, 511
+        ld      bc, 2047
         ld      (hl), 0
         ldir
         ld      hl, dd_em1meta
@@ -1765,7 +1756,14 @@ dd_rsv_pad:
         ldir
         ld      (dd_src_ptr), hl      ; next entry
         ; flags/kind: pin+reservation / reservation,
-        ; seat adds resident-seat, meta is kind 4
+        ; seat adds resident-seat, meta is kind 4, and
+        ; .DRIVER (0D0h, 16 blocks = overlay size
+        ; class) is the FSMOD overlay seat, kind 2:
+        ; the veneer swaps modules there under OVLMGR
+        ; discipline (generation/refcount, spec 3.7.3)
+        ; and OVLMGR swap accepts it as a pinned
+        ; overlay seat.  The reservation flag keeps
+        ; every destructive DDMAP verb refused.
         ld      a, 1 + 16
         ld      (dd_flags), a
         ld      a, 5
@@ -1781,12 +1779,22 @@ dd_rsv_notseat:
         ld      a, 4
         ld      (dd_kind), a
 dd_rsv_notmeta:
+        cp      0d0h
+        jr      nz, dd_rsv_notdrv
+        ld      a, 2
+        ld      (dd_kind), a
+dd_rsv_notdrv:
         xor     a
         ld      (dd_ref), a
         ld      (dd_gen), a
         ld      a, (dd_start)
-        ld      (dd_load + 1), a      ; load = start<<8
-        xor     a
+        ld      (dd_load + 1), a      ; load = start<<8,
+        ld      a, (dd_kind)          ; FSMOD seat entry
+        cp      2                     ; table is at +8
+        ld      a, 0
+        jr      nz, dd_rsv_loadlo
+        ld      a, 8
+dd_rsv_loadlo:
         ld      (dd_load), a
         xor     a
         ld      (dd_dev), a

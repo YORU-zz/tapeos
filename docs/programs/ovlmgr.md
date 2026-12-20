@@ -37,15 +37,41 @@ OVLMGR -V
 保持して呼びます。実行だけなら `DDMAP exec MM0:SEAT`
 も使えます。
 
+## FSMOD 席（.DRIVER）
+
+FSMOD モジュール席 0xD000 は、dd-mmap 台帳では
+`.DRIVER` 予約（16 ブロック）が種別2＋ピン＋予約の
+オーバーレイ席になっています（interface-spec
+§3.7.3）。FSMOD 容器（FS2OVL／FATOVL／SOSOVL／
+MNXOVL／CPOVL、平坦 0xD000、入口表 +8）を
+`OVLMGR swap FATOVL FATMOD .DRIVER` のように手動
+swap でき、核ベニアは次回 ensure でヘッダ一致を
+確認してそのモジュールを採用します。ベニア自身の
+ensure ロード／主モジュール EMM 復元も同じ席規律
+（世代++、実行中参照保持。オーバーレイ dispatch
+尾部の復元は世代を進めません）で記録されるため、
+モジュール実行中
+の外部 swap は拒否されます。dispatch 自体は核
+ベニア経由が正であり、この席への `call` は
+`FSMOD SEAT: KERNEL DISPATCH ONLY` で拒否します。
+台帳が無い環境では従来の固定席ローダーがそのまま
+動きます（ブートストラップ）。
+
 ## 容器の生成（ホスト）
 
-`tools/mkovl pack OUT.ovl NAME=FILE... [--load PAGE]`
-で生成し、`list`／`extract`／`verify` が対になります。
+`tools/mkovl pack OUT.ovl NAME=FILE... [--load PAGE]
+[--entry N]` で生成し、`list`／`extract`／`verify`
+が対になります（`--entry` は入口オフセット記録、
+FSMOD 容器は入口表先頭の 8）。
 ビルドでは DDOVL（DDHELLO／OVLHELLO の差し替え証明）、
-FATOVL（FSMOD FAT16 系）、TSCOVL（TSCM モジュール群）、
+FSMOD 全形式容器（FS2OVL／FATOVL／SOSOVL／MNXOVL／
+CPOVL）、TSCOVL（TSCM モジュール群）、
 CCOVLS（CC オーバーレイ群）を生成・検証します。
-FSMOD／TSCM／CC の旧ローダーはそのまま動き続け、
-容器化は段階移行です（両方向互換：旧ファイル不変）。
+盤収録は FATOVL のみ（ddmap.d88）で、他形式容器は
+生成・検証のみです。TSCM／CC の旧ローダーはそのまま
+動き続け、容器化は段階移行です（両方向互換：旧
+ファイル不変）。FSMOD は上記のとおり席規律へ
+接続済みです。
 
 収録は ddmap.d88（OVLMGR＋DDOVL＋FATOVL）。
 実機未検証（xmil 実走で検証）。

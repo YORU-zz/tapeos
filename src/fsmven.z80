@@ -45,30 +45,25 @@ fsmven_entry:
         push    af
         push    bc
         ld      (fsm_tblptr), hl
-        ld      de, fsm_jps
-        ld      a, 3                    ; not b: ldi
-fv_jp_lp:                               ; decrements bc
-        push    af
-        ld      a, 0c3h                 ; JP
-        ld      (de), a
-        inc     de
-        ldi
-        ldi
-        pop     af
-        dec     a
-        jr      nz, fv_jp_lp
-        ld      a, 1                    ; stash this veneer
-        ld      (fsm_emm_l), a          ; to EMM page 51 so
-        ld      a, 030h                 ; the nucleus can
-        call    fsm_stash_flag          ; restore it after a
-        pop     bc                      ; seat eviction on a
-        pop     af                      ; disk that cannot
-        push    af                      ; supply .FSMVEN
-                                        ; (FS1 ver.1); a =
-                                        ; entry argument
-        ld      e, c
-        ld      d, 0
-        ld      hl, fsm_entries
+        ld      de, fsm_jps + 1         ; JP opcodes are
+        ld      bc, 0306h               ; pre-filled below;
+fv_jp_lp:                               ; bc = 0306h is the
+        ldi                             ; loop invariant (2
+        ldi                             ; ldi + djnz per slot,
+        inc     de                      ; no borrow into b)
+        djnz    fv_jp_lp
+        ld      hl, 0130h               ; stash this veneer
+        ld      (fsm_emm_m), hl         ; (m 30h, l 1) to EMM
+        call    fsm_stash_seat          ; page 51 so the
+                                        ; nucleus can restore
+                                        ; it after a seat
+                                        ; eviction on a disk
+                                        ; that cannot supply
+                                        ; .FSMVEN (FS1 ver.1)
+        pop     bc                      ; b = entry argument,
+        ld      e, c                    ; c = entry index,
+        ld      d, 0                    ; a = argument
+        ld      hl, fsm_entries         ; (af still stacked)
         add     hl, de
         add     hl, de
         ld      e, (hl)
@@ -86,13 +81,32 @@ fsm_entries:
         dw      fsm_compat_commit       ; 5
         dw      fsm_ensure_default      ; 6
 fsm_jps:
-        ds      9                       ; JP begin2/magic4/ensure
+        db      0c3h, 0, 0              ; JP begin2/magic4/
+        db      0c3h, 0, 0              ; ensure, addresses
+        db      0c3h, 0, 0              ; filled at entry
 fsm_jp_begin2   equ     fsm_jps + 0
 fsm_jp_magic4   equ     fsm_jps + 3
 fsm_jp_ensure   equ     fsm_jps + 6
 
-; Cell helpers through the core table. fsm_cell:
-; a = table offset -> hl = cell address (bc kept).
+; Cell helpers through the core table.  The table
+; offset is an inline byte after the call:
+;   call fsm_getb / db FSM_T_xx
+; fsm_cell_arg fetches it (return address +1) and
+; falls into fsm_cell: a = offset -> hl = cell
+; address (bc/de/flags kept by the fetch).
+fsm_cell_i:
+        pop     hl
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        jr      fsm_cell
+fsm_cell_arg:
+        pop     hl
+        ex      (sp), hl
+        ld      a, (hl)
+        inc     hl
+        ex      (sp), hl
+        push    hl
 fsm_cell:
         ld      e, a
         ld      d, 0
@@ -103,44 +117,48 @@ fsm_cell:
         ld      h, (hl)
         ld      l, a
         ret
-; fsm_getb: a = offset -> a = byte cell.
+; fsm_getb: -> a = byte cell.
 fsm_getb:
-        call    fsm_cell
+        call    fsm_cell_arg
         ld      a, (hl)
         ret
-; fsm_setb: a = offset, b = value. Bc kept.
+; fsm_setb: b = value. Bc kept.
 fsm_setb:
-        call    fsm_cell
+        call    fsm_cell_arg
         ld      (hl), b
         ret
-; fsm_getw: a = offset -> hl = word cell.
+; fsm_getw: -> hl = word cell.
 fsm_getw:
-        call    fsm_cell
+        call    fsm_cell_arg
         ld      e, (hl)
         inc     hl
         ld      d, (hl)
         ex      de, hl
         ret
-; fsm_setw: a = offset, de = value.
+; fsm_setw: de = value, de preserved (claimed /
+; commit keep the row in de across it). Bc = value.
 fsm_setw:
-        push    de
-        call    fsm_cell
-        pop     de
-        ld      (hl), e
+        ld      b, d
+        ld      c, e
+        call    fsm_cell_arg
+        ld      (hl), c
         inc     hl
-        ld      (hl), d
+        ld      (hl), b
+        ld      e, c
+        ld      d, b
         ret
 
-fsm_entrycls:                           ; entry -> class
-        db      0, 0, 2, 3, 4, 5, 4, 0
-        db      5, 6, 0, 0, 0, 1, 7, 7
-; fsm_clstab: per class (mask, value) matched
-; against an overlay row's
-; caps byte, in stash-slot order (fsm_ovl_setup).
-; Overlay caps are a class encoding, not the main
-; row's capability bits (fsmdef.inc): 02h utility
-; (enum), 40h alloc, 50h commit, 44h delete/rmdir,
-; 41h mkdir/link, 80h format, 82h rename/rebuild.
+; fsm_entrycls: entry 1-15 -> overlay class caps
+; value (0 = main row), indexed as entrycls-1+entry
+; (the table must not cross a page: fsm_select adds
+; the entry to the low byte).  Overlay caps are a
+; class encoding, not the main row's capability
+; bits (fsmdef.inc): 02h utility (enum), 40h alloc,
+; 50h commit, 44h delete/rmdir, 41h mkdir/link,
+; 80h format, 82h rename/rebuild.  The match mask
+; is derived from bit6: write classes (40h-50h)
+; mask 055h, utility/format/rename classes mask
+; 0c2h -- a future class must keep that encoding.
 ; A format with a single utility row serves format/
 ; rename/rebuild from it (fallback 02h); a single
 ; write row (40h) serves every write class.  A
@@ -150,20 +168,15 @@ fsm_entrycls:                           ; entry -> class
 ; per-class overlays sharing one core; formats
 ; without overlay rows dispatch those entries to
 ; the main module as before.
-fsm_clstab:
-        db      0c2h, 002h              ; 1 enum
-        db      055h, 040h              ; 2 alloc
-        db      055h, 050h              ; 3 commit
-        db      055h, 044h              ; 4 delete/rmdir
-        db      055h, 041h              ; 5 mkdir/link
-        db      0c2h, 080h              ; 6 format
-        db      0c2h, 082h              ; 7 rename/rebuild
+fsm_entrycls:
+        db      0, 040h, 050h, 044h, 041h, 044h, 0
+        db      041h, 080h, 0, 0, 0, 002h, 082h, 082h
 
 ; fsm_dispatch: b = FSMOD entry index (1-15; 0 probe is
 ; fsm_probe's). Select the row, ensure it resident,
 ; bounds-check the entry count, jump to the module.
 ; An overlay-row dispatch (any entry class routed to
-; an overlay row, fsm_clstab) first stashes the
+; an overlay row, fsm_entrycls) first stashes the
 ; resident main
 ; module to the reserved EMM page and restores it
 ; afterwards: the overlay shares the seat and evicts
@@ -173,14 +186,21 @@ fsm_clstab:
 ; verify fails and the old reload path stands
 ; (formatting the module-source disk then leaves FS2
 ; defined-failing until a module disk is swapped in).
+; fsm_dispatch_i: inline-entry form for compat
+; callers: call fsm_dispatch_i / db FSM_E_xx.
+fsm_dispatch_i:
+        pop     hl
+        ld      b, (hl)
+        inc     hl
+        push    hl
 fsm_dispatch:
         call    fsm_select              ; hl = row
         ret     c
         push    hl
-        ld      a, (hl)
-        ld      (fsm_ovlid), a
+        ld      e, (hl)
         call    fsm_row_caps            ; bc = entry kept
-        ld      (fsm_ovlcaps), a
+        ld      d, a
+        ld      (fsm_ovlid), de         ; id, caps pair
         jr      z, fd_normal            ; main row
         ld      hl, (fsm_mainrow)
         push    bc
@@ -213,33 +233,40 @@ fd_util_run:
         pop     hl
         pop     bc
         call    fd_jump
-        jr      fd_restore
+        jr      fd_restore_dec
 fd_util_bad:
         pop     hl
         pop     bc
         scf
 fd_restore:
         push    af                      ; overlay result
-        call    fsm_restore_main
-        pop     af
-        ret
+        jr      fd_restore_body
 fd_normal:
         pop     hl
         push    bc
         call    fsm_ensure_row
         pop     bc
         ret     c
+        call    fd_jump
+fd_restore_dec:
+        push    af
+        call    fsm_ref_dec             ; seat refcount--
+fd_restore_body:
+        call    fsm_restore_main        ; no-op unless a
+        pop     af                      ; main module is
+        ret                             ; stashed (util)
 fd_jump:
         ld      a, (FSM_SEAT + 7)
         dec     a
         cp      b                       ; nent > entry?
         jr      c, fsm_bad
-        ld      hl, FSM_SEAT + 8
-        ld      e, b
-        ld      d, 0
-        add     hl, de
-        add     hl, de
-        add     hl, de                  ; entry JP slot
+        call    fsm_ref_inc             ; seat refcount++
+        ld      a, b                    ; entry JP slot at
+        add     a, a                    ; seat + 8 + 3*entry
+        add     a, b
+        add     a, 8
+        ld      l, a
+        ld      h, 0d0h
         ld      a, (FSMPB)              ; module entry:
         ld      b, a                    ; b = drive
         jp      (hl)
@@ -252,7 +279,7 @@ fsm_bad:
 ; (format) honours FSMPB+44 as an explicit format ID
 ; (0 = current/default). Overlay-class entries go to
 ; the matching overlay row within the seven rows
-; following the main row (fsm_clstab) when present.
+; following the main row (fsm_entrycls) when present.
 ; Other entries go
 ; to the mounted format (fs_mode >= 3) or, with nothing
 ; mounted, the default first row, whose module
@@ -263,38 +290,31 @@ fsm_select:
         jr      nz, fsm_sel_cur
         ld      a, (FSMPB + 44)
         or      a
-        jp      nz, fsm_find_format
+        jr      nz, fsm_find_format
 fsm_sel_cur:
-        ld      a, FSM_T_FSMODE
         call    fsm_getb
+        db      FSM_T_FSMODE
         cp      3
         ld      hl, fsm_registry
         jr      c, fsm_sel_adj
-        ld      a, FSM_T_CUR
         call    fsm_getw
+        db      FSM_T_CUR
 fsm_sel_adj:
         ld      (fsm_mainrow), hl
-        push    hl
-        ld      hl, fsm_entrycls        ; low byte + entry
+        ld      de, fsm_entrycls - 1    ; low byte + entry
         ld      a, b                    ; (<= 15) cannot carry:
-        add     a, l                    ; table sits mid-page
-        ld      l, a
-        ld      a, (hl)
-        pop     hl
+        add     a, e                    ; table sits mid-page
+        ld      e, a
+        ld      a, (de)                 ; class caps value
         or      a
         ret     z                       ; normal entry
-        push    hl
-        ld      hl, fsm_clstab - 2
-        ld      e, a
-        ld      d, 0
-        add     hl, de
-        add     hl, de
-        ld      a, (hl)
-        ld      (fsm_selmask), a
-        inc     hl
-        ld      a, (hl)
         ld      (fsm_selval), a
-        pop     hl
+        bit     6, a                   ; write class?
+        ld      a, 055h
+        jr      nz, fsm_sel_mask
+        ld      a, 0c2h
+fsm_sel_mask:
+        ld      (fsm_selmask), a
         ld      a, (hl)                 ; main format ID
         ld      (fsm_selid), a
         push    hl                      ; main row
@@ -334,7 +354,7 @@ fsm_adj_scan:
         ld      de, 9
 fsm_adj_lp:
         add     hl, de
-        ld      de, 5
+        ld      e, 5                    ; d = 0 from de = 9
         ld      a, (fsm_selid)
         cp      (hl)
         jr      nz, fsm_adj_no          ; other format
@@ -348,12 +368,10 @@ fsm_adj_lp:
         jr      z, fsm_adj_hit
         djnz    fsm_adj_lp
 fsm_adj_no:
-        pop     bc
         scf
-        ret
 fsm_adj_hit:
         pop     bc
-        ret                             ; carry clear: cp eq
+        ret                             ; hit: carry clear
 ; fsm_find_format: a = format ID, b = 9 -> hl = row.
 fsm_find_format:
         ld      hl, fsm_registry
@@ -369,7 +387,7 @@ fff_lp:
         ld      a, (FSMPB + 45)         ; stash-only flag
         or      a
         jr      nz, fsm_stash_call
-        jp      fsm_sel_adj
+        jr      fsm_sel_adj
 fff_next:
         call    fsm_row_step
         jr      fff_lp
@@ -394,12 +412,6 @@ fsm_stash_call:
 ; fsm_stash_rows below.  Without EMM the stash
 ; simply does not take and the utility overlay
 ; stays a defined failure on a swapped disk.
-fsm_ensure_default:
-        ld      hl, fsm_registry
-        push    hl
-        call    fsm_stash_rows
-        pop     hl
-        jr      fsm_ensure_row
 ; fsm_stash_rows: hl = main row of the explicit
 ; FORMAT ID, FSMPB+45 <> 0 (stash-only FORMAT):
 ; load the main module and every following overlay
@@ -417,10 +429,10 @@ fsm_stash_rows:
         ld      a, (hl)
         ld      (fsm_selid), a
 fsr_lp:
-        ld      a, (hl)
-        ld      (fsm_ovlid), a
+        ld      e, (hl)
         call    fsm_row_caps
-        ld      (fsm_ovlcaps), a
+        ld      d, a
+        ld      (fsm_ovlid), de         ; id, caps pair
         push    hl
         call    fsm_ensure_row          ; mains stash
         jr      c, fsr_bad              ; on load
@@ -438,6 +450,12 @@ fsr_bad:
         pop     hl
         scf
         ret
+fsm_ensure_default:
+        ld      hl, fsm_registry
+        push    hl
+        call    fsm_stash_rows
+        pop     hl
+        ; fall through: leave the main module resident
 ; fsm_ensure_row: hl = row -> module resident in the
 ; seat with a matching header, hl preserved. Carry =
 ; absent/broken/wrong module. A seat holding another
@@ -450,7 +468,7 @@ fsr_bad:
 fsm_ensure_row:
         push    hl
         call    fsm_hdr_ok
-        jr      nc, fsm_er_ok1
+        jp      nc, fsm_er_ok1
         ld      a, (FSM_SEAT)
         pop     hl
         push    af
@@ -524,7 +542,8 @@ fsm_er_stash:
         call    fsm_hdr_ok
         jr      c, fsm_er_bad
 fsm_er_ok:
-        pop     hl                      ; row
+        call    fsm_seat_gen            ; swap: ledger
+        pop     hl                      ; generation++
         pop     af                      ; saved seat byte
         jr      fsm_er_ok0
 fsm_er_ok1:
@@ -550,7 +569,7 @@ fsm_hdr_ok:
         call    fsm_jp_magic4           ; hl = seat + 4
         jr      c, fho_popbad
         ld      a, (hl)
-        cp      FSM_ABI
+        dec     a                       ; FSM_ABI = 1
         jr      nz, fho_popbad
         inc     hl
         pop     de                      ; row: id, caps
@@ -576,15 +595,11 @@ fsm_magic:
 ; fsm_stashed clear) when EMM is absent. Restore is a
 ; no-op unless stashed. Both clobber af/bc/de/hl.
 fsm_stash_main:
-        xor     a
-        ld      (fsm_stashed), a
-        ld      (fsm_emm_l), a
-        ld      a, 080h
+        call    fsm_main_prep
         call    fsm_stash_flag
         ret     c
-        ld      a, 1
-        ld      (fsm_stashed), a
-        ret                             ; carry clear: stash ok
+        ld      (fsm_stashed), a        ; a = 'D' (verify
+        ret                             ; tail), nonzero
 ; fsm_stash_ovl / fsm_restore_ovl: copy the overlay
 ; module in the seat to / from its stash slot in the
 ; reserved EMM pages (fsm_ovl_setup),
@@ -594,22 +609,22 @@ fsm_stash_main:
 ; fsm_ovl_setup: (fsm_ovlcaps) -> a = stash M byte
 ; (EMM 02x000h; main module M 80h page 40, overlay
 ; classes M 90h..0f0h pages 41-47 of the FSMD
-; reservation, in fsm_clstab order), hl = its
-; stashed flag.
+; reservation; slot order is the minix overlay
+; row order in the registry, whose caps column
+; fsm_ovl_setup scans -- keep the two in step).
 fsm_ovl_setup:
         xor     a
         ld      (fsm_emm_l), a          ; H = 2 + this
         ld      a, (fsm_ovlcaps)
         cp      002h
         jr      z, fsm_os_util
-        ld      hl, fsm_clstab + 3
-        ld      b, 6
-        ld      c, 1
-fsm_os_lp:
-        cp      (hl)                    ; a = ovlcaps kept
-        jr      z, fsm_os_hit
-        inc     hl
-        inc     hl
+        ld      hl, fsm_registry + 57   ; minix write/
+        ld      bc, 0601h               ; format overlay
+fsm_os_lp:                              ; caps column,
+        cp      (hl)                    ; 5B row stride;
+        jr      z, fsm_os_hit           ; a = ovlcaps kept
+        ld      de, 5
+        add     hl, de
         inc     c
         djnz    fsm_os_lp
 fsm_os_hit:                             ; unknown caps would
@@ -634,10 +649,8 @@ fsm_os_util:
         rlca
         rlca
         rlca                            ; M 00h/10h/20h
-        ld      b, a
-        ld      a, 1
-        ld      (fsm_emm_l), a          ; pages 48-50: H 3
-        ld      a, b
+        ld      hl, fsm_emm_l
+        ld      (hl), 1                 ; pages 48-50: H 3
         ret
 fsm_os_uhit:
         ld      a, 090h                 ; M 90h, H 2 (setup)
@@ -646,15 +659,7 @@ fsm_stash_ovl:
         call    fsm_ovl_setup
 fsm_stash_flag:
         ld      (fsm_emm_m), a
-        jr      fsm_stash_seat
-fsm_restore_ovl:
-        call    fsm_ovl_setup
-fsm_restore_flag:
-        ld      (fsm_emm_m), a
-        jr      fsm_restore_seat        ; header check by
-                                        ; caller (flags do
-                                        ; not survive a
-                                        ; veneer reload)
+        ; fall through
 fsm_stash_seat:
         ld      hl, FSM_SEAT
         ld      de, FSM_CAP
@@ -692,11 +697,11 @@ fsm_restore_main:
         ld      a, (fsm_stashed)
         or      a
         ret     z
-        xor     a
-        ld      (fsm_stashed), a
-        ld      (fsm_emm_l), a
-        ld      a, 080h
-        jr      fsm_restore_flag
+        call    fsm_main_prep
+fsm_restore_flag:
+        ld      (fsm_emm_m), a
+        ; fall through: header check by caller (flags
+        ; do not survive a veneer reload)
 ; fsm_restore_seat: copy the EMM slot to the seat.
 ; Carry = slot empty / EMM absent (first magic byte
 ; mismatch; the seat is left untouched then, so a
@@ -718,25 +723,30 @@ fsm_rs_lp:
         or      e
         jr      nz, fsm_rs_lp
         ret                             ; carry clear: or e
+fsm_restore_ovl:
+        call    fsm_ovl_setup
+        jr      fsm_restore_flag
+fsm_main_prep:
+        xor     a
+        ld      (fsm_stashed), a
+        ld      (fsm_emm_l), a
+        ld      a, 080h
+        ret
 ; fsm_main_slot: hl = main row -> EMM slot for its
 ; format ID (pages 52-56 for IDs 1-5: H 3, M 40h..
 ; 80h).  Carry = no slot (test format).  Hl kept.
 fsm_main_slot:
         ld      a, (hl)
         cp      6
-        jr      c, fsm_ms_ok
-        scf
-        ret
-fsm_ms_ok:
+        jr      nc, fsm_st_bad          ; test format
         add     a, 3                    ; ID 1..5 -> 4..8
         rlca
         rlca
         rlca
         rlca                            ; M 40h..80h
-        ld      hl, fsm_emm_m           ; m/l contiguous;
-        ld      (hl), a                 ; hl (row) dead here:
-        inc     hl                      ; callers keep it on
-        ld      (hl), 1                 ; the stack. H 3.
+        ld      h, 1                    ; m/l contiguous;
+        ld      l, a                    ; hl (row) dead here:
+        ld      (fsm_emm_m), hl         ; callers stack it
         ret                             ; carry clear: rlca
 ; fsm_emm_addr: point EMM at the stash page, bc = data
 ; port. Clobbers af/bc.
@@ -756,9 +766,8 @@ fsm_emm_addr:
 fsm_stashed     equ     FSMPB + 60      ; past ALLOC state and
                                         ; fsm_cwlen (+58/59);
                                         ; set before every use
-fsm_ovlcaps     equ     FSMSCR + 110    ; dispatch-phase cells
-fsm_selid:
-        db      0
+fsm_ovlcaps     equ     FSMSCR + 111    ; dispatch-phase cells
+fsm_selid       equ     FSMPB + 61      ; PB tail, unused
 fsm_selmask     equ     FSMSCR + 106    ; select-only cells:
 fsm_selval      equ     FSMSCR + 107    ; module scratch is
 fsm_mainrow     equ     FSMSCR + 112    ; (loader only between
@@ -770,7 +779,7 @@ fsm_emm_m       equ     FSMSCR + 108    ; free between the
 fsm_emm_l       equ     FSMSCR + 109    ; veneer phases that
                                         ; use them (set before
                                         ; every stash/restore)
-fsm_ovlid       equ     FSMSCR + 111    ; set and use)
+fsm_ovlid       equ     FSMSCR + 110    ; set and use)
 
 ; fsm_probe: claim scan over the registry. a = gate:
 ; 0 = descriptor gate (fs_setup: DIRBUF holds a TOSD
@@ -788,8 +797,8 @@ fsm_ovlid       equ     FSMSCR + 111    ; set and use)
 ; absent is skipped (a descriptor-claimed volume then
 ; falls to the resident path, which reads it read-only).
 fsm_probe:
-        ld      a, FSM_T_GATE   ; gate via cell (the
         call    fsm_getb        ; trampoline clobbers A)
+        db      FSM_T_GATE  ; gate via cell (the
         ld      (fsm_selid), a
         ld      hl, fsm_registry
 fpr_lp:
@@ -803,13 +812,12 @@ fpr_lp:
         or      a
         jr      nz, fpr_foreign
         ld      a, (hl)
-        cp      1                       ; descriptor claim:
+        dec     a                       ; descriptor claim:
         jr      nz, fpr_next            ; FS1 ver.1 only
         ld      a, (DIRBUF + 14)        ; (flags bit0+bit1,
         and     3                       ; generation 3)
-        inc     a
-        and     4
-        jr      z, fpr_next
+        cp      3
+        jr      nz, fpr_next
         ld      a, (DIRBUF + 4)
         cp      3
         jr      nz, fpr_next
@@ -820,15 +828,15 @@ fpr_foreign:
         jr      z, fpr_next
 fpr_try:
         push    hl                      ; fsm_getb clobbers hl
-        ld      a, FSM_T_FSDRV
         call    fsm_getb
+        db      FSM_T_FSDRV
         pop     hl
-        push    af                      ; target drive: the
-        push    hl                      ; loader moves fs_drv
-        call    fsm_ensure_row
+        push    hl                      ; row; target drive:
+        push    af                      ; the loader moves
+        call    fsm_ensure_row          ; fs_drv
         jr      c, fpr_next2
-        pop     de                      ; de = row
         pop     af                      ; a = target drive
+        pop     de                      ; de = row
         ld      b, a
         call    fsm_set_drv
         ld      a, b
@@ -843,18 +851,9 @@ fpr_try:
         scf
         ret
 fpr_next2:
-        pop     hl
         pop     af
         ld      b, a
         call    fsm_set_drv
-        jr      fpr_next
-; fsm_set_drv: b = drive -> fs_drv cell, hl kept.
-fsm_set_drv:
-        push    hl
-        ld      a, FSM_T_FSDRV
-        call    fsm_setb
-        pop     hl
-        ret
 fpr_next3:
         pop     hl
 fpr_next:
@@ -887,40 +886,47 @@ fpr_none:
         ret
 fpr_claimed:
         pop     de                      ; row
-        ld      a, FSM_T_CUR
         call    fsm_setw
+        db      FSM_T_CUR
         ex      de, hl
         inc     hl
         inc     hl
         ld      b, (hl)                 ; row mode
-        ld      a, FSM_T_FSMODE
         call    fsm_setb
+        db      FSM_T_FSMODE
         ld      b, 1
-        ld      a, FSM_T_FSNBLK
         call    fsm_setb                ; old directory view:
+        db      FSM_T_FSNBLK
                                         ; descriptor block only
         ld      de, (FSMPB + 22)
-        ld      a, FSM_T_FSDSTART
         call    fsm_setw
+        db      FSM_T_FSDSTART
         ld      de, (FSMPB + 26)
-        ld      a, FSM_T_FSCAP
         call    fsm_setw
+        db      FSM_T_FSCAP
         ld      a, (fsm_selid)
         or      a
         jr      nz, fpr_done
-        ld      a, FSM_T_FSDRV          ; descriptor view was
         call    fsm_getb                ; clobbered by loading
+        db      FSM_T_FSDRV  ; descriptor view was
         ld      hl, DIRBUF
         call    C_MINFO
 fpr_done:
         or      a
         ret
+; fsm_set_drv: b = drive -> fs_drv cell, hl kept.
+fsm_set_drv:
+        push    hl
+        call    fsm_setb
+        db      FSM_T_FSDRV
+        pop     hl
+        ret
 
 ; fsm_pb_setup: parameter block from NAMEBUF / (fs_drv),
 ; root directory, flags clear (compat veneers).
 fsm_pb_setup:
-        ld      a, FSM_T_FSDRV
         call    fsm_getb
+        db      FSM_T_FSDRV
         ld      (FSMPB + 0), a
         xor     a
         ld      (FSMPB + 1), a
@@ -932,12 +938,11 @@ fsm_pb_setup:
         ld      de, FSMPB + 2
         ld      bc, 10
         ldir                            ; de = FSMPB + 12
-        ex      de, hl
         ld      b, 6
         ld      a, ' '
 fps_fill:
-        ld      (hl), a
-        inc     hl
+        ld      (de), a
+        inc     de
         djnz    fps_fill
         ret
 
@@ -946,21 +951,21 @@ fps_fill:
 ; clear; carry set = absent / directory / old limits.
 fsm_compat_find:
         call    fsm_pb_setup
-        ld      b, FSM_E_CPFIND
-        call    fsm_dispatch
+        call    fsm_dispatch_i
+        db      FSM_E_CPFIND
         ret     c
         xor     a
         ld      b, a
-        ld      a, FSM_T_DIRBLK
         call    fsm_setb
+        db      FSM_T_DIRBLK
         ld      hl, DIRBUF + 16
         ret                             ; carry clear: cell add
 
 ; fsm_compat_load: fr_load_byname on a module root.
 fsm_compat_load:
         call    fsm_pb_setup
-        ld      a, FSM_T_FROVR
         call    fsm_getw
+        db      FSM_T_FROVR
         ld      a, h
         or      l
         jr      z, fsm_cl_go
@@ -968,11 +973,11 @@ fsm_compat_load:
         ld      a, 8
         ld      (FSMPB + 1), a
         ld      de, 0
-        ld      a, FSM_T_FROVR
         call    fsm_setw
+        db      FSM_T_FROVR
 fsm_cl_go:
-        ld      b, FSM_E_CPLOAD
-        call    fsm_dispatch
+        call    fsm_dispatch_i
+        db      FSM_E_CPLOAD
         jp      c, fsm_rebegin_out
         ld      hl, (FSMPB + 30)        ; start/size/load:
         push    hl                      ; rebegin probe
@@ -989,8 +994,8 @@ fsm_cl_go:
         and     0f0h
         cp      0d0h
         call    nz, fsm_rebegin
-        ld      a, FSM_T_FRSTART
-        call    fsm_cell
+        call    fsm_cell_i
+        db      FSM_T_FRSTART
         ld      b, 3                    ; start/size/load
 fsm_cl_st:
         pop     de
@@ -1013,8 +1018,8 @@ fsm_compat_fw:
         call    fsm_pb_load
         xor     a
         ld      (FSMPB + 42), a         ; attribute
-        ld      a, FSM_T_FWOP
         call    fsm_getb
+        db      FSM_T_FWOP
         or      a
         jr      nz, fsm_fw_alloc
         ; compat write is alloc + record stream +
@@ -1023,15 +1028,15 @@ fsm_compat_fw:
         ; tables, no longer dispatched), which lets a
         ; format split alloc and commit across
         ; overlays (minix-fs).
-        ld      a, FSM_T_FWLEN
         call    fsm_getw
+        db      FSM_T_FWLEN
         ld      (fsm_cwlen), hl
         call    fsm_pb_size
-        ld      a, FSM_T_FWADDR
         call    fsm_getw
+        db      FSM_T_FWADDR
         ld      (FSMPB + 36), hl
-        ld      b, FSM_E_ALLOC
-        call    fsm_dispatch
+        call    fsm_dispatch_i
+        db      FSM_E_ALLOC
         jp      c, fsm_rebegin_out
         ld      de, (FSMPB + 22)        ; first record
         ld      hl, (FSMPB + 36)
@@ -1059,9 +1064,8 @@ fsm_cw_tail:
         jr      z, fsm_cw_commit
         push    de
         push    hl
-        ld      hl, DIRBUF
-        ld      b, 0
-        xor     a
+        ld      hl, DIRBUF              ; b = 0: full-record
+        xor     a                       ; count exhausted
 fsm_cw_zero:
         ld      (hl), a
         inc     hl
@@ -1079,9 +1083,9 @@ fsm_cw_commit:
         ld      hl, (fsm_cwlen)
         call    fsm_pb_size
         call    fsm_pb_load
-        ld      b, FSM_E_COMMIT
-        call    fsm_dispatch
-        jp      fsm_rebegin_out
+        call    fsm_dispatch_i
+        db      FSM_E_COMMIT
+        jr      fsm_rebegin_out
 ; fsm_cw_write: de = record, hl = buffer -> the PB
 ; drive's record writer (FD DWRITE / RAMDISK RWRITE).
 fsm_cw_write:
@@ -1090,13 +1094,13 @@ fsm_cw_write:
         jp      z, C_DWRITE
         jp      C_RWRITE
 fsm_fw_alloc:
-        cp      2
-        jr      nz, fsm_fw_a1
+        dec     a                       ; fw_op 1 or 2
+        jr      z, fsm_fw_a1
         ld      a, 1
         ld      (FSMPB + 1), a          ; no-reuse
 fsm_fw_a1:
-        ld      a, FSM_T_FWSEC
         call    fsm_getw
+        db      FSM_T_FWSEC
         ld      a, h
         or      l
         jr      z, fsm_fw_max
@@ -1112,19 +1116,19 @@ fsm_fw_max:
         ld      hl, 0
         call    fsm_pb_size
 fsm_fw_go:
-        ld      a, FSM_T_CUR
         call    fsm_getw
+        db      FSM_T_CUR
         ex      de, hl
-        ld      a, FSM_T_PEND
         call    fsm_setw                ; pending module row
-        ld      b, FSM_E_ALLOC
-        call    fsm_dispatch
+        db      FSM_T_PEND
+        call    fsm_dispatch_i
+        db      FSM_E_ALLOC
         jr      c, fsm_pend_clear
         push    hl
         push    de
         ex      de, hl
-        ld      a, FSM_T_FWSTART
         call    fsm_setw
+        db      FSM_T_FWSTART
         call    fsm_rebegin
         pop     de
         pop     hl
@@ -1133,28 +1137,28 @@ fsm_fw_go:
 ; parameter block still holds the ALLOC-time name/state;
 ; dispatch goes to the pending row, not the mounted one.
 fsm_compat_commit:
-        ld      a, FSM_T_FWLEN
         call    fsm_getw
+        db      FSM_T_FWLEN
         call    fsm_pb_size
         call    fsm_pb_load
-        ld      a, FSM_T_PEND
         call    fsm_getw
+        db      FSM_T_PEND
         ex      de, hl
-        ld      a, FSM_T_CUR
         call    fsm_setw
+        db      FSM_T_CUR
         ex      de, hl
         inc     hl
         inc     hl
         ld      b, (hl)
-        ld      a, FSM_T_FSMODE
         call    fsm_setb                ; select pending row
-        ld      b, FSM_E_COMMIT
-        call    fsm_dispatch
+        db      FSM_T_FSMODE
+        call    fsm_dispatch_i
+        db      FSM_E_COMMIT
         jr      c, fsm_rebegin_out
 fsm_pend_clear:
         ld      de, 0
-        ld      a, FSM_T_PEND
         call    fsm_setw
+        db      FSM_T_PEND
         ; fall through: re-establish, preserving carry
 fsm_rebegin_out:
         push    af
@@ -1163,8 +1167,8 @@ fsm_rebegin_out:
         ret
 ; fsm_pb_load: PB load field = fw_load cell.
 fsm_pb_load:
-        ld      a, FSM_T_FWLOAD
         call    fsm_getw
+        db      FSM_T_FWLOAD
         ld      (FSMPB + 30), hl
         ret
 ; fsm_pb_size: PB size field = hl (16-bit, high half 0).
@@ -1180,6 +1184,83 @@ fsm_rebegin:
         ld      b, a
         call    fsm_set_drv
         jp      fsm_jp_begin2
+
+; Ledger seat discipline (spec 3.7.3/3.7.8): the
+; module seat 0D000h is the .DRIVER reservation,
+; a kind-2 pinned overlay seat in the MM0: ledger
+; when dd-mmap is live, so the veneer loader holds
+; the same generation/refcount discipline OVLMGR
+; swap holds: a module load or EMM restore that
+; changes the seat occupant advances the seat
+; generation, and module execution (dispatch; the
+; synchronous probe scan is not held) holds the
+; refcount, which makes an external OVLMGR swap
+; into the seat refuse while a module runs.  The
+; header check stays the truth about the occupant
+; (EPOOL shares the seat and evicts mutually; a
+; manual OVLMGR swap of an FSMOD container into
+; .DRIVER is adopted by the next ensure when the
+; header matches).  No ledger (meta absent or not
+; v3, or no seat entry) is the bootstrap fallback:
+; the fixed-seat loader runs exactly as before.
+; fsm_seatent: -> hl = seat refcount cell (entry
+; +16; generation at +17), carry = no ledger seat.
+; Clobbers af/c/de/hl; b kept (fd_jump entry index
+; rides across fsm_ref_inc).
+fsm_seatent:
+        ld      a, (01a00h)             ; meta signature
+        cp      'D'                     ; "DDMM" head
+        jr      nz, fsm_seat_no
+        ld      a, (01a04h)             ; meta version
+        cp      3
+        jr      nz, fsm_seat_no
+        ld      hl, 01a00h + 96 + 10    ; directory start
+        ld      de, 20                  ; fields, 20 entries
+        ld      c, 20                   ; b kept: entry idx
+fsm_seat_lp:
+        ld      a, (hl)
+        cp      0d0h                    ; seat start block
+        jr      nz, fsm_seat_next
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      z, fsm_seat_found
+        dec     hl
+fsm_seat_next:
+        add     hl, de
+        dec     c
+        jr      nz, fsm_seat_lp
+fsm_seat_no:
+        scf
+        ret
+fsm_seat_found:
+        ld      e, 5                    ; start+1 -> refcount
+        add     hl, de                  ; carry clear (or a)
+        ret
+; fsm_ref_inc / fsm_ref_dec: seat refcount hold
+; around module execution.  Dec saturates at 0 (a
+; bounds-failed dispatch decs without an inc).
+fsm_ref_inc:
+        call    fsm_seatent
+        ret     c
+fsm_ref_inc_t:
+        inc     (hl)
+        ret
+fsm_ref_dec:
+        call    fsm_seatent
+        ret     c
+        ld      a, (hl)
+        dec     a
+        ret     m                       ; saturate at 0
+        ld      (hl), a
+        ret
+; fsm_seat_gen: a seat swap (module load / EMM
+; restore in fsm_ensure_row) advances generation.
+fsm_seat_gen:
+        call    fsm_seatent
+        ret     c
+        inc     hl
+        jr      fsm_ref_inc_t
 
 ; Registry rows, 16 bytes each: format ID, caps, fs_mode,
 ; descriptor claim mask/value/generation, module file

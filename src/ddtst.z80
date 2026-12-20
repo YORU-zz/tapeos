@@ -20,7 +20,11 @@
 ;     install DDHELLO MM0:HELLO), resolve + release
 ;     twice and check base / size / kind. Without the
 ;     install the positive half is skipped.
-; Prints DDTST PASS / FAIL <stage> (stage 10 = "A").
+;  11 FSMOD overlay seat: the .DRIVER reservation
+;     (0D000h, 16 blocks) is a kind-2 pinned overlay
+;     seat in the MM0: ledger, entry table at +8
+;     (spec 3.7.3, OVLMGR discipline).
+; Prints DDTST PASS / FAIL <stage> (10 = "A", 11 = "B").
 ; -V banner.
 IOCS_BASE       equ     0e400h
 C_PRTMSG        equ     IOCS_BASE + 3 * 3
@@ -93,6 +97,10 @@ start:
         ld      a, 17                   ; stage "A"
         ld      (stage), a
         call    t_nm
+        jp      c, fail
+        ld      a, 18                   ; stage "B"
+        ld      (stage), a
+        call    t_seat
         jp      c, fail
         ld      hl, msg_pass
         call    C_PRTMSG
@@ -401,6 +409,76 @@ t_nm_skip:
 t_nm_bad:
         scf
         ret
+; t_seat: FSMOD overlay seat ledger entry (stage B).
+; Meta at 01A00h, directory at +96, 20 entries of
+; 20B: name10, start, size, flags, kind, ref, gen,
+; load.  The seat entry starts at block 0D0h.
+t_seat:
+        ld      hl, 01a00h
+        ld      de, sig_mm
+        ld      b, 4
+t_seat_sig:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, t_nm_bad
+        inc     hl
+        inc     de
+        djnz    t_seat_sig
+        ld      a, (hl)                 ; version
+        cp      3
+        jr      nz, t_nm_bad
+        ld      hl, 01a00h + 96
+        ld      b, 20
+t_seat_lp:
+        push    hl
+        push    bc
+        ld      de, 10
+        add     hl, de
+        ld      a, (hl)
+        cp      0d0h
+        jr      nz, t_seat_next
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      nz, t_seat_next
+        inc     hl                      ; size = 1000h
+        ld      a, (hl)
+        or      a
+        jr      nz, t_seat_next
+        inc     hl
+        ld      a, (hl)
+        cp      010h
+        jr      nz, t_seat_next
+        inc     hl                      ; flags pin+rsv
+        ld      a, (hl)
+        and     1 + 16
+        cp      1 + 16
+        jr      nz, t_seat_next
+        inc     hl                      ; kind 2 overlay
+        ld      a, (hl)
+        cp      2
+        jr      nz, t_seat_next
+        inc     hl                      ; ref
+        inc     hl                      ; gen
+        inc     hl                      ; load = 0D008h
+        ld      a, (hl)
+        cp      8
+        jr      nz, t_seat_next
+        inc     hl
+        ld      a, (hl)
+        cp      0d0h
+        jr      nz, t_seat_next
+        pop     bc
+        pop     hl
+        or      a
+        ret
+t_seat_next:
+        pop     bc
+        pop     hl
+        ld      de, 20
+        add     hl, de
+        djnz    t_seat_lp
+        jr      t_nm_bad
 nm_cftest:      db      "CFTEST    "
 nm_hello:       db      "HELLO     "
 stage:          db      0

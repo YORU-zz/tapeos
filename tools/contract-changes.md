@@ -145,3 +145,7 @@
 | 2026-12-20 13:38 JST | B | asa2yoru | 5 | FS1 v0/v1 inventory (q-20261219-114535-343): fmtprog TOSD streaming gains ver.1 root support (FCOPY/CALCCFG, FS2 ALLOC no-reuse to COMMIT), fmt_detect kind 7 for ver.1, FDIR/FNEW/REN drop TOSD streaming (FMT_NO_TSD), CFIO foreign overlay follows fmt_detect |
 | 2026-12-20 13:49 JST | B | asa2yoru | 3 | FS1 v0/v1 audit follow-up: CPMWRAP rename/delete on ver.1 root via FS2_RENAME/DELETE (no synthetic-entry writeback ghost), EDAS MZ-80K legacy layer refuses FS1-claiming media, EDAS/NEWASM embedded fs_setup treats gen3+bit1 as read-only, MDV ver.0 delete no longer falls into ver.1 delete |
 | 2026-12-20 13:52 JST | B | asa2yoru | 2 | CPMWRAP on ver.1: guest lookup root then /BIN and TOSBODY restore via FS2_FIND/PATH through saved RST08 vector (fs2_call) |
+| 2026-12-20 14:48 JST | B | Muse | 4 | FSMOD OVLMGR seat discipline: fsmven/ddmap/ddtst binary change |
+| 2026-12-20 15:02 JST | B | Muse | 2 | FSMOD OVLMGR seat discipline: fsmven compat_load cell fetch fix |
+| 2026-12-20 15:15 JST | B | Muse | 2 | FSMOD OVLMGR seat discipline: fsmven setw de preservation |
+| 2026-12-20 15:19 JST | B | Muse | 2 | FSMOD OVLMGR seat discipline: fsmven seatent b preservation |

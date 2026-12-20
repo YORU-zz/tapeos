@@ -865,6 +865,14 @@ for fid, caps, name, is_main in rows:
     if not 8 + 3 * hdr[4] <= len(data):
         sys.exit(f"{name}: entry table overruns the module")
     prev = (fid, caps)
+# fsm_ovl_setup scans the minix overlay caps column
+# (registry + 57, 5-byte stride) as the stash-slot
+# order table: pin the row order it depends on.
+mnx_caps = [caps for fid, caps, name, is_main in rows
+            if fid == 5 and not is_main]
+if mnx_caps != [0x02, 0x40, 0x50, 0x44, 0x41, 0x80, 0x82]:
+    sys.exit(f"minix overlay row order {mnx_caps} breaks "
+             "the fsm_ovl_setup slot scan")
 ven = open("build/fsmven.bin", "rb").read()
 if ven[0:4] != b"FSMV" or ven[4] != 1:
     sys.exit("fsmven.bin: bad veneer header")
@@ -1471,15 +1479,31 @@ PASMO="$PASMO" python3 tools/ccbuild.py
 # OVLS overlay containers (spec 3.7.8, staged
 # FSMOD/TSCM/CC migration): same-size module slots
 # behind a file header + overlay header table.
-# DDOVL is the swap/call proof pair; FATOVL is the
-# FSMOD FAT16 system (main + utility, flat 0xD000);
+# DDOVL is the swap/call proof pair; the FSMOD
+# containers (FS2OVL/FATOVL/SOSOVL/MNXOVL/CPOVL,
+# flat 0xD000, entry table at +8) cover every
+# registered format for OVLMGR swap into the
+# .DRIVER overlay seat (spec 3.7.3); only FATOVL
+# is packed on a disk (ddmap.d88), the rest are
+# generated and verified like TSCOVL/CCOVLS.
 # TSCOVL/CCOVLS pack the TSCM/CC module sets in the
 # common form while the legacy loaders keep running
 # (both-direction compatibility: old files unchanged).
 python3 tools/mkovl pack build/ddovl.ovl \
     DDHELLO=build/ddhello.tosr OVLHELLO=build/ovlhello.tosr
-python3 tools/mkovl pack build/fatovl.ovl --load 0xd000 \
+python3 tools/mkovl pack build/fs2ovl.ovl --load 0xd000 --entry 8 \
+    FS2MOD=build/fs2mod.bin FS2UTL=build/fs2utl.bin
+python3 tools/mkovl pack build/fatovl.ovl --load 0xd000 --entry 8 \
     FATMOD=build/fatmod.bin FATUTL=build/fatutl.bin
+python3 tools/mkovl pack build/sosovl.ovl --load 0xd000 --entry 8 \
+    SOSMOD=build/sosmod.bin SOSUTL=build/sosutl.bin
+python3 tools/mkovl pack build/mnxovl.ovl --load 0xd000 --entry 8 \
+    MNXMOD=build/mnxmod.bin MNXUTL=build/mnxutl.bin \
+    MNXWRT=build/mnxwrt.bin MNXCMT=build/mnxcmt.bin \
+    MNXDEL=build/mnxdel.bin MNXMKL=build/mnxmkl.bin \
+    MNXFMT=build/mnxfmt.bin MNXRB=build/mnxrb.bin
+python3 tools/mkovl pack build/cpovl.ovl --load 0xd000 --entry 8 \
+    CPMOD=build/cpmod.bin
 python3 tools/mkovl pack build/tscovl.ovl --load 0xefa0 \
     NTA=build/ovl-nt-a.bin NTB=build/ovl-nt-b.bin \
     NTC=build/ovl-nt-c.bin FOREIGN=build/ovl-foreign.bin \
@@ -1496,7 +1520,7 @@ python3 tools/mkovl pack build/ccovls.ovl --load 0xc000 \
     CC9=build/cc/CC9.OVL CCA=build/cc/CCA.OVL \
     CCB=build/cc/CCB.OVL CCC=build/cc/CCC.OVL \
     CCD=build/cc/CCD.OVL
-for c in ddovl fatovl tscovl ccovls; do
+for c in ddovl fs2ovl fatovl sosovl mnxovl cpovl tscovl ccovls; do
     python3 tools/mkovl verify build/$c.ovl
 done
 
