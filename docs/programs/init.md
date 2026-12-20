@@ -63,6 +63,21 @@ JCON
 SHELL=TISH
 ```
 
+引数付きの行も書けます。root disk の INITRC
+（`src/INITRC.ROOT`）は dd-mmap 環境盤として
+`POOL` → `DDMAP init` → `RMM` → `BLINK` →
+`SHELL=TISH` の順で、起動直後から台帳
+（SG0:）が使えます。常駐インストーラより前に
+`DDMAP init` を置くと、RMM／BLINK のような
+対応インストーラはプール形でなく台帳エントリ
+として導入されます。既定の INITRC（shell／fd／
+uni 盤等）は初期化しません。GRAM ストアモード化・
+EMM 確保・台帳内ファイル消去という副作用がある
+ため、dd-mmap 環境と決めた盤の INITRC にだけ
+書く形です。各行は起動時に1回だけ実行され、
+拡張シェル終了後の標準シェル復帰で再実行される
+ことはありません。
+
 ## 制限・注意
 
 - X1 classic のみです。他機種は従来のパッケージング形

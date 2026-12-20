@@ -2836,7 +2836,10 @@ EOF
 # convenience modules (.GTLEDIT/.HISTMOD/.DBGOVL/
 # .SYSOVL, RMM+BLINK), TISH as the initial shell
 # with BLINK auto-enabled from INITRC.ROOT
-# (POOL/RMM/BLINK/SHELL=TISH), TSCM/TSCMSH, SCED,
+# (POOL/DDMAP init/RMM/BLINK/SHELL=TISH, so the
+# dd-mmap ledger and dir SG0: work from the first
+# prompt and the residents install as ledger
+# entries), TSCM/TSCMSH, SCED,
 # file operations (DIR/COPY first) and the filter
 # family, all on one 2D disk with work room left
 # for scripts.  TVI + RESCTL joined /BIN on
