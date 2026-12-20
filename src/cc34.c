@@ -1,5 +1,5 @@
 /* cc34.c - CC: write_object, load_source,
-   compile_file, str_eq2, cc_main.  The input is
+   compile_file, str_eq2.  The input is
    preprocessed text from CPP (split out
    2026-12-17); load_source copies it into the
    RG_PP big buffer the lexer reads. */
@@ -303,7 +303,8 @@ int compile_file(char *inname, char *outname,
     if (err_count > 0)
         return 1;
     finalize_strings();
-    peephole();
+    if (opt_level >= 1)
+        peephole();
     if (asm_out)
         write_asm(outname);
     else
@@ -314,30 +315,5 @@ int compile_file(char *inname, char *outname,
 int str_eq2(char *a, char *b)
 {
     return str_eq(a, b);
-}
-
-int cc_main(int argc, char **argv)
-{
-    if (pf_init() != 0) {
-        con_puts("CC: NO GRAM\r\n");
-        return 1;
-    }
-    if (argc >= 1 && (str_eq(argv[0], "-V") ||
-        str_eq(argv[0], "--version"))) {
-        con_puts("CC - K&R C COMPILER\r\n");
-        return 0;
-    }
-    if (argc >= 1 && str_eq(argv[0], "-S")) {
-        if (argc < 3) {
-            con_puts("USAGE: CC -S SRC.I OUT.Z80\r\n");
-            return 1;
-        }
-        return compile_file(argv[1], argv[2], 1);
-    }
-    if (argc < 2) {
-        con_puts("USAGE: CC SRC.I OUT.OBJ\r\n");
-        return 1;
-    }
-    return compile_file(argv[0], argv[1], 0);
 }
 

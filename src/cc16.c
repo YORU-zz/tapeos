@@ -19,6 +19,7 @@ void emit_add_imm(int v);
 int is_local_sym(int s);
 int ix_ok(int disp, int size);
 void emit_ix_helper(char *name, int disp);
+void emit_ix_inc_inline(int disp);
 void gen_sym_addr(int s);
 void gen_rvalue(void);
 void gen_store_direct(int s, int off, int type);
@@ -47,8 +48,11 @@ void gen_incdec_discard(int delta, int step, int lt)
             return;
         }
         if (ty_size[lt] == 2) {
-            emit_ix_helper(delta > 0 ?
-                "__ixinc" : "__ixdec", disp);
+            if (opt_level >= 2 && delta > 0)
+                emit_ix_inc_inline(disp);
+            else
+                emit_ix_helper(delta > 0 ?
+                    "__ixinc" : "__ixdec", disp);
             return;
         }
     }

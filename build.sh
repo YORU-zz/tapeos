@@ -1965,7 +1965,6 @@ build/shell-front.bin /.SHELL 0x4000
 build/gtledit-x1.bin /.GTLEDIT 0xe180
 build/fsmven.bin /.FSMVEN 0xefa0
 build/fs2mod.bin /.FS2MOD 0xd000
-build/fs2utl.bin /.FS2UTL 0xd000
 build/epool.bin /.EPOOL 0xd000
 build/pathrun.bin /PATHRUN 0x4000
 build/cc/LINK.LST /LINK.LST 0
@@ -2001,6 +2000,13 @@ EOF
 # only 10 free records; copy SAMPLE.C to the RAMDISK
 # from smallc.d88 before the sample flow,
 # docs/programs/cc.md).
+# .FS2UTL moved off cc.d88 (2026-12-20: the CC
+# optimizer growth overflowed the disk; .FSMVEN
+# must stay -- without it PATHRUN cannot scan
+# /BIN on the ver.1 volume, xmil-verified -- while
+# .FS2UTL is the FORMAT/ENUM/RENAME/REBUILD write
+# utility, remains on cc2.d88/cc3.d88, and the CC
+# flow only reads).
 # SAR/TMAKE/MATH.H moved off cc.d88 (still on cc2.d88):
 # the -S disassembler overlays needed their records.
 # NEWASM itself stays on uni.d88.
@@ -2387,7 +2393,10 @@ python3 tools/putfiles build/tiad.d88 --fs1 \
 # disks, and MAN needs neither). .FS2UTL came off
 # the same day (inventory B3 documentation growth;
 # MAN only reads, the write-class overlay remains on
-# the other system disks).
+# the other system disks). .EPOOL came off the man
+# set 2026-12-20 (CC optimizer documentation growth
+# overflowed man.d88; MAN loads no overlays, so the
+# EMM preload cache is dead weight here).
 python3 tools/mkmanpages docs/programs build/manpages
 for mandisk in 1 2 3; do
     if [ "$mandisk" = 1 ]; then manimg=build/man.d88; manlabel=MAN;
@@ -2404,7 +2413,6 @@ for mandisk in 1 2 3; do
 build/tapeos-x1.tosr /.TOSBODY 0x2000
 build/shell-front.bin /.SHELL 0x4000
 build/fs2mod.bin /.FS2MOD 0xd000
-build/epool.bin /.EPOOL 0xd000
 build/pathrun.bin /PATHRUN 0x4000
 build/cfio.bin /LIB/.CFIO 0x9000
 build/man.bin /BIN/MAN 0x4000
@@ -2888,6 +2896,10 @@ EOF
 # src/, SUM.AWK stayed then; SUM.AWK came off
 # tools.d88 on 2026-12-19 when EPOOL grew to 16
 # records with NMADR RESOLVE/RELEASE, sample in src/).
+# KANJI.MD and INDEX.MD came off tools.d88 on
+# 2026-12-20 (CLIB.A grew with the -Os helper
+# member; both docs remain in src/, INDEX.MD also
+# on shell.d88 /DOC).
 # Standard directory layout disk (2026-12-17): images/tools.d88
 # is an FS1 ver.1 data disk (no .TOSBODY/.INIT, so not a
 # boot disk itself; the system disks root/uni/shell/fd/
@@ -2973,8 +2985,6 @@ src/fcntl.h /LIB/FCNTL.H 0
 src/errno.h /LIB/ERRNO.H 0
 src/scheme.h /LIB/SCHEME.H 0
 src/scmlib.h /LIB/SCMLIB.H 0
-src/INDEX.MD /DOC/INDEX.MD 0
-src/KANJI.MD /DOC/KANJI.MD 0
 EOF
 python3 tools/fs1v1 check build/tools.d88
 # FS1 (roadmap 68): the tape image carries a shell body

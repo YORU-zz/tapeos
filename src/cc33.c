@@ -1,4 +1,4 @@
-/* cc33.c - CC: peephole_pair, peephole */
+/* cc33.c - CC: peephole (helpers resident) */
 #include "cc.h"
 
 /* defined in other TUs (or below) */
@@ -8,26 +8,16 @@ int label_off(int lab);
 int insn_len(int p);
 int label_at(int pos);
 void peephole_remap(int w, int ndel, int njr);
-
-/* peephole push/pop and ex de,hl pair test:
-   returns 2 when the pair at r cancels. */
-int peephole_pair(int r, int op)
-{
-    int op2;
-    if (r + 1 >= code_len || label_at(r + 1))
-        return 0;
-    op2 = big_get(RG_CODE, r + 1);
-    if ((op == 0xE5 && op2 == 0xE1) ||
-        (op == 0xD5 && op2 == 0xD1) ||
-        (op == 0xC5 && op2 == 0xC1) ||
-        (op == 0xEB && op2 == 0xEB) ||
-        (op == 0x23 && op2 == 0x2B) ||
-        (op == 0x2B && op2 == 0x23)) {
-        return 2;
-
-    }
-    return 0;
-}
+int peephole_pair(int r, int op);
+int thread_target(int target);
+int ret_op_for(int op);
+int label_index_at(int pos);
+int func_at(int pos);
+int peephole_invert(int r, int op, int ri,
+    int shift, int w);
+int peephole_enter0(int r, int op, int len,
+    int ri);
+int enter_reloc_at(int r, int ri);
 
 /* Final peephole over the whole code image:
    forward jp/jp-cc to a label within jr range
@@ -44,12 +34,20 @@ void peephole(void)
     int ndel;
     int shift;
     int njr;
+    int ext;
+    int dead;
+    int was_dead;
     r = 0;
     w = 0;
     ri = 0;
     ndel = 0;
     shift = 0;
     njr = 0;
+    /* extended peephole: -O2 and -Os share the
+       size-reducing transforms; -Os adds no
+       inlining on top */
+    ext = opt_level >= 2 || opt_size;
+    dead = 0;
     while (r < code_len) {
         int len;
         int op;
@@ -57,11 +55,16 @@ void peephole(void)
         int jr_op;
         int disp;
         int jr_target;
+        int ret_op;
         len = insn_len(r);
         op = big_get(RG_CODE, r);
         del = 0;
         jr_op = 0;
         disp = 0;
+        ret_op = 0;
+        pp_nsubst = 0;
+        was_dead = dead && !label_at(r) &&
+            !func_at(r);
         /* advance reloc pointer to this instruction */
         while (ri < nreloc) {
             int roff;
@@ -74,7 +77,9 @@ void peephole(void)
                 break;
             ri++;
         }
-        if (op == 0xCD) {
+        if (op == 0xCD && enter_reloc_at(r, ri)) {
+            len = 5;
+        } else if (op == 0xCD) {
             int k;
             k = ri + 1;
             while (k < nreloc &&
@@ -97,12 +102,46 @@ void peephole(void)
             if (rsym < 0 && rsym > -10000) {
                 int target;
                 target = label_off(-rsym - 1);
-                if (target == r + 3 &&
+                if (ext &&
+                    ret_op_for(op) && target >= 0) {
+                    int fin;
+                    fin = thread_target(target);
+                    if (fin >= 0 && fin < code_len &&
+                        fin != r + 3 &&
+                        big_get(RG_CODE, fin) ==
+                        0xC9) {
+                        ret_op = ret_op_for(op);
+                        del = 2;
+                    } else if (fin != target) {
+                        /* thread, then let the
+                           jr conversion below see
+                           the final target; if it
+                           stays a jp, retarget the
+                           reloc to a label there */
+                        int li;
+                        li = label_index_at(fin);
+                        disp = fin - shift -
+                            (w + 2);
+                        if (li >= 0 ||
+                            (fin > r &&
+                            disp >= -100 &&
+                            disp <= 127)) {
+                            target = fin;
+                            if (li >= 0)
+                                bput16(RG_RELOC,
+                                    ri * 8 + 2,
+                                    -li - 1);
+                        }
+                    }
+                }
+                if (!del && target == r + 3 &&
                     (op == 0xC3 || op == 0xC2 ||
                     op == 0xCA || op == 0xD2 ||
-                    op == 0xDA)) {
+                    op == 0xDA ||
+                    (ext &&
+                    ret_op_for(op)))) {
                     del = 3;
-                } else if (target > r) {
+                } else if (!del && target > r) {
                     disp = target - shift - (w + 2);
                     if (op == 0xC3)
                         jr_op = 0x18;
@@ -124,6 +163,55 @@ void peephole(void)
                 }
             }
         }
+        if (!del && ext && len == 2 &&
+            ret_op_for(op) && op < 0x40) {
+            /* jr/jr-cc: to next, to ret, threaded */
+            int d2;
+            int tgt;
+            int fin;
+            d2 = big_get(RG_CODE, r + 1);
+            if (d2 >= 128)
+                d2 -= 256;
+            tgt = r + 2 + d2;
+            fin = thread_target(tgt);
+            if (fin == r + 2)
+                del = 2;
+            else if (fin >= 0 && fin < code_len &&
+                big_get(RG_CODE, fin) == 0xC9) {
+                ret_op = ret_op_for(op);
+                del = 1;
+            } else if (fin != tgt &&
+                fin - shift - (w + 2) >= -100 &&
+                fin - shift - (w + 2) <= 127) {
+                /* keep the jr, patch its target
+                   through the njr table below by
+                   rewriting the displacement to
+                   the threaded target first */
+                big_put(RG_CODE, r + 1,
+                    (fin - (r + 2)) & 255);
+            }
+        }
+        if (!del && ext && dead &&
+            !label_at(r) && !func_at(r)) {
+            /* unreachable after an unconditional
+               jump/return, up to the next label
+               or function entry */
+            del = len;
+        }
+        if (!del && ext) {
+            int inv;
+            inv = peephole_invert(r, op, ri,
+                shift, w);
+            if (inv) {
+                jr_op = inv;
+                jr_target = pp_jr_target;
+                len = pp_span;
+                del = len - 2;
+            } else {
+                del = peephole_enter0(r, op, len,
+                    ri);
+            }
+        }
         if (!del && peephole_pair(r, op)) {
             del = 2;
             len = 2;
@@ -133,6 +221,20 @@ void peephole(void)
             bput16(RG_PP, 8192 + ndel * 2, del);
             ndel++;
             shift += del;
+            if (ret_op) {
+                big_put(RG_CODE, w, ret_op);
+                w++;
+            }
+            if (pp_nsubst) {
+                int i2;
+                i2 = 0;
+                while (i2 < pp_nsubst) {
+                    big_put(RG_CODE, w + i2,
+                        pp_subst[i2]);
+                    i2++;
+                }
+                w += pp_nsubst;
+            }
             if (jr_op) {
                 /* displacement patched after the pass:
                    deletions between here and the target
@@ -156,9 +258,20 @@ void peephole(void)
                     big_get(RG_RELOC, ri * 8 + 6) != 73) ||
                     roff >= r + len)
                     break;
-                big_put(RG_RELOC, ri * 8 + 6, 0);
+                if (pp_nsubst && roff == r + 1) {
+                    /* substitution keeps its call
+                       reloc, shifted */
+                    bput16(RG_RELOC, ri * 8,
+                        roff - shift + del);
+                } else
+                    big_put(RG_RELOC, ri * 8 + 6, 0);
                 ri++;
             }
+            /* unreachable stays unreachable; a
+               converted unconditional jr/ret makes
+               the fallthrough dead too */
+            dead = was_dead || jr_op == 0x18 ||
+                ret_op == 0xC9;
             r += len;
             continue;
         }
@@ -199,8 +312,15 @@ void peephole(void)
             w += len;
             r += len;
         }
+        /* jp (ix) check reads the copied bytes at
+           w: the in-place compaction has already
+           overwritten the original position */
+        dead = op == 0xC9 || op == 0xC3 ||
+            op == 0x18 || op == 0xE9 ||
+            (op == 0xDD &&
+            big_get(RG_CODE, w - len + 1) == 0xE9);
     }
-    if (!ndel)
+    if (!ndel && !ext)
         return;
     peephole_remap(w, ndel, njr);
 }

@@ -1,0 +1,46 @@
+; ccosrt.z80 - CC -Os size helpers (archive member)
+        org     04000h
+
+; -Os size helpers (CC -Os; docs/programs/cc.md).
+; A separate CLIB.A archive member (CCOSRT.OBJ),
+; pulled by TLINK only when a -Os object
+; references one: putting the helpers in
+; ccrt.z80 grew every C program by 33 bytes and
+; pushed M4/CLIBTST2 over their CFIO pool seats.
+; __enter0: frameless __enter (no dw frame_size).
+; The peephole rewrites call __enter/dw 0 to this.
+__enter0:
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        ret
+
+; __ixaddr: db disp -> HL = IX + disp.  Preserves
+; A, BC and flags; clobbers DE (as the inline
+; ld de,disp/add hl,de form it replaces does).
+__ixaddr:
+        pop     de
+        ex      de, hl
+        ld      e, (hl)
+        inc     hl
+        push    hl
+        push    af
+        ld      d, 0
+        bit     7, e
+        jr      z, ixaddr_pos
+        dec     d
+ixaddr_pos:
+        push    ix
+        pop     hl
+        add     hl, de
+        pop     af
+        ret
+
+; __sexthl: sign-extend L into HL (char -> int).
+; Same A/flags result as the inline sequence.
+__sexthl:
+        ld      a, l
+        add     a, a
+        sbc     a, a
+        ld      h, a
+        ret

@@ -16,6 +16,7 @@ int new_label(void);
 void def_label(int lab);
 void emit16(int v);
 void emit_call_name(char *name);
+void emit_ix_byte(int b);
 int accept(int t);
 void expect(int t, char *msg);
 void str_copy(char *dst, char *src);
@@ -96,10 +97,20 @@ void function_def(int sym, int ret_type)
         }
         i++;
     }
-    /* prologue: call __enter; dw frame_size */
+    /* prologue: call __enter; dw frame_size.
+       The peephole pass special-cases this call
+       (enter_reloc_at) so the DW bytes are not
+       decoded as code: frame 0 read as NOP NOP,
+       frame 24 as JR +0 whose displacement the
+       pass then patched after deletions -- a
+       latent corruption the optimizer work
+       exposed.  Marking the DW with kind-73
+       relocs instead pushed near-limit TUs
+       (tclas4) over the relocation cap. */
     emit_call_name("__enter");
     frame_patch = code_len;
-    emit16(0);
+    emit(0);
+    emit(0);
     if (!accept('{'))
         error("expected function body");
     else {

@@ -23,6 +23,7 @@ void emit_ix_byte(int b);
 void emit_ix_helper(char *name, int disp);
 void emit_ix_helper2(char *name, int d1, int d2);
 void emit_ix_load(int type, int disp, int de_reg);
+void emit_ix_store_inline(int disp);
 void emit_global_load(int s, int type, int off, int de_reg);
 void gen_sym_addr(int s);
 void gen_rvalue(void);
@@ -346,7 +347,10 @@ void gen_store_direct(int s, int off, int type)
             if (is_wide(type)) {
                 emit_ix_helper("__ixstl", disp);
             } else if (ty_size[type] >= 2) {
-                emit_ix_helper("__ixst", disp);
+                if (opt_level >= 2)
+                    emit_ix_store_inline(disp);
+                else
+                    emit_ix_helper("__ixst", disp);
             } else {
                 emit(0xDD);
                 emit(0x75);

@@ -42,8 +42,12 @@ GCC = os.environ.get("GCC", "gcc")
 RESIDENT_TUS = ["cc01", "cc02", "cc03", "cc04", "cc13"]
 # 13 groups: the preprocessor split (2026-12-17)
 # removed the old cc05+cc07 group whole and the
-# cc06+cc08 half of another; cc32 (peephole second
-# half) joined cc33+cc34, its only caller side.
+# cc06+cc08 half of another.  cc32 (peephole
+# second half) sat with cc33+cc34 until the
+# optimizer peephole growth (2026-12-20) pushed
+# that group over the seat cap; it now rides
+# with cc36 and its three entry points are
+# cross-overlay stubs.
 GROUPS = [
     ["cc12"],
     ["cc14", "cc29"],
@@ -52,11 +56,11 @@ GROUPS = [
     ["cc22", "cc23"],
     ["cc27", "cc25", "cc26"],
     ["cc30", "cc10", "toscold"],
-    ["cc33", "cc34", "cc32"],
+    ["cc33", "cc34"],
     ["cc24", "cc19", "cc21"],
     ["cc17", "cc16", "cc28"],
     ["cc35", "cc09"],
-    ["cc36"],
+    ["cc36", "cc32"],
     ["cc37", "cc31"],
 ]
 SEAT = 0xC000              # overlay seat 0xC000..0xD7FF
@@ -251,7 +255,7 @@ def main():
          if i not in (5, 6, 7, 8)] +
         [f"{SRC}/hostplat.c"])
 
-    def compile_tu(src_path, obj_path):
+    def compile_tu(src_path, obj_path, opt=None):
         # CPP first, then CC on the preprocessed
         # text: the same two steps the on-machine
         # flow runs.  The .i keeps the TU basename
@@ -260,7 +264,8 @@ def main():
             os.path.basename(src_path))[0]
         i_path = os.path.join(OBJ, base + ".i")
         run([cpp_host, src_path, i_path])
-        run([cc_host, i_path, obj_path])
+        run([cc_host] + ([opt] if opt else []) +
+            [i_path, obj_path])
 
     tus = [f"cc{i:02d}" for i in range(38)
            if i not in (5, 6, 7, 8)] + \
@@ -273,14 +278,26 @@ def main():
          "scheme", "scmlib",
          "fcore", "fcore2",
          "math", "math2", "math3"]
+    # CC, CPP and the CLIB.A members are built -Os
+    # (2026-12-20): the optimizer growth pushed
+    # cc.d88 past capacity, and the size form
+    # recovers about 700 bytes across these TUs.
+    # Everything else stays at the -O1 default.
+    os_tus = set(tu for tu in tus
+                 if tu.startswith("cc") or
+                 tu in ("tosplat", "toscold", "ccovl",
+                        "stdio", "stdiof", "printf",
+                        "string"))
     for tu in tus:
-        compile_tu(f"{SRC}/{tu}.c", f"{OBJ}/{tu}.obj")
+        compile_tu(f"{SRC}/{tu}.c", f"{OBJ}/{tu}.obj",
+                   "-Os" if tu in os_tus else None)
     # the preprocessor itself, for the on-machine
     # CPP command linked below
     cpp_tus = [f"cpp{i:02d}" for i in range(6)] + \
         ["cppplat"]
     for tu in cpp_tus:
-        compile_tu(f"{SRC}/{tu}.c", f"{OBJ}/{tu}.obj")
+        compile_tu(f"{SRC}/{tu}.c", f"{OBJ}/{tu}.obj",
+                   "-Os")
     compile_tu(f"{SRC}/ccsample.c",
                f"{OBJ}/ccsample.obj")
     compile_tu(f"{SRC}/mathsample.c",
@@ -292,8 +309,11 @@ def main():
     # below once the archives exist.
     compile_tu(f"{SRC}/clibtst.c",
                f"{OBJ}/clibtst.obj")
+    # -Os: CLIBTST2 sits at its CFIO pool seat cap;
+    # the CLIB.A members' -Os helper member costs
+    # 33 bytes and this recovers 8 of them
     compile_tu(f"{SRC}/clibtst2.c",
-               f"{OBJ}/clibtst2.obj")
+               f"{OBJ}/clibtst2.obj", "-Os")
     compile_tu(f"{SRC}/clibtst3.c",
                f"{OBJ}/clibtst3.obj")
     compile_tu(f"{SRC}/clibtst4.c",
@@ -381,8 +401,20 @@ def main():
           f"{OBJ}/ccrt_tp.obj", "ccrt_tp",
           srcpath=f"{OUT}/ccrt_tp.z80")
 
+    # -Os size helpers as their own archive member:
+    # TLINK pulls CCOSRT.OBJ only for -Os objects
+    # that reference __enter0/__ixaddr/__sexthl, so
+    # O1 programs (M4, CLIBTST2 at their CFIO pool
+    # seats) do not grow.
+    run([PASMO, f"{SRC}/ccosrt.z80",
+         f"{OUT}/ccosrt.bin", f"{OUT}/ccosrt.lst"])
+    mkobj(f"{OUT}/ccosrt.bin", f"{OUT}/ccosrt.lst",
+          f"{OBJ}/ccosrt.obj", "ccosrt",
+          srcpath=f"{SRC}/ccosrt.z80")
+
     objs = {tu: parse_obj(f"{OBJ}/{tu}.obj")
-            for tu in tus + ["ccrt_cc", "ccrt"]}
+            for tu in tus + ["ccrt_cc", "ccrt",
+                             "ccosrt"]}
     owner = {}
     for tu, (size, pub, ext) in objs.items():
         for s in pub:
@@ -392,7 +424,7 @@ def main():
         for tu in grp:
             group_of[tu] = gi
     resident_mods = ["ccrt_cc", "tosplat", "cc00"] + \
-        RESIDENT_TUS + ["ccovl"]
+        RESIDENT_TUS + ["ccosrt", "ccovl"]
     # cross-overlay functions: defined in a group,
     # referenced from resident or another group
     cross = {}          # name -> group id
@@ -585,7 +617,8 @@ def main():
                   [("stdio", "STDIO.OBJ"),
                    ("stdiof", "STDIOF.OBJ"),
                    ("printf", "PRINTF.OBJ"),
-                   ("string", "STRING.OBJ")])
+                   ("string", "STRING.OBJ"),
+                   ("ccosrt", "CCOSRT.OBJ")])
     # MATHLIB is two archives: the text objects of
     # all four members would exceed 64 KB in one.
     # Float arithmetic alone needs only MATHLIB.A;
@@ -733,7 +766,8 @@ def main():
          f"{OUT}/CPP", "--map", f"{OUT}/cpp.map",
          "--base", "0x4000", f"{OBJ}/ccrt_cc.obj"] +
         [f"{OBJ}/{tu}.obj" for tu in
-         ["cppplat"] + [f"cpp{i:02d}" for i in range(6)]])
+         ["cppplat"] + [f"cpp{i:02d}" for i in range(6)] +
+         ["ccosrt"]])
     tool_sizes["CPP"] = os.path.getsize(f"{OUT}/CPP")
     assert tool_sizes["CPP"] < 0xA000, \
         "CPP over the program seat"

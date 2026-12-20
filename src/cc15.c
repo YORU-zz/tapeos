@@ -30,6 +30,8 @@ int convert_type(int from, int to);
 int is_local_sym(int s);
 int ix_ok(int disp, int size);
 void emit_ix_helper(char *name, int disp);
+void emit_ix_push_inline(int size, int disp);
+void emit_ix_test_inline(int disp);
 void gen_rvalue(void);
 int assign_expr(void);
 int expr(void);
@@ -105,9 +107,13 @@ void gen_test_jump(int lab, int jump_if_zero)
         ty_kind[e_type] != TY_FUNC &&
         ix_ok(sym_off[e_sym] + e_off,
             ty_size[e_type])) {
-        emit_ix_helper(is_wide(e_type) ?
-            "__ixtestl" : "__ixtest",
-            sym_off[e_sym] + e_off);
+        if (opt_level >= 2 && !is_wide(e_type))
+            emit_ix_test_inline(
+                sym_off[e_sym] + e_off);
+        else
+            emit_ix_helper(is_wide(e_type) ?
+                "__ixtestl" : "__ixtest",
+                sym_off[e_sym] + e_off);
         emit_jp_cc(lab, jump_if_zero ? 0xCA : 0xC2,
             jump_if_zero ? 0x28 : 0x20);
         set_result(3);
@@ -194,11 +200,17 @@ int call_args(void)
             ty_kind[e_type] != TY_UCHAR &&
             ix_ok(sym_off[e_sym] + e_off,
                 ty_size[e_type])) {
-            emit_ix_helper(is_wide(e_type) ?
-                "__ixpushl" :
-                ty_size[e_type] == 1 ?
-                "__ixpushb" : "__ixpush",
-                sym_off[e_sym] + e_off);
+            if (opt_level >= 2 &&
+                !is_wide(e_type))
+                emit_ix_push_inline(
+                    ty_size[e_type],
+                    sym_off[e_sym] + e_off);
+            else
+                emit_ix_helper(is_wide(e_type) ?
+                    "__ixpushl" :
+                    ty_size[e_type] == 1 ?
+                    "__ixpushb" : "__ixpush",
+                    sym_off[e_sym] + e_off);
             argbytes += is_wide(e_type) ? 4 : 2;
             i--;
             continue;
