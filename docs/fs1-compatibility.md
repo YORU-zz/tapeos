@@ -6,22 +6,22 @@
 
 - FS1 ver.1 は実質 FS2 であり、展示後に FS2 へ統一する（2026-12-19 決定）。それまでは ver.0 を削除しない。
 - 展示前の統一条件は「全プログラムが両形式で安全」であること：両対応、ルート互換、または明示拒否のいずれかで、ver.1 ボリュームを無言で壊す経路を持たない。
-- システム盤は ver.1 階層、単機能専用盤は平置き ver.0 （現行 34 盤中 ver.1 13 枚 / ver.0 21 枚。盤毎の内訳は [disk-overview.md](disk-overview.md)）。
+- システム盤は ver.1 階層、単機能専用盤は平置き ver.0 （現行 35 盤中 ver.1 14 枚 / ver.0 21 枚。盤毎の内訳は [disk-overview.md](disk-overview.md)）。
 - 新規プログラムはこの表への登録が必須で、未登録は `tools/fscompat --check` が失敗する。
 
 ## 件数（文書単位）
 
 | 分類 | 件数 | 意味 |
 |---|---:|---|
-| A 両対応・階層 | 35 | ver.1 階層パス/16文字と ver.0 ルートの両方 |
+| A 両対応・階層 | 36 | ver.1 階層パス/16文字と ver.0 ルートの両方 |
 | B 両対応・ルート互換 | 32 | 両形式で動くがルート10文字まで |
 | C ver.1のみ | 2 | ver.0 に対応物なし。非v1 は明示拒否 |
 | D ver.0のみ・安全 | 10 | ver.1 では拒否/空/意図的整形。無言破壊なし |
 | M 混在 | 6 | 副機能ごとに A/B/D が割れる |
 | E FS操作なし | 51 | 表示・ドライバ・診断・テープ・メモリのみ |
-| 合計 | 136 | docs/programs の文書単位（1文書に複数コマンドを含む場合がある） |
+| 合計 | 137 | docs/programs の文書単位（1文書に複数コマンドを含む場合がある） |
 
-## A 両対応・階層（35）
+## A 両対応・階層（36）
 
 ver.1 階層パス/16文字と ver.0 ルートの両方。
 
@@ -44,6 +44,7 @@ ver.1 階層パス/16文字と ver.0 ルートの両方。
 | [mdv](programs/mdv.md) |  |
 | [newasm](programs/newasm.md) |  |
 | [newfile](programs/newfile.md) |  |
+| [pagebin](programs/pagebin.md) | pl_search 解決。64KB超容器は ver.1 のみ置ける |
 | [pager](programs/pager.md) | CAT/MORE/LESS |
 | [rcs](programs/rcs.md) |  |
 | [rebuild](programs/rebuild.md) | v1 は FS2_REBUILD。旧バイナリは v1 破壊（警告） |

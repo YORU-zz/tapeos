@@ -69,6 +69,7 @@ CLASS = {
     "mdv": ("A", ""),
     "newasm": ("A", ""),
     "newfile": ("A", ""),
+    "pagebin": ("A", "pl_search 解決。64KB超容器は ver.1 のみ置ける"),
     "pager": ("A", "CAT/MORE/LESS"),
     "rcs": ("A", ""),
     "rebuild": ("A", "v1 は FS2_REBUILD。旧バイナリは v1 破壊（警告）"),
