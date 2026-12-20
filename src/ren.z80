@@ -94,6 +94,7 @@ STAGE           equ     08000h
         include "src/fs1prog.inc"
         include "src/fs2cons.inc"
         include "src/hubsig.inc"
+FMT_NO_TSD      equ     1       ; no TOSD streaming
         include "src/fmtprog.inc"
 
 ren_main:

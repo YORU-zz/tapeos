@@ -1,0 +1,324 @@
+#!/usr/bin/env -S python3
+"""fscompat - FS1 ver.0 / ver.1 compatibility inventory.
+
+Generates docs/fs1-compatibility.md from the curated
+classification below and checks that every program
+document (docs/programs/*.md, index excluded) is
+classified exactly once, and that the disk-format
+counts still match docs/disk-overview.md.
+
+The classification is by document unit (one document
+may cover several commands; mixed units say so in
+their note).  Classes:
+
+  A  both, hierarchical: ver.1 paths / 16-char names
+     and ver.0 root names (fs2cons.inc, CFIO path
+     resolution, or FS2 services directly)
+  B  both, root-compatible: works on ver.0 and
+     ver.1, but only root 10-char names (compat
+     interface, CFIO root names, or the fmtprog
+     TOSD streaming layer)
+  C  ver.1 only: no ver.0 counterpart; refuses
+     non-ver.1 volumes explicitly
+  D  ver.0 only, safe on ver.1: refuses, reports
+     empty, or is an intentional format operation;
+     never silently corrupts a ver.1 volume
+  E  no FS file operation (display / driver /
+     diagnostics / tape / memory only)
+  M  mixed: sub-functions split across A/B/D;
+     the note says which
+
+Policy (2026-12-19/20): FS1 ver.1 is called FS2
+between us and unification to FS2 happens after
+the exhibit; until then ver.0 is not removed, and
+every program must be safe on both formats (both-
+capable, root-compatible, or explicit refusal).
+New programs must be added here; --check fails
+otherwise, and CI runs --check.
+
+usage:
+  tools/fscompat           regenerate the document
+  tools/fscompat --check   fail if the document or
+                           the classification is stale
+"""
+import os
+import re
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DOC = os.path.join(ROOT, "docs", "fs1-compatibility.md")
+
+# doc-unit -> (class, note).  Keep notes short; the
+# per-program document carries the detail.
+CLASS = {
+    # A: both, hierarchical
+    "awk": ("A", "記述子対応"),
+    "copy": ("A", "再帰 -r 含む"),
+    "dd": ("A", "CFIO 経由"),
+    "ddmap": ("M", "セグメント台帳は形式中立、ファイル操作はルート互換"),
+    "del": ("A", ""),
+    "diffpatch": ("A", "DIFF/PATCH"),
+    "dir": ("A", ""),
+    "edas": ("A", ""),
+    "filer": ("A", "TSCM 原始手続き経由"),
+    "grep": ("A", "記述子対応"),
+    "head": ("A", "記述子対応"),
+    "init": ("A", "INITRC/SHELL= は階層解決"),
+    "man": ("A", "記述子対応"),
+    "mced": ("A", ""),
+    "mdv": ("A", ""),
+    "newasm": ("A", ""),
+    "newfile": ("A", ""),
+    "pager": ("A", "CAT/MORE/LESS"),
+    "rcs": ("A", ""),
+    "rebuild": ("A", "v1 は FS2_REBUILD。旧バイナリは v1 破壊（警告）"),
+    "ren": ("A", ""),
+    "rgcs": ("A", ""),
+    "sar": ("A", ""),
+    "sced": ("A", ""),
+    "sed": ("A", "記述子対応"),
+    "shell-f": ("A", "ENUM 一覧"),
+    "sort": ("A", "記述子対応"),
+    "tail": ("A", "記述子対応"),
+    "tar": ("A", ""),
+    "tlink": ("A", ""),
+    "touch": ("A", "記述子対応"),
+    "tvi": ("A", ""),
+    "useloop": ("A", ""),
+    "vshoot": ("A", "fs2cons 結線済み"),
+    "wc": ("A", "記述子対応"),
+    "cfiotst": ("A", "CFIO 検証"),
+    # B: both, root-compatible only
+    "calc": ("B", "互換接口ルート"),
+    "calccfg": ("B", "fmtprog 層。v1 ルート対応（2026-12-20）"),
+    "cc": ("B", "v1 はルート互換接口。poolload は v1 未対応"),
+    "cobase": ("B", "ルート10文字"),
+    "cpp": ("B", "v1 はルート互換接口"),
+    "fcopy": ("B", "TOSD 側ルート。v1 対応（2026-12-20）"),
+    "ksced": ("B", "記述子対応の対象外"),
+    "lint": ("B", "CFIO 経由、パス受付はルート"),
+    "m4": ("B", "ルート名のみ明記"),
+    "obase": ("B", "ルート10文字"),
+    "prof": ("B", "CFIO 経由、パス受付はルート"),
+    "prt": ("B", "旧目次走査。v1 では空に見える"),
+    "resctl": ("B", "モジュール読込はルート探索"),
+    "scalc": ("B", "TSCM 経由ルート"),
+    "sdbg": ("B", "CFIO 経由、パス受付はルート"),
+    "shell-r": ("B", "互換接口ルート"),
+    "shell-w": ("B", "互換接口ルート"),
+    "smallc": ("B", "CFIO ローダー。poolload は v1 未対応"),
+    "stdio": ("B", "CFIO 経由。階層は呼び側の名前検証次第"),
+    "tash": ("B", "スクリプト/リダイレクトはルート"),
+    "tclas": ("B", "旧FSサービス、ルート10文字"),
+    "tiad": ("B", "旧FSサービス、ルート10文字"),
+    "tiny-scheme": ("B", "ルート10文字"),
+    "tinybasic": ("B", "tblib poolload は v1 未対応"),
+    "tperl": ("B", "CFIO 経由、パス受付はルート"),
+    "tpjs": ("B", "旧FSサービス、ルート10文字"),
+    "tprolog": ("B", "旧FSサービス、ルート10文字"),
+    "tpython": ("B", "旧FSサービス、ルート10文字"),
+    "tupl": ("B", "旧FSサービス、ルート10文字"),
+    "wics": ("B", "CFIO ローダーのみ v1 対応"),
+    "wics-tools": ("B", "ルート10文字"),
+    "wicsc": ("B", "CFIO ローダーのみ v1 対応"),
+    # C: ver.1 only
+    "fs1t": ("C", "v1 ボリュームのテープ保管"),
+    "fsutil": ("C", "mkdir/rmdir/link。cd/pwd は v0 でも可"),
+    # D: ver.0 only, safe on ver.1
+    "cpmwrap": ("D", "8.3→10文字変換。ゲスト互換"),
+    "fdir": ("D", "外来一覧。TOSD v1 は判定して案内"),
+    "fnew": ("D", "外来整形。TOSD v1 は拒否"),
+    "jcon": ("D", "フォント/辞書ファイル読込未結線"),
+    "kanji": ("D", "旧目次走査。v1 では見つからない"),
+    "mktape": ("D", "テープ像作成。v0 前提"),
+    "mktosd": ("D", "v0 整形（意図的破壊操作）"),
+    "shell-i": ("D", "v0 で初期化（意図的破壊操作）"),
+    "sosfil": ("D", "13+3→10文字変換。ゲスト互換"),
+    "soswrap": ("D", "13+3→10文字変換。ゲスト互換"),
+    "yahbi": ("D", "LOAD/SAVE/FILES は v0。SAVE は v1 拒否、LOAD は空"),
+    # M: mixed
+    "diagnostics": ("M", "FS2TST 等は v1、他は形式中立"),
+    "tmake": ("M", "対象は記述子対応、Makefile/レシピはルート"),
+    "tscm": ("M", "dir-list/delete/rename/copy は階層、load 等はルート"),
+    "tscmsh": ("M", "外部実行は階層、スクリプト/リダイレクトはルート"),
+    # E: no FS file operation
+    "c-tools": ("E", "グループ文書"),
+    "capability": ("E", ""),
+    "datetime": ("E", ""),
+    "disasm": ("E", "メモリ/像の表示"),
+    "edis": ("E", "モジュール読込はローダー任せ"),
+    "emmdiag": ("E", ""),
+    "ep56test": ("E", ""),
+    "escm-tscm-tsload": ("E", "テープ/常駐"),
+    "excalc": ("E", "CALC 拡張モジュール"),
+    "fddiag": ("E", ""),
+    "ggdrv": ("E", "ドライバ"),
+    "gramon": ("E", ""),
+    "gramsv": ("E", "ドライバ"),
+    "gwdrv": ("E", "ドライバ"),
+    "hddrv": ("E", "ドライバ"),
+    "help": ("E", ""),
+    "hooksv": ("E", ""),
+    "ime": ("E", ""),
+    "match3": ("E", ""),
+    "mmldrv": ("E", "ドライバ"),
+    "mon": ("E", ""),
+    "mt": ("E", "テープ装置"),
+    "ovlmgr": ("E", "オーバーレイ読込はローダー任せ"),
+    "procmgr": ("E", "プロセス像は dd-mmap 経由"),
+    "raydemo": ("E", ""),
+    "rdbg": ("E", ""),
+    "rdgtst": ("E", ""),
+    "rgedit": ("E", "RGEDIT 本体は CFIO 経由ルート"),
+    "rmm": ("E", "常駐モジュール"),
+    "rrel": ("E", ""),
+    "sedrv": ("E", "ドライバ"),
+    "shell-a": ("E", "シェル組み込み"),
+    "shell-c": ("E", "シェル組み込み"),
+    "shell-d": ("E", "シェル組み込み"),
+    "shell-e": ("E", "シェル組み込み"),
+    "shell-g": ("E", "シェル組み込み"),
+    "shell-h": ("E", "シェル組み込み"),
+    "shell-j": ("E", "シェル組み込み"),
+    "shell-k": ("E", "シェル組み込み"),
+    "shell-l": ("E", "シェル組み込み"),
+    "shell-m": ("E", "シェル組み込み"),
+    "shell-n": ("E", "シェル組み込み"),
+    "shell-s": ("E", "シェル組み込み"),
+    "shell-t": ("E", "シェル組み込み"),
+    "shell-u": ("E", "シェル組み込み"),
+    "shell-v": ("E", "シェル組み込み"),
+    "shell-x": ("E", "シェル組み込み"),
+    "soscrn": ("E", ""),
+    "tshell": ("E", "シェル前面"),
+    "wavtape": ("E", "テープ装置。ファイルは CFIO 経由"),
+    "width": ("E", ""),
+}
+
+HOST = [
+    ("tostools", "両対応", "v1 実処理は隣接 fs1v1 へ委譲。単体では v0 まで"),
+    ("fs1v1", "v1のみ", "非v1 は明示拒否"),
+    ("fs1t", "v1のみ", "テープ容器⇔v1像"),
+    ("fs1check", "両判定", "v1 は fs1-ver1 と分類し fs1v1 へ案内（2026-12-20）"),
+    ("putfiles", "v0のみ", "v1像は拒否して不変。盤生成の主力、FS2統一時の移行対象"),
+    ("putfile / putfont", "v0のみ", "空盤へ1件"),
+    ("mkdiskdocs", "両対応", "tostools 経由で実像走査"),
+    ("mkd88 / hddimg", "形式中立", "器/容量のみ"),
+    ("mkmanpages", "v0名前提", "名前を10文字に収める。man盤自体は v1"),
+    ("cpmfs / fatfs / sosfs / minixfs", "外来専用", "FS1像は拒否"),
+]
+
+CLASSES = [
+    ("A", "両対応・階層", "ver.1 階層パス/16文字と ver.0 ルートの両方"),
+    ("B", "両対応・ルート互換", "両形式で動くがルート10文字まで"),
+    ("C", "ver.1のみ", "ver.0 に対応物なし。非v1 は明示拒否"),
+    ("D", "ver.0のみ・安全", "ver.1 では拒否/空/意図的整形。無言破壊なし"),
+    ("M", "混在", "副機能ごとに A/B/D が割れる"),
+    ("E", "FS操作なし", "表示・ドライバ・診断・テープ・メモリのみ"),
+]
+
+
+def universe():
+    d = os.path.join(ROOT, "docs", "programs")
+    return sorted(f[:-3] for f in os.listdir(d)
+                  if f.endswith(".md") and f != "index.md")
+
+
+def disk_counts():
+    text = open(os.path.join(ROOT, "docs", "disk-overview.md"),
+                encoding="utf-8").read()
+    v1 = len(re.findall(r"\| FS1 ver\.1 \|", text))
+    v0 = len(re.findall(r"\| FS1 ver\.0 \|", text))
+    return v1, v0
+
+
+def render():
+    units = universe()
+    missing = [u for u in units if u not in CLASS]
+    extra = [u for u in CLASS if u not in units]
+    if missing or extra:
+        raise SystemExit(
+            f"fscompat: unclassified={missing} unknown={extra}")
+    v1, v0 = disk_counts()
+    counts = {c: sum(1 for u in units if CLASS[u][0] == c)
+              for c, _, _ in CLASSES}
+    out = []
+    out.append("# FS1 ver.0 / ver.1 対応表（棚卸しと統一）")
+    out.append("")
+    out.append("生成物です。編集は `tools/fscompat` の分類表で行い、"
+               "`tools/fscompat` で再生成してください"
+               "（CI が `--check` で陳腐化を検出します）。")
+    out.append("")
+    out.append("## 方針")
+    out.append("")
+    out.append("- FS1 ver.1 は実質 FS2 であり、展示後に FS2 へ統一する"
+               "（2026-12-19 決定）。それまでは ver.0 を削除しない。")
+    out.append("- 展示前の統一条件は「全プログラムが両形式で安全」であること："
+               "両対応、ルート互換、または明示拒否のいずれかで、"
+               "ver.1 ボリュームを無言で壊す経路を持たない。")
+    out.append("- システム盤は ver.1 階層、単機能専用盤は平置き ver.0 "
+               f"（現行 {v1 + v0} 盤中 ver.1 {v1} 枚 / ver.0 {v0} 枚。"
+               "盤毎の内訳は [disk-overview.md](disk-overview.md)）。")
+    out.append("- 新規プログラムはこの表への登録が必須で、"
+               "未登録は `tools/fscompat --check` が失敗する。")
+    out.append("")
+    out.append("## 件数（文書単位）")
+    out.append("")
+    out.append("| 分類 | 件数 | 意味 |")
+    out.append("|---|---:|---|")
+    for c, name, desc in CLASSES:
+        out.append(f"| {c} {name} | {counts[c]} | {desc} |")
+    out.append(f"| 合計 | {len(units)} | docs/programs の文書単位"
+               "（1文書に複数コマンドを含む場合がある） |")
+    out.append("")
+    for c, name, desc in CLASSES:
+        out.append(f"## {c} {name}（{counts[c]}）")
+        out.append("")
+        out.append(desc + "。")
+        out.append("")
+        out.append("| 文書 | 備考 |")
+        out.append("|---|---|")
+        for u in units:
+            if CLASS[u][0] == c:
+                out.append(f"| [{u}](programs/{u}.md) | {CLASS[u][1]} |")
+        out.append("")
+    out.append("## ホストツール")
+    out.append("")
+    out.append("| ツール | 対応 | 備考 |")
+    out.append("|---|---|---|")
+    for name, kind, note in HOST:
+        out.append(f"| {name} | {kind} | {note} |")
+    out.append("")
+    out.append("## 既知の残件")
+    out.append("")
+    out.append("- 旧 REBUILD バイナリは ver.1 を破壊する"
+               "（形式側では止められない。interface-spec §3.7.2）。")
+    out.append("- clib/tblib の poolload、ccrt の CFIO ローダー、"
+               "YAHBI の .SCMCORE 探索は ver.1 自体に未対応"
+               "（interface-spec §3.7.4）。")
+    out.append("- D 分類（YAHBI/KANJI/JCON 等）の階層対応は、"
+               "FS2 統一時か個別項目で扱う。")
+    out.append("- 実機未検証。分類はソース・文書の実物確認に基づく。")
+    out.append("")
+    return "\n".join(out)
+
+
+def main():
+    text = render()
+    if "--check" in sys.argv[1:]:
+        cur = open(DOC, encoding="utf-8").read() \
+            if os.path.exists(DOC) else ""
+        if cur != text:
+            print("fscompat: docs/fs1-compatibility.md is stale; "
+                  "run tools/fscompat", file=sys.stderr)
+            return 1
+        print("fscompat: OK")
+        return 0
+    with open(DOC, "w", encoding="utf-8") as f:
+        f.write(text)
+    print(f"fscompat: wrote {DOC}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

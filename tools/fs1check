@@ -11,7 +11,13 @@ usage:
       non-overlapping, inside the data area, and no
       extent overlaps a live entry); a legacy disk
       validates as "legacy" (also exit 0). Prints the
-      classification: fs1 / fs1-invalid / legacy.
+      classification: fs1 / fs1-ver1 / fs1-invalid /
+      legacy.  An FS1 ver.1 volume (descriptor
+      generation 3 + flag bit1 + "TOS1" superblock,
+      spec 3.7.2) classifies as fs1-ver1; its deep
+      validation is tools/fs1v1 check (or tostools),
+      and file/data refuse it instead of misreading
+      the empty old directory area.
   fs1check.py <image.d88> file <NAME>
       print start/size/load of NAME or exit 1
   fs1check.py <image.d88> data <NAME> <out.bin>
@@ -60,8 +66,17 @@ def parse(img, offs):
     nextfree = struct.unpack_from("<H", hdr, 6)[0]
     dstart, total, idxrec = struct.unpack_from("<HHH", hdr, 8)
     flags = hdr[14]
+    ver1 = (gen == 3 and flags & 3 == 3)
+    sb_ok = False
+    if ver1:
+        # FD form: extended superblock at record 41
+        try:
+            sb = rec(img, offs, 41)
+            sb_ok = sb[0:4] == b"TOS1" and sb[4] == 1
+        except KeyError:
+            sb_ok = False
     entries = []
-    for blk in range(nblk):
+    for blk in range(0 if ver1 else nblk):
         sec = rec(img, offs, 32 + blk)
         base = 16 if blk == 0 else 0
         n = 15 if blk == 0 else 16
@@ -82,11 +97,16 @@ def parse(img, offs):
                 st, ln = struct.unpack_from("<HH", isec, 8 + 4 * i)
                 extents.append((st, ln))
     return dict(gen=gen, nblk=nblk, nextfree=nextfree,
+                ver1=ver1, sb_ok=sb_ok,
                 dstart=dstart, total=total, idxrec=idxrec,
                 flags=flags, entries=entries, extents=extents)
 
 
 def validate(p):
+    if p.get("ver1"):
+        if not p.get("sb_ok"):
+            return "fs1-invalid: claims ver.1, no TOS1 superblock"
+        return "fs1-ver1"
     if not (p["flags"] & 1):
         return "legacy"
     if p["gen"] < 2:
@@ -153,7 +173,10 @@ def main():
     elif cmd == "validate":
         cls = validate(p)
         print(cls)
-        sys.exit(0 if cls in ("fs1", "legacy") else 1)
+        sys.exit(0 if cls in ("fs1", "fs1-ver1", "legacy") else 1)
+    elif cmd in ("file", "data") and p.get("ver1"):
+        raise SystemExit(
+            "FS1 ver.1 volume: use tools/fs1v1 or tostools")
     elif cmd == "file":
         want = sys.argv[3].upper()
         for name, start, size, load, blk in p["entries"]:

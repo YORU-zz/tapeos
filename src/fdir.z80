@@ -47,6 +47,7 @@ STAGE           equ     08000h
 
         include "src/fs1prog.inc"
         include "src/hubsig.inc"
+FMT_NO_TSD      equ     1       ; no TOSD streaming
         include "src/fmtprog.inc"
 
 fdir_main:
@@ -61,6 +62,8 @@ fdir_main:
         jr      z, fd_tosd
         cp      2
         jr      z, fd_tosd1
+        cp      7
+        jr      z, fd_tosd2
         cp      3
         jr      z, fd_fat
         cp      4
@@ -83,6 +86,10 @@ fd_tosd:
         ret
 fd_tosd1:
         ld      hl, msg_tosdf
+        call    C_PRTMSG
+        ret
+fd_tosd2:
+        ld      hl, msg_tosdv1
         call    C_PRTMSG
         ret
 fd_err:
@@ -625,7 +632,8 @@ msg_banner:     db      "FDIR - FOREIGN DISK LIST", 13, 10, 0
 msg_unknown:    db      "FORMAT: UNKNOWN", 13, 10, 0
 msg_und:        db      "FORMAT: UNDECIDED (POSSIBLY HU-BASIC)", 13, 10, 0
 msg_tosd:       db      "FORMAT: TOSD (LEGACY) - USE F", 13, 10, 0
-msg_tosdf:      db      "FORMAT: TOSD (FS1) - USE F", 13, 10, 0
+msg_tosdf:      db      "FORMAT: TOSD (FS1 VER.0) - USE F", 13, 10, 0
+msg_tosdv1:     db      "FORMAT: TOSD (FS1 VER.1) - USE F", 13, 10, 0
 msg_hub:        db      "FORMAT: HU-BASIC (X1 2D)", 13, 10, 0
 msg_hubno:      db      "CANNOT READ THIS HU-BASIC DISK", 13, 10, 0
 msg_tbin:       db      "BIN ", 0

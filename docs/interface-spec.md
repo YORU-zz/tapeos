@@ -3618,6 +3618,19 @@ TSCMSH／`.SHBODY`／`.TSCMOVL` を uni3 から外し
 cc 系へ追加）、STDIO.H を cc→cc2、CCTST.C／SAMPLEPAD を
 cc3→cc2 へ移して容量を確保した。
 
+**ver.0／ver.1 混在の統一条件（2026-12-20）**：FS1
+ver.1 は実質 FS2 であり展示後に FS2 へ統一する
+（ユーザー決定 2026-12-19）。展示前は ver.0 を削除
+せず、全プログラムが両形式で安全であることを条件
+とする（両対応、ルート互換、または明示拒否。ver.1
+を無言で壊す経路を持たない）。分類の正本は
+[fs1-compatibility.md](fs1-compatibility.md)（生成物、
+`tools/fscompat`）で、新規プログラムの未登録は CI
+が失敗する。fmtprog TOSD ストリーミング層
+（FCOPY／CALCCFG）は ver.1 ルート10文字に対応し
+（FS2 ALLOC no-reuse→COMMIT、中止時は旧ファイル
+無傷）、外来形式判定は ver.1 を TOSD として扱う。
+
 **PATHRUN `-x` の席退避**：TISH 常駐席（0xC600–0xDF7F）
 は FS2MOD 席（0xD000）と重なるため、従来は `-x` 検索前に
 席を退避しモジュールヘッダを潰して再読込みを強制して

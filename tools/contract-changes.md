@@ -142,3 +142,4 @@
 | 2026-12-20 13:01 JST | B | asa2yoru | 3 | owner name sig4+seq1: GRAMSV services 6-8, RESCTL OWN display, EPOOL seq store (user decision 2026-12-19) |
 | 2026-12-20 13:20 JST | B | asa2yoru | 7 | FHS layout: /LIB libraries, /SHARE overlays (user decision 2026-12-19); LIBPATH default extended, nucleus shrink moved cursor_hook seat 0x372C->0x3718 |
 | 2026-12-20 13:20 JST | B | asa2yoru | 2 | FHS layout nucleus shrink moved IOCS template offsets 6150->6130, 7164->7146 |
+| 2026-12-20 13:38 JST | B | asa2yoru | 5 | FS1 v0/v1 inventory (q-20261219-114535-343): fmtprog TOSD streaming gains ver.1 root support (FCOPY/CALCCFG, FS2 ALLOC no-reuse to COMMIT), fmt_detect kind 7 for ver.1, FDIR/FNEW/REN drop TOSD streaming (FMT_NO_TSD), CFIO foreign overlay follows fmt_detect |

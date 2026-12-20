@@ -1,0 +1,222 @@
+# FS1 ver.0 / ver.1 対応表（棚卸しと統一）
+
+生成物です。編集は `tools/fscompat` の分類表で行い、`tools/fscompat` で再生成してください（CI が `--check` で陳腐化を検出します）。
+
+## 方針
+
+- FS1 ver.1 は実質 FS2 であり、展示後に FS2 へ統一する（2026-12-19 決定）。それまでは ver.0 を削除しない。
+- 展示前の統一条件は「全プログラムが両形式で安全」であること：両対応、ルート互換、または明示拒否のいずれかで、ver.1 ボリュームを無言で壊す経路を持たない。
+- システム盤は ver.1 階層、単機能専用盤は平置き ver.0 （現行 34 盤中 ver.1 13 枚 / ver.0 21 枚。盤毎の内訳は [disk-overview.md](disk-overview.md)）。
+- 新規プログラムはこの表への登録が必須で、未登録は `tools/fscompat --check` が失敗する。
+
+## 件数（文書単位）
+
+| 分類 | 件数 | 意味 |
+|---|---:|---|
+| A 両対応・階層 | 35 | ver.1 階層パス/16文字と ver.0 ルートの両方 |
+| B 両対応・ルート互換 | 32 | 両形式で動くがルート10文字まで |
+| C ver.1のみ | 2 | ver.0 に対応物なし。非v1 は明示拒否 |
+| D ver.0のみ・安全 | 11 | ver.1 では拒否/空/意図的整形。無言破壊なし |
+| M 混在 | 5 | 副機能ごとに A/B/D が割れる |
+| E FS操作なし | 51 | 表示・ドライバ・診断・テープ・メモリのみ |
+| 合計 | 136 | docs/programs の文書単位（1文書に複数コマンドを含む場合がある） |
+
+## A 両対応・階層（35）
+
+ver.1 階層パス/16文字と ver.0 ルートの両方。
+
+| 文書 | 備考 |
+|---|---|
+| [awk](programs/awk.md) | 記述子対応 |
+| [cfiotst](programs/cfiotst.md) | CFIO 検証 |
+| [copy](programs/copy.md) | 再帰 -r 含む |
+| [dd](programs/dd.md) | CFIO 経由 |
+| [del](programs/del.md) |  |
+| [diffpatch](programs/diffpatch.md) | DIFF/PATCH |
+| [dir](programs/dir.md) |  |
+| [edas](programs/edas.md) |  |
+| [filer](programs/filer.md) | TSCM 原始手続き経由 |
+| [grep](programs/grep.md) | 記述子対応 |
+| [head](programs/head.md) | 記述子対応 |
+| [init](programs/init.md) | INITRC/SHELL= は階層解決 |
+| [man](programs/man.md) | 記述子対応 |
+| [mced](programs/mced.md) |  |
+| [mdv](programs/mdv.md) |  |
+| [newasm](programs/newasm.md) |  |
+| [newfile](programs/newfile.md) |  |
+| [pager](programs/pager.md) | CAT/MORE/LESS |
+| [rcs](programs/rcs.md) |  |
+| [rebuild](programs/rebuild.md) | v1 は FS2_REBUILD。旧バイナリは v1 破壊（警告） |
+| [ren](programs/ren.md) |  |
+| [rgcs](programs/rgcs.md) |  |
+| [sar](programs/sar.md) |  |
+| [sced](programs/sced.md) |  |
+| [sed](programs/sed.md) | 記述子対応 |
+| [shell-f](programs/shell-f.md) | ENUM 一覧 |
+| [sort](programs/sort.md) | 記述子対応 |
+| [tail](programs/tail.md) | 記述子対応 |
+| [tar](programs/tar.md) |  |
+| [tlink](programs/tlink.md) |  |
+| [touch](programs/touch.md) | 記述子対応 |
+| [tvi](programs/tvi.md) |  |
+| [useloop](programs/useloop.md) |  |
+| [vshoot](programs/vshoot.md) | fs2cons 結線済み |
+| [wc](programs/wc.md) | 記述子対応 |
+
+## B 両対応・ルート互換（32）
+
+両形式で動くがルート10文字まで。
+
+| 文書 | 備考 |
+|---|---|
+| [calc](programs/calc.md) | 互換接口ルート |
+| [calccfg](programs/calccfg.md) | fmtprog 層。v1 ルート対応（2026-12-20） |
+| [cc](programs/cc.md) | v1 はルート互換接口。poolload は v1 未対応 |
+| [cobase](programs/cobase.md) | ルート10文字 |
+| [cpp](programs/cpp.md) | v1 はルート互換接口 |
+| [fcopy](programs/fcopy.md) | TOSD 側ルート。v1 対応（2026-12-20） |
+| [ksced](programs/ksced.md) | 記述子対応の対象外 |
+| [lint](programs/lint.md) | CFIO 経由、パス受付はルート |
+| [m4](programs/m4.md) | ルート名のみ明記 |
+| [obase](programs/obase.md) | ルート10文字 |
+| [prof](programs/prof.md) | CFIO 経由、パス受付はルート |
+| [prt](programs/prt.md) | 旧目次走査。v1 では空に見える |
+| [resctl](programs/resctl.md) | モジュール読込はルート探索 |
+| [scalc](programs/scalc.md) | TSCM 経由ルート |
+| [sdbg](programs/sdbg.md) | CFIO 経由、パス受付はルート |
+| [shell-r](programs/shell-r.md) | 互換接口ルート |
+| [shell-w](programs/shell-w.md) | 互換接口ルート |
+| [smallc](programs/smallc.md) | CFIO ローダー。poolload は v1 未対応 |
+| [stdio](programs/stdio.md) | CFIO 経由。階層は呼び側の名前検証次第 |
+| [tash](programs/tash.md) | スクリプト/リダイレクトはルート |
+| [tclas](programs/tclas.md) | 旧FSサービス、ルート10文字 |
+| [tiad](programs/tiad.md) | 旧FSサービス、ルート10文字 |
+| [tiny-scheme](programs/tiny-scheme.md) | ルート10文字 |
+| [tinybasic](programs/tinybasic.md) | tblib poolload は v1 未対応 |
+| [tperl](programs/tperl.md) | CFIO 経由、パス受付はルート |
+| [tpjs](programs/tpjs.md) | 旧FSサービス、ルート10文字 |
+| [tprolog](programs/tprolog.md) | 旧FSサービス、ルート10文字 |
+| [tpython](programs/tpython.md) | 旧FSサービス、ルート10文字 |
+| [tupl](programs/tupl.md) | 旧FSサービス、ルート10文字 |
+| [wics](programs/wics.md) | CFIO ローダーのみ v1 対応 |
+| [wics-tools](programs/wics-tools.md) | ルート10文字 |
+| [wicsc](programs/wicsc.md) | CFIO ローダーのみ v1 対応 |
+
+## C ver.1のみ（2）
+
+ver.0 に対応物なし。非v1 は明示拒否。
+
+| 文書 | 備考 |
+|---|---|
+| [fs1t](programs/fs1t.md) | v1 ボリュームのテープ保管 |
+| [fsutil](programs/fsutil.md) | mkdir/rmdir/link。cd/pwd は v0 でも可 |
+
+## D ver.0のみ・安全（11）
+
+ver.1 では拒否/空/意図的整形。無言破壊なし。
+
+| 文書 | 備考 |
+|---|---|
+| [cpmwrap](programs/cpmwrap.md) | 8.3→10文字変換。ゲスト互換 |
+| [fdir](programs/fdir.md) | 外来一覧。TOSD v1 は判定して案内 |
+| [fnew](programs/fnew.md) | 外来整形。TOSD v1 は拒否 |
+| [jcon](programs/jcon.md) | フォント/辞書ファイル読込未結線 |
+| [kanji](programs/kanji.md) | 旧目次走査。v1 では見つからない |
+| [mktape](programs/mktape.md) | テープ像作成。v0 前提 |
+| [mktosd](programs/mktosd.md) | v0 整形（意図的破壊操作） |
+| [shell-i](programs/shell-i.md) | v0 で初期化（意図的破壊操作） |
+| [sosfil](programs/sosfil.md) | 13+3→10文字変換。ゲスト互換 |
+| [soswrap](programs/soswrap.md) | 13+3→10文字変換。ゲスト互換 |
+| [yahbi](programs/yahbi.md) | LOAD/SAVE/FILES は v0。SAVE は v1 拒否、LOAD は空 |
+
+## M 混在（5）
+
+副機能ごとに A/B/D が割れる。
+
+| 文書 | 備考 |
+|---|---|
+| [ddmap](programs/ddmap.md) | セグメント台帳は形式中立、ファイル操作はルート互換 |
+| [diagnostics](programs/diagnostics.md) | FS2TST 等は v1、他は形式中立 |
+| [tmake](programs/tmake.md) | 対象は記述子対応、Makefile/レシピはルート |
+| [tscm](programs/tscm.md) | dir-list/delete/rename/copy は階層、load 等はルート |
+| [tscmsh](programs/tscmsh.md) | 外部実行は階層、スクリプト/リダイレクトはルート |
+
+## E FS操作なし（51）
+
+表示・ドライバ・診断・テープ・メモリのみ。
+
+| 文書 | 備考 |
+|---|---|
+| [c-tools](programs/c-tools.md) | グループ文書 |
+| [capability](programs/capability.md) |  |
+| [datetime](programs/datetime.md) |  |
+| [disasm](programs/disasm.md) | メモリ/像の表示 |
+| [edis](programs/edis.md) | モジュール読込はローダー任せ |
+| [emmdiag](programs/emmdiag.md) |  |
+| [ep56test](programs/ep56test.md) |  |
+| [escm-tscm-tsload](programs/escm-tscm-tsload.md) | テープ/常駐 |
+| [excalc](programs/excalc.md) | CALC 拡張モジュール |
+| [fddiag](programs/fddiag.md) |  |
+| [ggdrv](programs/ggdrv.md) | ドライバ |
+| [gramon](programs/gramon.md) |  |
+| [gramsv](programs/gramsv.md) | ドライバ |
+| [gwdrv](programs/gwdrv.md) | ドライバ |
+| [hddrv](programs/hddrv.md) | ドライバ |
+| [help](programs/help.md) |  |
+| [hooksv](programs/hooksv.md) |  |
+| [ime](programs/ime.md) |  |
+| [match3](programs/match3.md) |  |
+| [mmldrv](programs/mmldrv.md) | ドライバ |
+| [mon](programs/mon.md) |  |
+| [mt](programs/mt.md) | テープ装置 |
+| [ovlmgr](programs/ovlmgr.md) | オーバーレイ読込はローダー任せ |
+| [procmgr](programs/procmgr.md) | プロセス像は dd-mmap 経由 |
+| [raydemo](programs/raydemo.md) |  |
+| [rdbg](programs/rdbg.md) |  |
+| [rdgtst](programs/rdgtst.md) |  |
+| [rgedit](programs/rgedit.md) | RGEDIT 本体は CFIO 経由ルート |
+| [rmm](programs/rmm.md) | 常駐モジュール |
+| [rrel](programs/rrel.md) |  |
+| [sedrv](programs/sedrv.md) | ドライバ |
+| [shell-a](programs/shell-a.md) | シェル組み込み |
+| [shell-c](programs/shell-c.md) | シェル組み込み |
+| [shell-d](programs/shell-d.md) | シェル組み込み |
+| [shell-e](programs/shell-e.md) | シェル組み込み |
+| [shell-g](programs/shell-g.md) | シェル組み込み |
+| [shell-h](programs/shell-h.md) | シェル組み込み |
+| [shell-j](programs/shell-j.md) | シェル組み込み |
+| [shell-k](programs/shell-k.md) | シェル組み込み |
+| [shell-l](programs/shell-l.md) | シェル組み込み |
+| [shell-m](programs/shell-m.md) | シェル組み込み |
+| [shell-n](programs/shell-n.md) | シェル組み込み |
+| [shell-s](programs/shell-s.md) | シェル組み込み |
+| [shell-t](programs/shell-t.md) | シェル組み込み |
+| [shell-u](programs/shell-u.md) | シェル組み込み |
+| [shell-v](programs/shell-v.md) | シェル組み込み |
+| [shell-x](programs/shell-x.md) | シェル組み込み |
+| [soscrn](programs/soscrn.md) |  |
+| [tshell](programs/tshell.md) | シェル前面 |
+| [wavtape](programs/wavtape.md) | テープ装置。ファイルは CFIO 経由 |
+| [width](programs/width.md) |  |
+
+## ホストツール
+
+| ツール | 対応 | 備考 |
+|---|---|---|
+| tostools | 両対応 | v1 実処理は隣接 fs1v1 へ委譲。単体では v0 まで |
+| fs1v1 | v1のみ | 非v1 は明示拒否 |
+| fs1t | v1のみ | テープ容器⇔v1像 |
+| fs1check | 両判定 | v1 は fs1-ver1 と分類し fs1v1 へ案内（2026-12-20） |
+| putfiles | v0のみ | v1像は拒否して不変。盤生成の主力、FS2統一時の移行対象 |
+| putfile / putfont | v0のみ | 空盤へ1件 |
+| mkdiskdocs | 両対応 | tostools 経由で実像走査 |
+| mkd88 / hddimg | 形式中立 | 器/容量のみ |
+| mkmanpages | v0名前提 | 名前を10文字に収める。man盤自体は v1 |
+| cpmfs / fatfs / sosfs / minixfs | 外来専用 | FS1像は拒否 |
+
+## 既知の残件
+
+- 旧 REBUILD バイナリは ver.1 を破壊する（形式側では止められない。interface-spec §3.7.2）。
+- clib/tblib の poolload、ccrt の CFIO ローダー、YAHBI の .SCMCORE 探索は ver.1 自体に未対応（interface-spec §3.7.4）。
+- D 分類（YAHBI/KANJI/JCON 等）の階層対応は、FS2 統一時か個別項目で扱う。
+- 実機未検証。分類はソース・文書の実物確認に基づく。

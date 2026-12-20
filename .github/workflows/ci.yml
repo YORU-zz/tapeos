@@ -47,6 +47,9 @@ jobs:
       - name: Disk overview / reverse index freshness
         run: python3 tools/mkdiskdocs --check
 
+      - name: FS1 ver.0/ver.1 compatibility inventory freshness
+        run: python3 tools/fscompat --check
+
       - name: Smoke check (artifact sizes and headers)
         run: python3 tools/smoke-check
 

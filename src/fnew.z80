@@ -61,6 +61,7 @@ STAGE           equ     08000h
 
         include "src/fs1prog.inc"
         include "src/hubsig.inc"
+FMT_NO_TSD      equ     1       ; no TOSD streaming
         include "src/fmtprog.inc"
 
 fnew_main:
@@ -75,6 +76,8 @@ fnew_main:
         cp      1
         jp      z, fn_tosd
         cp      2
+        jp      z, fn_tosd
+        cp      7
         jp      z, fn_tosd
         cp      6
         jp      z, fn_hub               ; a positively

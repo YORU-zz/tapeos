@@ -104,7 +104,9 @@ tools/fs1check <image.d88> data <NAME> <out.bin>
 ```
 
 `validate` は整合した FS1（または旧形式）なら終了コード 0 で
-`fs1`／`legacy` を、不整合なら理由付きで `fs1-invalid` を
+`fs1`／`legacy` を、FS1 ver.1 像なら `fs1-ver1` を
+（深い検証は fs1v1 check。file/data は fs1v1/tostools へ
+案内して拒否）、不整合なら理由付きで `fs1-invalid` を
 表示します。2D／2HD どちらの形状でも使えます。
 
 ### fs1v1

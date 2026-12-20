@@ -23,9 +23,13 @@
 ; own variables must never reach the buffer block.)
 ;
 ; Format kinds (fmt_kind):
-;   0 unknown / 1 TOSD legacy / 2 TOSD FS1 / 3 FAT /
-;   4 undecided (possibly Hu-BASIC, no signature) /
-;   5 CP/M / 6 Hu-BASIC (signature matched)
+;   0 unknown / 1 TOSD legacy / 2 TOSD FS1 ver.0 /
+;   3 FAT / 4 undecided (possibly Hu-BASIC, no
+;   signature) / 5 CP/M / 6 Hu-BASIC (signature
+;   matched) / 7 TOSD FS1 ver.1 (descriptor
+;   generation 3 + flag bit1, spec 3.7.2; without
+;   this a ver.1 disk misclassifies as legacy,
+;   because record 40 holds "TOSG", not "TOSF")
 ;
 ; Write discipline (brief, roadmap 55): detection never
 ; writes. FAT writes need no extra confirmation (the
@@ -165,10 +169,19 @@ fmt_detect:
         ld      de, 32
         ld      hl, SECBUF
         call    C_DREAD
-        jr      c, fd_ioerr
+        jp      c, fd_ioerr
         ld      hl, SECBUF
         call    chk_tosd
-        jr      nz, fd_not_tosd
+        jp      nz, fd_not_tosd
+        ld      a, (SECBUF + 4)
+        cp      3
+        jr      nz, fd_v0chk
+        ld      a, (SECBUF + 14)
+        and     2
+        jr      z, fd_v0chk
+        ld      a, 7                    ; FS1 ver.1
+        jp      fd_set
+fd_v0chk:
         ld      de, 40
         ld      hl, SECBUF
         call    C_DREAD
@@ -2792,6 +2805,22 @@ fr_err:
 fr_buf:         dw      0
 
 ; --- TOSD streaming (on fs1prog.inc) ---
+; Programs that never stream TOSD files (FDIR /
+; FNEW / REN: foreign list, format, rename) define
+; FMT_NO_TSD to drop this whole section.
+        IF      NOT DEFINED FMT_NO_TSD
+; Legacy / FS1 ver.0 volumes use the embedded fs1prog
+; layer.  FS1 ver.1 volumes (spec 3.7.2) are handled
+; at the root only, through the FS2 services
+; (FIND / ALLOC / COMMIT, RST 08H 53h-55h, FSMPB at
+; 0E9C0h): the 10-char NAMEBUF name is widened to a
+; 16-char root name, data records are streamed
+; directly, and a write is ALLOC (no-reuse) ..
+; COMMIT, so an aborted copy leaves the old file
+; untouched and the reservation reclaimable by
+; REBUILD.  This ver.1 path is excluded under
+; FMT_MINIMAL (CFIO has its own hierarchical ver.1
+; path and its seat is full), so CFIO is unchanged.
 ; fs_read2 / fs_write2: de = record, hl = buffer, the
 ; drive taken from (fs_drv).
 fs_read2:
@@ -2812,6 +2841,12 @@ fs_write2:
 tsd_read_open:
         call    fs_begin
         ret     c
+        IF      NOT DEFINED FMT_MINIMAL
+        xor     a
+        ld      (tsd_v1), a
+        call    fs_is_ver1              ; carry = ver.1
+        jp      c, tsd_v1_read
+        ENDIF
         call    find_entry
         ret     c
         ld      de, 10
@@ -2836,6 +2871,70 @@ tsd_read_open:
         ld      (t_left), hl
         or      a
         ret
+
+        IF      NOT DEFINED FMT_MINIMAL
+; tsd_v1_pb: FSMPB <- cleared, drive, root directory,
+; NAMEBUF widened to a 16-char space-padded name.
+tsd_v1_pb:
+        ld      hl, 0e9c0h
+        ld      b, 64
+        xor     a
+tvp_clr:
+        ld      (hl), a
+        inc     hl
+        djnz    tvp_clr
+        ld      a, (fs_drv)
+        ld      (0e9c0h), a
+        ld      hl, NAMEBUF
+        ld      de, 0e9c2h
+        ld      bc, 10
+        ldir
+        ld      b, 6
+        ld      a, ' '
+tvp_pad:
+        ld      (de), a
+        inc     de
+        djnz    tvp_pad
+        ret
+
+; tsd_v1_read: FS2_FIND the root name; reject
+; directories and start/size beyond the 16-bit
+; streaming contract.  Sets the same cells as the
+; ver.0 path.
+tsd_v1_read:
+        ld      a, 1
+        ld      (tsd_v1), a
+        call    tsd_v1_pb
+        rst     008h
+        db      053h                    ; FS2_FIND
+        ret     c
+        ld      a, (0e9c0h + 42)        ; attr bit0 = dir
+        and     1
+        jr      nz, tv1_bad
+        ld      hl, (0e9c0h + 24)       ; start high
+        ld      a, h
+        or      l
+        jr      nz, tv1_bad
+        ld      hl, (0e9c0h + 28)       ; size high
+        ld      a, h
+        or      l
+        jr      nz, tv1_bad
+        ld      hl, (0e9c0h + 22)
+        ld      (t_start), hl
+        ld      (t_rec), hl
+        ld      hl, (0e9c0h + 26)
+        ld      (t_size), hl
+        ld      (t_left), hl
+        ld      hl, (0e9c0h + 30)
+        ld      (tsd_load), hl
+        or      a
+        ret
+tv1_bad:
+        scf
+        ret
+
+tsd_v1:         db      0
+        ENDIF
 
 ; tsd_read_rec: hl = buffer -> bc = bytes (the final
 ; sector may be short). carry = EOF / I/O error.
@@ -2913,6 +3012,12 @@ tw_s1:
         ld      (t_sec), de
         call    fs_begin
         ret     c
+        IF      NOT DEFINED FMT_MINIMAL
+        xor     a
+        ld      (tsd_v1), a
+        call    fs_is_ver1              ; carry = ver.1
+        jp      c, tsd_v1_write
+        ENDIF
         ld      a, (fs_mode)
         cp      2
         jp      z, tw_ro
@@ -3117,6 +3222,50 @@ tw_full:
         scf
         ret
 
+        IF      NOT DEFINED FMT_MINIMAL
+; tsd_v1_write: FS2_ALLOC (no-reuse) a root file of
+; (t_size) bytes.  The FSMPB ALLOC pending state must
+; survive until tsd_write_end COMMITs; nothing in
+; the streaming loop touches the PB, and the resume
+; path below deliberately does not re-FIND (that
+; would destroy the pending state).
+tsd_v1_write:
+        ld      a, 1
+        ld      (tsd_v1), a
+        call    tsd_v1_pb
+        ld      a, 1                    ; no-reuse
+        ld      (0e9c0h + 1), a
+        ld      hl, (t_size)
+        ld      (0e9c0h + 26), hl
+        ld      hl, (tsd_load)
+        ld      (0e9c0h + 30), hl
+        rst     008h
+        db      054h                    ; FS2_ALLOC
+        ret     c
+        ld      hl, (0e9c0h + 24)       ; start high
+        ld      a, h
+        or      l
+        jr      nz, tv1w_reclaim
+        ld      hl, (0e9c0h + 22)
+        ld      (t_start), hl
+        ld      (t_rec), hl
+        ld      hl, (t_size)
+        ld      (t_left), hl
+        or      a
+        ret
+tv1w_reclaim:
+        ; start beyond the 16-bit streaming contract:
+        ; recompute the free index to drop the
+        ; reservation (the old file was never touched)
+        call    tsd_v1_pb
+        ld      hl, FATBUF
+        ld      (0e9c0h + 36), hl
+        rst     008h
+        db      05eh                    ; FS2_REBUILD
+        scf
+        ret
+        ENDIF
+
 ; tsd_write_rec: hl = buffer, bc = valid bytes.
 ; Writes one sector (the final one may be partial).
 tsd_write_rec:
@@ -3203,6 +3352,22 @@ tw_fillent:
 ; tsd_write_end: fill in the directory entry and save
 ; it (+ FD flush assist).
 tsd_write_end:
+        IF      NOT DEFINED FMT_MINIMAL
+        ld      a, (tsd_v1)
+        or      a
+        jr      z, twe_v0
+        ; FS2_COMMIT: the PB still holds the ALLOC
+        ; pending state; only size/load are re-read
+        ld      hl, (t_size)
+        ld      (0e9c0h + 26), hl
+        ld      hl, (tsd_load)
+        ld      (0e9c0h + 30), hl
+        rst     008h
+        db      055h                    ; FS2_COMMIT
+        ret     c
+        jp      flush_fd
+twe_v0:
+        ENDIF
         call    tw_fillent
         ret     c
         jp      flush_fd
@@ -3216,6 +3381,20 @@ tsd_write_end:
 tsd_write_resume:
         call    fs_begin
         ret     c
+        ld      a, (tsd_v1)
+        or      a
+        jr      z, twr_v0
+        ; ver.1: the ALLOC reservation and (t_start)
+        ; stand; only confirm the swapped-in volume
+        ; still claims ver.1 (MINFO does not touch
+        ; the FSMPB pending state)
+        call    fs_is_ver1
+        jr      nc, twr_bad
+        jr      twr_pos
+twr_bad:
+        scf
+        ret
+twr_v0:
         call    find_entry
         ret     c
         ld      (t_entry), hl
@@ -3227,6 +3406,7 @@ tsd_write_resume:
         inc     hl
         ld      d, (hl)
         ld      (t_start), de
+twr_pos:
         ld      hl, (twr_done)
         ld      a, h                    ; done >> 8
         ld      e, a
@@ -3244,6 +3424,7 @@ tsd_write_resume:
 
 twr_done:       dw      0
 
+        ENDIF
         ENDIF
 ; --- Hu-BASIC driver (X1 2D, roadmap 56) ---
 ; The third foreign format, on the layout documented
