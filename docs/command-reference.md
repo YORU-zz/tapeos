@@ -186,7 +186,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 |---|---|---|---|
 | DEL | ファイルの削除 | fd.d88 | [programs/del.md](programs/del.md) |
 | REBUILD | 空き目次の再構築 | fd.d88 | [programs/rebuild.md](programs/rebuild.md) |
-| DIR | TOSD ディスクの一覧（ドライブ・パターン指定可） | shell.d88、fd.d88 | [programs/dir.md](programs/dir.md) |
+| DIR | TOSD ディスクの一覧（ドライブ・パターン指定可、裸のディレクトリ名は中身一覧） | shell.d88、fd.d88、root.d88、tools.d88、cc2.d88、cc3.d88 | [programs/dir.md](programs/dir.md) |
 | DATE／TIME／CAL | 日時・時刻・カレンダー表示（RTC、X1専用） | DATE／TIME は shell.d88、fd.d88、uni.d88。CAL は fd.d88、uni.d88、tools.d88（TSCM モジュール系で .TSCMOVL が増え shell.d88 から移動） | [programs/datetime.md](programs/datetime.md) |
 | DIFF／PATCH | unified diff の作成と適用（GNU diff/patch と相互運用） | shell.d88、fd.d88 | [programs/diffpatch.md](programs/diffpatch.md) |
 | RCS | 単一ファイルの版管理（ci/co/log、アーカイブ FILE,V） | fd.d88、uni3.d88 | [programs/rcs.md](programs/rcs.md) |
@@ -575,13 +575,13 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | GREP | テキスト検索 | shell.d88 | [programs/grep.md](programs/grep.md) |
 | WC | 行数・文字数・バイト数カウント | shell.d88 | [programs/wc.md](programs/wc.md) |
 | CAT／MORE／LESS | テキストファイル表示（流す／前進ページング／前後ページング） | shell.d88、uni.d88 | [programs/pager.md](programs/pager.md) |
-| TVI | 小さい vi 風スクリーンエディタ（単一バッファ、EMM 不要） | shell.d88、fd.d88 | [programs/tvi.md](programs/tvi.md) |
+| TVI | 小さい vi 風スクリーンエディタ（単一バッファ、EMM 不要） | shell.d88、fd.d88、uni3.d88、root.d88 | [programs/tvi.md](programs/tvi.md) |
 | TISH | 小さいシェル（単純コマンドライン、EMM 不要） | shell.d88、fd.d88、uni3.d88 | [programs/tshell.md](programs/tshell.md) |
 | RMM／BLINK／KEYMON | 常駐モジュール基盤、行入力カーソル点滅、サンプル | fd.d88 / uni3.d88（BLINK は shell.d88 から移転） | [programs/rmm.md](programs/rmm.md) |
 | IME | ローマ字→半角カタカナ入力（ESCトグル） | shell.d88、uni.d88、uni3.d88 | [programs/ime.md](programs/ime.md) |
 | GRAMON／GRAMOFF | グラフィック面の表示切替（GVRAM表示規約） | shell.d88、uni.d88 | [programs/gramon.md](programs/gramon.md) |
 | WIDTH | テキスト桁数／画面幅の切替（40／80、320／640）・現在桁数の表示 | shell.d88、uni3.d88 | [programs/width.md](programs/width.md) |
-| RESCTL | リソース管理（標準シェル i／n／z 相当：RAMDISK裏付け・常駐イメージ・EMM名前層） | shell.d88、uni3.d88 | [programs/resctl.md](programs/resctl.md) |
+| RESCTL | リソース管理（標準シェル i／n／z 相当：RAMDISK裏付け・常駐イメージ・EMM名前層） | shell.d88、uni3.d88、root.d88 | [programs/resctl.md](programs/resctl.md) |
 | MON | 単独機械語モニタ（D／E／M／U／G／Q、標準シェル E／M の分離先） | cc2.d88 | [programs/mon.md](programs/mon.md) |
 | RGCS | PCG／外字エディタ（GAIJI8 作成・編集、生ダンプ入出力） | uni3.d88、mdv.d88 | [programs/rgcs.md](programs/rgcs.md) |
 | RGEDIT | RGCS エディタ群（マップ／シナリオ／ミュージック／マップチップ／効果音、VSDATA 編集、原作第25話） | fd.d88 | [programs/rgedit.md](programs/rgedit.md) |

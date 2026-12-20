@@ -23,11 +23,21 @@
 ; BIN/*.TXT and a bare pattern (both cwd-relative on
 ; the selected drive), /BIN/*.TXT (root-relative),
 ; FD0: alone (that drive's cwd), FD0:/ (its root).
+; A wildcard-free argument that names a directory
+; lists that directory itself (BIN, /BIN, FD0:/BIN,
+; ..), like DOS/UNIX dir/ls; BIN/ keeps working too
+; (2026-12-20: "dir bin" showed only the BIN/ entry,
+; which read as "cannot see inside subdirectories").
 ; A FD0:/RD0: prefix alone decides the drive,
 ; overriding the 0|1 argument / drive prompt, for
 ; the volume check and the listing alike (the TOUCH
 ; rule); an unsupported descriptor (FD1:/HD0: etc.)
-; is BAD PATTERN.  With no pattern the selected
+; is BAD PATTERN.  The dd-mmap segment descriptors
+; (MM0:/EM0:/EM1:/GR0:/SG0:/SYS:) are not TOSD
+; drives and DIR has no segment enumeration service
+; to list them with, so they get a pointer instead:
+; USE DDMAP DIR (DDMAP dir SG0: is the listing).
+; With no pattern the selected
 ; drive's cwd is listed (ver.1) / the root (ver.0,
 ; which has no cwd; a prefix there just selects the
 ; drive and the rest is a root pattern).  The
@@ -221,8 +231,12 @@ dr_legfree:
         ret
 dir_badpat:
         ld      hl, msg_badpat
-        call    C_PRTMSG
-        ret
+        ld      a, (dr_dd)
+        or      a
+        jr      z, dbp_go
+        ld      hl, msg_ddpat
+dbp_go:
+        jp      C_PRTMSG
 dir_notosd:
         ld      hl, msg_notosd
         call    C_PRTMSG
@@ -245,25 +259,15 @@ ask_drive:
         call    C_GETLIN
         ld      a, (linebuf)
         or      a
-        jr      z, ad_fd
-        cp      '0'
-        jr      z, ad_fd
-        cp      '1'
-        jr      z, ad_rd
-        cp      '2'
-        jr      z, ad_rd1
+        jr      z, ad_fd                ; empty: FD
+        sub     '0'
+        cp      3
+        jr      c, ad_set               ; 0/1/2
         scf
         ret
 ad_fd:
         xor     a
-        ld      (fs_drv), a
-        ret
-ad_rd:
-        ld      a, 1
-        ld      (fs_drv), a
-        ret
-ad_rd1:
-        ld      a, 2
+ad_set:
         ld      (fs_drv), a
         ret
 
@@ -550,6 +554,22 @@ dm_nchar:
 dir_ver1:
         ld      a, 16
         ld      (dm_max), a
+        ; an argument naming a directory lists that
+        ; directory (BIN, /BIN, ..); a file, absent or
+        ; wildcard name fails the resolve and falls
+        ; through to the pattern listing, unchanged
+        ld      hl, PATBUF
+        ld      a, (hl)
+        or      a
+        jr      z, dv_patstart          ; no pattern: cwd
+        ld      a, (fs_drv)
+        call    f2_resolve_dir
+        jr      c, dv_patstart          ; not a directory
+        ld      (dv_head), hl
+        xor     a
+        ld      (PATBUF), a             ; empty pattern: all
+        jr      dv_list
+dv_patstart:
         ; split PATBUF at the last '/'
         ld      hl, PATBUF
         ld      de, 0                   ; last slash ptr
@@ -990,8 +1010,37 @@ drp_none:
         ret
 drp_bad:
         pop     hl
+        ; dd-mmap segment descriptor (MM/EM/GR/SG/SY)?
+        ; Point at the DDMAP listing instead of a bare
+        ; BAD PATTERN.  hl is not needed by the caller.
+        ld      de, dr_ddtab
+        ld      b, 5
+drp_ddlp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, drp_ddskip
+        inc     de
+        inc     hl
+        ld      a, (de)
+        cp      (hl)
+        jr      z, drp_ddhit
+        dec     hl
+        inc     de
+        jr      drp_ddnext
+drp_ddskip:
+        inc     de
+        inc     de
+drp_ddnext:
+        djnz    drp_ddlp
+        jr      drp_badout
+drp_ddhit:
+        ld      a, 1
+        ld      (dr_dd), a
+drp_badout:
         scf
         ret
+dr_ddtab:       db      "MMEMGRSGSY"
+dr_dd:          db      0
 
 msg_verb_short: db      "-v", 0
 msg_verb_long:  db      "--verbose", 0
@@ -1001,6 +1050,8 @@ msg_pageq:      db      "PAGE (Y/N)? ", 0
 msg_more:       db      "--MORE-- SPACE/ENTER/q ", 0
 msg_dot:        db      ".", 0
 msg_badpat:     db      "BAD PATTERN", 13, 10, 0
+msg_ddpat:      db      "USE DDMAP DIR"
+                db      13, 10, 0
 msg_banner:
         db      "DIR - TOSD DIRECTORY LIST", 13, 10, 0
 msg_driveq:

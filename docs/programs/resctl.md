@@ -131,7 +131,7 @@ X1 classic のみです（メインメモリプールと EMM プール
 
 ## 収録
 
-`shell.d88` と `uni3.d88` に収録されています
+`shell.d88`、`uni3.d88`、`root.d88` に収録されています
 （uni3.d88 では GRAMSV／GWDRV／HOOKSV と同居します）。
 `uni.d88` は満杯のため未収録です。収録に伴い
 SYSTST／IMETEST は uni3.d88 から uni2.d88 へ

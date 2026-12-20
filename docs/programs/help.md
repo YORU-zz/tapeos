@@ -82,7 +82,7 @@ H: HELP   D [A]: DUMP 128 BYTES
 
 ## 収録ディスク
 
-- `ep56.d88`
+- `ep56.d88`、`uni3.d88`（`/BIN/HELP`）
 
 ## 関連文書
 

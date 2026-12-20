@@ -2783,7 +2783,14 @@ EOF
 # (POOL/RMM/BLINK/SHELL=TISH), TSCM/TSCMSH, SCED,
 # file operations (DIR/COPY first) and the filter
 # family, all on one 2D disk with work room left
-# for scripts.  FS1 ver.1 hierarchical volume
+# for scripts.  TVI + RESCTL joined /BIN on
+# 2026-12-20 (user request; .GTLEDIT was already
+# aboard as the root dot-module): the MDV samples
+# INDEX.MD/GUIDE.MD (no MDV on this disk), the
+# DDHELLO demo and the TMSH full-text HELP came
+# off to make room (samples/demo in src/ and on
+# the ddmap/shell disks, HELP on shell/uni disks).
+# FS1 ver.1 hierarchical volume
 # (2026-12-19: the bootstub scans the ver.1 root
 # and stays resident at 0100h as the bootstrap
 # reader, spec 3.7.2/3.7.6): /BIN commands, /LIB
@@ -2817,7 +2824,6 @@ build/ddovl.ovl /DDOVL 0
 src/shbody.scm /.SHBODY 0
 src/filer.scm /FILER.SCM 0
 build/ddmap.bin /BIN/DDMAP 0x4000
-build/ddhello.tosr /BIN/DDHELLO 0xbc00
 build/ovlmgr.bin /BIN/OVLMGR 0x4000
 build/useloop.bin /BIN/USELOOP 0x4000
 build/dd.bin /BIN/DD 0x4000
@@ -2828,10 +2834,11 @@ build/width.bin /BIN/WIDTH 0x4000
 build/date.bin /BIN/DATE 0x4000
 build/time.bin /BIN/TIME 0x4000
 build/cal.bin /BIN/CAL 0x4000
-build/help.bin /BIN/HELP 0x4000
+build/resctl.bin /BIN/RESCTL 0x4000
 build/tscm.bin /BIN/TSCM 0x4000
 build/tscmsh.bin /BIN/TSCMSH 0x4000
 build/sced.bin /BIN/SCED 0x4000
+build/tvi.bin /BIN/TVI 0x4000
 build/dir.bin /BIN/DIR 0x4000
 build/copy.bin /BIN/COPY 0x4000
 build/ren.bin /BIN/REN 0x4000
@@ -2861,8 +2868,6 @@ build/cfddovl.bin /LIB/.CFDDOVL 0xc600
 build/tscmovl.bin /LIB/.TSCMOVL 0
 build/scmcore.bin /LIB/.SCMCORE 0x9000
 src/INITRC.ROOT /ETC/INITRC 0
-src/INDEX.MD /DOC/INDEX.MD 0
-src/GUIDE.MD /DOC/GUIDE.MD 0
 src/HELLO.TSH /SAMPLE/HELLO.TSH 0
 EOF
 # TRUE / FALSE and the PAGE.TXT / HELLO.TSH samples

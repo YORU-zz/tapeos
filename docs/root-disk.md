@@ -31,17 +31,21 @@ SHELL=TISH
 | 分類 | ファイル |
 |---|---|
 | 起動系 | .TOSBODY、.SHELL、.INIT＋INITRC、.EPOOL、.HISTMOD（履歴）、.GTLEDIT（行編集）、.DBGOVL、.SYSOVL（PCG／表示切替）、.FSMVEN／.FS2MOD／.FS2UTL（FS1 ver.1 消費者基盤） |
-| dd-mmap 環境 | DDMAP＋DDHELLO、PATHRUN、OVLMGR＋DDOVL、.CFIO＋.CFDDOVL、USELOOP、DD |
-| シェル・常駐 | TISH、RMM、BLINK、WIDTH、DATE、TIME、CAL、HELP |
+| dd-mmap 環境 | DDMAP、PATHRUN、OVLMGR＋DDOVL、.CFIO＋.CFDDOVL、USELOOP、DD、RESCTL（リソース管理、2026-12-20 追加） |
+| シェル・常駐 | TISH、RMM、BLINK、WIDTH、DATE、TIME、CAL |
 | Scheme | TSCM、TSCMSH＋.SHBODY＋.TSCMOVL、.SCMCORE、FILER.SCM |
-| エディタ | SCED |
+| エディタ | SCED、TVI（vi 風、2026-12-20 追加）。行編集は起動系の .GTLEDIT（ルートのドット名モジュール） |
 | ファイル操作系 | DIR、COPY、REN、DEL、FDIR、FCOPY、FNEW、FSUTIL、REBUILD、TOUCH、NEWFILE |
 | フィルター系 | CAT、GREP、WC、HEAD、TAIL、SORT、SED、AWK、MORE、LESS、ECHO、TRUE、FALSE |
-| サンプル・文書 | HELLO.TSH（シェバング例）、INDEX.MD、GUIDE.MD |
+| サンプル・文書 | HELLO.TSH（シェバング例） |
 
-2D ディスク（320KB）1枚に収まり、空きは63ブロック
-（16,128バイト、実測）で、スクリプトや作業ファイルの
-ための余地も残ります。
+2D ディスク（320KB）1枚に収まります。2026-12-20 に
+TVI／RESCTL を追加した際、容量再配分で MDV 用サンプル
+INDEX.MD／GUIDE.MD（本盤に MDV は無い）、デモ DDHELLO、
+標準シェル全文 HELP を外しました（サンプル・デモは
+src/ と ddmap／shell 盤、HELP は ep56／uni3 盤に残ります）。
+空きは5ブロック（1,280バイト、実測）で、作業ファイルは
+RAMDISK／作業盤側に置く運用が前提です。
 
 ## 配置について（標準配置との関係）
 
