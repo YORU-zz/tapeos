@@ -44,6 +44,9 @@ jobs:
       - name: ROM ledger check (binary allowlist)
         run: python3 tools/check-rom-ledger
 
+      - name: Disk overview / reverse index freshness
+        run: python3 tools/mkdiskdocs --check
+
       - name: Smoke check (artifact sizes and headers)
         run: python3 tools/smoke-check
 

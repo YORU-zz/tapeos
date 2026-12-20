@@ -440,6 +440,20 @@ MODE は clean / garbage / flip / drop。
 tools/ppm2png in.ppm out.png
 ```
 
+### mkdiskdocs
+
+同梱 `images/*.d88` 全盤を `tools/tostools` で走査し、
+[盤毎概要](disk-overview.md) と
+[逆引き目次](disk-reverse-index.md) を生成します。
+盤の用途文だけが生成器内の台帳で、新しい盤に用途文が
+無いとエラーになります。`--check` は文書が実イメージと
+食い違う場合に失敗する陳腐化検査で、CI で実行します。
+
+```
+python3 tools/mkdiskdocs
+python3 tools/mkdiskdocs --check
+```
+
 ### check-rom-ledger
 
 リポジトリ内の全バイナリが `tools/rom-ledger.tsv` に

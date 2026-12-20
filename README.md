@@ -228,7 +228,10 @@ newasm.bin、sced.bin、mced.bin など）とディスク／テープイメー�
 です。
 
 ビルド済みイメージは `images/` にも同梱してあるので、ビルド
-なしでもそのまま試せます。
+なしでもそのまま試せます。同梱 `.d88` 全34枚の用途と収録物は
+[盤毎概要](docs/disk-overview.md)、コマンドやシステム要素から
+収録盤を引く場合は [逆引き目次](docs/disk-reverse-index.md) を
+参照してください（どちらも実イメージ走査で生成）。
 
 - `images/shell.d88` ― TapeOS 標準シェルの起動ディスクイメージ（埋め込み Scheme コア .SCMCORE、ファイル入出力モジュール .CFIO、単体版 Tiny Scheme TSCM、拡張シェル TSCMSH＋.SHBODY、TinyAWK（AWK＋サンプル）と SED（＋サンプル）入り。`l (+ 40 2)` のように標準シェルから直接 Scheme が使え、`r tscm` / `g 4000` で単体版も起動できます）
 - `images/mced.d88` ― 標準シェル起動ディスク＋ MCED プログラムファイル入り。起動後に `r mced` / `g 4000` で MCED が使えます

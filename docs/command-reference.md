@@ -903,25 +903,12 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 
 ## 付録B：収録ディスク一覧
 
-| ディスク | 収録物 |
-|---|---|
-| fd.d88 | .TOSBODY、DEL、REBUILD、DIR、DATE、TIME、CAL、FDIR、FCOPY、FNEW、MKTOSD、MKTAPE、FS1T、MT、TAR、REN、NEWFILE、TLINK、TVI、TISH |
-| font.d88 | .TOSBODY、MISAKI8（フォントファイル）、KANJI |
-| ep56.d88 | .TOSBODY、EP56TEST、HELP、KANJI |
-| dev.d88 | .TOSBODY、EDAS |
-| emmdiag.d88 | EMMDIAG（ブートイメージ） |
-| shell.d88 | TOSBODY（標準シェル起動ディスク） |
-| tapeos.cmt | 標準シェル本体（テープ） |
-| tsboot.cmt | Tiny Scheme 単体版（計画中）のブートテープ |
-| calc.d88 | CALC、CALCCFG（＋SAMPLE／SAMPLE.CSV） |
-| disasm.d88 | DISASM |
-| edas.d88 | EDAS |
-| mced.d88 | MCED |
-| mdv.d88 | MDV（MDV へ改名決定済み・未実施） |
-| prt.d88 | PRT |
-| rdbg.d88 | RDBG |
-| smallc.d88 | SmallC（SCC） |
-| tinybasic.d88 | TinyBASIC（TBI） |
+同梱 `.d88` 全盤の用途・形式・収録物は
+[盤毎概要](disk-overview.md)、コマンドやシステム要素から
+収録盤を引く場合は [逆引き目次](disk-reverse-index.md) を
+参照してください。どちらも実イメージ走査で生成するため、
+本書に手書きの一覧は置きません。
+
 
 ## 付録C：検証メモ（既知の食い違い・未確認事項）
 

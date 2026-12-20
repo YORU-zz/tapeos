@@ -1,0 +1,468 @@
+#!/usr/bin/env python3
+# Generate the per-disk overview and the reverse disk index
+# from the bundled images/*.d88 files themselves.
+#
+# The disk contents are read with tools/tostools (the same
+# reader users use), so the generated documents describe the
+# shipped images rather than a hand-maintained copy of the
+# build recipe.  Only the one-paragraph purpose of each disk
+# is curated here; a new image without a purpose entry is an
+# error, which forces the overview to grow with the disk set.
+#
+# usage:
+#   tools/mkdiskdocs           rewrite both documents
+#   tools/mkdiskdocs --check   fail if either document is stale
+
+import glob
+import os
+import re
+import subprocess
+import sys
+from collections import defaultdict
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+DISKS = {
+    "calc.d88": ("表計算 CALC 専用盤",
+                 "CALC／CALCCFG と拡張モジュール、サンプルシートを収めた起動盤です。"),
+    "cc.d88": ("CC（フル K&R C）本体盤",
+               "CPP／CC、CC オーバーレイ、ランタイムと基本ライブラリ、TLINK を収めた作業盤です。生成物は RAMDISK へ書く運用を想定しています。"),
+    "cc2.d88": ("CC 相方盤",
+                "CLIB2.A／MATHLIB2.A／SCHEME.A、M4、SAR／TMAKE、サンプル等、cc.d88 に収まらない CC 周辺を収めた起動盤です。"),
+    "cc3.d88": ("CC 第3盤",
+                "CLIB3.A／CLIB4.A、新規ヘッダ一式、自己検査サンプル、C版ツールを収めた起動盤です。"),
+    "cdev.d88": ("C 開発補助ツール盤",
+                 "LINT／PROF／SDBG とそのサンプルを収めた起動盤です。"),
+    "ddmap.d88": ("dd-mmap 展示・実証盤",
+                  "DDMAP／PATHRUN／OVLMGR、ループデバイス一式と検証プログラムを収めた起動盤です。"),
+    "disasm.d88": ("DISASM 専用盤",
+                   "逆アセンブラ DISASM を収めた最小構成の起動盤です。"),
+    "edas.d88": ("EDAS 専用盤",
+                 "行エディタ＋アセンブラ EDAS と逆アセンブル用 .EDIS を収めた起動盤です。"),
+    "ep56.d88": ("二層リモートデバッガ盤",
+                 "原作第56話の二層リモートデバッガ一式（RSTUB／RHIO／RHFMT／RHDEMO／RHDBG.TB）と TBI、HELP、KANJI、EP56TEST を収めた起動盤です。"),
+    "fd.d88": ("FS1 ver.1 システム・実証盤",
+               "外来形式対応、テープ操作、常駐ドライバ群と実証プログラムを広く収めた ver.1 起動盤です。"),
+    "font.d88": ("漢字フォント盤",
+                 "美咲フォント由来の漢字グリフ MISAKI8 と KANJI を収めた旧形式の盤です。build.sh の出力ではなく、由来は rom-provenance.md を参照してください。"),
+    "man.d88": ("man ページ盤 1/3",
+                "MAN 本体、全トピック索引 MANINDEX と、個別文書から生成した man ページの一部を収めた起動盤です。"),
+    "man2.d88": ("man ページ盤 2/3",
+                 "MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収めた起動盤です。"),
+    "man3.d88": ("man ページ盤 3/3",
+                 "MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収めた起動盤です。"),
+    "mced.d88": ("MCED 専用盤",
+                 "モードレス Emacs 風エディタ MCED を収めた最小構成の起動盤です。"),
+    "mdv.d88": ("MDV／漢字エディタ盤",
+                "MDV／SCED／KSCED、漢字表示・SKK 変換の付随ファイルとサンプル文書を収めた起動盤です。"),
+    "prt.d88": ("PRT 専用盤",
+                "印刷プログラム PRT とサンプルを収めた起動盤です。"),
+    "rdbg.d88": ("RDBG 専用盤",
+                 "単独デバッガ RDBG を収めた最小構成の起動盤です。"),
+    "root.d88": ("ルート盤",
+                 "Minix root disk 的な1枚完結起動盤です。dd-mmap 環境、TISH 初期シェル、TSCM／SCED／TVI／RESCTL、ファイル操作とフィルター系を収めています。詳細は root-disk.md を参照してください。"),
+    "shell.d88": ("標準シェル盤",
+                  "TMSH 標準シェルを中心に、TSCM／TSCMSH、フィルター系、外来形式モジュール等を収めた ver.1 起動盤です。まず試す1枚として使えます。"),
+    "smallc.d88": ("SmallC 盤",
+                   "SCC／SCI とサンプル、Scheme フロントエンド一式を収めた起動盤です。"),
+    "tash.d88": ("TASH 専用盤",
+                 "Tiny ash（POSIX sh サブセット）とオーバーレイ、HELLO.SH サンプルを収めた起動盤です。"),
+    "tclas.d88": ("Tiny 古典言語盤",
+                  "TCOBOL／TFORT／TPASCAL と HELLO サンプルを収めた起動盤です。"),
+    "tiad.d88": ("TIAD／TUPL 盤",
+                 "TIAD（パッド GUI 環境）と TUPL、サンプルアプリを収めた起動盤です。"),
+    "tinybasic.d88": ("TinyBASIC 盤",
+                      "TBC／TBI とサンプル、.SCMCORE／.CFIO を収めた起動盤です。"),
+    "tools.d88": ("ツール盤（データ盤）",
+                  "FS1 ver.1 標準ディレクトリ配置のデータ盤です。単体では起動しません。起動盤で立ち上げてから FD0: へ交換し、PATH 経由で使います。詳細は tools-disk.md を参照してください。"),
+    "tperl.d88": ("Tiny Perl 専用盤",
+                  "TPERL とオーバーレイ一式、サンプルを収めた起動盤です。"),
+    "tpjs.d88": ("Tiny PocketJS 専用盤",
+                 "TPJS と HELLO.JS サンプルを収めた起動盤です。"),
+    "tprolog.d88": ("Tiny Prolog 専用盤",
+                    "TPROLOG と FAMILY.PRO サンプルを収めた起動盤です。"),
+    "tpython.d88": ("Tiny Python 専用盤",
+                    "TPYTHON と HELLO.PY サンプルを収めた起動盤です。"),
+    "uni.d88": ("Tiny UNI# DISK 1/3",
+                "全部入り3枚組の1枚目です。TSCMSH／TSCM／SCED、フィルター系、ファイル・メディア系、MDV、EDAS／NEWASM 等を収めています。詳細は uni-disk.md を参照してください。"),
+    "uni2.d88": ("Tiny UNI# DISK 2/3",
+                 "全部入り3枚組の2枚目です。SCC／SCI、TBC／TBI、YAHBI、CALC、MCED、KSCED、ラッパー群、テープ音声等を収めています。"),
+    "uni3.d88": ("Tiny UNI# DISK 3/3",
+                 "全部入り3枚組の3枚目です。FS1 ver.1 一式、TISH、開発・常駐ドライバ群、ゲーム等を収めています。"),
+    "yahbi.d88": ("YAHBI 単体パッケージ盤",
+                  "起動すると標準シェルを経ずに Hu-BASIC 互換インタープリタ YAHBI のプロンプトへ入る単体パッケージです。"),
+}
+
+# Short descriptions for system elements and other files that
+# have no individual program document.  Commands with a page
+# under docs/programs/ take their description from
+# docs/programs/index.md and docs/command-reference.md.
+ELEMENTS = {
+    ".TOSBODY": "TMSH 核（TapeOS Kernel）の TOSR イメージ",
+    "TOSBODY": "TMSH 核の旧形式イメージ（ドット無し旧名）",
+    ".SHELL": "標準シェル TMSH の CLI 前面",
+    "SHELL": "標準シェル前面の旧形式イメージ（ドット無し旧名）",
+    ".INIT": "外部 init（起動スクリプト INITRC の実行と初期シェル選択）",
+    "INITRC": "起動スクリプト（常駐読み込み・初期シェル指定）",
+    ".EPOOL": "EMM プールドライバ（名前参照サービス含む）",
+    ".HISTMOD": "コマンドライン履歴モジュール",
+    ".GTLEDIT": "行内編集エンジン",
+    "GTLEDIT": "行内編集エンジンの旧形式イメージ（ドット無し旧名）",
+    ".DBGOVL": "デバッグスタブ対話部オーバーレイ",
+    ".SYSOVL": "核サービス用オーバーレイ（PCG ライタ等）",
+    ".FSMVEN": "FSMOD ベニア（外来形式モジュールの遅延ロード基盤）",
+    ".FS2MOD": "FS1 ver.1 主モジュール",
+    ".FS2UTL": "FS1 ver.1 ユーティリティ・オーバーレイ",
+    ".CPMOD": "CP/M 外来形式モジュール",
+    ".FATMOD": "DOS-FAT16 外来形式主モジュール",
+    ".FATUTL": "DOS-FAT16 ユーティリティ・オーバーレイ",
+    ".SOSMOD": "S-OS／Hu-BASIC 外来形式主モジュール",
+    ".SOSUTL": "S-OS／Hu-BASIC ユーティリティ・オーバーレイ",
+    ".MNXMOD": "minix-fs 外来形式主モジュール",
+    ".MNXUTL": "minix-fs 列挙オーバーレイ",
+    ".MNXWRT": "minix-fs 書込みオーバーレイ",
+    ".MNXCMT": "minix-fs 確定オーバーレイ",
+    ".MNXDEL": "minix-fs 削除オーバーレイ",
+    ".MNXMKL": "minix-fs 作成・リンクオーバーレイ",
+    ".MNXFMT": "minix-fs 整形オーバーレイ",
+    ".MNXRB": "minix-fs 改名・再構築オーバーレイ",
+    ".CFIO": "共通ファイル入出力モジュール",
+    ".CFDDOVL": "CFIO の dd: ストリーム・オーバーレイ",
+    ".CFT1OVL": "CFIO のテープ系ストリーム・オーバーレイ",
+    ".CFHDOVL": "CFIO の HD 系ストリーム・オーバーレイ",
+    ".CFLOOVL": "CFIO の LO0: ループデバイス・オーバーレイ",
+    ".CFAUOVL": "CFIO の /DEV/AUX 音声ストリーム・オーバーレイ",
+    ".SCMCORE": "Scheme エンジン ABI（SCMCORE）",
+    ".SCMCORE2": "SCMCORE 数値塔モジュール",
+    ".TSCMOVL": "TSCM オーバーレイ原始手続き群",
+    ".SHBODY": "TSCMSH シェル本体（Scheme スクリプト）",
+    "FILER.SCM": "FILER 本体（Scheme スクリプト、TSCM 上で実行）",
+    "OBASE.SCM": "OBASE 本体（Scheme スクリプト、TSCM 上で実行）",
+    "SCALC.SCM": "SCALC 本体（Scheme スクリプト、TSCM 上で実行）",
+    ".MISAKI8": "美咲フォント由来の漢字グリフ",
+    "MISAKI8": "美咲フォント由来の漢字グリフ（ドット無し旧名）",
+    ".KJDICT": "SKK かな漢字変換辞書",
+    ".KJOVL": "KSCED 漢字表示・SKK 変換オーバーレイ",
+    ".MDVOVL": "MDV 漢字描画オーバーレイ",
+    ".EDIS": "EDAS 内蔵逆アセンブラ・モジュール",
+    "PATHRUN": "PATH／LIBPATH 検索ローダー",
+    "DDOVL": "dd-mmap 用オーバーレイ",
+    "MANINDEX": "man 全トピック索引",
+    "MDV.CFG": "MDV チェーン先エディタ設定",
+    "LINK.LST": "TLINK 用リンクリスト（サンプル）",
+    "CCRT.OBJ": "CC ランタイム・オブジェクト",
+    "CLIB.A": "CC 基本ライブラリ・アーカイブ",
+    "CLIB2.A": "CC ライブラリ第2アーカイブ（stdlib／malloc 等）",
+    "CLIB3.A": "CC ライブラリ第3アーカイブ（stdio 第2半分等）",
+    "CLIB4.A": "CC ライブラリ第4アーカイブ（scanf／低レベル I/O 等）",
+    "MATHLIB.A": "CC 浮動小数点ライブラリ",
+    "MATHLIB2.A": "CC 数学関数ライブラリ",
+    "SCHEME.A": "CC から SCMCORE を呼ぶライブラリ",
+    "GWDRV": "GRAM 窓ドライバ（プール席モジュール）",
+    "GRAMSV": "GRAM リソース管理層（プール席モジュール）",
+    "VSDATA": "VSHOOT ツール用サンプルデータ",
+    "SAMPLEPAD": "TUPL サンプルパッド",
+    ".EXCLAY": "CALC 列幅・書式レイアウト・モジュール",
+    ".EXCSFX": "CALC 副作用系特殊形式モジュール",
+    "ARGTEST": "引数規約の実証プログラム",
+    "BLINK": "カーソル点滅の常駐モジュール（RMM 上）",
+    "KEYMON": "キー監視サンプル常駐モジュール（RMM 上）",
+    "CFIOTST": "CFIO の検証プログラム",
+    "CPMGST": "CPMWRAP 検証用 CP/M ゲスト",
+    "CPMTST": "CP/M 外来形式の破壊的 FD 検証プログラム（スクラッチ像専用）",
+    "DDHELLO": "dd-mmap 実行サンプル（TOSR）",
+    "DDTST": "dd-mmap の検証プログラム",
+    "FATTST": "DOS-FAT16 外来形式の破壊的 FD 検証プログラム（スクラッチ像専用）",
+    "FIB": "フィボナッチ数列サンプル（YAHBI）",
+    "GUESS": "数当てゲーム・サンプル（YAHBI）",
+    "FS2TST": "FS1 ver.1 の検証プログラム（破壊的スイート含む）",
+    "LOTST": "ループデバイス LO0: の検証プログラム",
+    "MNXTST": "minix-fs 外来形式の破壊的 FD 検証プログラム（スクラッチ像専用）",
+    "PROCSAMP": "PROCMGR 用サンプル・プロセスイメージ",
+    "RHDEMO": "二層リモートデバッガの自己書き換え検証デモ",
+    "RHFMT": "二層リモートデバッガの16進ダンプ整形ヘルパ",
+    "RHIO": "二層リモートデバッガの機械語 I/O ヘルパ",
+    "RRELDEMO": "RREL 形式の実証プログラム",
+    "RSTUB": "二層リモートデバッガのターゲット側最小スタブ",
+    "SCC": "SmallC コンパイラ",
+    "SCI": "SmallC インタープリタ",
+    "SOSGST": "SOSWRAP 検証用 S-OS ゲスト",
+    "SOSMTST": "S-OS 外来形式の破壊的 FD 検証プログラム（スクラッチ像専用）",
+    "SOSTST": "SOSFIL 検証対象サンプル",
+    "TASH": "Tiny ash（POSIX sh サブセット）",
+    "TBC": "TinyBASIC コンパイラ",
+    "TBI": "TinyBASIC インタープリタ",
+    "TSHELL": "TISH（小さいシェル）の旧ファイル名",
+    "FATOVL": "FAT 系オーバーレイ",
+    "HELLO.TSH": "TISH サンプルスクリプト",
+    "MACRO.M4": "M4 サンプルマクロ",
+    "SAMPLE": "CALC サンプルシート",
+    "TIADAPP": "TIAD サンプルアプリ",
+}
+
+SAMPLE_EXT = {
+    ".C", ".TB", ".BAS", ".SCM", ".SH", ".WIC", ".PL", ".PM", ".PY",
+    ".JS", ".COB", ".FOR", ".PAS", ".PRO", ".CSV", ".TXT", ".MD",
+    ".BMP", ".MAP", ".SMP", ".LST", ".CFG",
+}
+
+ENTRY_RE = re.compile(r"^(.+?)\s+(\d+) bytes\s+load 0x([0-9a-fA-F]+)\s+record \d+$")
+
+
+def tostools(args):
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+    return subprocess.check_output(
+        [sys.executable, os.path.join(ROOT, "tools", "tostools")] + args,
+        text=True, cwd=ROOT, env=env)
+
+
+def scan_disk(path):
+    info = tostools(["info", path])
+    form = "FS1 ver.1" if "ver.1 form" in info else "FS1 ver.0"
+    m = re.search(r"free: (\d+) records", info)
+    free = int(m.group(1)) if m else 0
+    files = []
+
+    def walk(dirpath):
+        args = ["dir", path] + ([dirpath] if dirpath else [])
+        for line in tostools(args).splitlines():
+            m = ENTRY_RE.match(line.strip())
+            if not m:
+                continue
+            name, size, load = m.group(1).strip(), int(m.group(2)), int(m.group(3), 16)
+            if name.endswith("/"):
+                walk((dirpath + "/" + name[:-1]) if dirpath else name[:-1])
+            else:
+                full = (dirpath + "/" + name) if dirpath else name
+                files.append({"path": full, "name": name,
+                              "size": size, "load": load})
+
+    walk("")
+    files.sort(key=lambda f: f["path"])
+    return {"form": form, "free": free, "files": files}
+
+
+def descriptions():
+    desc = dict(ELEMENTS)
+    # docs/programs/index.md rows: page link, then NAME and text.
+    idx = os.path.join(ROOT, "docs", "programs", "index.md")
+    for line in open(idx, encoding="utf-8"):
+        m = re.match(r"\| \[[^\]]+\]\(([^)]+)\) \| ([^|]+) \|", line)
+        if not m:
+            continue
+        page, text = m.group(1), m.group(2).strip()
+        head, _, rest = text.partition("：")
+        for name in re.split(r"[／・、 ]+", head):
+            name = name.strip()
+            if name and name not in desc:
+                desc[name] = (rest or text) + f"（[個別文書](programs/{page})）"
+    # command-reference rows: name, description, disks, page.
+    ref = os.path.join(ROOT, "docs", "command-reference.md")
+    for line in open(ref, encoding="utf-8"):
+        m = re.match(r"\| ([A-Z][A-Z0-9./_-]*) \| ([^|]+) \|", line)
+        if m and m.group(1) not in desc:
+            desc[m.group(1)] = m.group(2).strip()
+    return desc
+
+
+def category(f):
+    path, name, load = f["path"], f["name"], f["load"]
+    ext = os.path.splitext(name)[1].upper()
+    if path.startswith("MAN/") or name == "MANINDEX":
+        return "man ページ・索引"
+    if path.startswith("LIB/") or ext in (".OVL", ".A", ".H", ".OBJ"):
+        return "ライブラリ・オーバーレイ"
+    if name.startswith(".") or name in (
+            "TOSBODY", "SHELL", "GTLEDIT", "MISAKI8", "PATHRUN",
+            "DDOVL", "INITRC", "MDV.CFG"):
+        return "起動・システム要素"
+    if path.startswith(("SAMPLE/", "DOC/", "ETC/")) or ext in SAMPLE_EXT:
+        return "サンプル・文書・設定"
+    if load:
+        return "コマンド・プログラム"
+    return "データ"
+
+
+def describe(name, desc):
+    if name in desc:
+        return desc[name]
+    if name.startswith(".") and name[1:] in desc:
+        return desc[name[1:]]
+    base = os.path.splitext(name)[0]
+    if base in desc and os.path.splitext(name)[1].upper() in SAMPLE_EXT:
+        return desc[base] + " のサンプル／付随ファイル"
+    ext = os.path.splitext(name)[1].upper()
+    if re.match(r"\.CC[0-9A-D]\.OVL", name):
+        return "CC オーバーレイ"
+    if re.match(r"\.TP[0-9A-L]\.OVL", name):
+        return "TPERL オーバーレイ"
+    if re.match(r"\.TA[0-9]\.OVL", name):
+        return "TASH オーバーレイ"
+    if re.match(r"\.TQ[0-9]\.OVL", name):
+        return "TPROLOG オーバーレイ"
+    if name.startswith(".SCIOVL"):
+        return "SCI 対話モード／Scheme フロントエンド用オーバーレイ"
+    if name.startswith(".TBIOVL"):
+        return "TBI 対話基盤／Scheme フロントエンド用オーバーレイ"
+    if ext == ".OVL":
+        return "言語処理系のオーバーレイ"
+    if ext == ".H":
+        return "C ヘッダファイル"
+    if ext == ".A":
+        return "オブジェクト・アーカイブ（ライブラリ）"
+    if ext == ".1":
+        return "man ページ"
+    if ext in SAMPLE_EXT:
+        return "サンプル／付随ファイル"
+    if name.startswith("."):
+        return "システム用モジュール（ドット名）"
+    return "収録ファイル"
+
+
+def anchor(disk):
+    return disk.replace(".", "-")
+
+
+def build():
+    paths = sorted(glob.glob(os.path.join(ROOT, "images", "*.d88")))
+    disks = {}
+    for p in paths:
+        name = os.path.basename(p)
+        if name not in DISKS:
+            raise SystemExit(f"mkdiskdocs: no purpose entry for {name}")
+        disks[name] = scan_disk(os.path.relpath(p, ROOT))
+    desc = descriptions()
+
+    out = []
+    out.append("# 盤毎概要（全 .d88 イメージ）\n")
+    out.append("同梱の `images/*.d88` 全盤について、用途・形式・収録物を"
+               "一覧化したものです。収録物は実イメージを `tools/tostools` で"
+               "走査して生成しているため、盤の中身と食い違いません"
+               "（生成は `tools/mkdiskdocs`、陳腐化検査は `--check`）。"
+               "コマンドやシステム要素から盤を引く場合は"
+               "[逆引き目次](disk-reverse-index.md)、手組み盤に必要な"
+               "ファイルの組み合わせは"
+               "[コマンド別 .d88 収録ガイド](disk-inclusion-guide.md) を"
+               "参照してください。\n")
+    out.append("空きは 256 バイト・レコード単位です。ロードアドレス `0x0000` は"
+               "直接実行せず、プログラムがファイルとして読む"
+               "データ／モジュールであることを示します。\n")
+    out.append("## 全盤一覧\n")
+    out.append("| 盤 | 用途 | 形式 | 起動 | ファイル数 | 空き |")
+    out.append("|---|---|---|---|---:|---:|")
+    for name in sorted(disks):
+        d = disks[name]
+        names = {f["name"] for f in d["files"]}
+        boot = "可" if names & {".TOSBODY", "TOSBODY"} else "不可（データ盤）"
+        if name == "yahbi.d88":
+            boot = "可（YAHBI 直行）"
+        out.append(f"| [{name}](#{anchor(name)}) | {DISKS[name][0]} | "
+                   f"{d['form']} | {boot} | {len(d['files'])} | "
+                   f"{d['free']} レコード |")
+    out.append("")
+    for name in sorted(disks):
+        d = disks[name]
+        out.append(f"## {name}\n")
+        out.append(DISKS[name][1] + "\n")
+        out.append(f"- 形式：{d['form']}／ファイル数：{len(d['files'])}／"
+                   f"空き：{d['free']} レコード（{d['free'] * 256} バイト）")
+        bycat = defaultdict(list)
+        for f in d["files"]:
+            bycat[category(f)].append(f)
+        order = ["起動・システム要素", "コマンド・プログラム",
+                 "ライブラリ・オーバーレイ", "man ページ・索引",
+                 "サンプル・文書・設定", "データ"]
+        for cat in order:
+            if cat not in bycat:
+                continue
+            out.append(f"\n### {cat}\n")
+            out.append("| パス | サイズ | ロード | 説明 |")
+            out.append("|---|---:|---|---|")
+            for f in bycat[cat]:
+                out.append(f"| `{f['path']}` | {f['size']} | "
+                           f"0x{f['load']:04X} | {describe(f['name'], desc)} |")
+        out.append("")
+    overview = "\n".join(out).rstrip() + "\n"
+
+    # Reverse index: element name -> occurrences.
+    occ = defaultdict(list)
+    for name in sorted(disks):
+        for f in disks[name]["files"]:
+            occ[f["name"]].append((name, f))
+    out = []
+    out.append("# コマンド・システム要素 逆引き目次（収録盤）\n")
+    out.append("コマンドやシステム要素の名前から、それがどの盤のどのパスに"
+               "入っているかを引くための目次です。実イメージ "
+               "`images/*.d88` の走査で生成しています"
+               "（`tools/mkdiskdocs`）。盤ごとの全体像は"
+               "[盤毎概要](disk-overview.md) を参照してください。\n")
+    sections = [
+        ("コマンド・プログラム",
+         lambda n, fs: any(category(f) == "コマンド・プログラム"
+                           for _, f in fs)),
+        ("起動・システム要素／ライブラリ・オーバーレイ",
+         lambda n, fs: any(category(f) in ("起動・システム要素",
+                                           "ライブラリ・オーバーレイ")
+                           for _, f in fs)),
+        ("サンプル・文書・設定・データ・man ページ",
+         lambda n, fs: all(category(f) in ("サンプル・文書・設定",
+                                           "データ", "man ページ・索引")
+                           for _, f in fs)),
+    ]
+    seen = set()
+    for title, pred in sections:
+        rows = [(n, fs) for n, fs in sorted(occ.items())
+                if n not in seen and pred(n, fs)]
+        seen.update(n for n, _ in rows)
+        out.append(f"## {title}（{len(rows)} 件）\n")
+        out.append("| 要素 | 説明 | 収録盤：パス |")
+        out.append("|---|---|---|")
+        for n, fs in rows:
+            places = "、".join(
+                f"[{d}](disk-overview.md#{anchor(d)}):`{f['path']}`"
+                for d, f in fs)
+            out.append(f"| `{n}` | {describe(n, desc)} | {places} |")
+        out.append("")
+    rest = [(n, fs) for n, fs in sorted(occ.items()) if n not in seen]
+    if rest:
+        out.append(f"## その他（{len(rest)} 件）\n")
+        out.append("| 要素 | 説明 | 収録盤：パス |")
+        out.append("|---|---|---|")
+        for n, fs in rest:
+            places = "、".join(
+                f"[{d}](disk-overview.md#{anchor(d)}):`{f['path']}`"
+                for d, f in fs)
+            out.append(f"| `{n}` | {describe(n, desc)} | {places} |")
+        out.append("")
+    reverse = "\n".join(out).rstrip() + "\n"
+    return overview, reverse, disks, occ
+
+
+def main():
+    check = "--check" in sys.argv[1:]
+    overview, reverse, disks, occ = build()
+    targets = {
+        os.path.join(ROOT, "docs", "disk-overview.md"): overview,
+        os.path.join(ROOT, "docs", "disk-reverse-index.md"): reverse,
+    }
+    stale = []
+    for path, text in targets.items():
+        old = open(path, encoding="utf-8").read() if os.path.exists(path) else None
+        if old != text:
+            stale.append(os.path.relpath(path, ROOT))
+            if not check:
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(text)
+    total_files = sum(len(d["files"]) for d in disks.values())
+    print(f"mkdiskdocs: {len(disks)} disks, {total_files} files, "
+          f"{len(occ)} distinct elements")
+    if check and stale:
+        print("mkdiskdocs: stale: " + ", ".join(stale), file=sys.stderr)
+        return 1
+    if stale and not check:
+        print("mkdiskdocs: wrote " + ", ".join(stale))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
