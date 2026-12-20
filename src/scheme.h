@@ -37,6 +37,15 @@
  * older resident core they return -1 and scmerr()
  * returns 251 (scmeval/scmcall still work).
  *
+ * scmbind(name, addr, sig) registers a host
+ * machine-code service (gate v4, SmallC form);
+ * addr 0 unregisters.  sig: argc bits 0-2, string
+ * mask bits 4-7, rettype bits 8-9.  Returns slot
+ * 0..5, 0 for unregister, -1 on error.  Service
+ * ABI: DE=argv, C=argc, HL return, carry+A error
+ * (docs/abi.md).  A plain C function does not
+ * match; write the service in assembly.
+ *
  * scmerr() is the gate error byte of the last call:
  * 0 OK, 1..10 Scheme E_* codes, 251 core not loaded,
  * 252 argument outside the fixnum range, 253 result
@@ -48,6 +57,7 @@
 int scmeval(char *text);
 int scmcall(char *name, int argc, ...);
 int scmerr(void);
+int scmbind(char *name, int addr, int sig);
 int scmeval_sexpr(char *text, char *buf, int cap);
 int scmcall_argv(char *name, int argc, char **argv,
                  char *buf, int cap);

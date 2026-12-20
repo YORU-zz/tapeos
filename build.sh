@@ -2052,7 +2052,6 @@ build/copy.bin /BIN/COPY 0x4000
 build/dir.bin /BIN/DIR 0x4000
 build/echo.bin /BIN/ECHO 0x4000
 build/true.bin /BIN/TRUE 0x4000
-build/false.bin /BIN/FALSE 0x4000
 build/capsum.bin /BIN/CAPSUM 0x4000
 build/capdet.bin /BIN/CAPDET 0x4000
 build/cc/M4 /BIN/M4 0x4000
@@ -2084,6 +2083,8 @@ EOF
 # like cc2.d88; copy an archive to the work disk or
 # RAMDISK, or link here.  Link order is CLIB4.A,
 # CLIB3.A, CLIB2.A, then CLIB.A (docs/lang-cc.md).
+# FALSE came off cc2.d88 2026-12-20 (SCHEME.A grew
+# with scmbind; FALSE remains on uni3.d88 / fd.d88).
 # FALSE came off cc3.d88 2026-12-19 (EPOOL grew to
 # 16 records with NMADR RESOLVE/RELEASE and the disk
 # overflowed by one block; FALSE remains on

@@ -119,6 +119,29 @@ int scmcall(char *name, int argc, ...)
     return intcall(10, (int)name, (int)scm_rev, argc);
 }
 
+/* Register/unregister a host service (gate v4).
+   Descriptor {addr, sig} must outlive the call only;
+   gate_bind copies both fields. */
+static int scm_desc[2];
+
+int scmbind(char *name, int addr, int sig)
+{
+    int r;
+    scm_err = 0;
+    if (ensure() < 4) {
+        scm_err = 251;
+        return -1;
+    }
+    if (addr == 0) {
+        __cc_scm_gate(56, (int)name, 0, 0);
+        return __cc_peek(SCM + 3) != 0 ? -1 : 0;
+    }
+    scm_desc[0] = addr;
+    scm_desc[1] = sig;
+    r = __cc_scm_gate(53, (int)name, (int)scm_desc, 0);
+    return __cc_peek(SCM + 3) != 0 ? -1 : r;
+}
+
 /* Copy the gate result descriptor into buf. */
 static int copy_result(char *buf, int cap)
 {

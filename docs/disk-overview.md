@@ -10,7 +10,7 @@
 |---|---|---|---|---:|---:|
 | [calc.d88](#calc-d88) | 表計算 CALC 専用盤 | FS1 ver.0 | 可 | 13 | 1023 レコード |
 | [cc.d88](#cc-d88) | CC（フル K&R C）本体盤 | FS1 ver.1 | 可 | 28 | 12 レコード |
-| [cc2.d88](#cc2-d88) | CC 相方盤 | FS1 ver.1 | 可 | 39 | 5 レコード |
+| [cc2.d88](#cc2-d88) | CC 相方盤 | FS1 ver.1 | 可 | 38 | 0 レコード |
 | [cc3.d88](#cc3-d88) | CC 第3盤 | FS1 ver.1 | 可 | 43 | 0 レコード |
 | [cdev.d88](#cdev-d88) | C 開発補助ツール盤 | FS1 ver.0 | 可 | 22 | 771 レコード |
 | [ddmap.d88](#ddmap-d88) | dd-mmap 展示・実証盤 | FS1 ver.0 | 可 | 30 | 796 レコード |
@@ -33,7 +33,7 @@
 | [tclas.d88](#tclas-d88) | Tiny 古典言語盤 | FS1 ver.0 | 可 | 20 | 554 レコード |
 | [tiad.d88](#tiad-d88) | TIAD／TUPL 盤 | FS1 ver.0 | 可 | 18 | 808 レコード |
 | [tinybasic.d88](#tinybasic-d88) | TinyBASIC 盤 | FS1 ver.0 | 可 | 23 | 848 レコード |
-| [tools.d88](#tools-d88) | ツール盤（データ盤） | FS1 ver.1 | 不可（データ盤） | 58 | 3 レコード |
+| [tools.d88](#tools-d88) | ツール盤（データ盤） | FS1 ver.1 | 不可（データ盤） | 58 | 1 レコード |
 | [tperl.d88](#tperl-d88) | Tiny Perl 専用盤 | FS1 ver.0 | 可 | 34 | 632 レコード |
 | [tpjs.d88](#tpjs-d88) | Tiny PocketJS 専用盤 | FS1 ver.0 | 可 | 16 | 895 レコード |
 | [tprolog.d88](#tprolog-d88) | Tiny Prolog 専用盤 | FS1 ver.0 | 可 | 24 | 762 レコード |
@@ -145,7 +145,7 @@ CPP／CC、CC オーバーレイ、ランタイムと基本ライブラリ、TLI
 
 CLIB2.A／MATHLIB2.A／SCHEME.A、M4、SAR／TMAKE、サンプル等、cc.d88 に収まらない CC 周辺を収めた起動盤です。
 
-- 形式：FS1 ver.1／ファイル数：39／空き：5 レコード（1280 バイト）
+- 形式：FS1 ver.1／ファイル数：38／空き：0 レコード（0 バイト）
 
 ### 起動・システム要素
 
@@ -172,7 +172,6 @@ CLIB2.A／MATHLIB2.A／SCHEME.A、M4、SAR／TMAKE、サンプル等、cc.d88 �
 | `BIN/COPY` | 8519 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
 | `BIN/DIR` | 3405 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `BIN/ECHO` | 252 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
-| `BIN/FALSE` | 143 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `BIN/HOOKSV` | 3208 | 0x4000 | フック管理者（KEYIN／CONOUT チェーン＋GETLIN 単一所有）と実証（[個別文書](programs/hooksv.md)） |
 | `BIN/M4` | 20457 | 0x4000 | マクロプロセッサ（NEWASM 前段）（[個別文書](programs/m4.md)） |
 | `BIN/MON` | 7016 | 0x4000 | 単独機械語モニタ（標準シェル E／M の分離先、逆アセンブル付き）（[個別文書](programs/mon.md)） |
@@ -188,8 +187,8 @@ CLIB2.A／MATHLIB2.A／SCHEME.A、M4、SAR／TMAKE、サンプル等、cc.d88 �
 | `LIB/CLIB2.A` | 37735 | 0x0000 | CC ライブラリ第2アーカイブ（stdlib／malloc 等） |
 | `LIB/MATH.H` | 2062 | 0x0000 | C ヘッダファイル |
 | `LIB/MATHLIB2.A` | 63754 | 0x0000 | CC 数学関数ライブラリ |
-| `LIB/SCHEME.A` | 43278 | 0x0000 | CC から SCMCORE を呼ぶライブラリ |
-| `LIB/SCHEME.H` | 2180 | 0x0000 | C ヘッダファイル |
+| `LIB/SCHEME.A` | 44336 | 0x0000 | CC から SCMCORE を呼ぶライブラリ |
+| `LIB/SCHEME.H` | 2608 | 0x0000 | C ヘッダファイル |
 | `LIB/SCMLIB.H` | 3384 | 0x0000 | C ヘッダファイル |
 | `LIB/STDIO.H` | 6141 | 0x0000 | C ヘッダファイル |
 
@@ -1366,7 +1365,7 @@ TBC／TBI とサンプル、.SCMCORE／.CFIO を収めた起動盤です。
 
 FS1 ver.1 標準ディレクトリ配置のデータ盤です。単体では起動しません。起動盤で立ち上げてから FD0: へ交換し、PATH 経由で使います。詳細は tools-disk.md を参照してください。
 
-- 形式：FS1 ver.1／ファイル数：58／空き：3 レコード（768 バイト）
+- 形式：FS1 ver.1／ファイル数：58／空き：1 レコード（256 バイト）
 
 ### 起動・システム要素
 
@@ -1425,7 +1424,7 @@ FS1 ver.1 標準ディレクトリ配置のデータ盤です。単体では起�
 | `LIB/ERRNO.H` | 790 | 0x0000 | C ヘッダファイル |
 | `LIB/FCNTL.H` | 891 | 0x0000 | C ヘッダファイル |
 | `LIB/MATH.H` | 2062 | 0x0000 | C ヘッダファイル |
-| `LIB/SCHEME.H` | 2180 | 0x0000 | C ヘッダファイル |
+| `LIB/SCHEME.H` | 2608 | 0x0000 | C ヘッダファイル |
 | `LIB/SCMLIB.H` | 3384 | 0x0000 | C ヘッダファイル |
 | `LIB/STDIO.H` | 6141 | 0x0000 | C ヘッダファイル |
 | `LIB/STDLIB.H` | 4812 | 0x0000 | C ヘッダファイル |
