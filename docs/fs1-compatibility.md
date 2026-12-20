@@ -16,8 +16,8 @@
 | A 両対応・階層 | 35 | ver.1 階層パス/16文字と ver.0 ルートの両方 |
 | B 両対応・ルート互換 | 32 | 両形式で動くがルート10文字まで |
 | C ver.1のみ | 2 | ver.0 に対応物なし。非v1 は明示拒否 |
-| D ver.0のみ・安全 | 11 | ver.1 では拒否/空/意図的整形。無言破壊なし |
-| M 混在 | 5 | 副機能ごとに A/B/D が割れる |
+| D ver.0のみ・安全 | 10 | ver.1 では拒否/空/意図的整形。無言破壊なし |
+| M 混在 | 6 | 副機能ごとに A/B/D が割れる |
 | E FS操作なし | 51 | 表示・ドライバ・診断・テープ・メモリのみ |
 | 合計 | 136 | docs/programs の文書単位（1文書に複数コマンドを含む場合がある） |
 
@@ -111,13 +111,12 @@ ver.0 に対応物なし。非v1 は明示拒否。
 | [fs1t](programs/fs1t.md) | v1 ボリュームのテープ保管 |
 | [fsutil](programs/fsutil.md) | mkdir/rmdir/link。cd/pwd は v0 でも可 |
 
-## D ver.0のみ・安全（11）
+## D ver.0のみ・安全（10）
 
 ver.1 では拒否/空/意図的整形。無言破壊なし。
 
 | 文書 | 備考 |
 |---|---|
-| [cpmwrap](programs/cpmwrap.md) | 8.3→10文字変換。ゲスト互換 |
 | [fdir](programs/fdir.md) | 外来一覧。TOSD v1 は判定して案内 |
 | [fnew](programs/fnew.md) | 外来整形。TOSD v1 は拒否 |
 | [jcon](programs/jcon.md) | フォント/辞書ファイル読込未結線 |
@@ -129,12 +128,13 @@ ver.1 では拒否/空/意図的整形。無言破壊なし。
 | [soswrap](programs/soswrap.md) | 13+3→10文字変換。ゲスト互換 |
 | [yahbi](programs/yahbi.md) | LOAD/SAVE/FILES は v0。SAVE は v1 拒否、LOAD は空 |
 
-## M 混在（5）
+## M 混在（6）
 
 副機能ごとに A/B/D が割れる。
 
 | 文書 | 備考 |
 |---|---|
+| [cpmwrap](programs/cpmwrap.md) | 8.3→10文字。ver.1 ルート改名/削除は FS2 経由、検索は空 |
 | [ddmap](programs/ddmap.md) | セグメント台帳は形式中立、ファイル操作はルート互換 |
 | [diagnostics](programs/diagnostics.md) | FS2TST 等は v1、他は形式中立 |
 | [tmake](programs/tmake.md) | 対象は記述子対応、Makefile/レシピはルート |

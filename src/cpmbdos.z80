@@ -132,6 +132,10 @@ st_prevw:       db      40              ; host width at init
 ; ---------------------------------------------------------------
 cpm_init:
         ld      sp, 0cff0h
+        ld      hl, 00008h              ; save RST 08H vector
+        ld      de, st_rst08            ; before page zero is
+        ld      bc, 3                   ; laid (fs2_call)
+        ldir
         call    width_force40           ; guest screen is 40
         call    svc_register
         call    C_CLRSCR
@@ -271,8 +275,63 @@ msg_ioerr:
 msg_noreturn:
         db      "CPMWRAP: TOSBODY unreadable, cannot return", 0
 
+; fs2_call: a = FS2 service number (53h-5Eh), PB at
+; 0E9C0h.  Enters the resident RST 08H handler through
+; the saved vector (page zero belongs to the guest in
+; session, and the nucleus may be relocated).
+fs2_call:
+        ld      (disp_num), a
+        ld      hl, (st_rst08 + 1)
+        ld      a, (st_reloc)
+        or      a
+        jr      z, f2c_go
+        ld      de, NUC_DELTA
+        add     hl, de
+f2c_go:
+        ld      de, disp_num
+        push    de
+        jp      (hl)
+
+; v1_find_root: NAMEBUF name on (fs_drv), fs_begin done
+; and ver.1 claimed -> hl = synthetic entry (+10 start,
+; +12 size), carry = absent / directory / too big.
+v1_find_root:
+        ld      a, (fs_drv)
+        ld      (cur_drv), a            ; v1_pb_name drive
+        call    v1_pb_name
+        ld      a, 053h                 ; FS2_FIND
+        call    fs2_call
+        ret     c
+        jr      v1_ent_fill
+v1_ent_fill:
+        ld      a, (0e9c0h + 42)        ; attr bit0 = dir
+        and     1
+        jr      nz, v1_bad
+        ld      hl, (0e9c0h + 24)       ; start/size high
+        ld      a, h
+        or      l
+        jr      nz, v1_bad
+        ld      hl, (0e9c0h + 28)
+        ld      a, h
+        or      l
+        jr      nz, v1_bad
+        ld      hl, (0e9c0h + 22)
+        ld      (v1_ent + 10), hl
+        ld      hl, (0e9c0h + 26)
+        ld      (v1_ent + 12), hl
+        ld      hl, v1_ent
+        or      a
+        ret
+v1_bad:
+        scf
+        ret
+v1_ent:         ds      16
+v1_pathbuf:     ds      24
+
 ; guest_find: NAMEBUF(fs1prog) <- st_guest, fs_begin on
-; (guest_drv), find_entry.  Carry = not found.
+; (guest_drv), find_entry.  Carry = not found.  On a
+; ver.1 volume the guest is looked up at the root, then
+; in /BIN (the standard layout), via FS2 services.
 guest_find:
         ld      hl, st_guest
         ld      de, NAMEBUF
@@ -282,7 +341,44 @@ guest_find:
         ld      (fs_drv), a
         call    fs_begin
         ret     c
-        jp      find_entry
+        call    fs_is_ver1
+        jp      nc, find_entry
+        call    v1_find_root
+        ret     nc
+        ; /BIN/<guest> via FS2_PATH (cwd = root)
+        ld      hl, v1_binpfx
+        ld      de, v1_pathbuf
+        ld      bc, 5
+        ldir
+        ld      hl, st_guest
+        ld      b, 10
+gf_cp:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, gf_end
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    gf_cp
+gf_end:
+        xor     a
+        ld      (de), a
+        ld      hl, 0e9c0h
+        ld      b, 64
+        xor     a
+gf_clr:
+        ld      (hl), a
+        inc     hl
+        djnz    gf_clr
+        ld      a, (guest_drv)
+        ld      (0e9c0h), a
+        ld      hl, v1_pathbuf
+        ld      (0e9c0h + 36), hl
+        ld      a, 059h                 ; FS2_PATH
+        call    fs2_call
+        ret     c
+        jp      v1_ent_fill
+v1_binpfx:      db      "/BIN/"
 
 ; stream_read: (io_rec)/(io_rem)/(io_dest)/(io_drv)
 stream_read:
@@ -457,7 +553,13 @@ restore_nucleus:
         ld      (fs_drv), a
         call    fs_begin
         ret     c
+        call    fs_is_ver1
+        jr      c, rn_v1
         call    find_entry
+        jr      rn_found
+rn_v1:
+        call    v1_find_root
+rn_found:
         ret     c
         push    hl
         ld      de, 10
@@ -2974,6 +3076,34 @@ dc_done:
         or      a
         ret
 
+; v1_pb_name: FSMPB (0E9C0h) <- cleared, (cur_drv),
+; root directory, NAMEBUF widened to a 16-char name.
+; FS1 ver.1 volumes must never be renamed/deleted
+; through the old directory area: kern_find returns a
+; synthetic compat entry (read-only) and writing it
+; back plants a ghost entry in the descriptor.
+v1_pb_name:
+        ld      hl, 0e9c0h
+        ld      b, 64
+        xor     a
+v1pb_clr:
+        ld      (hl), a
+        inc     hl
+        djnz    v1pb_clr
+        ld      a, (cur_drv)
+        ld      (0e9c0h), a
+        ld      hl, NAMEBUF
+        ld      de, 0e9c2h
+        ld      bc, 10
+        ldir
+        ld      b, 6
+        ld      a, ' '
+v1pb_pad:
+        ld      (de), a
+        inc     de
+        djnz    v1pb_pad
+        ret
+
 fn_delete:
         ld      (cur_fcb), de
         call    fcb_drive
@@ -2994,6 +3124,8 @@ fdel_pat:
         ld      a, (cur_drv)
         call    dir_begin
         jp      c, ret_ff
+        call    fs_is_ver1              ; carry = ver.1
+        jr      c, fdel_ver1
         ld      a, (cur_drv)
         call    walk_init
         jp      c, ret_ff
@@ -3050,6 +3182,27 @@ fdel_done:
         jp      z, ret_ff
         jp      ret_zero
 
+fdel_ver1:
+        ; exact names only on ver.1 (no wildcard walk
+        ; of the old directory area); FS2_DELETE does
+        ; the real work at the root.
+        ld      hl, srch_pattern
+        ld      b, 11
+fdelv_q:
+        ld      a, (hl)
+        cp      '?'
+        jp      z, ret_ff
+        inc     hl
+        djnz    fdelv_q
+        ld      de, (cur_fcb)
+        call    fcb_to_tosname
+        jp      c, ret_ff
+        call    v1_pb_name
+        ld      a, 056h                 ; FS2_DELETE
+        call    fs2_call
+        jp      c, ret_ff
+        jp      ret_zero
+
 fn_rename:
         ld      (cur_fcb), de
         call    fcb_drive
@@ -3066,6 +3219,11 @@ fn_rename:
         ld      de, ren_newname
         ld      bc, 10
         ldir
+        ld      a, (cur_drv)
+        call    dir_begin
+        jp      c, ret_ff
+        call    fs_is_ver1              ; carry = ver.1
+        jr      c, fren_ver1
         ld      a, (cur_drv)
         call    kern_find               ; new must not exist
         jp      nc, ret_ff
@@ -3085,6 +3243,30 @@ fn_rename:
         call    dir_writeback
         jp      c, ret_ff
         call    flush_cur
+        jp      ret_zero
+
+fren_ver1:
+        ; FS2_RENAME at the root; the new name goes in a
+        ; 16-char buffer the PB points at.
+        ld      de, (cur_fcb)
+        call    fcb_to_tosname
+        jp      c, ret_ff
+        call    v1_pb_name
+        ld      hl, ren_newname
+        ld      de, ren_new16
+        ld      bc, 10
+        ldir
+        ld      b, 6
+        ld      a, ' '
+frenv_pad:
+        ld      (de), a
+        inc     de
+        djnz    frenv_pad
+        ld      hl, ren_new16
+        ld      (0e9c0h + 36), hl       ; PB pointer
+        ld      a, 05dh                 ; FS2_RENAME
+        call    fs2_call
+        jp      c, ret_ff
         jp      ret_zero
 
 ; ---------------------------------------------------------------
@@ -3223,6 +3405,7 @@ cpm_name:       ds      11
 del_count:      db      0
 del_entry:      dw      0
 ren_newname:    ds      10
+ren_new16:      ds      16
 bios_trk:       dw      0
 bios_sec:       dw      0
 slots:          ds      4 * 24

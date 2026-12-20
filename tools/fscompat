@@ -125,7 +125,7 @@ CLASS = {
     "fs1t": ("C", "v1 ボリュームのテープ保管"),
     "fsutil": ("C", "mkdir/rmdir/link。cd/pwd は v0 でも可"),
     # D: ver.0 only, safe on ver.1
-    "cpmwrap": ("D", "8.3→10文字変換。ゲスト互換"),
+    "cpmwrap": ("M", "8.3→10文字。ver.1 ルート改名/削除は FS2 経由、検索は空"),
     "fdir": ("D", "外来一覧。TOSD v1 は判定して案内"),
     "fnew": ("D", "外来整形。TOSD v1 は拒否"),
     "jcon": ("D", "フォント/辞書ファイル読込未結線"),

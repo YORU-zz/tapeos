@@ -3629,7 +3629,11 @@ ver.1 は実質 FS2 であり展示後に FS2 へ統一する
 が失敗する。fmtprog TOSD ストリーミング層
 （FCOPY／CALCCFG）は ver.1 ルート10文字に対応し
 （FS2 ALLOC no-reuse→COMMIT、中止時は旧ファイル
-無傷）、外来形式判定は ver.1 を TOSD として扱う。
+無傷）、外来形式判定は ver.1 を TOSD として扱う。CP/M
+ラッパーの改名／削除は ver.1 ルートで FS2
+RENAME/DELETE 経由とし（合成互換エントリの
+書き戻しによる記述子汚染を禁止）、EDAS
+MZ-80K 旧層は FS1 主張媒体を拒否する。
 
 **PATHRUN `-x` の席退避**：TISH 常駐席（0xC600–0xDF7F）
 は FS2MOD 席（0xD000）と重なるため、従来は `-x` 検索前に

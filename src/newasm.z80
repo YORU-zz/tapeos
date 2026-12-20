@@ -816,6 +816,14 @@ dl_bad:
 ; (FD data 48 / MINFO media total, RAMDISK data 1 /
 ; RINIT count).
 fs_setup:
+        ld      a, (NDIRBUF + 4)
+        cp      3
+        jr      nz, fss_go
+        ld      a, (NDIRBUF + 14)
+        and     2
+        jr      nz, fss_ro              ; FS1 ver.1 claim:
+                                        ; never legacy
+fss_go:
         ld      hl, (NDIRBUF + 8)
         ld      (fs_dstart), hl
         ld      hl, (NDIRBUF + 10)

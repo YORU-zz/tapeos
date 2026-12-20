@@ -1994,6 +1994,9 @@ delete_file:
         inc     hl                      ; hl = units
         ex      de, hl                  ; hl = start, de = units
         call    fs_free_extent          ; may fail: leak
+        jp      dl_free                 ; ver.0: entry too
+                                        ; (never fall into
+                                        ; the ver.1 delete)
 dl_ver1:
         ld      hl, NAMEBUF
         ld      (fe_name), hl

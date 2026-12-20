@@ -1504,6 +1504,11 @@ ds_1:
 ; directly.)
 
 ; dir_magic_ok: carry set if EDIRBUF lacks the "TOSD" magic
+; or claims FS1 (flag bit0): this legacy layer must never
+; read or write an FS1 ver.0/ver.1 volume through the
+; empty old directory area (ghost entries in the
+; descriptor).  The caller then reports an error instead
+; of treating the volume as legacy.
 dir_magic_ok:
         ld      hl, dir_magic
         ld      de, EDIRBUF
@@ -1515,6 +1520,9 @@ dmo_lp:
         inc     hl
         inc     de
         djnz    dmo_lp
+        ld      a, (EDIRBUF + 14)
+        and     1
+        jr      nz, dmo_bad             ; FS1 claim: refuse
         or      a
         ret
 dmo_bad:
@@ -1652,8 +1660,23 @@ wf_capok:
         call    dir_load
         ret     c
         call    dir_magic_ok
-        jr      c, wf_init
-        jr      wf_have
+        jr      nc, wf_have
+        ; no usable legacy directory: initialise only a
+        ; medium without the TOSD magic.  An FS1-claiming
+        ; volume (magic + flag bit0) is refused, never
+        ; reformatted by this legacy layer.
+        ld      hl, dir_magic
+        ld      de, EDIRBUF
+        ld      b, 4
+wf_mg:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, wf_init
+        inc     hl
+        inc     de
+        djnz    wf_mg
+        scf
+        ret
 wf_init:
         call    dir_init
 wf_have:
@@ -1869,6 +1892,14 @@ fs_begin:
 ; a RAMDISK header 2; generation 1 has no +5 semantics
 ; and counts as 1 block.
 fs_setup:
+        ld      a, (EDIRBUF + 4)
+        cp      3
+        jr      nz, fss_go
+        ld      a, (EDIRBUF + 14)
+        and     2
+        jp      nz, fss_ro              ; FS1 ver.1 claim:
+                                        ; never legacy
+fss_go:
         ld      hl, (EDIRBUF + 8)
         ld      (fs_dstart), hl
         ld      hl, (EDIRBUF + 10)
