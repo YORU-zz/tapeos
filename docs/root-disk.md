@@ -21,6 +21,11 @@ SHELL=TISH
 
 - メインメモリプールを初期化し、常駐モジュール基盤
   RMM とカーソル点滅 BLINK を自動で有効にします。
+  正常時は `RMM READY AT 9200`、`BLINK ON (ID 01)`
+  と表示されます（2026-12-20 に、複数ブロックの
+  プール ENSURE が1ブロックで止まる不具合で
+  `POOL FRAGMENTED (N I FIRST)` が2回出ていたのを
+  修正）。
 - 初期シェルは TISH（小さいシェル。ash 互換 TASH は
   サイズのため不採用）で、プロンプト `ts> ` が出ます。
 - TISH を終了すると init が受けて標準シェル TMSH が
