@@ -14,6 +14,7 @@ int add_sym(char *name, int type, int kind, int scope);
 void pop_scope_to(int save, int keep_labels);
 int new_label(void);
 void def_label(int lab);
+void emit(int b);
 void emit16(int v);
 void emit_call_name(char *name);
 void emit_ix_byte(int b);
