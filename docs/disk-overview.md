@@ -715,7 +715,7 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 | `MAN/DDMAP.1` | 14478 | 0x0000 | man ページ |
 | `MAN/DIAGNOST.1` | 20260 | 0x0000 | man ページ |
 | `MAN/DIFF.1` | 3775 | 0x0000 | man ページ |
-| `MAN/DIR.1` | 3693 | 0x0000 | man ページ |
+| `MAN/DIR.1` | 3785 | 0x0000 | man ページ |
 | `MAN/DISASM.1` | 5193 | 0x0000 | man ページ |
 | `MAN/EDAS.1` | 8172 | 0x0000 | man ページ |
 | `MAN/EXCALC.1` | 14924 | 0x0000 | man ページ |
