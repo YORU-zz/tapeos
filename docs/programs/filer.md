@@ -9,7 +9,7 @@ r tscm
 g 4000 FILER.SCM
 ```
 
-`shell.d88` に `TSCM` と `FILER.SCM` が収録されています。FS1 ver.1 の `tools.d88` では `TSCM` は `/BIN`、`.TSCMOVL` は `/LIB`、`FILER.SCM` はルートにあり、起動後に差し替えて `r pathrun`、`g 4000 -x TSCM FILER.SCM` で起動できます（2026-12-17 実走確認。BIN 30件への進入と実行・復帰まで）。表示／編集の子プログラム探索は `/BIN` を先に探します。
+`shell.d88` に `TSCM` と `FILER.SCM` が収録されています。FS1 ver.1 の `tools.d88` では `TSCM` は `/BIN`、`.TSCMOVL` は `/SHARE`、`FILER.SCM` はルートにあり、起動後に差し替えて `r pathrun`、`g 4000 -x TSCM FILER.SCM` で起動できます（2026-12-17 実走確認。BIN 30件への進入と実行・復帰まで）。表示／編集の子プログラム探索は `/BIN` を先に探します。
 
 ## 操作
 

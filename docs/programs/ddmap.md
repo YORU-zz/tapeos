@@ -205,7 +205,7 @@ CFIO（版 6）から dd-mmap ファイルをストリームとして
 MM0:→EM0:→GR0:→EM1: の順に探し、書きは入る最初の
 セグメントへ確保します。dd ストリームコードは席内では
 なく `.CFDDOVL` オーバーレイ（0xC600、FATBUF 内実行）で、
-現在のドライブか `/LIB` に無いと dd オープンだけが
+現在のドライブか `/SHARE` に無いと dd オープンだけが
 失敗します（DDMAP 自体は影響を受けません）。
 
 `/DEV/MM0`／`/DEV/EM0`／`/DEV/SG0`／`/DEV/GR0` は生読み
@@ -332,7 +332,7 @@ get／put の対象になり、peek／poke で上書き
   （仕様書 §3.7.8／§13.4）。TISH 常駐席退避と GRAMON は
   意図的に結線していません。
 - 展示組み込みは専用盤 `ddmap.d88` と `tools.d88`
-  （`/BIN/DDMAP`＋`/LIB/.CFDDOVL`）です。UNI# 3 枚は満杯で、
+  （`/BIN/DDMAP`＋`/SHARE/.CFDDOVL`）です。UNI# 3 枚は満杯で、
   UNI# への収録は再配分を伴う後続判断です。
 - 実機未検証です（xmil 実走で検証）。
 
@@ -340,7 +340,7 @@ get／put の対象になり、peek／poke で上書き
 
 - `ddmap.d88`（DDMAP＋DDHELLO＋RRELDEMO＋PATHRUN＋.CFIO＋.CFDDOVL＋.CFHDOVL＋HDDRV＋
   DDTST＋常駐一式。容量のため TISH は外しました）
-- `tools.d88`（`/BIN/DDMAP`、`/LIB/.CFIO`＋`/LIB/.CFDDOVL`）
+- `tools.d88`（`/BIN/DDMAP`、`/SHARE/.CFIO`＋`/SHARE/.CFDDOVL`）
 
 ## 関連文書
 

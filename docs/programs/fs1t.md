@@ -75,7 +75,7 @@ CFIO 消費者からは `/DEV/MT0`（別名 `/DEV/FS1T`、裸の
 バッファの指定（cf_ctl 6）が前提で、書込みは媒体消去を
 伴うため総ブロック数の武装（cf_ctl 7、1 回限り）も
 必須です。記述子照会は cf_ctl 5 です。ストリーム本体は
-`.CFT1OVL`（fd.d88 と tools.d88 `/LIB`）です。
+`.CFT1OVL`（fd.d88 と tools.d88 `/SHARE`）です。
 
 ## 注意
 

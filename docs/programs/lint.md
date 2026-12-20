@@ -5,7 +5,7 @@ CC（K&R C）向けの lint です（2026-12-19）。M4 に続く
 SDBG（[sdbg.md](sdbg.md)）と対になっています。
 収録は専用盤 `images/cdev.d88`（サンプル
 `LINTSMP.C` 入り）です。ファイル入出力は `.CFIO`
-経由です（起動ドライブのルートまたは `/LIB` に
+経由です（起動ドライブのルートまたは `/SHARE`（旧 `/LIB` 配置も可） に
 `.CFIO` が必要）。
 
 本体は C 実装（`src/lint.c`＋`src/lint2.c`＋

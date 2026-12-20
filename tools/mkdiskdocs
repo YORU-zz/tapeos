@@ -270,8 +270,10 @@ def category(f):
     ext = os.path.splitext(name)[1].upper()
     if path.startswith("MAN/") or name == "MANINDEX":
         return "man ページ・索引"
-    if path.startswith("LIB/") or ext in (".OVL", ".A", ".H", ".OBJ"):
-        return "ライブラリ・オーバーレイ"
+    if path.startswith("SHARE/"):
+        return "共有モジュール・データ（/SHARE）"
+    if path.startswith("LIB/") or ext in (".A", ".H", ".OBJ"):
+        return "ライブラリ（/LIB）"
     if name.startswith(".") or name in (
             "TOSBODY", "SHELL", "GTLEDIT", "MISAKI8", "PATHRUN",
             "DDOVL", "INITRC", "MDV.CFG"):
@@ -370,7 +372,8 @@ def build():
         for f in d["files"]:
             bycat[category(f)].append(f)
         order = ["起動・システム要素", "コマンド・プログラム",
-                 "ライブラリ・オーバーレイ", "man ページ・索引",
+                 "ライブラリ（/LIB）", "共有モジュール・データ（/SHARE）",
+                 "man ページ・索引",
                  "サンプル・文書・設定", "データ"]
         for cat in order:
             if cat not in bycat:
@@ -400,9 +403,10 @@ def build():
         ("コマンド・プログラム",
          lambda n, fs: any(category(f) == "コマンド・プログラム"
                            for _, f in fs)),
-        ("起動・システム要素／ライブラリ・オーバーレイ",
+        ("起動・システム要素／ライブラリ／共有モジュール",
          lambda n, fs: any(category(f) in ("起動・システム要素",
-                                           "ライブラリ・オーバーレイ")
+                                           "ライブラリ（/LIB）",
+                                           "共有モジュール・データ（/SHARE）")
                            for _, f in fs)),
         ("サンプル・文書・設定・データ・man ページ",
          lambda n, fs: all(category(f) in ("サンプル・文書・設定",

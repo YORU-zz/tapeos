@@ -57,7 +57,7 @@ g 4000 [-v] [0|1|2] lwhich NAME
 - `path [VALUE]`／`libpath [VALUE]`：PATH／LIBPATH を
   表示、または設定します（`;` 区切りのディレクトリパス列、
   最大127文字。既定は `FD0:/BIN;RD0:/BIN` と
-  `FD0:/LIB;RD0:/LIB`）。ただし引数形式では引数バッファ
+  `FD0:/SHARE;FD0:/LIB;RD0:/SHARE;RD0:/LIB`）。ただし引数形式では引数バッファ
   ARGBUF（64バイト）が先に効くため、実際に渡せる VALUE は
   約40文字までです。上限近くまで設定する場合は TISH の
   `PATH=...` 代入か TSCM の `(env-set ...)` を使います。

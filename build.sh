@@ -1234,7 +1234,7 @@ PYEOF
 # LO0 loop-device raw stream overlay (spec 3.7.7):
 # same FATBUF seat and symbol contract as .CFHDOVL.
 # Packed on ddmap.d88 (with USELOOP/DD), fd.d88 and
-# tools.d88 /LIB (shell.d88 / UNI# set are full).
+# tools.d88 /SHARE (shell.d88 / UNI# set are full).
 "$PASMO" src/cfio-lo.z80 build/cfloovl.bin build/cfloovl.lst
 python3 - <<'PYEOF'
 import os
@@ -1246,7 +1246,7 @@ PYEOF
 # CFIO version 10): same FATBUF seat and symbol
 # contract as .CFLOOVL.  Packed on fd.d88 (with
 # MT), uni2.d88 (with MT and WAVTAPE) and
-# tools.d88 /LIB.
+# tools.d88 /SHARE.
 "$PASMO" src/cfio-aux.z80 build/cfauovl.bin build/cfauovl.lst
 python3 - <<'PYEOF'
 import os
@@ -1501,7 +1501,8 @@ python3 tools/mkd88 build/tapeos.bin build/tapeos.d88
 # 3.7.6 standard layout); single-purpose disks stay
 # flat ver.0.  The bootstub scans the ver.1 root
 # for .TOSBODY and stays resident at 0100h as the
-# bootstrap reader (root, then /LIB, for dot-name
+# bootstrap reader (root, then /SHARE, then
+# old /LIB, for dot-name
 # modules and seat overlays before FSMOD is up).
 # uni/uni2 gained the .FSMVEN/.FS2MOD/.FS2UTL trio
 # (36 records) they never carried; with directory
@@ -1561,7 +1562,7 @@ python3 tools/mkd88 build/bootstub.bin build/shell.d88 0x2000 0x2000 full tp=1c
 # body and overflowed the disk; DIFF remains on
 # fd.d88, tools.d88 and the UNI# set).
 SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/shell.d88 --label=SHELL --force
-for d in BIN LIB ETC SAMPLE; do
+for d in BIN SHARE ETC SAMPLE; do
     SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 mkdir build/shell.d88 /$d
 done
 while read -r host dest load; do
@@ -1627,10 +1628,10 @@ build/tshell.bin /BIN/TISH 0x4000
 build/tlink.bin /BIN/TLINK 0x4000
 build/fsutil.bin /BIN/FSUTIL 0x4000
 build/date.bin /BIN/DATE 0x4000
-build/scmcore.bin /LIB/.SCMCORE 0x9000
-build/scmcore2.bin /LIB/.SCMCORE2 0xc800
-build/cfio.bin /LIB/.CFIO 0x9000
-build/tscmovl.bin /LIB/.TSCMOVL 0
+build/scmcore.bin /SHARE/.SCMCORE 0x9000
+build/scmcore2.bin /SHARE/.SCMCORE2 0xc800
+build/cfio.bin /SHARE/.CFIO 0x9000
+build/tscmovl.bin /SHARE/.TSCMOVL 0
 src/INITRC /ETC/INITRC 0
 src/scalc.scm /SAMPLE/SCALC.SCM 0
 EOF
@@ -1666,7 +1667,7 @@ EOF
 python3 tools/mkvsdata build/vsdata.bin
 python3 tools/mkd88 build/bootstub.bin build/fd.d88 0x2000 0x2000 full tp=1c
 SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/fd.d88 --label=FD --force
-for d in BIN LIB ETC; do
+for d in BIN SHARE ETC; do
     SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 mkdir build/fd.d88 /$d
 done
 while read -r host dest load; do
@@ -1748,9 +1749,9 @@ build/sostst.bin /BIN/SOSTST 0x8000
 build/sosgst.bin /BIN/SOSGST 0x8000
 build/vshoot.bin /BIN/VSHOOT 0x4000
 build/cc/RGEDIT /BIN/RGEDIT 0x4000
-build/cft1ovl.bin /LIB/.CFT1OVL 0xc600
-build/cfloovl.bin /LIB/.CFLOOVL 0xc600
-build/cfauovl.bin /LIB/.CFAUOVL 0xc600
+build/cft1ovl.bin /SHARE/.CFT1OVL 0xc600
+build/cfloovl.bin /SHARE/.CFLOOVL 0xc600
+build/cfauovl.bin /SHARE/.CFAUOVL 0xc600
 src/INITRC /ETC/INITRC 0
 EOF
 # dd-mmap exhibit disk (spec 3.7.8): bootable shell
@@ -1953,7 +1954,7 @@ python3 tools/putfiles build/smallc.d88 --fs1 \
 # so it gets its own disk instead of uni3.d88.
 python3 tools/mkd88 build/bootstub.bin build/cc.d88 0x2000 0x2000 full tp=1c
 SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/cc.d88 --label=CC --force
-for d in BIN LIB; do
+for d in BIN LIB SHARE; do
     SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 mkdir build/cc.d88 /$d
 done
 while read -r host dest load; do
@@ -1971,20 +1972,20 @@ build/cc/LINK.LST /LINK.LST 0
 build/cc/CPP /BIN/CPP 0x4000
 build/cc/CC /BIN/CC 0x4000
 build/tlink.bin /BIN/TLINK 0x4000
-build/cfio.bin /LIB/.CFIO 0x9000
-build/cc/CC1.OVL /LIB/.CC1.OVL 0xc000
-build/cc/CC2.OVL /LIB/.CC2.OVL 0xc000
-build/cc/CC3.OVL /LIB/.CC3.OVL 0xc000
-build/cc/CC4.OVL /LIB/.CC4.OVL 0xc000
-build/cc/CC5.OVL /LIB/.CC5.OVL 0xc000
-build/cc/CC6.OVL /LIB/.CC6.OVL 0xc000
-build/cc/CC7.OVL /LIB/.CC7.OVL 0xc000
-build/cc/CC8.OVL /LIB/.CC8.OVL 0xc000
-build/cc/CC9.OVL /LIB/.CC9.OVL 0xc000
-build/cc/CCA.OVL /LIB/.CCA.OVL 0xc000
-build/cc/CCB.OVL /LIB/.CCB.OVL 0xc000
-build/cc/CCC.OVL /LIB/.CCC.OVL 0xc000
-build/cc/CCD.OVL /LIB/.CCD.OVL 0xc000
+build/cfio.bin /SHARE/.CFIO 0x9000
+build/cc/CC1.OVL /SHARE/.CC1.OVL 0xc000
+build/cc/CC2.OVL /SHARE/.CC2.OVL 0xc000
+build/cc/CC3.OVL /SHARE/.CC3.OVL 0xc000
+build/cc/CC4.OVL /SHARE/.CC4.OVL 0xc000
+build/cc/CC5.OVL /SHARE/.CC5.OVL 0xc000
+build/cc/CC6.OVL /SHARE/.CC6.OVL 0xc000
+build/cc/CC7.OVL /SHARE/.CC7.OVL 0xc000
+build/cc/CC8.OVL /SHARE/.CC8.OVL 0xc000
+build/cc/CC9.OVL /SHARE/.CC9.OVL 0xc000
+build/cc/CCA.OVL /SHARE/.CCA.OVL 0xc000
+build/cc/CCB.OVL /SHARE/.CCB.OVL 0xc000
+build/cc/CCC.OVL /SHARE/.CCC.OVL 0xc000
+build/cc/CCD.OVL /SHARE/.CCD.OVL 0xc000
 build/cc/CCRT.OBJ /LIB/CCRT.OBJ 0
 build/cc/CLIB.A /LIB/CLIB.A 0
 build/cc/MATHLIB.A /LIB/MATHLIB.A 0
@@ -2026,7 +2027,7 @@ EOF
 # with TLINK/SAR/TMAKE duplicated.
 python3 tools/mkd88 build/bootstub.bin build/cc2.d88 0x2000 0x2000 full tp=1c
 SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/cc2.d88 --label=CC2 --force
-for d in BIN LIB SAMPLE; do
+for d in BIN LIB SHARE SAMPLE; do
     SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 mkdir build/cc2.d88 /$d
 done
 while read -r host dest load; do
@@ -2057,7 +2058,7 @@ build/capdet.bin /BIN/CAPDET 0x4000
 build/cc/M4 /BIN/M4 0x4000
 build/mon.bin /BIN/MON 0x4000
 build/cfiotst.bin /BIN/CFIOTST 0x4000
-build/cfio.bin /LIB/.CFIO 0x9000
+build/cfio.bin /SHARE/.CFIO 0x9000
 build/cc/CLIB2.A /LIB/CLIB2.A 0
 build/cc/MATHLIB2.A /LIB/MATHLIB2.A 0
 build/cc/SCHEME.A /LIB/SCHEME.A 0
@@ -2065,7 +2066,7 @@ src/math.h /LIB/MATH.H 0
 src/stdio.h /LIB/STDIO.H 0
 src/scheme.h /LIB/SCHEME.H 0
 src/scmlib.h /LIB/SCMLIB.H 0
-build/scmcore.bin /LIB/.SCMCORE 0x9000
+build/scmcore.bin /SHARE/.SCMCORE 0x9000
 src/mathsample.c /SAMPLE/MATHSAMP.C 0
 src/mathsample2.c /SAMPLE/MATHSMP2.C 0
 src/scmsamp.c /SAMPLE/SCMSAMP.C 0
@@ -2086,10 +2087,13 @@ EOF
 # FALSE came off cc3.d88 2026-12-19 (EPOOL grew to
 # 16 records with NMADR RESOLVE/RELEASE and the disk
 # overflowed by one block; FALSE remains on
-# uni3.d88 / fd.d88).
+# uni3.d88 / fd.d88).  TRUE came off cc3.d88
+# 2026-12-20 (the FHS layout split /LIB and /SHARE,
+# one more directory block on a full disk; TRUE
+# remains on cc2.d88 / uni3.d88 / fd.d88).
 python3 tools/mkd88 build/bootstub.bin build/cc3.d88 0x2000 0x2000 full tp=1c
 SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/cc3.d88 --label=CC3 --force
-for d in BIN LIB SAMPLE; do
+for d in BIN LIB SHARE SAMPLE; do
     SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 mkdir build/cc3.d88 /$d
 done
 while read -r host dest load; do
@@ -2116,8 +2120,7 @@ build/tmake.bin /BIN/TMAKE 0x4000
 build/copy.bin /BIN/COPY 0x4000
 build/dir.bin /BIN/DIR 0x4000
 build/echo.bin /BIN/ECHO 0x4000
-build/true.bin /BIN/TRUE 0x4000
-build/cfio.bin /LIB/.CFIO 0x9000
+build/cfio.bin /SHARE/.CFIO 0x9000
 build/cc/CLIB3.A /LIB/CLIB3.A 0
 build/cc/CLIB4.A /LIB/CLIB4.A 0
 src/stdio.h /LIB/STDIO.H 0
@@ -2147,7 +2150,8 @@ EOF
 # without it overlay switching falls back to slow
 # FD sector loads), CFIO (script/module/file I/O)
 # and the HELLO.PL sample with its GREET.PM
-# module (LIBPATH default FD0:/LIB;RD0:/LIB).
+# module (LIBPATH default FD0:/SHARE;FD0:/LIB;
+# RD0:/SHARE;RD0:/LIB).
 # TPERL and .TP1.OVL...TPL.OVL must sit on the
 # shell current drive root at launch.
 python3 tools/mkd88 build/bootstub.bin build/tperl.d88 0x2000 0x2000 full tp=1c
@@ -2403,7 +2407,7 @@ for mandisk in 1 2 3; do
     else manimg=build/man$mandisk.d88; manlabel=MAN$mandisk; fi
     python3 tools/mkd88 build/bootstub.bin $manimg 0x2000 0x2000 full tp=1c
     SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create $manimg --label=$manlabel --force
-    for d in BIN LIB MAN; do
+for d in BIN SHARE MAN; do
         SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 mkdir $manimg /$d
     done
     while read -r host dest load; do
@@ -2414,7 +2418,7 @@ build/tapeos-x1.tosr /.TOSBODY 0x2000
 build/shell-front.bin /.SHELL 0x4000
 build/fs2mod.bin /.FS2MOD 0xd000
 build/pathrun.bin /PATHRUN 0x4000
-build/cfio.bin /LIB/.CFIO 0x9000
+build/cfio.bin /SHARE/.CFIO 0x9000
 build/man.bin /BIN/MAN 0x4000
 build/manpages/MANINDEX /MAN/MANINDEX 0
 EOF
@@ -2537,7 +2541,7 @@ python3 tools/putfiles build/ep56.d88 --fs1 \
 # on shell.d88 / fd.d88).
 python3 tools/mkd88 build/bootstub.bin build/uni.d88 0x2000 0x2000 full tp=1c
 SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/uni.d88 --label=UNI --force
-for d in BIN LIB ETC; do
+for d in BIN SHARE ETC; do
     SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 mkdir build/uni.d88 /$d
 done
 while read -r host dest load; do
@@ -2576,11 +2580,11 @@ build/mktosd.bin /BIN/MKTOSD 0x4000
 build/ren.bin /BIN/REN 0x4000
 build/mdv.bin /BIN/MDV 0x4000
 build/newasm.bin /BIN/NEWASM 0x4000
-build/tscmovl.bin /LIB/.TSCMOVL 0
-build/mdvovl.bin /LIB/.MDVOVL 0x8000
-src/misaki8.fnt /LIB/.MISAKI8 0
-build/scmcore.bin /LIB/.SCMCORE 0x9000
-build/cfio.bin /LIB/.CFIO 0x9000
+build/tscmovl.bin /SHARE/.TSCMOVL 0
+build/mdvovl.bin /SHARE/.MDVOVL 0x8000
+src/misaki8.fnt /SHARE/.MISAKI8 0
+build/scmcore.bin /SHARE/.SCMCORE 0x9000
+build/cfio.bin /SHARE/.CFIO 0x9000
 src/INITRC /ETC/INITRC 0
 EOF
 # .SYSOVL addition overflowed disk 2, so MDV.CFG
@@ -2596,7 +2600,7 @@ EOF
 # UNI# set carries the tape-audio capture path.
 python3 tools/mkd88 build/bootstub.bin build/uni2.d88 0x2000 0x2000 full tp=1c
 SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/uni2.d88 --label=UNI2 --force
-for d in BIN LIB; do
+for d in BIN SHARE; do
     SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 mkdir build/uni2.d88 /$d
 done
 while read -r host dest load; do
@@ -2630,20 +2634,20 @@ build/cpmwrap.bin /BIN/CPMWRAP 0x4000
 build/cpmgst.bin /BIN/CPMGST 0x0100
 build/mt.bin /BIN/MT 0x4000
 build/wavtape.bin /BIN/WAVTAPE 0x4000
-build/tscmovl.bin /LIB/.TSCMOVL 0
-build/scmcore.bin /LIB/.SCMCORE 0x9000
-build/cfio.bin /LIB/.CFIO 0x9000
-build/sciovl.bin /LIB/.SCIOVL 0xC800
-build/sciovl2.bin /LIB/.SCIOVL2 0xC800
-build/sciovl3.bin /LIB/.SCIOVL3 0xC800
-build/tbiovl.bin /LIB/.TBIOVL 0xC800
-build/tbiovl2.bin /LIB/.TBIOVL2 0x7000
-build/excalc.bin /LIB/.EXCALC 0
-build/exsfx.bin /LIB/.EXCSFX 0
-build/exclay.bin /LIB/.EXCLAY 0
-build/kjovl.bin /LIB/.KJOVL 0x8000
-dict/kjdict-s.bin /LIB/.KJDICT 0
-build/cfauovl.bin /LIB/.CFAUOVL 0xc600
+build/tscmovl.bin /SHARE/.TSCMOVL 0
+build/scmcore.bin /SHARE/.SCMCORE 0x9000
+build/cfio.bin /SHARE/.CFIO 0x9000
+build/sciovl.bin /SHARE/.SCIOVL 0xC800
+build/sciovl2.bin /SHARE/.SCIOVL2 0xC800
+build/sciovl3.bin /SHARE/.SCIOVL3 0xC800
+build/tbiovl.bin /SHARE/.TBIOVL 0xC800
+build/tbiovl2.bin /SHARE/.TBIOVL2 0x7000
+build/excalc.bin /SHARE/.EXCALC 0
+build/exsfx.bin /SHARE/.EXCSFX 0
+build/exclay.bin /SHARE/.EXCLAY 0
+build/kjovl.bin /SHARE/.KJOVL 0x8000
+dict/kjdict-s.bin /SHARE/.KJDICT 0
+build/cfauovl.bin /SHARE/.CFAUOVL 0xc600
 EOF
 # Disk 3 (uni3.d88, 2026-12-15 user decision: three
 # disks are fine): the PATH/LIBPATH consumer growth
@@ -2699,7 +2703,7 @@ EOF
 # WGREP.WIC stays).
 python3 tools/mkd88 build/bootstub.bin build/uni3.d88 0x2000 0x2000 full tp=1c
 SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/uni3.d88 --label=UNI3 --force
-for d in BIN LIB SAMPLE; do
+for d in BIN SHARE SAMPLE; do
     SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 mkdir build/uni3.d88 /$d
 done
 while read -r host dest load; do
@@ -2775,10 +2779,10 @@ build/prt.bin /BIN/PRT 0x4000
 build/mktape.bin /BIN/MKTAPE 0x4000
 build/edas.bin /BIN/EDAS 0x4000
 build/cc/COBASE /BIN/COBASE 0x4000
-build/cfio.bin /LIB/.CFIO 0x9000
-build/scmcore.bin /LIB/.SCMCORE 0x9000
-build/scmcore2.bin /LIB/.SCMCORE2 0xc800
-build/edis.bin /LIB/.EDIS 0x9000
+build/cfio.bin /SHARE/.CFIO 0x9000
+build/scmcore.bin /SHARE/.SCMCORE 0x9000
+build/scmcore2.bin /SHARE/.SCMCORE2 0xc800
+build/edis.bin /SHARE/.EDIS 0x9000
 src/WGREP.WIC /SAMPLE/WGREP.WIC 0
 EOF
 # Root disk (2026-12-19 user request): a Minix
@@ -2801,7 +2805,7 @@ EOF
 # FS1 ver.1 hierarchical volume
 # (2026-12-19: the bootstub scans the ver.1 root
 # and stays resident at 0100h as the bootstrap
-# reader, spec 3.7.2/3.7.6): /BIN commands, /LIB
+# reader, spec 3.7.2/3.7.6): /BIN commands, /SHARE
 # overlays, /ETC/INITRC, /DOC, /SAMPLE, root keeps
 # only the bootstrap exceptions.  Copy the disk
 # to RAMDISK (FCOPY/COPY) and swap the FD for a
@@ -2809,7 +2813,7 @@ EOF
 # PATH from the RAMDISK /BIN.  See docs/root-disk.md.
 python3 tools/mkd88 build/bootstub.bin build/root.d88 0x2000 0x2000 full tp=1c
 SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/root.d88 --label=ROOT --force
-for d in BIN LIB ETC DOC SAMPLE; do
+for d in BIN SHARE ETC DOC SAMPLE; do
     SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 mkdir build/root.d88 /$d
 done
 while read -r host dest load; do
@@ -2871,10 +2875,10 @@ build/less.bin /BIN/LESS 0x4000
 build/echo.bin /BIN/ECHO 0x4000
 build/true.bin /BIN/TRUE 0x4000
 build/false.bin /BIN/FALSE 0x4000
-build/cfio.bin /LIB/.CFIO 0x9000
-build/cfddovl.bin /LIB/.CFDDOVL 0xc600
-build/tscmovl.bin /LIB/.TSCMOVL 0
-build/scmcore.bin /LIB/.SCMCORE 0x9000
+build/cfio.bin /SHARE/.CFIO 0x9000
+build/cfddovl.bin /SHARE/.CFDDOVL 0xc600
+build/tscmovl.bin /SHARE/.TSCMOVL 0
+build/scmcore.bin /SHARE/.SCMCORE 0x9000
 src/INITRC.ROOT /ETC/INITRC 0
 src/HELLO.TSH /SAMPLE/HELLO.TSH 0
 EOF
@@ -2899,27 +2903,31 @@ EOF
 # KANJI.MD and INDEX.MD came off tools.d88 on
 # 2026-12-20 (CLIB.A grew with the -Os helper
 # member; both docs remain in src/, INDEX.MD also
-# on shell.d88 /DOC).
+# on shell.d88 /DOC).  ECHO came off tools.d88 on
+# 2026-12-20 (the FHS layout split /LIB and /SHARE,
+# one more directory block on a full disk; ECHO
+# remains on cc2.d88 / cc3.d88 / uni3.d88 / fd.d88).
 # Standard directory layout disk (2026-12-17): images/tools.d88
 # is an FS1 ver.1 data disk (no .TOSBODY/.INIT, so not a
 # boot disk itself; the system disks root/uni/shell/fd/
 # man/cc sets are ver.1 bootable since 2026-12-19,
 # spec 3.7.2/3.7.6) carrying the standard layout:
-# /BIN commands, /LIB library archive + headers + the
-# LIBPATH-wired overlays (.CFIO/.TSCMOVL, spec 3.7.6),
+# /BIN commands, /LIB library archive + headers,
+# /SHARE LIBPATH-wired overlays (.CFIO/.TSCMOVL,
+# spec 3.7.6),
 # /ETC/INITRC, /DOC docs, /SAMPLE samples.  Root keeps
 # only the bootstrap exceptions (PATHRUN, .SHELL for
 # front restore after -x, .FSMVEN/.FS2MOD/.FS2UTL,
 # .EPOOL + FILER.SCM/OBASE.SCM scripts).
 # TSCM itself is a /BIN command (PATH finds it); its
-# overlay is in /LIB and the .SCM scripts stay root
+# overlay is in /SHARE and the .SCM scripts stay root
 # exceptions.  Boot from a UNI# disk, swap this
 # in as FD0:, and the default PATH=FD0:/BIN;RD0:/BIN finds
 # the commands.  SOURCE_DATE_EPOCH pins every mtime so the
 # image is byte-reproducible.
 python3 tools/mkd88 build/bootstub.bin build/tools.d88 0x2000 0x2000 full tp=1c
 SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/tools.d88 --label=TOOLS --force
-for d in BIN LIB ETC DOC SAMPLE; do
+for d in BIN LIB SHARE ETC DOC SAMPLE; do
     SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 mkdir build/tools.d88 /$d
 done
 while read -r host dest load; do
@@ -2931,15 +2939,15 @@ build/shell-front.bin /.SHELL 0x4000
 build/fsmven.bin /.FSMVEN 0xefa0
 build/fs2mod.bin /.FS2MOD 0xd000
 build/fs2utl.bin /.FS2UTL 0xd000
-build/cfio.bin /LIB/.CFIO 0x9000
-build/cfddovl.bin /LIB/.CFDDOVL 0xc600
-build/cft1ovl.bin /LIB/.CFT1OVL 0xc600
-build/cfhdovl.bin /LIB/.CFHDOVL 0xc600
-build/cfloovl.bin /LIB/.CFLOOVL 0xc600
-build/cfauovl.bin /LIB/.CFAUOVL 0xc600
+build/cfio.bin /SHARE/.CFIO 0x9000
+build/cfddovl.bin /SHARE/.CFDDOVL 0xc600
+build/cft1ovl.bin /SHARE/.CFT1OVL 0xc600
+build/cfhdovl.bin /SHARE/.CFHDOVL 0xc600
+build/cfloovl.bin /SHARE/.CFLOOVL 0xc600
+build/cfauovl.bin /SHARE/.CFAUOVL 0xc600
 build/epool.bin /.EPOOL 0xd000
 build/tscm.bin /BIN/TSCM 0x4000
-build/tscmovl.bin /LIB/.TSCMOVL 0
+build/tscmovl.bin /SHARE/.TSCMOVL 0
 src/INITRC /ETC/INITRC 0
 src/filer.scm /FILER.SCM 0
 src/obase.scm /OBASE.SCM 0
@@ -2969,7 +2977,6 @@ build/tlink.bin /BIN/TLINK 0x4000
 build/sar.bin /BIN/SAR 0x4000
 build/tmake.bin /BIN/TMAKE 0x4000
 build/touch.bin /BIN/TOUCH 0x4000
-build/echo.bin /BIN/ECHO 0x4000
 build/date.bin /BIN/DATE 0x4000
 build/time.bin /BIN/TIME 0x4000
 build/cal.bin /BIN/CAL 0x4000

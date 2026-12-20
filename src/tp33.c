@@ -155,10 +155,10 @@ char *libpath_str(void)
     if (magic[0] == 'E' && magic[1] == 'V' &&
         magic[2] >= 2)
         return (char *)0xE080;
-    return "FD0:/LIB;RD0:/LIB";
+    return "FD0:/SHARE;FD0:/LIB;RD0:/SHARE;RD0:/LIB";
 #else
     char *e = getenv("LIBPATH");
-    return e ? e : "FD0:/LIB;RD0:/LIB";
+    return e ? e : "FD0:/SHARE;FD0:/LIB;RD0:/SHARE;RD0:/LIB";
 #endif
 }
 

@@ -84,38 +84,35 @@
 ; (dir_load_fd removed in the roadmap 110 nucleus shrink,
 ; 2026-12-13: no caller in any build; the kanji FD path
 ; uses svc entry 6, fs_begin_fd.)
-; dir_load_n: DIRBUF <- directory block (dirblk) of (fs_drv)
+; dir_load_n / dir_save_n: DIRBUF <-> directory block
+; (dirblk) of (fs_drv).  One body, direction in carry
+; (FHS layout shrink 2026-12-20: the twin bodies were
+; 58 bytes; DREAD/DWRITE/RREAD/RWRITE take DE/HL only,
+; so A/flags at the IOCS entry are not contractual).
 dir_load_n:
-        ld      a, (dirblk)
-        ld      e, a
-        ld      d, 0
-        ld      a, (fs_drv)
         or      a
-        jr      nz, dln_rd
-        ld      hl, DIRREC
-        add     hl, de
-        ex      de, hl
-        ld      hl, DIRBUF
-        jp      C_DREAD
-dln_rd:
-        ld      hl, DIRBUF
-        jp      C_RREAD
-
-; dir_save_n: DIRBUF -> directory block (dirblk) of (fs_drv)
+        jr      dir_io_n
 dir_save_n:
+        scf
+dir_io_n:
+        push    af
         ld      a, (dirblk)
         ld      e, a
         ld      d, 0
         ld      a, (fs_drv)
         or      a
-        jr      nz, dsn_rd
+        jr      nz, dio_rd
         ld      hl, DIRREC
         add     hl, de
         ex      de, hl
         ld      hl, DIRBUF
+        pop     af
+        jp      nc, C_DREAD
         jp      C_DWRITE
-dsn_rd:
+dio_rd:
         ld      hl, DIRBUF
+        pop     af
+        jp      nc, C_RREAD
         jp      C_RWRITE
 
 ; dir_load0: DIRBUF <- directory block 0 of (fs_drv).
@@ -160,7 +157,7 @@ fs_write:
 dir_magic_ok:
         ld      hl, DIRBUF
         ld      de, dir_magic
-        jr      magic4
+        ; fall into magic4
 
 ; magic4: hl = buffer, de = 4-byte magic. Carry = mismatch.
 ; hl/de advance past the magic on success.

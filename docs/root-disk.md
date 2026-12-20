@@ -52,7 +52,7 @@ RAMDISK／作業盤側に置く運用が前提です。
 本盤は FS1 ver.1 階層ボリュームです（2026-12-19、
 interface-spec §3.7.2「ブート」・§3.7.6）。コマンドは
 `/BIN`、ドット名オーバーレイ（`.CFIO`／`.TSCMOVL` 等）は
-`/LIB`、設定は `/ETC/INITRC`、文書は `/DOC`、サンプルは
+`/SHARE`、設定は `/ETC/INITRC`、文書は `/DOC`、サンプルは
 `/SAMPLE` に置き、ルートはブートストラップ例外
 （`.TOSBODY`／`.SHELL`／`.INIT`／`.EPOOL`／
 `.FSMVEN`／`.FS2MOD`／`.FS2UTL`／`.GTLEDIT`／

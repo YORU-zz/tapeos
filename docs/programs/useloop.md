@@ -10,7 +10,7 @@ USELOOP は通常ファイルをループデバイス `LO0:`（`/DEV/LO0`）に
 
 収録は ddmap.d88（DD／LOTST／`.CFLOOVL` と同席）です。
 ストリーム本体の `.CFLOOVL` オーバーレイは fd.d88 と
-tools.d88 `/LIB` にも入っていますが、USELOOP／DD 本体は
+tools.d88 `/SHARE` にも入っていますが、USELOOP／DD 本体は
 容量都合で ddmap.d88 のみです（shell.d88 と UNI# セットは
 満杯）。
 

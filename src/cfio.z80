@@ -2639,7 +2639,7 @@ cf_mml_name:    db      "MMLDRV    "
 ; kept there by the context swap.  Entry table at
 ; FATBUF: try / refill / flush / close / raw open /
 ; raw refill, magic "CFDD" at FATBUF+18.  Without
-; the overlay file on the current drive (or /LIB)
+; the overlay file on the current drive (or /SHARE, old /LIB)
 ; dd opens fail with error 1; DDMAP is unaffected.
 cf_dd_try:
         ; Only a dd-prefixed name may load (or fail for
@@ -2738,7 +2738,7 @@ cf_dd_ovlname:  db      ".CFDDOVL  "
 ; by magic).  Entry table at FATBUF: open / refill /
 ; flush / close / query, magic "CFT1" at FATBUF+15.
 ; Without the overlay file on the current drive (or
-; /LIB) tape opens and queries fail with error 1.
+; /SHARE) tape opens and queries fail with error 1.
 cf_t1_bare:                             ; SRCNAM = "MT0:"?
         ld      hl, SRCNAM
         ld      de, cf_t1_barename
@@ -2826,7 +2826,7 @@ cf_t1_ovlname:  db      ".CFT1OVL  "
 ; overlays reload each other by magic).  Entry
 ; table at FATBUF: open / refill / flush / close /
 ; query / seek, magic "CFHD" at FATBUF+18.  Without the
-; overlay file on the current drive (or /LIB) HD
+; overlay file on the current drive (or /SHARE, old /LIB) HD
 ; opens and queries fail with error 1; without the
 ; resident HDDRV they fail in the overlay.
 ; HD/LO shared stub machinery: bare-name check,
@@ -2990,7 +2990,7 @@ cf_lo_ovlname:  db      ".CFLOOVL  "
 ; table at FATBUF: open / refill / flush / close /
 ; query / block transfer, magic "CFAU" at
 ; FATBUF+18.  Without the overlay file on the
-; current drive (or /LIB) AUX opens and queries
+; current drive (or /SHARE, old /LIB) AUX opens and queries
 ; fail with error 1.
 cf_aux_release:
         ld      hl, cf_aux_busy

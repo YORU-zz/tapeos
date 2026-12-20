@@ -94,7 +94,7 @@
   RST 08H番号0x5F）経由で読み書きしてください。`set PATH=...`
   や `$PATH` 展開もこの共有状態へ同期させるのが既存シェルの
   作法です。既定値は `PATH=FD0:/BIN;RD0:/BIN`、
-  `LIBPATH=FD0:/LIB;RD0:/LIB` です。
+  `LIBPATH=FD0:/SHARE;FD0:/LIB;RD0:/SHARE;RD0:/LIB` です。
 - 外部コマンドの検索規則も共有規約です。名前に `:`、`/`、`\`
   を含む場合は直接解決し、裸の名前はカレントディレクトリ→
   PATH→LIBPATHの順に探します。PATHRUNヘルパーへ委譲する形が

@@ -16,8 +16,8 @@
 # --- IOCS jump-table templates (36 entries x JP = 108 bytes) in the
 # canonical X1 monitor builds. Offset = iocs_template address -
 # LOADADDR, taken from each build's pasmo listing.
-IOCS build/tapeos-shell.bin 6150 109b4c9caf8ddcbd4f78c94970dd82156fd52519ac6f3da9576fee01dd229ba0 72
-IOCS build/tapeos-4800.bin 7164 360e6b619f2ea8f876b8d95d843020c2fdf83463e8d8132f7ef42b4bd0ca4a1a 72
+IOCS build/tapeos-shell.bin 6130 877e4a30a808b43365804733b016d032fc3ff69dd3542dbcc63c2709f11f2b3c 72
+IOCS build/tapeos-4800.bin 7146 50a312c168a9833d7f557ff0f5840563b5b90bbd7d3506db1504042bd415e760 72
 
 # --- Interface constants (equates). Values in decimal.
 EQU src/common.inc I_INKEY 0
@@ -185,16 +185,16 @@ HASH c3fd4201c59aa0731501823d80d72199fce13cc985b5def8c214dfb7422056d7 build/gwts
 HASH 122991d47fae2219070988b9ffd67d63d2acbfa3453b87edbc1b0e9f1a3142eb build/gramsv.bin
 HASH 23214bc1f379aae8b921eb9e652c7be6cf7c25669b4f7402facbacb058e32018 build/rdgtst.bin
 HASH 687aab668406dca9b26ff3c4fce82d4a4c9f9b6f2be4de44a025f8ff3dcd0e4a build/grmtst.bin
-HASH bfef5fe0031f8ecd8a567ce5e57370dffd17f7919722b75f8e41c660eebcbf09 build/fs2mod.bin
-HASH 83ec7b96d37a0038d4b5c90b7a805ae16a9df76c40b5bb58607743d5303a4c7d build/fs2utl.bin
-HASH b61763b26a5f96f9ee5f69439d795b46a8d96d9959b37a01ce0b21005af65d38 build/fsutil.bin
+HASH b26920c013efde038c129957ff608ef014d408c4419febcbf4f2845befa9e78e build/fs2mod.bin
+HASH 34871309374ea08f2dbe4188a03dacf33bfbaa9369a2830e2374e711a5212149 build/fs2utl.bin
+HASH 0f65ae2cae6237a216da3296f234a4e44c450d051449e17505911f8b25880653 build/fsutil.bin
 HASH 144beb6dc74b94d44f76b5beeb929488be183afcafb3df37b62181f59bc50926 build/fs2tst.bin
 HASH c19d501bcb7164195139d5debec58e5e8cebb4fe8c0cde4d213e41d2ce1e9351 build/fsmven.bin
 HASH 3e318c41b03d0abbc240be931ea4c4aa073b22ae43b9764c0a9ed1cf6098f7e9 build/fsmven-test.bin
 HASH bcf1e91f9d841dfa30004a5a4547752bd54a4a8bcfa27ef8f9e9fa08d6953455 build/fsmtst.bin
 HASH 97bf8c2a12ab25e579f43e0cd65ba08682a6369b3a0bb0c2e94c0a98d9766bd2 build/fsmprf.bin
-HASH 9351e95aea8799df21b200700c611d1c577344b24c88e80c10e1e64ea01f8be7 build/pathrun.bin
-HASH 1778aad4b56f23d34e6bc504b63becb30f6162e537ccd619900d0b636c9f5e72 build/ddmap.bin
+HASH 39e7ccf72d9eaa4ab926be62772f421d7aff1fe6cb6346a34a0bfd7605a723ef build/pathrun.bin
+HASH 3fd511484cd168942b1fee0e5dfcc3ce72ba4c03ce9c0adcf26ea2c1f45a29e5 build/ddmap.bin
 HASH f2c3af07917750c5cd93ea9f647c9b0119417b086a4aad942de9fa45bfda3469 build/cfddovl.bin
 HASH 6fec376b959d5a3f9ebe848640a84574ad5a97c0b698073af9b99662620a7b7a build/ddtst.bin
 HASH b4ebe0729b9f6d0f8543a796138433411028e1e5834424a780bea30dbf5cc619 build/ddhello.tosr

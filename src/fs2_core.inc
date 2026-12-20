@@ -120,6 +120,9 @@ v_done:
         ld      (0e904h), a             ; the IOCS left them
         pop     af
         ret
+rd_wblk:                                ; DIRBUF <- (w_blk)
+        ld      de, (w_blk)
+        ; fall into rd_dir
 rd_dir:                                 ; de = block -> DIRBUF
         ld      hl, DIRBUF
         jr      v_read
@@ -208,8 +211,7 @@ ldir_go:
 ; rd_tdir: read (w_blk) into DIRBUF and check the TDIR
 ; magic.  Carry = I/O error / corrupt.
 rd_tdir:
-        ld      de, (w_blk)
-        call    rd_dir
+        call    rd_wblk
         ret     c
         ld      hl, DIRBUF
         ld      de, mg_tdir
@@ -452,8 +454,7 @@ nn_lp:
         ld      a, c
         or      a
         jr      nz, nn_bad              ; junk after the padding
-        ld      a, (hl)
-        call    upcase_a
+        call    upcase_hl
         ld      (hl), a
 nn_chk:
         cp      021h
@@ -488,6 +489,9 @@ is_sep:
         ret
 
 ; upcase_a: a = upper-case(a) for a-z.
+upcase_hl:                              ; a = upper-case((hl))
+        ld      a, (hl)
+        ; fall into upcase_a
 upcase_a:
         cp      'a'
         ret     c
@@ -570,7 +574,6 @@ fid_nx:
         jr      nc, fid_blk
         or      a
         jr      z, fid_absent
-        jr      fid_corrupt
 fid_corrupt:
         ld      a, 1
         jr      fid_scf
@@ -630,12 +633,8 @@ fsl_extend:
         ret     c
         ld      hl, (DIRBUF + 8)
         ld      (t_parent), hl
-        ld      hl, (w_blk)
-        ld      (t_tailblk), hl         ; alloc clobbers w_blk
-        ld      hl, 1
-        call    alloc_blocks            ; hl = new block
+        call    alloc1_tail             ; hl = new block
         ret     c
-        ld      (t_newblk), hl
         xor     a                       ; plain block, no dots
         call    make_dir_block
         ret     c
@@ -660,6 +659,9 @@ fsl_extend:
         ENDIF
 ; write_entry: entcopy -> (e_blk)/(e_slot).  With A = 1 the
 ; slot is cleared instead.  Carry = I/O error.
+write_entry1:                           ; clear-the-slot form
+        ld      a, 1
+        ; fall into write_entry
 write_entry:
         ld      (t_dots), a
         ld      de, (e_blk)
@@ -700,13 +702,15 @@ stamp_ent:
 
 ; make_entcopy: entcopy from PB name/attr/load, (t_start),
 ; PB size, and the current time as mtime.
+name_to_entcopy:
+        ld      hl, FS2PB + PB_NAME
+        ld      de, entcopy
+        jp      ldir16
 make_entcopy:
         ld      hl, entcopy
         ld      b, 32
         call    zero_hl_b
-        ld      hl, FS2PB + PB_NAME
-        ld      de, entcopy
-        call    ldir16
+        call    name_to_entcopy
         ld      a, (FS2PB + PB_ATTR)
         ld      (entcopy + 16), a
         ld      hl, (FS2PB + PB_LOAD)
@@ -734,8 +738,7 @@ mtime_now:
         call    a_shl_b
         push    hl
         ld      a, (FSMSCR + 100 + 1)
-        ld      b, 5
-        call    a_shl_b
+        call    a_shl5
         pop     de
         add     hl, de
         ld      a, (FSMSCR + 100 + 2)
@@ -747,8 +750,7 @@ mtime_now:
         call    a_shl_b
         push    hl
         ld      a, (FSMSCR + 100 + 4)
-        ld      b, 5
-        call    a_shl_b
+        call    a_shl5
         pop     de
         add     hl, de
         ld      a, (FSMSCR + 100 + 5)
@@ -763,6 +765,9 @@ mt_zero:
         ret
 
 ; a_shl_b: hl = a << b.  add_a_hl: hl += a.
+a_shl5:                                 ; hl = a << 5
+        ld      b, 5
+        ; fall into a_shl_b
 a_shl_b:
         ld      l, a
         ld      h, 0
@@ -803,6 +808,9 @@ idx_load_w:
         ld      de, mg_tosg
         jp      magic_ok
 
+load_tail:                              ; IDXBUF <- (t_tailblk)
+        ld      hl, (t_tailblk)
+        ; fall into load_blk
 ; load_blk: hl = TOSG block -> IDXBUF, (w_blk) set.
 load_blk:
         ld      (w_blk), hl
@@ -842,6 +850,13 @@ ext_ptr:
         IF      NOT DEFINED FS2_UTL
 ; ext_put88: copy the FSMSCR+88 extent into slot a of
 ; the TOSG block in IDXBUF.
+ext_len_ptr:                            ; a = slot -> hl = &len
+        call    ext_ptr
+        inc     hl
+        inc     hl
+        inc     hl
+        inc     hl
+        ret
 ext_put88:
         call    ext_ptr
         ex      de, hl
@@ -851,6 +866,18 @@ ext_put88:
 ; alloc_blocks: hl = blocks wanted (> 0) -> hl = start.
 ; First-fit over the TOSG chain.  Carry = no fitting extent
 ; / corrupt index.  (t_want) holds the request.
+alloc1_new:                             ; -> (t_newblk), carry = full
+        call    alloc1
+        ret     c
+        ld      (t_newblk), hl
+        ret
+alloc1_tail:                            ; (w_blk) -> (t_tailblk) first
+        ld      hl, (w_blk)
+        ld      (t_tailblk), hl
+        jr      alloc1_new
+alloc1:                                 ; one block
+        ld      hl, 1
+        ; fall into alloc_blocks
 alloc_blocks:
         ld      (t_want), hl
         call    idx_first
@@ -931,11 +958,7 @@ am_blk:
         ld      c, 0
 am_lp:
         ld      a, c
-        call    ext_ptr
-        inc     hl
-        inc     hl
-        inc     hl
-        inc     hl
+        call    ext_len_ptr
         ld      e, (hl)
         inc     hl
         ld      d, (hl)                 ; de = length
@@ -989,7 +1012,7 @@ er_pull:
         ld      hl, (IDXBUF + 8)
         ld      a, h
         or      l
-        jr      z, er_save              ; no next block: done
+        jp      z, save_idx             ; no next block: done
         ld      (t_nextblk), hl
         ld      hl, (w_blk)
         ld      (t_tailblk), hl
@@ -1005,8 +1028,7 @@ er_pull:
         ld      de, FSMSCR + 88
         call    ldir8
         ; append the pulled extent to the previous block
-        ld      hl, (t_tailblk)
-        call    load_blk
+        call    load_tail
         ret     c
         ld      a, (IDXBUF + 4)
         call    ext_put88               ; append at the tail slot
@@ -1021,9 +1043,6 @@ er_pull:
         xor     a
         ld      (t_slot), a
         jr      er_loop
-er_save:
-        jp      save_idx
-
 ; fb_record: hl = neighbour cell pair (block, slot);
 ; record (w_blk) and slot c there.  Preserves bc/de.
 fb_record:
@@ -1135,11 +1154,7 @@ fb_next:
         call    load_blk
         ret     c
         ld      a, (t_rightslot)
-        call    ext_ptr
-        inc     hl
-        inc     hl
-        inc     hl
-        inc     hl
+        call    ext_len_ptr
         ld      e, (hl)
         inc     hl
         ld      d, (hl)
@@ -1255,12 +1270,8 @@ ei_carry:
         call    idx_next
         jr      nc, ext_insert
         ; allocate a fresh tail chain block
-        ld      hl, (w_blk)
-        ld      (t_tailblk), hl
-        ld      hl, 1
-        call    alloc_blocks
+        call    alloc1_tail
         ret     c
-        ld      (t_newblk), hl
         ld      hl, IDXBUF
         ld      de, mg_tosg
         call    zero_stamp
@@ -1272,8 +1283,7 @@ ei_carry:
         ld      de, (t_newblk)
         call    wr_idx
         ret     c
-        ld      hl, (t_tailblk)
-        call    load_blk
+        call    load_tail
         ret     c
         ld      hl, (t_newblk)
         ld      (IDXBUF + 8), hl
@@ -1444,7 +1454,7 @@ scan_push:
         ld      (t_pushdep), a
         ld      a, (t_stkcnt)
         cp      16
-        jr      nc, sp_bad
+        jp      nc, sr_bad
         ld      (t_pushhl), hl
         call    stk_ptr
         ld      de, (t_pushhl)
@@ -1457,9 +1467,6 @@ scan_push:
         ld      hl, t_stkcnt
         inc     (hl)
         ret                             ; carry clear from cp
-sp_bad:
-        jp      sr_bad
-
 ; cmp_hl_de: compare hl with de, preserving hl.
 cmp_hl_de:
         push    hl
@@ -1517,6 +1524,9 @@ sec_to_pb_size:
 ; HL = entcopy, PB fields filled.  Carry = absent/corrupt.
 ; svc_open_dir: a = 1 also rejects "." / ".." names.
 ; v_open + norm_name (+ reserved) + get_dir -> (w_head).
+svc_open_dir1:                          ; create-name rules form
+        ld      a, 1
+        ; fall into svc_open_dir
 svc_open_dir:
         ld      (t_dots), a
         call    v_open
@@ -1545,8 +1555,7 @@ fa_present:
 
 ; open_find: svc_open_dir (create-name rules) + find.
 open_find:
-        ld      a, 1
-        call    svc_open_dir
+        call    svc_open_dir1
         ret     c
         jp      find_in_dir
 
@@ -1560,14 +1569,14 @@ fs2_find:
         jp      z, fid_corrupt          ; 1 = corrupt
         inc     a                       ; 0 = absent: fallback
         ; Overlay fallback (spec 3.7.6): a dot-name
-        ; absent from the root is sought in /LIB, the
-        ; standard LIBPATH directory on the same
-        ; drive.  Root first keeps old flat disks
-        ; working; PB_DIR then names /LIB.
+        ; absent from the root is sought in /SHARE,
+        ; then in old /LIB, on the same drive.  Root
+        ; first keeps old flat disks working; PB_DIR
+        ; then names the directory that held it.
         ld      hl, (FS2PB + PB_DIR)
         ld      a, h
         or      l
-        jr      nz, lt_no               ; not the root
+        jp      nz, lt_no               ; not the root
         call    lib_try
         ret     c
 f2f_ok:
@@ -1575,11 +1584,15 @@ f2f_ok:
         ret                             ; carry clear from find
 
 ; lib_try: PB_NAME is a dot-name absent from the root
-; (v_open done) -> find it in /LIB.  Found: carry
-; clear, entcopy/PB filled, PB_DIR = /LIB head.
-; Absent/corrupt: carry set (A = 0/1 as find_in_dir),
-; PB_NAME restored.  The saved name overlays the scan
-; visited table (FSMSCR+0..15), dead during a find.
+; (v_open done) -> find it in /SHARE, then old /LIB
+; (FHS layout, spec 3.7.6).  Found: carry clear,
+; entcopy/PB filled, PB_DIR = that directory's head.
+; Absent/corrupt: carry set (A = 0/1 as find_in_dir;
+; corruption aborts instead of trying the next
+; directory), PB_NAME restored.  The saved name
+; overlays the scan visited table (FSMSCR+0..15) and
+; the stage byte FSMSCR+16, both dead during a find
+; (entcopy sits at FSMSCR+32).
 lib_try:
         ld      a, (FS2PB + PB_NAME)
         cp      '.'
@@ -1589,6 +1602,45 @@ lib_try:
         ld      de, FSMSCR
         call    ldir16                  ; save the name
         pop     hl
+        xor     a
+        ld      (FSMSCR + 16), a        ; stage 0 = /SHARE
+        ld      (hl), 'S'
+        inc     hl
+        ld      (hl), 'H'
+        inc     hl
+        ld      (hl), 'A'
+        inc     hl
+        ld      (hl), 'R'
+        inc     hl
+        ld      (hl), 'E'
+        inc     hl
+        ld      b, 11
+        call    pad_sp                  ; PB_NAME = "SHARE"
+lt_go:
+        ld      hl, (v_root)
+        ld      (w_head), hl
+        call    find_in_dir
+        jr      c, lt_next
+        call    ent_isdir
+        jr      z, lt_next_a0           ; not a directory
+        ld      hl, (entcopy + 20)
+        ld      (w_head), hl            ; directory head
+        call    lt_name_back
+        call    find_in_dir
+        jr      c, lt_next
+        ld      hl, (w_head)
+        jp      set_pb_dir              ; PB_DIR = holder
+lt_next_a0:
+        xor     a                       ; absent, not corrupt
+lt_next:
+        or      a
+        jr      nz, lt_restore          ; corrupt: A = 1
+        ld      a, (FSMSCR + 16)
+        or      a
+        jr      nz, lt_absent           ; /LIB tried too
+        inc     a
+        ld      (FSMSCR + 16), a        ; stage 1 = /LIB
+        ld      hl, FS2PB + PB_NAME
         ld      (hl), 'L'
         inc     hl
         ld      (hl), 'I'
@@ -1597,21 +1649,9 @@ lib_try:
         inc     hl
         ld      b, 13
         call    pad_sp                  ; PB_NAME = "LIB"
-        ld      hl, (v_root)
-        ld      (w_head), hl
-        call    find_in_dir
-        jr      c, lt_restore
-        call    ent_isdir
-        jr      z, lt_nodir
-        ld      hl, (entcopy + 20)
-        ld      (w_head), hl            ; /LIB head
-        call    lt_name_back
-        call    find_in_dir
-        ret     c
-        ld      hl, (w_head)
-        jp      set_pb_dir              ; PB_DIR = /LIB
-lt_nodir:
-        xor     a                       ; LIB is not a directory
+        jr      lt_go
+lt_absent:
+        xor     a
         scf
 lt_restore:
         push    af
@@ -1652,8 +1692,7 @@ st_e_save:
 ; and the PB must not be touched (PB_SIZE/PB_LOAD are read
 ; at COMMIT).
 fs2_alloc:
-        ld      a, 1
-        call    svc_open_dir
+        call    svc_open_dir1
         ret     c
         ld      a, (FS2PB + PB_FLAG)
         and     2
@@ -1747,8 +1786,7 @@ fa_alloc:
         ld      (st_start), hl
         jr      fa_done
 fa_zero:
-        ld      hl, 0
-        ld      (st_start), hl
+        ld      (st_start), hl          ; hl = 0 here
 fa_done:
         ld      a, (v_drv)
         ld      (st_drive), a
@@ -1882,14 +1920,13 @@ fs2_delete:
         ret     c
         ld      a, (entcopy + 16)
         and     ATTR_DIR | ATTR_RO
-        jr      nz, fd_bad
+        jr      nz, fc_bad
         ld      hl, (entcopy + 20)
         ld      (t_start), hl
         call    ent_sectors
-        jr      c, fd_bad               ; over 16-bit sectors
+        jr      c, fc_bad               ; over 16-bit sectors
         ld      (t_len), de
-        ld      a, 1
-        call    write_entry             ; clear the slot
+        call    write_entry1            ; clear the slot
         ret     c
         ld      hl, (t_start)
         ld      a, h
@@ -1897,26 +1934,20 @@ fs2_delete:
         ret     z                       ; empty file: done
         ld      de, (t_len)
         jr      free_if_unlinked
-fd_bad:
-        jr      fc_bad
-
 ; fs2_mkdir: PB drive/dir(parent)/name -> PB_DIR = new
 ; directory head.  The new directory's "." points at
 ; itself, ".." at the parent.
 fs2_mkdir:
-        ld      a, 1
-        call    svc_open_dir
+        call    svc_open_dir1
         ret     c
         ld      hl, (w_head)
         ld      (t_parent), hl
         call    find_absent
-        jr      c, fm_bad               ; exists / corrupt
+        jr      c, fc_bad               ; exists / corrupt
         call    free_slot               ; in (w_head) = parent
         ret     c
-        ld      hl, 1
-        call    alloc_blocks            ; preserves e_blk/e_slot
-        jr      c, fm_bad
-        ld      (t_newblk), hl
+        call    alloc1_new              ; preserves e_blk/e_slot
+        jr      c, fc_bad
         ld      a, 1
         call    make_dir_block          ; parent in t_parent,
                                         ; head in t_newblk
@@ -1936,9 +1967,6 @@ fs2_mkdir:
         ret     c
         ld      hl, (t_newblk)
         jp      set_pb_dir              ; carry clear (xor in set_pb_dir)
-fm_bad:
-        jr      fd_bad
-
         ENDIF
 ; make_dir_block: write a fresh TDIR block at (t_newblk)
 ; with parent (t_parent); A = 1 adds the "." / ".." head
@@ -2017,20 +2045,17 @@ fr_nx:
         call    dir_chain_next
         jr      nc, fr_blk
         or      a
-        jr      z, fr_empty
-        jr      fr_bad
+        jr      nz, fr_bad
 fr_empty:
         ; clear the parent entry (e_blk/e_slot from the find;
         ; DIRBUF has moved on but the location is recorded)
-        ld      a, 1
-        call    write_entry
+        call    write_entry1
         ret     c
         ; free the chain blocks
         ld      hl, (t_newblk)
         ld      (w_blk), hl
 fr_free:
-        ld      de, (w_blk)
-        call    rd_dir
+        call    rd_wblk
         ret     c
         ld      hl, (DIRBUF + 4)
         ld      (t_nextblk), hl
@@ -2076,9 +2101,7 @@ fs2_link:
         call    free_slot
         ret     c
         ; build the link entry from the source entry
-        ld      hl, FS2PB + PB_NAME
-        ld      de, entcopy
-        call    ldir16
+        call    name_to_entcopy
         ld      hl, (entcopy + 20)
         ld      a, h
         or      l
@@ -2116,12 +2139,10 @@ fs2_path:
         ; else with a colon is rejected by norm_name
         ; as a malformed component, as before)
         ld      hl, (p_ptr)
-        ld      a, (hl)
-        call    upcase_a
+        call    upcase_hl
         ld      c, a                    ; F / R candidate
         inc     hl
-        ld      a, (hl)
-        call    upcase_a
+        call    upcase_hl
         cp      'D'
         jr      nz, fp_nodrive
         inc     hl
@@ -2217,15 +2238,14 @@ fp_absent:
         jr      nz, fp_bad1             ; corrupt
         ; Overlay fallback (spec 3.7.6): "/.NAME" absent
         ; from the root is sought in /LIB (lib_try);
-        ; fp_last then re-finds it there (w_head = /LIB)
+        ; fp_last then re-finds it there (w_head = holder)
         ; and reports exists/directory/trailing as usual.
         ld      hl, (FS2PB + PB_DIR)
         ld      a, h
         or      l
         jr      nz, fp_absent2          ; parent not root
         call    lib_try
-        jr      c, fp_absent2
-        jr      fp_last
+        jr      nc, fp_last
 fp_absent2:
         ld      a, (p_trail)
         add     a, a
@@ -2300,8 +2320,7 @@ pc_copy:
         ld      a, b
         or      a
         jr      z, pc_toolong
-        ld      a, (hl)
-        call    upcase_a
+        call    upcase_hl
         ld      (de), a
         inc     hl
         inc     de

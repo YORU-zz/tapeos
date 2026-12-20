@@ -1388,7 +1388,7 @@ fsm_stub29:
         jr      fsm_dispatch
 fsm_stub30:
         ld      b, 15
-        jr      fsm_dispatch
+        ; fall into fsm_dispatch
 ; fsm_dispatch: b = FSMOD entry index (1-9 services).
 fsm_dispatch:
         ld      c, FSM_V_DISPATCH
@@ -1559,7 +1559,7 @@ fsm_core_tbl:
 fsm_ensure_seat:
         ld      de, FSMVEN_SEAT
         ld      ix, 1632
-        jp      fsm_ensure_raw
+        ; fall into fsm_ensure_raw
 
 ; fsm_ensure_raw: hl = TOSD name (10B), de = seat,
 ; bc = magic (4B), ix = seat capacity. Load unless the
@@ -1785,7 +1785,12 @@ env_clr:
                                 ; (the old 19 ate the 'F'
                                 ; of the LIBPATH default)
         ld      de, ENV_LIB_CELL
-        ld      bc, 18
+        IF      DEFINED TARGET_PC88
+        ld      bc, 18          ; 31-char cell, no consumer:
+                                ; old default kept (3.7.6)
+        ELSE
+        ld      bc, 40          ; 39 chars + NUL
+        ENDIF
         ldir
 env_ready:
         pop     af
@@ -1902,7 +1907,11 @@ env_cr_lp:
 env_def_path:
         db      "FD0:/BIN;RD0:/BIN", 0
 env_def_lib:
+        IF      DEFINED TARGET_PC88
         db      "FD0:/LIB;RD0:/LIB", 0
+        ELSE
+        db      "FD0:/SHARE;FD0:/LIB;RD0:/SHARE;RD0:/LIB", 0
+        ENDIF
         ENDIF
 
 ; ---------------------------------------------------------------

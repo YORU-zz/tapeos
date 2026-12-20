@@ -82,7 +82,7 @@ wantarray/sleep（即時復帰）。
 - `use Foo;`／`use Foo qw(a b);`／`use Foo ();`／
   `require Foo;`／`require "file.pl";`／`do "file";`。
 - 探索は `@INC` 順です。初期値は `.` の後に LIBPATH
-  （既定 `FD0:/LIB;RD0:/LIB`）を `;` で割ったものです。
+  （既定 `FD0:/SHARE;FD0:/LIB;RD0:/SHARE;RD0:/LIB`）を `;` で割ったものです。
   `Foo::Bar` は `FOO/BAR.PM` と `Foo/Bar.pm` の両方を試します。
   パス形式（`/`／`:`／`.` を含む名前）は直接開き、失敗したら
   `@INC` の各ディレクトリの下も探します。

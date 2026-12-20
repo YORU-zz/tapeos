@@ -253,15 +253,13 @@ kern_return:
         ld      sp, STACKTOP
         ld      a, (fe_prog)
         or      a
-        jr      z, krt_restore
-        ; A program is resident at FRONT_BASE (it overwrote the
-        ; front on an overlapping R load). Do NOT restore the
-        ; front - that would erase the program. Enter the
-        ; monitor quietly (no banner: the prompt looks like
-        ; the shell's); the user runs the program with G, and
-        ; the launch clears fe_prog so the front is restored
-        ; when the program returns.
-        jr      mon_loop
+        ; A program resident at FRONT_BASE (it overwrote the
+        ; front on an overlapping R load) must not be erased
+        ; by a front restore: enter the monitor quietly (no
+        ; banner: the prompt looks like the shell's); the
+        ; user runs the program with G, and the launch clears
+        ; fe_prog so the front is restored on return.
+        jr      nz, mon_loop
 krt_restore:
         call    front_restore
         jr      c, kern_monitor

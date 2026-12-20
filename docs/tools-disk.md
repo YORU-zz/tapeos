@@ -16,7 +16,8 @@ TRUE／FALSE と PAGE.TXT／HELLO.TSH サンプルを、版10＋
 | 場所 | 内容 |
 |---|---|
 | `/BIN` | TSCM、DIR、FSUTIL、CAT、GREP、WC、HEAD、TAIL、SORT、SED、AWK、MORE、LESS、DIFF、PATCH、RCS、COPY、REN、DEL、REBUILD、NEWFILE、TLINK、SAR、TMAKE、MT、WAVTAPE、TOUCH、ECHO、DATE、TIME、CAL、TISH |
-| `/LIB` | .CFIO、.CFDDOVL、.CFT1OVL、.CFHDOVL、.CFLOOVL、.CFAUOVL、.TSCMOVL（LIBPATH 結線済みオーバーレイ）、CLIB.A（CC ライブラリアーカイブ。CLIB2.A はフルセット化で大きくなり容量のため未収録、cc2.d88 参照。CLIB3.A／CLIB4.A は cc3.d88）、STDIO.H、STRING.H、STDLIB.H、MATH.H、SCHEME.H、SCMLIB.H、CTYPE.H、UNISTD.H、FCNTL.H、ERRNO.H（残りの新規ヘッダ LIMITS.H 等は容量のため cc3.d88 のみ）（MATHLIB.A／MATHLIB2.A／SCHEME.A は容量のため未収録。cc.d88／cc2.d88 参照） |
+| `/SHARE` | .CFIO、.CFDDOVL、.CFT1OVL、.CFHDOVL、.CFLOOVL、.CFAUOVL、.TSCMOVL（LIBPATH 結線済みオーバーレイ） |
+| `/LIB` | CLIB.A（CC ライブラリアーカイブ。CLIB2.A はフルセット化で大きくなり容量のため未収録、cc2.d88 参照。CLIB3.A／CLIB4.A は cc3.d88）、STDIO.H、STRING.H、STDLIB.H、MATH.H、SCHEME.H、SCMLIB.H、CTYPE.H、UNISTD.H、FCNTL.H、ERRNO.H（残りの新規ヘッダ LIMITS.H 等は容量のため cc3.d88 のみ）（MATHLIB.A／MATHLIB2.A／SCHEME.A は容量のため未収録。cc.d88／cc2.d88 参照） |
 | `/ETC` | INITRC（起動スクリプト。init は `/ETC/INITRC` 優先、旧ルートへフォールバック） |
 | `/DOC` | INDEX.MD、KANJI.MD（GUIDE.MD／REF.MD は表示範囲形の容量確保で2026-12-19に外しました。shell.d88 にあります） |
 | `/SAMPLE` | SUM.AWK（RE.AWK／DATA.CSV／FRUIT.TXT／FIX.SED／VEG.TXT／KANJI.TXT は COPY -r 成長の容量確保で外しました。ソースは src/ に残存） |
@@ -71,4 +72,4 @@ TMSH の `r 名前` はルートで見つからない場合に PATHRUN
 mtime が固定され、像がバイト再現可能になります
 （build.sh はこれで tools.d88 を生成しています）。
 
-CAT／MORE／LESS、GREP、WC、SED、AWK、WICS 系の CFIO ローダーは ver.1 の `.CFIO` を FS2_PATH `/.CFIO` で解決して読み込み、ルートに無ければ `/LIB/.CFIO` へフォールバックします（本盤では `/LIB` 配置。旧ルート平置きも読めます）。TSCM の `.TSCMOVL` も同様に `/LIB` 配置です。PATHRUN の `-x` 実行で CFIO 消費者を起動した場合も、復帰トランポリン（0xC700）と呼び出し側スタックの使用により、CFIO が PATHRUN 本体（0x9000席）を上書きしても正常に戻ります。ファイル指定は `FD0:/SAMPLE/SUM.AWK` のようなデバイス記述子が使えます。
+CAT／MORE／LESS、GREP、WC、SED、AWK、WICS 系の CFIO ローダーは ver.1 の `.CFIO` を FS2_PATH `/.CFIO` で解決して読み込み、ルートに無ければ `/SHARE/.CFIO` へフォールバックします（本盤では `/SHARE` 配置。旧ルート平置きも読めます）。TSCM の `.TSCMOVL` も同様に `/SHARE` 配置です。PATHRUN の `-x` 実行で CFIO 消費者を起動した場合も、復帰トランポリン（0xC700）と呼び出し側スタックの使用により、CFIO が PATHRUN 本体（0x9000席）を上書きしても正常に戻ります。ファイル指定は `FD0:/SAMPLE/SUM.AWK` のようなデバイス記述子が使えます。

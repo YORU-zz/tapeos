@@ -53,7 +53,7 @@
 ; set, and gets a synthetic 16-byte entry at DIRBUF+16.
 ; That is what lets the FSMOD veneer/module, the seat
 ; overlays and the front load from a ver.1 root (and a
-; dot-name from /LIB) before any module is resident,
+; dot-name from /SHARE or old /LIB) before any module is resident,
 ; with no EMM stash assumed. A program that overwrites
 ; low RAM (the CP/M guest TPA at 0x0100) destroys the
 ; reader; the magic check then fails and the nucleus
@@ -566,11 +566,13 @@ fdw_to:
 ; carry clear; carry set = not ver.1 / absent / broken /
 ; a directory / over the 64 KB old-interface limits.
 ; On carry, A = 1 when the volume is FS1 ver.1 (the name
-; is simply absent from root//LIB), A = 0 otherwise; a
+; is simply absent from root//SHARE//LIB), A = 0
+; otherwise; a
 ; caller whose seat overlaps the FSMOD module seat
 ; (TISH) uses this to avoid an FS_BEGIN module reload
 ; that would overwrite it (spec 3.7.2).
-; A dot-name absent from the root is sought in /LIB,
+; A dot-name absent from the root is sought in /SHARE
+; then /LIB (pre-SHARE disks),
 ; mirroring the FS2 overlay fallback (spec 3.7.6).
 ; Boot use sets (v1_drv)/(v1_runtime) = 0 and calls
 ; v1_scan directly (the IOCS table does not exist yet;
@@ -642,24 +644,42 @@ v1_super:
         ld      hl, (v1_root)
         call    v1_chain
         jr      nc, v1_found
-        ; dot-name: /LIB fallback
+        ; dot-name: /SHARE then /LIB fallback
+        ; (FHS layout, spec 3.7.6; /LIB kept for
+        ; pre-SHARE disks, root first above)
         ld      a, (NAMEBUF)
         cp      '.'
         jp      nz, v1_bad
-        ld      hl, str_libname
+        xor     a
+        ld      (v_diridx), a
+v1_dirtry:
+        ld      hl, str_sharename
+        ld      a, (v_diridx)
+        or      a
+        jr      z, v1_dirhave
+        ld      de, 10
+        add     hl, de          ; str_libname
+v1_dirhave:
         ld      (v1_want), hl
         ld      a, 1
         ld      (v1_wantdir), a
         ld      hl, (v1_root)
         call    v1_chain
-        jp      c, v1_bad
+        jr      c, v1_dirnext
         ld      hl, NAMEBUF
         ld      (v1_want), hl
         xor     a
         ld      (v1_wantdir), a
-        ld      hl, (v1_fstart)  ; /LIB head block
+        ld      hl, (v1_fstart)  ; directory head
         call    v1_chain
-        jp      c, v1_bad
+        jr      nc, v1_found
+v1_dirnext:
+        ld      a, (v_diridx)
+        inc     a
+        ld      (v_diridx), a
+        cp      2
+        jr      c, v1_dirtry
+        jp      v1_bad
 v1_found:
         ld      a, (v1_fattr)
         and     1
@@ -829,11 +849,15 @@ str_tos1:
         db      'T','O','S','1'
 str_tdir:
         db      'T','D','I','R'
+str_sharename:
+        db      'S','H','A','R','E',' ',' ',' ',' ',' '
 str_libname:
         db      'L','I','B',' ',' ',' ',' ',' ',' ',' '
 str_bodyname:
         db      '.','T','O','S','B','O','D','Y',' ',' '
 
+v_diridx:
+        db      0
 v_nblocks:
         db      0
 v_block:

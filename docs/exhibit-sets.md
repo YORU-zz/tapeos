@@ -184,7 +184,7 @@ UTF-8 版文書をディスク用に複製することはしません。
 dd-mmap は TapeOS の根幹機能として展示に基本組み込みます。
 現行の収録形は専用盤 `images/ddmap.d88`（DDMAP＋DDHELLO＋
 PATHRUN＋.CFIO／.CFDDOVL＋DDTST＋常駐一式）と
-`images/tools.d88`（`/LIB/.CFDDOVL`）です。
+`images/tools.d88`（`/SHARE/.CFDDOVL`）です。
 UNI# 3枚は満杯のため UNI# 本体への収録は再配分を伴い、
 ロードマップ19の同梱確定で扱います。詳細は
 [programs/ddmap.md](programs/ddmap.md) と interface-spec

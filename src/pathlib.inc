@@ -32,33 +32,27 @@ PL_PB           equ     0e9c0h          ; FSMPB (spec 3.7.2)
 ; works read-only.
 pl_env_path:
         xor     a
-        rst     008h
-        db      05fh                    ; ENV get PATH
-        ret     nc
-        ld      hl, pl_def_path
-        scf
-        ret
+        ld      de, pl_def_path
+        jr      pl_env
 pl_env_lib:
         ld      a, 2
-        rst     008h
-        db      05fh                    ; ENV get LIBPATH
-        ret     nc
-        ld      hl, pl_def_lib
-        scf
-        ret
+        ld      de, pl_def_lib
+        jr      pl_env
 pl_def_path:
         db      "FD0:/BIN;RD0:/BIN", 0
 pl_def_lib:
-        db      "FD0:/LIB;RD0:/LIB", 0
+        db      "FD0:/SHARE;FD0:/LIB;RD0:/SHARE;RD0:/LIB", 0
 
 ; pl_cwd: b = drive -> hl = cwd LE32 cell (0 = root),
 ; carry = no ENV service / bad drive (hl = pl_zero).
 pl_cwd:
         ld      a, 4
+        ld      de, pl_zero
+pl_env:                                 ; a = ENV op, de = default
         rst     008h
-        db      05fh
+        db      05fh                    ; ENV service
         ret     nc
-        ld      hl, pl_zero
+        ex      de, hl
         scf
         ret
 pl_zero:
