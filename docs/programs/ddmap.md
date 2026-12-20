@@ -160,6 +160,8 @@ DDMAP resize EM0:|EM1: PAGES
 DDMAP compact
 ```
 
+台帳一覧は [DIR](dir.md) でも直接表示できます（`dir SG0:` 等、2026-12-20。DIR がメタを読み取り専用で読み、`DDMAP dir` と同じ行形式で出します。名前パターンと `-p` ページングは DIR 側の追加です）。
+
 - `init` は MM0:／EM0:／GR0: を初期化します（既存ファイルは
   消えます）。`init em1` は初期化後に EM1: を追加します。
   RD 裏付けは `.RD0`／`.RD1`（種別5）で台帳化します

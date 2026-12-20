@@ -37,10 +37,23 @@
 ; the volume check and the listing alike (the TOUCH
 ; rule); an unsupported descriptor (FD1:/HD0: etc.)
 ; is BAD PATTERN.  The dd-mmap segment descriptors
-; (MM0:/EM0:/EM1:/GR0:/SG0:/SYS:) are not TOSD
-; drives and DIR has no segment enumeration service
-; to list them with, so they get a pointer instead:
-; USE DDMAP DIR (DDMAP dir SG0: is the listing).
+; (MM0:/EM0:/EM1:/GR0:/SG0:/SYS:) list the segment
+; ledger directly (2026-12-20 user request: root
+; disk is a dd-mmap environment, so SG0: information
+; must come out of DIR itself, not a USE DDMAP DIR
+; pointer).  DIR reads the meta read-only (MM0: meta
+; at 0x1A00, EM0:/EM1: via the EPOOL service, GR0:
+; via the GRAM cell ports) and prints exactly the
+; DDMAP dir lines for the device: SG0: is every live
+; segment plus the SG0: free/RDRESV/CAP summary,
+; SYS: is the largest-run line plus the MM0: list.
+; A name pattern may follow the descriptor
+; (SG0:FOO*) and filters entries; totals stay
+; whole-device.  -v shows reservation entries, the
+; kind/ref/gen tags, FRAG and (SG0:) the KINDS line,
+; as DDMAP -v does; -p pages as usual.  Not
+; initialised prints NOT INITIALISED, an absent
+; segment NO DEVICE.  DIR never writes the meta.
 ; With no pattern the selected
 ; drive's cwd is listed (ver.1) / the root (ver.0,
 ; which has no cwd; a prefix there just selects the
@@ -86,6 +99,7 @@ IOCS_BASE       equ     0e400h
 DIRBUF          equ     06800h
 IDXBUF          equ     06900h
 C_KEYIN         equ     IOCS_BASE + 3 * 1
+C_EPADR         equ     IOCS_BASE + 3 * 34
 
         org     04000h
         jp      dir_main
@@ -110,6 +124,8 @@ dir_beg:
         jp      c, dir_badpat
         cp      0ffh
         jr      z, dir_beg_go
+        cp      80h
+        jr      nc, dir_seg_go          ; segment dev
         ld      (fs_drv), a
         ld      hl, PATBUF + 4
         ld      de, PATBUF
@@ -118,12 +134,24 @@ dr_strip:
         ld      a, (hl)
         ld      (de), a
         or      a
-        jr      z, dir_beg_go
+        jr      z, dr_strip_done
         inc     hl
         inc     de
         djnz    dr_strip
         xor     a
         ld      (de), a
+dr_strip_done:
+        ld      a, (sg_dev)
+        cp      0ffh
+        jp      z, dir_beg_go
+        jp      dir_seg
+dir_seg_go:
+        and     7fh
+        ld      (sg_dev), a
+        ld      hl, PATBUF + 4
+        ld      de, PATBUF
+        ld      b, 60
+        jr      dr_strip
 dir_beg_go:
         ld      a, (fs_drv)
         call    f2_is_ver1
@@ -226,11 +254,6 @@ dr_legfree:
         ret
 dir_badpat:
         ld      hl, msg_badpat
-        ld      a, (dr_dd)
-        or      a
-        jr      z, dbp_go
-        ld      hl, msg_ddpat
-dbp_go:
         jp      C_PRTMSG
 dir_notosd:
         ld      hl, msg_notosd
@@ -799,6 +822,8 @@ da_start:
         ld      (da_page), a
         ld      (fs_drv), a
         ld      (PATBUF), a
+        ld      a, 0ffh
+        ld      (sg_dev), a
 da_optloop:
         ld      a, (da_idx)
         ld      hl, da_cnt
@@ -902,8 +927,10 @@ prt_verb:
 pv_go:
         jp      C_PRTMSG
 
-; dr_pfx: hl = text -> a = drive 0/1 from an
-; FD0:/RD0: prefix, 0ffh = no prefix; carry set =
+; dr_pfx: hl = text -> a = drive 0/1/2 from an
+; FD0:/RD0:/RD1: prefix, 80h+dev (0 MM0:, 1 EM0:,
+; 2 GR0:, 3 EM1:, 4 SG0:, 5 SYS:) from a dd-mmap
+; segment descriptor, 0ffh = no prefix; carry set =
 ; an unsupported descriptor (??? : form).  hl kept.
 dr_pfx:
         push    hl
@@ -962,37 +989,50 @@ drp_none:
         ret
 drp_bad:
         pop     hl
-        ; dd-mmap segment descriptor (MM/EM/GR/SG/SY)?
-        ; Point at the DDMAP listing instead of a bare
-        ; BAD PATTERN.  hl is not needed by the caller.
-        ld      de, dr_ddtab
-        ld      b, 5
-drp_ddlp:
+        ; dd-mmap segment descriptor (MM0:/EM0:/GR0:/
+        ; EM1:/SG0:/SYS:)?  Three-character table; the
+        ; fourth character is already known to be ':'.
+        ld      de, dr_segtab
+        ld      b, 0                    ; segment dev
+drp_sglp:
         ld      a, (de)
+        or      a
+        jr      z, drp_badout
+        push    hl
+        push    de
+        push    bc
+        ld      c, 3
+drp_sgcmp:
+        ld      a, (hl)
+        call    upcase
+        ex      de, hl
         cp      (hl)
-        jr      nz, drp_ddskip
+        ex      de, hl
+        jr      nz, drp_sgno
         inc     de
         inc     hl
-        ld      a, (de)
-        cp      (hl)
-        jr      z, drp_ddhit
-        dec     hl
+        dec     c
+        jr      nz, drp_sgcmp
+        pop     bc
+        pop     de
+        pop     hl
+        ld      a, b
+        add     a, 80h
+        or      a                        ; carry clear
+        ret
+drp_sgno:
+        pop     bc
+        pop     de
+        pop     hl
         inc     de
-        jr      drp_ddnext
-drp_ddskip:
         inc     de
         inc     de
-drp_ddnext:
-        djnz    drp_ddlp
-        jr      drp_badout
-drp_ddhit:
-        ld      a, 1
-        ld      (dr_dd), a
+        inc     b
+        jr      drp_sglp
 drp_badout:
         scf
         ret
-dr_ddtab:       db      "MMEMGRSGSY"
-dr_dd:          db      0
+dr_segtab:      db      "MM0EM0GR0EM1SG0SYS", 0
 
 msg_verb_short: db      "-v", 0
 msg_verb_long:  db      "--verbose", 0
@@ -1001,8 +1041,6 @@ msg_page_long:  db      "--page", 0
 msg_more:       db      "--MORE-- SPACE/ENTER/q ", 0
 msg_dot:        db      ".", 0
 msg_badpat:     db      "BAD PATTERN", 13, 10, 0
-msg_ddpat:      db      "USE DDMAP DIR"
-                db      13, 10, 0
 msg_banner:
         db      "DIR - TOSD DIRECTORY LIST", 13, 10, 0
 msg_files:
@@ -1018,6 +1056,852 @@ msg_notosd:
         db      "NO TOSD DISK", 13, 10, 0
 msg_ioerr:
         db      "DISK ERROR", 13, 10, 0
+
+; ---------------------------------------------------------------
+; dd-mmap segment listing (MM0:/EM0:/GR0:/EM1:/SG0:/
+; SYS:), read-only.  The meta format and the printed
+; lines mirror DDMAP dir (spec 3.7.8): superblock +
+; bitmap + 20B entries (name 10, start, size, flags,
+; kind, refcount, generation, load).  Meta caches sit
+; where DDMAP puts its own (0x7800..), outside the DIR
+; image; DIR never writes them back.
+; ---------------------------------------------------------------
+SG_MMETA        equ     07800h          ; MM0: meta cache
+SG_DMETA        equ     07a00h          ; dev meta cache
+GRAMST          equ     0e6f0h
+
+; dir_seg: (sg_dev) = 0..5, PATBUF = name pattern.
+dir_seg:
+        ld      a, 10
+        ld      (dm_max), a
+        xor     a
+        ld      (sg_quit), a
+        ld      hl, 01a00h              ; MM0: meta
+        ld      de, SG_MMETA
+        ld      bc, 512
+        ldir
+        ld      hl, SG_MMETA
+        ld      de, sg_sig_mm
+        call    sg_sig4
+        jp      c, sg_noinit
+        ld      a, (SG_MMETA + 4)       ; meta version
+        cp      3
+        jp      nz, sg_noinit
+        ld      a, (SG_MMETA + 27)      ; block shift
+        cp      8
+        jp      nz, sg_noinit
+        ld      a, (sg_dev)
+        cp      4
+        jp      z, sg_all
+        cp      5
+        jp      z, sg_sys
+        call    sg_list_dev
+        ret     nc
+        jp      sg_nodev
+sg_noinit:
+        ld      hl, sg_msg_noinit
+        jp      C_PRTMSG
+sg_nodev:
+        ld      hl, sg_msg_nodev
+        jp      C_PRTMSG
+
+; SYS: largest MM0: run, then the MM0: listing.
+sg_sys:
+        xor     a
+        call    sg_load_dev
+        call    sg_scan
+        ld      hl, sg_msg_sys
+        call    C_PRTMSG
+        ld      hl, (sg_big)
+        call    prt_dec16
+        ld      hl, sg_msg_contig
+        call    C_PRTMSG
+        call    C_CRLF
+        xor     a
+        jp      sg_list_dev
+
+; SG0: every live segment, then the summary line.
+sg_all:
+        ld      hl, 0
+        ld      (sg_free_tot), hl
+        ld      hl, sg_kinds
+        ld      b, 14
+        xor     a
+sg_kz:
+        ld      (hl), a
+        inc     hl
+        djnz    sg_kz
+        xor     a
+        ld      (sg_cur), a
+sg_all_lp:
+        ld      a, (sg_cur)
+        call    sg_present
+        jr      z, sg_all_next
+        ld      a, (sg_cur)
+        call    sg_list_dev             ; absent: skipped
+        ld      a, (sg_quit)
+        or      a
+        ret     nz                      ; -p quit: no totals
+        ld      hl, (sg_free_tot)
+        ld      de, (sg_free)
+        add     hl, de
+        ld      (sg_free_tot), hl
+sg_all_next:
+        ld      a, (sg_cur)
+        inc     a
+        ld      (sg_cur), a
+        cp      4
+        jr      c, sg_all_lp
+        ld      hl, sg_msg_sg
+        call    C_PRTMSG
+        ld      hl, (sg_free_tot)
+        call    prt_dec16
+        ld      hl, sg_msg_free
+        call    C_PRTMSG
+        call    sg_rd_total
+        ld      a, h
+        or      l
+        jr      z, sg_sum_cap
+        push    hl
+        ld      hl, sg_msg_rdresv
+        call    C_PRTMSG
+        pop     hl
+        call    prt_dec16
+sg_sum_cap:
+        ld      hl, (SG_MMETA + 6)      ; cap
+        ld      a, h
+        or      l
+        jr      z, sg_sum_eol
+        push    hl
+        ld      hl, sg_msg_cap
+        call    C_PRTMSG
+        pop     hl
+        call    prt_dec16
+sg_sum_eol:
+        call    C_CRLF
+        ld      a, (da_verb)
+        or      a
+        ret     z
+        ld      hl, sg_msg_kinds
+        call    C_PRTMSG
+        xor     a
+        ld      (sg_kind), a
+sg_k_lp:
+        ld      a, (sg_kind)
+        add     a, '0'
+        call    C_CONOUT
+        ld      a, ':'
+        call    C_CONOUT
+        ld      a, (sg_kind)
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, sg_kinds
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        call    prt_dec16
+        ld      a, ' '
+        call    C_CONOUT
+        ld      a, (sg_kind)
+        inc     a
+        ld      (sg_kind), a
+        cp      7
+        jr      c, sg_k_lp
+        jp      C_CRLF
+
+; sg_rd_total: hl = RAMDISK backing blocks (the
+; DDMAP dir RDRESV figure: RD_BLOCKS + RD_SHADOW).
+sg_rd_total:
+        ld      hl, (0e902h)            ; RD_BLOCKS
+        ld      de, (0e4c1h)            ; RD_SHADOW
+        add     hl, de
+        ret
+
+; sg_list_dev: a = dev 0..3.  Carry set = absent /
+; unreadable (nothing printed, sg_free = 0).
+sg_list_dev:
+        call    sg_load_dev
+        jp      c, sg_list_fail
+        ld      a, (sg_cur)
+        call    sg_dev_name
+        call    C_PRTMSG
+        xor     a
+        ld      (sg_slot), a
+sg_ent_lp:
+        ld      a, (sg_cur)
+        call    sg_dircnt
+        ld      b, a
+        ld      a, (sg_slot)
+        cp      b
+        jp      nc, sg_tot
+        call    sg_ent_ptr
+        ld      a, (hl)
+        or      a
+        jp      z, sg_ent_next          ; free slot
+        ld      (dr_entry), hl
+        ld      a, (sg_dev)
+        cp      4
+        call    z, sg_kind_add          ; SG0: KINDS tally
+        ld      hl, (dr_entry)
+        ld      de, 14                  ; flags
+        add     hl, de
+        ld      a, (hl)
+        and     16                      ; reservation?
+        jr      z, sg_show_chk
+        ld      a, (da_verb)
+        or      a
+        jp      z, sg_ent_next          ; hidden unless -v
+sg_show_chk:
+        call    dr_match
+        jp      c, sg_ent_next
+        call    dr_page                 ; -p: page stop?
+        jr      c, sg_quit_set
+        call    sg_prt_entry
+sg_ent_next:
+        ld      a, (sg_slot)
+        inc     a
+        ld      (sg_slot), a
+        jr      sg_ent_lp
+sg_quit_set:
+        ld      a, 1
+        ld      (sg_quit), a
+        or      a
+        ret
+sg_tot:
+        call    sg_scan
+        ld      a, (sg_cur)
+        call    sg_dev_name
+        call    C_PRTMSG
+        ld      hl, (sg_tot_n)
+        ld      de, (sg_used_n)
+        or      a
+        sbc     hl, de
+        ld      (sg_free), hl
+        call    prt_dec16
+        ld      hl, sg_msg_free
+        call    C_PRTMSG
+        ld      hl, (sg_big)
+        call    prt_dec16
+        ld      hl, sg_msg_contig
+        call    C_PRTMSG
+        ld      a, (da_verb)
+        or      a
+        jp      z, C_CRLF
+        ld      hl, sg_msg_frag
+        call    C_PRTMSG
+        ld      hl, (sg_free)
+        ld      de, (sg_big)
+        or      a
+        sbc     hl, de
+        call    prt_dec16
+        jp      C_CRLF
+sg_list_fail:
+        ld      hl, 0
+        ld      (sg_free), hl
+        scf
+        ret
+
+; sg_prt_entry: entry at (dr_entry), DDMAP dir form.
+sg_prt_entry:
+        ld      a, ' '
+        call    C_CONOUT
+        ld      a, ' '
+        call    C_CONOUT
+        ld      hl, (dr_entry)
+        ld      b, 10
+sg_nm:
+        ld      a, (hl)
+        push    hl
+        push    bc
+        call    C_CONOUT
+        pop     bc
+        pop     hl
+        inc     hl
+        djnz    sg_nm
+        ld      a, ' '
+        call    C_CONOUT
+        ld      hl, (dr_entry)
+        ld      de, 12                   ; size
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        call    prt_dec16
+        ld      hl, sg_msg_blk
+        call    C_PRTMSG
+        ld      hl, (dr_entry)
+        ld      de, 10                   ; start block
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        ld      a, (sg_cur)
+        cp      1
+        jr      z, sg_tag_em
+        cp      3
+        jr      z, sg_tag_em
+        cp      2
+        jr      nz, sg_start
+        ld      a, h
+        or      40h                     ; GR0: tag
+        ld      h, a
+        jr      sg_start
+sg_tag_em:
+        ld      a, h
+        or      80h                     ; EM0:/EM1: tag
+        ld      h, a
+sg_start:
+        call    C_HEX16
+        ld      hl, (dr_entry)
+        ld      de, 14                  ; flags
+        add     hl, de
+        ld      a, (hl)
+        ld      (sg_flags), a
+        and     1
+        jr      z, sg_f2
+        ld      hl, sg_msg_pin
+        call    C_PRTMSG
+sg_f2:
+        ld      a, (sg_flags)
+        and     2
+        jr      z, sg_f3
+        ld      hl, sg_msg_sysf
+        call    C_PRTMSG
+sg_f3:
+        ld      a, (sg_flags)
+        and     4
+        jr      z, sg_f4
+        ld      hl, sg_msg_swapf
+        call    C_PRTMSG
+sg_f4:
+        ld      a, (sg_flags)
+        and     8
+        jr      z, sg_f5
+        ld      hl, sg_msg_zombie
+        call    C_PRTMSG
+sg_f5:
+        ld      a, (sg_flags)
+        and     128
+        jr      z, sg_f6
+        ld      hl, sg_msg_cleanf
+        call    C_PRTMSG
+sg_f6:
+        ld      a, (da_verb)
+        or      a
+        jp      z, C_CRLF
+        ld      hl, sg_msg_kind
+        call    C_PRTMSG
+        ld      hl, (dr_entry)
+        ld      de, 15                   ; kind
+        add     hl, de
+        ld      a, (hl)
+        add     a, '0'
+        call    C_CONOUT
+        ld      hl, sg_msg_ref
+        call    C_PRTMSG
+        ld      hl, (dr_entry)
+        ld      de, 16                   ; refcount
+        add     hl, de
+        ld      a, (hl)
+        ld      l, a
+        ld      h, 0
+        call    prt_dec16
+        ld      hl, sg_msg_gen
+        call    C_PRTMSG
+        ld      hl, (dr_entry)
+        ld      de, 17                   ; generation
+        add     hl, de
+        ld      a, (hl)
+        ld      l, a
+        ld      h, 0
+        call    prt_dec16
+        jp      C_CRLF
+
+; sg_kind_add: tally (dr_entry) blocks by kind.
+sg_kind_add:
+        ld      hl, (dr_entry)
+        ld      de, 15
+        add     hl, de
+        ld      a, (hl)
+        cp      7
+        ret     nc
+        add     a, a
+        ld      (sg_koff), a
+        ld      hl, (dr_entry)
+        ld      de, 12
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl                   ; hl = size
+        ld      a, l
+        or      a
+        ld      l, h
+        ld      h, 0
+        jr      z, sg_ka_go
+        inc     hl                      ; ceil(size/256)
+sg_ka_go:
+        ex      de, hl
+        ld      a, (sg_koff)
+        ld      l, a
+        ld      h, 0
+        push    de
+        ld      de, sg_kinds
+        add     hl, de
+        pop     de
+        ld      a, (hl)
+        add     a, e
+        ld      (hl), a
+        inc     hl
+        ld      a, (hl)
+        adc     a, d
+        ld      (hl), a
+        ret
+
+; sg_scan: used blocks and largest free run of
+; (sg_cur) from its bitmap -> sg_used_n / sg_big /
+; sg_tot_n.
+sg_scan:
+        call    sg_total
+        ld      (sg_tot_n), hl
+        ld      hl, 0
+        ld      (sg_blk), hl
+        ld      (sg_used_n), hl
+        ld      (sg_run), hl
+        ld      (sg_big), hl
+sg_sc_lp:
+        ld      hl, (sg_blk)
+        ld      de, (sg_tot_n)
+        or      a
+        sbc     hl, de
+        ret     nc
+        call    sg_blk_used
+        jr      z, sg_sc_free
+        ld      hl, (sg_used_n)
+        inc     hl
+        ld      (sg_used_n), hl
+        ld      hl, 0
+        ld      (sg_run), hl
+        jr      sg_sc_next
+sg_sc_free:
+        ld      hl, (sg_run)
+        inc     hl
+        ld      (sg_run), hl
+        ld      de, (sg_big)
+        or      a
+        sbc     hl, de
+        jr      c, sg_sc_next
+        ld      hl, (sg_run)
+        ld      (sg_big), hl
+sg_sc_next:
+        ld      hl, (sg_blk)
+        inc     hl
+        ld      (sg_blk), hl
+        jr      sg_sc_lp
+
+; sg_blk_used: (sg_cur), (sg_blk) -> nz = used.
+; Bitmap at cache+64, EM0:/EM1: at cache+96.
+sg_blk_used:
+        ld      hl, (sg_cache)
+        ld      de, 64
+        add     hl, de
+        ld      a, (sg_cur)
+        cp      1
+        jr      z, sg_bm_em
+        cp      3
+        jr      nz, sg_bm_off
+sg_bm_em:
+        ld      de, 32
+        add     hl, de
+sg_bm_off:
+        ld      de, (sg_blk)
+        srl     d
+        rr      e
+        srl     d
+        rr      e
+        srl     d
+        rr      e                        ; blk / 8
+        add     hl, de
+        ld      a, (sg_blk)
+        and     7
+        ld      b, a
+        ld      a, 1
+        jr      z, sg_bm_done
+sg_bm_sh:
+        add     a, a
+        djnz    sg_bm_sh
+sg_bm_done:
+        and     (hl)
+        ret
+
+; sg_total: (sg_cur) -> hl = blocks.
+sg_total:
+        ld      a, (sg_cur)
+        or      a
+        jr      z, sg_tot_mm
+        cp      2
+        jr      z, sg_tot_gr
+        ld      hl, (sg_cache)
+        ld      de, 16
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        ret
+sg_tot_mm:
+        ld      hl, 256
+        ret
+sg_tot_gr:
+        ld      hl, 192
+        ret
+
+; sg_present: a = dev -> z = absent (MM super +5).
+sg_present:
+        or      a
+        jr      z, sg_pres_yes
+        ld      b, a
+        ld      a, (SG_MMETA + 5)
+        dec     b
+        jr      z, sg_pres_b0
+        dec     b
+        jr      z, sg_pres_b1
+        and     4
+        ret
+sg_pres_b0:
+        and     1
+        ret
+sg_pres_b1:
+        and     2
+        ret
+sg_pres_yes:
+        ld      a, 1
+        or      a
+        ret
+
+; sg_load_dev: a = dev -> sg_cur / sg_cache set;
+; carry set = absent or unreadable meta.
+sg_load_dev:
+        ld      (sg_cur), a
+        or      a
+        jr      nz, sg_ld_dev
+        ld      hl, SG_MMETA
+        ld      (sg_cache), hl
+        or      a
+        ret
+sg_ld_dev:
+        call    sg_present
+        jp      z, sg_ld_fail
+        ld      hl, SG_DMETA
+        ld      (sg_cache), hl
+        ld      a, (sg_cur)
+        cp      2
+        jr      z, sg_ld_gr
+        ; EM0:/EM1:: extent head + id ride in the MM
+        ; super (+8 EM0:, +12 EM1:) at cache+64
+        cp      1
+        ld      hl, SG_MMETA + 8
+        jr      z, sg_ld_head
+        ld      hl, SG_MMETA + 12
+sg_ld_head:
+        ld      de, SG_DMETA + 64
+        ld      bc, 4
+        ldir
+        ld      hl, 0
+        ld      (sg_blk), hl
+        ld      hl, SG_DMETA
+        ld      (sg_buf), hl
+        call    sg_em_rd
+        ret     c
+        ld      hl, SG_DMETA
+        ld      de, sg_sig_em
+        call    sg_sig4
+        ret     c
+        ld      a, (sg_cur)
+        call    sg_metablk
+        ld      b, a
+        ld      a, 1
+        ld      (sg_blk), a
+        xor     a
+        ld      (sg_blk + 1), a
+sg_ld_em_lp:
+        ld      a, (sg_blk)
+        cp      b
+        jr      nc, sg_ld_ok
+        push    bc
+        ld      a, (sg_blk)
+        ld      d, a
+        ld      e, 0
+        ld      hl, SG_DMETA
+        add     hl, de
+        ld      (sg_buf), hl
+        call    sg_em_rd
+        pop     bc
+        ret     c
+        ld      hl, sg_blk
+        inc     (hl)
+        jr      sg_ld_em_lp
+sg_ld_ok:
+        or      a
+        ret
+sg_ld_gr:
+        ld      a, (GRAMST)
+        cp      'D'                      ; DDMAP owns GRAM
+        jr      nz, sg_ld_fail
+        ld      a, (SG_MMETA + 28)      ; meta base block
+        ld      (sg_blk), a
+        xor     a
+        ld      (sg_blk + 1), a
+        ld      hl, SG_DMETA
+        ld      (sg_buf), hl
+        call    sg_gram_rd
+        ld      hl, sg_blk
+        inc     (hl)
+        ld      hl, SG_DMETA + 256
+        ld      (sg_buf), hl
+        call    sg_gram_rd
+        ld      hl, SG_DMETA
+        ld      de, sg_sig_gr
+        call    sg_sig4
+        ret
+sg_ld_fail:
+        scf
+        ret
+
+; sg_em_rd: EPOOL service 8 read of block (sg_blk)
+; to (sg_buf); extent table at SG_DMETA+64.
+sg_em_rd:
+        call    C_EPADR
+        ret     c
+        ld      (sg_tbl), hl
+        ld      a, (sg_blk + 1)         ; extent index
+        add     a, a
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, SG_DMETA + 64
+        add     hl, de
+        ld      de, sg_desc
+        ld      bc, 2
+        ldir                            ; head page
+        ld      hl, sg_desc + 2
+        ld      (hl), 0
+        inc     hl
+        ld      (hl), 1                 ; len 256
+        inc     hl
+        ld      de, (sg_buf)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      (hl), 0
+        inc     hl
+        ld      a, (sg_blk)
+        ld      (hl), a                 ; offset blk*256
+        inc     hl
+        xor     a
+        ld      b, 8
+sg_desc_z:
+        ld      (hl), a
+        inc     hl
+        djnz    sg_desc_z
+        ld      hl, (sg_tbl)
+        ld      de, 2 + 16              ; service 8 entry
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        ld      (sg_fn), hl
+        ld      hl, sg_desc
+        call    sg_docall
+        ret     c
+        ld      a, h
+        cp      1
+        jr      nz, sg_em_bad
+        ld      a, l
+        or      a
+        ret     z
+sg_em_bad:
+        scf
+        ret
+sg_docall:
+        push    hl
+        ld      hl, (sg_fn)
+        ex      (sp), hl
+        ret
+
+; sg_gram_rd: GRAM block (sg_blk) -> (sg_buf), the
+; kernel cell-port read form.
+sg_gram_rd:
+        ld      bc, 01fd0h
+        in      a, (c)
+        ld      (sg_gsav), a
+        push    bc
+        cp      0ffh
+        jr      z, sg_g_port
+        and     0efh
+        ld      d, a
+        ld      a, (0e925h)             ; rd_gbank
+        or      d
+        out     (c), a
+sg_g_port:
+        ld      a, (sg_blk)
+        and     0f8h
+        rrca
+        rrca
+        rrca
+        add     a, 8
+        add     a, a
+        add     a, a
+        add     a, a
+        ld      b, a
+        ld      a, (sg_blk)
+        and     7
+        add     a, b
+        ld      b, a
+        ld      c, 0
+        ld      hl, (sg_buf)
+sg_g_lp:
+        in      a, (c)
+        ld      (hl), a
+        inc     hl
+        inc     bc
+        ld      a, c
+        or      a
+        jr      nz, sg_g_lp
+        pop     bc
+        ld      a, (sg_gsav)
+        cp      0ffh
+        ret     z
+        out     (c), a
+        ret
+
+; sg_sig4: hl = meta, de = signature; carry = bad.
+sg_sig4:
+        ld      b, 4
+sg_sig4_lp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, sg_sig4_bad
+        inc     hl
+        inc     de
+        djnz    sg_sig4_lp
+        or      a
+        ret
+sg_sig4_bad:
+        scf
+        ret
+
+; sg_ent_ptr: (sg_cur), (sg_slot) -> hl = entry.
+sg_ent_ptr:
+        ld      hl, (sg_cache)
+        ld      a, (sg_cur)
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        push    hl
+        ld      hl, sg_diroffs
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        pop     hl
+        add     hl, de
+        ld      a, (sg_slot)
+        ld      e, a
+        ld      d, 0
+        ld      b, 20
+sg_ep_mul:
+        add     hl, de
+        djnz    sg_ep_mul
+        ret
+
+sg_dircnt:                              ; a = dev -> a
+        ld      hl, sg_dircnts
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, (hl)
+        ret
+sg_metablk:                             ; a = dev -> a
+        ld      hl, sg_metablks
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, (hl)
+        ret
+sg_dev_name:                            ; a = dev -> hl
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, sg_devnames
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        ret
+
+sg_dircnts:     db      20, 31, 16, 8
+sg_metablks:    db      2, 4, 2, 2
+sg_diroffs:     dw      96, 352, 88, 160
+sg_devnames:    dw      sg_msg_mm, sg_msg_em
+                dw      sg_msg_gr, sg_msg_em1
+sg_sig_mm:      db      "DDMM"
+sg_sig_em:      db      "DDEM"
+sg_sig_gr:      db      "DDGR"
+sg_msg_mm:      db      "MM0:", 0
+sg_msg_em:      db      "EM0:", 0
+sg_msg_gr:      db      "GR0:", 0
+sg_msg_em1:     db      "EM1:", 0
+sg_msg_sg:      db      "SG0: ", 0
+sg_msg_sys:     db      "SYS: LARGEST ", 0
+sg_msg_free:    db      " FREE ", 0
+sg_msg_contig:  db      " CONTIG", 0
+sg_msg_frag:    db      " FRAG ", 0
+sg_msg_cap:     db      " CAP ", 0
+sg_msg_rdresv:  db      " RDRESV ", 0
+sg_msg_kinds:   db      "KINDS ", 0
+sg_msg_blk:     db      " BLK@", 0
+sg_msg_pin:     db      " PIN", 0
+sg_msg_sysf:    db      " SYS", 0
+sg_msg_swapf:   db      " SWAP", 0
+sg_msg_zombie:  db      " ZOMBIE", 0
+sg_msg_cleanf:  db      " CLN", 0
+sg_msg_kind:    db      " K", 0
+sg_msg_ref:     db      " R", 0
+sg_msg_gen:     db      " G", 0
+sg_msg_noinit:  db      "NOT INITIALISED", 13, 10, 0
+sg_msg_nodev:   db      "NO DEVICE", 13, 10, 0
+
+sg_dev:         db      0ffh
+sg_cur:         db      0
+sg_slot:        db      0
+sg_quit:        db      0
+sg_flags:       db      0
+sg_kind:        db      0
+sg_koff:        db      0
+sg_gsav:        db      0
+sg_cache:       dw      0
+sg_buf:         dw      0
+sg_tbl:         dw      0
+sg_fn:          dw      0
+sg_blk:         dw      0
+sg_tot_n:       dw      0
+sg_used_n:      dw      0
+sg_run:         dw      0
+sg_big:         dw      0
+sg_free:        dw      0
+sg_free_tot:    dw      0
+sg_kinds:       ds      14
+sg_desc:        ds      16
+
 
 dr_entry:       dw      0
 dr_count:       dw      0

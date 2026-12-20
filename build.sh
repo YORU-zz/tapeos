@@ -2025,6 +2025,12 @@ EOF
 # disk; swap it in to copy an archive to the work
 # disk or RAMDISK (COPY/DIR included) or link here
 # with TLINK/SAR/TMAKE duplicated.
+# ECHO/FALSE came off cc2.d88 on 2026-12-20 (DIR
+# grew by the dd-mmap segment listing; both remain
+# on root.d88 / uni3.d88 / fd.d88).  HOOKSV and
+# TRUE followed the same day (SCHEME.A had also
+# grown with scmbind; HOOKSV remains on uni3.d88,
+# TRUE on root.d88 and the language disks).
 python3 tools/mkd88 build/bootstub.bin build/cc2.d88 0x2000 0x2000 full tp=1c
 SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/cc2.d88 --label=CC2 --force
 for d in BIN LIB SHARE SAMPLE; do
@@ -2044,14 +2050,11 @@ build/fs2utl.bin /.FS2UTL 0xd000
 build/epool.bin /.EPOOL 0xd000
 build/pathrun.bin /PATHRUN 0x4000
 build/histmod.bin /.HISTMOD 0x9000
-build/hooksv.bin /BIN/HOOKSV 0x4000
 build/tlink.bin /BIN/TLINK 0x4000
 build/sar.bin /BIN/SAR 0x4000
 build/tmake.bin /BIN/TMAKE 0x4000
 build/copy.bin /BIN/COPY 0x4000
 build/dir.bin /BIN/DIR 0x4000
-build/echo.bin /BIN/ECHO 0x4000
-build/true.bin /BIN/TRUE 0x4000
 build/capsum.bin /BIN/CAPSUM 0x4000
 build/capdet.bin /BIN/CAPDET 0x4000
 build/cc/M4 /BIN/M4 0x4000
@@ -2092,6 +2095,10 @@ EOF
 # 2026-12-20 (the FHS layout split /LIB and /SHARE,
 # one more directory block on a full disk; TRUE
 # remains on cc2.d88 / uni3.d88 / fd.d88).
+# ECHO and CLIBTST4.C came off cc3.d88 on
+# 2026-12-20 (DIR grew by the dd-mmap segment
+# listing on a full disk; ECHO remains on root.d88
+# / uni3.d88 / fd.d88, CLIBTST4.C in src/).
 python3 tools/mkd88 build/bootstub.bin build/cc3.d88 0x2000 0x2000 full tp=1c
 SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/cc3.d88 --label=CC3 --force
 for d in BIN LIB SHARE SAMPLE; do
@@ -2120,7 +2127,6 @@ build/sar.bin /BIN/SAR 0x4000
 build/tmake.bin /BIN/TMAKE 0x4000
 build/copy.bin /BIN/COPY 0x4000
 build/dir.bin /BIN/DIR 0x4000
-build/echo.bin /BIN/ECHO 0x4000
 build/cfio.bin /SHARE/.CFIO 0x9000
 build/cc/CLIB3.A /LIB/CLIB3.A 0
 build/cc/CLIB4.A /LIB/CLIB4.A 0
@@ -2143,7 +2149,6 @@ src/locale.h /LIB/LOCALE.H 0
 src/clibtst.c /SAMPLE/CLIBTST.C 0
 src/clibtst2.c /SAMPLE/CLIBTST2.C 0
 src/clibtst3.c /SAMPLE/CLIBTST3.C 0
-src/clibtst4.c /SAMPLE/CLIBTST4.C 0
 EOF
 # TPERL disk: shell + TPERL resident/overlays +
 # FSMVEN/FS2MOD/FS2UTL (FS1 directory scan beyond
@@ -2907,7 +2912,10 @@ EOF
 # on shell.d88 /DOC).  ECHO came off tools.d88 on
 # 2026-12-20 (the FHS layout split /LIB and /SHARE,
 # one more directory block on a full disk; ECHO
-# remains on cc2.d88 / cc3.d88 / uni3.d88 / fd.d88).
+# remains on root.d88 / uni3.d88 / fd.d88).
+# CAL came off tools.d88 on 2026-12-20 (DIR grew
+# by the dd-mmap segment listing; CAL remains on
+# root.d88 / shell.d88 / fd.d88).
 # Standard directory layout disk (2026-12-17): images/tools.d88
 # is an FS1 ver.1 data disk (no .TOSBODY/.INIT, so not a
 # boot disk itself; the system disks root/uni/shell/fd/
@@ -2980,7 +2988,6 @@ build/tmake.bin /BIN/TMAKE 0x4000
 build/touch.bin /BIN/TOUCH 0x4000
 build/date.bin /BIN/DATE 0x4000
 build/time.bin /BIN/TIME 0x4000
-build/cal.bin /BIN/CAL 0x4000
 build/tshell.bin /BIN/TISH 0x4000
 build/cc/CLIB.A /LIB/CLIB.A 0
 src/stdio.h /LIB/STDIO.H 0

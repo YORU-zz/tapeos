@@ -3994,7 +3994,12 @@ ARGBUF+63、exec は子のコードを引き継ぐ）。`get` は FS_ALLOC／
 FS_COMMIT で FD0:／RD0:／RD1: へ書き戻す。デバイス対応表と
 テープ行（FS1T／MT は直接実行×・スワップ先×・SG0: 内包×、
 put/get は FS1T 容器経由アーカイブのみ△）は programs/ddmap.md。
-収録は ddmap.d88（DDMAP＋DDHELLO＋PATHRUN＋.CFIO＋.CFDDOVL＋
+台帳一覧は DIR でも直接表示できる（`dir MM0:`／`EM0:`／
+`GR0:`／`EM1:`／`SG0:`／`SYS:`、2026-12-20。DIR がメタを
+読み取り専用で読み、DDMAP dir と同じ行形式で出す。名前
+パターン絞り込みと `-p` ページングは DIR 側の追加、未初期化は
+`NOT INITIALISED`、無いセグメントは `NO DEVICE`。以前の
+`USE DDMAP DIR` 誘導表示は廃止）。収録は ddmap.d88（DDMAP＋DDHELLO＋PATHRUN＋.CFIO＋.CFDDOVL＋
 DDTST＋常駐一式）と tools.d88（/SHARE/.CFDDOVL）。
 DDHELLO は mkreloc 生成のスタブ無し TOSR（原点 0xBC00）で
 配置ページを表示する。実機未検証（xmil 実走で検証）。
