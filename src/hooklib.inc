@@ -221,7 +221,7 @@ HOOK_KIND_DECLARED equ  3
 ; runtime address as resource 4 - consumers should
 ; query resource 4 for the address, not assume this
 ; constant is the runtime seat.
-HOOK_CURSOR_SEAT equ    0371ch
+HOOK_CURSOR_SEAT equ    03720h
 
 hook_name:
         db      "HOOKSV    "            ; 10 bytes

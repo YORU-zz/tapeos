@@ -284,7 +284,12 @@ dir_begin:
         ld      (fs_nblk), a
 db_g2:
         ld      a, (DIRBUF + 14)
-        and     1
+        and     5                       ; FS1 (bit0+bit2):
+        jr      z, db_mode              ; read-only here
+        cp      1
+        jr      z, db_mode
+        ld      a, 2
+db_mode:
         ld      (fs_mode), a
         ret
 

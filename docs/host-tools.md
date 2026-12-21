@@ -22,7 +22,7 @@ tools/tostools info   <image.d88>
 tools/tostools get    <image.d88> <NAME|PATH> [outfile|-]
 tools/tostools put    <image.d88> <file> [NAME|PATH] [--load 0x4000] [--replace]
 tools/tostools del    <image.d88> <NAME|PATH>
-tools/tostools create <image.d88> [--legacy|--ver1] [--2hd] [--label NAME] [--force]
+tools/tostools create <image.d88> [--legacy|--fs0|--fs1|--fs2|--ver1] [--2hd] [--label NAME] [--force]
 ```
 
 制限：名前は旧形式・ver.0 で 1〜10 文字、FS2 では
@@ -63,7 +63,7 @@ fd_type=2HD、利用可能容量は総レコード数 2464）のイメージを
 ビルド時のイメージ生成の主力です。
 
 ```
-tools/putfiles <image.d88> [--fs1] [--append] [--rawname] [--total=N] \
+tools/putfiles <image.d88> [--fs0|--fs1] [--append] [--rawname] [--total=N] \
     <file> <NAME> <loadaddr> [<file> <NAME> <loadaddr> ...]
 ```
 
@@ -91,6 +91,17 @@ tools/putfile <image.d88> <file.bin> <NAME> <loadaddr> [--fs1] [--rawname]
 `--fs1`（第 5 引数以降）で FS1 形式を書けますが、役割は
 「空ディスクへの最初の 1 ファイル」のままです。`--rawname` の
 意味と注意は putfiles と同じです。
+
+putfiles の `--fs1` は階層 FS1（TOSD＋1段階・127件。
+`DIR/FILE` 形式の名前でサブディレクトリを自動作成）の
+意味です（2026-12-21 意味変更。従来の平坦形式は
+`--fs0`）。append 時は既存記述子から形式を判定します。
+tostools は FS1 の dir／info／get／put／del（`DIR/FILE`）、
+mkdir／rmdir、create `--fs1`、convert `--fs1|--fs0`
+（FS0→FS1 は記述子＋スーパーブロック書換え、FS1→FS0 は
+サブディレクトリ無しの場合のみ）に対応します。
+fs1check の分類は fs0／fs1／fs2／invalid／legacy です
+（2026-12-21 変更）。
 
 ### fs1check
 

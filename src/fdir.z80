@@ -64,6 +64,8 @@ fdir_main:
         jr      z, fd_tosd1
         cp      7
         jr      z, fd_tosd2
+        cp      9
+        jr      z, fd_tosd1h
         cp      3
         jr      z, fd_fat
         cp      4
@@ -90,6 +92,10 @@ fd_tosd1:
         ret
 fd_tosd2:
         ld      hl, msg_tosdv1
+        call    C_PRTMSG
+        ret
+fd_tosd1h:
+        ld      hl, msg_tosd1h
         call    C_PRTMSG
         ret
 fd_err:
@@ -634,6 +640,7 @@ msg_und:        db      "FORMAT: UNDECIDED (POSSIBLY HU-BASIC)", 13, 10, 0
 msg_tosd:       db      "FORMAT: TOSD (LEGACY) - USE F", 13, 10, 0
 msg_tosdf:      db      "FORMAT: TOSD (FS1 VER.0) - USE F", 13, 10, 0
 msg_tosdv1:     db      "FORMAT: TOSD (FS2) - USE F", 13, 10, 0
+msg_tosd1h:     db      "FORMAT: TOSD (FS1) - USE F", 13, 10, 0
 msg_hub:        db      "FORMAT: HU-BASIC (X1 2D)", 13, 10, 0
 msg_hubno:      db      "CANNOT READ THIS HU-BASIC DISK", 13, 10, 0
 msg_tbin:       db      "BIN ", 0

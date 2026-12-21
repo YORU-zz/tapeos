@@ -116,3 +116,5 @@ COPIED 1234 BYTES
 - [FNEW：外来ディスクの新規フォーマット](fnew.md)
 - [標準シェルコマンド リファレンス](../shell-command-reference.md)（`R`／`W`：ファイルの読み書き）
 - [完全コマンドリファレンス](../command-reference.md)（作成予定）
+
+FS1 盤は TOSD として明示拒否します（複写は COPY -r 側）。

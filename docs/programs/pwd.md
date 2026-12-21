@@ -40,3 +40,5 @@ g 4000 [-v] [0|1|2] [FD0:|RD0:|RD1:]
 - [cwd.md](cwd.md)（CWD／CD：カレントディレクトリ変更）
 - [fsutil.md](fsutil.md)（FSUTIL 本体）
 - [../tos-disk.md](../tos-disk.md)（TOS 標準セット盤）
+
+FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階）でも動きます。2段階目の指定は明示エラーです。

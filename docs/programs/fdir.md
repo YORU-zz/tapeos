@@ -77,3 +77,5 @@ FREE: 123456 BYTES
 - [FNEW：外来ディスクの新規フォーマット](fnew.md)
 - [標準シェルコマンド リファレンス](../shell-command-reference.md)（`F`：ファイル一覧）
 - [完全コマンドリファレンス](../command-reference.md)（作成予定）
+
+FS1 盤は `FORMAT: TOSD (FS1) - USE F` と表示します（階層操作は標準コマンド／FSUTIL 側）。

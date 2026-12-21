@@ -82,7 +82,7 @@ STAGE_END       equ     0d000h  ; X1: below the EPOOL seat
                                 ; 24 KB and MKTOSD itself
                                 ; no longer fit.
         ENDIF
-NFILES          equ     7       ; TOSBODY SHELL + 5 optional
+NFILES          equ     10      ; TOSBODY SHELL + 8 optional
 
         org     04000h
         jp      mk_main
@@ -104,9 +104,28 @@ mk_src:
         ld      (fs_drv), a             ; FD
         call    fs_begin
         jp      c, mk_notosd
+        ; FS1 source (gen 3, flags 7, spec 3.7.9):
+        ; root entries read through the flat view and
+        ; the target is made FS1; FS2 / damaged
+        ; sources (mode 2 without the FS1 claim)
+        ; still refuse
+        xor     a
+        ld      (mk_fs1), a
+        ld      a, (DIRBUF + 4)
+        cp      3
+        jr      nz, mk_srcmode
+        ld      a, (DIRBUF + 14)
+        and     7
+        cp      7
+        jr      nz, mk_srcmode
+        ld      a, 1
+        ld      (mk_fs1), a
+        jr      mk_srcok
+mk_srcmode:
         ld      a, (fs_mode)
         cp      2
         jp      z, mk_damaged
+mk_srcok:
         ld      hl, STAGE
         ld      (stage_ptr), hl
         ; ---- stage the system area (records 0..31) ----
@@ -363,6 +382,27 @@ mk_wdir:
         ld      hl, IDXBUF
         call    C_DWRITE
         jp      c, mk_werr
+        ; FS1 superblock at 41 ("TSF1", spec 3.7.9)
+        ld      a, (mk_fs1)
+        or      a
+        jr      z, mk_nosuper
+        ld      hl, IDXBUF
+        call    zero256
+        ld      hl, super_magic
+        ld      de, IDXBUF
+        ld      bc, 4
+        ldir
+        ld      a, 1
+        ld      (IDXBUF + 4), a         ; format version
+        ld      hl, (fs_cap)
+        ld      (IDXBUF + 8), hl        ; total records
+        ld      hl, DATAREC0
+        ld      (IDXBUF + 10), hl       ; data start
+        ld      de, 41
+        ld      hl, IDXBUF
+        call    C_DWRITE
+        jp      c, mk_werr
+mk_nosuper:
         ; file data
         xor     a
         ld      (mk_idx), a
@@ -536,7 +576,12 @@ build_dir:
         ld      de, DIRBUF
         ld      bc, 4
         ldir
+        ld      a, (mk_fs1)
+        or      a
         ld      a, 2
+        jr      z, bd_gen
+        ld      a, 3                    ; FS1: gen 3
+bd_gen:
         ld      (DIRBUF + 4), a         ; descriptor gen
         ld      a, 8
         ld      (DIRBUF + 5), a         ; directory blocks
@@ -548,8 +593,13 @@ build_dir:
         ld      (DIRBUF + 10), hl
         ld      hl, 40
         ld      (DIRBUF + 12), hl       ; free index record
+        ld      a, (mk_fs1)
+        or      a
         ld      a, 1
-        ld      (DIRBUF + 14), a        ; FS1 flag
+        jr      z, bd_flags
+        ld      a, 7                    ; FS1 flags
+bd_flags:
+        ld      (DIRBUF + 14), a        ; FS0/FS1 flags
         ld      hl, DATAREC0
         ld      (mk_used), hl
         ld      hl, DIRBUF + 16
@@ -942,6 +992,8 @@ msg_verr:
         db      "VERIFY FAILED - TARGET INCOMPLETE", 13, 10, 0
 dir_magic_tosd:
         db      "TOSD"
+super_magic:
+        db      "TSF1"
 name_tosbody:
         db      ".TOSBODY  "
 
@@ -951,6 +1003,12 @@ filetab:
         db      ".TOSBODY  "
         dw      0, 0, 0
         db      ".SHELL    "
+        dw      0, 0, 0
+        db      ".FSMVEN   "
+        dw      0, 0, 0
+        db      ".FS1MOD   "     ; FS1 claim before the
+        dw      0, 0, 0          ; optional residents:
+        db      ".FS1UTL   "     ; staging room is tight
         dw      0, 0, 0
         db      ".EPOOL    "
         dw      0, 0, 0
@@ -979,6 +1037,7 @@ mk_idx:         db      0
 mk_sure:        db      0
 mk_on:          db      0
 mk_verb:        db      0
+mk_fs1:         db      0
 mk_argc:        db      0
 mk_argi:        db      0
 linebuf:        ds      40

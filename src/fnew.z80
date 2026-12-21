@@ -79,6 +79,8 @@ fnew_main:
         jp      z, fn_tosd
         cp      7
         jp      z, fn_tosd
+        cp      9
+        jp      z, fn_tosd
         cp      6
         jp      z, fn_hub               ; a positively
         ; identified Hu-BASIC disk is a data disk, not

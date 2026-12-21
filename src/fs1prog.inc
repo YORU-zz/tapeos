@@ -164,8 +164,10 @@ fss_nb:
         ld      (fs_nblk), a
 fss_nb_ok:
         ld      a, (DIRBUF + 14)
-        and     1
-        jr      z, fss_legacy
+        and     5                       ; FS1 (bit0+bit2):
+        jr      z, fss_legacy           ; module owns writes
+        cp      1
+        jr      nz, fss_ro
         ; FS1 candidate: +5 must be the FS1 value (guard 2)
         ld      a, (fs_nblk)
         ld      b, a

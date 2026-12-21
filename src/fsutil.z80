@@ -170,6 +170,10 @@ fu_run_go:
         jp      z, fu_cd
         cp      'L'
         jp      z, fu_lcmd
+        IF      NOT DEFINED FSUTIL_PRESET
+        cp      'F'
+        jp      z, fu_format
+        ENDIF
         ; mkdir / rmdir: the path prefix (if any)
         ; decides the drive before the volume check
         cp      'M'
@@ -249,6 +253,48 @@ ful_go:
         call    f2_is_ver1
         jp      c, fu_notver1
         jp      fu_link
+        IF      NOT DEFINED FSUTIL_PRESET
+; fu_format: pathbuf = FS1 / FS2 (exact, any case);
+; format (fs_drv) in that form through the FORMAT
+; service (explicit format ID, spec 3.7.3/3.7.9).
+; Destructive: the named form is the confirmation;
+; argument form stays silent on success.
+fu_format:
+        ld      hl, pathbuf
+        ld      a, (hl)
+        call    upcase
+        cp      'F'
+        jp      nz, fu_usage
+        inc     hl
+        ld      a, (hl)
+        call    upcase
+        cp      'S'
+        jp      nz, fu_usage
+        inc     hl
+        ld      a, (hl)
+        cp      '1'
+        ld      b, 6                    ; FS1 format ID
+        jr      z, fuf_go
+        cp      '2'
+        jp      nz, fu_usage
+        ld      b, 1                    ; FS2 format ID
+fuf_go:
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jp      nz, fu_usage
+        push    bc
+        call    f2_pb_clear
+        pop     bc
+        ld      a, b
+        ld      (F2PB + 44), a
+        ld      a, (fs_drv)
+        ld      (F2PB + F2_DRV), a
+        rst     008h
+        db      05bh                    ; FS2_FORMAT
+        jp      c, fu_ioerr
+        jp      fu_done
+        ENDIF
 fu_mkdir:
         ld      hl, pathbuf
         ld      a, (fs_drv)
@@ -1105,8 +1151,9 @@ msg_usage:      db      "G 4000 [-v] [0|1|2] PATH", 13, 10, 0
 msg_preset_cmd: db      "DELDIR", 0
         ENDIF
         ELSE
-msg_banner:     db      "FSUTIL - FS2 DIRECTORY/LINK/PATH", 13, 10, 0
+msg_banner:     db      "FSUTIL - FS1/FS2 DIRECTORY/LINK/PATH", 13, 10, 0
 msg_usage:      db      "G 4000 [-v] [0|1] MKDIR|RMDIR|DELDIR|CD|CWD PATH", 13, 10
+                db      "G 4000 [-v] [0|1] FORMAT FS1|FS2 (ERASES)", 13, 10
                 db      "G 4000 [-v] [0|1] LINK OLD NEW", 13, 10
                 db      "G 4000 [-v] [0|1] PWD|WHICH NAME|LWHICH NAME", 13, 10
                 db      "G 4000 [-v] PATH|LIBPATH [VALUE]", 13, 10, 0
@@ -1117,7 +1164,7 @@ msg_fd0:        db      "FD0:", 0
 msg_rd0:        db      "RD0:", 0
 msg_rd1:        db      "RD1:", 0
 msg_driveq:     db      "DRIVE (0=FD, 1=RD0, 2=RD1)? ", 0
-msg_cmdq:       db      "COMMAND (MKDIR/RMDIR/DELDIR/CD/PWD/LINK)? ", 0
+msg_cmdq:       db      "COMMAND (MKDIR/RMDIR/DELDIR/CD/PWD/LINK/FORMAT)? ", 0
 msg_pathq:      db      "PATH? ", 0
 msg_newq:       db      "NEW PATH? ", 0
 msg_done:       db      "DONE", 13, 10, 0
@@ -1126,7 +1173,7 @@ msg_cross:      db      "CROSS DRIVE - USE COPY", 13, 10, 0
 msg_exists:     db      "ALREADY EXISTS", 13, 10, 0
 msg_notfound:   db      "NOT FOUND", 13, 10, 0
 msg_notdir:     db      "NOT A DIRECTORY / IS A DIRECTORY", 13, 10, 0
-msg_notver1:    db      "NOT AN FS2 VOLUME", 13, 10, 0
+msg_notver1:    db      "NOT A HIERARCHY VOLUME", 13, 10, 0
 msg_ioerr:      db      "DISK ERROR", 13, 10, 0
 
 da_on:          db      0

@@ -26,10 +26,12 @@
 ;   0 unknown / 1 TOSD legacy / 2 TOSD FS1 ver.0 /
 ;   3 FAT / 4 undecided (possibly Hu-BASIC, no
 ;   signature) / 5 CP/M / 6 Hu-BASIC (signature
-;   matched) / 7 TOSD FS1 ver.1 (descriptor
-;   generation 3 + flag bit1, spec 3.7.2; without
-;   this a ver.1 disk misclassifies as legacy,
-;   because record 40 holds "TOSG", not "TOSF")
+;   matched) / 7 TOSD FS2 (descriptor generation
+;   3 + flags 3, spec 3.7.2) / 9 TOSD FS1
+;   (generation 3 + flags 7, spec 3.7.9; without
+;   these a hierarchical disk misclassifies as
+;   legacy, because record 40 holds an index
+;   magic, and FS1/FS2 must not cross-claim)
 ;
 ; Write discipline (brief, roadmap 55): detection never
 ; writes. FAT writes need no extra confirmation (the
@@ -172,15 +174,21 @@ fmt_detect:
         jp      c, fd_ioerr
         ld      hl, SECBUF
         call    chk_tosd
-        jp      nz, fd_not_tosd
+        jr      nz, fd_not_tosd
         ld      a, (SECBUF + 4)
         cp      3
         jr      nz, fd_v0chk
         ld      a, (SECBUF + 14)
-        and     2
-        jr      z, fd_v0chk
-        ld      a, 7                    ; FS1 ver.1
-        jp      fd_set
+        and     7
+        ld      b, a
+        cp      7
+        ld      a, 9                    ; FS1 (flags 7)
+        jr      z, fd_set
+        ld      a, b
+        cp      3
+        jr      nz, fd_v0chk
+        ld      a, 7                    ; FS2 (flags 3)
+        jr      fd_set
 fd_v0chk:
         ld      de, 40
         ld      hl, SECBUF

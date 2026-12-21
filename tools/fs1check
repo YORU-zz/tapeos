@@ -1,23 +1,26 @@
 #!/usr/bin/env -S python3
-"""FS1 acceptance checker: parse a TOSD D88 image and
+"""TOSD acceptance checker: parse a TOSD D88 image and
 report / validate its directory and free index.
 
 usage:
   fs1check.py <image.d88> dump
       print header fields, entries, extents
   fs1check.py <image.d88> validate
-      exit 0 iff the disk is a consistent FS1 disk
-      (descriptor sane, TOSF present, extents sorted,
+      exit 0 iff the disk is consistent (descriptor
+      sane, TOSF present, extents sorted,
       non-overlapping, inside the data area, and no
       extent overlaps a live entry); a legacy disk
       validates as "legacy" (also exit 0). Prints the
-      classification: fs1 / fs1-ver1 / fs1-invalid /
-      legacy.  An FS1 ver.1 volume (descriptor
-      generation 3 + flag bit1 + "TOS1" superblock,
-      spec 3.7.2) classifies as fs1-ver1; its deep
+      classification: fs0 / fs1 / fs2 / invalid /
+      legacy (spec 3.7/3.7.2/3.7.9).  An FS2 volume
+      (descriptor generation 3 + flags 3 + "TOS1"
+      superblock) classifies as fs2; its deep
       validation is tools/fs1v1 check (or tostools),
       and file/data refuse it instead of misreading
-      the empty old directory area.
+      the empty old directory area.  FS1 (generation
+      3 + flags 7 + "TSF1" superblock) validates
+      here, subdirectory entries included; file/data
+      take a root NAME or DIR/FILE.
   fs1check.py <image.d88> file <NAME>
       print start/size/load of NAME or exit 1
   fs1check.py <image.d88> data <NAME> <out.bin>
@@ -66,17 +69,19 @@ def parse(img, offs):
     nextfree = struct.unpack_from("<H", hdr, 6)[0]
     dstart, total, idxrec = struct.unpack_from("<HHH", hdr, 8)
     flags = hdr[14]
-    ver1 = (gen == 3 and flags & 3 == 3)
+    fs2 = (gen == 3 and (flags & 7) == 3)
+    hier = (gen == 3 and (flags & 7) == 7)
     sb_ok = False
-    if ver1:
-        # FD form: extended superblock at record 41
+    if fs2 or hier:
+        # FD form: superblock at record 41
         try:
             sb = rec(img, offs, 41)
-            sb_ok = sb[0:4] == b"TOS1" and sb[4] == 1
+            want = b"TSF1" if hier else b"TOS1"
+            sb_ok = sb[0:4] == want and sb[4] == 1
         except KeyError:
             sb_ok = False
     entries = []
-    for blk in range(0 if ver1 else nblk):
+    for blk in range(0 if fs2 else nblk):
         sec = rec(img, offs, 32 + blk)
         base = 16 if blk == 0 else 0
         n = 15 if blk == 0 else 16
@@ -87,6 +92,26 @@ def parse(img, offs):
             name = e[0:10].decode("ascii", "replace").rstrip()
             start, size, load = struct.unpack_from("<HHH", e, 10)
             entries.append((name, start, size, load, blk))
+            if hier and load == 0xFFFF:
+                # one-level subdirectory block (spec 3.7.9)
+                try:
+                    sub = rec(img, offs, start)
+                except KeyError:
+                    sub = bytes(256)
+                if sub[0:4] != b"TSD1" or sub[4] != 1:
+                    entries.append((name + "/<bad TSD1>", start,
+                                    size, load, blk))
+                    continue
+                for i in range(15):
+                    se = sub[16 + 16 * i:32 + 16 * i]
+                    if se[0] == 0:
+                        continue
+                    sname = se[0:10].decode(
+                        "ascii", "replace").rstrip()
+                    sstart, ssize, sload = struct.unpack_from(
+                        "<HHH", se, 10)
+                    entries.append((name + "/" + sname, sstart,
+                                    ssize, sload, blk))
     extents = None
     if flags & 1:
         isec = rec(img, offs, idxrec if idxrec else 40)
@@ -97,20 +122,32 @@ def parse(img, offs):
                 st, ln = struct.unpack_from("<HH", isec, 8 + 4 * i)
                 extents.append((st, ln))
     return dict(gen=gen, nblk=nblk, nextfree=nextfree,
-                ver1=ver1, sb_ok=sb_ok,
+                fs2=fs2, hier=hier, sb_ok=sb_ok,
                 dstart=dstart, total=total, idxrec=idxrec,
                 flags=flags, entries=entries, extents=extents)
 
 
 def validate(p):
-    if p.get("ver1"):
+    if p.get("fs2"):
         if not p.get("sb_ok"):
-            return "fs1-invalid: claims ver.1, no TOS1 superblock"
-        return "fs1-ver1"
-    if not (p["flags"] & 1):
+            return "invalid: claims FS2, no TOS1 superblock"
+        return "fs2"
+    if p.get("hier"):
+        if not p.get("sb_ok"):
+            return "invalid: claims FS1, no TSF1 superblock"
+        if p["nblk"] != 8:
+            return f"invalid: FS1 +5={p['nblk']} != 8"
+        if len(p["entries"]) > 127:
+            return "invalid: FS1 entry total over 127"
+        for name, _st, _sz, load, _blk in p["entries"]:
+            if "/" in name and load == 0xFFFF:
+                return f"invalid: nested FS1 directory {name}"
+    elif not (p["flags"] & 1):
         return "legacy"
-    if p["gen"] < 2:
-        return "fs1-invalid: flag set but gen < 2"
+    elif p["gen"] < 2:
+        return "invalid: flag set but gen < 2"
+    elif p["gen"] > 2 or (p["flags"] & 6):
+        return "invalid: unknown generation/flags"
     # Format-parameter consistency (roadmap 181): the old
     # rule of thumb "total==1280 -> nblk 8, else nblk 2"
     # misjudged legitimate large FD volumes (2HD total
@@ -122,37 +159,37 @@ def validate(p):
     # past the data start, and +6 is pinned to the medium
     # end (old-tool protection).
     if p["nblk"] not in (2, 8):
-        return f"fs1-invalid: +5={p['nblk']} not in (2, 8)"
+        return f"invalid: +5={p['nblk']} not in (2, 8)"
     if p["idxrec"] < 32 + p["nblk"]:
-        return f"fs1-invalid: idxrec {p['idxrec']} inside directory"
+        return f"invalid: idxrec {p['idxrec']} inside directory"
     if p["dstart"] <= p["idxrec"]:
-        return f"fs1-invalid: dstart {p['dstart']} <= idxrec"
+        return f"invalid: dstart {p['dstart']} <= idxrec"
     if p["total"] <= p["dstart"]:
-        return f"fs1-invalid: total {p['total']} <= dstart"
+        return f"invalid: total {p['total']} <= dstart"
     if p["nextfree"] != p["total"]:
-        return (f"fs1-invalid: +6={p['nextfree']} not pinned "
+        return (f"invalid: +6={p['nextfree']} not pinned "
                 f"to total {p['total']}")
     if p["extents"] is None:
-        return "fs1-invalid: no TOSF index"
+        return "invalid: no TOSF index"
     if len(p["extents"]) > 62:
-        return "fs1-invalid: too many extents"
+        return "invalid: too many extents"
     prev_end = p["dstart"]
     for st, ln in p["extents"]:
         if ln < 1:
-            return "fs1-invalid: zero-length extent"
+            return "invalid: zero-length extent"
         if st < prev_end:
-            return "fs1-invalid: extents overlap or unsorted"
+            return "invalid: extents overlap or unsorted"
         if st + ln > p["total"]:
-            return "fs1-invalid: extent past medium end"
+            return "invalid: extent past medium end"
         prev_end = st + ln
     for name, start, size, _load, _blk in p["entries"]:
         units = (size + 255) // 256 if size else 0
         if start < p["dstart"] or start + units > p["total"]:
-            return f"fs1-invalid: entry {name} outside data area"
+            return f"invalid: entry {name} outside data area"
         for st, ln in p["extents"]:
             if start < st + ln and st < start + units:
-                return f"fs1-invalid: extent overlaps entry {name}"
-    return "fs1"
+                return f"invalid: extent overlaps entry {name}"
+    return "fs1" if p.get("hier") else "fs0"
 
 
 def main():
@@ -173,10 +210,10 @@ def main():
     elif cmd == "validate":
         cls = validate(p)
         print(cls)
-        sys.exit(0 if cls in ("fs1", "fs1-ver1", "legacy") else 1)
-    elif cmd in ("file", "data") and p.get("ver1"):
+        sys.exit(0 if cls in ("fs0", "fs1", "fs2", "legacy") else 1)
+    elif cmd in ("file", "data") and p.get("fs2"):
         raise SystemExit(
-            "FS1 ver.1 volume: use tools/fs1v1 or tostools")
+            "FS2 volume: use tools/fs1v1 or tostools")
     elif cmd == "file":
         want = sys.argv[3].upper()
         for name, start, size, load, blk in p["entries"]:

@@ -82,3 +82,5 @@ tools/tostools dir mydisk.d88;
 コマンドごとの必要ファイルは
 [コマンド別 .d88 収録ガイド](disk-inclusion-guide.md) を参照
 してください。
+
+FS1（TOSD＋階層1段階・127件）に対応します：dir [PATH]、info、get／put／del の `DIR/FILE`、mkdir／rmdir、create `--fs0|--fs1|--fs2`（`--ver1` は FS2 別名、既定 FS0）、convert `--fs1|--fs0`（FS0→FS1 は記述子＋スーパーブロック書換えで、ロードアドレス 0xFFFF 使用時や記録41が非空白なら拒否。FS1→FS0 はサブディレクトリ無しの場合のみ）。

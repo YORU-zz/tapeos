@@ -428,11 +428,11 @@ syscall_entry:
         dec     hl
         ld      (hl), e                 ; stack return advanced
         cp      024h
-        jp      c, sys_iocs
+        jr      c, sys_iocs
         cp      040h
         jr      c, sys_unimpl
         cp      060h
-        jp      c, sys_svc
+        jr      c, sys_svc
         call    sys_tab_scan
         jr      c, sys_unimpl
 sys_tab_hit:
@@ -773,12 +773,12 @@ grf_point:
         IF      DEFINED TARGET_PC88
         ld      a, h                    ; x < 640
         cp      3
-        jp      nc, gp_bad
+        jr      nc, gp_bad
         cp      2
         jr      nz, gp_range_ok
         ld      a, l
         cp      128
-        jp      nc, gp_bad
+        jr      nc, gp_bad
         ELSE
         ld      a, h                    ; x < 768 first, then
         cp      3                       ; x / 8 < scr_w below:
@@ -795,7 +795,7 @@ grf_point:
         ld      a, (scr_w)
         dec     a
         cp      l
-        jp      c, gp_bad
+        jr      c, gp_bad
         ENDIF
 gp_range_ok:
         IF      DEFINED TARGET_PC88
@@ -1581,7 +1581,9 @@ fsm_ensure_cells:
         ld      de, fsm_save_name
         call    fsm_copy10
         ld      a, (cur_drv)
-        ld      (fsm_save_drv), a
+        ld      l, a
+        ld      h, 1                    ; fsm_loading = 1
+        ld      (fsm_save_drv), hl      ; +62 drv, +63 loading
         ld      hl, (fsm_ld_name)
         ld      de, NAMEBUF
         call    fsm_copy10
@@ -1589,24 +1591,28 @@ fsm_ensure_cells:
         ld      (fsm_save_ovr), hl      ; not consume the
         ld      hl, 0                   ; caller's load
         ld      (fr_ovr), hl            ; override
-        ld      a, 1
-        ld      (fsm_loading), a         ; no compat diversion
+        ; The resident-layer load below runs fs_begin
+        ; with the probe skipped, which rewrites
+        ; fs_mode (read-only): save it so the next
+        ; dispatch still selects the mounted format
+        ; (the default row is FS2, so a mounted FS1 /
+        ; foreign volume would otherwise be lost
+        ; after the first overlay dispatch).
+        ld      a, (fs_mode)            ; fsm_cur is not
+        push    af                      ; written by the load
         call    fsm_try_load
-        jr      nc, fsm_ld_out
+        jr      nc, fsm_ld_restore
         ld      a, (cur_drv)
         or      a
         jr      z, fsm_ld_fail
         xor     a
         ld      (cur_drv), a
         call    fsm_try_load
-        jr      nc, fsm_ld_out
+        jr      nc, fsm_ld_restore
 fsm_ld_fail:
         scf
-        jr      fsm_ld_restore
-fsm_ld_out:
-        or      a
 fsm_ld_restore:
-        push    af
+        push    af                      ; result (carry only)
         ld      hl, (fsm_save_ovr)
         ld      (fr_ovr), hl
         ld      hl, fsm_save_name
@@ -1616,7 +1622,10 @@ fsm_ld_restore:
         ld      (cur_drv), a
         xor     a
         ld      (fsm_loading), a
-        pop     af
+        pop     af                      ; result carry
+        pop     hl                      ; h = saved fs_mode
+        ld      a, h                    ; ld keeps carry
+        ld      (fs_mode), a
         ret
 ; fsm_copy10: copy the 10-byte NAMEBUF-form name hl -> de.
 fsm_copy10:
@@ -1700,7 +1709,7 @@ fsm_tl_push:
         jp      (hl)                    ; NAMEBUF still set
 fsm_tl_after:
         ret     c
-        jp      fsm_magic_ok
+        jr      fsm_magic_ok
 fsm_tl_badpop:
         pop     hl                      ; discard loader routine
 fsm_ld_bad:

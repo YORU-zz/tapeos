@@ -95,11 +95,8 @@ fsm_jp_ensure   equ     fsm_jps + 6
 ; falls into fsm_cell: a = offset -> hl = cell
 ; address (bc/de/flags kept by the fetch).
 fsm_cell_i:
-        pop     hl
-        ld      a, (hl)
-        inc     hl
-        push    hl
-        jr      fsm_cell
+        call    fsm_cell_arg
+        ret
 fsm_cell_arg:
         pop     hl
         ex      (sp), hl
@@ -136,7 +133,7 @@ fsm_getw:
         ex      de, hl
         ret
 ; fsm_setw: de = value, de preserved (claimed /
-; commit keep the row in de across it). Bc = value.
+; commit keep the row in de across it).
 fsm_setw:
         ld      b, d
         ld      c, e
@@ -351,7 +348,7 @@ fsm_adj_found:
 fsm_adj_scan:
         push    bc
         ld      b, 7
-        ld      de, 9
+        ld      de, 6
 fsm_adj_lp:
         add     hl, de
         ld      e, 5                    ; d = 0 from de = 9
@@ -492,14 +489,16 @@ fsm_ensure_row:
         pop     hl
         inc     hl
         inc     hl
-        ld      c, 3                    ; b = 0 from first ldir
-        ldir
-        jr      fsm_er_sp0
+        jr      fsm_er_sfx
 fsm_er_main:
         inc     hl
         inc     hl
         inc     hl
-        ld      bc, 6
+        ld      bc, 3
+        ldir
+        ld      hl, fsm_modstr
+fsm_er_sfx:
+        ld      c, 3                    ; b = 0 from first ldir
         ldir
 fsm_er_sp0:
         ld      a, ' '                  ; de = namebuf+7
@@ -586,6 +585,8 @@ fho_popbad:
         pop     hl
         scf
         ret
+fsm_modstr:
+        db      "MOD"
 fsm_magic:
         db      "FSMD"
 
@@ -618,7 +619,7 @@ fsm_ovl_setup:
         ld      a, (fsm_ovlcaps)
         cp      002h
         jr      z, fsm_os_util
-        ld      hl, fsm_registry + 57   ; minix write/
+        ld      hl, fsm_registry + 56   ; minix write/
         ld      bc, 0601h               ; format overlay
 fsm_os_lp:                              ; caps column,
         cp      (hl)                    ; 5B row stride;
@@ -642,9 +643,12 @@ fsm_os_hit:                             ; unknown caps would
 ; all have one): pages 41 (FS2) and 48-50 (FAT/S-OS/
 ; minix) of the FSMD reservation.
 fsm_os_util:
-        ld      a, (fsm_ovlid)          ; 1,3,4,5
+        ld      a, (fsm_ovlid)          ; 1,3,4,5,6
         sub     3                       ; 3,4,5 -> 0,1,2
-        jr      c, fsm_os_uhit          ; FS2: page 41
+        cp      3
+        jr      nc, fsm_os_uhit         ; FS2/FS1 share
+                                        ; page 41 (header
+                                        ; check decides)
         rlca
         rlca
         rlca
@@ -811,15 +815,16 @@ fpr_lp:
         ld      a, (fsm_selid)
         or      a
         jr      nz, fpr_foreign
+        ld      a, (DIRBUF + 4)         ; descriptor claim:
+        cp      3                       ; generation 3,
+        jr      nz, fpr_next            ; flags bit0+bit1,
+        ld      a, (DIRBUF + 14)        ; format ID 1 (FS2,
+        and     3                       ; flags 3) or 6 (FS1,
+        cp      3                       ; flags 7); each probe
+        jr      nz, fpr_next            ; rejects the other
         ld      a, (hl)
-        dec     a                       ; descriptor claim:
-        jr      nz, fpr_next            ; FS1 ver.1 only
-        ld      a, (DIRBUF + 14)        ; (flags bit0+bit1,
-        and     3                       ; generation 3)
-        cp      3
-        jr      nz, fpr_next
-        ld      a, (DIRBUF + 4)
-        cp      3
+        dec     a
+        and     0fah                    ; IDs 1 and 6 only
         jr      nz, fpr_next
         jr      fpr_try
 fpr_foreign:
@@ -862,21 +867,19 @@ fpr_next:
 ; fsm_row_caps: hl = row -> a = caps, hl/bc/de kept,
 ; zero flag = main row.
 fsm_row_caps:
-        push    bc
         inc     hl
         ld      a, (hl)
         dec     hl
-        ld      b, a
+        ld      ixl, a                  ; ix dead in veneer
         and     0c2h
-        ld      a, b
-        pop     bc
+        ld      a, ixl
         ret
 ; fsm_row_step: hl = registry row -> hl = next row.
 fsm_row_step:
         call    fsm_row_caps
         ld      de, 5
         jr      nz, fsm_rs_go
-        ld      e, 9
+        inc     e                       ; main row 6 B
 fsm_rs_go:
         add     hl, de
         ret
@@ -1216,7 +1219,7 @@ fsm_seatent:
         jr      nz, fsm_seat_no
         ld      hl, 01a00h + 96 + 10    ; directory start
         ld      de, 20                  ; fields, 20 entries
-        ld      c, 20                   ; b kept: entry idx
+        ld      c, e                    ; b kept: entry idx
 fsm_seat_lp:
         ld      a, (hl)
         cp      0d0h                    ; seat start block
@@ -1249,10 +1252,9 @@ fsm_ref_inc_t:
 fsm_ref_dec:
         call    fsm_seatent
         ret     c
-        ld      a, (hl)
-        dec     a
-        ret     m                       ; saturate at 0
-        ld      (hl), a
+        dec     (hl)
+        ret     p                       ; saturate at 0
+        inc     (hl)
         ret
 ; fsm_seat_gen: a seat swap (module load / EMM
 ; restore in fsm_ensure_row) advances generation.
@@ -1267,8 +1269,9 @@ fsm_seat_gen:
 ; name (10B NAMEBUF form). The first row is the default
 ; format. A formatter row immediately follows its main
 ; row. See fsmdef.inc for caps and format IDs.
-; fsm_registry: main rows are 9 B (format ID, caps,
-; fs_mode, module name 6 B space-padded); overlay
+; fsm_registry: main rows are 6 B (format ID, caps,
+; fs_mode, module name prefix 3 B; "MOD" follows);
+; overlay
 ; rows are 5 B (format
 ; ID, caps class encoding, name suffix 3 B; the
 ; prefix comes from the main row) and follow their
@@ -1278,8 +1281,13 @@ fsm_registry:
                                         ; hier/compat/link/
                                         ; mtime, claim gen3
                                         ; flags bit0+bit1
-        db      "FS2MOD"
+        db      "FS2"
         db      1, 002h     ; its utility overlay
+        db      "UTL"
+        db      6, 009h, 9     ; FS1 (3.7.9): hier/compat,
+                                        ; claim gen3 flags 7
+        db      "FS1"
+        db      6, 002h     ; its utility overlay
         db      "UTL"
         db      3, 02dh, 6     ; DOS-FAT16 (3.8
                                         ; TOSFAT16): hier/
@@ -1289,7 +1297,7 @@ fsm_registry:
                                         ; BPB claim is
                                         ; deterministic,
                                         ; CP/M is heuristic
-        db      "FATMOD"
+        db      "FAT"
         db      3, 002h     ; its utility overlay
         db      "UTL"
         db      4, 02ch, 7     ; S-OS (3.8, Hu-BASIC
@@ -1300,7 +1308,7 @@ fsm_registry:
                                         ; "Sys" signature +
                                         ; group-table claim
                                         ; is deterministic
-        db      "SOSMOD"
+        db      "SOS"
         db      4, 002h     ; its utility overlay
         db      "UTL"
         db      5, 03dh, 8     ; minix-fs (3.8):
@@ -1311,7 +1319,7 @@ fsm_registry:
                                         ; superblock magic
                                         ; claim is
                                         ; deterministic
-        db      "MNXMOD"
+        db      "MNX"
         db      5, 002h     ; its utility overlay
         db      "UTL"
         db      5, 040h     ; alloc overlay
@@ -1329,10 +1337,10 @@ fsm_registry:
         db      2, 00ch, 5     ; CP/M (3.8 X1-2D):
                                         ; foreign claim +
                                         ; compat, mode 5
-        db      "CPMOD "
+        db      "CPM"
         IF      DEFINED FSM_REG_TEST
         db      07fh, 00ch, 4  ; test format: proof
-        db      "FSMTST"            ; that one row plus a
+        db      "FSM"            ; that one row plus a
                                         ; module file rides
                                         ; the frame (3.7.3)
         ENDIF

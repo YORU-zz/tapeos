@@ -114,7 +114,7 @@ dbg_noovl:
         IF      DEFINED FRONT_SEPARATE
         jp      kern_return             ; restore the front, re-enter
         ELSE
-        jp      shell_loop
+        jr      shell_loop
         ENDIF
 dbg_msg_noovl:
         db      "NO DBGOVL", 13, 10, 0

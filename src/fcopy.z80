@@ -551,6 +551,8 @@ detect_foreign:
         jr      z, df_tosd
         cp      7
         jr      z, df_tosd
+        cp      9
+        jr      z, df_tosd
         ld      a, 2
         ld      (fc_why), a
         scf

@@ -12,13 +12,21 @@ at +6, 16-byte entries from +16: name 10 space-padded /
 start record LE16 / size LE16 / load address LE16), file
 data contiguous from record 48.
 
-With --fs1 the disk is written in FS1 form instead
-(spec 3.7): the directory spans records 32..39 (up to
-127 entries), +5 = 8 directory blocks, +6 is pinned to
+With --fs0 the disk is written in FS0 form (spec
+3.7): the directory spans records 32..39 (up to 127
+entries), +5 = 8 directory blocks, +6 is pinned to
 the medium end so legacy tools see a full disk,
 +12 = 40 (free-index record), +14 bit 0 set, and the
 index sector at record 40 holds "TOSF" with the single
 free extent that remains after the inserted files.
+With --fs1 the disk is FS1 (spec 3.7.9): the same
+root layout with descriptor generation 3, flags 7
+and a "TSF1" superblock at record 41; a NAME of the
+form DIR/FILE places FILE in the one-level
+subdirectory DIR (created on first use, 15 entries
+each, 127 live entries volume-wide).  (--fs1 meant
+the flat form before 2026-12-21; that form is --fs0
+now, matching the FS0/FS1/FS2 terminology.)
 
 The total record count written to a fresh directory is
 taken from the image geometry (roadmap 181): a 2HD D88
@@ -28,7 +36,7 @@ the guest derives from the medium (spec 3.7.1, roadmap
 180).  --total=N overrides the geometry.  --append keeps
 reading the total from the existing header.
 
-usage: putfiles <image.d88> [--fs1] [--append] [--rawname]
+usage: putfiles <image.d88> [--fs0|--fs1] [--append] [--rawname]
                     [--total=N]
                     <file> <NAME> <loadaddr>
                     [<file> <NAME> <loadaddr> ...]
@@ -43,7 +51,7 @@ exact match (e.g. the SCMCORE loader).
 With --append the image must already carry a TOSD directory
 (e.g. a two-stage shell disk holding .TOSBODY): the files are
 added to it - at the next-free pointer on a legacy disk, by
-first-fit over the free index on an FS1 disk - instead of
+first-fit over the free index on an FS0/FS1 disk - instead of
 requiring a blank directory. Duplicate names are refused.
 """
 import struct
@@ -94,6 +102,36 @@ def _slots(nblk):
     return out
 
 
+
+def _entry_name(e):
+    return bytes(e[0:10]).decode("ascii", "replace").rstrip()
+
+
+def _put_entry(sec, eoff, name, start, size, load):
+    sec[eoff:eoff + 16] = bytes(16)
+    sec[eoff:eoff + 10] = name.encode().ljust(10, b" ")
+    struct.pack_into("<HHH", sec, eoff + 10, start, size, load)
+
+
+def _split_name(name, hier):
+    """(dir or None, file) for a spec NAME."""
+    if "/" in name:
+        if not hier:
+            raise SystemExit(
+                f"{name}: subdirectory form needs an FS1 disk")
+        parts = name.split("/")
+        if len(parts) != 2 or not all(parts):
+            raise SystemExit(
+                f"{name}: FS1 paths are DIR/FILE (one level)")
+        dname, fname = parts
+        if not 1 <= len(dname) <= 10 or not 1 <= len(fname) <= 10:
+            raise SystemExit(f"{name}: components must be 1..10 chars")
+        return dname, fname
+    if not 1 <= len(name) <= 10:
+        raise SystemExit(f"name {name!r} must be 1..10 chars")
+    return None, name
+
+
 def append_files(img, offs, img_path, specs):
     if DIRREC not in offs:
         raise SystemExit("directory record not materialised")
@@ -104,10 +142,15 @@ def append_files(img, offs, img_path, specs):
     nblk = hdr[5] if hdr[5] else 1
     total = struct.unpack_from("<H", hdr, 10)[0] if gen >= 2 else TOTALREC
     idxrec = struct.unpack_from("<H", hdr, 12)[0] if gen >= 2 else IDXREC
-    is_fs1 = gen >= 2 and (hdr[14] & 1) != 0
+    is_index = gen >= 2 and (hdr[14] & 1) != 0
+    hier = gen == 3 and (hdr[14] & 7) == 7
+    if gen == 3 and not hier:
+        raise SystemExit("FS2 disk; putfiles refuses (use tostools)")
     dsecs = {}
     names = set()
     free_slots = []
+    dirs = {}          # dir name -> [block, bytearray, free offsets]
+    live = 0
     for blk, eoff in _slots(nblk):
         if blk not in dsecs:
             o = offs[DIRREC + blk]
@@ -116,27 +159,37 @@ def append_files(img, offs, img_path, specs):
         if e[0] == 0:
             free_slots.append((blk, eoff))
         else:
-            names.add(bytes(e[0:10]).decode("ascii", "replace").rstrip())
+            live += 1
+            nm = _entry_name(e)
+            names.add(nm)
+            start, size, load = struct.unpack_from("<HHH", e, 10)
+            if hier and load == 0xFFFF:
+                o = offs[start]
+                sec = bytearray(img[o:o + 256])
+                if sec[0:4] != b"TSD1":
+                    raise SystemExit(
+                        f"subdirectory {nm} has no TSD1 header; refusing")
+                sub_free = []
+                for i in range(15):
+                    se = sec[16 + 16 * i:32 + 16 * i]
+                    if se[0] == 0:
+                        sub_free.append(16 + 16 * i)
+                    else:
+                        live += 1
+                        names.add(nm + "/" + _entry_name(se))
+                dirs[nm] = [start, sec, sub_free]
     extents = None
-    if is_fs1:
+    if is_index:
         io = offs[idxrec]
         isec = bytearray(img[io:io + 256])
         if isec[0:4] != b"TOSF":
-            raise SystemExit("FS1 disk without a TOSF index; refusing")
+            raise SystemExit("FS0/FS1 disk without a TOSF index; refusing")
         extents = []
         for i in range(isec[4]):
             extents.append(list(struct.unpack_from("<HH", isec, 8 + 4 * i)))
-    nextfree = struct.unpack_from("<H", hdr, 6)[0]
-    for path, name, load in specs:
-        assert 1 <= len(name) <= 10, f"name {name!r} must be 1..10 chars"
-        if name in names:
-            raise SystemExit(f"{name} already exists; refusing")
-        if not free_slots:
-            raise SystemExit("directory is full; refusing")
-        data = open(path, "rb").read()
-        nrec = (len(data) + 255) // 256
-        if is_fs1:
-            start = None
+
+    def alloc(nrec, what):
+        if is_index:
             for ext in extents:
                 if ext[1] >= nrec:
                     start = ext[0]
@@ -144,9 +197,39 @@ def append_files(img, offs, img_path, specs):
                     ext[1] -= nrec
                     if ext[1] == 0:
                         extents.remove(ext)
-                    break
-            if start is None:
-                raise SystemExit(f"no FS1 extent fits {name}; refusing")
+                    return start
+            raise SystemExit(f"no free extent fits {what}; refusing")
+        raise AssertionError("legacy alloc handled by caller")
+
+    nextfree = struct.unpack_from("<H", hdr, 6)[0]
+    for path, name, load in specs:
+        dname, fname = _split_name(name, hier)
+        if load == 0xFFFF:
+            raise SystemExit(f"{name}: load 0xffff is reserved (FS1 dir)")
+        if name in names:
+            raise SystemExit(f"{name} already exists; refusing")
+        if dname is not None and dname not in dirs:
+            if live + 2 > 127:
+                raise SystemExit("FS1 entry total 127 would be exceeded")
+            if not free_slots:
+                raise SystemExit("root directory is full; refusing")
+            blkrec = alloc(1, dname)
+            sec = bytearray(256)
+            sec[0:4] = b"TSD1"
+            sec[4] = 1
+            blk, eoff = free_slots.pop(0)
+            _put_entry(dsecs[blk], eoff, dname, blkrec, 256, 0xFFFF)
+            dirs[dname] = [blkrec, sec, [16 + 16 * i for i in range(15)]]
+            names.add(dname)
+            live += 1
+        if hier and live + 1 > 127:
+            raise SystemExit("FS1 entry total 127 would be exceeded")
+        data = open(path, "rb").read()
+        if len(data) > 0xFFFF:
+            raise SystemExit(f"{name}: exceeds the 65535-byte size limit")
+        nrec = (len(data) + 255) // 256
+        if is_index:
+            start = alloc(nrec, name) if nrec else 0
         else:
             start = nextfree
             if start + nrec > total:
@@ -158,21 +241,29 @@ def append_files(img, offs, img_path, specs):
             chunk = data[i * 256:(i + 1) * 256].ljust(256, b"\0")
             o = offs[start + i]
             img[o:o + 256] = chunk
-        blk, eoff = free_slots.pop(0)
-        esec = dsecs[blk]
-        esec[eoff:eoff + 10] = name.encode().ljust(10, b" ")
-        struct.pack_into("<H", esec, eoff + 10, start)
-        struct.pack_into("<H", esec, eoff + 12, len(data))
-        struct.pack_into("<H", esec, eoff + 14, load)
+        if dname is None:
+            if not free_slots:
+                raise SystemExit("directory is full; refusing")
+            blk, eoff = free_slots.pop(0)
+            _put_entry(dsecs[blk], eoff, fname, start, len(data), load)
+        else:
+            _blkrec, sec, sub_free = dirs[dname]
+            if not sub_free:
+                raise SystemExit(f"subdirectory {dname} is full (15)")
+            _put_entry(sec, sub_free.pop(0), fname, start, len(data), load)
         names.add(name)
+        live += 1
         print(f"{img_path}: file '{name}' ({len(data)} bytes, load "
               f"0x{load:04x}) at records {start}..{start + nrec - 1} (append)")
-    if not is_fs1:
+    if not is_index:
         struct.pack_into("<H", dsecs[0], 6, nextfree)
     for blk, sec in dsecs.items():
         o = offs[DIRREC + blk]
         img[o:o + 256] = sec
-    if is_fs1:
+    for blkrec, sec, _free in dirs.values():
+        o = offs[blkrec]
+        img[o:o + 256] = sec
+    if is_index:
         io = offs[idxrec]
         isec = bytearray(256)
         isec[0:4] = b"TOSF"
@@ -187,14 +278,14 @@ def append_files(img, offs, img_path, specs):
 def main():
     img_path = sys.argv[1]
     args = sys.argv[2:]
-    fs1 = False
+    form = "legacy"          # legacy / fs0 / fs1
     append = False
     rawname = False
     total_override = None
-    while args and (args[0] in ("--fs1", "--append", "--rawname")
+    while args and (args[0] in ("--fs0", "--fs1", "--append", "--rawname")
                     or args[0].startswith("--total=")):
-        if args[0] == "--fs1":
-            fs1 = True
+        if args[0] in ("--fs0", "--fs1"):
+            form = args[0][2:]
         elif args[0] == "--append":
             append = True
         elif args[0] == "--rawname":
@@ -207,10 +298,17 @@ def main():
     for i in range(0, len(args), 3):
         specs.append((args[i], args[i + 1] if rawname else args[i + 1].upper(),
                       int(args[i + 2], 0)))
-    if fs1:
-        assert len(specs) <= 127, "FS1 directory holds at most 127 files"
-    else:
+    hier = form == "fs1"
+    # append decides hierarchy from the existing descriptor
+    parsed = [(_split_name(name, True) if append
+               else _split_name(name, hier))
+              for _p, name, _l in specs]
+    if form == "legacy":
         assert len(specs) <= 15, "legacy directory holds at most 15 files"
+    else:
+        ndirs = len({d for d, _f in parsed if d is not None})
+        assert len(specs) + ndirs <= 127, \
+            "FS0/FS1 directory holds at most 127 entries"
     img = bytearray(open(img_path, "rb").read())
     offs = record_map(img)
     if append:
@@ -221,8 +319,8 @@ def main():
     diroff = offs[DIRREC]
     if any(img[diroff:diroff + 256]):
         raise SystemExit("directory sector is not blank; refusing")
-    if fs1:
-        for rec in range(DIRREC + 1, IDXREC + 1):
+    if form != "legacy":
+        for rec in range(DIRREC + 1, IDXREC + 2):
             if rec not in offs:
                 raise SystemExit(f"record {rec} not materialised "
                                  "(use a 'full' mkd88 image)")
@@ -235,26 +333,30 @@ def main():
     if total <= DATAREC0:
         raise SystemExit(f"total {total} leaves no data area; refusing")
 
-    # directory blocks (1 in legacy form, FS1_NBLK in FS1 form)
-    nblk = FS1_NBLK if fs1 else 1
+    nblk = FS1_NBLK if form != "legacy" else 1
     dsecs = [bytearray(256) for _ in range(nblk)]
     dsec = dsecs[0]
     dsec[0:4] = b"TOSD"
-    dsec[4] = 2                                   # descriptor gen.
-    # device descriptor (spec 3.6): FD values, total from geometry
+    dsec[4] = 3 if hier else 2          # descriptor gen.
     struct.pack_into("<H", dsec, 8, DATAREC0)          # data start
     struct.pack_into("<H", dsec, 10, total)            # total records
-    if fs1:
+    if form != "legacy":
         dsec[5] = FS1_NBLK                             # dir blocks
         struct.pack_into("<H", dsec, 12, IDXREC)       # index record
-        dsec[14] = 1                                   # FS1 flag
+        dsec[14] = 7 if hier else 1                    # flags
+    # root slots in order; subdirectory entries take a root
+    # slot at first use, their block record is assigned
+    # after the file data
+    root_slots = _slots(nblk)
+    dirs = {}          # name -> [sec, next sub slot index, root (blk,eoff)]
     rec = DATAREC0
-    for idx, (path, name, load) in enumerate(specs):
-        assert 1 <= len(name) <= 10, f"name {name!r} must be 1..10 chars"
+    for (path, name, load), (dname, fname) in zip(specs, parsed):
+        if load == 0xFFFF:
+            raise SystemExit(f"{name}: load 0xffff is reserved (FS1 dir)")
         data = open(path, "rb").read()
         if len(data) > 0xFFFF:
             raise SystemExit(f"{name}: {len(data)} bytes exceeds the "
-                             f"65535-byte FS1 file size limit; refusing")
+                             f"65535-byte file size limit; refusing")
         nrec = (len(data) + 255) // 256
         if rec + nrec > total:
             raise SystemExit(f"disk full at {name} "
@@ -265,21 +367,32 @@ def main():
             chunk = data[i * 256:(i + 1) * 256].ljust(256, b"\0")
             o = offs[rec + i]
             img[o:o + 256] = chunk
-        if idx < 15:
-            blk, eoff = 0, 16 + 16 * idx
+        if dname is not None and dname not in dirs:
+            sec = bytearray(256)
+            sec[0:4] = b"TSD1"
+            sec[4] = 1
+            dirs[dname] = [sec, 0, root_slots.pop(0)]
+        if dname is None:
+            blk, eoff = root_slots.pop(0)
+            _put_entry(dsecs[blk], eoff, fname, rec, len(data), load)
         else:
-            blk, slot = divmod(idx - 15, 16)
-            blk += 1
-            eoff = 16 * slot
-        esec = dsecs[blk]
-        esec[eoff:eoff + 10] = name.encode().ljust(10, b" ")
-        struct.pack_into("<H", esec, eoff + 10, rec)
-        struct.pack_into("<H", esec, eoff + 12, len(data))
-        struct.pack_into("<H", esec, eoff + 14, load)
+            sec, idx, _root = dirs[dname]
+            if idx >= 15:
+                raise SystemExit(f"subdirectory {dname} is full (15)")
+            _put_entry(sec, 16 + 16 * idx, fname, rec, len(data), load)
+            dirs[dname][1] = idx + 1
         print(f"{img_path}: file '{name}' ({len(data)} bytes, load "
               f"0x{load:04x}) at records {rec}..{rec + nrec - 1}")
         rec += nrec
-    if fs1:
+    # subdirectory blocks after the file data
+    for dname, (sec, _idx, (blk, eoff)) in dirs.items():
+        if rec + 1 > total:
+            raise SystemExit(f"disk full at subdirectory {dname}")
+        _put_entry(dsecs[blk], eoff, dname, rec, 256, 0xFFFF)
+        o = offs[rec]
+        img[o:o + 256] = sec
+        rec += 1
+    if form != "legacy":
         struct.pack_into("<H", dsec, 6, total)     # pinned: "full"
         for blk in range(nblk):
             o = offs[DIRREC + blk]
@@ -293,12 +406,21 @@ def main():
             struct.pack_into("<H", isec, 10, total - rec)
         o = offs[IDXREC]
         img[o:o + 256] = isec
+        if hier:
+            sup = bytearray(256)
+            sup[0:4] = b"TSF1"
+            sup[4] = 1
+            struct.pack_into("<H", sup, 8, total)
+            struct.pack_into("<H", sup, 10, DATAREC0)
+            o = offs[IDXREC + 1]
+            img[o:o + 256] = sup
     else:
         struct.pack_into("<H", dsec, 6, rec)          # next free
         img[diroff:diroff + 256] = dsec
     with open(img_path, "wb") as f:
         f.write(img)
-    print(f"next free record = {rec}" + (" (FS1)" if fs1 else ""))
+    print(f"next free record = {rec}" +
+          (f" ({form.upper()})" if form != "legacy" else ""))
 
 
 if __name__ == "__main__":

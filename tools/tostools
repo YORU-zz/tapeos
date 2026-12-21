@@ -12,28 +12,35 @@ All on-disk forms are supported:
     entries), files appended at the next-free pointer.
     Deleting clears the entry; the space is not reclaimed
     (run REBUILD on the guest, or use an FS1 disk).
-  * FS1 ver.0 form (spec 3.7, the current default): 8 directory
+  * FS0 form (spec 3.7, the current default): 8 directory
     blocks at records 32..39 (up to 127 entries) plus a
     free-extent index ("TOSF") at record 40.  Allocation is
     first-fit over the free extents; deleting returns the
     extent to the index (adjacent extents are merged).
-  * FS1 ver.1 form (spec 3.7.2): hierarchical directories,
-    16-character names, 32-bit sizes.  Detected by descriptor
-    generation 3 + flags bit0/bit1 + the "TOS1" superblock
-    (the same three-point rule as tools/fs1v1); a volume that
-    claims ver.1 but fails the check is refused untouched,
-    never treated as ver.0.  The ver.1 implementation itself
-    lives in the sibling tools/fs1v1 and is loaded from next
-    to this script, so ver.1 operations (and create --ver1)
-    need fs1v1 alongside tostools; legacy / ver.0 operations
-    work from a lone copy of this file as before.
+  * FS1 form (spec 3.7.9): the FS0 root layout plus
+    one-level subdirectories (a root entry with load
+    0xFFFF points at a "TSD1" block of 15 entries; 127
+    live entries volume-wide).  Descriptor generation 3,
+    flags 7, "TSF1" superblock at record 41.  Paths are
+    NAME or DIR/FILE with 1..10-character components.
+  * FS2 form (spec 3.7.2): general hierarchical
+    directories, 16-character names, 32-bit sizes.
+    Detected by descriptor generation 3 + flags 3 + the
+    "TOS1" superblock (the same three-point rule as
+    tools/fs1v1); a volume that claims FS1/FS2 but fails
+    the check is refused untouched, never treated as
+    FS0.  The FS2 implementation itself lives in the
+    sibling tools/fs1v1 and is loaded from next to this
+    script, so FS2 operations (and create --fs2) need
+    fs1v1 alongside tostools; the other forms work from
+    a lone copy of this file as before.
 
-Directory entries (legacy / ver.0) are 16 bytes: name (10,
-space padded) / start record LE16 / size LE16 / load address
-LE16.  A record is 256 bytes; record = ((track * 2 + side)
-<< 4) | (sector-1).  File data normally starts at record 48;
-records 0..31 hold the boot/system area and are never touched
-by this tool.
+Directory entries (legacy / FS0 / FS1) are 16 bytes: name
+(10, space padded) / start record LE16 / size LE16 / load
+address LE16.  A record is 256 bytes; record = ((track * 2
++ side) << 4) | (sector-1).  File data normally starts at
+record 48; records 0..31 hold the boot/system area and are
+never touched by this tool.
 
 usage:
   tostools dir    <image.d88> [PATH]
@@ -42,18 +49,26 @@ usage:
   tostools put    <image.d88> <file> [NAME|PATH]
                      [--load 0x4000] [--replace]
   tostools del    <image.d88> <NAME|PATH>
-  tostools create <image.d88> [--legacy|--ver1] [--2hd]
-                     [--label NAME] [--force]
+  tostools mkdir  <image.d88> <NAME>          (FS1)
+  tostools rmdir  <image.d88> <NAME>          (FS1)
+  tostools create <image.d88> [--legacy|--fs0|--fs1|--fs2]
+                     [--2hd] [--label NAME] [--force]
+  tostools convert <image.d88> --fs1|--fs0
 
-NAME is 1..10 characters (legacy / ver.0) or a /-separated
-PATH of 1..16-character components (ver.1; dir takes an
-optional PATH, default the root), stored upper-case.  For
-put, NAME defaults to the file's base name upper-cased;
---load sets the recorded load address (default 0x4000), and
-overwriting an existing file needs --replace in every form.
-create makes a blank full-format data disk (FS1 ver.0 unless
---legacy or --ver1; --label sets the ver.1 volume label); it
-is not bootable - use MKTOSD on the guest for a bootable disk.
+NAME is 1..10 characters (legacy / FS0), NAME or DIR/FILE
+(FS1), or a /-separated PATH of 1..16-character components
+(FS2; dir takes an optional PATH, default the root),
+stored upper-case.  For put, NAME defaults to the file's
+base name upper-cased; --load sets the recorded load
+address (default 0x4000), and overwriting an existing file
+needs --replace in every form.  create makes a blank
+full-format data disk (FS0 unless --legacy/--fs1/--fs2;
+--label sets the FS2 volume label); it is not bootable -
+use MKTOSD on the guest for a bootable disk.  convert
+rewrites an FS0 image as FS1 in place (descriptor +
+superblock; refused when a root entry uses the reserved
+load 0xFFFF), or an FS1 image with no subdirectories back
+to FS0.
 """
 import importlib.machinery
 import importlib.util
@@ -110,12 +125,22 @@ def check_name(name):
     name = name.upper()
     if not 1 <= len(name) <= 10:
         die("name %r must be 1..10 chars" % name)
-    if any(not (33 <= ord(ch) <= 126) for ch in name):
+    if any(not (33 <= ord(ch) <= 126) or ch in "/\\:"
+           for ch in name):
         die("name %r contains unusable characters" % name)
     return name
 
 
-# -- FS1 ver.1 (spec 3.7.2) -------------------------------------
+def check_path(name):
+    """NAME or DIR/FILE, upper-cased (FS1 form)."""
+    name = name.upper().strip("/")
+    parts = name.split("/")
+    if len(parts) > 2 or not all(parts):
+        die("path %r: FS1 paths are NAME or DIR/FILE" % name)
+    return "/".join(check_name(p) for p in parts)
+
+
+# -- FS2 (spec 3.7.2) / FS1 claim check (spec 3.7.9) ----------
 # Detection follows fs1v1's open(): descriptor generation 3,
 # +5 == 0, flags bit0+bit1, and a "TOS1" superblock (format
 # version 1) at index+1.  The peek is read-only and runs before
@@ -164,18 +189,31 @@ def peek_ver1(path):
     if hdr[0:4] != b"TOSD":
         return False
     gen, flags = hdr[4], hdr[14]
-    if gen == 3 and flags & 3 == 3:
+    if gen == 3 and (flags & 7) == 7:
+        # FS1 (spec 3.7.9): handled by the Disk class below,
+        # after the same three-point check
+        idx = struct.unpack_from("<H", hdr, 12)[0]
+        if hdr[5] != 8 or idx + 1 not in offs:
+            die("claims FS1 but descriptor/superblock is "
+                "broken; refusing (image unchanged)")
+        so = offs[idx + 1]
+        sup = img[so:so + SECTOR]
+        if sup[0:4] != b"TSF1" or sup[4] != 1:
+            die("claims FS1 but no TSF1 superblock; "
+                "refusing (image unchanged)")
+        return False
+    if gen == 3 and (flags & 7) == 3:
         idx = struct.unpack_from("<H", hdr, 12)[0]
         if hdr[5] != 0 or idx + 1 not in offs:
-            die("claims FS1 ver.1 but descriptor/superblock is "
+            die("claims FS2 but descriptor/superblock is "
                 "broken; refusing (image unchanged)")
         so = offs[idx + 1]
         sup = img[so:so + SECTOR]
         if sup[0:4] != b"TOS1" or sup[4] != 1:
-            die("claims FS1 ver.1 but no TOS1 superblock; "
+            die("claims FS2 but no TOS1 superblock; "
                 "refusing (image unchanged)")
         return True
-    if gen > 2 or flags & 2:
+    if gen > 2 or flags & 6:
         die("unknown TOSD generation %d / flags %02x; refusing "
             "(image unchanged)" % (gen, flags))
     return False
@@ -232,7 +270,11 @@ class Disk:
         self.idxrec = (struct.unpack_from("<H", hdr, 12)[0]
                        if self.gen >= 2 else IDXREC)
         self.fs1 = self.gen >= 2 and (hdr[14] & 1) != 0
+        self.hier = self.gen == 3 and (hdr[14] & 7) == 7
+        self.form = ("FS1" if self.hier else
+                     "FS0" if self.fs1 else "legacy")
         self.dsecs = {}
+        self.subsecs = {}      # FS1: subdir block -> bytearray
         for blk in range(self.nblk):
             if DIRREC + blk not in self.offs:
                 die("directory block %d not materialised" % blk)
@@ -243,7 +285,7 @@ class Disk:
                 die("FS1 index record not materialised")
             isec = self.sector(self.idxrec)
             if isec[0:4] != b"TOSF":
-                die("FS1 disk without a TOSF index; refusing")
+                die("FS0/FS1 disk without a TOSF index; refusing")
             self.extents = [list(struct.unpack_from(
                 "<HH", isec, 8 + 4 * i)) for i in range(isec[4])]
 
@@ -251,8 +293,23 @@ class Disk:
         o = self.offs[rec]
         return bytes(self.img[o:o + SECTOR])
 
+    def _subsec(self, block):
+        if block not in self.subsecs:
+            if block not in self.offs:
+                die("subdirectory block %d not materialised" % block)
+            sec = bytearray(self.sector(block))
+            if sec[0:4] != b"TSD1" or sec[4] != 1:
+                die("subdirectory block %d has no TSD1 header; "
+                    "refusing" % block)
+            self.subsecs[block] = sec
+        return self.subsecs[block]
+
     def entries(self):
-        """[(name, start, size, load, blk, eoff)] for live entries."""
+        """[(name, start, size, load, loc)] for live entries;
+        loc is (section dict key, offset): ("root", blk) or
+        ("sub", block).  FS1 subdirectory files are named
+        DIR/FILE; the directory itself is a root entry with
+        load 0xFFFF."""
         out = []
         for blk, eoff in slots(self.nblk):
             e = self.dsecs[blk][eoff:eoff + 16]
@@ -260,8 +317,24 @@ class Disk:
                 continue
             name = bytes(e[0:10]).decode("ascii", "replace").rstrip()
             start, size, load = struct.unpack_from("<HHH", e, 10)
-            out.append((name, start, size, load, blk, eoff))
+            out.append((name, start, size, load, (("root", blk), eoff)))
+            if self.hier and load == 0xFFFF:
+                sec = self._subsec(start)
+                for i in range(15):
+                    se = sec[16 + 16 * i:32 + 16 * i]
+                    if se[0] == 0:
+                        continue
+                    sname = bytes(se[0:10]).decode(
+                        "ascii", "replace").rstrip()
+                    sstart, ssize, sload = struct.unpack_from(
+                        "<HHH", se, 10)
+                    out.append((name + "/" + sname, sstart, ssize,
+                                sload, (("sub", start), 16 + 16 * i)))
         return out
+
+    def _sec_of(self, loc):
+        (kind, key), _eoff = loc
+        return self.dsecs[key] if kind == "root" else self.subsecs[key]
 
     def find(self, name):
         for ent in self.entries():
@@ -270,7 +343,7 @@ class Disk:
         return None
 
     def read_file(self, ent):
-        _name, start, size, _load, _blk, _eoff = ent
+        _name, start, size, _load, _loc = ent
         data = bytearray()
         for i in range((size + SECTOR - 1) // SECTOR):
             if start + i not in self.offs:
@@ -286,6 +359,9 @@ class Disk:
     def save(self):
         for blk, sec in self.dsecs.items():
             o = self.offs[DIRREC + blk]
+            self.img[o:o + SECTOR] = sec
+        for block, sec in self.subsecs.items():
+            o = self.offs[block]
             self.img[o:o + SECTOR] = sec
         if self.fs1:
             io = self.offs[self.idxrec]
@@ -334,13 +410,65 @@ class Disk:
         self.extents = merged
 
     def delete(self, ent):
-        _name, start, size, _load, blk, eoff = ent
-        self.dsecs[blk][eoff:eoff + 16] = bytes(16)
+        _name, start, size, _load, loc = ent
+        _kind, eoff = loc
+        self._sec_of(loc)[eoff:eoff + 16] = bytes(16)
         self.release(start, (size + SECTOR - 1) // SECTOR)
 
+    # -- FS1 directories (spec 3.7.9) ------------------------------
+    def _root_free(self):
+        return [(blk, eoff) for blk, eoff in slots(self.nblk)
+                if self.dsecs[blk][eoff] == 0]
+
+    def mkdir(self, name):
+        if not self.hier:
+            die("mkdir needs an FS1 volume (convert --fs1 first)")
+        if self.find(name) is not None:
+            die("%s already exists" % name)
+        if len(self.entries()) >= 127:
+            die("FS1 entry total 127 would be exceeded")
+        free = self._root_free()
+        if not free:
+            die("root directory is full")
+        block = self.alloc(1)
+        sec = bytearray(SECTOR)
+        sec[0:4] = b"TSD1"
+        sec[4] = 1
+        self.subsecs[block] = sec
+        blk, eoff = free[0]
+        esec = self.dsecs[blk]
+        esec[eoff:eoff + 16] = bytes(16)
+        esec[eoff:eoff + 10] = name.encode().ljust(10, b" ")
+        struct.pack_into("<HHH", esec, eoff + 10, block, SECTOR, 0xFFFF)
+        return block
+
+    def rmdir(self, name):
+        if not self.hier:
+            die("rmdir needs an FS1 volume")
+        ent = self.find(name)
+        if ent is None or ent[3] != 0xFFFF:
+            die("%s is not a subdirectory" % name)
+        sec = self._subsec(ent[1])
+        if any(sec[16 + 16 * i] for i in range(15)):
+            die("%s is not empty" % name)
+        self.delete(ent)
+
     def put(self, data, name, load, replace=False):
+        if load == 0xFFFF:
+            die("load 0xffff is reserved (FS1 subdirectory marker)")
+        dname = None
+        fname = name
+        if "/" in name:
+            if not self.hier:
+                die("%s: subdirectory paths need an FS1 volume" % name)
+            parts = name.split("/")
+            if len(parts) != 2 or not all(parts):
+                die("%s: FS1 paths are DIR/FILE (one level)" % name)
+            dname, fname = parts
         ent = self.find(name)
         if ent is not None:
+            if ent[3] == 0xFFFF:
+                die("%s is a subdirectory" % name)
             if not replace:
                 die("%s already exists (use --replace)" % name)
             if not self.fs1:
@@ -351,14 +479,23 @@ class Disk:
                     die("legacy disk: %s would grow past its old "
                         "extent; delete it and append instead" % name)
                 self._write(ent[1], data)
-                struct.pack_into("<H", self.dsecs[ent[4]],
-                                 ent[5] + 12, len(data))
-                struct.pack_into("<H", self.dsecs[ent[4]],
-                                 ent[5] + 14, load)
+                sec = self._sec_of(ent[4])
+                struct.pack_into("<H", sec, ent[4][1] + 12, len(data))
+                struct.pack_into("<H", sec, ent[4][1] + 14, load)
                 return ent[1]
             self.delete(ent)
-        free = [(blk, eoff) for blk, eoff in slots(self.nblk)
-                if self.dsecs[blk][eoff] == 0]
+        elif self.hier and len(self.entries()) >= 127:
+            die("FS1 entry total 127 would be exceeded")
+        if dname is None:
+            free = [(("root", blk), eoff)
+                    for blk, eoff in self._root_free()]
+        else:
+            dent = self.find(dname)
+            if dent is None or dent[3] != 0xFFFF:
+                die("%s is not a subdirectory (mkdir first)" % dname)
+            sec = self._subsec(dent[1])
+            free = [(("sub", dent[1]), 16 + 16 * i)
+                    for i in range(15) if sec[16 + 16 * i] == 0]
         if not free:
             die("directory is full")
         if len(data) > 0xFFFF:
@@ -366,10 +503,11 @@ class Disk:
         nrec = max(1, (len(data) + SECTOR - 1) // SECTOR)
         start = self.alloc(nrec)
         self._write(start, data)
-        blk, eoff = free[0]
-        esec = self.dsecs[blk]
+        loc = free[0]
+        esec = self._sec_of(loc)
+        eoff = loc[1]
         esec[eoff:eoff + 16] = bytes(16)
-        esec[eoff:eoff + 10] = name.encode().ljust(10, b" ")
+        esec[eoff:eoff + 10] = fname.encode().ljust(10, b" ")
         struct.pack_into("<HHH", esec, eoff + 10, start,
                          len(data), load)
         return start
@@ -399,16 +537,28 @@ def cmd_dir(path, target=None):
             print("%-17s %6d bytes  load 0x%04x  record %d"
                   % (name, ent["size"], ent["load"], ent["start"]))
         _exts, free = ver1_free(vol)
-        print("%d file(s), FS1 ver.1 form, %d free record(s) "
+        print("%d file(s), FS2 form, %d free record(s) "
               "(%d bytes)" % (len(ents), free, free * SECTOR))
         return
     d = Disk(path)
     ents = d.entries()
-    for name, start, size, load, _b, _e in ents:
-        print("%-10s %6d bytes  load 0x%04x  record %d"
-              % (name, size, load, start))
+    if target and target != "/":
+        tname = check_path(target)
+        if "/" in tname:
+            die("%s: FS1 directories are one level" % target)
+        dent = d.find(tname)
+        if dent is None or dent[3] != 0xFFFF:
+            die("%s: not a subdirectory" % target)
+        ents = [e for e in ents if e[0].startswith(tname + "/")]
+        ents = [(e[0][len(tname) + 1:],) + e[1:] for e in ents]
+    elif d.hier:
+        ents = [e for e in ents if "/" not in e[0]]
+    for name, start, size, load, _loc in ents:
+        shown = name + ("/" if load == 0xFFFF else "")
+        print("%-21s %6d bytes  load 0x%04x  record %d"
+              % (shown, size, load, start))
     print("%d file(s), %s form, %d free record(s) (%d bytes)"
-          % (len(ents), "FS1" if d.fs1 else "legacy",
+          % (len(ents), d.form,
              d.free_records(), d.free_records() * SECTOR))
 
 
@@ -416,7 +566,7 @@ def cmd_info(path):
     if peek_ver1(path):
         _mod, vol = open_ver1(path)
         exts, free = ver1_free(vol)
-        print("%s: TOSD gen 3, FS1 ver.1 form" % path)
+        print("%s: TOSD gen 3, FS2 form" % path)
         print("  label %s, root directory record %d"
               % (vol.label or "(none)", vol.root))
         print("  data start record %d, total records %d"
@@ -428,8 +578,7 @@ def cmd_info(path):
         print("  free: %d records (%d bytes)" % (free, free * SECTOR))
         return
     d = Disk(path)
-    print("%s: TOSD gen %d, %s form" %
-          (path, d.gen, "FS1" if d.fs1 else "legacy"))
+    print("%s: TOSD gen %d, %s form" % (path, d.gen, d.form))
     print("  directory blocks: %d (records %d..%d), entries %d/%d"
           % (d.nblk, DIRREC, DIRREC + d.nblk - 1,
              len(d.entries()), len(slots(d.nblk))))
@@ -460,15 +609,17 @@ def cmd_get(path, name, outfile):
                   % (name.upper(), len(data), ent["load"], out))
         return
     d = Disk(path)
-    name = check_name(name)
+    name = check_path(name) if d.hier else check_name(name)
     ent = d.find(name)
     if ent is None:
         die("%s not found" % name)
+    if ent[3] == 0xFFFF:
+        die("%s is a subdirectory" % name)
     data = d.read_file(ent)
     if outfile == "-":
         sys.stdout.buffer.write(data)
     else:
-        out = outfile or name
+        out = outfile or name.split("/")[-1]
         with open(out, "wb") as f:
             f.write(data)
         print("%s: %d bytes (load 0x%04x) -> %s"
@@ -490,8 +641,8 @@ def cmd_put(path, file_path, name, load, replace):
         print("%s: file '%s' (%d bytes, load 0x%04x) at record %d"
               % (path, name.upper(), len(data), load, start))
         return
-    name = check_name(name)
     d = Disk(path)
+    name = check_path(name) if d.hier else check_name(name)
     start = d.put(data, name, load, replace)
     d.save()
     print("%s: file '%s' (%d bytes, load 0x%04x) at record %d"
@@ -505,11 +656,13 @@ def cmd_del(path, name):
         save_ver1(path, vol)
         print("%s: deleted '%s'" % (path, name.upper()))
         return
-    name = check_name(name)
     d = Disk(path)
+    name = check_path(name) if d.hier else check_name(name)
     ent = d.find(name)
     if ent is None:
         die("%s not found" % name)
+    if ent[3] == 0xFFFF:
+        die("%s is a subdirectory (use rmdir)" % name)
     d.delete(ent)
     d.save()
     note = "" if d.fs1 else \
@@ -523,20 +676,80 @@ def sector_block(c, h, r, data, spt=16):
     return hdr + data
 
 
+def cmd_mkdir(path, name, remove=False):
+    if peek_ver1(path):
+        die("mkdir/rmdir here are FS1 operations; "
+            "use FSUTIL on the guest for FS2")
+    d = Disk(path)
+    name = check_name(name)
+    if remove:
+        d.rmdir(name)
+    else:
+        d.mkdir(name)
+    d.save()
+    print("%s: %s '%s'" % (path, "removed" if remove else "created",
+                           name))
+
+
+def cmd_convert(path, to_fs1):
+    if peek_ver1(path):
+        die("FS2 volume; convert only rewrites FS0 <-> FS1")
+    d = Disk(path)
+    hdr = d.dsecs[0]
+    if to_fs1:
+        if d.hier:
+            die("%s is already FS1" % path)
+        if not d.fs1:
+            die("%s is legacy form; only FS0 converts to FS1" % path)
+        for name, _st, _sz, load, _loc in d.entries():
+            if load == 0xFFFF:
+                die("%s uses reserved load 0xffff; refusing" % name)
+        sup_rec = d.idxrec + 1
+        if sup_rec not in d.offs or any(d.sector(sup_rec)):
+            die("record %d (FS1 superblock) is not blank; refusing"
+                % sup_rec)
+        hdr[4] = 3
+        hdr[14] = 7
+        sup = bytearray(SECTOR)
+        sup[0:4] = b"TSF1"
+        sup[4] = 1
+        struct.pack_into("<H", sup, 8, d.total)
+        struct.pack_into("<H", sup, 10, d.datastart)
+        o = d.offs[sup_rec]
+        d.img[o:o + SECTOR] = sup
+        d.save()
+        print("%s: converted FS0 -> FS1" % path)
+    else:
+        if not d.hier:
+            die("%s is not FS1" % path)
+        for name, _st, _sz, load, _loc in d.entries():
+            if load == 0xFFFF or "/" in name:
+                die("%s has subdirectories; refusing FS1 -> FS0"
+                    % path)
+        hdr[4] = 2
+        hdr[14] = 1
+        o = d.offs[d.idxrec + 1]
+        d.img[o:o + SECTOR] = bytes(SECTOR)
+        d.save()
+        print("%s: converted FS1 -> FS0" % path)
+
+
 def cmd_create(path, legacy, force, is_2hd=False, ver1=False,
-               label=""):
+               label="", fs1=False):
     if os.path.exists(path) and not force:
         die("%s exists (use --force)" % path)
     if ver1:
-        if legacy:
-            die("--legacy and --ver1 are mutually exclusive")
+        if legacy or fs1:
+            die("--legacy/--fs1 and --fs2 are mutually exclusive")
         mod = load_fs1v1()
         vol = ver1_call(mod.make_blank_d88, path, is_2hd)
         ver1_call(vol.format, label)
         save_ver1(path, vol)
-        print("%s: created blank FS1 ver.1 data disk (%d bytes, "
+        print("%s: created blank FS2 data disk (%d bytes, "
               "not bootable)" % (path, len(vol.img)))
         return
+    if legacy and fs1:
+        die("--legacy and --fs1 are mutually exclusive")
     # full-format image: 80 track/side units (2HD: 154 units
     # x 26 sectors, guest records in sectors 1..16), all zero
     # except the directory (and FS1 index) sectors
@@ -546,14 +759,14 @@ def cmd_create(path, legacy, force, is_2hd=False, ver1=False,
     nblk = 1 if legacy else FS1_NBLK
     dsec = bytearray(SECTOR)
     dsec[0:4] = b"TOSD"
-    dsec[4] = 2
+    dsec[4] = 3 if fs1 else 2
     if legacy:
         struct.pack_into("<H", dsec, 6, DATAREC0)
     else:
         dsec[5] = FS1_NBLK
         struct.pack_into("<H", dsec, 6, total)
         struct.pack_into("<H", dsec, 12, IDXREC)
-        dsec[14] = 1
+        dsec[14] = 7 if fs1 else 1
     struct.pack_into("<H", dsec, 8, DATAREC0)
     struct.pack_into("<H", dsec, 10, total)
     isec = bytearray(SECTOR)
@@ -572,6 +785,13 @@ def cmd_create(path, legacy, force, is_2hd=False, ver1=False,
                 data = bytes(dsec)
             elif rec == IDXREC and not legacy:
                 data = bytes(isec)
+            elif rec == IDXREC + 1 and fs1:
+                sup = bytearray(SECTOR)
+                sup[0:4] = b"TSF1"
+                sup[4] = 1
+                struct.pack_into("<H", sup, 8, total)
+                struct.pack_into("<H", sup, 10, DATAREC0)
+                data = bytes(sup)
             else:
                 data = bytes(SECTOR)
             blocks += sector_block(c, h, r, data, spt)
@@ -591,7 +811,8 @@ def cmd_create(path, legacy, force, is_2hd=False, ver1=False,
         for blocks in units:
             f.write(blocks)
     print("%s: created blank %s data disk (%d bytes, not bootable)"
-          % (path, "legacy" if legacy else "FS1", total_size))
+          % (path, "legacy" if legacy else "FS1" if fs1 else "FS0",
+             total_size))
 
 
 def main(argv):
@@ -629,6 +850,17 @@ def main(argv):
         if not args:
             die("del needs a NAME")
         cmd_del(path, args[0])
+    elif cmd in ("mkdir", "rmdir"):
+        if not args:
+            die("%s needs a NAME" % cmd)
+        cmd_mkdir(path, args[0], remove=(cmd == "rmdir"))
+    elif cmd == "convert":
+        if "--fs1" in args:
+            cmd_convert(path, True)
+        elif "--fs0" in args:
+            cmd_convert(path, False)
+        else:
+            die("convert needs --fs1 or --fs0")
     elif cmd == "create":
         label = ""
         rest = []
@@ -644,7 +876,9 @@ def main(argv):
                 rest.append(args[i])
                 i += 1
         cmd_create(path, "--legacy" in rest, "--force" in rest,
-                   "--2hd" in rest, "--ver1" in rest, label)
+                   "--2hd" in rest,
+                   "--ver1" in rest or "--fs2" in rest, label,
+                   fs1="--fs1" in rest)
     else:
         print(__doc__)
         return 2

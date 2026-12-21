@@ -2070,14 +2070,32 @@ rec_dst_ver1:
         jr      z, rdv_no               ; damaged index
         call    dst_empty
         jr      c, rdv_no               ; non-empty: flat
-        call    f2_pb_clear             ; PB+44/+45 = 0:
-                                        ; default format
+        call    f2_pb_clear
+        ; an FS1 source formats the empty destination
+        ; FS1 (format ID 6, spec 3.7.9); anything else
+        ; keeps the default FS2 format
+        ld      a, (rec_esrc)
+        ld      hl, DIRBUF
+        call    C_MINFO
+        jr      c, rdv_fmt
+        ld      a, (DIRBUF + 14)
+        and     7
+        cp      7
+        jr      nz, rdv_fmt
+        ld      a, 6
+        ld      (F2PB + 44), a
+rdv_fmt:
         ld      a, (cp_dst)
         ld      (F2PB + F2_DRV), a
         rst     008h
         db      05bh                    ; FS2_FORMAT
         jr      c, rdv_no
+        ld      a, (F2PB + 44)
+        or      a
         ld      hl, msg_dst_v1
+        jr      z, rdv_msg
+        ld      hl, msg_dst_fs1
+rdv_msg:
         call    prt_verb
 rdv_yes:
         ld      a, 1
@@ -3363,6 +3381,7 @@ msg_init_rd0:   db      "INIT: SHELL I", 13, 10, 0
 msg_init_rd1:   db      "INIT: SHELL I 2", 13, 10, 0
 msg_init_fd:    db      "INIT: MKTOSD", 13, 10, 0
 msg_dst_v1:     db      "DEST FORMATTED FS2", 13, 10, 0
+msg_dst_fs1:    db      "DEST FORMATTED FS1", 13, 10, 0
 msg_damaged:    db      "INDEX DAMAGED - RUN REBUILD", 13, 10, 0
 msg_dirfull:    db      "DIRECTORY FULL", 13, 10, 0
 msg_diskfull:   db      "DISK FULL", 13, 10, 0

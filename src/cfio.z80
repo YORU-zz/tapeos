@@ -498,24 +498,29 @@ cfo_notdd:
         jp      c, cf_open_err
         ld      a, (fmt_kind)
         ld      (cf_fkind), a
+        cp      7
+        jr      nc, cfo_khi             ; 7 FS2 / 9 FS1
         cp      3
-        jr      z, cfo_foreign
-        cp      5
-        jr      z, cfo_foreign
-        cp      6
-        jr      z, cfo_foreign
-        cp      1
-        jr      z, cfo_tosdchk
-        cp      2
-        jr      z, cfo_tosdchk
+        jr      c, cfo_klo              ; 1 legacy / 2 FS0
+        cp      4
+        jr      z, cfo_kerr             ; undecided
+        jr      cfo_foreign             ; 3 FAT / 5 CP/M / 6 Hu
+cfo_khi:
+        cp      8
+        jr      z, cfo_kerr
+        jr      cfo_tosdchk
+cfo_klo:
+        or      a
+        jr      nz, cfo_tosdchk
+cfo_kerr:
         ld      a, 2                    ; unknown / undecided
-        jp      cf_open_err
+        jr      cf_open_err
 cfo_rd:
         call    cf_v1chk
         jp      nc, cfo_ver1
         or      a                       ; MINFO failed: the
         ld      a, 2                    ; RAMDISK is no TOSD
-        jp      nz, cf_open_err         ; volume at all
+        jr      nz, cf_open_err         ; volume at all
         jp      cfo_tosd
 cfo_tosdchk:
         ; a ver.1 FD classifies as kind 1 above (its
@@ -525,7 +530,7 @@ cfo_tosdchk:
         ; whose fs_begin then reports it as before.
         call    cf_v1chk
         jp      nc, cfo_ver1
-        jp      cfo_tosd
+        jr      cfo_tosd
 cfo_foreign:
         ; one leading separator is the root marker of
         ; the canonical path form (FD0:/BIN/FOO); the
@@ -630,12 +635,12 @@ cfo_tscnl:
         jr      cfo_tscnl
 cfo_tbad:
         ld      a, 4
-        jp      cf_open_err
+        jr      cf_open_err
 cfo_tparse:
         ld      hl, SRCNAM
         call    parse_name              ; -> NAMEBUF
         ld      a, 4
-        jp      c, cf_open_err
+        jr      c, cf_open_err
         xor     a                       ; legacy marker
         ld      (fs_mode), a            ; (fs_drv already set)
         ld      hl, NAMEBUF
@@ -647,7 +652,7 @@ cfo_tparse:
         jp      z, cfo_ok               ; staged; close commits
         cp      'r'
         ld      a, 4
-        jp      nz, cf_open_err
+        jr      nz, cf_open_err
         call    tsd_read_open
         ld      a, 3                    ; not found / error
         jp      c, cf_open_err
@@ -1627,7 +1632,7 @@ cfc_tosd:
         ld      (tsd_load), hl
         ld      de, (cf_stage)
         call    tsd_write_begin
-        jp      c, cfc_err2
+        jr      c, cfc_err2
         jr      cfc_tsetup
 cfc_v1:
         ; FS2_ALLOC (no-reuse, the COPY pattern: the
@@ -1649,7 +1654,7 @@ cfc_v1:
         ld      (F2PB + 1), a
         rst     008h
         db      054h                    ; FS2_ALLOC
-        jp      c, cfc_err2             ; nothing reserved
+        jr      c, cfc_err2             ; nothing reserved
         ld      hl, (F2PB + 22)         ; reserved start
         ld      (t_rec), hl
         ld      hl, (cf_stage)
@@ -1845,7 +1850,7 @@ cf_swap_ctx:
         ld      hl, STAGE
         ld      (cf_sw_glob), hl
         ld      hl, 2048
-        jp      cf_swap_region
+        jr      cf_swap_region
 
 ; cf_swap_region: HL = length; (cf_sw_glob) and
 ; (cf_sw_slot) point at the two regions and advance
@@ -1896,11 +1901,11 @@ cf_ctl:
         or      a
         jp      z, cf_ctl_select
         dec     a
-        jp      z, cf_ctl_setws
+        jr      z, cf_ctl_setws
         dec     a
-        jp      z, cf_ctl_query
+        jr      z, cf_ctl_query
         dec     a
-        jp      z, cf_ctl_current
+        jr      z, cf_ctl_current
         dec     a
         jp      z, cf_ctl_flush
         dec     a

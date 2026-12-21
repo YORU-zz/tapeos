@@ -802,6 +802,10 @@ PYEOF
 "$PASMO" --equ FSM_REG_TEST=1 -I src src/fsmven.z80 build/fsmven-test.bin
 "$PASMO" -I src src/fs2mod.z80 build/fs2mod.bin build/fs2mod.lst
 "$PASMO" -I src src/fs2utl.z80 build/fs2utl.bin build/fs2utl.lst
+# FS1MOD / FS1UTL (FS1 one-level hierarchy, spec 3.7.9,
+# format ID 6): main + utility overlay on the FSMOD frame.
+"$PASMO" -I src src/fs1mod.z80 build/fs1mod.bin build/fs1mod.lst
+"$PASMO" -I src src/fs1utl.z80 build/fs1utl.bin build/fs1utl.lst
 "$PASMO" -I src src/fs2tst.z80 build/fs2tst.bin build/fs2tst.lst
 # CPMOD / CPMTST (foreign CP/M format, spec 3.7.3 ID 2
 # / 3.8 X1-2D DPB): the module rides the FSMOD frame
@@ -850,6 +854,7 @@ python3 - <<'PYEOF'
 import os, re, sys
 for name, cap in (("fsmven", 1632), ("fsmven-test", 1632),
                   ("fs2mod", 3968), ("fs2utl", 3968),
+                  ("fs1mod", 3968), ("fs1utl", 3968),
                   ("cpmod", 3968), ("fatmod", 3968),
                   ("fatutl", 3968), ("sosmod", 3968),
                   ("sosutl", 3968), ("mnxmod", 3968),
@@ -866,21 +871,24 @@ for name, cap in (("fsmven", 1632), ("fsmven-test", 1632),
 # header (magic/ABI/format ID/caps), formatter rows
 # must immediately follow their main row, and the
 # veneer header must be FSMV/ABI 1.
-mods = {"FS2MOD": "fs2mod", "FS2UTL": "fs2utl", "CPMOD": "cpmod",
+mods = {"FS2MOD": "fs2mod", "FS2UTL": "fs2utl",
+        "FS1MOD": "fs1mod", "FS1UTL": "fs1utl",
+        "CPMMOD": "cpmod",
         "FATMOD": "fatmod", "FATUTL": "fatutl",
         "SOSMOD": "sosmod", "SOSUTL": "sosutl",
         "MNXMOD": "mnxmod", "MNXUTL": "mnxutl",
         "MNXWRT": "mnxwrt", "MNXCMT": "mnxcmt",
         "MNXDEL": "mnxdel", "MNXMKL": "mnxmkl",
         "MNXFMT": "mnxfmt", "MNXRB": "mnxrb",
-        "FSMTST": "fsmtst"}
+        "FSMMOD": "fsmtst"}
 src = open("src/fsmven.z80").read()
-# Main rows are 9 bytes (id, caps, mode, 6-char
-# name); overlay rows are 5 bytes (id, entry-class
-# caps, 3-char name suffix; the prefix comes from
-# the main row) and must immediately follow their
-# main row or another overlay of the same format.
-# 15 production rows plus the FSM_REG_TEST row.
+# Main rows are 6 bytes (id, caps, mode, 3-char name
+# prefix; "MOD" follows); overlay rows are 5 bytes
+# (id, entry-class caps, 3-char name suffix; the
+# prefix comes from the main row) and must
+# immediately follow their main row or another
+# overlay of the same format.  17 production rows
+# plus the FSM_REG_TEST row.
 rows = []
 main_prefix = ""
 for m in re.finditer(r"db\s+(\d+|07fh),\s+(0[0-9a-f]+h)"
@@ -891,13 +899,14 @@ for m in re.finditer(r"db\s+(\d+|07fh),\s+(0[0-9a-f]+h)"
     is_main = m.group(3) is not None
     name = m.group(4)
     if is_main:
-        main_prefix = name[:3]
+        main_prefix = name
+        name = name + "MOD"
     else:
         name = main_prefix + name
     rows.append((fid, int(m.group(2)[:-1], 16), name,
                  is_main))
-if len(rows) != 16:
-    sys.exit(f"fsmven registry: {len(rows)} rows parsed, want 16")
+if len(rows) != 18:
+    sys.exit(f"fsmven registry: {len(rows)} rows parsed, want 18")
 prev = None
 for fid, caps, name, is_main in rows:
     data = open(f"build/{mods[name]}.bin", "rb").read()
@@ -910,7 +919,7 @@ for fid, caps, name, is_main in rows:
         sys.exit(f"{name}: entry table overruns the module")
     prev = (fid, caps)
 # fsm_ovl_setup scans the minix overlay caps column
-# (registry + 57, 5-byte stride) as the stash-slot
+# (registry + 56, 5-byte stride) as the stash-slot
 # order table: pin the row order it depends on.
 mnx_caps = [caps for fid, caps, name, is_main in rows
             if fid == 5 and not is_main]
@@ -1661,7 +1670,8 @@ build/sysovl.bin /.SYSOVL 0xefa0
 src/shbody.scm /.SHBODY 0
 build/fsmven.bin /.FSMVEN 0xefa0
 build/fs2mod.bin /.FS2MOD 0xd000
-build/cpmod.bin /.CPMOD 0xd000
+build/fs1mod.bin /.FS1MOD 0xd000
+build/cpmod.bin /.CPMMOD 0xd000
 build/fatmod.bin /.FATMOD 0xd000
 build/fatutl.bin /.FATUTL 0xd000
 build/sosmod.bin /.SOSMOD 0xd000
@@ -1765,7 +1775,7 @@ build/epool.bin /.EPOOL 0xd000
 build/init.bin /.INIT 0x4000
 build/fsmven.bin /.FSMVEN 0xefa0
 build/fs2mod.bin /.FS2MOD 0xd000
-build/cpmod.bin /.CPMOD 0xd000
+build/cpmod.bin /.CPMMOD 0xd000
 build/fatmod.bin /.FATMOD 0xd000
 build/fatutl.bin /.FATUTL 0xd000
 build/sosmod.bin /.SOSMOD 0xd000
@@ -1779,6 +1789,8 @@ build/mnxmkl.bin /.MNXMKL 0xd000
 build/mnxfmt.bin /.MNXFMT 0xd000
 build/mnxrb.bin /.MNXRB 0xd000
 build/fs2utl.bin /.FS2UTL 0xd000
+build/fs1mod.bin /.FS1MOD 0xd000
+build/fs1utl.bin /.FS1UTL 0xd000
 build/gtledit-x1.bin /.GTLEDIT 0xe180
 build/dbgovl.bin /.DBGOVL 0xefa0
 build/sysovl.bin /.SYSOVL 0xefa0
@@ -1843,7 +1855,7 @@ EOF
 # dd stream overlay + DDTST proof.  TISH came off:
 # the set overflowed the 320-record volume.
 python3 tools/mkd88 build/bootstub.bin build/ddmap.d88 0x2000 0x2000 full tp=1c
-python3 tools/putfiles build/ddmap.d88 --fs1 \
+python3 tools/putfiles build/ddmap.d88 --fs0 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/init.bin .INIT 0x4000 \
@@ -1909,14 +1921,14 @@ EOF
 # and front, test-registry veneer, test module/program.
 # Not a published image; run FSMPRF on it in the harness.
 python3 tools/mkd88 build/bootstub.bin build/fsmod-test.d88 0x2000 0x2000 full tp=1c
-python3 tools/putfiles build/fsmod-test.d88 --fs1 \
+python3 tools/putfiles build/fsmod-test.d88 --fs0 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/fsmven-test.bin .FSMVEN 0xefa0 \
-    build/fsmtst.bin .FSMTST 0xd000 \
+    build/fsmtst.bin .FSMMOD 0xd000 \
     build/fsmprf.bin FSMPRF 0x4000 \
     build/fs2mod.bin .FS2MOD 0xd000 \
-    build/cpmod.bin .CPMOD 0xd000 \
+    build/cpmod.bin .CPMMOD 0xd000 \
     build/cpmtst.bin CPMTST 0x4000 \
     build/fatmod.bin .FATMOD 0xd000 \
     build/fatutl.bin .FATUTL 0xd000 \
@@ -1938,14 +1950,14 @@ python3 tools/putfiles build/fsmod-test.d88 --fs1 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
     build/dbgovl.bin .DBGOVL 0xefa0
 python3 tools/mkd88 build/bootstub.bin build/mced.d88 0x2000 0x2000 full tp=1c
-python3 tools/putfiles build/mced.d88 --fs1 \
+python3 tools/putfiles build/mced.d88 --fs0 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
     build/dbgovl.bin .DBGOVL 0xefa0 \
     build/mced.bin MCED 0x4000
 python3 tools/mkd88 build/bootstub.bin build/mdv.d88 0x2000 0x2000 full tp=1c
-python3 tools/putfiles build/mdv.d88 --fs1 \
+python3 tools/putfiles build/mdv.d88 --fs0 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/epool.bin .EPOOL 0xd000 \
@@ -1967,7 +1979,7 @@ python3 tools/putfiles build/mdv.d88 --fs1 \
     src/KANJI.MD KANJI.MD 0 \
     build/rgcs.bin RGCS 0x4000
 python3 tools/mkd88 build/bootstub.bin build/calc.d88 0x2000 0x2000 full tp=1c
-python3 tools/putfiles build/calc.d88 --fs1 \
+python3 tools/putfiles build/calc.d88 --fs0 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/epool.bin .EPOOL 0xd000 \
@@ -1982,7 +1994,7 @@ python3 tools/putfiles build/calc.d88 --fs1 \
     src/SAMPLE SAMPLE 0 \
     src/SAMPLE.CSV SAMPLE.CSV 0
 python3 tools/mkd88 build/bootstub.bin build/prt.d88 0x2000 0x2000 full tp=1c
-python3 tools/putfiles build/prt.d88 --fs1 \
+python3 tools/putfiles build/prt.d88 --fs0 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
@@ -1991,7 +2003,7 @@ python3 tools/putfiles build/prt.d88 --fs1 \
     src/PRTSMP.TXT PRTSMP.TXT 0 \
     src/PRTSMP.BMP PRTSMP.BMP 0
 python3 tools/mkd88 build/bootstub.bin build/tinybasic.d88 0x2000 0x2000 full tp=1c
-python3 tools/putfiles build/tinybasic.d88 --fs1 \
+python3 tools/putfiles build/tinybasic.d88 --fs0 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
@@ -2016,7 +2028,7 @@ python3 tools/putfiles build/tinybasic.d88 --fs1 \
     src/scm.tb SCM.TB 0x8000 \
     src/fio.tb FIO.TB 0x8000
 python3 tools/mkd88 build/bootstub.bin build/smallc.d88 0x2000 0x2000 full tp=1c
-python3 tools/putfiles build/smallc.d88 --fs1 \
+python3 tools/putfiles build/smallc.d88 --fs0 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
@@ -2281,7 +2293,7 @@ EOF
 # TPERL and .TP1.OVL...TPL.OVL must sit on the
 # shell current drive root at launch.
 python3 tools/mkd88 build/bootstub.bin build/tperl.d88 0x2000 0x2000 full tp=1c
-python3 tools/putfiles build/tperl.d88 --fs1 \
+python3 tools/putfiles build/tperl.d88 --fs0 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
@@ -2322,7 +2334,7 @@ python3 tools/putfiles build/tperl.d88 --fs1 \
 # set matches cc3.d88 (cc3 is full, hence a
 # dedicated disk like tperl.d88).
 python3 tools/mkd88 build/bootstub.bin build/tpython.d88 0x2000 0x2000 full tp=1c
-python3 tools/putfiles build/tpython.d88 --fs1 \
+python3 tools/putfiles build/tpython.d88 --fs0 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
@@ -2345,7 +2357,7 @@ python3 tools/putfiles build/tpython.d88 --fs1 \
 # itself; overlays load from the launch drive
 # like TASH.  The shell set matches tpython.d88.
 python3 tools/mkd88 build/bootstub.bin build/tprolog.d88 0x2000 0x2000 full tp=1c
-python3 tools/putfiles build/tprolog.d88 --fs1 \
+python3 tools/putfiles build/tprolog.d88 --fs0 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
@@ -2375,7 +2387,7 @@ python3 tools/putfiles build/tprolog.d88 --fs1 \
 # services, so no .CFIO is needed for TFORTH
 # itself; the shell set matches tpython.d88.
 python3 tools/mkd88 build/bootstub.bin build/tforth.d88 0x2000 0x2000 full tp=1c
-python3 tools/putfiles build/tforth.d88 --fs1 \
+python3 tools/putfiles build/tforth.d88 --fs0 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
@@ -2397,7 +2409,7 @@ python3 tools/putfiles build/tforth.d88 --fs1 \
 # services, so no .CFIO is needed for THSP
 # itself; the shell set matches tpython.d88.
 python3 tools/mkd88 build/bootstub.bin build/thsp.d88 0x2000 0x2000 full tp=1c
-python3 tools/putfiles build/thsp.d88 --fs1 \
+python3 tools/putfiles build/thsp.d88 --fs0 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
@@ -2420,7 +2432,7 @@ python3 tools/putfiles build/thsp.d88 --fs1 \
 # the disk; TRUE doubles as the SDBG sample target
 # (load at C000, SDBG.MAP names its entry).
 python3 tools/mkd88 build/bootstub.bin build/cdev.d88 0x2000 0x2000 full tp=1c
-python3 tools/putfiles build/cdev.d88 --fs1 \
+python3 tools/putfiles build/cdev.d88 --fs0 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
@@ -2448,7 +2460,7 @@ python3 tools/putfiles build/cdev.d88 --fs1 \
 # no .CFIO is needed for TPJS itself; the shell
 # set matches tpython.d88.
 python3 tools/mkd88 build/bootstub.bin build/tpjs.d88 0x2000 0x2000 full tp=1c
-python3 tools/putfiles build/tpjs.d88 --fs1 \
+python3 tools/putfiles build/tpjs.d88 --fs0 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
@@ -2473,7 +2485,7 @@ python3 tools/putfiles build/tpjs.d88 --fs1 \
 # snapshot extent); DDHELLO is the TOSR-origin
 # sample for external execution.
 python3 tools/mkd88 build/bootstub.bin build/tash.d88 0x2000 0x2000 full tp=1c
-python3 tools/putfiles build/tash.d88 --fs1 \
+python3 tools/putfiles build/tash.d88 --fs0 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
@@ -2508,7 +2520,7 @@ python3 tools/putfiles build/tash.d88 --fs1 \
 # interpreters themselves; the shell set
 # matches tpython.d88.
 python3 tools/mkd88 build/bootstub.bin build/tclas.d88 0x2000 0x2000 full tp=1c
-python3 tools/putfiles build/tclas.d88 --fs1 \
+python3 tools/putfiles build/tclas.d88 --fs0 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
@@ -2535,7 +2547,7 @@ python3 tools/putfiles build/tclas.d88 --fs1 \
 # the TIADAPP sample app.  Legacy FS carries
 # app file load/save.
 python3 tools/mkd88 build/bootstub.bin build/tiad.d88 0x2000 0x2000 full tp=1c
-python3 tools/putfiles build/tiad.d88 --fs1 \
+python3 tools/putfiles build/tiad.d88 --fs0 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
@@ -2607,7 +2619,7 @@ done
 # FALSE left cc.d88 (the pool-seat load guard grew the
 # front by one record); it remains on uni3.d88 / fd.d88.
 python3 tools/mkd88 build/bootstub.bin build/yahbi.d88 0x2000 0x2000 full tp=1c
-python3 tools/putfiles build/yahbi.d88 --fs1 \
+python3 tools/putfiles build/yahbi.d88 --fs0 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/yahbi-front.bin .SHELL 0x4000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
@@ -2618,21 +2630,21 @@ python3 tools/putfiles build/yahbi.d88 --fs1 \
     src/fib.bas FIB 0x8000 \
     src/guess.bas GUESS 0x8000
 python3 tools/mkd88 build/bootstub.bin build/disasm.d88 0x2000 0x2000 full tp=1c
-python3 tools/putfiles build/disasm.d88 --fs1 \
+python3 tools/putfiles build/disasm.d88 --fs0 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
     build/dbgovl.bin .DBGOVL 0xefa0 \
     build/disasm.bin DISASM 0x4000
 python3 tools/mkd88 build/bootstub.bin build/rdbg.d88 0x2000 0x2000 full tp=1c
-python3 tools/putfiles build/rdbg.d88 --fs1 \
+python3 tools/putfiles build/rdbg.d88 --fs0 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
     build/dbgovl.bin .DBGOVL 0xefa0 \
     build/rdbg.tosr RDBG 0x4000
 python3 tools/mkd88 build/bootstub.bin build/edas.d88 0x2000 0x2000 full tp=1c
-python3 tools/putfiles build/edas.d88 --fs1 \
+python3 tools/putfiles build/edas.d88 --fs0 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
@@ -2640,7 +2652,7 @@ python3 tools/putfiles build/edas.d88 --fs1 \
     build/edas.bin EDAS 0x4000 \
     build/edis.bin .EDIS 0x9000
 python3 tools/mkd88 build/bootstub.bin build/ep56.d88 0x2000 0x2000 full tp=1c
-python3 tools/putfiles build/ep56.d88 --fs1 \
+python3 tools/putfiles build/ep56.d88 --fs0 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
     build/shell-front.bin .SHELL 0x4000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
@@ -2796,6 +2808,8 @@ src/filer.scm /FILER.SCM 0
 build/fsmven.bin /.FSMVEN 0xefa0
 build/fs2mod.bin /.FS2MOD 0xd000
 build/fs2utl.bin /.FS2UTL 0xd000
+build/fs1mod.bin /.FS1MOD 0xd000
+build/fs1utl.bin /.FS1UTL 0xd000
 build/tscm.bin /BIN/TSCM 0x4000
 build/scc.bin /BIN/SCC 0x4000
 build/sci.bin /BIN/SCI 0x4000
@@ -2902,7 +2916,7 @@ build/dbgovl.bin /.DBGOVL 0xefa0
 build/sysovl.bin /.SYSOVL 0xefa0
 build/fsmven.bin /.FSMVEN 0xefa0
 build/fs2mod.bin /.FS2MOD 0xd000
-build/cpmod.bin /.CPMOD 0xd000
+build/cpmod.bin /.CPMMOD 0xd000
 build/fatmod.bin /.FATMOD 0xd000
 build/fatutl.bin /.FATUTL 0xd000
 build/sosmod.bin /.SOSMOD 0xd000
@@ -2916,6 +2930,8 @@ build/mnxmkl.bin /.MNXMKL 0xd000
 build/mnxfmt.bin /.MNXFMT 0xd000
 build/mnxrb.bin /.MNXRB 0xd000
 build/fs2utl.bin /.FS2UTL 0xd000
+build/fs1mod.bin /.FS1MOD 0xd000
+build/fs1utl.bin /.FS1UTL 0xd000
 build/pathrun.bin /PATHRUN 0x4000
 build/gwdrv.bin /GWDRV 0x9000
 build/gramsv.bin /GRAMSV 0x9000
@@ -3018,6 +3034,7 @@ build/dbgovl.bin /.DBGOVL 0xefa0
 build/sysovl.bin /.SYSOVL 0xefa0
 build/fsmven.bin /.FSMVEN 0xefa0
 build/fs2mod.bin /.FS2MOD 0xd000
+build/fs1mod.bin /.FS1MOD 0xd000
 build/fs2utl.bin /.FS2UTL 0xd000
 build/pathrun.bin /PATHRUN 0x4000
 build/ddovl.ovl /DDOVL 0
@@ -3217,8 +3234,9 @@ sed -i 's/^LOADADDR        equ     02000h/LOADADDR        equ     01c00h/' \
 # COPY/DEL/REN/NEWFILE/MKDIR/DELDIR (DIR/COPY -r),
 # plus the foreign-format FDIR/FCOPY/FNEW, FSUTIL,
 # REBUILD and the media makers MKTAPE/MKTOSD as
-# non-standard support.  Work volumes (RD0) carry
-# the hierarchy; this disk stays flat.
+# non-standard support.  This disk is FS1 (spec
+# 3.7.9): MKDIR/DELDIR work on it directly, and the
+# TOS scaled-down verification runs FS1-first.
 python3 tools/mkd88 build/bootstub.bin build/tos.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles build/tos.d88 --fs1 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
@@ -3227,6 +3245,8 @@ python3 tools/putfiles build/tos.d88 --fs1 \
     build/fsmven.bin .FSMVEN 0xefa0 \
     build/fs2mod.bin .FS2MOD 0xd000 \
     build/fs2utl.bin .FS2UTL 0xd000 \
+    build/fs1mod.bin .FS1MOD 0xd000 \
+    build/fs1utl.bin .FS1UTL 0xd000 \
     build/gtledit-tos.bin GTLEDIT 0xe180 \
     build/rmm.bin RMM 0x4000 \
     build/blink.bin BLINK 0x4000 \

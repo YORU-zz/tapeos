@@ -85,3 +85,5 @@ DETECTED NOW: CP/M
 - [FCOPY：外来形式⇔TOSD のファイル複写](fcopy.md)
 - [標準シェルコマンド リファレンス](../shell-command-reference.md)（`I`：RAMDISK の初期化）
 - [完全コマンドリファレンス](../command-reference.md)（作成予定）
+
+FS1 盤は TOSD として明示拒否します（FS1 の作成・整形は FSUTIL `format fs1`／tostools 側）。

@@ -80,7 +80,7 @@ DISKS = {
     "tools.d88": ("ツール盤（データ盤）",
                   "FS2 標準ディレクトリ配置のデータ盤です。単体では起動しません。起動盤で立ち上げてから FD0: へ交換し、PATH 経由で使います。詳細は tools-disk.md を参照してください。"),
     "tos.d88": ("TOS 標準セット盤",
-                "root 盤の TOS 版です。INIT なし・常駐は明示ロードで、標準常駐 GTLEDIT／RMM／BLINK／MON と標準外部コマンド PWD／CWD／CD／DIR／COPY／DEL／REN／NEWFILE／MKDIR／DELDIR を収めた平坦 FS0／FS1 起動盤です。詳細は tos-disk.md を参照してください。"),
+                "root 盤の TOS 版です。INIT なし・常駐は明示ロードで、標準常駐 GTLEDIT／RMM／BLINK／MON と標準外部コマンド PWD／CWD／CD／DIR／COPY／DEL／REN／NEWFILE／MKDIR／DELDIR と FS1 モジュール .FS1MOD／.FS1UTL を収めた FS1（TOSD＋階層1段階）起動盤です。詳細は tos-disk.md を参照してください。"),
     "tperl.d88": ("Tiny Perl 専用盤",
                   "TPERL とオーバーレイ一式、サンプルを収めた起動盤です。"),
     "tpjs.d88": ("Tiny PocketJS 専用盤",
@@ -123,7 +123,9 @@ ELEMENTS = {
     ".FSMVEN": "FSMOD ベニア（外来形式モジュールの遅延ロード基盤）",
     ".FS2MOD": "FS2 主モジュール",
     ".FS2UTL": "FS2 ユーティリティ・オーバーレイ",
-    ".CPMOD": "CP/M 外来形式モジュール",
+    ".CPMMOD": "CP/M 外来形式モジュール",
+    ".FS1MOD": "FS1 主モジュール",
+    ".FS1UTL": "FS1 ユーティリティ・モジュール",
     ".FATMOD": "DOS-FAT16 外来形式主モジュール",
     ".FATUTL": "DOS-FAT16 ユーティリティ・オーバーレイ",
     ".SOSMOD": "S-OS／Hu-BASIC 外来形式主モジュール",
@@ -228,7 +230,7 @@ def tostools(args):
 
 def scan_disk(path):
     info = tostools(["info", path])
-    form = "FS2" if "ver.1 form" in info else "FS1 ver.0"
+    form = "FS2" if "FS2 form" in info else "FS1" if "FS1 form" in info else "FS0"
     m = re.search(r"free: (\d+) records", info)
     free = int(m.group(1)) if m else 0
     files = []

@@ -1,0 +1,38 @@
+; fs1mod.z80 - FS1MOD: the FS1 file-layer module
+; (spec 3.7.9), an FSMOD module (spec 3.7.3).  FS1 is
+; TOSD plus one level of hierarchy: the flat 127-entry
+; TOSD root table of ver.0, subdirectory blocks holding
+; 15 TOSD entries each, names of 10 characters, and a
+; volume-wide cap of 127 live entries.  It is an
+; independent on-disk format, not a depth-limited FS2:
+; descriptor generation 3, flags bit0+bit1+bit2, +5 = 8
+; root blocks, a "TSF1" superblock beside the TOSF free
+; index.  The service boundary is the generic FSMOD one
+; (the same PB contract FAT/minix ride), so the existing
+; hierarchical consumers work on FS1 unchanged.
+IOCS_BASE       equ     0e400h
+DIRBUF          equ     0e500h
+IDXBUF          equ     0e700h
+FS2PB           equ     0e9c0h
+FSMSCR          equ     0e933h
+
+        org     0d000h
+        db      "FSMD", 1, 6, 009h, 16
+        jp      f1_probe                ; 0 probe
+        jp      f1_find                 ; 1 FIND
+        jp      f1_alloc                ; 2 ALLOC
+        jp      f1_commit               ; 3 COMMIT
+        jp      f1_delete               ; 4 DELETE
+        jp      f1_mkdir                ; 5 MKDIR
+        jp      f1_rmdir                ; 6 RMDIR
+        jp      f1_path                 ; 7 PATH
+        jp      f1_link                 ; 8 LINK (refused)
+        jp      f1_format               ; 9 FORMAT
+        jp      f1_cfind                ; 10 compat find
+        jp      f1_cwrite               ; 11 compat write
+        jp      f1_cload                ; 12 compat load
+        jp      f1_enum                 ; 13 ENUM
+        jp      f1_rename               ; 14 RENAME
+        jp      f1_rebuild              ; 15 REBUILD
+
+        include "src/fs1_core.inc"

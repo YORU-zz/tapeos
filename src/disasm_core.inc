@@ -561,8 +561,10 @@ oo_slot:
         ld      a, (dirblk)
         ld      (out_eblk), a
         ld      a, (fs_mode)
+        cp      1
+        jr      z, oo_fs1
         or      a
-        jr      nz, oo_fs1
+        jp      nz, err_file            ; FS1: read-only here
         ; legacy: data at the +6 pointer of block 0
         xor     a
         ld      (dirblk), a
@@ -685,8 +687,10 @@ oc_nf:
         jp      err
 oc_szok:
         ld      a, (fs_mode)
+        cp      1
+        jr      z, oc_fs1
         or      a
-        jr      nz, oc_fs1
+        jp      nz, err_file            ; FS1: read-only here
         ; legacy: fill the entry, free the old entry,
         ; advance +6 in block 0
         call    oc_fillent

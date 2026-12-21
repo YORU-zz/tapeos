@@ -14,7 +14,7 @@
 - INIT はありません（`.INIT`／`INITRC` を収録しません）。
   起動時に自動で読み込まれるのはコアサービス層まで
   （`.TOSBODY`／`.SHELL` と、FS／MM に必要な
-  `.FSMVEN`／`.FS2MOD`／`.FS2UTL`／`.EPOOL` の遅延
+  `.FSMVEN`／`.FS1MOD`／`.FS1UTL`／`.FS2MOD`／`.FS2UTL`／`.EPOOL` の遅延
   ロード）で、標準シェル TMSH のプロンプトが出ます。
 - 標準常駐モジュールはすべて明示ロードです。
   GTLEDIT はドット無しの `GTLEDIT` として収録して
@@ -22,21 +22,19 @@
   明示的に読み込むと行内編集が有効になります
   （履歴モジュール `.HISTMOD` は標準セット外のため
   未収録で、履歴は使えません）。
-- ボリュームは平坦な FS0／FS1 形式（現行 ver.0、
-  127 エントリ）です。FS2 は TOS では外来形式として
-  扱い、階層のある作業ボリューム（RD0 等）や外来盤に
-  対して標準コマンドと F 系ツールで操作します。
-  1段階階層の FS1 は未実装のため、本盤自身の上で
-  `MKDIR`／`DELDIR` は `NOT AN FS2 VOLUME` と明示
-  拒否します（`PWD`／`CWD` はルートとして
-  `FD0:/` を表示・選択します）。階層操作は FS2 の
-  作業・保存ボリューム側で行います。
+- ボリュームは FS1 形式（TOSD＋階層1段階・127
+  エントリ、2026-12-21 実装。interface-spec §3.7.9）
+  です。本盤自身の上で `MKDIR`／`DELDIR`／`CWD`／
+  `DIR -r`／`COPY -r` が動きます。FS2 は TOS では
+  外来形式として扱い、一般階層の作業ボリュームや
+  外来盤に対して標準コマンドと F 系ツールで操作します。
+  旧コードで本盤を開くとルート読取り専用になります。
 
 ## 収録物
 
 | 分類 | ファイル |
 |---|---|
-| 起動系（自動） | .TOSBODY、.SHELL、.EPOOL、.FSMVEN、.FS2MOD、.FS2UTL |
+| 起動系（自動） | .TOSBODY、.SHELL、.EPOOL、.FSMVEN、.FS1MOD、.FS1UTL、.FS2MOD、.FS2UTL |
 | 標準常駐（明示ロード） | GTLEDIT、RMM、BLINK、MON |
 | 標準外部コマンド | PWD、CWD、CD（CWD の別名）、DIR、COPY、DEL、REN、NEWFILE、MKDIR、DELDIR |
 | 支援（標準セット外） | FSUTIL、FDIR、FCOPY、FNEW、REBUILD、MKTAPE、MKTOSD |
@@ -110,12 +108,10 @@ RD0 との間で `COPY` する運用です
 
 ## 制限・空きセル
 
-- 1段階階層 FS1 は未実装です。本盤は平坦形式で、
-  階層操作は FS2 の作業・保存ボリューム側で行います。
-  平坦な本盤から空の RD0 を階層ボリューム化して
-  複写する経路は、COPY の既知残件（複写中の
-  `DISK ERROR`、後続項目で調査）があるため
-  入れていません。
+- FS1 の階層は1段階までです（2段階目は明示エラー）。
+  空の RD0 へ `COPY -r 0 1 *` すると宛先は FS1 に
+  自動整形されます。FS2 元を複写する場合は宛先が
+  FS2 に自動整形されます。
 - HISTMOD（履歴）、JCON／IME、言語棚、エディタは
   未収録です。編集閲覧盤・言語盤を別に使います。
 - DOS 側の起動盤（root／shell／uni 等）は TOS 起動盤

@@ -105,3 +105,5 @@ MZ-80B／MZ-80K はテープ／ROM IPL 起動で FD システム領域から
 - [起動と IPL-ROM の動き](../boot-and-ipl.md)
 - [FNEW：外来ディスクの新規フォーマット](fnew.md)
 - [完全コマンドリファレンス](../command-reference.md)
+
+FS1 ソース盤（§3.7.9）を受理し、ターゲットも FS1 起動盤として生成します（.FSMVEN／.FS1MOD／.FS1UTL を優先複写。ステージング容量不足時は後続ファイルが `SKIPPED (NO ROOM)` になり得ます）。FS2／破損ソースは明示拒否します。
