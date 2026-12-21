@@ -9,7 +9,12 @@
    an ALLOC..COMMIT write is live.
    The call trampoline and loader are in the
    generated ccovl manager asm (tools/ccovl.z80.tmpl);
-   its data cells are the __ovl_* arrays below. */
+   its data cells are the __ovl_* arrays below.
+   The 0xC000 seat is the dd-mmap .CCSEAT overlay
+   seat (spec 3.7.8): the manager loader holds the
+   OVLMGR generation/refcount discipline when a
+   ledger is live and falls back to the plain
+   fixed-seat loader without one. */
 #include "cc.h"
 
 extern int __ovl_rec[];
@@ -248,4 +253,11 @@ static void ovl_emm_preload(void)
     }
     __ovl_emm = 1;
     __ovl_loads = 0;
+    /* The seat physically holds the last preloaded
+       overlay, but no module is executing: report
+       resident so the first cross-overlay call
+       reloads from the EMM cache and takes the
+       .CCSEAT refcount hold (spec 3.7.8) instead
+       of jumping in unheld. */
+    __ovl_cur = 0;
 }

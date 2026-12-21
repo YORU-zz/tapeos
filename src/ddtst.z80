@@ -20,10 +20,12 @@
 ;     install DDHELLO MM0:HELLO), resolve + release
 ;     twice and check base / size / kind. Without the
 ;     install the positive half is skipped.
-;  11 FSMOD overlay seat: the .DRIVER reservation
-;     (0D000h, 16 blocks) is a kind-2 pinned overlay
-;     seat in the MM0: ledger, entry table at +8
-;     (spec 3.7.3, OVLMGR discipline).
+;  11 Program overlay seats: .DRIVER (0D000h, 16
+;     blocks, FSMOD, entry table at +8), .OVLSEAT
+;     (0EF00h, 17 blocks, TSCM seat 0EFA0h) and
+;     .CCSEAT (0C000h, 24 blocks, CC) are kind-2
+;     pinned overlay seats in the MM0: ledger
+;     (spec 3.7.3 / 3.7.8, OVLMGR discipline).
 ; Prints DDTST PASS / FAIL <stage> (10 = "A", 11 = "B").
 ; -V banner.
 IOCS_BASE       equ     0e400h
@@ -409,10 +411,13 @@ t_nm_skip:
 t_nm_bad:
         scf
         ret
-; t_seat: FSMOD overlay seat ledger entry (stage B).
-; Meta at 01A00h, directory at +96, 20 entries of
-; 20B: name10, start, size, flags, kind, ref, gen,
-; load.  The seat entry starts at block 0D0h.
+; t_seat: program overlay seat ledger entries
+; (stage B).  Meta at 01A00h, directory at +96,
+; 20 entries of 20B: name10, start, size, flags,
+; kind, ref, gen, load.  Each t_seat_tab row is
+; start block, size blocks, load low, load high;
+; flags must carry pin+reservation, kind must be
+; 2 (overlay).
 t_seat:
         ld      hl, 01a00h
         ld      de, sig_mm
@@ -427,27 +432,34 @@ t_seat_sig:
         ld      a, (hl)                 ; version
         cp      3
         jr      nz, t_nm_bad
+        ld      hl, t_seat_tab
+        ld      (seat_row), hl
+        ld      a, 3
+        ld      (seat_left), a
+t_seat_row:
         ld      hl, 01a00h + 96
         ld      b, 20
 t_seat_lp:
         push    hl
         push    bc
         ld      de, 10
-        add     hl, de
-        ld      a, (hl)
-        cp      0d0h
+        add     hl, de                  ; start field
+        ld      de, (seat_row)
+        ld      a, (de)                 ; want start
+        cp      (hl)
         jr      nz, t_seat_next
         inc     hl
         ld      a, (hl)
         or      a
         jr      nz, t_seat_next
-        inc     hl                      ; size = 1000h
+        inc     hl                      ; size low = 0
         ld      a, (hl)
         or      a
         jr      nz, t_seat_next
-        inc     hl
-        ld      a, (hl)
-        cp      010h
+        inc     hl                      ; size blocks
+        inc     de
+        ld      a, (de)
+        cp      (hl)
         jr      nz, t_seat_next
         inc     hl                      ; flags pin+rsv
         ld      a, (hl)
@@ -460,16 +472,26 @@ t_seat_lp:
         jr      nz, t_seat_next
         inc     hl                      ; ref
         inc     hl                      ; gen
-        inc     hl                      ; load = 0D008h
-        ld      a, (hl)
-        cp      8
+        inc     hl                      ; load low
+        inc     de
+        ld      a, (de)
+        cp      (hl)
         jr      nz, t_seat_next
-        inc     hl
-        ld      a, (hl)
-        cp      0d0h
+        inc     hl                      ; load high
+        inc     de
+        ld      a, (de)
+        cp      (hl)
         jr      nz, t_seat_next
         pop     bc
         pop     hl
+        ld      hl, (seat_row)
+        ld      de, 4
+        add     hl, de
+        ld      (seat_row), hl
+        ld      a, (seat_left)
+        dec     a
+        ld      (seat_left), a
+        jp      nz, t_seat_row
         or      a
         ret
 t_seat_next:
@@ -478,7 +500,13 @@ t_seat_next:
         ld      de, 20
         add     hl, de
         djnz    t_seat_lp
-        jr      t_nm_bad
+        jp      t_nm_bad
+t_seat_tab:
+        db      0d0h, 010h, 8, 0d0h     ; .DRIVER FSMOD
+        db      0efh, 011h, 0a0h, 0efh  ; .OVLSEAT TSCM
+        db      0c0h, 018h, 0, 0c0h     ; .CCSEAT CC
+seat_row:       dw      0
+seat_left:      db      0
 nm_cftest:      db      "CFTEST    "
 nm_hello:       db      "HELLO     "
 stage:          db      0

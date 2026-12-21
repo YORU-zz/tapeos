@@ -5,6 +5,19 @@
 ; extent, GRAM (owner 'S' through GRAMSV), disk reload
 ; from the .TSCMOVL file itself.  The cons arena thus
 ; starts below 0x9000 again and SHBODY fits.
+; The seat is the dd-mmap .OVLSEAT reservation
+; (kind 2 overlay seat, spec 3.7.8): this loader
+; holds the OVLMGR seat discipline itself (a real
+; module load advances the ledger generation,
+; module execution holds the refcount, a manual
+; OVLMGR swap of TSCOVL into .OVLSEAT is adopted
+; by the next ensure when the TO+id header
+; matches), because calling the OVLMGR program
+; per switch would evict the resident body.  No
+; ledger (meta absent / not v3 / no reserved seat
+; entry) is the bootstrap fallback: the fixed-seat
+; loader runs exactly as before.  TSCM and TSCMSH
+; share this manager and module set.
 OVL_SEAT        equ     0efa0h
 GRAMST          equ     0e6f0h
 TRAMP           equ     0e640h
@@ -51,18 +64,7 @@ ovl_call:
         ; registers (af/hl/de/bc/ix/iy) are preserved
         ; across the module load; the caller's module
         ; is restored after the callee returns.
-        ld      (ovl_ret_hl), hl
-        ld      (ovl_ret_de), de
-        ld      (ovl_ret_bc), bc
-        push    af
-        pop     hl
-        ld      (ovl_ret_af), hl
-        push    ix
-        pop     hl
-        ld      (ovl_ret_ix), hl
-        push    iy
-        pop     hl
-        ld      (ovl_ret_iy), hl
+        call    ovl_save_regs
         pop     hl                      ; stub return
         ld      a, (hl)                 ; module id
         ld      (ovl_want), a
@@ -84,6 +86,7 @@ ovl_call:
         ld      (ovl_caller), a
         ld      a, (ovl_want)
         call    ovl_ensure
+        call    ovl_ref_inc             ; seat hold
         ; stack: caller id, ovl_post, original return;
         ; jump to the seat entry with registers restored
         ld      a, (ovl_caller)
@@ -96,34 +99,15 @@ ovl_call:
         ld      de, OVL_SEAT
         add     hl, de
         push    hl                      ; entry address
-        ld      hl, (ovl_ret_iy)
-        push    hl
-        pop     iy
-        ld      hl, (ovl_ret_ix)
-        push    hl
-        pop     ix
-        ld      bc, (ovl_ret_bc)
-        ld      de, (ovl_ret_de)
-        ld      hl, (ovl_ret_af)
-        push    hl
-        pop     af
-        ld      hl, (ovl_ret_hl)
+        call    ovl_restore_regs
         ret
 ovl_post:
-        ld      (ovl_ret_hl), hl
-        ld      (ovl_ret_de), de
-        ld      (ovl_ret_bc), bc
-        push    af
-        pop     hl
-        ld      (ovl_ret_af), hl
-        push    ix
-        pop     hl
-        ld      (ovl_ret_ix), hl
-        push    iy
-        pop     hl
-        ld      (ovl_ret_iy), hl
+        call    ovl_save_regs
         pop     hl                      ; caller module id
         ld      a, l
+        ld      (ovl_caller), a
+        call    ovl_ref_dec             ; seat hold off
+        ld      a, (ovl_caller)
         or      a
         jr      z, ovl_ret_res
         call    ovl_ensure
@@ -132,6 +116,30 @@ ovl_ret_res:
         xor     a
         ld      (ovl_cur), a
 ovl_ret_done:
+        call    ovl_restore_regs
+        ret
+ovl_jump:
+        jp      (hl)
+
+; ovl_save_regs / ovl_restore_regs: the ovl_ret_*
+; cells hold af/bc/de/hl/ix/iy across module loads
+; and kernel services.  Save clobbers hl only
+; (already saved); restore sets every register.
+ovl_save_regs:
+        ld      (ovl_ret_hl), hl
+        ld      (ovl_ret_de), de
+        ld      (ovl_ret_bc), bc
+        push    af
+        pop     hl
+        ld      (ovl_ret_af), hl
+        push    ix
+        pop     hl
+        ld      (ovl_ret_ix), hl
+        push    iy
+        pop     hl
+        ld      (ovl_ret_iy), hl
+        ret
+ovl_restore_regs:
         ld      hl, (ovl_ret_iy)
         push    hl
         pop     iy
@@ -145,8 +153,86 @@ ovl_ret_done:
         pop     af
         ld      hl, (ovl_ret_hl)
         ret
-ovl_jump:
-        jp      (hl)
+
+; Ledger seat discipline (spec 3.7.8): the seat
+; 0EFA0h is inside the .OVLSEAT reservation
+; (start block 0EFh, reservation flag set; kind 2
+; in a current ledger, kind 5 in a pre-switch
+; ledger, where generation/refcount are still
+; recorded and only manual OVLMGR swap is refused
+; by kind).  ovl_seatent: -> hl = refcount cell
+; (entry +16; generation at +17), carry = no
+; ledger seat.  Clobbers af/c/de/hl.  The header
+; check in ovl_ensure stays the truth about the
+; occupant (FSMVEN / DBGOVL / SYSOVL share the
+; seat and evict mutually).
+ovl_seatent:
+        push    bc
+        ld      a, (01a00h)             ; meta signature
+        cp      'D'                     ; "DDMM" head
+        jr      nz, ovl_seat_no
+        ld      a, (01a04h)             ; meta version
+        cp      3
+        jr      nz, ovl_seat_no
+        ld      hl, 01a00h + 96 + 10    ; directory start
+        ld      de, 20                  ; fields, 20 entries
+        ld      c, e
+ovl_seat_lp:
+        ld      a, (hl)
+        cp      0efh                    ; seat start block
+        jr      nz, ovl_seat_next
+        push    hl
+        ld      de, 4                   ; start -> flags
+        add     hl, de
+        ld      a, (hl)
+        pop     hl
+        and     16                      ; reservation?
+        jr      z, ovl_seat_next
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      z, ovl_seat_found
+        dec     hl
+ovl_seat_next:
+        ld      de, 20
+        add     hl, de
+        dec     c
+        jr      nz, ovl_seat_lp
+ovl_seat_no:
+        pop     bc
+        scf
+        ret
+ovl_seat_found:
+        pop     bc
+        ld      e, 5                    ; start+1 -> refcount
+        add     hl, de
+        ret
+; ovl_ref_inc / ovl_ref_dec: seat refcount hold
+; around module execution, so an external OVLMGR
+; swap into .OVLSEAT refuses while a module runs.
+; Dec saturates at 0.
+ovl_ref_inc:
+        call    ovl_seatent
+        ret     c
+ovl_inc_t:
+        inc     (hl)
+        ret
+ovl_ref_dec:
+        call    ovl_seatent
+        ret     c
+        dec     (hl)
+        ret     p                       ; saturate at 0
+        inc     (hl)
+        ret
+; ovl_seat_gen: a real module load (ovl_loaded)
+; advances the seat generation; an ensure hit
+; (including adopting a manual OVLMGR swap whose
+; header matches) does not.
+ovl_seat_gen:
+        call    ovl_seatent
+        ret     c
+        inc     hl
+        jr      ovl_inc_t
 
 ; svc_wrap: call svc_wrap / db service-number.
 ; Kernel services may load FSMVEN into the overlay
@@ -155,65 +241,21 @@ ovl_jump:
 ; before returning to it.  Registers and carry are
 ; preserved across the reload.
 svc_wrap:
-        ld      (ovl_ret_hl), hl
-        ld      (ovl_ret_de), de
-        ld      (ovl_ret_bc), bc
-        push    af
-        pop     hl
-        ld      (ovl_ret_af), hl
-        push    ix
-        pop     hl
-        ld      (ovl_ret_ix), hl
-        push    iy
-        pop     hl
-        ld      (ovl_ret_iy), hl
+        call    ovl_save_regs
         pop     hl                      ; stub return
         ld      a, (hl)
         ld      (svc_byte), a
         inc     hl
         push    hl                      ; return past the db
-        ld      hl, (ovl_ret_iy)
-        push    hl
-        pop     iy
-        ld      hl, (ovl_ret_ix)
-        push    hl
-        pop     ix
-        ld      bc, (ovl_ret_bc)
-        ld      de, (ovl_ret_de)
-        ld      hl, (ovl_ret_af)
-        push    hl
-        pop     af
-        ld      hl, (ovl_ret_hl)
+        call    ovl_restore_regs
         call    svc_do
-        ld      (ovl_ret_hl), hl
-        ld      (ovl_ret_de), de
-        ld      (ovl_ret_bc), bc
-        push    af
-        pop     hl
-        ld      (ovl_ret_af), hl
-        push    ix
-        pop     hl
-        ld      (ovl_ret_ix), hl
-        push    iy
-        pop     hl
-        ld      (ovl_ret_iy), hl
+        call    ovl_save_regs
         ld      a, (ovl_cur)
         or      a
         jr      z, svc_done
         call    ovl_ensure
 svc_done:
-        ld      hl, (ovl_ret_iy)
-        push    hl
-        pop     iy
-        ld      hl, (ovl_ret_ix)
-        push    hl
-        pop     ix
-        ld      bc, (ovl_ret_bc)
-        ld      de, (ovl_ret_de)
-        ld      hl, (ovl_ret_af)
-        push    hl
-        pop     af
-        ld      hl, (ovl_ret_hl)
+        call    ovl_restore_regs
         ret
 svc_do:
         rst     008h
@@ -335,6 +377,7 @@ ovl_load_gram:
         ld      bc, (ovl_size)
         call    ovl_gram_read
 ovl_loaded:
+        call    ovl_seat_gen            ; occupant changed
         ld      a, (ovl_want)
         ld      (ovl_cur), a
         ret
@@ -556,7 +599,9 @@ ovl_i_chk:
         ld      (ovl_mode), a
         ld      a, 8
         call    ovl_ensure
+        call    ovl_ref_inc             ; seat hold
         call    OVL_SEAT + 3            ; ovl_stage_all
+        call    ovl_ref_dec
         xor     a
         ld      (ovl_cur), a
         ret

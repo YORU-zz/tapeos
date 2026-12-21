@@ -8,7 +8,8 @@
 ;        non-allocatable region is a pin reservation
 ;        entry in the ledger (.BOOT / .KERNEL /
 ;        .FRONT / .STAGE / .SEAT9000 / .META /
-;        .DRIVER / .WORK / .OVLSEAT), so the ledger
+;        .DRIVER / .WORK / .OVLSEAT, plus the
+;        overlapping .CCSEAT overlay seat), so the ledger
 ;        accounts for all 64KB: the allocator never
 ;        places a file over the kernel, the front
 ;        program, the pool seat or the meta.  The
@@ -69,7 +70,9 @@
 ; (name, start, size, flags, kind, refcount,
 ; generation, load).  Directory caps are 20/31/16/8
 ; = 75 entries in total; meta and reservations are
-; entries too (MM0: 9 reservations + 11 files).
+; entries too (MM0: 10 reservations + 10 files;
+; nine tile the memory, .CCSEAT overlaps the pool
+; seat / driver span as the CC overlay seat).
 ; A v2 MM meta is refused (NOT INITIALISED): get
 ; files out with the old DDMAP, then INIT.  An old
 ; DDMAP likewise refuses a v3 meta, so neither side
@@ -1687,27 +1690,35 @@ dd_init_go:
         ld      de, dd_mmmeta
         ld      bc, 4
         ldir
-        ld      a, 3
-        ld      (dd_mmmeta + 4), a
-        ld      a, 8
-        ld      (dd_mmmeta + 5), a      ; seat claimed
-        ld      hl, 256
-        ld      (dd_mmmeta + 16), hl
-        ld      a, 20
-        ld      (dd_mmmeta + 18), a
-        ld      a, 20
-        ld      (dd_mmmeta + 19), a
-        ld      hl, 64
-        ld      (dd_mmmeta + 20), hl
-        ld      hl, 96
-        ld      (dd_mmmeta + 22), hl
-        ld      a, 2
-        ld      (dd_mmmeta + 24), a
-        ld      (dd_mmmeta + 25), a     ; bitmap form
-        ld      a, SEAT_BLK
-        ld      (dd_mmmeta + 26), a
-        ld      a, DD_BLKSHIFT
-        ld      (dd_mmmeta + 27), a
+        ; superblock fields by offset (cache was
+        ; zeroed above, so word high bytes stay 0):
+        ; +4 version 3, +5 seat claimed, +16 total
+        ; 256, +18 dir count 20, +19 entry size 20,
+        ; +20 bitmap at 64, +22 directory at 96,
+        ; +24/+25 alloc/bitmap form 2, +26 seat
+        ; blocks, +27 block shift
+        ld      hl, dd_mmmeta + 4
+        ld      (hl), 3
+        inc     hl
+        ld      (hl), 8                 ; seat claimed
+        ld      l, 17
+        ld      (hl), 1                 ; total 256
+        inc     hl
+        ld      (hl), 20
+        inc     hl
+        ld      (hl), 20
+        inc     hl
+        ld      (hl), 64
+        ld      l, 22
+        ld      (hl), 96
+        ld      l, 24
+        ld      (hl), 2
+        inc     hl
+        ld      (hl), 2                 ; bitmap form
+        inc     hl
+        ld      (hl), SEAT_BLK
+        inc     hl
+        ld      (hl), DD_BLKSHIFT
         ; every non-allocatable region of the 64KB
         ; is a reservation entry (dd_resvtab), so
         ; the ledger accounts for the whole memory
@@ -1757,43 +1768,55 @@ dd_rsv_pad:
         ld      (dd_src_ptr), hl      ; next entry
         ; flags/kind: pin+reservation / reservation,
         ; seat adds resident-seat, meta is kind 4, and
-        ; .DRIVER (0D0h, 16 blocks = overlay size
-        ; class) is the FSMOD overlay seat, kind 2:
-        ; the veneer swaps modules there under OVLMGR
-        ; discipline (generation/refcount, spec 3.7.3)
-        ; and OVLMGR swap accepts it as a pinned
-        ; overlay seat.  The reservation flag keeps
-        ; every destructive DDMAP verb refused.
-        ld      a, 1 + 16
-        ld      (dd_flags), a
-        ld      a, 5
-        ld      (dd_kind), a
+        ; the three program overlay seats are kind 2:
+        ; .DRIVER (0D0h, 16 blocks, FSMOD modules,
+        ; spec 3.7.3), .OVLSEAT (0EFh, 17 blocks,
+        ; TSCM modules at 0EFA0h) and .CCSEAT (0C0h,
+        ; 24 blocks, CC modules; it overlaps the
+        ; pool-seat / driver span, so it owns no
+        ; bitmap of its own).  Their resident loaders
+        ; swap modules there under OVLMGR discipline
+        ; (generation/refcount, spec 3.7.8) and OVLMGR
+        ; swap accepts them as pinned overlay seats.
+        ; The reservation flag keeps every destructive
+        ; DDMAP verb refused.
+        ld      hl, 5 * 256 + 1 + 16    ; flags+kind pair
+        ld      (dd_flags), hl
         ld      a, (dd_start)
         cp      SEAT_START
         jr      nz, dd_rsv_notseat
         ld      a, 1 + 16 + 32
         ld      (dd_flags), a
+        ld      a, (dd_start)
 dd_rsv_notseat:
         cp      META_START
         jr      nz, dd_rsv_notmeta
         ld      a, 4
         ld      (dd_kind), a
+        ld      a, (dd_start)
 dd_rsv_notmeta:
         cp      0d0h
-        jr      nz, dd_rsv_notdrv
+        jr      z, dd_rsv_kind2
+        cp      0efh
+        jr      z, dd_rsv_kind2
+        cp      0c0h
+        jr      nz, dd_rsv_notkind2
+dd_rsv_kind2:
         ld      a, 2
         ld      (dd_kind), a
-dd_rsv_notdrv:
-        xor     a
-        ld      (dd_ref), a
-        ld      (dd_gen), a
+dd_rsv_notkind2:
+        ld      hl, 0
+        ld      (dd_ref), hl            ; ref+gen pair
         ld      a, (dd_start)
-        ld      (dd_load + 1), a      ; load = start<<8,
-        ld      a, (dd_kind)          ; FSMOD seat entry
-        cp      2                     ; table is at +8
-        ld      a, 0
-        jr      nz, dd_rsv_loadlo
+        ld      (dd_load + 1), a      ; load = start<<8
+        cp      0efh                  ; TSCM seat base
+        ld      a, 0a0h               ; is 0EFA0h, the
+        jr      z, dd_rsv_loadlo      ; FSMOD entry
+        ld      a, (dd_start)         ; table is at
+        cp      0d0h                  ; 0D000h + 8
         ld      a, 8
+        jr      z, dd_rsv_loadlo
+        xor     a
 dd_rsv_loadlo:
         ld      (dd_load), a
         xor     a
@@ -1996,13 +2019,10 @@ dd_emc_head:
         ld      h, a
         ld      l, 0
         ld      (dd_size), hl
-        ld      a, 1 + 16
-        ld      (dd_flags), a
-        ld      a, 4
-        ld      (dd_kind), a
-        xor     a
-        ld      (dd_ref), a
-        ld      (dd_gen), a
+        ld      hl, 4 * 256 + 1 + 16    ; flags+kind pair
+        ld      (dd_flags), hl
+        ld      hl, 0
+        ld      (dd_ref), hl            ; ref+gen pair
         ld      hl, 0
         ld      (dd_load), hl
         call    dd_make_entry
@@ -2150,13 +2170,10 @@ dd_grf_meta:
         call    dd_set_name
         ld      hl, 512
         ld      (dd_size), hl
-        ld      a, 1 + 16
-        ld      (dd_flags), a
-        ld      a, 4
-        ld      (dd_kind), a
-        xor     a
-        ld      (dd_ref), a
-        ld      (dd_gen), a
+        ld      hl, 4 * 256 + 1 + 16    ; flags+kind pair
+        ld      (dd_flags), hl
+        ld      hl, 0
+        ld      (dd_ref), hl            ; ref+gen pair
         ld      hl, 0
         ld      (dd_load), hl
         call    dd_make_entry
@@ -4177,9 +4194,8 @@ dd_alloc_go:
         ld      a, 2
 dd_alloc_kind:
         ld      (dd_kind), a
-        xor     a
-        ld      (dd_ref), a
-        ld      (dd_gen), a
+        ld      hl, 0
+        ld      (dd_ref), hl            ; ref+gen pair
         ld      a, (dd_start)
         ld      h, a
         ld      l, 0
@@ -4832,9 +4848,8 @@ dd_sys_addr_set:
         ld      a, 3 + 64
 dd_sys_flags_set:
         ld      (dd_flags), a
-        xor     a
-        ld      (dd_ref), a
-        ld      (dd_gen), a
+        ld      hl, 0
+        ld      (dd_ref), hl            ; ref+gen pair
         ld      hl, (dd_sys_addr)
         ld      (dd_load), hl
         call    dd_make_entry
@@ -5214,13 +5229,10 @@ dd_seat_claim_make:
         ld      (dd_start), hl
         ld      hl, SEAT_BLK * 256
         ld      (dd_size), hl
-        ld      a, 1 + 16 + 32
-        ld      (dd_flags), a
-        ld      a, 5
-        ld      (dd_kind), a
-        xor     a
-        ld      (dd_ref), a
-        ld      (dd_gen), a
+        ld      hl, 5 * 256 + 1 + 16 + 32
+        ld      (dd_flags), hl          ; flags+kind pair
+        ld      hl, 0
+        ld      (dd_ref), hl            ; ref+gen pair
         ld      hl, MM_BASE
         ld      (dd_load), hl
         call    dd_make_entry
@@ -5525,11 +5537,9 @@ dd_rde_size:
         ld      (dd_size), hl
         ld      a, 5
         ld      (dd_kind), a
-        xor     a
-        ld      (dd_ref), a
-        ld      (dd_gen), a
-        ld      (dd_load), a
-        ld      (dd_load + 1), a
+        ld      hl, 0
+        ld      (dd_ref), hl            ; ref+gen pair
+        ld      (dd_load), hl
         jp      dd_make_entry
 ; dd_rd_mm_conflict: MM0: entries on chain blocks.
 ; Reservations skip; pin / resident / zombie /
@@ -6291,6 +6301,7 @@ dd_resvtab:
         db      0d0h, 010h, 6, "DRIVER"    ; driver resident
         db      0e0h, 00fh, 4, "WORK"      ; work/stack/IOCS
         db      0efh, 011h, 7, "OVLSEAT"   ; EP tail + ovl seat
+        db      0c0h, 018h, 6, "CCSEAT"    ; CC ovl seat (overlap)
         db      0ffh
 cmd_em1:        db      "EM1", 0
 cmd_release:    db      "RELEASE", 0

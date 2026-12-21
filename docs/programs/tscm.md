@@ -234,7 +234,7 @@ TSCM は大きなプログラムで、実行中は以下の領域を使います
 | 0x8820–0xB6FF | cons アリーナ（容量3,000セル） |
 | 0xB700–0xCE7F | GCビットマップ（0xB700–0xB93F）、atomアリーナ（560個、0xB940–0xCABF）、文字列アリーナ（896バイト、0xCAC0–0xCE3F） |
 | 0xCE80–0xCFFF | スクリプト／ファイルバッファ384バイト（自動読み込みと引数スクリプトは EMM 分割評価で最大16KB。単一トップレベル形式は384バイト以下） |
-| 0xEFA0–0xFFFF | `.TSCMOVL` オーバーレイ席（DBGOVL／FSMVENと相互退避。裏付けはEMM→GRAM→ディスク再読込み） |
+| 0xEFA0–0xFFFF | `.TSCMOVL` オーバーレイ席（DBGOVL／FSMVENと相互退避。裏付けはEMM→GRAM→ディスク再読込み。dd-mmap 台帳では `.OVLSEAT` 種別2席で、常駐ローダーが世代・参照規律を保持し、手動 `OVLMGR swap TSCOVL … .OVLSEAT` はヘッダ一致で採用。台帳なしは従来どおり） |
 | 0xD000–0xDFFF | 触りません（.EPOOL 常駐域） |
 
 - 組み込みコア `.SCMCORE`（0x9000 配置）とは併用できません。TSCM 実行後に `L` コマンドを使うと SCMCORE は読み直されます（定義は保持されません）。

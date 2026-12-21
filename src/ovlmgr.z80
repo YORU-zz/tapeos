@@ -18,15 +18,23 @@
 ; entry is refused while a reference is held
 ; (acquire/release discipline, zombie semantics are
 ; DDMAP's).  Execution is "DDMAP exec MM0:NAME".
-; The .DRIVER reservation (0D000h, 16 blocks) is
-; also a kind-2 pinned seat: the FSMOD module
-; seat (spec 3.7.3).  FSMOD containers (FS2OVL /
-; FATOVL / SOSOVL / MNXOVL / CPOVL, flat 0D000h,
-; entry table at +8) swap into it here; dispatch
-; itself stays with the kernel veneer, which
-; holds the same generation/refcount discipline
-; for its own module loads, so "call" on that
-; seat is refused.
+; The three program overlay seats are kind-2
+; pinned reservations too: .DRIVER (0D000h, 16
+; blocks, FSMOD modules, spec 3.7.3), .OVLSEAT
+; (0EF00h entry, TSCM modules at 0EFA0h, usable
+; 4192B) and .CCSEAT (0C000h, 24 blocks, CC
+; modules).  Their containers (FSMOD FS2OVL /
+; FATOVL / SOSOVL / MNXOVL / CPOVL flat 0D000h
+; entry +8, TSCOVL flat 0EFA0h, CCOVLS flat
+; 0C000h) swap into them here; dispatch itself
+; stays with the kernel veneer / resident program
+; loaders, which hold the same generation/
+; refcount discipline for their own module loads,
+; so "call" on a reserved seat is refused.  A
+; manual swap is adopted by the next FSMOD ensure
+; / TSCM ensure when the module header matches;
+; CC modules carry no header, so CC reloads on
+; demand and the swap is placement + record only.
 ;
 ;   OVLMGR info SRC
 ;   OVLMGR swap SRC INDEX|NAME SEATNAME
@@ -41,8 +49,9 @@ C_RREAD         equ     IOCS_BASE + 3 * 25
 C_MINFO         equ     IOCS_BASE + 3 * 31
 CUR_DRV         equ     0e904h
 DIRBUF          equ     04f00h
-BUF             equ     05000h          ; container buffer
+BUF             equ     05000h          ; container header buffer
 BUF_CAP         equ     04000h          ; to 0x8FFF
+BOUNCE          equ     BUF + BUF_CAP - 256 ; sector bounce
 META            equ     01a00h          ; MM0: meta (2 blocks)
 DIR_OFF         equ     96              ; MM directory offset
 DIR_CNT         equ     20
@@ -143,8 +152,11 @@ ov_streq_end:
 ; ov_arg: a = index -> hl string, carry = missing
 ov_arg:
         jp      arg_nth
-; ov_load_container: argv[1] -> BUF, header checked.
-; -> carry on failure (message printed by caller path)
+; ov_load_container: argv[1] -> header + module
+; table in BUF, checked.  The container body is
+; streamed sector by sector on swap (TSCOVL is
+; 36KB, CCOVLS 80KB: neither fits BUF), so only
+; the header must fit.  Failure exits via ov_fail.
 ov_load_container:
         ld      a, 1
         call    ov_arg
@@ -157,15 +169,23 @@ ov_load_container:
         ld      hl, msg_nosrc
         jp      ov_fail
 ov_lc_found:
+        ld      hl, (pl_f_start + 2)
+        ld      a, h
+        or      l
+        jp      nz, ov_lc_big           ; start past 64K records
+        ld      hl, (pl_f_size)
+        ld      a, h
+        or      l
+        jr      nz, ov_lc_sizeok
         ld      hl, (pl_f_size + 2)
         ld      a, h
         or      l
-        jp      nz, ov_lc_big
+        jp      z, ov_lc_bad            ; empty container
+ov_lc_sizeok:
+        ld      de, (pl_f_start)
         ld      hl, BUF
-        ld      bc, BUF_CAP
-        call    pl_load
-        jp      c, ov_lc_big
-        ld      (ov_filesize), hl
+        call    ov_read_sec
+        jp      c, ov_lc_io
         ; magic OVLS, version 1, shift 8
         ld      hl, BUF
         ld      de, sig_ovls
@@ -188,6 +208,26 @@ ov_lc_sig:
         ld      a, l
         or      a
         jp      nz, ov_lc_bad            ; block padded
+        ld      a, h
+        or      a
+        jp      z, ov_lc_bad             ; header at least 1 block
+        cp      64
+        jp      nc, ov_lc_big            ; header + bounce must fit
+        dec     a
+        jr      z, ov_lc_hdrdone
+        ld      b, a
+        ld      hl, (pl_f_start)
+        inc     hl
+        ld      (ov_rec), hl
+        ld      hl, BUF + 256
+        ld      (ov_dst), hl
+ov_lc_hdr_lp:
+        push    bc
+        call    ov_next_sec
+        pop     bc
+        jp      c, ov_lc_io
+        djnz    ov_lc_hdr_lp
+ov_lc_hdrdone:
         ld      hl, (BUF + 8)
         ld      (ov_msize), hl
         ld      a, l
@@ -220,18 +260,33 @@ ov_lc_sig:
         sbc     hl, de
         jp      nz, ov_lc_bad
         ; file must hold header + count modules
+        ; (32-bit total: CCOVLS alone is 80KB)
         ld      a, (ov_count)
         ld      b, a
         ld      hl, (ov_hbytes)
+        ld      de, 0
 ov_lc_len:
-        ld      de, (ov_msize)
-        add     hl, de
+        push    bc
+        ld      bc, (ov_msize)
+        add     hl, bc
+        jr      nc, ov_lc_len_nc
+        inc     de
+ov_lc_len_nc:
+        pop     bc
         djnz    ov_lc_len
-        ld      de, (ov_filesize)
+        ld      a, (pl_f_size + 3)
+        cp      d
+        jr      c, ov_lc_bad             ; file shorter
+        jr      nz, ov_lc_ok
+        ld      a, (pl_f_size + 2)
+        cp      e
+        jr      c, ov_lc_bad
+        jr      nz, ov_lc_ok
+        ld      bc, (pl_f_size)
         or      a
-        sbc     hl, de
-        jr      z, ov_lc_ok
+        sbc     hl, bc
         jr      c, ov_lc_ok
+        jr      z, ov_lc_ok
         jp      ov_lc_bad
 ov_lc_ok:
         or      a
@@ -242,6 +297,35 @@ ov_lc_big:
 ov_lc_bad:
         ld      hl, msg_bad
         jp      ov_fail
+ov_lc_io:
+        ld      hl, msg_io
+        jp      ov_fail
+; ov_read_sec: de = record, hl = destination ->
+; carry = read error.  Drive from pl_f_drv
+; (0 = FD, else RAMDISK), the pl_load convention.
+ov_read_sec:
+        ld      a, (pl_f_drv)
+        or      a
+        jr      nz, ov_rs_rd
+        jp      C_DREAD
+ov_rs_rd:
+        jp      C_RREAD
+; ov_next_sec: read (ov_rec) to (ov_dst), advance
+; both by one sector.  Carry = read error.
+ov_next_sec:
+        ld      de, (ov_rec)
+        ld      hl, (ov_dst)
+        call    ov_read_sec
+        ret     c
+        ld      hl, (ov_rec)
+        inc     hl
+        ld      (ov_rec), hl
+        ld      hl, (ov_dst)
+        ld      de, 256
+        add     hl, de
+        ld      (ov_dst), hl
+        or      a
+        ret
 ; ov_sum: hl = ptr, bc = len -> hl = byte sum
 ov_sum:
         ld      de, 0
@@ -530,26 +614,68 @@ ov_sw_have:
         inc     hl
         ld      a, (hl)
         ld      (ov_modck), a
-        ; module body pointer
+        ; module body record: start + header blocks
+        ; + index * module blocks (all sector aligned)
+        ld      hl, (pl_f_start)
+        ld      a, (ov_hbytes + 1)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      (ov_modrec), hl
         ld      a, (ov_idx)
-        ld      b, a
-        ld      hl, BUF
-        ld      de, (ov_hbytes)
-        add     hl, de
-ov_sw_off:
-        ld      a, b
         or      a
-        jr      z, ov_sw_ptr
-        ld      de, (ov_msize)
+        jr      z, ov_sw_rec_done
+        ld      b, a
+        ld      a, (ov_mblocks)
+        ld      e, a
+        ld      d, 0
+ov_sw_rec_lp:
+        ld      hl, (ov_modrec)
         add     hl, de
-        dec     b
-        jr      ov_sw_off
-ov_sw_ptr:
-        ld      (ov_modptr), hl
-        ; module checksum
-        ld      bc, (ov_modsize)
+        ld      (ov_modrec), hl
+        djnz    ov_sw_rec_lp
+ov_sw_rec_done:
+        ; module checksum, streamed through the
+        ; bounce sector before the seat is touched
+        ld      hl, 0
+        ld      (ov_cksum), hl
+        ld      hl, (ov_modsize)
+        ld      (ov_left), hl
+        ld      hl, (ov_modrec)
+        ld      (ov_rec), hl
+ov_sw_ck_lp:
+        ld      hl, (ov_left)
+        ld      a, h
+        or      l
+        jr      z, ov_sw_ck_done
+        ld      hl, BOUNCE
+        ld      (ov_dst), hl
+        call    ov_next_sec
+        jp      c, ov_lc_io
+        ld      hl, (ov_left)
+        ld      a, h
+        or      a
+        jr      nz, ov_sw_ck_full
+        ld      c, l
+        ld      b, 0
+        jr      ov_sw_ck_sum
+ov_sw_ck_full:
+        ld      bc, 256
+ov_sw_ck_sum:
+        push    bc
+        ld      hl, BOUNCE
         call    ov_sum
-        ld      a, l
+        ld      de, (ov_cksum)
+        add     hl, de
+        ld      (ov_cksum), hl
+        pop     bc
+        ld      hl, (ov_left)
+        or      a
+        sbc     hl, bc
+        ld      (ov_left), hl
+        jr      ov_sw_ck_lp
+ov_sw_ck_done:
+        ld      a, (ov_cksum)
         ld      b, a
         ld      a, (ov_modck)
         cp      b
@@ -636,6 +762,7 @@ ov_sw_found:
         jr      nz, ov_sw_notovl
         dec     hl                      ; E_FLAGS
         ld      a, (hl)
+        ld      (ov_seatflags), a
         and     1
         jr      z, ov_sw_notovl          ; must be pinned
         ld      hl, (ov_seatent)
@@ -656,6 +783,22 @@ ov_sw_found:
         inc     hl
         ld      d, (hl)
         ld      (ov_seatcap), de
+        ; the reserved .OVLSEAT entry spans 0EF00h-
+        ; 0FFFFh but the TSCM seat proper starts at
+        ; 0EFA0h: usable capacity excludes the EP
+        ; tail below it
+        ld      a, (ov_seatflags)
+        and     16
+        jr      z, ov_sw_fitcheck
+        ld      a, (ov_seatblk)
+        cp      0efh
+        jr      nz, ov_sw_fitcheck
+        ld      hl, (ov_seatcap)
+        ld      de, 160
+        or      a
+        sbc     hl, de
+        ld      (ov_seatcap), hl
+ov_sw_fitcheck:
         ; module slot must fit the seat capacity
         ld      hl, (ov_msize)
         ld      de, (ov_seatcap)
@@ -676,6 +819,15 @@ ov_sw_fit:
         ld      h, a
         ld      l, 0
         ld      (ov_seataddr), hl
+        ld      a, (ov_seatflags)
+        and     16
+        jr      z, ov_sw_flat
+        ld      a, (ov_seatblk)
+        cp      0efh
+        jr      nz, ov_sw_flat
+        ld      a, 0a0h                 ; TSCM seat base
+        ld      (ov_seataddr), a
+ov_sw_flat:
         ; flat modules: load page must match the seat
         ld      a, (ov_modkind)
         or      a
@@ -694,7 +846,10 @@ ov_sw_copy:
         ; The FSMOD seat (0D000h) keeps its top 128B as
         ; caller stack room (module cap 3968, spec
         ; 3.7.3): never zero into it, or the return
-        ; stack of this very swap is destroyed.
+        ; stack of this very swap is destroyed.  The
+        ; TSCM seat zero range is 0EFA0h-0FFFFh and
+        ; the CC seat 0C000h-0D7FFh (stack room at
+        ; 0D800h+ is outside both).
         ld      hl, (ov_seatcap)
         ld      a, (ov_seataddr + 1)
         cp      0d0h
@@ -714,7 +869,7 @@ ov_sw_zcap:
         ld      de, (ov_zerocap)
         ld      a, d
         or      e
-        jr      z, ov_sw_copied
+        jr      z, ov_sw_stream
         push    hl
         ld      (hl), 0
         ld      d, h
@@ -728,12 +883,45 @@ ov_sw_zcap:
         ldir
 ov_sw_zeroed:
         pop     hl
-        ld      hl, (ov_modptr)
-        ld      de, (ov_seataddr)
-        ld      bc, (ov_modsize)
-        ld      a, b
-        or      c
+ov_sw_stream:
+        ; stream the module sectors into the seat;
+        ; the last partial sector goes through the
+        ; bounce so bytes past the module (FSMOD
+        ; seat stack room) are never written.  The
+        ; checksum pass already read every sector,
+        ; so a read error here means the disk was
+        ; swapped mid-swap: fail definedly, the
+        ; generation is not advanced.
+        ld      hl, (ov_modrec)
+        ld      (ov_rec), hl
+        ld      hl, (ov_seataddr)
+        ld      (ov_dst), hl
+        ld      hl, (ov_modsize)
+        ld      (ov_left), hl
+ov_sw_cp_lp:
+        ld      hl, (ov_left)
+        ld      a, h
+        or      l
         jr      z, ov_sw_copied
+        ld      a, h
+        or      a
+        jr      z, ov_sw_cp_part
+        call    ov_next_sec
+        jp      c, ov_lc_io
+        ld      hl, (ov_left)
+        ld      de, 256
+        or      a
+        sbc     hl, de
+        ld      (ov_left), hl
+        jr      ov_sw_cp_lp
+ov_sw_cp_part:
+        ld      de, (ov_rec)
+        ld      hl, BOUNCE
+        call    ov_read_sec
+        jp      c, ov_lc_io
+        ld      hl, BOUNCE
+        ld      de, (ov_dst)
+        ld      bc, (ov_left)
         ldir
 ov_sw_copied:
         ; TOSR: relocate once at placement
@@ -940,22 +1128,33 @@ ov_ca_found:
         ld      a, (hl)
         cp      2
         jp      nz, ov_sw_notovl
-        ; the .DRIVER seat (start 0D0h) is the FSMOD
-        ; module seat: swap is the OVLMGR operation
-        ; there, dispatch stays with the kernel
-        ; veneer (entry table + parameter block), so
-        ; a direct call is refused definedly
+        ; a reserved kind-2 seat (.DRIVER / .OVLSEAT
+        ; / .CCSEAT) is a program module seat: swap
+        ; is the OVLMGR operation there, dispatch
+        ; stays with the kernel veneer (FSMOD entry
+        ; table + parameter block) or the resident
+        ; TSCM/CC loader (per-module entry stubs),
+        ; so a direct call is refused definedly
+        ld      hl, (ov_seatent)
+        ld      de, E_FLAGS
+        add     hl, de
+        ld      a, (hl)
+        and     16
+        jr      z, ov_ca_go
         ld      hl, (ov_seatent)
         ld      de, E_START
         add     hl, de
         ld      a, (hl)
         cp      0d0h
-        jr      nz, ov_ca_go
+        jr      nz, ov_ca_progseat
         inc     hl
         ld      a, (hl)
         or      a
-        jr      nz, ov_ca_go
+        jr      nz, ov_ca_progseat
         ld      hl, msg_fsmodseat
+        jp      ov_fail
+ov_ca_progseat:
+        ld      hl, msg_progseat
         jp      ov_fail
 ov_ca_go:
         ld      hl, (ov_seatent)
@@ -1001,6 +1200,7 @@ msg_usage:      db      "OVLMGR info SRC|swap SRC INDEX|NAME SEAT|call SEAT", 13
 msg_prefix:     db      "OVLMGR: ", 0
 msg_nosrc:      db      "SOURCE NOT FOUND", 0
 msg_big:        db      "CONTAINER TOO BIG", 0
+msg_io:         db      "CONTAINER READ ERROR", 0
 msg_bad:        db      "BAD OVLS CONTAINER", 0
 msg_nomod:      db      "NO SUCH MODULE", 0
 msg_cksum:      db      "MODULE CHECKSUM MISMATCH", 0
@@ -1011,6 +1211,7 @@ msg_busy:       db      "SEAT REFERENCE HELD", 0
 msg_toobig:     db      "MODULE SLOT EXCEEDS SEAT", 0
 msg_loadpage:   db      "FLAT MODULE LOAD PAGE MISMATCH", 0
 msg_fsmodseat:  db      "FSMOD SEAT: KERNEL DISPATCH ONLY", 0
+msg_progseat:   db      "PROGRAM SEAT: INTERNAL DISPATCH ONLY", 0
 msg_info1:      db      " OVLS: ", 0
 msg_info2:      db      " MODULES X ", 0
 msg_info3:      db      "B SEAT CLASS ", 0
@@ -1030,16 +1231,19 @@ ov_origin:      db      0
 ov_delta:       db      0
 ov_cmd:         dw      0
 ov_sel:         dw      0
-ov_filesize:    dw      0
 ov_hbytes:      dw      0
 ov_msize:       dw      0
 ov_stored:      dw      0
 ov_entry:       dw      0
 ov_modsize:     dw      0
 ov_entryoff:    dw      0
-ov_modptr:      dw      0
+ov_modrec:      dw      0
+ov_rec:         dw      0
+ov_dst:         dw      0
+ov_cksum:       dw      0
 ov_seatent:     dw      0
 ov_seatblk:     dw      0
+ov_seatflags:   db      0
 ov_seatcap:     dw      0
 ov_zerocap:     dw      0
 ov_seataddr:    dw      0

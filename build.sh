@@ -1540,7 +1540,10 @@ PASMO="$PASMO" python3 tools/ccbuild.py
 # is packed on a disk (ddmap.d88), the rest are
 # generated and verified like TSCOVL/CCOVLS.
 # TSCOVL/CCOVLS pack the TSCM/CC module sets in the
-# common form while the legacy loaders keep running
+# common form for manual OVLMGR swap into the
+# .OVLSEAT/.CCSEAT ledger seats; the resident
+# loaders hold the seat discipline and keep the
+# module files as bootstrap backing
 # (both-direction compatibility: old files unchanged).
 python3 tools/mkovl pack build/ddovl.ovl \
     DDHELLO=build/ddhello.tosr OVLHELLO=build/ovlhello.tosr

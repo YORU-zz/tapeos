@@ -160,3 +160,4 @@
 | 2026-12-21 17:29 JST | C | asa2yoru | 38 | FS1 implementation: cursor_hook seat 0x371C->0x3720, .CPMOD->.CPMMOD/.FSMTST->.FSMMOD rename, putfiles --fs1 meaning change, FS1 format ID6 |
 | 2026-12-21 17:29 JST | C | asa2yoru | 1 | FS1: 4800 IOCS template offset 7838->7834 (nucleus growth before template) |
 | 2026-12-21 17:30 JST | C | asa2yoru | 2 | FS1: IOCS template offsets corrected to listing values (shell 6130->6138, 4800 7838->7842) |
+| 2026-12-21 17:47 JST | B | asa2yoru | 2 | TSCM/CC OVLMGR seat switch (queue q-20261219-140942-203, user direction 2026-12-19 dependency removal first): .OVLSEAT kind-2 TSCM seat + overlapping .CCSEAT kind-2 CC seat in MM0 ledger (directory file slots 11->10), resident TSCM/CC loaders hold generation/refcount discipline, manual OVLMGR swap into both seats, reserved-seat call refused; module files unchanged, no-ledger bootstrap fallback. HASH ddmap/ddtst refreshed. |
