@@ -149,3 +149,4 @@
 | 2026-12-20 15:02 JST | B | Muse | 2 | FSMOD OVLMGR seat discipline: fsmven compat_load cell fetch fix |
 | 2026-12-20 15:15 JST | B | Muse | 2 | FSMOD OVLMGR seat discipline: fsmven setw de preservation |
 | 2026-12-20 15:19 JST | B | Muse | 2 | FSMOD OVLMGR seat discipline: fsmven seatent b preservation |
+| 2026-12-21 13:34 JST | B | asa2yoru | 1 | COPY uninitialised-destination check + empty ver.0 dest ver.1 format for -r (user real-device report 2026-12-21, queue q-20261221-131436-481); copy.bin HASH refresh |

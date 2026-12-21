@@ -10,9 +10,9 @@
 |---|---|---|---|---:|---:|
 | [calc.d88](#calc-d88) | 表計算 CALC 専用盤 | FS1 ver.0 | 可 | 13 | 1023 レコード |
 | [cc.d88](#cc-d88) | CC（フル K&R C）本体盤 | FS1 ver.1 | 可 | 28 | 12 レコード |
-| [cc2.d88](#cc2-d88) | CC 相方盤 | FS1 ver.1 | 可 | 35 | 10 レコード |
-| [cc3.d88](#cc3-d88) | CC 第3盤 | FS1 ver.1 | 可 | 41 | 4 レコード |
-| [cdev.d88](#cdev-d88) | C 開発補助ツール盤 | FS1 ver.0 | 可 | 22 | 765 レコード |
+| [cc2.d88](#cc2-d88) | CC 相方盤 | FS1 ver.1 | 可 | 35 | 9 レコード |
+| [cc3.d88](#cc3-d88) | CC 第3盤 | FS1 ver.1 | 可 | 41 | 3 レコード |
+| [cdev.d88](#cdev-d88) | C 開発補助ツール盤 | FS1 ver.0 | 可 | 22 | 764 レコード |
 | [ddmap.d88](#ddmap-d88) | dd-mmap 展示・実証盤 | FS1 ver.0 | 可 | 30 | 796 レコード |
 | [disasm.d88](#disasm-d88) | DISASM 専用盤 | FS1 ver.0 | 可 | 5 | 1128 レコード |
 | [edas.d88](#edas-d88) | EDAS 専用盤 | FS1 ver.0 | 可 | 6 | 1095 レコード |
@@ -27,7 +27,7 @@
 | [pagebin.d88](#pagebin-d88) | ページングバイナリ盤 | FS1 ver.1 | 可 | 19 | 622 レコード |
 | [prt.d88](#prt-d88) | PRT 専用盤 | FS1 ver.0 | 可 | 7 | 1145 レコード |
 | [rdbg.d88](#rdbg-d88) | RDBG 専用盤 | FS1 ver.0 | 可 | 5 | 1116 レコード |
-| [root.d88](#root-d88) | ルート盤 | FS1 ver.1 | 可 | 61 | 4 レコード |
+| [root.d88](#root-d88) | ルート盤 | FS1 ver.1 | 可 | 61 | 3 レコード |
 | [shell.d88](#shell-d88) | 標準シェル盤 | FS1 ver.1 | 可 | 65 | 19 レコード |
 | [smallc.d88](#smallc-d88) | SmallC 盤 | FS1 ver.0 | 可 | 29 | 783 レコード |
 | [tash.d88](#tash-d88) | TASH 専用盤 | FS1 ver.0 | 可 | 26 | 798 レコード |
@@ -36,7 +36,7 @@
 | [thsp.d88](#thsp-d88) | Tiny HSP 専用盤 | FS1 ver.0 | 可 | 16 | 874 レコード |
 | [tiad.d88](#tiad-d88) | TIAD／TUPL 盤 | FS1 ver.0 | 可 | 18 | 802 レコード |
 | [tinybasic.d88](#tinybasic-d88) | TinyBASIC 盤 | FS1 ver.0 | 可 | 23 | 848 レコード |
-| [tools.d88](#tools-d88) | ツール盤（データ盤） | FS1 ver.1 | 不可（データ盤） | 57 | 0 レコード |
+| [tools.d88](#tools-d88) | ツール盤（データ盤） | FS1 ver.1 | 不可（データ盤） | 56 | 2 レコード |
 | [tperl.d88](#tperl-d88) | Tiny Perl 専用盤 | FS1 ver.0 | 可 | 34 | 632 レコード |
 | [tpjs.d88](#tpjs-d88) | Tiny PocketJS 専用盤 | FS1 ver.0 | 可 | 16 | 889 レコード |
 | [tprolog.d88](#tprolog-d88) | Tiny Prolog 専用盤 | FS1 ver.0 | 可 | 24 | 756 レコード |
@@ -148,7 +148,7 @@ CPP／CC、CC オーバーレイ、ランタイムと基本ライブラリ、TLI
 
 CLIB2.A／MATHLIB2.A／SCHEME.A、M4、SAR／TMAKE、サンプル等、cc.d88 に収まらない CC 周辺を収めた起動盤です。
 
-- 形式：FS1 ver.1／ファイル数：35／空き：10 レコード（2560 バイト）
+- 形式：FS1 ver.1／ファイル数：35／空き：9 レコード（2304 バイト）
 
 ### 起動・システム要素
 
@@ -172,7 +172,7 @@ CLIB2.A／MATHLIB2.A／SCHEME.A、M4、SAR／TMAKE、サンプル等、cc.d88 �
 | `BIN/CAPDET` | 359 | 0x4000 | 能力サマリ／詳細表ドライバ（[個別文書](programs/capability.md)） |
 | `BIN/CAPSUM` | 342 | 0x4000 | 能力サマリ／詳細表ドライバ（[個別文書](programs/capability.md)） |
 | `BIN/CFIOTST` | 10598 | 0x4000 | CFIO の検証プログラム |
-| `BIN/COPY` | 8519 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
+| `BIN/COPY` | 8791 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
 | `BIN/DIR` | 5077 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `BIN/M4` | 20457 | 0x4000 | マクロプロセッサ（NEWASM 前段）（[個別文書](programs/m4.md)） |
 | `BIN/MON` | 7016 | 0x4000 | 単独機械語モニタ（標準シェル E／M の分離先、逆アセンブル付き）（[個別文書](programs/mon.md)） |
@@ -214,7 +214,7 @@ CLIB2.A／MATHLIB2.A／SCHEME.A、M4、SAR／TMAKE、サンプル等、cc.d88 �
 
 CLIB3.A／CLIB4.A、新規ヘッダ一式、自己検査サンプル、C版ツールを収めた起動盤です。
 
-- 形式：FS1 ver.1／ファイル数：41／空き：4 レコード（1024 バイト）
+- 形式：FS1 ver.1／ファイル数：41／空き：3 レコード（768 バイト）
 
 ### 起動・システム要素
 
@@ -237,7 +237,7 @@ CLIB3.A／CLIB4.A、新規ヘッダ一式、自己検査サンプル、C版ツ�
 |---|---:|---|---|
 | `BIN/CCAT` | 23906 | 0x4000 | C版ツール CCAT／CWC／CGREP（[個別文書](programs/c-tools.md)） |
 | `BIN/CGREP` | 24610 | 0x4000 | C版ツール CCAT／CWC／CGREP（[個別文書](programs/c-tools.md)） |
-| `BIN/COPY` | 8519 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
+| `BIN/COPY` | 8791 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
 | `BIN/CWC` | 24402 | 0x4000 | C版ツール CCAT／CWC／CGREP（[個別文書](programs/c-tools.md)） |
 | `BIN/DIR` | 5077 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `BIN/SAR` | 7689 | 0x4000 | オブジェクトアーカイブ（Small AR、TOSAR 1）（[個別文書](programs/sar.md)） |
@@ -286,7 +286,7 @@ CLIB3.A／CLIB4.A、新規ヘッダ一式、自己検査サンプル、C版ツ�
 
 LINT／PROF／SDBG とそのサンプルを収めた起動盤です。
 
-- 形式：FS1 ver.0／ファイル数：22／空き：765 レコード（195840 バイト）
+- 形式：FS1 ver.0／ファイル数：22／空き：764 レコード（195584 バイト）
 
 ### 起動・システム要素
 
@@ -307,7 +307,7 @@ LINT／PROF／SDBG とそのサンプルを収めた起動盤です。
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `COPY` | 8519 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
+| `COPY` | 8791 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
 | `DIR` | 5077 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `ECHO` | 252 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `FALSE` | 143 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
@@ -706,7 +706,7 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 | `MAN/CALCCFG.1` | 7949 | 0x0000 | man ページ |
 | `MAN/CAPDET.1` | 1746 | 0x0000 | man ページ |
 | `MAN/CAT.1` | 5741 | 0x0000 | man ページ |
-| `MAN/COPY.1` | 9325 | 0x0000 | man ページ |
+| `MAN/COPY.1` | 9391 | 0x0000 | man ページ |
 | `MAN/DDMAP.1` | 14850 | 0x0000 | man ページ |
 | `MAN/DIAGNOST.1` | 20260 | 0x0000 | man ページ |
 | `MAN/EDIS.1` | 2687 | 0x0000 | man ページ |
@@ -1012,7 +1012,7 @@ PAGEBIN と 80KB 超のデモ容器 PGDEMO を収めた FS1 ver.1 起動盤で�
 
 Minix root disk 的な1枚完結起動盤です。dd-mmap 環境、TISH 初期シェル、TSCM／SCED／TVI／RESCTL、ファイル操作とフィルター系を収めています。詳細は root-disk.md を参照してください。
 
-- 形式：FS1 ver.1／ファイル数：61／空き：4 レコード（1024 バイト）
+- 形式：FS1 ver.1／ファイル数：61／空き：3 レコード（768 バイト）
 
 ### 起動・システム要素
 
@@ -1042,7 +1042,7 @@ Minix root disk 的な1枚完結起動盤です。dd-mmap 環境、TISH 初期�
 | `BIN/BLINK` | 2300 | 0x4000 | カーソル点滅の常駐モジュール（RMM 上） |
 | `BIN/CAL` | 1165 | 0x4000 | 日時・カレンダー（[個別文書](programs/datetime.md)） |
 | `BIN/CAT` | 1046 | 0x4000 | テキストファイル表示（[個別文書](programs/pager.md)） |
-| `BIN/COPY` | 8519 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
+| `BIN/COPY` | 8791 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
 | `BIN/DATE` | 794 | 0x4000 | 日時・カレンダー（[個別文書](programs/datetime.md)） |
 | `BIN/DD` | 2480 | 0x4000 | ブロックコピー（[個別文書](programs/dd.md)） |
 | `BIN/DDMAP` | 14328 | 0x4000 | デバイス直結 mmap（dd-mmap）（[個別文書](programs/ddmap.md)） |
@@ -1485,7 +1485,7 @@ TBC／TBI とサンプル、.SCMCORE／.CFIO を収めた起動盤です。
 
 FS1 ver.1 標準ディレクトリ配置のデータ盤です。単体では起動しません。起動盤で立ち上げてから FD0: へ交換し、PATH 経由で使います。詳細は tools-disk.md を参照してください。
 
-- 形式：FS1 ver.1／ファイル数：57／空き：0 レコード（0 バイト）
+- 形式：FS1 ver.1／ファイル数：56／空き：2 レコード（512 バイト）
 
 ### 起動・システム要素
 
@@ -1505,7 +1505,7 @@ FS1 ver.1 標準ディレクトリ配置のデータ盤です。単体では起�
 |---|---:|---|---|
 | `BIN/AWK` | 12934 | 0x4000 | TinyAWK（小さい AWK）（[個別文書](programs/awk.md)） |
 | `BIN/CAT` | 1046 | 0x4000 | テキストファイル表示（[個別文書](programs/pager.md)） |
-| `BIN/COPY` | 8519 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
+| `BIN/COPY` | 8791 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
 | `BIN/DATE` | 794 | 0x4000 | 日時・カレンダー（[個別文書](programs/datetime.md)） |
 | `BIN/DEL` | 2873 | 0x4000 | ファイルの削除（[個別文書](programs/del.md)） |
 | `BIN/DIFF` | 7313 | 0x4000 | 差分作成と適用（unified diff）（[個別文書](programs/diffpatch.md)） |
@@ -1525,7 +1525,6 @@ FS1 ver.1 標準ディレクトリ配置のデータ盤です。単体では起�
 | `BIN/SED` | 4933 | 0x4000 | ストリームエディタ（[個別文書](programs/sed.md)） |
 | `BIN/SORT` | 3751 | 0x4000 | 行の並べ替え（[個別文書](programs/sort.md)） |
 | `BIN/TAIL` | 2856 | 0x4000 | 末尾行・末尾バイトの表示（[個別文書](programs/tail.md)） |
-| `BIN/TIME` | 680 | 0x4000 | 日時・カレンダー（[個別文書](programs/datetime.md)） |
 | `BIN/TISH` | 6562 | 0x4000 | 小さいシェル（[個別文書](programs/tshell.md)） |
 | `BIN/TLINK` | 8432 | 0x4000 | 機上リンカー（TOSOBJ 1／TOSAR 1 アーカイブ）（[個別文書](programs/tlink.md)） |
 | `BIN/TMAKE` | 2448 | 0x4000 | Tiny Make（依存関係による再ビルド）（[個別文書](programs/tmake.md)） |

@@ -91,8 +91,17 @@ Minix root disk と同じく、本盤を RAMDISK へコピーして
 ありません）。
 
 1. 本盤で起動し、TISH から `FCOPY`（または COPY）で
-   FD の中身を RAMDISK へ複写します。手順の詳細は
-   [programs/copy.md](programs/copy.md) を参照。
+   FD の中身を RAMDISK へ複写します。階層ごと移すなら、
+   標準シェルの `I` で本盤以上の容量を確保してから
+   ボリューム丸ごとコピー（`COPY FD0: RD0:`）します
+   （宛先容量が源未満なら拒否されます）。
+   `COPY -r 0 1 *` でも移せます。宛先 RAMDISK が
+   未初期化なら初期化方法を表示して即終了し、
+   標準シェルの `I` で初期化した空の RAMDISK
+   （ver.0）なら COPY が ver.1 に整形してから
+   階層ごと複写します。
+   手順の詳細は [programs/copy.md](programs/copy.md)
+   を参照。
 2. `drv 1` でカレントドライブを RAMDISK へ移します。
    コマンドは RAMDISK の `/BIN` から PATH で解決されます。
 3. FD を作業盤へ交換します。保存先は FD、システムは

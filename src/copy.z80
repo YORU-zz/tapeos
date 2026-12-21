@@ -91,7 +91,21 @@
 ; is refused outright: run REBUILD first.  The
 ; destination must already be a TOSD medium (for a
 ; RAMDISK, initialise it with the shell I command
-; first); COPY never formats.
+; first); COPY never initialises a blank medium.
+; The one format it does is the recursive form on
+; an empty ver.0 destination, formatted ver.1 via
+; FS2_FORMAT so the tree lands with its hierarchy
+; (I writes ver.0 by spec; a non-empty ver.0
+; destination is never formatted).  An uninitialised
+; destination is judged once at the start of a file
+; copy run (except FD -> FD swap, whose target disk
+; is not inserted yet) and the run ends at once with
+; the initialisation command named, instead of one
+; NO TOSD DISK (DEST) per file; the same message on
+; the swap path, NO TOSD DISK (SOURCE), and the
+; ver.0-destination DIR SKIPPED notice are likewise
+; printed once per run, with failures still counted
+; per file/directory.
 ;
 ; FD -> FD file copy swaps disks: the file is staged
 ; in main memory (0x8000..0xBFFF, so at most 16KB)
@@ -150,6 +164,9 @@ copy_main:
         ld      (cp_sure), a
         ld      (cp_ok), a
         ld      (cp_ng), a
+        ld      (cp_dst_shown), a
+        ld      (cp_src_shown), a
+        ld      (cp_skip_shown), a
         call    cp_prescan              ; -v / arg mode?
         ld      hl, msg_banner          ; arg form: silent
         call    prt_verb                ; unless -v
@@ -223,6 +240,12 @@ cp_maybe_raw:
         ld      (cp_sure), a
         jp      cp_usage                ; S D needs NAME
 cp_names_form:
+        call    cp_dst_check            ; uninitialised
+        jr      nc, cp_names_go         ; dest: end at once
+        ld      hl, cp_ng
+        inc     (hl)
+        jp      cp_summary
+cp_names_go:
         ; no upfront same-drive refusal: a NAME prefix
         ; may move a file to other effective drives
         ; "*" as the first name = bulk
@@ -557,6 +580,64 @@ cd_diff:
         or      a                       ; carry clear
         ret
 
+; cp_dst_check: judge the destination volume once,
+; before any file is attempted.  Carry set (message
+; and initialisation guidance printed) when it is
+; not a TOSD medium -- an uninitialised RAMDISK in
+; particular.  COPY never formats: initialising
+; erases the medium, so that stays the user's own
+; command (shell I / MKTOSD).  FD -> FD swap is
+; exempt: the target disk is not inserted yet, so
+; there is nothing to judge; that path still prints
+; the message only once (cp_dst_notosd_msg).
+cp_dst_check:
+        ld      a, (cp_src)
+        ld      hl, cp_dst
+        or      (hl)
+        ret     z                       ; FD -> FD swap
+        ld      a, (cp_dst)
+        ld      (fs_drv), a
+        call    fs_begin
+        ret     nc                      ; a TOSD medium
+        call    cp_dst_notosd_msg
+        scf
+        ret
+
+; cp_dst_notosd_msg: NO TOSD DISK (DEST) plus how to
+; initialise that destination, once per run.
+cp_dst_notosd_msg:
+        ld      a, (cp_dst_shown)
+        or      a
+        ret     nz
+        inc     a
+        ld      (cp_dst_shown), a
+        ld      hl, msg_notosd_dst
+        call    C_PRTMSG
+        ld      a, (cp_dst)
+        or      a
+        jr      z, cdn_fd
+        cp      2
+        jr      z, cdn_rd1
+        ld      hl, msg_init_rd0
+        jp      C_PRTMSG
+cdn_rd1:
+        ld      hl, msg_init_rd1
+        jp      C_PRTMSG
+cdn_fd:
+        ld      hl, msg_init_fd
+        jp      C_PRTMSG
+
+; cp_src_notosd_msg: NO TOSD DISK (SOURCE), once
+; per run (the symmetric counterpart).
+cp_src_notosd_msg:
+        ld      a, (cp_src_shown)
+        or      a
+        ret     nz
+        inc     a
+        ld      (cp_src_shown), a
+        ld      hl, msg_notosd_src
+        jp      C_PRTMSG
+
 ; ---------------------------------------------------------------
 ; interactive form
 ; ---------------------------------------------------------------
@@ -593,6 +674,11 @@ cp_i_drives:
         ld      (cp_dst), a
         ld      a, (cp_op_on)
         ld      (cp_ddir_on), a
+        call    cp_dst_check            ; uninitialised
+        jr      nc, cp_i_loop           ; dest: end at once
+        ld      hl, cp_ng
+        inc     (hl)
+        jp      cp_summary
         ; same-drive is judged per file (a NAME prefix
         ; may move it), and once for a bulk run
 cp_i_loop:
@@ -831,8 +917,7 @@ cb_nodir:
         inc     (hl)
         ret
 cb_notosd:
-        ld      hl, msg_notosd_src
-        call    C_PRTMSG
+        call    cp_src_notosd_msg
         ld      hl, cp_ng
         inc     (hl)
         ret
@@ -1049,8 +1134,7 @@ co_toobig:
         scf
         ret
 co_notosd_src:
-        ld      hl, msg_notosd_src
-        call    C_PRTMSG
+        call    cp_src_notosd_msg
         scf
         ret
 co_notfound:
@@ -1077,8 +1161,9 @@ co_dst_err:
         jp      z, co_e_diskfull
         jp      co_ioerr
 co_e_notosd:
-        ld      hl, msg_notosd_dst
-        jp      co_e_print
+        call    cp_dst_notosd_msg
+        scf
+        ret
 co_e_damaged:
         ld      hl, msg_damaged
         jp      co_e_print
@@ -1962,11 +2047,39 @@ rdb_root:
         ret
 
 ; rec_dst_ver1: (rec_dv1) = 1 and Z clear when the
-; destination volume is ver.1.
+; destination volume is ver.1.  An EMPTY ver.0
+; destination (the shell I RAMDISK in particular:
+; I keeps writing ver.0 by spec, FS2_FORMAT is the
+; explicit ver.1 path) is formatted ver.1 first --
+; the -r form is the explicit tree intent and an
+; empty volume has nothing to erase.  A non-empty
+; ver.0 destination is never formatted: the walk
+; stays flat and skips subdirectories as before.
 rec_dst_ver1:
         ld      a, (cp_dst)
         call    f2_is_ver1
+        jr      nc, rdv_yes
+        ld      a, (cp_dst)
+        ld      (fs_drv), a
+        call    fs_begin
+        jr      c, rdv_no               ; not TOSD (the
+                                        ; upfront check
+                                        ; already said so)
+        ld      a, (fs_mode)
+        cp      2
+        jr      z, rdv_no               ; damaged index
+        call    dst_empty
+        jr      c, rdv_no               ; non-empty: flat
+        call    f2_pb_clear             ; PB+44/+45 = 0:
+                                        ; default format
+        ld      a, (cp_dst)
+        ld      (F2PB + F2_DRV), a
+        rst     008h
+        db      05bh                    ; FS2_FORMAT
         jr      c, rdv_no
+        ld      hl, msg_dst_v1
+        call    prt_verb
+rdv_yes:
         ld      a, 1
         ld      (rec_dv1), a
         or      a                       ; Z clear: ver.1
@@ -1974,6 +2087,34 @@ rec_dst_ver1:
 rdv_no:
         xor     a
         ld      (rec_dv1), a            ; Z set: ver.0
+        ret
+
+; dst_empty: carry clear when the (fs_drv) volume
+; directory holds no live entry.  Requires fs_begin.
+dst_empty:
+        xor     a
+        ld      (dirblk), a
+de_blk:
+        call    dir_load_n
+        ret     c
+        call    fe_ptrs                 ; hl, b = count
+de_lp:
+        ld      a, (hl)
+        or      a
+        jr      nz, de_full
+        ld      de, 16
+        add     hl, de
+        djnz    de_lp
+        ld      a, (dirblk)
+        inc     a
+        ld      (dirblk), a
+        ld      hl, fs_nblk
+        cp      (hl)
+        jr      c, de_blk
+        or      a
+        ret
+de_full:
+        scf
         ret
 
 ; rec_ensure_dir: hl = destination path; make the
@@ -2166,6 +2307,11 @@ rw_recurse:
         call    rec_trunc
         jp      rw_loop
 rw_dir_skip:
+        ld      a, (cp_skip_shown)      ; notice once per
+        or      a                       ; walk; every
+        jr      nz, rw_dir_ng           ; skip still counts
+        inc     a
+        ld      (cp_skip_shown), a
         ld      hl, rec_spath
         call    C_PRTMSG
         ld      hl, msg_rec_skip
@@ -3213,6 +3359,10 @@ msg_badname:    db      "BAD NAME", 13, 10, 0
 msg_notfound:   db      " NOT FOUND", 13, 10, 0
 msg_notosd_src: db      "NO TOSD DISK (SOURCE)", 13, 10, 0
 msg_notosd_dst: db      "NO TOSD DISK (DEST)", 13, 10, 0
+msg_init_rd0:   db      "INIT: SHELL I", 13, 10, 0
+msg_init_rd1:   db      "INIT: SHELL I 2", 13, 10, 0
+msg_init_fd:    db      "INIT: MKTOSD", 13, 10, 0
+msg_dst_v1:     db      "DEST FORMATTED VER.1", 13, 10, 0
 msg_damaged:    db      "INDEX DAMAGED - RUN REBUILD", 13, 10, 0
 msg_dirfull:    db      "DIRECTORY FULL", 13, 10, 0
 msg_diskfull:   db      "DISK FULL", 13, 10, 0
@@ -3240,6 +3390,9 @@ cp_argc:        db      0
 cp_idx:         db      0
 cp_ok:          db      0
 cp_ng:          db      0
+cp_dst_shown:   db      0
+cp_src_shown:   db      0
+cp_skip_shown:  db      0
 cp_chunk:       db      0
 list_count:     db      0
 dst_mode:       db      0

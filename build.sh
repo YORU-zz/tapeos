@@ -3029,6 +3029,10 @@ EOF
 # CAL came off tools.d88 on 2026-12-20 (DIR grew
 # by the dd-mmap segment listing; CAL remains on
 # root.d88 / shell.d88 / fd.d88).
+# TIME came off tools.d88 on 2026-12-21 (COPY grew
+# by 1 record with the uninitialised-destination
+# check and empty-ver.0 upgrade; TIME remains on
+# root.d88 / shell.d88 / fd.d88).
 # Standard directory layout disk (2026-12-17): images/tools.d88
 # is an FS1 ver.1 data disk (no .TOSBODY/.INIT, so not a
 # boot disk itself; the system disks root/uni/shell/fd/
@@ -3100,7 +3104,6 @@ build/sar.bin /BIN/SAR 0x4000
 build/tmake.bin /BIN/TMAKE 0x4000
 build/touch.bin /BIN/TOUCH 0x4000
 build/date.bin /BIN/DATE 0x4000
-build/time.bin /BIN/TIME 0x4000
 build/tshell.bin /BIN/TISH 0x4000
 build/cc/CLIB.A /LIB/CLIB.A 0
 src/stdio.h /LIB/STDIO.H 0
