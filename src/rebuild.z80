@@ -678,7 +678,7 @@ msg_migrated:
 msg_notosd:
         db      "NO TOSD DISK", 13, 10, 0
 msg_ver1:
-        db      "FS1 VER.1 VOLUME - NOT REBUILT", 13, 10, 0
+        db      "FS2 VOLUME - NOT REBUILT", 13, 10, 0
 msg_legrd:
         db      "LEGACY RAMDISK CANNOT MIGRATE - USE I", 13, 10, 0
 msg_ioerr:

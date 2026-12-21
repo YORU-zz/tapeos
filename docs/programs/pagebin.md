@@ -20,7 +20,7 @@
   （空きセル、理由は tech-22）。
 - ページミス時は容器の対象レコードを直接読みます
   （pl_search で解決し DREAD/RREAD。容器は連続
-  エクステント前提で、FS1 ver.1 の 32bit サイズが
+  エクステント前提で、FS2 の 32bit サイズが
   64KB 超容器の置き場所になります。ver.0 盤は
   サイズ欄 16bit のため 64KB 超容器を置けません）。
 - 窓 0xA000–0xBFFF は実行中 PAGEBIN が占有します
@@ -55,5 +55,5 @@ tools/mkpage demo OUT.pgb
 自分の番号（16進1桁）を表示して次ページをゲート
 呼出しし、最終ページが `!` を表示します。
 
-収録は pagebin.d88（PAGEBIN＋PGDEMO、FS1 ver.1）。
+収録は pagebin.d88（PAGEBIN＋PGDEMO、FS2）。
 実機未検証（xmil 実走で検証）。

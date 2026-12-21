@@ -875,7 +875,7 @@ pv_go:
 
 msg_verb_short: db      "-v", 0
 msg_verb_long:  db      "--verbose", 0
-msg_banner:     db      "FSUTIL - FS1 VER.1 DIRECTORY/LINK/PATH", 13, 10, 0
+msg_banner:     db      "FSUTIL - FS2 DIRECTORY/LINK/PATH", 13, 10, 0
 msg_usage:      db      "G 4000 [-v] [0|1] MKDIR|RMDIR|CD PATH", 13, 10
                 db      "G 4000 [-v] [0|1] LINK OLD NEW", 13, 10
                 db      "G 4000 [-v] [0|1] PWD|WHICH NAME|LWHICH NAME", 13, 10
@@ -893,7 +893,7 @@ msg_cross:      db      "CROSS DRIVE - USE COPY", 13, 10, 0
 msg_exists:     db      "ALREADY EXISTS", 13, 10, 0
 msg_notfound:   db      "NOT FOUND", 13, 10, 0
 msg_notdir:     db      "NOT A DIRECTORY / IS A DIRECTORY", 13, 10, 0
-msg_notver1:    db      "NOT AN FS1 VER.1 VOLUME", 13, 10, 0
+msg_notver1:    db      "NOT AN FS2 VOLUME", 13, 10, 0
 msg_ioerr:      db      "DISK ERROR", 13, 10, 0
 
 da_on:          db      0

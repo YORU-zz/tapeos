@@ -605,7 +605,7 @@ msg_driveq:     db      "DRIVE (0=FD, 1=RD0, 2=RD1)? ", 0
 msg_fileq:      db      "FILE? ", 0
 msg_touched:    db      " TOUCHED", 13, 10, 0
 msg_badname:    db      "BAD NAME", 13, 10, 0
-msg_notver1:    db      "NOT AN FS1 VER.1 VOLUME", 13, 10, 0
+msg_notver1:    db      "NOT AN FS2 VOLUME", 13, 10, 0
 msg_isdir:      db      "IS A DIRECTORY", 13, 10, 0
 msg_readonly:   db      "READ ONLY", 13, 10, 0
 msg_toobig:     db      "TOO BIG", 13, 10, 0

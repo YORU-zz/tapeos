@@ -1,5 +1,5 @@
 #!/usr/bin/env -S python3
-"""fscompat - FS1 ver.0 / ver.1 compatibility inventory.
+"""fscompat - FS1 ver.0 / FS2 compatibility inventory.
 
 Generates docs/fs1-compatibility.md from the curated
 classification below and checks that every program
@@ -11,24 +11,24 @@ The classification is by document unit (one document
 may cover several commands; mixed units say so in
 their note).  Classes:
 
-  A  both, hierarchical: ver.1 paths / 16-char names
+  A  both, hierarchical: FS2 paths / 16-char names
      and ver.0 root names (fs2cons.inc, CFIO path
      resolution, or FS2 services directly)
   B  both, root-compatible: works on ver.0 and
-     ver.1, but only root 10-char names (compat
+     FS2, but only root 10-char names (compat
      interface, CFIO root names, or the fmtprog
      TOSD streaming layer)
-  C  ver.1 only: no ver.0 counterpart; refuses
-     non-ver.1 volumes explicitly
-  D  ver.0 only, safe on ver.1: refuses, reports
+  C  FS2 only: no ver.0 counterpart; refuses
+     non-FS2 volumes explicitly
+  D  ver.0 only, safe on FS2: refuses, reports
      empty, or is an intentional format operation;
-     never silently corrupts a ver.1 volume
+     never silently corrupts a FS2 volume
   E  no FS file operation (display / driver /
      diagnostics / tape / memory only)
   M  mixed: sub-functions split across A/B/D;
      the note says which
 
-Policy (2026-12-19/20): FS1 ver.1 is called FS2
+Policy (2026-12-19/20): FS1 FS2 is called FS2
 between us and unification to FS2 happens after
 the exhibit; until then ver.0 is not removed, and
 every program must be safe on both formats (both-
@@ -69,7 +69,7 @@ CLASS = {
     "mdv": ("A", ""),
     "newasm": ("A", ""),
     "newfile": ("A", ""),
-    "pagebin": ("A", "pl_search 解決。64KB超容器は ver.1 のみ置ける"),
+    "pagebin": ("A", "pl_search 解決。64KB超容器は FS2 のみ置ける"),
     "pager": ("A", "CAT/MORE/LESS"),
     "rcs": ("A", ""),
     "rebuild": ("A", "v1 は FS2_REBUILD。旧バイナリは v1 破壊（警告）"),
@@ -124,11 +124,11 @@ CLASS = {
     "wics": ("B", "CFIO ローダーのみ v1 対応"),
     "wics-tools": ("B", "ルート10文字"),
     "wicsc": ("B", "CFIO ローダーのみ v1 対応"),
-    # C: ver.1 only
+    # C: FS2 only
     "fs1t": ("C", "v1 ボリュームのテープ保管"),
     "fsutil": ("C", "mkdir/rmdir/link。cd/pwd は v0 でも可"),
-    # D: ver.0 only, safe on ver.1
-    "cpmwrap": ("M", "8.3→10文字。ver.1 ルート改名/削除は FS2 経由、検索は空"),
+    # D: ver.0 only, safe on FS2
+    "cpmwrap": ("M", "8.3→10文字。FS2 ルート改名/削除は FS2 経由、検索は空"),
     "fdir": ("D", "外来一覧。TOSD v1 は判定して案内"),
     "fnew": ("D", "外来整形。TOSD v1 は拒否"),
     "jcon": ("D", "フォント/辞書ファイル読込未結線"),
@@ -212,10 +212,10 @@ HOST = [
 ]
 
 CLASSES = [
-    ("A", "両対応・階層", "ver.1 階層パス/16文字と ver.0 ルートの両方"),
+    ("A", "両対応・階層", "FS2 階層パス/16文字と ver.0 ルートの両方"),
     ("B", "両対応・ルート互換", "両形式で動くがルート10文字まで"),
-    ("C", "ver.1のみ", "ver.0 に対応物なし。非v1 は明示拒否"),
-    ("D", "ver.0のみ・安全", "ver.1 では拒否/空/意図的整形。無言破壊なし"),
+    ("C", "FS2のみ", "ver.0 に対応物なし。非v1 は明示拒否"),
+    ("D", "ver.0のみ・安全", "FS2 では拒否/空/意図的整形。無言破壊なし"),
     ("M", "混在", "副機能ごとに A/B/D が割れる"),
     ("E", "FS操作なし", "表示・ドライバ・診断・テープ・メモリのみ"),
 ]
@@ -230,7 +230,7 @@ def universe():
 def disk_counts():
     text = open(os.path.join(ROOT, "docs", "disk-overview.md"),
                 encoding="utf-8").read()
-    v1 = len(re.findall(r"\| FS1 ver\.1 \|", text))
+    v1 = len(re.findall(r"\| FS2 \|", text))
     v0 = len(re.findall(r"\| FS1 ver\.0 \|", text))
     return v1, v0
 
@@ -246,7 +246,7 @@ def render():
     counts = {c: sum(1 for u in units if CLASS[u][0] == c)
               for c, _, _ in CLASSES}
     out = []
-    out.append("# FS1 ver.0 / ver.1 対応表（棚卸しと統一）")
+    out.append("# FS1 ver.0 / FS2 対応表（棚卸しと統一）")
     out.append("")
     out.append("生成物です。編集は `tools/fscompat` の分類表で行い、"
                "`tools/fscompat` で再生成してください"
@@ -254,13 +254,13 @@ def render():
     out.append("")
     out.append("## 方針")
     out.append("")
-    out.append("- FS1 ver.1 は実質 FS2 であり、展示後に FS2 へ統一する"
-               "（2026-12-19 決定）。それまでは ver.0 を削除しない。")
+    out.append("- 旧称 FS1 ver.1 は FS2 と呼ぶ（2026-12-21 確定）。"
+               "独自 FAT16 は FS3（未実装）。ver.0 は削除しない。")
     out.append("- 展示前の統一条件は「全プログラムが両形式で安全」であること："
                "両対応、ルート互換、または明示拒否のいずれかで、"
-               "ver.1 ボリュームを無言で壊す経路を持たない。")
-    out.append("- システム盤は ver.1 階層、単機能専用盤は平置き ver.0 "
-               f"（現行 {v1 + v0} 盤中 ver.1 {v1} 枚 / ver.0 {v0} 枚。"
+               "FS2 ボリュームを無言で壊す経路を持たない。")
+    out.append("- システム盤は FS2 階層、単機能専用盤は平置き ver.0 "
+               f"（現行 {v1 + v0} 盤中 FS2 {v1} 枚 / ver.0 {v0} 枚。"
                "盤毎の内訳は [disk-overview.md](disk-overview.md)）。")
     out.append("- 新規プログラムはこの表への登録が必須で、"
                "未登録は `tools/fscompat --check` が失敗する。")
@@ -294,10 +294,10 @@ def render():
     out.append("")
     out.append("## 既知の残件")
     out.append("")
-    out.append("- 旧 REBUILD バイナリは ver.1 を破壊する"
+    out.append("- 旧 REBUILD バイナリは FS2 を破壊する"
                "（形式側では止められない。interface-spec §3.7.2）。")
     out.append("- clib/tblib の poolload、ccrt の CFIO ローダー、"
-               "YAHBI の .SCMCORE 探索は ver.1 自体に未対応"
+               "YAHBI の .SCMCORE 探索は FS2 自体に未対応"
                "（interface-spec §3.7.4）。")
     out.append("- D 分類（YAHBI/KANJI/JCON 等）の階層対応は、"
                "FS2 統一時か個別項目で扱う。")

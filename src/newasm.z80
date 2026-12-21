@@ -79,7 +79,7 @@
 ; unsupported descriptor (FD1:/HD0: etc.) is BAD NAME.
 ; On a ver.0 / legacy volume the name after the prefix
 ; is a plain root name as before (10-char truncation
-; kept); a path there is NOT AN FS1 VER.1 VOLUME.
+; kept); a path there is NOT AN FS2 VOLUME.
 ; Ver.1 reads resolve through FS2_PATH and stream the
 ; contiguous extent; ver.1 writes ride FS2_ALLOC
 ; (no-reuse, exact size) + sector writes + FS2_COMMIT,
@@ -6030,7 +6030,7 @@ msg_jrrange:    db      "JR OUT OF RANGE", 0
 msg_longline:   db      "LINE TOO LONG", 0
 msg_nosrc:      db      "SRC NOT FOUND", 0
 msg_badname:    db      "BAD NAME", 0
-msg_notver1:    db      "NOT AN FS1 VER.1 VOLUME", 0
+msg_notver1:    db      "NOT AN FS2 VOLUME", 0
 msg_srcbig:     db      "SRC TOO BIG", 0
 msg_notosd:     db      "NO TOSD DISK", 0
 msg_fsro:       db      "FS1 INDEX DAMAGED - RUN REBUILD", 0

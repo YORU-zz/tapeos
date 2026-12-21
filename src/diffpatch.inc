@@ -3310,7 +3310,7 @@ msg_patchfail:  db      "PATCH FAILED", 13, 10, 0
 msg_multifile:  db      "MULTI-FILE PATCH NOT SUPPORTED", 13, 10, 0
 msg_badname:    db      "BAD NAME", 13, 10, 0
 msg_isdir:      db      "IS A DIRECTORY", 13, 10, 0
-msg_notver1:    db      "NOT AN FS1 VER.1 VOLUME", 13, 10, 0
+msg_notver1:    db      "NOT AN FS2 VOLUME", 13, 10, 0
 msg_hdr_old:    db      "--- ", 0
 msg_hdr_new:    db      "+++ ", 0
 msg_hunk1:      db      "@@ -", 0

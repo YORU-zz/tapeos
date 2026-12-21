@@ -878,7 +878,7 @@ msg_ioerr:
 msg_isdir:
         db      "IS A DIRECTORY", 13, 10, 0
 msg_notver1:
-        db      "NOT AN FS1 VER.1 VOLUME", 13, 10, 0
+        db      "NOT AN FS2 VOLUME", 13, 10, 0
 
 na_on:          db      0
 na_verb:        db      0

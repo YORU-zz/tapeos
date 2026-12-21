@@ -724,7 +724,7 @@ msg_rw:         db      " RW", 13, 10, 0
 msg_ro:         db      " RO", 13, 10, 0
 msg_baddev:     db      "USELOOP: ONLY LO0: EXISTS", 13, 10, 0
 msg_badname:    db      "BAD NAME", 13, 10, 0
-msg_notver1:    db      "NOT AN FS1 VER.1 VOLUME", 13, 10, 0
+msg_notver1:    db      "NOT AN FS2 VOLUME", 13, 10, 0
 msg_isdir:      db      "IS A DIRECTORY", 13, 10, 0
 msg_notfound:   db      "NOT FOUND", 13, 10, 0
 msg_empty:      db      "EMPTY FILE", 13, 10, 0

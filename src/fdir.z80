@@ -633,7 +633,7 @@ msg_unknown:    db      "FORMAT: UNKNOWN", 13, 10, 0
 msg_und:        db      "FORMAT: UNDECIDED (POSSIBLY HU-BASIC)", 13, 10, 0
 msg_tosd:       db      "FORMAT: TOSD (LEGACY) - USE F", 13, 10, 0
 msg_tosdf:      db      "FORMAT: TOSD (FS1 VER.0) - USE F", 13, 10, 0
-msg_tosdv1:     db      "FORMAT: TOSD (FS1 VER.1) - USE F", 13, 10, 0
+msg_tosdv1:     db      "FORMAT: TOSD (FS2) - USE F", 13, 10, 0
 msg_hub:        db      "FORMAT: HU-BASIC (X1 2D)", 13, 10, 0
 msg_hubno:      db      "CANNOT READ THIS HU-BASIC DISK", 13, 10, 0
 msg_tbin:       db      "BIN ", 0

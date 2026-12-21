@@ -13,7 +13,7 @@ Python 3 が必要です。一部は pasmo（Z80 アセンブラ）を呼びま�
 ### tostools
 
 既存の .d88 イメージをその場で編集する汎用 CLI（mtools 風）。
-旧形式・FS1 ver.0・FS1 ver.1（§3.7.2）対応。詳細は
+旧形式・FS1 ver.0・FS2（§3.7.2）対応。詳細は
 [tostools](tostools.md)。
 
 ```
@@ -25,17 +25,17 @@ tools/tostools del    <image.d88> <NAME|PATH>
 tools/tostools create <image.d88> [--legacy|--ver1] [--2hd] [--label NAME] [--force]
 ```
 
-制限：名前は旧形式・ver.0 で 1〜10 文字、ver.1 では
+制限：名前は旧形式・ver.0 で 1〜10 文字、FS2 では
 `/` 区切り PATH の各成分 1〜16 文字（`dir` の PATH は
-ver.1 のみ、省略時はルート）。いずれも大文字で保存し、
-上書きには `--replace` が要ります。ver.1 の判定は記述子
+FS2 のみ、省略時はルート）。いずれも大文字で保存し、
+上書きには `--replace` が要ります。FS2 の判定は記述子
 世代 3＋フラグ bit0/bit1＋`TOS1` スーパーブロックの三点で、
-主張しながら壊れた像は書き換えずに拒否します。ver.1 操作と
+主張しながら壊れた像は書き換えずに拒否します。FS2 操作と
 `create --ver1` は同階層の `tools/fs1v1` を読み込んで委譲
 するため、tostools 単体コピーでは旧形式・ver.0 のみ動きます。
 `create` は単体では起動しないデータディスクを作ります
 （起動可能化は `mkd88` のブートスタブ＋ルート `.TOSBODY`
-配置、またはゲスト側 MKTOSD。ver.1 階層盤も同じ手順で
+配置、またはゲスト側 MKTOSD。FS2 階層盤も同じ手順で
 起動可能になります、interface-spec §3.7.2）。`--2hd` で 2HD 形状（総レコード数 2464）の
 データディスクを作ります。既存イメージの編集は 2D／2HD
 どちらの形状でも可能です。
@@ -104,17 +104,17 @@ tools/fs1check <image.d88> data <NAME> <out.bin>
 ```
 
 `validate` は整合した FS1（または旧形式）なら終了コード 0 で
-`fs1`／`legacy` を、FS1 ver.1 像なら `fs1-ver1` を
+`fs1`／`legacy` を、FS2 像なら `fs1-ver1` を
 （深い検証は fs1v1 check。file/data は fs1v1/tostools へ
 案内して拒否）、不整合なら理由付きで `fs1-invalid` を
 表示します。2D／2HD どちらの形状でも使えます。
 
 ### fs1v1
 
-FS1 ver.1（一般階層・名前16文字・日時・ハードリンク、
+FS2（一般階層・名前16文字・日時・ハードリンク、
 interface-spec §3.7.2）のホスト側最小ツールです。検証用に
-ver.1 ボリュームを作成・編集・検査します。tostools も
-ver.1 に対応し（上記）、実処理はこの fs1v1 を再利用します。
+FS2 ボリュームを作成・編集・検査します。tostools も
+FS2 に対応し（上記）、実処理はこの fs1v1 を再利用します。
 
 ```
 tools/fs1v1 create <image.d88> [--2hd] [--label NAME] [--force]
@@ -135,13 +135,13 @@ tools/fs1v1 rebuild <image>
 再計算との一致（ハードリンク重複占有の和集合、ディレクトリ・
 目次チェーン占有含む）を検査します。`put` は上書き COW
 （共有区間は差し替え）、ホスト mtime を FAT 形式へ変換します。
-旧 putfiles は ver.1 像を拒否して書き換えません。`SOURCE_DATE_EPOCH` を設定すると create／mkdir／put の mtime がその epoch（UTC）に固定され、像がバイト再現可能になります（build.sh の tools.d88 生成で使用）。
+旧 putfiles は FS2 像を拒否して書き換えません。`SOURCE_DATE_EPOCH` を設定すると create／mkdir／put の mtime がその epoch（UTC）に固定され、像がバイト再現可能になります（build.sh の tools.d88 生成で使用）。
 
 
 ### fs1t
 
 FS1T テープ・ブロックデバイス（interface-spec §4.7）の容器
-（クラシック速度 .cmt ビット列）と raw FS1 ver.1 イメージの
+（クラシック速度 .cmt ビット列）と raw FS2 イメージの
 相互変換です。WAV との変換は `tools/wavclean` 経由です。
 
 ```
@@ -156,10 +156,10 @@ tools/fs1t rewrite <in.cmt> <block> <datafile> [-o <out.cmt>]
 - 既定容量は 80 ブロック（2D 相当）、`--2hd` は 154 ブロック
   （2HD 相当）、`--blocks=N` は 2–1024 です。1 ブロックは
   256B レコード×16 で、ボリュームの中身は raw 幾何の FS1
-  ver.1 イメージそのものです。
+  FS2 イメージそのものです。
 - `check` は情報ブロックのチェックサム、ヘッダ項目、連番、
   総数、データ CRC-16 を検査し、さらに隣接する
-  `tools/fs1v1 check --raw` で ver.1 構造も検査します。
+  `tools/fs1v1 check --raw` で FS2 構造も検査します。
 - `extract` した raw イメージは `tools/fs1v1 --raw` でそのまま
   操作でき、`pack` でテープ容器へ戻せます。
 - `rewrite` は 1 ブロック（4096B）だけを差し替えて再符号化
@@ -170,7 +170,7 @@ tools/fs1t rewrite <in.cmt> <block> <datafile> [-o <out.cmt>]
 SASI HDD イメージ（interface-spec §2.17）の作成・
 照会ツールです。イメージは 256 バイトセクタの
 生ファイルで、xmil コアへ `XMIL_HDD_IMAGE` で
-接続します。FS1 ver.1 を載せる場合は fs1v1 の
+接続します。FS2 を載せる場合は fs1v1 の
 raw 形状で整形します。
 
 ```

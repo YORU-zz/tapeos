@@ -2304,9 +2304,9 @@ msg_checkok:    db      "FS1T CHECK OK ", 0
 msg_tapeerr:    db      "FS1T TAPE ERROR ", 0
 msg_block:      db      " BLOCK ", 0
 msg_notver1:
-        db      "NOT AN FS1 VER.1 VOLUME ON TAPE", 13, 10, 0
+        db      "NOT AN FS2 VOLUME ON TAPE", 13, 10, 0
 msg_rdnotver1:
-        db      "RAMDISK IS NOT FS1 VER.1", 13, 10, 0
+        db      "RAMDISK IS NOT FS2", 13, 10, 0
 msg_notfound:   db      "NOT FOUND", 13, 10, 0
 msg_notdir:     db      "NOT A DIRECTORY", 13, 10, 0
 msg_exists:     db      "ALREADY EXISTS ON TAPE", 13, 10, 0

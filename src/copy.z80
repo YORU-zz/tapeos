@@ -3339,7 +3339,7 @@ msg_verb_short: db      "-v", 0
 msg_verb_long:  db      "--verbose", 0
 msg_rec_long:   db      "--recursive", 0
 msg_rec_swap:   db      "RECURSIVE SWAP COPY: USE RAMDISK", 13, 10, 0
-msg_rec_skip:   db      " DIR SKIPPED (DEST NOT VER.1)", 13, 10, 0
+msg_rec_skip:   db      " DIR SKIPPED (DEST NOT FS2)", 13, 10, 0
 msg_slash:      db      "/", 13, 10, 0
 msg_banner:     db      "COPY - FILE / DISK COPY", 13, 10, 0
 msg_usage:      db      "G 4000 [-v] [-r] S D NAME...|*", 13, 10
@@ -3362,7 +3362,7 @@ msg_notosd_dst: db      "NO TOSD DISK (DEST)", 13, 10, 0
 msg_init_rd0:   db      "INIT: SHELL I", 13, 10, 0
 msg_init_rd1:   db      "INIT: SHELL I 2", 13, 10, 0
 msg_init_fd:    db      "INIT: MKTOSD", 13, 10, 0
-msg_dst_v1:     db      "DEST FORMATTED VER.1", 13, 10, 0
+msg_dst_v1:     db      "DEST FORMATTED FS2", 13, 10, 0
 msg_damaged:    db      "INDEX DAMAGED - RUN REBUILD", 13, 10, 0
 msg_dirfull:    db      "DIRECTORY FULL", 13, 10, 0
 msg_diskfull:   db      "DISK FULL", 13, 10, 0

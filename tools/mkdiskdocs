@@ -41,8 +41,8 @@ DISKS = {
                  "行エディタ＋アセンブラ EDAS と逆アセンブル用 .EDIS を収めた起動盤です。"),
     "ep56.d88": ("二層リモートデバッガ盤",
                  "原作第56話の二層リモートデバッガ一式（RSTUB／RHIO／RHFMT／RHDEMO／RHDBG.TB）と TBI、HELP、KANJI、EP56TEST を収めた起動盤です。"),
-    "fd.d88": ("FS1 ver.1 システム・実証盤",
-               "外来形式対応、テープ操作、常駐ドライバ群と実証プログラムを広く収めた ver.1 起動盤です。"),
+    "fd.d88": ("FS2 システム・実証盤",
+               "外来形式対応、テープ操作、常駐ドライバ群と実証プログラムを広く収めた FS2 起動盤です。"),
     "font.d88": ("漢字フォント盤",
                  "美咲フォント由来の漢字グリフ MISAKI8 と KANJI を収めた旧形式の盤です。build.sh の出力ではなく、由来は rom-provenance.md を参照してください。"),
     "man.d88": ("man ページ盤 1/3",
@@ -56,7 +56,7 @@ DISKS = {
     "mdv.d88": ("MDV／漢字エディタ盤",
                 "MDV／SCED／KSCED、漢字表示・SKK 変換の付随ファイルとサンプル文書を収めた起動盤です。"),
     "pagebin.d88": ("ページングバイナリ盤",
-                   "PAGEBIN と 80KB 超のデモ容器 PGDEMO を収めた FS1 ver.1 起動盤です。64KB 超容器はサイズ欄 16bit の ver.0 盤には置けません。"),
+                   "PAGEBIN と 80KB 超のデモ容器 PGDEMO を収めた FS2 起動盤です。64KB 超容器はサイズ欄 16bit の ver.0 盤には置けません。"),
     "prt.d88": ("PRT 専用盤",
                 "印刷プログラム PRT とサンプルを収めた起動盤です。"),
     "rdbg.d88": ("RDBG 専用盤",
@@ -64,7 +64,7 @@ DISKS = {
     "root.d88": ("ルート盤",
                  "Minix root disk 的な1枚完結起動盤です。dd-mmap 環境、TISH 初期シェル、TSCM／SCED／TVI／RESCTL、ファイル操作とフィルター系を収めています。詳細は root-disk.md を参照してください。"),
     "shell.d88": ("標準シェル盤",
-                  "TMSH 標準シェルを中心に、TSCM／TSCMSH、フィルター系、外来形式モジュール等を収めた ver.1 起動盤です。まず試す1枚として使えます。"),
+                  "TMSH 標準シェルを中心に、TSCM／TSCMSH、フィルター系、外来形式モジュール等を収めた FS2 起動盤です。まず試す1枚として使えます。"),
     "smallc.d88": ("SmallC 盤",
                    "SCC／SCI とサンプル、Scheme フロントエンド一式を収めた起動盤です。"),
     "tash.d88": ("TASH 専用盤",
@@ -76,7 +76,7 @@ DISKS = {
     "tinybasic.d88": ("TinyBASIC 盤",
                       "TBC／TBI とサンプル、.SCMCORE／.CFIO を収めた起動盤です。"),
     "tools.d88": ("ツール盤（データ盤）",
-                  "FS1 ver.1 標準ディレクトリ配置のデータ盤です。単体では起動しません。起動盤で立ち上げてから FD0: へ交換し、PATH 経由で使います。詳細は tools-disk.md を参照してください。"),
+                  "FS2 標準ディレクトリ配置のデータ盤です。単体では起動しません。起動盤で立ち上げてから FD0: へ交換し、PATH 経由で使います。詳細は tools-disk.md を参照してください。"),
     "tperl.d88": ("Tiny Perl 専用盤",
                   "TPERL とオーバーレイ一式、サンプルを収めた起動盤です。"),
     "tpjs.d88": ("Tiny PocketJS 専用盤",
@@ -94,7 +94,7 @@ DISKS = {
     "uni2.d88": ("Tiny UNI# DISK 2/3",
                  "全部入り3枚組の2枚目です。SCC／SCI、TBC／TBI、YAHBI、CALC、MCED、KSCED、ラッパー群、テープ音声等を収めています。"),
     "uni3.d88": ("Tiny UNI# DISK 3/3",
-                 "全部入り3枚組の3枚目です。FS1 ver.1 一式、TISH、開発・常駐ドライバ群、ゲーム等を収めています。"),
+                 "全部入り3枚組の3枚目です。FS2 一式、TISH、開発・常駐ドライバ群、ゲーム等を収めています。"),
     "yahbi.d88": ("YAHBI 単体パッケージ盤",
                   "起動すると標準シェルを経ずに Hu-BASIC 互換インタープリタ YAHBI のプロンプトへ入る単体パッケージです。"),
 }
@@ -117,8 +117,8 @@ ELEMENTS = {
     ".DBGOVL": "デバッグスタブ対話部オーバーレイ",
     ".SYSOVL": "核サービス用オーバーレイ（PCG ライタ等）",
     ".FSMVEN": "FSMOD ベニア（外来形式モジュールの遅延ロード基盤）",
-    ".FS2MOD": "FS1 ver.1 主モジュール",
-    ".FS2UTL": "FS1 ver.1 ユーティリティ・オーバーレイ",
+    ".FS2MOD": "FS2 主モジュール",
+    ".FS2UTL": "FS2 ユーティリティ・オーバーレイ",
     ".CPMOD": "CP/M 外来形式モジュール",
     ".FATMOD": "DOS-FAT16 外来形式主モジュール",
     ".FATUTL": "DOS-FAT16 ユーティリティ・オーバーレイ",
@@ -181,7 +181,7 @@ ELEMENTS = {
     "FATTST": "DOS-FAT16 外来形式の破壊的 FD 検証プログラム（スクラッチ像専用）",
     "FIB": "フィボナッチ数列サンプル（YAHBI）",
     "GUESS": "数当てゲーム・サンプル（YAHBI）",
-    "FS2TST": "FS1 ver.1 の検証プログラム（破壊的スイート含む）",
+    "FS2TST": "FS2 の検証プログラム（破壊的スイート含む）",
     "LOTST": "ループデバイス LO0: の検証プログラム",
     "MNXTST": "minix-fs 外来形式の破壊的 FD 検証プログラム（スクラッチ像専用）",
     "PROCSAMP": "PROCMGR 用サンプル・プロセスイメージ",
@@ -224,7 +224,7 @@ def tostools(args):
 
 def scan_disk(path):
     info = tostools(["info", path])
-    form = "FS1 ver.1" if "ver.1 form" in info else "FS1 ver.0"
+    form = "FS2" if "ver.1 form" in info else "FS1 ver.0"
     m = re.search(r"free: (\d+) records", info)
     free = int(m.group(1)) if m else 0
     files = []

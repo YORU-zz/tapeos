@@ -29,12 +29,12 @@ TapeOS の公開文書の一覧です。目的別に並べています。
   Markdown ビューワー。表示サイズ・枠・リサイズ追従つき。
 - [Tiny UNI# DISK](uni-disk.md) ― 全部入りイメージ images/uni.d88＋images/uni2.d88＋images/uni3.d88（3枚組）
   の収録物一覧と、容量による取捨選択の記録。
-- [ツール盤 tools.d88](tools-disk.md) ― FS1 ver.1 標準ディレクトリ配置（/BIN・/LIB・/SHARE・/DOC・/SAMPLE）のデータディスク。
+- [ツール盤 tools.d88](tools-disk.md) ― FS2 標準ディレクトリ配置（/BIN・/LIB・/SHARE・/DOC・/SAMPLE）のデータディスク。
 - [ルート盤 root.d88](root-disk.md) ― Minix root disk 的カスタムイメージ。dd-mmap 環境＋TISH 初期シェル＋BLINK 自動有効、TSCM／SCED／TVI／RESCTL／ファイル操作／フィルター入り1枚完結起動盤。
 - [未結線・後続任せ・未実装の棚卸し](unwired-inventory.md) ― 2026-12-19時点の残件分類（判断待ち／実施可能／記録のみ）と推奨順の要約。
 - [盤毎概要（全 .d88 イメージ）](disk-overview.md) ―
   同梱34盤の用途・形式・収録物全件（実イメージ走査で生成）。
-- [FS1 ver.0 / ver.1 対応表](fs1-compatibility.md) ―
+- [FS1 ver.0 / FS2 対応表](fs1-compatibility.md) ―
   全プログラムの対応分類と統一条件（生成物、tools/fscompat）。
 - [ファイル指定規約](file-specification.md) ― DOS 共通のファイル
   指定形式、長さ・深さの規約提案、デバイス対称性マトリクス、

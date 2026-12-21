@@ -24,7 +24,7 @@
 ; volumes name by name; an unsupported descriptor
 ; (FD1:/HD0: etc.) is BAD NAME for that name.  On a
 ; ver.0 volume the name after the prefix is a plain
-; root name (a path there is NOT AN FS1 VER.1
+; root name (a path there is NOT AN FS2
 ; VOLUME).  Each named file is deleted WITHOUT the
 ; DELETE? confirmation: the command line names the
 ; targets deliberately, so the line itself is the
@@ -586,7 +586,7 @@ msg_notosd:
 msg_damaged:
         db      "INDEX DAMAGED - RUN REBUILD", 13, 10, 0
 msg_notver1:
-        db      "NOT AN FS1 VER.1 VOLUME", 13, 10, 0
+        db      "NOT AN FS2 VOLUME", 13, 10, 0
 msg_ioerr:
         db      "DISK ERROR", 13, 10, 0
 msg_migrated:

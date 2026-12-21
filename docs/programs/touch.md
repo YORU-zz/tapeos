@@ -14,7 +14,7 @@ ECHO／TRUE／FALSE は fd.d88 から再配分しました）。
 
 ファイルが無ければ空ファイルを作成し、あれば更新時刻
 （mtime）を現在時刻へ進めます。TMAKE の再ビルド判定は
-FS1 ver.1 の mtime を読むので、依存ファイルやターゲットを
+FS2 の mtime を読むので、依存ファイルやターゲットを
 TOUCH すると次回の TMAKE の判断が変わります。
 
 ```text
@@ -40,7 +40,7 @@ g 4000 [-v] [0|1|2] FILE [FILE ...]
 対応はネイティブ形式のみで、外来形式（CP/M／FAT／
 Hu-BASIC／S-OS／minix-fs）は対象外です。
 
-- **FS1 ver.1**（FD／RAMDISK）：FILE はパスです
+- **FS2**（FD／RAMDISK）：FILE はパスです
   （`FD0:/BIN/FOO` 形式。ドライブ接頭辞がドライブを
   選び、素の名前はカレントディレクトリ相対）。無い
   ファイルは空ファイルとして作成され、mtime が付き

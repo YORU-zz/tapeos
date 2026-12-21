@@ -49,7 +49,7 @@ SHELL=TISH
 
 | 分類 | ファイル |
 |---|---|
-| 起動系 | .TOSBODY、.SHELL、.INIT＋INITRC、.EPOOL、.HISTMOD（履歴）、.GTLEDIT（行編集）、.DBGOVL、.SYSOVL（PCG／表示切替）、.FSMVEN／.FS2MOD／.FS2UTL（FS1 ver.1 消費者基盤） |
+| 起動系 | .TOSBODY、.SHELL、.INIT＋INITRC、.EPOOL、.HISTMOD（履歴）、.GTLEDIT（行編集）、.DBGOVL、.SYSOVL（PCG／表示切替）、.FSMVEN／.FS2MOD／.FS2UTL（FS2 消費者基盤） |
 | dd-mmap 環境 | DDMAP、PATHRUN、OVLMGR＋DDOVL、.CFIO＋.CFDDOVL、USELOOP、DD、RESCTL（リソース管理、2026-12-20 追加） |
 | シェル・常駐 | TISH、RMM、BLINK、WIDTH、DATE、TIME、CAL |
 | Scheme | TSCM、TSCMSH＋.SHBODY＋.TSCMOVL、.SCMCORE、FILER.SCM |
@@ -70,7 +70,7 @@ RAMDISK／作業盤側に置く運用が前提です。
 
 ## 配置について（標準配置との関係）
 
-本盤は FS1 ver.1 階層ボリュームです（2026-12-19、
+本盤は FS2 階層ボリュームです（2026-12-19、
 interface-spec §3.7.2「ブート」・§3.7.6）。コマンドは
 `/BIN`、ドット名オーバーレイ（`.CFIO`／`.TSCMOVL` 等）は
 `/SHARE`、設定は `/ETC/INITRC`、文書は `/DOC`、サンプルは
@@ -98,7 +98,7 @@ Minix root disk と同じく、本盤を RAMDISK へコピーして
    `COPY -r 0 1 *` でも移せます。宛先 RAMDISK が
    未初期化なら初期化方法を表示して即終了し、
    標準シェルの `I` で初期化した空の RAMDISK
-   （ver.0）なら COPY が ver.1 に整形してから
+   （ver.0）なら COPY が FS2 に整形してから
    階層ごと複写します。
    手順の詳細は [programs/copy.md](programs/copy.md)
    を参照。

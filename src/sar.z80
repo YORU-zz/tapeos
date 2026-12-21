@@ -2642,7 +2642,7 @@ msg_usage:      db      "G 4000 [-v] [-d0|-d1] r ARCHIVE.A MEM.OBJ...", 13, 10
 msg_notfound:   db      " NOT FOUND", 13, 10, 0
 msg_badname:    db      " BAD NAME", 13, 10, 0
 msg_isdir:      db      " IS A DIRECTORY", 13, 10, 0
-msg_notver1:    db      " NOT AN FS1 VER.1 VOLUME", 13, 10, 0
+msg_notver1:    db      " NOT AN FS2 VOLUME", 13, 10, 0
 msg_notosd2:    db      " NO TOSD DISK", 13, 10, 0
 msg_ioerr2:     db      " DISK ERROR", 13, 10, 0
 msg_badarc:     db      " BAD ARCHIVE", 13, 10, 0

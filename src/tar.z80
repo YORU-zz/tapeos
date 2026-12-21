@@ -3400,7 +3400,7 @@ msg_noarch:     db      "NO ARCHIVE: ", 0
 msg_skipname:   db      "SKIP (BAD NAME)", 13, 10, 0
 msg_done:       db      "DONE ", 0
 msg_isdir:      db      "IS A DIRECTORY", 13, 10, 0
-msg_notver1:    db      "NOT FS1 VER.1 VOLUME", 13, 10, 0
+msg_notver1:    db      "NOT FS2 VOLUME", 13, 10, 0
 msg_bigfile:    db      "FILE TOO BIG: ", 0
 
 t_mode:         db      0

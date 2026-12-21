@@ -14,7 +14,7 @@
 名称について: 旧称は UNI DISK で、UNIX をもじった ASCII 発の UNI+ に由来する名前でした。2026-12-18 に、MSX++／MSX2# の命名へのリスペクトとして UNI# DISK へ改名しました。イメージファイル名（`uni.d88`／`uni2.d88`／`uni3.d88`）とこの文書のファイル名は、旧手順・旧リンクとの互換のため変更していません。
 
 どれも単体で起動でき、通常の標準シェルが立ち上がります。
-2026-12-19 から3枚とも FS1 ver.1 階層ボリュームです
+2026-12-19 から3枚とも FS2 階層ボリュームです
 （コマンドは `/BIN`、ドット名オーバーレイは `/SHARE`、
 `INITRC` は `/ETC`、ルートはブートストラップ例外のみ。
 interface-spec §3.7.2・§3.7.6）。コマンド実行は TISH
@@ -56,7 +56,7 @@ MDV のチェーン先エディタ設定 `MDV.CFG` は1枚目には
 
 ## 3枚目 uni3.d88
 
-FS1 ver.1 と PATH／LIBPATH（interface-spec §3.7.4）の
+FS2 と PATH／LIBPATH（interface-spec §3.7.4）の
 実務盤です。HOOKSV v2 の成長でほぼ満杯になり、
 KEYMON（サンプル。fd.d88 にはあります）は外しました。
 TOUCH／ECHO／TRUE／FALSE の収録で CFIOTST（実証。
@@ -65,7 +65,7 @@ fd.d88 にあります）も外しました。
 | 分類 | ファイル |
 |---|---|
 | 起動系 | .TOSBODY、.SHELL、.EPOOL、.HISTMOD、.GTLEDIT、.DBGOVL |
-| FS1 ver.1 | .FSMVEN、.FS2MOD、.FS2UTL、FSUTIL、REBUILD（cd／pwd／path／libpath／which 含む）、PATHRUN、DIR |
+| FS2 | .FSMVEN、.FS2MOD、.FS2UTL、FSUTIL、REBUILD（cd／pwd／path／libpath／which 含む）、PATHRUN、DIR |
 | シェル | TISH、TVI（TSCMSH＋.SHBODY＋.TSCMOVL の重複は2026-12-19階層化の容量再配分で外しました。1枚目にあります） |
 | 開発系（再配分） | EDAS＋.EDIS（1枚目から）、COBASE（2枚目から） |
 | Scheme | .SCMCORE＋.SCMCORE2（数値塔モジュール、席0xC800。標準シェルLが自動読込） |
@@ -114,7 +114,7 @@ RCSはshell.d88から外し、uni3にあります。TSCMSH stdio結線（2026-12
 フォールバック、TSCM プリミティブ）で1枚目が再び溢れた
 ため、2026-12-15 のユーザー決定で3枚組化し、DATE／
 TIME／CAL／HELP／KANJI を1枚目から、RMM／STDIOTST を
-2枚目から3枚目へ移しました。あわせて FS1 ver.1 一式
+2枚目から3枚目へ移しました。あわせて FS2 一式
 （.FSMVEN／.FS2MOD／.FS2UTL／FSUTIL／PATHRUN）と TISH／
 DIFF／PATCH／RCS／TLINK／GWDRV 等、2枚組に入らなかった
 ものも3枚目に収録しています。ロードマップ
@@ -125,7 +125,7 @@ CAPDET は互いに独立したドライバです）。ファイル操作系の�
 KANJI・KEYMON は1枚目から2枚目へ移しました。さらに
 .SCMCORE のオート GC 化（ロードマップ151、+759バイト）で
 2枚目が1ブロック溢れたため、RMM（6ブロック）と
-SYSTST（7ブロック）を入れ替えて収めています。Scheme フロントエンド（ロードマップ159）でオーバーレイが増えたため、KEYMON は2枚目から外しました（現在は `images/fd.d88` に収録しています）。CALC モジュール自動読み込み（CALCCFG が3ブロック増）で2枚目が溢れたため、PRT のサンプル PRTSMP.TXT／PRTSMP.BMP（3ブロック）は2枚目から外しました（`images/prt.d88` には収録しています）。外字フォント読み込みで .KJOVL が2ブロック増えて2枚目が再び溢れたため、CAPDET は1枚目へ戻しました（EDAS 統合で1枚目に空きが戻っていたためで、CAPSUM と再び同居します）。TSCM のストリーム原始手続き追加で TSCM が両盤とも4ブロック増えて2枚目が溢れたため、HELP・KANJI（8ブロック）は1枚目へ移しました。FS1 ver.1 消費者追随（標準シェル F の ENUM 一覧、TSCM `(dir-list)`、COPY／REN／DEL／REBUILD の ver.1 対応）で前面・TSCM・各コマンドが増えて1枚目が8ブロック溢れ、2枚目も空きが無かったため、実証・デモの SYSTST／BLINK（12ブロック）を1枚目から外しました（`images/shell.d88` には収録）。.FSMVEN／.FS2MOD／.FS2UTL／FSUTIL は3枚目に収録しています。FILER 差分描画で FILER.SCM が増えて2枚目が溢れたため、実証用の SYSTST／IMETEST は `images/fd.d88` へ移しました（2026-12-17）。
+SYSTST（7ブロック）を入れ替えて収めています。Scheme フロントエンド（ロードマップ159）でオーバーレイが増えたため、KEYMON は2枚目から外しました（現在は `images/fd.d88` に収録しています）。CALC モジュール自動読み込み（CALCCFG が3ブロック増）で2枚目が溢れたため、PRT のサンプル PRTSMP.TXT／PRTSMP.BMP（3ブロック）は2枚目から外しました（`images/prt.d88` には収録しています）。外字フォント読み込みで .KJOVL が2ブロック増えて2枚目が再び溢れたため、CAPDET は1枚目へ戻しました（EDAS 統合で1枚目に空きが戻っていたためで、CAPSUM と再び同居します）。TSCM のストリーム原始手続き追加で TSCM が両盤とも4ブロック増えて2枚目が溢れたため、HELP・KANJI（8ブロック）は1枚目へ移しました。FS2 消費者追随（標準シェル F の ENUM 一覧、TSCM `(dir-list)`、COPY／REN／DEL／REBUILD の FS2 対応）で前面・TSCM・各コマンドが増えて1枚目が8ブロック溢れ、2枚目も空きが無かったため、実証・デモの SYSTST／BLINK（12ブロック）を1枚目から外しました（`images/shell.d88` には収録）。.FSMVEN／.FS2MOD／.FS2UTL／FSUTIL は3枚目に収録しています。FILER 差分描画で FILER.SCM が増えて2枚目が溢れたため、実証用の SYSTST／IMETEST は `images/fd.d88` へ移しました（2026-12-17）。
 
 以前の1枚版で容量不足のため外していた CALC 一式、
 TBC／TBI、MCED、SCALC、YAHBI、RDBG、PRT、
@@ -141,14 +141,14 @@ REN、NEWFILE、IME、CAPDET と、システムコール層
 であることは [展示セット定義](exhibit-sets.md) を参照して
 ください。
 
-階層配置のツール盤は [tools.d88](tools-disk.md)（FS1 ver.1、標準ディレクトリ配置）を参照してください。UNI# セット自体も2026-12-19から起動可能な ver.1 階層ボリュームです（1枚目・2枚目へ .FSMVEN／.FS2MOD／.FS2UTL を追加し、目次ブロック分と合わせて溢れた分は上記の再配分で吸収しました。空きは1枚目3・2枚目22・3枚目49ブロック、実測）。
+階層配置のツール盤は [tools.d88](tools-disk.md)（FS2、標準ディレクトリ配置）を参照してください。UNI# セット自体も2026-12-19から起動可能な FS2 階層ボリュームです（1枚目・2枚目へ .FSMVEN／.FS2MOD／.FS2UTL を追加し、目次ブロック分と合わせて溢れた分は上記の再配分で吸収しました。空きは1枚目3・2枚目22・3枚目49ブロック、実測）。
 
 自分用に組み替えたくなったら
 [コマンド別 .d88 収録ガイド](disk-inclusion-guide.md) と
 [自分用のディスクイメージを作る](make-your-own-disk.md) を
 参照してください。
 
-デバイス記述子対応（2026-12-17）で各コマンドが増えて3枚とも溢れたため、破壊的検証プログラム FS2TST／CPMTST／FATTST／SOSMTST は3枚目から外しました（`images/fd.d88` 等に残ります）。REBUILD は1枚目から3枚目へ移し、GUESS サンプルは2枚目から外しました（`images/yahbi.d88` に残ります）。CFIO の ver.1 ローダー追加で RDGTST は `images/fd.d88` へ移し、PATHRUN の復帰トランポリン追加で HELLO.TSH は3枚目から外しました（`images/tools.d88` の `/SAMPLE` に残ります）。
+デバイス記述子対応（2026-12-17）で各コマンドが増えて3枚とも溢れたため、破壊的検証プログラム FS2TST／CPMTST／FATTST／SOSMTST は3枚目から外しました（`images/fd.d88` 等に残ります）。REBUILD は1枚目から3枚目へ移し、GUESS サンプルは2枚目から外しました（`images/yahbi.d88` に残ります）。CFIO の FS2 ローダー追加で RDGTST は `images/fd.d88` へ移し、PATHRUN の復帰トランポリン追加で HELLO.TSH は3枚目から外しました（`images/tools.d88` の `/SAMPLE` に残ります）。
 
 dd-mmap（2026-12-18 常駐化）は展示に基本組み込みますが、
 UNI# 3枚は満杯のため現行は専用盤 `images/ddmap.d88` と

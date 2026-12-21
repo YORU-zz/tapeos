@@ -1,29 +1,29 @@
-# FS1 ver.0 / ver.1 対応表（棚卸しと統一）
+# FS1 ver.0 / FS2 対応表（棚卸しと統一）
 
 生成物です。編集は `tools/fscompat` の分類表で行い、`tools/fscompat` で再生成してください（CI が `--check` で陳腐化を検出します）。
 
 ## 方針
 
-- FS1 ver.1 は実質 FS2 であり、展示後に FS2 へ統一する（2026-12-19 決定）。それまでは ver.0 を削除しない。
-- 展示前の統一条件は「全プログラムが両形式で安全」であること：両対応、ルート互換、または明示拒否のいずれかで、ver.1 ボリュームを無言で壊す経路を持たない。
-- システム盤は ver.1 階層、単機能専用盤は平置き ver.0 （現行 37 盤中 ver.1 14 枚 / ver.0 23 枚。盤毎の内訳は [disk-overview.md](disk-overview.md)）。
+- 旧称 FS1 ver.1 は FS2 と呼ぶ（2026-12-21 確定）。独自 FAT16 は FS3（未実装）。ver.0 は削除しない。
+- 展示前の統一条件は「全プログラムが両形式で安全」であること：両対応、ルート互換、または明示拒否のいずれかで、FS2 ボリュームを無言で壊す経路を持たない。
+- システム盤は FS2 階層、単機能専用盤は平置き ver.0 （現行 37 盤中 FS2 14 枚 / ver.0 23 枚。盤毎の内訳は [disk-overview.md](disk-overview.md)）。
 - 新規プログラムはこの表への登録が必須で、未登録は `tools/fscompat --check` が失敗する。
 
 ## 件数（文書単位）
 
 | 分類 | 件数 | 意味 |
 |---|---:|---|
-| A 両対応・階層 | 36 | ver.1 階層パス/16文字と ver.0 ルートの両方 |
+| A 両対応・階層 | 36 | FS2 階層パス/16文字と ver.0 ルートの両方 |
 | B 両対応・ルート互換 | 34 | 両形式で動くがルート10文字まで |
-| C ver.1のみ | 2 | ver.0 に対応物なし。非v1 は明示拒否 |
-| D ver.0のみ・安全 | 10 | ver.1 では拒否/空/意図的整形。無言破壊なし |
+| C FS2のみ | 2 | ver.0 に対応物なし。非v1 は明示拒否 |
+| D ver.0のみ・安全 | 10 | FS2 では拒否/空/意図的整形。無言破壊なし |
 | M 混在 | 6 | 副機能ごとに A/B/D が割れる |
 | E FS操作なし | 51 | 表示・ドライバ・診断・テープ・メモリのみ |
 | 合計 | 139 | docs/programs の文書単位（1文書に複数コマンドを含む場合がある） |
 
 ## A 両対応・階層（36）
 
-ver.1 階層パス/16文字と ver.0 ルートの両方。
+FS2 階層パス/16文字と ver.0 ルートの両方。
 
 | 文書 | 備考 |
 |---|---|
@@ -44,7 +44,7 @@ ver.1 階層パス/16文字と ver.0 ルートの両方。
 | [mdv](programs/mdv.md) |  |
 | [newasm](programs/newasm.md) |  |
 | [newfile](programs/newfile.md) |  |
-| [pagebin](programs/pagebin.md) | pl_search 解決。64KB超容器は ver.1 のみ置ける |
+| [pagebin](programs/pagebin.md) | pl_search 解決。64KB超容器は FS2 のみ置ける |
 | [pager](programs/pager.md) | CAT/MORE/LESS |
 | [rcs](programs/rcs.md) |  |
 | [rebuild](programs/rebuild.md) | v1 は FS2_REBUILD。旧バイナリは v1 破壊（警告） |
@@ -105,7 +105,7 @@ ver.1 階層パス/16文字と ver.0 ルートの両方。
 | [wics-tools](programs/wics-tools.md) | ルート10文字 |
 | [wicsc](programs/wicsc.md) | CFIO ローダーのみ v1 対応 |
 
-## C ver.1のみ（2）
+## C FS2のみ（2）
 
 ver.0 に対応物なし。非v1 は明示拒否。
 
@@ -116,7 +116,7 @@ ver.0 に対応物なし。非v1 は明示拒否。
 
 ## D ver.0のみ・安全（10）
 
-ver.1 では拒否/空/意図的整形。無言破壊なし。
+FS2 では拒否/空/意図的整形。無言破壊なし。
 
 | 文書 | 備考 |
 |---|---|
@@ -137,7 +137,7 @@ ver.1 では拒否/空/意図的整形。無言破壊なし。
 
 | 文書 | 備考 |
 |---|---|
-| [cpmwrap](programs/cpmwrap.md) | 8.3→10文字。ver.1 ルート改名/削除は FS2 経由、検索は空 |
+| [cpmwrap](programs/cpmwrap.md) | 8.3→10文字。FS2 ルート改名/削除は FS2 経由、検索は空 |
 | [ddmap](programs/ddmap.md) | セグメント台帳は形式中立、ファイル操作はルート互換 |
 | [diagnostics](programs/diagnostics.md) | FS2TST 等は v1、他は形式中立 |
 | [tmake](programs/tmake.md) | 対象は記述子対応、Makefile/レシピはルート |
@@ -219,7 +219,7 @@ ver.1 では拒否/空/意図的整形。無言破壊なし。
 
 ## 既知の残件
 
-- 旧 REBUILD バイナリは ver.1 を破壊する（形式側では止められない。interface-spec §3.7.2）。
-- clib/tblib の poolload、ccrt の CFIO ローダー、YAHBI の .SCMCORE 探索は ver.1 自体に未対応（interface-spec §3.7.4）。
+- 旧 REBUILD バイナリは FS2 を破壊する（形式側では止められない。interface-spec §3.7.2）。
+- clib/tblib の poolload、ccrt の CFIO ローダー、YAHBI の .SCMCORE 探索は FS2 自体に未対応（interface-spec §3.7.4）。
 - D 分類（YAHBI/KANJI/JCON 等）の階層対応は、FS2 統一時か個別項目で扱う。
 - 実機未検証。分類はソース・文書の実物確認に基づく。

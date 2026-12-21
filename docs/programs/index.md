@@ -88,7 +88,7 @@
 | [del.md](del.md) | DEL：ファイルの削除 |
 | [rebuild.md](rebuild.md) | REBUILD：空き目次の再構築 |
 | [dir.md](dir.md) | DIR：TOSD ディスクの一覧 |
-| [fsutil.md](fsutil.md) | FSUTIL：FS1 ver.1 ディレクトリ／リンク操作 |
+| [fsutil.md](fsutil.md) | FSUTIL：FS2 ディレクトリ／リンク操作 |
 | [datetime.md](datetime.md) | DATE／TIME／CAL：日時・カレンダー |
 | [diffpatch.md](diffpatch.md) | DIFF／PATCH：差分作成と適用（unified diff） |
 | [rcs.md](rcs.md) | RCS：単一ファイルの版管理（ci/co/log） |
@@ -97,7 +97,7 @@
 | [fnew.md](fnew.md) | FNEW：外来ディスクの新規フォーマット |
 | [mktosd.md](mktosd.md) | MKTOSD：起動可能FDの作成 |
 | [mktape.md](mktape.md) | MKTAPE：起動可能テープの作成 |
-| [fs1t.md](fs1t.md) | FS1T：テープ・ブロックデバイス（FS1 ver.1 をテープへ） |
+| [fs1t.md](fs1t.md) | FS1T：テープ・ブロックデバイス（FS2 をテープへ） |
 | [mt.md](mt.md) | MT：テープ操作（mt 相当） |
 | [wavtape.md](wavtape.md) | WAVTAPE：テープ音声と WAV の往復（/DEV/AUX） |
 | [useloop.md](useloop.md) | USELOOP：ループデバイス LO0: の束縛 |
