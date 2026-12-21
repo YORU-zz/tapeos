@@ -56,8 +56,10 @@
 ; must come out of DIR itself, not a USE DDMAP DIR
 ; pointer).  DIR reads the meta read-only (MM0: meta
 ; at 0x1A00, EM0:/EM1: via the EPOOL service, GR0:
-; via the GRAM cell ports) and prints exactly the
-; DDMAP dir lines for the device: SG0: is every live
+; via the GRAM cell ports) and prints the DDMAP dir
+; lines for the device plus the MARK column (DDMAP
+; dir itself has no MARK: its seat margin is single
+; digits, the stated empty cell): SG0: is every live
 ; segment plus the SG0: free/RDRESV/CAP summary,
 ; SYS: is the largest-run line plus the MM0: list.
 ; Each segment prints a header line, 2-space indented
@@ -100,11 +102,39 @@
 ; legacy medium: legacy and FS1 (including read-only
 ; mode 2) are all listed as they are.
 ;
-; Each entry prints as: NAME SIZE LOADADDR, size in
-; decimal bytes, load address in hex. The footer gives
-; the file count and, on FS1, the free blocks from the
-; free index (256-byte blocks); on legacy media the
-; append-only tail is reported instead.
+; Each entry prints as: NAME SIZE LOADADDR MARK, size
+; in decimal bytes, load address in hex. MARK is the
+; relocatability judgement (2026-12-21, user request:
+; in TOS a binary is placed by hand, so DIR must say
+; whether it runs where it is put): TOSR (relocatable
+; trailer, no external references), WRAP (flat-wrapped
+; trailer, origin page only), RREL (position-
+; independent header, any address), ---- (determined
+; not relocatable: flat, directory, reservation) or
+; ???? (cannot determine: FS2 file, unreadable data).
+; The trailer criteria mirror the TMSH F command
+; (magic + version + body/bitmap size equation + no
+; external references); DIR additionally splits WRAP
+; and RREL out of F's TOSR / ----, because for manual
+; placement a WRAP shown as TOSR and an RREL shown as
+; ---- would both mislead. Judgement reads the first
+; and last records only, read-only, into a scratch
+; buffer that is not the directory/index/ENUM buffer
+; of the path in use. FS0 (ver.0) and FS1 volumes have
+; contiguous extents, so the trailer record is
+; reachable from the entry start (FS1: the ENUM
+; entry's start field, spec 3.7.9); FS2 files are
+; chained and the FSMOD boundary has no chain-walk or
+; content-read service, so they show ???? exactly as
+; F does, never a false ----. Segment entries are
+; judged from the segment data itself (MM0: direct,
+; EM0:/EM1: via the EPOOL read, GR0: via the cell
+; ports); reservations show ----. Tape is not a DIR
+; target (no descriptor; MT list is the tape route).
+; The footer gives the file count and, on FS0, the
+; free blocks from the free index (256-byte blocks);
+; on legacy media the append-only tail is reported
+; instead.
 ;
 ; Assemble from the tapeos/ directory. Machine variants
 ; define DIR_MZ to switch the IOCS table to 0xC400.
@@ -173,7 +203,15 @@ dir_seg_go:
 dir_beg_go:
         ld      a, (fs_drv)
         call    f2_is_ver1
-        jp      nc, dir_ver1
+        jr      c, dir_beg_v0
+        ; descriptor flags left in DIRBUF by MINFO:
+        ; bit2 set = FS1 (contiguous extents, the
+        ; trailer is reachable), clear = FS2 (chained,
+        ; ????); see the header MARK note
+        ld      a, (DIRBUF + 14)
+        ld      (dv_flags), a
+        jp      dir_ver1
+dir_beg_v0:
         ; ver.0 has no directories: a path pattern
         ; there is an error, not an empty listing
         ld      hl, PATBUF
@@ -385,7 +423,347 @@ pe_pl:
         ld      d, (hl)
         ex      de, hl
         call    C_HEX16
+        call    dr_tosr_v0              ; MARK column
         jp      C_CRLF
+
+; ---------------------------------------------------------------
+; Relocatability judgement (header MARK note). The
+; caller sets (tj_start) = first record/block,
+; (tj_size) = byte size, (tj_mode) 0 = disk records on
+; (fs_drv) / 1 = segment data of (sg_cur), and
+; (tj_buf) = 256-byte scratch that the listing path
+; in use does not hold state in. tj_print prints
+; " TOSR" / " WRAP" / " RREL" / " ----" / " ????";
+; tj_print_code prints by code in A (0..4 in that
+; order) for the determined-without-reading cases
+; (directory, reservation, FS2 file).
+; ---------------------------------------------------------------
+; dr_tosr_v0: FS0/legacy entry at (dr_entry).
+dr_tosr_v0:
+        ld      hl, dv_buf              ; not DIRBUF/IDXBUF
+        ld      (tj_buf), hl
+        xor     a
+        ld      (tj_mode), a
+        jp      tj_from_entry
+; dv_tosr: FS1/FS2 ENUM entry at (dr_entry).
+dv_tosr:
+        ld      hl, (dr_entry)
+        ld      de, 16
+        add     hl, de
+        ld      a, (hl)                 ; attr: directory?
+        and     1
+        ld      a, 3                    ; ---- 
+        jp      nz, tj_print_code
+        ld      a, (dv_flags)
+        and     4                       ; FS1?
+        ld      a, 4                    ; FS2: ????
+        jp      z, tj_print_code
+        ; FS1: size/start high halves must be zero
+        ; (65535-byte cap, contiguous extent)
+        ld      hl, (dr_entry)
+        ld      de, 22
+        add     hl, de
+        ld      a, (hl)
+        inc     hl
+        or      (hl)
+        inc     hl                      ; +24 size low
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl                      ; +26 size high
+        or      (hl)
+        inc     hl
+        or      (hl)
+        ld      a, 4
+        jp      nz, tj_print_code       ; corrupt: ????
+        ld      (tj_size), de
+        ld      hl, (dr_entry)
+        ld      de, 20                  ; extent start
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (tj_start), de
+        ld      hl, DIRBUF              ; not dv_buf (ENUM)
+        ld      (tj_buf), hl
+        xor     a
+        ld      (tj_mode), a
+        jp      tj_print
+; sg_tosr: segment entry at (dr_entry) of (sg_cur).
+sg_tosr:
+        ld      hl, (dr_entry)
+        ld      de, 14
+        add     hl, de
+        ld      a, (hl)                 ; flags: reservation?
+        and     16
+        ld      a, 3                    ; ----
+        jp      nz, tj_print_code
+        ld      hl, DIRBUF              ; meta caches are
+        ld      (tj_buf), hl            ; at 7800h/7a00h
+        ld      a, 1
+        ld      (tj_mode), a
+        ; fall into tj_from_entry (start +10, size +12)
+tj_from_entry:
+        ld      hl, (dr_entry)
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (tj_start), de
+        inc     hl                      ; +12 size
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (tj_size), de
+        ; fall into tj_print
+tj_print:
+        call    tj_judge                ; a = code 0..4
+tj_print_code:
+        add     a, a
+        add     a, a                    ; code * 4
+        ld      e, a
+        ld      d, 0
+        ld      hl, tj_marks
+        add     hl, de
+        push    hl
+        ld      a, ' '
+        call    C_CONOUT
+        pop     hl
+        ld      b, 4
+tj_pr_lp:
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        push    bc
+        call    C_CONOUT
+        pop     bc
+        pop     hl
+        djnz    tj_pr_lp
+        ret
+tj_marks:       db      "TOSRWRAPRREL----????"
+
+; tj_judge: -> a = 0 TOSR, 1 WRAP, 2 RREL, 3 ----,
+; 4 ????. Criteria mirror TMSH F (trailer magic /
+; version / size equation / no external references)
+; plus the WRAP flag split and a simplified RREL
+; header check (magic/version/entry, as F omits the
+; trailer checksum; exec-time validation is DDMAP/
+; PATHRUN dd_tosr_check / pr_rrel). A read error is ????,
+; never ---- (and never TOSR).
+tj_judge:
+        ld      hl, (tj_size)
+        ld      de, 22                  ; RREL header size
+        or      a
+        sbc     hl, de
+        jp      c, tj_flat              ; too small for both
+        xor     a
+        call    tj_read                 ; first record
+        jp      c, tj_unk
+        ld      hl, (tj_buf)
+        ld      a, (hl)
+        cp      018h                    ; JR +18
+        jr      nz, tj_notrrel
+        inc     hl
+        ld      a, (hl)
+        cp      014h
+        jr      nz, tj_notrrel
+        inc     hl
+        ld      de, tj_rrel_magic
+        ld      b, 4
+tj_rr_lp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, tj_notrrel
+        inc     hl
+        inc     de
+        djnz    tj_rr_lp
+        ld      a, (hl)                 ; version
+        cp      1
+        jp      nz, tj_unk              ; RREL magic, bad
+        ld      a, 8                    ; entry offset
+        call    tj_word                 ; de = word
+        ld      a, d
+        or      e
+        jp      z, tj_unk
+        ld      hl, (tj_size)
+        or      a
+        sbc     hl, de
+        jp      c, tj_unk               ; entry >= size
+        jp      z, tj_unk
+        ; display judgement only, like F's trailer
+        ; check (no checksum): magic + version + entry
+        ; in range identifies RREL; DDMAP/PATHRUN do
+        ; the full heap/image validation at exec time
+        ld      a, 2                    ; RREL
+        ret
+tj_rrel_magic:  db      "RREL"
+tj_notrrel:
+        ld      hl, (tj_size)
+        ld      de, 32                  ; TOSR minimum
+        or      a
+        sbc     hl, de
+        jp      c, tj_flat
+        ld      hl, (tj_size)
+        ld      de, 0 - 16              ; trailer offset
+        add     hl, de
+        ld      a, l
+        ld      (tj_toff), a
+        ld      a, h
+        ld      (tj_trec), a            ; record from start
+        ld      a, (tj_toff)
+        cp      241
+        jr      c, tj_one               ; in one record
+        ; crossing: tail of this record, head of next
+        ld      a, (tj_trec)
+        call    tj_read
+        jp      c, tj_unk
+        ld      a, (tj_toff)
+        ld      e, a
+        ld      d, 0
+        ld      hl, (tj_buf)
+        add     hl, de
+        ld      de, tj_trl
+        ld      a, (tj_toff)
+        ld      b, a
+        xor     a
+        sub     b                       ; bytes in first
+        ld      c, a
+        ld      (tj_tleft), a
+        ld      b, 0
+        ldir
+        ld      a, (tj_trec)
+        inc     a
+        call    tj_read
+        jp      c, tj_unk
+        ld      a, (tj_tleft)
+        ld      e, a
+        ld      d, 0
+        ld      hl, tj_trl
+        add     hl, de
+        ex      de, hl                   ; de = tj_trl+copied
+        ld      hl, (tj_buf)
+        ld      a, 16
+        ld      hl, tj_tleft
+        sub     (hl)
+        ld      c, a
+        ld      b, 0
+        ld      hl, (tj_buf)
+        ldir
+        jr      tj_check
+tj_one:
+        ld      a, (tj_trec)
+        call    tj_read
+        jp      c, tj_unk
+        ld      a, (tj_toff)
+        ld      e, a
+        ld      d, 0
+        ld      hl, (tj_buf)
+        add     hl, de
+        ld      de, tj_trl
+        ld      bc, 16
+        ldir
+tj_check:
+        ld      hl, tj_trl
+        ld      a, (hl)
+        cp      'T'
+        jp      nz, tj_flat
+        inc     hl
+        ld      a, (hl)
+        cp      'R'
+        jp      nz, tj_flat
+        inc     hl
+        ld      a, (hl)
+        cp      1                       ; version
+        jp      nz, tj_flat
+        ld      hl, (tj_trl + 8)        ; body
+        ld      de, (tj_trl + 10)       ; bitmap
+        add     hl, de
+        jp      c, tj_flat               ; equation wraps
+        ld      de, 16
+        add     hl, de
+        ld      de, (tj_size)
+        or      a
+        sbc     hl, de
+        jp      nz, tj_flat              ; size equation
+        ld      hl, (tj_trl + 12)       ; external refs
+        ld      a, h
+        or      l
+        jp      nz, tj_flat
+        ld      a, (tj_trl + 3)         ; flags bit3:
+        and     8                       ; flat-wrapped
+        ld      a, 0                    ; TOSR
+        ret     z
+        inc     a                       ; WRAP
+        ret
+tj_flat:
+        ld      a, 3
+        ret
+tj_unk:
+        ld      a, 4
+        ret
+; tj_word: a = offset in (tj_buf) -> de = LE16 there.
+tj_word:
+        ld      hl, (tj_buf)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ret
+
+; tj_read: a = record/block index from (tj_start) ->
+; 256 bytes at (tj_buf). Carry set = read error.
+tj_read:
+        ld      e, a
+        ld      d, 0
+        ld      hl, (tj_start)
+        add     hl, de
+        ld      (tj_blk), hl            ; absolute block
+        ld      a, (tj_mode)
+        or      a
+        jr      nz, tj_read_seg
+        ex      de, hl                  ; de = record
+        ld      hl, (tj_buf)
+        ld      a, (fs_drv)
+        or      a
+        jp      z, C_DREAD
+        call    rd_pre                  ; select RD unit
+        call    C_RREAD
+        jp      rd_post                 ; keeps carry
+tj_read_seg:
+        ld      hl, (tj_buf)
+        ld      (sg_buf), hl
+        ld      hl, (tj_blk)
+        ld      (sg_blk), hl
+        ld      a, (sg_cur)
+        or      a
+        jr      z, tj_read_mm
+        cp      2
+        jp      nz, sg_em_rd             ; EM0:/EM1: EPOOL
+        call    sg_gram_rd              ; GR0: cell ports
+        or      a
+        ret
+tj_read_mm:
+        ld      a, (tj_blk)             ; MM0: block = page
+        ld      h, a
+        ld      l, 0
+        ld      de, (tj_buf)
+        ld      bc, 256
+        ldir
+        or      a
+        ret
+tj_start:       dw      0
+tj_size:        dw      0
+tj_buf:         dw      0
+tj_mode:        db      0
+tj_blk:         dw      0
+tj_toff:        db      0
+tj_trec:        db      0
+tj_tleft:       db      0
+tj_trl:         ds      16
+dv_flags:       db      0
 
 ; prt_dec16: print HL in decimal (no leading spaces).
 prt_dec16:
@@ -538,7 +916,7 @@ dm_nchar:
 
 
 ; ---------------------------------------------------------------
-; FS1 ver.1 listing (spec 3.7.2) over the FSMOD ENUM
+; FS1/FS2 listing (spec 3.7.2/3.7.9) over the FSMOD ENUM
 ; service.  The pattern argument may carry a directory
 ; path: "BIN/*.TXT" lists BIN filtered, "BIN/" lists
 ; BIN, a bare pattern (or none) lists the cwd,
@@ -1016,6 +1394,7 @@ dvp_pl:
         ld      d, (hl)
         ex      de, hl
         call    C_HEX16
+        call    dv_tosr                 ; MARK column
         jp      C_CRLF
 
 ; prt_dec32: print the LE32 at dv_num in decimal.
@@ -1364,7 +1743,8 @@ msg_ioerr:
 ; ---------------------------------------------------------------
 ; dd-mmap segment listing (MM0:/EM0:/GR0:/EM1:/SG0:/
 ; SYS:), read-only.  The meta format and the printed
-; lines mirror DDMAP dir (spec 3.7.8): superblock +
+; lines mirror DDMAP dir (spec 3.7.8) plus the MARK
+; column after BLK@: superblock +
 ; bitmap + 20B entries (name 10, start, size, flags,
 ; kind, refcount, generation, load).  Meta caches sit
 ; where DDMAP puts its own (0x7800..), outside the DIR
@@ -1599,7 +1979,7 @@ sg_tot:
         call    C_PRTMSG
         ld      a, (da_verb)
         or      a
-        jp      z, C_CRLF
+        jr      z, sg_tot_eol
         ld      hl, sg_msg_frag
         call    C_PRTMSG
         ld      hl, (sg_free)
@@ -1607,7 +1987,10 @@ sg_tot:
         or      a
         sbc     hl, de
         call    prt_dec16
-        jp      C_CRLF
+sg_tot_eol:
+        call    C_CRLF
+        or      a                       ; listed: no carry
+        ret                             ; (else NO DEVICE)
 sg_list_fail:
         ld      hl, 0
         ld      (sg_free), hl
@@ -1667,6 +2050,7 @@ sg_tag_em:
         ld      h, a
 sg_start:
         call    C_HEX16
+        call    sg_tosr                 ; MARK column
         ld      hl, (dr_entry)
         ld      de, 14                  ; flags
         add     hl, de

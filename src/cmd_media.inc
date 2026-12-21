@@ -293,7 +293,12 @@ fl_buf:
         ds      64
 
 ; fl_blocks_tosr: hl = ver.0/legacy entry. Print
-; " <blocks> TOSR" or " <blocks> ----".
+; " <blocks> TOSR", " <blocks> ----", or ???? when
+; the trailer record cannot be read (2026-12-21:
+; read errors and sub-32-byte files used to print
+; TOSR through the carry return; DIR's finer
+; WRAP/RREL/FS1 judgement does not fit the front
+; margin, so F stays the coarse form).
 fl_blocks_tosr:
         push    hl
         ld      de, 10
@@ -310,9 +315,17 @@ fl_blocks_tosr:
         ex      de, hl
         call    fl_prblocks             ; hl = size
         pop     hl
+        xor     a
+        ld      (fl_unk), a
         call    fl_tosrck               ; carry = TOSR
+        jr      nc, fl_bt_no
+        ld      a, (fl_unk)             ; read error?
+        or      a
+        ld      hl, msg_flunk
+        jr      nz, fl_bt_pr
         ld      hl, msg_fltosr
-        jr      c, fl_bt_pr
+        jr      fl_bt_pr
+fl_bt_no:
         ld      hl, msg_flnotosr
 fl_bt_pr:
         jp      C_PRTMSG
@@ -374,7 +387,10 @@ fl_tosrck:
         ld      de, 32
         or      a
         sbc     hl, de
-        ret     c                       ; too small: not TOSR
+        jr      nc, fl_t_go
+        or      a                        ; too small: not TOSR
+        ret
+fl_t_go:
         ; trailer file offset = size - 16; record index
         ; = offset >> 8, byte offset = offset & 255
         ld      hl, (fl_size)
@@ -389,7 +405,7 @@ fl_tosrck:
         jr      c, fl_t_one             ; trailer in one record
         ; crossing: copy the tail part, then read next
         call    fl_t_read               ; IDXBUF = first rec
-        ret     c
+        jr      c, fl_t_err
         ld      a, (fl_toff)
         ld      e, a
         ld      d, 0
@@ -411,7 +427,7 @@ fl_tosrck:
         ld      hl, fl_trec
         inc     (hl)
         call    fl_t_read               ; IDXBUF = next rec
-        ret     c
+        jr      c, fl_t_err
         ld      hl, IDXBUF
         ld      a, (fl_tleft)
         ld      c, a
@@ -426,9 +442,14 @@ fl_tosrck:
         ex      de, hl                   ; de = fl_trl + copied
         ldir
         jr      fl_t_check
+fl_t_err:
+        ld      a, 1
+        ld      (fl_unk), a
+        scf
+        ret
 fl_t_one:
         call    fl_t_read
-        ret     c
+        jr      c, fl_t_err
         ld      a, (fl_toff)
         ld      e, a
         ld      d, 0
@@ -494,6 +515,7 @@ fl_toff:  db    0
 fl_trec:  db    0
 fl_tleft: db    0
 fl_trl:   ds    16
+fl_unk:   db    0
 
 ; fl_page: called before printing each entry, with
 ; hl = entry and b = entries left in the block (both

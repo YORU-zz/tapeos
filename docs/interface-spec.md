@@ -4086,7 +4086,7 @@ FS_COMMIT で FD0:／RD0:／RD1: へ書き戻す。デバイス対応表と
 put/get は FS1T 容器経由アーカイブのみ△）は programs/ddmap.md。
 台帳一覧は DIR でも直接表示できる（`dir MM0:`／`EM0:`／
 `GR0:`／`EM1:`／`SG0:`／`SYS:`、2026-12-20。DIR がメタを
-読み取り専用で読み、DDMAP dir と同じ行形式で出す。名前
+読み取り専用で読み、DDMAP dir と同じ行形式＋リロケータブル可否マーク（TOSR／WRAP／RREL／----／????、2026-12-21。セグメントデータ自体で判定、予約は ----。DDMAP dir 自体は席余裕のためマーク無し）で出す。名前
 パターン絞り込みと `-p` ページングは DIR 側の追加、未初期化は
 `NOT INITIALISED`、無いセグメントは `NO DEVICE`。以前の
 `USE DDMAP DIR` 誘導表示は廃止）。収録は ddmap.d88（DDMAP＋DDHELLO＋PATHRUN＋.CFIO＋.CFDDOVL＋
