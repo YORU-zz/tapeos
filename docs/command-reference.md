@@ -502,6 +502,7 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 | NEWASM | アセンブラ単体 | uni.d88 | [programs/newasm.md](programs/newasm.md) |
 | M4 | マクロプロセッサ（NEWASM 前段） | cc2.d88 | [programs/m4.md](programs/m4.md) |
 | LINT | C ソース静的チェッカ | cdev.d88 | [programs/lint.md](programs/lint.md) |
+| FMT | ソースフォーマッタ | cdev.d88 | [programs/fmt.md](programs/fmt.md) |
 | PROF | プロファイラ（サンプル集計＋静的） | cdev.d88 | [programs/prof.md](programs/prof.md) |
 | SDBG | シンボリックデバッガ | cdev.d88 | [programs/sdbg.md](programs/sdbg.md) |
 | DISASM | 逆アセンブラ | disasm.d88 | [programs/disasm.md](programs/disasm.md) |
@@ -532,13 +533,14 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 - 引数形式 `g 4000 [-V] [-Dname[=v]] [-Uname] [-o OUT] [FILE...]` で、標準出力はデータのみ、バナーは `-V` のみです。ファイル名はルート名のみ（階層不可）。`-o` 出力は GRAM バッファ経由（上限 8,192 バイト、FS1 媒体では実質 2,048 バイト。大きな出力は TSCMSH リダイレクト）。ヒープ 2KB のため深い再帰は枯渇します（`fact(4)` 可、`fact(5)` 不可の実測）。
 - 詳細：[programs/m4.md](programs/m4.md)
 
-### LINT／PROF／SDBG：C 開発補助ツール
+### LINT／FMT／PROF／SDBG：C 開発補助ツール
 
-- M4 に続く言語系補助ツール3本です（2026-12-19）。いずれも C 実装で stdio をリンクせず CFIO 入口を直接呼ぶ M4 方式、収録は専用盤 cdev.d88（サンプル入り）です。引数形式は82規約、バナーは `-V` のみです。
-- LINT は C ソースの静的チェッカです。`g 4000 FILE.C...` で `FILE:LINE: CODE` 形式の診断だけを出し、終了コードは診断なし 0／あり 1／エラー 2。検査はコメント・文字列の未終了、括弧の不釣合い、二重定義、条件式中の代入、gets／strcpy 等の危険な呼び出し、return の無い非 void 関数、戻り型なし・K&R 形式の定義、未宣言呼び出し、未使用関数、127文字超の行、末尾改行なし。複数ファイルは横断チェックし、走査はストリーミングでソースの大きさに上限はありません。
+- M4 に続く言語系補助ツールです（2026-12-19、FMT は 2026-12-22 追加）。いずれも C 実装で stdio をリンクせず CFIO 入口を直接呼ぶ M4 方式、収録は専用盤 cdev.d88（サンプル入り）です。引数形式は82規約、バナーは `-V` のみです。
+- LINT は C ソースの静的チェッカです。`g 4000 FILE.C...` で `FILE:LINE: CODE` 形式の診断だけを出し、終了コードは診断なし 0／あり 1／エラー 2。検査はコメント・文字列の未終了、括弧の不釣合い、二重定義、条件式中の代入、gets／strcpy 等の危険な呼び出し、return の無い非 void 関数、戻り型なし・K&R 形式の定義、未宣言呼び出し、未使用関数、127文字超の行、末尾改行なし。`-s` で SmallC 向け（暗黙 int／K&R 合法化、SmallC clib、無い構文・識別子長・マクロ数の W-SMALLC）。複数ファイルは横断チェックし、走査はストリーミングでソースの大きさに上限はありません。
+- FMT は C／SmallC ソースのフォーマッタです。`g 4000 [-s] [-2|-4|-8] FILE...` で整形済みソースだけを標準出力へ出し、冪等です。`-s` は SmallC 指定（配置規則は共通、LINT `-s` と対称）。
 - PROF はプロファイラです。`g 4000 MAP [SAMPLE...]` で PC サンプル列をシンボル（`NAME HEXADDR` または TLINK `--map` 行）へ集計し、`-a` でアドレス順。`g 4000 -s FILE.C...` は静的プロファイル（関数ごとの行数・分岐数・呼び出し数）。サンプル採取側は未実装で、空きセルとして明記しています。
 - SDBG はシンボリックデバッガです。`g 4000 [PROG [MAP]]` で対話（`SDBG>`）、`-c 'b entry;r;c;q'` でコマンド列を完走。ブレークポイントは RST 30H 書き換え＋0x0030 ハンドラで、レジスタ・SP 保存と継続再開に対応します。対象は専用1KBスタックで走り RET で戻ります。シングルステップは RDBG の領分です。
-- 詳細：[programs/lint.md](programs/lint.md)、[programs/prof.md](programs/prof.md)、[programs/sdbg.md](programs/sdbg.md)
+- 詳細：[programs/lint.md](programs/lint.md)、[programs/fmt.md](programs/fmt.md)、[programs/prof.md](programs/prof.md)、[programs/sdbg.md](programs/sdbg.md)
 
 ### DISASM：逆アセンブラ
 

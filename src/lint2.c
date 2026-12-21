@@ -3,6 +3,61 @@
  * source size is not bounded by memory. */
 #include "lint.h"
 
+/* library names a call may use undeclared: the
+ * clib surface a TapeOS C program normally sees */
+char *known[] = {
+    "printf", "fprintf", "sprintf", "snprintf",
+    "vprintf", "vfprintf", "vsprintf", "puts",
+    "putchar", "getchar", "fgets", "fputs",
+    "fgetc", "fputc", "fopen", "fclose", "fread",
+    "fwrite", "fseek", "ftell", "rewind", "remove",
+    "rename", "perror", "malloc", "calloc",
+    "realloc", "free", "exit", "abort", "atoi",
+    "atol", "atof", "abs", "labs", "rand", "srand",
+    "strlen", "strcpy", "strncpy", "strcat",
+    "strncat", "strcmp", "strncmp", "strchr",
+    "strrchr", "strstr", "strtok", "memcpy",
+    "memmove", "memset", "memcmp", "memchr",
+    "isalpha", "isdigit", "isspace", "isupper",
+    "islower", "toupper", "tolower", "gets",
+    "setjmp", "longjmp", "signal", "raise",
+    "sscanf", "scanf", "fscanf",
+    "time", "clock", "sin", "cos", "tan", "sqrt",
+    "exp", "log", "pow", "fabs", "floor", "ceil",
+    "main", 0
+};
+
+/* SmallC tables as space-separated strings,
+ * not char* arrays: a second/third pointer
+ * array in one TU does not survive CC
+ * relocation on the machine (xmil-measured:
+ * known[] worked, known_smallc[] matched
+ * nothing), a single string does. */
+static char known_smallc_s[] = "printf puts putchar getchar gets fgets fputs input locate cls inkey stick vsync peek poke rd wr signal raise fsave fread fopen fclose fgetc fputc fflush scmeval scmcall scmerr scmbind main";
+static char smallc_bad_s[] = "typedef enum float double long short signed unsigned goto switch case default static extern const volatile register auto";
+
+static int word_in(char *tab, char *name)
+{
+    int i;
+    int j;
+    i = 0;
+    while (tab[i] != 0) {
+        j = 0;
+        while (name[j] != 0 &&
+               tab[i + j] == name[j])
+            j++;
+        if (name[j] == 0 &&
+            (tab[i + j] == 0 ||
+             tab[i + j] == ' '))
+            return 1;
+        while (tab[i] != 0 && tab[i] != ' ')
+            i++;
+        if (tab[i] == ' ')
+            i++;
+    }
+    return 0;
+}
+
 void lint_buf(void)
 {
     int line;
@@ -42,6 +97,33 @@ void lint_buf(void)
         if (c == ' ' || c == '\t' || c == '\r')
             continue;
         if (bol && c == '#') {
+            char word[16];
+            int n;
+            n = 0;
+            while (tio_speek() == ' ' ||
+                   tio_speek() == '\t') {
+                tio_sgetc();
+                linelen++;
+                total++;
+            }
+            while (is_name(tio_speek())) {
+                int d;
+                d = tio_sgetc();
+                linelen++;
+                total++;
+                if (n < 15)
+                    word[n++] = (char)d;
+            }
+            word[n] = 0;
+            if (smallc &&
+                strcmp(word, "define") == 0) {
+                static int nmacro;
+                nmacro++;
+                if (nmacro == 17)
+                    diag(line, "W-SMALLC",
+                         "over 16 macros (SCC"
+                         " limit)", 0);
+            }
             while (tio_speek() >= 0 &&
                    tio_speek() != '\n') {
                 tio_sgetc();
@@ -140,7 +222,9 @@ void lint_buf(void)
         }
         if (is_name1(c)) {
             int n;
+            int len;
             n = 0;
+            len = 1;
             ident[n++] = (char)c;
             while (is_name(tio_speek())) {
                 int d;
@@ -148,10 +232,19 @@ void lint_buf(void)
                 linelen++;
                 total++;
                 lastc = d;
+                len++;
                 if (n < 31)
                     ident[n++] = (char)d;
             }
             ident[n] = 0;
+            if (smallc &&
+                word_in(smallc_bad_s, ident))
+                diag(line, "W-SMALLC",
+                     "not in SmallC:", ident);
+            if (smallc && len > 15)
+                diag(line, "W-SMALLC",
+                     "identifier over 15 chars",
+                     ident);
             if (have_await && await.depth == 0 &&
                 bracedepth == 0 && curfunc < 0)
                 await.oldstyle = 1;
@@ -321,7 +414,10 @@ void lint_finish(void)
         fname = f->file;
         if (f->called && !f->defined &&
             !f->declared &&
-            !in_list(known, f->name))
+            !(smallc
+                  ? word_in(known_smallc_s,
+                            f->name)
+                  : in_list(known, f->name)))
             diag(f->callline, "W-UNDECL",
                  "call to undeclared", f->name);
         if (f->defined && !f->called &&

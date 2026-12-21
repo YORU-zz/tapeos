@@ -20,7 +20,14 @@
  *
  * Usage (82 argument convention; argument form
  * runs to completion, no interactive input):
- *   LINT [-V] FILE...
+ *   LINT [-V] [-s] FILE...
+ * -s selects SmallC (SCC/SCI): implicit int
+ * and K&R parameters are legal there, the
+ * known library is the SmallC clib, and
+ * constructs SmallC has not got (typedef,
+ * enum, float, goto, switch, ...) plus
+ * identifiers over 15 chars and more than 16
+ * macros are W-SMALLC.
  *   LINT -            (stdin, line-cooked)
  * Diagnostics are the data: FILE:LINE: CODE msg
  * on stdout, nothing else.  Exit 0 clean, 1 any
@@ -44,6 +51,7 @@ int curdepth;    /* brace depth of body */
 int bracedepth;
 struct Frame await;
 int have_await;
+int smallc;
 
 char *keywords[] = {
     "if", "while", "for", "switch", "return",
@@ -53,30 +61,6 @@ char *keywords[] = {
     "const", "volatile", "register", "auto",
     "void", "char", "short", "int", "long",
     "float", "double", "signed", "unsigned", 0
-};
-
-/* library names a call may use undeclared: the
- * clib surface a TapeOS C program normally sees */
-char *known[] = {
-    "printf", "fprintf", "sprintf", "snprintf",
-    "vprintf", "vfprintf", "vsprintf", "puts",
-    "putchar", "getchar", "fgets", "fputs",
-    "fgetc", "fputc", "fopen", "fclose", "fread",
-    "fwrite", "fseek", "ftell", "rewind", "remove",
-    "rename", "perror", "malloc", "calloc",
-    "realloc", "free", "exit", "abort", "atoi",
-    "atol", "atof", "abs", "labs", "rand", "srand",
-    "strlen", "strcpy", "strncpy", "strcat",
-    "strncat", "strcmp", "strncmp", "strchr",
-    "strrchr", "strstr", "strtok", "memcpy",
-    "memmove", "memset", "memcmp", "memchr",
-    "isalpha", "isdigit", "isspace", "isupper",
-    "islower", "toupper", "tolower", "gets",
-    "setjmp", "longjmp", "signal", "raise",
-    "sscanf", "scanf", "fscanf",
-    "time", "clock", "sin", "cos", "tan", "sqrt",
-    "exp", "log", "pow", "fabs", "floor", "ceil",
-    "main", 0
 };
 
 int in_list(char **list, char *name)
@@ -157,10 +141,10 @@ void resolve_await(int kind)
         f->isvoid =
             strcmp(await.type, "void") == 0;
         f->hasret = 0;
-        if (await.type[0] == 0)
+        if (await.type[0] == 0 && !smallc)
             diag(await.line, "W-IMPLICIT",
                  "no return type on", await.name);
-        if (await.oldstyle)
+        if (await.oldstyle && !smallc)
             diag(await.line, "W-OLDSTYLE",
                  "K&R parameter declarations on",
                  await.name);
@@ -229,6 +213,7 @@ int main(int argc, char **argv)
     int files;
     ndiag = 0;
     nfunc = 0;
+    smallc = 0;
     err = 0;
     files = 0;
     for (i = 0; i < argc; i++) {
@@ -237,6 +222,12 @@ int main(int argc, char **argv)
              strcmp(argv[i], "--version") == 0)) {
             tio_printf("LINT 1.0\r\n");
             return 0;
+        }
+        if (files == 0 &&
+            (strcmp(argv[i], "-s") == 0 ||
+             strcmp(argv[i], "--smallc") == 0)) {
+            smallc = 1;
+            continue;
         }
         if (files == 0 &&
             strcmp(argv[i], "--") == 0) {
@@ -249,7 +240,7 @@ int main(int argc, char **argv)
     }
     lint_finish();
     if (files == 0) {
-        tio_printf("USAGE: LINT [-V] FILE...\r\n");
+        tio_printf("USAGE: LINT [-V] [-s] FILE...\r\n");
         return 2;
     }
     if (err != 0)

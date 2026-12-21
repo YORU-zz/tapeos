@@ -240,7 +240,7 @@
 #                     (Tiny HSP) and the HELLO.HSP
 #                     sample
 #   cdev.d88          bootable shell disk with the C
-#                     development aids LINT / PROF /
+#                     development aids LINT / FMT / PROF /
 #                     SDBG and their samples
 #                     (2026-12-19, docs/programs/
 #                     lint.md, prof.md, sdbg.md)
@@ -2470,7 +2470,7 @@ python3 tools/putfiles build/thsp.d88 --fs0 \
     build/echo.bin ECHO 0x4000 \
     build/true.bin TRUE 0x4000 \
     build/false.bin FALSE 0x4000
-# CDEV disk: shell + LINT/PROF/SDBG (C development
+# CDEV disk: shell + LINT/FMT/PROF/SDBG (C development
 # aids, 2026-12-19) + samples.  The tools call the
 # CFIO entries directly like M4, so .CFIO is on
 # the disk; TRUE doubles as the SDBG sample target
@@ -2488,9 +2488,11 @@ python3 tools/putfiles build/cdev.d88 --fs0 \
     build/histmod.bin .HISTMOD 0x9000 \
     build/cfio.bin .CFIO 0x9000 \
     build/cc/LINT LINT 0x4000 \
+    build/cc/FMT FMT 0x4000 \
     build/cc/PROF PROF 0x4000 \
     build/cc/SDBG SDBG 0x4000 \
     src/lintsamp.c LINTSMP.C 0 \
+    src/fmtsamp.c FMTSMP.C 0 \
     src/profsamp.map PROF.MAP 0 \
     src/profsamp.txt PROF.SMP 0 \
     src/sdbgsamp.map SDBG.MAP 0 \

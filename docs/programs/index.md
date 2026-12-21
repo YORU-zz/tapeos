@@ -137,6 +137,7 @@
 | [newasm.md](newasm.md) | NEWASM：アセンブラ単体 |
 | [m4.md](m4.md) | M4：マクロプロセッサ（NEWASM 前段） |
 | [lint.md](lint.md) | LINT：C ソース静的チェッカ |
+| [fmt.md](fmt.md) | FMT：ソースフォーマッタ |
 | [prof.md](prof.md) | PROF：プロファイラ（サンプル集計＋静的） |
 | [sdbg.md](sdbg.md) | SDBG：シンボリックデバッガ |
 | [disasm.md](disasm.md) | DISASM：逆アセンブラ |

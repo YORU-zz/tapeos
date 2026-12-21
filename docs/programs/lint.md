@@ -1,6 +1,8 @@
 # LINT：C ソース静的チェッカ
 
-CC（K&R C）向けの lint です（2026-12-19）。M4 に続く
+CC（K&R C）向けの lint です（2026-12-19）。
+`-s` で SmallC（SCC／SCI）向け検査になります
+（2026-12-22）。M4 に続く
 言語系補助ツールで、PROF（[prof.md](prof.md)）／
 SDBG（[sdbg.md](sdbg.md)）と対になっています。
 収録は専用盤 `images/cdev.d88`（サンプル
@@ -22,6 +24,7 @@ SDBG（[sdbg.md](sdbg.md)）と対になっています。
 ```
 r lint
 g 4000 FILE.C [FILE2.C ...]
+g 4000 -s FILE.C
 g 4000 -
 g 4000 -V
 ```
@@ -58,6 +61,7 @@ g 4000 -V
 | W-UNUSED | 定義されたが呼ばれない関数（main は除く） |
 | W-LONGLINE | 127 文字を超える行（GETLIN の上限） |
 | W-NONEWL | ファイル末尾に改行が無い |
+| W-SMALLC | `-s` のみ：SmallC に無い構文（typedef／enum／float／double／long／short／signed／unsigned／goto／switch／case／default／static／extern／const／volatile／register／auto）、15文字超の識別子、17個目のマクロ（SCC 上限16） |
 
 トークン単位の検査で、完全な構文解析はしません。
 そのため、関数ポインタ経由の間接呼び出しは
@@ -67,6 +71,26 @@ W-UNDECL として報告されることがあります。
 ので、ヘッダ内の宣言は見えません。複数ファイル
 指定で宣言のあるファイルを一緒に渡すと
 横断チェックで解消します。
+
+## SmallC オプション（`-s`）
+
+`g 4000 -s FILE.C`（`--smallc` も可）で
+SmallC（SCC／SCI、[../lang-smallc.md](../lang-smallc.md)）
+向けに切り替わります。
+
+- 暗黙の int（戻り型なし）と K&R 形式の引数
+  宣言は SmallC では合法なので、W-IMPLICIT と
+  W-OLDSTYLE は出しません。
+- W-UNDECL の既知関数は SmallC の clib
+  （printf／puts／getchar／gets／peek／poke／
+  signal 等）に切り替わります。CC の clib に
+  あっても SmallC に無い関数（strcpy 等）は
+  未宣言として報告されます。
+- W-SMALLC で、SmallC に無い構文・15文字超の
+  識別子・17個目のマクロを報告します。
+- 対象言語の対称性（LINT×FMT）は
+  [fmt.md](fmt.md) のマトリクスにまとめています。
+  アセンブリ・BASIC・Scheme 等は空きセルです。
 
 ## サンプル
 

@@ -367,7 +367,7 @@ def main():
                "tpjs5", "tpjs6", "tclas", "tclas2",
                "tclas3", "tclas4", "tclas5", "tclas6",
                "tcobol", "tfort", "tpascal",
-               "lint", "lint2", "prof", "prof2", "toolio",
+               "lint", "lint2", "fmt", "prof", "prof2", "toolio",
                "sdbg", "sdbg2"]:
         # THSP stays at -O1: its buffers are sized
         # to fit the seat plus stack margin at -O1
@@ -713,6 +713,7 @@ def main():
                      ("thsp", "THSP"),
                      ("tpjs", "TPJS"),
                      ("lint", "LINT"),
+                     ("fmt", "FMT"),
                      ("prof", "PROF"),
                      ("sdbg", "SDBG"),
                      ("tcobol", "TCOBOL"),
@@ -751,6 +752,8 @@ def main():
             if tu == "tiad" else \
             [f"{OBJ}/tupl2.obj"] \
             if tu == "tupl" else \
+            [f"{OBJ}/toolio.obj"] \
+            if tu == "fmt" else \
             [f"{OBJ}/{tu}2.obj",
              f"{OBJ}/toolio.obj"] \
             if tu in ("lint", "prof", "sdbg") \
@@ -779,6 +782,11 @@ def main():
                      os.path.join(OUT, "MATHLIB2.A")])
         tool_sizes[name] = os.path.getsize(
             f"{OUT}/{name}")
+        if tu in ("lint", "fmt", "prof", "sdbg"):
+            # CFIO pool seat at 0x9000: the image
+            # loaded at 0x4000 must end below it
+            assert tool_sizes[name] < 0x5000, \
+                name + " over the CFIO pool seat"
         if tu in ("tpython", "tforth", "thsp", "tpjs", "tiad",
                   "tupl",
                   "tcobol", "tfort",
@@ -833,6 +841,11 @@ def main():
              os.path.join(OUT, "MATHLIB2.A")])
         tool_sizes[name] = os.path.getsize(
             f"{OUT}/{name}")
+        if tu in ("lint", "fmt", "prof", "sdbg"):
+            # CFIO pool seat at 0x9000: the image
+            # loaded at 0x4000 must end below it
+            assert tool_sizes[name] < 0x5000, \
+                name + " over the CFIO pool seat"
         assert tool_sizes[name] < 0xA000, \
             name + " over the program seat"
     # clib full-set self-test binaries (verification;
@@ -860,6 +873,11 @@ def main():
              os.path.join(OUT, "MATHLIB.A")])
         tool_sizes[name] = os.path.getsize(
             f"{OUT}/{name}")
+        if tu in ("lint", "fmt", "prof", "sdbg"):
+            # CFIO pool seat at 0x9000: the image
+            # loaded at 0x4000 must end below it
+            assert tool_sizes[name] < 0x5000, \
+                name + " over the CFIO pool seat"
         assert tool_sizes[name] <= cap, \
             name + " over its seat cap"
 

@@ -5,7 +5,10 @@
 #define LINT_H
 #include "toolio.h"
 #include "string.h"
-#define MAXFUNC 96
+/* 72: the image must end below the 0x9000
+ * CFIO pool seat (0x4000 + 0x5000); 96 put
+ * the tail past it once -s tables landed */
+#define MAXFUNC 64
 #define MAXFRAME 12
 #define MAXBRACK 128
 struct Func {
@@ -45,6 +48,7 @@ extern struct Frame await;
 extern int have_await;
 extern char *keywords[];
 extern char *known[];
+extern int smallc;
 int in_list(char **list, char *name);
 void diag(int line, char *code, char *msg,
           char *name);
