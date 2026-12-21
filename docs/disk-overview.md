@@ -766,7 +766,7 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 |---|---:|---|---|
 | `MAN/C-TOOLS.1` | 2687 | 0x0000 | man ページ |
 | `MAN/CAPABILI.1` | 1746 | 0x0000 | man ページ |
-| `MAN/CC.1` | 19719 | 0x0000 | man ページ |
+| `MAN/CC.1` | 19791 | 0x0000 | man ページ |
 | `MAN/CPMWRAP.1` | 2699 | 0x0000 | man ページ |
 | `MAN/CWD.1` | 1503 | 0x0000 | man ページ |
 | `MAN/DATETIME.1` | 1985 | 0x0000 | man ページ |
