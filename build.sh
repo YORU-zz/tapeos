@@ -351,6 +351,11 @@ echo "== assemble =="
 # because MDV's kanji overlay takes its font allocation
 # through the pool.
 "$PASMO" src/epool.z80 build/epool.bin build/epool.lst
+# EPOOL seat cap 3968 (0D000h-0DF7Fh): the seat top 128
+# bytes are caller-stack room saved/restored by the FSMOD
+# trampoline; code or scratch past 0DF80h is overwritten
+# by stack bytes (root.d88 DBG boot failure, 2026-12-21).
+python3 -c "import os,sys; s=os.path.getsize('build/epool.bin'); print(f'epool.bin {s}/3968'); sys.exit(0 if s<=3968 else 'FAIL: epool.bin exceeds the 3968-byte seat cap')"
 # Address ledger: contract seats must match the ledger
 # (tools/address-ledger.json); drift fails the build.
 python3 tools/address_ledger check build/tapeos-shell.lst build/epool.lst

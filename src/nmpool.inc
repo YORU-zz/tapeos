@@ -224,14 +224,13 @@ nmc_lp:
         inc     hl
         inc     de
         djnz    nmc_lp
-        pop     bc
-        pop     hl
         or      a
-        ret
+        jr      nmc_out
 nmc_no:
+        scf
+nmc_out:
         pop     bc
         pop     hl
-        scf
         ret
 
 ; ---------------------------------------------------------------
@@ -360,7 +359,9 @@ nmme_al:
         inc     a
         jr      z, nmme_first
         dec     a                       ; previous block
-        call    nm_mm_fatptr            ; hl = &FAT[prev]
+        add     a, a
+        ld      l, a
+        ld      h, MEMFAT / 256         ; hl = &FAT[prev]
         ld      a, (nm_b)
         ld      (hl), a
         inc     hl
@@ -415,7 +416,7 @@ nmme_zero:
 nmme_have:
         ld      a, (nm_strict)
         or      a
-        jp      nz, nmme_dup
+        jr      nz, nmme_dup
         call    nm_mm_ret               ; hl addr, de blocks
         push    hl
         ld      hl, (nm_size)
@@ -457,18 +458,6 @@ nmme_dup6:
         scf
         ret
 
-; nm_mm_fatptr: A = block -> HL = &FAT[block].
-nm_mm_fatptr:
-        add     a, a
-        ld      l, a
-        ld      h, MEMFAT / 256
-        ret
-
-; nm_mm_total: -> A = total blocks (directory +6).
-nm_mm_total:
-        ld      a, (MEMDIR + 6)
-        ret
-
 ; nm_mm_freecnt: -> HL = free blocks among 2..total-1.
 ; nm_mm_alloc1: -> A = first free block (>= 2), marked
 ; end-of-chain; carry if none. One walker, mode in
@@ -489,13 +478,14 @@ nm_mm_walk0:
         ld      a, 2
         ld      (nm_b), a
 nmmw_lp:
-        ld      a, (nm_b)
-        call    nm_mm_total
+        ld      a, (MEMDIR + 6)         ; pool total
         ld      e, a
         ld      a, (nm_b)
         cp      e
         jr      nc, nmmw_done
-        call    nm_mm_fatptr
+        add     a, a
+        ld      l, a
+        ld      h, MEMFAT / 256         ; hl = &FAT[block]
         ld      a, (hl)
         inc     hl
         or      (hl)
@@ -669,8 +659,9 @@ nmee_pg2:
         ld      a, (hl)
         or      EPF_NAMED
         ld      (hl), a
-        ld      de, 3
-        add     hl, de                  ; +8 ledger index
+        inc     hl
+        inc     hl
+        inc     hl                      ; +8 ledger index
         ld      a, (nm_eslot)
         ld      (hl), a
         ld      hl, (nm_head)
@@ -848,7 +839,7 @@ nmdd_hit:
         ld      a, (hl)
         dec     a
         cp      2
-        jp      nc, nmefr_rsv           ; not resident/overlay
+        jr      nc, nmefr_rsv           ; not resident/overlay
         inc     a
         ld      (nm_b), a               ; entry kind 1/2
         inc     hl                      ; +16 refcount
@@ -859,12 +850,12 @@ nmdd_hit:
         dec     hl                      ; +14 flags
         ld      a, (hl)
         and     8 + 128                 ; zombie / cleaned up
-        jp      nz, nmefr_rsv
+        jr      nz, nmefr_rsv
         inc     hl
         inc     hl                      ; +16 refcount
         ld      a, (hl)
         inc     a
-        jp      z, nmefr_rsv             ; saturated: refuse
+        jr      z, nmefr_rsv             ; saturated: refuse
         ld      (hl), a
         jr      nmdd_ret
 nmdd_rel:

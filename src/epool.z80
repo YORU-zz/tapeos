@@ -7,6 +7,15 @@
 ; its service table address (the table heads the image).
 ; The driver body is src/emmpool.inc; see that file for
 ; the design (two layers, service contract, work area).
+; Seat cap: the whole image (code + scratch) must stay
+; within 3968 bytes (0D000h-0DF7Fh). The seat top 128
+; bytes are caller-stack room: the FSMOD trampoline
+; saves/restores 0DF80h-0DFFFh around module loads, so
+; any code or live scratch past 0DF80h is overwritten
+; by stack bytes (2026-12-21: EPOOL grew to 3994, the
+; final RET of nm_resolve landed exactly at 0DF80h,
+; and root.d88 fell into DBG at boot). build.sh and
+; the contract manifest SIZE cap enforce 3968.
 ; ---------------------------------------------------------------
 
 TARGET_X1       equ     1

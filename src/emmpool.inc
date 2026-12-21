@@ -305,6 +305,12 @@ ep_uptr:                                ; user, 8 B each
 ep_ptr:
         add     hl, de
         ret
+; ep_xnext: A = slot -> HL = &extent+9 (sort-next).
+ep_xnext:
+        call    ep_xptr
+        ld      bc, 9
+        add     hl, bc
+        ret
 
 ; ep_unused: A = slot -> carry set if unused (start=0FFFFh)
 ep_unused:
@@ -355,16 +361,12 @@ ep_linkafter:
         ld      a, (EP_CUR)
         cp      0ffh
         jr      z, epla_head
-        call    ep_xptr                 ; cur entry
-        ld      bc, 9
-        add     hl, bc                  ; +9 sort-next
+        call    ep_xnext                ; cur +9 sort-next
         ld      a, (hl)                 ; old next
         ld      (EP_SVT), a
         ld      a, (EP_TMPB)
         ld      (hl), a                 ; cur.next = new
-        call    ep_xptr                 ; new entry
-        ld      bc, 9
-        add     hl, bc
+        call    ep_xnext                ; new +9 sort-next
         ld      a, (EP_SVT)
         ld      (hl), a                 ; new.next = old next
         ret
@@ -373,9 +375,7 @@ epla_head:
         ld      (EP_SVT), a
         ld      a, (EP_TMPB)
         ld      (EP_XHEAD), a
-        call    ep_xptr
-        ld      bc, 9
-        add     hl, bc
+        call    ep_xnext
         ld      a, (EP_SVT)
         ld      (hl), a
         ret
@@ -1181,9 +1181,7 @@ epco_w:
         or      a
         jp      nz, epco_next
         ld      a, (EP_CUR)
-        call    ep_xptr
-        ld      bc, 9
-        add     hl, bc
+        call    ep_xnext
         ld      a, (hl)                 ; sort-next
         cp      0ffh
         jp      z, epco_chk
@@ -1259,9 +1257,7 @@ epco_w:
         jp      epco_w                  ; recheck same cur
 epco_next:
         ld      a, (EP_CUR)
-        call    ep_xptr
-        ld      bc, 9
-        add     hl, bc
+        call    ep_xnext
         ld      a, (hl)
         ld      (EP_CUR), a
         jp      epco_w
@@ -1283,14 +1279,14 @@ ep_free:
         ret     c
         ld      a, (EP_TMP2)
         call    ep_find_head
-        jp      c, epfr_nf
+        jr      c, epfr_nf
         ld      (EP_CUR), a
         call    ep_xptr
         ld      bc, 5
         add     hl, bc                  ; flags
         ld      a, (hl)
         and     EPF_RSV | EPF_NAMED
-        jp      nz, epfr_rsv
+        jr      nz, epfr_rsv
         ld      a, (EP_CUR)
         call    ep_free_entry
         or      a
@@ -1415,7 +1411,7 @@ epx_tl:
         ld      hl, (EP_TOT)            ; offset
         or      a
         sbc     hl, de                  ; offset - payload
-        jp      nc, epx_err2            ; offset beyond end
+        jr      nc, epx_err2            ; offset beyond end
         ; hl = offset - payload (negative); avail = -hl
         ld      a, l                    ; negate hl
         cpl

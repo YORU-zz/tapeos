@@ -105,6 +105,7 @@ SIZE build/cal.bin 10240
 SIZE build/diff.bin 10240
 SIZE build/patch.bin 10240
 SIZE build/rcs.bin 10240
+SIZE build/epool.bin 3968
 SIZE build/fs2mod.bin 3968
 SIZE build/fs2utl.bin 3968
 SIZE build/fsutil.bin 10240
