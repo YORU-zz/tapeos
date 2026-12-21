@@ -182,20 +182,23 @@ mg4_bad:
 ; idx_load / idx_save: IDXBUF <-> free index sector of
 ; (fs_drv) at (fs_idxrec).
 idx_load:
-        ld      de, (fs_idxrec)
-idx_load_de:                            ; de = block -> IDXBUF
-        ld      hl, IDXBUF
-        ld      a, (fs_drv)
         or      a
-        jp      z, C_DREAD
-        jp      C_RREAD
-
+        jr      idx_io
 idx_save:
+        scf
+idx_io:
+        push    af                      ; direction in carry
         ld      de, (fs_idxrec)
         ld      hl, IDXBUF
         ld      a, (fs_drv)
         or      a
-        jp      z, C_DWRITE
+        jr      nz, idx_rd
+        pop     af
+        jp      nc, C_DREAD
+        jp      C_DWRITE
+idx_rd:
+        pop     af
+        jp      nc, C_RREAD
         jp      C_RWRITE
 
 ; fs_free_extent: register the free extent [hl, hl+de)
@@ -280,7 +283,7 @@ ffe_put:
         ld      (hl), e
         inc     hl
         ld      (hl), d
-        jr      idx_save
+        jp      idx_save
 ffe_full:
         scf
         ret
@@ -324,21 +327,18 @@ fs_setup:
         ld      (fs_cap), hl
         ld      hl, (DIRBUF + 12)
         ld      (fs_idxrec), hl
-        ld      a, 8                    ; FS1 dir blocks (both
-        ld      (fs_expblk), a          ; drives: 8 x 256 B)
-        ld      a, (DIRBUF + 5)
+        ld      a, (DIRBUF + 5)         ; dir blocks: 1 or
+                                        ; the FS1 value 8
         or      a
         jr      nz, fss_nb
-        ld      a, 1
+        ld      a, 1                    ; 0 means 1
 fss_nb:
         ld      (fs_nblk), a
         cp      1
         jr      z, fss_nb_ok
-        ld      a, (fs_expblk)
-        ld      b, a
-        ld      a, (fs_nblk)
-        cp      b
-        jr      z, fss_nb_ok
+        cp      8                       ; FS1 value (the
+        jr      z, fss_nb_ok            ; fs_expblk cell
+                                        ; above mirrors it)
         ; +5 is neither 1 nor the FS1 value: do not write.
         ld      a, (DIRBUF + 14)
         and     1
@@ -358,6 +358,25 @@ fss_nb_ok:
         ret     nc
         or      a
         jr      nz, fss_ro              ; broken claim
+        ld      a, (fsm_loading)
+        or      a
+        jr      nz, fss_old             ; probe skipped:
+                                        ; resident state is
+                                        ; already fresh
+        ; No claim: the probe attempt may have clobbered
+        ; DIRBUF and the fs_* cells (ensuring the veneer
+        ; scans the directory for .FSMVEN; on a disk
+        ; without it the scan leaves the last directory
+        ; block in DIRBUF, so the descriptor flags read
+        ; below would be entry bytes and an FS0 volume
+        ; would fall read-only, breaking every write -
+        ; SCC/TBC save included). Re-establish the
+        ; resident state with the probe skipped.
+        ld      hl, fsm_loading
+        inc     (hl)
+        call    fs_begin                ; cur_drv is the
+        dec     (hl)                    ; drive; DEC keeps
+        ret                             ; the carry
         ELSE
         ld      a, (DIRBUF + 14)
         and     3
@@ -372,9 +391,7 @@ fss_old:
         jr      nz, fss_ro
         ; FS1 candidate: +5 must be the FS1 value (guard 2)
         ld      a, (fs_nblk)
-        ld      b, a
-        ld      a, (fs_expblk)
-        cp      b
+        cp      8
         jr      nz, fss_ro
         call    idx_load
         jr      c, fss_ro
