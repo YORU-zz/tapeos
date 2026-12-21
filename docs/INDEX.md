@@ -31,6 +31,12 @@ TapeOS の公開文書の一覧です。目的別に並べています。
   の収録物一覧と、容量による取捨選択の記録。
 - [ツール盤 tools.d88](tools-disk.md) ― FS2 標準ディレクトリ配置（/BIN・/LIB・/SHARE・/DOC・/SAMPLE）のデータディスク。
 - [ルート盤 root.d88](root-disk.md) ― Minix root disk 的カスタムイメージ。dd-mmap 環境＋TISH 初期シェル＋BLINK 自動有効、TSCM／SCED／TVI／RESCTL／ファイル操作／フィルター入り1枚完結起動盤。
+- [第1分冊 Z80機械語とアセンブラ入門](book-vol1-z80-assembler-intro.md) ―
+  原作第39話書籍1冊目の再現側。TOS縮小動作一巡、TMSH、Z80入門、
+  EDAS/NEWASM簡単説明、作例BOOK1（ファイル入出力含む、xmil実走・実機未検証）。
+- [第2分冊 共通IOCS利用方法と開発ツール群詳細](book-vol2-iocs-tools-smallc.md) ―
+  原作2冊目（TinyBASICコンパイラ本）とは異なる再編。IOCS席・RST 08H、
+  M4/NEWASM/TLINK/CC詳細、SmallCの壁（CC用ライブラリ不可）、作例BOOK2。
 - [TOS 標準セット盤 tos.d88／tos.cmt](tos-disk.md) ― root 盤の TOS 版。INIT なし・常駐は明示ロード、標準常駐 GTLEDIT／RMM／BLINK／MON と標準外部コマンド一式入り。テープ版 tos.cmt／tos.wav は単独起動で TMSH まで到達。
 - [未結線・後続任せ・未実装の棚卸し](unwired-inventory.md) ― 2026-12-19時点の残件分類（判断待ち／実施可能／記録のみ）と推奨順の要約。
 - [盤毎概要（全 .d88 イメージ）](disk-overview.md) ―
