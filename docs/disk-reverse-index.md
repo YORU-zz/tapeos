@@ -165,7 +165,7 @@
 | `WIDTH` | テキスト桁数の切替（40／80）（[個別文書](programs/width.md)） | [root.d88](disk-overview.md#root-d88):`BIN/WIDTH`、[shell.d88](disk-overview.md#shell-d88):`BIN/WIDTH`、[uni3.d88](disk-overview.md#uni3-d88):`BIN/WIDTH` |
 | `YAHBI` | Hu-BASIC 互換インタープリタ（[個別文書](programs/yahbi.md)） | [uni2.d88](disk-overview.md#uni2-d88):`BIN/YAHBI`、[yahbi.d88](disk-overview.md#yahbi-d88):`YAHBI` |
 
-## 起動・システム要素／ライブラリ／共有モジュール（138 件）
+## 起動・システム要素／ライブラリ／共有モジュール（139 件）
 
 | 要素 | 説明 | 収録盤：パス |
 |---|---|---|
@@ -198,7 +198,8 @@
 | `.FATMOD` | DOS-FAT16 外来形式主モジュール | [fd.d88](disk-overview.md#fd-d88):`.FATMOD`、[shell.d88](disk-overview.md#shell-d88):`.FATMOD`、[uni3.d88](disk-overview.md#uni3-d88):`.FATMOD` |
 | `.FATUTL` | DOS-FAT16 ユーティリティ・オーバーレイ | [fd.d88](disk-overview.md#fd-d88):`.FATUTL`、[shell.d88](disk-overview.md#shell-d88):`.FATUTL`、[uni3.d88](disk-overview.md#uni3-d88):`.FATUTL` |
 | `.FS1MOD` | FS1 主モジュール | [fd.d88](disk-overview.md#fd-d88):`.FS1MOD`、[root.d88](disk-overview.md#root-d88):`.FS1MOD`、[shell.d88](disk-overview.md#shell-d88):`.FS1MOD`、[tos.d88](disk-overview.md#tos-d88):`.FS1MOD`、[uni2.d88](disk-overview.md#uni2-d88):`.FS1MOD`、[uni3.d88](disk-overview.md#uni3-d88):`.FS1MOD` |
-| `.FS1UTL` | FS1 ユーティリティ・モジュール | [fd.d88](disk-overview.md#fd-d88):`.FS1UTL`、[tos.d88](disk-overview.md#tos-d88):`.FS1UTL`、[uni2.d88](disk-overview.md#uni2-d88):`.FS1UTL`、[uni3.d88](disk-overview.md#uni3-d88):`.FS1UTL` |
+| `.FS1UTL` | FS1 ユーティリティ・モジュール | [fd.d88](disk-overview.md#fd-d88):`.FS1UTL`、[tos.d88](disk-overview.md#tos-d88):`.FS1UTL`、[uni3.d88](disk-overview.md#uni3-d88):`.FS1UTL` |
+| `.FS1WRT` | FS1 書込みモジュール | [fd.d88](disk-overview.md#fd-d88):`.FS1WRT`、[root.d88](disk-overview.md#root-d88):`.FS1WRT`、[shell.d88](disk-overview.md#shell-d88):`.FS1WRT`、[tos.d88](disk-overview.md#tos-d88):`.FS1WRT`、[uni2.d88](disk-overview.md#uni2-d88):`.FS1WRT`、[uni3.d88](disk-overview.md#uni3-d88):`.FS1WRT` |
 | `.FS2MOD` | FS2 主モジュール | [cc.d88](disk-overview.md#cc-d88):`.FS2MOD`、[cc2.d88](disk-overview.md#cc2-d88):`.FS2MOD`、[cc3.d88](disk-overview.md#cc3-d88):`.FS2MOD`、[cdev.d88](disk-overview.md#cdev-d88):`.FS2MOD`、[ddmap.d88](disk-overview.md#ddmap-d88):`.FS2MOD`、[fd.d88](disk-overview.md#fd-d88):`.FS2MOD`、[man.d88](disk-overview.md#man-d88):`.FS2MOD`、[man2.d88](disk-overview.md#man2-d88):`.FS2MOD`、[man3.d88](disk-overview.md#man3-d88):`.FS2MOD`、[man4.d88](disk-overview.md#man4-d88):`.FS2MOD`、[pagebin.d88](disk-overview.md#pagebin-d88):`.FS2MOD`、[root.d88](disk-overview.md#root-d88):`.FS2MOD`、[shell.d88](disk-overview.md#shell-d88):`.FS2MOD`、[tash.d88](disk-overview.md#tash-d88):`.FS2MOD`、[tclas.d88](disk-overview.md#tclas-d88):`.FS2MOD`、[tforth.d88](disk-overview.md#tforth-d88):`.FS2MOD`、[thsp.d88](disk-overview.md#thsp-d88):`.FS2MOD`、[tiad.d88](disk-overview.md#tiad-d88):`.FS2MOD`、[tools.d88](disk-overview.md#tools-d88):`.FS2MOD`、[tos.d88](disk-overview.md#tos-d88):`.FS2MOD`、[tperl.d88](disk-overview.md#tperl-d88):`.FS2MOD`、[tpjs.d88](disk-overview.md#tpjs-d88):`.FS2MOD`、[tprolog.d88](disk-overview.md#tprolog-d88):`.FS2MOD`、[tpython.d88](disk-overview.md#tpython-d88):`.FS2MOD`、[uni.d88](disk-overview.md#uni-d88):`.FS2MOD`、[uni2.d88](disk-overview.md#uni2-d88):`.FS2MOD`、[uni3.d88](disk-overview.md#uni3-d88):`.FS2MOD` |
 | `.FS2UTL` | FS2 ユーティリティ・オーバーレイ | [cc2.d88](disk-overview.md#cc2-d88):`.FS2UTL`、[cc3.d88](disk-overview.md#cc3-d88):`.FS2UTL`、[cdev.d88](disk-overview.md#cdev-d88):`.FS2UTL`、[ddmap.d88](disk-overview.md#ddmap-d88):`.FS2UTL`、[fd.d88](disk-overview.md#fd-d88):`.FS2UTL`、[pagebin.d88](disk-overview.md#pagebin-d88):`.FS2UTL`、[root.d88](disk-overview.md#root-d88):`.FS2UTL`、[shell.d88](disk-overview.md#shell-d88):`.FS2UTL`、[tash.d88](disk-overview.md#tash-d88):`.FS2UTL`、[tclas.d88](disk-overview.md#tclas-d88):`.FS2UTL`、[tforth.d88](disk-overview.md#tforth-d88):`.FS2UTL`、[thsp.d88](disk-overview.md#thsp-d88):`.FS2UTL`、[tiad.d88](disk-overview.md#tiad-d88):`.FS2UTL`、[tools.d88](disk-overview.md#tools-d88):`.FS2UTL`、[tos.d88](disk-overview.md#tos-d88):`.FS2UTL`、[tperl.d88](disk-overview.md#tperl-d88):`.FS2UTL`、[tpjs.d88](disk-overview.md#tpjs-d88):`.FS2UTL`、[tprolog.d88](disk-overview.md#tprolog-d88):`.FS2UTL`、[tpython.d88](disk-overview.md#tpython-d88):`.FS2UTL`、[uni.d88](disk-overview.md#uni-d88):`.FS2UTL`、[uni2.d88](disk-overview.md#uni2-d88):`.FS2UTL`、[uni3.d88](disk-overview.md#uni3-d88):`.FS2UTL` |
 | `.FSMVEN` | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） | [cc.d88](disk-overview.md#cc-d88):`.FSMVEN`、[cc2.d88](disk-overview.md#cc2-d88):`.FSMVEN`、[cc3.d88](disk-overview.md#cc3-d88):`.FSMVEN`、[cdev.d88](disk-overview.md#cdev-d88):`.FSMVEN`、[ddmap.d88](disk-overview.md#ddmap-d88):`.FSMVEN`、[fd.d88](disk-overview.md#fd-d88):`.FSMVEN`、[pagebin.d88](disk-overview.md#pagebin-d88):`.FSMVEN`、[root.d88](disk-overview.md#root-d88):`.FSMVEN`、[shell.d88](disk-overview.md#shell-d88):`.FSMVEN`、[tash.d88](disk-overview.md#tash-d88):`.FSMVEN`、[tclas.d88](disk-overview.md#tclas-d88):`.FSMVEN`、[tforth.d88](disk-overview.md#tforth-d88):`.FSMVEN`、[thsp.d88](disk-overview.md#thsp-d88):`.FSMVEN`、[tiad.d88](disk-overview.md#tiad-d88):`.FSMVEN`、[tools.d88](disk-overview.md#tools-d88):`.FSMVEN`、[tos.d88](disk-overview.md#tos-d88):`.FSMVEN`、[tperl.d88](disk-overview.md#tperl-d88):`.FSMVEN`、[tpjs.d88](disk-overview.md#tpjs-d88):`.FSMVEN`、[tprolog.d88](disk-overview.md#tprolog-d88):`.FSMVEN`、[tpython.d88](disk-overview.md#tpython-d88):`.FSMVEN`、[uni.d88](disk-overview.md#uni-d88):`.FSMVEN`、[uni2.d88](disk-overview.md#uni2-d88):`.FSMVEN`、[uni3.d88](disk-overview.md#uni3-d88):`.FSMVEN` |
@@ -425,7 +426,7 @@
 | `MATHSMP2.C` | サンプル／付随ファイル | [cc2.d88](disk-overview.md#cc2-d88):`SAMPLE/MATHSMP2.C` |
 | `MCED.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/MCED.1` |
 | `MDV.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/MDV.1` |
-| `MKDIR.1` | man ページ | [man.d88](disk-overview.md#man-d88):`MAN/MKDIR.1` |
+| `MKDIR.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/MKDIR.1` |
 | `MKTAPE.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/MKTAPE.1` |
 | `MKTOSD.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/MKTOSD.1` |
 | `MMLDRV.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/MMLDRV.1` |
@@ -453,7 +454,7 @@
 | `RAYDEMO.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/RAYDEMO.1` |
 | `RCS.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/RCS.1` |
 | `RDBG.1` | man ページ | [man.d88](disk-overview.md#man-d88):`MAN/RDBG.1` |
-| `RDGTST.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/RDGTST.1` |
+| `RDGTST.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/RDGTST.1` |
 | `REBUILD.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/REBUILD.1` |
 | `REF.MD` | サンプル／付随ファイル | [mdv.d88](disk-overview.md#mdv-d88):`REF.MD` |
 | `REN.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/REN.1` |
@@ -481,26 +482,26 @@
 | `SED.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/SED.1` |
 | `SEDRV.1` | man ページ | [man.d88](disk-overview.md#man-d88):`MAN/SEDRV.1` |
 | `SETST.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/SETST.1` |
-| `SHELL-A.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/SHELL-A.1` |
+| `SHELL-A.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/SHELL-A.1` |
 | `SHELL-B.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/SHELL-B.1` |
-| `SHELL-C.1` | man ページ | [man.d88](disk-overview.md#man-d88):`MAN/SHELL-C.1` |
-| `SHELL-D.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/SHELL-D.1` |
-| `SHELL-E.1` | man ページ | [man.d88](disk-overview.md#man-d88):`MAN/SHELL-E.1` |
+| `SHELL-C.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/SHELL-C.1` |
+| `SHELL-D.1` | man ページ | [man.d88](disk-overview.md#man-d88):`MAN/SHELL-D.1` |
+| `SHELL-E.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/SHELL-E.1` |
 | `SHELL-F.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/SHELL-F.1` |
 | `SHELL-G.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/SHELL-G.1` |
-| `SHELL-H.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/SHELL-H.1` |
+| `SHELL-H.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/SHELL-H.1` |
 | `SHELL-I.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/SHELL-I.1` |
-| `SHELL-J.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/SHELL-J.1` |
-| `SHELL-K.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/SHELL-K.1` |
+| `SHELL-J.1` | man ページ | [man.d88](disk-overview.md#man-d88):`MAN/SHELL-J.1` |
+| `SHELL-K.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/SHELL-K.1` |
 | `SHELL-L.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/SHELL-L.1` |
-| `SHELL-M.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/SHELL-M.1` |
+| `SHELL-M.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/SHELL-M.1` |
 | `SHELL-N.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/SHELL-N.1` |
-| `SHELL-Q.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/SHELL-Q.1` |
+| `SHELL-Q.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/SHELL-Q.1` |
 | `SHELL-R.1` | man ページ | [man.d88](disk-overview.md#man-d88):`MAN/SHELL-R.1` |
 | `SHELL-S.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/SHELL-S.1` |
 | `SHELL-T.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/SHELL-T.1` |
-| `SHELL-U.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/SHELL-U.1` |
-| `SHELL-V.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/SHELL-V.1` |
+| `SHELL-U.1` | man ページ | [man.d88](disk-overview.md#man-d88):`MAN/SHELL-U.1` |
+| `SHELL-V.1` | man ページ | [man.d88](disk-overview.md#man-d88):`MAN/SHELL-V.1` |
 | `SHELL-W.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/SHELL-W.1` |
 | `SHELL-X.1` | man ページ | [man.d88](disk-overview.md#man-d88):`MAN/SHELL-X.1` |
 | `SMALLC.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/SMALLC.1` |
@@ -512,11 +513,11 @@
 | `TAIL.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/TAIL.1` |
 | `TAR.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/TAR.1` |
 | `TASH.1` | man ページ | [man.d88](disk-overview.md#man-d88):`MAN/TASH.1` |
-| `TCLAS.1` | man ページ | [man.d88](disk-overview.md#man-d88):`MAN/TCLAS.1` |
-| `TCOBOL.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/TCOBOL.1` |
-| `TFORT.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/TFORT.1` |
-| `TFORTH.1` | man ページ | [man.d88](disk-overview.md#man-d88):`MAN/TFORTH.1` |
-| `THSP.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/THSP.1` |
+| `TCLAS.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/TCLAS.1` |
+| `TCOBOL.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/TCOBOL.1` |
+| `TFORT.1` | man ページ | [man.d88](disk-overview.md#man-d88):`MAN/TFORT.1` |
+| `TFORTH.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/TFORTH.1` |
+| `THSP.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/THSP.1` |
 | `TIAD.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/TIAD.1` |
 | `TIADAPP` | TIAD サンプルアプリ | [tiad.d88](disk-overview.md#tiad-d88):`TIADAPP` |
 | `TIME.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/TIME.1` |
@@ -526,11 +527,11 @@
 | `TLINK.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/TLINK.1` |
 | `TMAKE.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/TMAKE.1` |
 | `TOUCH.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/TOUCH.1` |
-| `TPASCAL.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/TPASCAL.1` |
-| `TPERL.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/TPERL.1` |
-| `TPJS.1` | man ページ | [man.d88](disk-overview.md#man-d88):`MAN/TPJS.1` |
-| `TPROLOG.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/TPROLOG.1` |
-| `TPYTHON.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/TPYTHON.1` |
+| `TPASCAL.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/TPASCAL.1` |
+| `TPERL.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/TPERL.1` |
+| `TPJS.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/TPJS.1` |
+| `TPROLOG.1` | man ページ | [man.d88](disk-overview.md#man-d88):`MAN/TPROLOG.1` |
+| `TPYTHON.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/TPYTHON.1` |
 | `TRUE.1` | man ページ | [man.d88](disk-overview.md#man-d88):`MAN/TRUE.1` |
 | `TSCM.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/TSCM.1` |
 | `TSCMSH.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/TSCMSH.1` |

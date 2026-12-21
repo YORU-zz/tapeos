@@ -16,8 +16,23 @@
 ;     +10 data start LE16, rest zero.
 ;   a subdirectory is a root entry with load address
 ;     0FFFFh (reserved: no file may record it), size
-;     256, start = its block.  The block holds "TSD1",
-;     +4 version 1, then 15 TOSD entries at +16.
+;     256/512/1024, start = its first block.  The
+;     extent is contiguous: block 0 holds "TSD1", +4
+;     version, +5 block count, then 15 TOSD entries
+;     at +16; continuation blocks hold 16 entries
+;     each.  Version 1 = 1 block / 15 entries (the
+;     MKDIR form); version 2 = 2 blocks / 31 entries
+;     or 4 blocks / 63 entries, reached by staged
+;     growth (15 -> 31 -> 63) when a creation finds
+;     the directory full: the extent relocates to a
+;     fresh contiguous extent and the root entry's
+;     start/size follow, so the directory head block
+;     changes on growth (consumers re-resolve by
+;     path; a cached head / cwd naming the old head
+;     fails validation explicitly).  Deletion never
+;     shrinks.  Old code checks version == 1 and
+;     refuses a version-2 directory explicitly (no
+;     silent truncation to the first 15 entries).
 ;     Subdirectories hold files only (one level).
 ;   live entries (root + all subdirectories) <= 127.
 ;   deleted / empty slot: name byte 0 = 00h (the slot
@@ -94,6 +109,9 @@ t_cap           equ     FSMSCR + 122
 t_idx           equ     FSMSCR + 124
 t_tmp           equ     FSMSCR + 126
 t_tmp2          equ     FSMSCR + 128
+t_dirblk        equ     FSMSCR + 134 ; blocks in the
+                                        ; directory last
+                                        ; scanned (root 8)
 t_svblk         equ     FSMSCR + 130 ; saved slot block:
 t_svoff         equ     FSMSCR + 132 ; survives alloc /
                                         ; scan / index calls
@@ -522,30 +540,10 @@ scan_dir:
         call    root_base
         ld      (t_blk), hl
         ld      a, 8
-        ld      (t_tmp2), a             ; blocks left (low)
-sd_rblk:
-        ld      de, (t_blk)
-        call    rd_dir
-        jr      c, sd_corrupt
-        ld      a, (t_tmp2)
-        cp      8
-        ld      hl, DIRBUF + 16
-        ld      b, 15
-        jr      z, sd_ents
-        ld      hl, DIRBUF
-        ld      b, 16
-sd_ents:
-        call    sd_block
-        ret     c
-        ld      hl, (t_blk)
-        inc     hl
-        ld      (t_blk), hl
-        ld      a, (t_tmp2)
-        dec     a
-        ld      (t_tmp2), a
-        jr      nz, sd_rblk
-        or      a
-        ret
+        ld      (t_dirblk), a
+        ld      a, 88h                  ; 8 blocks, first
+        ld      (t_tmp2), a             ; flag in bit 7
+        jr      sd_rblk
 sd_sub:
         ld      de, (w_dir)
         call    rd_dir
@@ -556,13 +554,57 @@ sd_sub:
         jr      c, sd_corrupt
         ld      a, (DIRBUF + 4)
         cp      1
+        jr      z, sd_v1
+        cp      2
         jr      nz, sd_corrupt
+        ld      a, (DIRBUF + 5)
+        cp      2
+        jr      z, sd_blocks
+        cp      4
+        jr      nz, sd_corrupt
+        jr      sd_blocks
+sd_v1:
+        ld      a, 1
+sd_blocks:
+        ld      (t_dirblk), a
+        ld      e, a
+        ld      d, 0
+        ld      hl, (w_dir)
+        add     hl, de
+        ld      de, (v_cap)
+        call    cmp_hl_de               ; end <= cap?
+        jr      c, sd_extok
+        jr      z, sd_extok
+        jr      sd_corrupt
+sd_extok:
+        ld      a, (t_dirblk)
+        or      80h
+        ld      (t_tmp2), a
         ld      hl, (w_dir)
         ld      (t_blk), hl
+sd_rblk:
+        ld      de, (t_blk)
+        call    rd_dir
+        jr      c, sd_corrupt
+        ld      a, (t_tmp2)
+        bit     7, a
         ld      hl, DIRBUF + 16
         ld      b, 15
+        jr      nz, sd_ents
+        ld      hl, DIRBUF
+        ld      b, 16
+sd_ents:
         call    sd_block
-        ret
+        ret     c
+        ld      hl, (t_blk)
+        inc     hl
+        ld      (t_blk), hl
+        ld      a, (t_tmp2)
+        and     7fh
+        dec     a
+        ret     z                       ; carry clear
+        ld      (t_tmp2), a
+        jr      sd_rblk
 sd_corrupt:
         ld      a, 1
         scf
@@ -690,7 +732,8 @@ fid_scan:
         scf
         ret
 fid_maybe:
-        or      a
+        inc     a                       ; test A keeping
+        dec     a                       ; the carry (corrupt)
         ret     nz                      ; A = 1 corrupt
         ; DIRBUF holds the block; entry at e_off
         ld      a, (e_off)
@@ -774,112 +817,99 @@ fs_maybe:
 
 ; count_total: hl = live entries volume-wide.
 ; Carry = corrupt.  Clobbers DIRBUF / w_dir (saved).
-        IF      NOT DEFINED FS1_UTL
+        IF      DEFINED FS1_WRT
 count_total:
         ld      hl, (w_dir)
         push    hl
         ld      hl, 0
         ld      (w_dir), hl
         ld      (t_free), hl            ; running total
-        ; collect subdirectory blocks first (root scan
-        ; with a callback that records dir starts in
-        ; the enum scratch area namesave.. is too small;
-        ; walk root blocks directly here instead)
-        call    root_base
-        ld      (t_blk), hl
-        ld      a, 8
-        ld      (t_tmp2), a
-ct_rblk:
-        ld      de, (t_blk)
-        call    rd_dir
-        jp      c, ct_bad
-        ld      a, (t_tmp2)
-        cp      8
-        ld      hl, DIRBUF + 16
-        ld      b, 15
-        jr      z, ct_ents
-        ld      hl, DIRBUF
-        ld      b, 16
-ct_ents:
+        ld      hl, IDXBUF              ; directory heads
+        ld      (t_buf), hl             ; collected here
+        ld      hl, cb_countdir
+        ld      (t_ptr), hl
+        call    scan_dir
+        jr      c, ct_bad
+        ld      hl, IDXBUF
+ct_lp:
+        ld      de, (t_buf)
+        ld      a, h
+        cp      d
+        jr      nz, ct_go
+        ld      a, l
+        cp      e
+        jr      z, ct_done
+ct_go:
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        push    hl
+        ex      de, hl
+        ld      (w_dir), hl
+        ld      hl, cb_count
+        ld      (t_ptr), hl
+        call    scan_dir
+        pop     hl
+        jr      c, ct_bad
+        push    hl
+        ld      hl, (t_free)
+        ld      de, (t_cnt)
+        add     hl, de
+        ld      (t_free), hl
+        pop     hl
+        jr      ct_lp
+ct_done:
+        ld      hl, (t_free)
+        pop     de
+        ld      (w_dir), de
+        or      a
+        ret
+ct_bad:
+        pop     de
+        ld      (w_dir), de
+        ld      a, 1
+        scf
+        ret
+
+; cb_countdir: root callback for count_total: count
+; the live entry and record directory heads in IDXBUF
+; (at most 127 heads = 254 bytes; the free index is
+; reloaded by every alloc/free, so the buffer is
+; free to borrow).
+cb_countdir:
         ld      a, (hl)
         or      a
-        jr      z, ct_nx
+        ret     z
         push    hl
-        push    bc
         ld      hl, (t_free)
         inc     hl
         ld      (t_free), hl
-        pop     bc
         pop     hl
         push    hl
-        push    bc
         ld      de, 14
         add     hl, de
         ld      a, (hl)
         inc     hl
         and     (hl)
         cp      0ffh
-        jr      nz, ct_notdir
-        ; directory: count its entries now (DIRBUF is
-        ; reloaded afterwards by the outer loop state
-        ; kept on the stack: hl entry, bc count, plus
-        ; t_blk/t_tmp2 in cells)
-        pop     bc
         pop     hl
-        push    hl
-        push    bc
+        jr      z, cbcd_dir
+        or      a
+        ret
+cbcd_dir:
         ld      de, 10
         add     hl, de
         ld      e, (hl)
         inc     hl
         ld      d, (hl)
-        ex      de, hl
-        ld      (w_dir), hl
-        push    hl
-        ld      hl, (t_blk)             ; scan_dir clobbers
-        push    hl                      ; t_blk (sub block)
-        ld      hl, cb_count
-        ld      (t_ptr), hl
-        call    scan_dir
-        pop     hl
-        ld      (t_blk), hl
-        pop     hl
-        jp      c, ct_bad2
-        ld      hl, (t_free)
-        ld      de, (t_cnt)
-        add     hl, de
-        ld      (t_free), hl
-        ; reload the root block
-        ld      de, (t_blk)
-        call    rd_dir
-        jr      c, ct_bad2
-ct_notdir:
-        pop     bc
-        pop     hl
-ct_nx:
-        ld      de, 16
-        add     hl, de
-        djnz    ct_ents
-        ld      hl, (t_blk)
+        ld      hl, (t_buf)
+        ld      (hl), e
         inc     hl
-        ld      (t_blk), hl
-        ld      a, (t_tmp2)
-        dec     a
-        ld      (t_tmp2), a
-        jp      nz, ct_rblk
-        ld      hl, (t_free)
-        pop     de
-        ld      (w_dir), de
+        ld      (hl), d
+        inc     hl
+        ld      (t_buf), hl
         or      a
-        ret
-ct_bad2:
-        pop     bc
-        pop     hl
-ct_bad:
-        pop     de
-        ld      (w_dir), de
-        ld      a, 1
-        scf
         ret
 
         ENDIF
@@ -1001,6 +1031,7 @@ write_slot:
         jp      wr_dir
 
 ; ---- TOSF free index ----
+        IF      DEFINED FS1_UTL OR DEFINED FS1_WRT
 ; idx_save: IDXBUF -> index block.
 idx_save:
         ld      de, (v_idx)
@@ -1009,7 +1040,8 @@ idx_save:
 ; alloc_extent: hl = sectors wanted (> 0) -> hl =
 ; start, first-fit over the TOSF index (split).  The
 ; index is saved.  Carry = no fit / broken index.
-        IF      NOT DEFINED FS1_UTL
+; (Common to both modules: RENAME in FS1UTL grows a
+; full destination directory through grow_dir.)
 alloc_extent:
         ld      (t_sec), hl
         call    idx_load_check
@@ -1119,6 +1151,7 @@ irt_lp:
         djnz    irt_lp
         ret
 
+        IF      DEFINED FS1_WRT
 ; alloc_largest: reserve the largest extent whole ->
 ; hl = start, de = sectors.  Carry = none / broken.
 alloc_largest:
@@ -1163,6 +1196,7 @@ al_nx:
         ld      de, (t_sec)
         or      a
         ret
+        ENDIF
 
 ; free_extent: hl = start, de = sectors.  Insert into
 ; the TOSF index sorted, merging neighbours, and
@@ -1386,7 +1420,6 @@ fe_save:
         jp      idx_save
 
 ; free_blocks: hl = total free sectors (TOSF sum).
-        ENDIF
         IF      DEFINED FS1_UTL
 free_blocks:
         call    idx_load_check
@@ -1423,6 +1456,162 @@ fb_zero:
         ret
 
         ENDIF
+; grow_dir: the subdirectory at (w_dir) is full;
+; grow it 15 -> 31 -> 63 entries by relocating its
+; extent to a fresh contiguous 2/4-block extent
+; (header version 2, +5 = blocks; root entry start
+; and size 512/1024 follow).  Success: (w_dir) = new
+; head.  Carry = already 63 / corrupt / no
+; contiguous extent / I/O.  Failure before the
+; root-entry switch leaves the directory unchanged
+; (the fresh extent may leak on an I/O error;
+; REBUILD recovers it); failure freeing the old
+; extent after the switch leaves a valid grown
+; directory and still returns carry.  Preserves
+; PB_NAME, namesave, t_svblk/t_svoff and the
+; caller's t_start/t_sec reservation.
+grow_dir:
+        ld      hl, (t_start)
+        push    hl
+        ld      hl, (t_sec)
+        push    hl
+        ld      hl, (w_dir)
+        ld      (t_out), hl             ; old head
+        ld      de, (w_dir)
+        call    rd_dir
+        jp      c, gd_fail
+        ld      hl, DIRBUF
+        ld      de, mg_tsd1
+        call    magic_ok
+        jp      c, gd_fail
+        ld      a, (DIRBUF + 4)
+        cp      1
+        ld      hl, 2
+        jr      z, gd_new
+        cp      2
+        jp      nz, gd_fail
+        ld      a, (DIRBUF + 5)
+        cp      2
+        jp      nz, gd_fail             ; 4 = full
+        ld      hl, 4
+gd_new:
+        ld      (t_idx), hl             ; new blocks
+        call    alloc_extent
+        jp      c, gd_fail
+        ld      (t_cap), hl             ; new start
+        ld      a, (t_idx)
+        srl     a
+        ld      b, a                    ; current blocks
+        ld      hl, (t_out)
+        ld      (t_tmp), hl             ; source pointer
+        ld      hl, (t_cap)
+        ld      (t_skip), hl            ; dest pointer
+gd_copy:
+        push    bc
+        ld      de, (t_tmp)
+        call    rd_dir
+        jp      c, gd_cfail
+        ld      hl, (t_tmp)
+        ld      de, (t_out)
+        or      a
+        sbc     hl, de
+        jr      nz, gd_wr
+        ld      a, 2                    ; bump the header
+        ld      (DIRBUF + 4), a
+        ld      a, (t_idx)
+        ld      (DIRBUF + 5), a
+gd_wr:
+        ld      de, (t_skip)
+        call    wr_dir
+        jp      c, gd_cfail
+        ld      hl, (t_tmp)
+        inc     hl
+        ld      (t_tmp), hl
+        ld      hl, (t_skip)
+        inc     hl
+        ld      (t_skip), hl
+        pop     bc
+        djnz    gd_copy
+        ld      a, (t_idx)
+        srl     a
+        ld      b, a                    ; extra blocks
+        ld      hl, DIRBUF
+        call    zero256
+gd_zero:
+        push    bc
+        ld      de, (t_skip)
+        call    wr_dir
+        jp      c, gd_cfail
+        ld      hl, (t_skip)
+        inc     hl
+        ld      (t_skip), hl
+        pop     bc
+        djnz    gd_zero
+        ; patch the root entry (the switch)
+        ld      hl, (t_out)
+        ld      (t_tmp), hl
+        ld      hl, 0
+        ld      (w_dir), hl
+        ld      hl, cb_dirblk
+        ld      (t_ptr), hl
+        call    scan_dir
+        jr      c, gd_maybe
+        jp      gd_fail
+gd_maybe:
+        or      a
+        jp      nz, gd_fail
+        ld      a, (e_off)
+        ld      e, a
+        ld      d, 0
+        ld      hl, DIRBUF
+        add     hl, de
+        ld      de, ent16
+        call    ldir16
+        ld      hl, (ent16 + 12)        ; old size must
+        ld      a, (t_idx)              ; match the header
+        srl     a
+        cp      h
+        jp      nz, gd_fail
+        ld      a, l
+        or      a
+        jp      nz, gd_fail
+        ld      hl, (t_cap)
+        ld      (ent16 + 10), hl
+        ld      a, (t_idx)
+        ld      h, a
+        ld      l, 0
+        ld      (ent16 + 12), hl
+        call    write_slot
+        jp      c, gd_fail
+        ld      hl, (t_cap)
+        ld      (w_dir), hl             ; switched
+        ld      hl, (t_out)
+        ld      a, (t_idx)
+        srl     a
+        ld      e, a
+        ld      d, 0
+        call    free_extent
+        jp      c, gd_swfail
+        pop     hl
+        ld      (t_sec), hl
+        pop     hl
+        ld      (t_start), hl
+        or      a
+        ret
+gd_cfail:
+        pop     bc
+gd_fail:
+        ld      hl, (t_out)
+        ld      (w_dir), hl
+gd_swfail:
+        pop     hl
+        ld      (t_sec), hl
+        pop     hl
+        ld      (t_start), hl
+        scf
+        ret
+        ENDIF
+
 ; ---- services ----
 ; svc_open: v_open + norm_name + validate PB_DIR.
 ; a = 1 also rejects "." / ".." (create paths).
@@ -1443,7 +1632,7 @@ so_dir:
 ; share_try: dot-name absent from root -> /SHARE then
 ; /LIB (FHS layout).  Found: PB_DIR = holder, carry
 ; clear.  PB_NAME restored on failure.
-        IF      NOT DEFINED FS1_UTL
+        IF      NOT DEFINED FS1_UTL AND NOT DEFINED FS1_WRT
 share_try:
         ld      a, (FS2PB + PB_NAME)
         cp      '.'
@@ -1513,14 +1702,15 @@ nm_lib:         db      "LIB  "
 
 ; FIND: PB drive/dir/name -> PB fields, HL = ent32.
         ENDIF
-        IF      NOT DEFINED FS1_UTL
+        IF      NOT DEFINED FS1_UTL AND NOT DEFINED FS1_WRT
 f1_find:
         xor     a
         call    svc_open
         ret     c
         call    find_in_dir
         jr      nc, ff_ok
-        or      a
+        inc     a                       ; test A keeping
+        dec     a                       ; the carry (corrupt)
         ret     nz                      ; corrupt
         ld      hl, (FS2PB + PB_DIR)
         ld      a, h
@@ -1537,6 +1727,8 @@ ff_absent:
         scf
         ret
 
+        ENDIF
+        IF      DEFINED FS1_WRT
 ; size_to_sec: PB_SIZE -> hl = ceil(size/256).
 ; Carry = size over 65535.
 size_to_sec:
@@ -1585,7 +1777,8 @@ f1_alloc:
         ; existing entry?
         call    find_in_dir
         jr      nc, fa_old
-        or      a
+        inc     a                       ; test A keeping
+        dec     a                       ; the carry (corrupt)
         ret     nz                      ; corrupt
         xor     a
         ld      (t_kind), a             ; kind 0: new
@@ -1681,7 +1874,18 @@ fa_slot:
         call    cmp_hl_de
         jr      nc, fa_full              ; total >= 127
         call    free_slot
-        ret     c
+        jr      nc, fa_state
+        or      a
+        jp      nz, fa_full             ; corrupt
+        ld      hl, (w_dir)
+        ld      a, h
+        or      l
+        jp      z, fa_full              ; root full
+        call    grow_dir                ; 15 -> 31 -> 63
+        jp      c, fa_full
+        call    set_pb_dir_w            ; PB_DIR = new head
+        call    free_slot
+        jp      c, fa_full
         jr      fa_state
 fa_slot_old:
         ld      hl, (t_svblk)
@@ -1893,7 +2097,8 @@ f1_mkdir:
         jp      nz, fa_bad              ; second level
         call    find_in_dir
         jp      nc, fa_bad              ; exists
-        or      a
+        inc     a                       ; test A keeping
+        dec     a                       ; the carry (corrupt)
         ret     nz
         call    count_total
         ret     c
@@ -1990,6 +2195,13 @@ f1_rmdir:
         ld      a, h
         or      l
         jp      nz, fa_bad              ; not empty
+        ld      a, (t_dirblk)           ; header blocks
+        ld      hl, (ent16 + 12)        ; must match the
+        cp      h                       ; root entry size
+        jp      nz, fa_bad
+        ld      a, l
+        or      a
+        jp      nz, fa_bad
         ld      hl, (t_svblk)
         ld      (e_blk), hl
         ld      a, (t_svoff)
@@ -1997,7 +2209,9 @@ f1_rmdir:
         call    clear_slot
         ret     c
         ld      hl, (t_start)
-        ld      de, 1
+        ld      a, (t_dirblk)
+        ld      e, a
+        ld      d, 0
         jp      free_extent
 
 ; LINK: no hard links in FS1 (explicit refusal).
@@ -2006,7 +2220,7 @@ f1_link:
         ret
 
         ENDIF
-        IF      NOT DEFINED FS1_UTL
+        IF      NOT DEFINED FS1_UTL AND NOT DEFINED FS1_WRT
 ; ---- PATH ----
 ; Grammar: [FD0:|RD0:|RD1:] [/] [component [/ comp]]
 ; One level: at most a directory and a file.  A third
@@ -2309,7 +2523,8 @@ f1_enum:
         jr      c, fe_maybe
         jr      fe_done
 fe_maybe:
-        or      a
+        inc     a                       ; test A keeping
+        dec     a                       ; the carry (corrupt)
         ret     nz                      ; corrupt
 fe_done:
         call    free_blocks
@@ -2439,10 +2654,27 @@ f1_rename:
 fr_file:
         call    find_in_dir
         jp      nc, fa_bad              ; new name exists
-        or      a
+        inc     a                       ; test A keeping
+        dec     a                       ; the carry (corrupt)
         ret     nz
         call    free_slot
+        jr      nc, fr_write
+        inc     a                       ; test A keeping
+        dec     a                       ; the carry (corrupt)
+        ret     nz                      ; corrupt
+        ld      hl, (w_dir)
+        ld      a, h
+        or      l
+        jp      z, fa_bad               ; root full
+        call    grow_dir                ; 15 -> 31 -> 63
         ret     c
+        ld      hl, (w_dir)
+        ld      (FS2PB + PB_DIR2), hl    ; new dest head
+        ld      hl, 0
+        ld      (FS2PB + PB_DIR2 + 2), hl
+        call    free_slot
+        ret     c
+fr_write:
         ; write saved entry under the new name
         ld      hl, namesave
         ld      de, ent16
@@ -2503,7 +2735,8 @@ f1_rebuild:
         jr      c, frb_maybe
         jr      frb_build
 frb_maybe:
-        or      a
+        inc     a                       ; test A keeping
+        dec     a                       ; the carry (corrupt)
         ret     nz
         ld      a, (t_dirflag)
         or      a
@@ -2700,7 +2933,7 @@ cb_mark_root:
         ld      de, 128
         call    cmp_hl_de
         pop     hl
-        jr      nc, cbm_bad             ; over 127 total
+        jp      nc, cbm_bad             ; over 127 total
         push    hl
         ld      de, 10
         add     hl, de
@@ -2739,14 +2972,29 @@ cbm_bad:
         scf
         ret
 cbm_dir:
-        ld      hl, 1
-        ld      (t_sec), hl
+        ld      a, e                    ; size must be
+        or      a                       ; 256 / 512 / 1024
+        jp      nz, cbm_bad
+        ld      a, d
+        cp      1
+        jr      z, cbm_sz
+        cp      2
+        jr      z, cbm_sz
+        cp      4
+        jp      nz, cbm_bad
+cbm_sz:
+        ld      (t_sec), a
+        xor     a
+        ld      (t_sec + 1), a
+        push    de                      ; expected blocks
         call    bit_set_range
+        pop     de
         jr      c, cbm_bad
         ; recurse into the subdirectory, saving the
         ; root scan state (block, blocks-left, entry
         ; offset, callback) and reloading the root
         ; block into DIRBUF afterwards
+        push    de                      ; expected blocks
         ld      hl, (t_blk)
         push    hl
         ld      a, (t_tmp2)
@@ -2764,6 +3012,10 @@ cbm_dir:
         ld      (t_tmp2), a
         pop     hl
         ld      (t_blk), hl
+        pop     de
+        ld      a, (t_dirblk)           ; header blocks
+        cp      d                       ; must match size
+        jp      nz, cbm_bad
         ld      hl, cb_mark_root
         ld      (t_ptr), hl
         ld      hl, 0
@@ -2790,7 +3042,7 @@ cb_mark_sub:
         ld      de, 128
         call    cmp_hl_de
         pop     hl
-        jr      nc, cbm_bad
+        jp      nc, cbm_bad
         push    hl
         ld      de, 10
         add     hl, de
@@ -2961,7 +3213,7 @@ ff_zlp:
         ret
 
         ENDIF
-        IF      NOT DEFINED FS1_UTL
+        IF      NOT DEFINED FS1_UTL AND NOT DEFINED FS1_WRT
 ; ---- compatibility entries (root only) ----
 ; compat find: HL = synthetic 16-byte entry at
 ; DIRBUF+16.  Directories are refused (old interface
@@ -3118,9 +3370,11 @@ cl_st_read:                             ; de blk, hl buf
 cl_stub_end:
         ENDIF
 
-; Entry stubs for the split build: the main module
-; refuses utility entries (the veneer routes them to
-; FS1UTL) and vice versa.
+; Entry stubs for the split build: each module
+; refuses the entries the veneer routes elsewhere
+; (main = probe/find/path/compat, FS1WRT = the
+; write classes, FS1UTL = enum/rename/rebuild/
+; format).
         IF      DEFINED FS1_UTL
 f1_find:
 f1_alloc:
@@ -3137,10 +3391,31 @@ fa_bad:
         scf
         ret
         ELSE
+        IF      DEFINED FS1_WRT
+f1_find:
+f1_path:
+f1_cfind:
+f1_cwrite:
+f1_cload:
 f1_enum:
 f1_rename:
 f1_rebuild:
 f1_format:
         scf
         ret
+        ELSE
+f1_alloc:
+f1_commit:
+f1_delete:
+f1_mkdir:
+f1_rmdir:
+f1_link:
+f1_enum:
+f1_rename:
+f1_rebuild:
+f1_format:
+fa_bad:
+        scf
+        ret
+        ENDIF
         ENDIF

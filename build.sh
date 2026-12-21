@@ -806,6 +806,7 @@ PYEOF
 # format ID 6): main + utility overlay on the FSMOD frame.
 "$PASMO" -I src src/fs1mod.z80 build/fs1mod.bin build/fs1mod.lst
 "$PASMO" -I src src/fs1utl.z80 build/fs1utl.bin build/fs1utl.lst
+"$PASMO" -I src src/fs1wrt.z80 build/fs1wrt.bin build/fs1wrt.lst
 "$PASMO" -I src src/fs2tst.z80 build/fs2tst.bin build/fs2tst.lst
 # CPMOD / CPMTST (foreign CP/M format, spec 3.7.3 ID 2
 # / 3.8 X1-2D DPB): the module rides the FSMOD frame
@@ -854,7 +855,7 @@ python3 - <<'PYEOF'
 import os, re, sys
 for name, cap in (("fsmven", 1632), ("fsmven-test", 1632),
                   ("fs2mod", 3968), ("fs2utl", 3968),
-                  ("fs1mod", 3968), ("fs1utl", 3968),
+                  ("fs1mod", 3968), ("fs1utl", 3968), ("fs1wrt", 3968),
                   ("cpmod", 3968), ("fatmod", 3968),
                   ("fatutl", 3968), ("sosmod", 3968),
                   ("sosutl", 3968), ("mnxmod", 3968),
@@ -872,7 +873,7 @@ for name, cap in (("fsmven", 1632), ("fsmven-test", 1632),
 # must immediately follow their main row, and the
 # veneer header must be FSMV/ABI 1.
 mods = {"FS2MOD": "fs2mod", "FS2UTL": "fs2utl",
-        "FS1MOD": "fs1mod", "FS1UTL": "fs1utl",
+        "FS1MOD": "fs1mod", "FS1UTL": "fs1utl", "FS1WRT": "fs1wrt",
         "CPMMOD": "cpmod",
         "FATMOD": "fatmod", "FATUTL": "fatutl",
         "SOSMOD": "sosmod", "SOSUTL": "sosutl",
@@ -887,7 +888,7 @@ src = open("src/fsmven.z80").read()
 # (id, entry-class caps, 3-char name suffix; the
 # prefix comes from the main row) and must
 # immediately follow their main row or another
-# overlay of the same format.  17 production rows
+# overlay of the same format.  18 production rows
 # plus the FSM_REG_TEST row.
 rows = []
 main_prefix = ""
@@ -905,8 +906,8 @@ for m in re.finditer(r"db\s+(\d+|07fh),\s+(0[0-9a-f]+h)"
         name = main_prefix + name
     rows.append((fid, int(m.group(2)[:-1], 16), name,
                  is_main))
-if len(rows) != 18:
-    sys.exit(f"fsmven registry: {len(rows)} rows parsed, want 18")
+if len(rows) != 19:
+    sys.exit(f"fsmven registry: {len(rows)} rows parsed, want 19")
 prev = None
 for fid, caps, name, is_main in rows:
     data = open(f"build/{mods[name]}.bin", "rb").read()
@@ -919,7 +920,7 @@ for fid, caps, name, is_main in rows:
         sys.exit(f"{name}: entry table overruns the module")
     prev = (fid, caps)
 # fsm_ovl_setup scans the minix overlay caps column
-# (registry + 56, 5-byte stride) as the stash-slot
+# (registry + 61, 5-byte stride) as the stash-slot
 # order table: pin the row order it depends on.
 mnx_caps = [caps for fid, caps, name, is_main in rows
             if fid == 5 and not is_main]
@@ -1674,6 +1675,7 @@ src/shbody.scm /.SHBODY 0
 build/fsmven.bin /.FSMVEN 0xefa0
 build/fs2mod.bin /.FS2MOD 0xd000
 build/fs1mod.bin /.FS1MOD 0xd000
+build/fs1wrt.bin /.FS1WRT 0xd000
 build/cpmod.bin /.CPMMOD 0xd000
 build/fatmod.bin /.FATMOD 0xd000
 build/fatutl.bin /.FATUTL 0xd000
@@ -1793,6 +1795,7 @@ build/mnxfmt.bin /.MNXFMT 0xd000
 build/mnxrb.bin /.MNXRB 0xd000
 build/fs2utl.bin /.FS2UTL 0xd000
 build/fs1mod.bin /.FS1MOD 0xd000
+build/fs1wrt.bin /.FS1WRT 0xd000
 build/fs1utl.bin /.FS1UTL 0xd000
 build/gtledit-x1.bin /.GTLEDIT 0xe180
 build/dbgovl.bin /.DBGOVL 0xefa0
@@ -2790,6 +2793,11 @@ EOF
 # on shell.d88 / fd.d88 / tools.d88) came off disk 2
 # and MT + WAVTAPE + .CFAUOVL (24) joined it, so the
 # UNI# set carries the tape-audio capture path.
+# FS1 three-module split (2026-12-21, subdirectory
+# growth): disk 2 carries .FS1MOD + .FS1WRT; .FS1UTL
+# (enum/rename/rebuild/format) does not fit with the
+# write overlay and came off disk 2 (still on
+# tos/fd/uni3; defined failure from disk 2 alone).
 python3 tools/mkd88 build/bootstub.bin build/uni2.d88 0x2000 0x2000 full tp=1c
 SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/uni2.d88 --label=UNI2 --force
 for d in BIN SHARE; do
@@ -2812,7 +2820,7 @@ build/fsmven.bin /.FSMVEN 0xefa0
 build/fs2mod.bin /.FS2MOD 0xd000
 build/fs2utl.bin /.FS2UTL 0xd000
 build/fs1mod.bin /.FS1MOD 0xd000
-build/fs1utl.bin /.FS1UTL 0xd000
+build/fs1wrt.bin /.FS1WRT 0xd000
 build/tscm.bin /BIN/TSCM 0x4000
 build/scc.bin /BIN/SCC 0x4000
 build/sci.bin /BIN/SCI 0x4000
@@ -2934,6 +2942,7 @@ build/mnxfmt.bin /.MNXFMT 0xd000
 build/mnxrb.bin /.MNXRB 0xd000
 build/fs2utl.bin /.FS2UTL 0xd000
 build/fs1mod.bin /.FS1MOD 0xd000
+build/fs1wrt.bin /.FS1WRT 0xd000
 build/fs1utl.bin /.FS1UTL 0xd000
 build/pathrun.bin /PATHRUN 0x4000
 build/gwdrv.bin /GWDRV 0x9000
@@ -3038,6 +3047,7 @@ build/sysovl.bin /.SYSOVL 0xefa0
 build/fsmven.bin /.FSMVEN 0xefa0
 build/fs2mod.bin /.FS2MOD 0xd000
 build/fs1mod.bin /.FS1MOD 0xd000
+build/fs1wrt.bin /.FS1WRT 0xd000
 build/fs2utl.bin /.FS2UTL 0xd000
 build/pathrun.bin /PATHRUN 0x4000
 build/ddovl.ovl /DDOVL 0
@@ -3249,6 +3259,7 @@ python3 tools/putfiles build/tos.d88 --fs1 \
     build/fs2mod.bin .FS2MOD 0xd000 \
     build/fs2utl.bin .FS2UTL 0xd000 \
     build/fs1mod.bin .FS1MOD 0xd000 \
+    build/fs1wrt.bin .FS1WRT 0xd000 \
     build/fs1utl.bin .FS1UTL 0xd000 \
     build/gtledit-tos.bin GTLEDIT 0xe180 \
     build/rmm.bin RMM 0x4000 \

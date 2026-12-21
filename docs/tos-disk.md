@@ -14,7 +14,7 @@
 - INIT はありません（`.INIT`／`INITRC` を収録しません）。
   起動時に自動で読み込まれるのはコアサービス層まで
   （`.TOSBODY`／`.SHELL` と、FS／MM に必要な
-  `.FSMVEN`／`.FS1MOD`／`.FS1UTL`／`.FS2MOD`／`.FS2UTL`／`.EPOOL` の遅延
+  `.FSMVEN`／`.FS1MOD`／`.FS1WRT`／`.FS1UTL`／`.FS2MOD`／`.FS2UTL`／`.EPOOL` の遅延
   ロード）で、標準シェル TMSH のプロンプトが出ます。
 - 標準常駐モジュールはすべて明示ロードです。
   GTLEDIT はドット無しの `GTLEDIT` として収録して
@@ -34,7 +34,7 @@
 
 | 分類 | ファイル |
 |---|---|
-| 起動系（自動） | .TOSBODY、.SHELL、.EPOOL、.FSMVEN、.FS1MOD、.FS1UTL、.FS2MOD、.FS2UTL |
+| 起動系（自動） | .TOSBODY、.SHELL、.EPOOL、.FSMVEN、.FS1MOD、.FS1WRT、.FS1UTL、.FS2MOD、.FS2UTL |
 | 標準常駐（明示ロード） | GTLEDIT、RMM、BLINK、MON |
 | 標準外部コマンド | PWD、CWD、CD（CWD の別名）、DIR、COPY、DEL、REN、NEWFILE、MKDIR、DELDIR |
 | 支援（標準セット外） | FSUTIL、FDIR、FCOPY、FNEW、REBUILD、MKTAPE、MKTOSD |

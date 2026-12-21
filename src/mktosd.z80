@@ -82,7 +82,7 @@ STAGE_END       equ     0d000h  ; X1: below the EPOOL seat
                                 ; 24 KB and MKTOSD itself
                                 ; no longer fit.
         ENDIF
-NFILES          equ     10      ; TOSBODY SHELL + 8 optional
+NFILES          equ     11      ; TOSBODY SHELL + 9 optional
 
         org     04000h
         jp      mk_main
@@ -1008,6 +1008,8 @@ filetab:
         dw      0, 0, 0
         db      ".FS1MOD   "     ; FS1 claim before the
         dw      0, 0, 0          ; optional residents:
+        db      ".FS1WRT   "
+        dw      0, 0, 0
         db      ".FS1UTL   "     ; staging room is tight
         dw      0, 0, 0
         db      ".EPOOL    "

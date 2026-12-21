@@ -93,25 +93,43 @@ def parse(img, offs):
             start, size, load = struct.unpack_from("<HHH", e, 10)
             entries.append((name, start, size, load, blk))
             if hier and load == 0xFFFF:
-                # one-level subdirectory block (spec 3.7.9)
+                # one-level subdirectory extent (spec
+                # 3.7.9): version 1 = 1 block / 15
+                # entries, version 2 = 2 or 4 contiguous
+                # blocks / 31 or 63 entries (staged
+                # growth); root size is 256 * blocks.
                 try:
                     sub = rec(img, offs, start)
                 except KeyError:
                     sub = bytes(256)
-                if sub[0:4] != b"TSD1" or sub[4] != 1:
+                nblk_sub = 0
+                if sub[0:4] == b"TSD1" and sub[4] == 1:
+                    nblk_sub = 1
+                elif (sub[0:4] == b"TSD1" and sub[4] == 2
+                        and sub[5] in (2, 4)):
+                    nblk_sub = sub[5]
+                if not nblk_sub or size != 256 * nblk_sub:
                     entries.append((name + "/<bad TSD1>", start,
                                     size, load, blk))
                     continue
-                for i in range(15):
-                    se = sub[16 + 16 * i:32 + 16 * i]
-                    if se[0] == 0:
-                        continue
-                    sname = se[0:10].decode(
-                        "ascii", "replace").rstrip()
-                    sstart, ssize, sload = struct.unpack_from(
-                        "<HHH", se, 10)
-                    entries.append((name + "/" + sname, sstart,
-                                    ssize, sload, blk))
+                for b in range(nblk_sub):
+                    try:
+                        sec = rec(img, offs, start + b)
+                    except KeyError:
+                        sec = bytes(256)
+                    base = 16 if b == 0 else 0
+                    for i in range(15 if b == 0 else 16):
+                        se = sec[base + 16 * i:
+                                 base + 16 * i + 16]
+                        if se[0] == 0:
+                            continue
+                        sname = se[0:10].decode(
+                            "ascii", "replace").rstrip()
+                        sstart, ssize, sload = \
+                            struct.unpack_from("<HHH", se, 10)
+                        entries.append(
+                            (name + "/" + sname, sstart,
+                             ssize, sload, blk))
     extents = None
     if flags & 1:
         isec = rec(img, offs, idxrec if idxrec else 40)
@@ -140,6 +158,8 @@ def validate(p):
         if len(p["entries"]) > 127:
             return "invalid: FS1 entry total over 127"
         for name, _st, _sz, load, _blk in p["entries"]:
+            if "<bad TSD1>" in name:
+                return f"invalid: bad FS1 subdirectory {name}"
             if "/" in name and load == 0xFFFF:
                 return f"invalid: nested FS1 directory {name}"
     elif not (p["flags"] & 1):

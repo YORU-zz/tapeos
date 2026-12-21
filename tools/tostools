@@ -19,8 +19,11 @@ All on-disk forms are supported:
     extent to the index (adjacent extents are merged).
   * FS1 form (spec 3.7.9): the FS0 root layout plus
     one-level subdirectories (a root entry with load
-    0xFFFF points at a "TSD1" block of 15 entries; 127
-    live entries volume-wide).  Descriptor generation 3,
+    0xFFFF points at a "TSD1" extent of 15 entries,
+    growing in stages to 31 / 63 entries as a
+    version-2 contiguous 2/4-block extent when a put
+    finds it full; 127 live entries volume-wide).
+    Descriptor generation 3,
     flags 7, "TSF1" superblock at record 41.  Paths are
     NAME or DIR/FILE with 1..10-character components.
   * FS2 form (spec 3.7.2): general hierarchical
@@ -293,16 +296,71 @@ class Disk:
         o = self.offs[rec]
         return bytes(self.img[o:o + SECTOR])
 
-    def _subsec(self, block):
-        if block not in self.subsecs:
-            if block not in self.offs:
-                die("subdirectory block %d not materialised" % block)
-            sec = bytearray(self.sector(block))
-            if sec[0:4] != b"TSD1" or sec[4] != 1:
+    def _subdir(self, start, size):
+        """[(block, bytearray)] of a subdirectory extent,
+        header and root size cross-checked (spec 3.7.9):
+        version 1 = 1 block / 15 entries, version 2 =
+        2 or 4 contiguous blocks / 31 or 63 entries."""
+        if start not in self.subsecs:
+            if start not in self.offs:
+                die("subdirectory block %d not materialised"
+                    % start)
+            sec = bytearray(self.sector(start))
+            if sec[0:4] != b"TSD1":
                 die("subdirectory block %d has no TSD1 header; "
-                    "refusing" % block)
-            self.subsecs[block] = sec
-        return self.subsecs[block]
+                    "refusing" % start)
+            if sec[4] == 1:
+                nblk = 1
+            elif sec[4] == 2 and sec[5] in (2, 4):
+                nblk = sec[5]
+            else:
+                die("subdirectory block %d has TSD1 version %d "
+                    "blocks %d; refusing"
+                    % (start, sec[4], sec[5]))
+            if size != SECTOR * nblk:
+                die("subdirectory block %d size %d does not "
+                    "match its %d-block header; refusing"
+                    % (start, size, nblk))
+            self.subsecs[start] = sec
+            for b in range(1, nblk):
+                if start + b not in self.offs:
+                    die("subdirectory block %d not materialised"
+                        % (start + b))
+                self.subsecs[start + b] = bytearray(
+                    self.sector(start + b))
+        nblk = size // SECTOR
+        return [(start + b, self.subsecs[start + b])
+                for b in range(nblk)]
+
+    def _grow_subdir(self, dent):
+        """Grow a full subdirectory 15 -> 31 -> 63 by
+        relocating its extent (spec 3.7.9 staged
+        growth); returns the new root entry tuple.
+        The directory head block changes."""
+        name, start, size, _load, loc = dent
+        blocks = self._subdir(start, size)
+        nblk = len(blocks)
+        if nblk >= 4:
+            die("subdirectory %s is full (63)" % name)
+        newblk = nblk * 2
+        newstart = self.alloc(newblk)
+        for b in range(newblk):
+            if b < nblk:
+                sec = bytearray(blocks[b][1])
+                if b == 0:
+                    sec[4] = 2
+                    sec[5] = newblk
+            else:
+                sec = bytearray(SECTOR)
+            self.subsecs[newstart + b] = sec
+        for block, _sec in blocks:
+            del self.subsecs[block]
+        (_kind, blk), eoff = loc
+        esec = self.dsecs[blk]
+        struct.pack_into("<HH", esec, eoff + 10,
+                         newstart, SECTOR * newblk)
+        self.release(start, nblk)
+        return (name, newstart, SECTOR * newblk, 0xFFFF, loc)
 
     def entries(self):
         """[(name, start, size, load, loc)] for live entries;
@@ -319,17 +377,22 @@ class Disk:
             start, size, load = struct.unpack_from("<HHH", e, 10)
             out.append((name, start, size, load, (("root", blk), eoff)))
             if self.hier and load == 0xFFFF:
-                sec = self._subsec(start)
-                for i in range(15):
-                    se = sec[16 + 16 * i:32 + 16 * i]
-                    if se[0] == 0:
-                        continue
-                    sname = bytes(se[0:10]).decode(
-                        "ascii", "replace").rstrip()
-                    sstart, ssize, sload = struct.unpack_from(
-                        "<HHH", se, 10)
-                    out.append((name + "/" + sname, sstart, ssize,
-                                sload, (("sub", start), 16 + 16 * i)))
+                for block, sec in self._subdir(start, size):
+                    base = 16 if block == start else 0
+                    for i in range(15 if block == start
+                                   else 16):
+                        se = sec[base + 16 * i:
+                                 base + 16 * i + 16]
+                        if se[0] == 0:
+                            continue
+                        sname = bytes(se[0:10]).decode(
+                            "ascii", "replace").rstrip()
+                        sstart, ssize, sload = \
+                            struct.unpack_from("<HHH", se, 10)
+                        out.append(
+                            (name + "/" + sname, sstart,
+                             ssize, sload,
+                             (("sub", block), base + 16 * i)))
         return out
 
     def _sec_of(self, loc):
@@ -448,9 +511,14 @@ class Disk:
         ent = self.find(name)
         if ent is None or ent[3] != 0xFFFF:
             die("%s is not a subdirectory" % name)
-        sec = self._subsec(ent[1])
-        if any(sec[16 + 16 * i] for i in range(15)):
-            die("%s is not empty" % name)
+        for block, sec in self._subdir(ent[1], ent[2]):
+            base = 16 if block == ent[1] else 0
+            if any(sec[base + 16 * i]
+                   for i in range(15 if block == ent[1]
+                                  else 16)):
+                die("%s is not empty" % name)
+        for block, _sec in self._subdir(ent[1], ent[2]):
+            del self.subsecs[block]
         self.delete(ent)
 
     def put(self, data, name, load, replace=False):
@@ -493,9 +561,20 @@ class Disk:
             dent = self.find(dname)
             if dent is None or dent[3] != 0xFFFF:
                 die("%s is not a subdirectory (mkdir first)" % dname)
-            sec = self._subsec(dent[1])
-            free = [(("sub", dent[1]), 16 + 16 * i)
-                    for i in range(15) if sec[16 + 16 * i] == 0]
+            def sub_free(dent):
+                out = []
+                for block, sec in self._subdir(dent[1],
+                                               dent[2]):
+                    base = 16 if block == dent[1] else 0
+                    out += [(("sub", block), base + 16 * i)
+                            for i in range(
+                                15 if block == dent[1] else 16)
+                            if sec[base + 16 * i] == 0]
+                return out
+            free = sub_free(dent)
+            if not free:
+                dent = self._grow_subdir(dent)
+                free = sub_free(dent)
         if not free:
             die("directory is full")
         if len(data) > 0xFFFF:

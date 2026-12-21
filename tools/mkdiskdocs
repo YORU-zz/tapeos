@@ -126,6 +126,7 @@ ELEMENTS = {
     ".CPMMOD": "CP/M 外来形式モジュール",
     ".FS1MOD": "FS1 主モジュール",
     ".FS1UTL": "FS1 ユーティリティ・モジュール",
+    ".FS1WRT": "FS1 書込みモジュール",
     ".FATMOD": "DOS-FAT16 外来形式主モジュール",
     ".FATUTL": "DOS-FAT16 ユーティリティ・オーバーレイ",
     ".SOSMOD": "S-OS／Hu-BASIC 外来形式主モジュール",

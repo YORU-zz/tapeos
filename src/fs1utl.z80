@@ -1,15 +1,23 @@
-; fs1utl.z80 - FS1UTL: the FS1 file-layer module
+; fs1utl.z80 - FS1UTL: the utility FS1 file-layer module
 ; (spec 3.7.9), an FSMOD module (spec 3.7.3).  FS1 is
 ; TOSD plus one level of hierarchy: the flat 127-entry
-; TOSD root table of ver.0, subdirectory blocks holding
-; 15 TOSD entries each, names of 10 characters, and a
-; volume-wide cap of 127 live entries.  It is an
-; independent on-disk format, not a depth-limited FS2:
-; descriptor generation 3, flags bit0+bit1+bit2, +5 = 8
-; root blocks, a "TSF1" superblock beside the TOSF free
-; index.  The service boundary is the generic FSMOD one
-; (the same PB contract FAT/minix ride), so the existing
+; TOSD root table of ver.0, subdirectory extents
+; holding 15 TOSD entries at MKDIR and growing in
+; stages to 31 / 63 entries (version-2 header,
+; contiguous 2/4-block extent), names of 10
+; characters, and a volume-wide cap of 127 live
+; entries.  It is an independent on-disk format, not
+; a depth-limited FS2: descriptor generation 3,
+; flags bit0+bit1+bit2, +5 = 8 root blocks, a "TSF1"
+; superblock beside the TOSF free index.  The service
+; boundary is the generic FSMOD one (the same PB
+; contract FAT/minix ride), so the existing
 ; hierarchical consumers work on FS1 unchanged.
+; Split (2026-12-21, subdirectory growth): the main
+; module keeps probe/find/path/compat, FS1WRT the
+; write classes (alloc/commit/delete/mkdir/rmdir/
+; link), FS1UTL enum/rename/rebuild/format; the
+; veneer routes by entry class (spec 3.7.3).
 IOCS_BASE       equ     0e400h
 DIRBUF          equ     0e500h
 IDXBUF          equ     0e700h

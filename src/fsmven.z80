@@ -38,7 +38,7 @@ FSM_STASH_ADDR  equ     028000h         ; EMM pool page 40
         include "src/fsmdef.inc"
 
         org     0efa0h
-        db      "FSMV", 1, 0, 0, 0
+        db      "FSMV", 1, "MOD"  ; +5..7: suffix string
 ; Entry: remember the core table, build JP slots for
 ; the nucleus routines, dispatch on C. A/B preserved.
 fsmven_entry:
@@ -94,6 +94,11 @@ fsm_jp_ensure   equ     fsm_jps + 6
 ; fsm_cell_arg fetches it (return address +1) and
 ; falls into fsm_cell: a = offset -> hl = cell
 ; address (bc/de/flags kept by the fetch).
+; fsm_cell_i is the trampoline for the one caller
+; whose inline byte follows the call to fsm_cell_i
+; itself (fsm_cell_arg reads it through the stacked
+; return addresses; calling fsm_cell_arg directly
+; would read the wrong stacked address).
 fsm_cell_i:
         call    fsm_cell_arg
         ret
@@ -585,8 +590,7 @@ fho_popbad:
         pop     hl
         scf
         ret
-fsm_modstr:
-        db      "MOD"
+fsm_modstr      equ     0efa0h + 5    ; "MOD" in the header
 fsm_magic:
         db      "FSMD"
 
@@ -619,7 +623,7 @@ fsm_ovl_setup:
         ld      a, (fsm_ovlcaps)
         cp      002h
         jr      z, fsm_os_util
-        ld      hl, fsm_registry + 56   ; minix write/
+        ld      hl, fsm_registry + 61   ; minix write/
         ld      bc, 0601h               ; format overlay
 fsm_os_lp:                              ; caps column,
         cp      (hl)                    ; 5B row stride;
@@ -870,9 +874,10 @@ fsm_row_caps:
         inc     hl
         ld      a, (hl)
         dec     hl
-        ld      ixl, a                  ; ix dead in veneer
-        and     0c2h
-        ld      a, ixl
+        and     0c2h                    ; zero = main row;
+        inc     hl                      ; reload caps (the
+        ld      a, (hl)                 ; ld/inc/dec here
+        dec     hl                      ; keep the flags)
         ret
 ; fsm_row_step: hl = registry row -> hl = next row.
 fsm_row_step:
@@ -1211,10 +1216,12 @@ fsm_rebegin:
 ; Clobbers af/c/de/hl; b kept (fd_jump entry index
 ; rides across fsm_ref_inc).
 fsm_seatent:
-        ld      a, (01a00h)             ; meta signature
+        ld      hl, 01a00h              ; meta signature
+        ld      a, (hl)
         cp      'D'                     ; "DDMM" head
         jr      nz, fsm_seat_no
-        ld      a, (01a04h)             ; meta version
+        ld      l, 4                    ; meta version
+        ld      a, (hl)
         cp      3
         jr      nz, fsm_seat_no
         ld      hl, 01a00h + 96 + 10    ; directory start
@@ -1289,6 +1296,8 @@ fsm_registry:
         db      "FS1"
         db      6, 002h     ; its utility overlay
         db      "UTL"
+        db      6, 040h     ; its write overlay
+        db      "WRT"
         db      3, 02dh, 6     ; DOS-FAT16 (3.8
                                         ; TOSFAT16): hier/
                                         ; foreign/compat/

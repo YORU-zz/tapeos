@@ -24,7 +24,9 @@ root layout with descriptor generation 3, flags 7
 and a "TSF1" superblock at record 41; a NAME of the
 form DIR/FILE places FILE in the one-level
 subdirectory DIR (created on first use, 15 entries
-each, 127 live entries volume-wide).  (--fs1 meant
+at first, growing in stages to 31 / 63 entries as a
+version-2 contiguous 2/4-block extent, spec 3.7.9;
+127 live entries volume-wide).  (--fs1 meant
 the flat form before 2026-12-21; that form is --fs0
 now, matching the FS0/FS1/FS2 terminology.)
 
@@ -149,7 +151,8 @@ def append_files(img, offs, img_path, specs):
     dsecs = {}
     names = set()
     free_slots = []
-    dirs = {}          # dir name -> [block, bytearray, free offsets]
+    dirs = {}          # dir name -> [start, nblk, root loc]
+    subsecs = {}       # subdir block -> bytearray
     live = 0
     for blk, eoff in _slots(nblk):
         if blk not in dsecs:
@@ -169,15 +172,32 @@ def append_files(img, offs, img_path, specs):
                 if sec[0:4] != b"TSD1":
                     raise SystemExit(
                         f"subdirectory {nm} has no TSD1 header; refusing")
-                sub_free = []
-                for i in range(15):
-                    se = sec[16 + 16 * i:32 + 16 * i]
-                    if se[0] == 0:
-                        sub_free.append(16 + 16 * i)
-                    else:
-                        live += 1
-                        names.add(nm + "/" + _entry_name(se))
-                dirs[nm] = [start, sec, sub_free]
+                if sec[4] == 1:
+                    nblk = 1
+                elif sec[4] == 2 and sec[5] in (2, 4):
+                    nblk = sec[5]
+                else:
+                    raise SystemExit(
+                        f"subdirectory {nm} TSD1 version {sec[4]} "
+                        f"blocks {sec[5]}; refusing")
+                if size != 256 * nblk:
+                    raise SystemExit(
+                        f"subdirectory {nm} size {size} does not "
+                        f"match its {nblk}-block header; refusing")
+                subsecs[start] = sec
+                for b in range(nblk):
+                    if b:
+                        o = offs[start + b]
+                        subsecs[start + b] = bytearray(
+                            img[o:o + 256])
+                    base = 16 if b == 0 else 0
+                    for i in range(15 if b == 0 else 16):
+                        se = subsecs[start + b][
+                            base + 16 * i:base + 16 * i + 16]
+                        if se[0] != 0:
+                            live += 1
+                            names.add(nm + "/" + _entry_name(se))
+                dirs[nm] = [start, nblk, (blk, eoff)]
     extents = None
     if is_index:
         io = offs[idxrec]
@@ -201,6 +221,50 @@ def append_files(img, offs, img_path, specs):
             raise SystemExit(f"no free extent fits {what}; refusing")
         raise AssertionError("legacy alloc handled by caller")
 
+    def release(start, nrec):
+        merged = []
+        for st, ln in sorted(extents + [[start, nrec]]):
+            if merged and merged[-1][0] + merged[-1][1] == st:
+                merged[-1][1] += ln
+            else:
+                merged.append([st, ln])
+        if len(merged) > 62:
+            raise SystemExit(
+                "free index overflow; run REBUILD on the guest")
+        extents[:] = merged
+
+    def sub_free(dname):
+        start, nblk, _loc = dirs[dname]
+        out = []
+        for b in range(nblk):
+            base = 16 if b == 0 else 0
+            out += [(start + b, base + 16 * i)
+                    for i in range(15 if b == 0 else 16)
+                    if subsecs[start + b][base + 16 * i] == 0]
+        return out
+
+    def grow_dir(dname):
+        start, nblk, (blk, eoff) = dirs[dname]
+        if nblk >= 4:
+            raise SystemExit(f"subdirectory {dname} is full (63)")
+        newblk = nblk * 2
+        newstart = alloc(newblk, dname)
+        for b in range(newblk):
+            if b < nblk:
+                sec = bytearray(subsecs[start + b])
+                if b == 0:
+                    sec[4] = 2
+                    sec[5] = newblk
+            else:
+                sec = bytearray(256)
+            subsecs[newstart + b] = sec
+        for b in range(nblk):
+            del subsecs[start + b]
+        _put_entry(dsecs[blk], eoff, dname, newstart,
+                   256 * newblk, 0xFFFF)
+        release(start, nblk)
+        dirs[dname] = [newstart, newblk, (blk, eoff)]
+
     nextfree = struct.unpack_from("<H", hdr, 6)[0]
     for path, name, load in specs:
         dname, fname = _split_name(name, hier)
@@ -219,7 +283,8 @@ def append_files(img, offs, img_path, specs):
             sec[4] = 1
             blk, eoff = free_slots.pop(0)
             _put_entry(dsecs[blk], eoff, dname, blkrec, 256, 0xFFFF)
-            dirs[dname] = [blkrec, sec, [16 + 16 * i for i in range(15)]]
+            subsecs[blkrec] = sec
+            dirs[dname] = [blkrec, 1, (blk, eoff)]
             names.add(dname)
             live += 1
         if hier and live + 1 > 127:
@@ -247,10 +312,13 @@ def append_files(img, offs, img_path, specs):
             blk, eoff = free_slots.pop(0)
             _put_entry(dsecs[blk], eoff, fname, start, len(data), load)
         else:
-            _blkrec, sec, sub_free = dirs[dname]
-            if not sub_free:
-                raise SystemExit(f"subdirectory {dname} is full (15)")
-            _put_entry(sec, sub_free.pop(0), fname, start, len(data), load)
+            free = sub_free(dname)
+            if not free:
+                grow_dir(dname)
+                free = sub_free(dname)
+            blkrec, eoff = free[0]
+            _put_entry(subsecs[blkrec], eoff, fname, start,
+                       len(data), load)
         names.add(name)
         live += 1
         print(f"{img_path}: file '{name}' ({len(data)} bytes, load "
@@ -260,7 +328,7 @@ def append_files(img, offs, img_path, specs):
     for blk, sec in dsecs.items():
         o = offs[DIRREC + blk]
         img[o:o + 256] = sec
-    for blkrec, sec, _free in dirs.values():
+    for blkrec, sec in subsecs.items():
         o = offs[blkrec]
         img[o:o + 256] = sec
     if is_index:
@@ -348,7 +416,7 @@ def main():
     # slot at first use, their block record is assigned
     # after the file data
     root_slots = _slots(nblk)
-    dirs = {}          # name -> [sec, next sub slot index, root (blk,eoff)]
+    dirs = {}          # name -> [entries, root (blk,eoff)]
     rec = DATAREC0
     for (path, name, load), (dname, fname) in zip(specs, parsed):
         if load == 0xFFFF:
@@ -368,30 +436,41 @@ def main():
             o = offs[rec + i]
             img[o:o + 256] = chunk
         if dname is not None and dname not in dirs:
-            sec = bytearray(256)
-            sec[0:4] = b"TSD1"
-            sec[4] = 1
-            dirs[dname] = [sec, 0, root_slots.pop(0)]
+            dirs[dname] = [[], root_slots.pop(0)]
         if dname is None:
             blk, eoff = root_slots.pop(0)
             _put_entry(dsecs[blk], eoff, fname, rec, len(data), load)
         else:
-            sec, idx, _root = dirs[dname]
-            if idx >= 15:
-                raise SystemExit(f"subdirectory {dname} is full (15)")
-            _put_entry(sec, 16 + 16 * idx, fname, rec, len(data), load)
-            dirs[dname][1] = idx + 1
+            if len(dirs[dname][0]) >= 63:
+                raise SystemExit(f"subdirectory {dname} is full (63)")
+            dirs[dname][0].append((fname, rec, len(data), load))
         print(f"{img_path}: file '{name}' ({len(data)} bytes, load "
               f"0x{load:04x}) at records {rec}..{rec + nrec - 1}")
         rec += nrec
-    # subdirectory blocks after the file data
-    for dname, (sec, _idx, (blk, eoff)) in dirs.items():
-        if rec + 1 > total:
+    # subdirectory extents after the file data, at the
+    # staged tier their entry count reaches (15/31/63)
+    for dname, (entries, (blk, eoff)) in dirs.items():
+        nblk = 1 if len(entries) <= 15 else \
+            2 if len(entries) <= 31 else 4
+        if rec + nblk > total:
             raise SystemExit(f"disk full at subdirectory {dname}")
-        _put_entry(dsecs[blk], eoff, dname, rec, 256, 0xFFFF)
-        o = offs[rec]
-        img[o:o + 256] = sec
-        rec += 1
+        secs = [bytearray(256) for _ in range(nblk)]
+        secs[0][0:4] = b"TSD1"
+        secs[0][4] = 1 if nblk == 1 else 2
+        if nblk > 1:
+            secs[0][5] = nblk
+        for idx, (fname, start, size, load) in enumerate(entries):
+            b = 0 if idx < 15 else 1 + (idx - 15) // 16
+            base = 16 if b == 0 else 0
+            i = idx if b == 0 else (idx - 15) % 16
+            _put_entry(secs[b], base + 16 * i, fname, start,
+                       size, load)
+        _put_entry(dsecs[blk], eoff, dname, rec,
+                   256 * nblk, 0xFFFF)
+        for b in range(nblk):
+            o = offs[rec + b]
+            img[o:o + 256] = secs[b]
+        rec += nblk
     if form != "legacy":
         struct.pack_into("<H", dsec, 6, total)     # pinned: "full"
         for blk in range(nblk):

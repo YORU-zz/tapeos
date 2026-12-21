@@ -93,11 +93,13 @@ tools/putfile <image.d88> <file.bin> <NAME> <loadaddr> [--fs1] [--rawname]
 意味と注意は putfiles と同じです。
 
 putfiles の `--fs1` は階層 FS1（TOSD＋1段階・127件。
-`DIR/FILE` 形式の名前でサブディレクトリを自動作成）の
+`DIR/FILE` 形式の名前でサブディレクトリを自動作成し、
+15件を超えると31件・63件へ段階成長）の
 意味です（2026-12-21 意味変更。従来の平坦形式は
 `--fs0`）。append 時は既存記述子から形式を判定します。
-tostools は FS1 の dir／info／get／put／del（`DIR/FILE`）、
-mkdir／rmdir、create `--fs1`、convert `--fs1|--fs0`
+tostools は FS1 の dir／info／get／put／del（`DIR/FILE`。
+put が満杯のサブディレクトリに当たると31件・63件へ
+段階成長）、mkdir／rmdir、create `--fs1`、convert `--fs1|--fs0`
 （FS0→FS1 は記述子＋スーパーブロック書換え、FS1→FS0 は
 サブディレクトリ無しの場合のみ）に対応します。
 fs1check の分類は fs0／fs1／fs2／invalid／legacy です
