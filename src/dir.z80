@@ -47,6 +47,11 @@
 ; DDMAP dir lines for the device: SG0: is every live
 ; segment plus the SG0: free/RDRESV/CAP summary,
 ; SYS: is the largest-run line plus the MM0: list.
+; Each segment prints a header line, 2-space indented
+; entries, then its FREE/CONTIG line (2026-12-21:
+; the header used to share the first entry's line, so
+; an entry-less segment read EM0:EM0:... and entry
+; columns did not align; DDMAP dir matches).
 ; A name pattern may follow the descriptor
 ; (SG0:FOO*) and filters entries; totals stay
 ; whole-device.  -v shows reservation entries, the
@@ -1213,9 +1218,14 @@ sg_k_lp:
         jp      C_CRLF
 
 ; sg_rd_total: hl = RAMDISK backing blocks (the
-; DDMAP dir RDRESV figure: RD_BLOCKS + RD_SHADOW).
+; DDMAP dir RDRESV figure: RD_BLOCKS plus RD_SHADOW
+; only while the shadow backing is active, mirroring
+; dd_rd_total; a stale shadow size must not count).
 sg_rd_total:
         ld      hl, (0e902h)            ; RD_BLOCKS
+        ld      a, (0e4c5h)             ; RD_SHADOW+4
+        or      a
+        ret     z
         ld      de, (0e4c1h)            ; RD_SHADOW
         add     hl, de
         ret
@@ -1228,6 +1238,7 @@ sg_list_dev:
         ld      a, (sg_cur)
         call    sg_dev_name
         call    C_PRTMSG
+        call    C_CRLF          ; header on its own line
         xor     a
         ld      (sg_slot), a
 sg_ent_lp:

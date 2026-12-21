@@ -51,11 +51,14 @@ dd-mmap セグメント（`MM0:`／`EM0:`／`GR0:`／`EM1:`／`SG0:`／`SYS:`）
 
 ```
 ts> dir SG0:
-MM0:  RMM          512 BLK@0018 PIN
-      BLINK        512 BLK@0016 PIN
+MM0:
+  RMM        512 BLK@0018 PIN
+  BLINK      512 BLK@0016 PIN
 MM0:15 FREE 15 CONTIG
-EM0:EM0:2044 FREE 2044 CONTIG
-GR0:GR0:190 FREE 190 CONTIG
+EM0:
+EM0:2044 FREE 2044 CONTIG
+GR0:
+GR0:190 FREE 190 CONTIG
 SG0: 2249 FREE
 ```
 
@@ -64,6 +67,8 @@ SG0: 2249 FREE
 
 - `MM0:`／`EM0:`／`GR0:`／`EM1:`：そのセグメントのエントリ（2字下げで「名前 サイズ `BLK@`開始ブロック」と `PIN`／`SYS`／`SWAP`／`ZOMBIE`／`CLN` タグ。EM0:／EM1: の開始ブロックには `0x8000`、GR0: には `0x4000` のタグが付きます）と、末尾に「空きブロック数 `FREE` 最大連続 `CONTIG`」を表示します。予約エントリ（`.BOOT`／`.META` 等）は既定では隠し、`-v` で表示します（種別・参照数・世代の `K`／`R`／`G` タグと `FRAG` も `-v` のみ、DDMAP `-v` と同じ）。
 - `SG0:`：生きている全セグメントを順に表示し、最後に `SG0: 空き合計 FREE`（RAMDISK 裏付けがあれば `RDRESV`、cap があれば `CAP`）を表示します。`-v` では種別別ブロック数の `KINDS` 行も出ます。
+- 表示形式（2026-12-21 修正、DDMAP dir も同じ）：セグメントごとにヘッダー行、2字下げエントリ行、空き行の順です（以前はエントリ無しで `EM0:EM0:` と重複していました）。
+- `RDRESV` は SG0: 台帳外の RAMDISK 裏付け予約なので、確保しても `SG0: ... FREE` は減りません。RAMDISK の空きは `dir RD0:` で見てください（裏付け4096で初期化直後は `FREE: 4087 BLOCKS`）。
 - `SYS:`：`SYS: LARGEST 最大連続 CONTIG` の後に MM0: 一覧を表示します。
 - 記述子の後ろに名前パターンを付けられます（`dir SG0:R*`）。エントリだけを絞り込み、空き合計などの末尾表示はセグメント全体の値です。`-p` のページングも効きます（打ち切ると末尾表示は出しません）。
 - dd-mmap が未初期化（`DDMAP init` 前）の場合は `NOT INITIALISED`、無いセグメント（`init em1` 前の `EM1:` 等）は `NO DEVICE` と表示します。root disk は INITRC で `DDMAP init` まで実行するので、起動直後から表示できます（2026-12-20）。それ以外の盤では先に `DDMAP init` が必要です。

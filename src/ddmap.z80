@@ -2395,6 +2395,7 @@ dd_dir_dev:
         ld      (dd_dev), a
         call    dd_dev_name
         call    C_PRTMSG
+        call    C_CRLF          ; header on its own line
         xor     a
         ld      (dd_slot), a
 dd_dir_lp:
