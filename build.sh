@@ -368,29 +368,28 @@ PASMO="$PASMO" python3 tools/mkreloc "$(basename "$KCFG_NUCLEUS_SRC")" machine_x
     build/tapeos-shell.bin build/tapeos-x1.tosr \
     --equ KCFG_RAMDISK_NOVEL64=$KCFG_RAMDISK_NOVEL64 $TAPE_EQU
 # GTLEDIT line-editing engine (roadmap 175): position-fixed
-# overlay the shell loads into its work-page seat at boot;
-# packed as a file on every bootable shell disk below.
+# overlay loaded into its work-page seat at boot from the
+# dot-named file .GTLEDIT on every bootable shell disk
+# below.  One image serves every load path (2026-12-22):
+# the cur_x pointer (seat +8) is preset in the image to
+# the shared cell 0E900h (GTLED_CURX), so the dotless
+# explicit-load form GTLEDIT (TOS standard set, R GTLEDIT
+# / T GTLEDIT) and a manual R .GTLEDIT after boot (disk
+# swap, boot disk without the engine) work as-is, with no
+# boot-time patch.  The boot loaders still patch the same
+# value idempotently.  The history flag stays 'E' in the
+# image; the front marks it when .HISTMOD is resident.
 # GTLEDIT seat address comes from the address ledger
 # (tools/address-ledger.json), not a literal here.
 "$PASMO" --equ IOCS_BASE=0e400h \
     --equ GTLED_SEAT=$(python3 tools/address_ledger get gtledit-x1) \
+    --equ GTLED_CURX=0e900h \
     src/gtledit.z80 build/gtledit-x1.bin
-# TOS explicit-load GTLEDIT (2026-12-21, TOS standard
-# set): the same engine image with the cur_x pointer
-# (seat +8) preset to the shared cell 0E900h that INIT
-# patches in, packed dotless as GTLEDIT on tos.d88 /
-# tos.cmt.  Without the dot the front does not load it
-# at boot; the user loads it explicitly (R GTLEDIT /
-# T GTLEDIT) and GETLIN gates on the seat magic.  The
-# history flag stays 'E' (no history module: HISTMOD
-# is not in the TOS standard set).
 python3 - <<'PYEOF'
-img = bytearray(open("build/gtledit-x1.bin", "rb").read())
+img = open("build/gtledit-x1.bin", "rb").read()
 assert img[:4] == b"GTLE", img[:4]
-img[8] = 0x00
-img[9] = 0xE9                   # cur_x shared cell 0E900h
-open("build/gtledit-tos.bin", "wb").write(img)
-print(f"gtledit-tos.bin: {len(img)} bytes PASS")
+assert img[8:10] == b"\x00\xe9", img[8:10]  # cur_x preset
+print(f"gtledit-x1.bin: {len(img)} bytes PASS")
 PYEOF
 # HISTMOD command-line history module (2026-12-17): pool-seat
 # module at 09000h the GTLEDIT engine dispatches up/down/Enter
@@ -3306,7 +3305,7 @@ python3 tools/putfiles build/tos.d88 --fs1 \
     build/fs1mod.bin .FS1MOD 0xd000 \
     build/fs1wrt.bin .FS1WRT 0xd000 \
     build/fs1utl.bin .FS1UTL 0xd000 \
-    build/gtledit-tos.bin GTLEDIT 0xe180 \
+    build/gtledit-x1.bin GTLEDIT 0xe180 \
     build/rmm.bin RMM 0x4000 \
     build/blink.bin BLINK 0x4000 \
     build/mon.bin MON 0x4000 \
@@ -3343,7 +3342,7 @@ python3 tools/mkcmt build/tape1c/tapeos-1c.bin build/tapeos.cmt 0x1C00 0x1C00
 python3 tools/mkcmt build/tape1c/tapeos-1c.bin build/tos.cmt 0x1C00 0x1C00 \
     --file .SHELL:Bin:4000:build/shell-front.bin \
     --file .EPOOL:Bin:d000:build/epool.bin \
-    --file GTLEDIT:Bin:e180:build/gtledit-tos.bin \
+    --file GTLEDIT:Bin:e180:build/gtledit-x1.bin \
     --file RMM:Bin:4000:build/rmm.bin \
     --file BLINK:Bin:4000:build/blink.bin \
     --file MON:Bin:4000:build/mon.bin \

@@ -258,9 +258,11 @@ prt_loop:
 ; engine calls on the seat magic). The engine file carries
 ; its machine's seat address as its load address; the magic
 ; is verified against the name string and the cur_x pointer
-; is patched here, because the position-fixed engine cannot
-; name the (relocatable) image's variables itself (cur_y is
-; cur_x + 1 in every machine's data block).
+; is re-patched here. The image presets that pointer to
+; the shared cur_x cell (2026-12-22), so an explicit manual
+; load after boot (R .GTLEDIT / R GTLEDIT) also works; the
+; re-patch keeps this image's cur_x authoritative either
+; way (cur_y is cur_x + 1 in every machine's data block).
 ; When .INIT already seated the engine (init separation:
 ; resident loading is init's job), the seat magic is already
 ; there: skip the duplicate media load and only re-patch the

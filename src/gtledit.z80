@@ -1,10 +1,18 @@
 ; gtledit.z80 - GTLEDIT: the resident GETLIN line-editing engine
-; (roadmap 175). Assembled per machine with --equ IOCS_BASE and
-; --equ GTLED_SEAT; the shell loads the file "GTLEDIT" from the
-; boot disk into the work-page seat GTLED_SEAT at startup and
-; patches the cursor pointer. Without the engine (file
-; absent, load failed), GETLIN is exactly the classic
-; append + backspace line input.
+; (roadmap 175). Assembled per machine with --equ IOCS_BASE,
+; --equ GTLED_SEAT and --equ GTLED_CURX (the shared cur_x
+; cell). The dot-named file ".GTLEDIT" is loaded from the
+; boot disk into the work-page seat GTLED_SEAT at startup
+; (init, else the shell's gl_boot); the same image packed
+; dotless as "GTLEDIT" is the explicit-load form (TOS
+; standard set), and either name can also be loaded by
+; hand after boot (R .GTLEDIT / R GTLEDIT, T GTLEDIT on
+; tape) - the cursor pointer is preset in the image
+; (2026-12-22), so a manual load needs no patching and
+; GETLIN's seat-magic gate enables editing at once. The
+; boot loaders still patch the same value, idempotently.
+; Without the engine (file absent, load failed), GETLIN is
+; exactly the classic append + backspace line input.
 ;
 ; Seat layout (the file image IS the seat image):
 ;   +0  'G','T','L'       magic (verified by the loader)
@@ -19,10 +27,14 @@
 ;   +4  base (dw)         GETLIN's line buffer (set per call)
 ;   +6  pos  (db)         cursor offset in the line
 ;   +7  len  (db)         current length
-;   +8  curx (dw)         patched at boot: address of cur_x.
-;                         cur_y is cur_x + 1 in every machine's
-;                         data block, and ge_step_l relies on
-;                         that adjacency.
+;   +8  curx (dw)         address of cur_x, preset in the
+;                         image to the shared cell
+;                         (GTLED_CURX; X1 0E900h) so an
+;                         explicit manual load works as-is.
+;                         Boot loaders re-patch the same
+;                         value. cur_y is cur_x + 1 in every
+;                         machine's data block, and
+;                         ge_step_l relies on that adjacency.
 ;   +10 engine entry: a = key/char, b = max length.
 ;       Preserves b. Clobbers a, c, de, hl.
 ;
@@ -71,7 +83,7 @@ C_LOCATE        equ     IOCS_BASE + 21
 g_base: ds      2
 g_pos:  ds      1
 g_len:  ds      1
-g_curx: ds      2
+g_curx: dw      GTLED_CURX
 
 ; ---- entry / dispatch ----
 ge_main:
