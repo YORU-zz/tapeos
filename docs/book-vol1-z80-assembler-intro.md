@@ -471,3 +471,9 @@ MZ-80B/MZ-80K/PC-8801 にも核と IOCS 表
 （M4/NEWASM/TLINK/SAR/CC）、SmallC で書く方法と
 その壁（CC 用ライブラリが使えない理由）は
 [第2分冊](book-vol2-iocs-tools-smallc.md) です。
+SmallC が書けるようになった先の教材として、
+有名アルゴリズムのライブラリとサンプル
+[algorithms.md](algorithms.md)（`ALGO.C`、
+`smallc.d88` 収録）があります。Z80アセンブリ版
+ライブラリは空きセルで、本書の読者が移植する
+題材として同文書のマトリクスに明記しています。

@@ -311,10 +311,14 @@
 | `TOSBODY` | TMSH 核の旧形式イメージ（ドット無し旧名） | [font.d88](disk-overview.md#font-d88):`TOSBODY` |
 | `UNISTD.H` | C ヘッダファイル | [cc3.d88](disk-overview.md#cc3-d88):`LIB/UNISTD.H`、[tools.d88](disk-overview.md#tools-d88):`LIB/UNISTD.H` |
 
-## サンプル・文書・設定・データ・man ページ（245 件）
+## サンプル・文書・設定・データ・man ページ（249 件）
 
 | 要素 | 説明 | 収録盤：パス |
 |---|---|---|
+| `ALGO.C` | サンプル／付随ファイル | [smallc.d88](disk-overview.md#smallc-d88):`ALGO.C` |
+| `ALGOSAM2.C` | サンプル／付随ファイル | [smallc.d88](disk-overview.md#smallc-d88):`ALGOSAM2.C` |
+| `ALGOSAM3.C` | サンプル／付随ファイル | [smallc.d88](disk-overview.md#smallc-d88):`ALGOSAM3.C` |
+| `ALGOSAMP.C` | サンプル／付随ファイル | [smallc.d88](disk-overview.md#smallc-d88):`ALGOSAMP.C` |
 | `AWK.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/AWK.1` |
 | `C-TOOLS.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/C-TOOLS.1` |
 | `CAL.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/CAL.1` |

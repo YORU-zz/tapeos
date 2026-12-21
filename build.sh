@@ -2090,6 +2090,10 @@ python3 tools/putfiles build/smallc.d88 --fs0 \
     src/lit.c LIT.C 0x8000 \
     src/scdrv.c SCDRV.C 0x8000 \
     src/ccsample.c SAMPLE.C 0 \
+    src/algo.c ALGO.C 0 \
+    src/algosamp.c ALGOSAMP.C 0 \
+    src/algosam2.c ALGOSAM2.C 0 \
+    src/algosam3.c ALGOSAM3.C 0 \
     src/fedrv.scm FEDRV.SCM 0 \
     src/fe1.scm FE1.SCM 0 \
     src/fe0.scm FE0.SCM 0 \

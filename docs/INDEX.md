@@ -98,6 +98,9 @@ TapeOS の公開文書の一覧です。目的別に並べています。
 
 - [TinyBASIC 言語仕様（TBI／TBC）](lang-tinybasic.md)
 - [SmallC 言語仕様（SCC／SCI）](lang-smallc.md)
+- [有名アルゴリズム ライブラリとサンプル](algorithms.md) ―
+  ALGO.C（整列・探索・文字列・グラフ・数値・圧縮／暗号の教材版）と
+  サンプル3本。対象マトリクスと空きセルの理由つき。
 - [CC 言語仕様（フル K&R C）](lang-cc.md)
 - [Tiny Scheme 言語仕様](lang-tiny-scheme.md)
 - [WICS 言語仕様（互換サブセット）](lang-wics.md)
