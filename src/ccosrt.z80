@@ -5,15 +5,20 @@
 ; A separate CLIB.A archive member (CCOSRT.OBJ),
 ; pulled by TLINK only when a -Os object
 ; references one: putting the helpers in
-; ccrt.z80 grew every C program by 33 bytes and
+; ccrt.z80 grew every C program by 34 bytes and
 ; pushed M4/CLIBTST2 over their CFIO pool seats.
 ; __enter0: frameless __enter (no dw frame_size).
 ; The peephole rewrites call __enter/dw 0 to this.
+; The return address must be popped before pushing
+; IX: a plain push ix/ret returns to the saved IX
+; value, not to the function body (the -Os THSP
+; crash, 2026-12-21; fixed 2026-12-22).
 __enter0:
+        pop     hl
         push    ix
         ld      ix, 0
         add     ix, sp
-        ret
+        jp      (hl)
 
 ; __ixaddr: db disp -> HL = IX + disp.  Preserves
 ; A, BC and flags; clobbers DE (as the inline

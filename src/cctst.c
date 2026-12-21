@@ -25,6 +25,20 @@ static void ck(int cond, char *name)
     }
 }
 
+/* frameless chain: at -Os these prologues become
+ * call __enter0.  The first __enter0 returned to
+ * the saved IX value instead of the body, so any
+ * frameless call crashed (THSP mes, 2026-12-21).
+ * CCTST is built -Os so this stays covered. */
+static int fl_add(int a, int b)
+{
+    return a + b;
+}
+static int fl_wrap(int v)
+{
+    return fl_add(v, 1);
+}
+
 /* b + i and i + b on a local array (the TIAD
  * out_i shape), plus b[--i] */
 static int fmt275(char *dst)
@@ -91,6 +105,9 @@ int main(void)
     char grid[20][20];
 
     fails = 0;
+    /* frameless __enter0 chain (-Os) */
+    ck(fl_wrap(41) == 42, "enter0-wrap");
+    ck(fl_add(20, 22) == 42, "enter0-add");
     /* local array pointer arithmetic */
     ck(fmt275(dst) == 12, "fmt-i");
     ck(strcmp(dst, "275") == 0, "fmt275");

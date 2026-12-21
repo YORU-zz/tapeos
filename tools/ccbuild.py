@@ -315,7 +315,7 @@ def main():
                f"{OBJ}/clibtst.obj")
     # -Os: CLIBTST2 sits at its CFIO pool seat cap;
     # the CLIB.A members' -Os helper member costs
-    # 33 bytes and this recovers 8 of them
+    # 34 bytes and this recovers 8 of them
     compile_tu(f"{SRC}/clibtst2.c",
                f"{OBJ}/clibtst2.obj", "-Os")
     compile_tu(f"{SRC}/clibtst3.c",
@@ -325,8 +325,11 @@ def main():
     # CC codegen regression self-test
     # (2026-12-19): local array >127 bytes,
     # b + i decay, buf[len++] crossing 256.
+    # -Os on purpose: CCTST covers the frameless
+    # __enter0 prologue (broken until 2026-12-22,
+    # it returned to the saved IX value).
     compile_tu(f"{SRC}/cctst.c",
-               f"{OBJ}/cctst.obj")
+               f"{OBJ}/cctst.obj", "-Os")
     # C versions of the small filter tools, beside
     # the Z80 and WICS versions (docs/programs/
     # c-tools.md); linked below once CLIB.A exists.
@@ -366,11 +369,13 @@ def main():
                "tcobol", "tfort", "tpascal",
                "lint", "lint2", "prof", "prof2", "toolio",
                "sdbg", "sdbg2"]:
-        # THSP stays at -O1: -Os miscompiles it
-        # (interactive mes 12 crashes to STOP B
-        # DFB7 on xmil, 2026-12-21; -O1 runs).
-        # Its buffers are sized to fit the seat
-        # plus stack margin at -O1 (assert below).
+        # THSP stays at -O1: its buffers are sized
+        # to fit the seat plus stack margin at -O1
+        # (assert below).  The -Os crash seen here
+        # (interactive mes 12, STOP B DFB7 on xmil,
+        # 2026-12-21) was the broken __enter0
+        # helper, fixed 2026-12-22; all-Os THSP
+        # runs mes on xmil after the fix.
         compile_tu(f"{SRC}/{tu}.c", f"{OBJ}/{tu}.obj")
     # ccrt full (library) and truncated (CC resident:
     # cut the CFIO/signal/exec tail, library-only)
