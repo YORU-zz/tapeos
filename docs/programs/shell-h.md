@@ -12,13 +12,14 @@ h
 
 ## 引数
 
-引数はありません。何かを付けても無視されます。
+引数はありません。空白の後に何かを付けても無視されます。ただし `help` のように英字が直後に続く入力は単語として扱われ、`?` になります（単語形式のコマンドは `PIN`／`UNPIN` のみ。2026-12-21 修正）。
 
 ## 実行例
 
 ```
 >h
-H D E M G T S A F W R U I C X V N
+H D G T S A F W R U I Q C B M X V N Z L
+PIN [NAME] / UNPIN NAME: MM0: SWAP LOCK
 ; SEPARATES COMMANDS ON ONE LINE
 FULL HELP IS THE 'HELP' PROGRAM ON DISK
 KANJI IS THE 'KANJI' PROGRAM ON DISK

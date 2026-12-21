@@ -137,6 +137,25 @@ seq_dispatch:
         jr      nc, shell_loop
         ld      a, (hl)                 ; dispatch clobbers a
         ENDIF
+        ; Word boundary (2026-12-21): a letter right
+        ; after the command letter makes the whole
+        ; token a word, not a single-letter command
+        ; with glued arguments - "cd mm0:" must not
+        ; run C, nor "dir" run D (the dump). PIN /
+        ; UNPIN above are the only word commands.
+        ; Glued hex ("d2000", "g4000", "u1") and a
+        ; space / EOL / ';' after the letter keep
+        ; working exactly as before.
+        inc     hl                      ; hl -> 2nd char
+        ld      a, (hl)
+        call    upcase
+        cp      'A'
+        jr      c, word_ok
+        cp      'Z' + 1
+        jp      c, err_exit             ; word: not a command
+word_ok:
+        dec     hl                      ; hl -> command letter
+        ld      a, (hl)
         inc     hl                      ; hl -> args
         call    upcase
         cp      'H'
