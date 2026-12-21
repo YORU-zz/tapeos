@@ -311,7 +311,7 @@
 | `TOSBODY` | TMSH 核の旧形式イメージ（ドット無し旧名） | [font.d88](disk-overview.md#font-d88):`TOSBODY` |
 | `UNISTD.H` | C ヘッダファイル | [cc3.d88](disk-overview.md#cc3-d88):`LIB/UNISTD.H`、[tools.d88](disk-overview.md#tools-d88):`LIB/UNISTD.H` |
 
-## サンプル・文書・設定・データ・man ページ（240 件）
+## サンプル・文書・設定・データ・man ページ（245 件）
 
 | 要素 | 説明 | 収録盤：パス |
 |---|---|---|
@@ -346,7 +346,7 @@
 | `DIAGNOST.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/DIAGNOST.1` |
 | `DIFF.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/DIFF.1` |
 | `DIFFPATC.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/DIFFPATC.1` |
-| `DIR.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/DIR.1` |
+| `DIR.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/DIR.1` |
 | `DISASM.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/DISASM.1` |
 | `ECHO.1` | man ページ | [man.d88](disk-overview.md#man-d88):`MAN/ECHO.1` |
 | `EDAS.1` | man ページ | [man.d88](disk-overview.md#man-d88):`MAN/EDAS.1` |
@@ -358,7 +358,7 @@
 | `FALSE.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/FALSE.1` |
 | `FAMILY.PRO` | サンプル／付随ファイル | [tprolog.d88](disk-overview.md#tprolog-d88):`FAMILY.PRO` |
 | `FATOVL` | FAT 系オーバーレイ | [ddmap.d88](disk-overview.md#ddmap-d88):`FATOVL` |
-| `FCOPY.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/FCOPY.1` |
+| `FCOPY.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/FCOPY.1` |
 | `FDDIAG.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/FDDIAG.1` |
 | `FDIR.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/FDIR.1` |
 | `FE0.SCM` | サンプル／付随ファイル | [smallc.d88](disk-overview.md#smallc-d88):`FE0.SCM` |
@@ -405,7 +405,7 @@
 | `HOOKSV.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/HOOKSV.1` |
 | `HOOKTST.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/HOOKTST.1` |
 | `IME.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/IME.1` |
-| `INDEX.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/INDEX.1` |
+| `INDEX.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/INDEX.1` |
 | `INDEX.MD` | サンプル／付随ファイル | [mdv.d88](disk-overview.md#mdv-d88):`INDEX.MD` |
 | `INIT.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/INIT.1` |
 | `JCON.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/JCON.1` |
@@ -419,7 +419,7 @@
 | `LINT.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/LINT.1` |
 | `LINTSMP.C` | サンプル／付随ファイル | [cdev.d88](disk-overview.md#cdev-d88):`LINTSMP.C` |
 | `LIT.C` | サンプル／付随ファイル | [smallc.d88](disk-overview.md#smallc-d88):`LIT.C` |
-| `M4.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/M4.1` |
+| `M4.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/M4.1` |
 | `MACRO.M4` | M4 サンプルマクロ | [cc2.d88](disk-overview.md#cc2-d88):`SAMPLE/MACRO.M4` |
 | `MAN.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/MAN.1` |
 | `MANINDEX` | man 全トピック索引 | [man.d88](disk-overview.md#man-d88):`MAN/MANINDEX`、[man2.d88](disk-overview.md#man2-d88):`MAN/MANINDEX`、[man3.d88](disk-overview.md#man3-d88):`MAN/MANINDEX`、[man4.d88](disk-overview.md#man4-d88):`MAN/MANINDEX` |
@@ -473,9 +473,14 @@
 | `SAR.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/SAR.1` |
 | `SCALC.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/SCALC.1` |
 | `SCALC.SCM` | SCALC 本体（Scheme スクリプト、TSCM 上で実行） | [shell.d88](disk-overview.md#shell-d88):`SAMPLE/SCALC.SCM` |
+| `SCCSELF1.C` | サンプル／付随ファイル | [smallc.d88](disk-overview.md#smallc-d88):`SCCSELF1.C` |
+| `SCCSELF2.C` | サンプル／付随ファイル | [smallc.d88](disk-overview.md#smallc-d88):`SCCSELF2.C` |
+| `SCCSELF3.C` | サンプル／付随ファイル | [smallc.d88](disk-overview.md#smallc-d88):`SCCSELF3.C` |
+| `SCCSELF4.C` | サンプル／付随ファイル | [smallc.d88](disk-overview.md#smallc-d88):`SCCSELF4.C` |
+| `SCCSELF5.C` | サンプル／付随ファイル | [smallc.d88](disk-overview.md#smallc-d88):`SCCSELF5.C` |
 | `SCDRV.C` | サンプル／付随ファイル | [smallc.d88](disk-overview.md#smallc-d88):`SCDRV.C` |
 | `SCDRV.TB` | サンプル／付随ファイル | [tinybasic.d88](disk-overview.md#tinybasic-d88):`SCDRV.TB` |
-| `SCED.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/SCED.1` |
+| `SCED.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/SCED.1` |
 | `SCM.C` | サンプル／付随ファイル | [smallc.d88](disk-overview.md#smallc-d88):`SCM.C` |
 | `SCM.TB` | サンプル／付随ファイル | [tinybasic.d88](disk-overview.md#tinybasic-d88):`SCM.TB` |
 | `SCMSAMP.C` | サンプル／付随ファイル | [cc2.d88](disk-overview.md#cc2-d88):`SAMPLE/SCMSAMP.C` |
@@ -486,59 +491,59 @@
 | `SETST.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/SETST.1` |
 | `SHELL-A.1` | man ページ | [man.d88](disk-overview.md#man-d88):`MAN/SHELL-A.1` |
 | `SHELL-B.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/SHELL-B.1` |
-| `SHELL-C.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/SHELL-C.1` |
+| `SHELL-C.1` | man ページ | [man.d88](disk-overview.md#man-d88):`MAN/SHELL-C.1` |
 | `SHELL-D.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/SHELL-D.1` |
 | `SHELL-E.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/SHELL-E.1` |
 | `SHELL-F.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/SHELL-F.1` |
 | `SHELL-G.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/SHELL-G.1` |
-| `SHELL-H.1` | man ページ | [man.d88](disk-overview.md#man-d88):`MAN/SHELL-H.1` |
+| `SHELL-H.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/SHELL-H.1` |
 | `SHELL-I.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/SHELL-I.1` |
 | `SHELL-J.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/SHELL-J.1` |
 | `SHELL-K.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/SHELL-K.1` |
 | `SHELL-L.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/SHELL-L.1` |
 | `SHELL-M.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/SHELL-M.1` |
 | `SHELL-N.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/SHELL-N.1` |
-| `SHELL-Q.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/SHELL-Q.1` |
+| `SHELL-Q.1` | man ページ | [man.d88](disk-overview.md#man-d88):`MAN/SHELL-Q.1` |
 | `SHELL-R.1` | man ページ | [man.d88](disk-overview.md#man-d88):`MAN/SHELL-R.1` |
 | `SHELL-S.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/SHELL-S.1` |
 | `SHELL-T.1` | man ページ | [man.d88](disk-overview.md#man-d88):`MAN/SHELL-T.1` |
 | `SHELL-U.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/SHELL-U.1` |
-| `SHELL-V.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/SHELL-V.1` |
+| `SHELL-V.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/SHELL-V.1` |
 | `SHELL-W.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/SHELL-W.1` |
 | `SHELL-X.1` | man ページ | [man.d88](disk-overview.md#man-d88):`MAN/SHELL-X.1` |
-| `SMALLC.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/SMALLC.1` |
+| `SMALLC.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/SMALLC.1` |
 | `SORT.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/SORT.1` |
 | `SOSCRN.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/SOSCRN.1` |
-| `SOSFIL.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/SOSFIL.1` |
+| `SOSFIL.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/SOSFIL.1` |
 | `SOSWRAP.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/SOSWRAP.1` |
 | `STDIO.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/STDIO.1` |
 | `STRUCT.C` | サンプル／付随ファイル | [smallc.d88](disk-overview.md#smallc-d88):`STRUCT.C` |
 | `TAIL.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/TAIL.1` |
 | `TAR.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/TAR.1` |
 | `TASH.1` | man ページ | [man.d88](disk-overview.md#man-d88):`MAN/TASH.1` |
-| `TCLAS.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/TCLAS.1` |
-| `TCOBOL.1` | man ページ | [man.d88](disk-overview.md#man-d88):`MAN/TCOBOL.1` |
-| `TFORT.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/TFORT.1` |
-| `TFORTH.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/TFORTH.1` |
-| `THSP.1` | man ページ | [man.d88](disk-overview.md#man-d88):`MAN/THSP.1` |
+| `TCLAS.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/TCLAS.1` |
+| `TCOBOL.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/TCOBOL.1` |
+| `TFORT.1` | man ページ | [man.d88](disk-overview.md#man-d88):`MAN/TFORT.1` |
+| `TFORTH.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/TFORTH.1` |
+| `THSP.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/THSP.1` |
 | `TIAD.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/TIAD.1` |
 | `TIADAPP` | TIAD サンプルアプリ | [tiad.d88](disk-overview.md#tiad-d88):`TIADAPP` |
 | `TIME.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/TIME.1` |
 | `TINY-SCH.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/TINY-SCH.1` |
-| `TINYBASI.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/TINYBASI.1` |
+| `TINYBASI.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/TINYBASI.1` |
 | `TISH.1` | man ページ | [man.d88](disk-overview.md#man-d88):`MAN/TISH.1` |
 | `TLINK.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/TLINK.1` |
 | `TMAKE.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/TMAKE.1` |
 | `TOUCH.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/TOUCH.1` |
-| `TPASCAL.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/TPASCAL.1` |
+| `TPASCAL.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/TPASCAL.1` |
 | `TPERL.1` | man ページ | [man.d88](disk-overview.md#man-d88):`MAN/TPERL.1` |
-| `TPJS.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/TPJS.1` |
+| `TPJS.1` | man ページ | [man.d88](disk-overview.md#man-d88):`MAN/TPJS.1` |
 | `TPROLOG.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/TPROLOG.1` |
-| `TPYTHON.1` | man ページ | [man.d88](disk-overview.md#man-d88):`MAN/TPYTHON.1` |
+| `TPYTHON.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/TPYTHON.1` |
 | `TRUE.1` | man ページ | [man.d88](disk-overview.md#man-d88):`MAN/TRUE.1` |
 | `TSCM.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/TSCM.1` |
 | `TSCMSH.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/TSCMSH.1` |
-| `TSHELL.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/TSHELL.1` |
+| `TSHELL.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/TSHELL.1` |
 | `TUPL.1` | man ページ | [man.d88](disk-overview.md#man-d88):`MAN/TUPL.1` |
 | `TVI.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/TVI.1` |
 | `USELOOP.1` | man ページ | [man4.d88](disk-overview.md#man4-d88):`MAN/USELOOP.1` |

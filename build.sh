@@ -2077,6 +2077,11 @@ python3 tools/putfiles build/smallc.d88 --fs0 \
     build/scmcore2.bin .SCMCORE2 0xc800 \
     build/cfio.bin .CFIO 0x9000 \
     src/fib.c FIB.C 0x8000 \
+    src/sccself1.c SCCSELF1.C 0 \
+    src/sccself2.c SCCSELF2.C 0 \
+    src/sccself3.c SCCSELF3.C 0 \
+    src/sccself4.c SCCSELF4.C 0 \
+    src/sccself5.c SCCSELF5.C 0 \
     src/struct.c STRUCT.C 0x8000 \
     src/calc.c CALC.C 0x8000 \
     src/game.c GAME.C 0x8000 \

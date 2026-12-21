@@ -89,6 +89,7 @@ WHITELIST_SCCOVL = [
     "mac_idx",
     "pp_umask",
     "MACTAB",
+    "MACTAB2",
     "mef_base",
     "rd_raw",
     "rd_unget",

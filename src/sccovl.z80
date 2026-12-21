@@ -905,8 +905,20 @@ pp_ud_set:
         ld      (hl), a
         ret
 
-; mac_entry: A = index -> HL = MACTAB entry.
+; mac_entry: A = index -> HL = macro entry. SCC entries
+; 10..15 live in MACTAB2 (see sccore.inc).
 mac_entry:
+IF DEFINED SCI_BUILD
+        ld      de, MACTAB
+ELSE
+        cp      10
+        ld      de, MACTAB
+        jr      c, me_base
+        sub     10
+        ld      de, MACTAB2
+me_base:
+ENDIF
+        push    de                      ; table base
         ld      l, a
         ld      h, 0
         add     hl, hl
@@ -917,7 +929,7 @@ mac_entry:
         ld      d, h
         add     hl, hl                  ; *32
         add     hl, de                  ; *48
-        ld      de, MACTAB
+        pop     de
         add     hl, de
         ret
 

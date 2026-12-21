@@ -49,6 +49,12 @@
 ;  35 x_signal 36 x_raise  (2026-12-21: struct/union
 ;   item; gets via GETLIN, signal via the HOOKSV
 ;   KEYIN stage, SIGINT only, as in CC)
+;  37 x_fsave  38 x_fread  (2026-12-21: whole-image
+;   save / whole-file read through the shell FS
+;   services, for the SCC self-build compiler)
+;  39 x_rd     40 x_wr     (2026-12-21: word peek/poke,
+;   the 16-bit counterparts of peek/poke; SCC only,
+;   like fsave/fread, for the same capacity reason)
 ;  31 x_fflush (2026-12-18: the CC stdio fflush
 ;   counterpart; CFIO version 5 ctl flush)
 ;   (roadmap 118: the CFIO file-service gate; 24 also
@@ -106,6 +112,8 @@ X_FGETS         equ     0c063h
 X_FPUTS         equ     0c066h
 X_SIGNAL        equ     0c069h
 X_RAISE         equ     0c06ch
+X_FSAVE         equ     0c06fh
+X_FREAD         equ     0c072h
 
         org     __ORG__
 
@@ -1633,6 +1641,245 @@ xrs_err:
         pop     iy
         ret
 
+; ---------------------------------------------------------------
+; 37: x_fsave -- fsave(name, addr, len, load): write
+; len bytes at addr to the FD file name (10-byte TOSD
+; name, space padded, lower case folded up) through
+; the shell service SVC_FS_WRITE, recording load as
+; the load address.  Unlike fopen/fputc there is no
+; 2048-byte staging cap: this is the whole-image save
+; SCC itself uses, exposed so that a compiler written
+; in SmallC can write its output (2026-12-21, SCC
+; self-build).  Returns 0, or -1 on any failure.
+; ---------------------------------------------------------------
+RTB_37:
+        push    iy
+        ld      iy, 0
+        add     iy, sp
+        ld      l, (iy + 10)
+        ld      h, (iy + 11)            ; name
+        call    xsv_pad
+        xor     a
+        ld      (0e904h), a             ; cur_drv = FD
+        ld      l, (iy + 8)
+        ld      h, (iy + 9)
+        ld      (0e907h), hl            ; fw_addr
+        ld      l, (iy + 6)
+        ld      h, (iy + 7)
+        ld      (0e909h), hl            ; fw_len
+        ld      de, 255
+        add     hl, de
+        ld      l, h
+        ld      h, 0
+        ld      (0e90bh), hl            ; fw_sec
+        ld      l, (iy + 4)
+        ld      h, (iy + 5)
+        ld      (0e920h), hl            ; fw_load
+        call    xsv_reg
+        jr      c, xsv_err
+        ld      hl, (0d500h + 3 + 3 * 4 + 1)
+        call    xsv_jp                  ; SVC_FS_WRITE
+        jr      c, xsv_err
+        ld      hl, 0
+        pop     iy
+        ret
+xsv_err:
+        ld      hl, -1
+        pop     iy
+        ret
+; xsv_pad: HL = name string -> NAMEBUF (0e358h),
+; 10 bytes, space padded, a-z folded to A-Z.
+xsv_pad:
+        ld      de, 0e358h
+        ld      b, 10
+xsv_pl:
+        ld      a, (hl)
+        or      a
+        jr      z, xsv_ps
+        cp      'a'
+        jr      c, xsv_pk
+        cp      'z' + 1
+        jr      nc, xsv_pk
+        sub     32
+xsv_pk:
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    xsv_pl
+        ret
+xsv_ps:
+        ld      a, ' '
+        ld      (de), a
+        inc     de
+        djnz    xsv_ps
+        ret
+; xsv_reg: register a version-4 service table in
+; DIRBUF (0d500h).  Carry set on mismatch.
+xsv_reg:
+        ld      hl, 0d500h
+        ld      a, 4
+        ld      b, 19
+        jp      0e463h                  ; SHLSVC
+xsv_jp:
+        jp      (hl)
+
+; ---------------------------------------------------------------
+; 38: x_fread -- fread(name, addr, max): read the FD
+; file name whole into addr through SVC_FS_FIND plus
+; IOCS DREAD sector reads.  Returns the file size,
+; or -1 when the file is missing, larger than max,
+; or a read fails.  The companion of fsave for a
+; compiler written in SmallC: the source is read in
+; one shot, with no CFIO staging cap and no CFIO
+; resident module (2026-12-21, SCC self-build).
+; ---------------------------------------------------------------
+RTB_38:
+        push    iy
+        ld      iy, 0
+        add     iy, sp
+        ld      l, (iy + 8)
+        ld      h, (iy + 9)             ; name
+        call    xfr_pad
+        xor     a
+        ld      (0e904h), a             ; cur_drv = FD
+        call    xfr_reg
+        jr      c, xfr_err
+        ld      hl, (0d500h + 3 + 3 * 7 + 1)
+        call    xfr_jp                  ; SVC_FS_FIND
+        jr      c, xfr_err
+        ; HL = directory entry: +10 start record,
+        ; +12 size.  Extract both before DREAD runs.
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        push    de                      ; start record
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        push    de                      ; size
+        ld      (xfr_sz), de
+        ; size > max -> error (unsigned compare)
+        ld      l, (iy + 4)
+        ld      h, (iy + 5)             ; max
+        or      a
+        sbc     hl, de
+        jr      c, xfr_big
+        ld      hl, 0ff00h              ; sector count cap
+        or      a
+        sbc     hl, de
+        jr      c, xfr_big
+        ; sector count in B
+        ld      a, e
+        or      a
+        ld      a, d
+        jr      z, xfr_nc
+        inc     a
+xfr_nc:
+        ld      b, a
+        ld      l, (iy + 6)
+        ld      h, (iy + 7)             ; dest
+        pop     de                      ; size (in xfr_sz)
+        pop     de                      ; start record
+        push    bc
+        jr      xfr_rd
+xfr_big:
+        pop     de
+        pop     de
+xfr_err:
+        ld      hl, -1
+        pop     iy
+        ret
+xfr_rd:
+        pop     bc
+        ld      a, b
+        or      a
+        jr      z, xfr_done
+xfr_lp:
+        push    bc
+        push    de
+        push    hl
+        call    0e42dh                  ; DREAD DE=rec HL=dest
+        pop     hl
+        pop     de
+        pop     bc
+        jr      c, xfr_err
+        inc     de
+        inc     h
+        djnz    xfr_lp
+xfr_done:
+        ld      hl, (xfr_sz)
+        pop     iy
+        ret
+xfr_sz: dw      0
+xfr_pad:
+        ld      de, 0e358h
+        ld      b, 10
+xfr_pl:
+        ld      a, (hl)
+        or      a
+        jr      z, xfr_ps
+        cp      'a'
+        jr      c, xfr_pk
+        cp      'z' + 1
+        jr      nc, xfr_pk
+        sub     32
+xfr_pk:
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    xfr_pl
+        ret
+xfr_ps:
+        ld      a, ' '
+        ld      (de), a
+        inc     de
+        djnz    xfr_ps
+        ret
+xfr_reg:
+        ld      hl, 0d500h
+        ld      a, 4
+        ld      b, 19
+        jp      0e463h                  ; SHLSVC
+xfr_jp:
+        jp      (hl)
+
+; ---------------------------------------------------------------
+; 39: x_rd -- rd(addr): word at addr (little-endian).
+; Stack form (no IY frame): pop the return address and
+; the argument, push both back, then load through HL.
+; ---------------------------------------------------------------
+RTB_39:
+        pop     de                      ; return address
+        pop     hl                      ; addr
+        push    hl
+        push    de
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a
+        ret
+
+; ---------------------------------------------------------------
+; 40: x_wr -- wr(addr, value): store a word, return it.
+; Arguments are pushed in source order, so the stack is
+; return, value, addr from the top.
+; ---------------------------------------------------------------
+RTB_40:
+        pop     de                      ; return address
+        pop     bc                      ; value
+        pop     hl                      ; addr
+        push    hl
+        push    bc
+        push    de
+        ld      (hl), c
+        inc     hl
+        ld      (hl), b
+        ld      h, b
+        ld      l, c
+        ret
 
 RTB_END:
         end

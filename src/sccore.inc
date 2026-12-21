@@ -110,6 +110,16 @@ C_ARGADR        equ     0e460h          ; IOCS 32 ARGADR (spec 1.6, roadmap 82)
 
 MACEXP          equ     0d200h
 MACTAB          equ     0d300h
+; SCC self-build (2026-12-21): macro entries 10..15 and
+; label ids 256..511 spill into the free scratch above
+; fdef (0da28h..0dd47h; the stack top is 0e000h), so
+; SCC gets MMAX 16 / LABMAX 512 while SCI keeps the
+; classic MMAX 10 / LABMAX 128 and layout. fdef itself
+; needs FMAX bytes (24 in SCC), hence the 0da28h start:
+; at 0da20h fdef[16..23] aliased macro entry 10 and the
+; 17th function definition read as a duplicate (E3).
+MACTAB2         equ     0da28h          ; SCC macros 10..15 (6 x 48)
+labtab2         equ     0db48h          ; SCC labels 256..511 (512)
 DIRBUF          equ     0d500h
 SECBUF          equ     0d500h          ; = DIRBUF (shared cache)
 BITMAP          equ     0c800h
@@ -124,8 +134,13 @@ forbuf          equ     0d800h          ; for-increment capture (192)
 pnames          equ     0d8c0h          ; pass-1 K&R names (8 x 16)
 toksav          equ     0d940h          ; pending-token save (104)
 exp_seg         equ     0d9a8h          ; 24 bytes
+IF DEFINED SCI_BUILD
 libaddr         equ     0d9c0h          ; LIB_NROUT words (37: to 0da09h)
-fdef            equ     0da10h          ; 16 bytes (libids 32..36 grew libaddr)
+ELSE
+libaddr         equ     0dd50h          ; SCC: 41 words above labtab2
+                                        ; (0d9c0h would cross fdef)
+ENDIF
+fdef            equ     0da10h          ; FMAX bytes (16 SCI / 24 SCC)
 capstk          equ     0d000h          ; for-capture save stack (256;
                                         ; SCIOVL5 also loads here in
                                         ; SCI, so only write-before-
@@ -138,9 +153,22 @@ istk            equ     0d175h          ; 24: include reader states
 loopstk         equ     0d18dh          ; 32: loop labels
 blkstk          equ     0d1adh          ; 8: block lcount saves
 gtab            equ     07880h          ; GMAX * 24 (to 07a5fh)
-ftab            equ     07a60h          ; FMAX * 32 (to 07c5fh)
+ftab            equ     07a60h          ; FMAX * 32
+IF DEFINED SCI_BUILD
 ltab            equ     07c60h          ; LMAX * 24 (to 07ddfh)
 labtab          equ     07de0h          ; LABMAX * 2 (to 07edfh)
+ELSE
+; SCC self-build (2026-12-21): the compiler build gets
+; a larger function table (FMAX 24, ftab to 07d5fh) and
+; label table (LABMAX 512, ids 256..511 in labtab2) so
+; that a compiler written in SmallC itself fits.
+; labtab moves to 0d600h, the page SCI uses for
+; VECTAB/FRAGBUF (dead in SCC; the forbuf scratch
+; starts at 0d800h).  SCI keeps the classic limits
+; and layout.
+ltab            equ     07d60h          ; LMAX * 24 (to 07edfh)
+labtab          equ     0d600h          ; labels 0..255 (to 0d7ffh)
+ENDIF
 stpool          equ     07ee0h          ; struct registry pool
                                         ; (288 bytes, to 07fffh)
 ORIGIN          equ     08000h
@@ -238,10 +266,19 @@ E_PP            equ     11              ; preprocessor
 
 ; ---- table limits ----
 GMAX            equ     20              ; globals
+IF DEFINED SCI_BUILD
 FMAX            equ     16              ; functions
-LMAX            equ     16              ; locals + params
 LABMAX          equ     128             ; labels
+ELSE
+FMAX            equ     24              ; functions (SCC only)
+LABMAX          equ     512             ; labels (SCC only)
+ENDIF
+LMAX            equ     16              ; locals + params
+IF DEFINED SCI_BUILD
 MMAX            equ     10              ; macros
+ELSE
+MMAX            equ     16              ; macros (SCC only)
+ENDIF
 INCMAX          equ     2               ; include nesting
 
         org     04000h
@@ -550,14 +587,34 @@ src_rewind:
         ret
 
 ; rd_raw: next raw byte in A (01ah at EOF). Counts lines.
+; The pushback is a stack of (byte, exp_depth) pairs:
+; a macro name's terminating byte is pushed back at the
+; outer depth, then the expansion's own last token pushes
+; back its terminator at the inner depth; both must
+; survive (a single slot lost the outer byte, e.g. the
+; '}' after a macro expanding to "return;").
 rd_raw:
         ld      a, (pb_valid)
         or      a
         jr      z, rr_npb
-        ld      a, (pb_depth)
-        ld      hl, exp_depth
+        dec     a
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, pb_ch
+        add     hl, de
+        inc     hl                      ; &top depth
+        ld      a, (exp_depth)
         cp      (hl)
-        jr      z, rr_pb
+        jr      nz, rr_npb
+        dec     hl
+        ld      a, (hl)
+        push    af
+        ld      a, (pb_valid)
+        dec     a
+        ld      (pb_valid), a
+        pop     af
+        ret
 rr_npb:
         ld      a, (exp_depth)
         or      a
@@ -593,11 +650,6 @@ rr_npb:
         call    exp_pop                 ; segment exhausted
 rr_exp_ret:
         ld      a, (exp_byte)
-        ret
-rr_pb:
-        xor     a
-        ld      (pb_valid), a
-        ld      a, (pb_ch)
         ret
 rr_file:
 rr_fresh:
@@ -650,13 +702,36 @@ rr_eof:
         ld      a, 01ah
         ret
 
-; rd_unget: push back the byte in A (one level).
+; rd_unget: push back the byte in A, tagged with the
+; current expansion depth (stack of 6; see rd_raw).
+; Preserves BC, DE, HL.
 rd_unget:
-        ld      (pb_ch), a
-        ld      a, (exp_depth)
-        ld      (pb_depth), a
-        ld      a, 1
+        push    hl
+        push    de
+        push    bc
+        ld      c, a
+        ld      a, (pb_valid)
+        cp      6
+        jr      c, ru_push
+        dec     a                       ; full: reuse top slot
+        jr      ru_idx
+ru_push:
+        inc     a
         ld      (pb_valid), a
+        dec     a
+ru_idx:
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, pb_ch
+        add     hl, de
+        ld      (hl), c
+        inc     hl
+        ld      a, (exp_depth)
+        ld      (hl), a
+        pop     bc
+        pop     de
+        pop     hl
         ret
 
 ; exp_top: HL = &exp_seg[top] (6 bytes per segment).
@@ -982,19 +1057,7 @@ reg_macro:
         ld      a, (mcount)
         cp      MMAX
         jp      nc, xp_big
-        ; append: entry = MACTAB + mcount * 48
-        ld      l, a
-        ld      h, 0
-        add     hl, hl
-        add     hl, hl
-        add     hl, hl
-        add     hl, hl                  ; *16
-        ld      e, l
-        ld      d, h
-        add     hl, hl                  ; *32
-        add     hl, de                  ; *48
-        ld      de, MACTAB
-        add     hl, de
+        call    mac_ptr                 ; HL = entry
         push    hl
         call    copy_name               ; name (16 bytes) -> entry
         pop     hl
@@ -1031,16 +1094,15 @@ mac_find:
         or      a
         jr      z, mf_nf
         ld      b, a
-        ld      hl, MACTAB
 mf_lp:
+        ld      a, (mac_idx)
+        call    mac_ptr                 ; HL = entry
         push    hl
         push    bc
         call    name_eq
         jr      z, mf_yes
         pop     bc
         pop     hl
-        ld      de, 48
-        add     hl, de
         ld      a, (mac_idx)
         inc     a
         ld      (mac_idx), a
@@ -1052,6 +1114,32 @@ mf_yes:
         pop     bc
         pop     hl
         or      a
+        ret
+
+; mac_ptr: A = macro index -> HL = entry (48 bytes).
+; SCC entries 10..15 live in MACTAB2 (see MACTAB2).
+mac_ptr:
+IF DEFINED SCI_BUILD
+        ld      de, MACTAB
+ELSE
+        cp      10
+        ld      de, MACTAB
+        jr      c, mp_base
+        sub     10
+        ld      de, MACTAB2
+mp_base:
+ENDIF
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; *16
+        ld      c, l
+        ld      b, h
+        add     hl, hl                  ; *32
+        add     hl, bc                  ; *48
+        add     hl, de
         ret
 
 ; ---------------------------------------------------------------
@@ -1942,12 +2030,18 @@ new_label:
         ld      hl, (label_cnt)
         inc     hl
         ld      (label_cnt), hl
+IF DEFINED SCI_BUILD
         ld      a, h
         or      a
         jr      nz, nl_big
         ld      a, l
         cp      LABMAX
         jr      nc, nl_big
+ELSE
+        ld      a, h
+        cp      LABMAX / 256
+        jr      nc, nl_big
+ENDIF
         ret
 nl_big:
         ld      a, E_BIG
@@ -1959,9 +2053,7 @@ def_label:
         cp      1
         ret     nz
         push    hl
-        add     hl, hl
-        ld      de, labtab
-        add     hl, de
+        call    lab_ptr
         ld      de, (epc)
         ld      (hl), e
         inc     hl
@@ -1974,9 +2066,7 @@ def_label:
 ; ORIGIN outside fragment compiles, so module code is
 ; unaffected. The swap is the same length in both forms.)
 label_addr:
-        add     hl, hl
-        ld      de, labtab
-        add     hl, de
+        call    lab_ptr
         ld      e, (hl)
         inc     hl
         ld      d, (hl)
@@ -1987,6 +2077,26 @@ ELSE
 ENDIF
         add     hl, de
         ret
+
+; lab_ptr: HL = label id -> HL = &labtab[id].  SCC ids
+; 256..511 live in labtab2 (see labtab2).
+lab_ptr:
+IF DEFINED SCI_BUILD
+        add     hl, hl
+        ld      de, labtab
+        add     hl, de
+        ret
+ELSE
+        ld      a, h
+        or      a
+        ld      de, labtab
+        jr      z, lp_base
+        ld      de, labtab2 - 512
+lp_base:
+        add     hl, hl
+        add     hl, de
+        ret
+ENDIF
 
 ; ---------------------------------------------------------------
 ; Symbol tables. Name at +0 (16 bytes, NUL padded).
@@ -2955,11 +3065,12 @@ parse_program:
         cp      1
         jr      nz, pp_nrs
         xor     a
-        ld      (used_mask), a
-        ld      (used_mask + 1), a
-        ld      (used_mask + 2), a
-        ld      (used_mask + 3), a
-        ld      (used_mask + 4), a
+        ld      hl, used_mask
+        ld      b, 6
+pp_umclr:
+        ld      (hl), a
+        inc     hl
+        djnz    pp_umclr
 pp_nrs:
         xor     a
         ld      (st_anon_want), a
@@ -3908,16 +4019,17 @@ fsv_pop:
 ; toksave / tokrestore: copy the pending-token state
 ; to / from the save area at 07f40h (free scratch after
 ; pnames). The state is the contiguous BSS span from
-; pb_valid through strbuf (pb_valid, pb_ch, pb_depth,
-; lx_bol, tok, tokval, tokslen, namebuf, strbuf = 88
+; pb_valid through strbuf (pb_valid, pb_ch stack,
+; lx_bol, tok, tokval, tokslen, namebuf, strbuf = 98
 ; bytes); lx_bol rides along harmlessly. (savname, a
 ; dead 16-byte slot in the middle of the span, was
-; removed in roadmap 123; the count fell 104 -> 88.)
+; removed in roadmap 123; the count fell 104 -> 88,
+; then the pushback stack grew it to 98.)
 ; Used by st_for around the increment re-parse.
 toksave:
         ld      hl, pb_valid
         ld      de, toksav
-        ld      bc, 88
+        ld      bc, 98
         ldir
         ; the saved pushback belongs to the token stream
         ; after the re-parse; the segment parse must
@@ -3928,7 +4040,7 @@ toksave:
 tokrestore:
         ld      hl, toksav
         ld      de, pb_valid
-        ld      bc, 88
+        ld      bc, 98
         ldir
         ret
 
@@ -3958,7 +4070,11 @@ st_return:
         call    lex                     ; past RETURN
         ld      a, (tok)
         cp      ';'
-        jr      z, sr_done
+        jr      z, sr_jp                ; bare return: jump
+                                        ; to the epilogue too
+                                        ; (was sr_done, which
+                                        ; emitted no code and
+                                        ; fell through)
         ld      a, (cfun_ret)
         cp      2
         jp      z, type_err             ; value in void func
@@ -5233,14 +5349,22 @@ pp_str:
         ld      (lv_valid), a
         jp         lex
 pp_id:
+        ; variable designator first: a local (or global)
+        ; shadows a same-named function, as in C. Checking
+        ; functions first made "int f; f = 2;" inside a
+        ; function that also had a function f in scope a
+        ; type error, and "g(f){return f+1;}" silently use
+        ; f's address. A same-named global cannot exist
+        ; (reg_global rejects it), so only locals shadow.
+        call    find_var2
+        jr      nc, pp_var
         ; function call (user function)?
         call    find_func
         jr      nc, pp_uf
         call    ext_lookup
         jr      nc, pp_ef
-        ; variable designator
-        call    find_var2
-        jp      c, pp_undef
+        jp      pp_undef
+pp_var:
         call    emit_addr               ; address into HL
         ld      a, 1
         ld      (lv_valid), a
@@ -5654,10 +5778,20 @@ exttab:
         db      34, 2, 0, "fputs", 0
         db      35, 2, 0, "signal", 0
         db      36, 1, 0, "raise", 0
+IF NOT DEFINED SCI_BUILD
+        db      37, 4, 0, "fsave", 0
+        db      38, 3, 0, "fread", 0
+        db      39, 1, 0, "rd", 0
+        db      40, 2, 0, "wr", 0
+ENDIF
         db      0eeh
 
 ; the library tables (generated by tools/mkclibtab.py)
+IF DEFINED SCI_BUILD
+        include "clibtab-sci.inc"
+ELSE
         include "clibtab.inc"
+ENDIF
 
 ; ---- variables ----
 saved_sp: dw    0
@@ -5703,9 +5837,8 @@ exp_sp: dw      0
 exp_byte: db    0
 exp_newptr: dw  0
 seg_tmp: dw     0
-pb_valid: db    0
-pb_ch: db       0
-pb_depth: db    0
+pb_valid: db    0               ; pushback stack count
+pb_ch: defs     12              ; 6 x (byte, exp_depth)
 lx_bol: db      0
 tok: db         0
 tokval: dw      0
@@ -5718,7 +5851,7 @@ lx_one: db      0
 lx_kwcode: db   0
 IF DEFINED SCI_BUILD
 ; roadmap 141 state. These live outside the toksave
-; block above (pb_valid .. strbuf, 88 bytes): they are
+; block above (pb_valid .. strbuf, 98 bytes): they are
 ; session state, not token state.
 tok_start: dw   0               ; current token's file offset
 rng_on: db      0               ; overlay present: record ranges
@@ -5744,7 +5877,7 @@ gk_ptype: db    0
 gk_kbase: db    0
 pn_ptr: dw      0
 p1_depth: db    0
-used_mask: defs 5
+used_mask: defs 6               ; 41 library ids
 litbase: dw     0
 litcur: dw      0
 libbase: dw     0
@@ -5873,7 +6006,15 @@ mem_type: db    0
 mem_stid: db    0
 mem_elems: dw   0
 mem_arr: db     0
+IF DEFINED SCI_BUILD
 fret_stid: defs 16              ; struct* return stids
+ELSE
+; SCC: FMAX 24 entries live in scratch above libaddr
+; instead of the binary (the base image must end below
+; gtab at 07880h; written per function in pass 1 before
+; any read, so no initialisation is needed).
+fret_stid       equ     0dda8h
+ENDIF
 st_count: db    0
 ts_complete: db 0
 st_defsize: dw  0
